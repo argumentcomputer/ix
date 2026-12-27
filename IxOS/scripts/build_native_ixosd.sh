@@ -9,7 +9,7 @@ set -euo pipefail
 #     -> `ixcc compile --ixos-slab --replay-only` -> `monitor_core.o` (sole undef: `ixos_slab_alloc`)
 #     -> freestanding `-nostdinc -ffreestanding -DIXOS_NOLIBC` build of `start_x86_64.S`,
 #        `nolibc_pthread.c`, `nolibc_libc.c`, `tender.c`, `native_daemon.c`, `blake3_mini.c`,
-#        `trampoline.S` linked via `cc -static -nostdlib -no-pie`
+#        `ed25519_mini.c`, `trampoline.S` linked via `cc -static -nostdlib -no-pie`
 #     -> fail-closed `readelf -l` + `ldd` check asserting ZERO `INTERP`/`DYNAMIC`,
 #        ZERO `libc.so.6`, ZERO `libpthread`, ZERO `ld.so`, and ZERO Lean runtime deps.
 #
@@ -37,6 +37,11 @@ REPO_ROOT="$(cd "$IXOS_DIR/.." && pwd)"
 IXCC_DIR="$REPO_ROOT/IxCC"
 
 IX_BIN="$REPO_ROOT/.lake/build/bin/ix"
+IX_COMPILE_ARGS=(compile)
+if [[ ! -x "$IX_BIN" && -x "$REPO_ROOT/.lake/build/bin/ix-compile" ]]; then
+    IX_BIN="$REPO_ROOT/.lake/build/bin/ix-compile"
+    IX_COMPILE_ARGS=()
+fi
 IXCC_BIN="$IXCC_DIR/.lake/build/bin/ixcc"
 NATIVE_MON_OLEAN="$IXOS_DIR/.lake/build/lib/lean/IxOS/NativeMonitor.olean"
 LIB_EQNS_OLEAN="$IXCC_DIR/.lake/build/lib/lean/IxCC/Nat/Proof/LibEqns.olean"
@@ -47,7 +52,7 @@ OUT_BIN="$OUT_DIR/ixosd-native"
 
 # 1. Verify required build tools & compiled Lean modules.
 if [[ ! -x "$IX_BIN" ]]; then
-    echo "error: missing $IX_BIN (run 'lake build ix' from repository root)" >&2
+    echo "error: missing $IX_BIN (run 'lake build ix-compile' or 'lake build ix' from repository root)" >&2
     exit 1
 fi
 if [[ ! -x "$IXCC_BIN" ]]; then
@@ -74,12 +79,13 @@ elif [[ "$NATIVE_MON_OLEAN" -nt "$BUILD/monitor_core.o" || \
         "$IXCC_BIN" -nt "$BUILD/monitor_core.o" ]]; then
     NEED_IXCC=1
 else
-    while IFS= read -r -d '' olean; do
-        if [[ "$olean" -nt "$BUILD/monitor_core.o" ]]; then
+    for dep_mod in Types Format Memory Ipc Scheduler Monitor NativeMonitor; do
+        olean="$IXOS_DIR/.lake/build/lib/lean/IxOS/${dep_mod}.olean"
+        if [[ ! -f "$olean" || "$olean" -nt "$BUILD/monitor_core.o" ]]; then
             NEED_IXCC=1
             break
         fi
-    done < <(find "$IXOS_DIR/.lake/build/lib/lean/IxOS" -maxdepth 2 -name '*.olean' -print0)
+    done
 fi
 
 if [[ "$NEED_IXCC" -eq 1 ]]; then
@@ -112,7 +118,7 @@ EOF
     IXOS_LP="$IXOS_DIR/.lake/build/lib/lean"
     MERGED_LP="${IXOS_LP}:${IXCC_LP}:${BASE_LP}"
 
-    (cd "$REPO_ROOT" && lake env env "LEAN_PATH=$MERGED_LP" "$IX_BIN" compile --no-build \
+    (cd "$REPO_ROOT" && lake env env "LEAN_PATH=$MERGED_LP" "$IX_BIN" "${IX_COMPILE_ARGS[@]}" --no-build \
         --consts "$CONSTS" \
         --equations \
         --out "$BUILD/monitor.ixe" \
@@ -176,6 +182,8 @@ cc "${NOLIBC_CFLAGS[@]}" \
     -c "$IXOS_DIR/tender/native_daemon.c" -o "$BUILD/native_daemon.o"
 cc "${NOLIBC_CFLAGS[@]}" \
     -c "$IXOS_DIR/tender/blake3_mini.c" -o "$BUILD/blake3_mini.o"
+cc "${NOLIBC_CFLAGS[@]}" \
+    -c "$IXOS_DIR/tender/ed25519_mini.c" -o "$BUILD/ed25519_mini.o"
 cc -x assembler-with-cpp -DIXOS_NOLIBC \
     -c "$IXOS_DIR/tender/trampoline.S" -o "$BUILD/trampoline.o"
 
@@ -189,6 +197,7 @@ cc -static -nostdlib -no-pie -Wl,--build-id=none -Wl,-z,noexecstack \
     "$BUILD/monitor_core.o" \
     "$BUILD/tender_core.o" \
     "$BUILD/blake3_mini.o" \
+    "$BUILD/ed25519_mini.o" \
     "$BUILD/trampoline.o" \
     -o "$OUT_BIN"
 

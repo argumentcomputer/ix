@@ -33,11 +33,12 @@
 #define MON_WORD64_TAG     0u
 #define MON_WORD64_SCAN    2u
 
-/* `NativeInitCfg` (structure): tag=0, scan=6, cls=7
+/* `NativeInitCfg` (structure): tag=0, scan=10, cls=11
  *   f0=numCores(imm), f1=numSlabs(imm), f2=sipQuota(imm), f3=devUnsigned(imm),
- *   f4=windowBase(Word64), f5=poolBase(Word64) */
+ *   f4=windowBase(Word64), f5=poolBase(Word64),
+ *   f6=vkW0(Word64), f7=vkW1(Word64), f8=vkW2(Word64), f9=vkW3(Word64) */
 #define MON_INIT_CFG_TAG   0u
-#define MON_INIT_CFG_SCAN  6u
+#define MON_INIT_CFG_SCAN 10u
 
 /* `NativeEvent` constructor tags & field counts (all >= 1 field -> all boxed). */
 #define MON_EV_RPC          0u  /* scan=11: reqId,kind,coreId,sipId,a0..a5,payload */
@@ -50,13 +51,17 @@
 #define MON_EV_LOADBASE_SCAN 1u
 #define MON_EV_MAP_RES      4u  /* scan=1:  ok(imm) */
 #define MON_EV_MAP_SCAN     1u
-#define MON_EV_PREPARE_RES  5u  /* scan=1:  ok(imm) */
-#define MON_EV_PREPARE_SCAN 1u
+#define MON_EV_PREPARE_RES       5u /* scan=1:  ok(imm) */
+#define MON_EV_PREPARE_SCAN      1u
+#define MON_EV_VERIFY_PROOF_RES  6u /* scan=1:  ok(imm) */
+#define MON_EV_VERIFY_PROOF_SCAN 1u
 
 /* `HwEffect` constructor tags & field counts (all >= 1 field -> all boxed). */
-#define MON_EFF_SLAB_PROTECT  0u /* scan=3: slabIdx(imm), protMode(imm), scrub(imm) */
-#define MON_EFF_SET_FS_HOLDER 1u /* scan=2: hasHolder(imm), sipId(imm) */
-#define MON_EFF_DESTROY_SIP   2u /* scan=1: sipId(imm) */
+#define MON_EFF_SLAB_PROTECT   0u /* scan=3: slabIdx(imm), protMode(imm), scrub(imm) */
+#define MON_EFF_SET_FS_HOLDER  1u /* scan=2: hasHolder(imm), sipId(imm) */
+#define MON_EFF_DESTROY_SIP    2u /* scan=1: sipId(imm) */
+#define MON_EFF_SET_NET_HOLDER 3u /* scan=2: hasHolder(imm), sipId(imm) */
+#define MON_EFF_SET_GPU_HOLDER 4u /* scan=2: hasHolder(imm), sipId(imm) */
 
 /* `NativeAction` constructor tags & field counts (all >= 1 field -> all boxed). */
 #define MON_ACT_REPLY         0u /* scan=9:  reqId,errNeg,statusMag,r0,r1,r2,text,wake,stop */
@@ -65,6 +70,7 @@
 #define MON_ACT_NEXT_LOADBASE 3u /* scan=1:  dummy(imm) */
 #define MON_ACT_MAP_MODULE    4u /* scan=3:  loadBase(Word64), patchedText, rodata */
 #define MON_ACT_PREPARE_SIP   5u /* scan=12: sipId,entryAddr,initAddr,regionBase,stackSize,a0..a4,kind,argBlob */
+#define MON_ACT_VERIFY_PROOF  6u /* scan=11: proofTag(imm),chW0..3(Word64),vkW0..3(Word64),claim,proof */
 
 /* `NativeStepRes` (`structure NativeStepRes`): tag=0, scan=3
  *   f0=state(DaemonState), f1=effects(List HwEffect), f2=action(NativeAction) */

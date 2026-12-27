@@ -108,6 +108,8 @@ def capStreamSrcPair   : UInt64 := 12
 def capStreamSrcLit    : UInt64 := 13
 def capFsActorDyn      : UInt64 := 14
 def capFsActorPair     : UInt64 := 15
+def capStreamNetSrc    : UInt64 := 16
+def capStreamNetSink   : UInt64 := 17
 
 /-- Sentinel `codeId` indicating an entry is not yet loaded in the Monitor Function Registry. -/
 def codeNotLoaded : UInt64 := 0xFFFFFFFF
@@ -238,6 +240,50 @@ def stewardReqHash : Hash256 :=
 `142d9957dbcedc7078b2ef84ed962c3267f23ad97e6f03fff271f7c25ff1fb6d`. -/
 def stewardRespHash : Hash256 :=
   Hash256.mk8 0x142d9957 0xdbcedc70 0x78b2ef84 0xed962c32 0x67f23ad9 0x7e6f03ff 0xf271f7c2 0x5ff1fb6d
+
+/-- 256-bit prefix of Ix 0.6 B2M16 hash of `IxOS.Net.NetReq`
+(matches `IXOS_NET_REQ_TYPE` in `IxOS/tender/ixos_net_abi.h` and `IxOS.Net.netReqTypeHash`). -/
+def netReqHash : Hash256 :=
+  Hash256.mk8 0xdc9234b9 0xa1ab177a 0x8c5a941a 0x6f14646a 0xc76fcb88 0xdd9931b3 0x4fe2ad72 0xa202285f
+
+/-- 256-bit prefix of Ix 0.6 B2M16 hash of `IxOS.Net.NetResp`
+(matches `IXOS_NET_RESP_TYPE` in `IxOS/tender/ixos_net_abi.h` and `IxOS.Net.netRespTypeHash`). -/
+def netRespHash : Hash256 :=
+  Hash256.mk8 0x224b5dd6 0xa983ff28 0xd37a814f 0x41d728f7 0xe93d0bf4 0x82a581d9 0xc5c4b630 0x175c6b60
+
+/-- 256-bit prefix of Ix 0.6 B2M16 hash of `IxOS.NetResolver.DnsResolveReq`
+(matches `IXOS_DNS_RESOLVE_REQ_TYPE` in `IxOS/tender/ixos_net_abi.h` and
+`IxOS.NetResolver.dnsResolveReqTypeHash`). -/
+def dnsResolveReqHash : Hash256 :=
+  Hash256.mk8 0x38ba00a1 0x91973e73 0x890f4ba4 0x62669089 0xdb9b1b05 0x48763d18 0x152d2a13 0x8f9719b5
+
+/-- 256-bit prefix of Ix 0.6 B2M16 hash of `IxOS.NetResolver.DnsResolveResp`
+(matches `IXOS_DNS_RESOLVE_RESP_TYPE` in `IxOS/tender/ixos_net_abi.h` and
+`IxOS.NetResolver.dnsResolveRespTypeHash`). -/
+def dnsResolveRespHash : Hash256 :=
+  Hash256.mk8 0x4aff945a 0x2e910fd9 0xe34f2af3 0x390a4499 0x8c3dbb2e 0xb0bcfb00 0xd57846e4 0x0ef61e94
+
+/-- 256-bit prefix of Ix 0.6 B2M16 hash of `IxOS.NetCrypto.TlsProxyReq`
+(matches `IXOS_TLS_PROXY_REQ_TYPE` in `IxOS/tender/ixos_net_abi.h` and
+`IxOS.NetCrypto.tlsProxyReqTypeHash`). -/
+def tlsProxyReqHash : Hash256 :=
+  Hash256.mk8 0xef3cd0cc 0x5f727f4d 0x9d2c8d6d 0x8d34211e 0x8bd3a0eb 0xa58cdcf1 0x65ea94e0 0x2d042943
+
+/-- 256-bit prefix of Ix 0.6 B2M16 hash of `IxOS.NetCrypto.TlsProxyResp`
+(matches `IXOS_TLS_PROXY_RESP_TYPE` in `IxOS/tender/ixos_net_abi.h` and
+`IxOS.NetCrypto.tlsProxyRespTypeHash`). -/
+def tlsProxyRespHash : Hash256 :=
+  Hash256.mk8 0x9b49f946 0xaeecea59 0x7f3a2383 0x5698d642 0xede6d846 0x1fc144b5 0xbfe4d689 0x3f2e1072
+
+/-- 256-bit prefix of Ix 0.6 B2M16 hash of `IxOS.Gpu.GpuReq`
+(matches `IXOS_GPU_REQ_TYPE` in `IxOS/tender/ixos_gpu_abi.h` and `IxOS.Gpu.gpuReqTypeHash`). -/
+def gpuReqHash : Hash256 :=
+  Hash256.mk8 0xaa503c49 0x7d4d1927 0xa3d82be9 0x59c21348 0xf0fdd7a1 0x2c30f343 0x0ed41b8e 0x33ca25b0
+
+/-- 256-bit prefix of Ix 0.6 B2M16 hash of `IxOS.Gpu.GpuResp`
+(matches `IXOS_GPU_RESP_TYPE` in `IxOS/tender/ixos_gpu_abi.h` and `IxOS.Gpu.gpuRespTypeHash`). -/
+def gpuRespHash : Hash256 :=
+  Hash256.mk8 0xda1ac333 0x89461b0e 0xb92e4019 0xf1a9eccd 0x80a98f35 0x7d4ec1ab 0xa193c918 0x4b0c4185
 
 def natWordHash : Hash256 :=
   Hash256.mk8 0x00000000 0x0000f503 0x00000000 0x00000000 0x00000000 0x00000000 0x00000000 0x00000003
@@ -440,5 +486,34 @@ def storeDemoClientAddr : Hash256 :=
 /-- Well-known entrypoint address for the pure-Ix `MemFs` E2E test client actor. -/
 def memFsDemoClientAddr : Hash256 :=
   Hash256.mk8 0x00000000 0x0000f500 0x00000000 0x00000000 0x00000000 0x00000000 0x00000000 0x0000000b
+
+/-! ### Networking Service & App Entrypoint Hashes (`0x0000a801` / `0x0000a802`) -/
+
+def ixNetHttpClientAddr : Hash256 :=
+  Hash256.mk8 0x00000000 0x0000a801 0x00000000 0x00000000 0x00000000 0x00000000 0x00000000 0x00000001
+
+def ixNetHttpServerAddr : Hash256 :=
+  Hash256.mk8 0x00000000 0x0000a801 0x00000000 0x00000000 0x00000000 0x00000000 0x00000000 0x00000002
+
+def ixNetStreamSrcAddr : Hash256 :=
+  Hash256.mk8 0x00000000 0x0000a801 0x00000000 0x00000000 0x00000000 0x00000000 0x00000000 0x00000003
+
+def ixNetStreamSinkAddr : Hash256 :=
+  Hash256.mk8 0x00000000 0x0000a801 0x00000000 0x00000000 0x00000000 0x00000000 0x00000000 0x00000004
+
+def ixNetDnsClientAddr : Hash256 :=
+  Hash256.mk8 0x00000000 0x0000a801 0x00000000 0x00000000 0x00000000 0x00000000 0x00000000 0x00000005
+
+def ixNetCryptoAppAddr : Hash256 :=
+  Hash256.mk8 0x00000000 0x0000a801 0x00000000 0x00000000 0x00000000 0x00000000 0x00000000 0x00000006
+
+def ixDnsResolverAddr : Hash256 :=
+  Hash256.mk8 0x00000000 0x0000a802 0x00000000 0x00000000 0x00000000 0x00000000 0x00000000 0x00000001
+
+def ixCryptoProxyAddr : Hash256 :=
+  Hash256.mk8 0x00000000 0x0000a802 0x00000000 0x00000000 0x00000000 0x00000000 0x00000000 0x00000002
+
+def ixVirtNetAddr : Hash256 :=
+  Hash256.mk8 0x00000000 0x0000a802 0x00000000 0x00000000 0x00000000 0x00000000 0x00000000 0x00000003
 
 end IxOS.Abi

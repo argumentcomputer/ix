@@ -1,5 +1,6 @@
 import IxOS.Fs
 import IxOS.Abi
+import IxOS.Net
 
 /-!
 # `IxOS.Stream` — Typed Zero-Copy Streams & Concurrent Pipelines
@@ -9,15 +10,19 @@ stream endpoints (`StreamIn`, `StreamOut`), tail-recursive O(1)-stack byte trans
 streaming line grep with machine-checked chunk-invariance and idempotence proofs, and
 reusable pure-Ix pipeline actor drivers:
 
-- `runStreamMap`       — `StreamIn` → pure `ByteArray → ByteArray` transform → `StreamOut`
-- `runStreamPass`      — `StreamIn` → **zero-copy `PF_R` forwarding** → `StreamOut` (0 bytes copied!)
-- `runStreamStatsSink` — `StreamIn` → streaming `TextStats` verifier (`eof` byte & chunk check)
-- `runFsSource`        — attenuated `DirCap` → multi-chunk `StreamOut` producer
-- `runFsSink`          — `StreamIn` → attenuated `DirCap` multi-chunk writer (`EACCES` on RO!)
-- `runFsSourceDyn`     — `okCfg (StreamConfig.file path)` → attenuated `DirCap` → `StreamOut`
-- `runFsSinkDyn`       — `okCfg (StreamConfig.file path)` → `StreamIn` → attenuated `DirCap`
-- `runStreamGrepDyn`   — `okCfg (StreamConfig.pattern needle)` → chunk-invariant streaming line grep
-- `runStreamTee`       — `StreamIn` → **zero-copy `PF_R` 1→2 fan-out** (`ch1` & `ch2`, exact `ArenaId`!)
+- `runStreamMap`        — `StreamIn` → pure `ByteArray → ByteArray` transform → `StreamOut`
+- `runStreamPass`       — `StreamIn` → **zero-copy `PF_R` forwarding** → `StreamOut` (0 bytes copied!)
+- `runStreamStatsSink`  — `StreamIn` → streaming `TextStats` verifier (`eof` byte & chunk check)
+- `runFsSource`         — attenuated `DirCap` → multi-chunk `StreamOut` producer
+- `runFsSink`           — `StreamIn` → attenuated `DirCap` multi-chunk writer (`EACCES` on RO!)
+- `runFsSourceDyn`      — `okCfg (StreamConfig.file path)` → attenuated `DirCap` → `StreamOut`
+- `runFsSinkDyn`        — `okCfg (StreamConfig.file path)` → `StreamIn` → attenuated `DirCap`
+- `runStreamGrepDyn`    — `okCfg (StreamConfig.pattern needle)` → chunk-invariant streaming line grep
+- `runStreamTee`        — `StreamIn` → **zero-copy `PF_R` 1→2 fan-out** (`ch1` & `ch2`, exact `ArenaId`!)
+- `runNetTcpSource`     — attenuated `NetCap` (`ch0`/`ch1`) TCP socket → `StreamOut` (`ch2`)
+- `runNetTcpSourceSock` — already-connected `NetCap` `sockId` → `StreamOut` (`ch2`)
+- `runNetTcpSink`       — `StreamIn` (`ch2`) → attenuated `NetCap` (`ch0`/`ch1`) TCP writer
+- `runNetTcpSinkSock`   — `StreamIn` (`ch2`) → already-connected `NetCap` `sockId` TCP writer
 
 ## Why Typed Zero-Copy Streams Instead of Untyped Unix Pipes?
 - **Hardware-enforced `PF_R` zero-copy sharing:** Every `StreamMsg.chunk` lives in a single
@@ -986,5 +991,420 @@ def runStreamTee (st : TeeState) (ev : StreamActorEvent) : StreamActorStep TeeSt
     StreamActorStep.log 629 e 0 (TeeState.done e)
   | TeeState.done code =>
     StreamActorStep.exit code
+
+/-! ## 5. Pure-Ix Network ↔ Stream Bridge Drivers (Zero `NatLib`) -/
+
+/-- Dual-type actor event for Net ↔ Stream bridge stages (`runNetTcpSource`,
+`runNetTcpSourceSock`, `runNetTcpSink`, `runNetTcpSinkSock`; `ixos_actor_entry` tags `0..5`):
+- `recv 0` or `recv 2` delivers `okObj (msg : StreamMsg)` (`tag 2`)
+- `recv 1` delivers `okReply (rep : IxOS.Net.NetResp)` (`tag 4`)
+- startup `SpawnArg.frozen StreamConfig` delivers `okCfg (cfg : StreamConfig)` (`tag 5`) -/
+inductive NetBridgeActorEvent where
+  | init
+  | okWord  (val : UInt64)
+  | okObj   (msg : StreamMsg) (info : UInt64)
+  | err     (code : UInt64)
+  | okReply (rep : IxOS.Net.NetResp) (info : UInt64)
+  | okCfg   (cfg : IxOS.Abi.StreamConfig) (info : UInt64)
+
+/-- Dual-type actor step for Net ↔ Stream bridge stages (`ixos_actor_entry` tags `0..9`):
+- `sendNet` (`tag 3`): sends `IxOS.Net.NetReq` over a `NetCap` request channel (`ch0`)
+- `sendStream` (`tag 9`): sends `StreamMsg` over a `StreamOut` channel (`ch2`) -/
+inductive NetBridgeActorStep (S : Type) where
+  | exit       (code : UInt64)
+  | yield      (next : S)
+  | log        (code v0 v1 : UInt64) (next : S)
+  | sendNet    (chanIdx : UInt64) (val : IxOS.Net.NetReq) (next : S)
+  | sendOwned  (chanIdx : UInt64) (val : IxOS.Net.NetReq) (next : S)
+  | recv       (chanIdx : UInt64) (next : S)
+  | callWord   (slotIdx arg retOwned : UInt64) (next : S)
+  | callFrozen (slotIdx : UInt64) (val : IxOS.Net.NetResp) (retOwned : UInt64) (next : S)
+  | callOwned  (slotIdx : UInt64) (val : IxOS.Net.NetResp) (retOwned : UInt64) (next : S)
+  | sendStream (chanIdx : UInt64) (val : StreamMsg) (next : S)
+
+private def parsePortDecGo (acc : UInt64) : List UInt8 → Option UInt64
+  | [] => if u64Lt 0 acc then some acc else none
+  | b :: rest =>
+    let n := b.toUInt64
+    if u64Lt 47 n && u64Lt n 58 then
+      let next := acc * 10 + (n - 48)
+      if u64Lt next 65536 then parsePortDecGo next rest else none
+    else none
+
+/-- Parse a non-empty ASCII decimal TCP/UDP port strictly in `1..65535` (overflow-safe on
+every digit step, zero `NatLib`). Rejects empty input, non-digits, `0`, and any value `≥ 65536`. -/
+def parsePortDecStr (s : String) : Option UInt64 :=
+  match s.toByteArray.data.toList with
+  | [] => none
+  | bs => parsePortDecGo 0 bs
+
+private def dropBytesU64 (n : UInt64) : List UInt8 → List UInt8
+  | [] => []
+  | b :: rest =>
+    if u64Eq n 0 then b :: rest else dropBytesU64 (n - 1) rest
+
+/-- State machine for `runNetTcpSource` and `runNetTcpSourceSock` (`init` is nullary tag 0). -/
+inductive NetTcpSrcState where
+  | init
+  | waitConnectSend
+  | waitConnectResp
+  | waitRecvSend     (sockId totalBytes totalChunks : UInt64)
+  | waitRecvResp     (sockId totalBytes totalChunks : UInt64)
+  | waitRecvYield    (sockId totalBytes totalChunks : UInt64)
+  | waitChunkSend    (sockId totalBytes totalChunks : UInt64) (isEof : Bool)
+  | waitCloseSend    (totalBytes totalChunks : UInt64)
+  | waitCloseResp    (totalBytes totalChunks : UInt64)
+  | waitEofSend      (totalBytes totalChunks : UInt64)
+  | waitErrCloseSend (errno : UInt64)
+  | waitErrCloseResp (errno : UInt64)
+  | waitErrSend      (errno : UInt64)
+  | done             (code : UInt64)
+
+private def runNetTcpSourceStep (st : NetTcpSrcState) (ev : NetBridgeActorEvent) :
+    NetBridgeActorStep NetTcpSrcState :=
+  match st with
+  | NetTcpSrcState.init =>
+    NetBridgeActorStep.exit errInval
+  | NetTcpSrcState.waitConnectSend =>
+    match ev with
+    | NetBridgeActorEvent.okWord _ =>
+      NetBridgeActorStep.recv 1 NetTcpSrcState.waitConnectResp
+    | _ => NetBridgeActorStep.exit 81
+  | NetTcpSrcState.waitConnectResp =>
+    match ev with
+    | NetBridgeActorEvent.okReply r _ =>
+      match r with
+      | IxOS.Net.NetResp.okSocket sockId _ _ =>
+        NetBridgeActorStep.sendNet 0 (IxOS.Net.NetCap.recvReq sockId IxOS.Net.maxNetChunkBytes)
+          (NetTcpSrcState.waitRecvSend sockId 0 0)
+      | IxOS.Net.NetResp.err e =>
+        NetBridgeActorStep.sendStream 2 (StreamMsg.err e) (NetTcpSrcState.waitErrSend e)
+      | _ => NetBridgeActorStep.exit 82
+    | _ => NetBridgeActorStep.exit 83
+  | NetTcpSrcState.waitRecvSend sockId totalBytes totalChunks =>
+    match ev with
+    | NetBridgeActorEvent.okWord _ =>
+      NetBridgeActorStep.recv 1 (NetTcpSrcState.waitRecvResp sockId totalBytes totalChunks)
+    | _ => NetBridgeActorStep.exit 84
+  | NetTcpSrcState.waitRecvResp sockId totalBytes totalChunks =>
+    match ev with
+    | NetBridgeActorEvent.okReply r _ =>
+      match r with
+      | IxOS.Net.NetResp.okBytes eof data =>
+        let got := byteArrayLenU64 data
+        if u64Eq got 0 then
+          if u64Eq eof 1 then
+            NetBridgeActorStep.sendNet 0 (IxOS.Net.NetCap.closeReq sockId)
+              (NetTcpSrcState.waitCloseSend totalBytes totalChunks)
+          else
+            NetBridgeActorStep.yield (NetTcpSrcState.waitRecvYield sockId totalBytes totalChunks)
+        else
+          let totalBytes' := totalBytes + got
+          let totalChunks' := totalChunks + 1
+          let isEof := u64Eq eof 1
+          NetBridgeActorStep.sendStream 2 (StreamMsg.chunk totalChunks data)
+            (NetTcpSrcState.waitChunkSend sockId totalBytes' totalChunks' isEof)
+      | IxOS.Net.NetResp.err e =>
+        if u64Eq e IxOS.Net.errAgain then
+          NetBridgeActorStep.yield (NetTcpSrcState.waitRecvYield sockId totalBytes totalChunks)
+        else
+          NetBridgeActorStep.sendNet 0 (IxOS.Net.NetCap.closeReq sockId)
+            (NetTcpSrcState.waitErrCloseSend e)
+      | _ => NetBridgeActorStep.exit 85
+    | _ => NetBridgeActorStep.exit 86
+  | NetTcpSrcState.waitRecvYield sockId totalBytes totalChunks =>
+    NetBridgeActorStep.sendNet 0 (IxOS.Net.NetCap.recvReq sockId IxOS.Net.maxNetChunkBytes)
+      (NetTcpSrcState.waitRecvSend sockId totalBytes totalChunks)
+  | NetTcpSrcState.waitChunkSend sockId totalBytes totalChunks isEof =>
+    match ev with
+    | NetBridgeActorEvent.okWord _ =>
+      if isEof then
+        NetBridgeActorStep.sendNet 0 (IxOS.Net.NetCap.closeReq sockId)
+          (NetTcpSrcState.waitCloseSend totalBytes totalChunks)
+      else
+        NetBridgeActorStep.sendNet 0 (IxOS.Net.NetCap.recvReq sockId IxOS.Net.maxNetChunkBytes)
+          (NetTcpSrcState.waitRecvSend sockId totalBytes totalChunks)
+    | _ => NetBridgeActorStep.exit 32 -- EPIPE: downstream closed early
+  | NetTcpSrcState.waitCloseSend totalBytes totalChunks =>
+    match ev with
+    | NetBridgeActorEvent.okWord _ =>
+      NetBridgeActorStep.recv 1 (NetTcpSrcState.waitCloseResp totalBytes totalChunks)
+    | _ =>
+      NetBridgeActorStep.sendStream 2 (StreamMsg.eof totalBytes totalChunks)
+        (NetTcpSrcState.waitEofSend totalBytes totalChunks)
+  | NetTcpSrcState.waitCloseResp totalBytes totalChunks =>
+    NetBridgeActorStep.sendStream 2 (StreamMsg.eof totalBytes totalChunks)
+      (NetTcpSrcState.waitEofSend totalBytes totalChunks)
+  | NetTcpSrcState.waitEofSend totalBytes totalChunks =>
+    match ev with
+    | NetBridgeActorEvent.okWord _ =>
+      NetBridgeActorStep.log 650 totalBytes totalChunks (NetTcpSrcState.done 0)
+    | _ => NetBridgeActorStep.exit 32
+  | NetTcpSrcState.waitErrCloseSend e =>
+    match ev with
+    | NetBridgeActorEvent.okWord _ =>
+      NetBridgeActorStep.recv 1 (NetTcpSrcState.waitErrCloseResp e)
+    | _ =>
+      NetBridgeActorStep.sendStream 2 (StreamMsg.err e) (NetTcpSrcState.waitErrSend e)
+  | NetTcpSrcState.waitErrCloseResp e =>
+    NetBridgeActorStep.sendStream 2 (StreamMsg.err e) (NetTcpSrcState.waitErrSend e)
+  | NetTcpSrcState.waitErrSend e =>
+    NetBridgeActorStep.log 659 e 0 (NetTcpSrcState.done e)
+  | NetTcpSrcState.done code =>
+    NetBridgeActorStep.exit code
+
+/-- Reusable pure-Ix **`NetCap` TCP → `StreamOut` Source** bridge actor driver (zero `NatLib`):
+- `ch0` = `NetCap.reqChan` (`NetReq`), `ch1` = `NetCap.respChan` (`NetResp`),
+  `ch2` = `StreamOut` (`StreamMsg`)
+- Connects to `(ip4, port)` (when `port == 0`, reads a decimal port from startup
+  `okCfg (StreamConfig.file portStr)`), streams `NetResp.okBytes` chunks out as Monitor-typed
+  `PF_R` `StreamMsg.chunk` on `ch2`, yields cooperatively on `-EAGAIN (11)`, closes cleanly on
+  peer FIN (`eof == 1`), emits `StreamMsg.eof totalBytes totalChunks`, and logs
+  `tag=650 (totalBytes, totalChunks)` (or `tag=659 (errno, 0)` on error). -/
+def runNetTcpSource (ip4 port : UInt64) (st : NetTcpSrcState) (ev : NetBridgeActorEvent) :
+    NetBridgeActorStep NetTcpSrcState :=
+  match st with
+  | NetTcpSrcState.init =>
+    if u64Eq port 0 then
+      match ev with
+      | NetBridgeActorEvent.okCfg (StreamConfig.file portStr) _ =>
+        match parsePortDecStr portStr with
+        | some p =>
+          NetBridgeActorStep.sendNet 0 (IxOS.Net.NetCap.tcpConnectReq ip4 p)
+            NetTcpSrcState.waitConnectSend
+        | none => NetBridgeActorStep.exit errInval
+      | _ => NetBridgeActorStep.exit errInval
+    else
+      NetBridgeActorStep.sendNet 0 (IxOS.Net.NetCap.tcpConnectReq ip4 port)
+        NetTcpSrcState.waitConnectSend
+  | _ => runNetTcpSourceStep st ev
+
+/-- Reusable pure-Ix **`NetCap` Pre-Connected TCP `sockId` → `StreamOut` Source** bridge driver:
+same streaming loop as `runNetTcpSource`, starting directly from an already-connected `sockId`
+over `NetCap` (`ch0`, `ch1`) and emitting `StreamMsg.chunk` + `StreamMsg.eof` on `ch2`. -/
+def runNetTcpSourceSock (sockId : UInt64) (st : NetTcpSrcState) (ev : NetBridgeActorEvent) :
+    NetBridgeActorStep NetTcpSrcState :=
+  match st with
+  | NetTcpSrcState.init =>
+    NetBridgeActorStep.sendNet 0 (IxOS.Net.NetCap.recvReq sockId IxOS.Net.maxNetChunkBytes)
+      (NetTcpSrcState.waitRecvSend sockId 0 0)
+  | _ => runNetTcpSourceStep st ev
+
+/-- State machine for `runNetTcpSink` and `runNetTcpSinkSock` (`init` is nullary tag 0). -/
+inductive NetTcpSinkState where
+  | init
+  | waitConnectSend
+  | waitConnectResp
+  | waitStream          (sockId totalBytes totalChunks : UInt64)
+  | waitSendReq         (sockId : UInt64) (cur : ByteArray) (totalBytes totalChunks : UInt64)
+  | waitSendResp        (sockId : UInt64) (cur : ByteArray) (totalBytes totalChunks : UInt64)
+  | waitSendYield       (sockId : UInt64) (cur : ByteArray) (totalBytes totalChunks : UInt64)
+  | waitCloseSend       (totalBytes totalChunks : UInt64)
+  | waitCloseResp       (totalBytes totalChunks : UInt64)
+  | waitNetErrCloseSend (errno : UInt64)
+  | waitNetErrCloseResp (errno : UInt64)
+  | waitErrCloseSend    (errno : UInt64)
+  | waitErrCloseResp    (errno : UInt64)
+  | done                (code : UInt64)
+
+private def runNetTcpSinkStep (st : NetTcpSinkState) (ev : NetBridgeActorEvent) :
+    NetBridgeActorStep NetTcpSinkState :=
+  match st with
+  | NetTcpSinkState.init =>
+    NetBridgeActorStep.exit errInval
+  | NetTcpSinkState.waitConnectSend =>
+    match ev with
+    | NetBridgeActorEvent.okWord _ =>
+      NetBridgeActorStep.recv 1 NetTcpSinkState.waitConnectResp
+    | _ => NetBridgeActorStep.exit 81
+  | NetTcpSinkState.waitConnectResp =>
+    match ev with
+    | NetBridgeActorEvent.okReply r _ =>
+      match r with
+      | IxOS.Net.NetResp.okSocket sockId _ _ =>
+        NetBridgeActorStep.recv 2 (NetTcpSinkState.waitStream sockId 0 0)
+      | IxOS.Net.NetResp.err e =>
+        NetBridgeActorStep.log 663 e 0 (NetTcpSinkState.done e)
+      | _ => NetBridgeActorStep.exit 82
+    | _ => NetBridgeActorStep.exit 83
+  | NetTcpSinkState.waitStream sockId totalBytes totalChunks =>
+    match ev with
+    | NetBridgeActorEvent.okObj msg _ =>
+      match msg with
+      | StreamMsg.chunk _ data =>
+        NetBridgeActorStep.sendNet 0 (IxOS.Net.NetCap.sendReq sockId data)
+          (NetTcpSinkState.waitSendReq sockId data totalBytes totalChunks)
+      | StreamMsg.eof _ _ =>
+        NetBridgeActorStep.sendNet 0 (IxOS.Net.NetCap.closeReq sockId)
+          (NetTcpSinkState.waitCloseSend totalBytes totalChunks)
+      | StreamMsg.err e =>
+        NetBridgeActorStep.sendNet 0 (IxOS.Net.NetCap.closeReq sockId)
+          (NetTcpSinkState.waitErrCloseSend e)
+    | _ => NetBridgeActorStep.exit 85
+  | NetTcpSinkState.waitSendReq sockId cur totalBytes totalChunks =>
+    match ev with
+    | NetBridgeActorEvent.okWord _ =>
+      NetBridgeActorStep.recv 1 (NetTcpSinkState.waitSendResp sockId cur totalBytes totalChunks)
+    | _ => NetBridgeActorStep.exit 86
+  | NetTcpSinkState.waitSendResp sockId cur totalBytes totalChunks =>
+    match ev with
+    | NetBridgeActorEvent.okReply r _ =>
+      match r with
+      | IxOS.Net.NetResp.okSent n =>
+        let curLen := byteArrayLenU64 cur
+        if u64Lt n curLen then
+          let rem := ByteArray.mk (dropBytesU64 n cur.data.toList).toArray
+          NetBridgeActorStep.yield
+            (NetTcpSinkState.waitSendYield sockId rem (totalBytes + n) totalChunks)
+        else
+          NetBridgeActorStep.recv 2
+            (NetTcpSinkState.waitStream sockId (totalBytes + n) (totalChunks + 1))
+      | IxOS.Net.NetResp.err e =>
+        if u64Eq e IxOS.Net.errAgain then
+          NetBridgeActorStep.yield
+            (NetTcpSinkState.waitSendYield sockId cur totalBytes totalChunks)
+        else
+          NetBridgeActorStep.sendNet 0 (IxOS.Net.NetCap.closeReq sockId)
+            (NetTcpSinkState.waitNetErrCloseSend e)
+      | _ => NetBridgeActorStep.exit 87
+    | _ => NetBridgeActorStep.exit 88
+  | NetTcpSinkState.waitSendYield sockId cur totalBytes totalChunks =>
+    NetBridgeActorStep.sendNet 0 (IxOS.Net.NetCap.sendReq sockId cur)
+      (NetTcpSinkState.waitSendReq sockId cur totalBytes totalChunks)
+  | NetTcpSinkState.waitCloseSend totalBytes totalChunks =>
+    match ev with
+    | NetBridgeActorEvent.okWord _ =>
+      NetBridgeActorStep.recv 1 (NetTcpSinkState.waitCloseResp totalBytes totalChunks)
+    | _ => NetBridgeActorStep.log 660 totalBytes totalChunks (NetTcpSinkState.done 0)
+  | NetTcpSinkState.waitCloseResp totalBytes totalChunks =>
+    NetBridgeActorStep.log 660 totalBytes totalChunks (NetTcpSinkState.done 0)
+  | NetTcpSinkState.waitNetErrCloseSend e =>
+    match ev with
+    | NetBridgeActorEvent.okWord _ =>
+      NetBridgeActorStep.recv 1 (NetTcpSinkState.waitNetErrCloseResp e)
+    | _ => NetBridgeActorStep.log 663 e 0 (NetTcpSinkState.done e)
+  | NetTcpSinkState.waitNetErrCloseResp e =>
+    NetBridgeActorStep.log 663 e 0 (NetTcpSinkState.done e)
+  | NetTcpSinkState.waitErrCloseSend e =>
+    match ev with
+    | NetBridgeActorEvent.okWord _ =>
+      NetBridgeActorStep.recv 1 (NetTcpSinkState.waitErrCloseResp e)
+    | _ => NetBridgeActorStep.log 669 e 0 (NetTcpSinkState.done e)
+  | NetTcpSinkState.waitErrCloseResp e =>
+    NetBridgeActorStep.log 669 e 0 (NetTcpSinkState.done e)
+  | NetTcpSinkState.done code =>
+    NetBridgeActorStep.exit code
+
+/-- Reusable pure-Ix **`StreamIn` → `NetCap` TCP Writer Sink** bridge actor driver (zero `NatLib`):
+- `ch0` = `NetCap.reqChan` (`NetReq`), `ch1` = `NetCap.respChan` (`NetResp`),
+  `ch2` = `StreamIn` (`StreamMsg`, delivered as `okObj`)
+- Connects to `(ip4, port)` (when `port == 0`, reads a decimal port from startup
+  `okCfg (StreamConfig.file portStr)`), writes every `StreamMsg.chunk` over `NetCap` via
+  `NetReq.send` (handling partial TCP writes and `-EAGAIN (11)` via cooperative `yield`),
+  closes cleanly on `StreamMsg.eof`, and logs `tag=660 (totalBytes, totalChunks)` (or
+  `tag=663` on net error / `tag=669` on upstream `StreamMsg.err`). -/
+def runNetTcpSink (ip4 port : UInt64) (st : NetTcpSinkState) (ev : NetBridgeActorEvent) :
+    NetBridgeActorStep NetTcpSinkState :=
+  match st with
+  | NetTcpSinkState.init =>
+    if u64Eq port 0 then
+      match ev with
+      | NetBridgeActorEvent.okCfg (StreamConfig.file portStr) _ =>
+        match parsePortDecStr portStr with
+        | some p =>
+          NetBridgeActorStep.sendNet 0 (IxOS.Net.NetCap.tcpConnectReq ip4 p)
+            NetTcpSinkState.waitConnectSend
+        | none => NetBridgeActorStep.exit errInval
+      | _ => NetBridgeActorStep.exit errInval
+    else
+      NetBridgeActorStep.sendNet 0 (IxOS.Net.NetCap.tcpConnectReq ip4 port)
+        NetTcpSinkState.waitConnectSend
+  | _ => runNetTcpSinkStep st ev
+
+/-- Reusable pure-Ix **`StreamIn` → Pre-Connected `NetCap` TCP `sockId` Sink** bridge driver:
+reads `StreamMsg.chunk` from `StreamIn` (`ch2`) and writes every chunk over `NetCap` (`ch0`,
+`ch1`) via `NetReq.send` to an already-connected `sockId`, closing cleanly on `StreamMsg.eof`
+and logging `tag=660 (totalBytes, totalChunks)`. -/
+def runNetTcpSinkSock (sockId : UInt64) (st : NetTcpSinkState) (ev : NetBridgeActorEvent) :
+    NetBridgeActorStep NetTcpSinkState :=
+  match st with
+  | NetTcpSinkState.init =>
+    NetBridgeActorStep.recv 2 (NetTcpSinkState.waitStream sockId 0 0)
+  | _ => runNetTcpSinkStep st ev
+
+/-! ### Protocol Pin Agreement & Net ↔ Stream Bridge Proofs -/
+
+/-- `IxOS.Abi.netReqHash` matches `IxOS.Net.netReqTypeHash` bit-for-bit. -/
+theorem netReqHash_toDigest : IxOS.Abi.netReqHash.toDigest = IxOS.Net.netReqTypeHash := rfl
+
+/-- `IxOS.Abi.netRespHash` matches `IxOS.Net.netRespTypeHash` bit-for-bit. -/
+theorem netRespHash_toDigest : IxOS.Abi.netRespHash.toDigest = IxOS.Net.netRespTypeHash := rfl
+
+/-- `parsePortDecStr` rejects malformed huge inputs (zero `UInt64` wraparound), out-of-range
+`65536`, and `0`, while accepting valid ports `1..65535`. -/
+theorem parsePortDecStr_rejects_overflow_and_bounds :
+    parsePortDecStr "99999999999999999999" = none ∧
+    parsePortDecStr "65536" = none ∧
+    parsePortDecStr "0" = none ∧
+    parsePortDecStr "" = none ∧
+    parsePortDecStr "65535" = some 65535 ∧
+    parsePortDecStr "18088" = some 18088 := by
+  decide
+
+/-- Receiving `-EAGAIN` (`11`) in `runNetTcpSource` yields cooperatively with preserved state. -/
+theorem runNetTcpSource_eagain_yields (ip4 port sockId totalBytes totalChunks info : UInt64) :
+    runNetTcpSource ip4 port
+      (NetTcpSrcState.waitRecvResp sockId totalBytes totalChunks)
+      (NetBridgeActorEvent.okReply (IxOS.Net.NetResp.err IxOS.Net.errAgain) info) =
+    NetBridgeActorStep.yield
+      (NetTcpSrcState.waitRecvYield sockId totalBytes totalChunks) := rfl
+
+/-- Peer FIN (`eof = 1`, empty chunk) in `runNetTcpSource` closes the socket and then emits
+`StreamMsg.eof totalBytes totalChunks` on `StreamOut` (`ch2`). -/
+theorem runNetTcpSource_eof_closes_and_emits (ip4 port sockId totalBytes totalChunks info : UInt64) :
+    runNetTcpSource ip4 port
+      (NetTcpSrcState.waitRecvResp sockId totalBytes totalChunks)
+      (NetBridgeActorEvent.okReply (IxOS.Net.NetResp.okBytes 1 ByteArray.empty) info) =
+    NetBridgeActorStep.sendNet 0 (IxOS.Net.NetCap.closeReq sockId)
+      (NetTcpSrcState.waitCloseSend totalBytes totalChunks) ∧
+    runNetTcpSource ip4 port
+      (NetTcpSrcState.waitCloseResp totalBytes totalChunks)
+      (NetBridgeActorEvent.okReply (IxOS.Net.NetResp.okUnit 0) info) =
+    NetBridgeActorStep.sendStream 2 (StreamMsg.eof totalBytes totalChunks)
+      (NetTcpSrcState.waitEofSend totalBytes totalChunks) := ⟨rfl, rfl⟩
+
+/-- Receiving a `StreamMsg.chunk` on `StreamIn` (`ch2`) in `runNetTcpSink` sends that exact
+`ByteArray` over `NetCap` (`ch0`) via `NetReq.send`. -/
+theorem runNetTcpSink_chunk_sends_over_net
+    (ip4 port sockId seq totalBytes totalChunks info : UInt64) (data : ByteArray) :
+    runNetTcpSink ip4 port
+      (NetTcpSinkState.waitStream sockId totalBytes totalChunks)
+      (NetBridgeActorEvent.okObj (StreamMsg.chunk seq data) info) =
+    NetBridgeActorStep.sendNet 0 (IxOS.Net.NetCap.sendReq sockId data)
+      (NetTcpSinkState.waitSendReq sockId data totalBytes totalChunks) := rfl
+
+/-- Receiving `-EAGAIN` (`11`) on `NetReq.send` in `runNetTcpSink` yields cooperatively while
+retaining the unsent chunk `cur` for retry. -/
+theorem runNetTcpSink_eagain_yields
+    (ip4 port sockId totalBytes totalChunks info : UInt64) (cur : ByteArray) :
+    runNetTcpSink ip4 port
+      (NetTcpSinkState.waitSendResp sockId cur totalBytes totalChunks)
+      (NetBridgeActorEvent.okReply (IxOS.Net.NetResp.err IxOS.Net.errAgain) info) =
+    NetBridgeActorStep.yield
+      (NetTcpSinkState.waitSendYield sockId cur totalBytes totalChunks) := rfl
+
+/-- Receiving `StreamMsg.eof` in `runNetTcpSink` closes `sockId` cleanly and logs
+`(totalBytes, totalChunks)` with `tag=660`. -/
+theorem runNetTcpSink_eof_closes_and_logs
+    (ip4 port sockId eofBytes eofChunks totalBytes totalChunks info : UInt64) :
+    runNetTcpSink ip4 port
+      (NetTcpSinkState.waitStream sockId totalBytes totalChunks)
+      (NetBridgeActorEvent.okObj (StreamMsg.eof eofBytes eofChunks) info) =
+    NetBridgeActorStep.sendNet 0 (IxOS.Net.NetCap.closeReq sockId)
+      (NetTcpSinkState.waitCloseSend totalBytes totalChunks) ∧
+    runNetTcpSink ip4 port
+      (NetTcpSinkState.waitCloseResp totalBytes totalChunks)
+      (NetBridgeActorEvent.okReply (IxOS.Net.NetResp.okUnit 0) info) =
+    NetBridgeActorStep.log 660 totalBytes totalChunks (NetTcpSinkState.done 0) := ⟨rfl, rfl⟩
 
 end IxOS.Stream

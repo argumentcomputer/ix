@@ -1,4 +1,9 @@
 import IxOS.Abi
+import IxOS.Net
+import IxOS.NetResolver
+import IxOS.NetCrypto
+import IxOS.NetDnsActor
+import IxOS.NetBlake3
 
 /-!
 # `IxOS.Shell` — 100% Pure-Ix Capability-Native Shell & Content-Addressed Catalog/Store
@@ -9,27 +14,30 @@ Implements BOTH the unprivileged **Catalog/Store SIP** (`runCatalogActor`) and t
 
 ## Design & Invariants
 - **`IxCC`-native pure `Init` subset (zero `NatLib`):** Every string, decimal, hex, path,
-  tokenization, and `readdir` table formatter operates over `List UInt8` using branchless
-  `IxOS.Fs.{u8Eq, u64Eq, u64Lt}` and tail-recursive `UInt64` loops proved terminating via
-  `u64_sub_one_lt`. `String` construction carries erased `ByteArray.IsValidUTF8` proofs so
-  UTF-8 literals (such as `—`) are preserved verbatim with zero runtime validation cost.
+  tokenization, incremental BLAKE3 hasher, DNS wire codec, and `readdir` table formatter
+  operates over `List UInt8` using branchless `IxOS.Fs.{u8Eq, u64Eq, u64Lt}` and
+  tail-recursive `UInt64` loops proved terminating via `u64_sub_one_lt`. `String` construction
+  carries erased `ByteArray.IsValidUTF8` proofs so UTF-8 literals (such as `—`) are preserved
+  verbatim with zero runtime validation cost.
 - **Single-table packed ASCII templates (`PackStr` + `fmtMsg`):** Compile-time elaboration
   macros (`pk!`, `p!`, `pw!`) pack constant ASCII strings 8 chars per 56-bit immediate
-  `UInt64` (`< 2^63`). All 18 Catalog seed entries live in `catalogTablePack`, all Shell
+  `UInt64` (`< 2^63`). All 51 Catalog seed entries live in `catalogTablePack`, all Shell
   messages/templates/badges/errnos live in `shellMsgPack` (formatted with `'^'` substitution
   via `fmtMsg`), well-known `Hash256`s live in `wellKnownHashes`, and command dispatch scans
-  `cmdWordsPack`, keeping `ix_catalog.o` + `ix_shell.o` compact (`< 400 KiB` combined).
-- **Exact extended `ixos_actor_entry` ABI:** `ExtendedActorEvent` (`tags 0..7`) and
-  `ExtendedActorStep` (`tags 0..23`) match `IxOS/tender/tender.c` constructor-for-constructor.
-- **O(1)-arena streamed Store loading (> 64 KiB):** `runCatalogActor` streams `.ixsip`
-  packages in 4,093-byte chunks (`readStoreChunk`), and `runShellActor` clones each chunk
-  into its own writable heap before `recvChan` so each `PF_R` IPC arena is dropped
-  immediately (never holding > 1 `PF_R` arena regardless of binary size up to 2 MiB!).
-- **Least-privilege launching & concurrent zero-copy pipelines:** `run` defaults to an
-  attenuated read-only `DirCap` (or `--mock` virtual MockFS), enforces `lock` on `--rw`,
-  and `pipe` composes linear chains (`src -> xform* -> sink`), dynamic parameterized stages
-  (`ix-cat`, `ix-grep`, `ix-save-to` via `StreamConfig`), and zero-copy `PF_R` `tee` fan-out
-  (`-> tee sinkA , sinkB`) using 100% race-free backwards spawning.
+  `cmdWordsPack`, keeping `ix_catalog.o` + `ix_shell.o` compact.
+- **Exact extended `ixos_actor_entry` ABI:** `ExtendedActorEvent` (`tags 0..10`) and
+  `ExtendedActorStep` (`tags 0..39`, matching `FsServerStep` `0..38` plus `getExtChans = 39`
+  for optional `ch2`/`ch3` `NetCap` discovery) match `IxOS/tender/tender.c` constructor-for-constructor.
+- **100% backward compatibility:** When booted with ONLY `ch0=fsReq, ch1=fsResp` (no
+  `NetCap` channels bound in `getExtChans`), `Shell` sets `hasNet := false` and behaves
+  identically to the FS-only session.
+- **Interactive networking & TCP stream pipelines:** When `NetCap` is bound on `ch2`/`ch3`,
+  `Shell` supports `net-caps`, `http-get <port> <path>` (CR/LF header-injection guarded),
+  `dns <host> [port]` (reuses held `NetCap` without leaking cap slots or hardcoding port
+  ranges + RFC 1035 wire codec from `IxOS.NetDnsActor`),
+  `fetch-run <port> <expectedHash64> <entryHash64>` (O(1)-slab incremental `IxOS.NetBlake3`
+  verification before Monitor admission via `stageCodeChunk` + `spawnTyped`), and TCP
+  `pipe` stages (`ix-tcp-src <port>` / `ix-tcp-sink <port>` with per-port attenuated `NetCap`).
 -/
 
 set_option autoImplicit false
@@ -39,9 +47,9 @@ namespace IxOS.Shell
 open IxOS.Fs
 open IxOS.Abi
 
-/-! ## 1. Extended `ixos_actor_entry` Actor ABI (`tags 0..7` / `0..23`) -/
+/-! ## 1. Extended `ixos_actor_entry` Actor ABI (`tags 0..10` / `0..39`) -/
 
-/-- Extended actor event matching `IxOS/tender/tender.c` `ixos_actor_entry` (`evTag 0..7`). -/
+/-- Extended actor event matching `IxOS/tender/tender.c` `ixos_actor_entry` (`evTag 0..10`). -/
 inductive ExtendedActorEvent (Obj : Type) where
   | init
   | okWord    (val : UInt64)
@@ -51,44 +59,61 @@ inductive ExtendedActorEvent (Obj : Type) where
   | okCfg     (cfg : StreamConfig) (info : UInt64)
   | okBytes   (bs : ByteArray) (info : UInt64)
   | okCatResp (resp : CatalogResp) (info : UInt64)
+  | okNetResp (rep : IxOS.Net.NetResp) (info : UInt64)
+  | okDnsResp (rep : IxOS.NetResolver.DnsResolveResp) (info : UInt64)
+  | okTlsResp (rep : IxOS.NetCrypto.TlsProxyResp) (info : UInt64)
 
-/-- Extended actor step matching `IxOS/tender/tender.c` `ixos_actor_entry` (`tag 0..27`
-in exact constructor order). -/
-inductive ExtendedActorStep (S A B : Type) where
-  | exit              (code : UInt64)
-  | yield             (next : S)
-  | log               (code v0 v1 : UInt64) (next : S)
-  | sendFrozen        (chanIdx : UInt64) (val : A) (next : S)
-  | sendOwned         (chanIdx : UInt64) (val : A) (next : S)
-  | recv              (chanIdx : UInt64) (next : S)
-  | callWord          (slotIdx arg retOwned : UInt64) (next : S)
-  | callFrozen        (slotIdx : UInt64) (val : B) (retOwned : UInt64) (next : S)
-  | callOwned         (slotIdx : UInt64) (val : B) (retOwned : UInt64) (next : S)
-  | sendStream        (chanIdx : UInt64) (val : A) (next : S)
-  | consoleReadLine   (next : S)
-  | consoleWrite      (text : String) (next : S)
-  | lookupEntry       (target : Hash256) (next : S)
-  | readStoreChunk    (name : String) (offset : UInt64) (next : S)
-  | loadCodeChunks    (chunks : List ByteArray) (next : S)
-  | openChan          (typeHash : Hash256) (cap : UInt64) (next : S)
-  | killSip           (sid : UInt64) (next : S)
-  | spawnTyped        (target : Hash256) (args : List DynSpawnArg) (next : S)
-  | callPureFrozen    (target argType retType : Hash256) (val : FsResp) (next : S)
-  | sendChan          (cid : UInt64) (typeHash : Hash256) (val : A) (next : S)
-  | recvChan          (cid : UInt64) (typeHash : Hash256) (evTag : UInt64) (next : S)
-  | spawnRaw          (target : Hash256) (a0 a1 a2 : UInt64) (next : S)
-  | sendCatChan       (cid : UInt64) (typeHash : Hash256) (val : CatalogReq) (next : S)
-  | getBootInfo       (next : S)
-  | stageCodeChunk    (chunk : ByteArray) (flags : UInt64) (next : S)
-  | dropCaps          (mask : UInt64) (next : S)
-  | queryMonitorStats (next : S)
-  | spawnTypedCaps    (target : Hash256) (capMask : UInt64) (args : List DynSpawnArg) (next : S)
+/-- Extended actor step matching `IxOS/tender/tender.c` `ixos_actor_entry` (`tag 0..39`
+in exact constructor order: `0..38` align with `IxOS.FsAbi.FsServerStep`, and `39` is
+`getExtChans`). -/
+inductive ExtendedActorStep (S A B C : Type) where
+  | exit              (code : UInt64)                                                           -- 0
+  | yield             (next : S)                                                                -- 1
+  | log               (code v0 v1 : UInt64) (next : S)                                          -- 2
+  | sendFrozen        (chanIdx : UInt64) (val : A) (next : S)                                   -- 3
+  | sendOwned         (chanIdx : UInt64) (val : A) (next : S)                                   -- 4
+  | recv              (chanIdx : UInt64) (next : S)                                             -- 5
+  | callWord          (slotIdx arg retOwned : UInt64) (next : S)                                -- 6
+  | callFrozen        (slotIdx : UInt64) (val : B) (retOwned : UInt64) (next : S)               -- 7
+  | callOwned         (slotIdx : UInt64) (val : B) (retOwned : UInt64) (next : S)               -- 8
+  | sendStream        (chanIdx : UInt64) (val : C) (next : S)                                   -- 9
+  | consoleReadLine   (next : S)                                                                -- 10
+  | consoleWrite      (text : String) (next : S)                                                -- 11
+  | lookupEntry       (target : Hash256) (next : S)                                             -- 12
+  | readStoreChunk    (name : String) (offset : UInt64) (next : S)                              -- 13
+  | loadCodeChunks    (chunks : List ByteArray) (next : S)                                      -- 14
+  | openChan          (typeHash : Hash256) (cap : UInt64) (next : S)                            -- 15
+  | killSip           (sid : UInt64) (next : S)                                                 -- 16
+  | spawnTyped        (target : Hash256) (args : List DynSpawnArg) (next : S)                   -- 17
+  | callPureFrozen    (target argType retType : Hash256) (val : FsResp) (next : S)              -- 18
+  | sendChan          (cid : UInt64) (typeHash : Hash256) (val : C) (next : S)                  -- 19
+  | recvChan          (cid : UInt64) (typeHash : Hash256) (evTag : UInt64) (next : S)           -- 20
+  | spawnRaw          (target : Hash256) (a0 a1 a2 : UInt64) (next : S)                         -- 21
+  | sendCatChan       (cid : UInt64) (typeHash : Hash256) (val : CatalogReq) (next : S)         -- 22
+  | getBootInfo       (next : S)                                                                -- 23
+  | stageCodeChunk    (chunk : ByteArray) (flags : UInt64) (next : S)                           -- 24
+  | dropCaps          (mask : UInt64) (next : S)                                                -- 25
+  | queryMonitorStats (next : S)                                                                -- 26
+  | spawnTypedCaps    (target : Hash256) (capMask : UInt64) (args : List DynSpawnArg) (next : S) -- 27
+  | recvAnyChan       (cids : List UInt64) (typeHash : Hash256) (evTag : UInt64) (next : S)     -- 28
+  | openChanPeer      (viaCid senderIsCaller : UInt64) (typeHash : Hash256) (cap : UInt64)
+                      (next : S)                                                                -- 29
+  | freezeVal         (typeHash : Hash256) (val : A) (next : S)                                 -- 30
+  | hostFsStat        (path : String) (next : S)                                                -- 31
+  | hostFsRead        (path : String) (offset len : UInt64) (next : S)                          -- 32
+  | hostFsWrite       (path : String) (offset flags : UInt64) (data : ByteArray) (next : S)     -- 33
+  | hostFsReaddir     (path : String) (next : S)                                                -- 34
+  | hostFsMkdir       (path : String) (next : S)                                                -- 35
+  | hostFsUnlink      (path : String) (isDir : UInt64) (next : S)                               -- 36
+  | hostFsRename      (oldPath newPath : String) (next : S)                                     -- 37
+  | getChanId         (idx : UInt64) (next : S)                                                 -- 38
+  | getExtChans       (next : S)                                                                -- 39
 
 abbrev CatalogEvent := ExtendedActorEvent CatalogReq
 abbrev ShellEvent   := ExtendedActorEvent FsReq
 
-abbrev CatalogStep (S : Type) := ExtendedActorStep S CatalogResp FsResp
-abbrev ShellStep   (S : Type) := ExtendedActorStep S FsReq FsResp
+abbrev CatalogStep (S : Type) := ExtendedActorStep S CatalogResp FsResp IxOS.Net.NetReq
+abbrev ShellStep   (S : Type) := ExtendedActorStep S FsReq FsResp IxOS.Net.NetReq
 
 /-! ## 2. Pure-Ix `IxCC`-Safe List, String, Packed ASCII, Decimal, Hex64 & Path Helpers -/
 
@@ -834,6 +859,8 @@ private def shellMsgPack : PackStr := pk!"EPERM~ENOENT~ENOMEM~EACCES~EEXIST~ENOT
             run <app|hash64> [--ro [dir] | --rw [dir] | --mock] [args...]
   Streams:  pipe <src> [arg] -> <mid> [arg] [-> ...] [--ro [dir] | --rw [dir]]
             pipe <src> [arg] [-> <xfm> [arg]] -> tee <sinkA> [a] , <sinkB> [b] [--rw]
+  Net:      net-caps | http-get <port> <path> | dns <host> [port]
+            fetch-run <port> <expectedHash64> <entryHash64>
 ~~.~/~, ~
 ~ERR#^~  dir          -  ^/
 ~  file  ^B  ^
@@ -938,6 +965,26 @@ private def shellMsgPack : PackStr := pk!"EPERM~ENOENT~ENOMEM~EACCES~EEXIST~ENOT
 ~  error: stage '^' received unexpected extra argument
 ~  error: pipeline stage has too many arguments
 ~  error: invalid numeric argument for '^'
+~[ix:tcp-src]  ~[ix:tcp-sink] ~NetCap(tcp-listen) + StreamConfig -> StreamOut
+~StreamIn + StreamConfig -> NetCap(tcp-connect)
+~EAGAIN~EMFILE~EADDRINUSE~ECONNRESET~ETIMEDOUT~ECONNREFUSED~  net: no NetCap attached to shell session
+~    net.cap  = chans=(^,^) proto=IxCC.NetReq/NetResp (use 'net-caps')
+~  NetCap: backend=^ allowMask=^ (^) ports=[^..^] sockets=^/^
+~none~linux-sock~virtio-net~tcp-connect~tcp-listen~udp~external~ipv6~  usage: http-get <port> <path>
+~  usage: dns <host> [port]
+~  usage: fetch-run <port> <expectedHash64> <entryHash64>
+~  error: Net IPC failed
+~net-caps~http-get~dns~fetch-run~localhost~^  [http-get 127.0.0.1:^ ^ -> ^B]
+~  dns failed: invalid domain name '^'
+~  dns ^ -> ^ (ttl=^s)
+~  dns ^ -> NXDOMAIN
+~  dns ^ rejected: malformed response or compression loop
+~  [fetch-run] failed: empty TCP payload
+~  [fetch-run] BLAKE3 mismatch: expected ^ got ^ (rejected before admit)
+~  [fetch-run] BLAKE3 verified (^B in ^ chunks) -> code=^
+~  [fetch-run] Monitor admission failed
+~<remote>~  error: invalid TCP port '^' for stage '^'
+~  cannot mint ^ NetCap: ^
 "
 
 private def fmtSplitRev (args : List String) (curRev : List UInt8) (acc : List String) :
@@ -1109,23 +1156,430 @@ private def mDescFsPair      : UInt64 := 176
 def mStageExtraArg           : UInt64 := 177
 def mStageTooManyArgs        : UInt64 := 178
 def mBadComputeArg           : UInt64 := 179
+private def mBadgeNetSrc      : UInt64 := 180
+private def mBadgeNetSink     : UInt64 := 181
+private def mDescNetSrc       : UInt64 := 182
+private def mDescNetSink      : UInt64 := 183
+private def mErrAgain         : UInt64 := 184
+private def mErrMfile         : UInt64 := 185
+private def mErrAddrInUse     : UInt64 := 186
+private def mErrConnReset     : UInt64 := 187
+private def mErrTimedOut      : UInt64 := 188
+private def mErrConnRefused   : UInt64 := 189
+private def mNoNetCap         : UInt64 := 190
+private def mCapsNetLine      : UInt64 := 191
+private def mNetCapsFmt       : UInt64 := 192
+private def mNetBackendNone   : UInt64 := 193
+private def mNetBackendLinux  : UInt64 := 194
+private def mNetBackendVirt   : UInt64 := 195
+private def mBitTcpConn       : UInt64 := 196
+private def mBitTcpList       : UInt64 := 197
+private def mBitUdp           : UInt64 := 198
+private def mBitExt           : UInt64 := 199
+private def mBitIpv6          : UInt64 := 200
+private def mUseHttpGet       : UInt64 := 201
+private def mUseDns           : UInt64 := 202
+private def mUseFetchRun      : UInt64 := 203
+private def mErrNetIpc        : UInt64 := 204
+private def mOpNetCaps        : UInt64 := 205
+private def mOpHttpGet        : UInt64 := 206
+private def mOpDns            : UInt64 := 207
+private def mOpFetchRun       : UInt64 := 208
+private def mLocalhost        : UInt64 := 209
+private def mHttpFooterFmt    : UInt64 := 210
+private def mDnsBadNameFmt    : UInt64 := 211
+private def mDnsOkAFmt        : UInt64 := 212
+private def mDnsNxFmt         : UInt64 := 213
+private def mDnsBadPktFmt     : UInt64 := 214
+private def mFetchEmpty       : UInt64 := 215
+private def mFetchMismatchFmt : UInt64 := 216
+private def mFetchAdmitFmt    : UInt64 := 217
+private def mFetchAdmitFail   : UInt64 := 218
+private def mFetchRunLabel    : UInt64 := 219
+private def mBadPipePortFmt   : UInt64 := 220
+private def mMintNetPipeFmt   : UInt64 := 221
 
 private def errnoNameGo (f : Step2) (e : UInt64) : String :=
   match f with
   | Step2.stop =>
-    if u64Eq e 1       then shellMsg 0
-    else if u64Eq e 2  then shellMsg 1
-    else if u64Eq e 12 then shellMsg 2
-    else if u64Eq e 13 then shellMsg 3
-    else if u64Eq e 17 then shellMsg 4
-    else if u64Eq e 20 then shellMsg 5
-    else if u64Eq e 21 then shellMsg 6
-    else if u64Eq e 22 then shellMsg 7
-    else if u64Eq e 32 then shellMsg 8
-    else if u64Eq e 39 then shellMsg 9
-    else if u64Eq e 40 then shellMsg 10
+    if u64Eq e 1        then shellMsg 0
+    else if u64Eq e 2   then shellMsg 1
+    else if u64Eq e 11  then shellMsg mErrAgain
+    else if u64Eq e 12  then shellMsg 2
+    else if u64Eq e 13  then shellMsg 3
+    else if u64Eq e 17  then shellMsg 4
+    else if u64Eq e 20  then shellMsg 5
+    else if u64Eq e 21  then shellMsg 6
+    else if u64Eq e 22  then shellMsg 7
+    else if u64Eq e 24  then shellMsg mErrMfile
+    else if u64Eq e 32  then shellMsg 8
+    else if u64Eq e 39  then shellMsg 9
+    else if u64Eq e 40  then shellMsg 10
+    else if u64Eq e 98  then shellMsg mErrAddrInUse
+    else if u64Eq e 104 then shellMsg mErrConnReset
+    else if u64Eq e 110 then shellMsg mErrTimedOut
+    else if u64Eq e 111 then shellMsg mErrConnRefused
     else fmtMsg mErrHash [u64ToDecStr e]
   | Step2.go _ s => let r := errnoNameGo s e; strAppend r r
+
+private def parsePortArgGo (f : Step2) (s : String) : Option UInt64 :=
+  match f with
+  | Step2.stop =>
+    let bs := bytesOfStr s
+    if u64Lt 5 (listLenU64 bs) then none
+    else match parseU64Bytes bs with
+      | some p => if u64Lt 0 p && u64Lt p 65536 then some p else none
+      | none => none
+  | Step2.go _ next =>
+    match parsePortArgGo next s with
+    | some v => some (v ^^^ 1)
+    | none => none
+
+private def parsePortArg (s : String) : Option UInt64 :=
+  parsePortArgGo Step2.stop s
+
+private def dropBytesU64 (n : UInt64) : List UInt8 → List UInt8
+  | [] => []
+  | b :: rest => if u64Eq n 0 then b :: rest else dropBytesU64 (n - 1) rest
+
+private def formatIpv4Go (f : Step2) (ip4 : UInt64) : String :=
+  match f with
+  | Step2.stop =>
+    let dot := shellMsg mDot
+    strConcat
+      [ u64ToDecStr ((ip4 >>> 24) &&& 0xFF), dot,
+        u64ToDecStr ((ip4 >>> 16) &&& 0xFF), dot,
+        u64ToDecStr ((ip4 >>> 8)  &&& 0xFF), dot,
+        u64ToDecStr (ip4 &&& 0xFF) ]
+  | Step2.go _ s => let r := formatIpv4Go s ip4; strAppend r r
+
+/-- Format a host-byte-order 32-bit IPv4 `UInt64` as dotted decimal (zero `NatLib`). -/
+def formatIpv4 (ip4 : UInt64) : String :=
+  formatIpv4Go Step2.stop ip4
+
+private def formatNetBackend (k : UInt64) : String :=
+  if u64Eq k 0 then shellMsg mNetBackendNone
+  else if u64Eq k 1 then shellMsg mNetBackendLinux
+  else if u64Eq k 2 then shellMsg mNetBackendVirt
+  else u64ToDecStr k
+
+private def appendMaskBit (mask bit mId : UInt64) (acc : List String) : List String :=
+  if u64Eq (mask &&& bit) 0 then acc
+  else
+    match acc with
+    | [] => [shellMsg mId]
+    | _ :: _ => shellMsg mId :: shellMsg mComma :: acc
+
+private def formatNetMaskGo (f : Step2) (mask : UInt64) : String :=
+  match f with
+  | Step2.stop =>
+    let ps0 := appendMaskBit mask IxOS.Net.capTcpConnect mBitTcpConn []
+    let ps1 := appendMaskBit mask IxOS.Net.capTcpListen  mBitTcpList ps0
+    let ps2 := appendMaskBit mask IxOS.Net.capUdp        mBitUdp     ps1
+    let ps3 := appendMaskBit mask IxOS.Net.capExternal   mBitExt     ps2
+    let ps4 := appendMaskBit mask IxOS.Net.capIpv6       mBitIpv6    ps3
+    match ps4 with
+    | [] => shellMsg mNetBackendNone
+    | _ :: _ => strConcat (listRev ps4)
+  | Step2.go _ s => let r := formatNetMaskGo s mask; strAppend r r
+
+private def formatNetMask (mask : UInt64) : String :=
+  formatNetMaskGo Step2.stop mask
+
+/-- O(1)-slab incremental BLAKE3-256 streaming hasher (zero `NatLib`), matching
+`IxOS.NetBlake3.blake3HashList` bit-for-bit while buffering at most 1,024 bytes. -/
+structure StreamB3 where
+  bufRev   : List UInt8
+  bufLen   : UInt64
+  chunkIdx : UInt64
+  stack    : List IxOS.NetBlake3.CV
+
+def StreamB3.empty : StreamB3 :=
+  { bufRev := [], bufLen := 0, chunkIdx := 0, stack := [] }
+
+private def b3CompressGo (f : Step2) (cv : IxOS.NetBlake3.CV) (m : IxOS.NetBlake3.Block16)
+    (blockLen : UInt32) (counter : UInt64) (flags : UInt32) : IxOS.NetBlake3.CV :=
+  match f with
+  | Step2.stop => IxOS.NetBlake3.compressCV cv m blockLen counter flags
+  | Step2.go _ s =>
+    let a := b3CompressGo s cv m blockLen counter flags
+    { a with w0 := a.w0 ^^^ 1 }
+
+private def b3OutCv (out : IxOS.NetBlake3.Blake3Output) (extraFlags : UInt32) :
+    IxOS.NetBlake3.CV :=
+  b3CompressGo Step2.stop out.cv out.block out.blockLen out.counter (out.flags ||| extraFlags)
+
+private def b3ChunkOutGo (f : Step2) (idx : UInt64) (bs : List UInt8) :
+    IxOS.NetBlake3.Blake3Output :=
+  match f with
+  | Step2.stop =>
+    (IxOS.NetBlake3.chunkOutput
+      (IxOS.NetBlake3.chunkState IxOS.NetBlake3.blake3IV idx 0) bs).1
+  | Step2.go _ s =>
+    let a := b3ChunkOutGo s idx bs
+    { a with counter := a.counter ^^^ 1 }
+
+private def b3MergeStack (total : UInt64) (newCv : IxOS.NetBlake3.CV) :
+    List IxOS.NetBlake3.CV → List IxOS.NetBlake3.CV
+  | [] => [newCv]
+  | left :: rest =>
+    if u64Eq (total &&& 1) 0 then
+      let merged := b3OutCv (IxOS.NetBlake3.parentOutput IxOS.NetBlake3.blake3IV 0 left newCv) 0
+      b3MergeStack (total >>> 1) merged rest
+    else
+      newCv :: left :: rest
+
+private def b3FinalizeStack (out : IxOS.NetBlake3.Blake3Output) :
+    List IxOS.NetBlake3.CV → IxOS.NetBlake3.Blake3Output
+  | [] => out
+  | left :: rest =>
+    let rightCv := b3OutCv out 0
+    b3FinalizeStack (IxOS.NetBlake3.parentOutput IxOS.NetBlake3.blake3IV 0 left rightCv) rest
+
+private def bswap32ToU64 (w : UInt32) : UInt64 :=
+  let u := w.toUInt64
+  ((u &&& 0xFF) <<< 24) |||
+  (((u >>> 8) &&& 0xFF) <<< 16) |||
+  (((u >>> 16) &&& 0xFF) <<< 8) |||
+  ((u >>> 24) &&& 0xFF)
+
+private def b3CvToHash256 (cv : IxOS.NetBlake3.CV) : Hash256 :=
+  Hash256.mk8
+    (bswap32ToU64 cv.w0) (bswap32ToU64 cv.w1) (bswap32ToU64 cv.w2) (bswap32ToU64 cv.w3)
+    (bswap32ToU64 cv.w4) (bswap32ToU64 cv.w5) (bswap32ToU64 cv.w6) (bswap32ToU64 cv.w7)
+
+private def streamB3FeedList (st : StreamB3) : List UInt8 → StreamB3
+  | [] => st
+  | b :: rest =>
+    if u64Eq st.bufLen 1024 then
+      let out := b3ChunkOutGo Step2.stop st.chunkIdx (listRev st.bufRev)
+      let cv := b3OutCv out 0
+      let nextIdx := st.chunkIdx + 1
+      let stack' := b3MergeStack nextIdx cv st.stack
+      streamB3FeedList { bufRev := [b], bufLen := 1, chunkIdx := nextIdx, stack := stack' } rest
+    else
+      streamB3FeedList { st with bufRev := b :: st.bufRev, bufLen := st.bufLen + 1 } rest
+
+private def streamB3FeedGo (f : Step2) (st : StreamB3) (bs : List UInt8) : StreamB3 :=
+  match f with
+  | Step2.stop => streamB3FeedList st bs
+  | Step2.go _ s => streamB3FeedGo s (streamB3FeedGo s st bs) bs
+
+/-- Feed a byte chunk into the O(1)-slab incremental BLAKE3-256 hasher (out-of-line). -/
+def streamB3Feed (st : StreamB3) (bs : List UInt8) : StreamB3 :=
+  streamB3FeedGo Step2.stop st bs
+
+private def streamB3FinalizeGo (f : Step2) (st : StreamB3) : Hash256 :=
+  match f with
+  | Step2.stop =>
+    let out := b3ChunkOutGo Step2.stop st.chunkIdx (listRev st.bufRev)
+    let rootOut := b3FinalizeStack out st.stack
+    b3CvToHash256 (b3OutCv rootOut IxOS.NetBlake3.flagRoot)
+  | Step2.go _ s =>
+    let a := streamB3FinalizeGo s st
+    { a with h0 := a.h0 ^^^ 1 }
+
+/-- Finalize the incremental BLAKE3-256 hasher into a big-endian 32-bit-lane `Hash256`
+matching `parseHashHex` and `hashFullStr`. -/
+def streamB3Finalize (st : StreamB3) : Hash256 :=
+  streamB3FinalizeGo Step2.stop st
+
+/-! ### Compact Tail-Recursive RFC 1035 `A`-Record Codec (Zero Unrolling, Zero `NatLib`) -/
+
+private def dnsEncodeLabelsRev (curRev : List UInt8) (curLen wireLen : UInt64)
+    (outRev : List UInt8) : List UInt8 → Option (List UInt8)
+  | [] =>
+    if u64Eq curLen 0 then
+      if u64Lt 0 wireLen && u64Lt wireLen 255 then some ((0 : UInt8) :: outRev) else none
+    else if u64Lt curLen 64 && u64Lt (wireLen + curLen + 1) 255 then
+      some ((0 : UInt8) :: listApp curRev (curLen.toUInt8 :: outRev))
+    else none
+  | b :: rest =>
+    if u8Eq b 46 then
+      if u64Lt 0 curLen && u64Lt curLen 64 && u64Lt (wireLen + curLen + 1) 255 then
+        dnsEncodeLabelsRev [] 0 (wireLen + curLen + 1)
+          (listApp curRev (curLen.toUInt8 :: outRev)) rest
+      else none
+    else if u8Eq b 0 then none
+    else if u64Lt curLen 63 then
+      dnsEncodeLabelsRev (b :: curRev) (curLen + 1) wireLen outRev rest
+    else none
+
+private def shellEncodeDnsQueryAGo (f : Step2) (txId : UInt64) (host : String) : Option ByteArray :=
+  match f with
+  | Step2.stop =>
+    let hdrRev : List UInt8 :=
+      [ 0, 0, 0, 0, 0, 0, 1, 0, 0, 1,
+        (txId &&& 0xFF).toUInt8, ((txId >>> 8) &&& 0xFF).toUInt8 ]
+    match dnsEncodeLabelsRev [] 0 0 hdrRev (bytesOfStr host) with
+    | none => none
+    | some nameRev =>
+      let fullRev : List UInt8 := 1 :: 0 :: 1 :: 0 :: nameRev
+      some (ByteArray.mk (listRev fullRev).toArray)
+  | Step2.go _ s =>
+    match shellEncodeDnsQueryAGo s txId host with
+    | some ba => some (ByteArray.mk ba.data)
+    | none => none
+
+/-- Compact zero-`NatLib` RFC 1035 recursive `IN A` query encoder matching
+`IxOS.NetDnsActor.encodeDnsQueryWire` (kept out-of-line for tiny `ix_shell.o`). -/
+def shellEncodeDnsQueryA (txId : UInt64) (host : String) : Option ByteArray :=
+  shellEncodeDnsQueryAGo Step2.stop txId host
+
+private def readBe16 (bs : List UInt8) : Option (UInt64 × List UInt8) :=
+  match bs with
+  | b0 :: b1 :: rest => some (((b0.toUInt64 <<< 8) ||| b1.toUInt64), rest)
+  | _ => none
+
+private def readBe32 (bs : List UInt8) : Option (UInt64 × List UInt8) :=
+  match bs with
+  | b0 :: b1 :: b2 :: b3 :: rest =>
+    some (((b0.toUInt64 <<< 24) ||| (b1.toUInt64 <<< 16) |||
+           (b2.toUInt64 <<< 8)  |||  b3.toUInt64), rest)
+  | _ => none
+
+private inductive DnsSkipAct where
+  | err
+  | done (nextOff : UInt64)
+  | cont (cur wireLen minJump : UInt64) (savedNext : Option UInt64)
+
+private def dnsSkipNameStep (pkt : List UInt8) (pktLen cur wireLen minJump : UInt64)
+    (savedNext : Option UInt64) : DnsSkipAct :=
+  if !u64Lt cur pktLen then DnsSkipAct.err
+  else match dropBytesU64 cur pkt with
+    | [] => DnsSkipAct.err
+    | b0 :: rest =>
+      let b0u := b0.toUInt64
+      let tag := b0u &&& 0xC0
+      if u64Eq tag 0xC0 then
+        match rest with
+        | [] => DnsSkipAct.err
+        | b1 :: _ =>
+          let ptr := ((b0u &&& 0x3F) <<< 8) ||| b1.toUInt64
+          if u64Lt ptr pktLen && u64Lt ptr cur && u64Lt ptr minJump then
+            let saved' := match savedNext with | some o => some o | none => some (cur + 2)
+            DnsSkipAct.cont ptr wireLen ptr saved'
+          else DnsSkipAct.err
+      else if !u64Eq tag 0 then DnsSkipAct.err
+      else if u64Eq b0u 0 then
+        if u64Lt wireLen 255 then
+          match savedNext with | some o => DnsSkipAct.done o | none => DnsSkipAct.done (cur + 1)
+        else DnsSkipAct.err
+      else
+        let step := 1 + b0u
+        if !u64Lt (pktLen - cur) step && u64Lt (wireLen + step) 255 then
+          DnsSkipAct.cont (cur + step) (wireLen + step) minJump savedNext
+        else DnsSkipAct.err
+
+/-- Tail-recursive RFC 1035 §4.1.4 name skipper (structurally recursive on `fuel := pkt`,
+zero `WellFounded.fix`, zero `NatLib`, zero unrolling) with strict backward-pointer
+monotonicity (`ptr < pktLen ∧ ptr < cur ∧ ptr < minJump`, tightening `minJump := ptr`). -/
+private def dnsSkipNameLoop (pkt : List UInt8) (pktLen cur wireLen minJump : UInt64)
+    (savedNext : Option UInt64) : List UInt8 → Option UInt64
+  | [] => none
+  | _ :: fuelRest =>
+    match dnsSkipNameStep pkt pktLen cur wireLen minJump savedNext with
+    | DnsSkipAct.err => none
+    | DnsSkipAct.done o => some o
+    | DnsSkipAct.cont c w m s => dnsSkipNameLoop pkt pktLen c w m s fuelRest
+
+private def dnsSkipQuestionsLoop (pkt : List UInt8) (pktLen pos rem : UInt64) :
+    List UInt8 → Option UInt64
+  | [] => if u64Eq rem 0 then some pos else none
+  | _ :: fuelRest =>
+    if u64Eq rem 0 then some pos
+    else match dnsSkipNameLoop pkt pktLen pos 0 pos none pkt with
+      | none => none
+      | some nextOff =>
+        if !u64Lt pktLen nextOff && !u64Lt (pktLen - nextOff) 4 then
+          dnsSkipQuestionsLoop pkt pktLen (nextOff + 4) (rem - 1) fuelRest
+        else none
+
+private def dnsScanAnswerOne (pkt : List UInt8) (pktLen pos : UInt64)
+    (found : Option (UInt64 × UInt64)) : Option (UInt64 × Option (UInt64 × UInt64)) :=
+  match dnsSkipNameLoop pkt pktLen pos 0 pos none pkt with
+  | none => none
+  | some nextOff =>
+    if u64Lt pktLen nextOff || u64Lt (pktLen - nextOff) 10 then none
+    else match readBe16 (dropBytesU64 nextOff pkt) with
+    | none => none
+    | some (rtype, bs1) =>
+      match readBe16 bs1 with
+      | none => none
+      | some (rclass, bs2) =>
+        match readBe32 bs2 with
+        | none => none
+        | some (ttl, bs3) =>
+          match readBe16 bs3 with
+          | none => none
+          | some (rdlen, rdata) =>
+            let rdataOff := nextOff + 10
+            if u64Lt (pktLen - rdataOff) rdlen then none
+            else
+              let nextPos := rdataOff + rdlen
+              if u64Eq rclass 1 && u64Eq rtype 1 then
+                if !u64Eq rdlen 4 then none
+                else match found with
+                | none =>
+                  match readBe32 rdata with
+                  | some (ip4, _) => some (nextPos, some (ip4, ttl))
+                  | none => none
+                | some prev => some (nextPos, some prev)
+              else some (nextPos, found)
+
+private def dnsScanAnswersLoop (pkt : List UInt8) (pktLen pos rem : UInt64)
+    (found : Option (UInt64 × UInt64)) : List UInt8 → Option (Option (UInt64 × UInt64))
+  | [] => if u64Eq rem 0 then some found else none
+  | _ :: fuelRest =>
+    if u64Eq rem 0 then some found
+    else match dnsScanAnswerOne pkt pktLen pos found with
+      | none => none
+      | some (nextPos, found') => dnsScanAnswersLoop pkt pktLen nextPos (rem - 1) found' fuelRest
+
+private def shellDecodeDnsRespAGo (f : Step2) (pkt : ByteArray) (expectedTxId : UInt64) :
+    IxOS.NetDnsActor.DnsWireParseResult :=
+  match f with
+  | Step2.stop =>
+    let bs := pkt.data.toList
+    let pktLen := listLenU64 bs
+    if u64Lt pktLen 12 then IxOS.NetDnsActor.DnsWireParseResult.badPacket
+    else match readBe16 bs with
+    | none => IxOS.NetDnsActor.DnsWireParseResult.badPacket
+    | some (txId, bs1) =>
+      match readBe16 bs1 with
+      | none => IxOS.NetDnsActor.DnsWireParseResult.badPacket
+      | some (flags, bs2) =>
+        match readBe16 bs2 with
+        | none => IxOS.NetDnsActor.DnsWireParseResult.badPacket
+        | some (qdCount, bs3) =>
+          match readBe16 bs3 with
+          | none => IxOS.NetDnsActor.DnsWireParseResult.badPacket
+          | some (anCount, _) =>
+            let qr := (flags >>> 15) &&& 1
+            let rcode := flags &&& 0x0F
+            if !u64Eq qr 1 || !u64Eq txId (expectedTxId &&& 0xFFFF) then
+              IxOS.NetDnsActor.DnsWireParseResult.badPacket
+            else if u64Eq rcode 3 then
+              IxOS.NetDnsActor.DnsWireParseResult.nxdomain
+            else if !u64Eq rcode 0 then
+              IxOS.NetDnsActor.DnsWireParseResult.badPacket
+            else match dnsSkipQuestionsLoop bs pktLen 12 qdCount bs with
+            | none => IxOS.NetDnsActor.DnsWireParseResult.badPacket
+            | some ansStart =>
+              match dnsScanAnswersLoop bs pktLen ansStart anCount none bs with
+              | none => IxOS.NetDnsActor.DnsWireParseResult.badPacket
+              | some none => IxOS.NetDnsActor.DnsWireParseResult.nxdomain
+              | some (some (ip4, ttl)) => IxOS.NetDnsActor.DnsWireParseResult.okA ip4 ttl
+  | Step2.go _ s =>
+    match shellDecodeDnsRespAGo s pkt expectedTxId with
+    | IxOS.NetDnsActor.DnsWireParseResult.nxdomain => IxOS.NetDnsActor.DnsWireParseResult.badPacket
+    | x => x
+
+/-- Compact tail-recursive, compression-loop-safe RFC 1035 `IN A` wire response decoder
+returning `IxOS.NetDnsActor.DnsWireParseResult` (zero unrolling, zero `NatLib`). -/
+def shellDecodeDnsRespA (pkt : ByteArray) (expectedTxId : UInt64) :
+    IxOS.NetDnsActor.DnsWireParseResult :=
+  shellDecodeDnsRespAGo Step2.stop pkt expectedTxId
 
 /-- Human-readable POSIX error code name matching `ixos_shell_sip.c` (kept out-of-line). -/
 def errnoName (e : UInt64) : String :=
@@ -1304,6 +1758,8 @@ ix-fib|ix ixcc math compute store|100% Ix StepMachine fib(n) (no FS cap; on-dema
 fib|math compute fibonacci|Compute Fibonacci(n) natively (arg: n; no FS cap)|
 primes|math compute sieve|Count primes <= limit cooperatively (arg: limit; no FS cap)|
 sleeper|sched background kill|Background worker holding 1 slab until terminated via kill|
+ix-tcp-src|ix stream pipe net tcp src dyn|100% Ix TCP source: listens on 127.0.0.1:<port> -> Stream|ix_net_apps.ixsip
+ix-tcp-sink|ix stream pipe net tcp sink dyn|100% Ix TCP sink: writes Stream -> 127.0.0.1:<port>|ix_net_apps.ixsip
 "
 
 private def catalogSpecs : List (UInt64 × Hash256) :=
@@ -1346,7 +1802,8 @@ private def catalogSpecs : List (UInt64 × Hash256) :=
     (capStreamXform, ixSortAddr),
     (capStreamXformPair, ixBytesAddr),
     (capCompute, ixFibAddr), (capCompute, fibAddr),
-    (capCompute, primesAddr), (capCompute, sleeperAddr) ]
+    (capCompute, primesAddr), (capCompute, sleeperAddr),
+    (capStreamNetSrc, ixNetStreamSrcAddr), (capStreamNetSink, ixNetStreamSinkAddr) ]
 
 private def splitBytesBy (sep : UInt8) (curRev : List UInt8) (acc : List (List UInt8)) :
     List UInt8 → List (List UInt8)
@@ -1367,7 +1824,7 @@ private def buildCatalogRows (acc : List CatalogEntry) :
     | _ => buildCatalogRows acc rows specs
   | _, _ => listRev acc
 
-/-- Seeded catalog of all 49 IxOS demo, system & `ix-coreutils` apps (decoded from ONE compact `PackStr`). -/
+/-- Seeded catalog of all 51 IxOS demo, system, `ix-coreutils` & networking apps (decoded from ONE compact `PackStr`). -/
 def seedCatalog : List CatalogEntry :=
   buildCatalogRows [] (splitBytesBy 10 [] [] (unpackBytes catalogTablePack)) catalogSpecs
 
@@ -1383,7 +1840,7 @@ private def catStatusMore : UInt64 := 100
 (keeps every `formatCatalogEntries` page strictly below the 4,093B `consoleWrite` slab limit). -/
 def maxAliasNameBytes : UInt64 := 64
 
-/-- Maximum total entries allowed in the live Catalog table (49 seeded + up to 15 aliases). -/
+/-- Maximum total entries allowed in the live Catalog table (51 seeded + up to 13 aliases). -/
 def maxCatalogEntries : UInt64 := 64
 
 /-- State machine for `runCatalogActor` (constructor 0 `init` is nullary). -/
@@ -1604,12 +2061,16 @@ def runCatalogActor (st : CatalogState) (ev : CatalogEvent) : CatalogStep Catalo
 
 /-! ## 4. 100% Pure-Ix Capability-Native Shell Actor (`runShellActor`) -/
 
-/-- Persistent Shell session context (active capability handles, account, scope & rw mode). -/
+/-- Persistent Shell session context (active capability handles, optional `NetCap`, account,
+scope & rw mode). -/
 structure ShellCtx where
   fsReqCid   : UInt64
   fsRespCid  : UInt64
   catReqCid  : UInt64
   catRespCid : UInt64
+  netReqCid  : UInt64
+  netRespCid : UInt64
+  hasNet     : Bool
   account    : UInt64
   sessionRw  : Bool
   scope      : String
@@ -1684,12 +2145,62 @@ inductive LoadCont where
   | runAfterLoad (target : Hash256) (name : String) (capKind : UInt64) (restToks : List String)
   | pipeLoad     (cfg : PipeCfg) (stages loadTodo : List PipeStage)
 
+inductive HttpCont where
+  | connect (port : UInt64) (path : String) (retries : UInt64)
+  | send    (sockId port : UInt64) (path : String) (cur : ByteArray) (retries : UInt64)
+  | recv    (sockId port totalBytes chunks : UInt64) (lastByte : UInt8)
+            (path : String) (retries : UInt64)
+  | close   (port totalBytes : UInt64) (path : String) (lastByte : UInt8) (errCode : UInt64)
+
+inductive DnsCont where
+  | bind   (host : String) (port : UInt64) (query : ByteArray)
+  | sendTo (sockId : UInt64) (host : String)
+  | recv   (sockId retries : UInt64) (host : String)
+  | close  (host : String) (res : Option IxOS.NetDnsActor.DnsWireParseResult) (errCode : UInt64)
+
+inductive FetchCont where
+  | connect (port : UInt64) (expHash entryHash : Hash256) (retries : UInt64)
+  | recv    (sockId totalBytes nChunks retries : UInt64) (pending : Option ByteArray)
+            (b3 : StreamB3) (expHash entryHash : Hash256)
+  | close   (totalBytes nChunks errCode : UInt64) (pending : Option ByteArray)
+            (b3 : StreamB3) (expHash entryHash : Hash256)
+
+/-- Continuation after a `NetReq`/`NetResp` RPC completes (6 compact constructors). -/
+inductive NetCont where
+  | shutdown
+  | netCaps
+  | pipeMint (cfg : PipeCfg) (stages : List PipeStage) (caps : PipeCaps) (mintRole : UInt64)
+  | http     (hk : HttpCont)
+  | dns      (dk : DnsCont)
+  | fetch    (fk : FetchCont)
+
+/-- Non-RPC sub-states inside Shell networking commands (`http-get`, `dns`, `fetch-run`). -/
+inductive NetPhase where
+  | httpConnectYield  (port : UInt64) (path : String) (retries : UInt64)
+  | httpSendYield     (sockId port : UInt64) (path : String) (cur : ByteArray) (retries : UInt64)
+  | httpRecvYield     (sockId port totalBytes chunks : UInt64) (lastByte : UInt8)
+                      (path : String) (retries : UInt64)
+  | dnsRecvYield      (sockId retries : UInt64) (host : String)
+  | fetchConnectYield (port : UInt64) (expHash entryHash : Hash256) (retries : UInt64)
+  | fetchRecvYield    (sockId totalBytes nChunks retries : UInt64) (pending : Option ByteArray)
+                      (b3 : StreamB3) (expHash entryHash : Hash256)
+  | fetchStaged       (sockId totalBytes nChunks : UInt64) (isEof : Bool)
+                      (pending : Option ByteArray) (b3 : StreamB3) (expHash entryHash : Hash256)
+  | fetchAbort        (msg : String)
+  | fetchAdmit        (totalBytes nChunks : UInt64) (entryHash : Hash256)
+  | fetchOpenDone     (entryHash : Hash256)
+  | fetchSpawnTyped   (entryHash : Hash256) (doneCid : UInt64)
+  | fetchSpawnRaw     (entryHash : Hash256)
+
 /-- Continuation after a `consoleWrite` completes. -/
 inductive WriteNext where
   | toPrompt
   | yieldThenPrompt
   | recvMoreApps
   | readNextChunk        (path : String) (off chunks firstSlab totalSz : UInt64) (lastByte : UInt8)
+  | httpNextRecv         (sockId port totalBytes chunks : UInt64) (lastByte : UInt8) (path : String)
+  | httpCloseAfterWrite  (sockId port totalBytes : UInt64) (lastByte : UInt8) (path : String)
+  | fetchOpenDone        (entryHash : Hash256)
   | loadLookupAfterAdmit (target : Hash256) (k : LoadCont)
   | waitRunDone          (name : String) (doneCid : UInt64)
   | waitPipeDones        (waitDones : List (String × UInt64))
@@ -1698,8 +2209,9 @@ inductive WriteNext where
 
 inductive BootPhase where
   | waitInfo
-  | waitCatReq  (fsReq fsResp acc : UInt64)
-  | waitCatResp (fsReq fsResp acc catReq : UInt64)
+  | waitExt     (fsReq fsResp acc : UInt64)
+  | waitCatReq  (fsReq fsResp netReq netResp : UInt64) (hasNet : Bool) (acc : UInt64)
+  | waitCatResp (fsReq fsResp netReq netResp : UInt64) (hasNet : Bool) (acc catReq : UInt64)
   | waitSpawn   (ctx : ShellCtx)
 
 inductive LoadPhase where
@@ -1739,7 +2251,7 @@ inductive UtilPhase where
   | killWait    (sid : UInt64)
   | waitLoop    (rem : UInt64)
 
-/-- Compact top-level Shell state machine (12 constructors; constructor 0 `init` is nullary). -/
+/-- Compact top-level Shell state machine (14 constructors; constructor 0 `init` is nullary). -/
 inductive ShellState where
   | init
   | boot        (bp : BootPhase)
@@ -1749,6 +2261,8 @@ inductive ShellState where
   | writeThen   (ctx : ShellCtx) (next : WriteNext)
   | catRpc      (ctx : ShellCtx) (sent : Bool) (k : CatCont)
   | fsRpc       (ctx : ShellCtx) (sent : Bool) (k : FsCont)
+  | netRpc      (ctx : ShellCtx) (reqCid respCid : UInt64) (sent : Bool) (k : NetCont)
+  | netOp       (ctx : ShellCtx) (np : NetPhase)
   | load        (ctx : ShellCtx) (lp : LoadPhase)
   | run         (ctx : ShellCtx) (rp : RunPhase)
   | pipe        (ctx : ShellCtx) (pp : PipePhase)
@@ -1765,11 +2279,14 @@ private def hNatWord   : UInt64 := 6
 private def hIxCatalog : UInt64 := 7
 private def hMockFs    : UInt64 := 8
 private def hIxAnalyze : UInt64 := 9
+private def hNetReq    : UInt64 := 10
+private def hNetResp   : UInt64 := 11
 
 private def wellKnownHashes : List Hash256 :=
   [ fsReqHash, fsRespHash, streamMsgHash, streamConfigHash,
     catalogReqHash, catalogRespHash, natWordHash,
-    ixCatalogAddr, mockFsAddr, ixAnalyzeAddr ]
+    ixCatalogAddr, mockFsAddr, ixAnalyzeAddr,
+    netReqHash, netRespHash ]
 
 private def nthHashGo (idx : UInt64) : List Hash256 → Hash256
   | [] => ixAnalyzeAddr
@@ -1836,8 +2353,14 @@ private def actSay3Go (f : Step2) (ctx : ShellCtx) (m0 : UInt64) (a b c : String
 private def actSay3 (ctx : ShellCtx) (m0 : UInt64) (a b c : String) : ShellStep ShellState :=
   actSay3Go Step2.stop ctx m0 a b c
 
+private def actSayFGo (f : Step2) (ctx : ShellCtx) (m0 : UInt64) (args : List String) :
+    ShellStep ShellState :=
+  match f with
+  | Step2.stop => actSay ctx (fmtMsg m0 args)
+  | Step2.go _ s => forceStep (actSayFGo s ctx m0 args)
+
 private def actSayF (ctx : ShellCtx) (m0 : UInt64) (args : List String) : ShellStep ShellState :=
-  actSay ctx (fmtMsg m0 args)
+  actSayFGo Step2.stop ctx m0 args
 
 private def actSayErrGo (f : Step2) (ctx : ShellCtx) (opM e : UInt64) : ShellStep ShellState :=
   match f with
@@ -1881,12 +2404,23 @@ private def actFsRpcGo (f : Step2) (ctx : ShellCtx) (req : FsReq) (k : FsCont) :
     ShellStep ShellState :=
   match f with
   | Step2.stop =>
-    ExtendedActorStep.sendChan ctx.fsReqCid (hashById hFsReq) req
-      (ShellState.fsRpc ctx false k)
+    ExtendedActorStep.sendFrozen 0 req (ShellState.fsRpc ctx false k)
   | Step2.go _ s => forceStep (actFsRpcGo s ctx req k)
 
 private def actFsRpc (ctx : ShellCtx) (req : FsReq) (k : FsCont) : ShellStep ShellState :=
   actFsRpcGo Step2.stop ctx req k
+
+private def actNetRpcOnGo (f : Step2) (ctx : ShellCtx) (reqCid respCid : UInt64)
+    (req : IxOS.Net.NetReq) (k : NetCont) : ShellStep ShellState :=
+  match f with
+  | Step2.stop =>
+    ExtendedActorStep.sendChan reqCid (hashById hNetReq) req
+      (ShellState.netRpc ctx reqCid respCid false k)
+  | Step2.go _ s => forceStep (actNetRpcOnGo s ctx reqCid respCid req k)
+
+private def actNetRpc (ctx : ShellCtx) (req : IxOS.Net.NetReq) (k : NetCont) :
+    ShellStep ShellState :=
+  actNetRpcOnGo Step2.stop ctx ctx.netReqCid ctx.netRespCid req k
 
 private def actEnsureLoadGo (f : Step2) (ctx : ShellCtx) (target : Hash256)
     (name storeFile : String) (k : LoadCont) : ShellStep ShellState :=
@@ -1926,6 +2460,8 @@ private def capKindBadge (k : UInt64) : String :=
   else if u64Eq k capStreamSrcLit then shellMsg mBadgeSrcLit
   else if u64Eq k capFsActorDyn then shellMsg mBadgeFsDyn
   else if u64Eq k capFsActorPair then shellMsg mBadgeFsPair
+  else if u64Eq k capStreamNetSrc then shellMsg mBadgeNetSrc
+  else if u64Eq k capStreamNetSink then shellMsg mBadgeNetSink
   else shellMsg (11 + if u64Lt k 11 then k else 0)
 
 private def capKindDesc (k : UInt64) : String :=
@@ -1934,19 +2470,24 @@ private def capKindDesc (k : UInt64) : String :=
   else if u64Eq k capStreamSrcLit then shellMsg mDescSrcLit
   else if u64Eq k capFsActorDyn then shellMsg mDescFsDyn
   else if u64Eq k capFsActorPair then shellMsg mDescFsPair
+  else if u64Eq k capStreamNetSrc then shellMsg mDescNetSrc
+  else if u64Eq k capStreamNetSink then shellMsg mDescNetSink
   else shellMsg (22 + if u64Lt k 11 then k else 0)
 
-private def isStreamCapKind (k : UInt64) : Bool := u64Lt 2 k && u64Lt k 14
+def isStreamCapKind (k : UInt64) : Bool :=
+  (u64Lt 2 k && u64Lt k 14) || u64Eq k capStreamNetSrc || u64Eq k capStreamNetSink
 private def isSrcCapKind    (k : UInt64) : Bool :=
   u64Eq k capStreamSrc || u64Eq k capStreamSrcDyn ||
-  u64Eq k capStreamSrcPair || u64Eq k capStreamSrcLit
+  u64Eq k capStreamSrcPair || u64Eq k capStreamSrcLit || u64Eq k capStreamNetSrc
 private def isXformCapKind  (k : UInt64) : Bool :=
   u64Eq k capStreamXform || u64Eq k capStreamXformDyn || u64Eq k capStreamXformPair
 private def isSinkCapKind   (k : UInt64) : Bool :=
-  u64Eq k capStreamWc || u64Eq k capStreamFsSink || u64Eq k capStreamSinkDyn
+  u64Eq k capStreamWc || u64Eq k capStreamFsSink || u64Eq k capStreamSinkDyn ||
+  u64Eq k capStreamNetSink
 private def isFsSinkCapKind (k : UInt64) : Bool := u64Eq k capStreamFsSink || u64Eq k capStreamSinkDyn
 def isDynCapKind    (k : UInt64) : Bool :=
-  u64Eq k capStreamSrcDyn || u64Eq k capStreamXformDyn || u64Eq k capStreamSinkDyn
+  u64Eq k capStreamSrcDyn || u64Eq k capStreamXformDyn || u64Eq k capStreamSinkDyn ||
+  u64Eq k capStreamNetSrc || u64Eq k capStreamNetSink
 def isPairCapKind   (k : UInt64) : Bool :=
   u64Eq k capStreamXformPair || u64Eq k capStreamSrcPair
 
@@ -2097,16 +2638,34 @@ private def pipeHasFsSink : List PipeStage → Bool
       if isFsSinkCapKind s.entry.capKind then true else pipeHasFsSink rest
     | _ => pipeHasFsSink rest
 
-private def pipeSinkNeedsFs (role : PipeRole) : List PipeStage → Bool
+private def pipeNeedsNet : List PipeStage → Bool
   | [] => false
+  | s :: rest =>
+    let k := s.entry.capKind
+    if u64Eq k capStreamNetSrc || u64Eq k capStreamNetSink then true
+    else pipeNeedsNet rest
+
+private def validatePipeNetPorts : List PipeStage → Option (String × String)
+  | [] => none
+  | s :: rest =>
+    let k := s.entry.capKind
+    if u64Eq k capStreamNetSrc || u64Eq k capStreamNetSink then
+      match parsePortArg s.arg with
+      | some _ => validatePipeNetPorts rest
+      | none => some (s.arg, s.entry.name)
+    else validatePipeNetPorts rest
+
+private def findPipeStageRole (role : PipeRole) : List PipeStage → Option PipeStage
+  | [] => none
   | s :: rest =>
     let matchRole :=
       match role, s.role with
+      | PipeRole.src, PipeRole.src => true
       | PipeRole.sinkLinear, PipeRole.sinkLinear => true
       | PipeRole.teeSinkA, PipeRole.teeSinkA => true
       | PipeRole.teeSinkB, PipeRole.teeSinkB => true
       | _, _ => false
-    if matchRole then isFsSinkCapKind s.entry.capKind else pipeSinkNeedsFs role rest
+    if matchRole then some s else findPipeStageRole role rest
 
 /-- Validate resolved pipeline stages for role compatibility and exact argument arity:
 - 2-arg pair stages (`capStreamXformPair`, `capStreamSrcPair`) require both `arg` and `arg2`.
@@ -2178,12 +2737,17 @@ theorem validatePipeStages_rejects_one_arg_extra (s : PipeStage) (rest : List Pi
       · simp [hlit, harg2]
       · simp [hlit, harg2]
 
-private def buildSinkArgs (inCh fsReq fsResp : UInt64) (doneArg : DynSpawnArg)
+private def buildSinkArgs (inCh capReq capResp : UInt64) (doneArg : DynSpawnArg)
     (k : UInt64) (arg : String) : List DynSpawnArg :=
   if u64Eq k capStreamWc then
     [argRecv inCh hStreamMsg, doneArg]
+  else if u64Eq k capStreamNetSink then
+    [ argSend capReq hNetReq, argRecv capResp hNetResp,
+      argRecv inCh hStreamMsg,
+      DynSpawnArg.frozen (StreamConfig.file arg) (hashById hStreamCfg),
+      doneArg ]
   else
-    let base := [argRecv inCh hStreamMsg, argRecv fsResp hFsResp, argSend fsReq hFsReq]
+    let base := [argRecv inCh hStreamMsg, argRecv capResp hFsResp, argSend capReq hFsReq]
     if u64Eq k capStreamSinkDyn then
       listApp base [DynSpawnArg.frozen (StreamConfig.file arg) (hashById hStreamCfg), doneArg]
     else listApp base [doneArg]
@@ -2198,6 +2762,11 @@ private def buildStageArgs (caps : PipeCaps) (streamChs doneChs : List UInt64)
       [argSend (nthU64 streamChs 0) hStreamMsg,
        DynSpawnArg.frozen (StreamConfig.pattern s.arg) (hashById hStreamCfg),
        doneArg]
+    else if u64Eq k capStreamNetSrc then
+      [ argSend caps.srcReq hNetReq, argRecv caps.srcResp hNetResp,
+        argSend (nthU64 streamChs 0) hStreamMsg,
+        DynSpawnArg.frozen (StreamConfig.file s.arg) (hashById hStreamCfg),
+        doneArg ]
     else
       let base := [argSend caps.srcReq hFsReq, argRecv caps.srcResp hFsResp,
                    argSend (nthU64 streamChs 0) hStreamMsg]
@@ -2286,51 +2855,98 @@ private def pipeStartWaitNext (ctx : ShellCtx)
     actRecvChan dcid hNatWord 1
       (ShellState.pipe ctx (PipePhase.waitDone rest doneCodes name))
 
+private def pipeStartOpenChannelsGo (f : Step2) (ctx : ShellCtx) (cfg : PipeCfg)
+    (stages : List PipeStage) (caps : PipeCaps) : ShellStep ShellState :=
+  match f with
+  | Step2.stop =>
+    let nStages := listLenU64 stages
+    let needS := nStages - 1
+    if u64Eq needS 0 then
+      actOpenChan hNatWord 1
+        (ShellState.pipe ctx (PipePhase.openDone cfg stages caps [] nStages []))
+    else
+      actOpenChan hStreamMsg 2
+        (ShellState.pipe ctx (PipePhase.openStream cfg stages caps needS []))
+  | Step2.go _ s => forceStep (pipeStartOpenChannelsGo s ctx cfg stages caps)
+
 private def pipeStartOpenChannels (ctx : ShellCtx) (cfg : PipeCfg) (stages : List PipeStage)
     (caps : PipeCaps) : ShellStep ShellState :=
-  let nStages := listLenU64 stages
-  let needS := nStages - 1
-  if u64Eq needS 0 then
-    actOpenChan hNatWord 1
-      (ShellState.pipe ctx (PipePhase.openDone cfg stages caps [] nStages []))
-  else
-    actOpenChan hStreamMsg 2
-      (ShellState.pipe ctx (PipePhase.openStream cfg stages caps needS []))
+  pipeStartOpenChannelsGo Step2.stop ctx cfg stages caps
+
+private def pipeMintSinkBGo (f : Step2) (ctx : ShellCtx) (cfg : PipeCfg)
+    (stages : List PipeStage) (caps : PipeCaps) : ShellStep ShellState :=
+  match f with
+  | Step2.stop =>
+    if cfg.isTee then
+      match findPipeStageRole PipeRole.teeSinkB stages with
+      | some s =>
+        if u64Eq s.entry.capKind capStreamNetSink then
+          let port := match parsePortArg s.arg with | some p => p | none => 0
+          actNetRpc ctx (IxOS.Net.NetCap.mintCapReq IxOS.Net.capTcpConnect port port 4)
+            (NetCont.pipeMint cfg stages caps 2)
+        else if isFsSinkCapKind s.entry.capKind then
+          actFsRpc ctx (DirCap.mintSubdirReq cfg.fullDir cfg.wantRw)
+            (FsCont.pipeMint cfg stages caps 2)
+        else pipeStartOpenChannels ctx cfg stages caps
+      | none => pipeStartOpenChannels ctx cfg stages caps
+    else pipeStartOpenChannels ctx cfg stages caps
+  | Step2.go _ s => forceStep (pipeMintSinkBGo s ctx cfg stages caps)
 
 private def pipeMintSinkB (ctx : ShellCtx) (cfg : PipeCfg) (stages : List PipeStage)
     (caps : PipeCaps) : ShellStep ShellState :=
-  if cfg.isTee && pipeSinkNeedsFs PipeRole.teeSinkB stages then
-    actFsRpc ctx (DirCap.mintSubdirReq cfg.fullDir cfg.wantRw)
-      (FsCont.pipeMint cfg stages caps 2)
-  else pipeStartOpenChannels ctx cfg stages caps
+  pipeMintSinkBGo Step2.stop ctx cfg stages caps
+
+private def pipeMintSinkAGo (f : Step2) (ctx : ShellCtx) (cfg : PipeCfg)
+    (stages : List PipeStage) (caps : PipeCaps) : ShellStep ShellState :=
+  match f with
+  | Step2.stop =>
+    let targetRole := if cfg.isTee then PipeRole.teeSinkA else PipeRole.sinkLinear
+    match findPipeStageRole targetRole stages with
+    | some s =>
+      if u64Eq s.entry.capKind capStreamNetSink then
+        let port := match parsePortArg s.arg with | some p => p | none => 0
+        actNetRpc ctx (IxOS.Net.NetCap.mintCapReq IxOS.Net.capTcpConnect port port 4)
+          (NetCont.pipeMint cfg stages caps 1)
+      else if isFsSinkCapKind s.entry.capKind then
+        actFsRpc ctx (DirCap.mintSubdirReq cfg.fullDir cfg.wantRw)
+          (FsCont.pipeMint cfg stages caps 1)
+      else pipeMintSinkB ctx cfg stages caps
+    | none => pipeMintSinkB ctx cfg stages caps
+  | Step2.go _ s => forceStep (pipeMintSinkAGo s ctx cfg stages caps)
 
 private def pipeMintSinkA (ctx : ShellCtx) (cfg : PipeCfg) (stages : List PipeStage)
     (caps : PipeCaps) : ShellStep ShellState :=
-  let needA :=
-    if cfg.isTee then pipeSinkNeedsFs PipeRole.teeSinkA stages
-    else pipeSinkNeedsFs PipeRole.sinkLinear stages
-  if needA then
-    actFsRpc ctx (DirCap.mintSubdirReq cfg.fullDir cfg.wantRw)
-      (FsCont.pipeMint cfg stages caps 1)
-  else pipeMintSinkB ctx cfg stages caps
+  pipeMintSinkAGo Step2.stop ctx cfg stages caps
 
-private def pipeSrcNeedsFs : List PipeStage → Bool
-  | s :: _ => !u64Eq s.entry.capKind capStreamSrcLit
-  | [] => false
+private def pipeLoadNextGo (f : Step2) (ctx : ShellCtx) (cfg : PipeCfg)
+    (stages loadTodo : List PipeStage) : ShellStep ShellState :=
+  match f with
+  | Step2.stop =>
+    match loadTodo with
+    | [] =>
+      let caps0 : PipeCaps := { srcReq := 0, srcResp := 0, sinkAReq := 0, sinkAResp := 0,
+                                sinkBReq := 0, sinkBResp := 0 }
+      match findPipeStageRole PipeRole.src stages with
+      | some s =>
+        if u64Eq s.entry.capKind capStreamSrcLit then
+          pipeMintSinkA ctx cfg stages caps0
+        else if u64Eq s.entry.capKind capStreamNetSrc then
+          let port := match parsePortArg s.arg with | some p => p | none => 0
+          actNetRpc ctx (IxOS.Net.NetCap.mintCapReq IxOS.Net.capTcpListen port port 4)
+            (NetCont.pipeMint cfg stages caps0 0)
+        else
+          actFsRpc ctx (DirCap.mintSubdirReq cfg.fullDir false)
+            (FsCont.pipeMint cfg stages caps0 0)
+      | none =>
+        pipeMintSinkA ctx cfg stages caps0
+    | s :: rest =>
+      actEnsureLoad ctx s.entry.target s.entry.name s.entry.storeFile
+        (LoadCont.pipeLoad cfg stages rest)
+  | Step2.go _ s => forceStep (pipeLoadNextGo s ctx cfg stages loadTodo)
 
 private def pipeLoadNext (ctx : ShellCtx) (cfg : PipeCfg) (stages loadTodo : List PipeStage) :
     ShellStep ShellState :=
-  match loadTodo with
-  | [] =>
-    let caps0 : PipeCaps := { srcReq := 0, srcResp := 0, sinkAReq := 0, sinkAResp := 0,
-                              sinkBReq := 0, sinkBResp := 0 }
-    if pipeSrcNeedsFs stages then
-      actFsRpc ctx (DirCap.mintSubdirReq cfg.fullDir false)
-        (FsCont.pipeMint cfg stages caps0 0)
-    else pipeMintSinkA ctx cfg stages caps0
-  | s :: rest =>
-    actEnsureLoad ctx s.entry.target s.entry.name s.entry.storeFile
-      (LoadCont.pipeLoad cfg stages rest)
+  pipeLoadNextGo Step2.stop ctx cfg stages loadTodo
 
 private def pipeResolveNextGo (f : Step2) (ctx : ShellCtx) (cfg : PipeCfg)
     (pending : List (PipeRole × PipeStageReq)) (resolvedRev : List PipeStage) :
@@ -2343,8 +2959,12 @@ private def pipeResolveNextGo (f : Step2) (ctx : ShellCtx) (cfg : PipeCfg)
       match validatePipeStages stages with
       | some (mId, nm) => actSay1 ctx mId nm
       | none =>
-        if pipeHasFsSink stages && cfg.wantRw && !ctx.sessionRw then actSayM ctx mDenyRw
-        else pipeLoadNext ctx cfg stages stages
+        if pipeNeedsNet stages && !ctx.hasNet then actSayM ctx mNoNetCap
+        else match validatePipeNetPorts stages with
+        | some (badArg, nm) => actSay2 ctx mBadPipePortFmt badArg nm
+        | none =>
+          if pipeHasFsSink stages && cfg.wantRw && !ctx.sessionRw then actSayM ctx mDenyRw
+          else pipeLoadNext ctx cfg stages stages
     | (_, sr) :: _ =>
       actCatRpc ctx (CatalogReq.resolve sr.name)
         (CatCont.pipeResolve cfg pending resolvedRev)
@@ -2558,7 +3178,9 @@ private def handleFsRespGo (f : Step2) (ctx : ShellCtx) (k : FsCont) (resp : FsR
   match f with
   | Step2.stop =>
     match k with
-    | FsCont.shutdown => actSayThen ctx (shellMsg mExitedClean) WriteNext.exitZero
+    | FsCont.shutdown =>
+      if ctx.hasNet then actNetRpc ctx IxOS.Net.NetCap.quitReq NetCont.shutdown
+      else actSayThen ctx (shellMsg mExitedClean) WriteNext.exitZero
     | FsCont.ls =>
       match resp with
       | FsResp.okBytes _ _ data => actSay ctx (formatReaddir data)
@@ -2653,10 +3275,345 @@ private def handleFsResp (ctx : ShellCtx) (k : FsCont) (resp : FsResp) (slabPtr 
     ShellStep ShellState :=
   handleFsRespGo Step2.stop ctx k resp slabPtr
 
+private def netMaxPollRetries : UInt64 := 40000
+private def netConnectRetries : UInt64 := 2000
+private def dnsShellTxId      : UInt64 := 0x4958
+
+private def handleNetHttpGo (f : Step2) (ctx : ShellCtx) (hk : HttpCont)
+    (resp : IxOS.Net.NetResp) : ShellStep ShellState :=
+  match f with
+  | Step2.stop =>
+    match hk with
+    | HttpCont.connect port path retries =>
+      match resp with
+      | IxOS.Net.NetResp.okSocket sockId _ _ =>
+        match IxOS.Net.buildHttpGetBytesChecked path (shellMsg mLocalhost) with
+        | none =>
+          actNetRpc ctx (IxOS.Net.NetCap.closeReq sockId)
+            (NetCont.http (HttpCont.close port 0 path 10 errInval))
+        | some reqBa =>
+          actNetRpc ctx (IxOS.Net.NetCap.sendReq sockId reqBa)
+            (NetCont.http (HttpCont.send sockId port path reqBa 0))
+      | IxOS.Net.NetResp.err e =>
+        if (u64Eq e IxOS.Net.errConnRefused || u64Eq e IxOS.Net.errAgain) &&
+           u64Lt retries netConnectRetries then
+          ExtendedActorStep.yield
+            (ShellState.netOp ctx (NetPhase.httpConnectYield port path (retries + 1)))
+        else actSayErr ctx mOpHttpGet e
+      | _ => actSayErr ctx mOpHttpGet errInval
+    | HttpCont.send sockId port path cur retries =>
+      match resp with
+      | IxOS.Net.NetResp.okSent n =>
+        let curLen := byteArrayLenU64 cur
+        if u64Lt n curLen then
+          let rem := ByteArray.mk (dropBytesU64 n cur.data.toList).toArray
+          ExtendedActorStep.yield
+            (ShellState.netOp ctx (NetPhase.httpSendYield sockId port path rem 0))
+        else
+          actNetRpc ctx (IxOS.Net.NetCap.recvReq sockId IxOS.Net.maxNetChunkBytes)
+            (NetCont.http (HttpCont.recv sockId port 0 0 10 path 0))
+      | IxOS.Net.NetResp.err e =>
+        if u64Eq e IxOS.Net.errAgain && u64Lt retries netMaxPollRetries then
+          ExtendedActorStep.yield
+            (ShellState.netOp ctx (NetPhase.httpSendYield sockId port path cur (retries + 1)))
+        else
+          actNetRpc ctx (IxOS.Net.NetCap.closeReq sockId)
+            (NetCont.http (HttpCont.close port 0 path 10 e))
+      | _ =>
+        actNetRpc ctx (IxOS.Net.NetCap.closeReq sockId)
+          (NetCont.http (HttpCont.close port 0 path 10 errInval))
+    | HttpCont.recv sockId port totalBytes chunks lastByte path retries =>
+      match resp with
+      | IxOS.Net.NetResp.okBytes eof data =>
+        let got := byteArrayLenU64 data
+        if u64Eq got 0 then
+          if u64Eq eof 1 then
+            actNetRpc ctx (IxOS.Net.NetCap.closeReq sockId)
+              (NetCont.http (HttpCont.close port totalBytes path lastByte 0))
+          else if u64Lt retries netMaxPollRetries then
+            ExtendedActorStep.yield
+              (ShellState.netOp ctx
+                (NetPhase.httpRecvYield sockId port totalBytes chunks lastByte path (retries + 1)))
+          else
+            actNetRpc ctx (IxOS.Net.NetCap.closeReq sockId)
+              (NetCont.http (HttpCont.close port totalBytes path lastByte 110))
+        else
+          let bs := data.data.toList
+          let totalBytes' := totalBytes + got
+          let chunks' := chunks + 1
+          let lastByte' := lastByteOf bs lastByte
+          let body := strOfBytes bs
+          if u64Eq eof 0 && u64Lt chunks' 64 then
+            actSayThen ctx body
+              (WriteNext.httpNextRecv sockId port totalBytes' chunks' lastByte' path)
+          else
+            actSayThen ctx body
+              (WriteNext.httpCloseAfterWrite sockId port totalBytes' lastByte' path)
+      | IxOS.Net.NetResp.err e =>
+        if u64Eq e IxOS.Net.errAgain && u64Lt retries netMaxPollRetries then
+          ExtendedActorStep.yield
+            (ShellState.netOp ctx
+              (NetPhase.httpRecvYield sockId port totalBytes chunks lastByte path (retries + 1)))
+        else
+          actNetRpc ctx (IxOS.Net.NetCap.closeReq sockId)
+            (NetCont.http (HttpCont.close port totalBytes path lastByte e))
+      | _ =>
+        actNetRpc ctx (IxOS.Net.NetCap.closeReq sockId)
+          (NetCont.http (HttpCont.close port totalBytes path lastByte errInval))
+    | HttpCont.close port totalBytes path lastByte errCode =>
+      if !u64Eq errCode 0 then actSayErr ctx mOpHttpGet errCode
+      else
+        let nl := shellMsg (if u64Eq totalBytes 0 || !u8Eq lastByte 10 then mNl else mEmpty)
+        actSayF ctx mHttpFooterFmt [nl, u64ToDecStr port, path, u64ToDecStr totalBytes]
+  | Step2.go _ s => forceStep (handleNetHttpGo s ctx hk resp)
+
+private def handleNetDnsGo (f : Step2) (ctx : ShellCtx) (dk : DnsCont)
+    (resp : IxOS.Net.NetResp) : ShellStep ShellState :=
+  match f with
+  | Step2.stop =>
+    match dk with
+    | DnsCont.bind host port query =>
+      match resp with
+      | IxOS.Net.NetResp.okSocket sockId _ _ =>
+        actNetRpc ctx
+          (IxOS.Net.NetCap.udpSendToReq sockId IxOS.Net.ipv4Loopback port query)
+          (NetCont.dns (DnsCont.sendTo sockId host))
+      | IxOS.Net.NetResp.err e => actSayErr ctx mOpDns e
+      | _ => actSayErr ctx mOpDns errInval
+    | DnsCont.sendTo sockId host =>
+      match resp with
+      | IxOS.Net.NetResp.okSent _ =>
+        actNetRpc ctx
+          (IxOS.Net.NetCap.udpRecvFromReq sockId IxOS.Net.maxNetChunkBytes)
+          (NetCont.dns (DnsCont.recv sockId 0 host))
+      | IxOS.Net.NetResp.err e =>
+        actNetRpc ctx (IxOS.Net.NetCap.closeReq sockId)
+          (NetCont.dns (DnsCont.close host none e))
+      | _ =>
+        actNetRpc ctx (IxOS.Net.NetCap.closeReq sockId)
+          (NetCont.dns (DnsCont.close host none errInval))
+    | DnsCont.recv sockId retries host =>
+      match resp with
+      | IxOS.Net.NetResp.okDatagram _ _ pkt =>
+        let parsed := shellDecodeDnsRespA pkt dnsShellTxId
+        actNetRpc ctx (IxOS.Net.NetCap.closeReq sockId)
+          (NetCont.dns (DnsCont.close host (some parsed) 0))
+      | IxOS.Net.NetResp.err e =>
+        if u64Eq e IxOS.Net.errAgain && u64Lt retries netMaxPollRetries then
+          ExtendedActorStep.yield
+            (ShellState.netOp ctx (NetPhase.dnsRecvYield sockId (retries + 1) host))
+        else
+          actNetRpc ctx (IxOS.Net.NetCap.closeReq sockId)
+            (NetCont.dns (DnsCont.close host none e))
+      | _ =>
+        actNetRpc ctx (IxOS.Net.NetCap.closeReq sockId)
+          (NetCont.dns (DnsCont.close host none errInval))
+    | DnsCont.close host parsedOpt errCode =>
+      if !u64Eq errCode 0 then actSayErr ctx mOpDns errCode
+      else match parsedOpt with
+      | some (IxOS.NetDnsActor.DnsWireParseResult.okA ip4 ttl) =>
+        actSay3 ctx mDnsOkAFmt host (formatIpv4 ip4) (u64ToDecStr ttl)
+      | some IxOS.NetDnsActor.DnsWireParseResult.nxdomain =>
+        actSay1 ctx mDnsNxFmt host
+      | _ =>
+        actSay1 ctx mDnsBadPktFmt host
+  | Step2.go _ s => forceStep (handleNetDnsGo s ctx dk resp)
+
+private def handleNetFetchGo (f : Step2) (ctx : ShellCtx) (fk : FetchCont)
+    (resp : IxOS.Net.NetResp) : ShellStep ShellState :=
+  match f with
+  | Step2.stop =>
+    match fk with
+    | FetchCont.connect port expHash entryHash retries =>
+      match resp with
+      | IxOS.Net.NetResp.okSocket sockId _ _ =>
+        actNetRpc ctx (IxOS.Net.NetCap.recvReq sockId IxOS.Net.maxNetChunkBytes)
+          (NetCont.fetch (FetchCont.recv sockId 0 0 0 none StreamB3.empty expHash entryHash))
+      | IxOS.Net.NetResp.err e =>
+        if (u64Eq e IxOS.Net.errConnRefused || u64Eq e IxOS.Net.errAgain) &&
+           u64Lt retries netConnectRetries then
+          ExtendedActorStep.yield
+            (ShellState.netOp ctx (NetPhase.fetchConnectYield port expHash entryHash (retries + 1)))
+        else actSayErr ctx mOpFetchRun e
+      | _ => actSayErr ctx mOpFetchRun errInval
+    | FetchCont.recv sockId totalBytes nChunks retries pending b3 expHash entryHash =>
+      match resp with
+      | IxOS.Net.NetResp.okBytes eof data =>
+        let got := byteArrayLenU64 data
+        if u64Eq got 0 then
+          if u64Eq eof 1 then
+            actNetRpc ctx (IxOS.Net.NetCap.closeReq sockId)
+              (NetCont.fetch (FetchCont.close totalBytes nChunks 0 pending b3 expHash entryHash))
+          else if u64Lt retries netMaxPollRetries then
+            ExtendedActorStep.yield
+              (ShellState.netOp ctx
+                (NetPhase.fetchRecvYield sockId totalBytes nChunks (retries + 1)
+                  pending b3 expHash entryHash))
+          else
+            actNetRpc ctx (IxOS.Net.NetCap.closeReq sockId)
+              (NetCont.fetch (FetchCont.close totalBytes nChunks 110 pending b3 expHash entryHash))
+        else
+          let b3' := streamB3Feed b3 data.data.toList
+          let total' := totalBytes + got
+          let nChunks' := nChunks + 1
+          let isEof := u64Eq eof 1
+          match pending with
+          | none =>
+            if isEof then
+              actNetRpc ctx (IxOS.Net.NetCap.closeReq sockId)
+                (NetCont.fetch (FetchCont.close total' nChunks' 0 (some data) b3' expHash entryHash))
+            else
+              actNetRpc ctx (IxOS.Net.NetCap.recvReq sockId IxOS.Net.maxNetChunkBytes)
+                (NetCont.fetch
+                  (FetchCont.recv sockId total' nChunks' 0 (some data) b3' expHash entryHash))
+          | some prev =>
+            ExtendedActorStep.stageCodeChunk prev 0
+              (ShellState.netOp ctx
+                (NetPhase.fetchStaged sockId total' nChunks' isEof (some data) b3' expHash entryHash))
+      | IxOS.Net.NetResp.err e =>
+        if u64Eq e IxOS.Net.errAgain && u64Lt retries netMaxPollRetries then
+          ExtendedActorStep.yield
+            (ShellState.netOp ctx
+              (NetPhase.fetchRecvYield sockId totalBytes nChunks (retries + 1)
+                pending b3 expHash entryHash))
+        else
+          actNetRpc ctx (IxOS.Net.NetCap.closeReq sockId)
+            (NetCont.fetch (FetchCont.close totalBytes nChunks e pending b3 expHash entryHash))
+      | _ =>
+        actNetRpc ctx (IxOS.Net.NetCap.closeReq sockId)
+          (NetCont.fetch (FetchCont.close totalBytes nChunks errInval pending b3 expHash entryHash))
+    | FetchCont.close totalBytes nChunks errCode pending b3 expHash entryHash =>
+      if !u64Eq errCode 0 then
+        ExtendedActorStep.stageCodeChunk ByteArray.empty 2
+          (ShellState.netOp ctx (NetPhase.fetchAbort
+            (fmtMsg mOpFailed [shellMsg mOpFetchRun, errnoName errCode])))
+      else match pending with
+      | none =>
+        ExtendedActorStep.stageCodeChunk ByteArray.empty 2
+          (ShellState.netOp ctx (NetPhase.fetchAbort (shellMsg mFetchEmpty)))
+      | some lastChunk =>
+        let gotHash := streamB3Finalize b3
+        if !Hash256.eq gotHash expHash then
+          ExtendedActorStep.stageCodeChunk ByteArray.empty 2
+            (ShellState.netOp ctx (NetPhase.fetchAbort
+              (fmtMsg mFetchMismatchFmt [hashFullStr expHash, hashFullStr gotHash])))
+        else
+          ExtendedActorStep.stageCodeChunk lastChunk 1
+            (ShellState.netOp ctx (NetPhase.fetchAdmit totalBytes nChunks entryHash))
+  | Step2.go _ s => forceStep (handleNetFetchGo s ctx fk resp)
+
+private def handleNetRespGo (f : Step2) (ctx : ShellCtx) (k : NetCont)
+    (resp : IxOS.Net.NetResp) : ShellStep ShellState :=
+  match f with
+  | Step2.stop =>
+    match k with
+    | NetCont.shutdown =>
+      actSayThen ctx (shellMsg mExitedClean) WriteNext.exitZero
+    | NetCont.netCaps =>
+      match resp with
+      | IxOS.Net.NetResp.okInfo bk mask pMin pMax maxS actS =>
+        actSayF ctx mNetCapsFmt
+          [ formatNetBackend bk, u64ToDecStr mask, formatNetMask mask,
+            u64ToDecStr pMin, u64ToDecStr pMax, u64ToDecStr actS, u64ToDecStr maxS ]
+      | IxOS.Net.NetResp.err e => actSayErr ctx mOpNetCaps e
+      | _ => actSayM ctx mErrNetIpc
+    | NetCont.pipeMint cfg stages caps mintRole =>
+      match resp with
+      | IxOS.Net.NetResp.err e =>
+        let label := shellMsg (if u64Eq mintRole 0 then mLblSource else mLblSink)
+        actSay2 ctx mMintNetPipeFmt label (errnoName e)
+      | IxOS.Net.NetResp.okSubCap cReq cResp =>
+        if u64Eq mintRole 0 then
+          pipeMintSinkA ctx cfg stages { caps with srcReq := cReq, srcResp := cResp }
+        else if u64Eq mintRole 1 then
+          pipeMintSinkB ctx cfg stages { caps with sinkAReq := cReq, sinkAResp := cResp }
+        else
+          pipeStartOpenChannels ctx cfg stages { caps with sinkBReq := cReq, sinkBResp := cResp }
+      | _ => actSayM ctx mErrNetIpc
+    | NetCont.http hk => handleNetHttpGo Step2.stop ctx hk resp
+    | NetCont.dns dk => handleNetDnsGo Step2.stop ctx dk resp
+    | NetCont.fetch fk => handleNetFetchGo Step2.stop ctx fk resp
+  | Step2.go _ s => forceStep (handleNetRespGo s ctx k resp)
+
+private def handleNetResp (ctx : ShellCtx) (k : NetCont) (resp : IxOS.Net.NetResp) :
+    ShellStep ShellState :=
+  handleNetRespGo Step2.stop ctx k resp
+
+private def stepNetGo (f : Step2) (ctx : ShellCtx) (np : NetPhase) (ev : ShellEvent) :
+    ShellStep ShellState :=
+  match f with
+  | Step2.stop =>
+    match np with
+    | NetPhase.httpConnectYield port path retries =>
+      actNetRpc ctx (IxOS.Net.NetCap.tcpConnectReq IxOS.Net.ipv4Loopback port)
+        (NetCont.http (HttpCont.connect port path retries))
+    | NetPhase.httpSendYield sockId port path cur retries =>
+      actNetRpc ctx (IxOS.Net.NetCap.sendReq sockId cur)
+        (NetCont.http (HttpCont.send sockId port path cur retries))
+    | NetPhase.httpRecvYield sockId port totalBytes chunks lastByte path retries =>
+      actNetRpc ctx (IxOS.Net.NetCap.recvReq sockId IxOS.Net.maxNetChunkBytes)
+        (NetCont.http (HttpCont.recv sockId port totalBytes chunks lastByte path retries))
+    | NetPhase.dnsRecvYield sockId retries host =>
+      actNetRpc ctx
+        (IxOS.Net.NetCap.udpRecvFromReq sockId IxOS.Net.maxNetChunkBytes)
+        (NetCont.dns (DnsCont.recv sockId retries host))
+    | NetPhase.fetchConnectYield port expHash entryHash retries =>
+      actNetRpc ctx (IxOS.Net.NetCap.tcpConnectReq IxOS.Net.ipv4Loopback port)
+        (NetCont.fetch (FetchCont.connect port expHash entryHash retries))
+    | NetPhase.fetchRecvYield sockId totalBytes nChunks retries pending b3 expHash entryHash =>
+      actNetRpc ctx (IxOS.Net.NetCap.recvReq sockId IxOS.Net.maxNetChunkBytes)
+        (NetCont.fetch
+          (FetchCont.recv sockId totalBytes nChunks retries pending b3 expHash entryHash))
+    | NetPhase.fetchStaged sockId totalBytes nChunks isEof pending b3 expHash entryHash =>
+      match ev with
+      | ExtendedActorEvent.okWord _ =>
+        if isEof then
+          actNetRpc ctx (IxOS.Net.NetCap.closeReq sockId)
+            (NetCont.fetch (FetchCont.close totalBytes nChunks 0 pending b3 expHash entryHash))
+        else
+          actNetRpc ctx (IxOS.Net.NetCap.recvReq sockId IxOS.Net.maxNetChunkBytes)
+            (NetCont.fetch
+              (FetchCont.recv sockId totalBytes nChunks 0 pending b3 expHash entryHash))
+      | _ =>
+        actNetRpc ctx (IxOS.Net.NetCap.closeReq sockId)
+          (NetCont.fetch (FetchCont.close totalBytes nChunks 12 pending b3 expHash entryHash))
+    | NetPhase.fetchAbort msg =>
+      actSay ctx msg
+    | NetPhase.fetchAdmit totalBytes nChunks entryHash =>
+      match ev with
+      | ExtendedActorEvent.okWord loadedCid =>
+        actSayThen ctx
+          (fmtMsg mFetchAdmitFmt
+            [u64ToDecStr totalBytes, u64ToDecStr nChunks, u64ToDecStr loadedCid])
+          (WriteNext.fetchOpenDone entryHash)
+      | _ => actSayM ctx mFetchAdmitFail
+    | NetPhase.fetchOpenDone entryHash =>
+      match ev with
+      | ExtendedActorEvent.okWord doneCid =>
+        ExtendedActorStep.spawnTyped entryHash [argSend doneCid hNatWord]
+          (ShellState.netOp ctx (NetPhase.fetchSpawnTyped entryHash doneCid))
+      | _ => actSayM ctx mErrDoneChan
+    | NetPhase.fetchSpawnTyped entryHash doneCid =>
+      match ev with
+      | ExtendedActorEvent.okWord child =>
+        let lbl := shellMsg mFetchRunLabel
+        actSayThen ctx (fmtMsg mRunComputeFmt [lbl, u64ToDecStr child])
+          (WriteNext.waitRunDone lbl doneCid)
+      | _ =>
+        ExtendedActorStep.spawnRaw entryHash 0 0 0
+          (ShellState.netOp ctx (NetPhase.fetchSpawnRaw entryHash))
+    | NetPhase.fetchSpawnRaw entryHash =>
+      match ev with
+      | ExtendedActorEvent.okWord child =>
+        actSayThen ctx (fmtMsg mRunComputeFmt [shellMsg mFetchRunLabel, u64ToDecStr child])
+          WriteNext.yieldThenPrompt
+      | _ => actSay1 ctx mSpawnFailFmt (hashShortStr entryHash)
+  | Step2.go _ s => forceStep (stepNetGo s ctx np ev)
+
 /-! ### Packed-Table Command Dispatcher (`cmdWordsPack`, split cleanly for tiny live sets) -/
 
 private def cmdWordsPack : PackStr :=
-  pk!"quit exit help where lock caps wait ls enter up root info mkdir rm rmdir mv write read analyze apps find inspect load alias kill run pipe"
+  pk!"quit exit help where lock caps wait ls enter up root info mkdir rm rmdir mv write read analyze apps find inspect load alias kill run pipe net-caps http-get dns fetch-run"
 
 private def findCmdIdxGo (idx : UInt64) (target curRev : List UInt8) : List UInt8 → UInt64
   | [] => if bytesEq (listRev curRev) target then idx else 99
@@ -2684,11 +3641,15 @@ private def dispatchCmdLowGo (f : Step2) (ctx : ShellCtx) (cid : UInt64) (args :
       actSay2 ctx mWhereFmt (scopeDisplay ctx.scope) (shellMsg (if ctx.sessionRw then mRw else mRo))
     else if u64Eq cid 4 then actSayM { ctx with sessionRw := false } mLocked
     else if u64Eq cid 5 then
-      actSayF ctx mCapsFmt
+      let base := fmtMsg mCapsFmt
         [ scopeDisplay ctx.scope, shellMsg (if ctx.sessionRw then mRw else mRo),
           u64ToDecStr ctx.fsReqCid, u64ToDecStr ctx.fsRespCid,
           u64ToDecStr ctx.catReqCid, u64ToDecStr ctx.catRespCid,
           u64ToDecStr ctx.account ]
+      if ctx.hasNet then
+        actSay ctx (strAppend base (fmtMsg mCapsNetLine
+          [u64ToDecStr ctx.netReqCid, u64ToDecStr ctx.netRespCid]))
+      else actSay ctx base
     else if u64Eq cid 6 then
       ExtendedActorStep.yield (ShellState.util ctx (UtilPhase.waitLoop 19))
     else if u64Eq cid 7 then
@@ -2794,6 +3755,53 @@ private def dispatchCmdHighGo (f : Step2) (ctx : ShellCtx) (cid : UInt64) (args 
       | Sum.inl (cfg, reqs) => pipeResolveNext ctx cfg reqs []
   | Step2.go _ s => forceStep (dispatchCmdHighGo s ctx cid args)
 
+private def dispatchCmdNetGo (f : Step2) (ctx : ShellCtx) (cid : UInt64) (args : List String) :
+    ShellStep ShellState :=
+  match f with
+  | Step2.stop =>
+    if !ctx.hasNet then actSayM ctx mNoNetCap
+    else if u64Eq cid 27 then
+      actNetRpc ctx IxOS.Net.NetCap.getInfoReq NetCont.netCaps
+    else if u64Eq cid 28 then
+      match args with
+      | [] => actSayM ctx mUseHttpGet
+      | portStr :: rest =>
+        let path := match rest with | p :: _ => p | [] => shellMsg mSlash
+        if IxOS.Net.hasCrLfStr path then actSayErr ctx mOpHttpGet errInval
+        else match parsePortArg portStr with
+        | some port =>
+          actNetRpc ctx (IxOS.Net.NetCap.tcpConnectReq IxOS.Net.ipv4Loopback port)
+            (NetCont.http (HttpCont.connect port path 0))
+        | none => actSayM ctx mUseHttpGet
+    else if u64Eq cid 29 then
+      match args with
+      | [] => actSayM ctx mUseDns
+      | host :: rest =>
+        let portOpt : Option UInt64 :=
+          match rest with
+          | [] => some IxOS.NetDnsActor.defaultUpstreamDnsPort
+          | pStr :: _ => parsePortArg pStr
+        match portOpt with
+        | none => actSayM ctx mUseDns
+        | some port =>
+          match shellEncodeDnsQueryA dnsShellTxId host with
+          | none => actSay1 ctx mDnsBadNameFmt host
+          | some query =>
+            -- Reuse held `NetCap` directly (ephemeral UDP bind `port = 0`, closed on completion):
+            -- avoids leaking a minted `NetCap` slot per invocation and respects `--net-port-range`.
+            actNetRpc ctx (IxOS.Net.NetCap.udpBindReq IxOS.Net.ipv4Loopback 0)
+              (NetCont.dns (DnsCont.bind host port query))
+    else
+      match args with
+      | portStr :: expHex :: entryHex :: _ =>
+        match parsePortArg portStr, parseHashHex expHex, parseHashHex entryHex with
+        | some port, some expHash, some entryHash =>
+          actNetRpc ctx (IxOS.Net.NetCap.tcpConnectReq IxOS.Net.ipv4Loopback port)
+            (NetCont.fetch (FetchCont.connect port expHash entryHash 0))
+        | _, _, _ => actSayM ctx mUseFetchRun
+      | _ => actSayM ctx mUseFetchRun
+  | Step2.go _ s => forceStep (dispatchCmdNetGo s ctx cid args)
+
 private def dispatchCmdGo (f : Step2) (ctx : ShellCtx) (rawLine : List UInt8) :
     ShellStep ShellState :=
   match f with
@@ -2811,13 +3819,14 @@ private def dispatchCmdGo (f : Step2) (ctx : ShellCtx) (rawLine : List UInt8) :
           let path := joinScopePath ctx.scope fname
           actFsRpc ctx (DirCap.writeAtomicReq path text.toByteArray) (FsCont.write path)
       else if u64Lt cid 13 then dispatchCmdLowGo Step2.stop ctx cid args
-      else dispatchCmdHighGo Step2.stop ctx cid args
+      else if u64Lt cid 27 then dispatchCmdHighGo Step2.stop ctx cid args
+      else dispatchCmdNetGo Step2.stop ctx cid args
   | Step2.go _ s => forceStep (dispatchCmdGo s ctx rawLine)
 
 private def dispatchCmd (ctx : ShellCtx) (rawLine : List UInt8) : ShellStep ShellState :=
   dispatchCmdGo Step2.stop ctx rawLine
 
-/-! ### Factored Out-of-Line Phase Steppers (`stepBoot`, `stepLoad`, `stepRun`, `stepPipe`, `stepUtil`) -/
+/-! ### Factored Out-of-Line Phase Steppers (`stepBoot`, `stepLoad`, `stepRun`, `stepPipe`, `stepUtil`, `stepNet`) -/
 
 private def stepBootGo (f : Step2) (bp : BootPhase) (ev : ShellEvent) : ShellStep ShellState :=
   match f with
@@ -2829,20 +3838,34 @@ private def stepBootGo (f : Step2) (bp : BootPhase) (ev : ShellEvent) : ShellSte
         let fsReq  := (w >>> 32) &&& 0xFFFF
         let fsResp := (w >>> 16) &&& 0xFFFF
         let acc    := w &&& 0xFFFF
-        actOpenChan hCatReq 8 (ShellState.boot (BootPhase.waitCatReq fsReq fsResp acc))
+        ExtendedActorStep.getExtChans
+          (ShellState.boot (BootPhase.waitExt fsReq fsResp acc))
       | _ => ExtendedActorStep.exit 1
-    | BootPhase.waitCatReq fsReq fsResp acc =>
+    | BootPhase.waitExt fsReq fsResp acc =>
+      let (netReq, netResp, hasNet) : UInt64 × UInt64 × Bool :=
+        match ev with
+        | ExtendedActorEvent.okWord ew =>
+          let ch2  := (ew >>> 32) &&& 0xFFFF
+          let ch3  := (ew >>> 16) &&& 0xFFFF
+          let mask := ew &&& 0xFFFF
+          -- In `tender.c`, `ch_set_mask` sets bit `ci` (`1 << ci`): bits 2 & 3 (`12`) mean `ch2` & `ch3` are bound.
+          (ch2, ch3, u64Eq (mask &&& 12) 12)
+        | _ => (0, 0, false)
+      actOpenChan hCatReq 8
+        (ShellState.boot (BootPhase.waitCatReq fsReq fsResp netReq netResp hasNet acc))
+    | BootPhase.waitCatReq fsReq fsResp netReq netResp hasNet acc =>
       match ev with
       | ExtendedActorEvent.okWord catReq =>
         actOpenChan hCatResp 8
-          (ShellState.boot (BootPhase.waitCatResp fsReq fsResp acc catReq))
+          (ShellState.boot (BootPhase.waitCatResp fsReq fsResp netReq netResp hasNet acc catReq))
       | _ => ExtendedActorStep.exit 2
-    | BootPhase.waitCatResp fsReq fsResp acc catReq =>
+    | BootPhase.waitCatResp fsReq fsResp netReq netResp hasNet acc catReq =>
       match ev with
       | ExtendedActorEvent.okWord catResp =>
         let ctx : ShellCtx :=
           { fsReqCid := fsReq, fsRespCid := fsResp,
             catReqCid := catReq, catRespCid := catResp,
+            netReqCid := netReq, netRespCid := netResp, hasNet := hasNet,
             account := acc, sessionRw := true, scope := shellMsg mEmpty }
         ExtendedActorStep.spawnTypedCaps (hashById hIxCatalog) capBitLookup
           [argRecv catReq hCatReq, argSend catResp hCatResp]
@@ -3075,6 +4098,14 @@ private def stepWriteNextGo (f : Step2) (ctx : ShellCtx) (next : WriteNext) :
     | WriteNext.readNextChunk path off chunks firstSlab totalSz lastByte =>
       actFsRpc ctx (DirCap.readReq path off maxChunkBytes)
         (FsCont.readChunk path off chunks firstSlab totalSz lastByte)
+    | WriteNext.httpNextRecv sockId port totalBytes chunks lastByte path =>
+      actNetRpc ctx (IxOS.Net.NetCap.recvReq sockId IxOS.Net.maxNetChunkBytes)
+        (NetCont.http (HttpCont.recv sockId port totalBytes chunks lastByte path 0))
+    | WriteNext.httpCloseAfterWrite sockId port totalBytes lastByte path =>
+      actNetRpc ctx (IxOS.Net.NetCap.closeReq sockId)
+        (NetCont.http (HttpCont.close port totalBytes path lastByte 0))
+    | WriteNext.fetchOpenDone entryHash =>
+      actOpenChan hNatWord 1 (ShellState.netOp ctx (NetPhase.fetchOpenDone entryHash))
     | WriteNext.loadLookupAfterAdmit target k =>
       ExtendedActorStep.lookupEntry target
         (ShellState.load ctx (LoadPhase.finalLookup k))
@@ -3084,6 +4115,20 @@ private def stepWriteNextGo (f : Step2) (ctx : ShellCtx) (next : WriteNext) :
     | WriteNext.startShutdown => actCatRpc ctx (CatalogReq.quit 0) CatCont.shutdown
     | WriteNext.exitZero => ExtendedActorStep.exit 0
   | Step2.go _ s => forceStep (stepWriteNextGo s ctx next)
+
+private def handleNetIpcErrGo (f : Step2) (ctx : ShellCtx) (k : NetCont) : ShellStep ShellState :=
+  match f with
+  | Step2.stop =>
+    match k with
+    | NetCont.shutdown => actSayThen ctx (shellMsg mExitedClean) WriteNext.exitZero
+    | NetCont.fetch (FetchCont.recv ..) | NetCont.fetch (FetchCont.close ..) =>
+      ExtendedActorStep.stageCodeChunk ByteArray.empty 2
+        (ShellState.netOp ctx (NetPhase.fetchAbort (shellMsg mErrNetIpc)))
+    | _ => actSayM ctx mErrNetIpc
+  | Step2.go _ s => forceStep (handleNetIpcErrGo s ctx k)
+
+private def handleNetIpcErr (ctx : ShellCtx) (k : NetCont) : ShellStep ShellState :=
+  handleNetIpcErrGo Step2.stop ctx k
 
 /-- 100% Pure-Ix Capability-Native Interactive Shell SIP actor entrypoint. -/
 def runShellActor (st : ShellState) (ev : ShellEvent) : ShellStep ShellState :=
@@ -3123,7 +4168,8 @@ def runShellActor (st : ShellState) (ev : ShellEvent) : ShellStep ShellState :=
       | _ =>
         match k with
         | FsCont.shutdown =>
-          actSayThen ctx (shellMsg mExitedClean) WriteNext.exitZero
+          if ctx.hasNet then actNetRpc ctx IxOS.Net.NetCap.quitReq NetCont.shutdown
+          else actSayThen ctx (shellMsg mExitedClean) WriteNext.exitZero
         | _ => actSayM ctx mErrFsIpc
     else
       match ev with
@@ -3131,11 +4177,154 @@ def runShellActor (st : ShellState) (ev : ShellEvent) : ShellStep ShellState :=
       | _ =>
         match k with
         | FsCont.shutdown =>
-          actSayThen ctx (shellMsg mExitedClean) WriteNext.exitZero
+          if ctx.hasNet then actNetRpc ctx IxOS.Net.NetCap.quitReq NetCont.shutdown
+          else actSayThen ctx (shellMsg mExitedClean) WriteNext.exitZero
         | _ => actSayM ctx mErrFsIpc
+  | ShellState.netRpc ctx _ respCid sent k =>
+    if !sent then
+      match ev with
+      | ExtendedActorEvent.okWord _ =>
+        actRecvChan respCid hNetResp 8 (ShellState.netRpc ctx 0 respCid true k)
+      | _ => handleNetIpcErr ctx k
+    else
+      match ev with
+      | ExtendedActorEvent.okNetResp resp _ => handleNetResp ctx k resp
+      | _ => handleNetIpcErr ctx k
+  | ShellState.netOp ctx np => stepNetGo Step2.stop ctx np ev
   | ShellState.load ctx lp => stepLoadGo Step2.stop ctx lp ev
   | ShellState.run ctx rp => stepRunGo Step2.stop ctx rp ev
   | ShellState.pipe ctx pp => stepPipeGo Step2.stop ctx pp ev
   | ShellState.util ctx up => stepUtilGo Step2.stop ctx up ev
+
+/-! ## 5. Machine-Checked Boot Backward-Compatibility, Networking & Streaming BLAKE3 Proofs -/
+
+/-- Booting Shell with ONLY `ch0`/`ch1` bound (`chSetMask = 3`, legacy FS-only session) sets
+`hasNet := false` and opens the Catalog channel identically. -/
+theorem runShellActor_boot_ext_no_net (fsReq fsResp acc : UInt64) :
+    runShellActor (ShellState.boot (BootPhase.waitExt fsReq fsResp acc))
+      (ExtendedActorEvent.okWord 3) =
+    ExtendedActorStep.openChan catalogReqHash 8
+      (ShellState.boot (BootPhase.waitCatReq fsReq fsResp 0 0 false acc)) := rfl
+
+/-- Booting Shell with `ch0..ch3` bound (`chSetMask = 15`) captures `(netReq, netResp)` and
+sets `hasNet := true`. -/
+theorem runShellActor_boot_ext_with_net (fsReq fsResp acc : UInt64) :
+    runShellActor (ShellState.boot (BootPhase.waitExt fsReq fsResp acc))
+      (ExtendedActorEvent.okWord (((7 : UInt64) <<< 32) ||| ((8 : UInt64) <<< 16) ||| 15)) =
+    ExtendedActorStep.openChan catalogReqHash 8
+      (ShellState.boot (BootPhase.waitCatReq fsReq fsResp 7 8 true acc)) := rfl
+
+/-- `isStreamCapKind` excludes `capFsActorDyn` (`14`) and `capFsActorPair` (`15`) while
+including `capStreamNetSrc` (`16`) and `capStreamNetSink` (`17`). -/
+theorem isStreamCapKind_classifies_fs_and_net_caps :
+    isStreamCapKind capFsActorDyn = false ∧
+    isStreamCapKind capFsActorPair = false ∧
+    isStreamCapKind capStreamNetSrc = true ∧
+    isStreamCapKind capStreamNetSink = true := by
+  decide
+
+/-- Verify `shellMsgPack` boundary indices (`177`, `179`, `180`, `221`) have zero delimiter drift. -/
+theorem shellMsgPack_net_indices_aligned :
+    nthSliceGo 126 mStageExtraArg [] (unpackBytes shellMsgPack) =
+      "  error: stage '^' received unexpected extra argument\n".toByteArray.data.toList ∧
+    nthSliceGo 126 mBadComputeArg [] (unpackBytes shellMsgPack) =
+      "  error: invalid numeric argument for '^'\n".toByteArray.data.toList ∧
+    nthSliceGo 126 mBadgeNetSrc [] (unpackBytes shellMsgPack) =
+      "[ix:tcp-src]  ".toByteArray.data.toList ∧
+    nthSliceGo 126 mMintNetPipeFmt [] (unpackBytes shellMsgPack) =
+      "  cannot mint ^ NetCap: ^\n".toByteArray.data.toList := by
+  decide +kernel
+
+/-- `dns` reuses the Shell's existing `NetCap` (`udpBind 127.0.0.1:0`) without minting a new
+`NetCap` slot or hardcoding port range `1..65535`. -/
+theorem shell_dns_reuses_held_netcap (ctx : ShellCtx) (hNet : ctx.hasNet = true) :
+    match dispatchCmdNetGo Step2.stop ctx 29 ["ixos.local", "15353"] with
+    | ExtendedActorStep.sendChan cid _ (IxOS.Net.NetReq.udpBind ip4 port) _ =>
+      cid = ctx.netReqCid ∧ ip4 = IxOS.Net.ipv4Loopback ∧ port = 0
+    | _ => False := by
+  have hQ : shellEncodeDnsQueryA dnsShellTxId "ixos.local" =
+      some (ByteArray.mk #[0x49, 0x58, 0x01, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+                           0x04, 0x69, 0x78, 0x6f, 0x73, 0x05, 0x6c, 0x6f, 0x63, 0x61, 0x6c, 0x00,
+                           0x00, 0x01, 0x00, 0x01]) := by decide
+  have hP : parsePortArg "15353" = some 15353 := by decide
+  have h27 : u64Eq 29 27 = false := by decide
+  have h28 : u64Eq 29 28 = false := by decide
+  have h29 : u64Eq 29 29 = true := by decide
+  simp [dispatchCmdNetGo, hNet, hP, hQ, h27, h28, h29, actNetRpc, actNetRpcOnGo,
+    IxOS.Net.NetCap.udpBindReq]
+
+private theorem streamB3FeedList_append (st : StreamB3) (c1 c2 : List UInt8) :
+    streamB3FeedList (streamB3FeedList st c1) c2 = streamB3FeedList st (c1 ++ c2) := by
+  induction c1 generalizing st with
+  | nil => rfl
+  | cons b rest ih =>
+    simp only [List.cons_append, streamB3FeedList]
+    split <;> exact ih _
+
+/-- **Universal chunk-boundary invariance of incremental BLAKE3 (`streamB3Feed_append`):**
+feeding `c1` followed by `c2` produces the exact same `StreamB3` state (and therefore identical
+256-bit digest) as feeding `c1 ++ c2` at once, for all arbitrary TCP chunk splits. -/
+theorem streamB3Feed_append (st : StreamB3) (c1 c2 : List UInt8) :
+    streamB3Feed (streamB3Feed st c1) c2 = streamB3Feed st (c1 ++ c2) :=
+  streamB3FeedList_append st c1 c2
+
+/-- `StreamB3` produces the official BLAKE3-256 empty digest
+`af1349b9f5f9a1a6a0404dea36dcc9499bcb25c9adc112b7cc9a93cae41f3262`. -/
+theorem streamB3_empty_digest :
+    Hash256.eq (streamB3Finalize StreamB3.empty)
+      (Hash256.mk8 0xaf1349b9 0xf5f9a1a6 0xa0404dea 0x36dcc949
+                   0x9bcb25c9 0xadc112b7 0xcc9a93ca 0xe41f3262) = true := by
+  decide +kernel
+
+/-- `StreamB3` produces the official BLAKE3-256 digest for `"abc"` split across chunks. -/
+theorem streamB3_abc_chunked_digest :
+    Hash256.eq
+      (streamB3Finalize (streamB3Feed (streamB3Feed StreamB3.empty [97]) [98, 99]))
+      (Hash256.mk8 0x6437b3ac 0x38465133 0xffb63b75 0x273a8db5
+                   0x48c55846 0x5d79db03 0xfd359c6c 0xd5bd9d85) = true := by
+  decide +kernel
+
+/-- `StreamB3` matches the official 1,025-byte BLAKE3-256 vector (`i % 251`) when fed across
+an arbitrary multi-chunk boundary (`500 + 524 + 1` bytes), exercising leaf flush & parent
+Merkle merge identically to `IxOS.NetBlake3`. -/
+theorem streamB3_1025_chunked_official_vector :
+    let full := (List.range 1025).map fun i => UInt8.ofNat (i % 251)
+    let c1 := full.take 500
+    let c2 := (full.drop 500).take 524
+    let c3 := full.drop 1024
+    Hash256.eq
+      (streamB3Finalize (streamB3Feed (streamB3Feed (streamB3Feed StreamB3.empty c1) c2) c3))
+      (Hash256.mk8 0xd00278ae 0x47eb27b3 0x4faecf67 0xb4fe263f
+                   0x82d54129 0x16c1ffd9 0x7c8cb7fb 0x814b8444) = true := by
+  decide +kernel
+
+/-- Compact `shellEncodeDnsQueryA` matches `IxOS.NetDnsActor.encodeDnsQueryWire` byte-for-byte
+on `"ixos.local"`. -/
+theorem shellEncodeDnsQueryA_matches_netDnsActor :
+    shellEncodeDnsQueryA 0x4958 "ixos.local" =
+      IxOS.NetDnsActor.encodeDnsQueryWire 0x4958 "ixos.local" IxOS.NetDnsActor.dnsQtypeA := by
+  decide +kernel
+
+/-- Compact `shellDecodeDnsRespA` fails closed (`badPacket`) on RFC 1035 compression self-loops
+(`[0xC0, 0x0C]` at offset 12) and decodes valid compressed `IN A` answers identically to
+`IxOS.NetDnsActor.decodeDnsRespWire`. -/
+theorem shellDecodeDnsRespA_matches_netDnsActor :
+    let evil : ByteArray :=
+      ByteArray.mk #[0x49, 0x58, 0x81, 0x80, 0x00, 0x01, 0x00, 0x01,
+                     0x00, 0x00, 0x00, 0x00, 0xC0, 0x0C, 0x00, 0x01, 0x00, 0x01]
+    let good : ByteArray :=
+      ByteArray.mk #[0x49, 0x58, 0x81, 0x80, 0x00, 0x01, 0x00, 0x01,
+                     0x00, 0x00, 0x00, 0x00,
+                     0x04, 0x69, 0x78, 0x6f, 0x73, 0x05, 0x6c, 0x6f, 0x63, 0x61, 0x6c, 0x00,
+                     0x00, 0x01, 0x00, 0x01,
+                     0xC0, 0x0C, 0x00, 0x01, 0x00, 0x01, 0x00, 0x00, 0x00, 0x3C, 0x00, 0x04,
+                     0x7F, 0x00, 0x00, 0x2A]
+    shellDecodeDnsRespA evil 0x4958 = IxOS.NetDnsActor.DnsWireParseResult.badPacket ∧
+    shellDecodeDnsRespA evil 0x4958 =
+      IxOS.NetDnsActor.decodeDnsRespWire evil 0x4958 IxOS.NetDnsActor.dnsQtypeA ∧
+    shellDecodeDnsRespA good 0x4958 = IxOS.NetDnsActor.DnsWireParseResult.okA 0x7F00002A 60 ∧
+    shellDecodeDnsRespA good 0x4958 =
+      IxOS.NetDnsActor.decodeDnsRespWire good 0x4958 IxOS.NetDnsActor.dnsQtypeA := by
+  decide +kernel
 
 end IxOS.Shell

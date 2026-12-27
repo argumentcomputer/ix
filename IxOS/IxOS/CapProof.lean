@@ -31,6 +31,12 @@ using exclusively Lean's standard axioms (`[propext, Classical.choice, Quot.soun
 10. **`confined_sip_zero_control_plane`**: Master confinement theorem — any SIP with
     `st.sipCaps sip = []` is unconditionally refused on all 7 Monitor control-plane requests
     with zero state change.
+11. **`non_holder_no_net_dma_ops`**: Any SIP with `st.netHolder ≠ some sip` is
+    unconditionally refused both `pinSlabForNet` and `unpinSlabFromNet` with zero state
+    change.
+12. **`non_holder_no_gpu_dma_ops`**: Any SIP with `st.gpuHolder ≠ some sip` is
+    unconditionally refused both `pinSlabForGpu` and `unpinSlabFromGpu` with zero state
+    change.
 -/
 
 set_option autoImplicit false
@@ -335,6 +341,40 @@ theorem confined_sip_zero_control_plane {st : MonitorState} {sip : SipId}
   · exact ⟨_, no_cap_monitorView_refused st sip
       (sipHasCap_false_of_empty_caps hconf .monitorView)⟩
 
+/-- **11. Fail-Closed Network Driver DMA Confinement (`non_holder_no_net_dma_ops`)**:
+any SIP that does not hold the unique `netHolder` network driver `IoCap`
+(`st.netHolder ≠ some sip`) is unconditionally refused BOTH `pinSlabForNet` and
+`unpinSlabFromNet` with zero state change. -/
+theorem non_holder_no_net_dma_ops {st : MonitorState} {sip : SipId}
+    (hnot : st.netHolder ≠ some sip) :
+    (∀ sid ring,
+      st.step (.pinSlabForNet sip sid ring) =
+        (st, .rejected "missing net driver capability")) ∧
+    (∀ sid ring,
+      st.step (.unpinSlabFromNet sip sid ring) =
+        (st, .rejected "missing net driver capability")) := by
+  have hbne : (st.netHolder != some sip) = true := by
+    simp [bne, beq_false_of_ne hnot]
+  exact ⟨fun sid ring => by simp [MonitorState.step, hbne],
+         fun sid ring => by simp [MonitorState.step, hbne]⟩
+
+/-- **12. Fail-Closed GPU Driver DMA Confinement (`non_holder_no_gpu_dma_ops`)**:
+any SIP that does not hold the unique `gpuHolder` GPU hardware device capability
+(`st.gpuHolder ≠ some sip`) is unconditionally refused BOTH `pinSlabForGpu` and
+`unpinSlabFromGpu` with zero state change. -/
+theorem non_holder_no_gpu_dma_ops {st : MonitorState} {sip : SipId}
+    (hnot : st.gpuHolder ≠ some sip) :
+    (∀ sid job,
+      st.step (.pinSlabForGpu sip sid job) =
+        (st, .rejected "caller does not hold gpu device capability")) ∧
+    (∀ sid job,
+      st.step (.unpinSlabFromGpu sip sid job) =
+        (st, .rejected "caller does not hold gpu device capability")) := by
+  have hbne : (st.gpuHolder != some sip) = true := by
+    simp [bne, beq_false_of_ne hnot]
+  exact ⟨fun sid job => by simp [MonitorState.step, hbne],
+         fun sid job => by simp [MonitorState.step, hbne]⟩
+
 /-! ## 3. Automatic Capability Revocation on Termination (`exitSip` / `killSip`) -/
 
 private theorem find?_map_presId (sips : List SipRecord) (x : SipId)
@@ -406,14 +446,14 @@ theorem exitSip_revokes_caps {st st' : MonitorState} {sip : SipId} {code : UInt8
     obtain ⟨rec, hfind1, hterm, hcaps⟩ := terminateSip_clears_caps ht
     have hfind2 := foldl_wakeChannelClosed_terminal
       (st.ipc.halfCloseSipChannels sip).1 sip rec hterm sched1 hfind1
-    have hstCaps : ({ st with
-        sched := (st.ipc.halfCloseSipChannels sip).1.foldl SchedState.wakeChannelClosed sched1
-        mem := ((st.ipc.halfCloseSipChannels sip).1.foldl MemPool.reclaimChannel st.mem).reclaimSip sip
-        ipc := (st.ipc.halfCloseSipChannels sip).2
-        fsMountHolder := if st.fsMountHolder == some sip then none else st.fsMountHolder } :
-        MonitorState).sipCaps sip = [] := by
-      simp [MonitorState.sipCaps, hfind2, hcaps]
-    exact ⟨hstCaps, sipHasCap_false_of_empty_caps hstCaps⟩
+    have hgoal : ∀ (stFinal : MonitorState),
+        stFinal.sched = (st.ipc.halfCloseSipChannels sip).1.foldl SchedState.wakeChannelClosed sched1 →
+        stFinal.sipCaps sip = [] ∧ ∀ cap, stFinal.sipHasCap sip cap = false := by
+      intro stFinal hsc
+      have hstCaps : stFinal.sipCaps sip = [] := by
+        simp [MonitorState.sipCaps, hsc, hfind2, hcaps]
+      exact ⟨hstCaps, sipHasCap_false_of_empty_caps hstCaps⟩
+    exact hgoal _ rfl
 
 /-- Forcible SIP kill immediately revokes all control-plane capabilities of the killed SIP. -/
 theorem killSip_revokes_caps {st st' : MonitorState} {sip : SipId} {reason : KillReason}
@@ -427,13 +467,13 @@ theorem killSip_revokes_caps {st st' : MonitorState} {sip : SipId} {reason : Kil
     obtain ⟨rec, hfind1, hterm, hcaps⟩ := terminateSip_clears_caps ht
     have hfind2 := foldl_wakeChannelClosed_terminal
       (st.ipc.closeSipChannels sip).1 sip rec hterm sched1 hfind1
-    have hstCaps : ({ st with
-        sched := (st.ipc.closeSipChannels sip).1.foldl SchedState.wakeChannelClosed sched1
-        mem := ((st.ipc.closeSipChannels sip).1.foldl MemPool.reclaimChannel st.mem).reclaimSip sip
-        ipc := (st.ipc.closeSipChannels sip).2
-        fsMountHolder := if st.fsMountHolder == some sip then none else st.fsMountHolder } :
-        MonitorState).sipCaps sip = [] := by
-      simp [MonitorState.sipCaps, hfind2, hcaps]
-    exact ⟨hstCaps, sipHasCap_false_of_empty_caps hstCaps⟩
+    have hgoal : ∀ (stFinal : MonitorState),
+        stFinal.sched = (st.ipc.closeSipChannels sip).1.foldl SchedState.wakeChannelClosed sched1 →
+        stFinal.sipCaps sip = [] ∧ ∀ cap, stFinal.sipHasCap sip cap = false := by
+      intro stFinal hsc
+      have hstCaps : stFinal.sipCaps sip = [] := by
+        simp [MonitorState.sipCaps, hsc, hfind2, hcaps]
+      exact ⟨hstCaps, sipHasCap_false_of_empty_caps hstCaps⟩
+    exact hgoal _ rfl
 
 end IxOS

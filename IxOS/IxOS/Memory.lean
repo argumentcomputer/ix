@@ -10,14 +10,18 @@ Software-Isolated Processes (SIPs), solving cross-class and cross-SIP fragmentat
 1. **Single OS Slab Pool (`MemPool.slabs`)**:
    - Every slab has a fixed, pairwise-disjoint address interval `[base, base + byteSize)`
      with zero `2^64` wraparound.
-   - A slab is in one of four mutually exclusive ownership states (`SlabOwner`):
+   - A slab is in one of six mutually exclusive ownership states (`SlabOwner`):
      - `.free`: available in the global OS pool for *any* SIP and *any* valid size class `1..71`;
      - `.sipPrivate owner cls`: exclusively writable by `owner` for size class `cls`
        (Perceus RC + FBIP runs lock-free inside `owner`'s `ctx`; when `usedCells = 0`,
        `releasePrivateSlab` returns the slab immediately to `.free`);
      - `.inTransit cid`: uniquely owned (`!`) exchange slab currently queued inside channel `cid`
        (non-writable by both sender and receiver until received);
-     - `.frozenArena aid`: immutable read-only (`rc < 0`, `PF_R`) backing slab of arena `aid`.
+     - `.frozenArena aid`: immutable read-only (`rc < 0`, `PF_R`) backing slab of arena `aid`;
+     - `.netDma owner cls ring`: exclusively pinned for zero-race NIC TX/RX DMA under `ring`
+       (non-writable by every CPU SIP while pinned);
+     - `.gpuDma owner cls job`: slab pinned for exclusive zero-race CPU↔GPU DMA under `job`
+       (non-writable by all CPU SIPs until unpinned by the unique GPU driver SIP).
 2. **Frozen Immutable Arenas (`FrozenArena`)**:
    - Reference-counted by `ArenaRef` (`.sip sipId` handles held by live SIPs and
      `.inChannel cid` handles held by unread IPC messages in channel queues).
@@ -45,6 +49,12 @@ inductive SlabOwner where
   | inTransit (chan : ChanId)
   /-- Immutable read-only backing slab (`rc < 0`, `PF_R`) of frozen arena `arena`. -/
   | frozenArena (arena : ArenaId)
+  /-- Slab pinned for exclusive zero-race NIC TX/RX DMA under `ring`, originally owned by
+  `owner` under size class `cls` (non-writable by every CPU SIP while DMA is active). -/
+  | netDma (owner : SipId) (cls : Nat) (ring : NetRingId)
+  /-- Slab pinned for exclusive GPU DMA transfer under `job` (originally owned by `owner`
+  under size class `cls`). Non-writable by all CPU SIPs until unpinned by the GPU driver. -/
+  | gpuDma (owner : SipId) (cls : Nat) (job : GpuJobId)
   deriving BEq, ReflBEq, LawfulBEq, DecidableEq, Repr, Inhabited
 
 /-- A physical memory slab managed by the IxOS runtime. -/
@@ -298,10 +308,113 @@ def reclaimChannel (pool : MemPool) (cid : ChanId) : MemPool :=
     | _ => s
   { pool with slabs := finalSlabs, arenas := liveArenas }
 
+/-- Pin a private slab owned by `sip` for exclusive zero-race NIC TX/RX DMA under `ring`.
+Immediately revokes CPU write permission (`Slab.writableBy` becomes `false`) while preserving
+`owner`, `cls`, and `usedCells` so `unpinSlabFromNet` can restore exclusive ownership. -/
+def pinSlabForNet (pool : MemPool) (sip : SipId) (sid : SlabId) (ring : NetRingId) :
+    Option MemPool :=
+  match pool.findSlab? sid with
+  | some s =>
+    match s.owner with
+    | .sipPrivate owner cls =>
+      if owner == sip then
+        let slabs' := updateSlab pool.slabs sid fun s =>
+          { s with owner := .netDma owner cls ring }
+        some { pool with slabs := slabs' }
+      else none
+    | _ => none
+  | none => none
+
+/-- Unpin a `.netDma` slab from NIC ring `ring`: if `ownerLive = true`, restores exclusive
+`.sipPrivate owner cls` ownership (preserving `usedCells`); otherwise reclaims the slab to
+`.free` (`usedCells := 0`). Fails closed (`none`) on unknown slab, non-DMA state, or ring
+mismatch. -/
+def unpinSlabFromNet (pool : MemPool) (sid : SlabId) (ring : NetRingId) (ownerLive : Bool) :
+    Option (SipId × MemPool) :=
+  match pool.findSlab? sid with
+  | some s =>
+    match s.owner with
+    | .netDma owner cls ring' =>
+      if ring' == ring then
+        let slabs' := updateSlab pool.slabs sid fun s =>
+          if ownerLive then { s with owner := .sipPrivate owner cls }
+          else { s with owner := .free, usedCells := 0 }
+        some (owner, { pool with slabs := slabs' })
+      else none
+    | _ => none
+  | none => none
+
+/-- Reclaim all `.netDma` slabs when the network driver SIP exits or is killed:
+slabs whose original `owner` is still live (`isLive owner = true`) are restored to
+`.sipPrivate owner cls` (preserving `usedCells`); slabs whose original owner is dead are
+returned to `.free` (`usedCells := 0`). All other slabs are left unchanged. -/
+def reclaimNetDma (pool : MemPool) (isLive : SipId → Bool) : MemPool :=
+  let slabs' := pool.slabs.map fun s =>
+    match s.owner with
+    | .netDma owner cls _ =>
+      if isLive owner then { s with owner := .sipPrivate owner cls }
+      else { s with owner := .free, usedCells := 0 }
+    | _ => s
+  { pool with slabs := slabs' }
+
+/-- Pin a private slab owned by `sip` for exclusive GPU DMA transfer under `job`.
+Checks `s.owner = .sipPrivate owner cls` with `owner == sip`, transitions the slab to
+`.gpuDma owner cls job` (preserving `usedCells` and revoking CPU write permission),
+and fails closed (`none`) otherwise. -/
+def pinSlabForGpu (pool : MemPool) (sip : SipId) (sid : SlabId) (job : GpuJobId) :
+    Option MemPool :=
+  match pool.findSlab? sid with
+  | some s =>
+    match s.owner with
+    | .sipPrivate owner cls =>
+      if owner == sip then
+        let slabs' := updateSlab pool.slabs sid fun s =>
+          { s with owner := .gpuDma owner cls job }
+        some { pool with slabs := slabs' }
+      else none
+    | _ => none
+  | none => none
+
+/-- Unpin a `.gpuDma owner cls job` slab after GPU DMA completion.
+Checks `s.owner = .gpuDma owner cls job'` with `job' == job`; restores `.sipPrivate owner cls`
+(preserving `usedCells`) if `ownerLive = true`, or reclaims directly to `.free`
+(`usedCells := 0`) if `ownerLive = false` (owning SIP exited or was killed during DMA).
+Returns `some (owner, pool')`, or fails closed (`none`) otherwise. -/
+def unpinSlabFromGpu (pool : MemPool) (sid : SlabId) (job : GpuJobId) (ownerLive : Bool) :
+    Option (SipId × MemPool) :=
+  match pool.findSlab? sid with
+  | some s =>
+    match s.owner with
+    | .gpuDma owner cls job' =>
+      if job' == job then
+        let slabs' := updateSlab pool.slabs sid fun s =>
+          if ownerLive then { s with owner := .sipPrivate owner cls }
+          else { s with owner := .free, usedCells := 0 }
+        some (owner, { pool with slabs := slabs' })
+      else none
+    | _ => none
+  | none => none
+
+/-- Reclaim every `.gpuDma` slab back to `.free` with `usedCells := 0` (used when the unique
+GPU driver SIP holding `gpuHolder` exits or is killed and hardware DMA queues are reset).
+All non-DMA slabs and all frozen arenas remain untouched. -/
+def reclaimAllGpuDma (pool : MemPool) : MemPool :=
+  let slabs' := pool.slabs.map fun s =>
+    match s.owner with
+    | .gpuDma _ _ _ => { s with owner := .free, usedCells := 0 }
+    | _ => s
+  { pool with slabs := slabs' }
+
 /-- Complete teardown reclamation when `sip` exits or is killed:
 1. Returns every `.sipPrivate sip _` slab immediately to `.free`;
 2. Removes every `.sip sip` reference from every `FrozenArena`;
-3. Reclaims all backing slabs of any `FrozenArena` whose `refs` become empty. -/
+3. Reclaims all backing slabs of any `FrozenArena` whose `refs` become empty.
+
+**Zero-DMA-UAF design:** slabs pinned in `.netDma sip _ _` or `.gpuDma sip _ _` are
+intentionally NOT freed here (`s.writableBy sip = false`), preventing a NIC or GPU DMA
+engine from writing into a recycled physical slab after the owning SIP dies. Such slabs
+remain non-writable by all CPUs until the driver unpins them with `ownerLive = false`
+(reclaiming them to `.free`), or until the driver itself terminates and reclaims all DMA slabs. -/
 def reclaimSip (pool : MemPool) (sip : SipId) : MemPool :=
   let slabsAfterPrivate := pool.slabs.map fun s =>
     if s.writableBy sip then { s with owner := .free, usedCells := 0 } else s
@@ -328,7 +441,7 @@ structure SlabsGeometryOk (slabs : List Slab) : Prop where
 
 /-- Well-formedness of the unified OS memory pool:
 1. All physical slabs have unique IDs and pairwise disjoint non-wrapping address intervals;
-2. Every private slab carries a valid size class `1..71`;
+2. Every private, `.netDma`-pinned, and `.gpuDma`-pinned slab carries a valid size class `1..71`;
 3. Live frozen arenas have unique IDs `< nextArenaId` and non-empty `refs`;
 4. Exact bidirectional slab↔arena consistency: a slab is `.frozenArena aid` iff `aid` is a
    live arena listing that slab's ID (guaranteeing no frozen slab is writable and no two
@@ -336,6 +449,10 @@ structure SlabsGeometryOk (slabs : List Slab) : Prop where
 structure WellFormed (pool : MemPool) : Prop where
   geom : SlabsGeometryOk pool.slabs
   validPrivateCls : ∀ s ∈ pool.slabs, ∀ o cls, s.owner = .sipPrivate o cls →
+    isValidSizeClass cls = true
+  validNetDmaCls : ∀ s ∈ pool.slabs, ∀ o cls r, s.owner = .netDma o cls r →
+    isValidSizeClass cls = true
+  validGpuDmaClass : ∀ s ∈ pool.slabs, ∀ sip cls job, s.owner = .gpuDma sip cls job →
     isValidSizeClass cls = true
   arenaIdsNodup : (pool.arenas.map (·.id)).Nodup
   arenaIdsLt : ∀ a ∈ pool.arenas, a.id < pool.nextArenaId
@@ -356,7 +473,7 @@ theorem Slab.exclusive_write {s : Slab} {sip₁ sip₂ : SipId}
     rw [h] at h₁ h₂
     simp only [beq_iff_eq] at h₁ h₂
     exact h₁.symm.trans h₂
-  | free | inTransit _ | frozenArena _ =>
+  | free | inTransit _ | frozenArena _ | netDma _ _ _ | gpuDma _ _ _ =>
     rw [h] at h₁; cases h₁
 
 /-- A frozen arena slab is strictly read-only: non-writable by every SIP. -/
@@ -368,6 +485,18 @@ theorem Slab.frozen_not_writable {s : Slab} {aid : ArenaId}
 /-- An in-transit exchange slab is non-writable by every SIP until received. -/
 theorem Slab.inTransit_not_writable {s : Slab} {cid : ChanId}
     (h : s.owner = .inTransit cid) (sip : SipId) :
+    s.writableBy sip = false := by
+  simp [Slab.writableBy, h]
+
+/-- A slab pinned for NIC TX/RX DMA is non-writable by every CPU SIP until unpinned. -/
+theorem Slab.netDma_not_writable {s : Slab} {owner : SipId} {cls : Nat} {ring : NetRingId}
+    (h : s.owner = .netDma owner cls ring) (sip : SipId) :
+    s.writableBy sip = false := by
+  simp [Slab.writableBy, h]
+
+/-- A GPU-DMA-pinned slab is non-writable by every CPU SIP until unpinned by the GPU driver. -/
+theorem Slab.gpuDma_not_writable {s : Slab} {o : SipId} {cls : Nat} {job : GpuJobId}
+    (h : s.owner = .gpuDma o cls job) (sip : SipId) :
     s.writableBy sip = false := by
   simp [Slab.writableBy, h]
 
