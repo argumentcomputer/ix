@@ -43,7 +43,9 @@ inductive FpRoundingMode where
   | rup
   /-- Round toward zero / truncate (`RC = 11`). -/
   | rtz
-  deriving BEq, ReflBEq, LawfulBEq, DecidableEq, Repr, Inhabited
+  deriving DecidableEq, Repr, Inhabited
+
+instance : BEq FpRoundingMode := instBEqOfDecidableEq
 
 /-- Extract rounding mode from `MXCSR[14:13]`. -/
 def mxcsrRoundingMode (mxcsr : UInt32) : FpRoundingMode :=
@@ -143,7 +145,9 @@ inductive FpInstr where
   -- MXCSR control (`0F AE /2` and `0F AE /3`)
   | ldmxcsr (addr : MemAddr)
   | stmxcsr (addr : MemAddr)
-  deriving BEq, ReflBEq, LawfulBEq, DecidableEq, Repr, Inhabited
+  deriving DecidableEq, Repr, Inhabited
+
+instance : BEq FpInstr := instBEqOfDecidableEq
 
 /-- Whether an `FpInstr` performs hardware floating-point arithmetic or FP control.
 (Every constructor in `FpInstr` is hardware FP / MXCSR state.) -/

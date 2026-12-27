@@ -1,6 +1,7 @@
 import IxCC.Src.Proof.Unfold
 import IxCC.Shape.Basic
 import IxCC.Shape.Progress
+import IxCC.Shape.Src.CheckCore
 
 /-!
 # Progress by shapes: the judgment and its soundness (`IxCC.Shape.Src.Judgment`)
@@ -103,28 +104,10 @@ theorem view_lit_ne_none {f : Recheck.Front} {r : Nat}
   · rw [Recheck.view_nat h]
     simp
 
-/-! ## Shapes, signatures and the term judgment -/
+/-! ## Shapes, signatures and the term judgment
 
-/-- **One instance of a data type** (the vocabulary's `DataDecl` at source constants): its
-inductive, the shapes of its parameter slots, each constructor with the shapes of all its
-fields, in index order, whether E6 may project it, and the levels its values carry. -/
-abbrev DataDecl := IxCC.Shape.DataDecl CId
-
-
-/-- A signature: the shapes each constant has at each instantiation of its levels
-(several, where it is used at several), and the constructors of each enumeration in
-index order. -/
-structure Sig where
-  inst : CId → Levels → Shape → Prop
-  enums : CId → Option (List CId)
-  datas : Nat → Option DataDecl
-  /-- the data entry of each width's tower, where words of the width are used -/
-  words : Width → Option Nat := fun _ => none
-  /-- the entry of `String`, of which a string literal's constructor form (E9) is a value -/
-  str : Option Nat := none
-  /-- `arrList s e = some d`: field 0 of the structure `s` read from an array of elements of shape
-  `e` is a value of entry `d` (`HasShape.projArr`) -/
-  arrList : CId → Shape → Option Nat := fun _ _ => none
+`DataDecl`, `Sig`, `wordArgs`, `wordResOk`, and `srcShape` are defined in
+`IxCC.Shape.Src.CheckCore`. -/
 
 /-- **The term judgment at levels `ls`.** An argument, a `let` and a λ are read at
 `ls` as SrcEval reads them: an irrelevant argument is not looked at and its slot has
@@ -198,38 +181,6 @@ inductive HasShape (sig : Sig) (ls : Levels) : List Shape → Term → Shape →
       HasShape sig ls Γ e (.word w) → sig.words w = some d → HasShape sig ls Γ e (.data d)
 
 /-! ## Special heads -/
-
-/-- **The operand shapes and the result shape of a word operation**, for the operations of
-W1 that F6w computes: one or two word operands (`ofNat`'s a `Nat`), a word or a `Nat`
-result. The decisions are not primitives in W1 (`WordResult.dec` is stuck) and the limb
-operations are not user code; neither is in the fragment. -/
-def wordArgs (w : Width) : WordOp → Option (List Shape × Shape)
-  | .ofNat => some ([.nat], .word w)
-  | .toNat => some ([.word w], .nat)
-  | .convert w' => some ([.word w], .word w')
-  | .complement => some ([.word w], .word w)
-  | .neg => some ([.word w], .word w)
-  | .add => some ([.word w, .word w], .word w)
-  | .sub => some ([.word w, .word w], .word w)
-  | .mul => some ([.word w, .word w], .word w)
-  | .div => some ([.word w, .word w], .word w)
-  | .mod => some ([.word w, .word w], .word w)
-  | .land => some ([.word w, .word w], .word w)
-  | .lor => some ([.word w, .word w], .word w)
-  | .xor => some ([.word w, .word w], .word w)
-  | .shiftLeft => some ([.word w, .word w], .word w)
-  | .shiftRight => some ([.word w, .word w], .word w)
-  | _ => none
-
-/-- A word result names its width's entry. -/
-def wordResOk (sig : Sig) : Shape → Bool
-  | .word w => (sig.words w).isSome
-  | _ => true
-
-/-- The shape of a field F3 hands a rule: an index slot's, or irrelevant. -/
-def srcShape (idx : List Shape) : FieldSrc → Shape
-  | .index i => idx.getD i .irr
-  | .proof => .irr
 
 /-- The slot F3 hands a rule for a field. -/
 def fieldSlot (ls : Levels) (indices : List Slot) : FieldSrc → Slot

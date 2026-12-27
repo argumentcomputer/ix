@@ -1,4 +1,5 @@
 import IxCC.Ground.ExtShape
+import IxCC.Shape.Src.CheckT
 
 /-!
 # Lemma (i): a shaped result has a source-side kernel reading (`IxCC.Correct.ExtShape`)

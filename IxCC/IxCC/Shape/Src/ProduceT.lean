@@ -1,5 +1,5 @@
 import IxCC.Shape.Src.Produce
-import IxCC.Shape.Src.CheckT
+import IxCC.Shape.Src.CheckTCore
 
 /-!
 # An untrusted shape producer with arrays (`IxCC.Shape.Src.ProduceT`)

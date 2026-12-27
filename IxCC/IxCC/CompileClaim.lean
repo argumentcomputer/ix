@@ -7,7 +7,7 @@ import IxCC.Recheck.OptReplayCore
 import IxCC.Ixon.PureHash
 import IxCC.CompileClaim.Closure
 import IxCC.X86.Exe.Cert
-import IxCC.Recheck.Route
+import IxCC.Recheck.RouteCore
 import IxCC.Crypto.B2M16
 
 /-! # `CompileClaim`: End-to-End `Ixon.Address` ↔ ELF64 Hash Bridge
