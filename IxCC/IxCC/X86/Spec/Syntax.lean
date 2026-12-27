@@ -50,6 +50,7 @@ inductive SpecFault where
   | decode (rip : Word)
   | undefinedFlag (condition : Condition)
   | divideError
+  | reservedMxcsr (val : UInt32)
   | nonCanonicalRip (rip : Word)
   deriving BEq, ReflBEq, LawfulBEq, DecidableEq, Repr, Inhabited
 
@@ -59,6 +60,7 @@ def SpecFault.ofByte : ByteEval.Fault → SpecFault
   | .decode rip => .decode rip
   | .undefinedCondition condition => .undefinedFlag condition
   | .divideError => .divideError
+  | .reservedMxcsr val => .reservedMxcsr val
 
 /-- Translate a `SpecFault` back into a `ByteEval.Fault` (for flat-RIP faults). -/
 def SpecFault.toByte? : SpecFault → Option ByteEval.Fault
@@ -66,6 +68,7 @@ def SpecFault.toByte? : SpecFault → Option ByteEval.Fault
   | .decode rip => some (.decode rip)
   | .undefinedFlag condition => some (.undefinedCondition condition)
   | .divideError => some .divideError
+  | .reservedMxcsr val => some (.reservedMxcsr val)
   | .nonCanonicalRip _ => none
 
 @[simp] theorem SpecFault.toByte?_ofByte (f : ByteEval.Fault) :

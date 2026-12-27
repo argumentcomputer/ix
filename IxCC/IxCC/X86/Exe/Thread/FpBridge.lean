@@ -419,6 +419,7 @@ theorem ldmxcsrStub_fpRun_sets_defaultMxcsr
       (by rw [sub_add_off_toNat textBase stubOff 11 (by omega)]; exact hd11none)
       (by rw [sub_add_off_toNat textBase stubOff 11 (by omega)]; exact hd11ld)
       hread2
+      (by decide)
     simpa only [word_add_ofNat_add, show ((0x1F80 : Word).toUInt32) = ByteEval.defaultMxcsr from rfl] using hstep
   -- Step 4 (`+15`, len 4): `add rsp, 8`
   let c3 := c2.setReg .rsp rsp0

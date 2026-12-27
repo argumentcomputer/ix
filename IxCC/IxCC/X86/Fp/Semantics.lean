@@ -150,10 +150,24 @@ def storeVec (s : FpState) (addr : Word) (width : Nat) (val : Nat) : Except Memo
 
 end FpState
 
+/-- Faults raised by FP/MXCSR instruction execution (`execFpInstr`). -/
+inductive FpFault where
+  | memory (fault : MemoryFault)
+  /-- `#GP(0)` from `ldmxcsr` when reserved MXCSR bits `[31:16]` are nonzero (Intel SDM `LDMXCSR`). -/
+  | reservedMxcsr (val : UInt32)
+  deriving BEq, ReflBEq, LawfulBEq, DecidableEq, Repr, Inhabited
+
+/-- Mask of architecturally reserved MXCSR bits `[31:16]` (`0xFFFF0000`). -/
+def mxcsrReservedMask : UInt32 := 0xFFFF0000
+
+/-- True iff `val` has at least one reserved MXCSR bit `[31:16]` set (`#GP(0)` on `LDMXCSR`). -/
+def hasReservedMxcsrBits (val : UInt32) : Bool :=
+  (val &&& mxcsrReservedMask) != 0
+
 /-! ## Deterministic Instruction Execution -/
 
 def execFpInstr (sem : FpSemantics) (instr : FpInstr) (s : FpState) :
-    Except MemoryFault FpState :=
+    Except FpFault FpState :=
   let m := s.mxcsr
   match instr with
   -- SSE2 scalar binary32 (preserves dst[511:32])
@@ -202,26 +216,26 @@ def execFpInstr (sem : FpSemantics) (instr : FpInstr) (s : FpState) :
   | .movssRR d src =>
       .ok (s.setZmm (xmmToZmm d) (setLane32Of512 (s.readXmmZ d) 0 (lane32Of512 (s.readXmmZ src) 0)))
   | .movssLoad d addr => do
-      let v ← s.loadVec (s.evalAddr addr) 4
+      let v ← (s.loadVec (s.evalAddr addr) 4).mapError FpFault.memory
       .ok (s.setXmmKeepUpper d (zeroHi384 v))
   | .movssStore addr src => do
-      let mem' ← s.storeVec (s.evalAddr addr) 4 (lane32Of512 (s.readXmmZ src) 0).toNat
+      let mem' ← (s.storeVec (s.evalAddr addr) 4 (lane32Of512 (s.readXmmZ src) 0).toNat).mapError FpFault.memory
       .ok { s with mem := mem' }
   | .movsdRR d src =>
       .ok (s.setZmm (xmmToZmm d) (setLane64Of512 (s.readXmmZ d) 0 (lane64Of512 (s.readXmmZ src) 0)))
   | .movsdLoad d addr => do
-      let v ← s.loadVec (s.evalAddr addr) 8
+      let v ← (s.loadVec (s.evalAddr addr) 8).mapError FpFault.memory
       .ok (s.setXmmKeepUpper d (zeroHi384 v))
   | .movsdStore addr src => do
-      let mem' ← s.storeVec (s.evalAddr addr) 8 (lane64Of512 (s.readXmmZ src) 0).toNat
+      let mem' ← (s.storeVec (s.evalAddr addr) 8 (lane64Of512 (s.readXmmZ src) 0).toNat).mapError FpFault.memory
       .ok { s with mem := mem' }
   | .movupsRR d src | .movupdRR d src =>
       .ok (s.setXmmKeepUpper d (s.readXmmZ src))
   | .movupsLoad d addr | .movupdLoad d addr => do
-      let v ← s.loadVec (s.evalAddr addr) 16
+      let v ← (s.loadVec (s.evalAddr addr) 16).mapError FpFault.memory
       .ok (s.setXmmKeepUpper d v)
   | .movupsStore addr src | .movupdStore addr src => do
-      let mem' ← s.storeVec (s.evalAddr addr) 16 ((s.readXmmZ src).toNat % 2 ^ 128)
+      let mem' ← (s.storeVec (s.evalAddr addr) 16 ((s.readXmmZ src).toNat % 2 ^ 128)).mapError FpFault.memory
       .ok { s with mem := mem' }
   -- FMA3 (`213`: `dst := src1 * dst + src2`, VEX zeroes upper bits above active width)
   | .vfmadd213ss d s1 s2 =>
@@ -266,10 +280,10 @@ def execFpInstr (sem : FpSemantics) (instr : FpInstr) (s : FpState) :
   | .vmovupsRR d src =>
       .ok (s.setYmmZ d (s.readYmmZ src))
   | .vmovupsLoad d addr => do
-      let v ← s.loadVec (s.evalAddr addr) 32
+      let v ← (s.loadVec (s.evalAddr addr) 32).mapError FpFault.memory
       .ok (s.setYmmZ d v)
   | .vmovupsStore addr src => do
-      let mem' ← s.storeVec (s.evalAddr addr) 32 ((s.readYmmZ src).toNat % 2 ^ 256)
+      let mem' ← (s.storeVec (s.evalAddr addr) 32 ((s.readYmmZ src).toNat % 2 ^ 256)).mapError FpFault.memory
       .ok { s with mem := mem' }
   -- AVX-512 512-bit FP
   | .vaddps512 d s1 s2 =>
@@ -299,18 +313,39 @@ def execFpInstr (sem : FpSemantics) (instr : FpInstr) (s : FpState) :
       let v2 := s.readZmm s2
       .ok (s.setZmm d (vec512OfLanes64 fun i => sem.fma64 m (lane64Of512 v1 i) (lane64Of512 vd i) (lane64Of512 v2 i)))
   | .vmovups512Load d addr => do
-      let v ← s.loadVec (s.evalAddr addr) 64
+      let v ← (s.loadVec (s.evalAddr addr) 64).mapError FpFault.memory
       .ok (s.setZmm d v)
   | .vmovups512Store addr src => do
-      let mem' ← s.storeVec (s.evalAddr addr) 64 (s.readZmm src).toNat
+      let mem' ← (s.storeVec (s.evalAddr addr) 64 (s.readZmm src).toNat).mapError FpFault.memory
       .ok { s with mem := mem' }
-  -- MXCSR control
+  -- MXCSR control (Intel SDM LDMXCSR: `#GP(0)` if reserved bits `[31:16]` are nonzero)
   | .ldmxcsr addr => do
-      let v ← s.loadVec (s.evalAddr addr) 4
-      .ok { s with mxcsr := UInt32.ofNat (v.toNat % 2 ^ 32) }
+      let v ← (s.loadVec (s.evalAddr addr) 4).mapError FpFault.memory
+      let val := UInt32.ofNat (v.toNat % 2 ^ 32)
+      if hasReservedMxcsrBits val then
+        .error (.reservedMxcsr val)
+      else
+        .ok { s with mxcsr := val }
   | .stmxcsr addr => do
-      let mem' ← s.storeVec (s.evalAddr addr) 4 s.mxcsr.toNat
+      let mem' ← (s.storeVec (s.evalAddr addr) 4 s.mxcsr.toNat).mapError FpFault.memory
       .ok { s with mem := mem' }
+
+/-- `execFpInstr .ldmxcsr` raises `.reservedMxcsr` (`#GP(0)`) whenever reserved bits `[31:16]`
+of the loaded 32-bit MXCSR word are nonzero. -/
+theorem execFpInstr_ldmxcsr_reserved_fault (sem : FpSemantics) (addr : MemAddr) (s : FpState)
+    {v : Vec512}
+    (hload : s.loadVec (s.evalAddr addr) 4 = .ok v)
+    (hres : hasReservedMxcsrBits (UInt32.ofNat (v.toNat % 2 ^ 32)) = true) :
+    execFpInstr sem (.ldmxcsr addr) s = .error (.reservedMxcsr (UInt32.ofNat (v.toNat % 2 ^ 32))) := by
+  simp [execFpInstr, hload, hres, Except.mapError, bind, Except.bind]
+
+/-- `execFpInstr .ldmxcsr` loads `val` into `mxcsr` when readable and reserved bits `[31:16]` are zero. -/
+theorem execFpInstr_ldmxcsr_valid (sem : FpSemantics) (addr : MemAddr) (s : FpState)
+    {v : Vec512}
+    (hload : s.loadVec (s.evalAddr addr) 4 = .ok v)
+    (hvalid : hasReservedMxcsrBits (UInt32.ofNat (v.toNat % 2 ^ 32)) = false) :
+    execFpInstr sem (.ldmxcsr addr) s = .ok { s with mxcsr := UInt32.ofNat (v.toNat % 2 ^ 32) } := by
+  simp [execFpInstr, hload, hvalid, Except.mapError, bind, Except.bind]
 
 /-- Executing any `FpInstr` is purely deterministic. -/
 theorem execFpInstr_deterministic (sem : FpSemantics) (instr : FpInstr) (s : FpState)
@@ -332,14 +367,20 @@ theorem execFpInstr_preserves_gprs_perms (sem : FpSemantics) (instr : FpInstr) (
     | zero => exact ⟨rfl, rfl⟩
     | succ n ih => exact ih
   have hstore : ∀ (addr : Word) (width val : Nat) (mem' : Memory),
-      s.storeVec addr width val = .ok mem' →
+      (s.storeVec addr width val).mapError FpFault.memory = .ok mem' →
       mem'.readable = s.mem.readable ∧ mem'.writable = s.mem.writable := by
     intro addr width val mem' hs
     unfold FpState.storeVec at hs
     split at hs
-    · cases hs; exact hwrite s.mem addr val width
-    · cases hs
+    · simp [Except.mapError] at hs; cases hs; exact hwrite s.mem addr val width
+    · simp [Except.mapError] at hs
   cases instr <;> simp only [execFpInstr, bind, Except.bind] at h
+  case ldmxcsr addr =>
+    split at h
+    · cases h
+    · split at h
+      · cases h
+      · cases h; exact ⟨rfl, rfl, rfl⟩
   all_goals try (cases h; exact ⟨rfl, rfl, rfl⟩)
   all_goals try (
     split at h

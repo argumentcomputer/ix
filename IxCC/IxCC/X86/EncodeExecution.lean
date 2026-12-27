@@ -125,6 +125,7 @@ def LinearAgreement (before after : Machine) : Except ByteEval.Fault ByteEval.St
   | .error (.undefinedCondition condition) => after = before.trap (.semantic (.undefinedCondition condition))
   | .error .divideError => after = before.trap (.semantic .divideError)
   | .error (.decode _) => False
+  | .error (.reservedMxcsr _) => False
 
 /-- One generic execution law for every linear row: the byte machine's
 step and the typed step agree on the core or raise the same fault. RIP,

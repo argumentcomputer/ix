@@ -670,6 +670,7 @@ def LinearResultWith (program : Program) (plan : EncodingPlan) (base : Word) (be
   | .error (.undefinedCondition condition) => after = before.trap (.semantic (.undefinedCondition condition))
   | .error .divideError => after = before.trap (.semantic .divideError)
   | .error (.decode _) => False
+  | .error (.reservedMxcsr _) => False
 
 theorem linear_step_with {checked : Checked} {plan : EncodingPlan} {output : Encode.Output}
     {externals : ExternalTargets} (valid : Valid checked.program plan output externals)
@@ -697,6 +698,7 @@ theorem linear_step_with {checked : Checked} {plan : EncodingPlan} {output : Enc
       | memory fault | undefinedCondition fault | divideError =>
           exact (by simpa [LinearResultWith, Encode.LinearAgreement, evaluated] using agreement)
       | decode address => simp [Encode.LinearAgreement, evaluated] at agreement
+      | reservedMxcsr _ => simp [Encode.LinearAgreement, evaluated] at agreement
   | ok after =>
       simp only [evaluated, Encode.LinearAgreement, Machine.advanceWith, next.1] at agreement
       rw [agreement]
@@ -745,6 +747,7 @@ theorem linear_progress_with {checked : Checked} {plan : EncodingPlan} {output :
           rw [agreement] at nextRunning
           contradiction
       | decode rip => simp [evaluated, LinearResultWith] at agreement
+      | reservedMxcsr _ => simp [evaluated, LinearResultWith] at agreement
 
 theorem control_progress_with {checked : Checked} {plan : EncodingPlan} {output : Encode.Output}
     {externals : ExternalTargets} (valid : Valid checked.program plan output externals)
@@ -891,6 +894,7 @@ theorem halting_ret_with {checked : Checked} {plan : EncodingPlan} {output : Enc
               rw [agreement] at halted
               contradiction
           | decode rip => simp [evaluated, LinearResultWith] at agreement
+      | reservedMxcsr _ => simp [evaluated, LinearResultWith] at agreement
   | none =>
       have position : machine.pc.offset.toNat = block.instructions.size := by
         have missing := Array.getElem?_eq_none_iff.mp foundInstruction
@@ -1366,6 +1370,7 @@ theorem paired_linear_progress_with {checked : Checked} {plan : EncodingPlan} {o
           rw [agreement] at nextRunning
           contradiction
       | decode rip => simp [logicalStep, LinearResultWith] at agreement
+      | reservedMxcsr _ => simp [logicalStep, LinearResultWith] at agreement
   | ok logicalAfter =>
       simp only [logicalStep, LinearResultWith] at agreement
       cases physicalStep : ByteEval.execute ⟨Encode.instructionOperation instruction, instructionSize instruction⟩ state with

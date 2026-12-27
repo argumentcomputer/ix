@@ -44,6 +44,7 @@ theorem paired_linear_progress {checked : Checked} {output : Encode.Output} {ext
           rw [agreement] at nextRunning
           contradiction
       | decode rip => simp [logicalStep, LinearResult] at agreement
+      | reservedMxcsr _ => simp [logicalStep, LinearResult] at agreement
   | ok logicalAfter =>
       simp only [logicalStep, LinearResult] at agreement
       cases physicalStep : ByteEval.execute ⟨Encode.instructionOperation instruction, instructionSize instruction⟩ state with

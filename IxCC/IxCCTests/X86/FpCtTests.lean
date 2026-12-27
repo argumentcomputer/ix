@@ -231,6 +231,75 @@ private def unmappedSpecState : Spec.SpecState :=
 #guard Spec.checkZen5Erratum1625Safe mappedSpecState 0x2FF0 64 == false  -- crosses 4 KiB page boundary
 #guard (Spec.readFp? mappedSpecState 0x2FF0 64).isOk == false
 
+/-! ## 7. `LDMXCSR` Reserved Bits `[31:16]` (`GAP-12` `#GP(0)` Enforcement) -/
+
+private def dummyFpSem : Fp.FpSemantics where
+  add32 := fun _ a _ => a
+  sub32 := fun _ a _ => a
+  mul32 := fun _ a _ => a
+  div32 := fun _ a _ => a
+  sqrt32 := fun _ a => a
+  fma32 := fun _ a _ _ => a
+  add64 := fun _ a _ => a
+  sub64 := fun _ a _ => a
+  mul64 := fun _ a _ => a
+  div64 := fun _ a _ => a
+  sqrt64 := fun _ a => a
+  fma64 := fun _ a _ _ => a
+
+private def mkMxcsrMem (addr : Word) (val : UInt32) : Memory :=
+  (Memory.flat.writeLittle addr val.toNat 4)
+
+private def mkFpStateWithMxcsrWord (val : UInt32) : Fp.FpState :=
+  { gprs := fun r => if r == .rax then 0x2000 else 0
+    zmms := fun _ => 0
+    mem := mkMxcsrMem 0x2000 val
+    rip := 0x1000
+    mxcsr := 0x0000 }
+
+private def mkByteFpStateWithMxcsrWord (val : UInt32) : ByteEval.FpState :=
+  ByteEval.FpState.ofState {
+    core := { registers := fun r => if r == .rax then 0x2000 else 0
+              xmms := fun _ => 0
+              memory := mkMxcsrMem 0x2000 val }
+    rip := 0x1000
+  } 0x0000
+
+-- `ldmxcsr dword ptr [rax]` = `0F AE 10`
+private def ldmxcsrRaxBytes : ByteArray := ByteArray.mk #[0x0F, 0xAE, 0x10]
+
+-- Valid MXCSR `0x00001F80` succeeds in both `Fp.execFpInstr` and `ByteEval.fpStep`:
+theorem ldmxcsr_valid_execFpInstr_ok :
+    (match Fp.execFpInstr dummyFpSem (.ldmxcsr { base := some .rax }) (mkFpStateWithMxcsrWord 0x00001F80) with
+      | .ok st' => st'.mxcsr == 0x00001F80
+      | .error _ => false) = true := by decide
+
+theorem ldmxcsr_valid_fpStep_ok :
+    (match ByteEval.fpStep ldmxcsrRaxBytes 0x1000 (mkByteFpStateWithMxcsrWord 0x00001F80) with
+      | .ok st' => st'.mxcsr == 0x00001F80 && st'.base.rip == 0x1003
+      | .error _ => false) = true := by decide
+
+-- Reserved MXCSR bits `[31:16]` nonzero (`0xFFFF1F80`, `0x00011F80`) fault fail-closed (`#GP(0)`):
+theorem ldmxcsr_reserved_ffff_execFpInstr_fault :
+    (match Fp.execFpInstr dummyFpSem (.ldmxcsr { base := some .rax }) (mkFpStateWithMxcsrWord 0xFFFF1F80) with
+      | .error (.reservedMxcsr 0xFFFF1F80) => true
+      | _ => false) = true := by decide
+
+theorem ldmxcsr_reserved_bit16_execFpInstr_fault :
+    (match Fp.execFpInstr dummyFpSem (.ldmxcsr { base := some .rax }) (mkFpStateWithMxcsrWord 0x00011F80) with
+      | .error (.reservedMxcsr 0x00011F80) => true
+      | _ => false) = true := by decide
+
+theorem ldmxcsr_reserved_ffff_fpStep_fault :
+    (match ByteEval.fpStep ldmxcsrRaxBytes 0x1000 (mkByteFpStateWithMxcsrWord 0xFFFF1F80) with
+      | .error (.reservedMxcsr 0xFFFF1F80) => true
+      | _ => false) = true := by decide
+
+theorem ldmxcsr_reserved_bit16_fpStep_fault :
+    (match ByteEval.fpStep ldmxcsrRaxBytes 0x1000 (mkByteFpStateWithMxcsrWord 0x00011F80) with
+      | .error (.reservedMxcsr 0x00011F80) => true
+      | _ => false) = true := by decide
+
 /-! ## Axiom Fences (Strictly Standard Axioms Only) -/
 
 /-- info: 'IxCC.Lir.noImplicitContraction_rejects_mul_add_to_fma' depends on axioms: [propext, Classical.choice, Quot.sound] -/
@@ -250,6 +319,12 @@ private def unmappedSpecState : Spec.SpecState :=
 
 /-- info: 'IxCC.X86.ByteEval.fpStep_ldmxcsr' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.X86.ByteEval.fpStep_ldmxcsr
+
+/-- info: 'IxCC.X86.ByteEval.fpStep_ldmxcsr_reserved_fault' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.X86.ByteEval.fpStep_ldmxcsr_reserved_fault
+
+/-- info: 'IxCC.X86.Fp.execFpInstr_ldmxcsr_reserved_fault' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.X86.Fp.execFpInstr_ldmxcsr_reserved_fault
 
 /-- info: 'IxCC.X86.ELF.checkTextNoDeniedControl_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.X86.ELF.checkTextNoDeniedControl_sound

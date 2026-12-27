@@ -486,7 +486,7 @@ def execAvx512List : List Avx512Instr → Avx512State → Except Avx512Fault Avx
       execAvx512List is st'
 
 /-- Execute a list of `Fp.FpInstr` instructions on `Fp.FpState`. -/
-def execFpList (sem : Fp.FpSemantics) : List Fp.FpInstr → Fp.FpState → Except MemoryFault Fp.FpState
+def execFpList (sem : Fp.FpSemantics) : List Fp.FpInstr → Fp.FpState → Except Fp.FpFault Fp.FpState
   | [], st => .ok st
   | i :: is, st => do
       let st' ← Fp.execFpInstr sem i st

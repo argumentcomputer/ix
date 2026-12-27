@@ -46,6 +46,8 @@ inductive Fault where
   | undefinedCondition (condition : Condition)
   /-- `#DE` from `div`. -/
   | divideError
+  /-- `#GP(0)` from `ldmxcsr` with reserved MXCSR bits `[31:16]` nonzero. -/
+  | reservedMxcsr (val : UInt32)
   deriving BEq, ReflBEq, LawfulBEq, DecidableEq, Repr, Inhabited
 
 def Fault.ofExec : ExecFault → Fault
@@ -134,10 +136,14 @@ def fpStep (text : ByteArray) (textBase : Word) (state : FpState) : Except Fault
       | some (addr, len) => do
           let ea := addr.eval state.base.core
           let word ← (state.base.core.memory.read? .w32 ea).mapError Fault.memory
-          return {
-            base := { state.base with rip := state.base.rip + UInt64.ofNat len }
-            mxcsr := word.toUInt32
-          }
+          let val := word.toUInt32
+          if (val &&& 0xFFFF0000) != 0 then
+            .error (.reservedMxcsr val)
+          else
+            return {
+              base := { state.base with rip := state.base.rip + UInt64.ofNat len }
+              mxcsr := val
+            }
       | none => .error (.decode state.base.rip)
 
 /-- Multi-step execution on `FpState`. -/
@@ -178,16 +184,28 @@ theorem fpStep_preserves_mxcsr {text : ByteArray} {textBase : Word} {state next 
       rfl
 
 /-- `fpStep` executes `ldmxcsr [addr]` (`0F AE /2`) updating `state.mxcsr` to
-the loaded 32-bit word when readable. -/
+the loaded 32-bit word when readable and reserved MXCSR bits `[31:16]` are zero. -/
 theorem fpStep_ldmxcsr {text : ByteArray} {textBase : Word} {state : FpState}
     {addr : MemAddr} {len : Nat} {word : Word}
     (hnone : Decode.decodeAt text (state.base.rip - textBase).toNat = none)
     (hld : Fp.decodeLdmxcsrAt text (state.base.rip - textBase).toNat = some (addr, len))
-    (hread : state.base.core.memory.read? .w32 (addr.eval state.base.core) = .ok word) :
+    (hread : state.base.core.memory.read? .w32 (addr.eval state.base.core) = .ok word)
+    (hvalid : ((word.toUInt32 &&& 0xFFFF0000) != 0) = false) :
     fpStep text textBase state =
       .ok { base := { state.base with rip := state.base.rip + UInt64.ofNat len }
             mxcsr := word.toUInt32 } := by
-  simp [fpStep, hnone, hld, hread, bind, Except.bind, pure, Except.pure, Except.mapError]
+  simp [fpStep, hnone, hld, hread, hvalid, bind, Except.bind, pure, Except.pure, Except.mapError]
+
+/-- `fpStep` raises `.reservedMxcsr` (`#GP(0)`) on `ldmxcsr [addr]` whenever reserved MXCSR
+bits `[31:16]` of the loaded 32-bit word are nonzero (Intel SDM `LDMXCSR`). -/
+theorem fpStep_ldmxcsr_reserved_fault {text : ByteArray} {textBase : Word} {state : FpState}
+    {addr : MemAddr} {len : Nat} {word : Word}
+    (hnone : Decode.decodeAt text (state.base.rip - textBase).toNat = none)
+    (hld : Fp.decodeLdmxcsrAt text (state.base.rip - textBase).toNat = some (addr, len))
+    (hread : state.base.core.memory.read? .w32 (addr.eval state.base.core) = .ok word)
+    (hres : ((word.toUInt32 &&& 0xFFFF0000) != 0) = true) :
+    fpStep text textBase state = .error (.reservedMxcsr word.toUInt32) := by
+  simp [fpStep, hnone, hld, hread, hres, bind, Except.bind, Except.mapError]
 
 /-- `fpStep` fails closed on `ldmxcsr [addr]` when the 4-byte memory read faults. -/
 theorem fpStep_ldmxcsr_fault {text : ByteArray} {textBase : Word} {state : FpState}
