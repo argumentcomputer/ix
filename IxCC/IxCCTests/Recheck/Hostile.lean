@@ -1378,7 +1378,9 @@ def pendChoice (a : Assert) : IO String := do
   let want : List (String × List String) :=
     [("IxCC/Anf/Shrink.lean",
        ["pendForce : Option Bool := none", "(Walk.global { cfg P p with pendForce := force } gd).run {}",
-        "let (gd', n, work, f) := fixpointWithin B.pendForce P B.params gd B.rounds 0 work {}"]),
+        "items.map fun (_, gd) => fixpointWithin B.pendForce P B.params gd B.rounds 0 0 {}",
+        "Task.spawn fun _ => fixpointWithin B.pendForce P B.params gd B.rounds 0 0 {}",
+        "let (gd2, n2, work2, f2) := fixpointWithin B.pendForce P B.params gd B.rounds 0 work {}"]),
      ("IxCC/Anf/Walk.lean",
        ["pendForce : Option Bool := none", "pure (C.pendForce.getD (pendOk C d seed b body))"])]
   expect a (lines == want) s!"pendChoice: the switch is mentioned in the production library's code at {lines}"

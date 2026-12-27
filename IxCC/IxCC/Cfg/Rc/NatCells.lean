@@ -729,4 +729,564 @@ def wrapRoots (l : Layout) (consumed : Cfg.Program) (roots : List (Fir.FunId × 
 def wrappedRoots (base : Nat) (roots : List (Fir.FunId × String)) : List (Lir.FunId × String) :=
   roots.zipIdx.map fun ((_, s), i) => (base + i, s)
 
+/-! ## Compiled fast paths for `libraryRefusal` and `lowerFunctions` -/
+
+/-- `libraryRefusal` reusing precomputed `entries`, `lib`, and `effL = cellsLayout W arrL`,
+and running the four independent library checks concurrently via `Task.spawn`. -/
+def libraryRefusalWith (F : Fir.Program) (arrL effL : Raw.ArrLayout)
+    (entries : List Fir.FunId) (lib : Src.NatSet) : Option String :=
+  if entries.isEmpty then none
+  else
+    let libList := lib.toList.map (·.1)
+    let tSharing := Task.spawn fun _ => librarySharing F lib entries
+    let tWord := Task.spawn fun _ => libraryWordRefusal F arrL.cert libList
+    let tCell := Task.spawn fun _ => libraryCellRefusal F effL libList
+    let tPrim := Task.spawn fun _ => libraryPrimRefusal F libList
+    tSharing.get.orElse fun _ =>
+      tWord.get.orElse fun _ =>
+        tCell.get.orElse fun _ =>
+          tPrim.get
+
+theorem libraryRefusal_eq_with (F : Fir.Program) (arrL : Raw.ArrLayout) (W : WordDefs.WordDefs)
+    (slow : Rt.NatCells.NatSlow) :
+    libraryRefusal F arrL W slow =
+      let entries := Rt.NatCells.natPrims.filterMap slow.entry
+      libraryRefusalWith F arrL (cellsLayout W arrL) entries (reachFrom F entries) :=
+  rfl
+
+/-- `libraryDescentRefusal` reusing a precomputed library set `lib`. -/
+private def libraryDescentRefusalWith (F : Fir.Program) (lib : Src.NatSet) : Option String :=
+  let libList := lib.toList.map (·.1)
+  let cert := Fir.Descent.produce F libList
+  if Fir.Descent.check F libList cert then none
+  else
+    let all := Fir.Descent.allFailures F libList cert
+    some <| match all with
+      | [] => "natRep.libraryDescent: a library function has no descent certificate"
+      | fs =>
+        let shown := (fs.take 30).map fun (f, e) => s!"{funLabel F f}: {e.describe}"
+        s!"natRep.libraryDescent ({fs.length}): {"; ".intercalate shown}"
+
+private theorem libraryDescentRefusal_eq_with (F : Fir.Program) (slow : Rt.NatCells.NatSlow) :
+    libraryDescentRefusal F slow =
+      libraryDescentRefusalWith F (reachFrom F (Rt.NatCells.natPrims.filterMap slow.entry)) :=
+  rfl
+
+private def isNcSpan : List (Nat × Nat) → Nat → Nat → Prop
+  | [], lo, hi => lo = hi
+  | (a, b) :: rest, lo, hi => lo = a ∧ a ≤ b ∧ isNcSpan rest b hi
+
+private theorem isNcSpan_le : ∀ {spans : List (Nat × Nat)} {lo hi : Nat},
+    isNcSpan spans lo hi → lo ≤ hi
+  | [], _, _, h => by cases h; exact Nat.le_refl _
+  | (_, _) :: _, _, _, ⟨rfl, hab, hrest⟩ => Nat.le_trans hab (isNcSpan_le hrest)
+
+private theorem isNcSpan_append {xs ys : List (Nat × Nat)} {a b c : Nat}
+    (hx : isNcSpan xs a b) (hy : isNcSpan ys b c) :
+    isNcSpan (xs ++ ys) a c := by
+  induction xs generalizing a with
+  | nil => cases hx; exact hy
+  | cons p rest ih =>
+    rcases p with ⟨l, r⟩
+    rcases hx with ⟨rfl, hlr, hrest⟩
+    exact ⟨rfl, hlr, ih hrest⟩
+
+private def ncChunksFuel (step : Nat) : Nat → Nat → Nat → List (Nat × Nat) → List (Nat × Nat)
+  | 0, rem, lo, acc => (if rem > 0 then (lo, lo + rem) :: acc else acc).reverse
+  | _ + 1, 0, _, acc => acc.reverse
+  | fuel + 1, rem + 1, lo, acc =>
+    let take := min (rem + 1) (max step 1)
+    ncChunksFuel step fuel (rem + 1 - take) (lo + take) ((lo, lo + take) :: acc)
+
+private theorem ncChunksFuel_partition (step : Nat) :
+    ∀ (fuel rem lo : Nat) (acc : List (Nat × Nat)),
+      isNcSpan acc.reverse 0 lo →
+      isNcSpan (ncChunksFuel step fuel rem lo acc) 0 (lo + rem) := by
+  intro fuel
+  induction fuel with
+  | zero =>
+    intro rem lo acc hacc
+    simp only [ncChunksFuel]
+    split
+    · rename_i hpos
+      rw [List.reverse_cons]
+      exact isNcSpan_append hacc ⟨rfl, by omega, rfl⟩
+    · rename_i h0
+      have hr : rem = 0 := by omega
+      subst hr
+      simpa using hacc
+  | succ fuel ih =>
+    intro rem lo acc hacc
+    cases rem with
+    | zero => simpa [ncChunksFuel] using hacc
+    | succ rem =>
+      simp only [ncChunksFuel]
+      let take := min (rem + 1) (max step 1)
+      have hle : take ≤ rem + 1 := Nat.min_le_left _ _
+      have hacc' : isNcSpan (((lo, lo + take) :: acc).reverse) 0 (lo + take) := by
+        rw [List.reverse_cons]
+        exact isNcSpan_append hacc ⟨rfl, by omega, rfl⟩
+      have h := ih (rem + 1 - take) (lo + take) ((lo, lo + take) :: acc) hacc'
+      rw [show lo + take + (rem + 1 - take) = lo + (rem + 1) by omega] at h
+      exact h
+
+private def mapArrSliceGo {α β : Type} (g : α → β) (arr : Array α) :
+    Nat → Nat → Array β → Array β
+  | 0, _, acc => acc
+  | rem + 1, i, acc =>
+    if h : i < arr.size then mapArrSliceGo g arr rem (i + 1) (acc.push (g arr[i]))
+    else acc
+
+private theorem mapArrSliceGo_toList {α β : Type} (g : α → β) (arr : Array α) :
+    ∀ (rem i : Nat) (acc : Array β), i + rem ≤ arr.size →
+      (mapArrSliceGo g arr rem i acc).toList =
+        acc.toList ++ ((arr.toList.drop i).take rem).map g := by
+  intro rem
+  induction rem with
+  | zero => intro i acc _; simp [mapArrSliceGo]
+  | succ rem ih =>
+    intro i acc hle
+    have hlt : i < arr.size := by omega
+    simp only [mapArrSliceGo, hlt, ↓reduceDIte]
+    rw [ih (i + 1) (acc.push (g arr[i])) (by omega)]
+    have hdrop : arr.toList.drop i = arr[i] :: arr.toList.drop (i + 1) := by
+      rw [List.drop_eq_getElem_cons (by simp [hlt]), Array.getElem_toList]
+    rw [hdrop]
+    simp [Array.toList_push, List.append_assoc]
+
+private def parMapList {α β : Type} (g : α → β) (xs : List α) : List β :=
+  let arr := xs.toArray
+  if arr.size < 4 then xs.map g
+  else
+    let step := max 1 ((arr.size + 31) / 32)
+    let spans := ncChunksFuel step 64 arr.size 0 []
+    let tasks := spans.map fun (a, b) =>
+      Task.spawn fun _ => mapArrSliceGo g arr (b - a) a (Array.mkEmpty (b - a))
+    (tasks.foldl (init := Array.mkEmpty arr.size) fun out t => out ++ t.get).toList
+
+private theorem joinParMap_toList {α β : Type} (g : α → β) (arr : Array α) :
+    ∀ (spans : List (Nat × Nat)) (lo hi : Nat) (acc : Array β),
+      isNcSpan spans lo hi → hi ≤ arr.size →
+      ((spans.map fun (a, b) =>
+          Task.spawn fun _ => mapArrSliceGo g arr (b - a) a (Array.mkEmpty (b - a))).foldl
+        (init := acc) fun out t => out ++ t.get).toList =
+        acc.toList ++ ((arr.toList.drop lo).take (hi - lo)).map g := by
+  intro spans
+  induction spans with
+  | nil =>
+    intro lo hi acc hpart _
+    cases hpart
+    simp
+  | cons p rest ih =>
+    intro lo hi acc hpart hhi
+    rcases p with ⟨a, b⟩
+    rcases hpart with ⟨rfl, hab, hrest⟩
+    have hble : b ≤ hi := isNcSpan_le hrest
+    simp only [List.map_cons, List.foldl_cons]
+    have hget : (Task.spawn fun _ => mapArrSliceGo g arr (b - lo) lo (Array.mkEmpty (b - lo))).get =
+        mapArrSliceGo g arr (b - lo) lo (Array.mkEmpty (b - lo)) := rfl
+    rw [hget, ih b hi _ hrest hhi]
+    rw [Array.toList_append, mapArrSliceGo_toList g arr (b - lo) lo _ (by omega)]
+    have hmk : (Array.mkEmpty (b - lo) : Array β).toList = [] := rfl
+    simp only [hmk, List.nil_append, List.append_assoc, ← List.map_append]
+    congr 2
+    have hsplit : (arr.toList.drop lo).take (hi - lo) =
+        (arr.toList.drop lo).take (b - lo) ++ ((arr.toList.drop lo).drop (b - lo)).take (hi - b) := by
+      have hlen : hi - lo = (b - lo) + (hi - b) := by omega
+      rw [hlen, List.take_add]
+    rw [hsplit, List.drop_drop, show lo + (b - lo) = b by omega]
+
+private theorem parMapList_eq {α β : Type} (g : α → β) (xs : List α) :
+    parMapList g xs = xs.map g := by
+  unfold parMapList
+  dsimp only
+  split
+  · rfl
+  · have hpart := ncChunksFuel_partition (max 1 ((xs.toArray.size + 31) / 32)) 64
+      xs.toArray.size 0 [] rfl
+    simp only [Nat.zero_add] at hpart
+    have hjoin := joinParMap_toList g xs.toArray
+      (ncChunksFuel (max 1 ((xs.toArray.size + 31) / 32)) 64 xs.toArray.size 0 [])
+      0 xs.toArray.size (Array.mkEmpty xs.toArray.size) hpart (Nat.le_refl _)
+    simp only [List.drop_zero, Nat.sub_zero, List.size_toArray,
+      List.take_of_length_le (Nat.le_refl xs.length)] at hjoin
+    exact hjoin
+
+private def findSomeRangeGo (g : Nat → Option String) : Nat → Nat → Option String
+  | 0, _ => none
+  | rem + 1, i => (g i).orElse fun _ => findSomeRangeGo g rem (i + 1)
+
+private theorem findSomeRangeGo_eq (g : Nat → Option String) :
+    ∀ (rem lo : Nat), findSomeRangeGo g rem lo = (List.range' lo rem 1).findSome? g
+  | 0, _ => rfl
+  | rem + 1, lo => by
+    simp only [findSomeRangeGo, List.range', List.findSome?_cons,
+      findSomeRangeGo_eq g rem (lo + 1)]
+    cases g lo <;> rfl
+
+private theorem list_findSome?_append {α β : Type} (g : α → Option β) :
+    ∀ (xs ys : List α), (xs ++ ys).findSome? g = (xs.findSome? g).orElse fun _ => ys.findSome? g
+  | [], ys => rfl
+  | x :: xs, ys => by
+    simp only [List.cons_append, List.findSome?_cons, list_findSome?_append g xs ys]
+    cases g x <;> rfl
+
+private def joinFindSomeTasks : List (Task (Option String)) → Option String
+  | [] => none
+  | t :: rest => t.get.orElse fun _ => joinFindSomeTasks rest
+
+private theorem joinFindSomeTasks_eq (g : Nat → Option String) :
+    ∀ (spans : List (Nat × Nat)) (lo hi : Nat),
+      isNcSpan spans lo hi →
+      joinFindSomeTasks (spans.map fun (a, b) =>
+        Task.spawn fun _ => findSomeRangeGo g (b - a) a) =
+        (List.range' lo (hi - lo) 1).findSome? g := by
+  intro spans
+  induction spans with
+  | nil =>
+    intro lo hi hpart
+    cases hpart
+    simp [joinFindSomeTasks]
+  | cons s rest ih =>
+    intro lo hi hpart
+    rcases s with ⟨a, b⟩
+    rcases hpart with ⟨rfl, hab, hrest⟩
+    have hble : b ≤ hi := isNcSpan_le hrest
+    simp only [List.map_cons, joinFindSomeTasks]
+    have hget : (Task.spawn fun _ => findSomeRangeGo g (b - lo) lo).get =
+        findSomeRangeGo g (b - lo) lo := rfl
+    rw [hget, findSomeRangeGo_eq, ih b hi hrest, ← list_findSome?_append]
+    have hcat : List.range' lo (b - lo) 1 ++ List.range' b (hi - b) 1 = List.range' lo (hi - lo) 1 := by
+      have h := List.range'_append (s := lo) (m := b - lo) (n := hi - b) (step := 1)
+      simpa [show lo + (b - lo) = b by omega, show (b - lo) + (hi - b) = hi - lo by omega] using h
+    rw [hcat]
+
+private def parFindSomeRange (g : Nat → Option String) (n : Nat) : Option String :=
+  if n < 4 then findSomeRangeGo g n 0
+  else
+    let step := max 1 ((n + 31) / 32)
+    let spans := ncChunksFuel step 64 n 0 []
+    let tasks := spans.map fun (a, b) => Task.spawn fun _ => findSomeRangeGo g (b - a) a
+    joinFindSomeTasks tasks
+
+private theorem parFindSomeRange_eq (g : Nat → Option String) (n : Nat) :
+    parFindSomeRange g n = (List.range n).findSome? g := by
+  unfold parFindSomeRange
+  have hrange : List.range n = List.range' 0 n 1 := List.range_eq_range'
+  split
+  · rw [findSomeRangeGo_eq, hrange]
+  · have hpart := ncChunksFuel_partition (max 1 ((n + 31) / 32)) 64 n 0 [] rfl
+    simp only [Nat.zero_add] at hpart
+    have hjoin := joinFindSomeTasks_eq g
+      (ncChunksFuel (max 1 ((n + 31) / 32)) 64 n 0 []) 0 n hpart
+    simp only [Nat.sub_zero] at hjoin
+    rw [hjoin, hrange]
+
+private def functionsSliceGo (R : Rt.NatCells.CellTables) (P : Cfg.Program) :
+    Nat → Nat → Except Rt.Error (List Lir.Func)
+  | 0, _ => pure []
+  | rem + 1, f => do
+    let some fd := P.fun? f | throw (.missingFun f)
+    let fn ← Rt.NatCells.function R f fd .internal
+    let rest ← functionsSliceGo R P rem (f + 1)
+    pure (fn :: rest)
+
+private theorem functionsSliceGo_eq (R : Rt.NatCells.CellTables) (P : Cfg.Program) :
+    ∀ (rem lo : Nat),
+      functionsSliceGo R P rem lo = Rt.NatCells.functions R P (List.range' lo rem 1)
+  | 0, _ => rfl
+  | rem + 1, lo => by
+    simp only [functionsSliceGo, List.range', Rt.NatCells.functions,
+      functionsSliceGo_eq R P rem (lo + 1)]
+    cases P.fun? lo <;> rfl
+
+private theorem nc_functions_append (R : Rt.NatCells.CellTables) (P : Cfg.Program) :
+    ∀ (xs ys : List Nat),
+      Rt.NatCells.functions R P (xs ++ ys) =
+        (do let a ← Rt.NatCells.functions R P xs
+            let b ← Rt.NatCells.functions R P ys
+            pure (a ++ b))
+  | [], ys => by
+    simp only [List.nil_append, Rt.NatCells.functions, bind, Except.bind, pure, Except.pure]
+    cases Rt.NatCells.functions R P ys <;> rfl
+  | x :: xs, ys => by
+    simp only [List.cons_append, Rt.NatCells.functions, nc_functions_append R P xs ys]
+    cases P.fun? x with
+    | none => rfl
+    | some fd =>
+      simp only [bind, Except.bind]
+      cases Rt.NatCells.function R x fd .internal with
+      | error _ => rfl
+      | ok fn =>
+        dsimp only
+        cases Rt.NatCells.functions R P xs with
+        | error _ => rfl
+        | ok a =>
+          cases Rt.NatCells.functions R P ys <;> rfl
+
+private def joinNcFunTasks :
+    List (Task (Except Rt.Error (List Lir.Func))) → Except Rt.Error (List Lir.Func)
+  | [] => pure []
+  | t :: rest => do
+    let xs ← t.get
+    let ys ← joinNcFunTasks rest
+    pure (xs ++ ys)
+
+private theorem joinNcFunTasks_eq (R : Rt.NatCells.CellTables) (P : Cfg.Program) :
+    ∀ (spans : List (Nat × Nat)) (lo hi : Nat),
+      isNcSpan spans lo hi →
+      joinNcFunTasks (spans.map fun (a, b) =>
+        Task.spawn fun _ => functionsSliceGo R P (b - a) a) =
+        Rt.NatCells.functions R P (List.range' lo (hi - lo) 1) := by
+  intro spans
+  induction spans with
+  | nil =>
+    intro lo hi hpart
+    cases hpart
+    simp [joinNcFunTasks, Rt.NatCells.functions]
+  | cons s rest ih =>
+    intro lo hi hpart
+    rcases s with ⟨a, b⟩
+    rcases hpart with ⟨rfl, hab, hrest⟩
+    have hble : b ≤ hi := isNcSpan_le hrest
+    simp only [List.map_cons, joinNcFunTasks]
+    have hget : (Task.spawn fun _ => functionsSliceGo R P (b - lo) lo).get =
+        functionsSliceGo R P (b - lo) lo := rfl
+    rw [hget, functionsSliceGo_eq, ih b hi hrest, ← nc_functions_append]
+    have hcat : List.range' lo (b - lo) 1 ++ List.range' b (hi - b) 1 = List.range' lo (hi - lo) 1 := by
+      have h := List.range'_append (s := lo) (m := b - lo) (n := hi - b) (step := 1)
+      simpa [show lo + (b - lo) = b by omega, show (b - lo) + (hi - b) = hi - lo by omega] using h
+    rw [hcat]
+
+private def functionsNatCellsPar (R : Rt.NatCells.CellTables) (P : Cfg.Program) (n : Nat) :
+    Except Rt.Error (List Lir.Func) :=
+  if n < 4 then functionsSliceGo R P n 0
+  else
+    let step := max 1 ((n + 63) / 64)
+    let spans := ncChunksFuel step 128 n 0 []
+    let tasks := spans.map fun (a, b) => Task.spawn fun _ => functionsSliceGo R P (b - a) a
+    joinNcFunTasks tasks
+
+private theorem functionsNatCellsPar_eq (R : Rt.NatCells.CellTables) (P : Cfg.Program) (n : Nat) :
+    functionsNatCellsPar R P n = Rt.NatCells.functions R P (List.range n) := by
+  unfold functionsNatCellsPar
+  have hrange : List.range n = List.range' 0 n 1 := List.range_eq_range'
+  split
+  · rw [functionsSliceGo_eq, hrange]
+  · have hpart := ncChunksFuel_partition (max 1 ((n + 63) / 64)) 128 n 0 [] rfl
+    simp only [Nat.zero_add] at hpart
+    have hjoin := joinNcFunTasks_eq R P
+      (ncChunksFuel (max 1 ((n + 63) / 64)) 128 n 0 []) 0 n hpart
+    simp only [Nat.sub_zero] at hjoin
+    rw [hjoin, hrange]
+
+private theorem regBoundRefusal_from_shapes (F : Fir.Program) (L : Raw.ArrLayout) :
+    ((F.funs.toList.map fun (f, fd) => (f, regShapes L f fd)).find? fun (f, S) =>
+        !S.toList.all fun (y, σ) =>
+          !σ.le (.natLt (2 ^ 64)) || ((L.cert.fn f).var y).le (.natLt (2 ^ 64))).map
+      (fun (f, _) =>
+        s!"natRep.regBound: {funLabel F f}: a register bounded below 2^64 by its join point's shape \
+          is not so certified") =
+      regBoundRefusal F L := by
+  unfold regBoundRefusal
+  suffices ∀ (xs : List (Fir.FunId × Fir.Fun)),
+      ((xs.map fun (f, fd) => (f, regShapes L f fd)).find? fun (f, S) =>
+          !S.toList.all fun (y, σ) =>
+            !σ.le (.natLt (2 ^ 64)) || ((L.cert.fn f).var y).le (.natLt (2 ^ 64))).map
+        (fun (f, _) =>
+          s!"natRep.regBound: {funLabel F f}: a register bounded below 2^64 by its join point's shape \
+            is not so certified") =
+      (xs.find? fun (f, fd) =>
+          !(regShapes L f fd).toList.all fun (y, σ) =>
+            !σ.le (.natLt (2 ^ 64)) || ((L.cert.fn f).var y).le (.natLt (2 ^ 64))).map
+        (fun (f, _) =>
+          s!"natRep.regBound: {funLabel F f}: a register bounded below 2^64 by its join point's shape \
+            is not so certified") from
+    this F.funs.toList
+  intro xs
+  induction xs with
+  | nil => rfl
+  | cons p rest ih =>
+    rcases p with ⟨f, fd⟩
+    simp only [List.map_cons, List.find?_cons]
+    split
+    · rfl
+    · exact ih
+
+private theorem boundedRegs_from_shapes (L : Raw.ArrLayout) (F : Fir.Program) :
+    Src.NatMap.ofList
+      ((F.funs.toList.map fun (f, fd) => (f, regShapes L f fd)).map fun (f, S) =>
+        (f, Src.NatSet.ofList ((S.toList.filter fun (y, _) => below64 S y).map (·.1)))) =
+      boundedRegs L F := by
+  unfold boundedRegs
+  rw [List.map_map]
+  rfl
+
+private def cellTablesWithImm (l : Layout) (L : Raw.ArrLayout) (consumed : Cfg.Program)
+    (slow : Rt.NatCells.NatSlow) (bounded : Src.NatMap Src.NatSet)
+    (bounded63 : Src.NatMap Src.NatSet) (imm : Src.NatMap Src.NatSet) : Rt.NatCells.CellTables :=
+  let R := rawTables l L consumed
+  { R with
+    slow
+    immVar := (fun f x => (imm.getD f .leaf).contains x)
+    leafAlloc := some (packedOpsFns l .w64).alloc
+    below64 := fun f x => (bounded.getD f .leaf).contains x
+    below63 := fun f x => (bounded63.getD f .leaf).contains x
+    satParams := fun g => if g < l.sourceCount then [] else runtimeSatParams l g }
+
+/-- Parallel compiled implementation of `lowerFunctions`, taking precomputed `lib` (`reachFrom`)
+and `effL` (`cellsLayout W arrL`). Caches `regShapes` once across `boundedRegs` and
+`regBoundRefusal`, runs independent checks and table builders concurrently via `Task.spawn`, and
+parallelizes `Rt.NatCells.functions` across all `n` source functions. -/
+def lowerFunctionsWith (F : Fir.Program) (l : Layout) (arrL : Raw.ArrLayout) (W : WordDefs.WordDefs)
+    (consumed : Cfg.Program) (slow : Rt.NatCells.NatSlow) (n : Nat)
+    (lib : Src.NatSet) (effL : Raw.ArrLayout) :
+    Except String (List Lir.Func) := do
+  let tNodup := Task.spawn fun _ => WordDefs.programDefsNodup consumed
+  let tWordDefs := Task.spawn fun _ => WordDefs.checkWordDefs consumed l arrL W
+  let tPackedStore := Task.spawn fun _ => WordDefs.packedStoreRefusal F arrL W
+  let tPackedToList := Task.spawn fun _ => ArrayNative.packedToListRefusal F arrL
+  let tDescent := Task.spawn fun _ => libraryDescentRefusalWith F lib
+  let tShapes := Task.spawn fun _ =>
+    parMapList (fun (p : Fir.FunId × Fir.Fun) => (p.1, regShapes arrL p.1 p.2)) F.funs.toList
+  let tBounded63 := Task.spawn fun _ =>
+    Src.NatMap.ofList (parMapList (fun (p : Fir.FunId × Fir.Fun) =>
+      let fs := arrL.cert.fn p.1
+      (p.1, Src.NatSet.ofList ((fs.vars.toList.filter fun (y, _) =>
+        (fs.var y).le (.natLt (2 ^ 63))).map (·.1)))) F.funs.toList)
+  let tImm := Task.spawn fun _ =>
+    let R := rawTables l effL consumed
+    Src.NatMap.ofList (parMapList (fun (p : Fir.FunId × Cfg.Fun) =>
+      (p.1, Rt.NatCells.immVarsOf (R.varWidth p.1) p.2)) consumed.funs.toList)
+  let tMapInv := Task.spawn fun _ => mapInvRefusal F arrL
+  let tLayoutKeys := Task.spawn fun _ => layoutKeysRefusal F arrL
+  unless tNodup.get do
+    throw "natCells: a register of the consumed program is defined twice in one function"
+  unless tWordDefs.get do
+    throw "natCells: the word-defined registers fail their check on the consumed program"
+  if let some (f, x) := tPackedStore.get then
+    throw s!"natRep.packedStore: {funLabel F f}: x{x} stores into a packed 64-bit array a value \
+      that may be a natural's cell (neither a word nor certified below 2^63)"
+  if let some (f, x) := tPackedToList.get then
+    throw s!"natRep.packedToList: {funLabel F f}: x{x} lists a packed 64-bit array whose elements \
+      may be naturals' cells (not certified below 2^63)"
+  if let some why := tDescent.get then
+    throw why
+  let slow := { slow with
+    library := lib.contains
+    inc := some l.incWrapper
+    dec := some l.decWrapper
+    freeLeaf := some (ArrayNative.freeLeafId l)
+    unique := some (ArrayUniq.ensureUniqId l (.packed .w64)) }
+  let shapesList := tShapes.get
+  let bounded := Src.NatMap.ofList (parMapList (fun (p : Fir.FunId × Src.NatMap IxCC.Shape.Shape) =>
+    (p.1, Src.NatSet.ofList ((p.2.toList.filter fun (y, _) => below64 p.2 y).map (·.1)))) shapesList)
+  let RG := cellTablesWithImm l effL consumed slow bounded tBounded63.get tImm.get
+  let tWordBoxing := Task.spawn fun _ =>
+    parFindSomeRange (fun f =>
+      match consumed.fun? f, F.fun? f with
+      | some fd, some ffd =>
+        let shapes := regShapes effL f ffd
+        (fd.blocks.findSome? fun b =>
+          (b.body.findSome? (boxingRefusedInstr RG.toRawTables effL shapes W f)).orElse fun _ =>
+            boxingRefusedTerm RG.toRawTables W f fd b.term).map fun why => s!"{funLabel F f}: {why}"
+      | _, _ => none) n
+  let tBigLit := Task.spawn fun _ =>
+    parFindSomeRange (fun f =>
+      match consumed.fun? f with
+      | some fd =>
+        (fd.blocks.findSome? fun b =>
+          (b.body.findSome? (bigLitRefusedInstr RG f)).orElse fun _ =>
+            bigLitRefusedTerm RG f b.term).map fun why => s!"{funLabel F f}: {why}"
+      | none => none) n
+  let tRawResult := Task.spawn fun _ => rawResultRefusal F RG.toRawTables arrL consumed
+  let tRegBound := Task.spawn fun _ =>
+    (shapesList.find? fun (f, S) =>
+        !S.toList.all fun (y, σ) =>
+          !σ.le (.natLt (2 ^ 64)) || ((arrL.cert.fn f).var y).le (.natLt (2 ^ 64))).map
+      fun (f, _) =>
+        s!"natRep.regBound: {funLabel F f}: a register bounded below 2^64 by its join point's shape \
+          is not so certified"
+  let tMissingEntry := Task.spawn fun _ => missingEntryRefusal F RG consumed
+  if let some why := tWordBoxing.get.orElse
+      fun _ => tBigLit.get.orElse
+      fun _ => tRawResult.get.orElse
+      fun _ => tMapInv.get.orElse
+      fun _ => tLayoutKeys.get.orElse
+      fun _ => tRegBound.get.orElse
+      fun _ => tMissingEntry.get then
+    throw why
+  for op in Rt.NatCells.natPrims do
+    if let some g := slow.entry op then
+      unless (RG.paramWidths g 0).all (·.isNone) && (RG.retWidth g).isNone do
+        throw s!"the library entry f{g} of a Nat primitive has a raw parameter or result"
+  (functionsNatCellsPar RG consumed n).mapError Rt.Error.render
+
+theorem lowerFunctions_eq_with (F : Fir.Program) (l : Layout) (arrL : Raw.ArrLayout)
+    (W : WordDefs.WordDefs) (consumed : Cfg.Program) (slow : Rt.NatCells.NatSlow) (n : Nat) :
+    lowerFunctions F l arrL W consumed slow n =
+      lowerFunctionsWith F l arrL W consumed slow n
+        (reachFrom F (Rt.NatCells.natPrims.filterMap slow.entry)) (cellsLayout W arrL) := by
+  unfold lowerFunctions lowerFunctionsWith
+  have hdesc : libraryDescentRefusal F slow =
+      libraryDescentRefusalWith F (reachFrom F (Rt.NatCells.natPrims.filterMap slow.entry)) := rfl
+  have hsh : parMapList (fun (p : Fir.FunId × Fir.Fun) => (p.1, regShapes arrL p.1 p.2)) F.funs.toList =
+      F.funs.toList.map fun (f, fd) => (f, regShapes arrL f fd) := parMapList_eq _ _
+  have hb64 : Src.NatMap.ofList
+        (parMapList (fun (p : Fir.FunId × Src.NatMap IxCC.Shape.Shape) =>
+          (p.1, Src.NatSet.ofList ((p.2.toList.filter fun (y, _) => below64 p.2 y).map (·.1))))
+          (F.funs.toList.map fun (f, fd) => (f, regShapes arrL f fd))) =
+      boundedRegs arrL F := by
+    rw [parMapList_eq, boundedRegs_from_shapes]
+  have hb63 : Src.NatMap.ofList (parMapList (fun (p : Fir.FunId × Fir.Fun) =>
+        let fs := arrL.cert.fn p.1
+        (p.1, Src.NatSet.ofList ((fs.vars.toList.filter fun (y, _) =>
+          (fs.var y).le (.natLt (2 ^ 63))).map (·.1)))) F.funs.toList) =
+      boundedRegs63 arrL F := by
+    rw [parMapList_eq]; rfl
+  have himm : (let R := rawTables l (cellsLayout W arrL) consumed
+      Src.NatMap.ofList (parMapList (fun (p : Fir.FunId × Cfg.Fun) =>
+        (p.1, Rt.NatCells.immVarsOf (R.varWidth p.1) p.2)) consumed.funs.toList)) =
+      let R := rawTables l (cellsLayout W arrL) consumed
+      Src.NatMap.ofList (consumed.funs.toList.map fun (f, fd) =>
+        (f, Rt.NatCells.immVarsOf (R.varWidth f) fd)) := by
+    dsimp only; rw [parMapList_eq]
+  have hrb := regBoundRefusal_from_shapes F arrL
+  dsimp only [Task.spawn]
+  rw [hdesc, hsh, hb64, hb63, himm]
+  have hrg : cellTablesWithImm l (cellsLayout W arrL) consumed
+      { slow with
+        library := (reachFrom F (Rt.NatCells.natPrims.filterMap slow.entry)).contains
+        inc := some l.incWrapper
+        dec := some l.decWrapper
+        freeLeaf := some (ArrayNative.freeLeafId l)
+        unique := some (ArrayUniq.ensureUniqId l (.packed .w64)) }
+      (boundedRegs arrL F) (boundedRegs63 arrL F)
+      (let R := rawTables l (cellsLayout W arrL) consumed
+       Src.NatMap.ofList (consumed.funs.toList.map fun (f, fd) =>
+         (f, Rt.NatCells.immVarsOf (R.varWidth f) fd))) =
+      cellTables l (cellsLayout W arrL) consumed
+      { slow with
+        library := (reachFrom F (Rt.NatCells.natPrims.filterMap slow.entry)).contains
+        inc := some l.incWrapper
+        dec := some l.decWrapper
+        freeLeaf := some (ArrayNative.freeLeafId l)
+        unique := some (ArrayUniq.ensureUniqId l (.packed .w64)) }
+      (boundedRegs arrL F) (boundedRegs63 arrL F) := rfl
+  rw [hrg]
+  simp only [parFindSomeRange_eq, hrb, functionsNatCellsPar_eq]
+  rfl
+
+/-- Parallel compiled fast path for `lowerFunctions`. -/
+def lowerFunctionsFast (F : Fir.Program) (l : Layout) (arrL : Raw.ArrLayout) (W : WordDefs.WordDefs)
+    (consumed : Cfg.Program) (slow : Rt.NatCells.NatSlow) (n : Nat) :
+    Except String (List Lir.Func) :=
+  let lib := reachFrom F (Rt.NatCells.natPrims.filterMap slow.entry)
+  let effL := cellsLayout W arrL
+  lowerFunctionsWith F l arrL W consumed slow n lib effL
+
+@[csimp] theorem lowerFunctions_eq_fast : @lowerFunctions = @lowerFunctionsFast := by
+  funext F l arrL W consumed slow n
+  exact lowerFunctions_eq_with F l arrL W consumed slow n
+
 end IxCC.Cfg.Rc.NatCells

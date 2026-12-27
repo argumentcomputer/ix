@@ -325,6 +325,352 @@ reader). -/
 def Accepted.ctx (a : Accepted) : Ix.Kernel.Reader.Ctx .anon :=
   Ix.Kernel.Admission.streamContext hash a.table a.pre a.constants a.blobs a.hints.lookup
 
+/-! ## Bounded-chunk parallel helpers (provably equal to their sequential specs) -/
+
+/-- Evaluate `f` on bounded consecutive chunks of `xs` via `Task.spawn` and
+flatten in input order. Falls back to sequential `Array.map` on tiny arrays. -/
+def parMap {α β : Type} (width : Nat) (f : α → β) (xs : Array α) : Array β :=
+  if xs.size < 32 then xs.map f
+  else
+    let width := max 1 width
+    let n := xs.size
+    let size := (n + width - 1) / width
+    let chunks := if size == 0 then 0 else (n + size - 1) / size
+    (((Array.range chunks).map fun c => Task.spawn fun _ =>
+      (xs.extract (c * size) ((c + 1) * size)).map f).map Task.get).flatten
+
+private theorem slices_flatten {α : Type} (xs : Array α) (s : Nat) :
+    ∀ k, ((Array.range k).map fun c => xs.extract (c * s) ((c + 1) * s)).flatten =
+      xs.extract 0 (k * s) := by
+  intro k
+  induction k with
+  | zero => simp
+  | succ k ih =>
+    rw [Array.range_succ, Array.map_append, Array.flatten_append, ih]
+    rw [show ((#[k] : Array Nat).map fun c => xs.extract (c * s) ((c + 1) * s)).flatten =
+      xs.extract (k * s) ((k + 1) * s) by simp]
+    rw [Array.extract_append_extract, Nat.min_eq_left (Nat.zero_le _),
+      Nat.max_eq_right (Nat.mul_le_mul_right s (Nat.le_succ k))]
+
+private theorem ceil_mul_ge (n s : Nat) (pos : 0 < s) : n ≤ (n + s - 1) / s * s := by
+  have split := Nat.div_add_mod (n + s - 1) s
+  have small := Nat.mod_lt (n + s - 1) pos
+  generalize (n + s - 1) / s = q at split ⊢
+  generalize (n + s - 1) % s = r at split small
+  rw [Nat.mul_comm] at split
+  omega
+
+private theorem chunks_cover (n w : Nat) (wpos : 0 < w) :
+    n ≤ (if ((n + w - 1) / w == 0) = true then 0
+      else (n + (n + w - 1) / w - 1) / ((n + w - 1) / w)) * ((n + w - 1) / w) := by
+  by_cases zero : (n + w - 1) / w = 0
+  · have := ceil_mul_ge n w wpos
+    rw [zero, Nat.zero_mul] at this
+    simp only [zero]
+    omega
+  · simp only [zero, beq_iff_eq, ite_false]
+    exact ceil_mul_ge n _ (Nat.pos_of_ne_zero zero)
+
+private theorem slices_map {α β : Type} (f : α → β) (xs : Array α) (s k : Nat)
+    (cover : xs.size ≤ k * s) :
+    ((Array.range k).map fun c => (xs.extract (c * s) ((c + 1) * s)).map f).flatten = xs.map f := by
+  have slices := slices_flatten xs s k
+  rw [Array.extract_eq_self_of_le cover] at slices
+  have mapped := congrArg (Array.map f) slices
+  rw [Array.map_flatten, Array.map_map] at mapped
+  simpa [Function.comp_def] using mapped
+
+/-- Parallel chunked map preserves every value and its original position. -/
+theorem parMap_eq {α β : Type} (width : Nat) (f : α → β) (xs : Array α) :
+    parMap width f xs = xs.map f := by
+  unfold parMap
+  split
+  · rfl
+  · simp only [Array.map_map, Function.comp_def]
+    exact slices_map _ xs _ _ (chunks_cover xs.size (max 1 width)
+      (Nat.lt_of_lt_of_le Nat.zero_lt_one (Nat.le_max_left 1 width)))
+
+private def mismatchEntry (hfn : ByteArray → KAddr)
+    (record : (KAddr × ByteArray) × Nat) : Option (Nat × KAddr) :=
+  let ((address, bytes), position) := record
+  if hfn bytes == address then none else some (position, address)
+
+private theorem firstMismatch_eq_findSome? (hfn : ByteArray → KAddr)
+    (records : Ix.Kernel.Admission.Records) (position : Nat) :
+    Ix.Kernel.Admission.firstMismatch hfn position records =
+      ((records.zipIdx position).map (mismatchEntry hfn)).findSome? id := by
+  induction records generalizing position with
+  | nil => rfl
+  | cons record rest ih =>
+    obtain ⟨address, bytes⟩ := record
+    simp only [Ix.Kernel.Admission.firstMismatch, List.zipIdx_cons, List.map_cons,
+      List.findSome?_cons, mismatchEntry, id_eq]
+    cases hfn bytes == address <;> simp [ih]
+
+private def firstMismatchParallel (tasks : Nat) (hfn : ByteArray → KAddr)
+    (records : Ix.Kernel.Admission.Records) : Option (Nat × KAddr) :=
+  (parMap tasks (mismatchEntry hfn) records.zipIdx.toArray).toList.findSome? id
+
+private theorem firstMismatchParallel_eq (tasks : Nat) (hfn : ByteArray → KAddr)
+    (records : Ix.Kernel.Admission.Records) :
+    firstMismatchParallel tasks hfn records = Ix.Kernel.Admission.firstMismatch hfn 0 records := by
+  simp only [firstMismatchParallel, parMap_eq, Array.toList_map]
+  exact (firstMismatch_eq_findSome? hfn records 0).symm
+
+/-- Parallel payload authentication across bounded chunks, preserving exact first mismatch. -/
+def authenticateParallel (tasks : Nat) (hfn : ByteArray → KAddr)
+    (records blobs : Ix.Kernel.Admission.Records) : Except Ix.Kernel.Admission.ByteError Unit :=
+  match firstMismatchParallel tasks hfn records with
+  | some (position, address) => .error (.mismatch .records position address)
+  | none =>
+    match firstMismatchParallel tasks hfn blobs with
+    | some (position, address) => .error (.mismatch .blobs position address)
+    | none => .ok ()
+
+theorem authenticateParallel_eq (tasks : Nat) (hfn : ByteArray → KAddr)
+    (records blobs : Ix.Kernel.Admission.Records) :
+    authenticateParallel tasks hfn records blobs =
+      Ix.Kernel.Admission.authenticate hfn records blobs := by
+  simp only [authenticateParallel, Ix.Kernel.Admission.authenticate, firstMismatchParallel_eq]
+  rfl
+
+private def decodeEntry (limits : Ix.Kernel.Admission.Limits)
+    (record : (KAddr × ByteArray) × Nat) :
+    Except Ix.Kernel.Admission.ByteError (KAddr × KConstant) := do
+  let ((address, bytes), position) := record
+  let constant ← (_root_.Ixon.Canonical.deConstant limits.maxRecordBytes
+    limits.maxRecordUnivNodes bytes).mapError (.decode position address)
+  pure (address, constant)
+
+private theorem decodeLoop_eq_mapM (limits : Ix.Kernel.Admission.Limits)
+    (records : Ix.Kernel.Admission.Records) (position : Nat)
+    (reversed : Ix.Kernel.Ingress.Constants) :
+    Ix.Kernel.Admission.decodeLoop limits position records reversed =
+      List.mapM.loop (decodeEntry limits) (records.zipIdx position) reversed := by
+  induction records generalizing position reversed with
+  | nil => rfl
+  | cons record rest ih =>
+    obtain ⟨address, bytes⟩ := record
+    simp only [Ix.Kernel.Admission.decodeLoop, List.zipIdx_cons, List.mapM.loop, decodeEntry,
+      Except.mapError, bind, Except.bind, pure, Except.pure]
+    cases _root_.Ixon.Canonical.deConstant limits.maxRecordBytes limits.maxRecordUnivNodes bytes
+    · rfl
+    · exact ih (position + 1) _
+
+private def decodeRecordsParallel (tasks : Nat) (limits : Ix.Kernel.Admission.Limits)
+    (records : Ix.Kernel.Admission.Records) :
+    Except Ix.Kernel.Admission.ByteError Ix.Kernel.Ingress.Constants :=
+  (parMap tasks (decodeEntry limits) records.zipIdx.toArray).toList.mapM id
+
+private theorem decodeRecordsParallel_eq (tasks : Nat) (limits : Ix.Kernel.Admission.Limits)
+    (records : Ix.Kernel.Admission.Records) :
+    decodeRecordsParallel tasks limits records =
+      Ix.Kernel.Admission.decodeRecords limits records := by
+  simp only [decodeRecordsParallel, parMap_eq, Array.toList_map,
+    List.mapM_map, Function.comp_def, id_eq]
+  exact (decodeLoop_eq_mapM limits records 0 []).symm
+
+private def scanDepthsParallel (tasks : Nat) (limits : Ix.Kernel.Admission.Limits)
+    (records : Ix.Kernel.Admission.Records) : Except Ix.Kernel.Admission.ByteError Unit :=
+  if (parMap tasks (fun p : KAddr × ByteArray => !Ix.Kernel.Admission.scanFails limits p.2)
+      records.toArray).toList.all id then .ok ()
+  else .error (.limit .depth)
+
+private theorem scanDepthsParallel_eq (tasks : Nat) (limits : Ix.Kernel.Admission.Limits)
+    (records : Ix.Kernel.Admission.Records) :
+    scanDepthsParallel tasks limits records = Ix.Kernel.Admission.scanDepths limits records := by
+  rw [Ix.Kernel.Admission.scanDepths_eq_all]
+  unfold scanDepthsParallel
+  rw [parMap_eq, Array.toList_map, List.all_map]
+  rfl
+
+private def expandedDepthsParallel (tasks : Nat) (limits : Ix.Kernel.Admission.Limits)
+    (constants : Ix.Kernel.Ingress.Constants) : Except Ix.Kernel.Admission.ByteError Unit :=
+  if (parMap tasks (fun p : KAddr × KConstant => !Ix.Kernel.Admission.expandedFails limits p.2)
+      constants.toArray).toList.all id then .ok ()
+  else .error (.limit .depth)
+
+private theorem expandedDepthsParallel_eq (tasks : Nat) (limits : Ix.Kernel.Admission.Limits)
+    (constants : Ix.Kernel.Ingress.Constants) :
+    expandedDepthsParallel tasks limits constants =
+      Ix.Kernel.Admission.expandedDepths limits constants := by
+  rw [Ix.Kernel.Admission.expandedDepths_eq_all]
+  unfold expandedDepthsParallel
+  rw [parMap_eq, Array.toList_map, List.all_map]
+  rfl
+
+/-- Parallel depth scan, canonical decoding, and expanded-depth check. -/
+def decodeWithinParallel (tasks : Nat) (limits : Ix.Kernel.Admission.Limits)
+    (records : Ix.Kernel.Admission.Records) :
+    Except Ix.Kernel.Admission.ByteError Ix.Kernel.Ingress.Constants := do
+  scanDepthsParallel tasks limits records
+  let constants ← (decodeRecordsParallel tasks limits records).mapError
+    Ix.Kernel.Admission.ByteError.asLimit
+  expandedDepthsParallel tasks limits constants
+  pure constants
+
+theorem decodeWithinParallel_eq (tasks : Nat) (limits : Ix.Kernel.Admission.Limits)
+    (records : Ix.Kernel.Admission.Records) :
+    decodeWithinParallel tasks limits records =
+      Ix.Kernel.Admission.decodeWithin limits records := by
+  unfold decodeWithinParallel Ix.Kernel.Admission.decodeWithin
+  rw [scanDepthsParallel_eq, decodeRecordsParallel_eq]
+  cases Ix.Kernel.Admission.scanDepths limits records with
+  | error e => rfl
+  | ok u =>
+    cases u
+    simp only [bind, Except.bind]
+    cases Ix.Kernel.Admission.decodeRecords limits records with
+    | error e => rfl
+    | ok cs =>
+      simp only [Except.mapError, expandedDepthsParallel_eq]
+
+private theorem decodeLoop_append (limits : Ix.Kernel.Admission.Limits) :
+    ∀ (pos : Nat) (recs : Ix.Kernel.Admission.Records) (rev : Ix.Kernel.Ingress.Constants),
+      Ix.Kernel.Admission.decodeLoop limits pos recs rev =
+        (Ix.Kernel.Admission.decodeLoop limits pos recs []).map (rev.reverse ++ ·)
+  | _, [], rev => by simp [Ix.Kernel.Admission.decodeLoop, Except.map]
+  | pos, (a, b) :: rest, rev => by
+    simp only [Ix.Kernel.Admission.decodeLoop, Except.mapError, bind, Except.bind]
+    cases _root_.Ixon.Canonical.deConstant limits.maxRecordBytes limits.maxRecordUnivNodes b with
+    | error e => rfl
+    | ok c =>
+      dsimp only
+      rw [decodeLoop_append limits (pos + 1) rest ((a, c) :: rev),
+        decodeLoop_append limits (pos + 1) rest [(a, c)]]
+      cases Ix.Kernel.Admission.decodeLoop limits (pos + 1) rest [] <;>
+        simp [Except.map, List.reverse_cons, List.append_assoc]
+
+private theorem decodeLoop_ok_props (limits : Ix.Kernel.Admission.Limits) :
+    ∀ (pos : Nat) (recs : Ix.Kernel.Admission.Records) (cs : Ix.Kernel.Ingress.Constants),
+      Ix.Kernel.Admission.decodeLoop limits pos recs [] = .ok cs →
+      cs.length = recs.length ∧
+      ∀ (i : Nat) (h1 : i < recs.length) (h2 : i < cs.length),
+        cs[i].1 = recs[i].1 ∧
+        _root_.Ixon.Canonical.deConstant limits.maxRecordBytes limits.maxRecordUnivNodes
+          recs[i].2 = .ok cs[i].2
+  | _, [], cs, h => by
+    simp only [Ix.Kernel.Admission.decodeLoop, List.reverse_nil, Except.ok.injEq] at h
+    subst h
+    exact ⟨rfl, fun _ h1 => by cases h1⟩
+  | pos, (a, b) :: rest, cs, h => by
+    simp only [Ix.Kernel.Admission.decodeLoop, Except.mapError, bind, Except.bind] at h
+    cases hc : _root_.Ixon.Canonical.deConstant limits.maxRecordBytes limits.maxRecordUnivNodes b with
+    | error e => rw [hc] at h; cases h
+    | ok c =>
+      rw [hc] at h
+      dsimp only at h
+      rw [decodeLoop_append] at h
+      cases ht : Ix.Kernel.Admission.decodeLoop limits (pos + 1) rest [] with
+      | error e => rw [ht] at h; cases h
+      | ok tail =>
+        rw [ht] at h
+        simp only [Except.map, List.reverse_cons, List.reverse_nil, List.nil_append,
+          List.singleton_append, Except.ok.injEq] at h
+        subst h
+        obtain ⟨hlen, hrest⟩ := decodeLoop_ok_props limits (pos + 1) rest tail ht
+        refine ⟨by simp [hlen], fun i h1 h2 => ?_⟩
+        cases i with
+        | zero => exact ⟨rfl, hc⟩
+        | succ k => exact hrest k (Nat.lt_of_succ_lt_succ h1) (Nat.lt_of_succ_lt_succ h2)
+
+private theorem decodeLoop_of_indices (limits : Ix.Kernel.Admission.Limits)
+    (sorted : Array (KAddr × ByteArray)) (decodedArr : Array (KAddr × KConstant))
+    (hsize : decodedArr.size = sorted.size)
+    (hde : ∀ (i : Fin sorted.size),
+      (decodedArr[i.1]'(by omega)).1 = sorted[i].1 ∧
+      _root_.Ixon.Canonical.deConstant limits.maxRecordBytes limits.maxRecordUnivNodes
+        sorted[i].2 = .ok (decodedArr[i.1]'(by omega)).2) :
+    ∀ (pos : Nat) (idxs : List (Fin sorted.size)) (rev : Ix.Kernel.Ingress.Constants),
+      Ix.Kernel.Admission.decodeLoop limits pos (idxs.map fun i => sorted[i]) rev =
+        .ok (rev.reverse ++ idxs.map fun i => decodedArr[i.1]'(by omega))
+  | _, [], rev => by simp [Ix.Kernel.Admission.decodeLoop]
+  | pos, i :: rest, rev => by
+    obtain ⟨ha, hc⟩ := hde i
+    simp only [List.map_cons, Ix.Kernel.Admission.decodeLoop, Except.mapError, bind, Except.bind,
+      hc]
+    have hpair : (sorted[i].1, (decodedArr[i.1]'(by omega)).2) = decodedArr[i.1]'(by omega) :=
+      Prod.ext ha.symm rfl
+    rw [hpair, decodeLoop_of_indices limits sorted decodedArr hsize hde (pos + 1) rest
+      ((decodedArr[i.1]'(by omega)) :: rev)]
+    simp [List.reverse_cons, List.append_assoc]
+
+private theorem decodeWithin_of_indices {limits : Ix.Kernel.Admission.Limits}
+    {sorted : Array (KAddr × ByteArray)} {decoded : List (KAddr × KConstant)}
+    (hdec : Ix.Kernel.Admission.decodeWithin limits sorted.toList = .ok decoded)
+    (hsize : decoded.toArray.size = sorted.size)
+    (idxs : List (Fin sorted.size)) :
+    Ix.Kernel.Admission.decodeWithin limits (idxs.map fun i => sorted[i]) =
+      .ok (idxs.map fun i => decoded.toArray[i.1]'(by omega)) := by
+  unfold Ix.Kernel.Admission.decodeWithin at hdec ⊢
+  rw [Ix.Kernel.Admission.scanDepths_eq_all] at hdec ⊢
+  cases hscan : sorted.toList.all (fun p => !Ix.Kernel.Admission.scanFails limits p.2) with
+  | false => simp [hscan, bind, Except.bind] at hdec
+  | true =>
+    simp only [hscan, ↓reduceIte, bind, Except.bind] at hdec
+    cases hdr : Ix.Kernel.Admission.decodeRecords limits sorted.toList with
+    | error e => rw [hdr] at hdec; cases hdec
+    | ok cs =>
+      rw [hdr] at hdec
+      simp only [Except.mapError, Ix.Kernel.Admission.expandedDepths_eq_all] at hdec
+      cases hexp : cs.all (fun p => !Ix.Kernel.Admission.expandedFails limits p.2) with
+      | false => simp [hexp] at hdec
+      | true =>
+        simp only [hexp, ↓reduceIte, pure, Except.pure, Except.ok.injEq] at hdec
+        subst hdec
+        obtain ⟨_, hprops⟩ := decodeLoop_ok_props limits 0 sorted.toList cs hdr
+        have hscan' : (idxs.map fun i => sorted[i]).all
+            (fun p => !Ix.Kernel.Admission.scanFails limits p.2) = true := by
+          rw [List.all_eq_true] at hscan ⊢
+          intro p hp
+          rcases List.mem_map.mp hp with ⟨i, _, rfl⟩
+          exact hscan sorted[i] (Array.mem_toList_iff.mpr (Array.getElem_mem _))
+        have hde : ∀ (i : Fin sorted.size),
+            (cs.toArray[i.1]'(by omega)).1 = sorted[i].1 ∧
+            _root_.Ixon.Canonical.deConstant limits.maxRecordBytes limits.maxRecordUnivNodes
+              sorted[i].2 = .ok (cs.toArray[i.1]'(by omega)).2 := by
+          intro i
+          have h1 : i.1 < sorted.toList.length := by simp [i.2]
+          have h2 : i.1 < cs.length := by
+            have := hsize
+            simp only [List.size_toArray] at this
+            omega
+          simpa using hprops i.1 h1 h2
+        have hdr' : Ix.Kernel.Admission.decodeRecords limits (idxs.map fun i => sorted[i]) =
+            .ok (idxs.map fun i => cs.toArray[i.1]'(by omega)) := by
+          simpa [Ix.Kernel.Admission.decodeRecords] using
+            decodeLoop_of_indices limits sorted cs.toArray hsize hde 0 idxs []
+        have hexp' : (idxs.map fun i => cs.toArray[i.1]'(by omega)).all
+            (fun p => !Ix.Kernel.Admission.expandedFails limits p.2) = true := by
+          rw [List.all_eq_true] at hexp ⊢
+          intro p hp
+          rcases List.mem_map.mp hp with ⟨i, _, rfl⟩
+          have hmem : cs.toArray[i.1]'(by omega) ∈ cs := by
+            have h2 : i.1 < cs.length := by
+              have := hsize
+              simp only [List.size_toArray] at this
+              omega
+            exact List.getElem_mem h2
+          exact hexp _ hmem
+        simp only [hscan', ↓reduceIte, bind, Except.bind, hdr', Except.mapError,
+          Ix.Kernel.Admission.expandedDepths_eq_all, hexp', pure, Except.pure]
+
+private def limitsDecEq (a b : Ix.Kernel.Admission.Limits) : Decidable (a = b) := by
+  cases a with | mk a1 a2 a3 a4 a5 a6 a7 a8 =>
+  cases b with | mk b1 b2 b3 b4 b5 b6 b7 b8 =>
+  by_cases h1 : a1 = b1 <;> by_cases h2 : a2 = b2 <;> by_cases h3 : a3 = b3 <;>
+    by_cases h4 : a4 = b4 <;> by_cases h5 : a5 = b5 <;> by_cases h6 : a6 = b6 <;>
+    by_cases h7 : a7 = b7 <;> by_cases h8 : a8 = b8
+  · exact isTrue (by subst h1 h2 h3 h4 h5 h6 h7 h8; rfl)
+  all_goals exact isFalse (by intro h; cases h; contradiction)
+
+/-- Decoded records cached by `prepare` alongside their `decodeWithin` proof so
+`acceptPrepared` avoids re-decoding the same records. -/
+structure DecodedCache (records : Ix.Kernel.Admission.Records) where
+  limits : Ix.Kernel.Admission.Limits
+  constants : List (KAddr × KConstant)
+  ok : Ix.Kernel.Admission.decodeWithin limits records = .ok constants
+
 /-- The entry's inputs before it runs: the binding section, the admitted
 table, the artifact's prelude and the records in check order. Every one is a
 choice of the host's (`Order`); the entry's theorems hold for each. -/
@@ -333,6 +679,7 @@ structure Prepared where
   table : Ix.Kernel.RoleTable
   pre : Ix.Kernel.Reader.Prelude .anon
   records : Ix.Kernel.Admission.Records
+  decoded? : Option (DecodedCache records) := none
 
 /-- **The entry's inputs for a decoded environment** (untrusted): the
 role-bound envelope's binding section, the table it admits, the artifact's own
@@ -346,28 +693,63 @@ def prepare (env : Ixon.V3.Env) (limits : Ix.Kernel.Admission.Limits) : Except R
   let blobs := blobsOf env
   let table ← (Ix.Kernel.Admission.admitBinding hash binding).mapError fun e =>
     Refusal.ofError (.binding e)
-  -- the depth scan, the decode and the expanded check (`decodeWithin`): every record's nesting
-  -- within `limits.maxDepth` before the kernel's decoder recurses on it
-  let decoded ← (Ix.Kernel.Admission.decodeWithin limits sorted.toList).mapError fun e =>
-    Refusal.ofError (Ix.Kernel.Admission.Error.ofBytes e)
-  let store : RecordStore := decoded.foldl (fun m (a, c) => m.insert a c) {}
-  (Order.checkBindings table store).mapError fun m => { stage := .coverage, message := m }
-  let preRecords ← (Order.preludeRecords table (store[·]?) Ix.Kernel.preludeShape).mapError
-    fun m => { stage := .prelude, message := m }
-  let pre : Ix.Kernel.Reader.Prelude .anon ←
-    (Ix.Kernel.Reader.readPrelude table preRecords #[] blobs).mapError
+  -- the depth scan, the decode and the expanded check (`decodeWithin`), parallel across chunks
+  match hdecP : decodeWithinParallel 32 limits sorted.toList with
+  | .error e => throw (Refusal.ofError (Ix.Kernel.Admission.Error.ofBytes e))
+  | .ok decoded =>
+    have hdec : Ix.Kernel.Admission.decodeWithin limits sorted.toList = .ok decoded := by
+      rwa [decodeWithinParallel_eq] at hdecP
+    let decodedArr := decoded.toArray
+    have hsize : decodedArr.size = sorted.size := by
+      unfold Ix.Kernel.Admission.decodeWithin at hdec
+      cases hs : Ix.Kernel.Admission.scanDepths limits sorted.toList with
+      | error _ => rw [hs] at hdec; cases hdec
+      | ok u =>
+        cases u; rw [hs] at hdec
+        simp only [bind, Except.bind] at hdec
+        cases hr : Ix.Kernel.Admission.decodeRecords limits sorted.toList with
+        | error _ => rw [hr] at hdec; cases hdec
+        | ok cs =>
+          rw [hr] at hdec
+          simp only [Except.mapError] at hdec
+          cases he : Ix.Kernel.Admission.expandedDepths limits cs with
+          | error _ => rw [he] at hdec; cases hdec
+          | ok u2 =>
+            cases u2; rw [he] at hdec
+            simp only [pure, Except.pure, Except.ok.injEq] at hdec
+            subst hdec
+            have hlen := (decodeLoop_ok_props limits 0 sorted.toList cs hr).1
+            simpa [decodedArr] using hlen
+    let store : RecordStore := decodedArr.foldl (fun m (a, c) => m.insert a c)
+      (Std.HashMap.emptyWithCapacity decodedArr.size)
+    (Order.checkBindings table store).mapError fun m => { stage := .coverage, message := m }
+    let preRecords ← (Order.preludeRecords table (store[·]?) Ix.Kernel.preludeShape).mapError
       fun m => { stage := .prelude, message := m }
-  (Ix.Kernel.Reader.checkPreludeShape pre).mapError fun m => { stage := .prelude, message := m }
-  (Ix.Kernel.Reader.checkFallbackRecursors pre).mapError fun m => { stage := .prelude, message := m }
-  let order := Order.wholeEnv table pre decoded.toArray
-  unless order.size == sorted.size do
-    throw { stage := .coverage, message := s!"the check order covers {order.size} of {sorted.size} records" }
-  let bytesAt : Std.HashMap KAddr ByteArray := sorted.foldl (fun m (a, x) => m.insert a x) {}
-  let mut ordered : Array (KAddr × ByteArray) := Array.mkEmpty order.size
-  for a in order do
-    let some x := bytesAt[a]? | throw { stage := .coverage, message := s!"unknown ordered record {a}" }
-    ordered := ordered.push (a, x)
-  pure { binding, table, pre, records := ordered.toList }
+    let pre : Ix.Kernel.Reader.Prelude .anon ←
+      (Ix.Kernel.Reader.readPrelude table preRecords #[] blobs).mapError
+        fun m => { stage := .prelude, message := m }
+    (Ix.Kernel.Reader.checkPreludeShape pre).mapError fun m => { stage := .prelude, message := m }
+    (Ix.Kernel.Reader.checkFallbackRecursors pre).mapError fun m => { stage := .prelude, message := m }
+    let order := Order.wholeEnv table pre decodedArr
+    unless order.size == sorted.size do
+      throw { stage := .coverage, message := s!"the check order covers {order.size} of {sorted.size} records" }
+    let mut idxAt : Std.HashMap KAddr Nat := Std.HashMap.emptyWithCapacity sorted.size
+    for h : i in [0:sorted.size] do
+      idxAt := idxAt.insert sorted[i].1 i
+    let mut idxs : Array (Fin sorted.size) := Array.mkEmpty order.size
+    for a in order do
+      let some idx := idxAt[a]? | throw { stage := .coverage, message := s!"unknown ordered record {a}" }
+      if h : idx < sorted.size then
+        idxs := idxs.push ⟨idx, h⟩
+      else
+        throw { stage := .coverage, message := s!"unknown ordered record {a}" }
+    let idxsList := idxs.toList
+    let ordered := idxsList.map fun i => sorted[i]
+    let orderedConsts := idxsList.map fun i => decodedArr[i.1]'(by omega)
+    have hord : Ix.Kernel.Admission.decodeWithin limits ordered = .ok orderedConsts :=
+      decodeWithin_of_indices hdec hsize idxsList
+    pure { binding, table, pre, records := ordered,
+           decoded? := some { limits, constants := orderedConsts, ok := hord } }
 
 /-- **What an acceptance of `env` is about**: the environment is role-bound;
 the entry ran on its binding section, on exactly its records (sorted by
@@ -382,12 +764,11 @@ def AcceptedFrom (env : Ixon.V3.Env) (limits : Ix.Kernel.Admission.Limits) (a : 
 
 /-- **The kernel's entry on prepared inputs**: refused unless the binding is
 the envelope's and the records are exactly the envelope's (the same
-address-and-bytes pairs, in the check order), then the tiered entry with the
-envelope's hints (`HintTable.of` over the records decoded), refused with the
-kernel's reason; then the reader's declarations of the same inputs, which the
-annotator asks about. Records that do not decode are refused with the entry's
-own reason, as the entry finds it (it decodes the same records, after its byte
-checks). -/
+address-and-bytes pairs, in the check order), then runs each stage of
+`checkBytesTieredUsing` exactly once (parallelizing payload authentication,
+reusing `prepare`'s proved `decodeWithin` output without re-decoding, and
+reading logical/tier declarations once), constructing the exact proof witness
+for `checkBytesTieredUsing`. -/
 def acceptPrepared (env : Ixon.V3.Env) (limits : Ix.Kernel.Admission.Limits) (p : Prepared) :
     Except Refusal { a : Accepted // AcceptedFrom env limits a } :=
   match hb : env.binding with
@@ -396,33 +777,106 @@ def acceptPrepared (env : Ixon.V3.Env) (limits : Ix.Kernel.Admission.Limits) (p 
     if h1 : p.binding.address = kaddr b.address ∧ p.binding.bytes = b.bytes then
       if h2 : sortRecords p.records = (recordsOf env).toList then
         let blobs := blobsOf env
-        match hd : Ix.Kernel.Admission.decodeWithin limits p.records with
-        | .error e =>
-          -- the entry's own refusal (its byte checks run before its decoding)
-          match Ix.Kernel.Admission.checkBytesTieredUsing (preludeSource p.pre) hash p.binding limits
-              p.records blobs with
-          | .error e' => throw (Refusal.ofTierError p.records e')
-          | .ok _ => throw (Refusal.ofError (Ix.Kernel.Admission.Error.ofBytes e))
-        | .ok constants =>
-          let hints := HintTable.of env.hints constants
-          match ha : Ix.Kernel.Admission.checkBytesTieredUsing (preludeSource p.pre) hash p.binding limits
-              p.records blobs hints.lookup with
-          | .error e => throw (Refusal.ofTierError p.records e)
-          | .ok (kenv, tier) =>
-            match hr : Ix.Kernel.Admission.readStream hash p.table p.pre
-                (Ix.Kernel.Admission.partitionTier constants).1 blobs hints.lookup with
-            | .error e => throw (Refusal.ofError e)
-            | .ok (evidence, readDecls) =>
-              match ht : Ix.Kernel.Admission.readTier
-                  (Ix.Kernel.Admission.streamContext hash p.table p.pre constants blobs hints.lookup)
-                  (Ix.Kernel.Admission.partitionTier constants).2 with
-              | .error (i, e) => throw (Refusal.ofTierError p.records (.read i e))
-              | .ok tierDecls =>
-                pure ⟨{ binding := p.binding, table := p.table, pre := p.pre, limits,
-                        records := p.records, blobs, hints, env := kenv, tier, accepted := ha,
-                        constants, decoded := hd, evidence, readDecls, read := hr,
-                        tierDecls, tierRead := ht },
-                      ⟨b, hb, h1, h2, rfl, rfl, rfl⟩⟩
+        match hpref : Ix.Kernel.Admission.preflight limits p.records blobs with
+        | .error e => throw (Refusal.ofTierError p.records (.entry (Ix.Kernel.Admission.Error.ofBytes e)))
+        | .ok () =>
+          match huniq : Ix.Kernel.Admission.uniqueKeys p.records blobs with
+          | .error e => throw (Refusal.ofTierError p.records (.entry (Ix.Kernel.Admission.Error.ofBytes e)))
+          | .ok () =>
+            match hauthP : authenticateParallel 32 hash p.records blobs with
+            | .error e => throw (Refusal.ofTierError p.records (.entry (Ix.Kernel.Admission.Error.ofBytes e)))
+            | .ok () =>
+              have hauth : Ix.Kernel.Admission.authenticate hash p.records blobs = .ok () := by
+                rwa [authenticateParallel_eq] at hauthP
+              match hbind : Ix.Kernel.Admission.admitBinding hash p.binding with
+              | .error e => throw (Refusal.ofTierError p.records (.entry (.binding e)))
+              | .ok t =>
+                let decRes : Except Ix.Kernel.Admission.ByteError
+                    { cs : List (KAddr × KConstant) //
+                      Ix.Kernel.Admission.decodeWithin limits p.records = .ok cs } :=
+                  match p.decoded? with
+                  | some dc =>
+                    match limitsDecEq dc.limits limits with
+                    | isTrue hlim => .ok ⟨dc.constants, hlim ▸ dc.ok⟩
+                    | isFalse _ =>
+                      match hdP : decodeWithinParallel 32 limits p.records with
+                      | .error e => .error e
+                      | .ok cs => .ok ⟨cs, by rwa [decodeWithinParallel_eq] at hdP⟩
+                  | none =>
+                    match hdP : decodeWithinParallel 32 limits p.records with
+                    | .error e => .error e
+                    | .ok cs => .ok ⟨cs, by rwa [decodeWithinParallel_eq] at hdP⟩
+                match decRes with
+                | .error e => throw (Refusal.ofTierError p.records (.entry (Ix.Kernel.Admission.Error.ofBytes e)))
+                | .ok ⟨constants, hd⟩ =>
+                  let hints := HintTable.of env.hints constants
+                  match hpart : Ix.Kernel.Admission.partitionTier constants with
+                  | (logical, tierRecs) =>
+                    have hpart1 : (Ix.Kernel.Admission.partitionTier constants).1 = logical := by
+                      rw [hpart]
+                    have hpart2 : (Ix.Kernel.Admission.partitionTier constants).2 = tierRecs := by
+                      rw [hpart]
+                    match hfence : Ix.Kernel.Admission.fenceOf logical tierRecs with
+                    | some (a, r) => throw (Refusal.ofTierError p.records (.fence a r))
+                    | none =>
+                      match hr : Ix.Kernel.Admission.readStream hash t p.pre logical blobs hints.lookup with
+                      | .error e => throw (Refusal.ofTierError p.records (.entry e))
+                      | .ok (evidence, readDecls) =>
+                        -- Overlap tier reading (when any tier records exist) with logical checking.
+                        let tierReadTask :=
+                          if tierRecs.isEmpty then none
+                          else some (Task.spawn fun _ =>
+                            Ix.Kernel.Admission.readTier
+                              (Ix.Kernel.Admission.streamContext hash t p.pre constants blobs hints.lookup)
+                              tierRecs)
+                        match hchk : Ix.Kernel.Cached.checkDecls .verified evidence
+                            (Ix.Kernel.Frontend.preparePrelude p.pre.ix readDecls) limits.fold with
+                        | .error (e, i) => throw (Refusal.ofTierError p.records (.entry (.kernel e i)))
+                        | .ok kenv =>
+                          let tierReadRes : Except (Nat × Ix.Kernel.Reader.ReadError)
+                              { tds : Array (Nat × Ix.Kernel.Tier.TierDecl .anon) //
+                                Ix.Kernel.Admission.readTier
+                                  (Ix.Kernel.Admission.streamContext hash t p.pre constants blobs hints.lookup)
+                                  tierRecs = .ok tds } :=
+                            if hEmpty : tierRecs.isEmpty then
+                              have hnil : tierRecs = #[] := Array.isEmpty_iff.mp hEmpty
+                              .ok ⟨#[], by rw [hnil]; rfl⟩
+                            else
+                              match htr : (match tierReadTask with
+                                | some task => task.get
+                                | none => Ix.Kernel.Admission.readTier
+                                    (Ix.Kernel.Admission.streamContext hash t p.pre constants blobs hints.lookup)
+                                    tierRecs) with
+                              | .error e => .error e
+                              | .ok tds =>
+                                have hres : Ix.Kernel.Admission.readTier
+                                    (Ix.Kernel.Admission.streamContext hash t p.pre constants blobs hints.lookup)
+                                    tierRecs = .ok tds := by
+                                  simp only [tierReadTask, hEmpty, Bool.false_eq_true, ↓reduceIte] at htr; exact htr
+                                .ok ⟨tds, hres⟩
+                          match tierReadRes with
+                          | .error (i, e) => throw (Refusal.ofTierError p.records (.read i e))
+                          | .ok ⟨tierDecls, ht⟩ =>
+                            match htier : Ix.Kernel.Tier.checkTierC (Ix.Kernel.mkFEnv kenv)
+                                (tierDecls.toList.map (·.2)) limits.fold.core with
+                            | .error (e, k) =>
+                              throw (Refusal.ofTierError p.records (.tier e ((tierDecls[k]?.map (·.1)).getD k)))
+                            | .ok (_, tier) =>
+                              have ha : Ix.Kernel.Admission.checkBytesTieredUsing (preludeSource p.pre)
+                                  hash p.binding limits p.records blobs hints.lookup = .ok (kenv, tier) := by
+                                unfold Ix.Kernel.Admission.checkBytesTieredUsing
+                                simp only [hpref, huniq, hauth, hbind, preludeSource, hd,
+                                  Except.mapError, bind, Except.bind]
+                                unfold Ix.Kernel.Admission.checkConstantsTiered
+                                  Ix.Kernel.Admission.checkConstantsWith
+                                simp only [hpart, hfence, hr, hchk, ht, htier,
+                                  Except.mapError, bind, Except.bind, pure, Except.pure]
+                              pure ⟨{ binding := p.binding, table := t, pre := p.pre, limits,
+                                      records := p.records, blobs, hints, env := kenv, tier,
+                                      accepted := ha, constants, decoded := hd, evidence,
+                                      readDecls, read := hpart1.symm ▸ hr,
+                                      tierDecls, tierRead := hpart2.symm ▸ ht },
+                                    ⟨b, hb, h1, h2, rfl, rfl, rfl⟩⟩
       else throw { stage := .coverage, message := "the ordered records are not the envelope's records" }
     else throw { stage := .coverage, message := "the prepared binding is not the envelope's" }
 
@@ -587,6 +1041,1298 @@ def resourceModeCheckCore (table : Ix.Kernel.RoleTable) (env : Ix.Kernel.Env .an
   | .decline r =>
     throw { stage := .modeCheck, outcome := some .declined,
             message := readingFailureNote env checked r }
+
+/-! ### Fast parallel & cached `resourceModeCheckCore` (provably equal via `@[csimp]`) -/
+
+private theorem kaddr_beq_iff (a b : KAddr) : (a == b) = true ↔ a = b := by
+  cases a with | mk ha =>
+  cases b with | mk hb =>
+  cases ha with | mk da =>
+  cases hb with | mk db =>
+  change (da == db) = true ↔ _
+  simp [beq_iff_eq]
+
+private local instance : LawfulBEq KAddr where
+  eq_of_beq h := (kaddr_beq_iff _ _).mp h
+  rfl := (kaddr_beq_iff _ _).mpr rfl
+
+private theorem forIn_id_congr {α β : Type} {f g : α → β → Id (ForInStep β)}
+    (h : ∀ a b, f a b = g a b) :
+    ∀ (xs : List α) (b : β), forIn (m := Id) xs b f = forIn (m := Id) xs b g
+  | [], _ => rfl
+  | a :: rest, b => by
+    rw [List.forIn_cons, List.forIn_cons, h a b]
+    cases g a b with
+    | done _ => rfl
+    | yield b' => exact forIn_id_congr h rest b'
+
+private theorem forIn_except_congr {ε α β : Type} {f g : α → β → Except ε (ForInStep β)}
+    (h : ∀ a b, f a b = g a b) :
+    ∀ (xs : List α) (b : β), forIn (m := Except ε) xs b f = forIn (m := Except ε) xs b g
+  | [], _ => rfl
+  | a :: rest, b => by
+    rw [List.forIn_cons, List.forIn_cons, h a b]
+    cases g a b with
+    | error _ => rfl
+    | ok step =>
+      cases step with
+      | done _ => rfl
+      | yield b' => exact forIn_except_congr h rest b'
+
+private def exceptForM {α ε : Type} (f : α → Except ε Unit) : List α → Except ε Unit
+  | [] => .ok ()
+  | x :: rest =>
+    match f x with
+    | .error e => .error e
+    | .ok () => exceptForM f rest
+
+private theorem forIn_except_gen {α ε : Type} (f : α → Except ε Unit)
+    {step : α → PUnit → Except ε (ForInStep PUnit)}
+    (hstep : ∀ x u, step x u = match f x with
+      | .error e => .error e
+      | .ok () => .ok (ForInStep.yield PUnit.unit)) :
+    ∀ (xs : List α), forIn (m := Except ε) xs PUnit.unit step = exceptForM f xs
+  | [] => rfl
+  | x :: rest => by
+    rw [List.forIn_cons, hstep x PUnit.unit]
+    unfold exceptForM
+    cases f x with
+    | error _ => rfl
+    | ok u =>
+      cases u
+      exact forIn_except_gen f hstep rest
+
+private theorem exceptForM_map_id {α ε : Type} (f : α → Except ε Unit) :
+    ∀ (xs : List α), exceptForM id (xs.map f) = exceptForM f xs
+  | [] => rfl
+  | x :: rest => by
+    simp only [List.map_cons, exceptForM, id_eq]
+    cases f x with
+    | error _ => rfl
+    | ok u => cases u; exact exceptForM_map_id f rest
+
+private theorem exceptForM_eq_parMap {α ε : Type} (w : Nat) (f : α → Except ε Unit) (xs : List α) :
+    exceptForM id (parMap w f xs.toArray).toList = exceptForM f xs := by
+  rw [parMap_eq, Array.toList_map, List.toList_toArray, exceptForM_map_id]
+
+private theorem exceptForM_ok_mem {α ε : Type} {f : α → Except ε Unit} :
+    ∀ {xs : List α}, exceptForM f xs = .ok () → ∀ x ∈ xs, f x = .ok ()
+  | [], _, _, hm => by cases hm
+  | x₀ :: rest, h, x, hm => by
+    unfold exceptForM at h
+    cases hx : f x₀ with
+    | error _ => rw [hx] at h; cases h
+    | ok u =>
+      cases u
+      rw [hx] at h
+      rcases List.mem_cons.mp hm with rfl | htail
+      · exact hx
+      · exact exceptForM_ok_mem h x htail
+
+private theorem foldl_insert_mem {κ α : Type} [BEq κ] [Hashable κ] [LawfulBEq κ] :
+    ∀ (xs : List (κ × α)) (m : Std.HashMap κ α) (k : κ) (v : α),
+      (xs.foldl (fun acc (a, b) => acc.insert a b) m)[k]? = some v →
+      (k, v) ∈ xs ∨ m[k]? = some v
+  | [], _, _, _, h => .inr h
+  | (a, b) :: rest, m, k, v, h => by
+    rw [List.foldl_cons] at h
+    rcases foldl_insert_mem rest (m.insert a b) k v h with hm | hm
+    · exact .inl (List.mem_cons_of_mem _ hm)
+    · rw [Std.HashMap.getElem?_insert] at hm
+      split at hm
+      · rename_i heq
+        have hka : k = a := (beq_iff_eq.mp heq).symm
+        cases hm
+        subst hka
+        exact .inl List.mem_cons_self
+      · exact .inr hm
+
+private theorem foldl_insert_getElem?_eq {κ α : Type} [BEq κ] [Hashable κ] [LawfulBEq κ] :
+    ∀ (xs : List (κ × α)) (m₁ m₂ : Std.HashMap κ α),
+      (∀ k : κ, m₁[k]? = m₂[k]?) → ∀ k : κ,
+        (xs.foldl (fun acc (a, b) => acc.insert a b) m₁)[k]? =
+        (xs.foldl (fun acc (a, b) => acc.insert a b) m₂)[k]?
+  | [], _, _, heq, k => heq k
+  | (a, b) :: rest, m₁, m₂, heq, k => by
+    simp only [List.foldl_cons]
+    apply foldl_insert_getElem?_eq rest
+    intro j
+    simp only [Std.HashMap.getElem?_insert, heq j]
+
+private def mapOfKeys {κ α : Type} [BEq κ] [Hashable κ]
+    (f : κ → α) (keys : Array κ) : Std.HashMap κ α :=
+  let pairs := parMap 32 (fun k => (k, f k)) keys
+  pairs.foldl (fun m (k, v) => m.insert k v) (Std.HashMap.emptyWithCapacity keys.size)
+
+private def cachedFn {κ α : Type} [BEq κ] [Hashable κ]
+    (f : κ → α) (m : Std.HashMap κ α) (k : κ) : α :=
+  match m[k]? with
+  | some v => v
+  | none => f k
+
+private theorem mapOfKeys_sound {κ α : Type} [BEq κ] [Hashable κ] [LawfulBEq κ]
+    (f : κ → α) (keys : Array κ) (k : κ) (v : α)
+    (h : (mapOfKeys f keys)[k]? = some v) : v = f k := by
+  unfold mapOfKeys at h
+  rw [parMap_eq, ← Array.foldl_toList, Array.toList_map] at h
+  rcases foldl_insert_mem (keys.toList.map fun k => (k, f k))
+      (Std.HashMap.emptyWithCapacity keys.size) k v h with hm | hm
+  · rcases List.mem_map.mp hm with ⟨k', _, heq⟩
+    cases heq
+    rfl
+  · simp at hm
+
+private theorem cachedFn_eq {κ α : Type} [BEq κ] [Hashable κ] [LawfulBEq κ]
+    (f : κ → α) (keys : Array κ) :
+    cachedFn f (mapOfKeys f keys) = f := by
+  funext k
+  unfold cachedFn
+  cases h : (mapOfKeys f keys)[k]? with
+  | none => rfl
+  | some v => exact mapOfKeys_sound f keys k v h
+
+private def buildAssocMap {κ α : Type} [BEq κ] [Hashable κ]
+    (xs : Array (κ × α)) : Std.HashMap κ α :=
+  xs.foldr (fun (k, v) m => m.insert k v) (Std.HashMap.emptyWithCapacity xs.size)
+
+private theorem foldr_insert_getElem? {κ α : Type} [BEq κ] [Hashable κ] [LawfulBEq κ] :
+    ∀ (xs : List (κ × α)) (m : Std.HashMap κ α) (k : κ),
+      (xs.foldr (fun (a, b) acc => acc.insert a b) m)[k]? =
+        match xs.find? (fun p => p.1 == k) with
+        | some (_, v) => some v
+        | none => m[k]?
+  | [], _, _ => rfl
+  | (a, b) :: rest, m, k => by
+    simp only [List.foldr_cons, List.find?_cons, Std.HashMap.getElem?_insert]
+    cases (a == k) with
+    | true => rfl
+    | false => exact foldr_insert_getElem? rest m k
+
+private theorem buildAssocMap_getElem? {κ α : Type} [BEq κ] [Hashable κ] [LawfulBEq κ]
+    (xs : Array (κ × α)) (k : κ) :
+    (buildAssocMap xs)[k]? = (xs.find? (·.1 == k)).map (·.2) := by
+  unfold buildAssocMap
+  rw [← Array.foldr_toList, foldr_insert_getElem?, ← Array.find?_toList]
+  cases xs.toList.find? (fun p => p.1 == k) with
+  | none => simp
+  | some _ => rfl
+
+private def hashSetOfArray {κ : Type} [BEq κ] [Hashable κ] (xs : Array κ) : Std.HashSet κ :=
+  xs.foldl (fun s x => s.insert x) (Std.HashSet.emptyWithCapacity xs.size)
+
+private theorem foldl_hashSet_contains {κ : Type} [BEq κ] [Hashable κ] [LawfulBEq κ] :
+    ∀ (xs : List κ) (s : Std.HashSet κ) (k : κ),
+      (xs.foldl (fun acc x => acc.insert x) s).contains k = (s.contains k || xs.contains k)
+  | [], _, _ => by simp
+  | x :: rest, s, k => by
+    rw [List.foldl_cons, foldl_hashSet_contains rest (s.insert x) k,
+      Std.HashSet.contains_insert, List.contains_cons]
+    cases h : (x == k) with
+    | true =>
+      have hk : (k == x) = true := beq_iff_eq.mpr (beq_iff_eq.mp h).symm
+      simp [hk]
+    | false =>
+      have hk : (k == x) = false := beq_eq_false_iff_ne.mpr (Ne.symm (beq_eq_false_iff_ne.mp h))
+      simp [hk]
+
+private theorem hashSetOfArray_contains {κ : Type} [BEq κ] [Hashable κ] [LawfulBEq κ]
+    (xs : Array κ) (k : κ) :
+    (hashSetOfArray xs).contains k = xs.contains k := by
+  unfold hashSetOfArray
+  rw [← Array.foldl_toList, foldl_hashSet_contains]
+  simp
+
+private theorem foldl_hashSet_any_eq {α κ : Type} [BEq κ] [Hashable κ] [LawfulBEq κ]
+    (f : α → κ) (xs : Array α) (k : κ) :
+    (xs.foldl (fun s x => s.insert (f x)) (Std.HashSet.emptyWithCapacity xs.size)).contains k =
+      xs.any (fun x => f x == k) := by
+  have h1 : xs.foldl (fun s x => s.insert (f x)) (Std.HashSet.emptyWithCapacity xs.size) =
+      (xs.map f).foldl (fun s y => s.insert y) (Std.HashSet.emptyWithCapacity xs.size) := by
+    rw [Array.foldl_map]
+  rw [h1, ← Array.foldl_toList, foldl_hashSet_contains]
+  simp only [Std.HashSet.contains_emptyWithCapacity, Bool.false_or, Array.toList_map,
+    List.contains_eq_any_beq, List.any_map, Function.comp_def, ← Array.any_toList]
+  congr 1; funext x
+  by_cases h : f x = k
+  · subst h; simp
+  · have h1' : (k == f x) = false := beq_eq_false_iff_ne.mpr (Ne.symm h)
+    have h2' : (f x == k) = false := beq_eq_false_iff_ne.mpr h
+    rw [h1', h2']
+
+private theorem forIn_unit_ok {α ε : Type}
+    {step : α → PUnit → Except ε (ForInStep PUnit)}
+    (hstep : ∀ a u, step a u = .ok (ForInStep.yield PUnit.unit)) :
+    ∀ (xs : List α), forIn (m := Except ε) xs PUnit.unit step = .ok PUnit.unit
+  | [] => rfl
+  | a :: rest => by rw [List.forIn_cons, hstep a PUnit.unit]; exact forIn_unit_ok hstep rest
+
+private theorem reading_complete_of_wf (rd : IxCK.Resource.Reading)
+    (hwf : ∀ a c, rd.s.store a = some c → IxCK.Resource.recordWellFormed a c = .ok ()) :
+    rd.complete =
+      if rd.walked then .ok ()
+      else .error "decline: the closure's walk reached its step limit" := by
+  unfold IxCK.Resource.Reading.complete
+  cases hw : rd.walked with
+  | false => rfl
+  | true =>
+    simp only [↓reduceIte, ← Array.forIn_toList]
+    rw [forIn_unit_ok (fun a _ => by
+      cases hs : rd.s.store a with
+      | none => rfl
+      | some c => dsimp only; rw [hwf a c hs]; rfl) rd.closure.toList]
+    rfl
+
+private def checkDefAssertsPlacementFast (s : IxCK.Resource.Subject)
+    (closure : Array KAddr) (walked : Bool) : Except String Bool := do
+  unless walked do throw "decline: the closure's walk reached its step limit"
+  let roleBlocks : Std.HashSet KAddr :=
+    s.table.bound.foldl (init := {}) fun acc (_, x) =>
+      let b := match Ix.Kernel.Reader.resolve s.store x with
+        | some r => r.block
+        | none => x
+      acc.insert b
+  let mut hasAsserts := false
+  for a in closure do
+    let some c := s.store a | continue
+    unless c.modesCanonical do
+      throw s!"record {a}: a theorem carries definition assertions"
+    let defs : Array (Nat × _root_.Ixon.Definition) := match c.info with
+      | .defn d => #[(0, d)]
+      | .muts ms => ms.zipIdx.filterMap fun
+        | (.defn d, i) => some (i, d)
+        | _ => none
+      | _ => #[]
+    for (i, d) in defs do
+      if d.asserts != {} then
+        hasAsserts := true
+        if roleBlocks.contains a then
+          throw "a constant the role table binds sits in a record that carries modes"
+        let ref : IxCK.Resource.Ref := .member a i
+        let runnable := d.kind == .defn && d.safety == .safe
+        unless runnable || IxCK.Resource.isExtern s ref do
+          throw "an annotated constant with no run body is not in the extern set: its modes are promises nothing checks"
+  return hasAsserts
+
+private theorem reading_make_eq (s : IxCK.Resource.Subject) (fuel : Nat)
+    (closure : Array KAddr) (walked : Bool)
+    (hcw : IxCK.Resource.closureOf s.store (s.seeds ++ s.runTable ++ s.externs) fuel = (closure, walked)) :
+    IxCK.Resource.Reading.make s fuel =
+      { s
+        cx := Ix.Kernel.Reader.contextWith (md := .anon) s.store s.blob s.table
+          (closure.filterMap fun a => (s.store a).map (a, ·))
+        closure, walked } := by
+  unfold IxCK.Resource.Reading.make
+  dsimp only
+  rw [hcw]
+
+private theorem checkDefAssertsPlacementFast_eq (s : IxCK.Resource.Subject)
+    (closure : Array KAddr) (walked : Bool)
+    (hcw : IxCK.Resource.closureOf s.store (s.seeds ++ s.runTable ++ s.externs)
+      IxCK.Resource.closureFuel = (closure, walked))
+    (hwf : ∀ a c, s.store a = some c → IxCK.Resource.recordWellFormed a c = .ok ()) :
+    checkDefAssertsPlacementFast s closure walked = IxCK.Resource.checkDefAssertsPlacement s := by
+  have hcomp := reading_complete_of_wf (IxCK.Resource.Reading.make s IxCK.Resource.closureFuel) hwf
+  unfold IxCK.Resource.checkDefAssertsPlacement checkDefAssertsPlacementFast
+  dsimp only
+  rw [hcomp]
+  simp only [reading_make_eq s IxCK.Resource.closureFuel closure walked hcw]
+  cases walked with
+  | false => rfl
+  | true =>
+    simp only [↓reduceIte, ← Array.forIn_toList]
+    congr 1
+
+private def ctorShapesAtRef (rd : IxCK.Resource.Reading) (r : IxCK.Resource.Ref) :
+    Option (List IxCK.Resource.CtorShape) := do
+  let ind ← IxCK.Resource.inductiveAt? rd.s r
+  let x ← (rd.rcx IxCK.Resource.noClasses r).toOption
+  let .member _ i := r | none
+  let base := IxCK.Resource.rootBase x.c i
+  let nP := ind.params.toNat
+  (List.range ind.ctors.size).mapM fun ci => do
+    let ctor ← ind.ctors[ci]?
+    let type ← (x.toK [] ctor.typ).toOption
+    let ((alls, _, _), _) ← ((IxCK.Resource.inBlock x.rm (IxCK.Resource.rootKey (base + 1 + ci))
+      (IxCK.Resource.readForalls x IxCK.Resource.readFuel ctor.typ
+        (IxCK.Resource.readSkel x IxCK.Resource.readFuel))).run {}).toOption
+    pure { type, nParams := nP, erased := (alls.drop nP).map fun (m, _, _) => m.input == .erased }
+
+private def ctorShapesFast (rd : IxCK.Resource.Reading)
+    (m : Std.HashMap IxCK.Resource.Ref (Option (List IxCK.Resource.CtorShape)))
+    (k : Ix.Kernel.Key .anon) : Option (List IxCK.Resource.CtorShape) := do
+  let a ← IxCK.Resource.keyAddress rd.s k
+  let r ← Ix.Kernel.Reader.resolve rd.s.store a
+  cachedFn (ctorShapesAtRef rd) m r
+
+private theorem ctorShapesFast_eq (rd : IxCK.Resource.Reading) (indRefs : Array IxCK.Resource.Ref) :
+    ctorShapesFast rd (mapOfKeys (ctorShapesAtRef rd) indRefs) = IxCK.Resource.ctorShapes rd := by
+  funext k
+  unfold ctorShapesFast
+  rw [cachedFn_eq]
+  rfl
+
+private def buildRoleMap (s : IxCK.Resource.Subject) :
+    Std.HashMap IxCK.Resource.Ref Ix.Kernel.Role :=
+  s.table.bound.foldr (fun (role, a) m =>
+    match Ix.Kernel.Reader.resolve s.store a with
+    | some r => m.insert r role
+    | none => m) (Std.HashMap.emptyWithCapacity s.table.bound.size)
+
+private theorem buildRoleMap_getElem? (s : IxCK.Resource.Subject) (r : IxCK.Resource.Ref) :
+    (buildRoleMap s)[r]? = IxCK.Resource.roleOf? s r := by
+  unfold buildRoleMap IxCK.Resource.roleOf?
+  rw [← Array.foldr_toList, ← Array.find?_toList]
+  suffices h : ∀ (xs : List (Ix.Kernel.Role × KAddr)) (m : Std.HashMap IxCK.Resource.Ref Ix.Kernel.Role),
+      (xs.foldr (fun (role, a) acc =>
+        match Ix.Kernel.Reader.resolve s.store a with
+        | some r' => acc.insert r' role
+        | none => acc) m)[r]? =
+      match (xs.find? fun (_, a) => Ix.Kernel.Reader.resolve s.store a == some r).map (·.1) with
+      | some role => some role
+      | none => m[r]? by
+    have := h s.table.bound.toList (Std.HashMap.emptyWithCapacity s.table.bound.size)
+    rw [this]
+    cases (s.table.bound.toList.find? fun (_, a) => Ix.Kernel.Reader.resolve s.store a == some r).map (·.1) <;>
+      simp
+  intro xs m
+  induction xs with
+  | nil => rfl
+  | cons p rest ih =>
+    obtain ⟨role, a⟩ := p
+    simp only [List.foldr_cons, List.find?_cons]
+    cases Ix.Kernel.Reader.resolve s.store a with
+    | none => simpa using ih
+    | some r' =>
+      simp only [Std.HashMap.getElem?_insert]
+      cases hbeq : (r' == r) with
+      | true =>
+        have : (some r' == some r) = true := by simpa using hbeq
+        simp [this]
+      | false =>
+        have : (some r' == some r) = false := by simpa using hbeq
+        simp [this, ih]
+
+private def readDefFast (rd : IxCK.Resource.Reading) (cl : IxCK.Resource.Classifier)
+    (rt : Array (IxCK.Resource.Ref × IxCK.Resource.RunDef))
+    (roleMap : Std.HashMap IxCK.Resource.Ref Ix.Kernel.Role)
+    (caseShapeMap : Std.HashMap IxCK.Resource.Ref (Option IxCK.Resource.CaseInfo))
+    (caseOrTreeMap : Std.HashMap IxCK.Resource.Ref (Option IxCK.Resource.CaseInfo))
+    (r : IxCK.Resource.Ref) : Except String IxCK.Resource.RunDef := do
+  if let some role := roleMap[r]? then
+    let some c := rd.s.store r.block | throw s!"record {r.block} is missing"
+    unless (← IxCK.Resource.recordDefault c) do
+      throw "a constant the role table binds sits in a record that carries modes"
+    if let some p := IxCK.Resource.primOf rd.s role then return .prim p
+  if let some (_, d) := rt.find? (·.1 == r) then
+    return d
+  let x ← rd.rcx cl r
+  let caseOf := cachedFn (IxCK.Resource.caseShape rd.s rt 16) caseShapeMap
+  match r with
+  | .ctor b i ci => do
+    let .muts ms := x.c.info | throw "a constructor outside a block"
+    let some (.indc ind) := ms[i]? | throw "a constructor of no inductive"
+    let some ctor := ind.ctors[ci]? | throw "constructor index out of range"
+    let fields ← IxCK.Resource.readCtorFields x i ci ind.params.toNat ctor.fields.toNat ctor.typ
+      (IxCK.Resource.rootKey (IxCK.Resource.rootBase x.c i + 1 + ci))
+    pure (.ctor (.member b i) ci ind.params.toNat fields)
+  | .member _ i => do
+    let base := IxCK.Resource.rootBase x.c i
+    if let some info := caseOf r then
+      let some (_, d) := IxCK.Resource.definitionAt? rd.s r | throw "a case shape that is no definition"
+      IxCK.Resource.caseModes x info d.typ d.value (IxCK.Resource.rootKey base) (IxCK.Resource.rootKey (base + 1))
+      return .caseDef info
+    let member : Option _root_.Ixon.MutConst := match x.c.info with
+      | .muts ms => ms[i]?
+      | .defn d => some (.defn d)
+      | .recr rr => some (.recr rr)
+      | _ => none
+    match x.c.info, member with
+    | .axio a, _ =>
+      if IxCK.Resource.isExtern rd.s r then IxCK.Resource.externAt x a.typ (IxCK.Resource.rootKey 0)
+      else IxCK.Resource.stuckAt x a.typ (IxCK.Resource.rootKey 0)
+    | .quot q, _ => IxCK.Resource.stuckAt x q.typ (IxCK.Resource.rootKey 0)
+    | _, some (.indc ind) =>
+      pure (.ind ((List.range ind.ctors.size).toArray.map fun ci => ConstRef.ctor r.block i ci))
+    | _, some (.recr rr) => IxCK.Resource.stuckAt x rr.typ (IxCK.Resource.rootKey base)
+    | _, some (.defn d) =>
+      let runnable := d.kind == .defn && d.safety == .safe
+      if IxCK.Resource.isExtern rd.s r then IxCK.Resource.externAt x d.typ (IxCK.Resource.rootKey base)
+      else if runnable then
+        IxCK.Resource.readBody x (cachedFn (IxCK.Resource.caseOrTree rd.s rt 16) caseOrTreeMap)
+          IxCK.Resource.readFuel true d.typ d.value
+          (IxCK.Resource.rootKey base) (IxCK.Resource.rootKey (base + 1))
+      else IxCK.Resource.stuckDefAt x d (IxCK.Resource.rootKey base)
+    | _, _ => throw "no constant at this reference"
+
+private theorem readDefFast_eq (rd : IxCK.Resource.Reading) (cl : IxCK.Resource.Classifier)
+    (rt : Array (IxCK.Resource.Ref × IxCK.Resource.RunDef))
+    (defnRefs : Array IxCK.Resource.Ref) (r : IxCK.Resource.Ref) :
+    let caseShapeMap := mapOfKeys (IxCK.Resource.caseShape rd.s rt 16) defnRefs
+    let caseOrTreeStep := fun r' =>
+      match cachedFn (IxCK.Resource.caseShape rd.s rt 16) caseShapeMap r' with
+      | some k => some { k with inner := #[] }
+      | none => IxCK.Resource.matchTree rd.s rt 16 r'
+    let caseOrTreeMap := mapOfKeys caseOrTreeStep defnRefs
+    readDefFast rd cl rt (buildRoleMap rd.s) caseShapeMap caseOrTreeMap r =
+      rd.readDef cl rt true r := by
+  intro caseShapeMap caseOrTreeStep caseOrTreeMap
+  have hstep : caseOrTreeStep = IxCK.Resource.caseOrTree rd.s rt 16 := by
+    funext r'
+    unfold IxCK.Resource.caseOrTree
+    dsimp only [caseOrTreeStep, caseShapeMap]
+    rw [cachedFn_eq]
+    rfl
+  unfold readDefFast IxCK.Resource.Reading.readDef
+  have hcs : cachedFn (IxCK.Resource.caseShape rd.s rt 16) caseShapeMap =
+      IxCK.Resource.caseShape rd.s rt 16 := cachedFn_eq _ _
+  have hcot : cachedFn (IxCK.Resource.caseOrTree rd.s rt 16) caseOrTreeMap =
+      IxCK.Resource.caseOrTree rd.s rt 16 := by
+    dsimp only [caseOrTreeMap]
+    rw [hstep, cachedFn_eq]
+  simp only [buildRoleMap_getElem?, hcs, hcot]
+  cases IxCK.Resource.roleOf? rd.s r with
+  | none =>
+    cases rt.find? (·.1 == r) with
+    | some _ => rfl
+    | none =>
+      cases rd.rcx cl r with
+      | error _ => rfl
+      | ok x =>
+        cases r with
+        | ctor b i ci =>
+          cases x.c.info with
+          | muts ms =>
+            cases ms[i]? with
+            | none => rfl
+            | some mc => cases mc <;> rfl
+          | defn _ | recr _ | axio _ | quot _ | cPrj _ | rPrj _ | iPrj _ | dPrj _ => rfl
+        | member b i =>
+          cases IxCK.Resource.caseShape rd.s rt 16 (.member b i) with
+          | some info =>
+            cases IxCK.Resource.definitionAt? rd.s (.member b i) <;> rfl
+          | none =>
+            cases x.c.info with
+            | muts ms =>
+              cases ms[i]? with
+              | none => rfl
+              | some mc => cases mc <;> rfl
+            | defn _ | recr _ | axio _ | quot _ | cPrj _ | rPrj _ | iPrj _ | dPrj _ => rfl
+  | some role =>
+    cases rd.s.store r.block with
+    | none => rfl
+    | some c =>
+      cases IxCK.Resource.recordDefault c with
+      | error _ => rfl
+      | ok b =>
+        cases b with
+        | false => rfl
+        | true =>
+          cases IxCK.Resource.primOf rd.s role with
+          | some _ => rfl
+          | none =>
+            cases rt.find? (·.1 == r) with
+            | some _ => rfl
+            | none =>
+              cases rd.rcx cl r with
+              | error _ => rfl
+              | ok x =>
+                cases r with
+                | ctor b i ci =>
+                  cases x.c.info with
+                  | muts ms =>
+                    cases ms[i]? with
+                    | none => rfl
+                    | some mc => cases mc <;> rfl
+                  | defn _ | recr _ | axio _ | quot _ | cPrj _ | rPrj _ | iPrj _ | dPrj _ => rfl
+                | member b i =>
+                  cases IxCK.Resource.caseShape rd.s rt 16 (.member b i) with
+                  | some info =>
+                    cases IxCK.Resource.definitionAt? rd.s (.member b i) <;> rfl
+                  | none =>
+                    cases x.c.info with
+                    | muts ms =>
+                      cases ms[i]? with
+                      | none => rfl
+                      | some mc => cases mc <;> rfl
+                    | defn _ | recr _ | axio _ | quot _ | cPrj _ | rPrj _ | iPrj _ | dPrj _ => rfl
+
+private def collectExceptPairs {α β ε : Type} :
+    List (Except ε (α × β)) → Array (α × β) → Except ε (Array (α × β))
+  | [], acc => .ok acc
+  | .error e :: _, _ => .error e
+  | .ok p :: rest, acc => collectExceptPairs rest (acc.push p)
+
+private theorem forIn_refs_gen (f : IxCK.Resource.Ref → Except String IxCK.Resource.RunDef)
+    {step : IxCK.Resource.Ref → Array (IxCK.Resource.Ref × IxCK.Resource.RunDef) →
+      Except String (ForInStep (Array (IxCK.Resource.Ref × IxCK.Resource.RunDef)))}
+    (hstep : ∀ r acc, step r acc =
+      match f r with
+      | .error e => .error e
+      | .ok d => .ok (ForInStep.yield (acc.push (r, d)))) :
+    ∀ (rs : List IxCK.Resource.Ref) (acc : Array (IxCK.Resource.Ref × IxCK.Resource.RunDef)),
+      forIn (m := Except String) rs acc step =
+        collectExceptPairs (rs.map fun r => (r, ·) <$> f r) acc
+  | [], _ => rfl
+  | r :: rest, acc => by
+    rw [List.forIn_cons, hstep r acc]
+    simp only [List.map_cons, Functor.map, Except.map]
+    cases f r with
+    | error _ => rfl
+    | ok d =>
+      simp only [bind, Except.bind, collectExceptPairs]
+      exact forIn_refs_gen f hstep rest (acc.push (r, d))
+
+private theorem collectExceptPairs_append {α β ε : Type} :
+    ∀ (xs ys : List (Except ε (α × β))) (acc : Array (α × β)),
+      collectExceptPairs (xs ++ ys) acc =
+        (collectExceptPairs xs acc).bind (collectExceptPairs ys)
+  | [], _, _ => rfl
+  | .error _ :: _, _, _ => rfl
+  | .ok p :: rest, ys, acc => collectExceptPairs_append rest ys (acc.push p)
+
+private theorem forIn_closure_refs_gen
+    (store : Ix.Kernel.Reader.Store)
+    (f : IxCK.Resource.Ref → Except String IxCK.Resource.RunDef)
+    {step : KAddr → Array (IxCK.Resource.Ref × IxCK.Resource.RunDef) →
+      Except String (ForInStep (Array (IxCK.Resource.Ref × IxCK.Resource.RunDef)))}
+    (hstep : ∀ a acc, step a acc =
+      match store a with
+      | none => .ok (ForInStep.yield acc)
+      | some c =>
+        (collectExceptPairs ((IxCK.Resource.refsOf a c).toList.map fun r => (r, ·) <$> f r) acc).bind
+          fun defs' => .ok (ForInStep.yield defs')) :
+    ∀ (cs : List KAddr) (acc : Array (IxCK.Resource.Ref × IxCK.Resource.RunDef)),
+      forIn (m := Except String) cs acc step =
+      collectExceptPairs
+        ((cs.flatMap fun a => match store a with
+          | some c => (IxCK.Resource.refsOf a c).toList
+          | none => []).map fun r => (r, ·) <$> f r) acc
+  | [], _ => rfl
+  | a :: rest, acc => by
+    rw [List.forIn_cons, hstep a acc]
+    simp only [List.flatMap_cons, List.map_append, collectExceptPairs_append]
+    cases store a with
+    | none =>
+      simp only [List.map_nil, collectExceptPairs, bind, Except.bind]
+      exact forIn_closure_refs_gen store f hstep rest acc
+    | some c =>
+      dsimp only
+      cases collectExceptPairs ((IxCK.Resource.refsOf a c).toList.map fun r => (r, ·) <$> f r) acc with
+      | error _ => rfl
+      | ok acc' =>
+        simp only [bind, Except.bind]
+        exact forIn_closure_refs_gen store f hstep rest acc'
+
+private def termTouchesNonDefaultSet (bad : Std.HashSet KAddr) : IxCK.Resource.Term → Bool
+  | .const r _ => bad.contains r.block
+  | .app f a _ => termTouchesNonDefaultSet bad f || termTouchesNonDefaultSet bad a
+  | .lam _ _ _ _ b => termTouchesNonDefaultSet bad b
+  | .letE _ _ v b => termTouchesNonDefaultSet bad v || termTouchesNonDefaultSet bad b
+  | .proj s _ e _ => bad.contains s.block || termTouchesNonDefaultSet bad e
+  | .case k mj alts ex _ =>
+    bad.contains k.ind.block || termTouchesNonDefaultSet bad mj ||
+      alts.attach.any (fun ⟨a, _⟩ => termTouchesNonDefaultSet bad a) ||
+      ex.attach.any (fun ⟨e, _⟩ => termTouchesNonDefaultSet bad e)
+  | _ => false
+
+private theorem termTouchesNonDefaultSet_eq (bad : Array KAddr) :
+    ∀ t : IxCK.Resource.Term,
+      termTouchesNonDefaultSet (hashSetOfArray bad) t =
+        IxCK.Resource.termTouchesNonDefault bad t
+  | .irr => by simp [termTouchesNonDefaultSet, IxCK.Resource.termTouchesNonDefault]
+  | .var _ _ => by simp [termTouchesNonDefaultSet, IxCK.Resource.termTouchesNonDefault]
+  | .natLit _ => by simp [termTouchesNonDefaultSet, IxCK.Resource.termTouchesNonDefault]
+  | .strLit _ => by simp [termTouchesNonDefaultSet, IxCK.Resource.termTouchesNonDefault]
+  | .const r _ => by
+    simp only [termTouchesNonDefaultSet, IxCK.Resource.termTouchesNonDefault, hashSetOfArray_contains]
+  | .app f a _ => by
+    simp only [termTouchesNonDefaultSet, IxCK.Resource.termTouchesNonDefault,
+      termTouchesNonDefaultSet_eq bad f, termTouchesNonDefaultSet_eq bad a]
+  | .lam _ _ _ _ b => by
+    simp only [termTouchesNonDefaultSet, IxCK.Resource.termTouchesNonDefault,
+      termTouchesNonDefaultSet_eq bad b]
+  | .letE _ _ v b => by
+    simp only [termTouchesNonDefaultSet, IxCK.Resource.termTouchesNonDefault,
+      termTouchesNonDefaultSet_eq bad v, termTouchesNonDefaultSet_eq bad b]
+  | .proj s _ e _ => by
+    simp only [termTouchesNonDefaultSet, IxCK.Resource.termTouchesNonDefault,
+      hashSetOfArray_contains, termTouchesNonDefaultSet_eq bad e]
+  | .case k mj alts ex _ => by
+    have halts : alts.attach.any (fun ⟨a, _⟩ => termTouchesNonDefaultSet (hashSetOfArray bad) a) =
+        alts.attach.any (fun ⟨a, _⟩ => IxCK.Resource.termTouchesNonDefault bad a) := by
+      congr 1; funext ⟨a, _⟩; exact termTouchesNonDefaultSet_eq bad a
+    have hex : ex.attach.any (fun ⟨e, _⟩ => termTouchesNonDefaultSet (hashSetOfArray bad) e) =
+        ex.attach.any (fun ⟨e, _⟩ => IxCK.Resource.termTouchesNonDefault bad e) := by
+      congr 1; funext ⟨e, _⟩; exact termTouchesNonDefaultSet_eq bad e
+    simp only [termTouchesNonDefaultSet, IxCK.Resource.termTouchesNonDefault,
+      hashSetOfArray_contains, termTouchesNonDefaultSet_eq bad mj, halts, hex]
+
+private def checkOneBody (lim : IxCK.Resource.Limits) (P : IxCK.Resource.Prog)
+    (defsMap : Std.HashMap IxCK.Resource.Ref IxCK.Resource.RunDef)
+    (r : IxCK.Resource.Ref) : Option (IxCK.Resource.Ref × Except IxCK.Resource.Halt Unit) :=
+  match defsMap[r]? with
+  | some (.body params res rc rsk body) =>
+    some (r, (IxCK.Resource.anDef P lim.depth params res rc rsk body).run' { steps := lim.steps })
+  | _ => none
+
+private def foldBodyResults :
+    List (Option (IxCK.Resource.Ref × Except IxCK.Resource.Halt Unit)) → Nat → IxCK.Resource.Verdict
+  | [], n => .accept n false
+  | none :: rest, n => foldBodyResults rest n
+  | some (_, .ok ()) :: rest, n => foldBodyResults rest (n + 1)
+  | some (r, .error (.refuse w)) :: _, _ => .refuse (IxCK.Resource.refName r) w
+  | some (r, .error (.decline w)) :: _, _ => .decline s!"{IxCK.Resource.refName r}: {w}"
+
+private def checkBodiesFast (lim : IxCK.Resource.Limits) (P : IxCK.Resource.Prog)
+    (defsMap : Std.HashMap IxCK.Resource.Ref IxCK.Resource.RunDef)
+    (rs : List IxCK.Resource.Ref) : IxCK.Resource.Verdict :=
+  foldBodyResults (parMap 32 (checkOneBody lim P defsMap) rs.toArray).toList 0
+
+private def foldBodyPair :
+    List (Option (IxCK.Resource.Ref × Except IxCK.Resource.Halt Unit)) → Nat →
+    Option IxCK.Resource.Verdict × Nat
+  | [], n => (none, n)
+  | none :: rest, n => foldBodyPair rest n
+  | some (_, .ok ()) :: rest, n => foldBodyPair rest (n + 1)
+  | some (r, .error (.refuse w)) :: _, n => (some (.refuse (IxCK.Resource.refName r) w), n)
+  | some (r, .error (.decline w)) :: _, n => (some (.decline s!"{IxCK.Resource.refName r}: {w}"), n)
+
+private theorem foldBodyResults_eq_pair :
+    ∀ (xs : List (Option (IxCK.Resource.Ref × Except IxCK.Resource.Halt Unit))) (n : Nat),
+      foldBodyResults xs n =
+        match (foldBodyPair xs n).1 with
+        | some v => v
+        | none => .accept (foldBodyPair xs n).2 false
+  | [], _ => rfl
+  | none :: rest, n => foldBodyResults_eq_pair rest n
+  | some (_, .ok ()) :: rest, n => foldBodyResults_eq_pair rest (n + 1)
+  | some (_, .error (.refuse _)) :: _, _ => rfl
+  | some (_, .error (.decline _)) :: _, _ => rfl
+
+private theorem forIn_checkBodies_pair (lim : IxCK.Resource.Limits) (P : IxCK.Resource.Prog)
+    {step : IxCK.Resource.Ref → Option IxCK.Resource.Verdict × Nat →
+      Id (ForInStep (Option IxCK.Resource.Verdict × Nat))}
+    (hstep : ∀ r n, step r (none, n) =
+      match P.find? r with
+      | some (.body params res rc rsk body) =>
+        match (IxCK.Resource.anDef P lim.depth params res rc rsk body).run' { steps := lim.steps } with
+        | .ok () => pure (ForInStep.yield (none, n + 1))
+        | .error (.refuse w) => pure (ForInStep.done (some (.refuse (IxCK.Resource.refName r) w), n))
+        | .error (.decline w) => pure (ForInStep.done (some (.decline s!"{IxCK.Resource.refName r}: {w}"), n))
+      | _ => pure (ForInStep.yield (none, n))) :
+    ∀ (l : List IxCK.Resource.Ref) (n : Nat),
+      forIn (m := Id) l (none, n) step =
+        foldBodyPair (l.map (checkOneBody lim P (buildAssocMap P.defs))) n
+  | [], _ => rfl
+  | r :: rest, n => by
+    simp only [List.map_cons, List.forIn_cons, hstep r n]
+    unfold checkOneBody
+    rw [buildAssocMap_getElem?]
+    change _ = foldBodyPair ((match P.find? r with
+      | some (.body params res rc rsk body) =>
+        some (r, (IxCK.Resource.anDef P lim.depth params res rc rsk body).run' { steps := lim.steps })
+      | _ => none) :: _) n
+    cases P.find? r with
+    | none => exact forIn_checkBodies_pair lim P hstep rest n
+    | some d =>
+      cases d with
+      | body params res rc rsk body =>
+        dsimp only
+        cases (IxCK.Resource.anDef P lim.depth params res rc rsk body).run' { steps := lim.steps } with
+        | ok u => cases u; exact forIn_checkBodies_pair lim P hstep rest (n + 1)
+        | error hlt => cases hlt <;> rfl
+      | _ =>
+        exact forIn_checkBodies_pair lim P hstep rest n
+
+private theorem checkBodiesFast_eq (lim : IxCK.Resource.Limits) (P : IxCK.Resource.Prog)
+    (rs : List IxCK.Resource.Ref) :
+    checkBodiesFast lim P (buildAssocMap P.defs) rs = IxCK.Resource.checkBodies lim P rs := by
+  unfold checkBodiesFast IxCK.Resource.checkBodies
+  rw [parMap_eq, Array.toList_map, List.toList_toArray]
+  simp only [Id.run, bind, pure]
+  rw [forIn_checkBodies_pair lim P (fun r n => by
+    cases P.find? r with
+    | none => rfl
+    | some d =>
+      cases d with
+      | body params res rc rsk body =>
+        cases (IxCK.Resource.anDef P lim.depth params res rc rsk body).run' { steps := lim.steps } with
+        | ok u => cases u; rfl
+        | error hlt => cases hlt <;> rfl
+      | _ => rfl) rs 0]
+  rw [foldBodyResults_eq_pair]
+  cases foldBodyPair (rs.map (checkOneBody lim P (buildAssocMap P.defs))) 0 with
+  | mk o n => cases o <;> rfl
+
+private def scanNonDefault (defFn : KAddr → Except String Bool)
+    (defMap : Std.HashMap KAddr (Except String Bool))
+    (store : Ix.Kernel.Reader.Store) :
+    List KAddr → Array KAddr → Except IxCK.Resource.Verdict (Array KAddr)
+  | [], acc => .ok acc
+  | a :: rest, acc =>
+    match store a with
+    | none => scanNonDefault defFn defMap store rest acc
+    | some _ =>
+      match cachedFn defFn defMap a with
+      | .ok true => scanNonDefault defFn defMap store rest acc
+      | .ok false => scanNonDefault defFn defMap store rest (acc.push a)
+      | .error e => .error (.refuse s!"record {a}" s!"malformed modes: {e}")
+
+private def scanNonDefaultPair (defFn : KAddr → Except String Bool)
+    (defMap : Std.HashMap KAddr (Except String Bool))
+    (store : Ix.Kernel.Reader.Store) :
+    List KAddr → Array KAddr → Option IxCK.Resource.Verdict × Array KAddr
+  | [], acc => (none, acc)
+  | a :: rest, acc =>
+    match store a with
+    | none => scanNonDefaultPair defFn defMap store rest acc
+    | some _ =>
+      match cachedFn defFn defMap a with
+      | .ok true => scanNonDefaultPair defFn defMap store rest acc
+      | .ok false => scanNonDefaultPair defFn defMap store rest (acc.push a)
+      | .error e => (some (.refuse s!"record {a}" s!"malformed modes: {e}"), acc)
+
+private theorem scanNonDefault_pair_rel (defFn : KAddr → Except String Bool)
+    (defMap : Std.HashMap KAddr (Except String Bool))
+    (store : Ix.Kernel.Reader.Store) :
+    ∀ (xs : List KAddr) (acc : Array KAddr),
+      match scanNonDefault defFn defMap store xs acc with
+      | .error v => (scanNonDefaultPair defFn defMap store xs acc).1 = some v
+      | .ok nd => scanNonDefaultPair defFn defMap store xs acc = (none, nd)
+  | [], _ => rfl
+  | a :: rest, acc => by
+    unfold scanNonDefault scanNonDefaultPair
+    cases store a with
+    | none => exact scanNonDefault_pair_rel defFn defMap store rest acc
+    | some _ =>
+      cases cachedFn defFn defMap a with
+      | error _ => rfl
+      | ok b =>
+        cases b with
+        | true => exact scanNonDefault_pair_rel defFn defMap store rest acc
+        | false => exact scanNonDefault_pair_rel defFn defMap store rest (acc.push a)
+
+private theorem forIn_scanNonDefault_pair
+    (defFn : KAddr → Except String Bool)
+    (defMap : Std.HashMap KAddr (Except String Bool))
+    (store : Ix.Kernel.Reader.Store)
+    (hdef : ∀ a c, store a = some c → cachedFn defFn defMap a = IxCK.Resource.recordDefault c)
+    {step : KAddr → Option IxCK.Resource.Verdict × Array KAddr →
+      Id (ForInStep (Option IxCK.Resource.Verdict × Array KAddr))}
+    (hstep : ∀ a acc, step a (none, acc) =
+      match store a with
+      | none => pure (ForInStep.yield (none, acc))
+      | some c =>
+        match IxCK.Resource.recordDefault c with
+        | .ok true => pure (ForInStep.yield (none, acc))
+        | .ok false => pure (ForInStep.yield (none, acc.push a))
+        | .error e => pure (ForInStep.done (some (.refuse s!"record {a}" s!"malformed modes: {e}"), acc))) :
+    ∀ (xs : List KAddr) (acc : Array KAddr),
+      forIn (m := Id) xs (none, acc) step = scanNonDefaultPair defFn defMap store xs acc
+  | [], _ => rfl
+  | a :: rest, acc => by
+    rw [List.forIn_cons, hstep a acc]
+    unfold scanNonDefaultPair
+    cases hs : store a with
+    | none => exact forIn_scanNonDefault_pair defFn defMap store hdef hstep rest acc
+    | some c =>
+      dsimp only
+      rw [hdef a c hs]
+      cases IxCK.Resource.recordDefault c with
+      | error _ => rfl
+      | ok b =>
+        cases b with
+        | true => exact forIn_scanNonDefault_pair defFn defMap store hdef hstep rest acc
+        | false => exact forIn_scanNonDefault_pair defFn defMap store hdef hstep rest (acc.push a)
+
+private def checkFast (env : Ix.Kernel.Env .anon) (checked : IxCK.Resource.Subject)
+    (closure : Array KAddr) (walked : Bool)
+    (defMap : Std.HashMap KAddr (Except String Bool)) : IxCK.Resource.Verdict := Id.run do
+  unless IxCK.Resource.rolesDisjointOk checked do
+    return .refuse "the role table" "a primitive role is bound to an inductive type"
+  unless walked do
+    let e := "decline: the closure's walk reached its step limit"
+    return if e.startsWith "decline:" then .decline s!"the closure: {e}" else .refuse "the closure" e
+  let defFn : KAddr → Except String Bool := fun a =>
+    match checked.store a with | some c => IxCK.Resource.recordDefault c | none => .ok true
+  let nonDefault ← match scanNonDefault defFn defMap checked.store closure.toList #[] with
+    | .ok nd => pure nd
+    | .error v => return v
+  let records := closure.filterMap fun a => (checked.store a).map (a, ·)
+  let rd : IxCK.Resource.Reading :=
+    { s := checked
+      cx := Ix.Kernel.Reader.contextWith (md := .anon) checked.store checked.blob checked.table records
+      closure, walked }
+  let indRefs : Array IxCK.Resource.Ref := Id.run do
+    let mut out : Array IxCK.Resource.Ref := #[]
+    for a in closure do
+      if let some c := checked.store a then
+        if let .muts ms := c.info then
+          for h : i in [0:ms.size] do
+            if let .indc _ := ms[i] then
+              out := out.push (.member a i)
+    return out
+  let ctorShapesMap := mapOfKeys (ctorShapesAtRef rd) indRefs
+  let cl := IxCK.Resource.oracleClassifier env (ctorShapesFast rd ctorShapesMap) modeCheckLimits.oracle
+  let rt ← match rd.runTable cl with
+    | .ok rt => pure rt
+    | .error e => return IxCK.Resource.readFailure "the reading" e
+  let roleMap := buildRoleMap checked
+  let defnRefs : Array IxCK.Resource.Ref := Id.run do
+    let mut out : Array IxCK.Resource.Ref := Array.mkEmpty closure.size
+    for a in closure do
+      if let some c := checked.store a then
+        match c.info with
+        | .defn d => if d.kind == .defn && d.safety == .safe then out := out.push (.member a 0)
+        | .muts ms =>
+          for h : i in [0:ms.size] do
+            if let .defn d := ms[i] then
+              if d.kind == .defn && d.safety == .safe then out := out.push (.member a i)
+        | _ => pure ()
+    return out
+  let caseShapeMap := mapOfKeys (IxCK.Resource.caseShape rd.s rt 16) defnRefs
+  let caseOrTreeStep : IxCK.Resource.Ref → Option IxCK.Resource.CaseInfo := fun r' =>
+    match cachedFn (IxCK.Resource.caseShape rd.s rt 16) caseShapeMap r' with
+    | some k => some { k with inner := #[] }
+    | none => IxCK.Resource.matchTree rd.s rt 16 r'
+  let caseOrTreeMap := mapOfKeys caseOrTreeStep defnRefs
+  let allRefs : Array IxCK.Resource.Ref := closure.flatMap fun a =>
+    match checked.store a with
+    | some c => IxCK.Resource.refsOf a c
+    | none => #[]
+  let readRes := parMap 32 (fun r =>
+    (r, ·) <$> readDefFast rd cl rt roleMap caseShapeMap caseOrTreeMap r) allRefs
+  let defs ← match collectExceptPairs readRes.toList (Array.mkEmpty allRefs.size) with
+    | .ok ds => pure ds
+    | .error e => return IxCK.Resource.readFailure "the reading" e
+  if let .error e := rd.rawRecursors cl defs then
+    return IxCK.Resource.readFailure "the reading" e
+  let P : IxCK.Resource.Prog := { defs, nat := IxCK.Resource.roleRef? checked .nat }
+  if nonDefault.isEmpty && checked.runTable.isEmpty then return .accept 0 true
+  let nonDefaultSet := hashSetOfArray nonDefault
+  let rtBlocks := rt.foldl (fun s (f, _) => s.insert f.block) (Std.HashSet.emptyWithCapacity rt.size)
+  let defsMap := buildAssocMap P.defs
+  let touches (p : KAddr) : Bool :=
+    nonDefaultSet.contains p || match checked.store p with
+      | some pc => match pc.info with
+        | .dPrj x => nonDefaultSet.contains x.block
+        | .iPrj x => nonDefaultSet.contains x.block
+        | .cPrj x => nonDefaultSet.contains x.block
+        | .rPrj x => nonDefaultSet.contains x.block
+        | _ => false
+      | none => false
+  let mut toCheck : Array IxCK.Resource.Ref := #[]
+  for a in closure do
+    let some c := checked.store a | continue
+    if touches a || c.refs.any touches || rtBlocks.contains a then
+      for r in IxCK.Resource.refsOf a c do toCheck := toCheck.push r
+    else
+      for r in IxCK.Resource.refsOf a c do
+        if let some (.body _ _ _ _ t) := defsMap[r]? then
+          if termTouchesNonDefaultSet nonDefaultSet t then toCheck := toCheck.push r
+  checkBodiesFast modeCheckLimits P defsMap toCheck.toList
+
+private theorem checkFast_eq (env : Ix.Kernel.Env .anon) (checked : IxCK.Resource.Subject)
+    (closure : Array KAddr) (walked : Bool) (defKeys : Array KAddr)
+    (hcw : IxCK.Resource.closureOf checked.store
+      (checked.seeds ++ checked.runTable ++ checked.externs) modeCheckLimits.walk =
+      (closure, walked))
+    (hwf : ∀ a c, checked.store a = some c → IxCK.Resource.recordWellFormed a c = .ok ()) :
+    let defFn : KAddr → Except String Bool := fun a =>
+      match checked.store a with | some c => IxCK.Resource.recordDefault c | none => .ok true
+    checkFast env checked closure walked (mapOfKeys defFn defKeys) =
+      IxCK.Resource.check modeCheckLimits env checked := by
+  intro defFn
+  have hcomp := reading_complete_of_wf
+    (IxCK.Resource.Reading.make checked modeCheckLimits.walk) hwf
+  unfold checkFast IxCK.Resource.check
+  cases hdisj : IxCK.Resource.rolesDisjointOk checked with
+  | false => rfl
+  | true =>
+    dsimp only
+    rw [hcomp]
+    simp only [reading_make_eq checked modeCheckLimits.walk closure walked hcw, ↓reduceIte]
+    cases walked with
+    | false => rfl
+    | true =>
+      simp only [↓reduceIte, ← Array.forIn_toList, Id.run, bind, pure]
+      have hdef : ∀ a c, checked.store a = some c →
+          cachedFn defFn (mapOfKeys defFn defKeys) a = IxCK.Resource.recordDefault c := by
+        intro a c hs
+        rw [cachedFn_eq]
+        simp only [defFn, hs]
+      rw [forIn_scanNonDefault_pair defFn (mapOfKeys defFn defKeys) checked.store hdef
+        (fun a acc => by
+          cases checked.store a with
+          | none => rfl
+          | some c => cases IxCK.Resource.recordDefault c with
+            | error _ => rfl
+            | ok b => cases b <;> rfl) closure.toList #[]]
+      have hrel := scanNonDefault_pair_rel defFn (mapOfKeys defFn defKeys) checked.store closure.toList #[]
+      cases hsc : scanNonDefault defFn (mapOfKeys defFn defKeys) checked.store closure.toList #[] with
+      | error v =>
+        rw [hsc] at hrel
+        simp only [hrel]
+      | ok nonDefault =>
+        rw [hsc] at hrel
+        simp only [hrel]
+        rw [ctorShapesFast_eq]
+        let rd : IxCK.Resource.Reading :=
+          { s := checked
+            cx := Ix.Kernel.Reader.contextWith (md := .anon) checked.store checked.blob checked.table
+              (closure.filterMap fun a => (checked.store a).map (a, ·))
+            closure := closure
+            walked := true }
+        let cl := IxCK.Resource.oracleClassifier env (IxCK.Resource.ctorShapes rd) modeCheckLimits.oracle
+        have hreadMake : IxCK.Resource.Reading.make checked = rd :=
+          reading_make_eq checked IxCK.Resource.closureFuel closure true hcw
+        unfold IxCK.Resource.readProg
+        simp only [hreadMake, reading_complete_of_wf rd hwf, rd, ↓reduceIte, pure, Except.pure,
+          bind, Except.bind]
+        cases hrt : rd.runTable cl with
+        | error _ => rfl
+        | ok rt =>
+          dsimp only
+          rw [parMap_eq, Array.toList_map]
+          have hflat : (closure.flatMap fun a =>
+              match checked.store a with
+              | some c => IxCK.Resource.refsOf a c
+              | none => #[]).toList =
+              closure.toList.flatMap fun a =>
+                match checked.store a with
+                | some c => (IxCK.Resource.refsOf a c).toList
+                | none => [] := by
+            rw [Array.toList_flatMap]
+            congr 1; funext a
+            cases checked.store a <;> rfl
+          rw [hflat]
+          have hreadDefEq : ∀ defnRefs : Array IxCK.Resource.Ref,
+              (fun r => (r, ·) <$>
+                readDefFast rd cl rt (buildRoleMap checked)
+                  (mapOfKeys (IxCK.Resource.caseShape rd.s rt 16) defnRefs)
+                  (mapOfKeys (fun r' =>
+                    match cachedFn (IxCK.Resource.caseShape rd.s rt 16)
+                        (mapOfKeys (IxCK.Resource.caseShape rd.s rt 16) defnRefs) r' with
+                    | some k => some { k with inner := #[] }
+                    | none => IxCK.Resource.matchTree rd.s rt 16 r') defnRefs) r) =
+              (fun r => (r, ·) <$> rd.readDef cl rt true r) := by
+            intro defnRefs
+            funext r
+            exact congrArg ((r, ·) <$> ·) (readDefFast_eq rd cl rt defnRefs r)
+          rw [hreadDefEq]
+          have hmkEmpty : Array.mkEmpty (closure.flatMap fun a =>
+              match checked.store a with
+              | some c => IxCK.Resource.refsOf a c
+              | none => #[]).size = (#[] : Array (IxCK.Resource.Ref × IxCK.Resource.RunDef)) := rfl
+          rw [hmkEmpty]
+          simp only [← Array.forIn_toList]
+          have hdefsSub : ∀ step,
+              (∀ a acc, step a acc = match checked.store a with
+                | none => .ok (ForInStep.yield acc)
+                | some c => (collectExceptPairs ((IxCK.Resource.refsOf a c).toList.map fun r =>
+                    (r, ·) <$> rd.readDef cl rt true r) acc).bind fun defs' => .ok (ForInStep.yield defs')) →
+              forIn (m := Except String) closure.toList #[] step =
+                collectExceptPairs ((closure.toList.flatMap fun a =>
+                  match checked.store a with
+                  | some c => (IxCK.Resource.refsOf a c).toList
+                  | none => []).map fun r => (r, ·) <$> rd.readDef cl rt true r) #[] :=
+            fun _ hs => forIn_closure_refs_gen checked.store (rd.readDef cl rt true) hs closure.toList #[]
+          rw [hdefsSub _ (fun a acc => by
+            cases checked.store a with
+            | none => rfl
+            | some c =>
+              dsimp only
+              rw [forIn_refs_gen (rd.readDef cl rt true)
+                (fun r dacc => by cases rd.readDef cl rt true r <;> rfl)
+                (IxCK.Resource.refsOf a c).toList acc]
+              rfl)]
+          cases collectExceptPairs _ #[] with
+          | error _ => rfl
+          | ok defs =>
+            dsimp only
+            cases hraw : rd.rawRecursors cl defs with
+            | error _ => rfl
+            | ok u =>
+              cases u
+              dsimp only
+              cases hfp : (nonDefault.isEmpty && checked.runTable.isEmpty) with
+              | true => rfl
+              | false =>
+                simp only [Bool.false_eq_true, ↓reduceIte]
+                let P : IxCK.Resource.Prog := { defs, nat := IxCK.Resource.roleRef? checked .nat }
+                rw [checkBodiesFast_eq modeCheckLimits P]
+                congr 2
+                apply forIn_id_congr
+                intro a tc
+                cases checked.store a with
+                | none => rfl
+                | some c =>
+                  dsimp only
+                  have hrtb : (rt.foldl (fun s (f, _) => s.insert f.block)
+                        (Std.HashSet.emptyWithCapacity rt.size)).contains a =
+                      rt.any (fun (f, _) => f.block == a) :=
+                    foldl_hashSet_any_eq (fun p : IxCK.Resource.Ref × IxCK.Resource.RunDef => p.1.block) rt a
+                  simp only [hashSetOfArray_contains, hrtb]
+                  refine ite_congr rfl (fun _ => rfl) (fun _ => ?_)
+                  congr 1
+                  apply forIn_id_congr
+                  intro r q
+                  rw [buildAssocMap_getElem?]
+                  change (match P.find? r with
+                    | some (.body _ _ _ _ t) =>
+                      if termTouchesNonDefaultSet (hashSetOfArray nonDefault) t then
+                        pure (ForInStep.yield (q.push r))
+                      else pure (ForInStep.yield q)
+                    | _ => pure (ForInStep.yield q) : Id _) = _
+                  cases P.find? r with
+                  | none => rfl
+                  | some d =>
+                    cases d with
+                    | body _ _ _ _ t => dsimp only; rw [termTouchesNonDefaultSet_eq]; rfl
+                    | _ => rfl
+
+private def runTableOfFast (s : IxCK.Resource.Subject)
+    (defFn : KAddr → Except String Bool)
+    (defMap : Std.HashMap KAddr (Except String Bool))
+    (eqns : List (KAddr × KAddr)) : List KAddr :=
+  (eqns.filterMap fun (f, t) => do
+    let r ← Ix.Kernel.Reader.resolve s.store f
+    let _ ← s.store r.block
+    match cachedFn defFn defMap r.block with
+    | .ok false => some t
+    | _ => none).eraseDups
+
+private theorem list_filterMap_congr {α β : Type} {f g : α → Option β} (h : ∀ x, f x = g x) :
+    ∀ xs : List α, xs.filterMap f = xs.filterMap g
+  | [] => rfl
+  | x :: rest => by simp only [List.filterMap_cons, h x, list_filterMap_congr h rest]
+
+private theorem runTableOfFast_eq (s : IxCK.Resource.Subject) (defKeys : Array KAddr)
+    (eqns : List (KAddr × KAddr)) :
+    let defFn : KAddr → Except String Bool := fun a =>
+      match s.store a with | some c => IxCK.Resource.recordDefault c | none => .ok true
+    runTableOfFast s defFn (mapOfKeys defFn defKeys) eqns = runTableOf s eqns := by
+  intro defFn
+  unfold runTableOfFast runTableOf
+  congr 1
+  apply list_filterMap_congr
+  intro ⟨f, t⟩
+  dsimp only [bind, Option.bind]
+  cases Ix.Kernel.Reader.resolve s.store f with
+  | none => rfl
+  | some r =>
+    dsimp only
+    cases hs : s.store r.block with
+    | none => rfl
+    | some c =>
+      dsimp only
+      rw [cachedFn_eq]
+      simp only [defFn, hs]
+
+/-- Parallel, cache-accelerated `N5` mode check, provably identical to
+`resourceModeCheckCore` (`resourceModeCheckCore_eq_fast`):
+- checks `recordWellFormed` once in parallel across chunks, eliminating the 3 redundant
+  whole-closure `recordWellFormed` scans inside `checkDefAssertsPlacement`, `check`, and `readProg`;
+- runs `partitionTier` and `closureOf`/`Reading.make` once instead of 3 times;
+- precomputes `recordDefault`, `roleOf?`, `ctorShapes`, `caseShape`, and `caseOrTree` in
+  parallel into `Std.HashMap`s so per-node oracle and call-site lookups are O(1);
+- runs `readDef` and `checkBodies` in parallel across chunks and replaces `Prog.find?`'s
+  quadratic linear scan with an O(1) `Std.HashMap`. -/
+private def modeCheckWfEntry (x : KAddr × KConstant) : Except Refusal Unit :=
+  (IxCK.Resource.recordWellFormed x.1 x.2).mapError fun e =>
+    { stage := .modeCheck, outcome := some .rejected,
+      message := s!"malformed modes: {e}", record := some x.1 }
+
+private def modeCheckTierEntry (x : Nat × KAddr × KConstant) : Except Refusal Unit :=
+  checkTierRecordDefault x.2.1 x.2.2
+
+private def modeCheckVerdict (env : Ix.Kernel.Env .anon) (checked : IxCK.Resource.Subject) :
+    IxCK.Resource.Verdict → Except Refusal Unit
+  | .accept _ _ => pure ()
+  | .refuse at_ w =>
+    throw { stage := .modeCheck, outcome := some .rejected,
+            message := if at_ == "the reading" then readingFailureNote env checked s!"{at_}: {w}"
+              else s!"{at_}: {w}" }
+  | .decline r =>
+    throw { stage := .modeCheck, outcome := some .declined,
+            message := readingFailureNote env checked r }
+
+private def modeCheckBodyFast (env : Ix.Kernel.Env .anon)
+    (subject : IxCK.Resource.Subject) (eqns : List (KAddr × KAddr)) : Except Refusal Unit := do
+  let cwSub := IxCK.Resource.closureOf subject.store
+    (subject.seeds ++ subject.runTable ++ subject.externs) IxCK.Resource.closureFuel
+  let _ ← (checkDefAssertsPlacementFast subject cwSub.1 cwSub.2).mapError fun e =>
+    { stage := .modeCheck, outcome := some .rejected,
+      message := s!"malformed modes: {e}" }
+  let defFn : KAddr → Except String Bool := fun a =>
+    match subject.store a with | some c => IxCK.Resource.recordDefault c | none => .ok true
+  let defMap := mapOfKeys defFn cwSub.1
+  let rtAddrs := runTableOfFast subject defFn defMap eqns
+  let checked := { subject with runTable := rtAddrs }
+  let cwChk :=
+    if rtAddrs.isEmpty then cwSub
+    else IxCK.Resource.closureOf checked.store
+      (checked.seeds ++ checked.runTable ++ checked.externs) modeCheckLimits.walk
+  modeCheckVerdict env checked (checkFast env checked cwChk.1 cwChk.2 defMap)
+
+private theorem except_mapError_bind_congr {ε₁ ε₂ α β : Type}
+    (f : ε₁ → ε₂) {x y : Except ε₁ α} {k₁ k₂ : α → Except ε₂ β}
+    (hxy : x = y) (hk : ∀ a, k₁ a = k₂ a) :
+    (x.mapError f).bind k₁ = (y.mapError f).bind k₂ := by
+  subst hxy
+  cases x with
+  | error _ => rfl
+  | ok a => exact hk a
+
+private theorem modeCheckBodyFast_eq (env : Ix.Kernel.Env .anon)
+    (subject : IxCK.Resource.Subject) (eqns : List (KAddr × KAddr))
+    (hsubRT : subject.runTable = [])
+    (hwf : ∀ a c, subject.store a = some c → IxCK.Resource.recordWellFormed a c = .ok ()) :
+    modeCheckBodyFast env subject eqns =
+    ((IxCK.Resource.checkDefAssertsPlacement subject).mapError fun e =>
+      { stage := .modeCheck, outcome := some .rejected,
+        message := s!"malformed modes: {e}" }).bind fun _ =>
+      modeCheckVerdict env { subject with runTable := runTableOf subject eqns }
+        (IxCK.Resource.check modeCheckLimits env { subject with runTable := runTableOf subject eqns }) := by
+  unfold modeCheckBodyFast
+  dsimp only
+  cases hcwSub : IxCK.Resource.closureOf subject.store
+      (subject.seeds ++ subject.runTable ++ subject.externs) IxCK.Resource.closureFuel with
+  | mk subCl subW =>
+    dsimp only
+    apply except_mapError_bind_congr _ (checkDefAssertsPlacementFast_eq subject subCl subW hcwSub hwf)
+    intro _
+    rw [runTableOfFast_eq subject subCl eqns]
+    let rtAddrs := runTableOf subject eqns
+    let checked : IxCK.Resource.Subject := { subject with runTable := rtAddrs }
+    cases hcwChk : IxCK.Resource.closureOf checked.store
+        (checked.seeds ++ checked.runTable ++ checked.externs) modeCheckLimits.walk with
+    | mk chkCl chkW =>
+      have hcwEq : (if rtAddrs.isEmpty then (subCl, subW) else (chkCl, chkW)) = (chkCl, chkW) := by
+        cases he : rtAddrs.isEmpty with
+        | false => rfl
+        | true =>
+          have hnil : rtAddrs = [] := List.isEmpty_iff.mp he
+          have hsame : IxCK.Resource.closureOf subject.store
+              (subject.seeds ++ subject.runTable ++ subject.externs) IxCK.Resource.closureFuel =
+              IxCK.Resource.closureOf checked.store
+              (checked.seeds ++ checked.runTable ++ checked.externs) modeCheckLimits.walk := by
+            simp only [checked, hnil, hsubRT, modeCheckLimits]
+          rw [← hsame, hcwSub] at hcwChk
+          simpa [he] using hcwChk
+      rw [hcwEq]
+      dsimp only
+      exact congrArg (modeCheckVerdict env checked) (checkFast_eq env checked chkCl chkW subCl hcwChk hwf)
+
+def resourceModeCheckCoreFast (table : Ix.Kernel.RoleTable) (env : Ix.Kernel.Env .anon)
+    (constants : List (KAddr × KConstant)) (blobs : Ix.Kernel.Ingress.Blobs)
+    (eqns : List (KAddr × KAddr)) : Except Refusal Unit := do
+  exceptForM id (parMap 32 modeCheckWfEntry constants.toArray).toList
+  let part := Ix.Kernel.Admission.partitionTier constants
+  exceptForM modeCheckTierEntry part.2.toList
+  let constMap : Std.HashMap KAddr KConstant :=
+    constants.foldl (fun m (a, c) => m.insert a c)
+      (Std.HashMap.emptyWithCapacity constants.length)
+  let blobMap : Std.HashMap KAddr ByteArray :=
+    blobs.foldl (fun m (a, b) => m.insert a b)
+      (Std.HashMap.emptyWithCapacity blobs.length)
+  let logicalSeeds := part.1.map (·.1)
+  let subject : IxCK.Resource.Subject := {
+    table
+    store := (constMap[·]?)
+    blob := (blobMap[·]?)
+    seeds := logicalSeeds
+  }
+  modeCheckBodyFast env subject eqns
+
+private theorem except_bind_congr {ε α β : Type} {x y : Except ε α} {k₁ k₂ : α → Except ε β}
+    (hxy : x = y) (hk : ∀ a, x = .ok a → k₁ a = k₂ a) :
+    x.bind k₁ = y.bind k₂ := by
+  subst hxy
+  cases x with
+  | error _ => rfl
+  | ok a => exact hk a rfl
+
+@[csimp] theorem resourceModeCheckCore_eq_fast :
+    @resourceModeCheckCore = @resourceModeCheckCoreFast := by
+  funext table env constants blobs eqns
+  unfold resourceModeCheckCore resourceModeCheckCoreFast
+  have hwfEq :
+      (forIn (m := Except Refusal) constants PUnit.unit fun x _ =>
+        match x with
+        | (a, c) => do
+          (IxCK.Resource.recordWellFormed a c).mapError fun e =>
+            { stage := .modeCheck, outcome := some .rejected,
+              message := s!"malformed modes: {e}", record := some a }
+          pure (ForInStep.yield PUnit.unit)) =
+      exceptForM id (parMap 32 modeCheckWfEntry constants.toArray).toList := by
+    rw [exceptForM_eq_parMap 32 modeCheckWfEntry constants]
+    exact forIn_except_gen modeCheckWfEntry (fun ⟨a, c⟩ _ => by
+      dsimp only [modeCheckWfEntry]
+      cases IxCK.Resource.recordWellFormed a c with
+      | error _ => rfl
+      | ok u => cases u; rfl) constants
+  have hwfOk : (forIn (m := Except Refusal) constants PUnit.unit fun x _ =>
+        match x with
+        | (a, c) => do
+          (IxCK.Resource.recordWellFormed a c).mapError fun e =>
+            { stage := .modeCheck, outcome := some .rejected,
+              message := s!"malformed modes: {e}", record := some a }
+          pure (ForInStep.yield PUnit.unit)) =
+      exceptForM modeCheckWfEntry constants := by
+    rw [hwfEq, exceptForM_eq_parMap 32 modeCheckWfEntry constants]
+  apply except_bind_congr hwfEq
+  intro u hwfLoop
+  cases u
+  rw [hwfOk] at hwfLoop
+  have htierEq :
+      (forIn (m := Except Refusal) (Ix.Kernel.Admission.partitionTier constants).2.toList PUnit.unit
+        fun x _ => match x with | (_, a, c) => do checkTierRecordDefault a c; pure (ForInStep.yield PUnit.unit)) =
+      exceptForM modeCheckTierEntry (Ix.Kernel.Admission.partitionTier constants).2.toList :=
+    forIn_except_gen modeCheckTierEntry (fun ⟨_, a, c⟩ _ => by
+      dsimp only [modeCheckTierEntry]
+      cases checkTierRecordDefault a c with
+      | error _ => rfl
+      | ok u => cases u; rfl) (Ix.Kernel.Admission.partitionTier constants).2.toList
+  apply except_bind_congr htierEq
+  intro u2 _
+  cases u2
+  dsimp only
+  have hcm : (fun (a : KAddr) => (constants.foldl (fun (m : Std.HashMap KAddr KConstant) (a, c) => m.insert a c)
+        (Std.HashMap.emptyWithCapacity constants.length))[a]?) =
+      (fun (a : KAddr) => (constants.foldl (fun (m : Std.HashMap KAddr KConstant) (a, c) => m.insert a c) {})[a]?) := by
+    funext a
+    exact foldl_insert_getElem?_eq constants _ _ (fun _ => by simp) a
+  have hbm : (fun (a : KAddr) => (blobs.foldl (fun (m : Std.HashMap KAddr ByteArray) (a, b) => m.insert a b)
+        (Std.HashMap.emptyWithCapacity blobs.length))[a]?) =
+      (fun (a : KAddr) => (blobs.foldl (fun (m : Std.HashMap KAddr ByteArray) (a, b) => m.insert a b) {})[a]?) := by
+    funext a
+    exact foldl_insert_getElem?_eq blobs _ _ (fun _ => by simp) a
+  have hwf : ∀ a c, (constants.foldl (fun (m : Std.HashMap KAddr KConstant) (a, c) => m.insert a c) {})[a]? = some c →
+      IxCK.Resource.recordWellFormed a c = .ok () := by
+    intro a c hget
+    rcases foldl_insert_mem constants {} a c hget with hmem | hnil
+    · have hok := exceptForM_ok_mem hwfLoop (a, c) hmem
+      dsimp only [modeCheckWfEntry] at hok
+      cases hr : IxCK.Resource.recordWellFormed a c with
+      | error _ => simp [hr, Except.mapError] at hok
+      | ok v => cases v; rfl
+    · simp at hnil
+  simp only [hcm, hbm]
+  generalize hst : (fun (a : KAddr) => (constants.foldl (fun (m : Std.HashMap KAddr KConstant) (a, c) => m.insert a c) {})[a]?) = store
+  generalize (fun (a : KAddr) => (blobs.foldl (fun (m : Std.HashMap KAddr ByteArray) (a, b) => m.insert a b) {})[a]?) = blob
+  have hwf' : ∀ a c, store a = some c → IxCK.Resource.recordWellFormed a c = .ok () := by
+    rw [← hst]; exact hwf
+  let subject : IxCK.Resource.Subject :=
+    { table, store, blob, seeds := (Ix.Kernel.Admission.partitionTier constants).1.map (·.1) }
+  rw [modeCheckBodyFast_eq env subject eqns rfl hwf']
+  apply except_mapError_bind_congr _ rfl
+  intro _
+  dsimp only [subject]
+  generalize IxCK.Resource.check modeCheckLimits env
+      { table, store, blob, seeds := (Ix.Kernel.Admission.partitionTier constants).1.map (·.1),
+        runTable := runTableOf { table, store, blob, seeds := (Ix.Kernel.Admission.partitionTier constants).1.map (·.1) } eqns } = v
+  cases v <;> rfl
 
 /-- N5 resource-mode checking gate backed by `IxCK.Resource.check` (`resourceModeCheckCore` on
 the accepted closure, its run table bound from `acc.eqns`). -/

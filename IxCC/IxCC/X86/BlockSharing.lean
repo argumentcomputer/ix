@@ -24,6 +24,9 @@ deriving instance Hashable for GPR, XMM, IndexReg, Width, MulWidth, Scale, MemAd
   FrameSize, StackSlot, MoveSource, AluSource, AluOp, Condition, Compare,
   Intrinsic, Mnemonic, OpEn, Op, Arg, Instr, Reach, Terminator, Block
 
+instance : LawfulHashable Block where
+  hash_eq _ _ h := congrArg hash (beq_iff_eq.mp h)
+
 namespace BlockSharing
 
 /-! ## Incremental Block-Interning Emitter State -/
@@ -143,6 +146,253 @@ def shareStep (p : Program) : Program × Array Nat :=
   let stepMap := stepMapList.toArray
   let remapped := (unique.map (remapBlock stepMap)).toArray
   ({ blocks := remapped, entry := remapBlockId stepMap p.entry }, stepMap)
+
+private def remapBlockFast (map : Array Nat) (b : Block) : Block :=
+  { instructions := b.instructions.map (remapInstr map)
+    terminator := remapTerm map b.terminator }
+
+private def shareStepFastAux (bs : Array Block) (i : Nat) :
+    Nat → Std.HashMap Block Nat → Array Block → Array Nat → Array Block × Array Nat
+  | 0, _, unique, stepMap => (unique, stepMap)
+  | rem + 1, seen, unique, stepMap =>
+      if h : i < bs.size then
+        let key := clearReachBlock bs[i]
+        match seen[key]? with
+        | some canonical =>
+            shareStepFastAux bs (i + 1) rem seen unique (stepMap.push canonical)
+        | none =>
+            let idx := unique.size
+            let seen' := seen.insert key idx
+            shareStepFastAux bs (i + 1) rem seen' (unique.push key) (stepMap.push idx)
+      else (unique, stepMap)
+
+/-- Fast compiled twin of `shareStep` using `Std.HashMap Block Nat` and pre-sized arrays
+(`shareStep_csimp`). -/
+def shareStepFast (p : Program) : Program × Array Nat :=
+  let n := p.blocks.size
+  let (unique, stepMap) :=
+    shareStepFastAux p.blocks 0 n (Std.HashMap.emptyWithCapacity n)
+      (Array.mkEmpty n) (Array.mkEmpty n)
+  let remapped := unique.map (remapBlockFast stepMap)
+  ({ blocks := remapped, entry := remapBlockId stepMap p.entry }, stepMap)
+
+private theorem remapBlockFast_eq (map : Array Nat) (b : Block) :
+    remapBlockFast map b = remapBlock map b := by
+  simp only [remapBlockFast, remapBlock]
+  congr 1
+  apply Array.ext'
+  simp [Array.toList_map]
+
+private theorem natMap_get?_setF {α : Type} :
+    ∀ (fuel : Nat) (m : IxCC.Src.NatMap α) (k k' : Nat) (x : Option α),
+      k < 2 ^ fuel →
+      (IxCC.Src.NatMap.setF fuel m k x).get? k' = if k' = k then x else m.get? k'
+  | 0, m, k, k', x, hk => by
+      have hk0 : k = 0 := by omega
+      subst hk0
+      cases m with
+      | leaf =>
+        unfold IxCC.Src.NatMap.setF IxCC.Src.NatMap.parts IxCC.Src.NatMap.get?
+        by_cases h0 : k' = 0
+        · subst h0; simp
+        · simp only [beq_iff_eq, h0, ↓reduceIte]
+          split <;> rfl
+      | node v z o =>
+        unfold IxCC.Src.NatMap.setF IxCC.Src.NatMap.parts IxCC.Src.NatMap.get?
+        by_cases h0 : k' = 0
+        · subst h0; simp
+        · simp only [beq_iff_eq, h0, ↓reduceIte]
+  | fuel + 1, m, k, k', x, hk => by
+      by_cases hk0 : k = 0
+      · subst hk0
+        cases m with
+        | leaf =>
+          unfold IxCC.Src.NatMap.setF IxCC.Src.NatMap.parts IxCC.Src.NatMap.get?
+          by_cases h0 : k' = 0
+          · subst h0; simp
+          · simp only [beq_iff_eq, h0, ↓reduceIte]
+            split <;> rfl
+        | node v z o =>
+          unfold IxCC.Src.NatMap.setF IxCC.Src.NatMap.parts IxCC.Src.NatMap.get?
+          by_cases h0 : k' = 0
+          · subst h0; simp
+          · simp only [beq_iff_eq, h0, ↓reduceIte]
+      · have hhalf : k / 2 < 2 ^ fuel := by
+          have : 2 ^ (fuel + 1) = 2 * 2 ^ fuel := by rw [Nat.pow_succ, Nat.mul_comm]
+          omega
+        cases m with
+        | leaf =>
+          unfold IxCC.Src.NatMap.setF IxCC.Src.NatMap.parts
+          simp only [beq_iff_eq, hk0, ↓reduceIte]
+          by_cases heven : k % 2 = 0
+          · simp only [heven, ↓reduceIte, IxCC.Src.NatMap.get?]
+            by_cases hk'0 : k' = 0
+            · subst hk'0; simp [Ne.symm hk0]
+            · simp only [beq_iff_eq, hk'0, ↓reduceIte]
+              by_cases heven' : k' % 2 = 0
+              · simp only [heven', ↓reduceIte]
+                rw [natMap_get?_setF fuel .leaf (k / 2) (k' / 2) x hhalf]
+                have hiff : (k' / 2 = k / 2) ↔ (k' = k) := by omega
+                by_cases hEq : k' = k
+                · simp [hEq]
+                · have hdiv : k' / 2 ≠ k / 2 := fun h => hEq (hiff.mp h)
+                  simp [hEq, hdiv, IxCC.Src.NatMap.get?]
+              · have hne : k' ≠ k := by omega
+                simp [heven', hne]
+          · simp only [heven, ↓reduceIte, IxCC.Src.NatMap.get?]
+            by_cases hk'0 : k' = 0
+            · subst hk'0; simp [Ne.symm hk0]
+            · simp only [beq_iff_eq, hk'0, ↓reduceIte]
+              by_cases heven' : k' % 2 = 0
+              · have hne : k' ≠ k := by omega
+                simp [heven', hne]
+              · simp only [heven', ↓reduceIte]
+                rw [natMap_get?_setF fuel .leaf (k / 2) (k' / 2) x hhalf]
+                have hiff : (k' / 2 = k / 2) ↔ (k' = k) := by omega
+                by_cases hEq : k' = k
+                · simp [hEq]
+                · have hdiv : k' / 2 ≠ k / 2 := fun h => hEq (hiff.mp h)
+                  simp [hEq, hdiv, IxCC.Src.NatMap.get?]
+        | node v z o =>
+          unfold IxCC.Src.NatMap.setF IxCC.Src.NatMap.parts
+          simp only [beq_iff_eq, hk0, ↓reduceIte]
+          by_cases heven : k % 2 = 0
+          · simp only [heven, ↓reduceIte, IxCC.Src.NatMap.get?]
+            by_cases hk'0 : k' = 0
+            · subst hk'0; simp [Ne.symm hk0]
+            · simp only [beq_iff_eq, hk'0, ↓reduceIte]
+              by_cases heven' : k' % 2 = 0
+              · simp only [heven', ↓reduceIte]
+                rw [natMap_get?_setF fuel z (k / 2) (k' / 2) x hhalf]
+                have hiff : (k' / 2 = k / 2) ↔ (k' = k) := by omega
+                by_cases hEq : k' = k
+                · simp [hEq]
+                · have hdiv : k' / 2 ≠ k / 2 := fun h => hEq (hiff.mp h)
+                  simp [hEq, hdiv]
+              · have hne : k' ≠ k := by omega
+                simp [heven', hne]
+          · simp only [heven, ↓reduceIte, IxCC.Src.NatMap.get?]
+            by_cases hk'0 : k' = 0
+            · subst hk'0; simp [Ne.symm hk0]
+            · simp only [beq_iff_eq, hk'0, ↓reduceIte]
+              by_cases heven' : k' % 2 = 0
+              · have hne : k' ≠ k := by omega
+                simp [heven', hne]
+              · simp only [heven', ↓reduceIte]
+                rw [natMap_get?_setF fuel o (k / 2) (k' / 2) x hhalf]
+                have hiff : (k' / 2 = k / 2) ↔ (k' = k) := by omega
+                by_cases hEq : k' = k
+                · simp [hEq]
+                · have hdiv : k' / 2 ≠ k / 2 := fun h => hEq (hiff.mp h)
+                  simp [hEq, hdiv]
+
+private theorem bucketOf_lt (b : Block) : bucketOf b < 2 ^ 13 := by
+  unfold bucketOf
+  dsimp only
+  exact Nat.lt_trans (Nat.mod_lt _ (by decide)) (by decide)
+
+private def MapsAgree (seenSlow : IxCC.Src.NatMap (List (Block × Nat)))
+    (seenFast : Std.HashMap Block Nat) : Prop :=
+  ∀ k : Block, findBucket ((seenSlow.get? (bucketOf k)).getD []) k = seenFast[k]?
+
+private theorem mapsAgree_insert {seenSlow : IxCC.Src.NatMap (List (Block × Nat))}
+    {seenFast : Std.HashMap Block Nat} (hagree : MapsAgree seenSlow seenFast)
+    (key : Block) (idx : Nat) :
+    MapsAgree
+      (IxCC.Src.NatMap.setF 13 seenSlow (bucketOf key)
+        (some ((key, idx) :: (seenSlow.get? (bucketOf key)).getD [])))
+      (seenFast.insert key idx) := by
+  intro k
+  rw [natMap_get?_setF 13 seenSlow (bucketOf key) (bucketOf k) _ (bucketOf_lt key)]
+  by_cases hEq : k = key
+  · subst hEq
+    simp [findBucket]
+  · have hne : (key == k) = false := beq_false_of_ne (Ne.symm hEq)
+    rw [Std.HashMap.getElem?_insert, hne]
+    simp only [Bool.false_eq_true, ↓reduceIte]
+    by_cases hbk : bucketOf k = bucketOf key
+    · simp only [hbk, ↓reduceIte, Option.getD_some, findBucket, hne, Bool.false_eq_true]
+      rw [← hbk]
+      exact hagree k
+    · simp only [hbk, ↓reduceIte]
+      exact hagree k
+
+private theorem shareStepFastAux_eq (bs : Array Block) :
+    ∀ (rem i : Nat) (seenSlow : IxCC.Src.NatMap (List (Block × Nat)))
+      (seenFast : Std.HashMap Block Nat) (unique : Array Block) (stepMap : Array Nat),
+      i + rem = bs.size →
+      MapsAgree seenSlow seenFast →
+      let slow := shareStepLoop (bs.toList.drop i) seenSlow unique.toList.reverse unique.size
+        stepMap.toList.reverse
+      let fast := shareStepFastAux bs i rem seenFast unique stepMap
+      fast.1.toList = slow.1 ∧ fast.2.toList = slow.2
+  | 0, i, seenSlow, seenFast, unique, stepMap, hlen, _ => by
+      have hi : bs.toList.length ≤ i := by simp; omega
+      simp [List.drop_eq_nil_of_le hi, shareStepLoop, shareStepFastAux]
+  | rem + 1, i, seenSlow, seenFast, unique, stepMap, hlen, hagree => by
+      have hlt : i < bs.size := by omega
+      have hdrop : bs.toList.drop i = bs[i] :: bs.toList.drop (i + 1) := by
+        rw [List.drop_eq_getElem_cons (by simp; omega)]
+        rfl
+      simp only [hdrop, shareStepLoop, shareStepFastAux, hlt, ↓reduceDIte]
+      have hlook := hagree (clearReachBlock bs[i])
+      rw [hlook]
+      cases hget : seenFast[clearReachBlock bs[i]]? with
+      | some canonical =>
+        have ih := shareStepFastAux_eq bs rem (i + 1) seenSlow seenFast unique
+          (stepMap.push canonical) (by omega) hagree
+        simpa [Array.toList_push, List.reverse_append] using ih
+      | none =>
+        have hagree' := mapsAgree_insert hagree (clearReachBlock bs[i]) unique.size
+        have ih := shareStepFastAux_eq bs rem (i + 1)
+          (IxCC.Src.NatMap.setF 13 seenSlow (bucketOf (clearReachBlock bs[i]))
+            (some ((clearReachBlock bs[i], unique.size) ::
+              (seenSlow.get? (bucketOf (clearReachBlock bs[i]))).getD [])))
+          (seenFast.insert (clearReachBlock bs[i]) unique.size)
+          (unique.push (clearReachBlock bs[i])) (stepMap.push unique.size)
+          (by omega) hagree'
+        simpa [Array.toList_push, Array.size_push, List.reverse_append] using ih
+
+theorem shareStep_eq_fast (p : Program) : shareStep p = shareStepFast p := by
+  unfold shareStep shareStepFast
+  have hagree0 : MapsAgree .leaf (Std.HashMap.emptyWithCapacity p.blocks.size) := by
+    intro k
+    simp [IxCC.Src.NatMap.get?, findBucket]
+  have h := shareStepFastAux_eq p.blocks p.blocks.size 0 .leaf
+    (Std.HashMap.emptyWithCapacity p.blocks.size)
+    (Array.mkEmpty p.blocks.size) (Array.mkEmpty p.blocks.size) (by omega) hagree0
+  simp only [List.drop_zero] at h
+  have hmkB : (Array.mkEmpty p.blocks.size : Array Block).toList = [] := rfl
+  have hmkBsz : (Array.mkEmpty p.blocks.size : Array Block).size = 0 := rfl
+  have hmkN : (Array.mkEmpty p.blocks.size : Array Nat).toList = [] := rfl
+  rw [hmkB, hmkBsz, hmkN] at h
+  simp only [List.reverse_nil] at h
+  rcases h with ⟨hu, hm⟩
+  have hmap : (shareStepFastAux p.blocks 0 p.blocks.size
+      (Std.HashMap.emptyWithCapacity p.blocks.size)
+      (Array.mkEmpty p.blocks.size) (Array.mkEmpty p.blocks.size)).2 =
+      (shareStepLoop p.blocks.toList .leaf [] 0 []).2.toArray := by
+    apply Array.ext'
+    simpa using hm
+  have hremapped :
+      ((shareStepLoop p.blocks.toList .leaf [] 0 []).1.map
+        (remapBlock (shareStepLoop p.blocks.toList .leaf [] 0 []).2.toArray)).toArray =
+      (shareStepFastAux p.blocks 0 p.blocks.size
+        (Std.HashMap.emptyWithCapacity p.blocks.size)
+        (Array.mkEmpty p.blocks.size) (Array.mkEmpty p.blocks.size)).1.map
+        (remapBlockFast (shareStepFastAux p.blocks 0 p.blocks.size
+          (Std.HashMap.emptyWithCapacity p.blocks.size)
+          (Array.mkEmpty p.blocks.size) (Array.mkEmpty p.blocks.size)).2) := by
+    apply Array.ext'
+    rw [Array.toList_map, hu, hmap]
+    exact List.map_congr_left fun b _ => (remapBlockFast_eq _ b).symm
+  dsimp only
+  rw [hremapped, ← hmap]
+
+/-- Compiled code runs the `Std.HashMap`- and `Array`-backed `shareStepFast` in place of
+`shareStep`. -/
+@[csimp] theorem shareStep_csimp : @shareStep = @shareStepFast :=
+  funext shareStep_eq_fast
 
 /-- Run up to `rounds` bottom-up sharing passes until fixpoint (cascading tail-merging
 from terminal epilogue/fail blocks upward to identical predecessors), then mark
