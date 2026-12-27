@@ -206,7 +206,10 @@ private def b2m16RootDigest (buf : ByteArray) (start len : Nat) : Digest64 :=
   let n := chunkCount len
   b2m16SubtreeSlice buf start len 64 0 n true
 
-@[inline] private def pushU64LETo (b : ByteArray) (w : UInt64) : ByteArray :=
+/-- Alpha-distinct from `WireBuf.wU64` (swapped parameter order `(w, b)` vs `(w, v)`) so Ixon
+content-addressing never merges `digestToAddr`'s boxed 64-byte address builder with `WBuf`'s
+packed `.w8` `wU64`. -/
+@[inline] private def pushU64LETo (w : UInt64) (b : ByteArray) : ByteArray :=
   let b := b.push (w &&& 0xFF).toUInt8
   let b := b.push ((w >>> 8) &&& 0xFF).toUInt8
   let b := b.push ((w >>> 16) &&& 0xFF).toUInt8
@@ -218,14 +221,14 @@ private def b2m16RootDigest (buf : ByteArray) (start len : Nat) : Digest64 :=
 
 private def digestToAddr (d : Digest64) : IxAddr :=
   let b := ByteArray.emptyWithCapacity 64
-  let b := pushU64LETo b d.w0
-  let b := pushU64LETo b d.w1
-  let b := pushU64LETo b d.w2
-  let b := pushU64LETo b d.w3
-  let b := pushU64LETo b d.w4
-  let b := pushU64LETo b d.w5
-  let b := pushU64LETo b d.w6
-  let b := pushU64LETo b d.w7
+  let b := pushU64LETo d.w0 b
+  let b := pushU64LETo d.w1 b
+  let b := pushU64LETo d.w2 b
+  let b := pushU64LETo d.w3 b
+  let b := pushU64LETo d.w4 b
+  let b := pushU64LETo d.w5 b
+  let b := pushU64LETo d.w6 b
+  let b := pushU64LETo d.w7 b
   match IxCC.Ixon.Address.ofBytes? b with
   | some a => a
   | none => default
@@ -421,9 +424,13 @@ structure DecodedEnvOut where
   rawLen        : Nat
   deriving Inhabited
 
+private def pushZeroBytes : Nat → WBuf → WBuf
+  | 0, w => w
+  | n + 1, w => pushZeroBytes n (w.push 0)
+
 def wAddr (w : WBuf) (a : IxAddr) : WBuf :=
   if a.hash.size == 64 then wAppend w a.hash
-  else wAppend w (ByteArray.mk (Array.replicate 64 0))
+  else pushZeroBytes 64 w
 
 def rAddr (b : ByteArray) (off : Nat) : RRes IxAddr :=
   if off + 64 > b.size then .err "v3env: truncated address"
@@ -478,8 +485,8 @@ private def rRootPairsLoop (b : ByteArray) (off : Nat) :
     | .err e => .err e | .ok a o1 => match rOptString b o1 with
     | .err e => .err e | .ok nm o2 => rRootPairsLoop b o2 rem (acc.push (a, nm))
 
-private def wSpansLoop (spans : Array ObjSpan) : Nat → Nat → Nat → WBuf → WBuf × Nat
-  | 0, _, prev, w => (w, prev)
+private def wSpansLoop (spans : Array ObjSpan) : Nat → Nat → Nat → WBuf → WBuf
+  | 0, _, _, w => w
   | rem + 1, i, prev, w =>
     let sp := spans[i]!
     let addrDelta := sp.addrOff - prev
@@ -487,8 +494,9 @@ private def wSpansLoop (spans : Array ObjSpan) : Nat → Nat → Nat → WBuf �
     let w := wNat64 (wNat64 (wNat64 w addrDelta) hdrDelta) sp.dataLen
     wSpansLoop spans rem (i + 1) (sp.dataOff + sp.dataLen) w
 
-/-- Delta-encode an array of strictly sequential `ObjSpan`s relative to `prev`. -/
-def wSpans (w : WBuf) (prev : Nat) (spans : Array ObjSpan) : WBuf × Nat :=
+/-- Delta-encode an array of strictly sequential `ObjSpan`s relative to `prev` (returns `WBuf`
+directly with no `Prod.mk` wrapper). -/
+def wSpans (w : WBuf) (prev : Nat) (spans : Array ObjSpan) : WBuf :=
   wSpansLoop spans spans.size 0 prev (wNat64 w spans.size)
 
 private def rSpansLoop (b : ByteArray) (rawEnd : Nat) :
@@ -514,21 +522,25 @@ def rSpans (b : ByteArray) (off prev rawEnd : Nat) : RRes (Array ObjSpan × Nat)
   | .err e => .err e
   | .ok n o1 => rSpansLoop b rawEnd n o1 prev (Array.mkEmpty n)
 
-/-- Append `rawData[rawOff .. rawOff + rawLen)` to header `w` using ONE bulk `ByteArray.copySlice`. -/
+/-- Append `rawData[rawOff .. rawOff + rawLen)` to header `w` while keeping `w` statically
+`.packed .w8` (`0x7F02`, 512 MiB max) even when `rawData` is the boxed `0x7F01` export parameter. -/
 def appendRawSlice (w rawData : ByteArray) (rawOff rawLen : Nat) : ByteArray :=
   if rawLen == 0 then w
-  else ByteArray.copySlice rawData rawOff w w.size rawLen false
+  else wAppendSlice w rawData rawOff rawLen
 
 def encodeDecodedEnvOut (o : DecodedEnvOut) : ByteArray :=
-  let w := wEmpty 262144
+  let w := wEmpty (o.rawLen + 262144)
   let w := wU8 w o.cmd
   let w := wU8 w o.flags
   let w := wBytes w o.packTail
   let w := wRootPairsLoop o.resolvedRoots o.resolvedRoots.size 0 (wNat64 w o.resolvedRoots.size)
   let w := wOptBinding w o.binding
   let w := wNat64 w o.rawLen
-  let (w, prev1) := wSpans w o.rawOff o.blobs
-  let (w, _) := wSpans w prev1 o.consts
+  let w := wSpans w o.rawOff o.blobs
+  let prev1 :=
+    if o.blobs.isEmpty then o.rawOff
+    else let last := o.blobs.back!; last.dataOff + last.dataLen
+  let w := wSpans w prev1 o.consts
   appendRawSlice w o.rawData o.rawOff o.rawLen
 
 def decodeDecodedEnvOut (b : ByteArray) : Except String DecodedEnvOut :=

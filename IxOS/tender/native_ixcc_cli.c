@@ -135,9 +135,9 @@ extern void st20_run(void)     __asm__("st20_cx_IxOS_SelfHost_StagePack_stagePac
 #define IXCC_TAG_BYTE_ARR   0x7F02u
 #define IXCC_IMMORTAL_BOXED ((0x80000000ULL << 32) | ((uint64_t)IXCC_TAG_BOXED_ARR << 16) | 0xFFULL)
 
-#define DEFAULT_HEAP_MB     16384ULL
+#define DEFAULT_HEAP_MB     49152ULL
 #define MIN_HEAP_MB         64ULL
-#define MAX_HEAP_MB         65536ULL
+#define MAX_HEAP_MB         131072ULL
 #define WORKER_STACK_BYTES  (2048ULL * 1024ULL * 1024ULL)
 #define WORKER_STACK_BUDGET (1920ULL * 1024ULL * 1024ULL)
 #define MAX_ROOTS           128u
@@ -178,7 +178,7 @@ static void print_usage(FILE *f) {
         "  --ixos-fuel                Instrument cooperative fuel/yield safepoints (ixos_yield)\n"
         "  --ixos-slab                Instrument dynamic multi-slab refills (ixos_slab_alloc)\n"
         "  --plain-rc                 Force plain-RC lowering (skip counted-cells NatLib)\n"
-        "  --heap-mb N                Per-stage virtual arena size in MiB (default: 8192, MAP_NORESERVE)\n"
+        "  --heap-mb N                Per-stage virtual arena size in MiB (default: 49152, MAP_NORESERVE)\n"
         "  --stats                    Print per-stage compilation statistics and wall-clock time\n"
         "  -o <out.o>                 Emit x86-64 ELF64 relocatable object\n"
         "  --ixsip <out.ixsip>        Compile and pack directly into validated .ixsip image\n"

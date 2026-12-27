@@ -167,10 +167,10 @@ private def pushBinderTypes (topDepth : Nat) : Nat → Nat → Array Nat → Arr
 /-- Validate one Ixon v5 expression in a single zero-AST pass, checking wire grammar,
 telescope canonicality, and `LetMode` validity, while computing its non-share local height
 and recording `(depth, shareIdx)` occurrences for the sharing-DAG depth check. -/
-private def valExprLoop (buf : ByteArray) (endOff : Nat) :
+private def valExprChunk (buf : ByteArray) (endOff : Nat) :
     Nat → Nat → Array Nat → Nat → Array (Nat × UInt64) →
     Except String (Nat × Array Nat × Nat × Array (Nat × UInt64))
-  | 0, _, _, _, _ => .error "ixon-v4: expr validation fuel exhausted"
+  | 0, pos, stk, maxH, deps => .ok (pos, stk, maxH, deps)
   | fuel + 1, pos, stk, maxH, deps =>
     if stk.isEmpty then .ok (pos, stk, maxH, deps)
     else
@@ -185,7 +185,7 @@ private def valExprLoop (buf : ByteArray) (endOff : Nat) :
         | 0x0 | 0x1 | 0x5 | 0x6 => -- sort, var, str, nat
           let h := d + 1
           if h > kDepthLimit then .error "ixon-v4: record nests deeper than the kernel reads"
-          else valExprLoop buf endOff fuel pos1 stk (if h > maxH then h else maxH) deps
+          else valExprChunk buf endOff fuel pos1 stk (if h > maxH then h else maxH) deps
         | 0x2 | 0x3 => -- ref, recur
           let h := d + 1
           if h > kDepthLimit then .error "ixon-v4: record nests deeper than the kernel reads"
@@ -197,13 +197,13 @@ private def valExprLoop (buf : ByteArray) (endOff : Nat) :
               else match skipTagN0Loop buf endOff n pos2 with
                 | .error e => .error e
                 | .ok pos3 =>
-                  valExprLoop buf endOff fuel pos3 stk (if h > maxH then h else maxH) deps
+                  valExprChunk buf endOff fuel pos3 stk (if h > maxH then h else maxH) deps
         | 0x4 => -- prj
           if d + 1 ≥ kDepthLimit then .error "ixon-v4: record nests deeper than the kernel reads"
           else match readTagN0 buf pos1 endOff with
             | .error e => .error e
             | .ok (_, pos2) =>
-              valExprLoop buf endOff fuel pos2 (stk.push ((d + 1) * 4)) maxH deps
+              valExprChunk buf endOff fuel pos2 (stk.push ((d + 1) * 4)) maxH deps
         | 0x7 => -- app telescope
           if kind == 1 then .error "getExpr: non-canonical app base"
           else
@@ -214,7 +214,7 @@ private def valExprLoop (buf : ByteArray) (endOff : Nat) :
             else
               let stk := pushAppArgs d k 1 stk
               let stk := stk.push ((d + k) * 4 + 1)
-              valExprLoop buf endOff fuel pos1 stk maxH deps
+              valExprChunk buf endOff fuel pos1 stk maxH deps
         | 0x8 => -- lam telescope
           if kind == 2 then .error "getExpr: non-canonical lam telescope"
           else
@@ -225,7 +225,7 @@ private def valExprLoop (buf : ByteArray) (endOff : Nat) :
             else
               let stk := stk.push ((d + k) * 4 + 2)
               let stk := pushBinderTypes (d + k) k 0 stk
-              valExprLoop buf endOff fuel pos1 stk maxH deps
+              valExprChunk buf endOff fuel pos1 stk maxH deps
         | 0x9 => -- all telescope
           if kind == 3 then .error "getExpr: non-canonical all telescope"
           else
@@ -236,7 +236,7 @@ private def valExprLoop (buf : ByteArray) (endOff : Nat) :
             else
               let stk := stk.push ((d + k) * 4 + 3)
               let stk := pushBinderTypes (d + k) k 0 stk
-              valExprLoop buf endOff fuel pos1 stk maxH deps
+              valExprChunk buf endOff fuel pos1 stk maxH deps
         | 0xA => -- letE
           match _root_.Ixon.LetMode.ofHeader? val with
           | none => .error "getExpr: invalid let header"
@@ -245,17 +245,38 @@ private def valExprLoop (buf : ByteArray) (endOff : Nat) :
             else
               let e := (d + 1) * 4
               let stk := ((stk.push e).push e).push e
-              valExprLoop buf endOff fuel pos1 stk maxH deps
+              valExprChunk buf endOff fuel pos1 stk maxH deps
         | 0xB => -- share
           if d ≥ kDepthLimit then .error "ixon-v4: record nests deeper than the kernel reads"
-          else valExprLoop buf endOff fuel pos1 stk maxH (deps.push (d, val))
+          else valExprChunk buf endOff fuel pos1 stk maxH (deps.push (d, val))
         | _ => .error "getExpr: invalid flag"
+
+private def valExprOuter (buf : ByteArray) (endOff : Nat) :
+    Nat → Nat → Array Nat → Nat → Array (Nat × UInt64) →
+    Except String (Nat × Array Nat × Nat × Array (Nat × UInt64))
+  | 0, pos, stk, maxH, deps => .ok (pos, stk, maxH, deps)
+  | chunks + 1, pos, stk, maxH, deps =>
+    if stk.isEmpty then .ok (pos, stk, maxH, deps)
+    else match valExprChunk buf endOff 256 pos stk maxH deps with
+      | .error e => .error e
+      | .ok (pos1, stk1, maxH1, deps1) =>
+        if stk1.isEmpty then .ok (pos1, stk1, maxH1, deps1)
+        else valExprOuter buf endOff chunks pos1 stk1 maxH1 deps1
 
 private def valExpr (buf : ByteArray) (pos endOff : Nat) (stk : Array Nat)
     (deps : Array (Nat × UInt64)) :
     Except String (Nat × Array Nat × Nat × Array (Nat × UInt64)) :=
   let stk := (stk.shrink 0).push 0
-  valExprLoop buf endOff ((endOff - pos) * 2 + 16) pos stk 0 deps
+  let fuel := (endOff - pos) * 2 + 16
+  match valExprOuter buf endOff (fuel / 256) pos stk 0 deps with
+  | .error e => .error e
+  | .ok (pos1, stk1, maxH1, deps1) =>
+    if stk1.isEmpty then .ok (pos1, stk1, maxH1, deps1)
+    else match valExprChunk buf endOff (fuel % 256) pos1 stk1 maxH1 deps1 with
+      | .error e => .error e
+      | .ok (pos2, stk2, maxH2, deps2) =>
+        if stk2.isEmpty then .ok (pos2, stk2, maxH2, deps2)
+        else .error "ixon-v4: expr validation fuel exhausted"
 
 private def valFieldModesLoop (buf : ByteArray) (endOff : Nat) :
     Nat → Nat → Bool → Except String (Nat × Bool)
@@ -744,11 +765,23 @@ private def buildTreeLoop : Nat → Array IxAddr → IxAddr
     if level.size ≤ 1 then level[0]?.getD IxCC.Ixon.Merkle.zeroAddress
     else buildTreeLoop fuel (reduceLevelLoop level (level.size + 1) 0 (Array.mkEmpty ((level.size + 1) / 2)))
 
-private def mapLeafHashesLoop (buf : ByteArray) (spans : Array ObjSpan) :
+private def mapLeafHashesChunk (buf : ByteArray) (spans : Array ObjSpan) :
     Nat → Nat → Array IxAddr → Array IxAddr
   | 0, _, acc => acc
   | rem + 1, i, acc =>
-    mapLeafHashesLoop buf spans rem (i + 1) (acc.push (b2m16LeafHashAt buf spans[i]!.addrOff))
+    mapLeafHashesChunk buf spans rem (i + 1) (acc.push (b2m16LeafHashAt buf spans[i]!.addrOff))
+
+private def mapLeafHashesOuter (buf : ByteArray) (spans : Array ObjSpan) :
+    Nat → Nat → Array IxAddr → Array IxAddr
+  | 0, _, acc => acc
+  | chunks + 1, i, acc =>
+    mapLeafHashesOuter buf spans chunks (i + 256) (mapLeafHashesChunk buf spans 256 i acc)
+
+private def mapLeafHashesLoop (buf : ByteArray) (spans : Array ObjSpan)
+    (n i : Nat) (acc : Array IxAddr) : Array IxAddr :=
+  let chunks := n / 256
+  let acc1 := mapLeafHashesOuter buf spans chunks i acc
+  mapLeafHashesChunk buf spans (n % 256) (i + chunks * 256) acc1
 
 private def rootFromAscendingSpans (buf : ByteArray) (spans : Array ObjSpan) : IxAddr :=
   if spans.isEmpty then IxCC.Ixon.Merkle.zeroAddress
@@ -768,10 +801,10 @@ private def readAssumptionsLoop (buf : ByteArray) (endOff : Nat) :
       .error "ixon-v4: addresses must be strictly increasing"
     else readAssumptionsLoop buf endOff rem (pos + 64) (pos + 1)
 
-private def readObjectsLoop (buf : ByteArray) (endOff : Nat) (isConsts : Bool)
+private def readObjectsChunk (buf : ByteArray) (endOff : Nat) (isConsts : Bool)
     (maxObjectBytes : Nat) :
-    Nat → Nat → Array ObjSpan → Array Nat → Except String (Nat × Array ObjSpan)
-  | 0, pos, acc, _ => .ok (pos, acc)
+    Nat → Nat → Array ObjSpan → Array Nat → Except String (Nat × Array ObjSpan × Array Nat)
+  | 0, pos, acc, stk => .ok (pos, acc, stk)
   | rem + 1, pos, acc, stk =>
     if pos + 64 > endOff then .error "ixon-v4: truncated address"
     else
@@ -792,15 +825,35 @@ private def readObjectsLoop (buf : ByteArray) (endOff : Nat) (isConsts : Bool)
             match validateConstantFast buf dataOff sz stk with
             | .error e => .error e
             | .ok stk1 =>
-              readObjectsLoop buf endOff true maxObjectBytes rem (dataOff + sz)
+              readObjectsChunk buf endOff true maxObjectBytes rem (dataOff + sz)
                 (acc.push { addrOff, dataOff, dataLen := sz }) stk1
           else
-            readObjectsLoop buf endOff false maxObjectBytes rem (dataOff + sz)
+            readObjectsChunk buf endOff false maxObjectBytes rem (dataOff + sz)
               (acc.push { addrOff, dataOff, dataLen := sz }) stk
 
-private def readHintsCheckLoop (buf : ByteArray) (endOff nConsts : Nat) :
-    Nat → Nat → Nat → Except String Nat
-  | 0, pos, _ => .ok pos
+private def readObjectsOuter (buf : ByteArray) (endOff : Nat) (isConsts : Bool)
+    (maxObjectBytes : Nat) :
+    Nat → Nat → Array ObjSpan → Array Nat → Except String (Nat × Array ObjSpan × Array Nat)
+  | 0, pos, acc, stk => .ok (pos, acc, stk)
+  | chunks + 1, pos, acc, stk =>
+    match readObjectsChunk buf endOff isConsts maxObjectBytes 256 pos acc stk with
+    | .error e => .error e
+    | .ok (pos1, acc1, stk1) =>
+      readObjectsOuter buf endOff isConsts maxObjectBytes chunks pos1 acc1 stk1
+
+private def readObjectsLoop (buf : ByteArray) (endOff : Nat) (isConsts : Bool)
+    (maxObjectBytes n pos : Nat) (acc : Array ObjSpan) (stk : Array Nat) :
+    Except String (Nat × Array ObjSpan) :=
+  match readObjectsOuter buf endOff isConsts maxObjectBytes (n / 256) pos acc stk with
+  | .error e => .error e
+  | .ok (pos1, acc1, stk1) =>
+    match readObjectsChunk buf endOff isConsts maxObjectBytes (n % 256) pos1 acc1 stk1 with
+    | .error e => .error e
+    | .ok (pos2, acc2, _) => .ok (pos2, acc2)
+
+private def readHintsCheckChunk (buf : ByteArray) (endOff nConsts : Nat) :
+    Nat → Nat → Nat → Except String (Nat × Nat)
+  | 0, pos, cursor => .ok (pos, cursor)
   | rem + 1, pos, cursor =>
     match readTagN0 buf pos endOff with
     | .error e => .error e
@@ -814,7 +867,24 @@ private def readHintsCheckLoop (buf : ByteArray) (endOff nConsts : Nat) :
           | .error e => .error e
           | .ok (hint, pos2) =>
             if hint.toNat > UInt32.size + 1 then .error "ixon-v4: hint height out of range"
-            else readHintsCheckLoop buf endOff nConsts rem pos2 (index + 1)
+            else readHintsCheckChunk buf endOff nConsts rem pos2 (index + 1)
+
+private def readHintsCheckOuter (buf : ByteArray) (endOff nConsts : Nat) :
+    Nat → Nat → Nat → Except String (Nat × Nat)
+  | 0, pos, cursor => .ok (pos, cursor)
+  | chunks + 1, pos, cursor =>
+    match readHintsCheckChunk buf endOff nConsts 256 pos cursor with
+    | .error e => .error e
+    | .ok (pos1, cursor1) => readHintsCheckOuter buf endOff nConsts chunks pos1 cursor1
+
+private def readHintsCheckLoop (buf : ByteArray) (endOff nConsts n pos cursor : Nat) :
+    Except String Nat :=
+  match readHintsCheckOuter buf endOff nConsts (n / 256) pos cursor with
+  | .error e => .error e
+  | .ok (pos1, cursor1) =>
+    match readHintsCheckChunk buf endOff nConsts (n % 256) pos1 cursor1 with
+    | .error e => .error e
+    | .ok (pos2, _) => .ok pos2
 
 /-! ## Fast §4/§5/§6/§7 Metadata Parser & Root Resolution (Zero `Std.HashMap`) -/
 
@@ -905,10 +975,19 @@ private def natFromSliceLELoop (buf : ByteArray) : Nat → Nat → Nat → Nat �
   | rem + 1, pos, shift, acc =>
     natFromSliceLELoop buf rem (pos + 1) (shift + 8) (acc ||| ((buf.get! pos).toNat <<< shift))
 
-private def readNamesSec4Loop (buf : ByteArray) (endOff mask : Nat) :
+private structure Sec4State where
+  pos : Nat
+  idx : Nat
+  htKeys : Array Nat
+  htVals : Array Nat
+  parents : Array Nat
+  comps : Array String
+
+private def readNamesSec4Chunk (buf : ByteArray) (endOff mask : Nat) :
     Nat → Nat → Nat → Array Nat → Array Nat → Array Nat → Array String →
-    Except String (Nat × Array Nat × Array String)
-  | 0, pos, _, _, _, parents, comps => .ok (pos, parents, comps)
+    Except String Sec4State
+  | 0, pos, idx, htKeys, htVals, parents, comps =>
+    .ok { pos, idx, htKeys, htVals, parents, comps }
   | rem + 1, pos, idx, htKeys, htVals, parents, comps =>
     if pos + 65 > endOff then .error "closure metadata: §4 truncated name entry"
     else
@@ -919,7 +998,7 @@ private def readNamesSec4Loop (buf : ByteArray) (endOff mask : Nat) :
       | 0 =>
         let slot := hashAddrOff buf nmAddrOff mask
         let (htKeys1, htVals1) := htInsertLoop buf mask nmAddrOff idx (mask + 1) slot htKeys htVals
-        readNamesSec4Loop buf endOff mask rem pos1 (idx + 1) htKeys1 htVals1
+        readNamesSec4Chunk buf endOff mask rem pos1 (idx + 1) htKeys1 htVals1
           (parents.push 0) (comps.push "")
       | 1 =>
         if pos1 + 64 > endOff then .error "closure metadata: §4 truncated parent address"
@@ -939,7 +1018,7 @@ private def readNamesSec4Loop (buf : ByteArray) (endOff mask : Nat) :
                   | none => 0
                 let slot := hashAddrOff buf nmAddrOff mask
                 let (htKeys1, htVals1) := htInsertLoop buf mask nmAddrOff idx (mask + 1) slot htKeys htVals
-                readNamesSec4Loop buf endOff mask rem (pos2 + len) (idx + 1) htKeys1 htVals1
+                readNamesSec4Chunk buf endOff mask rem (pos2 + len) (idx + 1) htKeys1 htVals1
                   (parents.push pIdx1) (comps.push s)
       | 2 =>
         if pos1 + 64 > endOff then .error "closure metadata: §4 truncated parent address"
@@ -958,9 +1037,30 @@ private def readNamesSec4Loop (buf : ByteArray) (endOff mask : Nat) :
                 | none => 0
               let slot := hashAddrOff buf nmAddrOff mask
               let (htKeys1, htVals1) := htInsertLoop buf mask nmAddrOff idx (mask + 1) slot htKeys htVals
-              readNamesSec4Loop buf endOff mask rem (pos2 + len) (idx + 1) htKeys1 htVals1
+              readNamesSec4Chunk buf endOff mask rem (pos2 + len) (idx + 1) htKeys1 htVals1
                 (parents.push pIdx1) (comps.push (toString n))
       | t => .error s!"closure metadata: §4 invalid name component tag {t}"
+
+private def readNamesSec4Outer (buf : ByteArray) (endOff mask : Nat) :
+    Nat → Sec4State → Except String Sec4State
+  | 0, st => .ok st
+  | chunks + 1, st =>
+    match readNamesSec4Chunk buf endOff mask 256 st.pos st.idx st.htKeys st.htVals
+        st.parents st.comps with
+    | .error e => .error e
+    | .ok st1 => readNamesSec4Outer buf endOff mask chunks st1
+
+private def readNamesSec4Loop (buf : ByteArray) (endOff mask n pos idx : Nat)
+    (htKeys htVals parents : Array Nat) (comps : Array String) :
+    Except String (Nat × Array Nat × Array String) :=
+  let st0 : Sec4State := { pos, idx, htKeys, htVals, parents, comps }
+  match readNamesSec4Outer buf endOff mask (n / 256) st0 with
+  | .error e => .error e
+  | .ok st1 =>
+    match readNamesSec4Chunk buf endOff mask (n % 256) st1.pos st1.idx st1.htKeys st1.htVals
+        st1.parents st1.comps with
+    | .error e => .error e
+    | .ok st2 => .ok (st2.pos, st2.parents, st2.comps)
 
 private def bytesSuffixEqLoop (full suf : ByteArray) (off : Nat) : Nat → Nat → Bool
   | 0, _ => true
@@ -1002,7 +1102,7 @@ private def matchWantedLoop (wantedFull : Array String) (wantedBytes : Array Byt
     else
       matchWantedLoop wantedFull wantedBytes parents comps nameIdx compBytes addr rem (wi + 1) matched
 
-private def readNamedSec5Loop (buf : ByteArray) (endOff : Nat) (consts : Array ObjSpan)
+private def readNamedSec5Chunk (buf : ByteArray) (endOff : Nat) (consts : Array ObjSpan)
     (parents : Array Nat) (comps : Array String)
     (wantedFull : Array String) (wantedBytes : Array ByteArray) :
     Nat → Nat → Array (Option IxAddr) → Except String (Nat × Array (Option IxAddr))
@@ -1034,8 +1134,33 @@ private def readNamedSec5Loop (buf : ByteArray) (endOff : Nat) (consts : Array O
                 let addr := spanAddr buf consts[constRank]!
                 let matched1 := matchWantedLoop wantedFull wantedBytes parents comps nameIdx
                   compBytes addr wantedFull.size 0 matched
-                readNamedSec5Loop buf endOff consts parents comps wantedFull wantedBytes
+                readNamedSec5Chunk buf endOff consts parents comps wantedFull wantedBytes
                   rem (pos4 + ml) matched1
+
+private def readNamedSec5Outer (buf : ByteArray) (endOff : Nat) (consts : Array ObjSpan)
+    (parents : Array Nat) (comps : Array String)
+    (wantedFull : Array String) (wantedBytes : Array ByteArray) :
+    Nat → Nat → Array (Option IxAddr) → Except String (Nat × Array (Option IxAddr))
+  | 0, pos, matched => .ok (pos, matched)
+  | chunks + 1, pos, matched =>
+    match readNamedSec5Chunk buf endOff consts parents comps wantedFull wantedBytes
+        256 pos matched with
+    | .error e => .error e
+    | .ok (pos1, matched1) =>
+      readNamedSec5Outer buf endOff consts parents comps wantedFull wantedBytes
+        chunks pos1 matched1
+
+private def readNamedSec5Loop (buf : ByteArray) (endOff : Nat) (consts : Array ObjSpan)
+    (parents : Array Nat) (comps : Array String)
+    (wantedFull : Array String) (wantedBytes : Array ByteArray)
+    (n pos : Nat) (matched : Array (Option IxAddr)) :
+    Except String (Nat × Array (Option IxAddr)) :=
+  match readNamedSec5Outer buf endOff consts parents comps wantedFull wantedBytes
+      (n / 256) pos matched with
+  | .error e => .error e
+  | .ok (pos1, matched1) =>
+    readNamedSec5Chunk buf endOff consts parents comps wantedFull wantedBytes
+      (n % 256) pos1 matched1
 
 /-- Validate §4/§5/§6/§7 metadata and resolve only `wantedFull` names to their constant addresses.
 Returns `(hasAnyNamed, matchedAddresses)`. -/
@@ -1285,43 +1410,38 @@ private def decodeAndAuthEnv (req : ByteArray) (ixeStart ixeEnd : Nat)
                                     | .ok metaStart =>
                                       .ok (main?, binding, blobs, consts, blobsStart, constsEnd, metaStart)
 
-private def handleIxonDecode (req : ByteArray) : Except (UInt8 × String) (String × ByteArray) :=
-  if req.size < 8 then .error (2, "request too short")
+def stageIxonDecodeRun (req : ByteArray) : ByteArray :=
+  if req.size < 8 then encodeError 2 "request too short"
   else
     let cmd := req.get! 0
     let flags := req.get! 1
-    if cmd != 0 && cmd != 1 then .error (2, s!"unknown command id {cmd}")
+    if cmd != 0 && cmd != 1 then encodeError 2 s!"unknown command id {cmd}"
     else match readU16LE req 2 with
-      | none => .error (2, "truncated root count")
+      | none => encodeError 2 "truncated root count"
       | some numRoots =>
         match parseStringsLoop req numRoots 4 [] with
-        | .error e => .error (2, e)
+        | .error e => encodeError 2 e
         | .ok (roots, off1) =>
           match readU32LE req off1 with
-          | none => .error (2, "truncated .ixe length")
+          | none => encodeError 2 "truncated .ixe length"
           | some ixeLen =>
             let off2 := off1 + 4
-            if off2 + ixeLen > req.size then .error (2, "truncated .ixe payload")
-            else if ixeLen > 128 * 1024 * 1024 then
-              .error (1, "ixon-v4: environment byte budget exceeded")
+            if off2 + ixeLen > req.size then encodeError 2 "truncated .ixe payload"
+            else if ixeLen > 256 * 1024 * 1024 then
+              encodeError 1 "ixon-v4: environment byte budget exceeded"
             else
               let ixeEnd := off2 + ixeLen
               let packTail := if ixeEnd < req.size then req.extract ixeEnd req.size else ByteArray.empty
-              match decodeAndAuthEnv req off2 ixeEnd 200000 (1024 * 1024) with
-              | .error e => .error (1, e)
+              match decodeAndAuthEnv req off2 ixeEnd 400000 (4 * 1024 * 1024) with
+              | .error e => encodeError 1 e
               | .ok (main?, binding, blobs, consts, blobsStart, constsEnd, metaStart) =>
                 match resolveRootsFast req metaStart ixeEnd consts main? roots with
-                | .error e => .error (1, e)
+                | .error e => encodeError 1 e
                 | .ok resolvedRoots =>
                   let out : DecodedEnvOut :=
                     { cmd, flags, packTail, resolvedRoots, binding, blobs, consts,
                       rawData := req, rawOff := blobsStart, rawLen := constsEnd - blobsStart }
                   let payload := encodeDecodedEnvOut out
-                  .ok (s!"ixonDecode: consts={consts.size} wire={payload.size}B", payload)
-
-def stageIxonDecodeRun (req : ByteArray) : ByteArray :=
-  match handleIxonDecode req with
-  | .ok (msg, payload) => encodeResponse 0 msg payload
-  | .error (code, msg) => encodeResponse code msg ByteArray.empty
+                  encodeResponse 0 s!"ixonDecode: consts={consts.size} wire={payload.size}B" payload
 
 end IxOS.SelfHost.StageIxonDecode

@@ -83,12 +83,74 @@ private def rCRef (b : ByteArray) (off : Nat) : RRes CRef :=
       | .ok i o2 => match rNat64 b o2 with | .err e => .err e | .ok c o3 => .ok (.ctor blk i c) o3
   | .ok t _ => .err s!"src: bad cref tag {t}"
 
+private def wNat64ListElems (w : WBuf) : List Nat → WBuf
+  | [] => w
+  | x :: rest => wNat64ListElems (wNat64 w x) rest
+
+private def wNat64List (w : WBuf) (xs : List Nat) : WBuf :=
+  wNat64ListElems (wNat64 w xs.length) xs
+
+private def wOptNat64 (w : WBuf) : Option Nat → WBuf
+  | none => w.push 0
+  | some n => wNat64 (w.push 1) n
+
+private def wOptAddr (w : WBuf) : Option Address → WBuf
+  | none => w.push 0
+  | some a => wAddr (w.push 1) a
+
+private def wOptString (w : WBuf) : Option String → WBuf
+  | none => w.push 0
+  | some s => wString (w.push 1) s
+
+private def wOptBigNat (w : WBuf) : Option Nat → WBuf
+  | none => w.push 0
+  | some n => wBigNat (w.push 1) n
+
+private def wOptPrim (w : WBuf) : Option IxCC.Lam.Prim → WBuf
+  | none => w.push 0
+  | some p => wPrim (w.push 1) p
+
+private def wBoolListElems (w : WBuf) : List Bool → WBuf
+  | [] => w
+  | x :: rest => wBoolListElems (wBool w x) rest
+
+private def wBoolList (w : WBuf) (xs : List Bool) : WBuf :=
+  wBoolListElems (wNat64 w xs.length) xs
+
+private def wStringListElems (w : WBuf) : List String → WBuf
+  | [] => w
+  | x :: rest => wStringListElems (wString w x) rest
+
+private def wStringList (w : WBuf) (xs : List String) : WBuf :=
+  wStringListElems (wNat64 w xs.length) xs
+
+private def wPrimListElems (w : WBuf) : List IxCC.Lam.Prim → WBuf
+  | [] => w
+  | x :: rest => wPrimListElems (wPrim w x) rest
+
+private def wPrimList (w : WBuf) (xs : List IxCC.Lam.Prim) : WBuf :=
+  wPrimListElems (wNat64 w xs.length) xs
+
+private def wBigNatListElems (w : WBuf) : List Nat → WBuf
+  | [] => w
+  | x :: rest => wBigNatListElems (wBigNat w x) rest
+
+private def wBigNatList (w : WBuf) (xs : List Nat) : WBuf :=
+  wBigNatListElems (wNat64 w xs.length) xs
+
 private def wUniv (w : WBuf) : Univ → WBuf
   | .zero => w.push 0
   | .succ u => wUniv (w.push 1) u
   | .max a b => wUniv (wUniv (w.push 2) a) b
   | .imax a b => wUniv (wUniv (w.push 3) a) b
   | .var i => wVarU64 (w.push 4) i
+
+private def wUnivListElems (w : WBuf) : List Univ → WBuf
+  | [] => w
+  | u :: rest => wUnivListElems (wUniv w u) rest
+
+private def wUnivList (w : WBuf) (xs : List Univ) : WBuf :=
+  wUnivListElems (wNat64 w xs.length) xs
 
 private def rUniv (b : ByteArray) : Nat → Nat → RRes Univ
   | 0, _ => .err "src: univ fuel"
@@ -110,7 +172,7 @@ private def rUniv (b : ByteArray) : Nat → Nat → RRes Univ
 
 private def wPropWhen (w : WBuf) : PropWhen → WBuf
   | .never => w.push 0
-  | .allZero ps => wList wNat64 (w.push 1) ps
+  | .allZero ps => wNat64List (w.push 1) ps
 
 private def rPropWhen (b : ByteArray) (off : Nat) : RRes PropWhen :=
   match rU8 b off with
@@ -142,7 +204,7 @@ private def rSrcMode (b : ByteArray) (off : Nat) : RRes Mode :=
   | .ok t _ => .err s!"src: bad mode tag {t}"
 
 private def wBinder (w : WBuf) (bd : Binder) : WBuf :=
-  wPropWhen (wRel (w.push bd.mode.toCode) bd.rel) bd.propWhen
+  wPropWhen (wRel (wU8 w bd.mode.toCode) bd.rel) bd.propWhen
 
 private def rBinder (b : ByteArray) (off : Nat) : RRes Binder :=
   match rU8 b off with
@@ -161,7 +223,7 @@ private def rBinder (b : ByteArray) (off : Nat) : RRes Binder :=
 private def wTerm (w : WBuf) : Term → WBuf
   | .var i => wNat64 (w.push 0) i
   | .sort u => wUniv (w.push 1) u
-  | .const c us => wList wUniv (wNat64 (w.push 2) c) us
+  | .const c us => wUnivList (wNat64 (w.push 2) c) us
   | .app f a m r => wRel (wSrcMode (wTerm (wTerm (w.push 3) f) a) m) r
   | .lam bd d t => wTerm (wTerm (wBinder (w.push 4) bd) d) t
   | .pi bd d t => wTerm (wTerm (wBinder (w.push 5) bd) d) t
@@ -253,7 +315,7 @@ private def rTerm (b : ByteArray) : Nat → Nat → RRes Term
 private def wSTerm (w : WBuf) : STerm → WBuf
   | .var i => wNat64 (w.push 0) i
   | .sort u => wUniv (w.push 1) u
-  | .const c us => wList wUniv (wNat64 (w.push 2) c) us
+  | .const c us => wUnivList (wNat64 (w.push 2) c) us
   | .app f a m r => wRel (wSrcMode (wSTerm (wSTerm (w.push 3) f) a) m) r
   | .lam bd d t => wSTerm (wSTerm (wBinder (w.push 4) bd) d) t
   | .pi bd d t => wSTerm (wSTerm (wBinder (w.push 5) bd) d) t
@@ -262,6 +324,13 @@ private def wSTerm (w : WBuf) : STerm → WBuf
   | .natLit n => wBigNat (w.push 8) n
   | .strLit s => wString (w.push 9) s
   | .ref i => wNat64 (w.push 10) i
+
+private def wSTermListElems (w : WBuf) : List STerm → WBuf
+  | [] => w
+  | t :: rest => wSTermListElems (wSTerm w t) rest
+
+private def wSTermList (w : WBuf) (xs : List STerm) : WBuf :=
+  wSTermListElems (wNat64 w xs.length) xs
 
 private def rSTerm (b : ByteArray) : Nat → Nat → RRes STerm
   | 0, _ => .err "src: sterm fuel"
@@ -345,7 +414,7 @@ private def rSTerm (b : ByteArray) : Nat → Nat → RRes STerm
     | .ok t _ => .err s!"src: bad sterm tag {t}"
 
 private def wShared (w : WBuf) (s : Shared) : WBuf :=
-  wSTerm (wList wSTerm w s.entries) s.root
+  wSTerm (wSTermList w s.entries) s.root
 
 private def rShared (b : ByteArray) (fuel : Nat) (off : Nat) : RRes Shared :=
   match rList (rSTerm · fuel ·) b off with
@@ -357,6 +426,13 @@ private def rShared (b : ByteArray) (fuel : Nat) (off : Nat) : RRes Shared :=
 
 private def wRule (w : WBuf) (r : Rule) : WBuf :=
   wTerm (wNat64 (wNat64 w r.ctor) r.fields) r.rhs
+
+private def wRuleListElems (w : WBuf) : List Rule → WBuf
+  | [] => w
+  | r :: rest => wRuleListElems (wRule w r) rest
+
+private def wRuleList (w : WBuf) (xs : List Rule) : WBuf :=
+  wRuleListElems (wNat64 w xs.length) xs
 
 private def rRule (b : ByteArray) (fuel : Nat) (off : Nat) : RRes Rule :=
   match rNat64 b off with
@@ -380,17 +456,17 @@ private def quotKindOf : UInt8 → Option QuotKind
 
 private def wDecl (w : WBuf) : Decl → WBuf
   | .defn dk s lv ty val =>
-    wTerm (wTerm (wNat64 ((w.push 0).push dk.toBits |>.push s.toBits) lv) ty) val
+    wTerm (wTerm (wNat64 (wU8 (wU8 (w.push 0) dk.toBits) s.toBits) lv) ty) val
   | .induct sf lv ps is ty cs =>
-    wList wNat64 (wTerm (wNat64 (wNat64 (wNat64 (wBool (w.push 1) sf) lv) ps) is) ty) cs
+    wNat64List (wTerm (wNat64 (wNat64 (wNat64 (wBool (w.push 1) sf) lv) ps) is) ty) cs
   | .ctor sf lv ind ci ps fs ty =>
     wTerm (wNat64 (wNat64 (wNat64 (wNat64 (wNat64 (wBool (w.push 2) sf) lv) ind) ci) ps) fs) ty
   | .recr sf k lv ps mo mi is ind rs ty =>
     let w := wNat64 (wNat64 (wNat64 (wNat64 (wNat64 (wNat64 (wBool (wBool (w.push 3) sf) k) lv) ps) mo) mi) is) ind
-    wTerm (wList wRule w rs) ty
-  | .quot qk lv ty => wTerm (wNat64 ((w.push 4).push qk.toBits) lv) ty
+    wTerm (wRuleList w rs) ty
+  | .quot qk lv ty => wTerm (wNat64 (wU8 (w.push 4) qk.toBits) lv) ty
   | .axio sf lv ty => wTerm (wNat64 (wBool (w.push 5) sf) lv) ty
-  | .thm s lv ty prf => wShared (wTerm (wNat64 ((w.push 6).push s.toBits) lv) ty) prf
+  | .thm s lv ty prf => wShared (wTerm (wNat64 (wU8 (w.push 6) s.toBits) lv) ty) prf
 
 private def rDecl (b : ByteArray) (fuel : Nat) (off : Nat) : RRes Decl :=
   match rU8 b off with
@@ -614,13 +690,13 @@ private def limbOpOfCode : UInt8 → Option LimbOp
   | 3 => some .divWide64 | 4 => some .clz64 | _ => none
 
 private def wResolve (w : WBuf) : Resolve → WBuf
-  | .prim op => (w.push 0).push (primOpCode op)
-  | .csimp g us thm => wNat64 (wList wUniv (wNat64 (w.push 1) g) us) thm
+  | .prim op => wU8 (w.push 0) (primOpCode op)
+  | .csimp g us thm => wNat64 (wUnivList (wNat64 (w.push 1) g) us) thm
   | .eqn thm body => wTerm (wNat64 (w.push 2) thm) body
   | .case rec => wNat64 (w.push 3) rec
-  | .word wd op thm => wNat64 (wWordOp ((w.push 4).push (widthCode wd)) op) thm
-  | .array op thm => wNat64 ((w.push 5).push (arrayOpCode op)) thm
-  | .limb op thm => wNat64 ((w.push 6).push (limbOpCode op)) thm
+  | .word wd op thm => wNat64 (wWordOp (wU8 (w.push 4) (widthCode wd)) op) thm
+  | .array op thm => wNat64 (wU8 (w.push 5) (arrayOpCode op)) thm
+  | .limb op thm => wNat64 (wU8 (w.push 6) (limbOpCode op)) thm
 
 private def rResolve (b : ByteArray) (fuel : Nat) (off : Nat) : RRes Resolve :=
   match rU8 b off with
@@ -678,9 +754,16 @@ private def rFieldSrc (b : ByteArray) (off : Nat) : RRes FieldSrc :=
   | .ok 1 o => .ok .proof o
   | .ok t _ => .err s!"src: bad fieldSrc {t}"
 
+private def wFieldSrcListElems (w : WBuf) : List FieldSrc → WBuf
+  | [] => w
+  | f :: rest => wFieldSrcListElems (wFieldSrc w f) rest
+
+private def wFieldSrcList (w : WBuf) (xs : List FieldSrc) : WBuf :=
+  wFieldSrcListElems (wNat64 w xs.length) xs
+
 private def wRecKind (w : WBuf) : RecKind → WBuf
   | .ordinary => w.push 0
-  | .subsingleton pw fs => wList wFieldSrc (wPropWhen (w.push 1) pw) fs
+  | .subsingleton pw fs => wFieldSrcList (wPropWhen (w.push 1) pw) fs
   | .empty => w.push 2
 
 private def rRecKind (b : ByteArray) (off : Nat) : RRes RecKind :=
@@ -695,7 +778,7 @@ private def rRecKind (b : ByteArray) (off : Nat) : RRes RecKind :=
   | .ok t _ => .err s!"src: bad recKind {t}"
 
 private def wGuess (w : WBuf) (g : GuessEntry) : WBuf :=
-  wOption wNat64 (wNat64 (wNat64 (wNat64 w g.checker) g.arity) g.thm) g.comp?
+  wOptNat64 (wNat64 (wNat64 (wNat64 w g.checker) g.arity) g.thm) g.comp?
 
 private def rGuess (b : ByteArray) (off : Nat) : RRes GuessEntry :=
   match rNat64 b off with
@@ -711,22 +794,45 @@ private def rGuess (b : ByteArray) (off : Nat) : RRes GuessEntry :=
         | .err e => .err e
         | .ok comp? o4 => .ok { checker, arity, thm, comp? } o4
 
-private def wPair {α β : Type} (fa : WBuf → α → WBuf) (fb : WBuf → β → WBuf)
-    (w : WBuf) (p : α × β) : WBuf := fb (fa w p.1) p.2
-
 private def rPair {α β : Type} (fa : ByteArray → Nat → RRes α) (fb : ByteArray → Nat → RRes β)
     (b : ByteArray) (off : Nat) : RRes (α × β) :=
   match fa b off with
   | .err e => .err e
   | .ok a o1 => match fb b o1 with | .err e => .err e | .ok x o2 => .ok (a, x) o2
 
+private def wResolvePairsElems (w : WBuf) : List (Nat × Resolve) → WBuf
+  | [] => w
+  | (k, v) :: rest => wResolvePairsElems (wResolve (wNat64 w k) v) rest
+
+private def wRecKindPairsElems (w : WBuf) : List (Nat × RecKind) → WBuf
+  | [] => w
+  | (k, v) :: rest => wRecKindPairsElems (wRecKind (wNat64 w k) v) rest
+
+private def wNatPairElems (w : WBuf) : List (Nat × Nat) → WBuf
+  | [] => w
+  | (k, v) :: rest => wNatPairElems (wNat64 (wNat64 w k) v) rest
+
+private def wNatUnitKeysElems (w : WBuf) : List (Nat × Unit) → WBuf
+  | [] => w
+  | (k, _) :: rest => wNatUnitKeysElems (wNat64 w k) rest
+
+private def wGuessPairsElems (w : WBuf) : List (Nat × GuessEntry) → WBuf
+  | [] => w
+  | (k, v) :: rest => wGuessPairsElems (wGuess (wNat64 w k) v) rest
+
 private def wTable (w : WBuf) (t : Table) : WBuf :=
-  let w := wList (wPair wNat64 wResolve) w t.resolve.toList
-  let w := wList (wPair wNat64 wRecKind) w t.recKind.toList
-  let w := wList (wPair wNat64 wNat64) w t.lazy.toList
-  let w := wList wNat64 w (t.inline.toList.map Prod.fst)
-  let w := wList wNat64 w (t.opaqueByValue.toList.map Prod.fst)
-  wList (wPair wNat64 wGuess) w t.guess.toList
+  let resL := t.resolve.toList
+  let w := wResolvePairsElems (wNat64 w resL.length) resL
+  let rkL := t.recKind.toList
+  let w := wRecKindPairsElems (wNat64 w rkL.length) rkL
+  let lzL := t.lazy.toList
+  let w := wNatPairElems (wNat64 w lzL.length) lzL
+  let inlL := t.inline.toList
+  let w := wNatUnitKeysElems (wNat64 w inlL.length) inlL
+  let opqL := t.opaqueByValue.toList
+  let w := wNatUnitKeysElems (wNat64 w opqL.length) opqL
+  let gsL := t.guess.toList
+  wGuessPairsElems (wNat64 w gsL.length) gsL
 
 private def rTable (b : ByteArray) (fuel : Nat) (off : Nat) : RRes Table :=
   match rList (rPair rNat64 (rResolve · fuel ·)) b off with
@@ -755,32 +861,44 @@ private def rTable (b : ByteArray) (fuel : Nat) (off : Nat) : RRes Table :=
                 opaqueByValue := opq.foldl NatSet.insert .leaf
                 guess := NatMap.ofList gs } o6
 
+private def wPrimBigNatElems (w : WBuf) : List (PrimOp × Nat) → WBuf
+  | [] => w
+  | (op, n) :: rest => wPrimBigNatElems (wBigNat (wU8 w (primOpCode op)) n) rest
+
+private def wWidthBigNatElems (w : WBuf) : List (Width × Nat) → WBuf
+  | [] => w
+  | (wd, n) :: rest => wWidthBigNatElems (wBigNat (wU8 w (widthCode wd)) n) rest
+
+private def wWordOpBigNatElems (w : WBuf) : List ((Width × WordOp) × Nat) → WBuf
+  | [] => w
+  | ((wd, op), n) :: rest => wWordOpBigNatElems (wBigNat (wWordOp (wU8 w (widthCode wd)) op) n) rest
+
 def wPins (w : WBuf) (p : Pins) : WBuf :=
-  let w := wOption wBigNat w p.nat
-  let w := wOption wBigNat w p.natZero
-  let w := wOption wBigNat w p.natSucc
-  let w := wOption wBigNat w p.natRec
-  let w := wOption wBigNat w p.bool
-  let w := wOption wBigNat w p.boolTrue
-  let w := wOption wBigNat w p.boolFalse
-  let w := wOption wBigNat w p.eq
-  let w := wOption wBigNat w p.decIsFalse
-  let w := wOption wBigNat w p.decIsTrue
-  let w := wList (wPair (fun w op => w.push (primOpCode op)) wBigNat) w p.prims
-  let w := wList wBigNat w p.stdAxioms
-  let w := wList wBigNat w p.opaqueByValue
-  let w := wOption wBigNat w p.natLe
-  let w := wList (wPair (fun w wd => w.push (widthCode wd)) wBigNat) w p.wordTypes
-  let w := wList (wPair (fun w wd => w.push (widthCode wd)) wBigNat) w p.wordCtors
-  let w := wOption wBigNat w p.bitVecOfFin
-  let w := wOption wBigNat w p.finMk
-  let w := wList (wPair (wPair (fun w wd => w.push (widthCode wd)) wWordOp) wBigNat) w p.wordOps
-  let w := wOption wBigNat w p.arrayMk
-  let w := wOption wBigNat w p.listNil
-  let w := wOption wBigNat w p.listCons
-  let w := wOption wBigNat w p.prodMk
-  let w := wOption wBigNat w p.stringOfByteArray
-  wOption wBigNat w p.byteArrayMk
+  let w := wOptBigNat w p.nat
+  let w := wOptBigNat w p.natZero
+  let w := wOptBigNat w p.natSucc
+  let w := wOptBigNat w p.natRec
+  let w := wOptBigNat w p.bool
+  let w := wOptBigNat w p.boolTrue
+  let w := wOptBigNat w p.boolFalse
+  let w := wOptBigNat w p.eq
+  let w := wOptBigNat w p.decIsFalse
+  let w := wOptBigNat w p.decIsTrue
+  let w := wPrimBigNatElems (wNat64 w p.prims.length) p.prims
+  let w := wBigNatList w p.stdAxioms
+  let w := wBigNatList w p.opaqueByValue
+  let w := wOptBigNat w p.natLe
+  let w := wWidthBigNatElems (wNat64 w p.wordTypes.length) p.wordTypes
+  let w := wWidthBigNatElems (wNat64 w p.wordCtors.length) p.wordCtors
+  let w := wOptBigNat w p.bitVecOfFin
+  let w := wOptBigNat w p.finMk
+  let w := wWordOpBigNatElems (wNat64 w p.wordOps.length) p.wordOps
+  let w := wOptBigNat w p.arrayMk
+  let w := wOptBigNat w p.listNil
+  let w := wOptBigNat w p.listCons
+  let w := wOptBigNat w p.prodMk
+  let w := wOptBigNat w p.stringOfByteArray
+  wOptBigNat w p.byteArrayMk
 
 private def rPrimOp (b : ByteArray) (off : Nat) : RRes PrimOp :=
   match rU8 b off with
@@ -823,28 +941,32 @@ def rPins (b : ByteArray) (off : Nat) : RRes Pins :=
           prims, stdAxioms, opaqueByValue, natLe, wordTypes, wordCtors, bitVecOfFin, finMk,
           wordOps, arrayMk, listNil, listCons, prodMk, stringOfByteArray, byteArrayMk } o25
 
+private def wWidthNatElems (w : WBuf) : List (Width × Nat) → WBuf
+  | [] => w
+  | (wd, n) :: rest => wWidthNatElems (wNat64 (wU8 w (widthCode wd)) n) rest
+
 private def wKnown (w : WBuf) (k : Known) : WBuf :=
-  let w := wOption wNat64 w k.nat
-  let w := wOption wNat64 w k.natZero
-  let w := wOption wNat64 w k.natSucc
-  let w := wOption wNat64 w k.natRec
-  let w := wOption wNat64 w k.bool
-  let w := wOption wNat64 w k.boolTrue
-  let w := wOption wNat64 w k.boolFalse
-  let w := wOption wNat64 w k.eq
-  let w := wOption wNat64 w k.decIsFalse
-  let w := wOption wNat64 w k.decIsTrue
-  let w := wList (wPair (fun w wd => w.push (widthCode wd)) wNat64) w k.wordCtors
-  let w := wOption wNat64 w k.bitVecOfFin
-  let w := wOption wNat64 w k.finMk
-  let w := wOption wNat64 w k.arrayMk
-  let w := wOption wNat64 w k.listNil
-  let w := wOption wNat64 w k.listCons
-  let w := wOption wNat64 w k.prodMk
-  let w := wOption wNat64 w k.uint64
-  let w := wOption wNat64 w k.stringOfByteArray
-  let w := wOption wNat64 w k.byteArrayMk
-  let w := wOption wNat64 w k.uint8
+  let w := wOptNat64 w k.nat
+  let w := wOptNat64 w k.natZero
+  let w := wOptNat64 w k.natSucc
+  let w := wOptNat64 w k.natRec
+  let w := wOptNat64 w k.bool
+  let w := wOptNat64 w k.boolTrue
+  let w := wOptNat64 w k.boolFalse
+  let w := wOptNat64 w k.eq
+  let w := wOptNat64 w k.decIsFalse
+  let w := wOptNat64 w k.decIsTrue
+  let w := wWidthNatElems (wNat64 w k.wordCtors.length) k.wordCtors
+  let w := wOptNat64 w k.bitVecOfFin
+  let w := wOptNat64 w k.finMk
+  let w := wOptNat64 w k.arrayMk
+  let w := wOptNat64 w k.listNil
+  let w := wOptNat64 w k.listCons
+  let w := wOptNat64 w k.prodMk
+  let w := wOptNat64 w k.uint64
+  let w := wOptNat64 w k.stringOfByteArray
+  let w := wOptNat64 w k.byteArrayMk
+  let w := wOptNat64 w k.uint8
   wPins w k.pins
 
 private def rKnown (b : ByteArray) (off : Nat) : RRes Known :=
@@ -875,13 +997,23 @@ private def rKnown (b : ByteArray) (off : Nat) : RRes Known :=
           wordCtors, bitVecOfFin, finMk, arrayMk, listNil, listCons, prodMk, uint64,
           stringOfByteArray, byteArrayMk, uint8, pins } o22
 
+private def wConstPairElems (w : WBuf) : List (CId × ConstEntry) → WBuf
+  | [] => w
+  | p :: rest => wConstPairElems (wConstPair w p) rest
+
+private def wAddrNatElems (w : WBuf) : List (Address × Nat) → WBuf
+  | [] => w
+  | (a, n) :: rest => wAddrNatElems (wNat64 (wAddr w a) n) rest
+
 private def wSrcProgram (w : WBuf) (p : IxCC.Src.Program) : WBuf :=
-  let w := wList wConstPair w p.consts.toList
+  let csL := p.consts.toList
+  let w := wConstPairElems (wNat64 w csL.length) csL
   let w := wNat64 w p.size
   let w := wTable w p.table
-  let w := wList (wPair wAddr wNat64) w p.roots
+  let w := wAddrNatElems (wNat64 w p.roots.length) p.roots
   let w := wKnown w p.known
-  wList wNat64 w (p.byStatement.toList.map Prod.fst)
+  let bysL := p.byStatement.toList
+  wNatUnitKeysElems (wNat64 w bysL.length) bysL
 
 private def rSrcProgram (b : ByteArray) (fuel : Nat) (off : Nat) : RRes IxCC.Src.Program :=
   match rList (rConstPair · fuel ·) b off with
@@ -903,13 +1035,13 @@ private def propKindOfCode : UInt8 → Option ProposalKind
   | 5 => some .word | 6 => some .array | 7 => some .limb | 8 => some .guess | _ => none
 
 def wProposal (w : WBuf) (pr : Proposal) : WBuf :=
-  let w := wAddr (w.push (propKindCode pr.kind)) pr.subject
-  let w := wOption wAddr w pr.theorem?
-  let w := wOption wAddr w pr.target?
-  let w := wOption wNat64 w pr.arity?
-  let w := wOption wAddr w pr.checker?
-  let w := wOption wAddr w pr.comp?
-  wOption wString w pr.name?
+  let w := wAddr (wU8 w (propKindCode pr.kind)) pr.subject
+  let w := wOptAddr w pr.theorem?
+  let w := wOptAddr w pr.target?
+  let w := wOptNat64 w pr.arity?
+  let w := wOptAddr w pr.checker?
+  let w := wOptAddr w pr.comp?
+  wOptString w pr.name?
 
 def rProposal (b : ByteArray) (off : Nat) : RRes Proposal :=
   match rU8 b off with
@@ -957,26 +1089,52 @@ private def rFieldClass (b : ByteArray) (off : Nat) : RRes FieldClass :=
   | .ok 2 o => .ok .type o
   | .ok t _ => .err s!"src: bad fieldClass {t}"
 
+private def wRelListElems (w : WBuf) : List Rel → WBuf
+  | [] => w
+  | r :: rest => wRelListElems (wRel w r) rest
+
 private def wConstRel (w : WBuf) (cr : ConstRel) : WBuf :=
-  wList wRel (wRel w cr.result) cr.params
+  wRelListElems (wNat64 (wRel w cr.result) cr.params.length) cr.params
 
 private def rConstRel (b : ByteArray) (off : Nat) : RRes ConstRel :=
   match rRel b off with
   | .err e => .err e
   | .ok result o1 => match rList rRel b o1 with | .err e => .err e | .ok params o2 => .ok { result, params } o2
 
+private def wFieldClassListElems (w : WBuf) : List FieldClass → WBuf
+  | [] => w
+  | fc :: rest => wFieldClassListElems (wFieldClass w fc) rest
+
 private def wCtorRel (w : WBuf) (cr : CtorRel) : WBuf :=
-  wList wFieldClass w cr.fields
+  wFieldClassListElems (wNat64 w cr.fields.length) cr.fields
 
 private def rCtorRel (b : ByteArray) (off : Nat) : RRes CtorRel :=
   match rList rFieldClass b off with | .err e => .err e | .ok fields o1 => .ok { fields } o1
 
+private def wTermKeyListElems (w : WBuf) : List TermKey → WBuf
+  | [] => w
+  | tk :: rest => wTermKeyListElems (wTermKey w tk) rest
+
+private def wInstanceElems (w : WBuf) : List (Nat × List Bool) → WBuf
+  | [] => w
+  | (c, bs) :: rest => wInstanceElems (wBoolList (wNat64 w c) bs) rest
+
+private def wConstRelPairsElems (w : WBuf) : List (Nat × ConstRel) → WBuf
+  | [] => w
+  | (c, cr) :: rest => wConstRelPairsElems (wConstRel (wNat64 w c) cr) rest
+
+private def wCtorRelPairsElems (w : WBuf) : List (Nat × CtorRel) → WBuf
+  | [] => w
+  | (c, cr) :: rest => wCtorRelPairsElems (wCtorRel (wNat64 w c) cr) rest
+
 private def wChecked (w : WBuf) (ch : Checked) : WBuf :=
-  let w := wList wTermKey w ch.keys
-  let w := wList wNat64 w ch.reached
-  let w := wList (wPair wNat64 (wList wBool)) w ch.instances
-  let w := wList (wPair wNat64 wConstRel) w ch.consts.toList
-  wList (wPair wNat64 wCtorRel) w ch.ctors.toList
+  let w := wTermKeyListElems (wNat64 w ch.keys.length) ch.keys
+  let w := wNat64List w ch.reached
+  let w := wInstanceElems (wNat64 w ch.instances.length) ch.instances
+  let csL := ch.consts.toList
+  let w := wConstRelPairsElems (wNat64 w csL.length) csL
+  let ctL := ch.ctors.toList
+  wCtorRelPairsElems (wNat64 w ctL.length) ctL
 
 private def rChecked (b : ByteArray) (off : Nat) : RRes Checked :=
   match rList rTermKey b off with
@@ -988,7 +1146,30 @@ private def rChecked (b : ByteArray) (off : Nat) : RRes Checked :=
     .ok { keys, reached, instances, consts := NatMap.ofList consts, ctors := NatMap.ofList ctors } o5
 
 private def wDiag (w : WBuf) (d : Option IxCC.Lam.Prim × String) : WBuf :=
-  wString (wOption wPrim w d.1) d.2
+  wString (wOptPrim w d.1) d.2
+
+private def wDiagListElems (w : WBuf) : List (Option IxCC.Lam.Prim × String) → WBuf
+  | [] => w
+  | d :: rest => wDiagListElems (wDiag w d) rest
+
+private def wArrayOpNatElems (w : WBuf) : List (ArrayOp × Nat) → WBuf
+  | [] => w
+  | (op, n) :: rest => wArrayOpNatElems (wNat64 (wU8 w (arrayOpCode op)) n) rest
+
+private def wAddrPairArrLoop (arr : Array (Address × Address)) : Nat → Nat → WBuf → WBuf
+  | 0, _, w => w
+  | rem + 1, i, w =>
+    if h : i < arr.size then
+      let p := arr[i]
+      wAddrPairArrLoop arr rem (i + 1) (wAddr (wAddr w p.1) p.2)
+    else w
+
+private def wProposalArrLoop (arr : Array Proposal) : Nat → Nat → WBuf → WBuf
+  | 0, _, w => w
+  | rem + 1, i, w =>
+    if h : i < arr.size then
+      wProposalArrLoop arr rem (i + 1) (wProposal w arr[i])
+    else w
 
 private def rDiag (b : ByteArray) (off : Nat) : RRes (Option IxCC.Lam.Prim × String) :=
   match rOption rPrim b off with
@@ -1005,13 +1186,13 @@ def encodeIngressOut (o : IngressOut) : ByteArray :=
   let w := wU8 w o.cmd
   let w := wU8 w o.flags
   let w := wBytes w o.packTail
-  let w := wList wString w o.names
+  let w := wStringList w o.names
   let w := wNat64 w o.nUser
-  let w := wList wPrim w o.natEntries
-  let w := wList wDiag w o.natDiags
-  let w := wList (wPair (fun w op => w.push (arrayOpCode op)) wNat64) w o.natRepEqns
-  let w := wArray (wPair wAddr wAddr) w o.natCands
-  let w := wArray wProposal w o.proposals
+  let w := wPrimList w o.natEntries
+  let w := wDiagListElems (wNat64 w o.natDiags.length) o.natDiags
+  let w := wArrayOpNatElems (wNat64 w o.natRepEqns.length) o.natRepEqns
+  let w := wAddrPairArrLoop o.natCands o.natCands.size 0 (wNat64 w o.natCands.size)
+  let w := wProposalArrLoop o.proposals o.proposals.size 0 (wNat64 w o.proposals.size)
   wSrcProgram w o.program
 
 def decodeIngressOut (b : ByteArray) : Except String IngressOut :=
@@ -1036,10 +1217,10 @@ def encodeSrcCheckedOut (o : SrcCheckedOut) : ByteArray :=
   let w := wU8 w o.cmd
   let w := wU8 w o.flags
   let w := wBytes w o.packTail
-  let w := wList wString w o.names
+  let w := wStringList w o.names
   let w := wNat64 w o.nUser
-  let w := wList wPrim w o.natEntries
-  let w := wList wDiag w o.natDiags
+  let w := wPrimList w o.natEntries
+  let w := wDiagListElems (wNat64 w o.natDiags.length) o.natDiags
   let w := wNat64 w o.reachedCount
   let w := wSrcProgram w o.program
   wChecked w o.checked

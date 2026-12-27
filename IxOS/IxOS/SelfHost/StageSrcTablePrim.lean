@@ -120,9 +120,9 @@ private def limbLoop (cfg : Config) (p : Program) (index : AddrMap CId) :
         | _, _ => res
     limbLoop cfg p index rest res'
 
-private def handleSrcTablePrim (req : ByteArray) : Except (UInt8 × String) (String × ByteArray) :=
+def stageSrcTablePrimRun (req : ByteArray) : ByteArray :=
   match decodeIngressOut req with
-  | .error e => .error (2, e)
+  | .error e => encodeError 2 e
   | .ok inp =>
     let cfg : Config := { autoArrays := true, nativeArrays := true }
     let p := inp.program
@@ -144,11 +144,6 @@ private def handleSrcTablePrim (req : ByteArray) : Except (UInt8 × String) (Str
     let p' := { p with table := { p.table with resolve := r6 } }
     let out : IngressOut := { inp with program := p' }
     let payload := encodeIngressOut out
-    .ok (s!"srcTablePrim: resolved={r6.toList.length} wire={payload.size}B", payload)
-
-def stageSrcTablePrimRun (req : ByteArray) : ByteArray :=
-  match handleSrcTablePrim req with
-  | .ok (msg, payload) => encodeResponse 0 msg payload
-  | .error (code, msg) => encodeResponse code msg ByteArray.empty
+    encodeResponse 0 s!"srcTablePrim: resolved={r6.toList.length} wire={payload.size}B" payload
 
 end IxOS.SelfHost.StageSrcTablePrim

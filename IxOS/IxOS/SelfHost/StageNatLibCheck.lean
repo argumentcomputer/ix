@@ -64,15 +64,15 @@ private def libraryProposalsClean (p : IxCC.Src.Program) (L : IxCC.Src.NatSet)
       | (prop, some (some (c, ty))) =>
         if own.all fun (d, ty') => d != c || ty'.eqv ty then some prop else none).toArray
 
-private def handleNatLibCheck (req : ByteArray) : Except (UInt8 × String) (String × ByteArray) :=
+def stageNatLibCheckRun (req : ByteArray) : ByteArray :=
   match decodeIngressOut req with
-  | .error e => .error (2, e)
+  | .error e => encodeError 2 e
   | .ok inp =>
     let plainRcOnly := (inp.flags &&& 0x08) != 0
     if plainRcOnly || inp.natCands.isEmpty then
       let out : IngressOut := { inp with natCands := #[] }
       let payload := encodeIngressOut out
-      .ok (s!"natLibCheck: skipped wire={payload.size}B", payload)
+      encodeResponse 0 s!"natLibCheck: skipped wire={payload.size}B" payload
     else
       let needed? : Option (List IxCC.Lam.Prim) :=
         IxCC.Recheck.NatLib.neededOps? inp.program inp.proposals
@@ -80,7 +80,7 @@ private def handleNatLibCheck (req : ByteArray) : Except (UInt8 × String) (Stri
       if skipAll then
         let out : IngressOut := { inp with natCands := #[], natRepEqns := [] }
         let payload := encodeIngressOut out
-        .ok (s!"natLibCheck: needed=0 wire={payload.size}B", payload)
+        encodeResponse 0 s!"natLibCheck: needed=0 wire={payload.size}B" payload
       else
         let chk := IxCC.Recheck.NatLib.check inp.program inp.natCands.toList
         let entries0 : List IxCC.Recheck.NatLib.Entry := chk.1
@@ -92,7 +92,7 @@ private def handleNatLibCheck (req : ByteArray) : Except (UInt8 × String) (Stri
           let out : IngressOut :=
             { inp with natCands := #[], natEntries := [], natDiags := diags }
           let payload := encodeIngressOut out
-          .ok (s!"natLibCheck: entries=0 wire={payload.size}B", payload)
+          encodeResponse 0 s!"natLibCheck: entries=0 wire={payload.size}B" payload
         else
           let proposals2 := libraryProposalsClean inp.program
             (IxCC.Recheck.NatLib.libraryOf inp.program entries) inp.proposals
@@ -105,11 +105,6 @@ private def handleNatLibCheck (req : ByteArray) : Except (UInt8 × String) (Stri
               proposals := proposals2
               program := p3 }
           let payload := encodeIngressOut out
-          .ok (s!"natLibCheck: entries={entries.length} wire={payload.size}B", payload)
-
-def stageNatLibCheckRun (req : ByteArray) : ByteArray :=
-  match handleNatLibCheck req with
-  | .ok (msg, payload) => encodeResponse 0 msg payload
-  | .error (code, msg) => encodeResponse code msg ByteArray.empty
+          encodeResponse 0 s!"natLibCheck: entries={entries.length} wire={payload.size}B" payload
 
 end IxOS.SelfHost.StageNatLibCheck

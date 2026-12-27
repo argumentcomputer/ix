@@ -19,19 +19,19 @@ open IxOS.SelfHost.WireBuf
 open IxOS.SelfHost.SrcCodec
 open IxOS.SelfHost.RelAnnotate
 
-private def handleSrcRel (req : ByteArray) : Except (UInt8 × String) (String × ByteArray) :=
+def stageSrcRelRun (req : ByteArray) : ByteArray :=
   match decodeIngressOut req with
-  | .error e => .error (2, e)
+  | .error e => encodeError 2 e
   | .ok inp =>
     let (pAnn, ann) := annotateProgram inp.program
     match IxCC.Src.Relevance.check pAnn ann with
     | .error errs =>
-      .error (1, s!"relevance: {"; ".intercalate (errs.toList.take 6 |>.map (·.render pAnn))}")
+      encodeError 1 s!"relevance: {"; ".intercalate (errs.toList.take 6 |>.map (·.render pAnn))}"
     | .ok checked =>
       let pLazy := IxCC.Src.Lazify.run pAnn checked.keys
       match IxCC.Src.admit pLazy (fun _ => none) { maxConsts := 1 <<< 16, maxNodes := 1 <<< 24 } with
       | .error diags =>
-        .error (1, s!"admit: {"; ".intercalate (diags.toList.take 6 |>.map (·.render))}")
+        encodeError 1 s!"admit: {"; ".intercalate (diags.toList.take 6 |>.map (·.render))}"
       | .ok adm =>
         let out : SrcCheckedOut :=
           { cmd := inp.cmd
@@ -45,11 +45,6 @@ private def handleSrcRel (req : ByteArray) : Except (UInt8 × String) (String ×
             program := pLazy
             checked }
         let payload := encodeSrcCheckedOut out
-        .ok (s!"srcRel: reached={adm.reached.size} wire={payload.size}B", payload)
-
-def stageSrcRelRun (req : ByteArray) : ByteArray :=
-  match handleSrcRel req with
-  | .ok (msg, payload) => encodeResponse 0 msg payload
-  | .error (code, msg) => encodeResponse code msg ByteArray.empty
+        encodeResponse 0 s!"srcRel: reached={adm.reached.size} wire={payload.size}B" payload
 
 end IxOS.SelfHost.StageSrcRel

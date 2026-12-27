@@ -201,9 +201,9 @@ private def natRepMissingClean (p : Program) (es : List (ArrayOp × Nat)) : List
       absent .toLimbs "IxCC.NatRep.toLimbs_zero_eqn" ++
       absent .ofLimbs "IxCC.NatRep.ofLimbs_nil_eqn"
 
-private def handleSrcTableEqn (req : ByteArray) : Except (UInt8 × String) (String × ByteArray) :=
+def stageSrcTableEqnRun (req : ByteArray) : ByteArray :=
   match decodeIngressOut req with
-  | .error e => .error (2, e)
+  | .error e => encodeError 2 e
   | .ok inp =>
     let cfg : Config := { autoArrays := true, nativeArrays := true }
     let p := inp.program
@@ -239,15 +239,10 @@ private def handleSrcTableEqn (req : ByteArray) : Except (UInt8 × String) (Stri
       if inp.natEntries.isEmpty then []
       else natRepMissingClean p' inp.natRepEqns
     if !missingRep.isEmpty then
-      .error (1, s!"natlib.rep: missing {", ".intercalate missingRep}")
+      encodeError 1 s!"natlib.rep: missing {", ".intercalate missingRep}"
     else
       let out : IngressOut := { inp with proposals := #[], natRepEqns := [], program := p' }
       let payload := encodeIngressOut out
-      .ok (s!"srcTableEqn: resolved={r5.toList.length} wire={payload.size}B", payload)
-
-def stageSrcTableEqnRun (req : ByteArray) : ByteArray :=
-  match handleSrcTableEqn req with
-  | .ok (msg, payload) => encodeResponse 0 msg payload
-  | .error (code, msg) => encodeResponse code msg ByteArray.empty
+      encodeResponse 0 s!"srcTableEqn: resolved={r5.toList.length} wire={payload.size}B" payload
 
 end IxOS.SelfHost.StageSrcTableEqn
