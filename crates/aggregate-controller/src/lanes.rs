@@ -63,7 +63,8 @@ use crate::discharge::{
   load_binding, verify_and_persist_discharge,
 };
 use crate::plan::{
-  FoldPolicy, PlanOp, SlotSpec, build_specs, reshape_top_levels_by_cost,
+  FoldPolicy, PlanChildren, PlanOp, SlotSpec, build_specs,
+  reshape_top_levels_by_cost,
 };
 use crate::prepare::{PreparedRun, prepare_run, validate_root_statement};
 use crate::protocol::ChildKind;
@@ -129,7 +130,11 @@ impl Config {
       lanes,
       max_ram_bytes,
       exec_jobs,
-      fold: FoldPolicy { structural_above, direct_joins: true },
+      fold: FoldPolicy {
+        structural_above,
+        direct_joins: true,
+        quad_joins: None,
+      },
       use_cache: true,
       use_index: true,
       fresh: false,
@@ -647,7 +652,7 @@ fn post_prove_loop<B: Backend>(
 /// execution slightly earlier than `claim 0`).
 struct ProvePriority {
   leaf_slot: Vec<usize>,
-  sibling_slot: Vec<Option<usize>>,
+  siblings: Vec<PlanChildren>,
   parent_level: Vec<usize>,
   slot_level: Vec<usize>,
   started_or_done: Vec<AtomicBool>,
@@ -661,21 +666,31 @@ impl ProvePriority {
     initially_done: &[bool],
   ) -> Self {
     let count = ops.len();
-    let mut sibling_slot = vec![None; count];
+    let mut siblings = vec![PlanChildren::empty(); count];
     let mut parent_level = vec![usize::MAX; count];
     for (slot, op) in ops.iter().enumerate() {
-      if let PlanOp::Join(left, right) = *op {
-        sibling_slot[left] = Some(right);
-        sibling_slot[right] = Some(left);
-        parent_level[left] = slot_level[slot];
-        parent_level[right] = slot_level[slot];
+      let children = op.children();
+      if children.is_empty() {
+        continue;
+      }
+      for (pos, &child) in children.iter().enumerate() {
+        parent_level[child] = slot_level[slot];
+        let mut sibs = [0usize; 4];
+        let mut len = 0usize;
+        for (other_pos, &other) in children.iter().enumerate() {
+          if other_pos != pos {
+            sibs[len] = other;
+            len += 1;
+          }
+        }
+        siblings[child] = PlanChildren::from_slice(&sibs[..len]);
       }
     }
     let started_or_done =
       initially_done.iter().map(|&done| AtomicBool::new(done)).collect();
     Self {
       leaf_slot: leaf_slot.to_vec(),
-      sibling_slot,
+      siblings,
       parent_level,
       slot_level: slot_level.to_vec(),
       started_or_done,
@@ -698,6 +713,18 @@ impl ProvePriority {
     }
   }
 
+  fn missing_siblings(&self, slot: usize) -> u8 {
+    let sibs = self.siblings.get(slot).copied().unwrap_or(PlanChildren::empty());
+    if sibs.is_empty() {
+      return 1;
+    }
+    let missing = sibs
+      .iter()
+      .filter(|&&sib| !self.started_or_done[sib].load(Ordering::Acquire))
+      .count();
+    u8::try_from(missing).unwrap_or(u8::MAX)
+  }
+
   /// Lower key means higher proving priority within the item's queue tier
   /// (`priority` for claims, `ordinary` for joins/root); ties keep FIFO order.
   fn key_for(&self, work: Work) -> (u8, usize) {
@@ -706,17 +733,11 @@ impl ProvePriority {
         let Some(&slot) = self.leaf_slot.get(shard) else {
           return (1, usize::MAX);
         };
-        let sibling_ready = self.sibling_slot[slot]
-          .is_some_and(|sib| self.started_or_done[sib].load(Ordering::Acquire));
-        (u8::from(!sibling_ready), self.parent_level[slot])
+        (self.missing_siblings(slot), self.parent_level[slot])
       },
       Work::Join(slot) => {
-        let sibling_ready =
-          self.sibling_slot.get(slot).copied().flatten().is_some_and(|sib| {
-            self.started_or_done[sib].load(Ordering::Acquire)
-          });
         let level = self.slot_level.get(slot).copied().unwrap_or(0);
-        (u8::from(!sibling_ready), usize::MAX - level)
+        (self.missing_siblings(slot), usize::MAX - level)
       },
       Work::Root => (0, 0),
     }
@@ -1483,15 +1504,18 @@ fn slot_levels(ops: &[PlanOp]) -> Vec<usize> {
   for (index, op) in ops.iter().enumerate() {
     levels[index] = match *op {
       PlanOp::Leaf(_) => 0,
-      PlanOp::Join(left, right) => 1 + levels[left].max(levels[right]),
+      other => {
+        1 + other.children().iter().map(|&c| levels[c]).max().unwrap_or(0)
+      },
     };
   }
   levels
 }
 
 /// Orders un-done leaf claims for dispatch:
-/// 1. Groups sibling leaves sharing a direct parent join so sibling pairs
-///    finish close together and unlock their level-1 join immediately.
+/// 1. Groups sibling leaves sharing a direct parent join (binary or quad) so
+///    sibling groups finish close together and unlock their level-1 join
+///    immediately.
 /// 2. Places the sibling group containing the globally smallest predicted
 ///    claim FIRST (lightest leaf first) to minimize cold-start latency before
 ///    GPU proving begins.
@@ -1507,11 +1531,8 @@ fn order_claim_queue(
   let shards = claim_done.len();
   let mut parent_by_shard = vec![None; shards];
   for (slot, op) in ops.iter().enumerate() {
-    if let PlanOp::Join(left, right) = *op {
-      if let PlanOp::Leaf(shard) = ops[left] {
-        parent_by_shard[shard] = Some(slot);
-      }
-      if let PlanOp::Leaf(shard) = ops[right] {
+    for &child in op.children().iter() {
+      if let PlanOp::Leaf(shard) = ops[child] {
         parent_by_shard[shard] = Some(slot);
       }
     }
@@ -1732,8 +1753,7 @@ struct Pass<B: Backend> {
   prepared: PreparedRun,
   specs: Vec<SlotSpec<B::Claim>>,
   root_slot: usize,
-  root_left: usize,
-  root_right: usize,
+  root_children: PlanChildren,
   /// The plan slot holding each manifest shard's claim.
   leaf_slot: Vec<usize>,
   /// Tree height of each plan slot (0 for leaves, 1 + max child height for
@@ -1811,17 +1831,29 @@ fn plan_pass<B: Backend>(
         .into(),
     );
   }
-  let specs = build_specs(&prepared, backend, cfg.fold)?;
+  let fold = cfg.fold.resolve(backend.supports_quad_joins())?;
+  let specs = build_specs(&prepared, backend, fold)?;
   let root_slot = specs.len().checked_sub(1).ok_or("empty plan")?;
-  let (root_left, root_right) = match specs[root_slot].op {
-    PlanOp::Join(left, right) => (left, right),
-    PlanOp::Leaf(_) if cfg.claims_only => (usize::MAX, usize::MAX),
-    PlanOp::Leaf(_) => {
-      return Err(
-        "the manifest has one shard; there is nothing to join".into(),
-      );
-    },
-  };
+  let root_children = specs[root_slot].op.children();
+  if root_children.is_empty() && !cfg.claims_only {
+    return Err(
+      "the manifest has one shard; there is nothing to join".into(),
+    );
+  }
+  let quad_joins = specs
+    .iter()
+    .filter(|spec| matches!(spec.op, PlanOp::QuadJoin(_)))
+    .count();
+  let binary_joins = specs
+    .iter()
+    .filter(|spec| matches!(spec.op, PlanOp::Join(..)))
+    .count();
+  if quad_joins > 0 {
+    say(&format!(
+      "quad-arity tree schedule ({}): {quad_joins} quad joins + {binary_joins} binary joins",
+      fold.quad_joins.unwrap_or_default().as_str()
+    ));
+  }
   let mut leaf_slot = vec![usize::MAX; prepared.shards.len()];
   for (index, spec) in specs.iter().enumerate() {
     if let PlanOp::Leaf(shard) = spec.op {
@@ -1956,8 +1988,7 @@ fn plan_pass<B: Backend>(
     prepared,
     specs,
     root_slot,
-    root_left,
-    root_right,
+    root_children,
     leaf_slot,
     slot_level,
     owned,
@@ -2034,19 +2065,13 @@ fn resume_pass<B: Backend>(
       proof_address: Some(address),
       claims_bytes: backend.claims_bytes(&spec.outer_claim),
     }));
-    let mut stack = match spec.op {
-      PlanOp::Join(l, r) => vec![l, r],
-      PlanOp::Leaf(_) => Vec::new(),
-    };
+    let mut stack = spec.op.children().to_vec();
     while let Some(slot) = stack.pop() {
       if retired[slot] {
         continue;
       }
       retired[slot] = true;
-      if let PlanOp::Join(l, r) = pass.specs[slot].op {
-        stack.push(l);
-        stack.push(r);
-      }
+      stack.extend(pass.specs[slot].op.children().iter().copied());
     }
   }
   // Indexed claim proofs stand in for their claims. A claim retired under
@@ -2257,15 +2282,15 @@ impl<'a, B: Backend> Scheduler<'a, B> {
     }
     (0..pass.root_slot)
       .filter(|&index| {
-        !self.retired[index]
-          && self.slots[index].is_none()
-          && !self.dispatched.contains(&index)
-          && match pass.specs[index].op {
-            PlanOp::Join(l, r) => {
-              self.slots[l].is_some() && self.slots[r].is_some()
-            },
-            PlanOp::Leaf(_) => false,
-          }
+        if self.retired[index]
+          || self.slots[index].is_some()
+          || self.dispatched.contains(&index)
+        {
+          return false;
+        }
+        let children = pass.specs[index].op.children();
+        !children.is_empty()
+          && children.iter().all(|&child| self.slots[child].is_some())
       })
       .max_by_key(|&index| (pass.slot_level[index], Reverse(index)))
   }
@@ -2298,20 +2323,20 @@ impl<'a, B: Backend> Scheduler<'a, B> {
     let all_claims_done = self.claim_done.iter().all(|d| *d);
     let ready_join = (0..pass.root_slot)
       .filter(|&index| {
-        !self.retired[index]
-          && self.slots[index].is_none()
-          && !self.dispatched.contains(&index)
-          && match pass.specs[index].op {
-            PlanOp::Join(l, r) => {
-              self.slots[l].is_some() && self.slots[r].is_some()
-            },
-            PlanOp::Leaf(_) => false,
-          }
+        if self.retired[index]
+          || self.slots[index].is_some()
+          || self.dispatched.contains(&index)
+        {
+          return false;
+        }
+        let children = pass.specs[index].op.children();
+        !children.is_empty()
+          && children.iter().all(|&child| self.slots[child].is_some())
       })
       .max_by_key(|&index| (pass.slot_level[index], Reverse(index)));
     let root_ready = !self.root_dispatched
-      && self.slots[pass.root_left].is_some()
-      && self.slots[pass.root_right].is_some();
+      && !pass.root_children.is_empty()
+      && pass.root_children.iter().all(|&child| self.slots[child].is_some());
     select_next_work(ScheduleState {
       claims_only: pass.claims_only,
       next_claim,
@@ -2327,39 +2352,36 @@ impl<'a, B: Backend> Scheduler<'a, B> {
   }
 
   /// The plan slots `work` joins.
-  fn inputs(&self, work: Work) -> Option<(usize, usize)> {
+  fn inputs(&self, work: Work) -> PlanChildren {
     match work {
-      Work::Claim(_) => None,
-      Work::Join(slot) => {
-        let PlanOp::Join(l, r) = self.pass.specs[slot].op else {
-          unreachable!()
-        };
-        Some((l, r))
-      },
-      Work::Root => Some((self.pass.root_left, self.pass.root_right)),
+      Work::Claim(_) => PlanChildren::empty(),
+      Work::Join(slot) => self.pass.specs[slot].op.children(),
+      Work::Root => self.pass.root_children,
     }
   }
 
   /// The proven inputs `work` joins.
   fn children(&self, work: Work) -> Vec<Arc<BackendSlot<B>>> {
-    let Some((l, r)) = self.inputs(work) else { return Vec::new() };
-    vec![self.slots[l].clone().unwrap(), self.slots[r].clone().unwrap()]
+    self
+      .inputs(work)
+      .iter()
+      .map(|&child| self.slots[child].clone().unwrap())
+      .collect()
   }
 
   /// Whether `work` is an aggregation with at least one leaf claim input.
   fn has_leaf_input(&self, work: Work) -> bool {
-    let Some((l, r)) = self.inputs(work) else {
-      return false;
-    };
-    matches!(self.pass.specs[l].op, PlanOp::Leaf(_))
-      || matches!(self.pass.specs[r].op, PlanOp::Leaf(_))
+    self
+      .inputs(work)
+      .iter()
+      .any(|&child| matches!(self.pass.specs[child].op, PlanOp::Leaf(_)))
   }
 
   /// The record `work` is admitted by, scaled by live actual/predicted
   /// calibration once enough samples have completed.
   fn predict(&self, work: Work) -> Prediction {
-    match (work, self.inputs(work)) {
-      (Work::Claim(shard), _) => {
+    match work {
+      Work::Claim(shard) => {
         let base = self.pass.claim_predictions[shard];
         if base.basis == Basis::Model {
           scale_prediction(base, self.admission.model_calibration_factor())
@@ -2367,10 +2389,15 @@ impl<'a, B: Backend> Scheduler<'a, B> {
           base
         }
       },
-      (_, Some((l, r))) => {
+      Work::Join(_) | Work::Root => {
+        let children = self.inputs(work);
+        let mut records = [None; 4];
+        for (slot_out, &child) in records.iter_mut().zip(children.iter()) {
+          *slot_out = self.slot_record[child];
+        }
         let base = aggregation_prediction(
           self.largest_aggregation,
-          [self.slot_record[l], self.slot_record[r]],
+          &records[..children.len()],
         );
         if base.basis == Basis::Inputs {
           let factor = if self.has_leaf_input(work) {
@@ -2383,7 +2410,6 @@ impl<'a, B: Backend> Scheduler<'a, B> {
           base
         }
       },
-      (_, None) => unreachable!("an aggregation has inputs"),
     }
   }
 
@@ -2603,11 +2629,16 @@ impl<'a, B: Backend> Scheduler<'a, B> {
           Work::Join(slot) => slot,
           _ => self.pass.root_slot,
         };
-        if let Some((l, r)) = self.inputs(work)
-          && let (Some(lb), Some(rb)) =
-            (self.slot_record[l], self.slot_record[r])
+        let inputs = self.inputs(work);
+        if !inputs.is_empty()
+          && inputs.iter().all(|&child| self.slot_record[child].is_some())
         {
-          let pair = (lb.max(rb), bytes);
+          let max_in = inputs
+            .iter()
+            .filter_map(|&child| self.slot_record[child])
+            .max()
+            .unwrap_or(0);
+          let pair = (max_in, bytes);
           if self.has_leaf_input(work) {
             self.admission.leaf_aggr_inputs.push(pair);
           } else {

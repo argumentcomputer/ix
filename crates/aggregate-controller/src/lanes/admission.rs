@@ -202,24 +202,20 @@ pub(crate) fn scale_prediction(
   }
 }
 
-/// An aggregation's predicted record: the larger of its two inputs'
-/// records when both were measured in this run, otherwise the largest
-/// aggregation record measured so far, otherwise
-/// [`AGGREGATION_RECORD_BYTES`]. Over the 54 aggregations of the 2026-11-04
-/// Mathlib run the larger input fell short 3 times, by at most 9.2 GiB (the
-/// root, 32.2 GiB, joined inputs of 23.0 and 22.6 GiB), within the
-/// overshoot buffer; the largest aggregation so far overcharged the median
-/// aggregation by 1.6x.
+/// An aggregation's predicted record: the largest of its inputs' records when
+/// every input was measured in this run, otherwise the largest aggregation
+/// record measured so far, otherwise [`AGGREGATION_RECORD_BYTES`].
 pub(crate) fn aggregation_prediction(
   largest: Option<usize>,
-  inputs: [Option<usize>; 2],
+  inputs: &[Option<usize>],
 ) -> Prediction {
-  match (inputs, largest) {
-    ([Some(left), Some(right)], _) => {
-      Prediction { bytes: left.max(right), basis: Basis::Inputs }
-    },
-    (_, Some(bytes)) => Prediction { bytes, basis: Basis::Observed },
-    (_, None) => {
+  if !inputs.is_empty() && inputs.iter().all(Option::is_some) {
+    let max_input = inputs.iter().flatten().copied().max().unwrap_or(0);
+    return Prediction { bytes: max_input, basis: Basis::Inputs };
+  }
+  match largest {
+    Some(bytes) => Prediction { bytes, basis: Basis::Observed },
+    None => {
       Prediction { bytes: AGGREGATION_RECORD_BYTES, basis: Basis::Constant }
     },
   }
@@ -297,7 +293,7 @@ impl AdmissionStats {
   /// Live multiplier for remaining `Basis::Inputs` internal aggregation
   /// charges once enough internal joins have completed.
   pub(crate) fn aggr_input_calibration_factor(&self) -> Option<f64> {
-    live_calibration_factor(&self.aggr_inputs, 0.45, 1.25)
+    live_calibration_factor(&self.aggr_inputs, 0.45, 2.5)
   }
 
   /// Live multiplier for remaining `Basis::Inputs` leaf-bearing aggregation

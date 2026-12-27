@@ -22,8 +22,10 @@ use ix_common::address::Address;
 use rustc_hash::FxHashMap;
 
 use crate::{
-  advice::{advice_trees, path_payload},
-  protocol::{ChildKind, discharge_shape_code},
+  advice::{
+    advice_trees, advice_trees_quad, path_payload, quad_structural_path_advice,
+  },
+  protocol::{ChildKind, discharge_shape_code, quad_shape_code},
   statement::{CanonicalTree, Statement, merge_optional_sets},
 };
 
@@ -99,6 +101,16 @@ impl<'a> Streams<'a> {
   /// A pair fold's output claim.
   pub fn output_claim(&mut self, bytes: &'a [u8]) {
     self.extend(2, vec![2], bytes);
+  }
+
+  /// A quad fold's child-kind vector on Channel 6 key 1 (`[k0, k1, k2, k3]`).
+  pub fn quad_kinds(&mut self, kinds: [ChildKind; 4]) {
+    self.extend(6, vec![1], kinds.map(ChildKind::code).to_vec());
+  }
+
+  /// A quad fold's output claim on Channel 2 key 4 (`AggregationV7::aggr_quad*`).
+  pub fn quad_output_claim(&mut self, bytes: &'a [u8]) {
+    self.extend(2, vec![4], bytes);
   }
 
   /// A preimage keyed by its packed digest.
@@ -271,6 +283,71 @@ pub fn pair_with_mode<'a>(
         None
       };
       streams.extend(6, address_key(&candidate), path_payload(path.as_ref())?);
+    }
+  }
+  Ok(streams)
+}
+
+/// Shapes 19 (flat) and 20 (structural): four children folded into `output`
+/// (`AggregationV7::aggr_quad_v7` / `aggr_quad_structural_v7`), with dynamic
+/// `kind = 0` verifying key layout.
+pub fn quad<'a>(
+  keys: Keys<'a>,
+  children: [Child<'a>; 4],
+  output: &'a Statement,
+  structural: bool,
+  owner_by_address: &FxHashMap<Address, usize>,
+) -> Result<Streams<'a>, String> {
+  quad_with_mode(
+    keys,
+    IxvmVkMode::Dynamic,
+    children,
+    output,
+    structural,
+    owner_by_address,
+  )
+}
+
+/// Shapes 19 (flat) and 20 (structural) with explicit `kind = 0` VK mode.
+///
+/// Emits:
+/// - Ch 3 key `[0]`: `keys.allowed` (144 B)
+/// - Ch 6 key `[0]`: `[19]` (flat) or `[20]` (structural)
+/// - Ch 6 key `[1]`: `[k0, k1, k2, k3]` (`ChildKind::code`)
+/// - Ch 0/1/2 for child slots `0..4` (omitting Ch 1 key `[0]` under
+///   [`IxvmVkMode::FixedInCircuit`])
+/// - Ch 2 key `[4]`: `output.claim_bytes`
+/// - Ch 4 preimages for all 4 children
+/// - Ch 5 canonical trees in `aggr_quad*_v7` order
+/// - For `structural == true`: Ch 6 `address_key(candidate)` discharge paths
+///   against `children[target_child].statement.subjects` (`target_child < first_idx`).
+pub fn quad_with_mode<'a>(
+  keys: Keys<'a>,
+  mode: IxvmVkMode,
+  children: [Child<'a>; 4],
+  output: &'a Statement,
+  structural: bool,
+  owner_by_address: &FxHashMap<Address, usize>,
+) -> Result<Streams<'a>, String> {
+  let mut streams = Streams::default();
+  streams.identity(keys.allowed, quad_shape_code(structural));
+  streams.quad_kinds(children.map(|c| c.kind));
+  for (slot, child) in (0u64..4).zip(children) {
+    child_with_mode(&mut streams, keys, mode, slot, child.transport());
+  }
+  streams.quad_output_claim(&output.claim_bytes);
+  for child in children {
+    streams.preimage(&child.statement.claim_bytes);
+  }
+  let child_stmts = children.map(|c| c.statement);
+  for tree in advice_trees_quad(child_stmts, output, structural)? {
+    streams.extend(5, address_key(&tree.root), tree.serialized());
+  }
+  if structural {
+    for (candidate, payload) in
+      quad_structural_path_advice(child_stmts, owner_by_address)?
+    {
+      streams.extend(6, address_key(&candidate), payload);
     }
   }
   Ok(streams)
@@ -789,5 +866,324 @@ mod tests {
         );
       }
     }
+  }
+
+  #[test]
+  fn quad_join_matches_binary_bit_exact_and_emits_shape_19_20_streams() {
+    use crate::statement::{CanonicalTree, ShardSet, SubjectTree};
+    let address = |label: &str| Address::hash(label.as_bytes());
+    let (a0, a1, a2, a3, a4) = (
+      address("q-s0"),
+      address("q-s1"),
+      address("q-s2"),
+      address("q-s3"),
+      address("q-ext"),
+    );
+    let owners: FxHashMap<Address, usize> = [
+      (a0.clone(), 0),
+      (a1.clone(), 1),
+      (a2.clone(), 2),
+      (a3.clone(), 3),
+      (a4.clone(), 4),
+    ]
+    .into_iter()
+    .collect();
+    let sorted = |mut v: Vec<Address>| {
+      v.sort_unstable();
+      CanonicalTree::from_sorted(v).unwrap()
+    };
+    let mk_leaf = |subj: &Address, shard: usize, asms: Vec<Address>| {
+      Statement::new(
+        crate::tests::ctx(),
+        SubjectTree::canonical(
+          vec![subj.clone()],
+          ShardSet::singleton(shard, 5),
+        )
+        .unwrap(),
+        sorted(asms),
+      )
+    };
+    // Child 0 assumes external a4 (never discharged).
+    // Child 1 assumes a0 (discharged by child 0, 0-step singleton path).
+    // Child 2 assumes a0 & a1 (discharged by children 0 & 1) and a4 (kept).
+    // Child 3 assumes a0, a1, a2 (discharged by 0, 1, 2) and a4 (kept).
+    let c0 = mk_leaf(&a0, 0, vec![a4.clone()]);
+    let c1 = mk_leaf(&a1, 1, vec![a0.clone()]);
+    let c2 = mk_leaf(&a2, 2, vec![a0.clone(), a1.clone(), a4.clone()]);
+    let c3 =
+      mk_leaf(&a3, 3, vec![a0.clone(), a1.clone(), a2.clone(), a4.clone()]);
+
+    let keys = Keys { allowed: b"allowed", ixvm: b"ixvm-vk", aggr: b"aggr-vk" };
+    for structural in [false, true] {
+      let j01 = Statement::join(&c0, &c1, structural, &owners).unwrap();
+      let j23 = Statement::join(&c2, &c3, structural, &owners).unwrap();
+      let bin_out = Statement::join(&j01, &j23, structural, &owners).unwrap();
+      let quad_out =
+        Statement::join_quad([&c0, &c1, &c2, &c3], structural, &owners)
+          .unwrap();
+      assert_eq!(quad_out.claim, bin_out.claim);
+      assert_eq!(quad_out.claim_bytes, bin_out.claim_bytes);
+      assert_eq!(quad_out.subjects.root, bin_out.subjects.root);
+      assert_eq!(
+        quad_out.assumptions.as_ref().map(|t| t.leaves.to_vec()),
+        Some(vec![a4.clone()]),
+      );
+
+      // Test all 16 child-kind mixes across Dynamic & FixedInCircuit modes.
+      for mask in 0u8..16 {
+        let kinds = [0, 1, 2, 3].map(|bit| {
+          if (mask >> bit) & 1 == 0 { ChildKind::Ixvm } else { ChildKind::Aggr }
+        });
+        let children = [
+          Child { kind: kinds[0], statement: &c0, proof: b"p0", claims: b"c0" },
+          Child { kind: kinds[1], statement: &c1, proof: b"p1", claims: b"c1" },
+          Child { kind: kinds[2], statement: &c2, proof: b"p2", claims: b"c2" },
+          Child { kind: kinds[3], statement: &c3, proof: b"p3", claims: b"c3" },
+        ];
+        let dyn_s = quad_with_mode(
+          keys,
+          IxvmVkMode::Dynamic,
+          children,
+          &quad_out,
+          structural,
+          &owners,
+        )
+        .unwrap();
+        let fix_s = quad_with_mode(
+          keys,
+          IxvmVkMode::FixedInCircuit,
+          children,
+          &quad_out,
+          structural,
+          &owners,
+        )
+        .unwrap();
+
+        // Shape byte on Ch 6 key [0] and kinds on Ch 6 key [1].
+        let expected_shape = if structural { 20u8 } else { 19u8 };
+        assert!(dyn_s.entries().iter().any(|(c, k, p)| {
+          *c == 6 && k == &[0] && p.as_ref() == [expected_shape]
+        }));
+        assert!(dyn_s.entries().iter().any(|(c, k, p)| {
+          *c == 6 && k == &[1] && p.as_ref() == kinds.map(ChildKind::code)
+        }));
+        // Output claim on Ch 2 key [4], NOT key [2].
+        assert!(dyn_s.entries().iter().any(|(c, k, p)| {
+          *c == 2 && k == &[4] && p.as_ref() == quad_out.claim_bytes.as_slice()
+        }));
+        // Child proofs on Ch 0 keys 0..4 and claims on Ch 2 keys 0..4.
+        for slot in 0u64..4 {
+          assert!(
+            dyn_s.entries().iter().any(|(c, k, _)| *c == 0 && k == &[slot])
+          );
+          assert!(
+            dyn_s.entries().iter().any(|(c, k, _)| *c == 2 && k == &[slot])
+          );
+        }
+        // VK keys under Dynamic vs FixedInCircuit.
+        let has_ixvm = kinds.contains(&ChildKind::Ixvm);
+        let has_aggr = kinds.contains(&ChildKind::Aggr);
+        let vk_keys = |s: &Streams<'_>| -> Vec<u64> {
+          s.entries()
+            .iter()
+            .filter(|(c, _, _)| *c == 1)
+            .map(|(_, k, _)| k[0])
+            .collect()
+        };
+        assert_eq!(vk_keys(&dyn_s).contains(&0), has_ixvm);
+        assert_eq!(vk_keys(&dyn_s).contains(&1), has_aggr);
+        assert!(!vk_keys(&fix_s).contains(&0));
+        assert_eq!(vk_keys(&fix_s).contains(&1), has_aggr);
+
+        // Structural Shape 20 discharge payloads: singleton children get
+        // 0-step paths `[1, target_child, 0]`, kept assumption gets `[0]`.
+        if structural {
+          let find_ch6 = |addr: &Address| -> Vec<u8> {
+            let key = address_key(addr);
+            dyn_s
+              .entries()
+              .iter()
+              .find(|(c, k, _)| *c == 6 && *k == key)
+              .map(|(_, _, p)| p.to_vec())
+              .expect("candidate discharge advice present")
+          };
+          assert_eq!(find_ch6(&a0), vec![1, 0, 0]);
+          assert_eq!(find_ch6(&a1), vec![1, 1, 0]);
+          assert_eq!(find_ch6(&a2), vec![1, 2, 0]);
+          assert_eq!(find_ch6(&a4), vec![0]);
+        }
+      }
+    }
+  }
+
+  #[test]
+  fn quad_a7_axiom_merge_4_handles_fast_and_mixed_none_paths() {
+    use crate::statement::{CanonicalTree, ShardSet, SubjectTree};
+    let address = |label: &str| Address::hash(label.as_bytes());
+    let (s0, s1, s2, s3) =
+      (address("ax-s0"), address("ax-s1"), address("ax-s2"), address("ax-s3"));
+    let (ax1, ax2) = (address("quad-ax1"), address("quad-ax2"));
+    let owners: FxHashMap<Address, usize> = [
+      (s0.clone(), 0),
+      (s1.clone(), 1),
+      (s2.clone(), 2),
+      (s3.clone(), 3),
+    ]
+    .into_iter()
+    .collect();
+    let ax1_tree =
+      CanonicalTree::from_sorted(vec![ax1.clone()]).unwrap().unwrap();
+    let ax2_tree =
+      CanonicalTree::from_sorted(vec![ax2.clone()]).unwrap().unwrap();
+    let mut union_leaves = vec![ax1.clone(), ax2.clone()];
+    union_leaves.sort_unstable();
+    let union_tree = CanonicalTree::from_sorted(union_leaves).unwrap().unwrap();
+    let mk = |subj: &Address,
+              shard: usize,
+              ax: Option<std::sync::Arc<CanonicalTree>>| {
+      let mut ctx = crate::tests::ctx();
+      ctx.axioms = ax.as_ref().map(|t| t.root.clone());
+      Statement::with_axioms(
+        ctx,
+        SubjectTree::canonical(
+          vec![subj.clone()],
+          ShardSet::singleton(shard, 4),
+        )
+        .unwrap(),
+        None,
+        ax,
+      )
+      .unwrap()
+    };
+    let keys = Keys { allowed: b"allowed", ixvm: b"ixvm", aggr: b"aggr" };
+    let wrap_child = |statement| Child {
+      kind: ChildKind::Aggr,
+      statement,
+      proof: b"p",
+      claims: b"c",
+    };
+
+    // Fast path: all four identical `Some(ax1)` -> zero Ch 5 axiom trees.
+    let same = [
+      mk(&s0, 0, Some(ax1_tree.clone())),
+      mk(&s1, 1, Some(ax1_tree.clone())),
+      mk(&s2, 2, Some(ax1_tree.clone())),
+      mk(&s3, 3, Some(ax1_tree.clone())),
+    ];
+    let out_same = Statement::join_quad(
+      [&same[0], &same[1], &same[2], &same[3]],
+      true,
+      &owners,
+    )
+    .unwrap();
+    let st_same = quad(
+      keys,
+      [
+        wrap_child(&same[0]),
+        wrap_child(&same[1]),
+        wrap_child(&same[2]),
+        wrap_child(&same[3]),
+      ],
+      &out_same,
+      true,
+      &owners,
+    )
+    .unwrap();
+    assert!(st_same.entries().iter().all(|(c, _, _)| *c != 5));
+
+    // Mixed `[Some(ax1), None, None, None]` enters `aggr_assert_axioms_merge_4`
+    // slow path and MUST emit `ax1_tree` on Ch 5!
+    let mixed_one = [
+      mk(&s0, 0, Some(ax1_tree.clone())),
+      mk(&s1, 1, None),
+      mk(&s2, 2, None),
+      mk(&s3, 3, None),
+    ];
+    let out_one = Statement::join_quad(
+      [&mixed_one[0], &mixed_one[1], &mixed_one[2], &mixed_one[3]],
+      true,
+      &owners,
+    )
+    .unwrap();
+    assert_eq!(out_one.ctx.axioms, Some(ax1_tree.root.clone()));
+    let st_one = quad(
+      keys,
+      [
+        wrap_child(&mixed_one[0]),
+        wrap_child(&mixed_one[1]),
+        wrap_child(&mixed_one[2]),
+        wrap_child(&mixed_one[3]),
+      ],
+      &out_one,
+      true,
+      &owners,
+    )
+    .unwrap();
+    let ch5_one: Vec<Vec<u64>> = st_one
+      .entries()
+      .iter()
+      .filter(|(c, _, _)| *c == 5)
+      .map(|(_, k, _)| k.clone())
+      .collect();
+    assert_eq!(ch5_one, vec![address_key(&ax1_tree.root)]);
+
+    // Distinct `[Some(ax1), None, Some(ax2), None]` emits `[ax1, ax2, union]`.
+    let mixed_two = [
+      mk(&s0, 0, Some(ax1_tree.clone())),
+      mk(&s1, 1, None),
+      mk(&s2, 2, Some(ax2_tree.clone())),
+      mk(&s3, 3, None),
+    ];
+    let out_two = Statement::join_quad(
+      [&mixed_two[0], &mixed_two[1], &mixed_two[2], &mixed_two[3]],
+      true,
+      &owners,
+    )
+    .unwrap();
+    assert_eq!(out_two.ctx.axioms, Some(union_tree.root.clone()));
+    let st_two = quad(
+      keys,
+      [
+        wrap_child(&mixed_two[0]),
+        wrap_child(&mixed_two[1]),
+        wrap_child(&mixed_two[2]),
+        wrap_child(&mixed_two[3]),
+      ],
+      &out_two,
+      true,
+      &owners,
+    )
+    .unwrap();
+    let ch5_two: Vec<Vec<u64>> = st_two
+      .entries()
+      .iter()
+      .filter(|(c, _, _)| *c == 5)
+      .map(|(_, k, _)| k.clone())
+      .collect();
+    assert_eq!(
+      ch5_two,
+      vec![
+        address_key(&ax1_tree.root),
+        address_key(&ax2_tree.root),
+        address_key(&union_tree.root),
+      ]
+    );
+
+    // Missing canonical tree on slow path must fail closed.
+    let mut bare_ctx = crate::tests::ctx();
+    bare_ctx.axioms = Some(ax1_tree.root.clone());
+    let bare0 = Statement::new(
+      bare_ctx,
+      SubjectTree::canonical(vec![s0], ShardSet::singleton(0, 4)).unwrap(),
+      None,
+    );
+    assert!(
+      Statement::join_quad(
+        [&bare0, &mixed_one[1], &mixed_one[2], &mixed_one[3]],
+        true,
+        &owners,
+      )
+      .is_err()
+    );
   }
 }

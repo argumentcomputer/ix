@@ -40,6 +40,20 @@ pub const CROSS_BINDING_SHAPE: u8 = 15;
 /// literal classes, or of catalogs, into a `Catalog` claim.
 pub const CATALOG_SHAPE: u8 = 16;
 
+/// Shape 19 (`AggregationV7::aggr_quad_v7`): flat 4-child aggregation
+/// (`((c0 + c1) + (c2 + c3))`, arbitrary child kinds streamed on IO channel 6
+/// key 1).
+pub const QUAD_FLAT_SHAPE: u8 = 19;
+
+/// Shape 20 (`AggregationV7::aggr_quad_structural_v7`): structural 4-child
+/// aggregation (`node_hash(node_hash(r0, r1), node_hash(r2, r3))`, arbitrary
+/// child kinds streamed on IO channel 6 key 1).
+pub const QUAD_STRUCTURAL_SHAPE: u8 = 20;
+
+pub const fn quad_shape_code(structural: bool) -> u8 {
+  if structural { QUAD_STRUCTURAL_SHAPE } else { QUAD_FLAT_SHAPE }
+}
+
 /// The packed `B2M16[..32]` digest of `bytes`: eight little-endian `u32` words
 /// (`MultiStark.digestGs`, `B2M16::pack_digest`).
 pub fn packed_digest(bytes: &[u8]) -> Vec<u64> {

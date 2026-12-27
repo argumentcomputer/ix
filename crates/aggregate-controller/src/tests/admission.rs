@@ -545,11 +545,16 @@ fn correlated_overshoot() {
 #[test]
 fn aggregation_charges() {
   let both =
-    aggregation_prediction(Some(40 * GIB), [Some(20 * GIB), Some(25 * GIB)]);
+    aggregation_prediction(Some(40 * GIB), &[Some(20 * GIB), Some(25 * GIB)]);
   assert_eq!(both, Prediction { bytes: 25 * GIB, basis: Basis::Inputs });
-  let one = aggregation_prediction(Some(40 * GIB), [Some(20 * GIB), None]);
+  let quad = aggregation_prediction(
+    Some(40 * GIB),
+    &[Some(12 * GIB), Some(30 * GIB), Some(18 * GIB), Some(22 * GIB)],
+  );
+  assert_eq!(quad, Prediction { bytes: 30 * GIB, basis: Basis::Inputs });
+  let one = aggregation_prediction(Some(40 * GIB), &[Some(20 * GIB), None]);
   assert_eq!(one, Prediction { bytes: 40 * GIB, basis: Basis::Observed });
-  let none = aggregation_prediction(None, [None, Some(20 * GIB)]);
+  let none = aggregation_prediction(None, &[None, Some(20 * GIB)]);
   assert_eq!(
     none,
     Prediction { bytes: AGGREGATION_RECORD_BYTES, basis: Basis::Constant }

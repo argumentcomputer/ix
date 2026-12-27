@@ -31,7 +31,7 @@ use aggregate_controller::{
   ProvenAggregate, ProvenClaim, Run, catalog,
   discharge::BindingSource,
   lanes::{self, cell_workspace},
-  plan::PlanOp,
+  plan::{PlanOp, QuadJoinMode},
   protocol::{ChildKind, WordIdentity, packed_digest},
   store::{load_cached, persist_cached},
   streams::{self, Child, IxvmVkMode, Keys, Streams, Transport},
@@ -813,6 +813,39 @@ fn index(kind: ChildKind) -> usize {
   }
 }
 
+/// Environment variable selecting quad-arity aggregation scheduling
+/// (`off` | `hybrid` | `full`). When unset, defaults to automatic `hybrid` on
+/// artifacts exporting Shapes `19`/`20` (clean fallback to `off` otherwise).
+pub const QUAD_JOINS_ENV: &str = "IX_QUAD_JOINS";
+
+/// Parse an optional [`QUAD_JOINS_ENV`] value.
+pub fn parse_quad_joins_env(
+  raw: Option<&str>,
+) -> Result<Option<QuadJoinMode>, String> {
+  match raw.map(str::trim).filter(|s| !s.is_empty()) {
+    None => Ok(None),
+    Some(value) => QuadJoinMode::parse(value).map(Some),
+  }
+}
+
+/// Read optional [`QUAD_JOINS_ENV`] override.
+pub fn configured_quad_joins() -> Result<Option<QuadJoinMode>, String> {
+  match std::env::var(QUAD_JOINS_ENV) {
+    Ok(value) => parse_quad_joins_env(Some(&value)),
+    Err(std::env::VarError::NotPresent) => Ok(None),
+    Err(error) => Err(format!("{QUAD_JOINS_ENV}: {error}")),
+  }
+}
+
+fn effective_quad_joins(
+  explicit: Option<QuadJoinMode>,
+) -> Result<Option<QuadJoinMode>, String> {
+  match explicit {
+    Some(mode) => Ok(Some(mode)),
+    None => configured_quad_joins(),
+  }
+}
+
 /// The run as `ix prove --lanes` configures it.
 pub struct LaneConfig {
   pub manifest: PathBuf,
@@ -825,6 +858,10 @@ pub struct LaneConfig {
   /// on the cores divided among the lanes.
   pub exec_jobs: usize,
   pub structural_above: usize,
+  /// Optional quad-join scheduling mode (`None` reads `IX_QUAD_JOINS` or
+  /// defaults to auto `Hybrid` when the loaded `.ixa` exports Shapes `19`/`20`;
+  /// `Some(mode)` overrides explicitly and fails closed if unsupported).
+  pub quad_joins: Option<QuadJoinMode>,
   pub use_cache: bool,
   pub use_index: bool,
   pub fresh: bool,
@@ -4761,6 +4798,10 @@ pub struct AggregateConfig {
   pub device: Option<i32>,
   pub exec_ahead: usize,
   pub structural_above: usize,
+  /// Optional quad-join scheduling mode (`None` reads `IX_QUAD_JOINS` or
+  /// defaults to auto `Hybrid` when the loaded `.ixa` exports Shapes `19`/`20`;
+  /// `Some(mode)` overrides explicitly and fails closed if unsupported).
+  pub quad_joins: Option<QuadJoinMode>,
   pub reprove_slot: Option<usize>,
   pub subtree: Option<usize>,
   pub plan_only: bool,
@@ -4808,6 +4849,7 @@ pub fn aggregate(
     lanes: config.lanes,
     exec_ahead: config.exec_ahead,
     structural_above: config.structural_above,
+    quad_joins: effective_quad_joins(config.quad_joins)?,
     reprove_slot: config.reprove_slot,
     subtree: config.subtree,
     plan_only: config.plan_only,
@@ -4866,6 +4908,7 @@ pub fn prove_lanes(
     config.exec_jobs,
     config.structural_above,
   );
+  controller.fold.quad_joins = effective_quad_joins(config.quad_joins)?;
   controller.use_cache = config.use_cache;
   controller.use_index = config.use_index;
   controller.fresh = config.fresh;
@@ -5216,10 +5259,14 @@ fn v7_magic(kind: ChildKind) -> &'static [u8] {
 pub struct V7JoinTelemetry {
   pub slot: usize,
   pub depth: usize,
+  pub shape: u8,
+  pub arity: usize,
   pub left_kind: &'static str,
   pub right_kind: &'static str,
   pub left_shards: usize,
   pub right_shards: usize,
+  pub child_kinds: Vec<&'static str>,
+  pub child_shards: Vec<usize>,
   pub out_shards: usize,
   pub exec_ms: f64,
   pub prove_wall_s: f64,
@@ -5232,8 +5279,13 @@ fn spec_tree_depth<C>(
   slot: usize,
 ) -> usize {
   match specs.get(slot).map(|s| s.op) {
-    Some(PlanOp::Join(l, r)) => {
-      1 + spec_tree_depth(specs, l).max(spec_tree_depth(specs, r))
+    Some(op) if op.is_join() => {
+      1 + op
+        .children()
+        .iter()
+        .map(|&child| spec_tree_depth(specs, child))
+        .max()
+        .unwrap_or(0)
     },
     _ => 0,
   }
@@ -5270,6 +5322,9 @@ pub struct V7RootBundle {
   pub terminal_whir_proof: Option<WhirHop4Proof>,
   pub claim_trace_shards: usize,
   pub fixed_ixvm_vk: bool,
+  pub quad_joins_mode: &'static str,
+  pub quad_join_count: usize,
+  pub binary_join_count: usize,
   pub effective_shard_max_cells: u64,
   pub stats: FormalV7RunStats,
   pub joins: Vec<V7JoinTelemetry>,
@@ -5566,10 +5621,9 @@ pub enum V7Staged {
     args: Vec<Element>,
     record: Box<Execution<Field>>,
     depth: usize,
-    left_kind: &'static str,
-    right_kind: &'static str,
-    left_shards: usize,
-    right_shards: usize,
+    shape: u8,
+    child_kinds: Vec<&'static str>,
+    child_shards: Vec<usize>,
     exec_ms: f64,
   },
 }
@@ -5769,12 +5823,13 @@ impl FormalV7 {
       )?,
     };
     eprintln!(
-      "[lanes-v7] active executors: ixvm={}, aggr={}, mode={:?}, params={}, ixvm_vk_mode={:?}, device={device:?}, shard_max_cells={}, shard_max_rows={}, workspace={:.1}GiB",
+      "[lanes-v7] active executors: ixvm={}, aggr={}, mode={:?}, params={}, ixvm_vk_mode={:?}, quad_shapes={}, device={device:?}, shard_max_cells={}, shard_max_rows={}, workspace={:.1}GiB",
       ixvm.program().executor().name(),
       aggr.program().executor().name(),
       config.mode,
       v7_params_label(config.params),
       ixvm_vk_mode,
+      aggr_prog.supports_quad_joins(),
       effective_cells,
       config.shard_max_rows,
       workspace as f64 / (1u64 << 30) as f64,
@@ -6207,6 +6262,10 @@ impl Backend for FormalV7 {
   type Staged = V7Staged;
   type Binding = ();
 
+  fn supports_quad_joins(&self) -> bool {
+    self.aggr.program().supports_quad_joins()
+  }
+
   fn lanes(&self, count: usize) -> Result<Vec<V7Lane>, String> {
     let shared_gpu_use = self.shared_devices.then(|| Arc::new(Mutex::new(())));
     let shared_aggr = self.shared_devices.then(|| {
@@ -6409,43 +6468,84 @@ impl Backend for FormalV7 {
     // executes on CPU and final leaves finish on GPU (`gpu_use` serializes
     // device allocation safely against any in-flight leaf proof).
     lane.warm_aggr();
-    let (streams, left_kind, right_kind, left_shards, right_shards) =
-      match (spec.op, children) {
-        (PlanOp::Join(..), [left, right]) => {
-          let streams = streams::pair_with_mode(
-            self.keys(),
-            self.ixvm_vk_mode,
-            if spec.structural {
-              aggregate_controller::protocol::structural_shape_code(
-                left.kind, right.kind,
-              )
-            } else {
-              aggregate_controller::protocol::shape_code(
-                left.kind,
-                Some(right.kind),
-              )
-            },
-            v7_child(left).map_err(PrepareFailure::Other)?,
-            v7_child(right).map_err(PrepareFailure::Other)?,
-            &spec.statement,
-            spec.structural,
-            run.owner_by_address,
-          )?;
-          (
-            streams,
+    let (streams, shape, child_kinds, child_shards) = match (spec.op, children) {
+      (PlanOp::Join(..), [left, right]) => {
+        let shape = if spec.structural {
+          aggregate_controller::protocol::structural_shape_code(
+            left.kind, right.kind,
+          )
+        } else {
+          aggregate_controller::protocol::shape_code(
+            left.kind,
+            Some(right.kind),
+          )
+        };
+        let streams = streams::pair_with_mode(
+          self.keys(),
+          self.ixvm_vk_mode,
+          shape,
+          v7_child(left).map_err(PrepareFailure::Other)?,
+          v7_child(right).map_err(PrepareFailure::Other)?,
+          &spec.statement,
+          spec.structural,
+          run.owner_by_address,
+        )?;
+        (
+          streams,
+          shape,
+          vec![
             ProverChildKind::from(left.kind).label(),
             ProverChildKind::from(right.kind).label(),
-            left.proof.shards,
-            right.proof.shards,
-          )
-        },
-        _ => {
+          ],
+          vec![left.proof.shards, right.proof.shards],
+        )
+      },
+      (PlanOp::QuadJoin(..), [c0, c1, c2, c3]) => {
+        if !self.aggr.program().supports_quad_joins() {
           return Err(
-            "FormalV7 proves joins of two children; wrap-first leaves are not scheduled"
+            "FormalV7: PlanOp::QuadJoin scheduled on an aggregation artifact lacking Shapes 19/20"
               .into(),
           );
-        },
-      };
+        }
+        let shape =
+          aggregate_controller::protocol::quad_shape_code(spec.structural);
+        let streams = streams::quad_with_mode(
+          self.keys(),
+          self.ixvm_vk_mode,
+          [
+            v7_child(c0).map_err(PrepareFailure::Other)?,
+            v7_child(c1).map_err(PrepareFailure::Other)?,
+            v7_child(c2).map_err(PrepareFailure::Other)?,
+            v7_child(c3).map_err(PrepareFailure::Other)?,
+          ],
+          &spec.statement,
+          spec.structural,
+          run.owner_by_address,
+        )?;
+        (
+          streams,
+          shape,
+          vec![
+            ProverChildKind::from(c0.kind).label(),
+            ProverChildKind::from(c1.kind).label(),
+            ProverChildKind::from(c2.kind).label(),
+            ProverChildKind::from(c3.kind).label(),
+          ],
+          vec![
+            c0.proof.shards,
+            c1.proof.shards,
+            c2.proof.shards,
+            c3.proof.shards,
+          ],
+        )
+      },
+      _ => {
+        return Err(
+          "FormalV7 proves binary (2-child) or quad (4-child) joins; wrap-first leaves are not scheduled"
+            .into(),
+        );
+      },
+    };
     let t_exec = Instant::now();
     let (args, mut record) =
       self.execute_v7_streams(&streams, &spec.statement.claim_bytes, reservation)?;
@@ -6464,10 +6564,9 @@ impl Backend for FormalV7 {
       args,
       record: Box::new(record),
       depth,
-      left_kind,
-      right_kind,
-      left_shards,
-      right_shards,
+      shape,
+      child_kinds,
+      child_shards,
       exec_ms: exec_us as f64 / 1000.0,
     })
   }
@@ -6522,10 +6621,9 @@ impl Backend for FormalV7 {
         args,
         record,
         depth,
-        left_kind,
-        right_kind,
-        left_shards,
-        right_shards,
+        shape,
+        child_kinds,
+        child_shards,
         exec_ms,
       } => {
         let (proof, prove_wall_s, trace_s, proving_s) = self
@@ -6539,19 +6637,51 @@ impl Backend for FormalV7 {
           )?;
         self.dropper.defer(*record);
         let out_shards = proof.shards;
-        let child_sum = (left_shards + right_shards).max(1);
-        eprintln!(
-          "[lanes-v7] join slot={slot} depth={depth} ({left_kind}:{left_shards} + {right_kind}:{right_shards} -> {out_shards} shard(s), rho={:.3}) exec={exec_ms:.1}ms prove_wall={prove_wall_s:.2}s",
-          out_shards as f64 / child_sum as f64,
-        );
+        let arity = child_shards.len();
+        let child_sum = child_shards.iter().copied().sum::<usize>().max(1);
+        let (left_kind, right_kind, left_shards, right_shards) =
+          if arity == 4 {
+            eprintln!(
+              "[lanes-v7] quad-join slot={slot} depth={depth} shape={shape} ({}:{} + {}:{} + {}:{} + {}:{} -> {out_shards} shard(s), rho={:.3}) exec={exec_ms:.1}ms prove_wall={prove_wall_s:.2}s",
+              child_kinds[0],
+              child_shards[0],
+              child_kinds[1],
+              child_shards[1],
+              child_kinds[2],
+              child_shards[2],
+              child_kinds[3],
+              child_shards[3],
+              out_shards as f64 / child_sum as f64,
+            );
+            (
+              "quad",
+              "quad",
+              child_shards[0] + child_shards[1],
+              child_shards[2] + child_shards[3],
+            )
+          } else {
+            let lk = child_kinds.first().copied().unwrap_or("unknown");
+            let rk = child_kinds.get(1).copied().unwrap_or("unknown");
+            let ls = child_shards.first().copied().unwrap_or(0);
+            let rs = child_shards.get(1).copied().unwrap_or(0);
+            eprintln!(
+              "[lanes-v7] join slot={slot} depth={depth} shape={shape} ({lk}:{ls} + {rk}:{rs} -> {out_shards} shard(s), rho={:.3}) exec={exec_ms:.1}ms prove_wall={prove_wall_s:.2}s",
+              out_shards as f64 / child_sum as f64,
+            );
+            (lk, rk, ls, rs)
+          };
         self.joins.lock().unwrap_or_else(PoisonError::into_inner).push(
           V7JoinTelemetry {
             slot,
             depth,
+            shape,
+            arity,
             left_kind,
             right_kind,
             left_shards,
             right_shards,
+            child_kinds,
+            child_shards,
             out_shards,
             exec_ms,
             prove_wall_s,
@@ -6608,10 +6738,9 @@ impl Backend for FormalV7 {
         args,
         record,
         depth,
-        left_kind,
-        right_kind,
-        left_shards,
-        right_shards,
+        shape,
+        child_kinds,
+        child_shards,
         exec_ms,
       } => {
         let (proof, prove_wall_s, trace_s, proving_s) = self
@@ -6625,19 +6754,51 @@ impl Backend for FormalV7 {
           )?;
         self.dropper.defer(*record);
         let out_shards = proof.shards;
-        let child_sum = (left_shards + right_shards).max(1);
-        eprintln!(
-          "[lanes-v7] join slot={slot} depth={depth} ({left_kind}:{left_shards} + {right_kind}:{right_shards} -> {out_shards} shard(s), rho={:.3}) exec={exec_ms:.1}ms prove_wall={prove_wall_s:.2}s",
-          out_shards as f64 / child_sum as f64,
-        );
+        let arity = child_shards.len();
+        let child_sum = child_shards.iter().copied().sum::<usize>().max(1);
+        let (left_kind, right_kind, left_shards, right_shards) =
+          if arity == 4 {
+            eprintln!(
+              "[lanes-v7] quad-join slot={slot} depth={depth} shape={shape} ({}:{} + {}:{} + {}:{} + {}:{} -> {out_shards} shard(s), rho={:.3}) exec={exec_ms:.1}ms prove_wall={prove_wall_s:.2}s",
+              child_kinds[0],
+              child_shards[0],
+              child_kinds[1],
+              child_shards[1],
+              child_kinds[2],
+              child_shards[2],
+              child_kinds[3],
+              child_shards[3],
+              out_shards as f64 / child_sum as f64,
+            );
+            (
+              "quad",
+              "quad",
+              child_shards[0] + child_shards[1],
+              child_shards[2] + child_shards[3],
+            )
+          } else {
+            let lk = child_kinds.first().copied().unwrap_or("unknown");
+            let rk = child_kinds.get(1).copied().unwrap_or("unknown");
+            let ls = child_shards.first().copied().unwrap_or(0);
+            let rs = child_shards.get(1).copied().unwrap_or(0);
+            eprintln!(
+              "[lanes-v7] join slot={slot} depth={depth} shape={shape} ({lk}:{ls} + {rk}:{rs} -> {out_shards} shard(s), rho={:.3}) exec={exec_ms:.1}ms prove_wall={prove_wall_s:.2}s",
+              out_shards as f64 / child_sum as f64,
+            );
+            (lk, rk, ls, rs)
+          };
         self.joins.lock().unwrap_or_else(PoisonError::into_inner).push(
           V7JoinTelemetry {
             slot,
             depth,
+            shape,
+            arity,
             left_kind,
             right_kind,
             left_shards,
             right_shards,
+            child_kinds,
+            child_shards,
             out_shards,
             exec_ms,
             prove_wall_s,
@@ -6827,6 +6988,7 @@ pub fn prove_lanes_v7(
     config.exec_jobs,
     config.structural_above,
   );
+  controller.fold.quad_joins = effective_quad_joins(config.quad_joins)?;
   controller.use_cache = config.use_cache;
   controller.use_index = config.use_index;
   controller.fresh = config.fresh;
@@ -6922,6 +7084,13 @@ pub fn prove_lanes_v7(
     None => None,
   };
   let effective_shard_max_cells = backend.effective_shard_max_cells()?;
+  let resolved_quad = aggregate_controller::plan::resolve_quad_joins(
+    controller.fold.quad_joins,
+    backend.supports_quad_joins(),
+  )?;
+  let joins = backend.join_telemetry();
+  let quad_join_count = joins.iter().filter(|j| j.arity == 4).count();
+  let binary_join_count = joins.iter().filter(|j| j.arity == 2).count();
 
   Ok(V7RootBundle {
     root_address,
@@ -6936,9 +7105,12 @@ pub fn prove_lanes_v7(
     terminal_whir_proof,
     claim_trace_shards: backend.claim_trace_shards.load(Ordering::Relaxed),
     fixed_ixvm_vk: backend.ixvm_vk_mode() == IxvmVkMode::FixedInCircuit,
+    quad_joins_mode: resolved_quad.as_str(),
+    quad_join_count,
+    binary_join_count,
     effective_shard_max_cells,
     stats,
-    joins: backend.join_telemetry(),
+    joins,
   })
 }
 
@@ -6966,6 +7138,7 @@ pub fn aggregate_v7(
     lanes: config.lanes,
     exec_ahead: config.exec_ahead,
     structural_above: config.structural_above,
+    quad_joins: effective_quad_joins(config.quad_joins)?,
     reprove_slot: config.reprove_slot,
     subtree: config.subtree,
     plan_only: config.plan_only,
@@ -7050,6 +7223,7 @@ pub fn prove_claims_v7(
     config.exec_jobs,
     config.structural_above,
   );
+  controller.fold.quad_joins = effective_quad_joins(config.quad_joins)?;
   controller.use_cache = config.use_cache;
   controller.use_index = config.use_index;
   controller.fresh = config.fresh;
@@ -7105,6 +7279,7 @@ pub fn prove_lanes_v7_lane_result(
     config.exec_jobs,
     config.structural_above,
   );
+  controller.fold.quad_joins = effective_quad_joins(config.quad_joins)?;
   controller.use_cache = config.use_cache;
   controller.use_index = config.use_index;
   controller.fresh = config.fresh;
@@ -7176,6 +7351,7 @@ pub fn aggregate_v7_bundle(
     lanes: config.lanes,
     exec_ahead: config.exec_ahead,
     structural_above: config.structural_above,
+    quad_joins: effective_quad_joins(config.quad_joins)?,
     reprove_slot: config.reprove_slot,
     subtree: config.subtree,
     plan_only: config.plan_only,
@@ -7274,6 +7450,13 @@ pub fn aggregate_v7_bundle(
     None => None,
   };
   let effective_shard_max_cells = backend.effective_shard_max_cells()?;
+  let resolved_quad = aggregate_controller::plan::resolve_quad_joins(
+    controller.quad_joins,
+    backend.supports_quad_joins(),
+  )?;
+  let joins = backend.join_telemetry();
+  let quad_join_count = joins.iter().filter(|j| j.arity == 4).count();
+  let binary_join_count = joins.iter().filter(|j| j.arity == 2).count();
   Ok(Some(V7RootBundle {
     root_address: output.address,
     root_claim_bytes,
@@ -7287,9 +7470,12 @@ pub fn aggregate_v7_bundle(
     terminal_whir_proof,
     claim_trace_shards: backend.claim_trace_shards.load(Ordering::Relaxed),
     fixed_ixvm_vk: backend.ixvm_vk_mode() == IxvmVkMode::FixedInCircuit,
+    quad_joins_mode: resolved_quad.as_str(),
+    quad_join_count,
+    binary_join_count,
     effective_shard_max_cells,
     stats,
-    joins: backend.join_telemetry(),
+    joins,
   }))
 }
 
@@ -10070,5 +10256,27 @@ mod tests {
         }
       }
     }
+  }
+
+  #[test]
+  fn parse_quad_joins_env_and_non_quad_program_detection() {
+    assert_eq!(parse_quad_joins_env(None).unwrap(), None);
+    assert_eq!(parse_quad_joins_env(Some("")).unwrap(), None);
+    assert_eq!(
+      parse_quad_joins_env(Some("off")).unwrap(),
+      Some(QuadJoinMode::Off)
+    );
+    assert_eq!(
+      parse_quad_joins_env(Some("HYBRID")).unwrap(),
+      Some(QuadJoinMode::Hybrid)
+    );
+    assert_eq!(
+      parse_quad_joins_env(Some(" full ")).unwrap(),
+      Some(QuadJoinMode::Full)
+    );
+    assert!(parse_quad_joins_env(Some("invalid")).is_err());
+
+    let prog = crate::load_program(Path::new(GROUPING_FIXTURE)).unwrap();
+    assert!(!prog.supports_quad_joins());
   }
 }

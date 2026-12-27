@@ -13,6 +13,9 @@ use std::{
   time::Instant,
 };
 
+use aggregate_controller::plan::{
+  PlanOp, QuadJoinMode, build_statement_specs_with_quad, resolve_quad_joins,
+};
 use aiur::trace::stark::{ShardFeed, V7Retention, planning::Options};
 use ix_common::address::Address;
 use ixon::{
@@ -398,6 +401,7 @@ pub fn run_e2e_prove(
   let mut max_ram_gib: usize = 0;
   let mut exec_jobs: usize = 0;
   let mut structural_above: usize = 0;
+  let mut quad_joins: Option<QuadJoinMode> = None;
   let mut assume_binding = true;
   let mut use_cache = true;
   let mut fresh = false;
@@ -461,6 +465,10 @@ pub fn run_e2e_prove(
         let s = args.next().ok_or("--structural-above requires N")?;
         structural_above =
           s.parse().map_err(|e| format!("invalid --structural-above {s:?}: {e}"))?;
+      },
+      "--quad-joins" => {
+        let s = args.next().ok_or("--quad-joins requires off|hybrid|full")?;
+        quad_joins = Some(QuadJoinMode::parse(&s)?);
       },
       "--assume-binding" => assume_binding = true,
       "--no-assume-binding" => assume_binding = false,
@@ -558,19 +566,26 @@ pub fn run_e2e_prove(
     load_ms,
   );
 
-  // Protocol v7 recursive aggregation records reach 32–48 GiB at Depth 2+,
-  // exceeding `aggregate_controller`'s legacy 48 GiB/lane (30.4 GiB record)
-  // default on large-RAM GPU hosts. When `--max-ram-gib` is omitted on v7,
-  // auto-size up to 75% of MemTotal (capped at 180 GiB per lane) so Depth 0..5+
-  // runs cleanly out of the box while keeping 25% OS headroom.
+  // Protocol v7 recursive aggregation records (especially k=4 QuadJoin) reach
+  // 34–48 GiB, exceeding `aggregate_controller`'s legacy 48 GiB/lane (30.4 GiB
+  // record) default on large-RAM hosts. When `--max-ram-gib` is omitted on v7,
+  // auto-size up to 75% of effective total RAM (capped at 180 GiB per lane) so
+  // QuadJoin and Depth 0..5+ run cleanly out of the box with 25% OS headroom.
   let effective_max_ram_bytes = if max_ram_gib > 0 {
     max_ram_gib.saturating_mul(1usize << 30)
   } else {
-    aiur::trace::stark::planning::default_budget()
-      .map(|half_ram| {
-        let target = half_ram.saturating_mul(3) / 2;
-        let cap = (180u64 << 30).saturating_mul(lanes.max(1) as u64);
-        usize::try_from(target.min(cap)).unwrap_or(usize::MAX)
+    record_pool::host::total_memory()
+      .map(|total_ram| {
+        let target = (total_ram / 4).saturating_mul(3);
+        let cap = (180usize << 30).saturating_mul(lanes.max(1));
+        target.min(cap)
+      })
+      .or_else(|| {
+        aiur::trace::stark::planning::default_budget().map(|half_ram| {
+          let target = half_ram.saturating_mul(3) / 2;
+          let cap = (180u64 << 30).saturating_mul(lanes.max(1) as u64);
+          usize::try_from(target.min(cap)).unwrap_or(usize::MAX)
+        })
       })
       .unwrap_or(0)
   };
@@ -582,6 +597,7 @@ pub fn run_e2e_prove(
     max_ram_bytes: effective_max_ram_bytes,
     exec_jobs,
     structural_above,
+    quad_joins,
     use_cache,
     use_index: use_cache,
     fresh,
@@ -776,6 +792,9 @@ pub fn run_e2e_prove(
         "v7_shard_max_cells": bundle.effective_shard_max_cells,
         "v7_shard_max_rows": shard_max_rows,
         "fixed_ixvm_vk": bundle.fixed_ixvm_vk,
+        "quad_joins_mode": bundle.quad_joins_mode,
+        "quad_join_count": bundle.quad_join_count,
+        "binary_join_count": bundle.binary_join_count,
         "ixe": ixe_path.display().to_string(),
         "ixes": ixes_path.display().to_string(),
         "ixvm_executor": ixvm_prog.executor_name(),
@@ -1313,10 +1332,7 @@ pub fn run_submanifest(
 pub fn run_subtree_prove(
   mut args: impl Iterator<Item = String>,
 ) -> Result<(), String> {
-  use aggregate_controller::{
-    plan::{PlanOp, build_statement_specs},
-    prepare::prepare_run,
-  };
+  use aggregate_controller::prepare::prepare_run;
   let mut ixe_path: Option<PathBuf> = None;
   let mut ixes_path: Option<PathBuf> = None;
   let mut ixvm_path: Option<PathBuf> = None;
@@ -1326,6 +1342,7 @@ pub fn run_subtree_prove(
   let mut protocol = ProtocolMode::V7;
   let mut device: Option<i32> = if cfg!(feature = "cuda") { Some(0) } else { None };
   let mut exec_jobs: usize = 4;
+  let mut quad_joins: Option<QuadJoinMode> = None;
   let mut subtree_slot: Option<usize> = None;
   let mut auto_leaves: Option<(usize, usize)> = None;
   let mut min_subjects: usize = 1;
@@ -1378,6 +1395,10 @@ pub fn run_subtree_prove(
       "--exec-jobs" => {
         let s = args.next().ok_or("--exec-jobs requires J")?;
         exec_jobs = s.parse().map_err(|e| format!("invalid --exec-jobs {s:?}: {e}"))?;
+      },
+      "--quad-joins" => {
+        let s = args.next().ok_or("--quad-joins requires off|hybrid|full")?;
+        quad_joins = Some(QuadJoinMode::parse(&s)?);
       },
       "--subtree-slot" => {
         let s = args.next().ok_or("--subtree-slot requires S")?;
@@ -1460,9 +1481,13 @@ pub fn run_subtree_prove(
   let manifest_bytes =
     fs::read(&ixes_path).map_err(|e| format!("read {}: {e}", ixes_path.display()))?;
   let manifest = ShardManifest::from_bytes(&manifest_bytes)?;
+  let ixvm_prog = load_program(&ixvm_path)?;
+  let aggr_prog = load_program(&aggr_path)?;
+  let resolved_quad =
+    resolve_quad_joins(quad_joins, aggr_prog.supports_quad_joins())?;
   let ctx = aggregate_controller::claim_context(&env, assume_binding)?;
   let prepared = prepare_run(&ctx, &env, &manifest)?;
-  let specs = build_statement_specs(&prepared, 0)?;
+  let specs = build_statement_specs_with_quad(&prepared, 0, resolved_quad)?;
 
   let collect_leaves = |root_slot: usize| -> Vec<u32> {
     let mut stack = vec![root_slot];
@@ -1470,9 +1495,10 @@ pub fn run_subtree_prove(
     while let Some(idx) = stack.pop() {
       match specs[idx].op {
         PlanOp::Leaf(shard) => ids.push(prepared.shards[shard].original_id),
-        PlanOp::Join(l, r) => {
-          stack.push(r);
-          stack.push(l);
+        other => {
+          for &child in other.children().iter().rev() {
+            stack.push(child);
+          }
         },
       }
     }
@@ -1486,7 +1512,7 @@ pub fn run_subtree_prove(
     let (min_l, max_l) = auto_leaves.unwrap_or((2, 4));
     let mut cands: Vec<(usize, usize, usize)> = Vec::new();
     for (idx, spec) in specs.iter().enumerate() {
-      if matches!(spec.op, PlanOp::Join(..)) {
+      if spec.op.is_join() {
         let leaves = collect_leaves(idx);
         if leaves.len() >= min_l
           && leaves.len() <= max_l
@@ -1508,14 +1534,23 @@ pub fn run_subtree_prove(
   };
   let leaf_ids = collect_leaves(target_slot);
   let subtree_subjects = specs[target_slot].subject_count;
-  let subtree_joins = leaf_ids.len().saturating_sub(1);
+  let subtree_joins = {
+    let mut stack = vec![target_slot];
+    let mut joins = 0usize;
+    while let Some(idx) = stack.pop() {
+      if specs[idx].op.is_join() {
+        joins += 1;
+        stack.extend(specs[idx].op.children().iter().copied());
+      }
+    }
+    joins
+  };
   eprintln!(
-    "[subtree-prove] selected slot {target_slot}: {} leaves ({leaf_ids:?}), {subtree_subjects} safe consts, {subtree_joins} binary joins",
+    "[subtree-prove] selected slot {target_slot}: {} leaves ({leaf_ids:?}), {subtree_subjects} safe consts, {subtree_joins} joins (quad_joins={})",
     leaf_ids.len(),
+    resolved_quad.as_str(),
   );
 
-  let ixvm_prog = load_program(&ixvm_path)?;
-  let aggr_prog = load_program(&aggr_path)?;
   let lane_cfg = LaneConfig {
     manifest: ixes_path.clone(),
     lanes: 1,
@@ -1523,6 +1558,7 @@ pub fn run_subtree_prove(
     max_ram_bytes: 0,
     exec_jobs,
     structural_above: 0,
+    quad_joins: Some(resolved_quad),
     use_cache: true,
     use_index: true,
     fresh,
@@ -1564,6 +1600,7 @@ pub fn run_subtree_prove(
         device,
         exec_ahead: 0,
         structural_above: 0,
+        quad_joins: Some(resolved_quad),
         reprove_slot: None,
         subtree: Some(target_slot),
         plan_only: false,
@@ -1701,6 +1738,9 @@ pub fn run_subtree_prove(
         "v7_shard_max_cells": bundle.effective_shard_max_cells,
         "v7_shard_max_rows": shard_max_rows,
         "fixed_ixvm_vk": bundle.fixed_ixvm_vk,
+        "quad_joins_mode": bundle.quad_joins_mode,
+        "quad_join_count": bundle.quad_join_count,
+        "binary_join_count": bundle.binary_join_count,
         "ixe": ixe_path.display().to_string(),
         "ixes": ixes_path.display().to_string(),
         "subtree_slot": target_slot,
@@ -2184,5 +2224,31 @@ mod mathlib_diag_tests {
       );
     }
     let _ = default_device_cells_for_vram(Some(vram_96));
+  }
+
+  #[test]
+  fn cli_parses_and_rejects_invalid_quad_joins_flag() {
+    let bad_e2e = run_e2e_prove(
+      ["--quad-joins", "bogus"].into_iter().map(str::to_owned),
+    )
+    .unwrap_err();
+    assert!(bad_e2e.contains("invalid quad-joins mode"), "{bad_e2e}");
+
+    let bad_sub = run_subtree_prove(
+      ["--quad-joins", "bogus"].into_iter().map(str::to_owned),
+    )
+    .unwrap_err();
+    assert!(bad_sub.contains("invalid quad-joins mode"), "{bad_sub}");
+
+    for mode in ["off", "hybrid", "full"] {
+      let err = run_e2e_prove(
+        ["--quad-joins", mode].into_iter().map(str::to_owned),
+      )
+      .unwrap_err();
+      assert!(
+        err.contains("--ixe is required"),
+        "mode={mode}: expected flag accepted and missing --ixe, got {err}"
+      );
+    }
   }
 }

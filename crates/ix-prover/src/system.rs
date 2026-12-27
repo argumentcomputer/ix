@@ -170,6 +170,19 @@ impl Program {
     self.0.fixed_ixvm_key.as_ref()
   }
 
+  /// Whether this checked program exports Protocol `v7` `k = 4` quad-arity
+  /// aggregation functions (`AggregationV7::aggr_quad_v7` Shape 19 and
+  /// `AggregationV7::aggr_quad_structural_v7` Shape 20).
+  pub fn supports_quad_joins(&self) -> bool {
+    let functions = &self.0.checked.program().functions;
+    let has_flat =
+      functions.iter().any(|f| f.name == "AggregationV7::aggr_quad_v7");
+    let has_structural = functions
+      .iter()
+      .any(|f| f.name == "AggregationV7::aggr_quad_structural_v7");
+    has_flat && has_structural
+  }
+
   /// Optional `S8-04` compiled-IxVM logical row cap verified from an
   /// `ixcc-aiur-pin/1` pin at load time (`None` defaults to `2^39` at verify).
   pub fn row_cap(&self) -> Option<u64> {

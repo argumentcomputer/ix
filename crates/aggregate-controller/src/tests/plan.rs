@@ -67,8 +67,9 @@ fn subtree_plan_cuts_to_the_target_and_lists_the_joins_above() {
   // Post-order: every upper join comes after its children.
   let position = |slot: usize| upper.iter().position(|&s| s == slot);
   for &slot in &upper {
-    let PlanOp::Join(left, right) = ops[slot] else { panic!("join") };
-    for child in [left, right] {
+    let children = ops[slot].children();
+    assert!(!children.is_empty(), "join");
+    for &child in children.iter() {
       if let Some(at) = position(child) {
         assert!(at < position(slot).unwrap());
       } else {

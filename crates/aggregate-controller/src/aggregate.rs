@@ -16,7 +16,9 @@ use record_pool::{RecordPool, RecordReservation};
 use crate::{
   backend::{Backend, BackendSlot, Run},
   discharge::{BindingSource, discharge, load_binding},
-  plan::{FoldPolicy, PlanOp, SlotSpec, build_specs, plan_replay},
+  plan::{
+    FoldPolicy, PlanOp, QuadJoinMode, SlotSpec, build_specs, plan_replay,
+  },
   prepare::{PreparedRun, prepare_run, validate_root_statement},
   protocol::ChildKind,
   scheduler::{Prepared, SlotWorker, run_scheduler_with},
@@ -33,6 +35,9 @@ pub struct Config {
   /// Slots executing ahead of the provers; 0 fuses execution and proving.
   pub exec_ahead: usize,
   pub structural_above: usize,
+  /// Optional quad-join scheduling mode (`None` = auto `Hybrid` when the
+  /// backend supports Shapes `19`/`20`, else `Off`; `Some(mode)` = explicit).
+  pub quad_joins: Option<QuadJoinMode>,
   pub reprove_slot: Option<usize>,
   pub subtree: Option<usize>,
   pub plan_only: bool,
@@ -202,7 +207,9 @@ where
   ) -> Result<Prepared<B::Staged, BackendSlot<B>>, String> {
     match self.run.specs[index].op {
       PlanOp::Leaf(_) => Ok(Prepared::Done(self.leaf(index)?)),
-      PlanOp::Join(..) => Ok(Prepared::Staged(self.execute(index, children)?)),
+      PlanOp::Join(..) | PlanOp::QuadJoin(_) => {
+        Ok(Prepared::Staged(self.execute(index, children)?))
+      },
     }
   }
 
@@ -218,11 +225,22 @@ where
 fn print_plan<C>(specs: &[SlotSpec<C>], prepared: &PreparedRun, above: usize) {
   let leaves =
     specs.iter().filter(|spec| matches!(spec.op, PlanOp::Leaf(_))).count();
+  let binary =
+    specs.iter().filter(|spec| matches!(spec.op, PlanOp::Join(..))).count();
+  let quad = specs
+    .iter()
+    .filter(|spec| matches!(spec.op, PlanOp::QuadJoin(_)))
+    .count();
   let structural = specs.iter().filter(|spec| spec.structural).count();
-  eprintln!(
-    "[aggregate] plan: {leaves} claims + {} binary joins ({structural} structural; threshold > {above} subject leaves)",
-    specs.len() - leaves
-  );
+  if quad == 0 {
+    eprintln!(
+      "[aggregate] plan: {leaves} claims + {binary} binary joins ({structural} structural; threshold > {above} subject leaves)"
+    );
+  } else {
+    eprintln!(
+      "[aggregate] plan: {leaves} claims + {quad} quad joins + {binary} binary joins ({structural} structural; threshold > {above} subject leaves)"
+    );
+  }
   for (index, spec) in specs.iter().enumerate() {
     match spec.op {
       PlanOp::Leaf(shard) => eprintln!(
@@ -231,6 +249,12 @@ fn print_plan<C>(specs: &[SlotSpec<C>], prepared: &PreparedRun, above: usize) {
       ),
       PlanOp::Join(left, right) => eprintln!(
         "  slot {index}: {} shape {} slots {left}, {right} ({} subjects)",
+        if spec.structural { "structural" } else { "flat" },
+        spec.shape.unwrap_or(u8::MAX),
+        spec.subject_count
+      ),
+      PlanOp::QuadJoin([c0, c1, c2, c3]) => eprintln!(
+        "  slot {index}: {} quad shape {} slots {c0}, {c1}, {c2}, {c3} ({} subjects)",
         if spec.structural { "structural" } else { "flat" },
         spec.shape.unwrap_or(u8::MAX),
         spec.subject_count
@@ -321,7 +345,7 @@ fn resolve_covered<B: Backend>(
     }
     match specs[index].op {
       PlanOp::Leaf(shard) => required[shard] = true,
-      PlanOp::Join(left, right) => stack.extend([left, right]),
+      other => stack.extend(other.children().iter().copied()),
     }
   }
   Ok((resolved, required))
@@ -336,10 +360,7 @@ fn subtree_slots<C>(specs: &[SlotSpec<C>], target: usize) -> Vec<bool> {
       continue;
     }
     active[index] = true;
-    if let PlanOp::Join(left, right) = specs[index].op {
-      stack.push(left);
-      stack.push(right);
-    }
+    stack.extend(specs[index].op.children().iter().copied());
   }
   active
 }
@@ -404,11 +425,13 @@ where
     cfg.assume_binding || cfg.binding_proof.is_some(),
   )?;
   let prepared = prepare_run(&ctx, env, &manifest)?;
-  let specs = build_specs(
-    &prepared,
-    backend,
-    FoldPolicy { structural_above: cfg.structural_above, direct_joins: true },
-  )?;
+  let policy = FoldPolicy {
+    structural_above: cfg.structural_above,
+    direct_joins: true,
+    quad_joins: cfg.quad_joins,
+  }
+  .resolve(backend.supports_quad_joins())?;
+  let specs = build_specs(&prepared, backend, policy)?;
   let replay =
     cfg.reprove_slot.map(|target| plan_replay(&specs, target)).transpose()?;
   let active = match cfg.subtree {

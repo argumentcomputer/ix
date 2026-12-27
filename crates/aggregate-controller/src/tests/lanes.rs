@@ -24,7 +24,7 @@ use crate::{
   ProvenClaim, Run, aggregate,
   discharge::{BindingSource, binding_claim},
   lanes::{self, Config},
-  plan::PlanOp,
+  plan::QuadJoinMode,
   protocol::ChildKind,
   statement::{ShardSet, Statement, SubjectTree},
   store::{
@@ -133,6 +133,7 @@ struct Fake {
   stuck_at_two: bool,
   single_shard: bool,
   single_shard_max_shards: usize,
+  supports_quad: bool,
 }
 
 impl Fake {
@@ -151,6 +152,7 @@ impl Fake {
       stuck_at_two: false,
       single_shard: false,
       single_shard_max_shards: usize::MAX,
+      supports_quad: false,
     }
   }
 
@@ -207,6 +209,10 @@ impl Backend for Fake {
     Ok((0..count).collect())
   }
 
+  fn supports_quad_joins(&self) -> bool {
+    self.supports_quad
+  }
+
   fn lane_workspace_bytes(&self, _cells: usize) -> Option<usize> {
     Some(1 << 20)
   }
@@ -261,10 +267,21 @@ impl Backend for Fake {
     _reservation: &RecordReservation,
   ) -> Result<Staged, PrepareFailure> {
     let spec = &run.specs[slot];
-    let PlanOp::Join(left, right) = spec.op else {
+    let expected_children = spec.op.children();
+    if expected_children.is_empty() {
       return Err("a leaf slot reached aggregation".into());
-    };
-    for (child, index) in children.iter().zip([left, right]) {
+    }
+    if children.len() != expected_children.len() {
+      return Err(
+        format!(
+          "slot {slot}: expected {} children, got {}",
+          expected_children.len(),
+          children.len()
+        )
+        .into(),
+      );
+    }
+    for (child, &index) in children.iter().zip(expected_children.iter()) {
       if child.outer_claim != run.specs[index].outer_claim
         || child.proof.outer != child.outer_claim
       {
@@ -838,6 +855,7 @@ fn aggregate_config(dir: &Path) -> aggregate::Config {
     lanes: 1,
     exec_ahead: 0,
     structural_above: 0,
+    quad_joins: None,
     reprove_slot: None,
     subtree: None,
     plan_only: false,
@@ -1184,4 +1202,97 @@ fn prover_switch_releases_device_memory_on_lane() {
   lanes::run(&cfg, &backend, &env, &manifest).unwrap();
   // Single lane proves 2 claims (Ixvm) then 1 root (Aggr): exactly 1 switch.
   assert_eq!(backend.entries("release_device_memory"), 1);
+}
+
+#[test]
+fn quad_join_lanes_and_standalone_match_binary_root_bit_exact() {
+  // 8-leaf tree: binary has 7 joins; hybrid & full both have 2 quad joins +
+  // 1 binary root = 3 joins, producing the exact same root claim and address!
+  let dir = TempDir::new();
+  let (env, manifest) = environment(&[1; 8], &dir.0);
+  let mut backend = Fake::new();
+  backend.supports_quad = true;
+
+  let mut off_cfg = Config { lanes: 2, exec_jobs: 4, fresh: true, ..config(&dir.0) };
+  off_cfg.fold.quad_joins = Some(QuadJoinMode::Off);
+  let root_off = lanes::run(&off_cfg, &backend, &env, &manifest).unwrap();
+  assert_eq!(backend.entries("claim"), 8);
+  assert_eq!(backend.entries("aggregate"), 7);
+
+  backend.clear();
+  let mut hybrid_cfg =
+    Config { lanes: 2, exec_jobs: 4, fresh: true, ..config(&dir.0) };
+  hybrid_cfg.fold.quad_joins = None; // auto -> Hybrid on quad-capable backend
+  let root_hybrid = lanes::run(&hybrid_cfg, &backend, &env, &manifest).unwrap();
+  assert_eq!(root_hybrid, root_off);
+  assert_eq!(backend.entries("claim"), 8);
+  assert_eq!(backend.entries("aggregate"), 3);
+  let shapes: Vec<String> = backend
+    .log
+    .lock()
+    .unwrap()
+    .iter()
+    .filter_map(|e| e.strip_prefix("aggregate "))
+    .map(|e| e.rsplit(' ').next().unwrap().to_owned())
+    .collect();
+  assert_eq!(shapes, vec!["20", "20", "9"]);
+
+  // Warm rerun resumes cached quad joins cleanly (0 claims, 0 aggregates).
+  backend.clear();
+  let warm = Config { lanes: 2, exec_jobs: 4, ..config(&dir.0) };
+  assert_eq!(lanes::run(&warm, &backend, &env, &manifest).unwrap(), root_off);
+  assert_eq!(backend.entries("claim"), 0);
+  assert_eq!(backend.entries("aggregate"), 0);
+
+  // 4-leaf tree with Full mode: 1 Shape-20 quad root (0 binary joins) matches
+  // binary root bit-exact; also test flat Shape-19 (`structural_above = 100`).
+  for (threshold, expected_shape) in [(0usize, "20"), (100usize, "19")] {
+    let dir4 = TempDir::new();
+    let (env4, manifest4) = environment(&[1; 4], &dir4.0);
+    let mut b4 = Fake::new();
+    b4.supports_quad = true;
+    let mut off4 = Config {
+      lanes: 1,
+      exec_jobs: 2,
+      fresh: true,
+      ..Config::new(1, 1 << 30, 2, threshold)
+    };
+    off4.store_dir = Some(dir4.0.join("store"));
+    off4.cache_root = Some(dir4.0.join("cache"));
+    off4.fold.quad_joins = Some(QuadJoinMode::Off);
+    let r_bin = lanes::run(&off4, &b4, &env4, &manifest4).unwrap();
+
+    b4.clear();
+    let mut full4 = off4;
+    full4.fold.quad_joins = Some(QuadJoinMode::Full);
+    let r_quad = lanes::run(&full4, &b4, &env4, &manifest4).unwrap();
+    assert_eq!(r_quad, r_bin);
+    assert_eq!(b4.entries("aggregate"), 1);
+    let log4 = b4.log.lock().unwrap().clone();
+    assert!(
+      log4.iter().any(|e| e.ends_with(&format!("shape {expected_shape}"))),
+      "expected shape {expected_shape} in {log4:?}"
+    );
+  }
+
+  // Fail-closed: requesting explicit QuadJoinMode on a non-quad backend errs.
+  backend.supports_quad = false;
+  let mut req_full = config(&dir.0);
+  req_full.fold.quad_joins = Some(QuadJoinMode::Full);
+  let err = lanes::run(&req_full, &backend, &env, &manifest).unwrap_err();
+  assert!(err.contains("Shapes 19/20"), "{err}");
+
+  let aggr_err = aggregate::run(
+    &aggregate::Config {
+      quad_joins: Some(QuadJoinMode::Hybrid),
+      ..aggregate_config(&dir.0)
+    },
+    &backend,
+    &env,
+    &manifest,
+    "",
+  )
+  .err()
+  .unwrap();
+  assert!(aggr_err.contains("Shapes 19/20"), "{aggr_err}");
 }

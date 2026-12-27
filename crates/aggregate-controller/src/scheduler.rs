@@ -1,9 +1,6 @@
 //! Aggregation scheduler.
 
-use crate::{
-  format_gib, panic_text,
-  plan::{PlanOp, SlotSpec},
-};
+use crate::{format_gib, panic_text, plan::SlotSpec};
 use std::{
   collections::VecDeque,
   sync::{Arc, mpsc},
@@ -14,10 +11,7 @@ pub fn dependencies_complete<C>(
   spec: &SlotSpec<C>,
   completed: &[bool],
 ) -> bool {
-  match spec.op {
-    PlanOp::Leaf(_) => true,
-    PlanOp::Join(left, right) => completed[left] && completed[right],
-  }
+  spec.op.children().iter().all(|&child| completed[child])
 }
 
 /// What preparing a slot yields: a slot complete already, or work for the
@@ -95,8 +89,10 @@ pub fn run_scheduler_with<W: SlotWorker>(
   let max_verify = thread::available_parallelism().map_or(1, usize::from);
   let mut level = vec![0usize; count];
   for (index, spec) in specs.iter().enumerate() {
-    if let PlanOp::Join(left, right) = spec.op {
-      level[index] = 1 + level[left].max(level[right]);
+    if let Some(max_child) =
+      spec.op.children().iter().map(|&child| level[child]).max()
+    {
+      level[index] = 1 + max_child;
     }
   }
   let (sender, receiver) =
@@ -129,10 +125,7 @@ pub fn run_scheduler_with<W: SlotWorker>(
         admitted[slot] = true;
         retired[slot] = slot != index;
         completed_count += 1;
-        if let PlanOp::Join(left, right) = specs[slot].op {
-          stack.push(left);
-          stack.push(right);
-        }
+        stack.extend(specs[slot].op.children().iter().copied());
       }
       eprintln!("[aggregate] slot {index}: cached; its subtree is not visited");
     }
@@ -191,13 +184,12 @@ pub fn run_scheduler_with<W: SlotWorker>(
           if !fits && verifying + preparing + proving + prepared.len() != 0 {
             continue;
           }
-          let children = match specs[index].op {
-            PlanOp::Leaf(_) => Vec::new(),
-            PlanOp::Join(left, right) => vec![
-              slots[left].as_ref().expect("completed left slot").clone(),
-              slots[right].as_ref().expect("completed right slot").clone(),
-            ],
-          };
+          let children: Vec<_> = specs[index]
+            .op
+            .children()
+            .iter()
+            .map(|&child| slots[child].as_ref().expect("completed child slot").clone())
+            .collect();
           admitted[index] = true;
           if verify {
             verifying += 1;
