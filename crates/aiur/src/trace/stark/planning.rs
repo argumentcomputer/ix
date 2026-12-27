@@ -17,9 +17,10 @@ pub enum RetentionPolicy {
 
 /// Committed cells (stage-one, stage-two and quotient columns over padded
 /// rows) per trace shard that a CUDA prover plans to on 90–140 GiB GPUs
-/// (such as 96 GiB Blackwell cards, where `ix_aggr` joins approach the VRAM
-/// budget at 1.5e9) unless told otherwise via `AIUR_TRACE_SHARD_MAX_CELLS`.
-pub const DEFAULT_DEVICE_CELLS: u64 = 1_500_000_000;
+/// (such as 96 GiB Blackwell cards, where 2.0e9-cell shards fit cleanly inside
+/// the 88 GiB plannable VRAM budget and cut trace-shard count by 20–33% vs
+/// 1.5e9) unless told otherwise via `AIUR_TRACE_SHARD_MAX_CELLS`.
+pub const DEFAULT_DEVICE_CELLS: u64 = 2_000_000_000;
 
 /// Committed-cell cap per trace shard used on GPUs with less than
 /// [`MEDIUM_VRAM_THRESHOLD_BYTES`] total VRAM (e.g. 80 GiB H100 / A100 or
@@ -32,7 +33,7 @@ pub const MEDIUM_VRAM_THRESHOLD_BYTES: u64 = 90 << 30;
 
 /// Committed-cell cap per trace shard used on GPUs with at least
 /// [`LARGE_VRAM_THRESHOLD_BYTES`] total VRAM (e.g. H200 / B200).
-pub const LARGE_VRAM_DEVICE_CELLS: u64 = 2_000_000_000;
+pub const LARGE_VRAM_DEVICE_CELLS: u64 = 2_500_000_000;
 
 /// Minimum total device VRAM (140 GiB) required to raise the default shard
 /// cell budget from [`DEFAULT_DEVICE_CELLS`] to [`LARGE_VRAM_DEVICE_CELLS`].
@@ -48,8 +49,8 @@ pub const STORED_LDE_MIN_HOST_RAM_BYTES: u64 = 128 << 30;
 
 /// Default committed-cell cap for a CUDA device with `total_vram_bytes` of
 /// memory:
-/// - `>= 140 GiB`: [`LARGE_VRAM_DEVICE_CELLS`] (2.0e9)
-/// - `90..140 GiB` (or unknown): [`DEFAULT_DEVICE_CELLS`] (1.5e9)
+/// - `>= 140 GiB`: [`LARGE_VRAM_DEVICE_CELLS`] (2.5e9)
+/// - `90..140 GiB` (or unknown): [`DEFAULT_DEVICE_CELLS`] (2.0e9)
 /// - `< 90 GiB`: [`COMPACT_VRAM_DEVICE_CELLS`] (1.0e9)
 pub const fn default_device_cells_for_vram(
   total_vram_bytes: Option<u64>,
@@ -100,13 +101,11 @@ pub const DEFAULT_DEVICE_ROWS: usize = 1 << 23;
 /// `MULTI_STARK_CUDA_MIN_FREE_BYTES` is unset. Covers CUDA driver/context
 /// overhead, stream memory-pool warmup, and allocation page rounding so plans
 /// never target 100% of physical VRAM.
-#[cfg_attr(not(feature = "cuda"), allow(dead_code))]
-pub(super) const DEFAULT_CUDA_MEMORY_RESERVE_BYTES: u64 = 8 << 30;
+pub const DEFAULT_CUDA_MEMORY_RESERVE_BYTES: u64 = 8 << 30;
 
 /// Computes the plannable VRAM budget from `total` device bytes and an
 /// optional explicit reserve (`MULTI_STARK_CUDA_MIN_FREE_BYTES`).
-#[cfg_attr(not(feature = "cuda"), allow(dead_code))]
-pub(super) fn cuda_memory_budget_from_total(
+pub fn cuda_memory_budget_from_total(
   total: u64,
   reserve_override: Option<u64>,
 ) -> u64 {
@@ -797,6 +796,25 @@ impl<B: WitnessField> Backend<'_, '_, B> {
       let Some(layout) = host.layout.clone().filter(|_| host.fits) else {
         return self.plan_record_inner(record, options, resident);
       };
+      // If host population had to shrink the cell budget solely to fit all
+      // GPU-eligible circuits in host RAM (not because of device VRAM), allow
+      // device population to plan directly when it yields strictly fewer trace
+      // shards while fitting both host RAM and device VRAM. When host
+      // population did not over-shard for host RAM, preserve `host.layout`
+      // unchanged (`device_population_keeps_the_host_layout`).
+      let host_ram_oversharded = host.candidates.len() > 1
+        && host.candidates.first().is_some_and(|first| {
+          first.proving_peak_bytes > host.budget_bytes
+            && host
+              .device_budget_bytes
+              .is_none_or(|db| first.device_peak_bytes <= db)
+        });
+      if host_ram_oversharded {
+        let direct = self.plan_record_inner(record, options, resident)?;
+        if direct.fits && direct.shards < host.shards {
+          return Ok(direct);
+        }
+      }
       let keeps =
         |plan: &BatchPlan| plan.fits && (plan.pipelined || !host.pipelined);
       let mut device =
@@ -1448,6 +1466,59 @@ impl<B: WitnessField> Backend<'_, '_, B> {
     Ok(None)
   }
 
+  /// CUDA device VRAM peak model (bytes) for a shard committing `cells` cells,
+  /// `population_cells` stage-1+2 cells, with `tallest` rows and a device
+  /// record of `record` bytes. Exposed unconditionally so CPU hosts and CI can
+  /// simulate CUDA VRAM budgets and trace-shard layouts accurately.
+  pub fn cuda_device_peak_bytes(
+    &self,
+    cells: u128,
+    population_cells: u128,
+    record: u64,
+    tallest: usize,
+    release_enabled: bool,
+  ) -> u128 {
+    // `record` includes the population launch workspaces; a shard
+    // without device population has neither.
+    let population = u128::from(record);
+    let blowup = 1u128 << self.parameters.log_blowup;
+    let fixed: u128 = self
+      .system
+      .circuits
+      .iter()
+      .map(|c| {
+        c.preprocessed_height as u128
+          * (8 * (1 + blowup) * c.preprocessed_width as u128 + 64 * blowup)
+      })
+      .sum();
+    let height = tallest.max(
+      self
+        .system
+        .circuits
+        .iter()
+        .map(|c| c.preprocessed_height)
+        .max()
+        .unwrap_or(0),
+    );
+    // Opening, FRI and Merkle buffers scale with the tallest LDE, even
+    // when a narrow circuit consumes few committed cells.
+    let opening = height as u128 * blowup * (192 + 160 + 88);
+    // During stage-one/two generation, 1× traces coexist with `blowup`×
+    // LDEs. By quotient and FRI opening, 1× traces have been released after
+    // lookup evaluation and quotient chunks are written directly into their
+    // LDE buffers, so resident committed storage is `blowup` words per cell.
+    // This matches the measured 71.1 GB peak of a 2.1e9-cell root wrap
+    // (modelled 71.2 GB vs legacy 88.1 GB) and admits 2.0–2.1e9-cell shards
+    // cleanly on a 96 GiB device without false halving.
+    let generation_lde = |cells: u128| cells * 8 * (blowup + 1);
+    let proving_lde = |cells: u128| cells * 8 * blowup;
+    let generation =
+      population + fixed + opening + generation_lde(population_cells);
+    let pinned = if release_enabled { 0 } else { population };
+    let proving = pinned + fixed + opening + proving_lde(cells);
+    generation.max(proving)
+  }
+
   /// Device peak of a shard committing `cells` cells, `population_cells` of
   /// them stage-one and stage-two cells, with `tallest` rows and a device
   /// record of `record` bytes (zero without device population).
@@ -1466,45 +1537,13 @@ impl<B: WitnessField> Backend<'_, '_, B> {
   ) -> u128 {
     #[cfg(feature = "cuda")]
     {
-      // `record` includes the population launch workspaces; a shard
-      // without device population has neither.
-      let population = u128::from(record);
-      let blowup = 1u128 << self.parameters.log_blowup;
-      let fixed: u128 = self
-        .system
-        .circuits
-        .iter()
-        .map(|c| {
-          c.preprocessed_height as u128
-            * (8 * (1 + blowup) * c.preprocessed_width as u128 + 64 * blowup)
-        })
-        .sum();
-      let height = tallest.max(
-        self
-          .system
-          .circuits
-          .iter()
-          .map(|c| c.preprocessed_height)
-          .max()
-          .unwrap_or(0),
-      );
-      // Opening, FRI and Merkle buffers scale with the tallest LDE, even
-      // when a narrow circuit consumes few committed cells.
-      let opening = height as u128 * blowup * (192 + 160 + 88);
-      // During stage-one/two generation, 1× traces coexist with `blowup`×
-      // LDEs. By quotient and FRI opening, 1× traces have been released after
-      // lookup evaluation and quotient chunks are written directly into their
-      // LDE buffers, so resident committed storage is `blowup` words per cell.
-      // This matches the measured 71.1 GB peak of a 2.1e9-cell root wrap
-      // (modelled 71.2 GB vs legacy 88.1 GB) and admits 2.0–2.1e9-cell shards
-      // cleanly on a 96 GiB device without false halving.
-      let generation_lde = |cells: u128| cells * 8 * (blowup + 1);
-      let proving_lde = |cells: u128| cells * 8 * blowup;
-      let generation =
-        population + fixed + opening + generation_lde(population_cells);
-      let pinned = if gpu::release_enabled() { 0 } else { population };
-      let proving = pinned + fixed + opening + proving_lde(cells);
-      generation.max(proving)
+      self.cuda_device_peak_bytes(
+        cells,
+        population_cells,
+        record,
+        tallest,
+        gpu::release_enabled(),
+      )
     }
     #[cfg(not(feature = "cuda"))]
     {
@@ -1662,14 +1701,17 @@ impl<B: WitnessField> Backend<'_, '_, B> {
 #[cfg(test)]
 mod tests {
   use super::{
-    COMPACT_VRAM_DEVICE_CELLS, DEFAULT_DEVICE_CELLS, LARGE_VRAM_DEVICE_CELLS,
-    LARGE_VRAM_THRESHOLD_BYTES, MEDIUM_VRAM_THRESHOLD_BYTES,
-    STORED_LDE_MIN_HOST_RAM_BYTES, STORED_LDE_MIN_VRAM_BYTES,
+    COMPACT_VRAM_DEVICE_CELLS, DEFAULT_CUDA_MEMORY_RESERVE_BYTES,
+    DEFAULT_DEVICE_CELLS, LARGE_VRAM_DEVICE_CELLS, LARGE_VRAM_THRESHOLD_BYTES,
+    MEDIUM_VRAM_THRESHOLD_BYTES, STORED_LDE_MIN_HOST_RAM_BYTES,
+    STORED_LDE_MIN_VRAM_BYTES, cuda_memory_budget_from_total,
     default_device_cells_for_vram, should_default_stored_lde_storage,
   };
 
   #[test]
   fn default_device_cells_scales_by_vram_tier() {
+    assert_eq!(DEFAULT_DEVICE_CELLS, 2_000_000_000);
+    assert_eq!(LARGE_VRAM_DEVICE_CELLS, 2_500_000_000);
     assert_eq!(default_device_cells_for_vram(None), DEFAULT_DEVICE_CELLS);
     assert_eq!(
       default_device_cells_for_vram(Some(48 << 30)),
@@ -1706,6 +1748,11 @@ mod tests {
     assert_eq!(
       default_device_cells_for_vram(Some(192 << 30)),
       LARGE_VRAM_DEVICE_CELLS
+    );
+    // 96 GiB Blackwell reserves 8 GiB -> 88 GiB plannable VRAM budget.
+    assert_eq!(
+      cuda_memory_budget_from_total(96 << 30, None),
+      (96 << 30) - DEFAULT_CUDA_MEMORY_RESERVE_BYTES
     );
   }
 

@@ -725,19 +725,75 @@ fn dynamic_cache_capacity() -> Result<usize, String> {
   }
 }
 
-/// A formal proof as the controller holds it: raw `BatchProof` bytes, the
-/// system that proves it, and its trace-shard count.
+/// A formal proof as the controller holds it: lazily-serialized canonical
+/// `BatchProof` bytes (serialized off the GPU proving lane on first demand and
+/// dropping the parsed tree immediately afterward), the system that proves it,
+/// and its trace-shard count.
 #[derive(Clone)]
 pub struct FormalProof {
   pub kind: ChildKind,
-  pub raw: Arc<[u8]>,
   pub shards: usize,
+  raw: Arc<OnceLock<Arc<[u8]>>>,
+  parsed: Arc<Mutex<Option<Arc<BatchProof>>>>,
 }
 
 impl FormalProof {
+  #[cfg(test)]
   fn new(kind: ChildKind, proof: &BatchProof) -> Result<Self, String> {
-    let raw = proof.to_bytes().map_err(|e| e.to_string())?;
-    Ok(Self { kind, raw: raw.into(), shards: proof.proofs.len() })
+    let raw: Arc<[u8]> = proof.to_bytes().map_err(|e| e.to_string())?.into();
+    Ok(Self::from_raw(kind, raw, proof.proofs.len()))
+  }
+
+  /// Wrap a freshly proven [`BatchProof`] without blocking the GPU proving
+  /// lane on `to_bytes()` serialization; `verify()` checks the in-memory
+  /// `BatchProof` directly without a redundant decode, and `raw_bytes()`
+  /// serializes once off-lane before releasing the parsed tree.
+  fn from_batch(kind: ChildKind, proof: BatchProof) -> Self {
+    let shards = proof.proofs.len();
+    Self {
+      kind,
+      shards,
+      raw: Arc::new(OnceLock::new()),
+      parsed: Arc::new(Mutex::new(Some(Arc::new(proof)))),
+    }
+  }
+
+  fn from_raw(kind: ChildKind, raw: Arc<[u8]>, shards: usize) -> Self {
+    let cell = OnceLock::new();
+    let _ = cell.set(raw);
+    Self {
+      kind,
+      shards,
+      raw: Arc::new(cell),
+      parsed: Arc::new(Mutex::new(None)),
+    }
+  }
+
+  fn parsed_batch(&self) -> Option<Arc<BatchProof>> {
+    self.parsed.lock().unwrap_or_else(PoisonError::into_inner).clone()
+  }
+
+  /// Borrow canonical serialized `BatchProof` bytes, encoding lazily off the
+  /// GPU lane on first access and dropping the in-memory `BatchProof` tree
+  /// immediately once materialized.
+  pub(crate) fn raw_bytes(&self) -> Result<&[u8], String> {
+    if let Some(raw) = self.raw.get() {
+      return Ok(raw.as_ref());
+    }
+    let mut guard =
+      self.parsed.lock().unwrap_or_else(PoisonError::into_inner);
+    if let Some(raw) = self.raw.get() {
+      *guard = None;
+      return Ok(raw.as_ref());
+    }
+    let batch = guard.as_ref().ok_or_else(|| {
+      "formal proof has neither serialized bytes nor in-memory batch".to_owned()
+    })?;
+    let encoded: Arc<[u8]> =
+      batch.to_bytes().map_err(|e| e.to_string())?.into();
+    let _ = self.raw.set(encoded);
+    *guard = None;
+    Ok(self.raw.get().expect("formal proof raw initialized").as_ref())
   }
 }
 
@@ -1081,39 +1137,49 @@ impl Lane {
   }
 
   fn warm_prover(&self, kind: ChildKind) {
-    // On a CUDA device, skip background warming of a second prover while the
-    // lane is actively proving with the first prover: concurrent multi-thread
-    // CUDA default-pool allocations on one GPU fragment VRAM and risk OOM.
+    // On a CUDA device, skip speculative warming of a second prover while
+    // leaf claims are still running: keep VRAM dedicated to `Ixvm` until joins
+    // actually begin (`warm_aggr_for_joins`).
     if self.device.is_some() {
       return;
     }
     self.provers[index(kind)].warm();
   }
 
+  /// Start background `Aggr` prover initialization once join execution begins,
+  /// including on GPU lanes (`DeferredProver::build_for` acquires `gpu_use`,
+  /// serializing CUDA setup cleanly against any in-flight proof while
+  /// overlapping CPU join execution so subsequent joins get off-lane
+  /// `prepare_host_with` planning and query-index compaction).
+  fn warm_aggr_for_joins(&self) {
+    self.provers[index(ChildKind::Aggr)].warm();
+  }
+
   /// Wait for `Ixvm` prover readiness, then start background `Aggr`
-  /// initialization on CPU lanes (on GPU lanes `Aggr` initializes lazily on
-  /// the lane thread after `Ixvm` releases its device pool).
+  /// initialization on CPU lanes (on GPU lanes `Aggr` warms asynchronously
+  /// via [`Self::warm_aggr_for_joins`] when join execution starts).
   fn ensure_ixvm_and_warm_aggr(&self) -> Result<&Prover, String> {
     let prover = self.prover(ChildKind::Ixvm)?;
     self.warm_prover(ChildKind::Aggr);
     Ok(prover)
   }
 
-  /// Trim retained CUDA device memory pools before every subsequent GPU proof
-  /// on the same device (including consecutive `Ixvm` claims as well as
-  /// `Ixvm` ↔ `Aggr` switches) so idle cached pool blocks from a large claim
-  /// never fragment VRAM for the next claim's device record and trace LDEs.
-  /// Live resident prover tables are unaffected.
-  fn prepare_for_prover(&self, kind: ChildKind) {
+  /// Trim retained CUDA device memory pools cleanly only on `Ixvm` ↔ `Aggr`
+  /// arena switches (matching `V7Lane::prepare_for_prover`), avoiding
+  /// redundant pool flushes between consecutive claims or consecutive joins on
+  /// the same arena. Returns `true` when a CUDA arena trim was issued.
+  fn prepare_for_prover(&self, kind: ChildKind) -> bool {
     let mut last =
       self.last_prover.lock().unwrap_or_else(PoisonError::into_inner);
-    let had_prev = last.is_some();
+    let switched_arena = last.is_some_and(|prev| prev != kind);
     *last = Some(kind);
     drop(last);
-    if had_prev && self.device.is_some() {
+    if switched_arena && self.device.is_some() {
       #[cfg(feature = "cuda")]
       multi_stark::cuda::release_device_memory();
+      return true;
     }
+    false
   }
 
   /// The lane's per-device LRU cache of dynamic `ixcc-aiur` provers.
@@ -1161,16 +1227,54 @@ pub(crate) fn is_ixvm_a_program<B: FieldBackend>(
     && ixvm::resolve_entry(program).ok() == Some(ixvm::IXVM_ENTRY)
 }
 
-/// Default per-lane host workspace cap (12 GiB) on CUDA devices when
-/// `AIUR_HOST_WORKSPACE_BYTES` is unset. On a GPU lane the 4× LDEs reside in
-/// VRAM rather than host RAM, so host workspace only needs to cover the
-/// bounded host trace cache (<= 3–6 GiB), Stage-1 Merkle trees (<= 6–8 GiB),
-/// and transient proving buffers, leaving maximum headroom for execution
-/// records inside a 48 GiB process RSS ceiling.
-const DEFAULT_GPU_HOST_WORKSPACE_BYTES: usize = 12 << 30;
+/// Maximum default per-lane host workspace (24 GiB) on CUDA devices when
+/// `AIUR_HOST_WORKSPACE_BYTES` is unset. Scaling up to `min((budget / 3) /
+/// lanes, 24 GiB)` gives 16 GiB on 48 GiB budgets (enabling `ShardFeed`
+/// lookahead pipelining on `Mathlib` leaves while keeping `~26+ GiB` for
+/// records under 48 GiB RSS) and 24 GiB on 80–256 GiB hosts (enabling full
+/// pipelining on 2.0e9-cell leaves and joins while leaving 50+ GiB for
+/// concurrent execution records).
+const DEFAULT_GPU_HOST_WORKSPACE_CAP_BYTES: usize = 24 << 30;
 
-/// Compute the default per-lane host workspace, capping GPU lanes to
-/// [`DEFAULT_GPU_HOST_WORKSPACE_BYTES`] and respecting the process budget.
+/// Minimum bytes freed during off-lane `prepare_host` compaction before
+/// triggering a global mimalloc purge (`ix_common::release_host_memory`),
+/// avoiding global allocator lock contention on small reductions.
+const PREPARE_HOST_RELEASE_MIN_FREED_BYTES: usize = 64 << 20;
+
+/// Compute per-lane Rayon thread count for `lane.pool` and `lane.feed`.
+///
+/// On CPU lanes, preserves `(cores / lanes).max(1)`. On CUDA lanes, caps
+/// host-side helper threads to `(cores / (2 * lanes)).clamp(2, 16)` (unless
+/// overridden by `IX_GPU_PROVER_THREADS`) so GPU host trace population gets
+/// enough bandwidth to keep `ShardFeed` lookahead ahead of fast GPUs without
+/// oversubscribing the remaining half of CPU cores used by concurrent `exec`
+/// and `post_prove` workers.
+fn prover_threads_per_lane(
+  cores: usize,
+  lanes: usize,
+  device: Option<i32>,
+) -> Result<usize, String> {
+  let lanes = lanes.max(1);
+  if device.is_none() {
+    return Ok((cores / lanes).max(1));
+  }
+  match std::env::var("IX_GPU_PROVER_THREADS") {
+    Ok(value) => value
+      .parse::<usize>()
+      .ok()
+      .filter(|&n| n > 0)
+      .ok_or_else(|| "IX_GPU_PROVER_THREADS must be a positive integer".into()),
+    Err(std::env::VarError::NotPresent) => {
+      let half = cores / (lanes.saturating_mul(2));
+      Ok(half.clamp(2, 16).min(cores.max(1)))
+    },
+    Err(error) => Err(format!("IX_GPU_PROVER_THREADS: {error}")),
+  }
+}
+
+/// Compute the default per-lane host workspace, scaling GPU lanes up to
+/// [`DEFAULT_GPU_HOST_WORKSPACE_CAP_BYTES`] (24 GiB) while strictly respecting
+/// `(budget / 3) / lanes` on every host `--max-ram` budget (16/32/48/80/256+ GiB).
 fn default_lane_host_workspace(
   device: Option<i32>,
   lanes: usize,
@@ -1191,9 +1295,9 @@ fn default_lane_host_workspace(
       let min_ws = cell_workspace(1).unwrap_or(1);
       if device.is_some()
         && std::env::var_os("AIUR_TRACE_SHARD_MAX_CELLS").is_none()
-        && ws > DEFAULT_GPU_HOST_WORKSPACE_BYTES
+        && ws > DEFAULT_GPU_HOST_WORKSPACE_CAP_BYTES
       {
-        ws = DEFAULT_GPU_HOST_WORKSPACE_BYTES.max(min_ws);
+        ws = DEFAULT_GPU_HOST_WORKSPACE_CAP_BYTES.max(min_ws);
       }
       if std::env::var_os("AIUR_TRACE_SHARD_MAX_CELLS").is_none()
         && let Some(budget) = budget_opt
@@ -1213,36 +1317,44 @@ fn default_lane_host_workspace(
   }
 }
 
-/// Dedicated bounded background thread (`sync_channel(1)`) for dropping large
+/// Dedicated bounded background thread (`sync_channel(2)`) for dropping large
 /// execution records (10–50 GiB) off the GPU proving worker thread.
 ///
-/// Using a bounded 1-slot channel keeps normal drops completely asynchronous
-/// off the GPU worker while applying backpressure if deallocation ever falls
-/// more than one proof behind, preventing unbounded deferred-drop RSS piles.
-/// Each record retains its `RecordReservation` until dropped on the background
-/// thread, keeping pool admission and OS RSS accounting exact.
+/// Using a bounded 2-slot channel eliminates GPU-lane backpressure stalls when
+/// fast 1–2 shard proofs finish back-to-back while strictly capping deferred
+/// drops in flight. Each wake drains any immediately-ready queued records and
+/// coalesces into a single `ix_common::release_host_memory()` purge.
 struct BackgroundDropper<T: Send + 'static> {
   tx: Mutex<Option<mpsc::SyncSender<T>>>,
   handle: Mutex<Option<JoinHandle<()>>>,
+  stall_us: AtomicU64,
 }
 
 impl<T: Send + 'static> BackgroundDropper<T> {
   fn new() -> Self {
-    let (tx, rx) = mpsc::sync_channel::<T>(1);
+    let (tx, rx) = mpsc::sync_channel::<T>(2);
     let handle = thread::Builder::new()
       .name("ix-record-dropper".into())
       .spawn(move || {
         while let Ok(prepared) = rx.recv() {
           drop(prepared);
+          while let Ok(more) = rx.try_recv() {
+            drop(more);
+          }
           ix_common::release_host_memory();
         }
       })
       .ok();
     let tx = handle.as_ref().map(|_| tx);
-    Self { tx: Mutex::new(tx), handle: Mutex::new(handle) }
+    Self {
+      tx: Mutex::new(tx),
+      handle: Mutex::new(handle),
+      stall_us: AtomicU64::new(0),
+    }
   }
 
   fn defer(&self, prepared: T) {
+    let t0 = Instant::now();
     let guard = self.tx.lock().unwrap_or_else(PoisonError::into_inner);
     match guard.as_ref() {
       Some(tx) => {
@@ -1252,6 +1364,104 @@ impl<T: Send + 'static> BackgroundDropper<T> {
       },
       None => drop(prepared),
     }
+    let elapsed_us = u64::try_from(t0.elapsed().as_micros()).unwrap_or(u64::MAX);
+    if elapsed_us >= 1_000 {
+      self.stall_us.fetch_add(elapsed_us, Ordering::Relaxed);
+    }
+  }
+
+  fn stall_ms(&self) -> f64 {
+    self.stall_us.load(Ordering::Relaxed) as f64 / 1_000.0
+  }
+}
+
+/// Lightweight per-run proving-pipeline telemetry for [`Formal`], measuring
+/// lane utilization (`busy / span`), off-lane plan cache hit rate, CUDA arena
+/// trims, and offloaded verify/encode time.
+struct PipelineMetrics {
+  epoch: Instant,
+  first_prove_start_ns: AtomicU64,
+  last_prove_end_ns: AtomicU64,
+  claim_count: AtomicUsize,
+  aggr_count: AtomicUsize,
+  claim_prove_us: AtomicU64,
+  aggr_prove_us: AtomicU64,
+  plan_cache_hits: AtomicUsize,
+  plan_cache_misses: AtomicUsize,
+  plan_on_lane_us: AtomicU64,
+  arena_trims: AtomicUsize,
+  off_lane_verify_us: AtomicU64,
+  off_lane_encode_us: AtomicU64,
+}
+
+impl PipelineMetrics {
+  fn new() -> Self {
+    Self {
+      epoch: Instant::now(),
+      first_prove_start_ns: AtomicU64::new(0),
+      last_prove_end_ns: AtomicU64::new(0),
+      claim_count: AtomicUsize::new(0),
+      aggr_count: AtomicUsize::new(0),
+      claim_prove_us: AtomicU64::new(0),
+      aggr_prove_us: AtomicU64::new(0),
+      plan_cache_hits: AtomicUsize::new(0),
+      plan_cache_misses: AtomicUsize::new(0),
+      plan_on_lane_us: AtomicU64::new(0),
+      arena_trims: AtomicUsize::new(0),
+      off_lane_verify_us: AtomicU64::new(0),
+      off_lane_encode_us: AtomicU64::new(0),
+    }
+  }
+
+  fn record_prove(&self, kind: ChildKind, start_ns: u64, end_ns: u64, us: u64) {
+    let _ = self.first_prove_start_ns.compare_exchange(
+      0,
+      start_ns.max(1),
+      Ordering::Relaxed,
+      Ordering::Relaxed,
+    );
+    self.last_prove_end_ns.fetch_max(end_ns.max(1), Ordering::Relaxed);
+    match kind {
+      ChildKind::Ixvm => {
+        self.claim_count.fetch_add(1, Ordering::Relaxed);
+        self.claim_prove_us.fetch_add(us, Ordering::Relaxed);
+      },
+      ChildKind::Aggr => {
+        self.aggr_count.fetch_add(1, Ordering::Relaxed);
+        self.aggr_prove_us.fetch_add(us, Ordering::Relaxed);
+      },
+    }
+  }
+
+  fn summary(&self, drop_stall_ms: f64) -> String {
+    let claims = self.claim_count.load(Ordering::Relaxed);
+    let aggrs = self.aggr_count.load(Ordering::Relaxed);
+    let claim_s = self.claim_prove_us.load(Ordering::Relaxed) as f64 / 1e6;
+    let aggr_s = self.aggr_prove_us.load(Ordering::Relaxed) as f64 / 1e6;
+    let busy_s = claim_s + aggr_s;
+    let first = self.first_prove_start_ns.load(Ordering::Relaxed);
+    let last = self.last_prove_end_ns.load(Ordering::Relaxed);
+    let span_s = if first > 0 && last > first {
+      (last - first) as f64 / 1e9
+    } else {
+      busy_s
+    };
+    let busy_pct =
+      if span_s > 0.0 { (busy_s / span_s * 100.0).min(100.0) } else { 0.0 };
+    let hits = self.plan_cache_hits.load(Ordering::Relaxed);
+    let misses = self.plan_cache_misses.load(Ordering::Relaxed);
+    let plan_ms = self.plan_on_lane_us.load(Ordering::Relaxed) as f64 / 1e3;
+    let trims = self.arena_trims.load(Ordering::Relaxed);
+    let verify_s = self.off_lane_verify_us.load(Ordering::Relaxed) as f64 / 1e6;
+    let encode_s = self.off_lane_encode_us.load(Ordering::Relaxed) as f64 / 1e6;
+    format!(
+      "claims={claims} ({claim_s:.2}s), aggrs={aggrs} ({aggr_s:.2}s), \
+       lane_busy={busy_pct:.1}% ({busy_s:.2}s/{span_s:.2}s), \
+       plan_cache={hits}/{} (on_lane_plan={plan_ms:.1}ms), \
+       drop_stall={drop_stall_ms:.1}ms, arena_trims={trims}, \
+       off_lane_verify={verify_s:.2}s, off_lane_encode={encode_s:.2}s",
+      hits + misses,
+    )
   }
 }
 
@@ -1302,8 +1512,11 @@ pub struct Formal {
   /// [`Self::with_single_trace_shard_ixvm`]).
   single_trace_shard_ixvm: bool,
   /// Background dropper keeping 10–50 GiB record deallocation off the GPU
-  /// proving worker thread with bounded 1-slot backpressure.
+  /// proving worker thread with bounded 2-slot backpressure.
   dropper: BackgroundDropper<HostPrepared<Field>>,
+  /// Proving-pipeline utilization, plan-cache, and off-lane verify/encode
+  /// telemetry.
+  metrics: PipelineMetrics,
 }
 
 impl Formal {
@@ -1366,6 +1579,7 @@ impl Formal {
       record_pool::host::default_budget_for_lanes(lanes),
     )?;
     let cores = thread::available_parallelism().map_or(1, usize::from);
+    let threads_per_prover = prover_threads_per_lane(cores, lanes, device)?;
     let dynamic_capacity = dynamic_cache_capacity()?;
     let dynamic =
       DynamicCircuitRegistry::new(ixvm.parameters(), dynamic_capacity)?;
@@ -1408,7 +1622,7 @@ impl Formal {
       shared_devices: std::env::var("IX_PROVER_SHARED_DEVICES").as_deref()
         == Ok("1"),
       lanes_count: lanes.max(1),
-      threads_per_prover: (cores / lanes.max(1)).max(1),
+      threads_per_prover,
       workspace,
       host_ram_limit_bytes,
       spill_dir,
@@ -1417,6 +1631,7 @@ impl Formal {
       claim_trace_shards: AtomicUsize::new(0),
       single_trace_shard_ixvm: false,
       dropper: BackgroundDropper::new(),
+      metrics: PipelineMetrics::new(),
     })
   }
 
@@ -1453,26 +1668,19 @@ impl Formal {
 
   /// Apply an explicit process-wide `--max-ram` budget (bytes; `0` means
   /// default host RAM) so per-lane workspace and prover host caches respect
-  /// `--max-ram`.
+  /// `--max-ram` both when scaling down (e.g. 16/32 GiB) and when scaling up
+  /// (e.g. 80/256 GiB up to [`DEFAULT_GPU_HOST_WORKSPACE_CAP_BYTES`]).
   pub fn with_max_ram_bytes(
     mut self,
     max_ram_bytes: usize,
   ) -> Result<Self, String> {
     if max_ram_bytes > 0 {
       self.host_ram_limit_bytes = Some(max_ram_bytes as u64);
-      if std::env::var_os("AIUR_HOST_WORKSPACE_BYTES").is_none()
-        && std::env::var_os("AIUR_TRACE_SHARD_MAX_CELLS").is_none()
-      {
-        let min_ws = cell_workspace(1).unwrap_or(1);
-        let cap = if self.device.is_some() {
-          (max_ram_bytes / 3) / self.lanes_count.max(1)
-        } else {
-          (max_ram_bytes / 2) / self.lanes_count.max(1)
-        };
-        if cap >= min_ws && self.workspace > cap {
-          self.workspace = cap;
-        }
-      }
+      self.workspace = default_lane_host_workspace(
+        self.device,
+        self.lanes_count,
+        Some(max_ram_bytes),
+      )?;
     }
     Ok(self)
   }
@@ -1780,9 +1988,9 @@ impl Formal {
         streams::discharge_with_mode(
           keys,
           self.ixvm_vk_mode,
-          transport(child),
+          transport(child)?,
           child.claim_bytes,
-          transport(binding),
+          transport(binding)?,
           binding.claim_bytes,
           output,
         )?
@@ -1791,10 +1999,11 @@ impl Formal {
         if children.iter().any(|c| c.kind != ChildKind::Aggr) {
           return Err("a catalog join folds aggregate proofs".into());
         }
+        let [c0, c1] = children;
         streams::catalog(
           keys,
           shape,
-          children.map(transport),
+          [transport(c0)?, transport(c1)?],
           output,
           preimages,
           trees,
@@ -1866,15 +2075,34 @@ impl Formal {
     let _gpu_guard = lane
       .device
       .map(|_| lane.gpu_use.lock().unwrap_or_else(PoisonError::into_inner));
-    lane.prepare_for_prover(kind);
+    if lane.prepare_for_prover(kind) {
+      self.metrics.arena_trims.fetch_add(1, Ordering::Relaxed);
+    }
     let options = self.lane_options(lane, single_shard, workspace);
+    let plan_cached = prepared.cached_plan(&options).is_some();
+    if plan_cached {
+      self.metrics.plan_cache_hits.fetch_add(1, Ordering::Relaxed);
+    } else {
+      self.metrics.plan_cache_misses.fetch_add(1, Ordering::Relaxed);
+    }
     if matches!(kind, ChildKind::Ixvm) && self.single_trace_shard_ixvm {
       let shards = match prepared.cached_plan(&options) {
         Some(plan) => plan.shards,
-        None => prover.plan_record(prepared.record(), &options, 0)?.shards,
+        None => {
+          let t_plan = Instant::now();
+          let s = prover.plan_record(prepared.record(), &options, 0)?.shards;
+          self.metrics.plan_on_lane_us.fetch_add(
+            u64::try_from(t_plan.elapsed().as_micros()).unwrap_or(u64::MAX),
+            Ordering::Relaxed,
+          );
+          s
+        },
       };
       self.check_ixvm_trace_shards("the claim", shards)?;
     }
+    let start_ns =
+      u64::try_from(self.metrics.epoch.elapsed().as_nanos()).unwrap_or(u64::MAX);
+    let t_prove = Instant::now();
     let proof = prove_prepared_with_verify(
       prover,
       &lane.pool,
@@ -1886,7 +2114,13 @@ impl Formal {
       single_shard,
       workspace,
       verify,
+      Some(&self.metrics),
     )?;
+    let prove_us =
+      u64::try_from(t_prove.elapsed().as_micros()).unwrap_or(u64::MAX);
+    let end_ns =
+      u64::try_from(self.metrics.epoch.elapsed().as_nanos()).unwrap_or(u64::MAX);
+    self.metrics.record_prove(kind, start_ns, end_ns, prove_us);
     if matches!(kind, ChildKind::Ixvm) {
       ixvm::pin::check_proof_row_cap_weighted(
         &self.ixvm_weights,
@@ -1895,7 +2129,7 @@ impl Formal {
       )?;
       self.claim_trace_shards.fetch_add(proof.proofs.len(), Ordering::Relaxed);
     }
-    FormalProof::new(kind, &proof)
+    Ok(FormalProof::from_batch(kind, proof))
   }
 }
 
@@ -2749,7 +2983,7 @@ pub(crate) fn execute_ixvm_claim_record(
   Ok((claim_bytes, args, record))
 }
 
-fn execute_aggr_streams(
+pub(crate) fn execute_aggr_streams(
   aggr: &System,
   streams: &Streams<'_>,
   args: &[u64],
@@ -2792,7 +3026,9 @@ fn prepare_host_deferred(
     reservation.reserve(prepared.retained_bytes()).map_err(resource)?;
   }
   let post_bytes = reservation.map(RecordReservation::bytes);
-  if pre_bytes.zip(post_bytes).is_some_and(|(pre, post)| post < pre) {
+  if pre_bytes.zip(post_bytes).is_some_and(|(pre, post)| {
+    pre.saturating_sub(post) >= PREPARE_HOST_RELEASE_MIN_FREED_BYTES
+  }) {
     ix_common::release_host_memory();
   }
   eprintln!(
@@ -2825,7 +3061,9 @@ fn prepare_host_with(
     reservation.reserve(prepared.retained_bytes()).map_err(resource)?;
   }
   let post_bytes = reservation.map(RecordReservation::bytes);
-  if pre_bytes.zip(post_bytes).is_some_and(|(pre, post)| post < pre) {
+  if pre_bytes.zip(post_bytes).is_some_and(|(pre, post)| {
+    pre.saturating_sub(post) >= PREPARE_HOST_RELEASE_MIN_FREED_BYTES
+  }) {
     ix_common::release_host_memory();
   }
   eprintln!(
@@ -2861,6 +3099,7 @@ fn prove_prepared_with(
     single_shard,
     workspace,
     true,
+    None,
   )
 }
 
@@ -2881,6 +3120,7 @@ fn prove_prepared_with_verify(
   single_shard: bool,
   workspace: usize,
   verify: bool,
+  metrics: Option<&PipelineMetrics>,
 ) -> Result<BatchProof, String> {
   let record = prepared.record();
   let budget = workspace as u64;
@@ -2888,7 +3128,14 @@ fn prove_prepared_with_verify(
   let batch = if let Some(cached) = prepared.cached_plan(options) {
     cached
   } else {
+    let t_plan = Instant::now();
     owned_batch = prover.plan_record(record, options, 0)?;
+    if let Some(m) = metrics {
+      m.plan_on_lane_us.fetch_add(
+        u64::try_from(t_plan.elapsed().as_micros()).unwrap_or(u64::MAX),
+        Ordering::Relaxed,
+      );
+    }
     &owned_batch
   };
   if single_shard {
@@ -3148,17 +3395,23 @@ fn prep_failure(failure: PrepFailure) -> PrepareFailure {
   }
 }
 
-fn child<'s>(slot: &'s BackendSlot<Formal>) -> Child<'s> {
-  Child {
+fn child<'s>(slot: &'s BackendSlot<Formal>) -> Result<Child<'s>, String> {
+  Ok(Child {
     kind: slot.kind,
     statement: &slot.statement,
-    proof: &slot.proof.raw,
+    proof: slot.proof.raw_bytes()?,
     claims: &slot.claims_bytes,
-  }
+  })
 }
 
-fn transport(c: ChildProof<'_, FormalProof>) -> Transport<'_> {
-  Transport { kind: c.kind, proof: &c.proof.raw, claims: c.claims_bytes }
+fn transport(
+  c: ChildProof<'_, FormalProof>,
+) -> Result<Transport<'_>, String> {
+  Ok(Transport {
+    kind: c.kind,
+    proof: c.proof.raw_bytes()?,
+    claims: c.claims_bytes,
+  })
 }
 
 impl Identity for Formal {
@@ -3266,7 +3519,7 @@ impl Backend for Formal {
   }
 
   fn default_trace_cells(&self) -> Result<usize, String> {
-    let cells = planning::configured_cells()?;
+    let cells = planning::configured_cells_for_device(self.device)?;
     usize::try_from(cells)
       .map_err(|e| format!("trace cell limit overflow: {e}"))
   }
@@ -4143,8 +4396,9 @@ impl Backend for Formal {
       return Ok(Staged::Cached(proof, address));
     }
     // Warm the lazy aggregate prover in the background while streams are
-    // assembled and executed on CPU.
-    lane.warm_prover(ChildKind::Aggr);
+    // assembled and executed on CPU (including on GPU lanes, serialized safely
+    // by `gpu_use` so Joins #2+ get off-lane `prepare_host_with`).
+    lane.warm_aggr_for_joins();
     let shape = spec.shape.ok_or("aggregate proof slot has no shape")?;
     let keys = self.keys();
     let streams = match (spec.op, children) {
@@ -4152,8 +4406,8 @@ impl Backend for Formal {
         keys,
         self.ixvm_vk_mode,
         shape,
-        child(left),
-        child(right),
+        child(left)?,
+        child(right)?,
         &spec.statement,
         spec.structural,
         run.owner_by_address,
@@ -4296,7 +4550,7 @@ impl Backend for Formal {
       aggregate_controller::protocol::shape_code(ChildKind::Aggr, None),
       Transport {
         kind: ChildKind::Aggr,
-        proof: &proof.raw,
+        proof: proof.raw_bytes()?,
         claims: &root.claims_bytes,
       },
     );
@@ -4333,7 +4587,7 @@ impl Backend for Formal {
       aggregate_controller::protocol::shape_code(ChildKind::Aggr, None),
       Transport {
         kind: ChildKind::Aggr,
-        proof: &proof.raw,
+        proof: proof.raw_bytes()?,
         claims: &root.claims_bytes,
       },
     );
@@ -4397,19 +4651,35 @@ impl Backend for Formal {
     let system = &self.systems[index(kind)];
     let verifier = system.verifier();
     let args = system.program().checked().field().decode(args)?;
-    let batch = aiur::trace::stark::decode_batch_proof(&proof.raw)
-      .map_err(|e| e.to_string())?;
+    let t_verify = Instant::now();
+    // Freshly proven GPU proofs still carry their in-memory `BatchProof`,
+    // avoiding a redundant `decode_batch_proof` pass on `post_prove_loop`.
+    // Any cached, loaded, or serialized proof has `parsed == None` and is
+    // strictly decoded from raw bytes fail-closed.
+    let owned_batch;
+    let parsed_batch = proof.parsed_batch();
+    let batch: &BatchProof = match parsed_batch.as_deref() {
+      Some(b) => b,
+      None => {
+        let raw = proof.raw_bytes()?;
+        owned_batch = aiur::trace::stark::decode_batch_proof(raw)
+          .map_err(|e| e.to_string())?;
+        &owned_batch
+      },
+    };
     if kind == ChildKind::Ixvm {
       ixvm::pin::check_proof_row_cap_weighted(
         &self.ixvm_weights,
-        &batch,
+        batch,
         self.ixvm_row_cap,
       )?;
       self.check_ixvm_trace_shards("an IxVM proof", batch.proofs.len())?;
     }
-    let t_verify = Instant::now();
-    verifier.verify_batch(entry, &args, &[], &batch)?;
-    let batch_verify_s = t_verify.elapsed().as_secs_f64();
+    verifier.verify_batch(entry, &args, &[], batch)?;
+    let verify_us =
+      u64::try_from(t_verify.elapsed().as_micros()).unwrap_or(u64::MAX);
+    self.metrics.off_lane_verify_us.fetch_add(verify_us, Ordering::Relaxed);
+    let batch_verify_s = verify_us as f64 / 1e6;
     if batch_verify_s >= 0.05 {
       eprintln!(
         "[lanes] verify {} ({} trace shards): batch_verify_s {batch_verify_s:.3}s",
@@ -4449,8 +4719,15 @@ impl Backend for Formal {
   }
 
   fn encode_proof(&self, proof: &FormalProof) -> Result<Vec<u8>, String> {
-    let mut bytes = magic(proof.kind).to_vec();
-    bytes.extend_from_slice(&proof.raw);
+    let t_enc = Instant::now();
+    let raw = proof.raw_bytes()?;
+    let mut bytes = Vec::with_capacity(magic(proof.kind).len() + raw.len());
+    bytes.extend_from_slice(magic(proof.kind));
+    bytes.extend_from_slice(raw);
+    self.metrics.off_lane_encode_us.fetch_add(
+      u64::try_from(t_enc.elapsed().as_micros()).unwrap_or(u64::MAX),
+      Ordering::Relaxed,
+    );
     Ok(bytes)
   }
 
@@ -4467,7 +4744,7 @@ impl Backend for Formal {
     if batch.to_bytes().map_err(|e| e.to_string())? != raw {
       return Err("noncanonical or trailing proof bytes".into());
     }
-    Ok(FormalProof { kind, raw: raw.into(), shards: batch.proofs.len() })
+    Ok(FormalProof::from_raw(kind, raw.into(), batch.proofs.len()))
   }
 }
 
@@ -4597,6 +4874,10 @@ pub fn prove_lanes(
   controller.binding_proof = config.binding_proof.clone();
   controller.store_dir = config.store_dir.clone();
   let text = lanes::run(&controller, &backend, env, &config.manifest)?;
+  eprintln!(
+    "[lanes] pipeline telemetry: {}",
+    backend.metrics.summary(backend.dropper.stall_ms()),
+  );
   if !config.claims_only {
     return Ok(LaneResult::Root(
       store_address(text.trim())?,
@@ -5141,7 +5422,10 @@ fn compact_v7_host_record(
   let (freed, remaining) =
     aiur::trace::stark::batch::compact_v7_record_for_proving(&plan, record);
   let post_bytes = reservation.map(RecordReservation::bytes);
-  if freed > 0 || pre_bytes.zip(post_bytes).is_some_and(|(pre, post)| post < pre)
+  if freed >= PREPARE_HOST_RELEASE_MIN_FREED_BYTES
+    || pre_bytes.zip(post_bytes).is_some_and(|(pre, post)| {
+      pre.saturating_sub(post) >= PREPARE_HOST_RELEASE_MIN_FREED_BYTES
+    })
   {
     ix_common::release_host_memory();
   }
@@ -5328,6 +5612,8 @@ impl FormalV7 {
     );
     let cores = thread::available_parallelism().map_or(1, usize::from);
     let lanes_count = lanes.max(1);
+    let threads_per_prover =
+      prover_threads_per_lane(cores, lanes_count, device)?;
     let workspace = default_lane_host_workspace(
       device,
       lanes_count,
@@ -5373,7 +5659,7 @@ impl FormalV7 {
       shared_devices: std::env::var("IX_PROVER_SHARED_DEVICES").as_deref()
         == Ok("1"),
       lanes_count,
-      threads_per_prover: (cores / lanes_count).max(1),
+      threads_per_prover,
       workspace,
       lazy_assumed_cache,
       role_maps_cache: Mutex::new(None),
@@ -5391,18 +5677,13 @@ impl FormalV7 {
 
   pub fn with_max_ram_bytes(mut self, max_ram_bytes: usize) -> Self {
     if max_ram_bytes > 0
-      && std::env::var_os("AIUR_HOST_WORKSPACE_BYTES").is_none()
-      && std::env::var_os("AIUR_TRACE_SHARD_MAX_CELLS").is_none()
+      && let Ok(ws) = default_lane_host_workspace(
+        self.device,
+        self.lanes_count,
+        Some(max_ram_bytes),
+      )
     {
-      let min_ws = cell_workspace(1).unwrap_or(1);
-      let cap = if self.device.is_some() {
-        (max_ram_bytes / 3) / self.lanes_count.max(1)
-      } else {
-        (max_ram_bytes / 2) / self.lanes_count.max(1)
-      };
-      if cap >= min_ws && self.workspace > cap {
-        self.workspace = cap;
-      }
+      self.workspace = ws;
     }
     self
   }
@@ -5533,10 +5814,10 @@ impl FormalV7 {
     verify: bool,
   ) -> Result<V7FormalProof, String> {
     let t0 = Instant::now();
-    lane.prepare_for_prover(kind);
     let prover = lane.prover(kind)?;
     let _gpu_guard =
       lane.gpu_use.lock().unwrap_or_else(PoisonError::into_inner);
+    lane.prepare_for_prover(kind);
     let streamed = lane.pool.install(|| {
       prover.prove_record_streamed(
         record,
@@ -5869,6 +6150,12 @@ impl Backend for FormalV7 {
 
   fn resident_bytes(&self) -> usize {
     usize::try_from(planning::resident_memory()).unwrap_or(usize::MAX)
+  }
+
+  fn default_trace_cells(&self) -> Result<usize, String> {
+    let cells = planning::configured_cells_for_device(self.device)?;
+    usize::try_from(cells)
+      .map_err(|e| format!("trace cell limit overflow: {e}"))
   }
 
   fn lane_workspace_bytes(&self, _cells: usize) -> Option<usize> {
@@ -7083,19 +7370,20 @@ mod tests {
       false,
       2 << 30,
       false,
+      None,
     )
     .unwrap();
     // Valid proof passes offloaded CPU batch verification before and after
     // `FormalProof` serialization round-trip.
     let formal = FormalProof::new(ChildKind::Ixvm, &proof).unwrap();
-    let decoded = BatchProof::from_bytes(&formal.raw).unwrap();
+    let decoded = BatchProof::from_bytes(formal.raw_bytes().unwrap()).unwrap();
     grouping
       .verifier()
       .verify_batch("Grouped::run", &public_args, &output, &decoded)
       .unwrap();
 
     // Tampering serialized proof bytes must fail closed.
-    let mut tampered_raw = formal.raw.to_vec();
+    let mut tampered_raw = formal.raw_bytes().unwrap().to_vec();
     let mid = tampered_raw.len() / 2;
     tampered_raw[mid] ^= 0xff;
     let tampered_res = BatchProof::from_bytes(&tampered_raw)
@@ -7498,7 +7786,8 @@ mod tests {
       let outer = formal.outer_claim(ChildKind::Ixvm, &proven.claim_bytes);
       formal.verify(ChildKind::Ixvm, &outer, &proven.proof).unwrap();
 
-      let decoded_batch = BatchProof::from_bytes(&proven.proof.raw).unwrap();
+      let decoded_batch =
+        BatchProof::from_bytes(proven.proof.raw_bytes().unwrap()).unwrap();
       let weighted_rows = ixvm::pin::batch_proof_trace_rows_weighted(
         &formal.ixvm_weights,
         &decoded_batch,
@@ -7799,16 +8088,17 @@ mod tests {
     let ixvm_sys_cap5 =
       System::prepare(&ixvm_prog_cap5, ProtocolParameters::default()).unwrap();
     let raw_args = &outer[2..];
+    let proven_raw = proven.raw_bytes().unwrap();
     let sys_err =
-      ixvm_sys.verify(ixvm::IXVM_ENTRY, raw_args, &proven.raw).unwrap_err();
+      ixvm_sys.verify(ixvm::IXVM_ENTRY, raw_args, proven_raw).unwrap_err();
     assert!(sys_err.contains("S8-04 row_cap refused"), "{sys_err}");
     assert_eq!(
-      ixvm_sys_cap5.verify(ixvm::IXVM_ENTRY, raw_args, &proven.raw).unwrap(),
+      ixvm_sys_cap5.verify(ixvm::IXVM_ENTRY, raw_args, proven_raw).unwrap(),
       1
     );
 
     let mut ixvm_prefixed = crate::tools::IXVM_MAGIC.to_vec();
-    ixvm_prefixed.extend_from_slice(&proven.raw);
+    ixvm_prefixed.extend_from_slice(proven_raw);
     let tools_err = crate::tools::verify(
       &ixvm_sys,
       ixvm::IXVM_ENTRY,
@@ -7842,11 +8132,11 @@ mod tests {
     assert!(tighter.with_tighter_row_cap(Some(0)).is_err());
     let reg_cap4 = reg.system(&tighter, ProtocolParameters::default()).unwrap();
     assert_eq!(
-      reg_cap5.verify(ixvm::IXVM_ENTRY, raw_args, &proven.raw).unwrap(),
+      reg_cap5.verify(ixvm::IXVM_ENTRY, raw_args, proven_raw).unwrap(),
       1
     );
     let reg_err =
-      reg_cap4.verify(ixvm::IXVM_ENTRY, raw_args, &proven.raw).unwrap_err();
+      reg_cap4.verify(ixvm::IXVM_ENTRY, raw_args, proven_raw).unwrap_err();
     assert!(reg_err.contains("S8-04 row_cap refused"), "{reg_err}");
 
     // `DynamicCircuitRegistry::verify` and `prove_prepared` MUST enforce `program.row_cap()`.
@@ -7858,7 +8148,7 @@ mod tests {
     let dyn_digest5 = dyn_reg_cap5.register(ixvm_sys_cap5.clone()).unwrap();
     assert_eq!(dyn_digest, dyn_digest5);
 
-    let batch_decoded = BatchProof::from_bytes(&proven.raw).unwrap();
+    let batch_decoded = BatchProof::from_bytes(proven_raw).unwrap();
     let dyn_proof = DynamicProof::new(
       dyn_digest,
       ixvm::IXVM_ENTRY,
@@ -8981,25 +9271,157 @@ mod tests {
   }
 
   #[test]
-  fn gpu_lane_host_workspace_caps_at_12_gib_and_scales_with_budget() {
+  fn gpu_lane_host_workspace_respects_max_ram_across_host_sizes() {
     let gib = 1usize << 30;
-    // GPU lane on 48 GiB budget caps at 12 GiB (leaving >= 30 GiB for records).
-    let ws_gpu_48 =
-      default_lane_host_workspace(Some(0), 1, Some(48 * gib)).unwrap();
-    assert!(
-      ws_gpu_48 <= DEFAULT_GPU_HOST_WORKSPACE_BYTES,
-      "got {ws_gpu_48}"
-    );
-    // Tight 24 GiB budget scales GPU lane workspace to 24/3 = 8 GiB.
-    let ws_gpu_24 =
-      default_lane_host_workspace(Some(0), 1, Some(24 * gib)).unwrap();
-    assert_eq!(ws_gpu_24, 8 * gib);
-    // Bounded BackgroundDropper cleanly drops queued items without deadlock.
+    // Strict `(budget / 3) / lanes` scaling across 16/32/48/80/256 GiB hosts,
+    // capped at `DEFAULT_GPU_HOST_WORKSPACE_CAP_BYTES` (24 GiB) on high-RAM hosts.
+    let ws_16 = default_lane_host_workspace(Some(0), 1, Some(16 * gib)).unwrap();
+    assert_eq!(ws_16, (16 * gib) / 3);
+    let ws_24 = default_lane_host_workspace(Some(0), 1, Some(24 * gib)).unwrap();
+    assert_eq!(ws_24, 8 * gib);
+    let ws_32 = default_lane_host_workspace(Some(0), 1, Some(32 * gib)).unwrap();
+    assert_eq!(ws_32, (32 * gib) / 3);
+    let ws_48 = default_lane_host_workspace(Some(0), 1, Some(48 * gib)).unwrap();
+    assert_eq!(ws_48, 16 * gib);
+    let ws_80 = default_lane_host_workspace(Some(0), 1, Some(80 * gib)).unwrap();
+    assert_eq!(ws_80, DEFAULT_GPU_HOST_WORKSPACE_CAP_BYTES);
+    let ws_256 =
+      default_lane_host_workspace(Some(0), 1, Some(256 * gib)).unwrap();
+    assert_eq!(ws_256, DEFAULT_GPU_HOST_WORKSPACE_CAP_BYTES);
+
+    // Multi-lane GPU workspace divides strictly by lane count.
+    let ws_80_2l =
+      default_lane_host_workspace(Some(0), 2, Some(80 * gib)).unwrap();
+    assert_eq!(ws_80_2l, (80 * gib / 3) / 2);
+    let ws_256_2l =
+      default_lane_host_workspace(Some(0), 2, Some(256 * gib)).unwrap();
+    assert_eq!(ws_256_2l, DEFAULT_GPU_HOST_WORKSPACE_CAP_BYTES);
+
+    // GPU lane helper thread sizing caps oversubscription while CPU lanes keep full width.
+    assert_eq!(prover_threads_per_lane(24, 1, None).unwrap(), 24);
+    assert_eq!(prover_threads_per_lane(24, 1, Some(0)).unwrap(), 12);
+    assert_eq!(prover_threads_per_lane(32, 1, Some(0)).unwrap(), 16);
+    assert_eq!(prover_threads_per_lane(64, 1, Some(0)).unwrap(), 16);
+    assert_eq!(prover_threads_per_lane(24, 2, Some(0)).unwrap(), 6);
+    assert_eq!(prover_threads_per_lane(4, 1, Some(0)).unwrap(), 2);
+
+    // Bounded 2-slot BackgroundDropper cleanly drains & drops queued items without deadlock.
     let dropper = BackgroundDropper::<Vec<u8>>::new();
-    for _ in 0..4 {
+    for _ in 0..8 {
       dropper.defer(vec![0u8; 1024]);
     }
     drop(dropper);
+  }
+
+  #[test]
+  fn lazy_formal_proof_verifies_off_lane_and_fails_closed_on_tamper() {
+    let grouping = load_system(GROUPING_FIXTURE, ProtocolParameters::default());
+    let prover = grouping.prover(None).unwrap();
+    let checked = grouping.program().checked();
+    let decoded_args = checked.field().decode(&[3]).unwrap();
+    let channels = default_ixcc_hints(checked.field()).unwrap();
+    let hints = checked.prepare_hint_channels(&[], &channels).unwrap();
+    let record_pool = record_pool::RecordPool::new(usize::MAX / 2, 16 << 20);
+    let res = record_pool.try_admit().unwrap().unwrap();
+    let (record, _) = grouping.program().executor().execute(
+      &hints,
+      "Grouped::run",
+      decoded_args.clone(),
+      &res,
+    );
+    let record = record.unwrap();
+    let output = record.output.clone();
+    let public_args = grouping
+      .program()
+      .plan()
+      .unwrap()
+      .public_args(&record, "Grouped::run", &decoded_args)
+      .unwrap();
+    let prove_options =
+      Options { max_ram_bytes: Some(2 << 30), ..Options::default() };
+    let pool = rayon::ThreadPoolBuilder::new().num_threads(2).build().unwrap();
+    let feed = ShardFeed::new(2).unwrap();
+    let prepared = pool
+      .install(|| {
+        prepare_host_with(
+          &prover,
+          record,
+          "Grouped::run",
+          &public_args,
+          &prove_options,
+          None,
+        )
+      })
+      .unwrap();
+    let batch = prove_prepared_with_verify(
+      &prover,
+      &pool,
+      &feed,
+      "ixvm",
+      &prepared,
+      &output,
+      &prove_options,
+      false,
+      2 << 30,
+      false,
+      None,
+    )
+    .unwrap();
+
+    // 1. Fresh GPU-style `FormalProof::from_batch` skips GPU-thread `to_bytes()`.
+    let lazy = FormalProof::from_batch(ChildKind::Ixvm, batch);
+    assert!(lazy.parsed_batch().is_some());
+    assert!(lazy.raw.get().is_none());
+
+    // 2. Direct off-lane verification succeeds before serialization.
+    grouping
+      .verifier()
+      .verify_batch(
+        "Grouped::run",
+        &public_args,
+        &output,
+        &lazy.parsed_batch().unwrap(),
+      )
+      .unwrap();
+
+    // 3. First `raw_bytes()` materializes canonical bytes and releases `parsed`.
+    let raw = lazy.raw_bytes().unwrap().to_vec();
+    assert!(lazy.parsed_batch().is_none());
+    assert!(lazy.raw.get().is_some());
+
+    // 4. Reconstructed serialized-only `FormalProof` verifies cleanly and fails
+    //    closed on tampered bytes, trailing bytes, or mismatched public args.
+    let from_raw = FormalProof::from_raw(ChildKind::Ixvm, raw.clone().into(), lazy.shards);
+    assert!(from_raw.parsed_batch().is_none());
+    let decoded = aiur::trace::stark::decode_batch_proof(
+      from_raw.raw_bytes().unwrap(),
+    )
+    .unwrap();
+    grouping
+      .verifier()
+      .verify_batch("Grouped::run", &public_args, &output, &decoded)
+      .unwrap();
+
+    let mut tampered = raw.clone();
+    let mid = tampered.len() / 2;
+    tampered[mid] ^= 0xff;
+    let tampered_check = aiur::trace::stark::decode_batch_proof(&tampered)
+      .map_err(|e| e.to_string())
+      .and_then(|b| {
+        grouping
+          .verifier()
+          .verify_batch("Grouped::run", &public_args, &output, &b)
+      });
+    assert!(tampered_check.is_err(), "tampered proof must fail closed");
+
+    let mut wrong_args = public_args.clone();
+    wrong_args[0] = checked.field().decode(&[4]).unwrap()[0];
+    assert!(
+      grouping
+        .verifier()
+        .verify_batch("Grouped::run", &wrong_args, &output, &decoded)
+        .is_err()
+    );
   }
 
   /// Live multi-trace-shard (`shards >= 2`) `v6` and `v7` aggregation test for

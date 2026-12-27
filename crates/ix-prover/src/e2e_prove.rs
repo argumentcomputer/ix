@@ -2077,3 +2077,778 @@ pub fn run_subtree_prove(
   println!("{pretty}");
   Ok(())
 }
+
+#[cfg(test)]
+mod mathlib_diag_tests {
+  use super::*;
+  use crate::aggregate::{execute_aggr_streams, select_ixvm_vk_mode};
+  use aggregate_controller::{
+    protocol::{ChildKind, allowed_blob, packed_digest},
+    statement::{CanonicalTree, ShardSet, Statement, SubjectTree},
+    streams::{self, Child, Keys},
+  };
+  use aiur::trace::stark::planning::default_device_cells_for_vram;
+  use ixon::shard::{
+    IXVM_A_RECORD_STORAGE_FACTOR, RECORD_STORAGE_FACTOR, ShardOrder,
+    build_static_manifest, count_f52_backward_edges, measure_partition_overhead,
+    predicted_record_bytes, static_block_profile,
+  };
+  use ixvm::fft::{FftSummary, giga, pct, trace_chip_gpu_eligible};
+  use rustc_hash::FxHashMap;
+  use std::collections::HashSet;
+
+  fn gpu_generated_mask(sys: &System) -> Vec<bool> {
+    let prog = sys.program();
+    let map_names: HashSet<&str> = prog
+      .checked()
+      .program()
+      .maps
+      .iter()
+      .map(|m| m.name.as_str())
+      .collect();
+    let eligible = trace_chip_gpu_eligible(prog.trace(), &map_names);
+    let verifier = sys.verifier();
+    verifier
+      .statistics()
+      .iter()
+      .map(|c| {
+        if c.preprocessed_height > 0 || c.name.starts_with("memory_") {
+          false
+        } else {
+          c.name
+            .split('+')
+            .all(|part| eligible.get(part).copied().unwrap_or(false))
+        }
+      })
+      .collect()
+  }
+
+  fn record_storage_estimate(rec: &aiur::Execution<crate::Field>) -> usize {
+    let s = rec.storage_usage();
+    s.query_vector_capacity_bytes
+      .saturating_add(s.query_index_estimate_bytes)
+      .saturating_add(s.query_refs_bytes)
+      .saturating_add(s.rom_vector_capacity_bytes)
+      .saturating_add(s.rom_index_estimate_bytes)
+  }
+
+  #[test]
+  fn diag_mathlib_shard_sweep() {
+    if std::env::var("IX_DIAG_SHARD_SWEEP").as_deref() != Ok("1") {
+      return;
+    }
+    let ixe_path = std::env::var("IX_DIAG_IXE")
+      .expect("IX_DIAG_IXE must be set for IX_DIAG_SHARD_SWEEP=1");
+    let out_dir = PathBuf::from(
+      std::env::var("IX_DIAG_OUT_DIR")
+        .expect("IX_DIAG_OUT_DIR must be set for IX_DIAG_SHARD_SWEEP=1"),
+    );
+    fs::create_dir_all(&out_dir).unwrap();
+    let t0 = Instant::now();
+    let env = Env::get_anon_mmap(Path::new(&ixe_path)).unwrap();
+    let load_s = t0.elapsed().as_secs_f64();
+    let t1 = Instant::now();
+    let profile = static_block_profile(&env);
+    let prof_s = t1.elapsed().as_secs_f64();
+    eprintln!(
+      "[diag-shard] loaded {} in {load_s:.1}s, static_block_profile ({} blocks, {} edges) in {prof_s:.1}s",
+      ixe_path,
+      profile.num_blocks(),
+      profile.num_edges(),
+    );
+
+    let mut by_size: Vec<(u32, usize)> = (0..profile.num_blocks())
+      .filter(|&i| !profile.is_outside_logic(i as u32))
+      .map(|i| (profile.block(i as u32).serialized_size, i))
+      .collect();
+    by_size.sort_unstable_by(|a, b| b.0.cmp(&a.0));
+    eprintln!("[diag-shard] TOP-15 claimable blocks by serialized_size:");
+    for &(sz, i) in by_size.iter().take(15) {
+      let sig = profile.cost_signals(i as u32);
+      let b = profile.block(i as u32);
+      let mega = profile.is_mega_isolated(
+        i as u32,
+        ixon::shard::DEFAULT_TARGET_TRACE_CELLS,
+      );
+      eprintln!(
+        "  blk#{i} size={sz}B ({:.2}MB) consts={} dag_nodes={} log2_tree={} nat_limbs={} reduce={} est_l2={} mega={mega}",
+        f64::from(sz) / 1e6,
+        b.const_count,
+        sig.dag_nodes,
+        sig.log2_tree_size,
+        sig.max_nat_limbs,
+        sig.has_reduce,
+        sig.est_trace_log2,
+      );
+    }
+
+    let mut by_dag: Vec<(u32, usize)> = (0..profile.num_blocks())
+      .filter(|&i| !profile.is_outside_logic(i as u32))
+      .map(|i| (profile.cost_signals(i as u32).dag_nodes, i))
+      .collect();
+    by_dag.sort_unstable_by(|a, b| b.0.cmp(&a.0));
+    eprintln!("[diag-shard] TOP-15 claimable blocks by dag_nodes:");
+    for &(dn, i) in by_dag.iter().take(15) {
+      let sig = profile.cost_signals(i as u32);
+      let b = profile.block(i as u32);
+      let mega = profile.is_mega_isolated(
+        i as u32,
+        ixon::shard::DEFAULT_TARGET_TRACE_CELLS,
+      );
+      eprintln!(
+        "  blk#{i} dag_nodes={dn} size={}B ({:.2}MB) ratio={:.2}x log2_tree={} nat_limbs={} reduce={} est_l2={} mega={mega}",
+        b.serialized_size,
+        f64::from(b.serialized_size) / 1e6,
+        f64::from(dn) / f64::from(b.serialized_size.max(1)),
+        sig.log2_tree_size,
+        sig.max_nat_limbs,
+        sig.has_reduce,
+        sig.est_trace_log2,
+      );
+    }
+
+    let mega_count = (0..profile.num_blocks())
+      .filter(|&i| {
+        profile.is_mega_isolated(
+          i as u32,
+          ixon::shard::DEFAULT_TARGET_TRACE_CELLS,
+        )
+      })
+      .count();
+    let reduce_big_nat = (0..profile.num_blocks())
+      .filter(|&i| {
+        !profile.is_outside_logic(i as u32)
+          && profile.cost_signals(i as u32).max_nat_limbs >= 4
+          && profile.cost_signals(i as u32).has_reduce
+      })
+      .count();
+    eprintln!(
+      "[diag-shard] mega_isolated_blocks={mega_count}, reduce_nat>=256b_blocks={reduce_big_nat}"
+    );
+
+    let ns: Vec<usize> = std::env::var("IX_DIAG_NS")
+      .ok()
+      .map(|s| {
+        s.split(',')
+          .filter_map(|p| p.trim().parse::<usize>().ok())
+          .collect()
+      })
+      .filter(|v: &Vec<usize>| !v.is_empty())
+      .unwrap_or_else(|| vec![128, 192, 256, 384, 512]);
+    let tag = std::env::var("IX_DIAG_TAG").unwrap_or_else(|_| "base".into());
+    for n in ns {
+      let ts = Instant::now();
+      let cfg = ShardPlanConfig::with_target_shards(n)
+        .with_balance(0.05)
+        .with_order(ShardOrder::SmallestFirst)
+        .with_ixvm_a(true)
+        .with_rebalance(true);
+      let (manifest, moves) = build_static_manifest(&profile, &cfg);
+      let elapsed = ts.elapsed().as_secs_f64();
+      let m = measure_partition_overhead(&profile, &manifest);
+      let back = count_f52_backward_edges(&profile, &manifest);
+      let singletons =
+        manifest.shards.iter().filter(|s| s.blocks.len() == 1).count();
+      let mut own_sizes: Vec<u64> =
+        manifest.shards.iter().map(|s| s.own_size).collect();
+      own_sizes.sort_unstable();
+      let own_min = own_sizes.first().copied().unwrap_or(0);
+      let own_max = own_sizes.last().copied().unwrap_or(0);
+      let own_mean =
+        own_sizes.iter().sum::<u64>() as f64 / own_sizes.len().max(1) as f64;
+      let own_p90 = own_sizes[(own_sizes.len().saturating_sub(1) * 9) / 10];
+      let mut pred_a: Vec<(f64, u32, usize, u64, u64)> = manifest
+        .shards
+        .iter()
+        .map(|s| {
+          let pr = predicted_record_bytes(s.own_size, s.cross_ingress) as f64
+            * IXVM_A_RECORD_STORAGE_FACTOR
+            / (1u64 << 30) as f64;
+          (pr, s.id, s.blocks.len(), s.own_size, s.cross_ingress)
+        })
+        .collect();
+      pred_a.sort_by(|a, b| a.0.total_cmp(&b.0));
+      let pa_min = pred_a.first().map_or(0.0, |x| x.0);
+      let pa_mean =
+        pred_a.iter().map(|x| x.0).sum::<f64>() / pred_a.len().max(1) as f64;
+      let pa_p90 = pred_a[(pred_a.len().saturating_sub(1) * 9) / 10].0;
+      let pa_max = pred_a.last().map_or(0.0, |x| x.0);
+      let pc_mean =
+        pa_mean * (RECORD_STORAGE_FACTOR / IXVM_A_RECORD_STORAGE_FACTOR);
+      let pc_max =
+        pa_max * (RECORD_STORAGE_FACTOR / IXVM_A_RECORD_STORAGE_FACTOR);
+      let out_path = out_dir.join(format!("Mathlib-{n}-{tag}.ixes"));
+      fs::write(&out_path, manifest.to_bytes()).unwrap();
+      eprintln!(
+        "[diag-shard] N={n} ({tag}): shards={} empty={} singletons={singletons} f52_back={back} moves={moves} time={elapsed:.1}s | \
+         own[min={:.2} mean={:.2} p90={:.2} max={:.2} MB, imb={:.2}x] | \
+         cross={:.1}MB ({:.1}% own, dup={:.1}%) | \
+         pred_ixvmA[min={pa_min:.2} mean={pa_mean:.2} p90={pa_p90:.2} max={pa_max:.2} GiB, spread={:.2}x] | \
+         pred_ixvmC[mean={pc_mean:.2} max={pc_max:.2} GiB] | \
+         fft_spread={:.2}x joins={} join_in_blks={}",
+        m.num_shards,
+        m.num_shards - m.nonempty_shards,
+        own_min as f64 / 1e6,
+        own_mean / 1e6,
+        own_p90 as f64 / 1e6,
+        own_max as f64 / 1e6,
+        own_max as f64 / own_mean.max(1.0),
+        m.total_cross_ingress_bytes as f64 / 1e6,
+        m.cross_byte_overhead_ratio * 100.0,
+        m.cross_const_duplication_ratio * 100.0,
+        m.record_spread,
+        m.static_cost_spread,
+        m.agg_join_count,
+        m.agg_join_assumed_block_inputs,
+      );
+      eprintln!(
+        "  top-5 heaviest shards (N={n}): {:?}",
+        pred_a
+          .iter()
+          .rev()
+          .take(5)
+          .map(|&(pr, id, blks, own, cross)| format!(
+            "s{id}: predA={pr:.2}GiB blks={blks} own={:.2}MB cross={:.2}MB",
+            own as f64 / 1e6,
+            cross as f64 / 1e6
+          ))
+          .collect::<Vec<_>>()
+      );
+    }
+  }
+
+  #[test]
+  fn diag_mathlib_plan_sim() {
+    if std::env::var("IX_DIAG_PLAN_SIM").as_deref() != Ok("1") {
+      return;
+    }
+    let ixe_path = std::env::var("IX_DIAG_IXE").expect("IX_DIAG_IXE");
+    let ixes_path = std::env::var("IX_DIAG_IXES").expect("IX_DIAG_IXES");
+    let ixvm_path = std::env::var("IX_DIAG_IXVM").expect("IX_DIAG_IXVM");
+
+    let env = Env::get_anon_mmap(Path::new(&ixe_path)).unwrap();
+    let manifest =
+      ShardManifest::from_bytes(&fs::read(&ixes_path).unwrap()).unwrap();
+    let ixvm_prog = load_program(Path::new(&ixvm_path)).unwrap();
+    let ixvm_entry = ixvm::resolve_entry(ixvm_prog.checked()).unwrap();
+    let ixvm_sys =
+      System::prepare(&ixvm_prog, ProtocolParameters::default()).unwrap();
+    let gpu_mask = gpu_generated_mask(&ixvm_sys);
+    let gpu_count = gpu_mask.iter().filter(|&&b| b).count();
+    let total_circuits = gpu_mask.len();
+    let fixed_plan =
+      ixvm_sys.verifier().plan_fixed(&Options::default(), 0).unwrap();
+    eprintln!(
+      "[diag-plan] ixvm={} exec={} circuits={total_circuits} gpu_eligible={gpu_count}/{total_circuits} fixed_prep_peak={:.2} MiB",
+      ixvm_path,
+      ixvm_prog.executor_name(),
+      fixed_plan.proving_peak_bytes as f64 / (1u64 << 20) as f64,
+    );
+
+    let blocks_per_shard: Vec<Vec<Address>> =
+      manifest.shards.iter().map(|s| s.blocks.clone()).collect();
+    let owned_all = owned_per_shard(&env, &blocks_per_shard).unwrap();
+    let inert = inert_users(&env);
+    let ctx = claim_context(&env, true).unwrap();
+
+    let selected_ids: Vec<usize> =
+      if let Ok(raw) = std::env::var("IX_DIAG_SHARD_IDS") {
+        raw
+          .split(',')
+          .filter_map(|s| s.trim().parse::<usize>().ok())
+          .collect()
+      } else {
+        let mut ranked: Vec<(u64, usize)> = manifest
+          .shards
+          .iter()
+          .enumerate()
+          .filter(|(i, _)| !owned_all[*i].is_empty())
+          .map(|(i, s)| (s.own_size + s.cross_ingress / 3, i))
+          .collect();
+        ranked.sort_unstable();
+        let len = ranked.len();
+        let mut picks = vec![
+          ranked[0].1,
+          ranked[len / 4].1,
+          ranked[len / 2].1,
+          ranked[(len * 3) / 4].1,
+          ranked[(len * 9) / 10].1,
+          ranked[len - 1].1,
+        ];
+        picks.sort_unstable();
+        picks.dedup();
+        picks
+      };
+
+    let pool = RecordPool::new(192usize << 30, 1usize << 20);
+    let role_maps_cache = Mutex::new(None);
+    let gib = (1u64 << 30) as f64;
+    let vram_96 = 96u64 << 30;
+    let configs: &[(&str, u64, u64, bool)] = &[
+      ("base_12G_1.5B_host", 12 << 30, 1_500_000_000, false),
+      ("base_12G_1.5B_gpu", 12 << 30, 1_500_000_000, true),
+      ("opt_16G_2.0B_host", 16 << 30, 2_000_000_000, false),
+      ("opt_16G_2.0B_gpu", 16 << 30, 2_000_000_000, true),
+      ("opt_20G_2.0B_gpu", 20 << 30, 2_000_000_000, true),
+      ("opt_24G_2.2B_host", 24 << 30, 2_200_000_000, false),
+      ("opt_24G_2.2B_gpu", 24 << 30, 2_200_000_000, true),
+      ("opt_24G_2.4B_gpu", 24 << 30, 2_400_000_000, true),
+    ];
+    let mut shard_sums = vec![0usize; configs.len()];
+    let mut max_dev_peak = vec![0u64; configs.len()];
+    let mut max_host_peak = vec![0u64; configs.len()];
+    let mut tested = 0usize;
+
+    for idx in selected_ids {
+      let owned = &owned_all[idx];
+      let Some((expected, _)) =
+        shard_check_env_claim(&ctx, &env, &inert, owned)
+      else {
+        continue;
+      };
+      let res = pool.try_admit().unwrap().unwrap();
+      let t0 = Instant::now();
+      let (_cb, args, rec) = execute_ixvm_claim_record(
+        &ixvm_prog,
+        ixvm_entry,
+        None,
+        &role_maps_cache,
+        &env,
+        &inert,
+        owned,
+        &expected,
+        &res,
+      )
+      .unwrap();
+      let exec_s = t0.elapsed().as_secs_f64();
+      let pre_bytes = record_storage_estimate(&rec);
+      let stats = ixvm_sys.verifier().execution_statistics(&rec);
+      let fft = FftSummary::from_execution_statistics(&stats);
+      let total_cells = fft.stage1_words + fft.stage2_words + fft.quotient_words;
+      let tallest = stats
+        .circuits
+        .iter()
+        .filter(|c| c.shape.preprocessed_height == 0)
+        .map(|c| c.rows.next_power_of_two())
+        .max()
+        .unwrap_or(0);
+      let dev_rec_est = (pre_bytes as u64).min(12 << 30);
+      let s_info = &manifest.shards[idx];
+      eprintln!(
+        "\n[diag-plan] shard {idx} (id={}, own={:.2}MB, cross={:.2}MB, consts={}): \
+         exec={exec_s:.2}s insns={} rec={:.2}GiB total_cells={:.2}B tallest={tallest} fft={:.2}Gbfly",
+        s_info.id,
+        s_info.own_size as f64 / 1e6,
+        s_info.cross_ingress as f64 / 1e6,
+        owned.len(),
+        rec.instructions,
+        pre_bytes as f64 / gib,
+        total_cells as f64 / 1e9,
+        giga(fft.total_fft_butterflies),
+      );
+      let empty_gen = vec![false; total_circuits];
+      for (ci, &(label, ws, cells, use_gpu)) in configs.iter().enumerate() {
+        let gen_mask = if use_gpu { &gpu_mask } else { &empty_gen };
+        let dev_rec = if use_gpu { dev_rec_est } else { 0 };
+        let plan = ixvm_sys
+          .verifier()
+          .simulate_cuda_plan(
+            &rec,
+            ws,
+            vram_96,
+            Some(cells),
+            None,
+            gen_mask,
+            dev_rec,
+          )
+          .unwrap();
+        shard_sums[ci] += plan.shards;
+        max_dev_peak[ci] = max_dev_peak[ci].max(plan.device_peak_bytes);
+        max_host_peak[ci] = max_host_peak[ci].max(plan.proving_peak_bytes);
+        eprintln!(
+          "  {label:<20} shards={} shard_cells={:.2}B max_rows={} dev_peak={:.2}GiB/88GiB host_peak={:.2}GiB/{:.0}GiB pipe={} fits={}",
+          plan.shards,
+          plan.shard_cells as f64 / 1e9,
+          plan.max_rows,
+          plan.device_peak_bytes as f64 / gib,
+          plan.proving_peak_bytes as f64 / gib,
+          ws as f64 / gib,
+          plan.pipelined,
+          plan.fits,
+        );
+      }
+      let t_prep = Instant::now();
+      let prepared = ixvm_sys
+        .verifier()
+        .prepare_host(rec, ixvm_entry, &args)
+        .unwrap();
+      let post_bytes = record_storage_estimate(prepared.record());
+      eprintln!(
+        "  prepare_host={:.2}s rec: {:.2}GiB -> {:.2}GiB (meta={:.1}MiB)",
+        t_prep.elapsed().as_secs_f64(),
+        pre_bytes as f64 / gib,
+        post_bytes as f64 / gib,
+        prepared.retained_bytes() as f64 / (1u64 << 20) as f64,
+      );
+      drop(prepared);
+      drop(res);
+      tested += 1;
+    }
+    eprintln!("\n[diag-plan] SUMMARY ({tested} shards on {ixes_path}):");
+    for (ci, &(label, _, _, _)) in configs.iter().enumerate() {
+      eprintln!(
+        "  {label:<20} mean_shards={:.2} max_dev_peak={:.2}GiB max_host_peak={:.2}GiB",
+        shard_sums[ci] as f64 / tested.max(1) as f64,
+        max_dev_peak[ci] as f64 / gib,
+        max_host_peak[ci] as f64 / gib,
+      );
+    }
+    let _ = default_device_cells_for_vram(Some(vram_96));
+  }
+
+  #[test]
+  fn diag_v6_aggr_profile() {
+    if std::env::var("IX_DIAG_V6_AGGR").as_deref() != Ok("1") {
+      return;
+    }
+    let ixe_path = std::env::var("IX_DIAG_IXE").expect("IX_DIAG_IXE");
+    let ixes_path = std::env::var("IX_DIAG_IXES").expect("IX_DIAG_IXES");
+    let ixvm_path = std::env::var("IX_DIAG_IXVM").expect("IX_DIAG_IXVM");
+    let aggr_path = std::env::var("IX_DIAG_AGGR").expect("IX_DIAG_AGGR");
+
+    let env = Env::get_anon_mmap(Path::new(&ixe_path)).unwrap();
+    let manifest =
+      ShardManifest::from_bytes(&fs::read(&ixes_path).unwrap()).unwrap();
+    let ixvm_prog = load_program(Path::new(&ixvm_path)).unwrap();
+    let aggr_prog = load_program(Path::new(&aggr_path)).unwrap();
+    let ixvm_entry = ixvm::resolve_entry(ixvm_prog.checked()).unwrap();
+    let ixvm_sys =
+      System::prepare(&ixvm_prog, ProtocolParameters::default()).unwrap();
+    let aggr_sys =
+      System::prepare(&aggr_prog, ProtocolParameters::default()).unwrap();
+    let mode =
+      select_ixvm_vk_mode(ixvm_sys.key(), aggr_sys.fixed_ixvm_key()).unwrap();
+    let aggr_gpu_mask = gpu_generated_mask(&aggr_sys);
+    eprintln!(
+      "[diag-aggr] ixvm={} ({}) aggr={} ({}) mode={mode:?} aggr_circuits={} gpu_eligible={}",
+      ixvm_path,
+      ixvm_prog.executor_name(),
+      aggr_path,
+      aggr_prog.executor_name(),
+      aggr_gpu_mask.len(),
+      aggr_gpu_mask.iter().filter(|&&b| b).count(),
+    );
+
+    let blocks_per_shard: Vec<Vec<Address>> =
+      manifest.shards.iter().map(|s| s.blocks.clone()).collect();
+    let owned_all = owned_per_shard(&env, &blocks_per_shard).unwrap();
+    let inert = inert_users(&env);
+    let ctx = claim_context(&env, true).unwrap();
+    let mut ranked: Vec<(u64, usize)> = manifest
+      .shards
+      .iter()
+      .enumerate()
+      .filter(|(i, _)| !owned_all[*i].is_empty())
+      .map(|(i, s)| (s.own_size + s.cross_ingress, i))
+      .collect();
+    ranked.sort_unstable();
+    let mut picked = Vec::new();
+    for &(_, idx) in &ranked {
+      let owned = &owned_all[idx];
+      if let Some((claim, frontier)) =
+        shard_check_env_claim(&ctx, &env, &inert, owned)
+      {
+        picked.push((idx, owned.clone(), claim, frontier));
+        if picked.len() == 2 {
+          break;
+        }
+      }
+    }
+    assert_eq!(picked.len(), 2);
+
+    let pool = RecordPool::new(192usize << 30, 1usize << 20);
+    let role_maps_cache = Mutex::new(None);
+    let mut leaves = Vec::new();
+    for (idx, owned, claim, frontier) in &picked {
+      let res = pool.try_admit().unwrap().unwrap();
+      let (claim_bytes, args, rec) = execute_ixvm_claim_record(
+        &ixvm_prog,
+        ixvm_entry,
+        None,
+        &role_maps_cache,
+        &env,
+        &inert,
+        owned,
+        claim,
+        &res,
+      )
+      .unwrap();
+      let mut sorted_owned: Vec<Address> = owned
+        .iter()
+        .filter(|a| !outside_logic_at(&env, a) && !inert.contains(*a))
+        .cloned()
+        .collect();
+      sorted_owned.sort();
+      sorted_owned.dedup();
+      let tree = SubjectTree::canonical(
+        sorted_owned.clone(),
+        ShardSet::singleton(leaves.len(), 2),
+      )
+      .unwrap();
+      let mut sorted_asm = frontier.clone();
+      sorted_asm.sort();
+      sorted_asm.dedup();
+      let asm = CanonicalTree::from_sorted(sorted_asm).unwrap();
+      let stmt = Statement::new(ctx.clone(), tree, asm);
+      assert_eq!(stmt.claim_bytes, claim_bytes);
+      let stats = ixvm_sys.verifier().execution_statistics(&rec);
+      let fft = FftSummary::from_execution_statistics(&stats);
+      let total_cells = fft.stage1_words + fft.stage2_words + fft.quotient_words;
+      eprintln!(
+        "[diag-aggr] leaf shard {idx}: consts={} insns={} total_cells={:.2}M",
+        owned.len(),
+        rec.instructions,
+        total_cells as f64 / 1e6,
+      );
+      leaves.push((*idx, stmt, sorted_owned, args, rec, total_cells, res));
+    }
+
+    let mut owners = FxHashMap::default();
+    for (slot, (_, _, addrs, _, _, _, _)) in leaves.iter().enumerate() {
+      for a in addrs {
+        owners.insert(a.clone(), slot);
+      }
+    }
+    let out_stmt =
+      Statement::join(&leaves[0].1, &leaves[1].1, false, &owners).unwrap();
+    let ixvm_prover = ixvm_sys.prover(None).unwrap();
+    let allowed = allowed_blob(ixvm_sys.key(), 0, aggr_sys.key(), 0);
+    let keys =
+      Keys { allowed: &allowed, ixvm: ixvm_sys.key(), aggr: aggr_sys.key() };
+    let mut pub_args = packed_digest(&allowed);
+    pub_args.extend(packed_digest(&out_stmt.claim_bytes));
+
+    let gib = (1u64 << 30) as f64;
+    let vram_96 = 96u64 << 30;
+    let empty_gen = vec![false; aggr_gpu_mask.len()];
+
+    for &(case_name, target_leaf_shards) in &[
+      ("1-shard children (1+1)", 1usize),
+      ("4-shard children (4+4)", 4usize),
+    ] {
+      let mut child_proofs = Vec::new();
+      for (idx, stmt, _, args, rec, total_cells, _) in &leaves {
+        let plan_opts = if target_leaf_shards == 1 {
+          Options {
+            single_shard: true,
+            max_ram_bytes: Some(64 << 30),
+            retention: RetentionPolicy::Regenerate,
+            ..Options::default()
+          }
+        } else {
+          let mut chosen_cells =
+            ((*total_cells as f64) / (target_leaf_shards as f64 - 0.35)) as u64;
+          chosen_cells = chosen_cells.max(10_000_000);
+          let mut opts = Options {
+            max_cells: Some(chosen_cells),
+            max_ram_bytes: Some(64 << 30),
+            retention: RetentionPolicy::Regenerate,
+            ..Options::default()
+          };
+          for _ in 0..8 {
+            let p = ixvm_prover.plan_record(rec, &opts, 0).unwrap();
+            if p.shards == target_leaf_shards {
+              break;
+            }
+            if p.shards < target_leaf_shards {
+              chosen_cells = (chosen_cells * 3) / 4;
+            } else {
+              chosen_cells = (chosen_cells * 5) / 4;
+            }
+            opts.max_cells = Some(chosen_cells.max(1_000_000));
+          }
+          opts
+        };
+        let plan = ixvm_prover.plan_record(rec, &plan_opts, 0).unwrap();
+        let layout = plan.layout.as_ref().unwrap();
+        let run = ixvm_prover
+          .prove_incremental_timed(
+            rec,
+            ixvm_entry,
+            args,
+            &rec.output,
+            layout,
+            plan.retention(),
+            plan.pipelined,
+          )
+          .unwrap();
+        let proof_bytes = run.proof.to_bytes().unwrap();
+        let claim = ixvm_prover.claim(ixvm_entry, args, &rec.output).unwrap();
+        let claims_bytes = stark_verifier::claims_bytes(&[claim]);
+        eprintln!(
+          "[diag-aggr] [{case_name}] leaf {idx}: trace_shards={} proof={}B prove={:.2}s",
+          run.proof.proofs.len(),
+          proof_bytes.len(),
+          run.proving_seconds,
+        );
+        child_proofs.push((
+          stmt,
+          proof_bytes,
+          claims_bytes,
+          run.proof.proofs.len(),
+        ));
+      }
+
+      let c0 = Child {
+        kind: ChildKind::Ixvm,
+        statement: child_proofs[0].0,
+        proof: &child_proofs[0].1,
+        claims: &child_proofs[0].2,
+      };
+      let c1 = Child {
+        kind: ChildKind::Ixvm,
+        statement: child_proofs[1].0,
+        proof: &child_proofs[1].1,
+        claims: &child_proofs[1].2,
+      };
+      let streams = streams::pair_with_mode(
+        keys, mode, 2, c0, c1, &out_stmt, false, &owners,
+      )
+      .unwrap();
+      let res = pool.try_admit().unwrap().unwrap();
+      let t_exec = Instant::now();
+      let (_, aggr_rec) =
+        execute_aggr_streams(&aggr_sys, &streams, &pub_args, &res).unwrap();
+      let exec_s = t_exec.elapsed().as_secs_f64();
+      let rec_bytes = record_storage_estimate(&aggr_rec);
+      let stats = aggr_sys.verifier().execution_statistics(&aggr_rec);
+      let fft = FftSummary::from_execution_statistics(&stats);
+      let total_cells = fft.stage1_words + fft.stage2_words + fft.quotient_words;
+      eprintln!(
+        "\n=== [diag-aggr] {case_name} (actual {}+{} shards) ===",
+        child_proofs[0].3, child_proofs[1].3,
+      );
+      eprintln!(
+        "  exec={exec_s:.2}s insns={} queries={} rom_cells={} rec={:.2}GiB \
+         total_cells={:.2}B (s1={:.2}B s2={:.2}B q={:.2}B) fft={:.2}Gbfly lde={:.2}B fri_lde={:.2}M",
+        aggr_rec.instructions,
+        aggr_rec.queries.len(),
+        aggr_rec.memory.len(),
+        rec_bytes as f64 / gib,
+        total_cells as f64 / 1e9,
+        fft.stage1_words as f64 / 1e9,
+        fft.stage2_words as f64 / 1e9,
+        fft.quotient_words as f64 / 1e9,
+        giga(fft.total_fft_butterflies),
+        fft.lde_cells as f64 / 1e9,
+        fft.fri_lde_cells as f64 / 1e6,
+      );
+
+      let mut cats: std::collections::BTreeMap<&'static str, (u128, u128, u128)> =
+        std::collections::BTreeMap::new();
+      for c in &fft.circuits {
+        let cat = if c.name.contains("Blake3") || c.name.contains("blake3") {
+          "Blake3"
+        } else if c.name.contains("B2M16") || c.name.contains("Blake2") {
+          "B2M16/Blake2"
+        } else if c.name.contains("Pcs")
+          || c.name.contains("Fri")
+          || c.name.contains("Merkle")
+          || c.name.contains("Mmcs")
+        {
+          "Pcs/FRI/Merkle"
+        } else if c.name.contains("StarkVerifier")
+          || c.name.contains("Verify")
+          || c.name.contains("Transcript")
+          || c.name.contains("Challenger")
+          || c.name.contains("Aggr")
+        {
+          "StarkVerifier/Aggr"
+        } else if c.name.contains("Ext")
+          || c.name.contains("Poly")
+          || c.name.contains("Eval")
+        {
+          "ExtField/Eval"
+        } else if c.name.starts_with("memory_") || c.name.contains("Rom") {
+          "ROM/Memory"
+        } else if c.is_fixed_table {
+          "FixedTables"
+        } else {
+          "Other"
+        };
+        let e = cats.entry(cat).or_default();
+        e.0 += c.total_fft_butterflies;
+        e.1 += c.stage1_words + c.stage2_words + c.quotient_words;
+        e.2 += c.raw_rows;
+      }
+      eprintln!("  Category Breakdown:");
+      for (cat, (bfly, cells, rows)) in &cats {
+        eprintln!(
+          "    {cat:<20} fft={:.2}Gbfly ({:5.1}%)  cells={:.2}B ({:5.1}%)  raw_rows={rows}",
+          giga(*bfly),
+          pct(*bfly, fft.total_fft_butterflies),
+          *cells as f64 / 1e9,
+          pct(*cells, total_cells),
+        );
+      }
+
+      eprintln!("  TOP-15 Circuits (by FFT butterflies):");
+      for (rank, c) in fft.circuits.iter().take(15).enumerate() {
+        let cells = c.stage1_words + c.stage2_words + c.quotient_words;
+        eprintln!(
+          "    #{:02} {:<44} raw={:>8} pad={:>8} w=({},{},{}) cells={:.1}M ({:4.1}%) fft={:.2}G ({:4.1}%)",
+          rank + 1,
+          c.name,
+          c.raw_rows,
+          c.padded_rows,
+          c.stage1_cols,
+          c.stage2_cols,
+          c.quotient_degree,
+          cells as f64 / 1e6,
+          pct(cells, total_cells),
+          giga(c.total_fft_butterflies),
+          pct(c.total_fft_butterflies, fft.total_fft_butterflies),
+        );
+      }
+
+      let dev_rec_est = (rec_bytes as u64).min(12 << 30);
+      eprintln!("  Simulated 96 GiB Blackwell CUDA plan_record:");
+      for &(label, ws, cells, use_gpu) in &[
+        ("base_12G_1.5B_host", 12u64 << 30, 1_500_000_000u64, false),
+        ("base_12G_1.5B_gpu", 12u64 << 30, 1_500_000_000u64, true),
+        ("opt_16G_2.0B_gpu", 16u64 << 30, 2_000_000_000u64, true),
+        ("opt_20G_2.0B_gpu", 20u64 << 30, 2_000_000_000u64, true),
+        ("opt_24G_2.2B_gpu", 24u64 << 30, 2_200_000_000u64, true),
+        ("opt_24G_2.4B_gpu", 24u64 << 30, 2_400_000_000u64, true),
+      ] {
+        let gen_mask = if use_gpu { &aggr_gpu_mask } else { &empty_gen };
+        let dr = if use_gpu { dev_rec_est } else { 0 };
+        let plan = aggr_sys
+          .verifier()
+          .simulate_cuda_plan(
+            &aggr_rec,
+            ws,
+            vram_96,
+            Some(cells),
+            None,
+            gen_mask,
+            dr,
+          )
+          .unwrap();
+        eprintln!(
+          "    {label:<20} shards={} shard_cells={:.2}B max_rows={} dev_peak={:.2}GiB/88GiB host_peak={:.2}GiB/{:.0}GiB pipe={} fits={}",
+          plan.shards,
+          plan.shard_cells as f64 / 1e9,
+          plan.max_rows,
+          plan.device_peak_bytes as f64 / gib,
+          plan.proving_peak_bytes as f64 / gib,
+          ws as f64 / gib,
+          plan.pipelined,
+          plan.fits,
+        );
+      }
+      drop(aggr_rec);
+      drop(res);
+    }
+  }
+}
