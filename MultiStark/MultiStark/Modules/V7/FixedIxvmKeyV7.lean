@@ -85,36 +85,79 @@ module FixedIxvmKeyV7 {
   -- The longest lookup message of the key, at least `3` (`BatchVerifierV7::message_len_max(circuits, 3)`).
   const MSG_LEN: Field = 0;
 
-  -- Flat constraint-graph nodes across all circuits: `key_node(node_base + i)`.
+  -- Flat constraint-graph nodes packed 4-way onto the `{2^16, 2^12}` FRI grid:
+  -- `get_node(node_base + i)` reads `key_node(k / 4)` slot `k mod 4` with zero range lookups.
   table node_inputs: (Field,) {}
-  table node_values: SystemDeserializeV7::SysNodeV7 {}
-  map key_node(index: Field) -> SystemDeserializeV7::SysNodeV7 = node_inputs => node_values;
+  table node_values: (
+    SystemDeserializeV7::SysNodeV7,
+    SystemDeserializeV7::SysNodeV7,
+    SystemDeserializeV7::SysNodeV7,
+    SystemDeserializeV7::SysNodeV7) {}
+  map key_node(index: Field) -> (
+    SystemDeserializeV7::SysNodeV7,
+    SystemDeserializeV7::SysNodeV7,
+    SystemDeserializeV7::SysNodeV7,
+    SystemDeserializeV7::SysNodeV7) = node_inputs => node_values;
 
-  -- Flat node-id sequences (`zeros` and per-lookup `args`).
+  -- Flat node-id sequences (`zeros` and per-lookup `args`), packed 2-way onto `2^16`.
   table id_inputs: (Field,) {}
-  table id_values: Field {}
-  map key_id(index: Field) -> Field = id_inputs => id_values;
+  table id_values: [Field; 2] {}
+  map key_id(index: Field) -> [Field; 2] = id_inputs => id_values;
 
-  -- Flat lookups: `[multiplicity_node_id, arg_base, arg_count]`.
+  -- Flat lookups: `[multiplicity_node_id, arg_base, arg_count]` (padded to `2^12`).
   table lookup_inputs: (Field,) {}
   table lookup_values: [Field; 3] {}
   map key_lookup(index: Field) -> [Field; 3] = lookup_inputs => lookup_values;
 
-  -- Per-circuit metadata (13 fields):
+  -- Per-circuit metadata (13 fields, padded to `2^12`):
   -- `[node_base, node_count, zero_base, zero_count, md, lookup_base, lookup_count, k, mw, pw, ph, s2w, prep_idx_plus1]`.
   table circuit_inputs: (Field,) {}
   table circuit_values: [Field; 13] {}
   map key_circuit(index: Field) -> [Field; 13] = circuit_inputs => circuit_values;
 
-  -- Transcript seed and shape u64 limbs (`24 + 7 * CIRCUITS` rows of 8 LE byte fields, layout 8).
+  -- Transcript seed and shape u64 limbs (`24 + 7 * CIRCUITS` active rows of 8 LE byte fields, padded to `2^12`).
   table tlimb_inputs: (Field,) {}
   table tlimb_values: [Field; 8] {}
   map key_tlimb(index: Field) -> [Field; 8] = tlimb_inputs => tlimb_values;
 
-  -- Preprocessed commitment root (`8` rows of 8 LE byte fields = 64B `Digest64` when `HAS_COMMIT == 1`, empty otherwise).
+  -- Preprocessed commitment root (`8` active rows of 8 LE byte fields = 64B `Digest64` when `HAS_COMMIT == 1`, padded to `2^12`; empty otherwise).
   table prep_cap_inputs: (Field,) {}
   table prep_cap_values: [Field; 8] {}
   map key_prep_cap(index: Field) -> [Field; 8] = prep_cap_inputs => prep_cap_values;
+
+  -- Sound 4-way packed `key_node` lookup: `key_node(q)` range-checks `q` via the table,
+  -- boolean bits `b0, b1` enforce `r = b0 + 2*b1 in {0..3}`, and `k = 4*q + r` is injective mod p.
+  inline fn get_node(k: Field) -> SystemDeserializeV7::SysNodeV7 {
+      let raw = hint::<[Field; 4]>("u32.bytes", 64 * k);
+      let q = raw[1] + 256 * raw[2] + 65536 * raw[3];
+      let r = k - 4 * q;
+      let raw2 = hint::<[Field; 4]>("u32.bytes", 128 * r);
+      let b1 = raw2[1];
+      let b0 = r - 2 * b1;
+      assert_eq!(b0 * (b0 - 1), 0, "fixed key_node b0");
+      assert_eq!(b1 * (b1 - 1), 0, "fixed key_node b1");
+      let (n0, n1, n2, n3) = key_node(q);
+      match r {
+        0 => { n0 } ,
+        1 => { n1 } ,
+        2 => { n2 } ,
+        _ => { n3 } ,
+      }
+    }
+
+  -- Sound 2-way packed `key_id` lookup: `key_id(q)` range-checks `q` via the table,
+  -- boolean bit `r` enforces `r in {0, 1}`, and `k = 2*q + r` is injective mod p.
+  inline fn get_id(k: Field) -> Field {
+      let raw = hint::<[Field; 4]>("u32.bytes", 128 * k);
+      let q = raw[1] + 256 * raw[2] + 65536 * raw[3];
+      let r = k - 2 * q;
+      assert_eq!(r * (r - 1), 0, "fixed key_id bit");
+      let pair = key_id(q);
+      match r {
+        0 => { pair[0] } ,
+        _ => { pair[1] } ,
+      }
+    }
 
   inline fn pack_le4(b0: UInt8::U8, b1: UInt8::U8, b2: UInt8::U8, b3: UInt8::U8) -> Field {
       UInt8::to_field(b0) + 256 * UInt8::to_field(b1)
@@ -183,7 +226,7 @@ module FixedIxvmKeyV7 {
         s2: Lists::List<Ext5>, s2next: Lists::List<Ext5>,
         publics: Lists::List<Ext5>,
         isf: Ext5, isl: Ext5, ist: Ext5) -> Ext5 {
-      let nd = key_node(node_base + i);
+      let nd = get_node(node_base + i);
       match nd {
         SystemDeserializeV7::SysNodeV7::Const(c) => { [c, 0, 0, 0, 0] } ,
         SystemDeserializeV7::SysNodeV7::Var(src, off, idx) => {
@@ -228,7 +271,7 @@ module FixedIxvmKeyV7 {
       match zero_rem {
         0 => { acc } ,
         _ => {
-          let z = key_id(zero_idx);
+          let z = get_id(zero_idx);
           let v = eval_at_fixed(node_base, z, main, main_next, prep, prep_next, s2, s2next, publics, isf, isl, ist);
           fold_roots_fixed(BatchVerifierV7::ood_fold(acc, alpha, v), alpha, zero_idx + 1, zero_rem - 1, node_base,
             main, main_next, prep, prep_next, s2, s2next, publics, isf, isl, ist) } ,
@@ -251,7 +294,7 @@ module FixedIxvmKeyV7 {
             g0, g1, g2, g3, g4, node_base,
             main, main_next, prep, prep_next, s2, s2next, publics, isf, isl, ist);
           let (m0, m1, m2, m3, m4) = BatchVerifierV7::quint_mul(f0, f1, f2, f3, f4, g0, g1, g2, g3, g4);
-          let a = key_id(arg_idx);
+          let a = get_id(arg_idx);
           let av = eval_at_fixed(node_base, a, main, main_next, prep, prep_next, s2, s2next, publics, isf, isl, ist);
           (GoldilocksExt5::eg5_add(m0, av), m1, m2, m3, m4) } ,
       }
@@ -477,7 +520,7 @@ module FixedIxvmKeyV7 {
     }
 
   fn node_const_opt_fixed(node_base: Field, id: Field) -> (Field, Field) {
-      match key_node(node_base + id) {
+      match get_node(node_base + id) {
         SystemDeserializeV7::SysNodeV7::Const(c) => { (1, c) } ,
         _ => { (0, 0) } ,
       }
@@ -488,8 +531,8 @@ module FixedIxvmKeyV7 {
       match lk[2] {
         3 => {
           let arg_base = lk[1];
-          let a0 = key_id(arg_base);
-          let a1 = key_id(arg_base + 1);
+          let a0 = get_id(arg_base);
+          let a1 = get_id(arg_base + 1);
           let (is_c0, c0) = node_const_opt_fixed(node_base, a0);
           let (is_c1, w) = node_const_opt_fixed(node_base, a1);
           let ok = is_c0 * is_c1 * Fields::is_zero(c0 - 16);
@@ -511,7 +554,7 @@ module FixedIxvmKeyV7 {
     }
 
   fn node_is_main_cur_fixed(node_base: Field, id: Field) -> Field {
-      match key_node(node_base + id) {
+      match get_node(node_base + id) {
         SystemDeserializeV7::SysNodeV7::Var(src, off, _idx) => {
           Fields::is_zero(src - 1) * Fields::is_zero(off) } ,
         _ => { 0 } ,
@@ -519,7 +562,7 @@ module FixedIxvmKeyV7 {
     }
 
   fn node_is_neg_main_cur_fixed(node_base: Field, id: Field) -> Field {
-      match key_node(node_base + id) {
+      match get_node(node_base + id) {
         SystemDeserializeV7::SysNodeV7::Neg(inner) => { node_is_main_cur_fixed(node_base, inner) } ,
         _ => { 0 } ,
       }
@@ -533,7 +576,7 @@ module FixedIxvmKeyV7 {
       match arg_count {
         0 => { 0 } ,
         _ => {
-          let a0 = key_id(arg_base);
+          let a0 = get_id(arg_base);
           let (is_c0, c0) = node_const_opt_fixed(node_base, a0);
           let mult_ok = node_is_neg_main_cur_fixed(node_base, mid);
           let is_lane_ch = Fields::is_zero(c0 - 1) + Fields::is_zero(c0 - 2);
@@ -555,7 +598,7 @@ module FixedIxvmKeyV7 {
       let mid = lk[0];
       let arg_base = lk[1];
       let arg_count = lk[2];
-      let is_neg = match key_node(node_base + mid) {
+      let is_neg = match get_node(node_base + mid) {
         SystemDeserializeV7::SysNodeV7::Neg(_a) => { 1 } ,
         SystemDeserializeV7::SysNodeV7::Sub(z, _b) => {
           let (is_c, c) = node_const_opt_fixed(node_base, z);
@@ -568,8 +611,8 @@ module FixedIxvmKeyV7 {
           match UInt32::less_than_fields(arg_count, 3) {
             1 => { (0, 0) } ,
             _ => {
-              let a0 = key_id(arg_base);
-              let a1 = key_id(arg_base + 1);
+              let a0 = get_id(arg_base);
+              let a1 = get_id(arg_base + 1);
               let (is_c0, c0) = node_const_opt_fixed(node_base, a0);
               let (is_c1, w) = node_const_opt_fixed(node_base, a1);
               let ok = is_c0 * is_c1 * Fields::is_zero(c0 - 2) * Fields::is_zero(w + 3 - arg_count);

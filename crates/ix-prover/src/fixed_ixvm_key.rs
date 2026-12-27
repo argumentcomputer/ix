@@ -188,7 +188,7 @@ impl FixedIxvmKeyInfo {
     let map_name = |suffix: &str| format!("{map_prefix}{suffix}");
 
     let (_, node_vals) = find_indexed_map(program, &map_name(MAP_NODE_SUFFIX), None)?;
-    let (_, id_vals) = find_indexed_map(program, &map_name(MAP_ID_SUFFIX), Some(1))?;
+    let (_, id_vals) = find_indexed_map(program, &map_name(MAP_ID_SUFFIX), None)?;
     let (_, lookup_vals) =
       find_indexed_map(program, &map_name(MAP_LOOKUP_SUFFIX), Some(3))?;
     let (_, circuit_vals) =
@@ -215,13 +215,96 @@ impl FixedIxvmKeyInfo {
     }
 
     let is_v7 = ext_degree == EXT_DEGREE_V7;
+    let id_row_width = id_vals.rows.first().map_or(1, Vec::len);
+    for (row_idx, row) in id_vals.rows.iter().enumerate() {
+      if row.len() != id_row_width {
+        return Err(format!(
+          "fixed ixvm vk: map {} output row {row_idx} has width {}, expected {id_row_width}",
+          map_name(MAP_ID_SUFFIX),
+          row.len()
+        ));
+      }
+    }
+    let grid_v7 = match id_row_width {
+      1 => false,
+      2 if is_v7 => true,
+      other => {
+        return Err(format!(
+          "fixed ixvm vk: map {} output row 0 has width {other}, expected 1{}",
+          map_name(MAP_ID_SUFFIX),
+          if is_v7 { " or 2" } else { "" }
+        ));
+      },
+    };
+
+    let (digest_range, circuits_row, const_tlimbs, callers): (
+      std::ops::Range<usize>,
+      usize,
+      &[(usize, u64, &str)],
+      &[&str; 3],
+    ) = if is_v7 {
+      (15..23, 23, &CONST_TLIMBS_V7, &ASSERT_VK_DIGEST_CALLERS_V7)
+    } else {
+      (14..18, 18, &CONST_TLIMBS_V6, &ASSERT_VK_DIGEST_CALLERS_V6)
+    };
     let shape_base =
       if is_v7 { SHAPE_TLIMB_BASE_V7 } else { SHAPE_TLIMB_BASE_V6 };
-    let circuit_count = circuit_vals.rows.len();
+
+    let circuit_count = if grid_v7 {
+      if tlimb_vals.rows.len() <= circuits_row {
+        return Err(format!(
+          "fixed ixvm vk: tlimb_values has {} rows, missing circuits row {circuits_row}",
+          tlimb_vals.rows.len()
+        ));
+      }
+      let baked = decode_u64_limb(&tlimb_vals.rows[circuits_row], "circuits")?;
+      let count = usize::try_from(baked)
+        .map_err(|_| format!("fixed ixvm vk: circuits={baked} exceeds usize"))?;
+      if count == 0
+        || circuit_vals.rows.len() < count
+        || circuit_vals.rows.len() < 4096
+        || !circuit_vals.rows.len().is_power_of_two()
+      {
+        return Err(format!(
+          "fixed ixvm vk: grid-aligned circuit_values has {} rows for circuits={count} (expected power-of-two >= 4096)",
+          circuit_vals.rows.len()
+        ));
+      }
+      for (pad_idx, row) in circuit_vals.rows[count..].iter().enumerate() {
+        if row.iter().any(|&v| v != 0) {
+          return Err(format!(
+            "fixed ixvm vk: non-zero padding row in circuit_values[{}]",
+            count + pad_idx
+          ));
+        }
+      }
+      count
+    } else {
+      circuit_vals.rows.len()
+    };
+
     let expected_tlimbs = shape_base
       .checked_add(circuit_count.saturating_mul(7))
       .ok_or("fixed ixvm vk: tlimb count overflow")?;
-    if tlimb_vals.rows.len() != expected_tlimbs {
+    if grid_v7 {
+      if tlimb_vals.rows.len() < expected_tlimbs
+        || tlimb_vals.rows.len() < 4096
+        || !tlimb_vals.rows.len().is_power_of_two()
+      {
+        return Err(format!(
+          "fixed ixvm vk: grid-aligned tlimb_values has {} rows for {expected_tlimbs} logical limbs (expected power-of-two >= 4096)",
+          tlimb_vals.rows.len()
+        ));
+      }
+      for (pad_idx, row) in tlimb_vals.rows[expected_tlimbs..].iter().enumerate() {
+        if row.iter().any(|&v| v != 0) {
+          return Err(format!(
+            "fixed ixvm vk: non-zero padding row in tlimb_values[{}]",
+            expected_tlimbs + pad_idx
+          ));
+        }
+      }
+    } else if tlimb_vals.rows.len() != expected_tlimbs {
       return Err(format!(
         "fixed ixvm vk: tlimb_values has {} rows, expected {shape_base} + 7 * {circuit_count} = {expected_tlimbs}",
         tlimb_vals.rows.len()
@@ -231,9 +314,25 @@ impl FixedIxvmKeyInfo {
     let expected_prep_rows = if is_v7 { 8 } else { 4 };
     let preprocessed_commit = match prep_cap_vals.rows.len() {
       0 => None,
-      n if n == expected_prep_rows => {
+      n if n == expected_prep_rows
+        || (grid_v7 && n >= 4096 && n.is_power_of_two()) =>
+      {
+        if n > expected_prep_rows {
+          for (pad_idx, row) in
+            prep_cap_vals.rows[expected_prep_rows..].iter().enumerate()
+          {
+            if row.iter().any(|&v| v != 0) {
+              return Err(format!(
+                "fixed ixvm vk: non-zero padding row in prep_cap_values[{}]",
+                expected_prep_rows + pad_idx
+              ));
+            }
+          }
+        }
         let mut cap = [0u8; 32];
-        for (limb_idx, row) in prep_cap_vals.rows.iter().enumerate() {
+        for (limb_idx, row) in
+          prep_cap_vals.rows[..expected_prep_rows].iter().enumerate()
+        {
           let limb = decode_u64_limb(row, "prep_cap")?;
           if limb_idx < 4 {
             cap[limb_idx * 8..(limb_idx + 1) * 8]
@@ -256,17 +355,6 @@ impl FixedIxvmKeyInfo {
         format!("fixed ixvm vk: params[{i}] value {val} exceeds u16::MAX")
       })?;
     }
-
-    let (digest_range, circuits_row, const_tlimbs, callers): (
-      std::ops::Range<usize>,
-      usize,
-      &[(usize, u64, &str)],
-      &[&str; 3],
-    ) = if is_v7 {
-      (15..23, 23, &CONST_TLIMBS_V7, &ASSERT_VK_DIGEST_CALLERS_V7)
-    } else {
-      (14..18, 18, &CONST_TLIMBS_V6, &ASSERT_VK_DIGEST_CALLERS_V6)
-    };
 
     let mut system_vk_digest = [0u8; 32];
     for (limb_idx, row) in tlimb_vals.rows[digest_range].iter().enumerate() {
@@ -294,7 +382,7 @@ impl FixedIxvmKeyInfo {
       }
     }
 
-    for (ci, circuit_row) in circuit_vals.rows.iter().enumerate() {
+    for (ci, circuit_row) in circuit_vals.rows[..circuit_count].iter().enumerate() {
       let expected =
         shape_limbs_from_circuit_row(ci, circuit_row, ext_degree)?;
       let base = shape_base + 7 * ci;
@@ -310,6 +398,107 @@ impl FixedIxvmKeyInfo {
         }
       }
     }
+
+    let (node_count, id_count, lookup_count) = if grid_v7 {
+      let mut logical_nodes = 0usize;
+      let mut logical_zeros = 0usize;
+      let mut logical_lookups = 0usize;
+      for (ci, row) in circuit_vals.rows[..circuit_count].iter().enumerate() {
+        let nb = usize::try_from(row[0]).map_err(|_| "node_base overflow")?;
+        let nc = usize::try_from(row[1]).map_err(|_| "node_count overflow")?;
+        let zb = usize::try_from(row[2]).map_err(|_| "zero_base overflow")?;
+        let zc = usize::try_from(row[3]).map_err(|_| "zero_count overflow")?;
+        let lb = usize::try_from(row[5]).map_err(|_| "lookup_base overflow")?;
+        let lc = usize::try_from(row[6]).map_err(|_| "lookup_count overflow")?;
+        if nb != logical_nodes || lb != logical_lookups {
+          return Err(format!(
+            "fixed ixvm vk: circuit_values[{ci}] span mismatch (node_base={nb} vs {logical_nodes}, lookup_base={lb} vs {logical_lookups})"
+          ));
+        }
+        let _ = zb;
+        logical_nodes = logical_nodes.checked_add(nc).ok_or("node_count overflow")?;
+        logical_zeros = logical_zeros.checked_add(zc).ok_or("zero_count overflow")?;
+        logical_lookups = logical_lookups.checked_add(lc).ok_or("lookup_count overflow")?;
+      }
+      if lookup_vals.rows.len() < logical_lookups
+        || lookup_vals.rows.len() < 4096
+        || !lookup_vals.rows.len().is_power_of_two()
+      {
+        return Err(format!(
+          "fixed ixvm vk: grid-aligned lookup_values has {} rows for {logical_lookups} lookups (expected power-of-two >= 4096)",
+          lookup_vals.rows.len()
+        ));
+      }
+      for (pad_idx, row) in lookup_vals.rows[logical_lookups..].iter().enumerate() {
+        if row.iter().any(|&v| v != 0) {
+          return Err(format!(
+            "fixed ixvm vk: non-zero padding row in lookup_values[{}]",
+            logical_lookups + pad_idx
+          ));
+        }
+      }
+      let mut logical_args = 0usize;
+      for row in &lookup_vals.rows[..logical_lookups] {
+        let ac = usize::try_from(row[2]).map_err(|_| "arg_count overflow")?;
+        logical_args = logical_args.checked_add(ac).ok_or("arg_count overflow")?;
+      }
+      let logical_ids = logical_zeros
+        .checked_add(logical_args)
+        .ok_or("id_count overflow")?;
+
+      if node_vals.rows.len() < 65536
+        || !node_vals.rows.len().is_power_of_two()
+        || node_vals.rows.len().saturating_mul(4) < logical_nodes
+      {
+        return Err(format!(
+          "fixed ixvm vk: grid-aligned node_values has {} packed rows for {logical_nodes} nodes (expected power-of-two >= 65536)",
+          node_vals.rows.len()
+        ));
+      }
+      let node_row_w = node_vals.rows.first().map_or(0, Vec::len);
+      if node_row_w == 0 || !node_row_w.is_multiple_of(4) {
+        return Err(format!(
+          "fixed ixvm vk: grid-aligned node_values row width {node_row_w} is not a positive multiple of 4"
+        ));
+      }
+      let slot_w = node_row_w / 4;
+      for slot_idx in logical_nodes..node_vals.rows.len() * 4 {
+        let row = &node_vals.rows[slot_idx / 4];
+        if row.len() != node_row_w {
+          return Err(format!(
+            "fixed ixvm vk: node_values[{}] width {} != {node_row_w}",
+            slot_idx / 4,
+            row.len()
+          ));
+        }
+        let s = (slot_idx % 4) * slot_w;
+        if row[s..s + slot_w].iter().any(|&v| v != 0) {
+          return Err(format!(
+            "fixed ixvm vk: non-zero padding node slot {slot_idx}"
+          ));
+        }
+      }
+
+      if id_vals.rows.len() < 65536
+        || !id_vals.rows.len().is_power_of_two()
+        || id_vals.rows.len().saturating_mul(2) < logical_ids
+      {
+        return Err(format!(
+          "fixed ixvm vk: grid-aligned id_values has {} packed rows for {logical_ids} ids (expected power-of-two >= 65536)",
+          id_vals.rows.len()
+        ));
+      }
+      for slot_idx in logical_ids..id_vals.rows.len() * 2 {
+        if id_vals.rows[slot_idx / 2][slot_idx % 2] != 0 {
+          return Err(format!(
+            "fixed ixvm vk: non-zero padding id slot {slot_idx}"
+          ));
+        }
+      }
+      (logical_nodes, logical_ids, logical_lookups)
+    } else {
+      (node_vals.rows.len(), id_vals.rows.len(), lookup_vals.rows.len())
+    };
 
     let mut canonical_words: Option<[u32; 16]> = None;
     for &caller in callers {
@@ -335,10 +524,10 @@ impl FixedIxvmKeyInfo {
       system_vk_digest,
       params,
       circuit_count,
-      node_count: node_vals.rows.len(),
-      id_count: id_vals.rows.len(),
-      lookup_count: lookup_vals.rows.len(),
-      tlimb_count: tlimb_vals.rows.len(),
+      node_count,
+      id_count,
+      lookup_count,
+      tlimb_count: expected_tlimbs,
       preprocessed_commit,
     }))
   }
@@ -1784,5 +1973,72 @@ mod tests {
     let shared_info = FixedIxvmKeyInfo::detect(&shared_prefix).unwrap().unwrap();
     assert_eq!(shared_info.ext_degree(), Ok(EXT_DEGREE_V7));
     shared_info.verify_against_vk(&grouping_vk).unwrap();
+
+    // 6. Grid-aligned `{2^16, 2^12}` Protocol v7 fixed-VK tables: detect, verify_against_vk,
+    //    and fail-closed tamper rejection on non-zero padding slots!
+    let mut grid = synthetic_fixed_v7_program(&memory_vk);
+    let orig_node_w = grid.tables[1].rows.first().map_or(4, Vec::len);
+    let node_rows = std::mem::take(&mut grid.tables[1].rows);
+    let node_grid = 65536usize;
+    grid.tables[0].rows = (0..node_grid).map(|i| vec![i as u64]).collect();
+    grid.tables[1].rows = (0..node_grid)
+      .map(|q| {
+        let mut row = Vec::with_capacity(orig_node_w * 4);
+        for s in 0..4 {
+          if let Some(nr) = node_rows.get(q * 4 + s) {
+            row.extend_from_slice(nr);
+          } else {
+            row.extend(std::iter::repeat_n(0u64, orig_node_w));
+          }
+        }
+        row
+      })
+      .collect();
+    let id_rows = std::mem::take(&mut grid.tables[3].rows);
+    let id_grid = 65536usize;
+    grid.tables[2].rows = (0..id_grid).map(|i| vec![i as u64]).collect();
+    grid.tables[3].rows = (0..id_grid)
+      .map(|q| {
+        vec![
+          id_rows.get(q * 2).map_or(0, |r| r[0]),
+          id_rows.get(q * 2 + 1).map_or(0, |r| r[0]),
+        ]
+      })
+      .collect();
+    for (in_idx, out_idx, width) in [(4usize, 5usize, 3usize), (6, 7, 13), (8, 9, 8)] {
+      let cur = grid.tables[out_idx].rows.len();
+      grid.tables[in_idx].rows = (0..4096).map(|i| vec![i as u64]).collect();
+      grid.tables[out_idx]
+        .rows
+        .extend(std::iter::repeat_n(vec![0u64; width], 4096 - cur));
+    }
+    if !grid.tables[11].rows.is_empty() {
+      let cur = grid.tables[11].rows.len();
+      grid.tables[10].rows = (0..4096).map(|i| vec![i as u64]).collect();
+      grid.tables[11]
+        .rows
+        .extend(std::iter::repeat_n(vec![0u64; 8], 4096 - cur));
+    }
+    let grid_info = FixedIxvmKeyInfo::detect(&grid).unwrap().unwrap();
+    assert_eq!(grid_info, mem_info);
+    grid_info.verify_against_vk(&memory_vk).unwrap();
+    assert!(grid_info.verify_against_vk(&grouping_vk).is_err());
+
+    // Tampering any padding slot in grid-aligned tables must fail closed.
+    let mut bad_pad_node = grid.clone();
+    bad_pad_node.tables[1].rows[node_grid - 1][0] = 1;
+    assert!(FixedIxvmKeyInfo::detect(&bad_pad_node).is_err());
+
+    let mut bad_pad_id = grid.clone();
+    bad_pad_id.tables[3].rows[id_grid - 1][1] = 1;
+    assert!(FixedIxvmKeyInfo::detect(&bad_pad_id).is_err());
+
+    let mut bad_pad_circ = grid.clone();
+    bad_pad_circ.tables[7].rows[4095][8] = 1;
+    assert!(FixedIxvmKeyInfo::detect(&bad_pad_circ).is_err());
+
+    let mut bad_pad_tlimb = grid.clone();
+    bad_pad_tlimb.tables[9].rows[4095][0] = 1;
+    assert!(FixedIxvmKeyInfo::detect(&bad_pad_tlimb).is_err());
   }
 }

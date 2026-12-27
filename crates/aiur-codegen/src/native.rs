@@ -988,6 +988,440 @@ fn detect_blake3_compress_direct(
   })
 }
 
+#[derive(Clone, Copy, Debug)]
+struct B2Round1M1Direct {
+  ret_pc: usize,
+  total_ic: u64,
+  xor_map: usize,
+  split7_map: usize,
+}
+
+fn mod_inv_u64(a: u64, modulus: u64) -> Option<u64> {
+  let mut t = 0i128;
+  let mut new_t = 1i128;
+  let mut r = i128::from(modulus);
+  let mut new_r = i128::from(a % modulus);
+  while new_r != 0 {
+    let q = r / new_r;
+    (t, new_t) = (new_t, t - q * new_t);
+    (r, new_r) = (new_r, r - q * new_r);
+  }
+  if r != 1 {
+    return None;
+  }
+  if t < 0 {
+    t += i128::from(modulus);
+  }
+  u64::try_from(t).ok()
+}
+
+#[allow(clippy::cast_possible_truncation)]
+fn b2_round1_m1_ref_with_bumps(
+  xor_map: usize,
+  split7_map: usize,
+  input: &[u64; 104],
+) -> ([u64; 81], Vec<(usize, u16)>) {
+  let mut bumps = Vec::with_capacity(247);
+  let push8 = |bumps: &mut Vec<(usize, u16)>, map: usize, l: u64, r: u64| {
+    let lb = l.to_le_bytes();
+    let rb = r.to_le_bytes();
+    for i in 0..8 {
+      bumps.push((map, (u16::from(lb[i]) << 8) | u16::from(rb[i])));
+    }
+  };
+  let mut am_lo = [0u64; 4];
+  let mut am_hi = [0u64; 4];
+  for i in 0..4 {
+    am_lo[i] = input[i * 2];
+    am_hi[i] = input[i * 2 + 1];
+  }
+  let mut vb = [0u64; 4];
+  for i in 0..4 {
+    vb[i] = u64::from_le_bytes(std::array::from_fn(|j| input[8 + i * 8 + j] as u8));
+  }
+  let mut vc = [0u64; 4];
+  for i in 0..4 {
+    vc[i] = input[40 + i * 2] | (input[40 + i * 2 + 1] << 32);
+  }
+  let mut vd = [0u64; 4];
+  for i in 0..4 {
+    vd[i] = u64::from_le_bytes(std::array::from_fn(|j| input[48 + i * 8 + j] as u8));
+  }
+  let mut m0r = [0u64; 12];
+  for i in 0..12 {
+    m0r[i] = input[80 + i * 2] | (input[80 + i * 2 + 1] << 32);
+  }
+
+  let mut v = [0u64; 16];
+  for i in 0..4 {
+    let mut b = vb[i];
+    let mut c = vc[i];
+    let mut d = vd[i];
+    let sum_lo = am_lo[i] + (b & 0xffff_ffff);
+    let res_lo = sum_lo & 0xffff_ffff;
+    let sum_hi = am_hi[i] + (b >> 32) + (sum_lo >> 32);
+    let mut va = res_lo | ((sum_hi & 0xffff_ffff) << 32);
+    push8(&mut bumps, xor_map, d, va);
+    d = (d ^ va).rotate_right(32);
+    c = c.wrapping_add(d);
+    push8(&mut bumps, xor_map, b, c);
+    b = (b ^ c).rotate_right(24);
+    va = va.wrapping_add(b).wrapping_add(m0r[i]);
+    push8(&mut bumps, xor_map, d, va);
+    d = (d ^ va).rotate_right(16);
+    c = c.wrapping_add(d);
+    push8(&mut bumps, split7_map, b, c);
+    b = (b ^ c).rotate_right(63);
+    v[i] = va;
+    v[4 + i] = b;
+    v[8 + i] = c;
+    v[12 + i] = d;
+  }
+
+  let mut g_full = |ai: usize, bi: usize, ci: usize, di: usize, x: u64, y: u64| {
+    v[ai] = v[ai].wrapping_add(v[bi]).wrapping_add(x);
+    push8(&mut bumps, xor_map, v[di], v[ai]);
+    v[di] = (v[di] ^ v[ai]).rotate_right(32);
+    v[ci] = v[ci].wrapping_add(v[di]);
+    push8(&mut bumps, xor_map, v[bi], v[ci]);
+    v[bi] = (v[bi] ^ v[ci]).rotate_right(24);
+    v[ai] = v[ai].wrapping_add(v[bi]).wrapping_add(y);
+    push8(&mut bumps, xor_map, v[di], v[ai]);
+    v[di] = (v[di] ^ v[ai]).rotate_right(16);
+    v[ci] = v[ci].wrapping_add(v[di]);
+    push8(&mut bumps, split7_map, v[bi], v[ci]);
+    v[bi] = (v[bi] ^ v[ci]).rotate_right(63);
+  };
+  g_full(0, 5, 10, 15, m0r[4], m0r[5]);
+  g_full(1, 6, 11, 12, m0r[6], m0r[7]);
+  g_full(2, 7, 8, 13, m0r[8], m0r[9]);
+
+  // G7 deferred byte 7.
+  v[3] = v[3].wrapping_add(v[4]).wrapping_add(m0r[10]);
+  push8(&mut bumps, xor_map, v[14], v[3]);
+  v[14] = (v[14] ^ v[3]).rotate_right(32);
+  v[9] = v[9].wrapping_add(v[14]);
+  push8(&mut bumps, xor_map, v[4], v[9]);
+  v[4] = (v[4] ^ v[9]).rotate_right(24);
+  let sum_lo = (v[3] & 0xffff_ffff) + (v[4] & 0xffff_ffff) + (m0r[11] & 0xffff_ffff);
+  let res_lo = sum_lo & 0xffff_ffff;
+  let sum_hi = (v[3] >> 32) + (v[4] >> 32) + (m0r[11] >> 32) + (sum_lo >> 32);
+  let res_hi_lo3 = sum_hi & 0x00ff_ffff;
+  let hi_rem = sum_hi >> 24;
+  let d7 = v[14].to_le_bytes();
+  let r7 = (res_lo | (res_hi_lo3 << 32)).to_le_bytes();
+  for k in 0..7 {
+    bumps.push((xor_map, (u16::from(d7[k]) << 8) | u16::from(r7[k])));
+  }
+  let v14_out = [
+    d7[2] ^ r7[2],
+    d7[3] ^ r7[3],
+    d7[4] ^ r7[4],
+    d7[5] ^ r7[5],
+    d7[6] ^ r7[6],
+    d7[7],
+    d7[0] ^ r7[0],
+    d7[1] ^ r7[1],
+  ];
+
+  let mut out = [0u64; 81];
+  for i in 0..3 {
+    out[i * 2] = v[i] & 0xffff_ffff;
+    out[i * 2 + 1] = v[i] >> 32;
+  }
+  out[6] = res_lo;
+  out[7] = res_hi_lo3;
+  for i in 0..4 {
+    let bytes = v[4 + i].to_le_bytes();
+    for j in 0..8 {
+      out[8 + i * 8 + j] = u64::from(bytes[j]);
+    }
+  }
+  for i in 0..4 {
+    out[40 + i * 2] = v[8 + i] & 0xffff_ffff;
+    out[40 + i * 2 + 1] = v[8 + i] >> 32;
+  }
+  for (idx, word) in [(0usize, v[12]), (1usize, v[13]), (3usize, v[15])] {
+    let bytes = word.to_le_bytes();
+    for j in 0..8 {
+      out[48 + idx * 8 + j] = u64::from(bytes[j]);
+    }
+  }
+  for j in 0..8 {
+    out[64 + j] = u64::from(v14_out[j]);
+  }
+  out[80] = hi_rem;
+  bumps.sort_unstable();
+  (out, bumps)
+}
+
+#[allow(clippy::too_many_arguments, clippy::cast_possible_truncation)]
+fn eval_straight_line_b2_round1_m1(
+  f: &NativeFunction,
+  source_code: &[aiur::bytecode::Instruction],
+  modulus: u64,
+  chain: &[usize],
+  xor_map: usize,
+  split7_map: usize,
+  input: &[u64; 104],
+) -> Option<([u64; 81], Vec<(usize, u16)>)> {
+  let m = u128::from(modulus);
+  let mut r = vec![0u64; f.registers.max(f.inputs)];
+  for (dst, &val) in r.iter_mut().zip(input.iter()) {
+    *dst = val % modulus;
+  }
+  for &(reg, val) in &f.initial {
+    r[reg] = val % modulus;
+  }
+  let mut bumps = Vec::with_capacity(247);
+  for &idx in chain {
+    let e = &f.entries[idx];
+    match &e.op {
+      NativeOp::Literal { dest, value } => r[*dest] = *value % modulus,
+      NativeOp::Copy { dest, source } => {
+        let vals: Vec<u64> = source.iter().map(|&s| r[s]).collect();
+        for (&d, v) in dest.iter().zip(vals) {
+          r[d] = v;
+        }
+      },
+      NativeOp::Neg { dest, source } => {
+        let v = r[*source];
+        r[*dest] = if v == 0 { 0 } else { modulus - v };
+      },
+      NativeOp::Binary { dest, operator, left, right } => {
+        let a = u128::from(r[*left]);
+        let b = u128::from(r[*right]);
+        r[*dest] = match operator {
+          Binary::Add => ((a + b) % m) as u64,
+          Binary::Sub => ((a + m - b) % m) as u64,
+          Binary::Mul => ((a * b) % m) as u64,
+          Binary::Div => {
+            let inv = u128::from(mod_inv_u64(r[*right], modulus)?);
+            ((a * inv) % m) as u64
+          },
+        };
+      },
+      NativeOp::Guard { tests, .. } => {
+        for &(reg, expected) in tests {
+          if r[reg] != expected % modulus {
+            return None;
+          }
+        }
+      },
+      NativeOp::Assert { left, right, .. } => {
+        if left.len() != right.len() {
+          return None;
+        }
+        for (&l, &ri) in left.iter().zip(right.iter()) {
+          if r[l] != r[ri] {
+            return None;
+          }
+        }
+      },
+      NativeOp::Hint { key, dest } => {
+        if source_code.get(e.pc).and_then(DirectHint::match_instruction)
+          != Some(DirectHint::U32Bytes)
+          || key.len() != 1
+          || dest.len() != 4
+        {
+          return None;
+        }
+        let val = r[key[0]];
+        for (i, &d) in dest.iter().enumerate() {
+          r[d] = (val >> (i * 8)) & 0xff;
+        }
+      },
+      NativeOp::Map { function, args, dest } => {
+        if args.len() != 2 {
+          return None;
+        }
+        let a = r[args[0]];
+        let b = r[args[1]];
+        if (a | b) >= 256 {
+          return None;
+        }
+        let key = ((a << 8) | b) as u16;
+        bumps.push((*function, key));
+        if *function == xor_map && dest.len() == 1 {
+          r[dest[0]] = a ^ b;
+        } else if *function == split7_map && dest.len() == 2 {
+          let x = a ^ b;
+          r[dest[0]] = x >> 7;
+          r[dest[1]] = (x & 127) << 1;
+        } else {
+          return None;
+        }
+      },
+      NativeOp::Nop => {},
+      NativeOp::Return { values } => {
+        if values.len() != 81 {
+          return None;
+        }
+        let mut out = [0u64; 81];
+        for (dst, &reg) in out.iter_mut().zip(values.iter()) {
+          *dst = r[reg];
+        }
+        bumps.sort_unstable();
+        return Some((out, bumps));
+      },
+      _ => return None,
+    }
+  }
+  None
+}
+
+/// Recognizes the compiled straight-line `MmcsV7::b2_round1_m1` (`104 -> 81`)
+/// circuit and verifies both its structural invariants (single basic block,
+/// exact `u32.bytes` hint and closed-form map counts) and concrete output +
+/// fixed-table tally multiset equivalence against
+/// [`b2_round1_m1_ref_with_bumps`].
+fn detect_b2_round1_m1_direct(
+  program: &aiur::Program,
+  plan: &NativePlan,
+  closed: &[Option<ClosedForm>],
+  id: usize,
+  f: &NativeFunction,
+) -> Option<B2Round1M1Direct> {
+  if f.name != "MmcsV7::b2_round1_m1"
+    || f.inputs != 104
+    || f.outputs != 81
+    || plan.modulus <= (3u64 << 32)
+    || f.entries.is_empty()
+  {
+    return None;
+  }
+  let functions = plan.functions.len();
+  let source_code = &program.functions[id].code;
+  let mut chain = Vec::with_capacity(f.entries.len());
+  let mut total_ic = 0u64;
+  let mut u32_bytes_hints = 0usize;
+  let mut xor_map: Option<usize> = None;
+  let mut split7_map: Option<usize> = None;
+  let mut xor_bumps = 0usize;
+  let mut split7_bumps = 0usize;
+  let mut ret_pc: Option<usize> = None;
+
+  let mut cur = 0usize;
+  for _ in 0..f.entries.len() {
+    let e = f.entries.get(cur)?;
+    chain.push(cur);
+    total_ic = total_ic.checked_add(e.instructions)?;
+    match &e.op {
+      NativeOp::Literal { .. }
+      | NativeOp::Copy { .. }
+      | NativeOp::Neg { .. }
+      | NativeOp::Binary { .. }
+      | NativeOp::Guard { .. }
+      | NativeOp::Assert { .. }
+      | NativeOp::Nop => {},
+      NativeOp::Hint { key, dest } => {
+        match source_code.get(e.pc).and_then(DirectHint::match_instruction)? {
+          DirectHint::U32Bytes if key.len() == 1 && dest.len() == 4 => {
+            u32_bytes_hints += 1;
+          },
+          _ => return None,
+        }
+      },
+      NativeOp::Map { function, args, dest } => {
+        let form = closed.get((*function).checked_sub(functions)?)?.as_ref()?;
+        let bind = |slot: &mut Option<usize>, count: &mut usize| -> bool {
+          if let Some(prev) = *slot
+            && prev != *function
+          {
+            return false;
+          }
+          *slot = Some(*function);
+          *count += 1;
+          true
+        };
+        if form.radix == [256, 256]
+          && form.outputs == ["a ^ b"]
+          && args.len() == 2
+          && dest.len() == 1
+        {
+          if !bind(&mut xor_map, &mut xor_bumps) {
+            return None;
+          }
+        } else if form.radix == [256, 256]
+          && form.outputs == ["(a ^ b) >> 7", "((a ^ b) & 127) << 1"]
+          && args.len() == 2
+          && dest.len() == 2
+        {
+          if !bind(&mut split7_map, &mut split7_bumps) {
+            return None;
+          }
+        } else {
+          return None;
+        }
+      },
+      NativeOp::Return { values } if values.len() == 81 => {
+        ret_pc = Some(e.pc);
+        break;
+      },
+      _ => return None,
+    }
+    cur = e.next?;
+  }
+
+  let (Some(ret_pc), Some(xor_map), Some(split7_map)) =
+    (ret_pc, xor_map, split7_map)
+  else {
+    return None;
+  };
+  if u32_bytes_hints != 62
+    || xor_bumps != 191
+    || split7_bumps != 56
+    || xor_map == split7_map
+  {
+    return None;
+  }
+
+  // Verify exact output and fixed-table tally multiset on two distinct vectors
+  // exercising carry-out = 2 on fused `am` limbs and deferred G7 byte-7 `hi_rem`.
+  let make_vec = |seed: u64, force_high_am: bool| -> [u64; 104] {
+    let mut inp = [0u64; 104];
+    for i in 0..8 {
+      let base = seed.wrapping_mul((i as u64) + 17) ^ 0x9e37_79b9_7f4a_7c15;
+      inp[i] = if force_high_am {
+        (1u64 << 32) + (base & 0xffff_fffe)
+      } else {
+        (base & 0xffff_ffff) + ((base >> 32) & 0xffff_ffff)
+      };
+    }
+    for i in 8..40 {
+      inp[i] = (seed.wrapping_mul(31).wrapping_add(i as u64 * 73)) & 0xff;
+    }
+    for i in 40..48 {
+      inp[i] = (seed.wrapping_mul((i as u64) + 3) ^ 0xa5a5_5a5a) & 0xffff_ffff;
+    }
+    for i in 48..80 {
+      inp[i] = (seed.wrapping_mul(19).wrapping_add(i as u64 * 137)) & 0xff;
+    }
+    for i in 80..104 {
+      inp[i] = (seed.wrapping_mul((i as u64) + 11) ^ 0x55aa_ff00) & 0xffff_ffff;
+    }
+    inp
+  };
+  let vectors = [make_vec(0x1234_5678, false), make_vec(0xfedc_ba98, true)];
+  for input in &vectors {
+    let actual = eval_straight_line_b2_round1_m1(
+      f,
+      source_code,
+      plan.modulus,
+      &chain,
+      xor_map,
+      split7_map,
+      input,
+    )?;
+    let expected = b2_round1_m1_ref_with_bumps(xor_map, split7_map, input);
+    if actual != expected {
+      return None;
+    }
+  }
+
+  Some(B2Round1M1Direct { ret_pc, total_ic, xor_map, split7_map })
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum BytesLeFastLeaf {
   CheckU24 { range_map: usize, total_ic: u64 },
@@ -1450,6 +1884,46 @@ fn body(
       xor_map = fast.xor_map,
       rot4_map = fast.rot4_map,
       rot7_map = fast.rot7_map,
+    );
+    emit_opt_body(
+      s,
+      "",
+      &format!("f_{id}_slow"),
+      "#[cold]\n",
+      chunk_size,
+      program,
+      plan,
+      closed,
+      id,
+      opt_f,
+      is_heavy,
+      entry_pf,
+      skip_grow,
+      false,
+      unchecked_finish,
+    );
+    return;
+  }
+  if let Some(fast) =
+    detect_b2_round1_m1_direct(program, plan, closed, id, raw_f)
+  {
+    let _ = writeln!(
+      s,
+      "#[inline(never)]\n\
+       #[allow(non_snake_case, clippy::all)]\n\
+       {vis}fn f_{id}<B: FieldBackend<Word = u64>, const DEMAND: bool>(rt: &mut Runtime<'_, B>, row: usize, a: &[B::Element; 104], out: &mut [B::Element; 81]) \
+       -> Result<(), Failed> {{\n\
+       if !DEMAND {{\n\
+       if rt.b2_round1_m1_direct({id}, row, {ret_pc}, {total_ic}, {xor_map}, {split7_map}, a, out)? {{\n\
+       return Ok(());\n\
+       }}\n\
+       }}\n\
+       f_{id}_slow::<B, DEMAND>(rt, row, a, out)\n\
+       }}",
+      ret_pc = fast.ret_pc,
+      total_ic = fast.total_ic,
+      xor_map = fast.xor_map,
+      split7_map = fast.split7_map,
     );
     emit_opt_body(
       s,
@@ -3117,6 +3591,36 @@ mod tests {
     .unwrap();
     let source = crate::native_executor(&program, "FakeBlake3").unwrap();
     assert!(!source.contains("blake3_compress_direct"), "{source}");
+  }
+
+  #[test]
+  fn fake_b2_round1_m1_is_not_detected_as_direct() {
+    let fields = |n| Type::Tuple { items: vec![Type::Field; n] };
+    let io_fields = |n| IoType::Tuple { items: vec![IoType::Field; n] };
+    let program = Program {
+      version: VERSION,
+      modulus: GOLDILOCKS,
+      functions: vec![Function {
+        name: "MmcsV7::b2_round1_m1".into(),
+        params: vec![fields(104)],
+        result: fields(81),
+        registers: 104,
+        code: vec![Instruction::Ret { value: (0..81).collect() }],
+      }],
+      enums: vec![],
+      tables: vec![],
+      maps: vec![],
+      entries: vec![Entry {
+        name: "round1".into(),
+        function: 0,
+        inputs: vec![io_fields(104)],
+        output: Some(io_fields(81)),
+      }],
+    }
+    .check()
+    .unwrap();
+    let source = crate::native_executor(&program, "FakeB2Round1").unwrap();
+    assert!(!source.contains("b2_round1_m1_direct"), "{source}");
   }
 
   #[test]

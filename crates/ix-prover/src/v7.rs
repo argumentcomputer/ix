@@ -182,13 +182,11 @@ pub const DEFAULT_V7_SHARD_MAX_CELLS: u64 = 600_000_000;
 pub const LARGE_VRAM_V7_SHARD_MAX_CELLS: u64 = 920_000_000;
 
 /// Default committed base-cell cap per Protocol `v7` trace shard on 96 GiB
-/// Blackwell-class CUDA GPUs (`90..140 GiB`) at `lb = 3` (`1_150_000_000`
-/// cells = `~68.5 GiB` Stage-1+2+Quotient LDEs + `~6 GiB` trees + `~11 GiB`
-/// FRI/CUDA scratch = `~85.5 GiB`, leaving `~10 GiB` hard headroom on 95.6 GiB
-/// Blackwell across both `Init-32` and heavy 11-shard `Mathlib` leaves with
-/// `0` OOMs and `0` CPU fallbacks while cutting Depth-1/2 contractive
-/// `arity16` shard counts ~24–33% vs `920M`).
-pub const BLACKWELL_V7_SHARD_MAX_CELLS: u64 = 1_150_000_000;
+/// Blackwell-class CUDA GPUs (`90..140 GiB`) at `lb = 3` (`1_840_000_000`
+/// cells, unlocking `H = 2^21` `MmcsV7::b2_round1_m1` (`1.785B` cells) via
+/// GPU-1x `RecomputeLde` at `< 88 GiB` peak VRAM with `0` OOMs and `0` CPU
+/// fallbacks, cutting join shard counts ~2x and flipping `ρ_tree < 1.0`).
+pub const BLACKWELL_V7_SHARD_MAX_CELLS: u64 = 1_840_000_000;
 
 /// Default committed base-cell cap per Protocol `v7` trace shard on 141 GiB
 /// H200-class CUDA GPUs (`140..180 GiB`) at `lb = 3` (`1_840_000_000` cells =

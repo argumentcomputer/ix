@@ -193,8 +193,36 @@ fn v7_resolve_retained(shards: usize, retention: V7Retention) -> Vec<bool> {
 /// matching `DEFAULT_V7_STAGE1_TREE_CAP_BYTES` in `multi-stark`.
 const DEFAULT_V7_MULTI_STARK_STAGE1_TREE_CAP_BYTES: usize = 32 << 20;
 
-/// Hard RSS safety margin (`16 GiB`) for adaptive Stage-1 retained trees.
+/// Per-shard Stage-1 Merkle tree host-RAM cap (`2 GiB`) for mega-shards
+/// (`tallest_trace >= 2^21`) whose Stage-1 LDE runs in GPU-1× `RecomputeLde`
+/// mode so `drop_levels == 0` skips both Round-2 8× Stage-1 LDE and FRI
+/// subtree rehashing.
+const DEFAULT_V7_RECOMPUTE_STAGE1_TREE_CAP_BYTES: usize = 2 << 30;
+
+/// Hard host-RAM safety margin (`16 GiB`) for adaptive Stage-1 retained trees.
 const DEFAULT_V7_STAGE1_TREE_HARD_MARGIN_BYTES: u64 = 16 << 30;
+
+fn host_available_memory() -> Option<usize> {
+  let content = std::fs::read_to_string("/proc/meminfo").ok()?;
+  for line in content.lines() {
+    if let Some(rest) = line.strip_prefix("MemAvailable:") {
+      let kb = rest.split_whitespace().next()?.parse::<u64>().ok()?;
+      return usize::try_from(kb.saturating_mul(1024)).ok();
+    }
+  }
+  None
+}
+
+fn host_total_memory() -> Option<usize> {
+  let content = std::fs::read_to_string("/proc/meminfo").ok()?;
+  for line in content.lines() {
+    if let Some(rest) = line.strip_prefix("MemTotal:") {
+      let kb = rest.split_whitespace().next()?.parse::<u64>().ok()?;
+      return usize::try_from(kb.saturating_mul(1024)).ok();
+    }
+  }
+  None
+}
 
 fn configured_v7_per_shard_tree_cap_bytes() -> Result<usize, String> {
   match std::env::var("MULTI_STARK_STAGE1_TREE_CAP_BYTES") {
@@ -275,10 +303,13 @@ impl V7Stage1TreeBudget {
       },
       Err(std::env::VarError::NotPresent) => {
         let effective_limit = planning::default_budget();
+        let total_ram = host_total_memory()
+          .and_then(|b| u64::try_from(b).ok())
+          .or(effective_limit);
         let floor_cap =
-          batch::default_stage1_tree_floor_cap_bytes(None, effective_limit);
+          batch::default_stage1_tree_floor_cap_bytes(None, total_ram);
         let max_cap =
-          batch::default_stage1_tree_max_cap_bytes(None, effective_limit);
+          batch::default_stage1_tree_max_cap_bytes(None, total_ram);
         let host_limit =
           effective_limit.map(|b| usize::try_from(b).unwrap_or(usize::MAX));
         Ok(Self {
@@ -297,42 +328,67 @@ impl V7Stage1TreeBudget {
   }
 
   fn try_reserve(&mut self, tallest_trace_height: usize) -> Option<usize> {
+    let effective_per_shard_cap = if tallest_trace_height >= (1 << 21) {
+      self
+        .per_shard_cap
+        .max(DEFAULT_V7_RECOMPUTE_STAGE1_TREE_CAP_BYTES)
+    } else {
+      self.per_shard_cap
+    };
     let bytes = estimated_v7_stage1_tree_bytes(
       tallest_trace_height,
       self.log_blowup,
       self.cap_height,
-      self.per_shard_cap,
+      effective_per_shard_cap,
     );
     let next_reserved = self.reserved_bytes.saturating_add(bytes);
     if bytes == 0 || next_reserved > self.max_cap_bytes {
       return None;
     }
     if !self.explicit_cap {
-      let rss = planning::resident_memory();
-      let live_rss = (rss > 0).then(|| usize::try_from(rss).unwrap_or(usize::MAX));
-      match (self.host_limit_bytes, live_rss) {
-        (Some(limit), Some(rss)) => {
-          let soft_ceiling = limit.saturating_sub(limit / 4);
-          let hard_margin = (limit / 8).min(
+      if let Some(avail) = host_available_memory() {
+        let hard_margin = host_total_memory()
+          .map_or(
             usize::try_from(DEFAULT_V7_STAGE1_TREE_HARD_MARGIN_BYTES)
               .unwrap_or(usize::MAX),
+            |tot| {
+              (tot / 8).min(
+                usize::try_from(DEFAULT_V7_STAGE1_TREE_HARD_MARGIN_BYTES)
+                  .unwrap_or(usize::MAX),
+              )
+            },
           );
-          let hard_ceiling = limit.saturating_sub(hard_margin);
-          let projected_rss = rss.saturating_add(bytes);
-          if projected_rss > hard_ceiling {
-            return None;
-          }
-          if projected_rss > soft_ceiling
-            && next_reserved > self.floor_cap_bytes
-          {
-            return None;
-          }
-        },
-        _ => {
-          if next_reserved > self.floor_cap_bytes {
-            return None;
-          }
-        },
+        if avail < bytes.saturating_add(hard_margin) {
+          return None;
+        }
+      } else {
+        let rss = planning::resident_memory();
+        let live_rss =
+          (rss > 0).then(|| usize::try_from(rss).unwrap_or(usize::MAX));
+        match (self.host_limit_bytes, live_rss) {
+          (Some(limit), Some(rss)) => {
+            let soft_ceiling = limit.saturating_sub(limit / 4);
+            let hard_margin = (limit / 8).min(
+              usize::try_from(DEFAULT_V7_STAGE1_TREE_HARD_MARGIN_BYTES)
+                .unwrap_or(usize::MAX),
+            );
+            let hard_ceiling = limit.saturating_sub(hard_margin);
+            let projected_rss = rss.saturating_add(bytes);
+            if projected_rss > hard_ceiling {
+              return None;
+            }
+            if projected_rss > soft_ceiling
+              && next_reserved > self.floor_cap_bytes
+            {
+              return None;
+            }
+          },
+          _ => {
+            if next_reserved > self.floor_cap_bytes {
+              return None;
+            }
+          },
+        }
       }
     }
     self.reserved_bytes = next_reserved;
@@ -4098,13 +4154,32 @@ impl<'p, 'a, B: WitnessField> V7Backend<'p, 'a, B> {
           .saturating_mul(2 * DIGEST_BYTES_BLAKE2B512)
       })
       .collect();
-    // Per-shard GPU trace-population admission: when active-circuit sharding
-    // gives one shard a huge `DeviceRecord` image (e.g. 25–35 GiB for a wide
-    // caller of a 19M-row callee), uploading it inside `generate_coset_lde_many`
-    // alongside Stage-1 LDEs + 4-wave scratch can exceed physical VRAM. Fall
-    // back to parallel CPU `populate_v7_slice` + `V7HostTraceCache` for ONLY
-    // those oversized-record shards (keeping LDE/Merkle/S2/Quotient/FRI 100%
-    // on GPU with 0 bytes of `DeviceRecord` VRAM!).
+    // Per-shard GPU trace-population admission: account for `multi-stark`'s
+    // GPU-1x `RecomputeLde` tier (which keeps Stage-1 resident LDEs <= 24%
+    // VRAM and moves larger height groups to 1x device traces), so mega-shards
+    // like `b2_round1_m1 @ H=2^21` (`88 GiB` 8x LDE -> `11 GiB` 1x trace)
+    // run 100% on compiled CUDA trace writers instead of falling back to CPU!
+    // Only genuinely oversized `DeviceRecord` shard images fall back to CPU.
+    #[cfg(feature = "cuda")]
+    let shard_s1_effective: Vec<usize> = {
+      let total_vram = self.device.and_then(gpu::device_total_bytes);
+      shard_vram_needs
+        .iter()
+        .map(|&(s1_lde, _)| match total_vram {
+          Some(vram) => {
+            let vram_usize = usize::try_from(vram).unwrap_or(usize::MAX);
+            let resident_cap = (vram_usize / 100).saturating_mul(24);
+            if s1_lde <= resident_cap {
+              s1_lde
+            } else {
+              let target_res = (vram_usize / 100).saturating_mul(12);
+              target_res.saturating_add(s1_lde >> log_blowup)
+            }
+          },
+          None => s1_lde,
+        })
+        .collect()
+    };
     #[cfg(feature = "cuda")]
     let shard_use_gpu_pop: Vec<bool> = {
       const STAGE1_REC_HEADROOM_BYTES: u128 = 20 << 30;
@@ -4116,10 +4191,10 @@ impl<'p, 'a, B: WitnessField> V7Backend<'p, 'a, B> {
             return true;
           };
           let rec_b = u128::from(shard_dev_rec_bytes.get(s).copied().unwrap_or(0));
-          let s1_lde = shard_vram_needs.get(s).map_or(0, |&(s1, _)| s1 as u128);
+          let s1_eff = shard_s1_effective.get(s).copied().unwrap_or(0) as u128;
           let tree = shard_tree_bytes.get(s).copied().unwrap_or(0) as u128;
           rec_b
-            .saturating_add(s1_lde)
+            .saturating_add(s1_eff)
             .saturating_add(tree)
             .saturating_add(STAGE1_REC_HEADROOM_BYTES)
             <= vram
@@ -4165,7 +4240,7 @@ impl<'p, 'a, B: WitnessField> V7Backend<'p, 'a, B> {
       {
         match event {
           V7ProverEvent::BeforeStage1Commit { shard, has_retained_tree } => {
-            let s1_lde = shard_vram_needs.get(shard).map_or(0, |&(s1, _)| s1);
+            let s1_eff = shard_s1_effective.get(shard).copied().unwrap_or(0);
             let tree = if has_retained_tree {
               0
             } else {
@@ -4180,9 +4255,9 @@ impl<'p, 'a, B: WitnessField> V7Backend<'p, 'a, B> {
             // `v7_commit_main_streaming_inner` checks `free_bytes` BEFORE
             // calling `write_device_rows`. Release any stale `DeviceRecord`
             // from a preceding shard whenever free VRAM is below this shard's
-            // Stage-1 LDE + tree + own record + 16 GiB headroom, while keeping
-            // tiny consecutive `DeviceRecord` tables cached (`0 ms` reuse).
-            let needed = s1_lde
+            // effective Stage-1 VRAM + tree + own record + 16 GiB headroom,
+            // while keeping consecutive `DeviceRecord` tables cached (`0 ms` reuse).
+            let needed = s1_eff
               .saturating_add(tree)
               .saturating_add(rec_need)
               .saturating_add(16 << 30);
@@ -4204,17 +4279,25 @@ impl<'p, 'a, B: WitnessField> V7Backend<'p, 'a, B> {
             let s2_q = shard_vram_needs
               .get(shard)
               .map_or(0, |&(_, s2_q)| s2_q);
+            let large_rec = shard_dev_rec_bytes
+              .get(shard)
+              .copied()
+              .unwrap_or(0)
+              > (256 << 20);
             let needed = s2_q.saturating_add(14 << 30).max(36 << 30);
             if is_last
+              || large_rec
               || cuda_sys
                 .device_memory_free_bytes()
                 .is_some_and(|free| free < needed)
             {
               // `prove_batch_shard` never reads `DeviceRecord` (Stage-1 LDEs
               // are already resident on GPU), so shed `DeviceRecord` whenever
-              // Stage-2/Quotient/FRI headroom is tight or on the last shard.
+              // it is sizable (> 256 MiB), Stage-2/Quotient/FRI headroom is
+              // tight, or on the last shard.
               dev_rec.release(dev);
               if is_last
+                || large_rec
                 || cuda_sys
                   .device_memory_free_bytes()
                   .is_some_and(|free| free < needed)

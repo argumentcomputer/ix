@@ -1558,45 +1558,103 @@ def patchFixedIxvmV7Module (tables : List (Generic.Table Nat)) (consts : List (S
           | body => body }
       else m }
 
-/-- Populate `FixedIxvmKeyV7`'s constants and tables inside `aggregateV7SourceFixedTemplate`
-from a Protocol `v7` `IxVM` verifying key and its 64-byte `B2M16` digest. -/
+/-- Round `n` up to the smallest power of two `>= minPow2` (with `minPow2` a power of two). -/
+private def padToGridPow2 (n minPow2 : Nat) : Nat :=
+  let rec go (p fuel : Nat) : Nat :=
+    match fuel with
+    | 0 => p
+    | fuel' + 1 => if p ≥ n then p else go (p * 2) fuel'
+  go minPow2 32
+
+/-- Populate `FixedIxvmKeyV7`'s constants and `{2^16, 2^12}` grid-aligned tables inside
+`aggregateV7SourceFixedTemplate` from a Protocol `v7` `IxVM` verifying key and its 64-byte
+`B2M16` digest.
+
+Grid alignment matches the Protocol `v7` `mla = 4, lfp = 8` 4-round FRI schedule:
+- `key_node`: 4-way packed `(SysNodeV7, SysNodeV7, SysNodeV7, SysNodeV7)` padded to `>= 2^16`
+  (merges into `UInt8::pair_inputs` at `2^16`).
+- `key_id`: 2-way packed `[Field; 2]` padded to `>= 2^16` (merges into `2^16`).
+- `key_lookup`, `key_circuit`, `key_tlimb`, and non-empty `key_prep_cap`: padded with canonical
+  zero rows to `>= 2^12` (`4,096` rows, merging all four onto the single `2^12` FRI level). -/
 def aggregateV7SourceWithIxvmKeyFromDigest (vkBytes digestBytes : ByteArray) :
     Except String (Modules.Program Nat) := do
   unless digestBytes.size == 64 do
     .error s!"fixed ixvm vk v7: expected 64-byte B2M16 digest, got {digestBytes.size}"
   let pk ← parseIxvmKeyV7 vkBytes
   let tbl := FlatIxvmTables.ofParsedV7 pk digestBytes
-  unless tbl.nodes.size < 4294967296 && tbl.ids.size < 4294967296 &&
+  unless tbl.nodes.size < 67108864 && tbl.ids.size < 33554432 &&
       tbl.lookups.size < 4294967296 do
-    .error "fixed ixvm vk v7: table row count exceeds 2^32"
+    .error "fixed ixvm vk v7: table row count exceeds packed index bound"
   let templates ← match MultiStark.V7.sysNodeTemplatesV7.modules.findSome? fun m => match m.body with
       | .definitions d => d.program.tables.find? (·.name == "node_templates")
       | _ => none with
     | some t => .ok t.rows.toArray
     | none => .error "fixed ixvm vk v7: missing sysNodeTemplatesV7"
-  let nodeRows ← tbl.nodes.toList.mapM (instantiateSysNode templates)
+  let nodeRowsArr := (← tbl.nodes.toList.mapM (instantiateSysNode templates)).toArray
+  let padNode ← instantiateSysNode templates (.const 0)
   let lit (n : Nat) : Generic.Expr Nat := .literal n
   let idxRows (count : Nat) : List (Generic.Expr Nat) :=
     (List.range count).map fun i => .tuple [lit i]
   let arrRow (vals : Array Nat) : Generic.Expr Nat := .array (vals.toList.map lit)
-  let idRows := tbl.ids.toList.map lit
-  let lkRows := tbl.lookups.toList.map fun lk =>
-    .array [lit lk.multiplicity, lit lk.argBase, lit lk.argCount]
-  let circRows := tbl.circuits.toList.map arrRow
-  let tlimbRows := tbl.tlimbs.toList.map arrRow
-  let prepCapRows := tbl.prepCap.toList.map arrRow
+  let zeroArrRow (w : Nat) : Generic.Expr Nat := .array (List.replicate w (lit 0))
+
+  -- Pack `key_node` 4-way and pad to power-of-two `>= 65,536` (`2^16`).
+  let nodeGroups := (nodeRowsArr.size + 3) / 4
+  let nodeGrid := padToGridPow2 nodeGroups 65536
+  let packedNodeRows : List (Generic.Expr Nat) :=
+    (List.range nodeGrid).map fun q =>
+      let b := 4 * q
+      .tuple [
+        nodeRowsArr.getD b padNode,
+        nodeRowsArr.getD (b + 1) padNode,
+        nodeRowsArr.getD (b + 2) padNode,
+        nodeRowsArr.getD (b + 3) padNode]
+
+  -- Pack `key_id` 2-way and pad to power-of-two `>= 65,536` (`2^16`).
+  let idGroups := (tbl.ids.size + 1) / 2
+  let idGrid := padToGridPow2 idGroups 65536
+  let packedIdRows : List (Generic.Expr Nat) :=
+    (List.range idGrid).map fun q =>
+      let b := 2 * q
+      .array [lit (tbl.ids.getD b 0), lit (tbl.ids.getD (b + 1) 0)]
+
+  -- Pad `key_lookup`, `key_circuit`, `key_tlimb`, and non-empty `key_prep_cap` to `>= 4,096` (`2^12`).
+  let lkGrid := padToGridPow2 tbl.lookups.size 4096
+  let lkRows :=
+    (tbl.lookups.toList.map fun lk =>
+      .array [lit lk.multiplicity, lit lk.argBase, lit lk.argCount]) ++
+    List.replicate (lkGrid - tbl.lookups.size) (zeroArrRow 3)
+
+  let circGrid := padToGridPow2 tbl.circuits.size 4096
+  let circRows :=
+    tbl.circuits.toList.map arrRow ++
+    List.replicate (circGrid - tbl.circuits.size) (zeroArrRow 13)
+
+  let tlimbGrid := padToGridPow2 tbl.tlimbs.size 4096
+  let tlimbRows :=
+    tbl.tlimbs.toList.map arrRow ++
+    List.replicate (tlimbGrid - tbl.tlimbs.size) (zeroArrRow 8)
+
+  let (prepCapGrid, prepCapRows) :=
+    if tbl.prepCap.isEmpty then
+      (0, [])
+    else
+      let g := padToGridPow2 tbl.prepCap.size 4096
+      (g, tbl.prepCap.toList.map arrRow ++ List.replicate (g - tbl.prepCap.size) (zeroArrRow 8))
+
+  let nodeTy : Generic.Ty := .named "SystemDeserializeV7::SysNodeV7" []
   let tables : List (Generic.Table Nat) := [
-    ⟨"node_inputs", .tuple [.field], idxRows tbl.nodes.size⟩,
-    ⟨"node_values", .named "SystemDeserializeV7::SysNodeV7" [], nodeRows⟩,
-    ⟨"id_inputs", .tuple [.field], idxRows tbl.ids.size⟩,
-    ⟨"id_values", .field, idRows⟩,
-    ⟨"lookup_inputs", .tuple [.field], idxRows tbl.lookups.size⟩,
+    ⟨"node_inputs", .tuple [.field], idxRows nodeGrid⟩,
+    ⟨"node_values", .tuple [nodeTy, nodeTy, nodeTy, nodeTy], packedNodeRows⟩,
+    ⟨"id_inputs", .tuple [.field], idxRows idGrid⟩,
+    ⟨"id_values", .array .field 2, packedIdRows⟩,
+    ⟨"lookup_inputs", .tuple [.field], idxRows lkGrid⟩,
     ⟨"lookup_values", .array .field 3, lkRows⟩,
-    ⟨"circuit_inputs", .tuple [.field], idxRows tbl.circuits.size⟩,
+    ⟨"circuit_inputs", .tuple [.field], idxRows circGrid⟩,
     ⟨"circuit_values", .array .field 13, circRows⟩,
-    ⟨"tlimb_inputs", .tuple [.field], idxRows tbl.tlimbs.size⟩,
+    ⟨"tlimb_inputs", .tuple [.field], idxRows tlimbGrid⟩,
     ⟨"tlimb_values", .array .field 8, tlimbRows⟩,
-    ⟨"prep_cap_inputs", .tuple [.field], idxRows tbl.prepCap.size⟩,
+    ⟨"prep_cap_inputs", .tuple [.field], idxRows prepCapGrid⟩,
     ⟨"prep_cap_values", .array .field 8, prepCapRows⟩]
   let d := tbl.digestWords
   let consts : List (String × Nat) := [

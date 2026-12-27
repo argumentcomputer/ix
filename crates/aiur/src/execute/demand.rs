@@ -243,6 +243,11 @@ pub(crate) enum DemandIntercept {
   Blake2b512HashSingleBlock,
   Blake2b512GlIsCanonical,
   Blake2b512U64Inc,
+  MmcsV7B2CompressP,
+  MmcsV7B2Half {
+    start_round: usize,
+  },
+  MmcsV7B2Round1M1,
   B2M16Hash {
     stream_cons_tag: u64,
     stream_nil_tag: u64,
@@ -711,10 +716,33 @@ fn detect_intercept<B: FieldBackend>(
     "Blake2b512::compress_pair" if caps.u8_ok && in_w == 192 && out_w == 64 => {
       Some(DemandIntercept::Blake2b512CompressPair)
     },
-    "Blake2b512::v7_squeeze_block"
+    "Blake2b512::v7_squeeze_block" | "MmcsV7::b2_squeeze_block"
       if caps.u8_ok && in_w == 144 && out_w == 64 =>
     {
       Some(DemandIntercept::Blake2b512V7SqueezeBlock)
+    },
+    "MmcsV7::b2_compress_p" if caps.u32_ok && in_w == 98 && out_w == 64 => {
+      Some(DemandIntercept::MmcsV7B2CompressP)
+    },
+    "MmcsV7::b2_half_lo" if caps.u32_ok && in_w == 112 && out_w == 80 => {
+      Some(DemandIntercept::MmcsV7B2Half { start_round: 0 })
+    },
+    "MmcsV7::b2_half_hi" if caps.u32_ok && in_w == 112 && out_w == 80 => {
+      Some(DemandIntercept::MmcsV7B2Half { start_round: 6 })
+    },
+    "MmcsV7::b2_round1_m1" if caps.u32_ok && in_w == 104 && out_w == 81 => {
+      Some(DemandIntercept::MmcsV7B2Round1M1)
+    },
+    "MmcsV7::u64_add" if caps.u32_ok && in_w == 16 && out_w == 9 => {
+      Some(DemandIntercept::UInt64Add)
+    },
+    "MmcsV7::u64_wrapping_succ" if caps.u32_ok && in_w == 8 && out_w == 8 => {
+      Some(DemandIntercept::UInt64WrappingSucc)
+    },
+    "MmcsV7::u64_sub_with_borrow"
+      if caps.u32_ok && in_w == 16 && out_w == 9 =>
+    {
+      Some(DemandIntercept::UInt64SubWithBorrow)
     },
     "Blake2b512::hash_single_block"
       if caps.u8_ok && in_w == 193 && out_w == 64 =>
@@ -3350,6 +3378,238 @@ pub(crate) fn try_intercept<B: FieldBackend>(
         &mut scratch.intercept_out[..8],
       );
       Ok(InterceptOutcome::Handled(8))
+    },
+    DemandIntercept::MmcsV7B2CompressP => {
+      let Some(h) = decode_u64_words_from_u8s::<8, _>(field, &args[..64]) else {
+        return Ok(InterceptOutcome::Fallback);
+      };
+      let mut m = [0u64; 16];
+      for i in 0..16 {
+        let (Ok(lo), Ok(hi)) = (
+          field.try_to_u64(args[64 + 2 * i]),
+          field.try_to_u64(args[64 + 2 * i + 1]),
+        ) else {
+          return Ok(InterceptOutcome::Fallback);
+        };
+        if lo >= (1u64 << 32) || hi >= (1u64 << 32) {
+          return Ok(InterceptOutcome::Fallback);
+        }
+        m[i] = lo | (hi << 32);
+      }
+      let Ok(t_lo) = field.try_to_u64(args[96]) else {
+        return Ok(InterceptOutcome::Fallback);
+      };
+      if t_lo >= (1u64 << 32) {
+        return Ok(InterceptOutcome::Fallback);
+      }
+      let is_last = args[97] != field.zero();
+      let out = blake2b_compress(h, m, t_lo, 0, is_last);
+      encode_u64_words_to_u8s(field, &out, &mut scratch.intercept_out[..64]);
+      Ok(InterceptOutcome::Handled(64))
+    },
+    DemandIntercept::MmcsV7B2Half { start_round } => {
+      let mut v = [0u64; 16];
+      for i in 0..4 {
+        let (Ok(lo), Ok(hi)) =
+          (field.try_to_u64(args[2 * i]), field.try_to_u64(args[2 * i + 1]))
+        else {
+          return Ok(InterceptOutcome::Fallback);
+        };
+        if lo >= (1u64 << 32) || hi >= (1u64 << 32) {
+          return Ok(InterceptOutcome::Fallback);
+        }
+        v[i] = lo | (hi << 32);
+      }
+      let Some(vb) = decode_u64_words_from_u8s::<4, _>(field, &args[8..40])
+      else {
+        return Ok(InterceptOutcome::Fallback);
+      };
+      v[4..8].copy_from_slice(&vb);
+      for i in 0..4 {
+        let (Ok(lo), Ok(hi)) = (
+          field.try_to_u64(args[40 + 2 * i]),
+          field.try_to_u64(args[40 + 2 * i + 1]),
+        ) else {
+          return Ok(InterceptOutcome::Fallback);
+        };
+        if lo >= (1u64 << 32) || hi >= (1u64 << 32) {
+          return Ok(InterceptOutcome::Fallback);
+        }
+        v[8 + i] = lo | (hi << 32);
+      }
+      let Some(vd) = decode_u64_words_from_u8s::<4, _>(field, &args[48..80])
+      else {
+        return Ok(InterceptOutcome::Fallback);
+      };
+      v[12..16].copy_from_slice(&vd);
+      let mut m = [0u64; 16];
+      for i in 0..16 {
+        let (Ok(lo), Ok(hi)) = (
+          field.try_to_u64(args[80 + 2 * i]),
+          field.try_to_u64(args[80 + 2 * i + 1]),
+        ) else {
+          return Ok(InterceptOutcome::Fallback);
+        };
+        if lo >= (1u64 << 32) || hi >= (1u64 << 32) {
+          return Ok(InterceptOutcome::Fallback);
+        }
+        m[i] = lo | (hi << 32);
+      }
+      for s in &BLAKE2B_SIGMA[start_round..start_round + 6] {
+        let pm = std::array::from_fn(|i| m[s[i]]);
+        blake2b_round(&mut v, &pm);
+      }
+      for i in 0..4 {
+        scratch.intercept_out[2 * i] = field.from_u64(v[i] & 0xffff_ffff);
+        scratch.intercept_out[2 * i + 1] = field.from_u64(v[i] >> 32);
+      }
+      encode_u64_words_to_u8s(
+        field,
+        &v[4..8],
+        &mut scratch.intercept_out[8..40],
+      );
+      for i in 0..4 {
+        scratch.intercept_out[40 + 2 * i] =
+          field.from_u64(v[8 + i] & 0xffff_ffff);
+        scratch.intercept_out[40 + 2 * i + 1] = field.from_u64(v[8 + i] >> 32);
+      }
+      encode_u64_words_to_u8s(
+        field,
+        &v[12..16],
+        &mut scratch.intercept_out[48..80],
+      );
+      Ok(InterceptOutcome::Handled(80))
+    },
+    DemandIntercept::MmcsV7B2Round1M1 => {
+      let mut am = [[0u64; 2]; 4];
+      for i in 0..4 {
+        let (Ok(lo), Ok(hi)) =
+          (field.try_to_u64(args[2 * i]), field.try_to_u64(args[2 * i + 1]))
+        else {
+          return Ok(InterceptOutcome::Fallback);
+        };
+        if lo >= (2u64 << 32) || hi >= (2u64 << 32) {
+          return Ok(InterceptOutcome::Fallback);
+        }
+        am[i] = [lo, hi];
+      }
+      let Some(vb) = decode_u64_words_from_u8s::<4, _>(field, &args[8..40])
+      else {
+        return Ok(InterceptOutcome::Fallback);
+      };
+      let mut vc = [0u64; 4];
+      for i in 0..4 {
+        let (Ok(lo), Ok(hi)) = (
+          field.try_to_u64(args[40 + 2 * i]),
+          field.try_to_u64(args[40 + 2 * i + 1]),
+        ) else {
+          return Ok(InterceptOutcome::Fallback);
+        };
+        if lo >= (1u64 << 32) || hi >= (1u64 << 32) {
+          return Ok(InterceptOutcome::Fallback);
+        }
+        vc[i] = lo | (hi << 32);
+      }
+      let Some(vd) = decode_u64_words_from_u8s::<4, _>(field, &args[48..80])
+      else {
+        return Ok(InterceptOutcome::Fallback);
+      };
+      let mut m0r = [0u64; 12];
+      for i in 0..12 {
+        let (Ok(lo), Ok(hi)) = (
+          field.try_to_u64(args[80 + 2 * i]),
+          field.try_to_u64(args[80 + 2 * i + 1]),
+        ) else {
+          return Ok(InterceptOutcome::Fallback);
+        };
+        if lo >= (1u64 << 32) || hi >= (1u64 << 32) {
+          return Ok(InterceptOutcome::Fallback);
+        }
+        m0r[i] = lo | (hi << 32);
+      }
+      let mut v = [0u64; 16];
+      v[4..8].copy_from_slice(&vb);
+      v[8..12].copy_from_slice(&vc);
+      v[12..16].copy_from_slice(&vd);
+      // Column half: fused first addition `am[i] + vb[i]`.
+      for i in 0..4 {
+        let sum_lo = am[i][0] + (v[4 + i] & 0xffff_ffff);
+        let c_lo = sum_lo >> 32;
+        if c_lo > 2 {
+          return Ok(InterceptOutcome::Fallback);
+        }
+        let sum_hi = am[i][1] + (v[4 + i] >> 32) + c_lo;
+        let c_hi = sum_hi >> 32;
+        if c_hi > 2 {
+          return Ok(InterceptOutcome::Fallback);
+        }
+        let a = (sum_lo & 0xffff_ffff) | ((sum_hi & 0xffff_ffff) << 32);
+        let d = (v[12 + i] ^ a).rotate_right(32);
+        let c = v[8 + i].wrapping_add(d);
+        let b = (v[4 + i] ^ c).rotate_right(24);
+        let a = a.wrapping_add(b).wrapping_add(m0r[i]);
+        let d = (d ^ a).rotate_right(16);
+        let c = c.wrapping_add(d);
+        let b = (b ^ c).rotate_right(63);
+        v[i] = a;
+        v[4 + i] = b;
+        v[8 + i] = c;
+        v[12 + i] = d;
+      }
+      // Diagonal half: full G4..G6, deferred byte-7 + no-rotr63 G7.
+      blake2b_g(&mut v, 0, 5, 10, 15, m0r[4], m0r[5]);
+      blake2b_g(&mut v, 1, 6, 11, 12, m0r[6], m0r[7]);
+      blake2b_g(&mut v, 2, 7, 8, 13, m0r[8], m0r[9]);
+      v[3] = v[3].wrapping_add(v[4]).wrapping_add(m0r[10]);
+      v[14] = (v[14] ^ v[3]).rotate_right(32);
+      v[9] = v[9].wrapping_add(v[14]);
+      v[4] = (v[4] ^ v[9]).rotate_right(24);
+      let sum_lo =
+        (v[3] & 0xffff_ffff) + (v[4] & 0xffff_ffff) + (m0r[11] & 0xffff_ffff);
+      let res_lo = sum_lo as u32;
+      let c_lo = sum_lo >> 32;
+      let d_bytes = v[14].to_le_bytes();
+      let r_lo = res_lo.to_le_bytes();
+      let sum_hi = (v[3] >> 32) + (v[4] >> 32) + (m0r[11] >> 32) + c_lo;
+      let r4 = sum_hi as u8;
+      let r5 = (sum_hi >> 8) as u8;
+      let r6 = (sum_hi >> 16) as u8;
+      let res_hi_lo3 = sum_hi & 0x00ff_ffff;
+      let hi_rem = sum_hi >> 24;
+      let v14_out = [
+        d_bytes[2] ^ r_lo[2],
+        d_bytes[3] ^ r_lo[3],
+        d_bytes[4] ^ r4,
+        d_bytes[5] ^ r5,
+        d_bytes[6] ^ r6,
+        d_bytes[7],
+        d_bytes[0] ^ r_lo[0],
+        d_bytes[1] ^ r_lo[1],
+      ];
+      v[14] = u64::from_le_bytes(v14_out);
+      for i in 0..3 {
+        scratch.intercept_out[2 * i] = field.from_u64(v[i] & 0xffff_ffff);
+        scratch.intercept_out[2 * i + 1] = field.from_u64(v[i] >> 32);
+      }
+      scratch.intercept_out[6] = field.from_u64(u64::from(res_lo));
+      scratch.intercept_out[7] = field.from_u64(res_hi_lo3);
+      encode_u64_words_to_u8s(
+        field,
+        &v[4..8],
+        &mut scratch.intercept_out[8..40],
+      );
+      for i in 0..4 {
+        scratch.intercept_out[40 + 2 * i] =
+          field.from_u64(v[8 + i] & 0xffff_ffff);
+        scratch.intercept_out[40 + 2 * i + 1] = field.from_u64(v[8 + i] >> 32);
+      }
+      encode_u64_words_to_u8s(
+        field,
+        &v[12..16],
+        &mut scratch.intercept_out[48..80],
+      );
+      scratch.intercept_out[80] = field.from_u64(hi_rem);
+      Ok(InterceptOutcome::Handled(81))
     },
     DemandIntercept::B2M16Hash { stream_cons_tag, stream_nil_tag } => {
       let Ok(input_ptr) = field.try_to_u64(args[0]) else {
@@ -9397,6 +9657,234 @@ mod tests {
     assert_eq!(
       hints_b.execute_demand("compress209", args209, &plan_b).unwrap_err().message,
       "compress209 fallback"
+    );
+  }
+
+  #[test]
+  fn mmcs_v7_packed_blake2b_intercepts_exact() {
+    let prog = Program {
+      version: VERSION,
+      modulus: GOLDILOCKS,
+      enums: vec![],
+      tables: vec![],
+      maps: vec![],
+      functions: vec![
+        Function {
+          name: "MmcsV7::b2_compress_p".into(),
+          params: vec![Type::Field; 98],
+          result: Type::Tuple { items: vec![Type::Field; 64] },
+          registers: 98,
+          code: vec![Instruction::Fail { message: "b2_compress_p fallback".into() }],
+        },
+        Function {
+          name: "MmcsV7::b2_half_lo".into(),
+          params: vec![Type::Field; 112],
+          result: Type::Tuple { items: vec![Type::Field; 80] },
+          registers: 112,
+          code: vec![Instruction::Fail { message: "b2_half_lo fallback".into() }],
+        },
+        Function {
+          name: "MmcsV7::b2_half_hi".into(),
+          params: vec![Type::Field; 112],
+          result: Type::Tuple { items: vec![Type::Field; 80] },
+          registers: 112,
+          code: vec![Instruction::Fail { message: "b2_half_hi fallback".into() }],
+        },
+        Function {
+          name: "MmcsV7::b2_round1_m1".into(),
+          params: vec![Type::Field; 104],
+          result: Type::Tuple { items: vec![Type::Field; 81] },
+          registers: 104,
+          code: vec![Instruction::Fail { message: "b2_round1_m1 fallback".into() }],
+        },
+      ],
+      entries: vec![
+        Entry {
+          name: "compress_p".into(),
+          function: 0,
+          inputs: vec![IoType::Field; 98],
+          output: Some(IoType::Tuple { items: vec![IoType::Field; 64] }),
+        },
+        Entry {
+          name: "half_lo".into(),
+          function: 1,
+          inputs: vec![IoType::Field; 112],
+          output: Some(IoType::Tuple { items: vec![IoType::Field; 80] }),
+        },
+        Entry {
+          name: "half_hi".into(),
+          function: 2,
+          inputs: vec![IoType::Field; 112],
+          output: Some(IoType::Tuple { items: vec![IoType::Field; 80] }),
+        },
+        Entry {
+          name: "round1_m1".into(),
+          function: 3,
+          inputs: vec![IoType::Field; 104],
+          output: Some(IoType::Tuple { items: vec![IoType::Field; 81] }),
+        },
+      ],
+    }
+    .check()
+    .unwrap();
+
+    let hints = prog.prepare_hints(&[]).unwrap();
+    let plan = DemandPlan::prepare(&prog, &[]);
+    assert_eq!(plan.intercept_count(), 4);
+
+    let mut h = BLAKE2B_IV;
+    h[0] ^= 0x0101_0040;
+    for i in 0..8 {
+      h[i] ^= (i as u64).wrapping_mul(0x9e37_79b9_7f4a_7c15);
+    }
+    let m: [u64; 16] = std::array::from_fn(|i| {
+      0x1122_3344_5566_7788u64.wrapping_mul((i as u64) + 3) ^ ((i as u64) << 40)
+    });
+    let t_lo = 0x1234_5678u64;
+
+    for is_last in [0u64, 1u64] {
+      let mut args98 = Vec::with_capacity(98);
+      for w in h {
+        args98.extend(w.to_le_bytes().into_iter().map(u64::from));
+      }
+      for w in m {
+        args98.push(w & 0xffff_ffff);
+        args98.push(w >> 32);
+      }
+      args98.push(t_lo);
+      args98.push(is_last);
+      let res = hints.execute_demand("compress_p", args98.clone(), &plan).unwrap();
+      assert_eq!(res.stats.intercept_hits, 1);
+      let exp = blake2b_compress(h, m, t_lo, 0, is_last != 0);
+      let mut exp_bytes = Vec::with_capacity(64);
+      for w in exp {
+        exp_bytes.extend(w.to_le_bytes().into_iter().map(u64::from));
+      }
+      assert_eq!(res.output, exp_bytes);
+
+      let mut v_init = [0u64; 16];
+      v_init[..8].copy_from_slice(&h);
+      v_init[8..16].copy_from_slice(&BLAKE2B_IV);
+      v_init[12] ^= t_lo;
+      if is_last != 0 {
+        v_init[14] = !v_init[14];
+      }
+      let pack_state = |v: &[u64; 16]| -> Vec<u64> {
+        let mut s = Vec::with_capacity(80);
+        for i in 0..4 {
+          s.push(v[i] & 0xffff_ffff);
+          s.push(v[i] >> 32);
+        }
+        for i in 4..8 {
+          s.extend(v[i].to_le_bytes().into_iter().map(u64::from));
+        }
+        for i in 8..12 {
+          s.push(v[i] & 0xffff_ffff);
+          s.push(v[i] >> 32);
+        }
+        for i in 12..16 {
+          s.extend(v[i].to_le_bytes().into_iter().map(u64::from));
+        }
+        s
+      };
+      let mut lo_args = pack_state(&v_init);
+      for w in m {
+        lo_args.push(w & 0xffff_ffff);
+        lo_args.push(w >> 32);
+      }
+      let mid = hints.execute_demand("half_lo", lo_args, &plan).unwrap();
+      assert_eq!(mid.stats.intercept_hits, 1);
+      let mut hi_args = mid.output.clone();
+      for w in m {
+        hi_args.push(w & 0xffff_ffff);
+        hi_args.push(w >> 32);
+      }
+      let fin = hints.execute_demand("half_hi", hi_args, &plan).unwrap();
+      assert_eq!(fin.stats.intercept_hits, 1);
+      let mut v_fin = [0u64; 16];
+      for i in 0..4 {
+        v_fin[i] = fin.output[i * 2] | (fin.output[i * 2 + 1] << 32);
+      }
+      for i in 0..4 {
+        let off = 8 + i * 8;
+        v_fin[4 + i] = u64::from_le_bytes(std::array::from_fn(|j| fin.output[off + j] as u8));
+      }
+      for i in 0..4 {
+        let off = 40 + i * 2;
+        v_fin[8 + i] = fin.output[off] | (fin.output[off + 1] << 32);
+      }
+      for i in 0..4 {
+        let off = 48 + i * 8;
+        v_fin[12 + i] = u64::from_le_bytes(std::array::from_fn(|j| fin.output[off + j] as u8));
+      }
+      for i in 0..8 {
+        assert_eq!(h[i] ^ v_fin[i] ^ v_fin[i + 8], exp[i]);
+      }
+
+      let mut bad = args98;
+      bad[96] = 1u64 << 32;
+      assert_eq!(
+        hints.execute_demand("compress_p", bad, &plan).unwrap_err().message,
+        "b2_compress_p fallback"
+      );
+    }
+
+    let mut v0 = [0u64; 16];
+    v0[..8].copy_from_slice(&h);
+    v0[8..16].copy_from_slice(&BLAKE2B_IV);
+    v0[12] ^= t_lo;
+    v0[14] = !v0[14];
+    let mut r1_args = Vec::with_capacity(104);
+    for (ai, mi) in [(0, 0), (1, 2), (2, 4), (3, 6)] {
+      r1_args.push((v0[ai] & 0xffff_ffff) + (m[mi] & 0xffff_ffff));
+      r1_args.push((v0[ai] >> 32) + (m[mi] >> 32));
+    }
+    for i in 4..8 {
+      r1_args.extend(v0[i].to_le_bytes().into_iter().map(u64::from));
+    }
+    for i in 8..12 {
+      r1_args.push(v0[i] & 0xffff_ffff);
+      r1_args.push(v0[i] >> 32);
+    }
+    for i in 12..16 {
+      r1_args.extend(v0[i].to_le_bytes().into_iter().map(u64::from));
+    }
+    for mi in [1, 3, 5, 7, 8, 9, 10, 11, 12, 13, 14, 15] {
+      r1_args.push(m[mi] & 0xffff_ffff);
+      r1_args.push(m[mi] >> 32);
+    }
+    let r1 = hints.execute_demand("round1_m1", r1_args.clone(), &plan).unwrap();
+    assert_eq!(r1.stats.intercept_hits, 1);
+    let hi_rem = r1.output[80];
+    let r7 = hi_rem & 0xff;
+    let c_hi = hi_rem >> 8;
+    assert!(c_hi <= 2);
+    let v3_hi = r1.output[7] + (r7 << 24);
+    let v3 = r1.output[6] | (v3_hi << 32);
+    let mut v14_bytes: [u8; 8] = std::array::from_fn(|j| r1.output[64 + j] as u8);
+    v14_bytes[5] ^= r7 as u8;
+    let v14 = u64::from_le_bytes(v14_bytes);
+    let v9 = (r1.output[42] | (r1.output[43] << 32)).wrapping_add(v14);
+    let v4_prev = u64::from_le_bytes(std::array::from_fn(|j| r1.output[8 + j] as u8));
+    let v4 = (v4_prev ^ v9).rotate_right(63);
+    let mut rref = v0;
+    blake2b_g(&mut rref, 0, 4, 8, 12, m[0], m[1]);
+    blake2b_g(&mut rref, 1, 5, 9, 13, m[2], m[3]);
+    blake2b_g(&mut rref, 2, 6, 10, 14, m[4], m[5]);
+    blake2b_g(&mut rref, 3, 7, 11, 15, m[6], m[7]);
+    blake2b_g(&mut rref, 0, 5, 10, 15, m[8], m[9]);
+    blake2b_g(&mut rref, 1, 6, 11, 12, m[10], m[11]);
+    blake2b_g(&mut rref, 2, 7, 8, 13, m[12], m[13]);
+    blake2b_g(&mut rref, 3, 4, 9, 14, m[14], m[15]);
+    assert_eq!(v3, rref[3]);
+    assert_eq!(v4, rref[4]);
+    assert_eq!(v9, rref[9]);
+    assert_eq!(v14, rref[14]);
+
+    r1_args[0] = 1u64 << 33;
+    assert_eq!(
+      hints.execute_demand("round1_m1", r1_args, &plan).unwrap_err().message,
+      "b2_round1_m1 fallback"
     );
   }
 }
