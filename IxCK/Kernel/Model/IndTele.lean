@@ -1,8 +1,9 @@
 module
 
-public import IxCK.Kernel.Model.IndMembers
-import IxCK.Kernel.Model.Annot.Laws
-import IxCK.Kernel.Model.Annot.BitLemmas
+public import IxCK.Kernel.Model.Rules.InferSoundKit
+public import IxCK.Kernel.Model.Annot.Laws
+public import IxCK.Kernel.Model.Annot.BitLemmas
+public import IxCK.Kernel.Verify.Denote.IndFrame
 import IxCK.Kernel.Model.Annot.BitRename
 
 public section

@@ -1,7 +1,7 @@
 module
 
 public import IxCK.Kernel.Semantics.DeclWeaken
-public import IxCK.Kernel.Model.JudgeRules
+public import IxCK.Kernel.Model.JudgeRulesCore
 import IxCK.Kernel.Rules.Transport
 
 @[expose] public section

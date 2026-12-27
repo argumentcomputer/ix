@@ -3,12 +3,14 @@ module
 public import IxCK.Kernel.Model.Inductives.Uniform.BlockChecked
 public import IxCK.Kernel.Model.Inductives.Uniform.DeclBlockStep
 public import IxCK.Kernel.Semantics.Inductives.DeclUniformRunJ
-public import IxCK.Kernel.Model.JudgeRules
+public import IxCK.Kernel.Model.JudgeRulesCore
 import IxCK.Kernel.Verify.PropWhen
 import IxCK.Kernel.Verify.Cached.Erase
 import IxCK.Kernel.Verify.Inductives.StructPartsInv
 import IxCK.Kernel.Model.Inductives.StructEntryFree
 import IxCK.Kernel.Rules.Transport
+import IxCK.Kernel.Rules.Derived
+import IxCK.Kernel.Verify.EnvBound
 
 @[expose] public section
 
@@ -13552,6 +13554,7 @@ private theorem mkRunBaseEnv {env₀ env₂ : Env md} {block : List (ConstantInf
       cv1 = cv0 ∧ nPc1 = nPc0 ∧ nF1 = nF0 := by
     intro C' cv0 cv1 nPc0 nF0 nPc1 nF1 h
     unfold Ix.Kernel.nestCtorEntry at h
+    dsimp only at h
     cases hst : cv0.type.stripPis (nPc0 + nF0) with
     | none => rw [hst] at h; exact nomatch h
     | some p =>

@@ -10,13 +10,13 @@ import IxCK.Kernel.Model.Annot.BitLevels
 import IxCK.Kernel.Model.Annot.BitLemmas
 import IxCK.Kernel.Model.IndCons
 import IxCK.Kernel.Model.IndCaps
-import IxCK.Kernel.Model.IndRename
+public import IxCK.Kernel.Model.IndRename
 import IxCK.Kernel.Model.Swap
 import IxCK.Kernel.Model.Caps
 import IxCK.Kernel.Model.RecRulesCons
 import IxCK.Kernel.Model.Rules.RedSoundKit
 import IxCK.Kernel.Semantics.IndRecsCore
-import IxCK.Kernel.Semantics.IndBlockFacts
+public import IxCK.Kernel.Semantics.IndBlockFacts
 import IxCK.Kernel.Verify.InstSpine
 import IxCK.Kernel.Verify.Inductives.StructRec
 import IxCK.Kernel.Verify.InstLevels

@@ -6,6 +6,7 @@ import IxCK.Kernel.Model.IndPinRow
 import IxCK.Kernel.Model.IndBottomNested
 import IxCK.Kernel.Model.Annot.BitLevels
 import IxCK.Kernel.Verify.Denote.OpenRevDenote
+import IxCK.Kernel.Verify.BridgeWfImp
 public section
 
 /-!

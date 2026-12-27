@@ -1,6 +1,8 @@
 module
 
-public import IxCK.Kernel.Model.IndZipField
+public import IxCK.Kernel.Model.IndMember
+public import IxCK.Kernel.Verify.Extend.Block
+public import IxCK.Kernel.Verify.Denote.Rename
 import IxCK.Kernel.Model.Annot.BitRename
 public section
 

@@ -1,6 +1,7 @@
 module
 
 public import IxCK.Kernel.Model.Inductives.FixRecReadDefs
+public import IxCK.Kernel.Model.Inductives.SpineKit
 public import IxCK.Kernel.Verify.Inductives.FixRec
 import IxCK.Kernel.Model.Annot.BitInst
 import IxCK.Kernel.Model.Annot.BitRename
@@ -110,24 +111,6 @@ theorem denoteMeta_instSeq_shift {m : EnvModel V env} {ψ : LevelParam → Nat} 
 
 /-! ## Spine bookkeeping -/
 
-/-- A read spine, re-read entry by entry at another frame. -/
-theorem DenoteMetaSpine.map_map {acval : Key md → (LevelParam → Nat) → AnnotTerm} {d d' : Nat}
-    {f g : Expr md → Expr md} {h : AnnotTerm → AnnotTerm} :
-    ∀ {as : List (Expr md)} {vs : List AnnotTerm},
-      DenoteMetaSpine acval env φ d (as.map f) vs →
-      (∀ (a : Expr md) (v : AnnotTerm), a ∈ as → denoteMeta acval env φ d (f a) = some v →
-        denoteMeta acval env φ d' (g a) = some (h v)) →
-      DenoteMetaSpine acval env φ d' (as.map g) (vs.map h)
-  | [], vs, hsp, _ => by
-    cases hsp
-    exact .nil
-  | a :: as, vs, hsp, hfg => by
-    rw [List.map_cons] at hsp
-    cases hsp with
-    | cons hd htl =>
-      exact .cons (hfg a _ List.mem_cons_self hd)
-        (DenoteMetaSpine.map_map htl fun x v hx hv => hfg x v (List.mem_cons_of_mem _ hx) hv)
-
 /-- A pointwise-read mapped spine. -/
 theorem DenoteMetaSpine.of_map {α : Type} {acval : Key md → (LevelParam → Nat) → AnnotTerm} {d : Nat}
     {f : α → Expr md} {g : α → AnnotTerm} :
@@ -168,20 +151,6 @@ theorem denoteMeta_instSeq_canon {m : EnvModel V env} {ψ : LevelParam → Nat} 
   rw [openFvars_getElem? hk, Nat.zero_add] at hb
   obtain rfl := (Option.some.inj hb).symm
   exact ⟨k, ty, _, rfl, rfl⟩
-
-/-- A canonical opening's variables are scoped. -/
-theorem openFvars_WScoped {base k d : Nat} (h : base + k ≤ d) :
-    ∀ (q : Nat) (x : Expr md), (openFvars base k)[q]? = some x → Expr.WScoped d x := by
-  intro q x hq
-  have hqk : q < k := by
-    rcases Nat.lt_or_ge q k with h' | h'
-    · exact h'
-    · rw [List.getElem?_eq_none (by simp; omega)] at hq
-      exact nomatch hq
-  rw [openFvars_getElem? hqk] at hq
-  obtain rfl := (Option.some.inj hq).symm
-  simp only [Expr.WScoped]
-  exact ⟨by omega, trivial⟩
 
 /-! ## The `ih` binders' index expressions -/
 

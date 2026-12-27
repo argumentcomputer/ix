@@ -1,8 +1,10 @@
 import IxCK.Kernel.Admission.Bytes.Theorems
 import IxCK.Ixon.Verify.WorkAdmission
 import IxCK.Kernel.Admission.Theorems
+import IxCK.Kernel.Admission.TierTheorems
+import IxCK.Kernel.Admission.UserAxioms
 import IxCK.Ixon.Audit
-import IxCK.Kernel.Audit.Roots
+import IxCK.Kernel.Audit.Policy
 
 /-! The byte adapter has its own import and runtime boundary. The pure
 codec's allowlist is not widened.

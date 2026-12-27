@@ -2,6 +2,7 @@ module
 
 public import IxCK.Kernel.Model.IndTele
 import IxCK.Kernel.Model.Annot.BitInst
+import IxCK.Kernel.Model.WellDenotedTransport
 public section
 
 /-!

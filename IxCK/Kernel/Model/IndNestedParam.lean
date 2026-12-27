@@ -1,6 +1,7 @@
 module
 
 public import IxCK.Kernel.Model.IndPinGrade
+public import IxCK.Kernel.Model.IndTransport
 import IxCK.Kernel.Model.IndPlainParam
 import IxCK.Kernel.Verify.Denote.OpenRevDenote
 public section

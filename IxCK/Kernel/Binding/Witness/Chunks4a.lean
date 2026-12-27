@@ -1,13 +1,10 @@
-import IxCK.Kernel.Binding.Witness.Defs
+import IxCK.Kernel.Binding.Witness.Chunks4a1
+import IxCK.Kernel.Binding.Witness.Chunks4a2
 
 namespace Ix.Kernel.Binding
 
-open Ix.Kernel (Env)
-
-set_option maxHeartbeats 16000000 in
-set_option maxRecDepth 200000 in
 theorem chunk8_ok :
     Ix.Kernel.checkDeclsSilentPreFrom .verified synthFuel synthEvidences env7 (chunk8.map (·, true)) = .ok env8 :=
-  eq_ok_env_of_isOkEnv (by decide +kernel)
+  checkDeclsSilentPreFrom_append_map chunk8a_ok chunk8b_ok
 
 end Ix.Kernel.Binding

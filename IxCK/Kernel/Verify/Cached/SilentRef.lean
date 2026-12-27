@@ -1,8 +1,8 @@
 module
 
 public import IxCK.Kernel.Verify.Silent
-public import IxCK.Kernel.Verify.Cached.Reference
-public import IxCK.Kernel.Model.JudgeRules
+public import IxCK.Kernel.Verify.Cached.ReferenceCore
+public import IxCK.Kernel.Model.JudgeRulesCore
 public import IxCK.Kernel.Model.Fold
 public import IxCK.Kernel.Denotes
 import IxCK.Kernel.Model.Capstone

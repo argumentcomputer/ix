@@ -9,6 +9,7 @@ public import IxCK.Kernel.Semantics.Inductives.DeclNative
 public import IxCK.Kernel.Model.Inductives.NativeJudge
 public import IxCK.Kernel.Model.ThmVal
 public import IxCK.Kernel.Model.Inductives.NativeFam
+public import IxCK.Kernel.Model.Inductives.SpineKit
 import IxCK.Kernel.Verify.Inductives.FixParts
 public section
 
@@ -52,20 +53,6 @@ universe w
 variable {V : Type w} [SetTheory V] {μ : CheckMode}
 
 /-! ## Kit -/
-
-/-- A fitting spine's prefix fits the fields' prefix. -/
-theorem spineFit_take {Fs : List AnnotTerm} {ρ : Nat → V} {as : List V}
-    (h : SpineFit ρ Fs as) {i : Nat} (hi : i ≤ Fs.length) :
-    SpineFit ρ (Fs.take i) (as.take i) := by
-  have h' : SpineFit ρ (Fs.take i ++ Fs.drop i) as := by rw [List.take_append_drop]; exact h
-  obtain ⟨as₁, as₂, heq, h1, -⟩ := spineFit_append_inv h'
-  have hl : as₁.length = i := by
-    rw [h1.length_eq, List.length_take]; exact Nat.min_eq_left hi
-  have : as.take i = as₁ := by
-    rw [heq, List.take_append, List.take_of_length_le (Nat.le_of_eq hl), hl, Nat.sub_self,
-      List.take_zero, List.append_nil]
-  rw [this]
-  exact h1
 
 /-- A theorem stored after the constructors' conses was stored before them. -/
 theorem thmInfo_mem_consSumCtors {nP : Nat} {cv : ConstantVal md} {v : Expr md} :

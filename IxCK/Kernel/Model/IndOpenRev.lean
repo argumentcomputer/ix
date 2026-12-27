@@ -1,9 +1,10 @@
 module
 
-public import IxCK.Kernel.Model.IndTransport
+public import IxCK.Kernel.Model.IndSubst
+public import IxCK.Kernel.Verify.Denote.OpenRevDenote
 import IxCK.Kernel.Model.Rules.IotaSoundKit
-import IxCK.Kernel.Verify.Denote.OpenRevDenote
 import IxCK.Kernel.Model.Annot.BitInst
+import IxCK.Kernel.Semantics.DenoteClosed
 public section
 
 /-!

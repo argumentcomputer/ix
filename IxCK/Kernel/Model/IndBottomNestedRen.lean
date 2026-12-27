@@ -8,6 +8,12 @@ import IxCK.Kernel.Model.Annot.BitInst
 import IxCK.Kernel.Model.Annot.BitLevels
 import IxCK.Kernel.Model.Annot.BitRename
 import IxCK.Kernel.Verify.Denote.OpenRevDenote
+import IxCK.Kernel.Verify.BridgeWfImp
+import IxCK.Kernel.Model.IndPointKit
+import IxCK.Kernel.Model.IndCross
+import IxCK.Kernel.Model.IndZipField
+import IxCK.Kernel.Model.IndPoint
+import IxCK.Kernel.Model.IndTransport
 public section
 
 /-!

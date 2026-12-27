@@ -4,6 +4,8 @@ import IxCK.Kernel.Semantics.DeclIndRun
 public import IxCK.Kernel.Model.ProjInstall
 import IxCK.Kernel.Model.JudgeSound
 import IxCK.Kernel.Model.DeclIndJ
+import IxCK.Kernel.Model.IndEtaLaw
+import IxCK.Kernel.Model.IndUnitLaw
 public section
 
 /-!

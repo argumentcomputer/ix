@@ -11,9 +11,10 @@ public import IxCK.Kernel.Model.Inductives.SumIntro
 public import IxCK.Kernel.Model.Inductives.FixLeafOk
 public import IxCK.Kernel.Model.Swap
 public import IxCK.Kernel.Model.ThmVal
-public import IxCK.Kernel.Model.JudgeRules
+public import IxCK.Kernel.Model.JudgeRulesCore
 public import IxCK.Kernel.Model.Annot.BitLevels
 import IxCK.Kernel.Semantics.DenoteClosed
+import IxCK.Kernel.Semantics.IndRecsCore
 
 @[expose] public section
 
