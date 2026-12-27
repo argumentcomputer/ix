@@ -10,7 +10,7 @@ use std::{
 };
 
 use aiur::trace::stark::{
-  ShardFeed, V7Parameters, V7Retention,
+  ShardFeed, V7Retention,
   planning::{Options, RetentionPolicy},
 };
 use ix_common::address::Address;
@@ -33,8 +33,9 @@ use crate::{
   protocol::ProtocolMode,
   system::{ProtocolParameters, System},
   v7::{
-    DEFAULT_V7_SHARD_MAX_ROWS, V7System, V7ZkSystem,
-    configured_v7_retention, configured_v7_shard_max_rows,
+    DEFAULT_V7_SHARD_MAX_ROWS, V7System, V7ZkSystem, configured_v7_params,
+    configured_v7_retention, configured_v7_shard_max_rows_for_device,
+    parse_v7_arity, parse_v7_params, v7_params_label,
   },
   whir::{
     WHIR_DEFAULT_QUERY_POW_BITS, WHIR_MAX_PROOF_BYTES, WhirConfig, WhirDevice,
@@ -405,7 +406,9 @@ pub fn run_e2e_prove(
   let mut whir_mode: Option<WhirMode> = Some(WhirMode::Zk);
   let mut whir_preset = WhirPresetChoice::Both;
   let mut whir_qpow: usize = WHIR_DEFAULT_QUERY_POW_BITS;
-  let mut shard_max_rows = configured_v7_shard_max_rows().unwrap_or(DEFAULT_V7_SHARD_MAX_ROWS);
+  let mut v7_params = configured_v7_params()?;
+  let mut v7_max_cells: Option<u64> = None;
+  let mut shard_max_rows_override: Option<usize> = None;
   let mut retention = configured_v7_retention().unwrap_or(V7Retention::Drop);
 
   while let Some(arg) = args.next() {
@@ -425,6 +428,24 @@ pub fn run_e2e_prove(
           other => return Err(format!("unknown --protocol {other:?}")),
         };
       },
+      "--v7-arity" => {
+        let s = args.next().ok_or("--v7-arity requires 2|8|16")?;
+        v7_params = parse_v7_arity(&s)?;
+      },
+      "--v7-params" => {
+        let s = args.next().ok_or("--v7-params requires inner|arity8|arity16|lb4|ep1")?;
+        v7_params = parse_v7_params(&s)?;
+      },
+      "--v7-max-cells" => {
+        let s = args.next().ok_or("--v7-max-cells requires N")?;
+        let n: u64 = s
+          .parse()
+          .map_err(|e| format!("invalid --v7-max-cells {s:?}: {e}"))?;
+        if n == 0 {
+          return Err("--v7-max-cells must be positive".into());
+        }
+        v7_max_cells = Some(n);
+      },
       "--lanes" => {
         let s = args.next().ok_or("--lanes requires N")?;
         lanes = s.parse().map_err(|e| format!("invalid --lanes {s:?}: {e}"))?;
@@ -433,7 +454,7 @@ pub fn run_e2e_prove(
         let s = args.next().ok_or("--device requires D or cpu")?;
         device = parse_device_arg(&s)?;
       },
-      "--max-ram-gib" => {
+      "--max-ram-gib" | "--max-ram" => {
         let s = args.next().ok_or("--max-ram-gib requires G")?;
         max_ram_gib = s.parse().map_err(|e| format!("invalid --max-ram-gib {s:?}: {e}"))?;
       },
@@ -476,8 +497,8 @@ pub fn run_e2e_prove(
       },
       "--shard-max-rows" => {
         let s = args.next().ok_or("--shard-max-rows requires N")?;
-        shard_max_rows =
-          s.parse().map_err(|e| format!("invalid --shard-max-rows {s:?}: {e}"))?;
+        shard_max_rows_override =
+          Some(s.parse().map_err(|e| format!("invalid --shard-max-rows {s:?}: {e}"))?);
       },
       "--retention" => {
         let s = args.next().ok_or("--retention requires drop|retain|drop-all")?;
@@ -491,6 +512,11 @@ pub fn run_e2e_prove(
       other => return Err(format!("unknown flag {other} for `ix-prover e2e-prove`")),
     }
   }
+  let shard_max_rows = match shard_max_rows_override {
+    Some(r) => r,
+    None => configured_v7_shard_max_rows_for_device(device)
+      .unwrap_or(DEFAULT_V7_SHARD_MAX_ROWS),
+  };
 
   let ixe_path = ixe_path.ok_or("--ixe is required")?;
   let ixes_path = ixes_path.ok_or("--ixes is required")?;
@@ -537,11 +563,30 @@ pub fn run_e2e_prove(
     load_ms,
   );
 
+  // Protocol v7 recursive aggregation records reach 32–48 GiB at Depth 2+,
+  // exceeding `aggregate_controller`'s legacy 48 GiB/lane (30.4 GiB record)
+  // default on large-RAM GPU hosts. When `--max-ram-gib` is omitted on v7,
+  // auto-size up to 75% of MemTotal (capped at 180 GiB per lane) so Depth 0..5+
+  // runs cleanly out of the box while keeping 25% OS headroom.
+  let effective_max_ram_bytes = if max_ram_gib > 0 {
+    max_ram_gib.saturating_mul(1usize << 30)
+  } else if matches!(protocol, ProtocolMode::V7 | ProtocolMode::V7Zk) {
+    aiur::trace::stark::planning::default_budget()
+      .map(|half_ram| {
+        let target = half_ram.saturating_mul(3) / 2;
+        let cap = (180u64 << 30).saturating_mul(lanes.max(1) as u64);
+        usize::try_from(target.min(cap)).unwrap_or(usize::MAX)
+      })
+      .unwrap_or(0)
+  } else {
+    0
+  };
+
   let lane_cfg = LaneConfig {
     manifest: ixes_path.clone(),
     lanes,
     device,
-    max_ram_bytes: max_ram_gib.saturating_mul(1usize << 30),
+    max_ram_bytes: effective_max_ram_bytes,
     exec_jobs,
     structural_above,
     use_cache,
@@ -561,9 +606,10 @@ pub fn run_e2e_prove(
   let summary = match protocol {
     ProtocolMode::V7 | ProtocolMode::V7Zk => {
       let v7_cfg = FormalV7Config {
-        params: V7Parameters::INNER_DEFAULT,
+        params: v7_params,
         mode: protocol,
         terminal_whir: None,
+        shard_max_cells: v7_max_cells,
         shard_max_rows,
         retention,
         zk_seed: Some(zk_seed.to_vec()),
@@ -725,6 +771,18 @@ pub fn run_e2e_prove(
       let vram = cuda_vram_info(device);
       json!({
         "protocol": protocol.label(),
+        "v7_params_label": v7_params_label(v7_params),
+        "v7_params": {
+          "log_blowup": v7_params.log_blowup,
+          "max_log_arity": v7_params.max_log_arity,
+          "log_final_poly_len": v7_params.log_final_poly_len,
+          "num_queries": v7_params.num_queries,
+          "commit_pow_bits": v7_params.commit_proof_of_work_bits,
+          "query_pow_bits": v7_params.query_proof_of_work_bits,
+        },
+        "v7_shard_max_cells": bundle.effective_shard_max_cells,
+        "v7_shard_max_rows": shard_max_rows,
+        "fixed_ixvm_vk": bundle.fixed_ixvm_vk,
         "ixe": ixe_path.display().to_string(),
         "ixes": ixes_path.display().to_string(),
         "ixvm_executor": ixvm_prog.executor_name(),
@@ -747,6 +805,7 @@ pub fn run_e2e_prove(
         "root_v7_tamper_rejected": v7_tamper_rejected,
         "claim_trace_shards": bundle.claim_trace_shards,
         "stats": bundle.stats,
+        "joins": bundle.joins,
         "load_ms": load_ms,
         "prove_wall_s": prove_wall_s,
         "total_wall_s": t_total.elapsed().as_secs_f64(),
@@ -1038,6 +1097,7 @@ pub fn run_bench_v6_v7(
   let mut device: Option<i32> = if cfg!(feature = "cuda") { Some(0) } else { None };
   let mut assume_binding = true;
   let mut skip_v7_zk = false;
+  let mut v7_params = configured_v7_params()?;
   let mut out_json: Option<PathBuf> = None;
 
   while let Some(arg) = args.next() {
@@ -1062,6 +1122,14 @@ pub fn run_bench_v6_v7(
       "--device" => {
         let s = args.next().ok_or("--device requires D or cpu")?;
         device = parse_device_arg(&s)?;
+      },
+      "--v7-arity" => {
+        let s = args.next().ok_or("--v7-arity requires 2|8|16")?;
+        v7_params = parse_v7_arity(&s)?;
+      },
+      "--v7-params" => {
+        let s = args.next().ok_or("--v7-params requires inner|arity8|arity16|lb4|ep1")?;
+        v7_params = parse_v7_params(&s)?;
       },
       "--assume-binding" => assume_binding = true,
       "--no-assume-binding" => assume_binding = false,
@@ -1166,7 +1234,8 @@ pub fn run_bench_v6_v7(
   }
 
   let feed = ShardFeed::matching_current()?;
-  let max_rows = configured_v7_shard_max_rows().unwrap_or(DEFAULT_V7_SHARD_MAX_ROWS);
+  let max_rows =
+    configured_v7_shard_max_rows_for_device(device).unwrap_or(DEFAULT_V7_SHARD_MAX_ROWS);
   let retention = configured_v7_retention().unwrap_or(V7Retention::Drop);
   let zk_seed: [u8; 32] = *blake3::hash(b"ix-0.6-bench-v6-v7-zk-seed").as_bytes();
 
@@ -1237,7 +1306,7 @@ pub fn run_bench_v6_v7(
     let t_prep = Instant::now();
     let sys_v7 = V7System::prepare_batch_on_device(
       &ixvm_prog,
-      V7Parameters::INNER_DEFAULT,
+      v7_params,
       device,
     )?;
     eprintln!(
@@ -1298,7 +1367,7 @@ pub fn run_bench_v6_v7(
     let t_prep = Instant::now();
     let sys_v7zk = V7ZkSystem::prepare_on_device(
       &ixvm_prog,
-      V7Parameters::INNER_DEFAULT,
+      v7_params,
       device,
     )?;
     eprintln!(
@@ -1559,8 +1628,9 @@ pub fn run_subtree_prove(
   let mut whir_mode: Option<WhirMode> = Some(WhirMode::Zk);
   let mut whir_preset = WhirPresetChoice::Both;
   let mut whir_qpow: usize = WHIR_DEFAULT_QUERY_POW_BITS;
-  let mut shard_max_rows =
-    configured_v7_shard_max_rows().unwrap_or(DEFAULT_V7_SHARD_MAX_ROWS);
+  let mut v7_params = configured_v7_params()?;
+  let mut v7_max_cells: Option<u64> = None;
+  let mut shard_max_rows_override: Option<usize> = None;
   let mut retention = configured_v7_retention().unwrap_or(V7Retention::Drop);
 
   while let Some(arg) = args.next() {
@@ -1579,6 +1649,24 @@ pub fn run_subtree_prove(
           "v7-zk" | "v7zk" | "f902" => ProtocolMode::V7Zk,
           other => return Err(format!("unknown --protocol {other:?}")),
         };
+      },
+      "--v7-arity" => {
+        let s = args.next().ok_or("--v7-arity requires 2|8|16")?;
+        v7_params = parse_v7_arity(&s)?;
+      },
+      "--v7-params" => {
+        let s = args.next().ok_or("--v7-params requires inner|arity8|arity16|lb4|ep1")?;
+        v7_params = parse_v7_params(&s)?;
+      },
+      "--v7-max-cells" => {
+        let s = args.next().ok_or("--v7-max-cells requires N")?;
+        let n: u64 = s
+          .parse()
+          .map_err(|e| format!("invalid --v7-max-cells {s:?}: {e}"))?;
+        if n == 0 {
+          return Err("--v7-max-cells must be positive".into());
+        }
+        v7_max_cells = Some(n);
       },
       "--device" => {
         let s = args.next().ok_or("--device requires D or cpu")?;
@@ -1634,7 +1722,8 @@ pub fn run_subtree_prove(
       },
       "--shard-max-rows" => {
         let s = args.next().ok_or("--shard-max-rows requires N")?;
-        shard_max_rows = s.parse().map_err(|e| format!("invalid --shard-max-rows {s:?}: {e}"))?;
+        shard_max_rows_override =
+          Some(s.parse().map_err(|e| format!("invalid --shard-max-rows {s:?}: {e}"))?);
       },
       "--retention" => {
         let s = args.next().ok_or("--retention requires drop|retain|drop-all")?;
@@ -1648,6 +1737,11 @@ pub fn run_subtree_prove(
       other => return Err(format!("unknown flag {other} for `ix-prover subtree-prove`")),
     }
   }
+  let shard_max_rows = match shard_max_rows_override {
+    Some(r) => r,
+    None => configured_v7_shard_max_rows_for_device(device)
+      .unwrap_or(DEFAULT_V7_SHARD_MAX_ROWS),
+  };
 
   let ixe_path = ixe_path.ok_or("--ixe is required")?;
   let ixes_path = ixes_path.ok_or("--ixes is required")?;
@@ -1743,9 +1837,10 @@ pub fn run_subtree_prove(
   let summary = match protocol {
     ProtocolMode::V7 | ProtocolMode::V7Zk => {
       let v7_cfg = FormalV7Config {
-        params: V7Parameters::INNER_DEFAULT,
+        params: v7_params,
         mode: protocol,
         terminal_whir: None,
+        shard_max_cells: v7_max_cells,
         shard_max_rows,
         retention,
         zk_seed: Some(zk_seed.to_vec()),
@@ -1891,6 +1986,18 @@ pub fn run_subtree_prove(
       let vram = cuda_vram_info(device);
       json!({
         "protocol": protocol.label(),
+        "v7_params_label": v7_params_label(v7_params),
+        "v7_params": {
+          "log_blowup": v7_params.log_blowup,
+          "max_log_arity": v7_params.max_log_arity,
+          "log_final_poly_len": v7_params.log_final_poly_len,
+          "num_queries": v7_params.num_queries,
+          "commit_pow_bits": v7_params.commit_proof_of_work_bits,
+          "query_pow_bits": v7_params.query_proof_of_work_bits,
+        },
+        "v7_shard_max_cells": bundle.effective_shard_max_cells,
+        "v7_shard_max_rows": shard_max_rows,
+        "fixed_ixvm_vk": bundle.fixed_ixvm_vk,
         "ixe": ixe_path.display().to_string(),
         "ixes": ixes_path.display().to_string(),
         "subtree_slot": target_slot,
@@ -1906,6 +2013,7 @@ pub fn run_subtree_prove(
         "root_v7_tamper_rejected": v7_tamper_rejected,
         "leaf_stats": leaf_stats,
         "aggr_stats": bundle.stats,
+        "joins": bundle.joins,
         "leaves_wall_s": leaves_wall_s,
         "aggr_wall_s": aggr_wall_s,
         "total_wall_s": t_total.elapsed().as_secs_f64(),

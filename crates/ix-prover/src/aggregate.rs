@@ -62,8 +62,10 @@ use crate::{
   },
   system::{Program, ProtocolParameters, Prover, System},
   v7::{
-    DEFAULT_V7_SHARD_MAX_ROWS, V7System, V7ZkSystem, configured_v7_retention,
-    configured_v7_shard_max_rows,
+    DEFAULT_E2E_V7_PARAMETERS, DEFAULT_V7_SHARD_MAX_ROWS, V7System, V7ZkSystem,
+    configured_v7_params, configured_v7_retention,
+    configured_v7_shard_max_cells_for_device,
+    configured_v7_shard_max_rows_for_device, v7_params_label,
   },
   whir::{
     WHIR_DEFAULT_QUERY_POW_BITS, WhirConfig, WhirDevice, WhirHop4Proof,
@@ -5041,13 +5043,17 @@ fn parse_terminal_whir(
 /// Configuration for [`FormalV7`], [`prove_lanes_v7`], and [`aggregate_v7`].
 #[derive(Clone, Debug)]
 pub struct FormalV7Config {
-  /// Protocol `v7` FRI / commitment parameters (default `INNER_DEFAULT`).
+  /// Protocol `v7` FRI / commitment parameters (default
+  /// [`DEFAULT_E2E_V7_PARAMETERS`] = `INNER_ARITY16_DEFAULT`, `mla=4, lfp=8`).
   pub params: aiur::trace::stark::V7Parameters,
   /// `ProtocolMode::V7` (`F9 00` root) or `ProtocolMode::V7Zk` (`F9 02` hiding
   /// root wrap over the `F9 00` recursive tree).
   pub mode: ProtocolMode,
   /// Optional `< 500 KiB` `CertiWHIR` (`F9 04`/`F9 05`) terminal root wrap.
   pub terminal_whir: Option<WhirConfig>,
+  /// Optional explicit committed base-cell cap per trace shard (`None` auto-sizes
+  /// from `IX_V7_SHARD_MAX_CELLS`, device VRAM, `log_blowup`, and `--max-ram`).
+  pub shard_max_cells: Option<u64>,
   /// Maximum rows per streamed trace shard (`ShardFeed` + `retention`).
   pub shard_max_rows: usize,
   /// Stage-1 retention policy across the multi-shard challenge barrier.
@@ -5059,9 +5065,10 @@ pub struct FormalV7Config {
 impl Default for FormalV7Config {
   fn default() -> Self {
     Self {
-      params: aiur::trace::stark::V7Parameters::INNER_DEFAULT,
+      params: DEFAULT_E2E_V7_PARAMETERS,
       mode: ProtocolMode::V7,
       terminal_whir: None,
+      shard_max_cells: None,
       shard_max_rows: DEFAULT_V7_SHARD_MAX_ROWS,
       retention: aiur::trace::stark::V7Retention::Drop,
       zk_seed: None,
@@ -5071,19 +5078,22 @@ impl Default for FormalV7Config {
 
 impl FormalV7Config {
   /// Build a [`FormalV7Config`] honoring `IX_PROVER_PROTOCOL`,
-  /// `IX_PROVER_WHIR_TERMINAL`, `IX_V7_SHARD_MAX_ROWS`, and `IX_V7_RETENTION`.
+  /// `IX_V7_PARAMS`/`IX_V7_ARITY`, `IX_PROVER_WHIR_TERMINAL`,
+  /// `IX_V7_SHARD_MAX_ROWS`, and `IX_V7_RETENTION`.
   pub fn from_env(device: Option<i32>) -> Result<Self, String> {
     let mode = match configured_protocol_mode()? {
       ProtocolMode::V6 => ProtocolMode::V7,
       other => other,
     };
+    let params = configured_v7_params()?;
     let terminal_whir = configured_terminal_whir(device)?;
-    let shard_max_rows = configured_v7_shard_max_rows()?;
+    let shard_max_rows = configured_v7_shard_max_rows_for_device(device)?;
     let retention = configured_v7_retention()?;
     let cfg = Self {
-      params: aiur::trace::stark::V7Parameters::INNER_DEFAULT,
+      params,
       mode,
       terminal_whir,
+      shard_max_cells: None,
       shard_max_rows,
       retention,
       zk_seed: None,
@@ -5097,6 +5107,9 @@ impl FormalV7Config {
       return Err(
         "FormalV7Config requires ProtocolMode::V7 or ProtocolMode::V7Zk".into(),
       );
+    }
+    if let Some(0) = self.shard_max_cells {
+      return Err("FormalV7Config shard_max_cells must be positive".into());
     }
     if self.shard_max_rows == 0 || !self.shard_max_rows.is_power_of_two() {
       return Err(format!(
@@ -5114,18 +5127,122 @@ impl FormalV7Config {
   }
 }
 
-/// A Protocol `v7` (`F9 00`) proof carried through `aggregate-controller`.
-#[derive(Clone, Debug)]
+/// A Protocol `v7` (`F9 00`) proof carried through `aggregate-controller`:
+/// lazily-serialized canonical `V7BatchProof` bytes (serialized off the GPU
+/// proving lane on first demand and dropping the parsed tree immediately
+/// afterward), matching Protocol `v6`'s [`FormalProof`] off-lane pipeline.
+#[derive(Clone)]
 pub struct V7FormalProof {
   pub kind: ChildKind,
-  pub raw: Arc<[u8]>,
   pub shards: usize,
+  raw: Arc<OnceLock<Arc<[u8]>>>,
+  parsed: Arc<Mutex<Option<Arc<aiur::trace::stark::V7BatchProof>>>>,
+}
+
+impl std::fmt::Debug for V7FormalProof {
+  fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+    f.debug_struct("V7FormalProof")
+      .field("kind", &self.kind)
+      .field("shards", &self.shards)
+      .field("has_raw", &self.raw.get().is_some())
+      .field(
+        "has_parsed",
+        &self.parsed.lock().unwrap_or_else(PoisonError::into_inner).is_some(),
+      )
+      .finish()
+  }
+}
+
+impl V7FormalProof {
+  /// Wrap a freshly proven [`aiur::trace::stark::V7BatchProof`] without
+  /// blocking the GPU proving lane on `to_bytes()` serialization; `verify()`
+  /// checks the in-memory `V7BatchProof` directly without a redundant decode,
+  /// and `raw_bytes()` serializes once off-lane before releasing `parsed`.
+  fn from_batch(
+    kind: ChildKind,
+    proof: aiur::trace::stark::V7BatchProof,
+  ) -> Self {
+    let shards = proof.proofs.len();
+    Self {
+      kind,
+      shards,
+      raw: Arc::new(OnceLock::new()),
+      parsed: Arc::new(Mutex::new(Some(Arc::new(proof)))),
+    }
+  }
+
+  fn from_raw(kind: ChildKind, raw: Arc<[u8]>, shards: usize) -> Self {
+    let cell = OnceLock::new();
+    let _ = cell.set(raw);
+    Self {
+      kind,
+      shards,
+      raw: Arc::new(cell),
+      parsed: Arc::new(Mutex::new(None)),
+    }
+  }
+
+  fn parsed_batch(&self) -> Option<Arc<aiur::trace::stark::V7BatchProof>> {
+    self.parsed.lock().unwrap_or_else(PoisonError::into_inner).clone()
+  }
+
+  /// Borrow canonical serialized `V7BatchProof` bytes, encoding lazily off the
+  /// GPU lane on first access and dropping the in-memory `V7BatchProof` tree
+  /// immediately once materialized.
+  pub(crate) fn raw_bytes(&self) -> Result<&[u8], String> {
+    if let Some(raw) = self.raw.get() {
+      return Ok(raw.as_ref());
+    }
+    let mut guard =
+      self.parsed.lock().unwrap_or_else(PoisonError::into_inner);
+    if let Some(raw) = self.raw.get() {
+      *guard = None;
+      return Ok(raw.as_ref());
+    }
+    let batch = guard.as_ref().ok_or_else(|| {
+      "v7 formal proof has neither serialized bytes nor in-memory batch"
+        .to_owned()
+    })?;
+    let encoded: Arc<[u8]> =
+      batch.to_bytes().map_err(|e| format!("v7 proof encode: {e}"))?.into();
+    let _ = self.raw.set(encoded);
+    *guard = None;
+    Ok(self.raw.get().expect("v7 formal proof raw initialized").as_ref())
+  }
 }
 
 fn v7_magic(kind: ChildKind) -> &'static [u8] {
   match kind {
     ChildKind::Ixvm => IXVM_V7_MAGIC,
     ChildKind::Aggr => AGGR_V7_MAGIC,
+  }
+}
+
+/// Per-join contraction and timing record captured during [`FormalV7`] proving.
+#[derive(Clone, Debug, serde::Serialize)]
+pub struct V7JoinTelemetry {
+  pub slot: usize,
+  pub depth: usize,
+  pub left_kind: &'static str,
+  pub right_kind: &'static str,
+  pub left_shards: usize,
+  pub right_shards: usize,
+  pub out_shards: usize,
+  pub exec_ms: f64,
+  pub prove_wall_s: f64,
+  pub trace_s: f64,
+  pub proving_s: f64,
+}
+
+fn spec_tree_depth<C>(
+  specs: &[aggregate_controller::plan::SlotSpec<C>],
+  slot: usize,
+) -> usize {
+  match specs.get(slot).map(|s| s.op) {
+    Some(PlanOp::Join(l, r)) => {
+      1 + spec_tree_depth(specs, l).max(spec_tree_depth(specs, r))
+    },
+    _ => 0,
   }
 }
 
@@ -5159,7 +5276,10 @@ pub struct V7RootBundle {
   pub root_v7_zk_envelope: Option<Vec<u8>>,
   pub terminal_whir_proof: Option<WhirHop4Proof>,
   pub claim_trace_shards: usize,
+  pub fixed_ixvm_vk: bool,
+  pub effective_shard_max_cells: u64,
   pub stats: FormalV7RunStats,
+  pub joins: Vec<V7JoinTelemetry>,
 }
 
 enum V7ProverInitState {
@@ -5449,7 +5569,16 @@ pub struct V7ClaimRecord {
 /// Executed or cached Protocol `v7` aggregate slot waiting for a [`V7Lane`].
 pub enum V7Staged {
   Cached(V7FormalProof, Address),
-  Executed { args: Vec<Element>, record: Box<Execution<Field>> },
+  Executed {
+    args: Vec<Element>,
+    record: Box<Execution<Field>>,
+    depth: usize,
+    left_kind: &'static str,
+    right_kind: &'static str,
+    left_shards: usize,
+    right_shards: usize,
+    exec_ms: f64,
+  },
 }
 
 /// Protocol `v7` (`F9 00`) / `v7-zk` (`F9 02`) + `< 500 KiB` `CertiWHIR`
@@ -5475,6 +5604,7 @@ pub struct FormalV7 {
   lanes_count: usize,
   threads_per_prover: usize,
   workspace: usize,
+  max_ram_bytes: Option<u64>,
   lazy_assumed_cache: Option<Arc<LazyAssumedCache>>,
   role_maps_cache:
     Mutex<Option<(Option<Address>, Arc<crate::lazy_assumed::RoleMaps>)>>,
@@ -5489,6 +5619,7 @@ pub struct FormalV7 {
   claim_prove_us: AtomicU64,
   aggr_exec_us: AtomicU64,
   aggr_prove_us: AtomicU64,
+  joins: Mutex<Vec<V7JoinTelemetry>>,
 }
 
 impl FormalV7 {
@@ -5636,11 +5767,24 @@ impl FormalV7 {
     for bundle in formal_generated::cuda::optional_bundles() {
       aiur::trace::stark::compiled::register(bundle);
     }
+    let effective_cells = match config.shard_max_cells {
+      Some(c) => c,
+      None => configured_v7_shard_max_cells_for_device(
+        device,
+        config.params.log_blowup,
+        None,
+      )?,
+    };
     eprintln!(
-      "[lanes-v7] active executors: ixvm={}, aggr={}, mode={:?}, device={device:?}",
+      "[lanes-v7] active executors: ixvm={}, aggr={}, mode={:?}, params={}, ixvm_vk_mode={:?}, device={device:?}, shard_max_cells={}, shard_max_rows={}, workspace={:.1}GiB",
       ixvm.program().executor().name(),
       aggr.program().executor().name(),
       config.mode,
+      v7_params_label(config.params),
+      ixvm_vk_mode,
+      effective_cells,
+      config.shard_max_rows,
+      workspace as f64 / (1u64 << 30) as f64,
     );
     Ok(Self {
       ixvm,
@@ -5661,6 +5805,7 @@ impl FormalV7 {
       lanes_count,
       threads_per_prover,
       workspace,
+      max_ram_bytes: None,
       lazy_assumed_cache,
       role_maps_cache: Mutex::new(None),
       dropper: BackgroundDropper::new(),
@@ -5672,20 +5817,40 @@ impl FormalV7 {
       claim_prove_us: AtomicU64::new(0),
       aggr_exec_us: AtomicU64::new(0),
       aggr_prove_us: AtomicU64::new(0),
+      joins: Mutex::new(Vec::new()),
     })
   }
 
   pub fn with_max_ram_bytes(mut self, max_ram_bytes: usize) -> Self {
-    if max_ram_bytes > 0
-      && let Ok(ws) = default_lane_host_workspace(
+    if max_ram_bytes > 0 {
+      self.max_ram_bytes = u64::try_from(max_ram_bytes).ok();
+      if let Ok(ws) = default_lane_host_workspace(
         self.device,
         self.lanes_count,
         Some(max_ram_bytes),
-      )
-    {
-      self.workspace = ws;
+      ) {
+        self.workspace = ws;
+      }
     }
     self
+  }
+
+  pub fn effective_shard_max_cells(&self) -> Result<u64, String> {
+    match self.config.shard_max_cells {
+      Some(c) => Ok(c),
+      None => configured_v7_shard_max_cells_for_device(
+        self.device,
+        self.config.params.log_blowup,
+        self.max_ram_bytes,
+      ),
+    }
+  }
+
+  pub fn join_telemetry(&self) -> Vec<V7JoinTelemetry> {
+    let mut rows =
+      self.joins.lock().unwrap_or_else(PoisonError::into_inner).clone();
+    rows.sort_by_key(|r| (r.depth, r.slot));
+    rows
   }
 
   pub fn run_stats(&self) -> FormalV7RunStats {
@@ -5804,7 +5969,7 @@ impl FormalV7 {
     Ok((args, record))
   }
 
-  fn prove_v7_on_lane(
+  fn prove_v7_on_lane_timed(
     &self,
     lane: &V7Lane,
     kind: ChildKind,
@@ -5812,18 +5977,20 @@ impl FormalV7 {
     entry: &str,
     args: &[Element],
     verify: bool,
-  ) -> Result<V7FormalProof, String> {
+  ) -> Result<(V7FormalProof, f64, f64, f64), String> {
     let t0 = Instant::now();
     let prover = lane.prover(kind)?;
     let _gpu_guard =
       lane.gpu_use.lock().unwrap_or_else(PoisonError::into_inner);
     lane.prepare_for_prover(kind);
-    let streamed = lane.pool.install(|| {
-      prover.prove_record_streamed(
+    let run = lane.pool.install(|| {
+      prover.prove_record_streamed_batch(
         record,
         entry,
         args,
         &record.output,
+        self.config.shard_max_cells,
+        self.max_ram_bytes,
         self.config.shard_max_rows,
         self.config.retention,
         Some(&lane.feed),
@@ -5831,7 +5998,10 @@ impl FormalV7 {
       )
     })?;
     let wall_us = u64::try_from(t0.elapsed().as_micros()).unwrap_or(u64::MAX);
-    let n_shards = streamed.proven.proof.proofs.len();
+    let wall_s = wall_us as f64 / 1e6;
+    let trace_s = run.trace_seconds;
+    let proving_s = run.proving_seconds;
+    let n_shards = run.proof.proofs.len();
     let label = match kind {
       ChildKind::Ixvm => {
         self.claim_count.fetch_add(1, Ordering::Relaxed);
@@ -5847,25 +6017,32 @@ impl FormalV7 {
       },
     };
     eprintln!(
-      "[lanes-v7] {label} proof: {n_shards} trace shard(s), wall {:.2}s (trace {:.2}s, prove {:.2}s, r1={:.2}s, pin={:.2}s, r2={:.2}s, shard_prove={:.2}s, stall={:.2}s, verify {:.2}s), proof={}B",
-      wall_us as f64 / 1e6,
-      streamed.run.trace_seconds,
-      streamed.run.proving_seconds,
-      streamed.run.phases.round1_seconds,
-      streamed.run.pinning_seconds,
-      streamed.run.phases.round2_seconds,
-      streamed.run.phases.shard_prove_seconds,
-      streamed.run.stall_seconds,
-      streamed.run.verify_seconds,
-      streamed.proven.proof_bytes.len(),
+      "[lanes-v7] {label} proof: {n_shards} trace shard(s), wall {wall_s:.2}s (trace {trace_s:.2}s, prove {proving_s:.2}s, r1={:.2}s, pin={:.2}s, r2={:.2}s, shard_prove={:.2}s, stall={:.2}s, verify {:.2}s)",
+      run.phases.round1_seconds,
+      run.pinning_seconds,
+      run.phases.round2_seconds,
+      run.phases.shard_prove_seconds,
+      run.stall_seconds,
+      run.verify_seconds,
     );
-    // Reuse the canonical bytes already serialized by `prove_record_streamed`
-    // directly instead of re-encoding the full `V7BatchProof` via `to_bytes()`.
-    Ok(V7FormalProof {
-      kind,
-      raw: streamed.proven.proof_bytes.into(),
-      shards: n_shards,
-    })
+    // Keep the in-memory `V7BatchProof` off-lane: verify checks it directly
+    // without a redundant decode, and `raw_bytes()` serializes lazily once off
+    // the GPU proving thread.
+    Ok((V7FormalProof::from_batch(kind, run.proof), wall_s, trace_s, proving_s))
+  }
+
+  fn prove_v7_on_lane(
+    &self,
+    lane: &V7Lane,
+    kind: ChildKind,
+    record: &Execution<Field>,
+    entry: &str,
+    args: &[Element],
+    verify: bool,
+  ) -> Result<V7FormalProof, String> {
+    self
+      .prove_v7_on_lane_timed(lane, kind, record, entry, args, verify)
+      .map(|(proof, _, _, _)| proof)
   }
 
   fn prove_extra_v7_mode(
@@ -5881,9 +6058,9 @@ impl FormalV7 {
         streams::discharge_with_mode(
           self.keys(),
           self.ixvm_vk_mode,
-          v7_transport(*child),
+          v7_transport(*child)?,
           child.claim_bytes,
-          v7_transport(*binding),
+          v7_transport(*binding)?,
           binding.claim_bytes,
           output,
         )?
@@ -5892,7 +6069,7 @@ impl FormalV7 {
         streams::catalog(
           self.keys(),
           *shape,
-          [v7_transport(children[0]), v7_transport(children[1])],
+          [v7_transport(children[0])?, v7_transport(children[1])?],
           output,
           preimages,
           trees,
@@ -5951,12 +6128,13 @@ impl FormalV7 {
     if self.config.mode == ProtocolMode::V7Zk {
       self.release_device_memory(lane);
       let zk_sys = lane.zk_prover()?;
-      let streams = streams::wrap(
+      let streams = streams::wrap_with_mode(
         self.keys(),
+        self.ixvm_vk_mode,
         aggregate_controller::protocol::shape_code(ChildKind::Aggr, None),
         Transport {
           kind: ChildKind::Aggr,
-          proof: &root_proof.raw,
+          proof: root_proof.raw_bytes()?,
           claims: root_claims_bytes,
         },
       );
@@ -6010,17 +6188,23 @@ impl Identity for FormalV7 {
   }
 }
 
-fn v7_child<'s>(slot: &'s BackendSlot<FormalV7>) -> Child<'s> {
-  Child {
+fn v7_child<'s>(slot: &'s BackendSlot<FormalV7>) -> Result<Child<'s>, String> {
+  Ok(Child {
     kind: slot.kind,
     statement: &slot.statement,
-    proof: &slot.proof.raw,
+    proof: slot.proof.raw_bytes()?,
     claims: &slot.claims_bytes,
-  }
+  })
 }
 
-fn v7_transport(c: ChildProof<'_, V7FormalProof>) -> Transport<'_> {
-  Transport { kind: c.kind, proof: &c.proof.raw, claims: c.claims_bytes }
+fn v7_transport(
+  c: ChildProof<'_, V7FormalProof>,
+) -> Result<Transport<'_>, String> {
+  Ok(Transport {
+    kind: c.kind,
+    proof: c.proof.raw_bytes()?,
+    claims: c.claims_bytes,
+  })
 }
 
 impl Backend for FormalV7 {
@@ -6232,30 +6416,43 @@ impl Backend for FormalV7 {
     // executes on CPU and final leaves finish on GPU (`gpu_use` serializes
     // device allocation safely against any in-flight leaf proof).
     lane.warm_aggr();
-    let streams = match (spec.op, children) {
-      (PlanOp::Join(..), [left, right]) => streams::pair_with_mode(
-        self.keys(),
-        self.ixvm_vk_mode,
-        if spec.structural {
-          aggregate_controller::protocol::structural_shape_code(
-            left.kind, right.kind,
+    let (streams, left_kind, right_kind, left_shards, right_shards) =
+      match (spec.op, children) {
+        (PlanOp::Join(..), [left, right]) => {
+          let streams = streams::pair_with_mode(
+            self.keys(),
+            self.ixvm_vk_mode,
+            if spec.structural {
+              aggregate_controller::protocol::structural_shape_code(
+                left.kind, right.kind,
+              )
+            } else {
+              aggregate_controller::protocol::shape_code(
+                left.kind,
+                Some(right.kind),
+              )
+            },
+            v7_child(left).map_err(PrepareFailure::Other)?,
+            v7_child(right).map_err(PrepareFailure::Other)?,
+            &spec.statement,
+            spec.structural,
+            run.owner_by_address,
+          )?;
+          (
+            streams,
+            ProverChildKind::from(left.kind).label(),
+            ProverChildKind::from(right.kind).label(),
+            left.proof.shards,
+            right.proof.shards,
           )
-        } else {
-          aggregate_controller::protocol::shape_code(left.kind, Some(right.kind))
         },
-        v7_child(left),
-        v7_child(right),
-        &spec.statement,
-        spec.structural,
-        run.owner_by_address,
-      )?,
-      _ => {
-        return Err(
-          "FormalV7 proves joins of two children; wrap-first leaves are not scheduled"
-            .into(),
-        );
-      },
-    };
+        _ => {
+          return Err(
+            "FormalV7 proves joins of two children; wrap-first leaves are not scheduled"
+              .into(),
+          );
+        },
+      };
     let t_exec = Instant::now();
     let (args, mut record) =
       self.execute_v7_streams(&streams, &spec.statement.claim_bytes, reservation)?;
@@ -6269,7 +6466,17 @@ impl Backend for FormalV7 {
     let exec_us =
       u64::try_from(t_exec.elapsed().as_micros()).unwrap_or(u64::MAX);
     self.aggr_exec_us.fetch_add(exec_us, Ordering::Relaxed);
-    Ok(V7Staged::Executed { args, record: Box::new(record) })
+    let depth = spec_tree_depth(run.specs, slot);
+    Ok(V7Staged::Executed {
+      args,
+      record: Box::new(record),
+      depth,
+      left_kind,
+      right_kind,
+      left_shards,
+      right_shards,
+      exec_ms: exec_us as f64 / 1000.0,
+    })
   }
 
   fn prove_claim(
@@ -6318,16 +6525,47 @@ impl Backend for FormalV7 {
     let spec = run.specs.get(slot).ok_or("missing v7 aggregate slot spec")?;
     let (proof, proof_address) = match staged {
       V7Staged::Cached(proof, address) => (proof, Some(address)),
-      V7Staged::Executed { args, record } => {
-        let proof = self.prove_v7_on_lane(
-          lane,
-          ChildKind::Aggr,
-          &record,
-          self.aggr_entry,
-          &args,
-          true,
-        )?;
+      V7Staged::Executed {
+        args,
+        record,
+        depth,
+        left_kind,
+        right_kind,
+        left_shards,
+        right_shards,
+        exec_ms,
+      } => {
+        let (proof, prove_wall_s, trace_s, proving_s) = self
+          .prove_v7_on_lane_timed(
+            lane,
+            ChildKind::Aggr,
+            &record,
+            self.aggr_entry,
+            &args,
+            true,
+          )?;
         self.dropper.defer(*record);
+        let out_shards = proof.shards;
+        let child_sum = (left_shards + right_shards).max(1);
+        eprintln!(
+          "[lanes-v7] join slot={slot} depth={depth} ({left_kind}:{left_shards} + {right_kind}:{right_shards} -> {out_shards} shard(s), rho={:.3}) exec={exec_ms:.1}ms prove_wall={prove_wall_s:.2}s",
+          out_shards as f64 / child_sum as f64,
+        );
+        self.joins.lock().unwrap_or_else(PoisonError::into_inner).push(
+          V7JoinTelemetry {
+            slot,
+            depth,
+            left_kind,
+            right_kind,
+            left_shards,
+            right_shards,
+            out_shards,
+            exec_ms,
+            prove_wall_s,
+            trace_s,
+            proving_s,
+          },
+        );
         let outer: Vec<u64> = self
           .aggr
           .backend()
@@ -6373,16 +6611,47 @@ impl Backend for FormalV7 {
       V7Staged::Cached(proof, address) => {
         Ok(ProvenAggregate::Cached { proof, address })
       },
-      V7Staged::Executed { args, record } => {
-        let proof = self.prove_v7_on_lane(
-          lane,
-          ChildKind::Aggr,
-          &record,
-          self.aggr_entry,
-          &args,
-          false,
-        )?;
+      V7Staged::Executed {
+        args,
+        record,
+        depth,
+        left_kind,
+        right_kind,
+        left_shards,
+        right_shards,
+        exec_ms,
+      } => {
+        let (proof, prove_wall_s, trace_s, proving_s) = self
+          .prove_v7_on_lane_timed(
+            lane,
+            ChildKind::Aggr,
+            &record,
+            self.aggr_entry,
+            &args,
+            false,
+          )?;
         self.dropper.defer(*record);
+        let out_shards = proof.shards;
+        let child_sum = (left_shards + right_shards).max(1);
+        eprintln!(
+          "[lanes-v7] join slot={slot} depth={depth} ({left_kind}:{left_shards} + {right_kind}:{right_shards} -> {out_shards} shard(s), rho={:.3}) exec={exec_ms:.1}ms prove_wall={prove_wall_s:.2}s",
+          out_shards as f64 / child_sum as f64,
+        );
+        self.joins.lock().unwrap_or_else(PoisonError::into_inner).push(
+          V7JoinTelemetry {
+            slot,
+            depth,
+            left_kind,
+            right_kind,
+            left_shards,
+            right_shards,
+            out_shards,
+            exec_ms,
+            prove_wall_s,
+            trace_s,
+            proving_s,
+          },
+        );
         let outer: Vec<u64> = self
           .aggr
           .backend()
@@ -6415,7 +6684,7 @@ impl Backend for FormalV7 {
       aggregate_controller::protocol::shape_code(ChildKind::Aggr, None),
       Transport {
         kind: ChildKind::Aggr,
-        proof: &proof.raw,
+        proof: proof.raw_bytes()?,
         claims: &root.claims_bytes,
       },
     );
@@ -6478,7 +6747,13 @@ impl Backend for FormalV7 {
       .filter(|args| args.len() == arity)
       .ok_or("v7 outer claim has the wrong arity")?;
     let args = system.program().checked().field().decode(args)?;
-    let _ = system.verify_proof_bytes(entry, &args, &[], &proof.raw)?;
+    // Fast path: verify freshly-proven in-memory `V7BatchProof` directly off
+    // the GPU lane without a redundant `to_bytes` + `decode` roundtrip.
+    if let Some(batch) = proof.parsed_batch() {
+      system.verify_proof(entry, &args, &[], &batch)?;
+      return Ok(());
+    }
+    let _ = system.verify_proof_bytes(entry, &args, &[], proof.raw_bytes()?)?;
     Ok(())
   }
 
@@ -6511,8 +6786,10 @@ impl Backend for FormalV7 {
   }
 
   fn encode_proof(&self, proof: &V7FormalProof) -> Result<Vec<u8>, String> {
-    let mut bytes = v7_magic(proof.kind).to_vec();
-    bytes.extend_from_slice(&proof.raw);
+    let raw = proof.raw_bytes()?;
+    let mut bytes = Vec::with_capacity(v7_magic(proof.kind).len() + raw.len());
+    bytes.extend_from_slice(v7_magic(proof.kind));
+    bytes.extend_from_slice(raw);
     Ok(bytes)
   }
 
@@ -6529,7 +6806,7 @@ impl Backend for FormalV7 {
     if batch.to_bytes().map_err(|e| e.to_string())? != raw {
       return Err("noncanonical or trailing v7 proof bytes".into());
     }
-    Ok(V7FormalProof { kind, raw: raw.into(), shards: batch.proofs.len() })
+    Ok(V7FormalProof::from_raw(kind, raw.into(), batch.proofs.len()))
   }
 }
 
@@ -6577,10 +6854,11 @@ pub fn prove_lanes_v7(
   let decoded = backend.decode_proof(&wrapper.proof)?;
   let mut root_claim_bytes = Vec::new();
   wrapper.claim.put(&mut root_claim_bytes);
+  let decoded_raw = decoded.raw_bytes()?.to_vec();
   let (outer, batch, claim_vals, root_vk_digest) = match decoded.kind {
     ChildKind::Aggr => {
       let outer = backend.outer_claim(ChildKind::Aggr, &root_claim_bytes);
-      let batch = aiur::trace::stark::decode_v7_batch_proof(&decoded.raw)
+      let batch = aiur::trace::stark::decode_v7_batch_proof(&decoded_raw)
         .map_err(|e| format!("v7 root decode: {e}"))?;
       let args = backend
         .aggr
@@ -6594,7 +6872,7 @@ pub fn prove_lanes_v7(
     },
     ChildKind::Ixvm => {
       let outer = backend.outer_claim(ChildKind::Ixvm, &root_claim_bytes);
-      let batch = aiur::trace::stark::decode_v7_batch_proof(&decoded.raw)
+      let batch = aiur::trace::stark::decode_v7_batch_proof(&decoded_raw)
         .map_err(|e| format!("v7 leaf root decode: {e}"))?;
       let args = backend
         .ixvm
@@ -6650,6 +6928,7 @@ pub fn prove_lanes_v7(
     Some(zk) => Some(zk.vk_bytes()?),
     None => None,
   };
+  let effective_shard_max_cells = backend.effective_shard_max_cells()?;
 
   Ok(V7RootBundle {
     root_address,
@@ -6658,12 +6937,15 @@ pub fn prove_lanes_v7(
     ixvm_vk: backend.ixvm_vk().to_vec(),
     aggr_vk: backend.aggr_vk().to_vec(),
     aggr_zk_vk,
-    root_v7_proof_bytes: decoded.raw.to_vec(),
+    root_v7_proof_bytes: decoded_raw,
     root_v7_envelope,
     root_v7_zk_envelope,
     terminal_whir_proof,
     claim_trace_shards: backend.claim_trace_shards.load(Ordering::Relaxed),
+    fixed_ixvm_vk: backend.ixvm_vk_mode() == IxvmVkMode::FixedInCircuit,
+    effective_shard_max_cells,
     stats,
+    joins: backend.join_telemetry(),
   })
 }
 
@@ -6862,10 +7144,11 @@ pub fn aggregate_v7_bundle(
   };
   let wrapper = aggregate_controller::store::decode_wrapper(&wrapper_raw)?;
   let decoded = backend.decode_proof(&wrapper.proof)?;
+  let decoded_raw = decoded.raw_bytes()?.to_vec();
   let mut root_claim_bytes = Vec::new();
   wrapper.claim.put(&mut root_claim_bytes);
   let outer = backend.outer_claim(ChildKind::Aggr, &root_claim_bytes);
-  let batch = aiur::trace::stark::decode_v7_batch_proof(&decoded.raw)
+  let batch = aiur::trace::stark::decode_v7_batch_proof(&decoded_raw)
     .map_err(|e| format!("v7 subtree root decode: {e}"))?;
   let args = backend
     .aggr
@@ -6917,6 +7200,7 @@ pub fn aggregate_v7_bundle(
     Some(zk) => Some(zk.vk_bytes()?),
     None => None,
   };
+  let effective_shard_max_cells = backend.effective_shard_max_cells()?;
   Ok(Some(V7RootBundle {
     root_address: output.address,
     root_claim_bytes,
@@ -6924,12 +7208,15 @@ pub fn aggregate_v7_bundle(
     ixvm_vk: backend.ixvm_vk().to_vec(),
     aggr_vk: backend.aggr_vk().to_vec(),
     aggr_zk_vk,
-    root_v7_proof_bytes: decoded.raw.to_vec(),
+    root_v7_proof_bytes: decoded_raw,
     root_v7_envelope,
     root_v7_zk_envelope,
     terminal_whir_proof,
     claim_trace_shards: backend.claim_trace_shards.load(Ordering::Relaxed),
+    fixed_ixvm_vk: backend.ixvm_vk_mode() == IxvmVkMode::FixedInCircuit,
+    effective_shard_max_cells,
     stats,
+    joins: backend.join_telemetry(),
   }))
 }
 
@@ -9191,6 +9478,7 @@ mod tests {
       params: fast_v7,
       mode: ProtocolMode::V7,
       terminal_whir: Some(small_whir.clone()),
+      shard_max_cells: None,
       shard_max_rows: 1024,
       retention: aiur::trace::stark::V7Retention::Drop,
       zk_seed: Some(vec![0x99; 32]),
@@ -9241,17 +9529,34 @@ mod tests {
         &rec,
         "ix_aggr_v7_stub",
         &args,
-        true,
+        false,
       )
       .expect("prove v7 root");
     backend.dropper.defer(rec);
+    // Fresh GPU-style `V7FormalProof::from_batch` skips GPU-thread `to_bytes()`.
+    assert!(root_proof.parsed_batch().is_some());
+    assert!(root_proof.raw.get().is_none());
+    // Direct off-lane verification succeeds before serialization.
     backend
       .verify(ChildKind::Aggr, &outer, &root_proof)
-      .expect("verify v7 root");
+      .expect("verify v7 root off-lane");
+    // First `encode_proof` / `raw_bytes()` materializes canonical bytes and drops `parsed`.
     let enc = backend.encode_proof(&root_proof).expect("encode");
+    assert!(root_proof.parsed_batch().is_none());
+    assert!(root_proof.raw.get().is_some());
     assert!(enc.starts_with(AGGR_V7_MAGIC));
     let dec = backend.decode_proof(&enc).expect("decode");
     assert_eq!(dec.shards, 1);
+    backend
+      .verify(ChildKind::Aggr, &outer, &dec)
+      .expect("verify decoded v7 root");
+    let mut bad_enc = enc.clone();
+    let mid = AGGR_V7_MAGIC.len() + (bad_enc.len() - AGGR_V7_MAGIC.len()) / 2;
+    bad_enc[mid] ^= 1;
+    let bad_ok = backend
+      .decode_proof(&bad_enc)
+      .and_then(|p| backend.verify(ChildKind::Aggr, &outer, &p));
+    assert!(bad_ok.is_err(), "tampered v7 formal proof must fail closed");
     assert!(backend.decode_proof(AGGR_MAGIC).is_err());
 
     let claims_bytes = backend.claims_bytes(&outer);

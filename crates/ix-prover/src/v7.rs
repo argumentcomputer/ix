@@ -81,6 +81,86 @@ pub struct V7StreamedProven {
   pub run: V7IncrementalRun,
 }
 
+/// Default production Protocol `v7` FRI parameters for end-to-end recursive
+/// proving: contractive 16-ary `CDHZ25` (`lb=3, mla=4, lfp=8, q=187, qpow=28,
+/// cap=0`), clearing 128-bit PQ QROM-Q1 up to `4,096` shards while cutting
+/// recursive verification cost ~3.5× vs legacy binary `INNER_DEFAULT`.
+pub const DEFAULT_E2E_V7_PARAMETERS: V7Parameters =
+  V7Parameters::INNER_ARITY16_DEFAULT;
+
+/// Parse a CLI/env FRI folding arity (`2` | `8` | `16`) into its canonical
+/// 128-bit PQ `CDHZ25` inner [`V7Parameters`] preset:
+/// - `2` (`binary`): [`V7Parameters::INNER_DEFAULT`] (`mla=1, lfp=0`)
+/// - `8`: [`V7Parameters::INNER_HIGH_ARITY_DEFAULT`] (`mla=3, lfp=8`)
+/// - `16`: [`V7Parameters::INNER_ARITY16_DEFAULT`] (`mla=4, lfp=8`)
+pub fn parse_v7_arity(raw: &str) -> Result<V7Parameters, String> {
+  match raw.trim().to_ascii_lowercase().as_str() {
+    "2" | "binary" => Ok(V7Parameters::INNER_DEFAULT),
+    "8" => Ok(V7Parameters::INNER_HIGH_ARITY_DEFAULT),
+    "16" => Ok(V7Parameters::INNER_ARITY16_DEFAULT),
+    other => Err(format!(
+      "invalid v7 arity {other:?} (expected 2, 8, or 16)"
+    )),
+  }
+}
+
+/// Parse a CLI/env Protocol `v7` parameter preset name into [`V7Parameters`]:
+/// - `inner` | `arity2` | `binary` | `legacy` -> [`V7Parameters::INNER_DEFAULT`]
+/// - `arity8` | `high-arity` -> [`V7Parameters::INNER_HIGH_ARITY_DEFAULT`]
+/// - `arity16` | `contractive` | `default` -> [`V7Parameters::INNER_ARITY16_DEFAULT`]
+/// - `lb4` | `inner-lb4` -> [`V7Parameters::INNER_LB4_DEFAULT`]
+/// - `ep1` -> [`V7Parameters::EP1_DEFAULT`]
+pub fn parse_v7_params(raw: &str) -> Result<V7Parameters, String> {
+  match raw.trim().to_ascii_lowercase().as_str() {
+    "inner" | "arity2" | "binary" | "legacy" => Ok(V7Parameters::INNER_DEFAULT),
+    "arity8" | "high-arity" | "high_arity" => {
+      Ok(V7Parameters::INNER_HIGH_ARITY_DEFAULT)
+    },
+    "arity16" | "contractive" | "default" => {
+      Ok(V7Parameters::INNER_ARITY16_DEFAULT)
+    },
+    "lb4" | "inner-lb4" | "inner_lb4" => Ok(V7Parameters::INNER_LB4_DEFAULT),
+    "ep1" => Ok(V7Parameters::EP1_DEFAULT),
+    other => Err(format!(
+      "invalid v7 params {other:?} (expected inner, arity8, arity16, lb4, or ep1)"
+    )),
+  }
+}
+
+/// Human-readable label for a [`V7Parameters`] preset.
+pub fn v7_params_label(params: V7Parameters) -> &'static str {
+  if params == V7Parameters::INNER_ARITY16_DEFAULT {
+    "arity16 (lb=3, mla=4, lfp=8)"
+  } else if params == V7Parameters::INNER_HIGH_ARITY_DEFAULT {
+    "arity8 (lb=3, mla=3, lfp=8)"
+  } else if params == V7Parameters::INNER_DEFAULT {
+    "inner (lb=3, mla=1, lfp=0)"
+  } else if params == V7Parameters::INNER_LB4_DEFAULT {
+    "inner-lb4 (lb=4, mla=1, lfp=0)"
+  } else if params == V7Parameters::EP1_DEFAULT {
+    "ep1 (lb=4, mla=3, lfp=8)"
+  } else {
+    "custom"
+  }
+}
+
+/// Read `IX_V7_PARAMS` or `IX_V7_ARITY` if set, otherwise return the
+/// contractive production default [`DEFAULT_E2E_V7_PARAMETERS`]
+/// (`INNER_ARITY16_DEFAULT`: `lb=3, mla=4, lfp=8, q=187, qpow=28`).
+pub fn configured_v7_params() -> Result<V7Parameters, String> {
+  match std::env::var("IX_V7_PARAMS") {
+    Ok(raw) if !raw.trim().is_empty() => return parse_v7_params(&raw),
+    Ok(_) | Err(std::env::VarError::NotPresent) => {},
+    Err(e) => return Err(format!("IX_V7_PARAMS: {e}")),
+  }
+  match std::env::var("IX_V7_ARITY") {
+    Ok(raw) if !raw.trim().is_empty() => return parse_v7_arity(&raw),
+    Ok(_) | Err(std::env::VarError::NotPresent) => {},
+    Err(e) => return Err(format!("IX_V7_ARITY: {e}")),
+  }
+  Ok(DEFAULT_E2E_V7_PARAMETERS)
+}
+
 /// Default per-shard row cap for streamed segmented Protocol `v7` proving
 /// on smaller GPUs / CPU (`2^22 = 4_194_304` rows, paired with
 /// [`DEFAULT_V7_SHARD_MAX_CELLS`]).
@@ -96,52 +176,125 @@ pub const LARGE_VRAM_V7_SHARD_MAX_ROWS: usize = 1 << 23;
 /// GPUs / CPU (`600_000_000` cells = `~38.4 GiB` LDEs at `lb = 3`).
 pub const DEFAULT_V7_SHARD_MAX_CELLS: u64 = 600_000_000;
 
-/// Default committed base-cell cap per Protocol `v7` trace shard on large-VRAM
-/// (`>= 80 GiB`, e.g. 96 GiB Blackwell / H200) CUDA GPUs at `lb = 3`
-/// (`920_000_000` cells = `~58.9 GiB` LDEs at `lb = 3`, leaving `~22+ GiB`
-/// headroom for Merkle trees, FRI workspaces, and `15+ GiB` sharded
-/// `DeviceRecord` with zero CPU fallbacks across all `Init-64` shards).
+/// Default committed base-cell cap per Protocol `v7` trace shard on 80 GiB
+/// class CUDA GPUs (`80..90 GiB`, e.g. H100/A100) at `lb = 3`
+/// (`920_000_000` cells = `~54.8 GiB` LDEs at `lb = 3`).
 pub const LARGE_VRAM_V7_SHARD_MAX_CELLS: u64 = 920_000_000;
 
-/// Threshold of total CUDA VRAM (`80 GiB`) above which `v7` auto-scales its
-/// default per-shard cell and row caps to [`LARGE_VRAM_V7_SHARD_MAX_CELLS`] /
-/// [`LARGE_VRAM_V7_SHARD_MAX_ROWS`].
-#[cfg(feature = "cuda")]
-const LARGE_VRAM_V7_THRESHOLD_BYTES: u64 = 80 << 30;
+/// Default committed base-cell cap per Protocol `v7` trace shard on 96 GiB
+/// Blackwell-class CUDA GPUs (`90..140 GiB`) at `lb = 3` (`1_150_000_000`
+/// cells = `~68.5 GiB` Stage-1+2+Quotient LDEs + `~6 GiB` trees + `~11 GiB`
+/// FRI/CUDA scratch = `~85.5 GiB`, leaving `~10 GiB` hard headroom on 95.6 GiB
+/// Blackwell across both `Init-32` and heavy 11-shard `Mathlib` leaves with
+/// `0` OOMs and `0` CPU fallbacks while cutting Depth-1/2 contractive
+/// `arity16` shard counts ~24–33% vs `920M`).
+pub const BLACKWELL_V7_SHARD_MAX_CELLS: u64 = 1_150_000_000;
 
-fn host_has_large_vram_v7_gpu() -> bool {
+/// Default committed base-cell cap per Protocol `v7` trace shard on 141 GiB
+/// H200-class CUDA GPUs (`140..180 GiB`) at `lb = 3` (`1_840_000_000` cells =
+/// `~109.7 GiB` LDEs, leaving `~31 GiB` headroom).
+pub const H200_V7_SHARD_MAX_CELLS: u64 = 1_840_000_000;
+
+/// Default committed base-cell cap per Protocol `v7` trace shard on `>= 180 GiB`
+/// B200-class CUDA GPUs at `lb = 3` (`2_000_000_000` cells = `~119.2 GiB` LDEs).
+pub const B200_V7_SHARD_MAX_CELLS: u64 = 2_000_000_000;
+
+/// Threshold of total CUDA VRAM (`80 GiB`) above which `v7` auto-scales its
+/// default per-shard row cap to [`LARGE_VRAM_V7_SHARD_MAX_ROWS`] and cell cap
+/// to at least [`LARGE_VRAM_V7_SHARD_MAX_CELLS`].
+pub const LARGE_VRAM_V7_THRESHOLD_BYTES: u64 = 80 << 30;
+/// Threshold of total CUDA VRAM (`90 GiB`, e.g. 96 GiB Blackwell) for
+/// [`BLACKWELL_V7_SHARD_MAX_CELLS`].
+pub const BLACKWELL_V7_THRESHOLD_BYTES: u64 = 90 << 30;
+/// Threshold of total CUDA VRAM (`140 GiB`, e.g. H200) for
+/// [`H200_V7_SHARD_MAX_CELLS`].
+pub const H200_V7_THRESHOLD_BYTES: u64 = 140 << 30;
+/// Threshold of total CUDA VRAM (`180 GiB`, e.g. B200) for
+/// [`B200_V7_SHARD_MAX_CELLS`].
+pub const B200_V7_THRESHOLD_BYTES: u64 = 180 << 30;
+/// Minimum host RAM (`64 GiB`) required to lift GPU `v7` shards above
+/// [`LARGE_VRAM_V7_SHARD_MAX_CELLS`] when `--max-ram` is bounded.
+const HIGH_CELL_V7_MIN_HOST_RAM_BYTES: u64 = 64 << 30;
+
+fn device_vram_bytes(device: Option<i32>) -> Option<u64> {
   #[cfg(feature = "cuda")]
   {
-    aiur::trace::stark::planning::gpu_count() > 0
-      && V7Backend::<aiur::field::PrimeField>::device_total_vram_bytes(0)
-        .is_some_and(|total| total >= LARGE_VRAM_V7_THRESHOLD_BYTES)
+    let dev = device?;
+    if dev < 0 || aiur::trace::stark::planning::gpu_count() == 0 {
+      return None;
+    }
+    V7Backend::<aiur::field::PrimeField>::device_total_vram_bytes(dev)
   }
   #[cfg(not(feature = "cuda"))]
   {
-    false
+    let _ = device;
+    None
   }
 }
 
-fn default_v7_shard_max_cells_for_host() -> u64 {
-  if host_has_large_vram_v7_gpu() {
-    LARGE_VRAM_V7_SHARD_MAX_CELLS
-  } else {
-    DEFAULT_V7_SHARD_MAX_CELLS
+/// Pure, deterministic Protocol `v7` per-shard committed-cell auto-sizer
+/// given total device VRAM (`None` for CPU), `log_blowup` (`3` inner, `4` EP1),
+/// and optional host RAM ceiling (`max_ram_bytes`).
+pub fn default_v7_shard_max_cells_for_resources(
+  total_vram_bytes: Option<u64>,
+  log_blowup: usize,
+  max_ram_bytes: Option<u64>,
+) -> u64 {
+  let bytes_per_cell = 8u64
+    .checked_shl(u32::try_from(log_blowup).unwrap_or(31))
+    .unwrap_or(u64::MAX)
+    .max(8);
+  let mut cells = match total_vram_bytes {
+    Some(vram) if vram >= B200_V7_THRESHOLD_BYTES => B200_V7_SHARD_MAX_CELLS,
+    Some(vram) if vram >= H200_V7_THRESHOLD_BYTES => H200_V7_SHARD_MAX_CELLS,
+    Some(vram) if vram >= BLACKWELL_V7_THRESHOLD_BYTES => {
+      BLACKWELL_V7_SHARD_MAX_CELLS
+    },
+    Some(vram) if vram >= LARGE_VRAM_V7_THRESHOLD_BYTES => {
+      LARGE_VRAM_V7_SHARD_MAX_CELLS
+    },
+    Some(vram) => {
+      // Scale smoothly for smaller (< 80 GiB) GPUs, keeping at least 8 GiB headroom.
+      let usable = vram.saturating_sub(8 << 30);
+      (usable / 64).clamp(64_000_000, DEFAULT_V7_SHARD_MAX_CELLS)
+    },
+    None => DEFAULT_V7_SHARD_MAX_CELLS,
+  };
+  if log_blowup > 3 {
+    // Keep peak LDE VRAM constant when blowup doubles (`lb = 4` -> 16x vs `lb = 3` -> 8x).
+    let shift = log_blowup - 3;
+    cells = (cells >> shift).max(1);
   }
-}
-
-fn default_v7_shard_max_rows_for_host() -> usize {
-  if host_has_large_vram_v7_gpu() {
-    LARGE_VRAM_V7_SHARD_MAX_ROWS
-  } else {
-    DEFAULT_V7_SHARD_MAX_ROWS
+  if let Some(ram) = max_ram_bytes.filter(|&r| r > 0) {
+    if total_vram_bytes.is_none() {
+      // On CPU all LDEs live in host RAM (~2× committed LDE footprint with scratch).
+      let cpu_cap = (ram / 2) / bytes_per_cell;
+      cells = cells.min(cpu_cap.max(1));
+    } else {
+      // On GPU, host RAM carries execution records + host-only traces + lookahead.
+      // Keep strict headroom under tight `--max-ram` limits.
+      if ram < HIGH_CELL_V7_MIN_HOST_RAM_BYTES {
+        let high_cap = if log_blowup > 3 {
+          (LARGE_VRAM_V7_SHARD_MAX_CELLS >> (log_blowup - 3)).max(1)
+        } else {
+          LARGE_VRAM_V7_SHARD_MAX_CELLS
+        };
+        cells = cells.min(high_cap);
+      }
+      let gpu_host_cap = (ram / 32).max(1);
+      cells = cells.min(gpu_host_cap);
+    }
   }
+  cells.max(1)
 }
 
 /// Read `IX_V7_SHARD_MAX_CELLS` if set (must be a positive integer), else
-/// [`LARGE_VRAM_V7_SHARD_MAX_CELLS`] on `>= 80 GiB` CUDA GPUs or
-/// [`DEFAULT_V7_SHARD_MAX_CELLS`] otherwise.
-pub fn configured_v7_shard_max_cells() -> Result<u64, String> {
+/// auto-size for `device`'s VRAM, `log_blowup`, and optional `max_ram_bytes`.
+pub fn configured_v7_shard_max_cells_for_device(
+  device: Option<i32>,
+  log_blowup: usize,
+  max_ram_bytes: Option<u64>,
+) -> Result<u64, String> {
   match std::env::var("IX_V7_SHARD_MAX_CELLS") {
     Ok(raw) if !raw.trim().is_empty() => {
       let n = raw.trim().parse::<u64>().map_err(|e| {
@@ -152,14 +305,27 @@ pub fn configured_v7_shard_max_cells() -> Result<u64, String> {
       }
       Ok(n)
     },
-    _ => Ok(default_v7_shard_max_cells_for_host()),
+    _ => Ok(default_v7_shard_max_cells_for_resources(
+      device_vram_bytes(device),
+      log_blowup,
+      max_ram_bytes,
+    )),
   }
+}
+
+/// Read `IX_V7_SHARD_MAX_CELLS` if set (must be a positive integer), else
+/// auto-size for GPU `0` (on CUDA hosts) or CPU defaults at `lb = 3`.
+pub fn configured_v7_shard_max_cells() -> Result<u64, String> {
+  let default_dev = if cfg!(feature = "cuda") { Some(0) } else { None };
+  configured_v7_shard_max_cells_for_device(default_dev, 3, None)
 }
 
 /// Read `IX_V7_SHARD_MAX_ROWS` if set (must be a positive power of two), else
 /// [`LARGE_VRAM_V7_SHARD_MAX_ROWS`] on `>= 80 GiB` CUDA GPUs or
 /// [`DEFAULT_V7_SHARD_MAX_ROWS`] otherwise.
-pub fn configured_v7_shard_max_rows() -> Result<usize, String> {
+pub fn configured_v7_shard_max_rows_for_device(
+  device: Option<i32>,
+) -> Result<usize, String> {
   match std::env::var("IX_V7_SHARD_MAX_ROWS") {
     Ok(raw) if !raw.trim().is_empty() => {
       let n = raw.trim().parse::<usize>().map_err(|e| {
@@ -173,10 +339,24 @@ pub fn configured_v7_shard_max_rows() -> Result<usize, String> {
       Ok(n)
     },
     Ok(_) | Err(std::env::VarError::NotPresent) => {
-      Ok(default_v7_shard_max_rows_for_host())
+      if device_vram_bytes(device)
+        .is_some_and(|vram| vram >= LARGE_VRAM_V7_THRESHOLD_BYTES)
+      {
+        Ok(LARGE_VRAM_V7_SHARD_MAX_ROWS)
+      } else {
+        Ok(DEFAULT_V7_SHARD_MAX_ROWS)
+      }
     },
     Err(e) => Err(format!("IX_V7_SHARD_MAX_ROWS: {e}")),
   }
+}
+
+/// Read `IX_V7_SHARD_MAX_ROWS` if set (must be a positive power of two), else
+/// [`LARGE_VRAM_V7_SHARD_MAX_ROWS`] on `>= 80 GiB` CUDA GPUs or
+/// [`DEFAULT_V7_SHARD_MAX_ROWS`] otherwise.
+pub fn configured_v7_shard_max_rows() -> Result<usize, String> {
+  let default_dev = if cfg!(feature = "cuda") { Some(0) } else { None };
+  configured_v7_shard_max_rows_for_device(default_dev)
 }
 
 /// Read `IX_V7_RETENTION` (`retain` | `drop` | `drop-all`), defaulting to
@@ -493,7 +673,7 @@ impl V7System {
     output: &[Val],
   ) -> Result<V7Proven, String> {
     if self.is_segmented() {
-      let max_rows = configured_v7_shard_max_rows()?;
+      let max_rows = configured_v7_shard_max_rows_for_device(self.0.device)?;
       let retention = configured_v7_retention()?;
       let feed = ShardFeed::matching_current()?;
       return self
@@ -520,9 +700,62 @@ impl V7System {
   }
 
   /// Prove an executed [`Execution`] incrementally using cell-bounded trace
-  /// shards (at most [`configured_v7_shard_max_cells`] committed cells and
-  /// `max_rows` rows per circuit), [`V7Retention`] (`Retain` / `Drop` /
-  /// `DropAll`), and optional [`ShardFeed`] producer pipelining.
+  /// shards, returning the raw [`V7IncrementalRun`] directly without cloning
+  /// or serializing the [`V7BatchProof`] on the GPU proving thread.
+  ///
+  /// Uses `max_cells_override` if `Some`, otherwise resolves
+  /// [`configured_v7_shard_max_cells_for_device`] for `self.device()`,
+  /// `self.parameters().log_blowup`, and `max_ram_bytes`.
+  #[allow(clippy::too_many_arguments)]
+  pub fn prove_record_streamed_batch(
+    &self,
+    record: &Execution<Field>,
+    entry: &str,
+    args: &[Val],
+    output: &[Val],
+    max_cells_override: Option<u64>,
+    max_ram_bytes: Option<u64>,
+    max_rows: usize,
+    retention: V7Retention,
+    feed: Option<&ShardFeed>,
+    verify: bool,
+  ) -> Result<V7IncrementalRun, String> {
+    let max_cells = match max_cells_override {
+      Some(0) => {
+        return Err("v7 shard_max_cells override must be positive".into());
+      },
+      Some(cells) => cells,
+      None => configured_v7_shard_max_cells_for_device(
+        self.0.device,
+        self.0.parameters.log_blowup,
+        max_ram_bytes,
+      )?,
+    };
+    let t_layout = Instant::now();
+    let layout =
+      self.0.backend.cell_budget_layout(record, max_cells, max_rows)?;
+    let layout_s = t_layout.elapsed().as_secs_f64();
+    let t_fed = Instant::now();
+    let run = self.0.backend.prove_incremental_fed(
+      record, entry, args, output, &layout, retention, verify, feed,
+    )?;
+    let fed_s = t_fed.elapsed().as_secs_f64();
+    if std::env::var_os("MULTI_STARK_PHASE_TIMERS").is_some() {
+      eprintln!(
+        "[v7/wrap] layout={:.3}s fed={:.3}s max_cells={} shards={}",
+        layout_s,
+        fed_s,
+        max_cells,
+        run.proof.proofs.len(),
+      );
+    }
+    Ok(run)
+  }
+
+  /// Prove an executed [`Execution`] incrementally using cell-bounded trace
+  /// shards (at most [`configured_v7_shard_max_cells_for_device`] committed
+  /// cells and `max_rows` rows per circuit), [`V7Retention`] (`Retain` /
+  /// `Drop` / `DropAll`), and optional [`ShardFeed`] producer pipelining.
   #[allow(clippy::too_many_arguments)]
   pub fn prove_record_streamed(
     &self,
@@ -535,25 +768,10 @@ impl V7System {
     feed: Option<&ShardFeed>,
     verify: bool,
   ) -> Result<V7StreamedProven, String> {
-    let mut max_cells = configured_v7_shard_max_cells()?;
-    if std::env::var("IX_V7_SHARD_MAX_CELLS")
-      .ok()
-      .is_none_or(|raw| raw.trim().is_empty())
-      && self.0.parameters.log_blowup > 3
-    {
-      // Keep peak LDE VRAM constant when blowup doubles (`lb = 4` -> 16x vs `lb = 3` -> 8x).
-      let shift = self.0.parameters.log_blowup - 3;
-      max_cells = (max_cells >> shift).max(1);
-    }
-    let t_layout = Instant::now();
-    let layout =
-      self.0.backend.cell_budget_layout(record, max_cells, max_rows)?;
-    let layout_s = t_layout.elapsed().as_secs_f64();
-    let t_fed = Instant::now();
-    let run = self.0.backend.prove_incremental_fed(
-      record, entry, args, output, &layout, retention, verify, feed,
+    let run = self.prove_record_streamed_batch(
+      record, entry, args, output, None, None, max_rows, retention, feed,
+      verify,
     )?;
-    let fed_s = t_fed.elapsed().as_secs_f64();
     let witness_ms = run.trace_seconds * 1_000.0;
     let prove_ms = run.proving_seconds * 1_000.0;
     let t_clone = Instant::now();
@@ -564,10 +782,7 @@ impl V7System {
       .finish_v7_proven(entry, args, output, proof, witness_ms, prove_ms)?;
     let fin_s = t_fin.elapsed().as_secs_f64();
     if std::env::var_os("MULTI_STARK_PHASE_TIMERS").is_some() {
-      eprintln!(
-        "[v7/wrap] layout={:.3}s fed={:.3}s clone={:.3}s finish={:.3}s",
-        layout_s, fed_s, clone_s, fin_s,
-      );
+      eprintln!("[v7/wrap] clone={:.3}s finish={:.3}s", clone_s, fin_s);
     }
     Ok(V7StreamedProven { proven, run })
   }
@@ -2165,6 +2380,92 @@ mod tests {
       }
       eprintln!("[v7-e2e] dumped live artifacts to {dump_dir}");
     }
+  }
+
+  #[test]
+  fn v7_param_presets_and_high_vram_auto_sizing() {
+    assert_eq!(DEFAULT_E2E_V7_PARAMETERS, V7Parameters::INNER_ARITY16_DEFAULT);
+    assert_eq!(parse_v7_arity("2").unwrap(), V7Parameters::INNER_DEFAULT);
+    assert_eq!(parse_v7_arity("binary").unwrap(), V7Parameters::INNER_DEFAULT);
+    assert_eq!(
+      parse_v7_arity("8").unwrap(),
+      V7Parameters::INNER_HIGH_ARITY_DEFAULT
+    );
+    assert_eq!(
+      parse_v7_arity("16").unwrap(),
+      V7Parameters::INNER_ARITY16_DEFAULT
+    );
+    assert!(parse_v7_arity("4").is_err());
+    assert!(parse_v7_arity("32").is_err());
+
+    assert_eq!(parse_v7_params("inner").unwrap(), V7Parameters::INNER_DEFAULT);
+    assert_eq!(parse_v7_params("arity2").unwrap(), V7Parameters::INNER_DEFAULT);
+    assert_eq!(
+      parse_v7_params("arity8").unwrap(),
+      V7Parameters::INNER_HIGH_ARITY_DEFAULT
+    );
+    assert_eq!(
+      parse_v7_params("arity16").unwrap(),
+      V7Parameters::INNER_ARITY16_DEFAULT
+    );
+    assert_eq!(
+      parse_v7_params("contractive").unwrap(),
+      V7Parameters::INNER_ARITY16_DEFAULT
+    );
+    assert_eq!(parse_v7_params("lb4").unwrap(), V7Parameters::INNER_LB4_DEFAULT);
+    assert_eq!(parse_v7_params("ep1").unwrap(), V7Parameters::EP1_DEFAULT);
+    assert!(parse_v7_params("bogus").is_err());
+
+    assert!(v7_params_label(V7Parameters::INNER_ARITY16_DEFAULT).contains("mla=4"));
+    assert!(v7_params_label(V7Parameters::INNER_HIGH_ARITY_DEFAULT).contains("mla=3"));
+    assert!(v7_params_label(V7Parameters::INNER_DEFAULT).contains("mla=1"));
+
+    let gib = 1u64 << 30;
+    // CPU auto-sizing stays bounded by DEFAULT_V7_SHARD_MAX_CELLS and host RAM.
+    assert_eq!(
+      default_v7_shard_max_cells_for_resources(None, 3, None),
+      DEFAULT_V7_SHARD_MAX_CELLS
+    );
+    assert_eq!(
+      default_v7_shard_max_cells_for_resources(None, 4, None),
+      DEFAULT_V7_SHARD_MAX_CELLS / 2
+    );
+    assert_eq!(
+      default_v7_shard_max_cells_for_resources(None, 3, Some(32 * gib)),
+      (16 * gib) / 64
+    );
+
+    // GPU tier scaling: 80 GiB H100, 96 GiB Blackwell, 141 GiB H200, 192 GiB B200.
+    assert_eq!(
+      default_v7_shard_max_cells_for_resources(Some(80 * gib), 3, Some(240 * gib)),
+      LARGE_VRAM_V7_SHARD_MAX_CELLS
+    );
+    assert_eq!(
+      default_v7_shard_max_cells_for_resources(Some(96 * gib), 3, Some(240 * gib)),
+      BLACKWELL_V7_SHARD_MAX_CELLS
+    );
+    assert_eq!(
+      default_v7_shard_max_cells_for_resources(Some(96 * gib), 4, Some(240 * gib)),
+      BLACKWELL_V7_SHARD_MAX_CELLS / 2
+    );
+    assert_eq!(
+      default_v7_shard_max_cells_for_resources(Some(141 * gib), 3, Some(240 * gib)),
+      H200_V7_SHARD_MAX_CELLS
+    );
+    assert_eq!(
+      default_v7_shard_max_cells_for_resources(Some(192 * gib), 3, Some(240 * gib)),
+      B200_V7_SHARD_MAX_CELLS
+    );
+
+    // Tight host `--max-ram` caps GPU shard cells safely below Blackwell ceiling.
+    assert_eq!(
+      default_v7_shard_max_cells_for_resources(Some(96 * gib), 3, Some(48 * gib)),
+      LARGE_VRAM_V7_SHARD_MAX_CELLS
+    );
+    assert_eq!(
+      default_v7_shard_max_cells_for_resources(Some(96 * gib), 3, Some(16 * gib)),
+      (16 * gib) / 32
+    );
   }
 
   fn hex_bytes(bytes: &[u8]) -> String {
