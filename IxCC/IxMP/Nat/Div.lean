@@ -41,16 +41,20 @@ def divModCore (a b : Array UInt64) : Array UInt64 :=
   if h : 2 ≤ b.size then
     let t := b[b.size - 1]
     let s := IxMP.Word.clz t
-    let sh := 63 - s
-    let t2 := b[b.size - 2]
-    let lo := (t2 >>> 1) >>> sh
-    let v := (t <<< s) + lo
-    Mpn.divLoop (Mpn.lshiftPush a s) (Mpn.lshiftPush b s).pop (Mpn.recip v) (a.size + 1 - b.size)
+    if s = 0 then
+      Mpn.divLoop (a.push s) b (Mpn.recip t) (a.size + 1 - b.size)
+    else
+      let sh := 63 - s
+      let t2 := b[b.size - 2]
+      let lo := (t2 >>> 1) >>> sh
+      let v := (t <<< s) + lo
+      Mpn.divLoop (Mpn.lshiftPush a s) (Mpn.lshiftPush b s).pop (Mpn.recip v) (a.size + 1 - b.size)
   else a
 
 /-- The limbs of `a / b` (not normalized), for canonical `a`, `b` with `2 ≤ b.size ≤ a.size`. -/
 def divLimbsN (a b : Array UInt64) : Array UInt64 :=
-  appendFrom (Array.emptyWithCapacity (a.size + 1 - b.size)) (divModCore a b) b.size
+  let w := divModCore a b
+  w.extract b.size w.size
 
 /-- The limbs of `a % b` (not normalized), for canonical `a`, `b` with `2 ≤ b.size ≤ a.size`. -/
 def modLimbsN (a b : Array UInt64) : Array UInt64 :=
@@ -168,7 +172,7 @@ structure QR where
 
 /-- The divisor size (in limbs) from which division dispatches to Burnikel-Ziegler `divModFast`.
 Every value is correct. -/
-def bzThreshold : Nat := 192
+def bzThreshold : Nat := 96
 
 /-- Minimum quotient limb count (`x.limbs.size - y.limbs.size`) from which Burnikel-Ziegler is
 dispatched; short-quotient divisions (`qLen < bzMinQ`) run Knuth D `divModSchool` in `O(qLen · n)`
@@ -184,12 +188,11 @@ termination_by n - i
 
 /-- Low `m` limbs of `x` (`x % (2^64)^m`). -/
 def loNat (x : Natural) (m : Nat) : Natural :=
-  let len := min m x.limbs.size
-  ofLimbs (takeLimbsLoop (Array.emptyWithCapacity len) x.limbs 0 len)
+  ofLimbs (x.limbs.extract 0 (min m x.limbs.size))
 
 /-- Limbs of `x` from `m` upward (`x / (2^64)^m`). -/
 def hiNat (x : Natural) (m : Nat) : Natural :=
-  ofLimbs (appendFrom (Array.emptyWithCapacity (x.limbs.size - m)) x.limbs m)
+  ofLimbs (x.limbs.extract m x.limbs.size)
 
 /-- **`hi * (2^64)^m + lo`** in one linear pass when `lo.limbs.size ≤ m`, using computed zero
 limbs (`zeroPush`, rule R5). -/
@@ -216,7 +219,7 @@ def divModSchool (x y : Natural) : QR :=
   else if x.limbs.size = 2 then ⟨div22 x y, mod22 x y⟩
   else
     let w := divModCore x.limbs y.limbs
-    let q := appendFrom (Array.emptyWithCapacity (x.limbs.size + 1 - y.limbs.size)) w y.limbs.size
+    let q := w.extract y.limbs.size w.size
     let t := y.limbs[y.limbs.size - 1]'(by omega)
     let s := IxMP.Word.clz t
     let r := Mpn.rshiftPush (popTo w y.limbs.size) s
@@ -313,7 +316,7 @@ def divMod (x y : Natural) : Natural × Natural :=
     (res.q, res.r)
   else
     let w := divModCore x.limbs y.limbs
-    let q := appendFrom (Array.emptyWithCapacity (x.limbs.size + 1 - y.limbs.size)) w y.limbs.size
+    let q := w.extract y.limbs.size w.size
     let t := y.limbs[y.limbs.size - 1]'(by omega)
     let s := IxMP.Word.clz t
     let r := Mpn.rshiftPush (popTo w y.limbs.size) s

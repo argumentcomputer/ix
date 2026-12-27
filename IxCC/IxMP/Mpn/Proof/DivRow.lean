@@ -104,6 +104,18 @@ theorem subMulRowFast_eq_loop (a : Array UInt64) (j : Nat) (m : UInt64) :
     have hin : i < a.size := by omega
     have hdi : j + i < dst.size := by omega
     rw [subMulRowFast, hk, subMulRowFastFuel, dite_eq_left hin, subMulRowLoop, dite_eq_left hin, dite_eq_left hdi]
+    dsimp only
+    have hco : ∀ a k : UInt64, k.toNat ≤ 1 → IxMP.Word.addCarryLo a 0 k = a + k := by
+      intro a' k' hk'
+      apply UInt64.toNat_inj.mp
+      have h1 := IxMP.Word.addCarryLo_toNat a' 0 k'
+      have hco' : carryOf k'.toNat = k'.toNat := by
+        unfold carryOf
+        by_cases hz : k'.toNat = 0
+        · rw [hz, ite_eq_left rfl]
+        · rw [ite_eq_right hz]; omega
+      rw [h1, UInt64.toNat_zero, Nat.add_zero, hco', UInt64.toNat_add]
+    rw [hco _ _ (IxMP.Word.addCarryOut_le_one ..), hco _ _ (IxMP.Word.subBorrowOut_le_one ..)]
     have hrec := subMulRowFast_eq_loop a j m k
       (dst.set (j + i) (IxMP.Word.subBorrowLo (dst[j + i]'hdi) (IxMP.Word.addCarryLo (IxMP.Word.mulWideLo (a[i]'hin) m) c 0) 0) hdi)
       (i + 1)
@@ -113,11 +125,129 @@ theorem subMulRowFast_eq_loop (a : Array UInt64) (j : Nat) (m : UInt64) :
     rw [subMulRowFast, show a.size - (i + 1) = k by omega] at hrec
     exact hrec
 
+private theorem smr_addCarryLo_zero (a k : UInt64) (hk : k.toNat ≤ 1) :
+    IxMP.Word.addCarryLo a 0 k = a + k := by
+  apply UInt64.toNat_inj.mp
+  have h1 := IxMP.Word.addCarryLo_toNat a 0 k
+  have hco : carryOf k.toNat = k.toNat := by
+    unfold carryOf
+    by_cases hz : k.toNat = 0
+    · rw [hz, ite_eq_left rfl]
+    · rw [ite_eq_right hz]; omega
+  rw [h1, UInt64.toNat_zero, Nat.add_zero, hco, UInt64.toNat_add]
+
+private theorem subMulRowLoop_step_fast (dst : Array UInt64) (j : Nat) (a : Array UInt64)
+    (m : UInt64) (i : Nat) (c : UInt64) (hin : i < a.size) (hk : j + i < dst.size) :
+    subMulRowLoop dst j a m i c =
+      let d := dst[j + i]'hk
+      let x := a[i]'hin
+      let hw := IxMP.Word.mulWideHi x m
+      let lw := IxMP.Word.mulWideLo x m
+      let t := IxMP.Word.addCarryLo lw c 0
+      let k1 := IxMP.Word.addCarryOut lw c 0
+      let h1 := IxMP.Word.addCarryLo hw 0 k1
+      let r := IxMP.Word.subBorrowLo d t 0
+      let k2 := IxMP.Word.subBorrowOut d t 0
+      let c' := IxMP.Word.addCarryLo h1 0 k2
+      subMulRowLoop (dst.set (j + i) r hk) j a m (i + 1) c' := by
+  conv => lhs; rw [subMulRowLoop, dite_eq_left hin, dite_eq_left hk]
+  dsimp only
+  rw [smr_addCarryLo_zero _ _ (IxMP.Word.addCarryOut_le_one ..),
+    smr_addCarryLo_zero _ _ (IxMP.Word.subBorrowOut_le_one ..)]
+
+private theorem subMulRowLoop_chain (dst dst' : Array UInt64) (j : Nat) (a : Array UInt64)
+    (m : UInt64) (i p : Nat) (c c' : UInt64) (res : Array UInt64)
+    (hin : i < a.size) (hp : p = j + i) (hk : p < dst.size)
+    (hdst : dst' = dst.set p (IxMP.Word.subBorrowLo (dst[p]'hk)
+      (IxMP.Word.addCarryLo (IxMP.Word.mulWideLo (a[i]'hin) m) c 0) 0) hk)
+    (hc : c' = IxMP.Word.addCarryLo (IxMP.Word.addCarryLo (IxMP.Word.mulWideHi (a[i]'hin) m) 0
+      (IxMP.Word.addCarryOut (IxMP.Word.mulWideLo (a[i]'hin) m) c 0)) 0
+      (IxMP.Word.subBorrowOut (dst[p]'hk)
+        (IxMP.Word.addCarryLo (IxMP.Word.mulWideLo (a[i]'hin) m) c 0) 0))
+    (hnext : res = subMulRowLoop dst' j a m (i + 1) c') :
+    res = subMulRowLoop dst j a m i c := by
+  subst hp
+  rw [hnext, hdst, hc, subMulRowLoop_step_fast dst j a m i c hin hk]
+
+private theorem subMulRowFast4Fuel_eq_loop (a : Array UInt64) (j : Nat) (m : UInt64) :
+    ∀ (fuel : Nat) (dst : Array UInt64) (i : Nat) (c : UInt64)
+      (hd : j + a.size < dst.size) (ha : a.size ≤ a.size),
+      i ≤ a.size →
+      subMulRowFast4Fuel dst j a a.size m hd ha i c fuel = subMulRowLoop dst j a m i c
+  | 0, dst, i, c, hd, ha, hi =>
+    subMulRowFast_eq_loop a j m (a.size - i) dst i c hd ha rfl hi
+  | fuel + 1, dst, i, c, hd, ha, hi => by
+    rw [subMulRowFast4Fuel]
+    by_cases h4 : i + 3 < a.size
+    · rw [dite_eq_left h4]
+      let p0 := j + i
+      let hd0 : p0 < dst.size := by omega
+      let ha0 : i < a.size := by omega
+      let d0 := dst[p0]'hd0
+      let x0 := a[i]'ha0
+      let t0 := IxMP.Word.addCarryLo (IxMP.Word.mulWideLo x0 m) c 0
+      let r0 := IxMP.Word.subBorrowLo d0 t0 0
+      let c1 := IxMP.Word.addCarryLo (IxMP.Word.addCarryLo (IxMP.Word.mulWideHi x0 m) 0
+        (IxMP.Word.addCarryOut (IxMP.Word.mulWideLo x0 m) c 0)) 0
+        (IxMP.Word.subBorrowOut d0 t0 0)
+      let dst1 := dst.set p0 r0 hd0
+      have hs1 : dst1.size = dst.size := Array.size_set ..
+      let p1 := p0 + 1
+      let i1 := i + 1
+      let hd1 : p1 < dst1.size := by rw [hs1]; omega
+      let ha1 : i1 < a.size := by omega
+      let d1 := dst1[p1]'hd1
+      let x1 := a[i1]'ha1
+      let t1 := IxMP.Word.addCarryLo (IxMP.Word.mulWideLo x1 m) c1 0
+      let r1 := IxMP.Word.subBorrowLo d1 t1 0
+      let c2 := IxMP.Word.addCarryLo (IxMP.Word.addCarryLo (IxMP.Word.mulWideHi x1 m) 0
+        (IxMP.Word.addCarryOut (IxMP.Word.mulWideLo x1 m) c1 0)) 0
+        (IxMP.Word.subBorrowOut d1 t1 0)
+      let dst2 := dst1.set p1 r1 hd1
+      have hs2 : dst2.size = dst.size := by rw [Array.size_set, hs1]
+      let p2 := p1 + 1
+      let i2 := i1 + 1
+      let hd2 : p2 < dst2.size := by rw [hs2]; omega
+      let ha2 : i2 < a.size := by omega
+      let d2 := dst2[p2]'hd2
+      let x2 := a[i2]'ha2
+      let t2 := IxMP.Word.addCarryLo (IxMP.Word.mulWideLo x2 m) c2 0
+      let r2 := IxMP.Word.subBorrowLo d2 t2 0
+      let c3 := IxMP.Word.addCarryLo (IxMP.Word.addCarryLo (IxMP.Word.mulWideHi x2 m) 0
+        (IxMP.Word.addCarryOut (IxMP.Word.mulWideLo x2 m) c2 0)) 0
+        (IxMP.Word.subBorrowOut d2 t2 0)
+      let dst3 := dst2.set p2 r2 hd2
+      have hs3 : dst3.size = dst.size := by rw [Array.size_set, hs2]
+      let p3 := p2 + 1
+      let i3 := i2 + 1
+      let hd3 : p3 < dst3.size := by rw [hs3]; omega
+      let ha3 : i3 < a.size := by omega
+      let d3 := dst3[p3]'hd3
+      let x3 := a[i3]'ha3
+      let t3 := IxMP.Word.addCarryLo (IxMP.Word.mulWideLo x3 m) c3 0
+      let r3 := IxMP.Word.subBorrowLo d3 t3 0
+      let c4 := IxMP.Word.addCarryLo (IxMP.Word.addCarryLo (IxMP.Word.mulWideHi x3 m) 0
+        (IxMP.Word.addCarryOut (IxMP.Word.mulWideLo x3 m) c3 0)) 0
+        (IxMP.Word.subBorrowOut d3 t3 0)
+      let dst4 := dst3.set p3 r3 hd3
+      have hs4 : dst4.size = dst.size := by rw [Array.size_set, hs3]
+      have hd4 : j + a.size < dst4.size := by rw [hs4]; exact hd
+      change subMulRowFast4Fuel dst4 j a a.size m hd4 ha (i3 + 1) c4 fuel =
+        subMulRowLoop dst j a m i c
+      exact
+        subMulRowLoop_chain dst dst1 j a m i p0 c c1 _ ha0 rfl hd0 rfl rfl <|
+        subMulRowLoop_chain dst1 dst2 j a m i1 p1 c1 c2 _ ha1 (by omega) hd1 rfl rfl <|
+        subMulRowLoop_chain dst2 dst3 j a m i2 p2 c2 c3 _ ha2 (by omega) hd2 rfl rfl <|
+        subMulRowLoop_chain dst3 dst4 j a m i3 p3 c3 c4 _ ha3 (by omega) hd3 rfl rfl <|
+        subMulRowFast4Fuel_eq_loop a j m fuel dst4 (i3 + 1) c4 hd4 ha (by omega)
+    · rw [dite_eq_right h4]
+      exact subMulRowFast_eq_loop a j m (a.size - i) dst i c hd ha rfl hi
+
 theorem subMulRow_eq_loop (dst : Array UInt64) (j : Nat) (a : Array UInt64) (m : UInt64)
     (h : j + a.size < dst.size) :
     subMulRow dst j a m = subMulRowLoop dst j a m 0 0 := by
   rw [subMulRow, dite_eq_left h]
-  exact subMulRowFast_eq_loop a j m a.size dst 0 0 h (Nat.le_refl _) (Nat.sub_zero _) (Nat.zero_le _)
+  exact subMulRowFast4Fuel_eq_loop a j m a.size dst 0 0 h (Nat.le_refl _) (Nat.zero_le _)
 
 /-- **`subMulRow` is a multiply-subtract.** The result has the size of `dst`; outside
 `dst[j, j + a.size + 1)` it agrees with `dst`; and with the borrow limb `β = dst'[j + a.size]`,

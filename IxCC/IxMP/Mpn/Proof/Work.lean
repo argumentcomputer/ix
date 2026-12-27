@@ -597,13 +597,97 @@ theorem addInWFast_eq_loop (d b e f : Nat) :
     rw [addInWFast, show e - b - (i + 1) = k by somega] at hrec
     simpa only [Nat.add_assoc] using hrec
 
+private theorem addInWFast4Fuel_eq_loop (d b e f : Nat)
+    (hdisj : d = b ∨ d + (e - b) ≤ b ∨ b + (e - b) ≤ d) :
+    ∀ (fuel : Nat) (w : Array UInt64) (i : Nat) (c : UInt64)
+      (hd : d + (e - b) ≤ w.size) (hb : b + (e - b) ≤ w.size),
+      i ≤ e - b →
+      addInWFast4Fuel w d b (e - b) f hd hb i c fuel = addInWLoop w (d + i) (b + i) e f c
+  | 0, w, i, c, hd, hb, hi => by
+    rw [addInWFast4Fuel]
+    exact addInWFast_eq_loop d b e f ((e - b) - i) w i c hd hb rfl hi
+  | fuel + 1, w, i, c, hd, hb, hi => by
+    rw [addInWFast4Fuel]
+    by_cases h4 : i + 3 < e - b
+    · rw [dite_eq_left h4]
+      dsimp only
+      have hne01 : b + i + 1 ≠ d + i := by rcases hdisj with rfl | h | h <;> omega
+      have hne02 : b + i + 2 ≠ d + i := by rcases hdisj with rfl | h | h <;> omega
+      have hne12 : b + i + 2 ≠ d + i + 1 := by rcases hdisj with rfl | h | h <;> omega
+      have hne03 : b + i + 3 ≠ d + i := by rcases hdisj with rfl | h | h <;> omega
+      have hne13 : b + i + 3 ≠ d + i + 1 := by rcases hdisj with rfl | h | h <;> omega
+      have hne23 : b + i + 3 ≠ d + i + 2 := by rcases hdisj with rfl | h | h <;> omega
+      have hget : ∀ (arr : Array UInt64) (p q : Nat) (v : UInt64) (hp : p < arr.size)
+          (hq : q < (arr.set p v hp).size), q ≠ p →
+          (arr.set p v hp)[q]'hq = arr[q]'(by rw [Array.size_set] at hq; exact hq) := by
+        intro arr p q v hp hq hne
+        exact Array.getElem_set_ne hp (by rw [Array.size_set] at hq; exact hq) (Ne.symm hne)
+      let r0 := IxMP.Word.addCarryLo (w[d + i]'(by omega)) (w[b + i]'(by omega)) c
+      let c1 := IxMP.Word.addCarryOut (w[d + i]'(by omega)) (w[b + i]'(by omega)) c
+      let r1 := IxMP.Word.addCarryLo (w[d + i + 1]'(by omega)) (w[b + i + 1]'(by omega)) c1
+      let c2 := IxMP.Word.addCarryOut (w[d + i + 1]'(by omega)) (w[b + i + 1]'(by omega)) c1
+      let r2 := IxMP.Word.addCarryLo (w[d + i + 2]'(by omega)) (w[b + i + 2]'(by omega)) c2
+      let c3 := IxMP.Word.addCarryOut (w[d + i + 2]'(by omega)) (w[b + i + 2]'(by omega)) c2
+      let r3 := IxMP.Word.addCarryLo (w[d + i + 3]'(by omega)) (w[b + i + 3]'(by omega)) c3
+      let c4 := IxMP.Word.addCarryOut (w[d + i + 3]'(by omega)) (w[b + i + 3]'(by omega)) c3
+      let w1 := w.set (d + i) r0 (by omega)
+      let w2 := w1.set (d + i + 1) r1 (by dsimp only [w1]; rw [Array.size_set]; omega)
+      let w3 := w2.set (d + i + 2) r2 (by dsimp only [w2, w1]; rw [Array.size_set, Array.size_set]; omega)
+      let w4 := w3.set (d + i + 3) r3 (by dsimp only [w3, w2, w1]; rw [Array.size_set, Array.size_set, Array.size_set]; omega)
+      have hs1 : w1.size = w.size := Array.size_set ..
+      have hs2 : w2.size = w.size := by dsimp only [w2]; rw [Array.size_set, hs1]
+      have hs3 : w3.size = w.size := by dsimp only [w3]; rw [Array.size_set, hs2]
+      have hx1 : w1[d + i + 1]'(by omega) = w[d + i + 1]'(by omega) := hget w (d + i) (d + i + 1) r0 _ _ (by omega)
+      have hy1 : w1[b + i + 1]'(by omega) = w[b + i + 1]'(by omega) := hget w (d + i) (b + i + 1) r0 _ _ hne01
+      have hx2 : w2[d + i + 2]'(by omega) = w[d + i + 2]'(by omega) :=
+        (hget w1 (d + i + 1) (d + i + 2) r1 _ _ (by omega)).trans (hget w (d + i) (d + i + 2) r0 _ _ (by omega))
+      have hy2 : w2[b + i + 2]'(by omega) = w[b + i + 2]'(by omega) :=
+        (hget w1 (d + i + 1) (b + i + 2) r1 _ _ hne12).trans (hget w (d + i) (b + i + 2) r0 _ _ hne02)
+      have hx3 : w3[d + i + 3]'(by omega) = w[d + i + 3]'(by omega) :=
+        (hget w2 (d + i + 2) (d + i + 3) r2 _ _ (by omega)).trans
+          ((hget w1 (d + i + 1) (d + i + 3) r1 _ _ (by omega)).trans (hget w (d + i) (d + i + 3) r0 _ _ (by omega)))
+      have hy3 : w3[b + i + 3]'(by omega) = w[b + i + 3]'(by omega) :=
+        (hget w2 (d + i + 2) (b + i + 3) r2 _ _ hne23).trans
+          ((hget w1 (d + i + 1) (b + i + 3) r1 _ _ hne13).trans (hget w (d + i) (b + i + 3) r0 _ _ hne03))
+      have hstep0 : addInWLoop w (d + i) (b + i) e f c = addInWLoop w1 (d + i + 1) (b + i + 1) e f c1 := by
+        conv => lhs; rw [addInWLoop, ite_eq_left (by omega : b + i < e),
+          dite_eq_left (by omega : d + i < w.size), dite_eq_left (by omega : b + i < w.size)]
+      have hstep1 : addInWLoop w1 (d + i + 1) (b + i + 1) e f c1 = addInWLoop w2 (d + i + 2) (b + i + 2) e f c2 := by
+        conv => lhs; rw [addInWLoop, ite_eq_left (by omega : b + i + 1 < e),
+          dite_eq_left (by omega : d + i + 1 < w1.size), dite_eq_left (by omega : b + i + 1 < w1.size)]
+        dsimp only; rw [hx1, hy1]
+      have hstep2 : addInWLoop w2 (d + i + 2) (b + i + 2) e f c2 = addInWLoop w3 (d + i + 3) (b + i + 3) e f c3 := by
+        conv => lhs; rw [addInWLoop, ite_eq_left (by omega : b + i + 2 < e),
+          dite_eq_left (by omega : d + i + 2 < w2.size), dite_eq_left (by omega : b + i + 2 < w2.size)]
+        dsimp only; rw [hx2, hy2]
+      have hstep3 : addInWLoop w3 (d + i + 3) (b + i + 3) e f c3 = addInWLoop w4 (d + (i + 4)) (b + (i + 4)) e f c4 := by
+        conv => lhs; rw [addInWLoop, ite_eq_left (by omega : b + i + 3 < e),
+          dite_eq_left (by omega : d + i + 3 < w3.size), dite_eq_left (by omega : b + i + 3 < w3.size)]
+        dsimp only; rw [hx3, hy3, show d + i + 3 + 1 = d + (i + 4) by omega, show b + i + 3 + 1 = b + (i + 4) by omega]
+      rw [hstep0, hstep1, hstep2, hstep3]
+      exact addInWFast4Fuel_eq_loop d b e f hdisj fuel w4 (i + 4) c4
+        (by dsimp only [w4]; rw [Array.size_set, hs3]; exact hd)
+        (by dsimp only [w4]; rw [Array.size_set, hs3]; exact hb)
+        (by omega)
+    · rw [dite_eq_right h4]
+      exact addInWFast_eq_loop d b e f ((e - b) - i) w i c hd hb rfl hi
+
 theorem addInW_eq_loop (w : Array UInt64) (d b e f : Nat) (c : UInt64) :
     addInW w d b e f c = addInWLoop w d b e f c := by
   unfold addInW
   dsimp only
   split
   · split
-    · exact addInWFast_eq_loop d b e f (e - b) w 0 c ‹_› ‹_› (Nat.sub_zero _) (Nat.zero_le _)
+    · split
+      · rename_i hd hb hdisj
+        have hdisj' : d = b ∨ d + (e - b) ≤ b ∨ b + (e - b) ≤ d := by
+          simp only [Bool.or_eq_true, decide_eq_true_eq] at hdisj
+          rcases hdisj with (h | h) | h
+          · exact Or.inl h
+          · exact Or.inr (Or.inl h)
+          · exact Or.inr (Or.inr h)
+        exact addInWFast4Fuel_eq_loop d b e f hdisj' (e - b) w 0 c hd hb (Nat.zero_le _)
+      · exact addInWFast_eq_loop d b e f (e - b) w 0 c ‹_› ‹_› (Nat.sub_zero _) (Nat.zero_le _)
     · rfl
   · rfl
 
@@ -723,13 +807,97 @@ theorem subInWFast_eq_loop (d b e f : Nat) :
     rw [subInWFast, show e - b - (i + 1) = k by somega] at hrec
     simpa only [Nat.add_assoc] using hrec
 
+private theorem subInWFast4Fuel_eq_loop (d b e f : Nat)
+    (hdisj : d = b ∨ d + (e - b) ≤ b ∨ b + (e - b) ≤ d) :
+    ∀ (fuel : Nat) (w : Array UInt64) (i : Nat) (c : UInt64)
+      (hd : d + (e - b) ≤ w.size) (hb : b + (e - b) ≤ w.size),
+      i ≤ e - b →
+      subInWFast4Fuel w d b (e - b) f hd hb i c fuel = subInWLoop w (d + i) (b + i) e f c
+  | 0, w, i, c, hd, hb, hi => by
+    rw [subInWFast4Fuel]
+    exact subInWFast_eq_loop d b e f ((e - b) - i) w i c hd hb rfl hi
+  | fuel + 1, w, i, c, hd, hb, hi => by
+    rw [subInWFast4Fuel]
+    by_cases h4 : i + 3 < e - b
+    · rw [dite_eq_left h4]
+      dsimp only
+      have hne01 : b + i + 1 ≠ d + i := by rcases hdisj with rfl | h | h <;> omega
+      have hne02 : b + i + 2 ≠ d + i := by rcases hdisj with rfl | h | h <;> omega
+      have hne12 : b + i + 2 ≠ d + i + 1 := by rcases hdisj with rfl | h | h <;> omega
+      have hne03 : b + i + 3 ≠ d + i := by rcases hdisj with rfl | h | h <;> omega
+      have hne13 : b + i + 3 ≠ d + i + 1 := by rcases hdisj with rfl | h | h <;> omega
+      have hne23 : b + i + 3 ≠ d + i + 2 := by rcases hdisj with rfl | h | h <;> omega
+      have hget : ∀ (arr : Array UInt64) (p q : Nat) (v : UInt64) (hp : p < arr.size)
+          (hq : q < (arr.set p v hp).size), q ≠ p →
+          (arr.set p v hp)[q]'hq = arr[q]'(by rw [Array.size_set] at hq; exact hq) := by
+        intro arr p q v hp hq hne
+        exact Array.getElem_set_ne hp (by rw [Array.size_set] at hq; exact hq) (Ne.symm hne)
+      let r0 := IxMP.Word.subBorrowLo (w[d + i]'(by omega)) (w[b + i]'(by omega)) c
+      let c1 := IxMP.Word.subBorrowOut (w[d + i]'(by omega)) (w[b + i]'(by omega)) c
+      let r1 := IxMP.Word.subBorrowLo (w[d + i + 1]'(by omega)) (w[b + i + 1]'(by omega)) c1
+      let c2 := IxMP.Word.subBorrowOut (w[d + i + 1]'(by omega)) (w[b + i + 1]'(by omega)) c1
+      let r2 := IxMP.Word.subBorrowLo (w[d + i + 2]'(by omega)) (w[b + i + 2]'(by omega)) c2
+      let c3 := IxMP.Word.subBorrowOut (w[d + i + 2]'(by omega)) (w[b + i + 2]'(by omega)) c2
+      let r3 := IxMP.Word.subBorrowLo (w[d + i + 3]'(by omega)) (w[b + i + 3]'(by omega)) c3
+      let c4 := IxMP.Word.subBorrowOut (w[d + i + 3]'(by omega)) (w[b + i + 3]'(by omega)) c3
+      let w1 := w.set (d + i) r0 (by omega)
+      let w2 := w1.set (d + i + 1) r1 (by dsimp only [w1]; rw [Array.size_set]; omega)
+      let w3 := w2.set (d + i + 2) r2 (by dsimp only [w2, w1]; rw [Array.size_set, Array.size_set]; omega)
+      let w4 := w3.set (d + i + 3) r3 (by dsimp only [w3, w2, w1]; rw [Array.size_set, Array.size_set, Array.size_set]; omega)
+      have hs1 : w1.size = w.size := Array.size_set ..
+      have hs2 : w2.size = w.size := by dsimp only [w2]; rw [Array.size_set, hs1]
+      have hs3 : w3.size = w.size := by dsimp only [w3]; rw [Array.size_set, hs2]
+      have hx1 : w1[d + i + 1]'(by omega) = w[d + i + 1]'(by omega) := hget w (d + i) (d + i + 1) r0 _ _ (by omega)
+      have hy1 : w1[b + i + 1]'(by omega) = w[b + i + 1]'(by omega) := hget w (d + i) (b + i + 1) r0 _ _ hne01
+      have hx2 : w2[d + i + 2]'(by omega) = w[d + i + 2]'(by omega) :=
+        (hget w1 (d + i + 1) (d + i + 2) r1 _ _ (by omega)).trans (hget w (d + i) (d + i + 2) r0 _ _ (by omega))
+      have hy2 : w2[b + i + 2]'(by omega) = w[b + i + 2]'(by omega) :=
+        (hget w1 (d + i + 1) (b + i + 2) r1 _ _ hne12).trans (hget w (d + i) (b + i + 2) r0 _ _ hne02)
+      have hx3 : w3[d + i + 3]'(by omega) = w[d + i + 3]'(by omega) :=
+        (hget w2 (d + i + 2) (d + i + 3) r2 _ _ (by omega)).trans
+          ((hget w1 (d + i + 1) (d + i + 3) r1 _ _ (by omega)).trans (hget w (d + i) (d + i + 3) r0 _ _ (by omega)))
+      have hy3 : w3[b + i + 3]'(by omega) = w[b + i + 3]'(by omega) :=
+        (hget w2 (d + i + 2) (b + i + 3) r2 _ _ hne23).trans
+          ((hget w1 (d + i + 1) (b + i + 3) r1 _ _ hne13).trans (hget w (d + i) (b + i + 3) r0 _ _ hne03))
+      have hstep0 : subInWLoop w (d + i) (b + i) e f c = subInWLoop w1 (d + i + 1) (b + i + 1) e f c1 := by
+        conv => lhs; rw [subInWLoop, ite_eq_left (by omega : b + i < e),
+          dite_eq_left (by omega : d + i < w.size), dite_eq_left (by omega : b + i < w.size)]
+      have hstep1 : subInWLoop w1 (d + i + 1) (b + i + 1) e f c1 = subInWLoop w2 (d + i + 2) (b + i + 2) e f c2 := by
+        conv => lhs; rw [subInWLoop, ite_eq_left (by omega : b + i + 1 < e),
+          dite_eq_left (by omega : d + i + 1 < w1.size), dite_eq_left (by omega : b + i + 1 < w1.size)]
+        dsimp only; rw [hx1, hy1]
+      have hstep2 : subInWLoop w2 (d + i + 2) (b + i + 2) e f c2 = subInWLoop w3 (d + i + 3) (b + i + 3) e f c3 := by
+        conv => lhs; rw [subInWLoop, ite_eq_left (by omega : b + i + 2 < e),
+          dite_eq_left (by omega : d + i + 2 < w2.size), dite_eq_left (by omega : b + i + 2 < w2.size)]
+        dsimp only; rw [hx2, hy2]
+      have hstep3 : subInWLoop w3 (d + i + 3) (b + i + 3) e f c3 = subInWLoop w4 (d + (i + 4)) (b + (i + 4)) e f c4 := by
+        conv => lhs; rw [subInWLoop, ite_eq_left (by omega : b + i + 3 < e),
+          dite_eq_left (by omega : d + i + 3 < w3.size), dite_eq_left (by omega : b + i + 3 < w3.size)]
+        dsimp only; rw [hx3, hy3, show d + i + 3 + 1 = d + (i + 4) by omega, show b + i + 3 + 1 = b + (i + 4) by omega]
+      rw [hstep0, hstep1, hstep2, hstep3]
+      exact subInWFast4Fuel_eq_loop d b e f hdisj fuel w4 (i + 4) c4
+        (by dsimp only [w4]; rw [Array.size_set, hs3]; exact hd)
+        (by dsimp only [w4]; rw [Array.size_set, hs3]; exact hb)
+        (by omega)
+    · rw [dite_eq_right h4]
+      exact subInWFast_eq_loop d b e f ((e - b) - i) w i c hd hb rfl hi
+
 theorem subInW_eq_loop (w : Array UInt64) (d b e f : Nat) (c : UInt64) :
     subInW w d b e f c = subInWLoop w d b e f c := by
   unfold subInW
   dsimp only
   split
   · split
-    · exact subInWFast_eq_loop d b e f (e - b) w 0 c ‹_› ‹_› (Nat.sub_zero _) (Nat.zero_le _)
+    · split
+      · rename_i hd hb hdisj
+        have hdisj' : d = b ∨ d + (e - b) ≤ b ∨ b + (e - b) ≤ d := by
+          simp only [Bool.or_eq_true, decide_eq_true_eq] at hdisj
+          rcases hdisj with (h | h) | h
+          · exact Or.inl h
+          · exact Or.inr (Or.inl h)
+          · exact Or.inr (Or.inr h)
+        exact subInWFast4Fuel_eq_loop d b e f hdisj' (e - b) w 0 c hd hb (Nat.zero_le _)
+      · exact subInWFast_eq_loop d b e f (e - b) w 0 c ‹_› ‹_› (Nat.sub_zero _) (Nat.zero_le _)
     · rfl
   · rfl
 
@@ -1047,6 +1215,17 @@ theorem absDiffW_spec (w : Array UInt64) (d a na b nb : Nat) (lt : Bool) (hle : 
 
 /-! ## Rows -/
 
+private theorem work_addCarryLo_zero (a k : UInt64) (hk : k.toNat ≤ 1) :
+    IxMP.Word.addCarryLo a 0 k = a + k := by
+  apply UInt64.toNat_inj.mp
+  have h1 := IxMP.Word.addCarryLo_toNat a 0 k
+  have hco : carryOf k.toNat = k.toNat := by
+    unfold carryOf
+    by_cases hz : k.toNat = 0
+    · rw [hz, ite_eq_left rfl]
+    · rw [ite_eq_right hz]; omega
+  rw [h1, UInt64.toNat_zero, Nat.add_zero, hco, UInt64.toNat_add]
+
 theorem mulRowWFast_eq_loop (d a e : Nat) (m : UInt64) :
     ∀ (k : Nat) (w : Array UInt64) (i : Nat) (c : UInt64)
       (hd : d + (e - a) < w.size) (ha : a + (e - a) ≤ w.size),
@@ -1065,6 +1244,7 @@ theorem mulRowWFast_eq_loop (d a e : Nat) (m : UInt64) :
     have hai : a + i < w.size := by somega
     rw [mulRowWFast, hk, mulRowWFastFuel, dite_eq_left hin, mulRowWLoop, ite_eq_left hae, dite_eq_left hdi, dite_eq_left hai]
     dsimp only
+    rw [work_addCarryLo_zero _ _ (IxMP.Word.addCarryOut_le_one ..)]
     rw [show d + i + 1 = d + (i + 1) by somega, show a + i + 1 = a + (i + 1) by somega]
     have hrec := mulRowWFast_eq_loop d a e m k
       (w.set (d + i) (IxMP.Word.addCarryLo (IxMP.Word.mulWideLo (w[a + i]'hai) m) c 0) hdi)
@@ -1074,13 +1254,60 @@ theorem mulRowWFast_eq_loop (d a e : Nat) (m : UInt64) :
     rw [mulRowWFast, show e - a - (i + 1) = k by somega] at hrec
     exact hrec
 
+private theorem workp_u32_add1 {x : UInt32} (h : x.toNat + 1 < 2 ^ 32) :
+    (x + 1).toNat = x.toNat + 1 := by
+  change (x.toNat + 1) % 2 ^ 32 = x.toNat + 1; exact Nat.mod_eq_of_lt h
+
+private theorem workp_u32_add2 {x : UInt32} (h : x.toNat + 2 < 2 ^ 32) :
+    (x + 2).toNat = x.toNat + 2 := by
+  change (x.toNat + 2) % 2 ^ 32 = x.toNat + 2; exact Nat.mod_eq_of_lt h
+
+private theorem workp_u32_ofNat {n : Nat} (h : n < 2 ^ 32) :
+    (UInt32.ofNat n).toNat = n := by
+  change n % 2 ^ 32 = n; exact Nat.mod_eq_of_lt h
+
+private theorem mulRowWFastU32_eq_loop (e : Nat) (m : UInt64) :
+    ∀ (rem : Nat) (w : Array UInt64) (d a : UInt32) (c : UInt64)
+      (hd : d.toNat + rem < w.size) (ha : a.toNat + rem ≤ w.size)
+      (hd32 : d.toNat + rem < 2 ^ 32) (ha32 : a.toNat + rem < 2 ^ 32),
+      e - a.toNat = rem →
+      mulRowWFastU32 w d a m c rem hd ha hd32 ha32 = mulRowWLoop w d.toNat a.toNat e m c
+  | 0, w, d, a, c, hd, _, _, _, hrem => by
+    have hna : ¬ a.toNat < e := by somega
+    have hd' : d.toNat < w.size := by somega
+    rw [mulRowWFastU32, mulRowWLoop, ite_eq_right hna, dite_eq_left hd']
+  | rem' + 1, w, d, a, c, hd, ha, hd32, ha32, hrem => by
+    have hae : a.toNat < e := by somega
+    have hd' : d.toNat < w.size := by somega
+    have ha' : a.toNat < w.size := by somega
+    rw [mulRowWFastU32, mulRowWLoop, ite_eq_left hae, dite_eq_left hd', dite_eq_left ha']
+    dsimp only
+    rw [work_addCarryLo_zero _ _ (IxMP.Word.addCarryOut_le_one ..)]
+    refine (mulRowWFastU32_eq_loop e m rem' _ (d + 1) (a + 1) _
+      (by rw [Array.size_set, workp_u32_add1 (by somega)]; somega)
+      (by rw [Array.size_set, workp_u32_add1 (by somega)]; somega)
+      (by rw [workp_u32_add1 (by somega)]; somega)
+      (by rw [workp_u32_add1 (by somega)]; somega)
+      (by rw [workp_u32_add1 (by somega)]; somega)).trans ?_
+    rw [workp_u32_add1 (by somega), workp_u32_add1 (by somega)]
+
 theorem mulRowW_eq_loop (w : Array UInt64) (d a e : Nat) (m c : UInt64) :
     mulRowW w d a e m c = mulRowWLoop w d a e m c := by
   unfold mulRowW
   dsimp only
   split
   · split
-    · exact mulRowWFast_eq_loop d a e m (e - a) w 0 c ‹_› ‹_› (Nat.sub_zero _) (Nat.zero_le _)
+    · split
+      · rename_i hd ha h32
+        refine (mulRowWFastU32_eq_loop e m (UInt32.ofNat (e - a)).toNat w
+          (UInt32.ofNat d) (UInt32.ofNat a) c
+          (by rw [workp_u32_ofNat (by somega), workp_u32_ofNat (by somega)]; exact hd)
+          (by rw [workp_u32_ofNat (by somega), workp_u32_ofNat (by somega)]; exact ha)
+          (by rw [workp_u32_ofNat (by somega), workp_u32_ofNat (by somega)]; exact h32.1)
+          (by rw [workp_u32_ofNat (by somega), workp_u32_ofNat (by somega)]; exact h32.2)
+          (by rw [workp_u32_ofNat (by somega), workp_u32_ofNat (by somega)])).trans ?_
+        rw [workp_u32_ofNat (by somega), workp_u32_ofNat (by somega)]
+      · exact mulRowWFast_eq_loop d a e m (e - a) w 0 c ‹_› ‹_› (Nat.sub_zero _) (Nat.zero_le _)
     · rfl
   · rfl
 
@@ -1157,6 +1384,8 @@ theorem addMulRowWFast_eq_loop (d a e : Nat) (m : UInt64) :
     rw [addMulRowWFast, hk, addMulRowWFastFuel, dite_eq_left hin, addMulRowWLoop, ite_eq_left hae, dite_eq_left hdi,
       dite_eq_left hai]
     dsimp only
+    rw [work_addCarryLo_zero _ _ (IxMP.Word.addCarryOut_le_one ..),
+      work_addCarryLo_zero _ _ (IxMP.Word.addCarryOut_le_one ..)]
     rw [show d + i + 1 = d + (i + 1) by somega, show a + i + 1 = a + (i + 1) by somega]
     have hrec := addMulRowWFast_eq_loop d a e m k
       (w.set (d + i) (IxMP.Word.addCarryLo (IxMP.Word.addCarryLo (IxMP.Word.mulWideLo (w[a + i]'hai) m) (w[d + i]'hdi) 0) c 0) hdi)
@@ -1167,13 +1396,49 @@ theorem addMulRowWFast_eq_loop (d a e : Nat) (m : UInt64) :
     rw [addMulRowWFast, show e - a - (i + 1) = k by somega] at hrec
     exact hrec
 
+private theorem addMulRowWFastU32_eq_loop (e : Nat) (m : UInt64) :
+    ∀ (rem : Nat) (w : Array UInt64) (d a : UInt32) (c : UInt64)
+      (hd : d.toNat + rem < w.size) (ha : a.toNat + rem ≤ w.size)
+      (hd32 : d.toNat + rem < 2 ^ 32) (ha32 : a.toNat + rem < 2 ^ 32),
+      e - a.toNat = rem →
+      addMulRowWFastU32 w d a m c rem hd ha hd32 ha32 = addMulRowWLoop w d.toNat a.toNat e m c
+  | 0, w, d, a, c, hd, _, _, _, hrem => by
+    have hna : ¬ a.toNat < e := by somega
+    have hd' : d.toNat < w.size := by somega
+    rw [addMulRowWFastU32, addMulRowWLoop, ite_eq_right hna, dite_eq_left hd']
+  | rem' + 1, w, d, a, c, hd, ha, hd32, ha32, hrem => by
+    have hae : a.toNat < e := by somega
+    have hd' : d.toNat < w.size := by somega
+    have ha' : a.toNat < w.size := by somega
+    rw [addMulRowWFastU32, addMulRowWLoop, ite_eq_left hae, dite_eq_left hd', dite_eq_left ha']
+    dsimp only
+    rw [work_addCarryLo_zero _ _ (IxMP.Word.addCarryOut_le_one ..),
+      work_addCarryLo_zero _ _ (IxMP.Word.addCarryOut_le_one ..)]
+    refine (addMulRowWFastU32_eq_loop e m rem' _ (d + 1) (a + 1) _
+      (by rw [Array.size_set, workp_u32_add1 (by somega)]; somega)
+      (by rw [Array.size_set, workp_u32_add1 (by somega)]; somega)
+      (by rw [workp_u32_add1 (by somega)]; somega)
+      (by rw [workp_u32_add1 (by somega)]; somega)
+      (by rw [workp_u32_add1 (by somega)]; somega)).trans ?_
+    rw [workp_u32_add1 (by somega), workp_u32_add1 (by somega)]
+
 theorem addMulRowW_eq_loop (w : Array UInt64) (d a e : Nat) (m c : UInt64) :
     addMulRowW w d a e m c = addMulRowWLoop w d a e m c := by
   unfold addMulRowW
   dsimp only
   split
   · split
-    · exact addMulRowWFast_eq_loop d a e m (e - a) w 0 c ‹_› ‹_› (Nat.sub_zero _) (Nat.zero_le _)
+    · split
+      · rename_i hd ha h32
+        refine (addMulRowWFastU32_eq_loop e m (UInt32.ofNat (e - a)).toNat w
+          (UInt32.ofNat d) (UInt32.ofNat a) c
+          (by rw [workp_u32_ofNat (by somega), workp_u32_ofNat (by somega)]; exact hd)
+          (by rw [workp_u32_ofNat (by somega), workp_u32_ofNat (by somega)]; exact ha)
+          (by rw [workp_u32_ofNat (by somega), workp_u32_ofNat (by somega)]; exact h32.1)
+          (by rw [workp_u32_ofNat (by somega), workp_u32_ofNat (by somega)]; exact h32.2)
+          (by rw [workp_u32_ofNat (by somega), workp_u32_ofNat (by somega)])).trans ?_
+        rw [workp_u32_ofNat (by somega), workp_u32_ofNat (by somega)]
+      · exact addMulRowWFast_eq_loop d a e m (e - a) w 0 c ‹_› ‹_› (Nat.sub_zero _) (Nat.zero_le _)
     · rfl
   · rfl
 
@@ -1314,10 +1579,198 @@ theorem addMul2RowWFast_eq_loop (d a e : Nat) (m0 m1 : UInt64) :
     rw [addMul2RowWFast, hk, addMul2RowWFastFuel, dite_eq_left hin, addMul2RowWLoop, ite_eq_left hae, dite_eq_left hdi,
       dite_eq_left hai]
     dsimp only
+    rw [work_addCarryLo_zero _ _ (IxMP.Word.addCarryOut_le_one ..),
+      work_addCarryLo_zero _ _ (IxMP.Word.addCarryOut_le_one ..),
+      work_addCarryLo_zero _ _ (IxMP.Word.addCarryOut_le_one ..),
+      work_addCarryLo_zero _ _ (IxMP.Word.addCarryOut_le_one ..)]
     rw [show d + i + 1 = d + (i + 1) by somega, show a + i + 1 = a + (i + 1) by somega,
       show k = e - a - (i + 1) by somega]
     exact addMul2RowWFast_eq_loop d a e m0 m1 k _ (i + 1) _ _
       (by rw [Array.size_set]; exact hd) (by rw [Array.size_set]; exact ha) (by somega) hin
+
+private theorem addMul2RowWLoop_step_fast (w : Array UInt64) (d a e : Nat)
+    (m0 m1 c0 c1 : UInt64) (hae : a < e) (hd : d < w.size) (ha : a < w.size) :
+    addMul2RowWLoop w d a e m0 m1 c0 c1 =
+      let t := w[d]'hd
+      let x := w[a]'ha
+      let h0 := IxMP.Word.mulWideHi x m0
+      let l0 := IxMP.Word.mulWideLo x m0
+      let h1 := IxMP.Word.mulWideHi x m1
+      let l1 := IxMP.Word.mulWideLo x m1
+      let s0 := IxMP.Word.addCarryLo l0 t 0
+      let k1 := IxMP.Word.addCarryOut l0 t 0
+      let h0a := IxMP.Word.addCarryLo h0 0 k1
+      let s1 := IxMP.Word.addCarryLo l1 c1 0
+      let k3 := IxMP.Word.addCarryOut l1 c1 0
+      let h1a := IxMP.Word.addCarryLo h1 0 k3
+      let r := IxMP.Word.addCarryLo s0 c0 0
+      let k2 := IxMP.Word.addCarryOut s0 c0 0
+      let mid := IxMP.Word.addCarryLo h0a 0 k2
+      let c0' := IxMP.Word.addCarryLo s1 mid 0
+      let k4 := IxMP.Word.addCarryOut s1 mid 0
+      let c1' := IxMP.Word.addCarryLo h1a 0 k4
+      addMul2RowWLoop (w.set d r hd) (d + 1) (a + 1) e m0 m1 c0' c1' := by
+  conv => lhs; rw [addMul2RowWLoop, ite_eq_left hae, dite_eq_left hd, dite_eq_left ha]
+  dsimp only
+  rw [work_addCarryLo_zero _ _ (IxMP.Word.addCarryOut_le_one ..),
+    work_addCarryLo_zero _ _ (IxMP.Word.addCarryOut_le_one ..),
+    work_addCarryLo_zero _ _ (IxMP.Word.addCarryOut_le_one ..),
+    work_addCarryLo_zero _ _ (IxMP.Word.addCarryOut_le_one ..)]
+
+private theorem addMul2RowWLoop_chain (w w' : Array UInt64) (d a e : Nat)
+    (m0 m1 c0 c1 c0' c1' : UInt64) (res : Array UInt64)
+    (hae : a < e) (hd : d < w.size) (ha : a < w.size)
+    (hw : w' = w.set d (IxMP.Word.addCarryLo (IxMP.Word.addCarryLo
+      (IxMP.Word.mulWideLo (w[a]'ha) m0) (w[d]'hd) 0) c0 0) hd)
+    (hc0 : c0' = IxMP.Word.addCarryLo (IxMP.Word.addCarryLo (IxMP.Word.mulWideLo (w[a]'ha) m1) c1 0)
+      (IxMP.Word.addCarryLo (IxMP.Word.addCarryLo (IxMP.Word.mulWideHi (w[a]'ha) m0) 0
+        (IxMP.Word.addCarryOut (IxMP.Word.mulWideLo (w[a]'ha) m0) (w[d]'hd) 0)) 0
+        (IxMP.Word.addCarryOut (IxMP.Word.addCarryLo
+          (IxMP.Word.mulWideLo (w[a]'ha) m0) (w[d]'hd) 0) c0 0)) 0)
+    (hc1 : c1' = IxMP.Word.addCarryLo (IxMP.Word.addCarryLo (IxMP.Word.mulWideHi (w[a]'ha) m1) 0
+        (IxMP.Word.addCarryOut (IxMP.Word.mulWideLo (w[a]'ha) m1) c1 0)) 0
+      (IxMP.Word.addCarryOut (IxMP.Word.addCarryLo (IxMP.Word.mulWideLo (w[a]'ha) m1) c1 0)
+        (IxMP.Word.addCarryLo (IxMP.Word.addCarryLo (IxMP.Word.mulWideHi (w[a]'ha) m0) 0
+          (IxMP.Word.addCarryOut (IxMP.Word.mulWideLo (w[a]'ha) m0) (w[d]'hd) 0)) 0
+          (IxMP.Word.addCarryOut (IxMP.Word.addCarryLo
+            (IxMP.Word.mulWideLo (w[a]'ha) m0) (w[d]'hd) 0) c0 0)) 0))
+    (hnext : res = addMul2RowWLoop w' (d + 1) (a + 1) e m0 m1 c0' c1') :
+    res = addMul2RowWLoop w d a e m0 m1 c0 c1 := by
+  rw [hnext, hw, hc0, hc1, addMul2RowWLoop_step_fast w d a e m0 m1 c0 c1 hae hd ha]
+
+private theorem addMul2RowWFast2Fuel_eq_loop (d a e : Nat) (m0 m1 : UInt64) :
+    ∀ (fuel : Nat) (w : Array UInt64) (i : Nat) (c0 c1 : UInt64)
+      (hd : d + (e - a) + 1 < w.size) (ha : a + (e - a) ≤ w.size),
+      i ≤ e - a →
+      addMul2RowWFast2Fuel w d a (e - a) m0 m1 hd ha i c0 c1 fuel =
+        addMul2RowWLoop w (d + i) (a + i) e m0 m1 c0 c1
+  | 0, w, i, c0, c1, hd, ha, hi =>
+    addMul2RowWFast_eq_loop d a e m0 m1 ((e - a) - i) w i c0 c1 hd ha rfl hi
+  | fuel + 1, w, i, c0, c1, hd, ha, hi => by
+    rw [addMul2RowWFast2Fuel]
+    by_cases h2 : i + 1 < e - a
+    · rw [dite_eq_left h2]
+      let d0 := d + i
+      let a0 := a + i
+      let hd0 : d0 < w.size := by somega
+      let ha0 : a0 < w.size := by somega
+      let t0 := w[d0]'hd0
+      let x0 := w[a0]'ha0
+      let s0_0 := IxMP.Word.addCarryLo (IxMP.Word.mulWideLo x0 m0) t0 0
+      let s1_0 := IxMP.Word.addCarryLo (IxMP.Word.mulWideLo x0 m1) c1 0
+      let mid_0 := IxMP.Word.addCarryLo
+        (IxMP.Word.addCarryLo (IxMP.Word.mulWideHi x0 m0) 0
+          (IxMP.Word.addCarryOut (IxMP.Word.mulWideLo x0 m0) t0 0)) 0
+        (IxMP.Word.addCarryOut s0_0 c0 0)
+      let r0 := IxMP.Word.addCarryLo s0_0 c0 0
+      let c0_1 := IxMP.Word.addCarryLo s1_0 mid_0 0
+      let c1_1 := IxMP.Word.addCarryLo
+        (IxMP.Word.addCarryLo (IxMP.Word.mulWideHi x0 m1) 0
+          (IxMP.Word.addCarryOut (IxMP.Word.mulWideLo x0 m1) c1 0)) 0
+        (IxMP.Word.addCarryOut s1_0 mid_0 0)
+      let w1 := w.set d0 r0 hd0
+      have hs1 : w1.size = w.size := Array.size_set ..
+      let d1 := d0 + 1
+      let a1 := a0 + 1
+      let hd1 : d1 < w1.size := by rw [hs1]; somega
+      let ha1 : a1 < w1.size := by rw [hs1]; somega
+      let t1 := w1[d1]'hd1
+      let x1 := w1[a1]'ha1
+      let s0_1 := IxMP.Word.addCarryLo (IxMP.Word.mulWideLo x1 m0) t1 0
+      let s1_1 := IxMP.Word.addCarryLo (IxMP.Word.mulWideLo x1 m1) c1_1 0
+      let mid_1 := IxMP.Word.addCarryLo
+        (IxMP.Word.addCarryLo (IxMP.Word.mulWideHi x1 m0) 0
+          (IxMP.Word.addCarryOut (IxMP.Word.mulWideLo x1 m0) t1 0)) 0
+        (IxMP.Word.addCarryOut s0_1 c0_1 0)
+      let r1 := IxMP.Word.addCarryLo s0_1 c0_1 0
+      let c0_2 := IxMP.Word.addCarryLo s1_1 mid_1 0
+      let c1_2 := IxMP.Word.addCarryLo
+        (IxMP.Word.addCarryLo (IxMP.Word.mulWideHi x1 m1) 0
+          (IxMP.Word.addCarryOut (IxMP.Word.mulWideLo x1 m1) c1_1 0)) 0
+        (IxMP.Word.addCarryOut s1_1 mid_1 0)
+      let w2 := w1.set d1 r1 hd1
+      have hs2 : w2.size = w.size := by rw [Array.size_set, hs1]
+      have hd2 : d + (e - a) + 1 < w2.size := by rw [hs2]; exact hd
+      have ha2 : a + (e - a) ≤ w2.size := by rw [hs2]; exact ha
+      change addMul2RowWFast2Fuel w2 d a (e - a) m0 m1 hd2 ha2 (i + 2) c0_2 c1_2 fuel =
+        addMul2RowWLoop w d0 a0 e m0 m1 c0 c1
+      have hrec := addMul2RowWFast2Fuel_eq_loop d a e m0 m1 fuel w2 (i + 2) c0_2 c1_2 hd2 ha2 (by somega)
+      rw [show d + (i + 2) = d1 + 1 by somega, show a + (i + 2) = a1 + 1 by somega] at hrec
+      exact
+        addMul2RowWLoop_chain w w1 d0 a0 e m0 m1 c0 c1 c0_1 c1_1 _ (by somega) hd0 ha0 rfl rfl rfl <|
+        addMul2RowWLoop_chain w1 w2 d1 a1 e m0 m1 c0_1 c1_1 c0_2 c1_2 _ (by somega) hd1 ha1 rfl rfl rfl hrec
+    · rw [dite_eq_right h2]
+      exact addMul2RowWFast_eq_loop d a e m0 m1 ((e - a) - i) w i c0 c1 hd ha rfl hi
+
+private theorem addMul2RowWFast2U32_eq_loop (e : Nat) (m0 m1 : UInt64) :
+    ∀ (pairs : Nat) (w : Array UInt64) (d a : UInt32) (c0 c1 : UInt64)
+      (hd : d.toNat + 2 * pairs + 1 < w.size) (ha : a.toNat + 2 * pairs ≤ w.size)
+      (hd32 : d.toNat + 2 * pairs + 1 < 2 ^ 32) (ha32 : a.toNat + 2 * pairs < 2 ^ 32),
+      e - a.toNat = 2 * pairs →
+      addMul2RowWFast2U32 w d a m0 m1 c0 c1 pairs hd ha hd32 ha32 =
+        addMul2RowWLoop w d.toNat a.toNat e m0 m1 c0 c1
+  | 0, w, d, a, c0, c1, hd, _, hd32, _, hrem => by
+    have hna : ¬ a.toNat < e := by somega
+    have hd1 : d.toNat + 1 < w.size := by somega
+    rw [addMul2RowWFast2U32, addMul2RowWLoop, ite_eq_right hna, dite_eq_left hd1]
+    simp only [workp_u32_add1 (by somega : d.toNat + 1 < 2 ^ 32)]
+  | pairs' + 1, w, d, a, c0, c1, hd, ha, hd32, ha32, hrem => by
+    rw [addMul2RowWFast2U32]
+    let hd0 : d.toNat < w.size := by somega
+    let ha0 : a.toNat < w.size := by somega
+    let t0 := w[d.toNat]'hd0
+    let x0 := w[a.toNat]'ha0
+    let s0_0 := IxMP.Word.addCarryLo (IxMP.Word.mulWideLo x0 m0) t0 0
+    let s1_0 := IxMP.Word.addCarryLo (IxMP.Word.mulWideLo x0 m1) c1 0
+    let mid_0 := IxMP.Word.addCarryLo
+      (IxMP.Word.addCarryLo (IxMP.Word.mulWideHi x0 m0) 0
+        (IxMP.Word.addCarryOut (IxMP.Word.mulWideLo x0 m0) t0 0)) 0
+      (IxMP.Word.addCarryOut s0_0 c0 0)
+    let r0 := IxMP.Word.addCarryLo s0_0 c0 0
+    let c0_1 := IxMP.Word.addCarryLo s1_0 mid_0 0
+    let c1_1 := IxMP.Word.addCarryLo
+      (IxMP.Word.addCarryLo (IxMP.Word.mulWideHi x0 m1) 0
+        (IxMP.Word.addCarryOut (IxMP.Word.mulWideLo x0 m1) c1 0)) 0
+      (IxMP.Word.addCarryOut s1_0 mid_0 0)
+    let w1 := w.set d.toNat r0 hd0
+    have hs1 : w1.size = w.size := Array.size_set ..
+    have hd1Eq : (d + 1).toNat = d.toNat + 1 := workp_u32_add1 (by somega)
+    have ha1Eq : (a + 1).toNat = a.toNat + 1 := workp_u32_add1 (by somega)
+    have hd2Eq : (d + 2).toNat = d.toNat + 2 := workp_u32_add2 (by somega)
+    have ha2Eq : (a + 2).toNat = a.toNat + 2 := workp_u32_add2 (by somega)
+    let hd1 : (d + 1).toNat < w1.size := by rw [hs1, hd1Eq]; somega
+    let ha1 : (a + 1).toNat < w1.size := by rw [hs1, ha1Eq]; somega
+    let t1 := w1[(d + 1).toNat]'hd1
+    let x1 := w1[(a + 1).toNat]'ha1
+    let s0_1 := IxMP.Word.addCarryLo (IxMP.Word.mulWideLo x1 m0) t1 0
+    let s1_1 := IxMP.Word.addCarryLo (IxMP.Word.mulWideLo x1 m1) c1_1 0
+    let mid_1 := IxMP.Word.addCarryLo
+      (IxMP.Word.addCarryLo (IxMP.Word.mulWideHi x1 m0) 0
+        (IxMP.Word.addCarryOut (IxMP.Word.mulWideLo x1 m0) t1 0)) 0
+      (IxMP.Word.addCarryOut s0_1 c0_1 0)
+    let r1 := IxMP.Word.addCarryLo s0_1 c0_1 0
+    let c0_2 := IxMP.Word.addCarryLo s1_1 mid_1 0
+    let c1_2 := IxMP.Word.addCarryLo
+      (IxMP.Word.addCarryLo (IxMP.Word.mulWideHi x1 m1) 0
+        (IxMP.Word.addCarryOut (IxMP.Word.mulWideLo x1 m1) c1_1 0)) 0
+      (IxMP.Word.addCarryOut s1_1 mid_1 0)
+    let w2 := w1.set (d + 1).toNat r1 hd1
+    have hs2 : w2.size = w.size := by rw [Array.size_set, hs1]
+    have hd2 : (d + 2).toNat + 2 * pairs' + 1 < w2.size := by rw [hs2, hd2Eq]; somega
+    have ha2 : (a + 2).toNat + 2 * pairs' ≤ w2.size := by rw [hs2, ha2Eq]; somega
+    have hd32' : (d + 2).toNat + 2 * pairs' + 1 < 2 ^ 32 := by rw [hd2Eq]; somega
+    have ha32' : (a + 2).toNat + 2 * pairs' < 2 ^ 32 := by rw [ha2Eq]; somega
+    change addMul2RowWFast2U32 w2 (d + 2) (a + 2) m0 m1 c0_2 c1_2 pairs' hd2 ha2 hd32' ha32' =
+      addMul2RowWLoop w d.toNat a.toNat e m0 m1 c0 c1
+    have hrec := addMul2RowWFast2U32_eq_loop e m0 m1 pairs' w2 (d + 2) (a + 2) c0_2 c1_2
+      hd2 ha2 hd32' ha32' (by rw [ha2Eq]; somega)
+    rw [hd2Eq, ha2Eq, show d.toNat + 2 = (d + 1).toNat + 1 by rw [hd1Eq],
+      show a.toNat + 2 = (a + 1).toNat + 1 by rw [ha1Eq]] at hrec
+    have hstep1 := addMul2RowWLoop_chain w1 w2 (d + 1).toNat (a + 1).toNat e m0 m1 c0_1 c1_1 c0_2 c1_2 _
+      (by rw [ha1Eq]; somega) hd1 ha1 rfl rfl rfl hrec
+    rw [hd1Eq, ha1Eq] at hstep1
+    exact addMul2RowWLoop_chain w w1 d.toNat a.toNat e m0 m1 c0 c1 c0_1 c1_1 _
+      (by somega) hd0 ha0 rfl rfl rfl hstep1
 
 theorem addMul2RowW_eq_loop (w : Array UInt64) (d a e : Nat) (m0 m1 c0 c1 : UInt64) :
     addMul2RowW w d a e m0 m1 c0 c1 = addMul2RowWLoop w d a e m0 m1 c0 c1 := by
@@ -1325,7 +1778,54 @@ theorem addMul2RowW_eq_loop (w : Array UInt64) (d a e : Nat) (m0 m1 c0 c1 : UInt
   dsimp only
   split
   · split
-    · exact addMul2RowWFast_eq_loop d a e m0 m1 (e - a) w 0 c0 c1 ‹_› ‹_› (Nat.sub_zero _) (Nat.zero_le _)
+    · split
+      · rename_i hd ha h32
+        split
+        · rename_i hodd
+          let hd0 : d < w.size := by somega
+          let ha0 : a < w.size := by somega
+          let t0 := w[d]'hd0
+          let x0 := w[a]'ha0
+          let s0 := IxMP.Word.addCarryLo (IxMP.Word.mulWideLo x0 m0) t0 0
+          let s1 := IxMP.Word.addCarryLo (IxMP.Word.mulWideLo x0 m1) c1 0
+          let mid := IxMP.Word.addCarryLo
+            (IxMP.Word.addCarryLo (IxMP.Word.mulWideHi x0 m0) 0
+              (IxMP.Word.addCarryOut (IxMP.Word.mulWideLo x0 m0) t0 0)) 0
+            (IxMP.Word.addCarryOut s0 c0 0)
+          let r0 := IxMP.Word.addCarryLo s0 c0 0
+          let c0' := IxMP.Word.addCarryLo s1 mid 0
+          let c1' := IxMP.Word.addCarryLo
+            (IxMP.Word.addCarryLo (IxMP.Word.mulWideHi x0 m1) 0
+              (IxMP.Word.addCarryOut (IxMP.Word.mulWideLo x0 m1) c1 0)) 0
+            (IxMP.Word.addCarryOut s1 mid 0)
+          let w1 := w.set d r0 hd0
+          have hrec : addMul2RowWFast2U32 w1 (UInt32.ofNat (d + 1)) (UInt32.ofNat (a + 1)) m0 m1 c0' c1'
+              (UInt32.ofNat ((e - a) / 2)).toNat
+              (by dsimp only [w1]; rw [Array.size_set, workp_u32_ofNat (by somega), workp_u32_ofNat (by somega)]; somega)
+              (by dsimp only [w1]; rw [Array.size_set, workp_u32_ofNat (by somega), workp_u32_ofNat (by somega)]; somega)
+              (by rw [workp_u32_ofNat (by somega), workp_u32_ofNat (by somega)]; somega)
+              (by rw [workp_u32_ofNat (by somega), workp_u32_ofNat (by somega)]; somega) =
+              addMul2RowWLoop w1 (d + 1) (a + 1) e m0 m1 c0' c1' :=
+            (addMul2RowWFast2U32_eq_loop e m0 m1 (UInt32.ofNat ((e - a) / 2)).toNat w1
+              (UInt32.ofNat (d + 1)) (UInt32.ofNat (a + 1)) c0' c1'
+              (by dsimp only [w1]; rw [Array.size_set, workp_u32_ofNat (by somega), workp_u32_ofNat (by somega)]; somega)
+              (by dsimp only [w1]; rw [Array.size_set, workp_u32_ofNat (by somega), workp_u32_ofNat (by somega)]; somega)
+              (by rw [workp_u32_ofNat (by somega), workp_u32_ofNat (by somega)]; somega)
+              (by rw [workp_u32_ofNat (by somega), workp_u32_ofNat (by somega)]; somega)
+              (by rw [workp_u32_ofNat (by somega), workp_u32_ofNat (by somega)]; omega)).trans
+              (by rw [workp_u32_ofNat (by somega), workp_u32_ofNat (by somega)])
+          exact addMul2RowWLoop_chain w w1 d a e m0 m1 c0 c1 c0' c1' _
+            (by omega) hd0 ha0 rfl rfl rfl hrec
+        · rename_i heven
+          refine (addMul2RowWFast2U32_eq_loop e m0 m1 (UInt32.ofNat ((e - a) / 2)).toNat w
+            (UInt32.ofNat d) (UInt32.ofNat a) c0 c1
+            (by rw [workp_u32_ofNat (by somega), workp_u32_ofNat (by somega)]; omega)
+            (by rw [workp_u32_ofNat (by somega), workp_u32_ofNat (by somega)]; omega)
+            (by rw [workp_u32_ofNat (by somega), workp_u32_ofNat (by somega)]; omega)
+            (by rw [workp_u32_ofNat (by somega), workp_u32_ofNat (by somega)]; omega)
+            (by rw [workp_u32_ofNat (by somega), workp_u32_ofNat (by somega)]; omega)).trans ?_
+          rw [workp_u32_ofNat (by somega), workp_u32_ofNat (by somega)]
+      · exact addMul2RowWFast2Fuel_eq_loop d a e m0 m1 (e - a) w 0 c0 c1 ‹_› ‹_› (Nat.zero_le _)
     · rfl
   · rfl
 
@@ -1899,9 +2399,9 @@ theorem mulBaseW_spec (w : Array UInt64) (d a na b nb : Nat) (hnb : 0 < nb)
   generalize hy : w[b] = y at hby ⊢
   obtain ⟨s1, f1, v1⟩ := mulRowW_spec na w d a (a + na) y 0 rfl (by somega) ha (by somega)
   generalize hw1 : mulRowW w d a (a + na) y 0 = w1 at s1 f1 v1
-  obtain ⟨s2, f2, v2⟩ := addRows4W_spec na (nb - 1) w1 (d + 1) a (a + na) (b + 1) (b + nb)
+  obtain ⟨s2, f2, v2⟩ := addRows2W_spec na (nb - 1) w1 (d + 1) a (a + na) (b + 1) (b + nb)
     (by somega) rfl (by rw [s1]; somega) (by rw [s1]; somega) (by rw [s1]; somega) (by somega) (by somega)
-  generalize hr : addRows4W w1 (d + 1) a (a + na) (b + 1) (b + nb) = r at s2 f2 v2
+  generalize hr : addRows2W w1 (d + 1) a (a + na) (b + 1) (b + nb) = r at s2 f2 v2
   have hA : natOfWindow w1 a na = natOfWindow w a na :=
     natOfWindow_eq_of_agree (fun j h1 h2 => f1 j (by somega))
   have hB : natOfWindow w1 (b + 1) (nb - 1) = natOfWindow w (b + 1) (nb - 1) :=

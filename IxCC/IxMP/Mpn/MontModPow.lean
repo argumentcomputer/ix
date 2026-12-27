@@ -179,11 +179,18 @@ def montMulCiosOff (a : Array UInt64) (aOff : Nat) (b : Array UInt64) (bOff : Na
     let z : UInt64 := mPrime - mPrime
     let t0 := zeroPush (Array.emptyWithCapacity (n + 2)) z (n + 2)
     have ht0 : n + 2 ≤ t0.size := by
-      have hsz : ∀ (d : Array UInt64) (k : Nat), (zeroPush d z k).size = d.size + k := by
-        intro d k
-        induction k generalizing d with
-        | zero => simp only [zeroPush, Nat.add_zero]
-        | succ k ih => rw [zeroPush, ih, Array.size_push]; omega
+      have hsz : ∀ (k : Nat) (d : Array UInt64), (zeroPush d z k).size = d.size + k := by
+        intro k
+        refine Nat.strongRecOn k ?_
+        intro k ih d
+        match k with
+        | 0 => simp only [zeroPush, Nat.add_zero]
+        | 1 => simp only [zeroPush, Array.size_push]
+        | 2 => simp only [zeroPush, Array.size_push]
+        | 3 => simp only [zeroPush, Array.size_push]
+        | k' + 4 =>
+          rw [zeroPush, ih k' (by omega), Array.size_push, Array.size_push, Array.size_push, Array.size_push]
+          omega
       rw [hsz]
       omega
     let t := ciosLoop t0 a b m aOff bOff n 0 mPrime ht0 hm

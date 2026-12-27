@@ -29,16 +29,23 @@ set_option autoImplicit false
 namespace IxMP.Natural
 
 /-- The committed Karatsuba threshold inside the work buffer (limbs of the shorter operand). -/
-def karatsubaThreshold : Nat := 56
+def karatsubaThreshold : Nat := 28
 
 /-- The committed size (limbs of the shorter operand) from which a product uses the work buffer. -/
-def mulBufferThreshold : Nat := 80
+def mulBufferThreshold : Nat := 32
 
 /-- The committed Toom-3 threshold inside the work buffer (limbs of the shorter operand). -/
-def toom3Threshold : Nat := 360
+def toom3Threshold : Nat := 192
 
 /-- The committed Toom-4 threshold inside the work buffer (limbs of the shorter operand). -/
 def toom4Threshold : Nat := 1024
+
+/-- Power-of-two utilization guard for 3-prime NTT dispatch (`m ≤ n`): uses NTT unconditionally
+from `Mpn.nttMulThreshold` (`256`), and also routes well-packed `N = 512` (`m ≥ 192, n + m ≤ 512`)
+sizes directly to L1-cache NTT without 2× padding cliffs. -/
+def useNttMul (n m : Nat) : Bool :=
+  (Mpn.nttMulThreshold ≤ m || (192 ≤ m && n + m ≤ 512)) &&
+    Mpn.canNttMul n m
 
 /-- Single-reservation work buffer for `a * b`: `n + m` zeroed output limbs, **one** copy of `a`,
 **one** copy of `b`, and `cap - (2n + 2m)` zeroed scratch limbs (zero reallocation, zero redundant
@@ -62,12 +69,12 @@ def toomBuffer (a b : Array UInt64) : Array UInt64 :=
 def toom4Buffer (a b : Array UInt64) : Array UInt64 :=
   workBufferWith (12 * a.size + 2 * b.size) a b
 
-/-- Structural loop checking limb-by-limb equality of equal-length arrays (uses `toNat` `Nat.beq`
-to avoid pulling Lean's `UInt64` `LawfulBEq` instance dead-`let`s into grounded `NatLib` closures). -/
+/-- Structural loop checking limb-by-limb equality of equal-length arrays (uses `UInt64`
+decidable equality directly so no `toNat` boxing or `LawfulBEq` instance is pulled in). -/
 def eqLimbsLoop (a b : Array UInt64) (i : Nat) : Bool :=
   if h1 : i < a.size then
     if h2 : i < b.size then
-      if a[i].toNat == b[i].toNat then eqLimbsLoop a b (i + 1) else false
+      if a[i] = b[i] then eqLimbsLoop a b (i + 1) else false
     else false
   else true
 termination_by a.size - i
@@ -108,13 +115,13 @@ def mulFastWith (top thr : Nat) (x y : Natural) : Natural := mulFastWith3 top th
 /-! ## Squaring -/
 
 /-- The committed Karatsuba squaring threshold inside the work buffer (limbs). -/
-def karatsubaSqrThreshold : Nat := 80
+def karatsubaSqrThreshold : Nat := 40
 
 /-- The committed size (limbs) from which a squaring uses the work buffer. -/
-def sqrBufferThreshold : Nat := 40
+def sqrBufferThreshold : Nat := 28
 
 /-- The committed Toom-3 squaring threshold inside the work buffer (limbs). -/
-def toom3SqrThreshold : Nat := 360
+def toom3SqrThreshold : Nat := 192
 
 /-- The committed Toom-4 squaring threshold inside the work buffer (limbs). -/
 def toom4SqrThreshold : Nat := 1024
@@ -162,17 +169,17 @@ def sqrFastWith (top thr : Nat) (x : Natural) : Natural :=
 /-- **The limbs of `a²`** dispatching schoolbook → Karatsuba → Toom-3 → Toom-4 → 3-prime NTT. -/
 def sqrFastLimbs4 (top thr t3 t4 : Nat) (a : Array UInt64) : Array UInt64 :=
   if a.size < top || a.size < 2 then mulLimbs a a
+  else if useNttMul a.size a.size then
+    Mpn.nttSqrLimbs a
   else if a.size < t3 then
     popTo (Mpn.sqrTW thr t3 (sqrBuffer a) 0 (2 * a.size) a.size (3 * a.size)) (2 * a.size)
   else if a.size < t4 then
     popTo (Mpn.sqrTW thr t3 (toomSqrBuffer a) 0 (2 * a.size) a.size (3 * a.size)) (2 * a.size)
-  else if a.size < Mpn.nttMulThreshold || !Mpn.canNttMul a.size a.size then
-    popTo (Mpn.sqrT4W thr t3 t4 (toom4SqrBuffer a) 0 (2 * a.size) a.size (3 * a.size)) (2 * a.size)
   else
-    Mpn.nttSqrLimbs a
+    popTo (Mpn.sqrT4W thr t3 t4 (toom4SqrBuffer a) 0 (2 * a.size) a.size (3 * a.size)) (2 * a.size)
 
 /-- **The limbs of `a * b`** for `b.size ≤ a.size`, dispatching single-limb `mul1Push` →
-4-row schoolbook → Karatsuba → Toom-3 → Toom-4 → exact 3-prime NTT. -/
+2-row schoolbook → Karatsuba → Toom-3 → Toom-4 → exact 3-prime NTT. -/
 def mulFastLimbs4 (top thr t3 t4 : Nat) (a b : Array UInt64) : Array UInt64 :=
   if hb0 : b.size = 0 then Array.emptyWithCapacity 0
   else if hb1 : b.size = 1 then
@@ -184,19 +191,19 @@ def mulFastLimbs4 (top thr t3 t4 : Nat) (a b : Array UInt64) : Array UInt64 :=
   else
     let n := a.size
     let m := b.size
-    if m < t3 then
+    if useNttMul n m then
+      Mpn.nttMulLimbs a b
+    else if m < t3 then
       popTo (Mpn.mulTW thr t3 (workBuffer a b) 0 (n + m) (2 * n + m) n m (2 * n + 2 * m)) (n + m)
     else if m < t4 then
       popTo (Mpn.mulTW thr t3 (toomBuffer a b) 0 (n + m) (2 * n + m) n m (2 * n + 2 * m)) (n + m)
-    else if m < Mpn.nttMulThreshold || !Mpn.canNttMul n m then
-      popTo (Mpn.mulT4W thr t3 t4 (toom4Buffer a b) 0 (n + m) (2 * n + m) n m (2 * n + 2 * m)) (n + m)
     else
-      Mpn.nttMulLimbs a b
+      popTo (Mpn.mulT4W thr t3 t4 (toom4Buffer a b) 0 (n + m) (2 * n + m) n m (2 * n + 2 * m)) (n + m)
 
 /-- **Multiplication with constants `top`, `thr`, `t3`, `t4`** (the shorter operand first;
-equal operands above `t3` take the squaring path). -/
+equal operands above `sqrBufferThreshold` take the squaring path). -/
 def mulFastWith4 (top thr t3 t4 : Nat) (x y : Natural) : Natural :=
-  if y.limbs.size = x.limbs.size && t3 ≤ x.limbs.size && eqLimbs x.limbs y.limbs then
+  if y.limbs.size = x.limbs.size && sqrBufferThreshold ≤ x.limbs.size && eqLimbs x.limbs y.limbs then
     ofLimbs (sqrFastLimbs4 sqrBufferThreshold karatsubaSqrThreshold toom3SqrThreshold toom4SqrThreshold x.limbs)
   else if y.limbs.size ≤ x.limbs.size then
     ofLimbs (mulFastLimbs4 top thr t3 t4 x.limbs y.limbs)

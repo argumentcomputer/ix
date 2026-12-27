@@ -23,21 +23,35 @@ set_option autoImplicit false
 
 namespace IxMP.Natural
 
-/-- `dst` with `q` more limbs `z`. -/
+/-- `dst` with `q` more limbs `z`, pushed in 4-limb chunks. -/
 def zeroPush (dst : Array UInt64) (z : UInt64) : Nat → Array UInt64
   | 0 => dst
-  | q + 1 => zeroPush (dst.push z) z q
+  | 1 => dst.push z
+  | 2 => (dst.push z).push z
+  | 3 => ((dst.push z).push z).push z
+  | q + 4 => zeroPush ((((dst.push z).push z).push z).push z) z q
 
 /-- **`x * 2^k`**. -/
 def shiftLeft (x : Natural) (k : Nat) : Natural :=
-  let s := UInt64.ofNat (k % 64)
-  let sh := Mpn.lshiftPush x.limbs s
-  ofLimbs (appendFrom (zeroPush (Array.emptyWithCapacity (k / 64 + sh.size)) (s - s) (k / 64)) sh 0)
+  let q := k / 64
+  let r := k % 64
+  if r = 0 then
+    if q = 0 then x
+    else
+      let z : UInt64 := UInt64.ofNat r - UInt64.ofNat r
+      ofLimbs (appendFrom (zeroPush (Array.emptyWithCapacity (q + x.limbs.size)) z q) x.limbs 0)
+  else
+    let s := UInt64.ofNat r
+    let sh := Mpn.lshiftPush x.limbs s
+    ofLimbs (appendFrom (zeroPush (Array.emptyWithCapacity (q + sh.size)) (s - s) q) sh 0)
 
 /-- **`x / 2^k`**. -/
 def shiftRight (x : Natural) (k : Nat) : Natural :=
-  let d := appendFrom (Array.emptyWithCapacity (x.limbs.size - k / 64)) x.limbs (k / 64)
-  ofLimbs (Mpn.rshiftPush d (UInt64.ofNat (k % 64)))
+  let q := k / 64
+  let r := k % 64
+  let d := x.limbs.extract q x.limbs.size
+  if r = 0 then ofLimbs d
+  else ofLimbs (Mpn.rshiftPush d (UInt64.ofNat r))
 
 /-- **`x - 1`** (`0` for `0`). -/
 def pred (x : Natural) : Natural :=

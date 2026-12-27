@@ -19,9 +19,18 @@ open IxMP.Spec
 theorem toList_zeroPush (z : UInt64) : ∀ (q : Nat) (dst : Array UInt64),
     (zeroPush dst z q).toList = dst.toList ++ List.replicate q z
   | 0, dst => by rw [zeroPush, List.replicate_zero, List.append_nil]
-  | q + 1, dst => by
-    rw [zeroPush, toList_zeroPush z q, Array.toList_push, List.replicate_succ, List.append_assoc]
-    rfl
+  | 1, dst => by simp only [zeroPush, Array.toList_push, List.replicate_one]
+  | 2, dst => by simp only [zeroPush, Array.toList_push, List.replicate_succ, List.replicate_zero, List.append_assoc, List.cons_append, List.nil_append]
+  | 3, dst => by simp only [zeroPush, Array.toList_push, List.replicate_succ, List.replicate_zero, List.append_assoc, List.cons_append, List.nil_append]
+  | q + 4, dst => by
+    rw [zeroPush, toList_zeroPush z q]
+    simp only [Array.toList_push, List.replicate_succ, List.append_assoc, List.cons_append, List.nil_append]
+
+theorem zeroPush_succ (dst : Array UInt64) (z : UInt64) (q : Nat) :
+    zeroPush dst z (q + 1) = zeroPush (dst.push z) z q := by
+  apply Array.ext'
+  rw [toList_zeroPush, toList_zeroPush, Array.toList_push, List.replicate_succ, List.append_assoc]
+  rfl
 
 theorem toList_appendFrom (b : Array UInt64) : ∀ (k : Nat) (acc : Array UInt64) (i : Nat),
     b.size - i = k → (appendFrom acc b i).toList = acc.toList ++ b.toList.drop i := by
@@ -29,12 +38,12 @@ theorem toList_appendFrom (b : Array UInt64) : ∀ (k : Nat) (acc : Array UInt64
   induction k with
   | zero =>
     intro acc i hk
-    rw [appendFrom, dite_eq_right (show ¬ i < b.size by omega),
+    rw [appendFrom_unfold, dite_eq_right (show ¬ i < b.size by omega),
       List.drop_of_length_le (by rw [Array.length_toList]; omega), List.append_nil]
   | succ k ih =>
     intro acc i hk
     have hi : i < b.size := by omega
-    rw [appendFrom, dite_eq_left hi, ih _ (i + 1) (by omega), Array.toList_push, List.append_assoc]
+    rw [appendFrom_unfold, dite_eq_left hi, ih _ (i + 1) (by omega), Array.toList_push, List.append_assoc]
     congr 1
     conv => rhs; rw [List.drop_eq_getElem_cons (by rw [Array.length_toList]; exact hi)]
     rw [Array.getElem_toList]
@@ -72,36 +81,56 @@ theorem toNat_ofNat_mod (k : Nat) : (UInt64.ofNat (k % 64)).toNat = k % 64 := by
 theorem toNat_shiftLeft (x : Natural) (k : Nat) : (shiftLeft x k).toNat = x.toNat * 2 ^ k := by
   unfold shiftLeft
   dsimp only
-  have hs := toNat_ofNat_mod k
-  have hs64 : (UInt64.ofNat (k % 64)).toNat < 64 := by
-    rw [hs]; exact Nat.mod_lt k (by decide)
-  obtain ⟨hsz, hv⟩ := Mpn.lshiftPush_spec x.limbs (UInt64.ofNat (k % 64)) hs64
-  have hz : (UInt64.ofNat (k % 64) - UInt64.ofNat (k % 64)).toNat = 0 := by
-    rw [Mpn.u64_toNat_sub]
-    have := UInt64.toNat_lt (UInt64.ofNat (k % 64))
-    omega
-  rw [toNat_ofLimbs, toList_appendFrom _ _ _ 0 rfl, toList_zeroPush, List.drop_zero,
-    show (Array.emptyWithCapacity (k / 64 + (Mpn.lshiftPush x.limbs (UInt64.ofNat (k % 64))).size) :
-      Array UInt64).toList = [] from rfl, List.nil_append, natOfLimbs_append,
-    natOfLimbs_replicate_zero _ hz, List.length_replicate, Nat.zero_add, natOfLimbs_toList, hsz, hv,
-    hs, toNat, natOfLimbs_toList x.limbs, pow_split_k k]
-  rw [Nat.mul_comm ((2 ^ 64) ^ (k / 64)), Nat.mul_assoc, Nat.mul_comm (2 ^ (k % 64))]
+  by_cases hr : k % 64 = 0
+  · rw [ite_eq_left hr]
+    by_cases hq : k / 64 = 0
+    · rw [ite_eq_left hq]
+      have hk0 : k = 0 := by omega
+      rw [hk0, Nat.pow_zero, Nat.mul_one]
+    · rw [ite_eq_right hq]
+      have hz : (UInt64.ofNat (k % 64) - UInt64.ofNat (k % 64)).toNat = 0 := by
+        rw [UInt64.sub_self, UInt64.toNat_zero]
+      rw [toNat_ofLimbs, toList_appendFrom _ _ _ 0 rfl, toList_zeroPush, List.drop_zero,
+        show (Array.emptyWithCapacity (k / 64 + x.limbs.size) : Array UInt64).toList = [] from rfl,
+        List.nil_append, natOfLimbs_append, natOfLimbs_replicate_zero _ hz, List.length_replicate,
+        Nat.zero_add, pow_split_k k, hr, Nat.pow_zero, Nat.mul_one, Nat.mul_comm]
+      rfl
+  · rw [ite_eq_right hr]
+    have hs := toNat_ofNat_mod k
+    have hs64 : (UInt64.ofNat (k % 64)).toNat < 64 := by
+      rw [hs]; exact Nat.mod_lt k (by decide)
+    obtain ⟨hsz, hv⟩ := Mpn.lshiftPush_spec x.limbs (UInt64.ofNat (k % 64)) hs64
+    have hz : (UInt64.ofNat (k % 64) - UInt64.ofNat (k % 64)).toNat = 0 := by
+      rw [Mpn.u64_toNat_sub]
+      have := UInt64.toNat_lt (UInt64.ofNat (k % 64))
+      omega
+    rw [toNat_ofLimbs, toList_appendFrom _ _ _ 0 rfl, toList_zeroPush, List.drop_zero,
+      show (Array.emptyWithCapacity (k / 64 + (Mpn.lshiftPush x.limbs (UInt64.ofNat (k % 64))).size) :
+        Array UInt64).toList = [] from rfl, List.nil_append, natOfLimbs_append,
+      natOfLimbs_replicate_zero _ hz, List.length_replicate, Nat.zero_add, natOfLimbs_toList, hsz, hv,
+      hs, toNat, natOfLimbs_toList x.limbs, pow_split_k k]
+    rw [Nat.mul_comm ((2 ^ 64) ^ (k / 64)), Nat.mul_assoc, Nat.mul_comm (2 ^ (k % 64))]
 
 /-- **`shiftRight` divides by `2^k`.** -/
 theorem toNat_shiftRight (x : Natural) (k : Nat) : (shiftRight x k).toNat = x.toNat / 2 ^ k := by
   unfold shiftRight
   dsimp only
-  have hs := toNat_ofNat_mod k
-  have hs64 : (UInt64.ofNat (k % 64)).toNat < 64 := by
-    rw [hs]; exact Nat.mod_lt k (by decide)
-  generalize hd : appendFrom (Array.emptyWithCapacity (x.limbs.size - k / 64)) x.limbs (k / 64) = d
-  have hdl : d.toList = x.limbs.toList.drop (k / 64) := by
-    rw [← hd, toList_appendFrom _ _ _ _ rfl]
+  have hdl : (x.limbs.extract (k / 64) x.limbs.size).toList = x.limbs.toList.drop (k / 64) := by
+    rw [Array.toList_extract, List.extract_eq_take_drop,
+      List.take_of_length_le (by rw [List.length_drop, Array.length_toList]; omega)]
+  by_cases hr : k % 64 = 0
+  · rw [ite_eq_left hr, toNat_ofLimbs, hdl, natOfLimbs_drop, pow_split_k k, hr, Nat.pow_zero,
+      Nat.mul_one]
     rfl
-  obtain ⟨hsz, hv⟩ := Mpn.rshiftPush_spec d (UInt64.ofNat (k % 64)) hs64
-  rw [toNat_ofLimbs, natOfLimbs_toList, hsz, hv, ← natOfLimbs_toList, hdl, natOfLimbs_drop, hs,
-    Nat.div_div_eq_div_mul, ← pow_split_k k]
-  rfl
+  · rw [ite_eq_right hr]
+    have hs := toNat_ofNat_mod k
+    have hs64 : (UInt64.ofNat (k % 64)).toNat < 64 := by
+      rw [hs]; exact Nat.mod_lt k (by decide)
+    generalize hd : x.limbs.extract (k / 64) x.limbs.size = d at hdl ⊢
+    obtain ⟨hsz, hv⟩ := Mpn.rshiftPush_spec d (UInt64.ofNat (k % 64)) hs64
+    rw [toNat_ofLimbs, natOfLimbs_toList, hsz, hv, ← natOfLimbs_toList, hdl, natOfLimbs_drop, hs,
+      Nat.div_div_eq_div_mul, ← pow_split_k k]
+    rfl
 
 /-- **`pred` is `x - 1`.** -/
 theorem toNat_pred (x : Natural) : (pred x).toNat = x.toNat - 1 := by

@@ -620,14 +620,14 @@ private theorem natOfWindow_zeroPush_zero (dst : Array UInt64) (z : UInt64) (hz 
     ∀ k : Nat, natOfWindow (zeroPush dst z k) 0 (dst.size + k) = natOfWindow dst 0 dst.size
   | 0 => rfl
   | k + 1 => by
-    rw [zeroPush, show dst.size + (k + 1) = (dst.push z).size + k by rw [Array.size_push]; omega,
+    rw [zeroPush_succ, show dst.size + (k + 1) = (dst.push z).size + k by rw [Array.size_push]; omega,
       natOfWindow_zeroPush_zero (dst.push z) z hz k, Array.size_push,
       natOfWindow_push_eq dst z dst.size 0 (Nat.zero_add _), hz, Nat.mul_zero, Nat.add_zero]
 
 private theorem size_zeroPush_eq (dst : Array UInt64) (z : UInt64) :
     ∀ k : Nat, (zeroPush dst z k).size = dst.size + k
   | 0 => by simp only [zeroPush, Nat.add_zero]
-  | k + 1 => by rw [zeroPush, size_zeroPush_eq (dst.push z) z k, Array.size_push]; omega
+  | k + 1 => by rw [zeroPush_succ, size_zeroPush_eq (dst.push z) z k, Array.size_push]; omega
 
 /-- **Exact specification of `montMulCiosOff`** for odd `m` of `n ≥ 1` limbs. -/
 theorem montMulCiosOff_spec (a : Array UInt64) (aOff : Nat) (b : Array UInt64) (bOff : Nat)

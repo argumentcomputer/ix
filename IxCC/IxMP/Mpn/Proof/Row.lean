@@ -80,6 +80,58 @@ theorem mulRowLoop_post (a : Array UInt64) (m : UInt64) :
       rw [Nat.mul_add]
       omega
 
+theorem addCarryLo_zero_eq_add (a k : UInt64) (hk : k.toNat ≤ 1) :
+    IxMP.Word.addCarryLo a 0 k = a + k := by
+  apply UInt64.toNat_inj.mp
+  have h1 := IxMP.Word.addCarryLo_toNat a 0 k
+  have hco : carryOf k.toNat = k.toNat := by
+    unfold carryOf
+    by_cases hz : k.toNat = 0
+    · rw [hz, ite_eq_left rfl]
+    · rw [ite_eq_right hz]; omega
+  rw [h1, UInt64.toNat_zero, Nat.add_zero, hco, UInt64.toNat_add]
+
+theorem mulWideHi_add_carry_lt (x m k : UInt64) (hk : k.toNat ≤ 1) :
+    (IxMP.Word.mulWideHi x m).toNat + k.toNat < 2 ^ 64 := by
+  have hw := IxMP.Word.mulWide_spec x m
+  have hx := UInt64.toNat_lt x
+  have hm := UInt64.toNat_lt m
+  have hprod : x.toNat * m.toNat ≤ (2 ^ 64 - 1) * (2 ^ 64 - 1) :=
+    Nat.mul_le_mul (Nat.le_pred_of_lt hx) (Nat.le_pred_of_lt hm)
+  have hmax : (2 ^ 64 - 1) * (2 ^ 64 - 1) < (2 ^ 64 - 1) * 2 ^ 64 :=
+    Nat.mul_lt_mul_of_pos_left (by decide) (by decide)
+  have hhi : (IxMP.Word.mulWideHi x m).toNat * 2 ^ 64 ≤ x.toNat * m.toNat := by
+    rw [← hw]; exact Nat.le_add_left _ _
+  have hlt : (IxMP.Word.mulWideHi x m).toNat < 2 ^ 64 - 1 :=
+    Nat.lt_of_mul_lt_mul_right (Nat.lt_of_le_of_lt (Nat.le_trans hhi hprod) hmax)
+  omega
+
+theorem addCarryLo_add_carry (a b k : UInt64) (hk : k.toNat ≤ 1)
+    (hno : b.toNat + k.toNat < 2 ^ 64) :
+    IxMP.Word.addCarryLo a b k = IxMP.Word.addCarryLo a (b + k) 0 := by
+  apply UInt64.toNat_inj.mp
+  have hco : carryOf k.toNat = k.toNat := by
+    unfold carryOf
+    by_cases hz : k.toNat = 0
+    · rw [hz, ite_eq_left rfl]
+    · rw [ite_eq_right hz]; omega
+  have hco0 : carryOf (0 : UInt64).toNat = 0 := by decide
+  rw [IxMP.Word.addCarryLo_toNat, IxMP.Word.addCarryLo_toNat, hco, hco0, Nat.add_zero,
+    UInt64.toNat_add, Nat.mod_eq_of_lt hno, Nat.add_assoc]
+
+theorem addCarryOut_add_carry (a b k : UInt64) (hk : k.toNat ≤ 1)
+    (hno : b.toNat + k.toNat < 2 ^ 64) :
+    IxMP.Word.addCarryOut a b k = IxMP.Word.addCarryOut a (b + k) 0 := by
+  apply UInt64.toNat_inj.mp
+  have hco : carryOf k.toNat = k.toNat := by
+    unfold carryOf
+    by_cases hz : k.toNat = 0
+    · rw [hz, ite_eq_left rfl]
+    · rw [ite_eq_right hz]; omega
+  have hco0 : carryOf (0 : UInt64).toNat = 0 := by decide
+  rw [IxMP.Word.addCarryOut_toNat, IxMP.Word.addCarryOut_toNat, hco, hco0, Nat.add_zero,
+    UInt64.toNat_add, Nat.mod_eq_of_lt hno, Nat.add_assoc]
+
 theorem mulRowFast_eq_loop (a : Array UInt64) (m : UInt64) :
     ∀ (k : Nat) (dst : Array UInt64) (i : Nat) (c : UInt64)
       (hd : a.size < dst.size) (ha : a.size ≤ a.size),
@@ -92,6 +144,8 @@ theorem mulRowFast_eq_loop (a : Array UInt64) (m : UInt64) :
     have hin : i < a.size := by omega
     have hdi : i < dst.size := by omega
     rw [mulRowFast, hk, mulRowFastFuel, dite_eq_left hin, mulRowLoop, dite_eq_left hin, dite_eq_left hdi]
+    dsimp only
+    rw [addCarryLo_zero_eq_add _ _ (IxMP.Word.addCarryOut_le_one ..)]
     have hrec := mulRowFast_eq_loop a m k
       (dst.set i (IxMP.Word.addCarryLo (IxMP.Word.mulWideLo (a[i]'hin) m) c 0) hdi)
       (i + 1)
@@ -100,10 +154,59 @@ theorem mulRowFast_eq_loop (a : Array UInt64) (m : UInt64) :
     rw [mulRowFast, show a.size - (i + 1) = k by omega] at hrec
     exact hrec
 
+private theorem rowp_u32_add1 {x : UInt32} (h : x.toNat + 1 < 2 ^ 32) :
+    (x + 1).toNat = x.toNat + 1 := by
+  change (x.toNat + 1) % 2 ^ 32 = x.toNat + 1; exact Nat.mod_eq_of_lt h
+
+private theorem rowp_u32_add2 {x : UInt32} (h : x.toNat + 2 < 2 ^ 32) :
+    (x + 2).toNat = x.toNat + 2 := by
+  change (x.toNat + 2) % 2 ^ 32 = x.toNat + 2; exact Nat.mod_eq_of_lt h
+
+private theorem rowp_u32_add3 {x : UInt32} (h : x.toNat + 3 < 2 ^ 32) :
+    (x + 3).toNat = x.toNat + 3 := by
+  change (x.toNat + 3) % 2 ^ 32 = x.toNat + 3; exact Nat.mod_eq_of_lt h
+
+private theorem rowp_u32_ofNat {n : Nat} (h : n < 2 ^ 32) :
+    (UInt32.ofNat n).toNat = n := by
+  change n % 2 ^ 32 = n; exact Nat.mod_eq_of_lt h
+
+private theorem mulRowFastU32_eq_loop (a : Array UInt64) (m : UInt64) :
+    ∀ (rem : Nat) (dst : Array UInt64) (i : UInt32) (c : UInt64)
+      (hd : i.toNat + rem < dst.size) (ha : i.toNat + rem ≤ a.size)
+      (h32 : i.toNat + rem < 2 ^ 32),
+      a.size - i.toNat = rem →
+      mulRowFastU32 dst a i m c rem hd ha h32 = mulRowLoop dst a m i.toNat c
+  | 0, dst, i, c, hd, ha, _, hrem => by
+    have hni : ¬ i.toNat < a.size := by omega
+    have hiEq : i.toNat = a.size := by omega
+    have hda : a.size < dst.size := by omega
+    rw [mulRowFastU32, mulRowLoop, dite_eq_right hni, dite_eq_left hda]
+    simp only [hiEq]
+  | rem' + 1, dst, i, c, hd, ha, h32, hrem => by
+    have hin : i.toNat < a.size := by omega
+    have hdi : i.toNat < dst.size := by omega
+    rw [mulRowFastU32, mulRowLoop, dite_eq_left hin, dite_eq_left hdi]
+    dsimp only
+    rw [addCarryLo_zero_eq_add _ _ (IxMP.Word.addCarryOut_le_one ..)]
+    refine (mulRowFastU32_eq_loop a m rem' _ (i + 1) _
+      (by rw [Array.size_set, rowp_u32_add1 (by omega)]; omega)
+      (by rw [rowp_u32_add1 (by omega)]; omega)
+      (by rw [rowp_u32_add1 (by omega)]; omega)
+      (by rw [rowp_u32_add1 (by omega)]; omega)).trans ?_
+    rw [rowp_u32_add1 (by omega)]
+
 theorem mulRow_eq_loop (dst a : Array UInt64) (m : UInt64) (h : a.size < dst.size) :
     mulRow dst a m = mulRowLoop dst a m 0 0 := by
   rw [mulRow, dite_eq_left h]
-  exact mulRowFast_eq_loop a m a.size dst 0 0 h (Nat.le_refl _) (Nat.sub_zero _) (Nat.zero_le _)
+  by_cases h32 : a.size < 2 ^ 32
+  · rw [dite_eq_left h32]
+    exact mulRowFastU32_eq_loop a m (UInt32.ofNat a.size).toNat dst 0 0
+      (by rw [rowp_u32_ofNat h32]; simpa using h)
+      (by rw [rowp_u32_ofNat h32]; simp)
+      (by rw [rowp_u32_ofNat h32]; simpa using h32)
+      (by rw [rowp_u32_ofNat h32]; simp)
+  · rw [dite_eq_right h32]
+    exact mulRowFast_eq_loop a m a.size dst 0 0 h (Nat.le_refl _) (Nat.sub_zero _) (Nat.zero_le _)
 
 /-- **`mulRow` is multiplication by a limb.** -/
 theorem mulRow_spec (dst a : Array UInt64) (m : UInt64) (h : a.size < dst.size) :
@@ -199,6 +302,9 @@ theorem addMulRowFast_eq_loop (a : Array UInt64) (j : Nat) (m : UInt64) :
     have hin : i < a.size := by omega
     have hdi : j + i < dst.size := by omega
     rw [addMulRowFast, hk, addMulRowFastFuel, dite_eq_left hin, addMulRowLoop, dite_eq_left hin, dite_eq_left hdi]
+    dsimp only
+    rw [addCarryLo_zero_eq_add _ _ (IxMP.Word.addCarryOut_le_one ..),
+      addCarryLo_zero_eq_add _ _ (IxMP.Word.addCarryOut_le_one ..)]
     have hrec := addMulRowFast_eq_loop a j m k
       (dst.set (j + i) (IxMP.Word.addCarryLo (IxMP.Word.addCarryLo (IxMP.Word.mulWideLo (a[i]'hin) m) (dst[j + i]'hdi) 0) c 0) hdi)
       (i + 1)
@@ -208,11 +314,50 @@ theorem addMulRowFast_eq_loop (a : Array UInt64) (j : Nat) (m : UInt64) :
     rw [addMulRowFast, show a.size - (i + 1) = k by omega] at hrec
     exact hrec
 
+private theorem addMulRowFastU32_eq_loop (a : Array UInt64) (j0 : Nat) (m : UInt64) :
+    ∀ (rem : Nat) (dst : Array UInt64) (j i : UInt32) (c : UInt64)
+      (hd : j.toNat + rem < dst.size) (ha : i.toNat + rem ≤ a.size)
+      (hj32 : j.toNat + rem < 2 ^ 32) (hi32 : i.toNat + rem < 2 ^ 32),
+      j.toNat = j0 + i.toNat → a.size - i.toNat = rem →
+      addMulRowFastU32 dst a j i m c rem hd ha hj32 hi32 = addMulRowLoop dst j0 a m i.toNat c
+  | 0, dst, j, i, c, hd, ha, _, _, hjEq, hrem => by
+    have hni : ¬ i.toNat < a.size := by omega
+    have hjEnd : j.toNat = j0 + a.size := by omega
+    have hda : j0 + a.size < dst.size := by omega
+    rw [addMulRowFastU32, addMulRowLoop, dite_eq_right hni, dite_eq_left hda]
+    simp only [hjEnd]
+  | rem' + 1, dst, j, i, c, hd, ha, hj32, hi32, hjEq, hrem => by
+    have hin : i.toNat < a.size := by omega
+    have hdi : j.toNat < dst.size := by omega
+    have hdi0 : j0 + i.toNat < dst.size := by omega
+    rw [addMulRowFastU32, addMulRowLoop, dite_eq_left hin, dite_eq_left hdi0]
+    dsimp only
+    rw [addCarryLo_zero_eq_add _ _ (IxMP.Word.addCarryOut_le_one ..),
+      addCarryLo_zero_eq_add _ _ (IxMP.Word.addCarryOut_le_one ..)]
+    refine (addMulRowFastU32_eq_loop a j0 m rem' _ (j + 1) (i + 1) _
+      (by rw [Array.size_set, rowp_u32_add1 (by omega)]; omega)
+      (by rw [rowp_u32_add1 (by omega)]; omega)
+      (by rw [rowp_u32_add1 (by omega)]; omega)
+      (by rw [rowp_u32_add1 (by omega)]; omega)
+      (by rw [rowp_u32_add1 (by omega), rowp_u32_add1 (by omega)]; omega)
+      (by rw [rowp_u32_add1 (by omega)]; omega)).trans ?_
+    simp only [rowp_u32_add1 (by omega : i.toNat + 1 < 2 ^ 32), hjEq]
+
 theorem addMulRow_eq_loop (dst : Array UInt64) (j : Nat) (a : Array UInt64) (m : UInt64)
     (h : j + a.size < dst.size) :
     addMulRow dst j a m = addMulRowLoop dst j a m 0 0 := by
   rw [addMulRow, dite_eq_left h]
-  exact addMulRowFast_eq_loop a j m a.size dst 0 0 h (Nat.le_refl _) (Nat.sub_zero _) (Nat.zero_le _)
+  by_cases h32 : j + a.size < 2 ^ 32
+  · rw [dite_eq_left h32]
+    exact addMulRowFastU32_eq_loop a j m (UInt32.ofNat a.size).toNat dst (UInt32.ofNat j) 0 0
+      (by rw [rowp_u32_ofNat (by omega), rowp_u32_ofNat (by omega)]; exact h)
+      (by rw [rowp_u32_ofNat (by omega)]; simp)
+      (by rw [rowp_u32_ofNat (by omega), rowp_u32_ofNat (by omega)]; exact h32)
+      (by rw [rowp_u32_ofNat (by omega)]; change 0 + a.size < 2 ^ 32; omega)
+      (by rw [rowp_u32_ofNat (by omega)]; simp)
+      (by rw [rowp_u32_ofNat (by omega)]; simp)
+  · rw [dite_eq_right h32]
+    exact addMulRowFast_eq_loop a j m a.size dst 0 0 h (Nat.le_refl _) (Nat.sub_zero _) (Nat.zero_le _)
 
 /-- **`addMulRow` is a multiply-add.** -/
 theorem addMulRow_spec (dst : Array UInt64) (j : Nat) (a : Array UInt64) (m : UInt64)
@@ -337,16 +482,63 @@ theorem addMul2RowFast_eq_loop (a : Array UInt64) (j : Nat) (m0 m1 : UInt64) :
     have hin : i < a.size := by omega
     have hdi : j + i < dst.size := by omega
     rw [addMul2RowFast, hk, addMul2RowFastFuel, dite_eq_left hin, addMul2RowLoop, dite_eq_left hin, dite_eq_left hdi]
+    dsimp only
+    rw [addCarryLo_zero_eq_add _ _ (IxMP.Word.addCarryOut_le_one ..),
+      addCarryLo_zero_eq_add _ _ (IxMP.Word.addCarryOut_le_one ..),
+      addCarryLo_zero_eq_add _ _ (IxMP.Word.addCarryOut_le_one ..),
+      addCarryLo_zero_eq_add _ _ (IxMP.Word.addCarryOut_le_one ..)]
     rw [show k = a.size - (i + 1) by omega]
     exact addMul2RowFast_eq_loop a j m0 m1 k _ (i + 1) _ _ (by rw [Array.size_set]; exact hd) ha
       (by omega) hin
+
+private theorem addMul2RowFastU32_eq_loop (a : Array UInt64) (j0 : Nat) (m0 m1 : UInt64) :
+    ∀ (rem : Nat) (dst : Array UInt64) (j i : UInt32) (c0 c1 : UInt64)
+      (hd : j.toNat + rem + 1 < dst.size) (ha : i.toNat + rem ≤ a.size)
+      (hj32 : j.toNat + rem + 1 < 2 ^ 32) (hi32 : i.toNat + rem < 2 ^ 32),
+      j.toNat = j0 + i.toNat → a.size - i.toNat = rem →
+      addMul2RowFastU32 dst a j i m0 m1 c0 c1 rem hd ha hj32 hi32 =
+        addMul2RowLoop dst j0 a m0 m1 i.toNat c0 c1
+  | 0, dst, j, i, c0, c1, hd, ha, hj32, _, hjEq, hrem => by
+    have hni : ¬ i.toNat < a.size := by omega
+    have hjEnd : j.toNat = j0 + a.size := by omega
+    have hda : j0 + a.size + 1 < dst.size := by omega
+    rw [addMul2RowFastU32, addMul2RowLoop, dite_eq_right hni, dite_eq_left hda]
+    simp only [rowp_u32_add1 (by omega : j.toNat + 1 < 2 ^ 32), hjEnd]
+  | rem' + 1, dst, j, i, c0, c1, hd, ha, hj32, hi32, hjEq, hrem => by
+    have hin : i.toNat < a.size := by omega
+    have hdi : j.toNat < dst.size := by omega
+    have hdi0 : j0 + i.toNat < dst.size := by omega
+    rw [addMul2RowFastU32, addMul2RowLoop, dite_eq_left hin, dite_eq_left hdi0]
+    dsimp only
+    rw [addCarryLo_zero_eq_add _ _ (IxMP.Word.addCarryOut_le_one ..),
+      addCarryLo_zero_eq_add _ _ (IxMP.Word.addCarryOut_le_one ..),
+      addCarryLo_zero_eq_add _ _ (IxMP.Word.addCarryOut_le_one ..),
+      addCarryLo_zero_eq_add _ _ (IxMP.Word.addCarryOut_le_one ..)]
+    refine (addMul2RowFastU32_eq_loop a j0 m0 m1 rem' _ (j + 1) (i + 1) _ _
+      (by rw [Array.size_set, rowp_u32_add1 (by omega)]; omega)
+      (by rw [rowp_u32_add1 (by omega)]; omega)
+      (by rw [rowp_u32_add1 (by omega)]; omega)
+      (by rw [rowp_u32_add1 (by omega)]; omega)
+      (by rw [rowp_u32_add1 (by omega), rowp_u32_add1 (by omega)]; omega)
+      (by rw [rowp_u32_add1 (by omega)]; omega)).trans ?_
+    simp only [rowp_u32_add1 (by omega : i.toNat + 1 < 2 ^ 32), hjEq]
 
 theorem addMul2Row_eq_loop (dst : Array UInt64) (j : Nat) (a : Array UInt64) (m0 m1 : UInt64)
     (h : j + a.size + 1 < dst.size) :
     addMul2Row dst j a m0 m1 = addMul2RowLoop dst j a m0 m1 0 0 0 := by
   rw [addMul2Row, dite_eq_left h]
-  exact addMul2RowFast_eq_loop a j m0 m1 a.size dst 0 0 0 h (Nat.le_refl _) (Nat.sub_zero _)
-    (Nat.zero_le _)
+  by_cases h32 : j + a.size + 1 < 2 ^ 32
+  · rw [dite_eq_left h32]
+    exact addMul2RowFastU32_eq_loop a j m0 m1 (UInt32.ofNat a.size).toNat dst (UInt32.ofNat j) 0 0 0
+      (by rw [rowp_u32_ofNat (by omega), rowp_u32_ofNat (by omega)]; exact h)
+      (by rw [rowp_u32_ofNat (by omega)]; simp)
+      (by rw [rowp_u32_ofNat (by omega), rowp_u32_ofNat (by omega)]; exact h32)
+      (by rw [rowp_u32_ofNat (by omega)]; change 0 + a.size < 2 ^ 32; omega)
+      (by rw [rowp_u32_ofNat (by omega)]; simp)
+      (by rw [rowp_u32_ofNat (by omega)]; simp)
+  · rw [dite_eq_right h32]
+    exact addMul2RowFast_eq_loop a j m0 m1 a.size dst 0 0 0 h (Nat.le_refl _) (Nat.sub_zero _)
+      (Nat.zero_le _)
 
 /-- **`addMul2Row` is a two-limb multiply-add.** -/
 theorem addMul2Row_spec (dst : Array UInt64) (j : Nat) (a : Array UInt64) (m0 m1 : UInt64)
@@ -464,6 +656,19 @@ theorem mul1PushFast4_eq_loop (a : Array UInt64) (m : UInt64) :
       dsimp only
       conv => rhs; rw [mul1PushLoop, dite_eq_left (by omega : i + 3 < a.size)]
       dsimp only
+      have hk0 := IxMP.Word.addCarryOut_le_one (IxMP.Word.mulWideLo (a[i]'(by omega)) m) c 0
+      have hno0 := mulWideHi_add_carry_lt (a[i]'(by omega)) m _ hk0
+      rw [addCarryLo_add_carry _ _ _ hk0 hno0, addCarryOut_add_carry _ _ _ hk0 hno0]
+      have hk1 := IxMP.Word.addCarryOut_le_one (IxMP.Word.mulWideLo (a[i + 1]'(by omega)) m)
+        (IxMP.Word.mulWideHi (a[i]'(by omega)) m + IxMP.Word.addCarryOut (IxMP.Word.mulWideLo (a[i]'(by omega)) m) c 0) 0
+      have hno1 := mulWideHi_add_carry_lt (a[i + 1]'(by omega)) m _ hk1
+      rw [addCarryLo_add_carry _ _ _ hk1 hno1, addCarryOut_add_carry _ _ _ hk1 hno1]
+      have hk2 := IxMP.Word.addCarryOut_le_one (IxMP.Word.mulWideLo (a[i + 2]'(by omega)) m)
+        (IxMP.Word.mulWideHi (a[i + 1]'(by omega)) m + IxMP.Word.addCarryOut (IxMP.Word.mulWideLo (a[i + 1]'(by omega)) m)
+          (IxMP.Word.mulWideHi (a[i]'(by omega)) m + IxMP.Word.addCarryOut (IxMP.Word.mulWideLo (a[i]'(by omega)) m) c 0) 0) 0
+      have hno2 := mulWideHi_add_carry_lt (a[i + 2]'(by omega)) m _ hk2
+      rw [addCarryLo_add_carry _ _ _ hk2 hno2, addCarryOut_add_carry _ _ _ hk2 hno2]
+      rw [addCarryLo_zero_eq_add _ _ (IxMP.Word.addCarryOut_le_one ..)]
       exact mul1PushFast4_eq_loop a m k _ (i + 4) _ ha (by omega) (by omega)
     · rw [mul1PushFast4, dite_eq_right h4]
       exact mul1PushFast_eq_loop a m (a.size - i) dst i c ha rfl hi
@@ -712,12 +917,61 @@ theorem addMul4RowFast_eq_loop (a : Array UInt64) (j : Nat) (m0 m1 m2 m3 : UInt6
     exact addMul4RowFast_eq_loop a j m0 m1 m2 m3 k _ (i + 1) _ _ _ _
       (by rw [Array.size_set]; exact hd) ha (by omega) hin
 
+private theorem addMul4RowFastU32_eq_loop (a : Array UInt64) (j0 : Nat) (m0 m1 m2 m3 : UInt64) :
+    ∀ (rem : Nat) (dst : Array UInt64) (j i : UInt32) (c0 c1 c2 c3 : UInt64)
+      (hd : j.toNat + rem + 3 < dst.size) (ha : i.toNat + rem ≤ a.size)
+      (hj32 : j.toNat + rem + 3 < 2 ^ 32) (hi32 : i.toNat + rem < 2 ^ 32),
+      j.toNat = j0 + i.toNat → a.size - i.toNat = rem →
+      addMul4RowFastU32 dst a j i m0 m1 m2 m3 c0 c1 c2 c3 rem hd ha hj32 hi32 =
+        addMul4RowLoop dst j0 a m0 m1 m2 m3 i.toNat c0 c1 c2 c3
+  | 0, dst, j, i, c0, c1, c2, c3, hd, ha, hj32, _, hjEq, hrem => by
+    have hni : ¬ i.toNat < a.size := by omega
+    have hjEnd : j.toNat = j0 + a.size := by omega
+    have hda : j0 + a.size + 3 < dst.size := by omega
+    rw [addMul4RowFastU32, addMul4RowLoop, dite_eq_right hni, dite_eq_left hda]
+    simp only [rowp_u32_add1 (by omega : j.toNat + 1 < 2 ^ 32),
+      rowp_u32_add2 (by omega : j.toNat + 2 < 2 ^ 32),
+      rowp_u32_add3 (by omega : j.toNat + 3 < 2 ^ 32), hjEnd]
+  | rem' + 1, dst, j, i, c0, c1, c2, c3, hd, ha, hj32, hi32, hjEq, hrem => by
+    have hin : i.toNat < a.size := by omega
+    have hdi : j.toNat < dst.size := by omega
+    have hdi0 : j0 + i.toNat < dst.size := by omega
+    rw [addMul4RowFastU32, addMul4RowLoop, dite_eq_left hin, dite_eq_left hdi0]
+    dsimp only
+    rw [addCarryLo_zero_eq_add _ _ (IxMP.Word.addCarryOut_le_one ..),
+      addCarryLo_zero_eq_add _ _ (IxMP.Word.addCarryOut_le_one ..),
+      addCarryLo_zero_eq_add _ _ (IxMP.Word.addCarryOut_le_one ..),
+      addCarryLo_zero_eq_add _ _ (IxMP.Word.addCarryOut_le_one ..),
+      addCarryLo_zero_eq_add _ _ (IxMP.Word.addCarryOut_le_one ..),
+      addCarryLo_zero_eq_add _ _ (IxMP.Word.addCarryOut_le_one ..),
+      addCarryLo_zero_eq_add _ _ (IxMP.Word.addCarryOut_le_one ..),
+      addCarryLo_zero_eq_add _ _ (IxMP.Word.addCarryOut_le_one ..)]
+    refine (addMul4RowFastU32_eq_loop a j0 m0 m1 m2 m3 rem' _ (j + 1) (i + 1) _ _ _ _
+      (by rw [Array.size_set, rowp_u32_add1 (by omega)]; omega)
+      (by rw [rowp_u32_add1 (by omega)]; omega)
+      (by rw [rowp_u32_add1 (by omega)]; omega)
+      (by rw [rowp_u32_add1 (by omega)]; omega)
+      (by rw [rowp_u32_add1 (by omega), rowp_u32_add1 (by omega)]; omega)
+      (by rw [rowp_u32_add1 (by omega)]; omega)).trans ?_
+    simp only [rowp_u32_add1 (by omega : i.toNat + 1 < 2 ^ 32), hjEq]
+
 theorem addMul4Row_eq_loop (dst : Array UInt64) (j : Nat) (a : Array UInt64)
     (m0 m1 m2 m3 : UInt64) (h : j + a.size + 3 < dst.size) :
     addMul4Row dst j a m0 m1 m2 m3 = addMul4RowLoop dst j a m0 m1 m2 m3 0 0 0 0 0 := by
   rw [addMul4Row, dite_eq_left h]
-  exact addMul4RowFast_eq_loop a j m0 m1 m2 m3 a.size dst 0 0 0 0 0 h (Nat.le_refl _)
-    (Nat.sub_zero _) (Nat.zero_le _)
+  by_cases h32 : j + a.size + 3 < 2 ^ 32
+  · rw [dite_eq_left h32]
+    exact addMul4RowFastU32_eq_loop a j m0 m1 m2 m3 (UInt32.ofNat a.size).toNat dst
+      (UInt32.ofNat j) 0 0 0 0 0
+      (by rw [rowp_u32_ofNat (by omega), rowp_u32_ofNat (by omega)]; exact h)
+      (by rw [rowp_u32_ofNat (by omega)]; simp)
+      (by rw [rowp_u32_ofNat (by omega), rowp_u32_ofNat (by omega)]; exact h32)
+      (by rw [rowp_u32_ofNat (by omega)]; change 0 + a.size < 2 ^ 32; omega)
+      (by rw [rowp_u32_ofNat (by omega)]; simp)
+      (by rw [rowp_u32_ofNat (by omega)]; simp)
+  · rw [dite_eq_right h32]
+    exact addMul4RowFast_eq_loop a j m0 m1 m2 m3 a.size dst 0 0 0 0 0 h (Nat.le_refl _)
+      (Nat.sub_zero _) (Nat.zero_le _)
 
 /-- **`addMul4Row` is a four-limb multiply-add.** -/
 theorem addMul4Row_spec (dst : Array UInt64) (j : Nat) (a : Array UInt64)

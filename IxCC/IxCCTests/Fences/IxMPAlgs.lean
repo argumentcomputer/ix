@@ -3,6 +3,8 @@ import IxMP.Mpn.Proof.Karatsuba
 import IxMP.Mpn.Proof.Sqr
 import IxMP.Mpn.Proof.WorkShift
 import IxMP.Mpn.Proof.Toom3
+import IxMP.Mpn.Proof.NttFast
+import IxMP.Mpn.Proof.NttMul
 import IxMP.Nat.Proof.MulFast
 
 /-! Exact axiom fences for IxMP's subquadratic multiplication (lane A): the work-buffer kernels
@@ -321,3 +323,30 @@ axiom. Expected messages are verbatim. -/
 
 /-- info: 'IxMP.Mpn.inv3_mul_three' does not depend on any axioms -/
 #guard_msgs in #print axioms IxMP.Mpn.inv3_mul_three
+
+/-- info: 'IxMP.Mpn.NttFast.garner3Q_exact' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxMP.Mpn.NttFast.garner3Q_exact
+
+/-- info: 'IxMP.Mpn.NttFast.nttFastMulLimbs_spec' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxMP.Mpn.NttFast.nttFastMulLimbs_spec
+
+/-- info: 'IxMP.Mpn.NttFast.nttFastSqrLimbs_spec' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxMP.Mpn.NttFast.nttFastSqrLimbs_spec
+
+/-- info: 'IxMP.Mpn.NttFast.nttMulFwdWithCtx_spec' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxMP.Mpn.NttFast.nttMulFwdWithCtx_spec
+
+/-- info: 'IxMP.Mpn.NttFast.nttMulFwdConsumeWithCtx_spec' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxMP.Mpn.NttFast.nttMulFwdConsumeWithCtx_spec
+
+/-- info: 'IxMP.Mpn.NttFast.nttMulFwdHiConsumeWithCtx_spec' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxMP.Mpn.NttFast.nttMulFwdHiConsumeWithCtx_spec
+
+/-- info: 'IxMP.Mpn.NttFast.nttCyclicModBnm1ConsumeWithCtx_spec' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxMP.Mpn.NttFast.nttCyclicModBnm1ConsumeWithCtx_spec
+
+/-- info: 'IxMP.Mpn.nttMulLimbs_spec' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxMP.Mpn.nttMulLimbs_spec
+
+/-- info: 'IxMP.Mpn.nttSqrLimbs_spec' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxMP.Mpn.nttSqrLimbs_spec

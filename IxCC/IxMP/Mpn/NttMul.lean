@@ -1,4 +1,5 @@
 import IxMP.Word
+import IxMP.Mpn.NttFast
 
 /-!
 # Exact 3-Prime 64-Bit Generalized Goldilocks NTT Multiplication (`IxMP.Mpn.NttMul`)
@@ -635,67 +636,22 @@ end NttMul
 /-! ## Public API (`IxMP.Mpn`) -/
 
 /-- Recommended limb-count threshold for switching from Toom multiplication to 3-prime NTT. -/
-def nttMulThreshold : Nat := 2048
+def nttMulThreshold : Nat := 256
 
 /-- Guard predicate: both operands non-empty and total product length fits in `2^28` limbs. -/
 def canNttMul (n m : Nat) : Bool :=
   0 < n && 0 < m && n + m ≤ 1 <<< 28
 
-/-- Exact product limbs of `a * b` using 3-prime 64-bit generalized Goldilocks NTT and Garner CRT.
-Returns `Array.replicate (a.size + b.size) 0` when either input is empty, and `#[]` if
-`a.size + b.size > 2^28`. -/
+/-- Exact product limbs of `a * b` using 3-prime 62-bit Proth Radix-4 Shoup/Harvey NTT and
+Garner CRT (`IxMP.Mpn.NttFast.nttFastMulLimbs`). Returns `Array.replicate (a.size + b.size) 0`
+when either input is empty, and `#[]` if `a.size + b.size > 2^28`. -/
 def nttMulLimbs (a b : Array UInt64) : Array UInt64 :=
-  let outLen := a.size + b.size
-  if a.size = 0 || b.size = 0 then
-    Array.replicate outLen 0
-  else if hcap : outLen ≤ 1 <<< 28 then
-    let k := NttMul.nextLog2 outLen
-    let n := 1 <<< k
-    have hn : n = 2 ^ k := by dsimp only [n]; rw [Nat.shiftLeft_eq, Nat.one_mul]
-    have hcap' : outLen ≤ 2 ^ 28 := by
-      have : (1 : Nat) <<< 28 = 2 ^ 28 := by decide
-      omega
-    have hge : outLen ≤ n := by rw [hn]; exact (NttMul.nextLog2_spec outLen hcap').2
-    have ha : a.size ≤ n := by omega
-    have hb : b.size ≤ n := by omega
-    let b1 := NttMul.convolvePrime NttMul.eps1 NttMul.modU1 NttMul.w1 NttMul.iw1 a b k n hn ha hb
-    let b2 := NttMul.convolvePrime NttMul.eps2 NttMul.modU2 NttMul.w2 NttMul.iw2 a b k n hn ha hb
-    let b3 := NttMul.convolvePrime NttMul.eps3 NttMul.modU3 NttMul.w3 NttMul.iw3 a b k n hn ha hb
-    have h1 : 0 + outLen ≤ b1.size := by rw [Nat.zero_add, NttMul.convolvePrime_size]; exact hge
-    have h2 : 0 + outLen ≤ b2.size := by rw [Nat.zero_add, NttMul.convolvePrime_size]; exact hge
-    have h3 : 0 + outLen ≤ b3.size := by rw [Nat.zero_add, NttMul.convolvePrime_size]; exact hge
-    let out := Array.replicate outLen 0
-    have ho : 0 + outLen ≤ out.size := by rw [Nat.zero_add, Array.size_replicate]; exact Nat.le_refl _
-    NttMul.garnerLoop b1 b2 b3 out 0 outLen 0 0 h1 h2 h3 ho
-  else
-    #[]
+  NttFast.nttFastMulLimbs a b
 
-/-- Exact square limbs of `a * a` using 3-prime 64-bit generalized Goldilocks NTT and Garner CRT.
-Skips the second forward NTT (3 forward + 3 inverse NTTs instead of 4 forward + 3 inverse).
-Returns `#[]` if `a` is empty or `2 * a.size > 2^28`. -/
+/-- Exact square limbs of `a * a` using 3-prime 62-bit Proth Radix-4 Shoup/Harvey NTT and
+Garner CRT (`IxMP.Mpn.NttFast.nttFastSqrLimbs`). Skips the second forward NTT (3 forward + 3
+inverse NTTs). Returns `#[]` if `a` is empty or `2 * a.size > 2^28`. -/
 def nttSqrLimbs (a : Array UInt64) : Array UInt64 :=
-  let outLen := a.size + a.size
-  if a.size = 0 then
-    #[]
-  else if hcap : outLen ≤ 1 <<< 28 then
-    let k := NttMul.nextLog2 outLen
-    let n := 1 <<< k
-    have hn : n = 2 ^ k := by dsimp only [n]; rw [Nat.shiftLeft_eq, Nat.one_mul]
-    have hcap' : outLen ≤ 2 ^ 28 := by
-      have : (1 : Nat) <<< 28 = 2 ^ 28 := by decide
-      omega
-    have hge : outLen ≤ n := by rw [hn]; exact (NttMul.nextLog2_spec outLen hcap').2
-    have ha : a.size ≤ n := by omega
-    let b1 := NttMul.squarePrime NttMul.eps1 NttMul.modU1 NttMul.w1 NttMul.iw1 a k n hn ha
-    let b2 := NttMul.squarePrime NttMul.eps2 NttMul.modU2 NttMul.w2 NttMul.iw2 a k n hn ha
-    let b3 := NttMul.squarePrime NttMul.eps3 NttMul.modU3 NttMul.w3 NttMul.iw3 a k n hn ha
-    have h1 : 0 + outLen ≤ b1.size := by rw [Nat.zero_add, NttMul.squarePrime_size]; exact hge
-    have h2 : 0 + outLen ≤ b2.size := by rw [Nat.zero_add, NttMul.squarePrime_size]; exact hge
-    have h3 : 0 + outLen ≤ b3.size := by rw [Nat.zero_add, NttMul.squarePrime_size]; exact hge
-    let out := Array.replicate outLen 0
-    have ho : 0 + outLen ≤ out.size := by rw [Nat.zero_add, Array.size_replicate]; exact Nat.le_refl _
-    NttMul.garnerLoop b1 b2 b3 out 0 outLen 0 0 h1 h2 h3 ho
-  else
-    #[]
+  NttFast.nttFastSqrLimbs a
 
 end IxMP.Mpn

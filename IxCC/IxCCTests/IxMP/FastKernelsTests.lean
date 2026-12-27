@@ -1,11 +1,15 @@
 import IxMP.Mpn.Proof.Work
 import IxMP.Mpn.Proof.Sqr
 import IxMP.Mpn.Proof.Div
+import IxMP.Mpn.Proof.DivRow
+import IxMP.Mpn.Proof.Shift
 import IxMP.Mpn.Proof.Barrett
 import IxMP.Mpn.Proof.Push
 import IxMP.Mpn.Proof.Row
+import IxMP.Mpn.Proof.NttFast
 import IxMP.Nat.Proof.Add
 import IxMP.Nat.Proof.Sub
+import IxMP.Nat.Proof.Mul
 import IxMP.Nat.Proof.Decimal
 import IxMP.Nat.Proof.MulFast
 import IxCC.Nat.Proof.Entry
@@ -91,6 +95,36 @@ namespace IxCCTests.IxMP.FastKernelsTests
 
 /-- info: 'IxMP.Mpn.toNat_barrettDiv' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxMP.Mpn.toNat_barrettDiv
+
+/-- info: 'IxMP.Mpn.barrett2DivModNorm_ok' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxMP.Mpn.barrett2DivModNorm_ok
+
+/-- info: 'IxMP.Mpn.toNat_barrett2DivNorm' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxMP.Mpn.toNat_barrett2DivNorm
+
+/-- info: 'IxMP.Mpn.subMulRow_eq_loop' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxMP.Mpn.subMulRow_eq_loop
+
+/-- info: 'IxMP.Mpn.lshiftPush_eq_loop' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxMP.Mpn.lshiftPush_eq_loop
+
+/-- info: 'IxMP.Mpn.rshiftPush_eq_loop' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxMP.Mpn.rshiftPush_eq_loop
+
+/-- info: 'IxMP.Natural.appendFrom_eq_loop' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxMP.Natural.appendFrom_eq_loop
+
+/-- info: 'IxMP.Mpn.NttFast.nttMulFwdWithCtx_spec' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxMP.Mpn.NttFast.nttMulFwdWithCtx_spec
+
+/-- info: 'IxMP.Mpn.NttFast.nttMulFwdConsumeWithCtx_spec' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxMP.Mpn.NttFast.nttMulFwdConsumeWithCtx_spec
+
+/-- info: 'IxMP.Mpn.NttFast.nttMulFwdHiConsumeWithCtx_spec' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxMP.Mpn.NttFast.nttMulFwdHiConsumeWithCtx_spec
+
+/-- info: 'IxMP.Mpn.NttFast.nttCyclicModBnm1ConsumeWithCtx_spec' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxMP.Mpn.NttFast.nttCyclicModBnm1ConsumeWithCtx_spec
 
 /-- info: 'IxMP.Mpn.mul1PushFast4_eq_loop' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxMP.Mpn.mul1PushFast4_eq_loop
@@ -225,10 +259,108 @@ private def checkMul1 (a : Nat) (m : UInt64) : Bool :=
       (2 ^ 512 + 2 ^ 448, 2 ^ 512 + 2 ^ 448 + 1) ]
   pairs.all fun (a, b) => checkBarrettDiv a b
 
--- 4×-unrolled `mul1Push` across limb counts 0..11 (testing 0, 1, 2 full 4-limb chunks + all tails 0..3)
+/-! ## `UInt32`-indexed fast NTT (`NttFast`, certified `mulmod_bnm1` & half-slice Garner),
+`barrett2DivNorm`/`barrett2DivModNorm`, `UInt32` schoolbook `Work`/`Row`, `subMulRow`,
+`lshiftPush`/`rshiftPush`, and `appendFrom` oracle checks -/
+
+private def mkTestLimbsAux (n : Nat) (x : UInt64) (acc : Array UInt64) : Array UInt64 :=
+  match n with
+  | 0 => acc
+  | n' + 1 =>
+    let x' := x * 6364136223846793005 + 1442695040888963407
+    let v := if n' == 0 then x' ||| ((1 : UInt64) <<< 63) else x'
+    mkTestLimbsAux n' x' (acc.push v)
+
+private def mkTestLimbs (n : Nat) (seed : UInt64) : Array UInt64 :=
+  mkTestLimbsAux n seed (Array.emptyWithCapacity n)
+
+private def checkNttFastSize (sz : Nat) : Bool :=
+  let a := mkTestLimbs sz (12345 + sz.toUInt64)
+  let b := mkTestLimbs sz (67890 + sz.toUInt64)
+  let ea := natOfLimbs a.toList
+  let eb := natOfLimbs b.toList
+  let p := Mpn.NttFast.nttFastMulLimbs a b
+  let s := Mpn.NttFast.nttFastSqrLimbs a
+  let k := Mpn.NttFast.nextLog2 (a.size + b.size)
+  let ctx := Mpn.NttFast.makeNttCtx k
+  let fa := Mpn.NttFast.nttFwdWithCtx ctx a
+  let fb := Mpn.NttFast.nttFwdWithCtx ctx b
+  let pc := Mpn.NttFast.nttMulFwdWithCtx ctx fa fb
+  let pi := Mpn.NttFast.nttMulFwdConsumeWithCtx ctx fa fb
+  natOfLimbs p.toList == ea * eb &&
+  natOfLimbs s.toList == ea * ea &&
+  natOfLimbs pc.toList == ea * eb &&
+  natOfLimbs pi.toList == ea * eb
+
+private def checkNttFastHi (sz start : Nat) : Bool :=
+  let a := mkTestLimbs sz (12345 + sz.toUInt64)
+  let b := mkTestLimbs sz (67890 + sz.toUInt64)
+  let prod := natOfLimbs a.toList * natOfLimbs b.toList
+  let k := Mpn.NttFast.nextLog2 (a.size + b.size)
+  let ctx := Mpn.NttFast.makeNttCtx k
+  let fa := Mpn.NttFast.nttFwdWithCtx ctx a
+  let fb := Mpn.NttFast.nttFwdWithCtx ctx b
+  let hi := Mpn.NttFast.nttMulFwdHiConsumeWithCtx ctx fa fb start
+  let bS := (2 ^ 64) ^ start
+  let bS2 := (2 ^ 64) ^ (start + 2)
+  let v := natOfLimbs hi.toList * bS
+  hi.size == a.size + b.size - start && v <= prod && prod < v + bS2
+
+private def checkCyclicModBnm1 (k : Nat) : Bool :=
+  let n := Mpn.NttFast.pow2Nat k
+  let a := mkTestLimbs n (13579 + k.toUInt64)
+  let b := mkTestLimbs n (24680 + k.toUInt64)
+  let ctx := Mpn.NttFast.makeNttCtx k
+  let fa := Mpn.NttFast.nttFwdWithCtx ctx a
+  let fb := Mpn.NttFast.nttFwdWithCtx ctx b
+  let g := Mpn.NttFast.nttCyclicModBnm1ConsumeWithCtx ctx fa fb
+  let M := (2 ^ 64) ^ n - 1
+  g.out.size == n &&
+  (natOfLimbs g.out.toList + g.cy0.toNat + g.cy1.toNat * 2 ^ 64) % M ==
+    (natOfLimbs a.toList * natOfLimbs b.toList) % M
+
+private def checkBarrett2Norm (n : Nat) : Bool :=
+  let y := Natural.ofLimbs (mkTestLimbs n (4242 + n.toUInt64))
+  let x := Natural.ofLimbs (mkTestLimbs (2 * n + 1) (7777 + n.toUInt64))
+  let q := Mpn.barrett2DivNorm x y
+  let qr := Mpn.barrett2DivModNorm x y
+  q.toNat == x.toNat / y.toNat &&
+  qr.q.toNat == x.toNat / y.toNat &&
+  qr.r.toNat == x.toNat % y.toNat
+
+-- Combined check (0 net `#guard` delta): `mul1Push` (0..11 limbs), `NttFast` (k = 1..7, high-slice,
+-- `mulmod_bnm1`), `barrett2DivNorm`/`barrett2DivModNorm`, `UInt32` schoolbook `Work`/`Row`
+-- (odd & even lengths), `lshiftPush`/`rshiftPush`, `subMulRow`, `appendFrom`.
 #guard
   let ms : List UInt64 := [0, 1, 2, 10, 0x8000000000000000, 0xFFFFFFFFFFFFFFFF]
   let vals := (List.range 12).map fun k => 2 ^ (64 * k) - 1
-  vals.all fun a => ms.all fun m => checkMul1 a m
+  let okMul1 := vals.all fun a => ms.all fun m => checkMul1 a m
+  let okNtt := [1, 2, 3, 5, 9, 17, 33].all checkNttFastSize
+  let okNttHi := [(4, 0), (4, 3), (8, 5), (17, 13), (33, 29)].all fun (sz, st) => checkNttFastHi sz st
+  let okCyc := [1, 2, 3, 4, 5, 6].all checkCyclicModBnm1
+  let okBar2 := [8, 9, 16, 17].all checkBarrett2Norm
+  let aSh := mkTestLimbs 11 98765
+  let eaSh := natOfLimbs aSh.toList
+  let okSh := ([0, 1, 17, 63] : List UInt64).all fun s =>
+    natOfLimbs (Mpn.lshiftPush aSh s).toList == eaSh * 2 ^ s.toNat &&
+    natOfLimbs (Mpn.rshiftPush aSh s).toList == eaSh / 2 ^ s.toNat
+  let dst := mkTestLimbs 16 11111
+  let a7 := mkTestLimbs 7 22222
+  let m0 : UInt64 := 0x9E3779B97F4A7C15
+  let m1 : UInt64 := 0xBF58476D1CE4E5B9
+  let m2 : UInt64 := 0x94D049BB133111EB
+  let m3 : UInt64 := 0x517CC1B727220A95
+  let okRow :=
+    Mpn.subMulRow dst 2 a7 m0 == Mpn.subMulRowLoop dst 2 a7 m0 0 0 &&
+    Mpn.mulRow dst a7 m0 == Mpn.mulRowLoop dst a7 m0 0 0 &&
+    Mpn.addMulRow dst 2 a7 m0 == Mpn.addMulRowLoop dst 2 a7 m0 0 0 &&
+    Mpn.addMul2Row dst 2 a7 m0 m1 == Mpn.addMul2RowLoop dst 2 a7 m0 m1 0 0 0 &&
+    Mpn.addMul4Row dst 2 a7 m0 m1 m2 m3 == Mpn.addMul4RowLoop dst 2 a7 m0 m1 m2 m3 0 0 0 0 0 &&
+    Mpn.addMul2RowW sampleWork 8 0 5 m0 m1 3 5 == Mpn.addMul2RowWLoop sampleWork 8 0 5 m0 m1 3 5 &&
+    Mpn.addMul2RowW sampleWork 8 0 1 m0 m1 3 5 == Mpn.addMul2RowWLoop sampleWork 8 0 1 m0 m1 3 5
+  let acc := mkTestLimbs 5 33333
+  let b11 := mkTestLimbs 11 44444
+  let okApp := Natural.appendFrom acc b11 2 == Natural.appendFromLoop acc b11 2
+  okMul1 && okNtt && okNttHi && okCyc && okBar2 && okSh && okRow && okApp
 
 end IxCCTests.IxMP.FastKernelsTests

@@ -28,7 +28,7 @@ theorem limbAt_appendFrom (b : Array UInt64) : ∀ (k : Nat) (acc : Array UInt64
   induction k with
   | zero =>
     intro acc i hk j
-    rw [appendFrom, dite_eq_right (show ¬ i < b.size by omega)]
+    rw [appendFrom_unfold, dite_eq_right (show ¬ i < b.size by omega)]
     by_cases hj : j < acc.size
     · rw [ite_eq_left hj]
     · rw [ite_eq_right hj, limbAt_of_le (Nat.le_of_not_lt hj),
@@ -36,7 +36,7 @@ theorem limbAt_appendFrom (b : Array UInt64) : ∀ (k : Nat) (acc : Array UInt64
   | succ k ih =>
     intro acc i hk j
     have hi : i < b.size := by omega
-    rw [appendFrom, dite_eq_left hi, ih (acc.push b[i]) (i + 1) (by omega) j, Array.size_push]
+    rw [appendFrom_unfold, dite_eq_left hi, ih (acc.push b[i]) (i + 1) (by omega) j, Array.size_push]
     by_cases hj : j < acc.size
     · rw [ite_eq_left (by omega : j < acc.size + 1), ite_eq_left hj, limbAt_push,
         ite_eq_right (by omega : j ≠ acc.size)]
@@ -76,10 +76,12 @@ theorem size_zeroPush (z : UInt64) (q : Nat) (dst : Array UInt64) :
 
 theorem limbAt_zeroPush_low (z : UInt64) (q : Nat) (dst : Array UInt64) (j : Nat) (hj : j < dst.size) :
     limbAt (zeroPush dst z q) j = limbAt dst j := by
-  induction q generalizing dst with
-  | zero => rfl
-  | succ q ih =>
-    rw [zeroPush, ih (dst.push z) (by rw [Array.size_push]; omega), limbAt_push, ite_eq_right (by omega)]
+  have hj2 : j < (zeroPush dst z q).size := by rw [size_zeroPush]; omega
+  rw [limbAt_of_lt hj2, limbAt_of_lt hj]
+  have h1 : (zeroPush dst z q)[j]'hj2 = (zeroPush dst z q).toList[j]'(by rw [Array.length_toList]; exact hj2) := rfl
+  have h2 : dst[j]'hj = dst.toList[j]'(by rw [Array.length_toList]; exact hj) := rfl
+  rw [h1, h2]
+  simp only [toList_zeroPush, List.getElem_append_left (by rw [Array.length_toList]; exact hj)]
 
 private theorem natOfWindow_zeroPush_low (z : UInt64) (q : Nat) (dst : Array UInt64) (off len : Nat)
     (h : off + len ≤ dst.size) :
@@ -169,12 +171,12 @@ theorem eqLimbsLoop_sound (a b : Array UInt64) (hsz : a.size = b.size) :
     have h1 : i < a.size := by omega
     have h2 : i < b.size := by omega
     rw [eqLimbsLoop, dite_eq_left h1, dite_eq_left h2] at heq
-    by_cases hbeq : ((a[i]'h1).toNat == (b[i]'h2).toNat) = true
+    by_cases hbeq : (a[i]'h1) = (b[i]'h2)
     · rw [ite_eq_left hbeq] at heq
       by_cases hji : j = i
       · subst hji
         rw [limbAt_of_lt h1, limbAt_of_lt h2]
-        exact UInt64.eq_of_toBitVec_eq (BitVec.eq_of_toNat_eq (eq_of_beq hbeq))
+        exact hbeq
       · exact ih (i + 1) (by omega) heq j (by omega) hj
     · rw [ite_eq_right hbeq] at heq
       cases heq
@@ -350,6 +352,11 @@ private theorem canNttMul_bound (n m : Nat) (h : Mpn.canNttMul n m = true) : n +
   simp only [Bool.and_eq_true, decide_eq_true_eq] at h
   simpa only [show (1 <<< 28 : Nat) = 2 ^ 28 by decide] using h.2
 
+private theorem useNttMul_bound (n m : Nat) (h : useNttMul n m = true) : n + m ≤ 2 ^ 28 := by
+  unfold useNttMul at h
+  simp only [Bool.and_eq_true] at h
+  exact canNttMul_bound n m h.2
+
 /-- **`sqrFastLimbs4` squares**, unconditionally for all thresholds. -/
 theorem natOfLimbs_sqrFastLimbs4 (top thr t3 t4 : Nat) (a : Array UInt64) :
     natOfLimbs (sqrFastLimbs4 top thr t3 t4 a).toList = natOfLimbs a.toList * natOfLimbs a.toList := by
@@ -358,38 +365,34 @@ theorem natOfLimbs_sqrFastLimbs4 (top thr t3 t4 : Nat) (a : Array UInt64) :
   · rw [ite_eq_left (by simp only [Bool.or_eq_true, decide_eq_true_eq]; omega)]
     exact natOfLimbs_mulLimbs a a
   · rw [ite_eq_right (by simp only [Bool.or_eq_true, decide_eq_true_eq]; omega)]
-    by_cases ht3 : a.size < t3
-    · rw [ite_eq_left ht3]
-      have hws := size_sqrBuffer a
-      have hA := sqrBuffer_operand a
-      obtain ⟨s1, _, v1⟩ := Mpn.sqrTW_spec thr t3 (sqrBuffer a) 0 (2 * a.size) a.size (3 * a.size)
-        ⟨by omega, by omega, by omega, by omega⟩
-      rw [natOfLimbs_popTo _ _ (by rw [s1, hws]; omega), v1, hA]
-    · rw [ite_eq_right ht3]
-      by_cases ht4 : a.size < t4
-      · rw [ite_eq_left ht4]
-        have hws := size_toomSqrBuffer a
-        have hA := toomSqrBuffer_operand a
-        obtain ⟨s1, _, v1⟩ := Mpn.sqrTW_spec thr t3 (toomSqrBuffer a) 0 (2 * a.size) a.size
-          (3 * a.size) ⟨by omega, by omega, by omega, by omega⟩
+    by_cases hntt : useNttMul a.size a.size = true
+    · rw [ite_eq_left hntt]
+      have hle : 2 * a.size ≤ 2 ^ 28 := by
+        have := useNttMul_bound a.size a.size hntt
+        omega
+      exact (Mpn.nttSqrLimbs_spec a hle).2
+    · rw [ite_eq_right hntt]
+      by_cases ht3 : a.size < t3
+      · rw [ite_eq_left ht3]
+        have hws := size_sqrBuffer a
+        have hA := sqrBuffer_operand a
+        obtain ⟨s1, _, v1⟩ := Mpn.sqrTW_spec thr t3 (sqrBuffer a) 0 (2 * a.size) a.size (3 * a.size)
+          ⟨by omega, by omega, by omega, by omega⟩
         rw [natOfLimbs_popTo _ _ (by rw [s1, hws]; omega), v1, hA]
-      · rw [ite_eq_right ht4]
-        by_cases hntt : a.size < Mpn.nttMulThreshold ∨ !Mpn.canNttMul a.size a.size = true
-        · rw [ite_eq_left (by simp only [Bool.or_eq_true, decide_eq_true_eq]; exact hntt)]
+      · rw [ite_eq_right ht3]
+        by_cases ht4 : a.size < t4
+        · rw [ite_eq_left ht4]
+          have hws := size_toomSqrBuffer a
+          have hA := toomSqrBuffer_operand a
+          obtain ⟨s1, _, v1⟩ := Mpn.sqrTW_spec thr t3 (toomSqrBuffer a) 0 (2 * a.size) a.size
+            (3 * a.size) ⟨by omega, by omega, by omega, by omega⟩
+          rw [natOfLimbs_popTo _ _ (by rw [s1, hws]; omega), v1, hA]
+        · rw [ite_eq_right ht4]
           have hws := size_toom4SqrBuffer a
           have hA := toom4SqrBuffer_operand a
           obtain ⟨s1, _, v1⟩ := Mpn.sqrT4W_spec thr t3 t4 (toom4SqrBuffer a) 0 (2 * a.size) a.size
             (3 * a.size) ⟨by omega, by omega, by omega, by omega⟩
           rw [natOfLimbs_popTo _ _ (by rw [s1, hws]; omega), v1, hA]
-        · rw [ite_eq_right (by simp only [Bool.or_eq_true, decide_eq_true_eq]; exact hntt)]
-          have hcan : Mpn.canNttMul a.size a.size = true := by
-            cases hq : Mpn.canNttMul a.size a.size
-            · exfalso; apply hntt; right; rw [hq]; rfl
-            · rfl
-          have hle : 2 * a.size ≤ 2 ^ 28 := by
-            have := canNttMul_bound a.size a.size hcan
-            omega
-          exact (Mpn.nttSqrLimbs_spec a hle).2
 
 /-- **`mulFastLimbs4` multiplies**, unconditionally for all thresholds. -/
 theorem natOfLimbs_mulFastLimbs4 (top thr t3 t4 : Nat) (a b : Array UInt64) :
@@ -407,45 +410,41 @@ theorem natOfLimbs_mulFastLimbs4 (top thr t3 t4 : Nat) (a b : Array UInt64) :
         exact natOfLimbs_mulLimbs a b
       · rw [ite_eq_right (by simp only [Bool.or_eq_true, decide_eq_true_eq]; omega)]
         dsimp only
-        by_cases ht3 : b.size < t3
-        · rw [ite_eq_left ht3]
-          have hws := size_workBuffer a b
-          obtain ⟨hA, hB⟩ := workBuffer_operands a b
-          obtain ⟨s1, _, v1⟩ := Mpn.mulTW_spec thr t3 (workBuffer a b) 0 (a.size + b.size)
-            (2 * a.size + b.size) a.size b.size (2 * a.size + 2 * b.size)
-            ⟨by omega, by omega, by omega, by omega, by omega, by omega, by omega⟩
-          rw [natOfLimbs_popTo _ _ (by rw [s1, hws]; omega), v1, hA, hB]
-        · rw [ite_eq_right ht3]
-          by_cases ht4 : b.size < t4
-          · rw [ite_eq_left ht4]
-            have hws := size_toomBuffer a b
-            obtain ⟨hA, hB⟩ := toomBuffer_operands a b
-            obtain ⟨s1, _, v1⟩ := Mpn.mulTW_spec thr t3 (toomBuffer a b) 0 (a.size + b.size)
+        by_cases hntt : useNttMul a.size b.size = true
+        · rw [ite_eq_left hntt]
+          have hle : a.size + b.size ≤ 2 ^ 28 := useNttMul_bound a.size b.size hntt
+          exact (Mpn.nttMulLimbs_spec a b hle).2
+        · rw [ite_eq_right hntt]
+          by_cases ht3 : b.size < t3
+          · rw [ite_eq_left ht3]
+            have hws := size_workBuffer a b
+            obtain ⟨hA, hB⟩ := workBuffer_operands a b
+            obtain ⟨s1, _, v1⟩ := Mpn.mulTW_spec thr t3 (workBuffer a b) 0 (a.size + b.size)
               (2 * a.size + b.size) a.size b.size (2 * a.size + 2 * b.size)
               ⟨by omega, by omega, by omega, by omega, by omega, by omega, by omega⟩
             rw [natOfLimbs_popTo _ _ (by rw [s1, hws]; omega), v1, hA, hB]
-          · rw [ite_eq_right ht4]
-            by_cases hntt : b.size < Mpn.nttMulThreshold ∨ !Mpn.canNttMul a.size b.size = true
-            · rw [ite_eq_left (by simp only [Bool.or_eq_true, decide_eq_true_eq]; exact hntt)]
+          · rw [ite_eq_right ht3]
+            by_cases ht4 : b.size < t4
+            · rw [ite_eq_left ht4]
+              have hws := size_toomBuffer a b
+              obtain ⟨hA, hB⟩ := toomBuffer_operands a b
+              obtain ⟨s1, _, v1⟩ := Mpn.mulTW_spec thr t3 (toomBuffer a b) 0 (a.size + b.size)
+                (2 * a.size + b.size) a.size b.size (2 * a.size + 2 * b.size)
+                ⟨by omega, by omega, by omega, by omega, by omega, by omega, by omega⟩
+              rw [natOfLimbs_popTo _ _ (by rw [s1, hws]; omega), v1, hA, hB]
+            · rw [ite_eq_right ht4]
               have hws := size_toom4Buffer a b
               obtain ⟨hA, hB⟩ := toom4Buffer_operands a b
               obtain ⟨s1, _, v1⟩ := Mpn.mulT4W_spec thr t3 t4 (toom4Buffer a b) 0 (a.size + b.size)
                 (2 * a.size + b.size) a.size b.size (2 * a.size + 2 * b.size)
                 ⟨by omega, by omega, by omega, by omega, by omega, by omega, by omega⟩
               rw [natOfLimbs_popTo _ _ (by rw [s1, hws]; omega), v1, hA, hB]
-            · rw [ite_eq_right (by simp only [Bool.or_eq_true, decide_eq_true_eq]; exact hntt)]
-              have hcan : Mpn.canNttMul a.size b.size = true := by
-                cases hq : Mpn.canNttMul a.size b.size
-                · exfalso; apply hntt; right; rw [hq]; rfl
-                · rfl
-              have hle : a.size + b.size ≤ 2 ^ 28 := canNttMul_bound a.size b.size hcan
-              exact (Mpn.nttMulLimbs_spec a b hle).2
 
 /-- **`mulFastWith4` is multiplication**, for all constants. -/
 theorem toNat_mulFastWith4 (top thr t3 t4 : Nat) (x y : Natural) :
     (mulFastWith4 top thr t3 t4 x y).toNat = x.toNat * y.toNat := by
   unfold mulFastWith4
-  by_cases hsq : (y.limbs.size = x.limbs.size && t3 ≤ x.limbs.size && eqLimbs x.limbs y.limbs) = true
+  by_cases hsq : (y.limbs.size = x.limbs.size && sqrBufferThreshold ≤ x.limbs.size && eqLimbs x.limbs y.limbs) = true
   · rw [ite_eq_left hsq]
     simp only [Bool.and_eq_true, decide_eq_true_eq] at hsq
     rw [toNat_ofLimbs, natOfLimbs_sqrFastLimbs4]

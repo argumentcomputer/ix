@@ -3,6 +3,7 @@ import IxMP.Mpn.Karatsuba
 import IxMP.Mpn.WorkShift
 import IxMP.Mpn.Toom3
 import IxMP.Mpn.Toom4
+import IxMP.Mpn.NttFast
 import IxMP.Mpn.NttMul
 import IxMP.Mpn.Sqr
 import IxMP.Mpn.Barrett
@@ -14,6 +15,8 @@ import IxMP.Mpn.Proof.Karatsuba
 import IxMP.Mpn.Proof.WorkShift
 import IxMP.Mpn.Proof.Toom3
 import IxMP.Mpn.Proof.Toom4
+import IxMP.Mpn.Proof.NttDft
+import IxMP.Mpn.Proof.NttFast
 import IxMP.Mpn.Proof.NttMul
 import IxMP.Mpn.Proof.Sqr
 import IxMP.Mpn.Proof.Barrett
