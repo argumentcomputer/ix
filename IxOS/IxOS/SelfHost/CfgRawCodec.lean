@@ -3,6 +3,7 @@ import IxOS.SelfHost.LamCodec
 import IxOS.SelfHost.FirCodec
 import IxOS.SelfHost.ShapeCodec
 import IxOS.SelfHost.CfgCodec
+import IxCC.Own.Plain.Program
 import IxCC.Cfg.Rc.Syntax
 import IxCC.Cfg.Rc.ArrayUniq
 
@@ -10,8 +11,8 @@ import IxCC.Cfg.Rc.ArrayUniq
 # Self-Hosted Compiler Wire Codec: Pre-Consumption RC CFG (`CfgRawOut`)
 
 Lossless binary codec between `StageOwnPlan` and `StageArrConsume`:
-carries `fir`, `useCells`, `slowEntries`, `rcProg : IxCC.Cfg.Rc.Program`, and
-`uniqSets : IxCC.Cfg.Rc.DropUniq.ProgramUniqDecs`.
+carries `fir`, `useCells`, `slowEntries`, `arrL`, `rcProg : IxCC.Cfg.Rc.Program`,
+`uniqSets : IxCC.Cfg.Rc.ArrayUniq.ProgramUniqSets`, and `borrows : IxCC.Own.Plain.BorrowSigs`.
 -/
 
 set_option autoImplicit false
@@ -37,6 +38,8 @@ structure CfgRawOut where
   arrL         : IxCC.Cfg.Rc.Raw.ArrLayout
   rcProg       : IxCC.Cfg.Rc.Program
   uniqSets     : IxCC.Cfg.Rc.ArrayUniq.ProgramUniqSets
+  borrows      : IxCC.Own.Plain.BorrowSigs
+  ptrPlan      : List IxCC.Cfg.Rc.PtrEq.PtrEqEntry
 
 private def wPair {α β : Type} (fa : WBuf → α → WBuf) (fb : WBuf → β → WBuf)
     (w : WBuf) (p : α × β) : WBuf := fb (fa w p.1) p.2
@@ -77,6 +80,13 @@ private def rUniqSetMap (b : ByteArray) (off : Nat) : RRes IxCC.Cfg.Rc.ArrayUniq
   match rList (rPair rNat64 rBool) b off with
   | .err e => .err e | .ok xs o1 => .ok (IxCC.Src.NatMap.ofList xs) o1
 
+private def wBorrows (w : WBuf) (bs : IxCC.Own.Plain.BorrowSigs) : WBuf :=
+  wList (wPair wNat64 (wList wBool)) w bs.toList
+
+private def rBorrows (b : ByteArray) (off : Nat) : RRes IxCC.Own.Plain.BorrowSigs :=
+  match rList (rPair rNat64 (rList rBool)) b off with
+  | .err e => .err e | .ok xs o1 => .ok (IxCC.Src.NatMap.ofList xs) o1
+
 def encodeCfgRawOut (o : CfgRawOut) : ByteArray :=
   let firEnc := encodeFirOut
     { cmd := o.cmd, flags := o.flags, packTail := o.packTail, rootAddr := o.rootAddr
@@ -96,7 +106,9 @@ def encodeCfgRawOut (o : CfgRawOut) : ByteArray :=
   let w := wList (wPair wNat64 (wList wNat64)) w o.rcProg.raw.vars.toList
   let w := wList wNat64 w o.rcProg.raw.rets
   let w := wList (wPair wNat64 wUniqSetMap) w o.uniqSets.sets.toList
-  wList (wPair wNat64 wUniqSetMap) w o.uniqSets.decs.toList
+  let w := wList (wPair wNat64 wUniqSetMap) w o.uniqSets.decs.toList
+  let w := wBorrows w o.borrows
+  wList wPtrEqEntry w o.ptrPlan
 
 def decodeCfgRawOut (b : ByteArray) : Except String CfgRawOut :=
   let keyFuel := 256
@@ -118,8 +130,10 @@ def decodeCfgRawOut (b : ByteArray) : Except String CfgRawOut :=
       | .err e => .error e | .ok rawVars o10 => match rList rNat64 b o10 with
       | .err e => .error e | .ok rawRets o11 => match rList (rPair rNat64 rUniqSetMap) b o11 with
       | .err e => .error e | .ok uniqSets o12 => match rList (rPair rNat64 rUniqSetMap) b o12 with
-      | .err e => .error e | .ok uniqDecs o13 =>
-        if o13 != b.size then .error s!"cfgraw: trailing bytes ({b.size - o13})"
+      | .err e => .error e | .ok uniqDecs o13 => match rBorrows b o13 with
+      | .err e => .error e | .ok borrows o14 => match rList (rPtrEqEntry · keyFuel ·) b o14 with
+      | .err e => .error e | .ok ptrPlan o15 =>
+        if o15 != b.size then .error s!"cfgraw: trailing bytes ({b.size - o15})"
         else
           let base : IxCC.Cfg.Program :=
             { funs := IxCC.Src.NatMap.ofList fs, size, exports, ctors, known }
@@ -131,6 +145,7 @@ def decodeCfgRawOut (b : ByteArray) : Except String CfgRawOut :=
                 reachedCount := f.reachedCount, names := f.names, useCells, fir := f.fir
                 slowEntries, arrL, rcProg
                 uniqSets := { sets := IxCC.Src.NatMap.ofList uniqSets
-                              decs := IxCC.Src.NatMap.ofList uniqDecs } }
+                              decs := IxCC.Src.NatMap.ofList uniqDecs }
+                borrows, ptrPlan }
 
 end IxOS.SelfHost.CfgRawCodec

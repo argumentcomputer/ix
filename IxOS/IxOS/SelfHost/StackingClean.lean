@@ -140,6 +140,17 @@ def chainCode (c : FnCtx) (bss : List (IxCC.X86.Op × List (Bound Loc))) :
         | first :: rest => .ok (zeroes ++ [.chain first rest])
         | [] => .error "an empty chain"
 
+private def amodeOpt : Option (Amode Loc) → Except String (Option IxCC.X86.MemAddr)
+  | none => .ok none
+  | some a =>
+    match amode a with
+    | .ok m => .ok (some m)
+    | .error e => .error e
+
+private def mapOpRows : List (IxCC.X86.Op × List IxCC.X86.Arg) → List IxCC.X86.Instr
+  | [] => []
+  | (o, xs) :: rest => .op o xs :: mapOpRows rest
+
 /-- Emit one Xl instruction (scalar + vector, first-order). -/
 def inst (c : FnCtx) : Inst Loc → Except String (List IxCC.X86.Instr)
   | .op o defs args =>
@@ -179,8 +190,54 @@ def inst (c : FnCtx) : Inst Loc → Except String (List IxCC.X86.Instr)
     match gpr x with
     | .ok g => .ok [zeroReg g]
     | .error e => .error e
-  | .vec16 .. => .error "vec16 unsupported in scalar self-host backend"
-  | .vec .. => .error "vec unsupported in scalar self-host backend"
+  | .vec16 op dst src1 src2 =>
+    match amode dst with
+    | .error e => .error e
+    | .ok md =>
+      match amodeOpt src1 with
+      | .error e => .error e
+      | .ok ms1 =>
+        match amodeOpt src2 with
+        | .error e => .error e
+        | .ok ms2 =>
+          match op.emitRows md ms1 ms2 with
+          | some rows => .ok (mapOpRows rows)
+          | none => .error "vec16 operand arity mismatch"
+  | .vec vi =>
+    match vi with
+    | .vload128 d src =>
+      match amode src with
+      | .ok m => .ok [.op IxCC.X86.Op.movdquLoad [.xmm d, .mem m.normalize]]
+      | .error e => .error e
+    | .vstore128 dst s =>
+      match amode dst with
+      | .ok m => .ok [.op IxCC.X86.Op.movdquStore [.mem m.normalize, .xmm s]]
+      | .error e => .error e
+    | .vmov d s => .ok [.op IxCC.X86.Op.movdqaRR [.xmm d, .xmm s]]
+    | .vzero d => .ok [.op IxCC.X86.Op.pxorRR [.xmm d, .xmm d]]
+    | .vbin op d s => .ok [.op op.row [.xmm d, .xmm s]]
+    | .vshift op d imm => .ok [.op op.row [.xmm d, .imm (IxCC.X86.signExtend8 imm)]]
+    | .vpshufd d s imm => .ok [.op IxCC.X86.Op.pshufdRMI8 [.xmm d, .xmm s, .imm (IxCC.X86.signExtend8 imm)]]
+    | .vmovdFromGpr d src =>
+      match gpr src with
+      | .ok g => .ok [.op IxCC.X86.Op.movdLoad [.xmm d, .reg g]]
+      | .error e => .error e
+    | .vmovdToGpr dst s =>
+      match gpr dst with
+      | .ok g => .ok [.op IxCC.X86.Op.movdStore [.reg g, .xmm s]]
+      | .error e => .error e
+    | .vmovqFromGpr d src =>
+      match gpr src with
+      | .ok g => .ok [.op IxCC.X86.Op.movqLoad [.xmm d, .reg g]]
+      | .error e => .error e
+    | .vmovqToGpr dst s =>
+      match gpr dst with
+      | .ok g => .ok [.op IxCC.X86.Op.movqStore [.reg g, .xmm s]]
+      | .error e => .error e
+    | .vpmovmskb dst s =>
+      match gpr dst with
+      | .ok g => .ok [.op IxCC.X86.Op.pmovmskbRM [.reg g, .xmm s]]
+      | .error e => .error e
   | .call g args rets =>
     if !(Xl.conventionArgs args && Xl.conventionResults rets) then
       .error "call operands are off the convention"

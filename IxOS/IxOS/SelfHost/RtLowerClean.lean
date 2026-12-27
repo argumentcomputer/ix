@@ -1061,6 +1061,115 @@ private def chunksRaw (f : FunId) (R : RawTables) (uses : IxCC.Src.NatMap Nat) (
               | .error e => .error e
               | .ok (rest, fr') => .ok (blocks :: rest, fr')
 
+/-! ## Linear-Time First-Order Critical-Edge Splitting (`O(V + E)`) -/
+
+private def predCountsSuccs (preds : Array Nat) : List Label → Array Nat
+  | [] => preds
+  | s :: rest =>
+      let preds' :=
+        if h : s < preds.size then preds.set s (preds[s] + 1)
+        else preds
+      predCountsSuccs preds' rest
+
+private def predCountsBlocks (blocks : Array IxCC.Lir.Block) (n : Nat) :
+    Nat → Nat → Array Nat → Array Nat
+  | 0, _, preds => preds
+  | rem + 1, b, preds =>
+      if h : b < blocks.size then
+        predCountsBlocks blocks n rem (b + 1) (predCountsSuccs preds blocks[b].term.succs)
+      else preds
+
+private def countCritEdges (preds : Array Nat) : List IxCC.Lir.Edge → Nat → Nat
+  | [], acc => acc
+  | e :: rest, acc =>
+      let inc :=
+        if h : e.target < preds.size then if preds[e.target] ≥ 2 then 1 else 0
+        else 0
+      countCritEdges preds rest (acc + inc)
+
+private def buildSplitLabels (blocks : Array IxCC.Lir.Block) (preds : Array Nat) :
+    Nat → Nat → Nat → Array Nat → Array Nat × Nat
+  | 0, _, offset, labels => (labels, offset)
+  | rem + 1, b, offset, labels =>
+      if h : b < blocks.size then
+        let labels' := labels.push (b + offset)
+        let es := blocks[b].term.edges
+        let cnt := if es.length ≥ 2 then countCritEdges preds es 0 else 0
+        buildSplitLabels blocks preds rem (b + 1) (offset + cnt) labels'
+      else (labels, offset)
+
+private def splitBlockEdgesClean (preds labels : Array Nat) (total : Nat)
+    (multi : Bool) (first : Label) :
+    List IxCC.Lir.Edge → List IxCC.Lir.Edge → List IxCC.Lir.Edge → Nat →
+    List IxCC.Lir.Edge × List IxCC.Lir.Edge
+  | [], revEdges, revPending, _ => (revEdges.reverse, revPending.reverse)
+  | e :: rest, revEdges, revPending, pendLen =>
+      let isCrit :=
+        multi &&
+          if h : e.target < preds.size then preds[e.target] ≥ 2 else false
+      if isCrit then
+        let newE : IxCC.Lir.Edge := { target := first + pendLen, args := [] }
+        splitBlockEdgesClean preds labels total multi first rest
+          (newE :: revEdges) (e :: revPending) (pendLen + 1)
+      else
+        let t' := if h : e.target < labels.size then labels[e.target] else e.target + total
+        let newE : IxCC.Lir.Edge := { e with target := t' }
+        splitBlockEdgesClean preds labels total multi first rest
+          (newE :: revEdges) revPending pendLen
+
+private def pushSplitPending (blocks : Array IxCC.Lir.Block) (labels : Array Nat) (total : Nat)
+    (srcCold : Bool) : List IxCC.Lir.Edge → Array IxCC.Lir.Block → Array IxCC.Lir.Block
+  | [], out => out
+  | e :: rest, out =>
+      let targetCold := if h : e.target < blocks.size then blocks[e.target].cold else false
+      let t' := if h : e.target < labels.size then labels[e.target] else e.target + total
+      let blk : IxCC.Lir.Block :=
+        { term := .jump { e with target := t' }, cold := srcCold || targetCold }
+      pushSplitPending blocks labels total srcCold rest (out.push blk)
+
+private def emitSplitBlocks (blocks : Array IxCC.Lir.Block) (preds labels : Array Nat)
+    (total : Nat) : Nat → Nat → Array IxCC.Lir.Block → Array IxCC.Lir.Block
+  | 0, _, out => out
+  | rem + 1, b, out =>
+      let nextB := b + 1
+      match blocks[b]? with
+      | some blk =>
+          let lbl := match labels[b]? with | some l => l | none => b + total
+          let es := blk.term.edges
+          let (edges, pending) :=
+            splitBlockEdgesClean preds labels total (es.length ≥ 2) (lbl + 1) es [] [] 0
+          let out1 := out.push { blk with term := blk.term.setEdges edges }
+          let out2 := pushSplitPending blocks labels total blk.cold pending out1
+          emitSplitBlocks blocks preds labels total rem nextB out2
+      | none => out
+
+/-- Linear-time `O(V + E)` critical-edge splitter, bit-for-bit identical to
+`IxCC.Lir.Func.splitCriticalEdges`. -/
+def splitCriticalEdgesClean (f : IxCC.Lir.Func) : IxCC.Lir.Func :=
+  let n := f.blocks.size
+  if n == 0 then f
+  else
+    let preds := predCountsBlocks f.blocks n n 0 (Array.replicate n 0)
+    let (labels, total) := buildSplitLabels f.blocks preds n 0 0 (Array.mkEmpty n)
+    if total == 0 then f
+    else
+      let out := emitSplitBlocks f.blocks preds labels total n 0 (Array.mkEmpty (n + total))
+      { f with blocks := out }
+
+private def splitProgramLoop (funcs : Array IxCC.Lir.Func) :
+    Nat → Nat → Array IxCC.Lir.Func → Array IxCC.Lir.Func
+  | 0, _, out => out
+  | rem + 1, i, out =>
+      if h : i < funcs.size then
+        splitProgramLoop funcs rem (i + 1) (out.push (splitCriticalEdgesClean funcs[i]))
+      else out
+
+/-- Linear-time `O(V + E)` program-wide critical-edge splitter, bit-for-bit identical to
+`IxCC.Lir.Program.splitCriticalEdges`. -/
+def splitCriticalEdgesProgramClean (p : IxCC.Lir.Program) : IxCC.Lir.Program :=
+  let n := p.funcs.size
+  { p with funcs := splitProgramLoop p.funcs n 0 (Array.mkEmpty n) }
+
 private def functionRaw (R : RawTables) (f : FunId) (fd : IxCC.Cfg.Fun)
     (conv : IxCC.Lir.Conv) : Except String IxCC.Lir.Func :=
   match fd.blocks.head? with
@@ -1094,7 +1203,7 @@ private def functionRaw (R : RawTables) (f : FunId) (fd : IxCC.Cfg.Fun)
                     if !reachClosed raw seen then
                       .error s!"rt.internal: function {f}: reached block has unreached successor"
                     else
-                      .ok (IxCC.Lir.Func.splitCriticalEdges
+                      .ok (splitCriticalEdgesClean
                         { name := s!"f{f}", params, results := 1,
                           blocks := (pruneWith seen raw).toArray, conv })
 
@@ -1919,7 +2028,7 @@ private def functionCells (R : CellTables) (f : FunId) (fd : IxCC.Cfg.Fun)
                     if !reachClosed raw seen then
                       .error s!"rt.internal: function {f}: reached block has unreached successor"
                     else
-                      .ok (IxCC.Lir.Func.splitCriticalEdges
+                      .ok (splitCriticalEdgesClean
                         { name := s!"f{f}", params, results := 1,
                           blocks := (pruneWith seen raw).toArray, conv })
 
