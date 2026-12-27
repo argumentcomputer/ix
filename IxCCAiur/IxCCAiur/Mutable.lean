@@ -1,5 +1,6 @@
 import IxCCAiur.Mutable.Rep
 import IxCCAiur.Mutable.Pass
+import IxCCAiur.Mutable.StarkFirOpt
 import IxCCAiur.Mutable.PrimSpec
 import IxCCAiur.Mutable.Runtime
 import IxCCAiur.Mutable.Lower
@@ -22,9 +23,12 @@ compiler pipeline, runtime proofs, Goldilocks STARK soundness, and benchmarks:
   values (`Val` with 64-bit 2-limb `N(Field, Field)`, `E`, `C0(Field)`, `Arr0`,
   `PS`/`PM`/`PL`), and valid inline enum layouts (`repEnums_valid`) with zero
   immutable pointers.
-- **Certified dead pure-primitive elimination (`Pass`):** eliminates dead pure `Nat`
-  and literal bindings (`dcePurePrimFir`, e.g., dead `Nat.pow 2 64`) before Perceus
-  ownership checking, with unconditional semantic equivalence (`dcePurePrimFir_evalCall_eq`).
+- **Certified STARK-friendly FIR optimization (`Pass`, `StarkFirOpt`):** eliminates
+  dead join points (`DeadJpErase`), propagates copies/literals, performs dominated `.proj`
+  CSE and local ctor-proj deforestation, folds in-range fixed-width word identities,
+  eliminates dead pure primitives (`dcePurePrimFir`), sinks total constructors into
+  unique `case` arms (`sinkTotalCtorFir`), and compacts binders (`AlphaRename`) with
+  unconditional exact two-way `evalCall` equivalence (`starkFirOpt_evalCall_eq`).
 - **Pure `no_memoize` 64-bit & word primitives (`PrimSpec`):** 9 precommitted tables /
   5 maps sharing 65,536-row `u8_pair_in` (`u8_pair_range` + 8-bit `u8_bitops`, max
   height `2^16`) and 47 pure (`isMutable = false`) helpers under global

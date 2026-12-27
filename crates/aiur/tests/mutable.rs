@@ -1159,7 +1159,6 @@ fn adversarial_uncalled_ghost_write_row_is_rejected_by_multi_stark() {
   let mut ghost = vec![Val::ZERO; w];
   ghost[set_layout.active_col] = Val::ONE;
   ghost[set_layout.t_in_col.unwrap()] = Val::from_u64(5);
-  ghost[set_layout.t0_col.unwrap()] = Val::from_u64(6);
   ghost[set_layout.t_out_col.unwrap()] = Val::from_u64(7);
   ghost[set_layout.arg_cols[0]] = Val::ZERO; // addr = 0
   ghost[set_layout.arg_cols[1]] = Val::from_u64(106);

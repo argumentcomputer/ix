@@ -869,12 +869,12 @@ private def sizeClassDceJpSuiteCheck :
     throw s!"sizeClassDceJp mismatch: mut=({m0.output}, {m10.output}), fir=({f0}, {f10})"
   return ([noLiftedJps, hasLarge6, noImmPtrs, circuitOk], m0, m10)
 
--- main0(0)  = 114, heap = 0, ram = 4 (1 root fl + 1 CellS + 1 CellM + 1 CellL)
--- main0(10) = 34,  heap = 0, ram = 4 (2nd call recycles all 3 size classes from fl with 0 new allocs)
+-- main0(0)  = 114, heap = 0, ram = 1 (root fl only: starkFirOpt deforests all 3 temp cells!)
+-- main0(10) = 34,  heap = 0, ram = 1 (zero heap allocations across both calls)
 #guard sizeClassDceJpSuiteCheck == .ok (
   [true, true, true, true],
-  { output := 114, heapLen := 0, ramLen := 4 },
-  { output := 34, heapLen := 0, ramLen := 4 }
+  { output := 114, heapLen := 0, ramLen := 1 },
+  { output := 34, heapLen := 0, ramLen := 1 }
 )
 
 /-! ## Bytecode, `.ixa`, JSON Export & Fixture Writers -/
@@ -1077,15 +1077,15 @@ theorem circuit_compile_preserves_noMemoize {F : Type} [Field F] [DecidableEq F]
   rfl
 
 /-- Every program accepted by `compileFirToMutable` and compiled to Goldilocks bytecode
-preserves fail-closed Perceus ownership on `dcePurePrimFir F` (`checkOwnedAuto = true`),
-global `noMemoize = true` across source and bytecode, zero immutable pointers,
-`hasSliceOpsOrTypes = true`, and v3 bytecode format. -/
+preserves fail-closed Perceus ownership on `starkFirOpt F`
+(`checkOwnedAuto = true`), global `noMemoize = true` across source and bytecode, zero
+immutable pointers, `hasSliceOpsOrTypes = true`, and v3 bytecode format. -/
 theorem compileFirToMutable_bytecode_invariants {F : Program}
     {P : IxCC.Own.Plain.Program} {prog : MutProgram Nat}
     {entries : List String} {bc : MutBytecode PrimSpec.GF}
     (hcomp : compileFirToMutable F = .ok (P, prog))
     (hbc : Aiur.Mutable.compileBytecode (prog.toField PrimSpec.GF) entries = .ok bc) :
-    IxCC.Own.Plain.checkOwnedAuto (dcePurePrimFir F) P.bodies P.borrows P.uniqs = true ∧
+    IxCC.Own.Plain.checkOwnedAuto (starkFirOpt F) P.bodies P.borrows P.uniqs = true ∧
     prog.noMemoize = true ∧
     (∀ func ∈ prog.functions, noImmutablePtrs func.body = true) ∧
     bc.noMemoize = true ∧
@@ -1099,7 +1099,8 @@ theorem compileFirToMutable_bytecode_invariants {F : Program}
     exact hnm
   have hbcEnums : bc.enums = repEnums F.ctors := by
     rw [compileBytecode_preserves_enums hbc]
-    simpa [MutProgram.toField, MutProgram.map, hsrc] using lowerOwnPlain_enums hlow
+    simpa [MutProgram.toField, MutProgram.map, hsrc, starkFirOpt_ctors]
+      using lowerOwnPlain_enums hlow
   have hslice : bc.hasSliceOpsOrTypes = true :=
     hasSliceOpsOrTypes_of_enums_repEnums hbcEnums
   have hver : Aiur.Mutable.mutBytecodeVersion bc = 3 :=
@@ -1107,9 +1108,10 @@ theorem compileFirToMutable_bytecode_invariants {F : Program}
       simp [MutBytecode.needsV3, hbcNm])
   exact ⟨hown, hnm, hnoimm, hbcNm, hslice, hver⟩
 
-/-- Full end-to-end compilation invariants covering certified DCE + Perceus ownership, lowered
-`MutProgram`, Goldilocks v3 `MutBytecode` (`noMemoize = true`, `hasSliceOpsOrTypes = true`),
-and compiled `Aiur.Mutable.Circuit.MutSystem` (`sys.noMemoize = true`). -/
+/-- Full end-to-end compilation invariants covering certified dead-JP erasure + DCE + Perceus
+ownership, lowered `MutProgram`, Goldilocks v3 `MutBytecode` (`noMemoize = true`,
+`hasSliceOpsOrTypes = true`), and compiled `Aiur.Mutable.Circuit.MutSystem`
+(`sys.noMemoize = true`). -/
 theorem compileFirToMutable_compiled_invariants {F : Program}
     {P : IxCC.Own.Plain.Program} {prog : MutProgram Nat}
     {entries : List String} {bc : MutBytecode PrimSpec.GF}
@@ -1117,7 +1119,7 @@ theorem compileFirToMutable_compiled_invariants {F : Program}
     (hcomp : compileFirToMutable F = .ok (P, prog))
     (hbc : Aiur.Mutable.compileBytecode (prog.toField PrimSpec.GF) entries = .ok bc)
     (hsys : Aiur.Mutable.Circuit.compile (prog.toField PrimSpec.GF) = .ok sys) :
-    IxCC.Own.Plain.checkOwnedAuto (dcePurePrimFir F) P.bodies P.borrows P.uniqs = true ∧
+    IxCC.Own.Plain.checkOwnedAuto (starkFirOpt F) P.bodies P.borrows P.uniqs = true ∧
     prog.noMemoize = true ∧
     (∀ func ∈ prog.functions, noImmutablePtrs func.body = true) ∧
     checkMutDeclarations prog.enums = .ok () ∧
@@ -1142,7 +1144,7 @@ theorem fbipList_compiled_invariants
     (hbc : Aiur.Mutable.compileBytecode (prog.toField PrimSpec.GF) [entryName 0, entryName 1] =
       .ok bc)
     (hsys : Aiur.Mutable.Circuit.compile (prog.toField PrimSpec.GF) = .ok sys) :
-    IxCC.Own.Plain.checkOwnedAuto fbipListFir P.bodies P.borrows P.uniqs = true ∧
+    IxCC.Own.Plain.checkOwnedAuto (starkFirOpt fbipListFir) P.bodies P.borrows P.uniqs = true ∧
     prog.noMemoize = true ∧
     (∀ func ∈ prog.functions, noImmutablePtrs func.body = true) ∧
     checkMutDeclarations prog.enums = .ok () ∧
@@ -1160,7 +1162,7 @@ theorem sharedReuse_compiled_invariants
     (hcomp : compileFirToMutable sharedReuseFir = .ok (P, prog))
     (hbc : Aiur.Mutable.compileBytecode (prog.toField PrimSpec.GF) [entryName 0] = .ok bc)
     (hsys : Aiur.Mutable.Circuit.compile (prog.toField PrimSpec.GF) = .ok sys) :
-    IxCC.Own.Plain.checkOwnedAuto sharedReuseFir P.bodies P.borrows P.uniqs = true ∧
+    IxCC.Own.Plain.checkOwnedAuto (starkFirOpt sharedReuseFir) P.bodies P.borrows P.uniqs = true ∧
     prog.noMemoize = true ∧
     (∀ func ∈ prog.functions, noImmutablePtrs func.body = true) ∧
     checkMutDeclarations prog.enums = .ok () ∧
@@ -1178,7 +1180,7 @@ theorem fib_compiled_invariants
     (hcomp : compileFirToMutable fibFir = .ok (P, prog))
     (hbc : Aiur.Mutable.compileBytecode (prog.toField PrimSpec.GF) [entryName 0] = .ok bc)
     (hsys : Aiur.Mutable.Circuit.compile (prog.toField PrimSpec.GF) = .ok sys) :
-    IxCC.Own.Plain.checkOwnedAuto fibFir P.bodies P.borrows P.uniqs = true ∧
+    IxCC.Own.Plain.checkOwnedAuto (starkFirOpt fibFir) P.bodies P.borrows P.uniqs = true ∧
     prog.noMemoize = true ∧
     (∀ func ∈ prog.functions, noImmutablePtrs func.body = true) ∧
     checkMutDeclarations prog.enums = .ok () ∧
@@ -1197,7 +1199,7 @@ theorem fbipArray_compiled_invariants
     (hbc : Aiur.Mutable.compileBytecode (prog.toField PrimSpec.GF) [entryName 0, entryName 1] =
       .ok bc)
     (hsys : Aiur.Mutable.Circuit.compile (prog.toField PrimSpec.GF) = .ok sys) :
-    IxCC.Own.Plain.checkOwnedAuto fbipArrayFir P.bodies P.borrows P.uniqs = true ∧
+    IxCC.Own.Plain.checkOwnedAuto (starkFirOpt fbipArrayFir) P.bodies P.borrows P.uniqs = true ∧
     prog.noMemoize = true ∧
     (∀ func ∈ prog.functions, noImmutablePtrs func.body = true) ∧
     checkMutDeclarations prog.enums = .ok () ∧
@@ -1215,8 +1217,7 @@ theorem sizeClassDceJp_compiled_invariants
     (hcomp : compileFirToMutable sizeClassDceJpFir = .ok (P, prog))
     (hbc : Aiur.Mutable.compileBytecode (prog.toField PrimSpec.GF) [entryName 0] = .ok bc)
     (hsys : Aiur.Mutable.Circuit.compile (prog.toField PrimSpec.GF) = .ok sys) :
-    IxCC.Own.Plain.checkOwnedAuto (dcePurePrimFir sizeClassDceJpFir)
-      P.bodies P.borrows P.uniqs = true ∧
+    IxCC.Own.Plain.checkOwnedAuto (starkFirOpt sizeClassDceJpFir) P.bodies P.borrows P.uniqs = true ∧
     prog.noMemoize = true ∧
     (∀ func ∈ prog.functions, noImmutablePtrs func.body = true) ∧
     checkMutDeclarations prog.enums = .ok () ∧
@@ -1233,7 +1234,7 @@ theorem fbipListFir_invariants
     (hcomp : compileFirToMutable fbipListFir = .ok (P, prog))
     (hbc : Aiur.Mutable.compileBytecode (prog.toField PrimSpec.GF) [entryName 0, entryName 1] =
       .ok bc) :
-    IxCC.Own.Plain.checkOwnedAuto fbipListFir P.bodies P.borrows P.uniqs = true ∧
+    IxCC.Own.Plain.checkOwnedAuto (starkFirOpt fbipListFir) P.bodies P.borrows P.uniqs = true ∧
     prog.noMemoize = true ∧
     (∀ func ∈ prog.functions, noImmutablePtrs func.body = true) ∧
     bc.noMemoize = true ∧
@@ -1245,7 +1246,7 @@ theorem fbipListFir_invariants
 theorem sharedReuseFir_invariants
     {P : IxCC.Own.Plain.Program} {prog : MutProgram Nat}
     (hcomp : compileFirToMutable sharedReuseFir = .ok (P, prog)) :
-    IxCC.Own.Plain.checkOwnedAuto sharedReuseFir P.bodies P.borrows P.uniqs = true ∧
+    IxCC.Own.Plain.checkOwnedAuto (starkFirOpt sharedReuseFir) P.bodies P.borrows P.uniqs = true ∧
     prog.noMemoize = true ∧
     (∀ func ∈ prog.functions, noImmutablePtrs func.body = true) ∧
     checkMutDeclarations prog.enums = .ok () :=
@@ -1258,7 +1259,7 @@ theorem sharedReuseFir_invariants
 theorem fibFir_invariants
     {P : IxCC.Own.Plain.Program} {prog : MutProgram Nat}
     (hcomp : compileFirToMutable fibFir = .ok (P, prog)) :
-    IxCC.Own.Plain.checkOwnedAuto fibFir P.bodies P.borrows P.uniqs = true ∧
+    IxCC.Own.Plain.checkOwnedAuto (starkFirOpt fibFir) P.bodies P.borrows P.uniqs = true ∧
     prog.noMemoize = true ∧
     (∀ func ∈ prog.functions, noImmutablePtrs func.body = true) ∧
     checkMutDeclarations prog.enums = .ok () :=

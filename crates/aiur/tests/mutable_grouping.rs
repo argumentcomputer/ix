@@ -1746,3 +1746,206 @@ fn grouped_config_validation_and_production_default_parameters() {
   prod.verify("entry", &[40], &[43], rec.final_clock, &proof).unwrap();
   assert!(prod.verify("entry", &[40], &[44], rec.final_clock, &proof).is_err());
 }
+
+/// Validates static fan-in hot-function protection during unprofiled grouping
+/// (`hot_row_counts == None`):
+/// - A high-fan-in helper (`>= 64` static call sites across `>= 8` distinct
+///   caller functions) stays standalone.
+/// - A leaf callee of that small hot wrapper inherits static hotness and also
+///   stays standalone.
+/// - A local helper called `>= 64` times from only ONE caller function stays
+///   cold and groups with same-signature cold siblings.
+#[test]
+fn static_hot_fanin_keeps_hot_helper_and_callee_standalone_while_grouping_cold()
+{
+  let mut fns = Vec::new();
+
+  // fn 0: hot_leaf(x) -> x + 1 (called only by hot_wrapper, inherits hotness!)
+  fns.push(Function {
+    name: "hot_leaf".into(),
+    params: vec![Type::Field],
+    result: Type::Field,
+    registers: 3,
+    is_mutable: true,
+    code: vec![
+      Op::Literal { dest: 1, value: 1 },
+      Op::Binary { dest: 2, operator: Binary::Add, left: 0, right: 1 },
+      Op::Ret { value: vec![2] },
+    ],
+  });
+
+  // fn 1: hot_wrapper(x) -> hot_leaf(x) (1 callee; called 72 times from 9 callers!)
+  fns.push(Function {
+    name: "hot_wrapper".into(),
+    params: vec![Type::Field],
+    result: Type::Field,
+    registers: 2,
+    is_mutable: true,
+    code: vec![
+      Op::Call { function: 0, args: vec![0], dest: vec![1] },
+      Op::Ret { value: vec![1] },
+    ],
+  });
+
+  // fn 2: local_join(x) -> x + 2 (called 72 times, but from ONLY 1 caller!)
+  fns.push(Function {
+    name: "local_join".into(),
+    params: vec![Type::Field],
+    result: Type::Field,
+    registers: 3,
+    is_mutable: true,
+    code: vec![
+      Op::Literal { dest: 1, value: 2 },
+      Op::Binary { dest: 2, operator: Binary::Add, left: 0, right: 1 },
+      Op::Ret { value: vec![2] },
+    ],
+  });
+
+  // fns 3..9: 6 cold siblings of identical signature `(Field) -> Field`.
+  for k in 0u64..6 {
+    fns.push(Function {
+      name: format!("cold_{k}"),
+      params: vec![Type::Field],
+      result: Type::Field,
+      registers: 3,
+      is_mutable: true,
+      code: vec![
+        Op::Literal { dest: 1, value: 10 + k },
+        Op::Binary { dest: 2, operator: Binary::Add, left: 0, right: 1 },
+        Op::Ret { value: vec![2] },
+      ],
+    });
+  }
+
+  // fns 9..18: 9 distinct callers, each calling `hot_wrapper` 8 times (72 total).
+  for c in 0..9 {
+    let mut code = Vec::new();
+    let mut cur = 0usize;
+    let mut next_reg = 1usize;
+    for _ in 0..8 {
+      let dst = next_reg;
+      next_reg += 1;
+      code.push(Op::Call { function: 1, args: vec![cur], dest: vec![dst] });
+      cur = dst;
+    }
+    code.push(Op::Ret { value: vec![cur] });
+    fns.push(Function {
+      name: format!("hot_caller_{c}"),
+      params: vec![Type::Field],
+      result: Type::Field,
+      registers: next_reg,
+      is_mutable: true,
+      code,
+    });
+  }
+
+  // fn 18: single_caller_72(x) -> calls `local_join` 72 times (only 1 distinct caller!).
+  {
+    let mut code = Vec::new();
+    let mut cur = 0usize;
+    let mut next_reg = 1usize;
+    for _ in 0..72 {
+      let dst = next_reg;
+      next_reg += 1;
+      code.push(Op::Call { function: 2, args: vec![cur], dest: vec![dst] });
+      cur = dst;
+    }
+    code.push(Op::Ret { value: vec![cur] });
+    fns.push(Function {
+      name: "single_caller_72".into(),
+      params: vec![Type::Field],
+      result: Type::Field,
+      registers: next_reg,
+      is_mutable: true,
+      code,
+    });
+  }
+
+  // fn 19: entry driver calling hot_caller_0, cold_0..cold_5, and local_join.
+  {
+    let mut code = Vec::new();
+    let mut cur = 0usize;
+    let mut next_reg = 1usize;
+    for callee in [9usize, 3, 4, 5, 6, 7, 8, 2] {
+      let dst = next_reg;
+      next_reg += 1;
+      code.push(Op::Call {
+        function: callee,
+        args: vec![cur],
+        dest: vec![dst],
+      });
+      cur = dst;
+    }
+    code.push(Op::Ret { value: vec![cur] });
+    fns.push(Function {
+      name: "driver".into(),
+      params: vec![Type::Field],
+      result: Type::Field,
+      registers: next_reg,
+      is_mutable: true,
+      code,
+    });
+  }
+
+  let prog = make_program(
+    true,
+    fns,
+    vec![Entry {
+      name: "driver".into(),
+      function: 19,
+      inputs: vec![IoType::Field],
+      output: Some(IoType::Field),
+    }],
+  )
+  .check()
+  .unwrap();
+
+  let backend = MutableStarkBackend::new_grouped_below_floor(
+    &prog,
+    fast_params(),
+    &MutableGroupConfig::default(),
+  )
+  .unwrap();
+  assert_all_degree_le_3(&backend, "static_hot_fanin");
+
+  // `hot_wrapper` (fn 1) and its callee `hot_leaf` (fn 0) MUST stay standalone!
+  let leaf_ci = backend.function_layout(0).unwrap().circuit_index;
+  let wrap_ci = backend.function_layout(1).unwrap().circuit_index;
+  assert_eq!(
+    backend.function_groups()[leaf_ci],
+    vec![0],
+    "hot_leaf (callee of hot_wrapper) must stay standalone"
+  );
+  assert_eq!(
+    backend.function_groups()[wrap_ci],
+    vec![1],
+    "hot_wrapper (72 call sites across 9 callers) must stay standalone"
+  );
+
+  // `local_join` (fn 2: 72 calls from 1 caller) and `cold_0..5` (fns 3..8) MUST group!
+  let local_ci = backend.function_layout(2).unwrap().circuit_index;
+  assert!(
+    backend.function_groups()[local_ci].len() >= 2,
+    "local_join (only 1 distinct caller) should group with cold siblings, got {:?}",
+    backend.function_groups()[local_ci]
+  );
+  let cold0_ci = backend.function_layout(3).unwrap().circuit_index;
+  assert!(
+    backend.function_groups()[cold0_ci].len() >= 6,
+    "cold siblings should group together, got {:?}",
+    backend.function_groups()[cold0_ci]
+  );
+
+  // Prove, verify, and verify tampered output & clock are rejected.
+  let rec = prog.execute("driver", vec![5]).unwrap();
+  // 5 + 8 (hot_caller_0) + (10+11+12+13+14+15) + 2 (local_join) = 90
+  assert_eq!(rec.output, vec![90]);
+  let proof = backend.prove("driver", &[5], &rec).unwrap();
+  backend.verify("driver", &[5], &[90], rec.final_clock, &proof).unwrap();
+  assert!(
+    backend.verify("driver", &[5], &[91], rec.final_clock, &proof).is_err()
+  );
+  assert!(
+    backend.verify("driver", &[5], &[90], rec.final_clock + 1, &proof).is_err()
+  );
+}

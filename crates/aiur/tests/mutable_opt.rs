@@ -1403,3 +1403,598 @@ fn adversarial_collapsed_assert_neq_and_exhaustive_switch_oob_rejected() {
   // Sanity: verify `Val::as_canonical_u64` is exercised (no unused import).
   assert_eq!(Val::from_u64(21).as_canonical_u64(), 21);
 }
+
+#[test]
+fn multi_test_exhaustive_switch_and_adversarial_tampering_rejected() {
+  // fn 0: pure 6-arm 2-test exhaustive switch `(tag, ctor)` ending in `Fail`,
+  // including a reordered test `[(1, 30), (0, 2)]` to verify canonical order
+  // merging and repeated first-coordinate values across arms.
+  //   (1, 10) -> 100
+  //   (1, 20) -> 200
+  //   (2, 10) -> 300
+  //   (2, 30) -> 400   <-- encoded in reversed order [(1, 30), (0, 2)]!
+  //   (3, 40) -> 500
+  //   (3, 50) -> 600
+  //   _       -> Fail
+  let switch2d = Function {
+    name: "switch2d".into(),
+    params: vec![Type::Field, Type::Field],
+    result: Type::Field,
+    registers: 3,
+    is_mutable: false,
+    code: vec![
+      Op::Branch { tests: vec![(0, 1), (1, 10)], otherwise: 3 },
+      Op::Literal { dest: 2, value: 100 },
+      Op::Ret { value: vec![2] },
+      Op::Branch { tests: vec![(0, 1), (1, 20)], otherwise: 6 },
+      Op::Literal { dest: 2, value: 200 },
+      Op::Ret { value: vec![2] },
+      Op::Branch { tests: vec![(0, 2), (1, 10)], otherwise: 9 },
+      Op::Literal { dest: 2, value: 300 },
+      Op::Ret { value: vec![2] },
+      Op::Branch { tests: vec![(1, 30), (0, 2)], otherwise: 12 },
+      Op::Literal { dest: 2, value: 400 },
+      Op::Ret { value: vec![2] },
+      Op::Branch { tests: vec![(0, 3), (1, 40)], otherwise: 15 },
+      Op::Literal { dest: 2, value: 500 },
+      Op::Ret { value: vec![2] },
+      Op::Branch { tests: vec![(0, 3), (1, 50)], otherwise: 18 },
+      Op::Literal { dest: 2, value: 600 },
+      Op::Ret { value: vec![2] },
+      Op::Fail { message: "bad tuple".into() },
+    ],
+  };
+
+  // fn 1: non-exhaustive 2-test Bezout `BranchMulti` with live default arm:
+  //   (a == 1 && b == 2) -> 100 else 200
+  let bezout_branch = Function {
+    name: "bezout_branch".into(),
+    params: vec![Type::Field, Type::Field],
+    result: Type::Field,
+    registers: 3,
+    is_mutable: false,
+    code: vec![
+      Op::Branch { tests: vec![(0, 1), (1, 2)], otherwise: 3 },
+      Op::Literal { dest: 2, value: 100 },
+      Op::Ret { value: vec![2] },
+      Op::Literal { dest: 2, value: 200 },
+      Op::Ret { value: vec![2] },
+    ],
+  };
+
+  // fn 2: 2-test Bezout `AssertNotAllEq` (`taken -> Fail`):
+  //   forbids (a == 1 && b == 2), returns a + b otherwise.
+  let bezout_neq = Function {
+    name: "bezout_neq".into(),
+    params: vec![Type::Field, Type::Field],
+    result: Type::Field,
+    registers: 3,
+    is_mutable: false,
+    code: vec![
+      Op::Branch { tests: vec![(0, 1), (1, 2)], otherwise: 2 },
+      Op::Fail { message: "forbidden pair".into() },
+      Op::Binary { dest: 2, operator: Binary::Add, left: 0, right: 1 },
+      Op::Ret { value: vec![2] },
+    ],
+  };
+
+  let prog = make_program(
+    vec![switch2d, bezout_branch, bezout_neq],
+    vec![
+      Entry {
+        name: "switch2d".into(),
+        function: 0,
+        inputs: vec![IoType::Field, IoType::Field],
+        output: Some(IoType::Field),
+      },
+      Entry {
+        name: "bezout_branch".into(),
+        function: 1,
+        inputs: vec![IoType::Field, IoType::Field],
+        output: Some(IoType::Field),
+      },
+      Entry {
+        name: "bezout_neq".into(),
+        function: 2,
+        inputs: vec![IoType::Field, IoType::Field],
+        output: Some(IoType::Field),
+      },
+    ],
+  )
+  .check()
+  .unwrap();
+
+  let backend =
+    MutableStarkBackend::new_below_floor(&prog, fast_params()).unwrap();
+
+  // `switch2d` collapses into degree-<=2 inverse-free `SwitchExhaustive`:
+  //   active(1) + args(2) + out(1) + 5 flow cols = 9 cols (vs 40 cols uncollapsed!).
+  let c0 = &backend.system().circuits[0];
+  assert_eq!(c0.main_width, 9, "expected 9 cols for 6-arm 2D SwitchExhaustive");
+  assert!(
+    c0.graph.max_constraint_degree <= 2,
+    "expected degree <= 2 for 2D SwitchExhaustive, got {}",
+    c0.graph.max_constraint_degree
+  );
+  assert_eq!(c0.num_lookups, 1);
+
+  // `bezout_branch` uses Bezout `BranchMulti` (0 eq_col, 0 and_col):
+  //   active(1) + args(2) + out(1) + taken(1) + 2 inv cols = 7 cols (vs 10 before!).
+  let c1 = &backend.system().circuits[1];
+  assert_eq!(c1.main_width, 7, "expected 7 cols for Bezout BranchMulti");
+  assert!(c1.graph.max_constraint_degree <= 3);
+
+  // `bezout_neq` uses Bezout `AssertNotAllEq` (0 eq_col, 0 and_col):
+  //   active(1) + args(2) + out(1) + 2 inv cols = 6 cols (vs 9 before!).
+  let c2 = &backend.system().circuits[2];
+  assert_eq!(c2.main_width, 6, "expected 6 cols for Bezout AssertNotAllEq");
+  assert!(c2.graph.max_constraint_degree <= 3);
+
+  // Positive: prove & verify all 6 arms (including the reordered arm (2, 30)).
+  for (a, b, expected) in [
+    (1u64, 10u64, 100u64),
+    (1, 20, 200),
+    (2, 10, 300),
+    (2, 30, 400),
+    (3, 40, 500),
+    (3, 50, 600),
+  ] {
+    let rec = prog.execute("switch2d", vec![a, b]).unwrap();
+    assert_eq!(rec.output, vec![expected]);
+    let proof = backend.prove("switch2d", &[a, b], &rec).unwrap();
+    backend.verify("switch2d", &[a, b], &[expected], 0, &proof).unwrap();
+  }
+
+  let l0 = backend.function_layout(0).unwrap();
+  let w0 = l0.main_width;
+  let rec_0 = prog.execute("switch2d", vec![1, 10]).unwrap();
+  let rec_1 = prog.execute("switch2d", vec![1, 20]).unwrap();
+  let rec_3 = prog.execute("switch2d", vec![2, 30]).unwrap();
+  let t0 = backend.build_traces(&rec_0).unwrap();
+  let t1 = backend.build_traces(&rec_1).unwrap();
+  let t3 = backend.build_traces(&rec_3).unwrap();
+
+  let flow0_col = (0..w0)
+    .find(|&c| {
+      c != l0.active_col
+        && !l0.arg_cols.contains(&c)
+        && !l0.out_cols.contains(&c)
+        && t0[0].values[c] == Val::ONE
+        && t1[0].values[c] == Val::ZERO
+    })
+    .expect("arm-0 switch flow column");
+  let flow1_col = (0..w0)
+    .find(|&c| {
+      c != l0.active_col
+        && !l0.arg_cols.contains(&c)
+        && !l0.out_cols.contains(&c)
+        && t0[0].values[c] == Val::ZERO
+        && t1[0].values[c] == Val::ONE
+    })
+    .expect("arm-1 switch flow column");
+
+  // Attack 1: Wrong tuple value (out-of-range second coordinate: (1, 99)).
+  let mut oob = t0.clone();
+  oob[0].values[l0.arg_cols[1]] = Val::from_u64(99);
+  let forged_oob =
+    backend.prove_traces("switch2d", &[1, 99], &[100], 0, oob).unwrap();
+  assert!(
+    backend.verify("switch2d", &[1, 99], &[100], 0, &forged_oob).is_err(),
+    "2D SwitchExhaustive MUST reject out-of-table tuple (1, 99)"
+  );
+
+  // Attack 2: Wrong arm selected — use arm (2, 30) trace claiming (1, 10) -> 400.
+  let mut swap_arm = t3;
+  swap_arm[0].values[l0.arg_cols[0]] = Val::from_u64(1);
+  swap_arm[0].values[l0.arg_cols[1]] = Val::from_u64(10);
+  let forged_swap =
+    backend.prove_traces("switch2d", &[1, 10], &[400], 0, swap_arm).unwrap();
+  assert!(
+    backend.verify("switch2d", &[1, 10], &[400], 0, &forged_swap).is_err(),
+    "2D SwitchExhaustive MUST reject selecting wrong arm for (1, 10)"
+  );
+
+  // Attack 3: Duplicate / ambiguous flow (`t_0 = 1` AND `t_1 = 1` simultaneously).
+  let mut dup = t0.clone();
+  dup[0].values[flow1_col] = Val::ONE;
+  let forged_dup =
+    backend.prove_traces("switch2d", &[1, 10], &[100], 0, dup).unwrap();
+  assert!(
+    backend.verify("switch2d", &[1, 10], &[100], 0, &forged_dup).is_err(),
+    "2D SwitchExhaustive MUST reject two flow columns equal to 1"
+  );
+
+  // Attack 4: Non-boolean `t_0 = 2` (with `t_1 = -1` so `sum t_i = 1` still holds!).
+  let mut non_bool = t0.clone();
+  non_bool[0].values[flow0_col] = Val::from_u64(2);
+  non_bool[0].values[flow1_col] = Val::ZERO - Val::ONE;
+  let forged_nb =
+    backend.prove_traces("switch2d", &[1, 10], &[100], 0, non_bool).unwrap();
+  assert!(
+    backend.verify("switch2d", &[1, 10], &[100], 0, &forged_nb).is_err(),
+    "2D SwitchExhaustive MUST reject non-boolean t_0 = 2"
+  );
+
+  // Attack 5: Inactive padding row (`active = 0`) with non-zero `t_0 = 1`.
+  let mut pad = t0;
+  let mut two_rows = pad[0].values.clone();
+  two_rows.resize(2 * w0, Val::ZERO);
+  two_rows[w0 + flow0_col] = Val::ONE;
+  pad[0] = RowMajorMatrix::new(two_rows, w0);
+  let forged_pad =
+    backend.prove_traces("switch2d", &[1, 10], &[100], 0, pad).unwrap();
+  assert!(
+    backend.verify("switch2d", &[1, 10], &[100], 0, &forged_pad).is_err(),
+    "2D SwitchExhaustive MUST reject active = 0 with non-zero t_0"
+  );
+
+  // Positive + adversarial tests for Bezout `BranchMulti` and `AssertNotAllEq`.
+  let l1 = backend.function_layout(1).unwrap();
+  let rec_taken = prog.execute("bezout_branch", vec![1, 2]).unwrap();
+  assert_eq!(rec_taken.output, vec![100]);
+  let p_taken = backend.prove("bezout_branch", &[1, 2], &rec_taken).unwrap();
+  backend.verify("bezout_branch", &[1, 2], &[100], 0, &p_taken).unwrap();
+
+  let rec_other = prog.execute("bezout_branch", vec![1, 99]).unwrap();
+  assert_eq!(rec_other.output, vec![200]);
+  let p_other = backend.prove("bezout_branch", &[1, 99], &rec_other).unwrap();
+  backend.verify("bezout_branch", &[1, 99], &[200], 0, &p_other).unwrap();
+
+  // Attack 6: Bezout `BranchMulti` taking `other` when BOTH coords match (1, 2).
+  let mut bad_other = backend.build_traces(&rec_other).unwrap();
+  bad_other[1].values[l1.arg_cols[1]] = Val::from_u64(2);
+  let forged_other = backend
+    .prove_traces("bezout_branch", &[1, 2], &[200], 0, bad_other)
+    .unwrap();
+  assert!(
+    backend.verify("bezout_branch", &[1, 2], &[200], 0, &forged_other).is_err(),
+    "Bezout BranchMulti MUST reject taking other arm when all tests match"
+  );
+
+  // Attack 7: Bezout `BranchMulti` taking `taken` when second coord mismatches.
+  let mut bad_taken = backend.build_traces(&rec_taken).unwrap();
+  bad_taken[1].values[l1.arg_cols[1]] = Val::from_u64(99);
+  let forged_taken = backend
+    .prove_traces("bezout_branch", &[1, 99], &[100], 0, bad_taken)
+    .unwrap();
+  assert!(
+    backend
+      .verify("bezout_branch", &[1, 99], &[100], 0, &forged_taken)
+      .is_err(),
+    "Bezout BranchMulti MUST reject taking taken arm on partial mismatch"
+  );
+
+  // Attack 8: Bezout `AssertNotAllEq` forging forbidden pair (1, 2).
+  let l2 = backend.function_layout(2).unwrap();
+  let rec_neq = prog.execute("bezout_neq", vec![1, 99]).unwrap();
+  assert_eq!(rec_neq.output, vec![100]);
+  let p_neq = backend.prove("bezout_neq", &[1, 99], &rec_neq).unwrap();
+  backend.verify("bezout_neq", &[1, 99], &[100], 0, &p_neq).unwrap();
+
+  let mut bad_neq = backend.build_traces(&rec_neq).unwrap();
+  bad_neq[2].values[l2.arg_cols[1]] = Val::from_u64(2);
+  bad_neq[2].values[l2.out_cols[0]] = Val::from_u64(3);
+  let forged_neq =
+    backend.prove_traces("bezout_neq", &[1, 2], &[3], 0, bad_neq).unwrap();
+  assert!(
+    backend.verify("bezout_neq", &[1, 2], &[3], 0, &forged_neq).is_err(),
+    "Bezout AssertNotAllEq MUST reject forbidden tuple (1, 2)"
+  );
+}
+
+#[test]
+fn known_bool_branch_single_and_adversarial_tampering_rejected() {
+  // fn 0: check_ptr_eq(same: Field, x: Field) -> Field
+  //   Allocates p = alloc(10), q = alloc(20). If same == 1 uses p2 = p else p2 = q.
+  //   Computes eq = MutPtrEq(p, p2) (provably in {0, 1}!) and branches on:
+  //   - `Branch [(eq, 1)]` (`BranchSingleBool`, expect_one = true, 0 inv_col!)
+  //   - `Branch [(eq, 0)]` (`BranchSingleBool`, expect_one = false, 0 inv_col!)
+  let check_bool = Function {
+    name: "check_bool".into(),
+    params: vec![mut_ptr(Type::Field), mut_ptr(Type::Field), Type::Field],
+    result: Type::Field,
+    registers: 8,
+    is_mutable: true,
+    code: vec![
+      Op::MutPtrEq { dest: 3, left: 0, right: 1 },
+      Op::Branch { tests: vec![(3, 1)], otherwise: 5 },
+      Op::Literal { dest: 4, value: 10 },
+      Op::Binary { dest: 5, operator: Binary::Add, left: 2, right: 4 },
+      Op::Ret { value: vec![5] },
+      Op::Literal { dest: 6, value: 20 },
+      Op::Binary { dest: 7, operator: Binary::Add, left: 2, right: 6 },
+      Op::Ret { value: vec![7] },
+    ],
+  };
+
+  // fn 1: check_bool_zero(p, q, x) -> tests `eq == 0` (`expect_one = false`).
+  let check_bool_zero = Function {
+    name: "check_bool_zero".into(),
+    params: vec![mut_ptr(Type::Field), mut_ptr(Type::Field), Type::Field],
+    result: Type::Field,
+    registers: 8,
+    is_mutable: true,
+    code: vec![
+      Op::MutPtrEq { dest: 3, left: 0, right: 1 },
+      Op::Branch { tests: vec![(3, 0)], otherwise: 5 },
+      Op::Literal { dest: 4, value: 30 },
+      Op::Binary { dest: 5, operator: Binary::Add, left: 2, right: 4 },
+      Op::Ret { value: vec![5] },
+      Op::Literal { dest: 6, value: 40 },
+      Op::Binary { dest: 7, operator: Binary::Add, left: 2, right: 6 },
+      Op::Ret { value: vec![7] },
+    ],
+  };
+
+  // fn 2: assert_ptr_eq_bool(p, q, x) -> `Branch [(eq, 0)]` to `Fail`,
+  // collapsing known-boolean `AssertNeq` to a 0-inv_col `GuardEq(eq, 1)`!
+  let assert_bool = Function {
+    name: "assert_bool".into(),
+    params: vec![mut_ptr(Type::Field), mut_ptr(Type::Field), Type::Field],
+    result: Type::Field,
+    registers: 5,
+    is_mutable: true,
+    code: vec![
+      Op::MutPtrEq { dest: 3, left: 0, right: 1 },
+      Op::Branch { tests: vec![(3, 0)], otherwise: 3 },
+      Op::Fail { message: "pointers must match".into() },
+      Op::Binary { dest: 4, operator: Binary::Add, left: 2, right: 3 },
+      Op::Ret { value: vec![4] },
+    ],
+  };
+
+  // fn 3: driver(same: Field, x: Field) -> Field
+  let driver = Function {
+    name: "driver".into(),
+    params: vec![Type::Field, Type::Field],
+    result: Type::Field,
+    registers: 10,
+    is_mutable: true,
+    code: vec![
+      Op::Literal { dest: 2, value: 1 },
+      Op::Alloc { r#type: Type::Field, values: vec![2], dest: 3 },
+      Op::Alloc { r#type: Type::Field, values: vec![2], dest: 4 },
+      Op::Branch { tests: vec![(0, 1)], otherwise: 8 },
+      Op::Call { function: 0, args: vec![3, 3, 1], dest: vec![5] },
+      Op::Call { function: 1, args: vec![3, 3, 1], dest: vec![6] },
+      Op::Call { function: 2, args: vec![3, 3, 1], dest: vec![7] },
+      Op::Jump { target: 11 },
+      Op::Call { function: 0, args: vec![3, 4, 1], dest: vec![5] },
+      Op::Call { function: 1, args: vec![3, 4, 1], dest: vec![6] },
+      Op::Literal { dest: 7, value: 0 },
+      Op::Binary { dest: 8, operator: Binary::Add, left: 5, right: 6 },
+      Op::Binary { dest: 9, operator: Binary::Add, left: 8, right: 7 },
+      Op::Ret { value: vec![9] },
+    ],
+  };
+
+  let prog = make_program(
+    vec![check_bool, check_bool_zero, assert_bool, driver],
+    vec![Entry {
+      name: "driver".into(),
+      function: 3,
+      inputs: vec![IoType::Field, IoType::Field],
+      output: Some(IoType::Field),
+    }],
+  )
+  .check()
+  .unwrap();
+
+  let backend =
+    MutableStarkBackend::new_below_floor(&prog, fast_params()).unwrap();
+
+  // `check_bool` and `check_bool_zero` width =
+  //   active(1) + t_in(1) + t_out(1) + args(3) + out(1) + taken(1) + eq(1) + eq_inv(1) = 10
+  // (0 branch inv_col and 0 t0_col vs 12 before!).
+  assert_eq!(backend.system().circuits[0].main_width, 10);
+  assert_eq!(backend.system().circuits[1].main_width, 10);
+  // `assert_bool` width =
+  //   active(1) + t_in(1) + t_out(1) + args(3) + out(1) + eq(1) + eq_inv(1) = 9
+  // (0 AssertNeq inv_col and 0 t0_col!).
+  assert_eq!(backend.system().circuits[2].main_width, 9);
+  for circ in &backend.system().circuits {
+    assert!(circ.graph.max_constraint_degree <= 3);
+  }
+
+  // Positive: both `same == 1` (eq=1) and `same == 0` (eq=0).
+  let rec_same = prog.execute("driver", vec![1, 5]).unwrap();
+  // (5+10) + (5+40) + (5+1) = 66
+  assert_eq!(rec_same.output, vec![66]);
+  let p_same = backend.prove("driver", &[1, 5], &rec_same).unwrap();
+  backend
+    .verify("driver", &[1, 5], &[66], rec_same.final_clock, &p_same)
+    .unwrap();
+
+  let rec_diff = prog.execute("driver", vec![0, 5]).unwrap();
+  // (5+20) + (5+30) + 0 = 60
+  assert_eq!(rec_diff.output, vec![60]);
+  let p_diff = backend.prove("driver", &[0, 5], &rec_diff).unwrap();
+  backend
+    .verify("driver", &[0, 5], &[60], rec_diff.final_clock, &p_diff)
+    .unwrap();
+
+  let l0 = backend.function_layout(0).unwrap();
+  let t_same = backend.build_traces(&rec_same).unwrap();
+  let t_diff = backend.build_traces(&rec_diff).unwrap();
+  let w0 = l0.main_width;
+
+  // Locate `taken_flow_col` and `eq_col` inside `check_bool` (circuit 0):
+  // both are 1 when `same == 1` and 0 when `same == 0` (excluding active/t_in/t_out/args/outs).
+  let bool_cols: Vec<usize> = (0..w0)
+    .filter(|&c| {
+      c != l0.active_col
+        && Some(c) != l0.t_in_col
+        && Some(c) != l0.t_out_col
+        && !l0.arg_cols.contains(&c)
+        && !l0.out_cols.contains(&c)
+        && t_same[0].values[c] == Val::ONE
+        && t_diff[0].values[c] == Val::ZERO
+    })
+    .collect();
+  assert_eq!(
+    bool_cols.len(),
+    2,
+    "expected exactly eq_col and taken_flow_col to flip 1 <-> 0"
+  );
+  // Pinned columns come before poolable columns, so `bool_cols[0]` is `taken_flow_col`
+  // and `bool_cols[1]` is `eq_col`!
+  let taken_col = bool_cols[0];
+  let eq_col = bool_cols[1];
+
+  // Attack 1: Flip `taken_flow_col` from 1 -> 0 while keeping `eq_col = 1`
+  // (and update `out` of `check_bool` + `driver` so CALL balances, leaving ONLY
+  // `BranchSingleBool`'s `taken - sel * eq = 0` constraint to catch it!).
+  let mut flip_taken = t_same.clone();
+  flip_taken[0].values[taken_col] = Val::ZERO;
+  flip_taken[0].values[l0.out_cols[0]] = Val::from_u64(25); // 5 + 20
+  let l_drv = backend.function_layout(3).unwrap();
+  for v in &mut flip_taken[3].values {
+    if *v == Val::from_u64(15) {
+      *v = Val::from_u64(25);
+    }
+  }
+  flip_taken[3].values[l_drv.out_cols[0]] = Val::from_u64(76);
+  let forged_flip = backend
+    .prove_traces("driver", &[1, 5], &[76], rec_same.final_clock, flip_taken)
+    .unwrap();
+  assert!(
+    backend
+      .verify("driver", &[1, 5], &[76], rec_same.final_clock, &forged_flip)
+      .is_err(),
+    "BranchSingleBool MUST reject flipping taken_flow_col against eq_col"
+  );
+
+  // Attack 2: Set `eq_col = 2` AND `taken_flow_col = 2` so `taken - sel * eq = 0`
+  // is satisfied while `EqTest`'s `sel * eq * (eq - 1) = 0` MUST reject!
+  let mut non_bool_eq = t_same;
+  non_bool_eq[0].values[eq_col] = Val::from_u64(2);
+  non_bool_eq[0].values[taken_col] = Val::from_u64(2);
+  let forged_eq2 = backend
+    .prove_traces("driver", &[1, 5], &[66], rec_same.final_clock, non_bool_eq)
+    .unwrap();
+  assert!(
+    backend
+      .verify("driver", &[1, 5], &[66], rec_same.final_clock, &forged_eq2)
+      .is_err(),
+    "known-bool BranchSingle MUST reject non-boolean eq_col = 2"
+  );
+}
+
+#[test]
+fn eliminated_t0_col_enforces_entry_clock_bump_and_rejects_tampering() {
+  // fn 0: noop_mut(x: Field) -> Field (0 RAM ops, tests entry bump t_out = t_in + 1)
+  let noop_mut = Function {
+    name: "noop_mut".into(),
+    params: vec![Type::Field],
+    result: Type::Field,
+    registers: 3,
+    is_mutable: true,
+    code: vec![
+      Op::Literal { dest: 1, value: 1 },
+      Op::Binary { dest: 2, operator: Binary::Add, left: 0, right: 1 },
+      Op::Ret { value: vec![2] },
+    ],
+  };
+
+  // fn 1: alloc_read(x: Field) -> Field (Alloc at ts = t_in + 1 = 1, Read at ts = 2, t_out = 3)
+  let alloc_read = Function {
+    name: "alloc_read".into(),
+    params: vec![Type::Field],
+    result: Type::Field,
+    registers: 3,
+    is_mutable: true,
+    code: vec![
+      Op::Alloc { r#type: Type::Field, values: vec![0], dest: 1 },
+      Op::Read { r#type: Type::Field, pointer: 1, dest: vec![2] },
+      Op::Ret { value: vec![2] },
+    ],
+  };
+
+  let prog = make_program(
+    vec![noop_mut, alloc_read],
+    vec![
+      Entry {
+        name: "noop_mut".into(),
+        function: 0,
+        inputs: vec![IoType::Field],
+        output: Some(IoType::Field),
+      },
+      Entry {
+        name: "alloc_read".into(),
+        function: 1,
+        inputs: vec![IoType::Field],
+        output: Some(IoType::Field),
+      },
+    ],
+  )
+  .check()
+  .unwrap();
+
+  let backend =
+    MutableStarkBackend::new_below_floor(&prog, fast_params()).unwrap();
+  // Without `t0_col`, `noop_mut` has ONLY 5 cols: active + t_in + t_out + arg + out!
+  assert_eq!(backend.system().circuits[0].main_width, 5);
+  assert!(backend.system().circuits[0].graph.max_constraint_degree <= 3);
+
+  let rec0 = prog.execute("noop_mut", vec![41]).unwrap();
+  assert_eq!(rec0.output, vec![42]);
+  assert_eq!(rec0.final_clock, 1);
+  let p0 = backend.prove("noop_mut", &[41], &rec0).unwrap();
+  backend.verify("noop_mut", &[41], &[42], 1, &p0).unwrap();
+
+  let l0 = backend.function_layout(0).unwrap();
+  let t0 = backend.build_traces(&rec0).unwrap();
+
+  // Attack 1: Skip entry clock bump (`t_out = 0` matching `t_in = 0`).
+  let mut skip_bump = t0.clone();
+  skip_bump[0].values[l0.t_out_col.unwrap()] = Val::ZERO;
+  let forged_skip =
+    backend.prove_traces("noop_mut", &[41], &[42], 0, skip_bump).unwrap();
+  assert!(
+    backend.verify("noop_mut", &[41], &[42], 0, &forged_skip).is_err(),
+    "eliminated t0_col MUST still enforce t_out = t_in + 1 (reject t_out = 0)"
+  );
+
+  // Attack 2: `t_out` off by +1 (`t_out = 2`).
+  let mut plus_one = t0.clone();
+  plus_one[0].values[l0.t_out_col.unwrap()] = Val::from_u64(2);
+  let forged_plus =
+    backend.prove_traces("noop_mut", &[41], &[42], 2, plus_one).unwrap();
+  assert!(
+    backend.verify("noop_mut", &[41], &[42], 2, &forged_plus).is_err(),
+    "eliminated t0_col MUST reject t_out = t_in + 2"
+  );
+
+  // Attack 3: Tamper `t_in` from 0 -> 1 and `t_out` from 1 -> 2 (entry claim binds t_in = 0).
+  let mut shift_in = t0;
+  shift_in[0].values[l0.t_in_col.unwrap()] = Val::ONE;
+  shift_in[0].values[l0.t_out_col.unwrap()] = Val::from_u64(2);
+  let forged_shift =
+    backend.prove_traces("noop_mut", &[41], &[42], 2, shift_in).unwrap();
+  assert!(
+    backend.verify("noop_mut", &[41], &[42], 2, &forged_shift).is_err(),
+    "eliminated t0_col MUST reject shifted t_in = 1 on entry row"
+  );
+
+  // Attack 4: Tamper `alloc_read` + `<MEM_TRACE:1>` timestamps down by 1
+  // (Alloc at ts = 0 instead of t_in + 1 = 1, Read at ts = 1, t_out = 2).
+  let rec1 = prog.execute("alloc_read", vec![77]).unwrap();
+  assert_eq!(rec1.output, vec![77]);
+  assert_eq!(rec1.final_clock, 3);
+  let p1 = backend.prove("alloc_read", &[77], &rec1).unwrap();
+  backend.verify("alloc_read", &[77], &[77], 3, &p1).unwrap();
+
+  let l1 = backend.function_layout(1).unwrap();
+  let mt_ci = backend.mem_trace_circuit_index(1).unwrap();
+  let mt_w = 8;
+  let mut bad_ts = backend.build_traces(&rec1).unwrap();
+  bad_ts[1].values[l1.t_out_col.unwrap()] = Val::from_u64(2);
+  bad_ts[mt_ci].values[2] = Val::ZERO; // Alloc ts 1 -> 0
+  bad_ts[mt_ci].values[mt_w + 2] = Val::ONE; // Read ts 2 -> 1
+  let forged_ram_ts =
+    backend.prove_traces("alloc_read", &[77], &[77], 2, bad_ts).unwrap();
+  assert!(
+    backend.verify("alloc_read", &[77], &[77], 2, &forged_ram_ts).is_err(),
+    "eliminated t0_col MUST reject RAM events shifted to t_in instead of t_in + 1"
+  );
+}
