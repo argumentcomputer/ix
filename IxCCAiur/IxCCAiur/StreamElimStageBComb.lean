@@ -1,5 +1,4 @@
 import IxCCAiur.StreamElimCore
-import IxCCAiur.CertifiedBindingsCodecBytes
 
 set_option autoImplicit false
 set_option linter.unusedTactic false
@@ -44,6 +43,57 @@ open IxCC.AiurBackend.CodecBytesBoundSound
    wrapWords8Body mkTagResultBody)
 
 private def mulE (a b : Expr) : Expr := .binary .mul a b
+
+private theorem wordBytes_toList_sb (w : UInt32) :
+    (Blake3.Pure.wordBytes w).toList =
+      [ (Blake3.Pure.wordBytes w)[0], (Blake3.Pure.wordBytes w)[1]
+      , (Blake3.Pure.wordBytes w)[2], (Blake3.Pure.wordBytes w)[3] ] := by
+  apply List.ext_getElem (by simp)
+  intro i hi1 _
+  have hi : i < 4 := by simpa using hi1
+  interval_cases i <;> rfl
+
+private theorem wordBytes_sum_eq_sb (w : UInt32) :
+    (Blake3.Pure.wordBytes w)[0].toNat +
+      256 * ((Blake3.Pure.wordBytes w)[1].toNat +
+        256 * ((Blake3.Pure.wordBytes w)[2].toNat +
+          256 * (Blake3.Pure.wordBytes w)[3].toNat)) = w.toNat := by
+  have h := congrArg UInt32.toNat (Aiur.Library.Blake3.wordOfBytes_wordBytes w)
+  simp only [Aiur.Library.Blake3.wordOfBytes_toNat, Aiur.Library.U32.pack] at h
+  omega
+
+private theorem encodeU32LE_eq_wordBytes_sb (w : UInt32) :
+    CodecPrimSpec.encodeU32LE w.toNat = (Blake3.Pure.wordBytes w).toList := by
+  rw [wordBytes_toList_sb, CodecPrimSpec.encodeU32LE]
+  have hsum := wordBytes_sum_eq_sb w
+  have h0 := (Blake3.Pure.wordBytes w)[0].toNat_lt
+  have h1 := (Blake3.Pure.wordBytes w)[1].toNat_lt
+  have h2 := (Blake3.Pure.wordBytes w)[2].toNat_lt
+  have h3 := (Blake3.Pure.wordBytes w)[3].toNat_lt
+  have hb : ∀ x : UInt8, UInt8.ofNat x.toNat = x := fun x =>
+    UInt8.eq_of_toBitVec_eq (BitVec.eq_of_toNat_eq
+      (by rw [UInt8.toNat_toBitVec, UInt8.toNat_toBitVec, UInt8.toNat_ofNat', Nat.mod_eq_of_lt x.toNat_lt]))
+  have e0 : w.toNat % 256 = (Blake3.Pure.wordBytes w)[0].toNat := by omega
+  have e1 : (w.toNat / 256) % 256 = (Blake3.Pure.wordBytes w)[1].toNat := by omega
+  have e2 : (w.toNat / 65536) % 256 = (Blake3.Pure.wordBytes w)[2].toNat := by omega
+  have e3 : (w.toNat / 16777216) % 256 = (Blake3.Pure.wordBytes w)[3].toNat := by omega
+  rw [e0, e1, e2, e3, hb, hb, hb, hb]
+
+private theorem cvBytes_toList_eq_encodeU32LE_sb (ws : Blake3.Pure.CV) :
+    (Blake3.Pure.cvBytes ws).toList =
+      CodecPrimSpec.encodeU32LE ws[0].toNat ++ CodecPrimSpec.encodeU32LE ws[1].toNat ++
+      CodecPrimSpec.encodeU32LE ws[2].toNat ++ CodecPrimSpec.encodeU32LE ws[3].toNat ++
+      CodecPrimSpec.encodeU32LE ws[4].toNat ++ CodecPrimSpec.encodeU32LE ws[5].toNat ++
+      CodecPrimSpec.encodeU32LE ws[6].toNat ++ CodecPrimSpec.encodeU32LE ws[7].toNat := by
+  rw [encodeU32LE_eq_wordBytes_sb, encodeU32LE_eq_wordBytes_sb, encodeU32LE_eq_wordBytes_sb,
+      encodeU32LE_eq_wordBytes_sb, encodeU32LE_eq_wordBytes_sb, encodeU32LE_eq_wordBytes_sb,
+      encodeU32LE_eq_wordBytes_sb, encodeU32LE_eq_wordBytes_sb]
+  apply List.ext_getElem (by simp)
+  intro i hi1 _
+  have hi : i < 32 := by simpa using hi1
+  simp only [wordBytes_toList_sb, List.cons_append, List.nil_append, Vector.getElem_toList,
+    Blake3.Pure.cvBytes, Vector.getElem_ofFn]
+  interval_cases i <;> rfl
 
 /-- Kernel-reducible string prefix predicate on `toList`. -/
 def strHasPrefix (pre s : String) : Bool :=
@@ -3519,7 +3569,7 @@ theorem evalExprN_vPrependDigest8F_fwd_shadow {s : Generic.Source F} {wD : World
         ((Blake3.Pure.cvBytes ws).toList ++ tailBs) vOutD ∧
       ShadowHeap d hOpt hD' ∧
       EvalExprN wD depth [] locD (vPrependDigest8F d arrExpr tailExpr) hD vOutD hD' := by
-  have hcv := CertifiedBindingsCodecBytes.cvBytes_toList_eq_encodeU32LE ws
+  have hcv := cvBytes_toList_eq_encodeU32LE_sb ws
   rw [hcv] at hBS ⊢
   simp only [List.append_assoc] at hBS ⊢
   obtain ⟨s1, hBS1⟩ := byteStreamRel_tail_of_append hBS
@@ -3751,7 +3801,7 @@ theorem evalExprN_vPrependDigest8F_bwd {wD : World F} {d : DataByteListDesc} {de
     · rw [hxs5, Option.some.injEq] at hgi; simp [← hgi, hw5]
     · rw [hxs6, Option.some.injEq] at hgi; simp [← hgi, hw6]
     · rw [hxs7, Option.some.injEq] at hgi; simp [← hgi, hw7]
-  have hcv := CertifiedBindingsCodecBytes.cvBytes_toList_eq_encodeU32LE ws
+  have hcv := cvBytes_toList_eq_encodeU32LE_sb ws
   rw [hw0, hw1, hw2, hw3, hw4, hw5, hw6, hw7] at hcv
   refine ⟨ws, _, hT7, vT7, _, ?_, ?_, evTail,
     ext7.trans (ext6.trans (ext5.trans (ext4.trans (ext3.trans (ext2.trans (ext1.trans ext0)))))),

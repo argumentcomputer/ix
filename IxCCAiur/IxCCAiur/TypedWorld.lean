@@ -1,5 +1,6 @@
 import IxCCAiur.TypedLower
 import IxCCAiur.WorldCheck
+import IxCCAiur.TypedGadgetsDefs
 import Aiur.Library.U32.Correctness
 import Aiur.Library.U8Facts
 
@@ -41,12 +42,6 @@ open IxCC.AiurBackend.TypedRep IxCC.AiurBackend.TypedLower
 variable {F : Type} [Field F] [DecidableEq F]
 
 /-! ## Slim 256-Row `U8Byte::check` Table Specification & Check -/
-
-/-- Exact map specification for `U8Byte::check(x : Field) -> ()`. -/
-def U8ByteSpec (world : World F) : Prop :=
-  ∀ v h r h',
-    EvalFn world "U8Byte::check" [v] h r h' →
-    r = .tuple [] ∧ h' = h ∧ ∃ b : Nat, b < 256 ∧ v = .field (b : F)
 
 /-- Executable check that `U8Byte::check` is a static map over the exact 256-row
 `byte_inputs` / `byte_units` tables. -/

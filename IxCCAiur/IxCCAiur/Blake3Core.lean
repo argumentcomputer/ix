@@ -1,4 +1,4 @@
-import IxCCAiur.TypedGadgets
+import IxCCAiur.TypedGadgetsDefs
 import Aiur.Library.Blake3.BlockLoop
 import Aiur.Library.Bytes.Correctness
 import Aiur.Generic.LawfulBEq

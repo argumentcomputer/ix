@@ -1,4 +1,5 @@
 import IxCCAiur.WitnessIO
+import IxCCAiur.TypedLower
 import IxCCAiur.IxVM.Wire
 
 /-! # Structured-Parameter Data Model, Lowered-Shape Descriptor & Generated Readers (`IxCCAiur.ParamsEntryDefs`) -/

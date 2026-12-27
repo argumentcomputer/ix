@@ -6072,51 +6072,6 @@ def TCodeSoundAt (P : Program) (cert : ShapeCert) (sched : CircuitSchedule)
     ∃ k v, ClockBound oB d k ∧ Fir.eval P k ρ J c = .ok v ∧
       TVR P cert feat h' retR v r
 
-theorem find?_zip_of_nodup {α : Type} :
-    ∀ {ks : List String} {vs : List α} {k : String} {v : α},
-      ks.Nodup → (k, v) ∈ ks.zip vs →
-      (ks.zip vs).find? (·.1 == k) = some (k, v)
-  | [], _, _, _, _, hmem => by cases hmem
-  | _ :: _, [], _, _, _, hmem => by cases hmem
-  | k0 :: ks, v0 :: vs, k, v, hnd, hmem => by
-    rw [List.nodup_cons] at hnd
-    simp only [List.zip_cons_cons, List.mem_cons, Prod.mk.injEq] at hmem
-    rcases hmem with ⟨rfl, rfl⟩ | htl
-    · simp
-    · have hne : k0 ≠ k := fun heq => hnd.1 (heq ▸ (List.of_mem_zip htl).1)
-      have hb : (k0 == k) = false := beq_false_of_ne hne
-      simp only [List.zip_cons_cons, List.find?, hb]
-      exact find?_zip_of_nodup hnd.2 htl
-
-omit [DecidableEq F] in
-theorem map_qualifyExprF_vE (xs : List String) :
-    ((xs.map vE).map qualifyExpr).map (Aiur.Generic.Expr.map (Nat.cast (R := F))) =
-      xs.map Aiur.Generic.Expr.var := by
-  induction xs with
-  | nil => rfl
-  | cons _ _ ih => simp only [List.map_cons, vE, qualifyExpr, Aiur.Generic.Expr.map, ih]
-
-theorem evalArgsN_map_var {world : World F} {d : Nat} {locals : Environment F Nat}
-    {h h' : Heap F} :
-    ∀ {ks : List String} {ws vals : List (SourceValue F)},
-      ks.length = ws.length →
-      (∀ p ∈ ks.zip ws, locals.find? (·.1 == p.1) = some p) →
-      EvalArgsN world d [] locals (ks.map Aiur.Generic.Expr.var) h vals h' →
-      vals = ws ∧ h' = h
-  | [], [], vals, _, _, ev => by cases ev; exact ⟨rfl, rfl⟩
-  | _ :: _, [], _, hlen, _, _ => by cases hlen
-  | [], _ :: _, _, hlen, _, _ => by cases hlen
-  | k :: ks, w :: ws, vals, hlen, hloc, ev => by
-    cases ev with
-    | cons evHead evTail =>
-      obtain ⟨hfind, rfl⟩ := evalExprN_var_inv evHead
-      have hkp : locals.find? (·.1 == k) = some (k, w) := hloc (k, w) (by simp)
-      rw [hkp, Option.some.injEq, Prod.mk.injEq] at hfind
-      obtain ⟨_, rfl⟩ := hfind
-      obtain ⟨rfl, rfl⟩ := evalArgsN_map_var (Nat.succ.inj hlen)
-        (fun p hp => hloc p (by simp [hp])) evTail
-      exact ⟨rfl, rfl⟩
-
 private theorem eval_ptrEqWrapperBody_sound_with
     (fc : FieldCompatible F) {P : Program} {cert : ShapeCert} {feat : Features}
     {world : World F} {d : Nat}

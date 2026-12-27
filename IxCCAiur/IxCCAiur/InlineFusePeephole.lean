@@ -1,4 +1,5 @@
 import IxCCAiur.InlineFuseCore
+import IxCCAiur.Peephole
 import Batteries.Tactic.OpenPrivate
 
 set_option linter.unusedTactic false

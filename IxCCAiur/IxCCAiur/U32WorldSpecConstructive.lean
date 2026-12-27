@@ -1,5 +1,6 @@
 import IxCCAiur.WorldMask
 import IxCCAiur.TypedBackwardCore
+import IxCCAiur.Peephole
 
 set_option linter.unusedTactic false
 set_option autoImplicit false

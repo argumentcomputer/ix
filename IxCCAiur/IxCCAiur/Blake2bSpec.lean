@@ -1,6 +1,6 @@
 import IxCCAiur.Blake2bCore
 import Batteries.Tactic.OpenPrivate
-import IxCCAiur.Blake3Spec
+import IxCCAiur.BlakeU8Spec
 import Aiur.Library.Blake2b512
 import Cryptix.CertiBlake2b
 import Mathlib.Tactic.Ring

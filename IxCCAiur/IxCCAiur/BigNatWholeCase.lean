@@ -1,4 +1,4 @@
-import IxCCAiur.BigNatWholePrim
+import IxCCAiur.BigNatWholeEnv
 import Batteries.Tactic.OpenPrivate
 
 set_option linter.unusedTactic false
@@ -53,11 +53,10 @@ open IxCC.AiurBackend.TypedBackward
    isPeepholeU32Name isSimplePat isSimplePatList isCleanNoU32 isCleanNoU32List isCleanNoU32Arms
    isSimplePatList_iff isCleanNoU32List_iff isCleanNoU32Arms_iff isCleanNoU32List_map_vE
    isCleanNoU32_ptrEqWrapperBody isPeepholeU32Name_subBorrowFnName
-   isPlainExpr_of_isCleanNoU32 isCleanNoU32_rewriteExpr evalFnN_rewritten_clean_inv
-   evalExprN_of_rewriteExpr_clean evalExprN_localsAgree evalArgsN_localsAgree
+   isPlainExpr_of_isCleanNoU32 evalExprN_localsAgree evalArgsN_localsAgree
    evalExprN_assert01_elim evalExprN_tuple0_inv evalExprN_project_inv
    evalExprN_call1_inv evalExprN_call2_inv evalExprN_match_inv
-   evalExprN_match_lit_wild_inv evalExprN_constSubMatch evalExprN_constCmpExpr eval_boolPairExpr
+   evalExprN_match_lit_wild_inv evalExprN_constSubMatch evalExprN_constCmpExpr
    isTrapExpr evalExprN_of_isTrapExpr
    heapValueEq_field_inv heapValueEq_tuple_inv heapValueEq_construct_inv heapValueEq_ptr_inv
    isU32Val_heapValueEq_unique isU64Val_heapValueEq_unique
@@ -67,9 +66,7 @@ open IxCC.AiurBackend.TypedBackward
    valOk_nat_bound valOk_w8_bound valOk_w16_bound valOk_irr_inv
    valOk_enum_inv valOk_data_inv valOk_fieldNat_bound
    NzRel OffsRel CapAgree evalCapArgs_of_capAgree
-   find?_zip_of_nodup map_qualifyExprF_vE evalArgsN_map_var lookupLoaded_eq_some
-   CoerceTargetOk coerceE_spec tArgRaw_spec tArgE_spec tPrimE_spec
-   typed_backward_sound typed_entry_backward_sound)
+   find?_zip_of_nodup map_qualifyExprF_vE evalArgsN_map_var lookupLoaded_eq_some)
 open IxCC.AiurBackend.KernelPrimSpec
   (LRep RepLimbs RepLimbsC limbsVal limbsVal_nil limbsVal_cons
    repLimbs_mono repLimbsC_mono repU64_iff_isU64Val
@@ -923,7 +920,7 @@ theorem eval_tRhsBigE_noncall {P : Program} {cert : ShapeCert} {sched : CircuitS
       ry = varBigRep cert plan (bigFast P cert) fid y ∧
       (bigFast P cert).repOf ((cert.fn fid).var y) =
         repOf P cert (scanFeatures P) ((cert.fn fid).var y))
-    (hlocVm : AllLocalLt st.base.nextLocal (vm.map fun p => p.2.1))
+    (_hlocVm : AllLocalLt st.base.nextLocal (vm.map fun p => p.2.1))
     (hrepBind : (bigFast P cert).repOf ((cert.fn fid).var xBind) =
       repOf P cert (scanFeatures P) ((cert.fn fid).var xBind))
     (htCore : isBigCoreRep (varBigRep cert plan (bigFast P cert) fid xBind) = true)
@@ -936,7 +933,17 @@ theorem eval_tRhsBigE_noncall {P : Program} {cert : ShapeCert} {sched : CircuitS
     (hoffs : OffsRel ρ locals offs)
     (hloaded : BLoadedRel P cert plan (bigFast P cert) h ρ vm locals loaded)
     (hnotCall : ∀ f as, rhs ≠ .call f as)
-    (ev : EvalExprN world dDepth [] locals (qualifyExprF F res) h r h') :
+    (ev : EvalExprN world dDepth [] locals (qualifyExprF F res) h r h')
+    (hPrim : ∀ {op : Prim} {as : List Arg},
+      rhs = .prim op as →
+      bigAllowedPrim op = true →
+      tPrimBigE { base := { P, cert, feat := scanFeatures P, sched }, bigPlan := plan, fast := bigFast P cert }
+        vm op as (varBigRep cert plan (bigFast P cert) fid xBind) st = .ok (res, st') →
+      (∀ v, Fir.evalRhs P ρ (.prim op as) = .ok v →
+        BCoerceTargetOk P cert (scanFeatures P) (varBigRep cert plan (bigFast P cert) fid xBind) v) →
+      ∃ v, Fir.evalRhs P ρ (.prim op as) = .ok v ∧
+        BTVR P cert plan (bigFast P cert) h' (varBigRep cert plan (bigFast P cert) fid xBind) v r ∧
+        Heap.Extends h h') :
     ∃ v, Fir.evalRhs P ρ rhs = .ok v ∧
       Fir.Shape.ValOk cert dummyEnc ((cert.fn fid).var xBind) v ∧
       BTVR P cert plan (bigFast P cert) h' (varBigRep cert plan (bigFast P cert) fid xBind) v r ∧
@@ -2029,7 +2036,7 @@ theorem eval_tRhsBigE_noncall {P : Program} {cert : ShapeCert} {sched : CircuitS
                 n + d < natLimit ∧ w = .field ((n + d : Nat) : F)) := by
       intro hp hnone
       obtain ⟨v, hvEval, hbtvr, ext⟩ :=
-        eval_tPrimBigE fc lw ps hbc hwf hallowP hvmCore hlocVm htCore hp hdem hfl henv ev hTargetOfRhs
+        hPrim rfl hallowP hp hTargetOfRhs
       exact ⟨v, hvEval, Fir.Proof.Shape.rhsSound hwf hEnvOk hRhsOk hvEval, hbtvr, ext,
         fun _ _ ho => by rw [hnone] at ho; cases ho⟩
     unfold tRhsBigE at hrhs

@@ -1,4 +1,5 @@
 import IxCCAiur.BigNatWholeCase
+import IxCCAiur.BigNatWholePrim
 import IxCCAiur.KernelPrimSpec
 import Batteries.Tactic.OpenPrivate
 
@@ -1865,6 +1866,8 @@ theorem eval_tCodeBigE_sound_N_guarded {P : Program} {cert : ShapeCert} {sched :
                 obtain ⟨v1, hEvalRhs, hv1Ok, hbtvr1, ext1, hxOff⟩ :=
                   eval_tRhsBigE_noncall fc lw ps hbc hwf hrAllow hrhsOk hEnvOk hvmCore hvmRep
                     hlocVm0 hrepBind hrxCore hrhs hdemS2 hflS2 henv0 hnz hoffs0 hloaded0 hnotCall evRhs
+                    (fun {_ _} _ hallowP hp hTgt =>
+                      eval_tPrimBigE fc lw ps hbc hwf hallowP hvmCore hlocVm0 hrxCore hp hdemS2 hflS2 henv0 evRhs hTgt)
                 have henv' := (henv0.extend ext1).cons_fresh (x := x) hfreshVm hbtvr1
                 have hjenv' := (hjenv0.extend ext1).cons_unused (wx := w1) hfreshJ
                 have hnz' := hnz.filter_ne x v1

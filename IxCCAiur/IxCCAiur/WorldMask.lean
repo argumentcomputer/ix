@@ -1,4 +1,4 @@
-import IxCCAiur.InlineFuseCore
+import IxCCAiur.InlineFusePreds
 import IxCCAiur.TypedWorld
 import Aiur.Generic.SymbolFacts
 

@@ -1,6 +1,6 @@
 import IxCCAiur.BigNatFragment
 import IxCCAiur.BigNatBindingContracts
-import IxCCAiur.BigNatProof
+import IxCCAiur.BigNatProofCore
 import IxCCAiur.TypedBackwardCore
 import IxCCAiur.KernelPrimCore
 import IxCCAiur.KernelPrimWorldCheck
