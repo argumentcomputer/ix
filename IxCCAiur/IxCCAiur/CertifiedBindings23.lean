@@ -194,10 +194,6 @@ def allStageBCertifiedBindings : List CertifiedBindingKind :=
 def all32CertifiedBindings : List CertifiedBindingKind :=
   all23CertifiedBindings ++ allStageBCertifiedBindings
 
-#guard all23CertifiedBindings.length == 23
-#guard allStageBCertifiedBindings.length == 9
-#guard all32CertifiedBindings.length == 32
-
 theorem all23CertifiedBindings_nodup : all23CertifiedBindings.Nodup := by decide
 
 theorem all23CertifiedBindings_symbols_nodup :
@@ -221,9 +217,6 @@ def allB2M16CertifiedBindings : List CertifiedBindingKind :=
 def all34CertifiedBindings : List CertifiedBindingKind :=
   all32CertifiedBindings ++ allB2M16CertifiedBindings
 
-#guard allB2M16CertifiedBindings.length == 2
-#guard all34CertifiedBindings.length == 34
-
 theorem all34CertifiedBindings_nodup : all34CertifiedBindings.Nodup := by decide
 
 theorem all34CertifiedBindings_symbols_nodup :
@@ -240,8 +233,6 @@ which is absent from the `IxCCAiur.IxVM.verify` closure). -/
 def shipped22CertifiedBindings : List CertifiedBindingKind :=
   all23CertifiedBindings.filter (· != .blake3Hash)
 
-#guard shipped22CertifiedBindings.length == 22
-
 theorem shipped22CertifiedBindings_nodup : shipped22CertifiedBindings.Nodup := by decide
 
 theorem shipped22CertifiedBindings_symbols_nodup :
@@ -254,8 +245,6 @@ theorem mem_shipped22CertifiedBindings_iff (k : CertifiedBindingKind) :
 /-- Ordered canonical list of the 31 certified bindings shipped under Stage B. -/
 def shipped31CertifiedBindings : List CertifiedBindingKind :=
   all32CertifiedBindings.filter (· != .blake3Hash)
-
-#guard shipped31CertifiedBindings.length == 31
 
 theorem shipped31CertifiedBindings_nodup : shipped31CertifiedBindings.Nodup := by decide
 
@@ -585,70 +574,6 @@ def parseCertifiedBindingsAllowlistString (text : String) :
   let j ← (Lean.Json.parse text).mapError fun e =>
     s!"certified-bindings-allowlist: JSON parse error: {e}"
   parseCertifiedBindingsAllowlistJson j
-
-section AllowlistSelfTests
-
-private def testAddrA : IxCC.Ixon.Address := IxCC.Ixon.Address.blake3Pure "s8-02-addr-a".toUTF8
-private def testAddrB : IxCC.Ixon.Address := IxCC.Ixon.Address.blake3Pure "s8-02-addr-b".toUTF8
-
-#guard checkScheduleBindingsAllowlist {} [] == true
-#guard checkCertifiedExternalSchedule {} == true
-#guard checkCertifiedExternalSchedule { groups := [("g0", ["Prog::f0"])], budget := { maxChips := some 8 } } == true
-
--- Unauthenticated §7 binding fails closed when allowlist is empty
-#guard checkScheduleBindingsAllowlist
-  { byAddress := [(testAddrA, { intrinsic := some "blake3.hash" })] } [] == false
-
--- Wrong address in allowlist fails closed
-#guard checkScheduleBindingsAllowlist
-  { byAddress := [(testAddrA, { intrinsic := some "blake3.hash" })] }
-  [{ addr := testAddrB, kind := .blake3Hash }] == false
-
--- Exact content-address pin succeeds
-#guard checkScheduleBindingsAllowlist
-  { byAddress := [(testAddrA, { intrinsic := some "blake3.hash" })] }
-  [{ addr := testAddrA, kind := .blake3Hash }] == true
-
--- Non-certified intrinsic symbol fails closed even with populated allowlist
-#guard checkScheduleBindingsAllowlist
-  { byAddress := [(testAddrA, { intrinsic := some "ixvm.io.read_claim" })] }
-  [{ addr := testAddrA, kind := .blake3Hash }] == false
-#guard isCertifiedBinding23Symbol "ixvm.io.read_claim" == false
-#guard isCertifiedBinding23Symbol "blake3.hash_proj" == false
-#guard isCertifiedBinding23Symbol "ixvm.codec.write_tag0" == false
-#guard isCertifiedBinding23Symbol "ixvm.codec.write_tag4" == false
-#guard isCertifiedBinding23Symbol "ixvm.codec.read_u64_le" == false
--- All 9 Stage B codec/bytes intrinsics are recognized as certified
-#guard allStageBCertifiedBindings.all (fun k => isCertifiedBinding23Symbol k.symbol) == true
-
--- Raw byFun intrinsic always fails closed
-#guard checkScheduleBindingsAllowlist
-  { byFun := [(0, { intrinsic := some "blake3.hash" })] }
-  [{ addr := testAddrA, kind := .blake3Hash }] == false
-
--- Arbitrary external --schedule with byAddress, byFun, or non-default aiurConfig fails closed
-#guard checkCertifiedExternalSchedule
-  { byAddress := [(testAddrA, { group := some "g" })] } == false
-#guard checkCertifiedExternalSchedule
-  { byFun := [(0, { group := some "g" })] } == false
-#guard checkCertifiedExternalSchedule
-  { aiurConfig := { maxDegree := 5 } } == false
-
--- JSON allowlist round-trip and negative controls
-#guard (match parseCertifiedBindingsAllowlistJson
-    (CertifiedBindingAllowlist.toJson [{ addr := testAddrA, kind := .blake3Hash }]) with
-  | .ok [p] => p.addr == testAddrA && p.kind == .blake3Hash
-  | _ => false) == true
-
-#guard (parseCertifiedBindingsAllowlistJson (Lean.Json.mkObj [
-  ("format", .str certifiedBindingsAllowlistFormat),
-  ("bindings", Lean.Json.arr #[Lean.Json.mkObj [
-    ("address", .str testAddrA.toHex),
-    ("intrinsic", .str "ixvm.io.read_claim")
-  ]])
-])).isOk == false
-
-end AllowlistSelfTests
 
 /-! ## Section 2: Pure Lean ↔ Chip-Model Mathematical Equivalences (`C3d-2`) -/
 
@@ -1612,40 +1537,6 @@ theorem certifiedBindings23_bigBoundHookBelow_unfusedWorldExcept_of_check_subset
     certifiedBindings23_bigBoundHookBelow_unfusedWorldExcept_of_check hlib c hStubs f (hSub f hf)
 
 end WorldTransport23Check
-
-section EntryStubCheckSelfTests
-
-private def mkEntryStubFn (g : FunId) (ps : List String) (body : Lower.Expr) : Lower.Fn where
-  name := funName g
-  params := ps.map (·, .field)
-  result := .field
-  body := body
-
-#guard checkCertifiedBindings23EntryStubs
-  [mkEntryStubFn 0 ["x"] (.call "Blake3::hash" (some []) [.var "x"])]
-  [(0, "Blake3::hash")] == true
-#guard checkCertifiedBindings23EntryStubs
-  [mkEntryStubFn 1 ["a", "b"] (.call "KernelPrim::int_add" none [.var "a", .var "b"])]
-  [(1, "KernelPrim::int_add")] == true
-#guard checkCertifiedBindings23EntryStubs
-  [mkEntryStubFn 0 ["x"] (.call "Prog::foo" (some []) [.var "x"])]
-  [(0, "Prog::foo")] == false
-#guard checkCertifiedBindings23EntryStubs
-  [mkEntryStubFn 1 ["a", "b"] (.call "KernelPrim::int_add" (some []) [.var "b", .var "a"])]
-  [(1, "KernelPrim::int_add")] == false
-#guard checkCertifiedBindings23EntryStubs
-  [mkEntryStubFn 1 ["a", "a"] (.call "KernelPrim::int_add" (some []) [.var "a", .var "a"])]
-  [(1, "KernelPrim::int_add")] == false
-#guard checkCertifiedBindings23EntryStubs
-  [mkEntryStubFn 0 ["x"] (.call "Blake3::hash" (some [.field]) [.var "x"])]
-  [(0, "Blake3::hash")] == false
-#guard checkCertifiedBindings23EntryStubs
-  [mkEntryStubFn 0 ["x"] (.call "Blake3::hash" (some []) [.var "x"]),
-   mkEntryStubFn 0 ["x"] (.call "Blake3::hash" (some []) [.var "x"])]
-  [(0, "Blake3::hash")] == false
-#guard checkCertifiedBindings23EntryStubs [] [(0, "Blake3::hash")] == false
-
-end EntryStubCheckSelfTests
 
 section Assembly23
 

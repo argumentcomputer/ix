@@ -9,6 +9,7 @@ import IxCCAiurTests.IxVMGuardsTests
 import IxCCAiurTests.CompilerPassTests
 import IxCCAiurTests.PlonkVerifierTests
 import IxCCAiurTests.ExamplesTests
+import IxCCAiurTests.DriverAndBuildGuardsTests
 
 /-! # Compiled `ixcc-aiur-tests` LSpec Executable
 
@@ -26,4 +27,5 @@ def main (args : List String) : IO UInt32 :=
     IxCCAiurTests.IxVMGuardsTests.suite
     IxCCAiurTests.CompilerPassTests.suite
     IxCCAiurTests.PlonkVerifierTests.suite
-    IxCCAiurTests.ExamplesTests.suite)) args
+    IxCCAiurTests.ExamplesTests.suite
+    IxCCAiurTests.DriverAndBuildGuardsTests.suite)) args

@@ -1086,69 +1086,6 @@ theorem s6ConcretePin_nonvacuous_and_failClosed :
       vkDigest := "gd52be61b76a1955dcc6e76d3700e29b8a8aa7f8a9fe80608f2f3e998e41d10b" } = false := by
   decide
 
-private def samplePinJsonOf (pin : ConcreteIxvmArtifactPin) (rawNullVk : Bool := false) : Lean.Json :=
-  let base : List (String × Lean.Json) := [
-    ("format", "ixcc-aiur-pin/1"),
-    ("closure_blake3", pin.ixeDigest),
-    ("equations_blake3", match pin.eqDigest with | none => .null | some s => .str s),
-    ("package_blake3", pin.ixaDigest),
-    ("vk_blake3", if rawNullVk then .null else Lean.toJson pin.vkDigest),
-    ("entry_index", pin.entryIndex),
-    ("row_cap", pin.rowCap),
-    ("fuel_erase_min", pin.fuelEraseMin),
-    ("inlined_fn_count", pin.inlinedFnCount),
-    ("max_expand_depth", pin.maxExpandDepth),
-    ("bind_slope", pin.bindSlope),
-    ("bind_slack", pin.bindSlack),
-    ("ptr_slope", pin.ptrSlope),
-    ("ptr_slack", pin.ptrSlack),
-    ("rom_depth", pin.romDepth),
-    ("u32_d", pin.u32D),
-    ("certified_build", true),
-    ("certified_artifact", true),
-    ("params_entry", true),
-    ("const_fold", pin.constFold),
-    ("inline_fuse", pin.inlineFuse),
-    ("static_hfuel_ok", true),
-    ("vectorized", pin.vectorized),
-    ("vectorized_count", pin.vectorizedCount)
-  ]
-  let withRdpr := match pin.romDepthPerRow? with
-    | none => base
-    | some rdpr => base ++ [("rom_depth_per_row", Lean.toJson rdpr)]
-  let withRoot := match pin.rootAddrDigest? with
-    | none => withRdpr
-    | some h => withRdpr ++ [("root_address", Lean.toJson h)]
-  let withCnt := match pin.allowlistCount? with
-    | none => withRoot
-    | some c => withRoot ++ [("certified_bindings_allowlist_count", Lean.toJson c)]
-  let withDig := match pin.allowlistDigest? with
-    | none => withCnt
-    | some h => withCnt ++ [("certified_bindings_allowlist_blake3", Lean.toJson h)]
-  Lean.Json.mkObj withDig
-
--- Enriched pin JSON (explicit vk_blake3)
-#guard s6ConcretePin_blake3Slope63.matchesPinJson (samplePinJsonOf s6ConcretePin_blake3Slope63) == true
-#guard s6ConcretePin_blake3Linear.matchesPinJson (samplePinJsonOf s6ConcretePin_blake3Linear) == true
--- Raw tools/ixvm-c.pin.json shape ("vk_blake3": null): accepted by matchesRawPinJson, rejected by strict matchesPinJson
-#guard s6ConcretePin_blake3Slope63.matchesRawPinJson (samplePinJsonOf s6ConcretePin_blake3Slope63 true) == true
-#guard s6ConcretePin_blake3Slope63.matchesPinJson (samplePinJsonOf s6ConcretePin_blake3Slope63 true) == false
--- Fail-closed negative controls on both matchers
-#guard s6ConcretePin_blake3Slope63.matchesRawPinJson
-  ((samplePinJsonOf s6ConcretePin_blake3Slope63 true).setObjVal! "vk_blake3" (123 : Nat)) == false
-#guard s6ConcretePin_blake3Slope63.matchesRawPinJson
-  ((samplePinJsonOf s6ConcretePin_blake3Slope63 true).setObjVal! "vk_blake3"
-    "68adc4f642f6f812284bc3069f05fdc1ab58f35966db1530dad562bf7e92e809") == false
-#guard s6ConcretePin_blake3Slope63.matchesRawPinJson
-  ((samplePinJsonOf s6ConcretePin_blake3Slope63 true).setObjVal! "certified_bindings_allowlist_count" (22 : Nat)) == false
-#guard s6ConcretePin_blake3Slope63.matchesPinJson
-  ((samplePinJsonOf s6ConcretePin_blake3Slope63).setObjVal! "vk_blake3" (123 : Nat)) == false
-#guard s6ConcretePin_blake3Slope63.matchesPinJson
-  ((samplePinJsonOf s6ConcretePin_blake3Slope63).setObjVal! "vectorized" true) == false
-#guard s6ConcretePin_blake3Slope63.matchesPinJson
-  ((samplePinJsonOf s6ConcretePin_blake3Slope63).setObjVal! "vectorized_count" (1 : Nat)) == false
-#guard s6ConcretePin_blake3Slope63.matchesPinJson (Lean.Json.mkObj []) == false
-
 /-- Concrete fused `--preset ixvm` artifact witness matching all live rotated `tools/ixvm-c.pin.json`
 fields (`inlineFuse = true`, `constFold = true`, `inlinedFnCount = 2335`, `rowCap = 2^39`,
 `fuelEraseMin = 2^62 - 1`, `u32D = 16`, `bindSlope = 63`, `bindSlack = 256`, `ptrSlope = 1`,
@@ -1199,33 +1136,6 @@ theorem s6ConcretePin_fusedPreset_nonvacuous_and_failClosed :
     checkConcreteIxvmArtifactPin { s6ConcretePin_fusedPreset with
       romDepthPerRow? := some 1 } = false := by
   decide
-
-#guard s6ConcretePin_fusedPreset.matchesPinJson (samplePinJsonOf s6ConcretePin_fusedPreset) == true
-#guard s6ConcretePin_fusedPreset.matchesRawPinJson (samplePinJsonOf s6ConcretePin_fusedPreset true) == true
-#guard s6ConcretePin_fusedPreset.matchesPinJson
-  ((samplePinJsonOf s6ConcretePin_fusedPreset).setObjVal! "const_fold" false) == false
-#guard s6ConcretePin_fusedPreset.matchesPinJson
-  ((samplePinJsonOf s6ConcretePin_fusedPreset).setObjVal! "inline_fuse" false) == false
-#guard s6ConcretePin_fusedPreset.matchesPinJson
-  ((samplePinJsonOf s6ConcretePin_fusedPreset).setObjVal! "rom_depth_per_row" (1 : Nat)) == false
-#guard s6ConcretePin_fusedPreset.matchesPinJson
-  ((samplePinJsonOf s6ConcretePin_fusedPreset).setObjVal! "rom_depth_per_row" .null) == false
-#guard (CertifiedBuild.checkPinJsonRowCap (samplePinJsonOf s6ConcretePin_fusedPreset) (2 ^ 39)).isOk == true
-#guard (CertifiedBuild.checkPinJsonRowCap (samplePinJsonOf s6ConcretePin_fusedPreset) (2 ^ 39 + 1)).isOk == false
-
--- Certified vectorized concrete pin positive & fail-closed negative controls.
-private def s6ConcretePin_fusedPresetVectorized : ConcreteIxvmArtifactPin :=
-  { s6ConcretePin_fusedPreset with vectorized := true, vectorizedCount := 4 }
-
-#guard checkConcreteIxvmArtifactPin s6ConcretePin_fusedPresetVectorized == true
-#guard checkConcreteIxvmArtifactPin { s6ConcretePin_fusedPreset with vectorized := true, vectorizedCount := 0 } == false
-#guard checkConcreteIxvmArtifactPin { s6ConcretePin_fusedPreset with vectorized := false, vectorizedCount := 4 } == false
-#guard s6ConcretePin_fusedPresetVectorized.matchesPinJson (samplePinJsonOf s6ConcretePin_fusedPresetVectorized) == true
-#guard s6ConcretePin_fusedPresetVectorized.matchesRawPinJson (samplePinJsonOf s6ConcretePin_fusedPresetVectorized true) == true
-#guard s6ConcretePin_fusedPresetVectorized.matchesPinJson
-  ((samplePinJsonOf s6ConcretePin_fusedPresetVectorized).setObjVal! "vectorized" false) == false
-#guard s6ConcretePin_fusedPresetVectorized.matchesPinJson
-  ((samplePinJsonOf s6ConcretePin_fusedPresetVectorized).setObjVal! "vectorized_count" (0 : Nat)) == false
 
 /-- Live rotated Stage 2 concrete instantiation of the flagship collision-only `no-False` theorem
 on `s6ConcretePin_blake3Slope63` (`inlinedFnCount = 2391, maxExpandDepth = 5, inlineFuse = true,
