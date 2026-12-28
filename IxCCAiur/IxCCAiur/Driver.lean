@@ -2646,6 +2646,10 @@ structure ChipGroupMetrics where
   privLifted5 : Nat := 0
   shared5 : Nat := 0
   hasCap5 : Bool := false
+  boolPool : Nat := 0
+  nonBool : Nat := 0
+  boolPool5 : Nat := 0
+  nonBool5 : Nat := 0
   deriving Inhabited
 
 private def ChipGroupMetrics.privFor5 (cm : ChipGroupMetrics) : Nat :=
@@ -2654,12 +2658,27 @@ private def ChipGroupMetrics.privFor5 (cm : ChipGroupMetrics) : Nat :=
 private def ChipGroupMetrics.sharedFor5 (cm : ChipGroupMetrics) : Nat :=
   if cm.hasCap5 then cm.shared5 else cm.shared
 
+private def ChipGroupMetrics.boolPoolFor5 (cm : ChipGroupMetrics) : Nat :=
+  if cm.hasCap5 then cm.boolPool5 else cm.boolPool
+
+private def ChipGroupMetrics.nonBoolFor5 (cm : ChipGroupMetrics) : Nat :=
+  if cm.hasCap5 then cm.nonBool5 else cm.nonBool
+
 private def chipCapSplit {FieldTy : Type} [Field FieldTy] [DecidableEq FieldTy]
-    (act : Aiur.Circuit.Chip FieldTy) (selector : Nat)
-    (args : List (Aiur.Circuit.ArithExpr FieldTy)) (constraintCap : Nat) : Nat × Nat := Id.run do
-  let privCols : List Nat :=
-    (Aiur.Optimized.Grouping.privateColumns act selector args constraintCap false).toOption.getD
-      (List.range act.numVars)
+    (origin act : Aiur.Circuit.Chip FieldTy) (selector : Nat)
+    (args : List (Aiur.Circuit.ArithExpr FieldTy)) (constraintCap : Nat)
+    (ctx : Aiur.Optimized.Grouping.ExclCtx FieldTy) :
+    Nat × Nat × Nat × Nat := Id.run do
+  let (privCols, boolVars, reqBoolVars, complexEnables) :=
+    (Aiur.Optimized.Grouping.groupMemberColumnSplit origin act args constraintCap true (some ctx)).toOption.getD
+      (List.range act.numVars, {}, [], [])
+  let privSet := Std.HashSet.ofList privCols
+  let mut availBools : Nat := 0
+  for v in List.range origin.numVars do
+    if !privSet.contains v && boolVars.contains v then
+      availBools := availBools + 1
+  let nonPriv := act.numVars - privCols.length
+  let nonBool := nonPriv - availBools
   let mut seen : Std.HashMap UInt64 (List (Aiur.Circuit.ArithExpr FieldTy)) := {}
   let mut lifted : Nat := 0
   for p in args do
@@ -2670,10 +2689,11 @@ private def chipCapSplit {FieldTy : Type} [Field FieldTy] [DecidableEq FieldTy]
         seen := seen.insert k (p :: bkt)
         if (Aiur.Optimized.Grouping.selectArgument selector privCols p).degree > 2 then
           lifted := lifted + 1
-  return (privCols.length + lifted, act.numVars - privCols.length)
+  return (privCols.length, nonPriv + complexEnables.length + lifted,
+    reqBoolVars.length + complexEnables.length, nonBool + lifted)
 
 /-- Compute exact per-chip DAG size (`nodes`, `zeros`), maximum constraint degree,
-and `Aiur.Optimized.Grouping` `private + lifted` vs `shared` column splits at both native
+and `Aiur.Optimized.Grouping` `private + lifted` vs shared-pool column splits at both native
 `constraintCap` (`3` for `maxDeg ≤ 3`, `5` for `maxDeg > 3`) and promoted `constraintCap = 5`. -/
 private def chipGroupMetricsOf {FieldTy : Type} [Field FieldTy] [DecidableEq FieldTy]
     (encode : FieldTy → Nat) (c : Aiur.Circuit.Chip FieldTy) : ChipGroupMetrics := Id.run do
@@ -2684,21 +2704,23 @@ private def chipGroupMetricsOf {FieldTy : Type} [Field FieldTy] [DecidableEq Fie
   let act := Aiur.Optimized.Activation.compile c
   let selector := c.numVars
   -- `maxDeg = 4` fits `constraintCap = 5` (threshold 4), avoiding private/lifted cols for
-  -- `p.degree ≤ 4`. Match `Grouping/Compile.lean` with `allowDeg2Enables = false` so send/memory
-  -- enables stay unconditionally private for in-circuit `StarkVerifier::circuit_row_weights`.
+  -- `p.degree ≤ 4`. Matches `Grouping/Compile.lean`'s shared boolean enable pool bit-for-bit.
   let constraintCap := if maxDeg > 3 then 5 else 3
   let args : List (Aiur.Circuit.ArithExpr FieldTy) :=
     match Aiur.Optimized.Grouping.messages (fun _ => .ok 0) act with
     | .ok (provided, actReq) => provided ++ actReq.flatMap (·.args)
     | .error _ => []
-  let (privLifted, shared) := chipCapSplit act selector args constraintCap
+  let ctx := Aiur.Optimized.Grouping.ExclCtx.ofConstraints c.constraints
+  let (privLifted, shared, boolPool, nonBool) := chipCapSplit c act selector args constraintCap ctx
   if maxDeg > 3 then
     return { nodes, zeros, privLifted, shared, maxDeg,
-             privLifted5 := privLifted, shared5 := shared, hasCap5 := true }
+             privLifted5 := privLifted, shared5 := shared, hasCap5 := true,
+             boolPool, nonBool, boolPool5 := boolPool, nonBool5 := nonBool }
   else
-    let (privLifted5, shared5) := chipCapSplit act selector args 5
+    let (privLifted5, shared5, boolPool5, nonBool5) := chipCapSplit c act selector args 5 ctx
     return { nodes, zeros, privLifted, shared, maxDeg,
-             privLifted5, shared5, hasCap5 := true }
+             privLifted5, shared5, hasCap5 := true,
+             boolPool, nonBool, boolPool5, nonBool5 }
 
 private def chipGroupMetricsMapOf {FieldTy : Type} [Field FieldTy] [DecidableEq FieldTy]
     (encode : FieldTy → Nat) (chips : List (Aiur.Circuit.Chip FieldTy)) :
@@ -3669,11 +3691,11 @@ def remapGroupMembers (groups : List (String × List String)) (repOf : String �
 Isolated from active circuits so dead columns and DAG nodes incur zero runtime FRI/OOD cost,
 packed compactly below Protocol v6's `u16` (`65,535`) node ceiling and CUDA `MAX_SLOTS = 900`. -/
 def uninvokedPeerLimits (maxMembers : Nat) : AutoGroupLimits :=
-  { smallCap := min (max maxMembers 64) 96, mediumCap := min (max maxMembers 48) 64, wideCap := 32
+  { smallCap := min (max maxMembers 36) 44, mediumCap := min (max maxMembers 28) 36, wideCap := 24
     spanPct := 900, spanPad := 128, w1Pct := 350, w1Pad := 64, maxGroupEstW1 := 768
     lkMul := 32, lkPad := 64
     separateZeroLookups := false
-    maxGroupNodes := 46000, maxGroupZeros := 16000, maxGroupLookups := 2048
+    maxGroupNodes := 28000, maxGroupZeros := 10000, maxGroupLookups := 2048
     checkW1Ratio := false, maxRowRatio := 0 }
 
 /-- Width-tight limits for warm moderate-row (`coldRowThreshold ≤ rows < hotRowThreshold`)
@@ -3797,23 +3819,26 @@ def chipAutoGroupTier (profile : AutoGroupProfile) (hotChips : Std.HashSet Strin
   | none =>
     if hotChips.contains nm then (.hot, 0) else (.cold, 0)
 
-/-- Estimated MultiSTARK v6 quotient degree from `degClass` (`0` = degree ≤ 3 → `Q = 2`;
-`≥ 1` = degree 4/5 → `Q = 4`). -/
-private def estQuotientDegree (dc : Nat) : Nat :=
-  if dc == 0 then 2 else 4
+/-- Estimated MultiSTARK v6 `(stage2Width, quotientDeg)` of a standalone single chip
+matching `MultiStarkSpec.retune` (`blowup = 4`, `ExtVal3` `D = 3`): `Q = 4, g = 4` when
+`dc > 0` (`maxDeg > 3`) or `lk ≥ 26` (`n = lk + 1 ≥ 27`), else `Q = 2, g = 2`. -/
+private def estSingleShape (lk dc : Nat) : Nat × Nat :=
+  let n := lk + 1
+  if dc > 0 || lk ≥ 26 then
+    (max 1 ((n + 3) / 4) * 3, 4)
+  else
+    (max 1 ((n + 1) / 2) * 3, 2)
 
-/-- Estimated Stage-2 `ExtVal3` (`D = 3`) LogUp column width of a standalone single chip
-(`lookup_group_size = 2` for `Q = 2`, `4` for `Q = 4`). -/
-private def estSingleW2 (lk dc : Nat) : Nat :=
-  let k := if dc == 0 then 2 else 4
-  max 1 ((lk + k - 1) / k) * 3
-
-/-- Estimated Stage-2 `ExtVal3` (`D = 3`) LogUp column width of a multi-member grouped circuit
-(`lookup_group_size = 1` for `Q = 2` groups and `2` for `Q = 4` groups, sharing lookup slots by
-`max`). -/
-private def estGroupW2 (maxLk dc : Nat) : Nat :=
-  let k := if dc == 0 then 1 else 2
-  max 1 ((maxLk + k - 1) / k) * 3
+/-- Estimated MultiSTARK v6 `(stage2Width, quotientDeg)` of a multi-member grouped circuit
+matching `MultiStarkSpec.retune` on degree-2 lookup slots: `Q = 4, g = 2` (which also
+triggers `C7b` `constraintCap = 5` in `Grouping.candidate`) when `dc > 0` or `maxLk ≥ 13`
+(`n = maxLk + 1 ≥ 14`), else `Q = 2, g = 1`. -/
+private def estGroupShape (maxLk dc : Nat) : Nat × Nat :=
+  let n := maxLk + 1
+  if dc > 0 || maxLk ≥ 13 then
+    (max 1 ((n + 1) / 2) * 3, 4)
+  else
+    (max 1 n * 3, 2)
 
 private def paddedHeight (n : Nat) : Nat :=
   if n == 0 then 0
@@ -3969,6 +3994,10 @@ private structure AgglomBucket where
   priv : Nat
   shared5 : Nat := 0
   priv5 : Nat := 0
+  boolPool : Nat := 0
+  nonBool : Nat := 0
+  boolPool5 : Nat := 0
+  nonBool5 : Nat := 0
   maxLk : Nat
   sumLk : Nat
   estW2 : Nat
@@ -4055,19 +4084,19 @@ private def agglomMergeScore? (b1 b2 : AgglomBucket)
     let newMaxCols := max b1.maxCols b2.maxCols
     let w1_1 :=
       if b1.members.size == 1 then b1.maxCols
-      else if costMode == .aggrGpu && b1.deg > 0 then 1 + b1.shared5 + b1.priv5
-      else 1 + b1.shared + b1.priv
+      else if costMode == .aggrGpu && b1.qd ≥ 4 then 1 + max b1.shared5 (b1.boolPool5 + b1.nonBool5) + b1.priv5
+      else 1 + max b1.shared (b1.boolPool + b1.nonBool) + b1.priv
     let w1_2 :=
       if b2.members.size == 1 then b2.maxCols
-      else if costMode == .aggrGpu && b2.deg > 0 then 1 + b2.shared5 + b2.priv5
-      else 1 + b2.shared + b2.priv
+      else if costMode == .aggrGpu && b2.qd ≥ 4 then 1 + max b2.shared5 (b2.boolPool5 + b2.nonBool5) + b2.priv5
+      else 1 + max b2.shared (b2.boolPool + b2.nonBool) + b2.priv
     let pairMinW := min w1_1 w1_2
     let pairMaxW := max w1_1 w1_2
     let peakRows := max b1.maxShardRows b2.maxShardRows
     let lowRows := min b1.maxShardRows b2.maxShardRows
     let isHotPair := costMode == .aggrGpu && peakRows ≥ hotPerShardCutoff
-    -- Never promote a truly hot `Q = 2` (`deg = 0`) circuit to `Q = 4` (`deg = 1`).
-    if isHotPair && b1.deg != b2.deg then
+    -- Never promote a truly hot `Q = 2` circuit to `Q = 4`.
+    if isHotPair && b1.qd != b2.qd then
       none
     -- Prevent cold chips from contaminating hot circuits, and guard hot/warm width spread
     -- using current bucket widths (`pairMinW`/`pairMaxW`) so a narrow cold member inside an
@@ -4088,12 +4117,15 @@ private def agglomMergeScore? (b1 b2 : AgglomBucket)
       none
     else
       let newDeg := max b1.deg b2.deg
-      let newQd := estQuotientDegree newDeg
+      let (nw2, newQd) := estGroupShape nmaxLk newDeg
+      let useCap5 := costMode == .aggrGpu && newQd ≥ 4
       let nsh :=
-        if costMode == .aggrGpu && newDeg > 0 then max b1.shared5 b2.shared5
-        else max b1.shared b2.shared
+        if useCap5 then
+          max (max b1.shared5 b2.shared5) (max b1.boolPool5 b2.boolPool5 + max b1.nonBool5 b2.nonBool5)
+        else
+          max (max b1.shared b2.shared) (max b1.boolPool b2.boolPool + max b1.nonBool b2.nonBool)
       let npr :=
-        if costMode == .aggrGpu && newDeg > 0 then b1.priv5 + b2.priv5
+        if useCap5 then b1.priv5 + b2.priv5
         else b1.priv + b2.priv
       let nw1 := 1 + nsh + npr
       let effMaxW1 :=
@@ -4103,7 +4135,6 @@ private def agglomMergeScore? (b1 b2 : AgglomBucket)
         else maxW1
       if nw1 > effMaxW1 then none
       else
-        let nw2 := estGroupW2 nmaxLk newDeg
         let q := 3 * newQd
         let totRows := b1.sumRows + b2.sumRows
         let mergedShards := mergeBucketShardRows b1.sumRows b1.shardRows b2.sumRows b2.shardRows
@@ -4185,16 +4216,19 @@ private def packTierAgglomerative (items : Array AgglomBucket)
     if cumDelta + top.delta > budget then continue
     cumDelta := cumDelta + top.delta
     let newDeg := max bi.deg bj.deg
-    let newQd := estQuotientDegree newDeg
     let nmaxLk := max bi.maxLk bj.maxLk
+    let (nw2, newQd) := estGroupShape nmaxLk newDeg
     let nsh := max bi.shared bj.shared
     let npr := bi.priv + bj.priv
     let nsh5 := max bi.shared5 bj.shared5
     let npr5 := bi.priv5 + bj.priv5
+    let nbp := max bi.boolPool bj.boolPool
+    let nnb := max bi.nonBool bj.nonBool
+    let nbp5 := max bi.boolPool5 bj.boolPool5
+    let nnb5 := max bi.nonBool5 bj.nonBool5
     let nw1 :=
-      if costMode == .aggrGpu && newDeg > 0 then 1 + nsh5 + npr5
-      else 1 + nsh + npr
-    let nw2 := estGroupW2 nmaxLk newDeg
+      if costMode == .aggrGpu && newQd ≥ 4 then 1 + max nsh5 (nbp5 + nnb5) + npr5
+      else 1 + max nsh (nbp + nnb) + npr
     let totRows := bi.sumRows + bj.sumRows
     let mergedShards := mergeBucketShardRows bi.sumRows bi.shardRows bj.sumRows bj.shardRows
     let mergedNodes := bi.nodes + bj.nodes
@@ -4210,6 +4244,10 @@ private def packTierAgglomerative (items : Array AgglomBucket)
       priv := npr
       shared5 := nsh5
       priv5 := npr5
+      boolPool := nbp
+      nonBool := nnb
+      boolPool5 := nbp5
+      nonBool5 := nnb5
       maxLk := nmaxLk
       sumLk := mergedLk
       estW2 := nw2
@@ -4306,10 +4344,10 @@ def buildAutoGroupsWithPolicy (policy : AutoGroupPolicy) (entries : List String)
         | none => #[]
       let activeCap :=
         if isGpuPol then min (max maxMembers 48) 64
-        else min (max maxMembers 96) 128
+        else min (max maxMembers 36) 36
       let activeMaxW1 := if isGpuPol then 448 else 576
-      let activeMaxNodes := if isGpuPol then 24000 else 48000
-      let activeMaxZeros := if isGpuPol then 8000 else 18000
+      let activeMaxNodes := if isGpuPol then 24000 else 32000
+      let activeMaxZeros := if isGpuPol then 8000 else 12000
       let activeMaxLk := if isGpuPol then 384 else 512
       let mut totLeafCost : Nat := 0
       for (nm, cols, calls, mem) in chips do
@@ -4317,10 +4355,10 @@ def buildAutoGroupsWithPolicy (policy : AutoGroupPolicy) (entries : List String)
         if r > 0 then
           let cm := metricsOf chipMetrics nm cols
           let dc := degClass cm.maxDeg
-          let qd := estQuotientDegree dc
           let lk := calls + mem
+          let (sw2, qd) := estSingleShape lk dc
           totLeafCost := totLeafCost +
-            bucketLeafGpuCost cols (estSingleW2 lk dc) qd cm.nodes lk r (shardRowsOf nm) numShardsEst
+            bucketLeafGpuCost cols sw2 qd cm.nodes lk r (shardRowsOf nm) numShardsEst
       let mut uninvCands : Array (String × Nat × Nat × Nat) := #[]
       let mut activeItems : Array AgglomBucket := #[]
       let elig := (chips.filter fun (nm, cols, calls, mem) =>
@@ -4352,10 +4390,9 @@ def buildAutoGroupsWithPolicy (policy : AutoGroupPolicy) (entries : List String)
         let (tier, r) := chipAutoGroupTier profile hotChips nm
         let cm := metricsOf chipMetrics nm cols
         let dc := degClass cm.maxDeg
-        let qd := estQuotientDegree dc
         let lk := calls + mem
+        let (sw2, qd) := estSingleShape lk dc
         let sRows := shardRowsOf nm
-        let sw2 := estSingleW2 lk dc
         match tier with
         | .uninvoked => uninvCands := uninvCands.push item
         | .cold | .warm | .hot =>
@@ -4364,6 +4401,8 @@ def buildAutoGroupsWithPolicy (policy : AutoGroupPolicy) (entries : List String)
             minCols := cols, maxCols := cols
             shared := cm.shared, priv := cm.privLifted
             shared5 := cm.sharedFor5, priv5 := cm.privFor5
+            boolPool := cm.boolPool, nonBool := cm.nonBool
+            boolPool5 := cm.boolPoolFor5, nonBool5 := cm.nonBoolFor5
             maxLk := lk, sumLk := lk, estW2 := sw2
             sumRows := r, shardRows := sRows
             maxShardRows := avgShardRowOf r sRows numShardsEst
@@ -4401,7 +4440,7 @@ def buildAutoGroupsWithPolicy (policy : AutoGroupPolicy) (entries : List String)
           uninvBuckets := uninvBuckets.push (AutoGroupBucket.single nm .uninvoked cols lk dc 0 m)
       let leafBudget :=
         (if isGpuPol then (totLeafCost * min profile.gpuBudgetBps 200) / 10000 + activeItems.size * 1000000
-         else (totLeafCost * 40) / 1000 + activeItems.size * 500000)
+         else (totLeafCost * 60) / 1000 + activeItems.size * 500000)
       let hotCut := if isGpuPol then 16384 else 24576
       let activeGroups :=
         packTierAgglomerative activeItems activeCap activeMaxW1 activeMaxNodes activeMaxZeros

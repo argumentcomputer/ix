@@ -33,11 +33,31 @@ theorem Layout.constraints_iff (g : Layout F) (a : Nat → F) :
     obtain ⟨q, hq, rfl⟩ := List.mem_map.mp hp
     simpa only [Polynomial.denote_simplify] using valid q hq
 
+theorem Layout.coreConstraints_iff (g : Layout F) (a : Nat → F) :
+    Satisfies g.coreConstraints a ↔ Satisfies g.coreRawConstraints a := by
+  constructor
+  · intro valid p hp
+    by_cases zero : (Polynomial.simplify p) = .const 0
+    · have h := congrArg (fun q : Polynomial F => q.denote a) zero
+      simpa only [Polynomial.denote_simplify, Scalar.Circuit.ArithExpr.denote] using h
+    · have present : (Polynomial.simplify p) ∈ g.coreConstraints := by
+        apply List.mem_filter.mpr
+        refine ⟨List.mem_map.mpr ⟨p, hp, rfl⟩, ?_⟩
+        change (!((Polynomial.simplify p) == .const 0)) = true
+        cases h : ((Polynomial.simplify p) == .const 0) with
+        | false => rfl
+        | true => exact (zero ((Polynomial.beq_eq _ _).mp h)).elim
+      simpa only [Polynomial.denote_simplify] using valid _ present
+  · intro valid p hp
+    obtain ⟨hp, _⟩ := List.mem_filter.mp hp
+    obtain ⟨q, hq, rfl⟩ := List.mem_map.mp hp
+    simpa only [Polynomial.denote_simplify] using valid q hq
+
 theorem Layout.member_satisfies (g : Layout F) (m : Member F) (present : m ∈ g.members)
     (a : Nat → F) (valid : Satisfies g.constraints a) : Satisfies m.constraints a := by
   intro p hp
   exact (g.constraints_iff a).mp valid p
-    (List.mem_append_left _ (List.mem_flatMap.mpr ⟨m, present, hp⟩))
+    (List.mem_append_left _ (List.mem_append_left _ (List.mem_flatMap.mpr ⟨m, present, hp⟩)))
 
 def Member.Shape (m : Member F) : Prop :=
   m.selector = m.columns[m.sourceSelector]?.getD 0 ∧ m.sourceSelector ∈ m.privateCols
@@ -84,7 +104,7 @@ theorem Layout.exclusive (g : Layout F) (shapes : ∀ m ∈ g.members, m.Shape)
       exact g.selector_boolean m hm (shapes m hm) a valid)
     (by
       intro p hp
-      exact (g.constraints_iff a).mp valid p (List.mem_append_right _ hp))
+      exact (g.constraints_iff a).mp valid p (List.mem_append_left _ (List.mem_append_right _ hp)))
   simpa [Function.comp_def, Scalar.Circuit.ArithExpr.denote] using h
 
 def selected (mode : Option Nat) (m : Member F) : F :=

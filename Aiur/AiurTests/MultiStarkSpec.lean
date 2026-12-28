@@ -389,6 +389,75 @@ private def testC7AndC2 : IO Unit := do
   | .error _ => pure ()
   IO.println s!"MultiStarkSpec C7+C2: C7a deg2 2→1, C7b width {cap3.layout.width}→{autoQ4.layout.width} (maxDeg={maxDegAuto}), C2 dispatch3 3→1, dispatch2 guard=2, dispatch2_quad 2→1, negative checks rejected"
 
+private def testSharedBoolPool : IO Unit := do
+  -- Positive control 1 (cap=3): 4 multi-branch members with direct boolean enables,
+  -- positive boolean sums, multi-term complement `1 - b1 - b2 - b3`, and degree-2
+  -- lookup argument `x * y`. All boolean enables and lifted degree-2 arguments must
+  -- share pools (`m.privateCols.length == 1` selector-only, `m.writes.isEmpty`).
+  let mkBranchChip (withDeg2En : Bool) (nm : String) : Circuit.Chip GF := {
+    name := nm, numVars := 7
+    inputs := [.field 0, .field 4], output := .field (.var 5)
+    constraints := [
+      .mul (.var 1) (.sub (.var 1) (.const 1)),
+      .mul (.var 2) (.sub (.var 2) (.const 1)),
+      .mul (.var 3) (.sub (.var 3) (.const 1)),
+      .mul (.var 6) (.sub (.var 6) (.const 1)),
+      .mul (.var 1) (.var 2),
+      .mul (.var 1) (.var 3),
+      .mul (.var 2) (.var 3)
+    ]
+    sends := [
+      { enable := .var 1, channel := "h1", args := [.field (.mul (.var 0) (.var 4))], result := .field 5 },
+      { enable := .add (.var 2) (.var 3), channel := "h2", args := [.field (.var 0)], result := .field 5 },
+      { enable := .sub (.const 1) (.add (.var 1) (.add (.var 2) (.var 3))),
+        channel := "h3", args := [.field (.var 4)], result := .field 5 }
+    ] ++ (if withDeg2En then
+      [{ enable := .mul (.var 1) (.var 6), channel := "h4", args := [.field (.var 0)], result := .field 5 }]
+    else [])
+    memory := [] }
+  let sbSources := ["sb_0", "sb_1", "sb_2", "sb_3"].map (mkBranchChip false)
+  let sbId : String → Except String Nat
+    | "sb_0" => .ok 0 | "sb_1" => .ok 1 | "sb_2" => .ok 2 | "sb_3" => .ok 3
+    | "h1" => .ok 4 | "h2" => .ok 5 | "h3" => .ok 6 | "h4" => .ok 7
+    | s => .error s!"unknown {s}"
+  let checked ← IO.ofExcept (Grouping.compile "shared_bool_pool" sbId sbSources true false)
+  let layout := checked.layout
+  unless layout.sharedBoolCols.length == 4 &&
+      layout.members.all (fun m => m.privateCols.length == 1 && m.writes.isEmpty && !m.sharedWrites.isEmpty) &&
+      layout.width ≤ 14 do
+    let privs := layout.members.map (·.privateCols.length)
+    throw (IO.userError s!"sharedBoolPool: expected selector-only privCols & compact width ≤ 14, got width={layout.width}, sharedBoolCols={layout.sharedBoolCols.length}, privLens={reprStr privs}")
+  -- Positive control 2 (cap=5): degree-2 proven-boolean enable `b1 * z` also stays
+  -- selector-only via `sharedBoolCols` + `sharedWrites`.
+  let sbDeg2Sources := ["sb_0", "sb_1", "sb_2", "sb_3"].map (mkBranchChip true)
+  let checkedDeg2 ← IO.ofExcept (Grouping.compile "shared_bool_pool_deg2" sbId sbDeg2Sources true false (some 5))
+  unless checkedDeg2.layout.sharedBoolCols.length == 5 &&
+      checkedDeg2.layout.members.all (fun m => m.privateCols.length == 1 && m.writes.isEmpty) do
+    let privs := checkedDeg2.layout.members.map (·.privateCols.length)
+    throw (IO.userError s!"sharedBoolPool deg2: expected selector-only privCols, got sharedBoolCols={checkedDeg2.layout.sharedBoolCols.length}, privLens={reprStr privs}")
+  -- Adversarial negative control 1: placing a non-boolean data column (`x`) into
+  -- `sharedBoolCols` must be rejected fail-closed by `Grouping.certify`.
+  let xCol := match layout.members with
+    | m :: _ => m.columns[0]?.getD 0
+    | [] => 0
+  let badBoolLayout : Grouping.Layout GF :=
+    { layout with sharedBoolCols := xCol :: layout.sharedBoolCols }
+  match Grouping.certify sbSources sbId badBoolLayout with
+  | .ok _ => throw (IO.userError "sharedBoolPool negative test 1: certify accepted non-boolean column in sharedBoolCols")
+  | .error _ => pure ()
+  -- Adversarial negative control 2: tampering with a `sharedWrites` RHS expression
+  -- must be rejected fail-closed by `Grouping.certify`.
+  let badWriteLayout : Grouping.Layout GF :=
+    { layout with
+      members := match layout.members with
+        | m :: ms =>
+            { m with sharedWrites := m.sharedWrites.map fun (c, p) => (c, .add p (.const 1)) } :: ms
+        | [] => [] }
+  match Grouping.certify sbSources sbId badWriteLayout with
+  | .ok _ => throw (IO.userError "sharedBoolPool negative test 2: certify accepted tampered sharedWrites")
+  | .error _ => pure ()
+  IO.println s!"MultiStarkSpec sharedBoolPool: cap3 width={layout.width} (sharedBoolCols={layout.sharedBoolCols.length}), cap5 deg2 width={checkedDeg2.layout.width} (sharedBoolCols={checkedDeg2.layout.sharedBoolCols.length}), privCols=1/member, negative checks rejected"
+
 def testVectorizedRom : IO Unit := do
   let widths := [1, 3, 5, 13]
   let vecSummaries :=
@@ -412,6 +481,7 @@ def run : IO Unit := do
   unless checkMixedDegreeRetune do
     throw (IO.userError "AiurMultiStarkSpecTests.checkMixedDegreeRetune failed")
   testC7AndC2
+  testSharedBoolPool
   testVectorizedRom
   testExemptRecursion
   let source := depthFixtureProgram.toField GF

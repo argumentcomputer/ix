@@ -134,12 +134,106 @@ The row and packet certificates check the resulting expressions. -/
 def selectArgument (selector : Nat) (privateCols : List Nat) (p : Polynomial F) : Polynomial F :=
   selectArgumentSet selector (Std.HashSet.ofList privateCols) p
 
+/-- True when `p` is a non-negative unit-coefficient sum of proven-boolean
+variables (`v`, `v1 + v2`, ...), unconditionally proven in `[0, k]` by
+`StarkVerifier::build_bool_facts_lite` once every variable lies in `vbool`. -/
+private def isPosBoolVarSum (boolVars : Std.HashSet Nat) : Polynomial F → Bool
+  | .const c => c == 0
+  | .var v => boolVars.contains v
+  | .add a b => isPosBoolVarSum boolVars a && isPosBoolVarSum boolVars b
+  | .mul (.const c) b | .mul b (.const c) => c == 0 || (c == 1 && isPosBoolVarSum boolVars b)
+  | _ => false
+
+/-- True when `p` is `1 - v` (in any simplified/linear-normalized form) for a
+single proven-boolean variable `v`, unconditionally proven in `[0, 1]` by
+`StarkVerifier::aff_nonneg_ub_core` Rule 1 once `v ∈ vbool`. -/
+private def isOneMinusBoolVar (boolVars : Std.HashSet Nat) : Polynomial F → Bool
+  | .sub (.const c) (.var v) => c == 1 && boolVars.contains v
+  | .add (.const c) (.mul (.const k) (.var v))
+  | .add (.mul (.const k) (.var v)) (.const c)
+  | .add (.const c) (.mul (.var v) (.const k))
+  | .add (.mul (.var v) (.const k)) (.const c) =>
+      c == 1 && k == (-1 : F) && boolVars.contains v
+  | .add (.const c) (.sub (.const z) (.var v))
+  | .add (.sub (.const z) (.var v)) (.const c) =>
+      c == 1 && z == 0 && boolVars.contains v
+  | _ => false
+
+/-- True when a member's original lookup enable `origEn` (before activation)
+can safely use a degree-2 selector-gated product `s_m * origEn` with shared
+boolean columns while staying unconditionally proven non-negative under
+`StarkVerifier::build_bool_facts_lite` (`pulls = 0`, `weight = 1`). -/
+def isStarkSafeSharedBoolEnable (boolVars : Std.HashSet Nat) (origEn : Polynomial F) : Bool :=
+  let e := origEn.simplify
+  e == .const 0 || e == .const 1 ||
+    (e.degree == 1 && (isPosBoolVarSum boolVars e || isOneMinusBoolVar boolVars e))
+
+/-- Extract the set of source variables `v < origin.numVars` directly constrained
+boolean by a 2-factor quadratic `v * (v - 1) = 0` / `v * (1 - v) = 0` (in either
+simplified or `normalizeLinear` form) in `origin.constraints`. Both
+`ExclCtx.isBool` and `StarkVerifier::scan_vbool_lite` recognize every variable
+in this set unconditionally. -/
+def directBoolVarSetWith (ctx : ExclCtx F) (numVars : Nat) : Std.HashSet Nat := Id.run do
+  let mut out : Std.HashSet Nat := {}
+  for v in List.range numVars do
+    let pv : Polynomial F := .var v
+    if ctx.isZeroOf (.mul pv (.sub pv (.const 1))) ||
+       ctx.isZeroOf (.mul (.sub pv (.const 1)) pv) ||
+       ctx.isZeroOf (.mul pv (.add pv (.const (-1)))) ||
+       ctx.isZeroOf (.mul (.add pv (.const (-1))) pv) ||
+       ctx.isZeroOf (.mul pv (.sub (.const 1) pv)) ||
+       ctx.isZeroOf (.mul (.sub (.const 1) pv) pv) then
+      out := out.insert v
+  return out
+
+def directBoolVarSet (origin : Chip F) : Std.HashSet Nat :=
+  directBoolVarSetWith (ExclCtx.ofConstraints origin.constraints) origin.numVars
+
+/-- True when a member's original lookup enable `origEn` (before activation) is
+a degree-≤2 proven-boolean expression that can be kept out of member-private
+columns: either directly via shared boolean source vars (`isStarkSafeSharedBoolEnable`,
+including arbitrarily long positive sums `v₁ + … + vₖ` with no `ExclCtx` fuel cap)
+or materialized into a shared boolean write column `c ∈ sharedBoolCols`
+(`s_m * (c - ren origEn) = 0` of degree ≤ 3, enable `s_m * c`) when `ctx.isBool origEn = true`. -/
+def isExemptSharedBoolEnable (boolVars : Std.HashSet Nat) (ctx : ExclCtx F)
+    (origEn : Polynomial F) : Bool :=
+  isStarkSafeSharedBoolEnable boolVars origEn ||
+    let e := origEn.simplify
+    e.degree ≤ 2 && ctx.isBool e
+
+private def balancedSumAux (ps : Array (Polynomial F)) (lo hi : Nat) : Polynomial F :=
+  if hle : hi ≤ lo then .const 0
+  else if h1 : hi = lo + 1 then ps[lo]?.getD (.const 0)
+  else
+    let mid := lo + (hi - lo) / 2
+    plus (balancedSumAux ps lo mid) (balancedSumAux ps mid hi)
+termination_by hi - lo
+decreasing_by all_goals omega
+
+/-- Balanced binary-tree sum of non-zero polynomials (`depth ≤ ⌈log₂ M⌉`),
+keeping `StarkVerifier::node_nonneg_ub` (`fuel = 32`) well within budget even
+for `≥ 64`-member groups with degree-2 shared-boolean lookup enables. -/
+private def balancedSum (ps : List (Polynomial F)) : Polynomial F :=
+  let nonZero := (ps.filter fun p => p != .const 0).toArray
+  if nonZero.isEmpty then .const 0
+  else balancedSumAux nonZero 0 nonZero.size
+
 def privateColumns (source : Chip F) (selector : Nat)
     (lookupArgs : List (Polynomial F) := []) (maxConstraintDegree : Nat := 3)
-    (allowDeg2Enables : Bool := false) :
+    (allowDeg2Enables : Bool := false)
+    (origEnables : Option (List (Polynomial F)) := none)
+    (exemptCtx : Option (Std.HashSet Nat × ExclCtx F) := none) :
     Except String (List Nat) := do
   let quiet := source.sends.map (·.enable) ++ source.memory.map (·.enable)
-  let quietReq := if allowDeg2Enables then quiet.filter (·.degree ≥ 2) else quiet
+  let quietReq :=
+    if allowDeg2Enables then
+      quiet.filter (·.degree ≥ 2)
+    else
+      match origEnables, exemptCtx with
+      | some origEns, some (boolVars, ctx) =>
+          (quiet.zip origEns).filterMap fun (actEn, origEn) =>
+            if isExemptSharedBoolEnable boolVars ctx origEn then none else some actEn
+      | _, _ => quiet
   let threshold := maxConstraintDegree - 1
   let required := source.constraints.filter (·.degree > threshold) ++ quietReq
   let mut columns : List Nat := [selector]
@@ -529,6 +623,54 @@ def chipRetuneShape (c : Chip F) (blowup : Nat := 4) (extDeg : Nat := 3) : Nat �
 def layoutUsesQuotientFour (layout : Layout F) (blowup : Nat := 4) (extDeg : Nat := 3) : Bool :=
   (layoutRetuneShape layout blowup extDeg).2 ≥ 4
 
+/-- Compute `(privCols, boolVarSet, reqBoolVars, complexEnables)` for one member
+`origin` (with activated chip `chip = Activation.compile origin`) in a
+multi-member group at `constraintCap`, placing all degree-1 proven-boolean lookup
+enables into the group's shared boolean column pool (direct source vars for
+`v` / `1 - v` / positive sums, and deduplicated `sharedWrites` for general
+complements such as `1 - v₁ - … - vₖ`) instead of member-private columns.
+Accepts an optional precomputed `ExclCtx` so callers evaluating both `cap = 3`
+and `cap = 5` compute `ExclCtx.ofConstraints` once per chip. -/
+def groupMemberColumnSplit (origin chip : Chip F)
+    (lookupArgs : List (Polynomial F)) (constraintCap : Nat := 3)
+    (useSharedBoolPool : Bool := true)
+    (ctxOpt : Option (ExclCtx F) := none) :
+    Except String (List Nat × Std.HashSet Nat × List Nat × List (Polynomial F)) := do
+  if !useSharedBoolPool then
+    let privCols ← privateColumns chip origin.numVars lookupArgs constraintCap false
+    return (privCols, {}, [], [])
+  let ctx := ctxOpt.getD (ExclCtx.ofConstraints origin.constraints)
+  let boolVars := directBoolVarSetWith ctx origin.numVars
+  let origEns : List (Polynomial F) :=
+    origin.sends.map (·.enable) ++ origin.memory.map (·.enable)
+  -- When `useSharedBoolPool` is active (multi-member groups), lifted degree-2
+  -- lookup arguments are stored in the shared `argWritePool` (`m.sharedWrites`
+  -- + `s_m * c`) rather than member-private columns, so we pass `lookupArgs := []`
+  -- to `privateColumns` instead of privatizing shared branch selectors to avoid
+  -- private writes.
+  let privCols ← privateColumns chip origin.numVars [] constraintCap false
+    (some origEns) (some (boolVars, ctx))
+  let privSet := Std.HashSet.ofList privCols
+  let mut reqSet : Std.HashSet Nat := {}
+  let mut reqRev : List Nat := []
+  let mut complexMap : Std.HashMap UInt64 (List (Polynomial F)) := {}
+  let mut complexRev : List (Polynomial F) := []
+  for (actEn, origEn) in (chip.sends.map (·.enable) ++ chip.memory.map (·.enable)).zip origEns do
+    if !silentSet privSet actEn then
+      let oe := origEn.simplify
+      if isStarkSafeSharedBoolEnable boolVars oe then
+        for v in Polynomial.vars oe do
+          if !privSet.contains v && boolVars.contains v && !reqSet.contains v then
+            reqSet := reqSet.insert v
+            reqRev := v :: reqRev
+      else if isExemptSharedBoolEnable boolVars ctx oe then
+        let k := equationKey oe
+        let bkt := complexMap.getD k []
+        if !bkt.contains oe then
+          complexMap := complexMap.insert k (oe :: bkt)
+          complexRev := oe :: complexRev
+  return (privCols, boolVars, reqRev.reverse, complexRev.reverse)
+
 /-- Build a candidate grouped layout with an explicit maximum constraint degree
 budget `constraintCap` (normally `3` for `q = 2` groups or `5` for `q = 4` groups). -/
 def candidateWithCap (name : String) (id : String → Except String Nat)
@@ -540,20 +682,42 @@ def candidateWithCap (name : String) (id : String → Except String Nat)
     let chip := Activation.compile origin
     let (provided, actRequired) ← messages id chip
     let args := if optimizeLookups && !singleton then provided ++ actRequired.flatMap (·.args) else []
-    -- Keep `allowDeg2Enables := false`: the in-circuit recursive verifier
-    -- (`StarkVerifier::circuit_row_weights`) does not implement conditional
-    -- `assumed_one` booleanity analysis, so selector-gated degree-2 lookup
-    -- enables (`s * e` on shared `e`) inflate row weights and can exceed the
-    -- 16-lane vectorization cap.
-    let privCols ← privateColumns chip origin.numVars args constraintCap false
-    return (origin, chip, provided, actRequired, privCols)
-  let shared := selected.foldl (fun n (origin, _, _, _, privateCols) =>
-    max n (origin.numVars + 1 - privateCols.length)) 0
+    let ctxOpt : Option (ExclCtx F) :=
+      if singleton then none else some (ExclCtx.ofConstraints origin.constraints)
+    -- Multi-member groups place every degree-1 proven-boolean lookup enable
+    -- into a shared boolean column pool backed by unconditional `c * (c - 1) = 0`
+    -- constraints (`[0 .. boolVarPoolSize)` for direct boolean vars + `[boolWriteBase .. shared)`
+    -- for `sharedWrites` materializing multi-term complements like `1 - v₁ - … - vₖ`),
+    -- so `StarkVerifier::build_bool_facts_lite` proves `s_m * e ∈ [0, k]` (`pulls = 0`,
+    -- `weight = 1`) while collapsing per-member private enable columns from `sum` to `max`.
+    let (privCols, boolVars, reqBoolVars, complexEnables) ←
+      groupMemberColumnSplit origin chip args constraintCap (useSharedBoolPool := !singleton) ctxOpt
+    return (origin, chip, provided, actRequired, privCols, boolVars, reqBoolVars, complexEnables, ctxOpt)
+  let boolVarPoolSize := selected.foldl (fun n (_, _, _, _, _, _, reqBoolVars, _, _) =>
+    max n reqBoolVars.length) 0
+  let genPoolSize := selected.foldl (fun n (origin, _, _, _, privateCols, boolVars, _, _, _) =>
+    let privSet := Std.HashSet.ofList privateCols
+    let nonPriv := origin.numVars + 1 - privateCols.length
+    let availBools := (List.range origin.numVars).foldl (fun acc v =>
+      if !privSet.contains v && boolVars.contains v then acc + 1 else acc) 0
+    let genUsed := nonPriv - min availBools boolVarPoolSize
+    max n genUsed) 0
+  let writePoolSize := selected.foldl (fun n (_, _, _, _, _, _, _, complexEnables, _) =>
+    max n complexEnables.length) 0
+  let boolWriteBase := boolVarPoolSize + genPoolSize
+  let shared := boolWriteBase + writePoolSize
+  let sharedBoolCols : List Nat :=
+    List.range boolVarPoolSize ++ (List.range writePoolSize).map (· + boolWriteBase)
+  let totalPriv := selected.foldl (fun acc (_, _, _, _, privateCols, _, _, _, _) =>
+    acc + privateCols.length) 0
+  let argWriteBase := shared + totalPriv
+  let mut maxArgWrites : Nat := 0
   let mut next := shared
   let mut membersRev : List (Member F) := []
   let mut receive : List (Polynomial F) := []
-  let mut sends : List (Lookup F) := []
-  for (origin, chip, provided, actRequired, privateCols) in selected do
+  let mut slotEnablesRev : Array (List (Polynomial F)) := #[]
+  let mut slotArgs : Array (List (Polynomial F)) := #[]
+  for (origin, chip, provided, actRequired, privateCols, boolVars, reqBoolVars, complexEnables, preCtxOpt) in selected do
     let selector := origin.numVars
     let privSet := Std.HashSet.ofList privateCols
     let mut privMap : Std.HashMap Nat Nat := {}
@@ -561,21 +725,52 @@ def candidateWithCap (name : String) (id : String → Except String Nat)
     for v in privateCols do
       privMap := privMap.insert v (next + privIdx)
       privIdx := privIdx + 1
-    let mut sharedIdx : Nat := 0
+    -- Assign `[0 .. boolVarPoolSize)` first to `reqBoolVars`, spill remaining
+    -- proven-boolean non-private vars into unused pool slots, and place all
+    -- remaining non-private vars into `[boolVarPoolSize .. boolWriteBase)`.
+    let mut boolColMap : Std.HashMap Nat Nat := {}
+    let mut boolIdx : Nat := 0
+    for v in reqBoolVars do
+      if !privSet.contains v && !boolColMap.contains v && boolIdx < boolVarPoolSize then
+        boolColMap := boolColMap.insert v boolIdx
+        boolIdx := boolIdx + 1
+    if boolIdx < boolVarPoolSize then
+      for v in List.range origin.numVars do
+        if boolIdx < boolVarPoolSize && !privSet.contains v && boolVars.contains v &&
+            !boolColMap.contains v then
+          boolColMap := boolColMap.insert v boolIdx
+          boolIdx := boolIdx + 1
+    let mut genIdx : Nat := boolVarPoolSize
     let mut colArr : Array Nat := Array.emptyWithCapacity chip.numVars
     for v in List.range chip.numVars do
       match privMap[v]? with
       | some c => colArr := colArr.push c
       | none =>
-          colArr := colArr.push sharedIdx
-          sharedIdx := sharedIdx + 1
+          match boolColMap[v]? with
+          | some c => colArr := colArr.push c
+          | none =>
+              colArr := colArr.push genIdx
+              genIdx := genIdx + 1
     next := next + privateCols.length
     let columns := colArr
     let root := columns[selector]?.getD 0
     let ren := rename columns
+    let mut sharedWritesRev : List (Nat × Polynomial F) := []
+    let mut complexColMap : Std.HashMap UInt64 (List (Polynomial F × Nat)) := {}
+    let mut wIdx : Nat := 0
+    for oe in complexEnables do
+      let col := boolWriteBase + wIdx
+      wIdx := wIdx + 1
+      sharedWritesRev := (col, (ren oe).simplify) :: sharedWritesRev
+      let k := equationKey oe
+      complexColMap := complexColMap.insert k ((oe, col) :: complexColMap.getD k [])
+    let lookupComplexCol (origEn : Polynomial F) : Option Nat :=
+      let oe := origEn.simplify
+      let k := equationKey oe
+      (complexColMap.getD k []).findSome? fun (e, c) => if e == oe then some c else none
     let (_, origRequired) ← messages id origin
-    let mut writesRev : List (Nat × Polynomial F) := []
-    let mut writesMap : Std.HashMap UInt64 (List (Nat × Polynomial F)) := {}
+    let mut argWriteIdx : Nat := 0
+    let mut argWritesMap : Std.HashMap UInt64 (List (Nat × Polynomial F)) := {}
     let mut recvOutRev : List (Polynomial F) := []
     for p in provided do
       unless p.degree ≤ 2 do throw s!"lookup degree exceeds two in {chip.name}"
@@ -585,17 +780,24 @@ def candidateWithCap (name : String) (id : String → Except String Nat)
       let value ← if sel.degree ≤ 2 then
         pure (ren sel).simplify
       else do
-        let rp := ren p
+        let rp := (ren p).simplify
         let rk := equationKey rp
-        let bucket := writesMap.getD rk []
+        let bucket := argWritesMap.getD rk []
         if let some (column, _) := bucket.find? (fun (_, value) => value == rp) then
-          pure (.var column)
+          pure (Polynomial.simplify (.mul (.var root) (.var column)))
         else
-          let column := next
-          next := next + 1
-          writesRev := (column, rp) :: writesRev
-          writesMap := writesMap.insert rk ((column, rp) :: bucket)
-          pure (.var column)
+          let column ←
+            if genIdx < boolWriteBase then
+              let c := genIdx
+              genIdx := genIdx + 1
+              pure c
+            else
+              let c := argWriteBase + argWriteIdx
+              argWriteIdx := argWriteIdx + 1
+              pure c
+          sharedWritesRev := (column, rp) :: sharedWritesRev
+          argWritesMap := argWritesMap.insert rk ((column, rp) :: bucket)
+          pure (Polynomial.simplify (.mul (.var root) (.var column)))
       recvOutRev := value :: recvOutRev
     receive := plusArgs receive recvOutRev.reverse
     let origArr := origRequired.toArray
@@ -609,7 +811,11 @@ def candidateWithCap (name : String) (id : String → Except String Nat)
         (List.range numLookups).map fun k => [k]
     let needCtx := rawBuckets.any fun B => B.length > 1
     let ctxOpt : Option (ExclCtx F) :=
-      if needCtx then some (ExclCtx.ofConstraints origin.constraints) else none
+      if needCtx then
+        match preCtxOpt with
+        | some c => some c
+        | none => some (ExclCtx.ofConstraints origin.constraints)
+      else preCtxOpt
     let mut builtBucketsRev : List (List Nat × Lookup F × BucketSortKey) := []
     for B in rawBuckets do
       match B with
@@ -626,23 +832,33 @@ def candidateWithCap (name : String) (id : String → Except String Nat)
             let value ← if sel.degree ≤ 2 then
               pure (ren sel).simplify
             else do
-              let rp := ren p
+              let rp := (ren p).simplify
               let rk := equationKey rp
-              let bucket := writesMap.getD rk []
+              let bucket := argWritesMap.getD rk []
               if let some (column, _) := bucket.find? (fun (_, value) => value == rp) then
-                pure (.var column)
+                pure (Polynomial.simplify (.mul (.var root) (.var column)))
               else
-                let column := next
-                next := next + 1
-                writesRev := (column, rp) :: writesRev
-                writesMap := writesMap.insert rk ((column, rp) :: bucket)
-                pure (.var column)
+                let column ←
+                  if genIdx < boolWriteBase then
+                    let c := genIdx
+                    genIdx := genIdx + 1
+                    pure c
+                  else
+                    let c := argWriteBase + argWriteIdx
+                    argWriteIdx := argWriteIdx + 1
+                    pure c
+                sharedWritesRev := (column, rp) :: sharedWritesRev
+                argWritesMap := argWritesMap.insert rk ((column, rp) :: bucket)
+                pure (Polynomial.simplify (.mul (.var root) (.var column)))
             outRev := value :: outRev
           let out := outRev.reverse
-          let enRaw :=
-            if singleton || silentSet privSet actL.enable then actL.enable
-            else selectArgumentSet selector privSet origL.enable
-          let en := (ren enRaw).simplify
+          let en :=
+            if singleton || silentSet privSet actL.enable then
+              (ren actL.enable).simplify
+            else
+              match lookupComplexCol origL.enable with
+              | some c => Polynomial.simplify (.mul (.var root) (.var c))
+              | none => (ren (selectArgumentSet selector privSet origL.enable)).simplify
           let lk := Lookup.mk en out
           let (tag, chId) := lookupChannelKey id origin k
           let key : BucketSortKey := {
@@ -672,27 +888,36 @@ def candidateWithCap (name : String) (id : String → Except String Nat)
               let value ← if sel.degree ≤ 2 then
                 pure (ren sel).simplify
               else do
-                let rp := ren raw
+                let rp := (ren raw).simplify
                 let rk := equationKey rp
-                let bucket := writesMap.getD rk []
+                let bucket := argWritesMap.getD rk []
                 if let some (column, _) := bucket.find? (fun (_, value) => value == rp) then
-                  pure (.var column)
+                  pure (Polynomial.simplify (.mul (.var root) (.var column)))
                 else
-                  let column := next
-                  next := next + 1
-                  writesRev := (column, rp) :: writesRev
-                  writesMap := writesMap.insert rk ((column, rp) :: bucket)
-                  pure (.var column)
+                  let column ←
+                    if genIdx < boolWriteBase then
+                      let c := genIdx
+                      genIdx := genIdx + 1
+                      pure c
+                    else
+                      let c := argWriteBase + argWriteIdx
+                      argWriteIdx := argWriteIdx + 1
+                      pure c
+                  sharedWritesRev := (column, rp) :: sharedWritesRev
+                  argWritesMap := argWritesMap.insert rk ((column, rp) :: bucket)
+                  pure (Polynomial.simplify (.mul (.var root) (.var column)))
               accWord := plus accWord value
             outRev := accWord :: outRev
           let out := outRev.reverse
           let en := sum (B.map fun k =>
             let origL := origArr[k]?.getD emptyLk
             let actL := actArr[k]?.getD emptyLk
-            let enRaw :=
-              if singleton || silentSet privSet actL.enable then actL.enable
-              else selectArgumentSet selector privSet origL.enable
-            (ren enRaw).simplify)
+            if singleton || silentSet privSet actL.enable then
+              (ren actL.enable).simplify
+            else
+              match lookupComplexCol origL.enable with
+              | some c => Polynomial.simplify (.mul (.var root) (.var c))
+              | none => (ren (selectArgumentSet selector privSet origL.enable)).simplify)
           let lk := Lookup.mk en out
           let (tag, chId) := minChannelKey id origin B
           let key : BucketSortKey := {
@@ -703,6 +928,8 @@ def candidateWithCap (name : String) (id : String → Except String Nat)
             channelId := chId
             origIdx := B.headD 0 }
           builtBucketsRev := (B, lk, key) :: builtBucketsRev
+    maxArgWrites := max maxArgWrites argWriteIdx
+    let sharedWrites := sharedWritesRev.reverse
     let builtBuckets := builtBucketsRev.reverse
     -- `C7a`: Sort buckets by `(maxArgDeg desc, enableDeg desc, width desc, channel)`
     -- so degree-2 lookups align across members instead of smearing across degree-1 slots.
@@ -719,18 +946,28 @@ def candidateWithCap (name : String) (id : String → Except String Nat)
     let isIdentity := (List.range numLookups).all fun k => slotArr[k]?.getD k == k
     let slotMap := if isIdentity then #[] else slotArr
     let memberLookups := sortedBuckets.map fun (_, lk, _) => lk
-    let sendsArr := sends.toArray
     let memArr := memberLookups.toArray
-    sends := (List.range (max sendsArr.size memArr.size)).map fun i =>
-      let a := sendsArr[i]?.getD emptyLk
+    let newLen := max slotEnablesRev.size memArr.size
+    if slotEnablesRev.size < newLen then
+      let pad := newLen - slotEnablesRev.size
+      slotEnablesRev := slotEnablesRev ++ Array.replicate pad []
+      slotArgs := slotArgs ++ Array.replicate pad []
+    for i in List.range memArr.size do
       let b := memArr[i]?.getD emptyLk
-      ⟨plus a.enable b.enable, plusArgs a.args b.args⟩
-    membersRev := ⟨chip.name, columns, root, writesRev.reverse, origin, privateCols, slotMap⟩ :: membersRev
-  let layout := Layout.mk name next membersRev.reverse receive sends
-  unless layout.constraints.all (fun p => p.degree ≤ constraintCap && p.inBounds next) do
+      if b.enable != .const 0 then
+        slotEnablesRev := slotEnablesRev.modify i fun es => b.enable :: es
+      slotArgs := slotArgs.modify i fun as => plusArgs as b.args
+    membersRev := ⟨chip.name, columns, root, [], sharedWrites, origin, privateCols, slotMap⟩ :: membersRev
+  let finalWidth := argWriteBase + maxArgWrites
+  let sends : List (Lookup F) := (List.range slotEnablesRev.size).map fun i =>
+    let ens := (slotEnablesRev[i]?.getD []).reverse
+    let args := slotArgs[i]?.getD []
+    ⟨balancedSum ens, args⟩
+  let layout := Layout.mk name finalWidth membersRev.reverse receive sends sharedBoolCols
+  unless layout.constraints.all (fun p => p.degree ≤ constraintCap && p.inBounds finalWidth) do
     throw s!"group {name} exceeds degree or column budget"
-  unless (receive ++ sends.flatMap (·.args)).all (fun p => p.degree ≤ 2 && p.inBounds next) &&
-      sends.all (fun s => s.enable.degree ≤ 2 && s.enable.inBounds next) do
+  unless (receive ++ sends.flatMap (·.args)).all (fun p => p.degree ≤ 2 && p.inBounds finalWidth) &&
+      sends.all (fun s => s.enable.degree ≤ 2 && s.enable.inBounds finalWidth) do
     throw s!"group {name} has invalid lookup expressions"
   return layout
 

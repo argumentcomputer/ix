@@ -250,7 +250,7 @@ def putGroup [Field F] [DecidableEq F] (encode : F → Nat) (group : Grouping.La
     str m.name
     array m.columns nat
     nat m.selector
-    listP m.writes fun (column, value) => do nat column; poly value
+    listP (m.writes ++ m.sharedWrites) fun (column, value) => do nat column; poly value
 
 /-- A function grouping artifact: checked groups alone, as `grouping_tune` writes
 them for hosts that replace a package's grouping. -/
