@@ -470,15 +470,15 @@ def countCallsInFns (fns : List Fn) : Std.HashMap String Nat :=
 
 /-- Maximum AST node size for post-lowering fusion of a profiled hot lockstep
 single-call join point `j<fid>_<n>` (`≥ 40%` of parent `Prog::f<fid>` rows, `≥ 20k` rows). -/
-def maxHotSingleJpNodes : Nat := 700
+def maxHotSingleJpNodes : Nat := 1280
 
 /-- Maximum AST node size for post-lowering fusion of a profiled hot lockstep
 two-call join point `j<fid>_<n>`. -/
-def maxHotTwoCallJpNodes : Nat := 384
+def maxHotTwoCallJpNodes : Nat := 512
 
 /-- Upper bound on cumulative projected caller AST size when fusing a profiled hot lockstep
-join point `j<fid>_<n>` (`maxHotJpFusedNodes = 1800`, well below Protocol v6's `u16` wire limit). -/
-def maxHotJpFusedNodes : Nat := 1800
+join point `j<fid>_<n>` (`maxHotJpFusedNodes = 2600`, well below Protocol v6's `u16` wire limit). -/
+def maxHotJpFusedNodes : Nat := 2600
 
 /-- Extract the parent function ID string `<fid>` from a lifted join-point name `"j<fid>_<n>"`. -/
 def jpParentFid? (nm : String) : Option String :=
@@ -499,6 +499,22 @@ def isHotLockstepJp (profileRows : Std.HashMap String Nat) (fnName : String) : B
       let jRows := profileRows.getD ("Prog::" ++ fnName) 0
       let pRows := profileRows.getD ("Prog::f" ++ parentFid) 0
       decide (jRows ≥ 20000) && decide (pRows > 0) && decide (jRows * 10 ≥ pRows * 4)
+
+/-- True iff `fnName` is a profiled cold join point `j<fid>_<n>` explicitly present in
+`profileRows` and taken on `< 5%` of hot parent `Prog::f<fid>` rows (`pRows ≥ 400,000` with
+`sz > 64`, or `pRows ≥ 1,000,000` with `sz > 32`), whose body should stay outlined instead
+of bloating the hot parent chip. Absent entries (already fused in Pass 1) return `false`. -/
+def isColdOutlinedJp (profileRows : Std.HashMap String Nat) (fnName : String) (sz : Nat) : Bool :=
+  if profileRows.isEmpty || sz ≤ 32 then false
+  else
+    match jpParentFid? fnName with
+    | none => false
+    | some parentFid =>
+      match profileRows.get? ("Prog::" ++ fnName), profileRows.get? ("Prog::f" ++ parentFid) with
+      | some jRows, some pRows =>
+        decide (jRows * 20 < pRows) &&
+          (decide (pRows ≥ 1000000) || (decide (pRows ≥ 400000) && decide (sz > 64)))
+      | _, _ => false
 
 def inlineNodeLimit (maxInlineNodes maxSingleCallJpNodes maxSingleCallFunNodes : Nat)
     (callCounts : Std.HashMap String Nat) (f : Fn)
@@ -953,6 +969,7 @@ def collectCallerMaxNodesInFns (fns : List Fn)
           let singleJpCap := if hotJp then maxHotSingleJpNodes else maxUnmarkedSingleJpNodes
           let twoCallJpCap := if hotJp then maxHotTwoCallJpNodes else maxUnmarkedTwoCallJpNodes
           if f.name.startsWith "j" &&
+             !isColdOutlinedJp profileRows f.name sz &&
              ((cnt == 1 && sz ≤ singleJpCap) ||
               (cnt == 2 && sz ≤ twoCallJpCap) ||
               (3 ≤ cnt && cnt ≤ 4 && sz ≤ maxUnmarkedFewCallJpNodes) ||
@@ -961,6 +978,7 @@ def collectCallerMaxNodesInFns (fns : List Fn)
               (cnt ≥ 17 && sz ≤ maxUnmarkedManyMultiJpNodes)) then
             m.insert f.name sz
           else if unmarkedFunCandidateName f.name &&
+                  !(cnt ≥ 2 && (collectCalledNames {} f.body).toList.any (·.startsWith "j")) &&
                   !exprHasWideMatch 8 f.body &&
                   !(maxLocalSites.getD f.name 0 ≥ 4 && exprHasMatch f.body) &&
                   !(cnt ≥ 2 && f.params.length ≤ 2 && exprHasMatch f.body &&
@@ -979,15 +997,28 @@ def collectCallerMaxNodesInFns (fns : List Fn)
         else m
       else m
   let allRawCands := unmarkedRawCands.fold (init := isInlineSz) fun m k v => m.insert k v
-  let activeUnmarked : Std.HashMap String Nat :=
-    fns.foldl (init := {}) fun m f =>
+  let (activeUnmarked, _) : Std.HashMap String Nat × Std.HashSet String :=
+    fns.foldl (init := ({}, {})) fun (m, blocked) f =>
       if unmarkedRawCands.contains f.name then
         let cnt := callCounts.getD f.name 0
         -- Block multi-call unmarked candidates calling ≥ 2 active candidates (`isInlineSz ∪
         -- unmarkedRawCands`), preventing mixed-inline `2^k` diamond cascades across rounds.
-        if cnt ≥ 2 && countSmallJpCalls allRawCands f.body ≥ 2 then m
-        else m.insert f.name (unmarkedRawCands.getD f.name 0)
-      else m
+        -- For profiled hot lockstep `j*` chains (`isHotLockstepJp`), accept a greedy independent
+        -- set so symmetric mutual blocking (`j1 → 2× j2 → 2× j3`) collapses alternating steps
+        -- per round without ever allowing two adjacent `cnt ≥ 2` stages to fuse together.
+        if cnt ≥ 2 then
+          if isHotLockstepJp profileRows f.name then
+            let acceptedSoFar := m.fold (init := isInlineSz) fun acc k v => acc.insert k v
+            if blocked.contains f.name || countSmallJpCalls acceptedSoFar f.body ≥ 2 then
+              (m, blocked)
+            else
+              let callees := collectCalledNames {} f.body
+              let blocked' := callees.fold (init := blocked) fun s nm => s.insert nm
+              (m.insert f.name (unmarkedRawCands.getD f.name 0), blocked')
+          else if countSmallJpCalls allRawCands f.body ≥ 2 then (m, blocked)
+          else (m.insert f.name (unmarkedRawCands.getD f.name 0), blocked)
+        else (m.insert f.name (unmarkedRawCands.getD f.name 0), blocked)
+      else (m, blocked)
   let budgetRejected : Std.HashSet String :=
     live.foldl (init := {}) fun rej caller =>
       let baseSz := exprNodes caller.body + sumSmallJpCalleeNodes isInlineSz caller.body
@@ -1036,6 +1067,7 @@ def jpFuseEligible (callCounts maxCallerNodes : Std.HashMap String Nat)
       let twoCallJpCap := if hotJp then maxHotTwoCallJpNodes else maxUnmarkedTwoCallJpNodes
       let singleFusedCap := if hotJp then maxHotJpFusedNodes else maxUnmarkedJpFusedNodes
       let multiFusedCap := if hotJp then maxHotJpFusedNodes else maxUnmarkedMultiJpFusedNodes
+      !isColdOutlinedJp profileRows f.name sz &&
       ((cnt == 1 && sz ≤ singleJpCap && callerSz ≤ singleFusedCap) ||
        (callerSz ≤ multiFusedCap &&
          ((cnt == 2 && sz ≤ twoCallJpCap) ||

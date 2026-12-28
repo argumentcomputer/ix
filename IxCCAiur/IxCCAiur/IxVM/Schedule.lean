@@ -580,6 +580,8 @@ attribute [circuit_noinline]
   Ix.Kernel.derivedEqFO
   Ix.Kernel.isNativeRedCandidate
   Ix.Kernel.isPrimRedCandidate
+  Ix.Kernel.natMaxFO
+  Ix.Kernel.instantiateListClosedFO
 
 attribute [circuit_split_fastpath]
   Ix.Kernel.whnfCoreFinal
@@ -588,6 +590,8 @@ attribute [circuit_split_fastpath]
   Ix.Kernel.exprMetaFO
   Ix.Kernel.exprMaxLevelParamFO
   Ix.Kernel.inferFinal
+  Ix.Kernel.inferAppSpineFinal
+  Ix.Kernel.runBetaPeelNeverFO
   Ix.Kernel.isNativeRedCandidate
   Ix.Kernel.isPrimRedCandidate
   Ix.Kernel.instantiateListClosedGo0FO
@@ -808,7 +812,6 @@ attribute [circuit_inline]
   Ix.Kernel.KeyNode.insertPathOpt
   Ix.Kernel.levelIsZeroFO
   Ix.Kernel.Level.geranSubIsZeroFO
-  Ix.Kernel.natMaxFO
   Ix.Kernel.bvarBoundFO
   Ix.Kernel.fvarBoundFO
   Ix.Kernel.hasLetProjFO
@@ -821,7 +824,6 @@ attribute [circuit_inline]
   Ix.Kernel.looseBVarsBoundedFO
   Ix.Kernel.hasFvarFO
   Ix.Kernel.instantiate1FO
-  Ix.Kernel.instantiateListClosedFO
   Ix.Kernel.liftLooseBVarsFO
   Ix.Kernel.instantiate1LiftFO
   Ix.Kernel.abstract1FO
