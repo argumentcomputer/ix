@@ -61,8 +61,7 @@ def PacketCheckPlain (g : Layout F) (slotMap : Array Nat) (left : Nat → Polyno
   ∀ s ∈ List.range g.sends.length,
     match bucketOf slotMap required.length s with
     | [] =>
-        ((g.slot s).enable.subst left).Identical (.const 0) ∧
-        VectorCheck (g.slot s).args [] left right
+        ((g.slot s).enable.subst left).Identical (.const 0)
     | [k] =>
         ((g.slot s).enable.subst left).Identical ((lookupAt required k).enable.subst right) ∧
         VectorCheck (g.slot s).args (lookupAt required k).args left right
@@ -74,8 +73,7 @@ instance (g : Layout F) (slotMap : Array Nat) (left : Nat → Polynomial F)
     Decidable (PacketCheckPlain g slotMap left provided required right) := by
   unfold PacketCheckPlain
   letI (s : Nat) : Decidable (match bucketOf slotMap required.length s with
-      | [] => ((g.slot s).enable.subst left).Identical (.const 0) ∧
-          VectorCheck (g.slot s).args [] left right
+      | [] => ((g.slot s).enable.subst left).Identical (.const 0)
       | [k] => ((g.slot s).enable.subst left).Identical ((lookupAt required k).enable.subst right) ∧
           VectorCheck (g.slot s).args (lookupAt required k).args left right
       | _ => False) := by
@@ -93,8 +91,7 @@ def PacketCheckWith (ctx : ExclCtx F) (g : Layout F) (slotMap : Array Nat)
     let B := bucketOf slotMap required.length s
     match B with
     | [] =>
-        ((g.slot s).enable.subst left).Identical (.const 0) ∧
-        VectorCheck (g.slot s).args [] left right
+        ((g.slot s).enable.subst left).Identical (.const 0)
     | [k] =>
         ((g.slot s).enable.subst left).Identical ((lookupAt required k).enable.subst right) ∧
         VectorCheck (g.slot s).args (lookupAt required k).args left right
@@ -115,8 +112,7 @@ instance (ctx : ExclCtx F) (g : Layout F) (slotMap : Array Nat)
   unfold PacketCheckWith
   letI (s : Nat) : Decidable (let B := bucketOf slotMap required.length s
       match B with
-      | [] => ((g.slot s).enable.subst left).Identical (.const 0) ∧
-          VectorCheck (g.slot s).args [] left right
+      | [] => ((g.slot s).enable.subst left).Identical (.const 0)
       | [k] => ((g.slot s).enable.subst left).Identical ((lookupAt required k).enable.subst right) ∧
           VectorCheck (g.slot s).args (lookupAt required k).args left right
       | _ =>
@@ -176,14 +172,11 @@ def packetCheckPlainDecidableFast (g : Layout F) (slotMap : Array Nat)
     vectorCheckDecidableFast g.receive provided left right leftF rightF hleft hright
   letI (s : Nat) : Decidable (match bucketOf slotMap required.length s with
       | [] =>
-          substSimpPre leftF (g.slot s).enable = .const 0 ∧
-          VectorCheck (g.slot s).args [] left right
+          substSimpPre leftF (g.slot s).enable = .const 0
       | [k] =>
           substSimpPre leftF (g.slot s).enable = substSimpPre rightF (lookupAt required k).enable ∧
           VectorCheck (g.slot s).args (lookupAt required k).args left right
       | _ => False) := by
-    letI : Decidable (VectorCheck (g.slot s).args [] left right) :=
-      vectorCheckDecidableFast (g.slot s).args [] left right leftF rightF hleft hright
     letI (k : Nat) : Decidable (VectorCheck (g.slot s).args (lookupAt required k).args left right) :=
       vectorCheckDecidableFast (g.slot s).args (lookupAt required k).args left right leftF rightF hleft hright
     split <;> infer_instance
@@ -193,8 +186,7 @@ def packetCheckPlainDecidableFast (g : Layout F) (slotMap : Array Nat)
     ∀ s ∈ List.range g.sends.length,
       match bucketOf slotMap required.length s with
       | [] =>
-          substSimpPre leftF (g.slot s).enable = .const 0 ∧
-          VectorCheck (g.slot s).args [] left right
+          substSimpPre leftF (g.slot s).enable = .const 0
       | [k] =>
           substSimpPre leftF (g.slot s).enable = substSimpPre rightF (lookupAt required k).enable ∧
           VectorCheck (g.slot s).args (lookupAt required k).args left right
@@ -216,8 +208,7 @@ def packetCheckWithDecidableFast (ctx : ExclCtx F) (g : Layout F) (slotMap : Arr
   letI (s : Nat) : Decidable (let B := bucketOf slotMap required.length s
       match B with
       | [] =>
-          substSimpPre leftF (g.slot s).enable = .const 0 ∧
-          VectorCheck (g.slot s).args [] left right
+          substSimpPre leftF (g.slot s).enable = .const 0
       | [k] =>
           substSimpPre leftF (g.slot s).enable = substSimpPre rightF (lookupAt required k).enable ∧
           VectorCheck (g.slot s).args (lookupAt required k).args left right
@@ -231,8 +222,6 @@ def packetCheckWithDecidableFast (ctx : ExclCtx F) (g : Layout F) (slotMap : Arr
               substSimpPre rightF (sum (B.map fun k => ctx.gatedWord (lookupAt required k).enable
                 (word (lookupAt required k).args w)))) := by
     dsimp only
-    letI : Decidable (VectorCheck (g.slot s).args [] left right) :=
-      vectorCheckDecidableFast (g.slot s).args [] left right leftF rightF hleft hright
     letI (k : Nat) : Decidable (VectorCheck (g.slot s).args (lookupAt required k).args left right) :=
       vectorCheckDecidableFast (g.slot s).args (lookupAt required k).args left right leftF rightF hleft hright
     split <;> infer_instance
@@ -243,8 +232,7 @@ def packetCheckWithDecidableFast (ctx : ExclCtx F) (g : Layout F) (slotMap : Arr
       let B := bucketOf slotMap required.length s
       match B with
       | [] =>
-          substSimpPre leftF (g.slot s).enable = .const 0 ∧
-          VectorCheck (g.slot s).args [] left right
+          substSimpPre leftF (g.slot s).enable = .const 0
       | [k] =>
           substSimpPre leftF (g.slot s).enable = substSimpPre rightF (lookupAt required k).enable ∧
           VectorCheck (g.slot s).args (lookupAt required k).args left right
@@ -336,8 +324,7 @@ def SamePackets (g : Layout F) (slotMap : Array Nat) (a : Nat → F)
     let B := bucketOf slotMap required.length s
     match B with
     | [] =>
-        (g.slot s).enable.denote a = 0 ∧
-        ∀ j, (word (g.slot s).args j).denote a = 0
+        (g.slot s).enable.denote a = 0
     | [k] =>
         (g.slot s).enable.denote a = (lookupAt required k).enable.denote b ∧
         ∀ j, (word (g.slot s).args j).denote a = (word (lookupAt required k).args j).denote b
@@ -381,9 +368,7 @@ theorem PacketCheck.sound {g : Layout F} {cs : List (Polynomial F)} {slotMap : A
       generalize hB : bucketOf slotMap required.length s = B at hslot ⊢
       cases B with
       | nil =>
-          refine ⟨?_, fun j => ?_⟩
-          · simpa [a', Polynomial.denote_subst, Scalar.Circuit.ArithExpr.denote] using hslot.1.denote a
-          · simpa [a', word, Scalar.Circuit.ArithExpr.denote] using hslot.2.sound a j
+          simpa [a', Polynomial.denote_subst, Scalar.Circuit.ArithExpr.denote] using hslot.denote a
       | cons k1 rest =>
           cases rest with
           | nil =>
@@ -420,7 +405,7 @@ theorem PacketCheck.sound {g : Layout F} {cs : List (Polynomial F)} {slotMap : A
                     Scalar.Circuit.ArithExpr.denote]
     · have hge : g.sends.length ≤ s := Nat.not_lt.mp hs
       have hB : bucketOf slotMap required.length s = [] := bucketOf_empty_of_ge hbound' hge
-      simp [hB, Layout.slot, List.getElem?_eq_none hge, word, Scalar.Circuit.ArithExpr.denote]
+      simp [hB, Layout.slot, List.getElem?_eq_none hge, Scalar.Circuit.ArithExpr.denote]
   · obtain ⟨hrecv, hbound, hslots⟩ := checked
     have hbound' : ∀ k < required.length, slotOf slotMap k < g.sends.length :=
       fun k hk => hbound k (List.mem_range.mpr hk)
@@ -431,9 +416,7 @@ theorem PacketCheck.sound {g : Layout F} {cs : List (Polynomial F)} {slotMap : A
       generalize hB : bucketOf slotMap required.length s = B at hslot ⊢
       cases B with
       | nil =>
-          refine ⟨?_, fun j => ?_⟩
-          · simpa [a', Polynomial.denote_subst, Scalar.Circuit.ArithExpr.denote] using hslot.1.denote a
-          · simpa [a', word, Scalar.Circuit.ArithExpr.denote] using hslot.2.sound a j
+          simpa [a', Polynomial.denote_subst, Scalar.Circuit.ArithExpr.denote] using hslot.denote a
       | cons k1 rest =>
           cases rest with
           | nil =>
@@ -442,7 +425,7 @@ theorem PacketCheck.sound {g : Layout F} {cs : List (Polynomial F)} {slotMap : A
           | cons k2 tail => exact hslot.elim
     · have hge : g.sends.length ≤ s := Nat.not_lt.mp hs
       have hB : bucketOf slotMap required.length s = [] := bucketOf_empty_of_ge hbound' hge
-      simp [hB, Layout.slot, List.getElem?_eq_none hge, word, Scalar.Circuit.ArithExpr.denote]
+      simp [hB, Layout.slot, List.getElem?_eq_none hge, Scalar.Circuit.ArithExpr.denote]
 
 /-- Padding silence check for a grouped layout: when the entire row is inactive
 (`activation = 0`), every send enable must vanish under `left`. Neither

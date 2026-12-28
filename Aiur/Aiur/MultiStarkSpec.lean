@@ -2158,7 +2158,7 @@ theorem samePackets_logup_sum_eq (embed : F →+* K) (β γ : K)
     generalize hB : bucketOf slotMap required.length s = B at hslot hnd ⊢
     cases B with
     | nil =>
-        simp [slotTerm, evalGroupingLookup, hslot.1, map_zero]
+        simp [slotTerm, evalGroupingLookup, hslot, map_zero]
     | cons k1 rest =>
         cases rest with
         | nil =>

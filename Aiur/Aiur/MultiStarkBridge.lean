@@ -1109,7 +1109,7 @@ theorem checkChipEnables_group_unit_weight {id : String → Except String Nat}
       cases hB : Grouping.bucketOf m.slotMap required.length si with
       | nil =>
           rw [hB] at hsl
-          exact Or.inl hsl.1
+          exact Or.inl hsl
       | cons k1 rest =>
           cases rest with
           | nil =>
