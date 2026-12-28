@@ -1538,11 +1538,28 @@ private def singletonVecBeatsC2 [Field F] [DecidableEq F]
         if dec.chosenLanes < 2 then
           false
         else
-          let (s2C2, qC2) := Grouping.layoutRetuneShape layout
-          let evalRows := (rowCounts c.name).getD vcfg.defaultEvalRows
-          let c2Fft := Vectorize.circuitFftCost (layout.width + 1) s2C2 qC2
-            (Vectorize.paddedHeight evalRows) vcfg.logBlowup vcfg.extDegree
-          decide (dec.vecFft < c2Fft)
+          let (s2C2, qC2) := Grouping.layoutRetuneShape layout (1 <<< vcfg.logBlowup) vcfg.extDegree
+          let c2Opened := (layout.width + 1) + s2C2 + vcfg.extDegree * qC2
+          let vecOpened := dec.vecMainWidth + dec.vecStage2 + vcfg.extDegree * dec.vecQuotient
+          match vcfg.shardRows.find? (·.1 == c.name) with
+          | some (_, rs) =>
+              if rs.size > 0 then
+                let actSh := rs.foldl (fun a r => if r > 0 then a + 1 else a) 0
+                let c2Fft := Vectorize.multiShardFftCost (layout.width + 1) s2C2 qC2 rs 1
+                  vcfg.logBlowup vcfg.extDegree
+                decide (dec.vecFft + vcfg.aggrColOps * actSh * vecOpened <
+                  c2Fft + vcfg.aggrColOps * actSh * c2Opened)
+              else
+                let evalRows := (rowCounts c.name).getD vcfg.defaultEvalRows
+                let c2Fft := Vectorize.circuitFftCost (layout.width + 1) s2C2 qC2
+                  (Vectorize.paddedHeight evalRows) vcfg.logBlowup vcfg.extDegree
+                decide (dec.vecFft + vcfg.aggrColOps * vecOpened <
+                  c2Fft + vcfg.aggrColOps * c2Opened)
+          | none =>
+              let evalRows := (rowCounts c.name).getD vcfg.defaultEvalRows
+              let c2Fft := Vectorize.circuitFftCost (layout.width + 1) s2C2 qC2
+                (Vectorize.paddedHeight evalRows) vcfg.logBlowup vcfg.extDegree
+              decide (dec.vecFft < c2Fft)
 
 /-- Protocol v6 verifying-key `u16` wire-limit check for a vectorized entry
 `(orig, lanes)` at Multi-STARK blowup `4` and cubic extension degree `3`:

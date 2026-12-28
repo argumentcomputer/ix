@@ -132,9 +132,11 @@ structure VectorizeOptions where
   minLogicalRows : Nat := 1024
   aggrColOps : Nat := 0
   extDegree : Nat := Aiur.MultiStarkSpec.goldilocksExtDegree
+  allLanes : Bool := false
   allowQuotientBump : Bool := false
   ungroupNarrow : Bool := false
   profileRows : List (String × Nat) := []
+  shardRows : List (String × Array Nat) := []
   explicit : List (String × Nat) := []
   deriving BEq, Repr, Inhabited
 
@@ -153,14 +155,17 @@ def VectorizeOptions.toConfig (v : VectorizeOptions) (logBlowup : Nat) :
     Aiur.Optimized.Vectorize.VectorizeConfig :=
   { slotMode := v.slotMode
     maxNarrowMainWidth := v.maxNarrowMainWidth
-    candidateLanes := Aiur.Optimized.Vectorize.candidateLanesForMax v.maxLanes
+    candidateLanes :=
+      if v.allLanes then Aiur.Optimized.Vectorize.allCandidateLanesForMax v.maxLanes
+      else Aiur.Optimized.Vectorize.candidateLanesForMax v.maxLanes
     maxTotalMainWidth := v.maxTotalMainWidth
     maxSlotCount := v.maxSlotCount
     forbidQuotientIncrease := !v.allowQuotientBump
     minLogicalRows := v.minLogicalRows
     logBlowup := logBlowup
     extDegree := v.extDegree
-    aggrColOps := v.aggrColOps }
+    aggrColOps := v.aggrColOps
+    shardRows := v.shardRows }
 
 def VectorizeOptions.rowCountFn (v : VectorizeOptions) : String → Option Nat :=
   if v.profileRows.isEmpty then
@@ -3890,14 +3895,14 @@ private def bucketGpuCost (w1 w2 q nodes lk totalRows : Nat) (shardRows : Array 
     s * singleShardGpuCost w1 w2 q nodes lk (max 1 (totalRows / s))
 
 /-- Per-active-shard leaf proving cost in base-field FFT element-op equivalents:
-MultiSTARK v6 padded FFT butterflies + calibrated CUDA quotient DAG (`(nodes * Q * H) / 4`,
-with `1.25×` `Q ≥ 4` penalty) + Stage-2 `lookup_lde` (`4 * maxLk * H`). -/
+MultiSTARK v7 (`ExtVal5`) padded FFT butterflies + calibrated CUDA quotient DAG
+(`(nodes * Q * H) / 4`, with `1.25×` `Q ≥ 4` penalty) + Stage-2 `lookup_lde` (`4 * maxLk * H`). -/
 private def singleShardLeafGpuCost (w1 w2 q nodes maxLk rows : Nat) : Nat :=
   let h := paddedHeight rows
   if h == 0 then 0
   else
-    let cols := w1 + w2 + 3 * q
-    let fft := cols * 5 * nlogn h + 3 * nlogn (q * h)
+    let cols := w1 + (w2 * 5) / 3 + 5 * q
+    let fft := cols * 5 * nlogn h + 5 * nlogn (q * h)
     let quotBase := (nodes * q * h) / 4
     let quot := (if q ≥ 4 then (quotBase * 5) / 4 else quotBase) + 4 * maxLk * h
     fft + quot
@@ -4010,6 +4015,7 @@ private structure AgglomBucket where
   leafCost : Nat := 0
   nodes : Nat
   zeros : Nat
+  vecProtected : Bool := false
   deriving Inhabited
 
 private structure AgglomEdge where
@@ -4103,25 +4109,11 @@ private def agglomMergeScore? (b1 b2 : AgglomBucket)
     let peakRows := max b1.maxShardRows b2.maxShardRows
     let lowRows := min b1.maxShardRows b2.maxShardRows
     let isHotPair := costMode == .aggrGpu && peakRows ≥ hotPerShardCutoff
-    -- Never promote a truly hot `Q = 2` circuit to `Q = 4`.
+    -- Never promote a truly hot `Q = 2` circuit to `Q = 4`, and never absorb a hot narrow
+    -- chip protected for horizontal vectorization into a multi-member group.
     if isHotPair && b1.qd != b2.qd then
       none
-    -- Prevent cold chips from contaminating hot circuits, and guard hot/warm width spread
-    -- using current bucket widths (`pairMinW`/`pairMaxW`) so a narrow cold member inside an
-    -- already-wide group never permanently poisons future merges.
-    else if costMode == .aggrGpu && peakRows ≥ 16384 && peakRows > lowRows * 8 + 4096 then
-      none
-    else if costMode == .aggrGpu && peakRows ≥ 12288 && peakRows > lowRows * 12 + 2048 then
-      none
-    else if isHotPair &&
-        (mergedMembers > 4 || pairMaxW > (pairMinW * 125) / 100 + 4 ||
-         peakRows > lowRows * 4 + 4096) then
-      none
-    else if costMode == .aggrGpu && peakRows ≥ 12288 && pairMaxW > (pairMinW * 18) / 10 + 12 then
-      none
-    else if costMode == .aggrGpu && peakRows ≥ 4096 && pairMaxW > (pairMinW * 20) / 10 + 12 then
-      none
-    else if costMode == .aggrGpu && peakRows ≥ 2048 && pairMaxW > (pairMinW * 45) / 10 + 48 then
+    else if costMode == .aggrGpu && (b1.vecProtected || b2.vecProtected) then
       none
     else
       let newDeg := max b1.deg b2.deg
@@ -4152,19 +4144,35 @@ private def agglomMergeScore? (b1 b2 : AgglomBucket)
         if costMode == .aggrGpu then
           let newLeaf := bucketLeafGpuCost nw1 nw2 newQd mergedNodes nmaxLk totRows mergedShards numShardsEst
           let oldLeaf := b1.leafCost + b2.leafCost
-          let leafDelta := newLeaf - oldLeaf
           let aggrSaving := oldCost - newCost
-          -- Truly hot circuits (`peakRows ≥ hotPerShardCutoff`) merge ONLY on strict leaf FFT+GPU
-          -- reduction (slack-filling), guaranteeing zero leaf regression on the hot spine.
-          if isHotPair then
-            if newLeaf < oldLeaf && aggrSaving > 0 then some (0, aggrSaving, 0)
-            else none
-          -- All other active merges require strict net `(leaf + aggr + FRI)` reduction and are
-          -- ordered by exact knapsack efficiency (`leafDelta / aggrSaving`), bounded by `leafBudget`.
+          -- Asymmetric power-of-2 slack absorption: when merging strictly cuts leaf FFT+GPU cost
+          -- without raising quotient degree above `max(b1.qd, b2.qd)`, bypass static row/width
+          -- ratio cutoffs when rows are asymmetric (`peakRows > lowRows * 2`) or widths are
+          -- balanced (`pairMaxW ≤ 1.8 * pairMinW + 12`), capped at 8 members for hot buckets.
+          let isStrictSlackWin :=
+            newLeaf < oldLeaf && aggrSaving > 0 && newQd ≤ max b1.qd b2.qd &&
+              (!isHotPair || mergedMembers ≤ 8) &&
+              (peakRows > lowRows * 2 || pairMaxW ≤ (pairMinW * 18) / 10 + 12)
+          if isStrictSlackWin then
+            some (0, (oldLeaf - newLeaf) + aggrSaving, 0)
+          else if isHotPair then
+            -- Truly hot circuits (`peakRows ≥ hotPerShardCutoff`) merge ONLY on strict leaf drop.
+            none
+          else if peakRows ≥ 16384 && peakRows > lowRows * 8 + 4096 then
+            none
+          else if peakRows ≥ 12288 && peakRows > lowRows * 12 + 2048 then
+            none
+          else if peakRows ≥ 12288 && pairMaxW > (pairMinW * 18) / 10 + 12 then
+            none
+          else if peakRows ≥ 4096 && pairMaxW > (pairMinW * 20) / 10 + 12 then
+            none
+          else if peakRows ≥ 2048 && pairMaxW > (pairMinW * 45) / 10 + 48 then
+            none
           else if aggrSaving == 0 then
             none
           else
-            let score := if leafDelta == 0 then 0 else 1 + (leafDelta * 1000) / aggrSaving
+            let leafDelta := newLeaf - oldLeaf
+            let score := if leafDelta == 0 then 1 else 2 + (leafDelta * 1000) / aggrSaving
             some (score, aggrSaving, leafDelta)
         else
           let delta := newCost - oldCost
@@ -4266,6 +4274,7 @@ private def packTierAgglomerative (items : Array AgglomBucket)
       leafCost := if costMode == .aggrGpu then bucketLeafGpuCost nw1 nw2 newQd mergedNodes nmaxLk totRows mergedShards numShardsEst else 0
       nodes := mergedNodes
       zeros := bi.zeros + bj.zeros
+      vecProtected := bi.vecProtected || bj.vecProtected
     }
     let nid := slots.size
     slots := slots.set! top.a none
@@ -4419,6 +4428,10 @@ def buildAutoGroupsWithPolicy (policy : AutoGroupPolicy) (entries : List String)
             fftCost := bucketAggrGpuCost cols sw2 qd cm.nodes lk r sRows numShardsEst
             leafCost := bucketLeafGpuCost cols sw2 qd cm.nodes lk r sRows numShardsEst
             nodes := cm.nodes, zeros := cm.zeros
+            vecProtected :=
+              vecSkipC2MaxWidth > 0 && cols + 2 ≤ vecSkipC2MaxWidth &&
+                (if sRows.size > 0 then sRows.foldl max 0 ≥ vecSkipC2MinRows
+                 else r ≥ vecSkipC2MinRows * numShardsEst)
           }
       -- Sort uninvoked candidates with `deg = 1` first so `deg = 0` uninvoked chips share
       -- `constraintCap = 5` buckets (`privLifted5`) instead of fragmenting at `constraintCap = 3`.
@@ -6735,8 +6748,9 @@ one line: chips, raw, stage-1 and stage-2 columns, the weighted column cost
 `DegreeBudget.betterReport` compares, the widest chip, and how many chips have a constraint of
 degree above three. A report line; it decides nothing. -/
 def budgetLine {FieldTy : Type} [Field FieldTy] [DecidableEq FieldTy]
-    (system : Aiur.Circuit.System FieldTy) (maxDegree logBlowup : Nat) : String :=
-  let rep := Aiur.Optimized.DegreeBudget.budgetAnalysis system maxDegree logBlowup
+    (system : Aiur.Circuit.System FieldTy) (maxDegree logBlowup : Nat)
+    (extDegree : Nat := Aiur.Optimized.DegreeBudget.v6ExtDegree) : String :=
+  let rep := Aiur.Optimized.DegreeBudget.budgetAnalysis system maxDegree logBlowup extDegree
   let over3 := (rep.chips.filter fun c => c.userMaxDegree > 3).length
   s!"chips {system.chips.length}, raw columns {rep.totalRawCols}, stage-1 columns \
     {rep.totalStage1Cols}, stage-2 columns {rep.totalStage2Cols}, stage-1+2 columns \
@@ -7122,6 +7136,8 @@ def resolveCertifiedGroupsIO (l : TypedLinked) (sched : Schedule.CircuitSchedule
           (pinnedSingletons := pinnedSingles) (maxMemberConstraintDeg := maxPlanDeg)
           (hotChips := hotChips) (profile := physProfile)
           (hotSlackMinWidth := if vectorize.isActive then vectorize.maxNarrowMainWidth else 48)
+          (vecSkipC2MaxWidth := if vectorize.isActive then vectorize.maxNarrowMainWidth else 0)
+          (vecSkipC2MinRows := vectorize.minLogicalRows)
         else boundedGroups
       if autoGroup && !quiet then
         let tierTag :=
@@ -7170,15 +7186,16 @@ def compileTypedPackageCertifiedIO (l : TypedLinked)
     (autoGroupDense : Bool := false)
     (autoGroupColdRows : Nat := 64)
     (autoGroupPolicy : AutoGroupPolicy := .conservative)
-    (autoGroupProfile : AutoGroupProfile := {}) : IO Compiled := do
+    (autoGroupProfile : AutoGroupProfile := {})
+    (degreeExtDegree : Nat := Aiur.Optimized.DegreeBudget.v6ExtDegree) : IO Compiled := do
   match maxDegree? with
   | none =>
     let t0 ← IO.monoMsNow
     IO.println s!"certified: per-chip quotient-aware budgets \
-      (Aiur.Trace.compileAndReplayParCertified, ArtifactValid, logBlowup={logBlowup})"
+      (Aiur.Trace.compileAndReplayParCertified, ArtifactValid, logBlowup={logBlowup}, extDeg={degreeExtDegree})"
     let (modArt, replays, chosenMaxDegree) ← IO.ofExcept <|
       Aiur.Trace.compileAndReplayParCertified l.prepared sched.aiurConfig
-        true logBlowup Aiur.Optimized.DegreeBudget.v6ExtDegree false
+        true logBlowup degreeExtDegree false
     let artifact := modArt.circuit.artifact
     let inlinedProg := modArt.circuit.inlined.program
     let typechecked := modArt.circuit.inlined.valid.1
@@ -7186,7 +7203,7 @@ def compileTypedPackageCertifiedIO (l : TypedLinked)
     let maxExpandDepth := modArt.circuit.inlined.maxExpandDepth
     let romDepthPerRow := staticRomDepthPerRow artifact.system modArt.specialized.program.enums
     let t2 ← IO.monoMsNow
-    IO.println s!"budget (per-chip degrees, certified): {budgetLine artifact.system chosenMaxDegree logBlowup}"
+    IO.println s!"budget (per-chip degrees, certified): {budgetLine artifact.system chosenMaxDegree logBlowup degreeExtDegree}"
     IO.println s!"certified-inlined: functions={inlinedFnCount}, maxExpandDepth={maxExpandDepth}"
     let execution ← IO.ofExcept (l.prepared.exportExecutionFromInlined inlinedProg typechecked)
     let t2b ← IO.monoMsNow
@@ -7210,9 +7227,14 @@ def compileTypedPackageCertifiedIO (l : TypedLinked)
       if vectorize.isActive then
         unless vectorize.isCertifiedSafe do
           throw (IO.userError s!"certified compile forbids vectorization lanes > {Aiur.Optimized.Vectorize.maxVectorizedLanes}")
+        let physProfileForVec := autoGroupProfile.foldRepresentatives physical.representative
+        let vecWithShards : VectorizeOptions :=
+          if vectorize.shardRows.isEmpty then
+            { vectorize with shardRows := (physProfileForVec.shardRows?.map (·.toList)).getD [] }
+          else vectorize
         let autoCfg? :=
-          if vectorize.auto && vectorize.explicit.isEmpty then
-            some (vectorize.toConfig logBlowup)
+          if vecWithShards.auto && vecWithShards.explicit.isEmpty then
+            some (vecWithShards.toConfig logBlowup)
           else none
         let (ex, tr, decs) ← IO.ofExcept <|
           Aiur.Trace.exportPreparedPlanWithVectorize .narrow modulus ZMod.val
@@ -7374,9 +7396,14 @@ def compileTypedPackageCertifiedIO (l : TypedLinked)
       if vectorize.isActive then
         unless vectorize.isCertifiedSafe do
           throw (IO.userError s!"certified compile forbids vectorization lanes > {Aiur.Optimized.Vectorize.maxVectorizedLanes}")
+        let physProfileForVec := autoGroupProfile.foldRepresentatives physical.representative
+        let vecWithShards : VectorizeOptions :=
+          if vectorize.shardRows.isEmpty then
+            { vectorize with shardRows := (physProfileForVec.shardRows?.map (·.toList)).getD [] }
+          else vectorize
         let autoCfg? :=
-          if vectorize.auto && vectorize.explicit.isEmpty then
-            some (vectorize.toConfig logBlowup)
+          if vecWithShards.auto && vecWithShards.explicit.isEmpty then
+            some (vecWithShards.toConfig logBlowup)
           else none
         let (ex, tr, decs) ← IO.ofExcept <|
           Aiur.Trace.exportPreparedPlanWithVectorize .narrow modulus ZMod.val

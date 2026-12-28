@@ -132,8 +132,10 @@ structure Options where
   vecMinRows : Nat := 1024
   vecAggrColOps : Nat := 0
   vecExtDegree : Nat := Aiur.MultiStarkSpec.goldilocksExtDegree
+  vecAllLanes : Bool := false
   vecAllowQ4 : Bool := false
   vecUngroupNarrow : Bool := false
+  degreeExtDegree : Nat := Aiur.Optimized.DegreeBudget.v6ExtDegree
   vecProfile : Option String := none
   vectorizePlan : Option String := none
   vecOut : Option String := none
@@ -532,6 +534,14 @@ def parse : List String → Options → Except String Options
       if n == 0 then .error "--vec-ext-degree must be positive (>= 1)"
       else parse rest { o with vecExtDegree := n }
     | none => .error s!"invalid --vec-ext-degree '{nStr}' (expected positive natural number)"
+  | "--vec-all-lanes" :: rest, o =>
+    parse rest { o with vecAllLanes := true }
+  | "--degree-ext-degree" :: nStr :: rest, o =>
+    match nStr.toNat? with
+    | some n =>
+      if n == 0 then .error "--degree-ext-degree must be positive (>= 1)"
+      else parse rest { o with degreeExtDegree := n }
+    | none => .error s!"invalid --degree-ext-degree '{nStr}' (expected positive natural number)"
   | "--vec-allow-q4" :: rest, o =>
     parse rest { o with vecAllowQ4 := true }
   | "--vec-ungroup-narrow" :: rest, o =>
@@ -1846,6 +1856,7 @@ def runTyped (o : Options) (front : Driver.Front) (baseSched : Schedule.CircuitS
       minLogicalRows := o.vecMinRows
       aggrColOps := o.vecAggrColOps
       extDegree := o.vecExtDegree
+      allLanes := o.vecAllLanes
       allowQuotientBump := o.vecAllowQ4
       ungroupNarrow := o.vecUngroupNarrow
       profileRows := vecProfileRows
@@ -1857,7 +1868,7 @@ def runTyped (o : Options) (front : Driver.Front) (baseSched : Schedule.CircuitS
       if o.certifiedCompile || o.certifiedBuild then
         Driver.compileTypedPackageCertifiedIO linked sched kind (o.args.getD [])
           o.maxDegree o.logBlowup o.autoGroup o.autoGroupMaxMembers groupPlan? vecOpts
-          o.autoGroupDense o.autoGroupColdRows o.autoGroupPolicy autoGroupProfile
+          o.autoGroupDense o.autoGroupColdRows o.autoGroupPolicy autoGroupProfile o.degreeExtDegree
       else
         Driver.compileTypedPackageIO linked sched kind (o.args.getD [])
           o.degreeBudget o.logBlowup o.autoGroup o.autoGroupMaxMembers groupPlan? vecOpts

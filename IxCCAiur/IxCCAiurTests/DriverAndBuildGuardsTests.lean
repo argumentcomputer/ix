@@ -928,6 +928,23 @@ def suite : LSpec.Spec := LSpec.describe "Driver" do
         !allMembers.contains "Prog::hotWide"
     | .ok (_, none) => false
   )
+  LSpec.itCheck "guard_039b: non-Po2 candidate lanes and per-shard multiShardFftCost" (fun () =>
+    let all8 := Aiur.Optimized.Vectorize.allCandidateLanesForMax 8
+    let pow8 := Aiur.Optimized.Vectorize.candidateLanesForMax 8
+    let shards : Array Nat := #[100000, 100000, 0, 50000]
+    let c1 := Aiur.Optimized.Vectorize.multiShardFftCost 40 15 2 shards 1 2 5
+    let c3 := Aiur.Optimized.Vectorize.multiShardFftCost 120 45 2 shards 3 2 5
+    let c4 := Aiur.Optimized.Vectorize.multiShardFftCost 160 60 2 shards 4 2 5
+    -- For raw = 100k (padded 131072), K=3 gives ceil(100k/3) = 33334 -> padded 65536 (wait: 32768 < 33334);
+    -- for raw = 96000, K=3 gives 32000 -> padded 32768 (4x height drop for 3x width!), strictly beating K=4!
+    let shards3 : Array Nat := #[96000, 96000]
+    let k3 := Aiur.Optimized.Vectorize.multiShardFftCost 120 45 2 shards3 3 2 5
+    let k4 := Aiur.Optimized.Vectorize.multiShardFftCost 160 60 2 shards3 4 2 5
+    all8 == [8, 7, 6, 5, 4, 3, 2] &&
+      pow8 == [8, 4, 2] &&
+      c1 > 0 && c3 > 0 && c4 > 0 &&
+      k3 < k4
+  )
   LSpec.itCheck "guard_040: selector-free 1-member C2 candidates for branching solo chips" (fun () =>
     let chips : List (String × Nat × Nat × Nat) :=
       [ ("Prog::branch_solo", 200, 6, 0)
