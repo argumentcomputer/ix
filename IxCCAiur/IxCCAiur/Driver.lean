@@ -3789,7 +3789,7 @@ def chipAutoGroupTier (profile : AutoGroupProfile) (hotChips : Std.HashSet Strin
       | none =>
         match parentFallbackChip? nm with
         | some p => rowMap.getD p 0
-        | none => 0
+        | none => if hotChips.contains nm then profile.hotRowThreshold else 0
     if r == 0 then (.uninvoked, 0)
     else if r ≥ profile.hotRowThreshold then (.hot, r)
     else if r ≥ profile.coldRowThreshold then (.warm, r)

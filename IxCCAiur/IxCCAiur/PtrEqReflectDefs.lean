@@ -1168,15 +1168,16 @@ theorem discoverPtrEqCands_sound (P : Program) (cert : ShapeCert) :
   guardReflCands_sound P cert _
 
 /-- True iff PGO row counts show that `Prog::f<fid>` is hot (`≥ 100,000` total rows) and its
-`ptrEq` slow path `Prog::f<fid>_slow` misses strictly more than 70% of calls
-(`slow * 100 > total * 70`), so wrapping `f<fid>` with a pointer-equality fast path would add
-dead wrapper rows instead of saving work. -/
+`ptrEq` slow path `Prog::f<fid>_slow` misses strictly more than 90% of calls
+(`slow * 100 > total * 90`), so wrapping `f<fid>` with a pointer-equality fast path would add
+dead wrapper rows instead of saving work. Recursive tree equalities like `exprEqFO` (~80% miss
+rate) still save heavily because every pointer-equal internal node short-circuits its subtree. -/
 def isHighMissPtrEq (profileRows : Std.HashMap String Nat) (fid : FunId) : Bool :=
   if profileRows.isEmpty then false
   else
     let total := profileRows.getD ("Prog::f" ++ toString fid) 0
     let slow := profileRows.getD ("Prog::f" ++ toString fid ++ "_slow") 0
-    decide (total ≥ 100000) && decide (slow * 100 > total * 70)
+    decide (total ≥ 100000) && decide (slow * 100 > total * 90)
 
 theorem isHighMissPtrEq_empty (fid : FunId) : isHighMissPtrEq {} fid = false := by
   unfold isHighMissPtrEq
@@ -1260,9 +1261,9 @@ theorem buildPtrEqWraps_mem_of_profileRows {P : Program} {cert : ShapeCert}
     (({} : Std.HashMap String Nat).insert "Prog::f93" 500000)
       |>.insert "Prog::f93_slow" 498500
       |>.insert "Prog::f38" 200000
-      |>.insert "Prog::f38_slow" 156200
+      |>.insert "Prog::f38_slow" 184000
       |>.insert "Prog::f40" 200000
-      |>.insert "Prog::f40_slow" 140000
+      |>.insert "Prog::f40_slow" 160000
       |>.insert "Prog::f41" 50000
       |>.insert "Prog::f41_slow" 50000
   isHighMissPtrEq prof 93 &&

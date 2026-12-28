@@ -1039,7 +1039,7 @@ def collectCallerMaxNodesInFns (fns : List Fn)
         else
           let callees := collectCalledNames {} f.body
           let blocked' := callees.fold (init := blocked) fun s nm =>
-            if isHotLockstepJp profileRows nm then s else s.insert nm
+            if nm.startsWith "j" && !isHotLockstepJp profileRows nm then s.insert nm else s
           (m.insert f.name (unmarkedRawCands.getD f.name 0), blocked')
       else (m, blocked)
   -- Pass 2: admit non-hot unmarked candidates not blocked by Pass 1, keeping the strict
