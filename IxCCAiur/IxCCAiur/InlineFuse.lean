@@ -505,7 +505,7 @@ def isHotLockstepJp (profileRows : Std.HashMap String Nat) (fnName : String) : B
 def maxLibWrapperNodes : Nat := 320
 
 /-- Upper bound on caller AST size when inlining a branch-free library-intrinsic wrapper. -/
-def maxLibWrapperFusedNodes : Nat := 4096
+def maxLibWrapperFusedNodes : Nat := 8192
 
 /-- True iff `fnName` is a profiled cold join point `j<fid>_<n>` explicitly present in
 `profileRows` and taken on `< 5%` of hot parent `Prog::f<fid>` rows (`pRows ≥ 400,000` with
@@ -915,7 +915,7 @@ library primitives (`BytesPrim::*`, `IxCodec::*`, `Blake3::*`, `KernelPrim::*`),
 peephole simplification cancel intermediate struct packing/unpacking. -/
 def isPureLibWrapper (f : Fn) : Bool :=
   unmarkedFunCandidateName f.name &&
-  !exprHasMatch f.body &&
+  !exprHasWideMatch 2 f.body &&
   exprNodes f.body ≤ maxLibWrapperNodes &&
   let callees := (collectCalledNames {} f.body).toList
   !callees.isEmpty && callees.all (fun nm => Lower.hasDoubleColon nm.toList)
