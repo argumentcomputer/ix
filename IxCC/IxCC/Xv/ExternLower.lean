@@ -455,10 +455,12 @@ private def runBuilder (fn : Func VReg) (m : LowM (Option (List VReg))) : Option
   res.map fun rets => finishFunc fn rets st
 
 /-- Generic `"direct"` adapter for arbitrary user `--extern-ffi` blobs: invokes
-`Inst.externCall extId fn.params rets` directly when arity and result count match. -/
+`Inst.externCall extId fn.params rets` directly when `stackParamWords == 0` and
+arity / result count match. -/
 private def lowerDirect (fn : Func VReg) (extId : Nat) (blob : ExternBlob) :
     Option (Func VReg) :=
-  if fn.params.length != blob.arity || fn.results != blob.results || fn.results > 2 then
+  if blob.abi.stackParamWords != 0 || fn.params.length != blob.arity ||
+      fn.results != blob.results || fn.results > 2 then
     none
   else
     runBuilder fn do
@@ -923,27 +925,26 @@ private def boolFalseWordOf (fir : Fir.Program) : Option Word :=
     else (Fir.CtorInfo.ofKey fir.ctors k).bind fun c =>
       if c.tag ≤ Rt.maxTag then some (Rt.ctor0Word c.tag) else none
 
-/-- Find the highest-specificity `ExternEntry` matching `addr` or any name in `declNames`
-whose blob passes `wellFormed`, `checkBlobSafe`, and `allowedMask`. -/
-private def findBestEntry (table : ExternTable) (allowedMask : UInt64)
+/-- Find the highest-specificity pre-validated `ExternEntry` matching `addr` or any name in
+`declNames`. Callers must supply entries already filtered by `allowedMask`, `wellFormed`,
+and `X86.Stream.checkBlobSafe`. -/
+private def findBestEntry (validEntries : Array ExternEntry)
     (addr : Ixon.Address) (declNames : List String) : Option (ExternEntry × String) := Id.run do
   let mut best : Option (ExternEntry × String) := none
-  for i in [0:table.entries.size] do
-    let e := table.entries[i]!
-    let isaOk := (e.blob.abi.isaFeatureMask &&& (~~~allowedMask)) == 0
-    if isaOk && e.blob.wellFormed && X86.Stream.checkBlobSafe e.blob then
-      let addrMatch := match e.specConstAddr with
-        | some a => a == addr.hash
-        | none => false
-      let matchedName? : Option String :=
-        declNames.find? fun nm => e.declNames.contains nm || e.blob.symbolName == nm
-      if addrMatch || matchedName?.isSome then
-        let chosenName := matchedName?.getD (declNames.headD e.blob.symbolName)
-        match best with
-        | none => best := some (e, chosenName)
-        | some (prev, _) =>
-            if e.blob.abi.isaFeatureMask > prev.blob.abi.isaFeatureMask then
-              best := some (e, chosenName)
+  for i in [0:validEntries.size] do
+    let e := validEntries[i]!
+    let addrMatch := match e.specConstAddr with
+      | some a => a == addr.hash
+      | none => false
+    let matchedName? : Option String :=
+      declNames.find? fun nm => e.declNames.contains nm
+    if addrMatch || matchedName?.isSome then
+      let chosenName := matchedName?.getD (declNames.headD e.blob.symbolName)
+      match best with
+      | none => best := some (e, chosenName)
+      | some (prev, _) =>
+          if e.blob.abi.isaFeatureMask > prev.blob.abi.isaFeatureMask then
+            best := some (e, chosenName)
   return best
 
 /-- Intern `blob` into `externs` (deduplicating identical blobs), returning `(id, externs')`. -/
@@ -963,6 +964,12 @@ def run (isa? : Option Xv.Select.IsaTarget) (externTable : ExternTable)
   if externTable.isEmpty then
     return xv
   let allowedMask := allowedIsaMask isa?
+  let validEntries := externTable.entries.filter fun e =>
+    (e.blob.abi.isaFeatureMask &&& (~~~allowedMask)) == 0 &&
+    e.blob.wellFormed &&
+    X86.Stream.checkBlobSafe e.blob
+  if validEntries.isEmpty then
+    return xv
   -- Build inverse map: compacted Xv FunId → pre-GC Fir.FunId
   let mut xvToFir : Std.HashMap FunId Fir.FunId := {}
   for fid in [0:min fir.size gcMap.size] do
@@ -987,7 +994,7 @@ def run (isa? : Option Xv.Select.IsaTarget) (externTable : ExternTable)
             if let some entry := src.entry? cid then
               let declNames := addrNames.getD entry.addr []
               if let some (extEntry, matchedName) :=
-                  findBestEntry externTable allowedMask entry.addr declNames then
+                  findBestEntry validEntries entry.addr declNames then
                 let (extId, externs') := internBlob externs extEntry.blob
                 let lowered? : Option (Func VReg) :=
                   match extEntry.adapterTag with

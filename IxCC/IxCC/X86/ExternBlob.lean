@@ -86,6 +86,14 @@ def isaTierBit64 : IsaTier → UInt64
   | .vpclmulqdq => 0x00400000
   | .shani => 0x00800000
 
+/-- True iff `mask` authorizes hardware ISA tier `t` (bit-identical to
+`IxCC.Argument.AccFfi.isaTierAllowed`). -/
+def isaTierAllowed (mask : UInt64) (t : IsaTier) : Bool :=
+  (isaTierBit64 t &&& (~~~mask)) == 0
+
+theorem isaTierAllowed_base (mask : UInt64) : isaTierAllowed mask .base = true := by
+  simp [isaTierAllowed, isaTierBit64]
+
 /-- Portable x86-64 baseline feature mask (`0`). -/
 def isaMaskBase : UInt64 := 0
 
@@ -259,6 +267,15 @@ def featureMask (b : ExternBlob) : UInt32 :=
 def tag (b : ExternBlob) : Nat :=
   b.size + 31 * b.retOffset + 97 * (b.codeHash64.headD 0).toNat + 257 * b.codeHead.toNat
 
+/-- Construct an `ExternBlob` whose `codeHash64` is definitionally `B2M16(codeHead :: codeTail)`,
+allowing `wellFormed` (including `hashMatches`) to be proved in `O(1)` without kernel reduction of
+`BLAKE2b` while still enforcing exact runtime `B2M16` hash verification on every arbitrary blob. -/
+def mkHashed (symbolName : String) (codeHead : UInt8) (codeTail : List UInt8)
+    (retOffset : Nat) (abi : ExternAbi) : ExternBlob :=
+  let bs : ByteArray := ⟨(codeHead :: codeTail).toArray⟩
+  { symbolName, codeHead, codeTail, retOffset, abi,
+    codeHash64 := (AddressV1.b2m16Pure bs).hash.data.toList }
+
 /-- Construct an `ExternBlob` from a non-empty `List UInt8`, computing its canonical
 64-byte `B2M16` digest if `codeHash64? = none`. -/
 def ofBytesList? (symbolName : String) (code : List UInt8) (retOffset : Nat)
@@ -280,10 +297,19 @@ def ofByteArray? (symbolName : String) (code : ByteArray) (retOffset : Nat)
 def hashMatches (b : ExternBlob) : Bool :=
   (AddressV1.b2m16Pure b.bytes).hash.data.toList == b.codeHash64
 
+/-- Exact byte-for-byte match on `(codeBytes, retOffset, abi, codeHash64)` (ignoring
+unauthenticated display `symbolName`). -/
+def matchesCodeAndAbi (a b : ExternBlob) : Bool :=
+  a.codeHead == b.codeHead &&
+  a.codeTail == b.codeTail &&
+  a.retOffset == b.retOffset &&
+  a.abi == b.abi &&
+  a.codeHash64 == b.codeHash64
+
 /-- Structural well-formedness gate enforced by `X86.Terminator.wellFormed` and
 `Xv.Validate.Check`: bounded size (`1 .. 65535`), valid `retOffset` pointing to `0xC3`,
 well-formed `ExternAbi` with modeled ISA bits only (`≤ 0x00FFFFFF`), valid symbol name,
-and 64-byte `codeHash64`. -/
+and 64-byte `codeHash64` matching `B2M16(b.bytes)`. -/
 def wellFormed (b : ExternBlob) : Bool :=
   decide (b.size < externBlobMaxBytes) &&
   decide (b.retOffset < b.size) &&
@@ -291,7 +317,8 @@ def wellFormed (b : ExternBlob) : Bool :=
   b.abi.wfBool &&
   ((b.abi.isaFeatureMask &&& (~~~isaMaskAvx512)) == 0) &&
   (b.codeHash64.length == 64) &&
-  validExternSymbolName b.symbolName
+  validExternSymbolName b.symbolName &&
+  b.hashMatches
 
 theorem size_pos (b : ExternBlob) : 0 < b.size := by
   simp [size, bytesList]
@@ -303,25 +330,25 @@ theorem size_lt_of_wf {b : ExternBlob} (h : b.wellFormed = true) :
     b.size < externBlobMaxBytes := by
   unfold wellFormed at h
   simp only [Bool.and_eq_true, decide_eq_true_eq] at h
-  exact h.1.1.1.1.1.1
+  exact h.1.1.1.1.1.1.1
 
 theorem retOffset_lt_of_wf {b : ExternBlob} (h : b.wellFormed = true) :
     b.retOffset < b.size := by
   unfold wellFormed at h
   simp only [Bool.and_eq_true, decide_eq_true_eq] at h
-  exact h.1.1.1.1.1.2
+  exact h.1.1.1.1.1.1.2
 
 theorem retByte_of_wf {b : ExternBlob} (h : b.wellFormed = true) :
     b.bytesList[b.retOffset]? = some 0xC3 := by
   unfold wellFormed at h
   simp only [Bool.and_eq_true, beq_iff_eq] at h
-  exact h.1.1.1.1.2
+  exact h.1.1.1.1.1.2
 
 theorem abi_wf_of_wf {b : ExternBlob} (h : b.wellFormed = true) :
     b.abi.wf := by
   unfold wellFormed at h
   simp only [Bool.and_eq_true] at h
-  exact (ExternAbi.wfBool_eq_true_iff b.abi).mp h.1.1.1.2
+  exact (ExternAbi.wfBool_eq_true_iff b.abi).mp h.1.1.1.1.2
 
 theorem results_le_two_of_wf {b : ExternBlob} (h : b.wellFormed = true) :
     b.results ≤ 2 :=
@@ -331,13 +358,61 @@ theorem isaMask_modeled_of_wf {b : ExternBlob} (h : b.wellFormed = true) :
     (b.abi.isaFeatureMask &&& (~~~isaMaskAvx512)) = 0 := by
   unfold wellFormed at h
   simp only [Bool.and_eq_true, beq_iff_eq] at h
-  exact h.1.1.2
+  exact h.1.1.1.2
 
 theorem codeHash64_length_of_wf {b : ExternBlob} (h : b.wellFormed = true) :
     b.codeHash64.length = 64 := by
   unfold wellFormed at h
   simp only [Bool.and_eq_true, beq_iff_eq] at h
-  exact h.1.2
+  exact h.1.1.2
+
+theorem hashMatches_of_wf {b : ExternBlob} (h : b.wellFormed = true) :
+    b.hashMatches = true := by
+  unfold wellFormed at h
+  simp only [Bool.and_eq_true] at h
+  exact h.2
+
+theorem mkHashed_hashMatches (sym : String) (h : UInt8) (t : List UInt8)
+    (retOff : Nat) (abi : ExternAbi) :
+    (mkHashed sym h t retOff abi).hashMatches = true := by
+  unfold hashMatches bytes bytesList mkHashed
+  dsimp only
+  exact beq_self_eq_true _
+
+theorem mkHashed_codeHash64_length (sym : String) (h : UInt8) (t : List UInt8)
+    (retOff : Nat) (abi : ExternAbi) :
+    (mkHashed sym h t retOff abi).codeHash64.length = 64 := by
+  have hsz : (AddressV1.b2m16Pure ⟨(h :: t).toArray⟩).hash.size = 64 :=
+    AddressV1.b2m16Pure_size _
+  unfold mkHashed
+  dsimp only
+  generalize AddressV1.b2m16Pure ⟨(h :: t).toArray⟩ = dig at hsz ⊢
+  rw [Array.length_toList]
+  exact hsz
+
+/-- Prove `wellFormed = true` (including `codeHash64.length = 64` and `hashMatches = true`) for a
+`mkHashed` blob by checking only the structural fields without kernel-reducing `BLAKE2b`. -/
+theorem mkHashed_wellFormed_of_parts (sym : String) (h : UInt8) (t : List UInt8)
+    (retOff : Nat) (abi : ExternAbi)
+    (hrest :
+      (decide ((h :: t).length < externBlobMaxBytes) &&
+       decide (retOff < (h :: t).length) &&
+       ((h :: t)[retOff]? == some 0xC3) &&
+       abi.wfBool &&
+       ((abi.isaFeatureMask &&& (~~~isaMaskAvx512)) == 0) &&
+       validExternSymbolName sym) = true) :
+    (mkHashed sym h t retOff abi).wellFormed = true := by
+  unfold wellFormed
+  rw [mkHashed_hashMatches, mkHashed_codeHash64_length]
+  unfold size bytesList mkHashed
+  dsimp only
+  simp only [Bool.and_eq_true, beq_self_eq_true, and_true] at hrest ⊢
+  exact ⟨⟨⟨⟨⟨hrest.1.1.1.1.1, hrest.1.1.1.1.2⟩, hrest.1.1.1.2⟩, hrest.1.1.2⟩, hrest.1.2⟩, hrest.2⟩
+
+theorem wellFormed_false_of_not_hashMatches {b : ExternBlob} (h : b.hashMatches = false) :
+    b.wellFormed = false := by
+  unfold wellFormed
+  simp [h]
 
 end ExternBlob
 
@@ -404,8 +479,11 @@ def AccFfiArtifact.wf (a : AccFfiArtifact) : Prop :=
   a.codeBytes.size < accFfiU64Limit ∧
   a.starkEnvelope.size < accFfiU64Limit
 
-/-- True iff `env` carries a non-header-only Pure-`v7` (`F9 00` transparent or `F9 02` ZK)
-STARK envelope (`size > 141` B, rejecting 141 B header-only envelopes and non-`v7` tags). -/
+/-- Structural wire pre-check ONLY: true iff `env` carries a non-header-only Pure-`v7`
+(`F9 00` transparent or `F9 02` ZK) tag and `size > 141` B.
+**SECURITY:** This does NOT cryptographically verify the Pure-`v7` STARK proof or VK pin;
+standalone `IxCC` MUST reject unverified external `.ixffi` blobs on grounded routes and
+direct callers to `IxCCArgument.AccFfi.verifyAccFfiProduction`. -/
 def isNonEmptyV7StarkEnvelope (env : ByteArray) : Bool :=
   env.size > v7StarkHeaderBytes &&
   env[0]? == some 0xF9 &&
@@ -977,9 +1055,12 @@ theorem decodeAccFfiArtifact_eq {bytes : ByteArray} {a : AccFfiArtifact}
         simp [List.append_assoc]
       rw [← hlist]
 
-/-- Fail-closed conversion of a decoded `.ixffi` `AccFfiArtifact` into an `ExternBlob`,
+/-- Structural wire-to-`ExternBlob` validation of a decoded `.ixffi` `AccFfiArtifact`,
 verifying `claim.wfBool`, `B2M16(codeBytes) == claim.codeHash64`, non-header-only Pure-`v7`
-STARK envelope (`F9 00`/`F9 02`, `> 141` B), and `ExternBlob.wellFormed`. -/
+envelope framing (`F9 00`/`F9 02`, `> 141` B), and `ExternBlob.wellFormed`.
+**SECURITY:** Does NOT verify the cryptographic Pure-`v7` STARK proof or VK pin; callers
+admitting grounded externs MUST either match a Lean-proved built-in `CertBlobs` entry or
+verify via `IxCCArgument.AccFfi.verifyAccFfiProduction`. -/
 def AccFfiArtifact.toExternBlob (a : AccFfiArtifact) : Except String ExternBlob := do
   unless a.claim.wfBool do
     throw "acc-ffi: malformed AccFfiClaim"

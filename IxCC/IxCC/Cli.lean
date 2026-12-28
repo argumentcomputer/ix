@@ -128,6 +128,7 @@ structure Options where
   certLevelExplicit : Bool := false
   isa : Option Xv.Select.IsaTarget := none
   externFfi : List FilePath := []
+  unsafeUnverifiedExternFfi : Bool := false
   ixosFuel : Bool := false
   ixosSlab : Bool := false
   kernel : List (Ix.Kernel.Host.Setting × String) := []
@@ -160,6 +161,12 @@ def usage : String :=
     "--isa base|modern|avx512 selects x86_64-base (default), x86_64-modern, or x86_64-avx512;",
     "      --isa base/modern emit Mode 0x03 .ix.cert trailers (pinned legacy format);",
     "      --isa avx512 --exe embeds a Mode 0x04 .ix.cert trailer carrying IsaTarget + feature mask.",
+    "--extern-ffi FILE.ixffi accepts .ixffi blobs matching one of the 16 Lean-proved built-in",
+    "      CertBlobs; standalone ixcc rejects arbitrary external .ixffi STARK proofs fail-closed",
+    "      (RC=3, extern.ffi.unverified_stark) — verify arbitrary external .ixffi STARK proofs",
+    "      via IxCCArgument.AccFfi.verifyAccFfiProduction (dev-only non-grounded opt-in:",
+    "      --unsafe-unverified-extern-ffi with --replay-only and --no-embed-cert; refused by",
+    "      --grounded and verify-exe).",
     "  ixcc thread-exe --obj WORKER.o -o OUT.elf [--root NAME] [--arity 2..5] [--reduce sum|xor]",
     "      [--threads 1..64] [--stack BYTES] [--region BYTES] [--shared-input FILE]",
     "  ixcc thread-exe verify OUT.elf [--stats]",
@@ -255,6 +262,8 @@ def parseRest (o : Options) : List String → Except String Options
     | _ => throw s!"--isa takes base, modern, or avx512, not {t}"
   | "--extern-ffi" :: f :: rest =>
     parseRest { o with externFfi := f :: o.externFfi } rest
+  | "--unsafe-unverified-extern-ffi" :: rest =>
+    parseRest { o with unsafeUnverifiedExternFfi := true } rest
   | "--stack" :: n :: rest =>
     match n.toNat? with
     | some b => parseRest { o with layout := { o.layout with stack := b }, layoutGiven := true } rest
@@ -340,6 +349,16 @@ def validateClosureOptions (cmd : Command) (o : Options) : Except String Options
       throw "cannot combine --packed-exports with --cert or --emit-cert"
     if o.exe.isSome && !o.noEmbedCert then
       throw "--packed-exports with --exe requires --no-embed-cert"
+  if o.unsafeUnverifiedExternFfi then
+    if cmd != .compile then
+      throw "--unsafe-unverified-extern-ffi applies only to uncertified compile"
+    if lvl == .grounded then
+      throw "--unsafe-unverified-extern-ffi is refused under --grounded/--certified \
+        (pass --replay-only/--uncertified and --no-embed-cert if using --exe); verify arbitrary \
+        external .ixffi STARK proofs via IxCCArgument.AccFfi.verifyAccFfiProduction"
+    if o.exe.isSome && o.embedCert then
+      throw "--unsafe-unverified-extern-ffi cannot emit an embedded .ix.cert trailer \
+        (pass --no-embed-cert)"
   if o.expectTarget.isSome || o.expectEnv.isSome then
     throw "--expect-target and --expect-env apply to verify-exe"
   if (o.ixosFuel || o.ixosSlab) && (cmd != .compile || o.out.isNone) then
@@ -359,6 +378,9 @@ def validateVerifyExeOptions (o : Options) : Except String Options := do
   if o.cert.isSome && (o.expectTarget.isSome || o.expectEnv.isSome) then
     throw "--expect-target and --expect-env apply only to grounded .ix.cert \
       executables (omit --cert)"
+  if o.unsafeUnverifiedExternFfi then
+    throw "--unsafe-unverified-extern-ffi is refused by verify-exe; verify arbitrary external \
+      .ixffi STARK proofs via IxCCArgument.AccFfi.verifyAccFfiProduction"
   if o.out.isSome || o.exe.isSome || o.emitCert.isSome || o.signatures.isSome ||
       !o.dumps.isEmpty || o.rcExplicit || o.optExplicit || o.ixosFuel || o.ixosSlab ||
       o.stdin || o.stream || o.packedExports || o.maxInput.isSome || o.embedCert || o.noEmbedCert then
@@ -657,10 +679,19 @@ def extractAddrNamesOfEnv (env : Ixon.V3.Env) : Std.HashMap Ixon.Address (List S
 
 /-- Decode and fail-closed validate one `.ixffi` (`AccFfiArtifact`) file against `allowedMask`:
 checks canonical `E9 17 00 06` wire encoding, `B2M16` `codeHash64`, non-header-only Pure-`v7`
-STARK envelope (`F9 00`/`F9 02`, `> 141` B), `ExternBlob.wellFormed`, static CFG/`rsp` safety
-(`X86.Stream.checkBlobSafe`, rejecting `pop rsp`, `call`, `syscall`, unaligned stack/jumps,
-and trailing bytes), and ISA feature mask compatibility. -/
-def loadExternFfiFile (path : FilePath) (allowedMask : UInt64) :
+envelope framing (`F9 00`/`F9 02`, `> 141` B), `ExternBlob.wellFormed`, hardened static
+CFG / ISA / `[rsp]` / callee-saved LIFO / CT safety (`X86.Stream.checkBlobSafe`), and ISA
+feature mask compatibility.
+
+**Soundness gate (P0-1):** Standalone `IxCC` does not import `Ix` / Pure-`v7` Multi-STARK
+verification, so unless `(codeBytes, retOffset, abi, codeHash64)` matches one of the 16
+Lean-proved built-in `CertBlobs` byte-for-byte, `loadExternFfiFile` rejects fail-closed
+(`RC=3`, `extern.ffi.unverified_stark`) unless dev-only `allowUnsafeUnverified = true`
+(which is strictly refused by `--grounded`, `verify-exe`, and embedded `.ix.cert` emission).
+External non-built-in blobs bind ONLY by content-addressed `specConstAddr` (`declNames := []`,
+never by unauthenticated `art.claim.symbolName`). -/
+def loadExternFfiFile (path : FilePath) (allowedMask : UInt64)
+    (allowUnsafeUnverified : Bool := false) :
     ExceptT Failure IO X86.ExternEntry := do
   let bytes ← phase .usage (readBin path)
   let art ← match X86.decodeAccFfiArtifact bytes with
@@ -671,24 +702,38 @@ def loadExternFfiFile (path : FilePath) (allowedMask : UInt64) :
     | .error msg => failure .rejected (cliErr "extern.ffi.blob" s!"{path}: {msg}")
   unless X86.Stream.checkBlobSafe blob do
     failure .rejected (cliErr "extern.ffi.cfg"
-      s!"{path}: blob '{blob.symbolName}' failed static CFG / rsp-depth safety validation")
+      s!"{path}: blob '{blob.symbolName}' failed static CFG / ISA / rsp / callee-saved / CT validation")
   unless (blob.abi.isaFeatureMask &&& (~~~allowedMask)) == 0 do
     failure .rejected (cliErr "extern.ffi.isa"
       s!"{path}: blob '{blob.symbolName}' requires ISA feature mask 0x{String.ofList (Nat.toDigits 16 blob.abi.isaFeatureMask.toNat)}, \
         exceeding allowed mask 0x{String.ofList (Nat.toDigits 16 allowedMask.toNat)}")
-  pure {
-    blob
-    specConstAddr := some art.claim.specConstAddr
-    declNames := [art.claim.symbolName]
-    adapterTag := "direct"
-  }
+  match X86.IxMP.CertBlobs.findCertifiedBuiltInEntry? blob with
+  | some builtInEntry =>
+      pure builtInEntry
+  | none =>
+      if allowUnsafeUnverified then
+        IO.eprintln s!"ixcc: [UNVERIFIED EXTERN-FFI — NOT GROUNDED] {path}: admitting unverified \
+          external blob '{blob.symbolName}' (bound by specConstAddr only; STARK proof NOT verified)"
+        pure {
+          blob
+          specConstAddr := some art.claim.specConstAddr
+          declNames := []
+          adapterTag := "direct"
+        }
+      else
+        failure .rejected (cliErr "extern.ffi.unverified_stark"
+          s!"{path}: external .ixffi blob '{blob.symbolName}' does not match any of the 16 \
+            Lean-proved built-in CertBlobs; standalone IxCC does not verify arbitrary Pure-v7 \
+            STARK proofs — verify arbitrary external .ixffi STARK proofs + pinned VKs + ELFLink \
+            via IxCCArgument.AccFfi.verifyAccFfiProduction")
 
 /-- Load all `--extern-ffi` `.ixffi` files fail-closed under `allowedMask`. -/
-def loadExternFfiTable (paths : List FilePath) (allowedMask : UInt64) :
+def loadExternFfiTable (paths : List FilePath) (allowedMask : UInt64)
+    (allowUnsafeUnverified : Bool := false) :
     ExceptT Failure IO X86.ExternTable := do
   let mut entries : Array X86.ExternEntry := Array.mkEmpty paths.length
   for p in paths do
-    let e ← loadExternFfiFile p allowedMask
+    let e ← loadExternFfiFile p allowedMask allowUnsafeUnverified
     entries := entries.push e
   pure ⟨entries⟩
 
@@ -719,6 +764,11 @@ def compileCellsCertifiedCore (o : Options) (cfg : Config) (inp : Input)
   let addrNames := extractAddrNamesOfEnv inp.env
   let groundedExe :=
     o.command == "compile" && o.effectiveCertLevel == .grounded && o.embedCert && o.exe.isSome
+  if o.command == "compile" && o.effectiveCertLevel == .grounded &&
+      !X86.IxMP.CertBlobs.isCertifiedBuiltInTable externTable then
+    throw { stage := .cert, code := "extern.ffi.unverified_stark",
+            message := "grounded compilation rejects unverified external .ixffi blobs; verify \
+              arbitrary external .ixffi STARK proofs via IxCCArgument.AccFfi.verifyAccFfiProduction" }
   let cfgStart :=
     if groundedExe then
       { Config.forInput { names := certRoots } inp with
@@ -946,7 +996,7 @@ private def verifyMode03Plan (o : Options) (limits : Ix.Kernel.Admission.Limits)
       { stage := .exe, code := "exe.cert.trailer", message := e.render }
     Exe.Cert.CellsGroundedPayload.decode payloadBytes)
   let effIsa : Xv.Select.IsaTarget := if payloadHdr.isaV3 then .modern else .base
-  let extraExterns ← loadExternFfiTable o.externFfi (Xv.ExternLower.allowedIsaMask (some effIsa))
+  let extraExterns ← loadExternFfiTable o.externFfi (Xv.ExternLower.allowedIsaMask (some effIsa)) false
   let effExterns := effectiveExternTable (some effIsa) extraExterns
   let ((isStdin, isOpt, claim, abi, layout, rootNames, art, coreSize, payloadSize, objectSize),
       tVerify) ← phase .rejected (timed (lift fun _ => do
@@ -1026,7 +1076,7 @@ private def verifyMode04Plan (o : Options) (limits : Ix.Kernel.Admission.Limits)
       { stage := .exe, code := "exe.cert.trailer", message := e.render }
     Exe.Cert.CellsGroundedPayloadV4.decode payloadBytes)
   let extraExterns ← loadExternFfiTable o.externFfi
-    (Xv.ExternLower.allowedIsaMask (some payloadHdr.isaTarget))
+    (Xv.ExternLower.allowedIsaMask (some payloadHdr.isaTarget)) false
   let effExterns := effectiveExternTable (some payloadHdr.isaTarget) extraExterns
   let ((isStdin, isOpt, isaTarget, requiredFeatures, claim, abi, layout, rootNames, art,
       coreSize, payloadSize, objectSize),
@@ -1125,6 +1175,8 @@ def verifyPlan (o : Options) (limits : Ix.Kernel.Admission.Limits) : ExceptT Fai
   if o.expectTarget.isSome || o.expectEnv.isSome then
     failure .usage (cliErr "cli.args"
       "--expect-target and --expect-env apply only to grounded Mode 0x03 .ix.cert executables")
+  if !o.externFfi.isEmpty then
+    let _ ← loadExternFfiTable o.externFfi (Xv.ExternLower.allowedIsaMask o.isa) false
   let (inp, tIngress) ← phase .declined do
     let some closure := o.closure | throw (cliErr "cli.args" "no closure")
     let (bytes, _) ← timed (readBin closure)
@@ -1166,7 +1218,15 @@ def compilePlan (o : Options) (limits : Ix.Kernel.Admission.Limits) : ExceptT Fa
     let ((inp, _, _, eqBytes), _) ← timed (ingressAuto bytes o.roots limits o.embedCert)
     pure (bytes, eqBytes, inp, inp.names)
   let cfg := { Config.forInput {} inp with isa := some (o.isa.getD .base), requireIsa := o.isa }
+  let allowUnsafeExterns :=
+    o.unsafeUnverifiedExternFfi && o.command == "compile" &&
+    o.effectiveCertLevel == .replayOnly && !o.embedCert
   let extraExterns ← loadExternFfiTable o.externFfi (Xv.ExternLower.allowedIsaMask cfg.isa)
+    allowUnsafeExterns
+  let hasUnverifiedExtern :=
+    allowUnsafeExterns && !X86.IxMP.CertBlobs.isCertifiedBuiltInTable extraExterns
+  let unsafeBanner : Array String :=
+    if hasUnverifiedExtern then #["[UNVERIFIED EXTERN-FFI — NOT GROUNDED]"] else #[]
   let externTable := effectiveExternTable cfg.isa extraExterns
   let addrNames := extractAddrNamesOfEnv inp.env
   if o.dumps.contains "natcells" then
@@ -1193,7 +1253,7 @@ def compilePlan (o : Options) (limits : Ix.Kernel.Admission.Limits) : ExceptT Fa
         let eb ← phase .declined (lift fun _ =>
           RcReplay.buildCellsStreamExeBytes art rootFn streamLayout)
         outputs := outputs.push { path := f, bytes := eb, executable := true }
-      return { outputs, stdout := #["certification: none (uncertified DR3 stream staging route; \
+      return { outputs, stdout := unsafeBanner ++ #["certification: none (uncertified DR3 stream staging route; \
         no certificate, no replay)", requiresLine art.backend.program] }
     let certBytes? ← match o.cert with
       | some f => some <$> phase .usage (readBin f)
@@ -1242,7 +1302,7 @@ def compilePlan (o : Options) (limits : Ix.Kernel.Admission.Limits) : ExceptT Fa
         s!"certification: replay-only (counted-cells {routeName} stream certificate verified)"
       else
         s!"certification: replay-only (counted-cells {routeName} stream replay verified)"
-    return { outputs, stdout := #[certLine, requiresLine art.backend.program] }
+    return { outputs, stdout := unsafeBanner ++ #[certLine, requiresLine art.backend.program] }
   let isFastUncert := o.command == "compile" && o.effectiveCertLevel == .replayOnly &&
     o.opt && !o.stdin && o.cert.isNone && o.emitCert.isNone && (o.exe.isNone || !o.embedCert)
   if isFastUncert then
@@ -1255,7 +1315,7 @@ def compilePlan (o : Options) (limits : Ix.Kernel.Admission.Limits) : ExceptT Fa
       Recheck.NatCells.produceObject cfg inp o.packedExports (limits.workers.getD 1)
         externTable addrNames)
     let mut outputs : Array Output := #[]
-    let mut stdout : Array String := #["certification: none (uncertified staging route; \
+    let mut stdout : Array String := unsafeBanner ++ #["certification: none (uncertified staging route; \
       no certificate, no replay)"]
     if let some f := o.out then
       if o.ixosFuel || o.ixosSlab then
@@ -1309,7 +1369,7 @@ def compilePlan (o : Options) (limits : Ix.Kernel.Admission.Limits) : ExceptT Fa
     outputs := outputs.push { path := f, bytes := eb, executable := true }
   let routeName := if isOpt then "cells-opt" else "cells"
   let kindTag := if o.stdin then " stdin" else ""
-  let mut stdout : Array String := #[]
+  let mut stdout : Array String := unsafeBanner
   if let some cl := claim? then stdout := stdout.push (claimLine cl)
   if let some abi := abi? then stdout := stdout ++ abiLines abi
   let certLine :=

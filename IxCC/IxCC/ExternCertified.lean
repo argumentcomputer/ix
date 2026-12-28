@@ -273,9 +273,12 @@ def buildExternTableFromArtifacts (env : Environment)
     }
   return tbl
 
-/-- Decode raw `.ixffi` file bytes into a validated `X86.ExternEntry` (checking canonical
-wire format, `B2M16(codeBytes) == codeHash64`, non-header-only `F9 00`/`F9 02` envelope,
-and `ExternBlob.wellFormed`). -/
+/-- Decode raw `.ixffi` file bytes into a structurally validated `X86.ExternEntry` (checking
+canonical wire format, `B2M16(codeBytes) == codeHash64`, non-header-only `F9 00`/`F9 02`
+envelope framing, and `ExternBlob.wellFormed`).
+**SECURITY:** Does NOT verify the cryptographic Pure-`v7` STARK proof or VK pin (verify
+arbitrary external `.ixffi` STARK proofs via `IxCCArgument.AccFfi.verifyAccFfiProduction`).
+Defaults `declNames := []` so external blobs bind only by content-addressed `specConstAddr`. -/
 def loadIxffiEntry (rawBytes : ByteArray) (declNames : List String := [])
     (adapterTag : String := "direct") : Except String X86.ExternEntry := do
   let art ← X86.decodeAccFfiArtifact rawBytes

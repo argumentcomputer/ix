@@ -65,7 +65,12 @@ open IxCC.Crypto.B2M16
 
 private def all16BlobsSafe : Bool :=
   allCertBlobs.length == 16 &&
-  allCertBlobs.all fun b => b.wellFormed && b.hashMatches && checkBlobSafe b
+  blobAddN.abi.ctRequired &&
+  blobSubN.abi.ctRequired &&
+  blobAddMul1Adx.abi.ctRequired &&
+  blobAddMul2Adx.abi.ctRequired &&
+  pinnedCertBlobHashes.all (fun (b, expectedHash) => b.codeHash64 == expectedHash) &&
+  allCertBlobs.all fun b => b.wellFormed && b.hashMatches && checkBlobSafe b && isCertifiedBuiltInBlob b
 
 #guard_msgs in
 #eval show IO Unit from do
@@ -98,10 +103,10 @@ private def mkTestArtifact (sym : String) (code : ByteArray) (retOff : Nat) (abi
   }
 
 private def baseAbi (regArity : UInt8 := 1) (maxStack : UInt64 := 0)
-    (isaMask : UInt64 := isaMaskBase) : ExternAbi :=
+    (isaMask : UInt64 := isaMaskBase) (ctRequired : Bool := false) : ExternAbi :=
   { regArity, argRegMask := ExternAbi.defaultArgRegMask regArity,
     stackParamWords := 0, retRegs := 1, maxStackBytes := maxStack,
-    isaFeatureMask := isaMask, ctRequired := false }
+    isaFeatureMask := isaMask, ctRequired }
 
 -- Valid minimal leaf blob: `xor eax, eax; ret` (`31 C0 C3`)
 private def goodLeafCode : ByteArray := ⟨#[0x31, 0xC0, 0xC3]⟩
@@ -117,57 +122,164 @@ private def badCallCode : ByteArray := ⟨#[0xE8, 0x00, 0x00, 0x00, 0x00, 0xC3]�
 private def badSyscallCode : ByteArray := ⟨#[0x0F, 0x05, 0xC3]⟩
 -- (e) Trailing uninspected gadget byte after `ret`: `xor eax, eax; ret; nop` (`31 C0 C3 90`)
 private def badTrailingCode : ByteArray := ⟨#[0x31, 0xC0, 0xC3, 0x90]⟩
+-- (f) Return-address overwrite: `mov [rsp], rdi; ret` (`48 89 3C 24 C3`)
+private def badWriteRspCode : ByteArray := ⟨#[0x48, 0x89, 0x3C, 0x24, 0xC3]⟩
+-- (g) Stack-alias overwrite: `lea rax, [rsp]; mov [rax], rdi; ret` (`48 8D 04 24 48 89 38 C3`)
+private def badAliasRspCode : ByteArray := ⟨#[0x48, 0x8D, 0x04, 0x24, 0x48, 0x89, 0x38, 0xC3]⟩
+-- (h) Unsaved callee-saved clobber: `mov r15, rdi; ret` (`49 89 FF C3`)
+private def badClobberR15Code : ByteArray := ⟨#[0x49, 0x89, 0xFF, 0xC3]⟩
+-- (i) Mismatched `push rbx; pop r12; ret` (`53 41 5C C3`)
+private def badMismatchPushPopCode : ByteArray := ⟨#[0x53, 0x41, 0x5C, 0xC3]⟩
+-- (j) 6-push swapped-pop (`pop r14; pop r15` instead of `pop r15; pop r14`)
+private def badPush6SwapTail : List UInt8 :=
+  [0x55, 0x41, 0x54, 0x41, 0x55, 0x41, 0x56, 0x41, 0x57,
+   0x49, 0x89, 0xFF, 0x31, 0xC0,
+   0x41, 0x5E, 0x41, 0x5F, 0x41, 0x5D, 0x41, 0x5C, 0x5D, 0x5B, 0xC3]
+-- (k) 6-push exact LIFO (`pop r15; pop r14; pop r13; pop r12; pop rbp; pop rbx; ret`)
+private def goodPush6LifoTail : List UInt8 :=
+  [0x55, 0x41, 0x54, 0x41, 0x55, 0x41, 0x56, 0x41, 0x57,
+   0x49, 0x89, 0xFF, 0x31, 0xC0,
+   0x41, 0x5F, 0x41, 0x5E, 0x41, 0x5D, 0x41, 0x5C, 0x5D, 0x5B, 0xC3]
+-- (l) BMI2 `mulx r10, r11, [rsi]; ret` (`C4 62 A3 F6 16 C3`)
+private def mulxTail : List UInt8 := [0x62, 0xA3, 0xF6, 0x16, 0xC3]
+-- (m) ADX `adcx rax, rcx; ret` (`66 48 0F 38 F6 C1 C3`)
+private def adcxTail : List UInt8 := [0x48, 0x0F, 0x38, 0xF6, 0xC1, 0xC3]
+-- (n) AVX-512F `vpmuludq zmm10, zmm0, zmm1; ret` (`62 E1 FD 48 F4 D1 C3`)
+private def vpmuludqTail : List UInt8 := [0xE1, 0xFD, 0x48, 0xF4, 0xD1, 0xC3]
 
-private def dummyHash64 : List UInt8 := List.replicate 64 0x11
-
-private def mkRawBlob (sym : String) (head : UInt8) (tail : List UInt8) (retOff : Nat)
+private abbrev mkRawBlob (sym : String) (head : UInt8) (tail : List UInt8) (retOff : Nat)
     (abi : ExternAbi) : ExternBlob :=
-  { symbolName := sym, codeHead := head, codeTail := tail, retOffset := retOff, abi,
-    codeHash64 := dummyHash64 }
+  ExternBlob.mkHashed sym head tail retOff abi
+
+private theorem wf_false_of_abi_false {b : ExternBlob} (h : b.abi.wfBool = false) :
+    b.wellFormed = false := by
+  unfold ExternBlob.wellFormed
+  simp [h]
 
 /-- Kernel-checked proof that `checkBlobSafe` accepts valid minimal leaf code (`xor eax, eax; ret`). -/
 theorem goodLeaf_checkBlobSafe :
     checkBlobSafe (mkRawBlob "leaf_zero" 0x31 [0xC0, 0xC3] 2 (baseAbi 1 0)) = true := by
+  rw [checkBlobSafe_eq_of_wf (ExternBlob.mkHashed_wellFormed_of_parts _ _ _ _ _ (by decide +kernel))]
+  decide +kernel
+
+/-- Kernel-checked proof (P2-1): `ExternBlob.wellFormed` rejects non-64-byte `codeHash64`,
+and `wellFormed_false_of_not_hashMatches` rejects any hash mismatch. -/
+theorem badHashLen_wellFormed_rejected :
+    ({ symbolName := "bad_hash", codeHead := 0x31, codeTail := [0xC0, 0xC3], retOffset := 2,
+       abi := baseAbi 1 0, codeHash64 := List.replicate 63 0x11 } : ExternBlob).wellFormed = false := by
   decide +kernel
 
 /-- Kernel-checked proof that `checkBlobSafe` rejects `push rdi; pop rsp; ret` stack pivots. -/
 theorem badPopRsp_rejected :
-    checkBlobSafe (mkRawBlob "bad_pop_rsp" 0x57 [0x5C, 0xC3] 2 (baseAbi 1 8)) = false := by
-  decide +kernel
+    checkBlobSafe (mkRawBlob "bad_pop_rsp" 0x57 [0x5C, 0xC3] 2 (baseAbi 1 8)) = false :=
+  checkBlobSafe_false_of_body_false (by decide +kernel)
 
 /-- Kernel-checked proof that `checkBlobSafe` rejects unaligned `sub rsp, 1; add rsp, 1; ret`. -/
 theorem badSubRsp1_rejected :
     checkBlobSafe (mkRawBlob "bad_sub_rsp" 0x48 [0x83, 0xEC, 0x01, 0x48, 0x83, 0xC4, 0x01, 0xC3] 8
-      (baseAbi 1 0)) = false := by
-  decide +kernel
+      (baseAbi 1 0)) = false :=
+  checkBlobSafe_false_of_body_false (by decide +kernel)
 
 /-- Kernel-checked proof that `checkBlobSafe` rejects `call rel32`. -/
 theorem badCall_rejected :
-    checkBlobSafe (mkRawBlob "bad_call" 0xE8 [0x00, 0x00, 0x00, 0x00, 0xC3] 5 (baseAbi 1 0)) = false := by
-  decide +kernel
+    checkBlobSafe (mkRawBlob "bad_call" 0xE8 [0x00, 0x00, 0x00, 0x00, 0xC3] 5 (baseAbi 1 0)) = false :=
+  checkBlobSafe_false_of_body_false (by decide +kernel)
 
 /-- Kernel-checked proof that `checkBlobSafe` rejects `syscall`. -/
 theorem badSyscall_rejected :
-    checkBlobSafe (mkRawBlob "bad_syscall" 0x0F [0x05, 0xC3] 2 (baseAbi 1 0)) = false := by
-  decide +kernel
+    checkBlobSafe (mkRawBlob "bad_syscall" 0x0F [0x05, 0xC3] 2 (baseAbi 1 0)) = false :=
+  checkBlobSafe_false_of_body_false (by decide +kernel)
 
 /-- Kernel-checked proof that `checkBlobSafe` rejects trailing bytes after `ret`. -/
 theorem badTrailing_rejected :
-    checkBlobSafe (mkRawBlob "bad_trail" 0x31 [0xC0, 0xC3, 0x90] 2 (baseAbi 1 0)) = false := by
-  decide +kernel
+    checkBlobSafe (mkRawBlob "bad_trail" 0x31 [0xC0, 0xC3, 0x90] 2 (baseAbi 1 0)) = false :=
+  checkBlobSafe_false_of_body_false (by decide +kernel)
 
 /-- Kernel-checked proof that `checkBlobSafe` rejects inconsistent `regArity` / `argRegMask`. -/
 theorem badArgMask_rejected :
     checkBlobSafe (mkRawBlob "bad_mask" 0x31 [0xC0, 0xC3] 2
       { regArity := 2, argRegMask := 0x3F, stackParamWords := 0, retRegs := 1,
-        maxStackBytes := 0, isaFeatureMask := isaMaskBase, ctRequired := false }) = false := by
-  decide +kernel
+        maxStackBytes := 0, isaFeatureMask := isaMaskBase, ctRequired := false }) = false :=
+  checkBlobSafe_false_of_not_wf (wf_false_of_abi_false (by decide +kernel))
 
 /-- Kernel-checked proof that `checkBlobSafe` rejects `stackParamWords > 16`. -/
 theorem badStackWords_rejected :
     checkBlobSafe (mkRawBlob "bad_spw" 0x31 [0xC0, 0xC3] 2
       { regArity := 1, argRegMask := 0x01, stackParamWords := 17, retRegs := 1,
-        maxStackBytes := 0, isaFeatureMask := isaMaskBase, ctRequired := false }) = false := by
+        maxStackBytes := 0, isaFeatureMask := isaMaskBase, ctRequired := false }) = false :=
+  checkBlobSafe_false_of_not_wf (wf_false_of_abi_false (by decide +kernel))
+
+/-- Kernel-checked proof (P1-1): per-instruction ISA gating rejects `mulx` (BMI2), `adcx` (ADX),
+and `vpmuludq` (AVX-512F) when `isaFeatureMask = 0`, accepts them when their ISA bits are set,
+and rejects denied FP/MXCSR/x87 control opcodes (`ldmxcsr`, `x87`). -/
+theorem isa_gating_rejected_under_base :
+    checkBlobSafe (mkRawBlob "bad_mulx" 0xC4 mulxTail 5 (baseAbi 2 0 isaMaskBase)) = false ∧
+    checkBlobSafe (mkRawBlob "ok_mulx" 0xC4 mulxTail 5 (baseAbi 2 0 isaMaskBmi2)) = true ∧
+    checkBlobSafe (mkRawBlob "bad_adcx" 0x66 adcxTail 6 (baseAbi 2 0 isaMaskBase)) = false ∧
+    checkBlobSafe (mkRawBlob "ok_adcx" 0x66 adcxTail 6 (baseAbi 2 0 isaMaskAdxBmi2)) = true ∧
+    checkBlobSafe (mkRawBlob "bad_vpmul_base" 0x62 vpmuludqTail 6 (baseAbi 1 0 isaMaskBase)) = false ∧
+    checkBlobSafe (mkRawBlob "bad_vpmul_mod" 0x62 vpmuludqTail 6 (baseAbi 1 0 isaMaskModern)) = false ∧
+    checkBlobSafe (mkRawBlob "ok_vpmul_avx" 0x62 vpmuludqTail 6 (baseAbi 1 0 isaMaskAvx512Ntt)) = true ∧
+    checkBlobSafe (mkRawBlob "bad_ldmxcsr" 0x0F [0xAE, 0x17, 0xC3] 3 (baseAbi 1 0 isaMaskAvx512)) = false ∧
+    checkBlobSafe (mkRawBlob "bad_x87" 0xD9 [0x07, 0xC3] 2 (baseAbi 1 0 isaMaskAvx512)) = false := by
+  refine ⟨checkBlobSafe_false_of_body_false (by decide +kernel), ?_,
+          checkBlobSafe_false_of_body_false (by decide +kernel), ?_,
+          checkBlobSafe_false_of_body_false (by decide +kernel),
+          checkBlobSafe_false_of_body_false (by decide +kernel), ?_,
+          checkBlobSafe_false_of_body_false (by decide +kernel),
+          checkBlobSafe_false_of_body_false (by decide +kernel)⟩
+  · rw [checkBlobSafe_eq_of_wf (ExternBlob.mkHashed_wellFormed_of_parts _ _ _ _ _ (by decide +kernel))]
+    decide +kernel
+  · rw [checkBlobSafe_eq_of_wf (ExternBlob.mkHashed_wellFormed_of_parts _ _ _ _ _ (by decide +kernel))]
+    decide +kernel
+  · rw [checkBlobSafe_eq_of_wf (ExternBlob.mkHashed_wellFormed_of_parts _ _ _ _ _ (by decide +kernel))]
+    decide +kernel
+
+/-- Kernel-checked proof (P1-2a): rejects return-address overwrite `mov [rsp], rdi; ret`,
+`mov [rsp + 8], rax; ret`, and `.rsp` aliasing `lea rax, [rsp]; mov [rax], rdi; ret`. -/
+theorem badWriteRsp_rejected :
+    checkBlobSafe (mkRawBlob "bad_wr_rsp" 0x48 [0x89, 0x3C, 0x24, 0xC3] 4 (baseAbi 1 0)) = false ∧
+    checkBlobSafe (mkRawBlob "bad_wr_rsp8" 0x48 [0x89, 0x44, 0x24, 0x08, 0xC3] 5 (baseAbi 1 0)) = false ∧
+    checkBlobSafe (mkRawBlob "bad_alias_rsp" 0x48 [0x8D, 0x04, 0x24, 0x48, 0x89, 0x38, 0xC3] 7 (baseAbi 1 0)) = false :=
+  ⟨checkBlobSafe_false_of_body_false (by decide +kernel),
+   checkBlobSafe_false_of_body_false (by decide +kernel),
+   checkBlobSafe_false_of_body_false (by decide +kernel)⟩
+
+/-- Kernel-checked proof (P1-2b): rejects unsaved callee-saved register clobbers (`mov r15, rdi`,
+`mov rbx, rdi`), mismatched `push rbx; pop r12`, and swapped 6-push/6-pop epilogue, while
+accepting exact LIFO 6-push/6-pop preserving `r15`. -/
+theorem callee_saved_and_lifo_checked :
+    checkBlobSafe (mkRawBlob "bad_r15" 0x49 [0x89, 0xFF, 0xC3] 3 (baseAbi 1 0)) = false ∧
+    checkBlobSafe (mkRawBlob "bad_rbx" 0x48 [0x89, 0xFB, 0xC3] 3 (baseAbi 1 0)) = false ∧
+    checkBlobSafe (mkRawBlob "bad_mm" 0x53 [0x41, 0x5C, 0xC3] 3 (baseAbi 1 8)) = false ∧
+    checkBlobSafe (mkRawBlob "bad_p6_swap" 0x53 badPush6SwapTail 25 (baseAbi 1 48)) = false ∧
+    checkBlobSafe (mkRawBlob "ok_p6_lifo" 0x53 goodPush6LifoTail 25 (baseAbi 1 48)) = true := by
+  refine ⟨checkBlobSafe_false_of_body_false (by decide +kernel),
+          checkBlobSafe_false_of_body_false (by decide +kernel),
+          checkBlobSafe_false_of_body_false (by decide +kernel),
+          checkBlobSafe_false_of_body_false (by decide +kernel), ?_⟩
+  rw [checkBlobSafe_eq_of_wf (ExternBlob.mkHashed_wellFormed_of_parts _ _ _ _ _ (by decide +kernel))]
+  decide +kernel
+
+/-- Kernel-checked proof (P1-2c): when `ctRequired = true`, rejects `div`, secret-dependent `jz`,
+secret-dependent S-box memory load, and secret-dependent variable shift (`shl rax, cl`). -/
+theorem ct_violations_rejected :
+    checkBlobSafe (mkRawBlob "bad_div" 0x48 [0xF7, 0xF7, 0xC3] 3 (baseAbi 1 0 isaMaskBase true)) = false ∧
+    checkBlobSafe (mkRawBlob "bad_sjcc" 0x48 [0x8B, 0x07, 0x48, 0x85, 0xC0, 0x74, 0x00, 0xC3] 8
+      (baseAbi 1 0 isaMaskBase true)) = false ∧
+    checkBlobSafe (mkRawBlob "bad_sbox" 0x48 [0x8B, 0x07, 0x48, 0x8B, 0x04, 0x06, 0xC3] 7
+      (baseAbi 2 0 isaMaskBase true)) = false ∧
+    checkBlobSafe (mkRawBlob "bad_sshift" 0x48 [0x8B, 0x0F, 0x48, 0xD3, 0xE0, 0xC3] 6
+      (baseAbi 1 0 isaMaskBase true)) = false :=
+  ⟨checkBlobSafe_false_of_body_false (by decide +kernel),
+   checkBlobSafe_false_of_body_false (by decide +kernel),
+   checkBlobSafe_false_of_body_false (by decide +kernel),
+   checkBlobSafe_false_of_body_false (by decide +kernel)⟩
+
+/-- Kernel-checked proof (P0-1): a forged leaf blob (`xor eax, eax; ret`) is NOT recognized
+as a Lean-proved built-in `CertBlobs` entry. -/
+theorem forged_leaf_not_builtin :
+    isCertifiedBuiltInBlob (mkRawBlob "forged_zero" 0x31 [0xC0, 0xC3] 2 (baseAbi 1 0)) = false := by
   decide +kernel
 
 private def checkArtifactAccepted (a : AccFfiArtifact) : Bool :=
@@ -186,10 +298,14 @@ private def externFfiRegressionSuite : Bool :=
   -- 2. Bad magic rejected by wire decoder
   let badMagicBytes := (encodeAccFfiArtifact goodArt).set! 0 0x00
   let rejBadMagic := (decodeAccFfiArtifact badMagicBytes).isOk == false
-  -- 3. Corrupted codeHash64 rejected fail-closed
+  -- 3. Corrupted codeHash64 rejected fail-closed by BOTH `wellFormed` (P2-1) and `toExternBlob`
+  let badHashBlob : ExternBlob :=
+    { symbolName := "leaf_zero", codeHead := 0x31, codeTail := [0xC0, 0xC3], retOffset := 2,
+      abi := baseAbi 1 0, codeHash64 := List.replicate 64 0xFF }
+  let rejBadHashWf := !badHashBlob.wellFormed && !badHashBlob.hashMatches && !checkBlobSafe badHashBlob
   let badHash := mkTestArtifact "leaf_zero" goodLeafCode 2 (baseAbi)
     (overrideHash? := some ⟨Array.replicate 64 0xFF⟩)
-  let rejBadHash := (badHash.toExternBlob).isOk == false
+  let rejBadHash := rejBadHashWf && (badHash.toExternBlob).isOk == false
   -- 4. Header-only (141-byte) STARK envelope rejected fail-closed
   let headerOnly := mkTestArtifact "leaf_zero" goodLeafCode 2 (baseAbi)
     (stark := ⟨#[0xF9, 0x00] ++ Array.replicate 139 0x00⟩)
@@ -204,11 +320,21 @@ private def externFfiRegressionSuite : Bool :=
   let rejCall := !checkArtifactAccepted (mkTestArtifact "bad_call" badCallCode 5 (baseAbi 1 0))
   let rejSyscall := !checkArtifactAccepted (mkTestArtifact "bad_syscall" badSyscallCode 2 (baseAbi 1 0))
   let rejTrailing := !checkArtifactAccepted (mkTestArtifact "bad_trail" badTrailingCode 2 (baseAbi 1 0))
+  let rejWriteRsp := !checkArtifactAccepted (mkTestArtifact "bad_wr_rsp" badWriteRspCode 4 (baseAbi 1 0))
+  let rejAliasRsp := !checkArtifactAccepted (mkTestArtifact "bad_al_rsp" badAliasRspCode 7 (baseAbi 1 0))
+  let rejClobberR15 := !checkArtifactAccepted (mkTestArtifact "bad_r15" badClobberR15Code 3 (baseAbi 1 0))
+  let rejMismatchPP := !checkArtifactAccepted (mkTestArtifact "bad_mm_pp" badMismatchPushPopCode 3 (baseAbi 1 8))
   let badMaskAbi : ExternAbi :=
     { regArity := 2, argRegMask := 0x3F, stackParamWords := 0, retRegs := 1,
       maxStackBytes := 0, isaFeatureMask := isaMaskBase, ctRequired := false }
   let rejBadMask := !checkArtifactAccepted (mkTestArtifact "bad_mask" goodLeafCode 2 badMaskAbi)
-  -- 7. ISA filtering: AVX-512 blob excluded under `isaMaskModern` & `isaMaskBase`, selected under `isaMaskAvx512`
+  -- 7. Forged `.ixffi` (`#[0x31, 0xC0, 0xC3]` + `#[0xF9, 0x02] ++ zeros(140)`) is NOT a built-in CertBlob
+  let forgedStark : ByteArray := ⟨#[0xF9, 0x02] ++ Array.replicate 140 0x00⟩
+  let forgedArt := mkTestArtifact "forged_fn" goodLeafCode 2 (baseAbi 1 0 isaMaskBase) (stark := forgedStark)
+  let rejForgedNotBuiltIn := match forgedArt.toExternBlob with
+    | .ok b => !isCertifiedBuiltInBlob b
+    | .error _ => false
+  -- 8. ISA filtering: AVX-512 blob excluded under `isaMaskModern` & `isaMaskBase`, selected under `isaMaskAvx512`
   let basePick := ixmpBuiltInExternTable.lookup? isaMaskBase none (some "IxMP.Mpn.NttFast.pointwiseMulQLoopU32")
   let modPick := ixmpBuiltInExternTable.lookup? isaMaskModern none (some "IxMP.Mpn.NttFast.pointwiseMulQLoopU32")
   let avxPick := ixmpBuiltInExternTable.lookup? isaMaskAvx512 none (some "IxMP.Mpn.NttFast.pointwiseMulQLoopU32")
@@ -217,7 +343,9 @@ private def externFfiRegressionSuite : Bool :=
     (modPick.map (·.2.blob.symbolName) == some "ixmp_ntt_pointwise_mul_scalar") &&
     (avxPick.map (·.2.blob.symbolName) == some "ixmp_ntt_pointwise_mul_avx512")
   okGood && rejBadMagic && rejBadHash && rejHeaderOnly && rejBadStarkTag &&
-    rejPopRsp && rejSubRsp1 && rejCall && rejSyscall && rejTrailing && rejBadMask && okIsaFilter
+    rejPopRsp && rejSubRsp1 && rejCall && rejSyscall && rejTrailing &&
+    rejWriteRsp && rejAliasRsp && rejClobberR15 && rejMismatchPP && rejBadMask &&
+    rejForgedNotBuiltIn && okIsaFilter
 
 #guard_msgs in
 #eval show IO Unit from do

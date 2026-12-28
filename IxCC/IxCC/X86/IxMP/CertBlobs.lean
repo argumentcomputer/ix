@@ -44,21 +44,16 @@ private def hash_bytes_ixmp_add_n : List UInt8 :=
 ]
 
 /-- Certified `ExternBlob` for `ixmp_add_n` (139 bytes, `retOffset = 138`). -/
-def blobAddN : ExternBlob where
-  symbolName := "ixmp_add_n"
-  codeHead := 0x49
-  codeTail := tail_bytes_ixmp_add_n
-  retOffset := 138
-  abi := {
+def blobAddN : ExternBlob :=
+  ExternBlob.mkHashed "ixmp_add_n" 0x49 tail_bytes_ixmp_add_n 138 {
     regArity := 4
     argRegMask := 0x0F
     stackParamWords := 0
     retRegs := 1
     maxStackBytes := 0
     isaFeatureMask := isaMaskBase
-    ctRequired := false
+    ctRequired := true
   }
-  codeHash64 := hash_bytes_ixmp_add_n
 
 private def tail_bytes_ixmp_sub_n : List UInt8 :=
 [
@@ -82,21 +77,16 @@ private def hash_bytes_ixmp_sub_n : List UInt8 :=
 ]
 
 /-- Certified `ExternBlob` for `ixmp_sub_n` (139 bytes, `retOffset = 138`). -/
-def blobSubN : ExternBlob where
-  symbolName := "ixmp_sub_n"
-  codeHead := 0x49
-  codeTail := tail_bytes_ixmp_sub_n
-  retOffset := 138
-  abi := {
+def blobSubN : ExternBlob :=
+  ExternBlob.mkHashed "ixmp_sub_n" 0x49 tail_bytes_ixmp_sub_n 138 {
     regArity := 4
     argRegMask := 0x0F
     stackParamWords := 0
     retRegs := 1
     maxStackBytes := 0
     isaFeatureMask := isaMaskBase
-    ctRequired := false
+    ctRequired := true
   }
-  codeHash64 := hash_bytes_ixmp_sub_n
 
 private def tail_bytes_ixmp_addmul1_adx : List UInt8 :=
 [
@@ -125,21 +115,16 @@ private def hash_bytes_ixmp_addmul1_adx : List UInt8 :=
 ]
 
 /-- Certified `ExternBlob` for `ixmp_addmul1_adx` (214 bytes, `retOffset = 213`). -/
-def blobAddMul1Adx : ExternBlob where
-  symbolName := "ixmp_addmul1_adx"
-  codeHead := 0x49
-  codeTail := tail_bytes_ixmp_addmul1_adx
-  retOffset := 213
-  abi := {
+def blobAddMul1Adx : ExternBlob :=
+  ExternBlob.mkHashed "ixmp_addmul1_adx" 0x49 tail_bytes_ixmp_addmul1_adx 213 {
     regArity := 4
     argRegMask := 0x0F
     stackParamWords := 0
     retRegs := 1
     maxStackBytes := 0
     isaFeatureMask := isaMaskAdxBmi2
-    ctRequired := false
+    ctRequired := true
   }
-  codeHash64 := hash_bytes_ixmp_addmul1_adx
 
 private def tail_bytes_ixmp_addmul2_adx : List UInt8 :=
 [
@@ -179,21 +164,16 @@ private def hash_bytes_ixmp_addmul2_adx : List UInt8 :=
 ]
 
 /-- Certified `ExternBlob` for `ixmp_addmul2_adx` (387 bytes, `retOffset = 386`). -/
-def blobAddMul2Adx : ExternBlob where
-  symbolName := "ixmp_addmul2_adx"
-  codeHead := 0x53
-  codeTail := tail_bytes_ixmp_addmul2_adx
-  retOffset := 386
-  abi := {
+def blobAddMul2Adx : ExternBlob :=
+  ExternBlob.mkHashed "ixmp_addmul2_adx" 0x53 tail_bytes_ixmp_addmul2_adx 386 {
     regArity := 5
     argRegMask := 0x1F
     stackParamWords := 0
     retRegs := 1
     maxStackBytes := 48
     isaFeatureMask := isaMaskAdxBmi2
-    ctRequired := false
+    ctRequired := true
   }
-  codeHash64 := hash_bytes_ixmp_addmul2_adx
 
 private def tail_bytes_ixmp_ntt_pointwise_mul_scalar : List UInt8 :=
 [
@@ -212,12 +192,8 @@ private def hash_bytes_ixmp_ntt_pointwise_mul_scalar : List UInt8 :=
 ]
 
 /-- Certified `ExternBlob` for `ixmp_ntt_pointwise_mul_scalar` (59 bytes, `retOffset = 58`). -/
-def blobPointwiseMulScalar : ExternBlob where
-  symbolName := "ixmp_ntt_pointwise_mul_scalar"
-  codeHead := 0x49
-  codeTail := tail_bytes_ixmp_ntt_pointwise_mul_scalar
-  retOffset := 58
-  abi := {
+def blobPointwiseMulScalar : ExternBlob :=
+  ExternBlob.mkHashed "ixmp_ntt_pointwise_mul_scalar" 0x49 tail_bytes_ixmp_ntt_pointwise_mul_scalar 58 {
     regArity := 5
     argRegMask := 0x1F
     stackParamWords := 0
@@ -226,7 +202,6 @@ def blobPointwiseMulScalar : ExternBlob where
     isaFeatureMask := isaMaskBmi2
     ctRequired := false
   }
-  codeHash64 := hash_bytes_ixmp_ntt_pointwise_mul_scalar
 
 private def tail_bytes_ixmp_ntt_pointwise_sqr_scalar : List UInt8 :=
 [
@@ -245,12 +220,8 @@ private def hash_bytes_ixmp_ntt_pointwise_sqr_scalar : List UInt8 :=
 ]
 
 /-- Certified `ExternBlob` for `ixmp_ntt_pointwise_sqr_scalar` (55 bytes, `retOffset = 54`). -/
-def blobPointwiseSqrScalar : ExternBlob where
-  symbolName := "ixmp_ntt_pointwise_sqr_scalar"
-  codeHead := 0x49
-  codeTail := tail_bytes_ixmp_ntt_pointwise_sqr_scalar
-  retOffset := 54
-  abi := {
+def blobPointwiseSqrScalar : ExternBlob :=
+  ExternBlob.mkHashed "ixmp_ntt_pointwise_sqr_scalar" 0x49 tail_bytes_ixmp_ntt_pointwise_sqr_scalar 54 {
     regArity := 4
     argRegMask := 0x0F
     stackParamWords := 0
@@ -259,7 +230,6 @@ def blobPointwiseSqrScalar : ExternBlob where
     isaFeatureMask := isaMaskBmi2
     ctRequired := false
   }
-  codeHash64 := hash_bytes_ixmp_ntt_pointwise_sqr_scalar
 
 private def tail_bytes_ixmp_ntt_dif_last2_scalar : List UInt8 :=
 [
@@ -288,12 +258,8 @@ private def hash_bytes_ixmp_ntt_dif_last2_scalar : List UInt8 :=
 ]
 
 /-- Certified `ExternBlob` for `ixmp_ntt_dif_last2_scalar` (213 bytes, `retOffset = 212`). -/
-def blobDifLast2Scalar : ExternBlob where
-  symbolName := "ixmp_ntt_dif_last2_scalar"
-  codeHead := 0x53
-  codeTail := tail_bytes_ixmp_ntt_dif_last2_scalar
-  retOffset := 212
-  abi := {
+def blobDifLast2Scalar : ExternBlob :=
+  ExternBlob.mkHashed "ixmp_ntt_dif_last2_scalar" 0x53 tail_bytes_ixmp_ntt_dif_last2_scalar 212 {
     regArity := 6
     argRegMask := 0x3F
     stackParamWords := 0
@@ -302,7 +268,6 @@ def blobDifLast2Scalar : ExternBlob where
     isaFeatureMask := isaMaskBmi2
     ctRequired := false
   }
-  codeHash64 := hash_bytes_ixmp_ntt_dif_last2_scalar
 
 private def tail_bytes_ixmp_ntt_dit_first2_scalar : List UInt8 :=
 [
@@ -331,12 +296,8 @@ private def hash_bytes_ixmp_ntt_dit_first2_scalar : List UInt8 :=
 ]
 
 /-- Certified `ExternBlob` for `ixmp_ntt_dit_first2_scalar` (213 bytes, `retOffset = 212`). -/
-def blobDitFirst2Scalar : ExternBlob where
-  symbolName := "ixmp_ntt_dit_first2_scalar"
-  codeHead := 0x53
-  codeTail := tail_bytes_ixmp_ntt_dit_first2_scalar
-  retOffset := 212
-  abi := {
+def blobDitFirst2Scalar : ExternBlob :=
+  ExternBlob.mkHashed "ixmp_ntt_dit_first2_scalar" 0x53 tail_bytes_ixmp_ntt_dit_first2_scalar 212 {
     regArity := 6
     argRegMask := 0x3F
     stackParamWords := 0
@@ -345,7 +306,6 @@ def blobDitFirst2Scalar : ExternBlob where
     isaFeatureMask := isaMaskBmi2
     ctRequired := false
   }
-  codeHash64 := hash_bytes_ixmp_ntt_dit_first2_scalar
 
 private def tail_bytes_ixmp_ntt_dif_r4_scalar : List UInt8 :=
 [
@@ -381,12 +341,8 @@ private def hash_bytes_ixmp_ntt_dif_r4_scalar : List UInt8 :=
 ]
 
 /-- Certified `ExternBlob` for `ixmp_ntt_dif_r4_scalar` (331 bytes, `retOffset = 330`). -/
-def blobDifR4Scalar : ExternBlob where
-  symbolName := "ixmp_ntt_dif_r4_scalar"
-  codeHead := 0x53
-  codeTail := tail_bytes_ixmp_ntt_dif_r4_scalar
-  retOffset := 330
-  abi := {
+def blobDifR4Scalar : ExternBlob :=
+  ExternBlob.mkHashed "ixmp_ntt_dif_r4_scalar" 0x53 tail_bytes_ixmp_ntt_dif_r4_scalar 330 {
     regArity := 6
     argRegMask := 0x3F
     stackParamWords := 5
@@ -395,7 +351,6 @@ def blobDifR4Scalar : ExternBlob where
     isaFeatureMask := isaMaskBmi2
     ctRequired := false
   }
-  codeHash64 := hash_bytes_ixmp_ntt_dif_r4_scalar
 
 private def tail_bytes_ixmp_ntt_dit_r4_scalar : List UInt8 :=
 [
@@ -433,12 +388,8 @@ private def hash_bytes_ixmp_ntt_dit_r4_scalar : List UInt8 :=
 ]
 
 /-- Certified `ExternBlob` for `ixmp_ntt_dit_r4_scalar` (369 bytes, `retOffset = 368`). -/
-def blobDitR4Scalar : ExternBlob where
-  symbolName := "ixmp_ntt_dit_r4_scalar"
-  codeHead := 0x53
-  codeTail := tail_bytes_ixmp_ntt_dit_r4_scalar
-  retOffset := 368
-  abi := {
+def blobDitR4Scalar : ExternBlob :=
+  ExternBlob.mkHashed "ixmp_ntt_dit_r4_scalar" 0x53 tail_bytes_ixmp_ntt_dit_r4_scalar 368 {
     regArity := 6
     argRegMask := 0x3F
     stackParamWords := 6
@@ -447,7 +398,6 @@ def blobDitR4Scalar : ExternBlob where
     isaFeatureMask := isaMaskBmi2
     ctRequired := false
   }
-  codeHash64 := hash_bytes_ixmp_ntt_dit_r4_scalar
 
 private def tail_bytes_ixmp_ntt_pointwise_mul_avx512 : List UInt8 :=
 [
@@ -484,12 +434,8 @@ private def hash_bytes_ixmp_ntt_pointwise_mul_avx512 : List UInt8 :=
 ]
 
 /-- Certified `ExternBlob` for `ixmp_ntt_pointwise_mul_avx512` (340 bytes, `retOffset = 339`). -/
-def blobPointwiseMulAvx512 : ExternBlob where
-  symbolName := "ixmp_ntt_pointwise_mul_avx512"
-  codeHead := 0x49
-  codeTail := tail_bytes_ixmp_ntt_pointwise_mul_avx512
-  retOffset := 339
-  abi := {
+def blobPointwiseMulAvx512 : ExternBlob :=
+  ExternBlob.mkHashed "ixmp_ntt_pointwise_mul_avx512" 0x49 tail_bytes_ixmp_ntt_pointwise_mul_avx512 339 {
     regArity := 5
     argRegMask := 0x1F
     stackParamWords := 0
@@ -498,7 +444,6 @@ def blobPointwiseMulAvx512 : ExternBlob where
     isaFeatureMask := isaMaskAvx512Ntt
     ctRequired := false
   }
-  codeHash64 := hash_bytes_ixmp_ntt_pointwise_mul_avx512
 
 private def tail_bytes_ixmp_ntt_pointwise_sqr_avx512 : List UInt8 :=
 [
@@ -534,12 +479,8 @@ private def hash_bytes_ixmp_ntt_pointwise_sqr_avx512 : List UInt8 :=
 ]
 
 /-- Certified `ExternBlob` for `ixmp_ntt_pointwise_sqr_avx512` (326 bytes, `retOffset = 325`). -/
-def blobPointwiseSqrAvx512 : ExternBlob where
-  symbolName := "ixmp_ntt_pointwise_sqr_avx512"
-  codeHead := 0x49
-  codeTail := tail_bytes_ixmp_ntt_pointwise_sqr_avx512
-  retOffset := 325
-  abi := {
+def blobPointwiseSqrAvx512 : ExternBlob :=
+  ExternBlob.mkHashed "ixmp_ntt_pointwise_sqr_avx512" 0x49 tail_bytes_ixmp_ntt_pointwise_sqr_avx512 325 {
     regArity := 4
     argRegMask := 0x0F
     stackParamWords := 0
@@ -548,7 +489,6 @@ def blobPointwiseSqrAvx512 : ExternBlob where
     isaFeatureMask := isaMaskAvx512Ntt
     ctRequired := false
   }
-  codeHash64 := hash_bytes_ixmp_ntt_pointwise_sqr_avx512
 
 private def tail_bytes_ixmp_ntt_dif_last2_avx512 : List UInt8 :=
 [
@@ -608,12 +548,8 @@ private def hash_bytes_ixmp_ntt_dif_last2_avx512 : List UInt8 :=
 ]
 
 /-- Certified `ExternBlob` for `ixmp_ntt_dif_last2_avx512` (716 bytes, `retOffset = 715`). -/
-def blobDifLast2Avx512 : ExternBlob where
-  symbolName := "ixmp_ntt_dif_last2_avx512"
-  codeHead := 0x53
-  codeTail := tail_bytes_ixmp_ntt_dif_last2_avx512
-  retOffset := 715
-  abi := {
+def blobDifLast2Avx512 : ExternBlob :=
+  ExternBlob.mkHashed "ixmp_ntt_dif_last2_avx512" 0x53 tail_bytes_ixmp_ntt_dif_last2_avx512 715 {
     regArity := 6
     argRegMask := 0x3F
     stackParamWords := 0
@@ -622,7 +558,6 @@ def blobDifLast2Avx512 : ExternBlob where
     isaFeatureMask := isaMaskAvx512Ntt
     ctRequired := false
   }
-  codeHash64 := hash_bytes_ixmp_ntt_dif_last2_avx512
 
 private def tail_bytes_ixmp_ntt_dit_first2_avx512 : List UInt8 :=
 [
@@ -682,12 +617,8 @@ private def hash_bytes_ixmp_ntt_dit_first2_avx512 : List UInt8 :=
 ]
 
 /-- Certified `ExternBlob` for `ixmp_ntt_dit_first2_avx512` (716 bytes, `retOffset = 715`). -/
-def blobDitFirst2Avx512 : ExternBlob where
-  symbolName := "ixmp_ntt_dit_first2_avx512"
-  codeHead := 0x53
-  codeTail := tail_bytes_ixmp_ntt_dit_first2_avx512
-  retOffset := 715
-  abi := {
+def blobDitFirst2Avx512 : ExternBlob :=
+  ExternBlob.mkHashed "ixmp_ntt_dit_first2_avx512" 0x53 tail_bytes_ixmp_ntt_dit_first2_avx512 715 {
     regArity := 6
     argRegMask := 0x3F
     stackParamWords := 0
@@ -696,7 +627,6 @@ def blobDitFirst2Avx512 : ExternBlob where
     isaFeatureMask := isaMaskAvx512Ntt
     ctRequired := false
   }
-  codeHash64 := hash_bytes_ixmp_ntt_dit_first2_avx512
 
 private def tail_bytes_ixmp_ntt_dif_r4_avx512_lo : List UInt8 :=
 [
@@ -797,12 +727,9 @@ private def hash_bytes_ixmp_ntt_dif_r4_avx512 : List UInt8 :=
 ]
 
 /-- Certified `ExternBlob` for `ixmp_ntt_dif_r4_avx512` (1309 bytes, `retOffset = 1308`). -/
-def blobDifR4Avx512 : ExternBlob where
-  symbolName := "ixmp_ntt_dif_r4_avx512"
-  codeHead := 0x53
-  codeTail := tail_bytes_ixmp_ntt_dif_r4_avx512_lo ++ tail_bytes_ixmp_ntt_dif_r4_avx512_hi
-  retOffset := 1308
-  abi := {
+def blobDifR4Avx512 : ExternBlob :=
+  ExternBlob.mkHashed "ixmp_ntt_dif_r4_avx512" 0x53
+    (tail_bytes_ixmp_ntt_dif_r4_avx512_lo ++ tail_bytes_ixmp_ntt_dif_r4_avx512_hi) 1308 {
     regArity := 6
     argRegMask := 0x3F
     stackParamWords := 5
@@ -811,7 +738,6 @@ def blobDifR4Avx512 : ExternBlob where
     isaFeatureMask := isaMaskAvx512Ntt
     ctRequired := false
   }
-  codeHash64 := hash_bytes_ixmp_ntt_dif_r4_avx512
 
 private def tail_bytes_ixmp_ntt_dit_r4_avx512_lo : List UInt8 :=
 [
@@ -916,12 +842,9 @@ private def hash_bytes_ixmp_ntt_dit_r4_avx512 : List UInt8 :=
 ]
 
 /-- Certified `ExternBlob` for `ixmp_ntt_dit_r4_avx512` (1371 bytes, `retOffset = 1370`). -/
-def blobDitR4Avx512 : ExternBlob where
-  symbolName := "ixmp_ntt_dit_r4_avx512"
-  codeHead := 0x53
-  codeTail := tail_bytes_ixmp_ntt_dit_r4_avx512_lo ++ tail_bytes_ixmp_ntt_dit_r4_avx512_hi
-  retOffset := 1370
-  abi := {
+def blobDitR4Avx512 : ExternBlob :=
+  ExternBlob.mkHashed "ixmp_ntt_dit_r4_avx512" 0x53
+    (tail_bytes_ixmp_ntt_dit_r4_avx512_lo ++ tail_bytes_ixmp_ntt_dit_r4_avx512_hi) 1370 {
     regArity := 6
     argRegMask := 0x3F
     stackParamWords := 6
@@ -930,26 +853,61 @@ def blobDitR4Avx512 : ExternBlob where
     isaFeatureMask := isaMaskAvx512Ntt
     ctRequired := false
   }
-  codeHash64 := hash_bytes_ixmp_ntt_dit_r4_avx512
 
-/-! ## Kernel-Checked Well-Formedness Proofs -/
+/-! ## Kernel-Checked Well-Formedness Proofs (Including `B2M16` `hashMatches`) -/
 
-theorem blobAddN_wf : blobAddN.wellFormed = true := by decide +kernel
-theorem blobSubN_wf : blobSubN.wellFormed = true := by decide +kernel
-theorem blobAddMul1Adx_wf : blobAddMul1Adx.wellFormed = true := by decide +kernel
-theorem blobAddMul2Adx_wf : blobAddMul2Adx.wellFormed = true := by decide +kernel
-theorem blobPointwiseMulScalar_wf : blobPointwiseMulScalar.wellFormed = true := by decide +kernel
-theorem blobPointwiseSqrScalar_wf : blobPointwiseSqrScalar.wellFormed = true := by decide +kernel
-theorem blobDifLast2Scalar_wf : blobDifLast2Scalar.wellFormed = true := by decide +kernel
-theorem blobDitFirst2Scalar_wf : blobDitFirst2Scalar.wellFormed = true := by decide +kernel
-theorem blobDifR4Scalar_wf : blobDifR4Scalar.wellFormed = true := by decide +kernel
-theorem blobDitR4Scalar_wf : blobDitR4Scalar.wellFormed = true := by decide +kernel
-theorem blobPointwiseMulAvx512_wf : blobPointwiseMulAvx512.wellFormed = true := by decide +kernel
-theorem blobPointwiseSqrAvx512_wf : blobPointwiseSqrAvx512.wellFormed = true := by decide +kernel
-theorem blobDifLast2Avx512_wf : blobDifLast2Avx512.wellFormed = true := by decide +kernel
-theorem blobDitFirst2Avx512_wf : blobDitFirst2Avx512.wellFormed = true := by decide +kernel
-theorem blobDifR4Avx512_wf : blobDifR4Avx512.wellFormed = true := by decide +kernel
-theorem blobDitR4Avx512_wf : blobDitR4Avx512.wellFormed = true := by decide +kernel
+theorem blobAddN_wf : blobAddN.wellFormed = true :=
+  ExternBlob.mkHashed_wellFormed_of_parts _ _ _ _ _ (by decide +kernel)
+theorem blobSubN_wf : blobSubN.wellFormed = true :=
+  ExternBlob.mkHashed_wellFormed_of_parts _ _ _ _ _ (by decide +kernel)
+theorem blobAddMul1Adx_wf : blobAddMul1Adx.wellFormed = true :=
+  ExternBlob.mkHashed_wellFormed_of_parts _ _ _ _ _ (by decide +kernel)
+theorem blobAddMul2Adx_wf : blobAddMul2Adx.wellFormed = true :=
+  ExternBlob.mkHashed_wellFormed_of_parts _ _ _ _ _ (by decide +kernel)
+theorem blobPointwiseMulScalar_wf : blobPointwiseMulScalar.wellFormed = true :=
+  ExternBlob.mkHashed_wellFormed_of_parts _ _ _ _ _ (by decide +kernel)
+theorem blobPointwiseSqrScalar_wf : blobPointwiseSqrScalar.wellFormed = true :=
+  ExternBlob.mkHashed_wellFormed_of_parts _ _ _ _ _ (by decide +kernel)
+theorem blobDifLast2Scalar_wf : blobDifLast2Scalar.wellFormed = true :=
+  ExternBlob.mkHashed_wellFormed_of_parts _ _ _ _ _ (by decide +kernel)
+theorem blobDitFirst2Scalar_wf : blobDitFirst2Scalar.wellFormed = true :=
+  ExternBlob.mkHashed_wellFormed_of_parts _ _ _ _ _ (by decide +kernel)
+theorem blobDifR4Scalar_wf : blobDifR4Scalar.wellFormed = true :=
+  ExternBlob.mkHashed_wellFormed_of_parts _ _ _ _ _ (by decide +kernel)
+theorem blobDitR4Scalar_wf : blobDitR4Scalar.wellFormed = true :=
+  ExternBlob.mkHashed_wellFormed_of_parts _ _ _ _ _ (by decide +kernel)
+theorem blobPointwiseMulAvx512_wf : blobPointwiseMulAvx512.wellFormed = true :=
+  ExternBlob.mkHashed_wellFormed_of_parts _ _ _ _ _ (by decide +kernel)
+theorem blobPointwiseSqrAvx512_wf : blobPointwiseSqrAvx512.wellFormed = true :=
+  ExternBlob.mkHashed_wellFormed_of_parts _ _ _ _ _ (by decide +kernel)
+theorem blobDifLast2Avx512_wf : blobDifLast2Avx512.wellFormed = true :=
+  ExternBlob.mkHashed_wellFormed_of_parts _ _ _ _ _ (by decide +kernel)
+theorem blobDitFirst2Avx512_wf : blobDitFirst2Avx512.wellFormed = true :=
+  ExternBlob.mkHashed_wellFormed_of_parts _ _ _ _ _ (by decide +kernel)
+theorem blobDifR4Avx512_wf : blobDifR4Avx512.wellFormed = true :=
+  ExternBlob.mkHashed_wellFormed_of_parts _ _ _ _ _ (by decide +kernel)
+theorem blobDitR4Avx512_wf : blobDitR4Avx512.wellFormed = true :=
+  ExternBlob.mkHashed_wellFormed_of_parts _ _ _ _ _ (by decide +kernel)
+
+/-- Pinned 64-byte `B2M16` digests for cross-checking all 16 `CertBlobs` at test/runtime. -/
+def pinnedCertBlobHashes : List (ExternBlob × List UInt8) := [
+  (blobAddN, hash_bytes_ixmp_add_n),
+  (blobSubN, hash_bytes_ixmp_sub_n),
+  (blobAddMul1Adx, hash_bytes_ixmp_addmul1_adx),
+  (blobAddMul2Adx, hash_bytes_ixmp_addmul2_adx),
+  (blobPointwiseMulScalar, hash_bytes_ixmp_ntt_pointwise_mul_scalar),
+  (blobPointwiseSqrScalar, hash_bytes_ixmp_ntt_pointwise_sqr_scalar),
+  (blobDifLast2Scalar, hash_bytes_ixmp_ntt_dif_last2_scalar),
+  (blobDitFirst2Scalar, hash_bytes_ixmp_ntt_dit_first2_scalar),
+  (blobDifR4Scalar, hash_bytes_ixmp_ntt_dif_r4_scalar),
+  (blobDitR4Scalar, hash_bytes_ixmp_ntt_dit_r4_scalar),
+  (blobPointwiseMulAvx512, hash_bytes_ixmp_ntt_pointwise_mul_avx512),
+  (blobPointwiseSqrAvx512, hash_bytes_ixmp_ntt_pointwise_sqr_avx512),
+  (blobDifLast2Avx512, hash_bytes_ixmp_ntt_dif_last2_avx512),
+  (blobDitFirst2Avx512, hash_bytes_ixmp_ntt_dit_first2_avx512),
+  (blobDifR4Avx512, hash_bytes_ixmp_ntt_dif_r4_avx512),
+  (blobDitR4Avx512, hash_bytes_ixmp_ntt_dit_r4_avx512)
+]
 
 /-! ## Registry & Built-In Certified `IxMP` `ExternTable` -/
 
@@ -991,5 +949,24 @@ def ixmpBuiltInExternTable : ExternTable := ⟨#[
   { blob := blobDifR4Avx512, declNames := ["IxMP.Mpn.NttFast.difFwdR4InnerU32", "IxMP.Mpn.NttFast.difFwdR4Inner"], adapterTag := "dif_r4" },
   { blob := blobDitR4Avx512, declNames := ["IxMP.Mpn.NttFast.ditInvR4InnerU32", "IxMP.Mpn.NttFast.ditInvR4Inner"], adapterTag := "dit_r4" }
 ]⟩
+
+/-- Find the Lean-proved built-in `IxMP` `ExternEntry` whose `(codeBytes, retOffset, abi, codeHash64)`
+matches `blob` byte-for-byte. -/
+def findCertifiedBuiltInEntry? (blob : ExternBlob) : Option ExternEntry :=
+  ixmpBuiltInExternTable.entries.find? fun e => e.blob.matchesCodeAndAbi blob
+
+/-- True iff `blob` matches one of the 16 Lean-proved built-in `CertBlobs` byte-for-byte
+on `(codeBytes, retOffset, abi, codeHash64)`. -/
+def isCertifiedBuiltInBlob (blob : ExternBlob) : Bool :=
+  (findCertifiedBuiltInEntry? blob).isSome
+
+/-- True iff `e` is an exact entry of `ixmpBuiltInExternTable` (one of the 16 Lean-proved
+built-in `CertBlobs` with its verified adapter and declaration bindings). -/
+def isCertifiedBuiltInEntry (e : ExternEntry) : Bool :=
+  ixmpBuiltInExternTable.entries.contains e
+
+/-- True iff every entry in `tbl` is one of the 16 Lean-proved built-in `CertBlobs` entries. -/
+def isCertifiedBuiltInTable (tbl : ExternTable) : Bool :=
+  tbl.entries.all isCertifiedBuiltInEntry
 
 end IxCC.X86.IxMP.CertBlobs

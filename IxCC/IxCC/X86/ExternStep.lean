@@ -1,4 +1,6 @@
 import IxCC.X86.StreamEffects
+import IxCC.X86.Fp.Decode
+import IxCC.X86.Ct.Check
 
 /-!
 # Position-Independent, Flag-Monotone Byte-Step Simulation (`IxCC.X86.ExternStep`)
@@ -1303,11 +1305,548 @@ private def collectDecodedEntries (bytes : ByteArray) (retOff : Nat) :
             if len == 0 || retOff < off + len then none
             else collectDecodedEntries bytes retOff fuel (off + len) (off :: acc)
 
-/-- Pure, fail-closed static CFG & `rsp`-depth safety checker for an arbitrary
-`ExternBlob` (invoked by `ixcc --extern-ffi` and `Xv.ExternLower` before admitting any
-external blob, with zero Stage-1 proof dependencies). -/
-def checkBlobSafe (blob : ExternBlob) : Bool :=
-  blob.wellFormed &&
+/-! ### Hardened Per-Instruction ISA, FP/Control, `[rsp]`, Callee-Saved LIFO, and CT Verification -/
+
+/-- True iff `o` is a canonical multi-byte alignment NOP row (`66 90`, `0F 1F /0`, `66 0F 1F /0`). -/
+def isCanonicalNop (o : Op) : Bool :=
+  o == Op.nop2 || o == Op.nopM32 || o == Op.nopM16
+
+/-- True iff `r` is one of the six System V AMD64 callee-saved GPRs (`rbx`, `rbp`, `r12`..`r15`). -/
+def isCalleeSaved (r : GPR) : Bool :=
+  match r with
+  | .rbx | .rbp | .r12 | .r13 | .r14 | .r15 => true
+  | _ => false
+
+/-- True iff `mask` authorizes all required ISA feature bits of a core `Avx512Instr`. -/
+def avx512CoreIsaAllowed (mask : UInt64) : Avx512Instr → Bool
+  | .vzeroupper =>
+      (mask &&& (isaTierBit64 .avx2 ||| isaTierBit64 .avx512f)) != 0
+  | .vpaddb .. | .vpsubb .. | .vpshufb ..
+  | .vpbroadcastbRR .. | .vpbroadcastbMem .. =>
+      isaTierAllowed mask .avx512bw
+  | .vpmullq .. =>
+      isaTierAllowed mask .avx512dq
+  | .vpermb .. =>
+      isaTierAllowed mask .avx512vbmi
+  | .vaesenc .. =>
+      isaTierAllowed mask .vaes && isaTierAllowed mask .avx512f
+  | .vpclmulqdq .. =>
+      isaTierAllowed mask .vpclmulqdq && isaTierAllowed mask .avx512f
+  | .vmovdqu64RR .. | .vmovdqu64Load .. | .vmovdqu64Store ..
+  | .vmovdqa64RR .. | .vmovdqa64Load .. | .vmovdqa64Store ..
+  | .vpaddq .. | .vpsubq .. | .vpaddd .. | .vpsubd ..
+  | .vpxorq .. | .vpandq .. | .vporq ..
+  | .vpsllqImm .. | .vpsrlqImm .. | .vprorqImm .. | .vpslldImm .. | .vpsrldImm ..
+  | .vpbroadcastqRR .. | .vpbroadcastqMem .. | .vpbroadcastdRR .. | .vpbroadcastdMem .. =>
+      isaTierAllowed mask .avx512f
+
+/-- True iff `mask` authorizes all required ISA feature bits of an extended `Avx512ExtInstr`. -/
+def avx512ExtIsaAllowed (mask : UInt64) : Avx512ExtInstr → Bool
+  | .vinserti64x2Mem .. =>
+      isaTierAllowed mask .avx512dq
+  | .vpmuludq .. | .vpminuq .. | .vpermt2q .. | .vpbroadcastqGPR ..
+  | .vpunpcklqdq .. | .vpunpckhqdq .. | .vshufi64x2 .. =>
+      isaTierAllowed mask .avx512f
+
+/-- True iff `mask` authorizes a decoded AVX-512 instruction (`core` or `ext`). -/
+def avx512IsaAllowed (mask : UInt64) : ByteEval.DecodedAvx512 → Bool
+  | .core i _ => avx512CoreIsaAllowed mask i
+  | .ext i _ => avx512ExtIsaAllowed mask i
+
+/-- True iff memory address `addr` references `.rsp` as base or index register. -/
+def memUsesRsp (addr : MemAddr) : Bool :=
+  addr.base == some .rsp ||
+  match addr.index with
+  | some idx => idx.gpr == .rsp
+  | none => false
+
+/-- True iff argument `a` references `.rsp` directly or via a memory address. -/
+def argUsesRsp : Arg → Bool
+  | .reg .rsp => true
+  | .mem addr => memUsesRsp addr
+  | _ => false
+
+/-- True iff scalar instruction `(o, args)` touches `.rsp` or `[rsp + disp]` outside
+balanced `push r`/`pop r` (`r ≠ rsp`). Blocks `mov [rsp], rdi`, `mov [rsp + disp], ...`,
+`lea rax, [rsp]`, `mov rax, rsp`, `push rsp`, `pop rsp`, and unmodeled stack ops. -/
+def opUsesRspOutsidePushPop (o : Op) (args : List Arg) : Bool :=
+  match o.mn, args with
+  | .push, [.reg r] => r == .rsp
+  | .pop, [.reg r] => r == .rsp
+  | _, _ =>
+      args.any argUsesRsp ||
+      (desc o).implicit.any (fun imp => imp.reg == .rsp) ||
+      (desc o).stack != .none
+
+/-- True iff a decoded AVX-512 instruction reads/writes memory through `.rsp` or broadcasts `.rsp`. -/
+def avx512UsesRsp (d : ByteEval.DecodedAvx512) : Bool :=
+  match d with
+  | .core (.vmovdqu64Load _ addr) _ | .core (.vmovdqu64Store addr _) _
+  | .core (.vmovdqa64Load _ addr) _ | .core (.vmovdqa64Store addr _) _
+  | .core (.vpbroadcastqMem _ addr) _ | .core (.vpbroadcastdMem _ addr) _
+  | .core (.vpbroadcastbMem _ addr) _ => memUsesRsp addr
+  | .ext (.vinserti64x2Mem _ _ addr _) _ => memUsesRsp addr
+  | .ext (.vpbroadcastqGPR _ src) _ => src == .rsp
+  | _ => false
+
+/-- GPRs written via explicit `.write`/`.readWrite` slots. -/
+def slotWrittenGprs : List Slot → List Arg → List GPR
+  | [], _ => []
+  | _, [] => []
+  | s :: ss, a :: rest =>
+      let here := match s.role, a with
+        | .write, .reg r | .readWrite, .reg r => [r]
+        | _, _ => []
+      here ++ slotWrittenGprs ss rest
+
+/-- All GPRs written (explicitly or implicitly) by scalar instruction `(o, args)`. -/
+def opWrittenGprs (o : Op) (args : List Arg) : List GPR :=
+  slotWrittenGprs (desc o).slots args ++
+  ((desc o).implicit.filter (·.role.writes)).map (·.reg)
+
+/-- Decoded instruction payload for hardened CFG, callee-saved, and CT passes. -/
+inductive BlobInsn where
+  | scalar (o : Op) (args : List Arg)
+  | avx512 (d : ByteEval.DecodedAvx512)
+
+/-- One decoded node in a blob's CFG (`0 .. n-1`, with `n` representing `retOffset`). -/
+structure BlobNode where
+  offset : Nat
+  len : Nat
+  succs : List Nat
+  insn : BlobInsn
+
+private def findNodeIdx (offsArr : Array Nat) (retOff : Nat) (tgt : Nat) : Option Nat :=
+  if tgt == retOff then some offsArr.size
+  else
+    let rec go : Nat → Nat → Option Nat
+      | 0, _ => none
+      | rem + 1, i =>
+          match offsArr[i]? with
+          | none => none
+          | some o => if o == tgt then some i else go rem (i + 1)
+    go offsArr.size 0
+
+private def resolveSuccIdxs (offsArr : Array Nat) (retOff : Nat) : List Nat → Option (List Nat)
+  | [] => some []
+  | t :: ts => do
+      let idx ← findNodeIdx offsArr retOff t
+      let rest ← resolveSuccIdxs offsArr retOff ts
+      pure (idx :: rest)
+
+/-- Decode one offset with full P1-1 / P1-2(a) static gating:
+- denies x87/AMX/MXCSR control opcodes (`Fp.isDeniedControlAt`),
+- enforces per-instruction ISA feature mask (`isaTierAllowed` / `avx512IsaAllowed`),
+- bans indirect `jmp`/`jcc` (allowing only immediate `jmp`/`jcc` and canonical NOPs),
+- bans ALL memory writes/reads/aliasing through `.rsp` outside `push r`/`pop r` (`r ≠ rsp`),
+- bans non-callee-saved `push`/`pop`. -/
+private def decodeHardenedNode (bytes : ByteArray) (isaMask : UInt64) (retOff : Nat)
+    (offsArr : Array Nat) (off : Nat) : Option BlobNode :=
+  match Decode.decodeAt bytes off with
+  | some ⟨.op o args, len⟩ =>
+      if !isNonCallRet o || len == 0 || off + len > retOff then none
+      else if (desc o).vecSem.isNone && !((desc o).slots.all fun s => !s.vec) then none
+      else if (Fp.isDeniedControlAt (bytes.extract off (off + len)).data.toList).isSome then none
+      else if !isaTierAllowed isaMask o.isaTier then none
+      else if opUsesRspOutsidePushPop o args then none
+      else
+        let nexts? : Option (List Nat) :=
+          match o.mn, args with
+          | .push, [.reg r] =>
+              if isCalleeSaved r then some [off + len] else none
+          | .pop, [.reg r] =>
+              if isCalleeSaved r then some [off + len] else none
+          | .push, _ | .pop, _ => none
+          | .jmp, [.imm d] =>
+              some [((UInt64.ofNat off + UInt64.ofNat len) + d).toNat]
+          | .jmp, _ =>
+              if isCanonicalNop o then some [off + len] else none
+          | .jcc _, [.imm d] =>
+              some [off + len, ((UInt64.ofNat off + UInt64.ofNat len) + d).toNat]
+          | .jcc _, _ => none
+          | _, _ =>
+              if opWritesRsp o args then none else some [off + len]
+        match nexts? with
+        | none => none
+        | some nexts =>
+            match resolveSuccIdxs offsArr retOff nexts with
+            | none => none
+            | some succs => some { offset := off, len, succs, insn := .scalar o args }
+  | none =>
+      match ByteEval.decodeAvx512At bytes off with
+      | some d512 =>
+          let len := match d512 with | .core _ l => l | .ext _ l => l
+          if len == 0 || off + len > retOff then none
+          else if (Fp.isDeniedControlAt (bytes.extract off (off + len)).data.toList).isSome then none
+          else if !avx512IsaAllowed isaMask d512 then none
+          else if avx512UsesRsp d512 then none
+          else
+            match resolveSuccIdxs offsArr retOff [off + len] with
+            | none => none
+            | some succs => some { offset := off, len, succs, insn := .avx512 d512 }
+      | none => none
+
+private def buildHardenedNodesAux (bytes : ByteArray) (isaMask : UInt64) (retOff : Nat)
+    (offsArr : Array Nat) : List Nat → Array BlobNode → Option (Array BlobNode)
+  | [], acc => some acc
+  | off :: rest, acc => do
+      let node ← decodeHardenedNode bytes isaMask retOff offsArr off
+      buildHardenedNodesAux bytes isaMask retOff offsArr rest (acc.push node)
+
+private def buildHardenedNodes (bytes : ByteArray) (isaMask : UInt64) (retOff : Nat)
+    (offs : List Nat) : Option (Array BlobNode) :=
+  buildHardenedNodesAux bytes isaMask retOff offs.toArray offs (Array.mkEmpty offs.length)
+
+/-! #### Exact LIFO Callee-Saved `push`/`pop` & Unsaved Register Write Verification -/
+
+private def propagateSavedEdge (states : Array (Option (List GPR))) (wl : List (Nat × List GPR))
+    (succIdx : Nat) (stk : List GPR) : Option (Array (Option (List GPR)) × List (Nat × List GPR)) :=
+  match states[succIdx]? with
+  | none => none
+  | some none => some (states.set! succIdx (some stk), (succIdx, stk) :: wl)
+  | some (some prev) => if prev == stk then some (states, wl) else none
+
+private def propagateSavedEdges (states : Array (Option (List GPR))) (wl : List (Nat × List GPR))
+    (stk : List GPR) : List Nat → Option (Array (Option (List GPR)) × List (Nat × List GPR))
+  | [] => some (states, wl)
+  | s :: rest => do
+      let (states', wl') ← propagateSavedEdge states wl s stk
+      propagateSavedEdges states' wl' stk rest
+
+/-- Exact CFG worklist checking:
+1. Entry node `0` starts with empty saved-register stack `[]`.
+2. Every `push r` saves a distinct callee-saved register (`isCalleeSaved r && !stk.contains r`).
+3. Every `pop r` restores the EXACT top of the saved stack (`stk == r :: rest`, strict LIFO!).
+4. Every non-push/pop instruction may write ONLY caller-saved registers or callee-saved registers
+   currently saved on `stk` (blocking `mov r15, rdi; ret`, `mov rbx, ...`, etc.!).
+5. Every CFG merge / loop back-edge agrees on the exact saved stack.
+6. `retOffset` (node `nodes.size`) is reached with exact empty saved stack `[]`.
+7. Any unreachable node is forbidden from pushing/popping or writing callee-saved registers. -/
+private def checkCalleeSavedCfgAux (nodes : Array BlobNode) :
+    Nat → Array (Option (List GPR)) → List (Nat × List GPR) → Bool
+  | 0, _, _ => false
+  | _ + 1, states, [] =>
+      states[nodes.size]? == some (some []) &&
+      (List.range nodes.size).all fun i =>
+        match states[i]?, nodes[i]? with
+        | some (some _), _ => true
+        | some none, some node =>
+            match node.insn with
+            | .avx512 _ => true
+            | .scalar o args =>
+                o.mn != .push && o.mn != .pop &&
+                (opWrittenGprs o args).all fun r => !isCalleeSaved r
+        | _, _ => false
+  | fuel + 1, states, (idx, stk) :: wl =>
+      if idx == nodes.size then
+        if stk.isEmpty then checkCalleeSavedCfgAux nodes fuel states wl else false
+      else
+        match nodes[idx]? with
+        | none => false
+        | some node =>
+            let nextStk? : Option (List GPR) :=
+              match node.insn with
+              | .avx512 _ => some stk
+              | .scalar o args =>
+                  match o.mn, args with
+                  | .push, [.reg r] =>
+                      if isCalleeSaved r && !stk.contains r then some (r :: stk) else none
+                  | .pop, [.reg r] =>
+                      match stk with
+                      | top :: rest => if top == r then some rest else none
+                      | [] => none
+                  | _, _ =>
+                      if (opWrittenGprs o args).all fun r => !isCalleeSaved r || stk.contains r then
+                        some stk
+                      else
+                        none
+            match nextStk? with
+            | none => false
+            | some stk' =>
+                match propagateSavedEdges states wl stk' node.succs with
+                | none => false
+                | some (states', wl') => checkCalleeSavedCfgAux nodes fuel states' wl'
+
+def checkCalleeSavedCfg (nodes : Array BlobNode) : Bool :=
+  let nNodes := nodes.size + 1
+  let initStates : Array (Option (List GPR)) := (Array.replicate nNodes none).set! 0 (some [])
+  checkCalleeSavedCfgAux nodes (nNodes + 1) initStates [(0, [])]
+
+/-! #### Static Constant-Time Information-Flow Verifier (`checkBlobCt`, for `abi.ctRequired = true`) -/
+
+/-- Lightweight flat abstract taint state over `IxCC.X86.Ct.{Sec, RegMap, FlagMap}` for
+kernel-decidable (`decide +kernel`) constant-time verification of external blobs.
+Entry ABI pointers/lengths in GPRs start `.pub`; XMMs, initial flags, and all memory
+loads / stack pops are conservatively `.secret`. -/
+structure CtBlobState where
+  gpr : Ct.RegMap Ct.Sec
+  xmm : Ct.RegMap Ct.Sec
+  flag : Ct.FlagMap Ct.Sec
+  deriving BEq, Repr, Inhabited
+
+namespace CtBlobState
+
+def init : CtBlobState :=
+  { gpr := Ct.RegMap.const .pub
+    xmm := Ct.RegMap.const .secret
+    flag := Ct.FlagMap.ofFlag (fun _ => .secret) }
+
+def le (a b : CtBlobState) : Bool :=
+  Ct.RegMap.all2 Ct.Sec.le a.gpr b.gpr &&
+  Ct.RegMap.all2 Ct.Sec.le a.xmm b.xmm &&
+  Ct.FlagMap.all2 Ct.Sec.le a.flag b.flag
+
+def join (a b : CtBlobState) : CtBlobState :=
+  { gpr := Ct.RegMap.zipWith Ct.Sec.join a.gpr b.gpr
+    xmm := Ct.RegMap.zipWith Ct.Sec.join a.xmm b.xmm
+    flag := Ct.FlagMap.zipWith Ct.Sec.join a.flag b.flag }
+
+def addrSec (st : CtBlobState) (addr : MemAddr) : Ct.Sec :=
+  let baseSec := match addr.base with
+    | none => Ct.Sec.pub
+    | some r => st.gpr.getGpr r
+  let idxSec := match addr.index with
+    | none => Ct.Sec.pub
+    | some r => st.gpr.getGpr r.gpr
+  baseSec.join idxSec
+
+def writeGpr (st : CtBlobState) (w : Width) (r : GPR) (sec : Ct.Sec) : CtBlobState :=
+  let newSec := match w with
+    | .w64 | .w32 => sec
+    | .w16 | .w8 => (st.gpr.getGpr r).join sec
+  { st with gpr := st.gpr.setGpr r newSec }
+
+def writeXmm (st : CtBlobState) (x : XMM) (sec : Ct.Sec) : CtBlobState :=
+  { st with xmm := st.xmm.setXmm x sec }
+
+def taintZmmAlias (st : CtBlobState) (z : Zmm) : CtBlobState :=
+  match z.toXmm? with
+  | some x => st.writeXmm x .secret
+  | none => st
+
+def updateFlagsForOp (st : CtBlobState) (o : Op) (args : List Arg)
+    (effect : Flag → FlagEffect) (flagSec : Ct.Sec) : CtBlobState :=
+  let isNarrowShift :=
+    (o.mn == .shl || o.mn == .shr || o.mn == .sar) && (o.w == .w8 || o.w == .w16)
+  let upd (fl : Flag) : Ct.Sec :=
+    match effect fl with
+    | .unchanged => st.flag.get fl
+    | .undefined => .secret
+    | .set =>
+        if Ct.AbsState.isShiftOrRotate o.mn then
+          match Ct.AbsState.staticShiftCount? o args with
+          | some c =>
+              if c == 0 then (st.flag.get fl).join flagSec
+              else if fl == Flag.of && c != 1 then .secret
+              else if fl == Flag.cf && isNarrowShift && decide (o.w.bits ≤ c) then .secret
+              else if c % o.w.bits == 0 then (st.flag.get fl).join flagSec
+              else flagSec
+          | none =>
+              if fl == Flag.of || (fl == Flag.cf && isNarrowShift) then .secret
+              else (st.flag.get fl).join flagSec
+        else
+          flagSec
+  { st with flag := Ct.FlagMap.ofFlag upd }
+
+end CtBlobState
+
+private def ctCheckSlotAddresses (st : CtBlobState) : List Slot → List Arg → Bool
+  | slot :: slots, arg :: args =>
+      match slot.role, arg with
+      | .read, .mem addr | .write, .mem addr | .readWrite, .mem addr =>
+          (st.addrSec addr == .pub) && ctCheckSlotAddresses st slots args
+      | _, _ => ctCheckSlotAddresses st slots args
+  | _, _ => true
+
+private def ctReadSlotsSec (st : CtBlobState) : List Slot → List Arg → Ct.Sec
+  | slot :: slots, arg :: args =>
+      let here : Ct.Sec := match slot.role with
+        | .read | .readWrite =>
+            match arg with
+            | .reg r => st.gpr.getGpr r
+            | .xmm x => st.xmm.getXmm x
+            | .mem _ => .secret
+            | .imm _ => .pub
+        | .address =>
+            match arg with
+            | .mem addr => st.addrSec addr
+            | .reg r => st.gpr.getGpr r
+            | .xmm _ | .imm _ => .pub
+        | .write => .pub
+      here.join (ctReadSlotsSec st slots args)
+  | _, _ => .pub
+
+private def ctReadImplicitsSec (st : CtBlobState) : List Implicit → Ct.Sec
+  | [] => .pub
+  | imp :: imps =>
+      let here := if imp.role.reads then st.gpr.getGpr imp.reg else .pub
+      here.join (ctReadImplicitsSec st imps)
+
+private def ctReadFlagsSec (st : CtBlobState) : List Flag → Ct.Sec
+  | [] => .pub
+  | fl :: fls => (st.flag.get fl).join (ctReadFlagsSec st fls)
+
+private def ctWriteScalarSlots (outSec : Ct.Sec) :
+    CtBlobState → List Slot → List Arg → CtBlobState
+  | st, slot :: slots, arg :: args =>
+      let st' := match slot.role with
+        | .write | .readWrite =>
+            match arg with
+            | .reg r => st.writeGpr slot.width r outSec
+            | .mem _ | .xmm _ | .imm _ => st
+        | .read | .address => st
+      ctWriteScalarSlots outSec st' slots args
+  | st, _, _ => st
+
+private def ctWriteVecSlots (outSec : Ct.Sec) :
+    CtBlobState → List Slot → List Arg → CtBlobState
+  | st, slot :: slots, arg :: args =>
+      let st' := match slot.role with
+        | .write | .readWrite =>
+            match arg with
+            | .reg r => st.writeGpr slot.width r outSec
+            | .xmm x => st.writeXmm x outSec
+            | .mem _ | .imm _ => st
+        | .read | .address => st
+      ctWriteVecSlots outSec st' slots args
+  | st, _, _ => st
+
+private def ctWriteImplicits (outSec : Ct.Sec) : CtBlobState → List Implicit → CtBlobState
+  | st, [] => st
+  | st, imp :: imps =>
+      let st' := if imp.role.writes then st.writeGpr imp.width imp.reg outSec else st
+      ctWriteImplicits outSec st' imps
+
+private def ctStepAvx512 (st : CtBlobState) (d : ByteEval.DecodedAvx512) : Option CtBlobState :=
+  match d with
+  | .core i _ =>
+      match i with
+      | .vmovdqu64Load dst addr | .vmovdqa64Load dst addr
+      | .vpbroadcastqMem dst addr | .vpbroadcastdMem dst addr | .vpbroadcastbMem dst addr =>
+          if st.addrSec addr == .pub then some (st.taintZmmAlias dst) else none
+      | .vmovdqu64Store addr _ | .vmovdqa64Store addr _ =>
+          if st.addrSec addr == .pub then some st else none
+      | .vzeroupper => some st
+      | .vmovdqu64RR dst _ | .vmovdqa64RR dst _ | .vpaddq dst _ _ | .vpsubq dst _ _
+      | .vpaddd dst _ _ | .vpsubd dst _ _ | .vpaddb dst _ _ | .vpsubb dst _ _
+      | .vpxorq dst _ _ | .vpandq dst _ _ | .vporq dst _ _
+      | .vpsllqImm dst _ _ | .vpsrlqImm dst _ _ | .vprorqImm dst _ _
+      | .vpslldImm dst _ _ | .vpsrldImm dst _ _ | .vpshufb dst _ _
+      | .vpbroadcastqRR dst _ | .vpbroadcastdRR dst _ | .vpbroadcastbRR dst _
+      | .vaesenc dst _ _ | .vpclmulqdq dst _ _ _ | .vpmullq dst _ _ | .vpermb dst _ _ =>
+          some (st.taintZmmAlias dst)
+  | .ext i _ =>
+      match i with
+      | .vinserti64x2Mem dst _ addr _ =>
+          if st.addrSec addr == .pub then some (st.taintZmmAlias dst) else none
+      | .vpmuludq dst _ _ | .vpminuq dst _ _ | .vpermt2q dst _ _ | .vpbroadcastqGPR dst _
+      | .vpunpcklqdq dst _ _ | .vpunpckhqdq dst _ _ | .vshufi64x2 dst _ _ _ =>
+          some (st.taintZmmAlias dst)
+
+private def ctStepBlobInsn (st : CtBlobState) : BlobInsn → Option CtBlobState
+  | .avx512 d => ctStepAvx512 st d
+  | .scalar o args =>
+      if isCanonicalNop o then
+        some st
+      else
+        match o.mn, args with
+        | .jmp, [.imm _] => some st
+        | .jcc cond, [.imm _] =>
+            if ctReadFlagsSec st cond.reads == .pub then some st else none
+        | .div, _ | .idiv, _ | .bsr, _ => none
+        | .call, _ | .ret, _ | .jmp, _ | .jcc _, _ => none
+        | _, _ =>
+            let d := desc o
+            if !ctCheckSlotAddresses st d.slots args then none
+            else if d.stack != .none && st.gpr.getGpr .rsp != .pub then none
+            else
+              let shiftCountOk : Bool :=
+                match o.mn with
+                | .shl | .shr | .sar | .rol | .ror =>
+                    if o.form == .MC then st.gpr.getGpr .rcx == .pub
+                    else match args with | [_, .imm _] => true | _ => false
+                | .shlx | .shrx | .sarx =>
+                    match args with
+                    | [_, _, .reg cnt] => st.gpr.getGpr cnt == .pub
+                    | _ => false
+                | _ => true
+              if !shiftCountOk then none
+              else
+                match d.vecSem with
+                | some _ =>
+                    let outSec :=
+                      if Ct.isVecSelfZero o args then .pub
+                      else ctReadSlotsSec st d.slots args
+                    some (ctWriteVecSlots outSec st d.slots args)
+                | none =>
+                    let popSec : Ct.Sec := match d.stack with | .pop => .secret | _ => .pub
+                    let inSec :=
+                      (ctReadSlotsSec st d.slots args).join
+                        ((ctReadImplicitsSec st d.implicit).join
+                          ((ctReadFlagsSec st d.flagsIn).join popSec))
+                    let (outSec, flagSec) :=
+                      if Ct.isScalarSelfZero o args then (.pub, .pub) else (inSec, inSec)
+                    let afterSlots := ctWriteScalarSlots outSec st d.slots args
+                    let afterImps := ctWriteImplicits outSec afterSlots d.implicit
+                    some (afterImps.updateFlagsForOp o args d.flagsOut flagSec)
+
+private def ctPropagateEdge (states : Array (Option CtBlobState)) (wl : List Nat)
+    (succIdx : Nat) (post : CtBlobState) : Option (Array (Option CtBlobState) × List Nat) :=
+  match states[succIdx]? with
+  | none => none
+  | some none => some (states.set! succIdx (some post), succIdx :: wl)
+  | some (some prev) =>
+      if CtBlobState.le post prev then some (states, wl)
+      else some (states.set! succIdx (some (prev.join post)), succIdx :: wl)
+
+private def ctPropagateEdges (states : Array (Option CtBlobState)) (wl : List Nat)
+    (post : CtBlobState) : List Nat → Option (Array (Option CtBlobState) × List Nat)
+  | [] => some (states, wl)
+  | s :: rest => do
+      let (states', wl') ← ctPropagateEdge states wl s post
+      ctPropagateEdges states' wl' post rest
+
+private def checkBlobCtAux (nodes : Array BlobNode) :
+    Nat → Array (Option CtBlobState) → List Nat → Bool
+  | 0, _, _ => false
+  | _ + 1, states, [] =>
+      match states[nodes.size]? with
+      | some (some stRet) =>
+          stRet.gpr.getGpr .rsp == .pub &&
+          nodes.all fun node =>
+            match node.insn with
+            | .avx512 _ => true
+            | .scalar o _ => o.mn != .div && o.mn != .idiv && o.mn != .bsr
+      | _ => false
+  | fuel + 1, states, idx :: wl =>
+      if idx == nodes.size then
+        match states[idx]? with
+        | some (some stRet) =>
+            if stRet.gpr.getGpr .rsp == .pub then checkBlobCtAux nodes fuel states wl
+            else false
+        | _ => false
+      else
+        match nodes[idx]?, states[idx]? with
+        | some node, some (some st) =>
+            match ctStepBlobInsn st node.insn with
+            | some post =>
+                match ctPropagateEdges states wl post node.succs with
+                | none => false
+                | some (states', wl') => checkBlobCtAux nodes fuel states' wl'
+            | none => false
+        | _, _ => false
+
+/-- Decidable static constant-time information-flow verifier over decoded `BlobNode`s
+(matching `IxCCArgument.AccFfi.checkCodeCt`). -/
+def checkBlobCt (nodes : Array BlobNode) : Bool :=
+  let nNodes := nodes.size + 1
+  let initStates : Array (Option CtBlobState) :=
+    (Array.replicate nNodes none).set! 0 (some CtBlobState.init)
+  checkBlobCtAux nodes (nNodes * 38 + 1) initStates [0]
+
+/-- Instruction-level body of `checkBlobSafe` (everything after `blob.wellFormed`),
+independent of `blob.codeHash64` so kernel proofs on `ExternBlob.mkHashed` avoid reducing `BLAKE2b`. -/
+def checkBlobSafeBody (blob : ExternBlob) : Bool :=
   (blob.retOffset + 1 == blob.size) &&
   let push6 := blob.usesPush6
   let retOff := blob.retOffset
@@ -1316,19 +1855,42 @@ def checkBlobSafe (blob : ExternBlob) : Bool :=
   | none => false
   | some offs =>
       offs.contains 0 &&
-      offs.all (checkEntry blob.bytes retOff push6 offs)
+      offs.all (checkEntry blob.bytes retOff push6 offs) &&
+      match buildHardenedNodes blob.bytes blob.abi.isaFeatureMask retOff offs with
+      | none => false
+      | some nodes =>
+          checkCalleeSavedCfg nodes &&
+          (!blob.abi.ctRequired || checkBlobCt nodes)
+
+/-- Pure, fail-closed static CFG, ISA, `[rsp]`-safety, callee-saved LIFO, and constant-time
+validator for an arbitrary `ExternBlob` (invoked by `ixcc --extern-ffi` and `Xv.ExternLower`
+before admitting any external blob, with zero Stage-1 proof dependencies). -/
+def checkBlobSafe (blob : ExternBlob) : Bool :=
+  blob.wellFormed && checkBlobSafeBody blob
+
+theorem checkBlobSafe_eq_of_wf {blob : ExternBlob} (hwf : blob.wellFormed = true) :
+    checkBlobSafe blob = checkBlobSafeBody blob := by
+  simp [checkBlobSafe, hwf]
+
+theorem checkBlobSafe_false_of_body_false {blob : ExternBlob} (h : checkBlobSafeBody blob = false) :
+    checkBlobSafe blob = false := by
+  simp [checkBlobSafe, h]
+
+theorem checkBlobSafe_false_of_not_wf {blob : ExternBlob} (h : blob.wellFormed = false) :
+    checkBlobSafe blob = false := by
+  simp [checkBlobSafe, h]
 
 theorem blobCfgOk_of_checkBlobSafe {blob : ExternBlob} (h : checkBlobSafe blob = true) :
     blob.wellFormed = true ∧ BlobCfgOk blob := by
-  unfold checkBlobSafe at h
+  unfold checkBlobSafe checkBlobSafeBody at h
   dsimp only at h
   simp only [Bool.and_eq_true, Bool.or_eq_true, Bool.not_eq_true', decide_eq_true_eq] at h
-  obtain ⟨⟨hwf, _⟩, h20, hrest⟩ := h
+  obtain ⟨hwf, _, h20, hrest⟩ := h
   split at hrest
   · exact absurd hrest (by decide)
   · rename_i offs _
     simp only [Bool.and_eq_true, List.all_eq_true] at hrest
-    obtain ⟨hhas0, hall⟩ := hrest
+    obtain ⟨⟨hhas0, hall⟩, _⟩ := hrest
     exact ⟨hwf, offs, fun hp => by simp [hp] at h20; exact h20, hhas0, fun off hoff =>
       hall off (List.contains_iff_mem.mp hoff)⟩
 

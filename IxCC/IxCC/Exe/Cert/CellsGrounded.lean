@@ -9,6 +9,7 @@ import IxCC.Shape.Codec
 import IxCC.Shape.Src.CheckTCore
 import IxCC.Ground.Pipeline
 import IxCC.Recheck.Rc.View
+import IxCC.X86.IxMP.CertBlobs
 
 /-! # Self-Contained Grounded Counted-Cells `.ix.cert` Verifier (`IxCC.Exe.Cert.CellsGrounded`)
 
@@ -2201,6 +2202,11 @@ def verifyCellsExeBytesGroundedWithExterns (externTable : X86.ExternTable)
   if externTable.isEmpty then
     verifyCellsExeBytesGrounded exeBytes extEnv? extEq? limits ll
   else
+    let () ← requireB (X86.IxMP.CertBlobs.isCertifiedBuiltInTable externTable)
+      { stage := .cert, code := "extern.ffi.unverified_stark",
+        message := "grounded Mode 0x03 verification rejects unverified external .ixffi blobs \
+          (standalone IxCC does not verify Pure-v7 STARK proofs); verify arbitrary external .ixffi \
+          STARK proofs via IxCCArgument.AccFfi.verifyAccFfiProduction" }
     let (coreSz, payloadBytes) ← (extractTrailerStrict exeBytes).mapError fun e =>
       { stage := .exe, code := "exe.cert.trailer", message := e.render }
     let payload ← CellsGroundedPayload.decode payloadBytes
@@ -2309,6 +2315,11 @@ def verifyCellsExeBytesGroundedBytesWithExterns (externTable : X86.ExternTable)
   if externTable.isEmpty then
     verifyCellsExeBytesGroundedBytes exeBytes extEnv? extEq? limits ll
   else
+    let () ← requireB (X86.IxMP.CertBlobs.isCertifiedBuiltInTable externTable)
+      { stage := .cert, code := "extern.ffi.unverified_stark",
+        message := "grounded Mode 0x03 verification rejects unverified external .ixffi blobs \
+          (standalone IxCC does not verify Pure-v7 STARK proofs); verify arbitrary external .ixffi \
+          STARK proofs via IxCCArgument.AccFfi.verifyAccFfiProduction" }
     let (coreSz, payloadBytes) ← (extractTrailerStrict exeBytes).mapError fun e =>
       { stage := .exe, code := "exe.cert.trailer", message := e.render }
     let payload ← CellsGroundedPayload.decode payloadBytes
@@ -2409,6 +2420,11 @@ def verifyCellsExeBytesGroundedV4WithExterns (externTable : X86.ExternTable)
   if externTable.isEmpty then
     verifyCellsExeBytesGroundedV4 exeBytes extEnv? extEq? limits ll
   else
+    let () ← requireB (X86.IxMP.CertBlobs.isCertifiedBuiltInTable externTable)
+      { stage := .cert, code := "extern.ffi.unverified_stark",
+        message := "grounded Mode 0x04 verification rejects unverified external .ixffi blobs \
+          (standalone IxCC does not verify Pure-v7 STARK proofs); verify arbitrary external .ixffi \
+          STARK proofs via IxCCArgument.AccFfi.verifyAccFfiProduction" }
     let (coreSz, payloadBytes) ← (extractTrailerStrict exeBytes).mapError fun e =>
       { stage := .exe, code := "exe.cert.trailer", message := e.render }
     let payload ← CellsGroundedPayloadV4.decode payloadBytes
@@ -2527,6 +2543,11 @@ def verifyCellsExeBytesGroundedBytesV4WithExterns (externTable : X86.ExternTable
   if externTable.isEmpty then
     verifyCellsExeBytesGroundedBytesV4 exeBytes extEnv? extEq? limits ll
   else
+    let () ← requireB (X86.IxMP.CertBlobs.isCertifiedBuiltInTable externTable)
+      { stage := .cert, code := "extern.ffi.unverified_stark",
+        message := "grounded Mode 0x04 verification rejects unverified external .ixffi blobs \
+          (standalone IxCC does not verify Pure-v7 STARK proofs); verify arbitrary external .ixffi \
+          STARK proofs via IxCCArgument.AccFfi.verifyAccFfiProduction" }
     let (coreSz, payloadBytes) ← (extractTrailerStrict exeBytes).mapError fun e =>
       { stage := .exe, code := "exe.cert.trailer", message := e.render }
     let payload ← CellsGroundedPayloadV4.decode payloadBytes
