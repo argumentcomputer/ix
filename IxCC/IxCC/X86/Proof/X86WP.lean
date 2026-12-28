@@ -770,70 +770,9 @@ private def pickLemmas : List Name :=
   [``SepPred.pick_lhere, ``SepPred.pick_rhere, ``SepPred.pick_left,
    ``SepPred.pick_right, ``SepPred.pick_one]
 
-/-- Entailment solver combining `ecancelGoal` (fast AC cancellation via `AC.rewriteUnnormalizedRefl`)
-with Doppio-style structural picking (`wordAt → Owned`, `wordAt → wordRO`). -/
-partial def solveEntail (g : MVarId) : MetaM Bool := do
-  if ← IxCC.X86.Proof.Tactic.ecancelGoal g then
-    return true
-  withReducibleAndInstances do
-    let t := (← instantiateMVars (← g.getType)).consumeMData
-    if !t.isAppOfArity ``SepPred.entails 2 then return false
-    let P := (t.getArg! 1).consumeMData
-    if ← attempt (do let _ ← applyConst g ``SepPred.ent_refl; return true) then return true
-    for n in [``SepPred.ent_emp_l, ``SepPred.ent_emp_r] do
-      if ← attempt (do
-          match ← applyConst g n with
-          | [g'] => solveEntail g'
-          | _ => return false) then return true
-    if P.getAppFn.constName? == some ``SepPred.sep then
-      let args := P.getAppArgs
-      let A := args[args.size - 2]!
-      if A.getAppFn.constName? == some ``SepPred.sep then
-        return ← attempt (do
-          match ← applyConst g ``SepPred.ent_assoc with
-          | [g'] => solveEntail g'
-          | _ => return false)
-      let gs ← applyConst g ``SepPred.ent_step
-      match gs with
-      | [] => return false
-      | g1 :: rest =>
-          let picked ← attempt (pickSearch g1) <||> attempt (pickOwned g1) <||> attempt (pickRO g1)
-          unless picked do return false
-          for g' in rest do
-            unless ← g'.isAssigned do
-              if ← isProp (← instantiateMVars (← g'.getType)) then
-                unless ← solveEntail g' do return false
-          return true
-    attempt (do
-      match ← applyConst g ``SepPred.ent_leaf with
-      | [g'] => pickSearch g' <||> pickOwned g' <||> pickRO g'
-      | _ => return false)
-where
-  pickOwned (g : MVarId) : MetaM Bool := do
-    for lem in [``pick_owned_word64RW, ``pick_owned_vec512RW] do
-      if ← attempt (do
-          let gs ← applyConst g lem
-          let props ← gs.filterM fun g' => do isProp (← g'.getType)
-          match props with
-          | [h] => pickSearch h
-          | _ => return false) then return true
-    let gs ← applyConst g ``pick_owned_wordAt
-    let props ← gs.filterM fun g' => do isProp (← g'.getType)
-    match props with
-    | [h, hn] =>
-        unless ← pickSearch h do return false
-        attempt (do hn.refl; return true)
-    | _ => return false
-  pickRO (g : MVarId) : MetaM Bool := do
-    for lem in [``pick_ro_word64RW, ``pick_ro_vec512RW, ``pick_ro_wordAt] do
-      if ← attempt (do
-          let gs ← applyConst g lem
-          let props ← gs.filterM fun g' => do isProp (← g'.getType)
-          match props with
-          | [h] => pickSearch h
-          | _ => return false) then return true
-    return false
-  pickSearch (g : MVarId) : MetaM Bool := do
+private def pickSearchFuel : Nat → MVarId → MetaM Bool
+  | 0, _ => return false
+  | fuel + 1, g => do
     if ← IxCC.X86.Proof.Tactic.ecancelGoal g then return true
     for n in pickLemmas do
       if ← attempt (do
@@ -841,8 +780,78 @@ where
           gs.allM fun g' => do
             if ← g'.isAssigned then return true
             if !(← isProp (← g'.getType)) then return true
-            pickSearch g') then return true
+            pickSearchFuel fuel g') then return true
     return false
+
+private def pickOwned (g : MVarId) : MetaM Bool := do
+  for lem in [``pick_owned_word64RW, ``pick_owned_vec512RW] do
+    if ← attempt (do
+        let gs ← applyConst g lem
+        let props ← gs.filterM fun g' => do isProp (← g'.getType)
+        match props with
+        | [h] => pickSearchFuel 64 h
+        | _ => return false) then return true
+  let gs ← applyConst g ``pick_owned_wordAt
+  let props ← gs.filterM fun g' => do isProp (← g'.getType)
+  match props with
+  | [h, hn] =>
+      unless ← pickSearchFuel 64 h do return false
+      attempt (do hn.refl; return true)
+  | _ => return false
+
+private def pickRO (g : MVarId) : MetaM Bool := do
+  for lem in [``pick_ro_word64RW, ``pick_ro_vec512RW, ``pick_ro_wordAt] do
+    if ← attempt (do
+        let gs ← applyConst g lem
+        let props ← gs.filterM fun g' => do isProp (← g'.getType)
+        match props with
+        | [h] => pickSearchFuel 64 h
+        | _ => return false) then return true
+  return false
+
+/-- Entailment solver combining `ecancelGoal` (fast AC cancellation via `AC.rewriteUnnormalizedRefl`)
+with Doppio-style structural picking (`wordAt → Owned`, `wordAt → wordRO`). -/
+def solveEntailFuel : Nat → MVarId → MetaM Bool
+  | 0, _ => return false
+  | fuel + 1, g => do
+    if ← IxCC.X86.Proof.Tactic.ecancelGoal g then
+      return true
+    withReducibleAndInstances do
+      let t := (← instantiateMVars (← g.getType)).consumeMData
+      if !t.isAppOfArity ``SepPred.entails 2 then return false
+      let P := (t.getArg! 1).consumeMData
+      if ← attempt (do let _ ← applyConst g ``SepPred.ent_refl; return true) then return true
+      for n in [``SepPred.ent_emp_l, ``SepPred.ent_emp_r] do
+        if ← attempt (do
+            match ← applyConst g n with
+            | [g'] => solveEntailFuel fuel g'
+            | _ => return false) then return true
+      if P.getAppFn.constName? == some ``SepPred.sep then
+        let args := P.getAppArgs
+        let A := args[args.size - 2]!
+        if A.getAppFn.constName? == some ``SepPred.sep then
+          return ← attempt (do
+            match ← applyConst g ``SepPred.ent_assoc with
+            | [g'] => solveEntailFuel fuel g'
+            | _ => return false)
+        let gs ← applyConst g ``SepPred.ent_step
+        match gs with
+        | [] => return false
+        | g1 :: rest =>
+            let picked ← attempt (pickSearchFuel 64 g1) <||> attempt (pickOwned g1) <||> attempt (pickRO g1)
+            unless picked do return false
+            for g' in rest do
+              unless ← g'.isAssigned do
+                if ← isProp (← instantiateMVars (← g'.getType)) then
+                  unless ← solveEntailFuel fuel g' do return false
+            return true
+      attempt (do
+        match ← applyConst g ``SepPred.ent_leaf with
+        | [g'] => pickSearchFuel 64 g' <||> pickOwned g' <||> pickRO g'
+        | _ => return false)
+
+def solveEntail (g : MVarId) : MetaM Bool :=
+  solveEntailFuel 128 g
 
 private def memRd64Lemmas : List Name :=
   [``MemRd64.of_word64RW, ``MemRd64.of_word64RO]
@@ -856,47 +865,52 @@ private def memRd512Lemmas : List Name :=
 private def memWr512Lemmas : List Name :=
   [``MemWr512.of_vec512RW, ``MemWr512.of_owned]
 
-private partial def solveSideGoal (g : MVarId) : MetaM Bool := do
-  if ← g.isAssigned then return true
-  let t ← instantiateMVars (← g.getType)
-  -- Try local assumption first (e.g., `hcf : s.flags.carry = some cf`).
-  if ← attempt (g.assumptionCore) then return true
-  -- Try rfl (e.g. `some cf = some cf`, `0 = 0`, `adcFlags ...`).
-  if ← attempt (do g.refl; return true) then return true
-  -- Try MemRd64 / MemWr64 / MemRd512 / MemWr512 via `ecancel` / `solveEntail`.
-  let head := t.getAppFn.constName?
-  let tryMemLemmas (lemmas : List Name) : MetaM Bool := do
-    for lem in lemmas do
-      if ← attempt (do
-          let gs ← applyConst g lem
-          gs.allM fun g' => do
-            if ← g'.isAssigned then return true
-            let ty ← instantiateMVars (← g'.getType)
-            if !(← isProp ty) then return true
-            if ty.isAppOfArity ``SepPred.entails 2 then
-              solveEntail g'
-            else
-              solveSideGoal g') then return true
-    return false
-  if head == some ``MemRd64 then return ← tryMemLemmas memRd64Lemmas
-  if head == some ``MemWr64 then return ← tryMemLemmas memWr64Lemmas
-  if head == some ``MemRd512 then return ← tryMemLemmas memRd512Lemmas
-  if head == some ``MemWr512 then return ← tryMemLemmas memWr512Lemmas
-  if head == some ``SepPred.entails then return ← solveEntail g
-  -- Simple arithmetic/flag side goals (`8 ≤ d`, `d < 2^64`, `imm.toNat < 2^32`, `(adcFlags ...).carry = some ...`).
-  let thms : Array Name := #[
-    ``adcFlags_w64_carry, ``sbbFlags_w64_carry, ``aluFlags_sub_w64_carry,
-    ``aluFlags_sub_w64_zero, ``aluFlags_and_w64_zero
-  ]
-  let mut sthms : SimpTheorems := {}
-  for n in thms do sthms ← sthms.addConst n
-  let ctx ← Simp.mkContext (config := { decide := true }) (simpTheorems := #[sthms])
-  match (← simpTarget g ctx (mayCloseGoal := true)).1 with
-  | none => return true
-  | some g' =>
-      if ← attempt (g'.assumptionCore) then return true
-      if ← attempt (do g'.refl; return true) then return true
+private def solveSideGoalFuel : Nat → MVarId → MetaM Bool
+  | 0, _ => return false
+  | fuel + 1, g => do
+    if ← g.isAssigned then return true
+    let t ← instantiateMVars (← g.getType)
+    -- Try local assumption first (e.g., `hcf : s.flags.carry = some cf`).
+    if ← attempt (g.assumptionCore) then return true
+    -- Try rfl (e.g. `some cf = some cf`, `0 = 0`, `adcFlags ...`).
+    if ← attempt (do g.refl; return true) then return true
+    -- Try MemRd64 / MemWr64 / MemRd512 / MemWr512 via `ecancel` / `solveEntail`.
+    let head := t.getAppFn.constName?
+    let tryMemLemmas (lemmas : List Name) : MetaM Bool := do
+      for lem in lemmas do
+        if ← attempt (do
+            let gs ← applyConst g lem
+            gs.allM fun g' => do
+              if ← g'.isAssigned then return true
+              let ty ← instantiateMVars (← g'.getType)
+              if !(← isProp ty) then return true
+              if ty.isAppOfArity ``SepPred.entails 2 then
+                solveEntail g'
+              else
+                solveSideGoalFuel fuel g') then return true
       return false
+    if head == some ``MemRd64 then return ← tryMemLemmas memRd64Lemmas
+    if head == some ``MemWr64 then return ← tryMemLemmas memWr64Lemmas
+    if head == some ``MemRd512 then return ← tryMemLemmas memRd512Lemmas
+    if head == some ``MemWr512 then return ← tryMemLemmas memWr512Lemmas
+    if head == some ``SepPred.entails then return ← solveEntail g
+    -- Simple arithmetic/flag side goals (`8 ≤ d`, `d < 2^64`, `imm.toNat < 2^32`, `(adcFlags ...).carry = some ...`).
+    let thms : Array Name := #[
+      ``adcFlags_w64_carry, ``sbbFlags_w64_carry, ``aluFlags_sub_w64_carry,
+      ``aluFlags_sub_w64_zero, ``aluFlags_and_w64_zero
+    ]
+    let mut sthms : SimpTheorems := {}
+    for n in thms do sthms ← sthms.addConst n
+    let ctx ← Simp.mkContext (config := { decide := true }) (simpTheorems := #[sthms])
+    match (← simpTarget g ctx (mayCloseGoal := true)).1 with
+    | none => return true
+    | some g' =>
+        if ← attempt (g'.assumptionCore) then return true
+        if ← attempt (do g'.refl; return true) then return true
+        return false
+
+private def solveSideGoal (g : MVarId) : MetaM Bool :=
+  solveSideGoalFuel 16 g
 
 /-- Build the `Simp.Context` used by `xnorm` / `xstep` to simplify register updates,
 effective addresses, and flag projections in linear time. -/
@@ -993,7 +1007,7 @@ def stepOne (ctx : Simp.Context) (g : MVarId) : MetaM (Option (List MVarId)) := 
   return none
 
 /-- Loop `stepOne` up to `fuel` times. -/
-partial def runSteps (ctx : Simp.Context) : Nat → List MVarId → MetaM (List MVarId)
+def runSteps (ctx : Simp.Context) : Nat → List MVarId → MetaM (List MVarId)
   | 0, gs => return gs
   | _, [] => return []
   | fuel + 1, g :: rest => do

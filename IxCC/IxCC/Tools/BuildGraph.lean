@@ -54,7 +54,8 @@ def closure (graph : Json) (roots : List String) : IO (List String) := do
 
 /-- Preserve the theorem spelling and the complete expected message together. -/
 def axiomAssertions (source : String) : IO (List String) := do
-  let blocks ← (source.splitOn "/-- info:").tail!.mapM fun tail => do
+  let normalized := source.replace "/--\ninfo:" "/-- info:"
+  let blocks ← (normalized.splitOn "/-- info:").tail!.mapM fun tail => do
     let lines := tail.splitOn "\n"
     let command ← present (lines.find? (·.startsWith "#guard_msgs in #print axioms "))
       "axiom fence has an expected message without its assertion"

@@ -26,23 +26,28 @@ open Lean Elab Tactic Meta
 
 namespace IxCC.X86.Proof.Tactic
 
-private partial def denoteClauses : List Expr → MetaM Expr
+private def denoteClauses : List Expr → MetaM Expr
   | [] => return mkConst ``IxCC.X86.Proof.SepPred.emp
   | [p] => return p
   | p :: ps => do
     let rest ← denoteClauses ps
     mkAppM ``IxCC.X86.Proof.SepPred.sep #[p, rest]
 
-private partial def reifyClauses (e : Expr) : MetaM (List Expr) := do
-  let e ← instantiateMVars e
-  if e.getAppFn.constName? == some ``IxCC.X86.Proof.SepPred.emp then
-    return []
-  if e.getAppFn.constName? == some ``IxCC.X86.Proof.SepPred.sep then
-    let args := e.getAppArgs
-    let p ← reifyClauses args[args.size - 2]!
-    let q ← reifyClauses args[args.size - 1]!
-    return p ++ q
-  return [e]
+private def reifyClausesFuel : Nat → Expr → MetaM (List Expr)
+  | 0, e => return [e]
+  | fuel + 1, e => do
+    let e ← instantiateMVars e
+    if e.getAppFn.constName? == some ``IxCC.X86.Proof.SepPred.emp then
+      return []
+    if e.getAppFn.constName? == some ``IxCC.X86.Proof.SepPred.sep then
+      let args := e.getAppArgs
+      let p ← reifyClausesFuel fuel args[args.size - 2]!
+      let q ← reifyClausesFuel fuel args[args.size - 1]!
+      return p ++ q
+    return [e]
+
+private def reifyClauses (e : Expr) : MetaM (List Expr) :=
+  reifyClausesFuel 1024 e
 
 private def assignNaked (lhs rhs : List Expr) : MetaM Bool := do
   let [.mvar mvarId] := lhs | return false
@@ -57,23 +62,28 @@ private def reduceProjectionApp (e : Expr) : MetaM Expr := do
   return mkAppN fn unfolded.getAppArgs
 
 /-- Bounded definitional matching for closed clauses without expensive full reduction. -/
-private partial def matchClosed (lhs rhs : Expr) (fuel : Nat := 2) : MetaM Bool := do
-  let lhs ← reduceProjectionApp lhs
-  let rhs ← reduceProjectionApp rhs
-  if lhs == rhs then return true
-  if lhs.getAppFn == rhs.getAppFn then
-    let lhsArgs := lhs.getAppArgs
-    let rhsArgs := rhs.getAppArgs
-    unless lhsArgs.size == rhsArgs.size do return false
-    for lhsArg in lhsArgs, rhsArg in rhsArgs do
-      unless ← matchClosed lhsArg rhsArg fuel do return false
-    return true
-  if fuel == 0 then return false
-  if let some lhs ← unfoldDefinition? lhs then
-    if ← matchClosed lhs rhs (fuel - 1) then return true
-  if let some rhs ← unfoldDefinition? rhs then
-    if ← matchClosed lhs rhs (fuel - 1) then return true
-  return false
+private def matchClosedFuel : Nat → Expr → Expr → Nat → MetaM Bool
+  | 0, _, _, _ => return false
+  | depth + 1, lhs, rhs, fuel => do
+    let lhs ← reduceProjectionApp lhs
+    let rhs ← reduceProjectionApp rhs
+    if lhs == rhs then return true
+    if lhs.getAppFn == rhs.getAppFn then
+      let lhsArgs := lhs.getAppArgs
+      let rhsArgs := rhs.getAppArgs
+      unless lhsArgs.size == rhsArgs.size do return false
+      for lhsArg in lhsArgs, rhsArg in rhsArgs do
+        unless ← matchClosedFuel depth lhsArg rhsArg fuel do return false
+      return true
+    if fuel == 0 then return false
+    if let some lhs ← unfoldDefinition? lhs then
+      if ← matchClosedFuel depth lhs rhs (fuel - 1) then return true
+    if let some rhs ← unfoldDefinition? rhs then
+      if ← matchClosedFuel depth lhs rhs (fuel - 1) then return true
+    return false
+
+private def matchClosed (lhs rhs : Expr) (fuel : Nat := 2) : MetaM Bool :=
+  matchClosedFuel 256 lhs rhs fuel
 
 private def matchAtom (lhs rhs : Expr) : MetaM Bool := do
   if lhs == rhs then return true
@@ -99,7 +109,7 @@ private def isNakedMVar : Expr → Bool
   | _ => false
 
 /-- Closed clauses are cancelled greedily before backtracking on metavariable-bearing clauses. -/
-private partial def cancelClosedClauses : List Expr → List Expr → MetaM (List Expr × List Expr)
+private def cancelClosedClauses : List Expr → List Expr → MetaM (List Expr × List Expr)
   | [], rhs => return ([], rhs)
   | l :: ls, rhs => do
     if l.hasExprMVar then
@@ -112,23 +122,28 @@ private partial def cancelClosedClauses : List Expr → List Expr → MetaM (Lis
       return (l :: ls, rhs)
     cancelClosedClauses ls (rhs.eraseIdx j)
 
-private partial def cancelClauses (lhs rhs : List Expr) : MetaM Bool := do
-  let (lhs, rhs) ← cancelClosedClauses lhs rhs
-  if lhs.isEmpty && rhs.isEmpty then return true
-  for i in List.range lhs.length do
-    for j in List.range rhs.length do
-      let l := lhs[i]!
-      let r := rhs[j]!
-      if (l.hasExprMVar || r.hasExprMVar) && !isNakedMVar l && !isNakedMVar r then
-        let matched ← commitWhen do
-          unless ← matchAtom l r do return false
-          let lhs ← (lhs.eraseIdx i).mapM instantiateMVars
-          let rhs ← (rhs.eraseIdx j).mapM instantiateMVars
-          cancelClauses lhs rhs
-        if matched then return true
-  assignNaked lhs rhs <||> assignNaked rhs lhs
+private def cancelClausesFuel : Nat → List Expr → List Expr → MetaM Bool
+  | 0, _, _ => return false
+  | fuel + 1, lhs, rhs => do
+    let (lhs, rhs) ← cancelClosedClauses lhs rhs
+    if lhs.isEmpty && rhs.isEmpty then return true
+    for i in List.range lhs.length do
+      for j in List.range rhs.length do
+        let l := lhs[i]!
+        let r := rhs[j]!
+        if (l.hasExprMVar || r.hasExprMVar) && !isNakedMVar l && !isNakedMVar r then
+          let matched ← commitWhen do
+            unless ← matchAtom l r do return false
+            let lhs ← (lhs.eraseIdx i).mapM instantiateMVars
+            let rhs ← (rhs.eraseIdx j).mapM instantiateMVars
+            cancelClausesFuel fuel lhs rhs
+          if matched then return true
+    assignNaked lhs rhs <||> assignNaked rhs lhs
 
-private partial def alignClauses : List Expr → List Expr → MetaM (Option (List Expr))
+private def cancelClauses (lhs rhs : List Expr) : MetaM Bool :=
+  cancelClausesFuel 256 lhs rhs
+
+private def alignClauses : List Expr → List Expr → MetaM (Option (List Expr))
   | [], [] => return some []
   | lhs, r :: rs => do
     let some i ← lhs.toArray.findIdxM? (fun l => matchAtom l r) | return none
@@ -138,19 +153,24 @@ private partial def alignClauses : List Expr → List Expr → MetaM (Option (Li
 
 /-- Rebuilds `e` preserving its `sep`/`emp` tree structure while replacing each atomic leaf
 from left to right with the aligned canonical entry from `clauses`. -/
-private partial def canonicalize (e : Expr) (clauses : List Expr) :
-    MetaM (Option (Expr × List Expr)) := do
-  let e ← instantiateMVars e
-  if e.getAppFn.constName? == some ``IxCC.X86.Proof.SepPred.emp then
-    return some (e, clauses)
-  if e.getAppFn.constName? == some ``IxCC.X86.Proof.SepPred.sep then
-    let args := e.getAppArgs
-    let some (p, clauses) ← canonicalize args[args.size - 2]! clauses | return none
-    let some (q, clauses) ← canonicalize args[args.size - 1]! clauses | return none
-    return some (← mkAppM ``IxCC.X86.Proof.SepPred.sep #[p, q], clauses)
-  return match clauses with
-  | c :: clauses => some (c, clauses)
-  | [] => none
+private def canonicalizeFuel : Nat → Expr → List Expr → MetaM (Option (Expr × List Expr))
+  | 0, _, _ => return none
+  | fuel + 1, e, clauses => do
+    let e ← instantiateMVars e
+    if e.getAppFn.constName? == some ``IxCC.X86.Proof.SepPred.emp then
+      return some (e, clauses)
+    if e.getAppFn.constName? == some ``IxCC.X86.Proof.SepPred.sep then
+      let args := e.getAppArgs
+      let some (p, clauses) ← canonicalizeFuel fuel args[args.size - 2]! clauses | return none
+      let some (q, clauses) ← canonicalizeFuel fuel args[args.size - 1]! clauses | return none
+      return some (← mkAppM ``IxCC.X86.Proof.SepPred.sep #[p, q], clauses)
+    return match clauses with
+    | c :: clauses => some (c, clauses)
+    | [] => none
+
+private def canonicalize (e : Expr) (clauses : List Expr) :
+    MetaM (Option (Expr × List Expr)) :=
+  canonicalizeFuel 1024 e clauses
 
 private def proveSeqEq (lhs rhs : Expr) : MetaM (Option Expr) :=
   commitWhenSomeNoEx? do

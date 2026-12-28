@@ -414,37 +414,49 @@ initialize registerTraceClass `IxCC.X86.kstep
 
 /-- Hoist `let`-bindings out of a lambda body applied to arguments:
 `(fun y => let x := e1; e2) a ~~> let x := e1; (fun y => e2) a`. -/
-partial def peelLambdaLets (f : Expr) (args : Array Expr) (fvars : Array Expr)
-    (k : Expr → Array Expr → DSimpM Result) : DSimpM Result := do
-  match f with
-  | .lam binderName binderType body binderInfo =>
-      match body with
-      | .letE letName letType letVal letBody _ =>
-          if !letType.hasLooseBVar 0 && !letVal.hasLooseBVar 0 then
-            withLetDecl letName letType letVal fun fvarLet => do
-              let instBody : Expr := letBody.instantiate1 fvarLet
-              let newLambda := .lam binderName binderType instBody binderInfo
-              peelLambdaLets newLambda args (fvars.push fvarLet) k
-          else
-            k (mkAppN f args) fvars
-      | _ => k (mkAppN f args) fvars
-  | _ => k (mkAppN f args) fvars
+def peelLambdaLetsFuel : Nat → Expr → Array Expr → Array Expr →
+    (Expr → Array Expr → DSimpM Result) → DSimpM Result
+  | 0, f, args, fvars, k => k (mkAppN f args) fvars
+  | fuel + 1, f, args, fvars, k => do
+    match f with
+    | .lam binderName binderType body binderInfo =>
+        match body with
+        | .letE letName letType letVal letBody _ =>
+            if !letType.hasLooseBVar 0 && !letVal.hasLooseBVar 0 then
+              withLetDecl letName letType letVal fun fvarLet => do
+                let instBody : Expr := letBody.instantiate1 fvarLet
+                let newLambda := .lam binderName binderType instBody binderInfo
+                peelLambdaLetsFuel fuel newLambda args (fvars.push fvarLet) k
+            else
+              k (mkAppN f args) fvars
+        | _ => k (mkAppN f args) fvars
+    | _ => k (mkAppN f args) fvars
+
+def peelLambdaLets (f : Expr) (args : Array Expr) (fvars : Array Expr)
+    (k : Expr → Array Expr → DSimpM Result) : DSimpM Result :=
+  peelLambdaLetsFuel 512 f args fvars k
 
 /-- Hoist leading `let`-bindings out of an argument expression. -/
-partial def peelLets (e : Expr) (fvars : Array Expr)
-    (k : Expr → Array Expr → DSimpM Result) : DSimpM Result := do
-  match e with
-  | .letE name type val body _ =>
-      withLetDecl name type val fun fvar =>
-        peelLets (body.instantiate1 fvar) (fvars.push fvar) k
-  | _ =>
-      if e.isApp && e.getAppFn.isLambda then
-        peelLambdaLets e.getAppFn e.getAppArgs fvars k
-      else
-        k e fvars
+def peelLetsFuel : Nat → Expr → Array Expr →
+    (Expr → Array Expr → DSimpM Result) → DSimpM Result
+  | 0, e, fvars, k => k e fvars
+  | fuel + 1, e, fvars, k => do
+    match e with
+    | .letE name type val body _ =>
+        withLetDecl name type val fun fvar =>
+          peelLetsFuel fuel (body.instantiate1 fvar) (fvars.push fvar) k
+    | _ =>
+        if e.isApp && e.getAppFn.isLambda then
+          peelLambdaLets e.getAppFn e.getAppArgs fvars k
+        else
+          k e fvars
+
+def peelLets (e : Expr) (fvars : Array Expr)
+    (k : Expr → Array Expr → DSimpM Result) : DSimpM Result :=
+  peelLetsFuel 512 e fvars k
 
 /-- Hoist `let`-bindings out of every argument of an application before delta-unfolding. -/
-partial def peelArgsLets (args : Array Expr) (i : Nat) (peeled : Array Expr) (fvars : Array Expr)
+def peelArgsLets (args : Array Expr) (i : Nat) (peeled : Array Expr) (fvars : Array Expr)
     (k : Array Expr → Array Expr → DSimpM Result) : DSimpM Result := do
   if h : i < args.size then
     let arg := args[i]
@@ -452,6 +464,7 @@ partial def peelArgsLets (args : Array Expr) (i : Nat) (peeled : Array Expr) (fv
       peelArgsLets args (i + 1) (peeled.push arg') fvars' k
   else
     k peeled fvars
+termination_by args.size - i
 
 /-- Port of Kraken's `kdeltaBetaOnly`: hoists `let`s out of argument positions prior to
 unfolding any target in `targets`, preventing exponential term duplication. -/
@@ -497,27 +510,32 @@ def kbeta : DSimproc := fun e => do
 
 /-- Port of Kraken's `kzetaNatLit`: inlines `Nat`-literal `let` telescopes so shift counts
 and constant offsets reduce immediately without unfolding symbolic `let`s. -/
-partial def kzetaNatLit : DSimproc := fun e => do
+def kzetaNatLit : DSimproc := fun e => do
   let .letE .. := e | return .rfl
-  go e #[] #[] false
+  go 4096 e #[] #[] false
 where
-  go (e : Expr) (fvars subst : Array Expr) (modified : Bool) : DSimpM Result := do
-    match e with
-    | .letE n t v b nd =>
-        let t ← instantiateRevS t subst
-        let v' ← instantiateRevS v subst
-        let v ← if !(modified && v.hasLooseBVars) then pure v' else
-          match ← Sym.DSimp.dsimp v' with
-          | .rfl _ => pure v'
-          | .step v'' _ => pure v''
-        if t.isConstOf ``Nat && (v.nat?.isSome || v.rawNatLit?.isSome) then
-          go b fvars (subst.push v) true
-        else
-          withLetDeclS n t v (nondep := nd) fun x => go b (fvars.push x) (subst.push x) modified
-    | _ =>
+  go : Nat → Expr → Array Expr → Array Expr → Bool → DSimpM Result
+    | 0, e, fvars, subst, modified => do
         unless modified do return .rfl
         let e ← instantiateRevS e subst
         return .step (← mkLetFVars (generalizeNondepLet := false) (usedLetOnly := false) fvars e)
+    | fuel + 1, e, fvars, subst, modified => do
+        match e with
+        | .letE n t v b nd =>
+            let t ← instantiateRevS t subst
+            let v' ← instantiateRevS v subst
+            let v ← if !(modified && v.hasLooseBVars) then pure v' else
+              match ← Sym.DSimp.dsimp v' with
+              | .rfl _ => pure v'
+              | .step v'' _ => pure v''
+            if t.isConstOf ``Nat && (v.nat?.isSome || v.rawNatLit?.isSome) then
+              go fuel b fvars (subst.push v) true
+            else
+              withLetDeclS n t v (nondep := nd) fun x => go fuel b (fvars.push x) (subst.push x) modified
+        | _ =>
+            unless modified do return .rfl
+            let e ← instantiateRevS e subst
+            return .step (← mkLetFVars (generalizeNondepLet := false) (usedLetOnly := false) fvars e)
 
 def kdsimpProj : DSimproc := fun e => do
   let f := e.getAppFn
@@ -571,7 +589,7 @@ def rwTarget (goal : Grind.Goal) (symm : Bool) (term : Expr) :
     pure ({ goal with mvarId }, sideGoals)
 
 /-- Find the innermost steppable subterm matching an entry in the `@[kspec]` `DiscrTree`. -/
-private partial def findSpecTarget? (specTree : DiscrTree Name) (e : Expr) :
+private def findSpecTarget? (specTree : DiscrTree Name) (e : Expr) :
     MetaM (Option (Expr × Array Name)) := do
   let e ← instantiateMVars e
   let skip : List Name := [``kstepMark, ``Eq, ``Exists, ``And, ``Or, ``Iff, ``Not]
@@ -601,7 +619,7 @@ declare_term_config_elab elabKStepConfig KStepConfig
 syntax (name := symKStep) "kstep" optConfig (ppSpace num)? : grind
 
 @[grind_tactic symKStep]
-partial def evalSymKStep : Grind.GrindTactic := fun stx => do
+def evalSymKStep : Grind.GrindTactic := fun stx => do
   let config ← elabKStepConfig stx[1]
   let maxSteps? : Option Nat := if stx[2].isNone then none else some stx[2][0].toNat
   let goal : Grind.Goal ← Grind.getMainGoal
@@ -653,135 +671,139 @@ partial def evalSymKStep : Grind.GrindTactic := fun stx => do
         | .closed => pure (true, g)
     pure (progress, g)
 
-  let rec solveSideGoal (subGoal : Grind.Goal) : Grind.GrindTacticM Bool := do
-    if ← subGoal.mvarId.isAssigned then return true
-    -- Never run side-goal provers on non-`Prop` metavariables (`?v : Word`, `?R : SepPred`, `?cf : Bool`):
-    -- they must be instantiated by unifying/solving the `Prop` side goals (`hread`, `hmem`, `hcf`).
-    if !(← subGoal.withContext (isProp (← instantiateMVars (← subGoal.mvarId.getType)))) then
-      return false
-    let savedEntry ← saveState
-    -- 1. Try Sym.dsimp + Sym.simp first
-    let subGoal ← subGoal.withContext do
-      let mvarId ← subGoal.mvarId.replaceTargetDefEq (← Grind.liftGrindM <|
-        Sym.dsimp
-          (config := { maxSteps := 1000000 })
-          (methods := { pre := Sym.DSimp.evalGround >> kdsimpRegBeq >> kdsimpMatch >> kdsimpProj >> kbeta })
-          (← subGoal.mvarId.getType))
-      Grind.liftGrindM do
-        match ← Sym.simpGoal mvarId simpMethods with
-        | .noProgress => pure { subGoal with mvarId }
-        | .goal mvarId' => pure { subGoal with mvarId := mvarId' }
-        | .closed => pure { subGoal with mvarId }
-    if ← subGoal.mvarId.isAssigned then return true
-    -- 2. Try `ecancelGoal` for `⋆` / `⊨` separation logic goals!
-    let solvedSep ← subGoal.withContext do
-      let t ← instantiateMVars (← subGoal.mvarId.getType)
-      if t.isAppOfArity ``SepPred.satisfies 2 || t.isAppOfArity ``SepPred.entails 2 ||
-         t.getAppFn.constName? == some ``SepPred.sep then
-        IxCC.X86.Proof.Tactic.ecancelGoal subGoal.mvarId
-      else
+  let rec solveSideGoal : Nat → Grind.Goal → Grind.GrindTacticM Bool
+    | 0, _ => return false
+    | sideFuel + 1, subGoal => do
+      if ← subGoal.mvarId.isAssigned then return true
+      -- Never run side-goal provers on non-`Prop` metavariables (`?v : Word`, `?R : SepPred`, `?cf : Bool`):
+      -- they must be instantiated by unifying/solving the `Prop` side goals (`hread`, `hmem`, `hcf`).
+      if !(← subGoal.withContext (isProp (← instantiateMVars (← subGoal.mvarId.getType)))) then
         return false
-    if solvedSep then return true
-    -- 3. Try local assumption
-    if ← subGoal.withContext (withReducible subGoal.mvarId.assumptionCore) then
-      return true
-    -- 4. Try rfl (allowing syntheticOpaque mvar instantiation for flag/value witnesses)
-    let reflOk ← subGoal.withContext do
-      withConfig (fun cfg => { cfg with assignSyntheticOpaque := true }) do
-        try subGoal.mvarId.refl; return true catch _ => return false
-    if reflOk then return true
-    -- 5. Try firing nested `@[kspec]` (e.g., `kspec_read64_rw` / `kspec_read64_ro` inside `exec_load64`)!
-    let nested? ← subGoal.withContext do
-      findSpecTarget? specTree (← subGoal.mvarId.getType)
-    if let some (_, thms) := nested? then
-      for thmName in thms do
-        let saved ← saveState
-        try
-          let (subGoal', nestedSides) ← rwTarget subGoal false (mkConst thmName)
-          let mut allOk := true
-          for ns in nestedSides do
-            if ← ns.withContext (isProp (← instantiateMVars (← ns.mvarId.getType))) then
-              if !(← solveSideGoal ns) then
-                allOk := false; break
-          if allOk then
-            let finalOk ← solveSideGoal subGoal'
-            if finalOk then
-              -- Also ensure all non-Prop mvars in `nestedSides` were instantiated!
-              let allAssigned ← nestedSides.allM fun ns => ns.mvarId.isAssigned
-              if allAssigned then return true
-          saved.restore
-        catch _ =>
-          saved.restore
-    savedEntry.restore
-    return false
-
-  let rec go (g : Grind.Goal) : Grind.GrindTacticM (Grind.Goal × List Grind.Goal) := do
-    if ← g.mvarId.isAssigned then return (g, [])
-    let (progressSimp, g) ← normalize g
-    if ← g.mvarId.isAssigned then return (g, [])
-    if config.debug then
-      g.withContext do
-        logInfo m!"kstep normalized: {← g.mvarId.getType}"
-    if (← maxInstrCount.mapM (·.get)) == some 0 then
-      return (g, [])
-
-    let specHit? ← g.withContext do
-      let goalT ← instantiateMVars (← g.mvarId.getType)
-      let_expr kstepMark inner := goalT | return none
-      findSpecTarget? specTree inner
-
-    match specHit? with
-    | some (_, thms) =>
-        let mut applied? : Option (Grind.Goal × List Grind.Goal) := none
+      let savedEntry ← saveState
+      -- 1. Try Sym.dsimp + Sym.simp first
+      let subGoal ← subGoal.withContext do
+        let mvarId ← subGoal.mvarId.replaceTargetDefEq (← Grind.liftGrindM <|
+          Sym.dsimp
+            (config := { maxSteps := 1000000 })
+            (methods := { pre := Sym.DSimp.evalGround >> kdsimpRegBeq >> kdsimpMatch >> kdsimpProj >> kbeta })
+            (← subGoal.mvarId.getType))
+        Grind.liftGrindM do
+          match ← Sym.simpGoal mvarId simpMethods with
+          | .noProgress => pure { subGoal with mvarId }
+          | .goal mvarId' => pure { subGoal with mvarId := mvarId' }
+          | .closed => pure { subGoal with mvarId }
+      if ← subGoal.mvarId.isAssigned then return true
+      -- 2. Try `ecancelGoal` for `⋆` / `⊨` separation logic goals!
+      let solvedSep ← subGoal.withContext do
+        let t ← instantiateMVars (← subGoal.mvarId.getType)
+        if t.isAppOfArity ``SepPred.satisfies 2 || t.isAppOfArity ``SepPred.entails 2 ||
+           t.getAppFn.constName? == some ``SepPred.sep then
+          IxCC.X86.Proof.Tactic.ecancelGoal subGoal.mvarId
+        else
+          return false
+      if solvedSep then return true
+      -- 3. Try local assumption
+      if ← subGoal.withContext (withReducible subGoal.mvarId.assumptionCore) then
+        return true
+      -- 4. Try rfl (allowing syntheticOpaque mvar instantiation for flag/value witnesses)
+      let reflOk ← subGoal.withContext do
+        withConfig (fun cfg => { cfg with assignSyntheticOpaque := true }) do
+          try subGoal.mvarId.refl; return true catch _ => return false
+      if reflOk then return true
+      -- 5. Try firing nested `@[kspec]` (e.g., `kspec_read64_rw` / `kspec_read64_ro` inside `exec_load64`)!
+      let nested? ← subGoal.withContext do
+        findSpecTarget? specTree (← subGoal.mvarId.getType)
+      if let some (_, thms) := nested? then
         for thmName in thms do
           let saved ← saveState
           try
-            let (g', subGoals) ← rwTarget g false (mkConst thmName)
-            -- Solve `⋆`/`⊨` separation-logic `Prop` side goals first, then other `Prop` side goals;
-            -- skip non-`Prop` witness metavariables so they are instantiated by the `Prop` proofs.
-            let (sepGoals, otherPropGoals) := ← subGoals.foldlM (fun (s, o) sg => do
-              let ty ← sg.withContext do instantiateMVars (← sg.mvarId.getType)
-              if !(← sg.withContext (isProp ty)) then
-                return (s, o)
-              else if ty.isAppOfArity ``SepPred.satisfies 2 || ty.isAppOfArity ``SepPred.entails 2 ||
-                 ty.getAppFn.constName? == some ``SepPred.sep then
-                return (s ++ [sg], o)
-              else
-                return (s, o ++ [sg])) ([], [])
-            let mut sepOk := true
-            for sg in sepGoals do
-              if !(← solveSideGoal sg) then
-                sepOk := false; break
-            if !sepOk then
-              saved.restore
-              continue
-            for sg in otherPropGoals do
-              let _ ← solveSideGoal sg
-            let unsolved ← subGoals.filterMapM fun sg => do
-              if ← sg.mvarId.isAssigned then return none else return some sg
-            if unsolved.isEmpty then
-              applied? := some (g', [])
-              break
-            else if thms.size == 1 then
-              applied? := some (g', unsolved)
-              break
-            else
-              saved.restore
+            let (subGoal', nestedSides) ← rwTarget subGoal false (mkConst thmName)
+            let mut allOk := true
+            for ns in nestedSides do
+              if ← ns.withContext (isProp (← instantiateMVars (← ns.mvarId.getType))) then
+                if !(← solveSideGoal sideFuel ns) then
+                  allOk := false; break
+            if allOk then
+              let finalOk ← solveSideGoal sideFuel subGoal'
+              if finalOk then
+                -- Also ensure all non-Prop mvars in `nestedSides` were instantiated!
+                let allAssigned ← nestedSides.allM fun ns => ns.mvarId.isAssigned
+                if allAssigned then return true
+            saved.restore
           catch _ =>
             saved.restore
-        match applied? with
-        | some (g', []) =>
-            maxInstrCount.forM (·.modify (· - 1))
-            go g'
-        | some (g', unsolved) =>
-            let (_, g') ← normalize g'
-            return (g', unsolved)
-        | none =>
-            if progressSimp then go g else return (g, [])
-    | none =>
-        if progressSimp then go g else return (g, [])
+      savedEntry.restore
+      return false
 
-  let (goal, subGoals) ← go goal
+  let rec go : Nat → Grind.Goal → Grind.GrindTacticM (Grind.Goal × List Grind.Goal)
+    | 0, g => return (g, [])
+    | stepFuel + 1, g => do
+      if ← g.mvarId.isAssigned then return (g, [])
+      let (progressSimp, g) ← normalize g
+      if ← g.mvarId.isAssigned then return (g, [])
+      if config.debug then
+        g.withContext do
+          logInfo m!"kstep normalized: {← g.mvarId.getType}"
+      if (← maxInstrCount.mapM (·.get)) == some 0 then
+        return (g, [])
+
+      let specHit? ← g.withContext do
+        let goalT ← instantiateMVars (← g.mvarId.getType)
+        let_expr kstepMark inner := goalT | return none
+        findSpecTarget? specTree inner
+
+      match specHit? with
+      | some (_, thms) =>
+          let mut applied? : Option (Grind.Goal × List Grind.Goal) := none
+          for thmName in thms do
+            let saved ← saveState
+            try
+              let (g', subGoals) ← rwTarget g false (mkConst thmName)
+              -- Solve `⋆`/`⊨` separation-logic `Prop` side goals first, then other `Prop` side goals;
+              -- skip non-`Prop` witness metavariables so they are instantiated by the `Prop` proofs.
+              let (sepGoals, otherPropGoals) := ← subGoals.foldlM (fun (s, o) sg => do
+                let ty ← sg.withContext do instantiateMVars (← sg.mvarId.getType)
+                if !(← sg.withContext (isProp ty)) then
+                  return (s, o)
+                else if ty.isAppOfArity ``SepPred.satisfies 2 || ty.isAppOfArity ``SepPred.entails 2 ||
+                   ty.getAppFn.constName? == some ``SepPred.sep then
+                  return (s ++ [sg], o)
+                else
+                  return (s, o ++ [sg])) ([], [])
+              let mut sepOk := true
+              for sg in sepGoals do
+                if !(← solveSideGoal 32 sg) then
+                  sepOk := false; break
+              if !sepOk then
+                saved.restore
+                continue
+              for sg in otherPropGoals do
+                let _ ← solveSideGoal 32 sg
+              let unsolved ← subGoals.filterMapM fun sg => do
+                if ← sg.mvarId.isAssigned then return none else return some sg
+              if unsolved.isEmpty then
+                applied? := some (g', [])
+                break
+              else if thms.size == 1 then
+                applied? := some (g', unsolved)
+                break
+              else
+                saved.restore
+            catch _ =>
+              saved.restore
+          match applied? with
+          | some (g', []) =>
+              maxInstrCount.forM (·.modify (· - 1))
+              go stepFuel g'
+          | some (g', unsolved) =>
+              let (_, g') ← normalize g'
+              return (g', unsolved)
+          | none =>
+              if progressSimp then go stepFuel g else return (g, [])
+      | none =>
+          if progressSimp then go stepFuel g else return (g, [])
+
+  let (goal, subGoals) ← go 4096 goal
   let goal ← removeMark goal
   let finalGoals := if (← goal.mvarId.isAssigned) then subGoals else subGoals ++ [goal]
   Grind.setGoals finalGoals

@@ -240,15 +240,21 @@ private def dummyFpSem : Fp.FpSemantics where
   div32 := fun _ a _ => a
   sqrt32 := fun _ a => a
   fma32 := fun _ a _ _ => a
+  min32 := fun _ a _ => a
+  max32 := fun _ a _ => a
   add64 := fun _ a _ => a
   sub64 := fun _ a _ => a
   mul64 := fun _ a _ => a
   div64 := fun _ a _ => a
   sqrt64 := fun _ a => a
   fma64 := fun _ a _ _ => a
+  min64 := fun _ a _ => a
+  max64 := fun _ a _ => a
+  cvt32To64 := fun _ a => a.toUInt64
+  cvt64To32 := fun _ a => a.toUInt32
 
 private def mkMxcsrMem (addr : Word) (val : UInt32) : Memory :=
-  (Memory.flat.writeLittle addr val.toNat 4)
+  (Memory.flat.writeLittle addr val.toUInt64 4)
 
 private def mkFpStateWithMxcsrWord (val : UInt32) : Fp.FpState :=
   { gprs := fun r => if r == .rax then 0x2000 else 0
@@ -268,37 +274,143 @@ private def mkByteFpStateWithMxcsrWord (val : UInt32) : ByteEval.FpState :=
 -- `ldmxcsr dword ptr [rax]` = `0F AE 10`
 private def ldmxcsrRaxBytes : ByteArray := ByteArray.mk #[0x0F, 0xAE, 0x10]
 
+private theorem vecWidth_toNat_mod32 (w : Nat) (hw : 32 ≤ w) (n : Nat) :
+    (BitVec.ofNat w n).toNat % 2 ^ 32 = n % 2 ^ 32 := by
+  rw [BitVec.toNat_ofNat]
+  exact Nat.mod_mod_of_dvd n (Nat.pow_dvd_pow 2 hw)
+
+private theorem vec512_toNat_mod32 (n : Nat) :
+    (BitVec.ofNat 512 n).toNat % 2 ^ 32 = n % 2 ^ 32 :=
+  vecWidth_toNat_mod32 512 (by omega) n
+
+private theorem byteArray_toList_loop (bs : ByteArray) :
+    ∀ (k i : Nat) (r : List UInt8), bs.size - i = k →
+      ByteArray.toList.loop bs i r = r.reverse ++ bs.data.toList.drop i
+  | 0, i, r, h => by
+      unfold ByteArray.toList.loop
+      rw [ite_eq_right (show ¬ i < bs.size by omega)]
+      rw [List.drop_eq_nil_of_le (by rw [Array.length_toList]; change bs.size ≤ i; omega),
+        List.append_nil]
+  | k + 1, i, r, h => by
+      have hi : i < bs.size := by omega
+      unfold ByteArray.toList.loop
+      rw [ite_eq_left hi, byteArray_toList_loop bs k (i + 1) _ (by omega),
+        List.drop_eq_getElem_cons (i := i) (by rw [Array.length_toList]; exact hi)]
+      simp only [List.reverse_cons, List.append_assoc, List.cons_append, List.nil_append]
+      congr 2
+      simp [ByteArray.get!, getElem!_pos bs.data i hi]
+
+private theorem byteArray_toList_eq_data (bs : ByteArray) : bs.toList = bs.data.toList := by
+  unfold ByteArray.toList
+  rw [byteArray_toList_loop bs _ 0 [] rfl]
+  simp
+
+private theorem ldmxcsr_decode_none :
+    Decode.decodeAt ldmxcsrRaxBytes 0 = none := by
+  decide
+
+private theorem ldmxcsr_decode_ok :
+    Fp.decodeLdmxcsrAt ldmxcsrRaxBytes 0 = some ({ base := some .rax }, 3) := by
+  have hbytes : ldmxcsrRaxBytes.toList.drop 0 = Fp.encode (.ldmxcsr { base := some .rax }) ++ [] := by
+    rw [byteArray_toList_eq_data]
+    decide
+  have hdec := Fp.decode_encode (.ldmxcsr { base := some .rax }) (by decide) []
+  simp only [Fp.decodeLdmxcsrAt, Fp.decodeAt, hbytes, hdec]
+  decide
+
+private theorem mkByteFpState_off (val : UInt32) :
+    ((mkByteFpStateWithMxcsrWord val).base.rip - (0x1000 : Word)).toNat = 0 := by
+  simp [mkByteFpStateWithMxcsrWord, ByteEval.FpState.ofState]
+
+private theorem mkFpState_loadVec (val : UInt32)
+    (hread : Fp.readBytesLE (mkMxcsrMem 0x2000 val) 0x2000 4 = val.toNat) :
+    (mkFpStateWithMxcsrWord val).loadVec
+      ((mkFpStateWithMxcsrWord val).evalAddr { base := some .rax }) 4 =
+      .ok (BitVec.ofNat 512 val.toNat) := by
+  have haddr : (mkFpStateWithMxcsrWord val).evalAddr { base := some .rax } = 0x2000 := by
+    simp [Fp.FpState.evalAddr, MemAddr.eval, Core.readReg, mkFpStateWithMxcsrWord]
+  have hr : Memory.rangeAllowed (mkMxcsrMem 0x2000 val).readable 0x2000 4 = true := by
+    simp [mkMxcsrMem, Memory.writeLittle, Memory.writeByte, Memory.flat, Memory.rangeAllowed]
+  rw [haddr]
+  simp only [Fp.FpState.loadVec, mkFpStateWithMxcsrWord, hr, ↓reduceIte, hread]
+
+private theorem mkByteFpState_read32 (val : UInt32)
+    (h : (mkMxcsrMem 0x2000 val).read .w32 0x2000 = val.toUInt64) :
+    (mkByteFpStateWithMxcsrWord val).base.core.memory.read? .w32
+      (({ base := some .rax } : MemAddr).eval (mkByteFpStateWithMxcsrWord val).base.core) =
+      .ok val.toUInt64 := by
+  have haddr : (({ base := some .rax } : MemAddr).eval (mkByteFpStateWithMxcsrWord val).base.core) = 0x2000 := by
+    simp [MemAddr.eval, Core.readReg, mkByteFpStateWithMxcsrWord, ByteEval.FpState.ofState]
+  have hr : Memory.rangeAllowed (mkMxcsrMem 0x2000 val).readable 0x2000 (Width.bytes .w32) = true := by
+    simp [mkMxcsrMem, Memory.writeLittle, Memory.writeByte, Memory.flat, Memory.rangeAllowed, Width.bytes]
+  rw [haddr]
+  simp only [mkByteFpStateWithMxcsrWord, ByteEval.FpState.ofState, Memory.read?, hr, ↓reduceIte, h]
+
 -- Valid MXCSR `0x00001F80` succeeds in both `Fp.execFpInstr` and `ByteEval.fpStep`:
 theorem ldmxcsr_valid_execFpInstr_ok :
-    (match Fp.execFpInstr dummyFpSem (.ldmxcsr { base := some .rax }) (mkFpStateWithMxcsrWord 0x00001F80) with
-      | .ok st' => st'.mxcsr == 0x00001F80
-      | .error _ => false) = true := by decide
+    Fp.execFpInstr dummyFpSem (.ldmxcsr { base := some .rax }) (mkFpStateWithMxcsrWord 0x00001F80) =
+      .ok { mkFpStateWithMxcsrWord 0x00001F80 with mxcsr := 0x00001F80 } := by
+  have hload := mkFpState_loadVec 0x00001F80 (by decide)
+  have hmod : UInt32.ofNat ((BitVec.ofNat 512 (0x00001F80 : UInt32).toNat).toNat % 2 ^ 32) = 0x00001F80 := by
+    rw [vec512_toNat_mod32]; decide
+  have h := Fp.execFpInstr_ldmxcsr_valid dummyFpSem { base := some .rax }
+    (mkFpStateWithMxcsrWord 0x00001F80) hload (by rw [hmod]; decide)
+  simpa only [hmod] using h
 
 theorem ldmxcsr_valid_fpStep_ok :
-    (match ByteEval.fpStep ldmxcsrRaxBytes 0x1000 (mkByteFpStateWithMxcsrWord 0x00001F80) with
-      | .ok st' => st'.mxcsr == 0x00001F80 && st'.base.rip == 0x1003
-      | .error _ => false) = true := by decide
+    ByteEval.fpStep ldmxcsrRaxBytes 0x1000 (mkByteFpStateWithMxcsrWord 0x00001F80) =
+      .ok { base := { (mkByteFpStateWithMxcsrWord 0x00001F80).base with rip := 0x1003 }
+            mxcsr := 0x00001F80 } := by
+  have hread := mkByteFpState_read32 0x00001F80 (by decide)
+  have hnone : Decode.decodeAt ldmxcsrRaxBytes ((mkByteFpStateWithMxcsrWord 0x00001F80).base.rip - 0x1000).toNat = none := by
+    rw [mkByteFpState_off]; exact ldmxcsr_decode_none
+  have hld : Fp.decodeLdmxcsrAt ldmxcsrRaxBytes ((mkByteFpStateWithMxcsrWord 0x00001F80).base.rip - 0x1000).toNat =
+      some ({ base := some .rax }, 3) := by
+    rw [mkByteFpState_off]; exact ldmxcsr_decode_ok
+  exact ByteEval.fpStep_ldmxcsr hnone hld hread (by decide)
 
 -- Reserved MXCSR bits `[31:16]` nonzero (`0xFFFF1F80`, `0x00011F80`) fault fail-closed (`#GP(0)`):
 theorem ldmxcsr_reserved_ffff_execFpInstr_fault :
-    (match Fp.execFpInstr dummyFpSem (.ldmxcsr { base := some .rax }) (mkFpStateWithMxcsrWord 0xFFFF1F80) with
-      | .error (.reservedMxcsr 0xFFFF1F80) => true
-      | _ => false) = true := by decide
+    Fp.execFpInstr dummyFpSem (.ldmxcsr { base := some .rax }) (mkFpStateWithMxcsrWord 0xFFFF1F80) =
+      .error (.reservedMxcsr 0xFFFF1F80) := by
+  have hload := mkFpState_loadVec 0xFFFF1F80 (by decide)
+  have hmod : UInt32.ofNat ((BitVec.ofNat 512 (0xFFFF1F80 : UInt32).toNat).toNat % 2 ^ 32) = 0xFFFF1F80 := by
+    rw [vec512_toNat_mod32]; decide
+  have h := Fp.execFpInstr_ldmxcsr_reserved_fault dummyFpSem { base := some .rax }
+    (mkFpStateWithMxcsrWord 0xFFFF1F80) hload (by rw [hmod]; decide)
+  simpa only [hmod] using h
 
 theorem ldmxcsr_reserved_bit16_execFpInstr_fault :
-    (match Fp.execFpInstr dummyFpSem (.ldmxcsr { base := some .rax }) (mkFpStateWithMxcsrWord 0x00011F80) with
-      | .error (.reservedMxcsr 0x00011F80) => true
-      | _ => false) = true := by decide
+    Fp.execFpInstr dummyFpSem (.ldmxcsr { base := some .rax }) (mkFpStateWithMxcsrWord 0x00011F80) =
+      .error (.reservedMxcsr 0x00011F80) := by
+  have hload := mkFpState_loadVec 0x00011F80 (by decide)
+  have hmod : UInt32.ofNat ((BitVec.ofNat 512 (0x00011F80 : UInt32).toNat).toNat % 2 ^ 32) = 0x00011F80 := by
+    rw [vec512_toNat_mod32]; decide
+  have h := Fp.execFpInstr_ldmxcsr_reserved_fault dummyFpSem { base := some .rax }
+    (mkFpStateWithMxcsrWord 0x00011F80) hload (by rw [hmod]; decide)
+  simpa only [hmod] using h
 
 theorem ldmxcsr_reserved_ffff_fpStep_fault :
-    (match ByteEval.fpStep ldmxcsrRaxBytes 0x1000 (mkByteFpStateWithMxcsrWord 0xFFFF1F80) with
-      | .error (.reservedMxcsr 0xFFFF1F80) => true
-      | _ => false) = true := by decide
+    ByteEval.fpStep ldmxcsrRaxBytes 0x1000 (mkByteFpStateWithMxcsrWord 0xFFFF1F80) =
+      .error (.reservedMxcsr 0xFFFF1F80) := by
+  have hread := mkByteFpState_read32 0xFFFF1F80 (by decide)
+  have hnone : Decode.decodeAt ldmxcsrRaxBytes ((mkByteFpStateWithMxcsrWord 0xFFFF1F80).base.rip - 0x1000).toNat = none := by
+    rw [mkByteFpState_off]; exact ldmxcsr_decode_none
+  have hld : Fp.decodeLdmxcsrAt ldmxcsrRaxBytes ((mkByteFpStateWithMxcsrWord 0xFFFF1F80).base.rip - 0x1000).toNat =
+      some ({ base := some .rax }, 3) := by
+    rw [mkByteFpState_off]; exact ldmxcsr_decode_ok
+  exact ByteEval.fpStep_ldmxcsr_reserved_fault hnone hld hread (by decide)
 
 theorem ldmxcsr_reserved_bit16_fpStep_fault :
-    (match ByteEval.fpStep ldmxcsrRaxBytes 0x1000 (mkByteFpStateWithMxcsrWord 0x00011F80) with
-      | .error (.reservedMxcsr 0x00011F80) => true
-      | _ => false) = true := by decide
+    ByteEval.fpStep ldmxcsrRaxBytes 0x1000 (mkByteFpStateWithMxcsrWord 0x00011F80) =
+      .error (.reservedMxcsr 0x00011F80) := by
+  have hread := mkByteFpState_read32 0x00011F80 (by decide)
+  have hnone : Decode.decodeAt ldmxcsrRaxBytes ((mkByteFpStateWithMxcsrWord 0x00011F80).base.rip - 0x1000).toNat = none := by
+    rw [mkByteFpState_off]; exact ldmxcsr_decode_none
+  have hld : Fp.decodeLdmxcsrAt ldmxcsrRaxBytes ((mkByteFpStateWithMxcsrWord 0x00011F80).base.rip - 0x1000).toNat =
+      some ({ base := some .rax }, 3) := by
+    rw [mkByteFpState_off]; exact ldmxcsr_decode_ok
+  exact ByteEval.fpStep_ldmxcsr_reserved_fault hnone hld hread (by decide)
 
 /-! ## Axiom Fences (Strictly Standard Axioms Only) -/
 

@@ -137,6 +137,14 @@ private def buildLean4ExportNdjson (t : ByteTree) : String := Id.run do
     let (lx, idx, nnx) := addName nNib s!"x{h}" lines nextName
     lines := lx; nextName := nnx
     nibNameIdx := nibNameIdx.push idx
+  -- Names for theorem-anchored `IxCC.Bootstrap.a1_elf_eq :
+  --   Eq ByteTree (B0Elf.emitStaticElf A1Compiler.a1Prog) A1Compiler.a1ElfBytes`
+  let (l15, nEq, nn15) := addName 0 "Eq" lines nextName; lines := l15; nextName := nn15
+  let (l16, nEqRefl, nn16) := addName nEq "refl" lines nextName; lines := l16; nextName := nn16
+  let (l17, nB0Elf, nn17) := addName nBoot "B0Elf" lines nextName; lines := l17; nextName := nn17
+  let (l18, nEmit, nn18) := addName nB0Elf "emitStaticElf" lines nextName; lines := l18; nextName := nn18
+  let (l19, nProg, nn19) := addName nA1C "a1Prog" lines nextName; lines := l19; nextName := nn19
+  let (l20, nThm, nn20) := addName nBoot "a1_elf_eq" lines nextName; lines := l20; nextName := nn20
   -- Expressions
   let mut nextExpr : Nat := 0
   let addConst := fun (nIdx : Nat) (ls : Array String) (e : Nat) =>
@@ -179,9 +187,21 @@ private def buildLean4ExportNdjson (t : ByteTree) : String := Id.run do
       let (ls2, rE, ne2) := emitTree r ls1 ne1
       let (ls3, n1, ne3) := addApp eBTNode lE ls2 ne2
       addApp n1 rE ls3 ne3
-  let (lsFinal, rootE, _) := emitTree t lines nextExpr
-  let lsFinal := lsFinal.push
-    s!"\{\"def\":\{\"name\":{nTarget},\"levelParams\":[],\"type\":{eBT},\"value\":{rootE},\"hints\":\"opaque\",\"safety\":\"safe\",\"all\":[{nTarget}]}}"
+  let (lsTree, rootE, neT) := emitTree t lines nextExpr
+  let (lsT1, eEq, neT1) := addConst nEq lsTree neT
+  let (lsT2, eEqRefl, neT2) := addConst nEqRefl lsT1 neT1
+  let (lsT3, eEmit, neT3) := addConst nEmit lsT2 neT2
+  let (lsT4, eProg, neT4) := addConst nProg lsT3 neT3
+  let (lsT5, eA1Bytes, neT5) := addConst nTarget lsT4 neT4
+  let (lsT6, eLhs, neT6) := addApp eEmit eProg lsT5 neT5
+  let (lsT7, eEq1, neT7) := addApp eEq eBT lsT6 neT6
+  let (lsT8, eEq2, neT8) := addApp eEq1 eLhs lsT7 neT7
+  let (lsT9, eThmTyp, neT9) := addApp eEq2 eA1Bytes lsT8 neT8
+  let (lsT10, eRefl1, neT10) := addApp eEqRefl eBT lsT9 neT9
+  let (lsT11, eThmVal, _) := addApp eRefl1 eA1Bytes lsT10 neT10
+  let lsFinal := lsT11
+    |>.push s!"\{\"def\":\{\"name\":{nTarget},\"levelParams\":[],\"type\":{eBT},\"value\":{rootE},\"hints\":\"opaque\",\"safety\":\"safe\",\"all\":[{nTarget}]}}"
+    |>.push s!"\{\"thm\":\{\"name\":{nThm},\"levelParams\":[],\"type\":{eThmTyp},\"value\":{eThmVal},\"all\":[{nThm}]}}"
   String.intercalate "\n" lsFinal.toList ++ "\n"
 
 private def testCompileAndRun (a1Path : System.FilePath) (tmpDir : System.FilePath)
@@ -220,8 +240,10 @@ private def testCompileAndRun (a1Path : System.FilePath) (tmpDir : System.FilePa
 
 /-- Main entry point for live end-to-end Xeon verification of Kernel-Only Bootstrap Ladder 3. -/
 def runAll : IO Unit := do
-  -- 1. Reference the unified capstone theorem (kernel-checked at compile time)
+  -- 1. Reference the unified capstone & pure kernel Eq.refl emission theorems (kernel-checked at compile time)
   let _ := bootstrap_ladder3_capstone
+  let _ := a1_elf_eq
+  let _ := a1_elf_checked_eq
   let a1Bytes := A1Compiler.a1ElfBytes.toByteArray
   assertTrue s!"a1.elf size == 3235 (got {a1Bytes.size})" (a1Bytes.size == 3235)
 
