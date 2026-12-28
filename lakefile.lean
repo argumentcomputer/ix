@@ -73,10 +73,10 @@ require Blake3 from git
   "https://github.com/argumentcomputer/Blake3.lean" @ "3f8b805614a0bae1c033469ff893a8f0ee85f601"
 
 require Cli from git
-  "https://github.com/leanprover/lean4-cli" @ "v4.34.0"
+  "https://github.com/leanprover/lean4-cli" @ "v4.37.0"
 
 require batteries from git
-  "https://github.com/leanprover-community/batteries" @ "v4.34.0"
+  "https://github.com/leanprover-community/batteries" @ "v4.37.0"
 
 require «ix-ck» from "IxCK" with ixckConfig
 
