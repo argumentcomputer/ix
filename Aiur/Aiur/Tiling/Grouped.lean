@@ -879,7 +879,7 @@ theorem group_row (idOf : String → Nat) (idOk : ∀ x n, id x = .ok n → n = 
       cases B with
       | nil =>
           dsimp only at hs
-          simp [g, hs.1]
+          simp [g, hs]
       | cons k1 rest =>
           cases rest with
           | nil =>
