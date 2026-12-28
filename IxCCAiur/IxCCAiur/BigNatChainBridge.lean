@@ -338,9 +338,13 @@ private theorem optimizeFns_preserves_sig (fns : List Lower.Fn)
   unfold optimizeFns
   obtain ⟨f0, hf0, hn0, hp0⟩ := hoistMatchTailCallsFns_preserves_sig fns 0 hf
   obtain ⟨f1, hf1, hn1, hp1⟩ := inlineAndFoldOnce_preserves_sig _ _ profileRows hf0
-  obtain ⟨f2, hf2, hn2, hp2⟩ := inlineAndFoldOnce_preserves_sig _ _ profileRows hf1
-  obtain ⟨f3, hf3, hn3, hp3⟩ := inlineAndFoldOnce_preserves_sig _ _ profileRows hf2
-  exact ⟨_, List.mem_map.mpr ⟨f3, hf3, rfl⟩, by rw [hn3, hn2, hn1, hn0], by rw [hp3, hp2, hp1, hp0]⟩
+  obtain ⟨f1h, hf1h, hn1h, hp1h⟩ := hoistMatchTailCallsFns_preserves_sig _ _ hf1
+  obtain ⟨f2, hf2, hn2, hp2⟩ := inlineAndFoldOnce_preserves_sig _ _ profileRows hf1h
+  obtain ⟨f2h, hf2h, hn2h, hp2h⟩ := hoistMatchTailCallsFns_preserves_sig _ _ hf2
+  obtain ⟨f3, hf3, hn3, hp3⟩ := inlineAndFoldOnce_preserves_sig _ _ profileRows hf2h
+  exact ⟨_, List.mem_map.mpr ⟨f3, hf3, rfl⟩,
+    by rw [hn3, hn2h, hn2, hn1h, hn1, hn0],
+    by rw [hp3, hp2h, hp2, hp1h, hp1, hp0]⟩
 
 /-- Automatic argument-length discharge for any function `f ∈ lpRun.program.functions` evaluated
 in `sPruned.world` under `checkInlineFuseDriver`. -/

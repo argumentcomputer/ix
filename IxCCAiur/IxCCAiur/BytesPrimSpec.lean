@@ -169,6 +169,7 @@ private theorem BytesPrimWorld.toB2 (fc : FieldCompatible F) {world : World F}
   b2lib := w.b2lib
   blake2b := w.blake2b
   round3 := eval_blake2b_round3_base fc { toBytesPrimBaseWorld := w.toBase, blake2b := w.blake2b }
+  round4 := eval_blake2b_round4_base fc { toBytesPrimBaseWorld := w.toBase, blake2b := w.blake2b }
   words8ToU64x4 := eval_words8_to_u64x4_base w.toBase
   words8ToWordP4 := eval_words8_to_wordp4_base w.toBase
 

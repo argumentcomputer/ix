@@ -50,7 +50,7 @@ open IxCC.AiurBackend.WitnessIO
   (u8Ty byteStreamTy ByteStreamRel IxVMIOWorld checkIxvmIOFunctions
    ixvmIOWorld_of_blake3 ixvmIo_address_to_stream_sound)
 
-open private mulE divE constrainEqE pack4U8Vars listNilE listConsE listNilP listConsP u8Idx pack7Expr pack3Expr pack4WordExpr wordToU8sBody cons4U8Body addrEqTailBody addrEqBody digestWordsEqAux digestWordsEqBody byteCrumbs4Body wVar rwVar bVar sVar letUnpackDigest digestToAddrBody addrToDigestBody prependDigestBody digestToStreamBody addrToStreamBody packRevAux packRevExpr take7Aux take7Body bytesEq8Body u64ToLeBody u64FromLeBody u64ToStreamBody u64FromStreamBody u32Of4 z8Expr blake3HashLeaf33Body blake3HashNode65B0Body blake3HashNode65Body blake3HashProj38Body blake3HashProj39Body blake3HashProjBody words8ToU64x4Body words8ToWordP4Body b2pAdd3XorRotrBody b2pAdd3XorRotr32Body b2pAdd3XorRotr16Body b2pAdd2XorRotr24Body b2pAdd2XorRotr63Body b2pGFnBody b2pRoundBody blake2bRound3Body b2pXorWordPU64Body b2pPermM b2pConstU64 b2pXorConstU64 b2m16Compress64Body pack16BytesModBody toFieldExpr isPlainExpr_toFieldExpr checkFnBody from IxCCAiur.BytesPrimCore
+open private mulE divE constrainEqE pack4U8Vars listNilE listConsE listNilP listConsP u8Idx pack7Expr pack3Expr pack4WordExpr wordToU8sBody cons4U8Body addrEqTailBody addrEqBody digestWordsEqAux digestWordsEqBody byteCrumbs4Body wVar rwVar bVar sVar letUnpackDigest digestToAddrBody addrToDigestBody prependDigestBody digestToStreamBody addrToStreamBody packRevAux packRevExpr take7Aux take7Body bytesEq8Body u64ToLeBody u64FromLeBody u64ToStreamBody u64FromStreamBody u32Of4 z8Expr blake3HashLeaf33Body blake3HashNode65B0Body blake3HashNode65Body blake3HashProj38Body blake3HashProj39Body blake3HashProjBody words8ToU64x4Body words8ToWordP4Body b2pAdd3XorRotrBody b2pAdd3XorRotr32Body b2pAdd3XorRotr16Body b2pAdd2XorRotr24Body b2pAdd2XorRotr63Body b2pGFnBody b2pRoundBody blake2bRound3Body blake2bRound4Body b2pXorWordPU64Body b2pPermM b2pConstU64 b2pXorConstU64 b2m16Compress64Body pack16BytesModBody toFieldExpr isPlainExpr_toFieldExpr checkFnBody from IxCCAiur.BytesPrimCore
 
 /-! ## Section 1: Pure Types, Representations & Algebraic Lemmas -/
 
@@ -1197,6 +1197,31 @@ theorem evalExpr_call7_inv {world : World F} {locals : Environment F Nat}
   cases t7
   exact ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, ev0, ev1, ev2, ev3, ev4, ev5, ev6, hcal⟩
 
+theorem evalExpr_call8_inv {world : World F} {locals : Environment F Nat}
+    {nm : String} {e0 e1 e2 e3 e4 e5 e6 e7 : Aiur.Generic.Expr F} {h h' : Heap F} {r : SourceValue F}
+    (ev : EvalExpr world [] locals (.call nm (some []) [e0, e1, e2, e3, e4, e5, e6, e7]) h r h') :
+    ∃ v0 v1 v2 v3 v4 v5 v6 v7 h1 h2 h3 h4 h5 h6 h7 h8,
+      EvalExpr world [] locals e0 h v0 h1 ∧
+      EvalExpr world [] locals e1 h1 v1 h2 ∧
+      EvalExpr world [] locals e2 h2 v2 h3 ∧
+      EvalExpr world [] locals e3 h3 v3 h4 ∧
+      EvalExpr world [] locals e4 h4 v4 h5 ∧
+      EvalExpr world [] locals e5 h5 v5 h6 ∧
+      EvalExpr world [] locals e6 h6 v6 h7 ∧
+      EvalExpr world [] locals e7 h7 v7 h8 ∧
+      EvalFn world nm [v0, v1, v2, v3, v4, v5, v6, v7] h8 r h' := by
+  obtain ⟨vs, hm, hargs, hcal⟩ := evalExpr_call_inv ev
+  cases hargs with | cons ev0 t1 =>
+  cases t1 with | cons ev1 t2 =>
+  cases t2 with | cons ev2 t3 =>
+  cases t3 with | cons ev3 t4 =>
+  cases t4 with | cons ev4 t5 =>
+  cases t5 with | cons ev5 t6 =>
+  cases t6 with | cons ev6 t7 =>
+  cases t7 with | cons ev7 t8 =>
+  cases t8
+  exact ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, ev0, ev1, ev2, ev3, ev4, ev5, ev6, ev7, hcal⟩
+
 theorem evalExpr_array2_inv {world : World F} {locals : Environment F Nat}
     {e0 e1 : Aiur.Generic.Expr F} {h h' : Heap F} {r : SourceValue F}
     (ev : EvalExpr world [] locals (.array [e0, e1]) h r h') :
@@ -1321,6 +1346,24 @@ def B2Round3Contract (world : World F) : Prop :=
     let s2 := Cryptix.CertiBlake2b.roundDiag (Cryptix.CertiBlake2b.roundCol s1 m1) m1
     let s3 := Cryptix.CertiBlake2b.roundDiag (Cryptix.CertiBlake2b.roundCol s2 m2) m2
     r = state4PV s3 ∧ h' = h
+
+/-- Contract of `BytesPrim::blake2b_round4` (4 unrolled packed BLAKE2b rounds, 3 calls per
+12-round compression), enabling `BytesPrimSpecB2Round` and `BytesPrimSpecB2` to compile
+in parallel. -/
+def B2Round4Contract (world : World F) : Prop :=
+  ∀ {s : Cryptix.CertiBlake2b.State} {m0 m1 m2 m3 : Cryptix.CertiBlake2b.Block}
+    {h h' : Heap F} {r : SourceValue F},
+    EvalFn world "BytesPrim::blake2b_round4"
+      [ .tuple [wordPV s.v0, wordPV s.v1, wordPV s.v2, wordPV s.v3]
+      , .tuple [u64v s.v4, u64v s.v5, u64v s.v6, u64v s.v7]
+      , .tuple [wordPV s.v8, wordPV s.v9, wordPV s.v10, wordPV s.v11]
+      , .tuple [u64v s.v12, u64v s.v13, u64v s.v14, u64v s.v15]
+      , block128PV m0, block128PV m1, block128PV m2, block128PV m3 ] h r h' →
+    let s1 := Cryptix.CertiBlake2b.roundDiag (Cryptix.CertiBlake2b.roundCol s m0) m0
+    let s2 := Cryptix.CertiBlake2b.roundDiag (Cryptix.CertiBlake2b.roundCol s1 m1) m1
+    let s3 := Cryptix.CertiBlake2b.roundDiag (Cryptix.CertiBlake2b.roundCol s2 m2) m2
+    let s4 := Cryptix.CertiBlake2b.roundDiag (Cryptix.CertiBlake2b.roundCol s3 m3) m3
+    r = state4PV s4 ∧ h' = h
 
 /-- Contract of `BytesPrim::words8_to_u64x4`, allowing `BytesPrimSpecCore` and
 `BytesPrimSpecB2` to compile in parallel. -/

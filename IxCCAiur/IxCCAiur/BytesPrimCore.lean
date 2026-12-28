@@ -600,6 +600,15 @@ private def blake2bRound3Body (pfx : String) : Expr :=
     (callE (pfx ++ "b2p_round") [vE "va", vE "vb", vE "vc", vE "vd", vE "m1"]) <|
   callE (pfx ++ "b2p_round") [vE "va", vE "vb", vE "vc", vE "vd", vE "m2"]
 
+private def blake2bRound4Body (pfx : String) : Expr :=
+  .letValue (.tuple [.bind "va", .bind "vb", .bind "vc", .bind "vd"])
+    (callE (pfx ++ "b2p_round") [vE "va", vE "vb", vE "vc", vE "vd", vE "m0"]) <|
+  .letValue (.tuple [.bind "va", .bind "vb", .bind "vc", .bind "vd"])
+    (callE (pfx ++ "b2p_round") [vE "va", vE "vb", vE "vc", vE "vd", vE "m1"]) <|
+  .letValue (.tuple [.bind "va", .bind "vb", .bind "vc", .bind "vd"])
+    (callE (pfx ++ "b2p_round") [vE "va", vE "vb", vE "vc", vE "vd", vE "m2"]) <|
+  callE (pfx ++ "b2p_round") [vE "va", vE "vb", vE "vc", vE "vd", vE "m3"]
+
 private def blake2bRound6Body (pfx : String) : Expr :=
   .letValue (.tuple [.bind "va", .bind "vb", .bind "vc", .bind "vd"])
     (callE (pfx ++ "blake2b_round3")
@@ -709,19 +718,22 @@ private def b2m16Compress64Body (pfx : String) : Expr :=
       , .array [litE 0x5f1d36f1, litE 0xa54ff53a] ]) <|
   letE "vd" (.array [vE "v12", vE "v13", vE "v14", vE "v15"]) <|
   .letValue (.tuple [.bind "va", .bind "vb", .bind "vc", .bind "vd"])
-    (callE (pfx ++ "blake2b_round6")
+    (callE (pfx ++ "blake2b_round4")
       [ vE "va", vE "vb", vE "vc", vE "vd"
       , vE "m"
       , b2pPermM [14, 10, 4, 8, 9, 15, 13, 6, 1, 12, 0, 2, 11, 7, 5, 3]
       , b2pPermM [11, 8, 12, 0, 5, 2, 15, 13, 10, 14, 3, 6, 7, 1, 9, 4]
-      , b2pPermM [7, 9, 3, 1, 13, 12, 11, 14, 2, 6, 5, 10, 4, 0, 15, 8]
-      , b2pPermM [9, 0, 5, 7, 2, 4, 10, 15, 14, 1, 11, 12, 6, 8, 3, 13]
-      , b2pPermM [2, 12, 6, 10, 0, 11, 8, 3, 4, 13, 7, 5, 15, 14, 1, 9] ]) <|
+      , b2pPermM [7, 9, 3, 1, 13, 12, 11, 14, 2, 6, 5, 10, 4, 0, 15, 8] ]) <|
   .letValue (.tuple [.bind "va", .bind "vb", .bind "vc", .bind "vd"])
-    (callE (pfx ++ "blake2b_round6")
+    (callE (pfx ++ "blake2b_round4")
       [ vE "va", vE "vb", vE "vc", vE "vd"
+      , b2pPermM [9, 0, 5, 7, 2, 4, 10, 15, 14, 1, 11, 12, 6, 8, 3, 13]
+      , b2pPermM [2, 12, 6, 10, 0, 11, 8, 3, 4, 13, 7, 5, 15, 14, 1, 9]
       , b2pPermM [12, 5, 1, 15, 14, 13, 4, 10, 0, 7, 6, 3, 9, 2, 8, 11]
-      , b2pPermM [13, 11, 7, 14, 12, 1, 3, 9, 5, 0, 15, 4, 8, 6, 2, 10]
+      , b2pPermM [13, 11, 7, 14, 12, 1, 3, 9, 5, 0, 15, 4, 8, 6, 2, 10] ]) <|
+  .letValue (.tuple [.bind "va", .bind "vb", .bind "vc", .bind "vd"])
+    (callE (pfx ++ "blake2b_round4")
+      [ vE "va", vE "vb", vE "vc", vE "vd"
       , b2pPermM [6, 15, 14, 9, 11, 3, 0, 8, 12, 2, 13, 7, 1, 4, 10, 5]
       , b2pPermM [10, 2, 8, 4, 7, 6, 1, 5, 15, 11, 9, 14, 3, 12, 13, 0]
       , vE "m"
@@ -854,6 +866,12 @@ def bytesPrimFunctions : List Fn :=
                  ("m0", block128PTy), ("m1", block128PTy), ("m2", block128PTy)]
       result := .tuple [wordP4Ty, u64x4Ty, wordP4Ty, u64x4Ty], isInline := true
       body := blake2bRound3Body "" }
+  , { name := "blake2b_round4"
+      params := [("va", wordP4Ty), ("vb", u64x4Ty), ("vc", wordP4Ty), ("vd", u64x4Ty),
+                 ("m0", block128PTy), ("m1", block128PTy), ("m2", block128PTy),
+                 ("m3", block128PTy)]
+      result := .tuple [wordP4Ty, u64x4Ty, wordP4Ty, u64x4Ty], isInline := false
+      body := blake2bRound4Body "" }
   , { name := "blake2b_round6"
       params := [("va", wordP4Ty), ("vb", u64x4Ty), ("vc", wordP4Ty), ("vd", u64x4Ty),
                  ("m0", block128PTy), ("m1", block128PTy), ("m2", block128PTy),
@@ -940,6 +958,8 @@ def expectedBytesPrimFns {F : Type} [Field F] :
   , ("BytesPrim::b2p_round", ["va", "vb", "vc", "vd", "m"], toFieldExpr (b2pRoundBody "BytesPrim::"))
   , ("BytesPrim::blake2b_round3", ["va", "vb", "vc", "vd", "m0", "m1", "m2"],
       toFieldExpr (blake2bRound3Body "BytesPrim::"))
+  , ("BytesPrim::blake2b_round4", ["va", "vb", "vc", "vd", "m0", "m1", "m2", "m3"],
+      toFieldExpr (blake2bRound4Body "BytesPrim::"))
   , ("BytesPrim::blake2b_round6", ["va", "vb", "vc", "vd", "m0", "m1", "m2", "m3", "m4", "m5"],
       toFieldExpr (blake2bRound6Body "BytesPrim::"))
   , ("BytesPrim::b2p_xor_wordp_u64", ["h", "a", "c"], toFieldExpr b2pXorWordPU64Body)

@@ -697,8 +697,10 @@ theorem optimizeFns_backward {wOpt wOrig : World F} {enums : List Aiur.Generic.E
     EvalFn wOrig qnm args h r h' ∧ ValOk enums h' h'.length rty r := by
   let p0 := hoistMatchTailCallsFns fns 0
   let p1 := inlineAndFoldOnce p0.1 p0.2 profileRows
-  let p2 := inlineAndFoldOnce p1.1 p1.2 profileRows
-  let p3 := inlineAndFoldOnce p2.1 p2.2 profileRows
+  let p1h := hoistMatchTailCallsFns p1.1 p1.2
+  let p2 := inlineAndFoldOnce p1h.1 p1h.2 profileRows
+  let p2h := hoistMatchTailCallsFns p2.1 p2.2
+  let p3 := inlineAndFoldOnce p2h.1 p2h.2 profileRows
   have hoptEq : optimizeFns fns profileRows = p3.1.map (fun f => { f with body := postInlineBody f.body }) := rfl
   rw [hoptEq] at hOptHas
   -- Round 0 (un-CPS tail-call hoisting) properties in wOrig
@@ -724,24 +726,48 @@ theorem optimizeFns_backward {wOpt wOrig : World F} {enums : List Aiur.Generic.E
   have hProv1 : WorldProvidesFns w1 p1.1 := overlayPreserving_providesFns hok1.nodup hOrigProv
   have hLib1 : LibSelfContained w1 := overlayPreserving_libSelfContained hLib
   have spec1 : U32WorldSpec w1 := overlayPreserving_u32Spec hok1.nodup spec0 hLib hHelp hfix1
-  -- Round 2 properties in w1
-  have hp2 := inlineAndFoldOnce_props (profileRows := profileRows) hok1 hHas1 hProv1 hLib1 spec1
+  -- Round 1h (un-CPS hoisting) properties in w1
+  have hp1h := hoistMatchTailCallsFns_props (world := w1) hok1
+  dsimp only at hp1h
+  obtain ⟨_, hrel1h, hsigs1h, hok1h, _⟩ := hp1h
+  have hfix1h : ∀ f ∈ fns, IsFixedHelper f → f ∈ p1h.1 :=
+    fun f hf hfix => fixedHelpers_mem_of_rel hrel1h f (hfix1 f hf hfix) hfix
+  -- Intermediate world w1h
+  let w1h := overlayPreserving wOrig fns p1h.1
+  have hHas1h : WorldHasFns w1h p1h.1 := overlayPreserving_hasFns hok1h.nodup hOrigHas
+  have hProv1h : WorldProvidesFns w1h p1h.1 := overlayPreserving_providesFns hok1h.nodup hOrigProv
+  have hLib1h : LibSelfContained w1h := overlayPreserving_libSelfContained hLib
+  have spec1h : U32WorldSpec w1h := overlayPreserving_u32Spec hok1h.nodup spec0 hLib hHelp hfix1h
+  -- Round 2 properties in w1h
+  have hp2 := inlineAndFoldOnce_props (profileRows := profileRows) hok1h hHas1h hProv1h hLib1h spec1h
   dsimp only at hp2
   obtain ⟨_, hrel2, hsigs2, hok2, _⟩ := hp2
   have hfix2 : ∀ f ∈ fns, IsFixedHelper f → f ∈ p2.1 :=
-    fun f hf hfix => fixedHelpers_mem_of_rel hrel2 f (hfix1 f hf hfix) hfix
+    fun f hf hfix => fixedHelpers_mem_of_rel hrel2 f (hfix1h f hf hfix) hfix
   -- Intermediate world w2
   let w2 := overlayPreserving wOrig fns p2.1
   have hHas2 : WorldHasFns w2 p2.1 := overlayPreserving_hasFns hok2.nodup hOrigHas
   have hProv2 : WorldProvidesFns w2 p2.1 := overlayPreserving_providesFns hok2.nodup hOrigProv
   have hLib2 : LibSelfContained w2 := overlayPreserving_libSelfContained hLib
   have spec2 : U32WorldSpec w2 := overlayPreserving_u32Spec hok2.nodup spec0 hLib hHelp hfix2
-  -- Round 3 properties in w2
-  have hp3 := inlineAndFoldOnce_props (profileRows := profileRows) hok2 hHas2 hProv2 hLib2 spec2
+  -- Round 2h (un-CPS hoisting) properties in w2
+  have hp2h := hoistMatchTailCallsFns_props (world := w2) hok2
+  dsimp only at hp2h
+  obtain ⟨_, hrel2h, hsigs2h, hok2h, _⟩ := hp2h
+  have hfix2h : ∀ f ∈ fns, IsFixedHelper f → f ∈ p2h.1 :=
+    fun f hf hfix => fixedHelpers_mem_of_rel hrel2h f (hfix2 f hf hfix) hfix
+  -- Intermediate world w2h
+  let w2h := overlayPreserving wOrig fns p2h.1
+  have hHas2h : WorldHasFns w2h p2h.1 := overlayPreserving_hasFns hok2h.nodup hOrigHas
+  have hProv2h : WorldProvidesFns w2h p2h.1 := overlayPreserving_providesFns hok2h.nodup hOrigProv
+  have hLib2h : LibSelfContained w2h := overlayPreserving_libSelfContained hLib
+  have spec2h : U32WorldSpec w2h := overlayPreserving_u32Spec hok2h.nodup spec0 hLib hHelp hfix2h
+  -- Round 3 properties in w2h
+  have hp3 := inlineAndFoldOnce_props (profileRows := profileRows) hok2h hHas2h hProv2h hLib2h spec2h
   dsimp only at hp3
   obtain ⟨_, hrel3, hsigs3, hok3, _⟩ := hp3
   have hfix3 : ∀ f ∈ fns, IsFixedHelper f → f ∈ p3.1 :=
-    fun f hf hfix => fixedHelpers_mem_of_rel hrel3 f (hfix2 f hf hfix) hfix
+    fun f hf hfix => fixedHelpers_mem_of_rel hrel3 f (hfix2h f hf hfix) hfix
   -- Intermediate world w3
   let w3 := overlayPreserving wOrig fns p3.1
   have hHas3 : WorldHasFns w3 p3.1 := overlayPreserving_hasFns hok3.nodup hOrigHas
@@ -750,7 +776,11 @@ theorem optimizeFns_backward {wOpt wOrig : World F} {enums : List Aiur.Generic.E
   have spec3 : U32WorldSpec w3 := overlayPreserving_u32Spec hok3.nodup spec0 hLib hHelp hfix3
   -- Step 1 (post-inlining 5-stage map): wOpt → w3
   have hsig0 : fnSigsOfExt enums extra p0.1 qnm = some (ptys, rty) := by rw [hsigs0]; exact hsig
-  have hsig3 : fnSigsOfExt enums extra p3.1 qnm = some (ptys, rty) := by rw [hsigs3, hsigs2, hsigs1]; exact hsig0
+  have hsig1 : fnSigsOfExt enums extra p1.1 qnm = some (ptys, rty) := by rw [hsigs1]; exact hsig0
+  have hsig1h : fnSigsOfExt enums extra p1h.1 qnm = some (ptys, rty) := by rw [hsigs1h]; exact hsig1
+  have hsig2 : fnSigsOfExt enums extra p2.1 qnm = some (ptys, rty) := by rw [hsigs2]; exact hsig1h
+  have hsig2h : fnSigsOfExt enums extra p2h.1 qnm = some (ptys, rty) := by rw [hsigs2h]; exact hsig2
+  have hsig3 : fnSigsOfExt enums extra p3.1 qnm = some (ptys, rty) := by rw [hsigs3]; exact hsig2h
   have hWTopt : ProgWellTyped (fnSigsOfExt enums extra p3.1) enums (p3.1.map fun f => { f with body := postInlineBody f.body }) := by
     intro f' hf'
     obtain ⟨f, hf, rfl⟩ := List.mem_map.mp hf'
@@ -826,22 +856,32 @@ theorem optimizeFns_backward {wOpt wOrig : World F} {enums : List Aiur.Generic.E
     hOptHas hProv3
     (fun m a hm => (hNonProg m a hm).trans (overlayPreserving_prepare_nonProg wOrig fns p3.1 hm a).symm)
     hLib3 spec3 hWTopt hBodySim3 hsig3 hargs ev
-  -- Step 2 (Round 3): w3 → w2
-  have hsig2 : fnSigsOfExt enums extra p2.1 qnm = some (ptys, rty) := by rw [hsigs2, hsigs1]; exact hsig0
-  have ⟨evW2, _⟩ := inlineAndFoldOnce_backward hok2
-    ((sameAuxWorld_overlayPreserving wOrig fns p3.1).trans (sameAuxWorld_overlayPreserving wOrig fns p2.1).symm)
-    hHas3 hHas2 hProv2
+  -- Step 2 (Round 3): w3 → w2h → w2
+  have ⟨evW2h, _⟩ := inlineAndFoldOnce_backward hok2h
+    ((sameAuxWorld_overlayPreserving wOrig fns p3.1).trans (sameAuxWorld_overlayPreserving wOrig fns p2h.1).symm)
+    hHas3 hHas2h hProv2h
     (fun m a hm => (overlayPreserving_prepare_nonProg wOrig fns p3.1 hm a).trans
+      (overlayPreserving_prepare_nonProg wOrig fns p2h.1 hm a).symm)
+    hLib2h spec2h hsig2h hargs evW3
+  have ⟨evW2, _⟩ := hoistMatchTailCallsFns_backward hok2
+    ((sameAuxWorld_overlayPreserving wOrig fns p2h.1).trans (sameAuxWorld_overlayPreserving wOrig fns p2.1).symm)
+    hHas2h hProv2
+    (fun m a hm => (overlayPreserving_prepare_nonProg wOrig fns p2h.1 hm a).trans
       (overlayPreserving_prepare_nonProg wOrig fns p2.1 hm a).symm)
-    hLib2 spec2 hsig2 hargs evW3
-  -- Step 3 (Round 2): w2 → w1
-  have hsig1 : fnSigsOfExt enums extra p1.1 qnm = some (ptys, rty) := by rw [hsigs1]; exact hsig0
-  have ⟨evW1, _⟩ := inlineAndFoldOnce_backward hok1
-    ((sameAuxWorld_overlayPreserving wOrig fns p2.1).trans (sameAuxWorld_overlayPreserving wOrig fns p1.1).symm)
-    hHas2 hHas1 hProv1
+    hLib2 spec2 hsig2 hargs evW2h
+  -- Step 3 (Round 2): w2 → w1h → w1
+  have ⟨evW1h, _⟩ := inlineAndFoldOnce_backward hok1h
+    ((sameAuxWorld_overlayPreserving wOrig fns p2.1).trans (sameAuxWorld_overlayPreserving wOrig fns p1h.1).symm)
+    hHas2 hHas1h hProv1h
     (fun m a hm => (overlayPreserving_prepare_nonProg wOrig fns p2.1 hm a).trans
+      (overlayPreserving_prepare_nonProg wOrig fns p1h.1 hm a).symm)
+    hLib1h spec1h hsig1h hargs evW2
+  have ⟨evW1, _⟩ := hoistMatchTailCallsFns_backward hok1
+    ((sameAuxWorld_overlayPreserving wOrig fns p1h.1).trans (sameAuxWorld_overlayPreserving wOrig fns p1.1).symm)
+    hHas1h hProv1
+    (fun m a hm => (overlayPreserving_prepare_nonProg wOrig fns p1h.1 hm a).trans
       (overlayPreserving_prepare_nonProg wOrig fns p1.1 hm a).symm)
-    hLib1 spec1 hsig1 hargs evW2
+    hLib1 spec1 hsig1 hargs evW1h
   -- Step 4 (Round 1): w1 → w0
   have ⟨evW0, _⟩ := inlineAndFoldOnce_backward hok0'
     ((sameAuxWorld_overlayPreserving wOrig fns p1.1).trans (sameAuxWorld_overlayPreserving wOrig fns p0.1).symm)
@@ -865,8 +905,10 @@ private theorem optimizeFns_nodup {enums : List Aiur.Generic.EnumDecl}
     ((optimizeFns fns profileRows).map (·.name)).Nodup := by
   let p0 := hoistMatchTailCallsFns fns 0
   let p1 := inlineAndFoldOnce p0.1 p0.2 profileRows
-  let p2 := inlineAndFoldOnce p1.1 p1.2 profileRows
-  let p3 := inlineAndFoldOnce p2.1 p2.2 profileRows
+  let p1h := hoistMatchTailCallsFns p1.1 p1.2
+  let p2 := inlineAndFoldOnce p1h.1 p1h.2 profileRows
+  let p2h := hoistMatchTailCallsFns p2.1 p2.2
+  let p3 := inlineAndFoldOnce p2h.1 p2h.2 profileRows
   have hp0 := hoistMatchTailCallsFns_props (world := wOrig) hok0
   dsimp only at hp0
   obtain ⟨_, hrel0, _, hok0', _⟩ := hp0
@@ -880,19 +922,29 @@ private theorem optimizeFns_nodup {enums : List Aiur.Generic.EnumDecl}
   obtain ⟨_, hrel1, _, hok1, _⟩ := hp1
   have hfix1 : ∀ f ∈ fns, IsFixedHelper f → f ∈ p1.1 :=
     fun f hf hfix => fixedHelpers_mem_of_rel hrel1 f (hfix0 f hf hfix) hfix
-  have hp2 := inlineAndFoldOnce_props (profileRows := profileRows) hok1
-    (overlayPreserving_hasFns hok1.nodup hOrigHas)
-    (overlayPreserving_providesFns hok1.nodup hOrigProv)
+  have hp1h := hoistMatchTailCallsFns_props (world := wOrig) hok1
+  dsimp only at hp1h
+  obtain ⟨_, hrel1h, _, hok1h, _⟩ := hp1h
+  have hfix1h : ∀ f ∈ fns, IsFixedHelper f → f ∈ p1h.1 :=
+    fun f hf hfix => fixedHelpers_mem_of_rel hrel1h f (hfix1 f hf hfix) hfix
+  have hp2 := inlineAndFoldOnce_props (profileRows := profileRows) hok1h
+    (overlayPreserving_hasFns hok1h.nodup hOrigHas)
+    (overlayPreserving_providesFns hok1h.nodup hOrigProv)
     (overlayPreserving_libSelfContained hLib)
-    (overlayPreserving_u32Spec hok1.nodup spec0 hLib hHelp hfix1)
+    (overlayPreserving_u32Spec hok1h.nodup spec0 hLib hHelp hfix1h)
   dsimp only at hp2
   obtain ⟨_, hrel2, _, hok2, _⟩ := hp2
-  have hp3 := inlineAndFoldOnce_props (profileRows := profileRows) hok2
-    (overlayPreserving_hasFns hok2.nodup hOrigHas)
-    (overlayPreserving_providesFns hok2.nodup hOrigProv)
+  have hfix2 : ∀ f ∈ fns, IsFixedHelper f → f ∈ p2.1 :=
+    fun f hf hfix => fixedHelpers_mem_of_rel hrel2 f (hfix1h f hf hfix) hfix
+  have hp2h := hoistMatchTailCallsFns_props (world := wOrig) hok2
+  dsimp only at hp2h
+  obtain ⟨_, hrel2h, _, hok2h, _⟩ := hp2h
+  have hp3 := inlineAndFoldOnce_props (profileRows := profileRows) hok2h
+    (overlayPreserving_hasFns hok2h.nodup hOrigHas)
+    (overlayPreserving_providesFns hok2h.nodup hOrigProv)
     (overlayPreserving_libSelfContained hLib)
-    (overlayPreserving_u32Spec hok2.nodup spec0 hLib hHelp
-      (fun f hf hfix => fixedHelpers_mem_of_rel hrel2 f (hfix1 f hf hfix) hfix))
+    (overlayPreserving_u32Spec hok2h.nodup spec0 hLib hHelp
+      (fun f hf hfix => fixedHelpers_mem_of_rel hrel2h f (hfix2 f hf hfix) hfix))
   dsimp only at hp3
   obtain ⟨_, _, _, hok3, _⟩ := hp3
   unfold optimizeFns
