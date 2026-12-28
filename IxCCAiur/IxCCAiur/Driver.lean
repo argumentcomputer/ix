@@ -131,6 +131,7 @@ structure VectorizeOptions where
   maxSlotCount : Nat := 194
   minLogicalRows : Nat := 1024
   aggrColOps : Nat := 0
+  extDegree : Nat := Aiur.MultiStarkSpec.goldilocksExtDegree
   allowQuotientBump : Bool := false
   ungroupNarrow : Bool := false
   profileRows : List (String × Nat) := []
@@ -158,6 +159,7 @@ def VectorizeOptions.toConfig (v : VectorizeOptions) (logBlowup : Nat) :
     forbidQuotientIncrease := !v.allowQuotientBump
     minLogicalRows := v.minLogicalRows
     logBlowup := logBlowup
+    extDegree := v.extDegree
     aggrColOps := v.aggrColOps }
 
 def VectorizeOptions.rowCountFn (v : VectorizeOptions) : String → Option Nat :=
@@ -4312,7 +4314,9 @@ def buildAutoGroupsWithPolicy (policy : AutoGroupPolicy) (entries : List String)
     (maxMemberConstraintDeg : Nat := 5)
     (hotChips : Std.HashSet String := {})
     (profile : AutoGroupProfile := {})
-    (hotSlackMinWidth : Nat := 48) : List (String × List String) :=
+    (hotSlackMinWidth : Nat := 48)
+    (vecSkipC2MaxWidth : Nat := 0)
+    (vecSkipC2MinRows : Nat := 65536) : List (String × List String) :=
   let _ := hotSlackMinWidth
   match policy with
   | .conservative =>
@@ -4466,11 +4470,16 @@ def buildAutoGroupsWithPolicy (policy : AutoGroupPolicy) (entries : List String)
       for (_, ms) in groups do
         for nm in ms do covered := covered.insert nm
       -- Emit selector-free 1-member `C2` lookup-compaction candidates for surviving branching
-      -- standalone chips (`Aiur.Trace.Export` filters by `singletonC2Profitable`).
+      -- standalone chips (`Aiur.Trace.Export` filters by `singletonC2Profitable`). Skip hot
+      -- narrow chips eligible for horizontal vectorization so `selectVectorizePlan` can pack them.
       let mut c2Idx := 0
       for (nm, cols, calls, mem) in chips do
         let lk := calls + mem
-        if !used.contains nm && !covered.contains nm && lk ≥ 2 &&
+        let (_, r) := chipAutoGroupTier profile hotChips nm
+        let skipForVec :=
+          vecSkipC2MaxWidth > 0 && cols + 2 ≤ vecSkipC2MaxWidth &&
+            r ≥ vecSkipC2MinRows * numShardsEst
+        if !used.contains nm && !covered.contains nm && !skipForVec && lk ≥ 2 &&
             !nm.startsWith "Prog::_ixvm_read_" &&
             (nm.startsWith "Prog::" || autoGroupLibraryEligible nm) &&
             cols ≤ maxColsPerMember then
@@ -7338,6 +7347,8 @@ def compileTypedPackageCertifiedIO (l : TypedLinked)
               (pinnedSingletons := pinnedSingles) (maxMemberConstraintDeg := maxPlanDeg)
               (hotChips := hotChips) (profile := physProfile)
               (hotSlackMinWidth := if vectorize.isActive then vectorize.maxNarrowMainWidth else 48)
+              (vecSkipC2MaxWidth := if vectorize.isActive then vectorize.maxNarrowMainWidth else 0)
+              (vecSkipC2MinRows := vectorize.minLogicalRows)
             else boundedGroups
           if autoGroup then
             let tierTag :=

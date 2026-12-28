@@ -1941,6 +1941,13 @@ def suite : LSpec.Spec := LSpec.describe "Cli" do
     effectiveVecProfilePath { autoGroupDense := true, profileRows := some "pgo.json" } == some "pgo.json" &&
     effectiveVecProfilePath { autoVectorize := false, autoGroupDense := false, profileRows := some "pgo.json" } == none
   )
+  LSpec.itCheck "guard_085: --vec-ext-degree accepts positive integers and rejects 0/non-numeric" (fun () =>
+    (match parse ["a.ixe", "--preset", "ixvm", "--auto-vectorize", "--vec-ext-degree", "5"] {} with
+      | .ok o => o.vecExtDegree == 5 && (certifiedPolicyError? o).isNone
+      | .error _ => false) &&
+    (parse ["--vec-ext-degree", "0"] {}).isOk == false &&
+    (parse ["--vec-ext-degree", "abc"] {}).isOk == false
+  )
 
 end CliSection
 

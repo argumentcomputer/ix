@@ -131,6 +131,7 @@ structure Options where
   vecMaxSlots : Nat := 194
   vecMinRows : Nat := 1024
   vecAggrColOps : Nat := 0
+  vecExtDegree : Nat := Aiur.MultiStarkSpec.goldilocksExtDegree
   vecAllowQ4 : Bool := false
   vecUngroupNarrow : Bool := false
   vecProfile : Option String := none
@@ -158,7 +159,7 @@ def usage : String :=
 [--exec] [--typed] [--inline-fuse] [--no-inline-fuse] [--partial-eval] [--partial-eval-targeted] [--no-partial-eval] [--field-lower] [--goldilocks-limb-fast] [--goldilocks-limb-add] [--bignat-proof-fragment] \
 [--field goldilocks|bn254|bls12-381] [--degree-budget] [--log-blowup N] \
 [--enable-guesses] [--skip-aiur-eval] [--skip-shape-check] [--require-shape-check] [--auto-group] [--auto-group-max-members N] [--auto-group-policy conservative|balanced|shrink|gpu] [--auto-group-budget-bps N] [--profile-rows PROFILE.json] [--hot-row-threshold N] [--cold-row-threshold N] [--group-plan PLAN.json] [--schedule SCHEDULE.json] \
-[--auto-vectorize] [--vec-slot-mode pinned|streamed-zeros|streamed] [--vec-max-width N] [--vec-max-lanes N] [--vec-max-total-width N] [--vec-max-slots N] [--vec-min-rows N] [--vec-aggr-col-ops N] [--vec-allow-q4] [--vec-ungroup-narrow] [--vec-profile FILE] [--vectorize-plan FILE] [--vec-out FILE] \
+[--auto-vectorize] [--vec-slot-mode pinned|streamed-zeros|streamed] [--vec-max-width N] [--vec-max-lanes N] [--vec-max-total-width N] [--vec-max-slots N] [--vec-min-rows N] [--vec-aggr-col-ops N] [--vec-ext-degree N] [--vec-allow-q4] [--vec-ungroup-narrow] [--vec-profile FILE] [--vectorize-plan FILE] [--vec-out FILE] \
 [--entry-name NAME] [--assert-ok] [--emulate-goldilocks] [--link-blake3] [--witness-io] \
 [--max-ixe-bytes N] [--max-back-work N] [--anf-inline-size N] [--anf-inline-rounds N] [--anf-max-specs N] \
 [--no-fuel-erase] [--fuel-erase-min N] [--no-dead-field-erase] [--const-fold] [--no-const-fold] [--no-embedded-meta] [--no-inline] [--inline-max-nodes N] [--front-noinline] [--no-front-noinline] [--pair-table] [--stats] \
@@ -525,6 +526,12 @@ def parse : List String → Options → Except String Options
     match nStr.toNat? with
     | some n => parse rest { o with vecAggrColOps := n }
     | none => .error s!"invalid --vec-aggr-col-ops '{nStr}' (expected natural number)"
+  | "--vec-ext-degree" :: nStr :: rest, o =>
+    match nStr.toNat? with
+    | some n =>
+      if n == 0 then .error "--vec-ext-degree must be positive (>= 1)"
+      else parse rest { o with vecExtDegree := n }
+    | none => .error s!"invalid --vec-ext-degree '{nStr}' (expected positive natural number)"
   | "--vec-allow-q4" :: rest, o =>
     parse rest { o with vecAllowQ4 := true }
   | "--vec-ungroup-narrow" :: rest, o =>
@@ -1838,6 +1845,7 @@ def runTyped (o : Options) (front : Driver.Front) (baseSched : Schedule.CircuitS
       maxSlotCount := o.vecMaxSlots
       minLogicalRows := o.vecMinRows
       aggrColOps := o.vecAggrColOps
+      extDegree := o.vecExtDegree
       allowQuotientBump := o.vecAllowQ4
       ungroupNarrow := o.vecUngroupNarrow
       profileRows := vecProfileRows
