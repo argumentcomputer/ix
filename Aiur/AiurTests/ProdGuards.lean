@@ -1448,7 +1448,7 @@ private def sampleDepthCfg : Depth.Config where
 private def sampleGroupLayout : Grouping.Layout TestF where
   name := "demo_group"
   width := 5
-  members := [⟨"demo_chip", #[0, 1, 2, 3], 4, [(1, .add (.var 0) (.const 7))], sampleChip, [], #[]⟩]
+  members := [⟨"demo_chip", #[0, 1, 2, 3], 4, [(1, .add (.var 0) (.const 7))], [], sampleChip, [], #[]⟩]
   receive := [.const 1, .var 0]
   sends := [⟨.var 4, [.const 2, .var 1]⟩]
 
