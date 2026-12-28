@@ -1,4 +1,5 @@
 import IxCK.ConIx.Verify.IngressSound
+import IxCK.ConIx.Verify.CfkFastSound
 import IxCK.ConIx.Audit.CoreCapstone
 import IxCK.Kernel.Audit.NativeAudit
 import IxCK.Kernel.Audit.Axioms
@@ -169,13 +170,13 @@ theorem conIxABI_cfk1_has_model (V : Type w) [SetTheory V]
       (conix_env_empty capHint).mode = modeEmpty ∨
       (conix_env_empty capHint).mode = modeCfk1 := Or.inr (Or.inl rfl)
   have hInitFS : (conix_env_empty capHint).failed = (conix_env_empty capHint).nativeEnv.failed := rfl
-  have ⟨_, _, hEq⟩ := conixLoadChunks_cfk1_eq (conix_env_empty capHint) chunks hInitMode hInitFS hAll
-  rw [hload] at hEq
+  have ⟨_, hFS, hEq⟩ := conixLoadChunks_cfk1_eq (conix_env_empty capHint) chunks hInitMode hInitFS hAll
+  rw [hload] at hFS hEq
   obtain ⟨hNatLoad, hModeCfk⟩ := hEq hNotFail
   have hMode : env.mode = modeCfk1 := hModeCfk hNonEmpty
-  rw [conix_check_batch_cfk1_eq hNotFail hMode] at hpass
+  have hNatNotFail : env.nativeEnv.failed = false := hNatLoad ▸ hFS.symm.trans hNotFail
   obtain ⟨hf, envCtx, envMod, hfind, hag, hcaps, heq, hMT⟩ :=
-    nativeABI_envModelT V hcap hNatLoad.symm hchk hpass
+    conIxABI_cfk1_has_model_direct V hcap hNatLoad.symm hMode hNotFail hNatNotFail hchk hpass
   obtain ⟨⟨mp, hT⟩, hE⟩ := hMT
   exact ⟨hf, envCtx, envMod, hfind, hag, hcaps, heq, ⟨⟨mp, hT⟩, hE⟩, ⟨⟨mp⟩⟩⟩
 
@@ -203,21 +204,13 @@ theorem conIxABI_cfk1_cached_has_model (V : Type w) [SetTheory V]
       (conix_env_empty capHint).mode = modeEmpty ∨
       (conix_env_empty capHint).mode = modeCfk1 := Or.inr (Or.inl rfl)
   have hInitFS : (conix_env_empty capHint).failed = (conix_env_empty capHint).nativeEnv.failed := rfl
-  have ⟨_, _, hEq⟩ := conixLoadChunks_cfk1_eq (conix_env_empty capHint) chunks hInitMode hInitFS hAll
-  rw [hload] at hEq
+  have ⟨_, hFS, hEq⟩ := conixLoadChunks_cfk1_eq (conix_env_empty capHint) chunks hInitMode hInitFS hAll
+  rw [hload] at hFS hEq
   obtain ⟨hNatLoad, hModeCfk⟩ := hEq hNotFail
   have hMode : env.mode = modeCfk1 := hModeCfk hNonEmpty
-  have hNatPass : nativeCheckBatchCached env.nativeEnv (nativeWorkerCacheEmpty small) 0
-      env.nativeEnv.tasks.size fuel = ⟨env.nativeEnv.tasks.size, wc'.nativeCache⟩ := by
-    rw [conix_check_batch_cached_cfk1_full_eq hNotFail hMode] at hpass
-    rcases hRun : nativeCheckBatchCached env.nativeEnv (conix_worker_cache_empty small).nativeCache 0
-        env.nativeEnv.tasks.size fuel with ⟨r, nc'⟩
-    rw [hRun] at hpass
-    dsimp only at hpass
-    cases hpass
-    exact hRun
+  have hNatNotFail : env.nativeEnv.failed = false := hNatLoad ▸ hFS.symm.trans hNotFail
   obtain ⟨hf, envCtx, envMod, hfind, hag, hcaps, heq, hMT⟩ :=
-    nativeABICached_envModelT V hcap hNatLoad.symm hchk hNatPass
+    conIxABI_cfk1_cached_has_model_direct V hcap hNatLoad.symm hMode hNotFail hNatNotFail hchk hpass
   obtain ⟨⟨mp, hT⟩, hE⟩ := hMT
   exact ⟨hf, envCtx, envMod, hfind, hag, hcaps, heq, ⟨⟨mp, hT⟩, hE⟩, ⟨⟨mp⟩⟩⟩
 

@@ -673,8 +673,21 @@ def conix_check_batch_cached (env : ConIxPhaseAEnv) (cache : ConIxWorkerCache)
     ⟨conixCheckErrBit, cache⟩
   else if env.mode == modeCfk1 then
     let ⟨isSmall, isBound, w, cfkOpt, nc⟩ := cache
-    let ⟨resVal, nc'⟩ := nativeCheckBatchCached env.nativeEnv nc lo hi fuel
-    ⟨resVal, ⟨isSmall, isBound, w, cfkOpt, nc'⟩⟩
+    if isSmall && Nat.ble env.nativeEnv.tasks.size 8 then
+      let ⟨resVal, nc'⟩ := nativeCheckBatchCached env.nativeEnv nc lo hi fuel
+      ⟨resVal, ⟨isSmall, isBound, w, cfkOpt, nc'⟩⟩
+    else
+      let total := env.nativeEnv.tasks.size
+      let hiClamped := if Nat.ble total hi then total else hi
+      if Nat.ble hiClamped lo then
+        ⟨0, ⟨isSmall, isBound, w, cfkOpt, nc⟩⟩
+      else
+        let cfk0 := match cfkOpt with
+          | some c => c
+          | none => CfkWorkerState.init isSmall
+        let (resVal, cfk1, nc1) :=
+          checkCfkBatchLoop env.nativeEnv hiClamped fuel (hiClamped - lo) lo 0 cfk0 nc
+        ⟨resVal, ⟨isSmall, true, w, some cfk1, nc1⟩⟩
   else
     let total := env.conixEnv.tasks.size
     let hiClamped := if Nat.ble total hi then total else hi
@@ -688,7 +701,15 @@ def conix_check_batch (env : ConIxPhaseAEnv) (lo : Nat) (hi : Nat) (fuel : Nat) 
   else if env.mode == modeStreaming then
     conixCheckErrBit
   else if env.mode == modeCfk1 then
-    nativeCheckBatch env.nativeEnv lo hi fuel
+    if Nat.ble env.nativeEnv.tasks.size 8 then
+      nativeCheckBatch env.nativeEnv lo hi fuel
+    else
+      let total := env.nativeEnv.tasks.size
+      let hiClamped := if Nat.ble total hi then total else hi
+      if Nat.ble hiClamped lo then 0
+      else
+        let wc0 := conix_worker_cache_empty 0
+        (conix_check_batch_cached env wc0 lo hiClamped fuel).result
   else
     let total := env.conixEnv.tasks.size
     let hiClamped := if Nat.ble total hi then total else hi

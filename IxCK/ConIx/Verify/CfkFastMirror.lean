@@ -1119,8 +1119,7 @@ theorem hExprScratchMemo_getRaw_sound {m : HExprScratchMemo}
               (((m.hashesHi.getD idx.toNat 0) ||| 0) == key64Hi ((e.hash &&& keyMask63) ||| 0)) &&
               (((m.tagsLo.getD idx.toNat 0) ||| 0) == key64Lo tag') &&
               (((m.tagsHi.getD idx.toNat 0) ||| 0) == key64Hi tag') &&
-              (if trustHash then (m.keys.getD idx.toNat HExpr.dummy).metaW == e.metaW
-               else hexprEqFO (m.keys.getD idx.toNat HExpr.dummy) e)) with
+              hexprEqFO (m.keys.getD idx.toNat HExpr.dummy) e) with
           | true =>
             simp only [↓reduceIte]
             simp only [Bool.and_eq_true] at hm
@@ -1131,10 +1130,7 @@ theorem hExprScratchMemo_getRaw_sound {m : HExprScratchMemo}
             obtain ⟨tagStored, hstLo, hstHi, _, hp⟩ := hinv.2.2.2.2.2.2 idx.toNat hidxLt hstEq hep
             have htagEq : tagStored = tag' := key64Lo_hi_inj (hstLo.trans htLo) (hstHi.trans htHi)
             rw [htagEq] at hp
-            refine ⟨m.keys.getD idx.toNat HExpr.dummy, fun htr => ?_, hp⟩
-            have hEq := hm.2
-            simp only [htr, Bool.false_eq_true, ↓reduceIte] at hEq
-            exact Ix.Kernel.hexprEqFO_toExpr hEq
+            exact ⟨m.keys.getD idx.toNat HExpr.dummy, fun _ => Ix.Kernel.hexprEqFO_toExpr hm.2, hp⟩
           | false =>
             rw [hm] at h
             simp only [Bool.false_eq_true, ↓reduceIte] at h ⊢
@@ -1529,6 +1525,44 @@ theorem u32Max_ge (x y : UInt32) : x.toNat ≤ (u32Max x y).toNat ∧ y.toNat �
     have : ¬ x.toNat ≤ y.toNat := fun hle => by
       rw [(u32Le_eq_true _ _).mpr hle] at hb; exact Bool.noConfusion hb
     omega
+
+private theorem cfkEnvExprMaxDeclLim_ge (env : ConIxEnv) :
+    ∀ (fuel : Nat) (e : ExprId) (acc : UInt32), acc.toNat ≤ (cfkEnvExprMaxDeclLim env fuel e acc).toNat
+  | 0, _, _ => Nat.le_refl _
+  | fuel + 1, e, acc => by
+    unfold cfkEnvExprMaxDeclLim; dsimp only
+    split
+    · exact Nat.le_refl _
+    · split
+      · split
+        · exact (u32Max_ge _ _).1
+        · exact Nat.le_refl _
+      · split
+        · exact Nat.le_trans (cfkEnvExprMaxDeclLim_ge env fuel _ acc) (cfkEnvExprMaxDeclLim_ge env fuel _ _)
+        · split
+          · have h0 : acc.toNat ≤ (if (Nat.blt (env.exprs.arg0At e).toNat env.consts.size &&
+                (cmetaKind (env.consts.meta0At (env.exprs.arg0At e)) != ckindEmpty)) = true then
+                u32Max acc (env.consts.declLimitAt (env.exprs.arg0At e)) else acc).toNat := by
+              split; exact (u32Max_ge _ _).1; exact Nat.le_refl _
+            exact Nat.le_trans h0 (cfkEnvExprMaxDeclLim_ge env fuel _ _)
+          · split
+            · exact Nat.le_trans (cfkEnvExprMaxDeclLim_ge env fuel _ acc)
+                (Nat.le_trans (cfkEnvExprMaxDeclLim_ge env fuel _ _) (cfkEnvExprMaxDeclLim_ge env fuel _ _))
+            · exact Nat.le_refl _
+
+private theorem cfkRecRulesMaxDeclLim_ge (env : ConIxEnv) (buf : RecRuleSoA) :
+    ∀ (rem i : Nat) (acc : UInt32), acc.toNat ≤ (cfkRecRulesMaxDeclLim env buf rem i acc).toNat
+  | 0, _, _ => Nat.le_refl _
+  | rem + 1, i, acc => by
+    unfold cfkRecRulesMaxDeclLim; dsimp only
+    split
+    · exact Nat.le_refl _
+    · have h1 : acc.toNat ≤ (if (Nat.blt ((buf.ctorCid.getD i 0) ||| 0).toNat env.consts.size &&
+          (cmetaKind (env.consts.meta0At ((buf.ctorCid.getD i 0) ||| 0)) != ckindEmpty)) = true then
+          u32Max acc (env.consts.declLimitAt ((buf.ctorCid.getD i 0) ||| 0)) else acc).toNat := by
+        split; exact (u32Max_ge _ _).1; exact Nat.le_refl _
+      exact Nat.le_trans h1 (Nat.le_trans (cfkEnvExprMaxDeclLim_ge env 64 _ _)
+        (cfkRecRulesMaxDeclLim_ge env buf rem (i + 1) _))
 
 theorem cfkEffDeclLimForTy_spec {ce : ConIxEnv} {typeId declLim : UInt32} {Ty : Expr .anon}
     (hem0 : ConIxEnvEmptyMetaZero ce) (hinj : GlobalKeyInj ce)
@@ -2223,6 +2257,29 @@ structure CfkStepRel (ctx : FinalHEnv .anon) (ceilLim : Nat)
   natSuccNoNew :
     CfkNatSuccClosed ctx ceilLim ce km nuc →
     ∀ lim : UInt32, ce'.consts.isVisibleAt cidNatSucc lim = ce.consts.isVisibleAt cidNatSucc lim
+
+theorem CfkStepRel.mono_ceilLim {ctx : FinalHEnv .anon} {lim₁ lim₂ : Nat}
+    {ce₁ ce₂ : ConIxEnv} {km₁ km₂ : CfkKeyMap} {nuc₁ nuc₂ : ConstId}
+    (hle : lim₁ ≤ lim₂) (h : CfkStepRel ctx lim₁ ce₁ km₁ nuc₁ ce₂ km₂ nuc₂) :
+    CfkStepRel ctx lim₂ ce₁ km₁ nuc₁ ce₂ km₂ nuc₂ :=
+  { h with
+    natSuccNoNew := fun hns lim => h.natSuccNoNew (by
+      rcases hns with h1 | h2 | h3 | h4 | h5
+      · exact Or.inl h1
+      · exact Or.inr (Or.inl h2)
+      · right; right; left
+        unfold Ix.Kernel.FinalHEnv.hasAt at h3 ⊢; dsimp only at h3 ⊢
+        cases hfs : ctx.roles.getD Ix.Kernel.Role.natSucc.toIdx none with
+        | none => rfl
+        | some p =>
+          rw [hfs] at h3; dsimp only at h3 ⊢
+          cases hb : Nat.ble p.1.toNat lim₁ with
+          | false => rfl
+          | true =>
+            have hle1 := Nat.le_of_ble_eq_true hb
+            rw [Nat.ble_eq_true_of_le (Nat.le_trans hle1 hle)] at h3; exact Bool.noConfusion h3
+      · exact Or.inr (Or.inr (Or.inr (Or.inl h4)))
+      · exact Or.inr (Or.inr (Or.inr (Or.inr h5)))) lim }
 
 theorem CfkStepRel.preserves_natSuccClosed {ctx : FinalHEnv .anon} {ceilLim : Nat}
     {ce₁ ce₂ : ConIxEnv} {km₁ km₂ : CfkKeyMap} {nuc₁ nuc₂ : ConstId}
@@ -3119,14 +3176,14 @@ theorem fastEnvSim_of_installConst {ctx : FinalHEnv .anon} {envAt : UInt32 → E
         ExprDenotes (ConIxArena.ofEnv ce 64 64) rhsRaw RhsRaw ∧
         (∀ us : List Level, us.length = cv.levelParams.length →
           RhsRaw.instantiateLevelParams (List.range us.length) us =
-            rl.rhs.instantiateLevelParams cv.levelParams us)) :
-    let declLimEff := cfkEffDeclLimForTy ce typeId declLim
+            rl.rhs.instantiateLevelParams cv.levelParams us))
+    (declLimEff : UInt32)
+    (hEffGe : (cfkEffDeclLimForTy ce typeId declLim).toNat ≤ declLimEff.toNat) :
     let ce' := installConstWithMasks ce cid key kind hintKind canUnfold numLvls
       typeId valId aux0 aux1 declLimEff 0 0 0
     FastEnvSim ce' envAt ∧ GlobalKeyInj ce' ∧ ConIxEnvExt ce ce' ∧
     ConIxEnvKeysClean ce' ∧ ConIxEnvEmptyMetaZero ce' ∧ EnvSoAInv ce' ∧
     ProjCtorSpec ctx ce' ∧ RecRuleEntrySpec ctx envAt ce' := by
-  let declLimEff := cfkEffDeclLimForTy ce typeId declLim
   have heff := cfkEffDeclLimForTy_spec (declLim := declLim) hem0 hinj hTyDen
   dsimp only at heff
   have hpfSpec := computePropFlagsForConst_spec hce kind (0 : UInt32) hTyDen
@@ -3172,7 +3229,7 @@ theorem fastEnvSim_of_installConst {ctx : FinalHEnv .anon} {envAt : UInt32 → E
     have h1u : (1 : UInt32).toNat = 1 := rfl
     have hdlSub : declLim.toNat = slot.toNat - 1 := by
       rw [hDeclLim, u32_sub_toNat_fs (by omega), h1u]
-    have h1 : declLim.toNat ≤ declLimEff.toNat := heff.1
+    have h1 : declLim.toNat ≤ declLimEff.toNat := Nat.le_trans heff.1 hEffGe
     exact ⟨hlt, by omega⟩
   have hDenSame : ∀ {e : ExprId} {E : Expr .anon},
       ExprDenotes (ConIxArena.ofEnv ce 64 64) e E →
@@ -3393,7 +3450,7 @@ theorem fastEnvSim_of_installConst {ctx : FinalHEnv .anon} {envAt : UInt32 → E
           · obtain ⟨us', hcvFn, hcvNa, hcvLen⟩ := getAppFn_const_reflect
               (ps := hci.toConstInfo.toConstantVal.levelParams) (fun us hus => hTyInst us (by omega)) hfn0 hna0
             have hneH : hcid ≠ cid := fun he => hneC (he ▸ hSlotEmpty)
-            have hdlLe' : (ce.consts.declLimitAt hcid).toNat ≤ declLimEff.toNat := hdlLe
+            have hdlLe' : (ce.consts.declLimitAt hcid).toNat ≤ declLimEff.toNat := Nat.le_trans hdlLe hEffGe
             have hvisH : ce.consts.isVisibleAt hcid lim = true := by
               unfold ConstSoA.isVisibleAt
               have hltB : Nat.blt hcid.toNat ce.consts.meta0.size = true := Nat.ble_eq_true_of_le hltC
@@ -3468,7 +3525,7 @@ theorem fastEnvSim_of_patchProjTable {ctx : FinalHEnv .anon} {envAt : UInt32 →
       LvlDenotes (ConIxArena.ofEnv ⟨el3, ex3, cs3, rr3, pt3, tk3, ck3, fl3⟩ 64 64) (guardIds.getD k 0) (cfkRenLvl tbl.levelParams (tbl.guards[k]'hk))) :
     let (pt', ptIdx) := pt3.pushTable cid cCid (UInt32.ofNat tbl.levelParams.length)
       (UInt32.ofNat tbl.numParams) sSortId bodyIds guardIds
-    let effDeclLim := u32Max declLimEff (pSlot - (1 : UInt32))
+    let effDeclLim := u32Max (u32Max declLimEff (pSlot - (1 : UInt32))) (slotC - (1 : UInt32))
     let cs' : ConstSoA :=
       ⟨cs3.meta0, cs3.typeId, cs3.valOrOff, cs3.aux0, cs3.aux1.setIfInBounds cid.toNat ptIdx,
        cs3.declLimit.setIfInBounds cid.toNat effDeclLim,
@@ -3489,7 +3546,7 @@ theorem fastEnvSim_of_patchProjTable {ctx : FinalHEnv .anon} {envAt : UInt32 →
   rw [hpushEq] at hpush; dsimp only at hpush ⊢
   obtain ⟨hptIdxNat, hptSz', hptCols', hbdLe, hgdLe, hptOld, hbdOld, hgdOld,
           _, hptCC, hptNL, hptNP, hptNF, hptSS, hptBS, hptGS, hptBds, hptGds⟩ := hpush
-  let effDeclLim := u32Max declLimEff (pSlot - (1 : UInt32))
+  let effDeclLim := u32Max (u32Max declLimEff (pSlot - (1 : UInt32))) (slotC - (1 : UInt32))
   let cs' : ConstSoA :=
     ⟨cs3.meta0, cs3.typeId, cs3.valOrOff, cs3.aux0, cs3.aux1.setIfInBounds cid.toNat ptIdx,
      cs3.declLimit.setIfInBounds cid.toNat effDeclLim,
@@ -3544,7 +3601,8 @@ theorem fastEnvSim_of_patchProjTable {ctx : FinalHEnv .anon} {envAt : UInt32 →
       have hlt' : effDeclLim.toNat < lim.toNat := by
         have h2 := hvis.2; change u32Lt (cs'.declLimitAt cid) lim = true at h2
         rw [hdlCid] at h2; exact (u32Lt_eq_true _ _).mp h2
-      have hge : declLimEff.toNat ≤ effDeclLim.toNat := (u32Max_ge declLimEff (pSlot - (1 : UInt32))).1
+      have hge : declLimEff.toNat ≤ effDeclLim.toNat :=
+        Nat.le_trans (u32Max_ge declLimEff (pSlot - (1 : UInt32))).1 (u32Max_ge _ (slotC - (1 : UInt32))).1
       rw [hcidDl]; exact (u32Lt_eq_true _ _).mpr (by omega)
     · have h2 := hvis.2; change u32Lt (cs'.declLimitAt c) lim = true at h2
       rw [hdlOth c hcc] at h2; exact h2
@@ -3665,7 +3723,8 @@ theorem fastEnvSim_of_patchProjTable {ctx : FinalHEnv .anon} {envAt : UInt32 →
         have hpSub : (pSlot - (1 : UInt32)).toNat = pSlot.toNat - 1 := by
           rw [u32_sub_toNat_fs (by omega), h1u]
         have hpLe : pSlot.toNat ≤ lim.toNat := by
-          have hge2 : (pSlot - (1 : UInt32)).toNat ≤ effDeclLim.toNat := (u32Max_ge declLimEff (pSlot - (1 : UInt32))).2
+          have hge2 : (pSlot - (1 : UInt32)).toNat ≤ effDeclLim.toNat :=
+            Nat.le_trans (u32Max_ge declLimEff (pSlot - (1 : UInt32))).2 (u32Max_ge _ (slotC - (1 : UInt32))).1
           omega
         have hfindP : (envAt lim).find? (projTableName (ce'.keyOfCid cid)) = some (.projInfo tbl.toProjTable) :=
           hctx.findSlot_find hpSlot hpSlotNe0 hpLe
@@ -4126,8 +4185,9 @@ private theorem cfkMirrorInv_of_installConst {ctx : FinalHEnv .anon} {envAt : UI
         ExprDenotes (ConIxArena.ofEnv ce 64 64) rhsRaw RhsRaw ∧
         (∀ us : List Level, us.length = cv.levelParams.length →
           RhsRaw.instantiateLevelParams (List.range us.length) us =
-            rl.rhs.instantiateLevelParams cv.levelParams us)) :
-    let declLimEff := cfkEffDeclLimForTy ce typeId declLim
+            rl.rhs.instantiateLevelParams cv.levelParams us))
+    (declLimEff : UInt32)
+    (hEffGe : (cfkEffDeclLimForTy ce typeId declLim).toNat ≤ declLimEff.toNat) :
     let ce' := installConstWithMasks ce cid key kind hintKind canUnfold numLvls
       typeId valId aux0 aux1 declLimEff 0 0 0
     CfkMirrorInv ctx envAt ce' km nuc enm ∧
@@ -4135,13 +4195,13 @@ private theorem cfkMirrorInv_of_installConst {ctx : FinalHEnv .anon} {envAt : UI
     ce'.keyOfCid cid = key ∧ cid.toNat < ce'.consts.size ∧
     cmetaKind (ce'.consts.meta0At cid) = kind ∧
     ce'.consts.declLimitAt cid = declLimEff := by
-  let declLimEff := cfkEffDeclLimForTy ce typeId declLim
   let ce' := installConstWithMasks ce cid key kind hintKind canUnfold numLvls
     typeId valId aux0 aux1 declLimEff 0 0 0
   have hfs := fastEnvSim_of_installConst (hintKind := hintKind) hctx hinv.envInv hinv.keysClean hinv.emptyMeta0
     hinv.globalInj hinv.fastSim hinv.projWF hinv.projCtorSp hinv.recRuleSp
     (fun c hne => (hinv.instBound c hne).2) hkNE hSlotKey hRoleOk hSlotEmpty hKindLt hKindNe0 hNumLvlsLt
     hSlot hSlotNe0 hDeclLim hNotTower hLpsLen hTyDen hTyNoLet hTyNE hTyInst hAux1New hDefnSpec hRecSpec
+    declLimEff hEffGe
   have hinst := installConstWithMasks_spec ce cid key kind hintKind canUnfold numLvls
     typeId valId aux0 aux1 declLimEff 0 0 0 hinv.envInv hinv.keysClean hinv.emptyMeta0
     hkNE (Or.inr hSlotKey) hRoleOk hSlotEmpty hKindLt hKindNe0 hNumLvlsLt hTyDen
@@ -4308,7 +4368,7 @@ private theorem cfkMirrorInv_of_patchProjTable {ctx : FinalHEnv .anon} {envAt : 
       LvlDenotes (ConIxArena.ofEnv ⟨el3, ex3, cs3, rr3, pt3, tk3, ck3, fl3⟩ 64 64) (guardIds.getD k 0) (cfkRenLvl tbl.levelParams (tbl.guards[k]'hk))) :
     let (pt', ptIdx) := pt3.pushTable cid cCid (UInt32.ofNat tbl.levelParams.length)
       (UInt32.ofNat tbl.numParams) sSortId bodyIds guardIds
-    let effDeclLim := u32Max declLimEff (pSlot - (1 : UInt32))
+    let effDeclLim := u32Max (u32Max declLimEff (pSlot - (1 : UInt32))) (slotC - (1 : UInt32))
     let cs' : ConstSoA :=
       ⟨cs3.meta0, cs3.typeId, cs3.valOrOff, cs3.aux0, cs3.aux1.setIfInBounds cid.toNat ptIdx,
        cs3.declLimit.setIfInBounds cid.toNat effDeclLim,
@@ -4331,7 +4391,7 @@ private theorem cfkMirrorInv_of_patchProjTable {ctx : FinalHEnv .anon} {envAt : 
   rw [hpushEq] at hfp hpush; dsimp only at hfp hpush ⊢
   obtain ⟨hsim', hinj', hclean', hem0', hce', hpwf', hpCtor', hrec', haux1P'⟩ := hfp
   obtain ⟨_, hptSz', _, hbdLe, hgdLe, hptOld, hbdOld, hgdOld, _⟩ := hpush
-  let effDeclLim := u32Max declLimEff (pSlot - (1 : UInt32))
+  let effDeclLim := u32Max (u32Max declLimEff (pSlot - (1 : UInt32))) (slotC - (1 : UInt32))
   let cs' : ConstSoA :=
     ⟨cs3.meta0, cs3.typeId, cs3.valOrOff, cs3.aux0, cs3.aux1.setIfInBounds cid.toNat ptIdx,
      cs3.declLimit.setIfInBounds cid.toNat effDeclLim,
@@ -5071,7 +5131,7 @@ private theorem cfkMirrorConst_step {ctx : FinalHEnv .anon} {envAt : UInt32 → 
     (hctx : CfkCtxSpec ctx envAt)
     (ihConst : CfkMirrorConstSpec ctx envAt ceilLim fuel')
     (ihProj : CfkInternProjBodiesSpec ctx envAt ceilLim fuel')
-    (ihRec : CfkInternRecRulesSpec ctx envAt ceilLim fuel')
+    (ihRec : ∀ ceilLim' : Nat, CfkInternRecRulesSpec ctx envAt ceilLim' fuel')
     (ihExpr : CfkInternEnvExprSpec ctx envAt ceilLim fuel') :
     CfkMirrorConstSpec ctx envAt ceilLim (fuel' + 1) := by
   intro k env km nuc enm hinv
@@ -5211,12 +5271,14 @@ private theorem cfkMirrorConst_step {ctx : FinalHEnv .anon} {envAt : UInt32 → 
                       let envInd := installConstWithMasks env1 cid cv.name ckindInd hintOpaque false nLvls tyId nullHandle cBits 0 declLimEff 0 0
                       match ctx.findSlot? (projTableName cv.name) with
                       | some (pSlot, .projInfo tbl) =>
-                        let ctorMatch := match ctx.findSlot? tbl.ctor with
-                          | some (cSlot, .ctorInfo cvC _ _ _ _) =>
-                            Nat.ble cSlot.toNat ceilLim && Nat.beq cvC.levelParams.length tbl.levelParams.length
-                          | _ => false
+                        let (ctorMatch, cSlot) := match ctx.findSlot? tbl.ctor with
+                          | some (cs, .ctorInfo cvC _ _ _ _) =>
+                            (Nat.ble cs.toNat ceilLim && cs != (0 : UInt32) &&
+                             Nat.beq cvC.levelParams.length tbl.levelParams.length, cs)
+                          | _ => (false, (0 : UInt32))
                         if !Nat.ble pSlot.toNat ceilLim || pSlot == (0 : UInt32) ||
-                            !Nat.blt tbl.levelParams.length 64 || !natListNodupFO tbl.levelParams || !ctorMatch ||
+                            !Nat.blt tbl.levelParams.length 64 || !natListNodupFO tbl.levelParams ||
+                            !cfkNatListEq tbl.levelParams cv.levelParams || !ctorMatch ||
                             !Nat.blt tbl.numParams 65536 ||
                             !Nat.beq tbl.bodies.size tbl.numFields || !Nat.beq tbl.guards.length tbl.numFields ||
                             !Nat.blt (tbl.numParams + tbl.numFields) 0x100000000 then
@@ -5241,7 +5303,7 @@ private theorem cfkMirrorConst_step {ctx : FinalHEnv .anon} {envAt : UInt32 → 
                                   (true, ⟨l2, ex3, cs3, rr3, pt3, tk3, ck3, fl3⟩, km4, nuc4, enm3, cid)
                                 else
                                   let (pt', ptIdx) := pt3.pushTable cid cCid (UInt32.ofNat tbl.levelParams.length) (UInt32.ofNat tbl.numParams) sSortId bodyIds guardIds
-                                  let effDeclLim := u32Max declLimEff (pSlot - (1 : UInt32))
+                                  let effDeclLim := u32Max (u32Max declLimEff (pSlot - (1 : UInt32))) (cSlot - (1 : UInt32))
                                   let ⟨m0, ty, val, a0, a1, dl, nLo, nHi, md, cp⟩ := cs3
                                   (true, ⟨l2, ex3, ⟨m0, ty, val, a0, a1.setIfInBounds cid.toNat ptIdx, dl.setIfInBounds cid.toNat effDeclLim, nLo, nHi, md, cp⟩, rr3, pt', tk3, ck3, fl3⟩, km4, nuc4, enm3, cid)
                       | _ => (true, envInd, km2, nuc2, enm1, cid)
@@ -5251,16 +5313,17 @@ private theorem cfkMirrorConst_step {ctx : FinalHEnv .anon} {envAt : UInt32 → 
                       else
                         let (okRs, env2, km3, nuc3, enm2, rBuf) :=
                           if Nat.ble rP mI && cfkRecRulesUniqueCtors rules then
-                            cfkInternRecRules ctx ceilLim lps lpsTag rP fuel' rules env1 km2 nuc2 enm1 (RecRuleSoA.empty 4)
+                            cfkInternRecRules ctx slot.toNat lps lpsTag rP fuel' rules env1 km2 nuc2 enm1 (RecRuleSoA.empty 4)
                           else (false, env1, km2, nuc2, enm1, RecRuleSoA.empty 0)
                         let a0 := packHiLo16 (UInt32.ofNat mI) (UInt32.ofNat rP)
-                        let (env3, a1) :=
+                        let (env3, a1, recDeclLim) :=
                           if okRs && !Nat.beq rBuf.size 0 && Nat.blt env2.recRules.size 16777216 && Nat.blt rBuf.size 256 then
                             let ⟨elR, exR, csR, rrR, ptR, tkR, ckR, flR⟩ := env2
-                            (⟨elR, exR, csR, cfkAppendRecRules rrR rBuf, ptR, tkR, ckR, flR⟩,
-                             packRecRulesSlice (UInt32.ofNat env2.recRules.size) (UInt32.ofNat rBuf.size))
-                          else (env2, (0 : UInt32))
-                        (true, installConstWithMasks env3 cid cv.name ckindRec hintOpaque false nLvls tyId nullHandle a0 a1 (cfkEffDeclLimForTy env3 tyId (slot - (1 : UInt32))) 0 0, km3, nuc3, enm2, cid)
+                            let envA : ConIxEnv := ⟨elR, exR, csR, cfkAppendRecRules rrR rBuf, ptR, tkR, ckR, flR⟩
+                            (envA, packRecRulesSlice (UInt32.ofNat env2.recRules.size) (UInt32.ofNat rBuf.size),
+                             cfkRecRulesMaxDeclLim envA rBuf rBuf.size 0 (cfkEffDeclLimForTy envA tyId (slot - (1 : UInt32))))
+                          else (env2, (0 : UInt32), cfkEffDeclLimForTy env2 tyId (slot - (1 : UInt32)))
+                        (true, installConstWithMasks env3 cid cv.name ckindRec hintOpaque false nLvls tyId nullHandle a0 a1 recDeclLim 0 0, km3, nuc3, enm2, cid)
                     | .projInfo _ => (false, env1, km2.insert k cfkFailedCid32, nuc2, enm1, notFound32)
               let (ok, env', km', nuc', enm', cidOut) := res
               CfkMirrorInv ctx envAt env' km' nuc' enm' ∧
@@ -5330,7 +5393,7 @@ private theorem cfkMirrorConst_step {ctx : FinalHEnv .anon} {envAt : UInt32 → 
                     hstep01 hSlotLeCeil hkm2K hcidNF hcidFL hkNE hkey1 hRole0 hEmp1 hEmpOrig hCidLt2
                     (by decide) (by decide) (by omega) hfs hSlotNe0 rfl rfl hnLvlsNat.symm
                     hTyDen (cfkRenExpr_noLetE hTyNoL) (cfkRenExpr_noEmptyKeys _ _ hTyNE) hTyInst
-                    (Or.inl rfl) (fun h => absurd h (by decide)) (fun h => absurd h (by decide)) (fun h => absurd h (by decide))
+                    (Or.inl rfl) (fun h => absurd h (by decide)) (fun h => absurd h (by decide)) (fun h => absurd h (by decide)) _ (Nat.le_refl _)
                   exact ⟨hinvF, hstepF, fun _ => ⟨hcidNF, hcidFL, hkeyF, hkNE⟩,
                     fun _ hk => Or.inr (Or.inl (by rw [← hk, hkm2K]; exact hcidNF))⟩
                 | thmInfo cv0 _ =>
@@ -5343,7 +5406,7 @@ private theorem cfkMirrorConst_step {ctx : FinalHEnv .anon} {envAt : UInt32 → 
                     hstep01 hSlotLeCeil hkm2K hcidNF hcidFL hkNE hkey1 hRole0 hEmp1 hEmpOrig hCidLt2
                     (by decide) (by decide) (by omega) hfs hSlotNe0 rfl rfl hnLvlsNat.symm
                     hTyDen (cfkRenExpr_noLetE hTyNoL) (cfkRenExpr_noEmptyKeys _ _ hTyNE) hTyInst
-                    (Or.inl rfl) (fun h => absurd h (by decide)) (fun h => absurd h (by decide)) (fun h => absurd h (by decide))
+                    (Or.inl rfl) (fun h => absurd h (by decide)) (fun h => absurd h (by decide)) (fun h => absurd h (by decide)) _ (Nat.le_refl _)
                   exact ⟨hinvF, hstepF, fun _ => ⟨hcidNF, hcidFL, hkeyF, hkNE⟩,
                     fun _ hk => Or.inr (Or.inl (by rw [← hk, hkm2K]; exact hcidNF))⟩
                 | defnInfo cv0 valH hint =>
@@ -5395,7 +5458,7 @@ private theorem cfkMirrorConst_step {ctx : FinalHEnv .anon} {envAt : UInt32 → 
                     hstep02 hSlotLeCeil hkm3K hcidNF hcidFL hkNE hkey2 hRole0 hEmp2 hEmpOrig hCidLt3
                     (by decide) (by decide) (by omega) hfs hSlotNe0 rfl rfl hnLvlsNat.symm
                     hTyDen2 (cfkRenExpr_noLetE hTyNoL) (cfkRenExpr_noEmptyKeys _ _ hTyNE) hTyInst
-                    (Or.inl rfl) (fun h => absurd h (by decide)) hDefnSp (fun h => absurd h (by decide))
+                    (Or.inl rfl) (fun h => absurd h (by decide)) hDefnSp (fun h => absurd h (by decide)) _ (Nat.le_refl _)
                   exact ⟨hinvF, hstepF, fun _ => ⟨hcidNF, hcidFL, hkeyF, hkNE⟩,
                     fun _ hk => Or.inr (Or.inl (by rw [← hk, hkm3K]; exact hcidNF))⟩
                 | ctorInfo cv0 nP nF indO slO =>
@@ -5416,7 +5479,7 @@ private theorem cfkMirrorConst_step {ctx : FinalHEnv .anon} {envAt : UInt32 → 
                       hstep01 hSlotLeCeil hkm2K hcidNF hcidFL hkNE hkey1 hRole0 hEmp1 hEmpOrig hCidLt2
                       (by decide) (by decide) (by omega) hfs hSlotNe0 rfl rfl hnLvlsNat.symm
                       hTyDen (cfkRenExpr_noLetE hTyNoL) (cfkRenExpr_noEmptyKeys _ _ hTyNE) hTyInst
-                      (Or.inl rfl) (fun h => absurd h (by decide)) (fun h => absurd h (by decide)) (fun h => absurd h (by decide))
+                      (Or.inl rfl) (fun h => absurd h (by decide)) (fun h => absurd h (by decide)) (fun h => absurd h (by decide)) _ (Nat.le_refl _)
                     exact ⟨hinvF, hstepF, fun _ => ⟨hcidNF, hcidFL, hkeyF, hkNE⟩,
                       fun _ hk => Or.inr (Or.inl (by rw [← hk, hkm2K]; exact hcidNF))⟩
                 | indInfo cv0 caps =>
@@ -5432,7 +5495,7 @@ private theorem cfkMirrorConst_step {ctx : FinalHEnv .anon} {envAt : UInt32 → 
                       hstep01 hSlotLeCeil hkm2K hcidNF hcidFL hkNE hkey1 hRole0 hEmp1 hEmpOrig hCidLt2
                       (by decide) (by decide) (by omega) hfs hSlotNe0 rfl rfl hnLvlsNat.symm
                       hTyDen (cfkRenExpr_noLetE hTyNoL) (cfkRenExpr_noEmptyKeys _ _ hTyNE) hTyInst
-                      (Or.inl rfl) (fun h => absurd h (by decide)) (fun h => absurd h (by decide)) (fun h => absurd h (by decide))
+                      (Or.inl rfl) (fun h => absurd h (by decide)) (fun h => absurd h (by decide)) (fun h => absurd h (by decide)) _ (Nat.le_refl _)
                   let envInd := installConstWithMasks env1 cid k ckindInd hintOpaque false
                     (UInt32.ofNat cv0.levelParams.length) tyId nullHandle
                     ((if caps.eta then indCapEta else 0) ||| (if caps.unitlike then indCapUnitLike else 0) |||
@@ -5449,12 +5512,15 @@ private theorem cfkMirrorConst_step {ctx : FinalHEnv .anon} {envAt : UInt32 → 
                         fun _ hk => Or.inr (Or.inl (by rw [← hk, hkm2K]; exact hcidNF))⟩
                     | projInfo tbl =>
                       dsimp only
+                      rcases hCtorMatch : (match ctx.findSlot? tbl.ctor with
+                        | some (cs, .ctorInfo cvC _ _ _ _) =>
+                          (Nat.ble cs.toNat ceilLim && cs != (0 : UInt32) &&
+                           Nat.beq cvC.levelParams.length tbl.levelParams.length, cs)
+                        | _ => (false, (0 : UInt32))) with ⟨ctorMatch, cSlot⟩
+                      simp only [hCtorMatch]
                       cases hpBad : (!Nat.ble pSlot.toNat ceilLim || pSlot == (0 : UInt32) ||
                           !Nat.blt tbl.levelParams.length 64 || !natListNodupFO tbl.levelParams ||
-                          !(match ctx.findSlot? tbl.ctor with
-                            | some (cSlot, .ctorInfo cvC _ _ _ _) =>
-                              Nat.ble cSlot.toNat ceilLim && Nat.beq cvC.levelParams.length tbl.levelParams.length
-                            | _ => false) ||
+                          !cfkNatListEq tbl.levelParams cv0.levelParams || !ctorMatch ||
                           !Nat.blt tbl.numParams 65536 ||
                           !Nat.beq tbl.bodies.size tbl.numFields || !Nat.beq tbl.guards.length tbl.numFields ||
                           !Nat.blt (tbl.numParams + tbl.numFields) 0x100000000) with
@@ -5464,11 +5530,12 @@ private theorem cfkMirrorConst_step {ctx : FinalHEnv .anon} {envAt : UInt32 → 
                           fun _ hk => Or.inr (Or.inl (by rw [← hk, hkm2K]; exact hcidNF))⟩
                       | false =>
                         simp only [Bool.false_eq_true, ↓reduceIte]
-                        obtain ⟨hp12345678, hpSumB⟩ := Bool.or_eq_false_iff.mp hpBad
-                        obtain ⟨hp1234567, hpGdB⟩ := Bool.or_eq_false_iff.mp hp12345678
-                        obtain ⟨hp123456, hpBdB⟩ := Bool.or_eq_false_iff.mp hp1234567
-                        obtain ⟨hp12345, hpNpB⟩ := Bool.or_eq_false_iff.mp hp123456
-                        obtain ⟨hp1234, hpCmB⟩ := Bool.or_eq_false_iff.mp hp12345
+                        obtain ⟨hp123456789, hpSumB⟩ := Bool.or_eq_false_iff.mp hpBad
+                        obtain ⟨hp12345678, hpGdB⟩ := Bool.or_eq_false_iff.mp hp123456789
+                        obtain ⟨hp1234567, hpBdB⟩ := Bool.or_eq_false_iff.mp hp12345678
+                        obtain ⟨hp123456, hpNpB⟩ := Bool.or_eq_false_iff.mp hp1234567
+                        obtain ⟨hp12345, hpCmB⟩ := Bool.or_eq_false_iff.mp hp123456
+                        obtain ⟨hp1234, _⟩ := Bool.or_eq_false_iff.mp hp12345
                         obtain ⟨hp123, hpNdB⟩ := Bool.or_eq_false_iff.mp hp1234
                         obtain ⟨hp12, hpLpB⟩ := Bool.or_eq_false_iff.mp hp123
                         obtain ⟨_, hpSl0B⟩ := Bool.or_eq_false_iff.mp hp12
@@ -5492,29 +5559,27 @@ private theorem cfkMirrorConst_step {ctx : FinalHEnv .anon} {envAt : UInt32 → 
                         have hpSumLt : tbl.numParams + tbl.numFields < 2 ^ 32 := by
                           cases hb : Nat.blt (tbl.numParams + tbl.numFields) 0x100000000 with
                           | true => exact (nat_blt_eq_true _ _).mp hb | false => rw [hb] at hpSumB; exact Bool.noConfusion hpSumB
-                        have hCtorInfo : ∃ (slotC : UInt32) (cvC : Ix.Kernel.HConstantVal .anon) (cnP cnF : Nat)
+                        have hCtorInfo : ∃ (cvC : Ix.Kernel.HConstantVal .anon) (cnP cnF : Nat)
                             (indO : Option (Key .anon)) (slO : Bool),
-                            ctx.findSlot? tbl.ctor = some (slotC, .ctorInfo cvC cnP cnF indO slO) ∧
+                            ctx.findSlot? tbl.ctor = some (cSlot, .ctorInfo cvC cnP cnF indO slO) ∧
                             cvC.levelParams.length = tbl.levelParams.length := by
-                          have hcmT : (match ctx.findSlot? tbl.ctor with
-                              | some (cSlot, .ctorInfo cvC _ _ _ _) =>
-                                Nat.ble cSlot.toNat ceilLim && Nat.beq cvC.levelParams.length tbl.levelParams.length
-                              | _ => false) = true := by
-                            cases hb : (match ctx.findSlot? tbl.ctor with
-                              | some (cSlot, .ctorInfo cvC _ _ _ _) =>
-                                Nat.ble cSlot.toNat ceilLim && Nat.beq cvC.levelParams.length tbl.levelParams.length
-                              | _ => false) with
-                            | true => rfl | false => rw [hb] at hpCmB; exact Bool.noConfusion hpCmB
+                          have hcmT : ctorMatch = true := by
+                            cases ctorMatch with | true => rfl | false => exact Bool.noConfusion hpCmB
                           cases hfc : ctx.findSlot? tbl.ctor with
-                          | none => rw [hfc] at hcmT; exact Bool.noConfusion hcmT
+                          | none => rw [hfc] at hCtorMatch; rw [hcmT] at hCtorMatch; cases hCtorMatch
                           | some pc =>
-                            rcases pc with ⟨slotC, hciC⟩; rw [hfc] at hcmT
+                            rcases pc with ⟨cs, hciC⟩; rw [hfc] at hCtorMatch
                             cases hciC with
                             | ctorInfo cvC cnP cnF indO slO =>
-                              exact ⟨slotC, cvC, cnP, cnF, indO, slO, rfl, Nat.eq_of_beq_eq_true (Bool.and_eq_true_iff.mp hcmT).2⟩
+                              simp only [Prod.mk.injEq] at hCtorMatch
+                              have hcsEq : cs = cSlot := hCtorMatch.2
+                              subst hcsEq
+                              have hcmEq := hCtorMatch.1.trans hcmT
+                              exact ⟨cvC, cnP, cnF, indO, slO, rfl, Nat.eq_of_beq_eq_true (Bool.and_eq_true_iff.mp hcmEq).2⟩
                             | axiomInfo _ | defnInfo _ _ _ | thmInfo _ _ | indInfo _ _ | recInfo _ _ _ _ _ | projInfo _ =>
-                              exact Bool.noConfusion hcmT
-                        obtain ⟨slotC, cvC, cnP, cnF, indO, slO, hCtorSlot, hCtorLps⟩ := hCtorInfo
+                              simp only [Prod.mk.injEq] at hCtorMatch; rw [hcmT] at hCtorMatch; cases hCtorMatch.1
+                        obtain ⟨cvC, cnP, cnF, indO, slO, hCtorSlot, hCtorLps⟩ := hCtorInfo
+                        let slotC := cSlot
                         have hC := ihConst tbl.ctor envInd km2 nuc2 enm1 hinvInd
                         rcases hrC : cfkMirrorConst ctx ceilLim fuel' tbl.ctor envInd km2 nuc2 enm1 with
                           ⟨okC, env2, km3, nuc3, enm2, cCid⟩
@@ -5678,7 +5743,7 @@ private theorem cfkMirrorConst_step {ctx : FinalHEnv .anon} {envAt : UInt32 → 
                     have hRsStep : ∃ (okRs : Bool) (env2 : ConIxEnv) (km3 : CfkKeyMap) (nuc3 : ConstId)
                         (enm2 : HExprScratchMemo) (rBuf : RecRuleSoA),
                         (if (Nat.ble rP mI && cfkRecRulesUniqueCtors rules) = true then
-                          cfkInternRecRules ctx ceilLim cv0.levelParams (cfkPackLpsTag cv0.levelParams) rP fuel' rules env1 km2 nuc2 enm1 (RecRuleSoA.empty 4)
+                          cfkInternRecRules ctx slot.toNat cv0.levelParams (cfkPackLpsTag cv0.levelParams) rP fuel' rules env1 km2 nuc2 enm1 (RecRuleSoA.empty 4)
                         else (false, env1, km2, nuc2, enm1, RecRuleSoA.empty 0)) =
                           (okRs, env2, km3, nuc3, enm2, rBuf) ∧
                         CfkMirrorInv ctx envAt env2 km3 nuc3 enm2 ∧
@@ -5715,12 +5780,13 @@ private theorem cfkMirrorConst_step {ctx : FinalHEnv .anon} {envAt : UInt32 → 
                         obtain ⟨hrpLeB, huniq⟩ := Bool.and_eq_true_iff.mp hcond
                         have hEmpWF : RecRuleSoAWF (RecRuleSoA.empty 4) := by unfold RecRuleSoAWF RecRuleSoA.empty; simp
                         have hEmpSz : (RecRuleSoA.empty 4).size = 0 := by decide
-                        have hr := ihRec cv0.levelParams (cfkPackLpsTag cv0.levelParams) rP rules env1 km2 nuc2 enm1 (RecRuleSoA.empty 4)
+                        have hr := ihRec slot.toNat cv0.levelParams (cfkPackLpsTag cv0.levelParams) rP rules env1 km2 nuc2 enm1 (RecRuleSoA.empty 4)
                           (by omega) hLpsNd rfl hinv1 hEmpWF
-                        rcases hrEq : cfkInternRecRules ctx ceilLim cv0.levelParams (cfkPackLpsTag cv0.levelParams) rP fuel' rules env1 km2 nuc2 enm1 (RecRuleSoA.empty 4) with
+                        rcases hrEq : cfkInternRecRules ctx slot.toNat cv0.levelParams (cfkPackLpsTag cv0.levelParams) rP fuel' rules env1 km2 nuc2 enm1 (RecRuleSoA.empty 4) with
                           ⟨okRs, env2, km3, nuc3, enm2, rBuf⟩
                         rw [hrEq] at hr; dsimp only at hr
-                        refine ⟨okRs, env2, km3, nuc3, enm2, rBuf, by simp, hr.1, hr.2.1, hr.2.2.1, fun hok => ?_⟩
+                        refine ⟨okRs, env2, km3, nuc3, enm2, rBuf, by simp, hr.1,
+                                hr.2.1.mono_ceilLim (Nat.le_of_ble_eq_true hSlotLeCeil), hr.2.2.1, fun hok => ?_⟩
                         obtain ⟨hsz, _, hent⟩ := hr.2.2.2 hok
                         rw [hEmpSz, Nat.zero_add] at hsz
                         exact ⟨Nat.le_of_ble_eq_true hrpLeB, huniq, hsz, fun k hk => by
@@ -5750,7 +5816,7 @@ private theorem cfkMirrorConst_step {ctx : FinalHEnv .anon} {envAt : UInt32 → 
                         hTyDen2 (cfkRenExpr_noLetE hTyNoL) (cfkRenExpr_noEmptyKeys _ _ hTyNE) hTyInst
                         (Or.inl rfl) (fun _ => by change recRulesStart 0 + recRulesCount 0 ≤ env2.recRules.size; have h0 : recRulesStart 0 + recRulesCount 0 = 0 := (by decide); rw [h0]; exact Nat.zero_le _)
                         (fun h => absurd h (by decide))
-                        (fun _ {ri} hlo hhi _ _ => by have hc0 : recRulesCount 0 = 0 := (by decide); rw [hc0] at hhi; omega)
+                        (fun _ {ri} hlo hhi _ _ => by have hc0 : recRulesCount 0 = 0 := (by decide); rw [hc0] at hhi; omega) _ (Nat.le_refl _)
                       exact ⟨hinvF, hstepF, fun _ => ⟨hcidNF, hcidFL, hkeyF, hkNE⟩,
                         fun _ hk => Or.inr (Or.inl (by rw [← hk, hkm3K]; exact hcidNF))⟩
                     | true =>
@@ -5878,6 +5944,8 @@ private theorem cfkMirrorConst_step {ctx : FinalHEnv .anon} {envAt : UInt32 → 
                         (Or.inr hSl.2.2)
                         (fun _ => by rw [hSl.1, hSl.2.1]; change env2.recRules.size + rBuf.size ≤ (cfkAppendRecRules env2.recRules rBuf).size; omega)
                         (fun h => absurd h (by decide)) hRecSp
+                        (cfkRecRulesMaxDeclLim env3 rBuf rBuf.size 0 (cfkEffDeclLimForTy env3 tyId (slot - (1 : UInt32))))
+                        (cfkRecRulesMaxDeclLim_ge env3 rBuf rBuf.size 0 _)
                       exact ⟨hinvF, hstepF, fun _ => ⟨hcidNF, hcidFL, hkeyF, hkNE⟩,
                         fun _ hk => Or.inr (Or.inl (by rw [← hk, hkm3K]; exact hcidNF))⟩
           cases hci with
@@ -5892,14 +5960,14 @@ private theorem cfkMirrorConst_step {ctx : FinalHEnv .anon} {envAt : UInt32 → 
           | indInfo _ _ => exact hNotProj _ rfl trivial
           | recInfo _ _ _ _ _ => exact hNotProj _ rfl trivial
 
-private theorem cfkMirror_mutual_spec (ctx : FinalHEnv .anon) (envAt : UInt32 → Env .anon) (ceilLim : Nat)
+private theorem cfkMirror_mutual_spec (ctx : FinalHEnv .anon) (envAt : UInt32 → Env .anon)
     (hctx : CfkCtxSpec ctx envAt) :
-    ∀ fuel : Nat,
+    ∀ (fuel : Nat) (ceilLim : Nat),
       CfkMirrorConstSpec ctx envAt ceilLim fuel ∧
       CfkInternProjBodiesSpec ctx envAt ceilLim fuel ∧
       CfkInternRecRulesSpec ctx envAt ceilLim fuel ∧
       CfkInternEnvExprSpec ctx envAt ceilLim fuel
-  | 0 =>
+  | 0, _ =>
     ⟨fun _ _ _ _ _ hinv => by unfold cfkMirrorConst; exact ⟨hinv, CfkStepRel.refl _ _ _ _ _, fun h => Bool.noConfusion h, fun h0 => absurd h0 (Nat.lt_irrefl 0)⟩,
      fun _ _ bodies i _ _ _ _ acc _ _ _ hinv => by
        unfold cfkInternProjBodies
@@ -5912,9 +5980,9 @@ private theorem cfkMirror_mutual_spec (ctx : FinalHEnv .anon) (envAt : UInt32 �
        | nil => exact ⟨hinv, CfkStepRel.refl _ _ _ _ _, hbwf, fun _ => ⟨by simp, fun _ _ => ⟨rfl, rfl, rfl, rfl, rfl⟩, fun _ hk => nomatch hk⟩⟩
        | cons _ _ => exact ⟨hinv, CfkStepRel.refl _ _ _ _ _, hbwf, fun h => Bool.noConfusion h⟩,
      fun _ _ _ _ _ _ _ _ _ _ _ hinv => by unfold cfkInternEnvExpr; exact ⟨hinv, CfkStepRel.refl _ _ _ _ _, fun h => Bool.noConfusion h⟩⟩
-  | fuel' + 1 =>
-    let ih := cfkMirror_mutual_spec ctx envAt ceilLim hctx fuel'
-    ⟨cfkMirrorConst_step hctx ih.1 ih.2.1 ih.2.2.1 ih.2.2.2,
+  | fuel' + 1, ceilLim =>
+    let ih := cfkMirror_mutual_spec ctx envAt hctx fuel' ceilLim
+    ⟨cfkMirrorConst_step hctx ih.1 ih.2.1 (fun cl => (cfkMirror_mutual_spec ctx envAt hctx fuel' cl).2.2.1) ih.2.2.2,
      cfkInternProjBodies_step ih.2.1 ih.2.2.2,
      cfkInternRecRules_step ih.1 ih.2.2.1 ih.2.2.2,
      cfkInternEnvExpr_step hctx ih.1 ih.2.2.2⟩
@@ -5930,7 +5998,7 @@ theorem cfkMirrorConst_spec {ctx : FinalHEnv .anon} {envAt : UInt32 → Env .ano
     (ok = true →
       cid ≠ notFound32 ∧ cid ≠ cfkFailedCid32 ∧
       env'.keyOfCid cid = k ∧ ¬ isConIxEmptyKey k) :=
-  let h := (cfkMirror_mutual_spec ctx envAt ceilLim hctx fuel).1 k env km nuc enm hinv
+  let h := (cfkMirror_mutual_spec ctx envAt hctx fuel ceilLim).1 k env km nuc enm hinv
   ⟨h.1, h.2.1, h.2.2.1⟩
 
 /-- Every non-zero-fuel `cfkMirrorConst` call on `.role .natSucc` starting from a valid
@@ -5941,7 +6009,7 @@ theorem cfkMirrorConst_natSuccClosed {ctx : FinalHEnv .anon} {envAt : UInt32 →
     (hctx : CfkCtxSpec ctx envAt) (hinv : CfkMirrorInv ctx envAt env km nuc enm) :
     let (_, env', km', nuc', _, _) := cfkMirrorConst ctx ceilLim (fuel' + 1) (.role .natSucc) env km nuc enm
     CfkNatSuccClosed ctx ceilLim env' km' nuc' :=
-  ((cfkMirror_mutual_spec ctx envAt ceilLim hctx (fuel' + 1)).1 (.role .natSucc) env km nuc enm hinv).2.2.2
+  ((cfkMirror_mutual_spec ctx envAt hctx (fuel' + 1) ceilLim).1 (.role .natSucc) env km nuc enm hinv).2.2.2
     (Nat.zero_lt_succ _) rfl
 
 /-- Standalone soundness specification for `cfkInternEnvExpr`. -/
@@ -5958,6 +6026,6 @@ theorem cfkInternEnvExpr_spec {ctx : FinalHEnv .anon} {envAt : UInt32 → Env .a
     (ok = true →
       e.toExpr.allLevelParamsDefined lps = true ∧ NoLetE e.toExpr ∧ ExprNoEmptyKeys e.toExpr ∧
       ExprDenotes (ConIxArena.ofEnv env' 64 64) id (cfkRenExpr lps e.toExpr)) :=
-  (cfkMirror_mutual_spec ctx envAt ceilLim hctx fuel).2.2.2 lps lpsTag e env km nuc enm budget hlt hnd hTag hinv
+  (cfkMirror_mutual_spec ctx envAt hctx fuel ceilLim).2.2.2 lps lpsTag e env km nuc enm budget hlt hnd hTag hinv
 
 end Ix.ConIx.Verify
