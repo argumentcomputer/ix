@@ -21,7 +21,12 @@ roots = [
   "IxCCAiurZkml.Float.Int8Quire",
   "IxCCAiurZkml.Float.Fp8Quire",
   "IxCCAiurZkml.Float.Fp32Spec",
-  "IxCCAiurZkml.Float.Fp32Hinted"
+  "IxCCAiurZkml.Float.Fp32Hinted",
+  "IxCCAiurZkml.Matmul.FreivaldsProof",
+  "IxCCAiurZkml.Matmul.Blake2bPacked",
+  "IxCCAiurZkml.Matmul.Freivalds",
+  "IxCCAiurZkml.Transformer.TransformerSpec",
+  "IxCCAiurZkml.Transformer.TransformerBlock"
 ]
 leanOptions = { warningAsError = true }
 
@@ -29,4 +34,10 @@ leanOptions = { warningAsError = true }
 name = "zkml-tests"
 srcDir = ".."
 root = "IxCCAiurZkml.Tests"
+leanOptions = { warningAsError = true }
+
+[[lean_exe]]
+name = "zkml-export"
+srcDir = ".."
+root = "IxCCAiurZkml.Export"
 leanOptions = { warningAsError = true }

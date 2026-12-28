@@ -1,8 +1,14 @@
+import Aiur.Execution.CleanRoomInterp
 import IxCCAiurZkml.Common
 import IxCCAiurZkml.Blake2b512
 import IxCCAiurZkml.Float.Int8Quire
 import IxCCAiurZkml.Float.Fp8Quire
 import IxCCAiurZkml.Float.Fp32Hinted
+import IxCCAiurZkml.Matmul.FreivaldsProof
+import IxCCAiurZkml.Matmul.Blake2bPacked
+import IxCCAiurZkml.Matmul.Freivalds
+import IxCCAiurZkml.Transformer.TransformerSpec
+import IxCCAiurZkml.Transformer.TransformerBlock
 import Ix.TensorBlobV1
 
 /-! # Executable Formal Aiur & AIR Column-Budget Test Suite (`IxCCAiurZkml.Tests`)
@@ -25,6 +31,9 @@ open IxCCAiurZkml.Float.Int8Quire
 open IxCCAiurZkml.Float.Fp8Quire
 open IxCCAiurZkml.Float.Fp32Spec
 open IxCCAiurZkml.Float.Fp32Hinted
+open IxCCAiurZkml.Matmul.Blake2bPacked
+open IxCCAiurZkml.Matmul.Freivalds
+open IxCCAiurZkml.Transformer
 
 /-! ## Helpers -/
 
@@ -58,6 +67,95 @@ private def compileAndReport (label : String) (prog : Modules.Program F)
   for s in sys.stats do
     IO.println s!"  - {s.format}"
   pure prep
+
+/-! ## Pure-Lean Clean-Room Bytecode Helper (`Aiur.Execution.CleanRoom`, `enforceAllAssertions := true`) -/
+
+private def instrToFp : Aiur.Execution.Instruction F → Aiur.Execution.Instruction Aiur.Execution.CleanRoom.Fp
+  | .literal d v => .literal d (Aiur.Execution.CleanRoom.Fp.ofZMod v)
+  | .copy d s => .copy d s
+  | .neg d s => .neg d s
+  | .binary d op l r => .binary d op l r
+  | .guard ts m => .guard (ts.map fun (r, v) => (r, Aiur.Execution.CleanRoom.Fp.ofZMod v)) m
+  | .branch ts o => .branch (ts.map fun (r, v) => (r, Aiur.Execution.CleanRoom.Fp.ofZMod v)) o
+  | .jump t => .jump t
+  | .call f a d => .call f a d
+  | .store ty v d => .store ty v d
+  | .load ty p d => .load ty p d
+  | .hint ty kt k d ch => .hint ty kt k d ch
+  | .assertEq l r a => .assertEq l r a
+  | .ret v => .ret v
+  | .fail m => .fail m
+  | .ptrEq d l r => .ptrEq d l r
+
+private def bytecodeToFp (bc : Aiur.Execution.Bytecode F) :
+    Aiur.Execution.Bytecode Aiur.Execution.CleanRoom.Fp := {
+  functions := bc.functions.map fun f => { f with code := f.code.map instrToFp }
+  enums := bc.enums
+  tables := bc.tables.map fun t => { t with rows := t.rows.map fun r => r.map Aiur.Execution.CleanRoom.Fp.ofZMod }
+  maps := bc.maps
+  entries := bc.entries
+}
+
+private def flattenSourceVal : SourceValue F → List Aiur.Execution.CleanRoom.Fp
+  | .field x => [Aiur.Execution.CleanRoom.Fp.ofZMod x]
+  | .tuple xs => xs.flatMap flattenSourceVal
+  | _ => []
+
+private def mkCleanConfig (arenas : Array (Array F)) (fuel : Nat := 100_000_000) :
+    Aiur.Execution.CleanRoom.Config := Id.run do
+  let mut ioBuf : Aiur.Execution.CleanRoom.IOBuffer := {}
+  for idx in [0:arenas.size] do
+    let vals := arenas[idx]!.map Aiur.Execution.CleanRoom.Fp.ofZMod
+    ioBuf := (ioBuf.ioWrite (Aiur.Execution.CleanRoom.Fp.ofNat idx) #[0] vals).1
+  let mut sh : Std.HashMap (String × List Aiur.Execution.CleanRoom.Fp) (List Aiur.Execution.CleanRoom.Fp) := {}
+  for k in [0:65] do
+    let x := Aiur.Execution.CleanRoom.Fp.ofNat k
+    sh := sh.insert ("goldilocks.inverse", [x]) [x.inv]
+  return { fuel, ioBuffer := ioBuf, staticHints := sh, enforceAllAssertions := true }
+
+private def prepareClean (bc : Aiur.Execution.Bytecode F) :
+    Aiur.Execution.CleanRoom.PreparedBytecode :=
+  Aiur.Execution.CleanRoom.prepareBytecode (bytecodeToFp bc)
+
+private def runClean (pb : Aiur.Execution.CleanRoom.PreparedBytecode)
+    (entry : String) (args : List (SourceValue F)) (arenas : Array (Array F)) :
+    Except String (Array Aiur.Execution.CleanRoom.Fp) :=
+  let cfg := mkCleanConfig arenas
+  let flat := (args.flatMap flattenSourceVal).toArray
+  match pb.entries[entry]? with
+  | none => .error s!"unknown entry {entry}"
+  | some entryId =>
+    match pb.functions[entryId]? with
+    | none => .error s!"non-function entry {entry}"
+    | some entryFn =>
+      let (queries, slotOpt) :=
+        let (q, s) := ({} : Aiur.Execution.CleanRoom.QueryMapState).start entryId entryFn.name flat
+        (q, some s)
+      let baseRegs := Array.replicate (max entryFn.registers flat.size) (0 : Aiur.Execution.CleanRoom.Fp)
+      let initRegs := Id.run do
+        let mut r := baseRegs
+        for i in [0:flat.size] do
+          r := r.set! i flat[i]!
+        return r
+      let initFrame : Aiur.Execution.CleanRoom.Frame := {
+        fnId := entryId, pc := 0, regs := initRegs, dest := [], isNoMemo := false, querySlot := slotOpt
+      }
+      match Aiur.Execution.CleanRoom.execLoop pb cfg cfg.fuel {
+        frames := #[initFrame], queries, rom := {}, io := cfg.ioBuffer,
+        instructions := 0, maxStackDepth := 1, tcoJumps := 0
+      } with
+      | .ok res => .ok res.output
+      | .error e => .error (reprStr e)
+
+private def digestOfFlatFp? (arr : Array Aiur.Execution.CleanRoom.Fp) : Option Digest64 :=
+  if arr.size != 16 then none
+  else
+    let word (i : Nat) : UInt64 :=
+      UInt64.ofNat (arr[2 * i]!.toNat + arr[2 * i + 1]!.toNat * 4294967296)
+    some {
+      w0 := word 0, w1 := word 1, w2 := word 2, w3 := word 3,
+      w4 := word 4, w5 := word 5, w6 := word 6, w7 := word 7
+    }
 
 /-! ## Suite 1: `B2M16` & `TensorBlobV1` (`0xE9 14`) Commitment Opening -/
 
@@ -446,6 +544,438 @@ private def runFp32HintedTests (prep : Modules.Prepared Float.Fp32Hinted.program
 
   pure passed
 
+/-! ## Suite 5: Packed 12-Round `Blake2bPacked` (`WordP` + `blake2b_round1` + Fiat-Shamir) -/
+
+private def runBlake2bPackedTests (prep : Modules.Prepared Matmul.Blake2bPacked.program) : IO Nat := do
+  let exp ← expectOk "exportExecution Blake2bPacked" prep.exportExecution
+  let pb := prepareClean exp.bytecode
+  let mut passed : Nat := 0
+
+  -- 1. Parity of `compress_packed_checked` vs RFC 7693 `Ix.Crypto.Blake2b512.compress`
+  let blk := bytesBlock "abc".toUTF8 0
+  let expectedAbc := Ix.Crypto.Blake2b512.compress matInitDigest blk 3 0 true
+  let outAbc ← expectOk "Blake2bPacked compress_packed_checked" <|
+    runClean pb "Blake2bPacked::compress_packed_checked"
+      [digestPVal matInitDigest, block128PVal blk, wordPVal 3, wordPVal 0, .field 1] #[]
+  assertEq "Blake2bPacked compress == RFC 7693" (digestOfFlatFp? outAbc) (some expectedAbc)
+  passed := passed + 1
+
+  -- 2. Parity of `b2m_leaf_init_packed` & `b2m_node_compress_packed` vs `Ix.Address.B2M16`
+  let c0 : ByteArray := ByteArray.mk ((Array.range 64).map fun i => ((i * 19 + 7) % 256).toUInt8)
+  let c1 : ByteArray := ByteArray.mk ((Array.range 37).map fun i => ((i * 23 + 3) % 256).toUInt8)
+  let cv0 := Ix.Address.B2M16.hashLeaf c0 0 false
+  let cv1 := Ix.Address.B2M16.hashLeaf c1 1 false
+  let expNode := Ix.Address.B2M16.hashNode cv0 cv1 true
+  let hInit ← expectOk "Blake2bPacked b2m_leaf_init_packed" <|
+    runClean pb "Blake2bPacked::b2m_leaf_init_packed" [wordPVal 0, .field 64, .field 0] #[]
+  let hInitDig ← match digestOfFlatFp? hInit with
+    | some d => pure d | none => failIO "b2m_leaf_init_packed bad width"
+  let cv0Out ← expectOk "Blake2bPacked leaf compress" <|
+    runClean pb "Blake2bPacked::compress_packed_checked"
+      [digestPVal hInitDig, block128PVal (bytesBlock c0 0), wordPVal 64, wordPVal 0, .field 1] #[]
+  assertEq "Blake2bPacked leaf == B2M16.hashLeaf" (digestOfFlatFp? cv0Out) (some cv0)
+  let nodeOut ← expectOk "Blake2bPacked b2m_node_compress_packed" <|
+    runClean pb "Blake2bPacked::b2m_node_compress_packed"
+      [digestPVal cv0, digestPVal cv1, .field 1] #[]
+  assertEq "Blake2bPacked node == B2M16.hashNode" (digestOfFlatFp? nodeOut) (some expNode)
+  passed := passed + 2
+
+  -- 3. Parity of `fs_commit_matmul_meta` & `fs_squeeze5_gl`
+  let fsRef := fsCommitMatmulMeta 1 16 16 16 cv0 cv1 expNode
+  let fsOut ← expectOk "Blake2bPacked fs_commit_matmul_meta" <|
+    runClean pb "Blake2bPacked::fs_commit_matmul_meta"
+      [.field 1, .field 16, .field 16, .field 16, digestPVal cv0, digestPVal cv1, digestPVal expNode] #[]
+  assertEq "Blake2bPacked fs_commit == Lean ref" (digestOfFlatFp? fsOut) (some fsRef)
+  let sqzRef := fsSqueeze5GL fsRef
+  let sqzOut ← expectOk "Blake2bPacked fs_squeeze5_gl" <|
+    runClean pb "Blake2bPacked::fs_squeeze5_gl" [digestPVal fsRef] #[]
+  assertEq "Blake2bPacked fs_squeeze5 == Lean ref" sqzOut
+    (sqzRef.toArray.map Aiur.Execution.CleanRoom.Fp.ofZMod)
+  passed := passed + 2
+
+  pure passed
+
+/-! ## Suite 6: Flat-Loop Fused `DirectMatmulTile16` Baseline (`INT8` & `FP8`) -/
+
+private def runDirectMatmulTests (prep : Modules.Prepared directMatmulProgram) : IO Nat := do
+  let mut passed : Nat := 0
+  let m := 16; let k := 16; let n := 16
+
+  -- 1. INT8 positive (`16 × 16 × 16`)
+  let aI := genInt8Tensor (m * k) 101 127
+  let bI := genInt8Tensor (k * n) 202 127
+  let cI := matmulInt8 m k n aI bI
+  let bIT := transposeArray k n bI
+  let arenasI := #[intsToFields aI, intsToFields bIT, intsToFields cI]
+  let (resI, _) ← expectOk "DirectMatmul int8 16x16" <|
+    prep.run "DirectMatmul::verify_direct_int8" [.field 16, .field 1, .field 16] 200000
+      (prep.environment.source.checkedHints (streamHints arenasI))
+  assertEq "DirectMatmul int8 return" resI (.field 1)
+  passed := passed + 1
+
+  -- 2. FP8 positive (`16 × 16 × 16`)
+  let finArr := finiteByteCodes.toArray
+  let aF : Array UInt8 := (Array.range (m * k)).map fun i => UInt8.ofNat finArr[(i * 17 + 5) % finArr.size]!
+  let bF : Array UInt8 := (Array.range (k * n)).map fun i => UInt8.ofNat finArr[(i * 31 + 11) % finArr.size]!
+  let cF := matmulFp8Quire m k n aF bF
+  let bFT := transposeArray k n bF
+  let arenasF := #[bytesToFields aF, bytesToFields bFT, intsToFields cF]
+  let (resF, _) ← expectOk "DirectMatmul fp8 16x16" <|
+    prep.run "DirectMatmul::verify_direct_fp8" [.field 16, .field 1, .field 16] 200000
+      (prep.environment.source.checkedHints (streamHints arenasF))
+  assertEq "DirectMatmul fp8 return" resF (.field 1)
+  passed := passed + 1
+
+  -- 3. Negative controls: tampered C, INT8 +128/-129, FP8 NaN 0x7F/0xFF
+  let cIBad := cI.set! 77 (cI[77]! + 1)
+  expectErr "DirectMatmul int8 rejects 1-entry tampered C" <|
+    prep.run "DirectMatmul::verify_direct_int8" [.field 16, .field 1, .field 16] 200000
+      (prep.environment.source.checkedHints (streamHints #[intsToFields aI, intsToFields bIT, intsToFields cIBad]))
+  let aIBad128 := (intsToFields aI).set! 3 (128 : F)
+  expectErr "DirectMatmul int8 rejects +128" <|
+    prep.run "DirectMatmul::verify_direct_int8" [.field 16, .field 1, .field 16] 200000
+      (prep.environment.source.checkedHints (streamHints #[aIBad128, intsToFields bIT, intsToFields cI]))
+  let aIBadNeg := (intsToFields aI).set! 3 (fieldOfInt (-129))
+  expectErr "DirectMatmul int8 rejects -129" <|
+    prep.run "DirectMatmul::verify_direct_int8" [.field 16, .field 1, .field 16] 200000
+      (prep.environment.source.checkedHints (streamHints #[aIBadNeg, intsToFields bIT, intsToFields cI]))
+  let aFNan1 := (bytesToFields aF).set! 9 (0x7F : F)
+  expectErr "DirectMatmul fp8 rejects 0x7F NaN" <|
+    prep.run "DirectMatmul::verify_direct_fp8" [.field 16, .field 1, .field 16] 200000
+      (prep.environment.source.checkedHints (streamHints #[aFNan1, bytesToFields bFT, intsToFields cF]))
+  let bFNan2 := (bytesToFields bFT).set! 15 (0xFF : F)
+  expectErr "DirectMatmul fp8 rejects 0xFF NaN" <|
+    prep.run "DirectMatmul::verify_direct_fp8" [.field 16, .field 1, .field 16] 200000
+      (prep.environment.source.checkedHints (streamHints #[bytesToFields aF, bFNan2, intsToFields cF]))
+  passed := passed + 5
+
+  pure passed
+
+/-! ## Suite 7: Hash-Free `FreivaldsCore` (`k=5` in `Fp`, `k=1` in `Fp^5`, Batched Q/K/V) -/
+
+private def runFreivaldsCoreTests (prep : Modules.Prepared freivaldsCoreProgram) : IO Nat := do
+  let mut passed : Nat := 0
+  let m := 16; let k := 16; let n := 16
+  let alphaVal : SourceValue F := .tuple [.field 7, .field 19, .field 101, .field 997, .field 65537]
+  let gammaF : F := (31337 : F)
+
+  let aI := genInt8Tensor (m * k) 301 127
+  let bI := genInt8Tensor (k * n) 302 127
+  let cI := matmulInt8 m k n aI bI
+  let arenasI := #[intsToFields aI, intsToFields bI, intsToFields cI]
+
+  let finArr := finiteByteCodes.toArray
+  let aF : Array UInt8 := (Array.range (m * k)).map fun i => UInt8.ofNat finArr[(i * 29 + 3) % finArr.size]!
+  let bF : Array UInt8 := (Array.range (k * n)).map fun i => UInt8.ofNat finArr[(i * 41 + 17) % finArr.size]!
+  let cF := matmulFp8Quire m k n aF bF
+  let arenasF := #[bytesToFields aF, bytesToFields bF, intsToFields cF]
+
+  -- 1. `k = 5` in `Fp` (INT8 & FP8)
+  let (r1, _) ← expectOk "FreivaldsCore int8 k5" <|
+    prep.run "FreivaldsCore::verify_core_int8_k5" [.field 16, .field 1, .field 1, alphaVal] 100000
+      (prep.environment.source.checkedHints (streamHints arenasI))
+  assertEq "FreivaldsCore int8 k5 ret" r1 (.field 1)
+  let (r2, _) ← expectOk "FreivaldsCore fp8 k5" <|
+    prep.run "FreivaldsCore::verify_core_fp8_k5" [.field 16, .field 1, .field 1, alphaVal] 100000
+      (prep.environment.source.checkedHints (streamHints arenasF))
+  assertEq "FreivaldsCore fp8 k5 ret" r2 (.field 1)
+  passed := passed + 2
+
+  -- 2. `k = 1` in `Fp^5 = Fp[X]/(X^5 - 3)` (INT8 & FP8)
+  let (r3, _) ← expectOk "FreivaldsCore int8 ext5" <|
+    prep.run "FreivaldsCore::verify_core_int8_ext5" [.field 16, .field 1, .field 1, alphaVal] 100000
+      (prep.environment.source.checkedHints (streamHints arenasI))
+  assertEq "FreivaldsCore int8 ext5 ret" r3 (.field 1)
+  let (r4, _) ← expectOk "FreivaldsCore fp8 ext5" <|
+    prep.run "FreivaldsCore::verify_core_fp8_ext5" [.field 16, .field 1, .field 1, alphaVal] 100000
+      (prep.environment.source.checkedHints (streamHints arenasF))
+  assertEq "FreivaldsCore fp8 ext5 ret" r4 (.field 1)
+  passed := passed + 2
+
+  -- 3. Batched Q/K/V right-Freivalds (INT8 & FP8)
+  let bI2 := genInt8Tensor (k * n) 303 127
+  let bI3 := genInt8Tensor (k * n) 304 127
+  let qI := matmulInt8 m k n aI bI
+  let kI := matmulInt8 m k n aI bI2
+  let vI := matmulInt8 m k n aI bI3
+  let qkvArenasI := #[intsToFields aI, intsToFields (bI ++ bI2 ++ bI3), intsToFields (qI ++ kI ++ vI)]
+  let (r5, _) ← expectOk "FreivaldsCore QKV int8" <|
+    prep.run "FreivaldsCore::verify_core_qkv_int8" [.field 16, .field 1, .field 1, alphaVal, .field gammaF] 200000
+      (prep.environment.source.checkedHints (streamHints qkvArenasI))
+  assertEq "FreivaldsCore QKV int8 ret" r5 (.field 1)
+
+  let bF2 : Array UInt8 := (Array.range (k * n)).map fun i => UInt8.ofNat finArr[(i * 53 + 7) % finArr.size]!
+  let bF3 : Array UInt8 := (Array.range (k * n)).map fun i => UInt8.ofNat finArr[(i * 71 + 19) % finArr.size]!
+  let qF := matmulFp8Quire m k n aF bF
+  let kF := matmulFp8Quire m k n aF bF2
+  let vF := matmulFp8Quire m k n aF bF3
+  let qkvArenasF := #[bytesToFields aF, bytesToFields (bF ++ bF2 ++ bF3), intsToFields (qF ++ kF ++ vF)]
+  let (r6, _) ← expectOk "FreivaldsCore QKV fp8" <|
+    prep.run "FreivaldsCore::verify_core_qkv_fp8" [.field 16, .field 1, .field 1, alphaVal, .field gammaF] 200000
+      (prep.environment.source.checkedHints (streamHints qkvArenasF))
+  assertEq "FreivaldsCore QKV fp8 ret" r6 (.field 1)
+  passed := passed + 2
+
+  -- 4. Negative controls (1-entry tampered C in k5/ext5/QKV, INT8 ±129, FP8 NaN)
+  let cIBad := cI.set! 133 (cI[133]! + 1)
+  expectErr "FreivaldsCore int8 k5 rejects 1-entry tampered C" <|
+    prep.run "FreivaldsCore::verify_core_int8_k5" [.field 16, .field 1, .field 1, alphaVal] 100000
+      (prep.environment.source.checkedHints (streamHints #[intsToFields aI, intsToFields bI, intsToFields cIBad]))
+  expectErr "FreivaldsCore int8 ext5 rejects 1-entry tampered C" <|
+    prep.run "FreivaldsCore::verify_core_int8_ext5" [.field 16, .field 1, .field 1, alphaVal] 100000
+      (prep.environment.source.checkedHints (streamHints #[intsToFields aI, intsToFields bI, intsToFields cIBad]))
+  let kIBad := kI.set! 42 (kI[42]! - 1)
+  expectErr "FreivaldsCore QKV int8 rejects 1-entry tampered K" <|
+    prep.run "FreivaldsCore::verify_core_qkv_int8" [.field 16, .field 1, .field 1, alphaVal, .field gammaF] 200000
+      (prep.environment.source.checkedHints (streamHints #[intsToFields aI, intsToFields (bI ++ bI2 ++ bI3), intsToFields (qI ++ kIBad ++ vI)]))
+  let aBad129 := (intsToFields aI).set! 5 (fieldOfInt (-129))
+  expectErr "FreivaldsCore int8 rejects -129" <|
+    prep.run "FreivaldsCore::verify_core_int8_k5" [.field 16, .field 1, .field 1, alphaVal] 100000
+      (prep.environment.source.checkedHints (streamHints #[aBad129, intsToFields bI, intsToFields cI]))
+  let bNan := (bytesToFields bF).set! 11 (0x7F : F)
+  expectErr "FreivaldsCore fp8 ext5 rejects 0x7F NaN" <|
+    prep.run "FreivaldsCore::verify_core_fp8_ext5" [.field 16, .field 1, .field 1, alphaVal] 100000
+      (prep.environment.source.checkedHints (streamHints #[bytesToFields aF, bNan, intsToFields cF]))
+  passed := passed + 5
+
+  pure passed
+
+/-! ## Suite 8: Standalone Sound `FreivaldsCommitted` (Raw + Multi-Chunk `TensorBlobV1` `B2M16`) -/
+
+private def runFreivaldsCommittedTests (prep : Modules.Prepared freivaldsCommittedProgram) : IO Nat := do
+  let exp ← expectOk "exportExecution FreivaldsCommitted" prep.exportExecution
+  let bc := prepareClean exp.bytecode
+  let mut passed : Nat := 0
+  let m := 16; let k := 16; let n := 16
+
+  -- 1. INT8 raw mode (`verify_committed_int8`) + single-chunk `TensorBlobV1` (`verify_committed_int8_blob`)
+  let aI := genInt8Tensor (m * k) 501 127
+  let bI := genInt8Tensor (k * n) 502 127
+  let cI := matmulInt8 m k n aI bI
+  let rootAI := hashMatrixBytes (encodeInt8MatrixBytes aI)
+  let rootBI := hashMatrixBytes (encodeInt8MatrixBytes bI)
+  let rootCI := hashMatrixBytes (encodeInt32BiasedBytes cI)
+  let (_, blobRootBI) ← match tensorBlobV1Int8 k n bI with
+    | .ok p => pure p | .error e => failIO s!"tensorBlobV1Int8: {repr e}"
+  let arenasI := #[intsToFields aI, intsToFields bI, intsToFields cI]
+
+  let r1 ← expectOk "FreivaldsCommitted int8 raw" <|
+    runClean bc "FreivaldsCommitted::verify_committed_int8"
+      [.field 1, .field 1, .field 1, digestPVal rootAI, digestPVal rootBI, digestPVal rootCI] arenasI
+  assertEq "FreivaldsCommitted int8 raw ret" r1 #[1]
+  let r2 ← expectOk "FreivaldsCommitted int8 TensorBlobV1" <|
+    runClean bc "FreivaldsCommitted::verify_committed_int8_blob"
+      [.field 1, .field 1, .field 1, digestPVal rootAI, digestPVal blobRootBI, digestPVal rootCI] arenasI
+  assertEq "FreivaldsCommitted int8 blob ret" r2 #[1]
+  passed := passed + 2
+
+  -- 2. MULTI-CHUNK `TensorBlobV1` `B2M16` test (`M=16, K=64, N=256` -> `16,448 B` = 2 chunks!) + helpers
+  let aMC := genInt8Tensor (16 * 64) 601 64
+  let bMC := genInt8Tensor (64 * 256) 602 64
+  let cMC := matmulInt8 16 64 256 aMC bMC
+  let rootAMC := hashMatrixBytes (encodeInt8MatrixBytes aMC)
+  let (_, blobRootBMC) ← match tensorBlobV1Int8 64 256 bMC with
+    | .ok p => pure p | .error e => failIO s!"tensorBlobV1Int8 multi-chunk: {repr e}"
+  let rootCMC := hashMatrixBytes (encodeInt32BiasedBytes cMC)
+  let rMC ← expectOk "FreivaldsCommitted int8 multi-chunk TensorBlobV1 (16448B, 2 chunks)" <|
+    runClean bc "FreivaldsCommitted::verify_committed_int8_blob"
+      [.field 1, .field 4, .field 16, digestPVal rootAMC, digestPVal blobRootBMC, digestPVal rootCMC]
+      #[intsToFields aMC, intsToFields bMC, intsToFields cMC]
+  assertEq "FreivaldsCommitted multi-chunk ret" rMC #[1]
+  let cl1 ← expectOk "b2m_chunk_len(65600)" <|
+    runClean bc "FreivaldsCommitted::b2m_chunk_len" [.field 65600] #[]
+  assertEq "b2m_chunk_len(65600) == (16384, 0)" cl1 #[16384, 0]
+  let ls37 ← expectOk "left_split_aux(37, 1)" <|
+    runClean bc "FreivaldsCommitted::left_split_aux" [.field 37, .field 1] #[]
+  assertEq "leftSplit(37) == 32 (768x768 TensorBlobV1)" ls37 #[32]
+  passed := passed + 3
+
+  -- 3. FP8 raw mode (`verify_committed_fp8`) + `TensorBlobV1` (`verify_committed_fp8_blob`)
+  let finArr := finiteByteCodes.toArray
+  let aF : Array UInt8 := (Array.range (m * k)).map fun i => UInt8.ofNat finArr[(i * 13 + 9) % finArr.size]!
+  let bF : Array UInt8 := (Array.range (k * n)).map fun i => UInt8.ofNat finArr[(i * 37 + 1) % finArr.size]!
+  let cF := matmulFp8Quire m k n aF bF
+  let rootAF := hashMatrixBytes (encodeFp8MatrixBytes aF)
+  let rootBF := hashMatrixBytes (encodeFp8MatrixBytes bF)
+  let rootCF := hashMatrixBytes (encodeInt64QuireBiasedBytes cF)
+  let (_, blobRootBF) ← match tensorBlobV1Fp8 k n bF with
+    | .ok p => pure p | .error e => failIO s!"tensorBlobV1Fp8: {repr e}"
+  let arenasF := #[bytesToFields aF, bytesToFields bF, intsToFields cF]
+
+  let r3 ← expectOk "FreivaldsCommitted fp8 raw" <|
+    runClean bc "FreivaldsCommitted::verify_committed_fp8"
+      [.field 1, .field 1, .field 1, digestPVal rootAF, digestPVal rootBF, digestPVal rootCF] arenasF
+  assertEq "FreivaldsCommitted fp8 raw ret" r3 #[1]
+  let r4 ← expectOk "FreivaldsCommitted fp8 TensorBlobV1" <|
+    runClean bc "FreivaldsCommitted::verify_committed_fp8_blob"
+      [.field 1, .field 1, .field 1, digestPVal rootAF, digestPVal blobRootBF, digestPVal rootCF] arenasF
+  assertEq "FreivaldsCommitted fp8 blob ret" r4 #[1]
+  passed := passed + 2
+
+  -- 4. Adversarial negative controls (MUST ALL FAIL!)
+  let cIBad := cI.set! 100 (cI[100]! + 1)
+  let rootCIBad := hashMatrixBytes (encodeInt32BiasedBytes cIBad)
+  expectErr "FreivaldsCommitted int8 rejects 1-entry tampered C (even re-hashed!)" <|
+    runClean bc "FreivaldsCommitted::verify_committed_int8_blob"
+      [.field 1, .field 1, .field 1, digestPVal rootAI, digestPVal blobRootBI, digestPVal rootCIBad]
+      #[intsToFields aI, intsToFields bI, intsToFields cIBad]
+  let cFBad := cF.set! 200 (cF[200]! - 1)
+  let rootCFBad := hashMatrixBytes (encodeInt64QuireBiasedBytes cFBad)
+  expectErr "FreivaldsCommitted fp8 rejects 1-entry tampered C (even re-hashed!)" <|
+    runClean bc "FreivaldsCommitted::verify_committed_fp8_blob"
+      [.field 1, .field 1, .field 1, digestPVal rootAF, digestPVal blobRootBF, digestPVal rootCFBad]
+      #[bytesToFields aF, bytesToFields bF, intsToFields cFBad]
+  let aOut129 := (intsToFields aI).set! 2 (129 : F)
+  expectErr "FreivaldsCommitted int8 rejects +129" <|
+    runClean bc "FreivaldsCommitted::verify_committed_int8"
+      [.field 1, .field 1, .field 1, digestPVal rootAI, digestPVal rootBI, digestPVal rootCI]
+      #[aOut129, intsToFields bI, intsToFields cI]
+  let bOutNeg129 := (intsToFields bI).set! 12 (fieldOfInt (-129))
+  expectErr "FreivaldsCommitted int8 rejects -129" <|
+    runClean bc "FreivaldsCommitted::verify_committed_int8"
+      [.field 1, .field 1, .field 1, digestPVal rootAI, digestPVal rootBI, digestPVal rootCI]
+      #[intsToFields aI, bOutNeg129, intsToFields cI]
+  let aNan7F := (bytesToFields aF).set! 4 (0x7F : F)
+  expectErr "FreivaldsCommitted fp8 rejects 0x7F NaN" <|
+    runClean bc "FreivaldsCommitted::verify_committed_fp8"
+      [.field 1, .field 1, .field 1, digestPVal rootAF, digestPVal rootBF, digestPVal rootCF]
+      #[aNan7F, bytesToFields bF, intsToFields cF]
+  let bNanFF := (bytesToFields bF).set! 8 (0xFF : F)
+  expectErr "FreivaldsCommitted fp8 rejects 0xFF NaN" <|
+    runClean bc "FreivaldsCommitted::verify_committed_fp8_blob"
+      [.field 1, .field 1, .field 1, digestPVal rootAF, digestPVal blobRootBF, digestPVal rootCF]
+      #[bytesToFields aF, bNanFF, intsToFields cF]
+  let badBlobB : Digest64 := { blobRootBI with w0 := blobRootBI.w0 ^^^ 1 }
+  expectErr "FreivaldsCommitted rejects wrong TensorBlobV1 weight root" <|
+    runClean bc "FreivaldsCommitted::verify_committed_int8_blob"
+      [.field 1, .field 1, .field 1, digestPVal rootAI, digestPVal badBlobB, digestPVal rootCI] arenasI
+  let badRootA : Digest64 := { rootAI with w7 := rootAI.w7 ^^^ 1 }
+  expectErr "FreivaldsCommitted rejects tampered transcript / wrong root_A" <|
+    runClean bc "FreivaldsCommitted::verify_committed_int8"
+      [.field 1, .field 1, .field 1, digestPVal badRootA, digestPVal rootBI, digestPVal rootCI] arenasI
+  passed := passed + 8
+
+  pure passed
+
+/-! ## Suite 9: End-to-End Certified Transformer Block (Mini SwiGLU/GeLU + Unit + Negative Controls) -/
+
+private def runTransformerBlockTests (prep : Modules.Prepared Transformer.Block.program) : IO Nat := do
+  let exp ← expectOk "exportExecution TransformerBlock" prep.exportExecution
+  let bc := prepareClean exp.bytecode
+  let mut passed : Nat := 0
+
+  -- 1. Unit test + negative controls on zero-LUT algebraic RMSNorm (`verify_rmsnorm_row16`)
+  let rowX : Array Int := #[10, -20, 30, -40, 50, -60, 15, -25, 5, -5, 12, -12, 8, -8, 1, -1]
+  let (rowN, rowYs) := rmsNormRef 1 16 rowX
+  let yTrue := rowYs[0]!
+  let mkVec8 (arr : Array Int) (off : Nat) : SourceValue F :=
+    .tuple ((List.range 8).map fun i => .field (fieldOfInt arr[off + i]!))
+  let rmsOk ← expectOk "TransformerBlock verify_rmsnorm_row16" <|
+    runClean bc "TransformerBlock::verify_rmsnorm_row16"
+      [mkVec8 rowX 0, mkVec8 rowX 8, .field (yTrue : F), mkVec8 rowN 0, mkVec8 rowN 8] #[]
+  assertEq "verify_rmsnorm_row16 ret" rmsOk #[1]
+  expectErr "RMSNorm rejects dishonest rsqrt hint y + 1" <|
+    runClean bc "TransformerBlock::verify_rmsnorm_row16"
+      [mkVec8 rowX 0, mkVec8 rowX 8, .field ((yTrue + 1) : F), mkVec8 rowN 0, mkVec8 rowN 8] #[]
+  expectErr "RMSNorm rejects dishonest rsqrt hint y - 1" <|
+    runClean bc "TransformerBlock::verify_rmsnorm_row16"
+      [mkVec8 rowX 0, mkVec8 rowX 8, .field ((yTrue - 1) : F), mkVec8 rowN 0, mkVec8 rowN 8] #[]
+  passed := passed + 3
+
+  -- 2. Unit test + negative controls on 2-byte 512-row LUT Softmax (`verify_softmax4`)
+  let uScores : List Int := [120, -40, 310, 55]
+  let mTrue : Int := 310
+  let es4 := uScores.map fun u =>
+    let d := (mTrue - u).toNat
+    (expHiTable[d / 256]! * expLoTable[d % 256]!) / 65536
+  let z4 : Nat := es4.foldl (· + ·) 0
+  let ps4 : List Nat := es4.map fun e => (256 * e) / z4
+  let uVal : SourceValue F := .tuple (uScores.map fun u => .field (fieldOfInt u))
+  let pVal : SourceValue F := .tuple (ps4.map fun p => .field (p : F))
+  let smOk ← expectOk "TransformerBlock verify_softmax4" <|
+    runClean bc "TransformerBlock::verify_softmax4" [uVal, .field (fieldOfInt mTrue), pVal] #[]
+  assertEq "verify_softmax4 ret" smOk #[1]
+  expectErr "Softmax rejects dishonest max m + 1" <|
+    runClean bc "TransformerBlock::verify_softmax4" [uVal, .field (fieldOfInt (mTrue + 1)), pVal] #[]
+  expectErr "Softmax rejects dishonest max m - 1" <|
+    runClean bc "TransformerBlock::verify_softmax4" [uVal, .field (fieldOfInt (mTrue - 1)), pVal] #[]
+  let badP : SourceValue F := .tuple [
+    .field ((ps4[0]! + 1) : F), .field (ps4[1]! : F), .field (ps4[2]! : F), .field (ps4[3]! : F)
+  ]
+  expectErr "Softmax rejects dishonest normalized probability p0 + 1" <|
+    runClean bc "TransformerBlock::verify_softmax4" [uVal, .field (fieldOfInt mTrue), badP] #[]
+  passed := passed + 4
+
+  -- 3. Unit test on 256-row piecewise-quadratic SiLU LUT (`eval_silu_pwq`)
+  let hiTest : Int := 12
+  let loTest : Nat := 7
+  let (c0, c1, c2) := siluPwqCoeff hiTest
+  let expPwq := c0 + c1 * (loTest : Int) + c2 * ((loTest * loTest : Nat) : Int)
+  let pwqOut ← expectOk "TransformerBlock eval_silu_pwq" <|
+    runClean bc "TransformerBlock::eval_silu_pwq" [.field (fieldOfInt hiTest), .field (loTest : F)] #[]
+  assertEq "eval_silu_pwq exact match" pwqOut #[Aiur.Execution.CleanRoom.Fp.ofZMod (fieldOfInt expPwq)]
+  expectErr "eval_silu_pwq rejects lo = 16 out of range" <|
+    runClean bc "TransformerBlock::eval_silu_pwq" [.field (fieldOfInt hiTest), .field 16] #[]
+  passed := passed + 2
+
+  -- 4. Full End-to-End Mini-Transformer Block (SwiGLU `actMode = 0` AND GeLU `actMode = 1`)
+  let wMini := genBlockWeights miniConfig 77
+  let xMini := genInt8Tensor (miniConfig.seqLen * miniConfig.dModel) 99 32
+  let witSwi ← expectOk "runBlockWitness mini SwiGLU" (runBlockWitness miniConfig wMini xMini)
+  let argsSwi : List (SourceValue F) := [
+    .field miniConfig.tTiles, .field miniConfig.dTiles, .field miniConfig.ffTiles,
+    .field miniConfig.nHeads, .field miniConfig.qShift, .field miniConfig.scoreShift,
+    .field miniConfig.actMode,
+    digestPVal witSwi.rootX, digestPVal witSwi.rootWeights, digestPVal witSwi.rootOut
+  ]
+  let tbSwi ← expectOk "TransformerBlock end-to-end mini SwiGLU" <|
+    runClean bc "TransformerBlock::verify_transformer_block" argsSwi witSwi.arenas
+  assertEq "TransformerBlock mini SwiGLU ret" tbSwi #[1]
+  passed := passed + 1
+
+  let cfgGelu : BlockConfig := { miniConfig with actMode := 1 }
+  let witGelu ← expectOk "runBlockWitness mini GeLU" (runBlockWitness cfgGelu wMini xMini)
+  let argsGelu : List (SourceValue F) := [
+    .field cfgGelu.tTiles, .field cfgGelu.dTiles, .field cfgGelu.ffTiles,
+    .field cfgGelu.nHeads, .field cfgGelu.qShift, .field cfgGelu.scoreShift,
+    .field cfgGelu.actMode,
+    digestPVal witGelu.rootX, digestPVal witGelu.rootWeights, digestPVal witGelu.rootOut
+  ]
+  let tbGelu ← expectOk "TransformerBlock end-to-end mini GeLU" <|
+    runClean bc "TransformerBlock::verify_transformer_block" argsGelu witGelu.arenas
+  assertEq "TransformerBlock mini GeLU ret" tbGelu #[1]
+  passed := passed + 1
+
+  -- 5. Full-block adversarial negative controls (MUST ALL FAIL!)
+  let badRw : Digest64 := { witSwi.rootWeights with w3 := witSwi.rootWeights.w3 ^^^ 1 }
+  expectErr "TransformerBlock rejects wrong TensorBlobV1 weight manifest root" <|
+    runClean bc "TransformerBlock::verify_transformer_block"
+      [.field miniConfig.tTiles, .field miniConfig.dTiles, .field miniConfig.ffTiles,
+       .field miniConfig.nHeads, .field miniConfig.qShift, .field miniConfig.scoreShift,
+       .field miniConfig.actMode,
+       digestPVal witSwi.rootX, digestPVal badRw, digestPVal witSwi.rootOut] witSwi.arenas
+  let badRout : Digest64 := { witSwi.rootOut with w0 := witSwi.rootOut.w0 ^^^ 1 }
+  expectErr "TransformerBlock rejects tampered root_out" <|
+    runClean bc "TransformerBlock::verify_transformer_block"
+      [.field miniConfig.tTiles, .field miniConfig.dTiles, .field miniConfig.ffTiles,
+       .field miniConfig.nHeads, .field miniConfig.qShift, .field miniConfig.scoreShift,
+       .field miniConfig.actMode,
+       digestPVal witSwi.rootX, digestPVal witSwi.rootWeights, digestPVal badRout] witSwi.arenas
+  let ch2 := witSwi.arenas[2]!
+  let ch2Bad := ch2.set! 19 (ch2[19]! + 1)
+  expectErr "TransformerBlock rejects 1-entry tampered Q_i32" <|
+    runClean bc "TransformerBlock::verify_transformer_block" argsSwi (witSwi.arenas.set! 2 ch2Bad)
+  let ch3 := witSwi.arenas[3]!
+  let ch3BadRms := ch3.set! 224 (ch3[224]! + 1)
+  expectErr "TransformerBlock rejects dishonest RMSNorm rsqrt hint" <|
+    runClean bc "TransformerBlock::verify_transformer_block" argsSwi (witSwi.arenas.set! 3 ch3BadRms)
+  let ch3BadMax := ch3.set! 240 (ch3[240]! + 1)
+  expectErr "TransformerBlock rejects dishonest Softmax max hint" <|
+    runClean bc "TransformerBlock::verify_transformer_block" argsSwi (witSwi.arenas.set! 3 ch3BadMax)
+  passed := passed + 5
+
+  pure passed
+
 end IxCCAiurZkml.Tests
 
 open IxCCAiurZkml.Tests in
@@ -456,15 +986,31 @@ def main : IO UInt32 := do
   let prepFp8  ← compileAndReport "Fp8Quire"    IxCCAiurZkml.Float.Fp8Quire.program   IxCCAiurZkml.Float.Fp8Quire.publicEntries
   let prepLut  ← compileAndReport "Fp8QuireLut" IxCCAiurZkml.Float.Fp8Quire.lutProgram IxCCAiurZkml.Float.Fp8Quire.lutEntries
   let prepFp32 ← compileAndReport "Fp32Hinted"  IxCCAiurZkml.Float.Fp32Hinted.program IxCCAiurZkml.Float.Fp32Hinted.publicEntries
+  let prepB2P  ← compileAndReport "Blake2bPacked"      IxCCAiurZkml.Matmul.Blake2bPacked.program         IxCCAiurZkml.Matmul.Blake2bPacked.publicEntries
+  let prepDir  ← compileAndReport "DirectMatmul"       IxCCAiurZkml.Matmul.Freivalds.directMatmulProgram IxCCAiurZkml.Matmul.Freivalds.directMatmulEntries
+  let prepCore ← compileAndReport "FreivaldsCore"      IxCCAiurZkml.Matmul.Freivalds.freivaldsCoreProgram IxCCAiurZkml.Matmul.Freivalds.freivaldsCoreEntries
+  let prepComm ← compileAndReport "FreivaldsCommitted" IxCCAiurZkml.Matmul.Freivalds.freivaldsCommittedProgram IxCCAiurZkml.Matmul.Freivalds.freivaldsCommittedEntries
+  let prepTB   ← compileAndReport "TransformerBlock"   IxCCAiurZkml.Transformer.Block.program            IxCCAiurZkml.Transformer.Block.publicEntries
 
   IO.println "\n=== IxCCAiurZkml: Formal Aiur Execution & Negative-Control Tests ==="
+  (← IO.getStdout).flush
   let n1 ← runB2M16Tests prepB2M
-  IO.println s!"[PASS] Suite 1 (B2M16 & TensorBlobV1): {n1} checks passed"
+  IO.println s!"[PASS] Suite 1 (B2M16 & TensorBlobV1): {n1} checks passed"; (← IO.getStdout).flush
   let n2 ← runInt8QuireTests prepI8
-  IO.println s!"[PASS] Suite 2 (Int8Quire INT8->Int32): {n2} checks passed"
+  IO.println s!"[PASS] Suite 2 (Int8Quire INT8->Int32): {n2} checks passed"; (← IO.getStdout).flush
   let n3 ← runFp8QuireTests prepFp8 prepLut
-  IO.println s!"[PASS] Suite 3 (Fp8Quire & Fp8QuireLut FP8 E4M3FN->Int64): {n3} checks passed"
+  IO.println s!"[PASS] Suite 3 (Fp8Quire & Fp8QuireLut FP8 E4M3FN->Int64): {n3} checks passed"; (← IO.getStdout).flush
   let n4 ← runFp32HintedTests prepFp32
-  IO.println s!"[PASS] Suite 4 (Fp32Hinted IEEE-754 RNE mul/add/fma): {n4} checks passed"
-  IO.println s!"\nALL {n1 + n2 + n3 + n4} FORMAL AIUR ZK-ML CHECKS PASSED!"
+  IO.println s!"[PASS] Suite 4 (Fp32Hinted IEEE-754 RNE mul/add/fma): {n4} checks passed"; (← IO.getStdout).flush
+  let n5 ← runBlake2bPackedTests prepB2P
+  IO.println s!"[PASS] Suite 5 (Blake2bPacked WordP + Fiat-Shamir): {n5} checks passed"; (← IO.getStdout).flush
+  let n6 ← runDirectMatmulTests prepDir
+  IO.println s!"[PASS] Suite 6 (DirectMatmulTile16 flat-loop INT8 & FP8): {n6} checks passed"; (← IO.getStdout).flush
+  let n7 ← runFreivaldsCoreTests prepCore
+  IO.println s!"[PASS] Suite 7 (FreivaldsCore k5 / ext5 / batched QKV): {n7} checks passed"; (← IO.getStdout).flush
+  let n8 ← runFreivaldsCommittedTests prepComm
+  IO.println s!"[PASS] Suite 8 (FreivaldsCommitted raw + multi-chunk TensorBlobV1): {n8} checks passed"; (← IO.getStdout).flush
+  let n9 ← runTransformerBlockTests prepTB
+  IO.println s!"[PASS] Suite 9 (TransformerBlock mini SwiGLU/GeLU + unit + neg controls): {n9} checks passed"; (← IO.getStdout).flush
+  IO.println s!"\nALL {n1 + n2 + n3 + n4 + n5 + n6 + n7 + n8 + n9} FORMAL AIUR ZK-ML CHECKS PASSED!"
   return 0
