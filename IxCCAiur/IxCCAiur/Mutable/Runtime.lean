@@ -3,19 +3,22 @@ import IxCCAiur.Mutable.PrimSpec
 
 set_option autoImplicit false
 
-/-! # Full-RC Leaking Perceus/FBIP Runtime, Dynamic `MutSlice` Arrays, and Pure Primitives (`IxCCAiur.Mutable.Runtime`)
+/-! # Typed Unboxed Full-RC Leaking Perceus/FBIP Runtime & Dedicated `ArrCell` Arrays (`IxCCAiur.Mutable.Runtime`)
 
-Emits the Mutable Aiur runtime functions for the Full-RC leaking (`rc ≥ 1`, zero free lists)
-size-class + arity-bucketed Perceus/FBIP heap layout (`Rep.lean`, `HeapModel.lean`):
-- Split size-class exact reference counting (`rt_rc_inc_s/m/l` + dispatcher `rt_rc_inc`,
-  leaking arity-bucketed `rt_rc_dec_s/m/l` + dispatcher `rt_rc_dec`) and uniqueness cloning
-  (`rt_ensure_unique_s/m/l` + dispatcher `rt_ensure_unique`) using inline `.alloc` with zero
-  free-list threading (`fl` eliminated);
-- Dynamic `MutSlice<Val>` array loop and entry helpers in the `.small` bucket
-  (`rt_arr_dec_range`, `rt_arr_copy_move`, `rt_arr_copy_inc`, `rt_list_len`, `rt_list_fill_inc`,
-  `rt_arr_to_list_loop`, and all 12 list-model `ArrOp` entry helpers `rt_arr_*`);
+Emits the Mutable Aiur runtime functions for the typed unboxed Full-RC leaking (`rc ≥ 1`,
+zero free lists) size-class + dedicated 4-col `ArrCell` heap layout (`Rep.lean`):
+- Split size-class & array exact reference counting (`rt_rc_inc_{s,m,l,a}` + dispatcher
+  `rt_rc_inc`, leaking `rt_rc_dec_{s,m,l,a}` + dispatcher `rt_rc_dec`) and typed uniqueness
+  cloning (`rt_ensure_unique_{s,m,l}` returning `&mut Cell<sc>`, `rt_ensure_unique_a` returning
+  `ArrVal`, + dispatcher `rt_ensure_unique`) using inline `.alloc` with zero free-list threading;
+- Dynamic `MutSlice<Val>` array loop helpers (`rt_arr_dec_range`, `rt_arr_copy_move`,
+  `rt_arr_copy_inc`, `rt_list_len`, `rt_list_fill_inc`, `rt_arr_to_list_loop`) and 12 typed
+  `ArrVal` / `ArrCell` entry helpers (`rt_arr_replicate`, `rt_arr_size`, `rt_arr_get_u32`,
+  `rt_arr_get`, `rt_arr_set`, `rt_arr_push`, `rt_arr_pop`, `rt_arr_append`, `rt_arr_extract`,
+  `rt_arr_copy_slice`, `rt_arr_of_list`, `rt_arr_to_list`; `rt_arr_empty` is inlined directly as
+  `ArrVal::Arr0` in `Lower.lean`);
 - Pure recursive 64-bit `Nat` primitives (`p_gcd`, `p_pow`, `isMutable := false`), extending
-  the 47 certified pure primitives in `IxCCAiur.Mutable.PrimSpec` under global
+  the 52 certified pure primitives in `IxCCAiur.Mutable.PrimSpec` under global
   `MutProgram.noMemoize := true`.
 
 Zero immutable heap operations (`.store`/`.load`) appear anywhere in `runtimeFunctions` or
@@ -54,6 +57,7 @@ def litU64E (n : Nat) : MutExpr Nat := valNE (litE (n % limbLimit)) (litE (n / l
 def valEE : MutExpr Nat := .construct valEnumName "E" []
 def valC0E (tag : MutExpr Nat) : MutExpr Nat := .construct valEnumName "C0" [tag]
 def valArr0E : MutExpr Nat := .construct valEnumName "Arr0" []
+def valPAE (p : MutExpr Nat) : MutExpr Nat := .construct valEnumName "PA" [p]
 
 /-- Size-class tagged heap pointer `Val::PS/PM/PL(p)`. -/
 def valPtrOfE (sc : SizeClass) (p : MutExpr Nat) : MutExpr Nat :=
@@ -63,13 +67,19 @@ def valPSE (p : MutExpr Nat) : MutExpr Nat := valPtrOfE .small p
 def valPME (p : MutExpr Nat) : MutExpr Nat := valPtrOfE .medium p
 def valPLE (p : MutExpr Nat) : MutExpr Nat := valPtrOfE .large p
 
+/-- Dedicated 4-col live array header `ArrCell::Live(rc, len, data)` (0 tag cols; exact `rc ≥ 1`). -/
+def arrCellLiveE (rc len data : MutExpr Nat) : MutExpr Nat :=
+  .construct arrCellEnumName "Live" [rc, len, data]
+
+/-- Unboxed empty dynamic array `ArrVal::Arr0`. -/
+def arrVal0E : MutExpr Nat := .construct arrValEnumName "Arr0" []
+
+/-- Unboxed non-empty dynamic array `ArrVal::Some(p)`. -/
+def arrValSomeE (p : MutExpr Nat) : MutExpr Nat := .construct arrValEnumName "Some" [p]
+
 /-- Reset-shell payload `ObjBodyS/M/L::Shell`. -/
 def bodyShellOfE (sc : SizeClass) : MutExpr Nat :=
   .construct (objBodyEnumNameOf sc) "Shell" []
-
-/-- Dynamic array payload `ObjBodyS::Arr(len, data)`. -/
-def bodyArrE (len data : MutExpr Nat) : MutExpr Nat :=
-  .construct objBodySEnumName "Arr" [len, data]
 
 /-- Arity-bucketed constructor payload `ObjBodyS/M/L::A<k>(idxE, args...)`. -/
 def bodyArityE (sc : SizeClass) (k : Nat) (idxE : MutExpr Nat) (args : List (MutExpr Nat)) :
@@ -94,6 +104,7 @@ def pValN (plo phi : MutPattern Nat) : MutPattern Nat := .construct valEnumName 
 def pValE : MutPattern Nat := .construct valEnumName "E" []
 def pValC0 (p : MutPattern Nat) : MutPattern Nat := .construct valEnumName "C0" [p]
 def pValArr0 : MutPattern Nat := .construct valEnumName "Arr0" []
+def pValPA (p : MutPattern Nat) : MutPattern Nat := .construct valEnumName "PA" [p]
 
 def pValPtrOf (sc : SizeClass) (p : MutPattern Nat) : MutPattern Nat :=
   .construct valEnumName (valPtrCtorOf sc) [p]
@@ -102,11 +113,14 @@ def pValPS (p : MutPattern Nat) : MutPattern Nat := pValPtrOf .small p
 def pValPM (p : MutPattern Nat) : MutPattern Nat := pValPtrOf .medium p
 def pValPL (p : MutPattern Nat) : MutPattern Nat := pValPtrOf .large p
 
+def pArrCellLive (rc len data : MutPattern Nat) : MutPattern Nat :=
+  .construct arrCellEnumName "Live" [rc, len, data]
+
+def pArrVal0 : MutPattern Nat := .construct arrValEnumName "Arr0" []
+def pArrValSome (p : MutPattern Nat) : MutPattern Nat := .construct arrValEnumName "Some" [p]
+
 def pBodyShellOf (sc : SizeClass) : MutPattern Nat :=
   .construct (objBodyEnumNameOf sc) "Shell" []
-
-def pBodyArr (plen pdata : MutPattern Nat) : MutPattern Nat :=
-  .construct objBodySEnumName "Arr" [plen, pdata]
 
 def pBodyArity (sc : SizeClass) (k : Nat) (pIdx : MutPattern Nat) (ps : List (MutPattern Nat)) :
     MutPattern Nat :=
@@ -118,10 +132,27 @@ def pCellLiveOf (sc : SizeClass) (rc body : MutPattern Nat) : MutPattern Nat :=
 def trapAssert (msg : String) : MutExpr Nat :=
   .assertEq { message := some msg } (litE 0) (litE 1)
 
+def trapUnitE (msg : String) : MutExpr Nat := seqE (trapAssert msg) unitE
 def trapValE (msg : String) : MutExpr Nat := seqE (trapAssert msg) valEE
 def trapOptCellE (msg : String) : MutExpr Nat := seqE (trapAssert msg) optNoneE
 def trapFieldE (msg : String) : MutExpr Nat := seqE (trapAssert msg) (litE 0)
 def trapU64E (msg : String) : MutExpr Nat := seqE (trapAssert msg) (.tuple [litE 0, litE 0])
+def trapArrValE (msg : String) : MutExpr Nat := seqE (trapAssert msg) arrVal0E
+
+/-- Pure-safe fail-closed trap of type `&mut Cell<sc>` (uses 0 RAM operations so pure
+functions with `.ptr sc` results remain demotable to `isMutable := false`). -/
+def trapPtrOfE (sc : SizeClass) (msg : String) : MutExpr Nat :=
+  seqE (trapAssert msg) (.matchValue valEE [(pValPtrOf sc (.bind "_p"), varE "_p")])
+
+/-- Fail-closed, pure-safe trap expression of type `r.aiurTy`. -/
+def trapForRep (r : MutRep) (msg : String) : MutExpr Nat :=
+  match r with
+  | .irr => trapUnitE msg
+  | .u8 | .u16 | .u32 | .enum => trapFieldE msg
+  | .u64 => trapU64E msg
+  | .ptr sc => trapPtrOfE sc msg
+  | .arr => trapArrValE msg
+  | .val => trapValE msg
 
 def seqExprs : List (MutExpr Nat) → MutExpr Nat → MutExpr Nat
   | [], cont => cont
@@ -146,6 +177,7 @@ def fieldPats (n : Nat) : List (MutPattern Nat) := (fieldPatNames n).map .bind
 def rtRcIncSName : String := "rt_rc_inc_s"
 def rtRcIncMName : String := "rt_rc_inc_m"
 def rtRcIncLName : String := "rt_rc_inc_l"
+def rtRcIncAName : String := "rt_rc_inc_a"
 
 def rtRcIncNameOf : SizeClass → String
   | .small => rtRcIncSName
@@ -157,6 +189,7 @@ def rtRcIncName : String := "rt_rc_inc"
 def rtRcDecSName : String := "rt_rc_dec_s"
 def rtRcDecMName : String := "rt_rc_dec_m"
 def rtRcDecLName : String := "rt_rc_dec_l"
+def rtRcDecAName : String := "rt_rc_dec_a"
 
 def rtRcDecNameOf : SizeClass → String
   | .small => rtRcDecSName
@@ -168,6 +201,7 @@ def rtRcDecName : String := "rt_rc_dec"
 def rtEnsureUniqueSName : String := "rt_ensure_unique_s"
 def rtEnsureUniqueMName : String := "rt_ensure_unique_m"
 def rtEnsureUniqueLName : String := "rt_ensure_unique_l"
+def rtEnsureUniqueAName : String := "rt_ensure_unique_a"
 
 def rtEnsureUniqueNameOf : SizeClass → String
   | .small => rtEnsureUniqueSName
@@ -183,9 +217,9 @@ def rtListLenName : String := "rt_list_len"
 def rtListFillIncName : String := "rt_list_fill_inc"
 def rtArrToListLoopName : String := "rt_arr_to_list_loop"
 
-def rtArrEmptyName : String := "rt_arr_empty"
 def rtArrReplicateName : String := "rt_arr_replicate"
 def rtArrSizeName : String := "rt_arr_size"
+def rtArrGetU32Name : String := "rt_arr_get_u32"
 def rtArrGetName : String := "rt_arr_get"
 def rtArrSetName : String := "rt_arr_set"
 def rtArrPushName : String := "rt_arr_push"
@@ -263,7 +297,7 @@ def incArityArm (sc : SizeClass) (k : Nat) : MutPattern Nat × MutExpr Nat :=
   (pBodyArity sc k .wildcard (fieldPats k), seqExprs incs unitE)
 
 /-- Decrement every child field of `bodyVar : ObjBody<sc>` and return `()`.
-`ObjBodyS` has 4 arms (`Shell`, `Arr`, `A1`, `A2`); `ObjBodyM` has 4 arms (`Shell`, `A3..A5`);
+`ObjBodyS` has 3 arms (`Shell`, `A1`, `A2`); `ObjBodyM` has 4 arms (`Shell`, `A3..A5`);
 `ObjBodyL` has `Shell` plus `A<k>` for each `k ∈ largeArities ctors`. -/
 def decBodyFieldsOfExpr (sc : SizeClass) (ctors : List IxCC.Lam.CtorInfo)
     (bodyVar : String) : MutExpr Nat :=
@@ -271,8 +305,6 @@ def decBodyFieldsOfExpr (sc : SizeClass) (ctors : List IxCC.Lam.CtorInfo)
   | .small =>
     .matchValue (varE bodyVar) [
       (pBodyShellOf .small, unitE),
-      (pBodyArr (.bind "_len") (.bind "_data"),
-        .call rtArrDecRangeName [varE "_data", litE 0, varE "_len"]),
       decArityArm .small 1,
       decArityArm .small 2
     ]
@@ -288,14 +320,13 @@ def decBodyFieldsOfExpr (sc : SizeClass) (ctors : List IxCC.Lam.CtorInfo)
       (pBodyShellOf .large, unitE) ::
       (largeArities ctors).map (decArityArm .large))
 
-/-- Increment every child field of non-array `bodyVar : ObjBody<sc>` by 1 and return `()`. -/
+/-- Increment every child field of `bodyVar : ObjBody<sc>` by 1 and return `()`. -/
 def incBodyFieldsOfExpr (sc : SizeClass) (ctors : List IxCC.Lam.CtorInfo)
     (bodyVar : String) : MutExpr Nat :=
   match sc with
   | .small =>
     .matchValue (varE bodyVar) [
       (pBodyShellOf .small, unitE),
-      (pBodyArr .wildcard .wildcard, unitE),
       incArityArm .small 1,
       incArityArm .small 2
     ]
@@ -334,7 +365,7 @@ theorem noImmutablePtrs_decBodyFieldsOfExpr (sc : SizeClass)
     noImmutablePtrs (decBodyFieldsOfExpr sc ctors bodyVar) = true := by
   cases sc with
   | small =>
-    simp [decBodyFieldsOfExpr, varE, litE, unitE, noImmutablePtrs_decArityArm]
+    simp [decBodyFieldsOfExpr, varE, unitE, noImmutablePtrs_decArityArm]
   | medium =>
     simp [decBodyFieldsOfExpr, varE, unitE, noImmutablePtrs_decArityArm]
   | large =>
@@ -359,7 +390,7 @@ theorem noImmutablePtrs_incBodyFieldsOfExpr (sc : SizeClass)
     · simp [unitE]
     · exact noImmutablePtrs_incArityArm .large k
 
-/-! ## Core Size-Class Full-RC Leaking Runtime (`isMutable := true`) -/
+/-! ## Core Size-Class + Dedicated `ArrCell` Full-RC Leaking Runtime (`isMutable := true`) -/
 
 /-- `mut fn rt_rc_inc_<sc>(p: &mut Cell<sc>, n: Field) -> ()` -/
 def fn_rc_inc_of (sc : SizeClass) : MutFunction Nat :=
@@ -380,7 +411,22 @@ def fn_rc_inc_s : MutFunction Nat := fn_rc_inc_of .small
 def fn_rc_inc_m : MutFunction Nat := fn_rc_inc_of .medium
 def fn_rc_inc_l : MutFunction Nat := fn_rc_inc_of .large
 
-/-- `mut fn rt_rc_inc(v: Val, n: Field) -> ()` — 4-arm size-class dispatcher. -/
+/-- `mut fn rt_rc_inc_a(p: &mut ArrCell, n: Field) -> ()` -/
+def fn_rc_inc_a : MutFunction Nat :=
+  { name := rtRcIncAName
+    params := [("p", mutArrCellTy), ("n", .field)]
+    result := unitTy
+    isMutable := true
+    body :=
+      .letValue (pArrCellLive (.bind "rc") (.bind "len") (.bind "data")) (.read (varE "p")) <|
+      .matchValue (varE "rc") [
+        (.literal 0, seqE (trapAssert "rc_inc_a: zero rc") unitE),
+        (.wildcard,
+          letE "rc1" (.call "p_add31" [varE "rc", varE "n"]) <|
+          .write (varE "p") (arrCellLiveE (varE "rc1") (varE "len") (varE "data")))
+      ] }
+
+/-- `mut fn rt_rc_inc(v: Val, n: Field) -> ()` — 5-arm array/size-class dispatcher. -/
 def fn_rc_inc : MutFunction Nat :=
   { name := rtRcIncName
     params := [("v", valTy), ("n", .field)]
@@ -388,6 +434,7 @@ def fn_rc_inc : MutFunction Nat :=
     isMutable := true
     body :=
       .matchValue (varE "v") [
+        (pValPA (.bind "p"), .call rtRcIncAName [varE "p", varE "n"]),
         (pValPS (.bind "p"), .call rtRcIncSName [varE "p", varE "n"]),
         (pValPM (.bind "p"), .call rtRcIncMName [varE "p", varE "n"]),
         (pValPL (.bind "p"), .call rtRcIncLName [varE "p", varE "n"]),
@@ -415,7 +462,24 @@ def fn_rc_dec_s : MutFunction Nat := fn_rc_dec_of .small []
 def fn_rc_dec_m : MutFunction Nat := fn_rc_dec_of .medium []
 def fn_rc_dec_l (ctors : List IxCC.Lam.CtorInfo) : MutFunction Nat := fn_rc_dec_of .large ctors
 
-/-- `mut fn rt_rc_dec(v: Val) -> ()` — 4-arm size-class dispatcher. -/
+/-- `mut fn rt_rc_dec_a(p: &mut ArrCell) -> ()`
+4-col `ArrCell` leaking decrement: when `rc == 1`, decrements elements `0..len` with 0 writes
+to `p`; when `rc > 1`, decrements `rc` in place. -/
+def fn_rc_dec_a : MutFunction Nat :=
+  { name := rtRcDecAName
+    params := [("p", mutArrCellTy)]
+    result := unitTy
+    isMutable := true
+    body :=
+      .letValue (pArrCellLive (.bind "rc") (.bind "len") (.bind "data")) (.read (varE "p")) <|
+      .matchValue (varE "rc") [
+        (.literal 0, seqE (trapAssert "rc_dec_a: zero rc") unitE),
+        (.literal 1, .call rtArrDecRangeName [varE "data", litE 0, varE "len"]),
+        (.wildcard,
+          .write (varE "p") (arrCellLiveE (subE (varE "rc") (litE 1)) (varE "len") (varE "data")))
+      ] }
+
+/-- `mut fn rt_rc_dec(v: Val) -> ()` — 5-arm array/size-class dispatcher. -/
 def fn_rc_dec : MutFunction Nat :=
   { name := rtRcDecName
     params := [("v", valTy)]
@@ -423,67 +487,62 @@ def fn_rc_dec : MutFunction Nat :=
     isMutable := true
     body :=
       .matchValue (varE "v") [
+        (pValPA (.bind "p"), .call rtRcDecAName [varE "p"]),
         (pValPS (.bind "p"), .call rtRcDecSName [varE "p"]),
         (pValPM (.bind "p"), .call rtRcDecMName [varE "p"]),
         (pValPL (.bind "p"), .call rtRcDecLName [varE "p"]),
         (.wildcard, unitE)
       ] }
 
-/-- `mut fn rt_ensure_unique_s(p: &mut CellS) -> Val`
-Handles both shared dynamic arrays (`ObjBodyS::Arr`, cloning a disjoint `&mut [Val]` slice) and
-shared small constructors (`Shell`/`A1`/`A2`) with inline `.alloc`. -/
-def fn_ensure_unique_s : MutFunction Nat :=
-  { name := rtEnsureUniqueSName
-    params := [("p", mutCellSTy)]
-    result := valTy
-    isMutable := true
-    body :=
-      .letValue (pCellLiveOf .small (.bind "rc") (.bind "body")) (.read (varE "p")) <|
-      .matchValue (varE "rc") [
-        (.literal 0, trapValE "ensure_unique: zero rc"),
-        (.literal 1, valPSE (varE "p")),
-        (.wildcard,
-          seqE (.write (varE "p")
-            (cellLiveOfE .small (subE (varE "rc") (litE 1)) (varE "body"))) <|
-          .matchValue (varE "body") [
-            (pBodyArr (.bind "_len") (.bind "_data"),
-              letE "_new_data" (.allocSlice valEE (varE "_len")) <|
-              seqE (.call rtArrCopyIncName
-                [varE "_data", varE "_new_data", litE 0, varE "_len", litE 0]) <|
-              valPSE (.alloc (cellLiveOfE .small (litE 1)
-                (bodyArrE (varE "_len") (varE "_new_data"))))),
-            (.wildcard,
-              seqE (incBodyFieldsOfExpr .small [] "body") <|
-              valPSE (.alloc (cellLiveOfE .small (litE 1) (varE "body"))))
-          ])
-      ] }
-
-private def fn_ensure_unique_nonArr (sc : SizeClass) (ctors : List IxCC.Lam.CtorInfo) :
-    MutFunction Nat :=
+/-- `mut fn rt_ensure_unique_<sc>(p: &mut Cell<sc>) -> &mut Cell<sc>`
+Returns `p` directly when `rc == 1`, or writes `Live(rc - 1, body)`, retains children, and
+allocates a fresh `Live(1, body)` cell inline when `rc > 1`. -/
+def fn_ensure_unique_of (sc : SizeClass) (ctors : List IxCC.Lam.CtorInfo) : MutFunction Nat :=
   { name := rtEnsureUniqueNameOf sc
     params := [("p", mutCellTyOf sc)]
-    result := valTy
+    result := mutCellTyOf sc
     isMutable := true
     body :=
       .letValue (pCellLiveOf sc (.bind "rc") (.bind "body")) (.read (varE "p")) <|
       .matchValue (varE "rc") [
-        (.literal 0, trapValE "ensure_unique: zero rc"),
-        (.literal 1, valPtrOfE sc (varE "p")),
+        (.literal 0, trapPtrOfE sc "ensure_unique: zero rc"),
+        (.literal 1, varE "p"),
         (.wildcard,
           seqE (.write (varE "p")
             (cellLiveOfE sc (subE (varE "rc") (litE 1)) (varE "body"))) <|
           seqE (incBodyFieldsOfExpr sc ctors "body") <|
-          valPtrOfE sc (.alloc (cellLiveOfE sc (litE 1) (varE "body"))))
+          .alloc (cellLiveOfE sc (litE 1) (varE "body")))
       ] }
 
-/-- `mut fn rt_ensure_unique_m(p: &mut CellM) -> Val` -/
-def fn_ensure_unique_m : MutFunction Nat := fn_ensure_unique_nonArr .medium []
-
-/-- `mut fn rt_ensure_unique_l(p: &mut CellL) -> Val` -/
+def fn_ensure_unique_s : MutFunction Nat := fn_ensure_unique_of .small []
+def fn_ensure_unique_m : MutFunction Nat := fn_ensure_unique_of .medium []
 def fn_ensure_unique_l (ctors : List IxCC.Lam.CtorInfo) : MutFunction Nat :=
-  fn_ensure_unique_nonArr .large ctors
+  fn_ensure_unique_of .large ctors
 
-/-- `mut fn rt_ensure_unique(v: Val) -> Val` — 4-arm size-class dispatcher. -/
+/-- `mut fn rt_ensure_unique_a(p: &mut ArrCell) -> ArrVal`
+Returns `ArrVal::Some(p)` when `rc == 1`, or writes `Live(rc - 1, len, data)`, copies and
+retains elements into a fresh disjoint `&mut [Val]` slice, and allocates a fresh 4-col
+`ArrCell::Live(1, len, new_data)` inline when `rc > 1`. -/
+def fn_ensure_unique_a : MutFunction Nat :=
+  { name := rtEnsureUniqueAName
+    params := [("p", mutArrCellTy)]
+    result := arrValTy
+    isMutable := true
+    body :=
+      .letValue (pArrCellLive (.bind "rc") (.bind "len") (.bind "data")) (.read (varE "p")) <|
+      .matchValue (varE "rc") [
+        (.literal 0, trapArrValE "ensure_unique_a: zero rc"),
+        (.literal 1, arrValSomeE (varE "p")),
+        (.wildcard,
+          seqE (.write (varE "p")
+            (arrCellLiveE (subE (varE "rc") (litE 1)) (varE "len") (varE "data"))) <|
+          letE "_new_data" (.allocSlice valEE (varE "len")) <|
+          seqE (.call rtArrCopyIncName
+            [varE "data", varE "_new_data", litE 0, varE "len", litE 0]) <|
+          arrValSomeE (.alloc (arrCellLiveE (litE 1) (varE "len") (varE "_new_data"))))
+      ] }
+
+/-- `mut fn rt_ensure_unique(v: Val) -> Val` — 5-arm array/size-class dispatcher. -/
 def fn_ensure_unique : MutFunction Nat :=
   { name := rtEnsureUniqueName
     params := [("v", valTy)]
@@ -491,9 +550,14 @@ def fn_ensure_unique : MutFunction Nat :=
     isMutable := true
     body :=
       .matchValue (varE "v") [
-        (pValPS (.bind "p"), .call rtEnsureUniqueSName [varE "p"]),
-        (pValPM (.bind "p"), .call rtEnsureUniqueMName [varE "p"]),
-        (pValPL (.bind "p"), .call rtEnsureUniqueLName [varE "p"]),
+        (pValPA (.bind "p"),
+          .matchValue (.call rtEnsureUniqueAName [varE "p"]) [
+            (pArrVal0, valArr0E),
+            (pArrValSome (.bind "q"), valPAE (varE "q"))
+          ]),
+        (pValPS (.bind "p"), valPSE (.call rtEnsureUniqueSName [varE "p"])),
+        (pValPM (.bind "p"), valPME (.call rtEnsureUniqueMName [varE "p"])),
+        (pValPL (.bind "p"), valPLE (.call rtEnsureUniqueLName [varE "p"])),
         (.wildcard, varE "v")
       ] }
 
@@ -612,7 +676,7 @@ def fn_list_fill_inc (listInfo : Option (Nat × Nat)) : MutFunction Nat :=
 
 /-- `mut fn rt_arr_to_list_loop(data: &mut [Val], i: Field, acc: Val) -> Val`
 Walks `data` backwards from `i = len` down to `0`, allocating `ObjBodyS::A2(consIdx, elem, acc)`
-cells inline in the `.small` bucket and mirroring `HeapModel.PhysState.allocListStep`. -/
+cells inline in the `.small` bucket. -/
 def fn_arr_to_list_loop (listInfo : Option (Nat × Nat)) : MutFunction Nat :=
   { name := rtArrToListLoopName
     params := [("data", mutValSliceTy), ("i", .field), ("acc", valTy)]
@@ -634,7 +698,7 @@ def fn_arr_to_list_loop (listInfo : Option (Nat × Nat)) : MutFunction Nat :=
             .call rtArrToListLoopName [varE "data", varE "_i1", varE "_node"])
         ] }
 
-/-! ## Dynamic `MutSlice<Val>` Array Entry Helpers (`isMutable := true`) -/
+/-! ## Typed `ArrVal` / `ArrCell` Entry Helpers (`isMutable := true`) -/
 
 /-- Clamp a 64-bit `(xLo, xHi)` natural against a `< 2^31` single-`Field` bound `lenVar`:
 returns `min x len < 2^31`. -/
@@ -644,501 +708,401 @@ private def clampU64ToLenE (xLo xHi lenVar : String) : MutExpr Nat :=
     (.wildcard, varE lenVar)
   ]
 
-/-- `mut fn rt_arr_empty(cap: Val) -> Val` -/
-def fn_arr_empty : MutFunction Nat :=
-  { name := rtArrEmptyName
-    params := [("cap", valTy)]
-    result := valTy
-    isMutable := true
-    body :=
-      .matchValue (varE "cap") [
-        (pValN .wildcard .wildcard, valArr0E),
-        (.wildcard, trapValE "arr_empty: expected Nat capacity")
-      ] }
-
-/-- `mut fn rt_arr_replicate(n: Val, v: Val) -> Val`
-Matches `HeapModel.simHeap_replicate_one_opt_backward` (`n = 1`) and
-`HeapModel.simHeap_replicate_opt_backward` (`n > 1`). -/
+/-- `mut fn rt_arr_replicate(n_lo: Field, n_hi: Field, v: Val) -> ArrVal` -/
 def fn_arr_replicate : MutFunction Nat :=
   { name := rtArrReplicateName
-    params := [("n", valTy), ("v", valTy)]
-    result := valTy
+    params := [("n_lo", .field), ("n_hi", .field), ("v", valTy)]
+    result := arrValTy
     isMutable := true
     body :=
-      .matchValue (varE "n") [
-        (pValN (.bind "_n_lo") (.bind "_n_hi"),
-          .matchValue (varE "_n_hi") [
+      .matchValue (varE "n_hi") [
+        (.literal 0,
+          seqE (.call "p_range31" [varE "n_lo"]) <|
+          .matchValue (varE "n_lo") [
             (.literal 0,
-              seqE (.call "p_range31" [varE "_n_lo"]) <|
-              .matchValue (varE "_n_lo") [
-                (.literal 0,
-                  seqE (.call rtRcDecName [varE "v"]) valArr0E),
-                (.literal 1,
-                  letE "_data" (.allocSlice (varE "v") (litE 1)) <|
-                  valPSE (.alloc (cellLiveOfE .small (litE 1)
-                    (bodyArrE (litE 1) (varE "_data"))))),
-                (.wildcard,
-                  seqE (.call rtRcIncName [varE "v", subE (varE "_n_lo") (litE 1)]) <|
-                  letE "_data" (.allocSlice (varE "v") (varE "_n_lo")) <|
-                  valPSE (.alloc (cellLiveOfE .small (litE 1)
-                    (bodyArrE (varE "_n_lo") (varE "_data")))))
-              ]),
-            (.wildcard, trapValE "arr_replicate: count >= 2^31")
+              seqE (.call rtRcDecName [varE "v"]) arrVal0E),
+            (.literal 1,
+              letE "_data" (.allocSlice (varE "v") (litE 1)) <|
+              arrValSomeE (.alloc (arrCellLiveE (litE 1) (litE 1) (varE "_data")))),
+            (.wildcard,
+              seqE (.call rtRcIncName [varE "v", subE (varE "n_lo") (litE 1)]) <|
+              letE "_data" (.allocSlice (varE "v") (varE "n_lo")) <|
+              arrValSomeE (.alloc (arrCellLiveE (litE 1) (varE "n_lo") (varE "_data"))))
           ]),
-        (.wildcard, trapValE "arr_replicate: expected Nat count")
+        (.wildcard, trapArrValE "arr_replicate: count >= 2^31")
       ] }
 
-/-- `mut fn rt_arr_size(a: Val) -> Val` -/
+/-- `mut fn rt_arr_size(a: ArrVal) -> Field` (1-col `< 2^31` result, 1 4-col read, 0 `Val` unpacks). -/
 def fn_arr_size : MutFunction Nat :=
   { name := rtArrSizeName
-    params := [("a", valTy)]
+    params := [("a", arrValTy)]
+    result := .field
+    isMutable := true
+    body :=
+      .matchValue (varE "a") [
+        (pArrVal0, litE 0),
+        (pArrValSome (.bind "_p"),
+          .letValue (pArrCellLive .wildcard (.bind "_len") .wildcard) (.read (varE "_p")) <|
+          varE "_len")
+      ] }
+
+/-- `mut fn rt_arr_get_u32(a: ArrVal, idx: Field) -> Val`
+O(1) borrowed element read with 1-col `< 2^32` index (no `i_hi == 0` check; `p_blt31_sound_left_u32`
+soundly guarantees `idx < len < 2^31` whenever `p_blt31` returns `1`). -/
+def fn_arr_get_u32 : MutFunction Nat :=
+  { name := rtArrGetU32Name
+    params := [("a", arrValTy), ("idx", .field)]
     result := valTy
     isMutable := true
     body :=
       .matchValue (varE "a") [
-        (pValArr0, valNE (litE 0) (litE 0)),
-        (pValPS (.bind "_p"),
-          .letValue (pCellLiveOf .small .wildcard (.bind "_body")) (.read (varE "_p")) <|
-          .matchValue (varE "_body") [
-            (pBodyArr (.bind "_len") .wildcard, valNE (varE "_len") (litE 0)),
-            (.wildcard, trapValE "arr_size: expected Array")
+        (pArrValSome (.bind "_p"),
+          .letValue (pArrCellLive .wildcard (.bind "_len") (.bind "_data")) (.read (varE "_p")) <|
+          .matchValue (.call "p_blt31" [varE "idx", varE "_len"]) [
+            (.literal 1, .sliceRead (varE "_data") (varE "idx")),
+            (.wildcard, trapValE "arr_get_u32: index out of bounds")
           ]),
-        (.wildcard, trapValE "arr_size: expected Array")
+        (pArrVal0, trapValE "arr_get_u32: index out of bounds on empty array")
       ] }
 
-/-- `mut fn rt_arr_get(a: Val, idx: Val) -> Val` (O(1) borrowed element read). -/
+/-- `mut fn rt_arr_get(a: ArrVal, i_lo: Field, i_hi: Field) -> Val` (O(1) borrowed element read). -/
 def fn_arr_get : MutFunction Nat :=
   { name := rtArrGetName
-    params := [("a", valTy), ("idx", valTy)]
+    params := [("a", arrValTy), ("i_lo", .field), ("i_hi", .field)]
     result := valTy
     isMutable := true
     body :=
       .matchValue (varE "a") [
-        (pValPS (.bind "_p"),
-          .letValue (pCellLiveOf .small .wildcard (.bind "_body")) (.read (varE "_p")) <|
-          .matchValue (varE "_body") [
-            (pBodyArr (.bind "_len") (.bind "_data"),
-              .matchValue (varE "idx") [
-                (pValN (.bind "_i_lo") (.bind "_i_hi"),
-                  .matchValue (varE "_i_hi") [
-                    (.literal 0,
-                      .matchValue (.call "p_blt31" [varE "_i_lo", varE "_len"]) [
-                        (.literal 1, .sliceRead (varE "_data") (varE "_i_lo")),
-                        (.wildcard, trapValE "arr_get: index out of bounds")
-                      ]),
-                    (.wildcard, trapValE "arr_get: index out of bounds")
-                  ]),
-                (.wildcard, trapValE "arr_get: expected Nat index")
+        (pArrValSome (.bind "_p"),
+          .letValue (pArrCellLive .wildcard (.bind "_len") (.bind "_data")) (.read (varE "_p")) <|
+          .matchValue (varE "i_hi") [
+            (.literal 0,
+              .matchValue (.call "p_blt31" [varE "i_lo", varE "_len"]) [
+                (.literal 1, .sliceRead (varE "_data") (varE "i_lo")),
+                (.wildcard, trapValE "arr_get: index out of bounds")
               ]),
-            (.wildcard, trapValE "arr_get: expected Array")
+            (.wildcard, trapValE "arr_get: index out of bounds")
           ]),
-        (pValArr0, trapValE "arr_get: index out of bounds on empty array"),
-        (.wildcard, trapValE "arr_get: expected Array")
+        (pArrVal0, trapValE "arr_get: index out of bounds on empty array")
       ] }
 
-/-- `mut fn rt_arr_set(a: Val, idx: Val, v: Val) -> Val`
-O(1) in-place update when `rc == 1`, and copy-on-write (writing `Live(rc - 1, body)`,
-retaining copied elements via `rt_arr_copy_inc`, and inline `.alloc`) when `rc > 1`. -/
+/-- `mut fn rt_arr_set(a: ArrVal, i_lo: Field, i_hi: Field, v: Val) -> ArrVal`
+O(1) in-place update when `rc == 1`, and write-first CoW when `rc > 1`. -/
 def fn_arr_set : MutFunction Nat :=
   { name := rtArrSetName
-    params := [("a", valTy), ("idx", valTy), ("v", valTy)]
-    result := valTy
+    params := [("a", arrValTy), ("i_lo", .field), ("i_hi", .field), ("v", valTy)]
+    result := arrValTy
     isMutable := true
     body :=
       .matchValue (varE "a") [
-        (pValPS (.bind "_p"),
-          .letValue (pCellLiveOf .small (.bind "_rc") (.bind "_body")) (.read (varE "_p")) <|
-          .matchValue (varE "_body") [
-            (pBodyArr (.bind "_len") (.bind "_data"),
-              .matchValue (varE "idx") [
-                (pValN (.bind "_i_lo") (.bind "_i_hi"),
-                  .matchValue (varE "_i_hi") [
-                    (.literal 0,
-                      .matchValue (.call "p_blt31" [varE "_i_lo", varE "_len"]) [
-                        (.literal 1,
-                          .matchValue (varE "_rc") [
-                            (.literal 0, trapValE "arr_set: zero rc"),
-                            (.literal 1,
-                              letE "_old" (.sliceRead (varE "_data") (varE "_i_lo")) <|
-                              seqE (.sliceWrite (varE "_data") (varE "_i_lo") (varE "v")) <|
-                              seqE (.call rtRcDecName [varE "_old"]) <|
-                              valPSE (varE "_p")),
-                            (.wildcard,
-                              seqE (.write (varE "_p")
-                                (cellLiveOfE .small (subE (varE "_rc") (litE 1)) (varE "_body"))) <|
-                              letE "_new_data" (.allocSlice valEE (varE "_len")) <|
-                              seqE (.call rtArrCopyIncName
-                                [varE "_data", varE "_new_data", litE 0, varE "_i_lo", litE 0]) <|
-                              seqE (.call rtArrCopyIncName
-                                [varE "_data", varE "_new_data",
-                                 addE (varE "_i_lo") (litE 1), varE "_len",
-                                 addE (varE "_i_lo") (litE 1)]) <|
-                              seqE (.sliceWrite (varE "_new_data") (varE "_i_lo") (varE "v")) <|
-                              valPSE (.alloc (cellLiveOfE .small (litE 1)
-                                (bodyArrE (varE "_len") (varE "_new_data")))))
-                          ]),
-                        (.wildcard, trapValE "arr_set: index out of bounds")
-                      ]),
-                    (.wildcard, trapValE "arr_set: index out of bounds")
+        (pArrValSome (.bind "_p"),
+          .letValue (pArrCellLive (.bind "_rc") (.bind "_len") (.bind "_data")) (.read (varE "_p")) <|
+          .matchValue (varE "i_hi") [
+            (.literal 0,
+              .matchValue (.call "p_blt31" [varE "i_lo", varE "_len"]) [
+                (.literal 1,
+                  .matchValue (varE "_rc") [
+                    (.literal 0, trapArrValE "arr_set: zero rc"),
+                    (.literal 1,
+                      letE "_old" (.sliceRead (varE "_data") (varE "i_lo")) <|
+                      seqE (.sliceWrite (varE "_data") (varE "i_lo") (varE "v")) <|
+                      seqE (.call rtRcDecName [varE "_old"]) <|
+                      arrValSomeE (varE "_p")),
+                    (.wildcard,
+                      seqE (.write (varE "_p")
+                        (arrCellLiveE (subE (varE "_rc") (litE 1)) (varE "_len") (varE "_data"))) <|
+                      letE "_new_data" (.allocSlice valEE (varE "_len")) <|
+                      seqE (.call rtArrCopyIncName
+                        [varE "_data", varE "_new_data", litE 0, varE "i_lo", litE 0]) <|
+                      seqE (.call rtArrCopyIncName
+                        [varE "_data", varE "_new_data",
+                         addE (varE "i_lo") (litE 1), varE "_len",
+                         addE (varE "i_lo") (litE 1)]) <|
+                      seqE (.sliceWrite (varE "_new_data") (varE "i_lo") (varE "v")) <|
+                      arrValSomeE (.alloc (arrCellLiveE (litE 1) (varE "_len") (varE "_new_data"))))
                   ]),
-                (.wildcard, trapValE "arr_set: expected Nat index")
+                (.wildcard, trapArrValE "arr_set: index out of bounds")
               ]),
-            (.wildcard, trapValE "arr_set: expected Array")
+            (.wildcard, trapArrValE "arr_set: index out of bounds")
           ]),
-        (pValArr0, trapValE "arr_set: index out of bounds on empty array"),
-        (.wildcard, trapValE "arr_set: expected Array")
+        (pArrVal0, trapArrValE "arr_set: index out of bounds on empty array")
       ] }
 
-/-- `mut fn rt_arr_push(a: Val, v: Val) -> Val`
+/-- `mut fn rt_arr_push(a: ArrVal, v: Val) -> ArrVal`
 Amortized O(1) in-place push with 2× geometric growth when `rc == 1`, capacity-4 initial slice on
-`Arr0`, and copy-on-write (writing `Live(rc - 1, body)`, `rt_arr_copy_inc`, inline `.alloc`)
-when `rc > 1`. -/
+`Arr0`, and write-first CoW when `rc > 1`. -/
 def fn_arr_push : MutFunction Nat :=
   { name := rtArrPushName
-    params := [("a", valTy), ("v", valTy)]
-    result := valTy
+    params := [("a", arrValTy), ("v", valTy)]
+    result := arrValTy
     isMutable := true
     body :=
       .matchValue (varE "a") [
-        (pValArr0,
+        (pArrVal0,
           letE "_data" (.allocSlice valEE (litE 4)) <|
           seqE (.sliceWrite (varE "_data") (litE 0) (varE "v")) <|
-          valPSE (.alloc (cellLiveOfE .small (litE 1)
-            (bodyArrE (litE 1) (varE "_data"))))),
-        (pValPS (.bind "_p"),
-          .letValue (pCellLiveOf .small (.bind "_rc") (.bind "_body")) (.read (varE "_p")) <|
-          .matchValue (varE "_body") [
-            (pBodyArr (.bind "_len") (.bind "_data"),
-              .matchValue (varE "_rc") [
-                (.literal 0, trapValE "arr_push: zero rc"),
+          arrValSomeE (.alloc (arrCellLiveE (litE 1) (litE 1) (varE "_data")))),
+        (pArrValSome (.bind "_p"),
+          .letValue (pArrCellLive (.bind "_rc") (.bind "_len") (.bind "_data")) (.read (varE "_p")) <|
+          .matchValue (varE "_rc") [
+            (.literal 0, trapArrValE "arr_push: zero rc"),
+            (.literal 1,
+              letE "_len1" (.call "p_add31" [varE "_len", litE 1]) <|
+              letE "_cap" (.sliceLen (varE "_data")) <|
+              .matchValue (.call "p_blt31" [varE "_len", varE "_cap"]) [
                 (.literal 1,
-                  letE "_len1" (.call "p_add31" [varE "_len", litE 1]) <|
-                  letE "_cap" (.sliceLen (varE "_data")) <|
-                  .matchValue (.call "p_blt31" [varE "_len", varE "_cap"]) [
-                    (.literal 1,
-                      seqE (.sliceWrite (varE "_data") (varE "_len") (varE "v")) <|
-                      seqE (.write (varE "_p")
-                        (cellLiveOfE .small (litE 1) (bodyArrE (varE "_len1") (varE "_data")))) <|
-                      valPSE (varE "_p")),
-                    (.wildcard,
-                      letE "_new_cap" (.call "p_add31" [varE "_cap", varE "_cap"]) <|
-                      letE "_new_data" (.allocSlice valEE (varE "_new_cap")) <|
-                      seqE (.call rtArrCopyMoveName
-                        [varE "_data", varE "_new_data", litE 0, varE "_len", litE 0]) <|
-                      seqE (.sliceWrite (varE "_new_data") (varE "_len") (varE "v")) <|
-                      seqE (.write (varE "_p")
-                        (cellLiveOfE .small (litE 1)
-                          (bodyArrE (varE "_len1") (varE "_new_data")))) <|
-                      valPSE (varE "_p"))
-                  ]),
-                (.wildcard,
-                  letE "_len1" (.call "p_add31" [varE "_len", litE 1]) <|
+                  seqE (.sliceWrite (varE "_data") (varE "_len") (varE "v")) <|
                   seqE (.write (varE "_p")
-                    (cellLiveOfE .small (subE (varE "_rc") (litE 1)) (varE "_body"))) <|
-                  letE "_new_data" (.allocSlice valEE (varE "_len1")) <|
-                  seqE (.call rtArrCopyIncName
+                    (arrCellLiveE (litE 1) (varE "_len1") (varE "_data"))) <|
+                  arrValSomeE (varE "_p")),
+                (.wildcard,
+                  letE "_new_cap" (.call "p_add31" [varE "_cap", varE "_cap"]) <|
+                  letE "_new_data" (.allocSlice valEE (varE "_new_cap")) <|
+                  seqE (.call rtArrCopyMoveName
                     [varE "_data", varE "_new_data", litE 0, varE "_len", litE 0]) <|
                   seqE (.sliceWrite (varE "_new_data") (varE "_len") (varE "v")) <|
-                  valPSE (.alloc (cellLiveOfE .small (litE 1)
-                    (bodyArrE (varE "_len1") (varE "_new_data")))))
+                  seqE (.write (varE "_p")
+                    (arrCellLiveE (litE 1) (varE "_len1") (varE "_new_data"))) <|
+                  arrValSomeE (varE "_p"))
               ]),
-            (.wildcard, trapValE "arr_push: expected Array")
-          ]),
-        (.wildcard, trapValE "arr_push: expected Array")
+            (.wildcard,
+              letE "_len1" (.call "p_add31" [varE "_len", litE 1]) <|
+              seqE (.write (varE "_p")
+                (arrCellLiveE (subE (varE "_rc") (litE 1)) (varE "_len") (varE "_data"))) <|
+              letE "_new_data" (.allocSlice valEE (varE "_len1")) <|
+              seqE (.call rtArrCopyIncName
+                [varE "_data", varE "_new_data", litE 0, varE "_len", litE 0]) <|
+              seqE (.sliceWrite (varE "_new_data") (varE "_len") (varE "v")) <|
+              arrValSomeE (.alloc (arrCellLiveE (litE 1) (varE "_len1") (varE "_new_data"))))
+          ])
       ] }
 
-/-- `mut fn rt_arr_pop(a: Val) -> Val`
-O(1) in-place pop when `rc == 1` (`len == 1` decrements `_last` and returns `Arr0`, leaking cell
-`_p` with zero writes; `len > 1` shrinks in place and decrements `_last`), and CoW when `rc > 1`
-(writes `Live(rc - 1, body)`, returns `Arr0` for `len ≤ 1`, or copies `0..len-1` inline). -/
+/-- `mut fn rt_arr_pop(a: ArrVal) -> ArrVal`
+O(1) in-place pop when `rc == 1`, write-first CoW when `rc > 1`. -/
 def fn_arr_pop : MutFunction Nat :=
   { name := rtArrPopName
-    params := [("a", valTy)]
-    result := valTy
+    params := [("a", arrValTy)]
+    result := arrValTy
     isMutable := true
     body :=
       .matchValue (varE "a") [
-        (pValArr0, valArr0E),
-        (pValPS (.bind "_p"),
-          .letValue (pCellLiveOf .small (.bind "_rc") (.bind "_body")) (.read (varE "_p")) <|
-          .matchValue (varE "_body") [
-            (pBodyArr (.bind "_len") (.bind "_data"),
-              .matchValue (varE "_rc") [
-                (.literal 0, trapValE "arr_pop: zero rc"),
+        (pArrVal0, arrVal0E),
+        (pArrValSome (.bind "_p"),
+          .letValue (pArrCellLive (.bind "_rc") (.bind "_len") (.bind "_data")) (.read (varE "_p")) <|
+          .matchValue (varE "_rc") [
+            (.literal 0, trapArrValE "arr_pop: zero rc"),
+            (.literal 1,
+              .matchValue (varE "_len") [
+                (.literal 0, arrVal0E),
                 (.literal 1,
-                  .matchValue (varE "_len") [
-                    (.literal 0, valArr0E),
-                    (.literal 1,
-                      letE "_last" (.sliceRead (varE "_data") (litE 0)) <|
-                      seqE (.call rtRcDecName [varE "_last"]) valArr0E),
-                    (.wildcard,
-                      letE "_len1" (subE (varE "_len") (litE 1)) <|
-                      letE "_last" (.sliceRead (varE "_data") (varE "_len1")) <|
-                      seqE (.sliceWrite (varE "_data") (varE "_len1") valEE) <|
-                      seqE (.write (varE "_p")
-                        (cellLiveOfE .small (litE 1)
-                          (bodyArrE (varE "_len1") (varE "_data")))) <|
-                      seqE (.call rtRcDecName [varE "_last"]) <|
-                      valPSE (varE "_p"))
-                  ]),
+                  letE "_last" (.sliceRead (varE "_data") (litE 0)) <|
+                  seqE (.call rtRcDecName [varE "_last"]) arrVal0E),
                 (.wildcard,
+                  letE "_len1" (subE (varE "_len") (litE 1)) <|
+                  letE "_last" (.sliceRead (varE "_data") (varE "_len1")) <|
+                  seqE (.sliceWrite (varE "_data") (varE "_len1") valEE) <|
                   seqE (.write (varE "_p")
-                    (cellLiveOfE .small (subE (varE "_rc") (litE 1)) (varE "_body"))) <|
-                  .matchValue (varE "_len") [
-                    (.literal 0, valArr0E),
-                    (.literal 1, valArr0E),
-                    (.wildcard,
-                      letE "_len1" (subE (varE "_len") (litE 1)) <|
-                      letE "_new_data" (.allocSlice valEE (varE "_len1")) <|
-                      seqE (.call rtArrCopyIncName
-                        [varE "_data", varE "_new_data", litE 0, varE "_len1", litE 0]) <|
-                      valPSE (.alloc (cellLiveOfE .small (litE 1)
-                        (bodyArrE (varE "_len1") (varE "_new_data")))))
-                  ])
+                    (arrCellLiveE (litE 1) (varE "_len1") (varE "_data"))) <|
+                  seqE (.call rtRcDecName [varE "_last"]) <|
+                  arrValSomeE (varE "_p"))
               ]),
-            (.wildcard, trapValE "arr_pop: expected Array")
-          ]),
-        (.wildcard, trapValE "arr_pop: expected Array")
+            (.wildcard,
+              seqE (.write (varE "_p")
+                (arrCellLiveE (subE (varE "_rc") (litE 1)) (varE "_len") (varE "_data"))) <|
+              .matchValue (varE "_len") [
+                (.literal 0, arrVal0E),
+                (.literal 1, arrVal0E),
+                (.wildcard,
+                  letE "_len1" (subE (varE "_len") (litE 1)) <|
+                  letE "_new_data" (.allocSlice valEE (varE "_len1")) <|
+                  seqE (.call rtArrCopyIncName
+                    [varE "_data", varE "_new_data", litE 0, varE "_len1", litE 0]) <|
+                  arrValSomeE (.alloc (arrCellLiveE (litE 1) (varE "_len1") (varE "_new_data"))))
+              ])
+          ])
       ] }
 
-/-- `mut fn rt_arr_append(a: Val, b: Val) -> Val`
-Consumes `a` and reads `b` (`arrSig .append`), matching `simHeap_placeCopy_backward`
-(`rc_inc` elements, inline `.alloc`, then `rt_rc_dec(a)`). -/
+/-- `mut fn rt_arr_append(a: ArrVal, b: ArrVal) -> ArrVal`
+Consumes `a` (via direct `rt_rc_dec_a`) and reads `b`. -/
 def fn_arr_append : MutFunction Nat :=
   { name := rtArrAppendName
-    params := [("a", valTy), ("b", valTy)]
-    result := valTy
+    params := [("a", arrValTy), ("b", arrValTy)]
+    result := arrValTy
     isMutable := true
     body :=
       .matchValue (.tuple [varE "a", varE "b"]) [
-        (.tuple [pValArr0, pValArr0], valArr0E),
-        (.tuple [pValArr0, pValPS (.bind "_pb")],
-          .letValue (pCellLiveOf .small .wildcard (.bind "_bodyB")) (.read (varE "_pb")) <|
-          .matchValue (varE "_bodyB") [
-            (pBodyArr (.bind "_lenB") (.bind "_dataB"),
-              .matchValue (varE "_lenB") [
-                (.literal 0, valArr0E),
-                (.wildcard,
-                  letE "_new_data" (.allocSlice valEE (varE "_lenB")) <|
-                  seqE (.call rtArrCopyIncName
-                    [varE "_dataB", varE "_new_data", litE 0, varE "_lenB", litE 0]) <|
-                  valPSE (.alloc (cellLiveOfE .small (litE 1)
-                    (bodyArrE (varE "_lenB") (varE "_new_data")))))
-              ]),
-            (.wildcard, trapValE "arr_append: expected Array")
+        (.tuple [pArrVal0, pArrVal0], arrVal0E),
+        (.tuple [pArrVal0, pArrValSome (.bind "_pb")],
+          .letValue (pArrCellLive .wildcard (.bind "_lenB") (.bind "_dataB")) (.read (varE "_pb")) <|
+          .matchValue (varE "_lenB") [
+            (.literal 0, arrVal0E),
+            (.wildcard,
+              letE "_new_data" (.allocSlice valEE (varE "_lenB")) <|
+              seqE (.call rtArrCopyIncName
+                [varE "_dataB", varE "_new_data", litE 0, varE "_lenB", litE 0]) <|
+              arrValSomeE (.alloc (arrCellLiveE (litE 1) (varE "_lenB") (varE "_new_data"))))
           ]),
-        (.tuple [pValPS (.bind "_pa"), pValArr0],
-          .letValue (pCellLiveOf .small .wildcard (.bind "_bodyA")) (.read (varE "_pa")) <|
-          .matchValue (varE "_bodyA") [
-            (pBodyArr (.bind "_lenA") (.bind "_dataA"),
-              .matchValue (varE "_lenA") [
-                (.literal 0,
-                  seqE (.call rtRcDecName [varE "a"]) valArr0E),
-                (.wildcard,
-                  letE "_new_data" (.allocSlice valEE (varE "_lenA")) <|
-                  seqE (.call rtArrCopyIncName
-                    [varE "_dataA", varE "_new_data", litE 0, varE "_lenA", litE 0]) <|
-                  letE "_res"
-                    (valPSE (.alloc (cellLiveOfE .small (litE 1)
-                      (bodyArrE (varE "_lenA") (varE "_new_data"))))) <|
-                  seqE (.call rtRcDecName [varE "a"]) <|
-                  varE "_res")
-              ]),
-            (.wildcard, trapValE "arr_append: expected Array")
+        (.tuple [pArrValSome (.bind "_pa"), pArrVal0],
+          .letValue (pArrCellLive .wildcard (.bind "_lenA") (.bind "_dataA")) (.read (varE "_pa")) <|
+          .matchValue (varE "_lenA") [
+            (.literal 0,
+              seqE (.call rtRcDecAName [varE "_pa"]) arrVal0E),
+            (.wildcard,
+              letE "_new_data" (.allocSlice valEE (varE "_lenA")) <|
+              seqE (.call rtArrCopyIncName
+                [varE "_dataA", varE "_new_data", litE 0, varE "_lenA", litE 0]) <|
+              letE "_res"
+                (arrValSomeE (.alloc (arrCellLiveE (litE 1) (varE "_lenA") (varE "_new_data")))) <|
+              seqE (.call rtRcDecAName [varE "_pa"]) <|
+              varE "_res")
           ]),
-        (.tuple [pValPS (.bind "_pa"), pValPS (.bind "_pb")],
-          .letValue (pCellLiveOf .small .wildcard (.bind "_bodyA")) (.read (varE "_pa")) <|
-          .matchValue (varE "_bodyA") [
-            (pBodyArr (.bind "_lenA") (.bind "_dataA"),
-              .letValue (pCellLiveOf .small .wildcard (.bind "_bodyB")) (.read (varE "_pb")) <|
-              .matchValue (varE "_bodyB") [
-                (pBodyArr (.bind "_lenB") (.bind "_dataB"),
-                  letE "_lenT" (.call "p_add31" [varE "_lenA", varE "_lenB"]) <|
-                  .matchValue (varE "_lenT") [
-                    (.literal 0,
-                      seqE (.call rtRcDecName [varE "a"]) valArr0E),
-                    (.wildcard,
-                      letE "_new_data" (.allocSlice valEE (varE "_lenT")) <|
-                      seqE (.call rtArrCopyIncName
-                        [varE "_dataA", varE "_new_data", litE 0, varE "_lenA", litE 0]) <|
-                      seqE (.call rtArrCopyIncName
-                        [varE "_dataB", varE "_new_data", litE 0, varE "_lenB",
-                         varE "_lenA"]) <|
-                      letE "_res"
-                        (valPSE (.alloc (cellLiveOfE .small (litE 1)
-                          (bodyArrE (varE "_lenT") (varE "_new_data"))))) <|
-                      seqE (.call rtRcDecName [varE "a"]) <|
-                      varE "_res")
-                  ]),
-                (.wildcard, trapValE "arr_append: expected Array")
-              ]),
-            (.wildcard, trapValE "arr_append: expected Array")
-          ]),
-        (.wildcard, trapValE "arr_append: expected Array pair")
+        (.tuple [pArrValSome (.bind "_pa"), pArrValSome (.bind "_pb")],
+          .letValue (pArrCellLive .wildcard (.bind "_lenA") (.bind "_dataA")) (.read (varE "_pa")) <|
+          .letValue (pArrCellLive .wildcard (.bind "_lenB") (.bind "_dataB")) (.read (varE "_pb")) <|
+          letE "_lenT" (.call "p_add31" [varE "_lenA", varE "_lenB"]) <|
+          .matchValue (varE "_lenT") [
+            (.literal 0,
+              seqE (.call rtRcDecAName [varE "_pa"]) arrVal0E),
+            (.wildcard,
+              letE "_new_data" (.allocSlice valEE (varE "_lenT")) <|
+              seqE (.call rtArrCopyIncName
+                [varE "_dataA", varE "_new_data", litE 0, varE "_lenA", litE 0]) <|
+              seqE (.call rtArrCopyIncName
+                [varE "_dataB", varE "_new_data", litE 0, varE "_lenB", varE "_lenA"]) <|
+              letE "_res"
+                (arrValSomeE (.alloc (arrCellLiveE (litE 1) (varE "_lenT") (varE "_new_data")))) <|
+              seqE (.call rtRcDecAName [varE "_pa"]) <|
+              varE "_res")
+          ])
       ] }
 
-/-- `mut fn rt_arr_extract(a: Val, start: Val, stop: Val) -> Val`
-Reads `a` (consumes nothing) and matches `IxCC.Src.ArraySpec.extractList` for all 64-bit
-`start`/`stop` bounds. -/
+/-- `mut fn rt_arr_extract(a: ArrVal, s_lo: Field, s_hi: Field, e_lo: Field, e_hi: Field) -> ArrVal` -/
 def fn_arr_extract : MutFunction Nat :=
   { name := rtArrExtractName
-    params := [("a", valTy), ("start", valTy), ("stop", valTy)]
-    result := valTy
+    params := [("a", arrValTy),
+               ("s_lo", .field), ("s_hi", .field),
+               ("e_lo", .field), ("e_hi", .field)]
+    result := arrValTy
     isMutable := true
     body :=
-      .matchValue (.tuple [varE "start", varE "stop"]) [
-        (.tuple [pValN (.bind "_s_lo") (.bind "_s_hi"), pValN (.bind "_e_lo") (.bind "_e_hi")],
-          .matchValue (varE "a") [
-            (pValArr0, valArr0E),
-            (pValPS (.bind "_p"),
-              .letValue (pCellLiveOf .small .wildcard (.bind "_body")) (.read (varE "_p")) <|
-              .matchValue (varE "_body") [
-                (pBodyArr (.bind "_len") (.bind "_data"),
-                  letE "_start" (clampU64ToLenE "_s_lo" "_s_hi" "_len") <|
-                  letE "_stop" (clampU64ToLenE "_e_lo" "_e_hi" "_len") <|
-                  .matchValue (.call "p_blt31" [varE "_start", varE "_stop"]) [
-                    (.literal 0, valArr0E),
-                    (.wildcard,
-                      letE "_out_len" (subE (varE "_stop") (varE "_start")) <|
-                      letE "_new_data" (.allocSlice valEE (varE "_out_len")) <|
-                      seqE (.call rtArrCopyIncName
-                        [varE "_data", varE "_new_data",
-                         varE "_start", varE "_stop", litE 0]) <|
-                      valPSE (.alloc (cellLiveOfE .small (litE 1)
-                        (bodyArrE (varE "_out_len") (varE "_new_data")))))
-                  ]),
-                (.wildcard, trapValE "arr_extract: expected Array")
-              ]),
-            (.wildcard, trapValE "arr_extract: expected Array")
-          ]),
-        (.wildcard, trapValE "arr_extract: expected Nat bounds")
+      .matchValue (varE "a") [
+        (pArrVal0, arrVal0E),
+        (pArrValSome (.bind "_p"),
+          .letValue (pArrCellLive .wildcard (.bind "_len") (.bind "_data")) (.read (varE "_p")) <|
+          letE "_start" (clampU64ToLenE "s_lo" "s_hi" "_len") <|
+          letE "_stop" (clampU64ToLenE "e_lo" "e_hi" "_len") <|
+          .matchValue (.call "p_blt31" [varE "_start", varE "_stop"]) [
+            (.literal 0, arrVal0E),
+            (.wildcard,
+              letE "_out_len" (subE (varE "_stop") (varE "_start")) <|
+              letE "_new_data" (.allocSlice valEE (varE "_out_len")) <|
+              seqE (.call rtArrCopyIncName
+                [varE "_data", varE "_new_data", varE "_start", varE "_stop", litE 0]) <|
+              arrValSomeE (.alloc (arrCellLiveE (litE 1) (varE "_out_len") (varE "_new_data"))))
+          ])
       ] }
 
-/-- `mut fn rt_arr_copy_slice(src: Val, src_off: Val, dst: Val, dst_off: Val, len: Val) -> Val`
-Reads `src` and consumes `dst` (`arrSig .copySlice`), matching `IxCC.Src.ArraySpec.copySliceList`
-and `simHeap_placeCopy_backward` / `simHeap_placeEmpty_backward` for all 64-bit offsets/lengths
-(including extending `dst` when `min dstOff dstLen + min len (srcLen - srcOff) > dstLen`). -/
+/-- `mut fn rt_arr_copy_slice(src: ArrVal, so_lo, so_hi, dst: ArrVal, do_lo, do_hi, len_lo, len_hi) -> ArrVal`
+Reads `src` and consumes `dst` (via direct `rt_rc_dec_a`). -/
 def fn_arr_copy_slice : MutFunction Nat :=
   { name := rtArrCopySliceName
-    params := [("src", valTy), ("src_off", valTy),
-               ("dst", valTy), ("dst_off", valTy), ("len", valTy)]
-    result := valTy
+    params := [("src", arrValTy), ("so_lo", .field), ("so_hi", .field),
+               ("dst", arrValTy), ("do_lo", .field), ("do_hi", .field),
+               ("len_lo", .field), ("len_hi", .field)]
+    result := arrValTy
     isMutable := true
     body :=
-      .matchValue (.tuple [varE "src_off", varE "dst_off", varE "len"]) [
-        (.tuple [pValN (.bind "_so_lo") (.bind "_so_hi"),
-                 pValN (.bind "_do_lo") (.bind "_do_hi"),
-                 pValN (.bind "_l_lo") (.bind "_l_hi")],
-          .matchValue (.tuple [varE "src", varE "dst"]) [
-            (.tuple [pValArr0, pValArr0], valArr0E),
-            (.tuple [pValArr0, pValPS (.bind "_pd")],
-              .letValue (pCellLiveOf .small .wildcard (.bind "_bodyD")) (.read (varE "_pd")) <|
-              .matchValue (varE "_bodyD") [
-                (pBodyArr (.bind "_dst_len") (.bind "_dst_data"),
-                  .matchValue (varE "_dst_len") [
-                    (.literal 0,
-                      seqE (.call rtRcDecName [varE "dst"]) valArr0E),
-                    (.wildcard,
-                      letE "_new_data" (.allocSlice valEE (varE "_dst_len")) <|
-                      seqE (.call rtArrCopyIncName
-                        [varE "_dst_data", varE "_new_data", litE 0, varE "_dst_len", litE 0]) <|
-                      letE "_res"
-                        (valPSE (.alloc (cellLiveOfE .small (litE 1)
-                          (bodyArrE (varE "_dst_len") (varE "_new_data"))))) <|
-                      seqE (.call rtRcDecName [varE "dst"]) <|
-                      varE "_res")
-                  ]),
-                (.wildcard, trapValE "arr_copy_slice: expected Array dst")
-              ]),
-            (.tuple [pValPS (.bind "_ps"), pValArr0],
-              .letValue (pCellLiveOf .small .wildcard (.bind "_bodyS")) (.read (varE "_ps")) <|
-              .matchValue (varE "_bodyS") [
-                (pBodyArr (.bind "_src_len") (.bind "_src_data"),
-                  letE "_s0" (clampU64ToLenE "_so_lo" "_so_hi" "_src_len") <|
-                  letE "_avail" (subE (varE "_src_len") (varE "_s0")) <|
-                  letE "_n" (clampU64ToLenE "_l_lo" "_l_hi" "_avail") <|
-                  .matchValue (varE "_n") [
-                    (.literal 0, valArr0E),
-                    (.wildcard,
-                      letE "_new_data" (.allocSlice valEE (varE "_n")) <|
-                      seqE (.call rtArrCopyIncName
-                        [varE "_src_data", varE "_new_data",
-                         varE "_s0", addE (varE "_s0") (varE "_n"), litE 0]) <|
-                      valPSE (.alloc (cellLiveOfE .small (litE 1)
-                        (bodyArrE (varE "_n") (varE "_new_data")))))
-                  ]),
-                (.wildcard, trapValE "arr_copy_slice: expected Array src")
-              ]),
-            (.tuple [pValPS (.bind "_ps"), pValPS (.bind "_pd")],
-              .letValue (pCellLiveOf .small .wildcard (.bind "_bodyS")) (.read (varE "_ps")) <|
-              .matchValue (varE "_bodyS") [
-                (pBodyArr (.bind "_src_len") (.bind "_src_data"),
-                  .letValue (pCellLiveOf .small .wildcard (.bind "_bodyD")) (.read (varE "_pd")) <|
-                  .matchValue (varE "_bodyD") [
-                    (pBodyArr (.bind "_dst_len") (.bind "_dst_data"),
-                      letE "_s0" (clampU64ToLenE "_so_lo" "_so_hi" "_src_len") <|
-                      letE "_avail" (subE (varE "_src_len") (varE "_s0")) <|
-                      letE "_n" (clampU64ToLenE "_l_lo" "_l_hi" "_avail") <|
-                      letE "_d0" (clampU64ToLenE "_do_lo" "_do_hi" "_dst_len") <|
-                      letE "_mid_end" (.call "p_add31" [varE "_d0", varE "_n"]) <|
-                      letE "_out_len"
-                        (.matchValue (.call "p_blt31" [varE "_mid_end", varE "_dst_len"]) [
-                          (.literal 1, varE "_dst_len"),
-                          (.wildcard, varE "_mid_end")
-                        ]) <|
-                      .matchValue (varE "_out_len") [
-                        (.literal 0,
-                          seqE (.call rtRcDecName [varE "dst"]) valArr0E),
-                        (.wildcard,
-                          letE "_new_data" (.allocSlice valEE (varE "_out_len")) <|
-                          seqE (.call rtArrCopyIncName
-                            [varE "_dst_data", varE "_new_data",
-                             litE 0, varE "_d0", litE 0]) <|
-                          seqE (.call rtArrCopyIncName
-                            [varE "_src_data", varE "_new_data",
-                             varE "_s0", addE (varE "_s0") (varE "_n"), varE "_d0"]) <|
-                          seqE (.call rtArrCopyIncName
-                            [varE "_dst_data", varE "_new_data",
-                             varE "_mid_end", varE "_dst_len", varE "_mid_end"]) <|
-                          letE "_res"
-                            (valPSE (.alloc (cellLiveOfE .small (litE 1)
-                              (bodyArrE (varE "_out_len") (varE "_new_data"))))) <|
-                          seqE (.call rtRcDecName [varE "dst"]) <|
-                          varE "_res")
-                      ]),
-                    (.wildcard, trapValE "arr_copy_slice: expected Array dst")
-                  ]),
-                (.wildcard, trapValE "arr_copy_slice: expected Array src")
-              ]),
-            (.wildcard, trapValE "arr_copy_slice: expected Array src and dst")
+      .matchValue (.tuple [varE "src", varE "dst"]) [
+        (.tuple [pArrVal0, pArrVal0], arrVal0E),
+        (.tuple [pArrVal0, pArrValSome (.bind "_pd")],
+          .letValue (pArrCellLive .wildcard (.bind "_dst_len") (.bind "_dst_data"))
+            (.read (varE "_pd")) <|
+          .matchValue (varE "_dst_len") [
+            (.literal 0,
+              seqE (.call rtRcDecAName [varE "_pd"]) arrVal0E),
+            (.wildcard,
+              letE "_new_data" (.allocSlice valEE (varE "_dst_len")) <|
+              seqE (.call rtArrCopyIncName
+                [varE "_dst_data", varE "_new_data", litE 0, varE "_dst_len", litE 0]) <|
+              letE "_res"
+                (arrValSomeE (.alloc (arrCellLiveE (litE 1) (varE "_dst_len") (varE "_new_data")))) <|
+              seqE (.call rtRcDecAName [varE "_pd"]) <|
+              varE "_res")
           ]),
-        (.wildcard, trapValE "arr_copy_slice: expected Nat offsets and len")
+        (.tuple [pArrValSome (.bind "_ps"), pArrVal0],
+          .letValue (pArrCellLive .wildcard (.bind "_src_len") (.bind "_src_data"))
+            (.read (varE "_ps")) <|
+          letE "_s0" (clampU64ToLenE "so_lo" "so_hi" "_src_len") <|
+          letE "_avail" (subE (varE "_src_len") (varE "_s0")) <|
+          letE "_n" (clampU64ToLenE "len_lo" "len_hi" "_avail") <|
+          .matchValue (varE "_n") [
+            (.literal 0, arrVal0E),
+            (.wildcard,
+              letE "_new_data" (.allocSlice valEE (varE "_n")) <|
+              seqE (.call rtArrCopyIncName
+                [varE "_src_data", varE "_new_data",
+                 varE "_s0", addE (varE "_s0") (varE "_n"), litE 0]) <|
+              arrValSomeE (.alloc (arrCellLiveE (litE 1) (varE "_n") (varE "_new_data"))))
+          ]),
+        (.tuple [pArrValSome (.bind "_ps"), pArrValSome (.bind "_pd")],
+          .letValue (pArrCellLive .wildcard (.bind "_src_len") (.bind "_src_data"))
+            (.read (varE "_ps")) <|
+          .letValue (pArrCellLive .wildcard (.bind "_dst_len") (.bind "_dst_data"))
+            (.read (varE "_pd")) <|
+          letE "_s0" (clampU64ToLenE "so_lo" "so_hi" "_src_len") <|
+          letE "_avail" (subE (varE "_src_len") (varE "_s0")) <|
+          letE "_n" (clampU64ToLenE "len_lo" "len_hi" "_avail") <|
+          letE "_d0" (clampU64ToLenE "do_lo" "do_hi" "_dst_len") <|
+          letE "_mid_end" (.call "p_add31" [varE "_d0", varE "_n"]) <|
+          letE "_out_len"
+            (.matchValue (.call "p_blt31" [varE "_mid_end", varE "_dst_len"]) [
+              (.literal 1, varE "_dst_len"),
+              (.wildcard, varE "_mid_end")
+            ]) <|
+          .matchValue (varE "_out_len") [
+            (.literal 0,
+              seqE (.call rtRcDecAName [varE "_pd"]) arrVal0E),
+            (.wildcard,
+              letE "_new_data" (.allocSlice valEE (varE "_out_len")) <|
+              seqE (.call rtArrCopyIncName
+                [varE "_dst_data", varE "_new_data",
+                 litE 0, varE "_d0", litE 0]) <|
+              seqE (.call rtArrCopyIncName
+                [varE "_src_data", varE "_new_data",
+                 varE "_s0", addE (varE "_s0") (varE "_n"), varE "_d0"]) <|
+              seqE (.call rtArrCopyIncName
+                [varE "_dst_data", varE "_new_data",
+                 varE "_mid_end", varE "_dst_len", varE "_mid_end"]) <|
+              letE "_res"
+                (arrValSomeE (.alloc (arrCellLiveE (litE 1) (varE "_out_len") (varE "_new_data")))) <|
+              seqE (.call rtRcDecAName [varE "_pd"]) <|
+              varE "_res")
+          ])
       ] }
 
-/-- `mut fn rt_arr_of_list(xs: Val) -> Val` -/
+/-- `mut fn rt_arr_of_list(xs: Val) -> ArrVal` -/
 def fn_arr_of_list (listInfo : Option (Nat × Nat)) : MutFunction Nat :=
   { name := rtArrOfListName
     params := [("xs", valTy)]
-    result := valTy
+    result := arrValTy
     isMutable := true
     body :=
       match listInfo with
-      | none => trapValE "arr_of_list: unpinned List constructors"
+      | none => trapArrValE "arr_of_list: unpinned List constructors"
       | some _ =>
         letE "_len" (.call rtListLenName [varE "xs", litE 0]) <|
         .matchValue (varE "_len") [
-          (.literal 0, valArr0E),
+          (.literal 0, arrVal0E),
           (.wildcard,
             letE "_data" (.allocSlice valEE (varE "_len")) <|
             seqE (.call rtListFillIncName [varE "xs", varE "_data", litE 0]) <|
-            valPSE (.alloc (cellLiveOfE .small (litE 1)
-              (bodyArrE (varE "_len") (varE "_data")))))
+            arrValSomeE (.alloc (arrCellLiveE (litE 1) (varE "_len") (varE "_data"))))
         ] }
 
-/-- `mut fn rt_arr_to_list(a: Val) -> Val` -/
+/-- `mut fn rt_arr_to_list(a: ArrVal) -> Val` -/
 def fn_arr_to_list (listInfo : Option (Nat × Nat)) : MutFunction Nat :=
   { name := rtArrToListName
-    params := [("a", valTy)]
+    params := [("a", arrValTy)]
     result := valTy
     isMutable := true
     body :=
@@ -1146,30 +1110,25 @@ def fn_arr_to_list (listInfo : Option (Nat × Nat)) : MutFunction Nat :=
       | none => trapValE "arr_to_list: unpinned List constructors"
       | some (nilIdx, _) =>
         .matchValue (varE "a") [
-          (pValArr0, valC0E (litE nilIdx)),
-          (pValPS (.bind "_p"),
-            .letValue (pCellLiveOf .small .wildcard (.bind "_body")) (.read (varE "_p")) <|
-            .matchValue (varE "_body") [
-              (pBodyArr (.bind "_len") (.bind "_data"),
-                .call rtArrToListLoopName
-                  [varE "_data", varE "_len", valC0E (litE nilIdx)]),
-              (.wildcard, trapValE "arr_to_list: expected Array")
-            ]),
-          (.wildcard, trapValE "arr_to_list: expected Array")
+          (pArrVal0, valC0E (litE nilIdx)),
+          (pArrValSome (.bind "_p"),
+            .letValue (pArrCellLive .wildcard (.bind "_len") (.bind "_data")) (.read (varE "_p")) <|
+            .call rtArrToListLoopName [varE "_data", varE "_len", valC0E (litE nilIdx)])
         ] }
 
 /-! ## Complete Runtime Function Inventory & Structural Proofs -/
 
-/-- All 30 Full-RC leaking Perceus and dynamic `MutSlice<Val>` array runtime helpers
-(12 core Perceus + 6 loop helpers + 12 `ArrOp` entry helpers). -/
+/-- All 33 Full-RC leaking Perceus and dedicated `ArrCell` / `ArrVal` array runtime helpers
+(15 core Perceus + 6 loop helpers + 12 typed `ArrOp` entry helpers). -/
 def runtimeFunctions (ctors : List IxCC.Lam.CtorInfo)
     (listInfo : Option (Nat × Nat) := none) : List (MutFunction Nat) :=
-  [ fn_rc_inc_s, fn_rc_inc_m, fn_rc_inc_l, fn_rc_inc,
-    fn_rc_dec_s, fn_rc_dec_m, fn_rc_dec_l ctors, fn_rc_dec,
-    fn_ensure_unique_s, fn_ensure_unique_m, fn_ensure_unique_l ctors, fn_ensure_unique,
+  [ fn_rc_inc_s, fn_rc_inc_m, fn_rc_inc_l, fn_rc_inc_a, fn_rc_inc,
+    fn_rc_dec_s, fn_rc_dec_m, fn_rc_dec_l ctors, fn_rc_dec_a, fn_rc_dec,
+    fn_ensure_unique_s, fn_ensure_unique_m, fn_ensure_unique_l ctors, fn_ensure_unique_a,
+    fn_ensure_unique,
     fn_arr_dec_range, fn_arr_copy_move, fn_arr_copy_inc,
     fn_list_len listInfo, fn_list_fill_inc listInfo, fn_arr_to_list_loop listInfo,
-    fn_arr_empty, fn_arr_replicate, fn_arr_size, fn_arr_get, fn_arr_set, fn_arr_push,
+    fn_arr_replicate, fn_arr_size, fn_arr_get_u32, fn_arr_get, fn_arr_set, fn_arr_push,
     fn_arr_pop, fn_arr_append, fn_arr_extract, fn_arr_copy_slice,
     fn_arr_of_list listInfo, fn_arr_to_list listInfo ]
 
@@ -1178,8 +1137,9 @@ theorem runtimeFunctions_allMutable (ctors : List IxCC.Lam.CtorInfo)
     ∀ func ∈ runtimeFunctions ctors listInfo, func.isMutable = true := by
   intro func hfn
   simp only [runtimeFunctions, List.mem_cons, List.not_mem_nil, or_false] at hfn
-  rcases hfn with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl |
-    rfl | rfl | rfl | rfl |
+  rcases hfn with rfl | rfl | rfl | rfl | rfl |
+    rfl | rfl | rfl | rfl | rfl |
+    rfl | rfl | rfl | rfl | rfl |
     rfl | rfl | rfl | rfl | rfl | rfl |
     rfl | rfl | rfl | rfl | rfl | rfl |
     rfl | rfl | rfl | rfl | rfl | rfl <;> rfl
@@ -1198,36 +1158,39 @@ private theorem noImmutablePtrs_fn_rc_dec_of (sc : SizeClass)
   simp [fn_rc_dec_of, seqE, trapAssert, varE, litE, subE, cellLiveOfE, unitE,
     noImmutablePtrs_decBodyFieldsOfExpr]
 
-private theorem noImmutablePtrs_fn_ensure_unique_nonArr (sc : SizeClass)
+private theorem noImmutablePtrs_fn_ensure_unique_of (sc : SizeClass)
     (ctors : List IxCC.Lam.CtorInfo) :
-    noImmutablePtrs (fn_ensure_unique_nonArr sc ctors).body = true := by
-  simp [fn_ensure_unique_nonArr, seqE, trapValE, trapAssert, varE, litE, subE,
-    cellLiveOfE, valPtrOfE, valEE, noImmutablePtrs_incBodyFieldsOfExpr]
+    noImmutablePtrs (fn_ensure_unique_of sc ctors).body = true := by
+  simp [fn_ensure_unique_of, seqE, trapPtrOfE, trapAssert, varE, litE, subE,
+    cellLiveOfE, valEE, noImmutablePtrs_incBodyFieldsOfExpr]
 
 theorem runtimeFunctions_noImmutablePtrs (ctors : List IxCC.Lam.CtorInfo)
     (listInfo : Option (Nat × Nat) := none) :
     ∀ func ∈ runtimeFunctions ctors listInfo, noImmutablePtrs func.body = true := by
   intro func hfn
   simp only [runtimeFunctions, List.mem_cons, List.not_mem_nil, or_false] at hfn
-  rcases hfn with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl |
-    rfl | rfl | rfl | rfl |
+  rcases hfn with rfl | rfl | rfl | rfl | rfl |
+    rfl | rfl | rfl | rfl | rfl |
+    rfl | rfl | rfl | rfl | rfl |
     rfl | rfl | rfl | rfl | rfl | rfl |
     rfl | rfl | rfl | rfl | rfl | rfl |
     rfl | rfl | rfl | rfl | rfl | rfl
   · exact noImmutablePtrs_fn_rc_inc_of .small
   · exact noImmutablePtrs_fn_rc_inc_of .medium
   · exact noImmutablePtrs_fn_rc_inc_of .large
+  · simp [fn_rc_inc_a, letE, seqE, trapAssert, varE, litE, arrCellLiveE, unitE]
   · simp [fn_rc_inc, varE, unitE]
   · exact noImmutablePtrs_fn_rc_dec_of .small []
   · exact noImmutablePtrs_fn_rc_dec_of .medium []
   · exact noImmutablePtrs_fn_rc_dec_of .large ctors
+  · simp [fn_rc_dec_a, seqE, trapAssert, varE, litE, subE, arrCellLiveE, unitE]
   · simp [fn_rc_dec, varE, unitE]
-  · simp [fn_ensure_unique_s, letE, seqE, trapValE, trapAssert, varE, litE, subE,
-      cellLiveOfE, bodyArrE, valPSE, valPtrOfE, valEE,
-      noImmutablePtrs_incBodyFieldsOfExpr]
-  · exact noImmutablePtrs_fn_ensure_unique_nonArr .medium []
-  · exact noImmutablePtrs_fn_ensure_unique_nonArr .large ctors
-  · simp [fn_ensure_unique, varE]
+  · exact noImmutablePtrs_fn_ensure_unique_of .small []
+  · exact noImmutablePtrs_fn_ensure_unique_of .medium []
+  · exact noImmutablePtrs_fn_ensure_unique_of .large ctors
+  · simp [fn_ensure_unique_a, letE, seqE, trapArrValE, trapAssert, varE, litE, subE,
+      arrCellLiveE, arrValSomeE, arrVal0E, valEE]
+  · simp [fn_ensure_unique, varE, valArr0E, valPAE, valPSE, valPME, valPLE, valPtrOfE]
   · simp [fn_arr_dec_range, letE, seqE, varE, litE, addE, unitE]
   · simp [fn_arr_copy_move, letE, seqE, varE, litE, addE, unitE]
   · simp [fn_arr_copy_inc, letE, seqE, varE, litE, addE, unitE]
@@ -1242,32 +1205,30 @@ theorem runtimeFunctions_noImmutablePtrs (ctors : List IxCC.Lam.CtorInfo)
     | some p =>
       simp [fn_arr_to_list_loop, letE, seqE, varE, litE, subE,
         cellLiveOfE, valPSE, valPtrOfE, bodyArityE]
-  · simp [fn_arr_empty, trapValE, trapAssert, seqE, varE, litE, valArr0E, valEE]
-  · simp [fn_arr_replicate, letE, seqE, trapValE, trapAssert, varE, litE, subE,
-      cellLiveOfE, bodyArrE, valPSE, valPtrOfE, valArr0E, valEE]
-  · simp [fn_arr_size, trapValE, trapAssert, seqE, varE, litE, valNE, valEE]
+  · simp [fn_arr_replicate, letE, seqE, trapArrValE, trapAssert, varE, litE, subE,
+      arrCellLiveE, arrValSomeE, arrVal0E]
+  · simp [fn_arr_size, varE, litE]
+  · simp [fn_arr_get_u32, trapValE, trapAssert, seqE, varE, litE, valEE]
   · simp [fn_arr_get, trapValE, trapAssert, seqE, varE, litE, valEE]
-  · simp [fn_arr_set, letE, seqE, trapValE, trapAssert, varE, litE, addE, subE,
-      cellLiveOfE, bodyArrE, valPSE, valPtrOfE, valEE]
-  · simp [fn_arr_push, letE, seqE, trapValE, trapAssert, varE, litE, subE,
-      cellLiveOfE, bodyArrE, valPSE, valPtrOfE, valEE]
-  · simp [fn_arr_pop, letE, seqE, trapValE, trapAssert, varE, litE, subE,
-      cellLiveOfE, bodyArrE, valPSE, valPtrOfE, valArr0E, valEE]
-  · simp [fn_arr_append, letE, seqE, trapValE, trapAssert, varE, litE,
-      cellLiveOfE, bodyArrE, valPSE, valPtrOfE, valArr0E, valEE]
-  · simp [fn_arr_extract, letE, seqE, trapValE, trapAssert, varE, litE, subE,
-      cellLiveOfE, bodyArrE, valPSE, valPtrOfE, valArr0E, valEE, noImmutablePtrs_clampU64ToLenE]
-  · simp [fn_arr_copy_slice, letE, seqE, trapValE, trapAssert, varE, litE, addE, subE,
-      cellLiveOfE, bodyArrE, valPSE, valPtrOfE, valArr0E, valEE, noImmutablePtrs_clampU64ToLenE]
+  · simp [fn_arr_set, letE, seqE, trapArrValE, trapAssert, varE, litE, addE, subE,
+      arrCellLiveE, arrValSomeE, arrVal0E, valEE]
+  · simp [fn_arr_push, letE, seqE, trapArrValE, trapAssert, varE, litE, subE,
+      arrCellLiveE, arrValSomeE, arrVal0E, valEE]
+  · simp [fn_arr_pop, letE, seqE, trapArrValE, trapAssert, varE, litE, subE,
+      arrCellLiveE, arrValSomeE, arrVal0E, valEE]
+  · simp [fn_arr_append, letE, seqE, varE, litE, arrCellLiveE, arrValSomeE, arrVal0E, valEE]
+  · simp [fn_arr_extract, letE, seqE, varE, litE, subE, arrCellLiveE, arrValSomeE, arrVal0E,
+      valEE, noImmutablePtrs_clampU64ToLenE]
+  · simp [fn_arr_copy_slice, letE, seqE, varE, litE, addE, subE, arrCellLiveE, arrValSomeE,
+      arrVal0E, valEE, noImmutablePtrs_clampU64ToLenE]
   · cases listInfo with
-    | none => simp [fn_arr_of_list, trapValE, trapAssert, seqE, litE, valEE]
+    | none => simp [fn_arr_of_list, trapArrValE, trapAssert, seqE, litE, arrVal0E]
     | some p =>
-      simp [fn_arr_of_list, letE, seqE, varE, litE,
-        cellLiveOfE, bodyArrE, valPSE, valPtrOfE, valArr0E, valEE]
+      simp [fn_arr_of_list, letE, seqE, varE, litE, arrCellLiveE, arrValSomeE, arrVal0E, valEE]
   · cases listInfo with
     | none => simp [fn_arr_to_list, trapValE, trapAssert, seqE, litE, valEE]
     | some p =>
-      simp [fn_arr_to_list, trapValE, trapAssert, seqE, varE, litE, valC0E, valEE]
+      simp [fn_arr_to_list, varE, litE, valC0E]
 
 /-! ## Default Pure Primitive Helpers (`PrimSpec` + `extraPrimFunctions`) -/
 
@@ -1298,7 +1259,8 @@ theorem primFunctions_noImmutablePtrs :
     rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl |
     rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl |
     rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl |
-    rfl | rfl | rfl | rfl | rfl | rfl | rfl <;>
+    rfl | rfl | rfl | rfl | rfl | rfl | rfl |
+    rfl | rfl | rfl | rfl | rfl <;>
     simp [PrimSpec.range16, PrimSpec.pSplit16, PrimSpec.range31, PrimSpec.range32,
       PrimSpec.pAdd31, PrimSpec.pSub31, PrimSpec.pBlt31, PrimSpec.pBle31,
       PrimSpec.pU64OfField, PrimSpec.pFieldOfU64,
@@ -1313,7 +1275,9 @@ theorem primFunctions_noImmutablePtrs :
       PrimSpec.pMask8, PrimSpec.pMask16, PrimSpec.pMask32,
       PrimSpec.pCheckW8, PrimSpec.pCheckW16, PrimSpec.pCheckW32,
       PrimSpec.pU64AddWrap, PrimSpec.pU64SubWrap, PrimSpec.pU64MulWrap,
-      PrimSpec.pU64ShlWrap, PrimSpec.pU64ShrWrap]
+      PrimSpec.pU64ShlWrap, PrimSpec.pU64ShrWrap,
+      PrimSpec.pDivMod2U32, PrimSpec.pDivMod4U32,
+      PrimSpec.pDivMod2U16, PrimSpec.pDivMod4U16, PrimSpec.pMaskU8U32]
 
 theorem extraPrimFunctions_noImmutablePtrs :
     ∀ func ∈ extraPrimFunctions, noImmutablePtrs func.body = true := by

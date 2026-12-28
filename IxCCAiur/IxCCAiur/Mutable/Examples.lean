@@ -6,19 +6,20 @@ import Aiur.Mutable.Circuit.Compile
 set_option autoImplicit false
 set_option backward.do.legacy false
 
-/-! # End-to-End Full-RC + Leaking Size-Class Perceus/FBIP Benchmarks for Mutable Aiur (`IxCCAiur.Mutable.Examples`)
+/-! # End-to-End Typed Unboxed 4-Class Full-RC + Leaking Perceus/FBIP Benchmarks for Mutable Aiur (`IxCCAiur.Mutable.Examples`)
 
 Concrete `IxCC.Fir.Program` benchmarks compiled end-to-end through `compileFirToMutable`
 (certified STARK-friendly FIR optimizer `starkFirOpt` + fail-closed Perceus ownership via
-`IxCC.Own.Plain.checkOwnedAuto` + Full-RC leaking size-class `lowerOwnPlain` with 1-constructor
+`IxCC.Own.Plain.checkOwnedAuto` + zero-TCB polyvariant `ShapeInfer` + typed unboxed 4-class
+Full-RC leaking `lowerOwnPlain` with dedicated 4-col `ArrCell` / 2-col `ArrVal`, 1-constructor
 irrefutable `CellS/M/L` cells, zero free lists / zero `fl` threading, inline `.alloc`,
 non-recursive join-point elimination/inlining, `PrimSpec`'s 8-bit shared `u8_pair_in` 64-bit
-`Nat` / Stage-W1 `WordOp` pure primitives, and `Runtime`'s dynamic `MutSlice<Val>` `Array`
-helpers under global `MutProgram.noMemoize = true`):
+`Nat` / Stage-W1 `WordOp` pure primitives, `Runtime`'s typed `ArrVal`/`ArrCell` `Array`
+helpers, and `demotePureMutFns` under global `MutProgram.noMemoize = true`):
 
 1. **Global zero-memoization & zero immutable pointers:** every lowered program sets global
    `prog.noMemoize = true` (preserved through `compileBytecode` as `bc.noMemoize = true` with
-   `bc.hasSliceOpsOrTypes = true` / v3 format via `ObjBodyS::Arr(Field, &mut [Val])`, and
+   `bc.hasSliceOpsOrTypes = true` / v3 format via `ArrCell::Live(Field, Field, &mut [Val])`, and
    through `Aiur.Mutable.Circuit.compile` as `sys.noMemoize = true`) and contains zero
    `.store`/`.load` instructions (`noImmutablePtrs func.body = true`).
 2. **Certified fast table-sharing verification (`typecheckWithoutTables`):** because
@@ -28,9 +29,10 @@ helpers under global `MutProgram.noMemoize = true`):
    bridge to full `Aiur.Mutable.typecheck`, `Aiur.Mutable.compileBytecode`, and
    `Aiur.Mutable.Circuit.compile` via `typecheck_toField_of_withoutTables` and
    `PrimSpec.primTables_check_toField`.
-3. **3-bucket Full-RC size-class RAM cell widths:** `Val` has width 3, 1-constructor `CellS`
-   (arrays + arity 1..2, 0 tag columns) has width 9, `CellM` (arity 3..5) has width 18, and
-   `CellL` has width 1 when no arity-`≥ 6` constructors exist (21 for arity 6).
+3. **4-class Full-RC RAM cell & value widths:** `Val` has width 3, unboxed `ArrVal` has width 2,
+   1-constructor `ArrCell` has width 4, 1-constructor `CellS` (arity 1..2, 0 tag columns) has
+   width 9, `CellM` (arity 3..5) has width 18, and `CellL` has width 1 when no arity-`≥ 6`
+   constructors exist (21 for arity 6).
 4. **Benchmark 1 — FBIP in-place list pipeline (`fbipListFir`):**
    - `main0(n)`: `sumList (revList (mapInc (mkList n)))` — Perceus `.reset`/`.reuse` fires in
      both `mapInc` and `revGo`, keeping `ram.length = n` (`n` small `CellS` nodes of width 9
@@ -529,7 +531,7 @@ theorem lowerOwnPlain_tables_maps {P : IxCC.Own.Plain.Program}
     {primMaps : List MutMapDecl} {prog : MutProgram Nat}
     (h : lowerOwnPlain P primFns primTables primMaps = .ok prog) :
     prog.tables = primTables ∧ prog.maps = primMaps := by
-  unfold lowerOwnPlain at h
+  unfold lowerOwnPlain lowerOwnPlainWithCert at h
   by_cases hdist : allDistinct (P.source.ctors.map (·.key)) = true
   · simp only [hdist, ↓reduceIte, bind, Except.bind, pure, Except.pure] at h
     by_cases hnoArr : P.source.ctors.all (·.key != .arr) = true
@@ -720,19 +722,18 @@ def compileCircuitFast (prog : MutProgram Nat) :
 /-! ## Concrete `#guard` Checks — Size-Class RAM Layout Widths -/
 
 private def sizeClassWidthsCheck : Except String (List Nat × List Nat) := do
-  let wShared := [valTy, cellSTy, cellMTy, cellLTy].mapM fun ty =>
-    ((repEnums sharedCtors).layout ty).map (·.width)
-  let w3 := [valTy, cellSTy, cellMTy, cellLTy].mapM fun ty =>
-    ((repEnums sizeClassCtors).layout ty).map (·.width)
+  let tys := [valTy, arrValTy, arrCellTy, cellSTy, cellMTy, cellLTy]
+  let wShared := tys.mapM fun ty => ((repEnums sharedCtors).layout ty).map (·.width)
+  let w3 := tys.mapM fun ty => ((repEnums sizeClassCtors).layout ty).map (·.width)
   match wShared, w3 with
   | .ok a, .ok b => pure (a, b)
   | .error e, _ => throw s!"shared layout error: {repr e}"
   | _, .error e => throw s!"sizeClass layout error: {repr e}"
 
--- [Val, CellS, CellM, CellL] (1-ctor irrefutable cells, 0 tag columns, zero free lists):
---   no large ctors (`sharedCtors`): [3, 9, 18, 1]
---   with arity-6 Hex (`sizeClassCtors`): [3, 9, 18, 21]
-#guard sizeClassWidthsCheck == .ok ([3, 9, 18, 1], [3, 9, 18, 21])
+-- [Val, ArrVal, ArrCell, CellS, CellM, CellL] (4-class 1-ctor irrefutable cells, 0 tag cols):
+--   no large ctors (`sharedCtors`): [3, 2, 4, 9, 18, 1]
+--   with arity-6 Hex (`sizeClassCtors`): [3, 2, 4, 9, 18, 21]
+#guard sizeClassWidthsCheck == .ok ([3, 2, 4, 9, 18, 1], [3, 2, 4, 9, 18, 21])
 
 /-! ## Concrete `#guard` Checks — Benchmark 1 (`fbipListFir`) -/
 
@@ -787,19 +788,25 @@ private def sharedReuseSuiteCheck : Except String (Bool × Bool × RunMetrics) :
 
 /-! ## Concrete `#guard` Checks — Benchmark 3 (`fibFir`) -/
 
-private def fibSuiteCheck : Except String (Bool × RunMetrics × RunMetrics) := do
+private def fibSuiteCheck : Except String (List Bool × RunMetrics × RunMetrics) := do
   let (_, prog, fp) ← compileAndCheckGFWithField fibFir
+  let f0Demoted := match prog.functions.find? (·.name == "f0") with
+    | some f => !f.isMutable
+    | none => false
+  let main0Demoted := match prog.functions.find? (·.name == "main0") with
+    | some f => !f.isMutable
+    | none => false
   let circuitOk ← match compileCircuitChecked fp with
     | .error e => throw s!"fibFir compileCircuitChecked failed: {repr e}"
     | .ok sys => pure (sys.chips.length == prog.functions.length && sys.noMemoize)
   let hints := PrimSpec.primHints fp.enums
   let f5 ← runCheckedEntry fp hints 0 [5] 20000
   let f7 ← runCheckedEntry fp hints 0 [7] 20000
-  return (circuitOk, f5, f7)
+  return ([f0Demoted, main0Demoted, circuitOk], f5, f7)
 
--- fib(5) = 5, fib(7) = 13, heap = 0, ram = 0 (zero RAM allocations)
+-- fib(5) = 5, fib(7) = 13, heap = 0, ram = 0 (zero RAM allocations; f0 & main0 demoted pure)
 #guard fibSuiteCheck == .ok (
-  true,
+  [true, true, true],
   { output := 5, heapLen := 0, ramLen := 0 },
   { output := 13, heapLen := 0, ramLen := 0 }
 )
@@ -813,6 +820,12 @@ private def fbipArraySuiteCheck :
   let noImmPtrs := prog.functions.all fun func => noImmutablePtrs func.body
   let hasArrOps := IxCC.Own.Plain.firHasArrPrim fbipArrayFir
   let mixArrOwnsParam0 := (P.borrows.getD 2 []).getD 0 true == false
+  let hashMixDemoted := match prog.functions.find? (·.name == "f0") with
+    | some f => !f.isMutable
+    | none => false
+  let mixArrUsesArrVal := match prog.functions.find? (·.name == "f2") with
+    | some f => f.params.head?.map Prod.snd == some arrValTy
+    | none => false
   let circuitOk ← match compileCircuitChecked fp with
     | .error e => throw s!"fbipArrayFir compileCircuitChecked failed: {repr e}"
     | .ok sys => pure (sys.chips.length == prog.functions.length && sys.noMemoize)
@@ -832,15 +845,16 @@ private def fbipArraySuiteCheck :
     if m.output != fOut || m.output >= fieldEntryLimit then
       throw s!"main1({n}) mismatch: mut={m.output}, fir={fOut}"
     metrics := metrics ++ [(m.heapLen, m.ramLen)]
-  return ([noMemo, noImmPtrs, hasArrOps, mixArrOwnsParam0, circuitOk], metrics)
+  return ([noMemo, noImmPtrs, hasArrOps, mixArrOwnsParam0, hashMixDemoted, mixArrUsesArrVal,
+    circuitOk], metrics)
 
 -- main0(0): ram = 0  (Arr0; zero RAM allocations)
--- main0(1): ram = 5  (1 CellS + 4-slot initial slice; 0 allocs in mixArr/pop)
--- main0(5): ram = 13 (1 CellS + 4-slot + 8-slot 2× growth; 0 allocs in mixArr/pop)
+-- main0(1): ram = 5  (1 ArrCell + 4-slot initial slice; 0 allocs in mixArr/pop)
+-- main0(5): ram = 13 (1 ArrCell + 4-slot + 8-slot 2× growth; 0 allocs in mixArr/pop)
 -- main1(0): ram = 0  (Arr0; zero RAM allocations)
--- main1(2): ram = 8  (5 + 2-slot CoW clone + 1 CellS; rc=2 CoW once, rc=1 in-place)
+-- main1(2): ram = 8  (5 + 2-slot CoW clone + 1 ArrCell; rc=2 CoW once, rc=1 in-place)
 #guard fbipArraySuiteCheck == .ok (
-  [true, true, true, true, true],
+  [true, true, true, true, true, true, true],
   [(0, 0), (0, 5), (0, 13), (0, 0), (0, 8)]
 )
 
@@ -853,6 +867,10 @@ private def sizeClassDceJpSuiteCheck :
     f.name.startsWith "j0_" || f.name.startsWith "j1_")
   let hasLarge6 := largeArities sizeClassDceJpFir.ctors == [6]
   let noImmPtrs := prog.functions.all fun func => noImmutablePtrs func.body
+  let allUserDemoted := ["f0", "f1", "main0"].all fun nm =>
+    match prog.functions.find? (·.name == nm) with
+    | some f => !f.isMutable
+    | none => false
   let circuitOk ← match compileCircuitChecked fp with
     | .error e => throw s!"sizeClassDceJpFir compileCircuitChecked failed: {repr e}"
     | .ok sys => pure (sys.chips.length == prog.functions.length && sys.noMemoize)
@@ -863,12 +881,12 @@ private def sizeClassDceJpSuiteCheck :
   let f10 ← evalFirNat sizeClassDceJpFir 0 [10] 20000
   if m0.output != f0 || m10.output != f10 then
     throw s!"sizeClassDceJp mismatch: mut=({m0.output}, {m10.output}), fir=({f0}, {f10})"
-  return ([noLiftedJps, hasLarge6, noImmPtrs, circuitOk], m0, m10)
+  return ([noLiftedJps, hasLarge6, noImmPtrs, allUserDemoted, circuitOk], m0, m10)
 
--- main0(0)  = 114, heap = 0, ram = 0 (starkFirOpt deforests all 3 temp cells!)
+-- main0(0)  = 114, heap = 0, ram = 0 (starkFirOpt deforests all 3 temp cells; all user fns demoted pure)
 -- main0(10) = 34,  heap = 0, ram = 0 (zero RAM allocations across both calls)
 #guard sizeClassDceJpSuiteCheck == .ok (
-  [true, true, true, true],
+  [true, true, true, true, true],
   { output := 114, heapLen := 0, ramLen := 0 },
   { output := 34, heapLen := 0, ramLen := 0 }
 )
@@ -1050,13 +1068,13 @@ theorem compileBytecode_preserves_enums {F : Type} [Field F] [DecidableEq F]
       rfl
 
 /-- Every bytecode carrying `repEnums ctors` reports `hasSliceOpsOrTypes = true` via
-`ObjBodyS::Arr(Field, &mut [Val])`. -/
+`ArrCell::Live(Field, Field, &mut [Val])`. -/
 theorem hasSliceOpsOrTypes_of_enums_repEnums {F : Type} {bc : MutBytecode F}
     {ctors : List IxCC.Lam.CtorInfo} (he : bc.enums = repEnums ctors) :
     bc.hasSliceOpsOrTypes = true := by
   unfold MutBytecode.hasSliceOpsOrTypes
   rw [he]
-  simp [repEnums, objBodySDecl, mutValSliceTy, MutTy.hasSlice]
+  simp [repEnums, arrCellDecl, mutValSliceTy, MutTy.hasSlice]
 
 /-- `Aiur.Mutable.Circuit.compile` propagates global `program.noMemoize` to `sys.noMemoize`. -/
 theorem circuit_compile_preserves_noMemoize {F : Type} [Field F] [DecidableEq F]

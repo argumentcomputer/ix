@@ -3,21 +3,23 @@ import IxCC.Own.Plain.Proof.Arrays
 import IxCC.Own.Plain.Proof.Owned.Reach
 import Aiur.Library.U32.Goldilocks
 
-/-! # 3-Size-Class Full-RC + Leaking Perceus/FBIP Physical Heap Simulation Model
+/-! # 4-Class (`CellS`/`CellM`/`CellL` + Dedicated `ArrCell`) Full-RC + Leaking Perceus/FBIP Physical Heap Simulation Model
 
 This module formalizes the abstract physical RAM model (`PhysState`) for the Full-RC + Leaking
 Mutable-Aiur runtime (exact reference counts `rc ≥ 1`, append-only fresh allocation,
-in-place FBIP `reuseInPlace` for same-class unique cells, and leaking
+in-place FBIP `reuseInPlace` for same-class unique cells, dedicated `ArrCell` class `.arr`
+disjoint from constructor classes `.small`/`.medium`/`.large`, and leaking
 `rcDecList`/`dropSlot`/cross-class `reuseSlot`) and proves exact forward and backward simulation
 against the certified Perceus RC and FBIP abstract heap semantics in `IxCC.Own.Heap`,
 `IxCC.Own.Rc`, and `IxCC.Own.Plain.Semantics`.
 
 Key components:
-1. **3-Size-Class Full-RC + Leaking Physical RAM (`SizeClass`, `PhysVal`, `PhysBody`, `PhysCell`, `PhysState`):**
-   Executable, total, pure operations mirroring the Mutable-Aiur 3-bucket Full-RC + Leaking
-   runtime 1-for-1: `allocCell`, `rcInc`, `rcIncList`, `rcDecList`, `reuseInPlace`,
-   `resetCell`, `reuseSlot` (same-class in-place reuse + cross-class leaking fresh-alloc fallback),
-   `dropSlot`, and `ensureUnique`, together with `cells.length` equality/monotonicity lemmas.
+1. **4-Class Full-RC + Leaking Physical RAM (`SizeClass`, `PhysVal`, `PhysBody`, `PhysCell`, `PhysState`):**
+   Executable, total, pure operations mirroring the Mutable-Aiur 3-constructor-bucket + dedicated
+   `ArrCell` Full-RC + Leaking runtime 1-for-1: `allocCell`, `rcInc`, `rcIncList`, `rcDecList`,
+   `reuseInPlace`, `resetCell`, `reuseSlot` (same-class in-place reuse + cross-class leaking
+   fresh-alloc fallback, never mixing `ArrCell` and constructor cells), `dropSlot`, and
+   `ensureUnique`, together with `cells.length` equality/monotonicity lemmas.
 2. **Simulation Invariant (`SimHeap`):**
    Maps every live dynamic logical cell `l` in `IxCC.Own.Heap false` injectively via
    `φ : Nat → Option Nat` to an in-bounds physical address `a < st.cells.length` holding
@@ -26,17 +28,18 @@ Key components:
 3. **Soundness & Allocation-Efficiency Theorems:**
    - `simHeap_alloc`: fresh append allocation refines `Own.Heap.alloc .rc`, growing `cells.length`
      by 1 and preserving all existing `ValRel` witnesses.
-   - `simHeap_inc`, `simHeap_inc_backward`, `simHeap_incList`, `simHeap_incList_backward`: exact
-     count updates preserve `SimHeap` and `cells.length`.
+   - `simHeap_inc`, `simHeap_inc_imm`, `simHeap_inc_zero`, `simHeap_inc_backward`,
+     `simHeap_incList`, `simHeap_incList_backward`: exact count updates and scalar/zero-count
+     elision preserve `SimHeap` and `cells.length`.
    - `simHeap_reuseInPlace`, `simHeap_reuseInPlace_of_old`, `simHeap_reuseAlloc_of_old`: FBIP
      in-place cell reuse rewrites the unique physical cell at the EXACT same address `a` with ZERO
      allocations, while cross-class reuse leaks `a` and allocates fresh.
    - `simHeap_unmap_dead`, `simHeap_dec_step`, `simHeap_dropAll`, `simHeap_dropAll_heapOk`,
-     `simHeap_dropAll_backward`: recursive Perceus release never grows RAM and leaks dead cells
-     cleanly outside `φ`.
+     `simHeap_dropAll_imm`, `simHeap_dropAll_backward`: recursive Perceus release and scalar
+     dec elision never grow RAM and leak dead cells cleanly outside `φ`.
    - `simHeap_reset`, `simHeap_reset_backward`, `simHeap_reuseSlot`, `simHeap_reuseSlot_backward`,
-     `simHeap_dropSlot`, `simHeap_ensureUnique`: exact correspondence with
-     `Own.Plain.evalResetMask`, `evalReuseVal`, `evalDropVal`, and `evalEnsureUnique`.
+     `simHeap_dropSlot`, `simHeap_ensureUnique`, `simHeap_ensureUnique_imm`: exact correspondence
+     with `Own.Plain.evalResetMask`, `evalReuseVal`, `evalDropVal`, and `evalEnsureUnique`.
    - `simHeap_ctor_eq`, `simHeap_readback_field_eq`: live cell projection preserves `ValRel`.
    - `simHeap_goldilocks_rc_no_wrap`: bounded reference counts never wrap modulo
      `Aiur.Library.U32.Goldilocks.modulus`.
@@ -85,23 +88,27 @@ structure PhysBody where
   fields : List PhysVal
   deriving DecidableEq, Repr, Inhabited
 
-/-- Physical cell size-class bucket:
-- `small`: dynamic arrays (`CtorKey.arr`) and constructors with arity ≤ 2;
-- `medium`: non-array constructors with arity 3..5;
-- `large`: non-array constructors with arity ≥ 6. -/
+/-- Physical cell class bucket (1-to-1 with concrete Mutable Aiur cell types):
+- `small`: non-array constructors with arity `1..2` (`CellS`, width 9);
+- `medium`: non-array constructors with arity `3..5` (`CellM`, width 18);
+- `large`: non-array constructors with arity `≥ 6` (`CellL`);
+- `arr`: non-empty dynamic arrays (`CtorKey.arr`, dedicated `ArrCell`, width 4). -/
 inductive SizeClass where
   | small
   | medium
   | large
+  | arr
   deriving DecidableEq, Repr, Inhabited
 
-/-- Size class of a constructor descriptor. -/
+/-- Cell class of a constructor descriptor (`CtorKey.arr` maps to dedicated `.arr`,
+disjoint from non-array constructor buckets `.small`/`.medium`/`.large`). -/
 def sizeClassOfCtor (ctor : IxCC.Fir.CtorInfo) : SizeClass :=
-  if ctor.key == .arr || ctor.arity ≤ 2 then .small
+  if ctor.key == .arr then .arr
+  else if ctor.arity ≤ 2 then .small
   else if ctor.arity ≤ 5 then .medium
   else .large
 
-/-- Size class of a physical cell payload. -/
+/-- Cell class of a physical cell payload. -/
 def sizeClassOfBody (pb : PhysBody) : SizeClass :=
   sizeClassOfCtor pb.ctor
 
@@ -112,9 +119,42 @@ inductive PhysCell where
   | live (rc : Nat) (body : PhysBody)
   deriving DecidableEq, Repr, Inhabited
 
-/-- Size class of a physical cell. -/
+/-- Cell class of a physical cell. -/
 def PhysCell.sizeClass : PhysCell → SizeClass
   | .live _ pb => sizeClassOfBody pb
+
+@[simp] theorem sizeClassOfCtor_arrInfo (n : Nat) :
+    sizeClassOfCtor (IxCC.Fir.arrInfo n) = .arr := by
+  simp [sizeClassOfCtor, IxCC.Fir.arrInfo]
+
+theorem sizeClassOfCtor_eq_arr_iff (ctor : IxCC.Fir.CtorInfo) :
+    sizeClassOfCtor ctor = .arr ↔ ctor.key = .arr := by
+  unfold sizeClassOfCtor
+  by_cases hk : ctor.key = .arr
+  · simp [hk]
+  · simp only [beq_iff_eq, hk, ↓reduceIte]
+    split
+    · simp
+    · split <;> simp
+
+theorem sizeClassOfCtor_ne_arr {ctor : IxCC.Fir.CtorInfo} (h : ctor.key ≠ .arr) :
+    sizeClassOfCtor ctor ≠ .arr :=
+  fun heq => h ((sizeClassOfCtor_eq_arr_iff ctor).mp heq)
+
+theorem sizeClassOfBody_eq_arr_iff (pb : PhysBody) :
+    sizeClassOfBody pb = .arr ↔ pb.ctor.key = .arr :=
+  sizeClassOfCtor_eq_arr_iff pb.ctor
+
+theorem sizeClassOfBody_ne_arr {pb : PhysBody} (h : pb.ctor.key ≠ .arr) :
+    sizeClassOfBody pb ≠ .arr :=
+  sizeClassOfCtor_ne_arr h
+
+@[simp] theorem PhysCell.sizeClass_live (rc : Nat) (pb : PhysBody) :
+    (PhysCell.live rc pb).sizeClass = sizeClassOfBody pb := rfl
+
+theorem PhysCell.sizeClass_eq_arr_iff {rc : Nat} {pb : PhysBody} :
+    (PhysCell.live rc pb).sizeClass = .arr ↔ pb.ctor.key = .arr :=
+  sizeClassOfBody_eq_arr_iff pb
 
 /-- Physical mutable RAM state: flat append-only cell array. -/
 structure PhysState where
@@ -387,6 +427,24 @@ theorem PhysState.reuseSlot_length_le {st st' : PhysState} {slot : Option Nat}
         obtain ⟨_, rfl⟩ := h
         simp
 
+/-- `reuseSlot` never overwrites an array cell (`ArrCell`, class `.arr`) with a non-array
+constructor cell (or vice versa), because `sizeClassOfBody` separates `.arr` from
+`.small`/`.medium`/`.large`. -/
+theorem PhysState.reuseSlot_no_arr_ctor_mix {st : PhysState} {a rc : Nat}
+    {pbOld b : PhysBody} {uniq : Bool}
+    (hcell : st.cells[a]? = some (.live rc pbOld))
+    (hmix : (pbOld.ctor.key = .arr ∧ b.ctor.key ≠ .arr) ∨
+            (pbOld.ctor.key ≠ .arr ∧ b.ctor.key = .arr)) :
+    st.reuseSlot (some a) b uniq = some (st.allocCell b) := by
+  have hne : sizeClassOfBody pbOld ≠ sizeClassOfBody b := by
+    intro heq
+    rcases hmix with ⟨h1, h2⟩ | ⟨h1, h2⟩
+    · have ha : sizeClassOfBody pbOld = .arr := (sizeClassOfBody_eq_arr_iff pbOld).mpr h1
+      exact sizeClassOfBody_ne_arr h2 (heq.symm.trans ha)
+    · have hb : sizeClassOfBody b = .arr := (sizeClassOfBody_eq_arr_iff b).mpr h2
+      exact sizeClassOfBody_ne_arr h1 (heq.trans hb)
+  simp [PhysState.reuseSlot, hcell, PhysCell.sizeClass, beq_eq_false_iff_ne.mpr hne]
+
 theorem PhysState.ensureUnique_length_le {st st' : PhysState} {v v' : PhysVal}
     (h : st.ensureUnique v = some (v', st')) :
     st.cells.length ≤ st'.cells.length ∧ st'.cells.length ≤ st.cells.length + 1 := by
@@ -487,6 +545,18 @@ theorem ValRel.loc_iff {φ : Nat → Option Nat} {l : Nat} {pv : PhysVal} :
   cases pv with
   | imm _ => simp [ValRel]
   | ptr a => simp [ValRel]
+
+theorem ValRel.isImm_of_imm {φ : Nat → Option Nat} {v w : RVal}
+    (h : ValRel φ v (.imm w)) : v.isImm = true := by
+  cases v <;> simp [RVal.isImm, ValRel] at h ⊢
+
+theorem ValRel.eq_of_imm {φ : Nat → Option Nat} {v w : RVal}
+    (h : ValRel φ v (.imm w)) : v = w := by
+  cases v <;> simp [ValRel] at h <;> exact h.symm
+
+theorem ValRel.imm_iff {φ : Nat → Option Nat} {v w : RVal} :
+    ValRel φ v (.imm w) ↔ v.isImm = true ∧ v = w := by
+  cases v <;> simp [RVal.isImm, ValRel, eq_comm]
 
 theorem ValRel.list_of_agree {φ φ' : Nat → Option Nat} {vs : List RVal} {pvs : List PhysVal}
     (h : List.Forall₂ (ValRel φ) vs pvs)
@@ -746,6 +816,20 @@ theorem simHeap_inc {H H' : Heap false} {st : PhysState}
     subst hinc
     exact ⟨st, rfl, hsim, rfl⟩
 
+/-- Scalar RC-inc elision: on any immediate physical value `.imm w` (`.erased`, `.lit _`,
+`.ctor0 _`), both logical `Rc.inc` and physical `rcInc` are exact no-ops for every `n`,
+leaving `H`, `st`, and `φ` unchanged. -/
+theorem simHeap_inc_imm {H : Heap false} {st : PhysState}
+    {φ : Nat → Option Nat} {v w : RVal} (n : Nat)
+    (hsim : SimHeap H st φ) (hv : ValRel φ v (.imm w)) :
+    IxCC.Own.Rc.inc H v n = some H ∧
+    st.rcInc (.imm w) n = some st ∧
+    SimHeap H st φ := by
+  cases v with
+  | loc l => simp [ValRel] at hv
+  | lit _ | ctor0 _ | erased =>
+    exact ⟨rfl, rfl, hsim⟩
+
 /-- Physical `rcIncList` refines `Own.Plain.incList` with identical address map `φ`. -/
 theorem simHeap_incList {H H' : Heap false} {st : PhysState}
     {φ : Nat → Option Nat}
@@ -882,6 +966,38 @@ theorem setCell_self {H : Heap false} {l : Nat} {c : Cell}
     by_cases hlk : l = k
     · subst hlk; simpa [Heap.cell?] using hc.symm
     · simp [hlk]
+
+/-- Zero-count RC-inc elision: if `Rc.inc H v 0 = some H'`, then `H' = H` and both physical
+`st` and `φ` are unchanged (even when `v` is a heap location). -/
+theorem simHeap_inc_zero {H H' : Heap false} {st : PhysState}
+    {φ : Nat → Option Nat} {v : RVal} {pv : PhysVal}
+    (hsim : SimHeap H st φ) (hv : ValRel φ v pv)
+    (hinc : IxCC.Own.Rc.inc H v 0 = some H') :
+    H' = H ∧ st.rcInc pv 0 = some st ∧ SimHeap H' st φ := by
+  cases v with
+  | loc l =>
+    obtain ⟨a, rfl, hφl⟩ := ValRel.loc_iff.mp hv
+    obtain ⟨rc, b, hc⟩ := hsim.only_live_mapped l a hφl
+    obtain ⟨pb, ha, hcell, _⟩ := hsim.live_at hc hφl
+    simp only [IxCC.Own.Rc.inc, IxCC.Own.Rc.changeCount, hc, Nat.add_zero] at hinc
+    by_cases hrc : rc = 0
+    · simp [hrc] at hinc
+    · simp only [beq_iff_eq, hrc, ite_false, bind, Option.bind, Option.some.injEq] at hinc
+      have hH : H' = H := by rw [← hinc]; exact setCell_self hc
+      have hset : st.cells.set a (.live rc pb) = st.cells := by
+        apply List.ext_getElem?
+        intro k
+        by_cases hak : a = k
+        · subst hak; rw [List.getElem?_set_self ha, hcell]
+        · rw [List.getElem?_set_ne hak]
+      refine ⟨hH, ?_, hH ▸ hsim⟩
+      simp [PhysState.rcInc, hcell, hrc, hset]
+  | lit _ | ctor0 _ | erased =>
+    have hpv : pv = .imm _ := hv.imm_eq rfl
+    subst hpv
+    simp only [IxCC.Own.Rc.inc, IxCC.Own.Rc.changeCount, Option.some.injEq] at hinc
+    subst hinc
+    exact ⟨rfl, rfl, hsim⟩
 
 theorem setCell_setCell_same (H : Heap false) (l : Nat) (c₁ c₂ : Cell) :
     setCell (setCell H l c₁) l c₂ = setCell H l c₂ := by
@@ -1802,6 +1918,22 @@ theorem simHeap_dropAll_heapOk {H : Heap false} {vs : List RVal}
   cases hdrop''
   exact ⟨H', st', φ', hdrop, hdec, hsim', hb', hok', hlen⟩
 
+/-- Scalar RC-dec elision: dropping an immediate physical value `.imm w` (`.erased`, `.lit _`,
+`.ctor0 _`) is an exact no-op for both logical `dropAll` and physical `rcDecList`, leaving `H`,
+`st`, `φ`, and `Balance` unchanged. -/
+theorem simHeap_dropAll_imm {H : Heap false} {st : PhysState}
+    {φ : Nat → Option Nat} {v w : RVal}
+    (hsim : SimHeap H st φ) (hv : ValRel φ v (.imm w)) :
+    dropAll H [v] = some H ∧
+    (∀ fuel, st.rcDecList (fuel + 1) [.imm w] = some st) ∧
+    SimHeap H st φ ∧
+    (∀ ext rest, Balance H ext (v :: rest) → Balance H ext rest) := by
+  have himm : v.isImm = true := hv.isImm_of_imm
+  refine ⟨dropAll_imms H [v] (by simp [himm]), fun _ => by simp [PhysState.rcDecList],
+    hsim, fun ext rest hb k => ?_⟩
+  have hk := hb k
+  cases v <;> simp [RVal.isImm] at himm <;> simpa [refsIn] using hk
+
 /-! ## 8. Plain-RC Operations (`simHeap_reset`, `simHeap_reuseSlot`, `simHeap_dropSlot`, `simHeap_ensureUnique`) -/
 
 theorem forall₂_filterMap_zipIdx {α β : Type} {R : α → β → Prop}
@@ -2513,6 +2645,23 @@ theorem simHeap_ensureUnique {ρ : Env} {H : Heap false} {st : PhysState}
           have := huniq l (rc + 2) b rfl hc
           omega
 
+/-- Scalar `ensureUnique` elision: on any immediate physical value `.imm w` (`.erased`, `.lit _`,
+`.ctor0 _`), both logical `evalEnsureUnique` and physical `ensureUnique` are exact no-ops
+returning `(v, H)` and `(.imm w, st)` with identical `φ` (no `Balance` premise needed). -/
+theorem simHeap_ensureUnique_imm {ρ : Env} {H : Heap false} {st : PhysState}
+    {φ : Nat → Option Nat} {src : IxCC.Fir.Var} {v w : RVal}
+    (hsim : SimHeap H st φ)
+    (hsrc : ρ.get? src = some v)
+    (hv : ValRel φ v (.imm w)) :
+    evalEnsureUnique ρ H src = .ok (v, H) ∧
+    st.ensureUnique (.imm w) = some (.imm w, st) ∧
+    SimHeap H st φ ∧
+    ValRel φ v (.imm w) := by
+  cases v with
+  | loc l => simp [ValRel] at hv
+  | lit _ | ctor0 _ | erased =>
+    exact ⟨by simp [evalEnsureUnique, hsrc], rfl, hsim, hv⟩
+
 /-! ## 9. Readback & Field Projection (`simHeap_ctor_eq`, `simHeap_readback_field_eq`) -/
 
 /-- Reading a live cell at its mapped physical address returns the exact constructor descriptor
@@ -2618,7 +2767,7 @@ def physArrBody (us : List PhysVal) : PhysBody :=
   { ctor := IxCC.Fir.arrInfo us.length, fields := us }
 
 @[simp] theorem sizeClassOfBody_physArrBody (us : List PhysVal) :
-    sizeClassOfBody (physArrBody us) = .small := by
+    sizeClassOfBody (physArrBody us) = .arr := by
   simp [sizeClassOfBody, sizeClassOfCtor, physArrBody, IxCC.Fir.arrInfo]
 
 theorem bodyRel_arrBody {φ : Nat → Option Nat} {vs : List RVal} {us : List PhysVal}

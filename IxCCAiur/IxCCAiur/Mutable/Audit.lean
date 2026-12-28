@@ -6,16 +6,18 @@ set_option autoImplicit false
 # Frozen Axiom Audit for `IxCCAiur.Mutable`
 
 This module audits the exact Lean axiom footprints of the headline theorems
-across all ten `IxCCAiur.Mutable.*` modules: Full-RC leaking heap & slice
-representation validity (`Rep`), dead pure-primitive elimination (`Pass`),
-STARK-friendly FIR optimizer (`StarkFirOpt`), pure global-`no_memoize` 64-bit
-`Nat` and Stage-W1 word primitives (`PrimSpec`), Full-RC leaking Perceus &
-`MutSlice<Val>` array runtime invariants (`Runtime`), fail-closed
-`IxCC.Fir → Aiur.Mutable` lowering (`Lower`), physical Full-RC leaking + `ArrOp`
-RAM simulation (`HeapModel`), big-step runtime and `ArrOp` helper specifications
-(`RuntimeSpecs`), end-to-end backward and Goldilocks STARK soundness with
-non-vacuity (`Backward`), and FBIP list/array/word benchmarks and bytecode
-invariants (`Examples`).
+across all eleven `IxCCAiur.Mutable.*` modules: typed unboxed Full-RC leaking
+heap & `ArrCell`/`ArrVal` representation validity (`Rep`), dead pure-primitive
+elimination (`Pass`), STARK-friendly FIR optimizer (`StarkFirOpt`), zero-TCB
+polyvariant shape inference (`ShapeInfer`), pure global-`no_memoize` 64-bit
+`Nat` and Stage-W1/W2 word primitives (`PrimSpec`), Full-RC leaking Perceus &
+dedicated `ArrCell` array runtime invariants (`Runtime`), fail-closed typed
+unboxed `IxCC.Fir → Aiur.Mutable` lowering with pure-function demotion (`Lower`),
+4-class physical Full-RC leaking + `ArrOp` RAM simulation (`HeapModel`),
+big-step runtime, `coerceRep`, `demotePureMutFns`, and `ArrOp` helper
+specifications (`RuntimeSpecs`), end-to-end backward and Goldilocks STARK
+soundness with non-vacuity (`Backward`), and FBIP list/array/word benchmarks
+and bytecode invariants (`Examples`).
 
 Every audited theorem depends strictly on a subset of the standard Lean
 foundational axioms `[propext, Classical.choice, Quot.sound]`, with zero
@@ -77,6 +79,28 @@ namespace IxCCAiur.Mutable.Audit
 /-- info: 'IxCCAiur.Mutable.starkFirOpt_firRun_eq' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms IxCCAiur.Mutable.starkFirOpt_firRun_eq
+
+/-! ### 1d. Zero-TCB Polyvariant Shape Inference (`ShapeInfer`) -/
+
+/-- info: 'IxCCAiur.Mutable.ShapeInfer.guardMutableShapeCert_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms IxCCAiur.Mutable.ShapeInfer.guardMutableShapeCert_sound
+
+/-- info: 'IxCCAiur.Mutable.ShapeInfer.inferMutableShapeCertWithDiag_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms IxCCAiur.Mutable.ShapeInfer.inferMutableShapeCertWithDiag_sound
+
+/-- info: 'IxCCAiur.Mutable.ShapeInfer.inferMutableShapeCert?_check' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms IxCCAiur.Mutable.ShapeInfer.inferMutableShapeCert?_check
+
+/-- info: 'IxCCAiur.Mutable.ShapeInfer.inferMutableShapeCert?_checked' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms IxCCAiur.Mutable.ShapeInfer.inferMutableShapeCert?_checked
+
+/-- info: 'IxCCAiur.Mutable.ShapeInfer.inferMutableShapeCert_check' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms IxCCAiur.Mutable.ShapeInfer.inferMutableShapeCert_check
 
 /-! ### 2. Pure Global-`no_memoize` 64-Bit & Word Primitives (`PrimSpec`) -/
 
@@ -196,6 +220,26 @@ namespace IxCCAiur.Mutable.Audit
 #guard_msgs (whitespace := lax) in
 #print axioms IxCCAiur.Mutable.PrimSpec.p_u64_shl_k_sound
 
+/-- info: 'IxCCAiur.Mutable.PrimSpec.p_divmod2_u16_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms IxCCAiur.Mutable.PrimSpec.p_divmod2_u16_sound
+
+/-- info: 'IxCCAiur.Mutable.PrimSpec.p_divmod4_u16_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms IxCCAiur.Mutable.PrimSpec.p_divmod4_u16_sound
+
+/-- info: 'IxCCAiur.Mutable.PrimSpec.p_divmod2_u32_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms IxCCAiur.Mutable.PrimSpec.p_divmod2_u32_sound
+
+/-- info: 'IxCCAiur.Mutable.PrimSpec.p_divmod4_u32_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms IxCCAiur.Mutable.PrimSpec.p_divmod4_u32_sound
+
+/-- info: 'IxCCAiur.Mutable.PrimSpec.p_mask_u8_u32_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms IxCCAiur.Mutable.PrimSpec.p_mask_u8_u32_sound
+
 /-- info: 'IxCCAiur.Mutable.PrimSpec.primTables_check_eq' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms IxCCAiur.Mutable.PrimSpec.primTables_check_eq
@@ -224,11 +268,19 @@ namespace IxCCAiur.Mutable.Audit
 
 /-! ### 4. Perceus/FBIP Lowering (`Lower`) -/
 
-/-- info: 'IxCCAiur.Mutable.lowerOwnPlain_noMemoize' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCCAiur.Mutable.lowerOwnPlainWithCert_noMemoize' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms IxCCAiur.Mutable.lowerOwnPlainWithCert_noMemoize
+
+/-- info: 'IxCCAiur.Mutable.lowerOwnPlainWithCert_hasPrims' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms IxCCAiur.Mutable.lowerOwnPlainWithCert_hasPrims
+
+/-- info: 'IxCCAiur.Mutable.lowerOwnPlain_noMemoize' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms IxCCAiur.Mutable.lowerOwnPlain_noMemoize
 
-/-- info: 'IxCCAiur.Mutable.lowerOwnPlain_default_noImmutablePtrs' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCCAiur.Mutable.lowerOwnPlain_default_noImmutablePtrs' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms IxCCAiur.Mutable.lowerOwnPlain_default_noImmutablePtrs
 
@@ -240,7 +292,7 @@ namespace IxCCAiur.Mutable.Audit
 #guard_msgs (whitespace := lax) in
 #print axioms IxCCAiur.Mutable.lowerOwnPlain_hasPrims
 
-/-- info: 'IxCCAiur.Mutable.lowerOwnPlain_ctors_no_arr' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCCAiur.Mutable.lowerOwnPlain_ctors_no_arr' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms IxCCAiur.Mutable.lowerOwnPlain_ctors_no_arr
 
@@ -316,9 +368,25 @@ namespace IxCCAiur.Mutable.Audit
 
 /-! ### 6. Big-Step Runtime & `ArrOp` Helper Specifications (`RuntimeSpecs`) -/
 
+/-- info: 'IxCCAiur.Mutable.RuntimeEnv.of_lowerOwnPlainWithCert' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms IxCCAiur.Mutable.RuntimeEnv.of_lowerOwnPlainWithCert
+
 /-- info: 'IxCCAiur.Mutable.RuntimeEnv.of_lowerOwnPlain' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms IxCCAiur.Mutable.RuntimeEnv.of_lowerOwnPlain
+
+/-- info: 'IxCCAiur.Mutable.evalExpr_demotePureMutFns_iff' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms IxCCAiur.Mutable.evalExpr_demotePureMutFns_iff
+
+/-- info: 'IxCCAiur.Mutable.evalFn_demotePureMutFns_iff' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms IxCCAiur.Mutable.evalFn_demotePureMutFns_iff
+
+/-- info: 'IxCCAiur.Mutable.evalExpr_coerceRep_backward' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms IxCCAiur.Mutable.evalExpr_coerceRep_backward
 
 /-- info: 'IxCCAiur.Mutable.p_gcd_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
@@ -340,6 +408,10 @@ namespace IxCCAiur.Mutable.Audit
 #guard_msgs (whitespace := lax) in
 #print axioms IxCCAiur.Mutable.rt_rc_inc_l_spec
 
+/-- info: 'IxCCAiur.Mutable.rt_rc_inc_a_spec' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms IxCCAiur.Mutable.rt_rc_inc_a_spec
+
 /-- info: 'IxCCAiur.Mutable.rt_rc_inc_spec' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms IxCCAiur.Mutable.rt_rc_inc_spec
@@ -355,6 +427,10 @@ namespace IxCCAiur.Mutable.Audit
 /-- info: 'IxCCAiur.Mutable.rt_rc_dec_l_spec' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms IxCCAiur.Mutable.rt_rc_dec_l_spec
+
+/-- info: 'IxCCAiur.Mutable.rt_rc_dec_a_spec' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms IxCCAiur.Mutable.rt_rc_dec_a_spec
 
 /-- info: 'IxCCAiur.Mutable.rt_rc_dec_spec' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
@@ -372,6 +448,10 @@ namespace IxCCAiur.Mutable.Audit
 #guard_msgs (whitespace := lax) in
 #print axioms IxCCAiur.Mutable.rt_ensure_unique_l_spec
 
+/-- info: 'IxCCAiur.Mutable.rt_ensure_unique_a_spec' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms IxCCAiur.Mutable.rt_ensure_unique_a_spec
+
 /-- info: 'IxCCAiur.Mutable.rt_ensure_unique_spec' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms IxCCAiur.Mutable.rt_ensure_unique_spec
@@ -380,10 +460,6 @@ namespace IxCCAiur.Mutable.Audit
 #guard_msgs (whitespace := lax) in
 #print axioms IxCCAiur.Mutable.rt_arr_op_spec
 
-/-- info: 'IxCCAiur.Mutable.rt_arr_empty_spec' depends on axioms: [propext, Classical.choice, Quot.sound] -/
-#guard_msgs (whitespace := lax) in
-#print axioms IxCCAiur.Mutable.rt_arr_empty_spec
-
 /-- info: 'IxCCAiur.Mutable.rt_arr_replicate_spec' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms IxCCAiur.Mutable.rt_arr_replicate_spec
@@ -391,6 +467,10 @@ namespace IxCCAiur.Mutable.Audit
 /-- info: 'IxCCAiur.Mutable.rt_arr_size_spec' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms IxCCAiur.Mutable.rt_arr_size_spec
+
+/-- info: 'IxCCAiur.Mutable.rt_arr_get_u32_spec' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms IxCCAiur.Mutable.rt_arr_get_u32_spec
 
 /-- info: 'IxCCAiur.Mutable.rt_arr_get_spec' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
@@ -429,6 +509,10 @@ namespace IxCCAiur.Mutable.Audit
 #print axioms IxCCAiur.Mutable.rt_arr_to_list_spec
 
 /-! ### 7. Backward & Goldilocks STARK Soundness (`Backward`) -/
+
+/-- info: 'IxCCAiur.Mutable.lowerOwnPlainWithCert_call_backward' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms IxCCAiur.Mutable.lowerOwnPlainWithCert_call_backward
 
 /-- info: 'IxCCAiur.Mutable.lowerOwnPlain_call_backward' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in

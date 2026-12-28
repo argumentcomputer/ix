@@ -1,27 +1,31 @@
 import Aiur.Mutable.AST
 import IxCC.Fir.Semantics
+import IxCC.Fir.Shape
 
 set_option autoImplicit false
 
-/-! # Mutable Aiur Representation for Full-RC Leaking Perceus/FBIP (`IxCCAiur.Mutable.Rep`)
+/-! # Mutable Aiur Representation for Typed Unboxed Full-RC Leaking Perceus/FBIP (`IxCCAiur.Mutable.Rep`)
 
-Size-class + arity-bucketed value representation, exact reference-counted (`rc ≥ 1`)
-leaking heap cell layout (zero free lists), injective naming conventions, constructor
-table lookup, and validity proof for lowering `IxCC.Own.Plain` to `Aiur.Mutable`:
+Size-class + arity-bucketed value representation, dedicated 4-col `ArrCell` (`Val::PA`) and
+unboxed `ArrVal`, static `MutRep` unboxed representation mapping from `IxCC.Fir.Shape.ShapeCert`,
+exact reference-counted (`rc ≥ 1`) leaking heap cell layout (zero free lists), injective naming
+conventions, constructor table lookup, and validity proof for lowering `IxCC.Own.Plain` to
+`Aiur.Mutable`:
 
 - `SizeClass` (`small`, `medium`, `large`):
-  - `small`: non-empty dynamic arrays (`Arr`) and constructors with arity `1..2`
+  - `small`: non-array constructors with arity `1..2`
   - `medium`: constructors with arity `3..5`
   - `large`: constructors with arity `≥ 6`
+- `enum ArrCell { Live(Field, Field, &mut [Val]) }` — 1-constructor irrefutable dynamic array
+  header cell (`rc ≥ 1`, `len`, `data`, 0 tag columns, width 4)
+- `enum ArrVal { Arr0, Some(&mut ArrCell) }` — unboxed dynamic array value (width 2)
 - `enum OptCell { None, SomeS(&mut CellS), SomeM(&mut CellM), SomeL(&mut CellL) }` —
   unified FBIP `reset`/`reuse` slot type (width 2)
-- `enum Val { N(Field, Field), E, C0(Field), Arr0, PS(&mut CellS), PM(&mut CellM), PL(&mut CellL) }` —
-  uniform tagged value (width 3): 64-bit `Nat`/word as 32-bit limbs `(lo, hi)`,
-  erased `E`, nullary constructor tag `C0(idx)`, empty array `Arr0`, and size-class
-  typed mutable cell pointers `PS`/`PM`/`PL`
+- `enum Val { N(Field, Field), E, C0(Field), Arr0, PA(&mut ArrCell), PS(&mut CellS), PM(&mut CellM), PL(&mut CellL) }` —
+  uniform tagged fallback value (width 3)
 - Arity-bucketed heap object payloads carrying constructor table index `idx : Field`
   as field 0 of `A<k>`, followed by `k` `Val` fields:
-  - `enum ObjBodyS { Shell, Arr(Field, &mut [Val]), A1(Field, Val), A2(Field, Val, Val) }` (width 8)
+  - `enum ObjBodyS { Shell, A1(Field, Val), A2(Field, Val, Val) }` (width 8)
   - `enum ObjBodyM { Shell, A3(Field, Val×3), A4(Field, Val×4), A5(Field, Val×5) }` (width 17)
   - `enum ObjBodyL { Shell, A<k>(Field, Val×k) for k ∈ largeArities ctors }`
 - 1-constructor irrefutable heap cells (0 tag columns; field 0 is exact `rc ≥ 1`):
@@ -29,8 +33,10 @@ table lookup, and validity proof for lowering `IxCC.Own.Plain` to `Aiur.Mutable`
   - `enum CellM { Live(Field, ObjBodyM) }` (width 18)
   - `enum CellL { Live(Field, ObjBodyL) }` (width 1 when `largeArities ctors = []`,
     `3 + 3 * maxArity` otherwise)
+- `MutRep` (static unboxed Aiur representation derived from `ShapeCert` via `mutRepOfShape`):
+  `irr` (0 cols), `u8`/`u16`/`u32`/`enum`/`ptr sc` (1 col), `u64`/`arr` (2 cols), `val` (3 cols).
 
-Because recursive references from `CellS`/`CellM`/`CellL` go strictly through
+Because recursive references from `ArrCell`/`CellS`/`CellM`/`CellL` go strictly through
 `MutTy.mutPtr` and `MutTy.mutSlice` (both finite-width pointer leaves), every enum
 declaration has a finite inline layout (`repEnums_valid`).
 -/
@@ -523,6 +529,8 @@ theorem largeArities_eq_nil_of_lt {ctors : List IxCC.Lam.CtorInfo}
 
 def optCellEnumName : String := "OptCell"
 def valEnumName : String := "Val"
+def arrCellEnumName : String := "ArrCell"
+def arrValEnumName : String := "ArrVal"
 def objBodySEnumName : String := "ObjBodyS"
 def objBodyMEnumName : String := "ObjBodyM"
 def objBodyLEnumName : String := "ObjBodyL"
@@ -533,6 +541,9 @@ def cellLEnumName : String := "CellL"
 def optCellTy : MutTy := .enum optCellEnumName
 def valTy : MutTy := .enum valEnumName
 def mutValSliceTy : MutTy := .mutSlice valTy
+def arrCellTy : MutTy := .enum arrCellEnumName
+def mutArrCellTy : MutTy := .mutPtr arrCellTy
+def arrValTy : MutTy := .enum arrValEnumName
 def objBodySTy : MutTy := .enum objBodySEnumName
 def objBodyMTy : MutTy := .enum objBodyMEnumName
 def objBodyLTy : MutTy := .enum objBodyLEnumName
@@ -610,6 +621,9 @@ theorem valPtrCtorOf_ne_C0 (sc : SizeClass) : valPtrCtorOf sc ≠ "C0" := by
 theorem valPtrCtorOf_ne_Arr0 (sc : SizeClass) : valPtrCtorOf sc ≠ "Arr0" := by
   cases sc <;> decide
 
+theorem valPtrCtorOf_ne_PA (sc : SizeClass) : valPtrCtorOf sc ≠ "PA" := by
+  cases sc <;> decide
+
 def optCellDecl : MutEnumDecl :=
   { name := optCellEnumName
     constructors := [
@@ -626,16 +640,32 @@ def valDecl : MutEnumDecl :=
       { name := "E", fields := [] },
       { name := "C0", fields := [.field] },
       { name := "Arr0", fields := [] },
+      { name := "PA", fields := [mutArrCellTy] },
       { name := "PS", fields := [mutCellSTy] },
       { name := "PM", fields := [mutCellMTy] },
       { name := "PL", fields := [mutCellLTy] }
+    ] }
+
+/-- 1-constructor irrefutable dynamic array header cell `Live(rc, len, data)` (0 tag columns;
+width 4: `rc : Field`, `len : Field`, `data : &mut [Val]`; exact `rc ≥ 1`). -/
+def arrCellDecl : MutEnumDecl :=
+  { name := arrCellEnumName
+    constructors := [
+      { name := "Live", fields := [.field, .field, mutValSliceTy] }
+    ] }
+
+/-- Unboxed dynamic array value `Arr0 | Some(&mut ArrCell)` (width 2: 1 tag + 1 ptr). -/
+def arrValDecl : MutEnumDecl :=
+  { name := arrValEnumName
+    constructors := [
+      { name := "Arr0", fields := [] },
+      { name := "Some", fields := [mutArrCellTy] }
     ] }
 
 def objBodySDecl : MutEnumDecl :=
   { name := objBodySEnumName
     constructors := [
       { name := "Shell", fields := [] },
-      { name := "Arr", fields := [.field, mutValSliceTy] },
       { name := "A1", fields := [.field, valTy] },
       { name := "A2", fields := [.field, valTy, valTy] }
     ] }
@@ -684,11 +714,12 @@ def cellLDecl : MutEnumDecl :=
       { name := "Live", fields := [.field, objBodyLTy] }
     ] }
 
-/-- Complete 8-enum `Aiur.Mutable` declarations for the Full-RC leaking Perceus/FBIP
-size-class heap representation (zero free lists). -/
+/-- Complete 10-enum `Aiur.Mutable` declarations for the typed unboxed Full-RC leaking
+Perceus/FBIP size-class + dedicated `ArrCell` heap representation (zero free lists). -/
 def repEnums (ctors : List IxCC.Lam.CtorInfo) : MutDeclarations :=
   [optCellDecl,
    valDecl,
+   arrCellDecl, arrValDecl,
    objBodySDecl, objBodyMDecl, objBodyLDecl ctors,
    cellSDecl, cellMDecl, cellLDecl]
 
@@ -803,6 +834,12 @@ theorem ctorIdx?_inj {ctors : List IxCC.Lam.CtorInfo} {k₁ k₂ : CtorKey} {idx
 @[simp] theorem repEnums_findEnum_val (ctors : List IxCC.Lam.CtorInfo) :
     (repEnums ctors).findEnum? valEnumName = some valDecl := rfl
 
+@[simp] theorem repEnums_findEnum_arrCell (ctors : List IxCC.Lam.CtorInfo) :
+    (repEnums ctors).findEnum? arrCellEnumName = some arrCellDecl := rfl
+
+@[simp] theorem repEnums_findEnum_arrVal (ctors : List IxCC.Lam.CtorInfo) :
+    (repEnums ctors).findEnum? arrValEnumName = some arrValDecl := rfl
+
 @[simp] theorem repEnums_findEnum_objBodyS (ctors : List IxCC.Lam.CtorInfo) :
     (repEnums ctors).findEnum? objBodySEnumName = some objBodySDecl := rfl
 
@@ -863,6 +900,10 @@ theorem repEnums_findConstructor_optCell (ctors : List IxCC.Lam.CtorInfo) (ctor 
     (repEnums ctors).findConstructor? valEnumName "Arr0" =
       some { name := "Arr0", fields := [] } := rfl
 
+@[simp] theorem repEnums_findConstructor_val_PA (ctors : List IxCC.Lam.CtorInfo) :
+    (repEnums ctors).findConstructor? valEnumName "PA" =
+      some { name := "PA", fields := [mutArrCellTy] } := rfl
+
 @[simp] theorem repEnums_findConstructor_val_PS (ctors : List IxCC.Lam.CtorInfo) :
     (repEnums ctors).findConstructor? valEnumName "PS" =
       some { name := "PS", fields := [mutCellSTy] } := rfl
@@ -915,13 +956,21 @@ theorem repEnums_findConstructor_cellL (ctors : List IxCC.Lam.CtorInfo) (ctor : 
     (repEnums ctors).findConstructor? cellLEnumName ctor =
       cellLDecl.constructors.find? (·.name == ctor) := rfl
 
+@[simp] theorem repEnums_findConstructor_arrCell_live (ctors : List IxCC.Lam.CtorInfo) :
+    (repEnums ctors).findConstructor? arrCellEnumName "Live" =
+      some { name := "Live", fields := [.field, .field, mutValSliceTy] } := rfl
+
+@[simp] theorem repEnums_findConstructor_arrVal_arr0 (ctors : List IxCC.Lam.CtorInfo) :
+    (repEnums ctors).findConstructor? arrValEnumName "Arr0" =
+      some { name := "Arr0", fields := [] } := rfl
+
+@[simp] theorem repEnums_findConstructor_arrVal_some (ctors : List IxCC.Lam.CtorInfo) :
+    (repEnums ctors).findConstructor? arrValEnumName "Some" =
+      some { name := "Some", fields := [mutArrCellTy] } := rfl
+
 @[simp] theorem repEnums_findConstructor_bodyS_shell (ctors : List IxCC.Lam.CtorInfo) :
     (repEnums ctors).findConstructor? objBodySEnumName "Shell" =
       some { name := "Shell", fields := [] } := rfl
-
-@[simp] theorem repEnums_findConstructor_bodyS_arr (ctors : List IxCC.Lam.CtorInfo) :
-    (repEnums ctors).findConstructor? objBodySEnumName "Arr" =
-      some { name := "Arr", fields := [.field, mutValSliceTy] } := rfl
 
 @[simp] theorem repEnums_findConstructor_bodyS_A1 (ctors : List IxCC.Lam.CtorInfo) :
     (repEnums ctors).findConstructor? objBodySEnumName "A1" =
@@ -1063,6 +1112,18 @@ private theorem checkNames_mutValSliceTy (ctors : List IxCC.Lam.CtorInfo) :
     mutValSliceTy.checkNames (repEnums ctors) = .ok () := by
   simp [MutTy.checkNames, mutValSliceTy, valTy]
 
+private theorem checkNames_arrCellTy (ctors : List IxCC.Lam.CtorInfo) :
+    arrCellTy.checkNames (repEnums ctors) = .ok () := by
+  simp [MutTy.checkNames, arrCellTy]
+
+private theorem checkNames_mutArrCellTy (ctors : List IxCC.Lam.CtorInfo) :
+    mutArrCellTy.checkNames (repEnums ctors) = .ok () := by
+  simp [MutTy.checkNames, mutArrCellTy, arrCellTy]
+
+private theorem checkNames_arrValTy (ctors : List IxCC.Lam.CtorInfo) :
+    arrValTy.checkNames (repEnums ctors) = .ok () := by
+  simp [MutTy.checkNames, arrValTy]
+
 private theorem checkNames_objBodySTy (ctors : List IxCC.Lam.CtorInfo) :
     objBodySTy.checkNames (repEnums ctors) = .ok () := by
   simp [MutTy.checkNames, objBodySTy]
@@ -1119,14 +1180,26 @@ private theorem checkMutEnum_val (ctors : List IxCC.Lam.CtorInfo) :
     checkMutEnum (repEnums ctors) valDecl = .ok () := by
   unfold checkMutEnum
   simp [valDecl, valEnumName, Aiur.duplicateName, List.forIn_cons, List.forIn_nil,
-    MutTy.checkNames, checkNames_mutCellSTy, checkNames_mutCellMTy, checkNames_mutCellLTy,
-    bind, Except.bind, pure, Except.pure]
+    MutTy.checkNames, checkNames_mutArrCellTy, checkNames_mutCellSTy, checkNames_mutCellMTy,
+    checkNames_mutCellLTy, bind, Except.bind, pure, Except.pure]
+
+private theorem checkMutEnum_arrCell (ctors : List IxCC.Lam.CtorInfo) :
+    checkMutEnum (repEnums ctors) arrCellDecl = .ok () := by
+  unfold checkMutEnum
+  simp [arrCellDecl, arrCellEnumName, Aiur.duplicateName, List.forIn_cons, List.forIn_nil,
+    MutTy.checkNames, checkNames_mutValSliceTy, bind, Except.bind, pure, Except.pure]
+
+private theorem checkMutEnum_arrVal (ctors : List IxCC.Lam.CtorInfo) :
+    checkMutEnum (repEnums ctors) arrValDecl = .ok () := by
+  unfold checkMutEnum
+  simp [arrValDecl, arrValEnumName, Aiur.duplicateName, List.forIn_cons, List.forIn_nil,
+    checkNames_mutArrCellTy, bind, Except.bind, pure, Except.pure]
 
 private theorem checkMutEnum_objBodyS (ctors : List IxCC.Lam.CtorInfo) :
     checkMutEnum (repEnums ctors) objBodySDecl = .ok () := by
   unfold checkMutEnum
   simp [objBodySDecl, objBodySEnumName, Aiur.duplicateName, List.forIn_cons, List.forIn_nil,
-    MutTy.checkNames, checkNames_mutValSliceTy, checkNames_valTy,
+    MutTy.checkNames, checkNames_valTy,
     bind, Except.bind, pure, Except.pure]
 
 private theorem checkMutEnum_objBodyM (ctors : List IxCC.Lam.CtorInfo) :
@@ -1215,15 +1288,26 @@ private def valLayout : MutLayout :=
     ("E", .tuple []),
     ("C0", .tuple [.field]),
     ("Arr0", .tuple []),
+    ("PA", .tuple [.mutPtr arrCellTy]),
     ("PS", .tuple [.mutPtr cellSTy]),
     ("PM", .tuple [.mutPtr cellMTy]),
     ("PL", .tuple [.mutPtr cellLTy])
   ]
 
+private def arrCellLayout : MutLayout :=
+  .enum arrCellEnumName [
+    ("Live", .tuple [.field, .field, .mutSlice valTy])
+  ]
+
+private def arrValLayout : MutLayout :=
+  .enum arrValEnumName [
+    ("Arr0", .tuple []),
+    ("Some", .tuple [.mutPtr arrCellTy])
+  ]
+
 private def objBodySLayout : MutLayout :=
   .enum objBodySEnumName [
     ("Shell", .tuple []),
-    ("Arr", .tuple [.field, .mutSlice valTy]),
     ("A1", .tuple [.field, valLayout]),
     ("A2", .tuple [.field, valLayout, valLayout])
   ]
@@ -1278,17 +1362,28 @@ private theorem expand_optCellTy (ctors : List IxCC.Lam.CtorInfo) (d : Nat) :
 private theorem expand_valTy (ctors : List IxCC.Lam.CtorInfo) (d : Nat) :
     (repEnums ctors).expand (d + 1) valTy = .ok valLayout := by
   simp [MutDeclarations.expand, MutTy.layoutWith, valTy, valDecl, valLayout,
-    mutCellSTy, mutCellMTy, mutCellLTy, expand_field, expand_mutPtr,
+    mutArrCellTy, mutCellSTy, mutCellMTy, mutCellLTy, expand_field, expand_mutPtr,
+    List.mapM_cons, List.mapM_nil, bind, Except.bind, pure, Except.pure]
+
+private theorem expand_arrCellTy (ctors : List IxCC.Lam.CtorInfo) (d : Nat) :
+    (repEnums ctors).expand (d + 1) arrCellTy = .ok arrCellLayout := by
+  simp [MutDeclarations.expand, MutTy.layoutWith, arrCellTy, arrCellDecl, arrCellLayout,
+    mutValSliceTy, expand_field, expand_mutSlice,
+    List.mapM_cons, List.mapM_nil, bind, Except.bind, pure, Except.pure]
+
+private theorem expand_arrValTy (ctors : List IxCC.Lam.CtorInfo) (d : Nat) :
+    (repEnums ctors).expand (d + 1) arrValTy = .ok arrValLayout := by
+  simp [MutDeclarations.expand, MutTy.layoutWith, arrValTy, arrValDecl, arrValLayout,
+    mutArrCellTy, expand_mutPtr,
     List.mapM_cons, List.mapM_nil, bind, Except.bind, pure, Except.pure]
 
 private theorem expand_objBodySTy (ctors : List IxCC.Lam.CtorInfo) (d : Nat) :
     (repEnums ctors).expand (d + 2) objBodySTy = .ok objBodySLayout := by
   have hf := expand_field (repEnums ctors) (d + 1)
-  have hs := expand_mutSlice (repEnums ctors) (d + 1) valTy
   have hv := expand_valTy ctors d
   unfold MutDeclarations.expand
   simp only [MutTy.layoutWith, objBodySTy, repEnums_findEnum_objBodyS, objBodySDecl,
-    objBodySLayout, mutValSliceTy, List.mapM_cons, List.mapM_nil, hf, hs, hv,
+    objBodySLayout, List.mapM_cons, List.mapM_nil, hf, hv,
     bind, Except.bind, pure, Except.pure]
 
 private theorem expand_objBodyMTy (ctors : List IxCC.Lam.CtorInfo) (d : Nat) :
@@ -1377,49 +1472,61 @@ private theorem layout_optCellTy (ctors : List IxCC.Lam.CtorInfo) :
     (repEnums ctors).layout optCellTy = .ok optCellLayout := by
   unfold MutDeclarations.layout
   rw [checkNames_optCellTy]
-  exact expand_optCellTy ctors 8
+  exact expand_optCellTy ctors 10
 
 private theorem layout_valTy (ctors : List IxCC.Lam.CtorInfo) :
     (repEnums ctors).layout valTy = .ok valLayout := by
   unfold MutDeclarations.layout
   rw [checkNames_valTy]
-  exact expand_valTy ctors 8
+  exact expand_valTy ctors 10
+
+private theorem layout_arrCellTy (ctors : List IxCC.Lam.CtorInfo) :
+    (repEnums ctors).layout arrCellTy = .ok arrCellLayout := by
+  unfold MutDeclarations.layout
+  rw [checkNames_arrCellTy]
+  exact expand_arrCellTy ctors 10
+
+private theorem layout_arrValTy (ctors : List IxCC.Lam.CtorInfo) :
+    (repEnums ctors).layout arrValTy = .ok arrValLayout := by
+  unfold MutDeclarations.layout
+  rw [checkNames_arrValTy]
+  exact expand_arrValTy ctors 10
 
 private theorem layout_objBodySTy (ctors : List IxCC.Lam.CtorInfo) :
     (repEnums ctors).layout objBodySTy = .ok objBodySLayout := by
   unfold MutDeclarations.layout
   rw [checkNames_objBodySTy]
-  exact expand_objBodySTy ctors 7
+  exact expand_objBodySTy ctors 9
 
 private theorem layout_objBodyMTy (ctors : List IxCC.Lam.CtorInfo) :
     (repEnums ctors).layout objBodyMTy = .ok objBodyMLayout := by
   unfold MutDeclarations.layout
   rw [checkNames_objBodyMTy]
-  exact expand_objBodyMTy ctors 7
+  exact expand_objBodyMTy ctors 9
 
 private theorem layout_objBodyLTy (ctors : List IxCC.Lam.CtorInfo) :
     (repEnums ctors).layout objBodyLTy = .ok (objBodyLLayout ctors) := by
   unfold MutDeclarations.layout
   rw [checkNames_objBodyLTy]
-  exact expand_objBodyLTy ctors 7
+  exact expand_objBodyLTy ctors 9
 
 private theorem layout_cellSTy (ctors : List IxCC.Lam.CtorInfo) :
     (repEnums ctors).layout cellSTy = .ok cellSLayout := by
   unfold MutDeclarations.layout
   rw [checkNames_cellSTy]
-  exact expand_cellSTy ctors 6
+  exact expand_cellSTy ctors 8
 
 private theorem layout_cellMTy (ctors : List IxCC.Lam.CtorInfo) :
     (repEnums ctors).layout cellMTy = .ok cellMLayout := by
   unfold MutDeclarations.layout
   rw [checkNames_cellMTy]
-  exact expand_cellMTy ctors 6
+  exact expand_cellMTy ctors 8
 
 private theorem layout_cellLTy (ctors : List IxCC.Lam.CtorInfo) :
     (repEnums ctors).layout cellLTy = .ok (cellLLayout ctors) := by
   unfold MutDeclarations.layout
   rw [checkNames_cellLTy]
-  exact expand_cellLTy ctors 6
+  exact expand_cellLTy ctors 8
 
 /-- For every constructor table `ctors`, `repEnums ctors` passes `checkMutDeclarations`:
 unique enum and constructor names, known field types, and finite inline layouts. -/
@@ -1437,9 +1544,11 @@ theorem repEnums_valid (ctors : List IxCC.Lam.CtorInfo) :
     apply forIn_yield_ok
     intro decl hdecl
     simp only [repEnums, List.mem_cons, List.not_mem_nil, or_false] at hdecl
-    rcases hdecl with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl
+    rcases hdecl with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl
     · simp [checkMutEnum_optCell, bind, Except.bind, pure, Except.pure]
     · simp [checkMutEnum_val, bind, Except.bind, pure, Except.pure]
+    · simp [checkMutEnum_arrCell, bind, Except.bind, pure, Except.pure]
+    · simp [checkMutEnum_arrVal, bind, Except.bind, pure, Except.pure]
     · simp [checkMutEnum_objBodyS, bind, Except.bind, pure, Except.pure]
     · simp [checkMutEnum_objBodyM, bind, Except.bind, pure, Except.pure]
     · simp [checkMutEnum_objBodyL, bind, Except.bind, pure, Except.pure]
@@ -1454,10 +1563,14 @@ theorem repEnums_valid (ctors : List IxCC.Lam.CtorInfo) :
     apply forIn_yield_ok
     intro decl hdecl
     simp only [repEnums, List.mem_cons, List.not_mem_nil, or_false] at hdecl
-    rcases hdecl with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl
+    rcases hdecl with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl
     · simp only [show MutTy.enum optCellDecl.name = optCellTy from rfl, layout_optCellTy,
         bind, Except.bind, pure, Except.pure]
     · simp only [show MutTy.enum valDecl.name = valTy from rfl, layout_valTy,
+        bind, Except.bind, pure, Except.pure]
+    · simp only [show MutTy.enum arrCellDecl.name = arrCellTy from rfl, layout_arrCellTy,
+        bind, Except.bind, pure, Except.pure]
+    · simp only [show MutTy.enum arrValDecl.name = arrValTy from rfl, layout_arrValTy,
         bind, Except.bind, pure, Except.pure]
     · simp only [show MutTy.enum objBodySDecl.name = objBodySTy from rfl, layout_objBodySTy,
         bind, Except.bind, pure, Except.pure]
@@ -1478,6 +1591,16 @@ theorem repEnums_valid (ctors : List IxCC.Lam.CtorInfo) :
 theorem repEnums_val_width (ctors : List IxCC.Lam.CtorInfo) :
     ∃ l, (repEnums ctors).layout valTy = .ok l ∧ l.width = 3 :=
   ⟨valLayout, layout_valTy ctors, by simp [valLayout, MutLayout.width, MutLayout.tagWidth]⟩
+
+theorem repEnums_arrCell_width (ctors : List IxCC.Lam.CtorInfo) :
+    ∃ l, (repEnums ctors).layout arrCellTy = .ok l ∧ l.width = 4 :=
+  ⟨arrCellLayout, layout_arrCellTy ctors,
+    by simp [arrCellLayout, MutLayout.width, MutLayout.tagWidth]⟩
+
+theorem repEnums_arrVal_width (ctors : List IxCC.Lam.CtorInfo) :
+    ∃ l, (repEnums ctors).layout arrValTy = .ok l ∧ l.width = 2 :=
+  ⟨arrValLayout, layout_arrValTy ctors,
+    by simp [arrValLayout, MutLayout.width, MutLayout.tagWidth]⟩
 
 theorem repEnums_optCell_width (ctors : List IxCC.Lam.CtorInfo) :
     ∃ l, (repEnums ctors).layout optCellTy = .ok l ∧ l.width = 2 :=
@@ -1626,5 +1749,214 @@ decreasing_by
     noImmutablePtrs (.matchValue s arms) = true ↔
       noImmutablePtrs s = true ∧ ∀ arm ∈ arms, noImmutablePtrs arm.2 = true := by
   simp [noImmutablePtrs]
+
+/-! ## Static Unboxed Value Representations (`MutRep`) -/
+
+/-- Static unboxed Mutable Aiur representation of a `Fir` value, derived from a
+`ShapeCert` via `mutRepOfShape`:
+- `irr`: erased `()` (0 cols);
+- `u8`/`u16`/`u32`: unboxed single-`Field` natural `< 2^8`/`< 2^16`/`< 2^32` (1 col);
+- `u64`: unboxed 2-limb `(Field, Field)` natural `< 2^64` (2 cols);
+- `enum`: unboxed single-`Field` valid nullary constructor table index (1 col);
+- `ptr sc`: unboxed `&mut Cell<sc>` non-nullary heap pointer of class `sc` (1 col);
+- `arr`: unboxed `ArrVal` (`Arr0 | Some(&mut ArrCell)`) (2 cols);
+- `val`: universal tagged `Val` fallback (3 cols). -/
+inductive MutRep where
+  | irr
+  | u8
+  | u16
+  | u32
+  | u64
+  | enum
+  | ptr (sc : SizeClass)
+  | arr
+  | val
+  deriving DecidableEq, Repr, Inhabited
+
+/-- Mutable Aiur type corresponding to a `MutRep`. -/
+def MutRep.aiurTy : MutRep → MutTy
+  | .irr => unitTy
+  | .u8 | .u16 | .u32 | .enum => .field
+  | .u64 => .tuple [.field, .field]
+  | .ptr sc => mutCellTyOf sc
+  | .arr => arrValTy
+  | .val => valTy
+
+/-- True iff values of this representation never own a heap allocation (always `PhysVal.imm`),
+so Perceus `inc`, `dec`, and `ensureUnique` are exact no-ops. -/
+def MutRep.isScalar : MutRep → Bool
+  | .irr | .u8 | .u16 | .u32 | .u64 | .enum => true
+  | .ptr _ | .arr | .val => false
+
+/-- True iff values of this representation are single-`Field` naturals `< 2^32`. -/
+def MutRep.isSmallNat : MutRep → Bool
+  | .u8 | .u16 | .u32 => true
+  | _ => false
+
+/-- True iff values of this representation are unboxed naturals (`.u8`/`.u16`/`.u32`/`.u64`). -/
+def MutRep.isNat : MutRep → Bool
+  | .u8 | .u16 | .u32 | .u64 => true
+  | _ => false
+
+/-- Inline field column width of a `MutRep`. -/
+def MutRep.width : MutRep → Nat
+  | .irr => 0
+  | .u8 | .u16 | .u32 | .enum | .ptr _ => 1
+  | .u64 | .arr => 2
+  | .val => 3
+
+/-- Canonical `MutRep` for a Stage-W1 fixed-width word. -/
+def MutRep.ofWidth : IxCC.Src.Width → MutRep
+  | .w8 => .u8
+  | .w16 => .u16
+  | .w32 => .u32
+  | .w64 => .u64
+
+/-- True iff every value of `r` is guaranteed `< w.size`. -/
+def MutRep.fitsWidth (r : MutRep) (w : IxCC.Src.Width) : Bool :=
+  match r, w with
+  | .u8, _ => true
+  | .u16, .w16 | .u16, .w32 | .u16, .w64 => true
+  | .u32, .w32 | .u32, .w64 => true
+  | .u64, .w64 => true
+  | _, _ => false
+
+/-- True iff constructor key `k` is one of the pinned `Nat` constructors (`Nat.zero`/`Nat.succ`). -/
+def isNatCtorKey (F : IxCC.Fir.Program) (k : CtorKey) : Bool :=
+  F.known.natZero == some k || F.known.natSucc == some k
+
+/-- Returns `some sc` iff `cert.data? d = some D` has non-empty `D.ctors`, every constructor
+`(k, fl) ∈ D.ctors` is non-`Nat`, non-`.arr`, present in `F.ctors` with `e.arity > 0` and
+`e.arity = fl.length`, and all constructors share the single size class `sc`. -/
+def dataAllSingleClass? (F : IxCC.Fir.Program) (cert : IxCC.Fir.Shape.ShapeCert) (d : Nat) :
+    Option SizeClass :=
+  match cert.data? d with
+  | none => none
+  | some D =>
+    match D.ctors with
+    | [] => none
+    | (k0, fl0) :: rest =>
+      if isNatCtorKey F k0 || k0 == .arr then none
+      else match ctorEntry? F.ctors k0 with
+        | some (_, e0) =>
+          if e0.arity > 0 && e0.arity == fl0.length then
+            let sc := sizeClassOfArity e0.arity
+            let okRest := rest.all fun (k, fl) =>
+              !isNatCtorKey F k && k != .arr &&
+              match ctorEntry? F.ctors k with
+              | some (_, e) =>
+                e.arity > 0 && e.arity == fl.length && sizeClassOfArity e.arity == sc
+              | none => false
+            if okRest then some sc else none
+          else none
+        | none => none
+
+/-- True iff `cert.enum? ind = some ks` is non-empty and every `k ∈ ks` is non-`Nat`,
+non-`.arr`, and resolves in `F.ctors` to a nullary constructor (`e.arity == 0`). -/
+def enumAllNullary (F : IxCC.Fir.Program) (cert : IxCC.Fir.Shape.ShapeCert)
+    (ind : IxCC.Src.CId) : Bool :=
+  match cert.enum? ind with
+  | none => false
+  | some ks =>
+    !ks.isEmpty &&
+    ks.all fun k =>
+      !isNatCtorKey F k && k != .arr &&
+      match ctorEntry? F.ctors k with
+      | some (_, e) => e.arity == 0
+      | none => false
+
+/-- Map a `Fir` `Shape` under `(F, cert)` to its unboxed `MutRep`. -/
+def mutRepOfShape (F : IxCC.Fir.Program) (cert : IxCC.Fir.Shape.ShapeCert) :
+    IxCC.Shape.Shape → MutRep
+  | .irr => .irr
+  | .word .w8 => .u8
+  | .word .w16 => .u16
+  | .word .w32 => .u32
+  | .word .w64 => .u64
+  | .natLt b =>
+    if b ≤ 2 ^ 8 then .u8
+    else if b ≤ 2 ^ 16 then .u16
+    else if b ≤ 2 ^ 32 then .u32
+    else .u64
+  | .nat => .u64
+  | .enum ind => if enumAllNullary F cert ind then .enum else .val
+  | .data d =>
+    match dataAllSingleClass? F cert d with
+    | some sc => .ptr sc
+    | none => .val
+  | .arr _ _ => .arr
+  | .fn _ _ | .inter _ _ | .any => .val
+
+/-- Detects `c0 + single sc` shapes (such as `List`, `Option`, `Level`) whose values are
+either nullary `Val::C0` or heap pointers of a single size class `Val::P<sc>`. Returns
+`some sc` only when `sh = .data d`, `D.ctors` is non-empty, every constructor is non-`Nat`/
+non-`.arr` with matching arity in `F.ctors`, at least one constructor is nullary (`arity == 0`),
+at least one is non-nullary (`arity > 0`), and all non-nullary constructors have class `sc`. -/
+def singleC0ClassOfShape (F : IxCC.Fir.Program) (cert : IxCC.Fir.Shape.ShapeCert) :
+    IxCC.Shape.Shape → Option SizeClass
+  | .data d =>
+    match cert.data? d with
+    | none => none
+    | some D =>
+      if D.ctors.isEmpty then none
+      else
+        let rec scan (hasC0 : Bool) (sc? : Option SizeClass) :
+            List (CtorKey × List IxCC.Shape.Shape) → Option SizeClass
+          | [] => if hasC0 then sc? else none
+          | (k, fl) :: rest =>
+            if isNatCtorKey F k || k == .arr then none
+            else match ctorEntry? F.ctors k with
+              | some (_, e) =>
+                if e.arity != fl.length then none
+                else if e.arity == 0 then
+                  scan true sc? rest
+                else
+                  let sc := sizeClassOfArity e.arity
+                  match sc? with
+                  | none => scan hasC0 (some sc) rest
+                  | some sc0 => if sc == sc0 then scan hasC0 sc? rest else none
+              | none => none
+        scan false none D.ctors
+  | _ => none
+
+theorem MutRep.aiurTy_checkNames (ctors : List IxCC.Lam.CtorInfo) (r : MutRep) :
+    r.aiurTy.checkNames (repEnums ctors) = .ok () := by
+  cases r with
+  | irr => simp [MutRep.aiurTy, unitTy, MutTy.checkNames]
+  | u8 | u16 | u32 | enum => simp [MutRep.aiurTy, MutTy.checkNames]
+  | u64 => simp [MutRep.aiurTy, MutTy.checkNames, List.forIn_cons, List.forIn_nil, bind, Except.bind, pure, Except.pure]
+  | ptr sc =>
+    cases sc
+    · exact checkNames_mutCellSTy ctors
+    · exact checkNames_mutCellMTy ctors
+    · exact checkNames_mutCellLTy ctors
+  | arr => exact checkNames_arrValTy ctors
+  | val => exact checkNames_valTy ctors
+
+theorem MutRep.layout_width (ctors : List IxCC.Lam.CtorInfo) (r : MutRep) :
+    ∃ l, (repEnums ctors).layout r.aiurTy = .ok l ∧ l.width = r.width := by
+  cases r with
+  | irr =>
+    refine ⟨.tuple [], ?_, by simp [MutRep.width, MutLayout.width]⟩
+    simp [MutRep.aiurTy, unitTy, MutDeclarations.layout, MutTy.checkNames, MutDeclarations.expand,
+      MutTy.layoutWith, bind, Except.bind, pure, Except.pure]
+  | u8 | u16 | u32 | enum =>
+    refine ⟨.field, ?_, by simp [MutRep.width, MutLayout.width]⟩
+    simp [MutRep.aiurTy, MutDeclarations.layout, MutTy.checkNames, MutDeclarations.expand,
+      MutTy.layoutWith, bind, Except.bind, pure, Except.pure]
+  | u64 =>
+    refine ⟨.tuple [.field, .field], ?_, by simp [MutRep.width, MutLayout.width]⟩
+    simp [MutRep.aiurTy, MutDeclarations.layout, MutTy.checkNames, MutDeclarations.expand,
+      MutTy.layoutWith, List.forIn_cons, List.forIn_nil, List.mapM_cons, List.mapM_nil,
+      bind, Except.bind, pure, Except.pure]
+  | ptr sc =>
+    refine ⟨.mutPtr (cellTyOf sc), ?_, by simp [MutRep.width, MutLayout.width]⟩
+    cases sc <;>
+      simp [MutRep.aiurTy, mutCellTyOf, mutCellSTy, mutCellMTy, mutCellLTy,
+        cellTyOf, cellSTy, cellMTy, cellLTy,
+        MutDeclarations.layout, MutTy.checkNames, MutDeclarations.expand, MutTy.layoutWith,
+        bind, Except.bind, pure, Except.pure]
+  | arr => exact repEnums_arrVal_width ctors
+  | val => exact repEnums_val_width ctors
 
 end IxCCAiur.Mutable
