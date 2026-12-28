@@ -500,6 +500,13 @@ def isHotLockstepJp (profileRows : Std.HashMap String Nat) (fnName : String) : B
       let pRows := profileRows.getD ("Prog::f" ++ parentFid) 0
       decide (jRows ≥ 20000) && decide (pRows > 0) && decide (jRows * 10 ≥ pRows * 4)
 
+/-- Maximum AST node size for an unmarked branch-free library-intrinsic wrapper `f*`
+(e.g. `pack16BytesMod`, `compress64Words32`, `digestWordsEq`) inlined directly into callers. -/
+def maxLibWrapperNodes : Nat := 320
+
+/-- Upper bound on caller AST size when inlining a branch-free library-intrinsic wrapper. -/
+def maxLibWrapperFusedNodes : Nat := 4096
+
 /-- True iff `fnName` is a profiled cold join point `j<fid>_<n>` explicitly present in
 `profileRows` and taken on `< 5%` of hot parent `Prog::f<fid>` rows (`pRows ≥ 400,000` with
 `sz > 64`, or `pRows ≥ 1,000,000` with `sz > 32`), whose body should stay outlined instead
@@ -902,6 +909,17 @@ private def reachesSelf (adj : Std.HashMap String (List String)) (fuel : Nat) (t
         go n' (visited.insert nm) (next ++ rest)
   go fuel {} (adj.getD target [])
 
+/-- True iff `f` is a branch-free unmarked user wrapper `f*` whose only calls are qualified
+library primitives (`BytesPrim::*`, `IxCodec::*`, `Blake3::*`, `KernelPrim::*`), such as
+`pack16BytesMod` or `compress64Words32`, so inlining it removes pure adapter rows and lets
+peephole simplification cancel intermediate struct packing/unpacking. -/
+def isPureLibWrapper (f : Fn) : Bool :=
+  unmarkedFunCandidateName f.name &&
+  !exprHasMatch f.body &&
+  exprNodes f.body ≤ maxLibWrapperNodes &&
+  let callees := (collectCalledNames {} f.body).toList
+  !callees.isEmpty && callees.all (fun nm => Lower.hasDoubleColon nm.toList)
+
 /-- Compute per-callee effective caller AST size for `jpFuseEligible` via a 4-pass budgeted filter:
 1. Prune dead ghost functions from earlier rounds (`liveCallersInFns`) and measure each callee's
    exact worst-case single-callee post-inline caller size (`rawCallerPlus`) without circular
@@ -916,7 +934,7 @@ private def reachesSelf (adj : Std.HashMap String (List String)) (fuel : Nat) (t
    callees by total added AST nodes ascending and keep the prefix fitting `cap`, rejecting only
    the overflow tail instead of starving all callees in that caller.
 
-Returns `rawCm + sz ≤ cap` for kept unmarked candidates and `maxUnmarkedJpFusedNodes + 1` for
+Returns `rawCm + sz ≤ cap` for kept unmarked candidates and `rejectSentinel` for
 rejected unmarked candidates so every post-round caller AST size stays strictly bounded below
 Protocol v6's `u16` verifying-key wire limit. -/
 def collectCallerMaxNodesInFns (fns : List Fn)
@@ -928,6 +946,8 @@ def collectCallerMaxNodesInFns (fns : List Fn)
     fns.foldl (init := {}) fun m f => m.insert f.name (exprNodes f.body)
   let hasMatchMap : Std.HashMap String Bool :=
     fns.foldl (init := {}) fun m f => m.insert f.name (exprHasMatch f.body)
+  let pureLibSet : Std.HashSet String :=
+    fns.foldl (init := {}) fun s f => if isPureLibWrapper f then s.insert f.name else s
   let adjMap : Std.HashMap String (List String) :=
     live.foldl (init := {}) fun m f => m.insert f.name (collectCalledNames {} f.body).toList
   let cycleFuel : Nat := live.length * 2 + 4
@@ -954,7 +974,8 @@ def collectCallerMaxNodesInFns (fns : List Fn)
   let unmarkedRawCands : Std.HashMap String Nat :=
     fns.foldl (init := {}) fun m f =>
       let hotJp := isHotLockstepJp profileRows f.name
-      if !f.isInline && (hotJp || !wideMatchCalls.contains f.name) &&
+      let pureLib := pureLibSet.contains f.name
+      if !f.isInline && (hotJp || pureLib || !wideMatchCalls.contains f.name) &&
           !mediumSwitchJpCalls.contains f.name &&
           f.typeParams.isEmpty && !Lower.hasDoubleColon f.name.toList &&
           Lower.allDistinct (f.params.map Prod.fst) && !callsAny [f.name] f.body then
@@ -962,7 +983,8 @@ def collectCallerMaxNodesInFns (fns : List Fn)
         let cnt := callCounts.getD f.name 0
         let worstPlus := rawCallerPlus.getD f.name 0
         let cap :=
-          if hotJp then maxHotJpFusedNodes
+          if pureLib then maxLibWrapperFusedNodes
+          else if hotJp then maxHotJpFusedNodes
           else if cnt == 1 then maxUnmarkedJpFusedNodes
           else maxUnmarkedMultiJpFusedNodes
         if worstPlus ≤ cap then
@@ -976,6 +998,8 @@ def collectCallerMaxNodesInFns (fns : List Fn)
               (5 ≤ cnt && cnt ≤ 8 && sz ≤ maxUnmarkedTinyMultiJpNodes) ||
               (9 ≤ cnt && cnt ≤ 16 && sz ≤ maxUnmarkedMicroMultiJpNodes) ||
               (cnt ≥ 17 && sz ≤ maxUnmarkedManyMultiJpNodes)) then
+            m.insert f.name sz
+          else if pureLib && 1 ≤ cnt && cnt ≤ 8 then
             m.insert f.name sz
           else if unmarkedFunCandidateName f.name &&
                   !(cnt ≥ 2 && (collectCalledNames {} f.body).toList.any (·.startsWith "j")) &&
@@ -997,28 +1021,37 @@ def collectCallerMaxNodesInFns (fns : List Fn)
         else m
       else m
   let allRawCands := unmarkedRawCands.fold (init := isInlineSz) fun m k v => m.insert k v
-  let (activeUnmarked, _) : Std.HashMap String Nat × Std.HashSet String :=
+  -- Pass 1: prioritize profiled hot lockstep `j*` candidates so outer hot lockstep dispatchers
+  -- (e.g. `j205_421` in `whnfCoreFinal`) fuse into their parent before colder inner `j*` arms
+  -- can bloat them or trigger mutual blocking, while blocking their callees in the same round.
+  let (hotActive, hotBlocked) : Std.HashMap String Nat × Std.HashSet String :=
     fns.foldl (init := ({}, {})) fun (m, blocked) f =>
-      if unmarkedRawCands.contains f.name then
+      if unmarkedRawCands.contains f.name && isHotLockstepJp profileRows f.name then
         let cnt := callCounts.getD f.name 0
-        -- Block multi-call unmarked candidates calling ≥ 2 active candidates (`isInlineSz ∪
-        -- unmarkedRawCands`), preventing mixed-inline `2^k` diamond cascades across rounds.
-        -- For profiled hot lockstep `j*` chains (`isHotLockstepJp`), accept a greedy independent
-        -- set so symmetric mutual blocking (`j1 → 2× j2 → 2× j3`) collapses alternating steps
-        -- per round without ever allowing two adjacent `cnt ≥ 2` stages to fuse together.
-        if cnt ≥ 2 then
-          if isHotLockstepJp profileRows f.name then
-            let acceptedSoFar := m.fold (init := isInlineSz) fun acc k v => acc.insert k v
-            if blocked.contains f.name || countSmallJpCalls acceptedSoFar f.body ≥ 2 then
-              (m, blocked)
-            else
-              let callees := collectCalledNames {} f.body
-              let blocked' := callees.fold (init := blocked) fun s nm => s.insert nm
-              (m.insert f.name (unmarkedRawCands.getD f.name 0), blocked')
-          else if countSmallJpCalls allRawCands f.body ≥ 2 then (m, blocked)
-          else (m.insert f.name (unmarkedRawCands.getD f.name 0), blocked)
-        else (m.insert f.name (unmarkedRawCands.getD f.name 0), blocked)
+        if blocked.contains f.name then (m, blocked)
+        else if cnt ≥ 2 then
+          let acceptedSoFar := m.fold (init := isInlineSz) fun acc k v => acc.insert k v
+          if countSmallJpCalls acceptedSoFar f.body ≥ 2 then (m, blocked)
+          else
+            let callees := collectCalledNames {} f.body
+            let blocked' := callees.fold (init := blocked) fun s nm => s.insert nm
+            (m.insert f.name (unmarkedRawCands.getD f.name 0), blocked')
+        else
+          let callees := collectCalledNames {} f.body
+          let blocked' := callees.fold (init := blocked) fun s nm =>
+            if isHotLockstepJp profileRows nm then s else s.insert nm
+          (m.insert f.name (unmarkedRawCands.getD f.name 0), blocked')
       else (m, blocked)
+  -- Pass 2: admit non-hot unmarked candidates not blocked by Pass 1, keeping the strict
+  -- diamond-cascade guard on multi-call candidates.
+  let activeUnmarked : Std.HashMap String Nat :=
+    fns.foldl (init := hotActive) fun m f =>
+      if unmarkedRawCands.contains f.name && !isHotLockstepJp profileRows f.name &&
+          !hotBlocked.contains f.name then
+        let cnt := callCounts.getD f.name 0
+        if cnt ≥ 2 && countSmallJpCalls allRawCands f.body ≥ 2 then m
+        else m.insert f.name (unmarkedRawCands.getD f.name 0)
+      else m
   let budgetRejected : Std.HashSet String :=
     live.foldl (init := {}) fun rej caller =>
       let baseSz := exprNodes caller.body + sumSmallJpCalleeNodes isInlineSz caller.body
@@ -1028,7 +1061,8 @@ def collectCallerMaxNodesInFns (fns : List Fn)
           match activeUnmarked.get? nm with
           | some sz =>
             let cap :=
-              if isHotLockstepJp profileRows nm then maxHotJpFusedNodes
+              if pureLibSet.contains nm then maxLibWrapperFusedNodes
+              else if isHotLockstepJp profileRows nm then maxHotJpFusedNodes
               else if callCounts.getD nm 0 == 1 then maxUnmarkedJpFusedNodes
               else maxUnmarkedMultiJpFusedNodes
             arr.push (nm, sites * sz, cap)
@@ -1039,7 +1073,8 @@ def collectCallerMaxNodesInFns (fns : List Fn)
         if running + added ≤ cap then (running + added, r)
         else (running, r.insert nm)
       rej'
-  let rejectSentinel := max maxUnmarkedJpFusedNodes maxHotJpFusedNodes + 1
+  let rejectSentinel :=
+    max (max maxUnmarkedJpFusedNodes maxHotJpFusedNodes) maxLibWrapperFusedNodes + 1
   fns.foldl (init := {}) fun acc f =>
     if !f.isInline then
       if activeUnmarked.contains f.name && !budgetRejected.contains f.name then
@@ -1049,16 +1084,17 @@ def collectCallerMaxNodesInFns (fns : List Fn)
 
 /-- Whether an unmarked (`isInline = false`) non-recursive join point `j*` or small helper
 `f*` (excluding root `"f0"`, `*_slow`, and `*_fallback`) is eligible for post-lowering fusion:
-outside wide (`≥ 4`-arm) switches (unless a profiled hot lockstep join point `isHotLockstepJp`),
-bounded by cumulative projected caller AST size (`maxCallerNodes` from
-`collectCallerMaxNodesInFns`, which blocks multi-call unmarked diamond cascades so `2^k`
-expansion cannot compound), and sized according to call count. -/
+outside wide (`≥ 4`-arm) switches (unless a profiled hot lockstep join point `isHotLockstepJp`
+or branch-free library wrapper `isPureLibWrapper`), bounded by cumulative projected caller AST
+size (`maxCallerNodes` from `collectCallerMaxNodesInFns`, which blocks multi-call unmarked
+diamond cascades so `2^k` expansion cannot compound), and sized according to call count. -/
 def jpFuseEligible (callCounts maxCallerNodes : Std.HashMap String Nat)
     (wideMatchCalls : Std.HashSet String) (f : Fn)
     (profileRows : Std.HashMap String Nat := {}) : Bool :=
   (f.name.startsWith "j" || unmarkedFunCandidateName f.name) &&
     let hotJp := isHotLockstepJp profileRows f.name
-    (hotJp || !wideMatchCalls.contains f.name) &&
+    let pureLib := isPureLibWrapper f
+    (hotJp || pureLib || !wideMatchCalls.contains f.name) &&
     let sz := exprNodes f.body
     let cnt := callCounts.getD f.name 0
     let callerSz := maxCallerNodes.getD f.name 0
@@ -1076,6 +1112,7 @@ def jpFuseEligible (callCounts maxCallerNodes : Std.HashMap String Nat)
           (9 ≤ cnt && cnt ≤ 16 && sz ≤ maxUnmarkedMicroMultiJpNodes) ||
           (cnt ≥ 17 && sz ≤ maxUnmarkedManyMultiJpNodes))))
     else
+      (pureLib && 1 ≤ cnt && cnt ≤ 8 && callerSz ≤ maxLibWrapperFusedNodes) ||
       ((cnt == 1 && sz ≤ maxUnmarkedSingleFunNodes && callerSz ≤ maxUnmarkedJpFusedNodes) ||
        (callerSz ≤ maxUnmarkedMultiJpFusedNodes &&
          ((cnt == 2 && sz ≤ maxUnmarkedTwoCallFunNodes) ||
