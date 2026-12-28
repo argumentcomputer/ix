@@ -16,7 +16,7 @@ Migrated verbatim from inline `#guard` assertions across 7 production modules:
 * `IxCCAiur.CertifiedBindings23` (34 checks)
 * `IxCCAiur.Driver` (43 checks)
 * `IxCCAiur.CertifiedBuild` (86 checks)
-* `IxCCAiur.Cli` / `IxCCAiur.Main` (83 checks)
+* `IxCCAiur.Cli` / `IxCCAiur.Main` (84 checks)
 * `IxCCAiur.ConcreteArtifactWitness` (26 checks) -/
 
 set_option autoImplicit false
@@ -1543,7 +1543,7 @@ def suite : LSpec.Spec := LSpec.describe "CertifiedBuild" do
 
 end CertifiedBuildSection
 
-/-! ## 6. `IxCCAiur.Cli` / `IxCCAiur.Main` (83 checks) -/
+/-! ## 6. `IxCCAiur.Cli` / `IxCCAiur.Main` (84 checks) -/
 
 namespace CliSection
 open IxCC IxCC.AiurBackend
@@ -1934,6 +1934,12 @@ def suite : LSpec.Spec := LSpec.describe "Cli" do
   )
   LSpec.itCheck "guard_083: legacy second positional sidecar refused" (fun () =>
     (parse ["a.ixe", "a.equations.json"] {}).isOk == false
+  )
+  LSpec.itCheck "guard_084: effectiveVecProfilePath falls back to --profile-rows for auto-vectorize / dense" (fun () =>
+    effectiveVecProfilePath { autoVectorize := true, profileRows := some "pgo.json" } == some "pgo.json" &&
+    effectiveVecProfilePath { autoVectorize := true, profileRows := some "pgo.json", vecProfile := some "vec.json" } == some "vec.json" &&
+    effectiveVecProfilePath { autoGroupDense := true, profileRows := some "pgo.json" } == some "pgo.json" &&
+    effectiveVecProfilePath { autoVectorize := false, autoGroupDense := false, profileRows := some "pgo.json" } == none
   )
 
 end CliSection

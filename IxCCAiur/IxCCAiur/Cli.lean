@@ -854,6 +854,14 @@ def parseVectorizeProfileJson (text : String) : Except String (List (String × N
       | _ =>
         throw "vec-profile: expected shard-profile JSON, function_rows JSON, or {chip: rows} object"
 
+/-- Effective vectorization profile path: uses `--vec-profile` when given, and
+otherwise falls back to `--profile-rows` whenever `--auto-vectorize` or
+`--auto-group-dense` is enabled so uninvoked 0-row chips are never evaluated at
+`defaultEvalRows = 65536`. -/
+def effectiveVecProfilePath (o : Options) : Option String :=
+  o.vecProfile.orElse fun _ =>
+    if o.autoVectorize || o.autoGroupDense then o.profileRows else none
+
 def loadVectorizeProfile? (path? : Option String) : IO (List (String × Nat)) := do
   match path? with
   | some p =>
@@ -1820,7 +1828,7 @@ def runTyped (o : Options) (front : Driver.Front) (baseSched : Schedule.CircuitS
           decide (k > Aiur.Optimized.Vectorize.maxVectorizedLanes) then
         IO.eprintln s!"ixcc-aiur: --certified-build forbids --vectorize-plan entry '{badChip}' with {badLanes} lanes (> {Aiur.Optimized.Vectorize.maxVectorizedLanes}); no package written"
         return 1
-    let vecProfileRows ← loadVectorizeProfile? o.vecProfile
+    let vecProfileRows ← loadVectorizeProfile? (effectiveVecProfilePath o)
     let vecOpts : Driver.VectorizeOptions := {
       auto := o.autoVectorize
       slotMode := o.vecSlotMode
