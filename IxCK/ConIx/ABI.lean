@@ -11,6 +11,7 @@ public import IxCK.ConIx.Ingress.IxeV6
 public import IxCK.ConIx.Ingress.Export
 public import IxCK.ConIx.Ingress.Olean
 public import IxCK.ConIx.Fallback
+public import IxCK.ConIx.CfkFast
 public import IxCK.Kernel.Checker.NativeABI
 
 @[expose] public section
@@ -45,7 +46,7 @@ set_option autoImplicit false
 
 namespace Ix.ConIx
 
-open Ix.Kernel (PhaseAEnv WorkerCache WorkerBatchRes CheckCache
+open Ix.Kernel (PhaseAEnv WorkerCache WorkerBatchRes CheckCache HExpr
   cfk1Magic cfCheckErrBit nativeEnvEmpty nativeEnvAddBatch nativeCheckBatch
   nativeWorkerCacheEmpty nativeCheckBatchCached nativeEnvTaskCount cfSelfTestChunk)
 
@@ -99,6 +100,7 @@ structure ConIxWorkerCache where
   small       : Bool
   bound       : Bool
   worker      : Option ConIxWorker
+  cfkState    : Option CfkWorkerState
   nativeCache : WorkerCache .anon
 
 /-- Return bundle of `conix_check_batch_cached` matching `Ix.Kernel.WorkerBatchRes`. -/
@@ -122,7 +124,7 @@ structure ConIxBatchRes where
 
 instance : Inhabited ConIxPhaseAEnv := ⟨mkFailedConIxEnv false⟩
 instance : Inhabited ConIxWorkerCache :=
-  ⟨⟨true, false, none, nativeWorkerCacheEmpty 1⟩⟩
+  ⟨⟨true, false, none, none, nativeWorkerCacheEmpty 1⟩⟩
 instance : Inhabited ConIxBatchRes := ⟨⟨0, default⟩⟩
 
 /-- Peek first non-whitespace byte of `bs` to detect NDJSON (`'{' = 0x7B`). -/
@@ -133,17 +135,17 @@ def firstNonWsByte (bs : Array UInt8) : UInt8 :=
 /-! ## Per-Task Phase-B Verification Loop (Fast Path + Lazy Proof Decode + `IxCK.Native` Fallback) -/
 
 def bindWorkerCache (env : ConIxEnv) (wc : ConIxWorkerCache) :
-    Bool × ConIxWorker × WorkerCache .anon :=
-  let ⟨isSmall, _, wOpt, nc⟩ := wc
+    Bool × ConIxWorker × Option CfkWorkerState × WorkerCache .anon :=
+  let ⟨isSmall, _, wOpt, cfkOpt, nc⟩ := wc
   match wOpt with
-  | some w => (isSmall, w, nc)
+  | some w => (isSmall, w, cfkOpt, nc)
   | none =>
     -- Keep `ScratchExprSoA` and epoch caches L2-compact (`O(1)` `resetSession` resets
     -- bump cursors whenever a task nears 75% fill; huge proofs fall through to `IxCK.Native`).
-    let exprCap := if isSmall then 1024 else 2048
-    let cacheCap := if isSmall then 256 else 512
-    let maxFv := if isSmall then 256 else 512
-    (isSmall, ConIxWorker.ofEnv env exprCap cacheCap maxFv, nc)
+    let exprCap := if isSmall then 4096 else 32768
+    let cacheCap := if isSmall then 1024 else 8192
+    let maxFv := if isSmall then 1024 else 4096
+    (isSmall, ConIxWorker.ofEnv env exprCap cacheCap maxFv, cfkOpt, nc)
 
 def mkFreshNativeCheckCache (wcSmall : Bool) : CheckCache .anon :=
   CheckCache.empty (if wcSmall then 256 else 16384)
@@ -152,7 +154,7 @@ def mkFreshNativeCheckCache (wcSmall : Bool) : CheckCache .anon :=
                    (if wcSmall then 128 else 8192)
 
 def checkOneExportOleanTaskBody (env : ConIxPhaseAEnv) (wcSmall : Bool)
-    (w0 : ConIxWorker) (ncCache0 : CheckCache .anon) (ncLimit0 i : Nat)
+    (w0 : ConIxWorker) (cfkOpt : Option CfkWorkerState) (ncCache0 : CheckCache .anon) (ncLimit0 i : Nat)
     (cid lim caps pOff pLen tyEnvId : UInt32) (numLvls fastFuel nativeFuel : Nat)
     (isExportSrc isThm isDefn hasVal needsFb : Bool) : UInt32 × ConIxWorkerCache :=
   let origIdx :=
@@ -165,28 +167,40 @@ def checkOneExportOleanTaskBody (env : ConIxPhaseAEnv) (wcSmall : Bool)
       | some ol => (ol.perm.getD i (UInt32.ofNat i)).toNat
       | none => i
   -- Export/Olean `.def` and type-only tasks try `ConIx-KHM` directly from `EnvExprSoA`.
-  -- Lazy `.thm`/`.opaq` proofs carry unannotated binders (`pwCodeUnknown`), so route
-  -- directly to O(DAG) `decode*TaskValHExpr` + `checkTaskFastWithNativeCtx` (zero double-decode!).
-  let (decCode, valScratchId) : UInt32 × ExprId :=
-    if !hasVal then (0, nullHandle)
+  -- Export lazy `.thm`/`.opaq` proofs decode directly into worker-local `ScratchExprSoA`
+  -- via `decodeExportTaskProofToScratch3` so string/proof theorems also hit `ConIx-KHM`!
+  let (decCode, wDec, valScratchId) : UInt32 × ConIxWorker × ExprId :=
+    if !hasVal then (0, w0, nullHandle)
     else if isDefn then
       if isValidHandle32 tyEnvId && isValidHandle32 (env.conixEnv.consts.valAt cid) then
-        (0, env.conixEnv.consts.valAt cid)
-      else (1, nullHandle)
-    else (1, nullHandle)
+        (0, w0, env.conixEnv.consts.valAt cid)
+      else (1, w0, nullHandle)
+    else if isExportSrc && !needsFb then
+      match env.exportRes with
+      | some er =>
+        let ⟨ar0, wm0, fv0, wcc0, wc0c, rwc0, dc0, ic0, inf0, iio0, deq0, dfc0, ll0, ep0, te0, tl0, tc0, mrl0⟩ := w0
+        let (c3, ar1, valS) := decodeExportTaskProofToScratch3 er origIdx pOff ar0 ep0
+        (c3, ⟨ar1, wm0, fv0, wcc0, wc0c, rwc0, dc0, ic0, inf0, iio0, deq0, dfc0, ll0, ep0, te0, tl0, tc0, mrl0⟩, valS)
+      | none => (1, w0, nullHandle)
+    else (1, w0, nullHandle)
+  if decCode == (2 : UInt32) then
+    (fallbackDecline, ⟨wcSmall, true, some wDec, cfkOpt, ⟨ncCache0, ncLimit0⟩⟩)
+  else if decCode == (3 : UInt32) then
+    (fallbackReject, ⟨wcSmall, true, some wDec, cfkOpt, ⟨ncCache0, ncLimit0⟩⟩)
+  else
   let nl32 := UInt32.ofNat numLvls
   let lvlsOk :=
-    isValidHandle32 tyEnvId && arenaExprLvlsBounded w0.arena nl32 4096 tyEnvId &&
-    (!hasVal || (isValidHandle32 valScratchId && arenaExprLvlsBounded w0.arena nl32 4096 valScratchId))
+    isValidHandle32 tyEnvId && arenaExprLvlsBounded wDec.arena nl32 4096 tyEnvId &&
+    (!hasVal || (isValidHandle32 valScratchId && arenaExprLvlsBounded wDec.arena nl32 4096 valScratchId))
   let (wFast, fastHit) : ConIxWorker × Bool :=
-    if decCode == (0 : UInt32) && !needsFb && lvlsOk then
+    if decCode == (0 : UInt32) && !needsFb && lvlsOk && !wDec.arena.needsReset && !wDec.fvars.needsReset then
       let (w1, fv) :=
-        if hasVal then checkValTaskFast w0 lim caps isThm tyEnvId valScratchId fastFuel
-        else checkTypeFast w0 lim caps tyEnvId fastFuel
+        if hasVal then checkValTaskFast wDec lim caps isThm tyEnvId valScratchId fastFuel
+        else checkTypeFast wDec lim caps tyEnvId fastFuel
       (w1, fv == acceptVerdict32)
-    else (w0, false)
+    else (wDec, false)
   if fastHit then
-    (fallbackAccept, ⟨wcSmall, true, some wFast, ⟨ncCache0, ncLimit0⟩⟩)
+    (fallbackAccept, ⟨wcSmall, true, some wFast, cfkOpt, ⟨ncCache0, ncLimit0⟩⟩)
   else
     let tyH :=
       if isExportSrc then
@@ -218,9 +232,9 @@ def checkOneExportOleanTaskBody (env : ConIxPhaseAEnv) (wcSmall : Bool)
         | some ol => decodeOleanTaskValHExpr env.rawBytes ol origIdx pOff pLen
         | none => (arenaReject, Ix.Kernel.HExpr.dummy)
     if valStatus == arenaDecline then
-      (fallbackDecline, ⟨wcSmall, true, some wFast, ⟨ncCache0, ncLimit0⟩⟩)
+      (fallbackDecline, ⟨wcSmall, true, some wFast, cfkOpt, ⟨ncCache0, ncLimit0⟩⟩)
     else if valStatus != arenaAccept then
-      (fallbackReject, ⟨wcSmall, true, some wFast, ⟨ncCache0, ncLimit0⟩⟩)
+      (fallbackReject, ⟨wcSmall, true, some wFast, cfkOpt, ⟨ncCache0, ncLimit0⟩⟩)
     else
       let ncIn :=
         if Nat.ble ncLimit0 lim.toNat then ncCache0
@@ -228,73 +242,89 @@ def checkOneExportOleanTaskBody (env : ConIxPhaseAEnv) (wcSmall : Bool)
       let ⟨vOut, _, wOut, ncOutCache⟩ :=
         checkTaskFastWithNativeCtx wFast ncIn env.nativeEnv.ctx lim caps numLvls isThm hasVal
           tyEnvId valScratchId tyH valH fastFuel nativeFuel true
-      (vOut, ⟨wcSmall, true, some wOut, ⟨ncOutCache, lim.toNat⟩⟩)
+      (vOut, ⟨wcSmall, true, some wOut, cfkOpt, ⟨ncOutCache, lim.toNat⟩⟩)
 
 def checkOneExportOleanTaskGo (env : ConIxPhaseAEnv) (wcSmall : Bool)
-    (w0 : ConIxWorker) (ncCache0 : CheckCache .anon) (ncLimit0 i : Nat)
+    (w0 : ConIxWorker) (cfkOpt : Option CfkWorkerState) (ncCache0 : CheckCache .anon) (ncLimit0 i : Nat)
     (cid lim caps pOff pLen tyEnvId : UInt32) (numLvls fastFuel nativeFuel : Nat)
     (isExportSrc isThm isDefn hasVal needsFb : Bool) : Nat → UInt32 × ConIxWorkerCache
-  | 0 => checkOneExportOleanTaskBody env wcSmall w0 ncCache0 ncLimit0 i
+  | 0 => checkOneExportOleanTaskBody env wcSmall w0 cfkOpt ncCache0 ncLimit0 i
            cid lim caps pOff pLen tyEnvId numLvls fastFuel nativeFuel
            isExportSrc isThm isDefn hasVal needsFb
-  | n + 1 => checkOneExportOleanTaskGo env wcSmall w0 ncCache0 ncLimit0 i
+  | n + 1 => checkOneExportOleanTaskGo env wcSmall w0 cfkOpt ncCache0 ncLimit0 i
                cid lim caps pOff pLen tyEnvId numLvls fastFuel nativeFuel
                isExportSrc isThm isDefn hasVal needsFb n
 
 @[inline] def checkOneExportOleanTask (env : ConIxPhaseAEnv) (wcSmall : Bool)
-    (w0 : ConIxWorker) (ncCache0 : CheckCache .anon) (ncLimit0 i : Nat)
+    (w0 : ConIxWorker) (cfkOpt : Option CfkWorkerState) (ncCache0 : CheckCache .anon) (ncLimit0 i : Nat)
     (cid lim caps pOff pLen tyEnvId : UInt32) (numLvls fastFuel nativeFuel : Nat)
     (isExportSrc isThm isDefn hasVal needsFb : Bool) : UInt32 × ConIxWorkerCache :=
-  checkOneExportOleanTaskGo env wcSmall w0 ncCache0 ncLimit0 i
+  checkOneExportOleanTaskGo env wcSmall w0 cfkOpt ncCache0 ncLimit0 i
     cid lim caps pOff pLen tyEnvId numLvls fastFuel nativeFuel
     isExportSrc isThm isDefn hasVal needsFb 0
 
 def checkOneIxeTaskBody (env : ConIxPhaseAEnv) (wcSmall : Bool)
-    (w0 : ConIxWorker) (ncCache0 : CheckCache .anon) (ncLimit0 : Nat)
+    (w0 : ConIxWorker) (cfkOpt : Option CfkWorkerState) (ncCache0 : CheckCache .anon) (ncLimit0 : Nat)
     (cid lim caps flags pOff pLen tyEnvId m0 : UInt32) (numLvls fastFuel nativeFuel : Nat)
     (isThm isDefn hasVal needsFb : Bool) : UInt32 × ConIxWorkerCache :=
+  if !hasVal then
+    (fallbackReject, ⟨wcSmall, true, some w0, cfkOpt, ⟨ncCache0, ncLimit0⟩⟩)
+  else
   let (okDecode, wDec, tyId, valId) : Bool × ConIxWorker × ExprId × ExprId :=
-    if !hasVal then (true, w0, tyEnvId, nullHandle)
-    else if isDefn then
+    if isDefn then
       (true, w0, tyEnvId, env.conixEnv.consts.valAt cid)
     else if (flags &&& taskFlagSrcIxeV6) != (0 : UInt32) then
       match env.ixeRes with
       | some ir =>
-        let ⟨ar0, wm0, fv0, wcc0, wc0c, inf0, iio0, deq0, ll0, ep0, tl0, tc0, mrl0⟩ := w0
-        let (okP, ar1, tyS, valS) :=
+        let ⟨ar0, wm0, fv0, wcc0, wc0c, rwc0, dc0, ic0, inf0, iio0, deq0, dfc0, ll0, ep0, te0, tl0, tc0, mrl0⟩ := w0
+        let (okP, ar1, _, valS) :=
           decodeIxeV6TaskProofToScratch env.rawBytes ir.index ir.rankToCid
             pOff.toNat pLen.toNat (cmetaNumLvls m0) ar0 ep0
-        (okP, ⟨ar1, wm0, fv0, wcc0, wc0c, inf0, iio0, deq0, ll0, ep0, tl0, tc0, mrl0⟩, tyS, valS)
+        (okP, ⟨ar1, wm0, fv0, wcc0, wc0c, rwc0, dc0, ic0, inf0, iio0, deq0, dfc0, ll0, ep0, te0, tl0, tc0, mrl0⟩, tyEnvId, valS)
       | none => (false, w0, nullHandle, nullHandle)
     else (false, w0, nullHandle, nullHandle)
   if !okDecode then
-    (fallbackReject, ⟨wcSmall, true, some wDec, ⟨ncCache0, ncLimit0⟩⟩)
+    (fallbackReject, ⟨wcSmall, true, some wDec, cfkOpt, ⟨ncCache0, ncLimit0⟩⟩)
   else
-    let ncIn :=
-      if Nat.ble ncLimit0 lim.toNat then ncCache0
-      else mkFreshNativeCheckCache wcSmall
-    let ⟨vOut, usedFb, wOut, ncOutCache⟩ :=
-      checkTaskFastWithFallback wDec ncIn lim caps numLvls isThm hasVal tyId valId
-        fastFuel nativeFuel needsFb
-    let ncOutLim := if usedFb then lim.toNat else ncLimit0
-    (vOut, ⟨wcSmall, true, some wOut, ⟨ncOutCache, ncOutLim⟩⟩)
+    let key := env.conixEnv.keyOfCid cid
+    match env.nativeEnv.ctx.indexedFind? (lim.toNat + 1) key with
+    | some hci =>
+      let (okHci, expTyH, expValH) : Bool × HExpr .anon × HExpr .anon :=
+        match hci with
+        | .defnInfo cv vH _ => (isDefn, cv.type, vH)
+        | .thmInfo cv _     => (isThm && !isDefn, cv.type, HExpr.mkBVar 0)
+        | .axiomInfo cv     => (!isThm && !isDefn, cv.type, HExpr.mkBVar 0)
+        | _                 => (false, HExpr.mkBVar 0, HExpr.mkBVar 0)
+      if !okHci then
+        (fallbackReject, ⟨wcSmall, true, some wDec, cfkOpt, ⟨ncCache0, ncLimit0⟩⟩)
+      else
+        let ncIn :=
+          if Nat.ble ncLimit0 lim.toNat then ncCache0
+          else mkFreshNativeCheckCache wcSmall
+        let ⟨vOut, usedFb, wOut, ncOutCache⟩ :=
+          checkTaskFastWithIxeNativeCtx wDec ncIn env.nativeEnv.ctx lim caps numLvls isThm isDefn
+            tyId valId expTyH expValH fastFuel nativeFuel needsFb
+        let ncOutLim := if usedFb then lim.toNat else ncLimit0
+        (vOut, ⟨wcSmall, true, some wOut, cfkOpt, ⟨ncOutCache, ncOutLim⟩⟩)
+    | none =>
+      (fallbackReject, ⟨wcSmall, true, some wDec, cfkOpt, ⟨ncCache0, ncLimit0⟩⟩)
 
 def checkOneIxeTaskGo (env : ConIxPhaseAEnv) (wcSmall : Bool)
-    (w0 : ConIxWorker) (ncCache0 : CheckCache .anon) (ncLimit0 : Nat)
+    (w0 : ConIxWorker) (cfkOpt : Option CfkWorkerState) (ncCache0 : CheckCache .anon) (ncLimit0 : Nat)
     (cid lim caps flags pOff pLen tyEnvId m0 : UInt32) (numLvls fastFuel nativeFuel : Nat)
     (isThm isDefn hasVal needsFb : Bool) : Nat → UInt32 × ConIxWorkerCache
-  | 0 => checkOneIxeTaskBody env wcSmall w0 ncCache0 ncLimit0
+  | 0 => checkOneIxeTaskBody env wcSmall w0 cfkOpt ncCache0 ncLimit0
            cid lim caps flags pOff pLen tyEnvId m0 numLvls fastFuel nativeFuel
            isThm isDefn hasVal needsFb
-  | n + 1 => checkOneIxeTaskGo env wcSmall w0 ncCache0 ncLimit0
+  | n + 1 => checkOneIxeTaskGo env wcSmall w0 cfkOpt ncCache0 ncLimit0
                cid lim caps flags pOff pLen tyEnvId m0 numLvls fastFuel nativeFuel
                isThm isDefn hasVal needsFb n
 
 @[inline] def checkOneIxeTask (env : ConIxPhaseAEnv) (wcSmall : Bool)
-    (w0 : ConIxWorker) (ncCache0 : CheckCache .anon) (ncLimit0 : Nat)
+    (w0 : ConIxWorker) (cfkOpt : Option CfkWorkerState) (ncCache0 : CheckCache .anon) (ncLimit0 : Nat)
     (cid lim caps flags pOff pLen tyEnvId m0 : UInt32) (numLvls fastFuel nativeFuel : Nat)
     (isThm isDefn hasVal needsFb : Bool) : UInt32 × ConIxWorkerCache :=
-  checkOneIxeTaskGo env wcSmall w0 ncCache0 ncLimit0
+  checkOneIxeTaskGo env wcSmall w0 cfkOpt ncCache0 ncLimit0
     cid lim caps flags pOff pLen tyEnvId m0 numLvls fastFuel nativeFuel
     isThm isDefn hasVal needsFb 0
 
@@ -308,7 +338,7 @@ Note: Destructures `wc0`, `ncPrev`, and `w0` linearly so `ConIxWorker`, `ConIxAr
 `CheckCache` stay strictly unique (`rc = 1`, zero per-task hash-table deep copies)! -/
 def checkOneConIxTask (env : ConIxPhaseAEnv) (wc0 : ConIxWorkerCache) (i fuel : Nat) :
     UInt32 × ConIxWorkerCache :=
-  let (wcSmall, wPrev, ncPrev) := bindWorkerCache env.conixEnv wc0
+  let (wcSmall, wPrev, cfkOpt, ncPrev) := bindWorkerCache env.conixEnv wc0
   let ⟨ncCache0, ncLimit0⟩ := ncPrev
   let ts := env.conixEnv.tasks
   let cid := ts.taskCid.getD i 0
@@ -328,20 +358,20 @@ def checkOneConIxTask (env : ConIxPhaseAEnv) (wc0 : ConIxWorkerCache) (i fuel : 
   let isExportSrc := (flags &&& taskFlagSrcExport) != (0 : UInt32)
   let isOleanSrc := (flags &&& taskFlagSrcOlean) != (0 : UInt32)
   let fastFuel :=
-    if isExportSrc || isOleanSrc then natMin 256 (natMax 64 fuel)
-    else natMin 2048 (natMax 128 fuel)
+    if isExportSrc || isOleanSrc then natMin 4096 (natMax 256 fuel)
+    else natMin 8192 (natMax 256 fuel)
   let nativeFuel := if Nat.blt fuel 1000 then 100000 else fuel
   -- `modeExport` / `modeOlean` deferred Phase-A decline sentinel: earlier tasks already passed!
   if (flags &&& taskFlagPhaseADecline) != (0 : UInt32) then
-    (fallbackDecline, ⟨wcSmall, true, some wPrev, ⟨ncCache0, ncLimit0⟩⟩)
+    (fallbackDecline, ⟨wcSmall, true, some wPrev, cfkOpt, ⟨ncCache0, ncLimit0⟩⟩)
   else
   let w0 := wPrev.beginTask lim caps
   if isExportSrc || isOleanSrc then
-    checkOneExportOleanTask env wcSmall w0 ncCache0 ncLimit0 i
+    checkOneExportOleanTask env wcSmall w0 cfkOpt ncCache0 ncLimit0 i
       cid lim caps pOff pLen tyEnvId numLvls fastFuel nativeFuel
       isExportSrc isThm isDefn hasVal needsFb
   else
-    checkOneIxeTask env wcSmall w0 ncCache0 ncLimit0
+    checkOneIxeTask env wcSmall w0 cfkOpt ncCache0 ncLimit0
       cid lim caps flags pOff pLen tyEnvId m0 numLvls fastFuel nativeFuel
       isThm isDefn hasVal needsFb
 
@@ -377,7 +407,9 @@ def finalizeStreamedIxe (nEnv : PhaseAEnv) (bs : Array UInt8) : ConIxPhaseAEnv :
   if !res.ok then mkFailedConIxEnv (res.status == arenaDecline)
   else
     { mode := modeIxeV6, failed := false, declined := false,
-      conixEnv := res.env, nativeEnv := nEnv, rawBytes := bs,
+      conixEnv := res.env,
+      nativeEnv := { nEnv with ctx := res.nativeCtx, limit := res.nativeLimit, indTrie := res.nativeTrie },
+      rawBytes := bs,
       streamMagic := 0, streamNext := 0, streamTotal := 0,
       ixeRes := some res, exportRes := none, oleanRes := none }
 
@@ -585,7 +617,49 @@ def conix_worker_cache_empty (small : Nat) : ConIxWorkerCache :=
   { small       := isSmall
     bound       := false
     worker      := none
+    cfkState    := none
     nativeCache := nativeWorkerCacheEmpty small }
+
+/-- Check a single `modeCfk1` task `i`: tries accept-only `ConIx-KHM` (`checkCfkValTaskFast`)
+first on `.valTask`s, delegating ONLY `fallbackVerdict32` and `.indTask`s to verified
+`IxCK.Kernel.nativeCheckBatchCached`! -/
+def checkCfkOneTaskBody (nEnv : PhaseAEnv) (cfk0 : CfkWorkerState) (nc0 : WorkerCache .anon)
+    (i fuel : Nat) : Nat × CfkWorkerState × WorkerCache .anon :=
+  match nEnv.tasks.getD i default with
+  | .valTask isThm chkVal preA valPreA _ _ tLim hN hS hP tNO lps tyH valH expTyH expValH =>
+    let fastFuel := natMin 4096 (natMax 256 fuel)
+    let (cfk1, vFast) :=
+      checkCfkValTaskFast nEnv.ctx nEnv.natOpCount cfk0 isThm chkVal preA valPreA
+        tLim hN hS hP tNO lps tyH valH expTyH expValH fastFuel
+    if vFast == acceptVerdict32 then (1, cfk1, nc0)
+    else
+      let ⟨rNat, nc1⟩ := nativeCheckBatchCached nEnv nc0 i (i + 1) fuel
+      (rNat, cfk1, nc1)
+  | .indTask .. =>
+    let ⟨rNat, nc1⟩ := nativeCheckBatchCached nEnv nc0 i (i + 1) fuel
+    (rNat, cfk0, nc1)
+
+def checkCfkOneTaskGo (nEnv : PhaseAEnv) (cfk0 : CfkWorkerState) (nc0 : WorkerCache .anon)
+    (i fuel : Nat) : Nat → Nat × CfkWorkerState × WorkerCache .anon
+  | 0 => checkCfkOneTaskBody nEnv cfk0 nc0 i fuel
+  | n + 1 => checkCfkOneTaskGo nEnv cfk0 nc0 i fuel n
+
+@[inline] def checkCfkOneTask (nEnv : PhaseAEnv) (cfk0 : CfkWorkerState) (nc0 : WorkerCache .anon)
+    (i fuel : Nat) : Nat × CfkWorkerState × WorkerCache .anon :=
+  checkCfkOneTaskGo nEnv cfk0 nc0 i fuel 0
+
+def checkCfkBatchLoop (nEnv : PhaseAEnv) (hi fuel : Nat) :
+    Nat → Nat → Nat → CfkWorkerState → WorkerCache .anon →
+    Nat × CfkWorkerState × WorkerCache .anon
+  | 0, _, checked, cfk, nc => (checked, cfk, nc)
+  | rem + 1, i, checked, cfk, nc =>
+    if Nat.ble hi i then (checked, cfk, nc)
+    else
+      let (r, cfk1, nc1) := checkCfkOneTask nEnv cfk nc i fuel
+      if Nat.beq r 1 then
+        checkCfkBatchLoop nEnv hi fuel rem (i + 1) (checked + 1) cfk1 nc1
+      else
+        (r, cfk1, nc1)
 
 /-- **Root 6:** Verify Phase-B tasks `[lo, hi)` over `mprotect(PROT_READ)`-sealed `env`,
 threading persistent worker-local `ConIxWorkerCache` across slices without teardown churn!
@@ -598,9 +672,9 @@ def conix_check_batch_cached (env : ConIxPhaseAEnv) (cache : ConIxWorkerCache)
   else if env.mode == modeStreaming then
     ⟨conixCheckErrBit, cache⟩
   else if env.mode == modeCfk1 then
-    let ⟨isSmall, isBound, w, nc⟩ := cache
+    let ⟨isSmall, isBound, w, cfkOpt, nc⟩ := cache
     let ⟨resVal, nc'⟩ := nativeCheckBatchCached env.nativeEnv nc lo hi fuel
-    ⟨resVal, ⟨isSmall, isBound, w, nc'⟩⟩
+    ⟨resVal, ⟨isSmall, isBound, w, cfkOpt, nc'⟩⟩
   else
     let total := env.conixEnv.tasks.size
     let hiClamped := if Nat.ble total hi then total else hi
@@ -896,8 +970,18 @@ def ingressTestIxeV6 : Nat :=
   let eBadLp := conix_env_add_batch (conix_env_empty 16) (bytesToWords badLpBs) badLpBs.size
   let rBadLp := conix_check_batch eBadLp 0 (conix_env_task_count eBadLp) 100000
   let okBadLp := eBadLp.failed && !eBadLp.declined && Nat.ble conixCheckErrBit rBadLp
+  -- 10. `#1073` `P0-1` adversarial `.ixe` v6 `Sort (succ^256 0)` MUST REJECT fail-closed!
+  let deepLvlBs := mkIxeV6DeepLevelBytes
+  let eDeepLvl := conix_env_add_batch (conix_env_empty 16) (bytesToWords deepLvlBs) deepLvlBs.size
+  let rDeepLvl := conix_check_batch eDeepLvl 0 (conix_env_task_count eDeepLvl) 100000
+  let okDeepLvl := eDeepLvl.failed && !eDeepLvl.declined && Nat.ble conixCheckErrBit rDeepLvl
+  -- 11. `#1073` `P0-1` adversarial `.ixe` v6 depth-4098 unbound `bvar` MUST REJECT fail-closed!
+  let deepBvBs := mkIxeV6DeepBVarBytes
+  let eDeepBv := conix_env_add_batch (conix_env_empty 16) (bytesToWords deepBvBs) deepBvBs.size
+  let rDeepBv := conix_check_batch eDeepBv 0 (conix_env_task_count eDeepBv) 100000
+  let okDeepBv := Nat.ble conixCheckErrBit rDeepBv
   if okElide && okRunGood && okRunBad && okRT && okCorrupt && okBigNat && okFastHit &&
-     okEvilAx && okEvilRec && okBadLp then 1 else 0
+     okEvilAx && okEvilRec && okBadLp && okDeepLvl && okDeepBv then 1 else 0
 
 /-- Case 3: `Ingress/Export.lean` — `lean4export` `3.1.0` & `3.2.0` canonical fast path +
 non-canonical JSON fallback + lazy `.thm` + `Prop:Prop` REJECT (`1`) + version `9.9.9` &
@@ -939,7 +1023,28 @@ def ingressTestExport : Nat :=
   let eFalse := conix_env_add_batch (conix_env_empty 16) (bytesToWords bFalse) bFalse.size
   let rFalse := conix_check_batch eFalse 0 (conix_env_task_count eFalse) 100000
   let okFalse := Nat.ble conixCheckErrBit rFalse
-  if Nat.beq r31 1 && Nat.beq r32 1 && Nat.beq rFb 1 && okBad && okVer && okUns && okSpf && okFalse then 1 else 0
+  -- 9. `#1073` `P1-3` `bvar >= 2^32` & `proj.idx >= 2^32` MUST REJECT fail-closed!
+  let bBvOvf := pushAscList
+    [0x7B,0x22,0x69,0x65,0x22,0x3A,0x30,0x2C,0x22,0x62,0x76,0x61,0x72,0x22,0x3A,
+     0x34,0x32,0x39,0x34,0x39,0x36,0x37,0x32,0x39,0x36,0x7D,0x0A] (mkExportSelfTestHeader false 0)
+  let eBvOvf := conix_env_add_batch (conix_env_empty 16) (bytesToWords bBvOvf) bBvOvf.size
+  let okBvOvf := eBvOvf.failed && !eBvOvf.declined
+  let bPrOvf := pushAscList
+    [0x7B,0x22,0x69,0x6E,0x22,0x3A,0x31,0x2C,0x22,0x73,0x74,0x72,0x22,0x3A,0x7B,0x22,0x70,0x72,0x65,
+     0x22,0x3A,0x30,0x2C,0x22,0x73,0x74,0x72,0x22,0x3A,0x22,0x53,0x22,0x7D,0x7D,0x0A,
+     0x7B,0x22,0x69,0x65,0x22,0x3A,0x30,0x2C,0x22,0x73,0x6F,0x72,0x74,0x22,0x3A,0x30,0x7D,0x0A,
+     0x7B,0x22,0x69,0x65,0x22,0x3A,0x31,0x2C,0x22,0x70,0x72,0x6F,0x6A,0x22,0x3A,0x7B,
+     0x22,0x74,0x79,0x70,0x65,0x4E,0x61,0x6D,0x65,0x22,0x3A,0x31,0x2C,
+     0x22,0x69,0x64,0x78,0x22,0x3A,0x34,0x32,0x39,0x34,0x39,0x36,0x37,0x32,0x39,0x36,0x2C,
+     0x22,0x73,0x74,0x72,0x75,0x63,0x74,0x22,0x3A,0x30,0x7D,0x7D,0x0A] (mkExportSelfTestHeader false 0)
+  let ePrOvf := conix_env_add_batch (conix_env_empty 16) (bytesToWords bPrOvf) bPrOvf.size
+  let okPrOvf := ePrOvf.failed && !ePrOvf.declined
+  -- 10. `#1073` `P1-4` `ExportNameTable` collision chain fuel exhaustion returns `fallbackSentinel32`!
+  let okCollFail :=
+    ExportNameTable.findExistingStrFields #[] #[] #[] #[] #[] #[] 0 #[] 0 0 == fallbackSentinel32 &&
+    ExportNameTable.findExistingNumFields #[] #[] #[] #[] 0 0 0 0 == fallbackSentinel32
+  if Nat.beq r31 1 && Nat.beq r32 1 && Nat.beq rFb 1 && okBad && okVer && okUns && okSpf && okFalse &&
+     okBvOvf && okPrOvf && okCollFail then 1 else 0
 
 /-- Case 4: `Ingress/Olean.lean` — binary `.olean` `v2` (`4.34.1`) & `v4` (`4.37.1`)
 header parsing, `ModuleData` + lazy `.thm` proof decoding, `Prop : Prop` reject,

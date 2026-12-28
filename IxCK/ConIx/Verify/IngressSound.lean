@@ -1083,7 +1083,8 @@ theorem conixLoadChunks_cfk1_eq :
 
 /-- Exact equality between `conix_check_batch` and `Ix.Kernel.nativeCheckBatch` on `modeCfk1`. -/
 theorem conix_check_batch_cfk1_eq {env : ConIxPhaseAEnv}
-    (hf : env.failed = false) (hm : env.mode = modeCfk1) (lo hi fuel : Nat) :
+    (hf : env.failed = false) (hm : env.mode = modeCfk1)
+    (lo hi fuel : Nat) :
     conix_check_batch env lo hi fuel = nativeCheckBatch env.nativeEnv lo hi fuel := by
   unfold conix_check_batch
   have hNotStr : (modeCfk1 == modeStreaming) = false := by decide

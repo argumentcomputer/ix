@@ -369,18 +369,44 @@ theorem anonIxe_phaseA_thm_elided (isThm : Bool) (hdr : V6HdrInfo)
     (hOk : (loadOneIxeLazy isThm hdr cid key lpList tyId declLim myKey nsGroup tyH cOff cLen env2 st).status = 0)
     (_hSt0 : st.status = 0) :
     let resEnv := (loadOneIxeLazy isThm hdr cid key lpList tyId declLim myKey nsGroup tyH cOff cLen env2 st).env
-    resEnv.consts =
-      (installConstWithMasks env2 cid key (if isThm then ckindThm else ckindOpaque)
-        hintOpaque false hdr.numLvls tyId nullHandle 0 0 declLim myKey st.capsSnap).consts := by
+    ∃ env2a safeTyId,
+      resEnv.consts =
+        (installConstWithMasks env2a cid key (if isThm then ckindThm else ckindOpaque)
+          hintOpaque false hdr.numLvls safeTyId nullHandle 0 0 declLim myKey st.capsSnap).consts := by
   unfold loadOneIxeLazy at hOk ⊢
-  dsimp only at hOk ⊢
-  cases hAnc : Ix.Kernel.declAnchorOkFO (if isThm = true then Declaration.thmDecl ⟨key, lpList, tyH.toExpr⟩ (Expr.bvar 0)
-      else Declaration.opaqueDecl ⟨key, lpList, tyH.toExpr⟩ (Expr.bvar 0)) with
-  | false =>
-    simp only [hAnc, Bool.not_false, ↓reduceIte, rejectIxeStEnv] at hOk
-    exact absurd hOk (by decide)
-  | true =>
-    simp only [Bool.not_true, Bool.false_eq_true, ↓reduceIte]
+  cases hPre : (!HExpr.looseBVarsBounded 0 tyH || HExpr.hasFvar tyH ||
+      !Ix.Kernel.hAllLevelParamsDefined lpList tyH ||
+      Nat.ble 0x100000000 cOff || Nat.ble 0x100000000 cLen || Nat.ble 0x100000000 (cOff + cLen))
+  · simp only [hPre, Bool.false_eq_true, ↓reduceIte] at hOk ⊢
+    cases hRes : Ix.Kernel.hConstsResolveAtC st.nativeCtx st.nativeLimit tyH st.nativeCache.bumpIntern with
+    | mk tyResOk c0a =>
+      simp only [hRes] at hOk ⊢
+      cases tyResOk
+      · simp only [Bool.not_false, ↓reduceIte, rejectIxeStEnv] at hOk; exact absurd hOk (by decide)
+      · simp only [Bool.not_true, Bool.false_eq_true, ↓reduceIte] at hOk ⊢
+        cases hAnn : (if !HExpr.hasBLP tyH then Ix.Kernel.CacheRes.ok tyH c0a
+            else Ix.Kernel.annotateCached 1000000 st.nativeCtx false 0 tyH c0a) with
+        | err => simp only [hAnn, rejectIxeStEnv] at hOk; exact absurd hOk (by decide)
+        | ok tyA c1 =>
+          simp only [hAnn] at hOk ⊢
+          cases hLp : Ix.Kernel.hAllLevelParamsDefined lpList tyA
+          · simp only [hLp, Bool.not_false, ↓reduceIte, rejectIxeStEnv] at hOk; exact absurd hOk (by decide)
+          · simp only [hLp, Bool.not_true, Bool.false_eq_true, ↓reduceIte] at hOk ⊢
+            cases hUnl : Ix.Kernel.hUnliftIfChanged tyH.toExpr tyH tyA st.nativeUC with
+            | mk tyRawA uc1 =>
+              simp only [hUnl] at hOk ⊢
+              cases hAnc : Ix.Kernel.declAnchorOkFO
+                  (if isThm then Declaration.thmDecl ⟨key, lpList, tyRawA⟩ (Expr.bvar 0)
+                   else Declaration.opaqueDecl ⟨key, lpList, tyRawA⟩ (Expr.bvar 0))
+              · simp only [hAnc, Bool.not_false, ↓reduceIte, rejectIxeStEnv] at hOk; exact absurd hOk (by decide)
+              · simp only [Bool.not_true, Bool.false_eq_true, ↓reduceIte]
+                cases hInt : (if HExpr.hasBLP tyH then
+                    internIxeHExprToEnv st.keyToCid hdr.numLvls.toNat 16384 tyA env2
+                    else (true, env2, tyId)) with
+                | mk okTeRaw p =>
+                  rcases p with ⟨env2a, tyIdA⟩
+                  exact ⟨env2a, _, rfl⟩
+  · simp only [hPre, ↓reduceIte, rejectIxeStEnv] at hOk; exact absurd hOk (by decide)
 
 /-- **Accept-Only Phase-B Theorem (`checkAnonIxeTask_accept_cases`):**
 Whenever `checkAnonIxeTask bs res w cache taskIdx fuel` returns `fallbackAccept (0)`:

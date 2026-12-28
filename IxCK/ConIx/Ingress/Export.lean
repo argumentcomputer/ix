@@ -1014,7 +1014,7 @@ def numHash63 (preIdx nv : Nat) : UInt64 :=
 def findExistingStrFields (compKind : Array UInt8) (parent strOff strLen dedupNext : Array UInt32)
     (strBuf : Array UInt8) (preIdx : UInt32) (seg : Array UInt8) :
     Nat → UInt32 → UInt32
-  | 0, _ => notFound32
+  | 0, cur => if cur == notFound32 then notFound32 else fallbackSentinel32
   | fuel + 1, cur =>
     if cur == notFound32 then notFound32
     else
@@ -1030,7 +1030,7 @@ def findExistingStrFields (compKind : Array UInt8) (parent strOff strLen dedupNe
 def findExistingNumFields (compKind : Array UInt8) (parent dedupNext : Array UInt32)
     (numVal : Array Nat) (preIdx : UInt32) (nv : Nat) :
     Nat → UInt32 → UInt32
-  | 0, _ => notFound32
+  | 0, cur => if cur == notFound32 then notFound32 else fallbackSentinel32
   | fuel + 1, cur =>
     if cur == notFound32 then notFound32
     else
@@ -1135,8 +1135,11 @@ def bindStrGo (t : ExportNameTable) (extId preExtId : Nat) (seg : Array UInt8) :
         let preIdx := preSlot.toNat
         let h63 := strHash63 preIdx seg
         let oldHead := dedupHead.getRaw h63
-        let hit := findExistingStrFields compKind parent strOff strLen dedupNext strBuf preSlot seg 64 oldHead
-        if hit != notFound32 then
+        let hit := findExistingStrFields compKind parent strOff strLen dedupNext strBuf preSlot seg (parent.size + 1) oldHead
+        if hit == fallbackSentinel32 then
+          (false, ⟨parent, hash32, nsGroup, pinnedCid, assigned, isClassNm, isLeanNs, inertKind,
+                   canonKey, compKind, strOff, strLen, strBuf, numVal, dedupHead, dedupNext, idMap⟩)
+        else if hit != notFound32 then
           let (okM, im') := idMap.insertSlot extId hit
           (okM, ⟨parent, hash32, nsGroup, pinnedCid, assigned, isClassNm, isLeanNs, inertKind,
                  canonKey, compKind, strOff, strLen, strBuf, numVal, dedupHead, dedupNext, im'⟩)
@@ -1196,8 +1199,11 @@ def bindNumGo (t : ExportNameTable) (extId preExtId nv : Nat) :
         let preIdx := preSlot.toNat
         let h63 := numHash63 preIdx nv
         let oldHead := dedupHead.getRaw h63
-        let hit := findExistingNumFields compKind parent dedupNext numVal preSlot nv 64 oldHead
-        if hit != notFound32 then
+        let hit := findExistingNumFields compKind parent dedupNext numVal preSlot nv (parent.size + 1) oldHead
+        if hit == fallbackSentinel32 then
+          (false, ⟨parent, hash32, nsGroup, pinnedCid, assigned, isClassNm, isLeanNs, inertKind,
+                   canonKey, compKind, strOff, strLen, strBuf, numVal, dedupHead, dedupNext, idMap⟩)
+        else if hit != notFound32 then
           let (okM, im') := idMap.insertSlot extId hit
           (okM, ⟨parent, hash32, nsGroup, pinnedCid, assigned, isClassNm, isLeanNs, inertKind,
                  canonKey, compKind, strOff, strLen, strBuf, numVal, dedupHead, dedupNext, im'⟩)
@@ -1620,12 +1626,57 @@ def matExportExprToEH (names : ExportNameTable) (lvls : ExportLevelTable)
 
 /-! ## Interning Certified `Ix.Kernel.HExpr .anon` → `ConIxEnv` (`EnvExprSoA`, Node-Budgeted!) -/
 
-def exportEnvInternBudget : Nat := 2048
+def exportEnvInternBudget : Nat := 4096
+
+def listIdxOfNat : List Nat → Nat → Nat → UInt32
+  | [], _, _ => notFound32
+  | x :: xs, target, i =>
+    if Nat.beq x target then UInt32.ofNat i
+    else listIdxOfNat xs target (i + 1)
+
+/-- Intern `u : Level` into `EnvLevelSoA`, remapping every `Level.param p` to its dense
+canonical index `indexOf p lps ∈ 0..lps.length - 1` (`ConIxEnv` canonical level order). -/
+def internLevelRemapped (el : EnvLevelSoA) (lps : List Nat) : Level → EnvLevelSoA × LevelId
+  | .zero => (el, (0 : UInt32))
+  | .succ u =>
+    let (el1, uId) := internLevelRemapped el lps u
+    if isSentinel32 uId then (el1, uId) else el1.mkSucc uId
+  | .max u v =>
+    let (el1, uId) := internLevelRemapped el lps u
+    if isSentinel32 uId then (el1, uId)
+    else
+      let (el2, vId) := internLevelRemapped el1 lps v
+      if isSentinel32 vId then (el2, vId) else el2.mkMax uId vId
+  | .imax u v =>
+    let (el1, uId) := internLevelRemapped el lps u
+    if isSentinel32 uId then (el1, uId)
+    else
+      let (el2, vId) := internLevelRemapped el1 lps v
+      if isSentinel32 vId then (el2, vId) else el2.mkIMax uId vId
+  | .param p =>
+    let idx := listIdxOfNat lps p 0
+    if idx == notFound32 then (el, fallbackSentinel32) else el.mkParam idx
+
+/-- Encode `PropWhen` remapping level parameter IDs via `lps` into canonical `0..lps.length - 1`. -/
+def encodePwCode8Remapped (lps : List Nat) (pw : Ix.Kernel.PropWhen) : UInt32 :=
+  match pw.toList? with
+  | none => pwCodeNever
+  | some [] => pwCodeAlways
+  | some [p] =>
+    let idx := listIdxOfNat lps p 0
+    if idx == notFound32 then pwCodeOverflow else pwCodeOfOne idx
+  | some [p, q] =>
+    let ip := listIdxOfNat lps p 0
+    let iq := listIdxOfNat lps q 0
+    if ip == notFound32 || iq == notFound32 then pwCodeOverflow
+    else pwCodeOfTwo ip iq
+  | some _ => pwCodeOverflow
 
 /-- Node-budgeted interning into `ConIxEnv`: terminates in at most `budget` total nodes
 (preventing exponential blowup on depth-60 DAG towers!), cleanly flagging overflowed
-expressions with `ok = false` so Phase B checks their DAG-shared `HExpr` in `IxCK.Native`! -/
-def internKernelHExprToEnvGo (keyToCid : KeyTrie .anon ConstId) :
+expressions with `ok = false` so Phase B checks their DAG-shared `HExpr` in `IxCK.Native`!
+Remaps all `Level.param p` and `PropWhen` parameter indices via `lps` into canonical `0..lps.length - 1`! -/
+def internKernelHExprToEnvGo (keyToCid : KeyTrie .anon ConstId) (lps : List Nat) :
     Nat → HExpr .anon → ConIxEnv → UInt32 → Nat → Bool × ConIxEnv × ExprId × UInt32 × Nat
   | 0, _, env, dm, _ => (false, env, nullHandle, dm, 0)
   | fuel + 1, e, env, dm, budget =>
@@ -1639,7 +1690,7 @@ def internKernelHExprToEnvGo (keyToCid : KeyTrie .anon ConstId) :
       | .fvar _ _ _ _ => (false, env, nullHandle, dm, b0)
       | .sort _ _ u =>
         let ⟨levels, exprs, consts, recRules, projTbls, tasks, constKeys, failed⟩ := env
-        let (l1, uid) := levels.internLevel u
+        let (l1, uid) := internLevelRemapped levels lps u
         let env1 : ConIxEnv := ⟨l1, exprs, consts, recRules, projTbls, tasks, constKeys, failed⟩
         if isSentinel32 uid then (false, env1, nullHandle, dm, b0)
         else
@@ -1652,7 +1703,7 @@ def internKernelHExprToEnvGo (keyToCid : KeyTrie .anon ConstId) :
           let rec gatherUs : List Level → EnvLevelSoA → Array LevelId → Bool × EnvLevelSoA × Array LevelId
             | [], el, acc => (true, el, acc)
             | u :: rest, el, acc =>
-              let (el1, uid) := el.internLevel u
+              let (el1, uid) := internLevelRemapped el lps u
               if isSentinel32 uid then (false, el1, acc)
               else gatherUs rest el1 (acc.push uid)
           let ⟨levels, exprs, consts, recRules, projTbls, tasks, constKeys, failed⟩ := env
@@ -1664,40 +1715,40 @@ def internKernelHExprToEnvGo (keyToCid : KeyTrie .anon ConstId) :
             let (e1, id) := env1.mkConst cid uIds
             (!isSentinel32 id, e1, id, dm', b0)
       | .app _ _ f a =>
-        let (ok1, e1, fid, dm1, b1) := internKernelHExprToEnvGo keyToCid fuel f env dm b0
+        let (ok1, e1, fid, dm1, b1) := internKernelHExprToEnvGo keyToCid lps fuel f env dm b0
         if !ok1 then (false, e1, nullHandle, dm1, b1)
         else
-          let (ok2, e2, aid, dm2, b2) := internKernelHExprToEnvGo keyToCid fuel a e1 dm1 b1
+          let (ok2, e2, aid, dm2, b2) := internKernelHExprToEnvGo keyToCid lps fuel a e1 dm1 b1
           if !ok2 then (false, e2, nullHandle, dm2, b2)
           else
             let (e3, id) := e2.mkApp fid aid
             (!isSentinel32 id, e3, id, dm2, b2)
       | .lam _ _ ty bd bm =>
-        let (ok1, e1, tid, dm1, b1) := internKernelHExprToEnvGo keyToCid fuel ty env dm b0
+        let (ok1, e1, tid, dm1, b1) := internKernelHExprToEnvGo keyToCid lps fuel ty env dm b0
         if !ok1 then (false, e1, nullHandle, dm1, b1)
         else
-          let (ok2, e2, bid, dm2, b2) := internKernelHExprToEnvGo keyToCid fuel bd e1 dm1 b1
+          let (ok2, e2, bid, dm2, b2) := internKernelHExprToEnvGo keyToCid lps fuel bd e1 dm1 b1
           if !ok2 then (false, e2, nullHandle, dm2, b2)
           else
-            let (e3, id) := e2.mkLam tid bid (encodePwCode8 bm.pw)
+            let (e3, id) := e2.mkLam tid bid (encodePwCode8Remapped lps bm.pw)
             (!isSentinel32 id, e3, id, dm2, b2)
       | .forallE _ _ ty bd bm =>
-        let (ok1, e1, tid, dm1, b1) := internKernelHExprToEnvGo keyToCid fuel ty env dm b0
+        let (ok1, e1, tid, dm1, b1) := internKernelHExprToEnvGo keyToCid lps fuel ty env dm b0
         if !ok1 then (false, e1, nullHandle, dm1, b1)
         else
-          let (ok2, e2, bid, dm2, b2) := internKernelHExprToEnvGo keyToCid fuel bd e1 dm1 b1
+          let (ok2, e2, bid, dm2, b2) := internKernelHExprToEnvGo keyToCid lps fuel bd e1 dm1 b1
           if !ok2 then (false, e2, nullHandle, dm2, b2)
           else
-            let (e3, id) := e2.mkForallE tid bid (encodePwCode8 bm.pw)
+            let (e3, id) := e2.mkForallE tid bid (encodePwCode8Remapped lps bm.pw)
             (!isSentinel32 id, e3, id, dm2, b2)
       | .letE _ _ ty vl bd _ =>
-        let (ok1, e1, tid, dm1, b1) := internKernelHExprToEnvGo keyToCid fuel ty env dm b0
+        let (ok1, e1, tid, dm1, b1) := internKernelHExprToEnvGo keyToCid lps fuel ty env dm b0
         if !ok1 then (false, e1, nullHandle, dm1, b1)
         else
-          let (ok2, e2, vid, dm2, b2) := internKernelHExprToEnvGo keyToCid fuel vl e1 dm1 b1
+          let (ok2, e2, vid, dm2, b2) := internKernelHExprToEnvGo keyToCid lps fuel vl e1 dm1 b1
           if !ok2 then (false, e2, nullHandle, dm2, b2)
           else
-            let (ok3, e3, bid, dm3, b3) := internKernelHExprToEnvGo keyToCid fuel bd e2 dm2 b2
+            let (ok3, e3, bid, dm3, b3) := internKernelHExprToEnvGo keyToCid lps fuel bd e2 dm2 b2
             if !ok3 then (false, e3, nullHandle, dm3, b3)
             else
               let (e4, id) := e3.mkLetE tid vid bid
@@ -1712,17 +1763,17 @@ def internKernelHExprToEnvGo (keyToCid : KeyTrie .anon ConstId) :
         match keyToCid.find? sn with
         | none => (false, env, nullHandle, dm, b0)
         | some scid =>
-          let (ok1, e1, sid, dm1, b1) := internKernelHExprToEnvGo keyToCid fuel sub env dm b0
+          let (ok1, e1, sid, dm1, b1) := internKernelHExprToEnvGo keyToCid lps fuel sub env dm b0
           if !ok1 then (false, e1, nullHandle, dm1, b1)
           else
             let (e2, id) := e1.mkProj scid (UInt32.ofNat i) sid
             (!isSentinel32 id, e2, id, u32Max dm1 (e2.consts.maxDepKeyAt scid), b1)
 
-@[inline] def internKernelHExprToEnv (keyToCid : KeyTrie .anon ConstId)
+@[inline] def internKernelHExprToEnv (keyToCid : KeyTrie .anon ConstId) (lps : List Nat)
     (fuel : Nat) (e : HExpr .anon) (env : ConIxEnv) (dm : UInt32) :
     Bool × ConIxEnv × ExprId × UInt32 :=
   let (ok, e1, id, dm1, _) :=
-    internKernelHExprToEnvGo keyToCid (natMin fuel exportEnvInternBudget) e env dm exportEnvInternBudget
+    internKernelHExprToEnvGo keyToCid lps (natMin fuel exportEnvInternBudget) e env dm exportEnvInternBudget
   (ok, e1, id, dm1)
 
 /-! ## Phase-B Lazy Proof Decoder into `ScratchExprSoA` (O(DAG)-Memoized!) -/
@@ -2291,15 +2342,19 @@ def mirrorNativeConstToConIxEnv (st : ExportLoadState) (ci : ConstantInfo .anon)
          tns, tlo, tll, tlp, tim, tth, tvh, prm, sr⟩
       | some cCid =>
         let ⟨el0, ex0, cs0, rr0, pt0, tk0, ck0, fl0⟩ := ev
-        let (l1, sSortId) := el0.internLevel tbl.structSort
+        let (l1, sSortId) := internLevelRemapped el0 tbl.levelParams tbl.structSort
         let env0 : ConIxEnv := ⟨l1, ex0, cs0, rr0, pt0, tk0, ck0, fl0⟩
+        if isSentinel32 sSortId then
+          ⟨s, hm, aa, pd, im, nuc, ds, cc, noc, nob, nms, lv, pt, env0, nc, nl, nt, nca, nlc, nucC, ktc,
+           tns, tlo, tll, tlp, tim, tth, tvh, prm, sr⟩
+        else
         let rec intBodies : Nat → Nat → ConIxEnv → Array ExprId → Bool × ConIxEnv × Array ExprId
           | 0, _, env, acc => (true, env, acc)
           | r + 1, i, env, acc =>
             if Nat.ble tbl.bodies.size i then (true, env, acc)
             else
               let bH := HExpr.ofExpr (tbl.bodies.getD i (.sort .zero))
-              let (okB, env1, bid, _) := internKernelHExprToEnv ktc 8192 bH env 0
+              let (okB, env1, bid, _) := internKernelHExprToEnv ktc tbl.levelParams 8192 bH env 0
               if !okB then (false, env1, acc)
               else intBodies r (i + 1) env1 (acc.push bid)
         let (okB, env1, bodyIds) := intBodies tbl.bodies.size 0 env0 (emptyU32 tbl.bodies.size)
@@ -2310,7 +2365,7 @@ def mirrorNativeConstToConIxEnv (st : ExportLoadState) (ci : ConstantInfo .anon)
           let rec intGuards : List Level → EnvLevelSoA → Array LevelId → Bool × EnvLevelSoA × Array LevelId
             | [], el, acc => (true, el, acc)
             | g :: gs, el, acc =>
-              let (el1, gid) := el.internLevel g
+              let (el1, gid) := internLevelRemapped el tbl.levelParams g
               if isSentinel32 gid then (false, el1, acc)
               else intGuards gs el1 (acc.push gid)
           let ⟨el1, ex1, cs1, rr1, pt1, tk1, ck1, fl1⟩ := env1
@@ -2337,7 +2392,7 @@ def mirrorNativeConstToConIxEnv (st : ExportLoadState) (ci : ConstantInfo .anon)
     let tyH := match hciOpt with
       | some hci => hci.toConstantVal.type
       | none => HExpr.ofExpr cv.type
-    let (okT, env1, tyId, dm1) := internKernelHExprToEnv ktc 16384 tyH ev0 0
+    let (okT, env1, tyId, dm1) := internKernelHExprToEnv ktc cv.levelParams 16384 tyH ev0 0
     let safeTyId := if okT then tyId else nullHandle
     let nLvls := UInt32.ofNat cv.levelParams.length
     let myKey := computeSchedKey declLim ng dm1
@@ -2376,11 +2431,11 @@ def mirrorNativeConstToConIxEnv (st : ExportLoadState) (ci : ConstantInfo .anon)
             match ktc.find? rl.ctor with
             | none => (false, env, cnt)
             | some cCid =>
-              let (okR, env', rhsId, _) := internKernelHExprToEnv ktc 16384 rl.rhs env 0
+              let (okR, env', rhsId, _) := internKernelHExprToEnv ktc cv.levelParams 16384 rl.rhs env 0
               if !okR then (false, env', cnt)
               else
                 let fl : UInt32 :=
-                  (match rl.fire with | .inert => rflagInert | .plain => rflagPlain | .nested _ _ => rflagPlain) |||
+                  (match rl.fire with | .inert => rflagInert | .plain => rflagPlain | .nested _ _ => rflagInert) |||
                   (if rl.k then rflagIsK else 0) |||
                   (if rl.eta then rflagIsEta else 0) |||
                   (if rl.paramsBlind then rflagParamsBlind else 0)
@@ -2403,7 +2458,7 @@ def mirrorNativeConstToConIxEnv (st : ExportLoadState) (ci : ConstantInfo .anon)
             match hci with
             | .defnInfo _ vh _ => vh
             | .axiomInfo _ | .thmInfo _ _ | .indInfo _ _ | .ctorInfo _ _ _ _ _ | .recInfo _ _ _ _ _ | .projInfo _ => HExpr.ofExpr val
-        let (okV, env2, valId, dm2) := internKernelHExprToEnv ktc 16384 valH env1 dm1
+        let (okV, env2, valId, dm2) := internKernelHExprToEnv ktc cv.levelParams 16384 valH env1 dm1
         let safeValId := if okV then valId else nullHandle
         let (hKind, hHeight) := match hint with
           | .abbrev => (hintAbbrev, (0 : UInt32))
@@ -2696,7 +2751,7 @@ def processExportExprProjLit (st : ExportLoadState) (extId : Nat) (fs : Array (A
         | some sub =>
           let tnmSl := st.names.idMap.getSlot tnm
           let subSl := st.proofTbl.idMap.getSlot sub
-          if tnmSl == notFound32 || subSl == notFound32 then failExportReject
+          if tnmSl == notFound32 || subSl == notFound32 || Nat.ble 4294967296 fIdx then failExportReject
           else bindExprProjSt st extId tnmSl (UInt32.ofNat fIdx) subSl
   | none =>
     match jObjGetStr? fs kNatVal with
@@ -2714,7 +2769,9 @@ def processExportExprObj (st : ExportLoadState) (fs : Array (Array UInt8 × JVal
   | some extId =>
     if st.proofTbl.idMap.getSlot extId != notFound32 then failExportReject
     else match jObjGetNat? fs kBVar with
-    | some bv => bindExprNodeSt st extId 0 (UInt32.ofNat bv) 0
+    | some bv =>
+      if Nat.ble 4294967296 bv then failExportReject
+      else bindExprNodeSt st extId 0 (UInt32.ofNat bv) 0
     | none =>
       match jObjGetNat? fs kSort with
       | some u =>
@@ -3828,9 +3885,9 @@ def processExportDefOrdinary (st : ExportLoadState) (key : Key .anon) (lps : Arr
                 let ci : ConstantInfo .anon := .defnInfo ⟨key, lpList, tyRawA⟩ valRawA hintK
                 let ctx' := (nc0.insertSlot (UInt32.ofNat limit') hci).refreshCaps limit'
                 let trie' := nt0.overlay ci
-                let (okTe, env1, tyId, dm1) := internKernelHExprToEnv ktc0 16384 tyA ev0 0
+                let (okTe, env1, tyId, dm1) := internKernelHExprToEnv ktc0 lpList 16384 tyA ev0 0
                 let (okVe, env2, valId, dm2) :=
-                  if okTe then internKernelHExprToEnv ktc0 16384 valA env1 dm1
+                  if okTe then internKernelHExprToEnv ktc0 lpList 16384 valA env1 dm1
                   else (false, env1, nullHandle, dm1)
                 let myKey := computeSchedKey lim ng dm2
                 let safeTyId := if okTe then tyId else nullHandle
@@ -3939,7 +3996,7 @@ def certifyExportThmCore (st : ExportLoadState) (key : Key .anon) (lps : Array U
           let ci : ConstantInfo .anon := .thmInfo ⟨key, lpList, tyRawA⟩ (.bvar 0)
           let ctx' := (nc0.insertSlot (UInt32.ofNat limit') hci).refreshCaps limit'
           let trie' := nt0.overlay ci
-          let (okTe, env1, tyId, dm1) := internKernelHExprToEnv ktc0 16384 tyA ev0 0
+          let (okTe, env1, tyId, dm1) := internKernelHExprToEnv ktc0 lpList 16384 tyA ev0 0
           let myKey := computeSchedKey lim ng dm1
           let safeTyId := if okTe then tyId else nullHandle
           let env2 := installConstWithMasks env1 cid key ckindThm hintOpaque false
@@ -4081,7 +4138,7 @@ def certifyExportOpaqueOrdinaryCore (st : ExportLoadState) (key : Key .anon) (lp
           let ci : ConstantInfo .anon := .axiomInfo ⟨key, lpList, tyRawA⟩
           let ctx' := (nc0.insertSlot (UInt32.ofNat limit') hci).refreshCaps limit'
           let trie' := nt0.overlay ci
-          let (okTe, env1, tyId, dm1) := internKernelHExprToEnv ktc0 16384 tyA ev0 0
+          let (okTe, env1, tyId, dm1) := internKernelHExprToEnv ktc0 lpList 16384 tyA ev0 0
           let myKey := computeSchedKey lim ng dm1
           let safeTyId := if okTe then tyId else nullHandle
           let env2 := installConstWithMasks env1 cid key ckindOpaque hintOpaque false
@@ -4440,6 +4497,7 @@ def tryFastExportIeProjGo (st : ExportLoadState) (bs : Array UInt8) (endPos pAft
             let tnmSl := st.names.idMap.getSlot tnm
             let subSl := st.proofTbl.idMap.getSlot sub
             if tnmSl == notFound32 || subSl == notFound32 then (false, st)
+            else if Nat.ble 4294967296 fIdx then (true, failExportReject)
             else (true, bindExprProjSt st extId tnmSl (UInt32.ofNat fIdx) subSl)
     else (false, st)
   | r + 1 => tryFastExportIeProjGo st bs endPos pAfterId extId r
@@ -4623,6 +4681,7 @@ def tryFastExportBVarGo (st : ExportLoadState) (bs : Array UInt8) (s lineEnd : N
         let (okId, extId, p2) := parseJsonNat bs lineEnd (p1 + 6)
         if !okId || !Nat.beq (p2 + 1) lineEnd || !matchByteAt bs lineEnd p2 0x7D then (false, st)
         else if st.proofTbl.idMap.getSlot extId != notFound32 then (false, st)
+        else if Nat.ble 4294967296 bv then (true, failExportReject)
         else (true, bindExprNodeSt st extId 0 (UInt32.ofNat bv) 0)
     else (false, st)
   | r + 1 => tryFastExportBVarGo st bs s lineEnd r
@@ -4859,7 +4918,8 @@ def decodeExportTaskProofToScratch3 (st : ExportLoadState) (origTaskIdx : Nat)
   else
     let lps := gatherExportTaskLps st origTaskIdx
     let im := st.taskInertMask.getD origTaskIdx 0
-    let memo0 := EpochMap32.empty 256 8
+    let memoCap := roundUpPow2 (st.proofTbl.size + 64) 256 8192
+    let memo0 := EpochMap32.empty memoCap 8
     let (code, a1, _, eid) :=
       matExportExprToScratchMemo st.names st.keyToCid st.levels st.proofTbl lps im epoch
         (st.proofTbl.size + 64) valExportSlot.toNat a memo0

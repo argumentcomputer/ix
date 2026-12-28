@@ -562,10 +562,8 @@ theorem inferSpineWalkKhm_eqn (fuel : Nat) (isIO : Bool) (w : ConIxWorker)
       | 0 => ({ w with wm := (w.wm.setEnvSp envBase).setArgSp argBase }, fallbackSentinel32)
       | fuel' + 1 =>
         if u32Le argCount k then
-          let (a1, resTy) :=
-            if envLen == (0 : UInt32) then (w.arena, curTy)
-            else wmInstEnv w.wm envBase envLen w.curEpoch 1024 w.arena (0 : UInt32) curTy
-          ({ w with arena := a1, wm := (w.wm.setEnvSp envBase).setArgSp argBase }, resTy)
+          let ⟨w1, resTy⟩ := w.runWmInstEnv envBase envLen 1024 curTy
+          ({ w1 with wm := (w1.wm.setEnvSp envBase).setArgSp argBase }, resTy)
         else
           let (w1, piTy, curEnvLen) :=
             if w.arena.exprTag curTy == etagForallE then (w, curTy, envLen)
@@ -1445,7 +1443,7 @@ private def registerNatBrecEqDef (fNames : Array Name) (targetIdx : Nat)
     setEnv env'
 
 open Lean Elab Command Meta in
-#eval show CommandElabM Unit from do
+run_cmd do
   -- 1. Register direct hand-written `.eq_def` theorems (proved by `cases ... <;> rfl`).
   let pairs : List (Name × Name) := [
     (`Ix.Kernel.majorToCtorCached_eqn, `Ix.Kernel.majorToCtorCached.eq_def),

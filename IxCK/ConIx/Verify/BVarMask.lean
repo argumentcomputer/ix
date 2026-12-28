@@ -672,31 +672,36 @@ theorem infoTag_packInfo (etag : UInt32) (hf hl hlp hp : Bool) (pw bvb : UInt32)
         (Nat.pow_le_pow_right (by decide) (by omega)))
     rw [hm, he]; exact Bool.and_false _
 
+/-- Structural well-formedness of the per-pass DAG memoization table inside `ScratchExprSoA`. -/
+def SubstMemoSoAOk (s : ScratchExprSoA) : Prop :=
+  s.substMemo.WellFormed ∧ s.substMemo.StampsBounded s.substEpoch ∧ s.substEpoch ≠ (0 : UInt32)
+
 /-- Monotonicity relation for `ScratchExprSoA`: all existing slots `< exprCount` are preserved. -/
 structure ScratchExprExt (s s' : ScratchExprSoA) : Prop where
-  exprCap_eq    : s'.exprCap = s.exprCap
-  exprCount_le  : s.exprCount.toNat ≤ s'.exprCount.toNat
-  extraCount_le : s.extraCount.toNat ≤ s'.extraCount.toNat
-  lvlSlice_le   : s.lvlSliceCount.toNat ≤ s'.lvlSliceCount.toNat
-  natCount_le   : s.natCount.toNat ≤ s'.natCount.toNat
-  strOff_le     : s.strOffCount.toNat ≤ s'.strOffCount.toNat
-  strByte_le    : s.strByteCount.toNat ≤ s'.strByteCount.toNat
-  info_agree    : ∀ i < s.exprCount.toNat, s'.infoAt i = s.infoAt i
-  arg0_agree    : ∀ i < s.exprCount.toNat, s'.arg0At i = s.arg0At i
-  arg1_agree    : ∀ i < s.exprCount.toNat, s'.arg1At i = s.arg1At i
-  maskLo_agree  : ∀ i < s.exprCount.toNat, s'.maskLoAt i = s.maskLoAt i
-  maskHi_agree  : ∀ i < s.exprCount.toNat, s'.maskHiAt i = s.maskHiAt i
-  extra0_agree  : ∀ i < s.extraCount.toNat, s'.extra0.getD i 0 = s.extra0.getD i 0
-  extra1_agree  : ∀ i < s.extraCount.toNat, s'.extra1.getD i 0 = s.extra1.getD i 0
-  lvl_agree     : ∀ i < s.lvlSliceCount.toNat, s'.lvlSlices.getD i 0 = s.lvlSlices.getD i 0
-  nat_agree     : ∀ i < s.natCount.toNat, s'.natPool.getD i 0 = s.natPool.getD i 0
-  strOff_agree  : ∀ i < s.strOffCount.toNat, s'.strOff.getD i 0 = s.strOff.getD i 0
-  strByte_agree : ∀ i < s.strByteCount.toNat, s'.strBytes.getD i 0 = s.strBytes.getD i 0
+  exprCap_eq     : s'.exprCap = s.exprCap
+  exprCount_le   : s.exprCount.toNat ≤ s'.exprCount.toNat
+  extraCount_le  : s.extraCount.toNat ≤ s'.extraCount.toNat
+  lvlSlice_le    : s.lvlSliceCount.toNat ≤ s'.lvlSliceCount.toNat
+  natCount_le    : s.natCount.toNat ≤ s'.natCount.toNat
+  strOff_le      : s.strOffCount.toNat ≤ s'.strOffCount.toNat
+  strByte_le     : s.strByteCount.toNat ≤ s'.strByteCount.toNat
+  info_agree     : ∀ i < s.exprCount.toNat, s'.infoAt i = s.infoAt i
+  arg0_agree     : ∀ i < s.exprCount.toNat, s'.arg0At i = s.arg0At i
+  arg1_agree     : ∀ i < s.exprCount.toNat, s'.arg1At i = s.arg1At i
+  maskLo_agree   : ∀ i < s.exprCount.toNat, s'.maskLoAt i = s.maskLoAt i
+  maskHi_agree   : ∀ i < s.exprCount.toNat, s'.maskHiAt i = s.maskHiAt i
+  extra0_agree   : ∀ i < s.extraCount.toNat, s'.extra0.getD i 0 = s.extra0.getD i 0
+  extra1_agree   : ∀ i < s.extraCount.toNat, s'.extra1.getD i 0 = s.extra1.getD i 0
+  lvl_agree      : ∀ i < s.lvlSliceCount.toNat, s'.lvlSlices.getD i 0 = s.lvlSlices.getD i 0
+  nat_agree      : ∀ i < s.natCount.toNat, s'.natPool.getD i 0 = s.natPool.getD i 0
+  strOff_agree   : ∀ i < s.strOffCount.toNat, s'.strOff.getD i 0 = s.strOff.getD i 0
+  strByte_agree  : ∀ i < s.strByteCount.toNat, s'.strBytes.getD i 0 = s.strBytes.getD i 0
+  substMemo_pres : SubstMemoSoAOk s → SubstMemoSoAOk s'
 
 theorem ScratchExprExt.refl (s : ScratchExprSoA) : ScratchExprExt s s :=
   ⟨rfl, Nat.le_refl _, Nat.le_refl _, Nat.le_refl _, Nat.le_refl _, Nat.le_refl _, Nat.le_refl _,
    fun _ _ => rfl, fun _ _ => rfl, fun _ _ => rfl, fun _ _ => rfl, fun _ _ => rfl,
-   fun _ _ => rfl, fun _ _ => rfl, fun _ _ => rfl, fun _ _ => rfl, fun _ _ => rfl, fun _ _ => rfl⟩
+   fun _ _ => rfl, fun _ _ => rfl, fun _ _ => rfl, fun _ _ => rfl, fun _ _ => rfl, fun _ _ => rfl, id⟩
 
 theorem ScratchExprExt.trans {s₁ s₂ s₃ : ScratchExprSoA}
     (h12 : ScratchExprExt s₁ s₂) (h23 : ScratchExprExt s₂ s₃) : ScratchExprExt s₁ s₃ :=
@@ -717,7 +722,8 @@ theorem ScratchExprExt.trans {s₁ s₂ s₃ : ScratchExprSoA}
    fun i hi => (h23.lvl_agree i (Nat.lt_of_lt_of_le hi h12.lvlSlice_le)).trans (h12.lvl_agree i hi),
    fun i hi => (h23.nat_agree i (Nat.lt_of_lt_of_le hi h12.natCount_le)).trans (h12.nat_agree i hi),
    fun i hi => (h23.strOff_agree i (Nat.lt_of_lt_of_le hi h12.strOff_le)).trans (h12.strOff_agree i hi),
-   fun i hi => (h23.strByte_agree i (Nat.lt_of_lt_of_le hi h12.strByte_le)).trans (h12.strByte_agree i hi)⟩
+   fun i hi => (h23.strByte_agree i (Nat.lt_of_lt_of_le hi h12.strByte_le)).trans (h12.strByte_agree i hi),
+   fun h => h23.substMemo_pres (h12.substMemo_pres h)⟩
 
 /-- Structural column-size invariant of `ScratchExprSoA` (maintained by all allocators). -/
 def ScratchExprSizesOk (s : ScratchExprSoA) : Prop :=
@@ -766,7 +772,7 @@ theorem allocNode_spec (s : ScratchExprSoA) (info a0 a1 h mLo mHi : UInt32)
     s'.maskLoAt (scratchIndex id) = mLo ∧
     s'.maskHiAt (scratchIndex id) = mHi := by
   rcases s with ⟨inf, x0, x1, hs, lo, hi, sl, e0, e1, np, so, sb,
-    ec, ecap, rth, slc, slcap, exc, excap, nc, ncap, soc, socap, sbc, sbcap, hc⟩
+    ec, ecap, rth, slc, slcap, exc, excap, nc, ncap, soc, socap, sbc, sbcap, hc, sm, se⟩
   dsimp only [ScratchExprSizesOk] at hsz
   dsimp only at hcount
   obtain ⟨hcap, _, hinf, ha0, ha1, hhs, hlo, hhi, hrest⟩ := hsz
@@ -789,7 +795,7 @@ theorem allocNode_spec (s : ScratchExprSoA) (info a0 a1 h mLo mHi : UInt32)
     ?_, ?_, ?_, ?_, ?_, ?_⟩
   · refine ⟨rfl, by dsimp only; rw [hadd]; omega, Nat.le_refl _, Nat.le_refl _, Nat.le_refl _, Nat.le_refl _, Nat.le_refl _,
       ?_, ?_, ?_, ?_, ?_, fun _ _ => rfl, fun _ _ => rfl, fun _ _ => rfl, fun _ _ => rfl,
-      fun _ _ => rfl, fun _ _ => rfl⟩
+      fun _ _ => rfl, fun _ _ => rfl, id⟩
     · intro i hi0; dsimp only at hi0 ⊢
       unfold ScratchExprSoA.infoAt
       rw [array_getD_eq_getElem! _ i _ (by simp [hinf]; omega),
@@ -846,7 +852,7 @@ theorem allocExtra_spec (s : ScratchExprSoA) (v0 v1 : UInt32)
     s'.extra0.getD (scratchIndex h) 0 = v0 ∧
     s'.extra1.getD (scratchIndex h) 0 = v1 := by
   rcases s with ⟨inf, x0, x1, hs, lo, hi, sl, e0, e1, np, so, sb,
-    ec, ecap, rth, slc, slcap, exc, excap, nc, ncap, soc, socap, sbc, sbcap, hc⟩
+    ec, ecap, rth, slc, slcap, exc, excap, nc, ncap, soc, socap, sbc, sbcap, hc, sm, se⟩
   unfold ScratchExprSoA.allocExtra
   by_cases hfull : u32Le excap exc = true
   · simp only [hfull, ↓reduceIte, isSentinel32_fallback]; intro h; exact Bool.noConfusion h
@@ -874,7 +880,7 @@ theorem allocExtra_spec (s : ScratchExprSoA) (v0 v1 : UInt32)
        by simp [hx0], by simp [hx1], hrest⟩,
       ⟨rfl, Nat.le_refl _, by dsimp only; rw [hadd]; omega, Nat.le_refl _, Nat.le_refl _, Nat.le_refl _, Nat.le_refl _,
        fun _ _ => rfl, fun _ _ => rfl, fun _ _ => rfl, fun _ _ => rfl, fun _ _ => rfl,
-       ?_, ?_, fun _ _ => rfl, fun _ _ => rfl, fun _ _ => rfl, fun _ _ => rfl⟩,
+       ?_, ?_, fun _ _ => rfl, fun _ _ => rfl, fun _ _ => rfl, fun _ _ => rfl, id⟩,
       ?_, ?_⟩
     · intro i hi0; dsimp only at hi0 ⊢
       rw [array_getD_eq_getElem! _ i _ (by simp [hx0]; omega),
@@ -922,7 +928,8 @@ theorem mkScratchExpr2_spec (a : ConIxArena) (etag a0 a1 info h mLo mHi epoch : 
         (hcWrap s' id').extraCount = s'.extraCount ∧ (hcWrap s' id').extraCap = s'.extraCap ∧
         (hcWrap s' id').natCount = s'.natCount ∧ (hcWrap s' id').natCap = s'.natCap ∧
         (hcWrap s' id').strOffCount = s'.strOffCount ∧ (hcWrap s' id').strOffCap = s'.strOffCap ∧
-        (hcWrap s' id').strByteCount = s'.strByteCount ∧ (hcWrap s' id').strByteCap = s'.strByteCap) →
+        (hcWrap s' id').strByteCount = s'.strByteCount ∧ (hcWrap s' id').strByteCap = s'.strByteCap ∧
+        (hcWrap s' id').substMemo = s'.substMemo ∧ (hcWrap s' id').substEpoch = s'.substEpoch) →
       let (se1, id) := a.scratchExprs.allocNode info a0 a1 (nonZeroHash32 h) mLo mHi
       let a' : ConIxArena := ⟨a.envBox, a.scratchLvls, hcWrap se1 id⟩
       isSentinel32 id = false →
@@ -951,7 +958,7 @@ theorem mkScratchExpr2_spec (a : ConIxArena) (etag a0 a1 info h mLo mHi epoch : 
     simp only [hal] at hsp ⊢
     obtain ⟨hid, hcnt, hsz1, hext1, hiEq, ha0Eq, ha1Eq, hloEq, hhiEq⟩ := hsp
     have ⟨k1, k2, k3, k4, k5, k6, k7, k8, k9, k10, k11, k12, k13, k14, k15, k16,
-          k17, k18, k19, k20, k21, k22, k23, k24⟩ := hkeep se1 id
+          k17, k18, k19, k20, k21, k22, k23, k24, k25, k26⟩ := hkeep se1 id
     have hscr : isScratchHandle id = true := hid ▸ isScratchHandle_mkScratchHandle _
     have hsi : scratchIndex id = a.scratchExprs.exprCount.toNat :=
       hid ▸ scratchIndex_mkScratchHandle (by have := hsz.1; omega)
@@ -963,7 +970,7 @@ theorem mkScratchExpr2_spec (a : ConIxArena) (etag a0 a1 info h mLo mHi epoch : 
     have hextW : ScratchExprExt a.scratchExprs (hcWrap se1 id) := by
       refine ⟨k14 ▸ hext1.exprCap_eq, k13 ▸ hext1.exprCount_le, k17 ▸ hext1.extraCount_le,
         k15 ▸ hext1.lvlSlice_le, k19 ▸ hext1.natCount_le, k21 ▸ hext1.strOff_le,
-        k23 ▸ hext1.strByte_le, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
+        k23 ▸ hext1.strByte_le, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
       · intro i hi; unfold ScratchExprSoA.infoAt; rw [k1]; exact hext1.info_agree i hi
       · intro i hi; unfold ScratchExprSoA.arg0At; rw [k2]; exact hext1.arg0_agree i hi
       · intro i hi; unfold ScratchExprSoA.arg1At; rw [k3]; exact hext1.arg1_agree i hi
@@ -975,6 +982,7 @@ theorem mkScratchExpr2_spec (a : ConIxArena) (etag a0 a1 info h mLo mHi epoch : 
       · intro i hi; rw [k10]; exact hext1.nat_agree i hi
       · intro i hi; rw [k11]; exact hext1.strOff_agree i hi
       · intro i hi; rw [k12]; exact hext1.strByte_agree i hi
+      · intro hsm; unfold SubstMemoSoAOk; rw [k25, k26]; exact hext1.substMemo_pres hsm
     have hlive : LiveExprHandle ⟨a.envBox, a.scratchLvls, hcWrap se1 id⟩ id := by
       unfold LiveExprHandle
       simp only [hscr, ↓reduceIte, k13, hsi, hcnt]; omega
@@ -1053,7 +1061,7 @@ theorem mkScratchExpr2_spec (a : ConIxArena) (etag a0 a1 info h mLo mHi epoch : 
       · exact hAlloc (fun s' id' => { s' with hc := s'.hc.insertSession _ id' epoch })
           (fun _ _ => by simp)
 
-private theorem mkScratchExpr2_maskInv_of {a : ConIxArena} {etag a0 a1 info h mLo mHi epoch : UInt32}
+private theorem mkScratchExpr2_maskInv_of {a : ConIxArena} {etag a0 a1 info mLo mHi epoch : UInt32}
     {lvlFuel fuel : Nat} (hinv : ArenaMaskInv a lvlFuel (fuel + 1))
     (hstep : ∀ (a' : ConIxArena) (id : ExprId),
       a'.envBox = a.envBox → a'.scratchLvls = a.scratchLvls →
@@ -1061,11 +1069,11 @@ private theorem mkScratchExpr2_maskInv_of {a : ConIxArena} {etag a0 a1 info h mL
       a'.exprInfo id = info → a'.exprArg0 id = a0 → a'.exprArg1 id = a1 →
       a'.exprMaskLo id = mLo → a'.exprMaskHi id = mHi →
       BVarMaskInv (a'.toExpr lvlFuel (fuel + 1) id) mLo mHi) :
-    let (a', id) := a.mkScratchExpr2 etag a0 a1 info h mLo mHi epoch
+    let (a', id) := a.mkScratchExpr2 etag a0 a1 info (0 : UInt32) mLo mHi epoch
     isSentinel32 id = false →
     BVarMaskInv (a'.toExpr lvlFuel (fuel + 1) id) (a'.exprMaskLo id) (a'.exprMaskHi id) := by
-  have hsp := mkScratchExpr2_spec a etag a0 a1 info h mLo mHi epoch hinv.envMax hinv.sizesOk
-  rcases hres : a.mkScratchExpr2 etag a0 a1 info h mLo mHi epoch with ⟨a', id⟩
+  have hsp := mkScratchExpr2_spec a etag a0 a1 info (0 : UInt32) mLo mHi epoch hinv.envMax hinv.sizesOk
+  rcases hres : a.mkScratchExpr2 etag a0 a1 info (0 : UInt32) mLo mHi epoch with ⟨a', id⟩
   simp only [hres] at hsp ⊢
   intro hns
   obtain ⟨heb, hsl, _, hext, _, hinfo, ha0, ha1, hcases⟩ := hsp hns
@@ -1239,12 +1247,12 @@ theorem toExpr_proj (a : ConIxArena) (lvlFuel fuel : Nat) (e : ExprId) (ht : a.e
     show (etagProj == etagProj) = true by decide, Bool.false_eq_true, ↓reduceIte]
 
 private theorem allocNode_closed_leaf_maskInv {eb : ConIxEnvBox} {sl : ScratchLevelSoA}
-    {se : ScratchExprSoA} {info a0 a1 h : UInt32} {lvlFuel fuel : Nat}
+    {se : ScratchExprSoA} {info a0 a1 : UInt32} {lvlFuel fuel : Nat}
     (hsz : ScratchExprSizesOk se)
     (hclosed : ∀ (a' : ConIxArena) (id : ExprId),
       a'.exprInfo id = info →
       BVarMaskInv (a'.toExpr lvlFuel (fuel + 1) id) (0 : UInt32) (0 : UInt32)) :
-    let (se', id) := se.allocNode info a0 a1 h (0 : UInt32) (0 : UInt32)
+    let (se', id) := se.allocNode info a0 a1 (0 : UInt32) (0 : UInt32) (0 : UInt32)
     let a' : ConIxArena := ⟨eb, sl, se'⟩
     isSentinel32 id = false →
     BVarMaskInv (a'.toExpr lvlFuel (fuel + 1) id) (a'.exprMaskLo id) (a'.exprMaskHi id) := by
@@ -1257,8 +1265,8 @@ private theorem allocNode_closed_leaf_maskInv {eb : ConIxEnvBox} {sl : ScratchLe
       have hle : u32Le se.exprCap se.exprCount = true := (u32Le_eq_true _ _).mpr (by omega)
       simp only [ScratchExprSoA.allocNode, hle, ↓reduceIte, isSentinel32_fallback] at hns
       exact Bool.noConfusion hns
-  have hsp := allocNode_spec se info a0 a1 h (0 : UInt32) (0 : UInt32) hsz hlt
-  rcases hal : se.allocNode info a0 a1 h (0 : UInt32) (0 : UInt32) with ⟨se', id⟩
+  have hsp := allocNode_spec se info a0 a1 (0 : UInt32) (0 : UInt32) (0 : UInt32) hsz hlt
+  rcases hal : se.allocNode info a0 a1 (0 : UInt32) (0 : UInt32) (0 : UInt32) with ⟨se', id⟩
   simp only [hal] at hsp ⊢
   obtain ⟨hid, _, _, _, hiEq, _, _, hloEq, hhiEq⟩ := hsp
   have hscr : isScratchHandle id = true := hid ▸ isScratchHandle_mkScratchHandle _
@@ -1367,7 +1375,7 @@ theorem mkConst_maskInv (a : ConIxArena) (cid : ConstId) (us : Array LevelId) (e
             · rw [ih, Array.size_setIfInBounds]
         have hsz1 : ScratchExprSizesOk se1 := by
           rcases hse : a.scratchExprs with ⟨inf, x0, x1, hs, lo, hi, sl, e0, e1, np, so, sb,
-            ec, ecap, rth, slc, slcap, exc, excap, nc, ncap, soc, socap, sbc, sbcap, hc⟩
+            ec, ecap, rth, slc, slcap, exc, excap, nc, ncap, soc, socap, sbc, sbcap, hc, sm, se⟩
           rw [hse] at halS
           unfold ScratchExprSoA.allocLvlSlice at halS
           by_cases h1c : (!Nat.ble (slc.toNat + us.size) slcap.toNat || !Nat.blt us.size 64) = true
@@ -1458,7 +1466,7 @@ private theorem allocExtra_live_eq {s se1 : ScratchExprSoA} {v0 v1 ex : UInt32}
     (hal : s.allocExtra v0 v1 = (se1, ex)) :
     se1.exprCount = s.exprCount := by
   rcases s with ⟨inf, x0, x1, hs, lo, hi, sl, e0, e1, np, so, sb,
-    ec, ecap, rth, slc, slcap, exc, excap, nc, ncap, soc, socap, sbc, sbcap, hc⟩
+    ec, ecap, rth, slc, slcap, exc, excap, nc, ncap, soc, socap, sbc, sbcap, hc, sm, se⟩
   unfold ScratchExprSoA.allocExtra at hal
   split at hal <;> (simp only [Prod.mk.injEq] at hal; rw [← hal.1])
 
@@ -1467,7 +1475,7 @@ private theorem allocExtra_extraCount_succ {s se1 : ScratchExprSoA} {v0 v1 ex : 
     (hnsEx : isSentinel32 ex = false) :
     se1.extraCount.toNat = s.extraCount.toNat + 1 := by
   rcases s with ⟨inf, x0, x1, hs, lo, hi, sl, e0, e1, np, so, sb,
-    ec, ecap, rth, slc, slcap, exc, excap, nc, ncap, soc, socap, sbc, sbcap, hc⟩
+    ec, ecap, rth, slc, slcap, exc, excap, nc, ncap, soc, socap, sbc, sbcap, hc, sm, se⟩
   unfold ScratchExprSoA.allocExtra at hal
   by_cases hfull : u32Le excap exc = true
   · simp only [hfull, ↓reduceIte, Prod.mk.injEq] at hal
@@ -1577,7 +1585,7 @@ theorem mkNatLit_maskInv (a : ConIxArena) (n : Nat) (epoch : UInt32) (lvlFuel fu
       simp only [hnsf, Bool.false_eq_true, ↓reduceIte]
       have hsz1 : ScratchExprSizesOk se1 := by
         rcases hse : a.scratchExprs with ⟨inf, x0, x1, hs, lo, hi, sl, e0, e1, np, so, sb,
-          ec, ecap, rth, slc, slcap, exc, excap, nc, ncap, soc, socap, sbc, sbcap, hc⟩
+          ec, ecap, rth, slc, slcap, exc, excap, nc, ncap, soc, socap, sbc, sbcap, hc, sm, se⟩
         rw [hse] at halN
         unfold ScratchExprSoA.allocNat at halN
         by_cases hfull : u32Le ncap nc = true
@@ -1672,51 +1680,84 @@ theorem mkProj_maskInv (a : ConIxArena) (structCid fieldIdx sub epoch : UInt32) 
     BVarMaskInv (a'.toExpr lvlFuel (fuel + 1) id) (a'.exprMaskLo id) (a'.exprMaskHi id) := by
   unfold ConIxArena.mkProj
   dsimp only
-  have hex := allocExtra_spec a.scratchExprs fieldIdx sub hinv.sizesOk
-  rcases hal : a.scratchExprs.allocExtra fieldIdx sub with ⟨se1, ex⟩
-  simp only [hal] at hex ⊢
-  by_cases hsent : isSentinel32 ex = true
-  · simp only [hsent, ↓reduceIte]; intro hns; exact Bool.noConfusion hns
-  · have hnsEx : isSentinel32 ex = false := by
-      cases hb : isSentinel32 ex with | false => rfl | true => exact absurd hb hsent
-    simp only [hnsEx, Bool.false_eq_true, ↓reduceIte]
-    obtain ⟨hexMk, hsz1, hext1, hex0, hex1⟩ := hex hnsEx
-    let a1 : ConIxArena := ⟨a.envBox, a.scratchLvls, se1⟩
-    have hcntEq : se1.exprCount = a.scratchExprs.exprCount := allocExtra_live_eq hal
-    have hMaskAgree : ∀ e, LiveExprHandle a e →
-        a1.exprMaskLo e = a.exprMaskLo e ∧ a1.exprMaskHi e = a.exprMaskHi e := by
-      intro e he
-      unfold LiveExprHandle at he
-      unfold ConIxArena.exprMaskLo ConIxArena.exprMaskHi
-      split at he
-      · rename_i hs; simp [hs, a1, hext1.maskLo_agree _ he, hext1.maskHi_agree _ he]
-      · rename_i hs; simp only [hs]; exact ⟨rfl, rfl⟩
-    have hinv1 : ArenaMaskInv a1 lvlFuel (fuel + 1) := by
-      refine ⟨hinv.envMax, hsz1, fun f hf e he => ?_⟩
-      have hliveA : LiveExprHandle a e := by
-        unfold LiveExprHandle at he ⊢
-        split at he
-        · rename_i hs; simp only [hs, ↓reduceIte]; dsimp only [a1] at he; rwa [hcntEq] at he
-        · rename_i hs; simp only [hs]; exact he
-      have hml := hMaskAgree e hliveA
-      rw [hml.1, hml.2, hExtToExpr a1 rfl rfl hext1 f hf e hliveA]
-      exact hinv.maskOk f hf e hliveA
-    exact mkScratchExpr2_maskInv_of hinv1 fun a' id heb hsl hext2 hinfo ha0 ha1 _ _ => by
-      have htag : a'.exprTag id = etagProj := by
-        unfold ConIxArena.exprTag; rw [hinfo]; exact infoTag_packInfo _ _ _ _ _ _ _ (by decide)
-      have hext12 : ScratchExprExt a.scratchExprs a'.scratchExprs := hext1.trans hext2
-      have hscrEx : isScratchHandle ex = true := hexMk ▸ isScratchHandle_mkScratchHandle _
-      have hsiEx : scratchIndex ex < se1.extraCount.toNat := by
-        have hadd := allocExtra_extraCount_succ hinv.sizesOk hal hnsEx
-        have hxc := hinv.sizesOk.2.2.2.2.2.2.2.2.1
-        have hxcnt := hinv.sizesOk.2.2.2.2.2.2.2.2.2.1
-        rw [hexMk, scratchIndex_mkScratchHandle (by omega), hadd]; omega
-      have hex1' : a'.extra1At ex = sub := by
-        unfold ConIxArena.extra1At
-        simp only [hscrEx, ↓reduceIte, hext2.extra1_agree _ hsiEx, hex1, u32_or_zero]
-      have heqSub := hExtToExpr a' heb hsl hext12 fuel (by omega) sub hsub
-      have ⟨mSlo, mShi⟩ := hMaskAgree sub hsub
-      rw [toExpr_proj a' lvlFuel fuel id htag, ha1, hex1', heqSub, mSlo, mShi]
-      exact bVarMaskInv_proj (hinv.maskOk fuel (by omega) sub hsub)
+  split
+  · rename_i hhit
+    intro _
+    simp only [Bool.and_eq_true, bneU32_eq_true, nat_blt_eq_true] at hhit
+    obtain ⟨⟨⟨⟨⟨⟨_, hscr⟩, hlt⟩, _⟩, _⟩, _⟩, _⟩ := hhit
+    have hlive : LiveExprHandle a (a.scratchExprs.hc.getSessionRaw
+        (packTagHash58 etagProj.toUInt8 (mix58 (packPair30 structCid sub) fieldIdx.toUInt64)) epoch) := by
+      unfold LiveExprHandle; simp [hscr, hlt]
+    exact hinv.maskOk (fuel + 1) (Nat.le_refl _) _ hlive
+  · have hex := allocExtra_spec a.scratchExprs fieldIdx sub hinv.sizesOk
+    rcases hal : a.scratchExprs.allocExtra fieldIdx sub with ⟨se1, ex⟩
+    simp only [hal] at hex ⊢
+    by_cases hsent : isSentinel32 ex = true
+    · simp only [hsent, ↓reduceIte]; intro hns; exact Bool.noConfusion hns
+    · have hnsEx : isSentinel32 ex = false := by
+        cases hb : isSentinel32 ex with | false => rfl | true => exact absurd hb hsent
+      simp only [hnsEx, Bool.false_eq_true, ↓reduceIte]
+      obtain ⟨hexMk, hsz1, hext1, hex0, hex1⟩ := hex hnsEx
+      have hcntEq : se1.exprCount = a.scratchExprs.exprCount := allocExtra_live_eq hal
+      by_cases hltN : se1.exprCount.toNat < se1.exprCap.toNat
+      · have halN := allocNode_spec se1
+          (packInfo etagProj (infoHasFVar (a.exprInfo sub)) (infoHasLP (a.exprInfo sub)) true false pwCodeUnknown
+            (infoBVarBound (a.exprInfo sub)))
+          structCid ex (1 : UInt32) (a.exprMaskLo sub) (a.exprMaskHi sub) hsz1 hltN
+        rcases hn : se1.allocNode
+          (packInfo etagProj (infoHasFVar (a.exprInfo sub)) (infoHasLP (a.exprInfo sub)) true false pwCodeUnknown
+            (infoBVarBound (a.exprInfo sub)))
+          structCid ex (1 : UInt32) (a.exprMaskLo sub) (a.exprMaskHi sub) with ⟨se2, id⟩
+        simp only [hn] at halN ⊢
+        obtain ⟨hid, hcnt2, hsz2, hext2, hiEq, ha0Eq, ha1Eq, hloEq, hhiEq⟩ := halN
+        by_cases hsn : isSentinel32 id = true
+        · simp only [hsn, ↓reduceIte]; intro hns; exact Bool.noConfusion hns
+        · have hnsId : isSentinel32 id = false := by
+            cases hb : isSentinel32 id with | false => rfl | true => exact absurd hb hsn
+          simp only [hnsId, Bool.false_eq_true, ↓reduceIte]
+          intro _
+          let pKey := packTagHash58 etagProj.toUInt8 (mix58 (packPair30 structCid sub) fieldIdx.toUInt64)
+          let se3 : ScratchExprSoA := { se2 with hc := se2.hc.insertSession pKey id epoch }
+          let a' : ConIxArena := ⟨a.envBox, a.scratchLvls, se3⟩
+          have hscr : isScratchHandle id = true := hid ▸ isScratchHandle_mkScratchHandle _
+          have hsi : scratchIndex id = se1.exprCount.toNat :=
+            hid ▸ scratchIndex_mkScratchHandle (by have := hsz1.1; omega)
+          have htag : a'.exprTag id = etagProj := by
+            unfold ConIxArena.exprTag ConIxArena.exprInfo
+            simp only [hscr, ↓reduceIte, u32_or_zero, a', se3, ScratchExprSoA.infoAt] at hiEq ⊢
+            rw [hiEq]; exact infoTag_packInfo _ _ _ _ _ _ _ (by decide)
+          have ha1' : a'.exprArg1 id = ex := by
+            unfold ConIxArena.exprArg1
+            simp only [hscr, ↓reduceIte, u32_or_zero, a', se3, ScratchExprSoA.arg1At] at ha1Eq ⊢
+            exact ha1Eq
+          have hlo' : a'.exprMaskLo id = a.exprMaskLo sub := by
+            conv => lhs; unfold ConIxArena.exprMaskLo
+            simp only [hscr, ↓reduceIte, u32_or_zero, a', se3, ScratchExprSoA.maskLoAt] at hloEq ⊢
+            exact hloEq
+          have hhi' : a'.exprMaskHi id = a.exprMaskHi sub := by
+            conv => lhs; unfold ConIxArena.exprMaskHi
+            simp only [hscr, ↓reduceIte, u32_or_zero, a', se3, ScratchExprSoA.maskHiAt] at hhiEq ⊢
+            exact hhiEq
+          have hext23 : ScratchExprExt se2 se3 :=
+            ⟨rfl, Nat.le_refl _, Nat.le_refl _, Nat.le_refl _, Nat.le_refl _, Nat.le_refl _, Nat.le_refl _,
+             fun _ _ => rfl, fun _ _ => rfl, fun _ _ => rfl, fun _ _ => rfl, fun _ _ => rfl,
+             fun _ _ => rfl, fun _ _ => rfl, fun _ _ => rfl, fun _ _ => rfl, fun _ _ => rfl,
+             fun _ _ => rfl, fun h => h⟩
+          have hext13 : ScratchExprExt a.scratchExprs se3 := (hext1.trans hext2).trans hext23
+          have hscrEx : isScratchHandle ex = true := hexMk ▸ isScratchHandle_mkScratchHandle _
+          have hsiEx : scratchIndex ex < se1.extraCount.toNat := by
+            have hadd := allocExtra_extraCount_succ hinv.sizesOk hal hnsEx
+            have hxc := hinv.sizesOk.2.2.2.2.2.2.2.2.1
+            have hxcnt := hinv.sizesOk.2.2.2.2.2.2.2.2.2.1
+            rw [hexMk, scratchIndex_mkScratchHandle (by omega), hadd]; omega
+          have hex1' : a'.extra1At ex = sub := by
+            unfold ConIxArena.extra1At
+            simp only [hscrEx, ↓reduceIte, a', se3, hext2.extra1_agree _ hsiEx, hex1, u32_or_zero]
+          have heqSub := hExtToExpr a' rfl rfl hext13 fuel (by omega) sub hsub
+          rw [toExpr_proj a' lvlFuel fuel id htag, ha1', hex1', heqSub, hlo', hhi']
+          exact bVarMaskInv_proj (hinv.maskOk fuel (by omega) sub hsub)
+      · have hle : u32Le se1.exprCap se1.exprCount = true := (u32Le_eq_true _ _).mpr (by omega)
+        simp only [ScratchExprSoA.allocNode, hle, ↓reduceIte, isSentinel32_fallback]
+        intro hns; exact Bool.noConfusion hns
 
 end Ix.ConIx.Verify

@@ -7,6 +7,7 @@ public import IxCK.Kernel.Rules.Transport
 public import IxCK.Kernel.Rules.Derived
 public import IxCK.Kernel.Rules.Annot
 public import IxCK.Kernel.Verify.PropWhen
+public import IxCK.Kernel.Verify.StrLitExpr
 import all IxCK.Kernel.Verify.Level
 
 public section
@@ -42,7 +43,8 @@ open Ix.Kernel (Env Expr Key Level LevelParam Literal BinderMeta ConstantInfo Co
   strLitSupported natOpStored natOpResult natLitToConstructor strLitToConstructor
   rawNatLit? isProofFast isUnitLikeTy typeSortPW proofPW headProofPW headTypePW
   residualPW piResidual recFireComparands natName stringName natZeroName natSuccName natPredName)
-open Ix.Kernel.Rules (Red Infer DefEq Certs DefEqList Grade Transport FireSem natBinOpNames)
+open Ix.Kernel.Rules (Red Infer DefEq Certs DefEqList Grade Transport FireSem natBinOpNames
+  natAddTyOk natOffsetOf natOffsetAdd natOffsetStep)
 
 private local instance (priority := high) : BEq UInt8 := ⟨beqU8⟩
 private local instance (priority := high) : BEq UInt32 := ⟨beqU32⟩
@@ -645,8 +647,8 @@ theorem openBinder_scopeValid {t : ScopedFVarTable} {a : ConIxArena} {domTy ep :
           dsimp only [ScopeValid, StrictlyAscending, ActiveBounded, ParentMonotone, ActiveChainExact] at *
           have hsa' := strictlyAscending_push hadLtStk hsa (fun hpos => by
             rw [← hcpPos hpos]; exact hParLtNfv)
-          refine ⟨⟨EpochMap64.insert_wellFormed hbpdWF _ _ _ _ _,
-            EpochMap64.insert_stampsBounded hbpdSB _ _ _ _,
+          refine ⟨⟨EpochMap64.insertSession_wellFormed hbpdWF _ _ _,
+            EpochMap64.insertSession_stampsBounded hbpdSB _ _,
             hblkWF, hblkSB, by omega, by omega,
             by simp [hdomSz], by simp [hexprSz], by simp [hparSz],
             by simp [hletSz], by simp [hocSz], by omega, by simp [hstkSz],
@@ -817,8 +819,8 @@ theorem openLetBinder_scopeValid {t : ScopedFVarTable} {a : ConIxArena} {domTy l
           dsimp only [ScopeValid, StrictlyAscending, ActiveBounded, ParentMonotone, ActiveChainExact] at *
           have hsa' := strictlyAscending_push hadLtStk hsa (fun hpos => by
             rw [← hcpPos hpos]; exact hParLtNfv)
-          refine ⟨⟨hbpdWF, hbpdSB, EpochMap64.insert_wellFormed hblkWF _ _ _ _ _,
-            EpochMap64.insert_stampsBounded hblkSB _ _ _ _,
+          refine ⟨⟨hbpdWF, hbpdSB, EpochMap64.insertSession_wellFormed hblkWF _ _ _,
+            EpochMap64.insertSession_stampsBounded hblkSB _ _,
             by omega, by omega,
             by simp [hdomSz], by simp [hexprSz], by simp [hparSz],
             by simp [hletSz], by simp [hocSz], by omega, by simp [hstkSz],
@@ -1247,6 +1249,8 @@ inductive KhmRed (env : Env .anon) : Nat → Expr .anon → Expr .anon → Prop 
       unfoldDefinition env e = some e' → KhmRed env d e e'
   | natLit {d : Nat} {n : Nat} :
       natLitSupported env = true → KhmRed env d (.lit (.natVal n)) (natLitToConstructor n)
+  | strLit {d : Nat} {s : String} :
+      strLitSupported env = true → KhmRed env d (.lit (.strVal s)) (strLitToConstructor s)
   | natSucc {d : Nat} {a w : Expr .anon} {n : Nat} :
       natLitSupported env = true → KhmRed env d a w → rawNatLit? w = some n →
       KhmRed env d (.app (.const natSuccName []) a) (.lit (.natVal (n + 1)))
@@ -1319,6 +1323,12 @@ inductive KhmDefEq (env : Env .anon) : Nat → Expr .anon → Expr .anon → Pro
   | natSucc {d : Nat} {k : Nat} {x : Expr .anon} :
       KhmDefEq env d (.lit (.natVal k)) x →
       KhmDefEq env d (.lit (.natVal (k + 1))) (.app (.const natSuccName []) x)
+  | natOffset {d : Nat} {a b ba bb : Expr .anon} {k : Nat} :
+      natLitSupported env = true →
+      (natOffsetAdd a = true ∨ natOffsetAdd b = true →
+        natAddTyOk (env.find? Ix.Kernel.natAddName) = true) →
+      natOffsetOf a = some (ba, k) → natOffsetOf b = some (bb, k) →
+      KhmDefEq env d ba bb → KhmDefEq env d a b
   | forallE {d : Nat} {ty₁ body₁ ty₂ body₂ : Expr .anon} {m₁ m₂ : BinderMeta} :
       KhmDefEq env d ty₁ ty₂ →
       KhmDefEq env (d + 1) (body₁.instantiate1 (.fvar d ty₂))
@@ -1448,6 +1458,7 @@ theorem KhmRed.toRules {env : Env .anon} :
   | _, _, _, .beta h1 h2 => .beta h1.toRules h2.toRules
   | _, _, _, .delta h => .delta h
   | _, _, _, .natLit h => .natLit h
+  | _, _, _, .strLit h => .strLit h
   | _, _, _, .natSucc h1 h2 h3 => .natSucc h1 h2.toRules h3
   | _, _, _, .natPred h1 h2 h3 => .natPred h1 h2.toRules h3
   | _, _, _, .natOp h1 h2 h3 h4 h5 h6 h7 => .natOp h1 h2 h3.toRules h4 h5.toRules h6 h7
@@ -1466,6 +1477,7 @@ theorem KhmDefEq.toRules {env : Env .anon} :
   | _, _, _, .const h => .const h
   | _, _, _, .natZero => .natZero
   | _, _, _, .natSucc h => .natSucc h.toRules
+  | _, _, _, .natOffset h1 h2 h3 h4 h5 => .natOffset h1 h2 h3 h4 h5.toRules
   | _, _, _, .forallE h1 h2 h3 => .forallE h1.toRules h2.toRules h3
   | _, _, _, .lam h1 h2 h3 => .lam h1.toRules h2.toRules h3
   | _, _, _, .app h1 h2 => .app h1.toRules h2.toRules
@@ -1729,6 +1741,8 @@ theorem khmRed_fVarsOrdered {env : Env .anon} (hsc : StoreClosed env) :
   | _, _, _, .delta hu, _, _, he => unfoldDefinition_fVarsOrdered hsc hu he
   | _, _, _, .natLit (n := n) _, _, _, _ =>
     fVarsOrdered_of_not_hasFvar _ (by cases n <;> rfl)
+  | _, _, _, .strLit (s := s) _, _, _, _ =>
+    fVarsOrdered_of_not_hasFvar _ (Ix.Kernel.strLitToConstructor_hasFvar s)
   | _, _, _, .natSucc _ _ _, _, _, _ => trivial
   | _, _, _, .natPred _ _ _, _, _, _ => trivial
   | _, _, _, .natOp _ _ _ _ _ _ hr, _, _, _ =>
@@ -1784,6 +1798,45 @@ theorem khmInfer_fVarsOrdered {env : Env .anon} (hsc : StoreClosed env) :
 
 end
 
+private theorem natOffsetOf_fVarsOrdered {S : Nat → Prop} :
+    ∀ {e bx : Expr .anon} {kx : Nat},
+      FVarsOrdered S e → natOffsetOf e = some (bx, kx) → FVarsOrdered S bx
+  | .lit (.natVal _), _, _, _, ho => by simp [natOffsetOf] at ho; obtain ⟨rfl, _⟩ := ho; trivial
+  | .app (.const c _) x, _, _, ⟨_, hOx⟩, ho => by
+    unfold natOffsetOf at ho
+    split at ho
+    · injection ho with h1; unfold natOffsetStep at h1
+      cases hox : natOffsetOf x with
+      | none => rw [hox] at h1; injection h1 with hbx _; subst hbx; exact hOx
+      | some p => rw [hox] at h1; injection h1 with hbx _; subst hbx; exact natOffsetOf_fVarsOrdered hOx hox
+    · exact nomatch ho
+  | .app (.app (.const c _) x) (.lit (.natVal _)), _, _, ⟨⟨_, hOx⟩, _⟩, ho => by
+    unfold natOffsetOf at ho
+    split at ho
+    · injection ho with h1; unfold natOffsetStep at h1
+      cases hox : natOffsetOf x with
+      | none => rw [hox] at h1; injection h1 with hbx _; subst hbx; exact hOx
+      | some p => rw [hox] at h1; injection h1 with hbx _; subst hbx; exact natOffsetOf_fVarsOrdered hOx hox
+    · exact nomatch ho
+  | .bvar _, _, _, _, ho | .fvar _ _, _, _, _, ho | .sort _, _, _, _, ho | .const _ _, _, _, _, ho
+  | .lam _ _ _, _, _, _, ho | .forallE _ _ _, _, _, _, ho | .letE _ _ _ _, _, _, _, ho
+  | .lit (.strVal _), _, _, _, ho | .proj _ _ _, _, _, _, ho => by simp [natOffsetOf] at ho
+  | .app (.bvar _) _, _, _, _, ho | .app (.fvar _ _) _, _, _, _, ho | .app (.sort _) _, _, _, _, ho
+  | .app (.lam _ _ _) _, _, _, _, ho | .app (.forallE _ _ _) _, _, _, _, ho
+  | .app (.letE _ _ _ _) _, _, _, _, ho | .app (.lit _) _, _, _, _, ho
+  | .app (.proj _ _ _) _, _, _, _, ho => by simp [natOffsetOf] at ho
+  | .app (.app (.bvar _) _) _, _, _, _, ho | .app (.app (.fvar _ _) _) _, _, _, _, ho
+  | .app (.app (.sort _) _) _, _, _, _, ho | .app (.app (.app _ _) _) _, _, _, _, ho
+  | .app (.app (.lam _ _ _) _) _, _, _, _, ho | .app (.app (.forallE _ _ _) _) _, _, _, _, ho
+  | .app (.app (.letE _ _ _ _) _) _, _, _, _, ho | .app (.app (.lit _) _) _, _, _, _, ho
+  | .app (.app (.proj _ _ _) _) _, _, _, _, ho => by simp [natOffsetOf] at ho
+  | .app (.app (.const _ _) _) (.bvar _), _, _, _, ho | .app (.app (.const _ _) _) (.fvar _ _), _, _, _, ho
+  | .app (.app (.const _ _) _) (.sort _), _, _, _, ho | .app (.app (.const _ _) _) (.const _ _), _, _, _, ho
+  | .app (.app (.const _ _) _) (.app _ _), _, _, _, ho | .app (.app (.const _ _) _) (.lam _ _ _), _, _, _, ho
+  | .app (.app (.const _ _) _) (.forallE _ _ _), _, _, _, ho | .app (.app (.const _ _) _) (.letE _ _ _ _), _, _, _, ho
+  | .app (.app (.const _ _) _) (.lit (.strVal _)), _, _, _, ho | .app (.app (.const _ _) _) (.proj _ _ _), _, _, _, ho => by
+    simp [natOffsetOf] at ho
+
 /- Main Bidirectional Renaming Invariance Theorem (`PartialShift`). -/
 mutual
 
@@ -1808,6 +1861,8 @@ theorem khmRed_renFV_shift {env env' : Env .anon} (hExt : EnvExt env env') (hsc 
   | _, _, _, .delta hu, _, _, _, _, _ => .delta (unfoldDefinition_renFV hExt hsc _ hu)
   | _, _, _, .natLit h, _, _, _, _, _ => by
     rw [Expr.renFV_natLitToConstructor]; exact .natLit (hExt.natLitSupported_mono h)
+  | _, _, _, .strLit h, _, _, _, _, _ => by
+    rw [Ix.Kernel.Expr.renFV_strLitToConstructor]; exact .strLit (hExt.strLitSupported_mono h)
   | _, _, _, .natSucc hsup hw hn, _, _, _, hP, ⟨_, ha⟩ =>
     .natSucc (hExt.natLitSupported_mono hsup) (khmRed_renFV_shift hExt hsc hw hP ha)
       (by rw [Ix.Kernel.rawNatLit?_renFV]; exact hn)
@@ -1911,6 +1966,13 @@ theorem khmDefEq_renFV_shift {env env' : Env .anon} (hExt : EnvExt env env') (hs
   | _, _, _, .natZero, _, _, _, _, _, _ => .natZero
   | _, _, _, .natSucc h, _, _, _, hP, _, ⟨_, hx⟩ =>
     .natSucc (khmDefEq_renFV_shift hExt hsc h hP trivial hx)
+  | _, _, _, .natOffset hsup hty ha hb hbase, _, _, _, hP, hOa, hOb =>
+    .natOffset (hExt.natLitSupported_mono hsup)
+      (fun h' => hExt.opt_mono (p := natAddTyOk)
+        (hty (by simp only [Ix.Kernel.Rules.natOffsetAdd_renFV] at h'; exact h')) rfl)
+      (by rw [Ix.Kernel.Rules.natOffsetOf_renFV, ha]; rfl)
+      (by rw [Ix.Kernel.Rules.natOffsetOf_renFV, hb]; rfl)
+      (khmDefEq_renFV_shift hExt hsc hbase hP (natOffsetOf_fVarsOrdered hOa ha) (natOffsetOf_fVarsOrdered hOb hb))
   | _, _, _, .forallE hty hbody hpw, _, _, _, hP, ⟨ht1, hb1⟩, ⟨ht2, hb2⟩ => by
     have hfv := fVarsOrdered_fvar_open hP.domLt ht2
     have h2 := khmDefEq_renFV_shift hExt hsc hbody hP.openBinder
@@ -2890,6 +2952,97 @@ private theorem levelEquivList_nil_right {us : List Level} (h : LevelEquivList [
   | cons _ _ => exact False.elim (h (fun _ => 0))
 
 /- Transport `KhmRules` derivations across `LevelEquivExpr` (simplified `Arena` levels). -/
+private theorem noLetE_strLitList (cs : List Char) : NoLetE (Ix.Kernel.strLitList (md := .anon) cs) := by
+  induction cs with
+  | nil => trivial
+  | cons _ _ ih => exact ⟨⟨⟨trivial, trivial⟩, ⟨trivial, trivial⟩⟩, ih⟩
+
+private theorem noLetE_strLitToConstructor (s : String) : NoLetE (strLitToConstructor (md := .anon) s) := by
+  rw [Ix.Kernel.strLitToConstructor_eq]
+  exact ⟨trivial, noLetE_strLitList s.toList⟩
+
+private theorem natOffsetAdd_levelEquiv :
+    ∀ {a₁ a₂ : Expr .anon}, LevelEquivExpr a₁ a₂ → natOffsetAdd a₁ = natOffsetAdd a₂
+  | _, _, .bvar | _, _, .fvar _ | _, _, .sort _ | _, _, .const _ | _, _, .lam _ _
+  | _, _, .forallE _ _ | _, _, .lit | _, _, .proj _ => rfl
+  | _, _, .app hf hx => by
+    cases hf with
+    | const _ =>
+      unfold natOffsetAdd
+      split
+      · exact natOffsetAdd_levelEquiv hx
+      · rfl
+    | app hff _ =>
+      cases hff with
+      | const _ =>
+        cases hx with
+        | @lit l => cases l <;> rfl
+        | _ => rfl
+      | _ => rfl
+    | _ => rfl
+
+private theorem natOffsetOf_levelEquiv :
+    ∀ {a₁ a₂ : Expr .anon}, LevelEquivExpr a₁ a₂ →
+      (natOffsetOf a₁ = none → natOffsetOf a₂ = none) ∧
+      (∀ b₁ k, natOffsetOf a₁ = some (b₁, k) →
+        ∃ b₂, natOffsetOf a₂ = some (b₂, k) ∧ LevelEquivExpr b₁ b₂)
+  | _, _, .bvar | _, _, .fvar _ | _, _, .sort _ | _, _, .const _ | _, _, .lam _ _
+  | _, _, .forallE _ _ | _, _, .proj _ =>
+    ⟨fun _ => rfl, fun _ _ h => nomatch h⟩
+  | _, _, @LevelEquivExpr.lit l => by
+    cases l with
+    | natVal n =>
+      constructor
+      · intro h; simp [natOffsetOf] at h
+      · intro b₁ k h; simp [natOffsetOf] at h; obtain ⟨rfl, rfl⟩ := h; exact ⟨_, rfl, .lit⟩
+    | strVal _ => exact ⟨fun _ => rfl, fun _ _ h => nomatch h⟩
+  | _, _, @LevelEquivExpr.app _ x₁ _ x₂ hf hx => by
+    cases hf with
+    | const _ =>
+      have ihx := natOffsetOf_levelEquiv hx
+      constructor
+      · intro hn; unfold natOffsetOf at hn ⊢; split at hn <;> simp_all
+      · intro b₁ k ho; unfold natOffsetOf at ho ⊢
+        split at ho
+        · rename_i hc
+          injection ho with h1; unfold natOffsetStep at h1
+          cases hox : natOffsetOf x₁ with
+          | none =>
+            rw [hox] at h1; injection h1 with hbx hkx; subst hbx; subst hkx
+            exact ⟨_, by simp only [hc, ↓reduceIte, natOffsetStep, ihx.1 hox], hx⟩
+          | some p =>
+            rw [hox] at h1; injection h1 with hbx hkx; subst hbx; subst hkx
+            obtain ⟨b₂, ho₂, hle⟩ := ihx.2 p.1 p.2 hox
+            exact ⟨b₂, by simp only [hc, ↓reduceIte, natOffsetStep, ho₂], hle⟩
+        · exact nomatch ho
+    | @app _ x₁' _ x₂' hff hfx =>
+      cases hff with
+      | const _ =>
+        cases hx with
+        | @lit l =>
+          cases l with
+          | natVal m =>
+            have ihx := natOffsetOf_levelEquiv hfx
+            constructor
+            · intro hn; unfold natOffsetOf at hn ⊢; split at hn <;> simp_all
+            · intro b₁ k ho; unfold natOffsetOf at ho ⊢
+              split at ho
+              · rename_i hc
+                injection ho with h1; unfold natOffsetStep at h1
+                cases hox : natOffsetOf x₁' with
+                | none =>
+                  rw [hox] at h1; injection h1 with hbx hkx; subst hbx; subst hkx
+                  exact ⟨_, by simp only [hc, ↓reduceIte, natOffsetStep, ihx.1 hox], hfx⟩
+                | some p =>
+                  rw [hox] at h1; injection h1 with hbx hkx; subst hbx; subst hkx
+                  obtain ⟨b₂, ho₂, hle⟩ := ihx.2 p.1 p.2 hox
+                  exact ⟨b₂, by simp only [hc, ↓reduceIte, natOffsetStep, ho₂], hle⟩
+              · exact nomatch ho
+          | strVal _ => exact ⟨fun _ => rfl, fun _ _ h => nomatch h⟩
+        | _ => exact ⟨fun _ => rfl, fun _ _ h => nomatch h⟩
+      | _ => exact ⟨fun _ => rfl, fun _ _ h => nomatch h⟩
+    | _ => exact ⟨fun _ => rfl, fun _ _ h => nomatch h⟩
+
 mutual
 
 theorem khmRed_levelEquiv {env : Env .anon} (hnl : StoreNoLetE env) :
@@ -2933,6 +3086,10 @@ theorem khmRed_levelEquiv {env : Env .anon} (hnl : StoreNoLetE env) :
       exact ⟨natLitToConstructor n,
         by cases n <;> exact noLetE_levelEquiv_refl (by simp [natLitToConstructor, NoLetE]),
         .natLit h⟩
+  | _, _, _, .strLit (s := s) h, _, he => by
+    cases he with
+    | lit =>
+      exact ⟨strLitToConstructor s, noLetE_levelEquiv_refl (noLetE_strLitToConstructor s), .strLit h⟩
   | _, _, _, .natSucc hsup hw hn, _, he => by
     cases he with
     | app hf ha =>
@@ -3061,6 +3218,12 @@ theorem khmDefEq_levelEquiv {env : Env .anon} (hnl : StoreNoLetE env) :
     cases ha with | lit => cases hb with | app hf hx => cases hf with | const hus =>
       obtain rfl := levelEquivList_nil_right hus
       exact .natSucc (khmDefEq_levelEquiv hnl h .lit hx)
+  | _, _, _, .natOffset hsup hty ha hb hbase, _, _, haE, hbE => by
+    obtain ⟨ba₂, ha₂, hbaE⟩ := (natOffsetOf_levelEquiv haE).2 _ _ ha
+    obtain ⟨bb₂, hb₂, hbbE⟩ := (natOffsetOf_levelEquiv hbE).2 _ _ hb
+    exact .natOffset hsup
+      (fun h' => hty (by rw [natOffsetAdd_levelEquiv haE, natOffsetAdd_levelEquiv hbE]; exact h'))
+      ha₂ hb₂ (khmDefEq_levelEquiv hnl hbase hbaE hbbE)
   | _, _, _, .forallE h1 h2 hpw, _, _, ha, hb => by
     cases ha with | forallE hty1 hb1 => cases hb with | forallE hty2 hb2 =>
       exact .forallE (khmDefEq_levelEquiv hnl h1 hty1 hty2)
@@ -3296,6 +3459,7 @@ theorem khmRed_weaken {env env' : Env .anon} (hExt : EnvExt env env') :
   | _, _, _, .beta h1 h2 => .beta (khmInfer_weaken hExt h1) (khmDefEq_weaken hExt h2)
   | _, _, _, .delta h => .delta (unfoldDefinition_weaken hExt h)
   | _, _, _, .natLit h => .natLit (hExt.natLitSupported_mono h)
+  | _, _, _, .strLit h => .strLit (hExt.strLitSupported_mono h)
   | _, _, _, .natSucc h1 h2 h3 => .natSucc (hExt.natLitSupported_mono h1) (khmRed_weaken hExt h2) h3
   | _, _, _, .natPred h1 h2 h3 => .natPred (hExt.natOpStored_mono h1) (khmRed_weaken hExt h2) h3
   | _, _, _, .natOp h1 h2 h3 h4 h5 h6 h7 =>
@@ -3317,6 +3481,10 @@ theorem khmDefEq_weaken {env env' : Env .anon} (hExt : EnvExt env env') :
   | _, _, _, .const h => .const h
   | _, _, _, .natZero => .natZero
   | _, _, _, .natSucc h => .natSucc (khmDefEq_weaken hExt h)
+  | _, _, _, .natOffset h1 h2 h3 h4 h5 =>
+    .natOffset (hExt.natLitSupported_mono h1)
+      (fun h => hExt.opt_mono (p := natAddTyOk) (h2 h) rfl)
+      h3 h4 (khmDefEq_weaken hExt h5)
   | _, _, _, .forallE h1 h2 h3 => .forallE (khmDefEq_weaken hExt h1) (khmDefEq_weaken hExt h2) h3
   | _, _, _, .lam h1 h2 h3 => .lam (khmDefEq_weaken hExt h1) (khmDefEq_weaken hExt h2) h3
   | _, _, _, .app h1 h2 => .app (khmDefEq_weaken hExt h1) (khmDefEq_weaken hExt h2)

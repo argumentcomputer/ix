@@ -41,13 +41,14 @@ set_option autoImplicit false
 
 namespace Ix.ConIx
 
-open Ix.Kernel (Key Role Level Expr HExpr ConstantVal ConstantInfo HConstInfo
+open Ix.Kernel (Key Role Level Expr HExpr PropWhen ConstantVal ConstantInfo HConstInfo
   Declaration QuotKind BasisKind ReducibilityHint FinalHEnv FinalTrie KeyTrie
   CheckCache LiftCache UnliftCache DualArena CachedCheckState Env
   checkConstantValCached hStdAxiomOk quotSoundAxiomCanonEqFO quotPinHitFO
   seqInstallBasis hOptIsEqA declAnchorOkFO keyListContainsFO reservedBasisNames
   keyIsProjFnShapeFO keyIsCompilerTrustFO keyEqArr natOpNames natDivModNames
-  sorryAxName quotSoundName propextName choiceName eqName)
+  sorryAxName quotSoundName propextName choiceName eqName
+  hConstsResolveAtC annotateCached hAllLevelParamsDefined hUnliftIfChanged)
 
 local instance (priority := high) instBEqU8IxeV6 : BEq UInt8 := ⟨beqU8⟩
 local instance (priority := high) instBEqU32IxeV6 : BEq UInt32 := ⟨beqU32⟩
@@ -656,7 +657,7 @@ def readUnivToEnv (bs : Array UInt8) (endPos numLvls : Nat) :
     if !r.ok then (false, r.pos, lvls, (0 : UInt32))
     else if r.flag == (0 : UInt8) then
       if Nat.beq r.val 0 then (true, r.pos, lvls, (0 : UInt32))
-      else if Nat.blt 4096 r.val then (false, r.pos, lvls, (0 : UInt32))
+      else if Nat.blt 200 r.val then (false, r.pos, lvls, (0 : UInt32))
       else
         let (okB, p1, lvls1, base) := readUnivToEnv bs endPos numLvls fuel r.pos lvls
         if !okB then (false, p1, lvls1, (0 : UInt32))
@@ -707,7 +708,7 @@ def readUnivToScratch (bs : Array UInt8) (endPos numLvls : Nat) (epoch : UInt32)
     if !r.ok then (false, r.pos, a, (0 : UInt32))
     else if r.flag == (0 : UInt8) then
       if Nat.beq r.val 0 then (true, r.pos, a, (0 : UInt32))
-      else if Nat.blt 4096 r.val then (false, r.pos, a, (0 : UInt32))
+      else if Nat.blt 200 r.val then (false, r.pos, a, (0 : UInt32))
       else
         let (okB, p1, a1, base) := readUnivToScratch bs endPos numLvls epoch fuel r.pos a
         if !okB then (false, p1, a1, (0 : UInt32))
@@ -783,7 +784,7 @@ def parseDefnHdr (bs : Array UInt8) (endPos pos : Nat) : V6HdrInfo :=
       else if dkind == (2 : UInt32) && aCode != (0 : UInt8) then {}  -- thm must have empty asserts!
       else
         let rL := bsReadTagN0 bs endPos p1
-        if !rL.ok then {}
+        if !rL.ok || !Nat.blt rL.val 64 then {}
         else
           { ok := true, vkind := dkind, safety, numLvls := UInt32.ofNat rL.val,
             nRoots := 2, pos := rL.pos }
@@ -861,7 +862,7 @@ def parseVariantHdrD (bs : Array UInt8) (endPos pos val : Nat) : V6HdrInfo :=
     if !okU || Nat.blt 1 u.toNat then {}
     else
       let rL := bsReadTagN0 bs endPos (pos + 1)
-      if !rL.ok then {}
+      if !rL.ok || !Nat.blt rL.val 64 then {}
       else { ok := true, vkind := (4 : UInt32),
              safety := if u == (1 : UInt8) then (0 : UInt32) else (1 : UInt32),
              numLvls := UInt32.ofNat rL.val, nRoots := 1, pos := rL.pos }
@@ -870,7 +871,7 @@ def parseVariantHdrD (bs : Array UInt8) (endPos pos val : Nat) : V6HdrInfo :=
     if !okQ || Nat.blt 3 q.toNat then {}
     else
       let rL := bsReadTagN0 bs endPos (pos + 1)
-      if !rL.ok then {}
+      if !rL.ok || !Nat.blt rL.val 64 then {}
       else { ok := true, vkind := (5 : UInt32), safety := (1 : UInt32),
              numLvls := UInt32.ofNat rL.val, nRoots := 1, quotKind := q.toUInt32, pos := rL.pos }
   else if Nat.beq val 4 then
@@ -1449,9 +1450,11 @@ def buildAppSpineEnvLoop (dag : ParsedV6Dag) (sOff : Nat) (nodeIds : Array ExprI
   | rem + 1, j, env, acc =>
     let argNode := (dag.resolvedIds.getD (sOff + j) 0).toNat
     let argId := nodeIds.getD argNode nullHandle
-    let (env1, acc1) := env.mkApp acc argId
-    if isSentinel32 acc1 then (env1, acc1)
-    else buildAppSpineEnvLoop dag sOff nodeIds rem (j + 1) env1 acc1
+    if argId == nullHandle then (env, fallbackSentinel32)
+    else
+      let (env1, acc1) := env.mkApp acc argId
+      if isSentinel32 acc1 then (env1, acc1)
+      else buildAppSpineEnvLoop dag sOff nodeIds rem (j + 1) env1 acc1
 
 /-- Deduce `pwCode8` for binder `j` inside a fused `ALL`/`LAM` spine `[t_0, ..., t_{k-1}, body]`
 by checking both immediate `body` and (when `body` is a `BVar`) the enclosing binder domain! -/
@@ -1528,12 +1531,104 @@ def buildBinderSpineEnvLoop (isLam : Bool) (dag : ParsedV6Dag) (sOff k : Nat) (n
   | j + 1, env, acc =>
     let domNode := (dag.resolvedIds.getD (sOff + j) 0).toNat
     let domId := nodeIds.getD domNode nullHandle
-    let pw := inferSpineBinderPwEnv isLam env dag sOff k nodeIds domId acc
-    let (env1, acc1) :=
-      if isLam then env.mkLam domId acc pw
-      else env.mkForallE domId acc pw
-    if isSentinel32 acc1 then (env1, acc1)
-    else buildBinderSpineEnvLoop isLam dag sOff k nodeIds j env1 acc1
+    if domId == nullHandle then (env, fallbackSentinel32)
+    else
+      let pw := inferSpineBinderPwEnv isLam env dag sOff k nodeIds domId acc
+      let (env1, acc1) :=
+        if isLam then env.mkLam domId acc pw
+        else env.mkForallE domId acc pw
+      if isSentinel32 acc1 then (env1, acc1)
+      else buildBinderSpineEnvLoop isLam dag sOff k nodeIds j env1 acc1
+
+def gatherIxeDagUnivsLoop (dag : ParsedV6Dag) (univIds : Array UInt32) (lSt : Nat) :
+    Nat → Nat → Array LevelId → Array LevelId
+  | 0, _, acc => acc
+  | r + 1, j, acc =>
+    let uIdx := (dag.lvlArgs.getD (lSt + j) 0).toNat
+    gatherIxeDagUnivsLoop dag univIds lSt r (j + 1) (acc.push (univIds.getD uIdx 0))
+
+def materializeOneDagNodeToEnv (bs : Array UInt8) (ix : IxeV6Index) (dag : ParsedV6Dag)
+    (refCids natBlobRanks strBlobRanks univIds : Array UInt32) (i : Nat)
+    (env : ConIxEnv) (out : Array ExprId) : Bool × ConIxEnv × ExprId :=
+  let op := dag.nodeOp.getD i 0
+  let a0 := dag.nodeAux0.getD i 0
+  let a1 := dag.nodeAux1.getD i 0
+  let sOff := (dag.nodeSlotOff.getD i 0).toNat
+  let sLen := (dag.nodeSlotLen.getD i 0).toNat
+  if op == (0x0 : UInt32) then
+    let (e1, id) := env.mkSort (univIds.getD a0.toNat 0)
+    (!isSentinel32 id, e1, id)
+  else if op == (0x1 : UInt32) then
+    let (e1, id) := env.mkBVar a0
+    (!isSentinel32 id, e1, id)
+  else if op == (0x2 : UInt32) then
+    let cid := refCids.getD a0.toNat notFound32
+    if cid == notFound32 then (false, env, nullHandle)
+    else
+      let lSt := lvlSliceStart a1
+      let lLn := lvlSliceLen a1
+      let us := gatherIxeDagUnivsLoop dag univIds lSt lLn 0 (emptyU32 lLn)
+      let (e1, id) := env.mkConst cid us
+      (!isSentinel32 id, e1, id)
+  else if op == (0x4 : UInt32) then
+    let scid := refCids.getD a0.toNat notFound32
+    let subN := (dag.resolvedIds.getD sOff 0).toNat
+    let subId := out.getD subN nullHandle
+    if scid == notFound32 || subId == nullHandle then (false, env, nullHandle)
+    else
+      let (e1, id) := env.mkProj scid a1 subId
+      (!isSentinel32 id, e1, id)
+  else if op == (0x5 : UInt32) then
+    let bRank := (strBlobRanks.getD a0.toNat notFound32).toNat
+    let (okB, bOff, bLen, _) := ixeBlobSpanAt bs ix bRank
+    if !okB then (false, env, nullHandle)
+    else
+      let (e1, id) := env.mkStrLit (bsSliceU8 bs bOff bLen)
+      (!isSentinel32 id, e1, id)
+  else if op == (0x6 : UInt32) then
+    let v := dag.natImmPool.getD a0.toNat 0
+    let (e1, id) := env.mkNatLit v
+    (!isSentinel32 id, e1, id)
+  else if op == (0x7 : UInt32) then
+    let bRank := (natBlobRanks.getD a0.toNat notFound32).toNat
+    let (okB, bOff, bLen, _) := ixeBlobSpanAt bs ix bRank
+    if !okB then (false, env, nullHandle)
+    else
+      let (okN, v) := decodeBigNatV6Slice bs bOff bLen
+      if !okN then (false, env, nullHandle)
+      else
+        let (e1, id) := env.mkNatLit v
+        (!isSentinel32 id, e1, id)
+  else if op == (0x8 : UInt32) then
+    let fnN := (dag.resolvedIds.getD sOff 0).toNat
+    let fnId := out.getD fnN nullHandle
+    if fnId == nullHandle then (false, env, nullHandle)
+    else
+      let (e1, id) := buildAppSpineEnvLoop dag sOff out (sLen - 1) 1 env fnId
+      (!isSentinel32 id, e1, id)
+  else if op == (0x9 : UInt32) || op == (0xD : UInt32) then
+    let bodyN := (dag.resolvedIds.getD (sOff + sLen - 1) 0).toNat
+    let bodyId := out.getD bodyN nullHandle
+    if bodyId == nullHandle then (false, env, nullHandle)
+    else
+      let (e1, id) := buildBinderSpineEnvLoop true dag sOff (sLen - 1) out (sLen - 1) env bodyId
+      (!isSentinel32 id, e1, id)
+  else if op == (0xA : UInt32) || op == (0xE : UInt32) then
+    let bodyN := (dag.resolvedIds.getD (sOff + sLen - 1) 0).toNat
+    let bodyId := out.getD bodyN nullHandle
+    if bodyId == nullHandle then (false, env, nullHandle)
+    else
+      let (e1, id) := buildBinderSpineEnvLoop false dag sOff (sLen - 1) out (sLen - 1) env bodyId
+      (!isSentinel32 id, e1, id)
+  else if op == (0xB : UInt32) || op == (0xC : UInt32) then
+    let tyId := out.getD (dag.resolvedIds.getD sOff 0).toNat nullHandle
+    let valId := out.getD (dag.resolvedIds.getD (sOff + 1) 0).toNat nullHandle
+    let bodyId := out.getD (dag.resolvedIds.getD (sOff + 2) 0).toNat nullHandle
+    if tyId == nullHandle || valId == nullHandle || bodyId == nullHandle then (false, env, nullHandle)
+    else
+      let (e1, id) := env.mkLetE tyId valId bodyId
+      (!isSentinel32 id, e1, id)
+  else (false, env, nullHandle)
 
 def materializeDagToEnvLoop (bs : Array UInt8) (ix : IxeV6Index) (dag : ParsedV6Dag)
     (refCids natBlobRanks strBlobRanks univIds : Array UInt32) (marks : Array UInt8) :
@@ -1545,83 +1640,8 @@ def materializeDagToEnvLoop (bs : Array UInt8) (ix : IxeV6Index) (dag : ParsedV6
       materializeDagToEnvLoop bs ix dag refCids natBlobRanks strBlobRanks univIds marks
         rem (i + 1) env (out.push nullHandle)
     else
-      let op := dag.nodeOp.getD i 0
-      let a0 := dag.nodeAux0.getD i 0
-      let a1 := dag.nodeAux1.getD i 0
-      let sOff := (dag.nodeSlotOff.getD i 0).toNat
-      let sLen := (dag.nodeSlotLen.getD i 0).toNat
-      let (ok, env1, eid) : Bool × ConIxEnv × ExprId :=
-        if op == (0x0 : UInt32) then
-          let (e1, id) := env.mkSort (univIds.getD a0.toNat 0)
-          (!isSentinel32 id, e1, id)
-        else if op == (0x1 : UInt32) then
-          let (e1, id) := env.mkBVar a0
-          (!isSentinel32 id, e1, id)
-        else if op == (0x2 : UInt32) then
-          let cid := refCids.getD a0.toNat notFound32
-          if cid == notFound32 then (false, env, nullHandle)
-          else
-            let lSt := lvlSliceStart a1
-            let lLn := lvlSliceLen a1
-            let rec gatherUs : Nat → Nat → Array LevelId → Array LevelId
-              | 0, _, acc => acc
-              | r + 1, j, acc =>
-                let uIdx := (dag.lvlArgs.getD (lSt + j) 0).toNat
-                gatherUs r (j + 1) (acc.push (univIds.getD uIdx 0))
-            let us := gatherUs lLn 0 (emptyU32 lLn)
-            let (e1, id) := env.mkConst cid us
-            (!isSentinel32 id, e1, id)
-        else if op == (0x4 : UInt32) then
-          let scid := refCids.getD a0.toNat notFound32
-          let subN := (dag.resolvedIds.getD sOff 0).toNat
-          let subId := out.getD subN nullHandle
-          if scid == notFound32 || subId == nullHandle then (false, env, nullHandle)
-          else
-            let (e1, id) := env.mkProj scid a1 subId
-            (!isSentinel32 id, e1, id)
-        else if op == (0x5 : UInt32) then
-          let bRank := (strBlobRanks.getD a0.toNat notFound32).toNat
-          let (okB, bOff, bLen, _) := ixeBlobSpanAt bs ix bRank
-          if !okB then (false, env, nullHandle)
-          else
-            let (e1, id) := env.mkStrLit (bsSliceU8 bs bOff bLen)
-            (!isSentinel32 id, e1, id)
-        else if op == (0x6 : UInt32) then
-          let v := dag.natImmPool.getD a0.toNat 0
-          let (e1, id) := env.mkNatLit v
-          (!isSentinel32 id, e1, id)
-        else if op == (0x7 : UInt32) then
-          let bRank := (natBlobRanks.getD a0.toNat notFound32).toNat
-          let (okB, bOff, bLen, _) := ixeBlobSpanAt bs ix bRank
-          if !okB then (false, env, nullHandle)
-          else
-            let (okN, v) := decodeBigNatV6Slice bs bOff bLen
-            if !okN then (false, env, nullHandle)
-            else
-              let (e1, id) := env.mkNatLit v
-              (!isSentinel32 id, e1, id)
-        else if op == (0x8 : UInt32) then
-          let fnN := (dag.resolvedIds.getD sOff 0).toNat
-          let fnId := out.getD fnN nullHandle
-          let (e1, id) := buildAppSpineEnvLoop dag sOff out (sLen - 1) 1 env fnId
-          (!isSentinel32 id, e1, id)
-        else if op == (0x9 : UInt32) || op == (0xD : UInt32) then
-          let bodyN := (dag.resolvedIds.getD (sOff + sLen - 1) 0).toNat
-          let bodyId := out.getD bodyN nullHandle
-          let (e1, id) := buildBinderSpineEnvLoop true dag sOff (sLen - 1) out (sLen - 1) env bodyId
-          (!isSentinel32 id, e1, id)
-        else if op == (0xA : UInt32) || op == (0xE : UInt32) then
-          let bodyN := (dag.resolvedIds.getD (sOff + sLen - 1) 0).toNat
-          let bodyId := out.getD bodyN nullHandle
-          let (e1, id) := buildBinderSpineEnvLoop false dag sOff (sLen - 1) out (sLen - 1) env bodyId
-          (!isSentinel32 id, e1, id)
-        else if op == (0xB : UInt32) || op == (0xC : UInt32) then
-          let tyId := out.getD (dag.resolvedIds.getD sOff 0).toNat nullHandle
-          let valId := out.getD (dag.resolvedIds.getD (sOff + 1) 0).toNat nullHandle
-          let bodyId := out.getD (dag.resolvedIds.getD (sOff + 2) 0).toNat nullHandle
-          let (e1, id) := env.mkLetE tyId valId bodyId
-          (!isSentinel32 id, e1, id)
-        else (false, env, nullHandle)
+      let (ok, env1, eid) :=
+        materializeOneDagNodeToEnv bs ix dag refCids natBlobRanks strBlobRanks univIds i env out
       if !ok then (false, env1, out)
       else
         materializeDagToEnvLoop bs ix dag refCids natBlobRanks strBlobRanks univIds marks
@@ -1635,9 +1655,11 @@ def buildAppSpineScratchLoop (dag : ParsedV6Dag) (sOff : Nat) (nodeIds : Array E
   | rem + 1, j, a, acc =>
     let argNode := (dag.resolvedIds.getD (sOff + j) 0).toNat
     let argId := nodeIds.getD argNode nullHandle
-    let (a1, acc1) := a.mkApp acc argId epoch
-    if isSentinel32 acc1 then (a1, acc1)
-    else buildAppSpineScratchLoop dag sOff nodeIds epoch rem (j + 1) a1 acc1
+    if argId == nullHandle then (a, fallbackSentinel32)
+    else
+      let (a1, acc1) := a.mkApp acc argId epoch
+      if isSentinel32 acc1 then (a1, acc1)
+      else buildAppSpineScratchLoop dag sOff nodeIds epoch rem (j + 1) a1 acc1
 
 def buildBinderSpineScratchLoop (isLam : Bool) (dag : ParsedV6Dag) (sOff k : Nat)
     (nodeIds : Array ExprId) (epoch : UInt32) :
@@ -1646,12 +1668,93 @@ def buildBinderSpineScratchLoop (isLam : Bool) (dag : ParsedV6Dag) (sOff k : Nat
   | j + 1, a, acc =>
     let domNode := (dag.resolvedIds.getD (sOff + j) 0).toNat
     let domId := nodeIds.getD domNode nullHandle
-    let pw := inferSpineBinderPwScratch isLam a dag sOff k nodeIds domId acc
-    let (a1, acc1) :=
-      if isLam then a.mkLam domId acc pw epoch
-      else a.mkForallE domId acc pw epoch
-    if isSentinel32 acc1 then (a1, acc1)
-    else buildBinderSpineScratchLoop isLam dag sOff k nodeIds epoch j a1 acc1
+    if domId == nullHandle then (a, fallbackSentinel32)
+    else
+      let pw := inferSpineBinderPwScratch isLam a dag sOff k nodeIds domId acc
+      let (a1, acc1) :=
+        if isLam then a.mkLam domId acc pw epoch
+        else a.mkForallE domId acc pw epoch
+      if isSentinel32 acc1 then (a1, acc1)
+      else buildBinderSpineScratchLoop isLam dag sOff k nodeIds epoch j a1 acc1
+
+def materializeOneDagNodeToScratch (bs : Array UInt8) (ix : IxeV6Index) (dag : ParsedV6Dag)
+    (refCids natBlobRanks strBlobRanks univIds : Array UInt32) (epoch : UInt32) (i : Nat)
+    (a : ConIxArena) (out : Array ExprId) : Bool × ConIxArena × ExprId :=
+  let op := dag.nodeOp.getD i 0
+  let a0 := dag.nodeAux0.getD i 0
+  let a1 := dag.nodeAux1.getD i 0
+  let sOff := (dag.nodeSlotOff.getD i 0).toNat
+  let sLen := (dag.nodeSlotLen.getD i 0).toNat
+  if op == (0x0 : UInt32) then
+    let (a1', id) := a.mkSort (univIds.getD a0.toNat 0) epoch
+    (!isSentinel32 id, a1', id)
+  else if op == (0x1 : UInt32) then
+    let (a1', id) := a.mkBVar a0 epoch
+    (!isSentinel32 id, a1', id)
+  else if op == (0x2 : UInt32) then
+    let cid := refCids.getD a0.toNat notFound32
+    if cid == notFound32 then (false, a, nullHandle)
+    else
+      let lSt := lvlSliceStart a1
+      let lLn := lvlSliceLen a1
+      let us := gatherIxeDagUnivsLoop dag univIds lSt lLn 0 (emptyU32 lLn)
+      let (a1', id) := a.mkConst cid us epoch
+      (!isSentinel32 id, a1', id)
+  else if op == (0x4 : UInt32) then
+    let scid := refCids.getD a0.toNat notFound32
+    let subId := out.getD (dag.resolvedIds.getD sOff 0).toNat nullHandle
+    if scid == notFound32 || subId == nullHandle then (false, a, nullHandle)
+    else
+      let (a1', id) := a.mkProj scid a1 subId epoch
+      (!isSentinel32 id, a1', id)
+  else if op == (0x5 : UInt32) then
+    let bRank := (strBlobRanks.getD a0.toNat notFound32).toNat
+    let (okB, bOff, bLen, _) := ixeBlobSpanAt bs ix bRank
+    if !okB then (false, a, nullHandle)
+    else
+      let (a1', id) := a.mkStrLit (bsSliceU8 bs bOff bLen) epoch
+      (!isSentinel32 id, a1', id)
+  else if op == (0x6 : UInt32) then
+    let v := dag.natImmPool.getD a0.toNat 0
+    let (a1', id) := a.mkNatLit v epoch
+    (!isSentinel32 id, a1', id)
+  else if op == (0x7 : UInt32) then
+    let bRank := (natBlobRanks.getD a0.toNat notFound32).toNat
+    let (okB, bOff, bLen, _) := ixeBlobSpanAt bs ix bRank
+    if !okB then (false, a, nullHandle)
+    else
+      let (okN, v) := decodeBigNatV6Slice bs bOff bLen
+      if !okN then (false, a, nullHandle)
+      else
+        let (a1', id) := a.mkNatLit v epoch
+        (!isSentinel32 id, a1', id)
+  else if op == (0x8 : UInt32) then
+    let fnId := out.getD (dag.resolvedIds.getD sOff 0).toNat nullHandle
+    if fnId == nullHandle then (false, a, nullHandle)
+    else
+      let (a1', id) := buildAppSpineScratchLoop dag sOff out epoch (sLen - 1) 1 a fnId
+      (!isSentinel32 id, a1', id)
+  else if op == (0x9 : UInt32) || op == (0xD : UInt32) then
+    let bodyId := out.getD (dag.resolvedIds.getD (sOff + sLen - 1) 0).toNat nullHandle
+    if bodyId == nullHandle then (false, a, nullHandle)
+    else
+      let (a1', id) := buildBinderSpineScratchLoop true dag sOff (sLen - 1) out epoch (sLen - 1) a bodyId
+      (!isSentinel32 id, a1', id)
+  else if op == (0xA : UInt32) || op == (0xE : UInt32) then
+    let bodyId := out.getD (dag.resolvedIds.getD (sOff + sLen - 1) 0).toNat nullHandle
+    if bodyId == nullHandle then (false, a, nullHandle)
+    else
+      let (a1', id) := buildBinderSpineScratchLoop false dag sOff (sLen - 1) out epoch (sLen - 1) a bodyId
+      (!isSentinel32 id, a1', id)
+  else if op == (0xB : UInt32) || op == (0xC : UInt32) then
+    let tyId := out.getD (dag.resolvedIds.getD sOff 0).toNat nullHandle
+    let valId := out.getD (dag.resolvedIds.getD (sOff + 1) 0).toNat nullHandle
+    let bodyId := out.getD (dag.resolvedIds.getD (sOff + 2) 0).toNat nullHandle
+    if tyId == nullHandle || valId == nullHandle || bodyId == nullHandle then (false, a, nullHandle)
+    else
+      let (a1', id) := a.mkLetE tyId valId bodyId epoch
+      (!isSentinel32 id, a1', id)
+  else (false, a, nullHandle)
 
 def materializeDagToScratchLoop (bs : Array UInt8) (ix : IxeV6Index) (dag : ParsedV6Dag)
     (refCids natBlobRanks strBlobRanks univIds : Array UInt32) (marks : Array UInt8)
@@ -1664,79 +1767,8 @@ def materializeDagToScratchLoop (bs : Array UInt8) (ix : IxeV6Index) (dag : Pars
       materializeDagToScratchLoop bs ix dag refCids natBlobRanks strBlobRanks univIds marks epoch
         rem (i + 1) a (out.push nullHandle)
     else
-      let op := dag.nodeOp.getD i 0
-      let a0 := dag.nodeAux0.getD i 0
-      let a1 := dag.nodeAux1.getD i 0
-      let sOff := (dag.nodeSlotOff.getD i 0).toNat
-      let sLen := (dag.nodeSlotLen.getD i 0).toNat
-      let (ok, a', eid) : Bool × ConIxArena × ExprId :=
-        if op == (0x0 : UInt32) then
-          let (a1', id) := a.mkSort (univIds.getD a0.toNat 0) epoch
-          (!isSentinel32 id, a1', id)
-        else if op == (0x1 : UInt32) then
-          let (a1', id) := a.mkBVar a0 epoch
-          (!isSentinel32 id, a1', id)
-        else if op == (0x2 : UInt32) then
-          let cid := refCids.getD a0.toNat notFound32
-          if cid == notFound32 then (false, a, nullHandle)
-          else
-            let lSt := lvlSliceStart a1
-            let lLn := lvlSliceLen a1
-            let rec gatherUs : Nat → Nat → Array LevelId → Array LevelId
-              | 0, _, acc => acc
-              | r + 1, j, acc =>
-                let uIdx := (dag.lvlArgs.getD (lSt + j) 0).toNat
-                gatherUs r (j + 1) (acc.push (univIds.getD uIdx 0))
-            let us := gatherUs lLn 0 (emptyU32 lLn)
-            let (a1', id) := a.mkConst cid us epoch
-            (!isSentinel32 id, a1', id)
-        else if op == (0x4 : UInt32) then
-          let scid := refCids.getD a0.toNat notFound32
-          let subId := out.getD (dag.resolvedIds.getD sOff 0).toNat nullHandle
-          if scid == notFound32 || subId == nullHandle then (false, a, nullHandle)
-          else
-            let (a1', id) := a.mkProj scid a1 subId epoch
-            (!isSentinel32 id, a1', id)
-        else if op == (0x5 : UInt32) then
-          let bRank := (strBlobRanks.getD a0.toNat notFound32).toNat
-          let (okB, bOff, bLen, _) := ixeBlobSpanAt bs ix bRank
-          if !okB then (false, a, nullHandle)
-          else
-            let (a1', id) := a.mkStrLit (bsSliceU8 bs bOff bLen) epoch
-            (!isSentinel32 id, a1', id)
-        else if op == (0x6 : UInt32) then
-          let v := dag.natImmPool.getD a0.toNat 0
-          let (a1', id) := a.mkNatLit v epoch
-          (!isSentinel32 id, a1', id)
-        else if op == (0x7 : UInt32) then
-          let bRank := (natBlobRanks.getD a0.toNat notFound32).toNat
-          let (okB, bOff, bLen, _) := ixeBlobSpanAt bs ix bRank
-          if !okB then (false, a, nullHandle)
-          else
-            let (okN, v) := decodeBigNatV6Slice bs bOff bLen
-            if !okN then (false, a, nullHandle)
-            else
-              let (a1', id) := a.mkNatLit v epoch
-              (!isSentinel32 id, a1', id)
-        else if op == (0x8 : UInt32) then
-          let fnId := out.getD (dag.resolvedIds.getD sOff 0).toNat nullHandle
-          let (a1', id) := buildAppSpineScratchLoop dag sOff out epoch (sLen - 1) 1 a fnId
-          (!isSentinel32 id, a1', id)
-        else if op == (0x9 : UInt32) || op == (0xD : UInt32) then
-          let bodyId := out.getD (dag.resolvedIds.getD (sOff + sLen - 1) 0).toNat nullHandle
-          let (a1', id) := buildBinderSpineScratchLoop true dag sOff (sLen - 1) out epoch (sLen - 1) a bodyId
-          (!isSentinel32 id, a1', id)
-        else if op == (0xA : UInt32) || op == (0xE : UInt32) then
-          let bodyId := out.getD (dag.resolvedIds.getD (sOff + sLen - 1) 0).toNat nullHandle
-          let (a1', id) := buildBinderSpineScratchLoop false dag sOff (sLen - 1) out epoch (sLen - 1) a bodyId
-          (!isSentinel32 id, a1', id)
-        else if op == (0xB : UInt32) || op == (0xC : UInt32) then
-          let tyId := out.getD (dag.resolvedIds.getD sOff 0).toNat nullHandle
-          let valId := out.getD (dag.resolvedIds.getD (sOff + 1) 0).toNat nullHandle
-          let bodyId := out.getD (dag.resolvedIds.getD (sOff + 2) 0).toNat nullHandle
-          let (a1', id) := a.mkLetE tyId valId bodyId epoch
-          (!isSentinel32 id, a1', id)
-        else (false, a, nullHandle)
+      let (ok, a', eid) :=
+        materializeOneDagNodeToScratch bs ix dag refCids natBlobRanks strBlobRanks univIds epoch i a out
       if !ok then (false, a', out)
       else
         materializeDagToScratchLoop bs ix dag refCids natBlobRanks strBlobRanks univIds marks epoch
@@ -1746,16 +1778,19 @@ def materializeDagToScratchLoop (bs : Array UInt8) (ix : IxeV6Index) (dag : Pars
 
 /-- Loaded `.ixe` v6 Phase-A state (kept read-only in Phase B alongside `ConIxEnv`). -/
 structure IxeV6LoadResult where
-  ok        : Bool := false
-  status    : UInt32 := 1  -- `0 = ACCEPT, 1 = REJECT, 2 = DECLINE`
-  env       : ConIxEnv := default
-  index     : IxeV6Index := {}
-  rankToCid : Array ConstId := #[]
-  perm      : Array UInt32 := #[]
+  ok          : Bool := false
+  status      : UInt32 := 1  -- `0 = ACCEPT, 1 = REJECT, 2 = DECLINE`
+  env         : ConIxEnv := default
+  index       : IxeV6Index := {}
+  rankToCid   : Array ConstId := #[]
+  perm        : Array UInt32 := #[]
+  nativeCtx   : FinalHEnv .anon := FinalHEnv.empty 16 false
+  nativeLimit : Nat := 0
+  nativeTrie  : FinalTrie .anon := KeyTrie.empty
   deriving Inhabited
 
 def mkIxeFailRes (status : UInt32) : IxeV6LoadResult :=
-  ⟨false, status, default, {}, #[], #[]⟩
+  ⟨false, status, default, {}, #[], #[], FinalHEnv.empty 16 false, 0, KeyTrie.empty⟩
 
 def resolveRefAddrsToCidsLoop (bs : Array UInt8) (ix : IxeV6Index) (rankToCid : Array ConstId)
     (endPos : Nat) : Nat → Nat → Array ConstId → Bool × Nat × Array ConstId
@@ -1780,12 +1815,74 @@ def resolveBlobAddrsLoop (bs : Array UInt8) (ix : IxeV6Index) (endPos : Nat) :
       if rk == notFound32 then (false, pos, acc)
       else resolveBlobAddrsLoop bs ix endPos rem (pos + 64) (acc.push rk)
 
+/-- Exact fail-closed depth bound check for `EnvLevelSoA` (`< 200 < 256 = lvlFuel`). -/
+def envLvlDepthOk (lvls : EnvLevelSoA) : Nat → LevelId → Bool
+  | 0, _ => false
+  | fuel + 1, u =>
+    let t := lvls.tagAt u.toNat
+    if t == ltagZero || t == ltagParam then true
+    else if t == ltagSucc then envLvlDepthOk lvls fuel (lvls.arg0At u.toNat)
+    else if t == ltagMax || t == ltagIMax then
+      envLvlDepthOk lvls fuel (lvls.arg0At u.toNat) && envLvlDepthOk lvls fuel (lvls.arg1At u.toNat)
+    else false
+
+/-- Exact fail-closed depth bound check for `ConIxArena` levels (`< 200 < 256 = lvlFuel`). -/
+def arenaLvlDepthOk (a : ConIxArena) : Nat → LevelId → Bool
+  | 0, _ => false
+  | fuel + 1, u =>
+    let t := a.lvlTag u
+    if t == ltagZero || t == ltagParam then true
+    else if t == ltagSucc then arenaLvlDepthOk a fuel (a.lvlArg0 u)
+    else if t == ltagMax || t == ltagIMax then
+      arenaLvlDepthOk a fuel (a.lvlArg0 u) && arenaLvlDepthOk a fuel (a.lvlArg1 u)
+    else false
+
+/-- Exact fail-closed DAG AST depth bound check for `ConIxArena` expressions (`< 2048 < 4096 = exprFuel`),
+computed in `O(DAG)` over `ParsedV6Dag` nodes (`nodeDepths[i]`). -/
+def checkDagExprDepthOk (dag : ParsedV6Dag) (marks : Array UInt8) (maxDepth : UInt32 := 2048) : Bool :=
+  let rec go : Nat → Nat → Array UInt32 → Bool
+    | 0, _, _ => true
+    | rem + 1, i, ds =>
+      if Nat.ble dag.nodeOp.size i then true
+      else if marks.getD i (0 : UInt8) == (0 : UInt8) then
+        go rem (i + 1) (ds.push (0 : UInt32))
+      else
+        let op := dag.nodeOp.getD i 0
+        let sOff := (dag.nodeSlotOff.getD i 0).toNat
+        let sLen := (dag.nodeSlotLen.getD i 0).toNat
+        let d : UInt32 :=
+          if op == (0x0 : UInt32) || op == (0x1 : UInt32) || op == (0x2 : UInt32) ||
+             op == (0x5 : UInt32) || op == (0x6 : UInt32) || op == (0x7 : UInt32) then
+            (1 : UInt32)
+          else if op == (0x4 : UInt32) then
+            let subN := (dag.resolvedIds.getD sOff 0).toNat
+            ds.getD subN 0 + (1 : UInt32)
+          else if op == (0x8 : UInt32) || op == (0x9 : UInt32) || op == (0xD : UInt32) ||
+                  op == (0xA : UInt32) || op == (0xE : UInt32) then
+            -- `sLen` slots form a spine of `sLen - 1` nested `app`/`lam`/`forallE` constructors!
+            let rec maxSlots : Nat → Nat → UInt32 → UInt32
+              | 0, _, acc => acc
+              | r + 1, j, acc =>
+                let cn := (dag.resolvedIds.getD (sOff + j) 0).toNat
+                maxSlots r (j + 1) (u32Max acc (ds.getD cn 0))
+            if Nat.ble sLen 1 || Nat.blt maxDepth.toNat sLen then maxDepth + (1 : UInt32)
+            else maxSlots sLen 0 (0 : UInt32) + UInt32.ofNat (sLen - 1)
+          else if op == (0xB : UInt32) || op == (0xC : UInt32) then
+            let d0 := ds.getD (dag.resolvedIds.getD sOff 0).toNat 0
+            let d1 := ds.getD (dag.resolvedIds.getD (sOff + 1) 0).toNat 0
+            let d2 := ds.getD (dag.resolvedIds.getD (sOff + 2) 0).toNat 0
+            u32Max d0 (u32Max d1 d2) + (1 : UInt32)
+          else maxDepth + (1 : UInt32)
+        if u32Lt maxDepth d then false
+        else go rem (i + 1) (ds.push d)
+  go dag.nodeOp.size 0 (emptyU32 dag.nodeOp.size)
+
 def readUnivsEnvLoop (bs : Array UInt8) (endPos numLvls : Nat) :
     Nat → Nat → EnvLevelSoA → Array LevelId → Bool × Nat × EnvLevelSoA × Array LevelId
   | 0, pos, lvls, acc => (true, pos, lvls, acc)
   | rem + 1, pos, lvls, acc =>
     let (ok, p1, lvls1, u) := readUnivToEnv bs endPos numLvls 64 pos lvls
-    if !ok then (false, p1, lvls1, acc)
+    if !ok || !envLvlDepthOk lvls1 200 u then (false, p1, lvls1, acc)
     else readUnivsEnvLoop bs endPos numLvls rem p1 lvls1 (acc.push u)
 
 def readUnivsScratchLoop (bs : Array UInt8) (endPos numLvls : Nat) (epoch : UInt32) :
@@ -1793,7 +1890,7 @@ def readUnivsScratchLoop (bs : Array UInt8) (endPos numLvls : Nat) (epoch : UInt
   | 0, pos, a, acc => (true, pos, a, acc)
   | rem + 1, pos, a, acc =>
     let (ok, p1, a1, u) := readUnivToScratch bs endPos numLvls epoch 64 pos a
-    if !ok then (false, p1, a1, acc)
+    if !ok || !arenaLvlDepthOk a1 200 u then (false, p1, a1, acc)
     else readUnivsScratchLoop bs endPos numLvls epoch rem p1 a1 (acc.push u)
 
 /-- Parse `§4 names` (`SEC_NAMES = 0x14`) parent-rank groups into per-rank `nsGroup`s. -/
@@ -1845,6 +1942,7 @@ structure IxeV6PhaseAState where
   nativeCache : CheckCache .anon
   nativeLC    : LiftCache .anon
   nativeUC    : UnliftCache .anon
+  keyToCid    : KeyTrie .anon ConstId
 
 def rejectIxeSt (st : IxeV6PhaseAState) : IxeV6PhaseAState := { st with status := 1 }
 def declineIxeSt (st : IxeV6PhaseAState) : IxeV6PhaseAState := { st with status := 2 }
@@ -1855,7 +1953,7 @@ def rejectIxeStEnv (st : IxeV6PhaseAState) (e : ConIxEnv) : IxeV6PhaseAState := 
   let env0 :=
     if smallInit then ConIxEnv.empty 16 32
     else ConIxEnv.empty (natMax 128 (nc + 64)) (natMax 256 (nc * 8))
-  let ctxCap := if smallInit then 16 else natMax 128 (nc * 2)
+  let ctxCap := if smallInit then 16 else FinalHEnv.nextPow2Loop 26 (nc * 2 + 16) 256
   let cCap := if smallInit then 16 else 128
   let cCap2 := if smallInit then 16 else 256
   let cCap3 := if smallInit then 16 else 64
@@ -1868,7 +1966,151 @@ def rejectIxeStEnv (st : IxeV6PhaseAState) (e : ConIxEnv) : IxeV6PhaseAState := 
     nativeTrie  := KeyTrie.empty
     nativeCache := CheckCache.empty cCap cCap2 cCap2 cCap3
     nativeLC    := LiftCache.empty cCap
-    nativeUC    := UnliftCache.empty cCap }
+    nativeUC    := UnliftCache.empty cCap
+    keyToCid    := KeyTrie.empty }
+
+@[inline] def mkEnvMaxExactIxe (el : EnvLevelSoA) (u v : LevelId) : EnvLevelSoA × LevelId :=
+  let fu := el.flagsAt u.toNat
+  let fv := el.flagsAt v.toNat
+  let fl := ((fu ||| fv) &&& (lflagHasParam ||| lflagNeverZero)) ||| ((fu &&& fv) &&& lflagAlwaysZero)
+  el.internRaw ltagMax u v fl
+
+@[inline] def mkEnvIMaxExactIxe (el : EnvLevelSoA) (u v : LevelId) : EnvLevelSoA × LevelId :=
+  let fu := el.flagsAt u.toNat
+  let fv := el.flagsAt v.toNat
+  let fl := ((fu ||| fv) &&& lflagHasParam) ||| (fv &&& (lflagAlwaysZero ||| lflagNeverZero))
+  el.internRaw ltagIMax u v fl
+
+def internIxeLvlToEnv (el : EnvLevelSoA) (numLvls : Nat) : Level → EnvLevelSoA × LevelId
+  | .zero => (el, (0 : UInt32))
+  | .succ u =>
+    let (el1, uId) := internIxeLvlToEnv el numLvls u
+    if isSentinel32 uId then (el1, uId) else el1.mkSucc uId
+  | .max u v =>
+    let (el1, uId) := internIxeLvlToEnv el numLvls u
+    if isSentinel32 uId then (el1, uId)
+    else
+      let (el2, vId) := internIxeLvlToEnv el1 numLvls v
+      if isSentinel32 vId then (el2, vId) else mkEnvMaxExactIxe el2 uId vId
+  | .imax u v =>
+    let (el1, uId) := internIxeLvlToEnv el numLvls u
+    if isSentinel32 uId then (el1, uId)
+    else
+      let (el2, vId) := internIxeLvlToEnv el1 numLvls v
+      if isSentinel32 vId then (el2, vId) else mkEnvIMaxExactIxe el2 uId vId
+  | .param p =>
+    if !Nat.blt p numLvls || Nat.ble 65536 p then (el, fallbackSentinel32)
+    else el.mkParam (UInt32.ofNat p)
+
+def encodeIxePwCode (numLvls : Nat) (pw : PropWhen) : UInt32 :=
+  match pw.toList? with
+  | none => pwCodeNever
+  | some [] => pwCodeAlways
+  | some [p] =>
+    if Nat.blt p numLvls && Nat.blt p 65536 then pwCodeOfOne (UInt32.ofNat p) else pwCodeOverflow
+  | some [p, q] =>
+    if Nat.blt p numLvls && Nat.blt q numLvls && Nat.blt p 65536 && Nat.blt q 65536 then
+      pwCodeOfTwo (UInt32.ofNat p) (UInt32.ofNat q)
+    else pwCodeOverflow
+  | some _ => pwCodeOverflow
+
+def internIxeHExprToEnvGo (keyToCid : KeyTrie .anon ConstId) (numLvls : Nat) :
+    Nat → HExpr .anon → ConIxEnv → Nat → Bool × ConIxEnv × ExprId × Nat
+  | 0, _, env, _ => (false, env, nullHandle, 0)
+  | fuel + 1, e, env, budget =>
+    if Nat.beq budget 0 then (false, env, nullHandle, 0)
+    else
+      let b0 := budget - 1
+      match e with
+      | .bvar _ _ i =>
+        if !Nat.blt i 0x100000000 then (false, env, nullHandle, b0)
+        else
+          let (e1, id) := env.mkBVar (UInt32.ofNat i)
+          (!isSentinel32 id, e1, id, b0)
+      | .fvar _ _ _ _ => (false, env, nullHandle, b0)
+      | .sort _ _ u =>
+        let ⟨levels, exprs, consts, recRules, projTbls, tasks, constKeys, failed⟩ := env
+        let (l1, uid) := internIxeLvlToEnv levels numLvls u
+        let env1 : ConIxEnv := ⟨l1, exprs, consts, recRules, projTbls, tasks, constKeys, failed⟩
+        if isSentinel32 uid then (false, env1, nullHandle, b0)
+        else
+          let (e1, id) := env1.mkSort uid
+          (!isSentinel32 id, e1, id, b0)
+      | .const _ _ k us =>
+        match keyToCid.find? k with
+        | none => (false, env, nullHandle, b0)
+        | some cid =>
+          let rec gatherUs : List Level → EnvLevelSoA → Array LevelId → Bool × EnvLevelSoA × Array LevelId
+            | [], el, acc => (true, el, acc)
+            | u :: rest, el, acc =>
+              let (el1, uid) := internIxeLvlToEnv el numLvls u
+              if isSentinel32 uid then (false, el1, acc)
+              else gatherUs rest el1 (acc.push uid)
+          let ⟨levels, exprs, consts, recRules, projTbls, tasks, constKeys, failed⟩ := env
+          let (okU, l1, uIds) := gatherUs us levels (emptyU32 us.length)
+          let env1 : ConIxEnv := ⟨l1, exprs, consts, recRules, projTbls, tasks, constKeys, failed⟩
+          if !okU then (false, env1, nullHandle, b0)
+          else
+            let (e1, id) := env1.mkConst cid uIds
+            (!isSentinel32 id, e1, id, b0)
+      | .app _ _ f a =>
+        let (ok1, e1, fid, b1) := internIxeHExprToEnvGo keyToCid numLvls fuel f env b0
+        if !ok1 then (false, e1, nullHandle, b1)
+        else
+          let (ok2, e2, aid, b2) := internIxeHExprToEnvGo keyToCid numLvls fuel a e1 b1
+          if !ok2 then (false, e2, nullHandle, b2)
+          else
+            let (e3, id) := e2.mkApp fid aid
+            (!isSentinel32 id, e3, id, b2)
+      | .lam _ _ ty bd bm =>
+        let pw := encodeIxePwCode numLvls bm.pw
+        if !pwCodeValid pw then (false, env, nullHandle, b0)
+        else
+        let (ok1, e1, tid, b1) := internIxeHExprToEnvGo keyToCid numLvls fuel ty env b0
+        if !ok1 then (false, e1, nullHandle, b1)
+        else
+          let (ok2, e2, bid, b2) := internIxeHExprToEnvGo keyToCid numLvls fuel bd e1 b1
+          if !ok2 then (false, e2, nullHandle, b2)
+          else
+            let (e3, id) := e2.mkLam tid bid pw
+            (!isSentinel32 id, e3, id, b2)
+      | .forallE _ _ ty bd bm =>
+        let pw := encodeIxePwCode numLvls bm.pw
+        if !pwCodeValid pw then (false, env, nullHandle, b0)
+        else
+        let (ok1, e1, tid, b1) := internIxeHExprToEnvGo keyToCid numLvls fuel ty env b0
+        if !ok1 then (false, e1, nullHandle, b1)
+        else
+          let (ok2, e2, bid, b2) := internIxeHExprToEnvGo keyToCid numLvls fuel bd e1 b1
+          if !ok2 then (false, e2, nullHandle, b2)
+          else
+            let (e3, id) := e2.mkForallE tid bid pw
+            (!isSentinel32 id, e3, id, b2)
+      | .letE _ _ _ _ _ _ => (false, env, nullHandle, b0)
+      | .lit _ _ (.natVal n) =>
+        let (e1, id) := env.mkNatLit n
+        (!isSentinel32 id, e1, id, b0)
+      | .lit _ _ (.strVal s) =>
+        let bs := s.toUTF8.data
+        if !Nat.blt bs.size 0x100000000 then (false, env, nullHandle, b0)
+        else
+          let (e1, id) := env.mkStrLit bs
+          (!isSentinel32 id, e1, id, b0)
+      | .proj _ _ sn i sub =>
+        if !Nat.blt i 0x100000000 then (false, env, nullHandle, b0)
+        else match keyToCid.find? sn with
+        | none => (false, env, nullHandle, b0)
+        | some scid =>
+          let (ok1, e1, sid, b1) := internIxeHExprToEnvGo keyToCid numLvls fuel sub env b0
+          if !ok1 then (false, e1, nullHandle, b1)
+          else
+            let (e2, id) := e1.mkProj scid (UInt32.ofNat i) sid
+            (!isSentinel32 id, e2, id, b1)
+
+@[inline] def internIxeHExprToEnv (keyToCid : KeyTrie .anon ConstId) (numLvls fuel : Nat)
+    (e : HExpr .anon) (env : ConIxEnv) : Bool × ConIxEnv × ExprId :=
+  let (ok, e1, id, _) := internIxeHExprToEnvGo keyToCid numLvls fuel e env 32768
+  (ok, e1, id)
 
 def mkIxeLpListLoop : Nat → Nat → List Nat → List Nat
   | 0, _, acc => acc.reverse
@@ -1909,63 +2151,143 @@ def loadOneIxeLazy (isThm : Bool) (hdr : V6HdrInfo)
     (cid : ConstId) (key : Key .anon) (lpList : List Nat) (tyId declLim myKey nsGroup : UInt32)
     (tyH : HExpr .anon) (cOff cLen : Nat) (env2 : ConIxEnv) (st : IxeV6PhaseAState) :
     IxeV6PhaseAState :=
-  let tyE := tyH.toExpr
-  let decl : Declaration .anon :=
-    if isThm then .thmDecl ⟨key, lpList, tyE⟩ (.bvar 0)
-    else .opaqueDecl ⟨key, lpList, tyE⟩ (.bvar 0)
-  if !declAnchorOkFO decl then rejectIxeStEnv st env2
+  if !HExpr.looseBVarsBounded 0 tyH || HExpr.hasFvar tyH || !hAllLevelParamsDefined lpList tyH ||
+     Nat.ble 0x100000000 cOff || Nat.ble 0x100000000 cLen || Nat.ble 0x100000000 (cOff + cLen) then
+    rejectIxeStEnv st env2
   else
-    let ckind := if isThm then ckindThm else ckindOpaque
-    let tFlags := (if isThm then taskFlagIsThm else taskFlagIsOpaque) ||| taskFlagSrcIxeV6
-    let env3 := installConstWithMasks env2 cid key ckind hintOpaque false
-      hdr.numLvls tyId nullHandle 0 0 declLim myKey st.capsSnap
-    let tasks' := env3.tasks.pushTask cid declLim st.capsSnap tFlags
-      (UInt32.ofNat cOff) (UInt32.ofNat cLen)
-    let limit' := st.nativeLimit + 1
-    let hci : HConstInfo .anon :=
-      if isThm then .thmInfo ⟨key, lpList, tyH⟩ (HExpr.mkBVar 0)
-      else .axiomInfo ⟨key, lpList, tyH⟩
-    let ci : ConstantInfo .anon :=
-      if isThm then .thmInfo ⟨key, lpList, tyE⟩ (.bvar 0)
-      else .axiomInfo ⟨key, lpList, tyE⟩
-    let ctx' := (st.nativeCtx.insertSlot (UInt32.ofNat limit') hci).refreshCaps limit'
-    { st with
-      env         := { env3 with tasks := tasks' }
-      taskNs      := st.taskNs.push nsGroup
-      nativeCtx   := ctx'
-      nativeLimit := limit'
-      nativeTrie  := st.nativeTrie.overlay ci }
+    let c0 := st.nativeCache.bumpIntern
+    let ⟨tyResOk, c0a⟩ := hConstsResolveAtC st.nativeCtx st.nativeLimit tyH c0
+    if !tyResOk then rejectIxeStEnv st env2
+    else
+      let hasB := HExpr.hasBLP tyH
+      let tyAnnRes : Ix.Kernel.CacheRes .anon :=
+        if !hasB then .ok tyH c0a
+        else annotateCached 1000000 st.nativeCtx false 0 tyH c0a
+      match tyAnnRes with
+      | .err => rejectIxeStEnv st env2
+      | .ok tyA c1 =>
+        if !hAllLevelParamsDefined lpList tyA then rejectIxeStEnv st env2
+        else
+          let (tyRawA, uc1) := hUnliftIfChanged tyH.toExpr tyH tyA st.nativeUC
+          let decl : Declaration .anon :=
+            if isThm then .thmDecl ⟨key, lpList, tyRawA⟩ (.bvar 0)
+            else .opaqueDecl ⟨key, lpList, tyRawA⟩ (.bvar 0)
+          if !declAnchorOkFO decl then rejectIxeStEnv st env2
+          else
+            let (okTeRaw, env2a, tyIdA) :=
+              if hasB then internIxeHExprToEnv st.keyToCid hdr.numLvls.toNat 16384 tyA env2
+              else (true, env2, tyId)
+            let okTe := okTeRaw && isValidHandle32 tyIdA &&
+              env2a.exprs.maskLoAt tyIdA == (0 : UInt32) && env2a.exprs.maskHiAt tyIdA == (0 : UInt32)
+            let ckind := if isThm then ckindThm else ckindOpaque
+            let fbBit : UInt32 := if okTe then 0 else taskFlagNeedsFallback
+            let safeTyId := if okTe then tyIdA else nullHandle
+            let tFlags := (if isThm then taskFlagIsThm else taskFlagIsOpaque) ||| taskFlagSrcIxeV6 ||| fbBit
+            let env3 := installConstWithMasks env2a cid key ckind hintOpaque false
+              hdr.numLvls safeTyId nullHandle 0 0 declLim myKey st.capsSnap
+            let tasks' := env3.tasks.pushTask cid declLim st.capsSnap tFlags
+              (UInt32.ofNat cOff) (UInt32.ofNat cLen)
+            let limit' := st.nativeLimit + 1
+            let hci : HConstInfo .anon :=
+              if isThm then .thmInfo ⟨key, lpList, tyA⟩ (HExpr.mkBVar 0)
+              else .axiomInfo ⟨key, lpList, tyA⟩
+            let ci : ConstantInfo .anon :=
+              if isThm then .thmInfo ⟨key, lpList, tyRawA⟩ (.bvar 0)
+              else .axiomInfo ⟨key, lpList, tyRawA⟩
+            let ctx' := (st.nativeCtx.insertSlot (UInt32.ofNat limit') hci).refreshCaps limit'
+            { st with
+              env         := { env3 with tasks := tasks' }
+              taskNs      := st.taskNs.push nsGroup
+              nativeCtx   := ctx'
+              nativeLimit := limit'
+              nativeTrie  := st.nativeTrie.overlay ci
+              nativeCache := c1
+              nativeUC    := uc1
+              keyToCid    := st.keyToCid.insert key cid }
 
 def loadOneIxeDefn (hdr : V6HdrInfo) (cid : ConstId) (key : Key .anon) (lpList : List Nat)
     (tyId valId declLim myKey nsGroup : UInt32) (tyH valH : HExpr .anon) (cOff cLen : Nat)
     (env2 : ConIxEnv) (st : IxeV6PhaseAState) : IxeV6PhaseAState :=
-  let tyE := tyH.toExpr
-  let valE := valH.toExpr
-  if !declAnchorOkFO (.defnDecl ⟨key, lpList, tyE⟩ valE (.regular 1)) then
+  if !HExpr.looseBVarsBounded 0 tyH || HExpr.hasFvar tyH || !hAllLevelParamsDefined lpList tyH ||
+     !HExpr.looseBVarsBounded 0 valH || HExpr.hasFvar valH || !hAllLevelParamsDefined lpList valH ||
+     Nat.ble 0x100000000 cOff || Nat.ble 0x100000000 cLen || Nat.ble 0x100000000 (cOff + cLen) then
     rejectIxeStEnv st env2
   else
-    let env3 := installConstWithMasks env2 cid key ckindDefn hintRegular true
-      hdr.numLvls tyId valId 1 0 declLim myKey st.capsSnap
-    let tFlags := taskFlagIsDefn ||| taskFlagSrcIxeV6
-    let tasks' := env3.tasks.pushTask cid declLim st.capsSnap tFlags
-      (UInt32.ofNat cOff) (UInt32.ofNat cLen)
-    let limit' := st.nativeLimit + 1
-    let hci : HConstInfo .anon := .defnInfo ⟨key, lpList, tyH⟩ valH (.regular 1)
-    let ci : ConstantInfo .anon := .defnInfo ⟨key, lpList, tyE⟩ valE (.regular 1)
-    let ctx' := (st.nativeCtx.insertSlot (UInt32.ofNat limit') hci).refreshCaps limit'
-    { st with
-      env         := { env3 with tasks := tasks' }
-      taskNs      := st.taskNs.push nsGroup
-      nativeCtx   := ctx'
-      nativeLimit := limit'
-      nativeTrie  := st.nativeTrie.overlay ci }
+    let c0 := st.nativeCache.bumpIntern
+    let ⟨tyResOk, c0a⟩ := hConstsResolveAtC st.nativeCtx st.nativeLimit tyH c0
+    if !tyResOk then rejectIxeStEnv st env2
+    else
+      let hasBT := HExpr.hasBLP tyH
+      let tyAnnRes : Ix.Kernel.CacheRes .anon :=
+        if !hasBT then .ok tyH c0a
+        else annotateCached 1000000 st.nativeCtx false 0 tyH c0a
+      match tyAnnRes with
+      | .err => rejectIxeStEnv st env2
+      | .ok tyA c1 =>
+        if !hAllLevelParamsDefined lpList tyA then rejectIxeStEnv st env2
+        else
+          let ⟨valResOk, c1a⟩ := hConstsResolveAtC st.nativeCtx st.nativeLimit valH c1
+          if !valResOk then rejectIxeStEnv st env2
+          else
+            let hasBV := HExpr.hasBLP valH
+            let valAnnRes : Ix.Kernel.CacheRes .anon :=
+              if !hasBV then .ok valH c1a
+              else annotateCached 1000000 st.nativeCtx false 0 valH c1a
+            match valAnnRes with
+            | .err => rejectIxeStEnv st env2
+            | .ok valA c2 =>
+              if !hAllLevelParamsDefined lpList valA then rejectIxeStEnv st env2
+              else
+                let (tyRawA, uc1) := hUnliftIfChanged tyH.toExpr tyH tyA st.nativeUC
+                let (valRawA, uc2) := hUnliftIfChanged valH.toExpr valH valA uc1
+                if !declAnchorOkFO (.defnDecl ⟨key, lpList, tyRawA⟩ valRawA (.regular 1)) then
+                  rejectIxeStEnv st env2
+                else
+                  let (okTeRaw, env2a, tyIdA) :=
+                    if hasBT then internIxeHExprToEnv st.keyToCid hdr.numLvls.toNat 16384 tyA env2
+                    else (true, env2, tyId)
+                  let okTe := okTeRaw && isValidHandle32 tyIdA &&
+                    env2a.exprs.maskLoAt tyIdA == (0 : UInt32) && env2a.exprs.maskHiAt tyIdA == (0 : UInt32)
+                  let (okVeRaw, env2b, valIdA) :=
+                    if okTe then
+                      if hasBV then internIxeHExprToEnv st.keyToCid hdr.numLvls.toNat 16384 valA env2a
+                      else (true, env2a, valId)
+                    else (false, env2a, nullHandle)
+                  let okVe := okVeRaw && isValidHandle32 valIdA &&
+                    env2b.exprs.maskLoAt valIdA == (0 : UInt32) && env2b.exprs.maskHiAt valIdA == (0 : UInt32)
+                  let okBoth := okTe && okVe
+                  let safeTyId := if okBoth then tyIdA else nullHandle
+                  let safeValId := if okBoth then valIdA else nullHandle
+                  let fbBit : UInt32 := if okBoth then 0 else taskFlagNeedsFallback
+                  let env3 := installConstWithMasks env2b cid key ckindDefn hintRegular okBoth
+                    hdr.numLvls safeTyId safeValId 1 0 declLim myKey st.capsSnap
+                  let tFlags := taskFlagIsDefn ||| taskFlagSrcIxeV6 ||| fbBit
+                  let tasks' := env3.tasks.pushTask cid declLim st.capsSnap tFlags
+                    (UInt32.ofNat cOff) (UInt32.ofNat cLen)
+                  let limit' := st.nativeLimit + 1
+                  let hci : HConstInfo .anon := .defnInfo ⟨key, lpList, tyA⟩ valA (.regular 1)
+                  let ci : ConstantInfo .anon := .defnInfo ⟨key, lpList, tyRawA⟩ valRawA (.regular 1)
+                  let ctx' := (st.nativeCtx.insertSlot (UInt32.ofNat limit') hci).refreshCaps limit'
+                  { st with
+                    env         := { env3 with tasks := tasks' }
+                    taskNs      := st.taskNs.push nsGroup
+                    nativeCtx   := ctx'
+                    nativeLimit := limit'
+                    nativeTrie  := st.nativeTrie.overlay ci
+                    nativeCache := c2
+                    nativeUC    := uc2
+                    keyToCid    := st.keyToCid.insert key cid }
 
 def installIxeAxio (hdr : V6HdrInfo) (cid : ConstId) (key : Key .anon) (tyId declLim myKey : UInt32)
     (cvA : ConstantVal .anon) (tyH' : HExpr .anon)
     (c1 : CheckCache .anon) (lc1 : LiftCache .anon) (uc1 : UnliftCache .anon)
     (env2 : ConIxEnv) (st : IxeV6PhaseAState) : IxeV6PhaseAState :=
-  let env3 := installConstWithMasks env2 cid key ckindAxiom hintOpaque false
-    hdr.numLvls tyId nullHandle 0 0 declLim myKey st.capsSnap
+  let (okTe, env2a, tyIdA) :=
+    if HExpr.hasBLP tyH' then internIxeHExprToEnv st.keyToCid hdr.numLvls.toNat 16384 tyH' env2
+    else (true, env2, tyId)
+  let safeTyId := if okTe then tyIdA else nullHandle
+  let env3 := installConstWithMasks env2a cid key ckindAxiom hintOpaque false
+    hdr.numLvls safeTyId nullHandle 0 0 declLim myKey st.capsSnap
   let limit' := st.nativeLimit + 1
   let hci : HConstInfo .anon := .axiomInfo ⟨cvA.name, cvA.levelParams, tyH'⟩
   let ci : ConstantInfo .anon := .axiomInfo cvA
@@ -1977,14 +2299,16 @@ def installIxeAxio (hdr : V6HdrInfo) (cid : ConstId) (key : Key .anon) (tyId dec
     nativeTrie  := st.nativeTrie.overlay ci
     nativeCache := c1
     nativeLC    := lc1
-    nativeUC    := uc1 }
+    nativeUC    := uc1
+    keyToCid    := st.keyToCid.insert key cid }
 
 def loadOneIxeAxio (hdr : V6HdrInfo) (allowAxioms : Bool) (cid : ConstId) (key : Key .anon)
     (lpList : List Nat) (tyId declLim myKey : UInt32) (tyE : Expr .anon)
     (env1 env2 : ConIxEnv) (st : IxeV6PhaseAState) : IxeV6PhaseAState :=
   let cvRaw : ConstantVal .anon := ⟨key, lpList, tyE⟩
   if keyEqArr key quotSoundName then
-    if quotSoundAxiomCanonEqFO cvRaw && capsHasQuot st.capsSnap then { st with env := env2 }
+    if quotSoundAxiomCanonEqFO cvRaw && capsHasQuot st.capsSnap then
+      { st with env := env2, keyToCid := st.keyToCid.insert key cid }
     else rejectIxeStEnv st env2
   else
     match checkConstantValCached 1000000 false st.nativeCtx st.nativeLimit
@@ -2003,7 +2327,7 @@ def loadOneIxeAxio (hdr : V6HdrInfo) (allowAxioms : Bool) (cid : ConstId) (key :
         { st with status := 2, env := env1 }
 
 def loadOneIxeQuot (hdr : V6HdrInfo) (cid : ConstId) (key : Key .anon)
-    (lpList : List Nat) (tyId declLim myKey : UInt32) (tyE : Expr .anon)
+    (lpList : List Nat) (_tyId declLim myKey : UInt32) (tyE : Expr .anon)
     (env2 : ConIxEnv) (st : IxeV6PhaseAState) : IxeV6PhaseAState :=
   match ixeQuotKindOfU32 hdr.quotKind with
   | none => rejectIxeStEnv st env2
@@ -2022,7 +2346,7 @@ def loadOneIxeQuot (hdr : V6HdrInfo) (cid : ConstId) (key : Key .anon)
           | .error _ => rejectIxeStEnv st env2
           | .ok st1N =>
             let env3 := installConstWithMasks env2 cid key ckindAxiom hintOpaque false
-              hdr.numLvls tyId nullHandle 0 0 declLim myKey st.capsSnap
+              hdr.numLvls nullHandle nullHandle 0 0 declLim myKey st.capsSnap
             { st with
               env         := env3
               capsSnap    := st.capsSnap ||| capBitQuot
@@ -2031,8 +2355,11 @@ def loadOneIxeQuot (hdr : V6HdrInfo) (cid : ConstId) (key : Key .anon)
               nativeTrie  := st1N.indTrie
               nativeCache := st1N.cache
               nativeLC    := st1N.lc
-              nativeUC    := st1N.uc }
-      | .ctor | .lift | .ind | .sound => { st with env := env2 }
+              nativeUC    := st1N.uc
+              keyToCid    := st.keyToCid.insert key cid }
+      | .ctor | .lift | .ind | .sound =>
+        if !capsHasQuot st.capsSnap then rejectIxeStEnv st env2
+        else { st with env := env2, keyToCid := st.keyToCid.insert key cid }
 
 def loadOneIxeConstPhaseA (bs : Array UInt8) (ix : IxeV6Index) (rankToCid : Array ConstId)
     (allowAxioms : Bool) (rank : Nat) (nsGroup : UInt32) (st : IxeV6PhaseAState) :
@@ -2093,7 +2420,8 @@ def loadOneIxeConstPhaseA (bs : Array UInt8) (ix : IxeV6Index) (rankToCid : Arra
                       let key : Key .anon := match cidToRole? cid with
                         | some r => .role r
                         | none => .id addr
-                      if (st.nativeCtx.indexedFind? st.nativeLimit key).isSome then
+                      if !Nat.blt st.nativeLimit 1073741823 ||
+                         (st.nativeCtx.indexedFind? st.nativeLimit key).isSome then
                         rejectIxeStEnv st env1
                       else
                       let tyNode := rootIds.getD 0 0
@@ -2113,6 +2441,8 @@ def loadOneIxeConstPhaseA (bs : Array UInt8) (ix : IxeV6Index) (rankToCid : Arra
                         let marks :=
                           if hdr.vkind == (0 : UInt32) then mkFillU8 dag.nodeOp.size (1 : UInt8)
                           else computeReachableMask dag tyNode
+                        if !checkDagExprDepthOk dag marks 2048 then rejectIxeStEnv st env1
+                        else
                         let (okM, env2, nodeIds) :=
                           materializeDagToEnvLoop bs ix dag refCids natRanks strRanks univIds marks
                             dag.nodeOp.size 0 env1 (emptyU32 dag.nodeOp.size)
@@ -2130,19 +2460,27 @@ def loadOneIxeConstPhaseA (bs : Array UInt8) (ix : IxeV6Index) (rankToCid : Arra
                           let lpList := mkIxeLpListLoop hdr.numLvls.toNat 0 []
                           let tyId := nodeIds.getD tyNode.toNat nullHandle
                           let ar2 := ConIxArena.ofEnv env2 64 64
-                          let tyH := ar2.toHExpr 256 4096 tyId
-                          if hdr.vkind == (2 : UInt32) then
-                            loadOneIxeLazy true hdr cid key lpList tyId declLim myKey nsGroup tyH cOff cLen env2 st
-                          else if hdr.vkind == (1 : UInt32) then
-                            loadOneIxeLazy false hdr cid key lpList tyId declLim myKey nsGroup tyH cOff cLen env2 st
-                          else if hdr.vkind == (0 : UInt32) then
-                            let valId := nodeIds.getD valNode.toNat nullHandle
-                            let valH := ar2.toHExpr 256 4096 valId
-                            loadOneIxeDefn hdr cid key lpList tyId valId declLim myKey nsGroup tyH valH cOff cLen env2 st
-                          else if hdr.vkind == (4 : UInt32) then
-                            loadOneIxeAxio hdr allowAxioms cid key lpList tyId declLim myKey tyH.toExpr env1 env2 st
+                          if !isValidHandle32 tyId then rejectIxeStEnv st env2
                           else
-                            loadOneIxeQuot hdr cid key lpList tyId declLim myKey tyH.toExpr env2 st
+                          match ar2.toHExpr? 256 4096 tyId with
+                          | none => rejectIxeStEnv st env2
+                          | some tyH =>
+                            if hdr.vkind == (2 : UInt32) then
+                              loadOneIxeLazy true hdr cid key lpList tyId declLim myKey nsGroup tyH cOff cLen env2 st
+                            else if hdr.vkind == (1 : UInt32) then
+                              loadOneIxeLazy false hdr cid key lpList tyId declLim myKey nsGroup tyH cOff cLen env2 st
+                            else if hdr.vkind == (0 : UInt32) then
+                              let valId := nodeIds.getD valNode.toNat nullHandle
+                              if !isValidHandle32 valId then rejectIxeStEnv st env2
+                              else
+                              match ar2.toHExpr? 256 4096 valId with
+                              | none => rejectIxeStEnv st env2
+                              | some valH =>
+                                loadOneIxeDefn hdr cid key lpList tyId valId declLim myKey nsGroup tyH valH cOff cLen env2 st
+                            else if hdr.vkind == (4 : UInt32) then
+                              loadOneIxeAxio hdr allowAxioms cid key lpList tyId declLim myKey tyH.toExpr env1 env2 st
+                            else
+                              loadOneIxeQuot hdr cid key lpList tyId declLim myKey tyH.toExpr env2 st
 
 def loadAllIxeConstsLoop (bs : Array UInt8) (ix : IxeV6Index) (rankToCid nsGroups : Array UInt32)
     (allowAxioms : Bool) (nc : Nat) :
@@ -2163,6 +2501,8 @@ unvalidated `.recr`/`.muts`, enforcing `param < numLvls`) and schedules Phase-B 
 `Order.scheduleEnvTasks`. -/
 def loadIxeV6BytesBody (bs : Array UInt8) (requireTier0 : Bool := true)
     (allowAxioms : Bool := false) : IxeV6LoadResult :=
+  if Nat.ble 0x100000000 bs.size then mkIxeFailRes 1
+  else
   let ix := parseIxeV6Index bs
   if !ix.ok then mkIxeFailRes 1
   else
@@ -2174,6 +2514,8 @@ def loadIxeV6BytesBody (bs : Array UInt8) (requireTier0 : Bool := true)
     if !rt.ok then mkIxeFailRes 1
     else
       let nc := ix.constsIdx.count
+      if Nat.blt 1073741816 nc then mkIxeFailRes 1
+      else
       let rankToCid := assignRankCidsLoop bs ix rt nc nc 0 cidFirstUser (emptyU32 nc)
       let nsGroups :=
         if ix.namesSec.present then
@@ -2184,7 +2526,8 @@ def loadIxeV6BytesBody (bs : Array UInt8) (requireTier0 : Bool := true)
       if !Nat.beq stFin.status.toNat 0 then mkIxeFailRes stFin.status
       else
         let (env2, perm) := scheduleEnvTasks stFin.env stFin.taskNs orderChunkSize
-        ⟨true, 0, env2, ix, rankToCid, perm⟩
+        if !isPermBijection perm stFin.env.tasks.size then mkIxeFailRes 1
+        else ⟨true, 0, env2, ix, rankToCid, perm, stFin.nativeCtx, stFin.nativeLimit, stFin.nativeTrie⟩
 
 def loadIxeV6BytesGo (bs : Array UInt8) (requireTier0 allowAxioms : Bool) : Nat → IxeV6LoadResult
   | 0 => loadIxeV6BytesBody bs requireTier0 allowAxioms
@@ -2244,6 +2587,8 @@ def decodeIxeV6TaskProofToScratchBody (bs : Array UInt8) (ix : IxeV6Index)
                 else
                   let dag := { dag0 with rootIds }
                   let allMarks := mkFillU8 dag.nodeOp.size (1 : UInt8)
+                  if !checkDagExprDepthOk dag allMarks 2048 then (false, a1, nullHandle, nullHandle)
+                  else
                   let (okM, a2, nodeIds) :=
                     materializeDagToScratchLoop bs ix dag refCids natRanks strRanks univIds allMarks epoch
                       dag.nodeOp.size 0 a1 (emptyU32 dag.nodeOp.size)
@@ -2488,5 +2833,72 @@ def mkIxeV6UndeclaredParamBytes : Array UInt8 :=
   let f2 := appendU8ArrLoop (mkFillU8 32 0) 32 0 f1
   let f3 := pushU32LEBytes (pushU32LEBytes f2 ixeV6MagicWordLE) 0
   appendU8ArrLoop f3 64 0 b4
+
+def wrapSingleConstIxeV6 (cRec : Array UInt8) : Array UInt8 :=
+  let b0 := pushU64LEBytes (pushU32LEBytes (pushU32LEBytes (emptyU8 (cRec.size + 512)) ixeV6MagicWordLE) 0) 0
+  let b1 := padTo64Bytes b0
+  let s1Off := b1.size
+  let s2Off := b1.size
+  let b2 := padTo64Bytes (appendU8ArrLoop cRec cRec.size 0 b1)
+  let s1iOff := b2.size
+  let s2iOff := b2.size
+  let cIdx := pushU32LEBytes (pushU32LEBytes (pushU64LEBytes (mkSyntheticAddr64Bytes 1) 0) (UInt32.ofNat cRec.size)) 0
+  let b3 := padTo64Bytes (appendU8ArrLoop cIdx cIdx.size 0 b2)
+  let dirOff := b3.size
+  let mkEntry := fun (secId : UInt32) (off len cnt : Nat) =>
+    let e0 := pushU32LEBytes (pushU32LEBytes (emptyU8 64) secId) 0
+    let e1 := pushU64LEBytes (pushU64LEBytes (pushU64LEBytes e0 (UInt64.ofNat off)) (UInt64.ofNat len)) (UInt64.ofNat cnt)
+    appendU8ArrLoop (mkFillU8 32 0) 32 0 e1
+  let d0 := pushU32LEBytes (pushU32LEBytes (emptyU8 384) 4) 0
+  let d1 := appendU8ArrLoop (mkFillU8 64 0) 64 0 d0
+  let d2 := appendU8ArrLoop (mkEntry ixeSecBlobsData s1Off 0 0) 64 0 d1
+  let d3 := appendU8ArrLoop (mkEntry ixeSecConstsData s2Off cRec.size 1) 64 0 d2
+  let d4 := appendU8ArrLoop (mkEntry ixeSecBlobsIdx s1iOff 0 0) 64 0 d3
+  let d5 := appendU8ArrLoop (mkEntry ixeSecConstsIdx s2iOff cIdx.size 1) 64 0 d4
+  let dirLen := d5.size
+  let b4 := padTo64Bytes (appendU8ArrLoop d5 d5.size 0 b3)
+  let f0 := pushU64LEBytes (pushU64LEBytes (emptyU8 64) (UInt64.ofNat dirOff)) (UInt64.ofNat dirLen)
+  let f1 := pushU32LEBytes (pushU32LEBytes f0 0) 0
+  let f2 := appendU8ArrLoop (mkFillU8 32 0) 32 0 f1
+  let f3 := pushU32LEBytes (pushU32LEBytes f2 ixeV6MagicWordLE) 0
+  appendU8ArrLoop f3 64 0 b4
+
+/-- **Helium QC `#1073` `P0-1` Adversarial `.ixe` v6 Regression 1 (`Sort (succ^256 0)`):**
+Encodes `univ[0] = succ^256 0` (`8 × succ^31 + succ^8 + zero`), exceeding `lvlFuel = 256`
+(and fail-closed depth bound `< 200`). Without `P0-1` fail-closed `toLevel?` + `envLvlDepthOk`,
+this silently collapsed to `Sort 0 = Prop`! MUST REJECT fail-closed! -/
+def mkIxeV6DeepLevelBytes : Array UInt8 :=
+  let cRec : Array UInt8 :=
+    #[0xD0, 0x09, 0x00,            -- hdr: defn(thm, safe), numLvls=0
+      0x00, 0x00, 0x00, 0x01,      -- nRefs=0, nNats=0, nStrs=0, nUnivs=1
+      0x02,                        -- nNodes=2
+      0x1F, 0x1F, 0x1F, 0x1F, 0x1F, 0x1F, 0x1F, 0x1F, 0x08, 0x00, -- univ[0] = succ^256 zero!
+      0x00, 0x00,                  -- node 0 = Sort(univ[0]), node 1 = Sort(univ[0])
+      0x01, 0x00]                  -- roots: ty=node 0, val=node 1
+  wrapSingleConstIxeV6 cRec
+
+def pushDeepAppLoop : Nat → Array UInt8 → Array UInt8
+  | 0, acc => acc
+  | n + 1, acc => pushDeepAppLoop n ((acc.push (0x82 : UInt8)).push (0x00 : UInt8))
+
+/-- **Helium QC `#1073` `P0-1` Adversarial `.ixe` v6 Regression 2 (depth-4098 unbound `bvar`):**
+Encodes a `4100`-node `.ixe` v6 DAG whose `tyRoot = Sort 0` (passes Phase A!) and whose
+lazy `.thm` `valRoot` has depth `4098 > 2048` (`> 4096` fallback fuel!) wrapping an unbound
+`bvar 14` (`0x1E`) via `4098` `APP(prev, prev)` nodes (`[0x82, 0x00]`). Without `P0-1`
+fail-closed `arenaToHExpr?` + O(DAG) depth bound `< 2048`, fallback silently truncated the
+unbound `bvar` to `Sort 0`! MUST REJECT fail-closed! -/
+def mkIxeV6DeepBVarBytes : Array UInt8 :=
+  -- nNodes = 4100 (TagN0: 128 + 15*256 + 132 = [0x8F, 0x84])
+  -- node 0: SORT 0 (0x00), node 1: VAR 14 (0x1E), nodes 2..4099: 4098 × APP(prev, prev) [0x82, 0x00]
+  -- tyRoot delta = 4099 (TagN0: 128 + 15*256 + 131 = [0x8F, 0x83]), valRoot delta = 0 ([0x00])
+  let hdr : Array UInt8 :=
+    #[0xD0, 0x09, 0x00,
+      0x00, 0x00, 0x00, 0x01,
+      0x8F, 0x84,
+      0x00,
+      0x00, 0x1E]
+  let body := pushDeepAppLoop 4098 (appendU8ArrLoop hdr hdr.size 0 (emptyU8 8256))
+  let cRec := ((body.push (0x8F : UInt8)).push (0x83 : UInt8)).push (0x00 : UInt8)
+  wrapSingleConstIxeV6 cRec
 
 end Ix.ConIx

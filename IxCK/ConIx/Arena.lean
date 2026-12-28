@@ -299,12 +299,12 @@ def internRaw (a : EnvLevelSoA) (tag x y flags : UInt32) : EnvLevelSoA × LevelI
         ((arg0.getD hit.toNat (0 : UInt32)) ||| (0 : UInt32)) == x &&
         ((arg1.getD hit.toNat (0 : UInt32)) ||| (0 : UInt32)) == y then
       (⟨info, arg0, arg1, hc⟩, hit)
-    else if !Nat.blt info.size maxPhaseAHandles then (⟨info, arg0, arg1, hc⟩, fallbackSentinel32)
+    else if !Nat.blt (info.size + 1) maxPhaseAHandles then (⟨info, arg0, arg1, hc⟩, fallbackSentinel32)
     else
       let id := UInt32.ofNat info.size
       let hc' := if hit == notFound32 then hc.insert key id else hc
       (⟨info.push (packLvlInfo tag flags), arg0.push x, arg1.push y, hc'⟩, id)
-  else if !Nat.blt info.size maxPhaseAHandles then (⟨info, arg0, arg1, hc⟩, fallbackSentinel32)
+  else if !Nat.blt (info.size + 1) maxPhaseAHandles then (⟨info, arg0, arg1, hc⟩, fallbackSentinel32)
   else
     let id := UInt32.ofNat info.size
     (⟨info.push (packLvlInfo tag flags), arg0.push x, arg1.push y, hc⟩, id)
@@ -614,26 +614,26 @@ def empty (cap : Nat := 256) : EnvExprSoA :=
 
 /-- Out-of-line paged SoA reader kept non-inlined via a 0-step recursive barrier so
 `IxCC`'s ANF inliner does not duplicate paged `EnvExprPage` lookups across 489 call sites. -/
-def readPageFieldBody (a : EnvExprSoA) (e : ExprId) (fld : Nat) : UInt32 :=
+def readPageFieldBody (a : EnvExprSoA) (e : ExprId) (fld : UInt32) : UInt32 :=
   let pg := a.pageOf e
   let off := offOf e
-  if Nat.beq fld 0 then (pg.info.getD off (0 : UInt32)) ||| (0 : UInt32)
-  else if Nat.beq fld 1 then (pg.arg0.getD off (0 : UInt32)) ||| (0 : UInt32)
-  else if Nat.beq fld 2 then (pg.arg1.getD off (0 : UInt32)) ||| (0 : UInt32)
-  else if Nat.beq fld 3 then (pg.hash32.getD off (1 : UInt32)) ||| (0 : UInt32)
-  else if Nat.beq fld 4 then (pg.bvarMaskLo.getD off (0 : UInt32)) ||| (0 : UInt32)
+  if fld == (0 : UInt32) then (pg.info.getD off (0 : UInt32)) ||| (0 : UInt32)
+  else if fld == (1 : UInt32) then (pg.arg0.getD off (0 : UInt32)) ||| (0 : UInt32)
+  else if fld == (2 : UInt32) then (pg.arg1.getD off (0 : UInt32)) ||| (0 : UInt32)
+  else if fld == (3 : UInt32) then (pg.hash32.getD off (1 : UInt32)) ||| (0 : UInt32)
+  else if fld == (4 : UInt32) then (pg.bvarMaskLo.getD off (0 : UInt32)) ||| (0 : UInt32)
   else (pg.bvarMaskHi.getD off (0 : UInt32)) ||| (0 : UInt32)
 
-def readPageField (a : EnvExprSoA) (e : ExprId) (fld : Nat) : Nat → UInt32
+def readPageField (a : EnvExprSoA) (e : ExprId) (fld : UInt32) : Nat → UInt32
   | 0 => a.readPageFieldBody e fld
   | n + 1 => a.readPageField e fld n
 
-@[inline] def infoAt (a : EnvExprSoA) (e : ExprId) : UInt32 := a.readPageField e 0 0
-@[inline] def arg0At (a : EnvExprSoA) (e : ExprId) : UInt32 := a.readPageField e 1 0
-@[inline] def arg1At (a : EnvExprSoA) (e : ExprId) : UInt32 := a.readPageField e 2 0
-@[inline] def hashAt (a : EnvExprSoA) (e : ExprId) : UInt32 := a.readPageField e 3 0
-@[inline] def maskLoAt (a : EnvExprSoA) (e : ExprId) : UInt32 := a.readPageField e 4 0
-@[inline] def maskHiAt (a : EnvExprSoA) (e : ExprId) : UInt32 := a.readPageField e 5 0
+@[inline] def infoAt (a : EnvExprSoA) (e : ExprId) : UInt32 := a.readPageField e (0 : UInt32) 0
+@[inline] def arg0At (a : EnvExprSoA) (e : ExprId) : UInt32 := a.readPageField e (1 : UInt32) 0
+@[inline] def arg1At (a : EnvExprSoA) (e : ExprId) : UInt32 := a.readPageField e (2 : UInt32) 0
+@[inline] def hashAt (a : EnvExprSoA) (e : ExprId) : UInt32 := a.readPageField e (3 : UInt32) 0
+@[inline] def maskLoAt (a : EnvExprSoA) (e : ExprId) : UInt32 := a.readPageField e (4 : UInt32) 0
+@[inline] def maskHiAt (a : EnvExprSoA) (e : ExprId) : UInt32 := a.readPageField e (5 : UInt32) 0
 
 def pushNode (ea : EnvExprSoA) (info a0 a1 h mLo mHi : UInt32) : EnvExprSoA × ExprId :=
   let ⟨pages, emptyPg, totalSize, lvlSlices, extra0, extra1, natPool, strOff, strBytes, hc⟩ := ea
@@ -969,6 +969,12 @@ structure ConIxEnv where
 sharing with `IxMP` under `ixcc --nat-cells`). -/
 def conIxZeroAddr : Address := ⟨ByteArray.mk (mkFillU8 64 0)⟩
 
+/-- Unique internal sentinel key for unused/empty `ConstSoA` slots (`idx`), strictly disjoint
+from `.role _`, `.id _`, and every non-reserved constant key so `FastEnvSim.keyInj` holds
+across all slots `c₁ c₂ < ce.consts.size`. -/
+def conIxEmptyKey (idx : Nat) : Key .anon :=
+  .aux (.aux (.id conIxZeroAddr) .projTable) (.projFn idx)
+
 namespace ConIxEnv
 
 def mkDefaultKeysLoop : Nat → Array (Key .anon) → Array (Key .anon)
@@ -977,7 +983,7 @@ def mkDefaultKeysLoop : Nat → Array (Key .anon) → Array (Key .anon)
     let idx := acc.size
     let k : Key .anon := match cidToRole? (UInt32.ofNat idx) with
       | some r => .role r
-      | none => .id conIxZeroAddr
+      | none => conIxEmptyKey idx
     mkDefaultKeysLoop n (acc.push k)
 
 def empty (constCap : Nat := 128) (exprCap : Nat := 256) : ConIxEnv :=
@@ -1000,17 +1006,17 @@ def setConstKey (env : ConIxEnv) (cid : ConstId) (k : Key .anon) : ConIxEnv :=
     else
       let rec pad : Nat → Array (Key .anon) → Array (Key .anon)
         | 0, arr => arr
-        | m + 1, arr => pad m (arr.push (.id conIxZeroAddr))
+        | m + 1, arr => pad m (arr.push (conIxEmptyKey arr.size))
       (pad (idx + 1 - ks0.size) ks0).setIfInBounds idx k
   ⟨levels, exprs, consts, recRules, projTbls, tasks, ks, failed⟩
 
-/-- Read the `Key .anon` for `cid` (falls back to pinned role or `conIxZeroAddr`). -/
+/-- Read the `Key .anon` for `cid` (falls back to pinned role or `conIxEmptyKey cid.toNat`). -/
 def keyOfCid (env : ConIxEnv) (cid : ConstId) : Key .anon :=
   if Nat.blt cid.toNat env.constKeys.size then
-    env.constKeys.getD cid.toNat (.id conIxZeroAddr)
+    env.constKeys.getD cid.toNat (conIxEmptyKey cid.toNat)
   else match cidToRole? cid with
     | some r => .role r
-    | none => .id conIxZeroAddr
+    | none => conIxEmptyKey cid.toNat
 
 /-- Push an `extra0`/`extra1` pair into `EnvExprSoA`. -/
 def pushEnvExtra (env : ConIxEnv) (v0 v1 : UInt32) : ConIxEnv × UInt32 :=
@@ -1034,7 +1040,7 @@ def pushEnvLvlSlice (env : ConIxEnv) (us : Array LevelId) : ConIxEnv × UInt32 :
   let ⟨pages, emptyPg, totalSize, lvlSlices, extra0, extra1, natPool, strOff, strBytes, hc⟩ := ea
   let start := lvlSlices.size
   let sl := packLvlSlice start us.size
-  if isSentinel32 sl then
+  if !Nat.blt start 0x02000000 || isSentinel32 sl then
     let ea0 : EnvExprSoA := ⟨pages, emptyPg, totalSize, lvlSlices, extra0, extra1, natPool, strOff, strBytes, hc⟩
     (⟨levels, ea0, consts, recRules, projTbls, tasks, constKeys, failed⟩, fallbackSentinel32)
   else
@@ -1267,7 +1273,7 @@ def mkStrLit (env : ConIxEnv) (bs : Array UInt8) : ConIxEnv × ExprId :=
   let ⟨pages, emptyPg, totalSize, lvlSlices, extra0, extra1, natPool, strOff, strBytes, hc⟩ := ea
   let offIdx := strOff.size
   let byteOff := strBytes.size
-  if !Nat.blt offIdx maxPhaseAHandles || !Nat.blt byteOff maxPhaseAHandles then
+  if !Nat.blt offIdx maxPhaseAHandles || !Nat.blt byteOff maxPhaseAHandles || !Nat.blt bs.size 0x100000000 then
     (⟨levels, ⟨pages, emptyPg, totalSize, lvlSlices, extra0, extra1, natPool, strOff, strBytes, hc⟩,
       consts, recRules, projTbls, tasks, constKeys, failed⟩, fallbackSentinel32)
   else
@@ -1329,6 +1335,8 @@ structure ScratchExprSoA where
   strByteCount  : UInt32
   strByteCap    : UInt32
   hc            : EpochMap64
+  substMemo     : EpochMap64
+  substEpoch    : UInt32
   deriving Inhabited
 
 namespace ScratchExprSoA
@@ -1367,7 +1375,9 @@ def empty (exprCap : Nat := 16384) : ScratchExprSoA :=
     strOffCap     := UInt32.ofNat nc
     strByteCount  := (0 : UInt32)
     strByteCap    := UInt32.ofNat bc
-    hc            := EpochMap64.empty (roundUpPow2 (ec * 2) 128 1048576) 8 }
+    hc            := EpochMap64.empty (roundUpPow2 (ec / 2) 128 131072) 4
+    substMemo     := EpochMap64.empty (roundUpPow2 (ec / 8) 256 32768) 4
+    substEpoch    := (1 : UInt32) }
 
 /-- `O(1)` bump reset (6 scalar stores, zero `free`, zero `memset`). -/
 @[inline] def resetBump (s : ScratchExprSoA) : ScratchExprSoA :=
@@ -1380,7 +1390,26 @@ def empty (exprCap : Nat := 16384) : ScratchExprSoA :=
     strByteCount  := (0 : UInt32) }
 
 @[inline] def clearStamps (s : ScratchExprSoA) : ScratchExprSoA :=
-  { s with hc := s.hc.clearStamps }
+  { s with hc := s.hc.clearStamps, substMemo := s.substMemo.clearStamps, substEpoch := (1 : UInt32) }
+
+/-- Advance the per-pass DAG memoization epoch (`O(1)` scalar bump, zero heap allocation). -/
+def beginSubstMemo (s : ScratchExprSoA) : ScratchExprSoA :=
+  let ⟨inf, x0, x1, hs, lo, hi, sl, e0, e1, np, so, sb,
+       ec, ecap, rth, slc, slcap, exc, excap, nc, ncap, soc, socap, sbc, sbcap, hc, sm, se⟩ := s
+  let (nextEp, wrapped) := nextEpoch se
+  let sm' := if wrapped then sm.clearStamps else sm
+  ⟨inf, x0, x1, hs, lo, hi, sl, e0, e1, np, so, sb,
+   ec, ecap, rth, slc, slcap, exc, excap, nc, ncap, soc, socap, sbc, sbcap, hc, sm', nextEp⟩
+
+@[inline] def substMemoGet (s : ScratchExprSoA) (key : UInt64) : ExprId :=
+  s.substMemo.getSessionRaw key s.substEpoch
+
+def substMemoPut (s : ScratchExprSoA) (key : UInt64) (val : ExprId) : ScratchExprSoA :=
+  let ⟨inf, x0, x1, hs, lo, hi, sl, e0, e1, np, so, sb,
+       ec, ecap, rth, slc, slcap, exc, excap, nc, ncap, soc, socap, sbc, sbcap, hc, sm, se⟩ := s
+  let sm' := sm.insertSession key val se
+  ⟨inf, x0, x1, hs, lo, hi, sl, e0, e1, np, so, sb,
+   ec, ecap, rth, slc, slcap, exc, excap, nc, ncap, soc, socap, sbc, sbcap, hc, sm', se⟩
 
 @[inline] def needsReset (s : ScratchExprSoA) : Bool :=
   u32Le s.resetThresh s.exprCount ||
@@ -1402,21 +1431,21 @@ def empty (exprCap : Nat := 16384) : ScratchExprSoA :=
   (s.bvarMaskHi.getD locIdx (0 : UInt32)) ||| (0 : UInt32)
 
 /-- Allocate a scratch node in-place via `setIfInBounds` (returns `fallbackSentinel32` on cap hit). -/
-def allocNode (s : ScratchExprSoA) (info a0 a1 h mLo mHi : UInt32) : ScratchExprSoA × ExprId :=
+def allocNode (s : ScratchExprSoA) (info a0 a1 _h mLo mHi : UInt32) : ScratchExprSoA × ExprId :=
   if u32Le s.exprCap s.exprCount then (s, fallbackSentinel32)
   else
     let idx := s.exprCount.toNat
     let id := mkScratchHandle idx
     let ⟨inf, x0, x1, hs, lo, hi, sl, e0, e1, np, so, sb,
-         ec, ecap, rth, slc, slcap, exc, excap, nc, ncap, soc, socap, sbc, sbcap, hc⟩ := s
+         ec, ecap, rth, slc, slcap, exc, excap, nc, ncap, soc, socap, sbc, sbcap, hc, sm, se⟩ := s
     (⟨inf.setIfInBounds idx (info ||| (0 : UInt32)),
       x0.setIfInBounds idx (a0 ||| (0 : UInt32)),
       x1.setIfInBounds idx (a1 ||| (0 : UInt32)),
-      hs.setIfInBounds idx (nonZeroHash32 h),
+      hs,
       lo.setIfInBounds idx (mLo ||| (0 : UInt32)),
       hi.setIfInBounds idx (mHi ||| (0 : UInt32)),
       sl, e0, e1, np, so, sb,
-      ec + (1 : UInt32), ecap, rth, slc, slcap, exc, excap, nc, ncap, soc, socap, sbc, sbcap, hc⟩, id)
+      ec + (1 : UInt32), ecap, rth, slc, slcap, exc, excap, nc, ncap, soc, socap, sbc, sbcap, hc, sm, se⟩, id)
 
 /-- Allocate an `(extra0, extra1)` pair in-place, returning a `bit 29 = 1` handle. -/
 def allocExtra (s : ScratchExprSoA) (v0 v1 : UInt32) : ScratchExprSoA × UInt32 :=
@@ -1425,12 +1454,12 @@ def allocExtra (s : ScratchExprSoA) (v0 v1 : UInt32) : ScratchExprSoA × UInt32 
     let idx := s.extraCount.toNat
     let h := mkScratchHandle idx
     let ⟨inf, x0, x1, hs, lo, hi, sl, e0, e1, np, so, sb,
-         ec, ecap, rth, slc, slcap, exc, excap, nc, ncap, soc, socap, sbc, sbcap, hc⟩ := s
+         ec, ecap, rth, slc, slcap, exc, excap, nc, ncap, soc, socap, sbc, sbcap, hc, sm, se⟩ := s
     (⟨inf, x0, x1, hs, lo, hi, sl,
       e0.setIfInBounds idx (v0 ||| (0 : UInt32)),
       e1.setIfInBounds idx (v1 ||| (0 : UInt32)),
       np, so, sb,
-      ec, ecap, rth, slc, slcap, exc + (1 : UInt32), excap, nc, ncap, soc, socap, sbc, sbcap, hc⟩, h)
+      ec, ecap, rth, slc, slcap, exc + (1 : UInt32), excap, nc, ncap, soc, socap, sbc, sbcap, hc, sm, se⟩, h)
 
 /-- Allocate a `Nat` slot in-place, returning a `bit 29 = 1` handle. -/
 def allocNat (s : ScratchExprSoA) (n : Nat) : ScratchExprSoA × UInt32 :=
@@ -1439,9 +1468,9 @@ def allocNat (s : ScratchExprSoA) (n : Nat) : ScratchExprSoA × UInt32 :=
     let idx := s.natCount.toNat
     let h := mkScratchHandle idx
     let ⟨inf, x0, x1, hs, lo, hi, sl, e0, e1, np, so, sb,
-         ec, ecap, rth, slc, slcap, exc, excap, nc, ncap, soc, socap, sbc, sbcap, hc⟩ := s
+         ec, ecap, rth, slc, slcap, exc, excap, nc, ncap, soc, socap, sbc, sbcap, hc, sm, se⟩ := s
     (⟨inf, x0, x1, hs, lo, hi, sl, e0, e1, np.setIfInBounds idx n, so, sb,
-      ec, ecap, rth, slc, slcap, exc, excap, nc + (1 : UInt32), ncap, soc, socap, sbc, sbcap, hc⟩, h)
+      ec, ecap, rth, slc, slcap, exc, excap, nc + (1 : UInt32), ncap, soc, socap, sbc, sbcap, hc, sm, se⟩, h)
 
 def writeSliceLoop (src : Array UInt32) (dstBase : Nat) : Nat → Nat → Array UInt32 → Array UInt32
   | 0, _, dst => dst
@@ -1463,10 +1492,10 @@ def allocLvlSlice (s : ScratchExprSoA) (us : Array LevelId) : ScratchExprSoA × 
     -- Bit 25 (`0x02000000`) inside the 26-bit `start` field marks scratch `lvlSlices`!
     let packed := packLvlSlice (start ||| 0x02000000) need
     let ⟨inf, x0, x1, hs, lo, hi, sl, e0, e1, np, so, sb,
-         ec, ecap, rth, slc, slcap, exc, excap, nc, ncap, soc, socap, sbc, sbcap, hc⟩ := s
+         ec, ecap, rth, slc, slcap, exc, excap, nc, ncap, soc, socap, sbc, sbcap, hc, sm, se⟩ := s
     let sl' := writeSliceLoop us start need 0 sl
     (⟨inf, x0, x1, hs, lo, hi, sl', e0, e1, np, so, sb,
-      ec, ecap, rth, slc + UInt32.ofNat need, slcap, exc, excap, nc, ncap, soc, socap, sbc, sbcap, hc⟩, packed)
+      ec, ecap, rth, slc + UInt32.ofNat need, slcap, exc, excap, nc, ncap, soc, socap, sbc, sbcap, hc, sm, se⟩, packed)
 
 end ScratchExprSoA
 
@@ -1499,6 +1528,17 @@ def ofEnv (env : ConIxEnv) (scratchExprCap : Nat := 16384) (scratchLvlCap : Nat 
   { a with
     scratchLvls  := a.scratchLvls.clearStamps
     scratchExprs := a.scratchExprs.clearStamps }
+
+@[inline] def beginSubstMemo (a : ConIxArena) : ConIxArena :=
+  let ⟨eb, sl, se⟩ := a
+  ⟨eb, sl, se.beginSubstMemo⟩
+
+@[inline] def substMemoGet (a : ConIxArena) (key : UInt64) : ExprId :=
+  a.scratchExprs.substMemoGet key
+
+@[inline] def substMemoPut (a : ConIxArena) (key : UInt64) (val : ExprId) : ConIxArena :=
+  let ⟨eb, sl, se⟩ := a
+  ⟨eb, sl, se.substMemoPut key val⟩
 
 @[inline] def needsReset (a : ConIxArena) : Bool :=
   a.scratchLvls.needsReset || a.scratchExprs.needsReset
@@ -1751,8 +1791,7 @@ def mkFVar (a : ConIxArena) (fvarId domTy epoch : UInt32) (isPrf : Bool := false
     ConIxArena × ExprId :=
   let di := a.exprInfo domTy
   let info := packInfo etagFVar true (infoHasLP di) false isPrf pwCodeUnknown (0 : UInt32)
-  let h := mixHash32 (5 : UInt32) (mixHash32 fvarId (a.exprHash domTy))
-  a.mkScratchExpr2 etagFVar fvarId domTy info h (0 : UInt32) (0 : UInt32) epoch
+  a.mkScratchExpr2 etagFVar fvarId domTy info (1 : UInt32) (0 : UInt32) (0 : UInt32) epoch
 
 def mkSort (a : ConIxArena) (u epoch : UInt32) : ConIxArena × ExprId :=
   let info := packInfo etagSort false (a.lvlHasParam u) false false pwCodeUnknown (0 : UInt32)
@@ -1817,8 +1856,7 @@ def mkApp (a : ConIxArena) (fn arg epoch : UInt32) : ConIxArena × ExprId :=
   let mLo := a.exprMaskLo fn ||| a.exprMaskLo arg
   let mHi := a.exprMaskHi fn ||| a.exprMaskHi arg
   let info := packInfo etagApp hasFV hasLP hasLPj isPrf pwCodeUnknown bvb
-  let h := mixHash32 (19 : UInt32) (mixHash32 (a.exprHash fn) (a.exprHash arg))
-  a.mkScratchExpr2 etagApp fn arg info h mLo mHi epoch
+  a.mkScratchExpr2 etagApp fn arg info (1 : UInt32) mLo mHi epoch
 
 def mkLam (a : ConIxArena) (domTy body pwCode epoch : UInt32) : ConIxArena × ExprId :=
   let di := a.exprInfo domTy
@@ -1834,8 +1872,7 @@ def mkLam (a : ConIxArena) (domTy body pwCode epoch : UInt32) : ConIxArena × Ex
   let mLo := a.exprMaskLo domTy ||| sLo
   let mHi := a.exprMaskHi domTy ||| sHi
   let info := packInfo etagLam hasFV hasLP hasLPj isPrf pwCode bvb
-  let h := mixHash32 (23 : UInt32) (mixHash32 (a.exprHash domTy) (mixHash32 (a.exprHash body) pwCode))
-  a.mkScratchExpr2 etagLam domTy body info h mLo mHi epoch
+  a.mkScratchExpr2 etagLam domTy body info (1 : UInt32) mLo mHi epoch
 
 def mkForallE (a : ConIxArena) (domTy body pwCode epoch : UInt32) : ConIxArena × ExprId :=
   let di := a.exprInfo domTy
@@ -1848,8 +1885,7 @@ def mkForallE (a : ConIxArena) (domTy body pwCode epoch : UInt32) : ConIxArena �
   let mLo := a.exprMaskLo domTy ||| sLo
   let mHi := a.exprMaskHi domTy ||| sHi
   let info := packInfo etagForallE hasFV hasLP hasLPj false pwCode bvb
-  let h := mixHash32 (29 : UInt32) (mixHash32 (a.exprHash domTy) (mixHash32 (a.exprHash body) pwCode))
-  a.mkScratchExpr2 etagForallE domTy body info h mLo mHi epoch
+  a.mkScratchExpr2 etagForallE domTy body info (1 : UInt32) mLo mHi epoch
 
 def mkLetE (a : ConIxArena) (ty val body epoch : UInt32) : ConIxArena × ExprId :=
   let ⟨eb, sl, se⟩ := a
@@ -1867,9 +1903,7 @@ def mkLetE (a : ConIxArena) (ty val body epoch : UInt32) : ConIxArena × ExprId 
     let mLo := a1.exprMaskLo ty ||| a1.exprMaskLo val ||| sLo
     let mHi := a1.exprMaskHi ty ||| a1.exprMaskHi val ||| sHi
     let info := packInfo etagLetE hasFV hasLP true false pwCodeUnknown bvb
-    let h := mixHash32 (31 : UInt32)
-      (mixHash32 (a1.exprHash ty) (mixHash32 (a1.exprHash val) (a1.exprHash body)))
-    a1.mkScratchExpr2 etagLetE ty ex info h mLo mHi epoch
+    a1.mkScratchExpr2 etagLetE ty ex info (1 : UInt32) mLo mHi epoch
 
 def mkNatLit (a : ConIxArena) (n : Nat) (epoch : UInt32) : ConIxArena × ExprId :=
   if Nat.blt n 0x10000000000000000 then
@@ -1889,15 +1923,29 @@ def mkNatLit (a : ConIxArena) (n : Nat) (epoch : UInt32) : ConIxArena × ExprId 
       (⟨eb, sl, se2⟩, id)
 
 def mkProj (a : ConIxArena) (structCid fieldIdx sub epoch : UInt32) : ConIxArena × ExprId :=
-  let ⟨eb, sl, se⟩ := a
-  let (se1, ex) := se.allocExtra fieldIdx sub
-  let a1 : ConIxArena := ⟨eb, sl, se1⟩
-  if isSentinel32 ex then (a1, ex)
+  let si := a.exprInfo sub
+  let info := packInfo etagProj (infoHasFVar si) (infoHasLP si) true false pwCodeUnknown (infoBVarBound si)
+  let locKey := packTagHash58 etagProj.toUInt8 (mix58 (packPair30 structCid sub) fieldIdx.toUInt64)
+  let locHit := a.scratchExprs.hc.getSessionRaw locKey epoch
+  if locHit != notFound32 && isScratchHandle locHit &&
+      Nat.blt (scratchIndex locHit) a.scratchExprs.exprCount.toNat &&
+      a.scratchExprs.infoAt (scratchIndex locHit) == info &&
+      a.scratchExprs.arg0At (scratchIndex locHit) == structCid &&
+      a.extra0At (a.scratchExprs.arg1At (scratchIndex locHit)) == fieldIdx &&
+      a.extra1At (a.scratchExprs.arg1At (scratchIndex locHit)) == sub then
+    (a, locHit)
   else
-    let si := a1.exprInfo sub
-    let info := packInfo etagProj (infoHasFVar si) (infoHasLP si) true false pwCodeUnknown (infoBVarBound si)
-    let h := mixHash32 (43 : UInt32) (mixHash32 structCid (mixHash32 fieldIdx (a1.exprHash sub)))
-    a1.mkScratchExpr2 etagProj structCid ex info h (a1.exprMaskLo sub) (a1.exprMaskHi sub) epoch
+    let mLo := a.exprMaskLo sub
+    let mHi := a.exprMaskHi sub
+    let ⟨eb, sl, se⟩ := a
+    let (se1, ex) := se.allocExtra fieldIdx sub
+    if isSentinel32 ex then (⟨eb, sl, se1⟩, ex)
+    else
+      let (se2, id) := se1.allocNode info structCid ex (1 : UInt32) mLo mHi
+      if isSentinel32 id then (⟨eb, sl, se2⟩, id)
+      else
+        let se3 := { se2 with hc := se2.hc.insertSession locKey id epoch }
+        (⟨eb, sl, se3⟩, id)
 
 @[inline] def strOffAt (a : ConIxArena) (h : UInt32) : UInt32 :=
   (if isScratchHandle h then a.scratchExprs.strOff.getD (scratchIndex h) (0 : UInt32)
@@ -1974,6 +2022,42 @@ def toLevel : Nat → ConIxArena → LevelId → Level
     else if t == ltagIMax then .imax (toLevel fuel a (a.lvlArg0 u)) (toLevel fuel a (a.lvlArg1 u))
     else if t == ltagParam then .param (a.lvlArg0 u).toNat
     else .zero
+
+/-- Fail-closed `Option` decoder for `LevelId`: returns `none` on fuel exhaustion or invalid tag
+(closes silent `Level.zero` truncation). -/
+def toLevel? : Nat → ConIxArena → LevelId → Option Level
+  | 0, _, _ => none
+  | fuel + 1, a, u =>
+    let t := a.lvlTag u
+    if t == ltagZero then some .zero
+    else if t == ltagSucc then
+      match toLevel? fuel a (a.lvlArg0 u) with
+      | some l => some (.succ l)
+      | none => none
+    else if t == ltagMax then
+      match toLevel? fuel a (a.lvlArg0 u), toLevel? fuel a (a.lvlArg1 u) with
+      | some l0, some l1 => some (.max l0 l1)
+      | _, _ => none
+    else if t == ltagIMax then
+      match toLevel? fuel a (a.lvlArg0 u), toLevel? fuel a (a.lvlArg1 u) with
+      | some l0, some l1 => some (.imax l0 l1)
+      | _, _ => none
+    else if t == ltagParam then some (.param (a.lvlArg0 u).toNat)
+    else none
+
+def toLevelListLoop? (lvlFuel : Nat) (a : ConIxArena) (e : ExprId) (len : Nat) :
+    Nat → Nat → List Level → Option (List Level)
+  | 0, _, acc => some acc.reverse
+  | rem + 1, i, acc =>
+    if Nat.ble len i then some acc.reverse
+    else
+      match a.toLevel? lvlFuel (a.exprConstLvlAt e i) with
+      | some l => toLevelListLoop? lvlFuel a e len rem (i + 1) (l :: acc)
+      | none => none
+
+def toConstLevels? (lvlFuel : Nat) (a : ConIxArena) (e : ExprId) : Option (List Level) :=
+  let n := a.exprConstLvlCount e
+  toLevelListLoop? lvlFuel a e n n 0 []
 
 def toLevelListLoop (lvlFuel : Nat) (a : ConIxArena) (e : ExprId) (len : Nat) :
     Nat → Nat → List Level → List Level
@@ -2060,6 +2144,53 @@ def toHExpr (lvlFuel : Nat := 256) : Nat → ConIxArena → ExprId → HExpr .an
     else if t == etagProj then
       HExpr.mkProj (a.env.keyOfCid a0) (a.extra0At a1).toNat (toHExpr lvlFuel fuel a (a.extra1At a1))
     else HExpr.mkSort .zero
+
+/-- Fail-closed `Option` decoder for `ExprId → HExpr .anon`: returns `none` on fuel exhaustion,
+invalid tag, or `toLevel? = none` (closes silent `Sort 0` / `Level.zero` truncation). -/
+def toHExpr? (lvlFuel : Nat := 256) : Nat → ConIxArena → ExprId → Option (HExpr .anon)
+  | 0, _, _ => none
+  | fuel + 1, a, e =>
+    let t := a.exprTag e
+    let a0 := a.exprArg0 e
+    let a1 := a.exprArg1 e
+    if t == etagBVar then some (HExpr.mkBVar a0.toNat)
+    else if t == etagFVar then
+      match toHExpr? lvlFuel fuel a a1 with
+      | some tyH => some (HExpr.mkFVar a0.toNat tyH)
+      | none => none
+    else if t == etagSort then
+      match a.toLevel? lvlFuel a0 with
+      | some l => some (HExpr.mkSort l)
+      | none => none
+    else if isConstTag t then
+      match a.toConstLevels? lvlFuel e with
+      | some ls => some (HExpr.mkConst (a.env.keyOfCid a0) ls)
+      | none => none
+    else if t == etagApp then
+      match toHExpr? lvlFuel fuel a a0, toHExpr? lvlFuel fuel a a1 with
+      | some fH, some xH => some (HExpr.mkApp fH xH)
+      | _, _ => none
+    else if t == etagLam then
+      match toHExpr? lvlFuel fuel a a0, toHExpr? lvlFuel fuel a a1 with
+      | some tyH, some bH => some (HExpr.mkLam tyH bH { pw := decodePwCode8 (a.exprPwCode e) })
+      | _, _ => none
+    else if t == etagForallE then
+      match toHExpr? lvlFuel fuel a a0, toHExpr? lvlFuel fuel a a1 with
+      | some tyH, some bH => some (HExpr.mkForallE tyH bH { pw := decodePwCode8 (a.exprPwCode e) })
+      | _, _ => none
+    else if t == etagLetE then
+      match toHExpr? lvlFuel fuel a a0,
+            toHExpr? lvlFuel fuel a (a.extra0At a1),
+            toHExpr? lvlFuel fuel a (a.extra1At a1) with
+      | some tyH, some vH, some bH => some (HExpr.mkLetE tyH vH bH { nonDep := false })
+      | _, _, _ => none
+    else if isNatTag t then some (HExpr.mkLit (.natVal (a.exprNatVal e)))
+    else if t == etagStrLit then some (HExpr.mkLit (.strVal (a.strLitToString e)))
+    else if t == etagProj then
+      match toHExpr? lvlFuel fuel a (a.extra1At a1) with
+      | some sH => some (HExpr.mkProj (a.env.keyOfCid a0) (a.extra0At a1).toNat sH)
+      | none => none
+    else none
 
 end ConIxArena
 

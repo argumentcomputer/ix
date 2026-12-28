@@ -11,6 +11,7 @@ public import IxCK.ConIx.Ingress.IxeV6
 public import IxCK.ConIx.Ingress.Export
 public import IxCK.ConIx.Ingress.Olean
 public import IxCK.ConIx.Fallback
+public import IxCK.ConIx.CfkFast
 public import IxCK.ConIx.ABI
 
 /-!

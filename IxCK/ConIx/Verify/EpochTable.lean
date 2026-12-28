@@ -913,13 +913,44 @@ end EpochMap32
 
 namespace EpochMap64
 
-open Ix.ConIx.EpochMap64 (probeGetLoop probeFindSlotLoop)
+open Ix.ConIx.EpochMap64 (probeGetLoop probeSessionGetLoop probeFindSlotLoop)
+
+private theorem key64Join_lo_hi (k : UInt64) :
+    key64Join (key64Lo k) (key64Hi k) = k := by
+  apply UInt64.eq_of_toBitVec_eq
+  apply BitVec.eq_of_toNat_eq
+  show (key64Join (key64Lo k) (key64Hi k)).toNat = k.toNat
+  unfold key64Join key64Lo key64Hi
+  have hlt : k.toNat < 2 ^ 64 := k.toBitVec.isLt
+  apply Nat.eq_of_testBit_eq
+  intro i
+  rw [UInt64.toNat_or, UInt64.toNat_shiftLeft, UInt32.toNat_toUInt64, UInt32.toNat_toUInt64,
+      UInt64.toNat_toUInt32, UInt64.toNat_toUInt32, UInt64.toNat_shiftRight]
+  have h32 : (32 : UInt64).toNat % 64 = 32 := by decide
+  rw [h32, Nat.testBit_or, Nat.testBit_mod_two_pow, Nat.testBit_mod_two_pow,
+      Nat.testBit_shiftLeft, Nat.testBit_mod_two_pow, Nat.testBit_shiftRight]
+  by_cases hi64 : i < 64
+  · by_cases hi32 : i < 32
+    · have hge : ¬(32 ≤ i) := by omega
+      simp [hi64, hi32, hge]
+    · have hge : 32 ≤ i := by omega
+      have hsub : i - 32 < 32 := by omega
+      have hadd : 32 + (i - 32) = i := by omega
+      simp [hi64, hi32, hge, hsub, hadd]
+  · have h32f : ¬(i < 32) := by omega
+    have hgt : k.toNat.testBit i = false := Nat.testBit_lt_two_pow (Nat.lt_of_lt_of_le hlt (Nat.pow_le_pow_right (by omega) (by omega)))
+    simp [hi64, h32f, hgt]
+
+private theorem key64_lo_hi_eq {lo hi : UInt32} {k : UInt64}
+    (hlo : lo = key64Lo k) (hhi : hi = key64Hi k) :
+    key64Join lo hi = k := by
+  rw [hlo, hhi, key64Join_lo_hi]
 
 theorem empty_wellFormed (cap maxProbe : Nat) : (Ix.ConIx.EpochMap64.empty cap maxProbe).WellFormed := by
   unfold Ix.ConIx.EpochMap64.empty Ix.ConIx.EpochMap64.WellFormed
   have ⟨hlo, hhi⟩ := roundUpPow2_bounds cap
   generalize roundUpPow2 cap 8 4194304 = c at hlo hhi ⊢
-  simp only [mkFill64_size, mkFill32_size, true_and]
+  simp only [mkFill32_size, true_and]
   refine ⟨by omega, ?_⟩
   have hc32 : (UInt32.ofNat c).toNat = c := Nat.mod_eq_of_lt (by omega)
   have hsub : (UInt32.ofNat c - (1 : UInt32)).toNat = c - 1 := by
@@ -942,22 +973,24 @@ theorem empty_inv (P : UInt64 → UInt32 → UInt32 → UInt32 → Prop)
   refine ⟨empty_wellFormed cap maxProbe, empty_stampsBounded cap maxProbe epoch, ?_⟩
   intro i hi hst
   unfold EpochMap64.empty at hi hst
-  simp only [mkFill64_size] at hi
+  simp only [mkFill32_size] at hi
   rw [mkFill32_getElem! (0 : UInt32) hi] at hst
   exact absurd hst.symm hep
 
 private theorem probeGetLoop_sound {m : EpochMap64}
     {P : UInt64 → UInt32 → UInt32 → UInt32 → Prop} {epoch : UInt32}
     (hinv : m.Inv P epoch) (taskLimit taskCaps : UInt32) (k : UInt64) :
-    ∀ (fuel : Nat) (idx : UInt32), idx.toNat < m.keys.size →
-      let hit := probeGetLoop m.keys m.vals m.reqLim m.caps m.stamps m.mask epoch taskLimit taskCaps k fuel idx
+    ∀ (fuel : Nat) (idx : UInt32), idx.toNat < m.keysLo.size →
+      let hit := probeGetLoop m.keysLo m.keysHi m.vals m.reqLim m.caps m.stamps m.mask
+        epoch taskLimit taskCaps (key64Lo k) (key64Hi k) fuel idx
       hit.isHit = true →
       hit.reqLim.toNat ≤ taskLimit.toNat ∧
       ∃ cp : UInt32, capsCompatible cp taskCaps = true ∧ P k hit.val hit.reqLim cp
   | 0, _, _, hhit => by
     simp [probeGetLoop] at hhit
   | fuel + 1, idx, hidx, hhit => by
-    have ⟨⟨_, hvSz, hrSz, hcSz, hsSz, hmask⟩, _, hP⟩ := hinv
+    have ⟨⟨_, hhiSz, hvSz, hrSz, hcSz, hsSz, hmask⟩, _, hP⟩ := hinv
+    have hidxHi : idx.toNat < m.keysHi.size := hhiSz ▸ hidx
     have hidxS : idx.toNat < m.stamps.size := hsSz ▸ hidx
     have hidxV : idx.toNat < m.vals.size := hvSz ▸ hidx
     have hidxR : idx.toNat < m.reqLim.size := hrSz ▸ hidx
@@ -965,9 +998,10 @@ private theorem probeGetLoop_sound {m : EpochMap64}
     unfold probeGetLoop at hhit ⊢
     dsimp only at hhit ⊢
     rw [array_getD_eq_getElem! _ _ _ hidxS, array_getD_eq_getElem! _ _ _ hidx,
+        array_getD_eq_getElem! _ _ _ hidxHi,
         array_getD_eq_getElem! _ _ _ hidxR, array_getD_eq_getElem! _ _ _ hidxC,
-        array_getD_eq_getElem! _ _ _ hidxV, u32_or_zero, u64_or_zero, u32_or_zero,
-        u32_or_zero, u32_or_zero] at hhit ⊢
+        array_getD_eq_getElem! _ _ _ hidxV, u32_or_zero, u32_or_zero, u32_or_zero,
+        u32_or_zero, u32_or_zero, u32_or_zero] at hhit ⊢
     by_cases hstNe : (m.stamps[idx.toNat]! != epoch) = true
     · simp only [hstNe, ↓reduceIte, epochHit32_miss_isHit] at hhit
       exact Bool.noConfusion hhit
@@ -976,9 +1010,11 @@ private theorem probeGetLoop_sound {m : EpochMap64}
         cases hb : (m.stamps[idx.toNat]! != epoch) with
         | true => exact absurd hb hstNe
         | false => exact (bneU32_eq_false _ _).mp hb
-      by_cases hkEq : (m.keys[idx.toNat]! == k) = true
+      by_cases hkEq : ((m.keysLo[idx.toNat]! == key64Lo k) && (m.keysHi[idx.toNat]! == key64Hi k)) = true
       · simp only [hkEq, ↓reduceIte] at hhit ⊢
-        have hk : m.keys[idx.toNat]! = k := (beqU64_eq_true _ _).mp hkEq
+        rw [Bool.and_eq_true] at hkEq
+        have hk : key64Join m.keysLo[idx.toNat]! m.keysHi[idx.toNat]! = k :=
+          key64_lo_hi_eq ((beqU32_eq_true _ _).mp hkEq.1) ((beqU32_eq_true _ _).mp hkEq.2)
         by_cases hgate : (u32Le m.reqLim[idx.toNat]! taskLimit &&
             capsCompatible m.caps[idx.toNat]! taskCaps) = true
         · simp only [hgate, ↓reduceIte] at hhit ⊢
@@ -1001,12 +1037,12 @@ theorem getHit_sound {m : EpochMap64}
         (m.getHit k epoch taskLimit taskCaps).reqLim cp := by
   unfold Ix.ConIx.EpochMap64.getHit at hhit ⊢
   dsimp only at hhit ⊢
-  by_cases hskip : ((epoch == (0 : UInt32)) || Nat.beq m.keys.size 0) = true
+  by_cases hskip : ((epoch == (0 : UInt32)) || Nat.beq m.keysLo.size 0) = true
   · simp only [hskip, ↓reduceIte, epochHit32_miss_isHit] at hhit
     exact Bool.noConfusion hhit
   · simp only [hskip, Bool.false_eq_true, ↓reduceIte] at hhit ⊢
     exact probeGetLoop_sound hinv taskLimit taskCaps (k &&& keyMask63) m.maxProbe.toNat
-      (hash64 (k &&& keyMask63) &&& m.mask) (u32_and_mask_lt hinv.1.2.2.2.2.2) hhit
+      (hash64 (k &&& keyMask63) &&& m.mask) (u32_and_mask_lt hinv.1.2.2.2.2.2.2) hhit
 
 theorem getRaw_sound {m : EpochMap64}
     {P : UInt64 → UInt32 → UInt32 → UInt32 → Prop} {epoch : UInt32}
@@ -1021,27 +1057,68 @@ theorem getRaw_sound {m : EpochMap64}
   obtain ⟨hle, cp, hcp, hP⟩ := getHit_sound hinv k taskLimit taskCaps hhit
   exact ⟨_, cp, hle, hcp, hP⟩
 
+theorem probeSessionGetLoop_sound {m : EpochMap64}
+    {P : UInt64 → UInt32 → UInt32 → UInt32 → Prop} {epoch : UInt32}
+    (hinv : m.Inv P epoch) (k : UInt64) :
+    ∀ (fuel : Nat) (idx : UInt32), idx.toNat < m.keysLo.size →
+      let v := probeSessionGetLoop m.keysLo m.keysHi m.vals m.stamps m.mask epoch (key64Lo k) (key64Hi k) fuel idx
+      v ≠ notFound32 → ∃ rLim cp : UInt32, P k v rLim cp
+  | 0, _, _, hne => by
+    simp [probeSessionGetLoop] at hne
+  | fuel + 1, idx, hidx, hne => by
+    have ⟨⟨_, hhiSz, hvSz, _, _, hsSz, hmask⟩, _, hP⟩ := hinv
+    have hidxHi : idx.toNat < m.keysHi.size := hhiSz ▸ hidx
+    have hidxS : idx.toNat < m.stamps.size := hsSz ▸ hidx
+    have hidxV : idx.toNat < m.vals.size := hvSz ▸ hidx
+    unfold probeSessionGetLoop at hne ⊢
+    dsimp only at hne ⊢
+    rw [array_getD_eq_getElem! _ _ _ hidxS, array_getD_eq_getElem! _ _ _ hidx,
+        array_getD_eq_getElem! _ _ _ hidxHi,
+        array_getD_eq_getElem! _ _ _ hidxV, u32_or_zero, u32_or_zero, u32_or_zero, u32_or_zero] at hne ⊢
+    by_cases hstNe : (m.stamps[idx.toNat]! != epoch) = true
+    · simp only [hstNe, ↓reduceIte] at hne
+      exact absurd rfl hne
+    · simp only [hstNe, Bool.false_eq_true, ↓reduceIte] at hne ⊢
+      have hst : m.stamps[idx.toNat]! = epoch := by
+        cases hb : (m.stamps[idx.toNat]! != epoch) with
+        | true => exact absurd hb hstNe
+        | false => exact (bneU32_eq_false _ _).mp hb
+      by_cases hkEq : ((m.keysLo[idx.toNat]! == key64Lo k) && (m.keysHi[idx.toNat]! == key64Hi k)) = true
+      · simp only [hkEq, ↓reduceIte] at hne ⊢
+        rw [Bool.and_eq_true] at hkEq
+        have hk : key64Join m.keysLo[idx.toNat]! m.keysHi[idx.toNat]! = k :=
+          key64_lo_hi_eq ((beqU32_eq_true _ _).mp hkEq.1) ((beqU32_eq_true _ _).mp hkEq.2)
+        refine ⟨m.reqLim[idx.toNat]!, m.caps[idx.toNat]!, ?_⟩
+        have hp := hP idx.toNat hidx hst
+        rwa [hk] at hp
+      · simp only [hkEq, Bool.false_eq_true, ↓reduceIte] at hne ⊢
+        exact probeSessionGetLoop_sound hinv k fuel
+          ((idx + (1 : UInt32)) &&& m.mask) (u32_and_mask_lt hmask) hne
+
 theorem getSessionRaw_sound {m : EpochMap64}
     {P : UInt64 → UInt32 → UInt32 → UInt32 → Prop} {epoch : UInt32}
     (hinv : m.Inv P epoch) (k : UInt64)
     (hfound : m.getSessionRaw k epoch ≠ notFound32) :
     ∃ rLim cp : UInt32, P (k &&& keyMask63) (m.getSessionRaw k epoch) rLim cp := by
-  have hhit : (m.getHit k epoch notFound32 (0xFFFFFFFF : UInt32)).isHit = true := by
-    unfold Ix.ConIx.EpochMap64.getSessionRaw at hfound
-    unfold EpochHit32.isHit
-    exact (bneU32_eq_true _ _).mpr hfound
-  obtain ⟨_, cp, _, hP⟩ := getHit_sound hinv k notFound32 (0xFFFFFFFF : UInt32) hhit
-  exact ⟨_, cp, hP⟩
+  unfold Ix.ConIx.EpochMap64.getSessionRaw at hfound ⊢
+  dsimp only at hfound ⊢
+  by_cases hskip : ((epoch == (0 : UInt32)) || Nat.beq m.keysLo.size 0) = true
+  · simp only [hskip, ↓reduceIte] at hfound
+    exact absurd rfl hfound
+  · simp only [hskip, Bool.false_eq_true, ↓reduceIte] at hfound ⊢
+    exact probeSessionGetLoop_sound hinv (k &&& keyMask63) m.maxProbe.toNat
+      (hash64 (k &&& keyMask63) &&& m.mask) (u32_and_mask_lt hinv.1.2.2.2.2.2.2) hfound
 
 theorem insert_wellFormed {m : EpochMap64} (hwf : m.WellFormed) (k : UInt64)
     (v rLim cSnap epoch : UInt32) :
     (m.insert k v rLim cSnap epoch).WellFormed := by
-  rcases m with ⟨keys, vals, reqLim, caps, stamps, mask, maxProbe⟩
+  rcases m with ⟨keysLo, keysHi, vals, reqLim, caps, stamps, mask, maxProbe⟩
   unfold Ix.ConIx.EpochMap64.insert
   split
   · exact hwf
-  · obtain ⟨hpos, hv, hr, hc, hs, hm⟩ := hwf
+  · obtain ⟨hpos, hhi, hv, hr, hc, hs, hm⟩ := hwf
     refine ⟨by simpa [Array.size_setIfInBounds] using hpos,
+      by simp [Array.size_setIfInBounds, hhi],
       by simp [Array.size_setIfInBounds, hv],
       by simp [Array.size_setIfInBounds, hr],
       by simp [Array.size_setIfInBounds, hc],
@@ -1051,7 +1128,7 @@ theorem insert_wellFormed {m : EpochMap64} (hwf : m.WellFormed) (k : UInt64)
 theorem insert_stampsBounded {m : EpochMap64} {epoch : UInt32}
     (hb : m.StampsBounded epoch) (k : UInt64) (v rLim cSnap : UInt32) :
     (m.insert k v rLim cSnap epoch).StampsBounded epoch := by
-  rcases m with ⟨keys, vals, reqLim, caps, stamps, mask, maxProbe⟩
+  rcases m with ⟨keysLo, keysHi, vals, reqLim, caps, stamps, mask, maxProbe⟩
   unfold Ix.ConIx.EpochMap64.insert
   split
   · exact hb
@@ -1069,32 +1146,82 @@ theorem insert_inv {m : EpochMap64}
     (m.insert k v rLim cSnap epoch).Inv P epoch := by
   refine ⟨insert_wellFormed hinv.1 k v rLim cSnap epoch,
     insert_stampsBounded hinv.2.1 k v rLim cSnap, ?_⟩
-  rcases m with ⟨keys, vals, reqLim, caps, stamps, mask, maxProbe⟩
+  rcases m with ⟨keysLo, keysHi, vals, reqLim, caps, stamps, mask, maxProbe⟩
   unfold Ix.ConIx.EpochMap64.insert
   split
   · exact hinv.2.2
-  · obtain ⟨⟨hpos, hv, hr, hc, hs, hmask⟩, _, hPold⟩ := hinv
+  · obtain ⟨⟨hpos, hhi, hv, hr, hc, hs, hmask⟩, _, hPold⟩ := hinv
     intro i hi hst
     simp only [Array.size_setIfInBounds, u32_or_zero] at hi hst ⊢
     let k' := k &&& keyMask63
-    let s := (probeFindSlotLoop keys stamps mask epoch k' (hash64 k' &&& mask)
-      maxProbe.toNat (hash64 k' &&& mask)).toNat
-    rw [array_setIfInBounds_getElem! keys s i k' hi,
+    let s := (probeFindSlotLoop keysLo keysHi stamps mask epoch (key64Lo k') (key64Hi k')
+      (hash64 k' &&& mask) maxProbe.toNat (hash64 k' &&& mask)).toNat
+    rw [array_setIfInBounds_getElem! keysLo s i (key64Lo k') hi,
+        array_setIfInBounds_getElem! keysHi s i (key64Hi k') (hhi ▸ hi),
         array_setIfInBounds_getElem! vals s i v (hv ▸ hi),
         array_setIfInBounds_getElem! reqLim s i rLim (hr ▸ hi),
         array_setIfInBounds_getElem! caps s i cSnap (hc ▸ hi)]
     rw [array_setIfInBounds_getElem! stamps s i epoch (hs ▸ hi)] at hst
     by_cases his : i = s
-    · simp only [his, ↓reduceIte]; exact hPnew
+    · simp only [his, ↓reduceIte, key64Join_lo_hi]; exact hPnew
     · simp only [his, ↓reduceIte] at hst ⊢
       exact hPold i hi hst
+
+theorem insertSession_wellFormed {m : EpochMap64} (hwf : m.WellFormed) (k : UInt64)
+    (v epoch : UInt32) :
+    (m.insertSession k v epoch).WellFormed := by
+  rcases m with ⟨keysLo, keysHi, vals, reqLim, caps, stamps, mask, maxProbe⟩
+  unfold Ix.ConIx.EpochMap64.insertSession
+  split
+  · exact hwf
+  · obtain ⟨hpos, hhi, hv, hr, hc, hs, hm⟩ := hwf
+    refine ⟨by simpa [Array.size_setIfInBounds] using hpos,
+      by simp [Array.size_setIfInBounds, hhi],
+      by simp [Array.size_setIfInBounds, hv],
+      by simp [Array.size_setIfInBounds, hr],
+      by simp [Array.size_setIfInBounds, hc],
+      by simp [Array.size_setIfInBounds, hs],
+      by simp [Array.size_setIfInBounds, hm]⟩
+
+theorem insertSession_stampsBounded {m : EpochMap64} {epoch : UInt32}
+    (hb : m.StampsBounded epoch) (k : UInt64) (v : UInt32) :
+    (m.insertSession k v epoch).StampsBounded epoch := by
+  rcases m with ⟨keysLo, keysHi, vals, reqLim, caps, stamps, mask, maxProbe⟩
+  unfold Ix.ConIx.EpochMap64.insertSession
+  split
+  · exact hb
+  · intro i hi
+    simp only [Array.size_setIfInBounds, u32_or_zero] at hi ⊢
+    rw [array_setIfInBounds_getElem! _ _ i _ hi]
+    split
+    · simp
+    · exact hb i hi
 
 theorem insertSession_inv {m : EpochMap64}
     {P : UInt64 → UInt32 → UInt32 → UInt32 → Prop} {epoch : UInt32}
     (hinv : m.Inv P epoch) {k : UInt64} {v : UInt32}
-    (hPnew : P (k &&& keyMask63) v (0 : UInt32) (0 : UInt32)) :
-    (m.insertSession k v epoch).Inv P epoch :=
-  insert_inv hinv hPnew
+    (hPnew : ∀ rLim cSnap : UInt32, P (k &&& keyMask63) v rLim cSnap) :
+    (m.insertSession k v epoch).Inv P epoch := by
+  refine ⟨insertSession_wellFormed hinv.1 k v epoch,
+    insertSession_stampsBounded hinv.2.1 k v, ?_⟩
+  rcases m with ⟨keysLo, keysHi, vals, reqLim, caps, stamps, mask, maxProbe⟩
+  unfold Ix.ConIx.EpochMap64.insertSession
+  split
+  · exact hinv.2.2
+  · obtain ⟨⟨hpos, hhi, hv, hr, hc, hs, hmask⟩, _, hPold⟩ := hinv
+    intro i hi hst
+    simp only [Array.size_setIfInBounds, u32_or_zero] at hi hst ⊢
+    let k' := k &&& keyMask63
+    let s := (probeFindSlotLoop keysLo keysHi stamps mask epoch (key64Lo k') (key64Hi k')
+      (hash64 k' &&& mask) maxProbe.toNat (hash64 k' &&& mask)).toNat
+    rw [array_setIfInBounds_getElem! keysLo s i (key64Lo k') hi,
+        array_setIfInBounds_getElem! keysHi s i (key64Hi k') (hhi ▸ hi),
+        array_setIfInBounds_getElem! vals s i v (hv ▸ hi)]
+    rw [array_setIfInBounds_getElem! stamps s i epoch (hs ▸ hi)] at hst
+    by_cases his : i = s
+    · simp only [his, ↓reduceIte, key64Join_lo_hi]; exact hPnew _ _
+    · simp only [his, ↓reduceIte] at hst ⊢
+      exact hPold i hi hst
 
 theorem inv_bump_epoch {m : EpochMap64} {epoch : UInt32}
     (hwf : m.WellFormed) (hb : m.StampsBounded epoch) (hnoWrap : epoch ≠ maxEpoch32)
@@ -1109,19 +1236,19 @@ theorem inv_bump_epoch {m : EpochMap64} {epoch : UInt32}
   have hlt' : epoch.toNat < (epoch + (1 : UInt32)).toNat := hepEq ▸ hlt
   refine ⟨hwf, fun i hi => Nat.le_trans (hb i hi) (Nat.le_of_lt hlt'), ?_⟩
   intro i hi hst
-  have hle := hb i (hwf.2.2.2.2.1 ▸ hi)
+  have hle := hb i (hwf.2.2.2.2.2.1 ▸ hi)
   rw [hst] at hle
   omega
 
 theorem clearStamps_wellFormed {m : EpochMap64} (hwf : m.WellFormed) :
     m.clearStamps.WellFormed := by
-  rcases m with ⟨keys, vals, reqLim, caps, stamps, mask, maxProbe⟩
-  obtain ⟨hpos, hv, hr, hc, hs, hm⟩ := hwf
-  exact ⟨hpos, hv, hr, hc, by simpa [Ix.ConIx.EpochMap64.clearStamps, clearArray32_size] using hs, hm⟩
+  rcases m with ⟨keysLo, keysHi, vals, reqLim, caps, stamps, mask, maxProbe⟩
+  obtain ⟨hpos, hhi, hv, hr, hc, hs, hm⟩ := hwf
+  exact ⟨hpos, hhi, hv, hr, hc, by simpa [Ix.ConIx.EpochMap64.clearStamps, clearArray32_size] using hs, hm⟩
 
 theorem clearStamps_stampsBounded (m : EpochMap64) (epoch : UInt32) :
     m.clearStamps.StampsBounded epoch := by
-  rcases m with ⟨keys, vals, reqLim, caps, stamps, mask, maxProbe⟩
+  rcases m with ⟨keysLo, keysHi, vals, reqLim, caps, stamps, mask, maxProbe⟩
   intro i hi
   simp only [Ix.ConIx.EpochMap64.clearStamps, clearArray32_size] at hi ⊢
   rw [clearArray32_getElem! stamps hi]
@@ -1132,10 +1259,10 @@ theorem clearStamps_inv {m : EpochMap64} (hwf : m.WellFormed)
     (P' : UInt64 → UInt32 → UInt32 → UInt32 → Prop) :
     m.clearStamps.Inv P' epoch' := by
   refine ⟨clearStamps_wellFormed hwf, clearStamps_stampsBounded m epoch', ?_⟩
-  rcases m with ⟨keys, vals, reqLim, caps, stamps, mask, maxProbe⟩
+  rcases m with ⟨keysLo, keysHi, vals, reqLim, caps, stamps, mask, maxProbe⟩
   intro i hi hst
   simp only [Ix.ConIx.EpochMap64.clearStamps] at hst
-  rw [clearArray32_getElem! stamps (hwf.2.2.2.2.1 ▸ hi)] at hst
+  rw [clearArray32_getElem! stamps (hwf.2.2.2.2.2.1 ▸ hi)] at hst
   exact absurd hst.symm hep
 
 theorem getHit_after_bump_miss {m : EpochMap64} {epoch : UInt32}

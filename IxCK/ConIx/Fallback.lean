@@ -33,9 +33,9 @@ namespace Ix.ConIx
 open Ix.Kernel (Key Role Level Expr HExpr HConstantVal HConstInfo HRecRule HRecRuleFire
   HProjTable FinalHEnv CheckCache CacheBoolRes ReducibilityHint IndCaps Declaration
   Evidences CachedCheckState DualArena LiftCache UnliftCache KeyTrie Env
-  checkHDeclPairCached checkDeclNativeSeq hConstsResolveAtC annotateCached
-  inferCached ensureSortCached hAllLevelParamsDefined hCtorInduct? hSlotsNever
-  hRecRulesIsK projTableName utf8DecodeNatBytes)
+  checkHDeclPairCached checkHDeclPairCachedExpected checkDeclNativeSeq hConstsResolveAtC
+  annotateCached inferCached ensureSortCached hAllLevelParamsDefined hCtorInduct?
+  hSlotsNever hRecRulesIsK projTableName utf8DecodeNatBytes)
 
 local instance (priority := high) instBEqU8Fallback : BEq UInt8 := ⟨beqU8⟩
 local instance (priority := high) instBEqU32Fallback : BEq UInt32 := ⟨beqU32⟩
@@ -109,6 +109,53 @@ def arenaToHExpr (lvlFuel : Nat := 256) : Nat → ConIxArena → ExprId → HExp
       HExpr.mkProj (a.env.keyOfCid a0) (a.extra0At a1).toNat (arenaToHExpr lvlFuel fuel a (a.extra1At a1))
     else HExpr.mkSort .zero
 
+/-- Fail-closed `ConIxArena → Option (HExpr .anon)` decoder (returns `none` on fuel exhaustion,
+invalid tag, or `toLevel? = none`, closing silent `Sort 0`/`Level.zero` truncation!). -/
+def arenaToHExpr? (lvlFuel : Nat := 256) : Nat → ConIxArena → ExprId → Option (HExpr .anon)
+  | 0, _, _ => none
+  | fuel + 1, a, e =>
+    let t := a.exprTag e
+    let a0 := a.exprArg0 e
+    let a1 := a.exprArg1 e
+    if t == etagBVar then some (HExpr.mkBVar a0.toNat)
+    else if t == etagFVar then
+      match arenaToHExpr? lvlFuel fuel a a1 with
+      | some tyH => some (HExpr.mkFVar a0.toNat tyH)
+      | none => none
+    else if t == etagSort then
+      match a.toLevel? lvlFuel a0 with
+      | some l => some (HExpr.mkSort l)
+      | none => none
+    else if isConstTag t then
+      match a.toConstLevels? lvlFuel e with
+      | some ls => some (HExpr.mkConst (a.env.keyOfCid a0) ls)
+      | none => none
+    else if t == etagApp then
+      match arenaToHExpr? lvlFuel fuel a a0, arenaToHExpr? lvlFuel fuel a a1 with
+      | some fH, some xH => some (HExpr.mkApp fH xH)
+      | _, _ => none
+    else if t == etagLam then
+      match arenaToHExpr? lvlFuel fuel a a0, arenaToHExpr? lvlFuel fuel a a1 with
+      | some tyH, some bH => some (HExpr.mkLam tyH bH { pw := decodePwCode8 (a.exprPwCode e) })
+      | _, _ => none
+    else if t == etagForallE then
+      match arenaToHExpr? lvlFuel fuel a a0, arenaToHExpr? lvlFuel fuel a a1 with
+      | some tyH, some bH => some (HExpr.mkForallE tyH bH { pw := decodePwCode8 (a.exprPwCode e) })
+      | _, _ => none
+    else if t == etagLetE then
+      match arenaToHExpr? lvlFuel fuel a a0,
+            arenaToHExpr? lvlFuel fuel a (a.extra0At a1),
+            arenaToHExpr? lvlFuel fuel a (a.extra1At a1) with
+      | some tyH, some vH, some bH => some (HExpr.mkLetE tyH vH bH { nonDep := false })
+      | _, _, _ => none
+    else if isNatTag t then some (HExpr.mkLit (.natVal (a.exprNatVal e)))
+    else if t == etagStrLit then some (HExpr.mkLit (.strVal (arenaStrLitToString a e)))
+    else if t == etagProj then
+      match arenaToHExpr? lvlFuel fuel a (a.extra1At a1) with
+      | some sH => some (HExpr.mkProj (a.env.keyOfCid a0) (a.extra0At a1).toNat sH)
+      | none => none
+    else none
+
 def mkLvlParamListLoop : Nat → Nat → List Nat → List Nat
   | 0, _, acc => acc.reverse
   | rem + 1, i, acc => mkLvlParamListLoop rem (i + 1) (i :: acc)
@@ -123,10 +170,10 @@ def decodeHintKind (hk aux0 : UInt32) : ReducibilityHint :=
   else .opaque
 
 def decodeRecRulesLoop (a : ConIxArena) (start count : Nat) :
-    Nat → Nat → List (HRecRule .anon) → List (HRecRule .anon)
-  | 0, _, acc => acc.reverse
+    Nat → Nat → List (HRecRule .anon) → Option (List (HRecRule .anon))
+  | 0, _, acc => some acc.reverse
   | rem + 1, i, acc =>
-    if Nat.ble count i then acc.reverse
+    if Nat.ble count i then some acc.reverse
     else
       let rr := a.env.recRules
       let idx := start + i
@@ -137,38 +184,45 @@ def decodeRecRulesLoop (a : ConIxArena) (start count : Nat) :
       let fl := rr.flags.getD idx 0
       let fire : HRecRuleFire .anon :=
         if (fl &&& rflagInert) != (0 : UInt32) then .inert else .plain
-      let rhsH := arenaToHExpr 256 4096 a rhsId
-      let rl : HRecRule .anon :=
-        { ctor        := a.env.keyOfCid ctorCid
-          nfields     := nfields
-          ctorParams  := ctorParams
-          fire        := fire
-          rhs         := rhsH
-          k           := (fl &&& rflagIsK) != (0 : UInt32)
-          eta         := (fl &&& rflagIsEta) != (0 : UInt32)
-          paramsBlind := (fl &&& rflagParamsBlind) != (0 : UInt32) }
-      decodeRecRulesLoop a start count rem (i + 1) (rl :: acc)
+      match arenaToHExpr? 256 4096 a rhsId with
+      | none => none
+      | some rhsH =>
+        let rl : HRecRule .anon :=
+          { ctor        := a.env.keyOfCid ctorCid
+            nfields     := nfields
+            ctorParams  := ctorParams
+            fire        := fire
+            rhs         := rhsH
+            k           := (fl &&& rflagIsK) != (0 : UInt32)
+            eta         := (fl &&& rflagIsEta) != (0 : UInt32)
+            paramsBlind := (fl &&& rflagParamsBlind) != (0 : UInt32) }
+        decodeRecRulesLoop a start count rem (i + 1) (rl :: acc)
 
 def decodeProjBodiesLoop (a : ConIxArena) (bStart nFields : Nat) :
-    Nat → Nat → Array (HExpr .anon) → Array (HExpr .anon)
-  | 0, _, acc => acc
+    Nat → Nat → Array (HExpr .anon) → Option (Array (HExpr .anon))
+  | 0, _, acc => some acc
   | rem + 1, i, acc =>
-    if Nat.ble nFields i then acc
+    if Nat.ble nFields i then some acc
     else
       let bid := a.env.projTbls.bodies.getD (bStart + i) nullHandle
-      decodeProjBodiesLoop a bStart nFields rem (i + 1) (acc.push (arenaToHExpr 256 4096 a bid))
+      match arenaToHExpr? 256 4096 a bid with
+      | none => none
+      | some bH => decodeProjBodiesLoop a bStart nFields rem (i + 1) (acc.push bH)
 
 def decodeProjGuardsLoop (a : ConIxArena) (gStart nFields : Nat) :
-    Nat → Nat → List Level → List Level
-  | 0, _, acc => acc.reverse
+    Nat → Nat → List Level → Option (List Level)
+  | 0, _, acc => some acc.reverse
   | rem + 1, i, acc =>
-    if Nat.ble nFields i then acc.reverse
+    if Nat.ble nFields i then some acc.reverse
     else
       let gid := a.env.projTbls.guards.getD (gStart + i) 0
-      decodeProjGuardsLoop a gStart nFields rem (i + 1) (a.toLevel 256 gid :: acc)
+      match a.toLevel? 256 gid with
+      | none => none
+      | some gL => decodeProjGuardsLoop a gStart nFields rem (i + 1) (gL :: acc)
 
 /-- Translate a single `ConstSoA[cid]` entry into `Ix.Kernel.HConstInfo .anon` plus
-an optional `HProjTable .anon` (when `cid` is an inductive structure with `projTableIdx ≠ 0`). -/
+an optional `HProjTable .anon` (when `cid` is an inductive structure with `projTableIdx ≠ 0`).
+Fail-closed (`none`) if any level or expression exceeds decoder fuel! -/
 def constToHConstInfo (a : ConIxArena) (cid : ConstId) :
     Option (HConstInfo .anon × Option (HProjTable .anon)) :=
   let cs := a.env.consts
@@ -180,67 +234,79 @@ def constToHConstInfo (a : ConIxArena) (cid : ConstId) :
     else
       let key := a.env.keyOfCid cid
       let lps := mkLvlParamList (cmetaNumLvls m0).toNat
-      let tyH := arenaToHExpr 256 4096 a (cs.typeIdAt cid)
-      let cvH : HConstantVal .anon := ⟨key, lps, tyH⟩
-      if kind == ckindAxiom || kind == ckindOpaque then
-        -- Opaque constants NEVER unfold (stored as `axiomInfo`, matching `IxCK.Kernel.Env`!)
-        some (.axiomInfo cvH, none)
-      else if kind == ckindDefn then
-        let valId := cs.valAt cid
-        let valH := if valId == nullHandle then HExpr.mkBVar 0 else arenaToHExpr 256 4096 a valId
-        let hint := decodeHintKind (cmetaHintKind m0) (cs.aux0At cid)
-        some (.defnInfo cvH valH hint, none)
-      else if kind == ckindThm then
-        -- Theorems NEVER unfold (`valOrOff = 0` in `PhaseA`!)
-        some (.thmInfo cvH (HExpr.mkBVar 0), none)
-      else if kind == ckindCtor then
-        let a0 := cs.aux0At cid
-        let nP := (hi16 a0).toNat
-        let nF := (lo16 a0).toNat
-        let indOpt := hCtorInduct? tyH
-        some (.ctorInfo cvH nP nF indOpt (hSlotsNever tyH (nP + nF)), none)
-      else if kind == ckindRec then
-        let a0 := cs.aux0At cid
-        let a1 := cs.aux1At cid
-        let mI := (hi16 a0).toNat
-        let rP := (lo16 a0).toNat
-        let rStart := recRulesStart a1
-        let rCnt := recRulesCount a1
-        let rules := decodeRecRulesLoop a rStart rCnt rCnt 0 []
-        some (.recInfo cvH mI rP rules (hRecRulesIsK rules), none)
-      else if kind == ckindInd then
-        let capsBits := cs.aux0At cid
-        let ptIdx := (cs.aux1At cid).toNat
-        let pt := a.env.projTbls
-        let projOpt : Option (HProjTable .anon) :=
-          if !Nat.beq ptIdx 0 && Nat.blt ptIdx pt.structCid.size then
-            let cCid := pt.ctorCid.getD ptIdx 0
-            let nL := (pt.numLvls.getD ptIdx 0).toNat
-            let nP := (pt.numParams.getD ptIdx 0).toNat
-            let nF := (pt.numFields.getD ptIdx 0).toNat
-            let sSort := a.toLevel 256 (pt.structSort.getD ptIdx 0)
-            let bStart := (pt.bodyStart.getD ptIdx 0).toNat
-            let gStart := (pt.guardStart.getD ptIdx 0).toNat
-            let bodies := decodeProjBodiesLoop a bStart nF nF 0 (Array.emptyWithCapacity nF)
-            let guards := decodeProjGuardsLoop a gStart nF nF 0 []
-            some ⟨key, mkLvlParamList nL, nP, a.env.keyOfCid cCid, nF, sSort, bodies, guards, 0⟩
-          else none
-        let indCaps : IndCaps .anon :=
-          match projOpt with
-          | some tbl =>
-            { eta       := (capsBits &&& indCapEta) != (0 : UInt32)
-              etaCtor   := some tbl.ctor
-              etaParams := tbl.numParams
-              etaFields := tbl.numFields
-              unitlike  := (capsBits &&& indCapUnitLike) != (0 : UInt32)
-              unitParams := tbl.numParams
-              ruleK     := (capsBits &&& indCapRuleK) != (0 : UInt32) }
-          | none =>
-            { eta       := (capsBits &&& indCapEta) != (0 : UInt32)
-              unitlike  := (capsBits &&& indCapUnitLike) != (0 : UInt32)
-              ruleK     := (capsBits &&& indCapRuleK) != (0 : UInt32) }
-        some (.indInfo cvH indCaps, projOpt)
-      else none
+      match arenaToHExpr? 256 4096 a (cs.typeIdAt cid) with
+      | none => none
+      | some tyH =>
+        let cvH : HConstantVal .anon := ⟨key, lps, tyH⟩
+        if kind == ckindAxiom || kind == ckindOpaque then
+          -- Opaque constants NEVER unfold (stored as `axiomInfo`, matching `IxCK.Kernel.Env`!)
+          some (.axiomInfo cvH, none)
+        else if kind == ckindDefn then
+          let valId := cs.valAt cid
+          let valOpt : Option (HExpr .anon) :=
+            if valId == nullHandle then some (HExpr.mkBVar 0) else arenaToHExpr? 256 4096 a valId
+          match valOpt with
+          | none => none
+          | some valH =>
+            let hint := decodeHintKind (cmetaHintKind m0) (cs.aux0At cid)
+            some (.defnInfo cvH valH hint, none)
+        else if kind == ckindThm then
+          -- Theorems NEVER unfold (`valOrOff = 0` in `PhaseA`!)
+          some (.thmInfo cvH (HExpr.mkBVar 0), none)
+        else if kind == ckindCtor then
+          let a0 := cs.aux0At cid
+          let nP := (hi16 a0).toNat
+          let nF := (lo16 a0).toNat
+          let indOpt := hCtorInduct? tyH
+          some (.ctorInfo cvH nP nF indOpt (hSlotsNever tyH (nP + nF)), none)
+        else if kind == ckindRec then
+          let a0 := cs.aux0At cid
+          let a1 := cs.aux1At cid
+          let mI := (hi16 a0).toNat
+          let rP := (lo16 a0).toNat
+          let rStart := recRulesStart a1
+          let rCnt := recRulesCount a1
+          match decodeRecRulesLoop a rStart rCnt rCnt 0 [] with
+          | none => none
+          | some rules => some (.recInfo cvH mI rP rules (hRecRulesIsK rules), none)
+        else if kind == ckindInd then
+          let capsBits := cs.aux0At cid
+          let ptIdx := (cs.aux1At cid).toNat
+          let pt := a.env.projTbls
+          let projRes : Option (Option (HProjTable .anon)) :=
+            if !Nat.beq ptIdx 0 && Nat.blt ptIdx pt.structCid.size then
+              let cCid := pt.ctorCid.getD ptIdx 0
+              let nL := (pt.numLvls.getD ptIdx 0).toNat
+              let nP := (pt.numParams.getD ptIdx 0).toNat
+              let nF := (pt.numFields.getD ptIdx 0).toNat
+              let bStart := (pt.bodyStart.getD ptIdx 0).toNat
+              let gStart := (pt.guardStart.getD ptIdx 0).toNat
+              match a.toLevel? 256 (pt.structSort.getD ptIdx 0),
+                    decodeProjBodiesLoop a bStart nF nF 0 (Array.emptyWithCapacity nF),
+                    decodeProjGuardsLoop a gStart nF nF 0 [] with
+              | some sSort, some bodies, some guards =>
+                some (some ⟨key, mkLvlParamList nL, nP, a.env.keyOfCid cCid, nF, sSort, bodies, guards, 0⟩)
+              | _, _, _ => none
+            else some none
+          match projRes with
+          | none => none
+          | some projOpt =>
+            let indCaps : IndCaps .anon :=
+              match projOpt with
+              | some tbl =>
+                { eta       := (capsBits &&& indCapEta) != (0 : UInt32)
+                  etaCtor   := some tbl.ctor
+                  etaParams := tbl.numParams
+                  etaFields := tbl.numFields
+                  unitlike  := (capsBits &&& indCapUnitLike) != (0 : UInt32)
+                  unitParams := tbl.numParams
+                  ruleK     := (capsBits &&& indCapRuleK) != (0 : UInt32) }
+              | none =>
+                { eta       := (capsBits &&& indCapEta) != (0 : UInt32)
+                  unitlike  := (capsBits &&& indCapUnitLike) != (0 : UInt32)
+                  ruleK     := (capsBits &&& indCapRuleK) != (0 : UInt32) }
+            some (.indInfo cvH indCaps, projOpt)
+        else none
 
 def projectConstsLoop (a : ConIxArena) (upToLimit : UInt32) :
     Nat → Nat → FinalHEnv .anon → FinalHEnv .anon
@@ -315,39 +381,44 @@ def checkTypeOnlyHExprNative (ctx : FinalHEnv .anon) (cache : CheckCache .anon)
             | .ok _ c4 => (fallbackAccept, c4)
 
 /-- Run verified `Ix.Kernel.checkHDeclPairCached` on a `(tyId, valId)` pair translated
-from `ConIxArena` via `arenaToHExpr`! -/
+from `ConIxArena` via fail-closed `arenaToHExpr?` (`none` → `fallbackReject`)! -/
 def checkValPairNativeFallback (ctx : FinalHEnv .anon) (cache : CheckCache .anon)
     (a : ConIxArena) (declLimit numLvls : Nat) (isThm : Bool) (tyId valId : ExprId)
     (fuel : Nat := 100000) : UInt32 × CheckCache .anon :=
   if !isValidHandle32 tyId || !isValidHandle32 valId then
     (fallbackReject, cache)
   else
-    let tyH := arenaToHExpr 256 4096 a tyId
-    let valH := arenaToHExpr 256 4096 a valId
-    checkValPairHExprNative ctx cache declLimit numLvls isThm tyH valH fuel
+    match arenaToHExpr? 256 4096 a tyId, arenaToHExpr? 256 4096 a valId with
+    | some tyH, some valH =>
+      checkValPairHExprNative ctx cache declLimit numLvls isThm tyH valH fuel
+    | _, _ => (fallbackReject, cache)
 
-/-- Run verified `IxCK.Native` type-only check (for axioms / inductive type formers / quotients). -/
+/-- Run verified `IxCK.Native` type-only check (for axioms / inductive type formers / quotients),
+fail-closed on `arenaToHExpr? = none`! -/
 def checkTypeOnlyNativeFallback (ctx : FinalHEnv .anon) (cache : CheckCache .anon)
     (a : ConIxArena) (declLimit numLvls : Nat) (tyId : ExprId)
     (fuel : Nat := 100000) : UInt32 × CheckCache .anon :=
   if !isValidHandle32 tyId then (fallbackReject, cache)
   else
-    let tyH := arenaToHExpr 256 4096 a tyId
-    checkTypeOnlyHExprNative ctx cache declLimit numLvls tyH fuel
+    match arenaToHExpr? 256 4096 a tyId with
+    | some tyH => checkTypeOnlyHExprNative ctx cache declLimit numLvls tyH fuel
+    | none => (fallbackReject, cache)
 
 /-- Pass-4 `P1-3` defense-in-depth: verify every `ltagParam` index inside level `u` is strictly
 `< numLvls` (matching `Ix.Kernel.Level.allParamsDefined`). -/
 def arenaLvlParamsBounded (a : ConIxArena) (numLvls : UInt32) : Nat → LevelId → Bool
   | 0, _ => false
   | fuel + 1, u =>
-    let t := a.lvlTag u
-    if t == ltagZero then true
-    else if t == ltagSucc then arenaLvlParamsBounded a numLvls fuel (a.lvlArg0 u)
-    else if t == ltagMax || t == ltagIMax then
-      arenaLvlParamsBounded a numLvls fuel (a.lvlArg0 u) &&
-      arenaLvlParamsBounded a numLvls fuel (a.lvlArg1 u)
-    else if t == ltagParam then u32Lt (a.lvlArg0 u) numLvls
-    else false
+    if !a.lvlHasParam u then true
+    else
+      let t := a.lvlTag u
+      if t == ltagZero then true
+      else if t == ltagSucc then arenaLvlParamsBounded a numLvls fuel (a.lvlArg0 u)
+      else if t == ltagMax || t == ltagIMax then
+        arenaLvlParamsBounded a numLvls fuel (a.lvlArg0 u) &&
+        arenaLvlParamsBounded a numLvls fuel (a.lvlArg1 u)
+      else if t == ltagParam then u32Lt (a.lvlArg0 u) numLvls
+      else false
 
 def arenaConstLvlsBoundedLoop (a : ConIxArena) (numLvls : UInt32) (e : ExprId) (ln : Nat) :
     Nat → Nat → Bool
@@ -364,24 +435,36 @@ universe parameter even if an external caller bypassed ingress bounds checks! -/
 def arenaExprLvlsBounded (a : ConIxArena) (numLvls : UInt32) : Nat → ExprId → Bool
   | 0, _ => false
   | fuel + 1, e =>
-    let t := a.exprTag e
-    let a0 := a.exprArg0 e
-    let a1 := a.exprArg1 e
-    if t == etagBVar || isNatTag t || t == etagStrLit then true
-    else if t == etagFVar then arenaExprLvlsBounded a numLvls fuel a1
-    else if t == etagSort then arenaLvlParamsBounded a numLvls 256 a0
-    else if isConstTag t then
-      let ln := a.exprConstLvlCount e
-      arenaConstLvlsBoundedLoop a numLvls e ln ln 0
-    else if t == etagApp || t == etagLam || t == etagForallE then
-      arenaExprLvlsBounded a numLvls fuel a0 && arenaExprLvlsBounded a numLvls fuel a1
-    else if t == etagLetE then
-      arenaExprLvlsBounded a numLvls fuel a0 &&
-      arenaExprLvlsBounded a numLvls fuel (a.extra0At a1) &&
-      arenaExprLvlsBounded a numLvls fuel (a.extra1At a1)
-    else if t == etagProj then
-      arenaExprLvlsBounded a numLvls fuel (a.extra1At a1)
-    else false
+    if !a.exprHasLP e then true
+    else
+      let t := a.exprTag e
+      let a0 := a.exprArg0 e
+      let a1 := a.exprArg1 e
+      if t == etagBVar || isNatTag t || t == etagStrLit then true
+      else if t == etagFVar then arenaExprLvlsBounded a numLvls fuel a1
+      else if t == etagSort then arenaLvlParamsBounded a numLvls 256 a0
+      else if isConstTag t then
+        let ln := a.exprConstLvlCount e
+        arenaConstLvlsBoundedLoop a numLvls e ln ln 0
+      else if t == etagApp then
+        arenaExprLvlsBounded a numLvls fuel a0 && arenaExprLvlsBounded a numLvls fuel a1
+      else if t == etagLam || t == etagForallE then
+        let pw := a.exprPwCode e
+        let pwOk :=
+          if pw == pwCodeNever || pw == pwCodeAlways then true
+          else if !pwCodeValid pw then false
+          else if u32Lt pw pwCodeTwoBase then u32Lt (pw - pwCodeOneBase) numLvls
+          else
+            let (p, q) := decodePair16 (pw - pwCodeTwoBase)
+            u32Lt p numLvls && u32Lt q numLvls
+        pwOk && arenaExprLvlsBounded a numLvls fuel a0 && arenaExprLvlsBounded a numLvls fuel a1
+      else if t == etagLetE then
+        arenaExprLvlsBounded a numLvls fuel a0 &&
+        arenaExprLvlsBounded a numLvls fuel (a.extra0At a1) &&
+        arenaExprLvlsBounded a numLvls fuel (a.extra1At a1)
+      else if t == etagProj then
+        arenaExprLvlsBounded a numLvls fuel (a.extra1At a1)
+      else false
 
 /-- **Accept-Only Fast-Path + Verified `IxCK.Native` Per-Decl Fallback Bridge:**
 1. Attempts `ConIx-KHM` fast path (`checkValTaskFast` / `checkTypeFast`) unless `forceFallback`
@@ -447,6 +530,61 @@ def checkTaskFastWithNativeCtx (w : ConIxWorker) (nativeCache : CheckCache .anon
         checkValPairHExprNative ctx nativeCache declLimit.toNat numLvls isThm tyH valH nativeFuel
       else
         checkTypeOnlyHExprNative ctx nativeCache declLimit.toNat numLvls tyH nativeFuel
+    ⟨v, true, w1, nc1⟩
+
+/-- **O(1)-Setup Direct `FinalHEnv` + Lazy-Scratch Fallback Bridge (`.ixe` v6):**
+Attempts `ConIx-KHM` fast path first on `(tyId, valId)` (when handles are valid,
+`arenaExprLvlsBounded` holds, and `!forceFallback`); on `0 = FALLBACK`, runs verified
+`IxCK.Kernel.Checker.Native` (`checkHDeclPairCachedExpected`) directly against the Phase-A
+`baseCtx : FinalHEnv .anon` (with step-exact `capsSnap` flags) and Phase-A annotated `expTyH`
+(and `expValH` for `.defn`, or fail-closed `arenaToHExpr? 256 4096 w1.arena valId` for `.thm`/`.opaq`)! -/
+def checkValPairIxeNativeCtx (ctx : FinalHEnv .anon) (cache : CheckCache .anon)
+    (a : ConIxArena) (declLimit numLvls : Nat) (isThm isDefn : Bool) (valId : ExprId)
+    (expTyH expValH : HExpr .anon) (fuel : Nat := 100000) : UInt32 × CheckCache .anon :=
+  let lps := mkLvlParamList numLvls
+  if isDefn then
+    match checkHDeclPairCachedExpected fuel true true true true false true
+        ctx declLimit lps expTyH expValH expTyH expValH cache with
+    | .ok true c1  => (fallbackAccept, c1)
+    | .ok false c1 => (fallbackReject, c1)
+    | .err         => (fallbackReject, cache)
+  else if !isValidHandle32 valId then
+    (fallbackReject, cache)
+  else
+    match arenaToHExpr? 256 4096 a valId with
+    | none => (fallbackReject, cache)
+    | some valH =>
+      match checkHDeclPairCachedExpected fuel true false true true isThm false
+          ctx declLimit lps expTyH valH expTyH valH cache with
+      | .ok true c1  => (fallbackAccept, c1)
+      | .ok false c1 => (fallbackReject, c1)
+      | .err         => (fallbackReject, cache)
+
+def checkTaskFastWithIxeNativeCtx (w : ConIxWorker) (nativeCache : CheckCache .anon)
+    (baseCtx : FinalHEnv .anon) (declLimit capsSnap : UInt32) (numLvls : Nat)
+    (isThm isDefn : Bool) (tyId valId : ExprId) (expTyH expValH : HExpr .anon)
+    (fastFuel : Nat := 1024) (nativeFuel : Nat := 100000)
+    (forceFallback : Bool := false) : FallbackCheckRes :=
+  let nl32 := UInt32.ofNat numLvls
+  let canFast := !forceFallback && !w.arena.needsReset && !w.fvars.needsReset &&
+    isValidHandle32 tyId && isValidHandle32 valId &&
+    arenaExprLvlsBounded w.arena nl32 4096 tyId &&
+    arenaExprLvlsBounded w.arena nl32 4096 valId
+  let (w1, fastVerdict) :=
+    if !canFast then (w, fallbackVerdict32)
+    else checkValTaskFast w declLimit capsSnap isThm tyId valId fastFuel
+  if fastVerdict == acceptVerdict32 then
+    ⟨fallbackAccept, false, w1, nativeCache⟩
+  else
+    let ctx : FinalHEnv .anon :=
+      { baseCtx with
+        hasNat   := capsHasNat capsSnap
+        hasStr   := capsHasStr capsSnap
+        hasPUnit := capsHasPUnit capsSnap
+        natOps   := (capsSnap &&& capBitNatOps) != (0 : UInt32) }
+    let (v, nc1) :=
+      checkValPairIxeNativeCtx ctx nativeCache w1.arena declLimit.toNat numLvls isThm isDefn
+        valId expTyH expValH nativeFuel
     ⟨v, true, w1, nc1⟩
 
 /-- Full sequential `Declaration .anon` fallback via `Ix.Kernel.checkDeclNativeSeq`

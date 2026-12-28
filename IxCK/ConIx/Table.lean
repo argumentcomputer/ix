@@ -430,9 +430,24 @@ def probeGetLoop (keys vals reqLim caps stamps : Array UInt32)
 @[inline] def getRaw (m : EpochMap32) (k epoch taskLimit taskCaps : UInt32) : UInt32 :=
   (m.getHit k epoch taskLimit taskCaps).val
 
-/-- Simple epoch-only lookup (ignores `reqLim`/`caps`, for intra-session maps). -/
+def probeSessionGetLoop (keys vals stamps : Array UInt32)
+    (mask epoch k : UInt32) : Nat → UInt32 → UInt32
+  | 0, _ => notFound32
+  | fuel + 1, idx =>
+    let i := idx.toNat
+    let st := (stamps.getD i (0 : UInt32)) ||| (0 : UInt32)
+    if st != epoch then notFound32
+    else if ((keys.getD i (0 : UInt32)) ||| (0 : UInt32)) == k then
+      (vals.getD i notFound32) ||| (0 : UInt32)
+    else
+      probeSessionGetLoop keys vals stamps mask epoch k fuel ((idx + (1 : UInt32)) &&& mask)
+
+/-- Simple zero-allocation epoch-only lookup (ignores `reqLim`/`caps`, for intra-session maps). -/
 @[inline] def getSessionRaw (m : EpochMap32) (k epoch : UInt32) : UInt32 :=
-  (m.getHit k epoch notFound32 (0xFFFFFFFF : UInt32)).val
+  if epoch == (0 : UInt32) || Nat.beq m.keys.size 0 then notFound32
+  else
+    let idx := hash32 k &&& m.mask
+    probeSessionGetLoop m.keys m.vals m.stamps m.mask epoch k m.maxProbe.toNat idx
 
 def probeFindSlotLoop (keys stamps : Array UInt32) (mask epoch k homeIdx : UInt32) :
     Nat → UInt32 → UInt32
@@ -502,10 +517,17 @@ end EpochMap32
 
 /-! ## `EpochMap64`: fixed-capacity power-of-2 epoch-stamped `UInt64 → UInt32` table -/
 
-/-- Fixed-capacity power-of-2 open-addressed `UInt64 → UInt32` table with `UInt32`
-epoch stamps, `reqLim`, and `caps` (keys `< 2^63` for `--nat-cells`). -/
+@[inline] def key64Lo (k : UInt64) : UInt32 := k.toUInt32
+@[inline] def key64Hi (k : UInt64) : UInt32 := (k >>> (32 : UInt64)).toUInt32
+@[inline] def key64Join (lo hi : UInt32) : UInt64 :=
+  lo.toUInt64 ||| (hi.toUInt64 <<< (32 : UInt64))
+
+/-- Fixed-capacity power-of-2 open-addressed `UInt64 → UInt32` table backed by unboxed
+`(keysLo, keysHi : Array UInt32)` (`.packed .w32` in `IxCC`, zero `UInt64` heap-boxing
+in Lean 4 C!) with `UInt32` epoch stamps, `reqLim`, and `caps` (keys `< 2^63`). -/
 structure EpochMap64 where
-  keys     : Array UInt64
+  keysLo   : Array UInt32
+  keysHi   : Array UInt32
   vals     : Array UInt32
   reqLim   : Array UInt32
   caps     : Array UInt32
@@ -521,7 +543,8 @@ def empty (cap : Nat := 1024) (maxProbe : Nat := 8) : EpochMap64 :=
   let c := roundUpPow2 cap 8 4194304
   let mp := natMin c (if Nat.blt maxProbe 1 then 1 else maxProbe)
   let c32 := UInt32.ofNat c
-  { keys     := mkFill64 c (0 : UInt64)
+  { keysLo   := mkFill32 c (0 : UInt32)
+    keysHi   := mkFill32 c (0 : UInt32)
     vals     := mkFill32 c notFound32
     reqLim   := mkFill32 c (0 : UInt32)
     caps     := mkFill32 c (0 : UInt32)
@@ -529,71 +552,93 @@ def empty (cap : Nat := 1024) (maxProbe : Nat := 8) : EpochMap64 :=
     mask     := c32 - (1 : UInt32)
     maxProbe := UInt32.ofNat mp }
 
-@[inline] def capacity (m : EpochMap64) : Nat := m.keys.size
+@[inline] def capacity (m : EpochMap64) : Nat := m.keysLo.size
 
-def probeGetLoop (keys : Array UInt64) (vals reqLim caps stamps : Array UInt32)
-    (mask epoch taskLimit taskCaps : UInt32) (k : UInt64) :
+def probeGetLoop (keysLo keysHi vals reqLim caps stamps : Array UInt32)
+    (mask epoch taskLimit taskCaps kLo kHi : UInt32) :
     Nat → UInt32 → EpochHit32
   | 0, _ => EpochHit32.miss
   | fuel + 1, idx =>
     let i := idx.toNat
     let st := (stamps.getD i (0 : UInt32)) ||| (0 : UInt32)
     if st != epoch then EpochHit32.miss
-    else
-      let cur := (keys.getD i (0 : UInt64)) ||| (0 : UInt64)
-      if cur == k then
-        let rl := (reqLim.getD i (0 : UInt32)) ||| (0 : UInt32)
-        let cp := (caps.getD i (0 : UInt32)) ||| (0 : UInt32)
-        if u32Le rl taskLimit && capsCompatible cp taskCaps then
-          ⟨(vals.getD i notFound32) ||| (0 : UInt32), rl⟩
-        else
-          EpochHit32.miss
+    else if ((keysLo.getD i (0 : UInt32)) ||| (0 : UInt32)) == kLo &&
+            ((keysHi.getD i (0 : UInt32)) ||| (0 : UInt32)) == kHi then
+      let rl := (reqLim.getD i (0 : UInt32)) ||| (0 : UInt32)
+      let cp := (caps.getD i (0 : UInt32)) ||| (0 : UInt32)
+      if u32Le rl taskLimit && capsCompatible cp taskCaps then
+        ⟨(vals.getD i notFound32) ||| (0 : UInt32), rl⟩
       else
-        probeGetLoop keys vals reqLim caps stamps mask epoch taskLimit taskCaps k
-          fuel ((idx + (1 : UInt32)) &&& mask)
+        EpochHit32.miss
+    else
+      probeGetLoop keysLo keysHi vals reqLim caps stamps mask epoch taskLimit taskCaps kLo kHi
+        fuel ((idx + (1 : UInt32)) &&& mask)
 
 /-- Lookup `k` at `(epoch, taskLimit, taskCaps)`, returning `(val, entryReqLim)` or `miss`. -/
 @[inline] def getHit (m : EpochMap64) (k : UInt64) (epoch taskLimit taskCaps : UInt32) : EpochHit32 :=
-  if epoch == (0 : UInt32) || Nat.beq m.keys.size 0 then EpochHit32.miss
+  if epoch == (0 : UInt32) || Nat.beq m.keysLo.size 0 then EpochHit32.miss
   else
     let k := k &&& keyMask63
     let idx := hash64 k &&& m.mask
-    probeGetLoop m.keys m.vals m.reqLim m.caps m.stamps m.mask epoch taskLimit taskCaps k
-      m.maxProbe.toNat idx
+    probeGetLoop m.keysLo m.keysHi m.vals m.reqLim m.caps m.stamps m.mask epoch taskLimit taskCaps
+      (key64Lo k) (key64Hi k) m.maxProbe.toNat idx
 
 /-- Lookup `k` returning raw `UInt32` (`notFound32` on miss). -/
 @[inline] def getRaw (m : EpochMap64) (k : UInt64) (epoch taskLimit taskCaps : UInt32) : UInt32 :=
   (m.getHit k epoch taskLimit taskCaps).val
 
-/-- Intra-session epoch-only lookup (for `locHc` and `scopedFVarC`). -/
-@[inline] def getSessionRaw (m : EpochMap64) (k : UInt64) (epoch : UInt32) : UInt32 :=
-  (m.getHit k epoch notFound32 (0xFFFFFFFF : UInt32)).val
+def probeSessionGetLoop (keysLo keysHi vals stamps : Array UInt32)
+    (mask epoch kLo kHi : UInt32) : Nat → UInt32 → UInt32
+  | 0, _ => notFound32
+  | fuel + 1, idx =>
+    let i := idx.toNat
+    let st := (stamps.getD i (0 : UInt32)) ||| (0 : UInt32)
+    if st != epoch then notFound32
+    else if ((keysLo.getD i (0 : UInt32)) ||| (0 : UInt32)) == kLo &&
+            ((keysHi.getD i (0 : UInt32)) ||| (0 : UInt32)) == kHi then
+      (vals.getD i notFound32) ||| (0 : UInt32)
+    else
+      probeSessionGetLoop keysLo keysHi vals stamps mask epoch kLo kHi fuel ((idx + (1 : UInt32)) &&& mask)
 
-def probeFindSlotLoop (keys : Array UInt64) (stamps : Array UInt32)
-    (mask epoch : UInt32) (k : UInt64) (homeIdx : UInt32) :
+/-- Zero-allocation intra-session epoch-only lookup (touches ONLY `stamps`/`keysLo`/`keysHi`/`vals`,
+zero `EpochHit32` boxing, zero `reqLim`/`caps` reads — used by `hc`, `substMemo`, `instC`, `defeqFailC`). -/
+@[inline] def getSessionRaw (m : EpochMap64) (k : UInt64) (epoch : UInt32) : UInt32 :=
+  if epoch == (0 : UInt32) || Nat.beq m.keysLo.size 0 then notFound32
+  else
+    let k := k &&& keyMask63
+    let idx := hash64 k &&& m.mask
+    probeSessionGetLoop m.keysLo m.keysHi m.vals m.stamps m.mask epoch
+      (key64Lo k) (key64Hi k) m.maxProbe.toNat idx
+
+def probeFindSlotLoop (keysLo keysHi stamps : Array UInt32)
+    (mask epoch kLo kHi homeIdx : UInt32) :
     Nat → UInt32 → UInt32
   | 0, _ => homeIdx
   | fuel + 1, idx =>
     let i := idx.toNat
     let st := (stamps.getD i (0 : UInt32)) ||| (0 : UInt32)
     if st != epoch then idx
-    else if ((keys.getD i (0 : UInt64)) ||| (0 : UInt64)) == k then idx
-    else probeFindSlotLoop keys stamps mask epoch k homeIdx fuel ((idx + (1 : UInt32)) &&& mask)
+    else if ((keysLo.getD i (0 : UInt32)) ||| (0 : UInt32)) == kLo &&
+            ((keysHi.getD i (0 : UInt32)) ||| (0 : UInt32)) == kHi then idx
+    else probeFindSlotLoop keysLo keysHi stamps mask epoch kLo kHi homeIdx fuel ((idx + (1 : UInt32)) &&& mask)
 
 /-- Insert or overwrite `(k ↦ (v, rLim, cSnap))` in-place for `epoch` (`k` masked `< 2^63`). -/
 def insert (m : EpochMap64) (k : UInt64) (v rLim cSnap epoch : UInt32) : EpochMap64 :=
-  if epoch == (0 : UInt32) || Nat.beq m.keys.size 0 then m
+  if epoch == (0 : UInt32) || Nat.beq m.keysLo.size 0 then m
   else
     let k := k &&& keyMask63
+    let kLo := key64Lo k
+    let kHi := key64Hi k
     let v := v ||| (0 : UInt32)
     let rLim := rLim ||| (0 : UInt32)
     let cSnap := cSnap ||| (0 : UInt32)
     let epoch := epoch ||| (0 : UInt32)
-    let ⟨keys, vals, reqLim, caps, stamps, mask, maxProbe⟩ := m
+    let ⟨keysLo, keysHi, vals, reqLim, caps, stamps, mask, maxProbe⟩ := m
     let homeIdx := hash64 k &&& mask
-    let slotIdx := probeFindSlotLoop keys stamps mask epoch k homeIdx maxProbe.toNat homeIdx
+    let slotIdx := probeFindSlotLoop keysLo keysHi stamps mask epoch kLo kHi homeIdx maxProbe.toNat homeIdx
     let s := slotIdx.toNat
-    { keys     := keys.setIfInBounds s k
+    { keysLo   := keysLo.setIfInBounds s kLo
+      keysHi   := keysHi.setIfInBounds s kHi
       vals     := vals.setIfInBounds s v
       reqLim   := reqLim.setIfInBounds s rLim
       caps     := caps.setIfInBounds s cSnap
@@ -601,24 +646,43 @@ def insert (m : EpochMap64) (k : UInt64) (v rLim cSnap epoch : UInt32) : EpochMa
       mask
       maxProbe }
 
-/-- Intra-session insert (`reqLim = 0`, `caps = 0`). -/
-@[inline] def insertSession (m : EpochMap64) (k : UInt64) (v epoch : UInt32) : EpochMap64 :=
-  m.insert k v (0 : UInt32) (0 : UInt32) epoch
+/-- Fast intra-session insert (touches ONLY unboxed `keysLo`/`keysHi`/`vals`/`stamps` — zero malloc!). -/
+def insertSession (m : EpochMap64) (k : UInt64) (v epoch : UInt32) : EpochMap64 :=
+  if epoch == (0 : UInt32) || Nat.beq m.keysLo.size 0 then m
+  else
+    let k := k &&& keyMask63
+    let kLo := key64Lo k
+    let kHi := key64Hi k
+    let v := v ||| (0 : UInt32)
+    let epoch := epoch ||| (0 : UInt32)
+    let ⟨keysLo, keysHi, vals, reqLim, caps, stamps, mask, maxProbe⟩ := m
+    let homeIdx := hash64 k &&& mask
+    let slotIdx := probeFindSlotLoop keysLo keysHi stamps mask epoch kLo kHi homeIdx maxProbe.toNat homeIdx
+    let s := slotIdx.toNat
+    { keysLo   := keysLo.setIfInBounds s kLo
+      keysHi   := keysHi.setIfInBounds s kHi
+      vals     := vals.setIfInBounds s v
+      reqLim
+      caps
+      stamps   := stamps.setIfInBounds s epoch
+      mask
+      maxProbe }
 
 /-- Linearly zero `stamps` in-place (called ONLY on `maxEpoch32` wraparound). -/
 def clearStamps (m : EpochMap64) : EpochMap64 :=
-  let ⟨keys, vals, reqLim, caps, stamps, mask, maxProbe⟩ := m
-  { keys, vals, reqLim, caps, stamps := clearArray32 stamps, mask, maxProbe }
+  let ⟨keysLo, keysHi, vals, reqLim, caps, stamps, mask, maxProbe⟩ := m
+  { keysLo, keysHi, vals, reqLim, caps, stamps := clearArray32 stamps, mask, maxProbe }
 
 /-! ### Specification invariants for Track 3 (`IxCK.ConIx.Verify.EpochTable`) -/
 
 def WellFormed (m : EpochMap64) : Prop :=
-  0 < m.keys.size ∧
-  m.vals.size = m.keys.size ∧
-  m.reqLim.size = m.keys.size ∧
-  m.caps.size = m.keys.size ∧
-  m.stamps.size = m.keys.size ∧
-  m.mask.toNat + 1 = m.keys.size
+  0 < m.keysLo.size ∧
+  m.keysHi.size = m.keysLo.size ∧
+  m.vals.size = m.keysLo.size ∧
+  m.reqLim.size = m.keysLo.size ∧
+  m.caps.size = m.keysLo.size ∧
+  m.stamps.size = m.keysLo.size ∧
+  m.mask.toNat + 1 = m.keysLo.size
 
 def StampsBounded (m : EpochMap64) (epoch : UInt32) : Prop :=
   ∀ i : Nat, i < m.stamps.size → (m.stamps[i]!).toNat ≤ epoch.toNat
@@ -627,9 +691,9 @@ def Inv (P : UInt64 → UInt32 → UInt32 → UInt32 → Prop)
     (m : EpochMap64) (epoch : UInt32) : Prop :=
   WellFormed m ∧
   StampsBounded m epoch ∧
-  ∀ i : Nat, i < m.keys.size →
+  ∀ i : Nat, i < m.keysLo.size →
     m.stamps[i]! = epoch →
-    P m.keys[i]! m.vals[i]! m.reqLim[i]! m.caps[i]!
+    P (key64Join m.keysLo[i]! m.keysHi[i]!) m.vals[i]! m.reqLim[i]! m.caps[i]!
 
 end EpochMap64
 
