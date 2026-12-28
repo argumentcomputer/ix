@@ -285,6 +285,16 @@ def gpuReqHash : Hash256 :=
 def gpuRespHash : Hash256 :=
   Hash256.mk8 0xda1ac333 0x89461b0e 0xb92e4019 0xf1a9eccd 0x80a98f35 0x7d4ec1ab 0xa193c918 0x4b0c4185
 
+/-- Real α-invariant 256-bit prefix of Ix 0.6 B2M16 hash of `IxOS.AgentProto.LlmReq`:
+`863e562dc4e091a44c0b6076bf14840fd20d2f0b39add8b3bb09145584e373bc`. -/
+def llmReqHash : Hash256 :=
+  Hash256.mk8 0x863e562d 0xc4e091a4 0x4c0b6076 0xbf14840f 0xd20d2f0b 0x39add8b3 0xbb091455 0x84e373bc
+
+/-- Real α-invariant 256-bit prefix of Ix 0.6 B2M16 hash of `IxOS.AgentProto.LlmResp`:
+`c592ecccd0b20d0b813293fc4566ba702074a145e699dc9812359e2a62133de2`. -/
+def llmRespHash : Hash256 :=
+  Hash256.mk8 0xc592eccc 0xd0b20d0b 0x813293fc 0x4566ba70 0x2074a145 0xe699dc98 0x12359e2a 0x62133de2
+
 def natWordHash : Hash256 :=
   Hash256.mk8 0x00000000 0x0000f503 0x00000000 0x00000000 0x00000000 0x00000000 0x00000000 0x00000003
 
@@ -295,6 +305,11 @@ def ixShellAddr : Hash256 :=
 
 def ixCatalogAddr : Hash256 :=
   Hash256.mk8 0x44444444 0x44444444 0x44444444 0x44444444 0x44444444 0x44444444 0x44444444 0x44440002
+
+/-- Well-known entrypoint address for the 100% pure-Ix Capability-Confined AI Coding Agent SIP
+(`IxOS.Agent`). -/
+def ixAgentAddr : Hash256 :=
+  Hash256.mk8 0x44444444 0x44444444 0x44444444 0x44444444 0x44444444 0x44444444 0x44444444 0x44440020
 
 def mockFsAddr : Hash256 :=
   Hash256.mk8 0x00000000 0x0000f500 0x00000000 0x00000000 0x00000000 0x00000000 0x00000000 0x00000003

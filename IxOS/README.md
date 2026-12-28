@@ -467,6 +467,10 @@ IxOS GPU compute applies the same isolated-driver, zero-DMA-UAF, capability-atte
 | `IxOS.ObjectStore` | 100% pure-Ix §2.7 BLAKE3 `StoreCap` & typed-object `PF_R` persistence SIP (`verifyEnvelope`, `runObjectStoreActor`) plus pure-Ix zero-C E2E clients (`runStoreDemoClientActor`, `runMemFsDemoClientActor`) |
 | `IxOS.ObjectStoreProof` | Machine-checked §2.7 BLAKE3 `StoreCap` & confinement theorems (standard axioms only): `verifyEnvelope_blake3_accepts_honest`, `verifyEnvelope_blake3_rejects_bitflip`, `verifyEnvelope_blake3_rejects_type_mismatch`, unconditional `verifyEnvelope_blake3_ok_implies_authentic`, `blobFileNameBytes_isValidRel`, and kernel-checked bit-flip & schema-mismatch non-vacuity witnesses (`witness_bitflip_rejected`) |
 | `IxOS.Steward` | 100% pure-Ix zero-ambient-authority **Steward SIP** (`runStewardActor`), confined client (`runStewardClientActor`), and adversarial rogue-capability actor (`runRogueCapActor`) compiled via `ixcc --ixos --replay-only` with zero C and zero `NatLib` |
+| `IxOS.Json`, `IxOS.JsonProof` | Pure-Ix zero-`NatLib` RFC 8259 JSON AST/parser/serializer (`maxJsonDepth := 32`, RFC 3629 UTF-8 + `\uXXXX` surrogate pairs, duplicate-key & unescaped-control rejection) with 33 machine-checked proofs (`unescapeJsonStrBytes_escapeJsonStrBytes`, `parseJson_encodeJson_str_all`, `parseNum_mag_lt_2p63`) |
+| `IxOS.AgentEdit` | Pure-Ix zero-`NatLib` surgical editing & code inspection (`applyEdit`, atomic overlap-rejecting `applyMultiEdit`, UTF-8 `bytesToString`, `sliceLines`, `grepLines`, `formatLineDiff`, `isSafeRelPath`/`isSafeDirPath`) with 20 machine-checked proofs |
+| `IxOS.AgentProto` | First-order cross-SIP `LlmReq`/`LlmResp` (Ix 0.6.0 B2M16 hashes pinned in `IxOS.Abi`), OpenAI `/v1/chat/completions` JSON codec (stringified + Ollama direct object args), CR/LF/NUL-guarded HTTP/1.1 POST framing, and RFC 9112 chunked decoder with 20 machine-checked proofs |
+| `IxOS.Agent` | 100% pure-Ix capability-confined AI coding agent SIP (`runAgentActor`, `demos/IxAgentApps.lean`, `capMask = 0`, explicit `DirCap` + `NetCap`, 7 workspace tools, autonomous multi-step loop) with 10 machine-checked proofs (`takeChunk_append`, pre-FS traversal rejection, zero-write on ambiguous edit) |
 | `IxOS.GpuIR` | Vendor-agnostic portable SIMT compute kernel IR (`GpuOp` 27 opcodes, canonical `"IXGP"` v1/v2 LE codec `encodeKernel`/`decodeKernel` with v2 LDS `ldsLoadU32`/`ldsStoreU32`, `barrier`, and bounded `forBegin`/`forEnd` loops, fail-closed `validateKernel`, deterministic `execGrid`, prebuilt `vecAdd`/`saxpy`/`babyBearAdd`/`babyBearMontMul`/`babyBearNttButterfly`/`reduceSumKernel`/`matMulKernel`/`badRoWrite` kernels, BabyBear Montgomery multiplication `bbMontMul` & 16-pt Radix-2 NTT/INTT) with machine-checked `decodeKernel_encodeKernel`, `validateKernel_ro_immutable`, `validateLoops_unrollOps`, `execGrid_preserves_buf_{count,lengths}`, `bbMontMul_correct`, `babyBearMontMulKernel_lane_eq`, `babyBearNttButterflyKernel_lane_eq`, `babyBearNtt16_roundtrip_witness`, `reduceSumKernel_workgroup_eq`, and `matMulKernel_exec_eq` proofs |
 | `IxOS.GpuPoseidon2` | Verified width-8 BabyBear **Poseidon2** cryptographic permutation (`R_F=8, R_P=13`, $x^7$ S-box `bbSbox7Mont` with `babyBear_sbox7_coprime` / `bbSbox7Mont_correct`, external/internal MDS `mdsExternal8_lt_prime` / `mdsInternal8_det_nonzero`, 2-to-1 `poseidon2Compress` / `merkleRoot`) plus verified 3,812B `"IXGP"` v2 compute kernels `poseidon2Perm8Kernel` & `poseidon2MerkleLayerKernel` proved exact via `poseidon2Perm8Kernel_exec_eq`, `poseidon2MerkleLayerKernel_exec_eq`, and `poseidon2MerkleLayerKernel_tree_witness` |
 | `IxOS.GpuSpirv` | Pure-`Init` **SPIR-V 1.3** compute shader binary emitter (`emitSpirvWords`/`emitSpirvBytes`, `0x07230203` magic, `GLCompute`, `NonWritable` RO bindings, `OpArrayLength` bounds checks, plus `"IXGP"` v2 `Workgroup` LDS, `OpControlBarrier`, and structured `OpLoopMerge` bounded-loop lowering) with proved `emitSpirvWords_header` and `emitSpirvBytes_size` |
@@ -677,6 +681,19 @@ IxOS/scripts/ixos-shell.sh --mount /path/to/dir
 # Run the 100% Pure-Ix 31-Coreutil Shell Suites (Wave 1 utilities + Wave 2/3 `ix-coreutils`):
 nix develop --command bash IxOS/demos/run_ixos_utils_demo.sh
 nix develop --command bash IxOS/demos/run_ixos_coreutils_demo.sh
+
+# Run the Phase 1 100% Pure-Ix Capability-Confined AI Coding Agent SIP (`IxAgent`) E2E demo:
+#   - compiles `IxAgentApps.lean` (`IxOS.Json` + `IxOS.AgentEdit` + `IxOS.AgentProto` + `IxOS.Agent`)
+#     via `ix-compile` -> `ixcc --ixos --replay-only` with strict zero-`NatLib` `nm -u` check
+#   - spawns `IxAgent` with `capMask = 0` (ZERO Monitor caps; ONLY explicit `DirCap` + `NetCap`)
+#   - Suite A (`--mount` RW): 4-turn autonomous OpenAI `/v1/chat/completions` loop alternating
+#     `Content-Length` & RFC 9112 chunked HTTP/1.1 (`list_dir`, ranged `read_file`, adversarial
+#     traversal & ambiguous-edit rejections, `search_file`, surgical `edit_file`, `write_file`)
+#   - Suite B (`--mount --mount-ro` RO): verifies `read_file` succeeds while `write_file` &
+#     `edit_file` fail closed with `EROFS (30)` leaving disk untouched and 128/128 slabs free
+nix develop --command bash IxOS/demos/run_ixos_agent_demo.sh
+# Or sit directly at the live interactive `ix-agent>` prompt in your terminal:
+nix develop --command bash IxOS/demos/run_ixos_agent_demo.sh --interactive
 
 # Run the 100% Static Zero-Libc Self-Hosted Native IxCC Monitor (`ixosd-native`) E2E suite:
 #   - compiles `IxOS.NativeMonitor` (wrapping the exact verified `IxOS.Monitor` + `IxOS.Format`
