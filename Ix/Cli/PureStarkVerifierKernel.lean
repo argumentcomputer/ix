@@ -121,11 +121,13 @@ def backend : Ix.Cli.PureStarkVerifier.Backend where
       proofBytes := hdr.proofLen
     }
 
-/-- Production pure-Lean zero-FFI Protocol `v7` (`F9 00`) & `v7-zk` (`F9 02`) verifier backend
-routing directly through `Ix.Cert.MultiStark.V7PureVerifier` (`Cryptix.CertiFRI.Stark.verifyBatchPinned`
-+ `Cryptix.Merkle.Blake2b8Way`, zero FFI). -/
+/-- Production pure-Lean zero-FFI Protocol `v7` (`F9 00`), `v7-zk` (`F9 02`), and bound
+`CertiWHIR` (`F9 04` / `F9 05`) verifier backend routing directly through
+`Ix.Cert.MultiStark.V7PureVerifier` (`Cryptix.CertiFRI` + `Cryptix.CertiWHIR`, zero FFI). -/
 def v7Backend : Ix.Cli.PureStarkVerifier.V7Backend where
   verifyV7Bytes := Ix.Cert.MultiStark.V7PureVerifier.verifyProtocolV7Bytes
   verifyV7ZkBytes := Ix.Cert.MultiStark.V7PureVerifier.verifyProtocolV7ZkBytes
+  verifyV7Envelope := Ix.Cert.MultiStark.V7PureVerifier.verifyV7EnvelopeBytes
+  verifyWhirEnvelope := Ix.Cert.MultiStark.V7PureVerifier.verifyWhirEnvelopeBytes
 
 end Ix.Cli.PureStarkVerifierKernel

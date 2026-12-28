@@ -102,48 +102,41 @@ noncomputable instance : Fintype Ix.Crypto.Blake2b512.Digest64 :=
 theorem card_v7Digest64 : Fintype.card Ix.Crypto.Blake2b512.Digest64 = 2 ^ 512 := by
   rw [Fintype.card_congr v7Digest64Equiv, Cryptix.CertiFRI.P3.card_digest64]
 
-/-- Polymorphic decomposition of `meetsCdhz25Floor p = true` — holds both for `(185, 140, 136)` and
-for tightened multi-shard floors `(187, 142, 136)` across binary and contractive `mla ∈ {3, 4}, lfp = 8`. -/
+/-- Polymorphic decomposition of `meetsCdhz25Floor p = true` — covers Pure `v7` contractive
+`mla ∈ {3, 4}, lfp = 8` inner presets (`lb = 3, q ≥ 187`; `lb = 4, q ≥ 142`) and Endpoint 1
+(`lb = 4, mla = 3, lfp = 8, q = 136`), rejecting retired binary `mla = 1` fail-closed. -/
 theorem cdhz25_query_floor_cases {p : V7Params} (h : meetsCdhz25Floor p = true) :
     p.capHeight = 0 ∧ p.commitPowBits = 0 ∧ p.queryPowBits = 28 ∧
-    ((p.logBlowup = 3 ∧ p.maxLogArity = 1 ∧ p.logFinalPolyLen = 0 ∧ 174 ≤ p.numQueries) ∨
-     (p.logBlowup = 3 ∧ (p.maxLogArity = 3 ∨ p.maxLogArity = 4) ∧ p.logFinalPolyLen = 8 ∧ 174 ≤ p.numQueries) ∨
-     (p.logBlowup = 4 ∧ p.maxLogArity = 1 ∧ p.logFinalPolyLen = 0 ∧ 136 ≤ p.numQueries) ∨
-     (p.logBlowup = 4 ∧ p.maxLogArity = 3 ∧ p.logFinalPolyLen = 8 ∧ 136 ≤ p.numQueries)) := by
+    ((p.logBlowup = 3 ∧ (p.maxLogArity = 3 ∨ p.maxLogArity = 4) ∧ p.logFinalPolyLen = 8 ∧ 174 ≤ p.numQueries) ∨
+     (p.logBlowup = 4 ∧ (p.maxLogArity = 3 ∨ p.maxLogArity = 4) ∧ p.logFinalPolyLen = 8 ∧ 136 ≤ p.numQueries)) := by
   unfold meetsCdhz25Floor at h
   simp only [Bool.and_eq_true, Bool.or_eq_true, beq_iff_eq, decide_eq_true_eq] at h
   rcases h with ⟨⟨⟨hcap, hcpow⟩, hqpow⟩, hbranch⟩
   refine ⟨hcap, hcpow, hqpow, ?_⟩
-  rcases hbranch with ((⟨⟨⟨hlb, hmla⟩, hlfp⟩, hq⟩ | ⟨⟨⟨hlb, hmla⟩, hlfp⟩, hq⟩) |
-    ⟨⟨⟨hlb, hmla⟩, hlfp⟩, hq⟩) | ⟨⟨⟨hlb, hmla⟩, hlfp⟩, hq⟩
+  rcases hbranch with (⟨⟨⟨hlb, hmla⟩, hlfp⟩, hq⟩ | ⟨⟨⟨hlb, hmla⟩, hlfp⟩, hq⟩) | ⟨⟨⟨hlb, hmla⟩, hlfp⟩, hq⟩
   · exact Or.inl ⟨hlb, hmla, hlfp, by omega⟩
-  · exact Or.inr (Or.inl ⟨hlb, hmla, hlfp, by omega⟩)
-  · exact Or.inr (Or.inr (Or.inl ⟨hlb, hmla, hlfp, by omega⟩))
-  · exact Or.inr (Or.inr (Or.inr ⟨hlb, hmla, hlfp, by omega⟩))
+  · exact Or.inr ⟨hlb, hmla, hlfp, by omega⟩
+  · exact Or.inr ⟨hlb, Or.inl hmla, hlfp, by omega⟩
 
 /-- Polymorphic `lb = 3` inner query floor derived solely from `meetsCdhz25Floor`. -/
 theorem cdhz25_inner_lb3_query_floor {p : V7Params}
     (h : meetsCdhz25Floor p = true) (hlb : p.logBlowup = 3) :
     174 ≤ p.numQueries ∧ p.queryPowBits = 28 ∧ p.commitPowBits = 0 ∧ p.capHeight = 0 ∧
-      ((p.maxLogArity = 1 ∧ p.logFinalPolyLen = 0) ∨
-       ((p.maxLogArity = 3 ∨ p.maxLogArity = 4) ∧ p.logFinalPolyLen = 8)) := by
+      ((p.maxLogArity = 3 ∨ p.maxLogArity = 4) ∧ p.logFinalPolyLen = 8) := by
   rcases cdhz25_query_floor_cases h with ⟨hcap, hcpow, hqpow, hc⟩
-  rcases hc with ⟨_, hmla, hlfp, hq⟩ | ⟨_, hmla, hlfp, hq⟩ | ⟨h4, _⟩ | ⟨h4, _⟩
-  · exact ⟨hq, hqpow, hcpow, hcap, Or.inl ⟨hmla, hlfp⟩⟩
-  · exact ⟨hq, hqpow, hcpow, hcap, Or.inr ⟨hmla, hlfp⟩⟩
-  · omega
+  rcases hc with ⟨_, hmla, hlfp, hq⟩ | ⟨h4, _⟩
+  · exact ⟨hq, hqpow, hcpow, hcap, ⟨hmla, hlfp⟩⟩
   · omega
 
 /-- Polymorphic `lb = 4` query floor derived solely from `meetsCdhz25Floor`. -/
 theorem cdhz25_lb4_query_floor {p : V7Params}
     (h : meetsCdhz25Floor p = true) (hlb : p.logBlowup = 4) :
-    136 ≤ p.numQueries ∧ p.queryPowBits = 28 ∧ p.commitPowBits = 0 ∧ p.capHeight = 0 := by
+    136 ≤ p.numQueries ∧ p.queryPowBits = 28 ∧ p.commitPowBits = 0 ∧ p.capHeight = 0 ∧
+      ((p.maxLogArity = 3 ∨ p.maxLogArity = 4) ∧ p.logFinalPolyLen = 8) := by
   rcases cdhz25_query_floor_cases h with ⟨hcap, hcpow, hqpow, hc⟩
-  rcases hc with ⟨h3, _⟩ | ⟨h3, _⟩ | ⟨_, _, _, hq⟩ | ⟨_, _, _, hq⟩
+  rcases hc with ⟨h3, _⟩ | ⟨_, hmla, hlfp, hq⟩
   · omega
-  · omega
-  · exact ⟨hq, hqpow, hcpow, hcap⟩
-  · exact ⟨hq, hqpow, hcpow, hcap⟩
+  · exact ⟨hq, hqpow, hcpow, hcap, ⟨hmla, hlfp⟩⟩
 
 /-- Polymorphic batch-shard cap derived solely from `validBatchShards`. -/
 theorem validBatchShards_pos_le {ext : ExtDegree} {shards : Nat}

@@ -189,13 +189,25 @@ def verifyDynamicInputs (p : Cli.Parsed) (vcfg : BatchVerifier.Config := {}) : I
     let claimDigest := Address.blake3 claimBytes
     for input in inputs do
       let proofBytes ← readBytesInput input
-      FormalAggregate.rejectUnwiredV7ZkEnvelope s!"v7-128-zk proof {input}" proofBytes
+      if FormalAggregate.isV7ZkEnvelopeHeader proofBytes && vcfg.hooks.pureV7Stark?.isNone then
+        FormalAggregate.rejectUnwiredV7ZkEnvelope s!"v7-128-zk proof {input}" proofBytes
       FormalAggregate.rejectRetiredV6Proof s!"dynamic proof {input}" proofBytes
+      let isWhir := StarkShrinker.isCertiWhir proofBytes
       let isShrunk := StarkShrinker.isShrunk proofBytes
-      let isZk := isShrunk && (StarkShrinker.aiurEnvelopeIsZk proofBytes == some true)
+      let isZk :=
+        if isWhir then StarkShrinker.isCertiWhirZk proofBytes
+        else if FormalAggregate.isV7ZkEnvelopeHeader proofBytes then true
+        else isShrunk && (StarkShrinker.aiurEnvelopeIsZk proofBytes == some true)
       let statement ← ClaimPolicy.admitDynamicBytes p claimBytes linkedEntries?
-        (validatedVkDigests := some validatedVks) (route := vctx.route isShrunk isZk) (vcfg := vcfg)
-      if isShrunk then
+        (validatedVkDigests := some validatedVks)
+        (route := vctx.route (isShrunk || isWhir) isZk) (vcfg := vcfg)
+      if isWhir then
+        let stmtWithNote := match uncertifiedNote? with
+          | some note => s!"{note}\n{statement}"
+          | none => statement
+        let _ ← FormalAggregate.verifyCertiWhirRawProofWith input proofBytes claimBytes
+          stmtWithNote vctx
+      else if isShrunk then
         let stmtWithNote := match uncertifiedNote? with
           | some note => s!"{note}\n{statement}"
           | none => statement
@@ -473,7 +485,7 @@ private def runVerifyCore (p : Cli.Parsed) (legacyMode : Bool) (devMode : Bool :
     return ← reportPairedElab .R35 (← FormalAggregate.verify p legacyMode vcfg)
   for input in p.variableArgsAs! String do
     if let .ok (addr, wrapper) ← (Compression.readProofInput input).toBaseIO then
-      if FormalAggregate.isV7ZkEnvelopeHeader wrapper.proof then
+      if FormalAggregate.isV7ZkEnvelopeHeader wrapper.proof && vcfg.hooks.pureV7Stark?.isNone then
         try
           FormalAggregate.rejectUnwiredV7ZkEnvelope s!"v7-128-zk proof {addr}" wrapper.proof
         catch err =>
@@ -490,7 +502,7 @@ private def runVerifyCore (p : Cli.Parsed) (legacyMode : Bool) (devMode : Bool :
           s!"L3 compressed proof {addr} is a legacy BLS12-381 pairing proof; verify via \
           `ix legacy verify --backend ixvm-a --l3-verifier <bundle> --l3-verifier-digest <pin>`"
     else if let .ok rawBytes ← (readBytesInput input).toBaseIO then
-      if FormalAggregate.isV7ZkEnvelopeHeader rawBytes then
+      if FormalAggregate.isV7ZkEnvelopeHeader rawBytes && vcfg.hooks.pureV7Stark?.isNone then
         try
           FormalAggregate.rejectUnwiredV7ZkEnvelope s!"v7-128-zk proof {input}" rawBytes
         catch err =>
@@ -508,11 +520,16 @@ private def runVerifyCore (p : Cli.Parsed) (legacyMode : Bool) (devMode : Bool :
       pure c
   let shrunkRoute (wrapper : Ixon.Proof) : IO ClaimPolicy.Route := do
     let vctx ← getVerifyCtx
-    let isZk := (StarkShrinker.aiurEnvelopeIsZk wrapper.proof).getD false
+    let isZk :=
+      if StarkShrinker.isCertiWhir wrapper.proof then StarkShrinker.isCertiWhirZk wrapper.proof
+      else (StarkShrinker.aiurEnvelopeIsZk wrapper.proof).getD false
     pure (vctx.route true (zk := isZk) (devKeysOuter := p.hasFlag "dev-keys"))
   let verifyShrunk (addr : Address) (wrapper : Ixon.Proof) (stmt : String) : IO UInt32 := do
     let vctx ← getVerifyCtx
-    FormalAggregate.verifyShrunkProofWith p addr wrapper stmt (some vctx)
+    if StarkShrinker.isCertiWhir wrapper.proof then
+      FormalAggregate.verifyCertiWhirProofWith addr wrapper stmt vctx
+    else
+      FormalAggregate.verifyShrunkProofWith p addr wrapper stmt (some vctx)
   reportPairedElab .R01 (← FormalAiur.verify p verifyShrunk (shrunkRoute? := some shrunkRoute)
     (vcfg := vcfg))
 

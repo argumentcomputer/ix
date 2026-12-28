@@ -25,7 +25,7 @@ use ix_prover::{
   request::{Environment, Request},
   system::{Program, Registry},
   tools,
-  v7::{V7System, configured_v7_params},
+  v7::{V7System, V7ZkSystem, configured_v7_params},
 };
 use lean_ffi::object::{
   ExternalClass, LeanArray, LeanBorrowed, LeanByteArray, LeanExternal,
@@ -364,6 +364,23 @@ extern "C" fn rs_formal_program_codegen(
   })
 }
 
+fn resolve_v7_params(
+  params: LeanProtocolParameters<LeanBorrowed<'_>>,
+) -> Result<V7Parameters, String> {
+  let req = records::parameters(params)?;
+  let env_override = std::env::var_os("IX_V7_PARAMS").is_some()
+    || std::env::var_os("IX_V7_ARITY").is_some();
+  let mut v7_params = configured_v7_params()?;
+  if !env_override {
+    v7_params.log_blowup = req.log_blowup;
+    v7_params.num_queries = req.num_queries;
+    v7_params.commit_proof_of_work_bits = req.commit_proof_of_work_bits;
+    v7_params.query_proof_of_work_bits = req.query_proof_of_work_bits;
+  }
+  v7_params.check()?;
+  Ok(v7_params)
+}
+
 /// `Ix.FormalProver.Registry.system : @& Registry → @& Program →
 /// @& ProtocolParameters → IO System`: the program's Pure Protocol `v7`
 /// (`mla=4, lfp=8` contractive `CDHZ25`) verifying system, prepared once per
@@ -375,8 +392,7 @@ extern "C" fn rs_formal_registry_system(
   params: LeanProtocolParameters<LeanBorrowed<'_>>,
 ) -> LeanIOResult<LeanOwned> {
   io(|| {
-    let _ = records::parameters(params)?;
-    let v7_params = configured_v7_params()?;
+    let v7_params = resolve_v7_params(params)?;
     let system = registry.get().v7_system(&program.get().0, v7_params)?;
     Ok(LeanExternal::alloc(&SYSTEM_CLASS, FormalSystem(system)))
   })
@@ -392,8 +408,7 @@ extern "C" fn rs_formal_registry_system_fri_aware(
   params: LeanProtocolParameters<LeanBorrowed<'_>>,
 ) -> LeanIOResult<LeanOwned> {
   io(|| {
-    let _ = records::parameters(params)?;
-    let v7_params = configured_v7_params()?;
+    let v7_params = resolve_v7_params(params)?;
     let system = registry.get().v7_system(&program.get().0, v7_params)?;
     Ok(LeanExternal::alloc(&SYSTEM_CLASS, FormalSystem(system)))
   })
@@ -483,6 +498,21 @@ extern "C" fn rs_formal_system_key(
 ) -> LeanIOResult<LeanOwned> {
   io(|| {
     let vk = system.get().0.vk_bytes()?;
+    Ok(LeanByteArray::from_bytes(&vk))
+  })
+}
+
+/// `Ix.FormalProver.System.zkKey : @& System → IO ByteArray`: Pure Protocol
+/// `v7-zk` dense verifying key bytes (layout version 9, `W_R = 8`,
+/// `fixed_outer_shape = 1`, `mla=4, lfp=8`).
+#[unsafe(no_mangle)]
+extern "C" fn rs_formal_system_zk_key(
+  system: Borrowed<'_, FormalSystem>,
+) -> LeanIOResult<LeanOwned> {
+  io(|| {
+    let inner = &system.get().0;
+    let zk = V7ZkSystem::prepare(inner.program(), inner.parameters())?;
+    let vk = zk.vk_bytes()?;
     Ok(LeanByteArray::from_bytes(&vk))
   })
 }

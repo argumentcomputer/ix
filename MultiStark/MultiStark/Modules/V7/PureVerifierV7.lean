@@ -261,6 +261,20 @@ structure DecodedV7Key where
   vkDigest64 : Digest64
   seed : ByteArray
 
+/-- Strict contractive `CDHZ25` 128-bit PQ floor over `FriParams` + `capHeight`,
+matching `Ix.Cert.V7.meetsCdhz25Floor` and Rust `check_cdhz25_params` 100%
+(rejects retired binary `maxLogArity = 1` fail-closed). -/
+def meetsCdhz25FloorFri (capHeight : Nat) (fri : FriParams) : Bool :=
+  capHeight == 0 &&
+  fri.commitPowBits == 0 &&
+  fri.queryPowBits == 28 &&
+  ((fri.logBlowup == 3 && (fri.maxLogArity == 3 || fri.maxLogArity == 4) &&
+      fri.logFinalPolyLen == 8 && fri.numQueries ≥ 187) ||
+   (fri.logBlowup == 4 && (fri.maxLogArity == 3 || fri.maxLogArity == 4) &&
+      fri.logFinalPolyLen == 8 && fri.numQueries ≥ 142) ||
+   (fri.logBlowup == 4 && fri.maxLogArity == 3 &&
+      fri.logFinalPolyLen == 8 && fri.numQueries == 136))
+
 def decodeV7Key (bytes : ByteArray) : Option DecodedV7Key :=
   run (do
     let version ← u16; ensure (version == 8)
@@ -275,8 +289,12 @@ def decodeV7Key (bytes : ByteArray) : Option DecodedV7Key :=
     let commitPowBits ← u16
     let queryPowBits ← u16
     let pinning ← u16
+    let fri : FriParams := {
+      logBlowup, logFinalPolyLen, maxLogArity, numQueries, commitPowBits, queryPowBits
+    }
     ensure (capHeight == 0 && pinning == 1 && 1 ≤ logBlowup && logBlowup ≤ twoAdicity
-      && commitPowBits ≤ maxPowBits && queryPowBits ≤ maxPowBits)
+      && commitPowBits ≤ maxPowBits && queryPowBits ≤ maxPowBits
+      && meetsCdhz25FloorFri capHeight fri)
     let n ← u16
     ensure (n > 0)
     let circuits ← many keyCircuit n
@@ -287,9 +305,6 @@ def decodeV7Key (bytes : ByteArray) : Option DecodedV7Key :=
     | some userMax =>
       let computed := Blake2bDomain.v7VerifyingKey.hashBytes (v7VkDigestPreimage circuits userMax)
       ensure (computed == vkDigest64 && trailer64Ok circuits prepCommit prepIndices)
-      let fri : FriParams := {
-        logBlowup, logFinalPolyLen, maxLogArity, numQueries, commitPowBits, queryPowBits
-      }
       let sys : System Goldilocks Digest64 := {
         circuits := circuits.map v7KeyCircuitToCircuit
         preprocessedCommit := prepCommit
@@ -328,9 +343,14 @@ def decodeV7ZkKey (bytes : ByteArray) : Option DecodedV7ZkKey :=
     let fixedOuterShape ← u16
     let randomizerWidth ← u16
     let minLogDegree ← u16
+    let fri : FriParams := {
+      logBlowup, logFinalPolyLen, maxLogArity, numQueries, commitPowBits, queryPowBits
+    }
     ensure (capHeight == 0 && pinning == 1 && fixedOuterShape == 1
       && 8 ≤ randomizerWidth && 1 ≤ logBlowup && logBlowup < twoAdicity
-      && commitPowBits ≤ maxPowBits && queryPowBits ≤ maxPowBits)
+      && minLogDegree ≤ twoAdicity - logBlowup - 1
+      && commitPowBits ≤ maxPowBits && queryPowBits ≤ maxPowBits
+      && meetsCdhz25FloorFri capHeight fri)
     let n ← u16
     ensure (n > 0)
     let circuits ← many keyCircuit n
@@ -341,9 +361,6 @@ def decodeV7ZkKey (bytes : ByteArray) : Option DecodedV7ZkKey :=
     | some userMax =>
       let computed := Blake2bDomain.v7ZkVerifyingKey.hashBytes (v7VkDigestPreimage circuits userMax)
       ensure (computed == vkDigest64 && trailer64Ok circuits prepCommit prepIndices)
-      let fri : FriParams := {
-        logBlowup, logFinalPolyLen, maxLogArity, numQueries, commitPowBits, queryPowBits
-      }
       let sys : System Goldilocks Digest64 := {
         circuits := circuits.map v7KeyCircuitToCircuit
         preprocessedCommit := prepCommit
@@ -490,10 +507,12 @@ def verifyProtocolV7Bytes (vkBytes claimsBytes proofBytes : ByteArray) : Bool :=
   match decodeV7Key vkBytes, decodeClaims claimsBytes,
         run (pinnedBatch64With prunedPaths64Dec) proofBytes with
   | some k, some expected, some pb =>
+    let shards := pb.batch.preamble.headers.size
     let multiArity := decide (1 < k.sys.fri.maxLogArity)
     let init := v7BatchInit k.seed k.vkDigest64
       .v7TranscriptAbsorbBatch .v7TranscriptSqueezeBatch
-    decide (v7BatchClaims pb = expected)
+    decide (0 < shards && shards ≤ 4096)
+      && decide (v7BatchClaims pb = expected)
       && v7PowWitnessesCanonical k.sys.fri pb
       && verifyBatchPinned multiArity v7InputMmcs v7FriMmcs v7Challenger init k.sys pb
   | _, _, _ => false
@@ -506,10 +525,12 @@ def verifyProtocolV7ZkBytes (vkBytes claimsBytes proofBytes : ByteArray) : Bool 
   match decodeV7ZkKey vkBytes, decodeClaims claimsBytes,
         run (pinnedBatch64With hidingPaths64Dec) proofBytes with
   | some k, some expected, some pb =>
+    let shards := pb.batch.preamble.headers.size
     let multiArity := decide (1 < k.sys.fri.maxLogArity)
     let init := v7BatchInit k.seed k.vkDigest64
       .v7ZkTranscriptAbsorbBatch .v7ZkTranscriptSqueezeBatch
-    decide (v7BatchClaims pb = expected)
+    decide (0 < shards && shards ≤ 4096)
+      && decide (v7BatchClaims pb = expected)
       && v7PowWitnessesCanonical k.sys.fri pb
       && verifyBatchPinnedZk multiArity k.hidingParams init k.sys pb
   | _, _, _ => false
@@ -520,9 +541,15 @@ def v7ClaimDigest64 (claims : Array (Array Goldilocks)) : ByteArray :=
   (Blake2bDomain.v7VerifyingKey.hashBytes flat).toBytes
 
 /-- Check a 141-byte `F9 00 00 06` (`zk = false`) or `F9 02 00 06` (`zk = true`) wire
-envelope header and verify its full STARK proof body purely in Lean. -/
+envelope header and verify its full STARK proof body purely in Lean. Rejects retired
+Protocol `v6` prefixes, legacy `mla = 1`, and sub-floor `CDHZ25` parameters fail-closed. -/
 def verifyV7EnvelopeBytes (expectZk : Bool) (vkBytes claimsBytes envelope : ByteArray) :
     Except String Unit := do
+  if envelope.extract 0 9 == "IXSTARK6\x00".toUTF8 ||
+      envelope.extract 0 8 == "IXAIUR2\x00".toUTF8 ||
+      envelope.extract 0 8 == "IXAGGR2\x00".toUTF8 ||
+      envelope.extract 0 4 == ByteArray.mk #[0xF8, 0x00, 0x00, 0x06] then
+    throw "Protocol v6 wire format was retired in Ix 0.6.0; use Pure v7 (F9 00 / F9 02)"
   if envelope.size < 141 then
     throw s!"v7 envelope truncated ({envelope.size} < 141)"
   let b0 := envelope.get! 0
@@ -541,6 +568,13 @@ def verifyV7EnvelopeBytes (expectZk : Bool) (vkBytes claimsBytes envelope : Byte
   let flags := envelope.get! 11
   let saltBytes := (envelope.get! 12).toNat
   if extDeg != 5 then throw s!"v7 envelope unsupported extDegree {extDeg}"
+  if maxLogArity == 1 then
+    throw "legacy non-contractive binary folding (mla=1) was retired in Ix 0.6.0; use mla=4, lfp=8 (or mla=3, lfp=8)"
+  let hdrFri : FriParams := {
+    logBlowup, logFinalPolyLen, maxLogArity, numQueries, commitPowBits := 0, queryPowBits
+  }
+  unless meetsCdhz25FloorFri 0 hdrFri do
+    throw s!"v7 envelope FRI parameters (lb={logBlowup}, q={numQueries}, qpow={queryPowBits}, mla={maxLogArity}, lfp={logFinalPolyLen}) fail the CDHZ25 128-bit PQ floor"
   if expectZk && (flags != 1 || saltBytes != 64) then
     throw s!"v7-zk envelope invalid flags={flags} saltBytes={saltBytes}"
   if !expectZk && (flags > 1 || saltBytes != 0) then
@@ -560,7 +594,8 @@ def verifyV7EnvelopeBytes (expectZk : Bool) (vkBytes claimsBytes envelope : Byte
     if logBlowup != k.sys.fri.logBlowup || numQueries != k.sys.fri.numQueries
         || queryPowBits != k.sys.fri.queryPowBits
         || maxLogArity != k.sys.fri.maxLogArity
-        || logFinalPolyLen != k.sys.fri.logFinalPolyLen then
+        || logFinalPolyLen != k.sys.fri.logFinalPolyLen
+        || k.sys.fri.commitPowBits != 0 then
       throw "v7-zk envelope FRI parameters differ from verifying key"
     unless verifyProtocolV7ZkBytes vkBytes claimsBytes body do
       throw "pure-Lean Protocol v7-zk STARK batch proof verification failed"
@@ -572,7 +607,8 @@ def verifyV7EnvelopeBytes (expectZk : Bool) (vkBytes claimsBytes envelope : Byte
     if logBlowup != k.sys.fri.logBlowup || numQueries != k.sys.fri.numQueries
         || queryPowBits != k.sys.fri.queryPowBits
         || maxLogArity != k.sys.fri.maxLogArity
-        || logFinalPolyLen != k.sys.fri.logFinalPolyLen then
+        || logFinalPolyLen != k.sys.fri.logFinalPolyLen
+        || k.sys.fri.commitPowBits != 0 then
       throw "v7 envelope FRI parameters differ from verifying key"
     unless verifyProtocolV7Bytes vkBytes claimsBytes body do
       throw "pure-Lean Protocol v7 STARK batch proof verification failed"

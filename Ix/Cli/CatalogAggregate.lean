@@ -222,49 +222,52 @@ def catalogTheoremLine (vctx : FormalAggregate.VerifyContext)
           conditionalIntro ++ "Refine.EndToEnd.CompiledIxVMOuterE2E \
             (compiled_ixvm_outer_zk_pinnedVk_fixed_ixvm_aggr_catalog_vset_e2e_bits_123_withCap_fused_stream_fromExport_perChip, \
             and Refine.EndToEnd.CompiledIxVMOuterExtract.compiled_ixvm_outer_zk_pinnedVk_extract_fixed_ixvm_aggr_catalog_vset_e2e_withCap_fused_stream_fromExport_perChip \
-            for single-final-proof, 1-hop wide compiled-trace-v1 shrinker (`--hops 1`); over Ix.Cert.Aggr.MultiStarkAggrPcd + Ix.Cert.Aggr.FixedIxvmKey (--fixed-ixvm-vk) + \
+            for single-final-proof compressed outer wrapper; over Ix.Cert.Aggr.MultiStarkAggrPcd + Ix.Cert.Aggr.FixedIxvmKey (--fixed-ixvm-vk) + \
             Ix.Cert.MultiStark.OuterCompact.outerVerify_zk_sound_bits_123_7 / \
-            Ix.Cert.MultiStark.OuterCompact.outerVerify_zk_sound_pinnedVk_bits_123_7, 123-bit \
-            classical byte-ROM, hiding Protocol v6-zk pinned-VK IXSTARK6 v3 outer proof, \
+            Ix.Cert.MultiStark.OuterCompact.outerVerify_zk_sound_pinnedVk_bits_123_7, \
+            hiding Pure Protocol v7 / CertiWHIR ZK (`F9 05 00 06`, < 500 KiB, Fp^5 + BLAKE2b-512), \
             WellFounded Dep; R24 MultiStarkAggrPcd.multiHopShrink_relativized_pcd discharges \
             recursion without ChildKnowledgeAfter); see each member's statement above"
         else
           conditionalIntro ++ "Refine.EndToEnd.CompiledIxVMOuterE2E \
             (compiled_ixvm_outer_zk_pinnedVk_handwritten_aggr_catalog_vset_e2e_bits_123_withCap_fused_stream_fromExport_perChip, \
             and Refine.EndToEnd.CompiledIxVMOuterExtract.compiled_ixvm_outer_zk_pinnedVk_extract_handwritten_aggr_catalog_vset_e2e_withCap_fused_stream_fromExport_perChip \
-            for single-final-proof, 1-hop wide compiled-trace-v1 shrinker (`--hops 1`); over Ix.Cert.Aggr.MultiStarkAggrPcd + \
+            for single-final-proof compressed outer wrapper; over Ix.Cert.Aggr.MultiStarkAggrPcd + \
             Ix.Cert.MultiStark.OuterCompact.outerVerify_zk_sound_bits_123_7 / \
-            Ix.Cert.MultiStark.OuterCompact.outerVerify_zk_sound_pinnedVk_bits_123_7, 123-bit \
-            classical byte-ROM, hiding Protocol v6-zk pinned-VK IXSTARK6 v3 outer proof, \
+            Ix.Cert.MultiStark.OuterCompact.outerVerify_zk_sound_pinnedVk_bits_123_7, \
+            hiding Pure Protocol v7 / CertiWHIR ZK (`F9 05 00 06`, < 500 KiB, Fp^5 + BLAKE2b-512), \
             WellFounded Dep; R24 MultiStarkAggrPcd.multiHopShrink_relativized_pcd discharges \
             recursion without ChildKnowledgeAfter); see each member's statement above"
       else if vctx.fixedIxvmVk then
         conditionalIntro ++ "Refine.EndToEnd.CompiledIxVMOuterE2E \
           (compiled_ixvm_outer_compact_fixed_ixvm_aggr_catalog_vset_e2e_bits_123_withCap_fused_stream_fromExport_perChip, \
           and Refine.EndToEnd.CompiledIxVMOuterExtract.compiled_ixvm_outer_compact_extract_fixed_ixvm_aggr_catalog_vset_e2e_withCap_fused_stream_fromExport_perChip \
-          for single-final-proof, 1-hop wide compiled-trace-v1 shrinker (`--hops 1`); over Ix.Cert.Aggr.MultiStarkAggrPcd + Ix.Cert.Aggr.FixedIxvmKey (--fixed-ixvm-vk) + \
-          Ix.Cert.MultiStark.OuterCompact.outerVerify_sound, 123-bit classical byte-ROM, \
+          for single-final-proof compressed outer wrapper; over Ix.Cert.Aggr.MultiStarkAggrPcd + Ix.Cert.Aggr.FixedIxvmKey (--fixed-ixvm-vk) + \
+          Ix.Cert.MultiStark.OuterCompact.outerVerify_sound, \
+          transparent Pure Protocol v7 / CertiWHIR (`F9 04 00 06`, < 500 KiB, Fp^5 + BLAKE2b-512), \
           WellFounded Dep; R24 MultiStarkAggrPcd.multiHopShrink_relativized_pcd discharges \
           recursion without ChildKnowledgeAfter); see each member's statement above"
       else
         conditionalIntro ++ "Refine.EndToEnd.CompiledIxVMOuterE2E \
           (compiled_ixvm_outer_compact_handwritten_aggr_catalog_vset_e2e_bits_123_withCap_fused_stream_fromExport_perChip, \
           and Refine.EndToEnd.CompiledIxVMOuterExtract.compiled_ixvm_outer_compact_extract_handwritten_aggr_catalog_vset_e2e_withCap_fused_stream_fromExport_perChip \
-          for single-final-proof, 1-hop wide compiled-trace-v1 shrinker (`--hops 1`); over Ix.Cert.Aggr.MultiStarkAggrPcd + \
-          Ix.Cert.MultiStark.OuterCompact.outerVerify_sound, 123-bit classical byte-ROM, \
+          for single-final-proof compressed outer wrapper; over Ix.Cert.Aggr.MultiStarkAggrPcd + \
+          Ix.Cert.MultiStark.OuterCompact.outerVerify_sound, \
+          transparent Pure Protocol v7 / CertiWHIR (`F9 04 00 06`, < 500 KiB, Fp^5 + BLAKE2b-512), \
           WellFounded Dep; R24 MultiStarkAggrPcd.multiHopShrink_relativized_pcd discharges \
           recursion without ChildKnowledgeAfter); see each member's statement above"
     else if vctx.fixedIxvmVk then
       conditionalIntro ++ "Refine.EndToEnd.CompiledIxVMAggrE2E \
         (compiled_ixvm_driver_fixed_ixvm_aggr_catalog_VSet_bits_123_withCap_fused_stream_fromExport_perChip, over \
-        Ix.Cert.Aggr.MultiStarkAggrPcd + Ix.Cert.Aggr.FixedIxvmKey (--fixed-ixvm-vk), \
-        123-bit classical byte-ROM, WellFounded Dep; R24 \
+        Ix.Cert.Aggr.MultiStarkAggrPcd + Ix.Cert.Aggr.FixedIxvmKey (--aggr-mode fixed), \
+        Pure Protocol v7 (`F9 00`/`F9 02`, Fp^5 + BLAKE2b-512), WellFounded Dep; R24 \
         MultiStarkAggrPcd.fixed_ixvm_aggr_relativized_pcd_bits_123 discharges recursion without \
         ChildKnowledgeAfter); see each member's statement above"
     else
       conditionalIntro ++ "Refine.EndToEnd.CompiledIxVMAggrE2E \
         (compiled_ixvm_driver_handwritten_aggr_catalog_VSet_bits_123_withCap_fused_stream_fromExport_perChip, over \
-        Ix.Cert.Aggr.MultiStarkAggrPcd, 123-bit classical byte-ROM, WellFounded Dep; R24 \
+        Ix.Cert.Aggr.MultiStarkAggrPcd, Pure Protocol v7 (`F9 00`/`F9 02`, Fp^5 + BLAKE2b-512), \
+        WellFounded Dep; R24 \
         MultiStarkAggrPcd.handwritten_aggr_relativized_pcd_bits_123 discharges recursion without \
         ChildKnowledgeAfter); see each member's statement above"
   else
@@ -278,9 +281,9 @@ def catalogTheoremLine (vctx : FormalAggregate.VerifyContext)
       WellFounded Dep; R24 MultiStarkAggrPcd.{fixed_ixvm_aggr,handwritten_aggr}_relativized_pcd_bits_123 \
       discharge recursion without ChildKnowledgeAfter)" ++
     (if compressed then
-      "; shrunk outer STARK wraps the aggregation root through " ++
-      (if zk then "hiding Protocol v6-zk (Ix.Cert.MultiStark.OuterCompact.outerVerify_zk_sound_bits_123_7 / Ix.Cert.MultiStark.OuterCompact.outerVerify_zk_sound_pinnedVk_bits_123_7)"
-       else "transparent Protocol v6 (Ix.Cert.MultiStark.OuterCompact.outerVerify_sound)")
+      "; compressed outer proof wraps the Pure v7 aggregation root through " ++
+      (if zk then "hiding Pure Protocol v7 / CertiWHIR ZK (`F9 05 00 06`, Ix.Cert.MultiStark.OuterCompact.outerVerify_zk_sound_bits_123_7 / Ix.Cert.MultiStark.OuterCompact.outerVerify_zk_sound_pinnedVk_bits_123_7)"
+       else "transparent Pure Protocol v7 / CertiWHIR (`F9 04 00 06`, Ix.Cert.MultiStark.OuterCompact.outerVerify_sound)")
     else "") ++
     "; see each member's statement above"
 
@@ -323,8 +326,11 @@ def verifyCatalog (p : Cli.Parsed) (ixc : String) (vcfg : BatchVerifier.Config :
     if let .ok addr := addressOfHex hex then
       match ← (readProven addr).toBaseIO with
       | .ok (.ok root) =>
-        let isShrunk := StarkShrinker.isShrunk root.wrapper.proof
-        let isZk := isShrunk && ((StarkShrinker.aiurEnvelopeIsZk root.wrapper.proof).getD false)
+        let isWhir := StarkShrinker.isCertiWhir root.wrapper.proof
+        let isShrunk := StarkShrinker.isShrunk root.wrapper.proof || isWhir
+        let isZk :=
+          if isWhir then StarkShrinker.isCertiWhirZk root.wrapper.proof
+          else isShrunk && ((StarkShrinker.aiurEnvelopeIsZk root.wrapper.proof).getD false)
         proofShapes := proofShapes.push (isShrunk, isZk)
       | _ => pure ()
   let anyCompressed := proofShapes.any (·.1)
@@ -381,6 +387,24 @@ where
     if root.claim != expected then
       return .error s!"aggregate proof {address} states {root.claim}, not the catalog's \
         root {expected}"
+    if StarkShrinker.isCertiWhir root.wrapper.proof then
+      let zk := StarkShrinker.isCertiWhirZk root.wrapper.proof
+      let catalogStmt :=
+        s!"  kind: {ClaimPolicy.kind expected} (the catalog's root, claim {Ix.Claim.commit expected}, \
+          {count} members, {constants} constants, each member's under its own role binding)\n  \
+          subject: the {count} members' claims, as admitted above\n  \
+          {catalogTheoremLine vctx (compressed := true) (zk := zk)
+            (devKeysOuter := p.hasFlag "dev-keys")
+            (expected? := some expected) (memberClaims := memberClaims)}\n  \
+          conditions: each member's, as admitted above"
+      try
+        let whirRc ← FormalAggregate.verifyCertiWhirProofWith address root.wrapper catalogStmt vctx
+        if whirRc != 0 then
+          return .error s!"CertiWHIR catalog verification of {address} exited with code {whirRc}"
+        return .ok s!"ok: CertiWHIR proof {address} verifies the catalog's root {expected}: \
+          {count} members, {constants} constants, each member's under its own role binding"
+      catch e =>
+        return .error s!"CertiWHIR catalog verification of {address} failed: {e}"
     if StarkShrinker.isShrunk root.wrapper.proof then
       let zk := (StarkShrinker.aiurEnvelopeIsZk root.wrapper.proof).getD false
       let catalogStmt :=

@@ -137,7 +137,7 @@ def hooks : Ix.Cli.BatchVerifier.Hooks where
     Ix.Cert.MultiStark.Pinned.ixVerifyOnce key claims proof
   qrom64Verifier? := some Ix.Cert.MultiStark.BatchLogDeg23.verifyBatchBytesPinnedLogDeg23
   fixedChecker? := some Ix.Cert.MultiStark.ConsumerKeyCheck.consumerKeyCheck
-  fixedKeyOnlyChecker? := some Ix.Cert.MultiStark.ConsumerKeyCheck.consumerKeyOnlyCheck
+  fixedKeyOnlyChecker? := some Ix.Cert.MultiStark.ConsumerKeyCheck.consumerKeyOnlyCheckAuto
   outerClaimWideChecker? := some outerClaimOkWideCompatWithEntry
   outerClaimTiling2Checker? := some outerClaimOkTiling2CheckedAdapter
   outerChecker? := some Ix.Cert.MultiStark.OuterCompact.outerAcceptsStrict
@@ -146,6 +146,6 @@ def hooks : Ix.Cli.BatchVerifier.Hooks where
   outerClaim1HopVerifier? := some verifyEp1Claim1Hop
   outerClaimTiling2Verifier? := some verifyEp1ClaimTiling2
   deriveWideKey? := some deriveWideKey
-  fixedIxvmKeyAdmissible? := some Ix.Cert.MultiStark.FixedIxvmKeyCheck.fixedIxvmKeyAdmissible
+  fixedIxvmKeyAdmissible? := some Ix.Cert.MultiStark.FixedIxvmKeyCheck.fixedIxvmKeyAdmissibleV7OrV6
 
 end Ix.Cli.BatchVerifierLean

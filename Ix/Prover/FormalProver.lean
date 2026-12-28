@@ -47,13 +47,13 @@ and key. -/
 def System : Type := SystemNonempty.type
 instance : Nonempty System := SystemNonempty.property
 
-/-- The STARK parameters a system is prepared for. The defaults are the
-prover's (`aiur::trace::stark::Parameters::DEFAULT`). -/
+/-- The Pure Protocol `v7` (`Fp^5` + `BLAKE2b-512` 128-bit PQ QROM, `mla=4, lfp=8`
+contractive `CDHZ25`) STARK parameters a system is prepared for. -/
 structure ProtocolParameters where
-  logBlowup : Nat := 2
-  numQueries : Nat := 128
+  logBlowup : Nat := 3
+  numQueries : Nat := 187
   commitProofOfWorkBits : Nat := 0
-  queryProofOfWorkBits : Nat := 20
+  queryProofOfWorkBits : Nat := 28
 
 @[extern "rs_formal_registry_new"]
 opaque Registry.new : IO Registry
@@ -310,9 +310,13 @@ prefix; recursive proofs are raw. Returns the number of trace shards. -/
 opaque System.verify (system : @& System) (entry : @& String) (args : @& Array UInt64)
   (proof : @& ByteArray) : IO Nat
 
-/-- A system's verifying key. -/
+/-- A system's verifying key (layout 8 transparent Pure Protocol `v7`). -/
 @[extern "rs_formal_system_key"]
 opaque System.key (system : @& System) : IO ByteArray
+
+/-- A system's hiding Protocol `v7-zk` verifying key (layout 9, `W_R = 8`, `fixed_outer_shape = 1`). -/
+@[extern "rs_formal_system_zk_key"]
+opaque System.zkKey (system : @& System) : IO ByteArray
 
 /-- The fixed data of a system's program, from which its fixed traces are built
 (`Ix.Cert.MultiStark.FixedTables.Source.ofBytes`): little-endian `u64`s, the table count, per

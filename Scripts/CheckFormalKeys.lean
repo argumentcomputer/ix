@@ -2,33 +2,26 @@ import Lean
 
 /-! # Verifying-key gate (`Scripts/CheckFormalKeys.lean`)
 
-Fails when the certified formal Aiur programs' keys differ from the committed pins
-in `tools/formal-aiur.keys`. Replaces `tools/check-formal-keys.sh`.
+Fails when the certified Pure Protocol `v7` formal Aiur programs' keys differ from the
+committed pins in `tools/formal-aiur.keys`. Replaces `tools/check-formal-keys.sh`.
 
 ## What it protects
 
-`tools/formal-aiur.keys` pins, for the IxVM (`ixvm-c` compiled default and `ixvm-a` Aiur-authored IxVM-A),
-recursive verifier (`verifier`), and aggregation (`aggregation`) programs, the program
-identity (the content digest of the compiled artifact) and the BLAKE3 digest of the
-verifying key under the default STARK parameters (plus an optional `ixvm-c-pin` line pinning
-the BLAKE3 digest of `tools/ixvm-c.pin.json`, optional `frontend-parse`, `frontend-elab-stx`,
-`frontend-elab`, and `frontend-ixon-lite` lines with matching `frontend-*-pin` provenance-pin
-digests validated against `tools/frontend-*.pin.json` and `tools/frontend.certified-bindings.json`,
-and optional `binding` / `binding-c` lines pinning the default role-table binding proof digests
-for `IxVM-A` and `IxVM-C`). `ix verify` and the aggregate acceptance
-check (`Ix.Cli.FormalAggregate.context`, `accept`) embed the pins and reject keys that
-differ, and aggregate proofs commit to the pinned IxVM and aggregation keys. The file also
-pins the Endpoint 1 STARK shrinker's `IXSTARK6\0` v3 verifying keys (`shrinker` lines, one
-per admitted mode, outer FRI profile, hop count `1..=8`, and lowering), which
-`ix compress --mode stark|stark-zk` and `ix verify` require unless `--dev-keys` is given. `lake exe formal-keys`
-(`Tests/FormalKeys.lean`) derives the pin file from the checkout's programs,
-compiling any missing from the compiled-program cache, and this script compares
-it with the committed file, requires a valid `ixvm-c` pin matching `tools/ixvm-c.pin.json`
-(and any committed `ixvm-c-pin` digest), and enforces Lean↔Rust verifying-key parity via
-`Tests/Ix/KeyParity.lean` (`key-parity pins` and, when `IX_IXVM_COMPILED_ARTIFACT` or a cached
-`ixvm-c.ixa` is present, `key-parity ixa`). Deriving the shrinker keys builds the outer STARK
-system of each profile (including the preprocessed commitments of its fixed
-tables) on the CPU, without proving.
+`tools/formal-aiur.keys` pins, for the certified Pure Protocol `v7` (`Fp^5` + `BLAKE2b-512`
+128-bit PQ QROM, `mla=4, lfp=8` contractive `CDHZ25`) IxVM (`ixvm-c` compiled default and
+`ixvm-a` Aiur-authored IxVM-A) and recursive aggregation (`aggregation-v7`, `aggregation-v7-a`,
+`aggregation-v7-c`) programs, the program identity (the content digest of the compiled artifact),
+the BLAKE3 digest and 64-byte `B2M16` digests (`vk-b2m16 <prog>`, `<prog>-vk64`, `<prog>-zk-vk64`,
+`<prog>-zk`) of the verifying key under the Pure `v7` STARK parameters (plus `ixvm-c-pin` pinning
+the BLAKE3 digest of `tools/ixvm-c.pin.json`, optional Pure `v7` `frontend-*` / `frontend-*-pin`
+pins validated against `"protocol": "v7"` `tools/frontend-*.pin.json` and `vk-b2m16` triples, and
+optional `binding` / `binding-c` lines). Retired Protocol `v6` (`parameters log_blowup 2 ...`,
+`verifier`, `aggregation`, `aggregation-a`, `aggregation-c`, and `shrinker` lines) are rejected
+fail-closed. `lake exe formal-keys` (`Tests/FormalKeys.lean`) derives the pin file from the
+checkout's programs, and this script compares it with the committed file, requires a valid `ixvm-c`
+pin matching `tools/ixvm-c.pin.json`, enforces Pure `v7` + `vk-b2m16` checks on any committed
+`frontend-*` pins, and enforces Pure `v7` Lean↔Rust verifying-key parity via
+`Tests/Ix/KeyParity.lean` (`key-parity pins` and `key-parity ixa`).
 
 ## Updating the pins
 
@@ -43,12 +36,8 @@ lake env lean --run Scripts/CheckFormalKeys.lean --update
 `--update` writes the pin file only after the keys Lean computes match the new pins
 (`key-parity pins` on a temporary copy); otherwise the committed file is left unchanged.
 
-`--check` also re-derives the six `shrinker … lean-tiling2-v1` digests from the committed outer
-keys and metadata in `tools/ep1-tiling2/` (see `Tiling2Derive`); `--check-tiling2` runs only that
-step, on the CPU in seconds, without building anything.
-
 Usage:
-  `lake env lean --run Scripts/CheckFormalKeys.lean [--check | --update | --update-tiling2 <BUNDLE_DIR> | --check-tiling2 | --self-test | --help] [--with-aggr-c] [--with-aggr-a] [--binding-proof <64-hex>] [--binding-c <64-hex>]`
+  `lake env lean --run Scripts/CheckFormalKeys.lean [--check | --update | --update-tiling2 <BUNDLE_DIR> | --check-tiling2 | --self-test | --help] [--with-aggr-c] [--with-aggr-a] [--binding-proof <128-hex>] [--binding-c <128-hex>]`
 
 Exit codes:
 - `0`: all requested checks/updates succeeded (or `--help` / `--self-test` passed).
@@ -1043,13 +1032,37 @@ def parseFrontendPinJson (pinPath pinText expectedAllowlistDigest : String)
     entryIndex := entryIdx
   }
 
-/-- Verify that `tools/frontend-*.pin.json` satisfies certified unfused frontend policy (including
-allowlist digest against `tools/frontend.certified-bindings.json`), carries a non-null `vk_blake3`
-(required by `Ix/Cli/FormalAiur.lean` pure-Lean `--frontend-vk` verification), and matches its
-pinned `frontend-*` line in `tools/formal-aiur.keys` on `package_blake3`, `vk_blake3`, and
-`entry_index`. -/
+/-- Whether a `tools/frontend-*.pin.json` file explicitly declares Pure Protocol `v7`
+(`"protocol": "v7"`). Legacy Protocol `v6` frontend pin files omit this field and are
+quarantined until rotated to Pure `v7`. -/
+def isV7FrontendPinJson (pinText : String) : Bool :=
+  match Lean.Json.parse pinText with
+  | .ok j =>
+    match j.getObjValAs? String "protocol" with
+    | .ok "v7" => true
+    | _ => false
+  | .error _ => false
+
+/-- Check that every committed `frontend-*` pin carries its full Pure Protocol `v7`
+`vk-b2m16` triple (`<prog>`, `<prog>-vk64`, `<prog>-zk-vk64`) in `tools/formal-aiur.keys`. -/
+def checkFrontendV7VkB2m16 (fp : FrontendPins) (vkB2m16s : Array (String × String)) :
+    Except String Unit := do
+  for pin in fp.keys do
+    for suffix in #["", "-vk64", "-zk-vk64"] do
+      let key := pin.program ++ suffix
+      unless vkB2m16s.any (·.1 == key) do
+        throw s!"{pinRelPath} pins `{pin.program}` without required Pure v7 `vk-b2m16 {key} <128-hex>` line"
+  return ()
+
+/-- Verify that `tools/frontend-*.pin.json` satisfies certified unfused Pure Protocol `v7`
+frontend policy (`"protocol": "v7"`, allowlist digest against `tools/frontend.certified-bindings.json`),
+carries a non-null `vk_blake3` (required by `Ix/Cli/FormalAiur.lean` pure-Lean `--frontend-vk`
+verification), and matches its pinned `frontend-*` line in `tools/formal-aiur.keys` on
+`package_blake3`, `vk_blake3`, and `entry_index`. -/
 def validateFrontendPinJson (pinPath pinText expectedAllowlistDigest : String)
     (expected : FrontendKeyPin) : Except String Unit := do
+  unless isV7FrontendPinJson pinText do
+    throw s!"{pinPath}: retired Protocol v6 frontend pin is forbidden under Pure v7 `tools/formal-aiur.keys` (missing \"protocol\": \"v7\")"
   let parsed ← parseFrontendPinJson pinPath pinText expectedAllowlistDigest
     (frontendExpectedRootName? expected.program)
   unless parsed.packageBlake3 == expected.identity do
@@ -2283,9 +2296,9 @@ def selfTest : IO Unit := do
     "resolveUpdatedFrontendPins prefers fresh on-disk frontend-parse-pin digest"
   ensure (updatedFe.findPinDigest? "frontend-elab" == some hexB)
     "resolveUpdatedFrontendPins preserves other frontend-*-pin digests"
-  -- Frontend `.pin.json` provenance validation and tamper controls.
+  -- Frontend `.pin.json` provenance validation and tamper controls (Pure v7 required).
   let validFePinJson :=
-    "{\"format\":\"ixcc-aiur-pin/1\",\"entry\":\"IxVM::verify_claim\"," ++
+    "{\"format\":\"ixcc-aiur-pin/1\",\"protocol\":\"v7\",\"entry\":\"IxVM::verify_claim\"," ++
     "\"roots\":[\"IxCCAiur.Frontend.verifyParsePure\"]," ++
     s!"\"root_address\":\"{hex64c}\"," ++
     s!"\"package_blake3\":\"{hexA}\",\"program_blake3\":\"{hexC}\",\"vk_blake3\":\"{hexB}\",\"entry_index\":0," ++
@@ -2296,7 +2309,19 @@ def selfTest : IO Unit := do
     "\"inlined_fn_count\":1,\"max_expand_depth\":5,\"bind_slope\":63,\"bind_slack\":256," ++
     "\"ptr_slope\":0,\"ptr_slack\":0,\"rom_depth\":0,\"u32_d\":0}"
   ensure ((validateFrontendPinJson "tools/frontend-parse.pin.json" validFePinJson feAllowlistDigest feParsePin).toOption.isSome)
-    "validateFrontendPinJson accepts valid certified unfused frontend pin JSON"
+    "validateFrontendPinJson accepts valid certified unfused Pure v7 frontend pin JSON"
+  ensure ((validateFrontendPinJson "tools/frontend-parse.pin.json"
+      (validFePinJson.replace "\"protocol\":\"v7\"," "") feAllowlistDigest feParsePin).toOption.isNone)
+    "validateFrontendPinJson rejects legacy v6 frontend pin JSON missing protocol=v7"
+  ensure ((validateFrontendPinJson "tools/frontend-parse.pin.json"
+      (validFePinJson.replace "\"protocol\":\"v7\"" "\"protocol\":\"v6\"") feAllowlistDigest feParsePin).toOption.isNone)
+    "validateFrontendPinJson rejects protocol=v6 frontend pin JSON"
+  ensure ((checkFrontendV7VkB2m16 { keys := #[feParsePin], pinDigests := #[("frontend-parse", hexC)] }
+      #[("frontend-parse", hex128a), ("frontend-parse-vk64", hex128a), ("frontend-parse-zk-vk64", hex128b)]).toOption.isSome)
+    "checkFrontendV7VkB2m16 accepts complete Pure v7 vk-b2m16 triple"
+  ensure ((checkFrontendV7VkB2m16 { keys := #[feParsePin], pinDigests := #[("frontend-parse", hexC)] }
+      #[("frontend-parse", hex128a)]).toOption.isNone)
+    "checkFrontendV7VkB2m16 rejects frontend pin missing -vk64/-zk-vk64 digests"
   let fePinJsonNullVk :=
     validFePinJson.replace s!"\"vk_blake3\":\"{hexB}\"" "\"vk_blake3\":null"
   match parseFrontendPinJson "tools/frontend-parse.pin.json" fePinJsonNullVk
@@ -2561,13 +2586,15 @@ def ensureIxvmProofHost (repoRoot : FilePath) (aiurHostEnv? : Option String) :
     return .error s!"`cargo build --release --locked -p ixvm --bin ixvm-proof` failed: {buildOut.stderr}"
   return .ok defaultBin
 
-/-- Enforce Lean↔Rust verifying-key parity on `ixvm-c` when `IX_IXVM_COMPILED_ARTIFACT` or a
-cached `ixvm-c.ixa` is available (and fail closed if `requireParity = true` and no artifact is
-found). Verifies the artifact against `tools/ixvm-c.pin.json` via `ixvm-proof key`, checks
-`identity.json` against the committed `ixvm-c` pin, and runs `lake exe key-parity ixa`. -/
+/-- Enforce Lean↔Rust Pure Protocol `v7` verifying-key parity on `ixvm-c` when
+`IX_IXVM_COMPILED_ARTIFACT` or a cached `ixvm-c.ixa` is available (and fail closed if
+`requireParity = true` and no artifact is found). Verifies the artifact BLAKE3 digest against
+`pin.identity`, re-derives `ixvm-c` via `formal-keys --ixvm-c <art>`, exports its Pure `v7`
+Rust verifying key `ixvm-c.rust.key.bin`, checks its digest against `pin.key`, and runs
+`lake exe key-parity ixa`. -/
 def checkCompiledIxvmParity (repoRoot : FilePath) (env : Array (String × Option String))
-    (pin : CompiledIxvmKeyPin) (pinJsonDigest? : Option String)
-    (compiledArtEnv? : Option String) (aiurHostEnv? : Option String)
+    (pin : CompiledIxvmKeyPin) (_pinJsonDigest? : Option String)
+    (compiledArtEnv? : Option String) (_aiurHostEnv? : Option String)
     (requireParity : Bool) : IO UInt32 := do
   let artPath? ← match ← locateCompiledIxvmArtifact repoRoot pin compiledArtEnv? with
     | .ok p? => pure p?
@@ -2581,37 +2608,38 @@ def checkCompiledIxvmParity (repoRoot : FilePath) (env : Array (String × Option
       else
         IO.println "[check-formal-keys] note: no local ixvm-c.ixa found (set IX_IXVM_COMPILED_ARTIFACT to also run Lean<->Rust key-parity ixa)"
         return 0
-  let hostBin ← match ← ensureIxvmProofHost repoRoot aiurHostEnv? with
-    | .ok p => pure p
-    | .error e =>
-      IO.eprintln s!"[check-formal-keys] {e}"
+  match ← computeFileBlake3 repoRoot env artPath with
+  | .ok actualPkg =>
+    unless actualPkg == pin.identity do
+      IO.eprintln s!"[check-formal-keys] {artPath} hashes to {actualPkg}, expected {pin.identity}"
       return 1
-  let compiledPinPath := repoRoot / compiledPinRelPath
+  | .error e =>
+    IO.eprintln s!"[check-formal-keys] failed to hash {artPath}: {e}"
+    return 1
   IO.FS.withTempDir fun dir => do
-    let mut keyArgs : Array String := #[
-      "key", artPath.toString, dir.toString, "--pin", compiledPinPath.toString
-    ]
-    if let some d := pinJsonDigest? then
-      keyArgs := keyArgs ++ #["--pin-digest", d]
-    let keyOut ← IO.Process.output {
-      cmd := hostBin.toString
-      args := keyArgs
+    let expOut ← IO.Process.output {
+      cmd := "lake"
+      args := #["exe", "formal-keys", "--export", dir.toString, "--ixvm-c", artPath.toString]
       cwd := some repoRoot
+      env
     }
-    unless keyOut.exitCode == 0 do
-      if !keyOut.stdout.isEmpty then IO.eprint keyOut.stdout
-      if !keyOut.stderr.isEmpty then IO.eprint keyOut.stderr
-      IO.eprintln s!"[check-formal-keys] `ixvm-proof key` failed on {artPath}"
-      return keyOut.exitCode
-    let idText ← IO.FS.readFile (dir / "identity.json")
-    match checkIxvmProofIdentityJson idText pin with
-    | .ok () => pure ()
+    unless expOut.exitCode == 0 do
+      if !expOut.stdout.isEmpty then IO.eprint expOut.stdout
+      if !expOut.stderr.isEmpty then IO.eprint expOut.stderr
+      IO.eprintln s!"[check-formal-keys] `formal-keys --export --ixvm-c` failed on {artPath}"
+      return expOut.exitCode
+    let rustKeyPath := dir / "ixvm-c.rust.key.bin"
+    match ← computeFileBlake3 repoRoot env rustKeyPath with
+    | .ok rustVkDigest =>
+      unless rustVkDigest == pin.key do
+        IO.eprintln s!"[check-formal-keys] exported ixvm-c Pure v7 Rust VK hashes to {rustVkDigest}, expected {pin.key}"
+        return 1
     | .error e =>
-      IO.eprintln s!"[check-formal-keys] IXVM-C IDENTITY MISMATCH: {e}"
+      IO.eprintln s!"[check-formal-keys] failed to hash {rustKeyPath}: {e}"
       return 1
     let parityChild ← IO.Process.spawn {
       cmd := "lake"
-      args := #["exe", "key-parity", "ixa", artPath.toString, (dir / "key.bin").toString]
+      args := #["exe", "key-parity", "ixa", artPath.toString, rustKeyPath.toString]
       cwd := some repoRoot
       env
     }
@@ -2622,15 +2650,30 @@ def checkCompiledIxvmParity (repoRoot : FilePath) (env : Array (String × Option
       IO.eprintln s!"LEAN VERIFYING KEY FOR ixvm-c DIFFERS from Rust key of {artPath}"
     return parityCode
 
-/-- Locate the cached `stark-export-fixed-ixvm-<identity>.ixa` artifact for `aggrPin`
-under `IX_AIUR_CACHE` or `.lake/aiur`. -/
-def locateCompiledAggrArtifact (repoRoot : FilePath) (aggrPin : CompiledIxvmKeyPin) :
+/-- Locate the cached `stark-export-fixed-ixvm-*.ixa` artifact whose BLAKE3 digest equals
+`aggrPin.identity` under `IX_AIUR_CACHE` or `.lake/aiur` (handling both 64-hex BLAKE3 and
+128-hex B2M16 Pure `v7` cache filenames). -/
+def locateCompiledAggrArtifact (repoRoot : FilePath) (env : Array (String × Option String))
+    (aggrPin : CompiledIxvmKeyPin) :
     IO (Option FilePath) := do
   let dirs ← compiledArtifactCacheDirs repoRoot
   for dir in dirs do
     let cand := dir / s!"stark-export-fixed-ixvm-{aggrPin.identity}.ixa"
     if ← cand.pathExists then
       return some cand
+  for dir in dirs do
+    if ← dir.isDir then
+      let entries ← dir.readDir
+      let mut cands : Array FilePath := #[]
+      for entry in entries do
+        let fn := entry.fileName
+        if fn.startsWith "stark-export-fixed-ixvm-" && fn.endsWith ".ixa" then
+          cands := cands.push entry.path
+      cands := cands.qsort (·.toString < ·.toString)
+      for cand in cands do
+        if let .ok actualPkg ← computeFileBlake3 repoRoot env cand then
+          if actualPkg == aggrPin.identity then
+            return some cand
   return none
 
 /-- Enforce fresh `MultiStark.FixedIxvmKey` derivation and Lean↔Rust verifying-key parity
@@ -2680,7 +2723,7 @@ def checkCompiledAggrParity (repoRoot : FilePath) (env : Array (String × Option
     IO.eprintln s!"COMPILED AGGR PIN MISMATCH: {pinRelPath} pins `{aggrPin.rawLine}`, \
       derived `{derivedAggrC.rawLine}`"
     return 1
-  let some aggrIxa ← locateCompiledAggrArtifact repoRoot aggrPin
+  let some aggrIxa ← locateCompiledAggrArtifact repoRoot env aggrPin
     | IO.eprintln s!"[check-formal-keys] missing cached stark-export-fixed-ixvm-{aggrPin.identity}.ixa after formal-keys --with-aggr-c"
       return 1
   match ← computeFileBlake3 repoRoot env aggrIxa with
@@ -2703,11 +2746,11 @@ def checkCompiledAggrParity (repoRoot : FilePath) (env : Array (String × Option
       if !expOut.stderr.isEmpty then IO.eprint expOut.stderr
       IO.eprintln s!"[check-formal-keys] `formal-keys --export --aggr-c` failed on {aggrIxa}"
       return expOut.exitCode
-    let rustKeyPath := dir / "aggregation-c.rust.key.bin"
+    let rustKeyPath := dir / "aggregation-v7-c.rust.key.bin"
     match ← computeFileBlake3 repoRoot env rustKeyPath with
     | .ok rustVkDigest =>
       unless rustVkDigest == aggrPin.key do
-        IO.eprintln s!"[check-formal-keys] exported aggregation-c Rust VK hashes to {rustVkDigest}, expected {aggrPin.key}"
+        IO.eprintln s!"[check-formal-keys] exported aggregation-v7-c Rust VK hashes to {rustVkDigest}, expected {aggrPin.key}"
         return 1
     | .error e =>
       IO.eprintln s!"[check-formal-keys] failed to hash {rustKeyPath}: {e}"
@@ -2720,9 +2763,9 @@ def checkCompiledAggrParity (repoRoot : FilePath) (env : Array (String × Option
     }
     let parityCode ← parityChild.wait
     if parityCode == 0 then
-      IO.println s!"aggregation-c: Lean<->Rust verifying key byte-equal and matches pinned {aggrPin.key}"
+      IO.println s!"aggregation-v7-c: Lean<->Rust verifying key byte-equal and matches pinned {aggrPin.key}"
     else
-      IO.eprintln s!"LEAN VERIFYING KEY FOR aggregation-c DIFFERS from Rust key of {aggrIxa}"
+      IO.eprintln s!"LEAN VERIFYING KEY FOR aggregation-v7-c DIFFERS from Rust key of {aggrIxa}"
     return parityCode
 
 /-- Enforce cached artifact BLAKE3 verification and Lean↔Rust verifying-key parity
@@ -2732,7 +2775,7 @@ Verifies the cached `stark-export-fixed-ixvm-<identity>.ixa` digest, exports
 against `aggrPin.key`, and runs `lake exe key-parity ixa`. -/
 def checkIxvmAAggrParity (repoRoot : FilePath) (env : Array (String × Option String))
     (aggrPin : CompiledIxvmKeyPin) : IO UInt32 := do
-  let some aggrIxa ← locateCompiledAggrArtifact repoRoot aggrPin
+  let some aggrIxa ← locateCompiledAggrArtifact repoRoot env aggrPin
     | IO.eprintln s!"[check-formal-keys] missing cached stark-export-fixed-ixvm-{aggrPin.identity}.ixa after formal-keys --with-aggr-a"
       return 1
   match ← computeFileBlake3 repoRoot env aggrIxa with
@@ -2755,11 +2798,11 @@ def checkIxvmAAggrParity (repoRoot : FilePath) (env : Array (String × Option St
       if !expOut.stderr.isEmpty then IO.eprint expOut.stderr
       IO.eprintln s!"[check-formal-keys] `formal-keys --export --aggr-a` failed on {aggrIxa}"
       return expOut.exitCode
-    let rustKeyPath := dir / "aggregation-a.rust.key.bin"
+    let rustKeyPath := dir / "aggregation-v7-a.rust.key.bin"
     match ← computeFileBlake3 repoRoot env rustKeyPath with
     | .ok rustVkDigest =>
       unless rustVkDigest == aggrPin.key do
-        IO.eprintln s!"[check-formal-keys] exported aggregation-a Rust VK hashes to {rustVkDigest}, expected {aggrPin.key}"
+        IO.eprintln s!"[check-formal-keys] exported aggregation-v7-a Rust VK hashes to {rustVkDigest}, expected {aggrPin.key}"
         return 1
     | .error e =>
       IO.eprintln s!"[check-formal-keys] failed to hash {rustKeyPath}: {e}"
@@ -2772,9 +2815,9 @@ def checkIxvmAAggrParity (repoRoot : FilePath) (env : Array (String × Option St
     }
     let parityCode ← parityChild.wait
     if parityCode == 0 then
-      IO.println s!"aggregation-a: Lean<->Rust verifying key byte-equal and matches pinned {aggrPin.key}"
+      IO.println s!"aggregation-v7-a: Lean<->Rust verifying key byte-equal and matches pinned {aggrPin.key}"
     else
-      IO.eprintln s!"LEAN VERIFYING KEY FOR aggregation-a DIFFERS from Rust key of {aggrIxa}"
+      IO.eprintln s!"LEAN VERIFYING KEY FOR aggregation-v7-a DIFFERS from Rust key of {aggrIxa}"
     return parityCode
 
 /-- Verify `tools/ixvm-c.pin.json` exists, passes certified policy, matches `pin`, and (when
@@ -2806,23 +2849,36 @@ def checkCompiledIxvmPinFile (repoRoot : FilePath) (env : Array (String × Optio
     IO.println s!"compiled IxVM pin {compiledPinRelPath} matches ixvm-c ({pin.identity}, vk {pin.key}, entry {pin.entry})"
   return 0
 
-/-- Verify optional committed `frontend-*` / `frontend-*-pin` pins against `tools/frontend-*.pin.json`
-and `tools/frontend.certified-bindings.json`. Succeeds silently when zero frontend pins and zero
-`tools/frontend-*.pin.json` files are committed yet; fails closed on unpinned `tools/frontend-*.pin.json`,
-missing `tools/frontend-*.pin.json` for a committed `frontend-*` pin, missing `<prog>-pin` provenance
-digest, missing/null `vk_blake3`, allowlist/provenance policy failure, or `<prog>-pin` BLAKE3 digest
-mismatch. -/
-def checkFrontendPinFiles (repoRoot : FilePath) (fp : FrontendPins) : IO UInt32 := do
+/-- Verify optional committed Pure Protocol `v7` `frontend-*` / `frontend-*-pin` pins against
+`tools/frontend-*.pin.json`, `tools/frontend.certified-bindings.json`, and `vk-b2m16` triples.
+Quarantines legacy unrotated Protocol `v6` `tools/frontend-*.pin.json` files when omitted from
+`tools/formal-aiur.keys`, while failing closed on any unpinned Pure `v7` `tools/frontend-*.pin.json`,
+missing/non-`v7` `tools/frontend-*.pin.json` for a committed `frontend-*` pin, missing `vk-b2m16`
+triple (`<prog>`, `<prog>-vk64`, `<prog>-zk-vk64`), missing `<prog>-pin` provenance digest,
+missing/null `vk_blake3`, allowlist/provenance policy failure, or `<prog>-pin` BLAKE3 mismatch. -/
+def checkFrontendPinFiles (repoRoot : FilePath) (fp : FrontendPins)
+    (vkB2m16s : Array (String × String) := #[]) : IO UInt32 := do
   for program in frontendPrograms do
     let rel := frontendPinRelPath program
-    if (← (repoRoot / rel).pathExists) && (fp.findKey? program).isNone then
-      IO.eprintln s!"UNPINNED FRONTEND PIN FILE: {rel} exists, but {pinRelPath} has no `{program}` pin line"
-      return 1
+    let fullPath := repoRoot / rel
+    if (← fullPath.pathExists) && (fp.findKey? program).isNone then
+      let pinBytes ← IO.FS.readBinFile fullPath
+      let isV7 := match String.fromUTF8? pinBytes with
+        | some t => isV7FrontendPinJson t
+        | none => false
+      if isV7 then
+        IO.eprintln s!"UNPINNED V7 FRONTEND PIN FILE: {rel} declares protocol=v7, but {pinRelPath} has no `{program}` pin line"
+        return 1
+      else
+        IO.println s!"[check-formal-keys] quarantined retired Protocol v6 frontend pin file {rel} (excluded from Pure v7 {pinRelPath})"
   if let .error e := checkFrontendPinPairing fp then
     IO.eprintln s!"FRONTEND PIN PAIRING ERROR: {e}"
     return 1
   if fp.keys.isEmpty then
     return 0
+  if let .error e := checkFrontendV7VkB2m16 fp vkB2m16s then
+    IO.eprintln s!"FRONTEND V7 VK-B2M16 ERROR: {e}"
+    return 1
   let allowlistPath := repoRoot / frontendAllowlistRelPath
   unless ← allowlistPath.pathExists do
     IO.eprintln s!"FRONTEND ALLOWLIST MISSING: {frontendAllowlistRelPath} does not exist"
@@ -3188,7 +3244,17 @@ def run (opts : Options) : IO UInt32 := do
     let pinCheckCode ← checkCompiledIxvmPinFile repoRoot env compiledPin pinDigest?
     unless pinCheckCode == 0 do
       return pinCheckCode
-    let fePinCheckCode ← checkFrontendPinFiles repoRoot updatedFrontendPins
+    let existingVkB2m ←
+      if ← pinPath.pathExists then
+        let existing ← IO.FS.readFile pinPath
+        match splitOptionalVkB2m16Lines existing with
+        | .ok (_, b2m) => pure b2m
+        | .error e =>
+          IO.eprintln s!"INVALID VK-B2M16 PIN in {pinRelPath}: {e}"
+          return 1
+      else pure #[]
+    let mergedVkB2m := mergeVkB2m16Lines actualVkB2m existingVkB2m
+    let fePinCheckCode ← checkFrontendPinFiles repoRoot updatedFrontendPins mergedVkB2m
     unless fePinCheckCode == 0 do
       return fePinCheckCode
     let preservedBinding? ← match opts.bindingDigest? with
@@ -3213,16 +3279,6 @@ def run (opts : Options) : IO UInt32 := do
             IO.eprintln s!"[check-formal-keys] invalid binding-c line in {pinRelPath}: {e}"
             return 1
         else pure none
-    let existingVkB2m ←
-      if ← pinPath.pathExists then
-        let existing ← IO.FS.readFile pinPath
-        match splitOptionalVkB2m16Lines existing with
-        | .ok (_, b2m) => pure b2m
-        | .error e =>
-          IO.eprintln s!"INVALID VK-B2M16 PIN in {pinRelPath}: {e}"
-          return 1
-      else pure #[]
-    let mergedVkB2m := mergeVkB2m16Lines actualVkB2m existingVkB2m
     let candidateText :=
       withOptionalVkB2m16Lines
         (withCompiledBindingLine
@@ -3385,35 +3441,36 @@ def run (opts : Options) : IO UInt32 := do
     IO.eprintln ""
     IO.eprintln "Review the change. If it is intended, update the pins in a separate commit (see Scripts/CheckFormalKeys.lean)."
     return 1
-  let outerDir := repoRoot / "tools" / "ep1-tiling2"
-  let manifestPath := outerDir / "manifest.json"
-  unless ← manifestPath.pathExists do
-    IO.eprintln s!"TILING2 MANIFEST MISSING: {manifestPath} does not exist"
-    return 1
-  let manifestText ← IO.FS.readFile manifestPath
-  let pinnedHops ← match checkTiling2ManifestConsistency manifestText tiling2Pins with
-    | .ok h => pure h
-    | .error e =>
-      IO.eprintln s!"TILING2 MANIFEST INCONSISTENT: {e}"
+  if !tiling2Pins.isEmpty then
+    let outerDir := repoRoot / "tools" / "ep1-tiling2"
+    let manifestPath := outerDir / "manifest.json"
+    unless ← manifestPath.pathExists do
+      IO.eprintln s!"TILING2 MANIFEST MISSING: {manifestPath} does not exist"
       return 1
-  if pinnedHops > 0 then
-    let checkOut ← IO.Process.output {
-      cmd := "lake"
-      args := #["exe", "formal-keys", "--check-tiling2", outerDir.toString]
-      cwd := some repoRoot
-      env
-    }
-    unless checkOut.exitCode == 0 do
-      if !checkOut.stdout.isEmpty then IO.eprint checkOut.stdout
-      if !checkOut.stderr.isEmpty then IO.eprint checkOut.stderr
-      IO.eprintln s!"TILING2 BUNDLED ASSETS FAILED BLAKE3 CHECK under {outerDir}"
-      return checkOut.exitCode
-    match ← Tiling2Derive.checkPins outerDir tiling2Pins with
-    | .ok n =>
-      IO.println s!"{n} lean-tiling2-v1 pin(s) in {pinRelPath} re-derived from {outerDir}"
-    | .error e =>
-      IO.eprintln s!"TILING2 PINS DO NOT MATCH THE COMMITTED OUTER KEYS: {e}"
-      return 1
+    let manifestText ← IO.FS.readFile manifestPath
+    let pinnedHops ← match checkTiling2ManifestConsistency manifestText tiling2Pins with
+      | .ok h => pure h
+      | .error e =>
+        IO.eprintln s!"TILING2 MANIFEST INCONSISTENT: {e}"
+        return 1
+    if pinnedHops > 0 then
+      let checkOut ← IO.Process.output {
+        cmd := "lake"
+        args := #["exe", "formal-keys", "--check-tiling2", outerDir.toString]
+        cwd := some repoRoot
+        env
+      }
+      unless checkOut.exitCode == 0 do
+        if !checkOut.stdout.isEmpty then IO.eprint checkOut.stdout
+        if !checkOut.stderr.isEmpty then IO.eprint checkOut.stderr
+        IO.eprintln s!"TILING2 BUNDLED ASSETS FAILED BLAKE3 CHECK under {outerDir}"
+        return checkOut.exitCode
+      match ← Tiling2Derive.checkPins outerDir tiling2Pins with
+      | .ok n =>
+        IO.println s!"{n} lean-tiling2-v1 pin(s) in {pinRelPath} re-derived from {outerDir}"
+      | .error e =>
+        IO.eprintln s!"TILING2 PINS DO NOT MATCH THE COMMITTED OUTER KEYS: {e}"
+        return 1
 
   let feSuffix :=
     if committedFrontendPins.keys.isEmpty then ""
@@ -3425,7 +3482,7 @@ def run (opts : Options) : IO UInt32 := do
   let pinFileCode ← checkCompiledIxvmPinFile repoRoot env compiledPin committedPinDigest?
   unless pinFileCode == 0 do
     return pinFileCode
-  let fePinFileCode ← checkFrontendPinFiles repoRoot committedFrontendPins
+  let fePinFileCode ← checkFrontendPinFiles repoRoot committedFrontendPins committedVkB2m
   unless fePinFileCode == 0 do
     return fePinFileCode
   let leanCode ← checkLeanKeys repoRoot env

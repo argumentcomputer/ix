@@ -143,7 +143,7 @@ def main (args : List String) : IO UInt32 := do
       let admCfg : BatchVerifier.Config := {
         hooks := {
           fixedIxvmKeyAdmissible? :=
-            some Ix.Cert.MultiStark.FixedIxvmKeyCheck.fixedIxvmKeyAdmissible
+            some Ix.Cert.MultiStark.FixedIxvmKeyCheck.fixedIxvmKeyAdmissibleV7OrV6
         }
       }
       let s ← fixedIxvmAggregationArtifact default registry cKey (vcfg := admCfg)
@@ -160,7 +160,7 @@ def main (args : List String) : IO UInt32 := do
       let admCfg : BatchVerifier.Config := {
         hooks := {
           fixedIxvmKeyAdmissible? :=
-            some Ix.Cert.MultiStark.FixedIxvmKeyCheck.fixedIxvmKeyAdmissible
+            some Ix.Cert.MultiStark.FixedIxvmKeyCheck.fixedIxvmKeyAdmissibleV7OrV6
         }
       }
       let s ← fixedIxvmAggregationArtifact default registry aKey (vcfg := admCfg)
@@ -198,12 +198,26 @@ def main (args : List String) : IO UInt32 := do
       IO.eprintln s!"{name}: wrote the key and the fixed source to {dir}"
     return 0
   let mut pins : Array FormalKeys.Pin := #[]
+  let mut extraB2m : Array String := #[]
+  let pushV7AuxB2m (prog : String) (vkBytes zkVkBytes : ByteArray)
+      (acc : Array String) : IO (Array String) := do
+    unless vkBytes.size ≥ 70 && zkVkBytes.size ≥ 70 do
+      throw (IO.userError s!"{prog}: Pure v7 key too short ({vkBytes.size}/{zkVkBytes.size} B)")
+    let vk64 := hexOfBytes (vkBytes.extract 6 70)
+    let zkVk64 := hexOfBytes (zkVkBytes.extract 6 70)
+    let zkFull := FormalKeys.keyDigestB2m16 zkVkBytes
+    return acc
+      |>.push s!"vk-b2m16 {prog}-vk64 {vk64}"
+      |>.push s!"vk-b2m16 {prog}-zk-vk64 {zkVk64}"
+      |>.push s!"vk-b2m16 {prog}-zk {zkFull}"
   for (target, s) in targets.zip selected do
     let system ← s.system
     let keyBytes ← system.key
+    let zkKeyBytes ← system.zkKey
     let entry ← entryIndex target system
     let pinProgram := match target with
       | .ixvm => FormalKeys.ixvmAProgram
+      | .aggregation => FormalKeys.aggrV7Program
       | _ => generatedName target
     pins := pins.push {
       program := pinProgram
@@ -212,10 +226,12 @@ def main (args : List String) : IO UInt32 := do
       entry
       keyB2m16 := some (FormalKeys.keyDigestB2m16 keyBytes)
     }
+    extraB2m ← pushV7AuxB2m pinProgram keyBytes zkKeyBytes extraB2m
     if target == .ixvm then
       if let some cs := ixvmCSelected? then
         let cSystem ← cs.system
         let cKeyBytes ← cSystem.key
+        let cZkKeyBytes ← cSystem.zkKey
         let cEntry ← entryIndex .ixvm cSystem
         let rawBytes ← IO.FS.readBinFile cs.path
         pins := pins.push {
@@ -225,10 +241,12 @@ def main (args : List String) : IO UInt32 := do
           entry := cEntry
           keyB2m16 := some (FormalKeys.keyDigestB2m16 cKeyBytes)
         }
+        extraB2m ← pushV7AuxB2m FormalKeys.compiledIxvmProgram cKeyBytes cZkKeyBytes extraB2m
     if target == .aggregation then
       if let some ags := aggrASelected? then
         let aSystem ← ags.system
         let aKeyBytes ← aSystem.key
+        let aZkKeyBytes ← aSystem.zkKey
         let aEntry ← entryIndex .aggregation aSystem
         let rawBytes ← IO.FS.readBinFile ags.path
         pins := pins.push {
@@ -238,9 +256,11 @@ def main (args : List String) : IO UInt32 := do
           entry := aEntry
           keyB2m16 := some (FormalKeys.keyDigestB2m16 aKeyBytes)
         }
+        extraB2m ← pushV7AuxB2m FormalKeys.ixvmAFixedAggrProgram aKeyBytes aZkKeyBytes extraB2m
       if let some ags := aggrCSelected? then
         let aSystem ← ags.system
         let aKeyBytes ← aSystem.key
+        let aZkKeyBytes ← aSystem.zkKey
         let aEntry ← entryIndex .aggregation aSystem
         let rawBytes ← IO.FS.readBinFile ags.path
         pins := pins.push {
@@ -250,5 +270,8 @@ def main (args : List String) : IO UInt32 := do
           entry := aEntry
           keyB2m16 := some (FormalKeys.keyDigestB2m16 aKeyBytes)
         }
-  IO.print (FormalKeys.render pins #[])
+        extraB2m ← pushV7AuxB2m FormalKeys.compiledAggrProgram aKeyBytes aZkKeyBytes extraB2m
+  let auxBlock :=
+    if extraB2m.isEmpty then "" else "\n".intercalate extraB2m.toList ++ "\n"
+  IO.print (FormalKeys.render pins "" ++ auxBlock)
   return 0

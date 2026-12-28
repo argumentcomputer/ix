@@ -70,6 +70,8 @@ def validateV7KeyHeader (bytes : ByteArray) (allowZk : Bool := false) : Except S
       Pure Protocol v7 requires mla=4, lfp=8 (or mla=3, lfp=8)"
   unless capHeight == 0 do
     throw s!"Protocol v7 verifying key requires capHeight=0, got {capHeight}"
+  unless logBlowup < 32 do
+    throw s!"Protocol v7 verifying key logBlowup {logBlowup} >= 32"
   unless pinning == 1 do
     throw s!"Protocol v7 verifying key requires stage_1_pinning=1, got {pinning}"
   let params : V7Params := {
@@ -83,10 +85,14 @@ def validateV7KeyHeader (bytes : ByteArray) (allowZk : Bool := false) : Except S
   if isZk then
     let fixedOuter := readU16LE bytes 86
     let randomizerW := readU16LE bytes 88
+    let minLogDegree := readU16LE bytes 90
     unless fixedOuter == 1 do
       throw s!"Protocol v7-zk verifying key requires fixed_outer_shape=1, got {fixedOuter}"
     unless randomizerW ≥ 8 do
       throw s!"Protocol v7-zk verifying key requires randomizer_width>=8, got {randomizerW}"
+    let maxZkLogDeg := 32 - logBlowup - 1
+    unless minLogDegree ≤ maxZkLogDeg do
+      throw s!"Protocol v7-zk verifying key minLogDegree {minLogDegree} exceeds max {maxZkLogDeg}"
   let numCircuits := readU16LE bytes numCircuitsOff
   unless numCircuits > 0 do
     throw "Protocol v7 verifying key contains 0 circuits"

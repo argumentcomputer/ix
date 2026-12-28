@@ -1006,47 +1006,43 @@ def refusalEvalDischargedClaim (pol : Policy) (claim : Ix.DynamicLink.EvalDischa
     | .checkEnv root => .checkEnv claim.ctx root claim.assumptions
   refusal pol stdClaim bindingDischarged assumptionsDischarged tableAdmitted
 
-/-- Pure-Lean, zero-FFI Protocol `v6` Multi-STARK Shape-17 external verifying-key validator
-(`Ix.Cert.MultiStark.StarkKey.validateExternalDynamicVkV6`). Enforces canonical `vk_digest`,
-topological DAG, derived `max_constraint_degree`, blowup budget, `quotientFits`,
-`lookup_prefix_len`, `Stage2` isolation, preprocessed trailer, full Protocol `v6` security floor
-and proved preset, AND rejects unsegmented ROM / witness-valued fixed-address keys
-(`!systemHasUnsegmentedRom`), returning the 32-byte BLAKE3 content
-`Address` (the exact Shape-17 `ext_vk_addr` digest bound by `Aggregation.lean:1408`). -/
+/-- Pure-Lean, zero-FFI Protocol `v7` Multi-STARK external verifying-key validator
+(`Ix.Cert.MultiStark.StarkKey.validateExternalDynamicVkV7`, replacing retired `v6`). Enforces
+layout 8 (`Fp^5`), `CDHZ25` floor, canonical `vkDigest64`, topological DAG, derived
+`max_constraint_degree`, blowup budget, `quotientFits`, `lookup_prefix_len`, `Stage2` isolation,
+preprocessed trailer, `!systemHasForbiddenMemseg`, `!systemHasUnsegmentedRom`, and
+`!systemHasDynamicVkUnsafeWeight`, returning the 64-byte `B2M16` content `Address`. -/
 def validateExternalVkBytesPure (bytes : ByteArray) : Except String Address := do
-  let digest ← Ix.Cert.MultiStark.StarkKey.validateExternalDynamicVkV6 bytes
-  if digest.size != 32 then
-    throw s!"vk: unexpected digest length {digest.size} (expected 32)"
+  let digest ← Ix.Cert.MultiStark.StarkKey.validateExternalDynamicVkV7 bytes
+  if digest.size != 64 then
+    throw s!"vk: unexpected B2M16 digest length {digest.size} (expected 64)"
   pure ⟨digest⟩
 
-/-- The Rust key decoder's validation of external verifying-key bytes (`stark_key::from_bytes`:
-structural DAG, derived degrees, blowup budget, `lookup_prefix_len`, `Stage2` isolation,
-canonical `vk_digest`, preprocessed trailer, Protocol `v6` security floor), returning the
-32-byte BLAKE3 content digest of `bytes`. -/
-@[extern "rs_stark_key_validate_v6"]
+/-- The Rust key decoder's validation of Pure Protocol `v7` (layout 8, `Fp^5`) external
+verifying-key bytes, returning the 64-byte `B2M16` content digest of `bytes`. -/
+@[extern "rs_stark_key_validate_v7"]
 opaque validateExternalVkBytesRust (bytes : @& ByteArray) : IO ByteArray
 
-/-- Validate raw Protocol `v6` Multi-STARK external verifying key bytes before admitting a
-Shape-17 dynamic-link or Mode-3a linked-circuit claim (B3): the pure-Lean validator
-(`validateExternalVkBytesPure`) and the Rust key decoder (`validateExternalVkBytesRust`) must
-both accept the bytes and agree on their digest, so that neither validator's checks are lost. -/
+/-- Validate raw Pure Protocol `v7` Multi-STARK external verifying key bytes before admitting a
+dynamic-link or Mode-3a linked-circuit claim: the pure-Lean validator
+(`validateExternalVkBytesPure`) and the Rust key validator (`validateExternalVkBytesRust`) must
+both accept the bytes and agree on their 64-byte `B2M16` digest. -/
 def validateExternalVkBytes (bytes : ByteArray) : IO Address := do
   let addr ← IO.ofExcept (validateExternalVkBytesPure bytes)
   let digest ← validateExternalVkBytesRust bytes
   unless digest == addr.hash do
-    throw (IO.userError s!"vk: the Lean and Rust key validators disagree on the digest \
+    throw (IO.userError s!"vk: the Lean and Rust key validators disagree on the B2M16 digest \
       ({addr} vs {Address.mk digest})")
   pure addr
 
 /-- Check that every allowlisted Tier-1 `DynamicLinkStatement` entry whose `vkDigest` matches
-`vkAddr` has a total public I/O arity `2 + nin + nout` present in the decoded external key's
-CALL lookups for that entry. Every matching literal CALL must have this width. The key does
-not encode the input/output split, which remains an operator assertion. -/
+`vkAddr` has a total public I/O arity `2 + nin + nout` present in the decoded external Pure `v7`
+key's CALL lookups for that entry. Every matching literal CALL must have this width. -/
 def checkExternalVkDynamicArities (vkBytes : ByteArray) (vkAddr : Address)
     (allowed : Array AllowedDynamicCircuit) : Except String Unit := do
   let matching := allowed.filter (·.vkDigest == vkAddr)
   if matching.isEmpty then return ()
-  let sys ← Ix.Cert.MultiStark.StarkKey.decodeRaw vkBytes
+  let sys ← Ix.Cert.MultiStark.StarkKey.decodeRawV7 vkBytes (allowZk := false)
   for entry in matching do
     let expectedWidth := 2 + entry.numInputs.toNat + entry.numOutputs.toNat
     if entry.entryIdx >= Ix.Cert.MultiStark.StarkKey.GOLDILOCKS_P then
@@ -1065,7 +1061,7 @@ def checkExternalVkDynamicArities (vkBytes : ByteArray) (vkAddr : Address)
     unless found do
       throw s!"external VK {vkAddr}: no literal CALL lookup for entry {entry.entryIdx}"
 
-/-- Validate raw Protocol `v6` Multi-STARK external verifying key bytes according to the active
+/-- Validate raw Pure Protocol `v7` Multi-STARK external verifying key bytes according to the active
 verification mode: when `pureOnly = true` (the `--aggr-vk` zero-FFI pure-Lean path), runs ONLY
 `validateExternalVkBytesPure` with zero Rust FFI; otherwise runs `validateExternalVkBytes`
 (Lean + Rust cross-check). -/

@@ -283,8 +283,61 @@ def pinnedKeys (text : String) : Except String (List (String × String)) := do
     | _ => throw s!"malformed pin line `{line}`"
   return out
 
+/-- Compare Pure Protocol `v7` layout-8 Lean key bytes with Rust's key bytes; true iff byte-equal. -/
+def compareV7Bytes (names : Array String) (leanBytes rustBytes : ByteArray) : IO Bool := do
+  IO.println s!"lean v7 key: {leanBytes.size} bytes, blake3 {keyDigest leanBytes}, b2m16 {keyDigestB2m16 leanBytes}"
+  IO.println s!"rust v7 key: {rustBytes.size} bytes, blake3 {keyDigest rustBytes}, b2m16 {keyDigestB2m16 rustBytes}"
+  if leanBytes == rustBytes then
+    IO.println "BYTE-EQUAL"
+    return true
+  IO.println "KEYS DIFFER"
+  let some lean := Ix.Cert.MultiStark.V7PureVerifier.decodeV7Key leanBytes
+    | IO.println "the Lean v7 key does not decode"; return false
+  let some rust := Ix.Cert.MultiStark.V7PureVerifier.decodeV7Key rustBytes
+    | IO.println "the Rust v7 key does not decode"; return false
+  if lean.sys.fri != rust.sys.fri then
+    IO.println s!"fri params differ: lean {repr lean.sys.fri}, rust {repr rust.sys.fri}"
+  if lean.sys.circuits.size != rust.sys.circuits.size then
+    IO.println s!"circuit count: lean {lean.sys.circuits.size}, rust {rust.sys.circuits.size}"
+  if lean.vkDigest64 != rust.vkDigest64 then
+    IO.println "vkDigest64 differs"
+  if lean.sys.preprocessedCommit != rust.sys.preprocessedCommit then
+    IO.println "preprocessedCommit differs"
+  if lean.sys.preprocessedIndices != rust.sys.preprocessedIndices then
+    IO.println "preprocessedIndices differ"
+  for i in [0:min lean.sys.circuits.size rust.sys.circuits.size] do
+    let lc := lean.sys.circuits[i]!
+    let rc := rust.sys.circuits[i]!
+    if lc.mainWidth != rc.mainWidth || lc.preprocessedWidth != rc.preprocessedWidth ||
+        lc.preprocessedHeight != rc.preprocessedHeight || lc.lookupGroupSize != rc.lookupGroupSize ||
+        lc.maxConstraintDegree != rc.maxConstraintDegree || lc.graph.nodes.size != rc.graph.nodes.size then
+      IO.println s!"circuit {i} {names.getD i "?"} differs: \
+        lean(mw={lc.mainWidth}, prep={lc.preprocessedWidth}x{lc.preprocessedHeight}, grp={lc.lookupGroupSize}, deg={lc.maxConstraintDegree}, nodes={lc.graph.nodes.size}) vs \
+        rust(mw={rc.mainWidth}, prep={rc.preprocessedWidth}x{rc.preprocessedHeight}, grp={rc.lookupGroupSize}, deg={rc.maxConstraintDegree}, nodes={rc.graph.nodes.size})"
+  return false
+
+/-- Extract `vk-b2m16 <program> <128-hex>` digests from a pin file (`tools/formal-aiur.keys`). -/
+def pinnedVkB2m16 (text : String) : Except String (List (String × String)) := do
+  let mut out : List (String × String) := []
+  for raw in text.splitOn "\n" do
+    let line := raw.trimAscii.toString
+    if line.startsWith "vk-b2m16 " || line == "vk-b2m16" then
+      match line.splitOn " " with
+      | ["vk-b2m16", prog, digest] =>
+        unless isLowerHex128 digest do
+          throw s!"malformed vk-b2m16 pin line `{line}`"
+        if out.any (·.1 == prog) then
+          throw s!"vk-b2m16 for {prog} is pinned twice"
+        out := out ++ [(prog, digest)]
+      | _ => throw s!"malformed vk-b2m16 pin line `{line}`"
+  return out
+
+private def isV7LayoutKey (bytes : ByteArray) : Bool :=
+  bytes.size ≥ 2 && bytes.get! 0 == 8 && bytes.get! 1 == 0
+
 def programOf : String → Option Program
   | "ixvm-a" => some .ixvm
+  | "aggregation-v7" => some .aggregationV7
   | "verifier" => some .verifier
   | "aggregation" => some .aggregation
   | _ => none
@@ -314,15 +367,24 @@ def run : List String → IO UInt32
   | "source" :: prog :: rest => do
     let some p := programOf prog | IO.eprintln s!"unknown program {prog}"; return 2
     let t0 ← IO.monoMsNow
+    if p == .ixvm || p == .aggregationV7 then
+      let (names, leanBytes) ← timed "v7-key" (force fun _ => p.v7KeyBytes)
+      IO.eprintln s!"[key-parity] total: {(← IO.monoMsNow) - t0} ms"
+      match rest with
+      | [rustKey] =>
+        let rustBytes ← IO.FS.readBinFile rustKey
+        if isV7LayoutKey rustBytes then
+          let ok ← compareV7Bytes names leanBytes rustBytes
+          return if ok then 0 else 1
+        else
+          let (v6Names, key) ← timed "key" (force fun _ => p.sourceKey)
+          let ok ← compare v6Names key rustBytes
+          return if ok then 0 else 1
+      | _ =>
+        IO.println s!"{p.name} v7 key: {leanBytes.size} bytes, blake3 {keyDigest leanBytes}, b2m16 {keyDigestB2m16 leanBytes}"
+        return 0
     let (names, key) ← timed "key" (force fun _ => p.sourceKey)
     IO.eprintln s!"[key-parity] total: {(← IO.monoMsNow) - t0} ms"
-    -- `formalKeyOfCert_fixedTableSem_of_isSome` takes this check as its runnable hypothesis.
-    if prog == "ixvm-a" then
-      let committed := key.preprocessedCommit.isSome
-      IO.println s!"ixvm-a key preprocessedCommit.isSome: {committed}"
-      unless committed do
-        IO.eprintln "the IxVM-A key commits to no fixed trace"
-        return 1
     match rest with
     | [rustKey] =>
       let ok ← compare names key (← IO.FS.readBinFile rustKey)
@@ -332,21 +394,34 @@ def run : List String → IO UInt32
       IO.println s!"{p.name} key: {bytes.size} bytes, blake3 {keyDigest bytes}"
       return 0
   | "pins" :: pinFile :: progs => do
-    let pins ← IO.ofExcept (pinnedKeys (← IO.FS.readFile pinFile))
-    let progs := if progs.isEmpty then ["ixvm-a", "verifier", "aggregation"] else progs
+    let pinText ← IO.FS.readFile pinFile
+    let pins ← IO.ofExcept (pinnedKeys pinText)
+    let b2mPins ← IO.ofExcept (pinnedVkB2m16 pinText)
+    let progs := if progs.isEmpty then ["ixvm-a", "aggregation-v7"] else progs
     let mut failed := false
     for prog in progs do
       let some p := programOf prog | IO.eprintln s!"unknown program {prog}"; return 2
       let some pinned := pins.lookup prog
         | IO.eprintln s!"{pinFile} pins no {prog} key"; return 1
       let t0 ← IO.monoMsNow
-      let key ← force fun _ => formalKey p
-      let derived := keyDigest (encodeKey key)
+      let bytes ←
+        if p == .ixvm || p == .aggregationV7 then
+          pure (← force fun _ => p.v7KeyBytes).2
+        else
+          pure (encodeKey (← force fun _ => formalKey p))
+      let derived := keyDigest bytes
+      let derivedB2m := keyDigestB2m16 bytes
       IO.eprintln s!"[key-parity] {prog}: {(← IO.monoMsNow) - t0} ms"
-      if derived == pinned then
+      let b2mOk := match b2mPins.lookup prog with
+        | some want => derivedB2m == want
+        | none => true
+      if derived == pinned && b2mOk then
         IO.println s!"{prog}: the Lean key is the pinned key {pinned}"
       else
-        IO.eprintln s!"{prog}: the Lean key {derived} is not the pinned key {pinned}"
+        if derived != pinned then
+          IO.eprintln s!"{prog}: the Lean key {derived} is not the pinned key {pinned}"
+        if !b2mOk then
+          IO.eprintln s!"{prog}: the Lean key B2M16 {derivedB2m} is not the pinned {b2mPins.lookup prog}"
         failed := true
     return if failed then 1 else 0
   | "export-lean" :: dir :: progs => do
@@ -383,7 +458,8 @@ def run : List String → IO UInt32
   | "digest" :: files => do
     for file in files do
       let bytes ← IO.FS.readBinFile file
-      let decoded := (decodeKey bytes).isSome
+      let decoded := (decodeKey bytes).isSome ||
+        (Ix.Cert.MultiStark.V7PureVerifier.decodeV7Key bytes).isSome
       IO.println s!"{file}: {bytes.size} bytes, blake3 {keyDigest bytes}, decodes {decoded}"
     return 0
   | "bounds" :: progs => do
@@ -398,7 +474,7 @@ def run : List String → IO UInt32
       -- (`Aggregation.lean`, `aggr_child_check_env_digest`).
       let claimLen? : Option Nat := match p with
         | .ixvm => some 10
-        | .aggregation => some 18
+        | .aggregation | .aggregationV7 => some 18
         | .verifier => none
       let claimOk := claimLen?.all (Ix.Cert.MultiStark.KeyBounds.claimLenOk key)
       let some sys := key.toPinnedSystem
@@ -460,14 +536,21 @@ def run : List String → IO UInt32
   | ["ixa", pkg, rustKey] => do
     let t0 ← IO.monoMsNow
     let bytes ← IO.FS.readBinFile pkg
+    let rustBytes ← IO.FS.readBinFile rustKey
+    if isV7LayoutKey rustBytes then
+      let inputs ← timed "decode+lower-v7" (force fun _ => ixaKeyInputsV7 bytes)
+      let leanBytes ← timed "v7-key" (force fun _ => inputs.v7KeyBytes)
+      IO.eprintln s!"[key-parity] total: {(← IO.monoMsNow) - t0} ms"
+      let ok ← compareV7Bytes (inputs.inputs.map (·.name)).toArray leanBytes rustBytes
+      return if ok then 0 else 1
     let inputs ← timed "decode+lower" (force fun _ => ixaKeyInputs bytes)
     let key ← timed "key" (force fun _ => inputs.key)
     IO.eprintln s!"[key-parity] total: {(← IO.monoMsNow) - t0} ms"
-    let ok ← compare (inputs.inputs.map (·.name)).toArray key (← IO.FS.readBinFile rustKey)
+    let ok ← compare (inputs.inputs.map (·.name)).toArray key rustBytes
     return if ok then 0 else 1
   | _ => do
-    IO.eprintln "usage: key-parity source <ixvm-a|verifier|aggregation> [<rust.key>] | \
-      key-parity ixa <package.ixa> <rust.key> | key-parity bounds [<program>…]"
+    IO.eprintln "usage: key-parity source <ixvm-a|aggregation-v7> [<rust.key>] | \
+      key-parity ixa <package.ixa> <rust.key> | key-parity pins <pin file> [<program>…]"
     return 2
 
 end Tests.Ix.KeyParity

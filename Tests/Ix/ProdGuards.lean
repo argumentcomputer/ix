@@ -221,8 +221,8 @@ def spec : LSpec.Spec :=
       validateWeightedBatchRowsFull sys batch)
     itBool "StarkKey.runSelfTests passes"
       (Ix.Cert.MultiStark.StarkKey.runSelfTests.isOk == true)
-    itBool "validateExternalVkBytesPure rejects unsegmented ROM VK" (
-      let unsegRomVk := Ix.Cert.MultiStark.StarkKey.encodeSingleCircuitV6Vk {
+    itBool "validateExternalVkBytesPure rejects unsegmented ROM Pure v7 VK" (
+      let unsegRomVk := Ix.Cert.MultiStark.StarkKey.encodeSingleCircuitV7Vk {
         mainWidth := 4, preprocessedWidth := 0, preprocessedHeight := 0,
         maxConstraintDegree := 2, lookupGroupSize := 1, lookupPrefixLen := 6,
         nodes := #[
@@ -232,9 +232,9 @@ def spec : LSpec.Spec :=
         zeros := #[], lookups := #[{ multiplicity := 5, args := #[0, 1, 2, 3] }]
       }
       !(Ix.Cli.ClaimPolicy.validateExternalVkBytesPure unsegRomVk).isOk)
-    itBool "validateExternalVkBytesPure rejects Periodic.Compact VK" (
-      let periodicCompactVk := Ix.Cert.MultiStark.StarkKey.encodeSingleCircuitV6Vk {
-        mainWidth := 2, preprocessedWidth := 4, preprocessedHeight := 16,
+    itBool "validateExternalVkBytesPure rejects Periodic.Compact Pure v7 VK" (
+      let periodicCompactVk := Ix.Cert.MultiStark.StarkKey.encodeSingleCircuitV7Vk {
+        mainWidth := 2, preprocessedWidth := 4, preprocessedHeight := 512,
         maxConstraintDegree := 2, lookupGroupSize := 1, lookupPrefixLen := 8,
         nodes := #[
           .const 0, .var .preprocessed .current 0, .var .preprocessed .current 2,
@@ -244,9 +244,9 @@ def spec : LSpec.Spec :=
         zeros := #[], lookups := #[{ multiplicity := 7, args := #[2, 3, 5] }]
       }
       !(Ix.Cli.ClaimPolicy.validateExternalVkBytesPure periodicCompactVk).isOk)
-    itBool "validateExternalVkBytesPure accepts read-only fixed-table VK" (
-      let fixedTableVk := Ix.Cert.MultiStark.StarkKey.encodeSingleCircuitV6Vk {
-        mainWidth := 1, preprocessedWidth := 2, preprocessedHeight := 16,
+    itBool "validateExternalVkBytesPure accepts read-only fixed-table Pure v7 VK" (
+      let fixedTableVk := Ix.Cert.MultiStark.StarkKey.encodeSingleCircuitV7Vk {
+        mainWidth := 1, preprocessedWidth := 2, preprocessedHeight := 512,
         maxConstraintDegree := 2, lookupGroupSize := 1, lookupPrefixLen := 5,
         nodes := #[
           .const 3, .var .preprocessed .current 0, .var .preprocessed .current 1,
@@ -255,6 +255,9 @@ def spec : LSpec.Spec :=
         zeros := #[], lookups := #[{ multiplicity := 4, args := #[0, 1, 2] }]
       }
       (Ix.Cli.ClaimPolicy.validateExternalVkBytesPure fixedTableVk).isOk)
+    itBool "validateExternalVkBytesPure rejects retired Protocol v6 layout-7 VK" (
+      !(Ix.Cli.ClaimPolicy.validateExternalVkBytesPure
+        (Ix.Cert.MultiStark.StarkKey.sampleValidV6Vk 128)).isOk)
 
 end PureStarkVerifierKernelChecks
 

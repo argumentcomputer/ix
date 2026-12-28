@@ -107,15 +107,18 @@ def runAll : IO Unit := do
   let (_, exhausted) := V7Challenger.sampleBaseAux 2 injected
   assertEq "rejection_fails_closed_when_exhausted" (exhausted == none)
 
-  -- 3. `F9 00` / `F9 02` exact 141-byte wire round-trips (`Fp^5` & `Fp^6`)
+  -- 3. `F9 00` / `F9 02` exact 141-byte wire round-trips (`Fp^5` contractive CDHZ25 presets)
   let vk := digestOfHex expectedS0Hex
   let cl := digestOfHex expectedS1Hex
   for (zk, ext, params, fixed, salt) in [
     (false, ExtDegree.fp5, innerLb3Params, true, 0),
-    (false, ExtDegree.fp6, innerLb4Params, false, 0),
+    (false, ExtDegree.fp5, innerLb3HighArityParams, false, 0),
+    (false, ExtDegree.fp5, innerLb4Params, false, 0),
+    (false, ExtDegree.fp5, innerLb4HighArityParams, true, 0),
     (false, ExtDegree.fp5, ep1Lb4Params, true, 0),
-    (true,  ExtDegree.fp5, ep1Lb4Params, true, 64),
-    (true,  ExtDegree.fp6, ep1Lb4Params, true, 64)
+    (true,  ExtDegree.fp5, innerLb3Params, true, 64),
+    (true,  ExtDegree.fp5, innerLb4Params, true, 64),
+    (true,  ExtDegree.fp5, ep1Lb4Params, true, 64)
   ] do
     let hdr : V7Header := {
       zk, extDegree := ext, params, fixedOuterShape := fixed, saltBytes := salt,
@@ -135,7 +138,7 @@ def runAll : IO Unit := do
   assertEq "reject_ixstark7"
     (isErr (V7Header.decode "IXSTARK7".toUTF8) .legacyIxStark7Rejected)
   let validZkHdr : V7Header := {
-    zk := true, extDegree := .fp6, params := ep1Lb4Params,
+    zk := true, extDegree := .fp5, params := ep1Lb4Params,
     fixedOuterShape := true, saltBytes := 64,
     shrinkerVkDigest64 := vk, claimDigest64 := cl
   }
@@ -154,6 +157,8 @@ def runAll : IO Unit := do
     ((V7Header.decode (validZkBytes.set! 3 0x07)).isOk == false)
   assertEq "reject_bad_ext_degree_3"
     ((V7Header.decode (validZkBytes.set! 4 0x03)).isOk == false)
+  assertEq "reject_unimplemented_ext_degree_6"
+    ((V7Header.decode (validZkBytes.set! 4 0x06)).isOk == false)
   assertEq "reject_reserved_flag_bit"
     ((V7Header.decode (validZkBytes.set! 11 0x03)).isOk == false)
   assertEq "reject_zk_no_fixed_outer_shape"
@@ -167,15 +172,24 @@ def runAll : IO Unit := do
     | .error _ => ByteArray.empty
   assertEq "reject_inner_lb3_q174"
     (isErr (V7Header.decode (validInnerBytes.set! 6 174)) .paramsBelowCdhz25Floor)
+  assertEq "reject_retired_mla1_lfp0"
+    (isErr (V7Header.decode ((validInnerBytes.set! 9 1).set! 10 0)) .paramsBelowCdhz25Floor)
+  assertEq "reject_retired_mla1_lfp8"
+    (isErr (V7Header.decode (validInnerBytes.set! 9 1)) .paramsBelowCdhz25Floor)
   assertEq "reject_transparent_nonzero_salt"
     (isErr (V7Header.decode (validInnerBytes.set! 12 64)) (.invalidSaltBytes false 64))
   assertEq "reject_truncated_140"
     ((V7Header.decode (validZkBytes.extract 0 140)).isOk == false)
 
-  -- 5. Compile-time CDHZ25 & shard-cap bounds (`<= 1,000` Fp^5, `<= 4,096` Fp^6)
+  -- 5. Compile-time CDHZ25 & shard-cap bounds (`<= 4,096` Fp^5 & Fp^6, Lean↔Rust parity)
   assertEq "cdhz25_shards_cap"
-    (validBatchShards .fp5 1000 && !validBatchShards .fp5 1001 && !validBatchShards .fp5 0 &&
+    (validBatchShards .fp5 4096 && !validBatchShards .fp5 4097 && !validBatchShards .fp5 0 &&
      validBatchShards .fp6 4096 && !validBatchShards .fp6 4097)
+  assertEq "cdhz25_mla1_rejected_lb4_admitted"
+    (!meetsCdhz25Floor { innerLb3Params with maxLogArity := 1, logFinalPolyLen := 0 } &&
+     !meetsCdhz25Floor { innerLb4Params with maxLogArity := 1, logFinalPolyLen := 0 } &&
+     meetsCdhz25Floor innerLb4Params &&
+     meetsCdhz25Floor innerLb4HighArityParams)
   assertEq "zk_policy" (zkLeafSaltBytes == 64 && zkFixedOuterShape)
 
   IO.println "CertiFriV7 tests: ALL PASS"

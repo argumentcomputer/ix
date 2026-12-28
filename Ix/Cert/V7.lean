@@ -7,5 +7,6 @@ module
 public import Ix.Cert.V7.Params
 public import Ix.Cert.V7.Envelope
 public import Ix.Cert.V7.Transcript
+public import Ix.Cert.V7.WhirEnvelope
 
 set_option autoImplicit false

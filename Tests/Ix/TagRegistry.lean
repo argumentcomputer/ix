@@ -76,11 +76,11 @@ def runAll : IO Unit := do
 /-- Compiled LSpec suite covering all 55 concrete TagRegistry/IxVersion checks plus `runAll`. -/
 def suite : LSpec.Spec := do
   LSpec.describe "ObjectTag counts" do
-    -- Exact count of allocated Ix 1.0 enum entries (7 + 17 + 23 + 16 + 7 + 11 + 8 = 89).
-    itBool "ObjectTag.all.length == 89" (ObjectTag.all.length == 89)
-    itBool "non-test-only count == 88" ((ObjectTag.all.filter (!·.isTestOnly)).length == 88)
-    itBool "non-deprecated count == 88" ((ObjectTag.all.filter (!·.isDeprecatedMigrationOnly)).length == 88)
-    itBool "production-allowed count == 87" ((ObjectTag.all.filter (·.isProductionAllowed)).length == 87)
+    -- Exact count of allocated Ix 1.0 enum entries (7 + 17 + 23 + 16 + 7 + 13 + 8 = 91).
+    itBool "ObjectTag.all.length == 91" (ObjectTag.all.length == 91)
+    itBool "non-test-only count == 90" ((ObjectTag.all.filter (!·.isTestOnly)).length == 90)
+    itBool "non-deprecated count == 90" ((ObjectTag.all.filter (!·.isDeprecatedMigrationOnly)).length == 90)
+    itBool "production-allowed count == 89" ((ObjectTag.all.filter (·.isProductionAllowed)).length == 89)
 
   LSpec.describe "IxVersion compatibility" do
     itBool "IxVersion.current == 0.6" (IxVersion.current == ⟨0x00, 0x06⟩)
@@ -188,11 +188,21 @@ def suite : LSpec.Spec := do
       (isRetiredV6ProofTag retiredIxAggr2Tag == true)
     itBool "isRetiredV6ProofTag detects F8 00 00 06"
       (isRetiredV6ProofTag retiredF8StarkTag == true)
-    itBool "isRetiredV6ProofTag does not flag Pure v7 F9 00 00 06 or F9 02 00 06"
+    itBool "peekHeader rejects retired F8 00 00 06 while plain F8 00 decodes as compileProof"
+      (eqExcept (peekHeader retiredF8StarkTag) (.error (.retiredTag 0xF8 (some 0x00))) &&
+       eqExcept (peekHeader (ByteArray.mk #[0xF8, 0x00])) (.ok ⟨.compileProof, none, 2, none⟩))
+    itBool "F9 04 00 06 and F9 05 00 06 decode as CertiWHIR v7-128 / v7-128-zk (qrom128HashOnly)"
+      (eqExcept (peekHeader (ByteArray.mk #[0xF9, 0x04, 0x00, 0x06]))
+        (.ok ⟨.certiWhirV7_128, some ⟨0x00, 0x06⟩, 4, some .qrom128HashOnly⟩) &&
+       eqExcept (peekHeader (ByteArray.mk #[0xF9, 0x05, 0x00, 0x06]))
+        (.ok ⟨.certiWhirV7_128Zk, some ⟨0x00, 0x06⟩, 4, some .qrom128HashOnly⟩))
+    itBool "isRetiredV6ProofTag does not flag Pure v7 F9 00/02/04/05"
       (isRetiredV6ProofTag (ByteArray.mk #[0xF9, 0x00, 0x00, 0x06]) == false &&
-       isRetiredV6ProofTag (ByteArray.mk #[0xF9, 0x02, 0x00, 0x06]) == false)
+       isRetiredV6ProofTag (ByteArray.mk #[0xF9, 0x02, 0x00, 0x06]) == false &&
+       isRetiredV6ProofTag (ByteArray.mk #[0xF9, 0x04, 0x00, 0x06]) == false &&
+       isRetiredV6ProofTag (ByteArray.mk #[0xF9, 0x05, 0x00, 0x06]) == false)
 
-  LSpec.itThunk "runAll: all 89 tags distinct, round-trip encodeHeader/peekHeader, and reject 0.5/0.7/1.0"
+  LSpec.itThunk "runAll: all 91 tags distinct, round-trip encodeHeader/peekHeader, and reject 0.5/0.7/1.0"
     fun () => liftM (m := IO) runAll
 
 end Tests.Ix.TagRegistry

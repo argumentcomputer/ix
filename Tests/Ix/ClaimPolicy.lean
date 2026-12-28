@@ -1325,18 +1325,22 @@ def compiledAggrTests : IO Spec := do
           !(Ix.Cli.StarkShrinker.checkPayload (packet.set! 135 0) payload).isOk &&
           !(Ix.Cli.StarkShrinker.checkPayload (packet.push 0) payload).isOk
   let fixedMemsegOk :=
-    let key := Ix.Cert.MultiStark.StarkKey.encodeSingleCircuitV6Vk {
+    let keyV7Memseg := Ix.Cert.MultiStark.StarkKey.encodeSingleCircuitV7Vk {
       mainWidth := 1, preprocessedWidth := 0, preprocessedHeight := 0,
       maxConstraintDegree := 1, lookupGroupSize := 1, lookupPrefixLen := 2,
       nodes := #[.const 1, .const 16], zeros := #[], lookups := #[⟨0, #[1]⟩]
     }
     (Ix.Cli.FormalAiur.checkFixedIxvmMemseg
-      (Ix.Cert.MultiStark.StarkKey.sampleValidV6Vk 128)).isOk &&
-      match Ix.Cli.FormalAiur.checkFixedIxvmMemseg key with
+      Ix.Cert.MultiStark.StarkKey.sampleValidV7FullVk).isOk &&
+      (match Ix.Cli.FormalAiur.checkFixedIxvmMemseg keyV7Memseg with
       | .ok _ => false
-      | .error e => contains e "forbidden MEMSEG"
+      | .error e => contains e "forbidden MEMSEG") &&
+      (match Ix.Cli.FormalAiur.checkFixedIxvmMemseg
+          (Ix.Cert.MultiStark.StarkKey.sampleValidV6Vk 128) with
+      | .ok _ => false
+      | .error e => contains e "Protocol v6")
   let vkArityOk :=
-    let mkKey (ambiguous : Bool) := Ix.Cert.MultiStark.StarkKey.encodeSingleCircuitV6Vk {
+    let mkKey (ambiguous : Bool) := Ix.Cert.MultiStark.StarkKey.encodeSingleCircuitV7Vk {
       mainWidth := 1, preprocessedWidth := 0, preprocessedHeight := 0,
       maxConstraintDegree := 1, lookupGroupSize := 1, lookupPrefixLen := 4,
       nodes := #[.const 1, .const 7, .const 8, .const 0], zeros := #[],
@@ -1354,43 +1358,46 @@ def compiledAggrTests : IO Spec := do
         | .error pureErr => toString e == pureErr
         | .ok _ => false)
 
-  -- 8c. Wave 16 Finding 2: External-VK admission & quotientFits negative controls
-  --     Prove ALL 4 adversarial VKs are rejected by BOTH pure-Lean `StarkKey.validateV6`
-  --     (`--aggr-vk` / `pureOnly = true`) AND `validateExternalVkBytesForMode ... true`:
+  -- 8c. Wave 16 Finding 2 (Pure Protocol v7 layout-8): External-VK admission & quotientFits
+  --     negative controls. Prove ALL 4 adversarial Pure v7 VKs (plus retired v6 layout-7) are
+  --     rejected by BOTH pure-Lean `StarkKey.validateV7` AND `validateExternalVkBytesForMode ... true`:
   --     (1) 65-node `isTransition^(2^64)` graph, (2) `main_width == 0`,
-  --     (3) `preprocessed_height = 2^31` at `log_blowup = 2`, (4) `zetaBound > ROUND_BUDGET`.
+  --     (3) `preprocessed_height = 2^31` at `log_blowup = 3`, (4) `zetaBound > ROUND_BUDGET`.
   let mkTransAttack : ByteArray := Id.run do
     let mut nodes : Array Ix.Cert.MultiStark.StarkKey.GraphNode := #[.isTransition]
     for i in [0:64] do
       nodes := nodes.push (.mul i i)
-    return Ix.Cert.MultiStark.StarkKey.encodeSingleCircuitV6Vk {
+    return Ix.Cert.MultiStark.StarkKey.encodeSingleCircuitV7Vk {
       mainWidth := 1, preprocessedWidth := 0, preprocessedHeight := 0,
       maxConstraintDegree := 1, lookupGroupSize := 1, lookupPrefixLen := 0,
       nodes, zeros := #[64], lookups := #[]
     }
   let mkMainWidthZeroAttack : ByteArray :=
-    Ix.Cert.MultiStark.StarkKey.encodeSingleCircuitV6Vk {
+    Ix.Cert.MultiStark.StarkKey.encodeSingleCircuitV7Vk {
       mainWidth := 0, preprocessedWidth := 0, preprocessedHeight := 0,
       maxConstraintDegree := 1, lookupGroupSize := 1, lookupPrefixLen := 0,
       nodes := #[], zeros := #[], lookups := #[]
     }
   let mkPrepHeight31Attack : ByteArray :=
-    Ix.Cert.MultiStark.StarkKey.encodeSingleCircuitV6Vk {
+    Ix.Cert.MultiStark.StarkKey.encodeSingleCircuitV7Vk {
       mainWidth := 1, preprocessedWidth := 1, preprocessedHeight := 2 ^ 31,
       maxConstraintDegree := 1, lookupGroupSize := 1, lookupPrefixLen := 0,
       nodes := #[], zeros := #[], lookups := #[]
-    } 2
+    } 3
   let mkZetaOverflowAttack : ByteArray := Id.run do
     let mut nodes : Array Ix.Cert.MultiStark.StarkKey.GraphNode := #[.var .main .current 0]
     for i in [0:31] do
       nodes := nodes.push (.mul i i)
-    return Ix.Cert.MultiStark.StarkKey.encodeSingleCircuitV6Vk {
+    -- Node 32 has degree 3 * 2^30 ≤ u32::MAX (passes recomputeDegrees?), while at
+    -- log_blowup = 3 (maxLogDeg = 29) 5 * zetaBound = 15 * 2^60 > ROUND_BUDGET (≈ 6 * 2^61).
+    nodes := nodes.push (.mul 31 30)
+    return Ix.Cert.MultiStark.StarkKey.encodeSingleCircuitV7Vk {
       mainWidth := 1, preprocessedWidth := 0, preprocessedHeight := 0,
       maxConstraintDegree := 1, lookupGroupSize := 1, lookupPrefixLen := 0,
       nodes, zeros := #[], lookups := #[]
     }
   let vkAttackRejected (bytes : ByteArray) (needle : String) : IO Bool := do
-    let pureRej := match Ix.Cert.MultiStark.StarkKey.validateV6 bytes with
+    let pureRej := match Ix.Cert.MultiStark.StarkKey.validateV7 bytes with
       | .error e => contains e needle
       | .ok _ => false
     let modeRej ← failsSaying
@@ -1399,15 +1406,16 @@ def compiledAggrTests : IO Spec := do
     return pureRej && modeRej
   let vkSelfTestsOk := Ix.Cert.MultiStark.StarkKey.runSelfTests.isOk
   let vkValidSampleOk ← match ← (Ix.Cli.ClaimPolicy.validateExternalVkBytesForMode
-      (Ix.Cert.MultiStark.StarkKey.sampleValidV6Vk 128) true).toBaseIO with
-    | .ok d => pure (d.hash.size == 32)
+      Ix.Cert.MultiStark.StarkKey.sampleValidV7FullVk true).toBaseIO with
+    | .ok d => pure (d.hash.size == 64)
     | .error _ => pure false
+  let vkV6Rejected ← vkAttackRejected (Ix.Cert.MultiStark.StarkKey.sampleValidV6Vk 128) "Protocol v6"
   let vkAtk1Rejected ← vkAttackRejected mkTransAttack "quotientFits"
   let vkAtk2Rejected ← vkAttackRejected mkMainWidthZeroAttack "main_width == 0"
   let vkAtk3Rejected ← vkAttackRejected mkPrepHeight31Attack "preprocessed_height exceeds"
   let vkAtk4Rejected ← vkAttackRejected mkZetaOverflowAttack "Admissible.pinningOk"
   let externalVkAdmissionOk :=
-    vkSelfTestsOk && vkValidSampleOk &&
+    vkSelfTestsOk && vkValidSampleOk && vkV6Rejected &&
     vkAtk1Rejected && vkAtk2Rejected && vkAtk3Rejected && vkAtk4Rejected
   let noticesOk :=
     [Ix.Cli.BatchVerifier.outerLeanNotice, Ix.Cli.BatchVerifier.outerZkNotice].all (fun msg =>
@@ -1700,7 +1708,7 @@ def compiledAggrTests : IO Spec := do
       outerInputsCheckOk
     itBool "ClaimPolicy.validateExternalVkBytesForMode pure-Lean mode validates without FFI and outer notices withhold production theorems under --dev-keys"
       (pureVkOnlyOk && noticesOk)
-    itBool "StarkKey.validateV6 and pure-Lean external VK mode reject quotientFits (isTransition^2^64), main_width=0, preprocessed_height=2^31, and zetaBound>ROUND_BUDGET"
+    itBool "StarkKey.validateV7 and pure-Lean external VK mode reject v6, quotientFits (isTransition^2^64), main_width=0, preprocessed_height=2^31, and zetaBound>ROUND_BUDGET"
       externalVkAdmissionOk
     itBool "prove, aggregate, check, prove-binding, shard refine, and codegen accept compiled-IxVM and --dev-keys flags"
       extraCliFlagsOk

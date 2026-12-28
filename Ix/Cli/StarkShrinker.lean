@@ -2,6 +2,7 @@ module
 public import Lean.Data.Json
 public import FormalTiling2Keys
 public import Ix.Cert.MultiStark.OuterTiling2Meta
+public import Ix.Cert.V7.WhirEnvelope
 public import Ix.Cli.BatchVerifier
 public import Ix.Cli.FormalKeys
 public import Ix.Store
@@ -32,9 +33,36 @@ open Ix.Cert.MultiStark
 /-- 9-byte magic prefix of Endpoint 1 shrunk `Fp^3` STARK envelopes (`IXSTARK6\0`). -/
 def magic : ByteArray := "IXSTARK6\x00".toUTF8
 
-/-- Whether `proof` carries an Endpoint 1 `IXSTARK6\0` shrunk STARK envelope. -/
+/-- Whether `proof` carries an Endpoint 1 `IXSTARK6\0` shrunk STARK envelope (retired in 0.6.0). -/
 def isShrunk (proof : ByteArray) : Bool :=
   proof.extract 0 magic.size == magic
+
+/-- Whether `proof` carries a Pure Protocol `v7` bound `CertiWHIR` envelope
+(`[0xF9, 0x04, 0x00, 0x06]` transparent or `[0xF9, 0x05, 0x00, 0x06]` ZOOK MSB ZK). -/
+def isCertiWhir (proof : ByteArray) : Bool :=
+  Ix.Cert.V7.isWhirEnvelopePrefix proof
+
+/-- Whether `proof` carries a hiding `CertiWHIR` ZOOK MSB ZK envelope (`[0xF9, 0x05, 0x00, 0x06]`). -/
+def isCertiWhirZk (proof : ByteArray) : Bool :=
+  Ix.Cert.V7.isWhirZkEnvelopePrefix proof
+
+/-- Compress a verified Pure Protocol `v7` (`F9 00` / `F9 02` / raw `V7BatchProof`) aggregate
+proof into a `< 500 KiB` bound `CertiWHIR` (`F9 04 00 06` transparent or `F9 05 00 06` ZOOK MSB
+ZK) envelope using `whir-prover` (verifying the input Pure `v7` proof against `innerVk` and
+`innerClaims` before compressing, generating a 32-byte CSPRNG `zk_seed` when `isZk = true`, and
+self-verifying the emitted envelope). -/
+@[extern "rs_certiwhir_compress_v7"]
+opaque compressV7CertiWhirRaw
+  (innerVk innerClaims innerProof : @& ByteArray)
+  (isZk : Bool) (presetCode : UInt8) (hasDevice : Bool) (device : UInt32) :
+  IO ByteArray
+
+/-- Rust cross-check verifier for a `< 500 KiB` bound `CertiWHIR` (`F9 04` / `F9 05`) envelope
+against a pinned 64-byte `expectedInnerVkDigest64` and bincode `innerClaims`. -/
+@[extern "rs_certiwhir_verify_v7"]
+opaque verifyV7CertiWhirRaw
+  (expectedInnerVkDigest64 innerClaims envelope : @& ByteArray) :
+  IO String
 
 /-- Schema version of an `IXSTARK6\0` envelope (bytes `9..11` little-endian), or
 `none` if `proof` does not start with the `IXSTARK6\0` magic or is truncated.

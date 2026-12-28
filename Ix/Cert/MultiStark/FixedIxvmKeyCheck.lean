@@ -1,4 +1,5 @@
 import Ix.Cert.MultiStark.PinnedVerifier
+import Ix.Cert.MultiStark.StarkKey
 
 /-! # Fixed-IxVM Verifying-Key Admissibility Check (`Ix.Cert.MultiStark.FixedIxvmKeyCheck`)
 
@@ -11,24 +12,42 @@ set_option autoImplicit false
 
 namespace Ix.Cert.MultiStark.FixedIxvmKeyCheck
 
-/-- Executable keygen admissibility guard for a fixed-`kind = 0` `IxVM` verifying key `kb`.
-Decodes `kb` via `Cryptix.CertiFRI.P3.Wire.decodeKey` and requires both `Pinned.keyOk k` (stage-1 pinning,
-inner proved security floor, CertiFRI key admission at `k`'s profile bounds, wire-width bounds, and
-`!Pinned.keyHasForbiddenMemseg k`, delegated to `AdmissionSpec.systemHasForbiddenMemseg`) and
-`!Pinned.keyHasUnsegmentedRom k` (no circuit flagged by
-`AdmissionSpec.circuitHasUnsegmentedRomPull`). Returns `false` if `kb` fails to decode or fails
-either check. -/
-def fixedIxvmKeyAdmissible (kb : ByteArray) : Bool :=
+/-- Pure Protocol `v7` (`layout 8`, `Fp^5` + `BLAKE2b-512`) executable keygen admissibility
+guard for a fixed-`kind = 0` `IxVM` verifying key `kb`: validates full layout-8 decoding,
+`CDHZ25` floor, `vkDigest64`, `quotientFits`, `Admissible.pinningOk`, `!systemHasForbiddenMemseg`,
+and `!systemHasUnsegmentedRom`. -/
+def fixedIxvmKeyAdmissibleV7 (kb : ByteArray) : Bool :=
+  match Ix.Cert.MultiStark.StarkKey.validateV7WithSystem kb false with
+  | .ok (sys, _) => !Ix.Cert.MultiStark.StarkKey.systemHasUnsegmentedRom sys
+  | .error _ => false
+
+/-- Legacy Protocol `v6` (`layout 7`) executable keygen admissibility guard (retained for
+legacy fixture/proof checks; retired on Pure `v7` CLI paths). -/
+def fixedIxvmKeyAdmissibleV6 (kb : ByteArray) : Bool :=
   match Cryptix.CertiFRI.P3.Wire.decodeKey kb with
   | some k => Pinned.keyOk k && !Pinned.keyHasUnsegmentedRom k
   | none => false
 
-/-- Exact characterization of `fixedIxvmKeyAdmissible kb = true`. -/
-theorem fixedIxvmKeyAdmissible_iff (kb : ByteArray) :
-    fixedIxvmKeyAdmissible kb = true ↔
+/-- Executable keygen admissibility guard for a fixed-`kind = 0` `IxVM` verifying key `kb`:
+dispatches Pure Protocol `v7` (`layout 8`) keys to `fixedIxvmKeyAdmissibleV7` (full
+`StarkKey.validateV7WithSystem && !systemHasUnsegmentedRom`) and legacy `v6` keys to
+`fixedIxvmKeyAdmissibleV6` (while CLI entrypoints `checkFixedIxvmMemseg` reject `v6`
+fail-closed before invoking this hook). -/
+def fixedIxvmKeyAdmissible (kb : ByteArray) : Bool :=
+  if kb.size ≥ 2 && kb.get! 0 == 8 && kb.get! 1 == 0 then
+    fixedIxvmKeyAdmissibleV7 kb
+  else
+    fixedIxvmKeyAdmissibleV6 kb
+
+/-- Alias preserved for callers explicitly selecting the `v7`-or-`v6` dispatcher. -/
+abbrev fixedIxvmKeyAdmissibleV7OrV6 : ByteArray → Bool := fixedIxvmKeyAdmissible
+
+/-- Exact characterization of `fixedIxvmKeyAdmissibleV6 kb = true`. -/
+theorem fixedIxvmKeyAdmissibleV6_iff (kb : ByteArray) :
+    fixedIxvmKeyAdmissibleV6 kb = true ↔
       ∃ k, Cryptix.CertiFRI.P3.Wire.decodeKey kb = some k ∧
         Pinned.keyOk k = true ∧ Pinned.keyHasUnsegmentedRom k = false := by
-  unfold fixedIxvmKeyAdmissible
+  unfold fixedIxvmKeyAdmissibleV6
   cases Cryptix.CertiFRI.P3.Wire.decodeKey kb with
   | none =>
     constructor
@@ -45,8 +64,32 @@ theorem fixedIxvmKeyAdmissible_iff (kb : ByteArray) :
       cases hk
       exact h
 
-/-- info: 'Ix.Cert.MultiStark.FixedIxvmKeyCheck.fixedIxvmKeyAdmissible_iff' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+/-- Exact characterization of `fixedIxvmKeyAdmissibleV7 kb = true`. -/
+theorem fixedIxvmKeyAdmissibleV7_iff (kb : ByteArray) :
+    fixedIxvmKeyAdmissibleV7 kb = true ↔
+      ∃ sys dig, Ix.Cert.MultiStark.StarkKey.validateV7WithSystem kb false = .ok (sys, dig) ∧
+        Ix.Cert.MultiStark.StarkKey.systemHasUnsegmentedRom sys = false := by
+  unfold fixedIxvmKeyAdmissibleV7
+  cases Ix.Cert.MultiStark.StarkKey.validateV7WithSystem kb false with
+  | error e =>
+    constructor
+    · intro h; cases h
+    · intro ⟨_, _, h, _⟩; cases h
+  | ok p =>
+    rcases p with ⟨sys, dig⟩
+    simp only [Bool.not_eq_true']
+    constructor
+    · intro h; exact ⟨sys, dig, rfl, h⟩
+    · intro ⟨_, _, hEq, h⟩
+      cases hEq
+      exact h
+
+/-- info: 'Ix.Cert.MultiStark.FixedIxvmKeyCheck.fixedIxvmKeyAdmissibleV6_iff' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
-#print axioms Ix.Cert.MultiStark.FixedIxvmKeyCheck.fixedIxvmKeyAdmissible_iff
+#print axioms Ix.Cert.MultiStark.FixedIxvmKeyCheck.fixedIxvmKeyAdmissibleV6_iff
+
+/-- info: 'Ix.Cert.MultiStark.FixedIxvmKeyCheck.fixedIxvmKeyAdmissibleV7_iff' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms Ix.Cert.MultiStark.FixedIxvmKeyCheck.fixedIxvmKeyAdmissibleV7_iff
 
 end Ix.Cert.MultiStark.FixedIxvmKeyCheck

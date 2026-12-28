@@ -3,6 +3,7 @@ public import FormalAiurKeys
 public import Ix.Prover.FormalProver
 public import Ix.Aggr.Protocol
 public import Ix.Address.LegacyBlake3
+public import Ix.Cert.V7.KeyValidate
 
 /-! The pinned identities and verifying keys of the certified formal Aiur
 programs (`tools/formal-aiur.keys`, embedded as `Ix.FormalAiurKeys.text`) and
@@ -180,11 +181,15 @@ def parse (text : String) : Except String (Array Pin) := do
     pins := pins.push { program, identity, key, entry }
   unless parameters do throw "the pins do not state their STARK parameters"
   let v7StandaloneVkB2m16 : Array String := #[
-    "ixvm-a-vk64", "ixvm-a-zk-vk64",
-    "ixvm-c-vk64", "ixvm-c-zk-vk64",
-    "aggregation-v7", "aggregation-v7-vk64", "aggregation-v7-zk-vk64",
-    "aggregation-v7-a", "aggregation-v7-a-vk64", "aggregation-v7-a-zk-vk64",
-    "aggregation-v7-c", "aggregation-v7-c-vk64", "aggregation-v7-c-zk-vk64"
+    "ixvm-a-vk64", "ixvm-a-zk-vk64", "ixvm-a-zk",
+    "ixvm-c-vk64", "ixvm-c-zk-vk64", "ixvm-c-zk",
+    "aggregation-v7", "aggregation-v7-vk64", "aggregation-v7-zk-vk64", "aggregation-v7-zk",
+    "aggregation-v7-a", "aggregation-v7-a-vk64", "aggregation-v7-a-zk-vk64", "aggregation-v7-a-zk",
+    "aggregation-v7-c", "aggregation-v7-c-vk64", "aggregation-v7-c-zk-vk64", "aggregation-v7-c-zk",
+    "frontend-parse-vk64", "frontend-parse-zk-vk64", "frontend-parse-zk",
+    "frontend-elab-stx-vk64", "frontend-elab-stx-zk-vk64", "frontend-elab-stx-zk",
+    "frontend-elab-vk64", "frontend-elab-zk-vk64", "frontend-elab-zk",
+    "frontend-ixon-lite-vk64", "frontend-ixon-lite-zk-vk64", "frontend-ixon-lite-zk"
   ]
   for (prog, b2m16Hex) in vkB2m16s do
     if pins.any (·.program == prog) then
@@ -194,6 +199,13 @@ def parse (text : String) : Except String (Array Pin) := do
       continue
     else
       throw s!"vk-b2m16 pins unknown program {prog}"
+  -- Fail closed on stale Protocol v6 frontend pins lacking Pure v7 vk-b2m16 digests.
+  for p in pins do
+    if p.program.startsWith "frontend-" then
+      unless p.keyB2m16.isSome &&
+          vkB2m16s.any (·.1 == p.program ++ "-vk64") &&
+          vkB2m16s.any (·.1 == p.program ++ "-zk-vk64") do
+        throw s!"frontend pin `{p.program}` is missing Pure Protocol v7 vk-b2m16 triple ({p.program}, {p.program}-vk64, {p.program}-zk-vk64)"
   return pins
 
 /-- Extract the optional pinned default-table binding proof digest for `IxVM-A`
@@ -274,13 +286,14 @@ def pinned (program : String) : IO Pin := do
   return pin
 
 /-- Pinned Protocol `v7` & `v7-zk` verifying-key digests of a Pure `v7` program
-(`vk-b2m16 <program>`, `vk-b2m16 <program>-vk64`, `vk-b2m16 <program>-zk-vk64` in
-`tools/formal-aiur.keys`). -/
+(`vk-b2m16 <program>`, `vk-b2m16 <program>-vk64`, `vk-b2m16 <program>-zk-vk64`, and
+optional full layout-9 `vk-b2m16 <program>-zk` in `tools/formal-aiur.keys`). -/
 structure V7AggrPin where
   entry : Nat := 0
   vkB2m16 : String
   vkDigest64 : String
   zkVkDigest64 : String
+  zkVkB2m16? : Option String := none
   deriving BEq, Inhabited
 
 /-- Extract the optional pinned Protocol `v7` digests for `program` (`aggregation-v7`,
@@ -292,8 +305,10 @@ def parseV7AggrPinFor (text program : String) : Except String (Option V7AggrPin)
   let mut vkB2m16? : Option String := none
   let mut vkDigest64? : Option String := none
   let mut zkVkDigest64? : Option String := none
+  let mut zkVkB2m16? : Option String := none
   let vk64Key := program ++ "-vk64"
   let zkVk64Key := program ++ "-zk-vk64"
+  let zkVkKey := program ++ "-zk"
   for raw in text.splitOn "\n" do
     let line := raw.trimAscii.toString
     if line.startsWith "vk-b2m16 " then
@@ -302,10 +317,11 @@ def parseV7AggrPinFor (text program : String) : Except String (Option V7AggrPin)
         if k == program then vkB2m16? := some digest
         else if k == vk64Key then vkDigest64? := some digest
         else if k == zkVk64Key then zkVkDigest64? := some digest
+        else if k == zkVkKey then zkVkB2m16? := some digest
       | _ => pure ()
   match vkB2m16?, vkDigest64?, zkVkDigest64? with
   | some b2m, some vk64, some zk64 =>
-    return some { entry, vkB2m16 := b2m, vkDigest64 := vk64, zkVkDigest64 := zk64 }
+    return some { entry, vkB2m16 := b2m, vkDigest64 := vk64, zkVkDigest64 := zk64, zkVkB2m16? }
   | none, none, none => return none
   | _, _, _ =>
     throw s!"incomplete Protocol v7 {program} pin set in tools/formal-aiur.keys"
@@ -329,11 +345,65 @@ def pinnedAggregationV7 : IO V7AggrPin :=
 /-- Check that dense Protocol `v7` verifying-key bytes (`layout 8`) match the committed
 `program` (`aggregation-v7` by default) `B2M16` digest in `tools/formal-aiur.keys`. -/
 def checkAggregationV7Vk (vkBytes : ByteArray) (program : String := aggrV7Program) : IO V7AggrPin := do
+  IO.ofExcept (Ix.Cert.V7.KeyValidate.validateV7KeyHeader vkBytes (allowZk := false))
   let pin ← pinnedV7AggrFor program
   let got := toString (Address.b2m16 vkBytes)
   unless got == pin.vkB2m16 do
     throw (IO.userError s!"the {program} verifying key B2M16 digest is not the pinned one: \
       tools/formal-aiur.keys pins {pin.vkB2m16}, derived {got}")
+  let hdrVk64 := toString (Address.mk (vkBytes.extract 6 70))
+  unless hdrVk64 == pin.vkDigest64 do
+    throw (IO.userError s!"the {program} verifying key header vk_digest_64 {hdrVk64} does not match pinned {pin.vkDigest64}")
+  return pin
+
+/-- Pin-validate dense Protocol `v7-zk` (`layout 9`) verifying-key bytes against
+`tools/formal-aiur.keys` (`#1068` P0-1):
+1. Validates full layout-9 header invariants (`extDeg=5`, `batching=1`, `CDHZ25` floor,
+   `fixed_outer_shape=1`, `randomizer_width>=8`, valid `minLogDegree`).
+2. Checks exact pinned Pure `v7` FRI parameters (`lb=3, cap=0, lfp=8, mla=4, q=187, cpow=0,
+   qpow=28, pinning=1`) and `randomizer_width == 8`.
+3. Checks `zkVkBytes[6..70)` matches pinned `vk-b2m16 <program>-zk-vk64` (verified against
+   circuits inside `V7PureVerifier.decodeV7ZkKey`).
+4. When `vk-b2m16 <program>-zk` is pinned in `tools/formal-aiur.keys`, enforces exact
+   full-key `B2M16(zkVkBytes)` equality (binding `prepCommit` and every header byte); when
+   absent, refuses untrusted externally supplied `zkVkBytes` (`trustedFromSystem = false`)
+   fail-closed so an attacker can never swap `prepCommit`. -/
+def checkAggregationV7ZkVk (zkVkBytes : ByteArray) (program : String := aggrV7Program)
+    (trustedFromSystem : Bool := false) : IO V7AggrPin := do
+  IO.ofExcept (Ix.Cert.V7.KeyValidate.validateV7KeyHeader zkVkBytes (allowZk := true))
+  let version := Ix.Cert.V7.KeyValidate.readU16LE zkVkBytes 0
+  unless version == 9 do
+    throw (IO.userError s!"expected Protocol v7-zk verifying key (layout 9) for {program}, got layout {version}")
+  let lb := Ix.Cert.V7.KeyValidate.readU16LE zkVkBytes 70
+  let cap := Ix.Cert.V7.KeyValidate.readU16LE zkVkBytes 72
+  let lfp := Ix.Cert.V7.KeyValidate.readU16LE zkVkBytes 74
+  let mla := Ix.Cert.V7.KeyValidate.readU16LE zkVkBytes 76
+  let q := Ix.Cert.V7.KeyValidate.readU16LE zkVkBytes 78
+  let cpow := Ix.Cert.V7.KeyValidate.readU16LE zkVkBytes 80
+  let qpow := Ix.Cert.V7.KeyValidate.readU16LE zkVkBytes 82
+  let pinning := Ix.Cert.V7.KeyValidate.readU16LE zkVkBytes 84
+  let randW := Ix.Cert.V7.KeyValidate.readU16LE zkVkBytes 88
+  unless lb == 3 && cap == 0 && lfp == 8 && mla == 4 && q == 187 && cpow == 0 &&
+      qpow == 28 && pinning == 1 && randW == 8 do
+    throw (IO.userError s!"Protocol v7-zk verifying key for {program} has off-pin parameters \
+      (lb={lb}, cap={cap}, lfp={lfp}, mla={mla}, q={q}, cpow={cpow}, qpow={qpow}, \
+      pinning={pinning}, randomizerW={randW})")
+  let pin ← pinnedV7AggrFor program
+  let hdrVk64 := toString (Address.mk (zkVkBytes.extract 6 70))
+  unless hdrVk64 == pin.zkVkDigest64 do
+    throw (IO.userError s!"the {program} v7-zk verifying key digest {hdrVk64} is not the pinned one: \
+      tools/formal-aiur.keys pins {pin.zkVkDigest64}")
+  match pin.zkVkB2m16? with
+  | some wantB2m =>
+    let gotB2m := toString (Address.b2m16 zkVkBytes)
+    unless gotB2m == wantB2m do
+      throw (IO.userError s!"the {program} v7-zk verifying key B2M16 digest is not the pinned one: \
+        tools/formal-aiur.keys pins {wantB2m}, derived {gotB2m}")
+  | none =>
+    unless trustedFromSystem do
+      throw (IO.userError s!"tools/formal-aiur.keys pins no full `vk-b2m16 {program}-zk` digest; \
+        refusing untrusted externally supplied layout-9 verifying key (derive from pinned artifact \
+        or commit `vk-b2m16 {program}-zk`)")
   return pin
 
 /-- Program names of the four certified `VerifyParams`-ABI frontend circuits in `tools/formal-aiur.keys`. -/
@@ -1174,19 +1244,18 @@ the rendered bytes are identical to a pin file without those lines. -/
 def render (pins : Array Pin) (shrinker : String := "") (binding : Option String := none)
     (compiledPinDigest : Option String := none) (compiledBinding : Option String := none) : String :=
   let header := [
-    "# Pinned identities and verifying keys of the certified Pure Protocol v7 Aiur programs.",
+    "# Pinned identities and verifying keys of the certified Pure Protocol v7 formal Aiur programs.",
     "#",
-    "# Protocol v6 (Fp^3 + BLAKE3: IXSTARK6 / IXAIUR2 / IXAGGR2 / F8) was retired in Ix 0.6.0.",
-    "# All active pins below target Pure Protocol v7 (Fp^5 + BLAKE2b-512 128-bit PQ QROM,",
-    "# contractive mla=4, lfp=8 CDHZ25, FixedIxvmKeyV7, and CertiWHIR ZK).",
+    "# Protocol v6 (Fp^3 + 32 B BLAKE3 STARKs, `verifier`, `aggregation`, `aggregation-a`,",
+    "# `aggregation-c`, and `shrinker` lines) was retired in Ix 0.6.0. Pure Protocol v7",
+    "# (Fp^5 + BLAKE2b-512 128-bit PQ QROM, `mla=4, lfp=8` contractive CDHZ25 recursion +",
+    "# FixedIxvmKeyV7 + < 500 KiB CertiWHIR ZK) is the sole active STARK protocol.",
     "#",
-    "# Each line: program, program identity (the content digest of its compiled",
+    "# Each program line: program, program identity (BLAKE3 digest of its compiled .ixa",
     "# artifact), BLAKE3 digest of its Pure v7 verifying key under the parameters below,",
-    "# and the entry function index. Accompanying `vk-b2m16` lines pin the 64-byte",
-    "# B2M16 key digest and canonical v7/v7-zk header vk_digest_64 digests.",
-    "#",
-    "# A change means the compiled circuits changed: review it, then regenerate",
-    "# with `lake run check-formal-keys --update` in a commit of its own.",
+    "# and entry function index. Each `vk-b2m16` line carries the 64-byte BLAKE2b-512",
+    "# (`B2M16`) digest of the verifying key bytes (plus `*-vk64`, `*-zk-vk64`, and `*-zk`",
+    "# domain-separated header/full digests for transparent `v7` and hiding `v7-zk`).",
     parametersLine]
   let line (p : Pin) : String :=
     match p.entry with

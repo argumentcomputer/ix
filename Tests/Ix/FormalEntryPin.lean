@@ -3,6 +3,8 @@ import Ix.Cli.FormalAggregate
 import Ix.Cli.VerifyCmd
 import Ix.Cli.CompressCmd
 import Ix.Cli.AiurStages
+import Ix.Cli.PureStarkVerifierKernel
+import Ix.Cert.MultiStark.V7PureVerifier
 import IxCK.Kernel.Ixon.Prelude
 
 /-! # IX-54: Entry-index pinning on direct `IXAIUR2` & `--binding-proof` paths
@@ -36,18 +38,208 @@ private def parseVerify (args : List String) : IO Cli.Parsed := do
   | .error _ => throw (IO.userError s!"formal-entry-pin: failed to parse devVerify args {args}")
 
 private def checkRowCapV7Retirement (directClaim : Ix.Claim)
-    (synthVkBytes synthRawWeighted24 : ByteArray) : IO Unit := do
+    (synthV6VkBytes synthV7VkBytes synthRawWeighted24 : ByteArray) : IO Unit := do
   let retiredV6Wrapper : Ixon.Proof :=
     { claim := directClaim, proof := "IXAIUR2\x00".toUTF8 ++ synthRawWeighted24 }
   expectFail "retired Protocol v6 IXAIUR2 proof rejected by checkCompiledProofRowCap"
     "Protocol v6"
-    (checkCompiledProofRowCap Ix.Cert.V7.KeyValidate.sampleValidV7Vk retiredV6Wrapper (some 24))
+    (checkCompiledProofRowCap synthV7VkBytes retiredV6Wrapper (some 24))
+  let v7Hdr : Ix.Cert.V7.V7Header := {
+    zk := false
+    extDegree := .fp5
+    params := Ix.Cert.V7.innerLb3Arity16Params
+    fixedOuterShape := false
+    saltBytes := 0
+    shrinkerVkDigest64 := Ix.Crypto.Blake2b512.Digest64.zero
+    claimDigest64 := Ix.Crypto.Blake2b512.Digest64.zero
+  }
+  let v7HdrBytes ← IO.ofExcept (v7Hdr.encode.mapError fun e => s!"v7 header encode: {reprStr e}")
   let pureV7Wrapper : Ixon.Proof :=
-    { claim := directClaim, proof := ByteArray.mk #[0xF9, 0x00, 0x00, 0x06] ++ synthRawWeighted24 }
-  checkCompiledProofRowCap Ix.Cert.V7.KeyValidate.sampleValidV7Vk pureV7Wrapper (some 24)
+    { claim := directClaim, proof := v7HdrBytes ++ synthRawWeighted24 }
+  -- `#1068` P0-2: Pure v7 `F9 00 00 06` MUST enforce exact C6-weighted `row_cap`!
+  checkCompiledProofRowCap synthV7VkBytes pureV7Wrapper (some 24)
+  expectFail "Pure v7 F9 00 00 06 unweighted=12 <= cap=12 < weighted=24 refused"
+    "compiled IxVM row_cap refused"
+    (checkCompiledProofRowCap synthV7VkBytes pureV7Wrapper (some 12))
+  expectFail "Pure v7 F9 00 00 06 weighted=24 > row_cap=23 refused"
+    "compiled IxVM row_cap refused"
+    (checkCompiledProofRowCap synthV7VkBytes pureV7Wrapper (some 23))
   expectFail "Pure v7 F9 00 00 06 rejects retired layout-7 v6 VK" "Protocol v6"
-    (checkCompiledProofRowCap synthVkBytes pureV7Wrapper (some 24))
+    (checkCompiledProofRowCap synthV6VkBytes pureV7Wrapper (some 24))
 
+private def checkHeliumP0P1Controls : IO Unit := do
+  -- 10. Helium QC P0-1 & P1-2/P1-3 security controls:
+  --     (a) `verifyAggrV7ZkEnvelope` rejects forged/unpinned `zkVkBytes` even when the 141-byte
+  --         header spoofs the pinned `zkVkDigest64`.
+  --     (b) `PureStarkVerifier.verifyProtocolV7Envelope` binds the 141-byte header's
+  --         `shrinkerVkDigest64`, `claimDigest64`, and `params` strictly to `(vkBytes, claimsBytes)`.
+  --     (c) `V7PureVerifier.decodeV7Key` rejects retired `mla=1` and sub-floor `CDHZ25` VKs.
+  --     (d) `WhirEnvelopeHeader` (`F9 04` transparent / `F9 05` ZK) round-trip + fail-closed
+  --         tamper/wrong-VK/wrong-claim checks.
+  let aggrPin ← FormalKeys.pinnedV7AggrFor FormalKeys.aggrV7Program
+  let some pinnedZkVk64Addr := Address.fromString aggrPin.zkVkDigest64
+    | throw (IO.userError "formal-entry-pin: malformed pinned aggregation-v7 zkVkDigest64")
+  let some pinnedZkVk64 := Ix.Crypto.Blake2b512.Digest64.ofBytesAt? pinnedZkVk64Addr.hash 0
+    | throw (IO.userError "formal-entry-pin: pinned aggregation-v7 zkVkDigest64 not 64 bytes")
+  let validV7Vk := Ix.Cert.MultiStark.StarkKey.sampleValidV7FullVk
+  let forgedZkHeader : Ix.Cert.V7.V7Header := {
+    zk := true
+    extDegree := .fp5
+    params := Ix.Cert.V7.innerLb3Arity16Params
+    fixedOuterShape := true
+    saltBytes := 64
+    shrinkerVkDigest64 := pinnedZkVk64
+    claimDigest64 := Ix.Crypto.Blake2b512.Digest64.zero
+  }
+  let forgedZkHdrBytes ← IO.ofExcept (forgedZkHeader.encode.mapError fun e => s!"forged zk hdr: {reprStr e}")
+  expectFail "P0-1: verifyAggrV7ZkEnvelope rejects arbitrary/unpinned zkVkBytes"
+    "Protocol v7-zk"
+    (discard <| FormalAggregate.verifyAggrV7ZkEnvelope validV7Vk
+      (ByteArray.mk (Array.replicate 144 0)) (ByteArray.mk (Array.replicate 64 1))
+      (forgedZkHdrBytes ++ ByteArray.mk #[1, 0, 0, 0])
+      (some PureStarkVerifierKernel.v7Backend))
+  let some validVkDig64 := Ix.Crypto.Blake2b512.Digest64.ofBytesAt? validV7Vk 6
+    | throw (IO.userError "formal-entry-pin: sampleValidV7FullVk missing vkDigest64")
+  let sampleClaims := ByteArray.mk #[1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+  let actualClaimDig64Bytes ← IO.ofExcept (Ix.Cert.MultiStark.V7PureVerifier.v7ClaimDigest64OfBytes sampleClaims)
+  let some actualClaimDig64 := Ix.Crypto.Blake2b512.Digest64.ofBytesAt? actualClaimDig64Bytes 0
+    | throw (IO.userError "formal-entry-pin: actualClaimDig64 not 64 bytes")
+  let some wrongVkDig64 := Ix.Crypto.Blake2b512.Digest64.ofBytesAt?
+      ((validV7Vk.extract 6 70).set! 0 ((validV7Vk.get! 6) ^^^ 1)) 0
+    | throw (IO.userError "formal-entry-pin: wrongVkDig64 decode failed")
+  let some wrongClaimDig64 := Ix.Crypto.Blake2b512.Digest64.ofBytesAt?
+      (actualClaimDig64Bytes.set! 0 ((actualClaimDig64Bytes.get! 0) ^^^ 1)) 0
+    | throw (IO.userError "formal-entry-pin: wrongClaimDig64 decode failed")
+  let mkV7Env (vkD clD : Ix.Crypto.Blake2b512.Digest64) (p : Ix.Cert.V7.V7Params) : IO ByteArray := do
+    let h : Ix.Cert.V7.V7Header := {
+      zk := false, extDegree := .fp5, params := p,
+      fixedOuterShape := false, saltBytes := 0,
+      shrinkerVkDigest64 := vkD, claimDigest64 := clD
+    }
+    let hb ← IO.ofExcept (h.encode.mapError fun e => s!"v7 env hdr: {reprStr e}")
+    pure (hb ++ ByteArray.mk #[1, 0, 0, 0, 0, 0, 0, 0])
+  expectFail "P0-1: verifyProtocolV7Envelope rejects header vkDigest64 mismatch"
+    "v7 envelope vk_digest_64 mismatch"
+    (discard <| PureStarkVerifier.verifyProtocolV7Envelope validV7Vk sampleClaims
+      (← mkV7Env wrongVkDig64 actualClaimDig64 Ix.Cert.V7.innerLb3Arity16Params)
+      (some PureStarkVerifierKernel.v7Backend))
+  expectFail "P0-1: verifyProtocolV7Envelope rejects header claimDigest64 mismatch"
+    "v7 envelope claim_digest_64 mismatch"
+    (discard <| PureStarkVerifier.verifyProtocolV7Envelope validV7Vk sampleClaims
+      (← mkV7Env validVkDig64 wrongClaimDig64 Ix.Cert.V7.innerLb3Arity16Params)
+      (some PureStarkVerifierKernel.v7Backend))
+  expectFail "P0-1: verifyProtocolV7Envelope rejects header FRI params mismatch (lb=4 header vs lb=3 VK)"
+    "FRI parameters differ from verifying key"
+    (discard <| PureStarkVerifier.verifyProtocolV7Envelope validV7Vk sampleClaims
+      (← mkV7Env validVkDig64 actualClaimDig64 Ix.Cert.V7.innerLb4Params)
+      (some PureStarkVerifierKernel.v7Backend))
+  unless (Ix.Cert.MultiStark.V7PureVerifier.decodeV7Key validV7Vk).isSome do
+    throw (IO.userError "formal-entry-pin: decodeV7Key rejected valid CDHZ25 sampleValidV7FullVk")
+  if (Ix.Cert.MultiStark.V7PureVerifier.decodeV7Key (validV7Vk.set! 76 1)).isSome then
+    throw (IO.userError "formal-entry-pin: decodeV7Key accepted retired mla=1 VK")
+  if (Ix.Cert.MultiStark.V7PureVerifier.decodeV7Key (validV7Vk.set! 78 174)).isSome then
+    throw (IO.userError "formal-entry-pin: decodeV7Key accepted sub-floor q=174 VK")
+  let whirHdr : Ix.Cert.V7.WhirEnvelopeHeader := {
+    zk := true
+    preset := .v7J
+    logN := 20
+    queryPowBits := 28
+    numCols := 20
+    fixedOuterShape := true
+    saltBytes := 64
+    innerVkDigest64 := validVkDig64
+    claimDigest64 := actualClaimDig64
+  }
+  let whirHdrBytes ← IO.ofExcept (whirHdr.encode.mapError fun e => s!"whir hdr: {reprStr e}")
+  let whirDecOk := match Ix.Cert.V7.WhirEnvelopeHeader.decode whirHdrBytes with
+    | .ok d => d == whirHdr
+    | .error _ => false
+  unless whirHdrBytes.size == Ix.Cert.V7.whirHeaderLen &&
+      Ix.Cert.V7.isWhirZkEnvelopePrefix whirHdrBytes && whirDecOk do
+    throw (IO.userError "formal-entry-pin: WhirEnvelopeHeader F9 05 round-trip failed")
+  expectFail "P0-2: verifyCertiWhirEnvelope rejects forged innerVkDigest64"
+    "inner_vk_digest_64 does not match pinned verifying key"
+    (discard <| PureStarkVerifier.verifyCertiWhirEnvelope
+      wrongVkDig64.toBytes sampleClaims
+      (whirHdrBytes ++ ByteArray.mk (Array.replicate 900 0))
+      (some PureStarkVerifierKernel.v7Backend))
+  let otherClaims := ByteArray.mk
+    #[1, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 7, 0, 0, 0, 0, 0, 0, 0]
+  expectFail "P0-2: verifyCertiWhirEnvelope rejects forged claimDigest64"
+    "claim_digest_64 does not match expected claim"
+    (discard <| PureStarkVerifier.verifyCertiWhirEnvelope
+      validVkDig64.toBytes otherClaims
+      (whirHdrBytes ++ ByteArray.mk (Array.replicate 900 0))
+      (some PureStarkVerifierKernel.v7Backend))
+
+private def checkFrontendPinPolicyControls : IO Unit := do
+  -- 9. Certified frontend pin policy parity (`CompiledPinTarget.requireUnfused` + `expectedRootName?`):
+  --    must accept a valid unfused frontend pin and fail closed on `inline_fuse=true`,
+  --    `const_fold=true`, `params_stream_entry=true`, `byte_list_elim=true`, mismatched `roots`,
+  --    and missing `roots`.
+  let feTarget := frontendPinTarget "frontend-ixon-lite"
+    (some "IxCCAiur.Frontend.verifyElabIxonLitePure")
+  let feAllowHex := compiledFrontendPinnedAllowlistBlake3Hex
+  let feZeroHex := String.ofList (List.replicate 64 '0')
+  let fePinJson (inlineFuse constFold streamEntry byteListElim : Bool)
+      (rootsField : String) : String :=
+    "{" ++
+    "\"format\":\"ixcc-aiur-pin/1\"," ++
+    rootsField ++
+    s!"\"root_address\":\"{feZeroHex}\"," ++
+    s!"\"program_blake3\":\"{feZeroHex}\"," ++
+    s!"\"package_blake3\":\"{feZeroHex}\"," ++
+    s!"\"vk_blake3\":\"{feZeroHex}\"," ++
+    "\"entry\":\"IxVM::verify_claim\"," ++
+    "\"entry_index\":0," ++
+    "\"certified_build\":true," ++
+    "\"certified_artifact\":true," ++
+    "\"params_entry\":true," ++
+    s!"\"const_fold\":{constFold}," ++
+    s!"\"inline_fuse\":{inlineFuse}," ++
+    "\"join_point_inline\":false," ++
+    s!"\"params_stream_entry\":{streamEntry}," ++
+    s!"\"byte_list_elim\":{byteListElim}," ++
+    "\"fuel_erase_min\":36028797018963968," ++
+    "\"row_cap\":1073741824," ++
+    "\"inlined_fn_count\":4418," ++
+    "\"max_expand_depth\":5," ++
+    "\"bind_slope\":63," ++
+    "\"bind_slack\":256," ++
+    "\"ptr_slope\":1," ++
+    "\"ptr_slack\":1," ++
+    "\"rom_depth\":1073741824," ++
+    "\"rom_depth_per_row\":1," ++
+    "\"u32_d\":16," ++
+    "\"static_hfuel_ok\":true," ++
+    "\"certified_bindings_allowlist_count\":2," ++
+    s!"\"certified_bindings_allowlist_blake3\":\"{feAllowHex}\"," ++
+    "\"vectorized\":false," ++
+    "\"vectorized_count\":0" ++
+    "}"
+  let goodRoots := "\"roots\":[\"IxCCAiur.Frontend.verifyElabIxonLitePure\"],"
+  match parseCompiledIxvmPinJson "fe-ok.pin.json" (fePinJson false false false false goodRoots) false feTarget with
+  | .ok p =>
+    unless p.certifiedOk do
+      throw (IO.userError "formal-entry-pin: valid unfused frontend pin did not get certifiedOk=true")
+  | .error err =>
+    throw (IO.userError s!"formal-entry-pin: valid unfused frontend pin rejected: {err}")
+  for (lbl, txt, wantErr) in #[
+      ("inline_fuse=true", fePinJson true false false false goodRoots, "inline_fuse=true"),
+      ("const_fold=true", fePinJson false true false false goodRoots, "const_fold=true"),
+      ("params_stream_entry=true", fePinJson false false true false goodRoots, "params_stream_entry=true"),
+      ("byte_list_elim=true", fePinJson false false false true goodRoots, "byte_list_elim=true"),
+      ("wrong roots", fePinJson false false false false "\"roots\":[\"IxCCAiur.Frontend.verifyParsePure\"],", "roots=[IxCCAiur.Frontend.verifyParsePure]"),
+      ("missing roots", fePinJson false false false false "", "roots=none")
+    ] do
+    match parseCompiledIxvmPinJson s!"fe-{lbl}.pin.json" txt false feTarget with
+    | .ok _ =>
+      throw (IO.userError s!"formal-entry-pin: frontend pin ({lbl}) unexpectedly succeeded")
+    | .error err =>
+      unless mentions err wantErr do
+        throw (IO.userError s!"formal-entry-pin: frontend pin ({lbl}): expected `{wantErr}`, got `{err}`")
+
+set_option maxRecDepth 2048 in
 def run : IO UInt32 := do
   try
     let pin ← FormalKeys.pinned FormalKeys.ixvmAProgram
@@ -765,12 +957,28 @@ def run : IO UInt32 := do
       c0Bytes ++ c1Bytes ++ c2Bytes ++
       u8b 0 ++ -- preprocessedCommit = none
       u16le 0xFFFF ++ u16le 0xFFFF ++ u16le 0xFFFF
+    let synthV7VkBytes : ByteArray :=
+      u16le 8 ++ u16le 5 ++ u16le 1 ++ -- layout=8, extDeg=5, friBatching=1
+      ByteArray.mk (Array.replicate 64 0) ++ -- vkDigest64
+      u16le 3 ++ u16le 0 ++ u16le 8 ++ u16le 4 ++ u16le 187 ++ u16le 0 ++ u16le 28 ++ u16le 1 ++
+      u16le 3 ++ -- 3 circuits
+      c0Bytes ++ c1Bytes ++ c2Bytes ++
+      u8b 0 ++ -- preprocessedCommit = none
+      u16le 0xFFFF ++ u16le 0xFFFF ++ u16le 0xFFFF
 
     let mkRawProof (active : List Nat) (logDegrees : List Nat) : ByteArray := Id.run do
       let mut out :=
         u64le 1 ++ -- 1 shard
         u64le active.length ++ ByteArray.mk (active.toArray.map UInt8.ofNat) ++
-        u64le 0 ++ -- capLen = 0
+        u64le 0 ++ -- capLen = 0 (legacy v6 fixture)
+        u64le logDegrees.length ++ ByteArray.mk (logDegrees.toArray.map UInt8.ofNat) ++
+        u64le 0 -- 0 claims
+      return out
+    let mkRawV7Proof (active : List Nat) (logDegrees : List Nat) : ByteArray := Id.run do
+      let mut out :=
+        u64le 1 ++ -- 1 shard
+        u64le active.length ++ ByteArray.mk (active.toArray.map UInt8.ofNat) ++
+        u64le 1 ++ ByteArray.mk (Array.replicate 64 0) ++ -- capLen = 1 (64 B BLAKE2b-512 root)
         u64le logDegrees.length ++ ByteArray.mk (logDegrees.toArray.map UInt8.ofNat) ++
         u64le 0 -- 0 claims
       return out
@@ -778,22 +986,30 @@ def run : IO UInt32 := do
     -- Case A: circuits 0 (weight 1, ld=3 => 8) and 1 (weight 4, ld=2 => 16):
     -- unweighted = 8 + 4 = 12, C6-weighted = 8 + 16 = 24!
     let synthRawWeighted24 := mkRawProof [1, 1, 0] [3, 2]
+    let synthRawV7Weighted24 := mkRawV7Proof [1, 1, 0] [3, 2]
     match batchProofShardRowSum synthVkBytes synthRawWeighted24 with
     | .ok 24 => pure ()
     | .ok n =>
       throw (IO.userError s!"formal-entry-pin: unexpected C6-weighted shard row sum: {n} (expected 24)")
     | .error err =>
       throw (IO.userError s!"formal-entry-pin: batchProofShardRowSum failed: {err}")
+    match batchProofShardRowSumV7 synthV7VkBytes synthRawV7Weighted24 with
+    | .ok 24 => pure ()
+    | .ok n =>
+      throw (IO.userError s!"formal-entry-pin: unexpected Pure v7 C6-weighted shard row sum: {n} (expected 24)")
+    | .error err =>
+      throw (IO.userError s!"formal-entry-pin: batchProofShardRowSumV7 failed: {err}")
     let synthWrapper24 : Ixon.Proof :=
-      { claim := directClaim, proof := ixvmProofMagic ++ synthRawWeighted24 }
-    checkCompiledProofRowCap synthVkBytes synthWrapper24 (some 24)
+      { claim := directClaim, proof := ixvmProofMagic ++ synthRawV7Weighted24 }
+    checkCompiledProofRowCap synthV7VkBytes synthWrapper24 (some 24)
     expectFail "unweighted=12 <= cap=12 < weighted=24 refused" "compiled IxVM row_cap refused"
-      (checkCompiledProofRowCap synthVkBytes synthWrapper24 (some 12))
+      (checkCompiledProofRowCap synthV7VkBytes synthWrapper24 (some 12))
     expectFail "weighted=24 > row_cap=23 refused" "compiled IxVM row_cap refused"
-      (checkCompiledProofRowCap synthVkBytes synthWrapper24 (some 23))
+      (checkCompiledProofRowCap synthV7VkBytes synthWrapper24 (some 23))
 
     -- Case B: vectorized <ROM:3> circuit (weight 8, ld=2 => 32) + circuit 0 (ld=2 => 4) = 36 weighted (unweighted 8)
     let synthRawRom36 := mkRawProof [1, 0, 1] [2, 2]
+    let synthRawV7Rom36 := mkRawV7Proof [1, 0, 1] [2, 2]
     match batchProofShardRowSum synthVkBytes synthRawRom36 with
     | .ok 36 => pure ()
     | .ok n =>
@@ -801,25 +1017,25 @@ def run : IO UInt32 := do
     | .error err =>
       throw (IO.userError s!"formal-entry-pin: batchProofShardRowSum (ROM) failed: {err}")
     let synthWrapperRom36 : Ixon.Proof :=
-      { claim := directClaim, proof := ixvmProofMagic ++ synthRawRom36 }
-    checkCompiledProofRowCap synthVkBytes synthWrapperRom36 (some 36)
+      { claim := directClaim, proof := ixvmProofMagic ++ synthRawV7Rom36 }
+    checkCompiledProofRowCap synthV7VkBytes synthWrapperRom36 (some 36)
     expectFail "ROM weighted=36 > row_cap=35 refused" "compiled IxVM row_cap refused"
-      (checkCompiledProofRowCap synthVkBytes synthWrapperRom36 (some 35))
+      (checkCompiledProofRowCap synthV7VkBytes synthWrapperRom36 (some 35))
 
     -- Case C: rowCap? = none still enforces Goldilocks ceiling 2^39 weighted!
     -- circuit 0 (ld=1 => 2) + circuit 2 (weight 8, ld=37 => 8 * 2^37 = 2^40 > 2^39, unweighted = 2 + 2^37 < 2^39)
-    let synthRawOverCeiling := mkRawProof [1, 0, 1] [1, 37]
+    let synthRawOverCeiling := mkRawV7Proof [1, 0, 1] [1, 37]
     let synthWrapperOverCeiling : Ixon.Proof :=
       { claim := directClaim, proof := ixvmProofMagic ++ synthRawOverCeiling }
     expectFail "rowCap?=none enforces 2^39 C6-weighted ceiling" "compiled IxVM row_cap refused"
-      (checkCompiledProofRowCap synthVkBytes synthWrapperOverCeiling none)
+      (checkCompiledProofRowCap synthV7VkBytes synthWrapperOverCeiling none)
 
     -- Case D: active mask length mismatch vs VK refused
     let badActiveWrapper : Ixon.Proof :=
-      { claim := directClaim, proof := ixvmProofMagic ++ mkRawProof [1, 1] [3, 2] }
-    expectFail "active circuit count mismatch vs VK" "active circuit count 2 != key circuit count 3"
-      (checkCompiledProofRowCap synthVkBytes badActiveWrapper (some 24))
-    checkRowCapV7Retirement directClaim synthVkBytes synthRawWeighted24
+      { claim := directClaim, proof := ixvmProofMagic ++ mkRawV7Proof [1, 1] [3, 2] }
+    expectFail "active circuit count mismatch vs VK" "active vector length 2 != VK circuit count 3"
+      (checkCompiledProofRowCap synthV7VkBytes badActiveWrapper (some 24))
+    checkRowCapV7Retirement directClaim synthVkBytes synthV7VkBytes synthRawV7Weighted24
 
     -- Wave 18 F40 + F59 Vector 4 delegation regression:
     -- `sysCircuitRowWeightFull` delegates directly to `AdmissionSpec.circuitRowWeight`, so a
@@ -1425,73 +1641,9 @@ def run : IO UInt32 := do
                 throw (IO.userError s!"formal-entry-pin: theoremApplies = {applies} disagrees with \
                   the line printed on route {repr route}:\n{line}")
 
-    -- 9. Certified frontend pin policy parity (`CompiledPinTarget.requireUnfused` + `expectedRootName?`):
-    --    must accept a valid unfused frontend pin and fail closed on `inline_fuse=true`,
-    --    `const_fold=true`, `params_stream_entry=true`, `byte_list_elim=true`, mismatched `roots`,
-    --    and missing `roots`.
-    let feTarget := frontendPinTarget "frontend-ixon-lite"
-      (some "IxCCAiur.Frontend.verifyElabIxonLitePure")
-    let feAllowHex := compiledFrontendPinnedAllowlistBlake3Hex
-    let feZeroHex := String.ofList (List.replicate 64 '0')
-    let fePinJson (inlineFuse constFold streamEntry byteListElim : Bool)
-        (rootsField : String) : String :=
-      "{" ++
-      "\"format\":\"ixcc-aiur-pin/1\"," ++
-      rootsField ++
-      s!"\"root_address\":\"{feZeroHex}\"," ++
-      s!"\"program_blake3\":\"{feZeroHex}\"," ++
-      s!"\"package_blake3\":\"{feZeroHex}\"," ++
-      s!"\"vk_blake3\":\"{feZeroHex}\"," ++
-      "\"entry\":\"IxVM::verify_claim\"," ++
-      "\"entry_index\":0," ++
-      "\"certified_build\":true," ++
-      "\"certified_artifact\":true," ++
-      "\"params_entry\":true," ++
-      s!"\"const_fold\":{constFold}," ++
-      s!"\"inline_fuse\":{inlineFuse}," ++
-      "\"join_point_inline\":false," ++
-      s!"\"params_stream_entry\":{streamEntry}," ++
-      s!"\"byte_list_elim\":{byteListElim}," ++
-      "\"fuel_erase_min\":36028797018963968," ++
-      "\"row_cap\":1073741824," ++
-      "\"inlined_fn_count\":4418," ++
-      "\"max_expand_depth\":5," ++
-      "\"bind_slope\":63," ++
-      "\"bind_slack\":256," ++
-      "\"ptr_slope\":1," ++
-      "\"ptr_slack\":1," ++
-      "\"rom_depth\":1073741824," ++
-      "\"rom_depth_per_row\":1," ++
-      "\"u32_d\":16," ++
-      "\"static_hfuel_ok\":true," ++
-      "\"certified_bindings_allowlist_count\":2," ++
-      s!"\"certified_bindings_allowlist_blake3\":\"{feAllowHex}\"," ++
-      "\"vectorized\":false," ++
-      "\"vectorized_count\":0" ++
-      "}"
-    let goodRoots := "\"roots\":[\"IxCCAiur.Frontend.verifyElabIxonLitePure\"],"
-    match parseCompiledIxvmPinJson "fe-ok.pin.json" (fePinJson false false false false goodRoots) false feTarget with
-    | .ok p =>
-      unless p.certifiedOk do
-        throw (IO.userError "formal-entry-pin: valid unfused frontend pin did not get certifiedOk=true")
-    | .error err =>
-      throw (IO.userError s!"formal-entry-pin: valid unfused frontend pin rejected: {err}")
-    for (lbl, txt, wantErr) in #[
-        ("inline_fuse=true", fePinJson true false false false goodRoots, "inline_fuse=true"),
-        ("const_fold=true", fePinJson false true false false goodRoots, "const_fold=true"),
-        ("params_stream_entry=true", fePinJson false false true false goodRoots, "params_stream_entry=true"),
-        ("byte_list_elim=true", fePinJson false false false true goodRoots, "byte_list_elim=true"),
-        ("wrong roots", fePinJson false false false false "\"roots\":[\"IxCCAiur.Frontend.verifyParsePure\"],", "roots=[IxCCAiur.Frontend.verifyParsePure]"),
-        ("missing roots", fePinJson false false false false "", "roots=none")
-      ] do
-      match parseCompiledIxvmPinJson s!"fe-{lbl}.pin.json" txt false feTarget with
-      | .ok _ =>
-        throw (IO.userError s!"formal-entry-pin: frontend pin ({lbl}) unexpectedly succeeded")
-      | .error err =>
-        unless mentions err wantErr do
-          throw (IO.userError s!"formal-entry-pin: frontend pin ({lbl}): expected `{wantErr}`, got `{err}`")
-
-    IO.println s!"formal-entry-pin: passed (ixvm entry={pinnedEntry}, direct, binding-proof, dual pinned default binding, compiled-IxVM pin/env, frontend pin policy, and shrunkRoute? controls verified)"
+    checkFrontendPinPolicyControls
+    checkHeliumP0P1Controls
+    IO.println s!"formal-entry-pin: passed (ixvm entry={pinnedEntry}, direct, binding-proof, dual pinned default binding, compiled-IxVM pin/env, frontend pin policy, P0-1/P0-2/P1-2/P1-3/CertiWHIR, and shrunkRoute? controls verified)"
     return 0
   catch e =>
     IO.eprintln s!"formal-entry-pin: {e}"

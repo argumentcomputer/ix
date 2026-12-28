@@ -83,7 +83,7 @@ public def run : IO UInt32 := do
 
   -- 5. `ix margin --help`
   checkHelp ix #["margin", "--help"]
-    ["export", "prove", "verify", "257 B", "262-byte"]
+    ["export", "prove", "verify", "513 B", "524-byte"]
 
   -- 6. `ix claim --help` & `ix claim reveal --help`
   checkHelp ix #["claim", "--help"]
@@ -165,7 +165,7 @@ public def run : IO UInt32 := do
 
   let aggrStmt ← IO.ofExcept (Ix.Cli.ClaimPolicy.statement claim (route := .aggregate))
   for needle in ["Ix.Cert.Aggr.aggregated_root_checkEnv_sound",
-      "WellFounded Dep", "ChildKnowledgeAfter", "distinct validators 14/15"] do
+      "WellFounded Dep", "MultiStarkAggrPcd", "distinct validators 14/15"] do
     ensure (has aggrStmt needle)
       s!"aggregate claim statement missing '{needle}':\n{aggrStmt}"
   ensure (!has aggrStmt "none states an aggregation root")
@@ -173,13 +173,13 @@ public def run : IO UInt32 := do
 
   let compAggrStmt ← IO.ofExcept (Ix.Cli.ClaimPolicy.statement claim (route := .compiledAggregated))
   for needle in ["Refine.EndToEnd.CompiledIxVMAggrE2E", "Ix.Cert.Aggr.MultiStarkAggrPcd",
-      "WellFounded Dep", "ChildKnowledgeAfter"] do
+      "WellFounded Dep"] do
     ensure (has compAggrStmt needle)
       s!"compiled aggregate claim statement missing '{needle}':\n{compAggrStmt}"
 
   let compStmt ← IO.ofExcept (Ix.Cli.ClaimPolicy.statement claim (route := .compressed))
   for needle in ["Ix.Cert.Aggr.aggregated_root_checkEnv_sound",
-      "WellFounded Dep", "ChildKnowledgeAfter", "outer STARK or legacy pairing layer"] do
+      "WellFounded Dep", "MultiStarkAggrPcd", "outer STARK or legacy pairing layer"] do
     ensure (has compStmt needle)
       s!"compressed claim statement missing '{needle}':\n{compStmt}"
   ensure (!has compStmt "none states an aggregation root")

@@ -587,18 +587,31 @@ def isV7EnvelopeHeader (proof : ByteArray) : Bool :=
     proof[2]! == Ix.IxVersion.current.major &&
     proof[3]! == Ix.IxVersion.current.minor
 
-/-- Whether `proof` carries a Pure Protocol `v7` raw proof header (`IXV7VM0\0`, `IXV7AG0\0`,
-or canonical 141-byte `F9 00 00 06` / `F9 02 00 06` envelope). -/
+/-- Whether `proof` begins with the canonical 4-byte hiding Pure Protocol `v7-zk`
+framing header `[0xF9, 0x02, 0x00, 0x06]` (`CertiFRI v7-128-zk`, `IxVersion = [0, 6]`). -/
+def isV7ZkEnvelopeHeader (proof : ByteArray) : Bool :=
+  proof.size ≥ 4 &&
+    proof[0]! == 0xF9 &&
+    proof[1]! == 0x02 &&
+    proof[2]! == Ix.IxVersion.current.major &&
+    proof[3]! == Ix.IxVersion.current.minor
+
+/-- Whether `proof` carries a Pure Protocol `v7` raw proof header (`IXV7VM0\0`, `IXV7LF0\0`,
+`IXV7AG0\0`, or canonical 141-byte `F9 00 00 06` / `F9 02 00 06` envelope). -/
 def rawProof (kind : ChildKind) (proof : ByteArray) : IO ByteArray := do
   rejectRetiredV6Proof "proof" proof
-  let magic := (if kind == .ixvm then "IXV7VM0\x00" else "IXV7AG0\x00").toUTF8
-  if proof.extract 0 magic.size == magic then
-    return proof.extract magic.size proof.size
-  if isV7EnvelopeHeader proof then
+  if kind == .ixvm then
+    if let some raw := FormalAiur.stripRawIxvmV7Magic? proof then
+      return raw
+  else
+    let magic := "IXV7AG0\x00".toUTF8
+    if proof.extract 0 magic.size == magic then
+      return proof.extract magic.size proof.size
+  if isV7EnvelopeHeader proof || isV7ZkEnvelopeHeader proof then
     unless proof.size ≥ Ix.Cert.V7.v7HeaderLen do
       throw (IO.userError s!"truncated Pure Protocol v7 envelope ({proof.size} < {Ix.Cert.V7.v7HeaderLen} bytes)")
     return proof
-  throw (IO.userError "proof belongs to a different backend or recursion kind (expected Pure Protocol v7 F9 00 / IXV7VM0 / IXV7AG0)")
+  throw (IO.userError "proof belongs to a different backend or recursion kind (expected Pure Protocol v7 F9 00 / F9 02 / IXV7VM0 / IXV7LF0 / IXV7AG0)")
 
 /-- The coverage-checked manifest at `path` over `env`, pruned of empty
 shards, with each remaining shard's constant count. -/
@@ -728,38 +741,58 @@ def verifyAggrRaw (ctx : VerifyContext) (label : String) (outClaimBytes raw : By
               aggregation (`{FormalKeys.ixvmAFixedAggrProgram}` key), not dynamic IxVM-A aggregation; \
               pass --aggr-mode fixed (or omit --aggr-mode dynamic) to verify proofs against \
               fixed IxVM-A aggregation")
+  let aggrProg :=
+    if ctx.fixedIxvmVk then
+      if ctx.compiledIxvm then FormalKeys.compiledAggrProgram else FormalKeys.ixvmAFixedAggrProgram
+    else FormalKeys.aggrV7Program
+  let claimsBytes := PureStarkVerifier.aggrClaimsBytes ctx.allowed ctx.aggr.index outClaimBytes
+  if ctx.vcfg.qrom64 then
+    throw (IO.userError s!"{label}: --{BatchVerifier.qrom64Flag} is not supported for recursive \
+      aggregation proofs (inner hop trace log-degree caps are not certified in-circuit yet)")
   if isV7EnvelopeHeader raw then
-    let aggrProg :=
-      if ctx.fixedIxvmVk then
-        if ctx.compiledIxvm then FormalKeys.compiledAggrProgram else FormalKeys.ixvmAFixedAggrProgram
-      else FormalKeys.aggrV7Program
     let pin ← FormalKeys.checkAggregationV7Vk ctx.aggr.key aggrProg
-    let claimsBytes := PureStarkVerifier.aggrClaimsBytes ctx.allowed ctx.aggr.index outClaimBytes
     let hdr ← PureStarkVerifier.verifyProtocolV7Envelope ctx.aggr.key claimsBytes raw
       ctx.vcfg.hooks.pureV7Stark?
     let hdrVkHex := toString (Address.mk hdr.shrinkerVkDigest64.toBytes)
     unless hdrVkHex == pin.vkDigest64 do
       throw (IO.userError s!"{label}: Protocol v7 envelope vk_digest_64 {hdrVkHex} does not match pinned {pin.vkDigest64}")
     return ()
+  if isV7ZkEnvelopeHeader raw then
+    if ctx.vcfg.hooks.pureV7Stark?.isNone then
+      throw (IO.userError s!"{label}: Pure Protocol v7-zk (F9 02) verifier backend is not wired in this build")
+    let (zkVkBytes, trustedFromSystem) ←
+      if ctx.aggr.key.size ≥ 2 && ctx.aggr.key[0]! == 9 && ctx.aggr.key[1]! == 0 then
+        pure (ctx.aggr.key, false)
+      else match ctx.aggrSystem? with
+        | some sys => pure (← sys.zkKey, true)
+        | none =>
+          throw (IO.userError s!"{label}: Protocol v7-zk (F9 02) verification requires a layout-9 \
+            --aggr-vk or a loaded Pure v7 aggregation system")
+    let pin ← FormalKeys.checkAggregationV7ZkVk zkVkBytes aggrProg
+      (trustedFromSystem := trustedFromSystem)
+    let hdr ← PureStarkVerifier.verifyProtocolV7ZkEnvelope zkVkBytes claimsBytes raw
+      ctx.vcfg.hooks.pureV7Stark?
+    let hdrVkHex := toString (Address.mk hdr.shrinkerVkDigest64.toBytes)
+    unless hdrVkHex == pin.zkVkDigest64 do
+      throw (IO.userError s!"{label}: Protocol v7-zk envelope vk_digest_64 {hdrVkHex} does not match pinned {pin.zkVkDigest64}")
+    return ()
+  -- Raw stripped `IXV7AG0\0` Pure Protocol `v7` `V7BatchProof` (NEVER fall through to retired `v6`).
+  let _ ← FormalKeys.checkAggregationV7Vk ctx.aggr.key aggrProg
   let pub := Aggr.pubInput ctx.allowed outClaimBytes
-  let statement := MultiStark.serializeClaims #[Aiur.buildClaim ctx.aggr.index pub #[]]
   match ctx.aggrSystem? with
   | some system =>
-    BatchVerifier.check label ctx.aggr.key statement raw
-      (do let _ ← system.verify "MultiStark::ix_aggr" (pub.map (·.val)) raw)
-      (PureStarkVerifier.verifyAggrRawProof ctx.aggr.key ctx.allowed ctx.aggr.index
-        outClaimBytes raw ctx.vcfg.hooks.pureStark?) ctx.vcfg
-    BatchVerifier.checkFixed "the aggregation key" BatchVerifier.aggregationClaimLength
-      ctx.aggr.key system.fixedSource ctx.vcfg
-    if ctx.vcfg.mode == .lean then
+    if ctx.vcfg.mode == .rust then
+      let _ ← system.verify "MultiStark::ix_aggr_v7" (pub.map (·.val)) raw
+      IO.println BatchVerifier.rustOnlyNotice
+    else
       BatchVerifier.checkFixedKeyOnly "the aggregation key" BatchVerifier.aggregationClaimLength
         ctx.aggr.key ctx.vcfg
+      PureStarkVerifier.verifyProtocolV7Raw ctx.aggr.key claimsBytes raw ctx.vcfg.hooks.pureV7Stark?
+      let _ ← system.verify "MultiStark::ix_aggr_v7" (pub.map (·.val)) raw
   | none =>
     BatchVerifier.checkFixedKeyOnly "the aggregation key" BatchVerifier.aggregationClaimLength
       ctx.aggr.key ctx.vcfg
-    BatchVerifier.checkProduction label ctx.aggr.key statement raw
-      (PureStarkVerifier.verifyAggrRawProof ctx.aggr.key ctx.allowed ctx.aggr.index
-        outClaimBytes raw ctx.vcfg.hooks.pureStark?) ctx.vcfg
+    PureStarkVerifier.verifyProtocolV7Raw ctx.aggr.key claimsBytes raw ctx.vcfg.hooks.pureV7Stark?
 
 /-- Verify an aggregation proof of `wrapper.claim` (`verifyAggrRaw` on the root statement
 `VerifyContext.statementBytes`). -/
@@ -1039,7 +1072,7 @@ def runController (p : Cli.Parsed)
   let some ixes := (p.flag? "ixes").map (·.as! String) | throw (IO.userError "missing --ixes")
   let manifestView ← IO.ofExcept (Ix.Shard.parseIxesManifest (← IO.FS.readBinFile ixes))
   let (env, handle) ← Ix.Check.loadBoundIxe ixe
-  let ctx ← context p
+  let ctx ← context p (vcfg := { mode := .rust })
   let explicitBinding ← bindingProof p ctx env true
   let options ← hostOptions p
   -- One lane per GPU unless --lanes or --jobs says otherwise; on a host
@@ -1116,7 +1149,7 @@ def run (p : Cli.Parsed) : IO UInt32 := do
   let some ixe := (p.flag? "ixe").map (·.as! String) | throw (IO.userError "aggregate requires --ixe")
   let some ixes := (p.flag? "ixes").map (·.as! String) | throw (IO.userError "aggregate requires --ixes")
   let (env, handle) ← Ix.Check.loadBoundIxe ixe
-  let ctx ← context p
+  let ctx ← context p (vcfg := { mode := .rust })
   let readOnly := p.hasFlag "no-write" || p.hasFlag "plan-only"
   let binding ← bindingProof p ctx env !readOnly
   let options ← hostOptions p
@@ -1351,20 +1384,9 @@ private def tiling2MetaToFfiEdgeJson (m : Ix.Cert.MultiStark.OuterTiling2Meta.Ti
     ("hop_pins", Json.arr (m.hopPins.map encHop))
   ]).compress
 
-/-- Whether `proof` begins with the canonical 4-byte `CertiFRI v7-128-zk` framing header
-`[0xF9, 0x02, 0x00, 0x06]` (`Ix.TagRegistry.ObjectTag.certifriV7_128Zk`, `IxVersion = [0, 6]`).
-Header recognition only — does NOT imply `IxMP.Prover.V7Zk` verification or retire `R30`. -/
-def isV7ZkEnvelopeHeader (proof : ByteArray) : Bool :=
-  proof.size ≥ 4 &&
-    proof[0]! == 0xF9 &&
-    proof[1]! == 0x02 &&
-    proof[2]! == Ix.IxVersion.current.major &&
-    proof[3]! == Ix.IxVersion.current.minor
-
-/-- Fail-closed dispatch hook for `F9 02 [0x00, 0x06]` (`CertiFRI v7-128-zk`) envelopes.
-Validates the 141-byte `Ix.Cert.V7.V7Header` framing and explicitly refuses verification until
-`IxMP.Prover.V7Zk` replaces legacy Rust `crates/aiur/src/trace/stark/zk.rs` end-to-end (root `Ix`
-does not `require` `IxCC`/`IxMP`; ledger row `R30` remains `.zkInProgress`). -/
+/-- Fail-closed dispatch hook for `F9 02 [0x00, 0x06]` (`CertiFRI v7-128-zk`) envelopes when
+the Pure-Lean `v7-zk` backend (`vcfg.hooks.pureV7Stark?`) is not wired (e.g. default `vcfg := {}`
+or legacy retired `IXSTARK6` paths). -/
 def rejectUnwiredV7ZkEnvelope (label : String) (proof : ByteArray) : IO Unit := do
   unless isV7ZkEnvelopeHeader proof do return
   match Ix.Cert.V7.V7Header.decode proof with
@@ -1662,11 +1684,12 @@ def verify (p : Cli.Parsed) (allowLegacy : Bool := false)
   for hex in proofs do
     let some addr := Address.fromString hex | throw (IO.userError "invalid aggregate address")
     let wrapper ← Compression.readProof addr
-    rejectUnwiredV7ZkEnvelope s!"aggregate proof {addr}" wrapper.proof
+    if isV7ZkEnvelopeHeader wrapper.proof && vcfg.hooks.pureV7Stark?.isNone then
+      rejectUnwiredV7ZkEnvelope s!"aggregate proof {addr}" wrapper.proof
     rejectRetiredV6Proof s!"aggregate proof {addr}" wrapper.proof
     if isRetiredL3Bn254Proof wrapper.proof then
       throw (IO.userError s!"proof {addr} uses retired BN254 L3 wire format (IXL3BN1), \
-        which was removed in Ix 0.6.0; re-compress with `ix compress` (Endpoint 1 STARK)")
+        which was removed in Ix 0.6.0; re-compress with `ix compress` (Pure Protocol v7 + CertiWHIR)")
     unless expected.all (· == wrapper.claim) do throw (IO.userError "aggregate does not match the requested environment/manifest")
     let isRetiredKzg :=
       wrapper.proof.extract 0 5 == "IXCMP".toUTF8 || wrapper.proof.extract 0 4 == "IXBN".toUTF8
@@ -1674,15 +1697,19 @@ def verify (p : Cli.Parsed) (allowLegacy : Bool := false)
       throw (IO.userError s!"default compiled IxVM (IxVM-C) aggregate verification does not \
         support legacy pairing compressed proof {addr}; use `ix legacy verify --backend ixvm-a` \
         for legacy pairing proofs")
+    let isWhir := StarkShrinker.isCertiWhir wrapper.proof
     let isShrunk := StarkShrinker.isShrunk wrapper.proof
-    let devKeysOuter := p.hasFlag "dev-keys" && isShrunk
+    let devKeysOuter := p.hasFlag "dev-keys" && (isShrunk || isWhir)
     let devSrs := p.hasFlag "dev-srs" && (Compression.isCompressed wrapper.proof || isL3Proof wrapper.proof)
-    let packed := isShrunk || Compression.isCompressed wrapper.proof
+    let packed := isShrunk || isWhir || Compression.isCompressed wrapper.proof
       || isL3Proof wrapper.proof
-    let isZk := (StarkShrinker.aiurEnvelopeIsZk wrapper.proof).getD false
+    let isZk :=
+      if isWhir then StarkShrinker.isCertiWhirZk wrapper.proof
+      else if isV7ZkEnvelopeHeader wrapper.proof then true
+      else (StarkShrinker.aiurEnvelopeIsZk wrapper.proof).getD false
     let prelimRoute : ClaimPolicy.Route :=
       if compiledMode then
-        if isShrunk then
+        if isShrunk || isWhir then
           .compiledCompressed (zk := isZk) (devKeysOuter := devKeysOuter)
         else
           .compiledAggregated
@@ -1700,7 +1727,26 @@ def verify (p : Cli.Parsed) (allowLegacy : Bool := false)
       throw (IO.userError s!"refused: aggregate proof {addr} has no --ixe environment binding \
         (an aggregate root alone names no verified constant set); pass --ixe FILE [--ixes MANIFEST] \
         to bind the root to a local environment, or pass --root-only to verify only the root hash")
-    if isShrunk then
+    if isWhir then
+      let vctx ← getVerifyCtx
+      let statement ← if compiledMode || vctx.fixedIxvmVk then
+          ClaimPolicy.admit p wrapper.claim (envs := pure tableEnvs)
+            (route := vctx.route true (zk := isZk) (devKeysOuter := devKeysOuter)) (vcfg := vcfg)
+        else pure prelimStatement
+      let aggrProg :=
+        if vctx.fixedIxvmVk then
+          if vctx.compiledIxvm then FormalKeys.compiledAggrProgram else FormalKeys.ixvmAFixedAggrProgram
+        else FormalKeys.aggrV7Program
+      let _ ← FormalKeys.checkAggregationV7Vk vctx.aggr.key aggrProg
+      let expectedInnerVkDigest64 := (Address.b2m16 vctx.aggr.key).hash
+      let claimsBytes :=
+        PureStarkVerifier.aggrClaimsBytes vctx.allowed vctx.aggr.index (Ix.Claim.ser wrapper.claim)
+      let hdr ← PureStarkVerifier.verifyCertiWhirEnvelope expectedInnerVkDigest64 claimsBytes
+        wrapper.proof vctx.vcfg.hooks.pureV7Stark?
+      let modeLabel := if hdr.zk then "v7-whir-128-zk (F9 05, ZOOK MSB ZK)" else "v7-whir-128 (F9 04, transparent)"
+      IO.println s!"ok: CertiWHIR {modeLabel} proof {addr} ({wrapper.proof.size} B, preset {hdr.preset.name}) verifies claim {Address.blake3 (Ix.Claim.ser wrapper.claim)}"
+      IO.println statement
+    else if isShrunk then
       let vctx ← getVerifyCtx
       let statement ← if compiledMode || vctx.fixedIxvmVk then
           ClaimPolicy.admit p wrapper.claim (envs := pure tableEnvs)
@@ -1754,18 +1800,51 @@ def verifyAggrV7Envelope (vkBytes allowed outClaimBytes envelope : ByteArray)
   return hdr
 
 /-- Verify a hiding Protocol `v7-zk` (`F9 02`) `MultiStark::ix_aggr_v7` envelope purely
-in Lean against the committed `<program>-zk-vk64` pin in `tools/formal-aiur.keys`. -/
+in Lean against the committed `<program>` pin in `tools/formal-aiur.keys` (`#1068` P0-1):
+pins `zkVkBytes` directly via `FormalKeys.checkAggregationV7ZkVk` (refusing untrusted arbitrary
+VKs) AND binds the 141-byte `F9 02` header (`vkDigest64`, `claimDigest64`, and `FRI` params)
+strictly to `(zkVkBytes, claimsBytes)` inside `PureStarkVerifier.verifyProtocolV7ZkEnvelope`. -/
 def verifyAggrV7ZkEnvelope (zkVkBytes allowed outClaimBytes envelope : ByteArray)
     (backend? : Option PureStarkVerifier.V7Backend := none)
-    (program : String := FormalKeys.aggrV7Program) : IO Ix.Cert.V7.V7Header := do
+    (program : String := FormalKeys.aggrV7Program)
+    (trustedFromSystem : Bool := false) : IO Ix.Cert.V7.V7Header := do
   rejectRetiredV6Proof s!"Protocol v7-zk {program} envelope" envelope
-  let pin ← FormalKeys.pinnedV7AggrFor program
+  let pin ← FormalKeys.checkAggregationV7ZkVk zkVkBytes program
+    (trustedFromSystem := trustedFromSystem)
   let claimsBytes := PureStarkVerifier.aggrClaimsBytes allowed pin.entry outClaimBytes
   let hdr ← PureStarkVerifier.verifyProtocolV7ZkEnvelope zkVkBytes claimsBytes envelope backend?
   let hdrVkHex := toString (Address.mk hdr.shrinkerVkDigest64.toBytes)
   unless hdrVkHex == pin.zkVkDigest64 do
     throw (IO.userError s!"Protocol v7-zk envelope vk_digest_64 {hdrVkHex} does not match pinned {pin.zkVkDigest64}")
   return hdr
+
+/-- Independently verify a `< 500 KiB` bound `CertiWHIR` (`F9 04 00 06` transparent or
+`F9 05 00 06` ZOOK MSB ZK) envelope against raw claim bytes `outClaimBytes` and `vctx`
+purely in Lean (zero FFI), pinning `vctx.aggr.key` against `tools/formal-aiur.keys`. -/
+def verifyCertiWhirRawProofWith (label : String) (proofBytes outClaimBytes : ByteArray)
+    (statement : String) (vctx : VerifyContext) : IO UInt32 := do
+  rejectRetiredV6Proof s!"CertiWHIR proof {label}" proofBytes
+  let aggrProg :=
+    if vctx.fixedIxvmVk then
+      if vctx.compiledIxvm then FormalKeys.compiledAggrProgram else FormalKeys.ixvmAFixedAggrProgram
+    else FormalKeys.aggrV7Program
+  let _ ← FormalKeys.checkAggregationV7Vk vctx.aggr.key aggrProg
+  let expectedInnerVkDigest64 := (Address.b2m16 vctx.aggr.key).hash
+  let claimsBytes := PureStarkVerifier.aggrClaimsBytes vctx.allowed vctx.aggr.index outClaimBytes
+  let hdr ← PureStarkVerifier.verifyCertiWhirEnvelope expectedInnerVkDigest64 claimsBytes
+    proofBytes vctx.vcfg.hooks.pureV7Stark?
+  let modeLabel := if hdr.zk then "v7-whir-128-zk (F9 05, ZOOK MSB ZK)" else "v7-whir-128 (F9 04, transparent)"
+  IO.println s!"ok: CertiWHIR {modeLabel} proof {label} ({proofBytes.size} B, preset {hdr.preset.name}) verifies claim {Address.blake3 outClaimBytes}"
+  IO.println statement
+  return 0
+
+/-- Verify a wrapped `Ixon.Proof` carrying a bound `CertiWHIR` (`F9 04` / `F9 05`) envelope. -/
+def verifyCertiWhirProofWith (addr : Address) (wrapper : Ixon.Proof) (statement : String)
+    (vctx : VerifyContext) : IO UInt32 := do
+  match wrapper.claim with
+  | .checkEnv .. | .catalog _ => pure ()
+  | _ => throw (IO.userError s!"CertiWHIR proof {addr} does not bundle a CheckEnv or Catalog claim")
+  verifyCertiWhirRawProofWith (toString addr) wrapper.proof (Ix.Claim.ser wrapper.claim) statement vctx
 
 end Ix.Cli.FormalAggregate
 end

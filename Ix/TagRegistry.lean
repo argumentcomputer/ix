@@ -168,6 +168,8 @@ inductive ObjectTag where
   | certifriV7_128            -- F9 00
   | certifriV7_100            -- F9 01
   | certifriV7_128Zk          -- F9 02
+  | certiWhirV7_128           -- F9 04
+  | certiWhirV7_128Zk         -- F9 05
   | hachiko256                -- F9 10
   | legacyAkitaCat1           -- F9 11 (test-only; banned in production)
   | slhDsaBlake2b256s         -- F9 20
@@ -263,6 +265,8 @@ def wireBytes : ObjectTag → List UInt8
   | .certifriV7_128           => [0xF9, 0x00]
   | .certifriV7_100           => [0xF9, 0x01]
   | .certifriV7_128Zk         => [0xF9, 0x02]
+  | .certiWhirV7_128          => [0xF9, 0x04]
+  | .certiWhirV7_128Zk        => [0xF9, 0x05]
   | .hachiko256               => [0xF9, 0x10]
   | .legacyAkitaCat1          => [0xF9, 0x11]
   | .slhDsaBlake2b256s        => [0xF9, 0x20]
@@ -303,7 +307,8 @@ def bank : ObjectTag → TagBank
   | .ixnsAuthProof | .ixnsDelegationProof | .ixnsRootProof
   | .ixnsRevealPredicateProof | .hcbptInclusionProof
   | .hcbptNonInclusionProof | .hcbptPrefixListingProof => .f8
-  | .certifriV7_128 | .certifriV7_100 | .certifriV7_128Zk | .hachiko256
+  | .certifriV7_128 | .certifriV7_100 | .certifriV7_128Zk
+  | .certiWhirV7_128 | .certiWhirV7_128Zk | .hachiko256
   | .legacyAkitaCat1 | .slhDsaBlake2b256s | .slhDsaShake256s
   | .mlDsa87CoSig => .f9
 
@@ -332,8 +337,8 @@ def isDeprecatedMigrationOnly (t : ObjectTag) : Bool :=
 def isProductionAllowed (t : ObjectTag) : Bool :=
   !t.isTestOnly && !t.isDeprecatedMigrationOnly
 
-/-- Complete ordered enumeration of all 89 allocated `Ix 1.0` enum entries
-(88 non-test-only slots; 88 non-deprecated slots; 87 strict production slots
+/-- Complete ordered enumeration of all 91 allocated `Ix 1.0` enum entries
+(90 non-test-only slots; 90 non-deprecated slots; 89 strict production slots
 excluding test-only `F9 11` and deprecated migration-only `E8 03`). -/
 def all : List ObjectTag := [
   .comm, .assumptionTree, .evalClaim, .checkClaim, .checkEnvClaim,
@@ -357,7 +362,8 @@ def all : List ObjectTag := [
   .ixnsAuthProof, .ixnsDelegationProof, .ixnsRootProof,
   .ixnsRevealPredicateProof, .hcbptInclusionProof,
   .hcbptNonInclusionProof, .hcbptPrefixListingProof,
-  .certifriV7_128, .certifriV7_100, .certifriV7_128Zk, .hachiko256,
+  .certifriV7_128, .certifriV7_100, .certifriV7_128Zk,
+  .certiWhirV7_128, .certiWhirV7_128Zk, .hachiko256,
   .legacyAkitaCat1, .slhDsaBlake2b256s, .slhDsaShake256s, .mlDsa87CoSig
 ]
 
@@ -369,6 +375,8 @@ inductive CryptoPayloadTag where
   | certifriV7_128      -- F9 00
   | certifriV7_100      -- F9 01
   | certifriV7_128Zk    -- F9 02
+  | certiWhirV7_128     -- F9 04
+  | certiWhirV7_128Zk   -- F9 05
   | hachiko256          -- F9 10
   | legacyAkitaCat1     -- F9 11 (test-only)
   | slhDsaBlake2b256s   -- F9 20
@@ -381,6 +389,8 @@ def securityLevelOf : CryptoPayloadTag → SecurityLevel
   | .certifriV7_128    => .qrom128HashOnly
   | .certifriV7_100    => .qrom100HashOnly
   | .certifriV7_128Zk  => .qrom128HashOnly
+  | .certiWhirV7_128   => .qrom128HashOnly
+  | .certiWhirV7_128Zk => .qrom128HashOnly
   | .hachiko256        => .conjecturedQrom128Lattice
   | .legacyAkitaCat1   => .legacyAkitaCat1
   | .slhDsaBlake2b256s => .qrom128HashOnly
@@ -392,6 +402,8 @@ def ObjectTag.toCryptoPayloadTag? : ObjectTag → Option CryptoPayloadTag
   | .certifriV7_128    => some .certifriV7_128
   | .certifriV7_100    => some .certifriV7_100
   | .certifriV7_128Zk  => some .certifriV7_128Zk
+  | .certiWhirV7_128   => some .certiWhirV7_128
+  | .certiWhirV7_128Zk => some .certiWhirV7_128Zk
   | .hachiko256        => some .hachiko256
   | .legacyAkitaCat1   => some .legacyAkitaCat1
   | .slhDsaBlake2b256s => some .slhDsaBlake2b256s
@@ -513,6 +525,8 @@ def decodeF9? : UInt8 → Option ObjectTag
   | 0x00 => some .certifriV7_128
   | 0x01 => some .certifriV7_100
   | 0x02 => some .certifriV7_128Zk
+  | 0x04 => some .certiWhirV7_128
+  | 0x05 => some .certiWhirV7_128Zk
   | 0x10 => some .hachiko256
   | 0x11 => some .legacyAkitaCat1
   | 0x20 => some .slhDsaBlake2b256s
@@ -595,9 +609,12 @@ def peekHeader (bytes : ByteArray) (allowTestOnly : Bool := false)
             | some t => .ok t
             | none => .error (.unallocatedTag b0 (some b1))
           else if b0 == 0xF8 then
-            match decodeF8? b1 with
-            | some t => .ok t
-            | none => .error (.unallocatedTag b0 (some b1))
+            if b1 == 0x00 && bytes.size ≥ 4 && bytes[2]! == 0x00 && bytes[3]! == 0x06 then
+              .error (.retiredTag 0xF8 (some 0x00))
+            else
+              match decodeF8? b1 with
+              | some t => .ok t
+              | none => .error (.unallocatedTag b0 (some b1))
           else if b0 == 0xF9 then
             match decodeF9? b1 with
             | some t => .ok t
@@ -726,18 +743,20 @@ theorem legacy_akita_rejected_in_prod :
       .error (.testOnlyTagRejected .legacyAkitaCat1) := by
   rfl
 
-/-- Kernel-checked: `0xF9 00` / `F9 02` map to `Qrom128HashOnly`, `F9 10` maps to
-`ConjecturedQrom128Lattice`, and `F9 01` maps to `Qrom100HashOnly`. -/
+/-- Kernel-checked: `0xF9 00` / `F9 02` / `F9 04` / `F9 05` map to `Qrom128HashOnly`,
+`F9 10` maps to `ConjecturedQrom128Lattice`, and `F9 01` maps to `Qrom100HashOnly`. -/
 theorem securityLevelOf_exact :
     securityLevelOf .certifriV7_128 = .qrom128HashOnly ∧
     securityLevelOf .certifriV7_100 = .qrom100HashOnly ∧
     securityLevelOf .certifriV7_128Zk = .qrom128HashOnly ∧
+    securityLevelOf .certiWhirV7_128 = .qrom128HashOnly ∧
+    securityLevelOf .certiWhirV7_128Zk = .qrom128HashOnly ∧
     securityLevelOf .hachiko256 = .conjecturedQrom128Lattice ∧
     securityLevelOf .legacyAkitaCat1 = .legacyAkitaCat1 ∧
     securityLevelOf .slhDsaBlake2b256s = .qrom128HashOnly ∧
     securityLevelOf .slhDsaShake256s = .qrom128HashOnly ∧
     securityLevelOf .mlDsa87CoSig = .cat5LatticeSig := by
-  exact ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
+  exact ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
 
 /-- Kernel-checked: `E8 0D..10` live drift tags and `E9 0F..13` typed report/pin tags
 decode cleanly, and `0xE4`/`0xE5` are exclusively `CheckClaim`/`CheckEnvClaim` (`.ixe` is `E9 00`). -/
@@ -821,8 +840,8 @@ def isRetiredV6ProofTag (bytes : ByteArray) : Bool :=
 
 /-- Kernel-checked: all retired Protocol `v6` proof tags (`IXSTARK6\0`, `IXAIUR2\0`,
 `IXAGGR2\0`, `F8 00 00 06`) are detected fail-closed, disjoint from active Pure `v7`
-(`F9 00` / `F9 02`) and `CertiWHIR` (`F9 04` / `F9 05`) headers, and ASCII `IX*` tags
-are rejected by `peekHeader`. -/
+(`F9 00` / `F9 02`) and `CertiWHIR` (`F9 04` / `F9 05`) headers, and rejected by
+`peekHeader` (while plain 2-byte `F8 00` `.compileProof` remains valid). -/
 theorem retired_v6_tags_reserved :
     isRetiredV6ProofTag retiredIxStark6Tag = true ∧
     isRetiredV6ProofTag retiredIxAiur2Tag = true ∧
@@ -830,11 +849,17 @@ theorem retired_v6_tags_reserved :
     isRetiredV6ProofTag retiredF8StarkTag = true ∧
     isRetiredV6ProofTag (encodeHeader .certifriV7_128 IxVersion.current) = false ∧
     isRetiredV6ProofTag (encodeHeader .certifriV7_128Zk IxVersion.current) = false ∧
-    isRetiredV6ProofTag (ByteArray.mk #[0xF9, 0x04, 0x00, 0x06]) = false ∧
-    isRetiredV6ProofTag (ByteArray.mk #[0xF9, 0x05, 0x00, 0x06]) = false ∧
+    isRetiredV6ProofTag (encodeHeader .certiWhirV7_128 IxVersion.current) = false ∧
+    isRetiredV6ProofTag (encodeHeader .certiWhirV7_128Zk IxVersion.current) = false ∧
     peekHeader retiredIxStark6Tag = .error (.notTopLevelTag 0x49) ∧
     peekHeader retiredIxAiur2Tag = .error (.notTopLevelTag 0x49) ∧
-    peekHeader retiredIxAggr2Tag = .error (.notTopLevelTag 0x49) := by
-  exact ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
+    peekHeader retiredIxAggr2Tag = .error (.notTopLevelTag 0x49) ∧
+    peekHeader retiredF8StarkTag = .error (.retiredTag 0xF8 (some 0x00)) ∧
+    peekHeader (encodeHeader .compileProof) = .ok ⟨.compileProof, none, 2, none⟩ ∧
+    peekHeader (encodeHeader .certiWhirV7_128 IxVersion.current) =
+      .ok ⟨.certiWhirV7_128, some IxVersion.current, 4, some .qrom128HashOnly⟩ ∧
+    peekHeader (encodeHeader .certiWhirV7_128Zk IxVersion.current) =
+      .ok ⟨.certiWhirV7_128Zk, some IxVersion.current, 4, some .qrom128HashOnly⟩ := by
+  exact ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
 
 end Ix.TagRegistry

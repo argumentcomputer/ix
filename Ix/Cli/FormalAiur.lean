@@ -1705,33 +1705,27 @@ def fixedIxvmExpectedDigest? (p : Cli.Parsed) (allowExternalOverride : Bool) : I
   else
     pure none
 
-/-- The fixed verifier skips the dynamic MEMSEG and unsegmented-ROM policy checks because its key
-is constant. Apply the same predicate before resolving or exporting that key,
-including the cache-hit path used by `formal-keys --with-aggr-c`. Pure Protocol `v7`
-layout-8 keys are validated via `Ix.Cert.V7.KeyValidate.validateV7KeyHeader`. -/
+/-- Enforce full Pure Protocol `v7` layout-8 verifying-key validation (`CDHZ25` floor,
+`vkDigest64`, `quotientFits`, `Admissible.pinningOk`, forbidden-`MEMSEG = 16`, and
+unsegmented-ROM checks) before resolving, exporting, or loading a fixed-`kind = 0` `IxVM`
+verifying key. Rejects retired Protocol `v6` (`layout 6`/`7`) verifying keys fail-closed. -/
 def checkFixedIxvmMemseg (ixvmKey : ByteArray) : Except String Unit := do
-  if ixvmKey.size ≥ 2 && ixvmKey.get! 0 == 8 && ixvmKey.get! 1 == 0 then
-    Ix.Cert.V7.KeyValidate.validateV7KeyHeader ixvmKey
-  else
-    let sys ← Ix.Cert.MultiStark.StarkKey.decodeRaw ixvmKey
-    if Ix.Cert.MultiStark.StarkKey.systemHasForbiddenMemseg sys then
-      throw "fixed IxVM verifying key contains a forbidden MEMSEG lookup"
+  let (sys, _) ← Ix.Cert.MultiStark.StarkKey.validateV7WithSystem ixvmKey (allowZk := false)
+  if Ix.Cert.MultiStark.StarkKey.systemHasUnsegmentedRom sys then
+    throw "fixed IxVM verifying key contains an unsegmented ROM circuit (fails fixedIxvmKeyAdmissibleV7)"
+  pure ()
 
 /-- Enforce fixed-`kind = 0` `IxVM` verifying-key admissibility before resolving, exporting, or
-loading a fixed-IxVM aggregation artifact: Pure Protocol `v7` layout-8 keys are validated via
-`Ix.Cert.V7.KeyValidate.validateV7KeyHeader`; legacy layout-7 test keys also run the Lean
-check supplied in `vcfg.hooks.fixedIxvmKeyAdmissible?`, failing closed when absent or `false`. -/
+loading a fixed-IxVM aggregation artifact: runs full Pure Protocol `v7` validation + `MEMSEG` +
+unsegmented-ROM check (`checkFixedIxvmMemseg`) AND invokes `vcfg.hooks.fixedIxvmKeyAdmissible?`
+whenever provided, failing closed on any rejection. -/
 def checkFixedIxvmKeyAdmissible (ixvmKey : ByteArray) (vcfg : BatchVerifier.Config := {}) :
     IO Unit := do
   IO.ofExcept (checkFixedIxvmMemseg ixvmKey)
-  if ixvmKey.size ≥ 2 && ixvmKey.get! 0 == 8 && ixvmKey.get! 1 == 0 then
-    return ()
-  let some check := vcfg.hooks.fixedIxvmKeyAdmissible?
-    | throw (IO.userError "the Lean fixed-IxVM key admissibility check is not provided \
-        (thread Ix.Cli.IxProdBundle.prodHooks)")
-  unless ← IO.lazyPure fun _ => check ixvmKey do
-    throw (IO.userError "fixed IxVM verifying key failed the Lean admissibility check \
-      (Pinned.keyOk && !Pinned.keyHasUnsegmentedRom)")
+  if let some check := vcfg.hooks.fixedIxvmKeyAdmissible? then
+    unless ← IO.lazyPure fun _ => check ixvmKey do
+      throw (IO.userError "fixed IxVM verifying key failed the Lean admissibility check \
+        (validateV7WithSystem && !systemHasUnsegmentedRom)")
 
 /-- The fixed-`kind = 0` `IxVM` verifying-key aggregation package specialized to
 `ixvmKey`, admitted from `--aggr-artifact` (with mandatory digest pin, when
@@ -2186,6 +2180,19 @@ def checkPinnedIxvmSystem (system : FormalProver.System) : IO Unit := do
 /-- The prefix of a Pure Protocol `v7` IxVM claim proof; legacy `IXAIUR2\0` (`v6`) is retired. -/
 def ixvmProofMagic : ByteArray := "IXV7VM0\x00".toUTF8
 
+/-- The prefix of a Pure Protocol `v7` sharded IxVM leaf proof (`crates/ix-prover/src/aggregate.rs::IXVM_V7_MAGIC`). -/
+def ixvmLeafMagic : ByteArray := "IXV7LF0\x00".toUTF8
+
+/-- Strip a raw Pure Protocol `v7` IxVM prefix (`IXV7VM0\0` or `IXV7LF0\0`), returning the
+underlying `V7BatchProof` bytes. -/
+def stripRawIxvmV7Magic? (proof : ByteArray) : Option ByteArray :=
+  if proof.extract 0 ixvmProofMagic.size == ixvmProofMagic then
+    some (proof.extract ixvmProofMagic.size proof.size)
+  else if proof.extract 0 ixvmLeafMagic.size == ixvmLeafMagic then
+    some (proof.extract ixvmLeafMagic.size proof.size)
+  else
+    none
+
 /-- The public claim of an IxVM proof of `claim`: the call of `IxVM::verify_claim` (entry
 function `index`) on the packed digest of the claim's bytes, serialized as one batch claim. -/
 def ixvmClaimsBytes (index : Nat) (claim : Ix.Claim) : ByteArray :=
@@ -2196,41 +2203,153 @@ private def isPureV7Header (proof : ByteArray) : Bool :=
   proof.size ≥ 4 && proof[0]! == 0xF9 && proof[1]! == 0x00 &&
     proof[2]! == Ix.IxVersion.current.major && proof[3]! == Ix.IxVersion.current.minor
 
+private def isPureV7ZkHeader (proof : ByteArray) : Bool :=
+  proof.size ≥ 4 && proof[0]! == 0xF9 && proof[1]! == 0x02 &&
+    proof[2]! == Ix.IxVersion.current.major && proof[3]! == Ix.IxVersion.current.minor
+
+/-- Parse active `(circuitIndex, logDegree)` pairs from the `BatchPreamble` prefix of a raw
+STARK batch proof (`capDigestBytes = 64` for Pure Protocol `v7` `BLAKE2b-512` caps, `32` for
+legacy `v6`), enforcing `1 ≤ shards ≤ 4096` for Pure `v7`. -/
+def parseBatchProofActiveCircuitsWithCapBytes (capDigestBytes numCircuits : Nat)
+    (rawProof : ByteArray) : Except String (Array (Nat × Nat)) := do
+  let readU64 (pos : Nat) : Except String (Nat × Nat) :=
+    if pos + 8 ≤ rawProof.size then
+      let v := (List.range 8).foldr
+        (fun i acc => acc * 256 + (rawProof.get! (pos + i)).toNat) 0
+      .ok (v, pos + 8)
+    else
+      .error s!"truncated batch proof preamble at offset {pos}"
+  let (shardCount, pos0) ← readU64 0
+  if shardCount == 0 || shardCount > rawProof.size then
+    throw s!"invalid batch proof shard count {shardCount}"
+  if capDigestBytes == 64 && shardCount > Ix.Cert.V7.maxBatchShardsFp5 then
+    throw s!"Protocol v7 batch proof shard count {shardCount} exceeds CDHZ25 cap {Ix.Cert.V7.maxBatchShardsFp5}"
+  let mut pos := pos0
+  let mut activePairs : Array (Nat × Nat) := #[]
+  for shardIdx in [0:shardCount] do
+    let (activeLen, p1) ← readU64 pos
+    if activeLen != numCircuits then
+      throw s!"shard {shardIdx}: active vector length {activeLen} != VK circuit count {numCircuits}"
+    if activeLen > rawProof.size || p1 + activeLen > rawProof.size then
+      throw s!"shard {shardIdx}: truncated active vector"
+    let mut activeCircuits : Array Nat := #[]
+    for ci in [0:activeLen] do
+      let b := rawProof.get! (p1 + ci)
+      if b == 1 then
+        activeCircuits := activeCircuits.push ci
+      else if b != 0 then
+        throw s!"shard {shardIdx}: non-boolean active flag {b} for circuit {ci}"
+    pos := p1 + activeLen
+    let (capLen, p2) ← readU64 pos
+    if capDigestBytes == 64 && capLen != 1 then
+      throw s!"shard {shardIdx}: Protocol v7 stage1 Merkle cap length {capLen} != 1"
+    if capLen > rawProof.size / capDigestBytes || p2 + capLen * capDigestBytes > rawProof.size then
+      throw s!"shard {shardIdx}: truncated stage1 Merkle cap"
+    pos := p2 + capLen * capDigestBytes
+    let (degLen, p3) ← readU64 pos
+    if degLen != activeCircuits.size then
+      throw s!"shard {shardIdx}: active circuit count {activeCircuits.size} != log_degrees count {degLen}"
+    if degLen > rawProof.size || p3 + degLen > rawProof.size then
+      throw s!"shard {shardIdx}: truncated log_degrees"
+    for i in [0:degLen] do
+      let ld := (rawProof.get! (p3 + i)).toNat
+      if ld > 39 then
+        throw s!"shard {shardIdx}: trace log_degree {ld} exceeds Goldilocks ceiling 39"
+      activePairs := activePairs.push (activeCircuits[i]!, ld)
+    pos := p3 + degLen
+    let (claimCount, p4) ← readU64 pos
+    if claimCount > rawProof.size then
+      throw s!"shard {shardIdx}: claim count {claimCount} exceeds proof size"
+    pos := p4
+    for _ in [0:claimCount] do
+      let (wLen, p5) ← readU64 pos
+      if wLen > rawProof.size / 8 || p5 + wLen * 8 > rawProof.size then
+        throw s!"shard {shardIdx}: truncated header claim"
+      pos := p5 + wLen * 8
+  return activePairs
+
+/-- Enforce `--qrom64` direct-IxVM caps on a Pure Protocol `v7` / `v7-zk` proof:
+`1 ≤ shards ≤ 4096`, active trace `log_degree ≤ 23`, and every VK circuit's
+`preprocessedHeight ≤ 2^23`. -/
+def checkV7Qrom64 (vkBytes rawProof : ByteArray) (allowZk : Bool := false) :
+    Except String Unit := do
+  let sys ← Ix.Cert.MultiStark.StarkKey.decodeRawV7 vkBytes (allowZk := allowZk)
+  for c in sys.circuits do
+    unless c.preprocessedHeight ≤ (1 <<< 23) do
+      throw s!"--qrom64 refused: circuit preprocessed_height {c.preprocessedHeight} exceeds 2^23"
+  let activePairs ← parseBatchProofActiveCircuitsWithCapBytes 64 sys.circuits.size rawProof
+  for (ci, ld) in activePairs do
+    unless ld ≤ 23 do
+      throw s!"--qrom64 refused: active circuit {ci} trace log_degree {ld} exceeds 23"
+
 /-- Verify an IxVM claim proof against `system`. Rejects retired Protocol `v6` wire envelopes
 (`IXAIUR2\0`, `IXAGGR2\0`, `IXSTARK6\0`, `F8 00 00 06`) fail-closed and verifies Pure Protocol `v7`
-(`F9 00 00 06` / `IXV7VM0\0`) envelopes via `PureStarkVerifier.verifyProtocolV7Envelope`. -/
+(`F9 00 00 06`, `F9 02 00 06`, and raw `IXV7VM0\0`) proofs directly via `PureStarkVerifier`
+(zero `v6` fallthrough), enforcing `--qrom64` when selected. -/
 def verifyWrapper (system : FormalProver.System) (wrapper : Ixon.Proof)
     (vcfg : BatchVerifier.Config := {}) : IO Unit := do
   if Ix.TagRegistry.isRetiredV6ProofTag wrapper.proof then
     throw (IO.userError "Protocol v6 (Fp^3 BLAKE3: IXAIUR2/IXAGGR2/IXSTARK6/F8) was retired in Ix 0.6.0; re-prove with Pure Protocol v7 (F9 00 / F9 02)")
   let digest := Address.blake3 (Ix.Claim.ser wrapper.claim)
   let (key, index, _) ← system.identity false
+  let claimsBytes := ixvmClaimsBytes index wrapper.claim
   if isPureV7Header wrapper.proof then
-    let _ ← PureStarkVerifier.verifyProtocolV7Envelope key (ixvmClaimsBytes index wrapper.claim)
+    if vcfg.qrom64 then
+      let body := wrapper.proof.extract Ix.Cert.V7.v7HeaderLen wrapper.proof.size
+      IO.ofExcept (checkV7Qrom64 key body (allowZk := false))
+    let _ ← PureStarkVerifier.verifyProtocolV7Envelope key claimsBytes
       wrapper.proof vcfg.hooks.pureV7Stark?
     return ()
-  unless wrapper.proof.extract 0 ixvmProofMagic.size == ixvmProofMagic do
-    throw (IO.userError "not a Pure Protocol v7 IxVM proof (expected F9 00 00 06 or IXV7VM0)")
-  let rust : IO Unit := do
+  if isPureV7ZkHeader wrapper.proof then
+    let zkKey ← system.zkKey
+    if vcfg.qrom64 then
+      let body := wrapper.proof.extract Ix.Cert.V7.v7HeaderLen wrapper.proof.size
+      IO.ofExcept (checkV7Qrom64 zkKey body (allowZk := true))
+    let _ ← PureStarkVerifier.verifyProtocolV7ZkEnvelope zkKey claimsBytes
+      wrapper.proof vcfg.hooks.pureV7Stark?
+    return ()
+  let some rawBody := stripRawIxvmV7Magic? wrapper.proof
+    | throw (IO.userError "not a Pure Protocol v7 IxVM proof (expected F9 00 00 06, F9 02 00 06, IXV7VM0, or IXV7LF0)")
+  if vcfg.qrom64 then
+    IO.ofExcept (checkV7Qrom64 key rawBody (allowZk := false))
+  if vcfg.mode == .rust then
     let _ ← system.verify "IxVM::verify_claim" ((packedDigestKey digest).map (·.val)) wrapper.proof
-  BatchVerifier.check s!"IxVM proof of claim {digest}" key (ixvmClaimsBytes index wrapper.claim)
-    (wrapper.proof.extract ixvmProofMagic.size wrapper.proof.size) rust
-    (PureStarkVerifier.verifyIxvmProof key index wrapper vcfg.hooks.pureStark?) vcfg
-  BatchVerifier.checkFixed "the IxVM key" BatchVerifier.ixvmClaimLength key system.fixedSource vcfg
+    IO.println BatchVerifier.rustOnlyNotice
+    return ()
+  PureStarkVerifier.verifyProtocolV7Raw key claimsBytes rawBody vcfg.hooks.pureV7Stark?
+  let _ ← system.verify "IxVM::verify_claim" ((packedDigestKey digest).map (·.val)) wrapper.proof
 
 /-- **The pure-Lean production path** (`ix verify --ixvm-vk`): reject retired Protocol `v6`
-envelopes fail-closed and verify Pure Protocol `v7` (`F9 00 00 06`) IxVM proofs with zero Rust FFI
-against the pinned layout-8 `vkBytes` via `PureStarkVerifier.verifyProtocolV7Envelope`. -/
+envelopes fail-closed, enforce `BatchVerifier.checkFixedKeyOnly` and `--qrom64` (when selected),
+and verify Pure Protocol `v7` (`F9 00 00 06`, `F9 02 00 06`, `IXV7VM0\0`, or `IXV7LF0\0`) IxVM
+proofs with zero Rust FFI against the pinned layout-8/9 `vkBytes`. -/
 def verifyWrapperPure (vkBytes : ByteArray) (entryIndex : Nat) (wrapper : Ixon.Proof)
     (vcfg : BatchVerifier.Config := {}) :
     IO Unit := do
   if Ix.TagRegistry.isRetiredV6ProofTag wrapper.proof then
     throw (IO.userError "Protocol v6 (Fp^3 BLAKE3: IXAIUR2/IXAGGR2/IXSTARK6/F8) was retired in Ix 0.6.0; re-prove with Pure Protocol v7 (F9 00 / F9 02)")
+  BatchVerifier.checkFixedKeyOnly "the IxVM key" BatchVerifier.ixvmClaimLength vkBytes vcfg
+  let claimsBytes := ixvmClaimsBytes entryIndex wrapper.claim
   if isPureV7Header wrapper.proof then
-    let _ ← PureStarkVerifier.verifyProtocolV7Envelope vkBytes
-      (ixvmClaimsBytes entryIndex wrapper.claim) wrapper.proof vcfg.hooks.pureV7Stark?
+    if vcfg.qrom64 then
+      let body := wrapper.proof.extract Ix.Cert.V7.v7HeaderLen wrapper.proof.size
+      IO.ofExcept (checkV7Qrom64 vkBytes body (allowZk := false))
+    let _ ← PureStarkVerifier.verifyProtocolV7Envelope vkBytes claimsBytes
+      wrapper.proof vcfg.hooks.pureV7Stark?
     return ()
-  throw (IO.userError "not a Pure Protocol v7 IxVM proof (expected F9 00 00 06 envelope)")
+  if isPureV7ZkHeader wrapper.proof then
+    if vcfg.qrom64 then
+      let body := wrapper.proof.extract Ix.Cert.V7.v7HeaderLen wrapper.proof.size
+      IO.ofExcept (checkV7Qrom64 vkBytes body (allowZk := true))
+    let _ ← PureStarkVerifier.verifyProtocolV7ZkEnvelope vkBytes claimsBytes
+      wrapper.proof vcfg.hooks.pureV7Stark?
+    return ()
+  if let some rawBody := stripRawIxvmV7Magic? wrapper.proof then
+    if vcfg.qrom64 then
+      IO.ofExcept (checkV7Qrom64 vkBytes rawBody (allowZk := false))
+    PureStarkVerifier.verifyProtocolV7Raw vkBytes claimsBytes rawBody vcfg.hooks.pureV7Stark?
+    return ()
+  throw (IO.userError "not a Pure Protocol v7 IxVM proof (expected F9 00 00 06, F9 02 00 06, IXV7VM0, or IXV7LF0)")
 
 private def readVkInput (input : String) : IO ByteArray := do
   if ← System.FilePath.pathExists input then
@@ -2492,9 +2611,30 @@ def batchProofShardRowSum (vkBytes rawProof : ByteArray) : Except String Nat := 
     totalRows := totalRows + (1 <<< ld) * w
   return totalRows
 
+/-- Sum `C6`-weighted logical trace rows `∑ 2^ld * sysCircuitRowWeightFull(c)` across all shard
+headers in the Pure Protocol `v7` `BatchPreamble` prefix (64-byte BLAKE2b-512 cap roots) of a
+raw batch proof against decoded layout-8/9 verifying key `vkBytes`. -/
+def batchProofShardRowSumV7 (vkBytes rawProof : ByteArray) (allowZk : Bool := false) :
+    Except String Nat := do
+  let sys ← Ix.Cert.MultiStark.StarkKey.decodeRawV7 vkBytes (allowZk := allowZk)
+  let activePairs ← parseBatchProofActiveCircuitsWithCapBytes 64 sys.circuits.size rawProof
+  let mut cache : Std.HashMap Nat Nat := {}
+  let mut totalRows : Nat := 0
+  for (ci, ld) in activePairs do
+    let w ← match cache[ci]? with
+      | some w => pure w
+      | none =>
+        let w := sysCircuitRowWeightFull sys.circuits[ci]!
+        cache := cache.insert ci w
+        pure w
+    totalRows := totalRows + (1 <<< ld) * w
+  return totalRows
+
 /-- Enforce `C6`-weighted `row_cap` (defaulting to `compiledIxvmMaxRowCap = 2^39` when
-`rowCap? = none`) against an `IXAIUR2\0` IxVM proof wrapper's shard trace rows using `vkBytes`,
-reusing per-process cached VK decoding and active-circuit row weights (`IX-43`). -/
+`rowCap? = none`) against a Pure Protocol `v7` (`F9 00 00 06`, `F9 02 00 06`, or `IXV7VM0\0`)
+IxVM proof wrapper's shard trace rows using layout-8/9 `vkBytes`, reusing per-process cached VK
+decoding and active-circuit row weights (`#1068` P0-2 / `IX-43`). Rejects retired `v6` proofs
+and keys fail-closed. -/
 def checkCompiledProofRowCap (vkBytes : ByteArray) (wrapper : Ixon.Proof) (rowCap? : Option Nat) :
     IO Unit := do
   let cap := rowCap?.getD compiledIxvmMaxRowCap
@@ -2502,23 +2642,28 @@ def checkCompiledProofRowCap (vkBytes : ByteArray) (wrapper : Ixon.Proof) (rowCa
     throw (IO.userError s!"compiled IxVM row_cap {cap} out of valid Goldilocks range 1..={compiledIxvmMaxRowCap}")
   if Ix.TagRegistry.isRetiredV6ProofTag wrapper.proof then
     throw (IO.userError "Protocol v6 (Fp^3 BLAKE3: IXAIUR2/IXAGGR2/IXSTARK6/F8) was retired in Ix 0.6.0; re-prove with Pure Protocol v7 (F9 00 / F9 02)")
-  -- Pure Protocol `v7` (`F9 00 00 06` envelope, or `IXV7VM0\0` paired with a layout-8 Pure v7 VK):
-  if wrapper.proof.extract 0 4 == ByteArray.mk #[0xF9, 0x00, 0x00, 0x06] ||
-      (wrapper.proof.extract 0 8 == ixvmProofMagic &&
-        vkBytes.size ≥ 2 && vkBytes.get! 0 == 8 && vkBytes.get! 1 == 0) then
-    IO.ofExcept (Ix.Cert.V7.KeyValidate.validateV7KeyHeader vkBytes)
-    return ()
-  unless wrapper.proof.extract 0 ixvmProofMagic.size == ixvmProofMagic do
-    throw (IO.userError "not a formal Aiur proof")
-  let raw := wrapper.proof.extract ixvmProofMagic.size wrapper.proof.size
+  let (raw, isZk) ←
+    if isPureV7Header wrapper.proof then
+      unless wrapper.proof.size ≥ Ix.Cert.V7.v7HeaderLen do
+        throw (IO.userError s!"truncated Pure Protocol v7 envelope ({wrapper.proof.size} < {Ix.Cert.V7.v7HeaderLen} bytes)")
+      pure (wrapper.proof.extract Ix.Cert.V7.v7HeaderLen wrapper.proof.size, false)
+    else if isPureV7ZkHeader wrapper.proof then
+      unless wrapper.proof.size ≥ Ix.Cert.V7.v7HeaderLen do
+        throw (IO.userError s!"truncated Pure Protocol v7-zk envelope ({wrapper.proof.size} < {Ix.Cert.V7.v7HeaderLen} bytes)")
+      pure (wrapper.proof.extract Ix.Cert.V7.v7HeaderLen wrapper.proof.size, true)
+    else if let some rawBody := stripRawIxvmV7Magic? wrapper.proof then
+      pure (rawBody, false)
+    else
+      throw (IO.userError "not a Pure Protocol v7 IxVM proof (expected F9 00 00 06, F9 02 00 06, IXV7VM0, or IXV7LF0)")
+  IO.ofExcept (Ix.Cert.V7.KeyValidate.validateV7KeyHeader vkBytes (allowZk := isZk))
   let vkDigest := Address.blake3 vkBytes
   let cache ← vkRowWeightCacheRef.get
-  let mut entry ← match cache[vkDigest]? with
+  let entry ← match cache[vkDigest]? with
     | some e => pure e
     | none =>
-      let sys ← IO.ofExcept (Ix.Cert.MultiStark.StarkKey.decodeRaw vkBytes)
+      let sys ← IO.ofExcept (Ix.Cert.MultiStark.StarkKey.decodeRawV7 vkBytes (allowZk := isZk))
       pure { sys }
-  let activePairs ← IO.ofExcept (parseBatchProofActiveCircuits entry.sys.circuits.size raw)
+  let activePairs ← IO.ofExcept (parseBatchProofActiveCircuitsWithCapBytes 64 entry.sys.circuits.size raw)
   let mut totalRows : Nat := 0
   let mut weights := entry.weights
   for (ci, ld) in activePairs do
@@ -3006,7 +3151,9 @@ def verifyWith {Sys : Type} (p : Cli.Parsed)
       unless expected.isEmpty || expected.contains wrapper.claim do
         throw (IO.userError "proof does not match a requested manifest shard")
       if covered.contains wrapper.claim then throw (IO.userError "duplicate shard proof")
-      let packed := StarkShrinker.isShrunk wrapper.proof || Compression.isCompressed wrapper.proof
+      let isShrunkOrWhir :=
+        StarkShrinker.isShrunk wrapper.proof || StarkShrinker.isCertiWhir wrapper.proof
+      let packed := isShrunkOrWhir || Compression.isCompressed wrapper.proof
       let isRetiredKzg :=
         wrapper.proof.extract 0 5 == "IXCMP".toUTF8 || wrapper.proof.extract 0 4 == "IXBN".toUTF8
       if Compression.isCompressed wrapper.proof && !isRetiredKzg then
@@ -3052,11 +3199,13 @@ def verifyWith {Sys : Type} (p : Cli.Parsed)
       -- proof, the assumed binding of a claim under its table
       let effectiveRoute ←
         if packed then
-          if StarkShrinker.isShrunk wrapper.proof then
+          if isShrunkOrWhir then
             match shrunkRoute? with
             | some mkRoute => mkRoute wrapper
             | none =>
-              let isZk := (StarkShrinker.aiurEnvelopeIsZk wrapper.proof).getD false
+              let isZk :=
+                StarkShrinker.isCertiWhirZk wrapper.proof ||
+                  (StarkShrinker.aiurEnvelopeIsZk wrapper.proof).getD false
               let devKeysOuter := p.hasFlag "dev-keys"
               match directRoute with
               | .compiledDirect certified =>
@@ -3074,10 +3223,10 @@ def verifyWith {Sys : Type} (p : Cli.Parsed)
         IO.eprintln w
       let statement := adm.statement
       let digest := Address.blake3 (Ix.Claim.ser wrapper.claim)
-      if StarkShrinker.isShrunk wrapper.proof then
+      if isShrunkOrWhir then
         if deferOutput && expected.size > 1 then
-          throw (IO.userError "shrunk IXSTARK6 proofs cannot be verified together in a \
-            multi-shard --ixe --ixes partition check; verify shrunk proofs individually \
+          throw (IO.userError "compressed STARK/CertiWHIR proofs cannot be verified together in a \
+            multi-shard --ixe --ixes partition check; verify compressed proofs individually \
             (with --shard) or via --aggregate")
         let rc ← verifyShrunk addr wrapper statement
         if rc != 0 then result := 1
@@ -3580,8 +3729,8 @@ def loadCompiledFrontendVk (p : Cli.Parsed)
     | none =>
       unless allowUncertified || allowDevKeys do
         throw (IO.userError s!"{program} pin {pin.pinPath} omits required 'vk_blake3' field")
-  if let .error err := Ix.Cert.MultiStark.StarkKey.validateV6 vkBytes then
-    throw (IO.userError s!"{program} verifying key failed pure-Lean v6 validation: {err}")
+  if let .error err := Ix.Cert.MultiStark.StarkKey.validateV7 vkBytes (allowZk := false) then
+    throw (IO.userError s!"{program} verifying key failed pure-Lean Protocol v7 validation: {err}")
   let certified :=
     !allowUncertified && !allowDevKeys && authoritativePin &&
     (match pin? with
@@ -3629,8 +3778,8 @@ def verifyElabProofWrapper (p : Cli.Parsed) (wrapper : Ixon.Proof)
     let (key, index, channel) ← system.identity false
     unless channel == Aiur.functionChannel.n do
       throw (IO.userError s!"unexpected formal call namespace: expected {Aiur.functionChannel.n}, got {channel}")
-    if let .error err := Ix.Cert.MultiStark.StarkKey.validateV6 key then
-      throw (IO.userError s!"{program} verifying key failed pure-Lean v6 validation: {err}")
+    if let .error err := Ix.Cert.MultiStark.StarkKey.validateV7 key (allowZk := false) then
+      throw (IO.userError s!"{program} verifying key failed pure-Lean Protocol v7 validation: {err}")
     let explicitPkg? ← ((p.flag? "frontend-digest").map (·.as! String)).mapM
       (FormalKeys.normalizeHex64 "--frontend-digest")
     let explicitVk? ← ((p.flag? "frontend-vk-digest").map (·.as! String)).mapM

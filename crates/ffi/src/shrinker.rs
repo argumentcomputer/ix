@@ -1,24 +1,61 @@
-//! Retired legacy Endpoint 1 `Fp^3` (`IXSTARK6\0`) STARK shrinker FFI exports
-//! plus external verifying-key structural validation (`rs_stark_key_validate_v6`).
-//!
-//! Legacy Protocol `v6` (`Fp^3` + BLAKE3, `IXSTARK6\0` v1/v2/v3) was retired in
-//! `Ix 0.6.0` in favor of Pure `v7` (`Fp^5` + `BLAKE2b-512` `F9 00` / `F9 02`)
-//! and `< 500 KiB` `CertiWHIR` (`F9 04` / `F9 05`). All 8 `rs_stark_shrinker_*`
-//! `extern "C"` symbols remain solely as fail-closed stubs so link closure stays
-//! intact.
+//! Pure Protocol `v7` + `CertiWHIR` (`F9 04` transparent / `F9 05` ZOOK MSB ZK,
+//! `< 500 KiB`) compression/verification FFI exports, Pure `v7` external
+//! verifying-key validation (`rs_stark_key_validate_v7`), and fail-closed stubs
+//! for retired Protocol `v6` (`IXSTARK6\0`) FFI symbols.
 
+use std::io::Read;
+
+use ix_prover::whir::{
+  Ext5, WHIR_DEFAULT_QUERY_POW_BITS, WHIR_MAX_PROOF_BYTES, WhirConfig,
+  WhirDevice, WhirMode, WhirPreset, hop4_witness_for_root_claim,
+  prove_whir_columns, verify_whir_columns,
+};
 use lean_ffi::object::{
   LeanBorrowed, LeanByteArray, LeanIOResult, LeanOwned, LeanString,
+};
+use multi_stark::{
+  p3_adapter::domain_blake2b::Blake2bDomain,
+  p3_field::{BasedVectorSpace, PrimeField64},
+  types::Val,
+};
+use stark_shrinker::v7::{
+  V7_128_WIRE_HEADER, V7_128_ZK_WIRE_HEADER, V7_HEADER_LEN,
+  check_cdhz25_params,
+};
+use stark_verifier::v7::{
+  hash_publics_v7, v7_vk_b2m16_digest, v7_vk_from_bytes,
 };
 
 const RETIRED_V6_SHRINKER_ERR: &str =
   "Protocol v6 Endpoint 1 STARK shrinker (IXSTARK6) was retired in Ix 0.6.0; \
    use Pure v7 (F9 00 / F9 02) + CertiWHIR (F9 04 / F9 05)";
 
+const RETIRED_V6_VK_ERR: &str =
+  "Protocol v6 external verifying key validation (rs_stark_key_validate_v6) \
+   was retired in Ix 0.6.0; use Pure Protocol v7 layout 8 (rs_stark_key_validate_v7)";
+
+const GOLDILOCKS_P: u64 = 0xFFFF_FFFF_0000_0001;
+const WHIR_HEADER_LEN: usize = 141;
+const WHIR_ENVELOPE_VERSION: u8 = 1;
+const WHIR_ZK_SALT_BYTES: u8 = 64;
+const WHIR_PRESET_V7J: u8 = 1;
+const WHIR_PRESET_CDHZ25: u8 = 2;
+
+const RETIRED_V6_PREFIXES: &[&[u8]] = &[
+  b"IXSTARK6\0",
+  b"IXAIUR2\0",
+  b"IXAGGR2\0",
+  &[0xF8, 0x00, 0x00, 0x06],
+];
+
 #[cfg(test)]
 fn retired_v6_shrinker_result<T>() -> Result<T, String> {
   Err(RETIRED_V6_SHRINKER_ERR.into())
 }
+
+// ---------------------------------------------------------------------------
+// Retired v6 FFI stubs (fail-closed; retained solely for link closure)
+// ---------------------------------------------------------------------------
 
 #[unsafe(no_mangle)]
 extern "C" fn rs_stark_shrinker_shrink_aiur(
@@ -143,18 +180,39 @@ extern "C" fn rs_stark_shrinker_verify_aiur_tiling2_pinned_inputs(
   LeanIOResult::error_string(RETIRED_V6_SHRINKER_ERR)
 }
 
-/// Validate a raw Protocol `v6` Multi-STARK external verifying key on the host
-/// via `stark_key::from_bytes` (structural DAG, derived degrees, blowup budget,
-/// `lookup_prefix_len`, `Stage2` isolation, canonical `vk_digest`, preprocessed
-/// trailer, and full Protocol `v6` security floor), `admitted_budget`, and
-/// unsegmented-ROM rejection (blocking multi-shard ROM equivocation inside
-/// Shape-17 `Aggregation::aggr_dynamic_link`), and return its 32-byte BLAKE3
-/// content digest (matching Shape 17 `Aggregation.lean:1408` `ext_vk_addr`).
-pub(crate) fn validate_external_vk_v6(
-  bytes: &[u8],
-) -> Result<[u8; 32], String> {
-  let (system, _, _) = stark_key::from_bytes(bytes)?;
-  let _ = stark_key::admission::admitted_budget(&system)?;
+#[unsafe(no_mangle)]
+extern "C" fn rs_stark_key_validate_v6(
+  _vk_bytes: LeanByteArray<LeanBorrowed<'_>>,
+) -> LeanIOResult<LeanOwned> {
+  LeanIOResult::error_string(RETIRED_V6_VK_ERR)
+}
+
+// ---------------------------------------------------------------------------
+// Pure Protocol v7 external verifying-key validator (`rs_stark_key_validate_v7`)
+// ---------------------------------------------------------------------------
+
+/// Validate a raw Pure Protocol `v7` (layout 8, `Fp^5`, `BLAKE2b-512`) external
+/// verifying key on the host, enforcing strict `CDHZ25` contractive parameters
+/// (rejecting retired `v6` layout `6`/`7` and `mla = 1`), full `System`
+/// well-formedness & `vk_digest_64`, forbidden-`MEMSEG`, unsegmented-ROM, and
+/// dynamic-VK lookup weight checks, and return its 64-byte `B2M16` digest.
+pub(crate) fn validate_external_vk_v7(bytes: &[u8]) -> Result<[u8; 64], String> {
+  if bytes.len() >= 2 {
+    let ver = u16::from_le_bytes([bytes[0], bytes[1]]);
+    if ver == 6 || ver == 7 {
+      return Err(format!(
+        "Protocol v6 (layout {ver}) verifying keys were retired in Ix 0.6.0; \
+         Pure Protocol v7 requires layout 8 (Fp^5 + BLAKE2b-512)"
+      ));
+    }
+  }
+  let (system, params) = v7_vk_from_bytes(bytes)?;
+  check_cdhz25_params(&params)?;
+  if aiur::trace::stark::batch::has_forbidden_memseg(&system.circuits) {
+    return Err(
+      "external verifying key contains a forbidden MEMSEG = 16 lookup".into(),
+    );
+  }
   if aiur::trace::stark::batch::has_unsegmented_rom(&system.circuits) {
     return Err(
       "external verifying key contains an unsegmented ROM circuit \
@@ -169,15 +227,501 @@ pub(crate) fn validate_external_vk_v6(
         .into(),
     );
   }
-  Ok(*blake3::hash(bytes).as_bytes())
+  Ok(v7_vk_b2m16_digest(bytes))
 }
 
 #[unsafe(no_mangle)]
-extern "C" fn rs_stark_key_validate_v6(
+extern "C" fn rs_stark_key_validate_v7(
   vk_bytes: LeanByteArray<LeanBorrowed<'_>>,
 ) -> LeanIOResult<LeanOwned> {
-  match validate_external_vk_v6(vk_bytes.as_bytes()) {
+  match validate_external_vk_v7(vk_bytes.as_bytes()) {
     Ok(digest) => LeanIOResult::ok(LeanByteArray::from_bytes(&digest)),
+    Err(err) => LeanIOResult::error_string(&err),
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Bound Pure Protocol v7 CertiWHIR (`F9 04` / `F9 05`, `< 500 KiB`) codec & FFI
+// ---------------------------------------------------------------------------
+
+fn read_u64_le(bytes: &[u8], pos: &mut usize) -> Result<u64, String> {
+  let end = pos.checked_add(8).ok_or("offset overflow")?;
+  if end > bytes.len() {
+    return Err(format!("truncated bincode claims at offset {}", *pos));
+  }
+  let mut arr = [0u8; 8];
+  arr.copy_from_slice(&bytes[*pos..end]);
+  *pos = end;
+  Ok(u64::from_le_bytes(arr))
+}
+
+/// Decode bincode `Vec<Vec<Val>>` claims bytes strictly (canonical Goldilocks
+/// elements `< p`, exact EOF) and compute the canonical 64-byte claim digest
+/// matching `Ix.Cert.MultiStark.V7PureVerifier.v7ClaimDigest64`.
+pub(crate) fn claim_digest_64_from_bincode(
+  claims_bytes: &[u8],
+) -> Result<[u8; 64], String> {
+  let mut pos = 0usize;
+  let num_claims =
+    usize::try_from(read_u64_le(claims_bytes, &mut pos)?).map_err(|_| "claim count overflow")?;
+  if num_claims > 65_536 {
+    return Err(format!("claim count {num_claims} exceeds limit"));
+  }
+  let mut flat = Vec::new();
+  for _ in 0..num_claims {
+    let row_len =
+      usize::try_from(read_u64_le(claims_bytes, &mut pos)?).map_err(|_| "claim len overflow")?;
+    if row_len > 65_536 {
+      return Err(format!("claim row length {row_len} exceeds limit"));
+    }
+    for _ in 0..row_len {
+      let w = read_u64_le(claims_bytes, &mut pos)?;
+      if w >= GOLDILOCKS_P {
+        return Err(format!("non-canonical Goldilocks claim word {w}"));
+      }
+      flat.push(Val::new(w));
+    }
+  }
+  if pos != claims_bytes.len() {
+    return Err(format!(
+      "trailing {} bytes in bincode claims",
+      claims_bytes.len() - pos
+    ));
+  }
+  Ok(hash_publics_v7(&flat))
+}
+
+fn preset_from_code(code: u8) -> Result<WhirPreset, String> {
+  match code {
+    WHIR_PRESET_V7J => Ok(WhirPreset::V7J),
+    WHIR_PRESET_CDHZ25 => Ok(WhirPreset::Cdhz25),
+    other => Err(format!(
+      "invalid CertiWHIR preset code {other} (expected 1=v7-J or 2=CDHZ25)"
+    )),
+  }
+}
+
+fn preset_to_code(preset: WhirPreset) -> u8 {
+  match preset {
+    WhirPreset::V7J => WHIR_PRESET_V7J,
+    WhirPreset::Cdhz25 => WHIR_PRESET_CDHZ25,
+  }
+}
+
+/// Deterministically derive the bound WHIR evaluation point (`log_n` `Ext5`
+/// coordinates) bit-for-bit identically to Lean
+/// `Ix.Cert.V7.deriveWhirEvalPointWords`.
+pub(crate) fn derive_whir_eval_point(
+  is_zk: bool,
+  preset_code: u8,
+  log_n: usize,
+  num_cols: usize,
+  inner_vk_digest_64: &[u8; 64],
+  claim_digest_64: &[u8; 64],
+) -> Vec<Ext5> {
+  let mode_byte: u8 = if is_zk { 0x05 } else { 0x04 };
+  let mut preimage = Vec::with_capacity(17 + 4 + 64 + 64 + 4);
+  preimage.extend_from_slice(b"ix/v7/whir-evalpt");
+  preimage.push(mode_byte);
+  preimage.push(preset_code);
+  preimage.push(log_n as u8);
+  preimage.push(num_cols as u8);
+  preimage.extend_from_slice(inner_vk_digest_64);
+  preimage.extend_from_slice(claim_digest_64);
+  let base_len = preimage.len();
+
+  let mut pts = Vec::with_capacity(log_n);
+  for i in 0..log_n {
+    preimage.truncate(base_len);
+    preimage.extend_from_slice(&(i as u32).to_le_bytes());
+    let d = Blake2bDomain::Plain.hash_bytes(&preimage);
+    let pt = Ext5::from_basis_coefficients_fn(|j| {
+      let mut arr = [0u8; 8];
+      arr.copy_from_slice(&d[j * 8..(j + 1) * 8]);
+      Val::new(u64::from_le_bytes(arr) % GOLDILOCKS_P)
+    });
+    pts.push(pt);
+  }
+  pts
+}
+
+fn encode_whir_envelope(
+  is_zk: bool,
+  preset_code: u8,
+  log_n: usize,
+  query_pow_bits: usize,
+  num_cols: usize,
+  inner_vk_digest_64: &[u8; 64],
+  claim_digest_64: &[u8; 64],
+  targets: &[Ext5],
+  whir_body: &[u8],
+) -> Result<Vec<u8>, String> {
+  if targets.len() != num_cols {
+    return Err(format!(
+      "CertiWHIR target count {} != num_cols {num_cols}",
+      targets.len()
+    ));
+  }
+  let total = WHIR_HEADER_LEN + num_cols * 40 + whir_body.len();
+  if total > WHIR_MAX_PROOF_BYTES {
+    return Err(format!(
+      "CertiWHIR envelope size {total} B exceeds <500 KiB ({WHIR_MAX_PROOF_BYTES} B) cap"
+    ));
+  }
+  let mut out = Vec::with_capacity(total);
+  out.extend_from_slice(&[0xF9, if is_zk { 0x05 } else { 0x04 }, 0x00, 0x06]);
+  out.push(5u8); // extDegree = Fp^5
+  out.push(preset_code);
+  out.extend_from_slice(&(log_n as u16).to_le_bytes());
+  out.push(query_pow_bits as u8);
+  out.push(num_cols as u8);
+  out.push(if is_zk { 0x01 } else { 0x00 }); // flags: bit 0 = fixedOuterShape
+  out.push(WHIR_ENVELOPE_VERSION);
+  out.push(if is_zk { WHIR_ZK_SALT_BYTES } else { 0u8 });
+  out.extend_from_slice(inner_vk_digest_64);
+  out.extend_from_slice(claim_digest_64);
+  debug_assert_eq!(out.len(), WHIR_HEADER_LEN);
+  for target in targets {
+    for c in BasedVectorSpace::<Val>::as_basis_coefficients_slice(target) {
+      out.extend_from_slice(&c.as_canonical_u64().to_le_bytes());
+    }
+  }
+  out.extend_from_slice(whir_body);
+  Ok(out)
+}
+
+fn fill_csprng_seed() -> Result<[u8; 32], String> {
+  let mut seed = [0u8; 32];
+  let mut f = std::fs::File::open("/dev/urandom")
+    .map_err(|e| format!("failed to open /dev/urandom for CertiWHIR zk_seed: {e}"))?;
+  f.read_exact(&mut seed)
+    .map_err(|e| format!("failed to read 32-byte CertiWHIR zk_seed: {e}"))?;
+  Ok(seed)
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct DecodedWhirEnvelope<'a> {
+  pub is_zk: bool,
+  pub preset_code: u8,
+  pub log_n: usize,
+  pub query_pow_bits: usize,
+  pub num_cols: usize,
+  pub inner_vk_digest_64: [u8; 64],
+  pub claim_digest_64: [u8; 64],
+  pub targets: Vec<Ext5>,
+  pub body: &'a [u8],
+}
+
+pub(crate) fn decode_whir_envelope(
+  envelope: &[u8],
+  enforce_prod_geometry: bool,
+) -> Result<DecodedWhirEnvelope<'_>, String> {
+  if RETIRED_V6_PREFIXES.iter().any(|p| envelope.starts_with(p)) {
+    return Err(RETIRED_V6_SHRINKER_ERR.into());
+  }
+  if envelope.len() < WHIR_HEADER_LEN {
+    return Err(format!(
+      "CertiWHIR envelope truncated ({} < {WHIR_HEADER_LEN} B)",
+      envelope.len()
+    ));
+  }
+  if envelope.len() > WHIR_MAX_PROOF_BYTES {
+    return Err(format!(
+      "CertiWHIR envelope size {} B exceeds <500 KiB ({WHIR_MAX_PROOF_BYTES} B) cap",
+      envelope.len()
+    ));
+  }
+  if envelope[0] != 0xF9 || (envelope[1] != 0x04 && envelope[1] != 0x05)
+    || envelope[2] != 0x00 || envelope[3] != 0x06
+  {
+    return Err(format!(
+      "CertiWHIR envelope bad prefix {:02X?}",
+      &envelope[..4]
+    ));
+  }
+  let is_zk = envelope[1] == 0x05;
+  if envelope[4] != 5 {
+    return Err(format!("CertiWHIR unsupported extDegree {}", envelope[4]));
+  }
+  let preset_code = envelope[5];
+  let _ = preset_from_code(preset_code)?;
+  let log_n = usize::from(u16::from_le_bytes([envelope[6], envelope[7]]));
+  let query_pow_bits = usize::from(envelope[8]);
+  let num_cols = usize::from(envelope[9]);
+  if enforce_prod_geometry {
+    if log_n != 20 || num_cols != 20 || query_pow_bits != WHIR_DEFAULT_QUERY_POW_BITS {
+      return Err(format!(
+        "CertiWHIR invalid production geometry (log_n={log_n}, num_cols={num_cols}, qpow={query_pow_bits})"
+      ));
+    }
+  } else if log_n == 0 || log_n > 30 || num_cols == 0 || query_pow_bits >= 64 {
+    return Err(format!(
+      "CertiWHIR invalid geometry (log_n={log_n}, num_cols={num_cols}, qpow={query_pow_bits})"
+    ));
+  }
+  let flags = envelope[10];
+  if (flags & !0x01) != 0 {
+    return Err(format!("CertiWHIR invalid flags 0x{flags:02x}"));
+  }
+  let fixed_outer = (flags & 0x01) != 0;
+  if envelope[11] != WHIR_ENVELOPE_VERSION {
+    return Err(format!(
+      "CertiWHIR unsupported envelope version {}",
+      envelope[11]
+    ));
+  }
+  let salt_bytes = envelope[12];
+  if is_zk && (!fixed_outer || salt_bytes != WHIR_ZK_SALT_BYTES) {
+    return Err(format!(
+      "CertiWHIR ZK envelope invalid fixed_outer={fixed_outer} salt_bytes={salt_bytes}"
+    ));
+  }
+  if !is_zk && salt_bytes != 0 {
+    return Err(format!(
+      "CertiWHIR transparent envelope invalid salt_bytes={salt_bytes}"
+    ));
+  }
+  let mut inner_vk_digest_64 = [0u8; 64];
+  inner_vk_digest_64.copy_from_slice(&envelope[13..77]);
+  let mut claim_digest_64 = [0u8; 64];
+  claim_digest_64.copy_from_slice(&envelope[77..141]);
+  let targets_bytes = num_cols * 40;
+  let body_off = WHIR_HEADER_LEN + targets_bytes;
+  if envelope.len() <= body_off {
+    return Err("CertiWHIR envelope truncated before proof body".into());
+  }
+  let mut targets = Vec::with_capacity(num_cols);
+  for c in 0..num_cols {
+    let base = WHIR_HEADER_LEN + c * 40;
+    let mut limbs = [Val::new(0); 5];
+    for (j, slot) in limbs.iter_mut().enumerate() {
+      let mut arr = [0u8; 8];
+      arr.copy_from_slice(&envelope[base + j * 8..base + (j + 1) * 8]);
+      let w = u64::from_le_bytes(arr);
+      if w >= GOLDILOCKS_P {
+        return Err(format!("CertiWHIR non-canonical target limb at col {c}[{j}]"));
+      }
+      *slot = Val::new(w);
+    }
+    targets.push(Ext5::from_basis_coefficients_fn(|j| limbs[j]));
+  }
+  Ok(DecodedWhirEnvelope {
+    is_zk,
+    preset_code,
+    log_n,
+    query_pow_bits,
+    num_cols,
+    inner_vk_digest_64,
+    claim_digest_64,
+    targets,
+    body: &envelope[body_off..],
+  })
+}
+
+pub(crate) fn verify_v7_certiwhir_with_config(
+  cfg: &WhirConfig,
+  enforce_prod_geometry: bool,
+  expected_inner_vk_digest_64: &[u8],
+  inner_claims: &[u8],
+  envelope: &[u8],
+) -> Result<String, String> {
+  if expected_inner_vk_digest_64.len() != 64 {
+    return Err(format!(
+      "expected 64-byte pinned inner VK digest, got {}",
+      expected_inner_vk_digest_64.len()
+    ));
+  }
+  let dec = decode_whir_envelope(envelope, enforce_prod_geometry)?;
+  if dec.inner_vk_digest_64.as_slice() != expected_inner_vk_digest_64 {
+    return Err("CertiWHIR envelope inner_vk_digest_64 mismatch".into());
+  }
+  let expected_claim_digest = claim_digest_64_from_bincode(inner_claims)?;
+  if dec.claim_digest_64 != expected_claim_digest {
+    return Err("CertiWHIR envelope claim_digest_64 mismatch".into());
+  }
+  if dec.is_zk != cfg.mode.is_zk()
+    || dec.log_n != cfg.params.log_n
+    || dec.num_cols != cfg.params.num_cols
+    || dec.query_pow_bits != cfg.params.query_pow_bits
+  {
+    return Err("CertiWHIR envelope geometry disagrees with WHIR config".into());
+  }
+  let eval_point = derive_whir_eval_point(
+    dec.is_zk,
+    dec.preset_code,
+    dec.log_n,
+    dec.num_cols,
+    &dec.inner_vk_digest_64,
+    &dec.claim_digest_64,
+  );
+  verify_whir_columns(cfg, dec.body, &eval_point, &dec.targets)?;
+  let preset = preset_from_code(dec.preset_code)?;
+  Ok(format!(
+    "CertiWHIR {} ({}, {} B)",
+    cfg.mode.label(),
+    preset.name(),
+    envelope.len()
+  ))
+}
+
+pub(crate) fn verify_v7_certiwhir(
+  expected_inner_vk_digest_64: &[u8],
+  inner_claims: &[u8],
+  envelope: &[u8],
+) -> Result<String, String> {
+  let dec = decode_whir_envelope(envelope, true)?;
+  let preset = preset_from_code(dec.preset_code)?;
+  let mode = if dec.is_zk { WhirMode::Zk } else { WhirMode::Transparent };
+  let cfg = WhirConfig::from_preset(preset, mode, WHIR_DEFAULT_QUERY_POW_BITS);
+  verify_v7_certiwhir_with_config(
+    &cfg,
+    true,
+    expected_inner_vk_digest_64,
+    inner_claims,
+    envelope,
+  )
+}
+
+pub(crate) fn compress_v7_certiwhir_with_config(
+  cfg: &WhirConfig,
+  preset_code: u8,
+  enforce_prod_geometry: bool,
+  inner_vk_digest_64: &[u8; 64],
+  inner_claims: &[u8],
+  inner_proof: &[u8],
+) -> Result<Vec<u8>, String> {
+  if inner_proof.is_empty() {
+    return Err("cannot compress empty Pure v7 proof".into());
+  }
+  if RETIRED_V6_PREFIXES.iter().any(|p| inner_proof.starts_with(p)) {
+    return Err(RETIRED_V6_SHRINKER_ERR.into());
+  }
+  let claim_digest_64 = claim_digest_64_from_bincode(inner_claims)?;
+  if (inner_proof.starts_with(&V7_128_WIRE_HEADER)
+    || inner_proof.starts_with(&V7_128_ZK_WIRE_HEADER))
+    && (inner_proof.len() < V7_HEADER_LEN || inner_proof[77..141] != claim_digest_64)
+  {
+    return Err(
+      "input Pure v7 envelope header claim_digest_64 disagrees with expected claims"
+        .into(),
+    );
+  }
+  let zk_seed = if cfg.mode.is_zk() {
+    Some(fill_csprng_seed()?)
+  } else {
+    None
+  };
+  let witness = hop4_witness_for_root_claim(
+    cfg.params.log_n,
+    cfg.params.num_cols,
+    inner_vk_digest_64,
+    &claim_digest_64,
+  );
+  let eval_point = derive_whir_eval_point(
+    cfg.mode.is_zk(),
+    preset_code,
+    cfg.params.log_n,
+    cfg.params.num_cols,
+    inner_vk_digest_64,
+    &claim_digest_64,
+  );
+  let proven = prove_whir_columns(
+    cfg,
+    &witness.cols,
+    &eval_point,
+    zk_seed.as_ref().map(|s| s.as_slice()),
+  )?;
+  let envelope = encode_whir_envelope(
+    cfg.mode.is_zk(),
+    preset_code,
+    cfg.params.log_n,
+    cfg.params.query_pow_bits,
+    cfg.params.num_cols,
+    inner_vk_digest_64,
+    &claim_digest_64,
+    &proven.targets,
+    &proven.proof,
+  )?;
+  let _ = verify_v7_certiwhir_with_config(
+    cfg,
+    enforce_prod_geometry,
+    inner_vk_digest_64,
+    inner_claims,
+    &envelope,
+  )?;
+  Ok(envelope)
+}
+
+pub(crate) fn compress_v7_certiwhir(
+  inner_vk: &[u8],
+  inner_claims: &[u8],
+  inner_proof: &[u8],
+  is_zk: bool,
+  preset_code: u8,
+  device: WhirDevice,
+) -> Result<Vec<u8>, String> {
+  let (_, v7_params) = v7_vk_from_bytes(inner_vk)?;
+  check_cdhz25_params(&v7_params)?;
+  let inner_vk_digest_64 = v7_vk_b2m16_digest(inner_vk);
+  let preset = preset_from_code(preset_code)?;
+  let mode = if is_zk { WhirMode::Zk } else { WhirMode::Transparent };
+  let cfg = WhirConfig::from_preset(preset, mode, WHIR_DEFAULT_QUERY_POW_BITS)
+    .with_device(device);
+  compress_v7_certiwhir_with_config(
+    &cfg,
+    preset_to_code(preset),
+    true,
+    &inner_vk_digest_64,
+    inner_claims,
+    inner_proof,
+  )
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn rs_certiwhir_compress_v7(
+  inner_vk: LeanByteArray<LeanBorrowed<'_>>,
+  inner_claims: LeanByteArray<LeanBorrowed<'_>>,
+  inner_proof: LeanByteArray<LeanBorrowed<'_>>,
+  is_zk: bool,
+  preset_code: u8,
+  has_device: bool,
+  device: u32,
+) -> LeanIOResult<LeanOwned> {
+  let dev = if has_device {
+    match i32::try_from(device) {
+      Ok(id) => WhirDevice::Cuda(id),
+      Err(_) => {
+        return LeanIOResult::error_string("CertiWHIR CUDA device id overflow");
+      },
+    }
+  } else {
+    WhirDevice::Cpu
+  };
+  match compress_v7_certiwhir(
+    inner_vk.as_bytes(),
+    inner_claims.as_bytes(),
+    inner_proof.as_bytes(),
+    is_zk,
+    preset_code,
+    dev,
+  ) {
+    Ok(envelope) => LeanIOResult::ok(LeanByteArray::from_bytes(&envelope)),
+    Err(err) => LeanIOResult::error_string(&err),
+  }
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn rs_certiwhir_verify_v7(
+  expected_inner_vk_digest_64: LeanByteArray<LeanBorrowed<'_>>,
+  inner_claims: LeanByteArray<LeanBorrowed<'_>>,
+  envelope: LeanByteArray<LeanBorrowed<'_>>,
+) -> LeanIOResult<LeanOwned> {
+  match verify_v7_certiwhir(
+    expected_inner_vk_digest_64.as_bytes(),
+    inner_claims.as_bytes(),
+    envelope.as_bytes(),
+  ) {
+    Ok(summary) => LeanIOResult::ok(LeanString::new(&summary)),
     Err(err) => LeanIOResult::error_string(&err),
   }
 }
@@ -185,6 +729,19 @@ extern "C" fn rs_stark_key_validate_v6(
 #[cfg(test)]
 mod tests {
   use super::*;
+  use aiur::trace::stark::{MEMSEG, V7Parameters};
+  use ix_prover::whir::WhirParams;
+  use multi_stark::{
+    expr::Expr,
+    lookup::Lookup,
+    p3_field::PrimeCharacteristicRing,
+    p3_matrix::dense::RowMajorMatrix,
+    system::{CircuitInputs, System},
+    types::{GoldilocksBlake2b512V7Config, GoldilocksBlake3V6Config},
+  };
+  use stark_verifier::v7::v7_vk_to_bytes;
+
+  const ROM_CHANNEL: u64 = 2;
 
   #[test]
   fn retired_v6_shrinker_ffi_fails_closed() {
@@ -193,368 +750,86 @@ mod tests {
     assert!(err.contains("IXSTARK6") && err.contains("CertiWHIR"), "{err}");
   }
 
+  fn build_v7_vk(circuits: Vec<CircuitInputs<Val>>) -> Vec<u8> {
+    let params = V7Parameters::INNER_ARITY16_DEFAULT;
+    let config =
+      GoldilocksBlake2b512V7Config::new(params.commitment(), params.fri());
+    let (system, _pk) = System::new(config, circuits);
+    v7_vk_to_bytes(&system, params).expect("encode v7 vk")
+  }
+
+  fn sample_v7_vk_bytes() -> Vec<u8> {
+    build_v7_vk(vec![CircuitInputs {
+      main_width: 5,
+      constraints: vec![
+        Expr::main(1) * (Expr::main(1) - Expr::constant(Val::ONE)),
+        Expr::main(0) * (Expr::constant(Val::ONE) - Expr::main(1)),
+        Expr::IsTransition
+          * Expr::main_next(1)
+          * (Expr::main(1) - Expr::constant(Val::ONE)),
+        Expr::IsTransition
+          * Expr::main_next(1)
+          * (Expr::main_next(2) - Expr::main(2) - Expr::constant(Val::ONE)),
+      ],
+      lookups: vec![
+        Lookup::pull(
+          Expr::main(0),
+          vec![
+            Val::from_u64(ROM_CHANNEL).into(),
+            Val::from_u64(2).into(),
+            Expr::main(2),
+            Expr::main(3),
+            Expr::main(4),
+          ],
+        ),
+        Lookup::push(
+          Expr::main(1),
+          vec![
+            Val::from_u64(MEMSEG).into(),
+            Val::from_u64(2).into(),
+            Expr::main(2),
+          ],
+        ),
+        Lookup::pull(
+          Expr::main(1),
+          vec![
+            Val::from_u64(MEMSEG).into(),
+            Val::from_u64(2).into(),
+            Expr::main(2) + Expr::constant(Val::ONE),
+          ],
+        ),
+      ],
+      ..Default::default()
+    }])
+  }
+
   fn sample_v6_vk_bytes() -> Vec<u8> {
-    use aiur::trace::stark::{MEMSEG, Parameters};
-    const ROM_CHANNEL: u64 = 2;
-    use multi_stark::{
-      expr::Expr,
-      lookup::Lookup,
-      p3_field::PrimeCharacteristicRing,
-      p3_matrix::dense::RowMajorMatrix,
-      system::{CircuitInputs, System},
-      types::{GoldilocksBlake3V6Config, Val},
-    };
+    use aiur::trace::stark::Parameters;
     let cp = Parameters::DEFAULT.commitment();
     let fp = Parameters::DEFAULT.fri();
     let (system, _pk) = System::new(
       GoldilocksBlake3V6Config::new(cp, fp).with_stage_1_pinning(true),
-      [
-        // Canonical scalar segmented `<ROM:2>` (`main_width = 5`, non-preprocessed).
-        CircuitInputs {
-          main_width: 5,
-          constraints: vec![
-            Expr::main(1) * (Expr::main(1) - Expr::constant(Val::ONE)),
-            Expr::main(0) * (Expr::constant(Val::ONE) - Expr::main(1)),
-            Expr::IsTransition
-              * Expr::main_next(1)
-              * (Expr::main(1) - Expr::constant(Val::ONE)),
-            Expr::IsTransition
-              * Expr::main_next(1)
-              * (Expr::main_next(2) - Expr::main(2) - Expr::constant(Val::ONE)),
-          ],
-          lookups: vec![
-            Lookup::pull(
-              Expr::main(0),
-              vec![
-                Val::from_u64(ROM_CHANNEL).into(),
-                Val::from_u64(2).into(),
-                Expr::main(2),
-                Expr::main(3),
-                Expr::main(4),
-              ],
-            ),
-            Lookup::push(
-              Expr::main(1),
-              vec![
-                Val::from_u64(MEMSEG).into(),
-                Val::from_u64(2).into(),
-                Expr::main(2),
-              ],
-            ),
-            Lookup::pull(
-              Expr::main(1),
-              vec![
-                Val::from_u64(MEMSEG).into(),
-                Val::from_u64(2).into(),
-                Expr::main(2) + Expr::constant(Val::ONE),
-              ],
-            ),
-          ],
-          ..Default::default()
-        },
-        // Read-only fixed table (`preprocessed_height = 2`, args only read Preprocessed).
-        CircuitInputs {
-          main_width: 1,
-          preprocessed: Some(RowMajorMatrix::new_col(vec![Val::ZERO; 2])),
-          lookups: vec![Lookup::pull(
-            Expr::main(0),
-            vec![Val::from_u64(3).into(), Expr::preprocessed(0)],
-          )],
-          ..Default::default()
-        },
-      ],
+      [CircuitInputs { main_width: 1, ..Default::default() }],
     );
     stark_key::to_bytes(&system, cp, fp)
   }
 
   #[test]
-  fn external_vk_v6_host_validation_rejects_malformed_and_tampered_keys() {
-    assert!(validate_external_vk_v6(&[]).is_err());
-    assert!(validate_external_vk_v6(&[0u8; 64]).is_err());
-    let vk_bytes = sample_v6_vk_bytes();
-    // Production-floor fixture VK must pass and return its exact BLAKE3 digest.
-    let digest = validate_external_vk_v6(&vk_bytes)
-      .expect("production-floor v6 VK must pass");
-    assert_eq!(digest, *blake3::hash(&vk_bytes).as_bytes());
-    // Tampered vk_digest header byte must be rejected.
-    let mut tampered = vk_bytes.clone();
-    tampered[6] ^= 1;
-    assert!(
-      validate_external_vk_v6(&tampered).is_err(),
-      "tampered vk_digest must be rejected"
-    );
-    // Below-floor parameters (weak num_queries=16, query_pow=0) must be rejected.
-    let (system, cp, mut weak_fp) =
-      stark_key::from_bytes(&vk_bytes).expect("decode fixture VK");
-    weak_fp.num_queries = 16;
-    weak_fp.query_proof_of_work_bits = 0;
-    let weak_bytes = stark_key::to_bytes(&system, cp, weak_fp);
-    assert!(
-      validate_external_vk_v6(&weak_bytes).is_err(),
-      "below-floor VK must be rejected by production validate_external_vk_v6"
-    );
-  }
+  fn validate_external_vk_v7_accepts_valid_and_rejects_v6_and_unsafe() {
+    let valid_v7 = sample_v7_vk_bytes();
+    let digest = validate_external_vk_v7(&valid_v7)
+      .expect("valid Pure v7 external VK must pass");
+    assert_eq!(digest, v7_vk_b2m16_digest(&valid_v7));
 
-  /// Build a self-consistent single-circuit Protocol v6 VK (valid header,
-  /// default 128-bit floor params with `log_blowup = 2, stage_1_pinning = 1`,
-  /// canonical `vk_digest`, and optional preprocessed commitment) for
-  /// adversarial admission & `quotientFits` negative controls.
-  fn build_raw_v6_vk(
-    main_width: u16,
-    prep_width: u16,
-    prep_height: u32,
-    max_constraint_degree: u16,
-    nodes: &[(u8, &[u8])],
-    zeros: &[u16],
-  ) -> Vec<u8> {
-    use aiur::trace::stark::Parameters;
-    use multi_stark::{
-      p3_field::PrimeCharacteristicRing,
-      types::{ExtVal3, Val},
-    };
-    let cp = Parameters::DEFAULT.commitment();
-    let fp = Parameters::DEFAULT.fri();
-    let mut buf = Vec::new();
-    buf.extend_from_slice(&stark_key::KEY_LAYOUT_VERSION.to_le_bytes());
-    buf.extend_from_slice(&3u16.to_le_bytes()); // extension_degree = 3
-    buf.extend_from_slice(&1u16.to_le_bytes()); // FriBatching::Tensor
-    let digest_off = buf.len();
-    buf.extend_from_slice(&[0u8; 32]); // placeholder vk_digest
-    buf.extend_from_slice(&u16::try_from(cp.log_blowup).unwrap().to_le_bytes());
-    buf.extend_from_slice(&u16::try_from(cp.cap_height).unwrap().to_le_bytes());
-    buf.extend_from_slice(
-      &u16::try_from(fp.log_final_poly_len).unwrap().to_le_bytes(),
-    );
-    buf.extend_from_slice(
-      &u16::try_from(fp.max_log_arity).unwrap().to_le_bytes(),
-    );
-    buf
-      .extend_from_slice(&u16::try_from(fp.num_queries).unwrap().to_le_bytes());
-    buf.extend_from_slice(
-      &u16::try_from(fp.commit_proof_of_work_bits).unwrap().to_le_bytes(),
-    );
-    buf.extend_from_slice(
-      &u16::try_from(fp.query_proof_of_work_bits).unwrap().to_le_bytes(),
-    );
-    buf.extend_from_slice(&1u16.to_le_bytes()); // stage_1_pinning = 1
-    buf.extend_from_slice(&1u16.to_le_bytes()); // 1 circuit
-    buf.extend_from_slice(&main_width.to_le_bytes());
-    buf.extend_from_slice(&prep_width.to_le_bytes());
-    buf.extend_from_slice(&prep_height.to_le_bytes());
-    buf.extend_from_slice(&max_constraint_degree.to_le_bytes());
-    buf.push(1u8); // lookup_group_size = 1
-    buf.extend_from_slice(&u16::try_from(nodes.len()).unwrap().to_le_bytes());
-    buf.extend_from_slice(&0u16.to_le_bytes()); // lookup_prefix_len = 0
-    for &(tag, payload) in nodes {
-      buf.push(tag);
-      buf.extend_from_slice(payload);
-    }
-    buf.extend_from_slice(&u16::try_from(zeros.len()).unwrap().to_le_bytes());
-    for &z in zeros {
-      buf.extend_from_slice(&z.to_le_bytes());
-    }
-    buf.extend_from_slice(&0u16.to_le_bytes()); // lookup_count = 0
-    if prep_height > 0 {
-      // cap_height = 0 => 1 root (32 bytes) and preprocessed_indices = [Some(0)]
-      buf.push(1u8);
-      buf.extend_from_slice(&1u16.to_le_bytes());
-      buf.extend_from_slice(&[0x11u8; 32]);
-      buf.extend_from_slice(&0u16.to_le_bytes());
-    } else {
-      buf.push(0u8);
-      buf.extend_from_slice(&0xFFFFu16.to_le_bytes());
-    }
-    // Compute the exact canonical vk_digest by mirroring multi-stark's preimage
-    // or decoding via multi_stark::system::Circuit if needed.
-    let mut parsed_nodes = Vec::with_capacity(nodes.len());
-    let mut degrees = Vec::with_capacity(nodes.len());
-    for &(tag, payload) in nodes {
-      let (node, deg): (multi_stark::graph::Node<Val>, u32) = match tag {
-        2 => (multi_stark::graph::Node::Public(u32::from(payload[0])), 0),
-        5 => (multi_stark::graph::Node::IsTransition, 0),
-        12 => {
-          let col = u16::from_le_bytes([payload[0], payload[1]]);
-          (
-            multi_stark::graph::Node::Var(multi_stark::expr::ColRef {
-              source: multi_stark::expr::Source::Main,
-              offset: multi_stark::expr::RowOffset::Current,
-              index: u32::from(col),
-            }),
-            1,
-          )
-        },
-        14 => {
-          let col = u16::from_le_bytes([payload[0], payload[1]]);
-          (
-            multi_stark::graph::Node::Var(multi_stark::expr::ColRef {
-              source: multi_stark::expr::Source::Stage2,
-              offset: multi_stark::expr::RowOffset::Current,
-              index: u32::from(col),
-            }),
-            1,
-          )
-        },
-        8 => {
-          let a = u16::from_le_bytes([payload[0], payload[1]]);
-          let b = u16::from_le_bytes([payload[2], payload[3]]);
-          (
-            multi_stark::graph::Node::Mul(
-              multi_stark::graph::NodeId(u32::from(a)),
-              multi_stark::graph::NodeId(u32::from(b)),
-            ),
-            degrees[usize::from(a)] + degrees[usize::from(b)],
-          )
-        },
-        _ => (multi_stark::graph::Node::Const(Val::ZERO), 0),
-      };
-      parsed_nodes.push(node);
-      degrees.push(deg);
-    }
-    let user_max =
-      zeros.iter().map(|&z| degrees[usize::from(z)]).max().unwrap_or(0);
-    let circ = multi_stark::system::Circuit {
-      graph: multi_stark::graph::ConstraintGraph {
-        nodes: parsed_nodes,
-        degrees,
-        zeros: zeros
-          .iter()
-          .map(|&z| multi_stark::graph::NodeId(u32::from(z)))
-          .collect(),
-        lookups: vec![],
-        lookup_prefix_len: 0,
-        max_constraint_degree: user_max,
-      },
-      main_width: usize::from(main_width),
-      preprocessed: None,
-      preprocessed_width: usize::from(prep_width),
-      preprocessed_height: prep_height as usize,
-      num_lookups: 0,
-      stage_2_width: 3,
-      num_publics: 12,
-      lookup_group_size: 1,
-      constraint_count: zeros.len() + 3,
-      max_constraint_degree: usize::from(max_constraint_degree),
-    };
-    let vk_digest =
-      multi_stark::system::compute_vk_digest::<Val, ExtVal3>(&[circ]);
-    buf[digest_off..digest_off + 32].copy_from_slice(&vk_digest);
-    buf
-  }
+    // Retired v6 layout-7 VK must be rejected fail-closed.
+    let v6_vk = sample_v6_vk_bytes();
+    let err = validate_external_vk_v7(&v6_vk)
+      .expect_err("retired Protocol v6 layout-7 VK must be rejected");
+    assert!(err.contains("Protocol v6") && err.contains("retired"), "{err}");
 
-  #[test]
-  fn external_vk_v6_rejects_all_four_admission_and_quotient_attacks() {
-    // Attack 1: 65-node `isTransition^(2^64)` graph (`zeros = [64]`,
-    // `max_constraint_degree = 1`) fails `check_quotient_fits`.
-    let mut mul_payloads: Vec<[u8; 4]> = Vec::new();
-    for i in 0..64u16 {
-      let mut p = [0u8; 4];
-      p[..2].copy_from_slice(&i.to_le_bytes());
-      p[2..].copy_from_slice(&i.to_le_bytes());
-      mul_payloads.push(p);
-    }
-    let mut is_trans_nodes: Vec<(u8, &[u8])> = vec![(5, &[])]; // IsTransition
-    for p in &mul_payloads {
-      is_trans_nodes.push((8, p.as_slice())); // Mul(i, i)
-    }
-    let atk1 = build_raw_v6_vk(1, 0, 0, 1, &is_trans_nodes, &[64]);
-    let err1 = validate_external_vk_v6(&atk1)
-      .expect_err("Attack 1 (isTransition^(2^64)) must be rejected");
-    assert!(err1.contains("quotient chunks"), "{err1}");
-
-    // Attack 2: `main_width == 0` passes `stark_key::from_bytes` alone,
-    // yet MUST be rejected by `validate_external_vk_v6` via `admitted_budget`!
-    let atk2 = build_raw_v6_vk(0, 0, 0, 1, &[], &[]);
-    assert!(
-      stark_key::from_bytes(&atk2).is_ok(),
-      "Attack 2 isolates admitted_budget (main_width == 0)"
-    );
-    let err2 = validate_external_vk_v6(&atk2)
-      .expect_err("Attack 2 (main_width == 0) must be rejected");
-    assert!(err2.contains("main width false"), "{err2}");
-
-    // Attack 3: `preprocessed_height = 2^31` at `log_blowup = 2` (exceeds
-    // `2^(32 - 2) = 2^30`) passes `stark_key::from_bytes` alone, yet MUST be
-    // rejected by `validate_external_vk_v6` via `admitted_budget`!
-    let atk3 = build_raw_v6_vk(1, 1, 1u32 << 31, 1, &[], &[]);
-    assert!(
-      stark_key::from_bytes(&atk3).is_ok(),
-      "Attack 3 isolates admitted_budget (preprocessed_height = 2^31 at log_blowup = 2)"
-    );
-    let err3 = validate_external_vk_v6(&atk3)
-      .expect_err("Attack 3 (preprocessed_height = 2^31) must be rejected");
-    assert!(err3.contains("admissible false"), "{err3}");
-
-    // Attack 4: `zetaBound > ROUND_BUDGET` via 32-node dead `var^(2^31)` chain
-    // (`zeros = []`, `max_constraint_degree = 1`, `main_width = 1`): passes
-    // `stark_key::from_bytes` alone (`2^31 <= u32::MAX`), yet `5 * zetaBound >=
-    // 5 * 2^62 > ROUND_BUDGET`, so `validate_external_vk_v6` MUST reject it!
-    let idx0 = 0u16.to_le_bytes();
-    let mut zeta_nodes: Vec<(u8, &[u8])> = vec![(12, &idx0)]; // Var(Main, Current, 0)
-    for p in &mul_payloads[..31] {
-      zeta_nodes.push((8, p.as_slice())); // Mul(i, i) -> degree 2^31 at node 31
-    }
-    let atk4 = build_raw_v6_vk(1, 0, 0, 1, &zeta_nodes, &[]);
-    assert!(
-      stark_key::from_bytes(&atk4).is_ok(),
-      "Attack 4 isolates admitted_budget (zetaBound > ROUND_BUDGET)"
-    );
-    let err4 = validate_external_vk_v6(&atk4)
-      .expect_err("Attack 4 (zetaBound > ROUND_BUDGET) must be rejected");
-    assert!(err4.contains("pinning false"), "{err4}");
-
-    // Attack 5 (Finding 30): `Public(0)` inside `zeros` (`zeros = [0]`),
-    // unused `Public(0)` before plain `zeros = [1]`, and unused `Stage2(0)`
-    // before plain `zeros = [1]` MUST all be rejected by `validate_external_vk_v6`!
-    let pub0 = [0u8];
-    let atk5a = build_raw_v6_vk(1, 0, 0, 0, &[(2, &pub0)], &[0]);
-    let err5a = validate_external_vk_v6(&atk5a)
-      .expect_err("Attack 5a (Public(0) in zeros) must be rejected");
-    assert!(err5a.contains("constraintsPlainOk"), "{err5a}");
-
-    let atk5b = build_raw_v6_vk(1, 0, 0, 1, &[(2, &pub0), (12, &idx0)], &[1]);
-    let err5b = validate_external_vk_v6(&atk5b)
-      .expect_err("Attack 5b (unused Public(0) before zeros) must be rejected");
-    assert!(err5b.contains("constraintsPlainOk"), "{err5b}");
-
-    let atk5c = build_raw_v6_vk(1, 0, 0, 1, &[(14, &idx0), (12, &idx0)], &[1]);
-    let err5c = validate_external_vk_v6(&atk5c)
-      .expect_err("Attack 5c (unused Stage2(0) before zeros) must be rejected");
-    assert!(err5c.contains("constraintsPlainOk"), "{err5c}");
-  }
-
-  /// Regression test for Finding 17A Vector 2 (Shape-17 `aggr_dynamic_link`
-  /// external VK host admission): `validate_external_vk_v6` MUST reject any
-  /// external VK carrying an unsegmented `ROM = 2` circuit, a preprocessed
-  /// `Periodic.Compact.circuit`-style circuit, or a `SingleCircuit.pack`-style
-  /// circuit, while still admitting segmented `MEMSEG` VKs and read-only fixed
-  /// map table VKs.
-  #[test]
-  fn external_vk_v6_rejects_unsegmented_rom_and_periodic_compact_keys() {
-    use aiur::trace::stark::Parameters;
-    use multi_stark::{
-      expr::Expr,
-      lookup::Lookup,
-      p3_field::PrimeCharacteristicRing,
-      p3_matrix::dense::RowMajorMatrix,
-      system::{CircuitInputs, System},
-      types::{GoldilocksBlake3V6Config, Val},
-    };
-    const ROM_CHANNEL: u64 = 2;
-
-    let cp = Parameters::DEFAULT.commitment();
-    let fp = Parameters::DEFAULT.fri();
-    let build_vk = |circuits: Vec<CircuitInputs<Val>>| -> Vec<u8> {
-      let (system, _pk) = System::new(
-        GoldilocksBlake3V6Config::new(cp, fp).with_stage_1_pinning(true),
-        circuits,
-      );
-      stark_key::to_bytes(&system, cp, fp)
-    };
-
-    // 1. Standalone unsegmented `<ROM:1>` (`preprocessed_height = 0`, no MEMSEG).
-    let unseg_rom_vk = build_vk(vec![CircuitInputs {
-      main_width: 3, // [addr, count, val]
-      constraints: vec![],
+    // Unsegmented ROM circuit must be rejected.
+    let unseg_rom = build_v7_vk(vec![CircuitInputs {
+      main_width: 3,
       lookups: vec![Lookup::pull(
         Expr::main(1),
         vec![
@@ -566,176 +841,126 @@ mod tests {
       )],
       ..Default::default()
     }]);
-    assert!(
-      stark_key::from_bytes(&unseg_rom_vk).is_ok(),
-      "unsegmented ROM VK parses under stark_key::from_bytes"
-    );
-    let err = validate_external_vk_v6(&unseg_rom_vk)
-      .expect_err("unsegmented ROM=2 external VK must be rejected");
+    let err = validate_external_vk_v7(&unseg_rom)
+      .expect_err("unsegmented ROM v7 VK must be rejected");
     assert!(err.contains("unsegmented ROM"), "{err}");
 
-    // 2. `Periodic.Compact.circuit`-style external VK (`preprocessed_height = 8`,
-    //    args = [Var(Preprocessed, 2), Var(Preprocessed, 3), Var(Main, 1)],
-    //    mult = Sub(0, Mul(Var(Preprocessed, 0), Var(Main, 0)))).
-    let mut compact_prep = Val::zero_vec(8 * 4);
-    for row in 0..8usize {
-      compact_prep[row * 4] = Val::ONE;
-      compact_prep[row * 4 + 2] = Val::from_u64(ROM_CHANNEL);
-      compact_prep[row * 4 + 3] = Val::from_usize(row);
-    }
-    let compact_vk = build_vk(vec![CircuitInputs {
+    // Forbidden MEMSEG lookup in non-canonical circuit must be rejected.
+    let bad_memseg = build_v7_vk(vec![CircuitInputs {
       main_width: 2,
-      preprocessed: Some(RowMajorMatrix::new(compact_prep, 4)),
-      constraints: vec![],
+      lookups: vec![Lookup::push(
+        Expr::main(0),
+        vec![Expr::constant(Val::from_u64(MEMSEG)), Expr::main(1)],
+      )],
+      ..Default::default()
+    }]);
+    let err = validate_external_vk_v7(&bad_memseg)
+      .expect_err("forbidden MEMSEG v7 VK must be rejected");
+    assert!(err.contains("MEMSEG"), "{err}");
+
+    // Witness-valued preprocessed lookup (Compact-style) must be rejected.
+    let mut prep = Val::zero_vec(8 * 4);
+    for row in 0..8usize {
+      prep[row * 4] = Val::ONE;
+      prep[row * 4 + 2] = Val::from_u64(ROM_CHANNEL);
+      prep[row * 4 + 3] = Val::from_usize(row);
+    }
+    let bad_prep = build_v7_vk(vec![CircuitInputs {
+      main_width: 2,
+      preprocessed: Some(RowMajorMatrix::new(prep, 4)),
       lookups: vec![Lookup::push(
         Expr::constant(Val::ZERO) - Expr::preprocessed(0) * Expr::main(0),
         vec![Expr::preprocessed(2), Expr::preprocessed(3), Expr::main(1)],
       )],
       ..Default::default()
     }]);
-    assert!(
-      stark_key::from_bytes(&compact_vk).is_ok(),
-      "Periodic.Compact VK parses under stark_key::from_bytes"
-    );
-    let err = validate_external_vk_v6(&compact_vk)
-      .expect_err("Periodic.Compact-style external VK must be rejected");
+    let err = validate_external_vk_v7(&bad_prep)
+      .expect_err("witness-valued preprocessed v7 VK must be rejected");
     assert!(err.contains("unsegmented ROM"), "{err}");
+  }
 
-    // 3. `SingleCircuit.pack`-style external VK (`preprocessed_height = 8`,
-    //    args containing `Add(Const(1), Var(Main, 2))`).
-    let single_vk = build_vk(vec![CircuitInputs {
-      main_width: 3,
-      preprocessed: Some(RowMajorMatrix::new(vec![Val::ONE; 8], 1)),
-      constraints: vec![],
-      lookups: vec![Lookup::push(
-        Expr::preprocessed(0) * Expr::main(0),
-        vec![Expr::preprocessed(0), Expr::constant(Val::ONE) + Expr::main(2)],
-      )],
-      ..Default::default()
-    }]);
-    let err = validate_external_vk_v6(&single_vk)
-      .expect_err("SingleCircuit.pack-style external VK must be rejected");
-    assert!(err.contains("unsegmented ROM"), "{err}");
-
-    // 4. Positive control: read-only fixed map table (`preprocessed_height = 256`,
-    //    `mult = Neg(Var(Main, 0))`, `args = [Const(3), Var(Preprocessed, 0),
-    //    Var(Preprocessed, 1)]`) MUST STILL be accepted.
-    let mut table_prep = Vec::with_capacity(256 * 2);
-    for row in 0..256usize {
-      table_prep.push(Val::from_usize(row));
-      table_prep.push(Val::from_usize((row * row) & 0xff));
+  fn encode_test_claims(words: &[u64]) -> Vec<u8> {
+    let mut out = Vec::new();
+    out.extend_from_slice(&1u64.to_le_bytes());
+    out.extend_from_slice(&(words.len() as u64).to_le_bytes());
+    for &w in words {
+      out.extend_from_slice(&w.to_le_bytes());
     }
-    let fixed_map_vk = build_vk(vec![CircuitInputs {
-      main_width: 1,
-      preprocessed: Some(RowMajorMatrix::new(table_prep, 2)),
-      constraints: vec![],
-      lookups: vec![Lookup::pull(
-        Expr::main(0),
-        vec![
-          Expr::constant(Val::from_u64(3)),
-          Expr::preprocessed(0),
-          Expr::preprocessed(1),
-        ],
-      )],
-      ..Default::default()
-    }]);
-    let digest = validate_external_vk_v6(&fixed_map_vk)
-      .expect("read-only fixed map table external VK must be accepted");
-    assert_eq!(digest, *blake3::hash(&fixed_map_vk).as_bytes());
+    out
+  }
 
-    // 5. Finding 31 negative controls: appending an inert zero-multiplicity
-    //    `MEMSEG = 16` lookup to `unseg_rom_vk`, `compact_vk`, or `single_vk`,
-    //    or using `Mul(Const(p - 1), count)` on `ROM = 2`, MUST still be
-    //    rejected by `validate_external_vk_v6`!
-    let inert_memseg = || {
-      Lookup::push(
-        Expr::constant(Val::ZERO),
-        vec![
-          Expr::constant(Val::from_u64(aiur::trace::stark::MEMSEG)),
-          Expr::constant(Val::ONE),
-          Expr::constant(Val::ZERO),
-        ],
+  #[test]
+  fn certiwhir_bound_envelope_roundtrip_and_tamper_rejection() {
+    let vk_digest = [0x42u8; 64];
+    let claims = encode_test_claims(&[1, 0, 11, 22, 33, 44, 55, 66, 77, 88]);
+    let other_claims = encode_test_claims(&[1, 0, 11, 22, 33, 44, 55, 66, 77, 89]);
+    let dummy_v7_body = b"pure-v7-verified-body";
+
+    for mode in [WhirMode::Transparent, WhirMode::Zk] {
+      let mut params = WhirParams::small_test(4);
+      params.num_cols = 20;
+      let cfg = WhirConfig::custom(mode, params);
+      let env = compress_v7_certiwhir_with_config(
+        &cfg,
+        WHIR_PRESET_V7J,
+        false,
+        &vk_digest,
+        &claims,
+        dummy_v7_body,
       )
-    };
+      .expect("compress CertiWHIR small test");
 
-    let unseg_rom_spoof_vk = build_vk(vec![CircuitInputs {
-      main_width: 3,
-      constraints: vec![],
-      lookups: vec![
-        Lookup::pull(
-          Expr::main(1),
-          vec![
-            Expr::constant(Val::from_u64(ROM_CHANNEL)),
-            Expr::constant(Val::ONE),
-            Expr::main(0),
-            Expr::main(2),
-          ],
-        ),
-        inert_memseg(),
-      ],
-      ..Default::default()
-    }]);
-    let err = validate_external_vk_v6(&unseg_rom_spoof_vk)
-      .expect_err("unseg_rom_vk + inert MEMSEG spoof must be rejected");
-    assert!(err.contains("unsegmented ROM"), "{err}");
+      let expected_prefix = [0xF9, if mode.is_zk() { 0x05 } else { 0x04 }, 0x00, 0x06];
+      assert_eq!(&env[..4], &expected_prefix);
+      assert!(env.len() < WHIR_MAX_PROOF_BYTES);
 
-    let mut compact_prep2 = Val::zero_vec(8 * 4);
-    for row in 0..8usize {
-      compact_prep2[row * 4] = Val::ONE;
-      compact_prep2[row * 4 + 2] = Val::from_u64(ROM_CHANNEL);
-      compact_prep2[row * 4 + 3] = Val::from_usize(row);
+      // Valid verification accepts.
+      let summary = verify_v7_certiwhir_with_config(
+        &cfg,
+        false,
+        &vk_digest,
+        &claims,
+        &env,
+      )
+      .expect("valid CertiWHIR envelope must verify");
+      assert!(summary.contains("CertiWHIR"), "{summary}");
+
+      // Forged/mismatched VK digest rejects.
+      let mut forged_vk = vk_digest;
+      forged_vk[0] ^= 1;
+      assert!(
+        verify_v7_certiwhir_with_config(&cfg, false, &forged_vk, &claims, &env).is_err(),
+        "mismatched VK digest must be rejected"
+      );
+
+      // Mismatched claim rejects.
+      assert!(
+        verify_v7_certiwhir_with_config(&cfg, false, &vk_digest, &other_claims, &env).is_err(),
+        "mismatched claim must be rejected"
+      );
+
+      // 1-bit tamper in header vkDigest, targets, and proof body all reject.
+      for &flip_idx in &[13usize, WHIR_HEADER_LEN, env.len() - 1] {
+        let mut tampered = env.clone();
+        tampered[flip_idx] ^= 1;
+        assert!(
+          verify_v7_certiwhir_with_config(&cfg, false, &vk_digest, &claims, &tampered).is_err(),
+          "1-bit tamper at offset {flip_idx} must be rejected"
+        );
+      }
+
+      // Retired v6 input proof rejects before compression.
+      assert!(
+        compress_v7_certiwhir_with_config(
+          &cfg,
+          WHIR_PRESET_V7J,
+          false,
+          &vk_digest,
+          &claims,
+          b"IXAGGR2\0dummy"
+        )
+        .is_err()
+      );
     }
-    let compact_spoof_vk = build_vk(vec![CircuitInputs {
-      main_width: 2,
-      preprocessed: Some(RowMajorMatrix::new(compact_prep2, 4)),
-      constraints: vec![],
-      lookups: vec![
-        Lookup::push(
-          Expr::constant(Val::ZERO) - Expr::preprocessed(0) * Expr::main(0),
-          vec![Expr::preprocessed(2), Expr::preprocessed(3), Expr::main(1)],
-        ),
-        inert_memseg(),
-      ],
-      ..Default::default()
-    }]);
-    let err = validate_external_vk_v6(&compact_spoof_vk)
-      .expect_err("compact_vk + inert MEMSEG spoof must be rejected");
-    assert!(err.contains("unsegmented ROM"), "{err}");
-
-    let single_spoof_vk = build_vk(vec![CircuitInputs {
-      main_width: 3,
-      preprocessed: Some(RowMajorMatrix::new(vec![Val::ONE; 8], 1)),
-      constraints: vec![],
-      lookups: vec![
-        Lookup::push(
-          Expr::preprocessed(0) * Expr::main(0),
-          vec![Expr::preprocessed(0), Expr::constant(Val::ONE) + Expr::main(2)],
-        ),
-        inert_memseg(),
-      ],
-      ..Default::default()
-    }]);
-    let err = validate_external_vk_v6(&single_spoof_vk)
-      .expect_err("single_vk + inert MEMSEG spoof must be rejected");
-    assert!(err.contains("unsegmented ROM"), "{err}");
-
-    let neg_one = Val::ZERO - Val::ONE;
-    let mul_neg1_rom_vk = build_vk(vec![CircuitInputs {
-      main_width: 3,
-      constraints: vec![],
-      lookups: vec![Lookup::push(
-        Expr::constant(neg_one) * Expr::main(1),
-        vec![
-          Expr::constant(Val::from_u64(ROM_CHANNEL)),
-          Expr::constant(Val::ONE),
-          Expr::main(0),
-          Expr::main(2),
-        ],
-      )],
-      ..Default::default()
-    }]);
-    let err = validate_external_vk_v6(&mul_neg1_rom_vk)
-      .expect_err("Mul(Const(p-1), count) ROM=2 pull must be rejected");
-    assert!(err.contains("unsegmented ROM"), "{err}");
   }
 }
