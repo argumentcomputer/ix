@@ -2,6 +2,8 @@ import IxCCAiur.Mutable.Pass
 import IxCCAiur.DeadJpEraseProof
 import IxCC.Own.Plain.AlphaRename
 import IxCC.Fir.Proof.Lang
+import Std.Data.HashMap
+import Std.Data.HashSet
 
 /-! # Certified STARK-Friendly FIR Optimization Pipeline (`IxCCAiur.Mutable.StarkFirOpt`)
 
@@ -32,8 +34,18 @@ semantics-preserving FIR optimization pipeline tailored for Mutable Aiur (`v3`).
 5. **`dcePurePrimFir ∘ copyPropFir`** — cleanup of second-order dead bindings and newly-local
    constructor-projection pairs exposed by DCE and sinking.
 6. **`DeadJpErase.eraseProgram`** — final dead join-point cleanup.
-7. **`IxCC.Own.Plain.AlphaRename.run`** — monotone variable compaction (`0 .. vars - 1`) and
+7. **`unshareArrEmptyFir`** — materializes a fresh `.prim (.arr .empty) [.lit (.nat cap)]` binding
+   at each use site of a shared empty-array variable so polymorphic array builders do not alias
+   one shared empty-array variable across distinct element types.
+8. **`clonePolyFunsFir`** — certified compact polymorphic function specialization via the generic
+   cloning kernel `applyClonePlan` (allocating clone IDs strictly above `cloneBase F`, validating
+   every redirected call target via `checkedRedirect`) driven by an untrusted, zero-TCB,
+   budget-capped planner (`planCompactPolyClones`).
+9. **`IxCC.Own.Plain.AlphaRename.run`** — monotone variable compaction (`0 .. vars - 1`) and
    shadowing elimination for `Own.Plain.checkOwnedAuto`.
+10. **`alphaRenameJpsFir`** — lexical `JoinId` alpha-renaming eliminating all duplicate sibling
+    and nested `JoinId`s (`definedJpsCode` pairwise distinct, strictly `< fd.joins`) while keeping
+    unbound `.jmp`s fail-closed and uncaptured.
 
 ## Soundness Guarantees
 Every pass and the full composed pipeline `starkFirOpt` satisfy **unconditional exact two-way
@@ -41,10 +53,15 @@ big-step equivalence** with **zero** well-formedness, `ValCanonical`, fuel, or `
 hypotheses, using strictly standard axioms `[propext, Classical.choice, Quot.sound]`:
 - `copyPropFir_evalCall_eq` / `copyPropFir_evalCall_backward`
 - `sinkTotalCtorFir_evalCall_eq` / `sinkTotalCtorFir_evalCall_backward`
+- `unshareArrEmptyFir_evalCall_eq` / `unshareArrEmptyFir_evalCall_backward`
+- `applyClonePlan_evalCall_eq` / `clonePolyFunsFir_evalCall_eq` / `clonePolyFunsFir_evalCall_backward`
 - `alphaRename_evalCall_eq` / `alphaRename_evalCall_backward`
+- `alphaRenameJpsFir_evalCall_eq` / `alphaRenameJpsFir_evalCall_backward`
 - `starkFirOpt_evalCall_eq` / `starkFirOpt_evalCall_backward` / `starkFirOpt_evalCall_forward`
 - `starkFirOpt_run_eq` / `starkFirOpt_run_backward`
 - `starkFirOpt_firRun_eq` / `starkFirOpt_firRun_backward`
+- Structural freshness: `alphaRenameJpsCode_definedJps_nodup` / `starkFirOpt_definedJps_nodup` /
+  `starkFirOpt_definedJps_lt_joins`
 -/
 
 set_option autoImplicit false
@@ -3139,7 +3156,3856 @@ private theorem alphaRename_fun?_params_length (F : Program) (f : FunId) :
 
 end AlphaRenameExact
 
-/-! ## 5. Composed STARK-Friendly FIR Optimization Pipeline (`starkFirOpt`) -/
+/-! ## 5. Certified Lexical `JoinId` Alpha-Renaming (`alphaRenameJpsFir`) -/
+
+mutual
+
+/-- Strict upper bound on all lexically unbound `JoinId`s referenced by `.jmp` in `c`.
+Returns `0` whenever every `.jmp` is bound by an enclosing `.jp`. -/
+def unboundJpBoundCode (bound : NatSet) : Code → Nat
+  | .bind _ _ k => unboundJpBoundCode bound k
+  | .jp j _ isRec b k =>
+    let boundB := if isRec then bound.insert j else bound
+    Nat.max (unboundJpBoundCode boundB b) (unboundJpBoundCode (bound.insert j) k)
+  | .jmp j _ => if bound.contains j then 0 else j + 1
+  | .case _ alts d => Nat.max (unboundJpBoundAlts bound alts) (unboundJpBoundOpt bound d)
+  | .ret _ | .tcall _ _ | .trap => 0
+
+def unboundJpBoundAlts (bound : NatSet) : List Alt → Nat
+  | [] => 0
+  | .mk _ b :: rest => Nat.max (unboundJpBoundCode bound b) (unboundJpBoundAlts bound rest)
+
+def unboundJpBoundOpt (bound : NatSet) : Option Code → Nat
+  | none => 0
+  | some c => unboundJpBoundCode bound c
+
+end
+
+mutual
+
+/-- Pre-order list of all `JoinId`s bound by `.jp` nodes in `c`. -/
+def definedJpsCode : Code → List JoinId
+  | .bind _ _ k => definedJpsCode k
+  | .jp j _ _ b k => j :: (definedJpsCode b ++ definedJpsCode k)
+  | .jmp _ _ | .ret _ | .tcall _ _ | .trap => []
+  | .case _ alts d => definedJpsAlts alts ++ definedJpsOpt d
+
+def definedJpsAlts : List Alt → List JoinId
+  | [] => []
+  | .mk _ b :: rest => definedJpsCode b ++ definedJpsAlts rest
+
+def definedJpsOpt : Option Code → List JoinId
+  | none => []
+  | some c => definedJpsCode c
+
+end
+
+mutual
+
+/-- Lexical `JoinId` alpha-renaming on `IxCC.Fir.Code`.
+Allocates a strictly fresh `JoinId` for every `.jp` node starting at `nextJp`, mapping bound
+`.jmp` targets via `jmap` and leaving unbound `.jmp` targets unchanged (fail-closed).
+Never modifies `Var`s, `Rhs`, `Arg`, or `params`. -/
+def alphaRenameJpsCode (jmap : NatMap JoinId) (nextJp : Nat) : Code → Code × Nat
+  | .bind x r k =>
+    let (k', next1) := alphaRenameJpsCode jmap nextJp k
+    (.bind x r k', next1)
+  | .jp j ps isRec b k =>
+    let j' := nextJp
+    let jmapB := if isRec then jmap.insert j j' else jmap
+    let (b', next1) := alphaRenameJpsCode jmapB (j' + 1) b
+    let (k', next2) := alphaRenameJpsCode (jmap.insert j j') next1 k
+    (.jp j' ps isRec b' k', next2)
+  | .jmp j args =>
+    let j' := match jmap.get? j with
+      | some target => target
+      | none => j
+    (.jmp j' args, nextJp)
+  | .case x alts d =>
+    let (alts', next1) := alphaRenameJpsAlts jmap nextJp alts
+    let (d', next2) := alphaRenameJpsOpt jmap next1 d
+    (.case x alts' d', next2)
+  | .ret a => (.ret a, nextJp)
+  | .tcall f args => (.tcall f args, nextJp)
+  | .trap => (.trap, nextJp)
+
+def alphaRenameJpsAlts (jmap : NatMap JoinId) (nextJp : Nat) : List Alt → List Alt × Nat
+  | [] => ([], nextJp)
+  | .mk key b :: rest =>
+    let (b', next1) := alphaRenameJpsCode jmap nextJp b
+    let (rest', next2) := alphaRenameJpsAlts jmap next1 rest
+    (.mk key b' :: rest', next2)
+
+def alphaRenameJpsOpt (jmap : NatMap JoinId) (nextJp : Nat) : Option Code → Option Code × Nat
+  | none => (none, nextJp)
+  | some c =>
+    let (c', next1) := alphaRenameJpsCode jmap nextJp c
+    (some c', next1)
+
+end
+
+/-- Alpha-rename every `.jp` in a single `Fir.Fun` to strictly fresh `JoinId`s starting at
+`unboundJpBoundCode .leaf fd.body` (`0` whenever all `.jmp`s are lexically bound), so unbound
+jumps can never be captured by newly allocated join IDs, and update `fd.joins` to `hi`. -/
+def alphaRenameJpsFun (fd : Fun) : Fun :=
+  let start := unboundJpBoundCode .leaf fd.body
+  let (body', hi) := alphaRenameJpsCode .leaf start fd.body
+  { fd with body := body', joins := hi }
+
+/-- Certified lexical `JoinId` alpha-renaming pass on `IxCC.Fir.Program`.
+Eliminates all duplicate sibling and nested `JoinId`s across every function while preserving
+`exports`, `size`, `ctors`, `known`, `params`, and all `Var` bindings. -/
+def alphaRenameJpsFir (F : Program) : Program :=
+  { F with funs := F.funs.map alphaRenameJpsFun }
+
+@[simp] theorem alphaRenameJpsFir_exports (F : Program) :
+    (alphaRenameJpsFir F).exports = F.exports := rfl
+@[simp] theorem alphaRenameJpsFir_size (F : Program) :
+    (alphaRenameJpsFir F).size = F.size := rfl
+@[simp] theorem alphaRenameJpsFir_ctors (F : Program) :
+    (alphaRenameJpsFir F).ctors = F.ctors := rfl
+@[simp] theorem alphaRenameJpsFir_known (F : Program) :
+    (alphaRenameJpsFir F).known = F.known := rfl
+
+theorem alphaRenameJpsFir_fun? (F : Program) (f : FunId) :
+    (alphaRenameJpsFir F).fun? f = (F.fun? f).map alphaRenameJpsFun :=
+  natMap_get?_map_sfo alphaRenameJpsFun F.funs f
+
+@[simp] theorem alphaRenameJpsFun_params (fd : Fun) :
+    (alphaRenameJpsFun fd).params = fd.params := rfl
+
+@[simp] theorem alphaRenameJpsFir_evalRhs (F : Program) (ρ : Env) (r : Rhs) :
+    evalRhs (alphaRenameJpsFir F) ρ r = evalRhs F ρ r := by
+  cases r <;> rfl
+
+/-! ### Structural Freshness & Exact Semantic Equivalence for `alphaRenameJpsFir` -/
+
+section AlphaRenameJpsExact
+
+theorem alphaRenameJpsCode_le :
+    ∀ (jmap : NatMap JoinId) (nextJp : Nat) (c : Code),
+      nextJp ≤ (alphaRenameJpsCode jmap nextJp c).2
+  | jmap, nextJp, .bind _ _ k => alphaRenameJpsCode_le jmap nextJp k
+  | jmap, nextJp, .jp j _ isRec b k =>
+    let jmapB := if isRec then jmap.insert j nextJp else jmap
+    let h1 := alphaRenameJpsCode_le jmapB (nextJp + 1) b
+    let h2 := alphaRenameJpsCode_le (jmap.insert j nextJp)
+      (alphaRenameJpsCode jmapB (nextJp + 1) b).2 k
+    Nat.le_trans (Nat.le_succ nextJp) (Nat.le_trans h1 h2)
+  | jmap, nextJp, .case _ alts d =>
+    Nat.le_trans (alphaRenameJpsAlts_le jmap nextJp alts)
+      (alphaRenameJpsOpt_le jmap (alphaRenameJpsAlts jmap nextJp alts).2 d)
+  | _, nextJp, .jmp _ _ | _, nextJp, .ret _ | _, nextJp, .tcall _ _ | _, nextJp, .trap =>
+    Nat.le_refl nextJp
+where
+  alphaRenameJpsAlts_le :
+      ∀ (jmap : NatMap JoinId) (nextJp : Nat) (alts : List Alt),
+        nextJp ≤ (alphaRenameJpsAlts jmap nextJp alts).2
+    | _, nextJp, [] => Nat.le_refl nextJp
+    | jmap, nextJp, .mk _ b :: rest =>
+      Nat.le_trans (alphaRenameJpsCode_le jmap nextJp b)
+        (alphaRenameJpsAlts_le jmap (alphaRenameJpsCode jmap nextJp b).2 rest)
+  alphaRenameJpsOpt_le :
+      ∀ (jmap : NatMap JoinId) (nextJp : Nat) (d : Option Code),
+        nextJp ≤ (alphaRenameJpsOpt jmap nextJp d).2
+    | _, nextJp, none => Nat.le_refl nextJp
+    | jmap, nextJp, some c => alphaRenameJpsCode_le jmap nextJp c
+
+private theorem list_range'_append_eq (s a b : Nat) (h1 : s ≤ a) (h2 : a ≤ b) :
+    List.range' s (a - s) ++ List.range' a (b - a) = List.range' s (b - s) := by
+  have h : ∀ n s a b, a - s = n → s ≤ a → a ≤ b →
+      List.range' s n ++ List.range' a (b - a) = List.range' s (b - s) := by
+    intro n; induction n with
+    | zero =>
+      intro s a b hn h1 h2
+      have hsa : s = a := by omega
+      subst hsa
+      simp [List.range']
+    | succ n ih =>
+      intro s a b hn h1 h2
+      have hbs : b - s = (b - (s + 1)) + 1 := by omega
+      rw [hbs]
+      simp only [List.range', List.cons_append]
+      congr 1
+      exact ih (s + 1) a b (by omega) (by omega) h2
+  exact h (a - s) s a b rfl h1 h2
+
+private theorem mem_list_range'_iff {s n j : Nat} :
+    j ∈ List.range' s n ↔ s ≤ j ∧ j < s + n := by
+  induction n generalizing s with
+  | zero => simp [List.range']
+  | succ n ih =>
+    simp only [List.range', List.mem_cons, ih]
+    omega
+
+private theorem nodup_list_range' (s n : Nat) : (List.range' s n).Nodup := by
+  induction n generalizing s with
+  | zero => exact List.nodup_nil
+  | succ n ih =>
+    simp only [List.range', List.nodup_cons]
+    refine ⟨fun hmem => ?_, ih (s + 1)⟩
+    have ⟨hge, _⟩ := mem_list_range'_iff.mp hmem
+    omega
+
+/-- `alphaRenameJpsCode jmap start c` binds the exact contiguous interval
+`List.range' start (next - start)` in pre-order. -/
+theorem definedJpsCode_alphaRenameJpsCode :
+    ∀ (jmap : NatMap JoinId) (start : Nat) (c : Code),
+      definedJpsCode (alphaRenameJpsCode jmap start c).1 =
+        List.range' start ((alphaRenameJpsCode jmap start c).2 - start)
+  | jmap, start, .bind _ _ k => definedJpsCode_alphaRenameJpsCode jmap start k
+  | jmap, start, .jp j _ isRec b k => by
+    simp only [alphaRenameJpsCode, definedJpsCode]
+    have h1 : start + 1 ≤
+        (alphaRenameJpsCode (if isRec then jmap.insert j start else jmap) (start + 1) b).2 :=
+      alphaRenameJpsCode_le _ (start + 1) b
+    have h2 : (alphaRenameJpsCode (if isRec then jmap.insert j start else jmap) (start + 1) b).2 ≤
+        (alphaRenameJpsCode (jmap.insert j start)
+          (alphaRenameJpsCode (if isRec then jmap.insert j start else jmap) (start + 1) b).2 k).2 :=
+      alphaRenameJpsCode_le _ _ k
+    rw [definedJpsCode_alphaRenameJpsCode (if isRec then jmap.insert j start else jmap) (start + 1) b,
+      definedJpsCode_alphaRenameJpsCode (jmap.insert j start) _ k,
+      list_range'_append_eq (start + 1) _ _ h1 h2]
+    have hsub :
+        (alphaRenameJpsCode (jmap.insert j start)
+          (alphaRenameJpsCode (if isRec then jmap.insert j start else jmap) (start + 1) b).2 k).2 - start =
+        ((alphaRenameJpsCode (jmap.insert j start)
+          (alphaRenameJpsCode (if isRec then jmap.insert j start else jmap) (start + 1) b).2 k).2 - (start + 1)) + 1 := by
+      omega
+    rw [hsub]
+    rfl
+  | jmap, start, .case _ alts d => by
+    simp only [alphaRenameJpsCode, definedJpsCode]
+    have h1 : start ≤ (alphaRenameJpsAlts jmap start alts).2 :=
+      alphaRenameJpsCode_le.alphaRenameJpsAlts_le jmap start alts
+    have h2 : (alphaRenameJpsAlts jmap start alts).2 ≤
+        (alphaRenameJpsOpt jmap (alphaRenameJpsAlts jmap start alts).2 d).2 :=
+      alphaRenameJpsCode_le.alphaRenameJpsOpt_le jmap _ d
+    rw [definedJpsAlts_alphaRenameJpsAlts jmap start alts,
+      definedJpsOpt_alphaRenameJpsOpt jmap _ d,
+      list_range'_append_eq start _ _ h1 h2]
+  | _, start, .jmp _ _ | _, start, .ret _ | _, start, .tcall _ _ | _, start, .trap => by
+    simp [alphaRenameJpsCode, definedJpsCode]
+where
+  definedJpsAlts_alphaRenameJpsAlts :
+      ∀ (jmap : NatMap JoinId) (start : Nat) (alts : List Alt),
+        definedJpsAlts (alphaRenameJpsAlts jmap start alts).1 =
+          List.range' start ((alphaRenameJpsAlts jmap start alts).2 - start)
+    | _, start, [] => by simp [alphaRenameJpsAlts, definedJpsAlts]
+    | jmap, start, .mk _ b :: rest => by
+      simp only [alphaRenameJpsAlts, definedJpsAlts]
+      have h1 : start ≤ (alphaRenameJpsCode jmap start b).2 :=
+        alphaRenameJpsCode_le jmap start b
+      have h2 : (alphaRenameJpsCode jmap start b).2 ≤
+          (alphaRenameJpsAlts jmap (alphaRenameJpsCode jmap start b).2 rest).2 :=
+        alphaRenameJpsCode_le.alphaRenameJpsAlts_le jmap _ rest
+      rw [definedJpsCode_alphaRenameJpsCode jmap start b,
+        definedJpsAlts_alphaRenameJpsAlts jmap _ rest,
+        list_range'_append_eq start _ _ h1 h2]
+  definedJpsOpt_alphaRenameJpsOpt :
+      ∀ (jmap : NatMap JoinId) (start : Nat) (d : Option Code),
+        definedJpsOpt (alphaRenameJpsOpt jmap start d).1 =
+          List.range' start ((alphaRenameJpsOpt jmap start d).2 - start)
+    | _, start, none => by simp [alphaRenameJpsOpt, definedJpsOpt]
+    | jmap, start, some c => definedJpsCode_alphaRenameJpsCode jmap start c
+
+/-- Every `.jp` produced by `alphaRenameJpsCode jmap start c` receives a pairwise distinct
+`JoinId`. -/
+theorem alphaRenameJpsCode_definedJps_nodup (jmap : NatMap JoinId) (start : Nat) (c : Code) :
+    (definedJpsCode (alphaRenameJpsCode jmap start c).1).Nodup := by
+  rw [definedJpsCode_alphaRenameJpsCode]
+  exact nodup_list_range' start _
+
+/-- Every `.jp` produced by `alphaRenameJpsCode jmap start c` lies in `[start, next)`. -/
+theorem alphaRenameJpsCode_definedJps_bounds (jmap : NatMap JoinId) (start : Nat) (c : Code)
+    {j : JoinId} (hj : j ∈ definedJpsCode (alphaRenameJpsCode jmap start c).1) :
+    start ≤ j ∧ j < (alphaRenameJpsCode jmap start c).2 := by
+  rw [definedJpsCode_alphaRenameJpsCode, mem_list_range'_iff] at hj
+  have hle := alphaRenameJpsCode_le jmap start c
+  exact ⟨hj.1, Nat.lt_of_lt_of_le hj.2 (by omega)⟩
+
+/-- Every `.jp` in `alphaRenameJpsFun fd` receives a pairwise distinct `JoinId`. -/
+theorem alphaRenameJpsFun_definedJps_nodup (fd : Fun) :
+    (definedJpsCode (alphaRenameJpsFun fd).body).Nodup :=
+  alphaRenameJpsCode_definedJps_nodup .leaf (unboundJpBoundCode .leaf fd.body) fd.body
+
+/-- Every `.jp` in `alphaRenameJpsFun fd` is strictly `< (alphaRenameJpsFun fd).joins`. -/
+theorem alphaRenameJpsFun_definedJps_lt_joins (fd : Fun)
+    {j : JoinId} (hj : j ∈ definedJpsCode (alphaRenameJpsFun fd).body) :
+    j < (alphaRenameJpsFun fd).joins :=
+  (alphaRenameJpsCode_definedJps_bounds .leaf (unboundJpBoundCode .leaf fd.body) fd.body hj).2
+
+/-- Lexical join-stack correspondence between original stack `J₁` and alpha-renamed stack `J₂`
+at fresh counter `next`, lexical bound set `bound`, and mapping `jmap`, with all unbound jumps
+strictly below `start` and all allocated target join IDs in `[start, next)`. -/
+private inductive JStackJpRel (start : Nat) :
+    List JEntry → List JEntry → Nat → NatSet → NatMap JoinId → Prop where
+  | nil {next : Nat} :
+      start ≤ next →
+      JStackJpRel start [] [] next .leaf .leaf
+  | cons {e₁ e₂ : JEntry} {r₁ r₂ : List JEntry} {nextJ next : Nat}
+      {boundJ : NatSet} {jmapJ : NatMap JoinId} :
+      JStackJpRel start r₁ r₂ nextJ boundJ jmapJ →
+      start ≤ nextJ →
+      e₂.id = nextJ →
+      nextJ < next →
+      e₁.charged = e₂.charged →
+      e₁.env = e₂.env →
+      e₁.params = e₂.params →
+      e₁.isRec = e₂.isRec →
+      unboundJpBoundCode (if e₁.isRec then boundJ.insert e₁.id else boundJ) e₁.body ≤ start →
+      e₂.body = (alphaRenameJpsCode
+        (if e₁.isRec then jmapJ.insert e₁.id nextJ else jmapJ) (nextJ + 1) e₁.body).1 →
+      JStackJpRel start (e₁ :: r₁) (e₂ :: r₂) next (boundJ.insert e₁.id) (jmapJ.insert e₁.id nextJ)
+
+private theorem JStackJpRel.start_le {start : Nat} {J₁ J₂ : List JEntry} {next : Nat}
+    {bound : NatSet} {jmap : NatMap JoinId}
+    (h : JStackJpRel start J₁ J₂ next bound jmap) :
+    start ≤ next := by
+  cases h with
+  | nil hst => exact hst
+  | cons _ hst _ hlt _ _ _ _ _ _ => exact Nat.le_of_lt (Nat.lt_of_le_of_lt hst hlt)
+
+private theorem JStackJpRel.mono {start : Nat} {J₁ J₂ : List JEntry} {next next' : Nat}
+    {bound : NatSet} {jmap : NatMap JoinId}
+    (hle : next ≤ next') (h : JStackJpRel start J₁ J₂ next bound jmap) :
+    JStackJpRel start J₁ J₂ next' bound jmap := by
+  cases h with
+  | nil hst => exact .nil (Nat.le_trans hst hle)
+  | cons htail hst hid hlt hch henv hps hrec hubB hbody =>
+    exact .cons htail hst hid (Nat.lt_of_lt_of_le hlt hle) hch henv hps hrec hubB hbody
+
+private theorem JStackJpRel.jmap_lt {start : Nat} :
+    ∀ {J₁ J₂ : List JEntry} {next : Nat} {bound : NatSet} {jmap : NatMap JoinId},
+      JStackJpRel start J₁ J₂ next bound jmap →
+      ∀ {j j' : JoinId}, jmap.get? j = some j' → j' < next
+  | _, _, _, _, _, .nil _, _, _, hget => by simp [NatMap.get?] at hget
+  | _, _, _, _, _, .cons (e₁ := e₁) htail _ _ hlt _ _ _ _ _ _, j, j', hget => by
+    by_cases hje : j = e₁.id
+    · subst hje
+      rw [NatMap.get?_insert_self] at hget
+      cases hget
+      exact hlt
+    · rw [NatMap.get?_insert_ne _ _ hje] at hget
+      exact Nat.lt_trans (htail.jmap_lt hget) hlt
+
+private theorem JStackJpRel.bound_false_of_get?_none {start : Nat} :
+    ∀ {J₁ J₂ : List JEntry} {next : Nat} {bound : NatSet} {jmap : NatMap JoinId},
+      JStackJpRel start J₁ J₂ next bound jmap →
+      ∀ {j : JoinId}, jmap.get? j = none → bound.contains j = false
+  | _, _, _, _, _, .nil _, _, _ => rfl
+  | _, _, _, _, _, .cons (e₁ := e₁) htail _ _ _ _ _ _ _ _ _, j, hget => by
+    by_cases hje : j = e₁.id
+    · subst hje
+      rw [NatMap.get?_insert_self] at hget
+      cases hget
+    · rw [NatMap.get?_insert_ne _ _ hje] at hget
+      rw [natSet_contains_insert_sfo, beq_false_of_ne hje, Bool.false_or]
+      exact htail.bound_false_of_get?_none hget
+
+private theorem JStackJpRel.lookupJ_none_left {start : Nat} :
+    ∀ {J₁ J₂ : List JEntry} {next : Nat} {bound : NatSet} {jmap : NatMap JoinId},
+      JStackJpRel start J₁ J₂ next bound jmap →
+      ∀ {j : JoinId}, jmap.get? j = none → lookupJ j J₁ = none
+  | _, _, _, _, _, .nil _, _, _ => rfl
+  | _, _, _, _, _, .cons (e₁ := e₁) htail _ _ _ _ _ _ _ _ _, j, hget => by
+    by_cases hje : j = e₁.id
+    · subst hje
+      rw [NatMap.get?_insert_self] at hget
+      cases hget
+    · rw [NatMap.get?_insert_ne _ _ hje] at hget
+      have hne : e₁.id ≠ j := Ne.symm hje
+      simp only [lookupJ, hne, ↓reduceIte]
+      exact htail.lookupJ_none_left hget
+
+private theorem JStackJpRel.lookupJ_none_right {start : Nat} :
+    ∀ {J₁ J₂ : List JEntry} {next : Nat} {bound : NatSet} {jmap : NatMap JoinId},
+      JStackJpRel start J₁ J₂ next bound jmap →
+      ∀ {j : JoinId}, j < start → lookupJ j J₂ = none
+  | _, _, _, _, _, .nil _, _, _ => rfl
+  | _, _, _, _, _, .cons (e₂ := e₂) htail hst hid _ _ _ _ _ _ _, j, hjlt => by
+    have hne : e₂.id ≠ j := by rw [hid]; exact Nat.ne_of_gt (Nat.lt_of_lt_of_le hjlt hst)
+    simp only [lookupJ, hne, ↓reduceIte]
+    exact htail.lookupJ_none_right hjlt
+
+private theorem JStackJpRel.lookupJ_some {start : Nat} :
+    ∀ {J₁ J₂ : List JEntry} {next : Nat} {bound : NatSet} {jmap : NatMap JoinId},
+      JStackJpRel start J₁ J₂ next bound jmap →
+      ∀ {j j' : JoinId}, jmap.get? j = some j' →
+      ∃ e₁ r₁ e₂ r₂ nextB boundB jmapB,
+        lookupJ j J₁ = some (e₁, r₁) ∧
+        lookupJ j' J₂ = some (e₂, r₂) ∧
+        e₁.charged = e₂.charged ∧
+        e₁.env = e₂.env ∧
+        e₁.params = e₂.params ∧
+        unboundJpBoundCode boundB e₁.body ≤ start ∧
+        e₂.body = (alphaRenameJpsCode jmapB nextB e₁.body).1 ∧
+        JStackJpRel start (e₁.after r₁) (e₂.after r₂) nextB boundB jmapB
+  | _, _, _, _, _, .nil _, _, _, hget => by simp [NatMap.get?] at hget
+  | _, _, _, _, _, .cons (e₁ := e₁) (e₂ := e₂) (r₁ := r₁) (r₂ := r₂) (nextJ := nextJ)
+      (boundJ := boundJ) (jmapJ := jmapJ)
+      htail hst hid _ hch henv hps hrec hubB hbody, j, j', hget => by
+    by_cases hje : j = e₁.id
+    · subst hje
+      rw [NatMap.get?_insert_self] at hget
+      cases hget
+      refine ⟨e₁, r₁, e₂, r₂, nextJ + 1,
+        (if e₁.isRec then boundJ.insert e₁.id else boundJ),
+        (if e₁.isRec then jmapJ.insert e₁.id nextJ else jmapJ),
+        by simp [lookupJ], by simp [lookupJ, hid], hch, henv, hps, hubB, hbody, ?_⟩
+      cases hrec1 : e₁.isRec with
+      | false =>
+        have hrec2 : e₂.isRec = false := hrec.symm.trans hrec1
+        simp only [JEntry.after, hrec1, hrec2, Bool.false_eq_true, ↓reduceIte]
+        exact htail.mono (Nat.le_succ nextJ)
+      | true =>
+        have hrec2 : e₂.isRec = true := hrec.symm.trans hrec1
+        simp only [JEntry.after, hrec1, hrec2, ↓reduceIte]
+        exact .cons htail hst hid (Nat.lt_succ_self nextJ) rfl henv hps
+          rfl (by simpa [hrec1] using hubB) (by simpa [hrec1] using hbody)
+    · rw [NatMap.get?_insert_ne _ _ hje] at hget
+      have hjlt : j' < nextJ := htail.jmap_lt hget
+      have hne1 : e₁.id ≠ j := Ne.symm hje
+      have hne2 : e₂.id ≠ j' := by rw [hid]; exact Nat.ne_of_gt hjlt
+      obtain ⟨e₁', r₁', e₂', r₂', nextB, boundB, jmapB, hl1, hl2, hch', henv', hps',
+        hubB', hbody', hJafter⟩ := htail.lookupJ_some hget
+      exact ⟨e₁', r₁', e₂', r₂', nextB, boundB, jmapB,
+        by simp only [lookupJ, hne1, ↓reduceIte]; exact hl1,
+        by simp only [lookupJ, hne2, ↓reduceIte]; exact hl2,
+        hch', henv', hps', hubB', hbody', hJafter⟩
+
+private theorem eval_alphaRenameJps_eq_step (P : Program) (k : Nat)
+    (hCall : ∀ g vs, evalCall (alphaRenameJpsFir P) k g vs = evalCall P k g vs)
+    (hSmall : ∀ k0, k = k0 + 1 →
+      ∀ (start next : Nat) (bound : NatSet) (jmap : NatMap JoinId)
+        (ρ : Env) (J₁ J₂ : List JEntry) (c : Code),
+      unboundJpBoundCode bound c ≤ start →
+      JStackJpRel start J₁ J₂ next bound jmap →
+      eval (alphaRenameJpsFir P) k0 ρ J₂ (alphaRenameJpsCode jmap next c).1 =
+        eval P k0 ρ J₁ c) :
+    ∀ (m : Nat) (start next : Nat) (bound : NatSet) (jmap : NatMap JoinId)
+      (c : Code) (ρ : Env) (J₁ J₂ : List JEntry),
+      c.size + jweight J₁ ≤ m →
+      unboundJpBoundCode bound c ≤ start →
+      JStackJpRel start J₁ J₂ next bound jmap →
+      eval (alphaRenameJpsFir P) k ρ J₂ (alphaRenameJpsCode jmap next c).1 =
+        eval P k ρ J₁ c := by
+  intro m; induction m with
+  | zero => intro _ _ _ _ c _ J₁ _ hm; cases c <;> simp [Code.size] at hm
+  | succ m ih =>
+    intro start next bound jmap c ρ J₁ J₂ hm hub hJ
+    cases c with
+    | bind x r body =>
+      have hnonCall : (∀ f bs, r ≠ .call f bs) →
+          eval (alphaRenameJpsFir P) k ρ J₂ (alphaRenameJpsCode jmap next (.bind x r body)).1 =
+            eval P k ρ J₁ (.bind x r body) := by
+        intro hne
+        simp only [alphaRenameJpsCode]
+        rw [eval_bindRhs (alphaRenameJpsFir P) k ρ J₂ x r _ hne,
+          eval_bindRhs P k ρ J₁ x r body hne, alphaRenameJpsFir_evalRhs]
+        cases evalRhs P ρ r with
+        | ok v =>
+          simp only [Result.bind_ok]
+          exact ih start next bound jmap body (ρ.insert x v) J₁ J₂
+            (by simp [Code.size] at hm; omega) hub hJ
+        | timeout | resource _ | trap | stuck => rfl
+      cases r with
+      | call g as =>
+        simp only [alphaRenameJpsCode]
+        rw [eval_bindCall, eval_bindCall]
+        cases evalArgs ρ as with
+        | none => rfl
+        | some vs =>
+          simp only [Result.ofOption, Result.bind_ok, hCall]
+          cases evalCall P k g vs with
+          | ok v =>
+            simp only [Result.bind_ok]
+            exact ih start next bound jmap body (ρ.insert x v) J₁ J₂
+              (by simp [Code.size] at hm; omega) hub hJ
+          | timeout | resource _ | trap | stuck => rfl
+      | arg _ => exact hnonCall (by intro _ _ h; cases h)
+      | ctor _ _ => exact hnonCall (by intro _ _ h; cases h)
+      | proj _ _ _ => exact hnonCall (by intro _ _ h; cases h)
+      | prim _ _ => exact hnonCall (by intro _ _ h; cases h)
+    | jp j ps isRec b body =>
+      simp only [unboundJpBoundCode, Nat.max_le] at hub
+      simp only [alphaRenameJpsCode]
+      rw [eval_jp, eval_jp]
+      have hst : start ≤ next := hJ.start_le
+      have hlt : next < (alphaRenameJpsCode
+          (if isRec then jmap.insert j next else jmap) (next + 1) b).2 :=
+        Nat.lt_of_lt_of_le (Nat.lt_succ_self next) (alphaRenameJpsCode_le _ (next + 1) b)
+      have hJ' : JStackJpRel start
+          ({ id := j, charged := false, env := ρ, params := ps, body := b, isRec := isRec } :: J₁)
+          ({ id := next, charged := false, env := ρ, params := ps,
+             body := (alphaRenameJpsCode
+               (if isRec then jmap.insert j next else jmap) (next + 1) b).1,
+             isRec := isRec } :: J₂)
+          (alphaRenameJpsCode (if isRec then jmap.insert j next else jmap) (next + 1) b).2
+          (bound.insert j) (jmap.insert j next) :=
+        .cons hJ hst rfl hlt rfl rfl rfl rfl hub.1 rfl
+      exact ih start _ (bound.insert j) (jmap.insert j next) body ρ _ _
+        (by simp [Code.size, jweight, JEntry.weight] at hm ⊢; omega) hub.2 hJ'
+    | jmp j as =>
+      simp only [alphaRenameJpsCode]
+      cases hget : jmap.get? j with
+      | none =>
+        rw [eval_jmp, eval_jmp]
+        have hbF : bound.contains j = false := hJ.bound_false_of_get?_none hget
+        have hjlt : j < start := by
+          simp only [unboundJpBoundCode, hbF, Bool.false_eq_true, ↓reduceIte] at hub
+          exact hub
+        rw [hJ.lookupJ_none_left hget, hJ.lookupJ_none_right hjlt]
+        rfl
+      | some j' =>
+        rw [eval_jmp, eval_jmp]
+        obtain ⟨e₁, r₁, e₂, r₂, nextB, boundB, jmapB, hl1, hl2, hch, henv, hps, hubB,
+          hbody, hJafter⟩ := hJ.lookupJ_some hget
+        rw [hl1, hl2]
+        cases evalArgs ρ as with
+        | none => rfl
+        | some vs =>
+          simp only [Result.ofOption, Result.bind_ok, jumpTo, ← hps, ← henv, ← hch]
+          by_cases hlen : vs.length = e₁.params.length
+          · simp only [hlen, ↓reduceIte]
+            cases hc : e₁.charged with
+            | true =>
+              simp only [ite_true]
+              cases k with
+              | zero => rfl
+              | succ k0 =>
+                simp only [IxCC.Sem.later]
+                rw [hbody]
+                exact hSmall k0 rfl start nextB boundB jmapB
+                  (bindAll e₁.env e₁.params vs) (e₁.after r₁) (e₂.after r₂) e₁.body hubB hJafter
+            | false =>
+              simp only [Bool.false_eq_true, ite_false]
+              have hw := lookupJ_weight j hl1
+              have hwa : jweight (e₁.after r₁) = jweight r₁ := e₁.jweight_after r₁
+              rw [hbody]
+              exact ih start nextB boundB jmapB e₁.body
+                (bindAll e₁.env e₁.params vs) (e₁.after r₁) (e₂.after r₂)
+                (by simp [Code.size, JEntry.weight, hc] at hm hw ⊢; omega) hubB hJafter
+          · simp [hlen]
+    | case s alts d =>
+      simp only [unboundJpBoundCode, Nat.max_le] at hub
+      simp only [alphaRenameJpsCode]
+      rw [eval_case, eval_case]
+      cases ρ.get? s with
+      | none => rfl
+      | some v =>
+        simp only [Result.ofOption, Result.bind_ok]
+        change (match v.asCtor P.known with | some (key, _) => _ | none => (.stuck : Result Val)) = _
+        cases v.asCtor P.known with
+        | none => rfl
+        | some kv =>
+          obtain ⟨key, _⟩ := kv
+          have hAlts : ∀ (as' : List Alt) (n' : Nat),
+              next ≤ n' →
+              unboundJpBoundAlts bound as' ≤ start →
+              Code.altsSize as' + Code.optSize d + jweight J₁ ≤ m →
+              evalAlts (alphaRenameJpsFir P) k ρ J₂ key
+                (alphaRenameJpsAlts jmap n' as').1
+                (alphaRenameJpsOpt jmap (alphaRenameJpsAlts jmap n' as').2 d).1 =
+                evalAlts P k ρ J₁ key as' d := by
+            intro as'; induction as' with
+            | nil =>
+              intro n' hn' _ hsz
+              cases d with
+              | none => simp only [alphaRenameJpsAlts, alphaRenameJpsOpt]; rw [evalAlts_nil, evalAlts_nil]
+              | some dc =>
+                simp only [alphaRenameJpsAlts, alphaRenameJpsOpt]; rw [evalAlts_nil, evalAlts_nil]
+                exact ih start n' bound jmap dc ρ J₁ J₂
+                  (by simp [Code.optSize] at hsz; omega) hub.2 (hJ.mono hn')
+            | cons alt rest ihA =>
+              cases alt with
+              | mk ak ab =>
+                intro n' hn' hubA hsz
+                simp only [unboundJpBoundAlts, Nat.max_le] at hubA
+                simp only [alphaRenameJpsAlts]
+                rw [evalAlts_cons, evalAlts_cons]
+                by_cases hkeq : ak = key
+                · simp only [hkeq, ↓reduceIte]
+                  exact ih start n' bound jmap ab ρ J₁ J₂
+                    (by simp [Code.altsSize] at hsz; omega) hubA.1 (hJ.mono hn')
+                · simp only [hkeq, ↓reduceIte]
+                  exact ihA (alphaRenameJpsCode jmap n' ab).2
+                    (Nat.le_trans hn' (alphaRenameJpsCode_le jmap n' ab))
+                    hubA.2 (by simp [Code.altsSize] at hsz; omega)
+          exact hAlts alts next (Nat.le_refl _) hub.1 (by simp [Code.size] at hm; omega)
+    | ret a => simp only [alphaRenameJpsCode]; rw [eval_ret, eval_ret]
+    | tcall g as =>
+      simp only [alphaRenameJpsCode]
+      rw [eval_tcall, eval_tcall]
+      cases evalArgs ρ as with
+      | none => rfl
+      | some vs => simp only [Result.ofOption, Result.bind_ok, hCall]
+    | trap => simp only [alphaRenameJpsCode]; rw [eval_trap, eval_trap]
+
+private theorem alphaRenameJps_joint_eq (P : Program) :
+    ∀ (k : Nat),
+      (∀ g vs, evalCall (alphaRenameJpsFir P) k g vs = evalCall P k g vs) ∧
+      (∀ (start next : Nat) (bound : NatSet) (jmap : NatMap JoinId)
+        (ρ : Env) (J₁ J₂ : List JEntry) (c : Code),
+        unboundJpBoundCode bound c ≤ start →
+        JStackJpRel start J₁ J₂ next bound jmap →
+        eval (alphaRenameJpsFir P) k ρ J₂ (alphaRenameJpsCode jmap next c).1 =
+          eval P k ρ J₁ c) := by
+  intro k; induction k with
+  | zero =>
+    have hCall : ∀ g vs, evalCall (alphaRenameJpsFir P) 0 g vs = evalCall P 0 g vs := by
+      intro g vs
+      rw [evalCall_eq, evalCall_eq, alphaRenameJpsFir_fun?]
+      cases P.fun? g with
+      | none => rfl
+      | some fd =>
+        simp only [Option.map_some, Result.ofOption, Result.bind_ok, callFun,
+          alphaRenameJpsFun_params]
+        by_cases hlen : vs.length = fd.params.length <;> simp [hlen]
+    exact ⟨hCall,
+      fun start next bound jmap ρ J₁ J₂ c hub hJ =>
+        eval_alphaRenameJps_eq_step P 0 hCall (fun _ h => nomatch h)
+          (c.size + jweight J₁) start next bound jmap c ρ J₁ J₂ (Nat.le_refl _) hub hJ⟩
+  | succ k ih =>
+    obtain ⟨_, ihEval⟩ := ih
+    have hCall : ∀ g vs, evalCall (alphaRenameJpsFir P) (k + 1) g vs = evalCall P (k + 1) g vs := by
+      intro g vs
+      rw [evalCall_eq, evalCall_eq, alphaRenameJpsFir_fun?]
+      cases P.fun? g with
+      | none => rfl
+      | some fd =>
+        simp only [Option.map_some, Result.ofOption, Result.bind_ok, callFun,
+          alphaRenameJpsFun_params]
+        by_cases hlen : vs.length = fd.params.length
+        · simp only [hlen, ↓reduceIte, IxCC.Sem.later]
+          unfold alphaRenameJpsFun
+          exact ihEval (unboundJpBoundCode .leaf fd.body) (unboundJpBoundCode .leaf fd.body)
+            .leaf .leaf (bindAll .leaf (fd.params.map (·.1)) vs) [] [] fd.body
+            (Nat.le_refl _) (.nil (Nat.le_refl _))
+        · simp [hlen]
+    exact ⟨hCall,
+      fun start next bound jmap ρ J₁ J₂ c hub hJ =>
+        eval_alphaRenameJps_eq_step P (k + 1) hCall (fun k0 hk => by cases hk; exact ihEval)
+          (c.size + jweight J₁) start next bound jmap c ρ J₁ J₂ (Nat.le_refl _) hub hJ⟩
+
+/-- **Exact Semantic Equivalence of `alphaRenameJpsFir`**:
+unconditional two-way `Fir.evalCall` equality for all `F`, `k`, `f`, `vs`. -/
+theorem alphaRenameJpsFir_evalCall_eq (F : Program) (k : Nat) (f : FunId) (vs : List Val) :
+    evalCall (alphaRenameJpsFir F) k f vs = evalCall F k f vs :=
+  (alphaRenameJps_joint_eq F k).1 f vs
+
+/-- **Backward Soundness of `alphaRenameJpsFir`** (unconditional, same clock `k`). -/
+theorem alphaRenameJpsFir_evalCall_backward {F : Program} {k : Nat} {f : FunId}
+    {vs : List Val} {v : Val}
+    (h : evalCall (alphaRenameJpsFir F) k f vs = .ok v) :
+    evalCall F k f vs = .ok v := by
+  rwa [alphaRenameJpsFir_evalCall_eq] at h
+
+end AlphaRenameJpsExact
+
+/-! ## 5b. Certified `Array.empty` Unsharing (`unshareArrEmptyFir`) -/
+
+/-- Strict upper bound on every `Var` occurring in an `Arg`. -/
+def allVarsBoundArg : Arg → Nat
+  | .var x => x + 1
+  | .lit _ | .erased => 0
+
+/-- Strict upper bound on every `Var` occurring in a list of `Arg`s. -/
+def allVarsBoundArgs : List Arg → Nat
+  | [] => 0
+  | a :: rest => Nat.max (allVarsBoundArg a) (allVarsBoundArgs rest)
+
+/-- Strict upper bound on every `Var` occurring in an `Rhs`. -/
+def allVarsBoundRhs : Rhs → Nat
+  | .arg a => allVarsBoundArg a
+  | .ctor _ as => allVarsBoundArgs as
+  | .proj x _ _ => x + 1
+  | .prim _ as => allVarsBoundArgs as
+  | .call _ as => allVarsBoundArgs as
+
+/-- Strict upper bound on every `Var` in a list of variables. -/
+def allVarsBoundVars : List Var → Nat
+  | [] => 0
+  | x :: rest => Nat.max (x + 1) (allVarsBoundVars rest)
+
+mutual
+
+/-- Strict upper bound on every `Var` appearing anywhere in `c` (bound, free, params,
+case scrutinees, proj scrutinees, args). Guarantees freshly allocated vars `≥ start`
+never collide with or shadow any variable in `c`. -/
+def allVarsBoundCode : Code → Nat
+  | .bind x r k => Nat.max (Nat.max (x + 1) (allVarsBoundRhs r)) (allVarsBoundCode k)
+  | .jp _ ps _ b k => Nat.max (Nat.max (allVarsBoundVars ps) (allVarsBoundCode b)) (allVarsBoundCode k)
+  | .jmp _ as => allVarsBoundArgs as
+  | .case x alts d => Nat.max (x + 1) (Nat.max (allVarsBoundAlts alts) (allVarsBoundOpt d))
+  | .ret a => allVarsBoundArg a
+  | .tcall _ as => allVarsBoundArgs as
+  | .trap => 0
+
+def allVarsBoundAlts : List Alt → Nat
+  | [] => 0
+  | .mk _ b :: rest => Nat.max (allVarsBoundCode b) (allVarsBoundAlts rest)
+
+def allVarsBoundOpt : Option Code → Nat
+  | none => 0
+  | some c => allVarsBoundCode c
+
+end
+
+/-- Count free occurrences of `v` in an `Arg`. -/
+def countVarUsesArg (v : Var) : Arg → Nat
+  | .var x => if x == v then 1 else 0
+  | .lit _ | .erased => 0
+
+/-- Count free occurrences of `v` in a list of `Arg`s. -/
+def countVarUsesArgs (v : Var) : List Arg → Nat
+  | [] => 0
+  | a :: rest => countVarUsesArg v a + countVarUsesArgs v rest
+
+/-- Count free occurrences of `v` in an `Rhs`. -/
+def countVarUsesRhs (v : Var) : Rhs → Nat
+  | .arg a => countVarUsesArg v a
+  | .ctor _ as => countVarUsesArgs v as
+  | .proj x _ _ => if x == v then 1 else 0
+  | .prim _ as => countVarUsesArgs v as
+  | .call _ as => countVarUsesArgs v as
+
+mutual
+
+/-- Count lexical free occurrences of `v` in `c` (purely heuristic for deciding whether to
+unshare a shared `arrEmpty` binding). -/
+def countVarUsesCode (v : Var) : Code → Nat
+  | .bind x r k =>
+    countVarUsesRhs v r + (if x == v then 0 else countVarUsesCode v k)
+  | .jp _ ps _ b k =>
+    (if ps.contains v then 0 else countVarUsesCode v b) + countVarUsesCode v k
+  | .jmp _ as => countVarUsesArgs v as
+  | .case x alts d =>
+    (if x == v then 1 else 0) + countVarUsesAlts v alts + countVarUsesOpt v d
+  | .ret a => countVarUsesArg v a
+  | .tcall _ as => countVarUsesArgs v as
+  | .trap => 0
+
+def countVarUsesAlts (v : Var) : List Alt → Nat
+  | [] => 0
+  | .mk _ b :: rest => countVarUsesCode v b + countVarUsesAlts v rest
+
+def countVarUsesOpt (v : Var) : Option Code → Nat
+  | none => 0
+  | some c => countVarUsesCode v c
+
+end
+
+/-- Materialize fresh `.prim (.arr .empty) [.lit (.nat cap)]` bindings for every argument
+in `as` whose variable is mapped in `emptyMap`. -/
+def unshareArgs (emptyMap : NatMap Nat) (nextV : Nat) :
+    List Arg → List (Var × Nat) × List Arg × Nat
+  | [] => ([], [], nextV)
+  | a :: rest =>
+    match a with
+    | .var x =>
+      match emptyMap.get? x with
+      | some cap =>
+        let (pre, rest', n2) := unshareArgs emptyMap (nextV + 1) rest
+        ((nextV, cap) :: pre, .var nextV :: rest', n2)
+      | none =>
+        let (pre, rest', n2) := unshareArgs emptyMap nextV rest
+        (pre, a :: rest', n2)
+    | _ =>
+      let (pre, rest', n2) := unshareArgs emptyMap nextV rest
+      (pre, a :: rest', n2)
+
+/-- Materialize a single argument if mapped in `emptyMap`. -/
+def unshareArg (emptyMap : NatMap Nat) (nextV : Nat) (a : Arg) :
+    List (Var × Nat) × Arg × Nat :=
+  match a with
+  | .var x =>
+    match emptyMap.get? x with
+    | some cap => ([(nextV, cap)], .var nextV, nextV + 1)
+    | none => ([], a, nextV)
+  | _ => ([], a, nextV)
+
+/-- Prepend a list of fresh `arrEmpty` literal bindings before `k`. -/
+def wrapArrEmptyBinds : List (Var × Nat) → Code → Code
+  | [], k => k
+  | (v, cap) :: rest, k =>
+    .bind v (.prim (.arr .empty) [.lit (.nat cap)]) (wrapArrEmptyBinds rest k)
+
+mutual
+
+/-- Certified `Array.empty` unsharing pass on `IxCC.Fir.Code`:
+Whenever `x := arrEmpty cap` is shared across `≥ 2` uses (or dead with literal `cap`),
+materialize a fresh `arrEmpty` binding at each use site so polymorphic array builders
+(`cfMkFill*Loop`, `ExprCache`, `InternCache`, `SubstMemo`, `KeyTable`, etc.) each receive
+an independent empty-array variable. -/
+def unshareArrEmptyCode (emptyMap : NatMap Nat) (nextV : Nat) : Code → Code × Nat
+  | .bind x r k =>
+    match r with
+    | .prim (.arr .empty) [.lit (.nat cap)] =>
+      if countVarUsesCode x k == 1 then
+        let (k', n1) := unshareArrEmptyCode (emptyMap.erase x) nextV k
+        (.bind x (.prim (.arr .empty) [.lit (.nat cap)]) k', n1)
+      else
+        unshareArrEmptyCode (emptyMap.insert x cap) nextV k
+    | .prim (.arr .empty) [capArg] =>
+      let (pre, capArg', n1) := unshareArg emptyMap nextV capArg
+      let emK := if countVarUsesCode x k ≥ 2 then emptyMap.insert x 0 else emptyMap.erase x
+      let (k', n2) := unshareArrEmptyCode emK n1 k
+      (wrapArrEmptyBinds pre (.bind x (.prim (.arr .empty) [capArg']) k'), n2)
+    | .arg a =>
+      let (pre, a', n1) := unshareArg emptyMap nextV a
+      let (k', n2) := unshareArrEmptyCode (emptyMap.erase x) n1 k
+      (wrapArrEmptyBinds pre (.bind x (.arg a') k'), n2)
+    | .ctor ci as =>
+      let (pre, as', n1) := unshareArgs emptyMap nextV as
+      let (k', n2) := unshareArrEmptyCode (emptyMap.erase x) n1 k
+      (wrapArrEmptyBinds pre (.bind x (.ctor ci as') k'), n2)
+    | .proj y ck idx =>
+      match emptyMap.get? y with
+      | some cap =>
+        let (k', n1) := unshareArrEmptyCode (emptyMap.erase x) (nextV + 1) k
+        (.bind nextV (.prim (.arr .empty) [.lit (.nat cap)]) (.bind x (.proj nextV ck idx) k'), n1)
+      | none =>
+        let (k', n1) := unshareArrEmptyCode (emptyMap.erase x) nextV k
+        (.bind x (.proj y ck idx) k', n1)
+    | .prim op as =>
+      let (pre, as', n1) := unshareArgs emptyMap nextV as
+      let (k', n2) := unshareArrEmptyCode (emptyMap.erase x) n1 k
+      (wrapArrEmptyBinds pre (.bind x (.prim op as') k'), n2)
+    | .call g as =>
+      let (pre, as', n1) := unshareArgs emptyMap nextV as
+      let (k', n2) := unshareArrEmptyCode (emptyMap.erase x) n1 k
+      (wrapArrEmptyBinds pre (.bind x (.call g as') k'), n2)
+  | .jp j ps isRec b k =>
+    let (b', n1) := unshareArrEmptyCode (eraseMapList emptyMap ps) nextV b
+    let (k', n2) := unshareArrEmptyCode emptyMap n1 k
+    (.jp j ps isRec b' k', n2)
+  | .jmp j as =>
+    let (pre, as', n1) := unshareArgs emptyMap nextV as
+    (wrapArrEmptyBinds pre (.jmp j as'), n1)
+  | .case x alts d =>
+    let (alts', n1) := unshareArrEmptyAlts emptyMap nextV alts
+    let (d', n2) := unshareArrEmptyOpt emptyMap n1 d
+    match emptyMap.get? x with
+    | some cap =>
+      (.bind n2 (.prim (.arr .empty) [.lit (.nat cap)]) (.case n2 alts' d'), n2 + 1)
+    | none => (.case x alts' d', n2)
+  | .ret a =>
+    let (pre, a', n1) := unshareArg emptyMap nextV a
+    (wrapArrEmptyBinds pre (.ret a'), n1)
+  | .tcall g as =>
+    let (pre, as', n1) := unshareArgs emptyMap nextV as
+    (wrapArrEmptyBinds pre (.tcall g as'), n1)
+  | .trap => (.trap, nextV)
+
+def unshareArrEmptyAlts (emptyMap : NatMap Nat) (nextV : Nat) : List Alt → List Alt × Nat
+  | [] => ([], nextV)
+  | .mk key b :: rest =>
+    let (b', n1) := unshareArrEmptyCode emptyMap nextV b
+    let (rest', n2) := unshareArrEmptyAlts emptyMap n1 rest
+    (.mk key b' :: rest', n2)
+
+def unshareArrEmptyOpt (emptyMap : NatMap Nat) (nextV : Nat) :
+    Option Code → Option Code × Nat
+  | none => (none, nextV)
+  | some c =>
+    let (c', n1) := unshareArrEmptyCode emptyMap nextV c
+    (some c', n1)
+
+end
+
+/-- Unshare shared `Array.empty` bindings in a single `Fir.Fun`. -/
+def unshareArrEmptyFun (fd : Fun) : Fun :=
+  let start := Nat.max fd.vars (allVarsBoundCode fd.body)
+  let (body', hi) := unshareArrEmptyCode .leaf start fd.body
+  { fd with body := body', vars := hi }
+
+/-- Certified `Array.empty` unsharing pass on `IxCC.Fir.Program`. -/
+def unshareArrEmptyFir (F : Program) : Program :=
+  { F with funs := F.funs.map unshareArrEmptyFun }
+
+@[simp] theorem unshareArrEmptyFir_exports (F : Program) :
+    (unshareArrEmptyFir F).exports = F.exports := rfl
+@[simp] theorem unshareArrEmptyFir_size (F : Program) :
+    (unshareArrEmptyFir F).size = F.size := rfl
+@[simp] theorem unshareArrEmptyFir_ctors (F : Program) :
+    (unshareArrEmptyFir F).ctors = F.ctors := rfl
+@[simp] theorem unshareArrEmptyFir_known (F : Program) :
+    (unshareArrEmptyFir F).known = F.known := rfl
+
+theorem unshareArrEmptyFir_fun? (F : Program) (f : FunId) :
+    (unshareArrEmptyFir F).fun? f = (F.fun? f).map unshareArrEmptyFun :=
+  natMap_get?_map_sfo unshareArrEmptyFun F.funs f
+
+@[simp] theorem unshareArrEmptyFun_params (fd : Fun) :
+    (unshareArrEmptyFun fd).params = fd.params := rfl
+
+@[simp] theorem unshareArrEmptyFir_evalRhs (F : Program) (ρ : Env) (r : Rhs) :
+    evalRhs (unshareArrEmptyFir F) ρ r = evalRhs F ρ r := by
+  cases r <;> rfl
+
+/-! ### Proof of Exact Semantic Equivalence for `unshareArrEmptyFir` -/
+
+section UnshareArrEmptyExact
+
+private theorem evalRhs_arrEmpty_lit (P : Program) (ρ : Env) (cap : Nat) :
+    evalRhs P ρ (.prim (.arr .empty) [.lit (.nat cap)]) = .ok (.ctor (arrInfo 0) []) := by
+  simp [evalRhs_prim, evalArgs_cons, evalArgs_nil, Arg.eval, Result.ofOption, Result.bind_ok,
+    primResult_arr, IxCC.Src.ArrOp.eval, modelOf, Val.asNat]
+
+private theorem evalRhs_arrEmpty_ok_eq {P : Program} {ρ : Env} {a : Arg} {v : Val}
+    (h : evalRhs P ρ (.prim (.arr .empty) [a]) = .ok v) :
+    v = .ctor (arrInfo 0) [] := by
+  simp only [evalRhs_prim, evalArgs_cons, evalArgs_nil] at h
+  cases ha : a.eval ρ with
+  | none => simp [ha, Result.ofOption, Result.bind] at h
+  | some va =>
+    simp only [ha, Option.bind_some, Option.map_some, Result.ofOption, Result.bind_ok,
+      primResult_arr, IxCC.Src.ArrOp.eval, modelOf] at h
+    cases hva : Val.asNat va with
+    | none => simp [hva] at h
+    | some _ =>
+      simp only [hva, Result.ok.injEq] at h
+      exact h.symm
+
+private def bindEmpties (ρ : Env) : List (Var × Nat) → Env
+  | [] => ρ
+  | (v, _) :: rest => bindEmpties (ρ.insert v (.ctor (arrInfo 0) [])) rest
+
+private theorem eval_wrapArrEmptyBinds (P : Program) (k : Nat) (ρ : Env) (J : List JEntry)
+    (pre : List (Var × Nat)) (c : Code) :
+    eval P k ρ J (wrapArrEmptyBinds pre c) = eval P k (bindEmpties ρ pre) J c := by
+  induction pre generalizing ρ with
+  | nil => rfl
+  | cons p rest ih =>
+    rcases p with ⟨v, cap⟩
+    simp only [wrapArrEmptyBinds, bindEmpties]
+    rw [eval_bindRhs P k ρ J v (.prim (.arr .empty) [.lit (.nat cap)]) _ (by intro _ _ h; cases h),
+      evalRhs_arrEmpty_lit]
+    simp only [Result.bind_ok]
+    exact ih (ρ.insert v (.ctor (arrInfo 0) []))
+
+private theorem bindEmpties_get?_of_not_mem {ρ : Env} {w : Var} :
+    ∀ {pre : List (Var × Nat)}, (∀ p ∈ pre, p.1 ≠ w) →
+      (bindEmpties ρ pre).get? w = ρ.get? w
+  | [], _ => rfl
+  | (v, _) :: rest, hne => by
+    simp only [bindEmpties]
+    have hv : v ≠ w := hne (v, _) List.mem_cons_self
+    have hrest : ∀ p ∈ rest, p.1 ≠ w := fun p hp => hne p (List.mem_cons_of_mem _ hp)
+    rw [bindEmpties_get?_of_not_mem hrest, NatMap.get?_insert_ne _ _ (Ne.symm hv)]
+
+private def UnshareEnvRel (start : Nat) (emptyMap : NatMap Nat) (ρ₁ ρ₂ : Env) : Prop :=
+  (∀ x cap, emptyMap.get? x = some cap → ρ₁.get? x = some (.ctor (arrInfo 0) [])) ∧
+  (∀ v, v < start → emptyMap.get? v = none → ρ₂.get? v = ρ₁.get? v)
+
+private theorem unshareEnvRel_insert_same {start : Nat} {emptyMap : NatMap Nat} {ρ₁ ρ₂ : Env}
+    {x : Var} {v : Val} (h : UnshareEnvRel start emptyMap ρ₁ ρ₂) :
+    UnshareEnvRel start (emptyMap.erase x) (ρ₁.insert x v) (ρ₂.insert x v) := by
+  refine ⟨fun y cap hget => ?_, fun w hw hget => ?_⟩
+  · rw [natMap_get?_erase_sfo] at hget
+    by_cases hyx : y = x
+    · simp [hyx] at hget
+    · simp only [hyx, ↓reduceIte] at hget
+      rw [NatMap.get?_insert_ne _ _ hyx]
+      exact h.1 y cap hget
+  · by_cases hwx : w = x
+    · subst hwx; rw [NatMap.get?_insert_self, NatMap.get?_insert_self]
+    · rw [natMap_get?_erase_sfo] at hget
+      simp only [hwx, ↓reduceIte] at hget
+      rw [NatMap.get?_insert_ne _ _ hwx, NatMap.get?_insert_ne _ _ hwx]
+      exact h.2 w hw hget
+
+private theorem unshareEnvRel_insert_empty_left {start : Nat} {emptyMap : NatMap Nat}
+    {ρ₁ ρ₂ : Env} {x cap : Nat} (h : UnshareEnvRel start emptyMap ρ₁ ρ₂) :
+    UnshareEnvRel start (emptyMap.insert x cap) (ρ₁.insert x (.ctor (arrInfo 0) [])) ρ₂ := by
+  refine ⟨fun y c hget => ?_, fun w hw hget => ?_⟩
+  · rw [NatMap.get?_insert] at hget
+    by_cases hyx : y = x
+    · subst hyx; exact NatMap.get?_insert_self _ _ _
+    · simp only [hyx, ↓reduceIte] at hget
+      rw [NatMap.get?_insert_ne _ _ hyx]
+      exact h.1 y c hget
+  · rw [NatMap.get?_insert] at hget
+    by_cases hwx : w = x
+    · simp [hwx] at hget
+    · simp only [hwx, ↓reduceIte] at hget
+      rw [NatMap.get?_insert_ne _ _ hwx]
+      exact h.2 w hw hget
+
+private theorem unshareEnvRel_insert_empty_both {start : Nat} {emptyMap : NatMap Nat}
+    {ρ₁ ρ₂ : Env} {x cap : Nat} (h : UnshareEnvRel start emptyMap ρ₁ ρ₂) :
+    UnshareEnvRel start (emptyMap.insert x cap)
+      (ρ₁.insert x (.ctor (arrInfo 0) [])) (ρ₂.insert x (.ctor (arrInfo 0) [])) := by
+  refine ⟨fun y c hget => ?_, fun w hw hget => ?_⟩
+  · rw [NatMap.get?_insert] at hget
+    by_cases hyx : y = x
+    · subst hyx; exact NatMap.get?_insert_self _ _ _
+    · simp only [hyx, ↓reduceIte] at hget
+      rw [NatMap.get?_insert_ne _ _ hyx]
+      exact h.1 y c hget
+  · rw [NatMap.get?_insert] at hget
+    by_cases hwx : w = x
+    · simp [hwx] at hget
+    · simp only [hwx, ↓reduceIte] at hget
+      rw [NatMap.get?_insert_ne _ _ hwx, NatMap.get?_insert_ne _ _ hwx]
+      exact h.2 w hw hget
+
+private theorem unshareEnvRel_insert_fresh {start : Nat} {emptyMap : NatMap Nat}
+    {ρ₁ ρ₂ : Env} {fresh : Var} {v : Val} (h : UnshareEnvRel start emptyMap ρ₁ ρ₂)
+    (hge : start ≤ fresh) :
+    UnshareEnvRel start emptyMap ρ₁ (ρ₂.insert fresh v) := by
+  refine ⟨h.1, fun w hw hget => ?_⟩
+  have hne : w ≠ fresh := Nat.ne_of_lt (Nat.lt_of_lt_of_le hw hge)
+  rw [NatMap.get?_insert_ne _ _ hne]
+  exact h.2 w hw hget
+
+private theorem unshareEnvRel_bindEmpties {start : Nat} {emptyMap : NatMap Nat}
+    {ρ₁ ρ₂ : Env} {pre : List (Var × Nat)} (h : UnshareEnvRel start emptyMap ρ₁ ρ₂)
+    (hge : ∀ p ∈ pre, start ≤ p.1) :
+    UnshareEnvRel start emptyMap ρ₁ (bindEmpties ρ₂ pre) := by
+  refine ⟨h.1, fun w hw hget => ?_⟩
+  rw [bindEmpties_get?_of_not_mem (fun p hp => Nat.ne_of_gt (Nat.lt_of_lt_of_le hw (hge p hp)))]
+  exact h.2 w hw hget
+
+private theorem unshareEnvRel_bindAll {start : Nat} {emptyMap : NatMap Nat}
+    {ρ₁ ρ₂ : Env} {ps : List Var} {vs : List Val}
+    (h : UnshareEnvRel start emptyMap ρ₁ ρ₂) (hlen : vs.length = ps.length) :
+    UnshareEnvRel start (eraseMapList emptyMap ps) (bindAll ρ₁ ps vs) (bindAll ρ₂ ps vs) := by
+  refine ⟨fun y cap hget => ?_, fun w hw hget => ?_⟩
+  · rw [eraseMapList_get?] at hget
+    by_cases hmem : y ∈ ps
+    · simp [hmem] at hget
+    · simp only [hmem, ↓reduceIte] at hget
+      rw [bindAll_get?_not_mem_sfo hmem]
+      exact h.1 y cap hget
+  · by_cases hmem : w ∈ ps
+    · exact bindAll_get?_mem_eq_sfo hlen.symm hmem
+    · rw [eraseMapList_get?] at hget
+      simp only [hmem, ↓reduceIte] at hget
+      rw [bindAll_get?_not_mem_sfo hmem, bindAll_get?_not_mem_sfo hmem]
+      exact h.2 w hw hget
+
+private theorem unshareArg_spec {start : Nat} {emptyMap : NatMap Nat} {ρ₁ ρ₂ : Env}
+    {nextV : Nat} {a : Arg}
+    (hrel : UnshareEnvRel start emptyMap ρ₁ ρ₂)
+    (hb : allVarsBoundArg a ≤ start) :
+    let res := unshareArg emptyMap nextV a
+    nextV ≤ res.2.2 ∧
+    (∀ p ∈ res.1, nextV ≤ p.1 ∧ p.1 < res.2.2) ∧
+    res.2.1.eval (bindEmpties ρ₂ res.1) = a.eval ρ₁ := by
+  cases a with
+  | lit _ | erased => exact ⟨Nat.le_refl _, by simp [unshareArg], rfl⟩
+  | var x =>
+    simp only [allVarsBoundArg] at hb
+    simp only [unshareArg]
+    cases hget : emptyMap.get? x with
+    | none =>
+      refine ⟨Nat.le_refl _, by simp, ?_⟩
+      simp only [bindEmpties, Arg.eval]
+      exact hrel.2 x hb hget
+    | some cap =>
+      refine ⟨Nat.le_succ nextV, ?_, ?_⟩
+      · intro p hp; simp only [List.mem_singleton] at hp; rw [hp]; exact ⟨Nat.le_refl _, Nat.lt_succ_self _⟩
+      · simp only [bindEmpties, Arg.eval, NatMap.get?_insert_self]
+        exact (hrel.1 x cap hget).symm
+
+private theorem unshareArgs_spec {start : Nat} {emptyMap : NatMap Nat} :
+    ∀ {as : List Arg} {nextV : Nat} {ρ₁ ρ₂ : Env},
+      UnshareEnvRel start emptyMap ρ₁ ρ₂ →
+      allVarsBoundArgs as ≤ start →
+      start ≤ nextV →
+      let res := unshareArgs emptyMap nextV as
+      nextV ≤ res.2.2 ∧
+      (∀ p ∈ res.1, nextV ≤ p.1 ∧ p.1 < res.2.2) ∧
+      evalArgs (bindEmpties ρ₂ res.1) res.2.1 = evalArgs ρ₁ as
+  | [], nextV, _, _, _, _, _ => ⟨Nat.le_refl _, by simp [unshareArgs], rfl⟩
+  | a :: rest, nextV, ρ₁, ρ₂, hrel, hb, hle => by
+    simp only [allVarsBoundArgs, Nat.max_le] at hb
+    cases a with
+    | lit l =>
+      obtain ⟨h1, h2, h3⟩ := unshareArgs_spec (as := rest) (nextV := nextV) hrel hb.2 hle
+      refine ⟨h1, h2, ?_⟩
+      simp only [unshareArgs]
+      rw [evalArgs_cons, evalArgs_cons, h3]; rfl
+    | erased =>
+      obtain ⟨h1, h2, h3⟩ := unshareArgs_spec (as := rest) (nextV := nextV) hrel hb.2 hle
+      refine ⟨h1, h2, ?_⟩
+      simp only [unshareArgs]
+      rw [evalArgs_cons, evalArgs_cons, h3]; rfl
+    | var x =>
+      simp only [allVarsBoundArg] at hb
+      simp only [unshareArgs]
+      cases hget : emptyMap.get? x with
+      | none =>
+        obtain ⟨h1, h2, h3⟩ := unshareArgs_spec (as := rest) (nextV := nextV) hrel hb.2 hle
+        refine ⟨h1, h2, ?_⟩
+        rw [evalArgs_cons, evalArgs_cons, h3]
+        have hxlt : x < nextV := Nat.lt_of_lt_of_le hb.1 hle
+        have hgetx : (bindEmpties ρ₂ (unshareArgs emptyMap nextV rest).1).get? x = ρ₁.get? x := by
+          rw [bindEmpties_get?_of_not_mem (fun p hp => Nat.ne_of_gt (Nat.lt_of_lt_of_le hxlt (h2 p hp).1))]
+          exact hrel.2 x hb.1 hget
+        simp [Arg.eval, hgetx]
+      | some cap =>
+        have hrel' : UnshareEnvRel start emptyMap ρ₁ (ρ₂.insert nextV (.ctor (arrInfo 0) [])) :=
+          unshareEnvRel_insert_fresh hrel hle
+        obtain ⟨h1, h2, h3⟩ := unshareArgs_spec (as := rest) (nextV := nextV + 1)
+          hrel' hb.2 (Nat.le_trans hle (Nat.le_succ nextV))
+        refine ⟨Nat.le_trans (Nat.le_succ nextV) h1, ?_, ?_⟩
+        · intro p hp
+          rcases List.mem_cons.mp hp with rfl | hpr
+          · exact ⟨Nat.le_refl _, Nat.lt_of_lt_of_le (Nat.lt_succ_self nextV) h1⟩
+          · exact ⟨Nat.le_trans (Nat.le_succ nextV) (h2 p hpr).1, (h2 p hpr).2⟩
+        · simp only [bindEmpties]
+          rw [evalArgs_cons, evalArgs_cons, h3]
+          have hgetFresh :
+              (bindEmpties (ρ₂.insert nextV (.ctor (arrInfo 0) []))
+                (unshareArgs emptyMap (nextV + 1) rest).1).get? nextV =
+                some (.ctor (arrInfo 0) []) := by
+            rw [bindEmpties_get?_of_not_mem (fun p hp =>
+              Nat.ne_of_gt (Nat.lt_of_lt_of_le (Nat.lt_succ_self nextV) (h2 p hp).1))]
+            exact NatMap.get?_insert_self _ _ _
+          simp [Arg.eval, hgetFresh, hrel.1 x cap hget]
+
+private theorem unshareArg_le (emptyMap : NatMap Nat) (nextV : Nat) (a : Arg) :
+    nextV ≤ (unshareArg emptyMap nextV a).2.2 := by
+  cases a with
+  | lit _ | erased => exact Nat.le_refl _
+  | var z =>
+    simp only [unshareArg]
+    cases emptyMap.get? z with
+    | none => exact Nat.le_refl _
+    | some _ => exact Nat.le_succ _
+
+private theorem unshareArrEmptyCode_le :
+    ∀ (emptyMap : NatMap Nat) (nextV : Nat) (c : Code),
+      nextV ≤ (unshareArrEmptyCode emptyMap nextV c).2
+  | emptyMap, nextV, .bind x r k => by
+    cases r with
+    | arg a =>
+      simp only [unshareArrEmptyCode]
+      exact Nat.le_trans (unshareArg_le emptyMap nextV a) (unshareArrEmptyCode_le _ _ k)
+    | ctor ci as =>
+      simp only [unshareArrEmptyCode]
+      exact Nat.le_trans (unshareArgs_le emptyMap nextV as) (unshareArrEmptyCode_le _ _ k)
+    | proj y ck idx =>
+      simp only [unshareArrEmptyCode]
+      cases emptyMap.get? y with
+      | none => exact unshareArrEmptyCode_le _ _ k
+      | some _ => exact Nat.le_trans (Nat.le_succ nextV) (unshareArrEmptyCode_le _ _ k)
+    | call g as =>
+      simp only [unshareArrEmptyCode]
+      exact Nat.le_trans (unshareArgs_le emptyMap nextV as) (unshareArrEmptyCode_le _ _ k)
+    | prim op as =>
+      cases op with
+      | arr aop =>
+        cases aop with
+        | empty =>
+          cases as with
+          | cons capArg rest =>
+            cases rest with
+            | nil =>
+              cases capArg with
+              | lit l =>
+                cases l with
+                | nat n =>
+                  simp only [unshareArrEmptyCode]
+                  split <;> exact unshareArrEmptyCode_le _ _ k
+                | str s =>
+                  simp only [unshareArrEmptyCode]
+                  exact unshareArrEmptyCode_le _ _ k
+              | var z =>
+                simp only [unshareArrEmptyCode]
+                exact Nat.le_trans (unshareArg_le emptyMap nextV (.var z)) (unshareArrEmptyCode_le _ _ k)
+              | erased =>
+                simp only [unshareArrEmptyCode]
+                exact unshareArrEmptyCode_le _ _ k
+            | cons _ _ =>
+              simp only [unshareArrEmptyCode]
+              exact Nat.le_trans (unshareArgs_le emptyMap nextV _) (unshareArrEmptyCode_le _ _ k)
+          | nil =>
+            simp only [unshareArrEmptyCode]
+            exact unshareArrEmptyCode_le _ _ k
+        | replicate | size | get | set | push | pop | append | extract | copySlice
+        | ofList | toList | toLimbs | ofLimbs =>
+          simp only [unshareArrEmptyCode]
+          exact Nat.le_trans (unshareArgs_le emptyMap nextV as) (unshareArrEmptyCode_le _ _ k)
+      | natAdd | natSub | natMul | natDiv | natMod | natPow | natGcd
+      | natLand | natLor | natXor | natShl | natShr | natPred
+      | natBeq | natBle | natBlt | word _ _ =>
+        simp only [unshareArrEmptyCode]
+        exact Nat.le_trans (unshareArgs_le emptyMap nextV as) (unshareArrEmptyCode_le _ _ k)
+  | emptyMap, nextV, .jp _ ps _ b k =>
+    Nat.le_trans (unshareArrEmptyCode_le (eraseMapList emptyMap ps) nextV b)
+      (unshareArrEmptyCode_le emptyMap _ k)
+  | emptyMap, nextV, .jmp _ as => unshareArgs_le emptyMap nextV as
+  | emptyMap, nextV, .case x alts d => by
+    simp only [unshareArrEmptyCode]
+    have h1 := unshareArrEmptyAlts_le emptyMap nextV alts
+    have h2 := unshareArrEmptyOpt_le emptyMap (unshareArrEmptyAlts emptyMap nextV alts).2 d
+    cases emptyMap.get? x with
+    | none => exact Nat.le_trans h1 h2
+    | some _ => exact Nat.le_trans h1 (Nat.le_trans h2 (Nat.le_succ _))
+  | emptyMap, nextV, .ret a => by
+    simp only [unshareArrEmptyCode]
+    exact unshareArg_le emptyMap nextV a
+  | emptyMap, nextV, .tcall _ as => unshareArgs_le emptyMap nextV as
+  | _, nextV, .trap => Nat.le_refl nextV
+where
+  unshareArgs_le (emptyMap : NatMap Nat) :
+      ∀ (nextV : Nat) (as : List Arg), nextV ≤ (unshareArgs emptyMap nextV as).2.2
+    | nextV, [] => Nat.le_refl nextV
+    | nextV, .var z :: rest => by
+      simp only [unshareArgs]
+      cases emptyMap.get? z with
+      | none => exact unshareArgs_le emptyMap nextV rest
+      | some _ => exact Nat.le_trans (Nat.le_succ nextV) (unshareArgs_le emptyMap (nextV + 1) rest)
+    | nextV, .lit _ :: rest => unshareArgs_le emptyMap nextV rest
+    | nextV, .erased :: rest => unshareArgs_le emptyMap nextV rest
+  unshareArrEmptyAlts_le (emptyMap : NatMap Nat) :
+      ∀ (nextV : Nat) (alts : List Alt), nextV ≤ (unshareArrEmptyAlts emptyMap nextV alts).2
+    | nextV, [] => Nat.le_refl nextV
+    | nextV, .mk _ b :: rest =>
+      Nat.le_trans (unshareArrEmptyCode_le emptyMap nextV b)
+        (unshareArrEmptyAlts_le emptyMap (unshareArrEmptyCode emptyMap nextV b).2 rest)
+  unshareArrEmptyOpt_le (emptyMap : NatMap Nat) :
+      ∀ (nextV : Nat) (d : Option Code), nextV ≤ (unshareArrEmptyOpt emptyMap nextV d).2
+    | nextV, none => Nat.le_refl nextV
+    | nextV, some c => unshareArrEmptyCode_le emptyMap nextV c
+
+private inductive JStackUnshareRel (start : Nat) : List JEntry → List JEntry → Prop
+  | nil : JStackUnshareRel start [] []
+  | cons {e₁ e₂ : JEntry} {r₁ r₂ : List JEntry} {emptyMap : NatMap Nat} {nextV : Nat} :
+      JStackUnshareRel start r₁ r₂ →
+      start ≤ nextV →
+      e₁.id = e₂.id →
+      e₁.charged = e₂.charged →
+      e₁.params = e₂.params →
+      e₁.isRec = e₂.isRec →
+      allVarsBoundCode e₁.body ≤ start →
+      UnshareEnvRel start emptyMap e₁.env e₂.env →
+      e₂.body = (unshareArrEmptyCode (eraseMapList emptyMap e₁.params) nextV e₁.body).1 →
+      JStackUnshareRel start (e₁ :: r₁) (e₂ :: r₂)
+
+private theorem JStackUnshareRel.lookupJ_eq {start : Nat} :
+    ∀ {J₁ J₂ : List JEntry}, JStackUnshareRel start J₁ J₂ → ∀ (j : JoinId),
+      (lookupJ j J₁ = none ∧ lookupJ j J₂ = none) ∨
+      (∃ e₁ r₁ e₂ r₂ emptyMap nextV,
+        lookupJ j J₁ = some (e₁, r₁) ∧
+        lookupJ j J₂ = some (e₂, r₂) ∧
+        start ≤ nextV ∧
+        e₁.charged = e₂.charged ∧
+        e₁.params = e₂.params ∧
+        allVarsBoundCode e₁.body ≤ start ∧
+        UnshareEnvRel start emptyMap e₁.env e₂.env ∧
+        e₂.body = (unshareArrEmptyCode (eraseMapList emptyMap e₁.params) nextV e₁.body).1 ∧
+        JStackUnshareRel start (e₁.after r₁) (e₂.after r₂))
+  | _, _, .nil, _ => Or.inl ⟨rfl, rfl⟩
+  | _, _, .cons (e₁ := e₁) (e₂ := e₂) (r₁ := r₁) (r₂ := r₂)
+      (emptyMap := emptyMap) (nextV := nextV)
+      htail hle hid hch hps hrec hb henv hbody, j => by
+    by_cases hje : e₁.id = j
+    · have hje2 : e₂.id = j := hid.symm.trans hje
+      right
+      refine ⟨e₁, r₁, e₂, r₂, emptyMap, nextV,
+        by simp [lookupJ, hje], by simp [lookupJ, hje2],
+        hle, hch, hps, hb, henv, hbody, ?_⟩
+      cases hrec1 : e₁.isRec with
+      | false =>
+        have hrec2 : e₂.isRec = false := hrec.symm.trans hrec1
+        simp only [JEntry.after, hrec1, hrec2, Bool.false_eq_true, ↓reduceIte]
+        exact htail
+      | true =>
+        have hrec2 : e₂.isRec = true := hrec.symm.trans hrec1
+        simp only [JEntry.after, hrec1, hrec2, ↓reduceIte]
+        exact .cons htail hle hid rfl hps rfl hb henv hbody
+    · have hje2 : e₂.id ≠ j := fun h => hje (hid.trans h)
+      rcases htail.lookupJ_eq j with ⟨h1, h2⟩ | ⟨e₁', r₁', e₂', r₂', em', nv', hl1, hl2, hle', hch',
+        hps', hb', henv', hbody', hJ'⟩
+      · exact Or.inl ⟨by simp [lookupJ, hje, h1], by simp [lookupJ, hje2, h2]⟩
+      · exact Or.inr ⟨e₁', r₁', e₂', r₂', em', nv',
+          by simp [lookupJ, hje, hl1], by simp [lookupJ, hje2, hl2],
+          hle', hch', hps', hb', henv', hbody', hJ'⟩
+
+private theorem eval_unshareArrEmpty_eq_step (P : Program) (k : Nat)
+    (hCall : ∀ g vs, evalCall (unshareArrEmptyFir P) k g vs = evalCall P k g vs)
+    (hSmall : ∀ k0, k = k0 + 1 →
+      ∀ (start nextV : Nat) (emptyMap : NatMap Nat)
+        (ρ₁ ρ₂ : Env) (J₁ J₂ : List JEntry) (c : Code),
+      allVarsBoundCode c ≤ start →
+      start ≤ nextV →
+      UnshareEnvRel start emptyMap ρ₁ ρ₂ →
+      JStackUnshareRel start J₁ J₂ →
+      eval (unshareArrEmptyFir P) k0 ρ₂ J₂ (unshareArrEmptyCode emptyMap nextV c).1 =
+        eval P k0 ρ₁ J₁ c) :
+    ∀ (m : Nat) (start nextV : Nat) (emptyMap : NatMap Nat)
+      (c : Code) (ρ₁ ρ₂ : Env) (J₁ J₂ : List JEntry),
+      c.size + jweight J₁ ≤ m →
+      allVarsBoundCode c ≤ start →
+      start ≤ nextV →
+      UnshareEnvRel start emptyMap ρ₁ ρ₂ →
+      JStackUnshareRel start J₁ J₂ →
+      eval (unshareArrEmptyFir P) k ρ₂ J₂ (unshareArrEmptyCode emptyMap nextV c).1 =
+        eval P k ρ₁ J₁ c := by
+  intro m; induction m with
+  | zero => intro _ _ _ c _ _ J₁ _ hm; cases c <;> simp [Code.size] at hm
+  | succ m ih =>
+    intro start nextV emptyMap c ρ₁ ρ₂ J₁ J₂ hm hb hle hrel hJ
+    cases c with
+    | bind x r body =>
+      simp only [allVarsBoundCode, Nat.max_le] at hb
+      have hGeneralPrim : ∀ (op : IxCC.Lam.Prim) (as : List Arg),
+          allVarsBoundArgs as ≤ start →
+          let res := unshareArgs emptyMap nextV as
+          eval (unshareArrEmptyFir P) k ρ₂ J₂
+            (wrapArrEmptyBinds res.1
+              (.bind x (.prim op res.2.1) (unshareArrEmptyCode (emptyMap.erase x) res.2.2 body).1)) =
+            eval P k ρ₁ J₁ (.bind x (.prim op as) body) := by
+        intro op as hbas
+        dsimp only
+        obtain ⟨hnext, hpre, hargs⟩ := unshareArgs_spec hrel hbas hle
+        rw [eval_wrapArrEmptyBinds]
+        rw [eval_bindRhs (unshareArrEmptyFir P) k _ J₂ x (.prim op _) _ (by intro _ _ h; cases h),
+          eval_bindRhs P k ρ₁ J₁ x (.prim op as) body (by intro _ _ h; cases h),
+          unshareArrEmptyFir_evalRhs]
+        simp only [evalRhs_prim, hargs]
+        cases evalArgs ρ₁ as with
+        | none => rfl
+        | some vs =>
+          simp only [Result.ofOption, Result.bind_ok]
+          cases primResult P op vs with
+          | ok v =>
+            simp only [Result.bind_ok]
+            have hrelB := unshareEnvRel_bindEmpties hrel
+              (fun p hp => Nat.le_trans hle (hpre p hp).1)
+            exact ih start _ (emptyMap.erase x) body (ρ₁.insert x v) _ J₁ J₂
+              (by simp [Code.size] at hm; omega) hb.2 (Nat.le_trans hle hnext)
+              (unshareEnvRel_insert_same hrelB) hJ
+          | timeout | resource _ | trap | stuck => rfl
+      cases r with
+      | arg a =>
+        simp only [allVarsBoundRhs] at hb
+        simp only [unshareArrEmptyCode]
+        obtain ⟨hnext, hpre, ha⟩ := unshareArg_spec (nextV := nextV) hrel hb.1.2
+        rw [eval_wrapArrEmptyBinds]
+        rw [eval_bindRhs (unshareArrEmptyFir P) k _ J₂ x (.arg _) _ (by intro _ _ h; cases h),
+          eval_bindRhs P k ρ₁ J₁ x (.arg a) body (by intro _ _ h; cases h),
+          unshareArrEmptyFir_evalRhs]
+        simp only [evalRhs_arg, ha]
+        cases a.eval ρ₁ with
+        | none => rfl
+        | some v =>
+          simp only [Result.ofOption, Result.bind_ok]
+          have hrelB := unshareEnvRel_bindEmpties hrel
+            (fun p hp => Nat.le_trans hle (hpre p hp).1)
+          exact ih start _ (emptyMap.erase x) body (ρ₁.insert x v) _ J₁ J₂
+            (by simp [Code.size] at hm; omega) hb.2 (Nat.le_trans hle hnext)
+            (unshareEnvRel_insert_same hrelB) hJ
+      | ctor ci as =>
+        simp only [allVarsBoundRhs] at hb
+        simp only [unshareArrEmptyCode]
+        obtain ⟨hnext, hpre, hargs⟩ := unshareArgs_spec hrel hb.1.2 hle
+        rw [eval_wrapArrEmptyBinds]
+        rw [eval_bindRhs (unshareArrEmptyFir P) k _ J₂ x (.ctor ci _) _ (by intro _ _ h; cases h),
+          eval_bindRhs P k ρ₁ J₁ x (.ctor ci as) body (by intro _ _ h; cases h),
+          unshareArrEmptyFir_evalRhs]
+        have hctEq : evalRhs P (bindEmpties ρ₂ (unshareArgs emptyMap nextV as).1)
+            (.ctor ci (unshareArgs emptyMap nextV as).2.1) = evalRhs P ρ₁ (.ctor ci as) := by
+          simp only [evalRhs_ctor, hargs]
+        rw [hctEq]
+        cases evalRhs P ρ₁ (.ctor ci as) with
+        | ok v =>
+          simp only [Result.bind_ok]
+          have hrelB := unshareEnvRel_bindEmpties hrel
+            (fun p hp => Nat.le_trans hle (hpre p hp).1)
+          exact ih start _ (emptyMap.erase x) body (ρ₁.insert x v) _ J₁ J₂
+            (by simp [Code.size] at hm; omega) hb.2 (Nat.le_trans hle hnext)
+            (unshareEnvRel_insert_same hrelB) hJ
+        | timeout | resource _ | trap | stuck => rfl
+      | proj y ck idx =>
+        simp only [allVarsBoundRhs] at hb
+        simp only [unshareArrEmptyCode]
+        cases hget : emptyMap.get? y with
+        | none =>
+          rw [eval_bindRhs (unshareArrEmptyFir P) k ρ₂ J₂ x (.proj y ck idx) _ (by intro _ _ h; cases h),
+            eval_bindRhs P k ρ₁ J₁ x (.proj y ck idx) body (by intro _ _ h; cases h),
+            unshareArrEmptyFir_evalRhs]
+          have hprEq : evalRhs P ρ₂ (.proj y ck idx) = evalRhs P ρ₁ (.proj y ck idx) := by
+            simp only [evalRhs_proj, hrel.2 y hb.1.2 hget]
+          rw [hprEq]
+          cases evalRhs P ρ₁ (.proj y ck idx) with
+          | ok v =>
+            simp only [Result.bind_ok]
+            exact ih start nextV (emptyMap.erase x) body (ρ₁.insert x v) (ρ₂.insert x v) J₁ J₂
+              (by simp [Code.size] at hm; omega) hb.2 hle
+              (unshareEnvRel_insert_same hrel) hJ
+          | timeout | resource _ | trap | stuck => rfl
+        | some cap =>
+          rw [eval_bindRhs (unshareArrEmptyFir P) k ρ₂ J₂ nextV (.prim (.arr .empty) [.lit (.nat cap)]) _
+              (by intro _ _ h; cases h),
+            evalRhs_arrEmpty_lit]
+          simp only [Result.bind_ok]
+          rw [eval_bindRhs (unshareArrEmptyFir P) k _ J₂ x (.proj nextV ck idx) _ (by intro _ _ h; cases h),
+            eval_bindRhs P k ρ₁ J₁ x (.proj y ck idx) body (by intro _ _ h; cases h),
+            unshareArrEmptyFir_evalRhs]
+          have hprEq : evalRhs P (ρ₂.insert nextV (.ctor (arrInfo 0) [])) (.proj nextV ck idx) =
+              evalRhs P ρ₁ (.proj y ck idx) := by
+            simp only [evalRhs_proj, NatMap.get?_insert_self, hrel.1 y cap hget]
+          rw [hprEq]
+          cases evalRhs P ρ₁ (.proj y ck idx) with
+          | ok v =>
+            simp only [Result.bind_ok]
+            exact ih start (nextV + 1) (emptyMap.erase x) body (ρ₁.insert x v) _ J₁ J₂
+              (by simp [Code.size] at hm; omega) hb.2 (Nat.le_trans hle (Nat.le_succ nextV))
+              (unshareEnvRel_insert_same (unshareEnvRel_insert_fresh hrel hle)) hJ
+          | timeout | resource _ | trap | stuck => rfl
+      | call g as =>
+        simp only [allVarsBoundRhs] at hb
+        simp only [unshareArrEmptyCode]
+        obtain ⟨hnext, hpre, hargs⟩ := unshareArgs_spec hrel hb.1.2 hle
+        rw [eval_wrapArrEmptyBinds, eval_bindCall, eval_bindCall, hargs]
+        cases evalArgs ρ₁ as with
+        | none => rfl
+        | some vs =>
+          simp only [Result.ofOption, Result.bind_ok, hCall]
+          cases evalCall P k g vs with
+          | ok v =>
+            simp only [Result.bind_ok]
+            have hrelB := unshareEnvRel_bindEmpties hrel
+              (fun p hp => Nat.le_trans hle (hpre p hp).1)
+            exact ih start _ (emptyMap.erase x) body (ρ₁.insert x v) _ J₁ J₂
+              (by simp [Code.size] at hm; omega) hb.2 (Nat.le_trans hle hnext)
+              (unshareEnvRel_insert_same hrelB) hJ
+          | timeout | resource _ | trap | stuck => rfl
+      | prim op as =>
+        simp only [allVarsBoundRhs] at hb
+        have hSingleEmpty : ∀ (capArg : Arg),
+            allVarsBoundArg capArg ≤ start →
+            let res := unshareArg emptyMap nextV capArg
+            let emK := if countVarUsesCode x body ≥ 2 then emptyMap.insert x 0 else emptyMap.erase x
+            eval (unshareArrEmptyFir P) k ρ₂ J₂
+              (wrapArrEmptyBinds res.1
+                (.bind x (.prim (.arr .empty) [res.2.1]) (unshareArrEmptyCode emK res.2.2 body).1)) =
+              eval P k ρ₁ J₁ (.bind x (.prim (.arr .empty) [capArg]) body) := by
+          intro capArg hba
+          dsimp only
+          obtain ⟨hnext, hpre, ha⟩ := unshareArg_spec (nextV := nextV) hrel hba
+          rw [eval_wrapArrEmptyBinds]
+          rw [eval_bindRhs (unshareArrEmptyFir P) k _ J₂ x (.prim (.arr .empty) [_]) _ (by intro _ _ h; cases h),
+            eval_bindRhs P k ρ₁ J₁ x (.prim (.arr .empty) [capArg]) body (by intro _ _ h; cases h),
+            unshareArrEmptyFir_evalRhs]
+          have hRhsEq : evalRhs P (bindEmpties ρ₂ (unshareArg emptyMap nextV capArg).1)
+              (.prim (.arr .empty) [(unshareArg emptyMap nextV capArg).2.1]) =
+              evalRhs P ρ₁ (.prim (.arr .empty) [capArg]) := by
+            simp only [evalRhs_prim, evalArgs_cons, evalArgs_nil, ha]
+          rw [hRhsEq]
+          cases hev : evalRhs P ρ₁ (.prim (.arr .empty) [capArg]) with
+          | ok v =>
+            simp only [Result.bind_ok]
+            have hv := evalRhs_arrEmpty_ok_eq hev
+            subst hv
+            have hrelB := unshareEnvRel_bindEmpties hrel
+              (fun p hp => Nat.le_trans hle (hpre p hp).1)
+            by_cases hcnt : countVarUsesCode x body ≥ 2
+            · simp only [hcnt, ↓reduceIte]
+              exact ih start _ (emptyMap.insert x 0) body _ _ J₁ J₂
+                (by simp [Code.size] at hm; omega) hb.2 (Nat.le_trans hle hnext)
+                (unshareEnvRel_insert_empty_both hrelB) hJ
+            · simp only [hcnt, ↓reduceIte]
+              exact ih start _ (emptyMap.erase x) body _ _ J₁ J₂
+                (by simp [Code.size] at hm; omega) hb.2 (Nat.le_trans hle hnext)
+                (unshareEnvRel_insert_same hrelB) hJ
+          | timeout | resource _ | trap | stuck => rfl
+        cases op with
+        | arr aop =>
+          cases aop with
+          | empty =>
+            cases as with
+            | cons capArg rest =>
+              cases rest with
+              | nil =>
+                have hba : allVarsBoundArg capArg ≤ start := by
+                  simp only [allVarsBoundArgs, Nat.max_le] at hb; exact hb.1.2.1
+                cases capArg with
+                | lit l =>
+                  cases l with
+                  | nat cap =>
+                    simp only [unshareArrEmptyCode]
+                    by_cases h1 : countVarUsesCode x body == 1
+                    · simp only [h1, ↓reduceIte]
+                      rw [eval_bindRhs (unshareArrEmptyFir P) k ρ₂ J₂ x _ _ (by intro _ _ h; cases h),
+                        eval_bindRhs P k ρ₁ J₁ x _ body (by intro _ _ h; cases h),
+                        unshareArrEmptyFir_evalRhs, evalRhs_arrEmpty_lit, evalRhs_arrEmpty_lit]
+                      simp only [Result.bind_ok]
+                      exact ih start nextV (emptyMap.erase x) body _ _ J₁ J₂
+                        (by simp [Code.size] at hm; omega) hb.2 hle
+                        (unshareEnvRel_insert_same hrel) hJ
+                    · simp only [h1, Bool.false_eq_true, ↓reduceIte]
+                      rw [eval_bindRhs P k ρ₁ J₁ x _ body (by intro _ _ h; cases h),
+                        evalRhs_arrEmpty_lit]
+                      simp only [Result.bind_ok]
+                      exact ih start nextV (emptyMap.insert x cap) body _ ρ₂ J₁ J₂
+                        (by simp [Code.size] at hm; omega) hb.2 hle
+                        (unshareEnvRel_insert_empty_left hrel) hJ
+                  | str s =>
+                    simp only [unshareArrEmptyCode]
+                    exact hSingleEmpty (.lit (.str s)) hba
+                | var z =>
+                  simp only [unshareArrEmptyCode]
+                  exact hSingleEmpty (.var z) hba
+                | erased =>
+                  simp only [unshareArrEmptyCode]
+                  exact hSingleEmpty .erased hba
+              | cons _ _ =>
+                simp only [unshareArrEmptyCode]
+                exact hGeneralPrim (.arr .empty) _ hb.1.2
+            | nil =>
+              simp only [unshareArrEmptyCode]
+              exact hGeneralPrim (.arr .empty) [] hb.1.2
+          | replicate | size | get | set | push | pop | append | extract | copySlice
+          | ofList | toList | toLimbs | ofLimbs =>
+            simp only [unshareArrEmptyCode]
+            exact hGeneralPrim (.arr _) as hb.1.2
+        | natAdd | natSub | natMul | natDiv | natMod | natPow | natGcd
+        | natLand | natLor | natXor | natShl | natShr | natPred
+        | natBeq | natBle | natBlt | word _ _ =>
+          simp only [unshareArrEmptyCode]
+          exact hGeneralPrim _ as hb.1.2
+    | jp j ps isRec b body =>
+      simp only [allVarsBoundCode, Nat.max_le] at hb
+      simp only [unshareArrEmptyCode]
+      rw [eval_jp, eval_jp]
+      have hJ' : JStackUnshareRel start
+          ({ id := j, charged := false, env := ρ₁, params := ps, body := b, isRec := isRec } :: J₁)
+          ({ id := j, charged := false, env := ρ₂, params := ps,
+             body := (unshareArrEmptyCode (eraseMapList emptyMap ps) nextV b).1,
+             isRec := isRec } :: J₂) :=
+        .cons hJ hle rfl rfl rfl rfl hb.1.2 hrel rfl
+      exact ih start _ emptyMap body ρ₁ ρ₂ _ _
+        (by simp [Code.size, jweight, JEntry.weight] at hm ⊢; omega) hb.2
+        (Nat.le_trans hle (unshareArrEmptyCode_le _ nextV b)) hrel hJ'
+    | jmp j as =>
+      simp only [allVarsBoundCode] at hb
+      simp only [unshareArrEmptyCode]
+      obtain ⟨_, _, hargs⟩ := unshareArgs_spec hrel hb hle
+      rw [eval_wrapArrEmptyBinds, eval_jmp, eval_jmp]
+      rcases hJ.lookupJ_eq j with ⟨h1, h2⟩ | ⟨e₁, r₁, e₂, r₂, emB, nvB, hl1, hl2, hleB, hch, hps,
+        hbB, henvB, hbodyB, hJafter⟩
+      · rw [h1, h2]; rfl
+      · rw [hl1, hl2, hargs]
+        cases evalArgs ρ₁ as with
+        | none => rfl
+        | some vs =>
+          simp only [Result.ofOption, Result.bind_ok, jumpTo, ← hps, ← hch]
+          by_cases hlen : vs.length = e₁.params.length
+          · simp only [hlen, ↓reduceIte]
+            have hrelB := unshareEnvRel_bindAll henvB hlen
+            cases hc : e₁.charged with
+            | true =>
+              simp only [ite_true]
+              cases k with
+              | zero => rfl
+              | succ k0 =>
+                simp only [IxCC.Sem.later]
+                rw [hbodyB]
+                exact hSmall k0 rfl start nvB (eraseMapList emB e₁.params)
+                  (bindAll e₁.env e₁.params vs) (bindAll e₂.env e₁.params vs)
+                  (e₁.after r₁) (e₂.after r₂) e₁.body hbB hleB hrelB hJafter
+            | false =>
+              simp only [Bool.false_eq_true, ite_false]
+              have hw := lookupJ_weight j hl1
+              have hwa : jweight (e₁.after r₁) = jweight r₁ := e₁.jweight_after r₁
+              rw [hbodyB]
+              exact ih start nvB (eraseMapList emB e₁.params) e₁.body
+                (bindAll e₁.env e₁.params vs) (bindAll e₂.env e₁.params vs)
+                (e₁.after r₁) (e₂.after r₂)
+                (by simp [Code.size, JEntry.weight, hc] at hm hw ⊢; omega)
+                hbB hleB hrelB hJafter
+          · simp [hlen]
+    | case x alts d =>
+      simp only [allVarsBoundCode, Nat.max_le] at hb
+      simp only [unshareArrEmptyCode]
+      have hAlts : ∀ (as' : List Alt) (n' : Nat) (ρ₂' : Env),
+          start ≤ n' →
+          UnshareEnvRel start emptyMap ρ₁ ρ₂' →
+          allVarsBoundAlts as' ≤ start →
+          Code.altsSize as' + Code.optSize d + jweight J₁ ≤ m →
+          ∀ key,
+            evalAlts (unshareArrEmptyFir P) k ρ₂' J₂ key
+              (unshareArrEmptyAlts emptyMap n' as').1
+              (unshareArrEmptyOpt emptyMap (unshareArrEmptyAlts emptyMap n' as').2 d).1 =
+              evalAlts P k ρ₁ J₁ key as' d := by
+        intro as'; induction as' with
+        | nil =>
+          intro n' ρ₂' hn' hrel' _ hsz key
+          cases d with
+          | none => simp only [unshareArrEmptyAlts, unshareArrEmptyOpt]; rw [evalAlts_nil, evalAlts_nil]
+          | some dc =>
+            simp only [unshareArrEmptyAlts, unshareArrEmptyOpt]; rw [evalAlts_nil, evalAlts_nil]
+            exact ih start n' emptyMap dc ρ₁ ρ₂' J₁ J₂
+              (by simp [Code.optSize] at hsz; omega) hb.2.2 hn' hrel' hJ
+        | cons alt rest ihA =>
+          cases alt with
+          | mk ak ab =>
+            intro n' ρ₂' hn' hrel' hbA hsz key
+            simp only [allVarsBoundAlts, Nat.max_le] at hbA
+            simp only [unshareArrEmptyAlts]
+            rw [evalAlts_cons, evalAlts_cons]
+            by_cases hkeq : ak = key
+            · simp only [hkeq, ↓reduceIte]
+              exact ih start n' emptyMap ab ρ₁ ρ₂' J₁ J₂
+                (by simp [Code.altsSize] at hsz; omega) hbA.1 hn' hrel' hJ
+            · simp only [hkeq, ↓reduceIte]
+              exact ihA (unshareArrEmptyCode emptyMap n' ab).2 ρ₂'
+                (Nat.le_trans hn' (unshareArrEmptyCode_le emptyMap n' ab))
+                hrel' hbA.2 (by simp [Code.altsSize] at hsz; omega) key
+      cases hget : emptyMap.get? x with
+      | none =>
+        rw [eval_case, eval_case, hrel.2 x hb.1 hget]
+        cases ρ₁.get? x with
+        | none => rfl
+        | some v =>
+          simp only [Result.ofOption, Result.bind_ok]
+          change (match v.asCtor P.known with | some (key, _) => _ | none => (.stuck : Result Val)) = _
+          cases v.asCtor P.known with
+          | none => rfl
+          | some kv =>
+            obtain ⟨key, _⟩ := kv
+            exact hAlts alts nextV ρ₂ hle hrel hb.2.1 (by simp [Code.size] at hm; omega) key
+      | some cap =>
+        dsimp only
+        have hn2 : start ≤ (unshareArrEmptyOpt emptyMap (unshareArrEmptyAlts emptyMap nextV alts).2 d).2 :=
+          Nat.le_trans hle (Nat.le_trans (unshareArrEmptyCode_le.unshareArrEmptyAlts_le emptyMap nextV alts)
+            (unshareArrEmptyCode_le.unshareArrEmptyOpt_le emptyMap _ d))
+        rw [eval_bindRhs (unshareArrEmptyFir P) k ρ₂ J₂
+              (unshareArrEmptyOpt emptyMap (unshareArrEmptyAlts emptyMap nextV alts).2 d).2
+              (.prim (.arr .empty) [.lit (.nat cap)]) _
+            (by intro _ _ h; cases h),
+          evalRhs_arrEmpty_lit]
+        simp only [Result.bind_ok]
+        rw [eval_case, eval_case, NatMap.get?_insert_self, hrel.1 x cap hget]
+        simp only [Result.ofOption, Result.bind_ok, Val.asCtor]
+        exact hAlts alts nextV (ρ₂.insert _ (.ctor (arrInfo 0) [])) hle
+          (unshareEnvRel_insert_fresh hrel hn2) hb.2.1 (by simp [Code.size] at hm; omega)
+          (arrInfo 0).key
+    | ret a =>
+      simp only [allVarsBoundCode] at hb
+      simp only [unshareArrEmptyCode]
+      obtain ⟨_, _, ha⟩ := unshareArg_spec hrel hb
+      rw [eval_wrapArrEmptyBinds, eval_ret, eval_ret, ha]
+    | tcall g as =>
+      simp only [allVarsBoundCode] at hb
+      simp only [unshareArrEmptyCode]
+      obtain ⟨_, _, hargs⟩ := unshareArgs_spec hrel hb hle
+      rw [eval_wrapArrEmptyBinds, eval_tcall, eval_tcall, hargs]
+      cases evalArgs ρ₁ as with
+      | none => rfl
+      | some vs => simp only [Result.ofOption, Result.bind_ok, hCall]
+    | trap => simp only [unshareArrEmptyCode]; rw [eval_trap, eval_trap]
+
+private theorem unshareArrEmpty_joint_eq (P : Program) :
+    ∀ (k : Nat),
+      (∀ g vs, evalCall (unshareArrEmptyFir P) k g vs = evalCall P k g vs) ∧
+      (∀ (start nextV : Nat) (emptyMap : NatMap Nat)
+        (ρ₁ ρ₂ : Env) (J₁ J₂ : List JEntry) (c : Code),
+        allVarsBoundCode c ≤ start →
+        start ≤ nextV →
+        UnshareEnvRel start emptyMap ρ₁ ρ₂ →
+        JStackUnshareRel start J₁ J₂ →
+        eval (unshareArrEmptyFir P) k ρ₂ J₂ (unshareArrEmptyCode emptyMap nextV c).1 =
+          eval P k ρ₁ J₁ c) := by
+  intro k; induction k with
+  | zero =>
+    have hCall : ∀ g vs, evalCall (unshareArrEmptyFir P) 0 g vs = evalCall P 0 g vs := by
+      intro g vs
+      rw [evalCall_eq, evalCall_eq, unshareArrEmptyFir_fun?]
+      cases P.fun? g with
+      | none => rfl
+      | some fd =>
+        simp only [Option.map_some, Result.ofOption, Result.bind_ok, callFun,
+          unshareArrEmptyFun_params]
+        by_cases hlen : vs.length = fd.params.length <;> simp [hlen]
+    exact ⟨hCall,
+      fun start nextV emptyMap ρ₁ ρ₂ J₁ J₂ c hb hle hrel hJ =>
+        eval_unshareArrEmpty_eq_step P 0 hCall (fun _ h => nomatch h)
+          (c.size + jweight J₁) start nextV emptyMap c ρ₁ ρ₂ J₁ J₂ (Nat.le_refl _) hb hle hrel hJ⟩
+  | succ k ih =>
+    obtain ⟨_, ihEval⟩ := ih
+    have hCall : ∀ g vs, evalCall (unshareArrEmptyFir P) (k + 1) g vs = evalCall P (k + 1) g vs := by
+      intro g vs
+      rw [evalCall_eq, evalCall_eq, unshareArrEmptyFir_fun?]
+      cases P.fun? g with
+      | none => rfl
+      | some fd =>
+        simp only [Option.map_some, Result.ofOption, Result.bind_ok, callFun,
+          unshareArrEmptyFun_params]
+        by_cases hlen : vs.length = fd.params.length
+        · simp only [hlen, ↓reduceIte, IxCC.Sem.later]
+          unfold unshareArrEmptyFun
+          exact ihEval (Nat.max fd.vars (allVarsBoundCode fd.body))
+            (Nat.max fd.vars (allVarsBoundCode fd.body)) .leaf
+            (bindAll .leaf (fd.params.map (·.1)) vs) (bindAll .leaf (fd.params.map (·.1)) vs)
+            [] [] fd.body (Nat.le_max_right _ _) (Nat.le_refl _)
+            ⟨fun _ _ h => by simp [NatMap.get?] at h, fun _ _ _ => rfl⟩ .nil
+        · simp [hlen]
+    exact ⟨hCall,
+      fun start nextV emptyMap ρ₁ ρ₂ J₁ J₂ c hb hle hrel hJ =>
+        eval_unshareArrEmpty_eq_step P (k + 1) hCall (fun k0 hk => by cases hk; exact ihEval)
+          (c.size + jweight J₁) start nextV emptyMap c ρ₁ ρ₂ J₁ J₂ (Nat.le_refl _) hb hle hrel hJ⟩
+
+/-- **Exact Semantic Equivalence of `unshareArrEmptyFir`**:
+unconditional two-way `Fir.evalCall` equality for all `F`, `k`, `f`, `vs`. -/
+theorem unshareArrEmptyFir_evalCall_eq (F : Program) (k : Nat) (f : FunId) (vs : List Val) :
+    evalCall (unshareArrEmptyFir F) k f vs = evalCall F k f vs :=
+  (unshareArrEmpty_joint_eq F k).1 f vs
+
+/-- **Backward Soundness of `unshareArrEmptyFir`** (unconditional, same clock `k`). -/
+theorem unshareArrEmptyFir_evalCall_backward {F : Program} {k : Nat} {f : FunId}
+    {vs : List Val} {v : Val}
+    (h : evalCall (unshareArrEmptyFir F) k f vs = .ok v) :
+    evalCall F k f vs = .ok v := by
+  rwa [unshareArrEmptyFir_evalCall_eq] at h
+
+end UnshareArrEmptyExact
+
+/-! ## 5c. Certified Generic Function-Cloning Kernel (`applyClonePlan`) & Compact Poly-Specialization (`clonePolyFunsFir`) -/
+
+/-- Map over every entry of a `NatMap` with access to its key. -/
+def natMapMapWithKeyAux {α β : Type} (f : Nat → α → β) : NatMap α → Nat → Nat → NatMap β
+  | .leaf, _, _ => .leaf
+  | .node v z o, k, w =>
+    .node (v.map (f k))
+      (natMapMapWithKeyAux f z k (2 * w))
+      (natMapMapWithKeyAux f o (k + w) (2 * w))
+
+/-- Key-aware map over a `NatMap`. -/
+def natMapMapWithKey {α β : Type} (f : Nat → α → β) (m : NatMap α) : NatMap β :=
+  natMapMapWithKeyAux f m 0 1
+
+/-- Strict upper bound on all keys stored in `m`. -/
+def maxKeyNatMap {α : Type} (m : NatMap α) : Nat :=
+  m.toList.foldl (fun acc e => Nat.max acc (e.1 + 1)) 0
+
+/-- Strict upper bound on all `FunId`s in `exports`. -/
+def maxExportBound (exports : List FunId) : Nat :=
+  exports.foldl (fun acc f => Nat.max acc (f + 1)) 0
+
+mutual
+
+/-- Strict upper bound on all `FunId`s referenced by `.call` / `.tcall` in `c`. -/
+def maxCallCode : Code → Nat
+  | .bind _ (.call g _) k => Nat.max (g + 1) (maxCallCode k)
+  | .bind _ _ k => maxCallCode k
+  | .jp _ _ _ b k => Nat.max (maxCallCode b) (maxCallCode k)
+  | .case _ alts d => Nat.max (maxCallAlts alts) (maxCallOpt d)
+  | .tcall g _ => g + 1
+  | .jmp _ _ | .ret _ | .trap => 0
+
+def maxCallAlts : List Alt → Nat
+  | [] => 0
+  | .mk _ b :: rest => Nat.max (maxCallCode b) (maxCallAlts rest)
+
+def maxCallOpt : Option Code → Nat
+  | none => 0
+  | some c => maxCallCode c
+
+end
+
+/-- Strict upper bound on all `FunId`s referenced by `.call` / `.tcall` in any function of `F`. -/
+def maxCallProg (F : Program) : Nat :=
+  F.funs.toList.foldl (fun acc e => Nat.max acc (maxCallCode e.2.body)) 0
+
+/-- Fresh base `FunId` strictly above `F.size`, every key in `F.funs`, every export in
+`F.exports`, and every `.call`/`.tcall` target in any function body of `F`.
+Prevents new clones from colliding with original IDs or capturing unbound calls. -/
+def cloneBase (F : Program) : Nat :=
+  Nat.max (Nat.max (Nat.max F.size (maxKeyNatMap F.funs)) (maxExportBound F.exports))
+    (maxCallProg F)
+
+/-- Untrusted function-cloning plan consumed by the certified `applyClonePlan` kernel:
+- `clones`: list of `(origId, siteMap)` pairs; entry `idx` is materialized at `cloneBase F + idx`
+  if `origId < cloneBase F` and `F.fun? origId` is `some _`.
+- `rewrites`: per-original-function map `f ↦ (siteIdx ↦ targetFunId)`.
+Every redirect is dynamically verified by `checkedRedirect` against `origOf origMap`, so an
+arbitrary/adversarial `ClonePlan` can never violate semantic equivalence. -/
+structure ClonePlan where
+  clones : List (FunId × NatMap FunId) := []
+  rewrites : NatMap (NatMap FunId) := .leaf
+  deriving Inhabited
+
+/-- Map any `FunId` back to its original `FunId` in `F`. -/
+def origOf (origMap : NatMap FunId) (f : FunId) : FunId :=
+  (origMap.get? f).getD f
+
+/-- Certified single call-site redirect: rewrites target `g` to `g'` ONLY when `origOf origMap g' = g`. -/
+def checkedRedirect (origMap : NatMap FunId) (sm : NatMap FunId) (siteIdx : Nat)
+    (g : FunId) : FunId :=
+  match sm.get? siteIdx with
+  | some g' => if origOf origMap g' == g then g' else g
+  | none => g
+
+mutual
+
+/-- Certified DFS call-site rewriter on `IxCC.Fir.Code`: only replaces `.call`/`.tcall` targets
+via `checkedRedirect`, preserving every other construct identically. -/
+def rewriteCallsCode (origMap : NatMap FunId) (sm : NatMap FunId) (idx : Nat) :
+    Code → Code × Nat
+  | .bind x (.call g as) k =>
+    let g' := checkedRedirect origMap sm idx g
+    let (k', idx') := rewriteCallsCode origMap sm (idx + 1) k
+    (.bind x (.call g' as) k', idx')
+  | .bind x r k =>
+    let (k', idx') := rewriteCallsCode origMap sm idx k
+    (.bind x r k', idx')
+  | .jp j ps isRec b k =>
+    let (b', idx1) := rewriteCallsCode origMap sm idx b
+    let (k', idx2) := rewriteCallsCode origMap sm idx1 k
+    (.jp j ps isRec b' k', idx2)
+  | .case x alts d =>
+    let (alts', idx1) := rewriteCallsAlts origMap sm idx alts
+    let (d', idx2) := rewriteCallsOpt origMap sm idx1 d
+    (.case x alts' d', idx2)
+  | .tcall g as =>
+    (.tcall (checkedRedirect origMap sm idx g) as, idx + 1)
+  | .jmp j as => (.jmp j as, idx)
+  | .ret a => (.ret a, idx)
+  | .trap => (.trap, idx)
+
+def rewriteCallsAlts (origMap : NatMap FunId) (sm : NatMap FunId) (idx : Nat) :
+    List Alt → List Alt × Nat
+  | [] => ([], idx)
+  | .mk key b :: rest =>
+    let (b', idx1) := rewriteCallsCode origMap sm idx b
+    let (rest', idx2) := rewriteCallsAlts origMap sm idx1 rest
+    (.mk key b' :: rest', idx2)
+
+def rewriteCallsOpt (origMap : NatMap FunId) (sm : NatMap FunId) (idx : Nat) :
+    Option Code → Option Code × Nat
+  | none => (none, idx)
+  | some c =>
+    let (c', idx1) := rewriteCallsCode origMap sm idx c
+    (some c', idx1)
+
+end
+
+/-- Build `origMap : NatMap FunId` mapping each valid clone `base + idx ↦ origId`. -/
+def buildOrigMapAux (F : Program) (base : Nat) :
+    Nat → List (FunId × NatMap FunId) → NatMap FunId → NatMap FunId
+  | _, [], acc => acc
+  | idx, (origId, _) :: rest, acc =>
+    let acc' :=
+      if origId < base && (F.fun? origId).isSome then
+        acc.insert (base + idx) origId
+      else acc
+    buildOrigMapAux F base (idx + 1) rest acc'
+
+/-- Insert each valid cloned function body (rewritten through `rewriteCallsCode`) at `base + idx`. -/
+def insertClonesAux (F : Program) (origMap : NatMap FunId) (base : Nat) :
+    Nat → List (FunId × NatMap FunId) → NatMap Fun → NatMap Fun
+  | _, [], acc => acc
+  | idx, (origId, sm) :: rest, acc =>
+    let acc' :=
+      if origId < base then
+        match F.fun? origId with
+        | some fd =>
+          acc.insert (base + idx) { fd with body := (rewriteCallsCode origMap sm 0 fd.body).1 }
+        | none => acc
+      else acc
+    insertClonesAux F origMap base (idx + 1) rest acc'
+
+/-- **Certified Generic Function-Cloning Kernel (`applyClonePlan`)**:
+Applies any untrusted `ClonePlan` safely by allocating clones strictly above `cloneBase F`
+and validating every redirected call target via `checkedRedirect`. Returns `F` identically
+when `plan.clones` is empty. -/
+def applyClonePlan (F : Program) (plan : ClonePlan) : Program :=
+  if plan.clones.isEmpty then F
+  else
+    let base := cloneBase F
+    let origMap := buildOrigMapAux F base 0 plan.clones .leaf
+    let funsOrig := natMapMapWithKey
+      (fun f fd =>
+        match plan.rewrites.get? f with
+        | some sm => { fd with body := (rewriteCallsCode origMap sm 0 fd.body).1 }
+        | none => fd)
+      F.funs
+    let funsFinal := insertClonesAux F origMap base 0 plan.clones funsOrig
+    { F with funs := funsFinal, size := base + plan.clones.length }
+
+@[simp] theorem applyClonePlan_exports (F : Program) (plan : ClonePlan) :
+    (applyClonePlan F plan).exports = F.exports := by
+  unfold applyClonePlan; split <;> rfl
+
+@[simp] theorem applyClonePlan_ctors (F : Program) (plan : ClonePlan) :
+    (applyClonePlan F plan).ctors = F.ctors := by
+  unfold applyClonePlan; split <;> rfl
+
+@[simp] theorem applyClonePlan_known (F : Program) (plan : ClonePlan) :
+    (applyClonePlan F plan).known = F.known := by
+  unfold applyClonePlan; split <;> rfl
+
+theorem applyClonePlan_size_le (F : Program) (plan : ClonePlan) :
+    F.size ≤ (applyClonePlan F plan).size := by
+  unfold applyClonePlan
+  split
+  · exact Nat.le_refl _
+  · dsimp only
+    have h1 : F.size ≤ cloneBase F := by
+      unfold cloneBase
+      exact Nat.le_trans (Nat.le_max_left _ _)
+        (Nat.le_trans (Nat.le_max_left _ _) (Nat.le_max_left _ _))
+    exact Nat.le_trans h1 (Nat.le_add_right _ _)
+
+@[simp] theorem applyClonePlan_evalRhs (F : Program) (plan : ClonePlan) (ρ : Env) (r : Rhs) :
+    evalRhs (applyClonePlan F plan) ρ r = evalRhs F ρ r := by
+  unfold applyClonePlan
+  split
+  · rfl
+  · cases r <;> rfl
+
+/-! ### Proof of Exact Semantic Equivalence for `applyClonePlan` -/
+
+section ApplyClonePlanExact
+
+private theorem natMapMapWithKeyAux_get? {α β : Type} (f : Nat → α → β) :
+    ∀ (m : NatMap α) (k w j : Nat),
+      (natMapMapWithKeyAux f m k w).get? j = (m.get? j).map (f (k + w * j))
+  | .leaf, _, _, _ => rfl
+  | .node v z o, k, w, j => by
+    simp only [natMapMapWithKeyAux, NatMap.get?]
+    by_cases hj : j = 0
+    · subst hj; simp
+    · have hj' : (j == 0) = false := by simpa using hj
+      simp only [hj', Bool.false_eq_true, ↓reduceIte]
+      by_cases he : j % 2 = 0
+      · have he' : (j % 2 == 0) = true := by simpa using he
+        simp only [he', ↓reduceIte]
+        rw [natMapMapWithKeyAux_get? f z k (2 * w) (j / 2)]
+        have hk : k + 2 * w * (j / 2) = k + w * j := by
+          generalize hq : j / 2 = q at *
+          have hjq : j = 2 * q := by omega
+          subst hjq
+          rw [Nat.mul_assoc, Nat.mul_left_comm]
+        rw [hk]
+      · have he' : (j % 2 == 0) = false := by simpa using he
+        simp only [he', Bool.false_eq_true, ↓reduceIte]
+        rw [natMapMapWithKeyAux_get? f o (k + w) (2 * w) (j / 2)]
+        have hk : k + w + 2 * w * (j / 2) = k + w * j := by
+          generalize hq : j / 2 = q at *
+          have hjq : j = 2 * q + 1 := by omega
+          subst hjq
+          rw [Nat.mul_add, Nat.mul_one, Nat.mul_assoc, Nat.mul_left_comm w 2 q]
+          omega
+        rw [hk]
+
+private theorem natMapMapWithKey_get? {α β : Type} (f : Nat → α → β) (m : NatMap α) (j : Nat) :
+    (natMapMapWithKey f m).get? j = (m.get? j).map (f j) := by
+  have h := natMapMapWithKeyAux_get? f m 0 1 j
+  simpa [natMapMapWithKey] using h
+
+private theorem foldl_max_ge {α : Type} (f : α → Nat) :
+    ∀ (xs : List α) (init : Nat), init ≤ xs.foldl (fun acc x => Nat.max acc (f x)) init
+  | [], _ => Nat.le_refl _
+  | x :: rest, init =>
+    Nat.le_trans (Nat.le_max_left init (f x)) (foldl_max_ge f rest _)
+
+private theorem foldl_max_mem {α : Type} (f : α → Nat) :
+    ∀ {xs : List α} {x : α} (init : Nat), x ∈ xs →
+      f x ≤ xs.foldl (fun acc y => Nat.max acc (f y)) init
+  | [], _, _, hx => by cases hx
+  | y :: rest, x, init, hx => by
+    rcases List.mem_cons.mp hx with rfl | hmem
+    · exact Nat.le_trans (Nat.le_max_right init (f x)) (foldl_max_ge f rest _)
+    · exact foldl_max_mem f (Nat.max init (f y)) hmem
+
+private theorem get?_none_of_ge_maxKeyNatMap {α : Type} {m : NatMap α} {k : Nat}
+    (hk : maxKeyNatMap m ≤ k) : m.get? k = none := by
+  cases hget : m.get? k with
+  | none => rfl
+  | some x =>
+    have hmem : (k, x) ∈ m.toList := NatMap.mem_toList hget
+    have hle : k + 1 ≤ maxKeyNatMap m := foldl_max_mem (fun e : Nat × α => e.1 + 1) 0 hmem
+    omega
+
+private theorem lt_maxExportBound_of_mem {exports : List FunId} {f : FunId}
+    (hf : f ∈ exports) : f < maxExportBound exports := by
+  have hle : f + 1 ≤ maxExportBound exports := foldl_max_mem (fun x : FunId => x + 1) 0 hf
+  exact Nat.lt_of_succ_le hle
+
+private theorem maxCallCode_le_cloneBase {F : Program} {f : FunId} {fd : Fun}
+    (hfd : F.fun? f = some fd) : maxCallCode fd.body ≤ cloneBase F := by
+  have hmem : (f, fd) ∈ F.funs.toList := NatMap.mem_toList hfd
+  have hle : maxCallCode fd.body ≤ maxCallProg F :=
+    foldl_max_mem (fun e : Nat × Fun => maxCallCode e.2.body) 0 hmem
+  exact Nat.le_trans hle (Nat.le_max_right _ _)
+
+private theorem get?_none_of_ge_cloneBase {F : Program} {f : FunId}
+    (hf : cloneBase F ≤ f) : F.fun? f = none := by
+  apply get?_none_of_ge_maxKeyNatMap
+  have hle : maxKeyNatMap F.funs ≤ cloneBase F := by
+    unfold cloneBase
+    exact Nat.le_trans (Nat.le_max_right _ _)
+      (Nat.le_trans (Nat.le_max_left _ _) (Nat.le_max_left _ _))
+  exact Nat.le_trans hle hf
+
+theorem lt_cloneBase_of_lt_size {F : Program} {f : FunId} (hf : f < F.size) :
+    f < cloneBase F := by
+  have hle : F.size ≤ cloneBase F := by
+    unfold cloneBase
+    exact Nat.le_trans (Nat.le_max_left _ _)
+      (Nat.le_trans (Nat.le_max_left _ _) (Nat.le_max_left _ _))
+  exact Nat.lt_of_lt_of_le hf hle
+
+theorem lt_cloneBase_of_mem_exports {F : Program} {f : FunId} (hf : f ∈ F.exports) :
+    f < cloneBase F := by
+  have h := lt_maxExportBound_of_mem hf
+  have hle : maxExportBound F.exports ≤ cloneBase F := by
+    unfold cloneBase
+    exact Nat.le_trans (Nat.le_max_right _ _) (Nat.le_max_left _ _)
+  exact Nat.lt_of_lt_of_le h hle
+
+private theorem buildOrigMapAux_insertClonesAux_spec (F : Program) (origMap : NatMap FunId)
+    (base : Nat) :
+    ∀ (cs : List (FunId × NatMap FunId)) (idx : Nat) (accO : NatMap FunId) (accF : NatMap Fun),
+      (∀ g, g < base → accO.get? g = none) →
+      (∀ g, base + idx ≤ g → accO.get? g = none ∧ accF.get? g = none) →
+      (∀ g, base ≤ g →
+        (accO.get? g = none ∧ accF.get? g = none) ∨
+        (∃ origId fd sm, accO.get? g = some origId ∧ origId < base ∧ F.fun? origId = some fd ∧
+          accF.get? g = some { fd with body := (rewriteCallsCode origMap sm 0 fd.body).1 })) →
+      (∀ g, g < base → (buildOrigMapAux F base idx cs accO).get? g = none ∧
+        (insertClonesAux F origMap base idx cs accF).get? g = accF.get? g) ∧
+      (∀ g, base ≤ g →
+        ((buildOrigMapAux F base idx cs accO).get? g = none ∧
+         (insertClonesAux F origMap base idx cs accF).get? g = none) ∨
+        (∃ origId fd sm, (buildOrigMapAux F base idx cs accO).get? g = some origId ∧
+          origId < base ∧ F.fun? origId = some fd ∧
+          (insertClonesAux F origMap base idx cs accF).get? g =
+            some { fd with body := (rewriteCallsCode origMap sm 0 fd.body).1 }))
+  | [], _, accO, accF, hlt, _, hge =>
+    ⟨fun g hg => ⟨hlt g hg, rfl⟩, hge⟩
+  | (origId, sm) :: rest, idx, accO, accF, hlt, hhi, hge => by
+    simp only [buildOrigMapAux, insertClonesAux]
+    have hstep :
+        let accO' := if origId < base && (F.fun? origId).isSome then accO.insert (base + idx) origId else accO
+        let accF' := if origId < base then match F.fun? origId with
+          | some fd => accF.insert (base + idx) { fd with body := (rewriteCallsCode origMap sm 0 fd.body).1 }
+          | none => accF else accF
+        (∀ g, g < base → accO'.get? g = none ∧ accF'.get? g = accF.get? g) ∧
+        (∀ g, base + (idx + 1) ≤ g → accO'.get? g = none ∧ accF'.get? g = none) ∧
+        (∀ g, base ≤ g →
+          (accO'.get? g = none ∧ accF'.get? g = none) ∨
+          (∃ oid fd s, accO'.get? g = some oid ∧ oid < base ∧ F.fun? oid = some fd ∧
+            accF'.get? g = some { fd with body := (rewriteCallsCode origMap s 0 fd.body).1 })) := by
+      dsimp only
+      by_cases ho : origId < base
+      · have hdec : (decide (origId < base)) = true := decide_eq_true ho
+        cases hfd : F.fun? origId with
+        | none =>
+          simp only [hdec, Option.isSome_none, Bool.and_false, Bool.false_eq_true, ↓reduceIte]
+          simp only [ho, ↓reduceIte]
+          exact ⟨fun g hg => ⟨hlt g hg, trivial⟩, fun g hg => hhi g (by omega), hge⟩
+        | some fd =>
+          simp only [hdec, Option.isSome_some, Bool.and_true, ↓reduceIte]
+          simp only [ho, ↓reduceIte]
+          refine ⟨fun g hg => ?_, fun g hg => ?_, fun g hg => ?_⟩
+          · have hne : g ≠ base + idx := by omega
+            rw [NatMap.get?_insert_ne _ _ hne, NatMap.get?_insert_ne _ _ hne]
+            exact ⟨hlt g hg, rfl⟩
+          · have hne : g ≠ base + idx := by omega
+            rw [NatMap.get?_insert_ne _ _ hne, NatMap.get?_insert_ne _ _ hne]
+            exact hhi g (by omega)
+          · by_cases heq : g = base + idx
+            · subst heq
+              right
+              exact ⟨origId, fd, sm, NatMap.get?_insert_self _ _ _, ho, hfd,
+                NatMap.get?_insert_self _ _ _⟩
+            · rw [NatMap.get?_insert_ne _ _ heq, NatMap.get?_insert_ne _ _ heq]
+              exact hge g hg
+      · have hdec : (decide (origId < base)) = false := decide_eq_false ho
+        simp only [hdec, Bool.false_and, Bool.false_eq_true, ↓reduceIte]
+        simp only [ho, ↓reduceIte]
+        exact ⟨fun g hg => ⟨hlt g hg, trivial⟩, fun g hg => hhi g (by omega), hge⟩
+    obtain ⟨h1, h2, h3⟩ := hstep
+    obtain ⟨ihLt, ihGe⟩ := buildOrigMapAux_insertClonesAux_spec F origMap base rest (idx + 1) _ _
+      (fun g hg => (h1 g hg).1) h2 h3
+    refine ⟨fun g hg => ?_, ihGe⟩
+    obtain ⟨a, b⟩ := ihLt g hg
+    exact ⟨a, b.trans (h1 g hg).2⟩
+
+mutual
+
+private inductive CodeOrigRel (origMap : NatMap FunId) : Code → Code → Prop
+  | bindCall {x : Var} {g g' : FunId} {as : List Arg} {k k' : Code} :
+      origOf origMap g' = g → CodeOrigRel origMap k k' →
+      CodeOrigRel origMap (.bind x (.call g as) k) (.bind x (.call g' as) k')
+  | bindOther {x : Var} {r : Rhs} {k k' : Code} :
+      (∀ g as, r ≠ .call g as) → CodeOrigRel origMap k k' →
+      CodeOrigRel origMap (.bind x r k) (.bind x r k')
+  | jp {j : JoinId} {ps : List Var} {isRec : Bool} {b b' k k' : Code} :
+      CodeOrigRel origMap b b' → CodeOrigRel origMap k k' →
+      CodeOrigRel origMap (.jp j ps isRec b k) (.jp j ps isRec b' k')
+  | jmp {j : JoinId} {as : List Arg} :
+      CodeOrigRel origMap (.jmp j as) (.jmp j as)
+  | case {x : Var} {alts alts' : List Alt} {d d' : Option Code} :
+      AltsOrigRel origMap alts alts' →
+      OptOrigRel origMap d d' →
+      CodeOrigRel origMap (.case x alts d) (.case x alts' d')
+  | ret {a : Arg} : CodeOrigRel origMap (.ret a) (.ret a)
+  | tcall {g g' : FunId} {as : List Arg} :
+      origOf origMap g' = g → CodeOrigRel origMap (.tcall g as) (.tcall g' as)
+  | trap : CodeOrigRel origMap .trap .trap
+
+private inductive AltsOrigRel (origMap : NatMap FunId) : List Alt → List Alt → Prop
+  | nil : AltsOrigRel origMap [] []
+  | cons {k : IxCC.Key.CtorKey} {b b' : Code} {rest rest' : List Alt} :
+      CodeOrigRel origMap b b' → AltsOrigRel origMap rest rest' →
+      AltsOrigRel origMap (.mk k b :: rest) (.mk k b' :: rest')
+
+private inductive OptOrigRel (origMap : NatMap FunId) : Option Code → Option Code → Prop
+  | none : OptOrigRel origMap none none
+  | some {c c' : Code} : CodeOrigRel origMap c c' → OptOrigRel origMap (some c) (some c')
+
+end
+
+private theorem codeOrigRel_refl {origMap : NatMap FunId} {base : Nat}
+    (hLt : ∀ g, g < base → origMap.get? g = none) :
+    ∀ (c : Code), maxCallCode c ≤ base → CodeOrigRel origMap c c
+  | .bind x r k, hb => by
+    cases r with
+    | call g as =>
+      simp only [maxCallCode, Nat.max_le] at hb
+      exact .bindCall (by simp [origOf, hLt g hb.1]) (codeOrigRel_refl hLt k hb.2)
+    | arg _ | ctor _ _ | proj _ _ _ | prim _ _ =>
+      simp only [maxCallCode] at hb
+      exact .bindOther (by intro _ _ h; cases h) (codeOrigRel_refl hLt k hb)
+  | .jp _ _ _ b k, hb => by
+    simp only [maxCallCode, Nat.max_le] at hb
+    exact .jp (codeOrigRel_refl hLt b hb.1) (codeOrigRel_refl hLt k hb.2)
+  | .jmp _ _, _ => .jmp
+  | .case _ alts d, hb => by
+    simp only [maxCallCode, Nat.max_le] at hb
+    refine .case (altsRefl alts hb.1) ?_
+    cases d with
+    | none => exact .none
+    | some dc => exact .some (codeOrigRel_refl hLt dc hb.2)
+  | .ret _, _ => .ret
+  | .tcall g _, hb => by
+    simp only [maxCallCode] at hb
+    exact .tcall (by simp [origOf, hLt g hb])
+  | .trap, _ => .trap
+where
+  altsRefl : ∀ (as' : List Alt), maxCallAlts as' ≤ base → AltsOrigRel origMap as' as'
+    | [], _ => .nil
+    | .mk _ b :: rest, hb => by
+      simp only [maxCallAlts, Nat.max_le] at hb
+      exact .cons (codeOrigRel_refl hLt b hb.1) (altsRefl rest hb.2)
+
+private theorem origOf_checkedRedirect {origMap : NatMap FunId} {base : Nat}
+    (hLt : ∀ g, g < base → origMap.get? g = none) (sm : NatMap FunId) (idx : Nat)
+    {g : FunId} (hg : g < base) :
+    origOf origMap (checkedRedirect origMap sm idx g) = g := by
+  unfold checkedRedirect
+  cases sm.get? idx with
+  | none => simp [origOf, hLt g hg]
+  | some g' =>
+    dsimp only
+    by_cases h : (origOf origMap g' == g) = true
+    · simp only [h, ↓reduceIte]; exact beq_iff_eq.mp h
+    · have hf : (origOf origMap g' == g) = false := Bool.eq_false_iff.mpr h
+      rw [hf]; simp only [Bool.false_eq_true, ↓reduceIte, origOf, hLt g hg]; rfl
+
+private theorem codeOrigRel_rewriteCallsCode {origMap : NatMap FunId} {base : Nat}
+    (hLt : ∀ g, g < base → origMap.get? g = none) (sm : NatMap FunId) :
+    ∀ (idx : Nat) (c : Code), maxCallCode c ≤ base →
+      CodeOrigRel origMap c (rewriteCallsCode origMap sm idx c).1
+  | idx, .bind x r k, hb => by
+    cases r with
+    | call g as =>
+      simp only [maxCallCode, Nat.max_le] at hb
+      simp only [rewriteCallsCode]
+      exact .bindCall (origOf_checkedRedirect hLt sm idx hb.1)
+        (codeOrigRel_rewriteCallsCode hLt sm (idx + 1) k hb.2)
+    | arg _ | ctor _ _ | proj _ _ _ | prim _ _ =>
+      simp only [maxCallCode] at hb
+      simp only [rewriteCallsCode]
+      exact .bindOther (by intro _ _ h; cases h) (codeOrigRel_rewriteCallsCode hLt sm idx k hb)
+  | idx, .jp _ _ _ b k, hb => by
+    simp only [maxCallCode, Nat.max_le] at hb
+    simp only [rewriteCallsCode]
+    exact .jp (codeOrigRel_rewriteCallsCode hLt sm idx b hb.1)
+      (codeOrigRel_rewriteCallsCode hLt sm (rewriteCallsCode origMap sm idx b).2 k hb.2)
+  | _, .jmp _ _, _ => .jmp
+  | idx, .case _ alts d, hb => by
+    simp only [maxCallCode, Nat.max_le] at hb
+    simp only [rewriteCallsCode]
+    refine .case (altsRel idx alts hb.1) ?_
+    cases d with
+    | none => exact .none
+    | some dc =>
+      exact .some (codeOrigRel_rewriteCallsCode hLt sm (rewriteCallsAlts origMap sm idx alts).2 dc hb.2)
+  | _, .ret _, _ => .ret
+  | idx, .tcall g _, hb => by
+    simp only [maxCallCode] at hb
+    simp only [rewriteCallsCode]
+    exact .tcall (origOf_checkedRedirect hLt sm idx hb)
+  | _, .trap, _ => .trap
+where
+  altsRel : ∀ (idx : Nat) (as' : List Alt), maxCallAlts as' ≤ base →
+      AltsOrigRel origMap as' (rewriteCallsAlts origMap sm idx as').1
+    | _, [], _ => .nil
+    | idx, .mk _ b :: rest, hb => by
+      simp only [maxCallAlts, Nat.max_le] at hb
+      simp only [rewriteCallsAlts]
+      exact .cons (codeOrigRel_rewriteCallsCode hLt sm idx b hb.1)
+        (altsRel (rewriteCallsCode origMap sm idx b).2 rest hb.2)
+
+private inductive JStackCloneRel (origMap : NatMap FunId) : List JEntry → List JEntry → Prop
+  | nil : JStackCloneRel origMap [] []
+  | cons {e₁ e₂ : JEntry} {r₁ r₂ : List JEntry} :
+      JStackCloneRel origMap r₁ r₂ →
+      e₁.id = e₂.id →
+      e₁.charged = e₂.charged →
+      e₁.env = e₂.env →
+      e₁.params = e₂.params →
+      e₁.isRec = e₂.isRec →
+      CodeOrigRel origMap e₁.body e₂.body →
+      JStackCloneRel origMap (e₁ :: r₁) (e₂ :: r₂)
+
+private theorem JStackCloneRel.lookupJ_eq {origMap : NatMap FunId} :
+    ∀ {J₁ J₂ : List JEntry}, JStackCloneRel origMap J₁ J₂ → ∀ (j : JoinId),
+      (lookupJ j J₁ = none ∧ lookupJ j J₂ = none) ∨
+      (∃ e₁ r₁ e₂ r₂,
+        lookupJ j J₁ = some (e₁, r₁) ∧
+        lookupJ j J₂ = some (e₂, r₂) ∧
+        e₁.charged = e₂.charged ∧
+        e₁.env = e₂.env ∧
+        e₁.params = e₂.params ∧
+        CodeOrigRel origMap e₁.body e₂.body ∧
+        JStackCloneRel origMap (e₁.after r₁) (e₂.after r₂))
+  | _, _, .nil, _ => Or.inl ⟨rfl, rfl⟩
+  | _, _, .cons (e₁ := e₁) (e₂ := e₂) (r₁ := r₁) (r₂ := r₂)
+      htail hid hch henv hps hrec hbody, j => by
+    by_cases hje : e₁.id = j
+    · have hje2 : e₂.id = j := hid.symm.trans hje
+      right
+      refine ⟨e₁, r₁, e₂, r₂, by simp [lookupJ, hje], by simp [lookupJ, hje2],
+        hch, henv, hps, hbody, ?_⟩
+      cases hrec1 : e₁.isRec with
+      | false =>
+        have hrec2 : e₂.isRec = false := hrec.symm.trans hrec1
+        simp only [JEntry.after, hrec1, hrec2, Bool.false_eq_true, ↓reduceIte]
+        exact htail
+      | true =>
+        have hrec2 : e₂.isRec = true := hrec.symm.trans hrec1
+        simp only [JEntry.after, hrec1, hrec2, ↓reduceIte]
+        exact .cons htail hid rfl henv hps rfl hbody
+    · have hje2 : e₂.id ≠ j := fun h => hje (hid.trans h)
+      rcases htail.lookupJ_eq j with ⟨h1, h2⟩ | ⟨e₁', r₁', e₂', r₂', hl1, hl2, hch', henv', hps',
+        hbody', hJ'⟩
+      · exact Or.inl ⟨by simp [lookupJ, hje, h1], by simp [lookupJ, hje2, h2]⟩
+      · exact Or.inr ⟨e₁', r₁', e₂', r₂', by simp [lookupJ, hje, hl1], by simp [lookupJ, hje2, hl2],
+          hch', henv', hps', hbody', hJ'⟩
+
+private theorem eval_applyClonePlan_eq_step (F : Program) (plan : ClonePlan)
+    (origMap : NatMap FunId) (k : Nat)
+    (hCall : ∀ g vs, evalCall (applyClonePlan F plan) k g vs = evalCall F k (origOf origMap g) vs)
+    (hSmall : ∀ k0, k = k0 + 1 →
+      ∀ (ρ : Env) (J₁ J₂ : List JEntry) (c₁ c₂ : Code),
+      CodeOrigRel origMap c₁ c₂ →
+      JStackCloneRel origMap J₁ J₂ →
+      eval (applyClonePlan F plan) k0 ρ J₂ c₂ = eval F k0 ρ J₁ c₁) :
+    ∀ (m : Nat) (c₁ c₂ : Code) (ρ : Env) (J₁ J₂ : List JEntry),
+      c₁.size + jweight J₁ ≤ m →
+      CodeOrigRel origMap c₁ c₂ →
+      JStackCloneRel origMap J₁ J₂ →
+      eval (applyClonePlan F plan) k ρ J₂ c₂ = eval F k ρ J₁ c₁ := by
+  intro m; induction m with
+  | zero => intro c₁ _ _ J₁ _ hm; cases c₁ <;> simp [Code.size] at hm
+  | succ m ih =>
+    intro c₁ c₂ ρ J₁ J₂ hm hrel hJ
+    cases hrel with
+    | bindCall horig hk =>
+      rw [eval_bindCall, eval_bindCall]
+      cases evalArgs ρ _ with
+      | none => rfl
+      | some vs =>
+        simp only [Result.ofOption, Result.bind_ok, hCall, horig]
+        cases evalCall F k _ vs with
+        | ok v =>
+          simp only [Result.bind_ok]
+          exact ih _ _ (ρ.insert _ v) J₁ J₂ (by simp [Code.size] at hm; omega) hk hJ
+        | timeout | resource _ | trap | stuck => rfl
+    | bindOther hne hk =>
+      rw [eval_bindRhs (applyClonePlan F plan) k ρ J₂ _ _ _ hne,
+        eval_bindRhs F k ρ J₁ _ _ _ hne, applyClonePlan_evalRhs]
+      cases evalRhs F ρ _ with
+      | ok v =>
+        simp only [Result.bind_ok]
+        exact ih _ _ (ρ.insert _ v) J₁ J₂ (by simp [Code.size] at hm; omega) hk hJ
+      | timeout | resource _ | trap | stuck => rfl
+    | jp hb hk =>
+      rw [eval_jp, eval_jp]
+      exact ih _ _ ρ _ _ (by simp [Code.size, jweight, JEntry.weight] at hm ⊢; omega) hk
+        (.cons hJ rfl rfl rfl rfl rfl hb)
+    | jmp =>
+      rename_i j as
+      rw [eval_jmp, eval_jmp]
+      rcases hJ.lookupJ_eq j with ⟨h1, h2⟩ | ⟨e₁, r₁, e₂, r₂, hl1, hl2, hch, henv, hps, hbody, hJafter⟩
+      · rw [h1, h2]; rfl
+      · rw [hl1, hl2]
+        cases evalArgs ρ as with
+        | none => rfl
+        | some vs =>
+          simp only [Result.ofOption, Result.bind_ok, jumpTo, ← hps, ← henv, ← hch]
+          by_cases hlen : vs.length = e₁.params.length
+          · simp only [hlen, ↓reduceIte]
+            cases hc : e₁.charged with
+            | true =>
+              simp only [ite_true]
+              cases k with
+              | zero => rfl
+              | succ k0 =>
+                simp only [IxCC.Sem.later]
+                exact hSmall k0 rfl (bindAll e₁.env e₁.params vs) (e₁.after r₁) (e₂.after r₂)
+                  e₁.body e₂.body hbody hJafter
+            | false =>
+              simp only [Bool.false_eq_true, ite_false]
+              have hw := lookupJ_weight j hl1
+              have hwa : jweight (e₁.after r₁) = jweight r₁ := e₁.jweight_after r₁
+              exact ih e₁.body e₂.body (bindAll e₁.env e₁.params vs) (e₁.after r₁) (e₂.after r₂)
+                (by simp [Code.size, JEntry.weight, hc] at hm hw ⊢; omega) hbody hJafter
+          · simp [hlen]
+    | case halts hd =>
+      rename_i x alts alts' d d'
+      rw [eval_case, eval_case, applyClonePlan_known]
+      cases ρ.get? x with
+      | none => rfl
+      | some v =>
+        simp only [Result.ofOption, Result.bind_ok]
+        change (match v.asCtor F.known with | some (key, _) => _ | none => (.stuck : Result Val)) = _
+        cases v.asCtor F.known with
+        | none => rfl
+        | some kv =>
+          obtain ⟨key, _⟩ := kv
+          have hAlts : ∀ (as₁ as₂ : List Alt),
+              AltsOrigRel origMap as₁ as₂ →
+              Code.altsSize as₁ + Code.optSize d + jweight J₁ ≤ m →
+              evalAlts (applyClonePlan F plan) k ρ J₂ key as₂ d' =
+                evalAlts F k ρ J₁ key as₁ d := by
+            intro as₁; induction as₁ with
+            | nil =>
+              intro as₂ hfa hsz
+              cases hfa
+              cases hd with
+              | none => rw [evalAlts_nil, evalAlts_nil]
+              | some hrelD =>
+                rw [evalAlts_nil, evalAlts_nil]
+                exact ih _ _ ρ J₁ J₂ (by simp [Code.optSize] at hsz; omega) hrelD hJ
+            | cons a₁ rest₁ ihA =>
+              intro as₂ hfa hsz
+              cases hfa with
+              | cons hbodyRel hrestRel =>
+                rename_i ak ab₁ ab₂ rest₂
+                rw [evalAlts_cons, evalAlts_cons]
+                by_cases hkm : ak = key
+                · simp only [hkm, ↓reduceIte]
+                  exact ih ab₁ ab₂ ρ J₁ J₂ (by simp [Code.altsSize] at hsz; omega) hbodyRel hJ
+                · simp only [hkm, ↓reduceIte]
+                  exact ihA rest₂ hrestRel (by simp [Code.altsSize] at hsz; omega)
+          exact hAlts alts alts' halts (by simp [Code.size] at hm; omega)
+    | ret => rw [eval_ret, eval_ret]
+    | tcall horig =>
+      rename_i g g' as
+      rw [eval_tcall, eval_tcall]
+      cases evalArgs ρ as with
+      | none => rfl
+      | some vs => simp only [Result.ofOption, Result.bind_ok, hCall, horig]
+    | trap => rw [eval_trap, eval_trap]
+
+private theorem applyClonePlan_fun?_rel (F : Program) (plan : ClonePlan)
+    (hne : plan.clones.isEmpty = false) :
+    let origMap := buildOrigMapAux F (cloneBase F) 0 plan.clones .leaf
+    (∀ g, g < cloneBase F → origMap.get? g = none) ∧
+    (∀ g,
+      (F.fun? (origOf origMap g) = none ∧ (applyClonePlan F plan).fun? g = none) ∨
+      (∃ fd fd', F.fun? (origOf origMap g) = some fd ∧
+        (applyClonePlan F plan).fun? g = some fd' ∧
+        fd'.params = fd.params ∧
+        CodeOrigRel origMap fd.body fd'.body)) := by
+  let base := cloneBase F
+  let origMap := buildOrigMapAux F base 0 plan.clones .leaf
+  let funsOrig := natMapMapWithKey
+    (fun f fd =>
+      match plan.rewrites.get? f with
+      | some sm => { fd with body := (rewriteCallsCode origMap sm 0 fd.body).1 }
+      | none => fd)
+    F.funs
+  have hBaseFuns : ∀ g, base ≤ g → funsOrig.get? g = none := by
+    intro g hg
+    dsimp only [funsOrig]
+    rw [natMapMapWithKey_get?]
+    have hnone : F.funs.get? g = none := get?_none_of_ge_cloneBase hg
+    simp [hnone]
+  obtain ⟨hLt, hGe⟩ := buildOrigMapAux_insertClonesAux_spec F origMap base plan.clones 0 .leaf funsOrig
+    (fun _ _ => rfl)
+    (fun g hg => ⟨rfl, hBaseFuns g (by omega)⟩)
+    (fun g hg => Or.inl ⟨rfl, hBaseFuns g hg⟩)
+  have hOrigLt : ∀ g, g < base → origMap.get? g = none := fun g hg => (hLt g hg).1
+  refine ⟨hOrigLt, fun g => ?_⟩
+  have hFunEq : (applyClonePlan F plan).fun? g =
+      (insertClonesAux F origMap base 0 plan.clones funsOrig).get? g := by
+    simp only [applyClonePlan, hne, Bool.false_eq_true, ↓reduceIte, Program.fun?]
+    rfl
+  rw [hFunEq]
+  by_cases hg : g < base
+  · have horig : origOf origMap g = g := by simp [origOf, hOrigLt g hg]
+    rw [horig, (hLt g hg).2]
+    dsimp only [funsOrig]
+    rw [natMapMapWithKey_get?]
+    cases hfd : F.fun? g with
+    | none =>
+      have hfnone : F.funs.get? g = none := hfd
+      exact Or.inl ⟨rfl, by simp [hfnone]⟩
+    | some fd =>
+      have hfsome : F.funs.get? g = some fd := hfd
+      rw [hfsome, Option.map_some]
+      right
+      have hmc := maxCallCode_le_cloneBase hfd
+      cases hsm : plan.rewrites.get? g with
+      | none => exact ⟨fd, fd, rfl, rfl, rfl, codeOrigRel_refl hOrigLt fd.body hmc⟩
+      | some sm =>
+        exact ⟨fd, { fd with body := (rewriteCallsCode origMap sm 0 fd.body).1 },
+          rfl, rfl, rfl, codeOrigRel_rewriteCallsCode hOrigLt sm 0 fd.body hmc⟩
+  · have hgGe : base ≤ g := Nat.le_of_not_lt hg
+    rcases hGe g hgGe with ⟨hO, hF⟩ | ⟨origId, fd, sm, hO, _, hfd, hF⟩
+    · have horig : origOf origMap g = g := by simp only [origOf, origMap, hO]; rfl
+      exact Or.inl ⟨by rw [horig]; exact get?_none_of_ge_cloneBase hgGe, hF⟩
+    · have horig : origOf origMap g = origId := by simp only [origOf, origMap, hO]; rfl
+      right
+      exact ⟨fd, { fd with body := (rewriteCallsCode origMap sm 0 fd.body).1 },
+        by rw [horig]; exact hfd, hF, rfl,
+        codeOrigRel_rewriteCallsCode hOrigLt sm 0 fd.body (maxCallCode_le_cloneBase hfd)⟩
+
+private theorem applyClonePlan_joint_eq (F : Program) (plan : ClonePlan)
+    (hne : plan.clones.isEmpty = false) :
+    let origMap := buildOrigMapAux F (cloneBase F) 0 plan.clones .leaf
+    ∀ (k : Nat),
+      (∀ g vs, evalCall (applyClonePlan F plan) k g vs = evalCall F k (origOf origMap g) vs) ∧
+      (∀ (ρ : Env) (J₁ J₂ : List JEntry) (c₁ c₂ : Code),
+        CodeOrigRel origMap c₁ c₂ →
+        JStackCloneRel origMap J₁ J₂ →
+        eval (applyClonePlan F plan) k ρ J₂ c₂ = eval F k ρ J₁ c₁) := by
+  dsimp only
+  let origMap := buildOrigMapAux F (cloneBase F) 0 plan.clones .leaf
+  obtain ⟨_, hRel⟩ := applyClonePlan_fun?_rel F plan hne
+  intro k; induction k with
+  | zero =>
+    have hCall : ∀ g vs, evalCall (applyClonePlan F plan) 0 g vs =
+        evalCall F 0 (origOf origMap g) vs := by
+      intro g vs
+      rw [evalCall_eq, evalCall_eq]
+      rcases hRel g with ⟨h1, h2⟩ | ⟨fd, fd', h1, h2, hps, _⟩
+      · rw [h1, h2]; rfl
+      · rw [h1, h2]
+        simp only [Result.ofOption, Result.bind_ok, callFun, hps]
+        by_cases hlen : vs.length = fd.params.length <;> simp [hlen]
+    exact ⟨hCall,
+      fun ρ J₁ J₂ c₁ c₂ hcr hJ =>
+        eval_applyClonePlan_eq_step F plan origMap 0 hCall (fun _ h => nomatch h)
+          (c₁.size + jweight J₁) c₁ c₂ ρ J₁ J₂ (Nat.le_refl _) hcr hJ⟩
+  | succ k ih =>
+    obtain ⟨_, ihEval⟩ := ih
+    have hCall : ∀ g vs, evalCall (applyClonePlan F plan) (k + 1) g vs =
+        evalCall F (k + 1) (origOf origMap g) vs := by
+      intro g vs
+      rw [evalCall_eq, evalCall_eq]
+      rcases hRel g with ⟨h1, h2⟩ | ⟨fd, fd', h1, h2, hps, hbody⟩
+      · rw [h1, h2]; rfl
+      · rw [h1, h2]
+        simp only [Result.ofOption, Result.bind_ok, callFun, hps]
+        by_cases hlen : vs.length = fd.params.length
+        · simp only [hlen, ↓reduceIte, IxCC.Sem.later]
+          exact ihEval (bindAll .leaf (fd.params.map (·.1)) vs) [] [] fd.body fd'.body hbody .nil
+        · simp [hlen]
+    exact ⟨hCall,
+      fun ρ J₁ J₂ c₁ c₂ hcr hJ =>
+        eval_applyClonePlan_eq_step F plan origMap (k + 1) hCall (fun k0 hk => by cases hk; exact ihEval)
+          (c₁.size + jweight J₁) c₁ c₂ ρ J₁ J₂ (Nat.le_refl _) hcr hJ⟩
+
+/-- **Exact Semantic Equivalence of `applyClonePlan`** for every original `FunId < cloneBase F`
+(including every `f < F.size`, every `f ∈ F.exports`, and every `f` with `F.fun? f ≠ none`). -/
+theorem applyClonePlan_evalCall_of_lt_base (F : Program) (plan : ClonePlan)
+    (k : Nat) (f : FunId) (vs : List Val) (hf : f < cloneBase F) :
+    evalCall (applyClonePlan F plan) k f vs = evalCall F k f vs := by
+  cases hne : plan.clones.isEmpty with
+  | true => simp [applyClonePlan, hne]
+  | false =>
+    obtain ⟨hOrigLt, _⟩ := applyClonePlan_fun?_rel F plan hne
+    have h := (applyClonePlan_joint_eq F plan hne k).1 f vs
+    have horig : origOf (buildOrigMapAux F (cloneBase F) 0 plan.clones .leaf) f = f := by
+      simp [origOf, hOrigLt f hf]
+    rwa [horig] at h
+
+/-- **Exact Semantic Equivalence of `applyClonePlan`** for every `f < F.size`. -/
+theorem applyClonePlan_evalCall_eq (F : Program) (plan : ClonePlan)
+    (k : Nat) (f : FunId) (vs : List Val) (hf : f < F.size) :
+    evalCall (applyClonePlan F plan) k f vs = evalCall F k f vs :=
+  applyClonePlan_evalCall_of_lt_base F plan k f vs (lt_cloneBase_of_lt_size hf)
+
+theorem applyClonePlan_fun?_params_length_of_lt_base (F : Program) (plan : ClonePlan)
+    {f : FunId} (hf : f < cloneBase F) :
+    ((applyClonePlan F plan).fun? f).map (·.params.length) = (F.fun? f).map (·.params.length) := by
+  cases hne : plan.clones.isEmpty with
+  | true => simp [applyClonePlan, hne]
+  | false =>
+    obtain ⟨hOrigLt, hRel⟩ := applyClonePlan_fun?_rel F plan hne
+    have horig : origOf (buildOrigMapAux F (cloneBase F) 0 plan.clones .leaf) f = f := by
+      simp [origOf, hOrigLt f hf]
+    rcases hRel f with ⟨h1, h2⟩ | ⟨fd, fd', h1, h2, hps, _⟩
+    · rw [horig] at h1; rw [h1, h2]
+    · rw [horig] at h1; rw [h1, h2, Option.map_some, Option.map_some, hps]
+
+end ApplyClonePlanExact
+
+/-! ### Untrusted Compact Poly-Specialization Planner (`planCompactPolyClones`) -/
+
+section CompactPolyPlanner
+
+private def polySrcCid? : IxCC.Key.CtorKey → Option Nat
+  | .src c => some c
+  | _ => none
+
+private structure PolyTagUF where
+  parent : Array Nat := #[]
+  /-- `some 0` = Nat; `some (c + 1)` = ctor family `c`; `some 999999999` = mixed/conflict. -/
+  tag : Array (Option Nat) := #[]
+  isList : Array Bool := #[]
+  isOpt : Array Bool := #[]
+  isArr : Array Bool := #[]
+  isProd : Array Bool := #[]
+  child0 : Array (Option Nat) := #[]
+  child1 : Array (Option Nat) := #[]
+
+private def PolyTagUF.add (u : PolyTagUF) : Nat × PolyTagUF :=
+  let id := u.parent.size
+  (id, {
+    parent := u.parent.push id
+    tag := u.tag.push none
+    isList := u.isList.push false
+    isOpt := u.isOpt.push false
+    isArr := u.isArr.push false
+    isProd := u.isProd.push false
+    child0 := u.child0.push none
+    child1 := u.child1.push none
+  })
+
+private def PolyTagUF.addMany (u : PolyTagUF) (n : Nat) : Nat × PolyTagUF := Id.run do
+  let start := u.parent.size
+  let mut par := u.parent
+  let mut tg := u.tag
+  let mut iL := u.isList
+  let mut iO := u.isOpt
+  let mut iA := u.isArr
+  let mut iP := u.isProd
+  let mut c0 := u.child0
+  let mut c1 := u.child1
+  for i in [:n] do
+    par := par.push (start + i)
+    tg := tg.push none
+    iL := iL.push false
+    iO := iO.push false
+    iA := iA.push false
+    iP := iP.push false
+    c0 := c0.push none
+    c1 := c1.push none
+  return (start, { parent := par, tag := tg, isList := iL, isOpt := iO, isArr := iA, isProd := iP, child0 := c0, child1 := c1 })
+
+private def PolyTagUF.findFuel : Nat → PolyTagUF → Nat → Nat × PolyTagUF
+  | 0, u, x => (x, u)
+  | fuel + 1, u, x =>
+    let p := u.parent.getD x x
+    if p == x then (x, u)
+    else
+      let (r, u1) := PolyTagUF.findFuel fuel u p
+      (r, { u1 with parent := u1.parent.set! x r })
+
+private def PolyTagUF.find (u : PolyTagUF) (x : Nat) : Nat × PolyTagUF :=
+  PolyTagUF.findFuel (u.parent.size + 1) u x
+
+private def PolyTagUF.findRoFuel : Nat → Array Nat → Nat → Nat
+  | 0, _, x => x
+  | fuel + 1, par, x =>
+    let p := par.getD x x
+    if p == x then x else PolyTagUF.findRoFuel fuel par p
+
+private def PolyTagUF.findRo (u : PolyTagUF) (x : Nat) : Nat :=
+  PolyTagUF.findRoFuel (u.parent.size + 1) u.parent x
+
+private def polyMergeTag : Option Nat → Option Nat → Option Nat
+  | none, b => b
+  | a, none => a
+  | some a, some b => if a == b then some a else some 999999999
+
+private def PolyTagUF.unionFuel : Nat → PolyTagUF → Nat → Nat → Nat × PolyTagUF
+  | 0, u, a, _ => (a, u)
+  | fuel + 1, u, a, b =>
+    let (ra, u1) := u.find a
+    let (rb, u2) := u1.find b
+    if ra == rb then (ra, u2)
+    else
+      let tagM := polyMergeTag (u2.tag.getD ra none) (u2.tag.getD rb none)
+      let c0a := u2.child0.getD ra none
+      let c0b := u2.child0.getD rb none
+      let c1a := u2.child1.getD ra none
+      let c1b := u2.child1.getD rb none
+      let u3 : PolyTagUF := {
+        parent := u2.parent.set! rb ra
+        tag := u2.tag.set! ra tagM
+        isList := u2.isList.set! ra (u2.isList.getD ra false || u2.isList.getD rb false)
+        isOpt := u2.isOpt.set! ra (u2.isOpt.getD ra false || u2.isOpt.getD rb false)
+        isArr := u2.isArr.set! ra (u2.isArr.getD ra false || u2.isArr.getD rb false)
+        isProd := u2.isProd.set! ra (u2.isProd.getD ra false || u2.isProd.getD rb false)
+        child0 := u2.child0.set! ra (c0a.orElse fun () => c0b)
+        child1 := u2.child1.set! ra (c1a.orElse fun () => c1b)
+      }
+      let u4 := match c0a, c0b with
+        | some x, some y => (PolyTagUF.unionFuel fuel u3 x y).2
+        | _, _ => u3
+      let u5 := match c1a, c1b with
+        | some x, some y => (PolyTagUF.unionFuel fuel u4 x y).2
+        | _, _ => u4
+      (ra, u5)
+
+private def PolyTagUF.union (u : PolyTagUF) (a b : Nat) : Nat × PolyTagUF :=
+  PolyTagUF.unionFuel 10 u a b
+
+private def PolyTagUF.getChild0 (u : PolyTagUF) (x : Nat) : Nat × PolyTagUF :=
+  let (r, u1) := u.find x
+  match u1.child0.getD r none with
+  | some c => (c, u1)
+  | none =>
+    let (c, u2) := u1.add
+    (c, { u2 with child0 := u2.child0.set! r (some c) })
+
+private def PolyTagUF.getChild1 (u : PolyTagUF) (x : Nat) : Nat × PolyTagUF :=
+  let (r, u1) := u.find x
+  match u1.child1.getD r none with
+  | some c => (c, u1)
+  | none =>
+    let (c, u2) := u1.add
+    (c, { u2 with child1 := u2.child1.set! r (some c) })
+
+private def PolyTagUF.markNat (u : PolyTagUF) (x : Nat) : PolyTagUF :=
+  let (r, u1) := u.find x
+  { u1 with tag := u1.tag.set! r (polyMergeTag (u1.tag.getD r none) (some 0)) }
+
+private def PolyTagUF.markTag (u : PolyTagUF) (x : Nat) (k : Nat) : PolyTagUF :=
+  let (r, u1) := u.find x
+  { u1 with tag := u1.tag.set! r (polyMergeTag (u1.tag.getD r none) (some (k + 1))) }
+
+private def PolyTagUF.markList (u : PolyTagUF) (x : Nat) : PolyTagUF :=
+  let (r, u1) := u.find x
+  { u1 with isList := u1.isList.set! r true }
+
+private def PolyTagUF.markOpt (u : PolyTagUF) (x : Nat) : PolyTagUF :=
+  let (r, u1) := u.find x
+  { u1 with isOpt := u1.isOpt.set! r true }
+
+private def PolyTagUF.markArr (u : PolyTagUF) (x : Nat) : PolyTagUF :=
+  let (r, u1) := u.find x
+  { u1 with isArr := u1.isArr.set! r true }
+
+private def PolyTagUF.markProd (u : PolyTagUF) (x : Nat) : PolyTagUF :=
+  let (r, u1) := u.find x
+  { u1 with isProd := u1.isProd.set! r true }
+
+private def PolyTagUF.render (u : PolyTagUF) : Nat → Nat → String
+  | 0, _ => "*"
+  | depth + 1, x =>
+    let r := u.findRo x
+    if u.isList.getD r false then
+      let es := match u.child0.getD r none with | some c => u.render depth c | none => "?"
+      s!"L({es})"
+    else if u.isArr.getD r false then
+      let es := match u.child0.getD r none with | some c => u.render depth c | none => "?"
+      s!"A({es})"
+    else if u.isOpt.getD r false then
+      let es := match u.child0.getD r none with | some c => u.render depth c | none => "?"
+      s!"O({es})"
+    else if u.isProd.getD r false then
+      let s0 := match u.child0.getD r none with | some c => u.render depth c | none => "?"
+      let s1 := match u.child1.getD r none with | some c => u.render depth c | none => "?"
+      s!"P({s0},{s1})"
+    else
+      match u.tag.getD r none with
+      | some 0 => "N"
+      | some 999999999 => "!"
+      | some c => s!"C{c - 1}"
+      | none => "?"
+
+private structure PolyCtorScanState where
+  ckIds : Std.HashMap Nat Nat := {}
+  idToCk : Array Nat := #[]
+  par : Array Nat := #[]
+
+private def PolyCtorScanState.getCk (st : PolyCtorScanState) (c : Nat) : Nat × PolyCtorScanState :=
+  match st.ckIds[c]? with
+  | some i => (i, st)
+  | none =>
+    let i := st.idToCk.size
+    (i, { ckIds := st.ckIds.insert c i, idToCk := st.idToCk.push c, par := st.par.push i })
+
+private def polyFindParFuel : Nat → Array Nat → Nat → Nat
+  | 0, _, x => x
+  | fuel + 1, par, x =>
+    let p := par.getD x x
+    if p == x then x else polyFindParFuel fuel par p
+
+mutual
+
+private def polyScanCasesCode : Code → PolyCtorScanState → PolyCtorScanState
+  | .bind _ (.ctor ci _) k, st =>
+    let st1 := match polySrcCid? ci.key with | some c => (st.getCk c).2 | none => st
+    polyScanCasesCode k st1
+  | .bind _ (.proj _ ck _) k, st =>
+    let st1 := match polySrcCid? ck with | some c => (st.getCk c).2 | none => st
+    polyScanCasesCode k st1
+  | .bind _ _ k, st => polyScanCasesCode k st
+  | .jp _ _ _ b k, st => polyScanCasesCode k (polyScanCasesCode b st)
+  | .case _ alts d, st =>
+    let (ids, st1) := alts.foldl (init := (([] : List Nat), st)) fun (is, s) (.mk ck _) =>
+      match polySrcCid? ck with
+      | some c => let (i, s') := s.getCk c; (i :: is, s')
+      | none => (is, s)
+    let st2 := match ids with
+      | i0 :: rest =>
+        let par' := rest.foldl (init := st1.par) fun p i =>
+          let r0 := polyFindParFuel (p.size + 1) p i0
+          let ri := polyFindParFuel (p.size + 1) p i
+          if r0 == ri then p else p.set! ri r0
+        { st1 with par := par' }
+      | [] => st1
+    polyScanCasesOpt d (polyScanCasesAlts alts st2)
+  | _, st => st
+
+private def polyScanCasesAlts : List Alt → PolyCtorScanState → PolyCtorScanState
+  | [], st => st
+  | .mk _ b :: rest, st => polyScanCasesAlts rest (polyScanCasesCode b st)
+
+private def polyScanCasesOpt : Option Code → PolyCtorScanState → PolyCtorScanState
+  | none, st => st
+  | some c, st => polyScanCasesCode c st
+
+end
+
+private structure PolyCtorFamInfo where
+  famMap : Std.HashMap Nat Nat
+  famSize : Std.HashMap Nat Nat
+  nilCid? : Option Nat
+  consCid? : Option Nat
+  natZeroCid? : Option Nat
+  natSuccCid? : Option Nat
+  boolFalseCid? : Option Nat
+  boolTrueCid? : Option Nat
+  optNones : Std.HashSet Nat
+  optSomes : Std.HashSet Nat
+  prodCtors : Std.HashSet Nat
+
+private def polyBuildCtorFamInfo (P : Program) : PolyCtorFamInfo := Id.run do
+  let mut st : PolyCtorScanState := {}
+  for (_, fd) in P.funList do
+    st := polyScanCasesCode fd.body st
+  let mut arityMap : Std.HashMap Nat Nat := {}
+  for c in P.ctors do
+    if let some cid := polySrcCid? c.key then
+      arityMap := arityMap.insert cid c.arity
+  let mut groups : Std.HashMap Nat (List Nat) := {}
+  for i in [:st.idToCk.size] do
+    let r := polyFindParFuel (st.par.size + 1) st.par i
+    let cid := st.idToCk.getD i 0
+    groups := groups.insert r (cid :: groups.getD r [])
+  let natZeroCid? := P.known.natZero.bind polySrcCid?
+  let natSuccCid? := P.known.natSucc.bind polySrcCid?
+  let mut famMap : Std.HashMap Nat Nat := {}
+  let mut famSize : Std.HashMap Nat Nat := {}
+  let mut optNones : Std.HashSet Nat := {}
+  let mut optSomes : Std.HashSet Nat := {}
+  let mut prodCtors : Std.HashSet Nat := {}
+  for (_, cids) in groups.toList do
+    if let c0 :: _ := cids then
+      let canon := cids.foldl (init := c0) fun acc c => if c < acc then c else acc
+      famSize := famSize.insert canon cids.length
+      for c in cids do famMap := famMap.insert c canon
+      let isNatFam := cids.any fun c => some c == natZeroCid? || some c == natSuccCid?
+      if !isNatFam && cids.length == 2 then
+        let c1 := cids.getD 1 c0
+        let a0 := arityMap.getD c0 99
+        let a1 := arityMap.getD c1 99
+        if a0 == 0 && a1 == 1 then
+          optNones := optNones.insert c0
+          optSomes := optSomes.insert c1
+        else if a0 == 1 && a1 == 0 then
+          optNones := optNones.insert c1
+          optSomes := optSomes.insert c0
+      if cids.length == 1 && arityMap.getD c0 99 == 2 then
+        prodCtors := prodCtors.insert c0
+  return {
+    famMap
+    famSize
+    nilCid? := P.known.listNil.bind polySrcCid?
+    consCid? := P.known.listCons.bind polySrcCid?
+    natZeroCid?
+    natSuccCid?
+    boolFalseCid? := P.known.boolFalse.bind polySrcCid?
+    boolTrueCid? := P.known.boolTrue.bind polySrcCid?
+    optNones
+    optSomes
+    prodCtors
+  }
+
+private def PolyCtorFamInfo.isBasic (fi : PolyCtorFamInfo) (ck : IxCC.Key.CtorKey) : Bool :=
+  match polySrcCid? ck with
+  | none => false
+  | some c =>
+    some c == fi.nilCid? || some c == fi.consCid? ||
+    some c == fi.natZeroCid? || some c == fi.natSuccCid? ||
+    some c == fi.boolFalseCid? || some c == fi.boolTrueCid? ||
+    fi.optNones.contains c || fi.optSomes.contains c
+
+private def PolyCtorFamInfo.isSafeFieldCtor (fi : PolyCtorFamInfo) (cid arity : Nat) : Bool :=
+  if some cid == fi.nilCid? || some cid == fi.consCid? ||
+     some cid == fi.natZeroCid? || some cid == fi.natSuccCid? ||
+     some cid == fi.boolFalseCid? || some cid == fi.boolTrueCid? ||
+     fi.optNones.contains cid || fi.optSomes.contains cid ||
+     fi.prodCtors.contains cid then false
+  else
+    let fsz := fi.famSize.getD (fi.famMap.getD cid cid) 1
+    arity ≥ 3 || fsz ≥ 3
+
+private structure PolyPureScan where
+  casedList : Bool := false
+  onlyBasic : Bool := true
+  hdVars : Std.HashSet Var := {}
+  hdInspected : Bool := false
+  listVars : Std.HashSet Var := {}
+  optVars : Std.HashSet Var := {}
+  retList : Bool := false
+  retOptHd : Bool := false
+  callees : List FunId := []
+
+mutual
+
+private def polyScanPureCode (fi : PolyCtorFamInfo) : Code → PolyPureScan → PolyPureScan
+  | .bind x r k, s0 =>
+    let s1 := match r with
+      | .arg (.var y) =>
+        let hv := if s0.hdVars.contains y then s0.hdVars.insert x else s0.hdVars
+        let lv := if s0.listVars.contains y then s0.listVars.insert x else s0.listVars
+        let ov := if s0.optVars.contains y then s0.optVars.insert x else s0.optVars
+        { s0 with hdVars := hv, listVars := lv, optVars := ov }
+      | .ctor ci as =>
+        let ok := s0.onlyBasic && fi.isBasic ci.key
+        let cid? := polySrcCid? ci.key
+        let isCons := cid?.isSome && cid? == fi.consCid?
+        let isNil := cid?.isSome && cid? == fi.nilCid?
+        let isOptSome := match cid? with | some c => fi.optSomes.contains c | none => false
+        let badCons := isCons && match as with | [.lit _, _] => true | _ => false
+        let lv := if isCons || isNil then s0.listVars.insert x else s0.listVars
+        let ov := if isOptSome && as.any (fun | .var v => s0.hdVars.contains v | _ => false) then
+          s0.optVars.insert x else s0.optVars
+        { s0 with onlyBasic := ok && !badCons, listVars := lv, optVars := ov }
+      | .proj y ck i =>
+        let ok := s0.onlyBasic && fi.isBasic ck
+        let isCons := match polySrcCid? ck with | some c => some c == fi.consCid? | none => false
+        if isCons && i == 0 then
+          { s0 with onlyBasic := ok, hdVars := s0.hdVars.insert x, listVars := s0.listVars.insert y }
+        else if isCons && i == 1 then
+          { s0 with onlyBasic := ok, listVars := (s0.listVars.insert y).insert x }
+        else
+          let insp := s0.hdInspected || s0.hdVars.contains y
+          { s0 with onlyBasic := ok, hdInspected := insp }
+      | .prim _ as =>
+        let insp := s0.hdInspected || as.any fun | .var v => s0.hdVars.contains v | _ => false
+        { s0 with hdInspected := insp }
+      | .call g _ => { s0 with callees := g :: s0.callees }
+      | _ => s0
+    polyScanPureCode fi k s1
+  | .jp _ _ _ b k, s0 => polyScanPureCode fi k (polyScanPureCode fi b s0)
+  | .case x alts d, s0 =>
+    let isListCase := alts.any fun (.mk ck _) =>
+      match polySrcCid? ck with | some c => some c == fi.nilCid? || some c == fi.consCid? | none => false
+    let insp := s0.hdInspected || s0.hdVars.contains x
+    let lv := if isListCase then s0.listVars.insert x else s0.listVars
+    polyScanPureOpt fi d
+      (polyScanPureAlts fi alts
+        { s0 with casedList := s0.casedList || isListCase, hdInspected := insp, listVars := lv })
+  | .ret (.var v), s0 =>
+    { s0 with retList := s0.retList || s0.listVars.contains v, retOptHd := s0.retOptHd || s0.optVars.contains v }
+  | .tcall g _, s0 => { s0 with callees := g :: s0.callees }
+  | _, s0 => s0
+
+private def polyScanPureAlts (fi : PolyCtorFamInfo) : List Alt → PolyPureScan → PolyPureScan
+  | [], s => s
+  | .mk ck b :: rest, s =>
+    let ok := s.onlyBasic && fi.isBasic ck
+    polyScanPureAlts fi rest (polyScanPureCode fi b { s with onlyBasic := ok })
+
+private def polyScanPureOpt (fi : PolyCtorFamInfo) : Option Code → PolyPureScan → PolyPureScan
+  | none, s => s
+  | some c, s => polyScanPureCode fi c s
+
+end
+
+private structure PolyCandSummary where
+  listParamIdxs : List Nat
+  retIsSameList : Bool
+  retIsOptElem : Bool
+
+private def polyDetectSmallListHelpers (P : Program) (fi : PolyCtorFamInfo) :
+    Std.HashSet FunId × Std.HashMap FunId PolyCandSummary := Id.run do
+  let mut baseCands : Std.HashSet FunId := {}
+  let mut allScans : Std.HashMap FunId PolyPureScan := {}
+  for (f, fd) in P.funList do
+    if fd.vars ≤ 24 then
+      let sc := polyScanPureCode fi fd.body {}
+      allScans := allScans.insert f sc
+      let hasListParam := fd.params.any fun (p, _) => sc.listVars.contains p
+      if sc.casedList && sc.onlyBasic && !sc.hdInspected && hasListParam then
+        baseCands := baseCands.insert f
+  let mut cands := baseCands
+  for _ in [0:8] do
+    let mut changed := false
+    for (f, fd) in P.funList do
+      if !cands.contains f && fd.vars ≤ 12 then
+        if let some sc := allScans[f]? then
+          let cs := sc.callees.eraseDups.filter (· != f)
+          if sc.onlyBasic && !sc.hdInspected && !cs.isEmpty && cs.all (fun g => cands.contains g) then
+            cands := cands.insert f
+            changed := true
+    if !changed then break
+  for _ in [0:16] do
+    let mut changed := false
+    let mut next : Std.HashSet FunId := {}
+    for f in cands.toList do
+      if let some sc := allScans[f]? then
+        if sc.callees.all (fun g => cands.contains g) then
+          next := next.insert f
+        else
+          changed := true
+    cands := next
+    if !changed then break
+  let mut summaries : Std.HashMap FunId PolyCandSummary := {}
+  for f in cands.toList do
+    if let (some fd, some sc) := (P.fun? f, allScans[f]?) then
+      let idxs := fd.params.zipIdx.filterMap fun ((p, _), idx) =>
+        if sc.listVars.contains p then some idx else none
+      summaries := summaries.insert f {
+        listParamIdxs := if idxs.isEmpty then [0] else idxs
+        retIsSameList := sc.retList
+        retIsOptElem := sc.retOptHd
+      }
+  for _ in [0:4] do
+    for f in cands.toList do
+      if let (some sc, some cur) := (allScans[f]?, summaries[f]?) then
+        let mut rSame := cur.retIsSameList
+        let mut rOpt := cur.retIsOptElem
+        for h in sc.callees do
+          if h != f then
+            if let some hs := summaries[h]? then
+              rSame := rSame || hs.retIsSameList
+              rOpt := rOpt || hs.retIsOptElem
+        summaries := summaries.insert f { cur with retIsSameList := rSame, retIsOptElem := rOpt }
+  return (cands, summaries)
+
+private structure PolyTagState where
+  /-- Flat O(1) slot base per `f < funBase.size` (`funBase[f] = startSlot`, `funLim[f] = vars`). -/
+  funBase : Array Nat := #[]
+  funLim : Array Nat := #[]
+  rSlotArr : Array Nat := #[]
+  extraVSlot : Std.HashMap (FunId × Var) Nat := {}
+  extraRSlot : Std.HashMap FunId Nat := {}
+  fieldSlot : Std.HashMap (Nat × Nat) Nat := {}
+  uf : PolyTagUF := {}
+
+private def PolyTagState.getV (st : PolyTagState) (f : FunId) (v : Var) : Nat × PolyTagState :=
+  if h : f < st.funBase.size then
+    let lim := st.funLim.getD f 0
+    if v < lim then (st.funBase[f] + v, st)
+    else
+      match st.extraVSlot[(f, v)]? with
+      | some s => (s, st)
+      | none =>
+        let (s, uf') := st.uf.add
+        (s, { st with extraVSlot := st.extraVSlot.insert (f, v) s, uf := uf' })
+  else
+    match st.extraVSlot[(f, v)]? with
+    | some s => (s, st)
+    | none =>
+      let (s, uf') := st.uf.add
+      (s, { st with extraVSlot := st.extraVSlot.insert (f, v) s, uf := uf' })
+
+private def PolyTagState.getVRo (st : PolyTagState) (f : FunId) (v : Var) : Option Nat :=
+  if h : f < st.funBase.size then
+    if v < st.funLim.getD f 0 then some (st.funBase[f] + v)
+    else st.extraVSlot[(f, v)]?
+  else st.extraVSlot[(f, v)]?
+
+private def PolyTagState.getR? (st : PolyTagState) (f : FunId) : Option Nat :=
+  if h : f < st.rSlotArr.size then
+    let s := st.rSlotArr[f]
+    if s == 0 then st.extraRSlot[f]? else some (s - 1)
+  else st.extraRSlot[f]?
+
+private def PolyTagState.getField (st : PolyTagState) (cid fi : Nat) : Nat × PolyTagState :=
+  match st.fieldSlot[(cid, fi)]? with
+  | some s => (s, st)
+  | none =>
+    let (s, uf') := st.uf.add
+    (s, { st with fieldSlot := st.fieldSlot.insert (cid, fi) s, uf := uf' })
+
+mutual
+
+private def polyAddTagCode (P : Program) (fi : PolyCtorFamInfo) (cands : Std.HashSet FunId)
+    (summaries : Std.HashMap FunId PolyCandSummary)
+    (qParams : Std.HashSet (FunId × Nat))
+    (f : FunId) (jps : Std.HashMap JoinId (List Var)) : Code → PolyTagState → PolyTagState
+  | .bind x r k, st0 =>
+    let (sx, st1) := st0.getV f x
+    let st2 := match r with
+      | .arg (.var y) =>
+        let (sy, st') := st1.getV f y
+        { st' with uf := (st'.uf.union sx sy).2 }
+      | .arg (.lit _) => { st1 with uf := st1.uf.markNat sx }
+      | .arg .erased => st1
+      | .ctor ci as =>
+        match polySrcCid? ci.key with
+        | none => st1
+        | some cid =>
+          if some cid == fi.natZeroCid? || some cid == fi.natSuccCid? then
+            { st1 with uf := st1.uf.markNat sx }
+          else if some cid == fi.nilCid? then { st1 with uf := st1.uf.markList sx }
+          else if some cid == fi.consCid? then
+            let u1 := st1.uf.markList sx
+            match as with
+            | [hd, tl] =>
+              let (c0, u2) := u1.getChild0 sx
+              let stA : PolyTagState := match hd with
+                | .var v =>
+                  let (sv, st') := PolyTagState.getV { st1 with uf := u2 } f v
+                  { st' with uf := (st'.uf.union c0 sv).2 }
+                | .lit _ => { st1 with uf := u2.markNat c0 }
+                | .erased => { st1 with uf := u2 }
+              match tl with
+              | .var v =>
+                let (sv, st') := stA.getV f v
+                { st' with uf := (st'.uf.union sx sv).2 }
+              | _ => stA
+            | _ => { st1 with uf := u1 }
+          else if fi.optNones.contains cid then
+            { st1 with uf := st1.uf.markOpt sx }
+          else if fi.optSomes.contains cid then
+            let u1 := st1.uf.markOpt sx
+            match as with
+            | [a0] =>
+              let (c0, u2) := u1.getChild0 sx
+              match a0 with
+              | .var v =>
+                let (sv, st') := PolyTagState.getV { st1 with uf := u2 } f v
+                { st' with uf := (st'.uf.union c0 sv).2 }
+              | .lit _ => { st1 with uf := u2.markNat c0 }
+              | .erased => { st1 with uf := u2 }
+            | _ => { st1 with uf := u1 }
+          else if fi.prodCtors.contains cid then
+            let u1 := st1.uf.markProd sx
+            match as with
+            | [a0, a1] =>
+              let (c0, u2) := u1.getChild0 sx
+              let (c1, u3) := u2.getChild1 sx
+              let stA : PolyTagState := match a0 with
+                | .var v =>
+                  let (sv, st') := PolyTagState.getV { st1 with uf := u3 } f v
+                  { st' with uf := (st'.uf.union c0 sv).2 }
+                | .lit _ => { st1 with uf := u3.markNat c0 }
+                | .erased => { st1 with uf := u3 }
+              match a1 with
+              | .var v =>
+                let (sv, st') := stA.getV f v
+                { st' with uf := (st'.uf.union c1 sv).2 }
+              | .lit _ => { stA with uf := stA.uf.markNat c1 }
+              | .erased => stA
+            | _ => { st1 with uf := u1 }
+          else
+            let stT : PolyTagState := { st1 with uf := st1.uf.markTag sx (fi.famMap.getD cid cid) }
+            if fi.isSafeFieldCtor cid as.length then
+              as.zipIdx.foldl (init := stT) fun s (a, idx) =>
+                let (sf, s1) := s.getField cid idx
+                match a with
+                | .var v => let (sv, s2) := s1.getV f v; { s2 with uf := (s2.uf.union sf sv).2 }
+                | .lit _ => { s1 with uf := s1.uf.markNat sf }
+                | .erased => s1
+            else stT
+      | .proj y ck i =>
+        let (sy, st') := st1.getV f y
+        match polySrcCid? ck with
+        | none => st'
+        | some cid =>
+          if some cid == fi.natSuccCid? then
+            { st' with uf := (st'.uf.markNat sy).markNat sx }
+          else if some cid == fi.consCid? then
+            let u1 := st'.uf.markList sy
+            if i == 0 then
+              let (c0, u2) := u1.getChild0 sy
+              { st' with uf := (u2.union c0 sx).2 }
+            else if i == 1 then { st' with uf := (u1.union sy sx).2 }
+            else { st' with uf := u1 }
+          else if fi.optSomes.contains cid && i == 0 then
+            let u1 := st'.uf.markOpt sy
+            let (c0, u2) := u1.getChild0 sy
+            { st' with uf := (u2.union c0 sx).2 }
+          else if fi.prodCtors.contains cid && (i == 0 || i == 1) then
+            let u1 := st'.uf.markProd sy
+            let (ci, u2) := if i == 0 then u1.getChild0 sy else u1.getChild1 sy
+            { st' with uf := (u2.union ci sx).2 }
+          else
+            let stT : PolyTagState := { st' with uf := st'.uf.markTag sy (fi.famMap.getD cid cid) }
+            match stT.fieldSlot[(cid, i)]? with
+            | some sf => { stT with uf := (stT.uf.union sf sx).2 }
+            | none => stT
+      | .prim (.arr aop) as =>
+        match aop, as with
+        | .empty, _ => { st1 with uf := st1.uf.markArr sx }
+        | .replicate, [_, a] =>
+          let u1 := st1.uf.markArr sx
+          let (c0, u2) := u1.getChild0 sx
+          match a with
+          | .var v =>
+            let (sv, st') := PolyTagState.getV { st1 with uf := u2 } f v
+            { st' with uf := (st'.uf.union c0 sv).2 }
+          | .lit _ => { st1 with uf := u2.markNat c0 }
+          | .erased => { st1 with uf := u2 }
+        | .get, [.var a, _] =>
+          let (sa, st') := st1.getV f a
+          let u1 := st'.uf.markArr sa
+          let (c0, u2) := u1.getChild0 sa
+          { st' with uf := (u2.union c0 sx).2 }
+        | .set, [.var a, _, val] | .push, [.var a, val] =>
+          let (sa, st') := st1.getV f a
+          let u1 := ((st'.uf.markArr sa).union sx sa).2
+          let (c0, u2) := u1.getChild0 sa
+          match val with
+          | .var v =>
+            let (sv, st'') := PolyTagState.getV { st' with uf := u2 } f v
+            { st'' with uf := (st''.uf.union c0 sv).2 }
+          | .lit _ => { st' with uf := u2.markNat c0 }
+          | .erased => { st' with uf := u2 }
+        | .ofList, [.var l] =>
+          let (sl, st') := st1.getV f l
+          let u1 := (st'.uf.markArr sx).markList sl
+          let (ca, u2) := u1.getChild0 sx
+          let (cl, u3) := u2.getChild0 sl
+          { st' with uf := (u3.union ca cl).2 }
+        | .toList, [.var a] =>
+          let (sa, st') := st1.getV f a
+          let u1 := (st'.uf.markList sx).markArr sa
+          let (cl, u2) := u1.getChild0 sx
+          let (ca, u3) := u2.getChild0 sa
+          { st' with uf := (u3.union cl ca).2 }
+        | .toLimbs, _ =>
+          let u1 := st1.uf.markArr sx
+          let (c0, u2) := u1.getChild0 sx
+          { st1 with uf := u2.markNat c0 }
+        | .size, _ | .ofLimbs, _ => { st1 with uf := st1.uf.markNat sx }
+        | _, _ => st1
+      | .prim _ _ => { st1 with uf := st1.uf.markNat sx }
+      | .call g as =>
+        if cands.contains g then
+          match summaries[g]? with
+          | none => st1
+          | some cs =>
+            let (lslots, stA) := cs.listParamIdxs.foldl (init := (([] : List Nat), st1)) fun (ls, s) idx =>
+              match (as[idx]? : Option Arg) with
+              | some (Arg.var v) => let (sv, s') := s.getV f v; (sv :: ls, s')
+              | _ => (ls, s)
+            match lslots with
+            | [] => stA
+            | l0 :: lrest =>
+              let u1 := lrest.foldl (init := stA.uf.markList l0) fun um l => (um.union l0 l).2
+              let u2 := if cs.retIsSameList then (u1.union l0 sx).2
+                else if cs.retIsOptElem then
+                  let u1a := u1.markOpt sx
+                  let (ce, u1b) := u1a.getChild0 l0
+                  let (co, u1c) := u1b.getChild0 sx
+                  (u1c.union ce co).2
+                else u1
+              { stA with uf := u2 }
+        else
+          match P.fun? g with
+          | none => st1
+          | some gfd =>
+            let stA := ((gfd.params.zip as).zipIdx).foldl (init := st1) fun s (((p, _), a), idx) =>
+              if qParams.contains (g, idx) then s
+              else
+                let (sp, s1) := s.getV g p
+                match a with
+                | .var v => let (sv, s2) := s1.getV f v; { s2 with uf := (s2.uf.union sp sv).2 }
+                | .lit _ => { s1 with uf := s1.uf.markNat sp }
+                | .erased => s1
+            match stA.getR? g with
+            | some rg => { stA with uf := (stA.uf.union sx rg).2 }
+            | none => stA
+    polyAddTagCode P fi cands summaries qParams f jps k st2
+  | .jp j ps _ b k, st0 =>
+    let jps' := jps.insert j ps
+    polyAddTagCode P fi cands summaries qParams f jps' k
+      (polyAddTagCode P fi cands summaries qParams f jps' b st0)
+  | .jmp j as, st0 =>
+    match jps[j]? with
+    | none => st0
+    | some ps =>
+      (ps.zip as).foldl (init := st0) fun s (p, a) =>
+        let (sp, s1) := s.getV f p
+        match a with
+        | .var v => let (sv, s2) := s1.getV f v; { s2 with uf := (s2.uf.union sp sv).2 }
+        | .lit _ => { s1 with uf := s1.uf.markNat sp }
+        | .erased => s1
+  | .case x alts d, st0 =>
+    let (sx, st1) := st0.getV f x
+    let u1 := alts.foldl (init := st1.uf) fun um (.mk ck _) =>
+      match polySrcCid? ck with
+      | none => um
+      | some cid =>
+        if some cid == fi.natZeroCid? || some cid == fi.natSuccCid? then um.markNat sx
+        else if some cid == fi.nilCid? || some cid == fi.consCid? then um.markList sx
+        else if fi.optNones.contains cid || fi.optSomes.contains cid then um.markOpt sx
+        else if fi.prodCtors.contains cid then um.markProd sx
+        else um.markTag sx (fi.famMap.getD cid cid)
+    polyAddTagOpt P fi cands summaries qParams f jps d
+      (polyAddTagAlts P fi cands summaries qParams f jps alts { st1 with uf := u1 })
+  | .ret a, st0 =>
+    match st0.getR? f with
+    | none => st0
+    | some rf =>
+      match a with
+      | .var v => let (sv, st1) := st0.getV f v; { st1 with uf := (st1.uf.union rf sv).2 }
+      | .lit _ => { st0 with uf := st0.uf.markNat rf }
+      | .erased => st0
+  | .tcall g as, st0 =>
+    if cands.contains g then
+      match summaries[g]? with
+      | none => st0
+      | some cs =>
+        let (lslots, stA) := cs.listParamIdxs.foldl (init := (([] : List Nat), st0)) fun (ls, s) idx =>
+          match (as[idx]? : Option Arg) with
+          | some (Arg.var v) => let (sv, s') := s.getV f v; (sv :: ls, s')
+          | _ => (ls, s)
+        match lslots, stA.getR? f with
+        | l0 :: lrest, some rf =>
+          let u1 := lrest.foldl (init := stA.uf.markList l0) fun um l => (um.union l0 l).2
+          let u2 := if cs.retIsSameList then (u1.union l0 rf).2
+            else if cs.retIsOptElem then
+              let u1a := u1.markOpt rf
+              let (ce, u1b) := u1a.getChild0 l0
+              let (co, u1c) := u1b.getChild0 rf
+              (u1c.union ce co).2
+            else u1
+          { stA with uf := u2 }
+        | _, _ => stA
+    else
+      match P.fun? g with
+      | none => st0
+      | some gfd =>
+        let stA := ((gfd.params.zip as).zipIdx).foldl (init := st0) fun s (((p, _), a), idx) =>
+          if qParams.contains (g, idx) then s
+          else
+            let (sp, s1) := s.getV g p
+            match a with
+            | .var v => let (sv, s2) := s1.getV f v; { s2 with uf := (s2.uf.union sp sv).2 }
+            | .lit _ => { s1 with uf := s1.uf.markNat sp }
+            | .erased => s1
+        match stA.getR? f, stA.getR? g with
+        | some rf, some rg => { stA with uf := (stA.uf.union rf rg).2 }
+        | _, _ => stA
+  | .trap, st0 => st0
+
+private def polyAddTagAlts (P : Program) (fi : PolyCtorFamInfo) (cands : Std.HashSet FunId)
+    (summaries : Std.HashMap FunId PolyCandSummary)
+    (qParams : Std.HashSet (FunId × Nat))
+    (f : FunId) (jps : Std.HashMap JoinId (List Var)) : List Alt → PolyTagState → PolyTagState
+  | [], st => st
+  | .mk _ b :: rest, st =>
+    polyAddTagAlts P fi cands summaries qParams f jps rest
+      (polyAddTagCode P fi cands summaries qParams f jps b st)
+
+private def polyAddTagOpt (P : Program) (fi : PolyCtorFamInfo) (cands : Std.HashSet FunId)
+    (summaries : Std.HashMap FunId PolyCandSummary)
+    (qParams : Std.HashSet (FunId × Nat))
+    (f : FunId) (jps : Std.HashMap JoinId (List Var)) : Option Code → PolyTagState → PolyTagState
+  | none, st => st
+  | some c, st => polyAddTagCode P fi cands summaries qParams f jps c st
+
+end
+
+private def polyCallListSig (st : PolyTagState) (summaries : Std.HashMap FunId PolyCandSummary)
+    (f g : FunId) (as : List Arg) : String :=
+  let idxs := match summaries[g]? with | some cs => cs.listParamIdxs | none => [0]
+  let parts := idxs.filterMap fun i =>
+    match (as[i]? : Option Arg) with
+    | some (Arg.var v) =>
+      match st.getVRo f v with
+      | some s =>
+        let r := st.uf.render 3 s
+        if r == "?" || r == "L(?)" || r == "L(!)" || r == "!" || r == "L(L(L(*)))" then none
+        else some r
+      | none => none
+    | _ => none
+  match parts with
+  | s0 :: _ => s0
+  | [] =>
+    match (as[idxs.headD 0]? : Option Arg) with
+    | some (Arg.var v) =>
+      match st.getVRo f v with
+      | some s => s!"u{st.uf.findRo s}"
+      | none => s!"f{f}v{v}"
+    | _ => s!"f{f}"
+
+private def polyConcreteValTag? (st : PolyTagState) (f : FunId) (a : Arg) : Option String :=
+  match a with
+  | .lit _ => some "N"
+  | .erased => none
+  | .var v =>
+    match st.getVRo f v with
+    | none => none
+    | some s =>
+      let r := st.uf.render 2 s
+      if r == "?" || r == "!" || r == "L(?)" || r == "L(!)" || r == "O(?)" || r == "O(!)" ||
+         r == "A(?)" || r == "A(!)" || r == "P(?,?)" then none
+      else some r
+
+mutual
+
+private def polyCountListCallsCode (st : PolyTagState) (cands : Std.HashSet FunId)
+    (summaries : Std.HashMap FunId PolyCandSummary) (f : FunId) :
+    Code → Std.HashMap (FunId × String) Nat → Std.HashMap (FunId × String) Nat
+  | .bind _ (.call g as) k, m =>
+    let m1 := if cands.contains g then
+      let sig := polyCallListSig st summaries f g as
+      m.insert (g, sig) (m.getD (g, sig) 0 + 1)
+    else m
+    polyCountListCallsCode st cands summaries f k m1
+  | .bind _ _ k, m => polyCountListCallsCode st cands summaries f k m
+  | .jp _ _ _ b k, m =>
+    polyCountListCallsCode st cands summaries f k (polyCountListCallsCode st cands summaries f b m)
+  | .case _ alts d, m =>
+    polyCountListCallsOpt st cands summaries f d (polyCountListCallsAlts st cands summaries f alts m)
+  | .tcall g as, m =>
+    if cands.contains g then
+      let sig := polyCallListSig st summaries f g as
+      m.insert (g, sig) (m.getD (g, sig) 0 + 1)
+    else m
+  | _, m => m
+
+private def polyCountListCallsAlts (st : PolyTagState) (cands : Std.HashSet FunId)
+    (summaries : Std.HashMap FunId PolyCandSummary) (f : FunId) :
+    List Alt → Std.HashMap (FunId × String) Nat → Std.HashMap (FunId × String) Nat
+  | [], m => m
+  | .mk _ b :: rest, m =>
+    polyCountListCallsAlts st cands summaries f rest (polyCountListCallsCode st cands summaries f b m)
+
+private def polyCountListCallsOpt (st : PolyTagState) (cands : Std.HashSet FunId)
+    (summaries : Std.HashMap FunId PolyCandSummary) (f : FunId) :
+    Option Code → Std.HashMap (FunId × String) Nat → Std.HashMap (FunId × String) Nat
+  | none, m => m
+  | some c, m => polyCountListCallsCode st cands summaries f c m
+
+end
+
+mutual
+
+private def polyCollectCalleesCode : Code → List (FunId × List Arg) → List (FunId × List Arg)
+  | .bind _ (.call g as) k, acc => polyCollectCalleesCode k ((g, as) :: acc)
+  | .bind _ _ k, acc => polyCollectCalleesCode k acc
+  | .jp _ _ _ b k, acc => polyCollectCalleesCode k (polyCollectCalleesCode b acc)
+  | .case _ alts d, acc => polyCollectCalleesOpt d (polyCollectCalleesAlts alts acc)
+  | .tcall g as, acc => (g, as) :: acc
+  | _, acc => acc
+
+private def polyCollectCalleesAlts : List Alt → List (FunId × List Arg) → List (FunId × List Arg)
+  | [], acc => acc
+  | .mk _ b :: rest, acc => polyCollectCalleesAlts rest (polyCollectCalleesCode b acc)
+
+private def polyCollectCalleesOpt : Option Code → List (FunId × List Arg) → List (FunId × List Arg)
+  | none, acc => acc
+  | some c, acc => polyCollectCalleesCode c acc
+
+end
+
+private structure PolyOpaqueScan where
+  usedDirect : Std.HashSet Var := {}
+  storedInCtor : Std.HashSet Var := {}
+  copyPairs : List (Var × Var) := []
+  constructedFams : Std.HashSet Nat := {}
+  casedFams : Std.HashSet Nat := {}
+  returnsOpt : Bool := false
+
+mutual
+
+private def polyScanOpaqueCode (fi : PolyCtorFamInfo) : Code → PolyOpaqueScan → PolyOpaqueScan
+  | .bind x r k, s0 =>
+    let s1 := match r with
+      | .arg (.var y) => { s0 with copyPairs := (x, y) :: s0.copyPairs }
+      | .ctor ci as =>
+        let sc1 := as.foldl (init := s0.storedInCtor) fun u a =>
+          match a with | .var v => u.insert v | _ => u
+        match polySrcCid? ci.key with
+        | some cid =>
+          let cf :=
+            if some cid == fi.nilCid? || some cid == fi.consCid? ||
+               some cid == fi.natZeroCid? || some cid == fi.natSuccCid? ||
+               some cid == fi.boolFalseCid? || some cid == fi.boolTrueCid? ||
+               fi.optNones.contains cid || fi.optSomes.contains cid ||
+               fi.prodCtors.contains cid then s0.constructedFams
+            else s0.constructedFams.insert (fi.famMap.getD cid cid)
+          let ro := s0.returnsOpt || fi.optSomes.contains cid
+          { s0 with storedInCtor := sc1, constructedFams := cf, returnsOpt := ro }
+        | none => { s0 with storedInCtor := sc1 }
+      | .proj y _ _ => { s0 with usedDirect := s0.usedDirect.insert y }
+      | .prim _ as =>
+        let ud := as.foldl (init := s0.usedDirect) fun u a =>
+          match a with | .var v => u.insert v | _ => u
+        { s0 with usedDirect := ud }
+      | _ => s0
+    polyScanOpaqueCode fi k s1
+  | .jp _ _ _ b k, s0 => polyScanOpaqueCode fi k (polyScanOpaqueCode fi b s0)
+  | .case x alts d, s0 =>
+    let cf := alts.foldl (init := s0.casedFams) fun acc (.mk ck _) =>
+      match polySrcCid? ck with
+      | some cid =>
+        if some cid == fi.nilCid? || some cid == fi.consCid? ||
+           some cid == fi.natZeroCid? || some cid == fi.natSuccCid? ||
+           some cid == fi.boolFalseCid? || some cid == fi.boolTrueCid? ||
+           fi.optNones.contains cid || fi.optSomes.contains cid ||
+           fi.prodCtors.contains cid then acc
+        else acc.insert (fi.famMap.getD cid cid)
+      | none => acc
+    polyScanOpaqueOpt fi d
+      (polyScanOpaqueAlts fi alts { s0 with usedDirect := s0.usedDirect.insert x, casedFams := cf })
+  | _, s0 => s0
+
+private def polyScanOpaqueAlts (fi : PolyCtorFamInfo) : List Alt → PolyOpaqueScan → PolyOpaqueScan
+  | [], s => s
+  | .mk _ b :: rest, s => polyScanOpaqueAlts fi rest (polyScanOpaqueCode fi b s)
+
+private def polyScanOpaqueOpt (fi : PolyCtorFamInfo) : Option Code → PolyOpaqueScan → PolyOpaqueScan
+  | none, s => s
+  | some c, s => polyScanOpaqueCode fi c s
+
+end
+
+/-- Returns `(allOpaqueParamIdxs, storedInCtorOpaqueParamIdxs)` for `fd`. -/
+private def polyOpaqueParamInfo (fd : Fun) (sc : PolyOpaqueScan) : List Nat × List Nat := Id.run do
+  let mut allOp : List Nat := []
+  let mut storedOp : List Nat := []
+  for ((p, _), i) in fd.params.zipIdx do
+    let mut reach : Std.HashSet Var := ({} : Std.HashSet Var).insert p
+    for _ in [0:4] do
+      let mut ch := false
+      for (dst, src) in sc.copyPairs do
+        if reach.contains src && !reach.contains dst then
+          reach := reach.insert dst; ch := true
+      if !ch then break
+    let mut ok := true
+    let mut stored := false
+    for v in reach.toList do
+      if sc.usedDirect.contains v then ok := false
+      if sc.storedInCtor.contains v then stored := true
+    if ok then
+      allOp := i :: allOp
+      if stored then storedOp := i :: storedOp
+  return (allOp.reverse, storedOp.reverse)
+
+-- Build a DFS call-site redirect `NatMap FunId` in the exact traversal order of `rewriteCallsCode`.
+mutual
+
+private def polyBuildRedirectCode (choose : FunId → List Arg → Option FunId)
+    (idx : Nat) (acc : NatMap FunId) : Code → NatMap FunId × Nat
+  | .bind _ (.call g as) k =>
+    let acc1 := match choose g as with
+      | some g' => if g' == g then acc else acc.insert idx g'
+      | none => acc
+    polyBuildRedirectCode choose (idx + 1) acc1 k
+  | .bind _ _ k => polyBuildRedirectCode choose idx acc k
+  | .jp _ _ _ b k =>
+    let (acc1, idx1) := polyBuildRedirectCode choose idx acc b
+    polyBuildRedirectCode choose idx1 acc1 k
+  | .case _ alts d =>
+    let (acc1, idx1) := polyBuildRedirectAlts choose idx acc alts
+    polyBuildRedirectOpt choose idx1 acc1 d
+  | .tcall g as =>
+    let acc1 := match choose g as with
+      | some g' => if g' == g then acc else acc.insert idx g'
+      | none => acc
+    (acc1, idx + 1)
+  | .jmp _ _ | .ret _ | .trap => (acc, idx)
+
+private def polyBuildRedirectAlts (choose : FunId → List Arg → Option FunId)
+    (idx : Nat) (acc : NatMap FunId) : List Alt → NatMap FunId × Nat
+  | [] => (acc, idx)
+  | .mk _ b :: rest =>
+    let (acc1, idx1) := polyBuildRedirectCode choose idx acc b
+    polyBuildRedirectAlts choose idx1 acc1 rest
+
+private def polyBuildRedirectOpt (choose : FunId → List Arg → Option FunId)
+    (idx : Nat) (acc : NatMap FunId) : Option Code → NatMap FunId × Nat
+  | none => (acc, idx)
+  | some c => polyBuildRedirectCode choose idx acc c
+
+end
+
+end CompactPolyPlanner
+
+/-- Untrusted compact poly-specialization planner (ZERO TCB: every clone and call-site redirect
+is validated by `applyClonePlan`).
+1. **Phase A (Small Pure Parametric `List` Helpers, `vars ≤ 24`):** detects closed call-graph
+   parametric container helpers (`List.append`, `List.reverse`, `List.reverseAux`, `List.length`,
+   `List.drop`, `List.take`, `List.get?Internal`, etc.) and groups call sites by pre-split
+   `PolyTagUF` element-type signatures (keeping the majority group on the original `FunId`).
+2. **Phase B (Medium Opaque-Value Container Families, `vars ≤ 260`):** detects polymorphic
+   container builders whose opaque value parameter receives 2–4 distinct concrete tags across
+   callers (e.g., `KeyTrie`/`RoleTrie`/`AddrTrie` for `ConstantInfo` vs `PUnit`) and clones the
+   container insert/lookup family once per minority value tag.
+Enforces a strict total budget (`maxNewFuns := 120`) and returns `{}` by `rfl` when `F.size ≤ 1`. -/
+def planCompactPolyClones (F : Program) : ClonePlan :=
+  if F.size ≤ 1 then {}
+  else Id.run do
+    let maxNewFuns : Nat := 120
+    let base := cloneBase F
+    let fi := polyBuildCtorFamInfo F
+    let (candsA, summariesA) := polyDetectSmallListHelpers F fi
+    -- Pre-scan opaque stored-in-ctor parameters (plus wrappers forwarding them) to quarantine in PolyTagUF.
+    let mut opScans : Std.HashMap FunId PolyOpaqueScan := {}
+    let mut allOpaqueParams : Std.HashMap FunId (List Nat) := {}
+    let mut storedParams : Std.HashSet (FunId × Nat) := {}
+    let mut allCalls : Std.HashMap FunId (List (FunId × List Arg)) := {}
+    for (f, fd) in F.funList do
+      let cs := polyCollectCalleesCode fd.body []
+      allCalls := allCalls.insert f cs
+      if !candsA.contains f && fd.vars ≤ 300 then
+        let sc := polyScanOpaqueCode fi fd.body {}
+        opScans := opScans.insert f sc
+        let (allOp, stOp) := polyOpaqueParamInfo fd sc
+        if !allOp.isEmpty then
+          allOpaqueParams := allOpaqueParams.insert f allOp
+        for i in stOp do
+          storedParams := storedParams.insert (f, i)
+    -- Propagate stored-in-ctor property backward through opaque forwarding params (e.g. RoleTrie.insertKeyNode -> insertKeyNodeGo).
+    for _ in [0:4] do
+      let mut ch := false
+      for (f, fd) in F.funList do
+        if let some ops := allOpaqueParams[f]? then
+          if let some cs := allCalls[f]? then
+            for i in ops do
+              if !storedParams.contains (f, i) then
+                if let some (p, _) := fd.params[i]? then
+                  let forwards := cs.any fun (g, as) =>
+                    g != f && (as.zipIdx.any fun (a, j) =>
+                      match a with
+                      | .var v => v == p && storedParams.contains (g, j)
+                      | _ => false)
+                  if forwards then
+                    storedParams := storedParams.insert (f, i); ch := true
+      if !ch then break
+    let mut opaqueParams : Std.HashMap FunId (List Nat) := {}
+    let mut qParams : Std.HashSet (FunId × Nat) := {}
+    for (f, ops) in allOpaqueParams.toList do
+      let stOps := ops.filter fun i => storedParams.contains (f, i)
+      if !stOps.isEmpty then
+        opaqueParams := opaqueParams.insert f stOps
+        for i in stOps do
+          qParams := qParams.insert (f, i)
+    -- Build flat O(1) PolyTagState over all functions in F.
+    let mut uf : PolyTagUF := {}
+    let mut funBase : Array Nat := Array.replicate F.size 0
+    let mut funLim : Array Nat := Array.replicate F.size 0
+    let mut rSlotArr : Array Nat := Array.replicate F.size 0
+    let mut extraRSlot : Std.HashMap FunId Nat := {}
+    for (f, fd) in F.funList do
+      let (rs, u1) := uf.add
+      let (vs, u2) := u1.addMany fd.vars
+      uf := u2
+      if f < F.size then
+        funBase := funBase.set! f vs
+        funLim := funLim.set! f fd.vars
+        rSlotArr := rSlotArr.set! f (rs + 1)
+      else
+        extraRSlot := extraRSlot.insert f rs
+    let mut st : PolyTagState := { funBase, funLim, rSlotArr, extraRSlot, uf }
+    -- Two passes over non-Phase-A functions so non-container ctor fieldSlots propagate to projections.
+    for _ in [0:2] do
+      for (f, fd) in F.funList do
+        if !candsA.contains f then
+          st := polyAddTagCode F fi candsA summariesA qParams f {} fd.body st
+    -- Phase A: group call sites to pure parametric small List helpers by element-type signature.
+    let mut sigCountsA : Std.HashMap (FunId × String) Nat := {}
+    for (f, fd) in F.funList do
+      if !candsA.contains f then
+        sigCountsA := polyCountListCallsCode st candsA summariesA f fd.body sigCountsA
+    let mut groupsA : Std.HashMap FunId (List (String × Nat)) := {}
+    for ((g, sig), cnt) in sigCountsA.toList do
+      groupsA := groupsA.insert g ((sig, cnt) :: groupsA.getD g [])
+    -- Propagate wrapper → worker signatures (e.g. List.reverse → List.reverseAux, List.length → loop).
+    for _ in [0:4] do
+      for (g, sigs) in groupsA.toList do
+        if let some gfd := F.fun? g then
+          let callees := (polyCollectCalleesCode gfd.body []).map (·.1) |>.eraseDups
+            |>.filter fun h => h != g && candsA.contains h
+          for h in callees do
+            let mut hsigs := groupsA.getD h []
+            for (sig, _) in sigs do
+              if !hsigs.any (·.1 == sig) then
+                hsigs := (sig, 1) :: hsigs
+            groupsA := groupsA.insert h hsigs
+    let mut budget := maxNewFuns
+    let mut nextIdx : Nat := 0
+    let mut sigToFidA : Std.HashMap (FunId × String) FunId := {}
+    let mut origSigA : Std.HashMap FunId String := {}
+    -- (cloneIdx, origId, isPhaseA, sigOrTag)
+    let mut cloneMetaA : Array (FunId × FunId × String) := #[]
+    let candOrderA := groupsA.toList.toArray.qsort fun a b => a.1 < b.1
+    for (g, sigs) in candOrderA.toList do
+      let sorted := sigs.toArray.qsort fun a b =>
+        if a.2 != b.2 then a.2 > b.2 else a.1 < b.1
+      for ((sig, _), idx) in sorted.toList.zipIdx do
+        if idx == 0 then
+          sigToFidA := sigToFidA.insert (g, sig) g
+          origSigA := origSigA.insert g sig
+        else if budget > 0 then
+          let newId := base + nextIdx
+          sigToFidA := sigToFidA.insert (g, sig) newId
+          cloneMetaA := cloneMetaA.push (newId, g, sig)
+          nextIdx := nextIdx + 1
+          budget := budget - 1
+        else
+          sigToFidA := sigToFidA.insert (g, sig) g
+    -- Phase B: detect medium opaque-value polymorphic container helpers (2..4 distinct concrete tags).
+    -- Collect per-(g, paramIdx) concrete value tags from non-self callers.
+    let mut paramTagCallers : Std.HashMap (FunId × Nat) (Std.HashMap String (Nat × Std.HashSet FunId)) := {}
+    for (f, _) in F.funList do
+      if let some cs := allCalls[f]? then
+        for (g, as) in cs do
+          if g != f then
+            if let some ops := opaqueParams[g]? then
+              for i in ops do
+                if let some a := (as[i]? : Option Arg) then
+                  if let some tg := polyConcreteValTag? st f a then
+                    let m := paramTagCallers.getD (g, i) {}
+                    let (cnt, fset) := m.getD tg (0, {})
+                    paramTagCallers := paramTagCallers.insert (g, i) (m.insert tg (cnt + 1, fset.insert f))
+    -- Find Phase B seeds: `g ∉ candsA`, `vars ≤ 260`, opaque param with 2..4 distinct concrete tags.
+    let mut seedParam : Std.HashMap FunId Nat := {}
+    let mut tagCountsGlobal : Std.HashMap String Nat := {}
+    let mut minTagCallers : Std.HashMap String (Std.HashSet FunId) := {}
+    let mut seedTags : Std.HashMap FunId (List (String × Nat × Std.HashSet FunId)) := {}
+    for (g, fd) in F.funList do
+      if !candsA.contains g && fd.vars ≤ 260 then
+        if let some ops := opaqueParams[g]? then
+          for i in ops do
+            if !seedParam.contains g then
+              let m := paramTagCallers.getD (g, i) {}
+              if m.size ≥ 2 && m.size ≤ 4 then
+                seedParam := seedParam.insert g i
+                let items := m.toList.toArray.qsort fun a b =>
+                  if a.2.1 != b.2.1 then a.2.1 > b.2.1 else a.1 < b.1
+                seedTags := seedTags.insert g (items.toList.map fun (t, c, fs) => (t, c, fs))
+                for (t, c, _) in items.toList do
+                  tagCountsGlobal := tagCountsGlobal.insert t (tagCountsGlobal.getD t 0 + c)
+    -- Determine global majority vs minority value tags across Phase B seeds so the whole family agrees.
+    let globalSorted := tagCountsGlobal.toList.toArray.qsort fun a b =>
+      if a.2 != b.2 then a.2 > b.2 else a.1 < b.1
+    let majTag? := globalSorted[0]?.map (·.1)
+    let mut minTags : Std.HashSet String := {}
+    let mut seedMinCallers : Std.HashMap String (Std.HashSet FunId) := {}
+    let mut seedFunsForTag : Std.HashMap String (Std.HashSet FunId) := {}
+    for (g, items) in seedTags.toList do
+      for (t, _, fs) in items do
+        if some t != majTag? then
+          minTags := minTags.insert t
+          let curFs := seedMinCallers.getD t {}
+          let nextFs := fs.fold (init := curFs) fun acc fid => acc.insert fid
+          seedMinCallers := seedMinCallers.insert t nextFs
+          seedFunsForTag := seedFunsForTag.insert t ((seedFunsForTag.getD t {}).insert g)
+    let _ := minTagCallers
+    -- Build caller sets per callee (for lookup sibling detection).
+    let mut callersOf : Std.HashMap FunId (Std.HashSet FunId) := {}
+    for (f, cs) in allCalls.toList do
+      for (g, _) in cs do
+        if g != f then
+          callersOf := callersOf.insert g ((callersOf.getD g {}).insert f)
+    -- Allocate Phase B clones per minority tag (atomic budget check per tag family).
+    let mut famMapB : Std.HashMap (String × FunId) FunId := {}
+    let mut famSetB : Std.HashMap String (Std.HashSet FunId) := {}
+    let mut lookupSibsB : Std.HashMap String (Std.HashSet FunId) := {}
+    let mut cloneMetaB : Array (FunId × FunId × String) := #[]
+    let minTagOrder := minTags.toList.toArray.qsort fun a b => a < b
+    for t in minTagOrder.toList do
+      let minFs := seedMinCallers.getD t {}
+      -- Expand family from seeds through transitive callees with opaque params (`vars ≤ 300`).
+      let mut fam := seedFunsForTag.getD t {}
+      for _ in [0:6] do
+        let mut ch := false
+        for g in fam.toList do
+          if let some cs := allCalls[g]? then
+            for (h, _) in cs do
+              if !fam.contains h && !candsA.contains h && opaqueParams.contains h then
+                fam := fam.insert h; ch := true
+        if !ch then break
+      -- Collect container ctor families constructed by `fam` (e.g. RoleTrie, AddrTrie, KeyNode).
+      let mut builtFams : Std.HashSet Nat := {}
+      for g in fam.toList do
+        if let some sc := opScans[g]? then
+          builtFams := sc.constructedFams.fold (init := builtFams) fun acc cf => acc.insert cf
+      -- Also include lookup siblings called by BOTH `minFs` and non-`minFs` (`vars ≤ 160`).
+      let mut sibs : Std.HashSet FunId := {}
+      for f in minFs.toList do
+        if let some cs := allCalls[f]? then
+          for (h, _) in cs do
+            if !fam.contains h && !candsA.contains h then
+              if let some hfd := F.fun? h then
+                if hfd.vars ≤ 160 then
+                  let hCallers := callersOf.getD h {}
+                  let hasOtherCaller := hCallers.toList.any fun c => !minFs.contains c
+                  if hasOtherCaller then
+                    let sc := match opScans[h]? with
+                      | some s => s
+                      | none => polyScanOpaqueCode fi hfd.body {}
+                    let matchesBuilt := sc.casedFams.toList.any fun cf => builtFams.contains cf
+                    let smallOptLookup := hfd.vars ≤ 24 && sc.returnsOpt && sc.casedFams.isEmpty
+                    if matchesBuilt || smallOptLookup then
+                      sibs := sibs.insert h
+      let fullFam := sibs.fold (init := fam) fun acc h => acc.insert h
+      let fullSorted := fullFam.toList.toArray.qsort fun a b => a < b
+      if !fullSorted.isEmpty && fullSorted.size ≤ budget then
+        famSetB := famSetB.insert t fullFam
+        lookupSibsB := lookupSibsB.insert t sibs
+        for h in fullSorted.toList do
+          let newId := base + nextIdx
+          famMapB := famMapB.insert (t, h) newId
+          cloneMetaB := cloneMetaB.push (newId, h, t)
+          nextIdx := nextIdx + 1
+          budget := budget - 1
+    if cloneMetaA.isEmpty && cloneMetaB.isEmpty then
+      return {}
+    -- Build caller→minorityTag index for Phase B lookup siblings.
+    let mut callerToMinTag : Std.HashMap FunId String := {}
+    for t in minTagOrder.toList do
+      if famSetB.contains t then
+        for f in (seedMinCallers.getD t {}).toList do
+          if !callerToMinTag.contains f then
+            callerToMinTag := callerToMinTag.insert f t
+    -- Build redirect maps for all original functions.
+    let mut rewrites : NatMap (NatMap FunId) := .leaf
+    for (f, fd) in F.funList do
+      let choose : FunId → List Arg → Option FunId :=
+        if candsA.contains f then
+          match origSigA[f]? with
+          | some sig0 => fun h _ =>
+            if h == f then none
+            else if candsA.contains h then sigToFidA[(h, sig0)]?
+            else none
+          | none => fun _ _ => none
+        else
+          fun g as =>
+            if candsA.contains g then
+              let sig := polyCallListSig st summariesA f g as
+              sigToFidA[(g, sig)]?
+            else
+              match opaqueParams[g]? with
+              | some ops =>
+                let picked := ops.findSome? fun pidx =>
+                  match (as[pidx]? : Option Arg) with
+                  | some a =>
+                    match polyConcreteValTag? st f a with
+                    | some tg => famMapB[(tg, g)]?
+                    | none => none
+                  | none => none
+                match picked with
+                | some g' => some g'
+                | none =>
+                  match callerToMinTag[f]? with
+                  | some tg =>
+                    if (lookupSibsB.getD tg {}).contains g then famMapB[(tg, g)]? else none
+                  | none => none
+              | none =>
+                match callerToMinTag[f]? with
+                | some tg =>
+                  if (lookupSibsB.getD tg {}).contains g then famMapB[(tg, g)]? else none
+                | none => none
+      let (sm, _) := polyBuildRedirectCode choose 0 .leaf fd.body
+      match sm with
+      | .leaf => pure ()
+      | _ => rewrites := rewrites.insert f sm
+    -- Build clone entries in exact allocation order: Phase A clones followed by Phase B clones.
+    let mut clones : List (FunId × NatMap FunId) := []
+    for (newId, origId, sig) in cloneMetaA.toList do
+      let sm := match F.fun? origId with
+        | some fd =>
+          let choose : FunId → List Arg → Option FunId := fun h _ =>
+            if h == origId then some newId
+            else if candsA.contains h then sigToFidA[(h, sig)]?
+            else none
+          (polyBuildRedirectCode choose 0 .leaf fd.body).1
+        | none => .leaf
+      clones := (origId, sm) :: clones
+    for (_, origId, tg) in cloneMetaB.toList do
+      let sm := match F.fun? origId with
+        | some fd =>
+          let choose : FunId → List Arg → Option FunId := fun h as =>
+            match famMapB[(tg, h)]? with
+            | some h' => some h'
+            | none =>
+              if candsA.contains h then
+                let sig := polyCallListSig st summariesA origId h as
+                sigToFidA[(h, sig)]?
+              else none
+          (polyBuildRedirectCode choose 0 .leaf fd.body).1
+        | none => .leaf
+      clones := (origId, sm) :: clones
+    return { clones := clones.reverse, rewrites }
+
+/-- Certified compact polymorphic function specialization pass on `IxCC.Fir.Program`. -/
+def clonePolyFunsFir (F : Program) : Program :=
+  applyClonePlan F (planCompactPolyClones F)
+
+@[simp] theorem clonePolyFunsFir_exports (F : Program) :
+    (clonePolyFunsFir F).exports = F.exports := applyClonePlan_exports F _
+
+@[simp] theorem clonePolyFunsFir_ctors (F : Program) :
+    (clonePolyFunsFir F).ctors = F.ctors := applyClonePlan_ctors F _
+
+@[simp] theorem clonePolyFunsFir_known (F : Program) :
+    (clonePolyFunsFir F).known = F.known := applyClonePlan_known F _
+
+theorem clonePolyFunsFir_size_le (F : Program) :
+    F.size ≤ (clonePolyFunsFir F).size := applyClonePlan_size_le F _
+
+theorem clonePolyFunsFir_evalCall_of_lt_base (F : Program) (k : Nat) (f : FunId) (vs : List Val)
+    (hf : f < cloneBase F) :
+    evalCall (clonePolyFunsFir F) k f vs = evalCall F k f vs :=
+  applyClonePlan_evalCall_of_lt_base F _ k f vs hf
+
+/-- **Exact Semantic Equivalence of `clonePolyFunsFir`** for all `f < F.size`. -/
+theorem clonePolyFunsFir_evalCall_eq (F : Program) (k : Nat) (f : FunId) (vs : List Val)
+    (hf : f < F.size) :
+    evalCall (clonePolyFunsFir F) k f vs = evalCall F k f vs :=
+  applyClonePlan_evalCall_eq F _ k f vs hf
+
+/-- **Backward Soundness of `clonePolyFunsFir`** for all `f < F.size`. -/
+theorem clonePolyFunsFir_evalCall_backward {F : Program} {k : Nat} {f : FunId}
+    {vs : List Val} {v : Val} (hf : f < F.size)
+    (h : evalCall (clonePolyFunsFir F) k f vs = .ok v) :
+    evalCall F k f vs = .ok v := by
+  rwa [clonePolyFunsFir_evalCall_eq F k f vs hf] at h
+
+/-! ## 6. Composed STARK-Friendly FIR Optimization Pipeline (`starkFirOpt`) -/
 
 /-- Certified STARK-friendly FIR optimization pipeline for Mutable Aiur (`v3`):
 1. `DeadJpErase.eraseProgram` (bottom-up dead join-point elimination)
@@ -3150,7 +7016,10 @@ end AlphaRenameExact
    `arrSet`/`arrGet` reordering)
 5. `dcePurePrimFir ∘ copyPropFir` (cleanup of second-order dead bindings / newly-local ctor-projs)
 6. `DeadJpErase.eraseProgram` (final dead join-point cleanup)
-7. `IxCC.Own.Plain.AlphaRename.run` (dense `0 .. vars - 1` variable compaction & shadowing removal) -/
+7. `unshareArrEmptyFir` (materialize fresh `Array.empty` per use site for polymorphic arrays)
+8. `clonePolyFunsFir` (certified compact polymorphic function specialization via `applyClonePlan`)
+9. `IxCC.Own.Plain.AlphaRename.run` (dense `0 .. vars - 1` variable compaction & shadowing removal)
+10. `alphaRenameJpsFir` (fresh pairwise-distinct lexical `JoinId` alpha-renaming) -/
 def starkFirOpt (F : Program) : Program :=
   let F1 := (IxCC.AiurBackend.DeadJpErase.eraseProgram F).1
   let F2 := copyPropFir F1
@@ -3158,31 +7027,122 @@ def starkFirOpt (F : Program) : Program :=
   let F4 := sinkTotalCtorFir F3
   let F5 := dcePurePrimFir (copyPropFir F4)
   let F6 := (IxCC.AiurBackend.DeadJpErase.eraseProgram F5).1
-  IxCC.Own.Plain.AlphaRename.run F6
+  let F7 := unshareArrEmptyFir F6
+  let F8 := clonePolyFunsFir F7
+  let F9 := IxCC.Own.Plain.AlphaRename.run F8
+  alphaRenameJpsFir F9
 
-@[simp] theorem starkFirOpt_exports (F : Program) : (starkFirOpt F).exports = F.exports := rfl
-@[simp] theorem starkFirOpt_size (F : Program) : (starkFirOpt F).size = F.size := rfl
-@[simp] theorem starkFirOpt_ctors (F : Program) : (starkFirOpt F).ctors = F.ctors := rfl
-@[simp] theorem starkFirOpt_known (F : Program) : (starkFirOpt F).known = F.known := rfl
+@[simp] theorem starkFirOpt_exports (F : Program) : (starkFirOpt F).exports = F.exports := by
+  unfold starkFirOpt
+  change (clonePolyFunsFir _).exports = F.exports
+  rw [clonePolyFunsFir_exports]; rfl
 
-theorem starkFirOpt_fun?_params_length (F : Program) (f : FunId) :
+theorem starkFirOpt_size_le (F : Program) : F.size ≤ (starkFirOpt F).size := by
+  unfold starkFirOpt
+  change (unshareArrEmptyFir (IxCC.AiurBackend.DeadJpErase.eraseProgram
+      (dcePurePrimFir (copyPropFir (sinkTotalCtorFir (dcePurePrimFir
+        (copyPropFir (IxCC.AiurBackend.DeadJpErase.eraseProgram F).1)))))).1).size ≤
+    (clonePolyFunsFir _).size
+  exact clonePolyFunsFir_size_le _
+
+@[simp] theorem starkFirOpt_ctors (F : Program) : (starkFirOpt F).ctors = F.ctors := by
+  unfold starkFirOpt
+  change (clonePolyFunsFir _).ctors = F.ctors
+  rw [clonePolyFunsFir_ctors]; rfl
+
+@[simp] theorem starkFirOpt_known (F : Program) : (starkFirOpt F).known = F.known := by
+  unfold starkFirOpt
+  change (clonePolyFunsFir _).known = F.known
+  rw [clonePolyFunsFir_known]; rfl
+
+private theorem starkFirOpt_fun?_params_length_of_mem_exports (F : Program) {f : FunId}
+    (hf : f ∈ F.exports) :
     ((starkFirOpt F).fun? f).map (·.params.length) = (F.fun? f).map (·.params.length) := by
   unfold starkFirOpt
-  rw [alphaRename_fun?_params_length]
-  rw [IxCC.AiurBackend.DeadJpErase.eraseProgram_fun?, dcePurePrimFir_fun?, copyPropFir_fun?,
-    sinkTotalCtorFir_fun?, dcePurePrimFir_fun?, copyPropFir_fun?,
-    IxCC.AiurBackend.DeadJpErase.eraseProgram_fun?]
+  rw [alphaRenameJpsFir_fun?]
+  have hmap : ∀ (o : Option Fun),
+      (o.map alphaRenameJpsFun).map (·.params.length) = o.map (·.params.length) := by
+    intro o; cases o <;> rfl
+  rw [hmap, alphaRename_fun?_params_length]
+  have hfBase : f < cloneBase
+      (unshareArrEmptyFir (IxCC.AiurBackend.DeadJpErase.eraseProgram
+        (dcePurePrimFir (copyPropFir (sinkTotalCtorFir (dcePurePrimFir
+          (copyPropFir (IxCC.AiurBackend.DeadJpErase.eraseProgram F).1)))))).1) :=
+    lt_cloneBase_of_mem_exports hf
+  rw [clonePolyFunsFir, applyClonePlan_fun?_params_length_of_lt_base _ _ hfBase]
+  rw [unshareArrEmptyFir_fun?, IxCC.AiurBackend.DeadJpErase.eraseProgram_fun?,
+    dcePurePrimFir_fun?, copyPropFir_fun?, sinkTotalCtorFir_fun?, dcePurePrimFir_fun?,
+    copyPropFir_fun?, IxCC.AiurBackend.DeadJpErase.eraseProgram_fun?]
   cases F.fun? f with
   | none => rfl
   | some fd => rfl
 
-/-- **Headline Exact Semantic Equivalence of `starkFirOpt`**:
-for every `IxCC.Fir.Program`, clock `k`, function id `f`, and arguments `vs`,
-`starkFirOpt F` produces the exact same `Fir.evalCall` outcome as `F` with ZERO hypotheses. -/
-theorem starkFirOpt_evalCall_eq (F : Program) (k : Nat) (f : FunId) (vs : List Val) :
+/-- Every function in `starkFirOpt F` has pairwise distinct `.jp` `JoinId`s. -/
+theorem starkFirOpt_definedJps_nodup (F : Program) (f : FunId) (fd : Fun)
+    (h : (starkFirOpt F).fun? f = some fd) :
+    (definedJpsCode fd.body).Nodup := by
+  unfold starkFirOpt at h
+  rw [alphaRenameJpsFir_fun?] at h
+  cases h0 : (IxCC.Own.Plain.AlphaRename.run _).fun? f with
+  | none => rw [h0] at h; cases h
+  | some fd0 =>
+    rw [h0] at h
+    simp only [Option.map_some, Option.some.injEq] at h
+    subst h
+    exact alphaRenameJpsFun_definedJps_nodup fd0
+
+/-- Every `.jp` `JoinId` in any function of `starkFirOpt F` is strictly `< fd.joins`. -/
+theorem starkFirOpt_definedJps_lt_joins (F : Program) (f : FunId) (fd : Fun)
+    (h : (starkFirOpt F).fun? f = some fd)
+    {j : JoinId} (hj : j ∈ definedJpsCode fd.body) :
+    j < fd.joins := by
+  unfold starkFirOpt at h
+  rw [alphaRenameJpsFir_fun?] at h
+  cases h0 : (IxCC.Own.Plain.AlphaRename.run _).fun? f with
+  | none => rw [h0] at h; cases h
+  | some fd0 =>
+    rw [h0] at h
+    simp only [Option.map_some, Option.some.injEq] at h
+    subst h
+    exact alphaRenameJpsFun_definedJps_lt_joins fd0 hj
+
+/-- **Exact Semantic Equivalence of `starkFirOpt` for every exported `FunId`**. -/
+theorem starkFirOpt_evalCall_of_mem_exports (F : Program) (k : Nat) (f : FunId) (vs : List Val)
+    (hf : f ∈ F.exports) :
     evalCall (starkFirOpt F) k f vs = evalCall F k f vs := by
   unfold starkFirOpt
-  rw [alphaRename_evalCall_eq,
+  have hfBase : f < cloneBase
+      (unshareArrEmptyFir (IxCC.AiurBackend.DeadJpErase.eraseProgram
+        (dcePurePrimFir (copyPropFir (sinkTotalCtorFir (dcePurePrimFir
+          (copyPropFir (IxCC.AiurBackend.DeadJpErase.eraseProgram F).1)))))).1) :=
+    lt_cloneBase_of_mem_exports hf
+  rw [alphaRenameJpsFir_evalCall_eq,
+    alphaRename_evalCall_eq,
+    clonePolyFunsFir_evalCall_of_lt_base _ k f vs hfBase,
+    unshareArrEmptyFir_evalCall_eq,
+    IxCC.AiurBackend.DeadJpErase.evalCall_eraseProgram,
+    dcePurePrimFir_evalCall_eq,
+    copyPropFir_evalCall_eq,
+    sinkTotalCtorFir_evalCall_eq,
+    dcePurePrimFir_evalCall_eq,
+    copyPropFir_evalCall_eq,
+    IxCC.AiurBackend.DeadJpErase.evalCall_eraseProgram]
+
+/-- **Headline Exact Semantic Equivalence of `starkFirOpt`**:
+for every `IxCC.Fir.Program`, clock `k`, original function id `f < F.size`, and arguments `vs`,
+`starkFirOpt F` produces the exact same `Fir.evalCall` outcome as `F` with ZERO WF hypotheses. -/
+theorem starkFirOpt_evalCall_eq (F : Program) (k : Nat) (f : FunId) (vs : List Val)
+    (hf : f < F.size) :
+    evalCall (starkFirOpt F) k f vs = evalCall F k f vs := by
+  unfold starkFirOpt
+  have hfPre : f <
+      (unshareArrEmptyFir (IxCC.AiurBackend.DeadJpErase.eraseProgram
+        (dcePurePrimFir (copyPropFir (sinkTotalCtorFir (dcePurePrimFir
+          (copyPropFir (IxCC.AiurBackend.DeadJpErase.eraseProgram F).1)))))).1).size := hf
+  rw [alphaRenameJpsFir_evalCall_eq,
+    alphaRename_evalCall_eq,
+    clonePolyFunsFir_evalCall_eq _ k f vs hfPre,
+    unshareArrEmptyFir_evalCall_eq,
     IxCC.AiurBackend.DeadJpErase.evalCall_eraseProgram,
     dcePurePrimFir_evalCall_eq,
     copyPropFir_evalCall_eq,
@@ -3192,45 +7152,47 @@ theorem starkFirOpt_evalCall_eq (F : Program) (k : Nat) (f : FunId) (vs : List V
     IxCC.AiurBackend.DeadJpErase.evalCall_eraseProgram]
 
 /-- **Headline Backward Soundness of `starkFirOpt`**:
-any successful `evalCall` in `starkFirOpt F` witnesses the exact same successful `evalCall` in
-the original `F` at the exact same clock `k` (zero `.stuck` disjunct, zero hypotheses). -/
+any successful `evalCall` on an original `f < F.size` in `starkFirOpt F` witnesses the exact same
+successful `evalCall` in `F` at the exact same clock `k` (zero `.stuck` disjunct, zero WF hypotheses). -/
 theorem starkFirOpt_evalCall_backward {F : Program} {k : Nat} {f : FunId}
-    {vs : List Val} {v : Val}
+    {vs : List Val} {v : Val} (hf : f < F.size)
     (h : evalCall (starkFirOpt F) k f vs = .ok v) :
     evalCall F k f vs = .ok v := by
-  rwa [starkFirOpt_evalCall_eq] at h
+  rwa [starkFirOpt_evalCall_eq F k f vs hf] at h
 
 /-- **Headline Forward Completeness of `starkFirOpt`**:
-any successful `evalCall` in `F` succeeds identically in `starkFirOpt F`. -/
+any successful `evalCall` on `f < F.size` in `F` succeeds identically in `starkFirOpt F`. -/
 theorem starkFirOpt_evalCall_forward {F : Program} {k : Nat} {f : FunId}
-    {vs : List Val} {v : Val}
+    {vs : List Val} {v : Val} (hf : f < F.size)
     (h : evalCall F k f vs = .ok v) :
     evalCall (starkFirOpt F) k f vs = .ok v := by
-  rwa [starkFirOpt_evalCall_eq]
+  rwa [starkFirOpt_evalCall_eq F k f vs hf]
 
-/-- Exact equivalence for `IxCC.Fir.run`. -/
-theorem starkFirOpt_run_eq (F : Program) (k : Nat) (f : FunId) (args : List Val) :
+/-- Exact equivalence for `IxCC.Fir.run` on original `f < F.size`. -/
+theorem starkFirOpt_run_eq (F : Program) (k : Nat) (f : FunId) (args : List Val)
+    (hf : f < F.size) :
     run (starkFirOpt F) k f args = run F k f args :=
-  starkFirOpt_evalCall_eq F k f args
+  starkFirOpt_evalCall_eq F k f args hf
 
-/-- Backward soundness for `IxCC.Fir.run`. -/
+/-- Backward soundness for `IxCC.Fir.run` on original `f < F.size`. -/
 theorem starkFirOpt_run_backward {F : Program} {k : Nat} {f : FunId}
-    {args : List Val} {v : Val}
+    {args : List Val} {v : Val} (hf : f < F.size)
     (h : run (starkFirOpt F) k f args = .ok v) :
     run F k f args = .ok v :=
-  starkFirOpt_evalCall_backward h
+  starkFirOpt_evalCall_backward hf h
 
-/-- **Exact Equivalence for `IxCC.Fir.firRun`** (export-indexed whole-program entry runs). -/
+/-- **Exact Equivalence for `IxCC.Fir.firRun`** (unconditional, zero hypotheses). -/
 theorem starkFirOpt_firRun_eq (F : Program) (i : Nat × List Nat) (k : Nat) :
     firRun (starkFirOpt F) i k = firRun F i k := by
   obtain ⟨r, ns⟩ := i
   unfold firRun
   rw [starkFirOpt_exports]
-  cases F.exports[r]? with
+  cases hexp : F.exports[r]? with
   | none => rfl
   | some f =>
     dsimp only
-    have hplen := starkFirOpt_fun?_params_length F f
+    have hfMem : f ∈ F.exports := List.mem_of_getElem? hexp
+    have hplen := starkFirOpt_fun?_params_length_of_mem_exports F hfMem
     cases h1 : (starkFirOpt F).fun? f with
     | none =>
       rw [h1] at hplen
@@ -3247,16 +7209,16 @@ theorem starkFirOpt_firRun_eq (F : Program) (i : Nat × List Nat) (k : Nat) :
         have hrunEq : (fun ms k' => run (starkFirOpt F) k' f (litArgs ms)) =
             (fun ms k' => run F k' f (litArgs ms)) := by
           funext ms k'
-          exact starkFirOpt_run_eq F k' f (litArgs ms)
+          exact starkFirOpt_evalCall_of_mem_exports F k' f (litArgs ms) hfMem
         simp only [hplen, hrunEq]
 
-/-- **Backward Soundness for `IxCC.Fir.firRun`**. -/
+/-- **Backward Soundness for `IxCC.Fir.firRun`** (unconditional, zero hypotheses). -/
 theorem starkFirOpt_firRun_backward {F : Program} {i : Nat × List Nat} {k : Nat} {v : Val}
     (h : firRun (starkFirOpt F) i k = .ok v) :
     firRun F i k = .ok v := by
   rwa [starkFirOpt_firRun_eq] at h
 
-/-! ## 6. Concrete `#guard` Smoke Tests & Axiom Locks -/
+/-! ## 7. Concrete `#guard` Smoke Tests & Axiom Locks -/
 
 section SmokeTests
 
@@ -3452,7 +7414,140 @@ example : ((sinkTotalCtorFir arrSetGetUnboundValProg).fun? 0).map (·.body) =
     (.bind 4 (.prim (.arr .get) [.var 0, .var 1])
       (.ret (.var 4)))) := rfl
 
+-- 10. Sibling duplicate `JoinId`s (e.g. `f277` pattern): both `jp 25` bindings get distinct IDs `0, 1`.
+private def siblingDupJpProg : Program :=
+  mkSfoProg [(0, mkSfoFun [0, 1]
+    (.case 0
+      [ .mk sfoAltA (.jp 25 [2] false (.ret (.var 2)) (.jmp 25 [.var 1]))
+      , .mk sfoAltB (.jp 25 [3] false (.bind 4 (.prim .natAdd [.var 3, .lit (.nat 1)]) (.ret (.var 4)))
+          (.jmp 25 [.var 1])) ]
+      none))]
+
+example : ((alphaRenameJpsFir siblingDupJpProg).fun? 0).map (fun fd => definedJpsCode fd.body) =
+  some [0, 1] := rfl
+example : ((alphaRenameJpsFir siblingDupJpProg).fun? 0).map (·.joins) = some 2 := rfl
+example : ((starkFirOpt siblingDupJpProg).fun? 0).map (fun fd => definedJpsCode fd.body) =
+  some [0, 1] := rfl
+
+-- 11. Nested shadowed non-recursive `.jp 0` whose body jumps to outer `.jp 0`!
+private def shadowNonRecJpProg : Program :=
+  mkSfoProg [(0, mkSfoFun [0]
+    (.jp 0 [1] false (.ret (.var 1))
+      (.jp 0 [2] false (.jmp 0 [.var 2])
+        (.jmp 0 [.var 0]))))]
+
+example : ((alphaRenameJpsFir shadowNonRecJpProg).fun? 0).map (·.body) =
+  some (.jp 0 [1] false (.ret (.var 1))
+    (.jp 1 [2] false (.jmp 0 [.var 2])
+      (.jmp 1 [.var 0]))) := rfl
+#guard resultValBeq (evalCall (alphaRenameJpsFir shadowNonRecJpProg) 10 0 [.lit (.nat 77)]) (.ok (.lit (.nat 77)))
+#guard resultValBeq (evalCall (starkFirOpt shadowNonRecJpProg) 10 0 [.lit (.nat 77)]) (.ok (.lit (.nat 77)))
+
+-- 12. Recursive `.jp` loop gets freshly numbered to `0` and self-jumps to `0`.
+private def recJpProg : Program :=
+  mkSfoProg [(0, mkSfoFun [0]
+    (.jp 7 [1] true
+      (.bind 2 (.prim .natBeq [.var 1, .lit (.nat 0)])
+        (.case 2
+          [ .mk (.src 0) (.bind 3 (.prim .natSub [.var 1, .lit (.nat 1)]) (.jmp 7 [.var 3])) ]
+          (some (.ret (.lit (.nat 99))))))
+      (.jmp 7 [.var 0])))]
+
+example : ((alphaRenameJpsFir recJpProg).fun? 0).map (fun fd => definedJpsCode fd.body) =
+  some [0] := rfl
+example : ((starkFirOpt recJpProg).fun? 0).map (fun fd => definedJpsCode fd.body) =
+  some [0] := rfl
+
+-- 13. Adversarial unbound `.jmp 0 []` inside `.jp 10`: MUST NOT be captured by newly allocated ID!
+private def unboundJpCaptureProg : Program :=
+  mkSfoProg [(0, mkSfoFun [0]
+    (.jp 10 [] false (.ret (.lit (.nat 1)))
+      (.jmp 0 [])))]
+
+example : ((alphaRenameJpsFir unboundJpCaptureProg).fun? 0).map (·.body) =
+  some (.jp 1 [] false (.ret (.lit (.nat 1))) (.jmp 0 [])) := rfl
+#guard resultValBeq (evalCall unboundJpCaptureProg 10 0 [.lit (.nat 0)]) .stuck
+#guard resultValBeq (evalCall (alphaRenameJpsFir unboundJpCaptureProg) 10 0 [.lit (.nat 0)]) .stuck
+#guard resultValBeq (evalCall (starkFirOpt unboundJpCaptureProg) 10 0 [.lit (.nat 0)]) .stuck
+
+-- 14. Positive + adversarial smoke tests for `unshareArrEmptyFir`.
+-- Shared literal-cap `Array.empty` used in two places is unshared into fresh per-use bindings.
+private def sharedArrEmptyProg : Program :=
+  mkSfoProg [(0, mkSfoFun [0]
+    (.bind 1 (.prim (.arr .empty) [.lit (.nat 4)])
+      (.bind 2 (.prim (.arr .push) [.var 1, .lit (.nat 10)])
+        (.bind 3 (.prim (.arr .push) [.var 1, .lit (.nat 20)])
+          (.bind 4 (.prim (.arr .size) [.var 2])
+            (.bind 5 (.prim (.arr .size) [.var 3])
+              (.bind 6 (.prim .natAdd [.var 4, .var 5])
+                (.ret (.var 6)))))))))]
+
+#guard resultValBeq (evalCall sharedArrEmptyProg 20 0 [.lit (.nat 0)]) (.ok (.lit (.nat 2)))
+#guard resultValBeq (evalCall (unshareArrEmptyFir sharedArrEmptyProg) 20 0 [.lit (.nat 0)]) (.ok (.lit (.nat 2)))
+#guard resultValBeq (evalCall (starkFirOpt sharedArrEmptyProg) 20 0 [.lit (.nat 0)]) (.ok (.lit (.nat 2)))
+
+-- Adversarial non-literal cap `.prim (.arr .empty) [.var 0]`: MUST stay `.stuck` on erased arg!
+private def badCapArrEmptyProg : Program :=
+  mkSfoProg [(0, mkSfoFun [0]
+    (.bind 1 (.prim (.arr .empty) [.var 0])
+      (.bind 2 (.prim (.arr .size) [.var 1])
+        (.bind 3 (.prim (.arr .size) [.var 1])
+          (.bind 4 (.prim .natAdd [.var 2, .var 3])
+            (.ret (.var 4)))))))]
+
+#guard resultValBeq (evalCall badCapArrEmptyProg 20 0 [.erased]) .stuck
+#guard resultValBeq (evalCall (unshareArrEmptyFir badCapArrEmptyProg) 20 0 [.erased]) .stuck
+#guard resultValBeq (evalCall (starkFirOpt badCapArrEmptyProg) 20 0 [.erased]) .stuck
+#guard resultValBeq (evalCall (unshareArrEmptyFir badCapArrEmptyProg) 20 0 [.lit (.nat 8)]) (.ok (.lit (.nat 0)))
+
+-- 15. Positive + adversarial smoke tests for `applyClonePlan` / `clonePolyFunsFir`.
+-- Positive: cloning callee `1` and redirecting caller `0`'s call preserves exact result.
+private def clonePositiveProg : Program :=
+  mkSfoProg
+    [ (0, mkSfoFun [0] (.tcall 1 [.var 0]))
+    , (1, mkSfoFun [0] (.bind 1 (.prim .natAdd [.var 0, .lit (.nat 7)]) (.ret (.var 1)))) ]
+
+private def clonePositivePlan : ClonePlan :=
+  { clones := [(1, .leaf)]
+  , rewrites := (NatMap.leaf.insert 0 (NatMap.leaf.insert 0 2)) }
+
+#guard (applyClonePlan clonePositiveProg clonePositivePlan).size == 3
+#guard resultValBeq (evalCall clonePositiveProg 20 0 [.lit (.nat 5)]) (.ok (.lit (.nat 12)))
+#guard resultValBeq (evalCall (applyClonePlan clonePositiveProg clonePositivePlan) 20 0 [.lit (.nat 5)]) (.ok (.lit (.nat 12)))
+
+-- Adversarial 1: bogus redirect (pointing call to `1` toward unrelated `0`) is rejected by `checkedRedirect`!
+private def cloneBadRedirectPlan : ClonePlan :=
+  { clones := [(1, .leaf)]
+  , rewrites := (NatMap.leaf.insert 0 (NatMap.leaf.insert 0 0)) }
+
+#guard resultValBeq (evalCall (applyClonePlan clonePositiveProg cloneBadRedirectPlan) 20 0 [.lit (.nat 5)]) (.ok (.lit (.nat 12)))
+
+-- Adversarial 2: unbound `.tcall 2 [.var 0]` MUST NOT be captured by a newly allocated clone!
+private def cloneUnboundCallProg : Program :=
+  mkSfoProg
+    [ (0, mkSfoFun [0] (.tcall 2 [.var 0]))
+    , (1, mkSfoFun [0] (.ret (.lit (.nat 99)))) ]
+
+private def cloneUnboundPlan : ClonePlan :=
+  { clones := [(1, .leaf)], rewrites := .leaf }
+
+#guard cloneBase cloneUnboundCallProg ≥ 3
+#guard resultValBeq (evalCall cloneUnboundCallProg 20 0 [.lit (.nat 5)]) .stuck
+#guard resultValBeq (evalCall (applyClonePlan cloneUnboundCallProg cloneUnboundPlan) 20 0 [.lit (.nat 5)]) .stuck
+
 /-! ### Axiom Locks (strictly `⊆ [propext, Classical.choice, Quot.sound]`) -/
+
+/-- info: 'IxCCAiur.Mutable.unshareArrEmptyFir_evalCall_eq' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms unshareArrEmptyFir_evalCall_eq
+
+/-- info: 'IxCCAiur.Mutable.applyClonePlan_evalCall_eq' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms applyClonePlan_evalCall_eq
+
+/-- info: 'IxCCAiur.Mutable.clonePolyFunsFir_evalCall_eq' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms clonePolyFunsFir_evalCall_eq
 
 /-- info: 'IxCCAiur.Mutable.copyPropFir_evalCall_eq' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
@@ -3473,6 +7568,22 @@ example : ((sinkTotalCtorFir arrSetGetUnboundValProg).fun? 0).map (·.body) =
 /-- info: 'IxCCAiur.Mutable.alphaRename_evalCall_eq' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms alphaRename_evalCall_eq
+
+/-- info: 'IxCCAiur.Mutable.alphaRenameJpsFir_evalCall_eq' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms alphaRenameJpsFir_evalCall_eq
+
+/-- info: 'IxCCAiur.Mutable.alphaRenameJpsFir_evalCall_backward' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms alphaRenameJpsFir_evalCall_backward
+
+/-- info: 'IxCCAiur.Mutable.alphaRenameJpsFun_definedJps_nodup' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms alphaRenameJpsFun_definedJps_nodup
+
+/-- info: 'IxCCAiur.Mutable.starkFirOpt_definedJps_nodup' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms starkFirOpt_definedJps_nodup
 
 /-- info: 'IxCCAiur.Mutable.starkFirOpt_evalCall_eq' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
