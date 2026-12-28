@@ -1439,6 +1439,61 @@ def suite : LSpec.Spec := LSpec.describe "InlineFuse" do
       !baseNames.contains "j245_490" && !baseNames.contains "j245_491" && !baseNames.contains "j245_492" &&
       pgoNames.contains "j245_490" && !pgoNames.contains "j245_491" && pgoNames.contains "j245_492"
   )
+  LSpec.itCheck "guard_006: hoistMatchTailCallM un-CPS hoists converging j* tail calls and rejects shadowed or multi-varying args" (fun () =>
+    -- 1. Nested 2-level && convergence into `j10_1` (single varying arg + invariant env `env`).
+    let nested : Expr :=
+      .matchValue (.var "a")
+        [ (.literal 0, .call "j10_1" (some []) [.var "env", .literal 0])
+        , (.wildcard, .matchValue (.var "b")
+            [ (.literal 0, .call "j10_1" (some []) [.var "env", .literal 0])
+            , (.wildcard, .call "j10_1" (some []) [.var "env", .literal 1]) ]) ]
+    let (nested', _) := (hoistMatchTailCallM nested).run 0
+    let nestedHoisted :=
+      match nested' with
+      | .letValue (.bind _) (.matchValue (.var "a") _) (.call "j10_1" (some []) [.var "env", .var _]) => true
+      | _ => false
+    -- Count calls to `j10_1`: collapsed from 3 sites down to 1!
+    let nestedCnt := (countCallsExpr {} nested').getD "j10_1" 0
+    -- 2. 4-arm converging join point with peeled leading lets.
+    let fourArm : Expr :=
+      .matchValue (.var "tag")
+        [ (.literal 0, .letValue (.bind "t0") (.binary .add (.var "x") (.literal 1))
+            (.call "j20_1" (some []) [.var "env", .var "t0"]))
+        , (.literal 1, .call "j20_1" (some []) [.var "env", .literal 2])
+        , (.literal 2, .call "j20_1" (some []) [.var "env", .var "x"])
+        , (.wildcard, .call "j20_1" (some []) [.var "env", .literal 3]) ]
+    let (fourArm', _) := (hoistMatchTailCallM fourArm).run 0
+    let fourArmCnt := (countCallsExpr {} fourArm').getD "j20_1" 0
+    -- 3. 0-varying-arg convergence emits `.letValue .wildcard`.
+    let zeroVar : Expr :=
+      .matchValue (.var "c")
+        [ (.literal 0, .letValue .wildcard (.builtin (.assertEq (IxCC.AiurBackend.Lower.assertion "z")) [.var "x", .literal 0])
+            (.call "j30_1" (some []) [.var "env", .literal 7]))
+        , (.wildcard, .call "j30_1" (some []) [.var "env", .literal 7]) ]
+    let (zeroVar', cZero) := (hoistMatchTailCallM zeroVar).run 5
+    let zeroVarOk :=
+      cZero == 5 &&
+      match zeroVar' with
+      | .letValue .wildcard (.matchValue (.var "c") _) (.call "j30_1" (some []) [.var "env", .literal 7]) => true
+      | _ => false
+    -- 4. Negative control: invariant arg shadowed by peeled let in one arm must NOT hoist.
+    let shadowed : Expr :=
+      .matchValue (.var "c")
+        [ (.literal 0, .letValue (.bind "env") (.literal 9)
+            (.call "j40_1" (some []) [.var "env", .literal 1]))
+        , (.wildcard, .call "j40_1" (some []) [.var "env", .literal 2]) ]
+    let (shadowed', _) := (hoistMatchTailCallM shadowed).run 0
+    let shadowedUnchanged := (countCallsExpr {} shadowed').getD "j40_1" 0 == 2
+    -- 5. Negative control: 2 varying arguments must NOT hoist.
+    let twoVary : Expr :=
+      .matchValue (.var "c")
+        [ (.literal 0, .call "j50_1" (some []) [.literal 1, .literal 2])
+        , (.wildcard, .call "j50_1" (some []) [.literal 3, .literal 4]) ]
+    let (twoVary', _) := (hoistMatchTailCallM twoVary).run 0
+    let twoVaryUnchanged := (countCallsExpr {} twoVary').getD "j50_1" 0 == 2
+    nestedHoisted && nestedCnt == 1 && fourArmCnt == 1 && zeroVarOk &&
+      shadowedUnchanged && twoVaryUnchanged
+  )
 
 end InlineFuseSection
 

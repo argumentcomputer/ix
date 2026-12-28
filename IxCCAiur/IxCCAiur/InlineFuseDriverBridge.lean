@@ -243,9 +243,101 @@ private def postInlineBody' (body : Lower.Expr) : Lower.Expr :=
   let flat := flattenLets 4096 (simpExpr 32 [] [] [] body)
   foldConstU32OfField (Peephole.rewriteExpr (simpExpr 32 [] [] [] flat))
 
+private def hoistStep' (st : List Fn × Nat) (f : Fn) : List Fn × Nat :=
+  let (body', c') := (hoistMatchTailCallM f.body).run st.2
+  (st.1 ++ [{ f with body := body' }], c')
+
+private theorem foldl_hoistStep_simN {world : World F} {enums : List Aiur.Generic.EnumDecl}
+    {fns : List Fn} {c0 : Nat}
+    (hok : ProgInlineFuseOk enums fns c0 extra) :
+    ∀ (gs acc : List Fn) (c : Nat),
+      c0 ≤ c →
+      (∀ f ∈ gs, f ∈ fns) →
+      let (res, _) := gs.foldl hoistStep' (acc, c)
+      ∃ gs', res = acc ++ gs' ∧
+        List.Forall₂ (fun f f' =>
+          f'.name = f.name ∧ f'.params = f.params ∧ f'.result = f.result ∧
+          (∀ D args h r h', 0 ≤ D →
+            List.Forall₂ (ValOk enums h h.length) (f.params.map Prod.snd) args →
+            EvalExprN world D [] ((f.params.map Prod.fst).zip args) (qualifyExprF F f'.body) h r h' →
+            EvalExprN world (D + 0) [] ((f.params.map Prod.fst).zip args) (qualifyExprF F f.body) h r h')) gs gs'
+  | [], acc, _, _, _ => ⟨[], by simp, .nil⟩
+  | g :: rest, acc, c, hc0, hgs => by
+    have hg : g ∈ fns := hgs g List.mem_cons_self
+    have hnpG : ExprNoPrefixGe c g.body := (hok.noPrefix g hg).2.mono hc0
+    have hvG := hoistMatchTailCallM_vars g.body c
+    let body' := ((hoistMatchTailCallM g.body).run c).1
+    let c1 := ((hoistMatchTailCallM g.body).run c).2
+    let g' : Fn := { g with body := body' }
+    have hsimG : ∀ D args h r h', 0 ≤ D →
+        List.Forall₂ (ValOk enums h h.length) (g.params.map Prod.snd) args →
+        EvalExprN world D [] ((g.params.map Prod.fst).zip args) (qualifyExprF F body') h r h' →
+        EvalExprN world (D + 0) [] ((g.params.map Prod.fst).zip args) (qualifyExprF F g.body) h r h' := by
+      intro D args h r h' _ _ ev
+      exact evalExprN_hoistMatchTailCallM_backward c (hok.wellTyped g hg).isClean hnpG ev
+    have hstep : hoistStep' (acc, c) g = (acc ++ [g'], c1) := rfl
+    simp only [List.foldl_cons, hstep]
+    have ih := foldl_hoistStep_simN (world := world) hok rest (acc ++ [g']) c1
+      (Nat.le_trans hc0 hvG.1) (fun f hf => hgs f (List.mem_cons_of_mem _ hf))
+    dsimp only at ih ⊢
+    obtain ⟨rest', hresEq, hrelRest⟩ := ih
+    refine ⟨g' :: rest', by rw [hresEq, List.append_assoc]; rfl, ?_⟩
+    exact .cons ⟨rfl, rfl, rfl, hsimG⟩ hrelRest
+
+private theorem hoistMatchTailCallsFns_backward_N {wOpt wOrig : World F}
+    {enums : List Aiur.Generic.EnumDecl} {fns : List Fn} {c d : Nat}
+    (hok : ProgInlineFuseOk enums fns c extra)
+    (haux : SameAuxWorld wOpt wOrig)
+    (hOptHas : WorldHasFns wOpt (hoistMatchTailCallsFns fns c).1)
+    (hOrigProv : WorldProvidesFns wOrig fns)
+    (hNonProg : ∀ m a, isProgQName m = false → wOpt.prepare m a = wOrig.prepare m a)
+    (hLibN : LibSelfContainedN wOrig) (spec : U32WorldSpec wOrig)
+    {qnm : String} {ptys : List Lower.Ty} {rty : Lower.Ty}
+    (hsig : fnSigsOfExt enums extra fns qnm = some (ptys, rty))
+    {args : List (SourceValue F)} {h h' : Heap F} {r : SourceValue F}
+    (hargs : List.Forall₂ (ValOk enums h h.length) ptys args)
+    (ev : EvalFnN wOpt d qnm args h r h') :
+    EvalFnN wOrig d qnm args h r h' ∧ ValOk enums h' h'.length rty r := by
+  have hprops := hoistMatchTailCallsFns_props (world := wOrig) hok
+  dsimp only at hprops
+  obtain ⟨_, hrel, hsigsEq, hok', _⟩ := hprops
+  have hBodySim : ∀ f f', f ∈ fns → f' ∈ (hoistMatchTailCallsFns fns c).1 →
+      f'.name = f.name → f'.params = f.params → f'.result = f.result →
+      ∀ D args h r h', 0 ≤ D →
+        List.Forall₂ (ValOk enums h h.length) (f.params.map Prod.snd) args →
+        EvalExprN wOrig D [] ((f.params.map Prod.fst).zip args) (qualifyExprF F f'.body) h r h' →
+        EvalExprN wOrig (D + 0) [] ((f.params.map Prod.fst).zip args) (qualifyExprF F f.body) h r h' := by
+    have heq : hoistMatchTailCallsFns fns c = fns.foldl hoistStep' ([], c) := rfl
+    rw [heq]
+    have hfold := foldl_hoistStep_simN (world := wOrig) hok fns [] c (Nat.le_refl c) (fun _ h => h)
+    dsimp only at hfold
+    obtain ⟨fns', hresEq, hrelSim⟩ := hfold
+    simp only [List.nil_append] at hresEq
+    rw [hresEq]
+    intro f f' hf hf' hnm _ _ D args1 h1 r1 h2 hD hargs1 evF
+    obtain ⟨i, hi, rfl⟩ := List.getElem_of_mem hf'
+    have hi' : i < fns.length := hrelSim.length_eq ▸ hi
+    have h1' := (List.forall₂_iff_get.mp hrelSim).2 i hi' hi
+    simp only [List.get_eq_getElem] at h1'
+    have hfg : fns[i] = f := by
+      have ha := find?_eq_of_nodup' hok.nodup hf
+      have hb := find?_eq_of_nodup' hok.nodup (List.getElem_mem hi')
+      rw [← h1'.1, hnm] at hb; rw [ha, Option.some.injEq] at hb; exact hb.symm
+    have hsim := h1'.2.2.2
+    rw [hfg] at hsim
+    exact hsim D args1 h1 r1 h2 hD hargs1 evF
+  have hres := world_transformBodies_typed_backward_N 0 0 haux hok.nodup
+    (hrel.imp fun _ _ h => ⟨h.1, h.2.1, h.2.2.1⟩)
+    hOptHas hOrigProv hNonProg hLibN spec
+    (hsigsEq ▸ hok'.wellTyped) hBodySim hsig hargs ev
+  have hdEq : (0 + 1) * d + 0 + 0 = d := by omega
+  rw [hdEq] at hres
+  exact hres
+
 /-- **Depth-Bounded `optimizeFns` Backward Simulation:**
-composes `postInlineBody` (`d ↦ d + u32D + 1`) and all 3 rounds of `inlineAndFoldOnce`
-(`d ↦ 2 * d + u32D + 2`) with exact depth bound `inlineFuseDepthBound u32D d = 8 * d + 15 * u32D + 22`. -/
+composes `postInlineBody` (`d ↦ d + u32D + 1`), all 3 rounds of `inlineAndFoldOnce`
+(`d ↦ 2 * d + u32D + 2`), and depth-preserving `hoistMatchTailCallsFns` (`d ↦ d`)
+with exact depth bound `inlineFuseDepthBound u32D d = 8 * d + 15 * u32D + 22`. -/
 theorem optimizeFns_backward_N {wOpt wOrig : World F} {enums : List Aiur.Generic.EnumDecl}
     {fns : List Fn} {u32D d : Nat} {profileRows : Std.HashMap String Nat}
     (hok0 : ProgInlineFuseOk enums fns 0 extra)
@@ -262,17 +354,29 @@ theorem optimizeFns_backward_N {wOpt wOrig : World F} {enums : List Aiur.Generic
     (ev : EvalFnN wOpt d qnm args h r h') :
     EvalFnN wOrig (inlineFuseDepthBound u32D d) qnm args h r h' ∧
       ValOk enums h' h'.length rty r := by
-  let p1 := inlineAndFoldOnce fns 0 profileRows
+  let p0 := hoistMatchTailCallsFns fns 0
+  let p1 := inlineAndFoldOnce p0.1 p0.2 profileRows
   let p2 := inlineAndFoldOnce p1.1 p1.2 profileRows
   let p3 := inlineAndFoldOnce p2.1 p2.2 profileRows
   have hoptEq : optimizeFns fns profileRows = p3.1.map (fun f => { f with body := postInlineBody' f.body }) := rfl
   rw [hoptEq] at hOptHas
-  have hLib := hLibN.toLibSelfContained
-  -- Round 1 properties in wOrig
-  have hp1 := inlineAndFoldOnce_props (profileRows := profileRows) hok0 hOrigHas hOrigProv hLib spec0.toU32WorldSpec
+  -- Round 0 (un-CPS tail-call hoisting) properties in wOrig
+  have hp0 := hoistMatchTailCallsFns_props (world := wOrig) hok0
+  dsimp only at hp0
+  obtain ⟨_, hrel0, hsigs0, hok0', _⟩ := hp0
+  have hfix0 : ∀ f ∈ fns, IsFixedHelper f → f ∈ p0.1 := fixedHelpers_mem_of_rel' hrel0
+  -- Intermediate world w0
+  let w0 := overlayPreserving wOrig fns p0.1
+  have hHas0 : WorldHasFns w0 p0.1 := overlayPreserving_hasFns hok0'.nodup hOrigHas
+  have hProv0 : WorldProvidesFns w0 p0.1 := overlayPreserving_providesFns hok0'.nodup hOrigProv
+  have hLibN0 : LibSelfContainedN w0 := overlayPreserving_libSelfContainedN hLibN
+  have spec0' : U32WorldSpecBounded w0 u32D := overlayPreserving_u32SpecBounded hok0'.nodup spec0 hLibN hHelpN hfix0
+  -- Round 1 properties in w0
+  have hp1 := inlineAndFoldOnce_props (profileRows := profileRows) hok0' hHas0 hProv0 hLibN0.toLibSelfContained spec0'.toU32WorldSpec
   dsimp only at hp1
   obtain ⟨_, hrel1, hsigs1, hok1, _⟩ := hp1
-  have hfix1 : ∀ f ∈ fns, IsFixedHelper f → f ∈ p1.1 := fixedHelpers_mem_of_rel' hrel1
+  have hfix1 : ∀ f ∈ fns, IsFixedHelper f → f ∈ p1.1 :=
+    fun f hf hfix => fixedHelpers_mem_of_rel' hrel1 f (hfix0 f hf hfix) hfix
   -- Intermediate world w1
   let w1 := overlayPreserving wOrig fns p1.1
   have hHas1 : WorldHasFns w1 p1.1 := overlayPreserving_hasFns hok1.nodup hOrigHas
@@ -305,7 +409,8 @@ theorem optimizeFns_backward_N {wOpt wOrig : World F} {enums : List Aiur.Generic
   have hLib3 : LibSelfContained w3 := hLibN3.toLibSelfContained
   have spec3 : U32WorldSpecBounded w3 u32D := overlayPreserving_u32SpecBounded hok3.nodup spec0 hLibN hHelpN hfix3
   -- Step 1 (post-inlining 5-stage map): wOpt → w3 (depth d ↦ d + u32D + 1)
-  have hsig3 : fnSigsOfExt enums extra p3.1 qnm = some (ptys, rty) := by rw [hsigs3, hsigs2, hsigs1]; exact hsig
+  have hsig0 : fnSigsOfExt enums extra p0.1 qnm = some (ptys, rty) := by rw [hsigs0]; exact hsig
+  have hsig3 : fnSigsOfExt enums extra p3.1 qnm = some (ptys, rty) := by rw [hsigs3, hsigs2, hsigs1]; exact hsig0
   have hWTopt : ProgWellTyped (fnSigsOfExt enums extra p3.1) enums (p3.1.map fun f => { f with body := postInlineBody' f.body }) := by
     intro f' hf'
     obtain ⟨f, hf, rfl⟩ := List.mem_map.mp hf'
@@ -373,7 +478,7 @@ theorem optimizeFns_backward_N {wOpt wOrig : World F} {enums : List Aiur.Generic
     (fun m a hm => (hNonProg m a hm).trans (overlayPreserving_prepare_nonProg wOrig fns p3.1 hm a).symm)
     hLibN3 spec3.toU32WorldSpec hWTopt hBodySim3 hsig3 hargs ev
   -- Step 2 (Round 3): w3 → w2
-  have hsig2 : fnSigsOfExt enums extra p2.1 qnm = some (ptys, rty) := by rw [hsigs2, hsigs1]; exact hsig
+  have hsig2 : fnSigsOfExt enums extra p2.1 qnm = some (ptys, rty) := by rw [hsigs2, hsigs1]; exact hsig0
   have ⟨evW2, _⟩ := inlineAndFoldOnce_backward_N hok2
     ((sameAuxWorld_overlayPreserving wOrig fns p3.1).trans (sameAuxWorld_overlayPreserving wOrig fns p2.1).symm)
     hHas3 hHas2 hProv2
@@ -381,19 +486,26 @@ theorem optimizeFns_backward_N {wOpt wOrig : World F} {enums : List Aiur.Generic
       (overlayPreserving_prepare_nonProg wOrig fns p2.1 hm a).symm)
     hLibN2 spec2 hsig2 hargs evW3
   -- Step 3 (Round 2): w2 → w1
-  have hsig1 : fnSigsOfExt enums extra p1.1 qnm = some (ptys, rty) := by rw [hsigs1]; exact hsig
+  have hsig1 : fnSigsOfExt enums extra p1.1 qnm = some (ptys, rty) := by rw [hsigs1]; exact hsig0
   have ⟨evW1, _⟩ := inlineAndFoldOnce_backward_N hok1
     ((sameAuxWorld_overlayPreserving wOrig fns p2.1).trans (sameAuxWorld_overlayPreserving wOrig fns p1.1).symm)
     hHas2 hHas1 hProv1
     (fun m a hm => (overlayPreserving_prepare_nonProg wOrig fns p2.1 hm a).trans
       (overlayPreserving_prepare_nonProg wOrig fns p1.1 hm a).symm)
     hLibN1 spec1 hsig1 hargs evW2
-  -- Step 4 (Round 1): w1 → wOrig
-  have hfinal := inlineAndFoldOnce_backward_N hok0
-    (sameAuxWorld_overlayPreserving wOrig fns p1.1)
-    hHas1 hOrigHas hOrigProv
-    (fun m a hm => overlayPreserving_prepare_nonProg wOrig fns p1.1 hm a)
-    hLibN spec0 hsig hargs evW1
+  -- Step 4 (Round 1): w1 → w0
+  have ⟨evW0, _⟩ := inlineAndFoldOnce_backward_N hok0'
+    ((sameAuxWorld_overlayPreserving wOrig fns p1.1).trans (sameAuxWorld_overlayPreserving wOrig fns p0.1).symm)
+    hHas1 hHas0 hProv0
+    (fun m a hm => (overlayPreserving_prepare_nonProg wOrig fns p1.1 hm a).trans
+      (overlayPreserving_prepare_nonProg wOrig fns p0.1 hm a).symm)
+    hLibN0 spec0' hsig0 hargs evW1
+  -- Step 5 (Round 0 un-CPS hoisting): w0 → wOrig (exact depth preservation!)
+  have hfinal := hoistMatchTailCallsFns_backward_N hok0
+    (sameAuxWorld_overlayPreserving wOrig fns p0.1)
+    hHas0 hOrigProv
+    (fun m a hm => overlayPreserving_prepare_nonProg wOrig fns p0.1 hm a)
+    hLibN spec0.toU32WorldSpec hsig hargs evW0
   have hdEq : 2 * (2 * (2 * ((0 + 1) * d + (u32D + 1) + 0) + u32D + 2) + u32D + 2) + u32D + 2 =
       inlineFuseDepthBound u32D d := by
     unfold inlineFuseDepthBound; omega
@@ -407,21 +519,36 @@ private theorem optimizeFns_nodup' {enums : List Aiur.Generic.EnumDecl}
     (hLib : LibSelfContained wOrig) (hHelp : HelpersSelfContained wOrig fns)
     (spec0 : U32WorldSpec wOrig) :
     ((optimizeFns fns profileRows).map (·.name)).Nodup := by
-  let p1 := inlineAndFoldOnce fns 0 profileRows
+  let p0 := hoistMatchTailCallsFns fns 0
+  let p1 := inlineAndFoldOnce p0.1 p0.2 profileRows
   let p2 := inlineAndFoldOnce p1.1 p1.2 profileRows
   let p3 := inlineAndFoldOnce p2.1 p2.2 profileRows
-  have hp1 := inlineAndFoldOnce_props (profileRows := profileRows) hok0 hOrigHas hOrigProv hLib spec0
+  have hp0 := hoistMatchTailCallsFns_props (world := wOrig) hok0
+  dsimp only at hp0
+  obtain ⟨_, hrel0, _, hok0', _⟩ := hp0
+  have hfix0 := fixedHelpers_mem_of_rel' hrel0
+  have hp1 := inlineAndFoldOnce_props (profileRows := profileRows) hok0'
+    (overlayPreserving_hasFns hok0'.nodup hOrigHas)
+    (overlayPreserving_providesFns hok0'.nodup hOrigProv)
+    (overlayPreserving_libSelfContained hLib)
+    (overlayPreserving_u32Spec hok0'.nodup spec0 hLib hHelp hfix0)
   dsimp only at hp1
   obtain ⟨_, hrel1, _, hok1, _⟩ := hp1
-  have hp2 := inlineAndFoldOnce_props (profileRows := profileRows) hok1 (overlayPreserving_hasFns hok1.nodup hOrigHas)
-    (overlayPreserving_providesFns hok1.nodup hOrigProv) (overlayPreserving_libSelfContained hLib)
-    (overlayPreserving_u32Spec hok1.nodup spec0 hLib hHelp (fixedHelpers_mem_of_rel' hrel1))
+  have hfix1 : ∀ f ∈ fns, IsFixedHelper f → f ∈ p1.1 :=
+    fun f hf hfix => fixedHelpers_mem_of_rel' hrel1 f (hfix0 f hf hfix) hfix
+  have hp2 := inlineAndFoldOnce_props (profileRows := profileRows) hok1
+    (overlayPreserving_hasFns hok1.nodup hOrigHas)
+    (overlayPreserving_providesFns hok1.nodup hOrigProv)
+    (overlayPreserving_libSelfContained hLib)
+    (overlayPreserving_u32Spec hok1.nodup spec0 hLib hHelp hfix1)
   dsimp only at hp2
   obtain ⟨_, hrel2, _, hok2, _⟩ := hp2
-  have hp3 := inlineAndFoldOnce_props (profileRows := profileRows) hok2 (overlayPreserving_hasFns hok2.nodup hOrigHas)
-    (overlayPreserving_providesFns hok2.nodup hOrigProv) (overlayPreserving_libSelfContained hLib)
+  have hp3 := inlineAndFoldOnce_props (profileRows := profileRows) hok2
+    (overlayPreserving_hasFns hok2.nodup hOrigHas)
+    (overlayPreserving_providesFns hok2.nodup hOrigProv)
+    (overlayPreserving_libSelfContained hLib)
     (overlayPreserving_u32Spec hok2.nodup spec0 hLib hHelp
-      (fun f hf hfix => fixedHelpers_mem_of_rel' hrel2 f (fixedHelpers_mem_of_rel' hrel1 f hf hfix) hfix))
+      (fun f hf hfix => fixedHelpers_mem_of_rel' hrel2 f (hfix1 f hf hfix) hfix))
   dsimp only at hp3
   obtain ⟨_, _, _, hok3, _⟩ := hp3
   unfold optimizeFns

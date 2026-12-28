@@ -263,13 +263,28 @@ private theorem inlineAndFoldOnce_eq_pure {fns : List Fn} {c : Nat} (h : smallIn
   rw [buildInlineMap_eq_pure h]
   rfl
 
+private theorem hoistMatchTailCallsFns_eq_self_of_noInlinableCalls {fns : List Fn}
+    (h : fns.all (fun f => noInlinableCalls f.body) = true) (acc : List Fn) (c : Nat) :
+    fns.foldl (fun (acc, c) f =>
+      let (body', c') := (hoistMatchTailCallM f.body).run c
+      (acc ++ [{ f with body := body' }], c')) (acc, c) = (acc ++ fns, c) := by
+  induction fns generalizing acc with
+  | nil => simp
+  | cons f rest ih =>
+    simp only [List.all_cons, Bool.and_eq_true] at h
+    simp only [List.foldl_cons, hoistMatchTailCallM_of_noInlinableCalls c h.1]
+    have hfEq : { f with body := f.body } = f := by cases f; rfl
+    rw [hfEq, ih h.2 (acc ++ [f]), List.append_assoc, List.singleton_append]
+
 private theorem optimizeFns_eq_pure {fns : List Fn}
+    (h0 : hoistMatchTailCallsFns fns 0 = (fns, 0))
     (h1 : smallInlineCandB fns = true)
     (h2 : smallInlineCandB (inlineAndFoldOncePure fns 0).1 = true)
     (h3 : smallInlineCandB
       (inlineAndFoldOncePure (inlineAndFoldOncePure fns 0).1 (inlineAndFoldOncePure fns 0).2).1 = true) :
     optimizeFns fns = optimizeFnsPure fns := by
   unfold optimizeFns optimizeFnsPure
+  rw [h0]
   dsimp only
   rw [inlineAndFoldOnce_eq_pure h1, inlineAndFoldOnce_eq_pure h2, inlineAndFoldOnce_eq_pure h3]
 
@@ -862,6 +877,7 @@ private theorem witness_final_step_U32 :
 private theorem witness_opt_eq : optimizeFns witnessOrigFns = witnessOptFns := by
   have hp : optimizeFns witnessOrigFns = optimizeFnsPure witnessOrigFns :=
     optimizeFns_eq_pure
+      rfl
       (by decide +kernel)
       (by rw [witness_round1_pure]; decide +kernel)
       (by rw [witness_round1_pure]; dsimp only; rw [witness_round2_pure]; decide +kernel)
@@ -990,7 +1006,18 @@ private theorem witness_coreAug_opt_prefix :
       (inlineAndFoldOncePure (witnessCore3 ++ witnessMissingHelpers) 0).1
       (inlineAndFoldOncePure (witnessCore3 ++ witnessMissingHelpers) 0).2).1 = true := by
     rw [hr1]; dsimp only; rw [hr2]; exact smallInlineCandB_append (by decide +kernel) (smallInlineCandB_of_noFJName hno2)
-  rw [optimizeFns_eq_pure hs1 hs2 hs3]
+  have h0 : hoistMatchTailCallsFns (witnessCore3 ++ witnessMissingHelpers) 0 =
+      (witnessCore3 ++ witnessMissingHelpers, 0) := by
+    have hstep : ∀ (xs ys : List Fn),
+        hoistMatchTailCallsFns xs 0 = (xs, 0) →
+        ys.all (fun f => noInlinableCalls f.body) = true →
+        hoistMatchTailCallsFns (xs ++ ys) 0 = (xs ++ ys, 0) := by
+      intro xs ys hxs hys
+      unfold hoistMatchTailCallsFns at hxs ⊢
+      rw [List.foldl_append, hxs]
+      exact hoistMatchTailCallsFns_eq_self_of_noInlinableCalls hys xs 0
+    exact hstep witnessCore3 witnessMissingHelpers rfl (by decide +kernel)
+  rw [optimizeFns_eq_pure h0 hs1 hs2 hs3]
   unfold optimizeFnsPure
   rw [hr1]; dsimp only
   rw [hr2]; dsimp only

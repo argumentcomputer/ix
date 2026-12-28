@@ -488,8 +488,9 @@ def jpParentFid? (nm : String) : Option String :=
     | fid :: _ :: _ => if fid.isEmpty then none else some fid
     | _ => none
 
-/-- True iff `fnName` is a profiled hot lockstep join point `j<fid>_<n>` taken on `≥ 40%`
-of parent `Prog::f<fid>` rows with at least `20,000` rows. -/
+/-- True iff `fnName` is a profiled hot/warm lockstep join point `j<fid>_<n>`:
+- hot tier: `≥ 20,000` rows and taken on `≥ 40%` of parent `Prog::f<fid>` rows, or
+- warm tier: `≥ 8,000` rows and taken on `≥ 75%` of parent `Prog::f<fid>` rows. -/
 def isHotLockstepJp (profileRows : Std.HashMap String Nat) (fnName : String) : Bool :=
   if profileRows.isEmpty then false
   else
@@ -498,7 +499,9 @@ def isHotLockstepJp (profileRows : Std.HashMap String Nat) (fnName : String) : B
     | some parentFid =>
       let jRows := profileRows.getD ("Prog::" ++ fnName) 0
       let pRows := profileRows.getD ("Prog::f" ++ parentFid) 0
-      decide (jRows ≥ 20000) && decide (pRows > 0) && decide (jRows * 10 ≥ pRows * 4)
+      decide (pRows > 0) &&
+        ((decide (jRows ≥ 20000) && decide (jRows * 10 ≥ pRows * 4)) ||
+         (decide (jRows ≥ 8000) && decide (jRows * 4 ≥ pRows * 3)))
 
 /-- Maximum AST node size for an unmarked branch-free library-intrinsic wrapper `f*`
 (e.g. `pack16BytesMod`, `compress64Words32`, `digestWordsEq`) inlined directly into callers. -/
@@ -1309,10 +1312,162 @@ def foldConstU32OfFieldArms : List (Pat × Expr) → List (Pat × Expr)
 
 end
 
-/-- Full pre-peephole inline + known-constructor fold + ANF let-flatten + `Peephole.rewriteExpr`
-+ post-peephole constant `u32_of_field` fold pass. -/
+/-- Decompose `let p1 := x1; ...; let pk := xk; call nm (some []) args` (for lifted `j*`
+join points) into `(lets, nm, args)`. -/
+def peelLetTailJp : Expr → Option (List (Pat × Expr) × String × List Expr)
+  | .call nm (some []) args =>
+    if nm.startsWith "j" && !args.isEmpty then some ([], nm, args) else none
+  | .letValue p x b =>
+    match peelLetTailJp b with
+    | some (lets, nm, args) => some ((p, x) :: lets, nm, args)
+    | none => none
+  | _ => none
+
+/-- Re-wrap `body` inside leading `letValue` bindings. -/
+def wrapLets : List (Pat × Expr) → Expr → Expr
+  | [], body => body
+  | (p, x) :: rest, body => .letValue p x (wrapLets rest body)
+
+/-- Structural equality on pure atomic expressions (`.var` or `.literal`), which evaluate
+with zero heap mutation. -/
+def pureAtomEq : Expr → Expr → Bool
+  | .var x, .var y => x == y
+  | .literal m, .literal n => m == n
+  | _, _ => false
+
+/-- Variables bound by a match arm's pattern and its peeled leading `letValue`s. -/
+def armPeeledBoundVars (p : Pat) (lets : List (Pat × Expr)) : List String :=
+  patBoundVars p ++ lets.flatMap (fun lx => patBoundVars lx.1)
+
+/-- True iff `a0` is a pure `.var`/`.literal` equal to `args[idx]?` in every arm and (when
+`.var x`) not shadowed by any arm's pattern or peeled leading `letValue`s. -/
+def isInvariantHoistArg (a0 : Expr) (idx : Nat)
+    (decomps : List (Pat × List (Pat × Expr) × List Expr)) : Bool :=
+  decomps.all fun (p, lets, args) =>
+    match args[idx]? with
+    | some ai =>
+      pureAtomEq a0 ai &&
+      match a0 with
+      | .var x => !(armPeeledBoundVars p lets).contains x
+      | _ => true
+    | none => false
+
+/-- Decompose every arm of a list as a peeled tail call to the same `j*` join point `nm`
+with uniform argument length `k`. -/
+def peelAllArmsGo (nm : String) (k : Nat) :
+    List (Pat × Expr) → Option (List (Pat × List (Pat × Expr) × List Expr))
+  | [] => some []
+  | (p, b) :: tl =>
+    match peelLetTailJp b with
+    | some (lets, nm', args) =>
+      if nm' == nm && args.length == k then
+        (peelAllArmsGo nm k tl).map ((p, lets, args) :: ·)
+      else none
+    | none => none
+
+/-- Decompose every arm of a `≥ 2`-arm `matchValue` as a peeled tail call to the same `j*`
+join point with uniform arity. -/
+def peelAllArms :
+    List (Pat × Expr) → Option (String × List Expr × List (Pat × List (Pat × Expr) × List Expr))
+  | (p0, b0) :: (p1, b1) :: rest =>
+    match peelLetTailJp b0 with
+    | some (lets0, nm, args0) =>
+      (peelAllArmsGo nm args0.length ((p1, b1) :: rest)).map fun tl =>
+        (nm, args0, (p0, lets0, args0) :: tl)
+    | none => none
+  | _ => none
+
+/-- Classify varying argument indices of `args0` across `decomps`: returns `some none` when
+all arguments are invariant (`0` varying args), `some (some idx)` when exactly one argument
+`idx < args0.length` varies, and `none` when `≥ 2` arguments vary. -/
+def classifyHoistVarying (args0 : List Expr)
+    (decomps : List (Pat × List (Pat × Expr) × List Expr)) : Option (Option Nat) :=
+  let varIdxs := (List.range args0.length).filter fun idx =>
+    match args0[idx]? with
+    | some a0 => !isInvariantHoistArg a0 idx decomps
+    | none => true
+  match varIdxs with
+  | [] => some none
+  | [idx] => some (some idx)
+  | _ => none
+
+mutual
+
+/-- Bottom-up un-CPS hoisting of converging join-point tail calls out of `matchValue`:
+rewrites `match s { p_i => lets_i; j(env, a_i) }` (where every arm jumps to the same `j*`
+with identical unshadowed `.var`/`.literal` arguments in all positions except at most one
+varying argument `idx`) into `let _i{c}_hc := match s { p_i => lets_i; a_i }; j(env, _i{c}_hc)`.
+Collapses nested `let x := if/match ...; j(env, x)` diamonds into linear `cnt = 1` chains
+with zero code duplication so `InlineFuse` can fuse them in `O(N)` AST size. -/
+def hoistMatchTailCallM : Expr → StateM Nat Expr
+  | .matchValue scrut arms => do
+    let scrut' ← hoistMatchTailCallM scrut
+    let arms' ← hoistMatchTailCallArmsM arms
+    match peelAllArms arms' with
+    | some (nm, args0, decomps) =>
+      match classifyHoistVarying args0 decomps with
+      | some (some idx) =>
+        let id ← get
+        set (id + 1)
+        let v := s!"_i{id}_" ++ "hc"
+        let newArms := decomps.map fun (p, lets, args) =>
+          (p, wrapLets lets (args.getD idx (.literal 0)))
+        return .letValue (.bind v) (.matchValue scrut' newArms)
+          (.call nm (some []) (args0.set idx (.var v)))
+      | some none =>
+        let newArms := decomps.map fun (p, lets, _) =>
+          (p, wrapLets lets (.literal 0))
+        return .letValue .wildcard (.matchValue scrut' newArms)
+          (.call nm (some []) args0)
+      | none => return .matchValue scrut' arms'
+    | none => return .matchValue scrut' arms'
+  | .letValue p x b =>
+    return .letValue p (← hoistMatchTailCallM x) (← hoistMatchTailCallM b)
+  | .binary op x y =>
+    return .binary op (← hoistMatchTailCallM x) (← hoistMatchTailCallM y)
+  | .tuple xs => return .tuple (← hoistMatchTailCallListM xs)
+  | .array xs => return .array (← hoistMatchTailCallListM xs)
+  | .construct ty targs nm xs => return .construct ty targs nm (← hoistMatchTailCallListM xs)
+  | .constructAs ty targs nm xs => return .constructAs ty targs nm (← hoistMatchTailCallListM xs)
+  | .record ty fs => return .record ty (← hoistMatchTailCallListM fs)
+  | .update ty fs => return .update ty (← hoistMatchTailCallListM fs)
+  | .builtin op xs => return .builtin op (← hoistMatchTailCallListM xs)
+  | .call nm targs xs => return .call nm targs (← hoistMatchTailCallListM xs)
+  | .repeat x n => return .repeat (← hoistMatchTailCallM x) n
+  | .index x i => return .index (← hoistMatchTailCallM x) i
+  | .slice x a b => return .slice (← hoistMatchTailCallM x) a b
+  | .member x f => return .member (← hoistMatchTailCallM x) f
+  | .project x i => return .project (← hoistMatchTailCallM x) i
+  | .store x => return .store (← hoistMatchTailCallM x)
+  | .load x => return .load (← hoistMatchTailCallM x)
+  | .hint ty x ch => return .hint ty (← hoistMatchTailCallM x) ch
+  | .neg x => return .neg (← hoistMatchTailCallM x)
+  | .literal n => pure (.literal n)
+  | .var x => pure (.var x)
+  | .global nm targs => pure (.global nm targs)
+  | .control c e => pure (.control c e)
+
+def hoistMatchTailCallListM : List Expr → StateM Nat (List Expr)
+  | [] => pure []
+  | x :: xs => return (← hoistMatchTailCallM x) :: (← hoistMatchTailCallListM xs)
+
+def hoistMatchTailCallArmsM : List (Pat × Expr) → StateM Nat (List (Pat × Expr))
+  | [] => pure []
+  | (p, b) :: rest => return (p, ← hoistMatchTailCallM b) :: (← hoistMatchTailCallArmsM rest)
+
+end
+
+/-- Apply `hoistMatchTailCallM` across all functions in `fns` threading the fresh-variable counter. -/
+def hoistMatchTailCallsFns (fns : List Fn) (counter : Nat) : List Fn × Nat :=
+  fns.foldl (init := ([], counter)) fun (acc, c) f =>
+    let (body', c') := (hoistMatchTailCallM f.body).run c
+    (acc ++ [{ f with body := body' }], c')
+
+/-- Full pre-peephole un-CPS tail-call hoisting + inline + known-constructor fold + ANF
+let-flatten + `Peephole.rewriteExpr` + post-peephole constant `u32_of_field` fold pass. -/
 def optimizeFns (fns : List Fn) (profileRows : Std.HashMap String Nat := {}) : List Fn :=
-  let (r1, c1) := inlineAndFoldOnce fns 0 profileRows
+  let (r0, c0) := hoistMatchTailCallsFns fns 0
+  let (r1, c1) := inlineAndFoldOnce r0 c0 profileRows
   let (r2, c2) := inlineAndFoldOnce r1 c1 profileRows
   let (r3, _) := inlineAndFoldOnce r2 c2 profileRows
   r3.map fun f =>

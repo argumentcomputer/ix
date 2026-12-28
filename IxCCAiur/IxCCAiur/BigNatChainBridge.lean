@@ -302,15 +302,45 @@ private theorem inlineAndFoldOnce_preserves_sig (fns : List Lower.Fn) (c : Nat)
     exact (hfold fns [] c).2 f hf
 
 omit [Field F] [DecidableEq F] in
+private theorem hoistMatchTailCallsFns_preserves_sig (fns : List Lower.Fn) (c : Nat)
+    {f : Lower.Fn} (hf : f ∈ fns) :
+    ∃ f' ∈ (InlineFuse.hoistMatchTailCallsFns fns c).1, f'.name = f.name ∧ f'.params = f.params := by
+  unfold InlineFuse.hoistMatchTailCallsFns
+  have hfold : ∀ (xs acc : List Lower.Fn) (c0 : Nat),
+      (∀ x ∈ acc, ∃ y ∈ (xs.foldl (init := (acc, c0)) fun (a, c1) g =>
+        let (body', c') := (InlineFuse.hoistMatchTailCallM g.body).run c1
+        (a ++ [{ g with body := body' }], c')).1, y.name = x.name ∧ y.params = x.params) ∧
+      (∀ x ∈ xs, ∃ y ∈ (xs.foldl (init := (acc, c0)) fun (a, c1) g =>
+        let (body', c') := (InlineFuse.hoistMatchTailCallM g.body).run c1
+        (a ++ [{ g with body := body' }], c')).1, y.name = x.name ∧ y.params = x.params) := by
+    intro xs
+    induction xs with
+    | nil => intro acc c0; exact ⟨fun x hx => ⟨x, hx, rfl, rfl⟩, fun _ hx => by cases hx⟩
+    | cons g gs ih =>
+      intro acc c0
+      simp only [List.foldl_cons]
+      set step :=
+        let (body', c') := (InlineFuse.hoistMatchTailCallM g.body).run c0
+        (acc ++ [{ g with body := body' }], c')
+      obtain ⟨hAcc, hGs⟩ := ih step.1 step.2
+      refine ⟨fun x hx => hAcc x (List.mem_append_left _ hx), fun x hx => ?_⟩
+      rcases List.mem_cons.mp hx with rfl | hxTl
+      · obtain ⟨y, hy, hyn, hyp⟩ := hAcc _ (List.mem_append_right _ List.mem_cons_self)
+        exact ⟨y, hy, hyn, hyp⟩
+      · exact hGs x hxTl
+  exact (hfold fns [] c).2 f hf
+
+omit [Field F] [DecidableEq F] in
 private theorem optimizeFns_preserves_sig (fns : List Lower.Fn)
     (profileRows : Std.HashMap String Nat := {})
     {f : Lower.Fn} (hf : f ∈ fns) :
     ∃ f' ∈ optimizeFns fns profileRows, f'.name = f.name ∧ f'.params = f.params := by
   unfold optimizeFns
-  obtain ⟨f1, hf1, hn1, hp1⟩ := inlineAndFoldOnce_preserves_sig fns 0 profileRows hf
+  obtain ⟨f0, hf0, hn0, hp0⟩ := hoistMatchTailCallsFns_preserves_sig fns 0 hf
+  obtain ⟨f1, hf1, hn1, hp1⟩ := inlineAndFoldOnce_preserves_sig _ _ profileRows hf0
   obtain ⟨f2, hf2, hn2, hp2⟩ := inlineAndFoldOnce_preserves_sig _ _ profileRows hf1
   obtain ⟨f3, hf3, hn3, hp3⟩ := inlineAndFoldOnce_preserves_sig _ _ profileRows hf2
-  exact ⟨_, List.mem_map.mpr ⟨f3, hf3, rfl⟩, by rw [hn3, hn2, hn1], by rw [hp3, hp2, hp1]⟩
+  exact ⟨_, List.mem_map.mpr ⟨f3, hf3, rfl⟩, by rw [hn3, hn2, hn1, hn0], by rw [hp3, hp2, hp1, hp0]⟩
 
 /-- Automatic argument-length discharge for any function `f ∈ lpRun.program.functions` evaluated
 in `sPruned.world` under `checkInlineFuseDriver`. -/
