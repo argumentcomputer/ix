@@ -143,7 +143,7 @@ private def assertNear32 (label : String) (actual expected maxUlp : UInt32) : IO
     throw (IO.userError s!"FAIL {label}: got 0x{String.ofList (Nat.toDigits 16 actual.toNat)}, expected 0x{String.ofList (Nat.toDigits 16 expected.toNat)} (ulp={ulpDist32 actual expected} > {maxUlp})")
 
 -- P0-3.1: Executable checks on `detMin`/`detMax` (`F32` & `F64`)
-#eval show IO Unit from do
+private def checkDetMinMax : IO Unit := do
   assertEq "detMaxF32(qNaN, +0.0)" (detMaxF32 0x7FC0_0000#32 0x0000_0000#32).toNat 0x7FC0_0000
   assertEq "detMaxF32(+0.0, qNaN)" (detMaxF32 0x0000_0000#32 0x7FC0_0000#32).toNat 0x7FC0_0000
   assertEq "detMinF32(1.0, sNaN)" (detMinF32 0x3F80_0000#32 0x7F80_0001#32).toNat 0x7FC0_0000
@@ -156,7 +156,7 @@ private def assertNear32 (label : String) (actual expected maxUlp : UInt32) : IO
 /-! ## 3. Error-Free `TwoSum` & `TwoProduct` (Elaboration-Time Check) -/
 
 -- F32 TwoSum(1.0, 2^-25) = (1.0, 2^-25) & TwoProduct(1 + 2^-23, 1 - 2^-23) = (1.0, -2^-46)
-#eval show IO Unit from do
+private def checkTwoSumProduct : IO Unit := do
   let ts := twoSum Format.binary32 0x3F80_0000#32 0x3300_0000#32
   assertEq "twoSum.s" ts.1.1.toNat 0x3F80_0000
   assertEq "twoSum.e" ts.1.2.toNat 0x3300_0000
@@ -184,7 +184,7 @@ example : (toInt64Exact64 0xC3E0_0000_0000_0000).2.invalid = false := by decide
 /-! ## 5. All 10 Formats: `FP8_E4M3FN`, `FP8_E5M2`, `MX_E8M0`, `NVFP4_E2M1`, `QuireI32`, `QuireI64` -/
 
 -- FP8_E4M3FN: max finite = ±448 (0x7E / 0xFE), NaN = 0x7F / 0xFF, no inf!
-#eval show IO Unit from do
+private def checkLowPrecFormats : IO Unit := do
   assertEq "E4M3FN(0x00)" (E4M3FN.toRat? 0x00#8) (some 0)
   assertEq "E4M3FN(0x38)" (E4M3FN.toRat? 0x38#8) (some 1)
   assertEq "E4M3FN(0x7E)" (E4M3FN.toRat? 0x7E#8) (some 448)
@@ -192,20 +192,21 @@ example : (toInt64Exact64 0xC3E0_0000_0000_0000).2.invalid = false := by decide
   assertEq "E4M3FN(0x01)" (E4M3FN.toRat? 0x01#8) (some ((1 : Rat) / 512)) -- min subnormal 2^-9
   assertEq "E4M3FN(0x7F)" (E4M3FN.toRat? 0x7F#8) none
   assertEq "E4M3FN(0xFF)" (E4M3FN.toRat? 0xFF#8) none
+  -- FP8_E5M2
+  assertEq "E5M2(0x3C)" (decode (f := fp8E5m2Format) 0x3C#8).toRat? (some 1)
+  -- MX_E8M0: 127 -> 2^0 = 1, 130 -> 2^3 = 8, 126 -> 1/2, 255 -> NaN
+  assertEq "E8M0(127)" (E8M0.toRat? 127#8) (some 1)
+  assertEq "E8M0(130)" (E8M0.toRat? 130#8) (some 8)
+  assertEq "E8M0(126)" (E8M0.toRat? 126#8) (some ((1 : Rat) / 2))
+  assertEq "E8M0(255)" (E8M0.toRat? 255#8) none
+  -- QuireI64 exact accumulation
+  let q1 := QuireI64.mulAddE4M3FN? QuireI64.zero 0x7E#8 0x01#8 -- 448 * 2^-9 = 448/512 = 7/8
+  assertEq "QuireI64(448 * 2^-9)" (q1.map QuireI64.toRat) (some ((7 : Rat) / 8))
 
 -- FP8_E5M2: 0x7C = +∞, 0x7E = canonical +qNaN, 0x7D = sNaN
 example : Bits.isInf (f := fp8E5m2Format) 0x7C#8 = true := by decide
 example : Bits.isQNaN (f := fp8E5m2Format) 0x7E#8 = true := by decide
 example : Bits.isSNaN (f := fp8E5m2Format) 0x7D#8 = true := by decide
-#eval show IO Unit from do
-  assertEq "E5M2(0x3C)" (decode (f := fp8E5m2Format) 0x3C#8).toRat? (some 1)
-
--- MX_E8M0: 127 -> 2^0 = 1, 130 -> 2^3 = 8, 126 -> 1/2, 255 -> NaN
-#eval show IO Unit from do
-  assertEq "E8M0(127)" (E8M0.toRat? 127#8) (some 1)
-  assertEq "E8M0(130)" (E8M0.toRat? 130#8) (some 8)
-  assertEq "E8M0(126)" (E8M0.toRat? 126#8) (some ((1 : Rat) / 2))
-  assertEq "E8M0(255)" (E8M0.toRat? 255#8) none
 
 -- NVFP4_E2M1: exact 16-code table {±0, ±0.5, ±1, ±1.5, ±2, ±3, ±4, ±6}
 example : (List.range 8).map (fun i => E2M1.toIntHalfScaled (BitVec.ofNat 4 i)) =
@@ -217,10 +218,6 @@ example : (List.range 8).map (fun i => E2M1.toIntHalfScaled (BitVec.ofNat 4 (i +
 example :
     let q := QuireI32.mulAddI8 (QuireI32.mulAddI8 QuireI32.zero 127#8 127#8) (-128#8) 100#8
     q.toInt = 16129 - 12800 := by decide
-
-#eval show IO Unit from do
-  let q1 := QuireI64.mulAddE4M3FN? QuireI64.zero 0x7E#8 0x01#8 -- 448 * 2^-9 = 448/512 = 7/8
-  assertEq "QuireI64(448 * 2^-9)" (q1.map QuireI64.toRat) (some ((7 : Rat) / 8))
 
 example : QuireI64.mulAddE4M3FN? QuireI64.zero 0x7F#8 0x38#8 = none := by decide -- NaN rejected
 
@@ -268,7 +265,7 @@ example : canonicalizeEgressF64 0xBFF0_0000_0000_0000 = 0xBFF0_0000_0000_0000 :=
 
 /-! ## 7. Transcendentals vs IEEE-754 `F32` Reference Values (Elaboration-Time Check) -/
 
-#eval show IO Unit from do
+private def checkTranscendentals : IO Unit := do
   -- expf(0) = 1.0f exact; expf(1), expf(-1), expf(-10) within 2 ULP; underflow & NaN
   assertEq "expf(+0)" (expf 0x0000_0000) 0x3F80_0000
   assertEq "expf(-0)" (expf 0x8000_0000) 0x3F80_0000
@@ -342,5 +339,13 @@ example : canonicalizeEgressF64 0xBFF0_0000_0000_0000 = 0xBFF0_0000_0000_0000 :=
   assertEq "ropeCosf(2^64) OOB -> +qNaN" (ropeCosf 0x5F80_0000) 0x7FC0_0000
   assertEq "ropeSinf(+∞) -> +qNaN" (ropeSinf 0x7F80_0000) 0x7FC0_0000
   assertEq "ropeCosf(-∞) -> +qNaN" (ropeCosf 0xFF80_0000) 0x7FC0_0000
+
+private def runIxFPChecks : IO Unit := do
+  checkDetMinMax
+  checkTwoSumProduct
+  checkLowPrecFormats
+  checkTranscendentals
+
+#eval runIxFPChecks
 
 end IxCCTests.FP.IxFPTests

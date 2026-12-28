@@ -263,7 +263,7 @@ structure Ratchet where
   maxHbExtreme : Nat := 129
   maxProdGuards : Nat := 314
   maxTotalGuards : Nat := 1826
-  maxBareEvals : Nat := 93
+  maxBareEvals : Nat := 88
   maxGiantLists : Nat := 206
 
 def currentRatchet : Ratchet := {}

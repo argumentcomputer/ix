@@ -10,17 +10,17 @@ The machine-readable ledger is [`trusted-externs.json`](trusted-externs.json) (s
 | --- | --- |
 | Lean toolchain | `leanprover/lean4:v4.37.1` (`4.37.1`) |
 | Native interfaces (`@[extern]` / C FFI) | **0** (`native_interfaces: []`) |
-| Project `@[csimp]` theorems | **6** |
+| Project `@[csimp]` theorems | **25** |
 | Pure Lean dependencies | **1** |
 | Proof-only dependencies | **1** |
 | Seed & build trust entries | **4** |
 | Specification assumptions | **7** |
 | Required checks (`nix/checks.nix`) | **4** (`cli`, `lib`, `proofs`, `trusted-extern-ledger`) |
-| Tracked integrity-pinned files | **3360** |
+| Tracked integrity-pinned files | **3387** |
 | Repository-pinned files | **1** |
 | Locked flake nodes | **16** |
 | Pinned CI actions | **3** |
-| Canonical pin-listing BLAKE3 (`E9 12 00 06`) | `b5d1c46350317ff9d96877172c5ed7dd0fd4b97ee95d8de140a6c313e3dd828efbb13ed094f99348169e9c7bf26eeadc0fc2be64c5af815cf8e1116c7e0047b9` |
+| Canonical pin-listing BLAKE3 (`E9 12 00 06`) | `54dabd9b43baee863d77b5918088ff5138514343d4d6baa40577d939c263de5fbccb66678fb44dea38e036b0a54c3dd2b85ea42b37b2c7d155183818390e5b4c` |
 
 ## No native interface
 
@@ -31,8 +31,27 @@ No native interface is recorded (`native_interfaces` is empty). `check-trusted-e
 | File | Theorem | Replaces | Replacement |
 | --- | --- | --- | --- |
 | `IxCC/Anf/Shrink.lean` | `runGlobals_eq_fast` | `runGlobals` | `runGlobalsFast` |
+| `IxCC/Backend.lean` | `finish_csimp` | `finish` | `finishFast` |
+| `IxCC/Cfg/Rc/ArrayInline.lean` | `lowerPublic_eq_fast` | `lowerPublic` | `lowerPublicFast` |
+| `IxCC/Cfg/Rc/ArrayInline.lean` | `lowerNative_eq_fast` | `lowerNative` | `lowerNativeFast` |
+| `IxCC/Cfg/Rc/ArrayInline.lean` | `inlineProgram_eq_fast` | `inlineProgram` | `inlineProgramFast` |
+| `IxCC/Cfg/Rc/ArrayNative.lean` | `verifiedArrLayoutCells_eq_fast` | `verifiedArrLayoutCells` | `verifiedArrLayoutCellsFast` |
+| `IxCC/Cfg/Rc/ArrayNative.lean` | `consumeAll_eq_fast` | `consumeAll` | `consumeAllFast` |
+| `IxCC/Cfg/Rc/NatCells.lean` | `lowerFunctions_eq_fast` | `lowerFunctions` | `lowerFunctionsFast` |
+| `IxCC/Lir/Opt/Check.lean` | `checkFuncWithPlan_eq_fast` | `checkFuncWithPlan` | `checkFuncWithPlanFast` |
+| `IxCC/Lir/SplitEdges.lean` | `programSplitCriticalEdges_eq_fast` | `Program.splitCriticalEdges` | `Program.splitCriticalEdgesFast` |
+| `IxCC/Lir/SplitEdges.lean` | `funcSplitCriticalEdges_eq_fast` | `splitCriticalEdges` | `splitCriticalEdgesFast` |
+| `IxCC/Lir/WellFormed.lean` | `programCheck_eq_fast` | `Program.check` | `Program.checkFast` |
+| `IxCC/Lir/WellFormed.lean` | `funcCheckSsa_eq_fast` | `checkSsa` | `checkSsaFast` |
+| `IxCC/Src/KernelFront/Accept.lean` | `resourceModeCheckCore_eq_fast` | `resourceModeCheckCore` | `resourceModeCheckCoreFast` |
+| `IxCC/X86/BlockSharing.lean` | `shareStep_csimp` | `shareStep` | `shareStepFast` |
+| `IxCC/X86/CompactK.lean` | `checkWithStreamK_csimp` | `checkWithStreamK` | `checkWithIndexed` |
+| `IxCC/X86/CompactK.lean` | `encodeKWith_csimp` | `encodeKWith` | `encodeWith` |
+| `IxCC/X86/ELFWriteK.lean` | `writeCheckedK_csimp` | `writeCheckedK` | `writeChecked` |
 | `IxCC/X86/EncodeK.lean` | `encodeK_csimp` | `encodeK` | `encode` |
+| `IxCC/X86/Layout/Order.lean` | `Order.check_csimp` | `Order.check` | `Order.checkFast` |
 | `IxCC/Xv/Alloc/Apply.lean` | `takeAt_eq_takeAtTR` | `takeAt` | `takeAtTR` |
+| `IxCC/Xv/Stacking/Run.lean` | `run_csimp` | `run` | `runFast` |
 | `IxCC/Xv/Validate/State.lean` | `insert_eq_insertTR` | `insert` | `insertTR` |
 | `IxCC/Xv/Validate/State.lean` | `ofList_eq_ofListTR` | `ofList` | `ofListTR` |
 | `IxCC/Xv/Validate/State.lean` | `subset_eq_subsetTR` | `subset` | `subsetTR` |
@@ -41,7 +60,7 @@ No native interface is recorded (`native_interfaces` is empty). `check-trusted-e
 
 | ID | Package | Source kind | Imported modules | Closure files | `@[csimp]` | `implemented_by` | `native_decide` |
 | --- | --- | --- | --- | ---: | ---: | ---: | ---: |
-| `ix-kernel` | `«ix-ck»` | `workspace_path` | `IxCK.Ixon.Canonical`, `IxCK.Ixon.Codec`, `IxCK.Ixon.ModeRead`, `IxCK.Ixon.Types.Modes`, `IxCK.Kernel.Key`, `IxCK.Kernel.Admission.Tier`, `IxCK.Kernel.Cached.CoreC`, `IxCK.Kernel.Ixon.Prelude`, `IxCK.Kernel.Core`, `IxCK.Kernel.DeclCheck`, `IxCK.Kernel.Denotes`, `IxCK.Kernel.Level`, `IxCK.Kernel.Verify.Level`, `IxCK.Host.Limits`, `IxCK.Resource.Check` | 123 | 56 | 4 | 0 |
+| `ix-kernel` | `«ix-ck»` | `workspace_path` | `IxCK.Ixon.Canonical`, `IxCK.Ixon.Codec`, `IxCK.Ixon.ModeRead`, `IxCK.Ixon.Types.Modes`, `IxCK.Kernel.Key`, `IxCK.Kernel.Admission.Tier`, `IxCK.Kernel.Cached.CoreC`, `IxCK.Kernel.Ixon.Prelude`, `IxCK.Kernel.Core`, `IxCK.Kernel.DeclCheck`, `IxCK.Kernel.Denotes`, `IxCK.Kernel.Level`, `IxCK.Kernel.Verify.Level`, `IxCK.Host.Limits`, `IxCK.Resource.Check` | 123 | 58 | 4 | 0 |
 
 ## Proof-only dependencies
 
