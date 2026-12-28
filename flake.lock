@@ -182,11 +182,11 @@
         "nixpkgs": "nixpkgs"
       },
       "locked": {
-        "lastModified": 1790785453,
-        "narHash": "sha256-d25LPK3rcJKXkUC2XfF9jN5SlUCIwyWDffidGDqxn38=",
+        "lastModified": 1798421361,
+        "narHash": "sha256-GLuNxAol7WVNnncON0dXxpt6pssRM1KJyqeLynBjs6s=",
         "owner": "argumentcomputer",
         "repo": "lean4-nix",
-        "rev": "e828640c7710bb571eb052d02f1adb2ed5694c5e",
+        "rev": "cff35c1e4fb2b6e4e8f3152608212b305e0af2a7",
         "type": "github"
       },
       "original": {
