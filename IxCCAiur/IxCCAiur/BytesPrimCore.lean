@@ -673,13 +673,14 @@ private def b2m16Compress64Body (pfx : String) : Expr :=
   letE "p3" (callE (pfx ++ "words8_to_wordp4") [vE "m3"]) <|
   letE "tl" (callE "UInt64::from_field" [vE "t_lo"]) <|
   letE "th" (callE "UInt64::from_field" [vE "t_hi"]) <|
-  letE "v12" (b2pXorConstU64 "tl" 0xd1 0x82 0xe6 0xad 0x7f 0x52 0x0e 0x51) <|
-  letE "v13" (b2pXorConstU64 "th" 0x1f 0x6c 0x3e 0x2b 0x8c 0x68 0x05 0x9b) <|
+  letE "iv" (callE "Blake2b512::iv" []) <|
+  letE "v12" (callE "Blake2b512::u64_xor" [.index (vE "iv") 4, vE "tl"]) <|
+  letE "v13" (callE "Blake2b512::u64_xor" [.index (vE "iv") 5, vE "th"]) <|
   letE "v14"
     (matchE (vE "is_last")
-      [ (.literal 0, b2pConstU64 0x6b 0xbd 0x41 0xfb 0xab 0xd9 0x83 0x1f)
+      [ (.literal 0, .index (vE "iv") 6)
       , (.wildcard,  b2pConstU64 0x94 0x42 0xbe 0x04 0x54 0x26 0x7c 0xe0) ]) <|
-  letE "v15" (b2pConstU64 0x79 0x21 0x7e 0x13 0x19 0xcd 0xe0 0x5b) <|
+  letE "v15" (.index (vE "iv") 7) <|
   letE "m"
     (.array
       [ .index (vE "p0") 0, .index (vE "p0") 1, .index (vE "p0") 2, .index (vE "p0") 3
