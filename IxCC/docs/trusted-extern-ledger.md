@@ -20,7 +20,7 @@ The machine-readable ledger is [`trusted-externs.json`](trusted-externs.json) (s
 | Repository-pinned files | **1** |
 | Locked flake nodes | **16** |
 | Pinned CI actions | **3** |
-| Canonical pin-listing BLAKE3 (`E9 12 00 06`) | `670e0b429d43cd483e3740172aad4e97f7abe4d061232f58babff499f7d8d751dca97a645f3399216a223d048c401490dc12ce332828eef9c96db6ca3b047432` |
+| Canonical pin-listing BLAKE3 (`E9 12 00 06`) | `eea0ec11a4773389214d7b64bc44a2b02b305f77eaeae504bc7ea4911e383c9bee8c935d28c853b15299d2076236fc63929ae5b07eb7ec13e2423e74ca48cb29` |
 
 ## No native interface
 

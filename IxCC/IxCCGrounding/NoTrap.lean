@@ -1452,6 +1452,17 @@ theorem eval_stepNTS (H : FundHypsKS strict M p κ lpsOf S Ok) {k : Nat}
         | true => exact eval_inert_ne_trap (hin rfl hi') h
         | false => exact hDead rfl _ _ _ _ _ _ _ _ _ _ _ _ ρ ρk hz hb hi' hcs hlv henv hctx h
       · exact ihb _ ρk (termIn_let_body hcs) hlv (.none henv) hctx hb'
+  | @letDeadRun σ Γ nonDep m r ty v b e _ _ _ _ ihv ihb =>
+    intro ρ ρk hcs hlv henv hctx
+    rw [IxCC.Src.eval_letE]
+    split
+    · exact ihb _ ρk (termIn_let_body hcs) hlv (.none henv) hctx
+    · rename_i hi
+      have hi' : r.irrAt ls = false := by simpa using hi
+      intro htrap
+      rcases Result.bind_eq_trap_iff.mp htrap with h | ⟨x, _, hb'⟩
+      · exact ihv hi' ρ ρk (termIn_let_val hcs) hlv henv hctx h
+      · exact ihb _ ρk (termIn_let_body hcs) hlv (.none henv) hctx hb'
   | @letClo σ Γ nonDep m r ty v bz d body A b' v' mb hsub hrv hiv hlam hin ihv _ =>
     intro ρ ρk hcs hlv henv hctx
     rw [IxCC.Src.eval_letE]

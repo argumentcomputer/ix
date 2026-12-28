@@ -1372,6 +1372,14 @@ theorem eval_stepK (H : FundHypsKS strict M p κ lpsOf S Ok) {k : Nat}
     · exact ihb _ ρk w (termIn_let_body hcs) hlv (.none henv) hctx hrun
     · obtain ⟨x, _, hb⟩ := Result.bind_eq_ok_iff.mp hrun
       exact ihb _ ρk w (termIn_let_body hcs) hlv (.none henv) hctx hb
+  | @letDeadRun σ Γ nonDep m r ty v b e _ _ _ _ _ ihb =>
+    -- the value's evaluation, if any, is discarded: the slot is related to nothing
+    intro ρ ρk w hcs hlv henv hctx hrun
+    rw [IxCC.Src.eval_letE] at hrun
+    split at hrun
+    · exact ihb _ ρk w (termIn_let_body hcs) hlv (.none henv) hctx hrun
+    · obtain ⟨x, _, hb⟩ := Result.bind_eq_ok_iff.mp hrun
+      exact ihb _ ρk w (termIn_let_body hcs) hlv (.none henv) hctx hb
   | @letClo σ Γ nonDep m r ty v bz d body A b' v' mb hsub _ hiv hlam _ ihv _ =>
     -- step C, the closure-capture shape: SrcEval evaluates the value, then returns the closure;
     -- its environment is related at every member of the λ's domain, where the value's run is

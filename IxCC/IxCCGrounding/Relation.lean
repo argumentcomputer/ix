@@ -119,6 +119,14 @@ inductive RunsS (strict : Bool) (M : Model V env) (κ : CId → KKey) (Ok : CId 
       zcopy b e = none → RunsS strict M κ Ok lps ls φ (none :: σ) Γ b e →
       (strict = true → r.irrAt ls = false → deadInertB v = true) →
       RunsS strict M κ Ok lps ls φ σ Γ (.letE nonDep m r ty v b) e
+  /-- a dead `let` whose relevant value runs against a kernel term `v'` in the `let`'s own context
+  (ensuring non-trapping evaluation under `strict`, while its result slot still stands for nothing) -/
+  | letDeadRun {σ : Sig} {Γ : List KExpr} {nonDep : Bool} {m : IxCC.Ixon.V3.LetMode}
+      {r : IxCC.Src.Rel} {ty v b : Term} {e v' : KExpr} :
+      zcopy b e = none →
+      (r.irrAt ls = false → RunsS strict M κ Ok lps ls φ σ Γ v v') →
+      RunsS strict M κ Ok lps ls φ (none :: σ) Γ b e →
+      RunsS strict M κ Ok lps ls φ σ Γ (.letE nonDep m r ty v b) e
   /-- a `let` whose body is a λ and whose copy `v'` (in the `let`'s context) occurs, lifted, in the
   λ's body with no binder between (the closure-capture shape, step C): where relevant at `ls`, its
   value runs in the λ's context against the lifted copy (the copy need not denote in the `let`'s
@@ -219,6 +227,7 @@ theorem RunsS.lax {md : Bool} {M : Model V env} {κ : CId → KKey} {Ok : CId �
   | letRel hr hz _ _ ihv ihb => exact .letRel hr hz ihv ihb
   | letIrr hr hz hc hd _ ihb => exact .letIrr hr hz hc hd ihb
   | letDead hz _ _ ihb => exact .letDead hz ihb (fun h => nomatch h)
+  | letDeadRun hz _ _ _ ihb => exact .letDead hz ihb (fun h => nomatch h)
   | letClo hsub _ hirr _ _ ihv ihlam => exact .letClo hsub ihv hirr ihlam (fun h => nomatch h)
   | letWit hz hext _ hirr _ ihv ihb => exact .letWit hz hext ihv hirr ihb
   | appDen _ _ hi hs ihf iha => exact .appDen ihf iha hi hs
