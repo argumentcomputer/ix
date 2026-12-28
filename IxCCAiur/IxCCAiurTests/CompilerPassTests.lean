@@ -1528,6 +1528,39 @@ def suite : LSpec.Spec := LSpec.describe "InlineFuse" do
     -- `j652_2` (30k / 2M = 1.5% < 5% of `f652`, branching 2-arm) stays outlined!
     inlNames.contains "j652_3" && !inlNames.contains "j652_2"
   )
+  LSpec.itCheck "guard_008: PGO cold-parent single-caller j* fusion across 4-arm switches while isolating hot parents" (fun () =>
+    let rec addChainCold : Nat → Expr → Expr
+      | 0, acc => acc
+      | n + 1, acc => addChainCold n (.binary .add acc (.literal 1))
+    let mkBranch (v : String) : Expr :=
+      .matchValue (.var v) [(.literal 0, addChainCold 20 (.var v)), (.wildcard, .literal 1)]
+    let fns : List Fn :=
+      [ { name := "f700", params := [("x", .field)], result := .field, isInline := false
+          body := .matchValue (.var "x")
+            [ (.literal 0, .call "j700_1" (some []) [.var "x"])
+            , (.literal 1, .call "j700_2" (some []) [.var "x"])
+            , (.literal 2, .call "j700_2" (some []) [.var "x"])
+            , (.wildcard, .literal 0) ] }
+      , { name := "j700_1", params := [("x", .field)], result := .field, isInline := false
+          body := mkBranch "x" }
+      , { name := "j700_2", params := [("x", .field)], result := .field, isInline := false
+          body := mkBranch "x" } ]
+    let coldProf : Std.HashMap String Nat :=
+      ({} : Std.HashMap String Nat)
+        |>.insert "Prog::f700" 12000
+        |>.insert "Prog::j700_1" 3000
+        |>.insert "Prog::j700_2" 4000
+    let hotProf : Std.HashMap String Nat :=
+      ({} : Std.HashMap String Nat)
+        |>.insert "Prog::f700" 500000
+        |>.insert "Prog::j700_1" 3000
+        |>.insert "Prog::j700_2" 4000
+    let coldInl := (buildInlineMap fns (profileRows := coldProf)).map Prod.fst
+    let hotInl := (buildInlineMap fns (profileRows := hotProf)).map Prod.fst
+    -- Under a cold parent (`12k < 65536`), single-caller `j700_1` fuses while 2-call `j700_2` stays outlined.
+    -- Under a hot parent (`500k >= 65536`), `j700_1` stays outlined (no hot-path bloat).
+    coldInl.contains "j700_1" && !coldInl.contains "j700_2" && !hotInl.contains "j700_1"
+  )
 
 end InlineFuseSection
 

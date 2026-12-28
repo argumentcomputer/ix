@@ -515,6 +515,35 @@ def isHotLockstepJp (profileRows : Std.HashMap String Nat) (fnName : String)
         let cRows := profileRows.getD ("Prog::" ++ cNm) 0
         decide (cRows > 0) && decide (jRows ≥ 40000) && decide (jRows * 10 ≥ cRows * 8)
 
+/-- Maximum AST node size for post-lowering fusion of a profiled single-call cold join point
+`j<fid>_<n>` whose parent `Prog::f<fid>` and unique live caller are both cold (`< 65,536`
+total profiled rows). -/
+def maxColdSingleJpNodes : Nat := 256
+
+/-- Upper bound on cumulative projected caller AST size when fusing a profiled cold single-call
+join point into a cold caller. -/
+def maxColdJpFusedNodes : Nat := 1400
+
+/-- True iff `fnName` is a profiled single-call cold join point `j<fid>_<n>` whose parent
+`Prog::f<fid>` and unique live caller `Prog::<cNm>` are both cold (`< 65,536` total profiled
+rows, i.e. `< 4,096` rows/shard on a 16-shard profile). Fusing such cold join points into
+their cold callers eliminates per-chip selectors, call/receive lookups, and private enable
+columns with zero hot-path bloat. -/
+def isColdParentJp (profileRows : Std.HashMap String Nat) (fnName : String)
+    (singleCallers : Std.HashMap String String := {}) : Bool :=
+  if profileRows.isEmpty then false
+  else
+    match jpParentFid? fnName, singleCallers[fnName]? with
+    | some parentFid, some cNm =>
+      let parentKey := "Prog::f" ++ parentFid
+      if !(profileRows.contains parentKey || profileRows.size ≥ 32) then false
+      else
+        let pRows := profileRows.getD parentKey 0
+        let cRows := profileRows.getD ("Prog::" ++ cNm) 0
+        let jRows := profileRows.getD ("Prog::" ++ fnName) 0
+        decide (pRows < 65536) && decide (cRows < 65536) && decide (jRows < 65536)
+    | _, _ => false
+
 /-- Maximum AST node size for an unmarked branch-free library-intrinsic wrapper `f*`
 (e.g. `pack16BytesMod`, `compress64Words32`, `digestWordsEq`) inlined directly into callers. -/
 def maxLibWrapperNodes : Nat := 320
@@ -749,6 +778,7 @@ def collectMediumSwitchJpCalls (minArms : Nat) (szMap : Std.HashMap String Nat)
           match tailSwitchCall? b with
           | some nm =>
             if !isHotLockstepJp profileRows nm singleCallers &&
+                !isColdParentJp profileRows nm singleCallers &&
                 (szMap.getD nm 0 > 24 || hasMatchMap.getD nm false) then s.insert nm else s
           | none => s
       else
@@ -757,7 +787,8 @@ def collectMediumSwitchJpCalls (minArms : Nat) (szMap : Std.HashMap String Nat)
           let protectArm (s : Std.HashSet String) (arm other : Expr) : Std.HashSet String :=
             match tailSwitchCall? arm with
             | some nm =>
-              if nm.startsWith "j" && !isHotLockstepJp profileRows nm singleCallers then
+              if nm.startsWith "j" && !isHotLockstepJp profileRows nm singleCallers &&
+                  !isColdParentJp profileRows nm singleCallers then
                 let sz := szMap.getD nm 0
                 let hm := hasMatchMap.getD nm false
                 let otherSz := armEffectiveNodes szMap other
@@ -1034,8 +1065,9 @@ def collectCallerMaxNodesInFns (fns : List Fn)
   let unmarkedRawCands : Std.HashMap String Nat :=
     fns.foldl (init := {}) fun m f =>
       let hotJp := isHotLockstepJp profileRows f.name singleCallers
+      let coldJp := isColdParentJp profileRows f.name singleCallers
       let pureLib := pureLibSet.contains f.name
-      if !f.isInline && (hotJp || pureLib || !wideMatchCalls.contains f.name) &&
+      if !f.isInline && (hotJp || coldJp || pureLib || !wideMatchCalls.contains f.name) &&
           !mediumSwitchJpCalls.contains f.name &&
           f.typeParams.isEmpty && !Lower.hasDoubleColon f.name.toList &&
           Lower.allDistinct (f.params.map Prod.fst) && !callsAny [f.name] f.body then
@@ -1045,13 +1077,17 @@ def collectCallerMaxNodesInFns (fns : List Fn)
         let cap :=
           if pureLib then maxLibWrapperFusedNodes
           else if hotJp then maxHotJpFusedNodes
+          else if coldJp && cnt == 1 then maxColdJpFusedNodes
           else if cnt == 1 then maxUnmarkedJpFusedNodes
           else maxUnmarkedMultiJpFusedNodes
         if worstPlus ≤ cap then
-          let singleJpCap := if hotJp then maxHotSingleJpNodes else maxUnmarkedSingleJpNodes
+          let singleJpCap :=
+            if hotJp then maxHotSingleJpNodes
+            else if coldJp then maxColdSingleJpNodes
+            else maxUnmarkedSingleJpNodes
           let twoCallJpCap := if hotJp then maxHotTwoCallJpNodes else maxUnmarkedTwoCallJpNodes
           if f.name.startsWith "j" &&
-             (hotJp || !isColdOutlinedJp profileRows f.name sz (hasMatchMap.getD f.name false)) &&
+             (hotJp || coldJp || !isColdOutlinedJp profileRows f.name sz (hasMatchMap.getD f.name false)) &&
              ((cnt == 1 && sz ≤ singleJpCap) ||
               (cnt == 2 && sz ≤ twoCallJpCap) ||
               (3 ≤ cnt && cnt ≤ 4 && sz ≤ maxUnmarkedFewCallJpNodes) ||
@@ -1123,6 +1159,8 @@ def collectCallerMaxNodesInFns (fns : List Fn)
             let cap :=
               if pureLibSet.contains nm then maxLibWrapperFusedNodes
               else if isHotLockstepJp profileRows nm singleCallers then maxHotJpFusedNodes
+              else if isColdParentJp profileRows nm singleCallers && callCounts.getD nm 0 == 1 then
+                maxColdJpFusedNodes
               else if callCounts.getD nm 0 == 1 then maxUnmarkedJpFusedNodes
               else maxUnmarkedMultiJpFusedNodes
             arr.push (nm, sites * sz, cap)
@@ -1154,17 +1192,24 @@ def jpFuseEligible (callCounts maxCallerNodes : Std.HashMap String Nat)
     (singleCallers : Std.HashMap String String := {}) : Bool :=
   (f.name.startsWith "j" || unmarkedFunCandidateName f.name) &&
     let hotJp := isHotLockstepJp profileRows f.name singleCallers
+    let coldJp := isColdParentJp profileRows f.name singleCallers
     let pureLib := isPureLibWrapper f
-    (hotJp || pureLib || !wideMatchCalls.contains f.name) &&
+    (hotJp || coldJp || pureLib || !wideMatchCalls.contains f.name) &&
     let sz := exprNodes f.body
     let cnt := callCounts.getD f.name 0
     let callerSz := maxCallerNodes.getD f.name 0
     if f.name.startsWith "j" then
-      let singleJpCap := if hotJp then maxHotSingleJpNodes else maxUnmarkedSingleJpNodes
+      let singleJpCap :=
+        if hotJp then maxHotSingleJpNodes
+        else if coldJp then maxColdSingleJpNodes
+        else maxUnmarkedSingleJpNodes
       let twoCallJpCap := if hotJp then maxHotTwoCallJpNodes else maxUnmarkedTwoCallJpNodes
-      let singleFusedCap := if hotJp then maxHotJpFusedNodes else maxUnmarkedJpFusedNodes
+      let singleFusedCap :=
+        if hotJp then maxHotJpFusedNodes
+        else if coldJp then maxColdJpFusedNodes
+        else maxUnmarkedJpFusedNodes
       let multiFusedCap := if hotJp then maxHotJpFusedNodes else maxUnmarkedMultiJpFusedNodes
-      (hotJp || !isColdOutlinedJp profileRows f.name sz (exprHasMatch f.body)) &&
+      (hotJp || coldJp || !isColdOutlinedJp profileRows f.name sz (exprHasMatch f.body)) &&
       ((cnt == 1 && sz ≤ singleJpCap && callerSz ≤ singleFusedCap) ||
        (callerSz ≤ multiFusedCap &&
          ((cnt == 2 && sz ≤ twoCallJpCap) ||
