@@ -123,9 +123,9 @@ theorem eval_reach {F : Fir.Program} {bodies : Src.NatMap Own.Plain.Code} {P : P
       obtain ⟨entry, rest⟩ := pair
       simp only [Result.ofOption, Result.bind_ok]
       cases values : Own.evalArgs ρ args with
-      | none => simp only [Result.ofOption, Result.bind]; exact Reach.stuck
+      | none => simp only [Result.bind]; exact Reach.stuck
       | some vs =>
-        simp only [Result.ofOption, Result.bind_ok, Own.Plain.jumpTo]
+        simp only [Result.bind_ok, Own.Plain.jumpTo]
         by_cases arity : vs.length = entry.params.length
         · simp only [arity, ↓reduceIte]
           obtain ⟨after, step, frame⟩ := stateRel.jump found values arity stk H
@@ -168,9 +168,9 @@ theorem eval_reach {F : Fir.Program} {bodies : Src.NatMap Own.Plain.Code} {P : P
         | some fd =>
           simp only [Result.ofOption, Result.bind_ok]
           cases bodyLookup : bodies.get? fr.fn with
-          | none => simp only [Result.ofOption, Result.bind]; exact Reach.stuck
+          | none => simp only [Result.bind]; exact Reach.stuck
           | some body =>
-            simp only [Result.ofOption, Result.bind_ok, Own.Plain.callFun]
+            simp only [Result.bind_ok, Own.Plain.callFun]
             by_cases arity : vs.length = fd.params.length
             · simp only [arity, ↓reduceIte]
               obtain ⟨after, step, frame⟩ := stateRel.tail_self checked sourceLookup bodyLookup values arity stk H

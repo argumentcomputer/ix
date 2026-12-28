@@ -202,9 +202,9 @@ theorem ors_steps {cs : Checked} {blk : BlockId} :
         have hm : rest.map core₁.readReg = rest.map core.readReg := by
           apply List.map_congr_left; intro q hq
           have : q ≠ .r11 := fun e => h11.2 (e ▸ hq)
-          simp only [core₁, Validate.readReg_setReg, if_neg this]
+          simp only [core₁, Validate.readReg_setReg, ite_eq_right this]
         have h1 : core₁.readReg .r11 = core.readReg .r11 ||| core.readReg r := by
-          simp only [core₁, Validate.readReg_setReg, if_pos]
+          simp only [core₁, Validate.readReg_setReg, ite_eq_left]
         rw [hm, h1]
         simp [core₁, Core.setReg, Registers.set_set]
       rw [hc] at this

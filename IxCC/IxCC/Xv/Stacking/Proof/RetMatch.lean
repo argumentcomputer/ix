@@ -59,7 +59,7 @@ theorem step_ret {S : Stk} {W : Wrap} {s : Xl.State} {m : Machine} {holes : Hole
   obtain ⟨hlenV, hgetV⟩ := readAll_get hread
   -- The new core
   have hspNew : (core₁.setReg .rsp (ret.returnSlot + 8)).readReg .rsp = a₁.sp := by
-    rw [Validate.readReg_setReg, if_pos rfl, hact.slot]
+    rw [Validate.readReg_setReg, ite_eq_left rfl, hact.slot]
     apply word_eq
     have h₁ := span.high
     have h₂ := span.top
@@ -68,7 +68,7 @@ theorem step_ret {S : Stk} {W : Wrap} {s : Xl.State} {m : Machine} {holes : Hole
       rw [addr_toNat (by omega), e₁]
     rw [show (8 : Word) = UInt64.ofNat 8 from rfl, e₂, hsp]
   have hregNew : ∀ r, r ≠ .rsp → (core₁.setReg .rsp (ret.returnSlot + 8)).readReg r = core₁.readReg r :=
-    fun r hr => by rw [Validate.readReg_setReg, if_neg hr]
+    fun r hr => by rw [Validate.readReg_setReg, ite_eq_right hr]
   -- Registers outside the callee's allowed changes are the caller's at the call.
   have hcallerReg : ∀ r, r ∉ a.allow → r ≠ .rsp → (core₁.setReg .rsp (ret.returnSlot + 8)).readReg r = a₁.regs r :=
     fun r hr hsp' => by rw [hregNew r hsp', hkeep r hr hsp', hentry r hsp']

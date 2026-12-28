@@ -46,8 +46,7 @@ theorem amode_eq {am : Amode Loc} {m₁ : MemAddr} (h₁ : am.toMem Xl.Loc.reg? 
     m₁ = m₂ := by
   rcases am with ⟨base, index, disp⟩
   rcases base with _ | (b | _) <;> rcases index with _ | ⟨x, s⟩ <;> (try cases b) <;> (try cases x) <;>
-    simp_all [amode, Amode.toMem, Amode.regs, Xl.Loc.reg?, pure, Except.pure, throw, throwThe,
-      MonadExceptOf.throw]
+    simp_all [amode, Amode.toMem, Amode.regs, Xl.Loc.reg?, pure, Except.pure]
   all_goals
     first
     | (split at h₂ <;> simp_all)
@@ -120,7 +119,7 @@ theorem bound_argRel {c : FnCtx} {LB : List (Bound Loc)} (hcells : (xlCells LB).
     cases a with
     | r l =>
       have hpl := hloc l (by simp [Bound.uses, XArg.regs])
-      simp only [Bound.machine, hpl, Option.map_eq_map, Option.map_some, Option.some.injEq,
+      simp only [Bound.machine, hpl, Option.map_some, Option.some.injEq,
         Functor.map] at h₁
       subst h₁
       simp only [FnCtx.slotArg] at h₂
@@ -141,7 +140,7 @@ theorem bound_argRel {c : FnCtx} {LB : List (Bound Loc)} (hcells : (xlCells LB).
         cases hm'
         exact ⟨by simp_all, .inl hread, hc, .inr hv⟩
     | m am =>
-      simp only [Bound.machine, Option.map_eq_map, Functor.map, Option.map_eq_some_iff] at h₁
+      simp only [Bound.machine, Functor.map, Option.map_eq_some_iff] at h₁
       obtain ⟨m₁, hm₁, rfl⟩ := h₁
       simp only [FnCtx.slotArg, Functor.map, Except.map] at h₂
       split at h₂
@@ -167,7 +166,7 @@ theorem bound_argRel {c : FnCtx} {LB : List (Bound Loc)} (hcells : (xlCells LB).
     subst hs
     simp only [Bound.RoleOk] at hrole
     have hpl := hloc l (by simp [Bound.defs])
-    simp only [Bound.machine, hpl, Option.map_eq_map, Option.map_some, Option.some.injEq,
+    simp only [Bound.machine, hpl, Option.map_some, Option.some.injEq,
       Functor.map] at h₁
     subst h₁
     simp only [FnCtx.slotArg] at h₂
@@ -192,7 +191,7 @@ theorem bound_argRel {c : FnCtx} {LB : List (Bound Loc)} (hcells : (xlCells LB).
     subst hs
     simp only [Bound.RoleOk] at hrole
     have hpl := hloc a (by simp [Bound.uses])
-    simp only [Bound.machine, hpl, Option.map_eq_map, Option.map_some, Option.some.injEq,
+    simp only [Bound.machine, hpl, Option.map_some, Option.some.injEq,
       Functor.map] at h₁
     subst h₁
     simp only [FnCtx.slotArg] at h₂
@@ -212,7 +211,7 @@ theorem bound_argRel {c : FnCtx} {LB : List (Bound Loc)} (hcells : (xlCells LB).
   | memory s' am =>
     simp only [Bound.slot?, Option.some.injEq] at hs
     subst hs
-    simp only [Bound.machine, Option.map_eq_map, Functor.map, Option.map_eq_some_iff] at h₁
+    simp only [Bound.machine, Functor.map, Option.map_eq_some_iff] at h₁
     obtain ⟨m₁, hm₁, rfl⟩ := h₁
     simp only [FnCtx.slotArg, Functor.map, Except.map] at h₂
     split at h₂
@@ -347,7 +346,7 @@ theorem pos_cases {c : FnCtx} {LB : List (Bound Loc)} (hcells : (xlCells LB).len
     cases a with
     | r l =>
       have hpl := hloc l (by simp [Bound.uses, XArg.regs])
-      simp only [Bound.machine, hpl, Option.map_eq_map, Option.map_some, Option.some.injEq,
+      simp only [Bound.machine, hpl, Option.map_some, Option.some.injEq,
         Functor.map] at h₁
       subst h₁
       simp only [FnCtx.slotArg] at h₂
@@ -361,7 +360,7 @@ theorem pos_cases {c : FnCtx} {LB : List (Bound Loc)} (hcells : (xlCells LB).len
         obtain ⟨m, hm, rfl⟩ := arg_cell rfl h₂
         exact .inr (.inl ⟨_, m, rfl, hm, rfl, rfl, ⟨by simp [Bound.uses, XArg.regs], fun _ => by simp [Bound.uses, XArg.regs], fun h => by rw [hrole] at h; cases h⟩, .inl ⟨hrole, rfl⟩⟩)
     | m am =>
-      simp only [Bound.machine, Option.map_eq_map, Functor.map, Option.map_eq_some_iff] at h₁
+      simp only [Bound.machine, Functor.map, Option.map_eq_some_iff] at h₁
       obtain ⟨m₁, -, rfl⟩ := h₁
       simp only [FnCtx.slotArg, Functor.map, Except.map] at h₂
       split at h₂
@@ -379,7 +378,7 @@ theorem pos_cases {c : FnCtx} {LB : List (Bound Loc)} (hcells : (xlCells LB).len
     simp only [Bound.RoleOk] at hrole
     have hw : s'.role.writes = true := by rw [hrole]; rfl
     have hpl := hloc l (by simp [Bound.defs])
-    simp only [Bound.machine, hpl, Option.map_eq_map, Option.map_some, Option.some.injEq,
+    simp only [Bound.machine, hpl, Option.map_some, Option.some.injEq,
       Functor.map] at h₁
     subst h₁
     simp only [FnCtx.slotArg] at h₂
@@ -398,7 +397,7 @@ theorem pos_cases {c : FnCtx} {LB : List (Bound Loc)} (hcells : (xlCells LB).len
     simp only [Xl.Bound.placeable, Bool.and_eq_true, beq_iff_eq] at hplace
     obtain ⟨rfl, hplace⟩ := hplace
     have hpl := hloc a (by simp [Bound.uses])
-    simp only [Bound.machine, hpl, Option.map_eq_map, Option.map_some, Option.some.injEq,
+    simp only [Bound.machine, hpl, Option.map_some, Option.some.injEq,
       Functor.map] at h₁
     subst h₁
     simp only [FnCtx.slotArg] at h₂
@@ -410,7 +409,7 @@ theorem pos_cases {c : FnCtx} {LB : List (Bound Loc)} (hcells : (xlCells LB).len
       obtain ⟨m, hm, rfl⟩ := arg_cell rfl h₂
       exact .inr (.inl ⟨_, m, rfl, hm, rfl, rfl, ⟨by simp [Bound.uses], fun _ => by simp [Bound.uses], fun _ => by simp [Loc.isCell] at hplace; exact hplace.2⟩, .inr ⟨hw, rfl⟩⟩)
   | memory s' am =>
-    simp only [Bound.machine, Option.map_eq_map, Functor.map, Option.map_eq_some_iff] at h₁
+    simp only [Bound.machine, Functor.map, Option.map_eq_some_iff] at h₁
     obtain ⟨m₁, -, rfl⟩ := h₁
     simp only [FnCtx.slotArg, Functor.map, Except.map] at h₂
     split at h₂
@@ -550,7 +549,7 @@ end Zipped
 theorem memCount_eq : ∀ xs : List Arg, memCount xs = memArgs xs
   | [] => rfl
   | a :: xs => by
-      cases a <;> simp [memCount, memArgs, memCount_eq xs, List.filter_cons]
+      cases a <;> simp [memCount, memArgs, memCount_eq xs]
 
 /-! ## Xl's side of a row -/
 
@@ -1013,7 +1012,7 @@ theorem op_sim {c : FnCtx} {o : Op} {defs : List Loc} {args : List (XArg Loc)} {
     simp only [Option.some.injEq, Prod.mk.injEq] at hfin
     obtain ⟨rfl, rfl, rfl, rfl⟩ := hfin
     unfold FnCtx.rowArgs at hxs
-    simp only [hplace, Bool.not_true, Bool.false_eq_true, ↓reduceIte, pure_bind] at hxs
+    simp only [hplace, ↓reduceIte] at hxs
     have hall := List.all_eq_true.1 hplace
     have hshape' := hshape
     simp only [rowShape, Bool.and_eq_true, Bool.or_eq_true, Bool.false_eq_true, false_or,

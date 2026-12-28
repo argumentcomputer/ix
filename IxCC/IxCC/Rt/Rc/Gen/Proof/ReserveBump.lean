@@ -30,11 +30,11 @@ theorem AllocatorReady.reserve_bump
   rw [hempty] at wh
   have hh : loadWord mem .w64 .zero (headAddress context cls) = some 0 := by
     rw [headAddress_eq]
-    simp [loadWord, wh.read64, truncate_w64]
+    simp [loadWord, wh.read64]
   have hbu : loadWord mem .w64 .zero (bumpAddress context) = some bump := by
-    simp [loadWord, h.bump_word.read64, truncate_w64]
+    simp [loadWord, h.bump_word.read64]
   have hli : loadWord mem .w64 .zero (limitAddress context) = some limit := by
-    simp [loadWord, h.limit_word.read64, truncate_w64]
+    simp [loadWord, h.limit_word.read64]
   have hcarry : ¬ next < bump := by rw [UInt64.lt_iff_toNat_lt, hn]; omega
   have hfits : Cond.holds .ule .w64 next limit = true := by
     simp only [Cond.holds, truncate_w64, decide_eq_true_eq, UInt64.le_iff_toNat_le]

@@ -668,7 +668,7 @@ private theorem slFacts_of_ok {F : Func} {b pos : Nat} {x : VReg} {w : Width} {e
                 Bool.and_eq_true, Bool.not_eq_true', List.all_eq_true] at hku
               refine ⟨hku.1, fun e he => ?_⟩
               have hke := hku.2 e he
-              simp only [Bool.and_eq_true, decide_eq_true_eq, bne_iff_ne] at hke
+              simp only [decide_eq_true_eq, bne_iff_ne] at hke
               exact ⟨hke.1.1, hke.1.2, hke.2⟩
           }⟩
 

@@ -476,7 +476,7 @@ theorem fromUTF8_toByteArray (s : String) :
 
 theorem fromUTF8?_toByteArray (s : String) :
     String.fromUTF8? s.toByteArray = some s := by
-  simp [String.fromUTF8?, s.isValidUTF8, fromUTF8_toByteArray]
+  simp [String.fromUTF8?, s.isValidUTF8]
 
 theorem append_toBytes (a b : String) :
     toBytes (a ++ b) = toBytes a ++ toBytes b := by

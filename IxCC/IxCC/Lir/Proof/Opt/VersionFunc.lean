@@ -755,7 +755,7 @@ private theorem vfunc_enter_rel {p q : Program} {F : Func} {fi g : FunId}
       · rw [env_empty] at hemp; simp at hemp
     · exact bindParams_mem_some (∅ : Env) F.params args ρ hbp
   · have hqg : q.funcs[g]? = p.funcs[g]? := by
-      rw [hq]; simp [Array.getElem?_setIfInBounds, Ne.symm hgf]
+      rw [hq]; simp [Ne.symm hgf]
     rw [hqg]
     refine ⟨he₁, VFuncHeadRel.tail (VFuncTailRel.other ?_)⟩
     cases hpg : p.funcs[g]? with
@@ -921,7 +921,7 @@ private theorem step_ge_jump {p : Program} {F : Func} {B : Block} {mem : X86.Mem
     (hf : p.funcs[fr.fn]? = some F) (hb : F.blocks[fr.label]? = some B)
     (hpos : ¬fr.pos < B.body.size) (ht : B.term = .jump e) :
     step p { mem, ctx, stack := fr :: rest } = takeEdge F { mem, ctx, stack := fr :: rest } fr rest fr.env e := by
-  unfold step; dsimp only; rw [hf]; dsimp only; rw [hb]; dsimp only; rw [dif_neg hpos, ht]
+  unfold step; dsimp only; rw [hf]; dsimp only; rw [hb]; dsimp only; rw [dite_eq_right hpos, ht]
 
 private theorem step_ge_br {p : Program} {F : Func} {B : Block} {mem : X86.Memory} {ctx : Word}
     {fr : Frame} {rest : List Frame} {c : Cond} {w : Width} {a b : Arg} {t e : Edge} {va vb : Word}
@@ -930,7 +930,7 @@ private theorem step_ge_br {p : Program} {F : Func} {B : Block} {mem : X86.Memor
     (ha : a.eval fr.env = some va) (hb' : b.eval fr.env = some vb) :
     step p { mem, ctx, stack := fr :: rest } =
       takeEdge F { mem, ctx, stack := fr :: rest } fr rest fr.env (if c.holds w va vb then t else e) := by
-  unfold step; dsimp only; rw [hf]; dsimp only; rw [hb]; dsimp only; rw [dif_neg hpos, ht]; dsimp only; rw [ha, hb']
+  unfold step; dsimp only; rw [hf]; dsimp only; rw [hb]; dsimp only; rw [dite_eq_right hpos, ht]; dsimp only; rw [ha, hb']
 
 private theorem step_ge_brOvf {p : Program} {F : Func} {B : Block} {mem : X86.Memory} {ctx : Word}
     {fr : Frame} {rest : List Frame} {o : Ovf} {x : VReg} {a b : Arg} {ok ovf : Edge} {va vb : Word}
@@ -940,7 +940,7 @@ private theorem step_ge_brOvf {p : Program} {F : Func} {B : Block} {mem : X86.Me
     step p { mem, ctx, stack := fr :: rest } =
       takeEdge F { mem, ctx, stack := fr :: rest } fr rest (fr.env.insert x (o.eval va vb).1)
         (if (o.eval va vb).2 then ovf else ok) := by
-  unfold step; dsimp only; rw [hf]; dsimp only; rw [hb]; dsimp only; rw [dif_neg hpos, ht]; dsimp only; rw [ha, hb']
+  unfold step; dsimp only; rw [hf]; dsimp only; rw [hb]; dsimp only; rw [dite_eq_right hpos, ht]; dsimp only; rw [ha, hb']
 
 private theorem step_ge_ret_caller {p : Program} {F : Func} {B : Block} {mem : X86.Memory} {ctx : Word}
     {fr caller : Frame} {rest : List Frame} {as : List Arg} {vals : List Word} {ρ : Env}
@@ -949,7 +949,7 @@ private theorem step_ge_ret_caller {p : Program} {F : Func} {B : Block} {mem : X
     (hev : evalArgs fr.env as = some vals) (hbp : bindParams caller.env caller.dsts vals = some ρ) :
     step p { mem, ctx, stack := fr :: caller :: rest } =
       .next { mem, ctx, stack := { caller with env := ρ, dsts := [] } :: rest } false := by
-  unfold step; dsimp only; rw [hf]; dsimp only; rw [hb]; dsimp only; rw [dif_neg hpos, ht]; dsimp only; rw [hev]; dsimp only; rw [hbp]
+  unfold step; dsimp only; rw [hf]; dsimp only; rw [hb]; dsimp only; rw [dite_eq_right hpos, ht]; dsimp only; rw [hev]; dsimp only; rw [hbp]
 
 private theorem step_ge_ret_done {p : Program} {F : Func} {B : Block} {mem : X86.Memory} {ctx : Word}
     {fr : Frame} {as : List Arg} {vals : List Word}
@@ -957,7 +957,7 @@ private theorem step_ge_ret_done {p : Program} {F : Func} {B : Block} {mem : X86
     (hpos : ¬fr.pos < B.body.size) (ht : B.term = .ret as)
     (hev : evalArgs fr.env as = some vals) :
     step p { mem, ctx, stack := [fr] } = .done vals mem := by
-  unfold step; dsimp only; rw [hf]; dsimp only; rw [hb]; dsimp only; rw [dif_neg hpos, ht]; dsimp only; rw [hev]
+  unfold step; dsimp only; rw [hf]; dsimp only; rw [hb]; dsimp only; rw [dite_eq_right hpos, ht]; dsimp only; rw [hev]
 
 private theorem step_ge_tail {p : Program} {F : Func} {B : Block} {mem : X86.Memory} {ctx : Word}
     {fr callee : Frame} {rest : List Frame} {g : FunId} {as : List Arg} {vals : List Word}
@@ -965,21 +965,21 @@ private theorem step_ge_tail {p : Program} {F : Func} {B : Block} {mem : X86.Mem
     (hpos : ¬fr.pos < B.body.size) (ht : B.term = .tail g as)
     (hev : evalArgs fr.env as = some vals) (hent : enter p g vals = some callee) :
     step p { mem, ctx, stack := fr :: rest } = .next { mem, ctx, stack := callee :: rest } true := by
-  unfold step; dsimp only; rw [hf]; dsimp only; rw [hb]; dsimp only; rw [dif_neg hpos, ht]; dsimp only; rw [hev]; simp [hent]
+  unfold step; dsimp only; rw [hf]; dsimp only; rw [hb]; dsimp only; rw [dite_eq_right hpos, ht]; dsimp only; rw [hev]; simp [hent]
 
 private theorem step_ge_fail {p : Program} {F : Func} {B : Block} {mem : X86.Memory} {ctx : Word}
     {fr : Frame} {rest : List Frame} {fl : Sem.Resource}
     (hf : p.funcs[fr.fn]? = some F) (hb : F.blocks[fr.label]? = some B)
     (hpos : ¬fr.pos < B.body.size) (ht : B.term = .fail fl) :
     step p { mem, ctx, stack := fr :: rest } = .fail fl := by
-  unfold step; dsimp only; rw [hf]; dsimp only; rw [hb]; dsimp only; rw [dif_neg hpos, ht]
+  unfold step; dsimp only; rw [hf]; dsimp only; rw [hb]; dsimp only; rw [dite_eq_right hpos, ht]
 
 private theorem step_ge_trap {p : Program} {F : Func} {B : Block} {mem : X86.Memory} {ctx : Word}
     {fr : Frame} {rest : List Frame}
     (hf : p.funcs[fr.fn]? = some F) (hb : F.blocks[fr.label]? = some B)
     (hpos : ¬fr.pos < B.body.size) (ht : B.term = .trap) :
     step p { mem, ctx, stack := fr :: rest } = .trap := by
-  unfold step; dsimp only; rw [hf]; dsimp only; rw [hb]; dsimp only; rw [dif_neg hpos, ht]
+  unfold step; dsimp only; rw [hf]; dsimp only; rw [hb]; dsimp only; rw [dite_eq_right hpos, ht]
 
 private theorem step_tail_next {p q : Program} {F : Func} {fi : FunId}
     {oddParams : List VReg} {off : VReg}
@@ -999,7 +999,7 @@ private theorem step_tail_next {p q : Program} {F : Func} {fi : FunId}
   cases hfr with
   | other hne =>
       have hqg : q.funcs[fr₁.fn]? = p.funcs[fr₁.fn]? := by
-        rw [hq]; simp [Array.getElem?_setIfInBounds, Ne.symm hne]
+        rw [hq]; simp [Ne.symm hne]
       unfold step at hs; dsimp only at hs
       cases hpg : p.funcs[fr₁.fn]? with
       | none => rw [hpg] at hs; dsimp only at hs; cases hs
@@ -1010,7 +1010,7 @@ private theorem step_tail_next {p q : Program} {F : Func} {fi : FunId}
           | some blk =>
               rw [hblk] at hs; dsimp only at hs
               by_cases hpos : fr₁.pos < blk.body.size
-              · rw [dif_pos hpos] at hs
+              · rw [dite_eq_left hpos] at hs
                 cases hst : blk.body[fr₁.pos] with
                 | call rs g as =>
                     rw [hst] at hs; dsimp only at hs
@@ -1053,7 +1053,7 @@ private theorem step_tail_next {p q : Program} {F : Func} {fi : FunId}
                         obtain ⟨rfl, rfl⟩ := hs
                         exact ⟨_, step_stmt (hqg.trans hpg) hblk hpos hst rfl hex,
                           rfl, rfl, VFuncHeadRel.tail (VFuncTailRel.other hne), hrest⟩
-              · rw [dif_neg hpos] at hs
+              · rw [dite_eq_right hpos] at hs
                 have hte : ∀ (ρ : Env) (e : Edge),
                     takeEdge G { mem, ctx, stack := fr₁ :: rest₁ } fr₁ rest₁ ρ e = .next s₁' tick →
                     ∃ s₂', takeEdge G { mem, ctx, stack := fr₁ :: rest₂ } fr₁ rest₂ ρ e = .next s₂' tick ∧
@@ -1149,7 +1149,7 @@ private theorem step_tail_next {p q : Program} {F : Func} {fi : FunId}
           some (slowBlk F.blocks[fr₁.label]) := hl₂ ▸ hblk2
       unfold step at hs; dsimp only at hs; rw [hpfi'] at hs; dsimp only at hs; rw [hblk] at hs; dsimp only at hs
       by_cases hpos : fr₁.pos < F.blocks[fr₁.label].body.size
-      · rw [dif_pos hpos] at hs
+      · rw [dite_eq_left hpos] at hs
         have hpos2 : fr₂.pos < (slowBlk F.blocks[fr₁.label]).body.size := hp ▸ hpos
         have hsRegs := hBodyRegs F.blocks[fr₁.label].body[fr₁.pos] (Array.getElem_mem_toList hpos)
         have hsU := listLt_mem hsRegs.1
@@ -1213,7 +1213,7 @@ private theorem step_tail_next {p q : Program} {F : Func} {fi : FunId}
                   simpa [slowBlk, hp] using hst
                 exact ⟨_, step_stmt hqfi' hblk2' hpos2 hst2 rfl hex2,
                   rfl, rfl, VFuncHeadRel.tail (VFuncTailRel.slow hfn₁ hfn₂ hlt hl₂ (by simp [hp]) hd hdlt hrel'), hrest⟩
-      · rw [dif_neg hpos] at hs
+      · rw [dite_eq_right hpos] at hs
         have hpos2 : ¬fr₂.pos < (slowBlk F.blocks[fr₁.label]).body.size := hp ▸ hpos
         have hEd := hf.hBlkEdges fr₁.label hlt
         have hEU := edgeUses_mem htEdgeUses
@@ -1247,10 +1247,10 @@ private theorem step_tail_next {p q : Program} {F : Func} {fi : FunId}
                       obtain ⟨s₂', hte2, hrel'⟩ := takeEdge_slow hfn₁ hfn₂ hl₂ hd hdlt henv hrest
                         (hEd t (by simp [Term.edges])) (hEU t (by simp [Term.edges])) hs
                       exact ⟨s₂', by rw [step_ge_br hqfi' hblk2' hpos2 ht2 ha2 hb2]; simp only [hc, ↓reduceIte]; exact hte2, hrel'⟩
-                    · simp only [hc, ↓reduceIte] at hs
+                    · simp only [hc] at hs
                       obtain ⟨s₂', hte2, hrel'⟩ := takeEdge_slow hfn₁ hfn₂ hl₂ hd hdlt henv hrest
                         (hEd f (by simp [Term.edges])) (hEU f (by simp [Term.edges])) hs
-                      exact ⟨s₂', by rw [step_ge_br hqfi' hblk2' hpos2 ht2 ha2 hb2]; simp only [hc, ↓reduceIte]; exact hte2, hrel'⟩
+                      exact ⟨s₂', by rw [step_ge_br hqfi' hblk2' hpos2 ht2 ha2 hb2]; simp only [hc]; exact hte2, hrel'⟩
         | brOvf o x a b' ok ovf =>
             rw [ht] at hs hEd hEU hTU; dsimp only at hs
             cases ha : a.eval fr₁.env with
@@ -1273,10 +1273,10 @@ private theorem step_tail_next {p q : Program} {F : Func} {fi : FunId}
                       obtain ⟨s₂', hte2, hrel'⟩ := takeEdge_slow hfn₁ hfn₂ hl₂ hd hdlt henv' hrest
                         (hEd ovf (by simp [Term.edges])) (hEU ovf (by simp [Term.edges])) hs
                       exact ⟨s₂', by rw [step_ge_brOvf hqfi' hblk2' hpos2 ht2 ha2 hb2]; simp only [hcarry, ↓reduceIte]; exact hte2, hrel'⟩
-                    · simp only [hcarry, ↓reduceIte] at hs
+                    · simp only [hcarry] at hs
                       obtain ⟨s₂', hte2, hrel'⟩ := takeEdge_slow hfn₁ hfn₂ hl₂ hd hdlt henv' hrest
                         (hEd ok (by simp [Term.edges])) (hEU ok (by simp [Term.edges])) hs
-                      exact ⟨s₂', by rw [step_ge_brOvf hqfi' hblk2' hpos2 ht2 ha2 hb2]; simp only [hcarry, ↓reduceIte]; exact hte2, hrel'⟩
+                      exact ⟨s₂', by rw [step_ge_brOvf hqfi' hblk2' hpos2 ht2 ha2 hb2]; simp only [hcarry]; exact hte2, hrel'⟩
         | ret as =>
             rw [ht] at hs hTU; dsimp only at hs
             cases hev : evalArgs fr₁.env as with
@@ -1332,7 +1332,7 @@ private theorem step_tail_next {p q : Program} {F : Func} {fi : FunId}
           some (fastBlk paramSet off F.blocks.size F.blocks[fr₁.label]) := hl₂ ▸ hblk2
       unfold step at hs; dsimp only at hs; rw [hpfi'] at hs; dsimp only at hs; rw [hblk] at hs; dsimp only at hs
       by_cases hpos : fr₁.pos < F.blocks[fr₁.label].body.size
-      · rw [dif_pos hpos] at hs
+      · rw [dite_eq_left hpos] at hs
         have hpos2 : fr₂.pos < (fastBlk paramSet off F.blocks.size F.blocks[fr₁.label]).body.size := by
           simpa [fastBlk, hp] using hpos
         have hsRegs := hBodyRegs F.blocks[fr₁.label].body[fr₁.pos] (Array.getElem_mem_toList hpos)
@@ -1409,7 +1409,7 @@ private theorem step_tail_next {p q : Program} {F : Func} {fi : FunId}
                   rw [this]
                 exact ⟨_, step_stmt hqfi' hblk2' hpos2 hst2 rfl hex2,
                   rfl, rfl, VFuncHeadRel.tail (VFuncTailRel.fast hfn₁ hfn₂ hlt hl₂ (by simp [hp]) hd hdlt hrel'), hrest⟩
-      · rw [dif_neg hpos] at hs
+      · rw [dite_eq_right hpos] at hs
         have hpos2 : ¬fr₂.pos < (fastBlk paramSet off F.blocks.size F.blocks[fr₁.label]).body.size := by
           simpa [fastBlk, hp] using hpos
         have hEd := hf.hBlkEdges fr₁.label hlt
@@ -1448,10 +1448,10 @@ private theorem step_tail_next {p q : Program} {F : Func} {fi : FunId}
                       obtain ⟨s₂', hte2, hrel'⟩ := takeEdge_fast hf hfn₁ hfn₂ hl₂ hd hdlt henv hrest
                         (hEd t (by simp [Term.edges])) (hEU t (by simp [Term.edges])) hs
                       exact ⟨s₂', by rw [step_ge_br hqfi' hblk2' hpos2 ht2 ha2 hb2]; simp only [hc, ↓reduceIte]; exact hte2, hrel'⟩
-                    · simp only [hc, ↓reduceIte] at hs
+                    · simp only [hc] at hs
                       obtain ⟨s₂', hte2, hrel'⟩ := takeEdge_fast hf hfn₁ hfn₂ hl₂ hd hdlt henv hrest
                         (hEd f (by simp [Term.edges])) (hEU f (by simp [Term.edges])) hs
-                      exact ⟨s₂', by rw [step_ge_br hqfi' hblk2' hpos2 ht2 ha2 hb2]; simp only [hc, ↓reduceIte]; exact hte2, hrel'⟩
+                      exact ⟨s₂', by rw [step_ge_br hqfi' hblk2' hpos2 ht2 ha2 hb2]; simp only [hc]; exact hte2, hrel'⟩
         | brOvf o x a b' ok ovf =>
             rw [ht] at hs hEd hEU hTU hTD; dsimp only at hs
             cases ha : a.eval fr₁.env with
@@ -1476,10 +1476,10 @@ private theorem step_tail_next {p q : Program} {F : Func} {fi : FunId}
                       obtain ⟨s₂', hte2, hrel'⟩ := takeEdge_fast hf hfn₁ hfn₂ hl₂ hd hdlt henv' hrest
                         (hEd ovf (by simp [Term.edges])) (hEU ovf (by simp [Term.edges])) hs
                       exact ⟨s₂', by rw [step_ge_brOvf hqfi' hblk2' hpos2 ht2 ha2 hb2]; simp only [hcarry, ↓reduceIte]; exact hte2, hrel'⟩
-                    · simp only [hcarry, ↓reduceIte] at hs
+                    · simp only [hcarry] at hs
                       obtain ⟨s₂', hte2, hrel'⟩ := takeEdge_fast hf hfn₁ hfn₂ hl₂ hd hdlt henv' hrest
                         (hEd ok (by simp [Term.edges])) (hEU ok (by simp [Term.edges])) hs
-                      exact ⟨s₂', by rw [step_ge_brOvf hqfi' hblk2' hpos2 ht2 ha2 hb2]; simp only [hcarry, ↓reduceIte]; exact hte2, hrel'⟩
+                      exact ⟨s₂', by rw [step_ge_brOvf hqfi' hblk2' hpos2 ht2 ha2 hb2]; simp only [hcarry]; exact hte2, hrel'⟩
         | ret as =>
             rw [ht] at hs hTU; dsimp only at hs
             cases hev : evalArgs fr₁.env as with
@@ -1540,7 +1540,7 @@ private theorem step_done_inv {p : Program} {mem m : X86.Memory} {ctx : Word}
       | some B =>
           rw [hblk] at hs; dsimp only at hs
           by_cases hpos : fr.pos < B.body.size
-          · rw [dif_pos hpos] at hs
+          · rw [dite_eq_left hpos] at hs
             cases hst : B.body[fr.pos] with
             | call rs g as =>
                 rw [hst] at hs; dsimp only at hs
@@ -1558,7 +1558,7 @@ private theorem step_done_inv {p : Program} {mem m : X86.Memory} {ctx : Word}
             | store w m' a =>
                 rw [hst] at hs; dsimp only at hs
                 cases hex : (Stmt.store w m' a).exec fr.env mem ctx <;> simp [hex] at hs
-          · rw [dif_neg hpos] at hs
+          · rw [dite_eq_right hpos] at hs
             cases ht : B.term with
             | ret as =>
                 rw [ht] at hs; dsimp only at hs
@@ -1608,7 +1608,7 @@ private theorem step_fail_inv {p : Program} {mem : X86.Memory} {ctx : Word}
       | some B =>
           rw [hblk] at hs; dsimp only at hs
           by_cases hpos : fr.pos < B.body.size
-          · rw [dif_pos hpos] at hs
+          · rw [dite_eq_left hpos] at hs
             cases hst : B.body[fr.pos] with
             | call rs g as =>
                 rw [hst] at hs; dsimp only at hs
@@ -1626,7 +1626,7 @@ private theorem step_fail_inv {p : Program} {mem : X86.Memory} {ctx : Word}
             | store w m' a =>
                 rw [hst] at hs; dsimp only at hs
                 cases hex : (Stmt.store w m' a).exec fr.env mem ctx <;> simp [hex] at hs
-          · rw [dif_neg hpos] at hs
+          · rw [dite_eq_right hpos] at hs
             cases ht : B.term with
             | fail fl' =>
                 rw [ht] at hs; simp only [Step.fail.injEq] at hs; subst hs
@@ -1675,7 +1675,7 @@ private theorem step_trap_inv {p : Program} {mem : X86.Memory} {ctx : Word}
       | some B =>
           rw [hblk] at hs; dsimp only at hs
           by_cases hpos : fr.pos < B.body.size
-          · rw [dif_pos hpos] at hs
+          · rw [dite_eq_left hpos] at hs
             cases hst : B.body[fr.pos] with
             | call rs g as =>
                 rw [hst] at hs; dsimp only at hs
@@ -1693,7 +1693,7 @@ private theorem step_trap_inv {p : Program} {mem : X86.Memory} {ctx : Word}
             | store w m' a =>
                 rw [hst] at hs; dsimp only at hs
                 cases hex : (Stmt.store w m' a).exec fr.env mem ctx <;> simp [hex] at hs
-          · rw [dif_neg hpos] at hs
+          · rw [dite_eq_right hpos] at hs
             cases ht : B.term with
             | trap => exact ⟨F, B, rfl, hblk, hpos, ht⟩
             | jump e => rw [ht] at hs; exact absurd hs takeEdge_ne_trap
@@ -1769,7 +1769,7 @@ private theorem step_tail_final {p q : Program} {F : Func} {fi : FunId}
     cases hfr with
     | other hne =>
         have hqg : q.funcs[fr₁.fn]? = p.funcs[fr₁.fn]? := by
-          rw [hq]; simp [Array.getElem?_setIfInBounds, Ne.symm hne]
+          rw [hq]; simp [Ne.symm hne]
         exact step_ge_ret_done (hqg.trans hpg) hblk hpos ht hev
     | slow hfn₁ hfn₂ hlt hl₂ hp _ _ henv =>
         have hFG : G = F := Option.some.inj (hpg.symm.trans (hfn₁ ▸ hpfi))
@@ -1811,7 +1811,7 @@ private theorem step_tail_final {p q : Program} {F : Func} {fi : FunId}
     cases hfr with
     | other hne =>
         have hqg : q.funcs[fr₁.fn]? = p.funcs[fr₁.fn]? := by
-          rw [hq]; simp [Array.getElem?_setIfInBounds, Ne.symm hne]
+          rw [hq]; simp [Ne.symm hne]
         exact step_ge_fail (hqg.trans hpg) hblk hpos ht
     | slow hfn₁ hfn₂ hlt hl₂ hp _ _ _ =>
         have hFG : G = F := Option.some.inj (hpg.symm.trans (hfn₁ ▸ hpfi))
@@ -1840,7 +1840,7 @@ private theorem step_tail_final {p q : Program} {F : Func} {fi : FunId}
     cases hfr with
     | other hne =>
         have hqg : q.funcs[fr₁.fn]? = p.funcs[fr₁.fn]? := by
-          rw [hq]; simp [Array.getElem?_setIfInBounds, Ne.symm hne]
+          rw [hq]; simp [Ne.symm hne]
         exact step_ge_trap (hqg.trans hpg) hblk hpos ht
     | slow hfn₁ hfn₂ hlt hl₂ hp _ _ _ =>
         have hFG : G = F := Option.some.inj (hpg.symm.trans (hfn₁ ▸ hpfi))
@@ -2069,7 +2069,7 @@ theorem versionOddFuncSite_sim {p q : Program} {fi : FunId} {oddParams : List VR
                       rw [hget]
                       exact he1
                   rw [he2]; rfl
-            refine ⟨fun k _ => ⟨0, by simp [eval, hinit1, hinit2]; exact .stuck⟩,
+            refine ⟨fun k _ => ⟨0, by simp [eval, hinit1]; exact .stuck⟩,
               fun k hk => by simp [eval, hinit1] at hk⟩
         | some s₁ =>
             simp only [Lir.State.initial, Option.bind_eq_bind, Option.bind_eq_some_iff,

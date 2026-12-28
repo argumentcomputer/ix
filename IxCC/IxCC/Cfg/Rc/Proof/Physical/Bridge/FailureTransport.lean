@@ -19,7 +19,7 @@ theorem local_fail_transport (f : Func) (free : CallFree f) (P : Program) (fn : 
     simp only [lookup] at failure ⊢
     have member : block ∈ f.blocks := Array.mem_of_getElem? lookup
     by_cases position : frame.pos < block.body.size
-    · simp only [dif_pos position] at failure ⊢
+    · simp only [dite_eq_left position] at failure ⊢
       have instructionMember : block.body[frame.pos] ∈ block.body := Array.getElem_mem position
       cases instruction : block.body[frame.pos] with
       | call dsts callee args =>
@@ -33,7 +33,7 @@ theorem local_fail_transport (f : Func) (free : CallFree f) (P : Program) (fn : 
       | store width address value =>
         simp only [instruction] at failure
         cases result : (Stmt.store width address value).exec frame.env mem context <;> simp [result] at failure
-    · simp only [dif_neg position] at failure ⊢
+    · simp only [dite_eq_right position] at failure ⊢
       have edgeCannotFail (env : Env) (edge : Edge) :
           takeEdge f (localState mem context frame) frame [] env edge ≠ .fail resource := by
         unfold takeEdge

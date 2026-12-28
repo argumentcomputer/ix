@@ -42,7 +42,7 @@ theorem chainRows_cons {c : FnCtx} {o : Op} {bs : List (Bound Loc)} {rest : List
     | false => simp [hx, hf, bind, Except.bind, throw, throwThe, MonadExceptOf.throw] at h
     | true =>
       cases hr : c.chainRows rest with
-      | error e => simp [hx, hf, hr, bind, Except.bind, pure, Except.pure] at h
+      | error e => simp [hx, hf, hr, bind, Except.bind] at h
       | ok rows' =>
         simp [hx, hf, hr, bind, Except.bind, pure, Except.pure] at h
         subst h
@@ -96,10 +96,10 @@ theorem chainCode_ok {c : FnCtx} {bss : List (Op × List (Bound Loc))} {code : L
     | true =>
       cases hz : FnCtx.chainZeroes ((bss.flatMap Prod.snd).flatMap Bound.uses)
           ((((bss.getLast?.map (·.2)).getD []).filter Bound.narrowOutput).flatMap Bound.defs) with
-      | error e => simp [hr, hd, hz, bind, Except.bind, pure, Except.pure] at h
+      | error e => simp [hr, hd, hz, bind, Except.bind] at h
       | ok zeroes =>
         cases rows with
-        | nil => simp [hr, hd, hz, bind, Except.bind, pure, Except.pure, throw, throwThe, MonadExceptOf.throw] at h
+        | nil => simp [hr, hd, hz, bind, Except.bind, throw, throwThe, MonadExceptOf.throw] at h
         | cons first rest =>
           simp [hr, hd, hz, bind, Except.bind, pure, Except.pure] at h
           unfold FnCtx.chainZeroes at hz
@@ -194,7 +194,7 @@ theorem chain_rows_rel {c : FnCtx} {LB : List (Bound Loc)} (hcells : (xlCells LB
       obtain ⟨defs, args, hbind⟩ := hshape (o, bs) List.mem_cons_self
       have hpp : bs.all Xl.Bound.placeable = true := List.all_eq_true.2 fun b hb => hplace b (hmemb b hb)
       unfold FnCtx.rowArgs at hx₂
-      simp only [hpp, Bool.not_true, Bool.false_eq_true, ↓reduceIte, pure_bind] at hx₂
+      simp only [hpp, ↓reduceIte] at hx₂
       obtain ⟨d₂', hexec₂, out, hW₂, hW₁, hCW, -, -, -, -⟩ := part_rel (c := c) hcells hbind
         (fun b hb => hsub b (hmemb b hb)) (fun b hb => hplace b (hmemb b hb)) hx₁ hx₂ hshp
         (fun u hu => huse u (by rw [hfu]; exact List.mem_append_left _ hu))

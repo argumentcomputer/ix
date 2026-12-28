@@ -32,7 +32,7 @@ theorem term_tail {c : FnCtx} {g : Lir.FunId} {args : List Loc} {post : List Ins
   cases hg : c.funcs.get? g with
   | none =>
     rw [Std.TreeMap.get?_eq_getElem?] at hg
-    simp [FnCtx.term, FnCtx.callee, hg, bind, Except.bind, pure, Except.pure, throw, throwThe,
+    simp [FnCtx.term, FnCtx.callee, hg, bind, Except.bind, throw, throwThe,
       MonadExceptOf.throw] at h
     split at h <;> simp at h
   | some ea =>

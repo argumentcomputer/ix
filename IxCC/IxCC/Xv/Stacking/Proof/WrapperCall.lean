@@ -85,7 +85,7 @@ theorem entry_prologue {S : Stk} {core₀ : Core} {retAddr ctx : Word} {mem : Me
     have hs₀' := hs₀
     simp only [Xl.State.initial, Option.bind_eq_bind, Option.bind_eq_some_iff, Xl.enter, Option.some.injEq] at hs₀'
     obtain ⟨⟨fr, regs⟩, ⟨mf', -, u, -, he⟩, hs⟩ := hs₀'
-    simp only [Option.some.injEq, Prod.mk.injEq] at he
+    simp only [Prod.mk.injEq] at he
     obtain ⟨rfl, rfl⟩ := he
     exact ⟨_, by rw [← hs], rfl⟩
   have hpos := hpos0 fr₀ hfr₀
@@ -125,10 +125,10 @@ theorem entry_prologue {S : Stk} {core₀ : Core} {retAddr ctx : Word} {mem : Me
     (by simp [Core.readReg, Core.setReg, Registers.set])
     (fun r h1 h2 => by
       show (core'.setReg .rsp _).readReg r = _
-      rw [Validate.readReg_setReg, if_neg h1, h_regs r h1 h2])
+      rw [Validate.readReg_setReg, ite_eq_right h1, h_regs r h1 h2])
     (fun h => h_r11 fun e => h (by
       show (core'.setReg .rsp (entrySpOf core₀ - 8 - UInt64.ofNat ml.size)).readReg .r11 = C.readReg .r11
-      rw [Validate.readReg_setReg, if_neg (by decide)]; exact e))
+      rw [Validate.readReg_setReg, ite_eq_right (by decide)]; exact e))
     (by show mem'.readable = _; rw [hr', h_mem]; simp) (by show mem'.writable = _; rw [hw', h_mem]; simp)
     (fun x hx => by
       show mem'.bytes x = _
@@ -240,7 +240,7 @@ theorem wrapper_call {S : Stk} {core₀ : Core} {retAddr ctx : Word} {mem : Memo
     have hs₀' := hs₀
     simp only [Xl.State.initial, Option.bind_eq_bind, Option.bind_eq_some_iff, Xl.enter, Option.some.injEq] at hs₀'
     obtain ⟨⟨fr, regs⟩, ⟨mf', -, u, -, he⟩, hs⟩ := hs₀'
-    simp only [Option.some.injEq, Prod.mk.injEq] at he
+    simp only [Prod.mk.injEq] at he
     obtain ⟨rfl, rfl⟩ := he
     exact ⟨_, by rw [← hs], rfl⟩
   have hfound0 := (hpos0 fr₀ hfr₀).found
@@ -265,10 +265,10 @@ theorem wrapper_call {S : Stk} {core₀ : Core} {retAddr ctx : Word} {mem : Memo
   -- After the call
   have h1rsp : (callCore C blk pre.length).readReg .rsp = entrySpOf core₀ - 8 := by
     show (C.setReg .rsp (C.readReg .rsp - 8)).readReg .rsp = _
-    rw [Validate.readReg_setReg, if_pos rfl, hC.rsp]
+    rw [Validate.readReg_setReg, ite_eq_left rfl, hC.rsp]
   have h1regs : ∀ r, r ≠ .rsp → (callCore C blk pre.length).readReg r = C.readReg r := fun r hr => by
     show (C.setReg .rsp (C.readReg .rsp - 8)).readReg r = _
-    rw [Validate.readReg_setReg, if_neg hr]
+    rw [Validate.readReg_setReg, ite_eq_right hr]
   have h1mem : (callCore C blk pre.length).memory = C.memory.write64 (entrySpOf core₀ - 8)
       (callFrame C blk pre.length).continuation.encode := by
     show C.memory.write64 (C.readReg .rsp - 8) _ = _
@@ -431,13 +431,13 @@ theorem wrapper_call {S : Stk} {core₀ : Core} {retAddr ctx : Word} {mem : Memo
     by_cases hX : (entrySpOf core₀ - 8 - UInt64.ofNat (ml.size + slack)).toNat < (limitOf core₀ ctx).toNat
     · -- The check fails: the exit group, status 2
       left
-      rw [if_pos hX] at hchk
+      rw [ite_eq_left hX] at hchk
       have hef := entryFrame_of base hC
         (m := inFrame ((callCore C blk pre.length).setReg .r11 (entrySpOf core₀ - 8 - UInt64.ofNat (ml.size + slack)))
           1 0 [callFrame C blk pre.length]) (holes := addRange holes (C.readReg .rsp - 8) 8)
         (by show (C.memory.write64 _ _).readable = _; simp) (fun x hx => hb1 x hx) hh₁
         (by show ((callCore C blk pre.length).setReg .r11 _).readReg .r15 = ctx
-            rw [Validate.readReg_setReg, if_neg (by decide), hr15])
+            rw [Validate.readReg_setReg, ite_eq_right (by decide), hr15])
         (.inr ⟨_, rfl, by simp [callFrame, hC.rsp]⟩)
       obtain ⟨n, after, -, hsafe, hexitE⟩ := Wrapper.fail_safe hexit Runtime.rejecting (k := 2) (by decide)
         (by decide) hef rfl rfl
@@ -448,15 +448,15 @@ theorem wrapper_call {S : Stk} {core₀ : Core} {retAddr ctx : Word} {mem : Memo
       rwa [e] at this
     · -- The check passes: the prologue
       right
-      rw [if_neg hX] at hchk
+      rw [ite_eq_right hX] at hchk
       have hXn : (entrySpOf core₀ - 8 - UInt64.ofNat (ml.size + slack)).toNat =
           (entrySpOf core₀).toNat - 8 - (ml.size + slack) := by
         rw [sub_ofNat_toNat (by rw [hR8]; simp only [maxFrame, slack] at hlo hgbd ⊢; omega), hR8]
       obtain ⟨holes', m', fr₀', hpro, hfr', hmatch⟩ := entry_prologue base hlenA hs₀ hC (blk := blk) (off := pre.length)
         hfm hres (core' := (callCore C blk pre.length).setReg .r11 (entrySpOf core₀ - 8 - UInt64.ofNat (ml.size + slack)))
         (holes₁ := addRange holes (C.readReg .rsp - 8) 8)
-        (by rw [Validate.readReg_setReg, if_neg (by decide), h1rsp])
-        (fun r h1 h2 => by rw [Validate.readReg_setReg, if_neg h2, h1regs r h1])
+        (by rw [Validate.readReg_setReg, ite_eq_right (by decide), h1rsp])
+        (fun r h1 h2 => by rw [Validate.readReg_setReg, ite_eq_right h2, h1regs r h1])
         (fun _ => r11_allowed hfm hc) (by show (callCore _ _ _).memory = _; exact h1mem) hh₁
         (by rw [hRc]; rw [hXn] at hX; omega) (fun _ => by rw [hRc]; rw [hXn] at hX; omega)
       rw [hsh] at hpro

@@ -237,11 +237,11 @@ theorem wrapper_pre {S : Stk} {core₀ : Core} {retAddr ctx : Word} {mem : Memor
           ((c12.setReg .r11 (c12.readReg first)).readReg .r11)) := ⟨_, rfl⟩
     rw [← hcN] at sN
     have hcNr : ∀ r, r ≠ .r11 → cN.readReg r = c12.readReg r := fun r hr' => by
-      rw [hcN, Validate.readReg_setReg, if_neg hr', Validate.readReg_setReg, if_neg hr']
+      rw [hcN, Validate.readReg_setReg, ite_eq_right hr', Validate.readReg_setReg, ite_eq_right hr']
     have hcNm : cN.memory = c12.memory := by rw [hcN]; rfl
     have hval : cN.readReg .r11 = ((rest.map core₀.readReg).foldl (· ||| ·) (core₀.readReg first)) := by
       have hfirst : first ∈ sysvArgs := hsrc _ (by rw [hcons]; exact List.mem_cons_self)
-      rw [hcN, Validate.readReg_setReg, if_pos rfl, Validate.readReg_setReg, if_pos rfl]
+      rw [hcN, Validate.readReg_setReg, ite_eq_left rfl, Validate.readReg_setReg, ite_eq_left rfl]
       obtain ⟨a, b, c⟩ := sysvArgs_ne hfirst
       rw [hregs first a b c]
       congr 1
@@ -249,7 +249,7 @@ theorem wrapper_pre {S : Stk} {core₀ : Core} {retAddr ctx : Word} {mem : Memor
       intro q hq
       have hqs : q ∈ sysvArgs := hsrc _ (by rw [hcons]; exact List.mem_cons_of_mem _ hq)
       obtain ⟨a', b', c'⟩ := sysvArgs_ne hqs
-      rw [Validate.readReg_setReg, if_neg c', hregs q a' b' c']
+      rw [Validate.readReg_setReg, ite_eq_right c', hregs q a' b' c']
     -- The branch
     have hbc : BlockCode S.cs (UInt32.ofNat w.start) (wrapperHead ++ natCheck first rest)
         (.branch testMR [.reg .r11, .reg .r11] .signedLt (UInt32.ofNat (0 + statusOf .natOverflow - 1))

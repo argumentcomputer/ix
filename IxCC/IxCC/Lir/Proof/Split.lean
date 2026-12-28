@@ -55,7 +55,7 @@ def newLabel (splits : List Nat) (i : Nat) : Nat := i + (splits.take i).sum
 theorem newLabel_succ (splits : List Nat) {i : Nat} (hi : i < splits.length) :
     newLabel splits (i + 1) = newLabel splits i + 1 + splits[i] := by
   unfold newLabel
-  rw [List.take_succ, List.sum_append, List.getElem?_eq_getElem hi]
+  rw [List.take_add_one, List.sum_append, List.getElem?_eq_getElem hi]
   simp
   omega
 
@@ -91,7 +91,7 @@ theorem splitEdges_spec (crit : Edge → Bool) (rel : Label → Label) (first : 
     · simp only [Func.splitEdges, hc, ↓reduceIte]
       obtain ⟨h2, outs, h1, hlen, hget⟩ := splitEdges_spec crit rel first es
         (acc ++ [{ target := first + pend.length, args := [] }]) (pend ++ [e])
-      refine ⟨by rw [h2]; simp [List.filter_cons, hc], { target := first + pend.length, args := [] } :: outs,
+      refine ⟨by rw [h2]; simp [hc], { target := first + pend.length, args := [] } :: outs,
         by rw [h1]; simp, by simp [hlen], ?_⟩
       intro m hm
       cases m with
@@ -110,14 +110,14 @@ theorem splitEdges_spec (crit : Edge → Bool) (rel : Label → Label) (first : 
       simp only [Func.splitEdges, hc', Bool.false_eq_true, ↓reduceIte]
       obtain ⟨h2, outs, h1, hlen, hget⟩ := splitEdges_spec crit rel first es
         (acc ++ [{ e with target := rel e.target }]) pend
-      refine ⟨by rw [h2]; simp [List.filter_cons, hc'], { e with target := rel e.target } :: outs,
+      refine ⟨by rw [h2]; simp [hc'], { e with target := rel e.target } :: outs,
         by rw [h1]; simp, by simp [hlen], ?_⟩
       intro m hm
       cases m with
       | zero => simp [hc']
       | succ m =>
         simp only [List.getElem?_cons_succ, List.getElem_cons_succ, List.take_succ_cons, List.filter_cons, hc',
-          Bool.false_eq_true, ↓reduceIte, List.length_cons]
+          Bool.false_eq_true, ↓reduceIte]
         exact hget m (by simpa using hm)
 
 /-- The critical edge before which `k` critical edges come is the `k`-th
@@ -127,10 +127,10 @@ theorem filter_getElem_count (crit : Edge → Bool) :
       (es.filter crit)[((es.take m).filter crit).length]? = some es[m] ∧
         ((es.take m).filter crit).length < (es.filter crit).length
   | [], _, hm, _ => by simp at hm
-  | e :: es, 0, _, hc => by simp [List.filter_cons, show crit e = true from hc]
+  | e :: es, 0, _, hc => by simp [show crit e = true from hc]
   | e :: es, m + 1, hm, hc => by
     obtain ⟨h1, h2⟩ := filter_getElem_count crit es m (by simpa using hm) hc
-    cases he : crit e <;> simp [List.filter_cons, he, h2] <;> exact (List.getElem?_eq_some_iff.1 h1).2
+    cases he : crit e <;> simp [he, h2] <;> exact (List.getElem?_eq_some_iff.1 h1).2
 
 
 /-! ## The emitted blocks -/
@@ -334,11 +334,11 @@ theorem split_sim (F : Func) : FuncSim F F.splitCriticalEdges (splitRel F) := by
   split
   · rename_i hall
     have h' : ((F.blocks.toList.map (splitsOf (critOf F))).all fun x => x == 0) = true := hall
-    rw [if_pos h']
+    rw [ite_eq_left h']
     exact funcSim_refl F
   · rename_i hall
     have h' : ¬ ((F.blocks.toList.map (splitsOf (critOf F))).all fun x => x == 0) = true := hall
-    rw [if_neg h']
+    rw [ite_eq_right h']
     refine split_core F (critOf F) _ (fun t ht => ?_) ?_
     · simp only [Array.length_toList, ht, ↓reduceIte]
       rw [newLabels_get _ 0 0 t (by simpa using ht)]

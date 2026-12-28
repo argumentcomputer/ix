@@ -30,9 +30,9 @@ theorem AllocatorReady.reserve_free
   rw [hhead] at wn
   have hh : loadWord mem .w64 .zero (headAddress context cls) = some target.address := by
     rw [headAddress_eq, ← hc]
-    simp [loadWord, wh.read64, truncate_w64]
+    simp [loadWord, wh.read64]
   have hn : loadWord mem .w64 .zero target.address = some (tail.headD 0) := by
-    simp [loadWord, wn.1.read64, truncate_w64]
+    simp [loadWord, wn.1.read64]
   have hw : ∀ j < 8, mem.writable (target.address+UInt64.ofNat j) = true := by
     intro j hj
     exact (h.slot_access ht (by omega)).2

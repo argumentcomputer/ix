@@ -235,7 +235,7 @@ theorem EntryFrame.keep {ctx entrySp : Word} {core₀ : Core} {retAddr : Word} {
 the wrapper's exit with status `k` and value 0. -/
 theorem step_fail {S : Stk} {W : Wrap} {s : Xl.State} {m : Machine} {holes : Holes} {fr : Xl.Frame} {a : Act}
     {ret : ReturnFrame} {below : List (Xl.Frame × Act × ReturnFrame)} (hm : Match S W s m holes fr a ret below)
-    {f : Func Loc} {l : FrameLayout} {pl : Placed} (htop : Top S W s m holes fr a ret f l pl)
+    {f : Func Loc} {l : FrameLayout} {pl : Placed} (_htop : Top S W s m holes fr a ret f l pl)
     {b : Block Loc} {codes : List (List Instr)} {post : List Instr} {t : X86.Terminator}
     (hpos : XlPos S fr f l pl b codes post t) (hpc : m.pc = pcOf S pl fr.label (offsetOf l fr.label fr.pos codes))
     (hend : fr.pos = b.body.size) {k : Nat} (hk1 : 1 ≤ k) (hk4 : k ≤ 4)

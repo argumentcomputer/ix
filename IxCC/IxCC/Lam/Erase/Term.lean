@@ -515,7 +515,7 @@ def wordForm (cx : Cx) (w : Src.Width) (op : Src.WordOp) (args : List Src.Term.A
     decline "erase-word" s!"{op.leanName w}: the word constructors do not unbox to their number"
   if w == .w64 && op.isDivWide then
     match args with
-    | [a0, a1, a2, (t3, m3, .proof .always)] =>
+    | [a0, a1, a2, (_t3, _m3, .proof .always)] =>
       return .prim (.word w op) ((← strictArgs rec cx [a0, a1, a2]).map (·.1))
     | [_, _, _, _] =>
       decline "erase-word" s!"{op.leanName w}: proof slot is not erased"

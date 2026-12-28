@@ -152,11 +152,11 @@ theorem step_done {S : Stk} {W : Wrap} {s : Xl.State} {m : Machine} {holes : Hol
       (by show core₂.memory.writable = _; simp [core₂, Core.setReg, hm₁])
       (fun x _ => by show core₂.memory.bytes x = _; simp [core₂, Core.setReg, hm₁]) (fun x hx => .inl hx) ?_ (.inl rfl)
     show core₂.readReg .r15 = W.ctx
-    rw [Validate.readReg_setReg, if_neg (by decide),
+    rw [Validate.readReg_setReg, ite_eq_right (by decide),
       hk _ (by decide) (fun h => by rcases saved_mem hs h with h | h | h | h | h <;> cases h)]
     exact htop.agree.ctxReg
   have hrsp₂ : core₂.readReg .rsp = W.entrySp := by
-    rw [Validate.readReg_setReg, if_pos rfl, hsp]
+    rw [Validate.readReg_setReg, ite_eq_left rfl, hsp]
   obtain ⟨after, hex, hexit, hmem, hdata⟩ := success_exit hcode hglob.entry rfl hrsp₂
   refine ⟨_, holes, after, hst.append hex, core₂.readReg .rax, hexit, ⟨?_, ?_, fun x hx => hg.holesFree x hx⟩, hdata⟩
   · -- The single result
@@ -168,7 +168,7 @@ theorem step_done {S : Stk} {W : Wrap} {s : Xl.State} {m : Machine} {holes : Hol
     subst hr
     obtain ⟨v, hv, hrd⟩ := hgetV 0 _ hvs0
     have hreg : core₂.readReg .rax = v := by
-      rw [Validate.readReg_setReg, if_neg (by decide), hk .rax (by decide) (resultReg_not_saved hs (by
+      rw [Validate.readReg_setReg, ite_eq_right (by decide), hk .rax (by decide) (resultReg_not_saved hs (by
         simp [Lir.Conv.resultRegs]))]
       exact htop.agree.regsRel .rax rfl v (by simpa [Xl.read, Xl.reserved] using hrd)
     obtain ⟨v', rfl⟩ := List.length_eq_one_iff.1 (hlenV.trans hvs)

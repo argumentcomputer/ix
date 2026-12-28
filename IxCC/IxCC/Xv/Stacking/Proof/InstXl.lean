@@ -212,7 +212,7 @@ theorem fused_sim {c : FnCtx} {p q : Op} {pargs cargs : List (XArg Loc)} {defs :
         List.all_eq_true.2 fun b hb => hall b (List.mem_append_left _ hb)
       have hqp : qb.all Xl.Bound.placeable = true :=
         List.all_eq_true.2 fun b hb => hall b (List.mem_append_right _ hb)
-      simp only [hpp, hqp, Bool.not_true, Bool.false_eq_true, ↓reduceIte, pure_bind] at hpx hqx
+      simp only [hpp, hqp, ↓reduceIte] at hpx hqx
       have hps' := hps
       simp only [rowShape, Bool.and_eq_true, Bool.or_eq_true, Bool.false_eq_true, false_or,
         Bool.not_eq_true', List.any_eq_false] at hps'
@@ -415,7 +415,7 @@ theorem movRR_exec (d s : GPR) (core : Core) :
     ∃ fl, Op.exec { mn := .mov, w := .w64, form := .MR } [.reg d, .reg s] core {} =
       .ok (core.setReg d (core.readReg s), fl) := by
   simp [Op.exec, Op.run, Op.inputs, Op.stage, desc, Table.movDesc, Table.rmSlot, Table.regSlot,
-    Table.moveSem, readSlots, writeSlots, Arg.load, Arg.store, Except.mapError, Core.writeReg, bind, Except.bind, pure, Except.pure, Functor.map, Except.map]
+    Table.moveSem, readSlots, writeSlots, Arg.load, Arg.store, Except.mapError, Core.writeReg, bind, Except.bind, pure, Except.pure]
 
 theorem load64_exec (d : GPR) (m : MemAddr) (core : Core) {v : Word}
     (h : core.memory.read? .w64 (m.eval core) = .ok v) :
@@ -598,7 +598,7 @@ theorem writeSlots_xmms (before : Core) :
           rw [hs] at h
           have h1 : core₁.xmms = core.xmms := by
             cases arg with
-            | reg r => simp [Arg.store, pure, Except.pure] at hs; subst hs; exact writeReg_xmms ..
+            | reg r => simp [Arg.store] at hs; subst hs; exact writeReg_xmms ..
             | mem m =>
               simp only [Arg.store, bind, Except.bind, pure, Except.pure] at hs
               split at hs

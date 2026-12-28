@@ -16,7 +16,7 @@ open IxCC.X86 IxCC.X86.Stream
 theorem offsetOf_succ {l : FrameLayout} {label pos : Nat} {codes : List (List Instr)} {code : List Instr}
     (hc : codes[pos]? = some code) :
     offsetOf l label (pos + 1) codes = offsetOf l label pos codes + code.length := by
-  simp only [offsetOf, List.take_succ, hc, Option.toList_some, List.flatten_append, List.flatten_cons,
+  simp only [offsetOf, List.take_add_one, hc, Option.toList_some, List.flatten_append, List.flatten_cons,
     List.flatten_nil, List.append_nil, List.length_append]
   omega
 
@@ -310,7 +310,7 @@ theorem step_fused {S : Stk} {W : Wrap} {s : Xl.State} {m : Machine} {holes : Ho
         simp only [Bool.and_eq_true] at hcond
         exact ⟨pxs, qxs, zs, hpxs, hqxs, hcond.1.2, hcond.2, hzs, hzr, hinst.symm⟩
       · intro l z hz
-        try simp only [bind, Except.bind, pure, Except.pure, throw, throwThe, MonadExceptOf.throw] at hz
+        try simp only [throw, throwThe, MonadExceptOf.throw] at hz
         split at hz
         · simp at hz
         · split at hz

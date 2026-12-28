@@ -24,9 +24,9 @@ theorem call_reach {F : Fir.Program} {bodies : Src.NatMap Own.Plain.Code} {P : P
   | some fd =>
     simp only [Result.ofOption, Result.bind_ok]
     cases hb : bodies.get? f with
-    | none => simp only [Result.ofOption, Result.bind]; exact Reach.stuck
+    | none => simp only [Result.bind]; exact Reach.stuck
     | some body =>
-      simp only [Result.ofOption, Result.bind_ok, Own.Plain.callFun]
+      simp only [Result.bind_ok, Own.Plain.callFun]
       by_cases arity : vs.length = fd.params.length
       · simp only [arity, ↓reduceIte]
         obtain ⟨fr, step, frame⟩ := checked_entry_step checked (checked_source_dense checked hf) hf hb vs arity stk H

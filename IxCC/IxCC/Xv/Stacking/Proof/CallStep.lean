@@ -138,11 +138,11 @@ theorem step_call {S : Stk} {W : Wrap} {s : Xl.State} {m : Machine} {holes : Hol
   have h1rsp : (callCore m.core (UInt32.ofNat ((ctxOf S.placed pl).labelBase + fr.label))
       (offsetOf l fr.label fr.pos codes)).readReg .rsp = a.sp - 8 := by
     show (m.core.setReg .rsp (m.core.readReg .rsp - 8)).readReg .rsp = _
-    rw [Validate.readReg_setReg, if_pos rfl, hRsp]
+    rw [Validate.readReg_setReg, ite_eq_left rfl, hRsp]
   have h1regs : ∀ r, r ≠ .rsp → (callCore m.core (UInt32.ofNat ((ctxOf S.placed pl).labelBase + fr.label))
       (offsetOf l fr.label fr.pos codes)).readReg r = m.core.readReg r := fun r hr => by
     show (m.core.setReg .rsp (m.core.readReg .rsp - 8)).readReg r = _
-    rw [Validate.readReg_setReg, if_neg hr]
+    rw [Validate.readReg_setReg, ite_eq_right hr]
   have h1mem : (callCore m.core (UInt32.ofNat ((ctxOf S.placed pl).labelBase + fr.label))
       (offsetOf l fr.label fr.pos codes)).memory = m.core.memory.write64 (a.sp - 8)
         (callFrame m.core (UInt32.ofNat ((ctxOf S.placed pl).labelBase + fr.label))
@@ -345,7 +345,7 @@ theorem step_call {S : Stk} {W : Wrap} {s : Xl.State} {m : Machine} {holes : Hol
             (offsetOf l fr.label fr.pos codes)).readReg .r15 - 56) = .ok W.limit := by
       rw [hr15, h1mem]
       simp only [Memory.read64?, Memory.read?]
-      rw [if_pos ((rangeAllowed_iff _ _ _).2 fun j hj => by
+      rw [ite_eq_left ((rangeAllowed_iff _ _ _).2 fun j hj => by
         have hj8 : j < 8 := hj
         rw [Memory.write64_readable, hctxB j hj8]
         exact (hg.ctxCells (8 + j) (by omega)).2.2.1)]
@@ -370,7 +370,7 @@ theorem step_call {S : Stk} {W : Wrap} {s : Xl.State} {m : Machine} {holes : Hol
     by_cases hX : (a.sp - 8 - UInt64.ofNat (gl.size + slack)).toNat < W.limit.toNat
     · -- The check fails: the exit group, status 2
       left
-      rw [if_pos hX] at hchk
+      rw [ite_eq_left hX] at hchk
       have hG₂ : Global W s.mem (inFrame ((callCore m.core (UInt32.ofNat ((ctxOf S.placed pl).labelBase + fr.label))
           (offsetOf l fr.label fr.pos codes)).setReg .r11 (a.sp - 8 - UInt64.ofNat (gl.size + slack))) 1 0
           (callFrame m.core (UInt32.ofNat ((ctxOf S.placed pl).labelBase + fr.label))
@@ -387,7 +387,7 @@ theorem step_call {S : Stk} {W : Wrap} {s : Xl.State} {m : Machine} {holes : Hol
           · exact .inl h
           · exact .inr ⟨hInStack x (by rw [hR8] at h₁; omega) h₂, by omega⟩
         · show ((callCore m.core _ _).setReg .r11 _).readReg .r15 = W.ctx
-          rw [Validate.readReg_setReg, if_neg (by decide), hr15]
+          rw [Validate.readReg_setReg, ite_eq_right (by decide), hr15]
         · rcases hg.entry.outer with h | ⟨inner, f₁, h, h₁, h₂⟩
           · rw [hm.returns] at h; cases h
           · refine .inr ⟨callFrame m.core (UInt32.ofNat ((ctxOf S.placed pl).labelBase + fr.label))
@@ -408,13 +408,13 @@ theorem step_call {S : Stk} {W : Wrap} {s : Xl.State} {m : Machine} {holes : Hol
       simpa using this
     · -- The check passes: the prologue
       right
-      rw [if_neg hX] at hchk
+      rw [ite_eq_right hX] at hchk
       obtain ⟨holes', m', hpro, hmatch⟩ := prologue_match hm htop hpos hx hconvA hcode hread henter hfg hpos0 hcl
         (core' := (callCore m.core (UInt32.ofNat ((ctxOf S.placed pl).labelBase + fr.label))
           (offsetOf l fr.label fr.pos codes)).setReg .r11 (a.sp - 8 - UInt64.ofNat (gl.size + slack)))
         (holes₁ := addRange holes (m.core.readReg .rsp - 8) 8)
-        (by rw [Validate.readReg_setReg, if_neg (by decide), h1rsp])
-        (fun r h1 h2 => by rw [Validate.readReg_setReg, if_neg h2, h1regs r h1])
+        (by rw [Validate.readReg_setReg, ite_eq_right (by decide), h1rsp])
+        (fun r h1 h2 => by rw [Validate.readReg_setReg, ite_eq_right h2, h1regs r h1])
         (fun _ => r11_allowed hfg hc) (by show (callCore _ _ _).memory = _; exact h1mem) hh₁
         (by rw [hRc]; omega) (fun _ => by rw [hRc]; omega)
       rw [hsh] at hpro

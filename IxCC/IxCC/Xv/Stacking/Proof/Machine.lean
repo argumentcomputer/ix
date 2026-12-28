@@ -19,7 +19,7 @@ open IxCC.X86 IxCC.X86.Stream
 
 theorem clearAccesses_sub : ∀ (accs : List Access) (holes : Holes) (x : Word), clearAccesses holes accs x → holes x
   | [], _, _, h => h
-  | acc :: accs, holes, x, h => (clearAccesses_sub accs _ x h).1
+  | _acc :: accs, _holes, x, h => (clearAccesses_sub accs _ x h).1
 
 theorem clearAccesses_clears : ∀ {accs : List Access} {holes : Holes} {acc : Access}, acc ∈ accs →
     ReadableData (clearAccesses holes accs) acc.address acc.bytes
@@ -37,7 +37,7 @@ theorem block_fits {cs : Checked} {k : Nat} {blk : X86.Block} (h : cs.program.bl
   obtain ⟨⟨⟨-, hsize⟩, -⟩, hall⟩ := hv
   obtain ⟨hk, rfl⟩ := Array.getElem?_eq_some_iff.1 h
   have := hall k hk
-  simp only [Bool.and_eq_true, Block.offsetsFit, decide_eq_true_eq] at this
+  simp only [Block.offsetsFit, decide_eq_true_eq] at this
   exact ⟨by omega, this.1.1.1⟩
 
 theorem flatten_split {α : Type} {codes : List (List α)} {i : Nat} {code : List α} (hc : codes[i]? = some code) :
@@ -72,7 +72,7 @@ theorem XlPos.segment {S : Stk} {fr : Xl.Frame} {f : Func Loc} {l : FrameLayout}
     rw [UInt32.toNat_ofNat_of_lt' hk]; exact hp.found
   have hlist : ({ instructions := (preOf l fr.label ++ codes.flatten ++ post).toArray, terminator := t } : X86.Block).instructions.toList =
       (preOf l fr.label ++ (codes.take i).flatten) ++ code ++ ((codes.drop (i + 1)).flatten ++ post) := by
-    simp only [List.toList_toArray, flatten_split hc, List.append_assoc]
+    simp only [flatten_split hc, List.append_assoc]
   refine ⟨?_, ?_⟩
   · have := Straight.Segment.of_block hfound hlist
     simpa [offsetOf] using this

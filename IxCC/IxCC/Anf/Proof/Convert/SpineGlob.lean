@@ -147,7 +147,7 @@ theorem spine_fun (ih : S.ConvAt n fuel) (hb : ∀ m < n, BodySim S.L S.Q S.A S.
       | nil =>
         rw [hrest] at hf
         exact (emit_sim hf hd' hdj' (hk.suffix hρ hJ hdj hdj') hbodysim).congr
-          (fun k => by simp only [Lam.applyArgs_nil, Result.bind_assoc, Result.bind_ok]) (fun _ => rfl)
+          (fun k => by simp only [Lam.applyArgs_nil, Result.bind_ok]) (fun _ => rfl)
       | cons x xs =>
         rw [hrest] at hf hargs₂
         rw [emit] at hf

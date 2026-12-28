@@ -242,14 +242,14 @@ theorem foldl_insert_get {β γ : Type} (key : β → Nat) (val : β → γ) :
       by_cases h1 : off + 1 ≤ k ∧ k < off + 1 + xs.length
       · simp only [h1, and_self, ↓reduceIte, List.length_cons]
         have hk' : k - off = (k - (off + 1)) + 1 := by omega
-        rw [if_pos (by omega), hk', List.getElem?_cons_succ]
+        rw [ite_eq_left (by omega), hk', List.getElem?_cons_succ]
       · simp only [h1, ↓reduceIte, List.length_cons]
         by_cases h2 : k = off
         · subst h2
           simp
         · have hc : compare off k ≠ .eq := fun e => h2 (Nat.compare_eq_eq.1 e).symm
           simp only [hc, ↓reduceIte]
-          rw [if_neg (by omega)]
+          rw [ite_eq_right (by omega)]
 
 /-! ## Emitted lengths -/
 
@@ -464,8 +464,8 @@ theorem entries_get {p : LProgram} {layouts : List FrameLayout} {reps : FunId �
   rw [foldl_insert_get (fun pl : Placed => pl.fn) (fun pl => (pl.start, pl.func.params.length)) _ 0 _
     placed_fn g]
   by_cases hg : g < (runPlaced p layouts reps).length
-  · rw [if_pos ⟨Nat.zero_le _, by simpa using hg⟩]; simp
-  · rw [if_neg (by simpa using hg), List.getElem?_eq_none (by simpa using hg)]
+  · rw [ite_eq_left ⟨Nat.zero_le _, by simpa using hg⟩]; simp
+  · rw [ite_eq_right (by simpa using hg), List.getElem?_eq_none (by simpa using hg)]
     simp [Std.TreeMap.get?_eq_getElem?]
 
 /-- Each function's blocks sit at its placement. -/

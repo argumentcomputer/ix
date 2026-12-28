@@ -385,7 +385,7 @@ theorem Wrapper.fail_safe {cs : Checked} (hexit : ExitGroupAt cs) (runtime : Run
       simp only [c₃, c₂, c₁, Core.writeReg, readReg_setReg']
       simp only [reduceCtorEq, ↓reduceIte]
       exact Encode.truncate32_of_small _ (by rw [UInt64.toNat_ofNat_of_lt' (by simp only [UInt64.size]; omega)]; omega)
-    refine ⟨by simp [inFrame, hrax], ?_, ?_, ?_, ?_⟩
+    refine ⟨by simp [hrax], ?_, ?_, ?_, ?_⟩
     · show c₄.readReg .rdx = 0
       rw [hc₄other .rdx (by decide) (by decide)]
       simp [c₃, Core.writeReg, readReg_setReg', AluOp.eval, Width.truncate]

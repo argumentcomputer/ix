@@ -121,7 +121,7 @@ private theorem evalArgs_cons {ρ : Env} {a : Arg} {as : List Arg} {vs : List Wo
     (h : evalArgs ρ (a :: as) = some vs) :
     ∃ v vs', vs = v :: vs' ∧ a.eval ρ = some v ∧ evalArgs ρ as = some vs' := by
   unfold evalArgs at h ⊢
-  simp only [List.mapM_cons, bind, Option.bind_eq_bind, Option.bind_eq_some_iff,
+  simp only [List.mapM_cons, bind, Option.bind_eq_some_iff,
     pure, Option.some.injEq] at h
   obtain ⟨v, hv, vs', hvs', rfl⟩ := h
   exact ⟨v, vs', rfl, hv, hvs'⟩
@@ -800,10 +800,10 @@ private theorem mj_ret_caller {fi : FunId} {a b : Label} {ps : List VReg} {nA : 
   | same hfn₁ hfn₂ hl hp hd hna hnb henv =>
       rw [hd]
       by_cases hlb : c₁.label = b
-      · rw [if_pos hlb] at henv
+      · rw [ite_eq_left hlb] at henv
         obtain ⟨ρ₂', hbp2, hag'⟩ := bindParams_agree henv hbp
         exact ⟨ρ₂', hbp2, MJCallerRel.same hfn₁ hfn₂ hl hp rfl hna hnb (by simp [hlb, hag'])⟩
-      · rw [if_neg hlb] at henv
+      · rw [ite_eq_right hlb] at henv
         obtain ⟨ρ₂', hbp2, hoff'⟩ := bindParams_agreeOff henv hbp
         exact ⟨ρ₂', hbp2, MJCallerRel.same hfn₁ hfn₂ hl hp rfl hna hnb (by simp [hlb, hoff'])⟩
   | mergedSole hcb hfn₁ hfn₂ hl₁ hl₂ hp hd henv =>
@@ -1127,7 +1127,7 @@ private theorem mj_step_next {p q : Program} {F : Func} {fi : FunId}
         have hqfi' : q.funcs[fr₂.fn]? = some (buildMergedJumpFunc F a b clearB) := hfn₂ ▸ hqfi
         by_cases hla : fr₁.label = a
         · have hneB : fr₁.label ≠ b := hla ▸ Nat.ne_of_lt hf.hlt
-          rw [if_neg hneB] at henv
+          rw [ite_eq_right hneB] at henv
           have hlocA := mjFacts_params_local hf hf.haLt (Nat.ne_of_lt hf.hlt) hf.ha
           have hposLe : fr₁.pos ≤ blkA.body.size := hna hla
           have hblk1 : F.blocks[fr₁.label]? = some blkA := hla ▸ hf.ha
@@ -1241,12 +1241,12 @@ private theorem mj_step_next {p q : Program} {F : Func} {fi : FunId}
               have hAgreeUse : ∀ x, (fr₁.label ≠ b → x ∉ blkB.params) → fr₁.env[x]? = fr₂.env[x]? := by
                 intro x hx
                 by_cases hlb : fr₁.label = b
-                · rw [if_pos hlb] at henv; exact henv x
-                · rw [if_neg hlb] at henv; exact henv x (hx hlb)
+                · rw [ite_eq_left hlb] at henv; exact henv x
+                · rw [ite_eq_right hlb] at henv; exact henv x (hx hlb)
               have hEnvOff : EnvAgreeOff blkB.params fr₁.env fr₂.env := by
                 by_cases hlb : fr₁.label = b
-                · rw [if_pos hlb] at henv; exact envAgree_to_off henv
-                · rw [if_neg hlb] at henv; exact henv
+                · rw [ite_eq_left hlb] at henv; exact envAgree_to_off henv
+                · rw [ite_eq_right hlb] at henv; exact henv
               by_cases hpos : fr₁.pos < blk.body.size
               · rw [dite_eq_left hpos] at hs
                 have hpos2 : fr₂.pos < blk.body.size := hp ▸ hpos
@@ -1930,8 +1930,8 @@ private theorem mj_step_final {p q : Program} {F : Func} {fi : FunId}
               symm; apply evalArgs_congr
               intro x hx
               by_cases hlb : fr₁.label = b
-              · rw [if_pos hlb] at henv; exact henv x
-              · rw [if_neg hlb] at henv
+              · rw [ite_eq_left hlb] at henv; exact henv x
+              · rw [ite_eq_right hlb] at henv
                 exact henv x ((mjFacts_params_local hf hlblLt hlb hblk).2.1 x (by simp [ht, Term.uses, hx]))
             exact step_ge_ret_done (hfn₂ ▸ hqfi) (by rw [hl, buildMJ_blocks_other hf hla hnb, hblk])
               (hp ▸ hpos) ht (hevEq.trans hev)

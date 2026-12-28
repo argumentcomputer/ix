@@ -59,7 +59,7 @@ theorem TraceN.read {image : ByteArray} {n : Nat} {s : ByteEval.State} {σ : Lis
 theorem readInto_apart {m : Memory} {buf count : Word} {data : List UInt8} {fill : Word → UInt8} {a : Word}
     (h : count.toNat ≤ (a - buf).toNat) : (readInto m buf count data fill).bytes a = m.bytes a := by
   simp only [readInto]
-  rw [if_neg (by omega)]
+  rw [ite_eq_right (by omega)]
 
 /-- `readInto` puts the delivered bytes at the buffer's start. -/
 theorem readInto_data {m : Memory} {buf count : Word} {data : List UInt8} {fill : Word → UInt8} {j : Nat}
@@ -68,7 +68,7 @@ theorem readInto_data {m : Memory} {buf count : Word} {data : List UInt8} {fill 
   have hjn : (buf + UInt64.ofNat j - buf).toNat = j := by
     rw [UInt64.add_comm, UInt64.add_sub_cancel, UInt64.toNat_ofNat_of_lt' (by show j < 18446744073709551616; omega)]
   simp only [readInto, hjn]
-  rw [if_pos (by omega), List.getElem?_eq_getElem hj, Option.getD_some]
+  rw [ite_eq_left (by omega), List.getElem?_eq_getElem hj, Option.getD_some]
 
 end IxCC.X86.Exe.Process
 

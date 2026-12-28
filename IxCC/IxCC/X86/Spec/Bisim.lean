@@ -671,7 +671,7 @@ private theorem exec_vecBin_eq (o : Op) (bs : ByteEval.State) (len : Nat) (args 
       obtain ⟨s, rfl⟩ := accept_xmm hok.2
       simp only [execVecBin, Op.exec, Op.run, hvec, hslots, hfl,
         readVecSlots, writeVecSlots, Arg.loadVec, Arg.storeVec, Table.vecBinSem, Table.xmmSlot,
-        RegVal.asVec, Core.readXmm, Core.setXmm, xmms_set_eq_ite, archWriteXmm, hfg,
+        RegVal.asVec, Core.readXmm, Core.setXmm, archWriteXmm, hfg,
         ByteEval.Flags.merge, FlagEffect.pick,
         bind, Except.bind, pure, Except.pure, Except.mapError]
       rfl
@@ -1173,11 +1173,11 @@ theorem specExec_eq_byteExecute (dec : Decode.Decoded) (bs : ByteEval.State)
                     | reg _ | xmm _ | mem _ => simp [slotsAccept, ArgKind.accepts] at hok
                     | imm disp =>
                         unfold ByteEval.execute
-                        simp only [archWriteReg_eq, Core.readReg, Core.setReg,
+                        simp only [Core.readReg, Core.setReg,
                           bind, Except.bind, pure, Except.pure, Except.mapError]
                         cases hwr : bs.core.memory.write64? (bs.core.registers .rsp - 8)
                             (bs.rip + UInt64.ofNat len) <;>
-                          simp [hwr, archWriteReg, Core.setReg, registers_set_eq_ite, SpecState.ofByte, SpecFault.ofByte]
+                          simp [hwr, archWriteReg, registers_set_eq_ite, SpecState.ofByte, SpecFault.ofByte]
         | jmp =>
             have hform : form = .D32 := by
               cases form <;> simp [validRowShape] at hs <;> rfl
@@ -1209,14 +1209,14 @@ theorem specExec_eq_byteExecute (dec : Decode.Decoded) (bs : ByteEval.State)
                                 unfold ByteEval.execute
                                 simp [Op.exec, Op.run, Op.inputs, Op.stage, desc,
                                   Table.jmpDesc, Table.rmSlot, Table.controlSem,
-                                  readSlots, writeSlots, readImplicits, writeImplicits,
+                                  readSlots, writeSlots, readImplicits, 
                                   ByteEval.Flags.merge, FlagEffect.pick,
                                   bind, Except.bind, pure, Except.pure, Except.mapError, SpecState.ofByte]
                             | reg r =>
                                 unfold ByteEval.execute
                                 simp [Op.exec, Op.run, Op.inputs, Op.stage, desc,
                                   Table.jmpDesc, Table.rmSlot, Table.controlSem,
-                                  readSlots, writeSlots, readImplicits, writeImplicits,
+                                  readSlots, writeSlots, readImplicits, 
                                   ByteEval.Flags.merge, FlagEffect.pick,
                                   bind, Except.bind, pure, Except.pure, Except.mapError, SpecState.ofByte]
                             | xmm _ | imm _ =>
@@ -1228,7 +1228,7 @@ theorem specExec_eq_byteExecute (dec : Decode.Decoded) (bs : ByteEval.State)
                         unfold ByteEval.execute
                         simp [Op.exec, Op.run, Op.inputs, Op.stage, desc,
                           Table.jmpDesc, Table.controlSem, readSlots, writeSlots,
-                          readImplicits, writeImplicits, ByteEval.Flags.merge, FlagEffect.pick,
+                          readImplicits, ByteEval.Flags.merge, FlagEffect.pick,
                           bind, Except.bind, pure, Except.pure, Except.mapError, SpecState.ofByte]
             | w32 =>
                 cases args with
@@ -1242,14 +1242,14 @@ theorem specExec_eq_byteExecute (dec : Decode.Decoded) (bs : ByteEval.State)
                             unfold ByteEval.execute
                             simp [Op.exec, Op.run, Op.inputs, Op.stage, desc,
                               Table.jmpDesc, Table.rmSlot, Table.controlSem,
-                              readSlots, writeSlots, readImplicits, writeImplicits,
+                              readSlots, writeSlots, readImplicits, 
                               ByteEval.Flags.merge, FlagEffect.pick,
                               bind, Except.bind, pure, Except.pure, Except.mapError, SpecState.ofByte]
                         | reg r =>
                             unfold ByteEval.execute
                             simp [Op.exec, Op.run, Op.inputs, Op.stage, desc,
                               Table.jmpDesc, Table.rmSlot, Table.controlSem,
-                              readSlots, writeSlots, readImplicits, writeImplicits,
+                              readSlots, writeSlots, readImplicits, 
                               ByteEval.Flags.merge, FlagEffect.pick,
                               bind, Except.bind, pure, Except.pure, Except.mapError, SpecState.ofByte]
                         | xmm _ | imm _ =>
@@ -1282,7 +1282,7 @@ theorem specExec_eq_byteExecute (dec : Decode.Decoded) (bs : ByteEval.State)
                           cases c <;> simp [Condition.reads, ByteEval.Flags.restrict, ByteEval.Flags.test]
                         rw [hr]
                         simp only [SpecState.ofByte]; cases htst : bs.flags.test c with
-                        | none => simp [SpecFault.ofByte, ByteEval.Fault.ofExec, Function.comp]
+                        | none => simp [SpecFault.ofByte, ByteEval.Fault.ofExec]
                         | some b => cases b <;> rfl
                     | reg _ | xmm _ | mem _ =>
                         cases w <;> simp [slotsAccept, Table.rel8Slot, Table.relSlot, ArgKind.accepts] at hok
@@ -1296,7 +1296,7 @@ theorem specExec_eq_byteExecute (dec : Decode.Decoded) (bs : ByteEval.State)
                 simp only [archWriteReg_eq, Core.readReg, Core.setReg,
                   bind, Except.bind, pure, Except.pure, Except.mapError]
                 cases hrd : bs.core.memory.read64? (bs.core.registers .rsp) <;>
-                  simp [hrd, archWriteReg, Core.writeReg, Core.setReg, registers_set_eq_ite, SpecState.ofByte, SpecFault.ofByte]
+                  simp [hrd, Core.writeReg, Core.setReg, SpecState.ofByte, SpecFault.ofByte]
         | add => exact exec_alu_eq .add w form srcw Table.addArith .add bs len args (by intro h; cases h) (by intro h; cases h) (by intro c h; cases h) (by intro h; cases h) rfl rfl hok (· + ·) (archAddFlags w) (fun _ _ => rfl) (archAddFlags_eq w)
         | or  => exact exec_alu_eq .or  w form srcw Table.orArith  .or  bs len args (by intro h; cases h) (by intro h; cases h) (by intro c h; cases h) (by intro h; cases h) rfl rfl hok (· ||| ·) (fun l r => archLogicFlags w (l ||| r)) (fun _ _ => rfl) (archLogicFlags_or_eq w)
         | and => exact exec_alu_eq .and w form srcw Table.andArith .and bs len args (by intro h; cases h) (by intro h; cases h) (by intro c h; cases h) (by intro h; cases h) rfl rfl hok (· &&& ·) (fun l r => archLogicFlags w (l &&& r)) (fun _ _ => rfl) (archLogicFlags_and_eq w)
@@ -1338,7 +1338,7 @@ theorem specExec_eq_byteExecute (dec : Decode.Decoded) (bs : ByteEval.State)
                     | nil =>
                         simp only [Op.exec, Op.run, Op.inputs, Op.stage, desc, Table.adcxDesc,
                           Table.regSlot, Table.rmSlot, readSlots, writeSlots, readImplicits, writeImplicits,
-                          List.filterMap_nil, list_headD_cons, list_tail_cons,
+                          List.filterMap_nil, 
                           archReadWord_eq', archWriteWord_eq, List.append_nil,
                           ByteEval.Flags.restrict, ByteEval.Flags.merge, Table.cfOnlyEffect, FlagEffect.pick,
                           List.contains_cons, List.contains_nil, beq_self_eq_true, Bool.or_false, ↓reduceIte,
@@ -1350,11 +1350,11 @@ theorem specExec_eq_byteExecute (dec : Decode.Decoded) (bs : ByteEval.State)
                             | error mf => simp_all [SpecFault.ofByte, ByteEval.Fault.ofExec]
                             | ok r =>
                                 simp only [SpecState.ofByte]; cases hcf : bs.flags.carry with
-                                | none => simp [Table.adcxSem, ByteEval.Flags.restrict, SpecFault.ofByte, ByteEval.Fault.ofExec]
+                                | none => simp [Table.adcxSem, SpecFault.ofByte, ByteEval.Fault.ofExec]
                                 | some cf =>
-                                    simp only [Table.adcxSem, hcf, archAdcFlags_eq]
+                                    simp only [Table.adcxSem, archAdcFlags_eq]
                                     cases hst : dst.store bs.core w (l + r + if cf then 1 else 0) bs.core <;>
-                                      simp [hst, flags_eta, SpecState.ofByte, SpecFault.ofByte, ByteEval.Fault.ofExec]
+                                      simp [hst, SpecFault.ofByte, ByteEval.Fault.ofExec]
         | adox =>
             rw [byteExecute_nonctrl (by intro h; cases h) (by intro h; cases h) (by intro c h; cases h) (by intro h; cases h)]
             unfold Op.argsOk at hok
@@ -1369,7 +1369,7 @@ theorem specExec_eq_byteExecute (dec : Decode.Decoded) (bs : ByteEval.State)
                     | nil =>
                         simp only [Op.exec, Op.run, Op.inputs, Op.stage, desc, Table.adoxDesc,
                           Table.regSlot, Table.rmSlot, readSlots, writeSlots, readImplicits, writeImplicits,
-                          List.filterMap_nil, list_headD_cons, list_tail_cons,
+                          List.filterMap_nil, 
                           archReadWord_eq', archWriteWord_eq, List.append_nil,
                           ByteEval.Flags.restrict, ByteEval.Flags.merge, Table.ofOnlyEffect, FlagEffect.pick,
                           List.contains_cons, List.contains_nil, beq_self_eq_true, Bool.or_false, ↓reduceIte,
@@ -1381,11 +1381,11 @@ theorem specExec_eq_byteExecute (dec : Decode.Decoded) (bs : ByteEval.State)
                             | error mf => simp_all [SpecFault.ofByte, ByteEval.Fault.ofExec]
                             | ok r =>
                                 simp only [SpecState.ofByte]; cases hov : bs.flags.overflow with
-                                | none => simp [Table.adoxSem, ByteEval.Flags.restrict, SpecFault.ofByte, ByteEval.Fault.ofExec]
+                                | none => simp [Table.adoxSem, SpecFault.ofByte, ByteEval.Fault.ofExec]
                                 | some ov =>
-                                    simp only [Table.adoxSem, hov, archAdcFlags_eq]
+                                    simp only [Table.adoxSem, archAdcFlags_eq]
                                     cases hst : dst.store bs.core w (l + r + if ov then 1 else 0) bs.core <;>
-                                      simp [hst, flags_eta, SpecState.ofByte, SpecFault.ofByte, ByteEval.Fault.ofExec]
+                                      simp [hst, SpecFault.ofByte, ByteEval.Fault.ofExec]
         | not =>
             have h := exec_unary_rw_eq .not w form srcw bs len args (by intro h; cases h) (by intro h; cases h) (by intro c h; cases h) (by intro h; cases h) hok
               Table.notSem (fun _ => .unchanged) (~~~ ·) (fun _ => {})
@@ -1394,7 +1394,7 @@ theorem specExec_eq_byteExecute (dec : Decode.Decoded) (bs : ByteEval.State)
             match args with
             | [] | _ :: _ :: _ => rfl
             | [dst] =>
-                simp only [bind, Except.bind, pure, Except.pure]
+                simp only [bind, Except.bind]
                 cases hld : archReadWord (SpecState.ofByte bs) w dst with
                 | error _ => rfl
                 | ok v =>
@@ -1412,7 +1412,7 @@ theorem specExec_eq_byteExecute (dec : Decode.Decoded) (bs : ByteEval.State)
             match args with
             | [] | _ :: _ :: _ => rfl
             | [dst] =>
-                simp only [bind, Except.bind, pure, Except.pure]
+                simp only [bind, Except.bind]
                 cases hld : archReadWord (SpecState.ofByte bs) w dst with
                 | error _ => rfl
                 | ok v =>
@@ -1447,7 +1447,7 @@ theorem specExec_eq_byteExecute (dec : Decode.Decoded) (bs : ByteEval.State)
             match args with
             | [] | _ :: _ :: _ => rfl
             | [dst] =>
-                simp only [bind, Except.bind, pure, Except.pure]
+                simp only [bind, Except.bind]
                 cases hld : archReadWord (SpecState.ofByte bs) w dst with
                 | error _ => rfl
                 | ok v =>
@@ -1495,12 +1495,12 @@ theorem specExec_eq_byteExecute (dec : Decode.Decoded) (bs : ByteEval.State)
                     | nil =>
                         simp only [Op.exec, Op.run, Op.inputs, Op.stage, desc, Table.leaDesc,
                           Table.regSlot, Table.moveSem, readSlots, writeSlots, readImplicits, writeImplicits,
-                          List.filterMap_nil, list_headD_cons, list_tail_cons,
+                          List.filterMap_nil, list_headD_cons, 
                           archArgAddr_eq, archWriteWord_eq, List.append_nil,
                           ByteEval.Flags.merge, FlagEffect.pick,
                           bind, Except.bind, pure, Except.pure, Except.mapError]
                         cases hst : dst.store bs.core w (src.address bs.core) bs.core <;>
-                          simp [hst, SpecState.ofByte, SpecFault.ofByte, ByteEval.Fault.ofExec]
+                          simp [SpecState.ofByte, SpecFault.ofByte, ByteEval.Fault.ofExec]
         | cdq =>
             rw [byteExecute_nonctrl (by intro h; cases h) (by intro h; cases h) (by intro c h; cases h) (by intro h; cases h)]
             unfold Op.argsOk at hok
@@ -1509,7 +1509,7 @@ theorem specExec_eq_byteExecute (dec : Decode.Decoded) (bs : ByteEval.State)
             | nil =>
                 simp only [Op.exec, Op.run, Op.inputs, Op.stage, desc, Table.cdqDesc,
                   Table.signExtendToRdxSem, readSlots, writeSlots, readImplicits, writeImplicits,
-                  Role.reads, Role.writes, Core.readReg, Core.writeReg, Core.setReg, registers_set_eq_ite,
+                  Role.reads, Role.writes, Core.readReg, Core.writeReg, Core.setReg, 
                   archWriteReg, archBv, archTrunc_eq, ByteEval.Flags.merge, FlagEffect.pick, flags_eta,
                   bind, Except.bind, pure, Except.pure, Except.mapError, SpecState.ofByte]
                 by_cases hm : (BitVec.setWidth Width.w32.bits (bs.core.registers .rax).toBitVec).msb = true <;> simp [hm, Width.truncate, registers_set_eq_ite]
@@ -1521,10 +1521,10 @@ theorem specExec_eq_byteExecute (dec : Decode.Decoded) (bs : ByteEval.State)
             | nil =>
                 simp only [Op.exec, Op.run, Op.inputs, Op.stage, desc, Table.cqoDesc,
                   Table.signExtendToRdxSem, readSlots, writeSlots, readImplicits, writeImplicits,
-                  Role.reads, Role.writes, Core.readReg, Core.writeReg, Core.setReg, registers_set_eq_ite,
-                  archWriteReg, archBv, archTrunc_eq, ByteEval.Flags.merge, FlagEffect.pick, flags_eta,
+                  Role.reads, Role.writes, Core.readReg, Core.writeReg, Core.setReg, 
+                  archWriteReg, archBv, ByteEval.Flags.merge, FlagEffect.pick, flags_eta,
                   bind, Except.bind, pure, Except.pure, Except.mapError, SpecState.ofByte]
-                by_cases hm : (BitVec.setWidth Width.w64.bits (bs.core.registers .rax).toBitVec).msb = true <;> simp [hm, Width.truncate, registers_set_eq_ite]
+                by_cases hm : (BitVec.setWidth Width.w64.bits (bs.core.registers .rax).toBitVec).msb = true <;> simp [hm, registers_set_eq_ite]
         | push =>
             rw [byteExecute_nonctrl (by intro h; cases h) (by intro h; cases h) (by intro c h; cases h) (by intro h; cases h)]
             unfold Op.argsOk at hok
@@ -1536,7 +1536,7 @@ theorem specExec_eq_byteExecute (dec : Decode.Decoded) (bs : ByteEval.State)
                 | nil =>
                     simp only [Op.exec, Op.run, Op.inputs, Op.stage, desc, Table.pushDesc,
                       Table.regSlot, Table.moveSem, readSlots, writeSlots, readImplicits, writeImplicits,
-                      List.filterMap_nil, list_headD_cons, archReadWord_eq', archWriteReg_eq,
+                      List.filterMap_nil, archReadWord_eq', 
                       Core.readReg, Core.setReg, List.append_nil,
                       ByteEval.Flags.merge, FlagEffect.pick,
                       bind, Except.bind, pure, Except.pure, Except.mapError]
@@ -1544,7 +1544,7 @@ theorem specExec_eq_byteExecute (dec : Decode.Decoded) (bs : ByteEval.State)
                     | error mf => simp_all [SpecFault.ofByte, ByteEval.Fault.ofExec]
                     | ok v =>
                         cases hwr : bs.core.memory.write64? (bs.core.registers .rsp - 8) v <;>
-                          simp [hwr, archWriteReg, Core.setReg, registers_set_eq_ite, flags_eta, SpecState.ofByte, SpecFault.ofByte, ByteEval.Fault.ofExec]
+                          simp [hwr, archWriteReg, registers_set_eq_ite, flags_eta, SpecState.ofByte, SpecFault.ofByte, ByteEval.Fault.ofExec]
         | pop =>
             rw [byteExecute_nonctrl (by intro h; cases h) (by intro h; cases h) (by intro c h; cases h) (by intro h; cases h)]
             unfold Op.argsOk at hok
@@ -1556,7 +1556,7 @@ theorem specExec_eq_byteExecute (dec : Decode.Decoded) (bs : ByteEval.State)
                 | nil =>
                     simp only [Op.exec, Op.run, Op.inputs, Op.stage, desc, Table.popDesc,
                       Table.regSlot, Table.moveSem, readSlots, writeSlots, readImplicits, writeImplicits,
-                      List.filterMap_nil, list_headD_cons, list_tail_cons, archWriteWord_eq, archWriteReg_eq,
+                      List.filterMap_nil, archWriteWord_eq, archWriteReg_eq,
                       Core.readReg, Core.setReg, List.nil_append,
                       ByteEval.Flags.merge, FlagEffect.pick,
                       bind, Except.bind, pure, Except.pure, Except.mapError]
@@ -1566,14 +1566,14 @@ theorem specExec_eq_byteExecute (dec : Decode.Decoded) (bs : ByteEval.State)
                     | ok v =>
                         dsimp only
                         cases dst with
-                        | reg r => simp [archWriteWord, Arg.store, archWriteReg_eq, Core.writeReg, Core.setReg, registers_set_eq_ite, SpecState.ofByte]
-                        | xmm _ => simp [archWriteWord, Arg.store, archWriteReg_eq, Core.writeReg, Core.setReg, registers_set_eq_ite, SpecState.ofByte]
-                        | imm _ => simp [archWriteWord, Arg.store, archWriteReg_eq, Core.writeReg, Core.setReg, registers_set_eq_ite, SpecState.ofByte]
+                        | reg r => simp [Arg.store, Core.writeReg, Core.setReg]
+                        | xmm _ => simp [Arg.store, Core.writeReg, Core.setReg]
+                        | imm _ => simp [Arg.store, Core.writeReg, Core.setReg]
                         | mem a =>
-                            simp only [archWriteWord, Arg.store, archWriteReg_eq, Core.writeReg, Core.setReg, archMemAddr_eq,
-                              SpecState.ofByte, bind, Except.bind, pure, Except.pure, Except.mapError]
+                            simp only [Arg.store, Core.writeReg, Core.setReg, 
+                              bind, Except.bind, pure, Except.pure]
                             cases hwr : bs.core.memory.write? .w64 (a.eval bs.core) v <;>
-                              simp [hwr, SpecState.ofByte, SpecFault.ofByte, ByteEval.Fault.ofExec, Function.comp]
+                              simp [hwr, SpecFault.ofByte, ByteEval.Fault.ofExec]
         | imul =>
             rw [byteExecute_nonctrl (by intro h; cases h) (by intro h; cases h) (by intro c h; cases h) (by intro h; cases h)]
             simp only [validRowShape, Bool.or_eq_true, beq_iff_eq] at hs
@@ -1591,7 +1591,7 @@ theorem specExec_eq_byteExecute (dec : Decode.Decoded) (bs : ByteEval.State)
                           simp only [Op.exec, Op.run, Op.inputs, Op.stage, desc, Table.imulDesc,
                             Table.regSlot, Table.rmSlot, Table.mulSem, Table.mulEffect,
                             readSlots, writeSlots, readImplicits, writeImplicits,
-                            List.filterMap_nil, list_headD_cons, list_tail_cons,
+                            List.filterMap_nil, 
                             archReadWord_eq', archWriteWord_eq, archMulFlags_eq, ByteEval.mulFlags, List.append_nil,
                             ByteEval.Flags.merge, FlagEffect.pick,
                             bind, Except.bind, pure, Except.pure, Except.mapError]
@@ -1614,7 +1614,7 @@ theorem specExec_eq_byteExecute (dec : Decode.Decoded) (bs : ByteEval.State)
                       simp only [Op.exec, Op.run, Op.inputs, Op.stage, desc, Table.imulDesc,
                         Table.regSlot, Table.rmSlot, Table.immSlot, Table.mulSem, Table.mulEffect,
                         readSlots, writeSlots, readImplicits, writeImplicits,
-                        List.filterMap_nil, load_imm_ok, list_headD_cons, list_tail_cons,
+                        List.filterMap_nil, load_imm_ok, 
                         archReadWord_eq', archWriteWord_eq, archMulFlags_eq, ByteEval.mulFlags, List.append_nil,
                         ByteEval.Flags.merge, FlagEffect.pick,
                         bind, Except.bind, pure, Except.pure, Except.mapError]
@@ -1634,7 +1634,7 @@ theorem specExec_eq_byteExecute (dec : Decode.Decoded) (bs : ByteEval.State)
                       simp only [Op.exec, Op.run, Op.inputs, Op.stage, desc, Table.imulDesc,
                         Table.regSlot, Table.rmSlot, Table.immSlot, Table.mulSem, Table.mulEffect,
                         readSlots, writeSlots, readImplicits, writeImplicits,
-                        List.filterMap_nil, load_imm_ok, list_headD_cons, list_tail_cons,
+                        List.filterMap_nil, load_imm_ok, 
                         archReadWord_eq', archWriteWord_eq, archMulFlags_eq, ByteEval.mulFlags, List.append_nil,
                         ByteEval.Flags.merge, FlagEffect.pick,
                         bind, Except.bind, pure, Except.pure, Except.mapError]
@@ -1652,11 +1652,11 @@ theorem specExec_eq_byteExecute (dec : Decode.Decoded) (bs : ByteEval.State)
                 simp only [Op.exec, Op.run, Op.inputs, Op.stage, desc, Table.umulDesc,
                   Table.rmSlot, Table.umulSem,
                   readSlots, writeSlots, readImplicits, writeImplicits, Role.reads, Role.writes,
-                  List.filterMap_nil, List.filterMap_cons, list_headD_cons, list_tail_cons,
+                  List.filterMap_nil, List.filterMap_cons, 
                   Core.readReg, archReadWord_eq',
                   bind, Except.bind, pure, Except.pure, Except.mapError]
                 cases hld : src.load bs.core w with
-                | error mf => simp [hld, SpecFault.ofByte, ByteEval.Fault.ofExec, Function.comp]
+                | error mf => simp [SpecFault.ofByte, ByteEval.Fault.ofExec]
                 | ok f =>
                     exact mul_exec_arm_eq w bs len f
         | div =>
@@ -1668,16 +1668,16 @@ theorem specExec_eq_byteExecute (dec : Decode.Decoded) (bs : ByteEval.State)
                 simp only [Op.exec, Op.run, Op.inputs, Op.stage, desc, Table.divDesc,
                   Table.rmSlot, Table.divSem, Table.allUndefined,
                   readSlots, writeSlots, readImplicits, writeImplicits, Role.reads, Role.writes,
-                  List.filterMap_nil, List.filterMap_cons, list_headD_cons, list_tail_cons,
+                  List.filterMap_nil, List.filterMap_cons, 
                   Core.readReg, archReadWord_eq', archWriteReg_eq, archDiv, archTrunc_eq,
                   ByteEval.Flags.merge, FlagEffect.pick,
                   bind, Except.bind, pure, Except.pure, Except.mapError]
                 cases hld : src.load bs.core w with
-                | error mf => simp [hld, SpecFault.ofByte, ByteEval.Fault.ofExec, Function.comp]
+                | error mf => simp [SpecFault.ofByte, ByteEval.Fault.ofExec]
                 | ok d =>
                     simp only [SpecState.ofByte]
                     by_cases hz : ((w.truncate d).toNat == 0 || (w.truncate d).toNat ≤ (w.truncate (bs.core.registers .rdx)).toNat) = true
-                    · simp only [hz, ↓reduceIte, SpecFault.ofByte, ByteEval.Fault.ofExec, Function.comp]
+                    · simp only [↓reduceIte, SpecFault.ofByte, ByteEval.Fault.ofExec]
                       simp only [Bool.or_eq_true, beq_iff_eq, decide_eq_true_eq] at hz
                       rcases hz with h0 | hle
                       · simp [h0]
@@ -1685,7 +1685,7 @@ theorem specExec_eq_byteExecute (dec : Decode.Decoded) (bs : ByteEval.State)
                     · simp only [Bool.not_eq_true, Bool.or_eq_false_iff, beq_eq_false_iff_ne, decide_eq_false_iff_not, Nat.not_le] at hz
                       have h1 : (w.truncate d).toNat ≠ 0 := hz.1
                       have h2 : ¬ ((w.truncate d).toNat ≤ (w.truncate (bs.core.registers .rdx)).toNat) := Nat.not_le.mpr hz.2
-                      simp [h1, h2, archWriteReg_ofByte_raw, archWriteReg, Core.writeReg, Core.setReg, registers_set_eq_ite, flags_eta, SpecState.ofByte]
+                      simp [h1, h2, Core.writeReg, Core.setReg]
         | idiv =>
             rw [byteExecute_nonctrl (by intro h; cases h) (by intro h; cases h) (by intro c h; cases h) (by intro h; cases h)]
             unfold Op.argsOk at hok
@@ -1695,19 +1695,19 @@ theorem specExec_eq_byteExecute (dec : Decode.Decoded) (bs : ByteEval.State)
                 simp only [Op.exec, Op.run, Op.inputs, Op.stage, desc, Table.idivDesc,
                   Table.rmSlot, Table.idivSem, Table.allUndefined,
                   readSlots, writeSlots, readImplicits, writeImplicits, Role.reads, Role.writes,
-                  List.filterMap_nil, List.filterMap_cons, list_headD_cons, list_tail_cons,
+                  List.filterMap_nil, List.filterMap_cons, 
                   Core.readReg, archReadWord_eq', archWriteReg_eq, archIdiv_eq,
                   ByteEval.Flags.merge, FlagEffect.pick,
                   bind, Except.bind, pure, Except.pure, Except.mapError]
                 cases hld : src.load bs.core w with
-                | error mf => simp [hld, SpecFault.ofByte, ByteEval.Fault.ofExec, Function.comp]
+                | error mf => simp [SpecFault.ofByte, ByteEval.Fault.ofExec]
                 | ok d =>
                     simp only [SpecState.ofByte]
                     cases hres : Table.idivResult w d (bs.core.registers .rax) (bs.core.registers .rdx) with
-                    | none => simp [hres, SpecFault.ofByte, ByteEval.Fault.ofExec, Function.comp]
+                    | none => simp [hres, SpecFault.ofByte, ByteEval.Fault.ofExec]
                     | some qr =>
                         rcases qr with ⟨q, r⟩
-                        simp [hres, archWriteReg_ofByte_raw, archWriteReg, Core.writeReg, Core.setReg, registers_set_eq_ite, flags_eta, SpecState.ofByte]
+                        simp [hres, Core.writeReg, Core.setReg]
         | bsr =>
             rw [byteExecute_nonctrl (by intro h; cases h) (by intro h; cases h) (by intro c h; cases h) (by intro h; cases h)]
             unfold Op.argsOk at hok
@@ -1722,17 +1722,17 @@ theorem specExec_eq_byteExecute (dec : Decode.Decoded) (bs : ByteEval.State)
                   hldd,
                   Table.regSlot, Table.rmSlot, Table.bsrSem, Table.bsrEffect,
                   readSlots, writeSlots, readImplicits, writeImplicits,
-                  List.filterMap_nil, list_headD_cons, list_tail_cons, Arg.store,
+                  List.filterMap_nil, Arg.store,
                   archReadWord_eq', archWriteWord_eq, archBsr, archTrunc_eq, List.append_nil,
                   ByteEval.Flags.merge, FlagEffect.pick,
                   bind, Except.bind, pure, Except.pure, Except.mapError]
                 cases hld : src.load bs.core w with
-                | error mf => simp [hld, SpecFault.ofByte, ByteEval.Fault.ofExec, Function.comp]
+                | error mf => simp [SpecFault.ofByte, ByteEval.Fault.ofExec]
                 | ok v =>
                     simp only [SpecState.ofByte]
                     by_cases hz : ((w.truncate v).toNat == 0) = true
-                    · simp [hz, SpecFault.ofByte, ByteEval.Fault.ofExec, Function.comp]
-                    · simp [hz, archWriteReg_eq, Core.writeReg, Core.setReg, registers_set_eq_ite, SpecState.ofByte]
+                    · simp [hz, SpecFault.ofByte, ByteEval.Fault.ofExec]
+                    · simp [hz, Core.writeReg, Core.setReg]
         | lzcnt =>
             have h := exec_bitcnt_eq .lzcnt w form srcw bs len args (by intro h; cases h) (by intro h; cases h) (by intro c h; cases h) (by intro h; cases h) hok
               (Table.lzcntSem w) Table.cfZfEffect (fun s => archLzcnt w (archTrunc w s))
@@ -1777,7 +1777,7 @@ theorem specExec_eq_byteExecute (dec : Decode.Decoded) (bs : ByteEval.State)
             match args with
             | [] | [_] | _ :: _ :: _ :: _ => rfl
             | [dst, src] =>
-                simp only [bind, Except.bind, pure, Except.pure]
+                simp only [bind, Except.bind]
                 cases hld : archReadWord (SpecState.ofByte bs) w src with
                 | error _ => rfl
                 | ok s =>
@@ -1795,14 +1795,14 @@ theorem specExec_eq_byteExecute (dec : Decode.Decoded) (bs : ByteEval.State)
                   cases c <;> simp [Condition.reads, ByteEval.Flags.restrict, ByteEval.Flags.test]
                 simp only [Op.exec, Op.run, Op.inputs, Op.stage, desc, Table.setccDesc,
                   Table.rmSlot, Table.setccSem, readSlots, writeSlots, readImplicits, writeImplicits,
-                  List.filterMap_nil, list_headD_cons, archCondEval_eq, archWriteWord_eq, hr,
+                  List.filterMap_nil, archCondEval_eq, archWriteWord_eq, hr,
                   List.append_nil, ByteEval.Flags.merge, FlagEffect.pick,
                   bind, Except.bind, pure, Except.pure, Except.mapError]
                 simp only [SpecState.ofByte]; cases htst : bs.flags.test c with
                 | none => simp [SpecFault.ofByte, ByteEval.Fault.ofExec]
                 | some hv =>
                     cases hst : dst.store bs.core .w8 (if hv then 1 else 0) bs.core <;>
-                      simp [hst, SpecState.ofByte, SpecFault.ofByte, ByteEval.Fault.ofExec]
+                      simp [hst, SpecFault.ofByte, ByteEval.Fault.ofExec]
         | cmovcc c =>
             rw [byteExecute_nonctrl (by intro h; cases h) (by intro h; cases h) (by intro c h; cases h) (by intro h; cases h)]
             unfold Op.argsOk at hok
@@ -1818,19 +1818,19 @@ theorem specExec_eq_byteExecute (dec : Decode.Decoded) (bs : ByteEval.State)
                 simp only [Op.exec, Op.run, Op.inputs, Op.stage, desc, Table.cmovDesc,
                   Table.regSlot, Table.rmSlot, Table.cmovSem,
                   readSlots, writeSlots, readImplicits, writeImplicits,
-                  List.filterMap_nil, list_headD_cons, Arg.store,
-                  hldd, archReadWord_eq', archCondEval_eq, archWriteWord_eq, hr,
+                  List.filterMap_nil, Arg.store,
+                  hldd, archReadWord_eq', archCondEval_eq, archWriteWord_eq, 
                   List.append_nil, ByteEval.Flags.merge, FlagEffect.pick,
                   bind, Except.bind, pure, Except.pure, Except.mapError]
                 cases hld2 : src.load bs.core w with
-                | error mf => simp [hld2, SpecFault.ofByte, ByteEval.Fault.ofExec, Function.comp]
+                | error mf => simp [SpecFault.ofByte, ByteEval.Fault.ofExec]
                 | ok s =>
                     simp only [SpecState.ofByte]
                     cases htst : bs.flags.test c with
                     | none =>
-                        simp [Table.cmovSem, hr, htst, SpecFault.ofByte, ByteEval.Fault.ofExec, Function.comp]
+                        simp [hr, htst, SpecFault.ofByte, ByteEval.Fault.ofExec]
                     | some hv =>
-                        cases hv <;> simp [Table.cmovSem, hr, htst, archWriteReg_eq, Core.readReg, Core.writeReg, Core.setReg, registers_set_eq_ite, SpecState.ofByte]
+                        cases hv <;> simp [hr, htst, Core.readReg, Core.writeReg, Core.setReg]
         | rorx =>
             rw [byteExecute_nonctrl (by intro h; cases h) (by intro h; cases h) (by intro c h; cases h) (by intro h; cases h)]
             unfold Op.argsOk at hok
@@ -1843,7 +1843,7 @@ theorem specExec_eq_byteExecute (dec : Decode.Decoded) (bs : ByteEval.State)
                     simp only [Op.exec, Op.run, Op.inputs, Op.stage, desc, Table.rorxDesc,
                       Table.regSlot, Table.rmSlot, Table.immSlot, Table.rorxSem,
                       readSlots, writeSlots, readImplicits, writeImplicits,
-                      List.filterMap_nil, load_imm_ok, list_headD_cons,
+                      List.filterMap_nil, load_imm_ok, 
                       archReadWord_eq', archWriteWord_eq, archShiftCount_eq, archRotateVal_eq,
                       List.append_nil, ByteEval.Flags.merge, FlagEffect.pick,
                       bind, Except.bind, pure, Except.pure, Except.mapError]
@@ -1864,17 +1864,17 @@ theorem specExec_eq_byteExecute (dec : Decode.Decoded) (bs : ByteEval.State)
                 simp only [Op.exec, Op.run, Op.inputs, Op.stage, desc, Table.vexShiftDesc,
                   Table.regSlot, Table.rmSlot, Table.vexShiftSem,
                   readSlots, writeSlots, readImplicits, writeImplicits,
-                  List.filterMap_nil, list_headD_cons, Arg.store,
+                  List.filterMap_nil, Arg.store,
                   archReadWord_eq', archWriteWord_eq, archShiftCount_eq, archShiftVal_eq,
                   List.append_nil, ByteEval.Flags.merge, FlagEffect.pick,
                   bind, Except.bind, pure, Except.pure, Except.mapError]
                 cases hld1 : src.load bs.core w with
-                | error mf => simp [hld1, SpecFault.ofByte, ByteEval.Fault.ofExec, Function.comp]
+                | error mf => simp [SpecFault.ofByte, ByteEval.Fault.ofExec]
                 | ok v =>
                     cases hld2 : cntArg.load bs.core w with
-                    | error mf => simp [hld2, SpecFault.ofByte, ByteEval.Fault.ofExec, Function.comp]
+                    | error mf => simp [SpecFault.ofByte, ByteEval.Fault.ofExec]
                     | ok c =>
-                        simp [archWriteReg_eq, Core.writeReg, Core.setReg, registers_set_eq_ite, flags_eta, SpecState.ofByte]
+                        simp [Core.writeReg, Core.setReg, flags_eta, SpecState.ofByte]
         | mulx =>
             rw [byteExecute_nonctrl (by intro h; cases h) (by intro h; cases h) (by intro c h; cases h) (by intro h; cases h)]
             unfold Op.argsOk at hok
@@ -1888,14 +1888,14 @@ theorem specExec_eq_byteExecute (dec : Decode.Decoded) (bs : ByteEval.State)
                 simp only [Op.exec, Op.run, Op.inputs, Op.stage, desc, Table.mulxDesc,
                   Table.regSlot, Table.rmSlot, Table.mulxSem,
                   readSlots, writeSlots, readImplicits, writeImplicits, Role.reads, Role.writes,
-                  List.filterMap_nil, List.filterMap_cons, list_headD_cons, list_tail_cons,
+                  List.filterMap_nil, List.filterMap_cons, 
                   Arg.store, Core.readReg, archReadWord_eq', archWriteWord_eq, archUmul, archTrunc_eq,
                   ByteEval.Flags.merge, FlagEffect.pick,
                   bind, Except.bind, pure, Except.pure, Except.mapError]
                 cases hld : src.load bs.core w with
-                | error mf => simp [hld, SpecFault.ofByte, ByteEval.Fault.ofExec, Function.comp]
+                | error mf => simp [SpecFault.ofByte, ByteEval.Fault.ofExec]
                 | ok f =>
-                    simp [archWriteWord, archWriteReg_eq, Core.writeReg, Core.setReg, registers_set_eq_ite, flags_eta, SpecState.ofByte]
+                    simp [Core.writeReg, Core.setReg, flags_eta, SpecState.ofByte]
         | movdqu =>
             rw [byteExecute_nonctrl (by intro h; cases h) (by intro h; cases h) (by intro c h; cases h) (by intro h; cases h)]
             simp only [validRowShape, Bool.or_eq_true, beq_iff_eq] at hs
@@ -1914,7 +1914,7 @@ theorem specExec_eq_byteExecute (dec : Decode.Decoded) (bs : ByteEval.State)
                     ByteEval.Flags.merge, FlagEffect.pick,
                     bind, Except.bind, pure, Except.pure, Except.mapError]
                   cases hld : bs.core.memory.read128? (a.eval bs.core) <;>
-                    simp [hld, archWriteXmm_ofByte_raw, archWriteXmm, Core.setXmm, xmms_set_eq_ite, flags_eta, SpecState.ofByte, SpecFault.ofByte, ByteEval.Fault.ofExec]
+                    simp [hld, Core.setXmm, flags_eta, SpecState.ofByte, SpecFault.ofByte, ByteEval.Fault.ofExec]
             · match args with
               | [] | [_] | _ :: _ :: _ :: _ => simp [desc, Table.movdquDesc, slotsAccept] at hok
               | [a1, a2] =>
@@ -2077,9 +2077,9 @@ theorem specExec_eq_byteExecute (dec : Decode.Decoded) (bs : ByteEval.State)
                     ByteEval.Flags.merge, FlagEffect.pick,
                     bind, Except.bind, pure, Except.pure, Except.mapError]
                   rcases accept_rm hok.2 with ⟨r, rfl⟩ | ⟨a, rfl⟩
-                  · simp [archMemAddr_eq, Core.readReg, Core.setXmm, xmms_set_eq_ite, archWriteXmm, flags_eta, SpecState.ofByte]
+                  · simp [Core.readReg, Core.setXmm, flags_eta, SpecState.ofByte]
                   · cases hld : bs.core.memory.read? .w32 (a.eval bs.core) <;>
-                      simp [hld, archMemAddr_eq, Core.setXmm, xmms_set_eq_ite, archWriteXmm, flags_eta, SpecState.ofByte, SpecFault.ofByte, ByteEval.Fault.ofExec]
+                      simp [hld, Core.setXmm, flags_eta, SpecState.ofByte, SpecFault.ofByte, ByteEval.Fault.ofExec]
             · match args with
               | [] | [_] | _ :: _ :: _ :: _ => simp [desc, Table.movdDesc, slotsAccept] at hok
               | [dst, a2] =>
@@ -2092,12 +2092,11 @@ theorem specExec_eq_byteExecute (dec : Decode.Decoded) (bs : ByteEval.State)
                     show archVecLane32 = Table.vecLane32 from rfl, ByteEval.Flags.merge, FlagEffect.pick,
                     bind, Except.bind, pure, Except.pure, Except.mapError]
                   rcases accept_rm hok.1 with ⟨r, rfl⟩ | ⟨a, rfl⟩
-                  · simp [Core.writeReg, Core.setReg, registers_set_eq_ite, archWriteReg, flags_eta, SpecState.ofByte]
+                  · simp [Core.writeReg, Core.setReg, flags_eta, SpecState.ofByte]
                   · simp only [SpecState.ofByte, Bool.false_eq_true, ↓reduceIte, List.headD_cons]
                     cases hst : bs.core.memory.write? .w32 (a.eval bs.core)
                         (UInt64.ofNat (Table.vecLane32 (bs.core.xmms s) 0).toNat) <;>
-                      simp only [hst, flags_eta, SpecState.ofByte, SpecFault.ofByte, ByteEval.Fault.ofExec, Function.comp,
-                        bind, Except.bind, pure, Except.pure, Except.mapError] <;> rfl
+                      simp only [flags_eta, SpecFault.ofByte, ByteEval.Fault.ofExec] <;> rfl
         | movq =>
             rw [byteExecute_nonctrl (by intro h; cases h) (by intro h; cases h) (by intro c h; cases h) (by intro h; cases h)]
             simp only [validRowShape, Bool.or_eq_true, beq_iff_eq] at hs
@@ -2115,9 +2114,9 @@ theorem specExec_eq_byteExecute (dec : Decode.Decoded) (bs : ByteEval.State)
                     ByteEval.Flags.merge, FlagEffect.pick,
                     bind, Except.bind, pure, Except.pure, Except.mapError]
                   rcases accept_rm hok.2 with ⟨r, rfl⟩ | ⟨a, rfl⟩
-                  · simp [archMemAddr_eq, Core.readReg, Core.setXmm, xmms_set_eq_ite, archWriteXmm, flags_eta, SpecState.ofByte]
+                  · simp [Core.readReg, Core.setXmm, flags_eta, SpecState.ofByte]
                   · cases hld : bs.core.memory.read? .w64 (a.eval bs.core) <;>
-                      simp [hld, archMemAddr_eq, Core.setXmm, xmms_set_eq_ite, archWriteXmm, flags_eta, SpecState.ofByte, SpecFault.ofByte, ByteEval.Fault.ofExec]
+                      simp [hld, Core.setXmm, flags_eta, SpecState.ofByte, SpecFault.ofByte, ByteEval.Fault.ofExec]
             · match args with
               | [] | [_] | _ :: _ :: _ :: _ => simp [desc, Table.movqDesc, slotsAccept] at hok
               | [dst, a2] =>
@@ -2130,7 +2129,7 @@ theorem specExec_eq_byteExecute (dec : Decode.Decoded) (bs : ByteEval.State)
                     ByteEval.Flags.merge, FlagEffect.pick,
                     bind, Except.bind, pure, Except.pure, Except.mapError]
                   rcases accept_rm hok.1 with ⟨r, rfl⟩ | ⟨a, rfl⟩
-                  · simp [Core.writeReg, Core.setReg, registers_set_eq_ite, archWriteReg, flags_eta, SpecState.ofByte]
+                  · simp [Core.writeReg, Core.setReg, flags_eta, SpecState.ofByte]
                   · cases hst : bs.core.memory.write? .w64 (a.eval bs.core) (bs.core.xmms s).lo <;>
                       simp [hst, SpecState.ofByte, SpecFault.ofByte, ByteEval.Fault.ofExec]
 
