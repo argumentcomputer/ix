@@ -1,12 +1,13 @@
 /*
- * Freestanding Zero-Libc Native CLI Host for the Self-Hosted Lean Frontend (`lean-frontend-native`)
+ * Freestanding Zero-Libc Native CLI Host for the Self-Hosted Lean -> PreIxon -> Ixon Frontend
+ * (`lean-frontend-native`)
  *
- * Links the 3 pure-Ix self-hosted Lean frontend stages into ONE 100% static, zero-libc,
+ * Links the 3 pure-Ix self-hosted frontend stages into ONE 100% static, zero-libc,
  * zero-Lean-runtime native x86-64 executable (`IxOS/.lake/build/bin/lean-frontend-native`):
  *
- *   Stage F0 (`fe0_`, `StageLeanParse`): Lean UTF-8 source -> canonical `Stx` wire stream
- *   Stage F1 (`fe1_`, `StageLeanElab`):  `Stx` wire stream -> `LiteEnvWire` (elaborated IxonLite)
- *   Stage F2 (`fe2_`, `StageIxeEmit`):   `LiteEnvWire`     -> role-bound authenticated `.ixe` (0xE5/0xE4)
+ *   Stage F0 (`fe0_`, `StageLeanToPreIxon`): Lean UTF-8 source -> PreIxon (`.ixp` binary or S-expr)
+ *   Stage F1 (`fe1_`, `StagePreIxonElab`):   PreIxon (`.ixp` or S-expr) -> `LiteEnvWire` (IxonLite)
+ *   Stage F2 (`fe2_`, `StageIxeEmit`):       `LiteEnvWire` -> role-bound authenticated `.ixe` (0xE5/0xE4)
  *
  * Each stage `.o` is compiled natively (ZERO undefined symbols, `nm -u` completely empty),
  * symbol-prefixed with `objcopy --prefix-symbols=fe<k>_`, and linked alongside
@@ -42,10 +43,10 @@ extern uint64_t ixos_call_ixcc_pure(uint64_t fn, uint64_t region,
 
 /* Exported IxCC symbols from the 3 symbol-prefixed frontend stage object files (`fe0_`, `fe1_`, `fe2_`). */
 extern void fe0_cx_init(void) __asm__("fe0_cx_init");
-extern void fe0_run(void)     __asm__("fe0_cx_IxOS_SelfHost_StageLeanParse_stageLeanParseRun.placed");
+extern void fe0_run(void)     __asm__("fe0_cx_IxOS_SelfHost_StageLeanToPreIxon_stageLeanToPreIxonRun.placed");
 
 extern void fe1_cx_init(void) __asm__("fe1_cx_init");
-extern void fe1_run(void)     __asm__("fe1_cx_IxOS_SelfHost_StageLeanElab_stageLeanElabRun.placed");
+extern void fe1_run(void)     __asm__("fe1_cx_IxOS_SelfHost_StagePreIxonElab_stagePreIxonElabRun.placed");
 
 extern void fe2_cx_init(void) __asm__("fe2_cx_init");
 extern void fe2_run(void)     __asm__("fe2_cx_IxOS_SelfHost_StageIxeEmit_stageIxeEmitRun.placed");
@@ -55,9 +56,12 @@ extern void fe2_run(void)     __asm__("fe2_cx_IxOS_SelfHost_StageIxeEmit_stageIx
 #define IXCC_TAG_BYTE_ARR   0x7F02u
 #define IXCC_IMMORTAL_BOXED ((0x80000000ULL << 32) | ((uint64_t)IXCC_TAG_BOXED_ARR << 16) | 0xFFULL)
 
-/* Frontend wire flags bitmask (`StageLeanParse` / `StageLeanElab`). */
+/* Frontend wire flags bitmask (`StageLeanToPreIxon` / `StagePreIxonElab`). */
 #define FE_FLAG_PRELUDE     0x01u
 #define FE_FLAG_STRICT      0x02u
+#define FE_FLAG_EMIT_PRE    0x04u
+#define FE_FLAG_SHOW_PRE    0x08u
+#define FE_FLAG_FROM_SEXPR  0x10u
 
 #define DEFAULT_HEAP_MB     4096ULL
 #define MIN_HEAP_MB         64ULL
@@ -67,28 +71,41 @@ extern void fe2_run(void)     __asm__("fe2_cx_IxOS_SelfHost_StageIxeEmit_stageIx
 #define MAX_SRC_BYTES       (32ULL * 1024ULL * 1024ULL)
 #define MAX_MAIN_NAME_LEN   4096u
 
+typedef enum {
+    MODE_FULL_LEAN = 0,     /* Lean text -> PreIxon (.ixp) -> Ixon (.ixe) */
+    MODE_EMIT_PRE,          /* Lean text -> canonical binary PreIxon (.ixp) */
+    MODE_SHOW_PRE,          /* Lean text -> readable PreIxon S-expr */
+    MODE_FROM_PRE_BIN,      /* PreIxon binary (.ixp) -> Ixon (.ixe), bypasses Lean parser */
+    MODE_FROM_PRE_SEXPR     /* PreIxon S-expr text -> Ixon (.ixe), bypasses Lean parser */
+} FeMode;
+
 typedef struct {
     const char *in_path;
     const char *out_path;
     const char *main_name;
     uint8_t     flags;
-    bool        parse_only;
+    FeMode      mode;
     bool        stats;
     uint64_t    heap_mb;
 } FeOpts;
 
 static void print_usage(FILE *f) {
     fprintf(f,
-        "Usage: lean-frontend-native <in.lean> -o <out.ixe> [OPTIONS]\n"
+        "Usage: lean-frontend-native <input> [-o <output>] [OPTIONS]\n"
         "\n"
-        "Self-hosted 100%% static zero-libc Lean frontend (Lean surface syntax -> authenticated Ixon .ixe).\n"
+        "Self-hosted 100%% static zero-libc Lean -> PreIxon (.ixp) -> Ixon (.ixe) pipeline.\n"
+        "\n"
+        "Pipeline Modes (default: Lean .lean -> PreIxon -> authenticated Ixon .ixe):\n"
+        "  --emit-pre           Lower Lean source to canonical binary PreIxon (.ixp) and write to -o\n"
+        "  --show-pre           Lower Lean source to readable PreIxon S-expr (stdout or -o)\n"
+        "  --from-pre           Elaborate binary PreIxon (.ixp) directly to .ixe (no Lean parser)\n"
+        "  --from-pre-sexpr     Elaborate PreIxon S-expr text directly to .ixe (no Lean parser)\n"
         "\n"
         "Options:\n"
-        "  -o <out.ixe>         Write authenticated Ixon .ixe container (required)\n"
+        "  -o <path>            Output file path (required except for --show-pre)\n"
         "  --main <NAME>        Mark declaration NAME as the .ixe main entrypoint\n"
         "  --no-prelude         Do not seed core prelude (Bool, Nat, Eq, List, computable Nat.*)\n"
         "  --strict             Reject bidi/invisible control characters (Pollack safety)\n"
-        "  --parse-only         Run Stage F0 only and write canonical Stx wire output to -o\n"
         "  --heap-mb N          Per-stage virtual arena size in MiB (default: %" PRIu64 ", MAP_NORESERVE)\n"
         "  --stats              Print per-stage statistics and wall-clock time\n"
         "  -h, --help           Show this help message\n",
@@ -115,7 +132,9 @@ static bool parse_u64_arg(const char *s, uint64_t *out) {
 static int parse_cli(int argc, char **argv, FeOpts *opts) {
     memset(opts, 0, sizeof(*opts));
     opts->flags   = FE_FLAG_PRELUDE;
+    opts->mode    = MODE_FULL_LEAN;
     opts->heap_mb = DEFAULT_HEAP_MB;
+    int mode_count = 0;
 
     if (argc < 2) {
         print_usage(stderr);
@@ -142,8 +161,18 @@ static int parse_cli(int argc, char **argv, FeOpts *opts) {
             opts->flags = (uint8_t)(opts->flags & (uint8_t)(~FE_FLAG_PRELUDE));
         } else if (strcmp(arg, "--strict") == 0) {
             opts->flags |= FE_FLAG_STRICT;
-        } else if (strcmp(arg, "--parse-only") == 0) {
-            opts->parse_only = true;
+        } else if (strcmp(arg, "--emit-pre") == 0) {
+            opts->mode = MODE_EMIT_PRE;
+            mode_count++;
+        } else if (strcmp(arg, "--show-pre") == 0) {
+            opts->mode = MODE_SHOW_PRE;
+            mode_count++;
+        } else if (strcmp(arg, "--from-pre") == 0) {
+            opts->mode = MODE_FROM_PRE_BIN;
+            mode_count++;
+        } else if (strcmp(arg, "--from-pre-sexpr") == 0) {
+            opts->mode = MODE_FROM_PRE_SEXPR;
+            mode_count++;
         } else if (strcmp(arg, "--stats") == 0) {
             opts->stats = true;
         } else if (strcmp(arg, "--heap-mb") == 0) {
@@ -171,17 +200,29 @@ static int parse_cli(int argc, char **argv, FeOpts *opts) {
         }
     }
 
-    if (opts->in_path == NULL) {
-        fprintf(stderr, "lean-frontend-native: missing input .lean file\n");
+    if (mode_count > 1) {
+        fprintf(stderr, "lean-frontend-native: specify at most one of --emit-pre, --show-pre, --from-pre, --from-pre-sexpr\n");
         return 2;
     }
-    if (opts->out_path == NULL) {
-        fprintf(stderr, "lean-frontend-native: missing required -o <out.ixe>\n");
+    if (opts->in_path == NULL) {
+        fprintf(stderr, "lean-frontend-native: missing input file\n");
+        return 2;
+    }
+    if (opts->out_path == NULL && opts->mode != MODE_SHOW_PRE) {
+        fprintf(stderr, "lean-frontend-native: missing required -o <output>\n");
         return 2;
     }
     if (opts->main_name != NULL && strlen(opts->main_name) > MAX_MAIN_NAME_LEN) {
         fprintf(stderr, "lean-frontend-native: --main name too long\n");
         return 2;
+    }
+
+    if (opts->mode == MODE_EMIT_PRE) {
+        opts->flags |= FE_FLAG_EMIT_PRE;
+    } else if (opts->mode == MODE_SHOW_PRE) {
+        opts->flags |= FE_FLAG_SHOW_PRE;
+    } else if (opts->mode == MODE_FROM_PRE_SEXPR) {
+        opts->flags |= FE_FLAG_FROM_SEXPR;
     }
     return 0;
 }
@@ -233,28 +274,32 @@ static bool read_file_all(const char *path, uint8_t **out_buf, size_t *out_len, 
     return true;
 }
 
+static bool write_fd_all(int fd, const char *label, const uint8_t *data, size_t len) {
+    size_t pos = 0u;
+    while (pos < len) {
+        ssize_t n = write(fd, data + pos, len - pos);
+        if (n < 0) {
+            if (errno == EINTR) continue;
+            fprintf(stderr, "lean-frontend-native: write error on '%s': errno=%d\n", label, errno);
+            return false;
+        }
+        pos += (size_t)n;
+    }
+    return true;
+}
+
 static bool write_file_all(const char *path, const uint8_t *data, size_t len) {
     int fd = open(path, O_WRONLY | O_CREAT | O_TRUNC, 0644);
     if (fd < 0) {
         fprintf(stderr, "lean-frontend-native: cannot create '%s': errno=%d\n", path, errno);
         return false;
     }
-    size_t pos = 0u;
-    while (pos < len) {
-        ssize_t n = write(fd, data + pos, len - pos);
-        if (n < 0) {
-            if (errno == EINTR) continue;
-            fprintf(stderr, "lean-frontend-native: write error on '%s': errno=%d\n", path, errno);
-            close(fd);
-            return false;
-        }
-        pos += (size_t)n;
-    }
+    bool ok = write_fd_all(fd, path, data, len);
     if (close(fd) != 0) {
         fprintf(stderr, "lean-frontend-native: close error on '%s': errno=%d\n", path, errno);
         return false;
     }
-    return true;
+    return ok;
 }
 
 static inline void put_u16_le(uint8_t *p, uint16_t v) {
@@ -371,6 +416,7 @@ static bool run_stage(const char *name,
                       const uint8_t *in_bytes,
                       size_t in_len,
                       bool emit_stats,
+                      FILE *stats_stream,
                       StageOutput *out,
                       int *err_code) {
     memset(out, 0, sizeof(*out));
@@ -476,9 +522,9 @@ static bool run_stage(const char *name,
     }
 
     if (emit_stats && msg_len > 0u) {
-        (void)fwrite(msg_ptr, 1u, (size_t)msg_len, stdout);
-        fprintf(stdout, " (%" PRIu64 " ms)\n", elapsed_ms);
-        fflush(stdout);
+        (void)fwrite(msg_ptr, 1u, (size_t)msg_len, stats_stream);
+        fprintf(stats_stream, " (%" PRIu64 " ms)\n", elapsed_ms);
+        fflush(stats_stream);
     }
 
     out->map_base    = resp;
@@ -501,28 +547,49 @@ static void *frontend_worker(void *arg) {
     uint64_t t_all = monotonic_ms();
     int err = 0;
 
-    StageOutput st0;
-    if (!run_stage("parse", fe0_cx_init, fe0_run, opts->heap_mb,
-                   task->req_buf, task->req_len, opts->stats, &st0, &err)) {
-        task->exit_code = err;
-        return NULL;
-    }
+    bool to_stdout = (opts->mode == MODE_SHOW_PRE && opts->out_path == NULL);
+    FILE *stats_stream = to_stdout ? stderr : stdout;
 
-    if (opts->parse_only) {
-        bool ok = write_file_all(opts->out_path, st0.payload, st0.payload_len);
-        if (ok && opts->stats) {
-            fprintf(stdout, "lean-frontend-native: wrote %s (%zu bytes) in %" PRIu64 " ms\n",
-                    opts->out_path, st0.payload_len, monotonic_ms() - t_all);
+    const uint8_t *elab_in_ptr = task->req_buf;
+    size_t         elab_in_len = task->req_len;
+    StageOutput st0;
+    memset(&st0, 0, sizeof(st0));
+    bool ran_st0 = false;
+
+    if (opts->mode == MODE_FULL_LEAN || opts->mode == MODE_EMIT_PRE ||
+        opts->mode == MODE_SHOW_PRE || opts->mode == MODE_FROM_PRE_SEXPR) {
+        if (!run_stage("preixon", fe0_cx_init, fe0_run, opts->heap_mb,
+                       task->req_buf, task->req_len, opts->stats, stats_stream, &st0, &err)) {
+            task->exit_code = err;
+            return NULL;
         }
-        free_stage_output(&st0);
-        task->exit_code = ok ? 0 : 1;
-        return NULL;
+        ran_st0 = true;
+
+        if (opts->mode == MODE_EMIT_PRE || opts->mode == MODE_SHOW_PRE) {
+            bool ok = false;
+            if (to_stdout) {
+                ok = write_fd_all(1, "stdout", st0.payload, st0.payload_len);
+            } else {
+                ok = write_file_all(opts->out_path, st0.payload, st0.payload_len);
+            }
+            if (ok && opts->stats) {
+                fprintf(stats_stream, "lean-frontend-native: wrote %s (%zu bytes) in %" PRIu64 " ms\n",
+                        to_stdout ? "stdout" : opts->out_path, st0.payload_len, monotonic_ms() - t_all);
+            }
+            free_stage_output(&st0);
+            task->exit_code = ok ? 0 : 1;
+            return NULL;
+        }
+        elab_in_ptr = st0.payload;
+        elab_in_len = st0.payload_len;
     }
 
     StageOutput st1;
     bool elab_ok = run_stage("elab", fe1_cx_init, fe1_run, opts->heap_mb,
-                             st0.payload, st0.payload_len, opts->stats, &st1, &err);
-    free_stage_output(&st0);
+                             elab_in_ptr, elab_in_len, opts->stats, stats_stream, &st1, &err);
+    if (ran_st0) {
+        free_stage_output(&st0);
+    }
     if (!elab_ok) {
         task->exit_code = err;
         return NULL;
@@ -530,7 +597,7 @@ static void *frontend_worker(void *arg) {
 
     StageOutput st2;
     bool emit_ok = run_stage("emit", fe2_cx_init, fe2_run, opts->heap_mb,
-                             st1.payload, st1.payload_len, opts->stats, &st2, &err);
+                             st1.payload, st1.payload_len, opts->stats, stats_stream, &st2, &err);
     free_stage_output(&st1);
     if (!emit_ok) {
         task->exit_code = err;
@@ -539,7 +606,7 @@ static void *frontend_worker(void *arg) {
 
     bool wrote = write_file_all(opts->out_path, st2.payload, st2.payload_len);
     if (wrote && opts->stats) {
-        fprintf(stdout, "lean-frontend-native: wrote %s (%zu bytes) in %" PRIu64 " ms\n",
+        fprintf(stats_stream, "lean-frontend-native: wrote %s (%zu bytes) in %" PRIu64 " ms\n",
                 opts->out_path, st2.payload_len, monotonic_ms() - t_all);
     }
     free_stage_output(&st2);
