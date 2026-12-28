@@ -723,6 +723,17 @@ nix develop --command bash IxOS/scripts/build_native_ixos_compile.sh
 nix develop --command bash IxOS/scripts/build_native_ixcc.sh --bootstrap
 nix develop --command bash IxOS/demos/run_selfhost_backend_demo.sh
 
+# Build & verify the 100% static zero-libc self-hosted Lean frontend (`lean-frontend-native`):
+#   - 3 decoupled pure-Ix stages compiled natively by `ixcc-native` with 0 undefined symbols:
+#     `StageLeanParse` (`fe0_`), `StageLeanElab` (`fe1_`), `StageIxeEmit` (`fe2_`)
+#   - emits role-bound authenticated Ixon `.ixe` format-5 (`0xE5` + `0xE8 0x03` RoleTable)
+#     with computable `Nat.rec` core arithmetic (`Nat.pred`/`add`/`sub`/`mul`/`pow`/`beq`/`ble`)
+#   - `run_lean_frontend_demo.sh` exercises 100% zero-host-Lean compilation (`source.lean` ->
+#     `lean-frontend-native` -> `ixcc-native --exe` standalone static ELF, 5 fail-closed negative
+#     controls, and live `.ixsip` execution on 4-core static zero-libc `ixosd-native` with 0 leaks)
+nix develop --command bash IxOS/scripts/build_native_lean_frontend.sh
+bash IxOS/demos/run_lean_frontend_demo.sh
+
 # Run the Zero-Ambient-Authority Capabilities & 100% Pure-Ix Steward SIP demo:
 #   - compiles `IxStewardApps.lean` (`IxOS.Steward`: Steward service, confined client, and
 #     adversarial `ixRogueCap` actor, ZERO C!) via `ix` -> `ixcc --ixos --replay-only` -> `.ixsip`
