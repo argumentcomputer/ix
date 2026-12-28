@@ -68,7 +68,49 @@ theorem acc_ffi_capstone
       policy.SatisfiedWithMode art.claim v.v7Header.zk :=
   verifyAccFfiArtifact_ok_spec hver
 
-/-! ## Closed Zhandry Compressed-Oracle QROM-128 Soundness (`acc_ffi_capstone_qrom`) -/
+/-- **`acc_ffi_production_capstone`** (strict unconditional zero-waiver production capstone):
+extracts ALL unconditionally proved guarantees from `verifyAccFfiProduction prog ... = .ok v`,
+including exact `B2M16` and header-digest pinning of `shrinkerVkBytes` to `tools/formal-aiur.keys`
+(`FormalAiurKeys`) PLUS all `acc_ffi_capstone` guarantees (with ZERO hidden assumptions, ZERO
+axioms, and ZERO `sorry`). -/
+theorem acc_ffi_production_capstone
+    {prog : AccFfiProdProgram} {shrinkerVkBytes : ByteArray}
+    {policy : AccFfiPolicy} {artifactBytes : ByteArray} {v : VerifiedAccFfi}
+    (hver : verifyAccFfiProduction prog shrinkerVkBytes policy artifactBytes = .ok v) :
+    (∃ pinnedFullB2m16 pinnedHdrVk64 : ByteArray,
+      committedProdVkPin? prog v.v7Header.zk = some (pinnedFullB2m16, pinnedHdrVk64) ∧
+      70 ≤ shrinkerVkBytes.size ∧
+      codeHash64Of shrinkerVkBytes = pinnedFullB2m16 ∧
+      shrinkerVkBytes.extract 6 70 = pinnedHdrVk64) ∧
+    (∃ art : AccFfiArtifact,
+      decodeAccFfiArtifact artifactBytes = .ok art ∧
+      v.claim = art.claim ∧
+      v.codeBytes = art.codeBytes ∧
+      art.claim.codeHash64 = codeHash64Of art.codeBytes ∧
+      checkCodeSafe art.claim.abi art.claim.retOffset art.codeBytes = true ∧
+      V7Header.decode art.starkEnvelope = .ok v.v7Header ∧
+      meetsCdhz25Floor v.v7Header.params = true ∧
+      (v.v7Header.zk = true → v.v7Header.fixedOuterShape = true ∧
+        v.v7Header.saltBytes = zkLeafSaltBytes.toUInt8) ∧
+      v.v7Header.claimDigest64.toBytes = art.claim.digest64 ∧
+      v7HeaderLen < art.starkEnvelope.size ∧
+      v.v7Header.extDegree = .fp5 ∧
+      policy.SatisfiedWithMode art.claim v.v7Header.zk) := by
+  obtain ⟨pFull, pHdr, hpin, hsz, hfull, hhdr, hart⟩ := verifyAccFfiProduction_ok_spec hver
+  obtain ⟨art, hdec, hcl, hcb, hhash, hsafe, hv7, hcdhz, hzk, hcd, _, _, _, hlen, hext, _, hpol⟩ :=
+    acc_ffi_capstone hart
+  exact ⟨⟨pFull, pHdr, hpin, hsz, hfull, hhdr⟩,
+    ⟨art, hdec, hcl, hcb, hhash, hsafe, hv7, hcdhz, hzk, hcd, hlen, hext, hpol⟩⟩
+
+/-! ## Closed Zhandry Compressed-Oracle QROM-128 Soundness (`acc_ffi_capstone_qrom`)
+
+Note (`P0-2` honesty): `acc_ffi_capstone_qrom` is parametric over the abstract RBR/QROM
+extraction hypotheses (`hsound`, `decodeChal`, `extractChal`, `obs`, `extractNode`, `childrenOf`,
+`queriesOf`, `hTreeAcc`, `hex`, `hval`) and the proof-system semantic soundness bridge
+(`hRootSound : ... → SafeStepsExternContract (specOf v.claim) v.codeBytes v.claim.abi`).
+In production, `hRootSound` is realized by pinning `expectedShrinkerVkDigest64` /
+`shrinkerVkBytes` via `verifyAccFfiProduction` to a committed Pure-`v7` IxVM / Aggregator
+proof-checking circuit from `tools/formal-aiur.keys`, NEVER a synthetic transport test circuit. -/
 
 /-- Classical output extracted from a measured QROM adversary register `a : X × W`. -/
 structure AccFfiAdversaryOutput where

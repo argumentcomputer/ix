@@ -2,27 +2,39 @@ import IxCCArgument.AccFfi
 import Cryptix.CertiFRI.Prover.Stark
 
 /-!
-# Live End-to-End `AccFfi` Test, Pure-`v7` / `v7-zk` STARK & Linked Static W^X ELF64 Execution Suite
+# Live End-to-End `AccFfi` Transport / Verifier-Engine Test & Static W^X ELF64 Execution Suite
 
-Runs live on x86-64 Linux (Build Xeon `44.223.49.240`):
+Exercises the full `AccFfi` stack live on x86-64 Linux:
 1. Canonical wire codec round-trip, injectivity, truncation/trailing-byte rejection, and
    `Ix.Claim.de` / `UnifiedBinaryCertV1` disjointness checks;
-2. `checkCodeSafe` checks on all 4 real Stage-1 proved `IxMP` kernels (`ixmp_add_n`,
-   `ixmp_sub_n`, `ixmp_addmul1_adx`, `ixmp_addmul2_adx`) plus negative ISA & stack controls;
-3. **Real live 128-bit CDHZ25 Pure-`v7` (`F9 00`) AND `< 500 KiB` Pure-`v7-zk` (`F9 02`)
-   STARK proving & fail-closed verification** (`ep1Lb4Params`: `lb=4, mla=3, lfp=8,
-   numQueries=136, queryPowBits=28`, parallel 64-thread 8-way BLAKE2b-512 PoW grinder):
-   - Transparent `F9 00` `.ixffi` for `ixmp_sub_n` (`logDegree = 8`), verified live;
-   - Hiding `< 500 KiB` `F9 02` `.ixffi` for `ixmp_add_n` (`logDegree = 11`), verified live;
-   - Hiding `< 500 KiB` `F9 02` `.ixffi` for `ixmp_addmul1_adx` (`logDegree = 11`), verified live;
-4. **All 6/6 (+ bonus proof-body tamper = 7/7) live fail-closed tamper rejections**:
-   (1) header-only 141 B envelope, (2) pinned VK mismatch (header & VK bytes),
-   (3) code tamper (raw & re-hashed), (4) spec tamper, (5) policy violation (ISA & ZK),
-   (6) unsafe CFG (`syscall`), (7) 1-byte flip inside the real `F9 02` STARK proof body;
-5. **Live static W^X `ET_EXEC` ELF64 linking & native x86-64 execution**:
-   links a caller `.o` + verified `ixmp_add_n.ixffi` + verified `ixmp_addmul1_adx.ixffi`
-   via `linkVerifiedAccFfi` into a seccomp-confined static W^X ELF64, executes it LIVE,
-   and verifies exact multi-limb carry-propagated + ADX/BMI2 output `203309002307` and `rc = 0`!
+2. `checkCodeSafe` (including real static CT analysis `checkCodeCt`, `pop rsp` stack-pivot
+   rejection, 8-byte `rsp` alignment, `ExternAbi.wf`, canonical multi-byte NOPs, and
+   `0xCC`-only tail padding) on all 4 real Stage-1 Lean-proved `IxMP` kernels (`ixmp_add_n`,
+   `ixmp_sub_n`, `ixmp_addmul1_adx`, `ixmp_addmul2_adx`) plus negative controls;
+3. **Live 128-bit CDHZ25 Pure-`v7` (`F9 00`) & `< 500 KiB` Pure-`v7-zk` (`F9 02`)
+   STARK transport / verifier-engine tests (`--test-vk`)**:
+   - Uses a **non-vacuous 4-column algebraically constrained Pure-`v7` test circuit**
+     (6 algebraic constraints in `zeros`, valid computed `vkDigest64`, `stage1Pinning = true`,
+     passing `validateAccFfiV7Circuit` + `accFfiTrailer64Ok` + `Graph.quotientFits`, canonical
+     layout `8` for `F9 00` and layout `9` with `randomizerWidth = 8` for `F9 02`);
+   - **Scope clarity (`P0-2`)**: this `--test-vk` circuit verifies full `F9 00` / `< 500 KiB`
+     `F9 02` ZK STARK cryptography, `V7Header` / `claim.digest64` LogUp binding, `Key.check`,
+     `checkCodeSafe` + static CT checking, and static W^X ELF64 linking/execution of our
+     independently Lean-proved `IxMP` kernels. It is a **transport/verifier-engine test VK**,
+     NOT an `IxVM` proof-checking circuit — production `IxVM` / Aggregator VK pinning is
+     enforced fail-closed by `verifyAccFfiProduction` (verified live below to reject this
+     synthetic test VK!);
+4. **Comprehensive fail-closed negative control suite**:
+   header-only 141 B envelope, VK mismatch, code tamper, spec tamper, policy violation (ISA/ZK),
+   unsafe CFG (`syscall`, `pop rsp`, `sub rsp, 1`), CT violations (`div`, secret `jz`, secret
+   S-box load), 1-byte proof-body flip, trailing STARK proof bytes, cross-mode `F9 00`↔`F9 02`
+   replay, `F9 00` with `fixedOuterShape = true`, empty-constraint (`zeros := #[]`) VK,
+   zero-digest VK, `verifyAccFfiProduction` rejecting synthetic `--test-vk`, and reserved
+   symbol shadowing (`root` / `cx_init` / `ixcc_rt_allocate`) in `linkVerifiedAccFfi`;
+5. **Live static W^X `ET_EXEC` ELF64 linking & native x86-64 execution of ALL FOUR
+   Lean-proved `IxMP` kernels**:
+   - `F9 02` ZK linked ELF64 executing `ixmp_add_n` + `ixmp_addmul1_adx` + `ixmp_addmul2_adx`;
+   - `F9 00` transparent linked ELF64 executing `ixmp_sub_n`.
 -/
 
 namespace IxCCArgumentTests.AccFfiMain
@@ -44,13 +56,46 @@ open Cryptix.CertiFRI.Prover
 open Cryptix.Ntt.Goldilocks
 open Cryptix.Merkle.Blake2b8Way
 
-/-! ## 1. Canonical 3-Column LogUp Claim-Binding Circuit & Verifying Key (`v7SystemDec`) -/
+/-! ## 1. Non-Vacuous 4-Column Constrained Pure-`v7` Transport/Verifier-Engine Test Circuit (`--test-vk`) -/
 
-/-- Minimal 3-column LogUp claim-binding circuit (`[idx, limbVal, mult]`, 1 lookup `(0, 1)`
-with multiplicity `2`, `maxConstraintDegree = 2`).
-Rows `0..15` send `(i, limb_i)` with multiplicity `-1`, balancing all 16 `u32` LE limbs of
-`claim.digest64` in `accFfiStatementClaims claim.digest64`! -/
-def accFfiKeyCircuit : KeyCircuit :=
+/-- **Transport / Verifier-Engine Test Circuit (`--test-vk`, NOT an IxVM proof-checking VK):**
+4-column algebraically constrained Pure-`v7` LogUp claim-binding circuit
+`[idx, limbVal, mult, active]` with **6 non-vacuous algebraic constraints (`zeros`)**:
+- `active * (active - 1) = 0` (booleanity of `active`),
+- `mult + active = 0` (binds lookup multiplicity `mult = -active`),
+- `(1 - active) * idx = 0` and `(1 - active) * limbVal = 0` (inactive rows strictly zero),
+- `isFirstRow * (active - 1) = 0` and `isFirstRow * idx = 0` (row 0 active at index 0),
+plus LogUp lookup `{ multiplicity := 2, args := #[0, 1] }` balancing all 16 `u32` LE limbs of
+`claim.digest64` in `accFfiStatementClaims claim.digest64`. -/
+def testTransportCircuit : KeyCircuit :=
+  let nodes : Array (Node Goldilocks) := #[
+    .var ⟨.main, false, 0⟩,      -- 0: idx
+    .var ⟨.main, false, 1⟩,      -- 1: limbVal
+    .var ⟨.main, false, 2⟩,      -- 2: mult
+    .var ⟨.main, false, 3⟩,      -- 3: active
+    .const Goldilocks.one,       -- 4: 1
+    .sub 3 4,                    -- 5: active - 1
+    .mul 3 5,                    -- 6: active * (active - 1)       [zero 0]
+    .add 2 3,                    -- 7: mult + active               [zero 1]
+    .sub 4 3,                    -- 8: 1 - active
+    .mul 8 0,                    -- 9: (1 - active) * idx          [zero 2]
+    .mul 8 1,                    -- 10: (1 - active) * limbVal     [zero 3]
+    .isFirstRow,                 -- 11: isFirstRow
+    .mul 11 5,                   -- 12: isFirstRow * (active - 1)  [zero 4]
+    .mul 11 0                    -- 13: isFirstRow * idx           [zero 5]
+  ]
+  let lk : Lookup := { multiplicity := 2, args := #[0, 1] }
+  { mainWidth := 4
+    preprocessedWidth := 0
+    preprocessedHeight := 0
+    maxConstraintDegree := 2
+    lookupGroupSize := 1
+    lookupPrefixLen := 4
+    graph := { nodes, zeros := #[6, 7, 9, 10, 12, 13], lookups := #[lk] } }
+
+/-- Degenerate vacuous empty-constraint echo circuit (`zeros := #[]`), retained SOLELY as a
+negative test vector proving `accFfiV7SystemDec` & `verifyAccFfiArtifact` reject it fail-closed! -/
+def vacuousEchoCircuitNegVector : KeyCircuit :=
   let nodes : Array (Node Goldilocks) := #[
     .var ⟨.main, false, 0⟩,
     .var ⟨.main, false, 1⟩,
@@ -65,9 +110,17 @@ def accFfiKeyCircuit : KeyCircuit :=
     lookupPrefixLen := 3
     graph := { nodes, zeros := #[], lookups := #[lk] } }
 
-/-- Serialize `accFfiKeyCircuit` + `params` into canonical `v7` verifying-key bytes accepted
-directly by `IxCC.Argument.V10.v7SystemDec params`. -/
-def encodeAccFfiShrinkerVk (params : V7Params) : ByteArray :=
+/-- Serialize `circuit` + `params` into canonical Pure-`v7` layout-8 (`zk = false`) or
+Pure-`v7-zk` layout-9 (`zk = true`, `fixedOuterShape = 1`, `randomizerWidth = 8`,
+`minLogDegree = minZkLogDegree`) verifying-key bytes with authentic computed `vkDigest64`
+and `stage1Pinning = true`. -/
+def encodeTestTransportVk (zk : Bool) (params : V7Params) (circuit : KeyCircuit := testTransportCircuit)
+    (forceZeroDigest : Bool := false) : ByteArray :=
+  let circuits := #[circuit]
+  let userMax := #[if circuit.graph.zeros.isEmpty then 0 else 2]
+  let vkDig : Digest64 :=
+    if forceZeroDigest then ⟨0, 0, 0, 0, 0, 0, 0, 0⟩
+    else computeAccFfiV7VkDigest zk circuits userMax
   let kp : KeyParams :=
     { logBlowup := params.logBlowup
       capHeight := params.capHeight
@@ -76,34 +129,52 @@ def encodeAccFfiShrinkerVk (params : V7Params) : ByteArray :=
       numQueries := params.numQueries
       commitPowBits := params.commitPowBits
       queryPowBits := params.queryPowBits
-      stage1Pinning := false }
+      stage1Pinning := true }
+  let zkExtra : List UInt8 :=
+    if zk then
+      let minLogDeg := minZkLogDegree params.numQueries 5 params.maxLogArity
+      Wire.encU16 1 ++ Wire.encU16 8 ++ Wire.encU16 minLogDeg
+    else []
   let bodyList : List UInt8 :=
-    Wire.encU16 7 ++ Wire.encU16 5 ++ Wire.encU16 1 ++
-    List.replicate 64 (0 : UInt8) ++
+    Wire.encU16 (if zk then 9 else 8) ++ Wire.encU16 5 ++ Wire.encU16 1 ++
+    vkDig.toBytes.data.toList ++
     encKeyParams kp ++
-    Wire.encU16 1 ++ encKeyCircuit accFfiKeyCircuit ++
+    zkExtra ++
+    Wire.encU16 1 ++ encKeyCircuit circuit ++
     Wire.encU8 0 ++ Wire.encU16 0xFFFF
   ByteArray.mk bodyList.toArray
 
-/-- Build the `2^k`-row main trace witness balancing all 16 claims of `accFfiStatementClaims`. -/
-def accFfiClaimWitness (k : Nat) (claimDigest64 : ByteArray) : Array (Array UInt64) :=
+/-- Build the `2^k`-row main trace witness satisfying all 6 algebraic constraints of
+`testTransportCircuit` and balancing all 16 claims of `accFfiStatementClaims`. -/
+def testTransportClaimWitness (k : Nat) (claimDigest64 : ByteArray) : Array (Array UInt64) :=
   let n := 1 <<< k
   let limbs := digestBytesToGoldilocksLimbs claimDigest64
   let negOne := glNeg 1
-  let (cIdx, cVal, cMult) :=
+  let (cIdx, cVal, cMult, cAct) :=
     (List.range 16).foldl
-      (fun (acc : Array UInt64 × Array UInt64 × Array UInt64) i =>
-        let (ci, cv, cm) := acc
+      (fun (acc : Array UInt64 × Array UInt64 × Array UInt64 × Array UInt64) i =>
+        let (ci, cv, cm, ca) := acc
         let limbVal := (limbs.getD i Goldilocks.zero).val
         (ci.setIfInBounds i i.toUInt64,
          cv.setIfInBounds i limbVal,
-         cm.setIfInBounds i negOne))
+         cm.setIfInBounds i negOne,
+         ca.setIfInBounds i 1))
       (Array.replicate n (0 : UInt64),
        Array.replicate n (0 : UInt64),
+       Array.replicate n (0 : UInt64),
        Array.replicate n (0 : UInt64))
-  #[cIdx, cVal, cMult]
+  #[cIdx, cVal, cMult, cAct]
 
-/-! ## 2. 64-Thread Parallel 8-Way BLAKE2b-512 PoW Grinder & Pure-`v7`/`v7-zk` Prover -/
+/-! ## 2. Configurable Parallel 8-Way BLAKE2b-512 PoW Grinder & Pure-`v7`/`v7-zk` Prover -/
+
+/-- Resolve PoW worker count from `ACC_FFI_WORKERS` env var (default `16`, bounded `1..64`). -/
+def resolvePowWorkers : IO Nat := do
+  match (← IO.getEnv "ACC_FFI_WORKERS") with
+  | some s =>
+      match s.trimAscii.toString.toNat? with
+      | some n => return max 1 (min n 64)
+      | none => return 16
+  | none => return 16
 
 private def findLane8 (sqW0 : Vec8U64) (mask baseW : UInt64) : Option UInt64 :=
   if (sqW0.l0 &&& mask) == 0 && baseW < P64 then some baseW
@@ -155,7 +226,7 @@ private def evalPowBatch8 (hPre : Digest64) (tLoPre tHiPre : UInt64) (tail : Byt
 /-- Multi-threaded 8-way BLAKE2b-512 PoW grinder over `numWorkers` parallel `IO.asTask`
 threads with shared early-termination `IO.Ref (Option UInt64)`. Validated through
 `v7Challenger.checkWitness` before returning. -/
-def grindPowParallel (st : V7ProverTranscript) (bits : Nat) (numWorkers : Nat := 48) :
+def grindPowParallel (st : V7ProverTranscript) (bits : Nat) (numWorkers : Nat) :
     IO (Option (Goldilocks × V7ProverTranscript)) := do
   if st.exhausted then return none
   if bits == 0 then return some (Goldilocks.zero, st)
@@ -171,10 +242,12 @@ def grindPowParallel (st : V7ProverTranscript) (bits : Nat) (numWorkers : Nat :=
   let squeezeInit := c.squeezeDomain.initState
   let mask : UInt64 := (1 <<< bits.toUInt64) - 1
   let foundRef ← IO.mkRef (none : Option UInt64)
-  let chunkPerWorker : Nat := 4000000 -- 4M batches × 8 = 32M candidates/worker × 48 = 1.5B (~5.7× 2^28)
+  let totalBatches : Nat := 200000000 -- 1.6B candidates total (~6× 2^28)
+  let workers := max 1 numWorkers
+  let chunkPerWorker : Nat := (totalBatches + workers - 1) / workers
   let checkInterval : Nat := 4096
   let mut tasks : Array (Task (Except IO.Error (Option UInt64))) := #[]
-  for tid in [:numWorkers] do
+  for tid in [:workers] do
     let startW : UInt64 := (tid * chunkPerWorker * 8).toUInt64
     let t ← IO.asTask (prio := .dedicated) do
       let mut w := startW
@@ -276,7 +349,8 @@ private structure ParCommitResult where
 
 private def runCommitAndQueryPar (mode : V7Mode) (params : FriParams)
     (shape : ClaimShape) (arities : List Nat) (batches : Array CommittedPolyBatch)
-    (points values : Array GoldilocksExt5) (st : V7ProverTranscript) (rng : Csprng) :
+    (points values : Array GoldilocksExt5) (st : V7ProverTranscript) (rng : Csprng)
+    (numWorkers : Nat) :
     IO (Option ParCommitResult) := do
   let n := Fri.logMaxHeight params.logBlowup shape
   let rounds := arities.length
@@ -311,7 +385,7 @@ private def runCommitAndQueryPar (mode : V7Mode) (params : FriParams)
         let (r, t) := commitExt5Zk #[mat] seed
         (r, t, rng')
     let stObs := v7Challenger.observe curSt (.digest root)
-    let some (w, stPow) ← grindPowParallel stObs params.commitPowBits | return none
+    let some (w, stPow) ← grindPowParallel stObs params.commitPowBits numWorkers | return none
     let (beta, stBeta) := v7Challenger.sampleExt stPow
     let folded := foldMultiArityRound cur curH a beta
     let nextCur :=
@@ -329,17 +403,18 @@ private def runCommitAndQueryPar (mode : V7Mode) (params : FriParams)
   let allFinalCoeffs := ext5InttBitRev cur params.logFinalHeight
   let finalPoly := allFinalCoeffs.extract 0 params.finalPolyLen
   let stAfterFinal := v7Challenger.observeAll curSt (Fri.finalMessageMulti arities finalPoly)
-  let some (queryPowWitness, stAfterQueryPow) ← grindPowParallel stAfterFinal params.queryPowBits
-    | return none
+  let some (queryPowWitness, stAfterQueryPow) ←
+    grindPowParallel stAfterFinal params.queryPowBits numWorkers | return none
   let indices := (v7Challenger.sampleIndices n params.numQueries stAfterQueryPow).toArray
   return some {
     commitRoots := roots, commitPowWitnesses := pows, commitTrees := trees,
     finalPoly, queryPowWitness, indices, rng := curRng
   }
 
-/-- Build a genuine 128-bit CDHZ25 transparent `F9 00` (`v7-128`) STARK envelope for `claim`. -/
-def proveAccFfiV7Envelope (params : V7Params) (sys : System Goldilocks Digest64)
-    (vkDigest64 : Ix.Crypto.Blake2b512.Digest64) (claim : AccFfiClaim) (logDeg : Nat) :
+/-- Build a genuine 128-bit CDHZ25 transparent `F9 00` (`v7-128`) transport-test STARK envelope
+for `claim` under our non-vacuous 4-column constrained test circuit. -/
+def proveTestTransportV7Envelope (params : V7Params) (sys : System Goldilocks Digest64)
+    (vkDigest64 : Ix.Crypto.Blake2b512.Digest64) (claim : AccFfiClaim) (logDeg numWorkers : Nat) :
     IO (Except String ByteArray) := do
   let claimDigBytes := claim.digest64
   let some claimDig := Ix.Crypto.Blake2b512.Digest64.ofBytes? claimDigBytes
@@ -358,7 +433,7 @@ def proveAccFfiV7Envelope (params : V7Params) (sys : System Goldilocks Digest64)
   let claims := accFfiStatementClaims claimDigBytes
   let init : V7ProverTranscript :=
     V7ProverTranscript.initV7Single (accFfiStarkSeed hdr claimDigBytes)
-  let mainCols := accFfiClaimWitness logDeg claimDigBytes
+  let mainCols := testTransportClaimWitness logDeg claimDigBytes
   let stage1Batch := commitTraceBatchTransparent sys.fri.logBlowup #[(logDeg, mainCols)]
   let dummyFri : V7FriProof :=
     { commitPhaseCommits := #[], commitPowWitnesses := #[], inputOpenings := #[],
@@ -413,7 +488,7 @@ def proveAccFfiV7Envelope (params : V7Params) (sys : System Goldilocks Digest64)
   let arities := Fri.scheduleOfShape sys.fri shape
   let stVal := v7Challenger.observeAll st6 (values.toList.map .ext)
   let some res ← runCommitAndQueryPar .transparent sys.fri shape arities batches
-      points values stVal (Csprng.init ByteArray.empty)
+      points values stVal (Csprng.init ByteArray.empty) numWorkers
     | return .error "parallel FRI proving (v7) failed"
   let inputOpenings : Array (BatchOpening Goldilocks (PrunedPaths Digest64)) :=
     Array.ofFn (n := batches.size) fun b =>
@@ -450,12 +525,15 @@ def proveAccFfiV7Envelope (params : V7Params) (sys : System Goldilocks Digest64)
   let proofBody := WireV7.putShardProofWith WireV7.putPrunedPaths64 ByteArray.empty proof
   return .ok (hdrBytes ++ proofBody)
 
-/-- Build a genuine 128-bit CDHZ25 hiding `F9 02` (`v7-128-zk`, `< 500 KiB`) STARK envelope
-for `claim` with degree-doubling witness blinding, telescoping quotient blinding, randomizer
-polynomial `R(X)`, and 64-byte keyed Merkle leaf salts. -/
-def proveAccFfiV7ZkEnvelope (params : V7Params) (sys : System Goldilocks Digest64)
+/-- Build a genuine 128-bit CDHZ25 hiding `F9 02` (`v7-128-zk`, `< 500 KiB`) transport-test
+STARK envelope for `claim` using VK-driven `HidingParams` (`randomizerWidth = 8`), degree-doubling
+witness blinding, telescoping quotient blinding, and 64-byte keyed Merkle leaf salts. -/
+def proveTestTransportV7ZkEnvelope (params : V7Params) (decodedKey : DecodedAccFfiV7Key)
     (vkDigest64 : Ix.Crypto.Blake2b512.Digest64) (claim : AccFfiClaim)
-    (logDeg : Nat) (rngSeed : ByteArray) : IO (Except String ByteArray) := do
+    (logDeg : Nat) (rngSeed : ByteArray) (numWorkers : Nat) : IO (Except String ByteArray) := do
+  let sys := decodedKey.sys
+  let some hp := decodedKey.hidingParams?
+    | return .error "layout-9 ZK key missing HidingParams"
   let claimDigBytes := claim.digest64
   let some claimDig := Ix.Crypto.Blake2b512.Digest64.ofBytes? claimDigBytes
     | return .error "claim digest64 conversion failed"
@@ -470,11 +548,10 @@ def proveAccFfiV7ZkEnvelope (params : V7Params) (sys : System Goldilocks Digest6
   let hdrBytes ← match hdr.encode with
     | .ok bs => pure bs
     | .error e => return .error (headerErrorMsg e)
-  let hp : HidingParams := HidingParams.ofFri sys.fri 5 32
   let claims := accFfiStatementClaims claimDigBytes
   let init : V7ProverTranscript :=
     V7ProverTranscript.initV7ZkSingle (accFfiStarkSeed hdr claimDigBytes)
-  let mainCols := accFfiClaimWitness logDeg claimDigBytes
+  let mainCols := testTransportClaimWitness logDeg claimDigBytes
   let rng0 := Csprng.init rngSeed 1
   let (rng2, stage1Batch) := commitTraceBatchZk sys.fri.logBlowup rng0 #[(logDeg, mainCols)]
   let dummyFri : V7ZkFriProof :=
@@ -540,7 +617,7 @@ def proveAccFfiV7ZkEnvelope (params : V7Params) (sys : System Goldilocks Digest6
   let arities := Fri.scheduleOfShape sys.fri shape
   let stVal := v7Challenger.observeAll st6 (values.toList.map .ext)
   let some res ← runCommitAndQueryPar .zk sys.fri shape arities batches
-      points values stVal rng6
+      points values stVal rng6 numWorkers
     | return .error "parallel FRI proving (v7-zk) failed"
   let inputOpenings :
       Array (BatchOpening Goldilocks (HidingMultiProof Salt64 (PrunedPaths Digest64))) :=
@@ -579,7 +656,7 @@ def proveAccFfiV7ZkEnvelope (params : V7Params) (sys : System Goldilocks Digest6
   let proofBody := WireV7.putShardProofWith WireV7.putHidingPaths64 ByteArray.empty proof
   return .ok (hdrBytes ++ proofBody)
 
-/-! ## 3. Caller Relocatable `.o` Calling Real Verified `ixmp_add_n` & `ixmp_addmul1_adx` -/
+/-! ## 3. Caller Relocatable `.o` Objects Executing ALL 4 Lean-Proved `IxMP` Kernels -/
 
 private def encRows (rows : List (Op × List Arg)) : ByteArray :=
   ByteArray.mk (Encode.encodeRowsList rows).toArray
@@ -590,24 +667,23 @@ private def callPlaceholder : ByteArray :=
 private def mOff (base : GPR) (disp : Int32) : Arg :=
   .mem { base := some base, index := none, scale := .one, displacement := disp.toUInt32 }
 
-/-- Build a minimal self-contained relocatable ELF64 `.o` exporting `cx_init` and
-`cx_acc_ffi_demo`, with two `R_X86_64_PC32` relocations calling `"ixmp_add_n"` and
-`"ixmp_addmul1_adx"`.
+/-- Caller `.o` for the `F9 02` ZK static W^X ELF64 linking & executing THREE Lean-proved
+`IxMP` kernels: `ixmp_add_n`, `ixmp_addmul1_adx`, AND `ixmp_addmul2_adx` (48B stack frame)!
 Computes:
-  1. `a = [0xFFFFFFFFFFFFFFF0, 0xFFFFFFFFFFFFFFFF, 5, 1]`, `b = [23, 0, 3, 2]`
-  2. `ixmp_add_n(dst, a, b, 4)` -> `dst = [7, 0, 9, 3]`, `carry = 0`
-  3. `ixmp_addmul1_adx(dst, b, 4, 100)` -> `dst = [2307, 0, 309, 203]`, `carry = 0`
-  4. Checksum `dst[0] + 10^4*dst[1] + 10^6*dst[2] + 10^9*dst[3] + 10^12*carry = 203309002307`
-  5. Tagged `.nat` result in `rdx = 2 * 203309002307 + 1`, status `rax = 0`. -/
-def buildCallerObject : Except ELF.Error ByteArray :=
-  -- Block 0: cx_init(rdi, rsi, rdx) -> xor eax, eax; ret (padded to 16 B)
+  1. `ixmp_add_n(dst, [0xFFFFFFFFFFFFFFF0, 0xFFFFFFFFFFFFFFFF, 5, 1], [23, 0, 3, 2], 4)`
+     -> `dst = [7, 0, 9, 3]`, `carry = 0`
+  2. `ixmp_addmul1_adx(dst, b, 4, 100)`
+     -> `dst = [2307, 0, 309, 203]`, `carry = 0` (`checksum1 = 203309002307`)
+  3. `ixmp_addmul2_adx(dst2 = [1, 2, 0, 0], a2 = [5, 7], n = 2, m0 = 10, m1 = 3)`
+     -> `dst2 = [51, 87, 21, 0]`, `rax = 0` (`checksum2 = 51 + 100*87 + 10000*21 = 218751`)
+  4. Total checksum = `203309002307 + 218751 = 203309221058`, tagged `.nat` in `rdx`. -/
+def buildCallerObjectZk : Except ELF.Error ByteArray :=
   let initCode := encRows [
     ({ mn := .xor, w := .w32, form := .MR }, [.reg .rax, .reg .rax]),
     (Op.retZO, [])
   ]
-  let initPadded := initCode ++ ByteArray.mk (Array.replicate (16 - initCode.size) 0x90)
-  let demoOff := initPadded.size -- 16
-  -- Part 1: save rbx (aligns rsp to 0 mod 16!), load inputs a[0..3] & b[0..3], setup args for ixmp_add_n
+  let initPadded := initCode ++ ByteArray.mk (Array.replicate (16 - initCode.size) 0xCC)
+  let demoOff := initPadded.size
   let part1 := encRows [
     ({ mn := .push, w := .w64, form := .O }, [.reg .rbx]),
     ({ mn := .mov, w := .w64, form := .MR }, [.reg .rbx, .reg .rdi]),
@@ -636,18 +712,42 @@ def buildCallerObject : Except ELF.Error ByteArray :=
     ({ mn := .mov, w := .w32, form := .OI }, [.reg .rcx, .imm 4])
   ]
   let callAddDispOff := demoOff + part1.size + 1
-  -- Part 2: setup args for ixmp_addmul1_adx(dst=rbx+0x140, a=rbx+0x120, n=4, m=100)
   let part2 := encRows [
+    -- args for ixmp_addmul1_adx(dst=rbx+0x140, a=rbx+0x120, n=4, m=100)
     ({ mn := .lea, w := .w64, form := .RM }, [.reg .rdi, mOff .rbx 0x140]),
     ({ mn := .lea, w := .w64, form := .RM }, [.reg .rsi, mOff .rbx 0x120]),
     ({ mn := .mov, w := .w32, form := .OI }, [.reg .rdx, .imm 4]),
     ({ mn := .mov, w := .w32, form := .OI }, [.reg .rcx, .imm 100])
   ]
   let callAm1DispOff := demoOff + part1.size + 5 + part2.size + 1
-  -- Part 3: compute checksum across all 4 limbs + carry_out, tag as (2*n+1) in rdx, rax=0, pop rbx, ret
   let part3 := encRows [
+    -- Save am1 carry in [rbx + 0x160]
+    ({ mn := .mov, w := .w64, form := .MR }, [mOff .rbx 0x160, .reg .rax]),
+    -- Prepare dst2[0..3] = [1, 2, 0, 0] at [rbx + 0x180 .. 0x198]
+    ({ mn := .mov, w := .w32, form := .OI }, [.reg .rax, .imm 1]),
+    ({ mn := .mov, w := .w64, form := .MR }, [mOff .rbx 0x180, .reg .rax]),
+    ({ mn := .mov, w := .w32, form := .OI }, [.reg .rax, .imm 2]),
+    ({ mn := .mov, w := .w64, form := .MR }, [mOff .rbx 0x188, .reg .rax]),
+    ({ mn := .xor, w := .w32, form := .MR }, [.reg .rax, .reg .rax]),
+    ({ mn := .mov, w := .w64, form := .MR }, [mOff .rbx 0x190, .reg .rax]),
+    ({ mn := .mov, w := .w64, form := .MR }, [mOff .rbx 0x198, .reg .rax]),
+    -- Prepare a2[0..1] = [5, 7] at [rbx + 0x1A0 .. 0x1A8]
+    ({ mn := .mov, w := .w32, form := .OI }, [.reg .rax, .imm 5]),
+    ({ mn := .mov, w := .w64, form := .MR }, [mOff .rbx 0x1A0, .reg .rax]),
+    ({ mn := .mov, w := .w32, form := .OI }, [.reg .rax, .imm 7]),
+    ({ mn := .mov, w := .w64, form := .MR }, [mOff .rbx 0x1A8, .reg .rax]),
+    -- args for ixmp_addmul2_adx(dst2=rbx+0x180, a2=rbx+0x1A0, n=2, m0=10, m1=3)
+    ({ mn := .lea, w := .w64, form := .RM }, [.reg .rdi, mOff .rbx 0x180]),
+    ({ mn := .lea, w := .w64, form := .RM }, [.reg .rsi, mOff .rbx 0x1A0]),
+    ({ mn := .mov, w := .w32, form := .OI }, [.reg .rdx, .imm 2]),
+    ({ mn := .mov, w := .w32, form := .OI }, [.reg .rcx, .imm 10]),
+    ({ mn := .mov, w := .w32, form := .OI }, [.reg .r8,  .imm 3])
+  ]
+  let callAm2DispOff := demoOff + part1.size + 5 + part2.size + 5 + part3.size + 1
+  let part4 := encRows [
+    -- Checksum 1 from dst[0..3] + saved am1 carry
     ({ mn := .mov, w := .w64, form := .RM }, [.reg .rdx, mOff .rbx 0x140]),
-    ({ mn := .mov, w := .w64, form := .RM }, [.reg .r9, mOff .rbx 0x148]),
+    ({ mn := .mov, w := .w64, form := .RM }, [.reg .r9,  mOff .rbx 0x148]),
     ({ mn := .mov, w := .w32, form := .OI }, [.reg .rcx, .imm 10000]),
     ({ mn := .imul, w := .w64, form := .RM }, [.reg .r9, .reg .rcx]),
     ({ mn := .add, w := .w64, form := .RM }, [.reg .rdx, .reg .r9]),
@@ -659,31 +759,125 @@ def buildCallerObject : Except ELF.Error ByteArray :=
     ({ mn := .mov, w := .w32, form := .OI }, [.reg .rcx, .imm 1000000000]),
     ({ mn := .imul, w := .w64, form := .RM }, [.reg .r11, .reg .rcx]),
     ({ mn := .add, w := .w64, form := .RM }, [.reg .rdx, .reg .r11]),
+    ({ mn := .mov, w := .w64, form := .RM }, [.reg .r9,  mOff .rbx 0x160]),
     ({ mn := .mov, w := .w64, form := .OI }, [.reg .rcx, .imm 1000000000000]),
+    ({ mn := .imul, w := .w64, form := .RM }, [.reg .r9, .reg .rcx]),
+    ({ mn := .add, w := .w64, form := .RM }, [.reg .rdx, .reg .r9]),
+    -- Add checksum 2 from dst2[0..3] + rax (= dst2[3]): dst2[0] + 100*dst2[1] + 10000*dst2[2] + 1000000*rax
+    ({ mn := .add, w := .w64, form := .RM }, [.reg .rdx, mOff .rbx 0x180]),
+    ({ mn := .mov, w := .w64, form := .RM }, [.reg .r9,  mOff .rbx 0x188]),
+    ({ mn := .mov, w := .w32, form := .OI }, [.reg .rcx, .imm 100]),
+    ({ mn := .imul, w := .w64, form := .RM }, [.reg .r9, .reg .rcx]),
+    ({ mn := .add, w := .w64, form := .RM }, [.reg .rdx, .reg .r9]),
+    ({ mn := .mov, w := .w64, form := .RM }, [.reg .r10, mOff .rbx 0x190]),
+    ({ mn := .mov, w := .w32, form := .OI }, [.reg .rcx, .imm 10000]),
+    ({ mn := .imul, w := .w64, form := .RM }, [.reg .r10, .reg .rcx]),
+    ({ mn := .add, w := .w64, form := .RM }, [.reg .rdx, .reg .r10]),
+    ({ mn := .mov, w := .w32, form := .OI }, [.reg .rcx, .imm 1000000]),
     ({ mn := .imul, w := .w64, form := .RM }, [.reg .rax, .reg .rcx]),
     ({ mn := .add, w := .w64, form := .RM }, [.reg .rdx, .reg .rax]),
-    -- tag rdx := 2 * rdx + 1
+    -- tag rdx := 2 * rdx + 1, status rax := 0, pop rbx, ret
     ({ mn := .add, w := .w64, form := .RM }, [.reg .rdx, .reg .rdx]),
     ({ mn := .add, w := .w64, form := .MI8 }, [.reg .rdx, .imm 1]),
-    -- status rax := 0, restore rbx, return
     ({ mn := .xor, w := .w32, form := .MR }, [.reg .rax, .reg .rax]),
     ({ mn := .pop, w := .w64, form := .O }, [.reg .rbx]),
     (Op.retZO, [])
   ]
-  let text := initPadded ++ part1 ++ callPlaceholder ++ part2 ++ callPlaceholder ++ part3
-  let provHash := IxCC.Crypto.B2M16.AddressV1.b2m16Pure "acc-ffi.demo.caller".toUTF8
+  let text := initPadded ++ part1 ++ callPlaceholder ++ part2 ++ callPlaceholder ++
+    part3 ++ callPlaceholder ++ part4
+  let provHash := IxCC.Crypto.B2M16.AddressV1.b2m16Pure "acc-ffi.demo.caller.zk".toUTF8
   ELF.write {
     encoded := {
       text
       blockOffsets := #[0, demoOff]
       relocations := #[
         { offset := callAddDispOff, symbol := "ixmp_add_n", addend := -4 },
-        { offset := callAm1DispOff, symbol := "ixmp_addmul1_adx", addend := -4 }
+        { offset := callAm1DispOff, symbol := "ixmp_addmul1_adx", addend := -4 },
+        { offset := callAm2DispOff, symbol := "ixmp_addmul2_adx", addend := -4 }
       ]
     }
     entryBlock := 0
     exportName := "cx_init"
     exports := [("cx_acc_ffi_demo", 1)]
+    provenance := .ixir2 { hash := provHash.hash, hash_size := IxCC.Crypto.B2M16.AddressV1.b2m16Pure_size _ }
+  }
+
+/-- Caller `.o` for the `F9 00` transparent static W^X ELF64 linking & executing
+Lean-proved `ixmp_sub_n`:
+  `[7, 0, 9, 3] - [23, 0, 3, 2] = [0xFFFFFFFFFFFFFFF0, 0xFFFFFFFFFFFFFFFF, 5, 1]`, `borrow = 0`
+  Checksum `(dst[0] + 16) + (dst[1] + 1) + 100*dst[2] + 1000*dst[3] + 10000*borrow = 1500`. -/
+def buildCallerObjectSub : Except ELF.Error ByteArray :=
+  let initCode := encRows [
+    ({ mn := .xor, w := .w32, form := .MR }, [.reg .rax, .reg .rax]),
+    (Op.retZO, [])
+  ]
+  let initPadded := initCode ++ ByteArray.mk (Array.replicate (16 - initCode.size) 0xCC)
+  let demoOff := initPadded.size
+  let part1 := encRows [
+    ({ mn := .push, w := .w64, form := .O }, [.reg .rbx]),
+    ({ mn := .mov, w := .w64, form := .MR }, [.reg .rbx, .reg .rdi]),
+    -- a = [7, 0, 9, 3] at [rbx + 0x100 .. 0x118]
+    ({ mn := .mov, w := .w32, form := .OI }, [.reg .rax, .imm 7]),
+    ({ mn := .mov, w := .w64, form := .MR }, [mOff .rbx 0x100, .reg .rax]),
+    ({ mn := .xor, w := .w32, form := .MR }, [.reg .rax, .reg .rax]),
+    ({ mn := .mov, w := .w64, form := .MR }, [mOff .rbx 0x108, .reg .rax]),
+    ({ mn := .mov, w := .w32, form := .OI }, [.reg .rax, .imm 9]),
+    ({ mn := .mov, w := .w64, form := .MR }, [mOff .rbx 0x110, .reg .rax]),
+    ({ mn := .mov, w := .w32, form := .OI }, [.reg .rax, .imm 3]),
+    ({ mn := .mov, w := .w64, form := .MR }, [mOff .rbx 0x118, .reg .rax]),
+    -- b = [23, 0, 3, 2] at [rbx + 0x120 .. 0x138]
+    ({ mn := .mov, w := .w32, form := .OI }, [.reg .rax, .imm 23]),
+    ({ mn := .mov, w := .w64, form := .MR }, [mOff .rbx 0x120, .reg .rax]),
+    ({ mn := .xor, w := .w32, form := .MR }, [.reg .rax, .reg .rax]),
+    ({ mn := .mov, w := .w64, form := .MR }, [mOff .rbx 0x128, .reg .rax]),
+    ({ mn := .mov, w := .w32, form := .OI }, [.reg .rax, .imm 3]),
+    ({ mn := .mov, w := .w64, form := .MR }, [mOff .rbx 0x130, .reg .rax]),
+    ({ mn := .mov, w := .w32, form := .OI }, [.reg .rax, .imm 2]),
+    ({ mn := .mov, w := .w64, form := .MR }, [mOff .rbx 0x138, .reg .rax]),
+    -- args for ixmp_sub_n(dst=rbx+0x140, a=rbx+0x100, b=rbx+0x120, n=4)
+    ({ mn := .lea, w := .w64, form := .RM }, [.reg .rdi, mOff .rbx 0x140]),
+    ({ mn := .lea, w := .w64, form := .RM }, [.reg .rsi, mOff .rbx 0x100]),
+    ({ mn := .lea, w := .w64, form := .RM }, [.reg .rdx, mOff .rbx 0x120]),
+    ({ mn := .mov, w := .w32, form := .OI }, [.reg .rcx, .imm 4])
+  ]
+  let callSubDispOff := demoOff + part1.size + 1
+  let part2 := encRows [
+    ({ mn := .mov, w := .w64, form := .RM }, [.reg .rdx, mOff .rbx 0x140]),
+    ({ mn := .add, w := .w64, form := .MI8 }, [.reg .rdx, .imm 16]),
+    ({ mn := .mov, w := .w64, form := .RM }, [.reg .r9,  mOff .rbx 0x148]),
+    ({ mn := .add, w := .w64, form := .MI8 }, [.reg .r9,  .imm 1]),
+    ({ mn := .add, w := .w64, form := .RM }, [.reg .rdx, .reg .r9]),
+    ({ mn := .mov, w := .w64, form := .RM }, [.reg .r10, mOff .rbx 0x150]),
+    ({ mn := .mov, w := .w32, form := .OI }, [.reg .rcx, .imm 100]),
+    ({ mn := .imul, w := .w64, form := .RM }, [.reg .r10, .reg .rcx]),
+    ({ mn := .add, w := .w64, form := .RM }, [.reg .rdx, .reg .r10]),
+    ({ mn := .mov, w := .w64, form := .RM }, [.reg .r11, mOff .rbx 0x158]),
+    ({ mn := .mov, w := .w32, form := .OI }, [.reg .rcx, .imm 1000]),
+    ({ mn := .imul, w := .w64, form := .RM }, [.reg .r11, .reg .rcx]),
+    ({ mn := .add, w := .w64, form := .RM }, [.reg .rdx, .reg .r11]),
+    ({ mn := .mov, w := .w32, form := .OI }, [.reg .rcx, .imm 10000]),
+    ({ mn := .imul, w := .w64, form := .RM }, [.reg .rax, .reg .rcx]),
+    ({ mn := .add, w := .w64, form := .RM }, [.reg .rdx, .reg .rax]),
+    -- tag rdx := 2 * rdx + 1, status rax := 0, pop rbx, ret
+    ({ mn := .add, w := .w64, form := .RM }, [.reg .rdx, .reg .rdx]),
+    ({ mn := .add, w := .w64, form := .MI8 }, [.reg .rdx, .imm 1]),
+    ({ mn := .xor, w := .w32, form := .MR }, [.reg .rax, .reg .rax]),
+    ({ mn := .pop, w := .w64, form := .O }, [.reg .rbx]),
+    (Op.retZO, [])
+  ]
+  let text := initPadded ++ part1 ++ callPlaceholder ++ part2
+  let provHash := IxCC.Crypto.B2M16.AddressV1.b2m16Pure "acc-ffi.demo.caller.sub".toUTF8
+  ELF.write {
+    encoded := {
+      text
+      blockOffsets := #[0, demoOff]
+      relocations := #[
+        { offset := callSubDispOff, symbol := "ixmp_sub_n", addend := -4 }
+      ]
+    }
+    entryBlock := 0
+    exportName := "cx_init"
+    exports := [("cx_acc_ffi_sub_demo", 1)]
     provenance := .ixir2 { hash := provHash.hash, hash_size := IxCC.Crypto.B2M16.AddressV1.b2m16Pure_size _ }
   }
 
@@ -709,8 +903,11 @@ private def fmtAccRes (r : Except AccFfiError VerifiedAccFfi) : String :=
   | .error e => reprStr e
   | .ok _ => "ok"
 
-def runAll : IO Unit := do
-  IO.println "=== Argument-Carrying FFI (`AccFfi`) Live Xeon End-to-End Suite ==="
+def runAll (args : List String := []) : IO Unit := do
+  let testVkMode := args.contains "--test-vk" || args.isEmpty
+  let numWorkers ← resolvePowWorkers
+  IO.println "=== Argument-Carrying FFI (`AccFfi`) Live End-to-End Test Suite ==="
+  IO.println s!"  [MODE] --test-vk={testVkMode} (transport/verifier-engine test VK; production IxVM/Aggr pins enforced by verifyAccFfiProduction), workers={numWorkers}"
 
   -- 1. Codec round-trip & disjointness on all 4 real IxMP claims
   IO.println "\n[1/5] Canonical Codec & Disjointness Checks:"
@@ -731,41 +928,64 @@ def runAll : IO Unit := do
     assertTrue s!"claim rejects truncation ({name})"
       (!(decodeAccFfiClaim (enc.extract 0 (enc.size - 1))).isOk)
 
-  -- 2. checkCodeSafe on real Stage-1 IxMP kernels + negative controls
-  IO.println "\n[2/5] Machine-Code Safety Validator (`checkCodeSafe`) on Stage-1 IxMP Kernels:"
-  assertTrue s!"ixmp_add_n ({ixmp_add_n_bytes.size} B, ret@{addN_offRet}, Base ISA, 0B stack)"
+  -- 2. checkCodeSafe & static CT checks on all 4 Stage-1 IxMP kernels + negative controls
+  IO.println "\n[2/5] Machine-Code Safety & Static CT Validator (`checkCodeSafe` + `checkCodeCt`):"
+  assertTrue s!"ixmp_add_n ({ixmp_add_n_bytes.size} B, ret@{addN_offRet}, Base ISA, 0B stack, CT=true)"
     (checkCodeSafe ixmpAddNAbi addN_offRet ixmp_add_n_bytes)
-  assertTrue s!"ixmp_sub_n ({ixmp_sub_n_bytes.size} B, ret@{subN_offRet}, Base ISA, 0B stack)"
+  assertTrue s!"ixmp_sub_n ({ixmp_sub_n_bytes.size} B, ret@{subN_offRet}, Base ISA, 0B stack, CT=true)"
     (checkCodeSafe ixmpSubNAbi subN_offRet ixmp_sub_n_bytes)
-  assertTrue s!"ixmp_addmul1_adx ({ixmp_addmul1_adx_bytes.size} B, ret@{am1_offRet}, ADX/BMI2, 0B stack)"
+  assertTrue s!"ixmp_addmul1_adx ({ixmp_addmul1_adx_bytes.size} B, ret@{am1_offRet}, ADX/BMI2, 0B stack, CT=true)"
     (checkCodeSafe ixmpAddMul1Abi am1_offRet ixmp_addmul1_adx_bytes)
-  assertTrue s!"ixmp_addmul2_adx ({ixmp_addmul2_adx_bytes.size} B, ret@{am2_offRet}, ADX/BMI2, 48B stack)"
+  assertTrue s!"ixmp_addmul2_adx ({ixmp_addmul2_adx_bytes.size} B, ret@{am2_offRet}, ADX/BMI2, 48B stack, CT=true)"
     (checkCodeSafe ixmpAddMul2Abi am2_offRet ixmp_addmul2_adx_bytes)
   assertTrue "negative: ixmp_addmul1_adx rejected under Base ISA"
     (!checkCodeSafe { ixmpAddMul1Abi with isaFeatureMask := isaMaskBase } am1_offRet ixmp_addmul1_adx_bytes)
   assertTrue "negative: ixmp_addmul2_adx rejected under 40B stack budget"
     (!checkCodeSafe { ixmpAddMul2Abi with maxStackBytes := 40 } am2_offRet ixmp_addmul2_adx_bytes)
+  let stk8Abi : ExternAbi := { regArity := 1, argRegMask := 1, maxStackBytes := 8, isaFeatureMask := isaMaskBase }
+  let ctAbi : ExternAbi := { regArity := 2, argRegMask := 3, maxStackBytes := 0, isaFeatureMask := isaMaskBase, ctRequired := true }
+  assertTrue "negative (P0-1): `push rdi; pop rsp; ret` stack pivot rejected"
+    (!checkCodeSafe stk8Abi 2 (ByteArray.mk #[0x57, 0x5C, 0xC3]))
+  assertTrue "negative (P0-1): `sub rsp, 8; pop rsp; ret` stack pivot rejected"
+    (!checkCodeSafe stk8Abi 5 (ByteArray.mk #[0x48, 0x83, 0xEC, 0x08, 0x5C, 0xC3]))
+  assertTrue "negative (P1-4): unaligned `sub rsp, 1; add rsp, 1; ret` rejected"
+    (!checkCodeSafe stk8Abi 8 (ByteArray.mk #[0x48, 0x83, 0xEC, 0x01, 0x48, 0x83, 0xC4, 0x01, 0xC3]))
+  assertTrue "negative (P1-3): CT `div rdi; ret` rejected"
+    (!checkCodeSafe ctAbi 3 (ByteArray.mk #[0x48, 0xF7, 0xF7, 0xC3]))
+  assertTrue "negative (P1-3): CT secret-dependent `jz` rejected"
+    (!checkCodeSafe ctAbi 8 (ByteArray.mk #[0x48, 0x8B, 0x07, 0x48, 0x85, 0xC0, 0x74, 0x00, 0xC3]))
+  assertTrue "negative (P1-3): CT secret S-box load rejected"
+    (!checkCodeSafe ctAbi 7 (ByteArray.mk #[0x48, 0x8B, 0x07, 0x48, 0x8B, 0x04, 0x06, 0xC3]))
+  assertTrue "positive (P2-1): canonical multi-byte NOPs (`66 90`, `0F 1F 00`) accepted"
+    (checkCodeSafe { stk8Abi with maxStackBytes := 0 } 2 (ByteArray.mk #[0x66, 0x90, 0xC3]) &&
+     checkCodeSafe { stk8Abi with maxStackBytes := 0 } 3 (ByteArray.mk #[0x0F, 0x1F, 0x00, 0xC3]))
+  assertTrue "negative (P2-2): trailing `0x90` NOP padding rejected (`0xCC` accepted)"
+    (!checkCodeSafe { stk8Abi with maxStackBytes := 0 } 0 (ByteArray.mk #[0xC3, 0x90]) &&
+     checkCodeSafe { stk8Abi with maxStackBytes := 0 } 0 (ByteArray.mk #[0xC3, 0xCC]))
 
-  -- 3. Live 128-bit CDHZ25 Pure-v7 (F9 00) & < 500 KiB Pure-v7-zk (F9 02) STARK Proving + Verification
-  IO.println "\n[3/5] Live 128-bit CDHZ25 Pure-v7 (`F9 00`) & Pure-v7-zk (`F9 02`) STARK Proving & Verification:"
+  -- 3. Live 128-bit CDHZ25 Pure-v7 (F9 00) & < 500 KiB Pure-v7-zk (F9 02) STARK Transport/Engine Tests
+  IO.println "\n[3/5] Live 128-bit CDHZ25 Pure-v7 (`F9 00`) & Pure-v7-zk (`F9 02`) Transport/Verifier-Engine Tests (`--test-vk`):"
   let params := ep1Lb4Params
   assertTrue "ep1Lb4Params satisfies meetsCdhz25Floor (128-bit PQ)" (meetsCdhz25Floor params)
-  let vkBytes := encodeAccFfiShrinkerVk params
-  let some sys := Decoder.run (v7SystemDec params) vkBytes
-    | throw <| IO.userError "FAIL: v7SystemDec rejected accFfiShrinkerVk"
-  let vkDigV7 := (v7VkDomain false).hashBytes vkBytes
-  let vkDigZk := (v7VkDomain true).hashBytes vkBytes
+  let vkBytesV7 := encodeTestTransportVk false params
+  let vkBytesZk := encodeTestTransportVk true params
+  let some decKeyV7 := Decoder.run (accFfiV7SystemDec false params) vkBytesV7
+    | throw <| IO.userError "FAIL: accFfiV7SystemDec rejected layout-8 testTransportVk"
+  let some decKeyZk := Decoder.run (accFfiV7SystemDec true params) vkBytesZk
+    | throw <| IO.userError "FAIL: accFfiV7SystemDec rejected layout-9 testTransportVk"
+  let vkDigV7 := (v7VkDomain false).hashBytes vkBytesV7
+  let vkDigZk := (v7VkDomain true).hashBytes vkBytesZk
   let some vkDigV7Ix := Ix.Crypto.Blake2b512.Digest64.ofBytes? vkDigV7.toBytes
     | throw <| IO.userError "FAIL: vkDigV7 conversion"
   let some vkDigZkIx := Ix.Crypto.Blake2b512.Digest64.ofBytes? vkDigZk.toBytes
     | throw <| IO.userError "FAIL: vkDigZk conversion"
-  IO.println s!"  shrinker VK size = {vkBytes.size} B, minZkLogDegree = {minZkLogDegree params.numQueries 5 params.maxLogArity}"
+  IO.println s!"  layout-8 test VK = {vkBytesV7.size} B, layout-9 ZK test VK = {vkBytesZk.size} B (zeros={testTransportCircuit.graph.zeros.size}, randW=8, minZkLogDeg={minZkLogDegree params.numQueries 5 params.maxLogArity})"
 
-  -- 3a. Transparent F9 00 (v7-128) proof for ixmp_sub_n (logDegree = 8)
+  -- 3a. Transparent F9 00 (v7-128) transport/binding proof for ixmp_sub_n (logDegree = 8)
   let t0 ← IO.monoMsNow
-  let envSubV7 ← match (← proveAccFfiV7Envelope params sys vkDigV7Ix mkIxmpSubNClaim 8) with
+  let envSubV7 ← match (← proveTestTransportV7Envelope params decKeyV7.sys vkDigV7Ix mkIxmpSubNClaim 8 numWorkers) with
     | .ok bs => pure bs
-    | .error e => throw <| IO.userError s!"FAIL: proveAccFfiV7Envelope (ixmp_sub_n): {e}"
+    | .error e => throw <| IO.userError s!"FAIL: proveTestTransportV7Envelope (ixmp_sub_n): {e}"
   let t1 ← IO.monoMsNow
   let artSubV7 : AccFfiArtifact :=
     { claim := mkIxmpSubNClaim, codeBytes := ixmp_sub_n_bytes, starkEnvelope := envSubV7 }
@@ -773,126 +993,232 @@ def runAll : IO Unit := do
   let polTrans : AccFfiPolicy :=
     { allowedIsaMask := isaMaskBase, maxStackBytes := 0, requireCt := true, requireZk := false }
   let tv0 ← IO.monoMsNow
-  let verSub := verifyAccFfiArtifact vkDigV7.toBytes vkBytes polTrans artSubV7Bytes
+  let verSub := verifyAccFfiArtifact vkDigV7.toBytes vkBytesV7 polTrans artSubV7Bytes
   let tv1 ← IO.monoMsNow
-  assertTrue s!"LIVE F9 00 (v7-128) ixmp_sub_n verified (env={envSubV7.size} B, prove={t1 - t0}ms, verify={tv1 - tv0}ms)"
+  assertTrue s!"LIVE F9 00 (v7-128, --test-vk) ixmp_sub_n verified (env={envSubV7.size} B, prove={t1 - t0}ms, verify={tv1 - tv0}ms)"
     verSub.isOk
   assertTrue "F9 00 artifact disjoint from Ix.Claim.de & UnifiedBinaryCertV1"
     (!(Ix.Claim.de artSubV7Bytes).isOk && !(IxCC.Recheck.BinaryCert.decodeUnifiedV1 artSubV7Bytes).isOk)
 
-  -- 3b. Hiding F9 02 (v7-128-zk, < 500 KiB) proof for ixmp_add_n (logDegree = 11)
+  -- 3b. Hiding F9 02 (v7-128-zk, < 500 KiB) transport/binding proof for ixmp_add_n (logDegree = 11)
   let t2 ← IO.monoMsNow
-  let envAddZk ← match (← proveAccFfiV7ZkEnvelope params sys vkDigZkIx mkIxmpAddNClaim 11
-      "acc-ffi-seed-add-n-v7-zk-00000001".toUTF8) with
+  let envAddZk ← match (← proveTestTransportV7ZkEnvelope params decKeyZk vkDigZkIx mkIxmpAddNClaim 11
+      "acc-ffi-seed-add-n-v7-zk-00000001".toUTF8 numWorkers) with
     | .ok bs => pure bs
-    | .error e => throw <| IO.userError s!"FAIL: proveAccFfiV7ZkEnvelope (ixmp_add_n): {e}"
+    | .error e => throw <| IO.userError s!"FAIL: proveTestTransportV7ZkEnvelope (ixmp_add_n): {e}"
   let t3 ← IO.monoMsNow
   let artAddZk : AccFfiArtifact :=
     { claim := mkIxmpAddNClaim, codeBytes := ixmp_add_n_bytes, starkEnvelope := envAddZk }
   let artAddZkBytes := encodeAccFfiArtifact artAddZk
-  let polZk : AccFfiPolicy :=
-    { allowedIsaMask := isaMaskAdxBmi2, maxStackBytes := 0, requireCt := true, requireZk := true }
+  let polZk48 : AccFfiPolicy :=
+    { allowedIsaMask := isaMaskAdxBmi2, maxStackBytes := 48, requireCt := true, requireZk := true }
   let tv2 ← IO.monoMsNow
-  let verAdd := verifyAccFfiArtifact vkDigZk.toBytes vkBytes polZk artAddZkBytes
+  let verAdd := verifyAccFfiArtifact vkDigZk.toBytes vkBytesZk polZk48 artAddZkBytes
   let tv3 ← IO.monoMsNow
-  assertTrue s!"LIVE F9 02 (v7-128-zk) ixmp_add_n verified (env={envAddZk.size} B < 500 KiB, prove={t3 - t2}ms, verify={tv3 - tv2}ms)"
+  assertTrue s!"LIVE F9 02 (v7-128-zk, --test-vk) ixmp_add_n verified (env={envAddZk.size} B < 500 KiB, prove={t3 - t2}ms, verify={tv3 - tv2}ms)"
     (verAdd.isOk && envAddZk.size < 500 * 1024)
 
-  -- 3c. Hiding F9 02 (v7-128-zk, < 500 KiB) proof for ixmp_addmul1_adx (logDegree = 11)
+  -- 3c. Hiding F9 02 (v7-128-zk, < 500 KiB) transport/binding proof for ixmp_addmul1_adx (logDegree = 11)
   let t4 ← IO.monoMsNow
-  let envAm1Zk ← match (← proveAccFfiV7ZkEnvelope params sys vkDigZkIx mkIxmpAddMul1Claim 11
-      "acc-ffi-seed-addmul1-v7-zk-00002".toUTF8) with
+  let envAm1Zk ← match (← proveTestTransportV7ZkEnvelope params decKeyZk vkDigZkIx mkIxmpAddMul1Claim 11
+      "acc-ffi-seed-addmul1-v7-zk-00002".toUTF8 numWorkers) with
     | .ok bs => pure bs
-    | .error e => throw <| IO.userError s!"FAIL: proveAccFfiV7ZkEnvelope (ixmp_addmul1_adx): {e}"
+    | .error e => throw <| IO.userError s!"FAIL: proveTestTransportV7ZkEnvelope (ixmp_addmul1_adx): {e}"
   let t5 ← IO.monoMsNow
   let artAm1Zk : AccFfiArtifact :=
     { claim := mkIxmpAddMul1Claim, codeBytes := ixmp_addmul1_adx_bytes, starkEnvelope := envAm1Zk }
   let artAm1ZkBytes := encodeAccFfiArtifact artAm1Zk
   let tv4 ← IO.monoMsNow
-  let verAm1 := verifyAccFfiArtifact vkDigZk.toBytes vkBytes polZk artAm1ZkBytes
+  let verAm1 := verifyAccFfiArtifact vkDigZk.toBytes vkBytesZk polZk48 artAm1ZkBytes
   let tv5 ← IO.monoMsNow
-  assertTrue s!"LIVE F9 02 (v7-128-zk) ixmp_addmul1_adx verified (env={envAm1Zk.size} B < 500 KiB, prove={t5 - t4}ms, verify={tv5 - tv4}ms)"
+  assertTrue s!"LIVE F9 02 (v7-128-zk, --test-vk) ixmp_addmul1_adx verified (env={envAm1Zk.size} B < 500 KiB, prove={t5 - t4}ms, verify={tv5 - tv4}ms)"
     (verAm1.isOk && envAm1Zk.size < 500 * 1024)
 
-  -- 4. All 6/6 (+ bonus proof-body tamper = 7/7) Live Tamper Rejection Suite
-  IO.println "\n[4/5] Fail-Closed Tamper Rejection Suite (6/6 required + STARK proof-body flip):"
-  -- Tamper 1: header-only (141 B)
+  -- 3d. Hiding F9 02 (v7-128-zk, < 500 KiB) transport/binding proof for ixmp_addmul2_adx (logDegree = 11, 48B stack)
+  let t6 ← IO.monoMsNow
+  let envAm2Zk ← match (← proveTestTransportV7ZkEnvelope params decKeyZk vkDigZkIx mkIxmpAddMul2Claim 11
+      "acc-ffi-seed-addmul2-v7-zk-00003".toUTF8 numWorkers) with
+    | .ok bs => pure bs
+    | .error e => throw <| IO.userError s!"FAIL: proveTestTransportV7ZkEnvelope (ixmp_addmul2_adx): {e}"
+  let t7 ← IO.monoMsNow
+  let artAm2Zk : AccFfiArtifact :=
+    { claim := mkIxmpAddMul2Claim, codeBytes := ixmp_addmul2_adx_bytes, starkEnvelope := envAm2Zk }
+  let artAm2ZkBytes := encodeAccFfiArtifact artAm2Zk
+  let tv6 ← IO.monoMsNow
+  let verAm2 := verifyAccFfiArtifact vkDigZk.toBytes vkBytesZk polZk48 artAm2ZkBytes
+  let tv7 ← IO.monoMsNow
+  assertTrue s!"LIVE F9 02 (v7-128-zk, --test-vk) ixmp_addmul2_adx verified (env={envAm2Zk.size} B < 500 KiB, prove={t7 - t6}ms, verify={tv7 - tv6}ms)"
+    (verAm2.isOk && envAm2Zk.size < 500 * 1024)
+
+  -- 4. Comprehensive Fail-Closed Tamper & Security Rejection Suite
+  IO.println "\n[4/5] Fail-Closed Tamper, VK-Pinning, CFG, CT & Protocol Rejection Suite:"
+  -- [1] Header-only (141 B)
   let tHdrOnly := encodeAccFfiArtifact { artAddZk with starkEnvelope := envAddZk.extract 0 v7HeaderLen }
-  let r1 := verifyAccFfiArtifact vkDigZk.toBytes vkBytes polZk tHdrOnly
-  assertTrue s!"[1/6] header-only 141B envelope rejected ({fmtAccRes r1})"
+  let r1 := verifyAccFfiArtifact vkDigZk.toBytes vkBytesZk polZk48 tHdrOnly
+  assertTrue s!"[1] header-only 141B envelope rejected ({fmtAccRes r1})"
     (expectAccErr r1 .missingStarkProofBody)
 
-  -- Tamper 2: pinned VK mismatch (both expected digest flip & shrinkerVkBytes flip)
-  let r2a := verifyAccFfiArtifact (flipByte vkDigZk.toBytes 0) vkBytes polZk artAddZkBytes
-  let r2b := verifyAccFfiArtifact vkDigZk.toBytes (flipByte vkBytes 10) polZk artAddZkBytes
-  assertTrue s!"[2/6] VK mismatch rejected (hdr={fmtAccRes r2a}, vkBytes={fmtAccRes r2b})"
+  -- [2] Pinned VK mismatch (expected digest flip & shrinkerVkBytes flip)
+  let r2a := verifyAccFfiArtifact (flipByte vkDigZk.toBytes 0) vkBytesZk polZk48 artAddZkBytes
+  let r2b := verifyAccFfiArtifact vkDigZk.toBytes (flipByte vkBytesZk 10) polZk48 artAddZkBytes
+  assertTrue s!"[2] VK mismatch rejected (hdr={fmtAccRes r2a}, vkBytes={fmtAccRes r2b})"
     (expectAccErr r2a .headerVkMismatch && expectAccErr r2b .vkBytesDigestMismatch)
 
-  -- Tamper 3: code tamper (raw code flip AND re-hashed code without re-proving)
-  let badCode := flipByte ixmp_add_n_bytes 0
-  let tCodeRaw := encodeAccFfiArtifact { artAddZk with codeBytes := badCode }
-  let r3a := verifyAccFfiArtifact vkDigZk.toBytes vkBytes polZk tCodeRaw
+  -- [3] Code tamper (raw flip & re-hashed without re-proving)
+  let tCodeRaw := encodeAccFfiArtifact { artAddZk with codeBytes := flipByte ixmp_add_n_bytes 0 }
+  let r3a := verifyAccFfiArtifact vkDigZk.toBytes vkBytesZk polZk48 tCodeRaw
   let rehashedClaim := { artAddZk.claim with codeHash64 := codeHash64Of ixmp_sub_n_bytes }
   let tCodeRehash := encodeAccFfiArtifact { artAddZk with claim := rehashedClaim, codeBytes := ixmp_sub_n_bytes }
-  let r3b := verifyAccFfiArtifact vkDigZk.toBytes vkBytes polZk tCodeRehash
-  assertTrue s!"[3/6] code tamper rejected (raw={fmtAccRes r3a}, rehashed={fmtAccRes r3b})"
+  let r3b := verifyAccFfiArtifact vkDigZk.toBytes vkBytesZk polZk48 tCodeRehash
+  assertTrue s!"[3] code tamper rejected (raw={fmtAccRes r3a}, rehashed={fmtAccRes r3b})"
     (expectAccErr r3a .codeHashMismatch && expectAccErr r3b .claimDigestMismatch)
 
-  -- Tamper 4: spec tamper (flip 1 bit in specDigest)
+  -- [4] Spec tamper
   let badSpecAddr : Address := ⟨flipByte artAddZk.claim.specDigest.hash 0⟩
   let tSpec := encodeAccFfiArtifact { artAddZk with claim := { artAddZk.claim with specDigest := badSpecAddr } }
-  let r4 := verifyAccFfiArtifact vkDigZk.toBytes vkBytes polZk tSpec
-  assertTrue s!"[4/6] spec tamper rejected ({fmtAccRes r4})"
+  let r4 := verifyAccFfiArtifact vkDigZk.toBytes vkBytesZk polZk48 tSpec
+  assertTrue s!"[4] spec tamper rejected ({fmtAccRes r4})"
     (expectAccErr r4 .claimDigestMismatch)
 
-  -- Tamper 5: policy violation (ISA policy rejects ADX/BMI2; ZK policy rejects F9 00)
-  let r5a := verifyAccFfiArtifact vkDigZk.toBytes vkBytes { polZk with allowedIsaMask := isaMaskBase } artAm1ZkBytes
-  let r5b := verifyAccFfiArtifact vkDigV7.toBytes vkBytes { polTrans with requireZk := true } artSubV7Bytes
-  assertTrue s!"[5/6] policy violation rejected (isa={fmtAccRes r5a}, zk={fmtAccRes r5b})"
-    (expectAccErr r5a .policyViolation && expectAccErr r5b .policyViolation)
+  -- [5] Policy violation (ISA, stack budget, ZK mode)
+  let r5a := verifyAccFfiArtifact vkDigZk.toBytes vkBytesZk { polZk48 with allowedIsaMask := isaMaskBase } artAm1ZkBytes
+  let r5b := verifyAccFfiArtifact vkDigV7.toBytes vkBytesV7 { polTrans with requireZk := true } artSubV7Bytes
+  let r5c := verifyAccFfiArtifact vkDigZk.toBytes vkBytesZk { polZk48 with maxStackBytes := 40 } artAm2ZkBytes
+  assertTrue s!"[5] policy violation rejected (isa={fmtAccRes r5a}, zk={fmtAccRes r5b}, stack={fmtAccRes r5c})"
+    (expectAccErr r5a .policyViolation && expectAccErr r5b .policyViolation && expectAccErr r5c .policyViolation)
 
-  -- Tamper 6: unsafe CFG (`syscall; ret` with matching codeHash64)
-  let unsafeCode : ByteArray := ByteArray.mk #[0x0F, 0x05, 0xC3]
-  let unsafeClaim := { artAddZk.claim with codeHash64 := codeHash64Of unsafeCode, retOffset := 2 }
-  let tUnsafe := encodeAccFfiArtifact { artAddZk with claim := unsafeClaim, codeBytes := unsafeCode }
-  let r6 := verifyAccFfiArtifact vkDigZk.toBytes vkBytes polZk tUnsafe
-  assertTrue s!"[6/6] unsafe CFG (syscall) rejected ({fmtAccRes r6})"
-    (expectAccErr r6 .unsafeCode)
+  -- [6] Unsafe CFG: `syscall`, `pop rsp` stack pivot (P0-1), `sub rsp, 1` unaligned (P1-4), CT `div` (P1-3)
+  let mkCodeArt (code : ByteArray) (retOff : Nat) (abi : ExternAbi) : ByteArray :=
+    let c := { artAddZk.claim with codeHash64 := codeHash64Of code, retOffset := retOff, abi }
+    encodeAccFfiArtifact { artAddZk with claim := c, codeBytes := code }
+  let r6a := verifyAccFfiArtifact vkDigZk.toBytes vkBytesZk polZk48
+    (mkCodeArt (ByteArray.mk #[0x0F, 0x05, 0xC3]) 2 ixmpAddNAbi)
+  let r6b := verifyAccFfiArtifact vkDigZk.toBytes vkBytesZk polZk48
+    (mkCodeArt (ByteArray.mk #[0x57, 0x5C, 0xC3]) 2 { ixmpAddNAbi with maxStackBytes := 8 })
+  let r6c := verifyAccFfiArtifact vkDigZk.toBytes vkBytesZk polZk48
+    (mkCodeArt (ByteArray.mk #[0x48, 0x83, 0xEC, 0x01, 0x48, 0x83, 0xC4, 0x01, 0xC3]) 8
+      { ixmpAddNAbi with maxStackBytes := 8 })
+  let r6d := verifyAccFfiArtifact vkDigZk.toBytes vkBytesZk polZk48
+    (mkCodeArt (ByteArray.mk #[0x48, 0xF7, 0xF7, 0xC3]) 3 ixmpAddNAbi)
+  assertTrue s!"[6] unsafe CFG/CT rejected (syscall={fmtAccRes r6a}, pop_rsp={fmtAccRes r6b}, sub_rsp_1={fmtAccRes r6c}, ct_div={fmtAccRes r6d})"
+    (expectAccErr r6a .unsafeCode && expectAccErr r6b .unsafeCode &&
+     expectAccErr r6c .unsafeCode && expectAccErr r6d .unsafeCode)
 
-  -- Bonus 7: flip 1 byte inside the real F9 02 STARK proof body after byte 141
-  let badEnv := flipByte envAddZk (v7HeaderLen + 200)
-  let tProofFlip := encodeAccFfiArtifact { artAddZk with starkEnvelope := badEnv }
-  let r7 := verifyAccFfiArtifact vkDigZk.toBytes vkBytes polZk tProofFlip
-  assertTrue s!"[Bonus] 1-byte flip in real F9 02 STARK proof body rejected ({fmtAccRes r7})"
-    (expectAccErr r7 .starkVerifyFailed)
+  -- [7] 1-byte flip in real F9 02 STARK proof body AND trailing bytes appended to STARK proof body
+  let r7a := verifyAccFfiArtifact vkDigZk.toBytes vkBytesZk polZk48
+    (encodeAccFfiArtifact { artAddZk with starkEnvelope := flipByte envAddZk (v7HeaderLen + 200) })
+  let r7b := verifyAccFfiArtifact vkDigZk.toBytes vkBytesZk polZk48
+    (encodeAccFfiArtifact { artAddZk with starkEnvelope := envAddZk.push 0x00 })
+  assertTrue s!"[7] STARK proof-body flip & trailing bytes rejected (flip={fmtAccRes r7a}, trailing={fmtAccRes r7b})"
+    (expectAccErr r7a .starkVerifyFailed && expectAccErr r7b .starkVerifyFailed)
 
-  -- 5. Live End-to-End Static W^X ELF64 Linking & Native Execution on Xeon
-  IO.println "\n[5/5] Live End-to-End Static W^X ELF64 Linking & Native x86-64 Execution:"
-  let callerObj ← match buildCallerObject with
+  -- [8] Cross-mode replay (`F9 00` verified against ZK VK & `F9 02` verified against transparent VK)
+  let r8a := verifyAccFfiArtifact vkDigZk.toBytes vkBytesZk { polZk48 with requireZk := false } artSubV7Bytes
+  let r8b := verifyAccFfiArtifact vkDigV7.toBytes vkBytesV7 polZk48 artAddZkBytes
+  assertTrue s!"[8] cross-mode F9 00 <-> F9 02 replay rejected (v7_on_zk={fmtAccRes r8a}, zk_on_v7={fmtAccRes r8b})"
+    (expectAccErr r8a .headerVkMismatch && expectAccErr r8b .headerVkMismatch)
+
+  -- [9] P2-4: `F9 00` with `fixedOuterShape = true` (byte 11 = 0x01) rejected fail-closed!
+  let envSubBadFlag := envSubV7.set! 11 0x01
+  let r9 := verifyAccFfiArtifact vkDigV7.toBytes vkBytesV7 polTrans
+    (encodeAccFfiArtifact { artSubV7 with starkEnvelope := envSubBadFlag })
+  assertTrue s!"[9] F9 00 with fixedOuterShape=true rejected ({fmtAccRes r9})"
+    (expectAccErr r9 .invalidTransparentFlags)
+
+  -- [10] P0-2 & P1-2: Empty-constraint (`zeros := #[]`) VK & all-zero `vkDigest64` VK rejected!
+  let vacVk := encodeTestTransportVk true params vacuousEchoCircuitNegVector
+  let vacVkDig := (v7VkDomain true).hashBytes vacVk
+  let zeroDigVk := encodeTestTransportVk true params testTransportCircuit (forceZeroDigest := true)
+  let zeroDigVkDig := (v7VkDomain true).hashBytes zeroDigVk
+  let envVacHdr := (envAddZk.extract 0 13) ++ vacVkDig.toBytes ++ (envAddZk.extract 77 envAddZk.size)
+  let envZeroHdr := (envAddZk.extract 0 13) ++ zeroDigVkDig.toBytes ++ (envAddZk.extract 77 envAddZk.size)
+  let r10a := verifyAccFfiArtifact vacVkDig.toBytes vacVk polZk48
+    (encodeAccFfiArtifact { artAddZk with starkEnvelope := envVacHdr })
+  let r10b := verifyAccFfiArtifact zeroDigVkDig.toBytes zeroDigVk polZk48
+    (encodeAccFfiArtifact { artAddZk with starkEnvelope := envZeroHdr })
+  assertTrue s!"[10] vacuous empty-constraint VK & zero-digest VK rejected (empty_zeros={fmtAccRes r10a}, zero_digest={fmtAccRes r10b})"
+    (expectAccErr r10a .invalidShrinkerVk && expectAccErr r10b .invalidShrinkerVk)
+
+  -- [11] P0-2: Production entrypoint `verifyAccFfiProduction` resolves ALL 10 committed Pure-v7 pins
+  -- and REJECTS synthetic `--test-vk` fail-closed!
+  let allProdPinsOk : Bool :=
+    [AccFfiProdProgram.aggregationV7, .aggregationV7C, .aggregationV7A, .ixvmC, .ixvmA].all fun p =>
+      [false, true].all fun zk =>
+        match committedProdVkPin? p zk with
+        | some (b, h) => b.size == 64 && h.size == 64
+        | none => false
+  assertTrue "[11a] committedProdVkPin? resolves all 5×2=10 committed Pure-v7 pins in tools/formal-aiur.keys"
+    allProdPinsOk
+  let r11a := verifyAccFfiProduction .aggregationV7 vkBytesZk polZk48 artAddZkBytes
+  let r11b := verifyAccFfiProduction .ixvmC vkBytesV7 polTrans artSubV7Bytes
+  assertTrue s!"[11b] verifyAccFfiProduction rejects synthetic --test-vk (aggr-v7={fmtAccRes r11a}, ixvm-c={fmtAccRes r11b})"
+    (expectAccErr r11a (.unpinnedProductionVk "aggregation-v7") &&
+     expectAccErr r11b (.unpinnedProductionVk "ixvm-c"))
+
+  -- [12] P2-3: `linkVerifiedAccFfi` rejects reserved symbol shadowing (`root`, `cx_init`, `ixcc_rt_*`)!
+  let callerObjZk ← match buildCallerObjectZk with
     | .ok bs => pure bs
-    | .error e => throw <| IO.userError s!"FAIL: buildCallerObject: {reprStr e}"
-  let linkedExe ← match linkVerifiedAccFfi vkDigZk.toBytes vkBytes polZk callerObj
-      [artAddZkBytes, artAm1ZkBytes] "cx_acc_ffi_demo" 0 .nat with
-    | .ok r => pure r
-    | .error e => throw <| IO.userError s!"FAIL: linkVerifiedAccFfi: {e.render}"
-  let elfBytes := linkedExe.linked.bytes
-  assertTrue s!"linked static W^X ELF64 emitted ({elfBytes.size} B, {linkedExe.verified.length} verified .ixffi kernels)"
-    (elfBytes.size > 0 && linkedExe.verified.length == 2)
-  let elfPath := System.FilePath.mk "/tmp/acc_ffi_live_demo_elf"
-  try
-    IO.FS.writeBinFile elfPath elfBytes
-    let chmodOut ← IO.Process.output { cmd := "chmod", args := #["0755", elfPath.toString] }
-    assertTrue "chmod +x succeeded" (chmodOut.exitCode == 0)
-    let execOut ← IO.Process.output { cmd := elfPath.toString, args := #[] }
-    let stdoutTrim := execOut.stdout.trimAscii.toString
-    IO.println s!"  LIVE ELF64 stdout = \"{stdoutTrim}\", stderr = \"{execOut.stderr.trimAscii.toString}\", rc = {execOut.exitCode}"
-    assertTrue "LIVE linked static W^X ELF64 executed real proved ixmp_add_n + ixmp_addmul1_adx with exact output 203309002307 & rc=0"
-      (execOut.exitCode == 0 && stdoutTrim == "203309002307" && execOut.stderr.isEmpty)
-  finally
-    try IO.FS.removeFile elfPath catch _ => pure ()
+    | .error e => throw <| IO.userError s!"FAIL: buildCallerObjectZk: {reprStr e}"
+  assertTrue "[12] isReservedLinkSymbol blocks root, cx_init, _start, main, ixos_*, ixcc_rt_*"
+    (isReservedLinkSymbol "cx_acc_ffi_demo" "cx_acc_ffi_demo" &&
+     isReservedLinkSymbol "cx_acc_ffi_demo" "cx_init" &&
+     isReservedLinkSymbol "cx_acc_ffi_demo" "ixcc_rt_allocate" &&
+     !isReservedLinkSymbol "cx_acc_ffi_demo" "ixmp_add_n")
+  -- Live linkVerifiedAccFfi rejection when root collides with external symbol `"ixmp_add_n"`!
+  let rShadow := linkVerifiedAccFfi vkDigZk.toBytes vkBytesZk polZk48 callerObjZk
+      [artAddZkBytes] "ixmp_add_n" 0 .nat
+  assertTrue s!"[12b] linkVerifiedAccFfi rejects external symbol shadowing root (`ixmp_add_n`)"
+    (match rShadow with | .error (.reservedSymbolShadow 0 "ixmp_add_n") => true | _ => false)
 
-  IO.println "\nALL AccFfi LIVE XEON CHECKS PASSED!"
+  -- 5. Live End-to-End Static W^X ELF64 Linking & Native Execution of ALL 4 Lean-Proved IxMP Kernels
+  IO.println "\n[5/5] Live End-to-End Static W^X ELF64 Linking & Native Execution (ALL 4 Lean-Proved IxMP Kernels):"
+  -- 5a. ZK (F9 02) static W^X ELF64 linking ixmp_add_n + ixmp_addmul1_adx + ixmp_addmul2_adx
+  let linkedZk ← match linkVerifiedAccFfi vkDigZk.toBytes vkBytesZk polZk48 callerObjZk
+      [artAddZkBytes, artAm1ZkBytes, artAm2ZkBytes] "cx_acc_ffi_demo" 0 .nat with
+    | .ok r => pure r
+    | .error e => throw <| IO.userError s!"FAIL: linkVerifiedAccFfi (ZK 3-kernel): {e.render}"
+  let elfZkBytes := linkedZk.linked.bytes
+  assertTrue s!"linked ZK static W^X ELF64 emitted ({elfZkBytes.size} B, {linkedZk.verified.length} verified .ixffi kernels)"
+    (elfZkBytes.size > 0 && linkedZk.verified.length == 3)
+  let elfZkPath := System.FilePath.mk "/tmp/acc_ffi_live_zk_elf"
+  try
+    IO.FS.writeBinFile elfZkPath elfZkBytes
+    let chmodOut ← IO.Process.output { cmd := "chmod", args := #["0755", elfZkPath.toString] }
+    assertTrue "chmod +x (ZK ELF) succeeded" (chmodOut.exitCode == 0)
+    let execOut ← IO.Process.output { cmd := elfZkPath.toString, args := #[] }
+    let stdoutTrim := execOut.stdout.trimAscii.toString
+    IO.println s!"  LIVE ZK ELF64 stdout = \"{stdoutTrim}\", stderr = \"{execOut.stderr.trimAscii.toString}\", rc = {execOut.exitCode}"
+    assertTrue "LIVE linked static W^X ELF64 executed Lean-proved ixmp_add_n + ixmp_addmul1_adx + ixmp_addmul2_adx (output 203309221058, rc=0)"
+      (execOut.exitCode == 0 && stdoutTrim == "203309221058" && execOut.stderr.isEmpty)
+  finally
+    try IO.FS.removeFile elfZkPath catch _ => pure ()
+
+  -- 5b. Transparent (F9 00) static W^X ELF64 linking ixmp_sub_n
+  let callerObjSub ← match buildCallerObjectSub with
+    | .ok bs => pure bs
+    | .error e => throw <| IO.userError s!"FAIL: buildCallerObjectSub: {reprStr e}"
+  let linkedSub ← match linkVerifiedAccFfi vkDigV7.toBytes vkBytesV7 polTrans callerObjSub
+      [artSubV7Bytes] "cx_acc_ffi_sub_demo" 0 .nat with
+    | .ok r => pure r
+    | .error e => throw <| IO.userError s!"FAIL: linkVerifiedAccFfi (F9 00 ixmp_sub_n): {e.render}"
+  let elfSubBytes := linkedSub.linked.bytes
+  assertTrue s!"linked F9 00 static W^X ELF64 emitted ({elfSubBytes.size} B, {linkedSub.verified.length} verified .ixffi kernel)"
+    (elfSubBytes.size > 0 && linkedSub.verified.length == 1)
+  let elfSubPath := System.FilePath.mk "/tmp/acc_ffi_live_sub_elf"
+  try
+    IO.FS.writeBinFile elfSubPath elfSubBytes
+    let chmodOut ← IO.Process.output { cmd := "chmod", args := #["0755", elfSubPath.toString] }
+    assertTrue "chmod +x (F9 00 ELF) succeeded" (chmodOut.exitCode == 0)
+    let execOut ← IO.Process.output { cmd := elfSubPath.toString, args := #[] }
+    let stdoutTrim := execOut.stdout.trimAscii.toString
+    IO.println s!"  LIVE F9 00 ELF64 stdout = \"{stdoutTrim}\", stderr = \"{execOut.stderr.trimAscii.toString}\", rc = {execOut.exitCode}"
+    assertTrue "LIVE linked static W^X ELF64 executed Lean-proved ixmp_sub_n (output 1500, rc=0)"
+      (execOut.exitCode == 0 && stdoutTrim == "1500" && execOut.stderr.isEmpty)
+  finally
+    try IO.FS.removeFile elfSubPath catch _ => pure ()
+
+  IO.println "\nALL AccFfi LIVE END-TO-END CHECKS PASSED!"
 
 end IxCCArgumentTests.AccFfiMain
 
-def main : IO Unit := IxCCArgumentTests.AccFfiMain.runAll
+def main (args : List String) : IO Unit := IxCCArgumentTests.AccFfiMain.runAll args

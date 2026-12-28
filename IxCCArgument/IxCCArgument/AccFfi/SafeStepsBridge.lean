@@ -394,6 +394,548 @@ theorem specRun_preserves_unwritable {text : ByteArray} {textBase : Word} {fuel 
     MemUnwritablePreserved st0.core.memory stF.core.memory :=
   byteRun_preserves_unwritable (byteRun_of_specRun h)
 
+/-! ## 1b. Return-Slot Permission Masking & `writable`-Monotonicity (`P1-1` Fix) -/
+
+/-- Predicate: `a` lies inside the 8-byte caller-owned return-address slot `[slotAddr, slotAddr + 8)`. -/
+def inReturnSlot (slotAddr a : Word) : Prop :=
+  ∃ i < 8, a = slotAddr + UInt64.ofNat i
+
+/-- Decidable check for `inReturnSlot slotAddr a` (modulo `2^64`). -/
+def inReturnSlotBool (slotAddr a : Word) : Bool :=
+  decide ((a - slotAddr).toNat < 8)
+
+theorem inReturnSlotBool_eq_true_iff (slotAddr a : Word) :
+    inReturnSlotBool slotAddr a = true ↔ inReturnSlot slotAddr a := by
+  unfold inReturnSlotBool inReturnSlot
+  simp only [decide_eq_true_eq]
+  constructor
+  · intro hlt
+    refine ⟨(a - slotAddr).toNat, hlt, ?_⟩
+    rw [UInt64.ofNat_toNat]
+    apply UInt64.toBitVec_inj.mp
+    simp only [UInt64.toBitVec_add, UInt64.toBitVec_sub]
+    grind
+  · rintro ⟨i, hi, rfl⟩
+    have hsub : slotAddr + UInt64.ofNat i - slotAddr = UInt64.ofNat i := by
+      apply UInt64.toBitVec_inj.mp
+      simp only [UInt64.toBitVec_sub, UInt64.toBitVec_add]
+      grind
+    rw [hsub, UInt64.toNat_ofNat', Nat.mod_eq_of_lt (by omega)]
+    exact hi
+
+/-- Mask the caller-owned 8-byte return-address slot `[slotAddr, slotAddr + 8)` unwritable
+while preserving all bytes, `readable` permissions, and `writable` permissions outside the slot. -/
+def maskReturnSlotMem (m : Memory) (slotAddr : Word) : Memory :=
+  { m with writable := fun a => if inReturnSlotBool slotAddr a then false else m.writable a }
+
+/-- Virtual permission-masked callee-entry state with `[slotAddr, slotAddr + 8)` unwritable. -/
+def maskReturnSlotState (st : ByteEval.State) (slotAddr : Word) : ByteEval.State :=
+  { st with core := { st.core with memory := maskReturnSlotMem st.core.memory slotAddr } }
+
+/-- Permission weakening relation on `Memory`: identical `bytes` and `readable` permissions,
+and every byte writable in `m₁` is writable in `m₂`. -/
+def MemWritableSub (m₁ m₂ : Memory) : Prop :=
+  m₁.bytes = m₂.bytes ∧
+  m₁.readable = m₂.readable ∧
+  (∀ a, m₁.writable a = true → m₂.writable a = true)
+
+/-- Permission weakening relation on `Core`: identical registers and XMMs, plus `MemWritableSub`. -/
+def CoreWritableSub (c₁ c₂ : Core) : Prop :=
+  c₁.registers = c₂.registers ∧
+  c₁.xmms = c₂.xmms ∧
+  MemWritableSub c₁.memory c₂.memory
+
+/-- Permission weakening relation on `ByteEval.State`. -/
+def StateWritableSub (s₁ s₂ : ByteEval.State) : Prop :=
+  CoreWritableSub s₁.core s₂.core ∧
+  s₁.rip = s₂.rip ∧
+  s₁.flags = s₂.flags
+
+theorem maskReturnSlotMem_writableSub (m : Memory) (slotAddr : Word) :
+    MemWritableSub (maskReturnSlotMem m slotAddr) m := by
+  refine ⟨rfl, rfl, fun a hw => ?_⟩
+  unfold maskReturnSlotMem at hw
+  dsimp only at hw
+  split at hw
+  · cases hw
+  · exact hw
+
+theorem maskReturnSlotState_writableSub (st : ByteEval.State) (slotAddr : Word) :
+    StateWritableSub (maskReturnSlotState st slotAddr) st :=
+  ⟨⟨rfl, rfl, maskReturnSlotMem_writableSub st.core.memory slotAddr⟩, rfl, rfl⟩
+
+private theorem rangeAllowed_mono {p₁ p₂ : Word → Bool}
+    (hsub : ∀ a, p₁ a = true → p₂ a = true) {addr : Word} {n : Nat}
+    (h : Memory.rangeAllowed p₁ addr n = true) :
+    Memory.rangeAllowed p₂ addr n = true := by
+  induction n with
+  | zero => rfl
+  | succ k ih =>
+      simp only [Memory.rangeAllowed, Bool.and_eq_true] at h ⊢
+      exact ⟨ih h.1, hsub _ h.2⟩
+
+private theorem readLittle_eq_of_bytes {m₁ m₂ : Memory} (hb : m₁.bytes = m₂.bytes)
+    (addr : Word) (n : Nat) :
+    m₁.readLittle addr n = m₂.readLittle addr n := by
+  induction n with
+  | zero => rfl
+  | succ k ih => simp [Memory.readLittle, ih, hb]
+
+private theorem writeByte_writableSub {m₁ m₂ : Memory} (hsub : MemWritableSub m₁ m₂)
+    (addr : Word) (val : UInt8) :
+    MemWritableSub (m₁.writeByte addr val) (m₂.writeByte addr val) := by
+  obtain ⟨hb, hr, hw⟩ := hsub
+  refine ⟨?_, hr, hw⟩
+  funext c
+  simp [Memory.writeByte, hb]
+
+private theorem writeLittle_writableSub {m₁ m₂ : Memory} (hsub : MemWritableSub m₁ m₂)
+    (addr val : Word) (n : Nat) :
+    MemWritableSub (m₁.writeLittle addr val n) (m₂.writeLittle addr val n) := by
+  induction n with
+  | zero => exact hsub
+  | succ k ih => exact writeByte_writableSub ih _ _
+
+private theorem memory_read?_eq_of_writableSub {m₁ m₂ : Memory} (hsub : MemWritableSub m₁ m₂)
+    (w : Width) (addr : Word) :
+    m₁.read? w addr = m₂.read? w addr := by
+  obtain ⟨hb, hr, _⟩ := hsub
+  simp [Memory.read?, Memory.read, hr, readLittle_eq_of_bytes hb]
+
+private theorem memory_read64?_eq_of_writableSub {m₁ m₂ : Memory} (hsub : MemWritableSub m₁ m₂)
+    (addr : Word) :
+    m₁.read64? addr = m₂.read64? addr :=
+  memory_read?_eq_of_writableSub hsub .w64 addr
+
+private theorem memory_read128?_eq_of_writableSub {m₁ m₂ : Memory} (hsub : MemWritableSub m₁ m₂)
+    (addr : Word) :
+    m₁.read128? addr = m₂.read128? addr := by
+  obtain ⟨hb, hr, _⟩ := hsub
+  simp [Memory.read128?, Memory.read128, Memory.read64, Memory.read, hr, readLittle_eq_of_bytes hb]
+
+private theorem memory_write?_writable_mono {m₁ m₂ m₁' : Memory} {w : Width} {addr val : Word}
+    (hsub : MemWritableSub m₁ m₂) (h : m₁.write? w addr val = .ok m₁') :
+    ∃ m₂', m₂.write? w addr val = .ok m₂' ∧ MemWritableSub m₁' m₂' := by
+  unfold Memory.write? at h ⊢
+  cases hall : Memory.rangeAllowed m₁.writable addr w.bytes with
+  | false => simp [hall] at h
+  | true =>
+      simp only [hall, ↓reduceIte, Except.ok.injEq] at h
+      subst h
+      have hall2 := rangeAllowed_mono hsub.2.2 hall
+      refine ⟨m₂.write w addr val, by simp [hall2], writeLittle_writableSub hsub addr val w.bytes⟩
+
+private theorem memory_write64?_writable_mono {m₁ m₂ m₁' : Memory} {addr val : Word}
+    (hsub : MemWritableSub m₁ m₂) (h : m₁.write64? addr val = .ok m₁') :
+    ∃ m₂', m₂.write64? addr val = .ok m₂' ∧ MemWritableSub m₁' m₂' :=
+  memory_write?_writable_mono hsub h
+
+private theorem memory_write128?_writable_mono {m₁ m₂ m₁' : Memory} {addr : Word} {val : Vec128}
+    (hsub : MemWritableSub m₁ m₂) (h : m₁.write128? addr val = .ok m₁') :
+    ∃ m₂', m₂.write128? addr val = .ok m₂' ∧ MemWritableSub m₁' m₂' := by
+  unfold Memory.write128? at h ⊢
+  cases hall : Memory.rangeAllowed m₁.writable addr 16 with
+  | false => simp [hall] at h
+  | true =>
+      simp only [hall, ↓reduceIte, Except.ok.injEq] at h
+      subst h
+      have hall2 := rangeAllowed_mono hsub.2.2 hall
+      refine ⟨m₂.write128 addr val, by simp [hall2], ?_⟩
+      unfold Memory.write128 Memory.write64 Memory.write
+      exact writeLittle_writableSub (writeLittle_writableSub hsub addr val.lo 8) (addr + 8) val.hi 8
+
+private theorem core_readReg_eq {c₁ c₂ : Core} (h : CoreWritableSub c₁ c₂) (r : GPR) :
+    c₁.readReg r = c₂.readReg r := congrFun h.1 r
+
+private theorem core_setReg_writableSub {c₁ c₂ : Core} (h : CoreWritableSub c₁ c₂)
+    (r : GPR) (v : Word) :
+    CoreWritableSub (c₁.setReg r v) (c₂.setReg r v) :=
+  ⟨by simp [Core.setReg, h.1], h.2.1, h.2.2⟩
+
+private theorem core_writeReg_writableSub {c₁ c₂ : Core} (h : CoreWritableSub c₁ c₂)
+    (w : Width) (r : GPR) (v : Word) :
+    CoreWritableSub (c₁.writeReg w r v) (c₂.writeReg w r v) := by
+  unfold Core.writeReg
+  cases w
+  · dsimp only; rw [core_readReg_eq h r]; exact core_setReg_writableSub h r _
+  · dsimp only; rw [core_readReg_eq h r]; exact core_setReg_writableSub h r _
+  · dsimp only; exact core_setReg_writableSub h r _
+  · dsimp only; exact core_setReg_writableSub h r _
+
+private theorem core_setXmm_writableSub {c₁ c₂ : Core} (h : CoreWritableSub c₁ c₂)
+    (x : XMM) (v : Vec128) :
+    CoreWritableSub (c₁.setXmm x v) (c₂.setXmm x v) :=
+  ⟨h.1, by simp [Core.setXmm, h.2.1], h.2.2⟩
+
+private theorem memAddr_eval_eq {c₁ c₂ : Core} (h : CoreWritableSub c₁ c₂) (addr : MemAddr) :
+    addr.eval c₁ = addr.eval c₂ := by
+  unfold MemAddr.eval
+  simp [Core.readReg, h.1]
+
+private theorem arg_load_eq {c₁ c₂ : Core} (h : CoreWritableSub c₁ c₂) (w : Width) (arg : Arg) :
+    arg.load c₁ w = arg.load c₂ w := by
+  cases arg with
+  | reg r => simp [Arg.load, Core.readReg, h.1]
+  | xmm _ | imm _ => rfl
+  | mem addr => simp [Arg.load, memAddr_eval_eq h addr, memory_read?_eq_of_writableSub h.2.2]
+
+private theorem arg_address_eq {c₁ c₂ : Core} (h : CoreWritableSub c₁ c₂) (arg : Arg) :
+    arg.address c₁ = arg.address c₂ := by
+  cases arg with
+  | mem addr => exact memAddr_eval_eq h addr
+  | reg r => exact core_readReg_eq h r
+  | xmm _ | imm _ => rfl
+
+private theorem arg_loadVec_eq {c₁ c₂ : Core} (h : CoreWritableSub c₁ c₂) (sl : Slot) (arg : Arg) :
+    arg.loadVec c₁ sl = arg.loadVec c₂ sl := by
+  cases arg with
+  | xmm x => simp [Arg.loadVec, Core.readXmm, h.2.1]
+  | reg r => simp [Arg.loadVec, Core.readReg, h.1]
+  | imm _ => rfl
+  | mem addr =>
+      unfold Arg.loadVec; dsimp only
+      rw [memAddr_eval_eq h addr, memory_read128?_eq_of_writableSub h.2.2,
+          memory_read?_eq_of_writableSub h.2.2]
+
+private theorem readSlots_eq {c₁ c₂ : Core} (h : CoreWritableSub c₁ c₂) :
+    ∀ (slots : List Slot) (args : List Arg), readSlots c₁ slots args = readSlots c₂ slots args
+  | slot :: slots, arg :: args => by
+      unfold readSlots
+      cases slot.role <;>
+        simp [arg_load_eq h, arg_address_eq h, readSlots_eq h slots args]
+  | [], _ => rfl
+  | _ :: _, [] => rfl
+
+private theorem readVecSlots_eq {c₁ c₂ : Core} (h : CoreWritableSub c₁ c₂) :
+    ∀ (slots : List Slot) (args : List Arg), readVecSlots c₁ slots args = readVecSlots c₂ slots args
+  | slot :: slots, arg :: args => by
+      unfold readVecSlots
+      cases slot.role <;>
+        simp [arg_loadVec_eq h, arg_address_eq h, readVecSlots_eq h slots args]
+  | [], _ => rfl
+  | _ :: _, [] => rfl
+
+private theorem readImplicits_eq {c₁ c₂ : Core} (h : CoreWritableSub c₁ c₂) (imps : List Implicit) :
+    readImplicits c₁ imps = readImplicits c₂ imps := by
+  unfold readImplicits
+  simp [Core.readReg, h.1]
+
+private theorem op_inputs_eq {o : Op} {args : List Arg} {c₁ c₂ : Core} (h : CoreWritableSub c₁ c₂) :
+    o.inputs args c₁ = o.inputs args c₂ := by
+  unfold Op.inputs
+  rw [readSlots_eq h, readImplicits_eq h, core_readReg_eq h .rsp,
+      memory_read64?_eq_of_writableSub h.2.2]
+
+private theorem arg_store_writable_mono {b₁ b₂ c₁ c₂ c₁' : Core} {w : Width} {val : Word} {arg : Arg}
+    (hb : CoreWritableSub b₁ b₂) (hc : CoreWritableSub c₁ c₂)
+    (h : arg.store b₁ w val c₁ = .ok c₁') :
+    ∃ c₂', arg.store b₂ w val c₂ = .ok c₂' ∧ CoreWritableSub c₁' c₂' := by
+  cases arg with
+  | reg r =>
+      cases h
+      exact ⟨c₂.writeReg w r val, rfl, core_writeReg_writableSub hc w r val⟩
+  | xmm _ | imm _ =>
+      cases h; exact ⟨c₂, rfl, hc⟩
+  | mem addr =>
+      unfold Arg.store at h ⊢; dsimp only at h ⊢
+      rw [← memAddr_eval_eq hb addr]
+      cases hw : c₁.memory.write? w (addr.eval b₁) val with
+      | error e => simp [hw, bind, Except.bind] at h
+      | ok m₁' =>
+          simp only [hw, bind, Except.bind, pure, Except.pure, Except.ok.injEq] at h
+          subst h
+          obtain ⟨m₂', hw2, hsub'⟩ := memory_write?_writable_mono hc.2.2 hw
+          exact ⟨{ c₂ with memory := m₂' }, by simp [hw2, bind, Except.bind, pure, Except.pure],
+            ⟨hc.1, hc.2.1, hsub'⟩⟩
+
+private theorem arg_storeVec_writable_mono {b₁ b₂ c₁ c₂ c₁' : Core} {sl : Slot} {val : RegVal}
+    {arg : Arg} (hb : CoreWritableSub b₁ b₂) (hc : CoreWritableSub c₁ c₂)
+    (h : arg.storeVec b₁ sl val c₁ = .ok c₁') :
+    ∃ c₂', arg.storeVec b₂ sl val c₂ = .ok c₂' ∧ CoreWritableSub c₁' c₂' := by
+  cases arg with
+  | xmm x =>
+      cases h; exact ⟨c₂.setXmm x val.asVec, rfl, core_setXmm_writableSub hc x val.asVec⟩
+  | reg r =>
+      cases h; exact ⟨c₂.writeReg sl.width r val.asWord, rfl, core_writeReg_writableSub hc sl.width r val.asWord⟩
+  | imm _ =>
+      cases h; exact ⟨c₂, rfl, hc⟩
+  | mem addr =>
+      unfold Arg.storeVec at h ⊢; dsimp only at h ⊢
+      rw [← memAddr_eval_eq hb addr]
+      cases hv : sl.vec with
+      | true =>
+          simp only [hv, ↓reduceIte] at h ⊢
+          cases hw : c₁.memory.write128? (addr.eval b₁) val.asVec with
+          | error e => simp [hw, bind, Except.bind] at h
+          | ok m₁' =>
+              simp only [hw, bind, Except.bind, pure, Except.pure, Except.ok.injEq] at h
+              subst h
+              obtain ⟨m₂', hw2, hsub'⟩ := memory_write128?_writable_mono hc.2.2 hw
+              exact ⟨{ c₂ with memory := m₂' }, by simp [hw2, bind, Except.bind, pure, Except.pure],
+                ⟨hc.1, hc.2.1, hsub'⟩⟩
+      | false =>
+          simp only [hv, Bool.false_eq_true, ↓reduceIte] at h ⊢
+          cases hw : c₁.memory.write? sl.width (addr.eval b₁) val.asWord with
+          | error e => simp [hw, bind, Except.bind] at h
+          | ok m₁' =>
+              simp only [hw, bind, Except.bind, pure, Except.pure, Except.ok.injEq] at h
+              subst h
+              obtain ⟨m₂', hw2, hsub'⟩ := memory_write?_writable_mono hc.2.2 hw
+              exact ⟨{ c₂ with memory := m₂' }, by simp [hw2, bind, Except.bind, pure, Except.pure],
+                ⟨hc.1, hc.2.1, hsub'⟩⟩
+
+private theorem writeSlots_writable_mono {b₁ b₂ : Core} (hb : CoreWritableSub b₁ b₂) :
+    ∀ (slots : List Slot) (args : List Arg) (vals : List Word) {c₁ c₂ c₁' : Core},
+      CoreWritableSub c₁ c₂ →
+      writeSlots b₁ c₁ slots args vals = .ok c₁' →
+      ∃ c₂', writeSlots b₂ c₂ slots args vals = .ok c₂' ∧ CoreWritableSub c₁' c₂'
+  | [], _, _, _, c₂, _, hc, h => by cases h; exact ⟨c₂, rfl, hc⟩
+  | _ :: _, [], _, _, c₂, _, hc, h => by cases h; exact ⟨c₂, rfl, hc⟩
+  | slot :: slots, arg :: args, vals, c₁, c₂, c₁', hc, h => by
+      unfold writeSlots at h ⊢
+      cases hrole : slot.role with
+      | read | address =>
+          simp only [hrole] at h ⊢
+          exact writeSlots_writable_mono hb slots args vals hc h
+      | write | readWrite =>
+          simp only [hrole, bind, Except.bind] at h ⊢
+          cases hs : arg.store b₁ slot.width (vals.headD 0) c₁ with
+          | error e => rw [hs] at h; cases h
+          | ok mid₁ =>
+              rw [hs] at h
+              obtain ⟨mid₂, hs2, hmid⟩ := arg_store_writable_mono hb hc hs
+              rw [hs2]
+              exact writeSlots_writable_mono hb slots args vals.tail hmid h
+
+private theorem writeVecSlots_writable_mono {b₁ b₂ : Core} (hb : CoreWritableSub b₁ b₂) :
+    ∀ (slots : List Slot) (args : List Arg) (vals : List RegVal) {c₁ c₂ c₁' : Core},
+      CoreWritableSub c₁ c₂ →
+      writeVecSlots b₁ c₁ slots args vals = .ok c₁' →
+      ∃ c₂', writeVecSlots b₂ c₂ slots args vals = .ok c₂' ∧ CoreWritableSub c₁' c₂'
+  | [], _, _, _, c₂, _, hc, h => by cases h; exact ⟨c₂, rfl, hc⟩
+  | _ :: _, [], _, _, c₂, _, hc, h => by cases h; exact ⟨c₂, rfl, hc⟩
+  | slot :: slots, arg :: args, vals, c₁, c₂, c₁', hc, h => by
+      unfold writeVecSlots at h ⊢
+      cases hrole : slot.role with
+      | read | address =>
+          simp only [hrole] at h ⊢
+          exact writeVecSlots_writable_mono hb slots args vals hc h
+      | write | readWrite =>
+          simp only [hrole, bind, Except.bind] at h ⊢
+          cases hs : arg.storeVec b₁ slot (vals.headD (.vec 0)) c₁ with
+          | error e => rw [hs] at h; cases h
+          | ok mid₁ =>
+              rw [hs] at h
+              obtain ⟨mid₂, hs2, hmid⟩ := arg_storeVec_writable_mono hb hc hs
+              rw [hs2]
+              exact writeVecSlots_writable_mono hb slots args vals.tail hmid h
+
+private theorem writeImplicits_writableSub :
+    ∀ (imps : List Implicit) (vals : List Word) {c₁ c₂ : Core},
+      CoreWritableSub c₁ c₂ →
+      CoreWritableSub (writeImplicits c₁ imps vals) (writeImplicits c₂ imps vals)
+  | [], _, _, _, hc => hc
+  | imp :: rest, vals, c₁, c₂, hc => by
+      unfold writeImplicits
+      split
+      · exact writeImplicits_writableSub rest vals.tail (core_writeReg_writableSub hc imp.width imp.reg _)
+      · exact writeImplicits_writableSub rest vals hc
+
+private theorem op_stage_writable_mono {o : Op} {c₁ c₂ c₁' : Core} {out : SemOut}
+    (hc : CoreWritableSub c₁ c₂) (h : o.stage c₁ out = .ok c₁') :
+    ∃ c₂', o.stage c₂ out = .ok c₂' ∧ CoreWritableSub c₁' c₂' := by
+  unfold Op.stage at h ⊢
+  cases hst : (desc o).stack with
+  | none =>
+      simp only [hst, pure, Except.pure, Except.ok.injEq] at h ⊢
+      subst h; exact ⟨c₂, rfl, hc⟩
+  | pop =>
+      simp only [hst, pure, Except.pure, Except.ok.injEq] at h ⊢
+      subst h
+      rw [← core_readReg_eq hc .rsp]
+      exact ⟨c₂.setReg .rsp (c₁.readReg .rsp + 8), rfl, core_setReg_writableSub hc .rsp _⟩
+  | push =>
+      simp only [hst, bind, Except.bind] at h ⊢
+      rw [← core_readReg_eq hc .rsp]
+      cases hw : c₁.memory.write64? (c₁.readReg .rsp - 8) (out.results.headD 0) with
+      | error e => rw [hw] at h; cases h
+      | ok m₁' =>
+          rw [hw] at h
+          simp only [pure, Except.pure, Except.ok.injEq] at h
+          subst h
+          obtain ⟨m₂', hw2, hsub'⟩ := memory_write64?_writable_mono hc.2.2 hw
+          refine ⟨{ c₂.setReg .rsp (c₁.readReg .rsp - 8) with memory := m₂' }, ?_, ?_⟩
+          · change (do let memory ← c₂.memory.write64? (c₁.readReg .rsp - 8) (out.results.headD 0)
+                       pure { c₂.setReg .rsp (c₁.readReg .rsp - 8) with memory }) = _
+            rw [hw2]; rfl
+          · exact ⟨(core_setReg_writableSub hc .rsp _).1, hc.2.1, hsub'⟩
+
+private theorem op_run_writable_mono {o : Op} {args : List Arg} {c₁ c₂ c₁' : Core}
+    {obs : ByteEval.Flags} {out : SemOut}
+    (hc : CoreWritableSub c₁ c₂) (h : o.run args c₁ obs = .ok (c₁', out)) :
+    ∃ c₂', o.run args c₂ obs = .ok (c₂', out) ∧ CoreWritableSub c₁' c₂' := by
+  unfold Op.run at h ⊢
+  cases hv : (desc o).vecSem with
+  | some f =>
+      simp only [hv] at h ⊢
+      rw [← readVecSlots_eq hc]
+      cases hr : readVecSlots c₁ (desc o).slots args with
+      | error e => simp [hr, bind, Except.bind, Except.mapError] at h
+      | ok ins =>
+          simp only [hr, bind, Except.bind, Except.mapError] at h ⊢
+          cases hw : writeVecSlots c₁ c₁ (desc o).slots args (f ins) with
+          | error e => simp [hw] at h
+          | ok fin₁ =>
+              simp only [hw, pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at h
+              obtain ⟨rfl, rfl⟩ := h
+              obtain ⟨fin₂, hw2, hsub⟩ := writeVecSlots_writable_mono hc (desc o).slots args (f ins) hc hw
+              exact ⟨fin₂, by simp [hw2, pure, Except.pure], hsub⟩
+  | none =>
+      simp only [hv] at h ⊢
+      rw [← op_inputs_eq hc]
+      cases hi : o.inputs args c₁ with
+      | error e => simp [hi, bind, Except.bind, Except.mapError] at h
+      | ok ins =>
+          simp only [hi, bind, Except.bind, Except.mapError] at h ⊢
+          cases hs : (desc o).sem ⟨ins, obs⟩ with
+          | error e => simp [hs] at h
+          | ok semOut =>
+              simp only [hs] at h ⊢
+              cases hst : o.stage c₁ semOut with
+              | error e => simp [hst] at h
+              | ok stg₁ =>
+                  simp only [hst] at h
+                  obtain ⟨stg₂, hst2, hstg⟩ := op_stage_writable_mono hc hst
+                  rw [hst2]
+                  cases hw : writeSlots c₁ stg₁ (desc o).slots args semOut.results with
+                  | error e => simp [hw] at h
+                  | ok fin₁ =>
+                      simp only [hw, pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at h
+                      obtain ⟨rfl, rfl⟩ := h
+                      obtain ⟨fin₂, hw2, hfin⟩ :=
+                        writeSlots_writable_mono hc (desc o).slots args semOut.results hstg hw
+                      refine ⟨writeImplicits fin₂ (desc o).implicit semOut.implicit,
+                        by simp [hw2, pure, Except.pure], ?_⟩
+                      exact writeImplicits_writableSub (desc o).implicit semOut.implicit hfin
+
+private theorem op_exec_writable_mono {o : Op} {args : List Arg} {c₁ c₂ c₁' : Core}
+    {fl fl' : ByteEval.Flags} (hc : CoreWritableSub c₁ c₂)
+    (h : o.exec args c₁ fl = .ok (c₁', fl')) :
+    ∃ c₂', o.exec args c₂ fl = .ok (c₂', fl') ∧ CoreWritableSub c₁' c₂' := by
+  unfold Op.exec at h ⊢
+  cases hr : o.run args c₁ (fl.restrict (desc o).flagsIn) with
+  | error e => simp [hr, bind, Except.bind] at h
+  | ok res =>
+      rcases res with ⟨fin₁, out⟩
+      simp only [hr, bind, Except.bind, pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at h
+      obtain ⟨rfl, rfl⟩ := h
+      obtain ⟨fin₂, hr2, hsub⟩ := op_run_writable_mono hc hr
+      exact ⟨fin₂, by simp [hr2, bind, Except.bind, pure, Except.pure], hsub⟩
+
+theorem byteExecute_writable_mono {d : Decode.Decoded} {s₁ s₂ s₁' : ByteEval.State}
+    (hsub : StateWritableSub s₁ s₂) (h : ByteEval.execute d s₁ = .ok s₁') :
+    ∃ s₂', ByteEval.execute d s₂ = .ok s₂' ∧ StateWritableSub s₁' s₂' := by
+  obtain ⟨hc, hrip, hfl⟩ := hsub
+  rcases d with ⟨⟨o, args0⟩, len⟩
+  revert h
+  unfold ByteEval.execute
+  rw [← hrip, ← hfl]
+  dsimp only
+  split
+  · -- call rel32
+    intro h
+    rw [← core_readReg_eq hc .rsp]
+    cases hw : s₁.core.memory.write64? (s₁.core.readReg .rsp - 8) (s₁.rip + UInt64.ofNat len) with
+    | error e => simp [hw, bind, Except.bind, Except.mapError] at h
+    | ok m₁' =>
+        simp only [hw, bind, Except.bind, Except.mapError, pure, Except.pure, Except.ok.injEq] at h
+        subst h
+        obtain ⟨m₂', hw2, hm'⟩ := memory_write64?_writable_mono hc.2.2 hw
+        refine ⟨{ core := { s₂.core.setReg .rsp (s₁.core.readReg .rsp - 8) with memory := m₂' },
+                  rip := s₁.rip + UInt64.ofNat len + _,
+                  flags := s₁.flags },
+          by simp [hw2, bind, Except.bind, Except.mapError, pure, Except.pure],
+          ⟨⟨(core_setReg_writableSub hc .rsp _).1, hc.2.1, hm'⟩, rfl, rfl⟩⟩
+  · -- jmp rel32
+    intro h
+    simp only [pure, Except.pure, Except.ok.injEq] at h
+    subst h
+    exact ⟨{ core := s₂.core, rip := s₁.rip + UInt64.ofNat len + _, flags := s₁.flags },
+      rfl, ⟨hc, rfl, rfl⟩⟩
+  · -- jcc rel32
+    intro h
+    cases hsem : (desc o).sem ⟨[‹Word›], s₁.flags.restrict (desc o).flagsIn⟩ with
+    | error e => simp [hsem, bind, Except.bind, Except.mapError] at h
+    | ok out =>
+        simp only [hsem, bind, Except.bind, Except.mapError, pure, Except.pure, Except.ok.injEq] at h
+        subst h
+        exact ⟨{ core := s₂.core,
+                 rip := if out.taken == some true then s₁.rip + UInt64.ofNat len + _
+                        else s₁.rip + UInt64.ofNat len,
+                 flags := s₁.flags },
+          by simp [bind, Except.bind, Except.mapError, pure, Except.pure],
+          ⟨hc, rfl, rfl⟩⟩
+  · -- ret
+    intro h
+    rw [← core_readReg_eq hc .rsp, ← memory_read64?_eq_of_writableSub hc.2.2]
+    cases hr : s₁.core.memory.read64? (s₁.core.readReg .rsp) with
+    | error e => simp [hr, bind, Except.bind, Except.mapError] at h
+    | ok tgt =>
+        simp only [hr, bind, Except.bind, Except.mapError, pure, Except.pure, Except.ok.injEq] at h
+        subst h
+        exact ⟨{ core := s₂.core.setReg .rsp (s₁.core.readReg .rsp + 8), rip := tgt, flags := s₁.flags },
+          by simp [bind, Except.bind, Except.mapError, pure, Except.pure],
+          ⟨core_setReg_writableSub hc .rsp _, rfl, rfl⟩⟩
+  · -- all other table rows via Op.exec
+    intro h
+    simp only [bind, Except.bind, Except.mapError] at h ⊢
+    split at h
+    · cases h
+    · rename_i res hmap
+      split at hmap
+      · cases hmap
+      · rename_i res' hx
+        simp only [Except.ok.injEq] at hmap
+        subst hmap
+        rcases res' with ⟨c₁', fl'⟩
+        simp only [pure, Except.pure, Except.ok.injEq] at h
+        subst h
+        obtain ⟨c₂', hx2, hc'⟩ := op_exec_writable_mono hc hx
+        exact ⟨{ core := c₂', rip := s₁.rip + UInt64.ofNat len, flags := fl' },
+          by simp [hx2, pure, Except.pure], ⟨hc', rfl, rfl⟩⟩
+
+theorem byteStep_writable_mono {text : ByteArray} {textBase : Word}
+    {s₁ s₂ s₁' : ByteEval.State} (hsub : StateWritableSub s₁ s₂)
+    (h : ByteEval.step text textBase s₁ = .ok s₁') :
+    ∃ s₂', ByteEval.step text textBase s₂ = .ok s₂' ∧ StateWritableSub s₁' s₂' := by
+  unfold ByteEval.step at h ⊢
+  rw [← hsub.2.1]
+  cases hd : Decode.decodeAt text (s₁.rip - textBase).toNat with
+  | none => rw [hd] at h; cases h
+  | some d =>
+      rw [hd] at h
+      exact byteExecute_writable_mono hsub h
+
+/-- **Permission Monotonicity for `ByteEval.run`**: weakening `writable` permissions (making
+additional bytes writable while preserving all bytes, registers, XMMs, flags, `rip`, and
+`readable` permissions) never breaks a successful execution and produces an execution with
+identical final bytes, registers, XMMs, flags, `rip`, and `readable` permissions! -/
+theorem byteRun_writable_mono {text : ByteArray} {textBase : Word} :
+    ∀ {fuel : Nat} {s₁ s₂ s₁' : ByteEval.State},
+      StateWritableSub s₁ s₂ →
+      ByteEval.run text textBase fuel s₁ = .ok s₁' →
+      ∃ s₂', ByteEval.run text textBase fuel s₂ = .ok s₂' ∧ StateWritableSub s₁' s₂'
+  | 0, _, s₂, _, hsub, h => by cases h; exact ⟨s₂, rfl, hsub⟩
+  | fuel + 1, s₁, s₂, s₁', hsub, h => by
+      unfold ByteEval.run at h ⊢
+      cases hs : ByteEval.step text textBase s₁ with
+      | error e => simp [hs, bind, Except.bind] at h
+      | ok mid₁ =>
+          simp only [hs, bind, Except.bind] at h
+          obtain ⟨mid₂, hs2, hmid⟩ := byteStep_writable_mono hsub hs
+          rw [hs2]
+          exact byteRun_writable_mono hmid h
+
 /-! ## 2. Verbatim Text-Slice Lifting (`byteRun_of_text_slice`, `specRun_of_text_slice`) -/
 
 private theorem decodeAt_lt_size {text : ByteArray} {off : Nat} {d : Decode.Decoded}
@@ -960,6 +1502,9 @@ theorem safeSteps_extern_call_sound
     {spec : ExternSpec} {abi : ExternAbi}
     (hcontract : SafeStepsExternContract spec codeBytes abi)
     -- Call-site alignment / return-slot / precondition / permission mask obligations
+    -- Note (`P1-1`): `spec.pre` and `FootprintPermOk` are evaluated on the virtual state
+    -- `stMasked` where the caller-owned return-address slot `[rspCall - 8, rspCall)` is masked
+    -- unwritable, then lifted back to unmasked `stCalleeEntry` via `byteRun_writable_mono`!
     (hcallAt : ∀ stCall, Related checked.program textBase holesCall mCall stCall →
       stCall.rip = textBase + UInt64.ofNat callOff ∧
       Memory.rangeAllowed stCall.core.memory.writable (stCall.core.readReg .rsp - 8) 8 = true ∧
@@ -971,9 +1516,12 @@ theorem safeSteps_extern_call_sound
           { core := { stCall.core.setReg .rsp (stCall.core.readReg .rsp - 8) with memory := memPush }
             rip := textBase + UInt64.ofNat targetOff
             flags := stCall.flags }
-        spec.pre (textBase + UInt64.ofNat targetOff) (stCall.rip + 5) stCalleeEntry ∧
-        FootprintPermOk spec stCalleeEntry ∧
-        (∀ fr ∈ mCall.returns, ∀ i < 8, ¬ spec.writeFootprint stCalleeEntry (fr.returnSlot + UInt64.ofNat i)))) :
+        let stMasked : ByteEval.State :=
+          maskReturnSlotState stCalleeEntry (stCall.core.readReg .rsp - 8)
+        spec.pre (textBase + UInt64.ofNat targetOff) (stCall.rip + 5) stMasked ∧
+        FootprintPermOk spec stMasked ∧
+        (∀ sF₁ sF₂, StateWritableSub sF₁ sF₂ → spec.post stMasked sF₁ → spec.post stCalleeEntry sF₂) ∧
+        (∀ fr ∈ mCall.returns, ∀ i < 8, ¬ spec.writeFootprint stMasked (fr.returnSlot + UInt64.ofNat i)))) :
     ∃ (callerFuel calleeFuel : Nat) (stCall stCalleeEntry stAfter : ByteEval.State),
       Related checked.program textBase holesCall mCall stCall ∧
       ByteEval.run linkedText textBase callerFuel st0 = .ok stCall ∧
@@ -986,9 +1534,11 @@ theorem safeSteps_extern_call_sound
       CalleeSavedOk stCall.core stAfter.core ∧
       stAfter.core.memory.readable = stCall.core.memory.readable ∧
       stAfter.core.memory.writable = stCall.core.memory.writable ∧
-      (∀ a, ¬ spec.writeFootprint stCalleeEntry a →
+      (∀ a, ¬ spec.writeFootprint (maskReturnSlotState stCalleeEntry (stCall.core.readReg .rsp - 8)) a →
         (∀ i < 8, a ≠ (stCall.core.readReg .rsp - 8) + UInt64.ofNat i) →
         stAfter.core.memory.bytes a = stCall.core.memory.bytes a) ∧
+      (∀ i < 8, stAfter.core.memory.bytes ((stCall.core.readReg .rsp - 8) + UInt64.ofNat i) =
+        stCalleeEntry.core.memory.bytes ((stCall.core.readReg .rsp - 8) + UInt64.ofNat i)) ∧
       FramesMapped checked.program textBase stAfter.core.memory mCall.returns ∧
       spec.post stCalleeEntry stAfter := by
   obtain ⟨callerFuel, stCall, hrunCaller0, hrelCall⟩ :=
@@ -1009,23 +1559,30 @@ theorem safeSteps_extern_call_sound
     { core := { stCall.core.setReg .rsp (stCall.core.readReg .rsp - 8) with memory := memPush }
       rip := textBase + UInt64.ofNat targetOff
       flags := stCall.flags }
+  let stMasked : ByteEval.State :=
+    maskReturnSlotState stCalleeEntry (stCall.core.readReg .rsp - 8)
   have hstepCall : ByteEval.step linkedText textBase stCall = .ok stCalleeEntry :=
     byteStep_call_rel32_of_slice hcallOpcode hcallDisp hcallFits hcallBound hripCall hpushOk
-  obtain ⟨hpre, hperm, hfrDisjWf⟩ := hcalleeObl memPush hpushOk
-  -- Verify return slot readback on callee entry
-  have hretSlot : stCalleeEntry.core.memory.read64? (stCalleeEntry.core.readReg .rsp) = .ok (stCall.rip + 5) := by
-    have hrspEntry : stCalleeEntry.core.readReg .rsp = stCall.core.readReg .rsp - 8 := by
-      simp [stCalleeEntry, Core.readReg, Core.setReg]
+  obtain ⟨hpre, hperm, hpostMono, hfrDisjWf⟩ := hcalleeObl memPush hpushOk
+  -- Verify return slot readback on masked callee entry (identical bytes and `readable`)
+  have hretSlot : stMasked.core.memory.read64? (stMasked.core.readReg .rsp) = .ok (stCall.rip + 5) := by
+    have hrspEntry : stMasked.core.readReg .rsp = stCall.core.readReg .rsp - 8 := by
+      simp [stMasked, maskReturnSlotState, stCalleeEntry, Core.readReg, Core.setReg]
     rw [hrspEntry]
+    change (maskReturnSlotMem memPush (stCall.core.readReg .rsp - 8)).read64? (stCall.core.readReg .rsp - 8) = _
+    rw [memory_read64?_eq_of_writableSub (maskReturnSlotMem_writableSub memPush _)]
     have hreadPerm : memPush.readable = stCall.core.memory.readable :=
       Memory.write64_readable _ _ _
-    simp only [stCalleeEntry, Memory.read64?, Memory.read?, Width.bytes, hreadPerm, hrPush,
-      ↓reduceIte, Except.ok.injEq]
+    simp only [Memory.read64?, Memory.read?, Width.bytes, hreadPerm, hrPush, ↓reduceIte, Except.ok.injEq]
     exact Memory.read64_write64 _ _ _
-  -- Invoke generic `SafeStepsExternContract.frame_preserved` on `codeBytes`
-  obtain ⟨calleeFuel, stAfter, hrunBlob, _, hripAfter, hrspAfter, hcsEntry, hreadEq, hwriteEq,
-    hbytesOut, hpost⟩ :=
+  -- Invoke generic `SafeStepsExternContract.frame_preserved` on masked `stMasked`
+  obtain ⟨calleeFuel, stAfterMasked, hrunBlobMasked, _, hripAfterM, hrspAfterM, hcsEntryM,
+    _, _, hbytesOutM, hpostM⟩ :=
     hcontract.frame_preserved rfl hretSlot hpre hperm
+  -- Lift masked execution to unmasked `stCalleeEntry` via `byteRun_writable_mono`
+  obtain ⟨stAfter, hrunBlob, hsubAfter⟩ :=
+    byteRun_writable_mono (maskReturnSlotState_writableSub stCalleeEntry (stCall.core.readReg .rsp - 8))
+      hrunBlobMasked
   -- Lift external blob execution from `codeBytes` at `textBase + targetOff` into `linkedText`
   obtain ⟨_, restBlob, hdropBlob⟩ := drop_eq_of_elfRead_slice hblobSlice
   have hrunBlobLinked : ByteEval.run linkedText textBase calleeFuel stCalleeEntry = .ok stAfter :=
@@ -1034,39 +1591,70 @@ theorem safeSteps_extern_call_sound
   have hrunTotal : ByteEval.run linkedText textBase (callerFuel + 1 + calleeFuel) st0 = .ok stAfter := by
     rw [IxMP.byteRun_add, IxMP.byteRun_add, hrunCaller]
     simp only [bind, Except.bind, ByteEval.run, hstepCall, hrunBlobLinked]
-  -- Check rsp restoration
+  -- Extract rip, rsp, callee-saved regs, permissions, and bytes from `hsubAfter` + `byteRun_preserves_unwritable`
+  have hripAfter : stAfter.rip = stCall.rip + 5 := hsubAfter.2.1.symm.trans hripAfterM
   have hrspRestored : stAfter.core.readReg .rsp = stCall.core.readReg .rsp := by
-    have hrspEntry : stCalleeEntry.core.readReg .rsp = stCall.core.readReg .rsp - 8 := by
-      simp [stCalleeEntry, Core.readReg, Core.setReg]
-    rw [hrspAfter, hrspEntry]
+    have hrspM : stAfter.core.readReg .rsp = stAfterMasked.core.readReg .rsp :=
+      (core_readReg_eq hsubAfter.1 .rsp).symm
+    have hrspEntry : stMasked.core.readReg .rsp = stCall.core.readReg .rsp - 8 := by
+      simp [stMasked, maskReturnSlotState, stCalleeEntry, Core.readReg, Core.setReg]
+    rw [hrspM, hrspAfterM, hrspEntry]
     apply UInt64.toBitVec_inj.mp
     simp only [UInt64.toBitVec_add, UInt64.toBitVec_sub]
     grind
-  -- Check callee-saved preservation from `stCall` through `stCalleeEntry` to `stAfter`
-  have hcsCallEntry : CalleeSavedOk stCall.core stCalleeEntry.core := by
-    refine ⟨?_, ?_, ?_, ?_, ?_, ?_⟩ <;> simp [stCalleeEntry, Core.readReg, Core.setReg]
-  have hcsTotal : CalleeSavedOk stCall.core stAfter.core := hcsCallEntry.trans hcsEntry
-  -- Check permissions preservation from `stCall`
+  have hcsCallEntry : CalleeSavedOk stCall.core stMasked.core := by
+    refine ⟨?_, ?_, ?_, ?_, ?_, ?_⟩ <;>
+      simp [stMasked, maskReturnSlotState, stCalleeEntry, Core.readReg, Core.setReg]
+  have hcsAfterEq : CalleeSavedOk stAfterMasked.core stAfter.core :=
+    ⟨(core_readReg_eq hsubAfter.1 .rbx).symm, (core_readReg_eq hsubAfter.1 .rbp).symm,
+     (core_readReg_eq hsubAfter.1 .r12).symm, (core_readReg_eq hsubAfter.1 .r13).symm,
+     (core_readReg_eq hsubAfter.1 .r14).symm, (core_readReg_eq hsubAfter.1 .r15).symm⟩
+  have hcsTotal : CalleeSavedOk stCall.core stAfter.core :=
+    (hcsCallEntry.trans hcsEntryM).trans hcsAfterEq
+  -- Permissions preserved from `stCall` via `byteRun_preserves_unwritable` on unmasked `hrunBlob`
+  have hblobPres := byteRun_preserves_unwritable hrunBlob
   have hpushPres := memory_write64?_preserves_unwritable hpushOk
   have hreadTotal : stAfter.core.memory.readable = stCall.core.memory.readable :=
-    hreadEq.trans hpushPres.1
+    hblobPres.1.trans hpushPres.1
   have hwriteTotal : stAfter.core.memory.writable = stCall.core.memory.writable :=
-    hwriteEq.trans hpushPres.2.1
-  -- Check byte-for-byte frame preservation outside `writeFootprint ∪ [rspCall - 8, rspCall)`
-  have hbytesTotal : ∀ a, ¬ spec.writeFootprint stCalleeEntry a →
+    hblobPres.2.1.trans hpushPres.2.1
+  -- Byte-for-byte frame preservation outside `writeFootprint stMasked ∪ [rspCall - 8, rspCall)`
+  have hbytesAfterEq : stAfter.core.memory.bytes = stAfterMasked.core.memory.bytes :=
+    hsubAfter.1.2.2.1.symm
+  have hbytesOut : ∀ a, ¬ spec.writeFootprint stMasked a →
+      stAfter.core.memory.bytes a = stCalleeEntry.core.memory.bytes a := by
+    intro a hnotWf
+    rw [hbytesAfterEq, hbytesOutM a hnotWf]
+    rfl
+  have hbytesTotal : ∀ a, ¬ spec.writeFootprint stMasked a →
       (∀ i < 8, a ≠ (stCall.core.readReg .rsp - 8) + UInt64.ofNat i) →
       stAfter.core.memory.bytes a = stCall.core.memory.bytes a := by
     intro a hnotWf hnotSlot
     rw [hbytesOut a hnotWf]
     exact Memory.write64_bytes_outside _ _ _ a hnotSlot
-  -- Check caller active `FramesMapped` preserved
+  -- Callee cannot overwrite its own caller-owned return slot `[rspCall - 8, rspCall)`!
+  have hretSlotUntouched : ∀ i < 8,
+      stAfter.core.memory.bytes ((stCall.core.readReg .rsp - 8) + UInt64.ofNat i) =
+        stCalleeEntry.core.memory.bytes ((stCall.core.readReg .rsp - 8) + UInt64.ofNat i) := by
+    intro i hi
+    have hmaskedPres := byteRun_preserves_unwritable hrunBlobMasked
+    have hnw : stMasked.core.memory.writable ((stCall.core.readReg .rsp - 8) + UInt64.ofNat i) = false := by
+      have hin : inReturnSlotBool (stCall.core.readReg .rsp - 8)
+          ((stCall.core.readReg .rsp - 8) + UInt64.ofNat i) = true :=
+        (inReturnSlotBool_eq_true_iff _ _).mpr ⟨i, hi, rfl⟩
+      simp [stMasked, maskReturnSlotState, maskReturnSlotMem, hin]
+    rw [hbytesAfterEq, hmaskedPres.2.2 _ hnw]
+    rfl
+  -- Caller active `FramesMapped` preserved
   have hframesPush : FramesMapped checked.program textBase stCalleeEntry.core.memory mCall.returns :=
     hrelCall.core.frames.write (stCall.core.readReg .rsp - 8) (stCall.rip + 5) 8 hfrDisj
   have hframesAfter : FramesMapped checked.program textBase stAfter.core.memory mCall.returns :=
     framesMapped_preserved_of_footprint hframesPush hbytesOut hfrDisjWf
+  have hpostAfter : spec.post stCalleeEntry stAfter := hpostMono stAfterMasked stAfter hsubAfter hpostM
   exact ⟨callerFuel, calleeFuel, stCall, stCalleeEntry, stAfter, hrelCall,
     hrunCaller, hstepCall, hrunTotal, IxMP.specRun_of_byteRun hrunTotal,
-    hripAfter, hrspRestored, hcsTotal, hreadTotal, hwriteTotal, hbytesTotal, hframesAfter, hpost⟩
+    hripAfter, hrspRestored, hcsTotal, hreadTotal, hwriteTotal, hbytesTotal, hretSlotUntouched,
+    hframesAfter, hpostAfter⟩
 
 /-- **Generic Linked Static W^X ELF64 External FFI Soundness (`linked_extern_elf_sound`)**:
 For ANY `input : Exe.LinkedInput` certified by `Exe.writeLinkedChecked input = .ok cert`
@@ -1084,7 +1672,8 @@ For ANY `input : Exe.LinkedInput` certified by `Exe.writeLinkedChecked input = .
    `cert.unit.mergedText` (and equivalently in the independent architectural spec
    `X86.Spec.specRun`) transfers control cleanly to `targetOff`, returns to `stCall.rip + 5`,
    restores `rsp`, preserves all callee-saved registers `{rbx, rbp, r12..r15}`, preserves
-   permissions and all caller memory outside `writeFootprint ∪ [rspCall - 8, rspCall)`, and
+   permissions, leaves the return slot `[rspCall - 8, rspCall)` untouched by the callee,
+   preserves all caller memory outside `writeFootprint ∪ [rspCall - 8, rspCall)`, and
    establishes `spec.post`! -/
 theorem linked_extern_elf_sound
     {input : Exe.LinkedInput} {cert : Exe.CertifiedLinked input}
@@ -1120,8 +1709,11 @@ theorem linked_extern_elf_sound
           { core := { stCall.core.setReg .rsp (stCall.core.readReg .rsp - 8) with memory := memPush }
             rip := textBase + UInt64.ofNat targetOff
             flags := stCall.flags }
-        spec.pre (textBase + UInt64.ofNat targetOff) (stCall.rip + 5) stCalleeEntry ∧
-        FootprintPermOk spec stCalleeEntry) →
+        let stMasked : ByteEval.State :=
+          maskReturnSlotState stCalleeEntry (stCall.core.readReg .rsp - 8)
+        spec.pre (textBase + UInt64.ofNat targetOff) (stCall.rip + 5) stMasked ∧
+        FootprintPermOk spec stMasked ∧
+        (∀ sF₁ sF₂, StateWritableSub sF₁ sF₂ → spec.post stMasked sF₁ → spec.post stCalleeEntry sF₂)) →
       ∃ (calleeFuel : Nat) (stCalleeEntry stAfter : ByteEval.State),
         ByteEval.step cert.unit.mergedText textBase stCall = .ok stCalleeEntry ∧
         ByteEval.run cert.unit.mergedText textBase (1 + calleeFuel) stCall = .ok stAfter ∧
@@ -1132,9 +1724,11 @@ theorem linked_extern_elf_sound
         CalleeSavedOk stCall.core stAfter.core ∧
         stAfter.core.memory.readable = stCall.core.memory.readable ∧
         stAfter.core.memory.writable = stCall.core.memory.writable ∧
-        (∀ a, ¬ spec.writeFootprint stCalleeEntry a →
+        (∀ a, ¬ spec.writeFootprint (maskReturnSlotState stCalleeEntry (stCall.core.readReg .rsp - 8)) a →
           (∀ i < 8, a ≠ (stCall.core.readReg .rsp - 8) + UInt64.ofNat i) →
           stAfter.core.memory.bytes a = stCall.core.memory.bytes a) ∧
+        (∀ i < 8, stAfter.core.memory.bytes ((stCall.core.readReg .rsp - 8) + UInt64.ofNat i) =
+          stCalleeEntry.core.memory.bytes ((stCall.core.readReg .rsp - 8) + UInt64.ofNat i)) ∧
         spec.post stCalleeEntry stAfter) := by
   obtain ⟨hStaticWX, hNote, hText, _, hRelocsExe, _, _⟩ := writeLinkedChecked_valid_wx hcert
   -- Extract exact relocation properties from `cert.unit.applied` + `hRelocsExe`
@@ -1162,43 +1756,74 @@ theorem linked_extern_elf_sound
     { core := { stCall.core.setReg .rsp (stCall.core.readReg .rsp - 8) with memory := memPush }
       rip := textBase + UInt64.ofNat targetOff
       flags := stCall.flags }
+  let stMasked : ByteEval.State :=
+    maskReturnSlotState stCalleeEntry (stCall.core.readReg .rsp - 8)
   have hro : (r.offset - 1) + 1 = r.offset := by omega
   have hstepCall : ByteEval.step cert.unit.mergedText textBase stCall = .ok stCalleeEntry :=
     byteStep_call_rel32_of_slice hcallOpcode (by rwa [hro]) (by rwa [hro]) (by omega) hripCall hpushOk
-  obtain ⟨hpre, hperm⟩ := hcalleeObl memPush hpushOk
-  have hretSlot : stCalleeEntry.core.memory.read64? (stCalleeEntry.core.readReg .rsp) = .ok (stCall.rip + 5) := by
-    have hrspEntry : stCalleeEntry.core.readReg .rsp = stCall.core.readReg .rsp - 8 := by
-      simp [stCalleeEntry, Core.readReg, Core.setReg]
+  obtain ⟨hpre, hperm, hpostMono⟩ := hcalleeObl memPush hpushOk
+  have hretSlot : stMasked.core.memory.read64? (stMasked.core.readReg .rsp) = .ok (stCall.rip + 5) := by
+    have hrspEntry : stMasked.core.readReg .rsp = stCall.core.readReg .rsp - 8 := by
+      simp [stMasked, maskReturnSlotState, stCalleeEntry, Core.readReg, Core.setReg]
     rw [hrspEntry]
+    change (maskReturnSlotMem memPush (stCall.core.readReg .rsp - 8)).read64? (stCall.core.readReg .rsp - 8) = _
+    rw [memory_read64?_eq_of_writableSub (maskReturnSlotMem_writableSub memPush _)]
     have hreadPerm : memPush.readable = stCall.core.memory.readable :=
       Memory.write64_readable _ _ _
-    simp only [stCalleeEntry, Memory.read64?, Memory.read?, Width.bytes, hreadPerm, hrPush,
-      ↓reduceIte, Except.ok.injEq]
+    simp only [Memory.read64?, Memory.read?, Width.bytes, hreadPerm, hrPush, ↓reduceIte, Except.ok.injEq]
     exact Memory.read64_write64 _ _ _
-  obtain ⟨calleeFuel, stAfter, hrunBlob, _, hripAfter, hrspAfter, hcsEntry, hreadEq, hwriteEq,
-    hbytesOut, hpost⟩ :=
+  obtain ⟨calleeFuel, stAfterMasked, hrunBlobMasked, _, hripAfterM, hrspAfterM, hcsEntryM,
+    _, _, hbytesOutM, hpostM⟩ :=
     hcontract.frame_preserved rfl hretSlot hpre hperm
+  obtain ⟨stAfter, hrunBlob, hsubAfter⟩ :=
+    byteRun_writable_mono (maskReturnSlotState_writableSub stCalleeEntry (stCall.core.readReg .rsp - 8))
+      hrunBlobMasked
   obtain ⟨_, restBlob, hdropBlob⟩ := drop_eq_of_elfRead_slice hblobSlice
   have hrunBlobLinked : ByteEval.run cert.unit.mergedText textBase calleeFuel stCalleeEntry = .ok stAfter :=
     byteRun_of_text_slice hdropBlob hblobBound hrunBlob
   have hrunTotal : ByteEval.run cert.unit.mergedText textBase (1 + calleeFuel) stCall = .ok stAfter := by
     rw [IxMP.byteRun_add]
     simp only [ByteEval.run, hstepCall, bind, Except.bind, hrunBlobLinked]
+  have hripAfter : stAfter.rip = stCall.rip + 5 := hsubAfter.2.1.symm.trans hripAfterM
   have hrspRestored : stAfter.core.readReg .rsp = stCall.core.readReg .rsp := by
-    have hrspEntry : stCalleeEntry.core.readReg .rsp = stCall.core.readReg .rsp - 8 := by
-      simp [stCalleeEntry, Core.readReg, Core.setReg]
-    rw [hrspAfter, hrspEntry]
+    have hrspM : stAfter.core.readReg .rsp = stAfterMasked.core.readReg .rsp :=
+      (core_readReg_eq hsubAfter.1 .rsp).symm
+    have hrspEntry : stMasked.core.readReg .rsp = stCall.core.readReg .rsp - 8 := by
+      simp [stMasked, maskReturnSlotState, stCalleeEntry, Core.readReg, Core.setReg]
+    rw [hrspM, hrspAfterM, hrspEntry]
     apply UInt64.toBitVec_inj.mp
     simp only [UInt64.toBitVec_add, UInt64.toBitVec_sub]
     grind
-  have hcsCallEntry : CalleeSavedOk stCall.core stCalleeEntry.core := by
-    refine ⟨?_, ?_, ?_, ?_, ?_, ?_⟩ <;> simp [stCalleeEntry, Core.readReg, Core.setReg]
+  have hcsCallEntry : CalleeSavedOk stCall.core stMasked.core := by
+    refine ⟨?_, ?_, ?_, ?_, ?_, ?_⟩ <;>
+      simp [stMasked, maskReturnSlotState, stCalleeEntry, Core.readReg, Core.setReg]
+  have hcsAfterEq : CalleeSavedOk stAfterMasked.core stAfter.core :=
+    ⟨(core_readReg_eq hsubAfter.1 .rbx).symm, (core_readReg_eq hsubAfter.1 .rbp).symm,
+     (core_readReg_eq hsubAfter.1 .r12).symm, (core_readReg_eq hsubAfter.1 .r13).symm,
+     (core_readReg_eq hsubAfter.1 .r14).symm, (core_readReg_eq hsubAfter.1 .r15).symm⟩
+  have hblobPres := byteRun_preserves_unwritable hrunBlob
   have hpushPres := memory_write64?_preserves_unwritable hpushOk
+  have hbytesAfterEq : stAfter.core.memory.bytes = stAfterMasked.core.memory.bytes :=
+    hsubAfter.1.2.2.1.symm
+  have hretSlotUntouched : ∀ i < 8,
+      stAfter.core.memory.bytes ((stCall.core.readReg .rsp - 8) + UInt64.ofNat i) =
+        stCalleeEntry.core.memory.bytes ((stCall.core.readReg .rsp - 8) + UInt64.ofNat i) := by
+    intro i hi
+    have hmaskedPres := byteRun_preserves_unwritable hrunBlobMasked
+    have hnw : stMasked.core.memory.writable ((stCall.core.readReg .rsp - 8) + UInt64.ofNat i) = false := by
+      have hin : inReturnSlotBool (stCall.core.readReg .rsp - 8)
+          ((stCall.core.readReg .rsp - 8) + UInt64.ofNat i) = true :=
+        (inReturnSlotBool_eq_true_iff _ _).mpr ⟨i, hi, rfl⟩
+      simp [stMasked, maskReturnSlotState, maskReturnSlotMem, hin]
+    rw [hbytesAfterEq, hmaskedPres.2.2 _ hnw]
+    rfl
   refine ⟨calleeFuel, stCalleeEntry, stAfter, hstepCall, hrunTotal,
-    IxMP.specRun_of_byteRun hrunTotal, hripAfter, hrspRestored, hcsCallEntry.trans hcsEntry,
-    hreadEq.trans hpushPres.1, hwriteEq.trans hpushPres.2.1, ?_, hpost⟩
+    IxMP.specRun_of_byteRun hrunTotal, hripAfter, hrspRestored,
+    (hcsCallEntry.trans hcsEntryM).trans hcsAfterEq,
+    hblobPres.1.trans hpushPres.1, hblobPres.2.1.trans hpushPres.2.1, ?_, hretSlotUntouched,
+    hpostMono stAfterMasked stAfter hsubAfter hpostM⟩
   intro a hnotWf hnotSlot
-  rw [hbytesOut a hnotWf]
+  rw [hbytesAfterEq, hbytesOutM a hnotWf]
   exact Memory.write64_bytes_outside _ _ _ a hnotSlot
 
 end IxCC.Argument.AccFfi

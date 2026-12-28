@@ -109,10 +109,24 @@ structure ExternAbi where
   ctRequired : Bool := false
   deriving BEq, DecidableEq, Repr, Inhabited
 
-/-- Canonical wire well-formedness predicate for `ExternAbi`. -/
+/-- Popcount of the low 6 SysV argument GPR bits (`bit 0 = rdi .. bit 5 = r9`). -/
+def popcount6 (mask : UInt8) : Nat :=
+  let m := mask.toNat
+  (m % 2) + ((m / 2) % 2) + ((m / 4) % 2) + ((m / 8) % 2) + ((m / 16) % 2) + ((m / 32) % 2)
+
+/-- Upper bound on supported 8-byte stack parameter words (`≤ 16`, i.e., `≤ 128 B`). -/
+def maxStackParamWords : Nat := 16
+
+/-- Canonical wire well-formedness predicate for `ExternAbi`.
+Enforces SysV AMD64 GPR arity (`≤ 6`), exact `argRegMask` consistency with `regArity`
+(no bits outside `0..regArity-1` and `popcount6 argRegMask = regArity`), bounded
+`stackParamWords ≤ 16`, valid `retRegs ≤ 2`, and 8-byte aligned `maxStackBytes`. -/
 def ExternAbi.wf (abi : ExternAbi) : Prop :=
   abi.regArity.toNat ≤ 6 ∧
   abi.argRegMask.toNat < 64 ∧
+  abi.argRegMask.toNat < 2 ^ abi.regArity.toNat ∧
+  popcount6 abi.argRegMask = abi.regArity.toNat ∧
+  abi.stackParamWords.toNat ≤ maxStackParamWords ∧
   abi.retRegs.toNat ≤ 2 ∧
   abi.maxStackBytes.toNat % 8 = 0
 
@@ -120,6 +134,9 @@ def ExternAbi.wf (abi : ExternAbi) : Prop :=
 def ExternAbi.wfBool (abi : ExternAbi) : Bool :=
   decide (abi.regArity.toNat ≤ 6) &&
   decide (abi.argRegMask.toNat < 64) &&
+  decide (abi.argRegMask.toNat < 2 ^ abi.regArity.toNat) &&
+  (popcount6 abi.argRegMask == abi.regArity.toNat) &&
+  decide (abi.stackParamWords.toNat ≤ maxStackParamWords) &&
   decide (abi.retRegs.toNat ≤ 2) &&
   (abi.maxStackBytes.toNat % 8 == 0)
 
