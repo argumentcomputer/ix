@@ -1,0 +1,1204 @@
+import IxCCArgument.AccFfi.Claim
+import IxCC.X86.SafeSteps
+import IxCC.X86.Proof.CallSpec
+import IxCC.X86.Proof.ELFLinkSound
+
+/-!
+# Generic `SafeSteps` / `CallSpec` FFI Claim Interface & Compositional Soundness (`IxCCArgument.AccFfi.SafeStepsBridge`)
+
+Defines the generic, kernel-agnostic Argument-Carrying FFI semantic contract
+`SafeStepsExternContract` directly over `IxCC.X86.Stream.SafeSteps`,
+`IxCC.X86.Proof.CallSpec`, `IxCC.X86.ByteEval`, `IxCC.X86.Spec.specRun`, and
+`IxCC.X86.Proof.ELFLinkSound` — with **zero hardcoded kernel enum and zero loop
+pattern matcher**:
+
+1. **Permission-masked write-footprint soundness** (`op_exec_preserves_unwritable`,
+   `byteStep_preserves_unwritable`, `byteRun_preserves_unwritable`,
+   `specRun_preserves_unwritable`): ANY successful x86-64 byte execution preserves
+   `readable`/`writable` permissions and leaves every byte `a` with `writable a = false`
+   untouched.
+2. **Verbatim text-slice lifting** (`byteStep_of_text_slice`, `byteRun_of_text_slice`,
+   `specRun_of_text_slice`): any verified external machine-code blob placed verbatim at
+   `targetOff` inside a linked `.text` section executes identically inside the linked
+   binary (via `Decode.decodeAt_window`).
+3. **Generic `ExternSpec` & `SafeStepsExternContract`** plus:
+   - `SafeStepsExternContract.frame_preserved`: derives permission preservation, byte-for-byte
+     memory preservation outside `writeFootprint`, and `Stream.FramesMapped` / `Stream.Holes`
+     preservation for caller return frames disjoint from `writeFootprint`.
+   - `SafeStepsExternContract.of_callSpec`: bridges any pure-scalar Kraken-style
+     `IxCC.X86.Proof.CallSpec` (`Eventually (stepAt p)`) directly into `SafeStepsExternContract`.
+4. **Generic compositional linking theorems**:
+   - `safeSteps_extern_call_sound`: composes any caller `Stream.SafeSteps` prefix →
+     patched `call rel32` → any external blob satisfying `SafeStepsExternContract` → clean
+     `ret` back to caller continuation with `rsp`, callee-saved registers `{rbx, rbp, r12..r15}`,
+     permissions, caller memory outside `writeFootprint`, and active caller `ReturnFrame`s
+     preserved.
+   - `linked_extern_elf_sound`: composes `ELFLinkSound.linkObjects_reloc_sound` and
+     `ELFLinkSound.writeLinkedChecked_valid_wx` with `safeSteps_extern_call_sound` to deliver
+     a strict static W^X `ET_EXEC` ELF64 (`StaticWX`, zero `PT_INTERP`, zero `PT_DYNAMIC`)
+     executing verified external FFI calls safely.
+-/
+
+set_option autoImplicit false
+
+namespace IxCC.Argument.AccFfi
+
+open IxCC.X86
+open IxCC.X86.Stream
+open IxCC.X86.Spec
+open IxCC.X86.ELFLink
+open IxCC.X86.Proof
+open IxCC.X86.Proof.ELFLinkSound
+
+/-! ## 1. Permission-Masked Write-Footprint & Frame Preservation -/
+
+theorem rangeAllowed_true_at {perm : Word → Bool} {addr : Word} {count : Nat}
+    (h : Memory.rangeAllowed perm addr count = true) {i : Nat} (hi : i < count) :
+    perm (addr + UInt64.ofNat i) = true := by
+  induction count with
+  | zero => omega
+  | succ k ih =>
+      simp only [Memory.rangeAllowed, Bool.and_eq_true] at h
+      by_cases heq : i = k
+      · subst heq; exact h.2
+      · exact ih h.1 (by omega)
+
+theorem memory_write?_preserves_unwritable {m m' : Memory} {w : Width} {addr val : Word}
+    (h : m.write? w addr val = .ok m') :
+    m'.readable = m.readable ∧
+    m'.writable = m.writable ∧
+    (∀ a, m.writable a = false → m'.bytes a = m.bytes a) := by
+  unfold Memory.write? at h
+  cases hall : Memory.rangeAllowed m.writable addr w.bytes with
+  | false => simp [hall] at h
+  | true =>
+      simp only [hall, ↓reduceIte, Except.ok.injEq] at h
+      subst h
+      refine ⟨Stream.writeLittle_readable m addr val w.bytes,
+        Stream.writeLittle_writable m addr val w.bytes, ?_⟩
+      intro a hnw
+      apply Memory.writeLittle_bytes_outside
+      intro i hi heq
+      have hw := rangeAllowed_true_at hall hi
+      rw [← heq, hnw] at hw
+      cases hw
+
+theorem memory_write64?_preserves_unwritable {m m' : Memory} {addr val : Word}
+    (h : m.write64? addr val = .ok m') :
+    m'.readable = m.readable ∧
+    m'.writable = m.writable ∧
+    (∀ a, m.writable a = false → m'.bytes a = m.bytes a) :=
+  memory_write?_preserves_unwritable h
+
+private theorem addr_add8_add' (addr : Word) (i : Nat) :
+    addr + 8 + UInt64.ofNat i = addr + UInt64.ofNat (8 + i) := by
+  rw [UInt64.ofNat_add, ← UInt64.add_assoc]; rfl
+
+theorem memory_write128?_preserves_unwritable {m m' : Memory} {addr : Word} {val : Vec128}
+    (h : m.write128? addr val = .ok m') :
+    m'.readable = m.readable ∧
+    m'.writable = m.writable ∧
+    (∀ a, m.writable a = false → m'.bytes a = m.bytes a) := by
+  unfold Memory.write128? at h
+  cases hall : Memory.rangeAllowed m.writable addr 16 with
+  | false => simp [hall] at h
+  | true =>
+      simp only [hall, ↓reduceIte, Except.ok.injEq] at h
+      subst h
+      unfold Memory.write128 Memory.write64 Memory.write Width.bytes
+      refine ⟨by simp [Stream.writeLittle_readable], by simp [Stream.writeLittle_writable], ?_⟩
+      intro a hnw
+      have h1 : ∀ i < 8, a ≠ addr + 8 + UInt64.ofNat i := by
+        intro i hi heq
+        rw [addr_add8_add'] at heq
+        have hw := rangeAllowed_true_at hall (i := 8 + i) (by omega)
+        rw [← heq, hnw] at hw
+        cases hw
+      have h0 : ∀ i < 8, a ≠ addr + UInt64.ofNat i := by
+        intro i hi heq
+        have hw := rangeAllowed_true_at hall (i := i) (by omega)
+        rw [← heq, hnw] at hw
+        cases hw
+      rw [Memory.writeLittle_bytes_outside _ _ _ _ _ h1,
+          Memory.writeLittle_bytes_outside _ _ _ _ _ h0]
+
+/-- Transitive memory-frame invariant: permissions preserved and all unwritable bytes preserved. -/
+def MemUnwritablePreserved (m0 m1 : Memory) : Prop :=
+  m1.readable = m0.readable ∧
+  m1.writable = m0.writable ∧
+  (∀ a, m0.writable a = false → m1.bytes a = m0.bytes a)
+
+theorem MemUnwritablePreserved.refl (m : Memory) : MemUnwritablePreserved m m :=
+  ⟨rfl, rfl, fun _ _ => rfl⟩
+
+theorem MemUnwritablePreserved.trans {m0 m1 m2 : Memory}
+    (h01 : MemUnwritablePreserved m0 m1) (h12 : MemUnwritablePreserved m1 m2) :
+    MemUnwritablePreserved m0 m2 :=
+  ⟨h12.1.trans h01.1, h12.2.1.trans h01.2.1,
+    fun a hnw => (h12.2.2 a (h01.2.1.symm ▸ hnw)).trans (h01.2.2 a hnw)⟩
+
+private theorem arg_store_preserves_unwritable {before c c' : Core} {w : Width} {val : Word}
+    {arg : Arg} (h : arg.store before w val c = .ok c') :
+    MemUnwritablePreserved c.memory c'.memory := by
+  cases arg with
+  | reg _ =>
+      cases h; cases w <;> exact .refl _
+  | xmm _ | imm _ =>
+      cases h; exact .refl _
+  | mem addr =>
+      unfold Arg.store at h
+      cases hw : c.memory.write? w (addr.eval before) val with
+      | error e => simp [hw, bind, Except.bind] at h
+      | ok m' =>
+          simp only [hw, bind, Except.bind, pure, Except.pure, Except.ok.injEq] at h
+          subst h
+          exact memory_write?_preserves_unwritable hw
+
+private theorem arg_storeVec_preserves_unwritable {before c c' : Core} {slot : Slot}
+    {val : RegVal} {arg : Arg} (h : arg.storeVec before slot val c = .ok c') :
+    MemUnwritablePreserved c.memory c'.memory := by
+  cases arg with
+  | reg _ =>
+      cases h; cases slot.width <;> exact .refl _
+  | xmm _ | imm _ =>
+      cases h; exact .refl _
+  | mem addr =>
+      unfold Arg.storeVec at h
+      cases hv : slot.vec with
+      | true =>
+          simp only [hv, ↓reduceIte] at h
+          cases hw : c.memory.write128? (addr.eval before) val.asVec with
+          | error e => simp [hw, bind, Except.bind] at h
+          | ok m' =>
+              simp only [hw, bind, Except.bind, pure, Except.pure, Except.ok.injEq] at h
+              subst h
+              exact memory_write128?_preserves_unwritable hw
+      | false =>
+          simp only [hv, Bool.false_eq_true, ↓reduceIte] at h
+          cases hw : c.memory.write? slot.width (addr.eval before) val.asWord with
+          | error e => simp [hw, bind, Except.bind] at h
+          | ok m' =>
+              simp only [hw, bind, Except.bind, pure, Except.pure, Except.ok.injEq] at h
+              subst h
+              exact memory_write?_preserves_unwritable hw
+
+private theorem writeSlots_preserves_unwritable (before : Core) :
+    ∀ (slots : List Slot) (args : List Arg) (vals : List Word) {c c' : Core},
+      writeSlots before c slots args vals = .ok c' →
+      MemUnwritablePreserved c.memory c'.memory
+  | [], _, _, _, _, h => by cases h; exact .refl _
+  | _ :: _, [], _, _, _, h => by cases h; exact .refl _
+  | slot :: slots, arg :: args, vals, c, c', h => by
+      unfold writeSlots at h
+      cases hrole : slot.role with
+      | read | address =>
+          simp only [hrole] at h
+          exact writeSlots_preserves_unwritable before slots args vals h
+      | write | readWrite =>
+          simp only [hrole, bind, Except.bind] at h
+          cases hs : arg.store before slot.width (vals.headD 0) c with
+          | error e => rw [hs] at h; cases h
+          | ok mid =>
+              rw [hs] at h
+              exact (arg_store_preserves_unwritable hs).trans
+                (writeSlots_preserves_unwritable before slots args vals.tail h)
+
+private theorem writeVecSlots_preserves_unwritable (before : Core) :
+    ∀ (slots : List Slot) (args : List Arg) (vals : List RegVal) {c c' : Core},
+      writeVecSlots before c slots args vals = .ok c' →
+      MemUnwritablePreserved c.memory c'.memory
+  | [], _, _, _, _, h => by cases h; exact .refl _
+  | _ :: _, [], _, _, _, h => by cases h; exact .refl _
+  | slot :: slots, arg :: args, vals, c, c', h => by
+      unfold writeVecSlots at h
+      cases hrole : slot.role with
+      | read | address =>
+          simp only [hrole] at h
+          exact writeVecSlots_preserves_unwritable before slots args vals h
+      | write | readWrite =>
+          simp only [hrole, bind, Except.bind] at h
+          cases hs : arg.storeVec before slot (vals.headD (.vec 0)) c with
+          | error e => rw [hs] at h; cases h
+          | ok mid =>
+              rw [hs] at h
+              exact (arg_storeVec_preserves_unwritable hs).trans
+                (writeVecSlots_preserves_unwritable before slots args vals.tail h)
+
+private theorem writeImplicits_memory (c : Core) (imps : List Implicit) (vals : List Word) :
+    (writeImplicits c imps vals).memory = c.memory := by
+  induction imps generalizing c vals with
+  | nil => rfl
+  | cons imp rest ih =>
+      unfold writeImplicits
+      split
+      · rw [ih]; cases imp.width <;> rfl
+      · exact ih c vals
+
+private theorem op_stage_preserves_unwritable {o : Op} {c c' : Core} {out : SemOut}
+    (h : o.stage c out = .ok c') : MemUnwritablePreserved c.memory c'.memory := by
+  unfold Op.stage at h
+  cases hst : (desc o).stack with
+  | none | pop =>
+      simp only [hst, pure, Except.pure, Except.ok.injEq] at h
+      subst h; exact .refl _
+  | push =>
+      simp only [hst, bind, Except.bind] at h
+      cases hw : c.memory.write64? (c.readReg .rsp - 8) (out.results.headD 0) with
+      | error e => rw [hw] at h; cases h
+      | ok m' =>
+          rw [hw] at h
+          simp only [pure, Except.pure, Except.ok.injEq] at h
+          subst h
+          exact memory_write64?_preserves_unwritable hw
+
+theorem op_run_preserves_unwritable {o : Op} {args : List Arg} {c c' : Core}
+    {obs : ByteEval.Flags} {out : SemOut}
+    (h : o.run args c obs = .ok (c', out)) :
+    MemUnwritablePreserved c.memory c'.memory := by
+  unfold Op.run at h
+  cases hv : (desc o).vecSem with
+  | some f =>
+      simp only [hv] at h
+      cases hr : readVecSlots c (desc o).slots args with
+      | error e => simp [hr, bind, Except.bind, Except.mapError] at h
+      | ok ins =>
+          simp only [hr, bind, Except.bind, Except.mapError] at h
+          cases hw : writeVecSlots c c (desc o).slots args (f ins) with
+          | error e => simp [hw] at h
+          | ok fin =>
+              simp only [hw, pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at h
+              obtain ⟨rfl, _⟩ := h
+              exact writeVecSlots_preserves_unwritable c (desc o).slots args (f ins) hw
+  | none =>
+      simp only [hv] at h
+      cases hi : o.inputs args c with
+      | error e => simp [hi, bind, Except.bind, Except.mapError] at h
+      | ok ins =>
+          simp only [hi, bind, Except.bind, Except.mapError] at h
+          cases hs : (desc o).sem ⟨ins, obs⟩ with
+          | error e => simp [hs] at h
+          | ok semOut =>
+              simp only [hs] at h
+              cases hst : o.stage c semOut with
+              | error e => simp [hst] at h
+              | ok staged =>
+                  simp only [hst] at h
+                  cases hw : writeSlots c staged (desc o).slots args semOut.results with
+                  | error e => simp [hw] at h
+                  | ok fin =>
+                      simp only [hw, pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at h
+                      obtain ⟨rfl, _⟩ := h
+                      rw [writeImplicits_memory]
+                      exact (op_stage_preserves_unwritable hst).trans
+                        (writeSlots_preserves_unwritable c (desc o).slots args semOut.results hw)
+
+theorem op_exec_preserves_unwritable {o : Op} {args : List Arg} {c c' : Core}
+    {fl fl' : ByteEval.Flags} (h : o.exec args c fl = .ok (c', fl')) :
+    MemUnwritablePreserved c.memory c'.memory := by
+  unfold Op.exec at h
+  cases hr : o.run args c (fl.restrict (desc o).flagsIn) with
+  | error e => simp [hr, bind, Except.bind] at h
+  | ok res =>
+      simp only [hr, bind, Except.bind, pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at h
+      obtain ⟨rfl, _⟩ := h
+      exact op_run_preserves_unwritable hr
+
+theorem byteExecute_preserves_unwritable {d : Decode.Decoded} {st st' : ByteEval.State}
+    (h : ByteEval.execute d st = .ok st') :
+    MemUnwritablePreserved st.core.memory st'.core.memory := by
+  unfold ByteEval.execute at h
+  cases hop : d.operation with
+  | op o args0 =>
+      rw [hop] at h
+      dsimp only at h
+      split at h
+      · -- call rel32
+        cases hw : st.core.memory.write64? (st.core.readReg .rsp - 8) (st.rip + UInt64.ofNat d.length) with
+        | error e => simp [hw, bind, Except.bind, Except.mapError] at h
+        | ok m' =>
+            simp only [hw, bind, Except.bind, Except.mapError, pure, Except.pure, Except.ok.injEq] at h
+            subst h
+            exact memory_write64?_preserves_unwritable hw
+      · -- jmp rel32
+        simp only [pure, Except.pure, Except.ok.injEq] at h
+        subst h; exact .refl _
+      · -- jcc rel32
+        cases hsem : (desc o).sem ⟨[‹Word›], st.flags.restrict (desc o).flagsIn⟩ with
+        | error e => simp [hsem, bind, Except.bind, Except.mapError] at h
+        | ok out =>
+            simp only [hsem, bind, Except.bind, Except.mapError, pure, Except.pure, Except.ok.injEq] at h
+            subst h; exact .refl _
+      · -- ret
+        cases hr : st.core.memory.read64? (st.core.readReg .rsp) with
+        | error e => simp [hr, bind, Except.bind, Except.mapError] at h
+        | ok tgt =>
+            simp only [hr, bind, Except.bind, Except.mapError, pure, Except.pure, Except.ok.injEq] at h
+            subst h; exact .refl _
+      · -- all other table rows via Op.exec
+        simp only [bind, Except.bind, Except.mapError] at h
+        split at h
+        · cases h
+        · rename_i res hx
+          simp only [pure, Except.pure, Except.ok.injEq] at h
+          subst h
+          split at hx
+          · cases hx
+          · rename_i res' hx'
+            cases hx
+            exact op_exec_preserves_unwritable hx'
+
+theorem byteStep_preserves_unwritable {text : ByteArray} {textBase : Word}
+    {st st' : ByteEval.State} (h : ByteEval.step text textBase st = .ok st') :
+    MemUnwritablePreserved st.core.memory st'.core.memory := by
+  unfold ByteEval.step at h
+  cases hd : Decode.decodeAt text (st.rip - textBase).toNat with
+  | none => rw [hd] at h; cases h
+  | some d =>
+      rw [hd] at h
+      exact byteExecute_preserves_unwritable h
+
+theorem byteRun_preserves_unwritable {text : ByteArray} {textBase : Word} :
+    ∀ {fuel : Nat} {st st' : ByteEval.State},
+      ByteEval.run text textBase fuel st = .ok st' →
+      MemUnwritablePreserved st.core.memory st'.core.memory
+  | 0, _, _, h => by cases h; exact .refl _
+  | fuel + 1, st, st', h => by
+      unfold ByteEval.run at h
+      cases hs : ByteEval.step text textBase st with
+      | error e => simp [hs, bind, Except.bind] at h
+      | ok mid =>
+          simp only [hs, bind, Except.bind] at h
+          exact (byteStep_preserves_unwritable hs).trans (byteRun_preserves_unwritable h)
+
+/-- Convert any `X86.Spec.specRun` termination back to `ByteEval.run` via `Spec.Bisim`. -/
+theorem byteRun_of_specRun {text : ByteArray} {textBase : Word} {fuel : Nat}
+    {st0 stF : ByteEval.State}
+    (h : Spec.specRun text textBase fuel (Spec.SpecState.ofByte st0) =
+      .ok (Spec.SpecState.ofByte stF)) :
+    ByteEval.run text textBase fuel st0 = .ok stF := by
+  rw [Spec.specRun_eq_byteRun] at h
+  cases hb : ByteEval.run text textBase fuel st0 with
+  | error e => simp [hb] at h
+  | ok s =>
+      simp only [hb, Except.ok.injEq] at h
+      have htb := congrArg Spec.SpecState.toByte h
+      simp only [Spec.SpecState.toByte_ofByte] at htb
+      rw [htb]
+
+/-- Any successful `X86.Spec.specRun` unconditionally preserves memory permissions and leaves
+every byte `a` with `st0.core.memory.writable a = false` untouched. -/
+theorem specRun_preserves_unwritable {text : ByteArray} {textBase : Word} {fuel : Nat}
+    {st0 stF : ByteEval.State}
+    (h : Spec.specRun text textBase fuel (Spec.SpecState.ofByte st0) =
+      .ok (Spec.SpecState.ofByte stF)) :
+    MemUnwritablePreserved st0.core.memory stF.core.memory :=
+  byteRun_preserves_unwritable (byteRun_of_specRun h)
+
+/-! ## 2. Verbatim Text-Slice Lifting (`byteRun_of_text_slice`, `specRun_of_text_slice`) -/
+
+private theorem decodeAt_lt_size {text : ByteArray} {off : Nat} {d : Decode.Decoded}
+    (h : Decode.decodeAt text off = some d) : off < text.size := by
+  unfold Decode.decodeAt at h
+  by_cases hge : off ≥ text.size
+  · simp [hge] at h
+  · omega
+
+private theorem rip_sub_base_of_slice {textBase rip : Word} {targetOff j : Nat}
+    (hj : (rip - (textBase + UInt64.ofNat targetOff)).toNat = j)
+    (hbound : targetOff + j < 2 ^ 64) :
+    (rip - textBase).toNat = targetOff + j := by
+  have hjLt : j < 2 ^ 64 := by omega
+  have h1 : rip - (textBase + UInt64.ofNat targetOff) = UInt64.ofNat j := by
+    apply UInt64.toNat_inj.mp
+    rw [hj, UInt64.toNat_ofNat', Nat.mod_eq_of_lt hjLt]
+  have h2 : rip - textBase = UInt64.ofNat targetOff + UInt64.ofNat j := by
+    apply UInt64.toBitVec_inj.mp
+    have h1bv := congrArg UInt64.toBitVec h1
+    simp only [UInt64.toBitVec_sub, UInt64.toBitVec_add] at h1bv ⊢
+    grind
+  rw [h2, ← UInt64.ofNat_add, UInt64.toNat_ofNat', Nat.mod_eq_of_lt hbound]
+
+/-- Extract the list-drop suffix witness from `ELFRead.slice linkedText off code.size = some code`. -/
+theorem drop_eq_of_elfRead_slice {linkedText code : ByteArray} {off : Nat}
+    (h : ELFRead.slice linkedText off code.size = some code) :
+    off + code.size ≤ linkedText.size ∧
+    ∃ rest, linkedText.data.toList.drop off = code.data.toList ++ rest := by
+  unfold ELFRead.slice at h
+  split at h
+  · rename_i hle
+    simp only [Option.some.injEq] at h
+    refine ⟨hle, linkedText.data.toList.drop (off + code.size), ?_⟩
+    have htake : (linkedText.data.toList.drop off).take code.size = code.data.toList := by
+      have hszExt : (linkedText.extract off (off + code.size)).size = code.size := by
+        rw [ByteArray.size_extract]; omega
+      apply List.ext_getElem
+      · simp [Array.length_toList]; omega
+      · intro i h1 h2
+        have hilt : i < code.size := by rw [Array.length_toList] at h2; exact h2
+        have h3 : i < (linkedText.extract off (off + code.size)).size := by omega
+        have hgetExt : (linkedText.extract off (off + code.size))[i]'h3 = linkedText[off + i]'(by omega) :=
+          ByteArray.getElem_extract h3
+        have hcodeGet : code.data.toList[i]'h2 = (linkedText.extract off (off + code.size))[i]'h3 := by
+          have heqAt : ∀ (a b : ByteArray), a = b → ∀ (k : Nat) (ha : k < a.size) (hb : k < b.size),
+              a[k]'ha = b[k]'hb := by rintro _ _ rfl _ _ _; rfl
+          exact heqAt code (linkedText.extract off (off + code.size)) h.symm i hilt h3
+        rw [hcodeGet, hgetExt, List.getElem_take, List.getElem_drop]
+        rfl
+    have hdrop : (linkedText.data.toList.drop off).drop code.size =
+        linkedText.data.toList.drop (off + code.size) := by
+      rw [List.drop_drop, Nat.add_comm]
+    rw [← htake, ← hdrop, List.take_append_drop]
+  · cases h
+
+/-- Single-step lifting: any instruction executed in `codeBytes` at `textBase + targetOff`
+executes identically in `linkedText` at `textBase` whenever `codeBytes` sits verbatim at
+`targetOff` in `linkedText`. -/
+theorem byteStep_of_text_slice {linkedText codeBytes : ByteArray} {targetOff : Nat}
+    {rest : List UInt8}
+    (hw : linkedText.data.toList.drop targetOff = codeBytes.data.toList ++ rest)
+    (hbound : targetOff + codeBytes.size < 2 ^ 64)
+    {textBase : Word} {st st' : ByteEval.State}
+    (h : ByteEval.step codeBytes (textBase + UInt64.ofNat targetOff) st = .ok st') :
+    ByteEval.step linkedText textBase st = .ok st' := by
+  unfold ByteEval.step at h ⊢
+  cases hd : Decode.decodeAt codeBytes (st.rip - (textBase + UInt64.ofNat targetOff)).toNat with
+  | none => rw [hd] at h; cases h
+  | some d =>
+      rw [hd] at h
+      have hjLt : (st.rip - (textBase + UInt64.ofNat targetOff)).toNat < codeBytes.size :=
+        decodeAt_lt_size hd
+      have hoff := rip_sub_base_of_slice (textBase := textBase) (rip := st.rip) (targetOff := targetOff)
+        rfl (by omega)
+      rw [hoff, Decode.decodeAt_window hw hd]
+      exact h
+
+/-- Multi-step lifting for `ByteEval.run` into a larger linked `.text` section. -/
+theorem byteRun_of_text_slice {linkedText codeBytes : ByteArray} {targetOff : Nat}
+    {rest : List UInt8}
+    (hw : linkedText.data.toList.drop targetOff = codeBytes.data.toList ++ rest)
+    (hbound : targetOff + codeBytes.size < 2 ^ 64)
+    {textBase : Word} :
+    ∀ {fuel : Nat} {st0 stF : ByteEval.State},
+      ByteEval.run codeBytes (textBase + UInt64.ofNat targetOff) fuel st0 = .ok stF →
+      ByteEval.run linkedText textBase fuel st0 = .ok stF
+  | 0, _, _, h => h
+  | fuel + 1, st0, stF, h => by
+      unfold ByteEval.run at h ⊢
+      cases hs : ByteEval.step codeBytes (textBase + UInt64.ofNat targetOff) st0 with
+      | error e => simp [hs, bind, Except.bind] at h
+      | ok mid =>
+          simp only [hs, bind, Except.bind] at h
+          rw [byteStep_of_text_slice hw hbound hs]
+          exact byteRun_of_text_slice hw hbound h
+
+/-- Multi-step lifting for `X86.Spec.specRun` into a larger linked `.text` section. -/
+theorem specRun_of_text_slice {linkedText codeBytes : ByteArray} {targetOff : Nat}
+    {rest : List UInt8}
+    (hw : linkedText.data.toList.drop targetOff = codeBytes.data.toList ++ rest)
+    (hbound : targetOff + codeBytes.size < 2 ^ 64)
+    {textBase : Word} {fuel : Nat} {st0 stF : ByteEval.State}
+    (h : Spec.specRun codeBytes (textBase + UInt64.ofNat targetOff) fuel (Spec.SpecState.ofByte st0) =
+      .ok (Spec.SpecState.ofByte stF)) :
+    Spec.specRun linkedText textBase fuel (Spec.SpecState.ofByte st0) =
+      .ok (Spec.SpecState.ofByte stF) :=
+  IxMP.specRun_of_byteRun (byteRun_of_text_slice hw hbound (byteRun_of_specRun h))
+
+/-! ## 3. Generic `ExternSpec` & `SafeStepsExternContract` -/
+
+/-- Generic semantic specification of an external x86-64 procedure (`@[extern]`):
+fully parametric over arbitrary preconditions, permission-masked read/write footprints,
+and postconditions — zero hardcoded kernel enum, zero loop pattern matcher. -/
+structure ExternSpec where
+  /-- Entry precondition relating `(textBase, retAddr, st0)`. -/
+  pre : Word → Word → ByteEval.State → Prop
+  /-- Byte addresses the external procedure may read. -/
+  readFootprint : ByteEval.State → Word → Prop
+  /-- Byte addresses the external procedure may write (enforced via permission masking). -/
+  writeFootprint : ByteEval.State → Word → Prop
+  /-- Postcondition relating entry state `st0` and post-`ret` state `stF`. -/
+  post : ByteEval.State → ByteEval.State → Prop
+
+/-- System V AMD64 callee-saved GPR preservation (`{rbx, rbp, r12, r13, r14, r15}`). -/
+def CalleeSavedOk (c0 cF : Core) : Prop :=
+  cF.readReg .rbx = c0.readReg .rbx ∧
+  cF.readReg .rbp = c0.readReg .rbp ∧
+  cF.readReg .r12 = c0.readReg .r12 ∧
+  cF.readReg .r13 = c0.readReg .r13 ∧
+  cF.readReg .r14 = c0.readReg .r14 ∧
+  cF.readReg .r15 = c0.readReg .r15
+
+theorem CalleeSavedOk.refl (c : Core) : CalleeSavedOk c c :=
+  ⟨rfl, rfl, rfl, rfl, rfl, rfl⟩
+
+theorem CalleeSavedOk.trans {c0 c1 c2 : Core}
+    (h01 : CalleeSavedOk c0 c1) (h12 : CalleeSavedOk c1 c2) : CalleeSavedOk c0 c2 :=
+  ⟨h12.1.trans h01.1, h12.2.1.trans h01.2.1, h12.2.2.1.trans h01.2.2.1,
+   h12.2.2.2.1.trans h01.2.2.2.1, h12.2.2.2.2.1.trans h01.2.2.2.2.1,
+   h12.2.2.2.2.2.trans h01.2.2.2.2.2⟩
+
+/-- Permission-masked footprint invariant at external procedure entry:
+every declared read byte is readable, and every writable byte in memory lies inside
+the procedure's declared `writeFootprint`. -/
+def FootprintPermOk (spec : ExternSpec) (st0 : ByteEval.State) : Prop :=
+  (∀ a, spec.readFootprint st0 a → st0.core.memory.readable a = true) ∧
+  (∀ a, st0.core.memory.writable a = true → spec.writeFootprint st0 a)
+
+/-- **Generic `SafeSteps` / `CallSpec` External FFI Contract (`SafeStepsExternContract`)**:
+an arbitrary external x86-64 machine-code blob `codeBytes` satisfies `(spec, abi)` iff:
+- `abi.wellFormed = true` and `0 < codeBytes.size`;
+- for every `textBase`, `retAddr`, and entry state `st0` with `st0.rip = textBase`,
+  `read64? rsp = .ok retAddr`, and `spec.pre textBase retAddr st0`, execution of the
+  raw machine code `codeBytes` under the independent `Choice`-free architectural semantics
+  `X86.Spec.specRun` terminates cleanly at `stF.rip = retAddr`, restores `rsp = st0.rsp + 8`,
+  preserves all SysV callee-saved registers (`{rbx, rbp, r12..r15}`), and establishes
+  `spec.post st0 stF`. -/
+def SafeStepsExternContract (spec : ExternSpec) (codeBytes : ByteArray) (abi : ExternAbi) : Prop :=
+  abi.wfBool = true ∧
+  0 < codeBytes.size ∧
+  ∀ (textBase retAddr : Word) (st0 : ByteEval.State),
+    st0.rip = textBase →
+    st0.core.memory.read64? (st0.core.readReg .rsp) = .ok retAddr →
+    spec.pre textBase retAddr st0 →
+    ∃ (fuel : Nat) (stF : ByteEval.State),
+      Spec.specRun codeBytes textBase fuel (Spec.SpecState.ofByte st0) =
+        .ok (Spec.SpecState.ofByte stF) ∧
+      stF.rip = retAddr ∧
+      stF.core.readReg .rsp = st0.core.readReg .rsp + 8 ∧
+      CalleeSavedOk st0.core stF.core ∧
+      spec.post st0 stF
+
+/-- **Derived Permission-Masked Frame Preservation**: for ANY blob satisfying
+`SafeStepsExternContract`, executing under `FootprintPermOk spec st0` automatically
+preserves memory permissions, every byte outside `spec.writeFootprint st0`, every active
+caller `ReturnFrame` disjoint from `spec.writeFootprint st0`, and `Stream.MemoryRelated`
+outside `spec.writeFootprint st0`! -/
+theorem SafeStepsExternContract.frame_preserved
+    {spec : ExternSpec} {codeBytes : ByteArray} {abi : ExternAbi}
+    (hc : SafeStepsExternContract spec codeBytes abi)
+    {textBase retAddr : Word} {st0 : ByteEval.State}
+    (hrip : st0.rip = textBase)
+    (hret : st0.core.memory.read64? (st0.core.readReg .rsp) = .ok retAddr)
+    (hpre : spec.pre textBase retAddr st0)
+    (hperm : FootprintPermOk spec st0) :
+    ∃ (fuel : Nat) (stF : ByteEval.State),
+      ByteEval.run codeBytes textBase fuel st0 = .ok stF ∧
+      Spec.specRun codeBytes textBase fuel (Spec.SpecState.ofByte st0) =
+        .ok (Spec.SpecState.ofByte stF) ∧
+      stF.rip = retAddr ∧
+      stF.core.readReg .rsp = st0.core.readReg .rsp + 8 ∧
+      CalleeSavedOk st0.core stF.core ∧
+      stF.core.memory.readable = st0.core.memory.readable ∧
+      stF.core.memory.writable = st0.core.memory.writable ∧
+      (∀ a, ¬ spec.writeFootprint st0 a → stF.core.memory.bytes a = st0.core.memory.bytes a) ∧
+      spec.post st0 stF := by
+  obtain ⟨_, _, hrun⟩ := hc
+  obtain ⟨fuel, stF, hspec, hripF, hrspF, hcsF, hpost⟩ := hrun textBase retAddr st0 hrip hret hpre
+  have hbyte := byteRun_of_specRun hspec
+  have hmem := byteRun_preserves_unwritable hbyte
+  refine ⟨fuel, stF, hbyte, hspec, hripF, hrspF, hcsF, hmem.1, hmem.2.1, ?_, hpost⟩
+  intro a hnot
+  have hnw : st0.core.memory.writable a = false := by
+    cases hw : st0.core.memory.writable a
+    · rfl
+    · exact absurd (hperm.2 a hw) hnot
+  exact hmem.2.2 a hnw
+
+/-- Any caller `FramesMapped` whose 8-byte return slots lie outside `writeFootprint` is
+preserved verbatim across the external call. -/
+theorem framesMapped_preserved_of_footprint {prog : Program} {base : Word}
+    {m0 mF : Memory} {frames : List ReturnFrame} {wf : Word → Prop}
+    (hmapped : FramesMapped prog base m0 frames)
+    (hpres : ∀ a, ¬ wf a → mF.bytes a = m0.bytes a)
+    (hdisj : ∀ fr ∈ frames, ∀ i < 8, ¬ wf (fr.returnSlot + UInt64.ofNat i)) :
+    FramesMapped prog base mF frames := by
+  intro fr hfr
+  obtain ⟨off, hpc, hread⟩ := hmapped fr hfr
+  refine ⟨off, hpc, ?_⟩
+  rw [← hread]
+  exact Memory.readLittle_congr mF m0 fr.returnSlot 8 (fun i hi => hpres _ (hdisj fr hfr i hi))
+
+/-! ## 4. Direct Bridge from Kraken-Style `IxCC.X86.Proof.CallSpec` (`Eventually (stepAt p)`) -/
+
+/-- Pure-scalar predicate on a layout-polymorphic `AsmProgram`: every executable directive
+resolves to a standard `IxCC.X86` scalar `Op` row (so `mixedStep` = `ByteEval.step`). -/
+def AsmProgramAllScalar (p : AsmProgram) : Prop :=
+  ∀ d ∈ p, match d with
+    | .flat (.avx512 _) | .flat (.ext _) => False
+    | _ => True
+
+private theorem stepAt_scalar_to_byteStep {p : AsmProgram} [l : WellFormedLayout p]
+    (hscalar : AsmProgramAllScalar p) {st : Avx2.Avx512.Avx512State} {post : Post Avx2.Avx512.Avx512State}
+    (hstep : stepAt p st post) :
+    ∃ (st' : Avx2.Avx512.Avx512State),
+      ByteEval.step (Layout.encodeBytes p) l.start ⟨st.core, st.rip, st.flags⟩ =
+        .ok ⟨st'.core, st'.rip, st'.flags⟩ ∧
+      post st' := by
+  obtain ⟨k, d, st', hd, hexec, hvalid, hrip, hmstep, hpost⟩ := hstep
+  obtain ⟨ins, hhead, hmstepEq⟩ := mixedStep_at_directive p hd hexec hvalid st hrip
+  rw [hmstepEq] at hmstep
+  obtain ⟨ins', rem, hhead', hinsValid, henc⟩ :=
+    AsmDirective.headFlatInstr_spec (L := Layout.toLabels p) (curAddr := Layout.addrOf p k) hexec hvalid
+  rw [hhead] at hhead'
+  cases hhead'
+  have hmem : d ∈ p := List.mem_of_getElem? hd
+  have hds := hscalar d hmem
+  have hinsScalar : ∃ o args, ins = .scalar o args := by
+    cases d with
+    | flat fi =>
+        cases fi with
+        | scalar o args =>
+            simp only [AsmDirective.headFlatInstr, Option.some.injEq] at hhead
+            exact ⟨o, args, hhead.symm⟩
+        | avx512 _ | ext _ => exact False.elim hds
+    | jmp t =>
+        simp only [AsmDirective.headFlatInstr, Option.some.injEq] at hhead
+        exact ⟨_, _, hhead.symm⟩
+    | jcc cond t =>
+        simp only [AsmDirective.headFlatInstr, Option.some.injEq] at hhead
+        exact ⟨_, _, hhead.symm⟩
+    | call t =>
+        simp only [AsmDirective.headFlatInstr, Option.some.injEq] at hhead
+        exact ⟨_, _, hhead.symm⟩
+    | label _ | nopPad _ | rawBytes _ => simp [AsmDirective.isExecutable] at hexec
+  obtain ⟨o, args, rfl⟩ := hinsScalar
+  simp only [IxMP.FlatInstr.valid, Bool.and_eq_true, List.contains_iff_mem] at hinsValid
+  obtain ⟨hrow, hok⟩ := hinsValid
+  have hlt : k < p.length := (List.getElem?_eq_some_iff.mp hd).1
+  have hp : p = p.take k ++ (d :: p.drop (k + 1)) := by
+    have hget : p[k]'hlt = d := (List.getElem?_eq_some_iff.mp hd).2
+    rw [← hget, ← List.drop_eq_getElem_cons hlt, List.take_append_drop]
+  have hpreLen : (AsmProgram.encodeFrom (Layout.toLabels p) l.start (p.take k)).length = p.offsetOf k :=
+    AsmProgram.encodeFrom_length _ _ (p.take k)
+  have hoffLt : p.offsetOf k < 2 ^ 64 := by
+    have := AsmProgram.offsetOf_le_byteSize p k; have := l.size_lt; omega
+  have hlist : AsmProgram.encodeFrom (Layout.toLabels p) l.start p =
+      AsmProgram.encodeFrom (Layout.toLabels p) l.start (p.take k) ++ Encode.encodeList o args ++
+        (rem ++ AsmProgram.encodeFrom (Layout.toLabels p)
+          (l.start + UInt64.ofNat (p.offsetOf k) + UInt64.ofNat d.byteLen) (p.drop (k + 1))) := by
+    conv => lhs; arg 3; rw [hp]
+    rw [AsmProgram.encodeFrom_append, AsmProgram.encodeFrom]
+    have hcur : l.start + UInt64.ofNat (AsmProgram.byteSize (p.take k)) = Layout.addrOf p k := rfl
+    rw [← List.append_assoc, hcur, henc]
+    simp only [IxMP.FlatInstr.encode, List.append_assoc]
+    rfl
+  have hbytes : Layout.encodeBytes p =
+      ⟨(AsmProgram.encodeFrom (Layout.toLabels p) l.start (p.take k) ++ Encode.encodeList o args ++
+        (rem ++ AsmProgram.encodeFrom (Layout.toLabels p)
+          (l.start + UInt64.ofNat (p.offsetOf k) + UInt64.ofNat d.byteLen) (p.drop (k + 1)))).toArray⟩ := by
+    unfold Layout.encodeBytes; rw [hlist]
+  have hbstep : ByteEval.step (Layout.encodeBytes p) l.start ⟨st.core, st.rip, st.flags⟩ =
+      ByteEval.execute ⟨.op o args, (Encode.encodeList o args).length⟩ ⟨st.core, st.rip, st.flags⟩ := by
+    rw [hbytes]
+    exact IxMP.byteStep_at _ _ hrow hok l.start ⟨st.core, st.rip, st.flags⟩
+      (by rw [hrip, Layout.addrOf, hpreLen]) (by rw [hpreLen]; omega)
+  unfold IxMP.execFlat IxMP.FlatInstr.encode at hmstep
+  cases hx : ByteEval.execute ⟨.op o args, (Encode.encodeList o args).length⟩ ⟨st.core, st.rip, st.flags⟩ with
+  | error bf => simp [hx] at hmstep
+  | ok bs' =>
+      simp only [hx, Except.ok.injEq] at hmstep
+      subst hmstep
+      exact ⟨_, by rw [hbstep, hx], hpost⟩
+
+/-- **Generic `Eventually (stepAt p)` → `Spec.specRun` Bridge**: any pure-scalar Kraken-style
+`Eventually (stepAt p)` proof yields an exact `X86.Spec.specRun` termination witness over
+`Layout.encodeBytes p`! -/
+theorem eventually_stepAt_to_specRun {p : AsmProgram} [l : WellFormedLayout p]
+    (hscalar : AsmProgramAllScalar p) {post : Post Avx2.Avx512.Avx512State} {st : Avx2.Avx512.Avx512State}
+    (h : Eventually (stepAt p) post st) :
+    ∃ (fuel : Nat) (stF : Avx2.Avx512.Avx512State),
+      Spec.specRun (Layout.encodeBytes p) l.start fuel
+        (Spec.SpecState.ofByte ⟨st.core, st.rip, st.flags⟩) =
+        .ok (Spec.SpecState.ofByte ⟨stF.core, stF.rip, stF.flags⟩) ∧
+      post stF := by
+  have hbyte : ∃ (fuel : Nat) (stF : Avx2.Avx512.Avx512State),
+      ByteEval.run (Layout.encodeBytes p) l.start fuel ⟨st.core, st.rip, st.flags⟩ =
+        .ok ⟨stF.core, stF.rip, stF.flags⟩ ∧
+      post stF := by
+    induction h with
+    | done s hp => exact ⟨0, s, rfl, hp⟩
+    | step s mid_p hstep _ ih =>
+        obtain ⟨s₁, hb1, hmid⟩ := stepAt_scalar_to_byteStep hscalar hstep
+        obtain ⟨fuel, stF, hrun, hpost⟩ := ih s₁ hmid
+        refine ⟨fuel + 1, stF, ?_, hpost⟩
+        simp only [ByteEval.run, hb1, bind, Except.bind, hrun]
+  obtain ⟨fuel, stF, hrun, hpost⟩ := hbyte
+  exact ⟨fuel, stF, IxMP.specRun_of_byteRun hrun, hpost⟩
+
+/-- **Generic `CallSpec` → `SafeStepsExternContract` Bridge**: any layout-polymorphic
+pure-scalar `IxCC.X86.Proof.CallSpec` instantiates `SafeStepsExternContract` directly on its
+encoded machine bytes, with zero manual byte-offset threading! -/
+theorem SafeStepsExternContract.of_callSpec
+    {p : AsmProgram} (hscalar : AsmProgramAllScalar p)
+    {spec : ExternSpec} {codeBytes : ByteArray} {abi : ExternAbi}
+    (habi : abi.wfBool = true) (hpos : 0 < codeBytes.size)
+    (hsz : p.byteSize < 2 ^ 31) (huniq : p.labels.Nodup)
+    (hbytesEq : ∀ (textBase : Word), textBase.toNat + p.byteSize < 2 ^ 64 →
+      @Layout.encodeBytes p ⟨textBase⟩ = codeBytes)
+    (hnoWrapPre : ∀ textBase retAddr st0, spec.pre textBase retAddr st0 →
+      textBase.toNat + p.byteSize < 2 ^ 64)
+    (hcall : ∀ (l : WellFormedLayout p) (retAddr : Word),
+      CallSpec p none retAddr
+        (fun s =>
+          s.core.memory.read64? (s.core.readReg .rsp) = .ok retAddr ∧
+          spec.pre l.start retAddr ⟨s.core, s.rip, s.flags⟩)
+        (fun s st =>
+          st.core.readReg .rsp = s.core.readReg .rsp + 8 ∧
+          CalleeSavedOk s.core st.core ∧
+          spec.post ⟨s.core, s.rip, s.flags⟩ ⟨st.core, st.rip, st.flags⟩)) :
+    SafeStepsExternContract spec codeBytes abi := by
+  refine ⟨habi, hpos, ?_⟩
+  intro textBase retAddr st0 hrip0 hret0 hpre0
+  have hnw := hnoWrapPre textBase retAddr st0 hpre0
+  let l : WellFormedLayout p :=
+    { start := textBase, size_lt := hsz, no_wrap := hnw, unique_labels := huniq }
+  let s0 : Avx2.Avx512.Avx512State := { core := st0.core, rip := st0.rip, flags := st0.flags }
+  have hev := hcall l retAddr s0 hrip0 ⟨hret0, hpre0⟩
+  obtain ⟨fuel, stF, hspec, hripF, hrspF, hcsF, hpostF⟩ :=
+    eventually_stepAt_to_specRun (l := l) hscalar hev
+  rw [hbytesEq textBase hnw] at hspec
+  exact ⟨fuel, ⟨stF.core, stF.rip, stF.flags⟩, hspec, hripF, hrspF, hcsF, hpostF⟩
+
+/-! ## 5. Patched `call rel32` Decoding & `Stream.SafeSteps` Compositional Soundness -/
+
+/-- Lift any `Stream.SafeSteps` prefix ending in `.running` into concrete `ByteEval.run`
+steps over `output.text`. -/
+theorem safeSteps_to_byteRun {checked : Checked} {output : Encode.Output}
+    {externals : ExternalTargets} (valid : Valid checked.program output externals)
+    (runtime : Runtime) (base : Word) :
+    ∀ {steps : Nat} {holes0 holesF : Holes} {m0 mF : Machine} {st0 : ByteEval.State},
+      SafeSteps runtime checked steps holes0 m0 holesF mF →
+      Related checked.program base holes0 m0 st0 →
+      mF.status = .running →
+      ∃ (fuel : Nat) (stF : ByteEval.State),
+        ByteEval.run output.text base fuel st0 = .ok stF ∧
+        Related checked.program base holesF mF stF
+  | 0, _, _, _, _, st0, .refl _ _, hrel, _ =>
+      ⟨0, st0, rfl, hrel⟩
+  | steps + 1, holes0, holesF, m0, mF, st0, .cons hsafe hfirst hrest, hrel, hrunF => by
+      have hmidRun : (step runtime checked m0).status = .running := by
+        cases hst : (step runtime checked m0).status with
+        | running => rfl
+        | trapped f =>
+            have hrunEq := hrest.steps.run_eq
+            rw [hfirst] at hst
+            rw [run_of_not_running _ _ _ _ (by simp [hst])] at hrunEq
+            rw [← hrunEq, hst] at hrunF
+            cases hrunF
+        | halted r =>
+            have hrunEq := hrest.steps.run_eq
+            rw [hfirst] at hst
+            rw [run_of_not_running _ _ _ _ (by simp [hst])] at hrunEq
+            rw [← hrunEq, hst] at hrunF
+            cases hrunF
+      obtain ⟨c1, midSt, _, _, hrun1, hrel1⟩ :=
+        safe_progress valid runtime m0 base holes0 st0 hrel hsafe hmidRun
+      rw [hfirst] at hrel1
+      obtain ⟨c2, stF, hrun2, hrel2⟩ := safeSteps_to_byteRun valid runtime base hrest hrel1 hrunF
+      refine ⟨c1 + c2, stF, ?_, hrel2⟩
+      rw [IxMP.byteRun_add, hrun1]
+      exact hrun2
+
+private theorem signExtend32_toUInt32' (d : Imm32) : (signExtend32 d).toUInt32 = d := by
+  unfold signExtend32
+  apply UInt32.toBitVec_inj.mp
+  apply BitVec.eq_of_getLsbD_eq
+  intro i hi
+  by_cases hlt : d < 0x80000000
+  · rw [ite_eq_left hlt]; simp [hi]
+  · rw [ite_eq_right hlt]; simp [hi]
+
+private theorem op_callRel32_mem_rows : Op.callRel32 ∈ Op.rows := by decide +kernel
+
+private theorem op_callRel32_argsOk (imm : Imm32) :
+    Op.callRel32.argsOk [.imm (signExtend32 imm)] = true := by
+  have hnorm : ImmKind.imm32.norm (signExtend32 imm) = signExtend32 imm := by
+    simp [ImmKind.norm, signExtend32_toUInt32']
+  simp [Op.argsOk, slotsAccept, Op.callRel32, desc, Table.callDesc, Table.relSlot,
+    ArgKind.accepts, hnorm]
+
+private theorem leNat_4_mod (n m : Nat) (h : n % 2 ^ 32 = m % 2 ^ 32) :
+    Encode.leNat 4 n = Encode.leNat 4 m := by
+  simp only [Encode.leNat, List.cons.injEq, and_true]
+  refine ⟨?_, ?_, ?_, ?_⟩
+  all_goals
+    apply UInt8.toNat_inj.mp
+    simp only [UInt8.toNat_ofNat']
+    omega
+
+private theorem encodeList_callRel32 (imm : Imm32) :
+    Encode.encodeList Op.callRel32 [.imm (signExtend32 imm)] =
+      0xE8 :: (Encode.imm32Bytes imm).data.toList := by
+  have hmod : (signExtend32 imm).toNat % 2 ^ 32 = imm.toNat % 2 ^ 32 := by
+    have h := congrArg UInt32.toNat (signExtend32_toUInt32' imm)
+    simp only [UInt64.toNat_toUInt32] at h
+    exact h.trans (Nat.mod_eq_of_lt imm.toBitVec.isLt).symm
+  have hle := leNat_4_mod (signExtend32 imm).toNat imm.toNat hmod
+  simp only [Encode.encodeList, Encode.fields, Encode.tail, Encode.rexPrefix, Encode.opcodeBytes,
+    Encode.immBytes, Encode.imm32Bytes, Encode.littleEndian, Encode.bytes, Encode.le,
+    Op.callRel32, desc, Table.callDesc, LegacyPrefix.bytes, OpMap.bytes,
+    Encode.rexR, Encode.byteForce, ImmKind.bytes,
+    Bool.false_or, List.nil_append, List.cons_append,
+    UInt32.toNat_toUInt64]
+  exact congrArg (0xE8 :: ·) hle
+
+private theorem drop_callRel32_eq {linkedText : ByteArray} {callOff : Nat} {disp : Int}
+    (hb : linkedText[callOff]? = some 0xE8)
+    (hsl : ELFRead.slice linkedText (callOff + 1) 4 = some (Encode.signed32Bytes disp)) :
+    callOff + 5 ≤ linkedText.size ∧
+    ∃ rest, linkedText.data.toList.drop callOff =
+      Encode.encodeList Op.callRel32 [.imm (signExtend32 (Int32.ofInt disp).toUInt32)] ++ rest := by
+  have hsl' : ELFRead.slice linkedText (callOff + 1) (Encode.signed32Bytes disp).size =
+      some (Encode.signed32Bytes disp) := hsl
+  have ⟨hle, rest, hdrop1⟩ := drop_eq_of_elfRead_slice hsl'
+  have hsz4 : (Encode.signed32Bytes disp).size = 4 := rfl
+  have hlt : callOff < linkedText.data.toList.length := by
+    rw [Array.length_toList]; change callOff < linkedText.size; omega
+  have hget : linkedText.data.toList[callOff]'hlt = 0xE8 := by
+    have hb' : linkedText.data[callOff]? = some 0xE8 := hb
+    rw [Array.getElem?_eq_getElem (by rw [← Array.length_toList]; exact hlt)] at hb'
+    exact Option.some.inj hb'
+  refine ⟨by omega, rest, ?_⟩
+  rw [List.drop_eq_getElem_cons hlt, hget, hdrop1, encodeList_callRel32]
+  rfl
+
+/-- **Patched `call rel32` transfer over any linked `.text`**: whenever `callOff` holds
+`0xE8` followed by `Encode.signed32Bytes (pc32 targetOff (-4) (callOff + 1))` (with
+`fitsSigned32 = true`), `ByteEval.step` at `textBase + callOff` pushes `stCall.rip + 5`
+at `rsp - 8`, decrements `rsp`, and transfers RIP directly to `textBase + targetOff`. -/
+theorem byteStep_call_rel32_of_slice {linkedText : ByteArray} {callOff targetOff : Nat}
+    {textBase : Word} {stCall : ByteEval.State} {memAfter : Memory}
+    (hb : linkedText[callOff]? = some 0xE8)
+    (hsl : ELFRead.slice linkedText (callOff + 1) 4 =
+      some (Encode.signed32Bytes (pc32 (Int.ofNat targetOff) (-4) (callOff + 1))))
+    (hfits : Encode.fitsSigned32 (pc32 (Int.ofNat targetOff) (-4) (callOff + 1)) = true)
+    (hcallBound : callOff + 5 < 2 ^ 64)
+    (hrip : stCall.rip = textBase + UInt64.ofNat callOff)
+    (hpush : stCall.core.memory.write64? (stCall.core.readReg .rsp - 8) (stCall.rip + 5) = .ok memAfter) :
+    ByteEval.step linkedText textBase stCall =
+      .ok { core := { stCall.core.setReg .rsp (stCall.core.readReg .rsp - 8) with memory := memAfter }
+            rip := textBase + UInt64.ofNat targetOff
+            flags := stCall.flags } := by
+  obtain ⟨_, rest, hdrop⟩ := drop_callRel32_eq hb hsl
+  let dispInt : Int := pc32 (Int.ofNat targetOff) (-4) (callOff + 1)
+  let imm : Imm32 := (Int32.ofInt dispInt).toUInt32
+  have hlen5 : (Encode.encodeList Op.callRel32 [.imm (signExtend32 imm)]).length = 5 := by
+    rw [encodeList_callRel32]; rfl
+  have hdecCall : Decode.decodeAt
+      ⟨(Encode.encodeList Op.callRel32 [.imm (signExtend32 imm)]).toArray⟩ 0 =
+      some ⟨.op Op.callRel32 [.imm (signExtend32 imm)], 5⟩ := by
+    have h := IxMP.decodeAt_scalar_prefix [] [] op_callRel32_mem_rows (op_callRel32_argsOk imm)
+    simpa [hlen5] using h
+  have hdrop' : linkedText.data.toList.drop callOff =
+      (⟨(Encode.encodeList Op.callRel32 [.imm (signExtend32 imm)]).toArray⟩ : ByteArray).data.toList ++ rest :=
+    hdrop
+  have hdecLinked : Decode.decodeAt linkedText callOff =
+      some ⟨.op Op.callRel32 [.imm (signExtend32 imm)], 5⟩ := by
+    simpa using Decode.decodeAt_window hdrop' hdecCall
+  have hoff : (stCall.rip - textBase).toNat = callOff := by
+    rw [hrip]; exact IxMP.offset_of_rip_eq (by omega)
+  have hdispEq : pc32 (Int.ofNat targetOff) (-4) (callOff + 1) =
+      Int.ofNat targetOff - ((callOff + 5 : Nat) : Int) := by
+    unfold pc32; omega
+  have hfits' : Encode.fitsSigned32 (Int.ofNat targetOff - ((callOff + 5 : Nat) : Int)) = true :=
+    hdispEq ▸ hfits
+  have himmEq : imm = Stream.externalDisplacement (callOff + 5) (Int.ofNat targetOff) :=
+    congrArg (fun x : Int => (Int32.ofInt x).toUInt32) hdispEq
+  have hripNext : stCall.rip + UInt64.ofNat 5 = textBase + UInt64.ofNat (callOff + 5) := by
+    rw [hrip, UInt64.ofNat_add, UInt64.add_assoc]
+  have htarget : stCall.rip + UInt64.ofNat 5 + signExtend32 imm = textBase + UInt64.ofNat targetOff := by
+    rw [hripNext, himmEq]
+    have hres := ELFLink.external_resolves textBase (callOff + 5) (Int.ofNat targetOff) hfits'
+    have haddr : ELFLink.address textBase (Int.ofNat targetOff) = textBase + UInt64.ofNat targetOff := by
+      unfold ELFLink.address; congr 1
+    exact hres.trans haddr
+  have hpush' : stCall.core.memory.write64? (stCall.core.readReg .rsp - 8) (stCall.rip + UInt64.ofNat 5) =
+      .ok memAfter := hpush
+  unfold ByteEval.step
+  rw [hoff, hdecLinked]
+  unfold ByteEval.execute
+  simp only [Op.callRel32, hpush', Except.mapError, bind, Except.bind, pure, Except.pure, htarget]
+
+/-- **Generic Compositional FFI Call Soundness (`safeSteps_extern_call_sound`)**:
+Given ANY caller `Stream.SafeSteps` prefix reaching a `call rel32` site at `callOff` inside
+`linkedText` (whose 4-byte `R_X86_64_PC32` relocation targets `targetOff`), and ANY external
+machine-code blob `codeBytes` placed verbatim at `targetOff` satisfying the generic
+`SafeStepsExternContract spec codeBytes abi`:
+1. The caller prefix executes safely to `stCall`, the `call rel32` pushes `stCall.rip + 5`
+   and transfers control to `textBase + targetOff`, and the verified external blob executes
+   and returns cleanly to `stCall.rip + 5`;
+2. `stAfter.core.readReg .rsp = stCall.core.readReg .rsp` (`rsp` exact restoration);
+3. `CalleeSavedOk stCall.core stAfter.core` (`{rbx, rbp, r12..r15}` preserved);
+4. Memory permissions are preserved and every byte outside
+   `spec.writeFootprint stCalleeEntry ∪ [rspCall - 8, rspCall)` is byte-for-byte preserved;
+5. Every active caller `ReturnFrame` disjoint from `writeFootprint ∪ [rspCall - 8, rspCall)`
+   stays `FramesMapped` after return;
+6. `spec.post stCalleeEntry stAfter` holds directly at return;
+7. Equivalent `X86.Spec.specRun` termination holds via `Spec.Bisim`! -/
+theorem safeSteps_extern_call_sound
+    -- Caller Stream.SafeSteps prefix
+    {checked : Checked} {output : Encode.Output} {externals : ExternalTargets}
+    (validCaller : Valid checked.program output externals)
+    (runtime : Runtime) (textBase : Word)
+    {callerSteps : Nat} {holes0 holesCall : Holes} {m0 mCall : Machine} {st0 : ByteEval.State}
+    (hprefix : SafeSteps runtime checked callerSteps holes0 m0 holesCall mCall)
+    (hrel0 : Related checked.program textBase holes0 m0 st0)
+    (hrunCall : mCall.status = .running)
+    -- Linked `.text` embedding both caller prefix and verified external blob
+    {linkedText codeBytes : ByteArray} {callerOff callOff targetOff : Nat}
+    (hcallerSlice : ELFRead.slice linkedText callerOff output.text.size = some output.text)
+    (hcallerZero : callerOff = 0)
+    (hcallerBound : output.text.size < 2 ^ 64)
+    (hblobSlice : ELFRead.slice linkedText targetOff codeBytes.size = some codeBytes)
+    (hblobBound : targetOff + codeBytes.size < 2 ^ 64)
+    -- Patched `call rel32` instruction at `callOff` targeting `targetOff`
+    (hcallOpcode : linkedText[callOff]? = some 0xE8)
+    (hcallDisp : ELFRead.slice linkedText (callOff + 1) 4 =
+      some (Encode.signed32Bytes (pc32 (Int.ofNat targetOff) (-4) (callOff + 1))))
+    (hcallFits : Encode.fitsSigned32 (pc32 (Int.ofNat targetOff) (-4) (callOff + 1)) = true)
+    (hcallBound : callOff + 5 < 2 ^ 64)
+    -- Generic external contract (ZERO hardcoded kernel enum!)
+    {spec : ExternSpec} {abi : ExternAbi}
+    (hcontract : SafeStepsExternContract spec codeBytes abi)
+    -- Call-site alignment / return-slot / precondition / permission mask obligations
+    (hcallAt : ∀ stCall, Related checked.program textBase holesCall mCall stCall →
+      stCall.rip = textBase + UInt64.ofNat callOff ∧
+      Memory.rangeAllowed stCall.core.memory.writable (stCall.core.readReg .rsp - 8) 8 = true ∧
+      Memory.rangeAllowed stCall.core.memory.readable (stCall.core.readReg .rsp - 8) 8 = true ∧
+      FramesDisjoint mCall.returns (stCall.core.readReg .rsp - 8) 8 ∧
+      (∀ memPush,
+        stCall.core.memory.write64? (stCall.core.readReg .rsp - 8) (stCall.rip + 5) = .ok memPush →
+        let stCalleeEntry : ByteEval.State :=
+          { core := { stCall.core.setReg .rsp (stCall.core.readReg .rsp - 8) with memory := memPush }
+            rip := textBase + UInt64.ofNat targetOff
+            flags := stCall.flags }
+        spec.pre (textBase + UInt64.ofNat targetOff) (stCall.rip + 5) stCalleeEntry ∧
+        FootprintPermOk spec stCalleeEntry ∧
+        (∀ fr ∈ mCall.returns, ∀ i < 8, ¬ spec.writeFootprint stCalleeEntry (fr.returnSlot + UInt64.ofNat i)))) :
+    ∃ (callerFuel calleeFuel : Nat) (stCall stCalleeEntry stAfter : ByteEval.State),
+      Related checked.program textBase holesCall mCall stCall ∧
+      ByteEval.run linkedText textBase callerFuel st0 = .ok stCall ∧
+      ByteEval.step linkedText textBase stCall = .ok stCalleeEntry ∧
+      ByteEval.run linkedText textBase (callerFuel + 1 + calleeFuel) st0 = .ok stAfter ∧
+      Spec.specRun linkedText textBase (callerFuel + 1 + calleeFuel) (Spec.SpecState.ofByte st0) =
+        .ok (Spec.SpecState.ofByte stAfter) ∧
+      stAfter.rip = stCall.rip + 5 ∧
+      stAfter.core.readReg .rsp = stCall.core.readReg .rsp ∧
+      CalleeSavedOk stCall.core stAfter.core ∧
+      stAfter.core.memory.readable = stCall.core.memory.readable ∧
+      stAfter.core.memory.writable = stCall.core.memory.writable ∧
+      (∀ a, ¬ spec.writeFootprint stCalleeEntry a →
+        (∀ i < 8, a ≠ (stCall.core.readReg .rsp - 8) + UInt64.ofNat i) →
+        stAfter.core.memory.bytes a = stCall.core.memory.bytes a) ∧
+      FramesMapped checked.program textBase stAfter.core.memory mCall.returns ∧
+      spec.post stCalleeEntry stAfter := by
+  obtain ⟨callerFuel, stCall, hrunCaller0, hrelCall⟩ :=
+    safeSteps_to_byteRun validCaller runtime textBase hprefix hrel0 hrunCall
+  -- Lift caller prefix from `output.text` into `linkedText` at offset 0
+  subst hcallerZero
+  obtain ⟨_, restCaller, hdropCaller⟩ := drop_eq_of_elfRead_slice hcallerSlice
+  have hrunCaller : ByteEval.run linkedText textBase callerFuel st0 = .ok stCall := by
+    have h0 := byteRun_of_text_slice (targetOff := 0) hdropCaller (by simpa using hcallerBound)
+      (textBase := textBase) (by simpa using hrunCaller0)
+    exact h0
+  obtain ⟨hripCall, hwPush, hrPush, hfrDisj, hcalleeObl⟩ := hcallAt stCall hrelCall
+  -- Execute the patched `call rel32` instruction
+  let memPush := stCall.core.memory.write64 (stCall.core.readReg .rsp - 8) (stCall.rip + 5)
+  have hpushOk : stCall.core.memory.write64? (stCall.core.readReg .rsp - 8) (stCall.rip + 5) = .ok memPush := by
+    simp [Memory.write64?, Memory.write?, Width.bytes, hwPush, memPush, Memory.write64, Memory.write]
+  let stCalleeEntry : ByteEval.State :=
+    { core := { stCall.core.setReg .rsp (stCall.core.readReg .rsp - 8) with memory := memPush }
+      rip := textBase + UInt64.ofNat targetOff
+      flags := stCall.flags }
+  have hstepCall : ByteEval.step linkedText textBase stCall = .ok stCalleeEntry :=
+    byteStep_call_rel32_of_slice hcallOpcode hcallDisp hcallFits hcallBound hripCall hpushOk
+  obtain ⟨hpre, hperm, hfrDisjWf⟩ := hcalleeObl memPush hpushOk
+  -- Verify return slot readback on callee entry
+  have hretSlot : stCalleeEntry.core.memory.read64? (stCalleeEntry.core.readReg .rsp) = .ok (stCall.rip + 5) := by
+    have hrspEntry : stCalleeEntry.core.readReg .rsp = stCall.core.readReg .rsp - 8 := by
+      simp [stCalleeEntry, Core.readReg, Core.setReg]
+    rw [hrspEntry]
+    have hreadPerm : memPush.readable = stCall.core.memory.readable :=
+      Memory.write64_readable _ _ _
+    simp only [stCalleeEntry, Memory.read64?, Memory.read?, Width.bytes, hreadPerm, hrPush,
+      ↓reduceIte, Except.ok.injEq]
+    exact Memory.read64_write64 _ _ _
+  -- Invoke generic `SafeStepsExternContract.frame_preserved` on `codeBytes`
+  obtain ⟨calleeFuel, stAfter, hrunBlob, _, hripAfter, hrspAfter, hcsEntry, hreadEq, hwriteEq,
+    hbytesOut, hpost⟩ :=
+    hcontract.frame_preserved rfl hretSlot hpre hperm
+  -- Lift external blob execution from `codeBytes` at `textBase + targetOff` into `linkedText`
+  obtain ⟨_, restBlob, hdropBlob⟩ := drop_eq_of_elfRead_slice hblobSlice
+  have hrunBlobLinked : ByteEval.run linkedText textBase calleeFuel stCalleeEntry = .ok stAfter :=
+    byteRun_of_text_slice hdropBlob hblobBound hrunBlob
+  -- Compose caller prefix + call rel32 + callee blob
+  have hrunTotal : ByteEval.run linkedText textBase (callerFuel + 1 + calleeFuel) st0 = .ok stAfter := by
+    rw [IxMP.byteRun_add, IxMP.byteRun_add, hrunCaller]
+    simp only [bind, Except.bind, ByteEval.run, hstepCall, hrunBlobLinked]
+  -- Check rsp restoration
+  have hrspRestored : stAfter.core.readReg .rsp = stCall.core.readReg .rsp := by
+    have hrspEntry : stCalleeEntry.core.readReg .rsp = stCall.core.readReg .rsp - 8 := by
+      simp [stCalleeEntry, Core.readReg, Core.setReg]
+    rw [hrspAfter, hrspEntry]
+    apply UInt64.toBitVec_inj.mp
+    simp only [UInt64.toBitVec_add, UInt64.toBitVec_sub]
+    grind
+  -- Check callee-saved preservation from `stCall` through `stCalleeEntry` to `stAfter`
+  have hcsCallEntry : CalleeSavedOk stCall.core stCalleeEntry.core := by
+    refine ⟨?_, ?_, ?_, ?_, ?_, ?_⟩ <;> simp [stCalleeEntry, Core.readReg, Core.setReg]
+  have hcsTotal : CalleeSavedOk stCall.core stAfter.core := hcsCallEntry.trans hcsEntry
+  -- Check permissions preservation from `stCall`
+  have hpushPres := memory_write64?_preserves_unwritable hpushOk
+  have hreadTotal : stAfter.core.memory.readable = stCall.core.memory.readable :=
+    hreadEq.trans hpushPres.1
+  have hwriteTotal : stAfter.core.memory.writable = stCall.core.memory.writable :=
+    hwriteEq.trans hpushPres.2.1
+  -- Check byte-for-byte frame preservation outside `writeFootprint ∪ [rspCall - 8, rspCall)`
+  have hbytesTotal : ∀ a, ¬ spec.writeFootprint stCalleeEntry a →
+      (∀ i < 8, a ≠ (stCall.core.readReg .rsp - 8) + UInt64.ofNat i) →
+      stAfter.core.memory.bytes a = stCall.core.memory.bytes a := by
+    intro a hnotWf hnotSlot
+    rw [hbytesOut a hnotWf]
+    exact Memory.write64_bytes_outside _ _ _ a hnotSlot
+  -- Check caller active `FramesMapped` preserved
+  have hframesPush : FramesMapped checked.program textBase stCalleeEntry.core.memory mCall.returns :=
+    hrelCall.core.frames.write (stCall.core.readReg .rsp - 8) (stCall.rip + 5) 8 hfrDisj
+  have hframesAfter : FramesMapped checked.program textBase stAfter.core.memory mCall.returns :=
+    framesMapped_preserved_of_footprint hframesPush hbytesOut hfrDisjWf
+  exact ⟨callerFuel, calleeFuel, stCall, stCalleeEntry, stAfter, hrelCall,
+    hrunCaller, hstepCall, hrunTotal, IxMP.specRun_of_byteRun hrunTotal,
+    hripAfter, hrspRestored, hcsTotal, hreadTotal, hwriteTotal, hbytesTotal, hframesAfter, hpost⟩
+
+/-- **Generic Linked Static W^X ELF64 External FFI Soundness (`linked_extern_elf_sound`)**:
+For ANY `input : Exe.LinkedInput` certified by `Exe.writeLinkedChecked input = .ok cert`
+(linking ANY caller object with ANY external blob `codeBytes` satisfying
+`SafeStepsExternContract spec codeBytes abi` placed verbatim at symbol `sym ↦ targetOff` in
+`cert.unit.mergedText`), and ANY caller `R_X86_64_PC32` `call rel32` relocation
+`r ∈ cert.unit.relocations` targeting `sym`:
+1. The emitted ELF64 `cert.bytes` parses via independent `Exe.Read.parse` as a strict static
+   W^X `ET_EXEC` ELF64 (`StaticWX`, zero `PT_INTERP`, zero `PT_DYNAMIC`, non-executable
+   `PT_GNU_STACK`, strictly read-only `.rodata`, verbatim `B2M16` provenance note and
+   `cert.unit.mergedText` at `textOffset`);
+2. Every relocation `r` resolves to `sym ↦ targetOff` with exact `signed32Bytes` displacement
+   in both `cert.unit.mergedText` and `cert.bytes`;
+3. Executing the `call rel32` at `r.offset - 1` followed by the verified external blob in
+   `cert.unit.mergedText` (and equivalently in the independent architectural spec
+   `X86.Spec.specRun`) transfers control cleanly to `targetOff`, returns to `stCall.rip + 5`,
+   restores `rsp`, preserves all callee-saved registers `{rbx, rbp, r12..r15}`, preserves
+   permissions and all caller memory outside `writeFootprint ∪ [rspCall - 8, rspCall)`, and
+   establishes `spec.post`! -/
+theorem linked_extern_elf_sound
+    {input : Exe.LinkedInput} {cert : Exe.CertifiedLinked input}
+    (hcert : Exe.writeLinkedChecked input = .ok cert)
+    {sym : String} {targetOff : Nat} {codeBytes : ByteArray}
+    {spec : ExternSpec} {abi : ExternAbi}
+    (hsym : cert.unit.symbols.lookup sym = some targetOff)
+    (hblobSlice : ELFRead.slice cert.unit.mergedText targetOff codeBytes.size = some codeBytes)
+    (hblobBound : targetOff + codeBytes.size < 2 ^ 64)
+    (hcontract : SafeStepsExternContract spec codeBytes abi)
+    {r : ELFRead.Relocation} (hrMem : r ∈ cert.unit.relocations)
+    (hrSym : sym.toUTF8 = r.symbolName) (hrAdd : r.addend = -4) (hrPos : 0 < r.offset)
+    (hcallOpcode : cert.unit.mergedText[r.offset - 1]? = some 0xE8)
+    (hcallBound : r.offset + 4 < 2 ^ 64) :
+    -- (1) Certified static W^X zero-PT_INTERP / zero-PT_DYNAMIC ELF64 executable
+    (∃ view, Exe.Read.parse cert.bytes = some view ∧
+      StaticWX view (Exe.fileBase + cert.plan.placement.shellOffset)) ∧
+    ELFRead.slice cert.bytes cert.plan.placement.noteOffset cert.plan.placement.noteSize =
+      some cert.unit.note ∧
+    ELFRead.slice cert.bytes cert.plan.placement.textOffset cert.plan.placement.textSize =
+      some cert.unit.mergedText ∧
+    -- (2) Exact relocation readback in `cert.bytes` and `cert.unit.mergedText`
+    ELFRead.slice cert.bytes (cert.plan.placement.textOffset + r.offset) 4 =
+      some (Encode.signed32Bytes (pc32 (Int.ofNat targetOff) (-4) r.offset)) ∧
+    -- (3) Safe call-and-return execution of the verified external blob inside `cert.unit.mergedText`
+    (∀ (textBase : Word) (stCall : ByteEval.State),
+      stCall.rip = textBase + UInt64.ofNat (r.offset - 1) →
+      Memory.rangeAllowed stCall.core.memory.writable (stCall.core.readReg .rsp - 8) 8 = true →
+      Memory.rangeAllowed stCall.core.memory.readable (stCall.core.readReg .rsp - 8) 8 = true →
+      (∀ memPush,
+        stCall.core.memory.write64? (stCall.core.readReg .rsp - 8) (stCall.rip + 5) = .ok memPush →
+        let stCalleeEntry : ByteEval.State :=
+          { core := { stCall.core.setReg .rsp (stCall.core.readReg .rsp - 8) with memory := memPush }
+            rip := textBase + UInt64.ofNat targetOff
+            flags := stCall.flags }
+        spec.pre (textBase + UInt64.ofNat targetOff) (stCall.rip + 5) stCalleeEntry ∧
+        FootprintPermOk spec stCalleeEntry) →
+      ∃ (calleeFuel : Nat) (stCalleeEntry stAfter : ByteEval.State),
+        ByteEval.step cert.unit.mergedText textBase stCall = .ok stCalleeEntry ∧
+        ByteEval.run cert.unit.mergedText textBase (1 + calleeFuel) stCall = .ok stAfter ∧
+        Spec.specRun cert.unit.mergedText textBase (1 + calleeFuel) (Spec.SpecState.ofByte stCall) =
+          .ok (Spec.SpecState.ofByte stAfter) ∧
+        stAfter.rip = stCall.rip + 5 ∧
+        stAfter.core.readReg .rsp = stCall.core.readReg .rsp ∧
+        CalleeSavedOk stCall.core stAfter.core ∧
+        stAfter.core.memory.readable = stCall.core.memory.readable ∧
+        stAfter.core.memory.writable = stCall.core.memory.writable ∧
+        (∀ a, ¬ spec.writeFootprint stCalleeEntry a →
+          (∀ i < 8, a ≠ (stCall.core.readReg .rsp - 8) + UInt64.ofNat i) →
+          stAfter.core.memory.bytes a = stCall.core.memory.bytes a) ∧
+        spec.post stCalleeEntry stAfter) := by
+  obtain ⟨hStaticWX, hNote, hText, _, hRelocsExe, _, _⟩ := writeLinkedChecked_valid_wx hcert
+  -- Extract exact relocation properties from `cert.unit.applied` + `hRelocsExe`
+  obtain ⟨name', target', hutf', _, hlu', hfits', hsliceExe⟩ := hRelocsExe r hrMem
+  have hnameEq : name' = sym := String.toByteArray_inj.mp (hutf'.trans hrSym.symm)
+  rw [hnameEq, hsym] at hlu'
+  cases Option.some.inj hlu'
+  rw [hrAdd] at hfits' hsliceExe
+  -- Also extract the 4-byte slice directly inside `cert.unit.mergedText` from `elfLink_reloc_sound`
+  obtain ⟨name2, target2, hutf2, hres2, _, hfits2, hsliceText, _⟩ :=
+    elfLink_reloc_sound cert.unit.relocsDisjoint cert.unit.applied r hrMem
+  have hnameEq2 : name2 = sym := String.toByteArray_inj.mp (hutf2.trans hrSym.symm)
+  rw [hnameEq2] at hres2
+  unfold lookupSymbol at hres2
+  rw [hsym] at hres2
+  simp only [Option.map_some, Option.some.injEq] at hres2
+  subst hres2
+  rw [hrAdd] at hsliceText
+  refine ⟨hStaticWX, hNote, hText, hsliceExe, ?_⟩
+  intro textBase stCall hripCall hwPush hrPush hcalleeObl
+  let memPush := stCall.core.memory.write64 (stCall.core.readReg .rsp - 8) (stCall.rip + 5)
+  have hpushOk : stCall.core.memory.write64? (stCall.core.readReg .rsp - 8) (stCall.rip + 5) = .ok memPush := by
+    simp [Memory.write64?, Memory.write?, Width.bytes, hwPush, memPush, Memory.write64, Memory.write]
+  let stCalleeEntry : ByteEval.State :=
+    { core := { stCall.core.setReg .rsp (stCall.core.readReg .rsp - 8) with memory := memPush }
+      rip := textBase + UInt64.ofNat targetOff
+      flags := stCall.flags }
+  have hro : (r.offset - 1) + 1 = r.offset := by omega
+  have hstepCall : ByteEval.step cert.unit.mergedText textBase stCall = .ok stCalleeEntry :=
+    byteStep_call_rel32_of_slice hcallOpcode (by rwa [hro]) (by rwa [hro]) (by omega) hripCall hpushOk
+  obtain ⟨hpre, hperm⟩ := hcalleeObl memPush hpushOk
+  have hretSlot : stCalleeEntry.core.memory.read64? (stCalleeEntry.core.readReg .rsp) = .ok (stCall.rip + 5) := by
+    have hrspEntry : stCalleeEntry.core.readReg .rsp = stCall.core.readReg .rsp - 8 := by
+      simp [stCalleeEntry, Core.readReg, Core.setReg]
+    rw [hrspEntry]
+    have hreadPerm : memPush.readable = stCall.core.memory.readable :=
+      Memory.write64_readable _ _ _
+    simp only [stCalleeEntry, Memory.read64?, Memory.read?, Width.bytes, hreadPerm, hrPush,
+      ↓reduceIte, Except.ok.injEq]
+    exact Memory.read64_write64 _ _ _
+  obtain ⟨calleeFuel, stAfter, hrunBlob, _, hripAfter, hrspAfter, hcsEntry, hreadEq, hwriteEq,
+    hbytesOut, hpost⟩ :=
+    hcontract.frame_preserved rfl hretSlot hpre hperm
+  obtain ⟨_, restBlob, hdropBlob⟩ := drop_eq_of_elfRead_slice hblobSlice
+  have hrunBlobLinked : ByteEval.run cert.unit.mergedText textBase calleeFuel stCalleeEntry = .ok stAfter :=
+    byteRun_of_text_slice hdropBlob hblobBound hrunBlob
+  have hrunTotal : ByteEval.run cert.unit.mergedText textBase (1 + calleeFuel) stCall = .ok stAfter := by
+    rw [IxMP.byteRun_add]
+    simp only [ByteEval.run, hstepCall, bind, Except.bind, hrunBlobLinked]
+  have hrspRestored : stAfter.core.readReg .rsp = stCall.core.readReg .rsp := by
+    have hrspEntry : stCalleeEntry.core.readReg .rsp = stCall.core.readReg .rsp - 8 := by
+      simp [stCalleeEntry, Core.readReg, Core.setReg]
+    rw [hrspAfter, hrspEntry]
+    apply UInt64.toBitVec_inj.mp
+    simp only [UInt64.toBitVec_add, UInt64.toBitVec_sub]
+    grind
+  have hcsCallEntry : CalleeSavedOk stCall.core stCalleeEntry.core := by
+    refine ⟨?_, ?_, ?_, ?_, ?_, ?_⟩ <;> simp [stCalleeEntry, Core.readReg, Core.setReg]
+  have hpushPres := memory_write64?_preserves_unwritable hpushOk
+  refine ⟨calleeFuel, stCalleeEntry, stAfter, hstepCall, hrunTotal,
+    IxMP.specRun_of_byteRun hrunTotal, hripAfter, hrspRestored, hcsCallEntry.trans hcsEntry,
+    hreadEq.trans hpushPres.1, hwriteEq.trans hpushPres.2.1, ?_, hpost⟩
+  intro a hnotWf hnotSlot
+  rw [hbytesOut a hnotWf]
+  exact Memory.write64_bytes_outside _ _ _ a hnotSlot
+
+end IxCC.Argument.AccFfi

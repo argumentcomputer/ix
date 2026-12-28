@@ -51,3 +51,8 @@ moreLinkArgs = [".lake/build/lib/libix_ffi_default.a"]
 name = "argument-aligned"
 root = "IxCCArgumentTests.AlignedMain"
 moreLinkArgs = [".lake/build/lib/libix_ffi_default.a"]
+
+# Live Argument-Carrying FFI (`AccFfi`) Pure-v7 / v7-zk STARK + static W^X ELF64 link & run suite.
+[[lean_exe]]
+name = "acc-ffi-tests"
+root = "IxCCArgumentTests.AccFfiMain"
