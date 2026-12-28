@@ -1,0 +1,859 @@
+/-
+  Tests/Ix/ElabV2Tests.lean: Comprehensive Positive & Adversarial Negative Controls for
+  Ix 0.7 ("Gauss") Phase 1 Track P1-C:
+  1. Lean 4.35–4.37 Module Visibility (`Ix.Frontend.Visibility`):
+     - `ExportVisibility` (`exported` vs `privateOnly`) & `ExportForm` (`asIs`, `asAxiom`, `absent`),
+     - `@[expose]`, `@[no_expose]`, `@[expose] meta section`,
+     - multi-hop `import` vs uninterrupted `import all` chains,
+     - private-name resolution order (current module before effective `import all`),
+     - hidden-target exclusion, and `realizeConst` visibility scoping.
+  2. `ImportManifestV2` & `ElabClaimV2` Canonical Wire Codec & Validation:
+     - `irRoot`, `extRoot`, `visibilityMap`, `pinnedOptions` round-trip & tamper/trailing rejection,
+     - retired `FLAG_FULL_COMPILER` (`0x10`) wire rejection.
+  3. Safe `set_option` Allowlist vs Hard-Banned Options:
+     - Allows `maxSynthPendingDepth`, `backward.isDefEq.respectTransparency*`, `pp.*`, `linter.*`,
+     - Hard-bans `autoImplicit`, `relaxedAutoImplicit`, comment-interleaved bypasses, `debug.*`,
+       `compiler.*`, `unsafe*`, unknown options, and manifest-pinned conflicts.
+  4. Tier-1 Proof-Irrelevant Statement Certification (`VerifyElabV2` + `VerifyElabV2Sound`):
+     - Positive: `theorem nat_self_eq (n : Nat) : n = n := by ring` (skips `by ring`!), `where`
+       clause, mixed `def` + witnessed `theorem`, paired `ClaimV1.checkEnv` & `ClaimV1.check`,
+     - Negative: `proofWitness?` on `def` (both `Nat` and `Prop`!), `abbrev`, `opaque`, `inductive`,
+       `structure`, non-`Prop` `theorem`, `by sorry`/`native_decide` smuggling, Defense 5 on witnesses
+       (`_Ix.decideCert`, `Lean.ofReduceBool`, `Lean.ofReduceNat`, `Lean.trustCompiler`, `sorryAx`).
+  5. End-to-End `import all` Private Import Leak & Paired Context Negative Controls.
+-/
+import Ix.Claim
+import Ix.Address.Pure
+import Ix.Merkle
+import Ix.IxonV6.RoleTableV6
+import Ix.Frontend.Sym
+import Ix.Frontend.Parser.Command
+import Ix.Frontend.Elab.CorePure
+import Ix.Frontend.ImportManifest
+import Ix.Frontend.Visibility
+import Ix.Frontend.ImportManifestV2
+import Ix.Frontend.Circuit.IxonLiteV6
+import Ix.Frontend.VerifyElabV1
+import Ix.Frontend.VerifyElabV2
+import Ix.Cert.Frontend.VerifyElabV2Sound
+
+set_option autoImplicit false
+
+namespace Tests.Ix.ElabV2Tests
+
+open _root_.Ix
+open _root_.Ix.ClaimV1
+open _root_.Ix.Merkle
+open _root_.Ix.Frontend
+open _root_.Ix.Frontend.Parser
+open _root_.Ix.Frontend.Elab
+open _root_.Ix.Frontend.ImportManifest
+open _root_.Ix.Frontend.Visibility
+open _root_.Ix.Frontend.ImportManifestV2
+open _root_.Ix.Frontend.Circuit.IxonLiteV6
+open _root_.Ix.Frontend.VerifyElabV1
+open _root_.Ix.Frontend.VerifyElabV2
+open _root_.Ix.IxonV6.RoleTableV6
+
+private def assertTrue (label : String) (cond : Bool) : IO Unit := do
+  unless cond do throw <| IO.userError s!"FAIL: {label}"
+
+private def assertOk {α : Type} (label : String) (r : Except String α) : IO α := do
+  match r with
+  | .ok v => pure v
+  | .error e => throw <| IO.userError s!"FAIL ({label}): unexpected error: {e}"
+
+private def assertErr {α : Type} (label : String) (r : Except String α) : IO Unit := do
+  match r with
+  | .ok _ => throw <| IO.userError s!"FAIL ({label}): expected error, got ok"
+  | .error _ => pure ()
+
+private def a64 (tag : String) : AddressV1 :=
+  AddressV1.b2m16Pure tag.toUTF8
+
+private def mkCoreRoleTableV6 : Except String (RoleTableV6 × ByteArray × AddressV1) := do
+  let bound : Array (Nat × Ixon.V6.Addr64) :=
+    (List.range tier0Count).toArray.map fun i =>
+      (i, ⟨(a64 s!"ix/v2test/role/{i}").hash⟩)
+  let rt : RoleTableV6 := {
+    version := IxVersion.current
+    bound
+    evidence := #[]
+  }
+  let bytes ← rt.encode
+  let (decoded, dig) ← validateRoleTableV6Bytes bytes
+  pure (decoded, bytes, dig)
+
+/-! ## Test 1: Lean 4.35–4.37 Module Visibility & `realizeConst` Scoping -/
+
+private def testVisibilityModelAndRealizeConst : IO Unit := do
+  -- 1a. ExportForm rules: `@[expose]`, `@[no_expose]`, `@[expose] meta section`, `privateOnly`.
+  let pubSec : SectionVisibilityCtx := { isPublicSection := true, inMetaSection := false, sectionExpose := .none }
+  let exposeMetaSec : SectionVisibilityCtx := { isPublicSection := true, inMetaSection := true, sectionExpose := .expose }
+  assertTrue "default module def exports asAxiom"
+    (computeExportForm .exported .defn .none pubSec == .asAxiom)
+  assertTrue "@[expose] def exports asIs"
+    (computeExportForm .exported .defn .expose pubSec == .asIs)
+  assertTrue "@[no_expose] def exports asAxiom"
+    (computeExportForm .exported .defn .noExpose pubSec == .asAxiom)
+  assertTrue "abbrev exports asIs by default"
+    (computeExportForm .exported .abbrev .none pubSec == .asIs)
+  assertTrue "theorem exports asAxiom even with @[expose]"
+    (computeExportForm .exported .thm .expose pubSec == .asAxiom)
+  assertTrue "metaDef in @[expose] meta section inherits asIs"
+    (computeExportForm .exported .metaDef .none exposeMetaSec == .asIs)
+  assertTrue "privateOnly ALWAYS exports as absent even in @[expose] meta section"
+    (computeExportForm .privateOnly .defn .expose exposeMetaSec == .absent)
+
+  -- 1b. Multi-hop import graph:
+  --   M2 --(import all)--> M1 --(import all)--> M0   (uninterrupted `import all`: sees M0 private!)
+  --   M4 --(import all)--> M3 --(plain import)--> M0 (broken chain: does NOT see M0 private!)
+  let graph : List (String × List ImportEdge) := [
+    ("M0", []),
+    ("M1", [{ target := "M0", isExported := true, importAll := true }]),
+    ("M2", [{ target := "M1", isExported := true, importAll := true }]),
+    ("M3", [{ target := "M0", isExported := true, importAll := false }]),
+    ("M4", [{ target := "M3", isExported := true, importAll := true }])
+  ]
+  let accM2 := computeModuleAccesses graph "M2" true 64
+  let accM4 := computeModuleAccesses graph "M4" true 64
+  let m0PrivEntry : VisibilityEntry := {
+    constName := mkPrivateName "M0" "secret"
+    ownerModule := "M0"
+    visibility := .privateOnly
+    exportForm := .absent
+  }
+  let m2PrivEntry : VisibilityEntry := {
+    constName := mkPrivateName "M2" "secret"
+    ownerModule := "M2"
+    visibility := .privateOnly
+    exportForm := .absent
+  }
+  let m0PubAxiomEntry : VisibilityEntry := {
+    constName := "M0.unexposedDef"
+    ownerModule := "M0"
+    visibility := .exported
+    exportForm := .asAxiom
+  }
+  let envM2 : VisibilityEnv := {
+    currModule := "M2"
+    isModuleFile := true
+    moduleAccesses := accM2
+    entries := [m0PrivEntry, m2PrivEntry, m0PubAxiomEntry]
+    hiddenTargets := []
+  }
+  let envM4 : VisibilityEnv := {
+    currModule := "M4"
+    isModuleFile := true
+    moduleAccesses := accM4
+    entries := [m0PrivEntry, m0PubAxiomEntry]
+    hiddenTargets := []
+  }
+  assertTrue "M2 sees M0 private via uninterrupted import all chain"
+    (envM2.canSeeEntry false m0PrivEntry)
+  assertTrue "M2 NEVER leaks M0 private into public scope"
+    (!envM2.canSeeEntry true m0PrivEntry)
+  assertTrue "M4 CANNOT see M0 private across broken import-all chain"
+    (!envM4.canSeeEntry false m0PrivEntry)
+  assertTrue "M4 sees M0 exported declaration"
+    (envM4.canSeeEntry true m0PubAxiomEntry)
+  assertTrue "M4 cannot see unexposed M0.unexposedDef body in public scope"
+    (!envM4.canSeeBody true m0PubAxiomEntry)
+
+  -- 1c. Private-name resolution order: currModule beats effective `import all`!
+  assertTrue "resolvePrivateName resolves currModule M2 before import-all M0"
+    (envM2.resolvePrivateName "secret" == some m2PrivEntry)
+  -- When M2's own private entry is hidden, falls back to import-all M0:
+  let envM2HiddenSelf := { envM2 with hiddenTargets := [m2PrivEntry.constName] }
+  assertTrue "resolvePrivateName excludes hidden target and falls back to import-all M0"
+    (envM2HiddenSelf.resolvePrivateName "secret" == some m0PrivEntry)
+  -- M4 (without import all on M0) resolves NONE!
+  assertTrue "M4 resolvePrivateName never leaks non-import-all M0 private"
+    (envM4.resolvePrivateName "secret" == none)
+
+  -- 1d. Hidden-target exclusion & `realizeConst` visibility scoping.
+  let envHiddenM0 := { envM2 with hiddenTargets := [m0PubAxiomEntry.constName] }
+  assertTrue "hidden target excluded from canSeeEntry"
+    (!envHiddenM0.canSeeEntry false m0PubAxiomEntry)
+  assertErr "realizeConst rejects hidden parent"
+    (envHiddenM0.checkRealizeConst {
+      parentName := m0PubAxiomEntry.constName
+      realizedName := "M0.unexposedDef.eq_1"
+      realizedVis := .exported
+      realizedForm := .asAxiom
+    })
+  assertErr "realizeConst rejects exporting realization of private parent"
+    (envM2.checkRealizeConst {
+      parentName := m2PrivEntry.constName
+      realizedName := "M2.secret.eq_1"
+      realizedVis := .exported
+      realizedForm := .asAxiom
+    })
+  assertErr "realizeConst rejects private parent from non-import-all module M0 in M4"
+    (envM4.checkRealizeConst {
+      parentName := m0PrivEntry.constName
+      realizedName := "M4.leaked.eq_1"
+      realizedVis := .privateOnly
+      realizedForm := .absent
+    })
+  let realizedOk ← assertOk "realizeConst accepts private realization of own private parent"
+    (envM2.checkRealizeConst {
+      parentName := m2PrivEntry.constName
+      realizedName := mkPrivateName "M2" "secret.eq_1"
+      realizedVis := .privateOnly
+      realizedForm := .absent
+    })
+  assertTrue "realized entry marks isRealized=true" realizedOk.isRealized
+  let envWithRealized := { envM2 with entries := realizedOk :: envM2.entries }
+  assertErr "realizeConst rejects realizing from an already-realized constant"
+    (envWithRealized.checkRealizeConst {
+      parentName := realizedOk.constName
+      realizedName := mkPrivateName "M2" "secret.eq_1.congr"
+      realizedVis := .privateOnly
+      realizedForm := .absent
+    })
+
+/-! ## Test 2: `ImportManifestV2` & `ElabClaimV2` Canonical Wire Round-Trip & Rejection -/
+
+private def mkTestManifestV2 (extraVis : List VisibilityEntry := [])
+    (pinnedOpts : List (String × OptionVal) := [
+      ("maxSynthPendingDepth", .ofNat 3),
+      ("backward.isDefEq.respectTransparency", .ofBool false),
+      ("pp.raw", .ofBool true),
+      ("linter.unusedVariables", .ofBool false)
+    ]) : IO (ImportBundleV2 × Array ImportSymEntry × ByteArray × AddressV1) := do
+  let (_, rtBytes, rtDigest) ← assertOk "mkCoreRoleTableV6" mkCoreRoleTableV6
+  let propTy := _root_.Ix.Frontend.Expr.mkProp
+  let natTy := _root_.Ix.Frontend.Expr.mkConst (_root_.Ix.Frontend.Name.simple "Nat") #[]
+  let pubCi : Ix.ConstantInfo := .defnInfo {
+    cnst := { name := Name.mkStr2 "Dep" "pubZero", levelParams := #[], type := propTy }
+    value := _root_.Ix.Frontend.Expr.mkForallE (Name.simple "p") propTy
+      (_root_.Ix.Frontend.Expr.mkForallE (Name.simple "h") (_root_.Ix.Frontend.Expr.mkBVar 0)
+        (_root_.Ix.Frontend.Expr.mkBVar 1) .default) .default
+    hints := .abbrev, safety := .safe, all := #[Name.mkStr2 "Dep" "pubZero"]
+  }
+  let privCi : Ix.ConstantInfo := .defnInfo {
+    cnst := { name := Name.mkStr2 "Dep" "secretZero", levelParams := #[], type := natTy }
+    value := _root_.Ix.Frontend.Expr.mkConst (_root_.Ix.Frontend.Name.mkStr2 "Nat" "zero") #[]
+    hints := .regular 1, safety := .safe, all := #[Name.mkStr2 "Dep" "secretZero"]
+  }
+  let rawSyms : Array ImportSymEntry := #[
+    mkImportSymEntryOfConstInfo pubCi,
+    mkImportSymEntryOfConstInfo privCi
+  ]
+  let (sortedSyms, dirRoot) ← assertOk "buildSortedDir" (buildSortedDir rawSyms)
+  let pspec : AuthParserSpecV1 := {
+    entries := [
+      { layer := .globalLayer, symbol := s% "+", kind := .operator .infixl 65, targetFn := some (fn% "Nat.add") }
+    ]
+  }
+  let baseManifest : ImportManifestV1 := {
+    version := IxVersion.current
+    dirRoot
+    entryCount := sortedSyms.size
+    parserEnvRoot := authParserEnvDigest pspec
+    tcRoot := zeroAddressV1
+    tcEntryCount := 0
+    roleTableDigest := rtDigest
+    autoImplicitAllowed := false
+    relaxedAutoImplicitAllowed := false
+  }
+  let defaultVis : List VisibilityEntry := [
+    { constName := "Dep.pubZero", ownerModule := "Dep", visibility := .exported, exportForm := .asIs },
+    { constName := "Dep.secretZero", ownerModule := "Dep", visibility := .privateOnly, exportForm := .absent }
+  ]
+  let manifest : ImportManifestV2 := {
+    base := baseManifest
+    irRoot := some (a64 "ix/irBundle/v1")
+    extRoot := some (a64 "ix/extSnap/v1")
+    visibilityMap := defaultVis ++ extraVis
+    pinnedOptions := pinnedOpts
+  }
+  let leaves := sortedSyms.map entryLeafDigest
+  let some pubIdx := sortedSyms.findIdx? (·.fullName == "Dep.pubZero")
+    | throw <| IO.userError "missing Dep.pubZero"
+  let some pubPath := orderedMerkleProofV1 leaves pubIdx
+    | throw <| IO.userError "missing pubPath"
+  let bundle : ImportBundleV2 := {
+    manifest
+    parserSpec := pspec
+    roleTableBytes := rtBytes
+    tcWitnesses := #[]
+    symInclusions := #[{ entry := sortedSyms[pubIdx]!, path := pubPath, constInfo? := some pubCi }]
+    moduleGraph := [("Dep", [])]
+    hiddenTargets := []
+    realizations := #[]
+  }
+  pure (bundle, sortedSyms, rtBytes, rtDigest)
+
+private def testImportManifestV2RoundTripAndValidation : IO Unit := do
+  let (bundle, _, _, _) ← mkTestManifestV2 [
+    { constName := "Dep.pubZero.eq_1", ownerModule := "Dep", visibility := .exported,
+      exportForm := .asAxiom, isRealized := true, realizedFrom? := some "Dep.pubZero" }
+  ]
+  let m := bundle.manifest
+  let encoded := encodeImportManifestV2 m
+  let decoded ← assertOk "decodeImportManifestV2 round-trip" (decodeImportManifestV2 encoded)
+  assertTrue "ImportManifestV2 round-trip exact equality" (decoded == m)
+  assertOk "validateManifestV2 valid" (validateManifestV2 m m.computeImportsAddrV2)
+  assertErr "validateManifestV2 wrong importsAddr" (validateManifestV2 m (a64 "wrong/imp2"))
+  -- Wire negative controls: trailing byte, bad magic, truncated bytes.
+  assertErr "decodeImportManifestV2 rejects trailing byte" (decodeImportManifestV2 (encoded.push 0x00))
+  assertErr "decodeImportManifestV2 rejects bad magic" (decodeImportManifestV2 (encoded.set! 0 0xFF))
+  assertErr "decodeImportManifestV2 rejects truncated" (decodeImportManifestV2 (encoded.extract 0 10))
+  -- Banned pinned options rejected!
+  for badKey in #["autoImplicit", "relaxedAutoImplicit", "debug.skipKernelTC",
+                  "compiler.IR.borrow", "unsafe_opt", "unlisted.option"] do
+    let badM := { m with pinnedOptions := [(badKey, .ofBool true)] }
+    assertErr s!"validateManifestV2 rejects banned pinned option {badKey}"
+      (validateManifestV2 badM badM.computeImportsAddrV2)
+  -- Inconsistent privateOnly visibility entry (`exportForm = .asIs`) rejected!
+  let badVisM := { m with visibilityMap := [
+    { constName := "Dep.bad", ownerModule := "Dep", visibility := .privateOnly, exportForm := .asIs }
+  ] }
+  assertErr "validateManifestV2 rejects privateOnly with exportForm=asIs"
+    (validateManifestV2 badVisM badVisM.computeImportsAddrV2)
+  -- Dev version `0xFF.*` rejected!
+  let devM := { m with base := { m.base with version := ⟨0xFF, 0x01⟩ } }
+  assertErr "validateManifestV2 rejects 0xFF dev version"
+    (validateManifestV2 devM devM.computeImportsAddrV2)
+
+  -- `ElabClaimV2` canonical wire round-trip & retired `FLAG_FULL_COMPILER = 0x10` rejection!
+  let ec : ElabClaimV2 := {
+    base := {
+      kind := .ixonEnv
+      seedPrelude := true
+      sourceAddr := a64 "src/test"
+      outputAddr := a64 "out/test"
+      importsAddr := some m.computeImportsAddrV2
+      syntaxAddr := some (a64 "stx/test")
+      exportsAddr := none
+    }
+    proofWitness? := some (a64 "wit/test")
+    moduleName := "Mathlib.Test.Demo"
+  }
+  let ecBytes := ec.encode
+  let ecDec ← assertOk "ElabClaimV2.decode round-trip" (ElabClaimV2.decode ecBytes)
+  assertTrue "ElabClaimV2 round-trip exact equality" (ecDec == ec)
+  let badFlagBytes := ecBytes.set! 6 (ecBytes[6]! ||| 0x10)
+  assertErr "ElabClaimV2 rejects retired FLAG_FULL_COMPILER (0x10)"
+    (ElabClaimV2.decode badFlagBytes)
+  assertErr "ElabClaimV2 rejects trailing byte"
+    (ElabClaimV2.decode (ecBytes.push 0x42))
+
+/-! ## Test 3: Safe `set_option` Allowlist vs Hard-Banned Options -/
+
+private def testSafeSetOptionAllowlistAndBans : IO Unit := do
+  -- Positive: allowlisted Mathlib-compatible options accepted end-to-end!
+  let okSrc :=
+    "set_option maxSynthPendingDepth 3\n" ++
+    "set_option backward.isDefEq.respectTransparency false\n" ++
+    "set_option backward.isDefEq.respectTransparency.types true\n" ++
+    "set_option pp.raw true\n" ++
+    "set_option linter.unusedVariables false\n" ++
+    "def safeOptDef (n : Nat) : Nat := n"
+  let okOpts ← assertOk "validateSourceOptionsV2 accepts allowlisted options"
+    (validateSourceOptionsV2 okSrc)
+  assertTrue "5 allowlisted options parsed" (okOpts.length == 5)
+  let dirs ← assertOk "extractV2SourceDirectives" (extractV2SourceDirectives okSrc)
+  let (stx, _) ← assertOk "parse normalized safeOptDef"
+    (parseModuleBytesStrict (Sym.ofString dirs.normalizedSrc) defaultParserEnv)
+  let (elabEnv, _) ← assertOk "elab safeOptDef" (elabModuleWithTier1Witnesses stx IxElabEnv.empty true none)
+  let alphaAddr ← assertOk "alpha safeOptDef" (alphaEnvAddrV1 elabEnv)
+  let ecOk : ElabClaimV2 := {
+    base := {
+      kind := .alphaEnv
+      seedPrelude := true
+      sourceAddr := AddressV1.b2m16Pure okSrc.toUTF8
+      outputAddr := alphaAddr
+    }
+    moduleName := "SafeOptTest"
+  }
+  let verified ← assertOk "verifyStandaloneElabV2 accepts allowlisted set_option preamble"
+    (verifyStandaloneElabV2 ecOk.encode okSrc.toUTF8)
+  assertTrue "appliedOptions recorded" (verified.appliedOptions.length == 5)
+
+  -- Negative controls: EVERY banned option rejected (including comment-interleaved & in-proof)!
+  let badSources : Array (String × String) := #[
+    ("autoImplicit true", "set_option autoImplicit true\ndef f : Nat := 0"),
+    ("autoImplicit false (hard-banned key)", "set_option autoImplicit false\ndef f : Nat := 0"),
+    ("comment-interleaved autoImplicit", "set_option /-sneaky-/ autoImplicit true\ndef f : Nat := 0"),
+    ("line-comment relaxedAutoImplicit", "set_option -- sneaky\n relaxedAutoImplicit true\ndef f : Nat := 0"),
+    ("debug.byAsSorry", "set_option debug.byAsSorry true\ndef f : Nat := 0"),
+    ("compiler.extract_closed", "set_option compiler.extract_closed false\ndef f : Nat := 0"),
+    ("unsafe option", "set_option my.unsafeFlag true\ndef f : Nat := 0"),
+    ("unlisted option", "set_option synthInstance.maxHeartbeats 99999\ndef f : Nat := 0"),
+    ("in-proof autoImplicit", "theorem t : True := by\n  set_option autoImplicit true\n  trivial"),
+    ("bad type for respectTransparency", "set_option backward.isDefEq.respectTransparency 42\ndef f : Nat := 0"),
+    ("excessive maxSynthPendingDepth", "set_option maxSynthPendingDepth 999\ndef f : Nat := 0")
+  ]
+  for (label, badSrc) in badSources do
+    assertErr s!"validateSourceOptionsV2 rejects {label}" (validateSourceOptionsV2 badSrc)
+    let badEc : ElabClaimV2 := {
+      base := {
+        kind := .alphaEnv
+        seedPrelude := true
+        sourceAddr := AddressV1.b2m16Pure badSrc.toUTF8
+        outputAddr := alphaAddr
+      }
+    }
+    assertErr s!"verifyStandaloneElabV2 rejects {label}"
+      (verifyStandaloneElabV2 badEc.encode badSrc.toUTF8)
+
+  -- Conflict against manifest pinnedOptions rejected!
+  let (bundle, _, _, _) ← mkTestManifestV2
+  let conflictSrc := "set_option maxSynthPendingDepth 7\ndef c : Nat := 0"
+  let conflictEc : ElabClaimV2 := {
+    base := {
+      kind := .alphaEnv
+      seedPrelude := true
+      sourceAddr := AddressV1.b2m16Pure conflictSrc.toUTF8
+      outputAddr := a64 "dummy"
+      importsAddr := some bundle.manifest.computeImportsAddrV2
+    }
+    moduleName := "Client"
+  }
+  assertErr "verifyStandaloneElabV2 rejects source set_option conflicting with pinnedOptions"
+    (verifyStandaloneElabV2 conflictEc.encode conflictSrc.toUTF8 (some bundle))
+
+/-! ## Test 4: Tier-1 Proof-Irrelevant Statement Certification + `def` / Defense-5 Negative Controls -/
+
+private def testTier1ProofIrrelevantStatementCertification : IO Unit := do
+  let (rt, _, rtDig) ← assertOk "mkCoreRoleTableV6" mkCoreRoleTableV6
+  let (bundle, _, _, _) ← mkTestManifestV2
+  let natTy := _root_.Ix.Frontend.Expr.mkConst (_root_.Ix.Frontend.Name.simple "Nat") #[]
+  -- Explicit kernel witness proof term: `fun (n : Nat) => Eq.refl.{1} Nat n`
+  let eqReflNat : Ix.Expr :=
+    _root_.Ix.Frontend.Expr.mkLam (Name.simple "n") natTy
+      (_root_.Ix.Frontend.Expr.mkAppN
+        (_root_.Ix.Frontend.Expr.mkConst (Name.mkStr2 "Eq" "refl") #[_root_.Ix.Frontend.Level.mkSucc _root_.Ix.Frontend.Level.mkZero])
+        #[natTy, _root_.Ix.Frontend.Expr.mkBVar 0])
+      .default
+
+  -- 4a. POSITIVE CONTROL: `theorem nat_self_eq (n : Nat) : n = n := by ring` + `def myId` + safe `set_option`!
+  --     Note: `by ring` CANNOT be elaborated in V1 without `_Ix.decideCert`; Tier 1 skips `by ring`,
+  --     certifies `P : Prop` + `def myId` deterministically, and pairs with `IxCK`/`IxVM` via `verifyPairedElabV2`!
+  let tier1Src :=
+    "import Dep\n" ++
+    "set_option backward.isDefEq.respectTransparency false\n" ++
+    "def myId (n : Nat) : Nat := n\n" ++
+    "theorem nat_self_eq (n : Nat) : n = n := by\n" ++
+    "  ring"
+  let tier1Bytes := tier1Src.toUTF8
+  let wit := mkTheoremProofWitnessV2 (Name.simple "nat_self_eq") #[] eqReflNat
+  let wb : ProofWitnessBundleV2 := { witnesses := #[wit] }
+  let wbDigest := wb.computeDigest
+
+  -- Compute expected IxonLiteV6 root via Tier-1 pipeline.
+  let dirs ← assertOk "dirs tier1Src" (extractV2SourceDirectives tier1Src)
+  let (stx, _) ← assertOk "parse tier1Src"
+    (parseModuleBytesStrict (Sym.ofString dirs.normalizedSrc) defaultParserEnv)
+  let (elabEnv, certThms) ← assertOk "elab tier1Src"
+    (elabModuleWithTier1Witnesses stx IxElabEnv.empty true (some wb))
+  assertTrue "Tier 1 certified nat_self_eq" (certThms == #[Name.simple "nat_self_eq"])
+  let liteV6 ← assertOk "compile tier1Src" (compileClosedEnvV6 elabEnv (some rt))
+  let some rootAddr := canonicalMerkleRootV6 liteV6
+    | throw <| IO.userError "missing rootAddr"
+
+  -- Standalone `verifyStandaloneElabV2` (`.ixonEnv` + `proofWitness?` + `ImportBundleV2`)!
+  let valImp ← assertOk "validateImportBundleV2"
+    (validateImportBundleV2 bundle bundle.manifest.computeImportsAddrV2 "Client" dirs.isModuleFile dirs.importEdges)
+  let (stxImp, _) ← assertOk "parse tier1Src with import parserEnv"
+    (parseModuleBytesStrict (Sym.ofString dirs.normalizedSrc) valImp.parserEnv)
+  let (elabEnvImp, _) ← assertOk "elab tier1Src with imports"
+    (elabModuleWithTier1Witnesses stxImp valImp.baseEnv true (some wb))
+  let liteV6Imp ← assertOk "compile tier1Src with imports"
+    (compileClosedEnvV6 elabEnvImp (some valImp.roleTable))
+  let some rootAddrImp := canonicalMerkleRootV6 liteV6Imp
+    | throw <| IO.userError "missing rootAddrImp"
+  let ecTier1 : ElabClaimV2 := {
+    base := {
+      kind := .ixonEnv
+      seedPrelude := true
+      sourceAddr := AddressV1.b2m16Pure tier1Bytes
+      outputAddr := rootAddrImp
+      importsAddr := some bundle.manifest.computeImportsAddrV2
+    }
+    proofWitness? := some wbDigest
+    moduleName := "Client"
+  }
+  let verified ← assertOk "Tier-1 verifyStandaloneElabV2 accepts theorem with `by ring` witness"
+    (verifyStandaloneElabV2 ecTier1.encode tier1Bytes (some bundle) (some wb))
+  assertTrue "Tier-1 outputAddr matches" (verified.outputAddr == rootAddrImp)
+  assertTrue "Tier-1 certifiedTheorems matches" (verified.certifiedTheorems == #[Name.simple "nat_self_eq"])
+
+  -- Paired `verifyPairedElabV2` linking Tier-1 statement certification to unconditional `ClaimV1.checkEnv`!
+  let checkEnvClaim : ClaimV1 := .checkEnv
+    { spec := a64 "spec/v7", binding := valImp.roleTableDigest, axioms := none,
+      bindingAssumed := false, literalClass := false }
+    rootAddrImp none
+  let paired ← assertOk "Tier-1 verifyPairedElabV2 (ixonEnv <-> checkEnv)"
+    (verifyPairedElabV2 ecTier1.encode (Ix.ClaimV1.ser checkEnvClaim) tier1Bytes (some bundle) (some wb))
+  assertTrue "Tier-1 paired linkedAddr matches" (paired.linkedAddr == rootAddrImp)
+
+  -- Single-const paired `verifyPairedElabV2` (`singleConst <-> check`)!
+  let some thmAddr64 := liteV6Imp.named.get? (Name.simple "nat_self_eq")
+    | throw <| IO.userError "missing nat_self_eq in liteV6Imp"
+  let thmAddr := addrV1Of64 thmAddr64
+  let ecSingle : ElabClaimV2 := {
+    base := {
+      kind := .singleConst
+      seedPrelude := true
+      sourceAddr := AddressV1.b2m16Pure tier1Bytes
+      outputAddr := thmAddr
+      importsAddr := some bundle.manifest.computeImportsAddrV2
+    }
+    proofWitness? := some wbDigest
+    moduleName := "Client"
+  }
+  let checkSingleClaim : ClaimV1 := .check
+    { spec := a64 "spec/v7", binding := valImp.roleTableDigest, axioms := none }
+    thmAddr none
+  let pairedSingle ← assertOk "Tier-1 verifyPairedElabV2 (singleConst <-> check)"
+    (verifyPairedElabV2 ecSingle.encode (Ix.ClaimV1.ser checkSingleClaim) tier1Bytes
+      (some bundle) (some wb) (some (Name.simple "nat_self_eq")))
+  assertTrue "Tier-1 singleConst linkedAddr matches" (pairedSingle.linkedAddr == thmAddr)
+
+  -- Positive control: `theorem` with `where` clause passes anti-smuggling + Tier 1!
+  let whereSrc :=
+    "theorem with_where (n : Nat) : n = n := by\n" ++
+    "  ring\n" ++
+    "where\n" ++
+    "  aux (k : Nat) : Nat := k"
+  let witWhere := mkTheoremProofWitnessV2 (Name.simple "with_where") #[] eqReflNat
+  let wbWhere : ProofWitnessBundleV2 := { witnesses := #[witWhere] }
+  let (whereStx, _) ← assertOk "parse with_where"
+    (parseModuleBytesStrict (Sym.ofString whereSrc) defaultParserEnv)
+  let (whereEnv, whereThms) ← assertOk "elab with_where Tier 1"
+    (elabModuleWithTier1Witnesses whereStx IxElabEnv.empty true (some wbWhere))
+  assertTrue "with_where certified" (whereThms == #[Name.simple "with_where"])
+  let whereAlpha ← assertOk "alpha with_where" (alphaEnvAddrV1 whereEnv)
+  let ecWhere : ElabClaimV2 := {
+    base := {
+      kind := .alphaEnv
+      seedPrelude := true
+      sourceAddr := AddressV1.b2m16Pure whereSrc.toUTF8
+      outputAddr := whereAlpha
+    }
+    proofWitness? := some wbWhere.computeDigest
+  }
+  let _ ← assertOk "verifyStandaloneElabV2 accepts theorem with clean where clause"
+    (verifyStandaloneElabV2 ecWhere.encode whereSrc.toUTF8 none (some wbWhere))
+
+  -- 4b. ADVERSARIAL NEGATIVE CONTROL 1: `proofWitness?` smuggled onto a `def` MUST BE REJECTED!
+  let defSmuggleSrc := "def evilDef (n : Nat) : Nat := n"
+  let defWit := mkTheoremProofWitnessV2 (Name.simple "evilDef") #[]
+    (_root_.Ix.Frontend.Expr.mkLam (Name.simple "n") natTy (_root_.Ix.Frontend.Expr.mkConst (Name.mkStr2 "Nat" "zero") #[]) .default)
+  let defWb : ProofWitnessBundleV2 := { witnesses := #[defWit] }
+  let ecDefSmuggle : ElabClaimV2 := {
+    base := {
+      kind := .alphaEnv, seedPrelude := true
+      sourceAddr := AddressV1.b2m16Pure defSmuggleSrc.toUTF8
+      outputAddr := a64 "forged/def"
+    }
+    proofWitness? := some defWb.computeDigest
+  }
+  assertErr "Tier-1 REJECTS proofWitness? smuggled onto `def`"
+    (verifyStandaloneElabV2 ecDefSmuggle.encode defSmuggleSrc.toUTF8 none (some defWb))
+
+  -- Even a `Prop`-typed `def` MUST reject `proofWitness?`!
+  let defPropSrc := "def evilPropDef : Prop := True"
+  let defPropWit := mkTheoremProofWitnessV2 (Name.simple "evilPropDef") #[]
+    (_root_.Ix.Frontend.Expr.mkConst (Name.simple "False") #[])
+  let defPropWb : ProofWitnessBundleV2 := { witnesses := #[defPropWit] }
+  let ecDefProp : ElabClaimV2 := {
+    base := {
+      kind := .alphaEnv, seedPrelude := true
+      sourceAddr := AddressV1.b2m16Pure defPropSrc.toUTF8
+      outputAddr := a64 "forged/defProp"
+    }
+    proofWitness? := some defPropWb.computeDigest
+  }
+  assertErr "Tier-1 REJECTS proofWitness? on Prop-typed `def`"
+    (verifyStandaloneElabV2 ecDefProp.encode defPropSrc.toUTF8 none (some defPropWb))
+
+  -- `abbrev`, `opaque`, `inductive`, `structure`, `class`, non-`Prop` `instance`, and non-`Prop` `theorem`
+  -- ALL REJECT `proofWitness?`!
+  let nonPropCases : Array (String × String × Ix.Name) := #[
+    ("abbrev", "abbrev myAbbrev : Nat := 0", Name.simple "myAbbrev"),
+    ("opaque", "opaque myOpaque : Nat := 0", Name.simple "myOpaque"),
+    ("inductive", "inductive MyInd : Type where | mk : MyInd", Name.simple "MyInd"),
+    ("structure", "structure MyStruct where x : Nat", Name.simple "MyStruct"),
+    ("class", "class MyClass where x : Nat", Name.simple "MyClass"),
+    ("non-Prop instance", "class MyBox where x : Nat\ninstance instBox : MyBox := MyBox.mk 0", Name.simple "instBox"),
+    ("non-Prop theorem : Nat", "theorem badNonProp : Nat := by exact 0", Name.simple "badNonProp")
+  ]
+  for (label, nSrc, nm) in nonPropCases do
+    let nWit := mkTheoremProofWitnessV2 nm #[] (_root_.Ix.Frontend.Expr.mkConst (Name.mkStr2 "Nat" "zero") #[])
+    let nWb : ProofWitnessBundleV2 := { witnesses := #[nWit] }
+    let nEc : ElabClaimV2 := {
+      base := {
+        kind := .alphaEnv, seedPrelude := true
+        sourceAddr := AddressV1.b2m16Pure nSrc.toUTF8
+        outputAddr := a64 s!"forged/{label}"
+      }
+      proofWitness? := some nWb.computeDigest
+    }
+    assertErr s!"Tier-1 REJECTS proofWitness? on {label}"
+      (verifyStandaloneElabV2 nEc.encode nSrc.toUTF8 none (some nWb))
+
+  -- 4c. ADVERSARIAL NEGATIVE CONTROL 2: Smuggling `sorry` / `native_decide` inside `by` block REJECTED!
+  let sorryBodySrc := "theorem sneakySorry (n : Nat) : n = n := by sorry"
+  let witSneaky := mkTheoremProofWitnessV2 (Name.simple "sneakySorry") #[] eqReflNat
+  let wbSneaky : ProofWitnessBundleV2 := { witnesses := #[witSneaky] }
+  let ecSneaky : ElabClaimV2 := {
+    base := {
+      kind := .alphaEnv, seedPrelude := true
+      sourceAddr := AddressV1.b2m16Pure sorryBodySrc.toUTF8
+      outputAddr := a64 "sneaky/sorry"
+    }
+    proofWitness? := some wbSneaky.computeDigest
+  }
+  assertErr "Tier-1 REJECTS `by sorry` smuggling in theorem body"
+    (verifyStandaloneElabV2 ecSneaky.encode sorryBodySrc.toUTF8 none (some wbSneaky))
+
+  let nativeDecBodySrc := "theorem sneakyNative (n : Nat) : n = n := by native_decide"
+  let witNative := mkTheoremProofWitnessV2 (Name.simple "sneakyNative") #[] eqReflNat
+  let wbNative : ProofWitnessBundleV2 := { witnesses := #[witNative] }
+  let ecNative : ElabClaimV2 := {
+    base := {
+      kind := .alphaEnv, seedPrelude := true
+      sourceAddr := AddressV1.b2m16Pure nativeDecBodySrc.toUTF8
+      outputAddr := a64 "sneaky/native"
+    }
+    proofWitness? := some wbNative.computeDigest
+  }
+  assertErr "Tier-1 REJECTS `by native_decide` smuggling in theorem body"
+    (verifyStandaloneElabV2 ecNative.encode nativeDecBodySrc.toUTF8 none (some wbNative))
+
+  -- 4d. ADVERSARIAL NEGATIVE CONTROL 3: Pollack Defense 5 on `proofWitness?`
+  --     (`_Ix.decideCert`, `Lean.ofReduceBool`, `Lean.ofReduceNat`, `Lean.trustCompiler`, `sorryAx`)!
+  for badAx in #[Name.mkStr2 "_Ix" "decideCert",
+                 Name.mkStr2 "Lean" "ofReduceBool",
+                 Name.mkStr2 "Lean" "ofReduceNat",
+                 Name.mkStr2 "Lean" "trustCompiler",
+                 Name.simple "sorryAx"] do
+    let badTerm := _root_.Ix.Frontend.Expr.mkConst badAx #[]
+    let badW := mkTheoremProofWitnessV2 (Name.simple "nat_self_eq") #[] badTerm
+    let badWb : ProofWitnessBundleV2 := { witnesses := #[badW] }
+    let badEc : ElabClaimV2 := {
+      base := {
+        kind := .alphaEnv, seedPrelude := true
+        sourceAddr := AddressV1.b2m16Pure tier1Bytes
+        outputAddr := a64 s!"bad/{badAx}"
+      }
+      proofWitness? := some badWb.computeDigest
+    }
+    assertErr s!"Defense 5 REJECTS proof witness referencing {badAx}"
+      (verifyStandaloneElabV2 badEc.encode tier1Bytes none (some badWb))
+
+  -- Nested Defense 5 attack: `fun (n : Nat) => _Ix.decideCert` and `fun (n : Nat) => Lean.ofReduceBool`!
+  for badAx in #[Name.mkStr2 "_Ix" "decideCert", Name.mkStr2 "Lean" "ofReduceBool"] do
+    let nestedBad := _root_.Ix.Frontend.Expr.mkLam (Name.simple "n") natTy
+      (_root_.Ix.Frontend.Expr.mkConst badAx #[]) .default
+    let badW := mkTheoremProofWitnessV2 (Name.simple "nat_self_eq") #[] nestedBad
+    let badWb : ProofWitnessBundleV2 := { witnesses := #[badW] }
+    let badEc : ElabClaimV2 := {
+      base := {
+        kind := .alphaEnv, seedPrelude := true
+        sourceAddr := AddressV1.b2m16Pure tier1Bytes
+        outputAddr := a64 s!"nestedBad/{badAx}"
+      }
+      proofWitness? := some badWb.computeDigest
+    }
+    assertErr s!"Defense 5 REJECTS nested proof witness referencing {badAx}"
+      (verifyStandaloneElabV2 badEc.encode tier1Bytes none (some badWb))
+
+  -- Witness bundle mismatch / `.parseOnly` with witness rejected!
+  let ecNoWit : ElabClaimV2 := { ecTier1 with proofWitness? := none }
+  assertErr "proofWitness? = none with some wb REJECTED"
+    (verifyStandaloneElabV2 ecNoWit.encode tier1Bytes (some bundle) (some wb))
+  assertErr "proofWitness? = some _ with none wb REJECTED"
+    (verifyStandaloneElabV2 ecTier1.encode tier1Bytes (some bundle) none)
+  let ecParseWit : ElabClaimV2 := {
+    base := {
+      kind := .parseOnly, seedPrelude := false
+      sourceAddr := AddressV1.b2m16Pure tier1Bytes
+      outputAddr := syntaxAddrV1 stx
+    }
+    proofWitness? := some wbDigest
+  }
+  assertErr "parseOnly with proofWitness? REJECTED"
+    (verifyStandaloneElabV2 ecParseWit.encode tier1Bytes none (some wb))
+
+  -- 4e. Paired E2E negative controls: self-assuming `A ⊢ A`, `bindingAssumed = true`,
+  --     unapproved `axioms`, wrong `ctx.binding`.
+  let selfAssume : ClaimV1 := .checkEnv
+    { spec := a64 "spec/v7", binding := valImp.roleTableDigest, axioms := none }
+    rootAddrImp (some rootAddrImp)
+  assertErr "Paired V2 REJECTS conditional self-assuming assumptions=some root"
+    (verifyPairedElabV2 ecTier1.encode (Ix.ClaimV1.ser selfAssume) tier1Bytes (some bundle) (some wb))
+  let bindAssumed : ClaimV1 := .checkEnv
+    { spec := a64 "spec/v7", binding := valImp.roleTableDigest, axioms := none, bindingAssumed := true }
+    rootAddrImp none
+  assertErr "Paired V2 REJECTS bindingAssumed = true"
+    (verifyPairedElabV2 ecTier1.encode (Ix.ClaimV1.ser bindAssumed) tier1Bytes (some bundle) (some wb))
+  let badAxioms : ClaimV1 := .checkEnv
+    { spec := a64 "spec/v7", binding := valImp.roleTableDigest, axioms := some (a64 "evil/ax") }
+    rootAddrImp none
+  assertErr "Paired V2 REJECTS unapproved axioms = some _"
+    (verifyPairedElabV2 ecTier1.encode (Ix.ClaimV1.ser badAxioms) tier1Bytes (some bundle) (some wb))
+  let badBind : ClaimV1 := .checkEnv
+    { spec := a64 "spec/v7", binding := a64 "wrong/binding", axioms := none }
+    rootAddrImp none
+  assertErr "Paired V2 REJECTS mismatched ctx.binding"
+    (verifyPairedElabV2 ecTier1.encode (Ix.ClaimV1.ser badBind) tier1Bytes (some bundle) (some wb))
+  let _ := rootAddr
+  let _ := rtDig
+
+/-! ## Test 5: End-to-End `import all` Visibility Enforcement & Private Import Leak Rejection -/
+
+private def testVisibilityImportAllEndToEnd : IO Unit := do
+  let (bundle, sortedSyms, _, _) ← mkTestManifestV2
+  let leaves := sortedSyms.map entryLeafDigest
+  let some privIdx := sortedSyms.findIdx? (·.fullName == "Dep.secretZero")
+    | throw <| IO.userError "missing Dep.secretZero"
+  let some privPath := orderedMerkleProofV1 leaves privIdx
+    | throw <| IO.userError "missing privPath"
+  let natTy := _root_.Ix.Frontend.Expr.mkConst (_root_.Ix.Frontend.Name.simple "Nat") #[]
+  let privCi : Ix.ConstantInfo := .defnInfo {
+    cnst := { name := Name.mkStr2 "Dep" "secretZero", levelParams := #[], type := natTy }
+    value := _root_.Ix.Frontend.Expr.mkConst (_root_.Ix.Frontend.Name.mkStr2 "Nat" "zero") #[]
+    hints := .regular 1, safety := .safe, all := #[Name.mkStr2 "Dep" "secretZero"]
+  }
+  let bundleWithSecret : ImportBundleV2 := {
+    bundle with
+    symInclusions := bundle.symInclusions.push
+      { entry := sortedSyms[privIdx]!, path := privPath, constInfo? := some privCi }
+  }
+  let impAddr := bundleWithSecret.manifest.computeImportsAddrV2
+
+  -- 5a. NEGATIVE CONTROL: `public import Dep` (NO `import all`!) importing `Dep.secretZero` REJECTED!
+  let leakSrc := "module\npublic import Dep\ndef clientOk : Nat := 0"
+  let leakEc : ElabClaimV2 := {
+    base := {
+      kind := .alphaEnv, seedPrelude := true
+      sourceAddr := AddressV1.b2m16Pure leakSrc.toUTF8
+      outputAddr := a64 "leak/out"
+      importsAddr := some impAddr
+    }
+    moduleName := "Client"
+  }
+  assertErr "Visibility REJECTS private import Dep.secretZero across plain `public import Dep`"
+    (verifyStandaloneElabV2 leakEc.encode leakSrc.toUTF8 (some bundleWithSecret))
+
+  -- 5b. NEGATIVE CONTROL: broken multi-hop chain (`Client --import all--> Mid --import--> Dep`) REJECTED!
+  let brokenHopSrc := "module\nimport all Mid\ndef clientOk : Nat := 0"
+  let brokenHopBundle : ImportBundleV2 := {
+    bundleWithSecret with
+    moduleGraph := [
+      ("Mid", [{ target := "Dep", isExported := true, importAll := false }]),
+      ("Dep", [])
+    ]
+  }
+  let brokenHopEc : ElabClaimV2 := {
+    base := {
+      kind := .alphaEnv, seedPrelude := true
+      sourceAddr := AddressV1.b2m16Pure brokenHopSrc.toUTF8
+      outputAddr := a64 "brokenHop/out"
+      importsAddr := some impAddr
+    }
+    moduleName := "Client"
+  }
+  assertErr "Visibility REJECTS private import across broken multi-hop import-all chain"
+    (verifyStandaloneElabV2 brokenHopEc.encode brokenHopSrc.toUTF8 (some brokenHopBundle))
+
+  -- 5c. POSITIVE CONTROL: `import all Dep` ALLOWS importing `Dep.secretZero` in private scope!
+  let okAllSrc := "module\nimport all Dep\nprivate def clientUseSecret : Nat := Dep.secretZero"
+  let okAllDirs ← assertOk "dirs okAllSrc" (extractV2SourceDirectives okAllSrc)
+  let okAllBundle : ImportBundleV2 := {
+    bundleWithSecret with
+    realizations := #[{
+      parentName := "Dep.secretZero"
+      realizedName := mkPrivateName "Client" "secretZero.eq_1"
+      realizedVis := .privateOnly
+      realizedForm := .absent
+      inPublicScope := false
+    }]
+  }
+  let valAll ← assertOk "validateImportBundleV2 with import all Dep"
+    (validateImportBundleV2 okAllBundle impAddr "Client" okAllDirs.isModuleFile okAllDirs.importEdges)
+  let (okAllStx, _) ← assertOk "parse okAllSrc"
+    (parseModuleBytesStrict (Sym.ofString okAllDirs.normalizedSrc) valAll.parserEnv)
+  let (okAllEnv, _) ← assertOk "elab okAllSrc"
+    (elabModuleWithTier1Witnesses okAllStx valAll.baseEnv true none)
+  let okAllAlpha ← assertOk "alpha okAllSrc" (alphaEnvAddrV1 okAllEnv)
+  let okAllEc : ElabClaimV2 := {
+    base := {
+      kind := .alphaEnv, seedPrelude := true
+      sourceAddr := AddressV1.b2m16Pure okAllSrc.toUTF8
+      outputAddr := okAllAlpha
+      importsAddr := some impAddr
+    }
+    moduleName := "Client"
+  }
+  let _ ← assertOk "Visibility ACCEPTS `import all Dep` using Dep.secretZero in private def"
+    (verifyStandaloneElabV2 okAllEc.encode okAllSrc.toUTF8 (some okAllBundle))
+
+  -- 5d. NEGATIVE CONTROL: even WITH `import all Dep`, leaking `Dep.secretZero` into a PUBLIC
+  --     declaration's type signature MUST BE REJECTED by `checkElaboratedEnvVisibility`!
+  let pubSigLeakSrc := "module\nimport all Dep\ndef leakedPubSig : Dep.secretZero = Dep.secretZero := Eq.refl Dep.secretZero"
+  let pubSigDirs ← assertOk "dirs pubSigLeakSrc" (extractV2SourceDirectives pubSigLeakSrc)
+  let (pubSigStx, _) ← assertOk "parse pubSigLeakSrc"
+    (parseModuleBytesStrict (Sym.ofString pubSigDirs.normalizedSrc) valAll.parserEnv)
+  let (pubSigEnv, _) ← assertOk "elab pubSigLeakSrc"
+    (elabModuleWithTier1Witnesses pubSigStx valAll.baseEnv true none)
+  let pubSigAlpha ← assertOk "alpha pubSigLeakSrc" (alphaEnvAddrV1 pubSigEnv)
+  let pubSigEc : ElabClaimV2 := {
+    base := {
+      kind := .alphaEnv, seedPrelude := true
+      sourceAddr := AddressV1.b2m16Pure pubSigLeakSrc.toUTF8
+      outputAddr := pubSigAlpha
+      importsAddr := some impAddr
+    }
+    moduleName := "Client"
+  }
+  assertErr "Visibility REJECTS private constant leaked into public declaration signature even under import all"
+    (verifyStandaloneElabV2 pubSigEc.encode pubSigLeakSrc.toUTF8 (some okAllBundle))
+
+  -- 5e. NEGATIVE CONTROL: Tier-1 proof witness referencing foreign `privateOnly` constant `Dep.secretZero`
+  --     WITHOUT `import all Dep` (even when `symInclusions` only included public `Dep.pubZero`!) REJECTED!
+  let witLeakSrc := "module\npublic import Dep\ntheorem wit_priv_leak : True := by ring"
+  let witLeakTerm := _root_.Ix.Frontend.Expr.mkApp
+    (_root_.Ix.Frontend.Expr.mkLam (Name.simple "_") natTy
+      (_root_.Ix.Frontend.Expr.mkConst (Name.mkStr2 "True" "intro") #[]) .default)
+    (_root_.Ix.Frontend.Expr.mkConst (Name.mkStr2 "Dep" "secretZero") #[])
+  let witLeak := mkTheoremProofWitnessV2 (Name.simple "wit_priv_leak") #[] witLeakTerm
+  let wbLeak : ProofWitnessBundleV2 := { witnesses := #[witLeak] }
+  let witLeakEc : ElabClaimV2 := {
+    base := {
+      kind := .alphaEnv, seedPrelude := true
+      sourceAddr := AddressV1.b2m16Pure witLeakSrc.toUTF8
+      outputAddr := a64 "witLeak/out"
+      importsAddr := some bundle.manifest.computeImportsAddrV2
+    }
+    proofWitness? := some wbLeak.computeDigest
+    moduleName := "Client"
+  }
+  assertErr "Visibility REJECTS Tier-1 proof witness referencing foreign privateOnly Dep.secretZero without import all"
+    (verifyStandaloneElabV2 witLeakEc.encode witLeakSrc.toUTF8 (some bundle) (some wbLeak))
+
+  -- 5f. NEGATIVE CONTROL: hidden target excluded even under `import all Dep`!
+  let hiddenBundle : ImportBundleV2 := {
+    okAllBundle with
+    hiddenTargets := ["Dep.secretZero"]
+  }
+  assertErr "Visibility REJECTS hidden target in symInclusions"
+    (verifyStandaloneElabV2 okAllEc.encode okAllSrc.toUTF8 (some hiddenBundle))
+
+def runAll : IO Unit := do
+  testVisibilityModelAndRealizeConst
+  testImportManifestV2RoundTripAndValidation
+  testSafeSetOptionAllowlistAndBans
+  testTier1ProofIrrelevantStatementCertification
+  testVisibilityImportAllEndToEnd
+  IO.println "OK Tests.Ix.ElabV2Tests: all positive & adversarial Tier-1, Visibility, ImportManifestV2, safe set_option, and Defense 1-5 tests passed"
+
+end Tests.Ix.ElabV2Tests
+
+def main : IO Unit := Tests.Ix.ElabV2Tests.runAll
