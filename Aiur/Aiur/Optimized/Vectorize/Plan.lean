@@ -1803,6 +1803,15 @@ descending so largest profitable valid `K` wins ties). -/
 def candidateLanesForMax (maxLanes : Nat) : List Nat :=
   ([16, 8, 4, 2] : List Nat).filter fun k => decide (k ≤ maxLanes)
 
+/-- All integer horizontal lane candidates `K ∈ [2 .. min maxLanes 16]` (descending).
+Non-power-of-two lane factors (e.g. `K = 3, 5, 6, 7, 9, 10, 12`) are natively supported
+end-to-end by `VectorizedPlan`, `lowerVectorizedChip`, Rust/CUDA tracegen, and Protocol v7
+verifiers, and capture power-of-two padding cliffs (`K = 3` cuts height 4× for 3× width
+whenever `raw_rows ∈ (2^m, 1.5·2^m]`). -/
+def allCandidateLanesForMax (maxLanes : Nat) : List Nat :=
+  ([16, 15, 14, 13, 12, 11, 10, 9, 8, 7, 6, 5, 4, 3, 2] : List Nat).filter fun k =>
+    decide (k ≤ maxLanes)
+
 /-- Configuration for narrow hot chip horizontal vectorization selection. -/
 structure VectorizeConfig where
   /-- Maximum unvectorized activated `main_width` (`src.numVars + 2`) eligible for vectorization. -/
@@ -1833,6 +1842,11 @@ structure VectorizeConfig where
   claim value is `~12_000_000` ops/col). When nonzero, `selectChipLanes` accepts `K ≥ 2` only
   when `vecFft + aggrColOps * vecOpenedCols < origFft + aggrColOps * origOpenedCols`. -/
   aggrColOps : Nat := 0
+  /-- Optional per-shard logical row count vectors keyed by physical chip name. When present
+  for a chip, `selectChipLanes` sums exact per-shard `paddedHeight (ceil (r_s / K))` FFT cost
+  across active shards and weights `aggrColOps` by active shard count (matching exact `avg_v7`
+  column pricing). Empty defaults to single-count `rowCounts` behavior. -/
+  shardRows : List (String × Array Nat) := []
   deriving Repr, BEq, Inhabited
 
 /-- Diagnostic record for one single chip evaluated by `selectVectorizePlan`. -/
@@ -1903,6 +1917,14 @@ def circuitFftCost (main stage2 quotient height : Nat)
     (main + stage2 + extDegree * quotient) * lde +
       extDegree * nlognNat (quotient * height)
 
+/-- Evaluate exact multi-shard FFT cost across active shards (`r > 0`) for a `k`-lane chip. -/
+def multiShardFftCost (main stage2 quotient : Nat) (rs : Array Nat) (k : Nat)
+    (logBlowup : Nat := 2) (extDegree : Nat := MultiStarkSpec.goldilocksExtDegree) : Nat :=
+  rs.foldl (init := 0) fun acc r =>
+    if r == 0 then acc
+    else acc + circuitFftCost main stage2 quotient
+      (paddedHeight (MultiStarkSpec.divCeil r k)) logBlowup extDegree
+
 /-- Select the optimal safe horizontal lane count `K ∈ cfg.candidateLanes` (or `1` if none
 qualifies) for one ungrouped single chip `src`, respecting the narrow width cap, `< 195`
 GPU quotient slot ceiling, quotient-degree preservation, VK `u16` width cap, boolean lookup
@@ -1911,7 +1933,8 @@ When `enablesAlreadyChecked = true`, skips the redundant `Tiling.Bridge.checkChi
 call (used when the caller has already verified `checkChipEnables` across all chips). -/
 def selectChipLanes (cfg : VectorizeConfig) (callableId : String → Nat)
     (src : Circuit.Chip F) (isEntry : Bool) (rowCount? : Option Nat := none)
-    (enablesAlreadyChecked : Bool := false) :
+    (enablesAlreadyChecked : Bool := false)
+    (shardRows? : Option (Array Nat) := none) :
     VectorizeDecision :=
   let rawMainWidth := src.numVars + 2
   let mkFastReject (reason : String) : VectorizeDecision :=
@@ -1920,11 +1943,29 @@ def selectChipLanes (cfg : VectorizeConfig) (callableId : String → Nat)
       origStage2 := 0, vecStage2 := 0,
       origQuotient := 0, vecQuotient := 0,
       estSlots := 0, origFft := 0, vecFft := 0, reason }
+  let effectiveShards? : Option (Array Nat) :=
+    match shardRows? with
+    | some rs => if rs.size > 0 then some rs else none
+    | none =>
+        if cfg.shardRows.isEmpty then none
+        else
+          match cfg.shardRows.find? (·.1 == src.name) with
+          | some (_, rs) => if rs.size > 0 then some rs else none
+          | none => none
+  let belowMinRows : Bool :=
+    match effectiveShards? with
+    | some rs =>
+        let peak := rs.foldl max 0
+        decide (peak < cfg.minLogicalRows)
+    | none =>
+        match rowCount? with
+        | some n => decide (n < cfg.minLogicalRows)
+        | none => false
   if isEntry then
     mkFastReject "entry chip"
   else if rawMainWidth > cfg.maxNarrowMainWidth then
     mkFastReject s!"main_width {rawMainWidth} > maxNarrowMainWidth {cfg.maxNarrowMainWidth}"
-  else if match rowCount? with | some n => decide (n < cfg.minLogicalRows) | none => false then
+  else if belowMinRows then
     mkFastReject s!"row count below minLogicalRows {cfg.minLogicalRows}"
   else
     let act := Activation.compile src
@@ -1933,12 +1974,18 @@ def selectChipLanes (cfg : VectorizeConfig) (callableId : String → Nat)
       (MultiStarkSpec.compileCircuit (MultiStarkSpec.lowerSingleChip callableId act src.numVars) cfg.extDegree)
       blowup cfg.extDegree
     let evalRows := rowCount?.getD cfg.defaultEvalRows
-    let origH := paddedHeight evalRows
-    let origFft := circuitFftCost cc1.mainWidth cc1.stage2Width cc1.quotientDegree origH
-      cfg.logBlowup cfg.extDegree
     let openedCols (cc : MultiStarkSpec.CompiledCircuit F) : Nat :=
       cc.mainWidth + cc.stage2Width + cfg.extDegree * cc.quotientDegree
-    let origTotal := origFft + cfg.aggrColOps * openedCols cc1
+    let (origFft, activeShardMult) :=
+      match effectiveShards? with
+      | some rs =>
+          let actSh := rs.foldl (fun a r => if r > 0 then a + 1 else a) 0
+          (multiShardFftCost cc1.mainWidth cc1.stage2Width cc1.quotientDegree rs 1
+            cfg.logBlowup cfg.extDegree, actSh)
+      | none =>
+          (circuitFftCost cc1.mainWidth cc1.stage2Width cc1.quotientDegree (paddedHeight evalRows)
+            cfg.logBlowup cfg.extDegree, 1)
+    let origTotal := origFft + cfg.aggrColOps * activeShardMult * openedCols cc1
     let slots1 := estimateCircuitSlots cfg.slotMode cc1.mainWidth (compiledCircuitNodes cc1)
       cc1.constraints.length cc1.lookups.length cfg.slotsPerLookup
     let mkReject (reason : String) : VectorizeDecision :=
@@ -1971,10 +2018,15 @@ def selectChipLanes (cfg : VectorizeConfig) (callableId : String → Nat)
           let nodesK := compiledCircuitNodes ccK
           let slotsK := estimateCircuitSlots cfg.slotMode ccK.mainWidth nodesK
             ccK.constraints.length ccK.lookups.length cfg.slotsPerLookup
-          let vecH := paddedHeight (MultiStarkSpec.divCeil evalRows k)
-          let vecFft := circuitFftCost ccK.mainWidth ccK.stage2Width ccK.quotientDegree vecH
-            cfg.logBlowup cfg.extDegree
-          let vecTotal := vecFft + cfg.aggrColOps * openedCols ccK
+          let vecFft :=
+            match effectiveShards? with
+            | some rs =>
+                multiShardFftCost ccK.mainWidth ccK.stage2Width ccK.quotientDegree rs k
+                  cfg.logBlowup cfg.extDegree
+            | none =>
+                circuitFftCost ccK.mainWidth ccK.stage2Width ccK.quotientDegree
+                  (paddedHeight (MultiStarkSpec.divCeil evalRows k)) cfg.logBlowup cfg.extDegree
+          let vecTotal := vecFft + cfg.aggrColOps * activeShardMult * openedCols ccK
           let qOk := !cfg.forbidQuotientIncrease ||
             decide (ccK.quotientDegree ≤ max cc1.quotientDegree 2)
           let widthOk := decide (ccK.mainWidth ≤ cfg.maxTotalMainWidth) && decide (ccK.mainWidth < 65536)
@@ -1989,8 +2041,14 @@ def selectChipLanes (cfg : VectorizeConfig) (callableId : String → Nat)
               checkVectorize act (vectorizeChip act k src.name) k then
             match best with
             | none => some (k, ccK, slotsK, vecFft, vecTotal)
-            | some (bk, _, _, _, bTotal) =>
-                if decide (vecTotal < bTotal) || (vecTotal == bTotal && decide (k > bk)) then
+            | some (bk, bcc, _, _, bTotal) =>
+                let betterTie :=
+                  if effectiveShards?.isSome then
+                    decide (openedCols ccK < openedCols bcc) ||
+                      (openedCols ccK == openedCols bcc && decide (k < bk))
+                  else
+                    decide (k > bk)
+                if decide (vecTotal < bTotal) || (vecTotal == bTotal && betterTie) then
                   some (k, ccK, slotsK, vecFft, vecTotal)
                 else
                   best
@@ -2015,9 +2073,11 @@ def selectVectorizePlan {source : Circuit.System F} {id : String → Except Stri
     (rowCounts : String → Option Nat := fun _ => none)
     (enablesAlreadyChecked : Bool := false) :
     List (String × Nat) × List VectorizeDecision :=
+  let shardMap : Std.HashMap String (Array Nat) :=
+    cfg.shardRows.foldl (init := {}) fun m (nm, rs) => m.insert nm rs
   let decisions := plan.singles.map fun src =>
     selectChipLanes cfg callableId src (entries.contains src.name) (rowCounts src.name)
-      enablesAlreadyChecked
+      enablesAlreadyChecked shardMap[src.name]?
   let specs := decisions.filterMap fun d =>
     if d.chosenLanes ≥ 2 then some (d.name, d.chosenLanes) else none
   (specs, decisions)
