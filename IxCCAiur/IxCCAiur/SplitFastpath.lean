@@ -1517,14 +1517,18 @@ private def splitCodeM (coldMinSize autoSplitFunSize maxCaseAlts maxChunkNodes :
     let alts1 ← splitAltsRecM coldMinSize autoSplitFunSize maxCaseAlts maxChunkNodes isExplicit autoSplit alts
     let d1 ← splitOptRecM coldMinSize autoSplitFunSize maxCaseAlts maxChunkNodes isExplicit autoSplit d
     let inArmSizes := alts1.map (fun a => inChipSize a.body) ++ match d1 with | some c => [inChipSize c] | none => []
+    let inArmWeights := alts1.map (fun a => inChipWeight a.body) ++ match d1 with | some c => [inChipWeight c] | none => []
     let minInArmSz := inArmSizes.foldl (init := inArmSizes.headD 0) min
     let maxInArmSz := inArmSizes.foldl (init := 0) max
+    let minInArmW := inArmWeights.foldl (init := inArmWeights.headD 0) min
+    let explicitBothHeavyTwo :=
+      isExplicit && inArmSizes.length == 2 && minInArmSz ≥ 10 && minInArmW ≥ 18 && maxInArmSz ≥ 24
     let explicitAsymTwo :=
       isExplicit && inArmSizes.length == 2 && minInArmSz > coldMinSize && maxInArmSz ≥ minInArmSz + 10
     let explicitOutline :=
       if isExplicit then
         let armSizes := alts.map (fun a => a.body.size) ++ match d with | some c => [c.size] | none => []
-        (armSizes.any (· ≤ coldMinSize) && armSizes.any (· > coldMinSize)) || explicitAsymTwo
+        (armSizes.any (· ≤ coldMinSize) && armSizes.any (· > coldMinSize)) || explicitAsymTwo || explicitBothHeavyTwo
       else false
     let caseWeight := 2 + inChipAltsWeight alts1 + inChipOptWeight d1
     let autoMinArm := 450
@@ -1567,7 +1571,8 @@ private def splitCodeM (coldMinSize autoSplitFunSize maxCaseAlts maxChunkNodes :
         else
           return .case x hotAlts coldWrap
     let minArm :=
-      if explicitAsymTwo then max (min coldMinSize 40) (minInArmSz + 4)
+      if explicitBothHeavyTwo then 9
+      else if explicitAsymTwo then max (min coldMinSize 40) (minInArmSz + 4)
       else if explicitOutline then min coldMinSize 40
       else autoMinArm
     let (alts2, d2) ←

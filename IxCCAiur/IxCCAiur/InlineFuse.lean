@@ -693,14 +693,22 @@ def tailSwitchCall? : Expr → Option String
   | .letValue _ _ b => tailSwitchCall? b
   | _ => none
 
+/-- Effective AST size of a switch arm body: if the arm tail-calls a lifted `j*`/`f*`,
+use that callee's AST size from `szMap`, otherwise `exprNodes b`. -/
+private def armEffectiveNodes (szMap : Std.HashMap String Nat) (b : Expr) : Nat :=
+  match tailSwitchCall? b with
+  | some nm => szMap.getD nm (exprNodes b)
+  | none => exprNodes b
+
 mutual
 
 /-- Collect heavy or branching outlined switch-arm callees (`j*` or `f*`, size `> 24` AST
 nodes or containing a `matchValue`) called in tail position (through any leading `letValue`
 field bindings) of `≥ minArms`-arm `matchValue` dispatchers (`minArms = 3` inside `j*`
-cold dispatchers, `minArms = 4` inside `f*` dispatchers), preserving `SplitFastpath`
-outlining on switches whose arms bind constructor fields (e.g. `whnfCoreFinal`'s `.const`/`.proj`
-arms and `annotateWExprSlotFuel`'s `.ref`/`.share` arms). -/
+cold dispatchers, `minArms = 4` inside `f*` dispatchers), plus cold 2-arm fast/slow split
+`j*` arms (e.g. `inferAppSpineFinal`'s `none => whnfFinal`, `whnfCoreFinal`'s `some h =>
+iotaRecFinal` and `if Nat.blt k depth`), preserving `SplitFastpath` outlining while still
+allowing PGO hot lockstep `j*` continuations (`isHotLockstepJp`) to fuse back into hot parents. -/
 def collectMediumSwitchJpCalls (minArms : Nat) (szMap : Std.HashMap String Nat)
     (hasMatchMap : Std.HashMap String Bool) (profileRows : Std.HashMap String Nat)
     (acc : Std.HashSet String) : Expr → Std.HashSet String
@@ -724,7 +732,28 @@ def collectMediumSwitchJpCalls (minArms : Nat) (szMap : Std.HashMap String Nat)
             if !isHotLockstepJp profileRows nm &&
                 (szMap.getD nm 0 > 24 || hasMatchMap.getD nm false) then s.insert nm else s
           | none => s
-      else acc1
+      else
+        match arms with
+        | [(_, b0), (_, b1)] =>
+          let protectArm (s : Std.HashSet String) (arm other : Expr) : Std.HashSet String :=
+            match tailSwitchCall? arm with
+            | some nm =>
+              if nm.startsWith "j" && !isHotLockstepJp profileRows nm then
+                let sz := szMap.getD nm 0
+                let hm := hasMatchMap.getD nm false
+                let otherSz := armEffectiveNodes szMap other
+                if profileRows.isEmpty then
+                  if otherSz ≥ 40 && sz ≥ 80 && hm then s.insert nm else s
+                else
+                  let pRows := match jpParentFid? nm with
+                    | some fid => profileRows.getD ("Prog::f" ++ fid) 0
+                    | none => 0
+                  let heavyTwoArm := (otherSz ≥ 24 && (sz > 48 || hm)) || (sz > 120 && hm)
+                  if pRows ≥ 500000 && heavyTwoArm then s.insert nm else s
+              else s
+            | none => s
+          protectArm (protectArm acc1 b0 b1) b1 b0
+        | _ => acc1
     collectMediumSwitchJpCallsArms minArms szMap hasMatchMap profileRows acc2 arms
 
 def collectMediumSwitchJpCallsList (minArms : Nat) (szMap : Std.HashMap String Nat)
@@ -999,7 +1028,7 @@ def collectCallerMaxNodesInFns (fns : List Fn)
               (9 ≤ cnt && cnt ≤ 16 && sz ≤ maxUnmarkedMicroMultiJpNodes) ||
               (cnt ≥ 17 && sz ≤ maxUnmarkedManyMultiJpNodes)) then
             m.insert f.name sz
-          else if pureLib && 1 ≤ cnt && cnt ≤ 8 then
+          else if pureLib && 1 ≤ cnt && cnt ≤ 24 then
             m.insert f.name sz
           else if unmarkedFunCandidateName f.name &&
                   !(cnt ≥ 2 && (collectCalledNames {} f.body).toList.any (·.startsWith "j")) &&
@@ -1112,7 +1141,7 @@ def jpFuseEligible (callCounts maxCallerNodes : Std.HashMap String Nat)
           (9 ≤ cnt && cnt ≤ 16 && sz ≤ maxUnmarkedMicroMultiJpNodes) ||
           (cnt ≥ 17 && sz ≤ maxUnmarkedManyMultiJpNodes))))
     else
-      (pureLib && 1 ≤ cnt && cnt ≤ 8 && callerSz ≤ maxLibWrapperFusedNodes) ||
+      (pureLib && 1 ≤ cnt && cnt ≤ 24 && callerSz ≤ maxLibWrapperFusedNodes) ||
       ((cnt == 1 && sz ≤ maxUnmarkedSingleFunNodes && callerSz ≤ maxUnmarkedJpFusedNodes) ||
        (callerSz ≤ maxUnmarkedMultiJpFusedNodes &&
          ((cnt == 2 && sz ≤ maxUnmarkedTwoCallFunNodes) ||
