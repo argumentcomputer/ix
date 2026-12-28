@@ -39,79 +39,84 @@ open IxCC.X86.Avx2.Avx512
 
 /-! ## 1. Branchless `vpminuq` / `cmov` Harvey Modular Addition & Subtraction -/
 
-/-- Branchless `vpminuq` implementation of `NttFast.add2Q`:
-`min_u64 (a + b) ((a + b) - q2) = add2Q q2 a b` whenever `2 * q2 < 2^64`, `a < q2`, `b < q2`. -/
-theorem add2Q_eq_min (q2 a b : UInt64)
-    (hq4 : 2 * q2.toNat < 2 ^ 64) (ha : a.toNat < q2.toNat) (hb : b.toNat < q2.toNat) :
+/-- Unconditional branchless `vpminuq` implementation of `NttFast.add2Q`:
+`min_u64 (a + b) ((a + b) - q2) = add2Q q2 a b` for ALL `a, b : UInt64` whenever `q2 ≠ 0`. -/
+theorem add2Q_eq_min_uncond (q2 a b : UInt64) (hq2 : 0 < q2.toNat) :
     (let s := a + b; let d := s - q2; if s ≤ d then s else d) = add2Q q2 a b := by
   dsimp only
   unfold add2Q
   dsimp only
-  have hs : (a + b).toNat = a.toNat + b.toNat := by
-    rw [UInt64.toNat_add, Nat.mod_eq_of_lt (by omega)]
+  have hsLt : (a + b).toNat < 2 ^ 64 := UInt64.toNat_lt _
+  have hqLt : q2.toNat < 2 ^ 64 := UInt64.toNat_lt _
   by_cases hge : q2 ≤ a + b
   · have hle : q2.toNat ≤ (a + b).toNat := UInt64.le_iff_toNat_le.mp hge
-    have hd : (a + b - q2).toNat = a.toNat + b.toNat - q2.toNat := by
-      rw [UInt64.toNat_sub, hs]
-      have : 2 ^ 64 - q2.toNat + (a.toNat + b.toNat) = (a.toNat + b.toNat - q2.toNat) + 2 ^ 64 := by omega
+    have hd : (a + b - q2).toNat = (a + b).toNat - q2.toNat := by
+      rw [UInt64.toNat_sub]
+      have : 2 ^ 64 - q2.toNat + (a + b).toNat = ((a + b).toNat - q2.toNat) + 2 ^ 64 := by omega
       rw [this, Nat.add_mod_right, Nat.mod_eq_of_lt (by omega)]
     have hnot : ¬ (a + b ≤ a + b - q2) := by
       intro hc
       have h1 := UInt64.le_iff_toNat_le.mp hc
-      rw [hs, hd] at h1
+      rw [hd] at h1
       omega
     rw [ite_eq_right hnot, ite_eq_left hge]
   · have hlt : (a + b).toNat < q2.toNat := by
       have := mt UInt64.le_iff_toNat_le.mpr hge; omega
-    have hd : (a + b - q2).toNat = 2 ^ 64 - q2.toNat + (a.toNat + b.toNat) := by
-      rw [UInt64.toNat_sub, hs, Nat.mod_eq_of_lt (by omega)]
+    have hd : (a + b - q2).toNat = 2 ^ 64 - q2.toNat + (a + b).toNat := by
+      rw [UInt64.toNat_sub, Nat.mod_eq_of_lt (by omega)]
     have hle : a + b ≤ a + b - q2 := by
       apply UInt64.le_iff_toNat_le.mpr
-      rw [hs, hd]; omega
+      rw [hd]; omega
     rw [ite_eq_left hle, ite_eq_right hge]
 
-/-- Branchless `vpminuq` implementation of `NttFast.sub2Q`:
-`min_u64 (a - b) ((a - b) + q2) = sub2Q q2 a b` whenever `2 * q2 < 2^64`, `a < q2`, `b < q2`. -/
-theorem sub2Q_eq_min (q2 a b : UInt64)
-    (hq4 : 2 * q2.toNat < 2 ^ 64) (ha : a.toNat < q2.toNat) (hb : b.toNat < q2.toNat) :
+/-- Completely unconditional branchless `vpminuq` implementation of `NttFast.sub2Q`:
+`min_u64 (a - b) ((a - b) + q2) = sub2Q q2 a b` for ALL `q2, a, b : UInt64` with ZERO preconditions! -/
+theorem sub2Q_eq_min_uncond (q2 a b : UInt64) :
     (let t := a - b; let t2 := t + q2; if t ≤ t2 then t else t2) = sub2Q q2 a b := by
   dsimp only
   unfold sub2Q
   dsimp only
-  have hba : (a + q2 - b).toNat = a.toNat + q2.toNat - b.toNat := by
-    have haq : (a + q2).toNat = a.toNat + q2.toNat := by
-      rw [UInt64.toNat_add, Nat.mod_eq_of_lt (by omega)]
-    rw [UInt64.toNat_sub, haq]
-    have : 2 ^ 64 - b.toNat + (a.toNat + q2.toNat) = (a.toNat + q2.toNat - b.toNat) + 2 ^ 64 := by omega
-    rw [this, Nat.add_mod_right, Nat.mod_eq_of_lt (by omega)]
-  by_cases hlt : a.toNat < b.toNat
-  · have ht : (a - b).toNat = 2 ^ 64 - b.toNat + a.toNat := by
-      rw [UInt64.toNat_sub, Nat.mod_eq_of_lt (by omega)]
-    have ht2 : (a - b + q2).toNat = a.toNat + q2.toNat - b.toNat := by
-      rw [UInt64.toNat_add, ht]
-      have : 2 ^ 64 - b.toNat + a.toNat + q2.toNat = (a.toNat + q2.toNat - b.toNat) + 2 ^ 64 := by omega
-      rw [this, Nat.add_mod_right, Nat.mod_eq_of_lt (by omega)]
-    have hnot1 : ¬ (a - b ≤ a - b + q2) := by
-      intro hc; have h1 := UInt64.le_iff_toNat_le.mp hc; rw [ht, ht2] at h1; omega
-    have hnot2 : ¬ (q2 ≤ a + q2 - b) := by
-      intro hc; have h1 := UInt64.le_iff_toNat_le.mp hc; rw [hba] at h1; omega
-    rw [ite_eq_right hnot1, ite_eq_right hnot2]
-    apply UInt64.toNat_inj.mp; rw [ht2, hba]
-  · have ht : (a - b).toNat = a.toNat - b.toNat := by
-      rw [UInt64.toNat_sub]
-      have : 2 ^ 64 - b.toNat + a.toNat = (a.toNat - b.toNat) + 2 ^ 64 := by omega
-      rw [this, Nat.add_mod_right, Nat.mod_eq_of_lt (by omega)]
-    have ht2 : (a - b + q2).toNat = a.toNat - b.toNat + q2.toNat := by
-      rw [UInt64.toNat_add, ht, Nat.mod_eq_of_lt (by omega)]
-    have hle1 : a - b ≤ a - b + q2 := by
-      apply UInt64.le_iff_toNat_le.mpr; rw [ht, ht2]; omega
-    have hle2 : q2 ≤ a + q2 - b := by
-      apply UInt64.le_iff_toNat_le.mpr; rw [hba]; omega
+  have hab : a + q2 - b = a - b + q2 := by
+    apply UInt64.toBitVec_inj.mp
+    simp only [UInt64.toBitVec_add, UInt64.toBitVec_sub]
+    bv_omega
+  have hsub : (a - b + q2) - q2 = a - b := by
+    apply UInt64.toBitVec_inj.mp
+    simp only [UInt64.toBitVec_add, UInt64.toBitVec_sub]
+    bv_omega
+  rw [hab, hsub]
+  have htLt : (a - b).toNat < 2 ^ 64 := UInt64.toNat_lt _
+  have hqLt : q2.toNat < 2 ^ 64 := UInt64.toNat_lt _
+  by_cases hwrap : (a - b).toNat + q2.toNat < 2 ^ 64
+  · have ht2 : (a - b + q2).toNat = (a - b).toNat + q2.toNat := by
+      rw [UInt64.toNat_add, Nat.mod_eq_of_lt hwrap]
+    have hle1 : a - b ≤ a - b + q2 := UInt64.le_iff_toNat_le.mpr (by rw [ht2]; omega)
+    have hle2 : q2 ≤ a - b + q2 := UInt64.le_iff_toNat_le.mpr (by rw [ht2]; omega)
     rw [ite_eq_left hle1, ite_eq_left hle2]
-    apply UInt64.toNat_inj.mp
-    rw [ht, UInt64.toNat_sub, hba]
-    have : 2 ^ 64 - q2.toNat + (a.toNat + q2.toNat - b.toNat) = (a.toNat - b.toNat) + 2 ^ 64 := by omega
-    rw [this, Nat.add_mod_right, Nat.mod_eq_of_lt (by omega)]
+  · have ht2 : (a - b + q2).toNat = (a - b).toNat + q2.toNat - 2 ^ 64 := by
+      rw [UInt64.toNat_add]
+      have hsplit : (a - b).toNat + q2.toNat = ((a - b).toNat + q2.toNat - 2 ^ 64) + 2 ^ 64 := by omega
+      rw [hsplit, Nat.add_mod_right, Nat.mod_eq_of_lt (by omega)]
+      omega
+    have hnot1 : ¬ (a - b ≤ a - b + q2) := by
+      intro hc; have h1 := UInt64.le_iff_toNat_le.mp hc; rw [ht2] at h1; omega
+    have hnot2 : ¬ (q2 ≤ a - b + q2) := by
+      intro hc; have h1 := UInt64.le_iff_toNat_le.mp hc; rw [ht2] at h1; omega
+    rw [ite_eq_right hnot1, ite_eq_right hnot2]
+
+/-- Branchless `vpminuq` implementation of `NttFast.add2Q`:
+`min_u64 (a + b) ((a + b) - q2) = add2Q q2 a b` whenever `2 * q2 < 2^64`, `a < q2`, `b < q2`. -/
+theorem add2Q_eq_min (q2 a b : UInt64)
+    (hq4 : 2 * q2.toNat < 2 ^ 64) (_ha : a.toNat < q2.toNat) (hb : b.toNat < q2.toNat) :
+    (let s := a + b; let d := s - q2; if s ≤ d then s else d) = add2Q q2 a b :=
+  add2Q_eq_min_uncond q2 a b (by omega)
+
+/-- Branchless `vpminuq` implementation of `NttFast.sub2Q`:
+`min_u64 (a - b) ((a - b) + q2) = sub2Q q2 a b` whenever `2 * q2 < 2^64`, `a < q2`, `b < q2`. -/
+theorem sub2Q_eq_min (q2 a b : UInt64)
+    (_hq4 : 2 * q2.toNat < 2 ^ 64) (_ha : a.toNat < q2.toNat) (_hb : b.toNat < q2.toNat) :
+    (let t := a - b; let t2 := t + q2; if t ≤ t2 then t else t2) = sub2Q q2 a b :=
+  sub2Q_eq_min_uncond q2 a b
 
 /-- 3-instruction scalar `sub; lea; cmovb` equivalence with `NttFast.sub2Q`. -/
 theorem sub2Q_eq_cmov (q2 a b : UInt64)

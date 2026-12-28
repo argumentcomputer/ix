@@ -60,9 +60,61 @@ def instructionMatches (program : Program) (text : ByteArray) (externals : Exter
   | .chain first rest => rowsMatch decodes text offset (first :: rest)
   | _ => decodes text offset (Encode.instructionOperation instruction) (instructionSize instruction)
 
+/-- Exact byte-slice match at `offset` in `text`. -/
+def bytesMatchList (text : ByteArray) : Nat → List UInt8 → Bool
+  | _, [] => true
+  | offset, b :: bs =>
+      match text.data[offset]? with
+      | some a => a == b && bytesMatchList text (offset + 1) bs
+      | none => false
+
+theorem bytesMatchList_iff (text : ByteArray) :
+    ∀ (offset : Nat) (bs : List UInt8),
+      bytesMatchList text offset bs = true ↔
+        ∀ i (hi : i < bs.length), text.data[offset + i]? = some bs[i]
+  | offset, [] => by
+      simp [bytesMatchList]
+  | offset, b :: bs => by
+      simp only [bytesMatchList]
+      constructor
+      · intro h i hi
+        cases h0 : text.data[offset]? with
+        | none => rw [h0] at h; cases h
+        | some a =>
+            rw [h0] at h
+            simp only [Bool.and_eq_true, beq_iff_eq] at h
+            cases i with
+            | zero => simpa [h.1] using h0
+            | succ j =>
+                have hj : j < bs.length := by simpa using hi
+                have hrec := (bytesMatchList_iff text (offset + 1) bs).mp h.2 j hj
+                simpa [Nat.add_assoc, Nat.add_comm 1 j] using hrec
+      · intro h
+        have h0 := h 0 (Nat.zero_lt_succ _)
+        simp only [Nat.add_zero, List.getElem_cons_zero] at h0
+        rw [h0]
+        simp only [beq_self_eq_true, Bool.true_and]
+        exact (bytesMatchList_iff text (offset + 1) bs).mpr fun j hj => by
+          have hj' := h (j + 1) (Nat.succ_lt_succ hj)
+          simpa [Nat.add_assoc, Nat.add_comm 1 j] using hj'
+
+theorem bytesMatchList_drop {text : ByteArray} {offset : Nat} {bs : List UInt8}
+    (hm : bytesMatchList text offset bs = true) :
+    text.data.toList.drop offset = bs ++ text.data.toList.drop (offset + bs.length) := by
+  have hget := (bytesMatchList_iff text offset bs).mp hm
+  apply List.ext_getElem?
+  intro i
+  rw [List.getElem?_drop]
+  by_cases hi : i < bs.length
+  · rw [List.getElem?_append_left hi, List.getElem?_eq_getElem hi, Array.getElem?_toList]
+    exact hget i hi
+  · rw [List.getElem?_append_right (Nat.le_of_not_lt hi), List.getElem?_drop,
+      show offset + bs.length + (i - bs.length) = offset + i by omega]
+
 def terminatorMatches (program : Program) (text : ByteArray) (offset : Nat) : Terminator → Bool
   | .jump target | .tailCall target => targets program text offset .jump 5 target
   | .ret => decodes text offset .ret 1
+  | .externBlob k => bytesMatchList text offset k.bytesList
   | .branch producer args condition yes no .rel32 =>
       let size := (Encode.encodeOp producer args).size
       decodes text offset (.op producer args) size &&

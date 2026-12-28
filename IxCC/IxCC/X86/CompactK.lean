@@ -66,6 +66,7 @@ def encodeTerminatorKWith (enc : BlockEnc) : Terminator → ChunkK
         else rel32K (Op.jccRel32 condition) (.block ifTrue)
       (ChunkK.mk (encodeList producer args) []).append jcc
   | .ret => ⟨encodeList Op.retZO [], []⟩
+  | .externBlob k => ⟨k.bytesList, []⟩
 
 private def appendRevBytes : List UInt8 → List UInt8 → List UInt8
   | [], acc => acc
@@ -244,6 +245,7 @@ private theorem encodeTerminatorWith_toK (enc : BlockEnc) (t : Terminator) :
     · simp [rel8Chunk_toK]
   | ret =>
     simp [encodeTerminatorWith, encodeTerminatorKWith, Chunk.raw, Chunk.toK, encodeOp, Encode.bytes]
+  | externBlob k => rfl
   | branch producer args condition ifTrue ifFalse reach =>
     cases reach <;> cases hj : enc.jccShort <;> cases hp : enc.jmpShort <;>
       simp only [encodeTerminatorWith, encodeTerminatorKWith, hj, hp, Bool.false_eq_true,
@@ -438,6 +440,7 @@ private theorem encodeTerminatorKWith_fixupsOk (enc : BlockEnc) (t : Terminator)
     · exact rel32K_fixupsOk (by rw [len_jmpRel32]; omega) (.block target)
     · exact rel8K_fixupsOk (by rw [len_jmpRel8]; omega) (.block target)
   | ret => simp [encodeTerminatorKWith, FixupsOk]
+  | externBlob _ => simp [encodeTerminatorKWith, FixupsOk]
   | branch producer args condition ifTrue ifFalse reach =>
     cases reach with
     | rel32 =>
@@ -1235,6 +1238,7 @@ def termStreamK (w : CompactWalkK) (enc : BlockEnc) (rest : List UInt8) (offset 
       if enc.jmpShort then targets8StreamK w rest offset .jump8 target
       else targets32StreamK w rest offset .jump 5 target
   | .ret => decodesK rest .ret 1
+  | .externBlob k => bytesMatchRestK rest k.bytesList
   | .branch producer args condition yes no .rel32 =>
       let size := (Encode.encodeList producer args).length
       let jccLen := if enc.jccShort then 2 else 6
@@ -1524,6 +1528,7 @@ private theorem termStreamK_eq {w : CompactWalkK} {program : Program} {plan : En
     · simp only [termStreamK, terminatorMatchesWith, h, ↓reduceIte]
       exact targets8StreamK_eq fits text offset .jump8 target
   | ret => exact decodesK_eq text offset .ret 1
+  | externBlob k => exact bytesMatchRestK_eq text offset k.bytesList
   | branch producer args condition yes no reach =>
     cases reach <;> cases enc.jccShort <;> cases enc.jmpShort <;>
       unfold termStreamK terminatorMatchesWith <;>

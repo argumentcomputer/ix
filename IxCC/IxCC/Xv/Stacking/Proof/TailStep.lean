@@ -63,7 +63,7 @@ theorem epilogue_at {S : Stk} {W : Wrap} {s : Xl.State} {m : Machine} {holes : H
     simp [offsetOf, List.take_length]
   rw [hoffEnd] at hpc
   rw [hoffLen] at hseg
-  have hm₀ := machine_at hm.running hpc
+  have hm₀ := machine_at hm.running hm.kernel hpc
   have hfits := hcode.fits
   have hrd : ∀ r o, (r, o) ∈ l.saveOff → ∀ i < 8,
       m.core.memory.readable (a.sp + UInt64.ofNat o + UInt64.ofNat i) = true := by
@@ -326,7 +326,7 @@ theorem step_tail {S : Stk} {W : Wrap} {s : Xl.State} {m : Machine} {holes : Hol
           by simp only [tailAct, hRc, hswf.inArgs_zero]; omega⟩, hact₁, hsusp₁⟩
     have hal := hact.align
     refine ⟨(epilogue l).length + 1, holes, _, tailAct a ret.returnSlot gl, by omega,
-      hepi.append hjmp, .unframed ⟨rfl, rfl, hm.returns, hm.ctx,
+      hepi.append hjmp, .unframed ⟨rfl, rfl, rfl, hm.returns, hm.ctx,
         ⟨gf, gl, gpl, sw, hfg', hsw, ⟨b0', swEntryBlock b0' sw, codes0', post0', t0', gpl.start, hupos, by
           show (inFrame core₁ (UInt32.ofNat gpl.start) 0 m.returns).pc = _
           simp [inFrame, hpos_callee]⟩, hagree, rfl, hr₁, hkeep, hnoCells,

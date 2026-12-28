@@ -72,6 +72,7 @@ def remapTerm (map : Array Nat) : Terminator → Terminator
   | .jump t => .jump (remapBlockId map t)
   | .tailCall t => .tailCall (remapBlockId map t)
   | .ret => .ret
+  | .externBlob k => .externBlob k
   | .branch producer args condition yes no _ =>
       .branch producer args condition (remapBlockId map yes) (remapBlockId map no) .rel32
 
@@ -117,6 +118,7 @@ def bucketOf (b : Block) : Nat :=
     | .jump t => 1 + 4 * t.toNat
     | .tailCall t => 2 + 4 * t.toNat
     | .ret => 3
+    | .externBlob k => 5 + 4 * k.tag
     | .branch _ _ _ yes no _ => 4 * (yes.toNat + 4099 * no.toNat)
   (b.instructions.size + 97 * t) % 4096
 

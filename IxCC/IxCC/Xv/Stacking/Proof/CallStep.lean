@@ -133,7 +133,7 @@ theorem step_call {S : Stk} {W : Wrap} {s : Xl.State} {m : Machine} {holes : Hol
     rcases h with h | h <;> omega
   have hcall := Straight.Segment.safe_call hseg (by simpa [UInt32.size] using hfits) hvalid Runtime.rejecting (holes := holes)
     haligned hwritable hdisjoint
-  rw [← machine_at hm.running hpc] at hcall
+  rw [← machine_at hm.running hm.kernel hpc] at hcall
   -- After the call
   have h1rsp : (callCore m.core (UInt32.ofNat ((ctxOf S.placed pl).labelBase + fr.label))
       (offsetOf l fr.label fr.pos codes)).readReg .rsp = a.sp - 8 := by
@@ -260,7 +260,7 @@ theorem step_call {S : Stk} {W : Wrap} {s : Xl.State} {m : Machine} {holes : Hol
         obtain ⟨e₄, e₅, e₆⟩ := hf.unique hf₁
         subst e₁ e₂ e₃ e₄ e₅ e₆
         have hpos1 : fr.pos < b.body.size := (List.getElem?_eq_some_iff.1 (by simpa using hx)).1
-        refine ⟨⟨⟨b, codes, post, t, ⟨hpos.block, hpos.found, hpos.len, hpos.insts, hpos.term,
+        refine ⟨⟨⟨b, codes, post, t, ⟨hpos.block, hpos.found, hpos.len, hpos.instsRaw, hpos.term,
             by show fr.pos + 1 ≤ b.body.size; omega⟩, ?_⟩, ?_, fun r _ => rfl,
             ⟨b, g, args, rets, f₀, hpos.block, by simpa [Xl.suspend] using hx, hfg.func, rfl⟩, ?_⟩, ?_, ?_⟩
         · simp only [callFrame, pcOf, Xl.suspend, offsetOf_succ hcode, List.length_singleton]
@@ -298,7 +298,7 @@ theorem step_call {S : Stk} {W : Wrap} {s : Xl.State} {m : Machine} {holes : Hol
         exact (hlink f l pl hf f₁ l₁ pl₁ hf₁).1.room
     refine ⟨1, addRange holes (m.core.readReg .rsp - 8) 8, _, calleeAct S g gf gl a.sp m.core,
       callFrame m.core (UInt32.ofNat ((ctxOf S.placed pl).labelBase + fr.label))
-        (offsetOf l fr.label fr.pos codes), by omega, hcall, .unframed ⟨rfl, rfl, by show _ :: m.returns = _; rw [hm.returns]; rfl, hm.ctx,
+        (offsetOf l fr.label fr.pos codes), by omega, hcall, .unframed ⟨rfl, rfl, rfl, by show _ :: m.returns = _; rw [hm.returns]; rfl, hm.ctx,
         ⟨gf, gl, gpl, sw, hfg', hsw, ⟨b0', swEntryBlock b0' sw, codes0', post0', t0', gpl.start, hupos, by
           show (inFrame _ (UInt32.ofNat gpl.start) 0 _).pc = _
           simp [inFrame, hpos_callee]⟩, hagree, rfl,

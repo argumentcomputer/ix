@@ -712,26 +712,27 @@ structure HeaderEquiv (s₁ s₂ : ByteEval.State) : Prop where
   flags : s₁.flags = s₂.flags
   regs : s₁.core.registers = s₂.core.registers
   xmms : s₁.core.xmms = s₂.core.xmms
+  zmms : s₁.core.zmms = s₂.core.zmms
   bytes : ∀ a, ¬ HeaderAddr a → s₁.core.memory.bytes a = s₂.core.memory.bytes a
 
 theorem HeaderEquiv.refl (s : ByteEval.State) : HeaderEquiv s s :=
-  ⟨rfl, rfl, rfl, rfl, fun _ _ => rfl⟩
+  ⟨rfl, rfl, rfl, rfl, rfl, fun _ _ => rfl⟩
 
 theorem HeaderEquiv.symm {s₁ s₂ : ByteEval.State} (h : HeaderEquiv s₁ s₂) : HeaderEquiv s₂ s₁ :=
-  ⟨h.rip.symm, h.flags.symm, h.regs.symm, h.xmms.symm, fun a ha => (h.bytes a ha).symm⟩
+  ⟨h.rip.symm, h.flags.symm, h.regs.symm, h.xmms.symm, h.zmms.symm, fun a ha => (h.bytes a ha).symm⟩
 
 theorem HeaderEquiv.trans {s₁ s₂ s₃ : ByteEval.State} (h₁ : HeaderEquiv s₁ s₂) (h₂ : HeaderEquiv s₂ s₃) :
     HeaderEquiv s₁ s₃ :=
   ⟨h₁.rip.trans h₂.rip, h₁.flags.trans h₂.flags, h₁.regs.trans h₂.regs, h₁.xmms.trans h₂.xmms,
-    fun a ha => (h₁.bytes a ha).trans (h₂.bytes a ha)⟩
+    h₁.zmms.trans h₂.zmms, fun a ha => (h₁.bytes a ha).trans (h₂.bytes a ha)⟩
 
 theorem HeaderEquiv.withPerms_left {s₁ s₂ : ByteEval.State} (h : HeaderEquiv s₁ s₂) (R W : Word → Bool) :
     HeaderEquiv (s₁.withPerms R W) s₂ :=
-  ⟨h.rip, h.flags, h.regs, h.xmms, h.bytes⟩
+  ⟨h.rip, h.flags, h.regs, h.xmms, h.zmms, h.bytes⟩
 
 theorem HeaderEquiv.withPerms_right {s₁ s₂ : ByteEval.State} (h : HeaderEquiv s₁ s₂) (R W : Word → Bool) :
     HeaderEquiv s₁ (s₂.withPerms R W) :=
-  ⟨h.rip, h.flags, h.regs, h.xmms, h.bytes⟩
+  ⟨h.rip, h.flags, h.regs, h.xmms, h.zmms, h.bytes⟩
 
 /-- Replace ONLY the 64-byte ELF64 header bytes `[fileBase .. fileBase + 64)` in
 `s` with those of `core`, leaving all other memory bytes, registers, `rip`,
@@ -746,7 +747,7 @@ def restoreHeaderState (core : ByteArray) (s : ByteEval.State) : ByteEval.State 
 
 theorem headerEquiv_restoreHeaderState (core : ByteArray) (s : ByteEval.State) :
     HeaderEquiv (restoreHeaderState core s) s :=
-  ⟨rfl, rfl, rfl, rfl, fun a ha => by simp [restoreHeaderState, ha]⟩
+  ⟨rfl, rfl, rfl, rfl, rfl, fun a ha => by simp [restoreHeaderState, ha]⟩
 
 theorem restoreHeaderState_file_bytes {core : ByteArray} {s : ByteEval.State}
     (hsz : core.size < 2 ^ 64 - fileBase)
@@ -858,6 +859,58 @@ theorem decodeAt_transfer {core img : ByteArray} (hag : ExecAgree core img)
           exact this.symm)
       rw [hex]; exact hd
     have hwin := Decode.decodeAt_window (drop_window himgW) htailDec
+    rwa [show 64 + (pos - 64) = pos by omega] at hwin
+  exact htail (core.extract 64 core.size) rfl
+
+theorem decodeAvx512At_transfer {core img : ByteArray} (hag : ExecAgree core img)
+    {pos : Nat} (h64 : 64 ≤ pos) {d : ByteEval.DecodedAvx512}
+    (hd : ByteEval.decodeAvx512At core pos = some d) :
+    ByteEval.decodeAvx512At img pos = some d := by
+  have hlt : pos < core.size := ByteEval.decodeAvx512At_lt hd
+  have htail : ∀ (tail : ByteArray), tail = core.extract 64 core.size →
+      ByteEval.decodeAvx512At img pos = some d := by
+    intro tail htailEq
+    have htailSz : tail.size = core.size - 64 := by
+      rw [htailEq, ByteArray.size_extract]; omega
+    have hcoreW : ∀ i < tail.size, core[64 + i]? = tail[i]? := by
+      intro i hi
+      rw [htailEq, byteArray_getElem?_eq_data, byteArray_getElem?_eq_data,
+        ByteArray.data_extract, Array.getElem?_extract,
+        ite_eq_left (by change i < min core.size core.size - 64; omega)]
+    have himgW : ∀ i < tail.size, img[64 + i]? = tail[i]? := fun i hi =>
+      (hag.2 (64 + i) (by omega) (by omega)).trans (hcoreW i hi)
+    have htailExtract : tail.extract (pos - 64) tail.size = core.extract pos core.size := by
+      apply ByteArray.ext
+      apply Array.ext
+      · rw [← ByteArray.size, ← ByteArray.size, ByteArray.size_extract, ByteArray.size_extract]; omega
+      · intro i hi1 hi2
+        have hi : i < core.size - pos := by
+          rw [← ByteArray.size, ByteArray.size_extract] at hi2; omega
+        have he1 : (tail.extract (pos - 64) tail.size).data[i]? = tail.data[(pos - 64) + i]? := by
+          rw [ByteArray.data_extract, Array.getElem?_extract,
+            ite_eq_left (by change i < min tail.size tail.size - (pos - 64); omega)]
+        have he2 : (core.extract pos core.size).data[i]? = core.data[pos + i]? := by
+          rw [ByteArray.data_extract, Array.getElem?_extract,
+            ite_eq_left (by change i < min core.size core.size - pos; omega)]
+        have hEq := hcoreW (pos - 64 + i) (by omega)
+        rw [show 64 + (pos - 64 + i) = pos + i by omega,
+          byteArray_getElem?_eq_data, byteArray_getElem?_eq_data] at hEq
+        rw [Array.getElem?_eq_getElem hi1] at he1
+        rw [Array.getElem?_eq_getElem hi2] at he2
+        exact Option.some.inj (he1.trans (hEq.symm.trans he2.symm))
+    have htailDec : ByteEval.decodeAvx512At tail (pos - 64) = some d := by
+      have h1 : pos ≤ core.size := Nat.le_of_lt hlt
+      have h2 : pos - 64 ≤ tail.size := by omega
+      have hdec1 : Avx2.Avx512.decodeAt tail (pos - 64) = Avx2.Avx512.decodeAt core pos := by
+        unfold Avx2.Avx512.decodeAt
+        rw [ite_eq_left h1, ite_eq_left h2, htailExtract]
+      have hdec2 : Avx2.Avx512.Ext.decodeExtAt tail (pos - 64) = Avx2.Avx512.Ext.decodeExtAt core pos := by
+        unfold Avx2.Avx512.Ext.decodeExtAt
+        rw [ite_eq_left h1, ite_eq_left h2, htailExtract]
+      unfold ByteEval.decodeAvx512At at hd ⊢
+      rw [hdec1, hdec2]
+      exact hd
+    have hwin := ByteEval.decodeAvx512At_window (drop_window himgW) htailDec
     rwa [show 64 + (pos - 64) = pos by omega] at hwin
   exact htail (core.extract 64 core.size) rfl
 
@@ -1004,8 +1057,8 @@ theorem execute_mono_perms {R₁ W₁ R₂ W₂ : Word → Bool}
       obtain ⟨m', hm, hc⟩ := ByteAgree.bind_ok hs
       cases hc
       unfold Arg.store; dsimp only [Core.withPerms] at hm ⊢
-      have heval : ad.eval { registers := before.registers, memory := before.memory.withPerms R₂ W₂, xmms := before.xmms } =
-          ad.eval { registers := before.registers, memory := before.memory.withPerms R₁ W₁, xmms := before.xmms } := rfl
+      have heval : ad.eval { registers := before.registers, memory := before.memory.withPerms R₂ W₂, xmms := before.xmms, zmms := before.zmms } =
+          ad.eval { registers := before.registers, memory := before.memory.withPerms R₁ W₁, xmms := before.xmms, zmms := before.zmms } := rfl
       rw [heval, except_bind_eq (write_mono hm)]; rfl
   have read128_mono : ∀ {m : Memory} {a : Word} {v : Vec128},
       (m.withPerms R₁ W₁).read128? a = .ok v → (m.withPerms R₂ W₂).read128? a = .ok v := by
@@ -1117,7 +1170,7 @@ theorem execute_mono_perms {R₁ W₁ R₂ W₂ : Word → Bool}
         · obtain ⟨c₁, h₁, hw⟩ := ByteAgree.bind_ok hw
           have h1eq : c₁ = c₁.withPerms R₁ W₁ := by
             have hfr := ByteAgree.storeVec_frame h₁
-            cases c₁ with | mk regs mem xmms =>
+            cases c₁ with | mk regs mem xmms zmms =>
               cases mem with | mk b r w =>
                 simp only [Core.withPerms, Memory.withPerms]
                 have hr' : r = R₁ := hfr.readable; have hw' : w = W₁ := hfr.writable
@@ -1127,7 +1180,7 @@ theorem execute_mono_perms {R₁ W₁ R₂ W₂ : Word → Bool}
         · obtain ⟨c₁, h₁, hw⟩ := ByteAgree.bind_ok hw
           have h1eq : c₁ = c₁.withPerms R₁ W₁ := by
             have hfr := ByteAgree.storeVec_frame h₁
-            cases c₁ with | mk regs mem xmms =>
+            cases c₁ with | mk regs mem xmms zmms =>
               cases mem with | mk b r w =>
                 simp only [Core.withPerms, Memory.withPerms]
                 have hr' : r = R₁ := hfr.readable; have hw' : w = W₁ := hfr.writable
@@ -1178,7 +1231,7 @@ theorem execute_mono_perms {R₁ W₁ R₂ W₂ : Word → Bool}
           have h1m := store_mono h₁
           have h1eq : c₁ = c₁.withPerms R₁ W₁ := by
             have hfr := ByteAgree.store_frame h₁
-            cases c₁ with | mk regs mem xmms =>
+            cases c₁ with | mk regs mem xmms zmms =>
               cases mem with | mk b r w =>
                 simp only [Core.withPerms, Memory.withPerms]
                 have hr' : r = R₁ := hfr.readable
@@ -1190,7 +1243,7 @@ theorem execute_mono_perms {R₁ W₁ R₂ W₂ : Word → Bool}
           have h1m := store_mono h₁
           have h1eq : c₁ = c₁.withPerms R₁ W₁ := by
             have hfr := ByteAgree.store_frame h₁
-            cases c₁ with | mk regs mem xmms =>
+            cases c₁ with | mk regs mem xmms zmms =>
               cases mem with | mk b r w =>
                 simp only [Core.withPerms, Memory.withPerms]
                 have hr' : r = R₁ := hfr.readable
@@ -1211,7 +1264,7 @@ theorem execute_mono_perms {R₁ W₁ R₂ W₂ : Word → Bool}
         (s.rip + UInt64.ofNat len) = .ok m := ByteAgree.mapError_ok hm
     have hm' := write_mono hm0
     have hme : ((s.core.memory.withPerms R₂ W₂).write64?
-        (({ registers := s.core.registers, memory := s.core.memory.withPerms R₂ W₂, xmms := s.core.xmms } : Core).readReg .rsp - 8)
+        (({ registers := s.core.registers, memory := s.core.memory.withPerms R₂ W₂, xmms := s.core.xmms, zmms := s.core.zmms } : Core).readReg .rsp - 8)
         (s.rip + UInt64.ofNat len)).mapError ByteEval.Fault.memory = .ok (m.withPerms R₂ W₂) := by
       unfold Memory.write64?
       change Except.mapError ByteEval.Fault.memory ((s.core.memory.withPerms R₂ W₂).write? .w64 (s.core.readReg .rsp - 8) (s.rip + UInt64.ofNat len)) = _
@@ -1229,7 +1282,7 @@ theorem execute_mono_perms {R₁ W₁ R₂ W₂ : Word → Bool}
       ByteAgree.mapError_ok ht
     have ht' := read_mono ht0
     have hte : ((s.core.memory.withPerms R₂ W₂).read64?
-        (({ registers := s.core.registers, memory := s.core.memory.withPerms R₂ W₂, xmms := s.core.xmms } : Core).readReg .rsp)).mapError
+        (({ registers := s.core.registers, memory := s.core.memory.withPerms R₂ W₂, xmms := s.core.xmms, zmms := s.core.zmms } : Core).readReg .rsp)).mapError
         ByteEval.Fault.memory = .ok t := by
       unfold Memory.read64?
       change Except.mapError ByteEval.Fault.memory ((s.core.memory.withPerms R₂ W₂).read? .w64 (s.core.readReg .rsp)) = _
@@ -1259,7 +1312,7 @@ theorem execute_mono_perms {R₁ W₁ R₂ W₂ : Word → Bool}
         have h2 : (writeVecSlots (s.core.withPerms R₂ W₂) (s.core.withPerms R₂ W₂) (desc o).slots args (f ins)).mapError ExecFault.memory =
             .ok (c'.withPerms R₂ W₂) := by rw [hf']; rfl
         rw [except_bind_eq h1, except_bind_eq h2]; rfl
-      have hexec' : (o.exec args { registers := s.core.registers, memory := s.core.memory.withPerms R₂ W₂, xmms := s.core.xmms } s.flags).mapError ByteEval.Fault.ofExec =
+      have hexec' : (o.exec args { registers := s.core.registers, memory := s.core.memory.withPerms R₂ W₂, xmms := s.core.xmms, zmms := s.core.zmms } s.flags).mapError ByteEval.Fault.ofExec =
           .ok (c'.withPerms R₂ W₂, s.flags.merge (desc o).flagsOut ({ results := [] } : SemOut).flags) := by
         unfold Op.exec; dsimp only [Core.withPerms] at hrun'; rw [except_bind_eq hrun']; rfl
       rw [except_bind_eq hexec']; rfl
@@ -1298,7 +1351,7 @@ theorem execute_mono_perms {R₁ W₁ R₂ W₂ : Word → Bool}
         · cases hs0; rfl
       have hstEq : st = st.withPerms R₁ W₁ := by
         have hfr := ByteAgree.stage_frame (ByteAgree.mapError_ok hs)
-        cases st with | mk regs mem xmms =>
+        cases st with | mk regs mem xmms zmms =>
           cases mem with | mk b r w =>
             simp only [Core.withPerms, Memory.withPerms]
             have hr' : r = R₁ := hfr.readable
@@ -1316,7 +1369,7 @@ theorem execute_mono_perms {R₁ W₁ R₂ W₂ : Word → Bool}
             .ok (fin'.withPerms R₂ W₂) := by rw [hf']; rfl
         rw [except_bind_eq h1, except_bind_eq ho, except_bind_eq h3, except_bind_eq h4]
         rw [ByteAgree.writeImplicits_withPerms]; rfl
-      have hexec' : (o.exec args { registers := s.core.registers, memory := s.core.memory.withPerms R₂ W₂, xmms := s.core.xmms } s.flags).mapError ByteEval.Fault.ofExec =
+      have hexec' : (o.exec args { registers := s.core.registers, memory := s.core.memory.withPerms R₂ W₂, xmms := s.core.xmms, zmms := s.core.zmms } s.flags).mapError ByteEval.Fault.ofExec =
           .ok ((writeImplicits fin' (desc o).implicit out.implicit).withPerms R₂ W₂,
                s.flags.merge (desc o).flagsOut out.flags) := by
         unfold Op.exec
@@ -1324,7 +1377,300 @@ theorem execute_mono_perms {R₁ W₁ R₂ W₂ : Word → Bool}
         rw [except_bind_eq hrun']; rfl
       rw [except_bind_eq hexec']; rfl
 
+theorem executeAvx512_mono_perms {R₁ W₁ R₂ W₂ : Word → Bool}
+    (hR : ∀ a, R₁ a = true → R₂ a = true) (hW : ∀ a, W₁ a = true → W₂ a = true)
+    {d : ByteEval.DecodedAvx512} {s u : ByteEval.State}
+    (h : ByteEval.executeAvx512 d (s.withPerms R₁ W₁) = .ok u) :
+    ByteEval.executeAvx512 d (s.withPerms R₂ W₂) = .ok (u.withPerms R₂ W₂) := by
+  have read512_mono : ∀ {m : Memory} {a : Word} {v : BitVec 512},
+      Avx2.Avx512.read512? (m.withPerms R₁ W₁) a = .ok v →
+      Avx2.Avx512.read512? (m.withPerms R₂ W₂) a = .ok v := by
+    intro m a v hr
+    unfold Avx2.Avx512.read512? at hr ⊢
+    simp only [Memory.withPerms] at hr ⊢
+    by_cases hra : Memory.rangeAllowed R₁ a 64 = true
+    · simp only [hra, ↓reduceIte] at hr
+      simp only [rangeAllowed_mono hR a 64 hra, ↓reduceIte]
+      exact hr
+    · simp only [hra] at hr; cases hr
+  have write512_mono : ∀ {m m' : Memory} {a : Word} {v : BitVec 512},
+      Avx2.Avx512.write512? (m.withPerms R₁ W₁) a v = .ok m' →
+      Avx2.Avx512.write512? (m.withPerms R₂ W₂) a v = .ok (m'.withPerms R₂ W₂) := by
+    intro m m' a v hw
+    unfold Avx2.Avx512.write512? at hw ⊢
+    simp only [Memory.withPerms] at hw ⊢
+    by_cases hwa : Memory.rangeAllowed W₁ a 64 = true
+    · simp only [hwa, ↓reduceIte] at hw
+      simp only [rangeAllowed_mono hW a 64 hwa, ↓reduceIte]
+      cases hw
+      change Except.ok (Avx2.Avx512.writeBytes64 (m.withPerms R₂ W₂) a v) =
+        Except.ok ((Avx2.Avx512.writeBytes64 (m.withPerms R₁ W₁) a v).withPerms R₂ W₂)
+      rw [ByteAgree.writeBytes64_withPerms, ByteAgree.writeBytes64_withPerms]; rfl
+    · simp only [hwa] at hw; cases hw
+  have read_mono : ∀ {m : Memory} {w : Width} {a v : Word},
+      (m.withPerms R₁ W₁).read? w a = .ok v → (m.withPerms R₂ W₂).read? w a = .ok v := by
+    intro m w a v hr
+    unfold Memory.read? at hr ⊢
+    simp only [Memory.withPerms] at hr ⊢
+    by_cases hra : Memory.rangeAllowed R₁ a w.bytes = true
+    · simp only [hra, ↓reduceIte] at hr
+      simp only [rangeAllowed_mono hR a _ hra, ↓reduceIte]
+      cases hr; unfold Memory.read
+      change Except.ok ((m.withPerms R₂ W₂).readLittle a w.bytes) = Except.ok ((m.withPerms R₁ W₁).readLittle a w.bytes)
+      rw [ByteAgree.readLittle_withPerms, ByteAgree.readLittle_withPerms]
+    · simp only [hra] at hr; cases hr
+  have read128_mono : ∀ {m : Memory} {a : Word} {v : Vec128},
+      (m.withPerms R₁ W₁).read128? a = .ok v → (m.withPerms R₂ W₂).read128? a = .ok v := by
+    intro m a v hr
+    unfold Memory.read128? at hr ⊢
+    simp only [Memory.withPerms] at hr ⊢
+    by_cases hra : Memory.rangeAllowed R₁ a 16 = true
+    · simp only [hra, ↓reduceIte] at hr
+      simp only [rangeAllowed_mono hR a 16 hra, ↓reduceIte]
+      cases hr; unfold Memory.read128 Memory.read64 Memory.read
+      change Except.ok (Vec128.ofWords ((m.withPerms R₂ W₂).readLittle a 8) ((m.withPerms R₂ W₂).readLittle (a + 8) 8)) =
+        Except.ok (Vec128.ofWords ((m.withPerms R₁ W₁).readLittle a 8) ((m.withPerms R₁ W₁).readLittle (a + 8) 8))
+      rw [ByteAgree.readLittle_withPerms, ByteAgree.readLittle_withPerms,
+        ByteAgree.readLittle_withPerms, ByteAgree.readLittle_withPerms]
+    · simp only [hra] at hr; cases hr
+  let st1 : Avx2.Avx512.Avx512State :=
+    { core := s.core.withPerms R₁ W₁, zmms := ByteEval.zmmOfCore s.core.zmms, rip := s.rip, flags := s.flags }
+  let st2 : Avx2.Avx512.Avx512State :=
+    { core := s.core.withPerms R₂ W₂, zmms := ByteEval.zmmOfCore s.core.zmms, rip := s.rip, flags := s.flags }
+  have hsetZmm : ∀ (dst : Avx2.Avx512.Zmm) (v : BitVec 512),
+      st2.setZmm dst v = { (st1.setZmm dst v) with core := (st1.setZmm dst v).core.withPerms R₂ W₂ } := by
+    intro dst v; unfold Avx2.Avx512.Avx512State.setZmm; cases dst.toXmm? <;> rfl
+  have hcore_mono : ∀ (i : Avx2.Avx512.Avx512Instr) (st' : Avx2.Avx512.Avx512State),
+      Avx2.Avx512.Avx512State.execInstr i st1 = .ok st' →
+      Avx2.Avx512.Avx512State.execInstr i st2 = .ok { st' with core := st'.core.withPerms R₂ W₂ } := by
+    intro i st' hx
+    cases i with
+    | vmovdqu64Load dst addr =>
+        unfold Avx2.Avx512.Avx512State.execInstr at hx ⊢
+        change ((Avx2.Avx512.read512? (s.core.memory.withPerms R₁ W₁) (addr.eval s.core)).mapError _ >>= _) = _ at hx
+        cases hr : Avx2.Avx512.read512? (s.core.memory.withPerms R₁ W₁) (addr.eval s.core) with
+        | error _ => simp [hr, Except.mapError, bind, Except.bind] at hx
+        | ok v =>
+            simp only [hr, Except.mapError, bind, Except.bind, pure, Except.pure, Except.ok.injEq] at hx
+            subst hx
+            change ((Avx2.Avx512.read512? (s.core.memory.withPerms R₂ W₂) (addr.eval s.core)).mapError _ >>= _) = _
+            rw [read512_mono hr]
+            simp only [Except.mapError, bind, Except.bind, pure, Except.pure, Except.ok.injEq]
+            exact hsetZmm dst v
+    | vmovdqu64Store addr src =>
+        unfold Avx2.Avx512.Avx512State.execInstr at hx ⊢
+        change ((Avx2.Avx512.write512? (s.core.memory.withPerms R₁ W₁) (addr.eval s.core) (st1.readZmm src)).mapError _ >>= _) = _ at hx
+        cases hw : Avx2.Avx512.write512? (s.core.memory.withPerms R₁ W₁) (addr.eval s.core) (st1.readZmm src) with
+        | error _ => simp [hw, Except.mapError, bind, Except.bind] at hx
+        | ok m' =>
+            simp only [hw, Except.mapError, bind, Except.bind, pure, Except.pure, Except.ok.injEq] at hx
+            subst hx
+            change ((Avx2.Avx512.write512? (s.core.memory.withPerms R₂ W₂) (addr.eval s.core) (st1.readZmm src)).mapError _ >>= _) = _
+            rw [write512_mono hw]; rfl
+    | vmovdqa64Load dst addr =>
+        unfold Avx2.Avx512.Avx512State.execInstr at hx ⊢
+        dsimp only at hx ⊢
+        split at hx
+        · cases hx
+        · rename_i hal
+          have hal2 : ¬((addr.eval st2.core).toNat % 64 != 0) = true := hal
+          simp only [hal2]
+          change ((Avx2.Avx512.read512? (s.core.memory.withPerms R₁ W₁) (addr.eval s.core)).mapError _ >>= _) = _ at hx
+          cases hr : Avx2.Avx512.read512? (s.core.memory.withPerms R₁ W₁) (addr.eval s.core) with
+          | error _ => simp [hr, Except.mapError, bind, Except.bind] at hx
+          | ok v =>
+              simp only [hr, Except.mapError, bind, Except.bind, pure, Except.pure, Except.ok.injEq] at hx
+              subst hx
+              change ((Avx2.Avx512.read512? (s.core.memory.withPerms R₂ W₂) (addr.eval s.core)).mapError _ >>= _) = _
+              rw [read512_mono hr]
+              simp only [Except.mapError, bind, Except.bind, pure, Except.pure, Except.ok.injEq]
+              exact hsetZmm dst v
+    | vmovdqa64Store addr src =>
+        unfold Avx2.Avx512.Avx512State.execInstr at hx ⊢
+        dsimp only at hx ⊢
+        split at hx
+        · cases hx
+        · rename_i hal
+          have hal2 : ¬((addr.eval st2.core).toNat % 64 != 0) = true := hal
+          simp only [hal2]
+          change ((Avx2.Avx512.write512? (s.core.memory.withPerms R₁ W₁) (addr.eval s.core) (st1.readZmm src)).mapError _ >>= _) = _ at hx
+          cases hw : Avx2.Avx512.write512? (s.core.memory.withPerms R₁ W₁) (addr.eval s.core) (st1.readZmm src) with
+          | error _ => simp [hw, Except.mapError, bind, Except.bind] at hx
+          | ok m' =>
+              simp only [hw, Except.mapError, bind, Except.bind, pure, Except.pure, Except.ok.injEq] at hx
+              subst hx
+              change ((Avx2.Avx512.write512? (s.core.memory.withPerms R₂ W₂) (addr.eval s.core) (st1.readZmm src)).mapError _ >>= _) = _
+              rw [write512_mono hw]; rfl
+    | vpbroadcastqMem dst addr =>
+        unfold Avx2.Avx512.Avx512State.execInstr Avx2.Avx512.read64U? at hx ⊢
+        change (((s.core.memory.withPerms R₁ W₁).read? .w64 (addr.eval s.core)).mapError _ >>= _) = _ at hx
+        cases hr : (s.core.memory.withPerms R₁ W₁).read? .w64 (addr.eval s.core) with
+        | error _ => simp [hr, Except.mapError, bind, Except.bind] at hx
+        | ok w =>
+            simp only [hr, Except.mapError, bind, Except.bind, pure, Except.pure, Except.ok.injEq] at hx
+            subst hx
+            change (((s.core.memory.withPerms R₂ W₂).read? .w64 (addr.eval s.core)).mapError _ >>= _) = _
+            rw [read_mono hr]
+            simp only [Except.mapError, bind, Except.bind, pure, Except.pure, Except.ok.injEq]
+            exact hsetZmm dst _
+    | vpbroadcastdMem dst addr =>
+        unfold Avx2.Avx512.Avx512State.execInstr Avx2.read32U? at hx ⊢
+        change ((((s.core.memory.withPerms R₁ W₁).read? .w32 (addr.eval s.core)).map _).mapError _ >>= _) = _ at hx
+        cases hr : (s.core.memory.withPerms R₁ W₁).read? .w32 (addr.eval s.core) with
+        | error _ => simp [hr, Except.map, Except.mapError, bind, Except.bind] at hx
+        | ok w =>
+            simp only [hr, Except.map, Except.mapError, bind, Except.bind, pure, Except.pure, Except.ok.injEq] at hx
+            subst hx
+            change ((((s.core.memory.withPerms R₂ W₂).read? .w32 (addr.eval s.core)).map _).mapError _ >>= _) = _
+            rw [read_mono hr]
+            simp only [Except.map, Except.mapError, bind, Except.bind, pure, Except.pure, Except.ok.injEq]
+            exact hsetZmm dst _
+    | vpbroadcastbMem dst addr =>
+        unfold Avx2.Avx512.Avx512State.execInstr Avx2.read8U? at hx ⊢
+        change ((((s.core.memory.withPerms R₁ W₁).read? .w8 (addr.eval s.core)).map _).mapError _ >>= _) = _ at hx
+        cases hr : (s.core.memory.withPerms R₁ W₁).read? .w8 (addr.eval s.core) with
+        | error _ => simp [hr, Except.map, Except.mapError, bind, Except.bind] at hx
+        | ok w =>
+            simp only [hr, Except.map, Except.mapError, bind, Except.bind, pure, Except.pure, Except.ok.injEq] at hx
+            subst hx
+            change ((((s.core.memory.withPerms R₂ W₂).read? .w8 (addr.eval s.core)).map _).mapError _ >>= _) = _
+            rw [read_mono hr]
+            simp only [Except.map, Except.mapError, bind, Except.bind, pure, Except.pure, Except.ok.injEq]
+            exact hsetZmm dst _
+    | vzeroupper =>
+        simp only [Avx2.Avx512.Avx512State.execInstr, Except.ok.injEq] at hx ⊢; subst hx; rfl
+    | _ =>
+        simp only [Avx2.Avx512.Avx512State.execInstr, Except.ok.injEq] at hx ⊢
+        subst hx; exact hsetZmm _ _
+  have hext_mono : ∀ (i : Avx2.Avx512.Ext.Avx512ExtInstr) (st' : Avx2.Avx512.Avx512State),
+      Avx2.Avx512.Ext.execExtInstr i st1 = .ok st' →
+      Avx2.Avx512.Ext.execExtInstr i st2 = .ok { st' with core := st'.core.withPerms R₂ W₂ } := by
+    intro i st' hx
+    cases i with
+    | vinserti64x2Mem dst s1 addr imm =>
+        unfold Avx2.Avx512.Ext.execExtInstr at hx ⊢
+        change (((s.core.memory.withPerms R₁ W₁).read128? (addr.eval s.core)).mapError _ >>= _) = _ at hx
+        cases hr : (s.core.memory.withPerms R₁ W₁).read128? (addr.eval s.core) with
+        | error _ => simp [hr, Except.mapError, bind, Except.bind] at hx
+        | ok v =>
+            simp only [hr, Except.mapError, bind, Except.bind, pure, Except.pure, Except.ok.injEq] at hx
+            subst hx
+            change (((s.core.memory.withPerms R₂ W₂).read128? (addr.eval s.core)).mapError _ >>= _) = _
+            rw [read128_mono hr]
+            simp only [Except.mapError, bind, Except.bind, pure, Except.pure, Except.ok.injEq]
+            exact hsetZmm dst _
+    | _ =>
+        simp only [Avx2.Avx512.Ext.execExtInstr, Except.ok.injEq] at hx ⊢
+        subst hx; exact hsetZmm _ _
+  unfold ByteEval.executeAvx512 at h ⊢
+  dsimp only at h ⊢
+  cases d with
+  | core i len =>
+      dsimp only at h ⊢
+      cases hx : Avx2.Avx512.Avx512State.execInstr i st1 with
+      | error e => rw [show (⟨(s.withPerms R₁ W₁).core, ByteEval.zmmOfCore (s.withPerms R₁ W₁).core.zmms,
+          (s.withPerms R₁ W₁).rip, (s.withPerms R₁ W₁).flags⟩ : Avx2.Avx512.Avx512State) = st1 from rfl, hx] at h; cases e <;> cases h
+      | ok st' =>
+          rw [show (⟨(s.withPerms R₁ W₁).core, ByteEval.zmmOfCore (s.withPerms R₁ W₁).core.zmms,
+            (s.withPerms R₁ W₁).rip, (s.withPerms R₁ W₁).flags⟩ : Avx2.Avx512.Avx512State) = st1 from rfl, hx] at h
+          cases h
+          rw [show (⟨(s.withPerms R₂ W₂).core, ByteEval.zmmOfCore (s.withPerms R₂ W₂).core.zmms,
+            (s.withPerms R₂ W₂).rip, (s.withPerms R₂ W₂).flags⟩ : Avx2.Avx512.Avx512State) = st2 from rfl,
+            hcore_mono i st' hx]; rfl
+  | ext i len =>
+      dsimp only at h ⊢
+      cases hx : Avx2.Avx512.Ext.execExtInstr i st1 with
+      | error e => rw [show (⟨(s.withPerms R₁ W₁).core, ByteEval.zmmOfCore (s.withPerms R₁ W₁).core.zmms,
+          (s.withPerms R₁ W₁).rip, (s.withPerms R₁ W₁).flags⟩ : Avx2.Avx512.Avx512State) = st1 from rfl, hx] at h; cases e <;> cases h
+      | ok st' =>
+          rw [show (⟨(s.withPerms R₁ W₁).core, ByteEval.zmmOfCore (s.withPerms R₁ W₁).core.zmms,
+            (s.withPerms R₁ W₁).rip, (s.withPerms R₁ W₁).flags⟩ : Avx2.Avx512.Avx512State) = st1 from rfl, hx] at h
+          cases h
+          rw [show (⟨(s.withPerms R₂ W₂).core, ByteEval.zmmOfCore (s.withPerms R₂ W₂).core.zmms,
+            (s.withPerms R₂ W₂).rip, (s.withPerms R₂ W₂).flags⟩ : Avx2.Avx512.Avx512State) = st2 from rfl,
+            hext_mono i st' hx]; rfl
+
 /-! ### `HeaderEquiv` Congruence + `W`-Frame on `ByteEval.execute` -/
+
+private theorem op_exec_zmms {o : Op} {args : List Arg} {c c' : Core} {fl fl' : ByteEval.Flags}
+    (h : o.exec args c fl = .ok (c', fl')) : c'.zmms = c.zmms := by
+  have hst : ∀ {b c1 c2 : Core} {w : Width} {v : Word} {a : Arg},
+      a.store b w v c1 = .ok c2 → c2.zmms = c1.zmms := by
+    intro b c1 c2 w v a hs; cases a with
+    | reg _ => cases hs; cases w <;> rfl
+    | xmm _ => cases hs; rfl
+    | imm _ => cases hs; rfl
+    | mem _ => obtain ⟨m', _, hc⟩ := ByteAgree.bind_ok hs; cases hc; rfl
+  have hstv : ∀ {b c1 c2 : Core} {sl : Slot} {v : RegVal} {a : Arg},
+      a.storeVec b sl v c1 = .ok c2 → c2.zmms = c1.zmms := by
+    intro b c1 c2 sl v a hs; cases a with
+    | xmm _ => cases hs; rfl
+    | reg _ => cases hs; cases sl.width <;> rfl
+    | imm _ => cases hs; rfl
+    | mem _ =>
+        unfold Arg.storeVec at hs; dsimp only at hs
+        cases hvc : sl.vec <;> simp only [hvc, Bool.false_eq_true, ↓reduceIte] at hs
+        · obtain ⟨m', _, hc⟩ := ByteAgree.bind_ok hs; cases hc; rfl
+        · obtain ⟨m', _, hc⟩ := ByteAgree.bind_ok hs; cases hc; rfl
+  have hws : ∀ (sls : List Slot) {b c1 c2 : Core} (as : List Arg) (rs : List Word),
+      writeSlots b c1 sls as rs = .ok c2 → c2.zmms = c1.zmms := by
+    intro sls; induction sls with
+    | nil => intro b c1 c2 as rs h; cases as <;> (cases h; rfl)
+    | cons sl sls ih =>
+        intro b c1 c2 as rs h; cases as with
+        | nil => cases h; rfl
+        | cons a as =>
+            unfold writeSlots at h
+            cases hrole : sl.role <;> simp only [hrole] at h
+            · exact ih as rs h
+            · obtain ⟨m, h1, h2⟩ := ByteAgree.bind_ok h; exact (ih as rs.tail h2).trans (hst h1)
+            · obtain ⟨m, h1, h2⟩ := ByteAgree.bind_ok h; exact (ih as rs.tail h2).trans (hst h1)
+            · exact ih as rs h
+  have hwvs : ∀ (sls : List Slot) {b c1 c2 : Core} (as : List Arg) (rs : List RegVal),
+      writeVecSlots b c1 sls as rs = .ok c2 → c2.zmms = c1.zmms := by
+    intro sls; induction sls with
+    | nil => intro b c1 c2 as rs h; cases as <;> (cases h; rfl)
+    | cons sl sls ih =>
+        intro b c1 c2 as rs h; cases as with
+        | nil => cases h; rfl
+        | cons a as =>
+            unfold writeVecSlots at h
+            cases hrole : sl.role <;> simp only [hrole] at h
+            · exact ih as rs h
+            · obtain ⟨m, h1, h2⟩ := ByteAgree.bind_ok h; exact (ih as rs.tail h2).trans (hstv h1)
+            · obtain ⟨m, h1, h2⟩ := ByteAgree.bind_ok h; exact (ih as rs.tail h2).trans (hstv h1)
+            · exact ih as rs h
+  have hwi : ∀ (is : List Implicit) (c1 : Core) (rs : List Word),
+      (writeImplicits c1 is rs).zmms = c1.zmms := by
+    intro is; induction is with
+    | nil => intro _ _; rfl
+    | cons i is ih =>
+        intro c1 rs; unfold writeImplicits; split
+        · rw [ih]; cases i.width <;> rfl
+        · exact ih _ _
+  have hstg : ∀ {c1 c2 : Core} {out : SemOut}, o.stage c1 out = .ok c2 → c2.zmms = c1.zmms := by
+    intro c1 c2 out hs; unfold Op.stage at hs
+    cases hsk : (desc o).stack <;> simp only [hsk] at hs
+    · cases hs; rfl
+    · obtain ⟨m', _, hc⟩ := ByteAgree.bind_ok hs; cases hc; rfl
+    · cases hs; rfl
+  unfold Op.exec at h
+  obtain ⟨⟨fin, out⟩, hrun, hex⟩ := ByteAgree.bind_ok h; cases hex
+  unfold Op.run at hrun
+  cases hvec : (desc o).vecSem with
+  | some f =>
+      simp only [hvec] at hrun
+      obtain ⟨_, _, hrun⟩ := ByteAgree.bind_ok hrun
+      obtain ⟨fin', hf, hrun⟩ := ByteAgree.bind_ok hrun; cases hrun
+      exact hwvs _ _ _ (ByteAgree.mapError_ok hf)
+  | none =>
+      simp only [hvec] at hrun
+      obtain ⟨_, _, hrun⟩ := ByteAgree.bind_ok hrun
+      obtain ⟨_, _, hrun⟩ := ByteAgree.bind_ok hrun
+      obtain ⟨st1, hs, hrun⟩ := ByteAgree.bind_ok hrun
+      obtain ⟨fin', hf, hrun⟩ := ByteAgree.bind_ok hrun; cases hrun
+      rw [hwi]
+      exact (hws _ _ _ (ByteAgree.mapError_ok hf)).trans (hstg (ByteAgree.mapError_ok hs))
 
 private def CoreEquiv (c₁ c₂ : Core) : Prop :=
   c₁.registers = c₂.registers ∧ c₁.xmms = c₂.xmms ∧
@@ -1645,7 +1991,7 @@ theorem execute_equiv_of_strict {W : Word → Bool} {d : Decode.Decoded} {s₁ s
         · obtain ⟨mid, h₁, hw⟩ := ByteAgree.bind_ok hw
           have hmidEq : mid = mid.withPerms noHeaderR W := by
             have hfr := ByteAgree.storeVec_frame h₁
-            cases mid with | mk regs mem xmms =>
+            cases mid with | mk regs mem xmms zmms =>
               cases mem with | mk b r w =>
                 simp only [Core.withPerms, Memory.withPerms]
                 have hr' : r = noHeaderR := hfr.readable; have hw' : w = W := hfr.writable
@@ -1656,7 +2002,7 @@ theorem execute_equiv_of_strict {W : Word → Bool} {d : Decode.Decoded} {s₁ s
         · obtain ⟨mid, h₁, hw⟩ := ByteAgree.bind_ok hw
           have hmidEq : mid = mid.withPerms noHeaderR W := by
             have hfr := ByteAgree.storeVec_frame h₁
-            cases mid with | mk regs mem xmms =>
+            cases mid with | mk regs mem xmms zmms =>
               cases mem with | mk b r w =>
                 simp only [Core.withPerms, Memory.withPerms]
                 have hr' : r = noHeaderR := hfr.readable; have hw' : w = W := hfr.writable
@@ -1713,7 +2059,7 @@ theorem execute_equiv_of_strict {W : Word → Bool} {d : Decode.Decoded} {s₁ s
         · obtain ⟨mid, h₁, hw⟩ := ByteAgree.bind_ok hw
           have hmidEq : mid = mid.withPerms noHeaderR W := by
             have hfr := ByteAgree.store_frame h₁
-            cases mid with | mk regs mem xmms =>
+            cases mid with | mk regs mem xmms zmms =>
               cases mem with | mk b r w =>
                 simp only [Core.withPerms, Memory.withPerms]
                 have hr' : r = noHeaderR := hfr.readable
@@ -1730,7 +2076,7 @@ theorem execute_equiv_of_strict {W : Word → Bool} {d : Decode.Decoded} {s₁ s
         · obtain ⟨mid, h₁, hw⟩ := ByteAgree.bind_ok hw
           have hmidEq : mid = mid.withPerms noHeaderR W := by
             have hfr := ByteAgree.store_frame h₁
-            cases mid with | mk regs mem xmms =>
+            cases mid with | mk regs mem xmms zmms =>
               cases mem with | mk b r w =>
                 simp only [Core.withPerms, Memory.withPerms]
                 have hr' : r = noHeaderR := hfr.readable
@@ -1777,15 +2123,15 @@ theorem execute_equiv_of_strict {W : Word → Bool} {d : Decode.Decoded} {s₁ s
     unfold Memory.write64?
     rw [hsp, hrip]
     exact okRelF_bind hm_ok fun m₂' hm₂' => by
-      refine ⟨⟨by rw [hEq.rip], hEq.flags, by simp [Core.setReg, Core.readReg, hEq.regs], hEq.xmms, hm₂'.1⟩, hm₂'.2⟩
+      refine ⟨⟨by rw [hEq.rip], hEq.flags, by simp [Core.setReg, Core.readReg, hEq.regs], hEq.xmms, hEq.zmms, hm₂'.1⟩, hm₂'.2⟩
   · intro hOk
     cases hOk
-    exact ⟨⟨by rw [hEq.rip], hEq.flags, hEq.regs, hEq.xmms, hEq.bytes⟩, fun _ _ => rfl⟩
+    exact ⟨⟨by rw [hEq.rip], hEq.flags, hEq.regs, hEq.xmms, hEq.zmms, hEq.bytes⟩, fun _ _ => rfl⟩
   · intro hOk
     obtain ⟨out, ho, hOk⟩ := ByteAgree.bind_ok hOk
     cases hOk
     rw [← hEq.flags, except_bind_eq ho]
-    exact ⟨⟨by rw [hEq.rip], rfl, hEq.regs, hEq.xmms, hEq.bytes⟩, fun _ _ => rfl⟩
+    exact ⟨⟨by rw [hEq.rip], rfl, hEq.regs, hEq.xmms, hEq.zmms, hEq.bytes⟩, fun _ _ => rfl⟩
   · intro hOk
     obtain ⟨t, ht, hOk⟩ := ByteAgree.bind_ok hOk
     cases hOk
@@ -1798,7 +2144,7 @@ theorem execute_equiv_of_strict {W : Word → Bool} {d : Decode.Decoded} {s₁ s
     rw [hsp]
     exact okRelF_bind ht_ok fun t' ht' => by
       subst ht'
-      exact ⟨⟨rfl, hEq.flags, by simp [Core.setReg, Core.readReg, hEq.regs], hEq.xmms, hEq.bytes⟩, fun _ _ => rfl⟩
+      exact ⟨⟨rfl, hEq.flags, by simp [Core.setReg, Core.readReg, hEq.regs], hEq.xmms, hEq.zmms, hEq.bytes⟩, fun _ _ => rfl⟩
   · rename_i args _ _ _ _ _ _
     intro hOk
     obtain ⟨⟨c₁', f₁'⟩, he, hOk⟩ := ByteAgree.bind_ok hOk
@@ -1827,9 +2173,15 @@ theorem execute_equiv_of_strict {W : Word → Bool} {d : Decode.Decoded} {s₁ s
         unfold Op.exec
         exact okRelE_bind hrun_ok fun p hp => by
           rcases p with ⟨c₂, out₂⟩; rcases hp with ⟨hc₂, hout₂⟩; subst hout₂; exact ⟨hc₂, by rw [hEq.flags]⟩
-      exact okRelF_bind (okRelE_mapErrorF hexec_ok) fun p hp => by
-        rcases p with ⟨c₂, f₂⟩; rcases hp with ⟨hc₂, hf₂⟩; subst hf₂
-        exact ⟨⟨by rw [hEq.rip], rfl, hc₂.1.1, hc₂.1.2.1, hc₂.1.2.2⟩, hc₂.2⟩
+      cases hx : o.exec args s₂.core s₂.flags with
+      | error f =>
+          rw [hx] at hexec_ok
+          cases f with | memory _ => trivial | semantic _ => exact hexec_ok.elim
+      | ok p =>
+          rw [hx] at hexec_ok
+          rcases p with ⟨c₂, f₂⟩; rcases hexec_ok with ⟨hc₂, hf₂⟩; subst hf₂
+          exact ⟨⟨by rw [hEq.rip], rfl, hc₂.1.1, hc₂.1.2.1,
+            (op_exec_zmms he0).trans (hEq.zmms.trans (op_exec_zmms hx).symm), hc₂.1.2.2⟩, hc₂.2⟩
     | none =>
       simp only [hvec] at hrun
       obtain ⟨ins, hi, hrun⟩ := ByteAgree.bind_ok hrun
@@ -1876,7 +2228,7 @@ theorem execute_equiv_of_strict {W : Word → Bool} {d : Decode.Decoded} {s₁ s
           exact ⟨⟨by simp [Core.setReg, Core.readReg, hEq.regs], hEq.xmms, hEq.bytes⟩, fun _ _ => rfl⟩
       have hstEq : st₁ = st₁.withPerms noHeaderR W := by
         have hfr := ByteAgree.stage_frame (ByteAgree.mapError_ok hs)
-        cases st₁ with | mk regs mem xmms =>
+        cases st₁ with | mk regs mem xmms zmms =>
           cases mem with | mk b r w =>
             simp only [Core.withPerms, Memory.withPerms]
             have hr' : r = noHeaderR := hfr.readable
@@ -1903,11 +2255,383 @@ theorem execute_equiv_of_strict {W : Word → Bool} {d : Decode.Decoded} {s₁ s
           rcases p with ⟨c₂, out₂⟩
           rcases hp with ⟨hc₂, hout₂⟩
           subst hout₂; exact ⟨hc₂, by rw [hEq.flags]⟩
-      exact okRelF_bind (okRelE_mapErrorF hexec_ok) fun p hp => by
-        rcases p with ⟨c₂, f₂⟩
-        rcases hp with ⟨hc₂, hf₂⟩
-        subst hf₂
-        exact ⟨⟨by rw [hEq.rip], rfl, hc₂.1.1, hc₂.1.2.1, hc₂.1.2.2⟩, hc₂.2⟩
+      cases hx : o.exec args s₂.core s₂.flags with
+      | error f =>
+          rw [hx] at hexec_ok
+          cases f with | memory _ => trivial | semantic _ => exact hexec_ok.elim
+      | ok p =>
+          rw [hx] at hexec_ok
+          rcases p with ⟨c₂, f₂⟩
+          rcases hexec_ok with ⟨hc₂, hf₂⟩
+          subst hf₂
+          exact ⟨⟨by rw [hEq.rip], rfl, hc₂.1.1, hc₂.1.2.1,
+            (op_exec_zmms he0).trans (hEq.zmms.trans (op_exec_zmms hx).symm), hc₂.1.2.2⟩, hc₂.2⟩
+
+theorem executeAvx512_equiv_of_strict {W : Word → Bool} {d : ByteEval.DecodedAvx512}
+    {s₁ s₂ u₁ : ByteEval.State} (hEq : HeaderEquiv s₁ s₂)
+    (hOk : ByteEval.executeAvx512 d (s₁.withPerms noHeaderR W) = .ok u₁) :
+    OkRelF (fun u₂ u₁ => HeaderEquiv u₁ u₂ ∧
+      ∀ a, W a = false → u₂.core.memory.bytes a = s₂.core.memory.bytes a)
+      (ByteEval.executeAvx512 d s₂) u₁ := by
+  have eval_eq : ∀ (ad : MemAddr), ad.eval s₂.core = ad.eval s₁.core := fun ad => by
+    unfold MemAddr.eval Core.readReg; rw [hEq.regs]
+  have read512_eq : ∀ {a : Word} {v : BitVec 512},
+      Avx2.Avx512.read512? (s₁.core.memory.withPerms noHeaderR W) a = .ok v →
+      OkRel Eq (Avx2.Avx512.read512? s₂.core.memory a) v := by
+    intro a v hr
+    unfold Avx2.Avx512.read512? at hr ⊢
+    simp only [Memory.withPerms] at hr
+    by_cases hra : Memory.rangeAllowed noHeaderR a 64 = true
+    · simp only [hra, ↓reduceIte] at hr; cases hr
+      by_cases hra2 : Memory.rangeAllowed s₂.core.memory.readable a 64 = true
+      · simp only [hra2, ↓reduceIte, OkRel]
+        congr 1; funext i
+        have hnh : noHeaderR (a + UInt64.ofNat i.val) = true := rangeAllowed_forall 64 hra i.val i.isLt
+        exact (hEq.bytes _ (noHeaderR_true_iff.mp hnh)).symm
+      · simp only [hra2]; trivial
+    · simp only [hra] at hr; cases hr
+  have write512_eq : ∀ {a : Word} {v : BitVec 512} {m₁' : Memory},
+      Avx2.Avx512.write512? (s₁.core.memory.withPerms noHeaderR W) a v = .ok m₁' →
+      OkRel (fun m₂' m₁' => (∀ x, ¬ HeaderAddr x → m₁'.bytes x = m₂'.bytes x) ∧
+        ∀ x, W x = false → m₂'.bytes x = s₂.core.memory.bytes x)
+        (Avx2.Avx512.write512? s₂.core.memory a v) m₁' := by
+    intro a v m₁' hw
+    unfold Avx2.Avx512.write512? at hw ⊢
+    simp only [Memory.withPerms] at hw
+    by_cases hwa : Memory.rangeAllowed W a 64 = true
+    · simp only [hwa, ↓reduceIte] at hw; cases hw
+      by_cases hwa2 : Memory.rangeAllowed s₂.core.memory.writable a 64 = true
+      · simp only [hwa2, ↓reduceIte, OkRel]
+        have hfold_eq : ∀ (xs : List (Fin 64)) (acc₁ acc₂ : Memory),
+            (∀ x, ¬ HeaderAddr x → acc₁.bytes x = acc₂.bytes x) →
+            ∀ x, ¬ HeaderAddr x →
+              (xs.foldl (fun acc i => acc.writeByte (a + UInt64.ofNat i.val) (Avx2.Avx512.lane8_512 v i)) acc₁).bytes x =
+              (xs.foldl (fun acc i => acc.writeByte (a + UInt64.ofNat i.val) (Avx2.Avx512.lane8_512 v i)) acc₂).bytes x := by
+          intro xs; induction xs with
+          | nil => intro _ _ hb x hx; exact hb x hx
+          | cons i xs ih =>
+              intro acc₁ acc₂ hb x hx
+              simp only [List.foldl_cons]
+              apply ih _ _ _ x hx
+              intro y hy
+              simp only [Memory.writeByte]
+              split
+              · rfl
+              · exact hb y hy
+        have hfold_out : ∀ (xs : List (Fin 64)) (acc : Memory) (x : Word), W x = false →
+            acc.bytes x = s₂.core.memory.bytes x →
+            (xs.foldl (fun acc i => acc.writeByte (a + UInt64.ofNat i.val) (Avx2.Avx512.lane8_512 v i)) acc).bytes x =
+              s₂.core.memory.bytes x := by
+          intro xs; induction xs with
+          | nil => intro _ _ _ hb; exact hb
+          | cons i xs ih =>
+              intro acc x hx hb
+              simp only [List.foldl_cons]
+              apply ih _ x hx
+              have hne : x ≠ a + UInt64.ofNat i.val := by
+                intro heq; have ht := rangeAllowed_forall 64 hwa i.val i.isLt
+                rw [heq] at hx; rw [ht] at hx; cases hx
+              simp only [Memory.writeByte, beq_iff_eq, hne, ↓reduceIte]; exact hb
+        exact ⟨fun x hx => hfold_eq (List.finRange 64) _ _ hEq.bytes x hx,
+               fun x hx => hfold_out (List.finRange 64) s₂.core.memory x hx rfl⟩
+      · simp only [hwa2]; trivial
+    · simp only [hwa] at hw; cases hw
+  have read_eq : ∀ {w : Width} {a v : Word},
+      (s₁.core.memory.withPerms noHeaderR W).read? w a = .ok v →
+      OkRel Eq (s₂.core.memory.read? w a) v := by
+    intro w a v hr
+    unfold Memory.read? at hr ⊢
+    simp only [Memory.withPerms] at hr
+    by_cases hra : Memory.rangeAllowed noHeaderR a w.bytes = true
+    · simp only [hra, ↓reduceIte] at hr; cases hr
+      by_cases hra2 : Memory.rangeAllowed s₂.core.memory.readable a w.bytes = true
+      · simp only [hra2, ↓reduceIte, OkRel]
+        unfold Memory.read
+        change s₂.core.memory.readLittle a w.bytes = (s₁.core.memory.withPerms noHeaderR W).readLittle a w.bytes
+        rw [ByteAgree.readLittle_withPerms]
+        exact (Memory.readLittle_congr _ _ a w.bytes fun j hj =>
+          hEq.bytes _ (noHeaderR_true_iff.mp (rangeAllowed_forall w.bytes hra j hj))).symm
+      · simp only [hra2]; trivial
+    · simp only [hra] at hr; cases hr
+  have read128_eq : ∀ {a : Word} {v : Vec128},
+      (s₁.core.memory.withPerms noHeaderR W).read128? a = .ok v →
+      OkRel Eq (s₂.core.memory.read128? a) v := by
+    intro a v hr
+    unfold Memory.read128? at hr ⊢
+    simp only [Memory.withPerms] at hr
+    by_cases hra : Memory.rangeAllowed noHeaderR a 16 = true
+    · simp only [hra, ↓reduceIte] at hr; cases hr
+      by_cases hra2 : Memory.rangeAllowed s₂.core.memory.readable a 16 = true
+      · simp only [hra2, ↓reduceIte, OkRel, Memory.read128, Memory.read64, Memory.read]
+        congr 1
+        · exact (Memory.readLittle_congr _ _ a 8 fun j hj =>
+            hEq.bytes _ (noHeaderR_true_iff.mp (rangeAllowed_forall 16 hra j (by omega)))).symm
+        · exact (Memory.readLittle_congr _ _ (a + 8) 8 fun j hj => by
+            have hadd : a + 8 + UInt64.ofNat j = a + UInt64.ofNat (8 + j) := by
+              rw [show (8 : Word) = UInt64.ofNat 8 from rfl, UInt64.add_assoc, ← UInt64.ofNat_add]
+            rw [hadd]; exact hEq.bytes _ (noHeaderR_true_iff.mp (rangeAllowed_forall 16 hra (8 + j) (by omega)))).symm
+      · simp only [hra2]; trivial
+    · simp only [hra] at hr; cases hr
+  have hsetZmm : ∀ (dst : Avx2.Avx512.Zmm) (v : BitVec 512) (len : Nat),
+      HeaderEquiv
+        { core := { (Avx2.Avx512.Avx512State.setZmm
+            { core := s₁.core.withPerms noHeaderR W, zmms := ByteEval.zmmOfCore s₁.core.zmms,
+              rip := s₁.rip, flags := s₁.flags } dst v).core with
+            zmms := ByteEval.coreOfZmm ((ByteEval.zmmOfCore s₁.core.zmms).set dst v) }
+          rip := s₁.rip + UInt64.ofNat len, flags := s₁.flags }
+        { core := { (Avx2.Avx512.Avx512State.setZmm
+            { core := s₂.core, zmms := ByteEval.zmmOfCore s₂.core.zmms,
+              rip := s₂.rip, flags := s₂.flags } dst v).core with
+            zmms := ByteEval.coreOfZmm ((ByteEval.zmmOfCore s₂.core.zmms).set dst v) }
+          rip := s₂.rip + UInt64.ofNat len, flags := s₂.flags } ∧
+      ∀ a, W a = false →
+        (Avx2.Avx512.Avx512State.setZmm
+          { core := s₂.core, zmms := ByteEval.zmmOfCore s₂.core.zmms,
+            rip := s₂.rip, flags := s₂.flags } dst v).core.memory.bytes a = s₂.core.memory.bytes a := by
+    intro dst v len
+    simp only [Avx2.Avx512.Avx512State.setZmm]
+    cases dst.toXmm? with
+    | none =>
+        exact ⟨⟨by rw [hEq.rip], hEq.flags, hEq.regs, hEq.xmms, by rw [hEq.zmms], hEq.bytes⟩, fun _ _ => rfl⟩
+    | some x =>
+        exact ⟨⟨by rw [hEq.rip], hEq.flags, hEq.regs, by simp [Core.setXmm, Core.withPerms, hEq.xmms],
+                by rw [hEq.zmms], hEq.bytes⟩, fun _ _ => rfl⟩
+  let st1 : Avx2.Avx512.Avx512State :=
+    { core := s₁.core.withPerms noHeaderR W, zmms := ByteEval.zmmOfCore s₁.core.zmms, rip := s₁.rip, flags := s₁.flags }
+  let st2 : Avx2.Avx512.Avx512State :=
+    { core := s₂.core, zmms := ByteEval.zmmOfCore s₂.core.zmms, rip := s₂.rip, flags := s₂.flags }
+  have hzmmsEq : st2.zmms = st1.zmms := by simp [st1, st2, hEq.zmms]
+  have hrzEq : ∀ src, st2.readZmm src = st1.readZmm src := fun src => by
+    simp [Avx2.Avx512.Avx512State.readZmm, hzmmsEq]
+  have hlift : ∀ (len : Nat) (res₂ : Except Avx2.Avx512.Avx512Fault Avx2.Avx512.Avx512State) (st₁' : Avx2.Avx512.Avx512State),
+      (match res₂ with
+        | .ok st₂' =>
+            HeaderEquiv
+              { core := { st₁'.core with zmms := ByteEval.coreOfZmm st₁'.zmms }, rip := s₁.rip + UInt64.ofNat len, flags := s₁.flags }
+              { core := { st₂'.core with zmms := ByteEval.coreOfZmm st₂'.zmms }, rip := s₂.rip + UInt64.ofNat len, flags := s₂.flags } ∧
+            ∀ a, W a = false → st₂'.core.memory.bytes a = s₂.core.memory.bytes a
+        | .error (.memory _) => True
+        | .error _ => False) →
+      OkRelF (fun u₂ u₁ => HeaderEquiv u₁ u₂ ∧ ∀ a, W a = false → u₂.core.memory.bytes a = s₂.core.memory.bytes a)
+        (match res₂ with
+          | .ok st₂' => .ok { core := { st₂'.core with zmms := ByteEval.coreOfZmm st₂'.zmms }, rip := s₂.rip + UInt64.ofNat len, flags := s₂.flags }
+          | .error (.memory f) => .error (.memory f)
+          | .error (.unaligned64 a) => .error (.unaligned64 a)
+          | .error (.decode rip) => .error (.decode rip))
+        { core := { st₁'.core with zmms := ByteEval.coreOfZmm st₁'.zmms }, rip := s₁.rip + UInt64.ofNat len, flags := s₁.flags } := by
+    intro len res₂ st₁' hres
+    cases res₂ with
+    | ok st₂' => exact hres
+    | error e =>
+        cases e with
+        | memory _ => trivial
+        | unaligned64 _ => exact hres.elim
+        | decode _ => exact hres.elim
+  have hcore_eq : ∀ (len : Nat) (i : Avx2.Avx512.Avx512Instr) (st₁' : Avx2.Avx512.Avx512State),
+      Avx2.Avx512.Avx512State.execInstr i st1 = .ok st₁' →
+      match Avx2.Avx512.Avx512State.execInstr i st2 with
+      | .ok st₂' =>
+          HeaderEquiv
+            { core := { st₁'.core with zmms := ByteEval.coreOfZmm st₁'.zmms }, rip := s₁.rip + UInt64.ofNat len, flags := s₁.flags }
+            { core := { st₂'.core with zmms := ByteEval.coreOfZmm st₂'.zmms }, rip := s₂.rip + UInt64.ofNat len, flags := s₂.flags } ∧
+          ∀ a, W a = false → st₂'.core.memory.bytes a = s₂.core.memory.bytes a
+      | .error (.memory _) => True
+      | .error _ => False := by
+    intro len i st₁' hx
+    cases i with
+    | vmovdqu64Load dst addr =>
+        unfold Avx2.Avx512.Avx512State.execInstr at hx ⊢
+        change ((Avx2.Avx512.read512? (s₁.core.memory.withPerms noHeaderR W) (addr.eval s₁.core)).mapError _ >>= _) = _ at hx
+        cases hr : Avx2.Avx512.read512? (s₁.core.memory.withPerms noHeaderR W) (addr.eval s₁.core) with
+        | error _ => simp [hr, Except.mapError, bind, Except.bind] at hx
+        | ok v =>
+            simp only [hr, Except.mapError, bind, Except.bind, pure, Except.pure, Except.ok.injEq] at hx
+            subst hx
+            dsimp only
+            rw [show st2.core.memory = s₂.core.memory from rfl, show addr.eval st2.core = addr.eval s₁.core from eval_eq addr]
+            have hre := read512_eq hr
+            cases hr2 : Avx2.Avx512.read512? s₂.core.memory (addr.eval s₁.core) with
+            | error _ => trivial
+            | ok v2 => rw [hr2] at hre; subst hre; exact hsetZmm dst v2 len
+    | vmovdqu64Store addr src =>
+        unfold Avx2.Avx512.Avx512State.execInstr at hx ⊢
+        change ((Avx2.Avx512.write512? (s₁.core.memory.withPerms noHeaderR W) (addr.eval s₁.core) (st1.readZmm src)).mapError _ >>= _) = _ at hx
+        cases hw : Avx2.Avx512.write512? (s₁.core.memory.withPerms noHeaderR W) (addr.eval s₁.core) (st1.readZmm src) with
+        | error _ => simp [hw, Except.mapError, bind, Except.bind] at hx
+        | ok m₁' =>
+            simp only [hw, Except.mapError, bind, Except.bind, pure, Except.pure, Except.ok.injEq] at hx
+            subst hx
+            dsimp only
+            rw [show st2.core.memory = s₂.core.memory from rfl,
+              show addr.eval st2.core = addr.eval s₁.core from eval_eq addr, hrzEq src]
+            have hwe := write512_eq hw
+            cases hw2 : Avx2.Avx512.write512? s₂.core.memory (addr.eval s₁.core) (st1.readZmm src) with
+            | error _ => trivial
+            | ok m₂' =>
+                rw [hw2] at hwe
+                exact ⟨⟨by rw [hEq.rip], hEq.flags, hEq.regs, hEq.xmms,
+                  by simp [st1, st2, hEq.zmms], hwe.1⟩, hwe.2⟩
+    | vmovdqa64Load dst addr =>
+        unfold Avx2.Avx512.Avx512State.execInstr at hx ⊢
+        dsimp only at hx ⊢
+        split at hx
+        · cases hx
+        · rename_i hal
+          have hal2 : ¬((addr.eval st2.core).toNat % 64 != 0) = true := by
+            rw [show addr.eval st2.core = addr.eval st1.core from eval_eq addr]
+            exact hal
+          simp only [hal2]
+          change ((Avx2.Avx512.read512? (s₁.core.memory.withPerms noHeaderR W) (addr.eval s₁.core)).mapError _ >>= _) = _ at hx
+          cases hr : Avx2.Avx512.read512? (s₁.core.memory.withPerms noHeaderR W) (addr.eval s₁.core) with
+          | error _ => simp [hr, Except.mapError, bind, Except.bind] at hx
+          | ok v =>
+              simp only [hr, Except.mapError, bind, Except.bind, pure, Except.pure, Except.ok.injEq] at hx
+              subst hx
+              rw [show st2.core.memory = s₂.core.memory from rfl,
+                show addr.eval st2.core = addr.eval s₁.core from eval_eq addr]
+              have hre := read512_eq hr
+              cases hr2 : Avx2.Avx512.read512? s₂.core.memory (addr.eval s₁.core) with
+              | error _ => trivial
+              | ok v2 => rw [hr2] at hre; subst hre; exact hsetZmm dst v2 len
+    | vmovdqa64Store addr src =>
+        unfold Avx2.Avx512.Avx512State.execInstr at hx ⊢
+        dsimp only at hx ⊢
+        split at hx
+        · cases hx
+        · rename_i hal
+          have hal2 : ¬((addr.eval st2.core).toNat % 64 != 0) = true := by
+            rw [show addr.eval st2.core = addr.eval st1.core from eval_eq addr]
+            exact hal
+          simp only [hal2]
+          change ((Avx2.Avx512.write512? (s₁.core.memory.withPerms noHeaderR W) (addr.eval s₁.core) (st1.readZmm src)).mapError _ >>= _) = _ at hx
+          cases hw : Avx2.Avx512.write512? (s₁.core.memory.withPerms noHeaderR W) (addr.eval s₁.core) (st1.readZmm src) with
+          | error _ => simp [hw, Except.mapError, bind, Except.bind] at hx
+          | ok m₁' =>
+              simp only [hw, Except.mapError, bind, Except.bind, pure, Except.pure, Except.ok.injEq] at hx
+              subst hx
+              rw [show st2.core.memory = s₂.core.memory from rfl,
+                show addr.eval st2.core = addr.eval s₁.core from eval_eq addr, hrzEq src]
+              have hwe := write512_eq hw
+              cases hw2 : Avx2.Avx512.write512? s₂.core.memory (addr.eval s₁.core) (st1.readZmm src) with
+              | error _ => trivial
+              | ok m₂' =>
+                  rw [hw2] at hwe
+                  exact ⟨⟨by rw [hEq.rip], hEq.flags, hEq.regs, hEq.xmms,
+                    by simp [st1, st2, hEq.zmms], hwe.1⟩, hwe.2⟩
+    | vpbroadcastqMem dst addr =>
+        unfold Avx2.Avx512.Avx512State.execInstr Avx2.Avx512.read64U? at hx ⊢
+        change (((s₁.core.memory.withPerms noHeaderR W).read? .w64 (addr.eval s₁.core)).mapError _ >>= _) = _ at hx
+        cases hr : (s₁.core.memory.withPerms noHeaderR W).read? .w64 (addr.eval s₁.core) with
+        | error _ => simp [hr, Except.mapError, bind, Except.bind] at hx
+        | ok w =>
+            simp only [hr, Except.mapError, bind, Except.bind, pure, Except.pure, Except.ok.injEq] at hx
+            subst hx
+            dsimp only
+            rw [show st2.core.memory = s₂.core.memory from rfl,
+              show addr.eval st2.core = addr.eval s₁.core from eval_eq addr]
+            have hre := read_eq hr
+            cases hr2 : s₂.core.memory.read? .w64 (addr.eval s₁.core) with
+            | error _ => trivial
+            | ok w2 => rw [hr2] at hre; subst hre; exact hsetZmm dst _ len
+    | vpbroadcastdMem dst addr =>
+        unfold Avx2.Avx512.Avx512State.execInstr Avx2.read32U? at hx ⊢
+        change ((((s₁.core.memory.withPerms noHeaderR W).read? .w32 (addr.eval s₁.core)).map _).mapError _ >>= _) = _ at hx
+        cases hr : (s₁.core.memory.withPerms noHeaderR W).read? .w32 (addr.eval s₁.core) with
+        | error _ => simp [hr, Except.map, Except.mapError, bind, Except.bind] at hx
+        | ok w =>
+            simp only [hr, Except.map, Except.mapError, bind, Except.bind, pure, Except.pure, Except.ok.injEq] at hx
+            subst hx
+            dsimp only
+            rw [show st2.core.memory = s₂.core.memory from rfl,
+              show addr.eval st2.core = addr.eval s₁.core from eval_eq addr]
+            have hre := read_eq hr
+            cases hr2 : s₂.core.memory.read? .w32 (addr.eval s₁.core) with
+            | error _ => trivial
+            | ok w2 => rw [hr2] at hre; subst hre; exact hsetZmm dst _ len
+    | vpbroadcastbMem dst addr =>
+        unfold Avx2.Avx512.Avx512State.execInstr Avx2.read8U? at hx ⊢
+        change ((((s₁.core.memory.withPerms noHeaderR W).read? .w8 (addr.eval s₁.core)).map _).mapError _ >>= _) = _ at hx
+        cases hr : (s₁.core.memory.withPerms noHeaderR W).read? .w8 (addr.eval s₁.core) with
+        | error _ => simp [hr, Except.map, Except.mapError, bind, Except.bind] at hx
+        | ok w =>
+            simp only [hr, Except.map, Except.mapError, bind, Except.bind, pure, Except.pure, Except.ok.injEq] at hx
+            subst hx
+            dsimp only
+            rw [show st2.core.memory = s₂.core.memory from rfl,
+              show addr.eval st2.core = addr.eval s₁.core from eval_eq addr]
+            have hre := read_eq hr
+            cases hr2 : s₂.core.memory.read? .w8 (addr.eval s₁.core) with
+            | error _ => trivial
+            | ok w2 => rw [hr2] at hre; subst hre; exact hsetZmm dst _ len
+    | vzeroupper =>
+        simp only [Avx2.Avx512.Avx512State.execInstr, Except.ok.injEq] at hx ⊢
+        subst hx
+        exact ⟨⟨by rw [hEq.rip], hEq.flags, hEq.regs, hEq.xmms, by simp [st1, st2, hEq.zmms], hEq.bytes⟩, fun _ _ => rfl⟩
+    | _ =>
+        simp only [Avx2.Avx512.Avx512State.execInstr, Except.ok.injEq] at hx ⊢
+        subst hx
+        simp only [hrzEq]
+        exact hsetZmm _ _ len
+  have hext_eq : ∀ (len : Nat) (i : Avx2.Avx512.Ext.Avx512ExtInstr) (st₁' : Avx2.Avx512.Avx512State),
+      Avx2.Avx512.Ext.execExtInstr i st1 = .ok st₁' →
+      match Avx2.Avx512.Ext.execExtInstr i st2 with
+      | .ok st₂' =>
+          HeaderEquiv
+            { core := { st₁'.core with zmms := ByteEval.coreOfZmm st₁'.zmms }, rip := s₁.rip + UInt64.ofNat len, flags := s₁.flags }
+            { core := { st₂'.core with zmms := ByteEval.coreOfZmm st₂'.zmms }, rip := s₂.rip + UInt64.ofNat len, flags := s₂.flags } ∧
+          ∀ a, W a = false → st₂'.core.memory.bytes a = s₂.core.memory.bytes a
+      | .error (.memory _) => True
+      | .error _ => False := by
+    intro len i st₁' hx
+    cases i with
+    | vinserti64x2Mem dst s1 addr imm =>
+        unfold Avx2.Avx512.Ext.execExtInstr at hx ⊢
+        change (((s₁.core.memory.withPerms noHeaderR W).read128? (addr.eval s₁.core)).mapError _ >>= _) = _ at hx
+        cases hr : (s₁.core.memory.withPerms noHeaderR W).read128? (addr.eval s₁.core) with
+        | error _ => simp [hr, Except.mapError, bind, Except.bind] at hx
+        | ok v =>
+            simp only [hr, Except.mapError, bind, Except.bind, pure, Except.pure, Except.ok.injEq] at hx
+            subst hx
+            dsimp only
+            rw [show st2.core.memory = s₂.core.memory from rfl,
+              show addr.eval st2.core = addr.eval s₁.core from eval_eq addr, hrzEq s1]
+            have hre := read128_eq hr
+            cases hr2 : s₂.core.memory.read128? (addr.eval s₁.core) with
+            | error _ => trivial
+            | ok v2 => rw [hr2] at hre; subst hre; exact hsetZmm dst _ len
+    | vpbroadcastqGPR dst src =>
+        simp only [Avx2.Avx512.Ext.execExtInstr, Except.ok.injEq] at hx ⊢
+        subst hx
+        rw [show st2.core.readReg src = st1.core.readReg src from by simp [st1, st2, Core.readReg, Core.withPerms, hEq.regs]]
+        exact hsetZmm dst _ len
+    | _ =>
+        simp only [Avx2.Avx512.Ext.execExtInstr, Except.ok.injEq] at hx ⊢
+        subst hx
+        simp only [hrzEq]
+        exact hsetZmm _ _ len
+  unfold ByteEval.executeAvx512 at hOk ⊢
+  dsimp only at hOk ⊢
+  cases d with
+  | core i len =>
+      dsimp only at hOk ⊢
+      cases hx : Avx2.Avx512.Avx512State.execInstr i st1 with
+      | error e => rw [show (⟨(s₁.withPerms noHeaderR W).core, ByteEval.zmmOfCore (s₁.withPerms noHeaderR W).core.zmms,
+          (s₁.withPerms noHeaderR W).rip, (s₁.withPerms noHeaderR W).flags⟩ : Avx2.Avx512.Avx512State) = st1 from rfl, hx] at hOk; cases e <;> cases hOk
+      | ok st₁' =>
+          rw [show (⟨(s₁.withPerms noHeaderR W).core, ByteEval.zmmOfCore (s₁.withPerms noHeaderR W).core.zmms,
+            (s₁.withPerms noHeaderR W).rip, (s₁.withPerms noHeaderR W).flags⟩ : Avx2.Avx512.Avx512State) = st1 from rfl, hx] at hOk
+          cases hOk
+          exact hlift len (Avx2.Avx512.Avx512State.execInstr i st2) st₁' (hcore_eq len i st₁' hx)
+  | ext i len =>
+      dsimp only at hOk ⊢
+      cases hx : Avx2.Avx512.Ext.execExtInstr i st1 with
+      | error e => rw [show (⟨(s₁.withPerms noHeaderR W).core, ByteEval.zmmOfCore (s₁.withPerms noHeaderR W).core.zmms,
+          (s₁.withPerms noHeaderR W).rip, (s₁.withPerms noHeaderR W).flags⟩ : Avx2.Avx512.Avx512State) = st1 from rfl, hx] at hOk; cases e <;> cases hOk
+      | ok st₁' =>
+          rw [show (⟨(s₁.withPerms noHeaderR W).core, ByteEval.zmmOfCore (s₁.withPerms noHeaderR W).core.zmms,
+            (s₁.withPerms noHeaderR W).rip, (s₁.withPerms noHeaderR W).flags⟩ : Avx2.Avx512.Avx512State) = st1 from rfl, hx] at hOk
+          cases hOk
+          exact hlift len (Avx2.Avx512.Ext.execExtInstr i st2) st₁' (hext_eq len i st₁' hx)
 
 /-! ### All-Permissions States Never Memory-Fault -/
 
@@ -2130,6 +2854,88 @@ theorem execute_ne_memory_of_allPerms {d : Decode.Decoded} {s : ByteEval.State}
         rw [hfin]; dsimp only
         intro h; cases h
 
+theorem executeAvx512_ne_memory_of_allPerms {d : ByteEval.DecodedAvx512} {s : ByteEval.State}
+    (hR : s.core.memory.readable = fun _ => true) (hW : s.core.memory.writable = fun _ => true)
+    (f : MemoryFault) : ByteEval.executeAvx512 d s ≠ .error (.memory f) := by
+  have hread512 : ∀ a, ∃ v, Avx2.Avx512.read512? s.core.memory a = .ok v := fun a => by
+    unfold Avx2.Avx512.read512?; rw [hR, rangeAllowed_true]; exact ⟨_, rfl⟩
+  have hwrite512 : ∀ a v, ∃ m', Avx2.Avx512.write512? s.core.memory a v = .ok m' := fun a v => by
+    unfold Avx2.Avx512.write512?; rw [hW, rangeAllowed_true]; exact ⟨_, rfl⟩
+  have hread : ∀ w a, ∃ v, s.core.memory.read? w a = .ok v := fun w a => by
+    unfold Memory.read?; rw [hR, rangeAllowed_true]; exact ⟨_, rfl⟩
+  have hread128 : ∀ a, ∃ v, s.core.memory.read128? a = .ok v := fun a => by
+    unfold Memory.read128?; rw [hR, rangeAllowed_true]; exact ⟨_, rfl⟩
+  let st0 : Avx2.Avx512.Avx512State :=
+    { core := s.core, zmms := ByteEval.zmmOfCore s.core.zmms, rip := s.rip, flags := s.flags }
+  have hcore_nf : ∀ (i : Avx2.Avx512.Avx512Instr) (f : MemoryFault),
+      Avx2.Avx512.Avx512State.execInstr i st0 ≠ .error (.memory f) := by
+    intro i f
+    cases i with
+    | vmovdqu64Load dst addr =>
+        obtain ⟨v, hv⟩ := hread512 (addr.eval s.core)
+        unfold Avx2.Avx512.Avx512State.execInstr; dsimp only [st0]; rw [hv]; simp [Except.mapError, bind, Except.bind, pure, Except.pure]
+    | vmovdqu64Store addr src =>
+        obtain ⟨m', hm'⟩ := hwrite512 (addr.eval s.core) (st0.readZmm src)
+        unfold Avx2.Avx512.Avx512State.execInstr; dsimp only; rw [show st0.core.memory = s.core.memory from rfl, show addr.eval st0.core = addr.eval s.core from rfl, hm']
+        simp [Except.mapError, bind, Except.bind, pure, Except.pure]
+    | vmovdqa64Load dst addr =>
+        unfold Avx2.Avx512.Avx512State.execInstr; dsimp only
+        split
+        · simp
+        · obtain ⟨v, hv⟩ := hread512 (addr.eval s.core)
+          rw [show st0.core.memory = s.core.memory from rfl, show addr.eval st0.core = addr.eval s.core from rfl, hv]
+          simp [Except.mapError, bind, Except.bind, pure, Except.pure]
+    | vmovdqa64Store addr src =>
+        unfold Avx2.Avx512.Avx512State.execInstr; dsimp only
+        split
+        · simp
+        · obtain ⟨m', hm'⟩ := hwrite512 (addr.eval s.core) (st0.readZmm src)
+          rw [show st0.core.memory = s.core.memory from rfl, show addr.eval st0.core = addr.eval s.core from rfl, hm']
+          simp [Except.mapError, bind, Except.bind, pure, Except.pure]
+    | vpbroadcastqMem dst addr =>
+        obtain ⟨v, hv⟩ := hread .w64 (addr.eval s.core)
+        unfold Avx2.Avx512.Avx512State.execInstr Avx2.Avx512.read64U?; dsimp only [st0]; rw [hv]
+        simp [Except.mapError, bind, Except.bind, pure, Except.pure]
+    | vpbroadcastdMem dst addr =>
+        obtain ⟨v, hv⟩ := hread .w32 (addr.eval s.core)
+        unfold Avx2.Avx512.Avx512State.execInstr Avx2.read32U?; dsimp only [st0]; rw [hv]
+        simp [Except.map, Except.mapError, bind, Except.bind, pure, Except.pure]
+    | vpbroadcastbMem dst addr =>
+        obtain ⟨v, hv⟩ := hread .w8 (addr.eval s.core)
+        unfold Avx2.Avx512.Avx512State.execInstr Avx2.read8U?; dsimp only [st0]; rw [hv]
+        simp [Except.map, Except.mapError, bind, Except.bind, pure, Except.pure]
+    | _ => simp [Avx2.Avx512.Avx512State.execInstr]
+  have hext_nf : ∀ (i : Avx2.Avx512.Ext.Avx512ExtInstr) (f : MemoryFault),
+      Avx2.Avx512.Ext.execExtInstr i st0 ≠ .error (.memory f) := by
+    intro i f
+    cases i with
+    | vinserti64x2Mem dst s1 addr imm =>
+        obtain ⟨v, hv⟩ := hread128 (addr.eval s.core)
+        unfold Avx2.Avx512.Ext.execExtInstr; dsimp only [st0]; rw [hv]
+        simp [Except.mapError, bind, Except.bind, pure, Except.pure]
+    | _ => simp [Avx2.Avx512.Ext.execExtInstr]
+  unfold ByteEval.executeAvx512
+  dsimp only
+  cases d with
+  | core i len =>
+      dsimp only
+      cases hx : Avx2.Avx512.Avx512State.execInstr i st0 with
+      | ok _ => simp
+      | error e =>
+          cases e with
+          | memory f => exact absurd hx (hcore_nf i f)
+          | unaligned64 _ => simp
+          | decode _ => simp
+  | ext i len =>
+      dsimp only
+      cases hx : Avx2.Avx512.Ext.execExtInstr i st0 with
+      | ok _ => simp
+      | error e =>
+          cases e with
+          | memory f => exact absurd hx (hext_nf i f)
+          | unaligned64 _ => simp
+          | decode _ => simp
+
 theorem not_faultsWithin_allPerms {img : ByteArray} {s : ByteEval.State}
     (hR : s.core.memory.readable = fun _ => true) (hW : s.core.memory.writable = fun _ => true)
     (n : Nat) : ¬ FaultsWithin img s n := by
@@ -2138,9 +2944,14 @@ theorem not_faultsWithin_allPerms {img : ByteArray} {s : ByteEval.State}
   have hR' : s'.core.memory.readable = fun _ => true := hfr.readable.trans hR
   have hW' : s'.core.memory.writable = fun _ => true := hfr.writable.trans hW
   unfold ByteEval.step at hstep
+  dsimp only at hstep
   cases hd : Decode.decodeAt img (s'.rip - fetchBase).toNat with
-  | none => rw [hd] at hstep; cases hstep
   | some d => rw [hd] at hstep; exact execute_ne_memory_of_allPerms hR' hW' f hstep
+  | none =>
+      rw [hd] at hstep
+      cases h512 : ByteEval.decodeAvx512At img (s'.rip - fetchBase).toNat with
+      | none => rw [h512] at hstep; cases hstep
+      | some d512 => rw [h512] at hstep; exact executeAvx512_ne_memory_of_allPerms hR' hW' f hstep
 
 /-! ### `SafeByteStep`, `SafeByteRun`, `SafeSysStep`, and `Run`/`Trace` Transfer -/
 
@@ -2214,21 +3025,38 @@ theorem SafeByteStep.not_unspecified {core img : ByteArray} {segs : List (Nat ×
     ¬ Unspecified img s_img := by
   obtain ⟨h64, hst⟩ := hsafe
   unfold ByteEval.step at hst
+  dsimp only at hst
   have hripEq : (s_core.withPerms noHeaderR (inSegsW segs)).rip = s_core.rip := rfl
   rw [hripEq] at hst
   cases hd : Decode.decodeAt core (s_core.rip - fetchBase).toNat with
-  | none => rw [hd] at hst; cases hst
   | some d =>
     rw [hd] at hst
     have hdImg : Decode.decodeAt img (s_img.rip - fetchBase).toNat = some d := by
       rw [← heq.rip]; exact decodeAt_transfer hag h64 hd
-    rintro (⟨hnone, -⟩ | ⟨c, hundef⟩)
+    rintro (⟨hnone, -, -⟩ | ⟨c, hundef⟩)
     · rw [hdImg] at hnone; cases hnone
-    · unfold ByteEval.step at hundef
+    · unfold ByteEval.step at hundef; dsimp only at hundef
       rw [hdImg] at hundef; dsimp only at hundef
       have hrel := execute_equiv_of_strict heq hst
       rw [hundef] at hrel
       exact hrel
+  | none =>
+    rw [hd] at hst
+    cases h512 : ByteEval.decodeAvx512At core (s_core.rip - fetchBase).toNat with
+    | none => rw [h512] at hst; cases hst
+    | some d512 =>
+      rw [h512] at hst
+      have hdImg512 : ByteEval.decodeAvx512At img (s_img.rip - fetchBase).toNat = some d512 := by
+        rw [← heq.rip]; exact decodeAvx512At_transfer hag h64 h512
+      have hdImgSc : Decode.decodeAt img (s_img.rip - fetchBase).toNat = none :=
+        ByteEval.decodeAt_none_of_avx512 hdImg512
+      rintro (⟨-, hnone512, -⟩ | ⟨c, hundef⟩)
+      · rw [hdImg512] at hnone512; cases hnone512
+      · unfold ByteEval.step at hundef; dsimp only at hundef
+        rw [hdImgSc, hdImg512] at hundef; dsimp only at hundef
+        have hrel := executeAvx512_equiv_of_strict heq hst
+        rw [hundef] at hrel
+        exact hrel
 
 /-- Any `Process.Step img s_img e t` from a `HeaderEquiv` state at a `SafeByteStep`
 must be a `.byte` step preserving `HeaderEquiv` and every byte outside `segs`. -/
@@ -2240,10 +3068,10 @@ theorem Step.of_safeByte {core img : ByteArray} {segs : List (Nat × Nat)}
       (∀ a, OutsideSegments segs a → u_img.core.memory.bytes a = s_img.core.memory.bytes a) := by
   obtain ⟨h64, hst⟩ := hsafe
   unfold ByteEval.step at hst
+  dsimp only at hst
   have hripEq : (s_core.withPerms noHeaderR (inSegsW segs)).rip = s_core.rip := rfl
   rw [hripEq] at hst
   cases hd : Decode.decodeAt core (s_core.rip - fetchBase).toNat with
-  | none => rw [hd] at hst; cases hst
   | some d =>
     rw [hd] at hst
     have hdImg : Decode.decodeAt img (s_img.rip - fetchBase).toNat = some d := by
@@ -2251,11 +3079,29 @@ theorem Step.of_safeByte {core img : ByteArray} {segs : List (Nat × Nat)}
     have hrel := execute_equiv_of_strict heq hst
     have hneUndef : ∀ c, ByteEval.step img fetchBase s_img ≠ .error (.undefinedCondition c) := by
       intro c hc
-      unfold ByteEval.step at hc; rw [hdImg] at hc; dsimp only at hc; rw [hc] at hrel; exact hrel
-    obtain ⟨rfl, u_img, hu_img, rfl⟩ := Step.of_decodes (by rw [hdImg]; simp) hneUndef hstep
-    unfold ByteEval.step at hu_img; rw [hdImg] at hu_img; dsimp only at hu_img
+      unfold ByteEval.step at hc; dsimp only at hc; rw [hdImg] at hc; dsimp only at hc; rw [hc] at hrel; exact hrel
+    obtain ⟨rfl, u_img, hu_img, rfl⟩ := Step.of_decodes (.inl (by rw [hdImg]; simp)) hneUndef hstep
+    unfold ByteEval.step at hu_img; dsimp only at hu_img; rw [hdImg] at hu_img; dsimp only at hu_img
     rw [hu_img] at hrel
     exact ⟨rfl, u_img, rfl, hrel.1, fun a ha => hrel.2 a (inSegsW_false_iff.mpr ha)⟩
+  | none =>
+    rw [hd] at hst
+    cases h512 : ByteEval.decodeAvx512At core (s_core.rip - fetchBase).toNat with
+    | none => rw [h512] at hst; cases hst
+    | some d512 =>
+      rw [h512] at hst
+      have hdImg512 : ByteEval.decodeAvx512At img (s_img.rip - fetchBase).toNat = some d512 := by
+        rw [← heq.rip]; exact decodeAvx512At_transfer hag h64 h512
+      have hdImgSc : Decode.decodeAt img (s_img.rip - fetchBase).toNat = none :=
+        ByteEval.decodeAt_none_of_avx512 hdImg512
+      have hrel := executeAvx512_equiv_of_strict heq hst
+      have hneUndef : ∀ c, ByteEval.step img fetchBase s_img ≠ .error (.undefinedCondition c) := by
+        intro c hc
+        unfold ByteEval.step at hc; dsimp only at hc; rw [hdImgSc, hdImg512] at hc; dsimp only at hc; rw [hc] at hrel; exact hrel
+      obtain ⟨rfl, u_img, hu_img, rfl⟩ := Step.of_decodes (.inr (by rw [hdImg512]; simp)) hneUndef hstep
+      unfold ByteEval.step at hu_img; dsimp only at hu_img; rw [hdImgSc, hdImg512] at hu_img; dsimp only at hu_img
+      rw [hu_img] at hrel
+      exact ⟨rfl, u_img, rfl, hrel.1, fun a ha => hrel.2 a (inSegsW_false_iff.mpr ha)⟩
 
 /-- **Safe byte-run transfer for `Run`**:
 a process `Run img s_img σ t` starting at a `SafeByteRun core segs n s_core u_core`
@@ -2346,9 +3192,11 @@ theorem SafeSysStep.not_unspecified {core img : ByteArray} (hag : ExecAgree core
     rw [← heq.rip]; exact syscallAt_transfer hag hsys.1 hsys.2.1 hsys.2.2.1
   have hnone : Decode.decodeAt img (s_img.rip - fetchBase).toNat = none :=
     decodeAt_syscall_none hsysImg
-  rintro (⟨-, hns⟩ | ⟨c, hundef⟩)
+  have hnone512 : ByteEval.decodeAvx512At img (s_img.rip - fetchBase).toNat = none :=
+    ByteEval.decodeAvx512At_none_of_head hsysImg.1 (by decide) (by decide)
+  rintro (⟨-, -, hns⟩ | ⟨c, hundef⟩)
   · exact hns hsysImg
-  · unfold ByteEval.step at hundef; rw [hnone] at hundef; cases hundef
+  · unfold ByteEval.step at hundef; dsimp only at hundef; rw [hnone, hnone512] at hundef; cases hundef
 
 theorem syscall_headerEquiv_transfer {core img : ByteArray} (hag : ExecAgree core img)
     {s_core s_img : ByteEval.State} (hsys : SafeSysStep core s_core) (heq : HeaderEquiv s_core s_img)
@@ -2364,11 +3212,13 @@ theorem syscall_headerEquiv_transfer {core img : ByteArray} (hag : ExecAgree cor
     rw [← heq.rip]; exact syscallAt_transfer hag hsys.1 hsys.2.1 hsys.2.2.1
   have hnoneImg : Decode.decodeAt img (s_img.rip - fetchBase).toNat = none :=
     decodeAt_syscall_none hsysImg
+  have hnoneImg512 : ByteEval.decodeAvx512At img (s_img.rip - fetchBase).toNat = none :=
+    ByteEval.decodeAvx512At_none_of_head hsysImg.1 (by decide) (by decide)
   have hnoneCore : Decode.decodeAt core (s_core.rip - fetchBase).toNat = none :=
     decodeAt_syscall_none hsys.2.2.1
   cases hstep with
   | byte hb =>
-    unfold ByteEval.step at hb; rw [hnoneImg] at hb; cases hb
+    unfold ByteEval.step at hb; dsimp only at hb; rw [hnoneImg, hnoneImg512] at hb; cases hb
   | unknown hu =>
     exact absurd hu (hsys.not_unspecified hag heq)
   | sys _ _ hsc =>
@@ -2379,6 +3229,7 @@ theorem syscall_headerEquiv_transfer {core img : ByteArray} (hag : ExecAgree cor
       ⟨by simp [returned, heq.rip], rfl,
        by simp [returned, Core.setReg, heq.regs],
        by simp [returned, Core.setReg, heq.xmms],
+       by simp [returned, Core.setReg, heq.zmms],
        fun a ha => by simpa [returned, Core.setReg] using heq.bytes a ha⟩
     cases hsc with
     | write hax hcount =>
@@ -2425,11 +3276,13 @@ theorem syscall_headerEquiv_transfer {core img : ByteArray} (hag : ExecAgree cor
 `FaultsWithin` disjunct because `s.withPerms noHeaderR (inSegsW segs)` covers
 every byte in `D.mapped`). -/
 def SafeLifts (core : ByteArray) (segs : List (Nat × Nat)) (D : Driver) (bytes : Word → UInt8)
-    (s : ByteEval.State) (k : Nat) (exitXmms : XMMRegisters) : Result (Word × Memory) → Prop
+    (s : ByteEval.State) (k : Nat) (exitXmms : XMMRegisters) (exitZmms : ZMMRegisters := D.otherZmm) :
+    Result (Word × Memory) → Prop
   | .timeout => ∃ s', SafeByteRun core segs (k + 1) s s'
   | .stuck => True
   | .ok (w, mem) => ∃ m s', m ≤ k + 1 ∧ SafeByteRun core segs m s s' ∧ Returned D bytes 0 s' ∧
-      s'.core.readReg .rdx = w ∧ s'.core.memory.bytes = mem.bytes ∧ s'.core.xmms = exitXmms
+      s'.core.readReg .rdx = w ∧ s'.core.memory.bytes = mem.bytes ∧ s'.core.xmms = exitXmms ∧
+      s'.core.zmms = exitZmms
   | .resource f => ∃ m s', m ≤ k + 1 ∧ SafeByteRun core segs m s s' ∧
       Returned D bytes (ObjectEval.Resource.code f) s'
   | .trap => ∃ m s', m ≤ k + 1 ∧ SafeByteRun core segs m s s' ∧ Returned D bytes 4 s'
@@ -2453,45 +3306,55 @@ theorem run_window_safe {text core : ByteArray} {segs : List (Nat × Nat)} {text
     have hfr := ByteAgree.step_frame h₁
     have hstEq : st = st.withPerms R W := by
       cases st with | mk c rip fl =>
-        cases c with | mk regs mem =>
+        cases c with | mk regs mem xmms zmms =>
           cases mem with | mk b r w =>
             simp only [ByteEval.State.withPerms, Core.withPerms, Memory.withPerms]
             subst hRs; subst hWs; rfl
     have hstStep : ByteEval.step core fetchBase (st.withPerms R W) = .ok s₁ :=
       step_window hw hfit hbase (by rw [← hstEq]; exact h₁)
     have hrip64 : 64 ≤ (st.rip - fetchBase).toNat := by
-      unfold ByteEval.step at h₁
-      cases hd : Decode.decodeAt text (st.rip - base).toNat with
-      | none => rw [hd] at h₁; cases h₁
-      | some d =>
-        have hlt := decodeAt_lt hd
-        have he : st.rip - fetchBase = (st.rip - base) + UInt64.ofNat textOffset := by
-          rw [hbase, UInt64.ofNat_add]
-          show st.rip - UInt64.ofNat fileBase =
-            st.rip - (UInt64.ofNat fileBase + UInt64.ofNat textOffset) + UInt64.ofNat textOffset
-          generalize st.rip = r
-          generalize UInt64.ofNat textOffset = o
-          generalize UInt64.ofNat fileBase = b
-          have h1 : r = (r - (b + o)) + (b + o) := (UInt64.sub_add_cancel _ _).symm
-          calc r - b = ((r - (b + o)) + o) + b - b := by
-                rw [UInt64.add_assoc, UInt64.add_comm o b, ← h1]
-            _ = (r - (b + o)) + o := UInt64.add_sub_cancel _ _
-        have hoff : (UInt64.ofNat textOffset).toNat = textOffset :=
-          UInt64.toNat_ofNat_of_lt' (by show textOffset < 2 ^ 64; omega)
-        rw [he, UInt64.toNat_add, hoff, Nat.mod_eq_of_lt (by omega)]
-        omega
+      have hlt : (st.rip - base).toNat < text.size := by
+        unfold ByteEval.step at h₁; dsimp only at h₁
+        cases hd : Decode.decodeAt text (st.rip - base).toNat with
+        | some d => exact decodeAt_lt hd
+        | none =>
+            rw [hd] at h₁
+            cases h512 : ByteEval.decodeAvx512At text (st.rip - base).toNat with
+            | none => rw [h512] at h₁; cases h₁
+            | some d512 => exact ByteEval.decodeAvx512At_lt h512
+      have he : st.rip - fetchBase = (st.rip - base) + UInt64.ofNat textOffset := by
+        rw [hbase, UInt64.ofNat_add]
+        show st.rip - UInt64.ofNat fileBase =
+          st.rip - (UInt64.ofNat fileBase + UInt64.ofNat textOffset) + UInt64.ofNat textOffset
+        generalize st.rip = r
+        generalize UInt64.ofNat textOffset = o
+        generalize UInt64.ofNat fileBase = b
+        have h1 : r = (r - (b + o)) + (b + o) := (UInt64.sub_add_cancel _ _).symm
+        calc r - b = ((r - (b + o)) + o) + b - b := by
+              rw [UInt64.add_assoc, UInt64.add_comm o b, ← h1]
+          _ = (r - (b + o)) + o := UInt64.add_sub_cancel _ _
+      have hoff : (UInt64.ofNat textOffset).toNat = textOffset :=
+        UInt64.toNat_ofNat_of_lt' (by show textOffset < 2 ^ 64; omega)
+      rw [he, UInt64.toNat_add, hoff, Nat.mod_eq_of_lt (by omega)]
+      omega
     have hstepStrict : ByteEval.step core fetchBase (st.withPerms noHeaderR (inSegsW segs)) =
         .ok (s₁.withPerms noHeaderR (inSegsW segs)) := by
-      unfold ByteEval.step at hstStep ⊢
+      unfold ByteEval.step at hstStep ⊢; dsimp only at hstStep ⊢
       have hr1 : (st.withPerms R W).rip = st.rip := rfl
       have hr2 : (st.withPerms noHeaderR (inSegsW segs)).rip = st.rip := rfl
       rw [hr1] at hstStep
       rw [hr2]
       cases hd : Decode.decodeAt core (st.rip - fetchBase).toNat with
-      | none => rw [hd] at hstStep; cases hstStep
       | some d =>
         rw [hd] at hstStep
         exact execute_mono_perms hR hW hstStep
+      | none =>
+        rw [hd] at hstStep
+        cases h512 : ByteEval.decodeAvx512At core (st.rip - fetchBase).toNat with
+        | none => rw [h512] at hstStep; cases hstStep
+        | some d512 =>
+          rw [h512] at hstStep
+          exact executeAvx512_mono_perms hR hW hstStep
     have hih := run_window_safe h64 hw hfit hbase hR hW m
       (hfr.readable.trans hRs) (hfr.writable.trans hWs) hrest
     refine ⟨s₁.withPerms noHeaderR (inSegsW segs), ⟨hrip64, hstepStrict⟩, ?_⟩
@@ -2518,8 +3381,8 @@ theorem call_lifts_safe {object core text : ByteArray} {segs : List (Nat × Nat)
     (hcall : CallsTo core s (D.base + UInt64.ofNat offset)) (hret : D.ret = s.rip + 5)
     (hregs : ∀ r, r ≠ .rsp → s.core.readReg r = (D.core args bytes).readReg r)
     (hrsp : s.core.readReg .rsp = D.sp + 8) (hbytes : s.core.memory.bytes = bytes)
-    (hflags : s.flags = D.flags) (hxmms : s.core.xmms = D.otherXmm) (k : Nat) :
-    SafeLifts core segs D bytes s k (callExitXmms object name D args bytes k)
+    (hflags : s.flags = D.flags) (hxmms : s.core.xmms = D.otherXmm) (hzmms : s.core.zmms = D.otherZmm) (k : Nat) :
+    SafeLifts core segs D bytes s k (callExitXmms object name D args bytes k) (callExitZmms object name D args bytes k)
       (ObjectEval.call object name D.base (D.core args bytes) D.flags k) := by
   have hslot : (D.core args bytes).memory.read64? ((D.core args bytes).readReg .rsp) = .ok D.ret :=
     mem_slot hD bytes
@@ -2557,7 +3420,7 @@ theorem call_lifts_safe {object core text : ByteArray} {segs : List (Nat × Nat)
       .ok ((⟨D.core args bytes, D.base + UInt64.ofNat offset, D.flags⟩ : ByteEval.State).withPerms noHeaderR (inSegsW segs)) := by
     rw [hstep, hrsp8, show sStrict.rip + 5 = D.ret from hret.symm, hwr]
     dsimp only [sStrict, ByteEval.State.withPerms, Core.withPerms, Core.setReg, Driver.core]
-    rw [hregs', hflags, hxmms]
+    rw [hregs', hflags, hxmms, hzmms]
   cases hrun : ObjectEval.runTo text D.base D.ret k ⟨D.core args bytes, D.base + UInt64.ofNat offset, D.flags⟩ with
   | error _ => trivial
   | ok st =>
@@ -2598,7 +3461,11 @@ theorem call_lifts_safe {object core text : ByteArray} {segs : List (Nat × Nat)
               callExitXmms object name D args bytes k := by
             simp only [callExitXmms, htext, hsym, hslot, hrun]
             rfl
-          exact ⟨j + 1, st.withPerms noHeaderR (inSegsW segs), by omega, hsafeAll, ⟨hret', hsp, h0, hframe, hsaved⟩, rfl, rfl, hxmmsEq⟩
+          have hzmmsEq : (st.withPerms noHeaderR (inSegsW segs)).core.zmms =
+              callExitZmms object name D args bytes k := by
+            simp only [callExitZmms, htext, hsym, hslot, hrun]
+            rfl
+          exact ⟨j + 1, st.withPerms noHeaderR (inSegsW segs), by omega, hsafeAll, ⟨hret', hsp, h0, hframe, hsaved⟩, rfl, rfl, hxmmsEq, hzmmsEq⟩
         rw [ite_eq_right h0]
         by_cases h1 : st.core.readReg .rax = 1
         · rw [ite_eq_left h1]
@@ -2664,12 +3531,14 @@ theorem two_calls_safe {core text : ByteArray} {segs : List (Nat × Nat)} {textO
     (hglue : ∀ s₁, Returned L.linked.driver L.linked.driver.initBytes 0 s₁ →
       s₁.core.xmms = callExitXmms L.linked.object L.linked.init L.linked.driver
         [L.linked.driver.size, L.linked.driver.budget] L.linked.driver.initBytes k →
+      s₁.core.zmms = callExitZmms L.linked.object L.linked.init L.linked.driver
+        [L.linked.driver.size, L.linked.driver.budget] L.linked.driver.initBytes k →
       ∃ s₂, SafeByteRun core segs g s₁ s₂ ∧ 64 ≤ (s₂.rip - fetchBase).toNat ∧
         AtCall core L.linked.object r.symbol L.rootDriver (ns.map UInt64.ofNat) s₁.core.memory.bytes s₂) :
     SafeCallsLift core segs L r s₀ (k + 1 + g + (k + 1)) k (L.call r ns k) := by
   obtain ⟨off₁, hsym₁, hcall₁⟩ := hinit.lands
   have h₁ := call_lifts_safe h64Text htext hw hfit hsym₁ hD hMapR hMapW hbase h64Init
-    hcall₁ hinit.ret hinit.regs hinit.rsp hinit.bytes hinit.flags hinit.xmms k
+    hcall₁ hinit.ret hinit.regs hinit.rsp hinit.bytes hinit.flags hinit.xmms hinit.zmms k
   unfold LinkedAt.call
   rw [ite_eq_left hns]
   unfold Linked.initCall
@@ -2689,8 +3558,8 @@ theorem two_calls_safe {core text : ByteArray} {segs : List (Nat × Nat)} {textO
   | ok v =>
     obtain ⟨w₀, mem₀⟩ := v
     rw [hi] at h₁
-    obtain ⟨m₁, s₁, hm₁, hr₁, hret₁, -, hb₁, hxmms₁⟩ := h₁
-    obtain ⟨s₂, hr₂, h64Root, hat⟩ := hglue s₁ hret₁ hxmms₁
+    obtain ⟨m₁, s₁, hm₁, hr₁, hret₁, -, hb₁, hxmms₁, hzmms₁⟩ := h₁
+    obtain ⟨s₂, hr₂, h64Root, hat⟩ := hglue s₁ hret₁ hxmms₁ hzmms₁
     rw [hb₁] at hat
     obtain ⟨off₂, hsym₂, hcall₂⟩ := hat.lands
     have hMapR' : ∀ a, L.rootDriver.mapped a = true → noHeaderR a = true := fun a ha =>
@@ -2698,7 +3567,7 @@ theorem two_calls_safe {core text : ByteArray} {segs : List (Nat × Nat)} {textO
     have hMapW' : ∀ a, L.rootDriver.mapped a = true → inSegsW segs a = true := fun a ha =>
       hMapW a (by unfold LinkedAt.rootDriver at ha; simpa [Driver.withSite_mapped] using ha)
     have h₂ := call_lifts_safe h64Text htext hw hfit hsym₂ hD' hMapR' hMapW' hbase h64Root
-      hcall₂ hat.ret hat.regs hat.rsp hat.bytes hat.flags hat.xmms k
+      hcall₂ hat.ret hat.regs hat.rsp hat.bytes hat.flags hat.xmms hat.zmms k
     have hr₁₂ := hr₁.comp hr₂
     have hfr : ∀ (s' : ByteEval.State),
         (∀ a, L.rootDriver.mapped a = false → s'.core.memory.bytes a = mem₀.bytes a) →
@@ -2722,7 +3591,7 @@ theorem two_calls_safe {core text : ByteArray} {segs : List (Nat × Nat)} {textO
     | ok v' =>
       obtain ⟨w, mem⟩ := v'
       rw [hc] at h₂
-      obtain ⟨m₃, s₃, hm₃, hr₃, hret₃, hrdx, hbytes, -⟩ := h₂
+      obtain ⟨m₃, s₃, hm₃, hr₃, hret₃, hrdx, hbytes, -, -⟩ := h₂
       exact ⟨m₁ + g + m₃, s₃, w, mem, by omega, hr₁₂.comp hr₃,
         ⟨hret₃.rip, hret₃.rsp, hret₃.rax, hfr s₃ hret₃.frame, hret₃.saved⟩, hrdx, hbytes, rfl⟩
     | resource f =>
@@ -2782,15 +3651,21 @@ theorem SafeByteRun.mono_allPerms {core : ByteArray} {segs : List (Nat × Nat)} 
     have hst : ByteEval.step core fetchBase (s.withPerms (fun _ => true) (fun _ => true)) =
         .ok (s₁.withPerms (fun _ => true) (fun _ => true)) := by
       have h2 := hstep.2
-      unfold ByteEval.step at h2 ⊢
+      unfold ByteEval.step at h2 ⊢; dsimp only at h2 ⊢
       have hr1 : (s.withPerms noHeaderR (inSegsW segs)).rip = s.rip := rfl
       have hr2 : (s.withPerms (fun _ => true) (fun _ => true)).rip = s.rip := rfl
       rw [hr1] at h2; rw [hr2]
       cases hd : Decode.decodeAt core (s.rip - fetchBase).toNat with
-      | none => rw [hd] at h2; cases h2
       | some d =>
         rw [hd] at h2
         exact execute_mono_perms (fun _ _ => rfl) (fun _ _ => rfl) h2
+      | none =>
+        rw [hd] at h2
+        cases h512 : ByteEval.decodeAvx512At core (s.rip - fetchBase).toNat with
+        | none => rw [h512] at h2; cases h2
+        | some d512 =>
+          rw [h512] at h2
+          exact executeAvx512_mono_perms (fun _ _ => rfl) (fun _ _ => rfl) h2
     show (ByteEval.step core fetchBase _ >>= _) = _
     rw [except_bind_eq hst]
     exact SafeByteRun.mono_allPerms hrest
@@ -2965,7 +3840,9 @@ theorem run_unique_at_dead_rip {img : ByteArray} {s u₁ u₂ : ByteEval.State} 
     (h₁ : ByteEval.run img fetchBase m₁ s = .ok u₁)
     (h₂ : ByteEval.run img fetchBase m₂ s = .ok u₂)
     (hd₁ : Decode.decodeAt img (u₁.rip - fetchBase).toNat = none)
-    (hd₂ : Decode.decodeAt img (u₂.rip - fetchBase).toNat = none) :
+    (h512₁ : ByteEval.decodeAvx512At img (u₁.rip - fetchBase).toNat = none)
+    (hd₂ : Decode.decodeAt img (u₂.rip - fetchBase).toNat = none)
+    (h512₂ : ByteEval.decodeAvx512At img (u₂.rip - fetchBase).toNat = none) :
     m₁ = m₂ ∧ u₁ = u₂ := by
   by_cases heq : m₁ = m₂
   · subst heq; rw [h₁] at h₂; cases h₂; exact ⟨rfl, rfl⟩
@@ -2976,14 +3853,14 @@ theorem run_unique_at_dead_rip {img : ByteArray} {s u₁ u₂ : ByteEval.State} 
       obtain ⟨mid, hm, hrem⟩ := byteRun_add m₁ (k + 1) h₂
       rw [h₁] at hm; cases hm
       obtain ⟨s', hst, -⟩ := ByteAgree.bind_ok hrem
-      unfold ByteEval.step at hst; rw [hd₁] at hst; cases hst
+      unfold ByteEval.step at hst; dsimp only at hst; rw [hd₁, h512₁] at hst; cases hst
     · exfalso
       obtain ⟨k, hk⟩ : ∃ k, m₁ = m₂ + (k + 1) := ⟨m₁ - m₂ - 1, by omega⟩
       rw [hk] at h₁
       obtain ⟨mid, hm, hrem⟩ := byteRun_add m₂ (k + 1) h₁
       rw [h₂] at hm; cases hm
       obtain ⟨s', hst, -⟩ := ByteAgree.bind_ok hrem
-      unfold ByteEval.step at hst; rw [hd₂] at hst; cases hst
+      unfold ByteEval.step at hst; dsimp only at hst; rw [hd₂, h512₂] at hst; cases hst
 
 /-- For any checked executable `c : Checked f object`, all file sections (`note`,
 `text`, `data`, `shell`) begin at file offset `≥ 64`, past the 64-byte ELF header. -/
@@ -3067,6 +3944,7 @@ theorem safe_run_branch {p : Shell.Program} {image : ByteArray} {origin : Nat}
   have h1 : SafeByteStep image segs s ⟨core.withPerms noHeaderR (inSegsW segs), UInt64.ofNat (fileBase + p1), fl⟩ := by
     refine ⟨by omega, ?_⟩
     unfold ByteEval.step
+    dsimp only
     have hrS : (s.withPerms noHeaderR (inSegsW segs)).rip = s.rip := rfl
     rw [hrS, hidx0, hd]; dsimp only
     rw [hex, hrip₁]

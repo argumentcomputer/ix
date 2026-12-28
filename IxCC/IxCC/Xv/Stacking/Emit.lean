@@ -144,10 +144,17 @@ structure FnCtx where
   funcs : NatMap (Nat × Nat)
   /-- The exit group's first block (`fail₁`); `fail_k` is `exit + k − 1`. -/
   exit : Nat
+  /-- Placed leaf block index and blob for each used extern slot `id`, if any. -/
+  externBlocks : Nat → Option (Nat × X86.ExternBlob) := fun _ => none
 
 namespace FnCtx
 
 def failBlock (c : FnCtx) (k : Nat) : X86.BlockId := UInt32.ofNat (c.exit + k - 1)
+
+def externTarget (c : FnCtx) (id : Nat) : Except String (X86.BlockId × X86.ExternBlob) :=
+  match c.externBlocks id with
+  | some (b, blob) => pure (UInt32.ofNat b, blob)
+  | none => throw s!"extern blob #{id} is not placed"
 
 def label (c : FnCtx) (l : Label) : Except String X86.BlockId :=
   if l < c.labels then pure (UInt32.ofNat (c.labelBase + l)) else throw s!"label {l} is not a block"
@@ -345,6 +352,18 @@ def inst (c : FnCtx) : Inst Loc → Except String (List X86.Instr)
       let (entry, arity) ← c.callee g
       unless args.length == arity do throw s!"call to {g} with {args.length} of {arity} arguments"
       pure [.call entry]
+  | .externCall id args rets => do
+      unless Xl.conventionArgs args && Xl.conventionResults rets do
+        throw "externCall operands are off the convention"
+      let (target, blob) ← c.externTarget id
+      unless blob.wellFormed do
+        throw s!"externCall {blob.name} is not well-formed"
+      unless args.length == blob.arity && rets.length == blob.results do
+        throw s!"externCall {blob.name} arity mismatch"
+      if blob.usesParPtr then
+        pure [X86.Instr.mov .w64 .r9 (.reg .rsp), .call target]
+      else
+        pure [.call target]
 
 def edge (c : FnCtx) (e : Edge Loc) : Except String X86.BlockId := do
   unless e.args.isEmpty do throw "an edge passes arguments"
@@ -426,7 +445,7 @@ def ShrinkWrap.targetOffset (sw : ShrinkWrap) (lbl : Label) : Nat :=
 /-- Whether an instruction touches no stack cells, writes no saved callee-saved
 register, and is a single-frame scalar op (`op`, `fused`, `move`, `zero`). -/
 def instFrameFree (saved : List X86.GPR) : Inst Loc → Bool
-  | .call .. | .chain .. | .vec16 .. | .vec .. => false
+  | .call .. | .externCall .. | .chain .. | .vec16 .. | .vec .. => false
   | i =>
       (i.uses ++ i.defs).all (!·.isCell) &&
       i.defs.all fun | .reg r => !saved.contains r | _ => true
@@ -554,7 +573,8 @@ def emitSlowTrampoline (l : FrameLayout) (chk : Bool) (fail₂ : X86.BlockId)
 stack check, or the unframed multi-block early-return prefix followed by the
 fast-return blocks and deferred slow-path trampolines. -/
 def emitHeader (funcs : NatMap (Nat × Nat)) (exit : Nat) (f : Func Loc) (l : FrameLayout) (a : Facts)
-    (start : Nat) : Except String (List X86.Block) :=
+    (start : Nat) (externBlocks : Nat → Option (Nat × X86.ExternBlob) := fun _ => none) :
+    Except String (List X86.Block) :=
   let chk := FrameLayout.checked a l
   let fail₂ : X86.BlockId := UInt32.ofNat (exit + 2 - 1)
   match shrinkWrap? f l a with
@@ -562,13 +582,13 @@ def emitHeader (funcs : NatMap (Nat × Nat)) (exit : Nat) (f : Func Loc) (l : Fr
       pure (if chk then [stackCheck l fail₂ (UInt32.ofNat (start + 1))] else [])
   | some sw => do
       let shift := headerBlocks f l a
-      let c0 : FnCtx := { layout := emptyLayout, inArgs := 0, labelBase := start, labels := shift, funcs, exit }
+      let c0 : FnCtx := { layout := emptyLayout, inArgs := 0, labelBase := start, labels := shift, funcs, exit, externBlocks }
       let pfxBlks ← sw.pfx.mapM fun lbl => do
         let some b := f.blocks[lbl]? | throw "shrink-wrap: missing prefix block"
-        (c0.block [] (swEntryBlock b sw)).mapError ("shrink-wrap entry: " ++ ·)
+        (c0.block [] (swEntryBlock b sw)).mapError (fun e => "shrink-wrap entry: " ++ e)
       let fastBlks ← sw.fastRets.mapM fun lbl => do
-        let some b := f.blocks[lbl]? | throw "shrink-wrap: missing fast block"
-        (c0.block [] b).mapError ("shrink-wrap fast: " ++ ·)
+        let some b := f.blocks[lbl]? | throw "shrink-wrap fast: missing fast block"
+        (c0.block [] b).mapError (fun e => "shrink-wrap fast: " ++ e)
       let slowBase := start + sw.pfx.length + sw.fastRets.length
       let slowBlks := (sw.slows.zipIdx.map fun (lbl, k) =>
         emitSlowTrampoline l sw.checked fail₂ (slowBase + k * sw.slowStride) (start + shift + lbl)).flatten
@@ -577,13 +597,14 @@ def emitHeader (funcs : NatMap (Nat × Nat)) (exit : Nat) (f : Func Loc) (l : Fr
 /-- The blocks of one function starting at block `start`: the header blocks
 (optional early-return fast path and/or stack check), then one block per label. -/
 def emitFunc (funcs : NatMap (Nat × Nat)) (exit : Nat) (f : Func Loc) (l : FrameLayout) (a : Facts)
-    (start : Nat) : Except String (List X86.Block) := do
+    (start : Nat) (externBlocks : Nat → Option (Nat × X86.ExternBlob) := fun _ => none) :
+    Except String (List X86.Block) := do
   unless f.blocks.size != 0 do throw "no blocks"
   unless a.inArgsUsed ≤ a.inArgs do throw "reads an incoming cell past its parameters"
   unless f.blocks.toList.all (fun b => !b.term.succs.contains 0) do throw "the entry block has a predecessor"
   let shift := headerBlocks f l a
-  let c : FnCtx := { layout := l, inArgs := a.inArgs, labelBase := start + shift, labels := f.blocks.size, funcs, exit }
-  let header ← emitHeader funcs exit f l a start
+  let c : FnCtx := { layout := l, inArgs := a.inArgs, labelBase := start + shift, labels := f.blocks.size, funcs, exit, externBlocks }
+  let header ← emitHeader funcs exit f l a start externBlocks
   let body ← f.blocks.toList.zipIdx.mapM fun (b, lbl) =>
     (c.block (if lbl == 0 then prologue l else []) b).mapError (s!"block {lbl}: " ++ ·)
   pure (header ++ body)

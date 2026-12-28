@@ -58,6 +58,7 @@ def terminatorSize : Terminator → Nat
   | .branch producer args _ _ _ .rel32 => (Encode.encodeOp producer args).size + 11
   | .branch producer args _ _ _ .fall => (Encode.encodeOp producer args).size + 6
   | .ret => 1
+  | .externBlob k => k.size
 
 def instructionSizes (block : Block) : List Nat := block.instructions.toList.map instructionSize
 def blockSize (block : Block) : Nat := (instructionSizes block).sum + terminatorSize block.terminator
@@ -81,6 +82,7 @@ theorem instructionSize_pos (instruction : Instr) : 0 < instructionSize instruct
 theorem terminatorSize_pos (terminator : Terminator) : 0 < terminatorSize terminator := by
   cases terminator with
   | branch _ _ _ _ _ reach => cases reach <;> simp [terminatorSize]
+  | externBlob k => exact k.size_pos
   | _ => simp [terminatorSize]
 
 theorem blockSize_pos (block : Block) : 0 < blockSize block := by

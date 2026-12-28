@@ -1,4 +1,5 @@
 import IxMP.Word
+import IxCC.ExternCertified
 
 /-!
 # Addition kernels (`IxMP.Mpn.Add`)
@@ -35,6 +36,7 @@ call of this helper, the backend materialized one compare as a `Bool` and branch
   (if x + y < x then 1 else 0) + (if x + y + c < x + y then 1 else 0)
 
 /-- The loop of `addN` from limb `i`, with carry `c` (0 or 1). -/
+@[extern_certified "ixmp_add_n" modern 4 0 1 0]
 def addNLoop (dst : Array UInt64) (dOff : Nat) (a : Array UInt64) (aOff : Nat) (b : Array UInt64)
     (bOff n : Nat) (hd : dOff + n < dst.size) (ha : aOff + n ≤ a.size) (hb : bOff + n ≤ b.size)
     (i : Nat) (c : UInt64) : Array UInt64 :=
@@ -50,6 +52,7 @@ termination_by n - i
 
 /-- **`addN`**: `dst[dOff, n) := a[aOff, n) + b[bOff, n) + cin` (low `n` limbs), and the carry out
 (0 or 1) into `dst[dOff + n]`. Every other limb of `dst` is unchanged. -/
+@[extern_certified "ixmp_add_n" modern 4 0 1 0]
 def addN (dst : Array UInt64) (dOff : Nat) (a : Array UInt64) (aOff : Nat) (b : Array UInt64)
     (bOff n : Nat) (cin : Bool) (hd : dOff + n < dst.size) (ha : aOff + n ≤ a.size)
     (hb : bOff + n ≤ b.size) : Array UInt64 :=

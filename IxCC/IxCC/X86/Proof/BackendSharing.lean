@@ -128,6 +128,8 @@ theorem SharingSetup.target (setup : SharingSetup p q map) {b : BlockId} {blk : 
         exact hasBlock_iff.1 this
     | ret =>
         simp only [hbt, List.not_mem_nil] at hterm
+    | externBlob _ =>
+        simp only [hbt, List.not_mem_nil] at hterm
     | branch _ _ _ yes no _ =>
         simp only [hbt, List.mem_cons, List.not_mem_nil, or_false] at hterm
         have := htv.2
@@ -147,6 +149,10 @@ theorem clearReachTerm_eq_tailCall {t₁ t₂ : Terminator} {u : BlockId}
 theorem clearReachTerm_eq_ret {t₁ t₂ : Terminator}
     (h : clearReachTerm t₁ = t₂) (ht : t₂ = .ret) : t₁ = .ret := by
   cases t₁ <;> simp [clearReachTerm, ht] at h <;> rfl
+
+theorem clearReachTerm_eq_externBlob {t₁ t₂ : Terminator} {k : ExternBlob}
+    (h : clearReachTerm t₁ = t₂) (ht : t₂ = .externBlob k) : t₁ = .externBlob k := by
+  cases t₁ <;> simp [clearReachTerm, ht] at h <;> exact h ▸ rfl
 
 theorem clearReachTerm_eq_branch {t₁ : Terminator} {prod : Op} {args : List Arg}
     {cond : Condition} {yes no : BlockId}
@@ -231,6 +237,7 @@ and the block-shared machine `m'` (running `q`) under return-slot mask `holes`. 
 structure SRel (p : Program) (map : Array Nat) (holes : Holes) (m m' : Machine) : Prop where
   registers : m'.core.registers = m.core.registers
   xmms : m'.core.xmms = m.core.xmms
+  zmms : m'.core.zmms = m.core.zmms
   readable : m'.core.memory.readable = m.core.memory.readable
   writable : m'.core.memory.writable = m.core.memory.writable
   bytes : (∀ f, m.status ≠ .trapped f) → ∀ a, ¬holes a → m'.core.memory.bytes a = m.core.memory.bytes a
@@ -238,9 +245,13 @@ structure SRel (p : Program) (map : Array Nat) (holes : Holes) (m m' : Machine) 
   inBounds : m.pc.block.toNat < p.blocks.size
   returns : SFramesRel p map m.returns m'.returns
   status : StatusRel m.status m'.status
+  kernel : m'.kernel = m.kernel
   tokens : TokensAt m'.core.memory m'.returns
   atRet : ∀ v, m.status = .halted v → ∃ blk, p.blocks[m.pc.block.toNat]? = some blk ∧
-    m.pc.offset.toNat = blk.instructions.size ∧ blk.terminator = .ret
+    m.pc.offset.toNat = blk.instructions.size ∧
+    (blk.terminator = .ret ∨
+      ∃ k, blk.terminator = .externBlob k ∧
+        (m.kernel.getD { relRip := 0, flags := {} }).relRip.toNat = k.retOffset)
 
 theorem SRel.memory {holes : Holes} {m m' : Machine} (rel : SRel p map holes m m')
     (notTrapped : ∀ f, m.status ≠ .trapped f) : MemoryRelated holes m.core.memory m'.core.memory :=
@@ -271,14 +282,17 @@ theorem SRel.halted {holes : Holes} {m m' : Machine} (rel : SRel p map holes m m
 theorem SRel.ofTrapped {holes : Holes} {m m' : Machine} {f f' : Trap}
     (hs : m.status = .trapped f) (hs' : m'.status = .trapped f')
     (regs : m'.core.registers = m.core.registers) (xmms : m'.core.xmms = m.core.xmms)
+    (zmms : m'.core.zmms = m.core.zmms)
     (readable : m'.core.memory.readable = m.core.memory.readable)
     (writable : m'.core.memory.writable = m.core.memory.writable)
     (pc : m'.pc = ⟨remapBlockId map m.pc.block, m.pc.offset⟩)
     (inBounds : m.pc.block.toNat < p.blocks.size)
     (returns : SFramesRel p map m.returns m'.returns)
+    (kernel : m'.kernel = m.kernel)
     (tokens : TokensAt m'.core.memory m'.returns) : SRel p map holes m m' where
   registers := regs
   xmms := xmms
+  zmms := zmms
   readable := readable
   writable := writable
   bytes h := absurd hs (h f)
@@ -286,13 +300,14 @@ theorem SRel.ofTrapped {holes : Holes} {m m' : Machine} {f f' : Trap}
   inBounds := inBounds
   returns := returns
   status := by rw [hs, hs']; trivial
+  kernel := kernel
   tokens := tokens
   atRet _ h := by rw [hs] at h; cases h
 
 theorem SRel.trap {holes holes' : Holes} {m m' : Machine} (rel : SRel p map holes m m')
     (f f' : Trap) : SRel p map holes' (m.trap f) (m'.trap f') :=
-  SRel.ofTrapped rfl rfl rel.registers rel.xmms rel.readable rel.writable rel.pc rel.inBounds
-    rel.returns rel.tokens
+  SRel.ofTrapped rfl rfl rel.registers rel.xmms rel.zmms rel.readable rel.writable rel.pc rel.inBounds
+    rel.returns rel.kernel rel.tokens
 
 private theorem opSafe_transfer {holes : Holes} {frames frames' : List ReturnFrame} {op : Decode.Operation}
     {core core' : Core} (safe : OperationSafe holes frames op core) (registers : core'.registers = core.registers)
@@ -323,7 +338,7 @@ private theorem afterRow_srel {holes holes' : Holes} {m m' : Machine} (rel : SRe
       | ok res' =>
           obtain ⟨c, f⟩ := res
           obtain ⟨c', f'⟩ := res'
-          obtain ⟨-, regs, xmms, mem⟩ := pair
+          obtain ⟨-, regs, xmms, zmms, mem⟩ := pair
           simp only [Machine.afterRow, Machine.advanceWith]
           rw [rel.pc, PC.next?_rename]
           cases hn : m.pc.next? with
@@ -333,6 +348,7 @@ private theorem afterRow_srel {holes holes' : Holes} {m m' : Machine} (rel : SRe
               exact {
                 registers := regs
                 xmms := xmms
+                zmms := zmms
                 readable := mem.readable.symm
                 writable := mem.writable.symm
                 bytes := fun _ a ha => (mem.bytes a ha).symm
@@ -340,6 +356,7 @@ private theorem afterRow_srel {holes holes' : Holes} {m m' : Machine} (rel : SRe
                 inBounds := by rw [hb]; exact rel.inBounds
                 returns := rel.returns
                 status := by simp only [running, rel.running running]; trivial
+                kernel := rel.kernel
                 tokens := tokens c' f' rfl
                 atRet := fun v h => by simp only [running] at h; cases h }
 
@@ -434,6 +451,38 @@ theorem sharing_safe (setup : SharingSetup p q map) {holes : Holes} {m m' : Mach
               refine ⟨by simp [rel.readReg, hsp, head.slot], ?_, ?_⟩
               · rw [head.slot]; exact read64?_tokens rel.readable hread tok
               · rw [calleeSavedMatch_registers regs, head.saved]; exact hmatch
+      | externBlob k =>
+          have hdt := clearReachTerm_eq_externBlob (k := k) hterm (by rw [ht]; rfl)
+          simp only [ht] at tsafe
+          simp only [hdt, hdst_sz, position, terminatorHoles, rel.kernel]
+          refine ⟨⟨trivial, ?_⟩, ?_⟩
+          · by_cases hret : ((m.kernel.getD { relRip := 0 }).relRip.toNat == k.retOffset) = true
+            · simp only [hret, ↓reduceIte] at tsafe ⊢
+              cases hr : m.returns with
+              | nil =>
+                  have hrel := rel.returns; rw [hr] at hrel
+                  simp only [hr] at tsafe
+                  rw [hrel.nil_inv, rel.readReg]
+                  exact tsafe
+              | cons f fs =>
+                  have hrel := rel.returns; rw [hr] at hrel
+                  obtain ⟨f', fs', hr', head, _⟩ := hrel.cons_inv
+                  simp only [hr] at tsafe
+                  obtain ⟨hsp, hread, hmatch⟩ := tsafe
+                  have tok := rel.tokens f' (by simp [hr'])
+                  rw [head.slot] at tok
+                  rw [hr']
+                  refine ⟨by simp [rel.readReg, hsp, head.slot], ?_, ?_⟩
+                  · rw [head.slot]; exact read64?_tokens rel.readable hread tok
+                  · rw [calleeSavedMatch_registers regs, head.saved]; exact hmatch
+            · simp only [hret] at tsafe ⊢
+              refine ⟨tsafe.1, tsafe.2.1, ?_, ?_⟩
+              · rw [byteStepReads_registers regs]; exact tsafe.2.2.1
+              · rw [byteStepWrites_registers regs]
+                exact fun acc hacc => rel.returns.disjoint (tsafe.2.2.2 acc hacc)
+          · split
+            · rfl
+            · exact byteStepHoles_registers regs _ _ _
       | branch producer args c yes no reach =>
           obtain ⟨r', hdt⟩ := clearReachTerm_eq_branch (by simpa [ht, remapTerm] using hterm)
           simp only [ht] at tsafe
@@ -458,14 +507,18 @@ theorem sharing_step {runtime : Runtime} {cp cq : Checked} (hp : cp.program = p)
       rw [step_of_not_running _ _ _ (by simp [hs]), step_of_not_running _ _ _ (by simp [hs'])]
       obtain ⟨blk₀, found₀, pos, term⟩ := rel.atRet v hs
       have : holeStep p m holes = holes := by
-        simp [holeStep, found₀, pos, term, terminatorHoles]
+        rcases term with hret | ⟨k, hk, hatRet⟩
+        · simp [holeStep, found₀, pos, hret, terminatorHoles]
+        · have hbeq : ((m.kernel.getD { relRip := 0, flags := {} }).relRip.toNat == k.retOffset) = true :=
+            beq_iff_eq.mpr hatRet
+          simp [holeStep, found₀, pos, hk, terminatorHoles, hbeq]
       rw [this]
       exact rel
   | trapped f =>
       obtain ⟨f', hs'⟩ := rel.trapped hs
       rw [step_of_not_running _ _ _ (by simp [hs]), step_of_not_running _ _ _ (by simp [hs'])]
-      exact SRel.ofTrapped hs hs' rel.registers rel.xmms rel.readable rel.writable rel.pc rel.inBounds
-        rel.returns rel.tokens
+      exact SRel.ofTrapped hs hs' rel.registers rel.xmms rel.zmms rel.readable rel.writable rel.pc rel.inBounds
+        rel.returns rel.kernel rel.tokens
   | running =>
   have hs' := rel.running hs
   have notTrapped : ∀ f, m.status ≠ .trapped f := by simp [hs]
@@ -486,7 +539,7 @@ theorem sharing_step {runtime : Runtime} {cp cq : Checked} (hp : cp.program = p)
             simp [holeStep, hsrc, hi, Encode.instructionOperation]
           rw [hh]
           simp only [remapInstr, executeInstr]
-          refine afterRow_srel rel hs (exec_pair regs rel.xmms mem o args {} safe) ?_
+          refine afterRow_srel rel hs (exec_pair regs rel.xmms rel.zmms mem o args {} safe) ?_
           intro c f h
           exact TokensAt.exec rel.tokens h (opSafe_transfer safe regs rel.returns).2
       | fused producer pargs consumer cargs =>
@@ -495,7 +548,7 @@ theorem sharing_step {runtime : Runtime} {cp cq : Checked} (hp : cp.program = p)
             simp [holeStep, hsrc, hi]
           rw [hh]
           simp only [remapInstr, executeInstr]
-          have pair := exec_pair regs rel.xmms mem producer pargs {} safe.1
+          have pair := exec_pair regs rel.xmms rel.zmms mem producer pargs {} safe.1
           rw [nextHoles_flagsOnly only] at pair
           cases hx : producer.exec pargs m.core {} with
           | error e =>
@@ -511,12 +564,12 @@ theorem sharing_step {runtime : Runtime} {cp cq : Checked} (hp : cp.program = p)
                   obtain ⟨c, fl⟩ := res
                   obtain ⟨c', fl'⟩ := res'
                   simp only [hx, hx', ExecPair] at pair
-                  obtain ⟨hfl, -, -, -⟩ := pair
+                  obtain ⟨hfl, -, -, -, -⟩ := pair
                   subst fl'
                   have hc := exec_flagsOnly only hx
                   have hc' := exec_flagsOnly only hx'
                   subst hc hc'
-                  refine afterRow_srel rel hs (exec_pair regs rel.xmms mem consumer cargs fl safe.2) ?_
+                  refine afterRow_srel rel hs (exec_pair regs rel.xmms rel.zmms mem consumer cargs fl safe.2) ?_
                   intro c₁ f₁ h
                   exact TokensAt.exec rel.tokens h (opSafe_transfer safe.2 regs rel.returns).2
       | chain first rest =>
@@ -524,7 +577,7 @@ theorem sharing_step {runtime : Runtime} {cp cq : Checked} (hp : cp.program = p)
           have hh : holeStep p m holes = holes := by simp [holeStep, hsrc, hi]
           rw [hh]
           simp only [remapInstr, executeInstr]
-          refine afterRow_srel rel hs (execChain_pair (first :: rest) {} regs rel.xmms mem rows) ?_
+          refine afterRow_srel rel hs (execChain_pair (first :: rest) {} regs rel.xmms rel.zmms mem rows) ?_
           intro c f h
           exact TokensAt.execChain (first :: rest) rel.tokens h rows
       | unwind source =>
@@ -532,7 +585,7 @@ theorem sharing_step {runtime : Runtime} {cp cq : Checked} (hp : cp.program = p)
             simp [holeStep, hsrc, hi, Encode.instructionOperation]
           rw [hh]
           simp only [remapInstr, executeInstr]
-          have pair := exec_pair regs rel.xmms mem unwindRow [.reg .rsp, .mem source] {} safe
+          have pair := exec_pair regs rel.xmms rel.zmms mem unwindRow [.reg .rsp, .mem source] {} safe
           have safe' := opSafe_transfer safe regs rel.returns
           cases hx : unwindRow.exec [.reg .rsp, .mem source] m.core {} with
           | error e =>
@@ -548,7 +601,7 @@ theorem sharing_step {runtime : Runtime} {cp cq : Checked} (hp : cp.program = p)
                   obtain ⟨c, fl⟩ := res
                   obtain ⟨c', fl'⟩ := res'
                   simp only [hx, hx', ExecPair] at pair
-                  obtain ⟨-, regs₁, xmms₁, mem₁⟩ := pair
+                  obtain ⟨-, regs₁, xmms₁, zmms₁, mem₁⟩ := pair
                   have tokens₁ := TokensAt.exec rel.tokens hx' safe'.2
                   have sp : c'.readReg .rsp = c.readReg .rsp := by simp [Core.readReg, regs₁]
                   simp only
@@ -562,13 +615,14 @@ theorem sharing_step {runtime : Runtime} {cp cq : Checked} (hp : cp.program = p)
                     rw [rel.pc, PC.next?_rename]
                     cases hn : m.pc.next? with
                     | none =>
-                        exact SRel.ofTrapped rfl rfl rel.registers rel.xmms rel.readable rel.writable
-                          rel.pc rel.inBounds hrest (rel.tokens.suffix suffix')
+                        exact SRel.ofTrapped rfl rfl rel.registers rel.xmms rel.zmms rel.readable rel.writable
+                          rel.pc rel.inBounds hrest rel.kernel (rel.tokens.suffix suffix')
                     | some n =>
                         have hb := PC.next?_block hn
                         exact {
                           registers := regs₁
                           xmms := xmms₁
+                          zmms := zmms₁
                           readable := mem₁.readable.symm
                           writable := mem₁.writable.symm
                           bytes := fun _ a ha => (mem₁.bytes a ha).symm
@@ -576,6 +630,7 @@ theorem sharing_step {runtime : Runtime} {cp cq : Checked} (hp : cp.program = p)
                           inBounds := by rw [hb]; exact rel.inBounds
                           returns := hrest
                           status := by simp only [hs, hs']; trivial
+                          kernel := rel.kernel
                           tokens := tokens₁.suffix suffix'
                           atRet := fun v h => by simp only [hs] at h; cases h }
       | callRuntime r => exact absurd safe id
@@ -606,6 +661,7 @@ theorem sharing_step {runtime : Runtime} {cp cq : Checked} (hp : cp.program = p)
               exact {
                 registers := by simp [Core.setReg, regs]
                 xmms := rel.xmms
+                zmms := rel.zmms
                 readable := by simp [rel.readable]
                 writable := by simp [rel.writable]
                 bytes := fun _ a ha => by
@@ -617,6 +673,7 @@ theorem sharing_step {runtime : Runtime} {cp cq : Checked} (hp : cp.program = p)
                 returns := .cons ⟨rfl, by rw [hb]; exact rel.inBounds, rfl,
                   calleeSavedSnapshot_registers regs⟩ rel.returns
                 status := by rw [hs, hs']; trivial
+                kernel := rel.kernel
                 tokens := by
                   intro frame member
                   simp only [List.mem_cons] at member
@@ -637,7 +694,7 @@ theorem sharing_step {runtime : Runtime} {cp cq : Checked} (hp : cp.program = p)
         simp [step, hs, hp, hsrc, position]
       have s₂ : step runtime cq m' = executeTerminator cq dst.terminator m' := by
         simp [step, hs', hq, hpc, hdst, hdst_sz, position]
-      have hh : holeStep p m holes = terminatorHoles holes src.terminator m.core := by
+      have hh : holeStep p m holes = terminatorHoles holes src.terminator m.core m.kernel := by
         simp [holeStep, hsrc, hi]
       rw [s₁, s₂, hh]
       have targets : ∀ t ∈ src.targets, t.toNat < p.blocks.size := fun t ht => setup.target hsrc ht
@@ -670,6 +727,7 @@ theorem sharing_step {runtime : Runtime} {cp cq : Checked} (hp : cp.program = p)
               exact {
                 registers := regs
                 xmms := rel.xmms
+                zmms := rel.zmms
                 readable := rel.readable
                 writable := rel.writable
                 bytes := fun _ => rel.bytes notTrapped
@@ -677,8 +735,9 @@ theorem sharing_step {runtime : Runtime} {cp cq : Checked} (hp : cp.program = p)
                 inBounds := rel.inBounds
                 returns := .nil
                 status := by simp only [StatusRel, rel.readReg]
+                kernel := rel.kernel
                 tokens := fun _ h => by cases h
-                atRet := fun v h => ⟨src, hsrc, position, ht⟩ }
+                atRet := fun v h => ⟨src, hsrc, position, .inl ht⟩ }
           | cons f fs =>
               have hrel := rel.returns
               rw [hr] at hrel
@@ -696,6 +755,7 @@ theorem sharing_step {runtime : Runtime} {cp cq : Checked} (hp : cp.program = p)
               exact {
                 registers := by simp [Core.setReg, regs]
                 xmms := rel.xmms
+                zmms := rel.zmms
                 readable := rel.readable
                 writable := rel.writable
                 bytes := fun _ => rel.bytes notTrapped
@@ -703,15 +763,114 @@ theorem sharing_step {runtime : Runtime} {cp cq : Checked} (hp : cp.program = p)
                 inBounds := head.inBounds
                 returns := tail
                 status := by simp only [hs, hs']; trivial
+                kernel := rel.kernel
                 tokens := rel.tokens.suffix (by rw [hr']; exact List.suffix_cons _ _)
                 atRet := fun v h => by simp [hs] at h }
+      | externBlob k =>
+          have hdt := clearReachTerm_eq_externBlob (k := k) hterm (by rw [ht]; rfl)
+          simp only [ht] at tsafe
+          simp only [hdt, executeTerminator, terminatorHoles, rel.kernel]
+          by_cases hatRet : (m.kernel.getD { relRip := 0, flags := {} }).relRip.toNat = k.retOffset
+          · have hbeq : ((m.kernel.getD { relRip := 0, flags := {} }).relRip.toNat == k.retOffset) = true :=
+              beq_iff_eq.mpr hatRet
+            simp only [hbeq, ↓reduceIte] at tsafe ⊢
+            cases hr : m.returns with
+            | nil =>
+                have hr' : m'.returns = [] := by
+                  have hrel := rel.returns
+                  rw [hr] at hrel
+                  exact hrel.nil_inv
+                simp only [hr']
+                exact {
+                  registers := regs
+                  xmms := rel.xmms
+                  zmms := rel.zmms
+                  readable := rel.readable
+                  writable := rel.writable
+                  bytes := fun _ => rel.bytes notTrapped
+                  pc := rel.pc
+                  inBounds := rel.inBounds
+                  returns := .nil
+                  status := by simp only [StatusRel, rel.readReg]
+                  kernel := rfl
+                  tokens := fun _ h => by cases h
+                  atRet := fun v h => ⟨src, hsrc, position, .inr ⟨k, ht, hatRet⟩⟩ }
+            | cons f fs =>
+                have hrel := rel.returns
+                rw [hr] at hrel
+                obtain ⟨f', fs', hr', head, tail⟩ := hrel.cons_inv
+                simp only [hr] at tsafe
+                obtain ⟨hsp, hread, hmatch⟩ := tsafe
+                have tok := rel.tokens f' (by simp [hr'])
+                rw [head.slot] at tok
+                have hread' := read64?_tokens rel.readable hread tok
+                have hmatch' : m'.core.calleeSavedMatch f'.calleeSaved = true := by
+                  rw [calleeSavedMatch_registers regs, head.saved]
+                  exact hmatch
+                simp only [hr', rel.readReg, hsp, head.slot, bne_self_eq_false, Bool.false_eq_true, ite_false,
+                  hread, hread', hmatch, hmatch', Bool.not_true]
+                exact {
+                  registers := by simp [Core.setReg, regs]
+                  xmms := rel.xmms
+                  zmms := rel.zmms
+                  readable := rel.readable
+                  writable := rel.writable
+                  bytes := fun _ => rel.bytes notTrapped
+                  pc := by rw [head.continuation]
+                  inBounds := head.inBounds
+                  returns := tail
+                  status := by simp only [hs, hs']; trivial
+                  kernel := rfl
+                  tokens := rel.tokens.suffix (by rw [hr']; exact List.suffix_cons _ _)
+                  atRet := fun v h => by simp [hs] at h }
+          · have hbeq : ((m.kernel.getD { relRip := 0, flags := {} }).relRip.toNat == k.retOffset) = false :=
+              beq_false_of_ne hatRet
+            simp only [hbeq, Bool.false_eq_true, ↓reduceIte] at tsafe ⊢
+            have hrelCore : ByteCoreRel holes m.core m'.core :=
+              ⟨regs.symm, rel.xmms.symm, rel.zmms.symm, mem⟩
+            have hwf : k.wellFormed = true := cp.externBlob_wf (by rw [hp]; exact hsrc) ht
+            have hpair := byteStep_pair hwf hrelCore tsafe (fl := (m.kernel.getD { relRip := 0, flags := {} }).flags)
+            cases hx : ByteEval.step k.bytes 0
+                ⟨m.core, (m.kernel.getD { relRip := 0, flags := {} }).relRip,
+                  (m.kernel.getD { relRip := 0, flags := {} }).flags⟩ with
+            | error e =>
+                cases hx' : ByteEval.step k.bytes 0
+                    ⟨m'.core, (m.kernel.getD { relRip := 0, flags := {} }).relRip,
+                      (m.kernel.getD { relRip := 0, flags := {} }).flags⟩ with
+                | ok _ => simp [hx, hx'] at hpair
+                | error e' =>
+                    cases e <;> cases e' <;> exact rel.trap _ _
+            | ok lNext =>
+                cases hx' : ByteEval.step k.bytes 0
+                    ⟨m'.core, (m.kernel.getD { relRip := 0, flags := {} }).relRip,
+                      (m.kernel.getD { relRip := 0, flags := {} }).flags⟩ with
+                | error _ => simp [hx, hx'] at hpair
+                | ok pNext =>
+                    simp only [hx, hx'] at hpair
+                    obtain ⟨hripEq, hflEq, hcoreRel, hout⟩ := hpair
+                    exact {
+                      registers := hcoreRel.registers.symm
+                      xmms := hcoreRel.xmms.symm
+                      zmms := hcoreRel.zmms.symm
+                      readable := hcoreRel.memory.readable.symm
+                      writable := hcoreRel.memory.writable.symm
+                      bytes := fun _ a ha => (hcoreRel.memory.bytes a ha).symm
+                      pc := rel.pc
+                      inBounds := rel.inBounds
+                      returns := rel.returns
+                      status := by simp only [hs, hs']; trivial
+                      kernel := by simp [hripEq, hflEq]
+                      tokens := rel.tokens.bytes fun frame member i hi =>
+                        hout (frame.returnSlot + UInt64.ofNat i) fun acc hacc j hj =>
+                          rel.returns.disjoint (tsafe.2.2.2 acc hacc) frame member i hi j hj
+                      atRet := fun v h => by simp [hs] at h }
       | branch producer args c yes no reach =>
           have inBoundsY : yes.toNat < p.blocks.size := targets yes (by simp [Block.targets, ht])
           have inBoundsN : no.toNat < p.blocks.size := targets no (by simp [Block.targets, ht])
           obtain ⟨r', hdt⟩ := clearReachTerm_eq_branch (by simpa [ht, remapTerm] using hterm)
           simp only [ht] at tsafe
           simp only [hdt, terminatorHoles, executeTerminator]
-          have pair := exec_pair regs rel.xmms mem producer args {} tsafe
+          have pair := exec_pair regs rel.xmms rel.zmms mem producer args {} tsafe
           have safe' := opSafe_transfer tsafe regs rel.returns
           cases hx : producer.exec args m.core {} with
           | error e =>
@@ -727,7 +886,7 @@ theorem sharing_step {runtime : Runtime} {cp cq : Checked} (hp : cp.program = p)
                   obtain ⟨c₁, fl⟩ := res
                   obtain ⟨c₁', fl'⟩ := res'
                   simp only [hx, hx', ExecPair] at pair
-                  obtain ⟨hfl, regs₁, xmms₁, mem₁⟩ := pair
+                  obtain ⟨hfl, regs₁, xmms₁, zmms₁, mem₁⟩ := pair
                   subst fl'
                   have tokens₁ := TokensAt.exec rel.tokens hx' safe'.2
                   simp only
@@ -741,6 +900,7 @@ theorem sharing_step {runtime : Runtime} {cp cq : Checked} (hp : cp.program = p)
                     exact {
                       registers := regs₁
                       xmms := xmms₁
+                      zmms := zmms₁
                       readable := mem₁.readable.symm
                       writable := mem₁.writable.symm
                       bytes := fun _ a ha => (mem₁.bytes a ha).symm
@@ -748,6 +908,7 @@ theorem sharing_step {runtime : Runtime} {cp cq : Checked} (hp : cp.program = p)
                       inBounds := inBoundsT
                       returns := rel.returns
                       status := by simp only [hs, hs']; trivial
+                      kernel := rel.kernel
                       tokens := tokens₁
                       atRet := fun v h => by simp [hs] at h }
                   cases htest : fl.test c with
@@ -786,6 +947,7 @@ theorem sharing_initial {cp cq : Checked} (hp : cp.program = p) (hq : cq.program
     SRel p map holes (Machine.initial cp core) (Machine.initial cq core) where
   registers := rfl
   xmms := rfl
+  zmms := rfl
   readable := rfl
   writable := rfl
   bytes _ _ _ := rfl
@@ -793,6 +955,7 @@ theorem sharing_initial {cp cq : Checked} (hp : cp.program = p) (hq : cq.program
   inBounds := by simpa [Machine.initial, hp] using setup.entryBound
   returns := .nil
   status := trivial
+  kernel := rfl
   tokens _ h := by cases h
   atRet _ h := by cases h
 

@@ -27,21 +27,33 @@ theorem xv_step_inst {i : Inst VReg} {xmms : X86.Xmms} {σ' : Env} {mem' : X86.M
     have := (List.getElem?_eq_some_iff.1 hi).1; simpa using this
   have hi' : xb.body[fr.pos] = i := by
     have := (List.getElem?_eq_some_iff.1 hi).2; simpa using this
-  have hxm := Inst.execXmm_of_exec (xmms := xmms) hx
   cases i with
   | call => simp [Inst.exec] at hx
   | vec => simp [Inst.exec] at hx
+  | externCall k args rets => simp [Inst.exec, ExternSpec.ExternEnv.empty] at hx
   | op o defs args =>
+    have hxm : Inst.execXmm fr.env xmms mem ctx (.op o defs args) (ExternSpec.defaultEnv q.externs) =
+        some (σ', xmms, mem') := Inst.execXmm_of_exec (xmms := xmms) hx
     exact ⟨xmms, by unfold Xv.step; simp only [hf, hb, hlt, ↓reduceDIte, hi', hxm]⟩
   | fused p pargs c defs cargs =>
+    have hxm : Inst.execXmm fr.env xmms mem ctx (.fused p pargs c defs cargs) (ExternSpec.defaultEnv q.externs) =
+        some (σ', xmms, mem') := Inst.execXmm_of_exec (xmms := xmms) hx
     exact ⟨xmms, by unfold Xv.step; simp only [hf, hb, hlt, ↓reduceDIte, hi', hxm]⟩
   | chain parts =>
+    have hxm : Inst.execXmm fr.env xmms mem ctx (.chain parts) (ExternSpec.defaultEnv q.externs) =
+        some (σ', xmms, mem') := Inst.execXmm_of_exec (xmms := xmms) hx
     exact ⟨xmms, by unfold Xv.step; simp only [hf, hb, hlt, ↓reduceDIte, hi', hxm]⟩
   | move dst src =>
+    have hxm : Inst.execXmm fr.env xmms mem ctx (.move dst src) (ExternSpec.defaultEnv q.externs) =
+        some (σ', xmms, mem') := Inst.execXmm_of_exec (xmms := xmms) hx
     exact ⟨xmms, by unfold Xv.step; simp only [hf, hb, hlt, ↓reduceDIte, hi', hxm]⟩
   | zero x =>
+    have hxm : Inst.execXmm fr.env xmms mem ctx (.zero x) (ExternSpec.defaultEnv q.externs) =
+        some (σ', xmms, mem') := Inst.execXmm_of_exec (xmms := xmms) hx
     exact ⟨xmms, by unfold Xv.step; simp only [hf, hb, hlt, ↓reduceDIte, hi', hxm]⟩
   | vec16 op dst s1 s2 =>
+    have hxm : Inst.execXmm fr.env xmms mem ctx (.vec16 op dst s1 s2) (ExternSpec.defaultEnv q.externs) =
+        some (σ', (xmms.clear .xmm0).clear .xmm1, mem') := Inst.execXmm_of_exec (xmms := xmms) hx
     exact ⟨(xmms.clear .xmm0).clear .xmm1, by unfold Xv.step; simp only [hf, hb, hlt, ↓reduceDIte, hi', hxm]⟩
 
 /-- Instructions other than calls, laid out from the frame's position, run

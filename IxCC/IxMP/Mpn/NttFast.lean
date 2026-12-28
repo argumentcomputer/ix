@@ -1,5 +1,6 @@
 import IxMP.Word
 import IxMP.Mpn.Div
+import IxCC.ExternCertified
 
 /-!
 # High-Speed 3-Prime 62-Bit Proth Harvey/Shoup Radix-4 NTT (`IxMP.Mpn.NttFast`)
@@ -1334,6 +1335,8 @@ theorem buildPowsU32_size (q qNorm qRecip root : UInt64) (half : Nat) (h32 : 4 *
   rw [fillPowsHiPushU32_size, fillPowsLoPush_size, he]; omega
 
 /-- Raw `UInt32`-indexed in-place `pointwiseMulQLoop`. -/
+@[extern_certified "ixmp_ntt_pointwise_mul_scalar" modern 5 0 0 0,
+  extern_certified "ixmp_ntt_pointwise_mul_avx512" avx512 5 0 0 0]
 def pointwiseMulQLoopU32 (q qInv : UInt64) (buf1 buf2 : Array UInt64) (i : UInt32) (rem : Nat)
     (h1 : i.toNat + rem ≤ buf1.size) (h2 : i.toNat + rem ≤ buf2.size)
     (h32 : i.toNat + rem < 2 ^ 32) : Array UInt64 :=
@@ -1354,6 +1357,8 @@ theorem pointwiseMulQLoopU32_size (q qInv : UInt64) (buf1 buf2 : Array UInt64) (
   | succ rem' ih => unfold pointwiseMulQLoopU32; rw [ih, Array.size_set]
 
 /-- Raw `UInt32`-indexed in-place `pointwiseSqrQLoop`. -/
+@[extern_certified "ixmp_ntt_pointwise_sqr_scalar" modern 4 0 0 0,
+  extern_certified "ixmp_ntt_pointwise_sqr_avx512" avx512 4 0 0 0]
 def pointwiseSqrQLoopU32 (q qInv : UInt64) (buf : Array UInt64) (i : UInt32) (rem : Nat)
     (h : i.toNat + rem ≤ buf.size) (h32 : i.toNat + rem < 2 ^ 32) : Array UInt64 :=
   match rem with
@@ -1409,6 +1414,8 @@ private theorem u32_l2_next32 {j : UInt32} {rem' : Nat}
     (j + 4).toNat + 4 * rem' < 2 ^ 32 := by rw [u32_add (by rw [u32_4]; omega), u32_4]; omega
 
 /-- Raw `UInt32`-indexed `difFwdLast2`. -/
+@[extern_certified "ixmp_ntt_dif_last2_scalar" modern 6 0 0 48,
+  extern_certified "ixmp_ntt_dif_last2_avx512" avx512 6 0 0 48]
 def difFwdLast2U32 (q q2 J Jq : UInt64) (buf : Array UInt64) (j : UInt32) (rem : Nat)
     (hb : j.toNat + 4 * rem ≤ buf.size) (h32 : j.toNat + 4 * rem < 2 ^ 32) : Array UInt64 :=
   match rem with
@@ -1440,6 +1447,8 @@ theorem difFwdLast2U32_size (q q2 J Jq : UInt64) (buf : Array UInt64) (j : UInt3
     unfold difFwdLast2U32; rw [ih, Array.size_set, Array.size_set, Array.size_set, Array.size_set]
 
 /-- Raw `UInt32`-indexed `ditInvFirst2`. -/
+@[extern_certified "ixmp_ntt_dit_first2_scalar" modern 6 0 0 48,
+  extern_certified "ixmp_ntt_dit_first2_avx512" avx512 6 0 0 48]
 def ditInvFirst2U32 (q q2 iJ iJq : UInt64) (buf : Array UInt64) (j : UInt32) (rem : Nat)
     (hb : j.toNat + 4 * rem ≤ buf.size) (h32 : j.toNat + 4 * rem < 2 ^ 32) : Array UInt64 :=
   match rem with
@@ -1631,6 +1640,8 @@ private theorem u32_r4_nextP32 {idx step2 : UInt32} {rem' : Nat}
   rw [u32_add (by omega)]; omega
 
 /-- Raw `UInt32`-indexed radix-4 DIF inner loop (`i = 1 .. m - 1`). Zero tagged `Nat` arithmetic! -/
+@[extern_certified "ixmp_ntt_dif_r4_scalar" modern 6 5 0 48,
+  extern_certified "ixmp_ntt_dif_r4_avx512" avx512 6 5 0 48]
 def difFwdR4InnerU32 (q q2 J Jq : UInt64) (buf pows : Array UInt64)
     (m j0 idx step2 : UInt32) (rem : Nat)
     (hs2 : 2 ≤ step2.toNat)
@@ -1978,6 +1989,8 @@ private theorem u32_ir4_nextIdx {twoN idx step2 : UInt32} {rem' : Nat}
   rw [u32_add (by omega)]; omega
 
 /-- Raw `UInt32`-indexed radix-4 DIT inverse inner loop (`i = 1 .. m - 1`). Zero tagged `Nat` arithmetic! -/
+@[extern_certified "ixmp_ntt_dit_r4_scalar" modern 6 6 0 48,
+  extern_certified "ixmp_ntt_dit_r4_avx512" avx512 6 6 0 48]
 def ditInvR4InnerU32 (q q2 iJ iJq : UInt64) (buf pows : Array UInt64)
     (twoN m j0 idx step2 : UInt32) (rem : Nat)
     (hb : j0.toNat + 3 * m.toNat + rem ≤ buf.size)

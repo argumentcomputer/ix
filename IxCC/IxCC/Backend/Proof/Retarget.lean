@@ -69,7 +69,20 @@ theorem validate_withMain {env : Xl.Env} {q : VProgram} {outs : List Alloc.Outpu
     (h : Validate.run env q outs = .ok l) (g : Lir.FunId) :
     Validate.run env { q with main := g } outs = .ok { l with main := g } := by
   unfold Validate.run at h ⊢
-  have hp : Validate.program env { q with main := g } outs = Validate.program env q outs := rfl
+  have hgo : ∀ fs os i,
+      Validate.program.go env { q with main := g } fs os i = Validate.program.go env q fs os i := by
+    intro fs; induction fs with
+    | nil => intro os i; cases os <;> rfl
+    | cons f fs ih =>
+      intro os i; cases os with
+      | nil => rfl
+      | cons o os =>
+        simp only [Validate.program.go, bind, Except.bind]
+        cases Validate.func env i f o q.externs with
+        | error e => rfl
+        | ok u => exact ih os (i + 1)
+  have hp : Validate.program env { q with main := g } outs = Validate.program env q outs :=
+    hgo q.funcs.toList outs 0
   rw [hp]
   split at h
   · cases h

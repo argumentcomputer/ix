@@ -376,8 +376,9 @@ theorem execBound_ctl {parts : List (X86.Op × List (Bound Loc))} {regs : Regs} 
   exact writeBacks_ctl hrf
 
 theorem execInst_ctl {regs : Regs} {fr : Frame} {xmms : X86.Xmms} {mem : X86.Memory} {ctx : Word} {x : Inst Loc}
+    {ext : ExternSpec.ExternEnv}
     {regs' : Regs} {fr' : Frame} {xmms' : X86.Xmms} {mem' : X86.Memory}
-    (h : execInst regs fr xmms mem ctx x = some (regs', fr', xmms', mem')) :
+    (h : execInst regs fr xmms mem ctx x ext = some (regs', fr', xmms', mem')) :
     fr'.fn = fr.fn ∧ fr'.label = fr.label := by
   cases x with
   | op o defs args =>
@@ -456,6 +457,11 @@ theorem execInst_ctl {regs : Regs} {fr : Frame} {xmms : X86.Xmms} {mem : X86.Mem
         · cases h
     rw [hfr]; exact ⟨rfl, rfl⟩
   | call g args rets => simp [execInst] at h
+  | externCall k args rets =>
+    simp only [execInst, Option.bind_eq_bind, Option.bind_eq_some_iff, pure, Option.some.injEq,
+      Prod.mk.injEq] at h
+    obtain ⟨_, -, _, -, _, -, _, -, _, -, _, -, _, rfl, -, -⟩ := h
+    exact ⟨rfl, rfl⟩
 
 /-- A frame's position: function, label, instruction. -/
 def xlPos (fr : Frame) : Nat × Nat × Nat := (fr.fn, fr.label, fr.pos)

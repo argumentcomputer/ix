@@ -835,11 +835,14 @@ def emitConIxMain (args : List String) : IO UInt32 := do
       IO.FS.writeFile ⟨ndPath⟩ txt
       IO.println s!"emit-con-ix: wrote lean4export 3.1.0 a1ElfBytes NDJSON ({txt.utf8ByteSize} B) -> {ndPath}"
     if let some outPath := opts.outPath? then
-      let cfg0 : ConIxShellConfig :=
+      let cfg0 : ConIxShellConfig ←
         match opts.profile with
-        | "ref4" => conIxRefConfig4
-        | "prod32" => conIxProdConfig32
-        | _ => conIxCompactConfig32
+        | "ref4" => pure conIxRefConfig4
+        | "compact32" => pure conIxCompactConfig32
+        | "prod32" => pure conIxProdConfig32
+        | other =>
+          IO.eprintln s!"emit-con-ix: unknown --profile '{other}' (expected ref4|compact32|prod32)"
+          return 1
       let cfg1 : ConIxShellConfig :=
         match opts.envRegion? with
         | some bytes => { cfg0 with base := { cfg0.base with envRegionBytes := bytes } }

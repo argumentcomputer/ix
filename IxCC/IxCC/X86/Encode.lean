@@ -355,6 +355,7 @@ def encodeTerminator : Terminator → Chunk
       (Chunk.raw (encodeOp producer args)).append (rel32 (Op.jccRel32 condition) (.block ifTrue))
   | .tailCall target => rel32 Op.jmpRel32 (.block target)
   | .ret => Chunk.raw (encodeOp Op.retZO [])
+  | .externBlob k => Chunk.raw k.bytes
 
 def encodeBlock (block : Block) : Chunk :=
   let instructions := block.instructions.foldl

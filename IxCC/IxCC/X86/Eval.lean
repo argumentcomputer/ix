@@ -1,5 +1,6 @@
 import IxCC.X86.Basic
 import IxCC.X86.Table.Exec
+import IxCC.X86.ByteEval
 
 /-!
 # Executable local semantics for the typed x86-64 v0 fragment
@@ -121,11 +122,18 @@ inductive Status where
   | trapped (fault : Trap)
   deriving BEq, ReflBEq, LawfulBEq, DecidableEq, Repr, Inhabited
 
+/-- Local intra-kernel execution cursor for a `Terminator.externBlob` block. -/
+structure KernelState where
+  relRip : Word
+  flags : ByteEval.Flags := {}
+  deriving BEq, DecidableEq, Repr, Inhabited
+
 structure Machine where
   core : Core
   pc : PC
   returns : List ReturnFrame
   status : Status
+  kernel : Option KernelState := none
 
 /-- An intrinsic can change memory, the result register, and caller-saved
 registers.  There is no field through which it can mutate `rsp` or a
@@ -294,6 +302,40 @@ def executeTerminator (checked : Checked) (terminator : Terminator)
                     core := core.setReg .rsp (stack + 8)
                     pc := frame.continuation
                     returns }
+  | .externBlob k =>
+      let ks : KernelState := machine.kernel.getD { relRip := 0, flags := {} }
+      if ks.relRip.toNat == k.retOffset then
+        match machine.returns with
+        | [] => { machine with status := .halted (core.readReg .rax) }
+        | frame :: returns =>
+            let stack := core.readReg .rsp
+            if stack != frame.returnSlot then
+              machine.trap (.stackMismatch frame.returnSlot stack)
+            else
+              match core.memory.read64? stack with
+              | .error fault => machine.trap (.memoryFault fault)
+              | .ok actual =>
+                  let expected := frame.continuation.encode
+                  if actual != expected then
+                    machine.trap (.corruptReturn expected actual)
+                  else if !core.calleeSavedMatch frame.calleeSaved then
+                    machine.trap .calleeSavedClobber
+                  else
+                    { machine with
+                      core := core.setReg .rsp (stack + 8)
+                      pc := frame.continuation
+                      returns
+                      kernel := none }
+      else
+        match ByteEval.step k.bytes 0 ⟨core, ks.relRip, ks.flags⟩ with
+        | .error (.memory fault) => machine.trap (.memoryFault fault)
+        | .error (.undefinedCondition c) => machine.trap (.semantic (.undefinedCondition c))
+        | .error .divideError => machine.trap (.semantic .divideError)
+        | .error _ => machine.trap (.invalidOffset machine.pc)
+        | .ok next =>
+            { machine with
+              core := next.core
+              kernel := some ⟨next.rip, next.flags⟩ }
 
 def Machine.initial (checked : Checked) (core : Core) : Machine :=
   { core

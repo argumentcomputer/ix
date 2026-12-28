@@ -53,10 +53,37 @@ instance (holes : Holes) [DecidablePred holes] (operation : Decode.Operation) (c
   unfold nextHoles
   infer_instance
 
-instance (holes : Holes) [DecidablePred holes] (terminator : Terminator) (core : Core) :
-    DecidablePred (terminatorHoles holes terminator core) := by
+instance (holes : Holes) [DecidablePred holes] (bytes : ByteArray) (relRip : Word) (core : Core) :
+    DecidablePred (byteStepHoles holes bytes relRip core) := by
+  unfold byteStepHoles
+  infer_instance
+
+instance (holes : Holes) [DecidablePred holes] (frames : List ReturnFrame)
+    (bytes : ByteArray) (relRip : Word) (core : Core) :
+    Decidable (ByteStepSafe holes frames bytes relRip core) := by
+  unfold ByteStepSafe
+  haveI : Decidable (∀ d, Decode.decodeAt bytes relRip.toNat = some d →
+      match d.operation with | .op o _ => o.mn ≠ .call ∧ o.mn ≠ .ret) := by
+    cases hd : Decode.decodeAt bytes relRip.toNat with
+    | none => exact isTrue (fun _ h => by cases h)
+    | some d =>
+        cases d with
+        | mk op len =>
+            cases op with
+            | op o args =>
+                exact decidable_of_iff (o.mn ≠ .call ∧ o.mn ≠ .ret)
+                  ⟨fun h d' hd' => by cases hd'; exact h, fun h => h _ rfl⟩
+  infer_instance
+
+instance (holes : Holes) [DecidablePred holes] (terminator : Terminator) (core : Core)
+    (kernel : Option KernelState) : DecidablePred (terminatorHoles holes terminator core kernel) := by
   unfold terminatorHoles
-  split <;> infer_instance
+  cases terminator with
+  | jump _ | tailCall _ | ret => infer_instance
+  | branch _ _ _ _ _ _ => infer_instance
+  | externBlob k =>
+      dsimp only
+      split <;> infer_instance
 
 instance (program : Program) (machine : Machine) (holes : Holes) [DecidablePred holes] :
     DecidablePred (holeStep program machine holes) := by

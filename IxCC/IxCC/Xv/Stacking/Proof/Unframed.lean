@@ -52,8 +52,8 @@ theorem idxOf?_none : ∀ {xs : List Lir.Label} {lbl : Lir.Label},
 /-- `emptyLayout` has no stack cells, so `FrameCells` holds vacuously for any
 context built on `emptyLayout` with `inArgs = 0`. -/
 theorem emptyLayout_cell_err {start labels exit : Nat} {funcs : NatMap (Nat × Nat)}
-    {x : Loc} {m : MemAddr}
-    (h : (FnCtx.mk emptyLayout 0 start labels funcs exit).cell x = .ok m) : False := by
+    {ext : Nat → Option (Nat × X86.ExternBlob)} {x : Loc} {m : MemAddr}
+    (h : (FnCtx.mk emptyLayout 0 start labels funcs exit ext).cell x = .ok m) : False := by
   cases x with
   | slot i => simp [FnCtx.cell, emptyLayout, throw, throwThe, MonadExceptOf.throw] at h
   | outArg i => simp [FnCtx.cell, emptyLayout, throw, throwThe, MonadExceptOf.throw] at h
@@ -116,6 +116,7 @@ function, sharing `Chain` and `Global` verbatim with `Match`. -/
 structure UnframedMatch (S : Stk) (W : Wrap) (s : Xl.State) (m : Machine) (holes : Holes)
     (fr : Xl.Frame) (a : Act) (ret : ReturnFrame) (below : List (Xl.Frame × Act × ReturnFrame)) : Prop where
   running : m.status = .running
+  kernel : m.kernel = none := by rfl
   stack : s.stack = fr :: below.map (·.1)
   returns : m.returns = ret :: below.map (·.2.2)
   ctx : s.ctx = W.ctx
@@ -255,9 +256,21 @@ theorem unframedPos_pfx {S : Stk} {fr : Xl.Frame} {f : Func Loc} {l : FrameLayou
   subst e
   obtain ⟨-, codes, post, t, hlen, hinsts, hterm, rfl⟩ := block_ok hblk
   have hbeq : (swEntryBlock b sw).body = b.body := rfl
+  have hffB : blockBodyFrameFree (swEntryForbidden l f.facts) b = true := by
+    have hswf := shrinkWrap_facts hsw
+    obtain ⟨b', _, _, _, _, _, _, hb', hff', -⟩ := hswf.pfx_ok fr.label (List.mem_of_getElem? hi)
+    rw [hb] at hb'; cases hb'; exact hff'
+  rw [term_externBlocks_indep (m2 := fun _ => none)] at hterm
   refine ⟨b, codes, post, t, hb, .inl ⟨i, hi, rfl, rfl⟩, hbeq, by simpa using hfound,
-    by simpa [hbeq] using hlen, fun k x hx => hinsts k x (by simpa [hbeq] using hx),
+    by simpa [hbeq] using hlen, fun k x hx => ?_,
     hterm, by rw [hpos]; exact Nat.zero_le _⟩
+  obtain ⟨code, hc, hok⟩ := hinsts k x (by simpa [hbeq] using hx)
+  have hnot : ∀ id a r, x ≠ .externCall id a r := by
+    intro id a r heq; subst heq
+    simp only [blockBodyFrameFree, Bool.and_eq_true, List.all_eq_true] at hffB
+    have := hffB.2 (.externCall id a r) (List.mem_of_getElem? (by simpa using hx))
+    simp [instFrameFree] at this
+  exact ⟨code, hc, by rwa [inst_externBlocks_indep (m2 := fun _ => none) hnot] at hok⟩
 
 /-- Entry position at `pl.start` for a shrink-wrapped function (`i = 0`, `fr.label = 0`). -/
 theorem unframedPos_entry {S : Stk} {fr : Xl.Frame} {f : Func Loc} {l : FrameLayout} {pl : Placed}
@@ -279,8 +292,20 @@ theorem unframedPos_fast {S : Stk} {fr : Xl.Frame} {f : Func Loc} {l : FrameLayo
   have e : pl' = pl := Option.some.inj (hpl'.symm.trans hf.placed)
   subst e
   obtain ⟨-, codes, post, t, hlen, hinsts, hterm, rfl⟩ := block_ok hblkF
+  have hffB : blockBodyFrameFree l.saved bFast = true := by
+    have hswf := shrinkWrap_facts hsw
+    obtain ⟨bf', _, hbf', hff', -⟩ := hswf.fast_ok fr.label (List.mem_of_getElem? hj)
+    rw [hbf] at hbf'; cases hbf'; exact hff'
+  rw [term_externBlocks_indep (m2 := fun _ => none)] at hterm
   refine ⟨bFast, codes, post, t, hbf, .inr ⟨j, hj, rfl, rfl⟩, rfl,
-    by simpa using hfoundF, hlen, hinsts, hterm, by rw [hpos]; exact Nat.zero_le _⟩
+    by simpa using hfoundF, hlen, fun k x hx => ?_, hterm, by rw [hpos]; exact Nat.zero_le _⟩
+  obtain ⟨code, hc, hok⟩ := hinsts k x hx
+  have hnot : ∀ id a r, x ≠ .externCall id a r := by
+    intro id a r heq; subst heq
+    simp only [blockBodyFrameFree, Bool.and_eq_true, List.all_eq_true] at hffB
+    have := hffB.2 (.externCall id a r) (List.mem_of_getElem? (by simpa using hx))
+    simp [instFrameFree] at this
+  exact ⟨code, hc, by rwa [inst_externBlocks_indep (m2 := fun _ => none) hnot] at hok⟩
 
 /-- Every placed function's entry block `pl.start` is a valid block of the
 stacked program (whether checked, unchecked, or shrink-wrapped). -/

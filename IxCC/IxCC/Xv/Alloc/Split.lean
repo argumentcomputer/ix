@@ -200,8 +200,12 @@ private def blockCallClobMask (env : Xl.Env) (allowRbp : Bool) (block : Block VR
   if block.cold then return 0
   let mut mask : UInt16 := 0
   for i in [:block.body.size] do
-    if let .call gId .. := block.body[i]! then
-      mask := mask ||| regsMaskIn allowRbp (env.clobbers gId)
+    let clob? : Option (List X86.GPR) := match block.body[i]! with
+      | .call gId .. => some (env.clobbers gId)
+      | .externCall .. => some X86.SysV.callerSaved.toList
+      | _ => none
+    if let some clobList := clob? then
+      mask := mask ||| regsMaskIn allowRbp clobList
       for o in block.body[i]!.operands do
         if o.kind == .define then
           if let .fixed r := o.con then
@@ -301,8 +305,10 @@ def buildSplitPlan (env : Xl.Env) (f : Func VReg) (g : Graph) (globalColor : Arr
     let blk := f.blocks[b]
     let mut ps : Array Nat := #[]
     for hi : i in [:blk.body.size] do
-      if let .call gId .. := blk.body[i] then
-        if !(env.clobbers gId).isEmpty then ps := ps.push i
+      match blk.body[i] with
+      | .call gId .. => if !(env.clobbers gId).isEmpty then ps := ps.push i
+      | .externCall .. => ps := ps.push i
+      | _ => pure ()
     callPositions := callPositions.set! b ps
 
   if chaos.enabled || numNodes ≤ numColors then
@@ -365,7 +371,7 @@ def buildSplitPlan (env : Xl.Env) (f : Func VReg) (g : Graph) (globalColor : Arr
         let ops := opsAt blk i
         let isCallInst : Bool :=
           if hi : i < nb then
-            match blk.body[i] with | .call .. => true | _ => false
+            match blk.body[i] with | .call .. | .externCall .. => true | _ => false
           else false
         let ignoreCallClob := isCallInst && (isCold || !L.alwaysCallBlk[b]!)
         let clobMask : UInt16 :=
@@ -373,6 +379,7 @@ def buildSplitPlan (env : Xl.Env) (f : Func VReg) (g : Graph) (globalColor : Arr
           else if hi : i < nb then
             match blk.body[i] with
             | .call gId .. => regsMaskIn g.allowRbp (env.clobbers gId)
+            | .externCall .. => regsMaskIn g.allowRbp X86.SysV.callerSaved.toList
             | _ => 0
           else 0
 

@@ -303,13 +303,17 @@ def leavesBeforeCall (b : Label) (i : Nat) (u : VReg) (r : X86.GPR) : M Bool := 
   let cfg ← read
   let body := cfg.f.blocks[b]!.body
   for c in [i + 1:body.size] do
-    if let .call g .. := body[c]! then
+    let clob? : Option (List X86.GPR) := match body[c]! with
+      | .call g .. => some (cfg.env.clobbers g)
+      | .externCall .. => some X86.SysV.callerSaved.toList
+      | _ => none
+    if let some clobList := clob? then
       let ops := (body[c]!).operands
       let fixedOverwrite := ops.any fun o =>
         match o.con with
         | .fixed qr => qr == r && (o.kind == .define || o.v != u)
         | _ => false
-      if (cfg.env.clobbers g).contains r || fixedOverwrite then return ← liveAfter b c u
+      if clobList.contains r || fixedOverwrite then return ← liveAfter b c u
   return false
 
 /-- Give a definition its hinted register `h` when the value there would
@@ -707,6 +711,7 @@ def allocBlock (b : Label) : M Unit := do
     let inst := block.body[i]
     let clob := match inst with
       | .call g .. => cfg.env.clobbers g
+      | .externCall .. => X86.SysV.callerSaved.toList
       | _ => []
     let isMove := match inst with | .move .. => true | _ => false
     locs := locs.push (← allocAt b i inst.operands clob isMove)

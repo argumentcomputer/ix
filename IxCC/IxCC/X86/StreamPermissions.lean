@@ -1,4 +1,5 @@
 import IxCC.X86.StreamMemory
+import IxCC.X86.ByteAgree
 
 /-! Ordinary typed instructions cannot change page/byte permissions. This
 connects a caller's entry-time return-slot read to the final physical RET. -/
@@ -222,6 +223,20 @@ theorem terminator_permissions (checked : Checked) (machine : Machine) (terminat
   | jump _ | tailCall _ | ret =>
       simp only [executeTerminator, Machine.goto]
       all_goals (repeat' split) <;> exact Permissions.refl _
+  | externBlob k =>
+      simp only [executeTerminator]
+      split
+      · cases machine.returns with
+        | nil => exact Permissions.refl _
+        | cons frame rest =>
+            simp only
+            (repeat' split) <;> exact Permissions.refl _
+      · cases hs : ByteEval.step k.bytes 0 ⟨machine.core, (machine.kernel.getD { relRip := 0, flags := {} }).relRip,
+            (machine.kernel.getD { relRip := 0, flags := {} }).flags⟩ with
+        | error e => cases e <;> exact Permissions.refl _
+        | ok next =>
+            have hf := ByteAgree.step_frame hs
+            exact ⟨hf.readable, hf.writable⟩
 
 theorem step_permissions (runtime : Runtime) (checked : Checked) (free : CallFree checked.program) (machine : Machine) :
     Permissions machine.core (step runtime checked machine).core := by
@@ -234,7 +249,7 @@ theorem step_permissions (runtime : Runtime) (checked : Checked) (free : CallFre
           cases foundInstruction : block.instructions[machine.pc.offset.toNat]? with
           | some instruction =>
               simpa [step, running, found, foundInstruction] using
-                linear_permissions runtime checked machine instruction (free _ _ found _ _ foundInstruction)
+                linear_permissions runtime checked machine instruction ((free _ _ found).1 _ _ foundInstruction)
           | none =>
               simp only [step, running, found, foundInstruction]
               split

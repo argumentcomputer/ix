@@ -772,6 +772,13 @@ import IxCC.Rt.Rc.Proof.LayListRcList
 import IxCC.X86.Exe.Thread.WhirProverElfRef
 import IxCC.X86.Exe.Thread.WhirProverElfAsm
 import IxCC.X86.Exe.Thread.WhirProverElf
+import IxCC.ExternCertified
+import IxCC.X86.ExternBlob
+import IxCC.X86.ExternStep
+import IxCC.X86.IxMP.CertBlobs
+import IxCC.Xv.ExternSpec
+import IxCC.Xv.ExternLower
+import IxCC.Xv.Stacking.Proof.StepExtern
 
 /-! Production API: Ixon v3 ingress, the shared semantic vocabulary, the Src
 front end (ingress, the checked unfolding table, SrcEval, relevance), global and

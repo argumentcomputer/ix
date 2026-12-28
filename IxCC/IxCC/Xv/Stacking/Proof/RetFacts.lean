@@ -78,7 +78,7 @@ theorem clobbers_allowed {S : Stk} {k : Lir.FunId} {f : Func Loc} {l : FrameLayo
     r ∈ allowedChanges S.env k f := by
   refine mayChange_allowed hf (List.mem_append_left _ ?_)
   simp only [mayChange, List.mem_append, List.mem_flatMap]
-  right
+  left; right
   refine ⟨g, ?_, hr⟩
   simp only [callees, List.mem_flatMap, List.mem_append, List.mem_filterMap]
   exact ⟨b, hb, .inl ⟨_, hi, rfl⟩⟩

@@ -108,6 +108,7 @@ def Inst.text : Inst ρ → String
       s!"vec16.{vop.text} {commaSep (dst.text :: srcs)}"
   | .vec vi => vi.text
   | .call f args rets => s!"{defsText rets}call f{f}({commaSep (args.map OperandText.text)})"
+  | .externCall id args rets => s!"{defsText rets}externCall #{id}({commaSep (args.map OperandText.text)})"
 
 def Edge.text (e : Edge ρ) : String := s!"b{e.target}({commaSep (e.args.map OperandText.text)})"
 

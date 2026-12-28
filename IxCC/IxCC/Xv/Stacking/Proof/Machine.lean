@@ -52,12 +52,13 @@ theorem flatten_split {α : Type} {codes : List (List α)} {i : Nat} {code : Lis
   rw [h, List.append_assoc]
 
 /-- The machine at Xl's position. -/
-theorem machine_at {m : Machine} (hr : m.status = .running) {S : Stk} {pl : Placed} {label offset : Nat}
+theorem machine_at {m : Machine} (hr : m.status = .running) (hk : m.kernel = none)
+    {S : Stk} {pl : Placed} {label offset : Nat}
     (hpc : m.pc = pcOf S pl label offset) :
     m = inFrame m.core (UInt32.ofNat ((ctxOf S.placed pl).labelBase + label)) offset m.returns := by
-  obtain ⟨core, pc, returns, status⟩ := m
-  simp only at hr hpc
-  subst hr hpc
+  obtain ⟨core, pc, returns, status, kernel⟩ := m
+  simp only at hr hk hpc
+  subst hr hk hpc
   rfl
 
 /-- The code of instruction `i` of Xl's block. -/

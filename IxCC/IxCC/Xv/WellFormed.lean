@@ -132,7 +132,7 @@ def Inst.check (i : Inst VReg) : Except String Unit := do
           if dst.hitsProtectedCtx 16 then
             throw "vec store may reach the context's entrySp or stackLimit cell"
       | _ => pure ()
-  | .move .. | .zero _ | .call .. => pure ()
+  | .move .. | .zero _ | .call .. | .externCall .. => pure ()
 
 def Term.check (t : Term VReg) : Except String Unit := do
   unless t.flagsOk do throw "flags: the producer does not set the flags the branch reads"
@@ -192,6 +192,16 @@ def checkShape (p : VProgram) (fi : FunId) (f : Func VReg) : Except String Unit 
               throw s!"{site fi f b} instruction {i}: call to {g} passes {args.length} arguments for {callee.params.length}"
             unless rets.length == callee.results do
               throw s!"{site fi f b} instruction {i}: call to {g} binds {rets.length} results of {callee.results}"
+      if let .externCall id args rets := inst then
+        match p.externs[id]? with
+        | none => throw s!"{site fi f b} instruction {i}: externCall to missing extern #{id}"
+        | some blob =>
+            unless blob.wellFormed do
+              throw s!"{site fi f b} instruction {i}: externCall #{id} ({blob.name}) is not well-formed"
+            unless args.length == blob.arity do
+              throw s!"{site fi f b} instruction {i}: externCall {blob.name} passes {args.length} arguments of {blob.arity}"
+            unless rets.length == blob.results do
+              throw s!"{site fi f b} instruction {i}: externCall {blob.name} binds {rets.length} results of {blob.results}"
     match block.term.check with
     | .error e => throw s!"{site fi f b} terminator: {e}"
     | .ok () => pure ()

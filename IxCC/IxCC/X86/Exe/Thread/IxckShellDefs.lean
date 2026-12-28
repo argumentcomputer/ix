@@ -697,6 +697,33 @@ theorem ixck_slice_drop {image sub : ByteArray} {off : Nat}
 private theorem decode_one_lockXadd_none (rest : List UInt8) :
     Decode.one (0xF0 :: 0x48 :: 0x0F :: 0xC1 :: 0x07 :: rest) = none := rfl
 
+private theorem ixck_ba_toList_loop (bs : ByteArray) :
+    ∀ (k i : Nat) (r : List UInt8), bs.size - i = k →
+      ByteArray.toList.loop bs i r = r.reverse ++ bs.data.toList.drop i
+  | 0, i, r, h => by
+      unfold ByteArray.toList.loop
+      rw [ite_eq_right (show ¬ i < bs.size by omega)]
+      rw [List.drop_eq_nil_of_le (by rw [Array.length_toList]; change bs.size ≤ i; omega),
+        List.append_nil]
+  | k + 1, i, r, h => by
+      have hi : i < bs.size := by omega
+      unfold ByteArray.toList.loop
+      rw [ite_eq_left hi, ixck_ba_toList_loop bs k (i + 1) _ (by omega),
+        List.drop_eq_getElem_cons (i := i) (by rw [Array.length_toList]; exact hi)]
+      simp only [List.reverse_cons, List.append_assoc, List.cons_append, List.nil_append]
+      congr 2
+      simp [ByteArray.get!, getElem!_pos bs.data i hi]
+
+private theorem ixck_ba_toList_eq_data (bs : ByteArray) : bs.toList = bs.data.toList := by
+  unfold ByteArray.toList
+  rw [ixck_ba_toList_loop bs _ 0 [] rfl]
+  simp
+
+private theorem decodeAvx512_lockXadd_none (rest : List UInt8) :
+    IxCC.X86.Avx2.Avx512.decode (0xF0 :: 0x48 :: 0x0F :: 0xC1 :: 0x07 :: rest) = none ∧
+    IxCC.X86.Avx2.Avx512.Ext.decodeExt (0xF0 :: 0x48 :: 0x0F :: 0xC1 :: 0x07 :: rest) = none :=
+  ⟨rfl, rfl⟩
+
 private theorem decode_one_ret (rest : List UInt8) :
     Decode.one (0xC3 :: rest) = some (Decode.Operation.ret, rest) := rfl
 
@@ -744,17 +771,20 @@ def atomicStep (text : ByteArray) (textBase : Word) (st : ByteEval.State) :
   match Decode.decodeAt text off with
   | some decoded => ByteEval.execute decoded st
   | none =>
-      match decodeLockXaddAt text off with
-      | some (base, src, len) => do
-          let ea := st.core.readReg base
-          let old ← (st.core.memory.read64? ea).mapError ByteEval.Fault.memory
-          let inc := st.core.readReg src
-          let sum := old + inc
-          let mem' ← (st.core.memory.write64? ea sum).mapError ByteEval.Fault.memory
-          let core' := ({ st.core with memory := mem' }).setReg src old
-          let flags' := ByteEval.aluFlags .add .w64 old inc
-          return ⟨core', st.rip + UInt64.ofNat len, flags'⟩
-      | none => .error (.decode st.rip)
+      match ByteEval.decodeAvx512At text off with
+      | some decoded512 => ByteEval.executeAvx512 decoded512 st
+      | none =>
+          match decodeLockXaddAt text off with
+          | some (base, src, len) => do
+              let ea := st.core.readReg base
+              let old ← (st.core.memory.read64? ea).mapError ByteEval.Fault.memory
+              let inc := st.core.readReg src
+              let sum := old + inc
+              let mem' ← (st.core.memory.write64? ea sum).mapError ByteEval.Fault.memory
+              let core' := ({ st.core with memory := mem' }).setReg src old
+              let flags' := ByteEval.aluFlags .add .w64 old inc
+              return ⟨core', st.rip + UInt64.ofNat len, flags'⟩
+          | none => .error (.decode st.rip)
 
 /-- Multi-step execution on `atomicStep`. -/
 def atomicRun (text : ByteArray) (textBase : Word) :
@@ -770,10 +800,14 @@ theorem atomicStep_lift_step {text : ByteArray} {textBase : Word} {st next : Byt
     atomicStep text textBase st = .ok next := by
   unfold ByteEval.step at h
   unfold atomicStep
-  dsimp only
+  dsimp only at h ⊢
   cases hd : Decode.decodeAt text (st.rip - textBase).toNat with
-  | none => rw [hd] at h; cases h
   | some decoded => rw [hd] at h; exact h
+  | none =>
+      rw [hd] at h
+      cases hd512 : ByteEval.decodeAvx512At text (st.rip - textBase).toNat with
+      | some decoded512 => rw [hd512] at h; exact h
+      | none => rw [hd512] at h; cases h
 
 /-- Every successful standard `ByteEval.run` lifts identically to `atomicRun`. -/
 theorem atomicRun_lift_run {text : ByteArray} {textBase : Word} :
@@ -844,13 +878,29 @@ theorem lockXaddStub_atomicRun_sound
   have hoff0 : (st.rip - textBase).toNat = stubOff := by
     rw [hrip]
     simpa [Nat.add_zero] using sub_add_off_toNat textBase stubOff 0 (by omega)
+  have hNone512 : ByteEval.decodeAvx512At image stubOff = none := by
+    obtain ⟨hle, hdrop⟩ := ixck_slice_drop hslice
+    have hsz : lockXaddStubBytes.size = 6 := rfl
+    rw [hsz] at hle hdrop
+    have hd0 : image.data.toList.drop stubOff =
+        0xF0 :: 0x48 :: 0x0F :: 0xC1 :: 0x07 :: 0xC3 :: image.data.toList.drop (stubOff + 6) := by
+      simpa [lockXaddStubBytes] using hdrop
+    have hex : (image.extract stubOff image.size).toList = image.data.toList.drop stubOff := by
+      rw [ixck_ba_toList_eq_data]
+      have h1 := ixck_extract_data_toList (bs := image) (off := stubOff) (len := image.size - stubOff) (by omega)
+      rw [show stubOff + (image.size - stubOff) = image.size by omega] at h1
+      rw [h1, List.take_of_length_le (by rw [List.length_drop, Array.length_toList]; exact Nat.le_refl _)]
+    have hle0 : stubOff ≤ image.size := by omega
+    unfold ByteEval.decodeAvx512At IxCC.X86.Avx2.Avx512.decodeAt IxCC.X86.Avx2.Avx512.Ext.decodeExtAt
+    simp only [hle0, ↓reduceIte, hex, hd0, (decodeAvx512_lockXadd_none _).1, (decodeAvx512_lockXadd_none _).2,
+      bind, Option.bind_none]
   have hstep1 : atomicStep image textBase st =
       .ok ⟨({ st.core with memory := mem' }).setReg .rax old,
            textBase + UInt64.ofNat (stubOff + 5),
            ByteEval.aluFlags .add .w64 old inc⟩ := by
     unfold atomicStep
     dsimp only
-    rw [hoff0, hNone0, hDec0]
+    rw [hoff0, hNone0, hNone512, hDec0]
     simp only [ptr, inc, hrPtr, hwOk, bind, Except.bind, pure, Except.pure, Except.mapError, hrip]
     rw [UInt64.add_assoc, ← UInt64.ofNat_add]
   let st1 : ByteEval.State :=
@@ -2228,7 +2278,7 @@ def ixckBlockTermTargets (b : Shell.Block) : List Nat :=
   match b.terminator with
   | .jump t | .tailCall t => [t.toNat]
   | .branch _ _ _ y n _ => [y.toNat, n.toNat]
-  | .ret => []
+  | .ret | .externBlob _ => []
 
 /-- Internal block `call` targets of a `Shell.Block`. -/
 def ixckBlockCallTargets (b : Shell.Block) : List Nat :=

@@ -172,7 +172,7 @@ theorem call_match {S : Stk} {W : Wrap} {s : Xl.State} {m : Machine} {holes : Ho
     intro i hi j hj
     rw [addr_toNat (by rw [addr_toNat (by omega)]; omega), addr_toNat (by omega)]
     omega
-  refine ⟨rfl, rfl, by simp [inFrame, hm.returns], hm.ctx, ⟨gf', gl, gpl, ?_⟩, ?_, hglob⟩
+  refine ⟨rfl, rfl, rfl, by simp [inFrame, hm.returns], hm.ctx, ⟨gf', gl, gpl, ?_⟩, ?_, hglob⟩
   · -- The callee's running activation
     refine ⟨hfg, ⟨b0, codes0, post0, t0, hpos0, rfl⟩, ⟨entryRegs_size vals, ?_, hreg15, ?_, ?_, ?_⟩, hf_rsp, ?_, ?_,
       ?_, hroom, ?_, X86.Xmms.size_empty, fun _ _ hv => by simp [X86.Xmms.get_empty] at hv⟩
@@ -252,7 +252,7 @@ theorem call_match {S : Stk} {W : Wrap} {s : Xl.State} {m : Machine} {holes : Ho
       obtain ⟨e₄, e₅, e₆⟩ := hf.unique hf₁
       subst e₁ e₂ e₃ e₄ e₅ e₆
       have hpos1 : fr.pos < b.body.size := (List.getElem?_eq_some_iff.1 (by simpa using hx)).1
-      refine ⟨⟨⟨b, codes, post, t, ⟨hpos.block, hpos.found, hpos.len, hpos.insts, hpos.term,
+      refine ⟨⟨⟨b, codes, post, t, ⟨hpos.block, hpos.found, hpos.len, hpos.instsRaw, hpos.term,
           by show fr.pos + 1 ≤ b.body.size; omega⟩, ?_⟩, ?_, fun r _ => rfl,
           ⟨b, g, args, rets, _, hpos.block, by simpa [Xl.suspend] using hx, hfg.func, rfl⟩, ?_⟩, ?_, ?_⟩
       · simp only [callFrame, pcOf, Xl.suspend, offsetOf_succ hcode, List.length_singleton]

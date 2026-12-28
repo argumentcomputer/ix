@@ -117,6 +117,7 @@ def produceCellsFirFromProgram (cfg : Config) (P : Src.Program)
 /-! ## Shared counted-cells ownership & lowering production -/
 
 structure ProducedCellsLowered where
+  fir : Fir.Program
   ownP : Own.Plain.Certificate.Proposal
   admittedOwn : Own.Plain.Program
   cfg : Cfg.Rc.Program
@@ -151,7 +152,7 @@ def produceCellsLowered (cfg : Config) (front : ProducedFir)
         candidate admittedOwn.borrows admittedOwn.uniqs ll (natCells := true)
         (slow := slow)).mapError fun message =>
       { stage := .rt, code := "rc.lower", message }
-    pure { ownP, admittedOwn, cfg := candidate, slow, lowered }
+    pure { fir, ownP, admittedOwn, cfg := candidate, slow, lowered }
   -- Expected ownership/limit/CFG/scope refusals fall back to simpler ownership candidates.
   -- Structural errors (`rc.lower`, unexpected codes, and unrecoverable `assert.contract.written`)
   -- fail fast without repeating the full lowering cascade.
@@ -193,13 +194,18 @@ def produceCellsLowered (cfg : Config) (front : ProducedFir)
 def finishCellsWith (cfg : Config) (P : Src.Program) (front : ProducedFir)
     (natLibEntries : List NatLib.Entry) (nUser : Nat)
     (diags : List (Option Lam.Prim × String) := [])
-    (ll : Rt.Rc.Array.ListLayout := {}) : Except Err (CellsCert × CellsArtifact) := do
+    (ll : Rt.Rc.Array.ListLayout := {})
+    (externTable : X86.ExternTable := .empty)
+    (addrNames : Std.HashMap Ixon.Address (List String) := {}) :
+    Except Err (CellsCert × CellsArtifact) := do
   let pl ← produceCellsLowered cfg front natLibEntries nUser diags ll
   let reps := NatCells.cellsReps pl.lowered
   let layout : Cfg.Rc.Native.Layout :=
     ⟨pl.cfg.base.size, pl.cfg.base.ctors.filter (fun c => c.arity > 0)⟩
   let rcEnv := layout.arrEnv cfg.env
-  let (xv, _) ← (Xv.Select.runFor cfg.isa pl.lowered.runtime.program).mapError Err.ofSelect
+  let gcMap := ((List.range pl.lowered.runtime.program.funcs.size).map some).toArray
+  let (xv0, _) ← (Xv.Select.runFor cfg.isa pl.lowered.runtime.program).mapError Err.ofSelect
+  let xv := Xv.ExternLower.run cfg.isa externTable front.src pl.fir gcMap addrNames xv0
   let allocated ← (Xv.Alloc.runProducer rcEnv xv).mapError fun message =>
     { stage := .alloc, code := "alloc.fallback", message }
   let frames := Xv.Stacking.produce allocated.program
@@ -210,16 +216,19 @@ def finishCellsWith (cfg : Config) (P : Src.Program) (front : ProducedFir)
     { table := front.tableCert, relevance := front.relevance, mid := front.mid,
       alloc := allocated.outs, frames, order, allowRbp := cfg.env.allowRbp }
   let cert : CellsCert := { base, own := pl.ownP }
-  let art ← runCells cfg P cert natLibEntries nUser diags ll
+  let art ← runCellsWithExterns externTable addrNames cfg P cert natLibEntries nUser diags ll
   pure (cert, art)
 
 /-- Produce an optimized `CellsOptCert` (with traced `Lir.Opt.runTraced` and
 `Lir.Gc.compactExports`) from an already-produced `ProducedFir` and re-verify it via
-`runOptCells`, returning `(cert, art)`. -/
+`runOptCellsWithExterns`, returning `(cert, art)`. -/
 def finishOptCellsWith (cfg : Config) (P : Src.Program) (front : ProducedFir)
     (natLibEntries : List NatLib.Entry) (nUser : Nat)
     (diags : List (Option Lam.Prim × String) := [])
-    (ll : Rt.Rc.Array.ListLayout := {}) : Except Err (CellsOptCert × CellsArtifact) := do
+    (ll : Rt.Rc.Array.ListLayout := {})
+    (externTable : X86.ExternTable := .empty)
+    (addrNames : Std.HashMap Ixon.Address (List String) := {}) :
+    Except Err (CellsOptCert × CellsArtifact) := do
   let pl ← produceCellsLowered cfg front natLibEntries nUser diags ll
   let preLir := stubCellsProgram pl.lowered.runtime.program
   let (optLir, optTrace) := Lir.Opt.runTraced preLir
@@ -229,7 +238,8 @@ def finishOptCellsWith (cfg : Config) (P : Src.Program) (front : ProducedFir)
   let layout : Cfg.Rc.Native.Layout :=
     ⟨pl.cfg.base.size, pl.cfg.base.ctors.filter (fun c => c.arity > 0)⟩
   let rcEnv := OptReplay.remapXlEnv gcMap (layout.arrEnv cfg.env)
-  let (xv, _) ← (Xv.Select.runFor cfg.isa compactLir).mapError Err.ofSelect
+  let (xv0, _) ← (Xv.Select.runFor cfg.isa compactLir).mapError Err.ofSelect
+  let xv := Xv.ExternLower.run cfg.isa externTable front.src pl.fir gcMap addrNames xv0
   let allocated ← (Xv.Alloc.runProducer rcEnv xv).mapError fun message =>
     { stage := .alloc, code := "alloc.fallback", message }
   let frames := Xv.Stacking.produce allocated.program
@@ -240,52 +250,65 @@ def finishOptCellsWith (cfg : Config) (P : Src.Program) (front : ProducedFir)
     { table := front.tableCert, relevance := front.relevance, mid := front.mid,
       alloc := allocated.outs, frames, order, allowRbp := cfg.env.allowRbp }
   let cert : CellsOptCert := { cells := { base, own := pl.ownP }, trace := optTrace }
-  let art ← runOptCells cfg P cert natLibEntries nUser diags ll
+  let art ← runOptCellsWithExterns externTable addrNames cfg P cert natLibEntries nUser diags ll
   pure (cert, art)
 
 /-! ## Top-level counted-cells producers -/
 
 /-- **Unoptimized counted-cells producer** on a `Src.Program`: produces a `CellsCert`, replays it
-through `runCells`, and returns `(cert, art)`. -/
+through `runCellsWithExterns`, and returns `(cert, art)`. -/
 def produceCells (cfg : Config) (P : Src.Program)
     (natLibEntries : List NatLib.Entry) (nUser : Nat)
     (diags : List (Option Lam.Prim × String) := [])
     (ll : Rt.Rc.Array.ListLayout := {})
     (tableCert? : Option Src.Table.TableCert := none)
-    (ann? : Option Src.Relevance.Ann := none) : Except Err (CellsCert × CellsArtifact) := do
+    (ann? : Option Src.Relevance.Ann := none)
+    (externTable : X86.ExternTable := .empty)
+    (addrNames : Std.HashMap Ixon.Address (List String) := {}) :
+    Except Err (CellsCert × CellsArtifact) := do
   let front ← produceCellsFirFromProgram cfg P tableCert? ann? (splitUserRoots? := some nUser)
-  finishCellsWith cfg P front natLibEntries nUser diags ll
+  finishCellsWith cfg P front natLibEntries nUser diags ll externTable addrNames
 
 /-- **Optimized counted-cells producer** on a `Src.Program`: produces a `CellsOptCert` (including
-the `Lir.Opt.runTraced` trace), replays it through `runOptCells`, and returns `(cert, art)`. -/
+the `Lir.Opt.runTraced` trace), replays it through `runOptCellsWithExterns`, and returns `(cert, art)`. -/
 def produceOptCells (cfg : Config) (P : Src.Program)
     (natLibEntries : List NatLib.Entry) (nUser : Nat)
     (diags : List (Option Lam.Prim × String) := [])
     (ll : Rt.Rc.Array.ListLayout := {})
     (tableCert? : Option Src.Table.TableCert := none)
-    (ann? : Option Src.Relevance.Ann := none) : Except Err (CellsOptCert × CellsArtifact) := do
+    (ann? : Option Src.Relevance.Ann := none)
+    (externTable : X86.ExternTable := .empty)
+    (addrNames : Std.HashMap Ixon.Address (List String) := {}) :
+    Except Err (CellsOptCert × CellsArtifact) := do
   let front ← produceCellsFirFromProgram cfg P tableCert? ann? (splitUserRoots? := some nUser)
-  finishOptCellsWith cfg P front natLibEntries nUser diags ll
+  finishOptCellsWith cfg P front natLibEntries nUser diags ll externTable addrNames
 
 /-- **Unoptimized counted-cells producer from `Recheck.Input`**: runs `NatLib.prepare`,
 `RcReplay.produceFir … (nativeArrays := true)`, and `NatLib.repChecked` (`NatCells.cellsFront`),
-produces `CellsCert`, and replays it through `runCellsPrepared`. -/
+produces `CellsCert`, and replays it through `runCellsWithExterns`. -/
 def produceCellsPrepared (cfg : Config) (inp : Recheck.Input)
-    (ll : Rt.Rc.Array.ListLayout := {}) :
+    (ll : Rt.Rc.Array.ListLayout := {})
+    (externTable : X86.ExternTable := .empty)
+    (addrNames : Std.HashMap Ixon.Address (List String) := {}) :
     Except Err (NatLib.Prepared × CellsCert × CellsArtifact) := do
   let (lib, cfg', front) ← NatCells.cellsFront cfg inp
-  let (cert, art) ← finishCellsWith cfg' lib.input.program front lib.entries lib.nUser lib.diags ll
+  let (cert, art) ←
+    finishCellsWith cfg' lib.input.program front lib.entries lib.nUser lib.diags ll
+      externTable addrNames
   pure (lib, cert, art)
 
 /-- **Optimized counted-cells producer from `Recheck.Input`**: runs `NatCells.cellsFront`, produces
 `CellsOptCert` (with `Lir.Opt.runTraced` + `Lir.Gc.compactExports`), and replays it through
-`runOptCellsPrepared`. -/
+`runOptCellsWithExterns`. -/
 def produceOptCellsPrepared (cfg : Config) (inp : Recheck.Input)
-    (ll : Rt.Rc.Array.ListLayout := {}) :
+    (ll : Rt.Rc.Array.ListLayout := {})
+    (externTable : X86.ExternTable := .empty)
+    (addrNames : Std.HashMap Ixon.Address (List String) := {}) :
     Except Err (NatLib.Prepared × CellsOptCert × CellsArtifact) := do
   let (lib, cfg', front) ← NatCells.cellsFront cfg inp
   let (cert, art) ←
     finishOptCellsWith cfg' lib.input.program front lib.entries lib.nUser lib.diags ll
+      externTable addrNames
   pure (lib, cert, art)
 
 end IxCC.Recheck.RcReplay

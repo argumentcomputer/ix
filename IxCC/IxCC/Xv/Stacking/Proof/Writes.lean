@@ -107,7 +107,7 @@ theorem write_allowed {S : Stk} {k : Lir.FunId} {f : Func Loc} {l : FrameLayout}
     have hx := hf.checks.2.1
     have hm : r ∈ mayChange S.env f f.facts l := by
       simp only [mayChange, List.mem_append, List.mem_filter]
-      left; left
+      left; left; left
       exact ⟨hw, by simpa using hs⟩
     simp only [extraChanges, List.append_eq_nil_iff, List.filter_eq_nil_iff] at hx
     have := hx.1 r (List.mem_append_left _ hm)

@@ -1068,8 +1068,8 @@ private theorem run_am1_tail1 (textBase dstPtr aPtr m : Word) (a : Array UInt64)
                 2 ^ 64 * natOfWindow a (i + 1) (k'' + 1) * m.toNat := (Nat.mul_assoc ..).symm
             omega
 
-/-- **Full Machine-Code Refinement Theorem for `ixmp_addmul1_adx` (over `X86.Spec.specRun`)**. -/
-theorem ixmp_addmul1_adx_spec (textBase dstPtr aPtr m retAddr : Word)
+/-- Body execution theorem for `ixmp_addmul1_adx` stopping at `am1_offRet` (no `ret` step, no `hret`). -/
+theorem ixmp_addmul1_adx_body (textBase dstPtr aPtr m : Word)
     (dst a : Array UInt64) (st0 : ByteEval.State)
     (hszD : dst.size = a.size)
     (hdisj : DisjointRanges dstPtr a.size aPtr a.size)
@@ -1081,19 +1081,19 @@ theorem ixmp_addmul1_adx_spec (textBase dstPtr aPtr m retAddr : Word)
     (hrspAl : (st0.core.readReg .rsp).toNat % 8 = 0)
     (hrspNo : (st0.core.readReg .rsp).toNat + 8 ≤ 2 ^ 64)
     (hrspDisj : dstPtr.toNat + 8 * a.size ≤ (st0.core.readReg .rsp).toNat ∨
-                (st0.core.readReg .rsp).toNat + 8 ≤ dstPtr.toNat)
-    (hret : st0.core.memory.read64? (st0.core.readReg .rsp) = .ok retAddr) :
-    ∃ (fuel : Nat) (stF : ByteEval.State) (dst' : Array UInt64),
-      Spec.specRun ixmp_addmul1_adx_bytes textBase fuel (Spec.SpecState.ofByte st0) =
-        .ok (Spec.SpecState.ofByte stF) ∧
-      stF.rip = retAddr ∧
-      stF.core.readReg .rsp = st0.core.readReg .rsp + 8 ∧
-      CalleeSavedPreserved st0.core stF.core ∧
+                (st0.core.readReg .rsp).toNat + 8 ≤ dstPtr.toNat) :
+    ∃ (fuel : Nat) (stR : ByteEval.State) (dst' : Array UInt64),
+      ByteEval.run ixmp_addmul1_adx_bytes textBase fuel st0 = .ok stR ∧
+      stR.rip = textBase + UInt64.ofNat am1_offRet ∧
+      stR.core.readReg .rsp = st0.core.readReg .rsp ∧
+      CalleeSavedPreserved st0.core stR.core ∧
       dst'.size = a.size ∧
-      natOfWindow dst' 0 a.size + (stF.core.readReg .rax).toNat * (2 ^ 64) ^ a.size =
+      natOfWindow dst' 0 a.size + (stR.core.readReg .rax).toNat * (2 ^ 64) ^ a.size =
         natOfWindow dst 0 a.size + natOfWindow a 0 a.size * m.toNat ∧
-      MemArray stF.core.memory dstPtr dst' ∧
-      MemArray stF.core.memory aPtr a := by
+      MemArray stR.core.memory dstPtr dst' ∧
+      MemArray stR.core.memory aPtr a ∧
+      (∀ r, st0.core.memory.read64? (st0.core.readReg .rsp) = .ok r →
+            stR.core.memory.read64? (st0.core.readReg .rsp) = .ok r) := by
   have hbnds := am1_off_bounds
   have hnLt : a.size < 2 ^ 64 := by have := hmA.noWrap; omega
   have hnDiv : UInt64.ofNat a.size >>> (2 : UInt8).toUInt64 = UInt64.ofNat (a.size / 4) := by
@@ -1197,13 +1197,14 @@ theorem ixmp_addmul1_adx_spec (textBase dstPtr aPtr m retAddr : Word)
       stT.core.readReg .r8 = UInt64.ofNat (a.size % 4) ∧
       stT.core.readReg .rsp = st0.core.readReg .rsp ∧
       CalleeSavedPreserved st0.core stT.core ∧
-      stT.core.memory.read64? (st0.core.readReg .rsp) = .ok retAddr := by
+      (∀ r, st0.core.memory.read64? (st0.core.readReg .rsp) = .ok r →
+            stT.core.memory.read64? (st0.core.readReg .rsp) = .ok r) := by
     by_cases hq : a.size / 4 = 0
     · have hrun : ByteEval.run ixmp_addmul1_adx_bytes textBase (am1_entry.length + 1) st0 =
           .ok { stE with rip := textBase + UInt64.ofNat am1_offTailC } := by
         rw [byteRun_add, hrunEntry]; simp [bind, Except.bind, ByteEval.run, hstepJz4, hq]
       refine ⟨am1_entry.length + 1, _, dst, 0, hrun, rfl, hszD, fun _ _ => rfl, ?_, hmD, hwD, hmA,
-        ?_, ?_, ?_, ?_, ?_, ?_, ?_, hret⟩
+        ?_, ?_, ?_, ?_, ?_, ?_, ?_, fun _ hr => hr⟩
       · simp [hq]
       · simp [stE, hq, readReg_setReg, hrdi]
       · simp [stE, hq, readReg_setReg, hrsi]
@@ -1236,7 +1237,7 @@ theorem ixmp_addmul1_adx_spec (textBase dstPtr aPtr m retAddr : Word)
         by rw [hr81]; simp [stE, readReg_setReg],
         by rw [hrsp1]; simp [stE, readReg_setReg],
         calleeSaved_trans hcsE hcs1,
-        hoth1 (st0.core.readReg .rsp) retAddr hrspDisj hrspAl hrspNo hret⟩
+        fun r hr => hoth1 (st0.core.readReg .rsp) r hrspDisj hrspAl hrspNo hr⟩
   obtain ⟨fuel2, stT, dst1, c1, hrun2, hripT, hsz1, hfr1, hnat1, hmD1, hwD1, hmA1,
           hrdi1, hrsi1, hrdx1, hrax1, hr81, hrsp1, hcs1, hret1⟩ := hphase2
   -- Phase 3: TailCheck (`test r8, r8`) + `jzSkip1` + optional `tail1` -> `am1_offRet`
@@ -1315,7 +1316,8 @@ theorem ixmp_addmul1_adx_spec (textBase dstPtr aPtr m retAddr : Word)
       stR.core.readReg .rax = c2 ∧
       stR.core.readReg .rsp = st0.core.readReg .rsp ∧
       CalleeSavedPreserved st0.core stR.core ∧
-      stR.core.memory.read64? (st0.core.readReg .rsp) = .ok retAddr := by
+      (∀ r, st0.core.memory.read64? (st0.core.readReg .rsp) = .ok r →
+            stR.core.memory.read64? (st0.core.readReg .rsp) = .ok r) := by
     by_cases hr : a.size % 4 = 0
     · have hrun : ByteEval.run ixmp_addmul1_adx_bytes textBase (fuel2 + am1_tailCheck.length + 1) st0 =
           .ok { stTC with rip := textBase + UInt64.ofNat am1_offRet } := by
@@ -1359,10 +1361,41 @@ theorem ixmp_addmul1_adx_spec (textBase dstPtr aPtr m retAddr : Word)
       refine ⟨fuel2 + am1_tailCheck.length + 1 + fuelT, stR, dst2, c2,
         by rw [byteRun_add, hrunPre]; exact hrunT, hripR, hsz2, hnatAll,
         hmD2, hmA2, hrax2, hrsp2.trans hrsp1, calleeSaved_trans hcs1 hcs2,
-        hoth2 (st0.core.readReg .rsp) retAddr hrspDisj hrspAl hrspNo hret1⟩
+        fun r hr => hoth2 (st0.core.readReg .rsp) r hrspDisj hrspAl hrspNo (hret1 r hr)⟩
   obtain ⟨fuel3, stR, dst2, c2, hrun3, hripR, hsz2, hnatAll, hmD2, hmA2,
           hraxR, hrspR, hcsR, hretR⟩ := hphase3
-  -- Phase 4: `ret`
+  exact ⟨fuel3, stR, dst2, hrun3, hripR, hrspR, hcsR, hsz2, by rw [hraxR]; exact hnatAll, hmD2, hmA2, hretR⟩
+
+/-- **Full Machine-Code Refinement Theorem for `ixmp_addmul1_adx` (over `X86.Spec.specRun`)**. -/
+theorem ixmp_addmul1_adx_spec (textBase dstPtr aPtr m retAddr : Word)
+    (dst a : Array UInt64) (st0 : ByteEval.State)
+    (hszD : dst.size = a.size)
+    (hdisj : DisjointRanges dstPtr a.size aPtr a.size)
+    (hrip0 : st0.rip = textBase)
+    (hmD : MemArray st0.core.memory dstPtr dst) (hwD : MemWritable st0.core.memory dstPtr a.size)
+    (hmA : MemArray st0.core.memory aPtr a)
+    (hrdi : st0.core.readReg .rdi = dstPtr) (hrsi : st0.core.readReg .rsi = aPtr)
+    (hrdx : st0.core.readReg .rdx = UInt64.ofNat a.size) (hrcx : st0.core.readReg .rcx = m)
+    (hrspAl : (st0.core.readReg .rsp).toNat % 8 = 0)
+    (hrspNo : (st0.core.readReg .rsp).toNat + 8 ≤ 2 ^ 64)
+    (hrspDisj : dstPtr.toNat + 8 * a.size ≤ (st0.core.readReg .rsp).toNat ∨
+                (st0.core.readReg .rsp).toNat + 8 ≤ dstPtr.toNat)
+    (hret : st0.core.memory.read64? (st0.core.readReg .rsp) = .ok retAddr) :
+    ∃ (fuel : Nat) (stF : ByteEval.State) (dst' : Array UInt64),
+      Spec.specRun ixmp_addmul1_adx_bytes textBase fuel (Spec.SpecState.ofByte st0) =
+        .ok (Spec.SpecState.ofByte stF) ∧
+      stF.rip = retAddr ∧
+      stF.core.readReg .rsp = st0.core.readReg .rsp + 8 ∧
+      CalleeSavedPreserved st0.core stF.core ∧
+      dst'.size = a.size ∧
+      natOfWindow dst' 0 a.size + (stF.core.readReg .rax).toNat * (2 ^ 64) ^ a.size =
+        natOfWindow dst 0 a.size + natOfWindow a 0 a.size * m.toNat ∧
+      MemArray stF.core.memory dstPtr dst' ∧
+      MemArray stF.core.memory aPtr a := by
+  have hbnds := am1_off_bounds
+  obtain ⟨fuel3, stR, dst2, hrun3, hripR, hrspR, hcsR, hsz2, hnatAll, hmD2, hmA2, hretPres⟩ :=
+    ixmp_addmul1_adx_body textBase dstPtr aPtr m dst a st0 hszD hdisj hrip0 hmD hwD hmA
+      hrdi hrsi hrdx hrcx hrspAl hrspNo hrspDisj
   have hpreRet : (rowsBytes (am1_entry ++ [am1_jzSkip4] ++ am1_loop4Body ++ [am1_jnz4] ++
       am1_tailCheck ++ [am1_jzSkip1] ++ am1_tail1Body ++ [am1_jnz1])).length = am1_offRet := by
     simp only [rowsBytes_append, rowsBytes_singleton, List.length_append,
@@ -1380,7 +1413,7 @@ theorem ixmp_addmul1_adx_spec (textBase dstPtr aPtr m retAddr : Word)
     rw [hbytesRet, byteStep_at _ [] hvRet.1 hvRet.2 textBase stR (by rw [hpreRet]; exact hripR)
         (by rw [hpreRet]; omega)]
     dsimp only [am1_retRow]
-    exact exec_ret retAddr _ stR (by rw [hrspR]; exact hretR)
+    exact exec_ret retAddr _ stR (by rw [hrspR]; exact hretPres retAddr hret)
   let stF : ByteEval.State := { stR with core := stR.core.setReg .rsp (stR.core.readReg .rsp + 8), rip := retAddr }
   have hrunAll : ByteEval.run ixmp_addmul1_adx_bytes textBase (fuel3 + 1) st0 = .ok stF := by
     rw [byteRun_add, hrun3]; simp [bind, Except.bind, ByteEval.run, hstepRet, stF]
@@ -1389,7 +1422,7 @@ theorem ixmp_addmul1_adx_spec (textBase dstPtr aPtr m retAddr : Word)
   refine ⟨fuel3 + 1, stF, dst2, specRun_of_byteRun hrunAll, rfl,
     by simp [stF, readReg_setReg, hrspR],
     calleeSaved_trans hcsR hcsF, hsz2,
-    by simp only [stF, readReg_setReg, hraxR]; exact hnatAll, hmD2, hmA2⟩
+    by simpa [stF, readReg_setReg] using hnatAll, hmD2, hmA2⟩
 
 /-- **Direct Bit-Exact Refinement of `IxMP.Mpn.addMulRow`**. -/
 theorem ixmp_addmul1_adx_refines_addMulRow (dst dst' a : Array UInt64) (j : Nat) (m carryOut : UInt64)
@@ -1573,10 +1606,11 @@ private theorem am2_off_bounds :
 /-- Pass 1 (17 insns) of `am2_loop4Body`. -/
 private theorem exec_am2_pass1
     (dstPtr aPtr m0 c0 : Word) (dst a : Array UInt64) (i : Nat)
+    {PrD : Nat → Prop} (hPrD : ∀ k < a.size, PrD k)
     (hsz : dst.size = a.size + 2) (hi : i + 4 ≤ a.size)
     (hdisj : DisjointRanges dstPtr (a.size + 2) aPtr a.size)
     (st : ByteEval.State)
-    (hmD : MemArray st.core.memory dstPtr dst) (hwD : MemWritable st.core.memory dstPtr (a.size + 2))
+    (hmD : MemArrayP st.core.memory dstPtr dst PrD) (hwD : MemWritable st.core.memory dstPtr (a.size + 2))
     (hmA : MemArray st.core.memory aPtr a)
     (hrdi : st.core.readReg .rdi = dstPtr + UInt64.ofNat (8 * i))
     (hrsi : st.core.readReg .rsi = aPtr + UInt64.ofNat (8 * i))
@@ -1634,7 +1668,7 @@ private theorem exec_am2_pass1
   let pof4 := decide (2 ^ 64 ≤ ptd.toNat + (0 : UInt64).toNat + (if pof3 then 1 else 0))
   let mem1 := st.core.memory.write64 (dstPtr + UInt64.ofNat (8 * i)) w0
   let arr1 := dst.set i w0 (by omega)
-  have hmD1 : MemArray mem1 dstPtr arr1 := memArray_write64 hmD (by omega) w0
+  have hmD1 : MemArrayP mem1 dstPtr arr1 PrD := memArrayP_write64 hmD (by omega) w0
   have hmA1 : MemArray mem1 aPtr a := memArray_write64_disjoint hmA hnoD hmD.aligned hdisj (by omega) w0
   let k0 := (st.core.setReg .rdx m0).setReg .r15 0
   let k1 := { ((((k0.setReg .rax p0lo).setReg .r10 p0hi).setReg .rax pt0).setReg .rax w0) with memory := mem1 }
@@ -1656,7 +1690,7 @@ private theorem exec_am2_pass1
       rw [mBase_eval, show ((k0.setReg .rax p0lo).setReg .r10 p0hi).readReg .rdi = st.core.readReg .rdi by
             simp [k0, readReg_setReg], hrdi,
           show signExtend32 (0 : Int32).toUInt32 = 0 from rfl, UInt64.add_zero]
-      exact read64?_of_memArray hmD (by omega))
+      exact read64?_of_memArrayP hmD (by omega) (hPrD i (by omega)))
     rw [show ((k0.setReg .rax p0lo).setReg .r10 p0hi).readReg .rax = p0lo by simp [readReg_setReg]]
     step_seq exec_adoxRR .rax .r8 false _ _ rfl
     rw [show (((k0.setReg .rax p0lo).setReg .r10 p0hi).setReg .rax pt0).readReg .rax = pt0 by simp [readReg_setReg],
@@ -1679,7 +1713,7 @@ private theorem exec_am2_pass1
       rw [mBase_eval, show (((k1.setReg .rax p1lo).setReg .r11 p1hi).setReg .r10 pt1).readReg .rdi = st.core.readReg .rdi by
             simp [k1, k0, readReg_withMem, readReg_setReg], hrdi,
           show signExtend32 (8 : Int32).toUInt32 = UInt64.ofNat (8 * 1) from rfl, addr_add_limb dstPtr i 1 (by omega)]
-      have hread := read64?_of_memArray hmD1 (show i + 1 < arr1.size by simp only [arr1, Array.size_set]; omega)
+      have hread := read64?_of_memArrayP hmD1 (show i + 1 < arr1.size by simp only [arr1, Array.size_set]; omega) (hPrD (i + 1) (by omega))
       have hget : arr1[i + 1]'(by simp only [arr1, Array.size_set]; omega) = d1 :=
         Array.getElem_set_ne (by omega) (by omega) (by omega)
       rw [hget] at hread; exact hread)
@@ -1697,7 +1731,7 @@ private theorem exec_am2_pass1
       rw [mBase_eval, show (((k1a.setReg .rax p2lo).setReg .r12 p2hi).setReg .r11 pt2).readReg .rdi = st.core.readReg .rdi by
             simp [k1a, k1, k0, readReg_withMem, readReg_setReg], hrdi,
           show signExtend32 (16 : Int32).toUInt32 = UInt64.ofNat (8 * 2) from rfl, addr_add_limb dstPtr i 2 (by omega)]
-      have hread := read64?_of_memArray hmD1 (show i + 2 < arr1.size by simp only [arr1, Array.size_set]; omega)
+      have hread := read64?_of_memArrayP hmD1 (show i + 2 < arr1.size by simp only [arr1, Array.size_set]; omega) (hPrD (i + 2) (by omega))
       have hget : arr1[i + 2]'(by simp only [arr1, Array.size_set]; omega) = d2 :=
         Array.getElem_set_ne (by omega) (by omega) (by omega)
       rw [hget] at hread; exact hread)
@@ -1715,7 +1749,7 @@ private theorem exec_am2_pass1
       rw [mBase_eval, show (((k1b.setReg .rax p3lo).setReg .r13 p3hi).setReg .r12 pt3).readReg .rdi = st.core.readReg .rdi by
             simp [k1b, k1a, k1, k0, readReg_withMem, readReg_setReg], hrdi,
           show signExtend32 (24 : Int32).toUInt32 = UInt64.ofNat (8 * 3) from rfl, addr_add_limb dstPtr i 3 (by omega)]
-      have hread := read64?_of_memArray hmD1 (show i + 3 < arr1.size by simp only [arr1, Array.size_set]; omega)
+      have hread := read64?_of_memArrayP hmD1 (show i + 3 < arr1.size by simp only [arr1, Array.size_set]; omega) (hPrD (i + 3) (by omega))
       have hget : arr1[i + 3]'(by simp only [arr1, Array.size_set]; omega) = d3 :=
         Array.getElem_set_ne (by omega) (by omega) (by omega)
       rw [hget] at hread; exact hread)
@@ -1967,10 +2001,11 @@ private theorem exec_am2_pass2
 /-- Straight-line effect of one 4-limb two-pass `am2_loop4Body` iteration (composed from Pass 1 + Pass 2). -/
 private theorem exec_am2_loop4Body
     (dstPtr aPtr m0 m1 c0 c1 : Word) (dst a : Array UInt64) (i cnt : Nat)
+    {PrD : Nat → Prop} (hPrD : ∀ k < a.size, PrD k)
     (hsz : dst.size = a.size + 2) (hi : i + 4 ≤ a.size) (hcnt : 1 ≤ cnt)
     (hdisj : DisjointRanges dstPtr (a.size + 2) aPtr a.size)
     (st : ByteEval.State)
-    (hmD : MemArray st.core.memory dstPtr dst) (hwD : MemWritable st.core.memory dstPtr (a.size + 2))
+    (hmD : MemArrayP st.core.memory dstPtr dst PrD) (hwD : MemWritable st.core.memory dstPtr (a.size + 2))
     (hmA : MemArray st.core.memory aPtr a)
     (hrdi : st.core.readReg .rdi = dstPtr + UInt64.ofNat (8 * i))
     (hrsi : st.core.readReg .rsi = aPtr + UInt64.ofNat (8 * i))
@@ -1987,7 +2022,7 @@ private theorem exec_am2_loop4Body
       natOfWindow dst' i 4 + (2 ^ 64) ^ 4 * (c0'.toNat + 2 ^ 64 * c1'.toNat) =
         natOfWindow dst i 4 + natOfWindow a i 4 * (m0.toNat + 2 ^ 64 * m1.toNat) +
           (c0.toNat + 2 ^ 64 * c1.toNat) ∧
-      MemArray st'.core.memory dstPtr dst' ∧
+      MemArrayP st'.core.memory dstPtr dst' PrD ∧
       MemWritable st'.core.memory dstPtr (a.size + 2) ∧
       MemArray st'.core.memory aPtr a ∧
       st'.core.readReg .rdi = dstPtr + UInt64.ofNat (8 * (i + 4)) ∧
@@ -2006,10 +2041,10 @@ private theorem exec_am2_loop4Body
   have hnoD := hmD.noWrap; rw [hsz] at hnoD
   obtain ⟨st1, w0, w1, w2, w3, w4, hseq1, hp1, hmem1, hrdi1, hrsi1, hrbp1, hrbx1, hr9_1,
           hr10_1, hr11_1, hr12_1, hr13_1, hrcx1, hr14_1, hrsp1⟩ :=
-    exec_am2_pass1 dstPtr aPtr m0 c0 dst a i hsz hi hdisj st hmD hwD hmA hrdi hrsi hrbp hr8
+    exec_am2_pass1 dstPtr aPtr m0 c0 dst a i hPrD hsz hi hdisj st hmD hwD hmA hrdi hrsi hrbp hr8
   let arr1 := dst.set i w0 (by omega)
-  have hmD1 : MemArray st1.core.memory dstPtr arr1 := by
-    rw [hmem1]; exact memArray_write64 hmD (by omega) w0
+  have hmD1 : MemArrayP st1.core.memory dstPtr arr1 PrD := by
+    rw [hmem1]; exact memArrayP_write64 hmD (by omega) w0
   have hwD1 : MemWritable st1.core.memory dstPtr (a.size + 2) := by
     rw [hmem1]; exact memWritable_write64 hwD _ _
   have hmA1 : MemArray st1.core.memory aPtr a := by
@@ -2025,9 +2060,9 @@ private theorem exec_am2_loop4Body
   let arr2 := arr1.set (i + 1) u0 (by simp only [arr1, Array.size_set]; omega)
   let arr3 := arr2.set (i + 2) u1 (by simp only [arr2, arr1, Array.size_set]; omega)
   let arr4 := arr3.set (i + 3) u2 (by simp only [arr3, arr2, arr1, Array.size_set]; omega)
-  have hmD4 : MemArray st2.core.memory dstPtr arr4 := by
+  have hmD4 : MemArrayP st2.core.memory dstPtr arr4 PrD := by
     rw [hmem2]
-    exact memArray_write64 (memArray_write64 (memArray_write64 hmD1
+    exact memArrayP_write64 (memArrayP_write64 (memArrayP_write64 hmD1
       (by simp only [arr1, Array.size_set]; omega) u0)
       (by simp only [arr1, Array.size_set]; omega) u1)
       (by simp only [arr1, Array.size_set]; omega) u2
@@ -2079,10 +2114,11 @@ private theorem exec_am2_loop4Body
 /-- Straight-line effect of one 1-limb two-pass `am2_tail1Body` iteration. -/
 private theorem exec_am2_tail1Body
     (dstPtr aPtr m0 m1 c0 c1 : Word) (dst a : Array UInt64) (i cnt : Nat)
+    {PrD : Nat → Prop} (hPrD : ∀ k < a.size, PrD k)
     (hsz : dst.size = a.size + 2) (hi : i < a.size) (hcnt : 1 ≤ cnt)
     (hdisj : DisjointRanges dstPtr (a.size + 2) aPtr a.size)
     (st : ByteEval.State)
-    (hmD : MemArray st.core.memory dstPtr dst) (hwD : MemWritable st.core.memory dstPtr (a.size + 2))
+    (hmD : MemArrayP st.core.memory dstPtr dst PrD) (hwD : MemWritable st.core.memory dstPtr (a.size + 2))
     (hmA : MemArray st.core.memory aPtr a)
     (hrdi : st.core.readReg .rdi = dstPtr + UInt64.ofNat (8 * i))
     (hrsi : st.core.readReg .rsi = aPtr + UInt64.ofNat (8 * i))
@@ -2099,7 +2135,7 @@ private theorem exec_am2_tail1Body
       natOfWindow dst' i 1 + 2 ^ 64 * (c0'.toNat + 2 ^ 64 * c1'.toNat) =
         natOfWindow dst i 1 + natOfWindow a i 1 * (m0.toNat + 2 ^ 64 * m1.toNat) +
           (c0.toNat + 2 ^ 64 * c1.toNat) ∧
-      MemArray st'.core.memory dstPtr dst' ∧
+      MemArrayP st'.core.memory dstPtr dst' PrD ∧
       MemWritable st'.core.memory dstPtr (a.size + 2) ∧
       MemArray st'.core.memory aPtr a ∧
       st'.core.readReg .rdi = dstPtr + UInt64.ofNat (8 * (i + 1)) ∧
@@ -2167,7 +2203,7 @@ private theorem exec_am2_tail1Body
       rw [mBase_eval, show ((k0.setReg .rax p0lo).setReg .r10 p0hi).readReg .rdi = st.core.readReg .rdi by
             simp [k0, readReg_setReg], hrdi,
           show signExtend32 (0 : Int32).toUInt32 = 0 from rfl, UInt64.add_zero]
-      exact read64?_of_memArray hmD (by omega))
+      exact read64?_of_memArrayP hmD (by omega) (hPrD i (by omega)))
     rw [show ((k0.setReg .rax p0lo).setReg .r10 p0hi).readReg .rax = p0lo by simp [readReg_setReg]]
     step_seq exec_adoxRR .rax .r8 false _ _ rfl
     rw [show (((k0.setReg .rax p0lo).setReg .r10 p0hi).setReg .rax pt0).readReg .rax = pt0 by simp [readReg_setReg],
@@ -2245,7 +2281,7 @@ private theorem exec_am2_tail1Body
     exact adx_twoPass1_combine d0 a0 m0 m1 c0 c1 w0 w1 c0' c1' hp1 hp2
   have hcntSub := u64_ofNat_sub1 hcnt
   refine ⟨_, arr1, c0', c1', hseq, rfl, by simp [arr1], ?_, hnat1,
-    memArray_write64 hmD (by omega) w0, memWritable_write64 hwD _ _, hmA1,
+    memArrayP_write64 hmD (by omega) w0, memWritable_write64 hwD _ _, hmA1,
     ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
   · intro k hk
     by_cases hkl : k < dst.size
@@ -2265,11 +2301,12 @@ private theorem exec_am2_tail1Body
     exact read64?_write64_disjoint hnoD hmD.aligned hal hno hdisjO (by omega) hread
 
 private theorem run_am2_loop4 (textBase dstPtr aPtr m0 m1 : Word) (a : Array UInt64)
+    {PrD : Nat → Prop} (hPrD : ∀ k < a.size, PrD k)
     (hdisj : DisjointRanges dstPtr (a.size + 2) aPtr a.size) :
     ∀ (k : Nat) (i : Nat) (dst : Array UInt64) (c0 c1 : Word) (st : ByteEval.State),
       1 ≤ k → i + 4 * k ≤ a.size → dst.size = a.size + 2 →
       st.rip = textBase + UInt64.ofNat am2_offLoop4 →
-      MemArray st.core.memory dstPtr dst → MemWritable st.core.memory dstPtr (a.size + 2) →
+      MemArrayP st.core.memory dstPtr dst PrD → MemWritable st.core.memory dstPtr (a.size + 2) →
       MemArray st.core.memory aPtr a →
       st.core.readReg .rdi = dstPtr + UInt64.ofNat (8 * i) →
       st.core.readReg .rsi = aPtr + UInt64.ofNat (8 * i) →
@@ -2286,7 +2323,7 @@ private theorem run_am2_loop4 (textBase dstPtr aPtr m0 m1 : Word) (a : Array UIn
         natOfWindow dst' i (4 * k) + (2 ^ 64) ^ (4 * k) * (c0'.toNat + 2 ^ 64 * c1'.toNat) =
           natOfWindow dst i (4 * k) + natOfWindow a i (4 * k) * (m0.toNat + 2 ^ 64 * m1.toNat) +
             (c0.toNat + 2 ^ 64 * c1.toNat) ∧
-        MemArray st'.core.memory dstPtr dst' ∧
+        MemArrayP st'.core.memory dstPtr dst' PrD ∧
         MemWritable st'.core.memory dstPtr (a.size + 2) ∧
         MemArray st'.core.memory aPtr a ∧
         st'.core.readReg .rdi = dstPtr + UInt64.ofNat (8 * (i + 4 * k)) ∧
@@ -2324,7 +2361,7 @@ private theorem run_am2_loop4 (textBase dstPtr aPtr m0 m1 : Word) (a : Array UIn
       intro i dst c0 c1 st _ hik hszD hrip hmD hwD hmA hrdi hrsi hrbp hrbx hr8 hr9 hrcx
       obtain ⟨st1, dst1, c0_1, c1_1, hseq, hrip1, hsz1, hfr1, hnat1, hmD1, hwD1, hmA1,
               hrdi1, hrsi1, hrbp1, hrbx1, hr81, hr91, hrcx1, hr141, hrsp1, hzf1, hoth1⟩ :=
-        exec_am2_loop4Body dstPtr aPtr m0 m1 c0 c1 dst a i (k' + 1) hszD (by omega) (by omega) hdisj
+        exec_am2_loop4Body dstPtr aPtr m0 m1 c0 c1 dst a i (k' + 1) hPrD hszD (by omega) (by omega) hdisj
           st hmD hwD hmA hrdi hrsi hrbp hrbx hr8 hr9 hrcx
       have hrunBody : ByteEval.run ixmp_addmul2_adx_bytes textBase am2_loop4Body.length st = .ok st1 := by
         rw [hbytesSplit]
@@ -2408,11 +2445,12 @@ private theorem run_am2_loop4 (textBase dstPtr aPtr m0 m1 : Word) (a : Array UIn
             omega
 
 private theorem run_am2_tail1 (textBase dstPtr aPtr m0 m1 : Word) (a : Array UInt64)
+    {PrD : Nat → Prop} (hPrD : ∀ k < a.size, PrD k)
     (hdisj : DisjointRanges dstPtr (a.size + 2) aPtr a.size) :
     ∀ (k : Nat) (i : Nat) (dst : Array UInt64) (c0 c1 : Word) (st : ByteEval.State),
       1 ≤ k → i + k ≤ a.size → dst.size = a.size + 2 →
       st.rip = textBase + UInt64.ofNat am2_offTail1 →
-      MemArray st.core.memory dstPtr dst → MemWritable st.core.memory dstPtr (a.size + 2) →
+      MemArrayP st.core.memory dstPtr dst PrD → MemWritable st.core.memory dstPtr (a.size + 2) →
       MemArray st.core.memory aPtr a →
       st.core.readReg .rdi = dstPtr + UInt64.ofNat (8 * i) →
       st.core.readReg .rsi = aPtr + UInt64.ofNat (8 * i) →
@@ -2429,7 +2467,7 @@ private theorem run_am2_tail1 (textBase dstPtr aPtr m0 m1 : Word) (a : Array UIn
         natOfWindow dst' i k + (2 ^ 64) ^ k * (c0'.toNat + 2 ^ 64 * c1'.toNat) =
           natOfWindow dst i k + natOfWindow a i k * (m0.toNat + 2 ^ 64 * m1.toNat) +
             (c0.toNat + 2 ^ 64 * c1.toNat) ∧
-        MemArray st'.core.memory dstPtr dst' ∧
+        MemArrayP st'.core.memory dstPtr dst' PrD ∧
         MemWritable st'.core.memory dstPtr (a.size + 2) ∧
         MemArray st'.core.memory aPtr a ∧
         st'.core.readReg .rdi = dstPtr + UInt64.ofNat (8 * (i + k)) ∧
@@ -2467,7 +2505,7 @@ private theorem run_am2_tail1 (textBase dstPtr aPtr m0 m1 : Word) (a : Array UIn
       intro i dst c0 c1 st _ hik hszD hrip hmD hwD hmA hrdi hrsi hrbp hrbx hr8 hr9 hr14
       obtain ⟨st1, dst1, c0_1, c1_1, hseq, hrip1, hsz1, hfr1, hnat1, hmD1, hwD1, hmA1,
               hrdi1, hrsi1, hrbp1, hrbx1, hr81, hr91, hr141, hrsp1, hzf1, hoth1⟩ :=
-        exec_am2_tail1Body dstPtr aPtr m0 m1 c0 c1 dst a i (k' + 1) hszD (by omega) (by omega) hdisj
+        exec_am2_tail1Body dstPtr aPtr m0 m1 c0 c1 dst a i (k' + 1) hPrD hszD (by omega) (by omega) hdisj
           st hmD hwD hmA hrdi hrsi hrbp hrbx hr8 hr9 hr14
       have hrunBody : ByteEval.run ixmp_addmul2_adx_bytes textBase am2_tail1Body.length st = .ok st1 := by
         rw [hbytesSplit]
@@ -2556,13 +2594,14 @@ private theorem sub_u64_exact (base : Word) (k : Nat) (hk : k ≤ base.toNat) :
   · rw [UInt64.toNat_ofNat', Nat.mod_eq_of_lt hklt]
   · exact UInt64.le_iff_toNat_le.mpr (by rw [UInt64.toNat_ofNat', Nat.mod_eq_of_lt hklt]; exact hk)
 
-/-- **Full Machine-Code Refinement Theorem for `ixmp_addmul2_adx` (over `X86.Spec.specRun`)**. -/
-theorem ixmp_addmul2_adx_spec (textBase dstPtr aPtr m0 m1 retAddr : Word)
+/-- Body execution theorem for `ixmp_addmul2_adx` stopping at `am2_offRet` (no `ret` step, no `hret`). -/
+theorem ixmp_addmul2_adx_body (textBase dstPtr aPtr m0 m1 : Word)
     (dst a stkInit : Array UInt64) (st0 : ByteEval.State)
+    {PrD : Nat → Prop} (hPrD : ∀ k < a.size, PrD k)
     (hszD : dst.size = a.size + 2) (hszStk : stkInit.size = 6)
     (hdisj : DisjointRanges dstPtr (a.size + 2) aPtr a.size)
     (hrip0 : st0.rip = textBase)
-    (hmD : MemArray st0.core.memory dstPtr dst) (hwD : MemWritable st0.core.memory dstPtr (a.size + 2))
+    (hmD : MemArrayP st0.core.memory dstPtr dst PrD) (hwD : MemWritable st0.core.memory dstPtr (a.size + 2))
     (hmA : MemArray st0.core.memory aPtr a)
     (hrdi : st0.core.readReg .rdi = dstPtr) (hrsi : st0.core.readReg .rsi = aPtr)
     (hrdx : st0.core.readReg .rdx = UInt64.ofNat a.size)
@@ -2573,20 +2612,20 @@ theorem ixmp_addmul2_adx_spec (textBase dstPtr aPtr m0 m1 retAddr : Word)
     (hmStk : MemArray st0.core.memory (st0.core.readReg .rsp - 48) stkInit)
     (hwStk : MemWritable st0.core.memory (st0.core.readReg .rsp - 48) 6)
     (hdisjStkD : DisjointRanges dstPtr (a.size + 2) (st0.core.readReg .rsp - 48) 7)
-    (hdisjStkA : DisjointRanges (st0.core.readReg .rsp - 48) 6 aPtr a.size)
-    (hret : st0.core.memory.read64? (st0.core.readReg .rsp) = .ok retAddr) :
-    ∃ (fuel : Nat) (stF : ByteEval.State) (dst' : Array UInt64),
-      Spec.specRun ixmp_addmul2_adx_bytes textBase fuel (Spec.SpecState.ofByte st0) =
-        .ok (Spec.SpecState.ofByte stF) ∧
-      stF.rip = retAddr ∧
-      stF.core.readReg .rsp = st0.core.readReg .rsp + 8 ∧
-      CalleeSavedPreserved st0.core stF.core ∧
+    (hdisjStkA : DisjointRanges (st0.core.readReg .rsp - 48) 6 aPtr a.size) :
+    ∃ (fuel : Nat) (stR : ByteEval.State) (dst' : Array UInt64),
+      ByteEval.run ixmp_addmul2_adx_bytes textBase fuel st0 = .ok stR ∧
+      stR.rip = textBase + UInt64.ofNat am2_offRet ∧
+      stR.core.readReg .rsp = st0.core.readReg .rsp ∧
+      CalleeSavedPreserved st0.core stR.core ∧
       dst'.size = a.size + 2 ∧
       natOfWindow dst' 0 (a.size + 2) =
         natOfWindow dst 0 a.size + natOfWindow a 0 a.size * (m0.toNat + 2 ^ 64 * m1.toNat) ∧
-      stF.core.readReg .rax = limbAt dst' (a.size + 1) ∧
-      MemArray stF.core.memory dstPtr dst' ∧
-      MemArray stF.core.memory aPtr a := by
+      stR.core.readReg .rax = limbAt dst' (a.size + 1) ∧
+      MemArrayP stR.core.memory dstPtr dst' PrD ∧
+      MemArray stR.core.memory aPtr a ∧
+      (∀ r, st0.core.memory.read64? (st0.core.readReg .rsp) = .ok r →
+            stR.core.memory.read64? (st0.core.readReg .rsp) = .ok r) := by
   have hbnds := am2_off_bounds
   have hnLt : a.size < 2 ^ 64 := by have := hmA.noWrap; omega
   have hnoD := hmD.noWrap; rw [hszD] at hnoD
@@ -2673,17 +2712,18 @@ theorem ixmp_addmul2_adx_spec (textBase dstPtr aPtr m0 m1 retAddr : Word)
       | 4, _ => simp only [stk6, stk5, stk4, stk3, stk2]; rw [Array.getElem_set_ne (by simp [stk1, hszStk]) (by simp [stk1, hszStk]) (by omega), Array.getElem_set_ne (by simp [stk1, hszStk]) (by simp [stk1, hszStk]) (by omega), Array.getElem_set_ne (by simp [stk1, hszStk]) (by simp [stk1, hszStk]) (by omega), Array.getElem_set_ne (by simp [stk1, hszStk]) (by simp [stk1, hszStk]) (by omega), Array.getElem_set_self]; rfl
       | 5, _ => simp only [stk6, stk5, stk4, stk3, stk2, stk1]; rw [Array.getElem_set_ne (by simp [hszStk]) (by simp [hszStk]) (by omega), Array.getElem_set_ne (by simp [hszStk]) (by simp [hszStk]) (by omega), Array.getElem_set_ne (by simp [hszStk]) (by simp [hszStk]) (by omega), Array.getElem_set_ne (by simp [hszStk]) (by simp [hszStk]) (by omega), Array.getElem_set_ne (by simp [hszStk]) (by simp [hszStk]) (by omega), Array.getElem_set_self]; rfl
     rw [← hget]; exact hr
-  have hms_ret : ms6.read64? rsp0 = .ok retAddr := by
+  have hms_ret : ∀ r, st0.core.memory.read64? rsp0 = .ok r → ms6.read64? rsp0 = .ok r := by
+    intro r hr
     have hdisjRet : stkBase.toNat + 8 * 6 ≤ rsp0.toNat ∨ rsp0.toNat + 8 ≤ stkBase.toNat := Or.inl (by omega)
     exact read64?_write64_disjoint hstkNo6 hstkAl hrspAl hrspNo hdisjRet (by omega)
       (read64?_write64_disjoint hstkNo6 hstkAl hrspAl hrspNo hdisjRet (by omega)
         (read64?_write64_disjoint hstkNo6 hstkAl hrspAl hrspNo hdisjRet (by omega)
           (read64?_write64_disjoint hstkNo6 hstkAl hrspAl hrspNo hdisjRet (by omega)
             (read64?_write64_disjoint hstkNo6 hstkAl hrspAl hrspNo hdisjRet (by omega)
-              (read64?_write64_disjoint hstkNo6 hstkAl hrspAl hrspNo hdisjRet (by omega) hret)))))
-  have hmD_ms6 : MemArray ms6 dstPtr dst :=
-    memArray_write64_disjoint (memArray_write64_disjoint (memArray_write64_disjoint
-      (memArray_write64_disjoint (memArray_write64_disjoint (memArray_write64_disjoint hmD
+              (read64?_write64_disjoint hstkNo6 hstkAl hrspAl hrspNo hdisjRet (by omega) hr)))))
+  have hmD_ms6 : MemArrayP ms6 dstPtr dst PrD :=
+    memArrayP_write64_disjoint (memArrayP_write64_disjoint (memArrayP_write64_disjoint
+      (memArrayP_write64_disjoint (memArrayP_write64_disjoint (memArrayP_write64_disjoint hmD
         hstkNo6 hstkAl (by rw [hszD]; exact hdisjStkD6) (by omega) rbx0)
         hstkNo6 hstkAl (by rw [hszD]; exact hdisjStkD6) (by omega) rbp0)
         hstkNo6 hstkAl (by rw [hszD]; exact hdisjStkD6) (by omega) r12_0)
@@ -2838,7 +2878,7 @@ theorem ixmp_addmul2_adx_spec (textBase dstPtr aPtr m0 m1 retAddr : Word)
       (∀ idx, 4 * (a.size / 4) ≤ idx → limbAt dst1 idx = limbAt dst idx) ∧
       natOfWindow dst1 0 (4 * (a.size / 4)) + (2 ^ 64) ^ (4 * (a.size / 4)) * (c0_1.toNat + 2 ^ 64 * c1_1.toNat) =
         natOfWindow dst 0 (4 * (a.size / 4)) + natOfWindow a 0 (4 * (a.size / 4)) * (m0.toNat + 2 ^ 64 * m1.toNat) ∧
-      MemArray stT.core.memory dstPtr dst1 ∧
+      MemArrayP stT.core.memory dstPtr dst1 PrD ∧
       MemWritable stT.core.memory dstPtr (a.size + 2) ∧
       MemArray stT.core.memory aPtr a ∧
       stT.core.readReg .rdi = dstPtr + UInt64.ofNat (8 * (4 * (a.size / 4))) ∧
@@ -2851,7 +2891,7 @@ theorem ixmp_addmul2_adx_spec (textBase dstPtr aPtr m0 m1 retAddr : Word)
       stT.core.readReg .rsp = stkBase ∧
       (∀ j : Nat, (hj : j < 6) → stT.core.memory.read64? (stkBase + UInt64.ofNat (8 * j)) =
         .ok (#[r15_0, r14_0, r13_0, r12_0, rbp0, rbx0][j]'(by simpa using hj))) ∧
-      stT.core.memory.read64? rsp0 = .ok retAddr := by
+      (∀ r, st0.core.memory.read64? rsp0 = .ok r → stT.core.memory.read64? rsp0 = .ok r) := by
     by_cases hq : a.size / 4 = 0
     · have hrun : ByteEval.run ixmp_addmul2_adx_bytes textBase (am2_entry.length + 1) st0 =
           .ok { stE with rip := textBase + UInt64.ofNat am2_offTailC } := by
@@ -2873,7 +2913,7 @@ theorem ixmp_addmul2_adx_spec (textBase dstPtr aPtr m0 m1 retAddr : Word)
         rw [byteRun_add, hrunEntry]; simp [bind, Except.bind, ByteEval.run, hstepJz4, hne]
       obtain ⟨fuelL, stT, dst1, c0_1, c1_1, hrunL, hripT, hsz1, hfr1, hnat1, hmD1, hwD1, hmA1,
               hrdi1, hrsi1, hrbp1, hrbx1, hr81, hr91, hr141, hrsp1, hoth1⟩ :=
-        run_am2_loop4 textBase dstPtr aPtr m0 m1 a hdisj (a.size / 4) 0 dst 0 0
+        run_am2_loop4 textBase dstPtr aPtr m0 m1 a hPrD hdisj (a.size / 4) 0 dst 0 0
           { stE with rip := textBase + UInt64.ofNat am2_offLoop4 }
           (by omega) (by omega) hszD rfl hmD_ms6 hwD_ms6 hmA_ms6
           (by simp [stE, cP6, cP5, cP4, cP3, cP2, cP1, readReg_withMem, readReg_setReg, hrdi])
@@ -2893,10 +2933,11 @@ theorem ixmp_addmul2_adx_spec (textBase dstPtr aPtr m0 m1 retAddr : Word)
         fun j hj => hoth1 _ _ (hstkDisjAddr j (by omega)).1 (hstkDisjAddr j (by omega)).2.1
           (hstkDisjAddr j (by omega)).2.2 (hms_read j hj),
         ?_⟩
+      intro r hr
       have h6 := hstkDisjAddr 6 (by omega)
       have h6eq : stkBase + UInt64.ofNat (8 * 6) = rsp0 := by rw [hstkSlot 6 (by omega)]; simp
       rw [h6eq] at h6
-      exact hoth1 rsp0 retAddr h6.1 h6.2.1 h6.2.2 hms_ret
+      exact hoth1 rsp0 r h6.1 h6.2.1 h6.2.2 (hms_ret r hr)
   obtain ⟨fuel2, stT, dst1, c0_1, c1_1, hrun2, hripT, hsz1, hfr1, hnat1, hmD1, hwD1, hmA1,
           hrdi1, hrsi1, hrbp1, hrbx1, hr81, hr91, hr141, hrsp1, hstk1, hret1⟩ := hphase2
   -- Phase 3: TailCheck (`test r14, r14`) + `jzSkip1` + optional `tail1` -> `am2_offDone`
@@ -2970,7 +3011,7 @@ theorem ixmp_addmul2_adx_spec (textBase dstPtr aPtr m0 m1 retAddr : Word)
       dst2.size = a.size + 2 ∧
       natOfWindow dst2 0 a.size + (2 ^ 64) ^ a.size * (c0_2.toNat + 2 ^ 64 * c1_2.toNat) =
         natOfWindow dst 0 a.size + natOfWindow a 0 a.size * (m0.toNat + 2 ^ 64 * m1.toNat) ∧
-      MemArray stD.core.memory dstPtr dst2 ∧
+      MemArrayP stD.core.memory dstPtr dst2 PrD ∧
       MemWritable stD.core.memory dstPtr (a.size + 2) ∧
       MemArray stD.core.memory aPtr a ∧
       stD.core.readReg .rdi = dstPtr + UInt64.ofNat (8 * a.size) ∧
@@ -2979,7 +3020,7 @@ theorem ixmp_addmul2_adx_spec (textBase dstPtr aPtr m0 m1 retAddr : Word)
       stD.core.readReg .rsp = stkBase ∧
       (∀ j : Nat, (hj : j < 6) → stD.core.memory.read64? (stkBase + UInt64.ofNat (8 * j)) =
         .ok (#[r15_0, r14_0, r13_0, r12_0, rbp0, rbx0][j]'(by simpa using hj))) ∧
-      stD.core.memory.read64? rsp0 = .ok retAddr := by
+      (∀ r, st0.core.memory.read64? rsp0 = .ok r → stD.core.memory.read64? rsp0 = .ok r) := by
     by_cases hr : a.size % 4 = 0
     · have hrun : ByteEval.run ixmp_addmul2_adx_bytes textBase (fuel2 + am2_tailCheck.length + 1) st0 =
           .ok { stTC with rip := textBase + UInt64.ofNat am2_offDone } := by
@@ -2996,7 +3037,7 @@ theorem ixmp_addmul2_adx_spec (textBase dstPtr aPtr m0 m1 retAddr : Word)
         simp [bind, Except.bind, hrunTC, ByteEval.run, hstepJz1, hne]
       obtain ⟨fuelT, stD, dst2, c0_2, c1_2, hrunT, hripD, hsz2, hfr2, hnat2, hmD2, hwD2, hmA2,
               hrdi2, hr82, hr92, hrsp2, hoth2⟩ :=
-        run_am2_tail1 textBase dstPtr aPtr m0 m1 a hdisj (a.size % 4) (4 * (a.size / 4)) dst1 c0_1 c1_1
+        run_am2_tail1 textBase dstPtr aPtr m0 m1 a hPrD hdisj (a.size % 4) (4 * (a.size / 4)) dst1 c0_1 c1_1
           { stTC with rip := textBase + UInt64.ofNat am2_offTail1 }
           (by omega) (by omega) hsz1 rfl hmD1 hwD1 hmA1 hrdi1 hrsi1 hrbp1 hrbx1 hr81 hr91 hr141
       have hnEq : 4 * (a.size / 4) + a.size % 4 = a.size := by omega
@@ -3028,19 +3069,20 @@ theorem ixmp_addmul2_adx_spec (textBase dstPtr aPtr m0 m1 retAddr : Word)
         fun j hj => hoth2 _ _ (hstkDisjAddr j (by omega)).1 (hstkDisjAddr j (by omega)).2.1
           (hstkDisjAddr j (by omega)).2.2 (hstk1 j hj),
         ?_⟩
+      intro r hr
       have h6 := hstkDisjAddr 6 (by omega)
       have h6eq : stkBase + UInt64.ofNat (8 * 6) = rsp0 := by rw [hstkSlot 6 (by omega)]; simp
       rw [h6eq] at h6
-      exact hoth2 rsp0 retAddr h6.1 h6.2.1 h6.2.2 hret1
+      exact hoth2 rsp0 r h6.1 h6.2.1 h6.2.2 (hret1 r hr)
   obtain ⟨fuel3, stD, dst2, c0_2, c1_2, hrun3, hripD, hsz2, hnatAll, hmD2, hwD2, hmA2,
           hrdiD, hr8D, hr9D, hrspD, hstkD, hretD⟩ := hphase3
-  -- Phase 4: `am2_done` (store `dst[n]:=c0, dst[n+1]:=c1`, `rax:=c1`, pop 6 regs) + `ret`
+  -- Phase 4: `am2_done` (store `dst[n]:=c0, dst[n+1]:=c1`, `rax:=c1`, pop 6 regs)
   let md1 := stD.core.memory.write64 (dstPtr + UInt64.ofNat (8 * a.size)) c0_2
   let md2 := md1.write64 (dstPtr + UInt64.ofNat (8 * (a.size + 1))) c1_2
   let dst3a := dst2.set a.size c0_2 (by omega)
   let dst3 := dst3a.set (a.size + 1) c1_2 (by simp only [dst3a, Array.size_set]; omega)
-  have hmD3 : MemArray md2 dstPtr dst3 :=
-    memArray_write64 (memArray_write64 hmD2 (by omega) c0_2) (by simp only [Array.size_set]; omega) c1_2
+  have hmD3 : MemArrayP md2 dstPtr dst3 PrD :=
+    memArrayP_write64 (memArrayP_write64 hmD2 (by omega) c0_2) (by simp only [Array.size_set]; omega) c1_2
   have hmA3 : MemArray md2 aPtr a :=
     memArray_write64_disjoint (memArray_write64_disjoint hmA2 hnoD hmD2.aligned hdisj (by omega) c0_2)
       hnoD hmD2.aligned hdisj (by omega) c1_2
@@ -3050,12 +3092,13 @@ theorem ixmp_addmul2_adx_spec (textBase dstPtr aPtr m0 m1 retAddr : Word)
       (hstkDisjAddr j (by omega)).1 (by omega)
       (read64?_write64_disjoint hnoD hmD2.aligned (hstkDisjAddr j (by omega)).2.1 (hstkDisjAddr j (by omega)).2.2
         (hstkDisjAddr j (by omega)).1 (by omega) (hstkD j hj))
-  have hretD2 : md2.read64? rsp0 = .ok retAddr := by
+  have hretD2 : ∀ r, st0.core.memory.read64? rsp0 = .ok r → md2.read64? rsp0 = .ok r := by
+    intro r hr
     have h6 := hstkDisjAddr 6 (by omega)
     have h6eq : stkBase + UInt64.ofNat (8 * 6) = rsp0 := by rw [hstkSlot 6 (by omega)]; simp
     rw [h6eq] at h6
     exact read64?_write64_disjoint hnoD hmD2.aligned h6.2.1 h6.2.2 h6.1 (by omega)
-      (read64?_write64_disjoint hnoD hmD2.aligned h6.2.1 h6.2.2 h6.1 (by omega) hretD)
+      (read64?_write64_disjoint hnoD hmD2.aligned h6.2.1 h6.2.2 h6.1 (by omega) (hretD r hr))
   have hstkAdd : ∀ j : Nat, j < 6 → stkBase + UInt64.ofNat (8 * j) + 8 = stkBase + UInt64.ofNat (8 * (j + 1)) := by
     intro j hj; exact addr_add_limb stkBase j 1 (by omega)
   let cD0 : Core := ({ stD.core with memory := md2 } : Core).setReg .rax c1_2
@@ -3151,25 +3194,8 @@ theorem ixmp_addmul2_adx_spec (textBase dstPtr aPtr m0 m1 retAddr : Word)
   have hrspR : stR.core.readReg .rsp = rsp0 := by
     have h6eq : stkBase + UInt64.ofNat (8 * 6) = rsp0 := by rw [hstkSlot 6 (by omega)]; simp
     simp only [stR, cR, readReg_setReg]; exact h6eq
-  have hpreRet : (rowsBytes (am2_entry ++ [am2_jzSkip4] ++ am2_loop4Body ++ [am2_jnz4] ++
-      am2_tailCheck ++ [am2_jzSkip1] ++ am2_tail1Body ++ [am2_jnz1] ++ am2_done)).length = am2_offRet := by
-    rw [rowsBytes_append, List.length_append, hpreDone]; unfold am2_offRet; rfl
-  have hbytesRet : ixmp_addmul2_adx_bytes =
-      ⟨(rowsBytes (am2_entry ++ [am2_jzSkip4] ++ am2_loop4Body ++ [am2_jnz4] ++
-          am2_tailCheck ++ [am2_jzSkip1] ++ am2_tail1Body ++ [am2_jnz1] ++ am2_done) ++
-        Encode.encodeList am2_retRow.1 am2_retRow.2 ++ []).toArray⟩ := by
-    simp only [ixmp_addmul2_adx_bytes, ixmp_addmul2_adx_rows, rowsBytes_append, rowsBytes_singleton, List.append_nil, List.append_assoc]
-  have hvRet : am2_retRow.1 ∈ Op.rows ∧ am2_retRow.1.argsOk am2_retRow.2 = true :=
-    rowsValid_mem am2_rows_valid am2_retRow (by simp only [ixmp_addmul2_adx_rows, List.mem_append, List.mem_singleton, or_true])
-  have hstepRet : ByteEval.step ixmp_addmul2_adx_bytes textBase stR =
-      .ok { stR with core := stR.core.setReg .rsp (stR.core.readReg .rsp + 8), rip := retAddr } := by
-    rw [hbytesRet, byteStep_at _ [] hvRet.1 hvRet.2 textBase stR (by rw [hpreRet]) (by rw [hpreRet]; omega)]
-    dsimp only [am2_retRow]
-    exact exec_ret retAddr _ stR (by rw [hrspR]; exact hretD2)
-  let stF : ByteEval.State := { stR with core := stR.core.setReg .rsp (stR.core.readReg .rsp + 8), rip := retAddr }
-  have hrunAll : ByteEval.run ixmp_addmul2_adx_bytes textBase (fuel3 + am2_done.length + 1) st0 = .ok stF := by
-    rw [byteRun_add, byteRun_add, hrun3]
-    simp [bind, Except.bind, hrunDone, ByteEval.run, hstepRet, stF]
+  have hrunPre : ByteEval.run ixmp_addmul2_adx_bytes textBase (fuel3 + am2_done.length) st0 = .ok stR := by
+    rw [byteRun_add, hrun3]; simp only [Except.bind, hrunDone]
   have hnat3 : natOfWindow dst3 0 (a.size + 2) =
       natOfWindow dst 0 a.size + natOfWindow a 0 a.size * (m0.toNat + 2 ^ 64 * m1.toNat) := by
     rw [natOfWindow_split dst3 0 a.size 2, Nat.zero_add]
@@ -3194,12 +3220,70 @@ theorem ixmp_addmul2_adx_spec (textBase dstPtr aPtr m0 m1 retAddr : Word)
   have hlimbLast : limbAt dst3 (a.size + 1) = c1_2 := by
     rw [limbAt_of_lt (by simp [dst3, dst3a]; omega)]
     simp only [dst3, dst3a, Array.getElem_set_self]
-  refine ⟨fuel3 + am2_done.length + 1, stF, dst3, specRun_of_byteRun hrunAll, rfl,
-    by simp [stF, readReg_setReg, hrspR, rsp0],
-    ?_, by simp [dst3, dst3a, hsz2], hnat3,
-    by rw [hlimbLast]; simp [stF, stR, cR, cD0, readReg_setReg],
-    hmD3, hmA3⟩
-  refine ⟨?_, ?_, ?_, ?_, ?_, ?_⟩ <;> simp [stF, stR, cR, readReg_setReg, rbx0, rbp0, r12_0, r13_0, r14_0, r15_0]
+  refine ⟨fuel3 + am2_done.length, stR, dst3, hrunPre, rfl, hrspR, ?_, by simp [dst3, dst3a, hsz2], hnat3,
+    by rw [hlimbLast]; simp [stR, cR, cD0, readReg_setReg], hmD3, hmA3, hretD2⟩
+  refine ⟨?_, ?_, ?_, ?_, ?_, ?_⟩ <;> simp [stR, cR, readReg_setReg, rbx0, rbp0, r12_0, r13_0, r14_0, r15_0]
+
+/-- **Full Machine-Code Refinement Theorem for `ixmp_addmul2_adx` (over `X86.Spec.specRun`)**. -/
+theorem ixmp_addmul2_adx_spec (textBase dstPtr aPtr m0 m1 retAddr : Word)
+    (dst a stkInit : Array UInt64) (st0 : ByteEval.State)
+    (hszD : dst.size = a.size + 2) (hszStk : stkInit.size = 6)
+    (hdisj : DisjointRanges dstPtr (a.size + 2) aPtr a.size)
+    (hrip0 : st0.rip = textBase)
+    (hmD : MemArray st0.core.memory dstPtr dst) (hwD : MemWritable st0.core.memory dstPtr (a.size + 2))
+    (hmA : MemArray st0.core.memory aPtr a)
+    (hrdi : st0.core.readReg .rdi = dstPtr) (hrsi : st0.core.readReg .rsi = aPtr)
+    (hrdx : st0.core.readReg .rdx = UInt64.ofNat a.size)
+    (hrcx : st0.core.readReg .rcx = m0) (hr8 : st0.core.readReg .r8 = m1)
+    (hrspLo : 48 ≤ (st0.core.readReg .rsp).toNat)
+    (hrspAl : (st0.core.readReg .rsp).toNat % 8 = 0)
+    (hrspNo : (st0.core.readReg .rsp).toNat + 8 ≤ 2 ^ 64)
+    (hmStk : MemArray st0.core.memory (st0.core.readReg .rsp - 48) stkInit)
+    (hwStk : MemWritable st0.core.memory (st0.core.readReg .rsp - 48) 6)
+    (hdisjStkD : DisjointRanges dstPtr (a.size + 2) (st0.core.readReg .rsp - 48) 7)
+    (hdisjStkA : DisjointRanges (st0.core.readReg .rsp - 48) 6 aPtr a.size)
+    (hret : st0.core.memory.read64? (st0.core.readReg .rsp) = .ok retAddr) :
+    ∃ (fuel : Nat) (stF : ByteEval.State) (dst' : Array UInt64),
+      Spec.specRun ixmp_addmul2_adx_bytes textBase fuel (Spec.SpecState.ofByte st0) =
+        .ok (Spec.SpecState.ofByte stF) ∧
+      stF.rip = retAddr ∧
+      stF.core.readReg .rsp = st0.core.readReg .rsp + 8 ∧
+      CalleeSavedPreserved st0.core stF.core ∧
+      dst'.size = a.size + 2 ∧
+      natOfWindow dst' 0 (a.size + 2) =
+        natOfWindow dst 0 a.size + natOfWindow a 0 a.size * (m0.toNat + 2 ^ 64 * m1.toNat) ∧
+      stF.core.readReg .rax = limbAt dst' (a.size + 1) ∧
+      MemArray stF.core.memory dstPtr dst' ∧
+      MemArray stF.core.memory aPtr a := by
+  have hbnds := am2_off_bounds
+  obtain ⟨fuelB, stR, dst3, hrunB, hripR, hrspR, hcsR, hsz3, hnat3, hrax3, hmD3, hmA3, hretPres⟩ :=
+    ixmp_addmul2_adx_body textBase dstPtr aPtr m0 m1 dst a stkInit st0 (fun _ _ => trivial) hszD hszStk hdisj hrip0
+      hmD.toP hwD hmA hrdi hrsi hrdx hrcx hr8 hrspLo hrspAl hrspNo hmStk hwStk hdisjStkD hdisjStkA
+  have hpreRet : (rowsBytes (am2_entry ++ [am2_jzSkip4] ++ am2_loop4Body ++ [am2_jnz4] ++
+      am2_tailCheck ++ [am2_jzSkip1] ++ am2_tail1Body ++ [am2_jnz1] ++ am2_done)).length = am2_offRet := by
+    simp only [rowsBytes_append, rowsBytes_singleton, List.length_append,
+      am2_len_jz4, am2_len_jnz4, am2_len_jz1, am2_len_jnz1]
+    unfold am2_offRet am2_offDone am2_offJnz1 am2_offTail1 am2_offTailC am2_offJnz4 am2_offLoop4; omega
+  have hbytesRet : ixmp_addmul2_adx_bytes =
+      ⟨(rowsBytes (am2_entry ++ [am2_jzSkip4] ++ am2_loop4Body ++ [am2_jnz4] ++
+          am2_tailCheck ++ [am2_jzSkip1] ++ am2_tail1Body ++ [am2_jnz1] ++ am2_done) ++
+        Encode.encodeList am2_retRow.1 am2_retRow.2 ++ []).toArray⟩ := by
+    simp only [ixmp_addmul2_adx_bytes, ixmp_addmul2_adx_rows, rowsBytes_append, rowsBytes_singleton, List.append_nil, List.append_assoc]
+  have hvRet : am2_retRow.1 ∈ Op.rows ∧ am2_retRow.1.argsOk am2_retRow.2 = true :=
+    rowsValid_mem am2_rows_valid am2_retRow (by simp only [ixmp_addmul2_adx_rows, List.mem_append, List.mem_singleton, or_true])
+  have hstepRet : ByteEval.step ixmp_addmul2_adx_bytes textBase stR =
+      .ok { stR with core := stR.core.setReg .rsp (stR.core.readReg .rsp + 8), rip := retAddr } := by
+    rw [hbytesRet, byteStep_at _ [] hvRet.1 hvRet.2 textBase stR (by rw [hpreRet]; exact hripR) (by rw [hpreRet]; omega)]
+    dsimp only [am2_retRow]
+    exact exec_ret retAddr _ stR (by rw [hrspR]; exact hretPres retAddr hret)
+  let stF : ByteEval.State := { stR with core := stR.core.setReg .rsp (stR.core.readReg .rsp + 8), rip := retAddr }
+  have hrunAll : ByteEval.run ixmp_addmul2_adx_bytes textBase (fuelB + 1) st0 = .ok stF := by
+    rw [byteRun_add, hrunB]; simp [bind, Except.bind, ByteEval.run, hstepRet, stF]
+  have hcsF : CalleeSavedPreserved stR.core stF.core := by
+    refine ⟨?_, ?_, ?_, ?_, ?_, ?_⟩ <;> simp [stF, readReg_setReg]
+  refine ⟨fuelB + 1, stF, dst3, specRun_of_byteRun hrunAll, rfl,
+    by simp [stF, readReg_setReg, hrspR], calleeSaved_trans hcsR hcsF, hsz3, hnat3,
+    by simpa [stF, readReg_setReg] using hrax3, hmD3.toMemArray, hmA3⟩
 
 /-- **Direct Bit-Exact Refinement of `IxMP.Mpn.addMul2Row`**. -/
 theorem ixmp_addmul2_adx_refines_addMul2Row (dst dst' a : Array UInt64) (j : Nat) (m0 m1 : UInt64)

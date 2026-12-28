@@ -282,9 +282,10 @@ def r4Avx_load4 : List FlatInstr := [
   .avx512 (.vmovdqu64Load .zmm3 (Asm.mBase .r14 0))
 ]
 
-private theorem exec_r4Avx_load4
+private theorem exec_r4Avx_load4 {PB : Nat → Prop}
     (bPtr : Word) (buf : Array UInt64) (m j : Nat) (hj : j + 3 * m + 8 ≤ buf.size)
-    (st : Avx512State) (hmB : MemArray st.core.memory bPtr buf)
+    (hPB : ∀ k < 8, PB (j + k) ∧ PB (j + m + k) ∧ PB (j + m + m + k) ∧ PB (j + m + m + m + k))
+    (st : Avx512State) (hmB : MemArrayS st.core.memory bPtr buf PB)
     (hrdi : st.core.readReg .rdi = bPtr + UInt64.ofNat (8 * j))
     (hr12 : st.core.readReg .r12 = bPtr + UInt64.ofNat (8 * (j + m)))
     (hr13 : st.core.readReg .r13 = bPtr + UInt64.ofNat (8 * (j + m + m)))
@@ -315,16 +316,16 @@ private theorem exec_r4Avx_load4
   have hlds : execFlatSeq r4Avx_load4 st = .ok st4 := by
     unfold r4Avx_load4
     refine execFlatSeq_step (execFlat_vmovdqu64Load .zmm0 (Asm.mBase .rdi 0) v0 st
-      (by rw [mBase_eval_0, hrdi]; exact read512?_of_memArray hmB (by omega))) ?_
+      (by rw [mBase_eval_0, hrdi]; exact read512?_of_memArrayS hmB (by omega) (fun k hk => (hPB k hk).1))) ?_
     refine execFlatSeq_step (execFlat_vmovdqu64Load .zmm1 (Asm.mBase .r12 0) v1 st1
       (by change read512? st.core.memory ((Asm.mBase .r12 0).eval st.core) = .ok v1
-          rw [mBase_eval_0, hr12]; exact read512?_of_memArray hmB (by omega))) ?_
+          rw [mBase_eval_0, hr12]; exact read512?_of_memArrayS hmB (by omega) (fun k hk => (hPB k hk).2.1))) ?_
     refine execFlatSeq_step (execFlat_vmovdqu64Load .zmm2 (Asm.mBase .r13 0) v2 st2
       (by change read512? st.core.memory ((Asm.mBase .r13 0).eval st.core) = .ok v2
-          rw [mBase_eval_0, hr13]; exact read512?_of_memArray hmB (by omega))) ?_
+          rw [mBase_eval_0, hr13]; exact read512?_of_memArrayS hmB (by omega) (fun k hk => (hPB k hk).2.2.1))) ?_
     refine execFlatSeq_step (execFlat_vmovdqu64Load .zmm3 (Asm.mBase .r14 0) v3 st3
       (by change read512? st.core.memory ((Asm.mBase .r14 0).eval st.core) = .ok v3
-          rw [mBase_eval_0, hr14]; exact read512?_of_memArray hmB (by omega))) (execFlatSeq_nil _)
+          rw [mBase_eval_0, hr14]; exact read512?_of_memArrayS hmB (by omega) (fun k hk => (hPB k hk).2.2.2))) (execFlatSeq_nil _)
   have hzmms4 : st4.zmms = (((st.zmms.set .zmm0 v0).set .zmm1 v1).set .zmm2 v2).set .zmm3 v3 := rfl
   refine ⟨st4, hlds, rfl, rfl, rfl,
     fun k => by
@@ -361,11 +362,12 @@ def r4Avx_store4_step : List FlatInstr := [
   .scalar (Op.decM .w64) [.reg .rdx]
 ]
 
-private theorem exec_r4Avx_store4_step
+private theorem exec_r4Avx_store4_step {PB : Nat → Prop}
     (bPtr : Word) (buf : Array UInt64) (m j cnt : Nat)
     (hj : j + 3 * m + 8 ≤ buf.size) (hcnt : 1 ≤ cnt)
+    (hPB : ∀ k < 8, PB (j + k) ∧ PB (j + m + k) ∧ PB (j + m + m + k) ∧ PB (j + m + m + m + k))
     (st : Avx512State)
-    (hmB : MemArray st.core.memory bPtr buf) (hwB : MemWritable st.core.memory bPtr buf.size)
+    (hmB : MemArrayS st.core.memory bPtr buf PB) (hwB : MemWritableP st.core.memory bPtr buf.size PB)
     (hrdi : st.core.readReg .rdi = bPtr + UInt64.ofNat (8 * j))
     (hr12 : st.core.readReg .r12 = bPtr + UInt64.ofNat (8 * (j + m)))
     (hr13 : st.core.readReg .r13 = bPtr + UInt64.ofNat (8 * (j + m + m)))
@@ -376,8 +378,8 @@ private theorem exec_r4Avx_store4_step
     let buf' := setArray8 (setArray8 (setArray8 (setArray8 buf j v0) (j + m) v1) (j + m + m) v2) (j + m + m + m) v3
     ∃ st', execFlatSeq r4Avx_store4_step st = .ok st' ∧
       st'.flags.zero = some (UInt64.ofNat (cnt - 1) == 0) ∧
-      MemArray st'.core.memory bPtr buf' ∧
-      MemWritable st'.core.memory bPtr buf.size ∧
+      MemArrayS st'.core.memory bPtr buf' PB ∧
+      MemWritableP st'.core.memory bPtr buf.size PB ∧
       st'.core.readReg .rdi = bPtr + UInt64.ofNat (8 * (j + 8)) ∧
       st'.core.readReg .r12 = bPtr + UInt64.ofNat (8 * (j + 8 + m)) ∧
       st'.core.readReg .r13 = bPtr + UInt64.ofNat (8 * (j + 8 + m + m)) ∧
@@ -385,36 +387,38 @@ private theorem exec_r4Avx_store4_step
       st'.core.readReg .rdx = UInt64.ofNat (cnt - 1) ∧
       (∀ g, g ∉ [.rdi, .r12, .r13, .r14, .rdx] → st'.core.readReg g = st.core.readReg g) ∧
       st'.zmms = st.zmms ∧
-      (∀ base arr, DisjointRanges bPtr buf.size base arr.size →
+      (∀ base arr (P' : Nat → Prop), DisjointRanges bPtr buf.size base arr.size →
+        MemArrayS st.core.memory base arr P' → MemArrayS st'.core.memory base arr P') ∧
+      (∀ base arr, DisjointRangesPL bPtr buf.size PB base arr.size →
         MemArray st.core.memory base arr → MemArray st'.core.memory base arr) ∧
-      (∀ addr v, (bPtr.toNat + 8 * buf.size ≤ addr.toNat ∨ addr.toNat + 8 ≤ bPtr.toNat) →
+      (∀ addr v, DisjointRangesPL bPtr buf.size PB addr 1 →
         addr.toNat + 8 ≤ 2 ^ 64 → st.core.memory.read64? addr = .ok v → st'.core.memory.read64? addr = .ok v) := by
   have hno := hmB.noWrap
   let v0 := st.readZmm .zmm0; let v1 := st.readZmm .zmm1
   let v2 := st.readZmm .zmm2; let v3 := st.readZmm .zmm3
-  obtain ⟨s1, hs1, hreg1, hz1, _, hm1, hw1, hmp1, hoth1⟩ :=
-    exec_store512_step .rdi 0 .zmm0 bPtr buf j (by omega) st hmB hwB (by rw [mBase_eval_0, hrdi])
+  obtain ⟨s1, hs1, hreg1, hz1, _, hm1, hw1, hmpS1, hmp1, hoth1⟩ :=
+    exec_store512_step_S .rdi 0 .zmm0 bPtr buf j (by omega) (fun k hk => (hPB k hk).1) st hmB hwB (by rw [mBase_eval_0, hrdi])
   have hreg1' : ∀ g, s1.core.readReg g = st.core.readReg g := fun g => by unfold Core.readReg; rw [hreg1]
   have hsz1 : (setArray8 buf j v0).size = buf.size := size_setArray8 ..
-  obtain ⟨s2, hs2, hreg2, hz2, _, hm2, hw2, hmp2, hoth2⟩ :=
-    exec_store512_step .r12 0 .zmm1 bPtr (setArray8 buf j v0) (j + m) (by rw [hsz1]; omega) s1
+  obtain ⟨s2, hs2, hreg2, hz2, _, hm2, hw2, hmpS2, hmp2, hoth2⟩ :=
+    exec_store512_step_S .r12 0 .zmm1 bPtr (setArray8 buf j v0) (j + m) (by rw [hsz1]; omega) (fun k hk => (hPB k hk).2.1) s1
       hm1 (by rw [hsz1]; exact hw1) (by rw [mBase_eval_0, hreg1' .r12, hr12])
   rw [hsz1] at hw2
   have hreg2' : ∀ g, s2.core.readReg g = st.core.readReg g := fun g => by unfold Core.readReg; rw [hreg2, hreg1]
   have hv1Eq : s1.readZmm .zmm1 = v1 := by unfold Avx512State.readZmm; rw [hz1]; rfl
   rw [hv1Eq] at hm2
   have hsz2 : (setArray8 (setArray8 buf j v0) (j + m) v1).size = buf.size := by simp [size_setArray8]
-  obtain ⟨s3, hs3, hreg3, hz3, _, hm3, hw3, hmp3, hoth3⟩ :=
-    exec_store512_step .r13 0 .zmm2 bPtr (setArray8 (setArray8 buf j v0) (j + m) v1) (j + m + m) (by rw [hsz2]; omega) s2
-      hm2 (by rw [hsz2]; exact hw2) (by rw [mBase_eval_0, hreg2' .r13, hr13])
+  obtain ⟨s3, hs3, hreg3, hz3, _, hm3, hw3, hmpS3, hmp3, hoth3⟩ :=
+    exec_store512_step_S .r13 0 .zmm2 bPtr (setArray8 (setArray8 buf j v0) (j + m) v1) (j + m + m) (by rw [hsz2]; omega)
+      (fun k hk => (hPB k hk).2.2.1) s2 hm2 (by rw [hsz2]; exact hw2) (by rw [mBase_eval_0, hreg2' .r13, hr13])
   rw [hsz2] at hw3
   have hreg3' : ∀ g, s3.core.readReg g = st.core.readReg g := fun g => by unfold Core.readReg; rw [hreg3, hreg2, hreg1]
   have hv2Eq : s2.readZmm .zmm2 = v2 := by unfold Avx512State.readZmm; rw [hz2, hz1]; rfl
   rw [hv2Eq] at hm3
   have hsz3 : (setArray8 (setArray8 (setArray8 buf j v0) (j + m) v1) (j + m + m) v2).size = buf.size := by simp [size_setArray8]
-  obtain ⟨s4, hs4, hreg4, hz4, _, hm4, hw4, hmp4, hoth4⟩ :=
-    exec_store512_step .r14 0 .zmm3 bPtr (setArray8 (setArray8 (setArray8 buf j v0) (j + m) v1) (j + m + m) v2) (j + m + m + m)
-      (by rw [hsz3]; omega) s3 hm3 (by rw [hsz3]; exact hw3) (by rw [mBase_eval_0, hreg3' .r14, hr14])
+  obtain ⟨s4, hs4, hreg4, hz4, _, hm4, hw4, hmpS4, hmp4, hoth4⟩ :=
+    exec_store512_step_S .r14 0 .zmm3 bPtr (setArray8 (setArray8 (setArray8 buf j v0) (j + m) v1) (j + m + m) v2) (j + m + m + m)
+      (by rw [hsz3]; omega) (fun k hk => (hPB k hk).2.2.2) s3 hm3 (by rw [hsz3]; exact hw3) (by rw [mBase_eval_0, hreg3' .r14, hr14])
   rw [hsz3] at hw4
   have hreg4' : ∀ g, s4.core.readReg g = st.core.readReg g := fun g => by unfold Core.readReg; rw [hreg4, hreg3, hreg2, hreg1]
   have hv3Eq : s3.readZmm .zmm3 = v3 := by unfold Avx512State.readZmm; rw [hz3, hz2, hz1]; rfl
@@ -489,6 +493,11 @@ private theorem exec_r4Avx_store4_step
       simp only [List.mem_cons, List.not_mem_nil, or_false, not_or] at hg
       change c9.readReg g = _; simp [c9, c8, c7, c6, c5, readReg_setReg, hg.1, hg.2.1, hg.2.2.1, hg.2.2.2.1, hg.2.2.2.2, hreg4' g],
     hzmms9,
+    fun base arr P' hd hmA => by
+      rw [hmem9]
+      exact hmpS4 base arr P' (by rw [hsz3]; exact hd)
+        (hmpS3 base arr P' (by rw [hsz2]; exact hd)
+          (hmpS2 base arr P' (by rw [hsz1]; exact hd) (hmpS1 base arr P' hd hmA))),
     fun base arr hd hmA => by
       rw [hmem9]
       exact hmp4 base arr (by rw [hsz3]; exact hd)
@@ -1073,11 +1082,11 @@ private theorem difR4Avx_lenTC : (encodeFlatList difR4AvxKernel.tailCheck).lengt
 private theorem difR4Avx_lenB1 : (encodeFlatList difR4AvxKernel.body1).length < 2 ^ 26 := by decide +kernel
 private theorem difR4Avx_lenD  : (encodeFlatList difR4AvxKernel.done).length < 2 ^ 26 := by decide +kernel
 
-private theorem exec_difR4Avx_part1
+private theorem exec_difR4Avx_part1 {PB : Nat → Prop}
     (bPtr q q2 J Jq : Word) (buf : Array UInt64) (m j : Nat) (hj : j + 3 * m + 8 ≤ buf.size)
-    (hq2 : q2.toNat = 2 * q.toNat) (hq4 : 4 * q.toNat < 2 ^ 64)
-    (hxLt : ∀ c (hc : c < 4), ∀ k : Fin 8, (buf[j + c * m + k.val]'(by have := Nat.mul_le_mul_right m (show c ≤ 3 by omega); omega)).toNat < 2 * q.toNat)
-    (st : Avx512State) (hmB : MemArray st.core.memory bPtr buf)
+    (hPB : ∀ k < 8, PB (j + k) ∧ PB (j + m + k) ∧ PB (j + m + m + k) ∧ PB (j + m + m + m + k))
+    (hq2Pos : 0 < q2.toNat)
+    (st : Avx512State) (hmB : MemArrayS st.core.memory bPtr buf PB)
     (hrdi : st.core.readReg .rdi = bPtr + UInt64.ofNat (8 * j))
     (hr12 : st.core.readReg .r12 = bPtr + UInt64.ofNat (8 * (j + m)))
     (hr13 : st.core.readReg .r13 = bPtr + UInt64.ofNat (8 * (j + m + m)))
@@ -1094,23 +1103,18 @@ private theorem exec_difR4Avx_part1
       (∀ k : Fin 8, lane64_512 (st1.readZmm .zmm6) k = add2Q q2 (buf[j + m + k.val]'(by omega)) (buf[j + m + m + m + k.val]'(by omega))) ∧
       (∀ k : Fin 8, lane64_512 (st1.readZmm .zmm7) k = mulShoup q J Jq (buf[j + m + k.val]'(by omega) + q2 - buf[j + m + m + m + k.val]'(by omega))) ∧
       (∀ z, z ∈ [.zmm24, .zmm25, .zmm26, .zmm27, .zmm28] → st1.readZmm z = st.readZmm z) := by
-  have hq2_4 : 2 * q2.toNat < 2 ^ 64 := by omega
   obtain ⟨s0, hs0, hreg0, hmem0, hfl0, hx0, hx1, hx2, hx3, hp0⟩ :=
-    exec_r4Avx_load4 bPtr buf m j hj st hmB hrdi hr12 hr13 hr14
+    exec_r4Avx_load4 bPtr buf m j hj hPB st hmB hrdi hr12 hr13 hr14
   have hs0_c : ∀ z, z ∈ [.zmm24, .zmm25, .zmm26, .zmm27, .zmm28] → s0.readZmm z = st.readZmm z :=
     fun z hz => hp0 z (by simp only [List.mem_cons, List.not_mem_nil, or_false] at hz; rcases hz with rfl | rfl | rfl | rfl | rfl <;> decide)
   obtain ⟨s1, hs1, hreg1, hmem1, hfl1, ha0, hd0, hp1⟩ :=
-    exec_butterfly2_zmm .zmm4 .zmm5 .zmm0 .zmm2 .zmm26 .zmm16 .zmm17 q2
+    exec_butterfly2_zmm_uncond .zmm4 .zmm5 .zmm0 .zmm2 .zmm26 .zmm16 .zmm17 q2
       (by decide) (by decide) (by decide) (by decide) (by decide) (by decide) (by decide) (by decide)
-      (by decide) (by decide) (by decide) (by decide) (by decide) hq2_4 s0
+      (by decide) (by decide) (by decide) (by decide) (by decide) hq2Pos s0
       (fun k => by rw [hs0_c .zmm26 (by decide)]; exact hzQ2 k)
-      (fun k => by rw [hx0 k, hq2]; simpa using hxLt 0 (by decide) k)
-      (fun k => by rw [hx2 k, hq2]; simpa [show j + 2 * m + k.val = j + m + m + k.val by omega] using hxLt 2 (by decide) k)
   obtain ⟨s2, hs2, hreg2, hmem2, hfl2, ha1, hp2⟩ :=
-    exec_add2Q_zmm .zmm6 .zmm1 .zmm3 .zmm26 .zmm16 .zmm17 q2 (by decide) (by decide) hq2_4 s1
+    exec_add2Q_zmm_uncond .zmm6 .zmm1 .zmm3 .zmm26 .zmm16 .zmm17 q2 (by decide) (by decide) hq2Pos s1
       (fun k => by rw [hp1 .zmm26 (by decide) (by decide) (by decide) (by decide), hs0_c .zmm26 (by decide)]; exact hzQ2 k)
-      (fun k => by rw [hp1 .zmm1 (by decide) (by decide) (by decide) (by decide), hx1 k, hq2]; simpa using hxLt 1 (by decide) k)
-      (fun k => by rw [hp1 .zmm3 (by decide) (by decide) (by decide) (by decide), hx3 k, hq2]; simpa [show j + 3 * m + k.val = j + m + m + m + k.val by omega] using hxLt 3 (by decide) k)
   let v16 := vec512Add64 (s2.readZmm .zmm1) (s2.readZmm .zmm26)
   let v7  := vec512Sub64 v16 (s2.readZmm .zmm3)
   let s3a : Avx512State := { s2.setZmm .zmm16 v16 with rip := s2.rip + UInt64.ofNat (FlatInstr.avx512 (.vpaddq .zmm16 .zmm1 .zmm26)).encode.length }
@@ -1168,10 +1172,12 @@ private theorem exec_difR4Avx_part1
         exact (hp4 _ (by decide) (by decide) (by decide) (by decide) (by decide) (by decide) (by decide)).trans
           ((hs3_ne _ (by decide) (by decide)).trans (hs2_c _ (by decide)))⟩
 
-private theorem exec_difR4Avx_loadTw
+private theorem exec_difR4Avx_loadTw {PP : Nat → Prop}
     (pPtr : Word) (pows : Array UInt64) (idx step2 : Nat)
     (hs2 : 2 ≤ step2) (hp : 3 * (idx + 8 * step2) ≤ pows.size)
-    (st : Avx512State) (hmP : MemArray st.core.memory pPtr pows)
+    (hPP : ∀ k < 8, let i := idx + k * step2;
+      PP i ∧ PP (i + 1) ∧ PP (i + i) ∧ PP (i + i + 1) ∧ PP (i + i + i) ∧ PP (i + i + i + 1))
+    (st : Avx512State) (hmP : MemArrayS st.core.memory pPtr pows PP)
     (hrsi : st.core.readReg .rsi = pPtr + UInt64.ofNat (8 * idx))
     (hrbx : st.core.readReg .rbx = pPtr + UInt64.ofNat (8 * (idx + idx)))
     (hr15 : st.core.readReg .r15 = pPtr + UInt64.ofNat (8 * (idx + idx + idx)))
@@ -1192,15 +1198,25 @@ private theorem exec_difR4Avx_loadTw
       (∀ k : Fin 8, lane64_512 (st'.readZmm .zmm13) k = pows[(idx + k.val * step2) + (idx + k.val * step2) + (idx + k.val * step2) + 1]'(by have := Nat.mul_le_mul_right step2 (show k.val + 1 ≤ 8 by omega); rw [Nat.succ_mul] at this; omega)) ∧
       (∀ z, z ∉ [.zmm8, .zmm9, .zmm10, .zmm11, .zmm12, .zmm13, .zmm16, .zmm17] → st'.readZmm z = st.readZmm z) := by
   obtain ⟨s1, hs1, hm1, hp1, hg1, hw1, hwq1, hz1⟩ :=
-    exec_load8Pairs_add_zmm .zmm8 .zmm9 .zmm16 .zmm17 .rsi .rcx (by decide) (by decide) (by decide) (by decide) (by decide)
-      pPtr pows idx step2 hs2 (by omega) st hmP hrsi hrcx
+    exec_load8Pairs_add_zmm_S .zmm8 .zmm9 .zmm16 .zmm17 .rsi .rcx (by decide) (by decide) (by decide) (by decide) (by decide)
+      pPtr pows idx step2 hs2 (by omega) (fun k hk => ⟨(hPP k hk).1, (hPP k hk).2.1⟩) st hmP hrsi hrcx
   obtain ⟨s2, hs2', hm2, hp2, hg2, hw2, hwq2, hz2⟩ :=
-    exec_load8Pairs_add_zmm .zmm10 .zmm11 .zmm16 .zmm17 .rbx .r10 (by decide) (by decide) (by decide) (by decide) (by decide)
-      pPtr pows (idx + idx) (2 * step2) (by omega) (by omega) s1 (by rw [hm1]; exact hmP)
+    exec_load8Pairs_add_zmm_S .zmm10 .zmm11 .zmm16 .zmm17 .rbx .r10 (by decide) (by decide) (by decide) (by decide) (by decide)
+      pPtr pows (idx + idx) (2 * step2) (by omega) (by omega)
+      (fun k hk => by
+        have h := hPP k hk; have hm := mul_two_step k step2
+        rw [show idx + idx + k * (2 * step2) = (idx + k * step2) + (idx + k * step2) by omega]
+        exact ⟨h.2.2.1, h.2.2.2.1⟩)
+      s1 (by rw [hm1]; exact hmP)
       (by rw [hg1 .rbx (by decide)]; exact hrbx) (by rw [hg1 .r10 (by decide)]; exact hr10)
   obtain ⟨s3, hs3, hm3, hp3, hg3, hw3, hwq3, hz3⟩ :=
-    exec_load8Pairs_add_zmm .zmm12 .zmm13 .zmm16 .zmm17 .r15 .r11 (by decide) (by decide) (by decide) (by decide) (by decide)
-      pPtr pows (idx + idx + idx) (3 * step2) (by omega) (by omega) s2 (by rw [hm2, hm1]; exact hmP)
+    exec_load8Pairs_add_zmm_S .zmm12 .zmm13 .zmm16 .zmm17 .r15 .r11 (by decide) (by decide) (by decide) (by decide) (by decide)
+      pPtr pows (idx + idx + idx) (3 * step2) (by omega) (by omega)
+      (fun k hk => by
+        have h := hPP k hk; have hm := mul_three_step k step2
+        rw [show idx + idx + idx + k * (3 * step2) = (idx + k * step2) + (idx + k * step2) + (idx + k * step2) by omega]
+        exact ⟨h.2.2.2.2.1, h.2.2.2.2.2⟩)
+      s2 (by rw [hm2, hm1]; exact hmP)
       (by rw [hg2 .r15 (by decide), hg1 .r15 (by decide)]; exact hr15)
       (by rw [hg2 .r11 (by decide), hg1 .r11 (by decide)]; exact hr11)
   have hall : execFlatSeq difR4Avx_loadTw st = .ok s3 := by
@@ -1233,8 +1249,7 @@ private theorem exec_difR4Avx_loadTw
 private theorem exec_difR4Avx_stage2
     (q q2 J Jq : Word) (buf pows : Array UInt64) (m j idx step2 : Nat)
     (hs2 : 2 ≤ step2) (hj : j + 3 * m + 8 ≤ buf.size) (hp : 3 * (idx + 8 * step2) ≤ pows.size)
-    (hq2 : q2.toNat = 2 * q.toNat) (hq4 : 4 * q.toNat < 2 ^ 64)
-    (hxLt : ∀ c (hc : c < 4), ∀ k : Fin 8, (buf[j + c * m + k.val]'(by have := Nat.mul_le_mul_right m (show c ≤ 3 by omega); omega)).toNat < 2 * q.toNat)
+    (hq2Pos : 0 < q2.toNat)
     (st : Avx512State)
     (ha0 : ∀ k : Fin 8, lane64_512 (st.readZmm .zmm4) k = add2Q q2 (buf[j + k.val]'(by omega)) (buf[j + m + m + k.val]'(by omega)))
     (hd0 : ∀ k : Fin 8, lane64_512 (st.readZmm .zmm5) k = sub2Q q2 (buf[j + k.val]'(by omega)) (buf[j + m + m + k.val]'(by omega)))
@@ -1260,18 +1275,9 @@ private theorem exec_difR4Avx_stage2
       (∀ k : Fin 8, lane64_512 (st'.readZmm .zmm3) k = difR4Cell q q2 J Jq buf pows m (j + k.val) (idx + k.val * step2) (by omega)
         (by have := Nat.mul_le_mul_right step2 (show k.val + 1 ≤ 8 by omega); rw [Nat.succ_mul] at this; omega) 3) ∧
       (∀ z, z ∈ [.zmm24, .zmm25, .zmm26, .zmm27, .zmm28] → st'.readZmm z = st.readZmm z) := by
-  have hq2_4 : 2 * q2.toNat < 2 ^ 64 := by omega
   -- y0 = add2Q q2 a0 a1 -> zmm0
   obtain ⟨s1, hs1, hreg1, hmem1, hfl1, hy0, hp1⟩ :=
-    exec_add2Q_zmm .zmm0 .zmm4 .zmm6 .zmm26 .zmm16 .zmm17 q2 (by decide) (by decide) hq2_4 st hzQ2
-      (fun k => by
-        rw [ha0 k, hq2]
-        exact (add2Q_spec q q2 _ _ hq2 hq4 (by simpa using hxLt 0 (by decide) k)
-          (by simpa [show j + 2 * m + k.val = j + m + m + k.val by omega] using hxLt 2 (by decide) k)).1)
-      (fun k => by
-        rw [ha1 k, hq2]
-        exact (add2Q_spec q q2 _ _ hq2 hq4 (by simpa using hxLt 1 (by decide) k)
-          (by simpa [show j + 3 * m + k.val = j + m + m + m + k.val by omega] using hxLt 3 (by decide) k)).1)
+    exec_add2Q_zmm_uncond .zmm0 .zmm4 .zmm6 .zmm26 .zmm16 .zmm17 q2 (by decide) (by decide) hq2Pos st hzQ2
   -- zmm1 = a0 + q2 - a1, then y1 = mulShoup(zmm1, w2, wq2) -> zmm1
   let v16a := vec512Add64 (s1.readZmm .zmm4) (s1.readZmm .zmm26)
   let v1   := vec512Sub64 v16a (s1.readZmm .zmm6)
@@ -1392,14 +1398,16 @@ private theorem exec_difR4Avx_stage2
         exact (hp7 _ (by decide) (by decide) (by decide) (by decide) (by decide) (by decide) (by decide)).trans
           ((hs6_ne _ (by decide) (by decide)).trans (hs5_orig _ (by decide)))⟩
 
-private theorem exec_difR4Avx_body8
+private theorem exec_difR4Avx_body8 {PB PP : Nat → Prop}
     (bPtr pPtr q q2 J Jq : Word) (buf pows : Array UInt64) (m j idx step2 cnt : Nat)
     (hs2 : 2 ≤ step2) (hj : j + 3 * m + 8 ≤ buf.size) (hp : 3 * (idx + 8 * step2) ≤ pows.size) (hcnt : 1 ≤ cnt)
-    (hq2 : q2.toNat = 2 * q.toNat) (hq4 : 4 * q.toNat < 2 ^ 64)
-    (hxLt : ∀ c (hc : c < 4), ∀ k : Fin 8, (buf[j + c * m + k.val]'(by have := Nat.mul_le_mul_right m (show c ≤ 3 by omega); omega)).toNat < 2 * q.toNat)
+    (hPB : ∀ k < 8, PB (j + k) ∧ PB (j + m + k) ∧ PB (j + m + m + k) ∧ PB (j + m + m + m + k))
+    (hPP : ∀ k < 8, let i := idx + k * step2;
+      PP i ∧ PP (i + 1) ∧ PP (i + i) ∧ PP (i + i + 1) ∧ PP (i + i + i) ∧ PP (i + i + i + 1))
+    (hq2Pos : 0 < q2.toNat)
     (st : Avx512State)
-    (hmB : MemArray st.core.memory bPtr buf) (hwB : MemWritable st.core.memory bPtr buf.size)
-    (hmP : MemArray st.core.memory pPtr pows)
+    (hmB : MemArrayS st.core.memory bPtr buf PB) (hwB : MemWritableP st.core.memory bPtr buf.size PB)
+    (hmP : MemArrayS st.core.memory pPtr pows PP)
     (hrdi : st.core.readReg .rdi = bPtr + UInt64.ofNat (8 * j))
     (hr12 : st.core.readReg .r12 = bPtr + UInt64.ofNat (8 * (j + m)))
     (hr13 : st.core.readReg .r13 = bPtr + UInt64.ofNat (8 * (j + m + m)))
@@ -1427,8 +1435,8 @@ private theorem exec_difR4Avx_body8
         (by have := Nat.mul_le_mul_right step2 (show k.val + 1 ≤ 8 by omega); rw [Nat.succ_mul] at this; omega) 2) ∧
       (∀ k : Fin 8, lane64_512 v3 k = difR4Cell q q2 J Jq buf pows m (j + k.val) (idx + k.val * step2) (by omega)
         (by have := Nat.mul_le_mul_right step2 (show k.val + 1 ≤ 8 by omega); rw [Nat.succ_mul] at this; omega) 3) ∧
-      MemArray st'.core.memory bPtr (setArray8 (setArray8 (setArray8 (setArray8 buf j v0) (j + m) v1) (j + m + m) v2) (j + m + m + m) v3) ∧
-      MemWritable st'.core.memory bPtr buf.size ∧
+      MemArrayS st'.core.memory bPtr (setArray8 (setArray8 (setArray8 (setArray8 buf j v0) (j + m) v1) (j + m + m) v2) (j + m + m + m) v3) PB ∧
+      MemWritableP st'.core.memory bPtr buf.size PB ∧
       st'.core.readReg .rdi = bPtr + UInt64.ofNat (8 * (j + 8)) ∧
       st'.core.readReg .r12 = bPtr + UInt64.ofNat (8 * (j + 8 + m)) ∧
       st'.core.readReg .r13 = bPtr + UInt64.ofNat (8 * (j + 8 + m + m)) ∧
@@ -1439,15 +1447,17 @@ private theorem exec_difR4Avx_body8
       st'.core.readReg .rdx = UInt64.ofNat (cnt - 1) ∧
       (∀ g, g ∉ [.rdi, .r12, .r13, .r14, .rsi, .rbx, .r15, .rdx] → st'.core.readReg g = st.core.readReg g) ∧
       (∀ z, z ∈ [.zmm24, .zmm25, .zmm26, .zmm27, .zmm28] → st'.readZmm z = st.readZmm z) ∧
-      (∀ base arr, DisjointRanges bPtr buf.size base arr.size →
+      (∀ base arr (P' : Nat → Prop), DisjointRanges bPtr buf.size base arr.size →
+        MemArrayS st.core.memory base arr P' → MemArrayS st'.core.memory base arr P') ∧
+      (∀ base arr, DisjointRangesPL bPtr buf.size PB base arr.size →
         MemArray st.core.memory base arr → MemArray st'.core.memory base arr) ∧
-      (∀ addr v, (bPtr.toNat + 8 * buf.size ≤ addr.toNat ∨ addr.toNat + 8 ≤ bPtr.toNat) →
+      (∀ addr v, DisjointRangesPL bPtr buf.size PB addr 1 →
         addr.toNat + 8 ≤ 2 ^ 64 → st.core.memory.read64? addr = .ok v → st'.core.memory.read64? addr = .ok v) := by
   obtain ⟨s1, hs1, hreg1, hmem1, _, ha0, hd0, ha1, hd1, hp1⟩ :=
-    exec_difR4Avx_part1 bPtr q q2 J Jq buf m j hj hq2 hq4 hxLt st hmB hrdi hr12 hr13 hr14 hzM hzQ hzQ2 hzJ hzJq
+    exec_difR4Avx_part1 bPtr q q2 J Jq buf m j hj hPB hq2Pos st hmB hrdi hr12 hr13 hr14 hzM hzQ hzQ2 hzJ hzJq
   have hreg1' : ∀ g, s1.core.readReg g = st.core.readReg g := fun g => by unfold Core.readReg; rw [hreg1]
   obtain ⟨s2, hs2', hmem2, hrsi2, hrbx2, hr15_2, hoth2, hw1, hwq1, hw2, hwq2, hw3, hwq3, hp2⟩ :=
-    exec_difR4Avx_loadTw pPtr pows idx step2 hs2 hp s1 (by rw [hmem1]; exact hmP)
+    exec_difR4Avx_loadTw pPtr pows idx step2 hs2 hp hPP s1 (by rw [hmem1]; exact hmP)
       (by rw [hreg1']; exact hrsi) (by rw [hreg1']; exact hrbx) (by rw [hreg1']; exact hr15)
       (by rw [hreg1']; exact hrcx) (by rw [hreg1']; exact hr10) (by rw [hreg1']; exact hr11)
   have hs2_c : ∀ z, z ∈ [.zmm24, .zmm25, .zmm26, .zmm27, .zmm28] → s2.readZmm z = st.readZmm z := by
@@ -1455,7 +1465,7 @@ private theorem exec_difR4Avx_body8
     simp only [List.mem_cons, List.not_mem_nil, or_false] at hz'
     rcases hz' with rfl | rfl | rfl | rfl | rfl <;> exact (hp2 _ (by decide)).trans (hp1 _ (by decide))
   obtain ⟨s3, hs3, hreg3, hmem3, _, hy0, hy1, hy2, hy3, hp3⟩ :=
-    exec_difR4Avx_stage2 q q2 J Jq buf pows m j idx step2 hs2 hj hp hq2 hq4 hxLt s2
+    exec_difR4Avx_stage2 q q2 J Jq buf pows m j idx step2 hs2 hj hp hq2Pos s2
       (fun k => by rw [hp2 .zmm4 (by decide)]; exact ha0 k)
       (fun k => by rw [hp2 .zmm5 (by decide)]; exact hd0 k)
       (fun k => by rw [hp2 .zmm6 (by decide)]; exact ha1 k)
@@ -1466,8 +1476,8 @@ private theorem exec_difR4Avx_body8
       (fun k => by rw [hs2_c .zmm26 (by decide)]; exact hzQ2 k)
   have hreg3' : ∀ g, s3.core.readReg g = s2.core.readReg g := fun g => by unfold Core.readReg; rw [hreg3]
   have hmem3' : s3.core.memory = st.core.memory := hmem3.trans (hmem2.trans hmem1)
-  obtain ⟨s4, hs4, hzf4, hm4, hw4, hrdi4, hr12_4, hr13_4, hr14_4, hrdx4, hoth4, hzmms4, hmp4, hothM4⟩ :=
-    exec_r4Avx_store4_step bPtr buf m j cnt hj hcnt s3 (by rw [hmem3']; exact hmB) (by rw [hmem3']; exact hwB)
+  obtain ⟨s4, hs4, hzf4, hm4, hw4, hrdi4, hr12_4, hr13_4, hr14_4, hrdx4, hoth4, hzmms4, hmpS4, hmp4, hothM4⟩ :=
+    exec_r4Avx_store4_step bPtr buf m j cnt hj hcnt hPB s3 (by rw [hmem3']; exact hmB) (by rw [hmem3']; exact hwB)
       (by rw [hreg3', hoth2 .rdi (by decide), hreg1']; exact hrdi)
       (by rw [hreg3', hoth2 .r12 (by decide), hreg1']; exact hr12)
       (by rw [hreg3', hoth2 .r13 (by decide), hreg1']; exact hr13)
@@ -1485,24 +1495,26 @@ private theorem exec_difR4Avx_body8
       rcases hg with ⟨h1, h2, h3, h4, h5, h6, h7, h8⟩
       rw [hoth4 g (by simp [h1, h2, h3, h4, h8]), hreg3', hoth2 g (by simp [h5, h6, h7]), hreg1'],
     fun z hz => by unfold Avx512State.readZmm; rw [hzmms4]; exact (hp3 z hz).trans (hs2_c z hz),
+    fun base arr P' hd hmA => hmpS4 base arr P' hd (by rw [hmem3']; exact hmA),
     fun base arr hd hmA => hmp4 base arr hd (by rw [hmem3']; exact hmA),
     fun addr v hd hnoA hr => hothM4 addr v hd hnoA (by rw [hmem3']; exact hr)⟩
 
-/-- **Theorem (`ixmp_ntt_dif_r4_avx512` refines `NttFast.difFwdR4Inner`)**:
-Full 8-wide AVX-512 + scalar-tail machine-code refinement over `IxCC.X86.IxMP.mixedRun`. -/
-theorem ixmp_ntt_dif_r4_avx512_refines
-    (textBase retAddr bPtr pPtr parPtr q q2 J Jq : Word)
+/-- Body execution theorem for `ixmp_ntt_dif_r4_avx512` stopping at `difR4AvxKernel.offRet` (no `ret` step, no `hret`). -/
+theorem ixmp_ntt_dif_r4_avx512_body {PB PP : Nat → Prop}
+    (textBase bPtr pPtr parPtr q q2 J Jq : Word)
     (buf pows stkInit : Array UInt64) (m j0 idx0 step2 rem0 : Nat)
     (hmPos : 1 ≤ m) (hremM : rem0 ≤ m) (hs2 : 2 ≤ step2)
     (hb : j0 + 3 * m + rem0 ≤ buf.size)
     (hp : 3 * (idx0 + rem0 * step2) ≤ pows.size) (hszStk : stkInit.size = 6)
-    (hq2 : q2.toNat = 2 * q.toNat) (hq4 : 4 * q.toNat < 2 ^ 64)
-    (hbufLt : ∀ k (hk : k < buf.size), (buf[k]'hk).toNat < 2 * q.toNat)
+    (hPB : ∀ t < rem0, PB (j0 + t) ∧ PB (j0 + t + m) ∧ PB (j0 + t + m + m) ∧ PB (j0 + t + m + m + m))
+    (hPP : ∀ t < rem0, let i := idx0 + t * step2;
+      PP i ∧ PP (i + 1) ∧ PP (i + i) ∧ PP (i + i + 1) ∧ PP (i + i + i) ∧ PP (i + i + i + 1))
+    (hq2Pos : 0 < q2.toNat)
     (hdisjBP : DisjointRanges bPtr buf.size pPtr pows.size)
-    (hdisjBPar : DisjointRanges bPtr buf.size parPtr 5)
+    (hdisjBPar : DisjointRangesPL bPtr buf.size PB parPtr 5)
     (st0 : Avx512State) (hrip0 : st0.rip = textBase)
-    (hmB : MemArray st0.core.memory bPtr buf) (hwB : MemWritable st0.core.memory bPtr buf.size)
-    (hmP : MemArray st0.core.memory pPtr pows)
+    (hmB : MemArrayS st0.core.memory bPtr buf PB) (hwB : MemWritableP st0.core.memory bPtr buf.size PB)
+    (hmP : MemArrayS st0.core.memory pPtr pows PP)
     (hmPar : MemArray st0.core.memory parPtr #[q, q2, J, Jq, UInt64.ofNat step2])
     (hrdi : st0.core.readReg .rdi = bPtr + UInt64.ofNat (8 * j0))
     (hrsi : st0.core.readReg .rsi = pPtr)
@@ -1515,33 +1527,29 @@ theorem ixmp_ntt_dif_r4_avx512_refines
     (hrspNo : (st0.core.readReg .rsp).toNat + 8 ≤ 2 ^ 64)
     (hmStk : MemArray st0.core.memory (st0.core.readReg .rsp - 48) stkInit)
     (hwStk : MemWritable st0.core.memory (st0.core.readReg .rsp - 48) 6)
-    (hdisjStkB : DisjointRanges bPtr buf.size (st0.core.readReg .rsp - 48) 7)
-    (hdisjStkP : DisjointRanges (st0.core.readReg .rsp - 48) 6 pPtr pows.size)
-    (hdisjStkPar : DisjointRanges (st0.core.readReg .rsp - 48) 6 parPtr 5)
-    (hret : st0.core.memory.read64? (st0.core.readReg .rsp) = .ok retAddr) :
-    ∃ (fuel : Nat) (stF : Avx512State) (coreR : Core),
-      mixedRun ixmp_ntt_dif_r4_avx512_bytes textBase fuel st0 = .ok stF ∧
-      stF.rip = retAddr ∧
-      stF.core = coreR.setReg .rsp (coreR.readReg .rsp + 8) ∧
-      coreR.readReg .rsp = st0.core.readReg .rsp ∧
-      CalleeSavedPreserved st0.core coreR ∧
-      MemArray coreR.memory bPtr (difFwdR4Inner q q2 J Jq buf pows m j0 idx0 step2 rem0 hs2 hb hp) ∧
-      MemArray coreR.memory pPtr pows := by
+    (hdisjStkB : DisjointRangesPL bPtr buf.size PB (st0.core.readReg .rsp - 48) 7)
+    (hdisjStkP : DisjointRangesPL pPtr pows.size PP (st0.core.readReg .rsp - 48) 6)
+    (hdisjStkPar : DisjointRanges (st0.core.readReg .rsp - 48) 6 parPtr 5) :
+    ∃ (fuel : Nat) (stR : Avx512State),
+      mixedRun ixmp_ntt_dif_r4_avx512_bytes textBase fuel st0 = .ok stR ∧
+      stR.rip = textBase + UInt64.ofNat difR4AvxKernel.offRet ∧
+      stR.core.readReg .rsp = st0.core.readReg .rsp ∧
+      CalleeSavedPreserved st0.core stR.core ∧
+      MemArrayS stR.core.memory bPtr (difFwdR4Inner q q2 J Jq buf pows m j0 idx0 step2 rem0 hs2 hb hp) PB ∧
+      MemArrayS stR.core.memory pPtr pows PP ∧
+      (∀ rv, st0.core.memory.read64? (st0.core.readReg .rsp) = .ok rv →
+        stR.core.memory.read64? (st0.core.readReg .rsp) = .ok rv) := by
   have hnoB := hmB.noWrap; have hnoP := hmP.noWrap
   let rsp0 := st0.core.readReg .rsp; let stkBase := rsp0 - 48
   have hrsp0_lo : 48 ≤ rsp0.toNat := hrspLo
   have hstkToNat : stkBase.toNat = rsp0.toNat - 48 := sub_u64_exact rsp0 48 hrspLo
-  have hdisjStkB' : DisjointRanges bPtr buf.size stkBase 7 := hdisjStkB
-  have hdisjStkB6 : DisjointRanges stkBase 6 bPtr buf.size := by
-    rcases hdisjStkB' with h | h
-    · exact Or.inr h
-    · exact Or.inl (by change stkBase.toNat + 8 * 6 ≤ bPtr.toNat; omega)
-  have hdisjBStk6 : DisjointRanges bPtr buf.size stkBase 6 := by
-    rcases hdisjStkB' with h | h
+  have hdisjStkB' : DisjointRangesPL bPtr buf.size PB stkBase 7 := hdisjStkB
+  have hdisjBStk6 : DisjointRangesPL bPtr buf.size PB stkBase 6 := by
+    intro i hi hp; rcases hdisjStkB' i hi hp with h | h
     · exact Or.inl h
-    · exact Or.inr (by change stkBase.toNat + 8 * 6 ≤ bPtr.toNat; omega)
-  have hdisjRet : bPtr.toNat + 8 * buf.size ≤ rsp0.toNat ∨ rsp0.toNat + 8 ≤ bPtr.toNat := by
-    rcases hdisjStkB' with h | h
+    · exact Or.inr (by omega)
+  have hdisjRet : DisjointRangesPL bPtr buf.size PB rsp0 1 := by
+    intro i hi hp; rcases hdisjStkB' i hi hp with h | h
     · exact Or.inl (by omega)
     · exact Or.inr (by omega)
   let saved : Array UInt64 := #[st0.core.readReg .r15, st0.core.readReg .r14, st0.core.readReg .r13,
@@ -1559,9 +1567,8 @@ theorem ixmp_ntt_dif_r4_avx512_refines
       have hmul : (8 * (vecCnt - r)) * step2 + (8 * r + tailCnt) * step2 = rem0 * step2 := by
         rw [← Nat.add_mul, show 8 * (vecCnt - r) + (8 * r + tailCnt) = rem0 by omega]
       difFwdR4Inner q q2 J Jq cur pows m j idx step2 (8 * r + tailCnt) hs2 (by omega) (by omega) = resArr ∧
-      (∀ c' (hc' : c' < 4), ∀ off (hoff : off < 8 * r + tailCnt), (cur[j + c' * m + off]'(by have := Nat.mul_le_mul_right m (show c' ≤ 3 by omega); omega)).toNat < 2 * q.toNat) ∧
-      MemArray c.memory bPtr cur ∧ MemWritable c.memory bPtr buf.size ∧
-      MemArray c.memory pPtr pows ∧ MemArray c.memory parPtr params ∧ MemArray c.memory stkBase saved ∧
+      MemArrayS c.memory bPtr cur PB ∧ MemWritableP c.memory bPtr buf.size PB ∧
+      MemArrayS c.memory pPtr pows PP ∧ MemArray c.memory parPtr params ∧ MemArray c.memory stkBase saved ∧
       c.readReg .rdi = bPtr + UInt64.ofNat (8 * j) ∧
       c.readReg .r12 = bPtr + UInt64.ofNat (8 * (j + m)) ∧
       c.readReg .r13 = bPtr + UInt64.ofNat (8 * (j + m + m)) ∧
@@ -1577,15 +1584,15 @@ theorem ixmp_ntt_dif_r4_avx512_refines
       (∀ k : Fin 8, lane64_512 (z.read .zmm26) k = q2) ∧
       (∀ k : Fin 8, lane64_512 (z.read .zmm27) k = J) ∧
       (∀ k : Fin 8, lane64_512 (z.read .zmm28) k = Jq) ∧
-      c.memory.read64? rsp0 = .ok retAddr
+      (∀ rv, st0.core.memory.read64? rsp0 = .ok rv → c.memory.read64? rsp0 = .ok rv)
   let Mid : Core → Prop := fun c =>
     ∃ (cur : Array UInt64) (hsz : cur.size = buf.size),
       let j := j0 + 8 * vecCnt
       let idx := idx0 + (8 * vecCnt) * step2
       have hmul : (8 * vecCnt) * step2 + tailCnt * step2 = rem0 * step2 := by rw [← Nat.add_mul, hremEq]
       difFwdR4Inner q q2 J Jq cur pows m j idx step2 tailCnt hs2 (by omega) (by omega) = resArr ∧
-      MemArray c.memory bPtr cur ∧ MemWritable c.memory bPtr buf.size ∧
-      MemArray c.memory pPtr pows ∧ MemArray c.memory parPtr params ∧ MemArray c.memory stkBase saved ∧
+      MemArrayS c.memory bPtr cur PB ∧ MemWritableP c.memory bPtr buf.size PB ∧
+      MemArrayS c.memory pPtr pows PP ∧ MemArray c.memory parPtr params ∧ MemArray c.memory stkBase saved ∧
       c.readReg .rdi = bPtr + UInt64.ofNat (8 * j) ∧
       c.readReg .r12 = bPtr + UInt64.ofNat (8 * (j + m)) ∧
       c.readReg .r13 = bPtr + UInt64.ofNat (8 * (j + m + m)) ∧
@@ -1594,7 +1601,8 @@ theorem ixmp_ntt_dif_r4_avx512_refines
       c.readReg .rbx = pPtr + UInt64.ofNat (8 * (idx + idx)) ∧
       c.readReg .r15 = pPtr + UInt64.ofNat (8 * (idx + idx + idx)) ∧
       c.readReg .rbp = parPtr ∧ c.readReg .r9 = q2 ∧ c.readReg .r8 = UInt64.ofNat rem0 ∧
-      c.readReg .rsp = stkBase ∧ c.memory.read64? rsp0 = .ok retAddr
+      c.readReg .rsp = stkBase ∧
+      (∀ rv, st0.core.memory.read64? rsp0 = .ok rv → c.memory.read64? rsp0 = .ok rv)
   let InvTail : Nat → Core → Prop := fun r c =>
     ∃ (cur : Array UInt64) (hsz : cur.size = buf.size) (hr : r ≤ tailCnt),
       let j := j0 + 8 * vecCnt + (tailCnt - r)
@@ -1602,8 +1610,8 @@ theorem ixmp_ntt_dif_r4_avx512_refines
       have hmul : (8 * vecCnt + (tailCnt - r)) * step2 + r * step2 = rem0 * step2 := by
         rw [← Nat.add_mul, show 8 * vecCnt + (tailCnt - r) + r = rem0 by omega]
       difFwdR4Inner q q2 J Jq cur pows m j idx step2 r hs2 (by omega) (by omega) = resArr ∧
-      MemArray c.memory bPtr cur ∧ MemWritable c.memory bPtr buf.size ∧
-      MemArray c.memory pPtr pows ∧ MemArray c.memory parPtr params ∧ MemArray c.memory stkBase saved ∧
+      MemArrayS c.memory bPtr cur PB ∧ MemWritableP c.memory bPtr buf.size PB ∧
+      MemArrayS c.memory pPtr pows PP ∧ MemArray c.memory parPtr params ∧ MemArray c.memory stkBase saved ∧
       c.readReg .rdi = bPtr + UInt64.ofNat (8 * j) ∧
       c.readReg .r12 = bPtr + UInt64.ofNat (8 * (j + m)) ∧
       c.readReg .r13 = bPtr + UInt64.ofNat (8 * (j + m + m)) ∧
@@ -1612,18 +1620,20 @@ theorem ixmp_ntt_dif_r4_avx512_refines
       c.readReg .rbx = pPtr + UInt64.ofNat (8 * (idx + idx)) ∧
       c.readReg .r15 = pPtr + UInt64.ofNat (8 * (idx + idx + idx)) ∧
       c.readReg .rbp = parPtr ∧ c.readReg .r9 = q2 ∧ c.readReg .r8 = UInt64.ofNat r ∧
-      c.readReg .rsp = stkBase ∧ c.memory.read64? rsp0 = .ok retAddr
+      c.readReg .rsp = stkBase ∧
+      (∀ rv, st0.core.memory.read64? rsp0 = .ok rv → c.memory.read64? rsp0 = .ok rv)
   let Post : Core → Prop := fun c =>
-    c.readReg .rsp = rsp0 ∧ CalleeSavedPreserved st0.core c ∧ MemArray c.memory bPtr resArr ∧ MemArray c.memory pPtr pows
-  obtain ⟨fuel, stF, coreR, hrun, hripF, hcoreF, hpost⟩ :=
-    difR4AvxKernel.run_spec difR4Avx_valid difR4Avx_linE difR4Avx_linB8 difR4Avx_linTC difR4Avx_linB1 difR4Avx_linD
+    c.readReg .rsp = rsp0 ∧ CalleeSavedPreserved st0.core c ∧ MemArrayS c.memory bPtr resArr PB ∧ MemArrayS c.memory pPtr pows PP ∧
+    (∀ rv, st0.core.memory.read64? rsp0 = .ok rv → c.memory.read64? rsp0 = .ok rv)
+  obtain ⟨fuel, stR, hrun, hripR, hpost⟩ :=
+    difR4AvxKernel.run_body_spec difR4Avx_valid difR4Avx_linE difR4Avx_linB8 difR4Avx_linTC difR4Avx_linB1 difR4Avx_linD
       difR4Avx_lenE difR4Avx_lenB8 difR4Avx_lenTC difR4Avx_lenB1 difR4Avx_lenD
-      textBase retAddr st0 vecCnt tailCnt hrip0 (by omega) (by omega)
+      textBase st0 vecCnt tailCnt hrip0 (by omega) (by omega)
       InvVec Mid InvTail Post
       -- hentry
       (by
-        obtain ⟨ripP, mP, hpush, hstkP, hothP, hmArrP, hwArrP⟩ :=
-          exec_push6_ops stkInit ⟨st0.core, st0.rip, st0.flags⟩ hszStk hrspLo hrspAl hrspNo hmStk hwStk
+        obtain ⟨ripP, mP, hpush, hstkP, hothP, hmArrP, _, hmArrSP, hwArrPP⟩ :=
+          exec_push6_ops_S stkInit ⟨st0.core, st0.rip, st0.flags⟩ hszStk hrspLo hrspAl hrspNo hmStk hwStk
         let bsP : ByteEval.State := { core := { st0.core.setReg .rsp stkBase with memory := mP }, rip := ripP, flags := st0.flags }
         have hseqP := execFlatSeq_liftScalar push6_ops st0 bsP hpush
         have hmParP : MemArray bsP.core.memory parPtr params := hmArrP parPtr params hdisjStkPar hmPar
@@ -1648,10 +1658,9 @@ theorem ixmp_ntt_dif_r4_avx512_refines
         have hmemAll : stE.core.memory = mP := hmemE.trans hmemS
         refine ⟨stE, execFlatSeq_append _ _ (execFlatSeq_append _ _ hseqP hseqS) htailE, hzfE,
           buf, rfl, Nat.le_refl _, difFwdR4Inner_congr' rfl (by omega) (by simp) hremEq,
-          fun c' hc' off hoff => hbufLt _ (by have := Nat.mul_le_mul_right m (show c' ≤ 3 by omega); omega),
-          by rw [hmemAll]; exact hmArrP bPtr buf hdisjStkB6 hmB,
-          by rw [hmemAll]; exact hwArrP bPtr buf.size hwB,
-          by rw [hmemAll]; exact hmArrP pPtr pows hdisjStkP hmP,
+          by rw [hmemAll]; exact hmArrSP bPtr buf PB hdisjBStk6 hmB,
+          by rw [hmemAll]; exact hwArrPP bPtr buf.size PB hwB,
+          by rw [hmemAll]; exact hmArrSP pPtr pows PP hdisjStkP hmP,
           by rw [hmemAll]; exact hmParP, by rw [hmemAll]; exact hstkP,
           by rw [hothE .rdi (by decide), hrdiS]; simp,
           by rw [hothE .r12 (by decide), hr12S]; simp,
@@ -1665,10 +1674,10 @@ theorem ixmp_ntt_dif_r4_avx512_refines
           by rw [hothE .r8 (by decide), hr8S], hrdxE,
           by rw [hothE .rsp (by decide), hrspS]; simp [bsP, readReg_withMem, readReg_setReg],
           hzM, hzQ, hzQ2, hzJ, hzJq,
-          by rw [hmemAll]; exact hothP rsp0 retAddr (Or.inl (by change stkBase.toNat + 48 ≤ rsp0.toNat; omega)) hrspAl hrspNo hret⟩)
+          fun rv hrv => by rw [hmemAll]; exact hothP rsp0 rv (Or.inl (by change stkBase.toNat + 48 ≤ rsp0.toNat; omega)) hrspAl hrspNo hrv⟩)
       -- hvecBody
       (by
-        intro r st hrle ⟨cur, hsz, _, hres, hcurLt, hmBC, hwBC, hmPC, hmParC, hmStkC,
+        intro r st hrle ⟨cur, hsz, _, hres, hmBC, hwBC, hmPC, hmParC, hmStkC,
           hrdiC, hr12C, hr13C, hr14C, hrsiC, hrbxC, hr15C, hrcxC, hr10C, hr11C,
           hrbpC, hr9C, hr8C, hrdxC, hrspC, hzM, hzQ, hzQ2, hzJ, hzJq, hretC⟩
         let j := j0 + 8 * (vecCnt - (r + 1))
@@ -1685,11 +1694,24 @@ theorem ixmp_ntt_dif_r4_avx512_refines
           show s1w + s1w = _; rw [hs1Eq, u64_add_ofNat_exact _ _ (by omega)]; congr 1; omega
         have hs3Eq : s3w = UInt64.ofNat (8 * (3 * step2)) := by
           show s2w + s1w = _; rw [hs2Eq, hs1Eq, u64_add_ofNat_exact _ _ (by omega)]; congr 1; omega
+        have hPB8 : ∀ k < 8, PB (j + k) ∧ PB (j + m + k) ∧ PB (j + m + m + k) ∧ PB (j + m + m + m + k) := fun k hk => by
+          have h := hPB (8 * (vecCnt - (r + 1)) + k) (by omega)
+          rw [show j + k = j0 + (8 * (vecCnt - (r + 1)) + k) by omega,
+              show j + m + k = j0 + (8 * (vecCnt - (r + 1)) + k) + m by omega,
+              show j + m + m + k = j0 + (8 * (vecCnt - (r + 1)) + k) + m + m by omega,
+              show j + m + m + m + k = j0 + (8 * (vecCnt - (r + 1)) + k) + m + m + m by omega]
+          exact h
+        have hPP8 : ∀ k < 8, let i := idx + k * step2;
+            PP i ∧ PP (i + 1) ∧ PP (i + i) ∧ PP (i + i + 1) ∧ PP (i + i + i) ∧ PP (i + i + i + 1) := fun k hk => by
+          have h := hPP (8 * (vecCnt - (r + 1)) + k) (by omega)
+          have hi : idx + k * step2 = idx0 + (8 * (vecCnt - (r + 1)) + k) * step2 := by
+            rw [Nat.add_mul]; omega
+          dsimp only at h ⊢; rw [hi]; exact h
         obtain ⟨st', v0, v1, v2, v3, hseq, hzf, hv0, hv1, hv2, hv3, hmB', hwB',
-          hrdi', hr12', hr13', hr14', hrsi', hrbx', hr15', hrdx', hoth', hpresZ, hmp', hothM'⟩ :=
+          hrdi', hr12', hr13', hr14', hrsi', hrbx', hr15', hrdx', hoth', hpresZ, hmpS', hmp', hothM'⟩ :=
           exec_difR4Avx_body8 bPtr pPtr q q2 J Jq cur pows m j idx step2 (r + 1) hs2
             (by omega) (by have := Nat.mul_le_mul_right step2 (show 8 ≤ 8 * (r + 1) + tailCnt by omega); omega) (by omega)
-            hq2 hq4 (fun c' hc' k => hcurLt c' hc' k.val (by omega)) st hmBC (by rw [hsz]; exact hwBC) hmPC
+            hPB8 hPP8 hq2Pos st hmBC (by rw [hsz]; exact hwBC) hmPC
             hrdiC hr12C hr13C hr14C hrsiC hrbxC hr15C
             (hrcxC.trans hs1Eq) (hr10C.trans hs2Eq) (hr11C.trans hs3Eq) hrdxC hzM hzQ hzQ2 hzJ hzJq
         let cur' := setArray8 (setArray8 (setArray8 (setArray8 cur j v0) (j + m) v1) (j + m + m) v2) (j + m + m + m) v3
@@ -1709,19 +1731,8 @@ theorem ixmp_ntt_dif_r4_avx512_refines
             (hb := by omega) (hb' := by omega) (hp := by omega) (hp' := by omega) rfl rfl rfl (by omega)
           rw [h1e, difFwdR4Inner_step8 q q2 J Jq cur pows m j idx step2 (8 * r + tailCnt) v0 v1 v2 v3 hs2 (by omega) (by omega) (by omega) hv0 hv1 hv2 hv3]
           exact difFwdR4Inner_congr' rfl hjNext.symm hiNext.symm rfl
-        have hcurLt' : ∀ c' (hc' : c' < 4), ∀ off (hoff : off < 8 * r + tailCnt),
-            (cur'[j0 + 8 * (vecCnt - r) + c' * m + off]'(by have := Nat.mul_le_mul_right m (show c' ≤ 3 by omega); omega)).toNat < 2 * q.toNat := by
-          intro c' hc' off hoff
-          have hp0 : j0 + 8 * (vecCnt - r) + c' * m + off < cur.size := by
-            have := Nat.mul_le_mul_right m (show c' ≤ 3 by omega); omega
-          have hout : cur'[j0 + 8 * (vecCnt - r) + c' * m + off]'(by have := Nat.mul_le_mul_right m (show c' ≤ 3 by omega); omega) = cur[j0 + 8 * (vecCnt - r) + c' * m + off]'hp0 := by
-            rcases (show c' = 0 ∨ c' = 1 ∨ c' = 2 ∨ c' = 3 by omega) with rfl | rfl | rfl | rfl <;>
-              exact getElem_setArray8_4_out cur j (j + m) (j + m + m) (j + m + m + m) _ v0 v1 v2 v3 hp0
-                (by omega) (by omega) (by omega) (by omega)
-          rw [hout, show cur[j0 + 8 * (vecCnt - r) + c' * m + off]'hp0 = cur[j + c' * m + (off + 8)]'(by have := Nat.mul_le_mul_right m (show c' ≤ 3 by omega); omega) from array_get_congr (by omega)]
-          exact hcurLt c' hc' (off + 8) (by omega)
-        refine ⟨st', hseq, by simpa using hzf, cur', hsz', by omega, hres', hcurLt',
-          hmB', by rw [← hsz]; exact hwB', hmp' pPtr pows (by rw [hsz]; exact hdisjBP) hmPC,
+        refine ⟨st', hseq, by simpa using hzf, cur', hsz', by omega, hres',
+          hmB', by rw [← hsz]; exact hwB', hmpS' pPtr pows PP (by rw [hsz]; exact hdisjBP) hmPC,
           hmp' parPtr params (by rw [hsz]; exact hdisjBPar) hmParC,
           hmp' stkBase saved (by rw [hsz]; exact hdisjBStk6) hmStkC,
           by rw [hrdi', hjNext], by rw [hr12', hjNext], by rw [hr13', hjNext], by rw [hr14', hjNext],
@@ -1735,10 +1746,10 @@ theorem ixmp_ntt_dif_r4_avx512_refines
           fun k => by rw [show st'.zmms.read .zmm26 = st'.readZmm .zmm26 from rfl, hpresZ .zmm26 (by decide)]; exact hzQ2 k,
           fun k => by rw [show st'.zmms.read .zmm27 = st'.readZmm .zmm27 from rfl, hpresZ .zmm27 (by decide)]; exact hzJ k,
           fun k => by rw [show st'.zmms.read .zmm28 = st'.readZmm .zmm28 from rfl, hpresZ .zmm28 (by decide)]; exact hzJq k,
-          hothM' rsp0 retAddr (by rw [hsz]; exact hdisjRet) hrspNo hretC⟩)
+          fun rv hrv => hothM' rsp0 rv (by rw [hsz]; exact hdisjRet) hrspNo (hretC rv hrv)⟩)
       -- hvecMid
       (by
-        intro c z ⟨cur, hsz, _, hres, _, hmBC, hwBC, hmPC, hmParC, hmStkC,
+        intro c z ⟨cur, hsz, _, hres, hmBC, hwBC, hmPC, hmParC, hmStkC,
           hrdiC, hr12C, hr13C, hr14C, hrsiC, hrbxC, hr15C, _, _, _,
           hrbpC, hr9C, hr8C, _, hrspC, _, _, _, _, _, hretC⟩
         exact ⟨cur, hsz, by simpa using hres, hmBC, hwBC, hmPC, hmParC, hmStkC,
@@ -1788,14 +1799,18 @@ theorem ixmp_ntt_dif_r4_avx512_refines
         have hmulAll : (8 * vecCnt + (tailCnt - (r + 1))) * step2 + (r + 1) * step2 = rem0 * step2 := by
           rw [← Nat.add_mul, show 8 * vecCnt + (tailCnt - (r + 1)) + (r + 1) = rem0 by omega]
         have hstepMul : (r + 1) * step2 = r * step2 + step2 := Nat.succ_mul r step2
+        have hPBt : PB j ∧ PB (j + m) ∧ PB (j + m + m) ∧ PB (j + m + m + m) := by
+          have h := hPB (8 * vecCnt + (tailCnt - (r + 1))) (by omega)
+          rw [show j = j0 + (8 * vecCnt + (tailCnt - (r + 1))) by omega]; exact h
+        have hPPt := hPP (8 * vecCnt + (tailCnt - (r + 1))) (by omega)
         obtain ⟨bs1, hs1, hmem1, hr11_1, hrax_1, hr10_1, hrdx_1, hrdi1, hr12_1, hr13_1, hr14_1,
                 hrsi1, hrbx1, hr15_1, hrbp1, hr9_1, hr8_1, hrsp1⟩ :=
-          exec_difR4_part1 bPtr parPtr q q2 J Jq cur m j step2 (by omega) ⟨st.core, st.rip, st.flags⟩
+          exec_difR4_part1 bPtr parPtr q q2 J Jq cur m j step2 (by omega) hPBt ⟨st.core, st.rip, st.flags⟩
             hmBC hmParC hrdiC hr12C hr13C hr14C hrbpC hr9C
         obtain ⟨bs2, hs2', hmB2, hwB2, hmP2, hmPar2, hrdi2, hr12_2, hr13_2, hr14_2,
                 hrsi2, hrbx2, hr15_2, hrbp2, hr9_2, hr8_2, hrsp2, hmp2, hoth2⟩ :=
           exec_difR4_part2 bPtr pPtr parPtr q q2 J Jq _ _ _ _ cur pows m j idx step2 hmPos
-            (by omega) (by omega) (by rw [hsz]; exact hdisjBP) (by rw [hsz]; exact hdisjBPar) bs1
+            (by omega) (by omega) hPBt hPPt (by rw [hsz]; exact hdisjBP) (by rw [hsz]; exact hdisjBPar) bs1
             (by rw [hmem1]; exact hmBC) (by rw [hmem1, hsz]; exact hwBC)
             (by rw [hmem1]; exact hmPC) (by rw [hmem1]; exact hmParC)
             hr11_1 hr10_1 hrax_1 hrdx_1 (hrdi1.trans hrdiC) (hr12_1.trans hr12C) (hr13_1.trans hr13C)
@@ -1822,7 +1837,7 @@ theorem ixmp_ntt_dif_r4_avx512_refines
           by rw [hrdi3, hjNext], by rw [hr12_3, hjNext], by rw [hr13_3, hjNext], by rw [hr14_3, hjNext],
           by rw [hrsi3, hiNext], by rw [hrbx3, hiNext], by rw [hr15_3, hiNext],
           hrbp3, hr9_3, by simpa using hr8_3, hrsp3.trans (hrsp2.trans (hrsp1.trans hrspC)),
-          by rw [hmem3]; exact hoth2 rsp0 retAddr (by rw [hsz]; exact hdisjRet) hrspAl hrspNo (by rw [hmem1]; exact hretC)⟩
+          fun rv hrv => by rw [hmem3]; exact hoth2 rsp0 rv (by rw [hsz]; exact hdisjRet) hrspAl (by rw [hmem1]; exact hretC rv hrv)⟩
         · simp [hsz]
         · rw [← hres]; dsimp only [difFwdR4Inner]
           exact difFwdR4Inner_congr' rfl hjNext.symm hiNext.symm rfl)
@@ -1833,10 +1848,150 @@ theorem ixmp_ntt_dif_r4_avx512_refines
         obtain ⟨stR, hpop, hmemR, hrspR, hrbxR, hrbpR, hr12R, hr13R, hr14R, hr15R⟩ :=
           exec_vzeroupper_pop6 (st0.core.readReg .r15) (st0.core.readReg .r14) (st0.core.readReg .r13)
             (st0.core.readReg .r12) (st0.core.readReg .rbp) (st0.core.readReg .rbx) rsp0 stD hrspLo hrspNo hrspC hmStkC
-        refine ⟨stR, hpop, by rw [hmemR, hrspR]; exact hretC, hrspR,
+        refine ⟨stR, hpop, hrspR,
           ⟨hrbxR, hrbpR, hr12R, hr13R, hr14R, hr15R⟩,
-          by rw [hmemR, ← hcurEq]; exact hmBC, by rw [hmemR]; exact hmPC⟩)
-  exact ⟨fuel, stF, coreR, hrun, hripF, hcoreF, hpost.1, hpost.2.1, hpost.2.2.1, hpost.2.2.2⟩
+          by rw [hmemR, ← hcurEq]; exact hmBC, by rw [hmemR]; exact hmPC,
+          fun rv hrv => by rw [hmemR]; exact hretC rv hrv⟩)
+  exact ⟨fuel, stR, hrun, hripR, hpost.1, hpost.2.1, hpost.2.2.1, hpost.2.2.2.1, hpost.2.2.2.2⟩
+
+/-- **Unconditional Theorem (`ixmp_ntt_dif_r4_avx512` refines `NttFast.difFwdR4Inner`)**:
+Full 8-wide AVX-512 + scalar-tail machine-code refinement over `IxCC.X86.IxMP.mixedRun`, requiring ONLY `q2 ≠ 0`! -/
+theorem ixmp_ntt_dif_r4_avx512_refines_uncond
+    (textBase retAddr bPtr pPtr parPtr q q2 J Jq : Word)
+    (buf pows stkInit : Array UInt64) (m j0 idx0 step2 rem0 : Nat)
+    (hmPos : 1 ≤ m) (hremM : rem0 ≤ m) (hs2 : 2 ≤ step2)
+    (hb : j0 + 3 * m + rem0 ≤ buf.size)
+    (hp : 3 * (idx0 + rem0 * step2) ≤ pows.size) (hszStk : stkInit.size = 6)
+    (hq2Pos : 0 < q2.toNat)
+    (hdisjBP : DisjointRanges bPtr buf.size pPtr pows.size)
+    (hdisjBPar : DisjointRanges bPtr buf.size parPtr 5)
+    (st0 : Avx512State) (hrip0 : st0.rip = textBase)
+    (hmB : MemArray st0.core.memory bPtr buf) (hwB : MemWritable st0.core.memory bPtr buf.size)
+    (hmP : MemArray st0.core.memory pPtr pows)
+    (hmPar : MemArray st0.core.memory parPtr #[q, q2, J, Jq, UInt64.ofNat step2])
+    (hrdi : st0.core.readReg .rdi = bPtr + UInt64.ofNat (8 * j0))
+    (hrsi : st0.core.readReg .rsi = pPtr)
+    (hrdx : st0.core.readReg .rdx = UInt64.ofNat m)
+    (hrcx : st0.core.readReg .rcx = UInt64.ofNat idx0)
+    (hr8  : st0.core.readReg .r8  = UInt64.ofNat rem0)
+    (hr9  : st0.core.readReg .r9  = parPtr)
+    (hrspLo : 48 ≤ (st0.core.readReg .rsp).toNat)
+    (hrspAl : (st0.core.readReg .rsp).toNat % 8 = 0)
+    (hrspNo : (st0.core.readReg .rsp).toNat + 8 ≤ 2 ^ 64)
+    (hmStk : MemArray st0.core.memory (st0.core.readReg .rsp - 48) stkInit)
+    (hwStk : MemWritable st0.core.memory (st0.core.readReg .rsp - 48) 6)
+    (hdisjStkB : DisjointRanges bPtr buf.size (st0.core.readReg .rsp - 48) 7)
+    (hdisjStkP : DisjointRanges (st0.core.readReg .rsp - 48) 6 pPtr pows.size)
+    (hdisjStkPar : DisjointRanges (st0.core.readReg .rsp - 48) 6 parPtr 5)
+    (hret : st0.core.memory.read64? (st0.core.readReg .rsp) = .ok retAddr) :
+    ∃ (fuel : Nat) (stF : Avx512State) (coreR : Core),
+      mixedRun ixmp_ntt_dif_r4_avx512_bytes textBase fuel st0 = .ok stF ∧
+      stF.rip = retAddr ∧
+      stF.core = coreR.setReg .rsp (coreR.readReg .rsp + 8) ∧
+      coreR.readReg .rsp = st0.core.readReg .rsp ∧
+      CalleeSavedPreserved st0.core coreR ∧
+      MemArray coreR.memory bPtr (difFwdR4Inner q q2 J Jq buf pows m j0 idx0 step2 rem0 hs2 hb hp) ∧
+      MemArray coreR.memory pPtr pows := by
+  obtain ⟨fuelB, stR, hrunB, hripR, hrspR, hcsR, hmBR, hmPR, hretPres⟩ :=
+    ixmp_ntt_dif_r4_avx512_body (PB := fun _ => True) (PP := fun _ => True)
+      textBase bPtr pPtr parPtr q q2 J Jq buf pows stkInit m j0 idx0 step2 rem0
+      hmPos hremM hs2 hb hp hszStk
+      (fun _ _ => ⟨trivial, trivial, trivial, trivial⟩)
+      (fun _ _ => ⟨trivial, trivial, trivial, trivial, trivial, trivial⟩)
+      hq2Pos hdisjBP (hdisjBPar.toPL hmB.noWrap) st0 hrip0 hmB.toS hwB.toP hmP.toS hmPar
+      hrdi hrsi hrdx hrcx hr8 hr9 hrspLo hrspAl hrspNo hmStk hwStk
+      (hdisjStkB.toPL hmB.noWrap) (hdisjStkP.toPL_symm hmP.noWrap) hdisjStkPar
+  obtain ⟨stF, hrunF, hripF, hcoreF⟩ :=
+    difR4AvxKernel.finish_ret difR4Avx_valid difR4Avx_lenE difR4Avx_lenB8 difR4Avx_lenTC difR4Avx_lenB1 difR4Avx_lenD
+      hrunB hripR (by rw [hrspR]; exact hretPres retAddr hret)
+  exact ⟨fuelB + 1, stF, stR.core, hrunF, hripF, hcoreF, hrspR, hcsR, hmBR.toMemArray, hmPR.toMemArray⟩
+
+theorem ixmp_ntt_dif_r4_avx512_refines_U32_uncond
+    (textBase retAddr bPtr pPtr parPtr q q2 J Jq : Word)
+    (buf pows stkInit : Array UInt64) (m j0 idx0 step2 : UInt32) (rem0 : Nat)
+    (hmPos : 1 ≤ m.toNat) (hremM : rem0 ≤ m.toNat) (hs2 : 2 ≤ step2.toNat)
+    (hb : j0.toNat + 3 * m.toNat + rem0 ≤ buf.size) (hb32 : j0.toNat + 3 * m.toNat + rem0 < 2 ^ 32)
+    (hp : 3 * (idx0.toNat + rem0 * step2.toNat) ≤ pows.size) (hp32 : 3 * (idx0.toNat + rem0 * step2.toNat) < 2 ^ 32)
+    (hszStk : stkInit.size = 6)
+    (hq2Pos : 0 < q2.toNat)
+    (hdisjBP : DisjointRanges bPtr buf.size pPtr pows.size)
+    (hdisjBPar : DisjointRanges bPtr buf.size parPtr 5)
+    (st0 : Avx512State) (hrip0 : st0.rip = textBase)
+    (hmB : MemArray st0.core.memory bPtr buf) (hwB : MemWritable st0.core.memory bPtr buf.size)
+    (hmP : MemArray st0.core.memory pPtr pows)
+    (hmPar : MemArray st0.core.memory parPtr #[q, q2, J, Jq, UInt64.ofNat step2.toNat])
+    (hrdi : st0.core.readReg .rdi = bPtr + UInt64.ofNat (8 * j0.toNat))
+    (hrsi : st0.core.readReg .rsi = pPtr)
+    (hrdx : st0.core.readReg .rdx = UInt64.ofNat m.toNat)
+    (hrcx : st0.core.readReg .rcx = UInt64.ofNat idx0.toNat)
+    (hr8  : st0.core.readReg .r8  = UInt64.ofNat rem0)
+    (hr9  : st0.core.readReg .r9  = parPtr)
+    (hrspLo : 48 ≤ (st0.core.readReg .rsp).toNat)
+    (hrspAl : (st0.core.readReg .rsp).toNat % 8 = 0)
+    (hrspNo : (st0.core.readReg .rsp).toNat + 8 ≤ 2 ^ 64)
+    (hmStk : MemArray st0.core.memory (st0.core.readReg .rsp - 48) stkInit)
+    (hwStk : MemWritable st0.core.memory (st0.core.readReg .rsp - 48) 6)
+    (hdisjStkB : DisjointRanges bPtr buf.size (st0.core.readReg .rsp - 48) 7)
+    (hdisjStkP : DisjointRanges (st0.core.readReg .rsp - 48) 6 pPtr pows.size)
+    (hdisjStkPar : DisjointRanges (st0.core.readReg .rsp - 48) 6 parPtr 5)
+    (hret : st0.core.memory.read64? (st0.core.readReg .rsp) = .ok retAddr) :
+    ∃ (fuel : Nat) (stF : Avx512State) (coreR : Core),
+      mixedRun ixmp_ntt_dif_r4_avx512_bytes textBase fuel st0 = .ok stF ∧
+      stF.rip = retAddr ∧
+      stF.core = coreR.setReg .rsp (coreR.readReg .rsp + 8) ∧
+      coreR.readReg .rsp = st0.core.readReg .rsp ∧
+      CalleeSavedPreserved st0.core coreR ∧
+      MemArray coreR.memory bPtr (difFwdR4InnerU32 q q2 J Jq buf pows m j0 idx0 step2 rem0 hs2 hb hb32 hp hp32) ∧
+      MemArray coreR.memory pPtr pows := by
+  rw [difFwdR4InnerU32_eq]
+  exact ixmp_ntt_dif_r4_avx512_refines_uncond textBase retAddr bPtr pPtr parPtr q q2 J Jq buf pows stkInit
+    m.toNat j0.toNat idx0.toNat step2.toNat rem0 hmPos hremM hs2 hb hp hszStk hq2Pos
+    hdisjBP hdisjBPar st0 hrip0 hmB hwB hmP hmPar hrdi hrsi hrdx hrcx hr8 hr9
+    hrspLo hrspAl hrspNo hmStk hwStk hdisjStkB hdisjStkP hdisjStkPar hret
+
+/-- **Theorem (`ixmp_ntt_dif_r4_avx512` refines `NttFast.difFwdR4Inner`)**:
+Full 8-wide AVX-512 + scalar-tail machine-code refinement over `IxCC.X86.IxMP.mixedRun`. -/
+theorem ixmp_ntt_dif_r4_avx512_refines
+    (textBase retAddr bPtr pPtr parPtr q q2 J Jq : Word)
+    (buf pows stkInit : Array UInt64) (m j0 idx0 step2 rem0 : Nat)
+    (hmPos : 1 ≤ m) (hremM : rem0 ≤ m) (hs2 : 2 ≤ step2)
+    (hb : j0 + 3 * m + rem0 ≤ buf.size)
+    (hp : 3 * (idx0 + rem0 * step2) ≤ pows.size) (hszStk : stkInit.size = 6)
+    (hq2 : q2.toNat = 2 * q.toNat) (_hq4 : 4 * q.toNat < 2 ^ 64)
+    (hbufLt : ∀ k (hk : k < buf.size), (buf[k]'hk).toNat < 2 * q.toNat)
+    (hdisjBP : DisjointRanges bPtr buf.size pPtr pows.size)
+    (hdisjBPar : DisjointRanges bPtr buf.size parPtr 5)
+    (st0 : Avx512State) (hrip0 : st0.rip = textBase)
+    (hmB : MemArray st0.core.memory bPtr buf) (hwB : MemWritable st0.core.memory bPtr buf.size)
+    (hmP : MemArray st0.core.memory pPtr pows)
+    (hmPar : MemArray st0.core.memory parPtr #[q, q2, J, Jq, UInt64.ofNat step2])
+    (hrdi : st0.core.readReg .rdi = bPtr + UInt64.ofNat (8 * j0))
+    (hrsi : st0.core.readReg .rsi = pPtr)
+    (hrdx : st0.core.readReg .rdx = UInt64.ofNat m)
+    (hrcx : st0.core.readReg .rcx = UInt64.ofNat idx0)
+    (hr8  : st0.core.readReg .r8  = UInt64.ofNat rem0)
+    (hr9  : st0.core.readReg .r9  = parPtr)
+    (hrspLo : 48 ≤ (st0.core.readReg .rsp).toNat)
+    (hrspAl : (st0.core.readReg .rsp).toNat % 8 = 0)
+    (hrspNo : (st0.core.readReg .rsp).toNat + 8 ≤ 2 ^ 64)
+    (hmStk : MemArray st0.core.memory (st0.core.readReg .rsp - 48) stkInit)
+    (hwStk : MemWritable st0.core.memory (st0.core.readReg .rsp - 48) 6)
+    (hdisjStkB : DisjointRanges bPtr buf.size (st0.core.readReg .rsp - 48) 7)
+    (hdisjStkP : DisjointRanges (st0.core.readReg .rsp - 48) 6 pPtr pows.size)
+    (hdisjStkPar : DisjointRanges (st0.core.readReg .rsp - 48) 6 parPtr 5)
+    (hret : st0.core.memory.read64? (st0.core.readReg .rsp) = .ok retAddr) :
+    ∃ (fuel : Nat) (stF : Avx512State) (coreR : Core),
+      mixedRun ixmp_ntt_dif_r4_avx512_bytes textBase fuel st0 = .ok stF ∧
+      stF.rip = retAddr ∧
+      stF.core = coreR.setReg .rsp (coreR.readReg .rsp + 8) ∧
+      coreR.readReg .rsp = st0.core.readReg .rsp ∧
+      CalleeSavedPreserved st0.core coreR ∧
+      MemArray coreR.memory bPtr (difFwdR4Inner q q2 J Jq buf pows m j0 idx0 step2 rem0 hs2 hb hp) ∧
+      MemArray coreR.memory pPtr pows :=
+  ixmp_ntt_dif_r4_avx512_refines_uncond textBase retAddr bPtr pPtr parPtr q q2 J Jq buf pows stkInit
+    m j0 idx0 step2 rem0 hmPos hremM hs2 hb hp hszStk
+    (by have := hbufLt 0 (by omega); omega) hdisjBP hdisjBPar st0 hrip0 hmB hwB hmP hmPar
+    hrdi hrsi hrdx hrcx hr8 hr9 hrspLo hrspAl hrspNo hmStk hwStk hdisjStkB hdisjStkP hdisjStkPar hret
 
 /-- Corollary refining `NttFast.difFwdR4InnerU32`. -/
 theorem ixmp_ntt_dif_r4_avx512_refines_U32
@@ -1930,10 +2085,13 @@ private theorem ditR4Avx_lenTC : (encodeFlatList ditR4AvxKernel.tailCheck).lengt
 private theorem ditR4Avx_lenB1 : (encodeFlatList ditR4AvxKernel.body1).length < 2 ^ 26 := by decide +kernel
 private theorem ditR4Avx_lenD  : (encodeFlatList ditR4AvxKernel.done).length < 2 ^ 26 := by decide +kernel
 
-private theorem exec_ditR4Avx_loadTw
+private theorem exec_ditR4Avx_loadTw {PP : Nat → Prop}
     (pPtr : Word) (pows : Array UInt64) (twoN idx step2 : Nat)
     (hpHi : twoN ≤ pows.size) (hpLo : 3 * (idx + 8 * step2) ≤ twoN) (hidx : 2 ≤ idx)
-    (st : Avx512State) (hmP : MemArray st.core.memory pPtr pows)
+    (hPP : ∀ k < 8, let i := idx + k * step2;
+      PP (twoN - i) ∧ PP (twoN - i + 1) ∧ PP (twoN - (i + i)) ∧ PP (twoN - (i + i) + 1) ∧
+      PP (twoN - (i + i + i)) ∧ PP (twoN - (i + i + i) + 1))
+    (st : Avx512State) (hmP : MemArrayS st.core.memory pPtr pows PP)
     (hrsi : st.core.readReg .rsi = pPtr + UInt64.ofNat (8 * (twoN - idx)))
     (hrbx : st.core.readReg .rbx = pPtr + UInt64.ofNat (8 * (twoN - (idx + idx))))
     (hr15 : st.core.readReg .r15 = pPtr + UInt64.ofNat (8 * (twoN - (idx + idx + idx))))
@@ -1954,15 +2112,30 @@ private theorem exec_ditR4Avx_loadTw
       (∀ k : Fin 8, lane64_512 (st'.readZmm .zmm13) k = pows[twoN - ((idx + k.val * step2) + (idx + k.val * step2) + (idx + k.val * step2)) + 1]'(by have := Nat.mul_le_mul_right step2 (show k.val ≤ 8 by omega); omega)) ∧
       (∀ z, z ∉ [.zmm8, .zmm9, .zmm10, .zmm11, .zmm12, .zmm13, .zmm16, .zmm17] → st'.readZmm z = st.readZmm z) := by
   obtain ⟨s1, hs1, hm1, hp1, hg1, hw1, hwq1, hz1⟩ :=
-    exec_load8Pairs_sub_zmm .zmm8 .zmm9 .zmm16 .zmm17 .rsi .rcx (by decide) (by decide) (by decide) (by decide) (by decide)
-      pPtr pows (twoN - idx) step2 (by omega) (by omega) st hmP hrsi hrcx
+    exec_load8Pairs_sub_zmm_S .zmm8 .zmm9 .zmm16 .zmm17 .rsi .rcx (by decide) (by decide) (by decide) (by decide) (by decide)
+      pPtr pows (twoN - idx) step2 (by omega) (by omega)
+      (fun k hk => by
+        have h := hPP k hk
+        rw [show twoN - idx - k * step2 = twoN - (idx + k * step2) by omega]
+        exact ⟨h.1, h.2.1⟩)
+      st hmP hrsi hrcx
   obtain ⟨s2, hs2', hm2, hp2, hg2, hw2, hwq2, hz2⟩ :=
-    exec_load8Pairs_sub_zmm .zmm10 .zmm11 .zmm16 .zmm17 .rbx .r10 (by decide) (by decide) (by decide) (by decide) (by decide)
-      pPtr pows (twoN - (idx + idx)) (2 * step2) (by omega) (by omega) s1 (by rw [hm1]; exact hmP)
+    exec_load8Pairs_sub_zmm_S .zmm10 .zmm11 .zmm16 .zmm17 .rbx .r10 (by decide) (by decide) (by decide) (by decide) (by decide)
+      pPtr pows (twoN - (idx + idx)) (2 * step2) (by omega) (by omega)
+      (fun k hk => by
+        have h := hPP k hk; have hm := mul_two_step k step2
+        rw [show twoN - (idx + idx) - k * (2 * step2) = twoN - ((idx + k * step2) + (idx + k * step2)) by omega]
+        exact ⟨h.2.2.1, h.2.2.2.1⟩)
+      s1 (by rw [hm1]; exact hmP)
       (by rw [hg1 .rbx (by decide)]; exact hrbx) (by rw [hg1 .r10 (by decide)]; exact hr10)
   obtain ⟨s3, hs3, hm3, hp3, hg3, hw3, hwq3, hz3⟩ :=
-    exec_load8Pairs_sub_zmm .zmm12 .zmm13 .zmm16 .zmm17 .r15 .r11 (by decide) (by decide) (by decide) (by decide) (by decide)
-      pPtr pows (twoN - (idx + idx + idx)) (3 * step2) (by omega) (by omega) s2 (by rw [hm2, hm1]; exact hmP)
+    exec_load8Pairs_sub_zmm_S .zmm12 .zmm13 .zmm16 .zmm17 .r15 .r11 (by decide) (by decide) (by decide) (by decide) (by decide)
+      pPtr pows (twoN - (idx + idx + idx)) (3 * step2) (by omega) (by omega)
+      (fun k hk => by
+        have h := hPP k hk; have hm := mul_three_step k step2
+        rw [show twoN - (idx + idx + idx) - k * (3 * step2) = twoN - ((idx + k * step2) + (idx + k * step2) + (idx + k * step2)) by omega]
+        exact ⟨h.2.2.2.2.1, h.2.2.2.2.2⟩)
+      s2 (by rw [hm2, hm1]; exact hmP)
       (by rw [hg2 .r15 (by decide), hg1 .r15 (by decide)]; exact hr15)
       (by rw [hg2 .r11 (by decide), hg1 .r11 (by decide)]; exact hr11)
   have hall : execFlatSeq ditR4Avx_loadTw st = .ok s3 := by
@@ -1996,11 +2169,12 @@ private theorem exec_ditR4Avx_loadTw
         ((hz2 z hz.2.2.1 hz.2.2.2.1 hz.2.2.2.2.2.2.1 hz.2.2.2.2.2.2.2).trans
           (hz1 z hz.1 hz.2.1 hz.2.2.2.2.2.2.1 hz.2.2.2.2.2.2.2))⟩
 
-private theorem exec_ditR4Avx_loadMul
+private theorem exec_ditR4Avx_loadMul {PB : Nat → Prop}
     (bPtr q : Word) (buf pows : Array UInt64) (twoN m j idx step2 : Nat)
     (hj : j + 3 * m + 8 ≤ buf.size) (hpHi : twoN ≤ pows.size)
     (hpLo : 3 * (idx + 8 * step2) ≤ twoN) (hidx : 2 ≤ idx)
-    (st : Avx512State) (hmB : MemArray st.core.memory bPtr buf)
+    (hPB : ∀ k < 8, PB (j + k) ∧ PB (j + m + k) ∧ PB (j + m + m + k) ∧ PB (j + m + m + m + k))
+    (st : Avx512State) (hmB : MemArrayS st.core.memory bPtr buf PB)
     (hrdi : st.core.readReg .rdi = bPtr + UInt64.ofNat (8 * j))
     (hr12 : st.core.readReg .r12 = bPtr + UInt64.ofNat (8 * (j + m)))
     (hr13 : st.core.readReg .r13 = bPtr + UInt64.ofNat (8 * (j + m + m)))
@@ -2030,7 +2204,7 @@ private theorem exec_ditR4Avx_loadMul
           (buf[j + m + m + m + k.val]'(by omega))) ∧
       (∀ z, z ∈ [.zmm24, .zmm25, .zmm26, .zmm27, .zmm28] → st'.readZmm z = st.readZmm z) := by
   obtain ⟨s0, hs0, hreg0, hmem0, hfl0, hy0, hy1, hy2, hy3, hp0⟩ :=
-    exec_r4Avx_load4 bPtr buf m j hj st hmB hrdi hr12 hr13 hr14
+    exec_r4Avx_load4 bPtr buf m j hj hPB st hmB hrdi hr12 hr13 hr14
   obtain ⟨s1, hs1, hreg1, hmem1, hfl1, ht1, hp1⟩ :=
     exec_mulShoup_zmm .zmm1 .zmm1 .zmm10 .zmm11 .zmm25 .zmm24 .zmm16 .zmm17 .zmm18 .zmm19 .zmm20 .zmm21
       (by decide) (by decide) (by decide) (by decide) (by decide)
@@ -2095,12 +2269,7 @@ private theorem exec_ditR4Avx_stage2
     (q q2 iJ iJq : Word) (buf pows : Array UInt64) (twoN m j idx step2 : Nat)
     (hj : j + 3 * m + 8 ≤ buf.size) (hpHi : twoN ≤ pows.size)
     (hpLo : 3 * (idx + 8 * step2) ≤ twoN) (hidx : 2 ≤ idx)
-    (hqPos : 0 < q.toNat) (hq2 : q2.toNat = 2 * q.toNat) (hq4 : 4 * q.toNat < 2 ^ 64)
-    (hiJ : iJ.toNat < q.toNat) (hiJq : iJq.toNat = (iJ.toNat * 2 ^ 64) / q.toNat)
-    (hy0Lt : ∀ k : Fin 8, (buf[j + k.val]'(by omega)).toNat < 2 * q.toNat)
-    (hpows : ∀ p (hp : p + 1 < pows.size), p % 2 = 0 →
-      (pows[p]'(by omega)).toNat < q.toNat ∧ (pows[p + 1]'(by omega)).toNat = ((pows[p]'(by omega)).toNat * 2 ^ 64) / q.toNat)
-    (htwoNEven : twoN % 2 = 0) (hidxEven : idx % 2 = 0) (hstepEven : step2 % 2 = 0)
+    (hq2Pos : 0 < q2.toNat)
     (st : Avx512State)
     (hy0 : ∀ k : Fin 8, lane64_512 (st.readZmm .zmm0) k = buf[j + k.val]'(by omega))
     (ht1 : ∀ k : Fin 8, lane64_512 (st.readZmm .zmm1) k =
@@ -2131,39 +2300,15 @@ private theorem exec_ditR4Avx_stage2
       (∀ k : Fin 8, lane64_512 (st'.readZmm .zmm3) k = ditR4Cell q q2 iJ iJq buf pows twoN m (j + k.val) (idx + k.val * step2) (by omega) hpHi
         (by have := Nat.mul_le_mul_right step2 (show k.val ≤ 8 by omega); omega) (by omega) 3) ∧
       (∀ z, z ∈ [.zmm24, .zmm25, .zmm26, .zmm27, .zmm28] → st'.readZmm z = st.readZmm z) := by
-  have hq2_4 : 2 * q2.toNat < 2 ^ 64 := by omega
-  have hksEven : ∀ k : Fin 8, (k.val * step2) % 2 = 0 := fun k => by
-    rw [Nat.mul_mod, hstepEven, Nat.mul_zero, Nat.zero_mod]
-  have ht1Lt : ∀ k : Fin 8, (lane64_512 (st.readZmm .zmm1) k).toNat < 2 * q.toNat := by
-    intro k; rw [ht1 k]
-    have hmul := Nat.mul_le_mul_right step2 (show k.val ≤ 8 by omega)
-    have hev : (twoN - ((idx + k.val * step2) + (idx + k.val * step2))) % 2 = 0 := by have := hksEven k; omega
-    have hpw := hpows _ (by omega) hev
-    exact (mulShoup_spec q _ _ _ hqPos hq4 hpw.1 hpw.2).1
-  have ht2Lt : ∀ k : Fin 8, (lane64_512 (st.readZmm .zmm2) k).toNat < 2 * q.toNat := by
-    intro k; rw [ht2 k]
-    have hmul := Nat.mul_le_mul_right step2 (show k.val ≤ 8 by omega)
-    have hev : (twoN - (idx + k.val * step2)) % 2 = 0 := by have := hksEven k; omega
-    have hpw := hpows _ (by omega) hev
-    exact (mulShoup_spec q _ _ _ hqPos hq4 hpw.1 hpw.2).1
-  have ht3Lt : ∀ k : Fin 8, (lane64_512 (st.readZmm .zmm3) k).toNat < 2 * q.toNat := by
-    intro k; rw [ht3 k]
-    have hmul := Nat.mul_le_mul_right step2 (show k.val ≤ 8 by omega)
-    have hev : (twoN - ((idx + k.val * step2) + (idx + k.val * step2) + (idx + k.val * step2))) % 2 = 0 := by have := hksEven k; omega
-    have hpw := hpows _ (by omega) hev
-    exact (mulShoup_spec q _ _ _ hqPos hq4 hpw.1 hpw.2).1
   -- (zmm4, zmm5) = butterfly2(y0, t1) = (a0, a1)
   obtain ⟨s1, hs1, hreg1, hmem1, hfl1, ha0, ha1, hp1⟩ :=
-    exec_butterfly2_zmm .zmm4 .zmm5 .zmm0 .zmm1 .zmm26 .zmm16 .zmm17 q2
+    exec_butterfly2_zmm_uncond .zmm4 .zmm5 .zmm0 .zmm1 .zmm26 .zmm16 .zmm17 q2
       (by decide) (by decide) (by decide) (by decide) (by decide) (by decide) (by decide) (by decide)
-      (by decide) (by decide) (by decide) (by decide) (by decide) hq2_4 st hzQ2
-      (fun k => by rw [hy0 k, hq2]; exact hy0Lt k) (fun k => by rw [hq2]; exact ht1Lt k)
+      (by decide) (by decide) (by decide) (by decide) (by decide) hq2Pos st hzQ2
   -- zmm6 = add2Q(t2, t3) = b0
   obtain ⟨s2, hs2, hreg2, hmem2, hfl2, hb0, hp2⟩ :=
-    exec_add2Q_zmm .zmm6 .zmm2 .zmm3 .zmm26 .zmm16 .zmm17 q2 (by decide) (by decide) hq2_4 s1
+    exec_add2Q_zmm_uncond .zmm6 .zmm2 .zmm3 .zmm26 .zmm16 .zmm17 q2 (by decide) (by decide) hq2Pos s1
       (fun k => by rw [hp1 .zmm26 (by decide) (by decide) (by decide) (by decide)]; exact hzQ2 k)
-      (fun k => by rw [hp1 .zmm2 (by decide) (by decide) (by decide) (by decide), hq2]; exact ht2Lt k)
-      (fun k => by rw [hp1 .zmm3 (by decide) (by decide) (by decide) (by decide), hq2]; exact ht3Lt k)
   -- zmm7 = t2 + q2 - t3, then b1 = mulShoup(iJ, iJq, zmm7) -> zmm7
   let v16 := vec512Add64 (s2.readZmm .zmm2) (s2.readZmm .zmm26)
   let v7  := vec512Sub64 v16 (s2.readZmm .zmm3)
@@ -2217,22 +2362,16 @@ private theorem exec_ditR4Avx_stage2
           hp2 .zmm3 (by decide) (by decide) (by decide), hp1 .zmm3 (by decide) (by decide) (by decide) (by decide)]
   -- (zmm0, zmm2) = butterfly2(a0, b0) = (v0, v2)
   obtain ⟨s5, hs5, hreg5, hmem5, hfl5, hv0, hv2, hp5⟩ :=
-    exec_butterfly2_zmm .zmm0 .zmm2 .zmm4 .zmm6 .zmm26 .zmm16 .zmm17 q2
+    exec_butterfly2_zmm_uncond .zmm0 .zmm2 .zmm4 .zmm6 .zmm26 .zmm16 .zmm17 q2
       (by decide) (by decide) (by decide) (by decide) (by decide) (by decide) (by decide) (by decide)
-      (by decide) (by decide) (by decide) (by decide) (by decide) hq2_4 s4
+      (by decide) (by decide) (by decide) (by decide) (by decide) hq2Pos s4
       (fun k => by rw [hs4_c .zmm26 (by decide)]; exact hzQ2 k)
-      (fun k => by rw [hs4_a0 k, hq2]; exact (add2Q_spec q q2 _ _ hq2 hq4 (by rw [hy0 k]; exact hy0Lt k) (ht1Lt k)).1)
-      (fun k => by rw [hs4_b0 k, hq2]; exact (add2Q_spec q q2 _ _ hq2 hq4 (ht2Lt k) (ht3Lt k)).1)
   -- (zmm1, zmm3) = butterfly2(a1, b1) = (v1, v3)
   obtain ⟨s6, hs6, hreg6, hmem6, hfl6, hv1, hv3, hp6⟩ :=
-    exec_butterfly2_zmm .zmm1 .zmm3 .zmm5 .zmm7 .zmm26 .zmm16 .zmm17 q2
+    exec_butterfly2_zmm_uncond .zmm1 .zmm3 .zmm5 .zmm7 .zmm26 .zmm16 .zmm17 q2
       (by decide) (by decide) (by decide) (by decide) (by decide) (by decide) (by decide) (by decide)
-      (by decide) (by decide) (by decide) (by decide) (by decide) hq2_4 s5
+      (by decide) (by decide) (by decide) (by decide) (by decide) hq2Pos s5
       (fun k => by rw [hp5 .zmm26 (by decide) (by decide) (by decide) (by decide), hs4_c .zmm26 (by decide)]; exact hzQ2 k)
-      (fun k => by rw [hp5 .zmm5 (by decide) (by decide) (by decide) (by decide), hs4_a1 k, hq2]
-                   exact (sub2Q_spec q q2 _ _ hqPos hq2 hq4 (by rw [hy0 k]; exact hy0Lt k) (ht1Lt k)).1)
-      (fun k => by rw [hp5 .zmm7 (by decide) (by decide) (by decide) (by decide), hs4_b1 k, hq2]
-                   exact (mulShoup_spec q iJ iJq _ hqPos hq4 hiJ hiJq).1)
   have hall : execFlatSeq ditR4Avx_stage2 st = .ok s6 := by
     unfold ditR4Avx_stage2
     exact execFlatSeq_append _ _ (execFlatSeq_append _ _ (execFlatSeq_append _ _
@@ -2259,19 +2398,18 @@ private theorem exec_ditR4Avx_stage2
         exact (hp6 _ (by decide) (by decide) (by decide) (by decide)).trans
           ((hp5 _ (by decide) (by decide) (by decide) (by decide)).trans (hs4_c _ (by decide)))⟩
 
-private theorem exec_ditR4Avx_body8
+private theorem exec_ditR4Avx_body8 {PB PP : Nat → Prop}
     (bPtr pPtr q q2 iJ iJq : Word) (buf pows : Array UInt64) (twoN m j idx step2 cnt : Nat)
     (hj : j + 3 * m + 8 ≤ buf.size) (hpHi : twoN ≤ pows.size)
     (hpLo : 3 * (idx + 8 * step2) ≤ twoN) (hidx : 2 ≤ idx) (hcnt : 1 ≤ cnt)
-    (hqPos : 0 < q.toNat) (hq2 : q2.toNat = 2 * q.toNat) (hq4 : 4 * q.toNat < 2 ^ 64)
-    (hiJ : iJ.toNat < q.toNat) (hiJq : iJq.toNat = (iJ.toNat * 2 ^ 64) / q.toNat)
-    (hy0Lt : ∀ k : Fin 8, (buf[j + k.val]'(by omega)).toNat < 2 * q.toNat)
-    (hpows : ∀ p (hp : p + 1 < pows.size), p % 2 = 0 →
-      (pows[p]'(by omega)).toNat < q.toNat ∧ (pows[p + 1]'(by omega)).toNat = ((pows[p]'(by omega)).toNat * 2 ^ 64) / q.toNat)
-    (htwoNEven : twoN % 2 = 0) (hidxEven : idx % 2 = 0) (hstepEven : step2 % 2 = 0)
+    (hPB : ∀ k < 8, PB (j + k) ∧ PB (j + m + k) ∧ PB (j + m + m + k) ∧ PB (j + m + m + m + k))
+    (hPP : ∀ k < 8, let i := idx + k * step2;
+      PP (twoN - i) ∧ PP (twoN - i + 1) ∧ PP (twoN - (i + i)) ∧ PP (twoN - (i + i) + 1) ∧
+      PP (twoN - (i + i + i)) ∧ PP (twoN - (i + i + i) + 1))
+    (hq2Pos : 0 < q2.toNat)
     (st : Avx512State)
-    (hmB : MemArray st.core.memory bPtr buf) (hwB : MemWritable st.core.memory bPtr buf.size)
-    (hmP : MemArray st.core.memory pPtr pows)
+    (hmB : MemArrayS st.core.memory bPtr buf PB) (hwB : MemWritableP st.core.memory bPtr buf.size PB)
+    (hmP : MemArrayS st.core.memory pPtr pows PP)
     (hrdi : st.core.readReg .rdi = bPtr + UInt64.ofNat (8 * j))
     (hr12 : st.core.readReg .r12 = bPtr + UInt64.ofNat (8 * (j + m)))
     (hr13 : st.core.readReg .r13 = bPtr + UInt64.ofNat (8 * (j + m + m)))
@@ -2299,8 +2437,8 @@ private theorem exec_ditR4Avx_body8
         (by have := Nat.mul_le_mul_right step2 (show k.val ≤ 8 by omega); omega) (by omega) 2) ∧
       (∀ k : Fin 8, lane64_512 v3 k = ditR4Cell q q2 iJ iJq buf pows twoN m (j + k.val) (idx + k.val * step2) (by omega) hpHi
         (by have := Nat.mul_le_mul_right step2 (show k.val ≤ 8 by omega); omega) (by omega) 3) ∧
-      MemArray st'.core.memory bPtr (setArray8 (setArray8 (setArray8 (setArray8 buf j v0) (j + m) v1) (j + m + m) v2) (j + m + m + m) v3) ∧
-      MemWritable st'.core.memory bPtr buf.size ∧
+      MemArrayS st'.core.memory bPtr (setArray8 (setArray8 (setArray8 (setArray8 buf j v0) (j + m) v1) (j + m + m) v2) (j + m + m + m) v3) PB ∧
+      MemWritableP st'.core.memory bPtr buf.size PB ∧
       st'.core.readReg .rdi = bPtr + UInt64.ofNat (8 * (j + 8)) ∧
       st'.core.readReg .r12 = bPtr + UInt64.ofNat (8 * (j + 8 + m)) ∧
       st'.core.readReg .r13 = bPtr + UInt64.ofNat (8 * (j + 8 + m + m)) ∧
@@ -2311,17 +2449,19 @@ private theorem exec_ditR4Avx_body8
       st'.core.readReg .rdx = UInt64.ofNat (cnt - 1) ∧
       (∀ g, g ∉ [.rdi, .r12, .r13, .r14, .rsi, .rbx, .r15, .rdx] → st'.core.readReg g = st.core.readReg g) ∧
       (∀ z, z ∈ [.zmm24, .zmm25, .zmm26, .zmm27, .zmm28] → st'.readZmm z = st.readZmm z) ∧
-      (∀ base arr, DisjointRanges bPtr buf.size base arr.size →
+      (∀ base arr (P' : Nat → Prop), DisjointRanges bPtr buf.size base arr.size →
+        MemArrayS st.core.memory base arr P' → MemArrayS st'.core.memory base arr P') ∧
+      (∀ base arr, DisjointRangesPL bPtr buf.size PB base arr.size →
         MemArray st.core.memory base arr → MemArray st'.core.memory base arr) ∧
-      (∀ addr v, (bPtr.toNat + 8 * buf.size ≤ addr.toNat ∨ addr.toNat + 8 ≤ bPtr.toNat) →
+      (∀ addr v, DisjointRangesPL bPtr buf.size PB addr 1 →
         addr.toNat + 8 ≤ 2 ^ 64 → st.core.memory.read64? addr = .ok v → st'.core.memory.read64? addr = .ok v) := by
   obtain ⟨s1, hs1, hmem1, hrsi1, hrbx1, hr15_1, hoth1, hw1, hwq1, hw2, hwq2, hw3, hwq3, hp1⟩ :=
-    exec_ditR4Avx_loadTw pPtr pows twoN idx step2 hpHi hpLo hidx st hmP hrsi hrbx hr15 hrcx hr10 hr11
+    exec_ditR4Avx_loadTw pPtr pows twoN idx step2 hpHi hpLo hidx hPP st hmP hrsi hrbx hr15 hrcx hr10 hr11
   have hs1_c : ∀ z, z ∈ [.zmm24, .zmm25, .zmm26, .zmm27, .zmm28] → s1.readZmm z = st.readZmm z := by
     intro z hz; simp only [List.mem_cons, List.not_mem_nil, or_false] at hz
     rcases hz with rfl | rfl | rfl | rfl | rfl <;> exact hp1 _ (by decide)
   obtain ⟨s2, hs2, hreg2, hmem2, _, hy0, ht1, ht2, ht3, hp2⟩ :=
-    exec_ditR4Avx_loadMul bPtr q buf pows twoN m j idx step2 hj hpHi hpLo hidx s1 (by rw [hmem1]; exact hmB)
+    exec_ditR4Avx_loadMul bPtr q buf pows twoN m j idx step2 hj hpHi hpLo hidx hPB s1 (by rw [hmem1]; exact hmB)
       (by rw [hoth1 .rdi (by decide)]; exact hrdi) (by rw [hoth1 .r12 (by decide)]; exact hr12)
       (by rw [hoth1 .r13 (by decide)]; exact hr13) (by rw [hoth1 .r14 (by decide)]; exact hr14)
       hw1 hwq1 hw2 hwq2 hw3 hwq3
@@ -2330,8 +2470,7 @@ private theorem exec_ditR4Avx_body8
   have hs2_c : ∀ z, z ∈ [.zmm24, .zmm25, .zmm26, .zmm27, .zmm28] → s2.readZmm z = st.readZmm z :=
     fun z hz => (hp2 z hz).trans (hs1_c z hz)
   obtain ⟨s3, hs3, hreg3, hmem3, _, hv0, hv1, hv2, hv3, hp3⟩ :=
-    exec_ditR4Avx_stage2 q q2 iJ iJq buf pows twoN m j idx step2 hj hpHi hpLo hidx
-      hqPos hq2 hq4 hiJ hiJq hy0Lt hpows htwoNEven hidxEven hstepEven s2
+    exec_ditR4Avx_stage2 q q2 iJ iJq buf pows twoN m j idx step2 hj hpHi hpLo hidx hq2Pos s2
       hy0 ht1 ht2 ht3
       (fun k => by rw [hs2_c .zmm24 (by decide)]; exact hzM k)
       (fun k => by rw [hs2_c .zmm25 (by decide)]; exact hzQ k)
@@ -2340,8 +2479,8 @@ private theorem exec_ditR4Avx_body8
       (fun k => by rw [hs2_c .zmm28 (by decide)]; exact hziJq k)
   have hreg3' : ∀ g, s3.core.readReg g = s1.core.readReg g := fun g => by unfold Core.readReg; rw [hreg3, hreg2]
   have hmem3' : s3.core.memory = st.core.memory := hmem3.trans (hmem2.trans hmem1)
-  obtain ⟨s4, hs4, hzf4, hm4, hw4, hrdi4, hr12_4, hr13_4, hr14_4, hrdx4, hoth4, hzmms4, hmp4, hothM4⟩ :=
-    exec_r4Avx_store4_step bPtr buf m j cnt hj hcnt s3 (by rw [hmem3']; exact hmB) (by rw [hmem3']; exact hwB)
+  obtain ⟨s4, hs4, hzf4, hm4, hw4, hrdi4, hr12_4, hr13_4, hr14_4, hrdx4, hoth4, hzmms4, hmpS4, hmp4, hothM4⟩ :=
+    exec_r4Avx_store4_step bPtr buf m j cnt hj hcnt hPB s3 (by rw [hmem3']; exact hmB) (by rw [hmem3']; exact hwB)
       (by rw [hreg3', hoth1 .rdi (by decide)]; exact hrdi)
       (by rw [hreg3', hoth1 .r12 (by decide)]; exact hr12)
       (by rw [hreg3', hoth1 .r13 (by decide)]; exact hr13)
@@ -2359,28 +2498,27 @@ private theorem exec_ditR4Avx_body8
       rcases hg with ⟨h1, h2, h3, h4, h5, h6, h7, h8⟩
       rw [hoth4 g (by simp [h1, h2, h3, h4, h8]), hreg3', hoth1 g (by simp [h5, h6, h7])],
     fun z hz => by unfold Avx512State.readZmm; rw [hzmms4]; exact (hp3 z hz).trans (hs2_c z hz),
+    fun base arr P' hd hmA => hmpS4 base arr P' hd (by rw [hmem3']; exact hmA),
     fun base arr hd hmA => hmp4 base arr hd (by rw [hmem3']; exact hmA),
     fun addr v hd hnoA hr => hothM4 addr v hd hnoA (by rw [hmem3']; exact hr)⟩
 
-/-- **Theorem (`ixmp_ntt_dit_r4_avx512` refines `NttFast.ditInvR4Inner`)**:
-Full 8-wide AVX-512 + scalar-tail machine-code refinement over `IxCC.X86.IxMP.mixedRun`. -/
-theorem ixmp_ntt_dit_r4_avx512_refines
-    (textBase retAddr bPtr pPtr parPtr q q2 iJ iJq : Word)
+/-- Body execution theorem for `ixmp_ntt_dit_r4_avx512` stopping at `ditR4AvxKernel.offRet` (no `ret` step, no `hret`). -/
+theorem ixmp_ntt_dit_r4_avx512_body {PB PP : Nat → Prop}
+    (textBase bPtr pPtr parPtr q q2 iJ iJq : Word)
     (buf pows stkInit : Array UInt64) (twoN m j0 idx0 step2 rem0 : Nat)
     (hmPos : 1 ≤ m) (hremM : rem0 ≤ m)
     (hb : j0 + 3 * m + rem0 ≤ buf.size) (hpHi : twoN ≤ pows.size)
     (hpLo : 3 * (idx0 + rem0 * step2) ≤ twoN) (hidxPos : 2 ≤ idx0) (hszStk : stkInit.size = 6)
-    (hqPos : 0 < q.toNat) (hq2 : q2.toNat = 2 * q.toNat) (hq4 : 4 * q.toNat < 2 ^ 64)
-    (hiJ : iJ.toNat < q.toNat) (hiJq : iJq.toNat = (iJ.toNat * 2 ^ 64) / q.toNat)
-    (hbufLt : ∀ k (hk : k < buf.size), (buf[k]'hk).toNat < 2 * q.toNat)
-    (hpows : ∀ p (hp : p + 1 < pows.size), p % 2 = 0 →
-      (pows[p]'(by omega)).toNat < q.toNat ∧ (pows[p + 1]'(by omega)).toNat = ((pows[p]'(by omega)).toNat * 2 ^ 64) / q.toNat)
-    (htwoNEven : twoN % 2 = 0) (hidxEven : idx0 % 2 = 0) (hstepEven : step2 % 2 = 0)
+    (hPB : ∀ t < rem0, PB (j0 + t) ∧ PB (j0 + t + m) ∧ PB (j0 + t + m + m) ∧ PB (j0 + t + m + m + m))
+    (hPP : ∀ t < rem0, let i := idx0 + t * step2;
+      PP (twoN - i) ∧ PP (twoN - i + 1) ∧ PP (twoN - (i + i)) ∧ PP (twoN - (i + i) + 1) ∧
+      PP (twoN - (i + i + i)) ∧ PP (twoN - (i + i + i) + 1))
+    (hq2Pos : 0 < q2.toNat)
     (hdisjBP : DisjointRanges bPtr buf.size pPtr pows.size)
-    (hdisjBPar : DisjointRanges bPtr buf.size parPtr 6)
+    (hdisjBPar : DisjointRangesPL bPtr buf.size PB parPtr 6)
     (st0 : Avx512State) (hrip0 : st0.rip = textBase)
-    (hmB : MemArray st0.core.memory bPtr buf) (hwB : MemWritable st0.core.memory bPtr buf.size)
-    (hmP : MemArray st0.core.memory pPtr pows)
+    (hmB : MemArrayS st0.core.memory bPtr buf PB) (hwB : MemWritableP st0.core.memory bPtr buf.size PB)
+    (hmP : MemArrayS st0.core.memory pPtr pows PP)
     (hmPar : MemArray st0.core.memory parPtr #[q, q2, iJ, iJq, UInt64.ofNat step2, UInt64.ofNat twoN])
     (hrdi : st0.core.readReg .rdi = bPtr + UInt64.ofNat (8 * j0))
     (hrsi : st0.core.readReg .rsi = pPtr)
@@ -2393,33 +2531,29 @@ theorem ixmp_ntt_dit_r4_avx512_refines
     (hrspNo : (st0.core.readReg .rsp).toNat + 8 ≤ 2 ^ 64)
     (hmStk : MemArray st0.core.memory (st0.core.readReg .rsp - 48) stkInit)
     (hwStk : MemWritable st0.core.memory (st0.core.readReg .rsp - 48) 6)
-    (hdisjStkB : DisjointRanges bPtr buf.size (st0.core.readReg .rsp - 48) 7)
-    (hdisjStkP : DisjointRanges (st0.core.readReg .rsp - 48) 6 pPtr pows.size)
-    (hdisjStkPar : DisjointRanges (st0.core.readReg .rsp - 48) 6 parPtr 6)
-    (hret : st0.core.memory.read64? (st0.core.readReg .rsp) = .ok retAddr) :
-    ∃ (fuel : Nat) (stF : Avx512State) (coreR : Core),
-      mixedRun ixmp_ntt_dit_r4_avx512_bytes textBase fuel st0 = .ok stF ∧
-      stF.rip = retAddr ∧
-      stF.core = coreR.setReg .rsp (coreR.readReg .rsp + 8) ∧
-      coreR.readReg .rsp = st0.core.readReg .rsp ∧
-      CalleeSavedPreserved st0.core coreR ∧
-      MemArray coreR.memory bPtr (ditInvR4Inner q q2 iJ iJq buf pows twoN m j0 idx0 step2 rem0 hb hpHi hpLo hidxPos) ∧
-      MemArray coreR.memory pPtr pows := by
+    (hdisjStkB : DisjointRangesPL bPtr buf.size PB (st0.core.readReg .rsp - 48) 7)
+    (hdisjStkP : DisjointRangesPL pPtr pows.size PP (st0.core.readReg .rsp - 48) 6)
+    (hdisjStkPar : DisjointRanges (st0.core.readReg .rsp - 48) 6 parPtr 6) :
+    ∃ (fuel : Nat) (stR : Avx512State),
+      mixedRun ixmp_ntt_dit_r4_avx512_bytes textBase fuel st0 = .ok stR ∧
+      stR.rip = textBase + UInt64.ofNat ditR4AvxKernel.offRet ∧
+      stR.core.readReg .rsp = st0.core.readReg .rsp ∧
+      CalleeSavedPreserved st0.core stR.core ∧
+      MemArrayS stR.core.memory bPtr (ditInvR4Inner q q2 iJ iJq buf pows twoN m j0 idx0 step2 rem0 hb hpHi hpLo hidxPos) PB ∧
+      MemArrayS stR.core.memory pPtr pows PP ∧
+      (∀ rv, st0.core.memory.read64? (st0.core.readReg .rsp) = .ok rv →
+        stR.core.memory.read64? (st0.core.readReg .rsp) = .ok rv) := by
   have hnoB := hmB.noWrap; have hnoP := hmP.noWrap
   let rsp0 := st0.core.readReg .rsp; let stkBase := rsp0 - 48
   have hrsp0_lo : 48 ≤ rsp0.toNat := hrspLo
   have hstkToNat : stkBase.toNat = rsp0.toNat - 48 := sub_u64_exact rsp0 48 hrspLo
-  have hdisjStkB' : DisjointRanges bPtr buf.size stkBase 7 := hdisjStkB
-  have hdisjStkB6 : DisjointRanges stkBase 6 bPtr buf.size := by
-    rcases hdisjStkB' with h | h
-    · exact Or.inr h
-    · exact Or.inl (by change stkBase.toNat + 8 * 6 ≤ bPtr.toNat; omega)
-  have hdisjBStk6 : DisjointRanges bPtr buf.size stkBase 6 := by
-    rcases hdisjStkB' with h | h
+  have hdisjStkB' : DisjointRangesPL bPtr buf.size PB stkBase 7 := hdisjStkB
+  have hdisjBStk6 : DisjointRangesPL bPtr buf.size PB stkBase 6 := by
+    intro i hi hp; rcases hdisjStkB' i hi hp with h | h
     · exact Or.inl h
-    · exact Or.inr (by change stkBase.toNat + 8 * 6 ≤ bPtr.toNat; omega)
-  have hdisjRet : bPtr.toNat + 8 * buf.size ≤ rsp0.toNat ∨ rsp0.toNat + 8 ≤ bPtr.toNat := by
-    rcases hdisjStkB' with h | h
+    · exact Or.inr (by omega)
+  have hdisjRet : DisjointRangesPL bPtr buf.size PB rsp0 1 := by
+    intro i hi hp; rcases hdisjStkB' i hi hp with h | h
     · exact Or.inl (by omega)
     · exact Or.inr (by omega)
   let saved : Array UInt64 := #[st0.core.readReg .r15, st0.core.readReg .r14, st0.core.readReg .r13,
@@ -2437,9 +2571,8 @@ theorem ixmp_ntt_dit_r4_avx512_refines
       have hmul : (8 * (vecCnt - r)) * step2 + (8 * r + tailCnt) * step2 = rem0 * step2 := by
         rw [← Nat.add_mul, show 8 * (vecCnt - r) + (8 * r + tailCnt) = rem0 by omega]
       ditInvR4Inner q q2 iJ iJq cur pows twoN m j idx step2 (8 * r + tailCnt) (by omega) hpHi (by omega) (by omega) = resArr ∧
-      (∀ off (hoff : off < 8 * r + tailCnt), (cur[j + off]'(by omega)).toNat < 2 * q.toNat) ∧
-      MemArray c.memory bPtr cur ∧ MemWritable c.memory bPtr buf.size ∧
-      MemArray c.memory pPtr pows ∧ MemArray c.memory parPtr params ∧ MemArray c.memory stkBase saved ∧
+      MemArrayS c.memory bPtr cur PB ∧ MemWritableP c.memory bPtr buf.size PB ∧
+      MemArrayS c.memory pPtr pows PP ∧ MemArray c.memory parPtr params ∧ MemArray c.memory stkBase saved ∧
       c.readReg .rdi = bPtr + UInt64.ofNat (8 * j) ∧
       c.readReg .r12 = bPtr + UInt64.ofNat (8 * (j + m)) ∧
       c.readReg .r13 = bPtr + UInt64.ofNat (8 * (j + m + m)) ∧
@@ -2455,15 +2588,15 @@ theorem ixmp_ntt_dit_r4_avx512_refines
       (∀ k : Fin 8, lane64_512 (z.read .zmm26) k = q2) ∧
       (∀ k : Fin 8, lane64_512 (z.read .zmm27) k = iJ) ∧
       (∀ k : Fin 8, lane64_512 (z.read .zmm28) k = iJq) ∧
-      c.memory.read64? rsp0 = .ok retAddr
+      (∀ rv, st0.core.memory.read64? rsp0 = .ok rv → c.memory.read64? rsp0 = .ok rv)
   let Mid : Core → Prop := fun c =>
     ∃ (cur : Array UInt64) (hsz : cur.size = buf.size),
       let j := j0 + 8 * vecCnt
       let idx := idx0 + (8 * vecCnt) * step2
       have hmul : (8 * vecCnt) * step2 + tailCnt * step2 = rem0 * step2 := by rw [← Nat.add_mul, hremEq]
       ditInvR4Inner q q2 iJ iJq cur pows twoN m j idx step2 tailCnt (by omega) hpHi (by omega) (by omega) = resArr ∧
-      MemArray c.memory bPtr cur ∧ MemWritable c.memory bPtr buf.size ∧
-      MemArray c.memory pPtr pows ∧ MemArray c.memory parPtr params ∧ MemArray c.memory stkBase saved ∧
+      MemArrayS c.memory bPtr cur PB ∧ MemWritableP c.memory bPtr buf.size PB ∧
+      MemArrayS c.memory pPtr pows PP ∧ MemArray c.memory parPtr params ∧ MemArray c.memory stkBase saved ∧
       c.readReg .rdi = bPtr + UInt64.ofNat (8 * j) ∧
       c.readReg .r12 = bPtr + UInt64.ofNat (8 * (j + m)) ∧
       c.readReg .r13 = bPtr + UInt64.ofNat (8 * (j + m + m)) ∧
@@ -2472,7 +2605,8 @@ theorem ixmp_ntt_dit_r4_avx512_refines
       c.readReg .rbx = pPtr + UInt64.ofNat (8 * (twoN - (idx + idx))) ∧
       c.readReg .r15 = pPtr + UInt64.ofNat (8 * (twoN - (idx + idx + idx))) ∧
       c.readReg .rbp = parPtr ∧ c.readReg .r9 = q2 ∧ c.readReg .r8 = UInt64.ofNat rem0 ∧
-      c.readReg .rsp = stkBase ∧ c.memory.read64? rsp0 = .ok retAddr
+      c.readReg .rsp = stkBase ∧
+      (∀ rv, st0.core.memory.read64? rsp0 = .ok rv → c.memory.read64? rsp0 = .ok rv)
   let InvTail : Nat → Core → Prop := fun r c =>
     ∃ (cur : Array UInt64) (hsz : cur.size = buf.size) (hr : r ≤ tailCnt),
       let j := j0 + 8 * vecCnt + (tailCnt - r)
@@ -2480,8 +2614,8 @@ theorem ixmp_ntt_dit_r4_avx512_refines
       have hmul : (8 * vecCnt + (tailCnt - r)) * step2 + r * step2 = rem0 * step2 := by
         rw [← Nat.add_mul, show 8 * vecCnt + (tailCnt - r) + r = rem0 by omega]
       ditInvR4Inner q q2 iJ iJq cur pows twoN m j idx step2 r (by omega) hpHi (by omega) (by omega) = resArr ∧
-      MemArray c.memory bPtr cur ∧ MemWritable c.memory bPtr buf.size ∧
-      MemArray c.memory pPtr pows ∧ MemArray c.memory parPtr params ∧ MemArray c.memory stkBase saved ∧
+      MemArrayS c.memory bPtr cur PB ∧ MemWritableP c.memory bPtr buf.size PB ∧
+      MemArrayS c.memory pPtr pows PP ∧ MemArray c.memory parPtr params ∧ MemArray c.memory stkBase saved ∧
       c.readReg .rdi = bPtr + UInt64.ofNat (8 * j) ∧
       c.readReg .r12 = bPtr + UInt64.ofNat (8 * (j + m)) ∧
       c.readReg .r13 = bPtr + UInt64.ofNat (8 * (j + m + m)) ∧
@@ -2490,18 +2624,20 @@ theorem ixmp_ntt_dit_r4_avx512_refines
       c.readReg .rbx = pPtr + UInt64.ofNat (8 * (twoN - (idx + idx))) ∧
       c.readReg .r15 = pPtr + UInt64.ofNat (8 * (twoN - (idx + idx + idx))) ∧
       c.readReg .rbp = parPtr ∧ c.readReg .r9 = q2 ∧ c.readReg .r8 = UInt64.ofNat r ∧
-      c.readReg .rsp = stkBase ∧ c.memory.read64? rsp0 = .ok retAddr
+      c.readReg .rsp = stkBase ∧
+      (∀ rv, st0.core.memory.read64? rsp0 = .ok rv → c.memory.read64? rsp0 = .ok rv)
   let Post : Core → Prop := fun c =>
-    c.readReg .rsp = rsp0 ∧ CalleeSavedPreserved st0.core c ∧ MemArray c.memory bPtr resArr ∧ MemArray c.memory pPtr pows
-  obtain ⟨fuel, stF, coreR, hrun, hripF, hcoreF, hpost⟩ :=
-    ditR4AvxKernel.run_spec ditR4Avx_valid ditR4Avx_linE ditR4Avx_linB8 ditR4Avx_linTC ditR4Avx_linB1 ditR4Avx_linD
+    c.readReg .rsp = rsp0 ∧ CalleeSavedPreserved st0.core c ∧ MemArrayS c.memory bPtr resArr PB ∧ MemArrayS c.memory pPtr pows PP ∧
+    (∀ rv, st0.core.memory.read64? rsp0 = .ok rv → c.memory.read64? rsp0 = .ok rv)
+  obtain ⟨fuel, stR, hrun, hripR, hpost⟩ :=
+    ditR4AvxKernel.run_body_spec ditR4Avx_valid ditR4Avx_linE ditR4Avx_linB8 ditR4Avx_linTC ditR4Avx_linB1 ditR4Avx_linD
       ditR4Avx_lenE ditR4Avx_lenB8 ditR4Avx_lenTC ditR4Avx_lenB1 ditR4Avx_lenD
-      textBase retAddr st0 vecCnt tailCnt hrip0 (by omega) (by omega)
+      textBase st0 vecCnt tailCnt hrip0 (by omega) (by omega)
       InvVec Mid InvTail Post
       -- hentry
       (by
-        obtain ⟨ripP, mP, hpush, hstkP, hothP, hmArrP, hwArrP⟩ :=
-          exec_push6_ops stkInit ⟨st0.core, st0.rip, st0.flags⟩ hszStk hrspLo hrspAl hrspNo hmStk hwStk
+        obtain ⟨ripP, mP, hpush, hstkP, hothP, hmArrP, _, hmArrSP, hwArrPP⟩ :=
+          exec_push6_ops_S stkInit ⟨st0.core, st0.rip, st0.flags⟩ hszStk hrspLo hrspAl hrspNo hmStk hwStk
         let bsP : ByteEval.State := { core := { st0.core.setReg .rsp stkBase with memory := mP }, rip := ripP, flags := st0.flags }
         have hseqP := execFlatSeq_liftScalar push6_ops st0 bsP hpush
         have hmParP : MemArray bsP.core.memory parPtr params := hmArrP parPtr params hdisjStkPar hmPar
@@ -2526,10 +2662,9 @@ theorem ixmp_ntt_dit_r4_avx512_refines
         have hmemAll : stE.core.memory = mP := hmemE.trans hmemS
         refine ⟨stE, execFlatSeq_append _ _ (execFlatSeq_append _ _ hseqP hseqS) htailE, hzfE,
           buf, rfl, Nat.le_refl _, ditInvR4Inner_congr' rfl (by omega) (by simp) hremEq,
-          fun off _ => hbufLt _ (by omega),
-          by rw [hmemAll]; exact hmArrP bPtr buf hdisjStkB6 hmB,
-          by rw [hmemAll]; exact hwArrP bPtr buf.size hwB,
-          by rw [hmemAll]; exact hmArrP pPtr pows hdisjStkP hmP,
+          by rw [hmemAll]; exact hmArrSP bPtr buf PB hdisjBStk6 hmB,
+          by rw [hmemAll]; exact hwArrPP bPtr buf.size PB hwB,
+          by rw [hmemAll]; exact hmArrSP pPtr pows PP hdisjStkP hmP,
           by rw [hmemAll]; exact hmParP, by rw [hmemAll]; exact hstkP,
           by rw [hothE .rdi (by decide), hrdiS]; simp,
           by rw [hothE .r12 (by decide), hr12S]; simp,
@@ -2543,10 +2678,10 @@ theorem ixmp_ntt_dit_r4_avx512_refines
           by rw [hothE .r8 (by decide), hr8S], hrdxE,
           by rw [hothE .rsp (by decide), hrspS]; simp [bsP, readReg_withMem, readReg_setReg],
           hzM, hzQ, hzQ2, hziJ, hziJq,
-          by rw [hmemAll]; exact hothP rsp0 retAddr (Or.inl (by change stkBase.toNat + 48 ≤ rsp0.toNat; omega)) hrspAl hrspNo hret⟩)
+          fun rv hrv => by rw [hmemAll]; exact hothP rsp0 rv (Or.inl (by change stkBase.toNat + 48 ≤ rsp0.toNat; omega)) hrspAl hrspNo hrv⟩)
       -- hvecBody
       (by
-        intro r st hrle ⟨cur, hsz, _, hres, hy0Lt, hmBC, hwBC, hmPC, hmParC, hmStkC,
+        intro r st hrle ⟨cur, hsz, _, hres, hmBC, hwBC, hmPC, hmParC, hmStkC,
           hrdiC, hr12C, hr13C, hr14C, hrsiC, hrbxC, hr15C, hrcxC, hr10C, hr11C,
           hrbpC, hr9C, hr8C, hrdxC, hrspC, hzM, hzQ, hzQ2, hziJ, hziJq, hretC⟩
         let j := j0 + 8 * (vecCnt - (r + 1))
@@ -2563,15 +2698,25 @@ theorem ixmp_ntt_dit_r4_avx512_refines
           show s1w + s1w = _; rw [hs1Eq, u64_add_ofNat_exact _ _ (by omega)]; congr 1; omega
         have hs3Eq : s3w = UInt64.ofNat (8 * (3 * step2)) := by
           show s2w + s1w = _; rw [hs2Eq, hs1Eq, u64_add_ofNat_exact _ _ (by omega)]; congr 1; omega
-        have hidxEv : idx % 2 = 0 := by
-          have : ((8 * (vecCnt - (r + 1))) * step2) % 2 = 0 := by rw [Nat.mul_mod, hstepEven, Nat.mul_zero, Nat.zero_mod]
-          omega
+        have hPB8 : ∀ k < 8, PB (j + k) ∧ PB (j + m + k) ∧ PB (j + m + m + k) ∧ PB (j + m + m + m + k) := fun k hk => by
+          have h := hPB (8 * (vecCnt - (r + 1)) + k) (by omega)
+          rw [show j + k = j0 + (8 * (vecCnt - (r + 1)) + k) by omega,
+              show j + m + k = j0 + (8 * (vecCnt - (r + 1)) + k) + m by omega,
+              show j + m + m + k = j0 + (8 * (vecCnt - (r + 1)) + k) + m + m by omega,
+              show j + m + m + m + k = j0 + (8 * (vecCnt - (r + 1)) + k) + m + m + m by omega]
+          exact h
+        have hPP8 : ∀ k < 8, let i := idx + k * step2;
+            PP (twoN - i) ∧ PP (twoN - i + 1) ∧ PP (twoN - (i + i)) ∧ PP (twoN - (i + i) + 1) ∧
+            PP (twoN - (i + i + i)) ∧ PP (twoN - (i + i + i) + 1) := fun k hk => by
+          have h := hPP (8 * (vecCnt - (r + 1)) + k) (by omega)
+          have hi : idx + k * step2 = idx0 + (8 * (vecCnt - (r + 1)) + k) * step2 := by
+            rw [Nat.add_mul]; omega
+          dsimp only at h ⊢; rw [hi]; exact h
         obtain ⟨st', v0, v1, v2, v3, hseq, hzf, hv0, hv1, hv2, hv3, hmB', hwB',
-          hrdi', hr12', hr13', hr14', hrsi', hrbx', hr15', hrdx', hoth', hpresZ, hmp', hothM'⟩ :=
+          hrdi', hr12', hr13', hr14', hrsi', hrbx', hr15', hrdx', hoth', hpresZ, hmpS', hmp', hothM'⟩ :=
           exec_ditR4Avx_body8 bPtr pPtr q q2 iJ iJq cur pows twoN m j idx step2 (r + 1)
             (by omega) hpHi (by have := Nat.mul_le_mul_right step2 (show 8 ≤ 8 * (r + 1) + tailCnt by omega); omega)
-            (by omega) (by omega) hqPos hq2 hq4 hiJ hiJq (fun k => hy0Lt k.val (by omega))
-            hpows htwoNEven hidxEv hstepEven st hmBC (by rw [hsz]; exact hwBC) hmPC
+            (by omega) (by omega) hPB8 hPP8 hq2Pos st hmBC (by rw [hsz]; exact hwBC) hmPC
             hrdiC hr12C hr13C hr14C hrsiC hrbxC hr15C
             (hrcxC.trans hs1Eq) (hr10C.trans hs2Eq) (hr11C.trans hs3Eq) hrdxC hzM hzQ hzQ2 hziJ hziJq
         let cur' := setArray8 (setArray8 (setArray8 (setArray8 cur j v0) (j + m) v1) (j + m + m) v2) (j + m + m + m) v3
@@ -2592,16 +2737,8 @@ theorem ixmp_ntt_dit_r4_avx512_refines
             (hidx := by omega) (hidx' := by omega) rfl rfl rfl (by omega)
           rw [h1e, ditInvR4Inner_step8 q q2 iJ iJq cur pows twoN m j idx step2 (8 * r + tailCnt) v0 v1 v2 v3 (by omega) (by omega) hpHi (by omega) (by omega) hv0 hv1 hv2 hv3]
           exact ditInvR4Inner_congr' rfl hjNext.symm hiNext.symm rfl
-        have hy0Lt' : ∀ off (hoff : off < 8 * r + tailCnt), (cur'[j0 + 8 * (vecCnt - r) + off]'(by omega)).toNat < 2 * q.toNat := by
-          intro off hoff
-          have hp0 : j0 + 8 * (vecCnt - r) + off < cur.size := by omega
-          have hout : cur'[j0 + 8 * (vecCnt - r) + off]'(by omega) = cur[j0 + 8 * (vecCnt - r) + off]'hp0 :=
-            getElem_setArray8_4_out cur j (j + m) (j + m + m) (j + m + m + m) _ v0 v1 v2 v3 hp0
-              (by omega) (by omega) (by omega) (by omega)
-          rw [hout, show cur[j0 + 8 * (vecCnt - r) + off]'hp0 = cur[j + (off + 8)]'(by omega) from array_get_congr (by omega)]
-          exact hy0Lt (off + 8) (by omega)
-        refine ⟨st', hseq, by simpa using hzf, cur', hsz', by omega, hres', hy0Lt',
-          hmB', by rw [← hsz]; exact hwB', hmp' pPtr pows (by rw [hsz]; exact hdisjBP) hmPC,
+        refine ⟨st', hseq, by simpa using hzf, cur', hsz', by omega, hres',
+          hmB', by rw [← hsz]; exact hwB', hmpS' pPtr pows PP (by rw [hsz]; exact hdisjBP) hmPC,
           hmp' parPtr params (by rw [hsz]; exact hdisjBPar) hmParC,
           hmp' stkBase saved (by rw [hsz]; exact hdisjBStk6) hmStkC,
           by rw [hrdi', hjNext], by rw [hr12', hjNext], by rw [hr13', hjNext], by rw [hr14', hjNext],
@@ -2615,10 +2752,10 @@ theorem ixmp_ntt_dit_r4_avx512_refines
           fun k => by rw [show st'.zmms.read .zmm26 = st'.readZmm .zmm26 from rfl, hpresZ .zmm26 (by decide)]; exact hzQ2 k,
           fun k => by rw [show st'.zmms.read .zmm27 = st'.readZmm .zmm27 from rfl, hpresZ .zmm27 (by decide)]; exact hziJ k,
           fun k => by rw [show st'.zmms.read .zmm28 = st'.readZmm .zmm28 from rfl, hpresZ .zmm28 (by decide)]; exact hziJq k,
-          hothM' rsp0 retAddr (by rw [hsz]; exact hdisjRet) hrspNo hretC⟩)
+          fun rv hrv => hothM' rsp0 rv (by rw [hsz]; exact hdisjRet) hrspNo (hretC rv hrv)⟩)
       -- hvecMid
       (by
-        intro c z ⟨cur, hsz, _, hres, _, hmBC, hwBC, hmPC, hmParC, hmStkC,
+        intro c z ⟨cur, hsz, _, hres, hmBC, hwBC, hmPC, hmParC, hmStkC,
           hrdiC, hr12C, hr13C, hr14C, hrsiC, hrbxC, hr15C, _, _, _,
           hrbpC, hr9C, hr8C, _, hrspC, _, _, _, _, _, hretC⟩
         exact ⟨cur, hsz, by simpa using hres, hmBC, hwBC, hmPC, hmParC, hmStkC,
@@ -2668,15 +2805,19 @@ theorem ixmp_ntt_dit_r4_avx512_refines
         have hmulAll : (8 * vecCnt + (tailCnt - (r + 1))) * step2 + (r + 1) * step2 = rem0 * step2 := by
           rw [← Nat.add_mul, show 8 * vecCnt + (tailCnt - (r + 1)) + (r + 1) = rem0 by omega]
         have hstepMul : (r + 1) * step2 = r * step2 + step2 := Nat.succ_mul r step2
+        have hPBt : PB j ∧ PB (j + m) ∧ PB (j + m + m) ∧ PB (j + m + m + m) := by
+          have h := hPB (8 * vecCnt + (tailCnt - (r + 1))) (by omega)
+          rw [show j = j0 + (8 * vecCnt + (tailCnt - (r + 1))) by omega]; exact h
+        have hPPt := hPP (8 * vecCnt + (tailCnt - (r + 1))) (by omega)
         obtain ⟨bs1, hs1, hmem1, hr11_1, hrax_1, hr10_1, hrdx_1, hrdi1, hr12_1, hr13_1, hr14_1,
                 hrsi1, hrbx1, hr15_1, hrbp1, hr9_1, hr8_1, hrsp1⟩ :=
           exec_ditR4_part1 bPtr pPtr parPtr q q2 iJ iJq cur pows twoN m j idx step2
-            (by omega) hpHi (by omega) (by omega) ⟨st.core, st.rip, st.flags⟩ hmBC hmPC hmParC
+            (by omega) hpHi (by omega) (by omega) hPBt hPPt ⟨st.core, st.rip, st.flags⟩ hmBC hmPC hmParC
             hrdiC hr12C hr13C hr14C hrsiC hrbxC hr15C hrbpC hr9C
         obtain ⟨bs2, hs2', hmB2, hwB2, hmP2, hmPar2, hrdi2, hr12_2, hr13_2, hr14_2,
                 hrsi2, hrbx2, hr15_2, hrbp2, hr9_2, hr8_2, hrsp2, hmp2, hoth2⟩ :=
           exec_ditR4_part2 bPtr pPtr parPtr q q2 iJ iJq _ _ _ _ cur pows twoN m j step2 hmPos
-            (by omega) (by rw [hsz]; exact hdisjBP) (by rw [hsz]; exact hdisjBPar) bs1
+            (by omega) hPBt (by rw [hsz]; exact hdisjBP) (by rw [hsz]; exact hdisjBPar) bs1
             (by rw [hmem1]; exact hmBC) (by rw [hmem1, hsz]; exact hwBC)
             (by rw [hmem1]; exact hmPC) (by rw [hmem1]; exact hmParC)
             hr11_1 hrax_1 hr10_1 hrdx_1 (hrdi1.trans hrdiC) (hr12_1.trans hr12C) (hr13_1.trans hr13C)
@@ -2704,7 +2845,7 @@ theorem ixmp_ntt_dit_r4_avx512_refines
           by rw [hrdi3, hjNext], by rw [hr12_3, hjNext], by rw [hr13_3, hjNext], by rw [hr14_3, hjNext],
           by rw [hrsi3, hiNext], by rw [hrbx3, hiNext], by rw [hr15_3, hiNext],
           hrbp3, hr9_3, by simpa using hr8_3, hrsp3.trans (hrsp2.trans (hrsp1.trans hrspC)),
-          by rw [hmem3]; exact hoth2 rsp0 retAddr (by rw [hsz]; exact hdisjRet) hrspAl hrspNo (by rw [hmem1]; exact hretC)⟩
+          fun rv hrv => by rw [hmem3]; exact hoth2 rsp0 rv (by rw [hsz]; exact hdisjRet) hrspAl (by rw [hmem1]; exact hretC rv hrv)⟩
         · simp [hsz]
         · rw [← hres]; dsimp only [ditInvR4Inner]
           exact ditInvR4Inner_congr' rfl hjNext.symm hiNext.symm rfl)
@@ -2715,10 +2856,153 @@ theorem ixmp_ntt_dit_r4_avx512_refines
         obtain ⟨stR, hpop, hmemR, hrspR, hrbxR, hrbpR, hr12R, hr13R, hr14R, hr15R⟩ :=
           exec_vzeroupper_pop6 (st0.core.readReg .r15) (st0.core.readReg .r14) (st0.core.readReg .r13)
             (st0.core.readReg .r12) (st0.core.readReg .rbp) (st0.core.readReg .rbx) rsp0 stD hrspLo hrspNo hrspC hmStkC
-        refine ⟨stR, hpop, by rw [hmemR, hrspR]; exact hretC, hrspR,
+        refine ⟨stR, hpop, hrspR,
           ⟨hrbxR, hrbpR, hr12R, hr13R, hr14R, hr15R⟩,
-          by rw [hmemR, ← hcurEq]; exact hmBC, by rw [hmemR]; exact hmPC⟩)
-  exact ⟨fuel, stF, coreR, hrun, hripF, hcoreF, hpost.1, hpost.2.1, hpost.2.2.1, hpost.2.2.2⟩
+          by rw [hmemR, ← hcurEq]; exact hmBC, by rw [hmemR]; exact hmPC,
+          fun rv hrv => by rw [hmemR]; exact hretC rv hrv⟩)
+  exact ⟨fuel, stR, hrun, hripR, hpost.1, hpost.2.1, hpost.2.2.1, hpost.2.2.2.1, hpost.2.2.2.2⟩
+
+/-- **Unconditional Theorem (`ixmp_ntt_dit_r4_avx512` refines `NttFast.ditInvR4Inner`)**:
+Full 8-wide AVX-512 + scalar-tail machine-code refinement over `IxCC.X86.IxMP.mixedRun`, requiring ONLY `q2 ≠ 0`! -/
+theorem ixmp_ntt_dit_r4_avx512_refines_uncond
+    (textBase retAddr bPtr pPtr parPtr q q2 iJ iJq : Word)
+    (buf pows stkInit : Array UInt64) (twoN m j0 idx0 step2 rem0 : Nat)
+    (hmPos : 1 ≤ m) (hremM : rem0 ≤ m)
+    (hb : j0 + 3 * m + rem0 ≤ buf.size) (hpHi : twoN ≤ pows.size)
+    (hpLo : 3 * (idx0 + rem0 * step2) ≤ twoN) (hidxPos : 2 ≤ idx0) (hszStk : stkInit.size = 6)
+    (hq2Pos : 0 < q2.toNat)
+    (hdisjBP : DisjointRanges bPtr buf.size pPtr pows.size)
+    (hdisjBPar : DisjointRanges bPtr buf.size parPtr 6)
+    (st0 : Avx512State) (hrip0 : st0.rip = textBase)
+    (hmB : MemArray st0.core.memory bPtr buf) (hwB : MemWritable st0.core.memory bPtr buf.size)
+    (hmP : MemArray st0.core.memory pPtr pows)
+    (hmPar : MemArray st0.core.memory parPtr #[q, q2, iJ, iJq, UInt64.ofNat step2, UInt64.ofNat twoN])
+    (hrdi : st0.core.readReg .rdi = bPtr + UInt64.ofNat (8 * j0))
+    (hrsi : st0.core.readReg .rsi = pPtr)
+    (hrdx : st0.core.readReg .rdx = UInt64.ofNat m)
+    (hrcx : st0.core.readReg .rcx = UInt64.ofNat idx0)
+    (hr8  : st0.core.readReg .r8  = UInt64.ofNat rem0)
+    (hr9  : st0.core.readReg .r9  = parPtr)
+    (hrspLo : 48 ≤ (st0.core.readReg .rsp).toNat)
+    (hrspAl : (st0.core.readReg .rsp).toNat % 8 = 0)
+    (hrspNo : (st0.core.readReg .rsp).toNat + 8 ≤ 2 ^ 64)
+    (hmStk : MemArray st0.core.memory (st0.core.readReg .rsp - 48) stkInit)
+    (hwStk : MemWritable st0.core.memory (st0.core.readReg .rsp - 48) 6)
+    (hdisjStkB : DisjointRanges bPtr buf.size (st0.core.readReg .rsp - 48) 7)
+    (hdisjStkP : DisjointRanges (st0.core.readReg .rsp - 48) 6 pPtr pows.size)
+    (hdisjStkPar : DisjointRanges (st0.core.readReg .rsp - 48) 6 parPtr 6)
+    (hret : st0.core.memory.read64? (st0.core.readReg .rsp) = .ok retAddr) :
+    ∃ (fuel : Nat) (stF : Avx512State) (coreR : Core),
+      mixedRun ixmp_ntt_dit_r4_avx512_bytes textBase fuel st0 = .ok stF ∧
+      stF.rip = retAddr ∧
+      stF.core = coreR.setReg .rsp (coreR.readReg .rsp + 8) ∧
+      coreR.readReg .rsp = st0.core.readReg .rsp ∧
+      CalleeSavedPreserved st0.core coreR ∧
+      MemArray coreR.memory bPtr (ditInvR4Inner q q2 iJ iJq buf pows twoN m j0 idx0 step2 rem0 hb hpHi hpLo hidxPos) ∧
+      MemArray coreR.memory pPtr pows := by
+  obtain ⟨fuelB, stR, hrunB, hripR, hrspR, hcsR, hmBR, hmPR, hretPres⟩ :=
+    ixmp_ntt_dit_r4_avx512_body (PB := fun _ => True) (PP := fun _ => True)
+      textBase bPtr pPtr parPtr q q2 iJ iJq buf pows stkInit
+      twoN m j0 idx0 step2 rem0 hmPos hremM hb hpHi hpLo hidxPos hszStk
+      (fun _ _ => ⟨trivial, trivial, trivial, trivial⟩)
+      (fun _ _ => ⟨trivial, trivial, trivial, trivial, trivial, trivial⟩)
+      hq2Pos hdisjBP (hdisjBPar.toPL hmB.noWrap) st0 hrip0 hmB.toS hwB.toP hmP.toS hmPar hrdi hrsi hrdx hrcx hr8 hr9
+      hrspLo hrspAl hrspNo hmStk hwStk (hdisjStkB.toPL hmB.noWrap) (hdisjStkP.toPL_symm hmP.noWrap) hdisjStkPar
+  obtain ⟨stF, hrunF, hripF, hcoreF⟩ :=
+    ditR4AvxKernel.finish_ret ditR4Avx_valid ditR4Avx_lenE ditR4Avx_lenB8 ditR4Avx_lenTC ditR4Avx_lenB1 ditR4Avx_lenD
+      hrunB hripR (by rw [hrspR]; exact hretPres retAddr hret)
+  exact ⟨fuelB + 1, stF, stR.core, hrunF, hripF, hcoreF, hrspR, hcsR, hmBR.toMemArray, hmPR.toMemArray⟩
+
+theorem ixmp_ntt_dit_r4_avx512_refines_U32_uncond
+    (textBase retAddr bPtr pPtr parPtr q q2 iJ iJq : Word)
+    (buf pows stkInit : Array UInt64) (twoN m j0 idx0 step2 : UInt32) (rem0 : Nat)
+    (hmPos : 1 ≤ m.toNat) (hremM : rem0 ≤ m.toNat)
+    (hb : j0.toNat + 3 * m.toNat + rem0 ≤ buf.size) (hb32 : j0.toNat + 3 * m.toNat + rem0 < 2 ^ 32)
+    (hpHi : twoN.toNat ≤ pows.size) (hpLo : 3 * (idx0.toNat + rem0 * step2.toNat) ≤ twoN.toNat)
+    (hidxPos : 2 ≤ idx0.toNat) (ht32 : twoN.toNat < 2 ^ 32) (hszStk : stkInit.size = 6)
+    (hq2Pos : 0 < q2.toNat)
+    (hdisjBP : DisjointRanges bPtr buf.size pPtr pows.size)
+    (hdisjBPar : DisjointRanges bPtr buf.size parPtr 6)
+    (st0 : Avx512State) (hrip0 : st0.rip = textBase)
+    (hmB : MemArray st0.core.memory bPtr buf) (hwB : MemWritable st0.core.memory bPtr buf.size)
+    (hmP : MemArray st0.core.memory pPtr pows)
+    (hmPar : MemArray st0.core.memory parPtr #[q, q2, iJ, iJq, UInt64.ofNat step2.toNat, UInt64.ofNat twoN.toNat])
+    (hrdi : st0.core.readReg .rdi = bPtr + UInt64.ofNat (8 * j0.toNat))
+    (hrsi : st0.core.readReg .rsi = pPtr)
+    (hrdx : st0.core.readReg .rdx = UInt64.ofNat m.toNat)
+    (hrcx : st0.core.readReg .rcx = UInt64.ofNat idx0.toNat)
+    (hr8  : st0.core.readReg .r8  = UInt64.ofNat rem0)
+    (hr9  : st0.core.readReg .r9  = parPtr)
+    (hrspLo : 48 ≤ (st0.core.readReg .rsp).toNat)
+    (hrspAl : (st0.core.readReg .rsp).toNat % 8 = 0)
+    (hrspNo : (st0.core.readReg .rsp).toNat + 8 ≤ 2 ^ 64)
+    (hmStk : MemArray st0.core.memory (st0.core.readReg .rsp - 48) stkInit)
+    (hwStk : MemWritable st0.core.memory (st0.core.readReg .rsp - 48) 6)
+    (hdisjStkB : DisjointRanges bPtr buf.size (st0.core.readReg .rsp - 48) 7)
+    (hdisjStkP : DisjointRanges (st0.core.readReg .rsp - 48) 6 pPtr pows.size)
+    (hdisjStkPar : DisjointRanges (st0.core.readReg .rsp - 48) 6 parPtr 6)
+    (hret : st0.core.memory.read64? (st0.core.readReg .rsp) = .ok retAddr) :
+    ∃ (fuel : Nat) (stF : Avx512State) (coreR : Core),
+      mixedRun ixmp_ntt_dit_r4_avx512_bytes textBase fuel st0 = .ok stF ∧
+      stF.rip = retAddr ∧
+      stF.core = coreR.setReg .rsp (coreR.readReg .rsp + 8) ∧
+      coreR.readReg .rsp = st0.core.readReg .rsp ∧
+      CalleeSavedPreserved st0.core coreR ∧
+      MemArray coreR.memory bPtr (ditInvR4InnerU32 q q2 iJ iJq buf pows twoN m j0 idx0 step2 rem0 hb hb32 hpHi hpLo hidxPos ht32) ∧
+      MemArray coreR.memory pPtr pows := by
+  rw [ditInvR4InnerU32_eq]
+  exact ixmp_ntt_dit_r4_avx512_refines_uncond textBase retAddr bPtr pPtr parPtr q q2 iJ iJq buf pows stkInit
+    twoN.toNat m.toNat j0.toNat idx0.toNat step2.toNat rem0 hmPos hremM hb hpHi hpLo hidxPos hszStk
+    hq2Pos hdisjBP hdisjBPar st0 hrip0 hmB hwB hmP hmPar hrdi hrsi hrdx hrcx hr8 hr9
+    hrspLo hrspAl hrspNo hmStk hwStk hdisjStkB hdisjStkP hdisjStkPar hret
+
+/-- **Theorem (`ixmp_ntt_dit_r4_avx512` refines `NttFast.ditInvR4Inner`)**:
+Full 8-wide AVX-512 + scalar-tail machine-code refinement over `IxCC.X86.IxMP.mixedRun`. -/
+theorem ixmp_ntt_dit_r4_avx512_refines
+    (textBase retAddr bPtr pPtr parPtr q q2 iJ iJq : Word)
+    (buf pows stkInit : Array UInt64) (twoN m j0 idx0 step2 rem0 : Nat)
+    (hmPos : 1 ≤ m) (hremM : rem0 ≤ m)
+    (hb : j0 + 3 * m + rem0 ≤ buf.size) (hpHi : twoN ≤ pows.size)
+    (hpLo : 3 * (idx0 + rem0 * step2) ≤ twoN) (hidxPos : 2 ≤ idx0) (hszStk : stkInit.size = 6)
+    (hqPos : 0 < q.toNat) (hq2 : q2.toNat = 2 * q.toNat) (_hq4 : 4 * q.toNat < 2 ^ 64)
+    (_hiJ : iJ.toNat < q.toNat) (_hiJq : iJq.toNat = (iJ.toNat * 2 ^ 64) / q.toNat)
+    (_hbufLt : ∀ k (hk : k < buf.size), (buf[k]'hk).toNat < 2 * q.toNat)
+    (_hpows : ∀ p (hp : p + 1 < pows.size), p % 2 = 0 →
+      (pows[p]'(by omega)).toNat < q.toNat ∧ (pows[p + 1]'(by omega)).toNat = ((pows[p]'(by omega)).toNat * 2 ^ 64) / q.toNat)
+    (_htwoNEven : twoN % 2 = 0) (_hidxEven : idx0 % 2 = 0) (_hstepEven : step2 % 2 = 0)
+    (hdisjBP : DisjointRanges bPtr buf.size pPtr pows.size)
+    (hdisjBPar : DisjointRanges bPtr buf.size parPtr 6)
+    (st0 : Avx512State) (hrip0 : st0.rip = textBase)
+    (hmB : MemArray st0.core.memory bPtr buf) (hwB : MemWritable st0.core.memory bPtr buf.size)
+    (hmP : MemArray st0.core.memory pPtr pows)
+    (hmPar : MemArray st0.core.memory parPtr #[q, q2, iJ, iJq, UInt64.ofNat step2, UInt64.ofNat twoN])
+    (hrdi : st0.core.readReg .rdi = bPtr + UInt64.ofNat (8 * j0))
+    (hrsi : st0.core.readReg .rsi = pPtr)
+    (hrdx : st0.core.readReg .rdx = UInt64.ofNat m)
+    (hrcx : st0.core.readReg .rcx = UInt64.ofNat idx0)
+    (hr8  : st0.core.readReg .r8  = UInt64.ofNat rem0)
+    (hr9  : st0.core.readReg .r9  = parPtr)
+    (hrspLo : 48 ≤ (st0.core.readReg .rsp).toNat)
+    (hrspAl : (st0.core.readReg .rsp).toNat % 8 = 0)
+    (hrspNo : (st0.core.readReg .rsp).toNat + 8 ≤ 2 ^ 64)
+    (hmStk : MemArray st0.core.memory (st0.core.readReg .rsp - 48) stkInit)
+    (hwStk : MemWritable st0.core.memory (st0.core.readReg .rsp - 48) 6)
+    (hdisjStkB : DisjointRanges bPtr buf.size (st0.core.readReg .rsp - 48) 7)
+    (hdisjStkP : DisjointRanges (st0.core.readReg .rsp - 48) 6 pPtr pows.size)
+    (hdisjStkPar : DisjointRanges (st0.core.readReg .rsp - 48) 6 parPtr 6)
+    (hret : st0.core.memory.read64? (st0.core.readReg .rsp) = .ok retAddr) :
+    ∃ (fuel : Nat) (stF : Avx512State) (coreR : Core),
+      mixedRun ixmp_ntt_dit_r4_avx512_bytes textBase fuel st0 = .ok stF ∧
+      stF.rip = retAddr ∧
+      stF.core = coreR.setReg .rsp (coreR.readReg .rsp + 8) ∧
+      coreR.readReg .rsp = st0.core.readReg .rsp ∧
+      CalleeSavedPreserved st0.core coreR ∧
+      MemArray coreR.memory bPtr (ditInvR4Inner q q2 iJ iJq buf pows twoN m j0 idx0 step2 rem0 hb hpHi hpLo hidxPos) ∧
+      MemArray coreR.memory pPtr pows :=
+  ixmp_ntt_dit_r4_avx512_refines_uncond textBase retAddr bPtr pPtr parPtr q q2 iJ iJq buf pows stkInit
+    twoN m j0 idx0 step2 rem0 hmPos hremM hb hpHi hpLo hidxPos hszStk (by omega)
+    hdisjBP hdisjBPar st0 hrip0 hmB hwB hmP hmPar hrdi hrsi hrdx hrcx hr8 hr9
+    hrspLo hrspAl hrspNo hmStk hwStk hdisjStkB hdisjStkP hdisjStkPar hret
 
 /-- Corollary refining `NttFast.ditInvR4InnerU32`. -/
 theorem ixmp_ntt_dit_r4_avx512_refines_U32

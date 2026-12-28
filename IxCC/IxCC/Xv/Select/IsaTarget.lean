@@ -235,6 +235,7 @@ def blockFeatures (b : X86.Block) : UInt32 :=
   let bodyBits := b.instructions.toList.foldl (fun acc i => acc ||| instrFeatures i) 0
   match b.terminator with
   | .branch p .. => bodyBits ||| tierBit p.isaTier
+  | .externBlob blob => bodyBits ||| blob.featureMask
   | _ => bodyBits
 
 /-- Exact bitmask of non-base hardware extensions used by an `X86.Program`. -/
@@ -260,6 +261,7 @@ def blockAllows (t : IsaTarget) (b : X86.Block) : Bool :=
   b.instructions.toList.all t.instrAllows &&
     match b.terminator with
     | .branch p .. => t.allowsOp p
+    | .externBlob blob => t.allowsFeatures blob.featureMask
     | _ => true
 
 /-- Whether every row of a typed x86 program is admitted by `t`. -/
@@ -285,7 +287,7 @@ def instAllowsIsa (t : IsaTarget) : Inst VReg → Bool
   | .fused p _ c _ _ => t.allowsOp p && t.allowsOp c
   | .chain parts => parts.all fun part => t.allowsOp part.1
   | .vec v => vecInstAllowsIsa t v
-  | .move _ _ | .zero _ | .vec16 .. | .call .. => true
+  | .move _ _ | .zero _ | .vec16 .. | .call .. | .externCall .. => true
 
 /-- Whether every `X86.Op` inside an Xv terminator is admitted by `t`. -/
 def termAllowsIsa (t : IsaTarget) : Term VReg → Bool

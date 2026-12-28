@@ -15,11 +15,11 @@ namespace IxCC.X86
 
 open IxCC.X86.Stream
 
-theorem inFrame_eq {m : Machine} (running : m.status = .running) :
+theorem inFrame_eq {m : Machine} (running : m.status = .running) (hkernel : m.kernel = none) :
     m = inFrame m.core m.pc.block m.pc.offset.toNat m.returns := by
-  obtain ⟨core, ⟨block, offset⟩, returns, status⟩ := m
-  simp only at running
-  subst running
+  obtain ⟨core, ⟨block, offset⟩, returns, status, kernel⟩ := m
+  simp only at running hkernel
+  subst running; subst hkernel
   simp [inFrame]
 
 /-- An instruction other than a call, a runtime call or a fused pair is

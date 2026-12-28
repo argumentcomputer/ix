@@ -1,4 +1,5 @@
 import IxCC.Xv.Slots
+import IxCC.Xv.ExternSpec
 import IxCC.Lir.Semantics
 import IxCC.Sem.Clock
 
@@ -194,9 +195,11 @@ def VecInst.exec (ρ : Env) (xmms : X86.Xmms) (mem : X86.Memory) (ctx : Word) :
       let w := X86.Width.w32.truncate (X86.Table.vecMovMask8 v)
       pure (ρ.insert dst w, xmms, mem)
 
-/-- One instruction other than a call or register-resident XMM op (3-argument form). -/
-def Inst.exec (ρ : Env) (mem : X86.Memory) (ctx : Word) :
-    Inst VReg → Option (Env × X86.Memory)
+/-- One instruction other than a call or register-resident XMM op. -/
+def Inst.exec (ρ : Env) (mem : X86.Memory) (ctx : Word) (i : Inst VReg)
+    (ext : ExternSpec.ExternEnv := ExternSpec.ExternEnv.empty) :
+    Option (Env × X86.Memory) :=
+  match i with
   | .op o defs args => do
       let bs ← bindRow o defs args
       let (ρ', mem', _) ← execBound [(o, bs)] ρ mem ctx
@@ -222,10 +225,19 @@ def Inst.exec (ρ : Env) (mem : X86.Memory) (ctx : Word) :
       pure (ρ, mem')
   | .vec _ => none
   | .call .. => none
+  | .externCall id args rets => do
+      let op ← ext id
+      guard (args.length == op.abi.arity && rets.length == op.abi.results)
+      let argVals ← args.mapM (ρ[·]?)
+      let (retVals, mem') ← op.exec mem argVals
+      let ρ' ← Lir.bindParams ρ rets retVals
+      pure (ρ', mem')
 
 /-- One instruction other than a call, updating the XMM register file. -/
-def Inst.execXmm (ρ : Env) (xmms : X86.Xmms) (mem : X86.Memory) (ctx : Word) :
-    Inst VReg → Option (Env × X86.Xmms × X86.Memory)
+def Inst.execXmm (ρ : Env) (xmms : X86.Xmms) (mem : X86.Memory) (ctx : Word) (i : Inst VReg)
+    (ext : ExternSpec.ExternEnv := ExternSpec.ExternEnv.empty) :
+    Option (Env × X86.Xmms × X86.Memory) :=
+  match i with
   | .op o defs args => do
       let bs ← bindRow o defs args
       let (ρ', mem', _) ← execBound [(o, bs)] ρ mem ctx
@@ -251,14 +263,30 @@ def Inst.execXmm (ρ : Env) (xmms : X86.Xmms) (mem : X86.Memory) (ctx : Word) :
       pure (ρ, (xmms.clear .xmm0).clear .xmm1, mem')
   | .vec vi => vi.exec ρ xmms mem ctx
   | .call .. => none
+  | .externCall id args rets => do
+      let op ← ext id
+      guard (args.length == op.abi.arity && rets.length == op.abi.results)
+      let argVals ← args.mapM (ρ[·]?)
+      let (retVals, mem') ← op.exec mem argVals
+      let ρ' ← Lir.bindParams ρ rets retVals
+      pure (ρ', X86.Xmms.empty, mem')
 
 theorem Inst.execXmm_of_exec {ρ : Env} {xmms : X86.Xmms} {mem : X86.Memory} {ctx : Word} {i : Inst VReg}
-    {ρ' : Env} {mem' : X86.Memory} (h : i.exec ρ mem ctx = some (ρ', mem')) :
-    i.execXmm ρ xmms mem ctx =
-      some (ρ', (match i with | .vec16 .. => (xmms.clear .xmm0).clear .xmm1 | _ => xmms), mem') := by
+    {ext : ExternSpec.ExternEnv}
+    {ρ' : Env} {mem' : X86.Memory} (h : i.exec ρ mem ctx ext = some (ρ', mem')) :
+    i.execXmm ρ xmms mem ctx ext =
+      some (ρ', (match i with | .vec16 .. => (xmms.clear .xmm0).clear .xmm1 | .externCall .. => X86.Xmms.empty | _ => xmms), mem') := by
   cases i with
   | call => simp [Inst.exec] at h
   | vec => simp [Inst.exec] at h
+  | externCall id args rets =>
+    simp only [Inst.exec, Option.bind_eq_bind, Option.bind_eq_some_iff, pure, Option.some.injEq, Prod.mk.injEq] at h
+    obtain ⟨op, hop, _, hg, vs, hvs, ⟨rv, m1⟩, hk, ρ₁, hb, rfl, rfl⟩ := h
+    have hc : args.length = op.abi.arity ∧ rets.length = op.abi.results := by
+      by_cases hc : (args.length == op.abi.arity && rets.length == op.abi.results) = true
+      · simpa [Bool.and_eq_true, beq_iff_eq] using hc
+      · simp [guard, failure, hc] at hg
+    simp [Inst.execXmm, hop, guard, pure, hc, hvs, hk, hb]
   | op o defs args =>
     simp only [Inst.exec, Option.bind_eq_bind, Option.bind_eq_some_iff, pure, Option.some.injEq, Prod.mk.injEq] at h
     obtain ⟨bs, hbs, ⟨ρ₁, mem₁, fl⟩, hb, rfl, rfl⟩ := h
@@ -285,11 +313,35 @@ theorem Inst.execXmm_of_exec {ρ : Env} {xmms : X86.Xmms} {mem : X86.Memory} {ct
     simp [Inst.execXmm, hd, ha1, ha2, hm]
 
 theorem Inst.execXmm_none_of_exec_none {ρ : Env} {xmms : X86.Xmms} {mem : X86.Memory} {ctx : Word} {i : Inst VReg}
-    (hnv : ∀ vi, i ≠ .vec vi) (h : i.exec ρ mem ctx = none) :
-    i.execXmm ρ xmms mem ctx = none := by
+    {ext : ExternSpec.ExternEnv}
+    (hnv : ∀ vi, i ≠ .vec vi) (h : i.exec ρ mem ctx ext = none) :
+    i.execXmm ρ xmms mem ctx ext = none := by
   cases i with
   | call => rfl
   | vec vi => exact absurd rfl (hnv vi)
+  | externCall id args rets =>
+    simp only [Inst.exec, Inst.execXmm] at h ⊢
+    cases hop : ext id with
+    | none => simp
+    | some op =>
+      simp only [hop] at h ⊢
+      by_cases h0 : args.length = op.abi.arity ∧ rets.length = op.abi.results
+      · have h0b : (args.length == op.abi.arity && rets.length == op.abi.results) = true := by
+          simp [h0]
+        simp only [guard, h0b, ↓reduceIte, pure, Option.bind_eq_bind, Option.bind_some] at h ⊢
+        cases h1 : args.mapM (ρ[·]?) with
+        | none => simp
+        | some argVals =>
+          simp only [h1, Option.bind_some] at h ⊢
+          cases h2 : op.exec mem argVals with
+          | none => simp
+          | some p =>
+            obtain ⟨rv, m1⟩ := p
+            simp only [h2, Option.bind_some] at h ⊢
+            cases h3 : Lir.bindParams ρ rets rv <;> simp [h3] at h ⊢
+      · simp [guard, failure]
+        intro ha hr
+        exact absurd ⟨ha, hr⟩ h0
   | op o defs args =>
     simp only [Inst.exec, Inst.execXmm] at h ⊢
     cases h1 : bindRow o defs args <;> simp [h1] at h ⊢
@@ -368,7 +420,7 @@ def step (p : VProgram) (s : State) : XStep :=
                              stack := callee :: { fr with pos := fr.pos + 1, dsts := rets } :: rest } true
           | none => .stuck
       | inst =>
-          match inst.execXmm fr.env s.xmms s.mem s.ctx with
+          match inst.execXmm fr.env s.xmms s.mem s.ctx (ExternSpec.defaultEnv p.externs) with
           | some (ρ, xmms, mem) =>
               .next { s with mem, xmms, stack := { fr with pos := fr.pos + 1, env := ρ } :: rest } false
           | none => .stuck

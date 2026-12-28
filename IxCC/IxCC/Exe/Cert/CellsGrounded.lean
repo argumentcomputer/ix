@@ -2152,7 +2152,481 @@ theorem verifyCellsExeBytesGroundedBytesV4_parts {exeBytes : ByteArray}
         notLib0 := hnl0
       } }⟩
 
-/-! ## Section 8: Mode-Byte Disjointness & Codec Smoke Guards
+/-! ## Section 8: Argument-Carrying FFI (`@[extern_certified]`) Grounded Verifiers
+
+Sibling verifiers accepting an open `X86.ExternTable` and metadata name extractor
+(`Ixon.V3.Env → Std.HashMap Ixon.Address (List String)`) without altering the pinned
+zero-extern signatures of `verifyCellsExeBytesGrounded*` consumed by `IxCCCorrect`. -/
+
+/-- Replay counted-cells certificate bytes with an open `X86.ExternTable`. -/
+def replayCellsGroundedWithExterns (externTable : X86.ExternTable)
+    (addrNames : Std.HashMap Ixon.Address (List String))
+    (isOpt : Bool) (cfg : Recheck.Config) (lib : Recheck.NatLib.Prepared)
+    (certBytes : ByteArray) (ll : ListLayout) : Except Err (CellsGroundedCert × CellsArtifact) :=
+  if isOpt then do
+    let optCert ← decodeCellsOpt certBytes
+    let art ← runOptCellsWithExterns externTable addrNames cfg lib.input.program optCert
+      lib.entries lib.nUser lib.diags ll
+    pure (.opt optCert, art)
+  else do
+    let cert ← decodeCells certBytes
+    let art ← runCellsWithExterns externTable addrNames cfg lib.input.program cert
+      lib.entries lib.nUser lib.diags ll
+    pure (.unopt cert, art)
+
+/-- Replay counted-cells `--stdin` certificate bytes with an open `X86.ExternTable`. -/
+def replayCellsBytesGroundedWithExterns (externTable : X86.ExternTable)
+    (addrNames : Std.HashMap Ixon.Address (List String))
+    (isOpt : Bool) (cfg : Recheck.Config) (lib : Recheck.NatLib.Prepared)
+    (certBytes : ByteArray) (ll : ListLayout) : Except Err (CellsGroundedCert × CellsArtifact) :=
+  if isOpt then do
+    let optCert ← decodeCellsOpt certBytes
+    let art ← runOptCellsBytesWithExterns externTable addrNames cfg lib.input.program optCert
+      lib.entries lib.nUser lib.diags ll
+    pure (.opt optCert, art)
+  else do
+    let cert ← decodeCells certBytes
+    let art ← runCellsBytesWithExterns externTable addrNames cfg lib.input.program cert
+      lib.entries lib.nUser lib.diags ll
+    pure (.unopt cert, art)
+
+/-- Mode `0x03` plain-argv grounded verifier with open `@[extern_certified]` table. -/
+def verifyCellsExeBytesGroundedWithExterns (externTable : X86.ExternTable)
+    (extractAddrNames : Ixon.V3.Env → Std.HashMap Ixon.Address (List String))
+    (exeBytes : ByteArray)
+    (extEnv? : Option ByteArray := none)
+    (extEq? : Option ByteArray := none)
+    (limits : Ix.Kernel.Admission.Limits := Src.KernelFront.defaultLimits)
+    (ll : ListLayout := {}) : Except Err VerifiedCellsExeGrounded := do
+  if externTable.isEmpty then
+    verifyCellsExeBytesGrounded exeBytes extEnv? extEq? limits ll
+  else
+    let (coreSz, payloadBytes) ← (extractTrailerStrict exeBytes).mapError fun e =>
+      { stage := .exe, code := "exe.cert.trailer", message := e.render }
+    let payload ← CellsGroundedPayload.decode payloadBytes
+    let () ← requireB (!payload.isStdin)
+      { stage := .exe, code := "exe.cert.mode",
+        message := "Mode 0x03 executable uses --stdin convention; verify with verifyCellsExeBytesGroundedBytes" }
+    let claim ← requireSome
+      { stage := .exe, code := "exe.cert.claim",
+        message := "malformed CompileClaim bytes in Mode 0x03 .ix.cert" }
+      (CompileClaim.ofClaimBytes payload.claimBytes)
+    let () ← requireB (claim.checkWellFormed && decide (claim.policy = cellsGroundedPolicy) &&
+        claim.roleTable.isSome)
+      { stage := .exe, code := "exe.cert.claim",
+        message := "CompileClaim failed well-formedness, plainRc policy, or roleTable check" }
+    let envBytes ← resolveCellsEnvBytes payload extEnv?
+    let eqRaw ← resolveCellsEqBytes payload extEq?
+    let hints ← Src.Hints.ofBytes eqRaw
+    let selCfg : Recheck.Config := { names := payload.rootNames }
+    let roots := CompileClaim.selectTargetRootsH selCfg hints claim.target
+    let inp0 ← Recheck.ingressHints envBytes hints roots limits
+    let () ← requireB (inp0.env.root == claim.env && inp0.env.bindingAddress == claim.roleTable)
+      { stage := .exe, code := "exe.cert.env",
+        message := "environment root or roleTable does not match CompileClaim" }
+    let addrNames := extractAddrNames inp0.env
+    let lib ← Recheck.NatLib.prepare inp0
+    let cfgBase := Recheck.Config.forInput selCfg lib.input
+    let cfg : Recheck.Config := {
+      cfgBase with
+      isa := if payload.isaV3 then some .modern else some .base
+      requireIsa := if payload.isaV3 then some .modern else none
+    }
+    let (cert, art) ← replayCellsGroundedWithExterns externTable addrNames payload.isOpt cfg lib
+      payload.certBytes ll
+    let _ ← (CompileClaim.checkSeedClosure lib.input claim.target cert.base.table limits).mapError
+      fun e => { stage := .exe, code := "exe.cert.kf4", message := e }
+    let () ← requireB
+      (Recheck.checkCanonicalRelevance cfg lib.input cert.base.table cert.base.relevance)
+      { stage := .exe, code := "exe.cert.relevance", message := "canonical relevance check failed" }
+    let () ← checkCellsGroundedAsserts lib.input.kernel.rd cert art ll
+    let layout : X86.Exe.Layout := { stack := payload.stack, region := payload.region }
+    let input ← art.exeInput layout
+    let ce ← (X86.Exe.Cells.writeChecked input).mapError fun e =>
+      { stage := .exe, code := "exe.write", message := e.render }
+    let () ← requireB
+      (coreSz == ce.checked.bytes.size &&
+        X86.Exe.Cert.checkTrailer ce.checked.bytes payloadBytes exeBytes)
+      { stage := .exe, code := "exe.cert.trailer",
+        message := X86.Exe.Cert.CertError.trailerMismatch.render }
+    let root0 ← requireSome
+      { stage := .exe, code := "exe.cert.root", message := "artifact has no root" }
+      art.roots.head?
+    let () ← requireB
+      (root0.params == claim.abiArity && Ixon.Address.blake3Pure art.object == claim.elfHash)
+      { stage := .exe, code := "exe.cert.claim",
+        message := "replayed counted-cells artifact disagrees with CompileClaim" }
+    let sc ← decodeCellsShape payload.shapeBytes
+    let isScalarShape := SrcShape.certOk art.src sc
+    let () ← requireB (isScalarShape || SrcShape.certOkT art.src sc)
+      { stage := .cert, code := "shape.cert",
+        message := "the shape certificate does not check" }
+    let abi ← groundCellsPlain lib art cert root0 sc isScalarShape claim.target limits
+    let (_, rootCId) ← requireSome
+      { stage := .cert, code := "shape.root", message := "source program has no root" }
+      art.src.roots.head?
+    let res ← requireSome
+      { stage := .cert, code := "shape.root",
+        message := "root 0 declared type does not end in a constant" }
+      (IxCC.Correct.resTy art.src rootCId)
+    let () ← requireB
+      (IxCC.Correct.shapeRootB art.src sc rootCId (IxCC.Correct.arityOf art.src rootCId) res)
+      { stage := .cert, code := "shape.root",
+        message := "shape certificate does not list root 0 at its first-order type" }
+    let () ← requireB (cellsBoolEnumOkB art.src sc)
+      { stage := .cert, code := "shape.bool",
+        message := "shape certificate Bool enumeration check failed" }
+    let () ← requireB (cellsEntriesDeclaredArityB art.src lib.entries)
+      { stage := .cert, code := "natlib.arity",
+        message := "Nat library entry declared arity mismatch" }
+    let () ← requireB (cellsEntriesShapeOkB art.src sc lib.entries)
+      { stage := .cert, code := "shape.natlib",
+        message := "shape certificate does not cover every Nat library entry" }
+    let () ← requireB (cellsEntriesRootsOkB art.src lib.nUser lib.entries)
+      { stage := .cert, code := "natlib.roots",
+        message := "Nat library entries do not align with source roots" }
+    let () ← requireB (cellsExtraUserRootsOkB art.src sc lib.nUser)
+      { stage := .cert, code := "shape.multiroot",
+        message := "shape certificate does not cover every additional user root" }
+    let () ← requireB (cellsNotLib0B art.fir art.slow)
+      { stage := .cert, code := "natlib.root0",
+        message := "user root 0 aliases a slow Nat library entry" }
+    pure {
+      claim, abi, layout, rootNames := payload.rootNames, isOpt := payload.isOpt,
+      isaV3 := payload.isaV3, cert, art, input, shapeCert := sc, isScalarShape,
+      coreSize := ce.checked.bytes.size, payloadSize := payloadBytes.size,
+      objectSize := art.object.size
+    }
+
+/-- Mode `0x03` `--stdin` grounded verifier with open `@[extern_certified]` table. -/
+def verifyCellsExeBytesGroundedBytesWithExterns (externTable : X86.ExternTable)
+    (extractAddrNames : Ixon.V3.Env → Std.HashMap Ixon.Address (List String))
+    (exeBytes : ByteArray)
+    (extEnv? : Option ByteArray := none)
+    (extEq? : Option ByteArray := none)
+    (limits : Ix.Kernel.Admission.Limits := Src.KernelFront.defaultLimits)
+    (ll : ListLayout := {}) : Except Err VerifiedCellsExeGroundedBytes := do
+  if externTable.isEmpty then
+    verifyCellsExeBytesGroundedBytes exeBytes extEnv? extEq? limits ll
+  else
+    let (coreSz, payloadBytes) ← (extractTrailerStrict exeBytes).mapError fun e =>
+      { stage := .exe, code := "exe.cert.trailer", message := e.render }
+    let payload ← CellsGroundedPayload.decode payloadBytes
+    let () ← requireB payload.isStdin
+      { stage := .exe, code := "exe.cert.mode",
+        message := "Mode 0x03 executable uses plain-argv convention; verify with verifyCellsExeBytesGrounded" }
+    let claim ← requireSome
+      { stage := .exe, code := "exe.cert.claim",
+        message := "malformed CompileClaim bytes in Mode 0x03 .ix.cert" }
+      (CompileClaim.ofClaimBytes payload.claimBytes)
+    let () ← requireB (claim.checkWellFormed && decide (claim.policy = cellsGroundedPolicy) &&
+        claim.roleTable.isSome)
+      { stage := .exe, code := "exe.cert.claim",
+        message := "CompileClaim failed well-formedness, plainRc policy, or roleTable check" }
+    let envBytes ← resolveCellsEnvBytes payload extEnv?
+    let eqRaw ← resolveCellsEqBytes payload extEq?
+    let hints ← Src.Hints.ofBytes eqRaw
+    let selCfg : Recheck.Config := { names := payload.rootNames }
+    let roots := CompileClaim.selectTargetRootsH selCfg hints claim.target
+    let inp0 ← Recheck.ingressHints envBytes hints roots limits
+    let () ← requireB (inp0.env.root == claim.env && inp0.env.bindingAddress == claim.roleTable)
+      { stage := .exe, code := "exe.cert.env",
+        message := "environment root or roleTable does not match CompileClaim" }
+    let addrNames := extractAddrNames inp0.env
+    let lib ← Recheck.NatLib.prepare inp0
+    let cfgBase := Recheck.Config.forInput selCfg lib.input
+    let cfg : Recheck.Config := {
+      cfgBase with
+      isa := if payload.isaV3 then some .modern else some .base
+      requireIsa := if payload.isaV3 then some .modern else none
+    }
+    let (cert, art) ← replayCellsBytesGroundedWithExterns externTable addrNames payload.isOpt cfg lib
+      payload.certBytes ll
+    let _ ← (CompileClaim.checkSeedClosure lib.input claim.target cert.base.table limits).mapError
+      fun e => { stage := .exe, code := "exe.cert.kf4", message := e }
+    let () ← requireB
+      (Recheck.checkCanonicalRelevance cfg lib.input cert.base.table cert.base.relevance)
+      { stage := .exe, code := "exe.cert.relevance", message := "canonical relevance check failed" }
+    let () ← checkCellsGroundedAsserts lib.input.kernel.rd cert art ll
+    let layout : X86.Exe.Layout := { stack := payload.stack, region := payload.region }
+    let input ← art.exeInputBytes layout
+    let ce ← (X86.Exe.Bytes.writeChecked input).mapError fun e =>
+      { stage := .exe, code := "exe.write", message := e.render }
+    let () ← requireB
+      (coreSz == ce.checked.bytes.size &&
+        X86.Exe.Cert.checkTrailer ce.checked.bytes payloadBytes exeBytes)
+      { stage := .exe, code := "exe.cert.trailer",
+        message := X86.Exe.Cert.CertError.trailerMismatch.render }
+    let root0 ← requireSome
+      { stage := .exe, code := "exe.cert.root", message := "artifact has no root" }
+      art.roots.head?
+    let ids ← requireSome
+      { stage := .exe, code := "exe.cert.root",
+        message := "stdin artifact root 0 does not take a single ByteArray parameter" }
+      (Exe.rootByteArrayIds? art.src root0)
+    let () ← requireB
+      (root0.params == claim.abiArity && Ixon.Address.blake3Pure art.object == claim.elfHash)
+      { stage := .exe, code := "exe.cert.claim",
+        message := "replayed counted-cells stdin artifact disagrees with CompileClaim" }
+    let sc ← decodeCellsShape payload.shapeBytes
+    let () ← requireB (SrcShape.certOkT art.src sc)
+      { stage := .cert, code := "shape.cert",
+        message := "the shape certificate does not check" }
+    let abi ← groundCellsStdin lib art cert root0 ids sc claim.target limits
+    let () ← requireB (cellsBoolEnumOkB art.src sc)
+      { stage := .cert, code := "shape.bool",
+        message := "shape certificate Bool enumeration check failed" }
+    let () ← requireB (cellsEntriesDeclaredArityB art.src lib.entries)
+      { stage := .cert, code := "natlib.arity",
+        message := "Nat library entry declared arity mismatch" }
+    let () ← requireB (cellsEntriesShapeOkB art.src sc lib.entries)
+      { stage := .cert, code := "shape.natlib",
+        message := "shape certificate does not cover every Nat library entry" }
+    let () ← requireB (cellsEntriesRootsOkB art.src lib.nUser lib.entries)
+      { stage := .cert, code := "natlib.roots",
+        message := "Nat library entries do not align with source roots" }
+    let () ← requireB (cellsExtraUserRootsOkB art.src sc lib.nUser)
+      { stage := .cert, code := "shape.multiroot",
+        message := "shape certificate does not cover every additional user root" }
+    let () ← requireB (cellsNotLib0B art.fir art.slow)
+      { stage := .cert, code := "natlib.root0",
+        message := "user root 0 aliases a slow Nat library entry" }
+    pure {
+      claim, abi, layout, rootNames := payload.rootNames, isOpt := payload.isOpt,
+      isaV3 := payload.isaV3, cert, art, input, ids, shapeCert := sc,
+      coreSize := ce.checked.bytes.size, payloadSize := payloadBytes.size,
+      objectSize := art.object.size
+    }
+
+/-- Mode `0x04` plain-argv grounded verifier with open `@[extern_certified]` table. -/
+def verifyCellsExeBytesGroundedV4WithExterns (externTable : X86.ExternTable)
+    (extractAddrNames : Ixon.V3.Env → Std.HashMap Ixon.Address (List String))
+    (exeBytes : ByteArray)
+    (extEnv? : Option ByteArray := none)
+    (extEq? : Option ByteArray := none)
+    (limits : Ix.Kernel.Admission.Limits := Src.KernelFront.defaultLimits)
+    (ll : ListLayout := {}) : Except Err VerifiedCellsExeGroundedV4 := do
+  if externTable.isEmpty then
+    verifyCellsExeBytesGroundedV4 exeBytes extEnv? extEq? limits ll
+  else
+    let (coreSz, payloadBytes) ← (extractTrailerStrict exeBytes).mapError fun e =>
+      { stage := .exe, code := "exe.cert.trailer", message := e.render }
+    let payload ← CellsGroundedPayloadV4.decode payloadBytes
+    let () ← requireB (!payload.isStdin)
+      { stage := .exe, code := "exe.cert.mode",
+        message := "Mode 0x04 executable uses --stdin convention; verify with verifyCellsExeBytesGroundedBytesV4" }
+    let () ← requireB (payload.isaTarget.allowsFeatures payload.requiredFeatures)
+      { stage := .exe, code := "exe.cert.isa",
+        message := "Mode 0x04 requiredFeatures exceeds declared isaTarget profile" }
+    let claim ← requireSome
+      { stage := .exe, code := "exe.cert.claim",
+        message := "malformed CompileClaim bytes in Mode 0x04 .ix.cert" }
+      (CompileClaim.ofClaimBytes payload.claimBytes)
+    let () ← requireB (claim.checkWellFormed && decide (claim.policy = cellsGroundedPolicy) &&
+        claim.roleTable.isSome)
+      { stage := .exe, code := "exe.cert.claim",
+        message := "CompileClaim failed well-formedness, plainRc policy, or roleTable check" }
+    let v3View := payload.toV3View
+    let envBytes ← resolveCellsEnvBytes v3View extEnv?
+    let eqRaw ← resolveCellsEqBytes v3View extEq?
+    let hints ← Src.Hints.ofBytes eqRaw
+    let selCfg : Recheck.Config := { names := payload.rootNames }
+    let roots := CompileClaim.selectTargetRootsH selCfg hints claim.target
+    let inp0 ← Recheck.ingressHints envBytes hints roots limits
+    let () ← requireB (inp0.env.root == claim.env && inp0.env.bindingAddress == claim.roleTable)
+      { stage := .exe, code := "exe.cert.env",
+        message := "environment root or roleTable does not match CompileClaim" }
+    let addrNames := extractAddrNames inp0.env
+    let lib ← Recheck.NatLib.prepare inp0
+    let cfgBase := Recheck.Config.forInput selCfg lib.input
+    let cfg : Recheck.Config := {
+      cfgBase with
+      isa := some payload.isaTarget
+      requireIsa := some payload.isaTarget
+    }
+    let (cert, art) ← replayCellsGroundedWithExterns externTable addrNames payload.isOpt cfg lib
+      payload.certBytes ll
+    let actualFeats := Xv.Select.IsaTarget.programFeatures art.backend.program
+    let () ← requireB (actualFeats == payload.requiredFeatures &&
+        (requiredIsaOf art.backend.program).within payload.isaTarget)
+      { stage := .exe, code := "exe.cert.isa",
+        message := "replayed program ISA tier or feature bitmask disagrees with Mode 0x04 .ix.cert" }
+    let _ ← (CompileClaim.checkSeedClosure lib.input claim.target cert.base.table limits).mapError
+      fun e => { stage := .exe, code := "exe.cert.kf4", message := e }
+    let () ← requireB
+      (Recheck.checkCanonicalRelevance cfg lib.input cert.base.table cert.base.relevance)
+      { stage := .exe, code := "exe.cert.relevance", message := "canonical relevance check failed" }
+    let () ← checkCellsGroundedAsserts lib.input.kernel.rd cert art ll
+    let layout : X86.Exe.Layout := { stack := payload.stack, region := payload.region }
+    let input ← art.exeInput layout
+    let ce ← (X86.Exe.Cells.writeChecked input).mapError fun e =>
+      { stage := .exe, code := "exe.write", message := e.render }
+    let () ← requireB
+      (coreSz == ce.checked.bytes.size &&
+        X86.Exe.Cert.checkTrailer ce.checked.bytes payloadBytes exeBytes)
+      { stage := .exe, code := "exe.cert.trailer",
+        message := X86.Exe.Cert.CertError.trailerMismatch.render }
+    let root0 ← requireSome
+      { stage := .exe, code := "exe.cert.root", message := "artifact has no root" }
+      art.roots.head?
+    let () ← requireB
+      (root0.params == claim.abiArity && Ixon.Address.blake3Pure art.object == claim.elfHash)
+      { stage := .exe, code := "exe.cert.claim",
+        message := "replayed counted-cells artifact disagrees with CompileClaim" }
+    let sc ← decodeCellsShape payload.shapeBytes
+    let isScalarShape := SrcShape.certOk art.src sc
+    let () ← requireB (isScalarShape || SrcShape.certOkT art.src sc)
+      { stage := .cert, code := "shape.cert",
+        message := "the shape certificate does not check" }
+    let abi ← groundCellsPlain lib art cert root0 sc isScalarShape claim.target limits
+    let (_, rootCId) ← requireSome
+      { stage := .cert, code := "shape.root", message := "source program has no root" }
+      art.src.roots.head?
+    let res ← requireSome
+      { stage := .cert, code := "shape.root",
+        message := "root 0 declared type does not end in a constant" }
+      (IxCC.Correct.resTy art.src rootCId)
+    let () ← requireB
+      (IxCC.Correct.shapeRootB art.src sc rootCId (IxCC.Correct.arityOf art.src rootCId) res)
+      { stage := .cert, code := "shape.root",
+        message := "shape certificate does not list root 0 at its first-order type" }
+    let () ← requireB (cellsBoolEnumOkB art.src sc)
+      { stage := .cert, code := "shape.bool",
+        message := "shape certificate Bool enumeration check failed" }
+    let () ← requireB (cellsEntriesDeclaredArityB art.src lib.entries)
+      { stage := .cert, code := "natlib.arity",
+        message := "Nat library entry declared arity mismatch" }
+    let () ← requireB (cellsEntriesShapeOkB art.src sc lib.entries)
+      { stage := .cert, code := "shape.natlib",
+        message := "shape certificate does not cover every Nat library entry" }
+    let () ← requireB (cellsEntriesRootsOkB art.src lib.nUser lib.entries)
+      { stage := .cert, code := "natlib.roots",
+        message := "Nat library entries do not align with source roots" }
+    let () ← requireB (cellsExtraUserRootsOkB art.src sc lib.nUser)
+      { stage := .cert, code := "shape.multiroot",
+        message := "shape certificate does not cover every additional user root" }
+    let () ← requireB (cellsNotLib0B art.fir art.slow)
+      { stage := .cert, code := "natlib.root0",
+        message := "user root 0 aliases a slow Nat library entry" }
+    pure {
+      claim, abi, layout, rootNames := payload.rootNames, isOpt := payload.isOpt,
+      isaTarget := payload.isaTarget, requiredFeatures := payload.requiredFeatures,
+      cert, art, input, shapeCert := sc, isScalarShape,
+      coreSize := ce.checked.bytes.size, payloadSize := payloadBytes.size,
+      objectSize := art.object.size
+    }
+
+/-- Mode `0x04` `--stdin` grounded verifier with open `@[extern_certified]` table. -/
+def verifyCellsExeBytesGroundedBytesV4WithExterns (externTable : X86.ExternTable)
+    (extractAddrNames : Ixon.V3.Env → Std.HashMap Ixon.Address (List String))
+    (exeBytes : ByteArray)
+    (extEnv? : Option ByteArray := none)
+    (extEq? : Option ByteArray := none)
+    (limits : Ix.Kernel.Admission.Limits := Src.KernelFront.defaultLimits)
+    (ll : ListLayout := {}) : Except Err VerifiedCellsExeGroundedBytesV4 := do
+  if externTable.isEmpty then
+    verifyCellsExeBytesGroundedBytesV4 exeBytes extEnv? extEq? limits ll
+  else
+    let (coreSz, payloadBytes) ← (extractTrailerStrict exeBytes).mapError fun e =>
+      { stage := .exe, code := "exe.cert.trailer", message := e.render }
+    let payload ← CellsGroundedPayloadV4.decode payloadBytes
+    let () ← requireB payload.isStdin
+      { stage := .exe, code := "exe.cert.mode",
+        message := "Mode 0x04 executable uses plain-argv convention; verify with verifyCellsExeBytesGroundedV4" }
+    let () ← requireB (payload.isaTarget.allowsFeatures payload.requiredFeatures)
+      { stage := .exe, code := "exe.cert.isa",
+        message := "Mode 0x04 requiredFeatures exceeds declared isaTarget profile" }
+    let claim ← requireSome
+      { stage := .exe, code := "exe.cert.claim",
+        message := "malformed CompileClaim bytes in Mode 0x04 .ix.cert" }
+      (CompileClaim.ofClaimBytes payload.claimBytes)
+    let () ← requireB (claim.checkWellFormed && decide (claim.policy = cellsGroundedPolicy) &&
+        claim.roleTable.isSome)
+      { stage := .exe, code := "exe.cert.claim",
+        message := "CompileClaim failed well-formedness, plainRc policy, or roleTable check" }
+    let v3View := payload.toV3View
+    let envBytes ← resolveCellsEnvBytes v3View extEnv?
+    let eqRaw ← resolveCellsEqBytes v3View extEq?
+    let hints ← Src.Hints.ofBytes eqRaw
+    let selCfg : Recheck.Config := { names := payload.rootNames }
+    let roots := CompileClaim.selectTargetRootsH selCfg hints claim.target
+    let inp0 ← Recheck.ingressHints envBytes hints roots limits
+    let () ← requireB (inp0.env.root == claim.env && inp0.env.bindingAddress == claim.roleTable)
+      { stage := .exe, code := "exe.cert.env",
+        message := "environment root or roleTable does not match CompileClaim" }
+    let addrNames := extractAddrNames inp0.env
+    let lib ← Recheck.NatLib.prepare inp0
+    let cfgBase := Recheck.Config.forInput selCfg lib.input
+    let cfg : Recheck.Config := {
+      cfgBase with
+      isa := some payload.isaTarget
+      requireIsa := some payload.isaTarget
+    }
+    let (cert, art) ← replayCellsBytesGroundedWithExterns externTable addrNames payload.isOpt cfg lib
+      payload.certBytes ll
+    let actualFeats := Xv.Select.IsaTarget.programFeatures art.backend.program
+    let () ← requireB (actualFeats == payload.requiredFeatures &&
+        (requiredIsaOf art.backend.program).within payload.isaTarget)
+      { stage := .exe, code := "exe.cert.isa",
+        message := "replayed program ISA tier or feature bitmask disagrees with Mode 0x04 .ix.cert" }
+    let _ ← (CompileClaim.checkSeedClosure lib.input claim.target cert.base.table limits).mapError
+      fun e => { stage := .exe, code := "exe.cert.kf4", message := e }
+    let () ← requireB
+      (Recheck.checkCanonicalRelevance cfg lib.input cert.base.table cert.base.relevance)
+      { stage := .exe, code := "exe.cert.relevance", message := "canonical relevance check failed" }
+    let () ← checkCellsGroundedAsserts lib.input.kernel.rd cert art ll
+    let layout : X86.Exe.Layout := { stack := payload.stack, region := payload.region }
+    let input ← art.exeInputBytes layout
+    let ce ← (X86.Exe.Bytes.writeChecked input).mapError fun e =>
+      { stage := .exe, code := "exe.write", message := e.render }
+    let () ← requireB
+      (coreSz == ce.checked.bytes.size &&
+        X86.Exe.Cert.checkTrailer ce.checked.bytes payloadBytes exeBytes)
+      { stage := .exe, code := "exe.cert.trailer",
+        message := X86.Exe.Cert.CertError.trailerMismatch.render }
+    let root0 ← requireSome
+      { stage := .exe, code := "exe.cert.root", message := "artifact has no root" }
+      art.roots.head?
+    let ids ← requireSome
+      { stage := .exe, code := "exe.cert.root",
+        message := "stdin artifact root 0 does not take a single ByteArray parameter" }
+      (Exe.rootByteArrayIds? art.src root0)
+    let () ← requireB
+      (root0.params == claim.abiArity && Ixon.Address.blake3Pure art.object == claim.elfHash)
+      { stage := .exe, code := "exe.cert.claim",
+        message := "replayed counted-cells stdin artifact disagrees with CompileClaim" }
+    let sc ← decodeCellsShape payload.shapeBytes
+    let () ← requireB (SrcShape.certOkT art.src sc)
+      { stage := .cert, code := "shape.cert",
+        message := "the shape certificate does not check" }
+    let abi ← groundCellsStdin lib art cert root0 ids sc claim.target limits
+    let () ← requireB (cellsBoolEnumOkB art.src sc)
+      { stage := .cert, code := "shape.bool",
+        message := "shape certificate Bool enumeration check failed" }
+    let () ← requireB (cellsEntriesDeclaredArityB art.src lib.entries)
+      { stage := .cert, code := "natlib.arity",
+        message := "Nat library entry declared arity mismatch" }
+    let () ← requireB (cellsEntriesShapeOkB art.src sc lib.entries)
+      { stage := .cert, code := "shape.natlib",
+        message := "shape certificate does not cover every Nat library entry" }
+    let () ← requireB (cellsEntriesRootsOkB art.src lib.nUser lib.entries)
+      { stage := .cert, code := "natlib.roots",
+        message := "Nat library entries do not align with source roots" }
+    let () ← requireB (cellsExtraUserRootsOkB art.src sc lib.nUser)
+      { stage := .cert, code := "shape.multiroot",
+        message := "shape certificate does not cover every additional user root" }
+    let () ← requireB (cellsNotLib0B art.fir art.slow)
+      { stage := .cert, code := "natlib.root0",
+        message := "user root 0 aliases a slow Nat library entry" }
+    pure {
+      claim, abi, layout, rootNames := payload.rootNames, isOpt := payload.isOpt,
+      isaTarget := payload.isaTarget, requiredFeatures := payload.requiredFeatures,
+      cert, art, input, ids, shapeCert := sc,
+      coreSize := ce.checked.bytes.size, payloadSize := payloadBytes.size,
+      objectSize := art.object.size
+    }
+
+/-! ## Section 9: Mode-Byte Disjointness & Codec Smoke Guards
 
 Moved to `IxCCTests.ProdGuards` (`tests-guards`). -/
 

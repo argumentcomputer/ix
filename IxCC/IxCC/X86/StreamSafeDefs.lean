@@ -17,9 +17,15 @@ theorem step_halted_rax {runtime : Runtime} {checked : Checked} {machine : Machi
     result = (step runtime checked machine).core.readReg .rax := by
   obtain ⟨block, found, position, term, returns, coreEqual⟩ := Stream.halting_shape runtime machine running halted
   have one := Stream.source_terminator runtime machine running found position
-  rw [one, term] at halted ⊢
-  simp only [executeTerminator, returns, Status.halted.injEq] at halted ⊢
-  exact halted.symm
+  rcases term with hret | ⟨k, hk, hatRet⟩
+  · rw [one, hret] at halted ⊢
+    simp only [executeTerminator, returns, Status.halted.injEq] at halted ⊢
+    exact halted.symm
+  · have hbeq : ((machine.kernel.getD { relRip := 0, flags := {} }).relRip.toNat == k.retOffset) = true :=
+      beq_iff_eq.mpr hatRet
+    rw [one, hk] at halted ⊢
+    simp only [executeTerminator, hbeq, ↓reduceIte, returns, Status.halted.injEq] at halted ⊢
+    exact halted.symm
 
 theorem Steps.of_not_running {runtime : Runtime} {checked : Checked} {count : Nat} {before after : Machine}
     (steps : Steps runtime checked count before after) (finished : before.status ≠ .running) : after = before := by

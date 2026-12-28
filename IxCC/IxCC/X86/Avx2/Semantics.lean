@@ -1,5 +1,5 @@
 import IxCC.X86.Avx2.Syntax
-import IxCC.X86.ByteEval
+import IxCC.X86.Table.Exec
 
 /-!
 # Exact Mathematical Semantics of 256-bit AVX2 Instructions (`IxCC.X86.Avx2.Semantics`)

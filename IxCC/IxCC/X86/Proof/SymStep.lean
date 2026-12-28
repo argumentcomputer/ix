@@ -79,7 +79,7 @@ attribute [ksimp]
 @[ksimp] theorem ksimp_setReg_setReg_same (c : Core) (r : GPR) (v₁ v₂ : Word) :
     (c.setReg r v₁).setReg r v₂ = c.setReg r v₂ := by
   cases c with
-  | mk regs mem xmms =>
+  | mk regs mem xmms zmms =>
       simp only [Core.setReg, Core.mk.injEq, and_true]
       funext r'
       simp [Registers.set]

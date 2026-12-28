@@ -606,10 +606,11 @@ private theorem writeImplicits_memory (core : X86.Core) (imps : List X86.Implici
       · rw [ih]; cases imp.width <;> simp [X86.Core.writeReg, X86.Core.setReg]
       · exact ih core res
 
-private theorem writeImplicits_mem_indep (regs : X86.Registers) (xmms : X86.XMMRegisters) (m1 m2 : Memory)
+private theorem writeImplicits_mem_indep (regs : X86.Registers) (xmms : X86.XMMRegisters)
+    (zmms : X86.ZMMRegisters) (m1 m2 : Memory)
     (imps : List X86.Implicit) (res : List Word) :
-    X86.writeImplicits { registers := regs, xmms := xmms, memory := m2 } imps res =
-      { X86.writeImplicits { registers := regs, xmms := xmms, memory := m1 } imps res with memory := m2 } := by
+    X86.writeImplicits { registers := regs, xmms := xmms, zmms := zmms, memory := m2 } imps res =
+      { X86.writeImplicits { registers := regs, xmms := xmms, zmms := zmms, memory := m1 } imps res with memory := m2 } := by
   induction imps generalizing regs xmms res with
   | nil => simp [X86.writeImplicits_nil]
   | cons imp imps ih =>
@@ -618,10 +619,11 @@ private theorem writeImplicits_mem_indep (regs : X86.Registers) (xmms : X86.XMMR
       · cases imp.width <;> simp only [X86.Core.writeReg, X86.Core.setReg, X86.Core.readReg] <;> exact ih _ xmms res.tail
       · exact ih regs xmms res
 
-private theorem readSlots_mem_indep (regs : X86.Registers) (xmms : X86.XMMRegisters) (m1 m2 : Memory)
+private theorem readSlots_mem_indep (regs : X86.Registers) (xmms : X86.XMMRegisters)
+    (zmms : X86.ZMMRegisters) (m1 m2 : Memory)
     (ss : List X86.Slot) (as : List X86.Arg) (hnm : ∀ a ∈ as, ∀ m, a ≠ .mem m) :
-    X86.readSlots { registers := regs, xmms := xmms, memory := m2 } ss as =
-      X86.readSlots { registers := regs, xmms := xmms, memory := m1 } ss as := by
+    X86.readSlots { registers := regs, xmms := xmms, zmms := zmms, memory := m2 } ss as =
+      X86.readSlots { registers := regs, xmms := xmms, zmms := zmms, memory := m1 } ss as := by
   induction ss generalizing as with
   | nil => rfl
   | cons s ss ih =>
@@ -633,28 +635,30 @@ private theorem readSlots_mem_indep (regs : X86.Registers) (xmms : X86.XMMRegist
           unfold X86.readSlots
           cases s.role with
           | read | readWrite =>
-              have hld : a.load { registers := regs, xmms := xmms, memory := m2 } s.width =
-                  a.load { registers := regs, xmms := xmms, memory := m1 } s.width := by
+              have hld : a.load { registers := regs, xmms := xmms, zmms := zmms, memory := m2 } s.width =
+                  a.load { registers := regs, xmms := xmms, zmms := zmms, memory := m1 } s.width := by
                 cases a with
                 | reg _ | xmm _ | imm _ => rfl
                 | mem m => exact absurd rfl (ha m)
               rw [hld, htl]
           | address =>
-              have had : a.address { registers := regs, xmms := xmms, memory := m2 } =
-                  a.address { registers := regs, xmms := xmms, memory := m1 } := by
+              have had : a.address { registers := regs, xmms := xmms, zmms := zmms, memory := m2 } =
+                  a.address { registers := regs, xmms := xmms, zmms := zmms, memory := m1 } := by
                 cases a with
                 | reg _ | xmm _ | imm _ => rfl
                 | mem m => exact absurd rfl (ha m)
               rw [had, htl]
           | write => exact htl
 
-private theorem writeSlots_mem_indep (bRegs : X86.Registers) (bXmms : X86.XMMRegisters) (m1 m2 : Memory)
-    (ss : List X86.Slot) (regs : X86.Registers) (xmms : X86.XMMRegisters) (as : List X86.Arg) (res : List Word)
+private theorem writeSlots_mem_indep (bRegs : X86.Registers) (bXmms : X86.XMMRegisters)
+    (bZmms : X86.ZMMRegisters) (m1 m2 : Memory)
+    (ss : List X86.Slot) (regs : X86.Registers) (xmms : X86.XMMRegisters)
+    (zmms : X86.ZMMRegisters) (as : List X86.Arg) (res : List Word)
     (hnm : ∀ a ∈ as, ∀ m, a ≠ .mem m) (c1 : X86.Core)
-    (h : X86.writeSlots { registers := bRegs, xmms := bXmms, memory := m1 }
-          { registers := regs, xmms := xmms, memory := m1 } ss as res = .ok c1) :
-    X86.writeSlots { registers := bRegs, xmms := bXmms, memory := m2 }
-      { registers := regs, xmms := xmms, memory := m2 } ss as res = .ok { c1 with memory := m2 } := by
+    (h : X86.writeSlots { registers := bRegs, xmms := bXmms, zmms := bZmms, memory := m1 }
+          { registers := regs, xmms := xmms, zmms := zmms, memory := m1 } ss as res = .ok c1) :
+    X86.writeSlots { registers := bRegs, xmms := bXmms, zmms := bZmms, memory := m2 }
+      { registers := regs, xmms := xmms, zmms := zmms, memory := m2 } ss as res = .ok { c1 with memory := m2 } := by
   induction ss generalizing regs xmms as res with
   | nil =>
       simp only [X86.writeSlots, pure, Except.pure, Except.ok.injEq] at h ⊢
@@ -704,41 +708,42 @@ private theorem writeSlots_mem_indep (bRegs : X86.Registers) (bXmms : X86.XMMReg
               exact ih regs xmms as res (fun x hx => hnm x (.tail _ hx)) h
 
 private theorem op_exec_mem_indep {o : X86.Op} {as : List X86.Arg}
-    {regs : X86.Registers} {xmms : X86.XMMRegisters} {m1 : Memory} {fl fl' : X86.ByteEval.Flags} {c1 : X86.Core}
+    {regs : X86.Registers} {xmms : X86.XMMRegisters} {zmms : X86.ZMMRegisters}
+    {m1 : Memory} {fl fl' : X86.ByteEval.Flags} {c1 : X86.Core}
     (hst : (X86.desc o).stack = .none) (hv : (X86.desc o).vecSem = none)
     (hnm : ∀ a ∈ as, ∀ m, a ≠ .mem m)
-    (h : o.exec as { registers := regs, xmms := xmms, memory := m1 } fl = .ok (c1, fl')) :
+    (h : o.exec as { registers := regs, xmms := xmms, zmms := zmms, memory := m1 } fl = .ok (c1, fl')) :
     ∀ m2 : Memory,
-      o.exec as { registers := regs, xmms := xmms, memory := m2 } fl = .ok ({ c1 with memory := m2 }, fl') := by
+      o.exec as { registers := regs, xmms := xmms, zmms := zmms, memory := m2 } fl = .ok ({ c1 with memory := m2 }, fl') := by
   intro m2
   unfold X86.Op.exec X86.Op.run at h ⊢
   simp only [hv] at h ⊢
   unfold X86.Op.inputs X86.Op.stage at h ⊢
   simp only [hst, bind, Except.bind, Except.mapError, pure, Except.pure] at h ⊢
-  rw [readSlots_mem_indep regs xmms m1 m2 (X86.desc o).slots as hnm]
-  cases hread : X86.readSlots { registers := regs, xmms := xmms, memory := m1 } (X86.desc o).slots as with
+  rw [readSlots_mem_indep regs xmms zmms m1 m2 (X86.desc o).slots as hnm]
+  cases hread : X86.readSlots { registers := regs, xmms := xmms, zmms := zmms, memory := m1 } (X86.desc o).slots as with
   | error e => simp [hread] at h
   | ok ins =>
       simp only [hread] at h ⊢
-      have himp : X86.readImplicits { registers := regs, xmms := xmms, memory := m2 } (X86.desc o).implicit =
-          X86.readImplicits { registers := regs, xmms := xmms, memory := m1 } (X86.desc o).implicit := rfl
+      have himp : X86.readImplicits { registers := regs, xmms := xmms, zmms := zmms, memory := m2 } (X86.desc o).implicit =
+          X86.readImplicits { registers := regs, xmms := xmms, zmms := zmms, memory := m1 } (X86.desc o).implicit := rfl
       rw [himp]
-      cases hsem : (X86.desc o).sem ⟨ins ++ X86.readImplicits { registers := regs, xmms := xmms, memory := m1 } (X86.desc o).implicit, fl.restrict (X86.desc o).flagsIn⟩ with
+      cases hsem : (X86.desc o).sem ⟨ins ++ X86.readImplicits { registers := regs, xmms := xmms, zmms := zmms, memory := m1 } (X86.desc o).implicit, fl.restrict (X86.desc o).flagsIn⟩ with
       | error e => simp [hsem] at h
       | ok out =>
           simp only [hsem] at h ⊢
-          cases hwr : X86.writeSlots { registers := regs, xmms := xmms, memory := m1 }
-              { registers := regs, xmms := xmms, memory := m1 } (X86.desc o).slots as out.results with
+          cases hwr : X86.writeSlots { registers := regs, xmms := xmms, zmms := zmms, memory := m1 }
+              { registers := regs, xmms := xmms, zmms := zmms, memory := m1 } (X86.desc o).slots as out.results with
           | error e => simp [hwr] at h
           | ok cMid =>
               simp only [hwr, Except.ok.injEq, Prod.mk.injEq] at h
               obtain ⟨rfl, rfl⟩ := h
-              have hwr2 := writeSlots_mem_indep regs xmms m1 m2 (X86.desc o).slots regs xmms as out.results hnm cMid hwr
+              have hwr2 := writeSlots_mem_indep regs xmms zmms m1 m2 (X86.desc o).slots regs xmms zmms as out.results hnm cMid hwr
               rw [hwr2]
               simp only [Except.ok.injEq, Prod.mk.injEq]
               refine ⟨?_, trivial⟩
-              rcases cMid with ⟨rMid, mMid, xMid⟩
-              exact writeImplicits_mem_indep rMid xMid mMid m2 (X86.desc o).implicit out.implicit
+              rcases cMid with ⟨rMid, mMid, xMid, zMid⟩
+              exact writeImplicits_mem_indep rMid xMid zMid mMid m2 (X86.desc o).implicit out.implicit
 
 private theorem writeSlots_preserves_memory_of_noMemWrite (before : X86.Core) :
     ∀ (ss : List X86.Slot) (as : List X86.Arg) (core : X86.Core) (res : List Word) (core' : X86.Core),
@@ -1019,22 +1024,24 @@ private theorem placer_bounds_implicits_nil (imps : List X86.Implicit) (ds : Lis
 
 private theorem foldlM_execRow_mem_indep :
     ∀ (margs : List (X86.Op × List X86.Arg)) (regs : X86.Registers) (xmms : X86.XMMRegisters)
-      (m1 : Memory) (fl : X86.ByteEval.Flags) (c1 : X86.Core) (fl' : X86.ByteEval.Flags),
+      (zmms : X86.ZMMRegisters) (m1 : Memory) (fl : X86.ByteEval.Flags) (c1 : X86.Core) (fl' : X86.ByteEval.Flags),
       (∀ p ∈ margs, (X86.desc p.1).stack = .none ∧ (X86.desc p.1).vecSem = none ∧ ∀ a ∈ p.2, ∀ m, a ≠ .mem m) →
-      margs.foldlM (fun (core, flags) (o, args) => execRow o args core flags) ({ registers := regs, xmms := xmms, memory := m1 }, fl) = some (c1, fl') →
+      margs.foldlM (fun (core, flags) (o, args) => execRow o args core flags)
+          ({ registers := regs, xmms := xmms, zmms := zmms, memory := m1 }, fl) = some (c1, fl') →
       c1.memory = m1 ∧
       ∀ m2 : Memory,
-        margs.foldlM (fun (core, flags) (o, args) => execRow o args core flags) ({ registers := regs, xmms := xmms, memory := m2 }, fl) = some ({ c1 with memory := m2 }, fl')
-  | [], regs, xmms, m1, fl, c1, fl', _, h => by
+        margs.foldlM (fun (core, flags) (o, args) => execRow o args core flags)
+          ({ registers := regs, xmms := xmms, zmms := zmms, memory := m2 }, fl) = some ({ c1 with memory := m2 }, fl')
+  | [], regs, xmms, zmms, m1, fl, c1, fl', _, h => by
       simp only [List.foldlM_nil, pure, Option.some.injEq, Prod.mk.injEq] at h
       obtain ⟨rfl, rfl⟩ := h
       exact ⟨rfl, fun _ => rfl⟩
-  | (o, as) :: rest, regs, xmms, m1, fl, c1, fl', hok, h => by
+  | (o, as) :: rest, regs, xmms, zmms, m1, fl, c1, fl', hok, h => by
       simp only [List.foldlM_cons, bind, Option.bind_eq_some_iff] at h
       obtain ⟨⟨cMid, flMid⟩, h1, h2⟩ := h
       obtain ⟨hst, hv, hnm⟩ := hok (o, as) (.head _)
       unfold execRow at h1
-      cases hex : o.exec as { registers := regs, xmms := xmms, memory := m1 } fl with
+      cases hex : o.exec as { registers := regs, xmms := xmms, zmms := zmms, memory := m1 } fl with
       | error e => simp [hex] at h1
       | ok res =>
           simp only [hex, Option.some.injEq] at h1; subst h1
@@ -1042,26 +1049,26 @@ private theorem foldlM_execRow_mem_indep :
           have hcMidMem : cMid.memory = m1 := by
             have := Except.ok.inj (hex.symm.trans hex1)
             exact congrArg (fun p : X86.Core × X86.ByteEval.Flags => p.1.memory) this
-          have hcoreEq : ({ registers := cMid.registers, xmms := cMid.xmms, memory := m1 } : X86.Core) = cMid := by
+          have hcoreEq : ({ registers := cMid.registers, xmms := cMid.xmms, zmms := cMid.zmms, memory := m1 } : X86.Core) = cMid := by
             cases cMid; simp at hcMidMem; subst hcMidMem; rfl
           rw [← hcoreEq] at h2
-          obtain ⟨hc1Mem, hrestIndep⟩ := foldlM_execRow_mem_indep rest cMid.registers cMid.xmms m1 flMid c1 fl'
+          obtain ⟨hc1Mem, hrestIndep⟩ := foldlM_execRow_mem_indep rest cMid.registers cMid.xmms cMid.zmms m1 flMid c1 fl'
             (fun p hp => hok p (.tail _ hp)) h2
           refine ⟨hc1Mem, fun m2 => ?_⟩
           have hex2 := op_exec_mem_indep hst hv hnm hex m2
-          have hstep2 : execRow o as { registers := regs, xmms := xmms, memory := m2 } fl = some ({ cMid with memory := m2 }, flMid) := by
+          have hstep2 : execRow o as { registers := regs, xmms := xmms, zmms := zmms, memory := m2 } fl = some ({ cMid with memory := m2 }, flMid) := by
             simp [execRow, hex2]
           simp only [List.foldlM_cons, bind, hstep2, Option.bind_some]
           exact hrestIndep m2
 
 private theorem execRows_mem_indep {margs : List (X86.Op × List X86.Arg)} {regs : X86.Registers}
-    {xmms : X86.XMMRegisters} {m1 : Memory} {c1 : X86.Core} {fl' : X86.ByteEval.Flags}
+    {xmms : X86.XMMRegisters} {zmms : X86.ZMMRegisters} {m1 : Memory} {c1 : X86.Core} {fl' : X86.ByteEval.Flags}
     (hok : ∀ p ∈ margs, (X86.desc p.1).stack = .none ∧ (X86.desc p.1).vecSem = none ∧ ∀ a ∈ p.2, ∀ m, a ≠ .mem m)
-    (h : execRows margs { registers := regs, xmms := xmms, memory := m1 } = some (c1, fl')) :
+    (h : execRows margs { registers := regs, xmms := xmms, zmms := zmms, memory := m1 } = some (c1, fl')) :
     c1.memory = m1 ∧
     ∀ m2 : Memory,
-      execRows margs { registers := regs, xmms := xmms, memory := m2 } = some ({ c1 with memory := m2 }, fl') :=
-  foldlM_execRow_mem_indep margs regs xmms m1 {} c1 fl' hok h
+      execRows margs { registers := regs, xmms := xmms, zmms := zmms, memory := m2 } = some ({ c1 with memory := m2 }, fl') :=
+  foldlM_execRow_mem_indep margs regs xmms zmms m1 {} c1 fl' hok h
 
 private theorem foldlM_placePart_margs_noMem (parts : List (X86.Op × List (Bound VReg)))
     (ms ms' : List (X86.Op × List X86.Arg)) (pl0 pl' : Placer)
@@ -1442,8 +1449,9 @@ theorem canSwap_execXmm {i j : Inst VReg} (hswap : canSwap i j = true)
 /-! ## 4. Lifting `canSwap` across `swapAt`, `applyValidSwaps`, and `scheduleSeg` -/
 
 private theorem execXmm_congr {ρ σ ρ' : Env} {xmms xmms' : X86.Xmms} {mem mem' : Memory} {ctx : Word}
-    {i : Inst VReg} (heq : EnvRel ρ σ) (h : i.execXmm ρ xmms mem ctx = some (ρ', xmms', mem')) :
-    ∃ σ', i.execXmm σ xmms mem ctx = some (σ', xmms', mem') ∧ EnvRel ρ' σ' := by
+    {i : Inst VReg} {ext : ExternSpec.ExternEnv} (heq : EnvRel ρ σ)
+    (h : i.execXmm ρ xmms mem ctx ext = some (ρ', xmms', mem')) :
+    ∃ σ', i.execXmm σ xmms mem ctx ext = some (σ', xmms', mem') ∧ EnvRel ρ' σ' := by
   have hbound : ∀ (parts : List (X86.Op × List (Bound VReg))) {fl : X86.ByteEval.Flags},
       execBound parts ρ mem ctx = some (ρ', mem', fl) →
       ∃ σ', execBound parts σ mem ctx = some (σ', mem', fl) ∧ EnvRel ρ' σ' := by
@@ -1565,6 +1573,28 @@ private theorem execXmm_congr {ρ σ ρ' : Env} {xmms xmms' : X86.Xmms} {mem mem
           obtain ⟨v, hv, rfl, rfl, rfl⟩ := h
           exact ⟨σ.insert dst _, ⟨v, hv, rfl, rfl, rfl⟩, heq.insert dst _⟩
   | call _ _ _ => simp [Inst.execXmm] at h
+  | externCall k args rets =>
+      simp only [Inst.execXmm, bind, Option.bind_eq_some_iff, pure, Option.some.injEq, Prod.mk.injEq] at h
+      obtain ⟨op, hop, _, hguard, argVals, hargs, ⟨retVals, m'⟩, hk, ρ1, hbp, rfl, rfl, rfl⟩ := h
+      have hread : ∀ (xs : List VReg), xs.mapM (fun x => σ[x]?) = xs.mapM (fun x => ρ[x]?) := by
+        intro xs; induction xs with
+        | nil => rfl
+        | cons x xs ih => simp [List.mapM_cons, heq x, ih]
+      have hbpCon : ∀ ps vs (r1 r2 r1' : Env), EnvRel r1 r2 → Lir.bindParams r1 ps vs = some r1' →
+          ∃ r2', Lir.bindParams r2 ps vs = some r2' ∧ EnvRel r1' r2' := by
+        intro ps; induction ps with
+        | nil =>
+            intro vs r1 r2 r1' hr hb
+            cases vs with
+            | nil => simp only [Lir.bindParams, Option.some.injEq] at hb; subst hb; exact ⟨r2, rfl, hr⟩
+            | cons _ _ => simp [Lir.bindParams] at hb
+        | cons p ps ih =>
+            intro vs r1 r2 r1' hr hb
+            cases vs with
+            | nil => simp [Lir.bindParams] at hb
+            | cons v vs => exact ih vs (r1.insert p v) (r2.insert p v) r1' (hr.insert p v) hb
+      obtain ⟨σ1, hbp2, hrel'⟩ := hbpCon rets retVals ρ σ ρ1 heq hbp
+      exact ⟨σ1, by simp only [Inst.execXmm, bind, hop, hguard, Option.bind_some, hread args, hargs, hk, hbp2, pure], hrel'⟩
 
 private theorem execXmmSeq_congr {ρ σ ρ' : Env} {xmms xmms' : X86.Xmms} {mem mem' : Memory} {ctx : Word}
     {is : List (Inst VReg)} (heq : EnvRel ρ σ)
@@ -1865,6 +1895,17 @@ private theorem schedChunk_noCall {c : List (Inst VReg)} (h : c.all isSchedInst 
   have := h (.call g vs rs) hmem
   simp [isSchedInst] at this
 
+private theorem schedChunk_noExt {c : List (Inst VReg)} (h : c.all isSchedInst = true) :
+    ∀ i ∈ schedChunk c, ∀ id a r, i ≠ .externCall id a r := by
+  simp only [schedChunk, h, ↓reduceIte]
+  intro i hi id a r hc; subst hc
+  have hmem := scheduleSeg_mem c _ hi
+  simp only [List.all_eq_true] at h
+  have := h (.externCall id a r) hmem
+  simp [isSchedInst] at this
+
+private theorem optProgram_externs (q : VProgram) : (optProgram q).externs = q.externs := rfl
+
 private theorem scheduleBody_length (is : List (Inst VReg)) :
     (scheduleBody is).length = is.length := by
   have h1 := congrArg List.length (bodyChunks_sched is)
@@ -1888,13 +1929,19 @@ private theorem take_flatten_length (cs : List (List (Inst VReg))) (ci : Nat) :
 
 /-! ## 6. Whole-program lock-step simulation (`optProgram_sim`) -/
 
+private theorem execXmm_ext_irrel {ρ : Env} {xmms : X86.Xmms} {mem : Memory} {ctx : Word}
+    {i : Inst VReg} {ext₁ ext₂ : ExternSpec.ExternEnv}
+    (hne : ∀ id a r, i ≠ .externCall id a r) :
+    i.execXmm ρ xmms mem ctx ext₁ = i.execXmm ρ xmms mem ctx ext₂ := by
+  cases i <;> first | rfl | exact absurd rfl (hne _ _ _)
+
 private theorem step_noncall_eq {q : VProgram} {mem : Memory} {ctx : Word} {xmms : X86.Xmms}
     {fr : Frame} {rest : List Frame} {f : Func VReg} {blk : Block VReg}
     (hf : q.funcs[fr.fn]? = some f) (hb : f.blocks[fr.label]? = some blk)
     (hlt : fr.pos < blk.body.size)
     (hnc : ∀ g vs rs, blk.body[fr.pos]'hlt ≠ .call g vs rs) :
     Xv.step q { mem, ctx, xmms, stack := fr :: rest } =
-      match Inst.execXmm fr.env xmms mem ctx (blk.body[fr.pos]'hlt) with
+      match Inst.execXmm fr.env xmms mem ctx (blk.body[fr.pos]'hlt) (ExternSpec.defaultEnv q.externs) with
       | some (ρ, xmms', mem') =>
           .next { mem := mem', ctx, xmms := xmms', stack := { fr with pos := fr.pos + 1, env := ρ } :: rest } false
       | none => .stuck := by
@@ -1911,18 +1958,19 @@ private theorem execXmmSeq_star {q : VProgram} {xf : Func VReg} {xb : Block VReg
       fr₀.fn = fr.fn → fr₀.label = fr.label →
       xb.body.toList = A ++ is ++ B →
       (∀ i ∈ is, ∀ g vs rs, i ≠ .call g vs rs) →
+      (∀ i ∈ is, ∀ id a r, i ≠ .externCall id a r) →
       fr₀.pos = A.length →
       execXmmSeq fr₀.env xmms₀ mem₀ ctx is = some (σ', xmms', mem') →
       Sem.Star (Xv.step q)
         { mem := mem₀, ctx, xmms := xmms₀, stack := fr₀ :: rest } 0
         { mem := mem', ctx, xmms := xmms', stack := { fr₀ with pos := A.length + is.length, env := σ' } :: rest }
-  | [], A, B, fr₀, xmms₀, xmms', mem₀, mem', σ', _, _, _, _, hpos, hx => by
+  | [], A, B, fr₀, xmms₀, xmms', mem₀, mem', σ', _, _, _, _, _, hpos, hx => by
       simp only [execXmmSeq, Option.some.injEq, Prod.mk.injEq] at hx
       obtain ⟨rfl, rfl, rfl⟩ := hx
       obtain ⟨fn₀, l₀, p₀, e₀, d₀⟩ := fr₀
       simp only at hpos ⊢; subst hpos
       exact .refl _
-  | i :: is, A, B, fr₀, xmms₀, xmms', mem₀, mem', σ', hfn, hl, hbody, hnc, hpos, hx => by
+  | i :: is, A, B, fr₀, xmms₀, xmms', mem₀, mem', σ', hfn, hl, hbody, hnc, hneExt, hpos, hx => by
       simp only [execXmmSeq, bind, Option.bind_eq_some_iff] at hx
       obtain ⟨⟨ρ1, xm1, m1⟩, h1, hrest⟩ := hx
       have hlt : fr₀.pos < xb.body.size := by
@@ -1937,10 +1985,11 @@ private theorem execXmmSeq_star {q : VProgram} {xf : Func VReg} {xb : Block VReg
         rw [hget]; exact hnc i (.head _)
       have hstep : Xv.step q { mem := mem₀, ctx, xmms := xmms₀, stack := fr₀ :: rest } =
           .next { mem := m1, ctx, xmms := xm1, stack := { fr₀ with pos := fr₀.pos + 1, env := ρ1 } :: rest } false := by
-        rw [step_noncall_eq (by rw [hfn]; exact hf) (by rw [hl]; exact hb) hlt hnc0, hget, h1]
+        rw [step_noncall_eq (by rw [hfn]; exact hf) (by rw [hl]; exact hb) hlt hnc0, hget,
+          execXmm_ext_irrel (ext₂ := ExternSpec.ExternEnv.empty) (hneExt i (.head _)), h1]
       have htail := execXmmSeq_star (rest := rest) hf hb is (A ++ [i]) B
         { fr₀ with pos := fr₀.pos + 1, env := ρ1 } xm1 xmms' m1 mem' σ' hfn hl
-        (by rw [hbody]; simp) (fun j hj => hnc j (.tail _ hj)) (by simp [hpos]) hrest
+        (by rw [hbody]; simp) (fun j hj => hnc j (.tail _ hj)) (fun j hj => hneExt j (.tail _ hj)) (by simp [hpos]) hrest
       have hfrEq : ({ { fr₀ with pos := fr₀.pos + 1, env := ρ1 } with pos := (A ++ [i]).length + is.length, env := σ' } : Frame) =
           { fr₀ with pos := A.length + (i :: is).length, env := σ' } := by
         simp; omega
@@ -2142,7 +2191,10 @@ private theorem step_boundary_body_sched {q : VProgram} {ctx1 : Word} {mem1' : M
       (c[0]'hcLenPos).execXmm fr1.env xm1 mem1' ctx1 = some (ρ1, xm1', m1') ∧
       s1' = { mem := m1', ctx := ctx1, xmms := xm1', stack := { fr1 with pos := fr1.pos + 1, env := ρ1 } :: rest1 } ∧
       tick = false := by
-    rw [step_noncall_eq hf hb hlt hnc0, hinstEq] at hstep
+    have hne0 : ∀ id a r, (c[0]'hcLenPos) ≠ .externCall id a r := fun id a r heq => by
+      have hmem : Inst.externCall id a r ∈ c := heq ▸ List.getElem_mem hcLenPos
+      simp only [List.all_eq_true] at hcAll; have := hcAll _ hmem; simp [isSchedInst] at this
+    rw [step_noncall_eq hf hb hlt hnc0, hinstEq, execXmm_ext_irrel (ext₂ := ExternSpec.ExternEnv.empty) hne0] at hstep
     cases hex : (c[0]'hcLenPos).execXmm fr1.env xm1 mem1' ctx1 with
     | none => simp [hex] at hstep
     | some res =>
@@ -2169,6 +2221,7 @@ private theorem step_boundary_body_sched {q : VProgram} {ctx1 : Word} {mem1' : M
       (schedChunk c) ((chunks.take ci).map schedChunk).flatten ((chunks.drop (ci + 1)).map schedChunk).flatten
       fr2 xm1 xm1' mem1' m1' σ2 rfl rfl
       (by simpa using hsplit2) (schedChunk_noCall hcAll)
+      (schedChunk_noExt hcAll)
       (by rw [hpos, hciPos, take_flatten_length]) hseq2'
     have hnextPos : ((chunks.take ci).map schedChunk).flatten.length + (schedChunk c).length =
         ((chunks.take (ci + 1)).flatten).length := by
@@ -2269,7 +2322,7 @@ private theorem step_boundary_body_bar {q : VProgram} {mem1 : Memory} {ctx1 : Wo
     have hnc2 : ∀ g vs rs, (scheduleBody blk.body.toList).toArray[fr2.pos]'hlt2 ≠ .call g vs rs := by
       rw [hbarEq2]; exact hncBar
     rw [step_noncall_eq hf hb hlt hnc1, hbarEq] at hstep
-    cases hex : bar.execXmm fr1.env xm1 mem1 ctx1 with
+    cases hex : bar.execXmm fr1.env xm1 mem1 ctx1 (ExternSpec.defaultEnv q.externs) with
     | none => simp [hex] at hstep
     | some res =>
         obtain ⟨ρ1, xm1', m1'⟩ := res
@@ -2278,7 +2331,7 @@ private theorem step_boundary_body_bar {q : VProgram} {mem1 : Memory} {ctx1 : Wo
         obtain ⟨σ1, hex2, hrel1⟩ := execXmm_congr henv hex
         have hst2 : Xv.step (optProgram q) { mem := mem1, ctx := ctx1, xmms := xm1, stack := fr2 :: rest2 } =
             .next { mem := m1', ctx := ctx1, xmms := xm1', stack := { fr2 with pos := fr2.pos + 1, env := σ1 } :: rest2 } false := by
-          rw [step_noncall_eq (by rw [hfn]; exact hf') (by rw [hlab]; exact hb') hlt2 hnc2, hbarEq2, hex2]
+          rw [step_noncall_eq (by rw [hfn]; exact hf') (by rw [hlab]; exact hb') hlt2 hnc2, optProgram_externs, hbarEq2, hex2]
         refine ⟨_, Sem.Star.free hst2 (.refl _), ⟨rfl, ?_, hrest⟩⟩
         refine ⟨hfn, hlab, hdest, .inl ⟨by simp [hpos], hrel1, rfl, rfl, ?_⟩⟩
         intro f0 blk0 hf0 hb0
@@ -2444,7 +2497,10 @@ private theorem step_mid_chunk {q : VProgram} {mem1 mem2 : Memory} {ctx1 : Word}
     have hmem : Inst.call g vs rs ∈ c := hc ▸ List.getElem_mem hoffLt
     simp only [List.all_eq_true] at hcs
     have := hcs _ hmem; simp [isSchedInst] at this
-  rw [step_noncall_eq hf hb hlt hnc, hget] at hstep
+  have hneOff : ∀ id a r, (c[off]'hoffLt) ≠ .externCall id a r := fun id a r heq => by
+    have hmem : Inst.externCall id a r ∈ c := heq ▸ List.getElem_mem hoffLt
+    simp only [List.all_eq_true] at hcs; have := hcs _ hmem; simp [isSchedInst] at this
+  rw [step_noncall_eq hf hb hlt hnc, hget, execXmm_ext_irrel (ext₂ := ExternSpec.ExternEnv.empty) hneOff] at hstep
   cases hex : (c[off]'hoffLt).execXmm fr1.env xm1 mem1 ctx1 with
   | none => simp [hex] at hstep
   | some res =>
@@ -2470,6 +2526,7 @@ private theorem step_mid_chunk {q : VProgram} {mem1 mem2 : Memory} {ctx1 : Word}
           (schedChunk c) (((bodyChunks blk.body.toList).take ci).map schedChunk).flatten (((bodyChunks blk.body.toList).drop (ci + 1)).map schedChunk).flatten
           fr2 xm2 xm1' mem2 m1' σ2 rfl rfl
           (by simpa using hsplit2) (schedChunk_noCall hcs)
+          (schedChunk_noExt hcs)
           (by rw [hpos2, take_flatten_length]) hseq2'
         have hciLt : ci < (bodyChunks blk.body.toList).length := by
           cases hlt' : decide (ci < (bodyChunks blk.body.toList).length) with
@@ -2574,7 +2631,7 @@ private theorem step_lt_not_final {q : VProgram} {mem : Memory} {ctx : Word} {xm
     | some callee => rw [ho] at hfin; cases hfin
   · have hnc : ∀ g args rets, blk.body[fr.pos]'hlt ≠ .call g args rets := fun g a r heq => hcall ⟨g, a, r, heq⟩
     rw [step_noncall_eq hf hb hlt hnc] at hfin
-    cases hex : (blk.body[fr.pos]'hlt).execXmm fr.env xmms mem ctx with
+    cases hex : (blk.body[fr.pos]'hlt).execXmm fr.env xmms mem ctx (ExternSpec.defaultEnv q.externs) with
     | none => rw [hex] at hfin; cases hfin; exact hns rfl
     | some res => rw [hex] at hfin; cases hfin
 

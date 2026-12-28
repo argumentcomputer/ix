@@ -121,6 +121,39 @@ def coldBlocks (pl : Placed) : List Nat :=
   let shift := headerBlocks pl.func pl.layout pl.facts
   pl.func.blocks.toList.zipIdx.filterMap fun (b, l) => if b.cold then some (pl.start + shift + l) else none
 
+/-- Whether `f` calls external blob slot `id`. -/
+def funcUsesExtern (id : Nat) (f : Func Loc) : Bool :=
+  f.blocks.any fun b => b.body.any fun | .externCall id' _ _ => id' == id | _ => false
+
+/-- Distinct valid `(id, blob)` entries from `p.externs` referenced by `p`, in slot order
+(empty if `p.externs` is empty or no function invokes `.externCall`). -/
+def usedExterns (p : LProgram) : List (Nat × X86.ExternBlob) :=
+  (p.externs.toList.zipIdx.map fun (b, id) => (id, b)).filter fun (id, _) =>
+    p.funcs.any (funcUsesExtern id)
+
+/-- Map from each used extern slot `id` to `(blockIdx, blob)` starting at `base`. -/
+def externBlocksOf (base : Nat) (xs : List (Nat × X86.ExternBlob)) :
+    Nat → Option (Nat × X86.ExternBlob) :=
+  fun id =>
+    match xs.findIdx? (fun p => p.1 == id) with
+    | some idx => xs[idx]?.map fun (_, blob) => (base + idx, blob)
+    | none => none
+
+/-- Leaf x86 blocks emitted for each used external blob. -/
+def externBlockList (xs : List (Nat × X86.ExternBlob)) : List X86.Block :=
+  xs.map fun (_, blob) => { instructions := #[], terminator := .externBlob blob }
+
+/-- One aligned layout group per placed external leaf blob block. -/
+def externGroups (base : Nat) (xs : List (Nat × X86.ExternBlob)) : List X86.Layout.Group :=
+  xs.zipIdx.map fun (_, i) => { start := base + i, count := 1, entry := some (base + i) }
+
+/-- Caller-saved registers clobbered by any `.externCall` inside `f`. -/
+def externClobbers (f : Func Loc) : List X86.GPR :=
+  f.blocks.toList.flatMap fun b =>
+    b.body.toList.flatMap fun
+      | .externCall _ _ _ => X86.SysV.callerSaved.toList
+      | _ => []
+
 /-- The functions a function calls or tail-calls. -/
 def callees (f : Func Loc) : List FunId :=
   f.blocks.toList.flatMap fun b =>
@@ -131,11 +164,11 @@ def callees (f : Func Loc) : List FunId :=
 
 /-- The registers a call to a function may change, as its caller sees them
 once the emitted code runs: those it writes and does not save, `r11` if its
-prologue checks the stack, and whatever its own calls and tail calls may
+prologue checks the stack, and whatever its own calls, `externCall`s, and tail calls may
 change (their declared clobbers). -/
 def mayChange (env : Xl.Env) (f : Func Loc) (a : Facts) (l : FrameLayout) : List X86.GPR :=
   a.writes.filter (!l.saved.contains ·) ++ (if FrameLayout.checked a l then [.r11] else []) ++
-    (callees f).flatMap env.clobbers
+    (callees f).flatMap env.clobbers ++ externClobbers f
 
 /-- The registers a call may change in Xl (`Xl.returnRegs`): the callee's
 declared clobbers and its result registers. -/
@@ -186,7 +219,13 @@ as many results as expected: `allowedChanges` counts a callee's result
 registers by its declaration, Xl by the values it returns. -/
 def aritiesOk (p : LProgram) (f : Func Loc) : Bool :=
   f.blocks.toList.all fun b =>
-    b.body.toList.all (fun | .call g _ rets => resultsOf p g == some rets.length | _ => true) &&
+    b.body.toList.all (fun
+      | .call g _ rets => resultsOf p g == some rets.length
+      | .externCall id args rets =>
+          match p.externs[id]? with
+          | some blob => blob.wellFormed && args.length == blob.arity && rets.length == blob.results
+          | none => false
+      | _ => true) &&
       match b.term with
       | .ret vs => vs.length == f.results
       | .tail g _ => resultsOf p g == some f.results
@@ -288,19 +327,23 @@ def run (p : LProgram) (layouts : List FrameLayout) (reps : FunId → Option (Li
   checkRbp env checkedFns
   let exports := exportsOf reps checkedFns
   let (wrappers, next) := placeExports exports
-  let (placed, total) := placeFuncs checkedFns next
+  let (placed, funcEnd) := placeFuncs checkedFns next
+  let usedExts := usedExterns p
+  let total := funcEnd + usedExts.length
   unless total < 2 ^ 32 do throw (.tooLarge total)
   let entries := entriesOf placed
+  let externMap := externBlocksOf funcEnd usedExts
   let wrapperCode ← (wrappers.zip exports).mapM fun (w, (_, _, _, f)) => wrapperOf entries w f
   let funcCode ← placed.mapM fun pl =>
-    (emitFunc entries 0 pl.func pl.layout pl.facts pl.start).mapError (.func pl.fn)
+    (emitFunc entries 0 pl.func pl.layout pl.facts pl.start externMap).mapError (.func pl.fn)
+  let externCode := externBlockList usedExts
   let some main := wrappers.find? (·.fn == p.main) | throw .noEntry
   let program : X86.Program :=
-    { blocks := (exitGroup 0 ++ wrapperCode.flatten ++ funcCode.flatten).toArray, entry := UInt32.ofNat main.start }
+    { blocks := (exitGroup 0 ++ wrapperCode.flatten ++ funcCode.flatten ++ externCode).toArray, entry := UInt32.ofNat main.start }
   unless program.wellFormedK do throw .malformed
   pure {
     program
-    shape := { groups := groupsOf wrappers placed, roots := wrappers.map (·.start) }
+    shape := { groups := groupsOf wrappers placed ++ externGroups funcEnd usedExts, roots := wrappers.map (·.start) }
     exports := wrappers.map fun w => { fn := w.fn, symbol := w.symbol, block := w.start } }
 
 /-! ## Parallel & bitmask-accelerated compiled twin (`run_csimp`) -/
@@ -502,6 +545,8 @@ private def extraChangesEmpty (env : Xl.Env)
       | .call g _ _ =>
           let cm := if h : g < clobMasks.size then clobMasks[g] else gprMask (env.clobbers g)
           (cm &&& notAllowed) == 0
+      | .externCall _ _ _ =>
+          (callerSavedMask &&& notAllowed) == 0
       | _ => true) &&
     match b.term with
     | .tail g _ =>
@@ -569,18 +614,25 @@ private theorem extraChangesEmpty_eq (p : LProgram) (env : Xl.Env)
       (if FrameLayout.checked a l then [X86.GPR.r11] else []).all allowed.contains := by
     rw [gprBit_and_ne_zero, gprMask_getLsbD]
     cases FrameLayout.checked a l <;> simp
-  have hcallBody : ∀ (is : List (Inst Loc)) (g : Inst Loc → Option FunId),
-      (∀ i, g i = match i with | .call fn _ _ => some fn | _ => none) →
+  have hcallBody : ∀ (is : List (Inst Loc)),
       (is.all fun i => match i with
         | .call g _ _ => (gprMask (env.clobbers g) &&& ~~~gprMask allowed) == 0
+        | .externCall _ _ _ => (gprMask X86.SysV.callerSaved.toList &&& ~~~gprMask allowed) == 0
         | _ => true) =
-      ((is.filterMap g).flatMap env.clobbers).all allowed.contains := by
-    intro is g hg
+      (((is.filterMap (fun | .call fn _ _ => some fn | _ => none)).flatMap env.clobbers).all allowed.contains &&
+        ((is.flatMap (fun | .externCall _ _ _ => X86.SysV.callerSaved.toList | _ => [])).all allowed.contains)) := by
+    intro is
     induction is with
     | nil => rfl
     | cons i is ih =>
-        rw [List.all_cons, List.filterMap_cons, hg i, ih]
-        cases i <;> simp only [List.flatMap_cons, List.all_append, gprMask_subset, Bool.true_and]
+        rw [List.all_cons, List.filterMap_cons, List.flatMap_cons, ih]
+        cases i with
+        | call g _ _ =>
+            simp only [List.flatMap_cons, List.all_append, gprMask_subset, List.nil_append, Bool.and_assoc]
+        | externCall _ _ _ =>
+            simp only [List.all_append, gprMask_subset, Bool.and_left_comm]
+        | _ =>
+            simp only [List.nil_append, Bool.true_and]
   have hblocks :
       (f.blocks.all fun b =>
         b.body.all (fun
@@ -589,6 +641,8 @@ private theorem extraChangesEmpty_eq (p : LProgram) (env : Xl.Env)
                 ((Array.range p.funcs.size).map fun g => gprMask (env.clobbers g))[g]
                 else gprMask (env.clobbers g)
               (cm &&& ~~~gprMask allowed) == 0
+          | .externCall _ _ _ =>
+              (gprMask X86.SysV.callerSaved.toList &&& ~~~gprMask allowed) == 0
           | _ => true) &&
         match b.term with
         | .tail g _ =>
@@ -601,9 +655,10 @@ private theorem extraChangesEmpty_eq (p : LProgram) (env : Xl.Env)
             ((cm ||| tm) &&& ~~~gprMask allowed) == 0
         | _ => true) =
       (((callees f).flatMap env.clobbers).all allowed.contains &&
-        (tailResults p f).all allowed.contains) := by
-    unfold callees tailResults
-    rw [List.flatMap_assoc, List.all_flatMap, List.all_flatMap, all_and_all, ← Array.all_toList]
+        ((externClobbers f).all allowed.contains &&
+          (tailResults p f).all allowed.contains)) := by
+    unfold callees externClobbers tailResults
+    rw [List.flatMap_assoc, List.all_flatMap, List.all_flatMap, List.all_flatMap, all_and_all, all_and_all, ← Array.all_toList]
     apply list_all_congr_left
     intro b _
     have hb1 : (b.body.all fun i => match i with
@@ -612,32 +667,40 @@ private theorem extraChangesEmpty_eq (p : LProgram) (env : Xl.Env)
               ((Array.range p.funcs.size).map fun g => gprMask (env.clobbers g))[g]
               else gprMask (env.clobbers g)
             (cm &&& ~~~gprMask allowed) == 0
+        | .externCall _ _ _ =>
+            (gprMask X86.SysV.callerSaved.toList &&& ~~~gprMask allowed) == 0
         | _ => true) =
-        ((b.body.toList.filterMap (fun | .call g _ _ => some g | _ => none)).flatMap env.clobbers).all allowed.contains := by
-      rw [← Array.all_toList, ← hcallBody b.body.toList _ (fun i => by cases i <;> rfl)]
+        (((b.body.toList.filterMap (fun | .call g _ _ => some g | _ => none)).flatMap env.clobbers).all allowed.contains &&
+          ((b.body.toList.flatMap (fun | .externCall _ _ _ => X86.SysV.callerSaved.toList | _ => [])).all allowed.contains)) := by
+      rw [← Array.all_toList, ← hcallBody b.body.toList]
       apply list_all_congr_left
       intro i _
       cases i with
       | call g _ _ => simp only [hcm]
       | _ => rfl
-    rw [List.flatMap_append, List.all_append, hb1, Bool.and_assoc]
-    congr 1
+    rw [List.flatMap_append, List.all_append, hb1]
     cases b.term with
     | tail g _ =>
         simp only [hcm, htm, uint32_or_and_eq_zero, gprMask_subset, List.flatMap_cons,
-          List.flatMap_nil, List.append_nil]
+          List.flatMap_nil, List.append_nil, Bool.and_assoc, Bool.and_left_comm]
     | _ => simp
   unfold extraChangesEmpty extraChanges mayChange
   dsimp only
   rw [isEmpty_append, filter_isEmpty_eq_all, filter_isEmpty_eq_all,
-      List.all_append, List.all_append, List.all_append,
+      List.all_append, List.all_append, List.all_append, List.all_append,
       hwrites, hchk, hblocks, gprMask_subset]
   simp only [Bool.and_assoc]
   rfl
 
 private def aritiesOkFast (p : LProgram) (f : Func Loc) : Bool :=
   f.blocks.all fun b =>
-    b.body.all (fun | .call g _ rets => resultsOf p g == some rets.length | _ => true) &&
+    b.body.all (fun
+      | .call g _ rets => resultsOf p g == some rets.length
+      | .externCall id args rets =>
+          match p.externs[id]? with
+          | some blob => blob.wellFormed && args.length == blob.arity && rets.length == blob.results
+          | none => false
+      | _ => true) &&
       match b.term with
       | .ret vs => vs.length == f.results
       | .tail g _ => resultsOf p g == some f.results
@@ -752,9 +815,10 @@ private theorem coldBlocksAux_eq (blocks : Array (Block Loc)) (base : Nat) (i : 
     simp [List.drop_eq_nil_of_le hge]
 termination_by blocks.size - i
 
-private def emitPlacedOne (entries : NatMap (Nat × Nat)) (total : Nat) (pl : Placed) (nBlocks : Nat) :
+private def emitPlacedOne (entries : NatMap (Nat × Nat))
+    (externMap : Nat → Option (Nat × X86.ExternBlob)) (total : Nat) (pl : Placed) (nBlocks : Nat) :
     Except Error (List X86.Block × Bool × X86.Layout.Group) :=
-  match (emitFunc entries 0 pl.func pl.layout pl.facts pl.start).mapError (Error.func pl.fn) with
+  match (emitFunc entries 0 pl.func pl.layout pl.facts pl.start externMap).mapError (Error.func pl.fn) with
   | .error e => .error e
   | .ok blks =>
       let shift := nBlocks - pl.func.blocks.size
@@ -785,10 +849,11 @@ private theorem sequenceExceptAux_eq {ε α β : Type} (xs : List α) (f : α �
           | error e => rfl
           | ok ys => simp [List.reverse_cons, List.append_assoc]
 
-private theorem mapM_emitPlacedOne (entries : NatMap (Nat × Nat)) (total : Nat)
+private theorem mapM_emitPlacedOne (entries : NatMap (Nat × Nat))
+    (externMap : Nat → Option (Nat × X86.ExternBlob)) (total : Nat)
     (xs : List (Placed × Nat)) (hnb : ∀ x ∈ xs, x.2 = funcBlocks x.1.func x.1.layout x.1.facts) :
-    xs.mapM (fun (pl, nb) => emitPlacedOne entries total pl nb) =
-      match (xs.map Prod.fst).mapM (fun pl => (emitFunc entries 0 pl.func pl.layout pl.facts pl.start).mapError (Error.func pl.fn)) with
+    xs.mapM (fun (pl, nb) => emitPlacedOne entries externMap total pl nb) =
+      match (xs.map Prod.fst).mapM (fun pl => (emitFunc entries 0 pl.func pl.layout pl.facts pl.start externMap).mapError (Error.func pl.fn)) with
       | .error e => .error e
       | .ok funcCode =>
           .ok ((funcCode.zip (xs.map Prod.fst)).map fun (blks, pl) =>
@@ -804,13 +869,13 @@ private theorem mapM_emitPlacedOne (entries : NatMap (Nat × Nat)) (total : Nat)
         fun y hy => hnb y (List.mem_cons_of_mem _ hy)
       simp only [List.mapM_cons, List.map_cons]
       rw [ih hrest]
-      change (emitPlacedOne entries total pl nb) >>= _ = _
+      change (emitPlacedOne entries externMap total pl nb) >>= _ = _
       unfold emitPlacedOne
-      cases he : (emitFunc entries 0 pl.func pl.layout pl.facts pl.start).mapError (Error.func pl.fn) with
+      cases he : (emitFunc entries 0 pl.func pl.layout pl.facts pl.start externMap).mapError (Error.func pl.fn) with
       | error e => simp [bind, Except.bind]
       | ok blks =>
           simp only [bind, Except.bind]
-          cases (xs.map Prod.fst).mapM (fun pl => (emitFunc entries 0 pl.func pl.layout pl.facts pl.start).mapError (Error.func pl.fn)) with
+          cases (xs.map Prod.fst).mapM (fun pl => (emitFunc entries 0 pl.func pl.layout pl.facts pl.start externMap).mapError (Error.func pl.fn)) with
           | error e => rfl
           | ok restBlks =>
               have hshift : nb - pl.func.blocks.size = headerBlocks pl.func pl.layout pl.facts := by
@@ -912,17 +977,21 @@ def runFast (p : LProgram) (layouts : List FrameLayout)
   let checkedFns := fnChecks.map FnCheck.toTuple
   let exports := exportsOf reps checkedFns
   let (wrappers, next) := placeExports exports
-  let (placedWithCount, total) := placeFuncsWithCount fnChecks next
+  let (placedWithCount, funcEnd) := placeFuncsWithCount fnChecks next
+  let usedExts := usedExterns p
+  let total := funcEnd + usedExts.length
   unless total < 2 ^ 32 do throw (.tooLarge total)
   let placed := placedWithCount.map Prod.fst
   let entries := entriesOf placed
+  let externMap := externBlocksOf funcEnd usedExts
   let wrapperCode ← (wrappers.zip exports).mapM fun (w, (_, _, _, f)) => wrapperOf entries w f
-  let emittedArr := parMapArr placedWithCount.toArray fun (pl, nb) => emitPlacedOne entries total pl nb
+  let emittedArr := parMapArr placedWithCount.toArray fun (pl, nb) => emitPlacedOne entries externMap total pl nb
   let emitted ← sequenceExceptAux emittedArr.toList []
+  let externBlks := externBlockList usedExts
   let some main := wrappers.find? (·.fn == p.main) | throw .noEntry
   let exitBlks := exitGroup 0
   let funcBlks := emitted.map (·.1)
-  let blocks := appendListsToArray (appendListsToArray (appendListToArray (Array.mkEmpty total) exitBlks) wrapperCode) funcBlks
+  let blocks := appendListToArray (appendListsToArray (appendListsToArray (appendListToArray (Array.mkEmpty total) exitBlks) wrapperCode) funcBlks) externBlks
   let program : X86.Program := { blocks, entry := UInt32.ofNat main.start }
   let wfOk :=
     match blocks.size == total with
@@ -930,14 +999,16 @@ def runFast (p : LProgram) (layouts : List FrameLayout)
         !blocks.isEmpty && decide (total < 2 ^ 32) && decide (program.entry.toNat < total) &&
         exitBlks.all (X86.Block.wellFormedK total) &&
         wrapperCode.all (·.all (X86.Block.wellFormedK total)) &&
-        emitted.all (·.2.1)
+        emitted.all (·.2.1) &&
+        externBlks.all (X86.Block.wellFormedK total)
     | false =>
         program.wellFormedK
   unless wfOk do throw .malformed
   let groups :=
     (wrappers.map fun w => { start := w.start, count := wrapperBlocks w.reps, entry := some w.start }) ++
     (emitted.map (·.2.2)) ++
-    [{ start := 0, count := exitBlocks, cold := (List.range exitBlocks).map (0 + ·) }]
+    [{ start := 0, count := exitBlocks, cold := (List.range exitBlocks).map (0 + ·) }] ++
+    externGroups funcEnd usedExts
   pure {
     program
     shape := { groups, roots := wrappers.map (·.start) }
@@ -1075,7 +1146,7 @@ theorem run_eq_fast (p : LProgram) (layouts : List FrameLayout)
                     rw [hpwc]
                     dsimp only
                     rw [hplacedEq]
-                    by_cases htot : (placeFuncs (withLayouts p layouts) (placeExports (exportsOf reps (withLayouts p layouts))).2).2 < 2 ^ 32
+                    by_cases htot : (placeFuncs (withLayouts p layouts) (placeExports (exportsOf reps (withLayouts p layouts))).2).2 + (usedExterns p).length < 2 ^ 32
                     · simp only [htot, ↓reduceIte]
                       cases hwc : ((placeExports (exportsOf reps (withLayouts p layouts))).1.zip
                           (exportsOf reps (withLayouts p layouts))).mapM
@@ -1085,12 +1156,14 @@ theorem run_eq_fast (p : LProgram) (layouts : List FrameLayout)
                       | ok wrapperCode =>
                           dsimp only
                           rw [parMapArr_eq, Array.toList_map, List.toList_toArray,
-                              sequenceExceptAux_eq, mapM_emitPlacedOne _ _ _ hplacedNb, hplacedEq]
+                              sequenceExceptAux_eq, mapM_emitPlacedOne _ _ _ _ hplacedNb, hplacedEq]
                           cases hfc : (placeFuncs (withLayouts p layouts)
                               (placeExports (exportsOf reps (withLayouts p layouts))).2).1.mapM
                               (fun pl => (emitFunc (entriesOf (placeFuncs (withLayouts p layouts)
                                 (placeExports (exportsOf reps (withLayouts p layouts))).2).1) 0
-                                pl.func pl.layout pl.facts pl.start).mapError (Error.func pl.fn)) with
+                                pl.func pl.layout pl.facts pl.start
+                                (externBlocksOf (placeFuncs (withLayouts p layouts)
+                                  (placeExports (exportsOf reps (withLayouts p layouts))).2).2 (usedExterns p))).mapError (Error.func pl.fn)) with
                           | error e => rfl
                           | ok funcCode =>
                               simp only [List.reverse_nil, List.nil_append]
@@ -1098,6 +1171,9 @@ theorem run_eq_fast (p : LProgram) (layouts : List FrameLayout)
                               | none => rfl
                               | some main =>
                                   dsimp only
+                                  let funcEnd := (placeFuncs (withLayouts p layouts)
+                                    (placeExports (exportsOf reps (withLayouts p layouts))).2).2
+                                  let total := funcEnd + (usedExterns p).length
                                   have hlenEq : funcCode.length =
                                       (placeFuncs (withLayouts p layouts)
                                         (placeExports (exportsOf reps (withLayouts p layouts))).2).1.length :=
@@ -1106,16 +1182,14 @@ theorem run_eq_fast (p : LProgram) (layouts : List FrameLayout)
                                       ((funcCode.zip (placeFuncs (withLayouts p layouts)
                                         (placeExports (exportsOf reps (withLayouts p layouts))).2).1).map
                                         (fun (blks, pl) =>
-                                          (blks, blks.all (X86.Block.wellFormedK (placeFuncs (withLayouts p layouts)
-                                            (placeExports (exportsOf reps (withLayouts p layouts))).2).2),
+                                          (blks, blks.all (X86.Block.wellFormedK total),
                                             ({ start := pl.start, count := funcBlocks pl.func pl.layout pl.facts,
                                                entry := some pl.start, cold := coldBlocks pl } : X86.Layout.Group)))).map (·.1) =
                                       funcCode := by
                                     rw [List.map_map]
                                     have hfn : ((fun x : List X86.Block × Bool × X86.Layout.Group => x.1) ∘
                                         fun (blks, pl) =>
-                                          (blks, blks.all (X86.Block.wellFormedK (placeFuncs (withLayouts p layouts)
-                                            (placeExports (exportsOf reps (withLayouts p layouts))).2).2),
+                                          (blks, blks.all (X86.Block.wellFormedK total),
                                             ({ start := pl.start, count := funcBlocks pl.func pl.layout pl.facts,
                                                entry := some pl.start, cold := coldBlocks pl } : X86.Layout.Group))) =
                                         Prod.fst := by
@@ -1126,8 +1200,7 @@ theorem run_eq_fast (p : LProgram) (layouts : List FrameLayout)
                                       ((funcCode.zip (placeFuncs (withLayouts p layouts)
                                         (placeExports (exportsOf reps (withLayouts p layouts))).2).1).map
                                         (fun (blks, pl) =>
-                                          (blks, blks.all (X86.Block.wellFormedK (placeFuncs (withLayouts p layouts)
-                                            (placeExports (exportsOf reps (withLayouts p layouts))).2).2),
+                                          (blks, blks.all (X86.Block.wellFormedK total),
                                             ({ start := pl.start, count := funcBlocks pl.func pl.layout pl.facts,
                                                entry := some pl.start, cold := coldBlocks pl } : X86.Layout.Group)))).map (·.2.2) =
                                       (placeFuncs (withLayouts p layouts)
@@ -1142,8 +1215,7 @@ theorem run_eq_fast (p : LProgram) (layouts : List FrameLayout)
                                       List.map_snd_zip (by omega)
                                     have hfn : ((fun x : List X86.Block × Bool × X86.Layout.Group => x.2.2) ∘
                                         fun (blks, pl) =>
-                                          (blks, blks.all (X86.Block.wellFormedK (placeFuncs (withLayouts p layouts)
-                                            (placeExports (exportsOf reps (withLayouts p layouts))).2).2),
+                                          (blks, blks.all (X86.Block.wellFormedK total),
                                             ({ start := pl.start, count := funcBlocks pl.func pl.layout pl.facts,
                                                entry := some pl.start, cold := coldBlocks pl } : X86.Layout.Group))) =
                                         (fun pl : Placed =>
@@ -1152,20 +1224,18 @@ theorem run_eq_fast (p : LProgram) (layouts : List FrameLayout)
                                       funext ⟨_, _⟩; rfl
                                     rw [hfn, ← List.map_map, hsnd]
                                   have hblks :
-                                      appendListsToArray (appendListsToArray (appendListToArray
-                                        (Array.mkEmpty (placeFuncs (withLayouts p layouts)
-                                          (placeExports (exportsOf reps (withLayouts p layouts))).2).2)
-                                        (exitGroup 0)) wrapperCode) funcCode =
-                                      (exitGroup 0 ++ wrapperCode.flatten ++ funcCode.flatten).toArray := by
+                                      appendListToArray (appendListsToArray (appendListsToArray (appendListToArray
+                                        (Array.mkEmpty total)
+                                        (exitGroup 0)) wrapperCode) funcCode) (externBlockList (usedExterns p)) =
+                                      (exitGroup 0 ++ wrapperCode.flatten ++ funcCode.flatten ++ externBlockList (usedExterns p)).toArray := by
                                     apply Array.ext'
-                                    rw [appendListsToArray_toList, appendListsToArray_toList,
-                                        appendListToArray_toList]
+                                    rw [appendListToArray_toList, appendListsToArray_toList,
+                                        appendListsToArray_toList, appendListToArray_toList]
                                     simp
+                                  dsimp only [total, funcEnd] at hmap1 hmap3 hblks
                                   simp only [hmap1, hblks]
-                                  let total := (placeFuncs (withLayouts p layouts)
-                                    (placeExports (exportsOf reps (withLayouts p layouts))).2).2
                                   let prog : X86.Program :=
-                                    { blocks := (exitGroup 0 ++ wrapperCode.flatten ++ funcCode.flatten).toArray
+                                    { blocks := (exitGroup 0 ++ wrapperCode.flatten ++ funcCode.flatten ++ externBlockList (usedExterns p)).toArray
                                       entry := UInt32.ofNat main.start }
                                   have hwf :
                                       (match prog.blocks.size == total with
@@ -1179,7 +1249,8 @@ theorem run_eq_fast (p : LProgram) (layouts : List FrameLayout)
                                              (fun (blks, pl) =>
                                                (blks, blks.all (X86.Block.wellFormedK total),
                                                  ({ start := pl.start, count := funcBlocks pl.func pl.layout pl.facts,
-                                                    entry := some pl.start, cold := coldBlocks pl } : X86.Layout.Group)))).all (·.2.1)
+                                                    entry := some pl.start, cold := coldBlocks pl } : X86.Layout.Group)))).all (·.2.1) &&
+                                           (externBlockList (usedExterns p)).all (X86.Block.wellFormedK total)
                                        | false => prog.wellFormedK) = prog.wellFormedK := by
                                     cases hsz : (prog.blocks.size == total) with
                                     | false => rfl
@@ -1214,12 +1285,12 @@ theorem run_eq_fast (p : LProgram) (layouts : List FrameLayout)
                                         simp [Array.isEmpty_toList]
                                       rw [hblksLen, hisEmpty]
                                       have hprogList : prog.blocks.toList =
-                                          exitGroup 0 ++ wrapperCode.flatten ++ funcCode.flatten := by
+                                          exitGroup 0 ++ wrapperCode.flatten ++ funcCode.flatten ++ externBlockList (usedExterns p) := by
                                         simp [prog]
-                                      rw [hprogList, List.all_append, List.all_append,
+                                      rw [hprogList, List.all_append, List.all_append, List.all_append,
                                           List.all_flatten, List.all_flatten]
                                       simp only [Bool.and_assoc]
-                                  dsimp only [prog, total] at hwf
+                                  dsimp only [prog, total, funcEnd] at hwf
                                   simp only [htot] at hwf
                                   simp only [hwf, hmap3]
                                   rfl

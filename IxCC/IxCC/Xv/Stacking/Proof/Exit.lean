@@ -332,10 +332,10 @@ restored. -/
 theorem Wrapper.fail_safe {cs : Checked} (hexit : ExitGroupAt cs) (runtime : Runtime) {ctx entrySp retAddr : Word}
     {core₀ : Core} {s : Machine} {holes : Holes} {k : Nat} (hk1 : 1 ≤ k) (hk4 : k ≤ 4)
     (ef : EntryFrame ctx entrySp core₀ retAddr s holes) (pc : s.pc = ⟨UInt32.ofNat (k - 1), 0⟩)
-    (running : s.status = .running) :
+    (running : s.status = .running) (hkernel : s.kernel = none := by rfl) :
     ∃ n after, n ≤ 13 ∧ SafeSteps runtime cs n holes s holes after ∧ Exit core₀ retAddr (UInt64.ofNat k) 0 after := by
   have hs : s = inFrame s.core (UInt32.ofNat (k - 1)) 0 s.returns := by
-    rw [inFrame_eq running, pc]; rfl
+    rw [inFrame_eq running hkernel, pc]; rfl
   have fcode := hexit.fail hk1 hk4
   have xcode := hexit.failExit
   have h4 : cs.program.hasBlock (UInt32.ofNat 4) = true := xcode.hasBlock

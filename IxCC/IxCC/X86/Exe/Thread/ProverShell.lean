@@ -1977,7 +1977,7 @@ def blockTermTargets (b : Shell.Block) : List Nat :=
   match b.terminator with
   | .jump t | .tailCall t => [t.toNat]
   | .branch _ _ _ y n _ => [y.toNat, n.toNat]
-  | .ret => []
+  | .ret | .externBlob _ => []
 
 /-- Extract internal block `call` targets of a `Shell.Block`. -/
 def blockCallTargets (b : Shell.Block) : List Nat :=

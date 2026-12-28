@@ -58,9 +58,11 @@ theorem SafeReadStep.not_unspecified {core img : ByteArray} {segs : List (Nat ×
     rw [← heq.rip]; exact syscallAt_transfer hag hrd.1 hrd.2.1 hrd.2.2.1
   have hnone : Decode.decodeAt img (s_img.rip - fetchBase).toNat = none :=
     decodeAt_syscall_none hsysImg
-  rintro (⟨-, hns⟩ | ⟨c, hundef⟩)
+  have hnone512 : ByteEval.decodeAvx512At img (s_img.rip - fetchBase).toNat = none :=
+    ByteEval.decodeAvx512At_none_of_head hsysImg.1 (by decide) (by decide)
+  rintro (⟨-, -, hns⟩ | ⟨c, hundef⟩)
   · exact hns hsysImg
-  · unfold ByteEval.step at hundef; rw [hnone] at hundef; cases hundef
+  · unfold ByteEval.step at hundef; dsimp only at hundef; rw [hnone, hnone512] at hundef; cases hundef
 
 theorem read_headerEquiv_transfer {core img : ByteArray} {segs : List (Nat × Nat)}
     (hag : ExecAgree core img) {s_core s_img : ByteEval.State}
@@ -76,9 +78,11 @@ theorem read_headerEquiv_transfer {core img : ByteArray} {segs : List (Nat × Na
     decodeAt_syscall_none hsysImg
   have hnoneCore : Decode.decodeAt core (s_core.rip - fetchBase).toNat = none :=
     decodeAt_syscall_none hrd.2.2.1
+  have hnone512Img : ByteEval.decodeAvx512At img (s_img.rip - fetchBase).toNat = none :=
+    ByteEval.decodeAvx512At_none_of_head hsysImg.1 (by decide) (by decide)
   cases hstep with
   | byte hb =>
-    unfold ByteEval.step at hb; rw [hnoneImg] at hb; cases hb
+    unfold ByteEval.step at hb; dsimp only at hb; rw [hnoneImg, hnone512Img] at hb; cases hb
   | unknown hu =>
     exact absurd hu (hrd.not_unspecified hag heq)
   | sys _ _ hsc =>
@@ -102,7 +106,8 @@ theorem read_headerEquiv_transfer {core img : ByteArray} {segs : List (Nat × Na
         exact .read hrd.2.2.2.1 (by rw [hreg .rdx]; exact hcnt) herr
       · refine ⟨by simp [returnedRead, heq.rip], rfl,
           by simp [returnedRead, Core.setReg, heq.regs],
-          by simp [returnedRead, Core.setReg, heq.xmms], fun a ha => ?_⟩
+          by simp [returnedRead, Core.setReg, heq.xmms],
+          by simp [returnedRead, Core.setReg, heq.zmms], fun a ha => ?_⟩
         simp only [returnedRead, readInto, hreg .rsi, hreg .rdx]
         split
         · rfl
@@ -419,7 +424,7 @@ private theorem b_safe_load64 {b j : Nat} (hb : b < 49) {r : GPR} {a : MemAddr}
   have hx := exec_load64 ⟨core.withPerms noHeaderR (inSegsW (bSegs input)), baddr ce b j, fl⟩ r a
     (Shell.Instr.size (SB.ld r a))
   dsimp only [Core.withPerms] at hx
-  have hev : a.eval { registers := core.registers, memory := core.memory.withPerms noHeaderR (inSegsW (bSegs input)), xmms := core.xmms } = a.eval core := rfl
+  have hev : a.eval { registers := core.registers, memory := core.memory.withPerms noHeaderR (inSegsW (bSegs input)), xmms := core.xmms, zmms := core.zmms } = a.eval core := rfl
   rw [hev, hr] at hx
   exact SafeByteRun.one ⟨b_addr_ge64 ce hlt, bstep_ok ce hb hi (fun t h => by cases h) rfl hx⟩
 
@@ -439,7 +444,7 @@ private theorem b_safe_load8 {b j : Nat} (hb : b < 49) {r : GPR} {a : MemAddr}
   have hx := exec_load8 ⟨core.withPerms noHeaderR (inSegsW (bSegs input)), baddr ce b j, fl⟩ r a
     (Shell.Instr.size (SB.ld8 r a))
   dsimp only [Core.withPerms] at hx
-  have hev : a.eval { registers := core.registers, memory := core.memory.withPerms noHeaderR (inSegsW (bSegs input)), xmms := core.xmms } = a.eval core := rfl
+  have hev : a.eval { registers := core.registers, memory := core.memory.withPerms noHeaderR (inSegsW (bSegs input)), xmms := core.xmms, zmms := core.zmms } = a.eval core := rfl
   rw [hev, hr] at hx
   exact SafeByteRun.one ⟨b_addr_ge64 ce hlt, bstep_ok ce hb hi (fun t h => by cases h) rfl hx⟩
 
@@ -457,8 +462,8 @@ private theorem b_safe_store64 {b j : Nat} (hb : b < 49) {a : MemAddr} {r : GPR}
   have hx := exec_store64 ⟨core.withPerms noHeaderR (inSegsW (bSegs input)), baddr ce b j, fl⟩ a r
     (Shell.Instr.size (SB.st a r))
   dsimp only [Core.withPerms] at hx
-  have hev : a.eval { registers := core.registers, memory := core.memory.withPerms noHeaderR (inSegsW (bSegs input)), xmms := core.xmms } = a.eval core := rfl
-  have hrr : ({ registers := core.registers, memory := core.memory.withPerms noHeaderR (inSegsW (bSegs input)), xmms := core.xmms } : Core).readReg r = core.readReg r := rfl
+  have hev : a.eval { registers := core.registers, memory := core.memory.withPerms noHeaderR (inSegsW (bSegs input)), xmms := core.xmms, zmms := core.zmms } = a.eval core := rfl
+  have hrr : ({ registers := core.registers, memory := core.memory.withPerms noHeaderR (inSegsW (bSegs input)), xmms := core.xmms, zmms := core.zmms } : Core).readReg r = core.readReg r := rfl
   rw [hev, hrr, hw] at hx
   exact SafeByteRun.one ⟨b_addr_ge64 ce hlt, bstep_ok ce hb hi (fun t h => by cases h) rfl hx⟩
 
@@ -478,8 +483,8 @@ private theorem b_safe_store8 {b j : Nat} (hb : b < 49) {a : MemAddr} {r : GPR}
   have hx := exec_store8 ⟨core.withPerms noHeaderR (inSegsW (bSegs input)), baddr ce b j, fl⟩ a r
     (Shell.Instr.size (SB.st8 a r))
   dsimp only [Core.withPerms] at hx
-  have hev : a.eval { registers := core.registers, memory := core.memory.withPerms noHeaderR (inSegsW (bSegs input)), xmms := core.xmms } = a.eval core := rfl
-  have hrr : ({ registers := core.registers, memory := core.memory.withPerms noHeaderR (inSegsW (bSegs input)), xmms := core.xmms } : Core).readReg r = core.readReg r := rfl
+  have hev : a.eval { registers := core.registers, memory := core.memory.withPerms noHeaderR (inSegsW (bSegs input)), xmms := core.xmms, zmms := core.zmms } = a.eval core := rfl
+  have hrr : ({ registers := core.registers, memory := core.memory.withPerms noHeaderR (inSegsW (bSegs input)), xmms := core.xmms, zmms := core.zmms } : Core).readReg r = core.readReg r := rfl
   rw [hev, hrr, hw] at hx
   exact SafeByteRun.one ⟨b_addr_ge64 ce hlt, bstep_ok ce hb hi (fun t h => by cases h) rfl hx⟩
 
@@ -519,7 +524,7 @@ private theorem b_safe_call {b j : Nat} (hb : b < 49) {t : Nat}
         noHeaderR (inSegsW (bSegs input))) := b_strict_write? (input := input) hseg
   rw [UInt32.toNat_ofNat_of_lt' (by show t < 4294967296; omega)] at hst
   dsimp only [Core.withPerms] at hst
-  have hrr : ({ registers := core.registers, memory := core.memory.withPerms noHeaderR (inSegsW (bSegs input)), xmms := core.xmms } : Core).readReg .rsp = core.readReg .rsp := rfl
+  have hrr : ({ registers := core.registers, memory := core.memory.withPerms noHeaderR (inSegsW (bSegs input)), xmms := core.xmms, zmms := core.zmms } : Core).readReg .rsp = core.readReg .rsp := rfl
   rw [hrr, hw] at hst
   exact SafeByteRun.one ⟨b_addr_ge64 ce hlt, hst⟩
 
@@ -536,7 +541,7 @@ private theorem b_safe_ret {b j : Nat} (hb : b < 49)
   have hr : (core.memory.withPerms noHeaderR (inSegsW (bSegs input))).read64? (core.readReg .rsp) =
       .ok (core.memory.read64 (core.readReg .rsp)) := b_strict_read? (input := input) hnh
   dsimp only [Core.withPerms] at hst
-  have hrr : ({ registers := core.registers, memory := core.memory.withPerms noHeaderR (inSegsW (bSegs input)), xmms := core.xmms } : Core).readReg .rsp = core.readReg .rsp := rfl
+  have hrr : ({ registers := core.registers, memory := core.memory.withPerms noHeaderR (inSegsW (bSegs input)), xmms := core.xmms, zmms := core.zmms } : Core).readReg .rsp = core.readReg .rsp := rfl
   rw [hrr, hr] at hst
   exact SafeByteRun.one ⟨b_addr_ge64 ce hlt, hst⟩
 
@@ -1708,12 +1713,13 @@ private theorem b_safe_root_setup {s₀ : ByteEval.State}
       sCall.core.memory.bytes = bytes' ∧
       64 ≤ (sCall.rip - fetchBase).toNat ∧
       (∃ off, ELF.symbol? input.object input.root = some off ∧
-        CallsTo ce.bytes sCall (((byteInitDriver ce s₀).withSite (byteRootSite ce s₀ fl c.xmms)).base + UInt64.ofNat off)) ∧
-      ((byteInitDriver ce s₀).withSite (byteRootSite ce s₀ fl c.xmms)).ret = sCall.rip + 5 ∧
+        CallsTo ce.bytes sCall (((byteInitDriver ce s₀).withSite (byteRootSite ce s₀ fl c.xmms c.zmms)).base + UInt64.ofNat off)) ∧
+      ((byteInitDriver ce s₀).withSite (byteRootSite ce s₀ fl c.xmms c.zmms)).ret = sCall.rip + 5 ∧
       (∀ g, g ≠ .rsp → sCall.core.readReg g =
-        (((byteInitDriver ce s₀).withSite (byteRootSite ce s₀ fl c.xmms)).core [w] bytes').readReg g) ∧
-      sCall.core.readReg .rsp = ((byteInitDriver ce s₀).withSite (byteRootSite ce s₀ fl c.xmms)).sp + 8 ∧
-      sCall.core.xmms = c.xmms := by
+        (((byteInitDriver ce s₀).withSite (byteRootSite ce s₀ fl c.xmms c.zmms)).core [w] bytes').readReg g) ∧
+      sCall.core.readReg .rsp = ((byteInitDriver ce s₀).withSite (byteRootSite ce s₀ fl c.xmms c.zmms)).sp + 8 ∧
+      sCall.core.xmms = c.xmms ∧
+      sCall.core.zmms = c.zmms := by
   have hc14 : c.readReg .r14 = UInt64.ofNat input.layout.regionStart :=
     (hsaved .r14 (by simp [SysV.calleeSaved])).trans hr14
   have hc13 : c.readReg .r13 = UInt64.ofNat input.layout.stackTop :=
@@ -1751,7 +1757,7 @@ private theorem b_safe_root_setup {s₀ : ByteEval.State}
         (i := .callExport input.root) (by rw [BBk.block_callRoot]; rfl)
       rw [hsz10] at hterm; rw [show (10 + 1 : Nat) = 11 from rfl] at hsucc; omega
     exact b_addr_ge64 ce hlt
-  have hret10 : ((byteInitDriver ce s₀).withSite (byteRootSite ce s₀ fl c.xmms)).ret = sCall.rip + 5 := by
+  have hret10 : ((byteInitDriver ce s₀).withSite (byteRootSite ce s₀ fl c.xmms c.zmms)).ret = sCall.rip + 5 := by
     show UInt64.ofNat (byteAddr ce 10 11) = baddr ce 10 10 + 5
     exact (next_addr (p := byteShellOf ce) (origin := ce.plan.placement.shellOffset) (b := 10)
       (j := 10) (i := .callExport input.root) (by rw [BBk.block_callRoot]; rfl)).symm
@@ -1762,7 +1768,7 @@ private theorem b_safe_root_setup {s₀ : ByteEval.State}
   have hr14' := hsaved .r14 (by simp [SysV.calleeSaved])
   have hr15' := hsaved .r15 (by simp [SysV.calleeSaved])
   have hregs10 : ∀ g, g ≠ .rsp → sCall.core.readReg g =
-      (((byteInitDriver ce s₀).withSite (byteRootSite ce s₀ fl c.xmms)).core [w] bytes').readReg g := by
+      (((byteInitDriver ce s₀).withSite (byteRootSite ce s₀ fl c.xmms c.zmms)).core [w] bytes').readReg g := by
     intro g hg
     cases g with
     | rsp => exact absurd rfl hg
@@ -1819,10 +1825,10 @@ private theorem b_safe_root_setup {s₀ : ByteEval.State}
       simp only [sCall, k9, k8, k7, k6, k5, k4, k3, k2, k1, k0, Core.withPerms, Core.readReg, Core.setReg,
         Registers.set, Driver.withSite, Driver.core, Driver.regs, byteRootSite]
       exact hr15'
-  have hrsp10 : sCall.core.readReg .rsp = ((byteInitDriver ce s₀).withSite (byteRootSite ce s₀ fl c.xmms)).sp + 8 := by
+  have hrsp10 : sCall.core.readReg .rsp = ((byteInitDriver ce s₀).withSite (byteRootSite ce s₀ fl c.xmms c.zmms)).sp + 8 := by
     have hsp : sCall.core.readReg .rsp = c.readReg .r13 := rfl
     rw [hsp, hc13]; exact (byte_sp_add8 ce s₀).symm
-  exact ⟨_, sCall, hpre, rfl, rfl, hmem, h64Call, ⟨off, hoff, hcalls⟩, hret10, hregs10, hrsp10, rfl⟩
+  exact ⟨_, sCall, hpre, rfl, rfl, hmem, h64Call, ⟨off, hoff, hcalls⟩, hret10, hregs10, hrsp10, rfl, rfl⟩
 
 private theorem b_safe_root_ok {img : ByteArray} (hag : ExecAgree ce.bytes img)
     {s' : ByteEval.State} {k : Nat} {s_img t_img : ByteEval.State} {σ : List Sys}
@@ -1867,9 +1873,9 @@ private theorem b_safe_root_call {roots : List Linked.Root} {r : Linked.Root}
     (hr13 : s₀.core.readReg .r13 = UInt64.ofNat input.layout.stackTop)
     (hr14 : s₀.core.readReg .r14 = UInt64.ofNat input.layout.regionStart)
     {w : Word} {bytes' : Word → UInt8}
-    (hcb : ∀ fl xmms, callBytes (linkedOf input.object roots (byteInitDriver ce s₀) (byteRootSite ce s₀ fl xmms)) r bs k =
-      (rootCallWords (linkedOf input.object roots (byteInitDriver ce s₀) (byteRootSite ce s₀ fl xmms)) r [w] bytes' k).map
-        fun v' => (linkedOf input.object roots (byteInitDriver ce s₀) (byteRootSite ce s₀ fl xmms)).linked.observe r v'.1 v'.2)
+    (hcb : ∀ fl xmms zmms, callBytes (linkedOf input.object roots (byteInitDriver ce s₀) (byteRootSite ce s₀ fl xmms zmms)) r bs k =
+      (rootCallWords (linkedOf input.object roots (byteInitDriver ce s₀) (byteRootSite ce s₀ fl xmms zmms)) r [w] bytes' k).map
+        fun v' => (linkedOf input.object roots (byteInitDriver ce s₀) (byteRootSite ce s₀ fl xmms zmms)).linked.observe r v'.1 v'.2)
     {c : Core} {fl : ByteEval.Flags}
     (hmem : c.memory.bytes = bytes') (hrdx : c.readReg .rdx = w)
     (hsaved : ∀ g ∈ SysV.calleeSaved, c.readReg g = s₀.core.registers g)
@@ -1879,55 +1885,55 @@ private theorem b_safe_root_call {roots : List Linked.Root} {r : Linked.Root}
     SafeRunResult ce.bytes img (bSegs input) ⟨c, baddr ce 10 0, fl⟩ s_img t_img σ ∨
     objByteCall (linkedOf input.object roots) ce.plan.placement.textSize input.result bs .stuck := by
   have hD1 := byteInitDriver_ok ce s₀
-  have hD2 := byteRootDriver_ok ce s₀ fl c.xmms
+  have hD2 := byteRootDriver_ok ce s₀ fl c.xmms c.zmms
   obtain ⟨text, htext, htw, hfit⟩ := byte_file_text ce
-  obtain ⟨mPre, sCall, hpre, _, hflCall, hmemCall, h64Call, ⟨off, hoff, hcalls⟩, hret10, hregs10, hrsp10, hxCall⟩ :=
+  obtain ⟨mPre, sCall, hpre, _, hflCall, hmemCall, h64Call, ⟨off, hoff, hcalls⟩, hret10, hregs10, hrsp10, hxCall, hzCall⟩ :=
     b_safe_root_setup ce (fl := fl) hr13 hr14 hmem hrdx hsaved
   refine safeRun_through_bytes hag hpre heq hr fun s1 heq1 _ hle1 hr1 => ?_
-  have hMapR : ∀ a, ((byteInitDriver ce s₀).withSite (byteRootSite ce s₀ fl c.xmms)).mapped a = true → noHeaderR a = true :=
+  have hMapR : ∀ a, ((byteInitDriver ce s₀).withSite (byteRootSite ce s₀ fl c.xmms c.zmms)).mapped a = true → noHeaderR a = true :=
     fun a ha => (b_driver_mapped_safe ce s₀ (by rw [Driver.withSite_mapped] at ha; exact ha)).1
-  have hMapW : ∀ a, ((byteInitDriver ce s₀).withSite (byteRootSite ce s₀ fl c.xmms)).mapped a = true → inSegsW (bSegs input) a = true :=
+  have hMapW : ∀ a, ((byteInitDriver ce s₀).withSite (byteRootSite ce s₀ fl c.xmms c.zmms)).mapped a = true → inSegsW (bSegs input) a = true :=
     fun a ha => (b_driver_mapped_safe ce s₀ (by rw [Driver.withSite_mapped] at ha; exact ha)).2
-  have hbase2 : ((byteInitDriver ce s₀).withSite (byteRootSite ce s₀ fl c.xmms)).base =
+  have hbase2 : ((byteInitDriver ce s₀).withSite (byteRootSite ce s₀ fl c.xmms c.zmms)).base =
       UInt64.ofNat (fileBase + ce.plan.placement.textOffset) :=
     (withSite_base _ _).trans rfl
-  have hfl2 : sCall.flags = ((byteInitDriver ce s₀).withSite (byteRootSite ce s₀ fl c.xmms)).flags :=
-    hflCall.trans (withSite_flags (byteInitDriver ce s₀) (byteRootSite ce s₀ fl c.xmms)).symm
+  have hfl2 : sCall.flags = ((byteInitDriver ce s₀).withSite (byteRootSite ce s₀ fl c.xmms c.zmms)).flags :=
+    hflCall.trans (withSite_flags (byteInitDriver ce s₀) (byteRootSite ce s₀ fl c.xmms c.zmms)).symm
   have hoffR : ELF.symbol? input.object r.symbol = some off := by rw [hrm.1]; exact hoff
   have hli := call_lifts_safe (segs := bSegs input) (b_offsets_ge64 ce).1 htext htw hfit
-    hoffR hD2 hMapR hMapW hbase2 h64Call hcalls hret10 hregs10 hrsp10 hmemCall hfl2 hxCall k
-  have hcallEq : callBytes (linkedOf input.object roots (byteInitDriver ce s₀) (byteRootSite ce s₀ fl c.xmms)) r bs k =
-      (ObjectEval.call input.object r.symbol ((byteInitDriver ce s₀).withSite (byteRootSite ce s₀ fl c.xmms)).base
-        (((byteInitDriver ce s₀).withSite (byteRootSite ce s₀ fl c.xmms)).core [w] bytes')
-        ((byteInitDriver ce s₀).withSite (byteRootSite ce s₀ fl c.xmms)).flags k).map
-        fun v' => (linkedOf input.object roots (byteInitDriver ce s₀) (byteRootSite ce s₀ fl c.xmms)).linked.observe r v'.1 v'.2 :=
-    hcb fl c.xmms
+    hoffR hD2 hMapR hMapW hbase2 h64Call hcalls hret10 hregs10 hrsp10 hmemCall hfl2 hxCall hzCall k
+  have hcallEq : callBytes (linkedOf input.object roots (byteInitDriver ce s₀) (byteRootSite ce s₀ fl c.xmms c.zmms)) r bs k =
+      (ObjectEval.call input.object r.symbol ((byteInitDriver ce s₀).withSite (byteRootSite ce s₀ fl c.xmms c.zmms)).base
+        (((byteInitDriver ce s₀).withSite (byteRootSite ce s₀ fl c.xmms c.zmms)).core [w] bytes')
+        ((byteInitDriver ce s₀).withSite (byteRootSite ce s₀ fl c.xmms c.zmms)).flags k).map
+        fun v' => (linkedOf input.object roots (byteInitDriver ce s₀) (byteRootSite ce s₀ fl c.xmms c.zmms)).linked.observe r v'.1 v'.2 :=
+    hcb fl c.xmms c.zmms
   have hsavedR : ∀ {s' : ByteEval.State} {g : GPR}, g ∈ SysV.calleeSaved →
-      s'.core.readReg g = ((byteInitDriver ce s₀).withSite (byteRootSite ce s₀ fl c.xmms)).other g →
+      s'.core.readReg g = ((byteInitDriver ce s₀).withSite (byteRootSite ce s₀ fl c.xmms c.zmms)).other g →
       s'.core.readReg g = s₀.core.readReg g := by
     intro s' g hg h
     rw [withSite_other] at h
-    have hoth : (byteRootSite ce s₀ fl c.xmms).other g = s₀.core.registers g := by
+    have hoth : (byteRootSite ce s₀ fl c.xmms c.zmms).other g = s₀.core.registers g := by
       simp [SysV.calleeSaved] at hg
       rcases hg with rfl | rfl | rfl | rfl | rfl | rfl <;> simp [byteRootSite, Registers.set]
     exact h.trans hoth
   have hripR : ∀ {s' : ByteEval.State},
-      s'.rip = ((byteInitDriver ce s₀).withSite (byteRootSite ce s₀ fl c.xmms)).ret →
+      s'.rip = ((byteInitDriver ce s₀).withSite (byteRootSite ce s₀ fl c.xmms c.zmms)).ret →
       s'.rip = baddr ce 10 11 := fun h => h.trans (withSite_ret _ _)
   have hspR : ∀ {s' : ByteEval.State},
-      s'.core.readReg .rsp = ((byteInitDriver ce s₀).withSite (byteRootSite ce s₀ fl c.xmms)).sp + 8 →
+      s'.core.readReg .rsp = ((byteInitDriver ce s₀).withSite (byteRootSite ce s₀ fl c.xmms c.zmms)).sp + 8 →
       s'.core.readReg .rsp = UInt64.ofNat input.layout.stackTop := fun h => by
     rw [withSite_sp] at h; exact h.trans (byte_sp_add8 ce s₀)
-  cases hres : ObjectEval.call input.object r.symbol ((byteInitDriver ce s₀).withSite (byteRootSite ce s₀ fl c.xmms)).base
-      (((byteInitDriver ce s₀).withSite (byteRootSite ce s₀ fl c.xmms)).core [w] bytes')
-      ((byteInitDriver ce s₀).withSite (byteRootSite ce s₀ fl c.xmms)).flags k with
+  cases hres : ObjectEval.call input.object r.symbol ((byteInitDriver ce s₀).withSite (byteRootSite ce s₀ fl c.xmms c.zmms)).base
+      (((byteInitDriver ce s₀).withSite (byteRootSite ce s₀ fl c.xmms c.zmms)).core [w] bytes')
+      ((byteInitDriver ce s₀).withSite (byteRootSite ce s₀ fl c.xmms c.zmms)).flags k with
   | timeout =>
     rw [hres] at hli
     obtain ⟨s', hr'⟩ := hli
     exact safeRun_through_bytes hag hr' heq1 hr1 fun _ _ _ hle' _ => by omega
   | stuck =>
     rw [hres] at hcallEq
-    exact .inr ⟨byteInitDriver ce s₀, byteRootSite ce s₀ fl c.xmms, r, k, hroot0, hD1, hD2, hcallEq⟩
+    exact .inr ⟨byteInitDriver ce s₀, byteRootSite ce s₀ fl c.xmms c.zmms, r, k, hroot0, hD1, hD2, hcallEq⟩
   | trap =>
     rw [hres] at hli
     obtain ⟨m', s', -, hr', hret⟩ := hli
@@ -1957,7 +1963,7 @@ private theorem b_safe_root_call {roots : List Linked.Root} {r : Linked.Root}
   | ok v =>
     obtain ⟨w', mem'⟩ := v
     rw [hres] at hli
-    obtain ⟨m', s', -, hr', hret, -, -⟩ := hli
+    obtain ⟨m', s', -, hr', hret, -, -, -⟩ := hli
     have hrbp' : s'.core.readReg .rbp = UInt64.ofNat input.layout.stackTop :=
       (hsavedR (by simp [SysV.calleeSaved]) (hret.saved .rbp (by simp [SysV.calleeSaved]))).trans hrbp
     have hr13' : s'.core.readReg .r13 = UInt64.ofNat input.layout.stackTop :=
@@ -1977,8 +1983,8 @@ private theorem b_safe_after_init {roots : List Linked.Root} {r : Linked.Root}
     (hinitBytesEq : (byteInitDriver ce s₀).initBytes = s₀.core.memory.bytes)
     (hbuf0 : BufferHolds input s₀.core.memory bs)
     {mem0 : Word → UInt8}
-    (hcb : ∀ fl xmms, callBytes (linkedOf input.object roots (byteInitDriver ce s₀) (byteRootSite ce s₀ fl xmms)) r bs k =
-      afterInit (linkedOf input.object roots (byteInitDriver ce s₀) (byteRootSite ce s₀ fl xmms)) (byteInitDriver ce s₀)
+    (hcb : ∀ fl xmms zmms, callBytes (linkedOf input.object roots (byteInitDriver ce s₀) (byteRootSite ce s₀ fl xmms zmms)) r bs k =
+      afterInit (linkedOf input.object roots (byteInitDriver ce s₀) (byteRootSite ce s₀ fl xmms zmms)) (byteInitDriver ce s₀)
         r bs k mem0)
     {s₁ : ByteEval.State}
     (hret : Returned (byteInitDriver ce s₀) (byteInitDriver ce s₀).initBytes 0 s₁)
@@ -2037,10 +2043,10 @@ private theorem b_safe_after_init {roots : List Linked.Root} {r : Linked.Root}
   | some p =>
     obtain ⟨bytes', w⟩ := p
     obtain ⟨m, c', fl', hbr, hmem', hrdx', hkept⟩ := hbuild.2 bytes' w hlay
-    have hcb' : ∀ fl xmms, callBytes (linkedOf input.object roots (byteInitDriver ce s₀) (byteRootSite ce s₀ fl xmms)) r bs k =
-        (rootCallWords (linkedOf input.object roots (byteInitDriver ce s₀) (byteRootSite ce s₀ fl xmms)) r [w] bytes' k).map
-          fun v' => (linkedOf input.object roots (byteInitDriver ce s₀) (byteRootSite ce s₀ fl xmms)).linked.observe r v'.1 v'.2 :=
-      fun fl xmms => by rw [hcb]; exact afterInit_some hlay
+    have hcb' : ∀ fl xmms zmms, callBytes (linkedOf input.object roots (byteInitDriver ce s₀) (byteRootSite ce s₀ fl xmms zmms)) r bs k =
+        (rootCallWords (linkedOf input.object roots (byteInitDriver ce s₀) (byteRootSite ce s₀ fl xmms zmms)) r [w] bytes' k).map
+          fun v' => (linkedOf input.object roots (byteInitDriver ce s₀) (byteRootSite ce s₀ fl xmms zmms)).linked.observe r v'.1 v'.2 :=
+      fun fl xmms zmms => by rw [hcb]; exact afterInit_some hlay
     have hsaved' : ∀ g ∈ SysV.calleeSaved, c'.readReg g = s₀.core.registers g := by
       intro g hg
       have hgs := hsaved1 g hg
@@ -2164,14 +2170,14 @@ private theorem b_safe_from_callInit {roots : List Linked.Root} {r : Linked.Root
     exact (byte_sp_add8 ce s₀).symm
   let kRem := k - (1 + (1 + (1 + (1 + (1 + (1 + (1 + (1 + 1))))))))
   have hli := call_lifts_safe (segs := bSegs input) (b_offsets_ge64 ce).1 htext htw hfit
-    hoffInit hD1 hMapR hMapW rfl h64Init hcallsInit hret8 hregs8 hrsp8 hinitBytesEq.symm rfl rfl kRem
-  have hcb : ∀ fl' xmms, callBytes (linkedOf input.object roots (byteInitDriver ce s₀) (byteRootSite ce s₀ fl' xmms)) r bs kRem =
+    hoffInit hD1 hMapR hMapW rfl h64Init hcallsInit hret8 hregs8 hrsp8 hinitBytesEq.symm rfl rfl rfl kRem
+  have hcb : ∀ fl' xmms zmms, callBytes (linkedOf input.object roots (byteInitDriver ce s₀) (byteRootSite ce s₀ fl' xmms zmms)) r bs kRem =
       (ObjectEval.call input.object initSymbol (byteInitDriver ce s₀).base
         ((byteInitDriver ce s₀).core [(byteInitDriver ce s₀).size, (byteInitDriver ce s₀).budget]
           (byteInitDriver ce s₀).initBytes) (byteInitDriver ce s₀).flags kRem).bind
-        fun v => afterInit (linkedOf input.object roots (byteInitDriver ce s₀) (byteRootSite ce s₀ fl' xmms))
+        fun v => afterInit (linkedOf input.object roots (byteInitDriver ce s₀) (byteRootSite ce s₀ fl' xmms zmms))
           (byteInitDriver ce s₀) r bs kRem v.2.bytes :=
-    fun _ _ => rfl
+    fun _ _ _ => rfl
   cases hi : ObjectEval.call input.object initSymbol (byteInitDriver ce s₀).base
       ((byteInitDriver ce s₀).core [(byteInitDriver ce s₀).size, (byteInitDriver ce s₀).budget]
         (byteInitDriver ce s₀).initBytes) (byteInitDriver ce s₀).flags kRem with
@@ -2212,10 +2218,10 @@ private theorem b_safe_from_callInit {roots : List Linked.Root} {r : Linked.Root
   | ok v =>
     obtain ⟨w0, mem0⟩ := v
     rw [hi] at hli
-    obtain ⟨m₁, s₁, -, hr₁, hret₁, -, hb₁, -⟩ := hli
+    obtain ⟨m₁, s₁, -, hr₁, hret₁, -, hb₁, -, -⟩ := hli
     exact safeRun_through_bytes hag hr₁ heq1 hr1 fun s2 heq2 _ _ hr2 =>
       b_safe_after_init ce hroot0 hrm hag hlen (k := kRem) hregs.rbp hregs.r12 hregs.r13 hregs.r14 hregs.r15
-        hinitBytesEq hbuf0 (mem0 := mem0.bytes) (fun fl' xmms => by rw [hcb fl' xmms, hi] <;> rfl)
+        hinitBytesEq hbuf0 (mem0 := mem0.bytes) (fun fl' xmms zmms => by rw [hcb fl' xmms zmms, hi] <;> rfl)
         hret₁ hb₁ (Nat.sub_le _ _) heq2 hr2
 
 private theorem b_safe_confine {img : ByteArray} (hag : ExecAgree ce.bytes img)

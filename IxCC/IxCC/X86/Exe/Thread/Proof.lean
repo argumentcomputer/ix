@@ -2343,7 +2343,7 @@ section AllBlocks78
     (c.setReg r v).memory = c.memory := rfl
 
 @[simp] private theorem readReg_with_mem (c : Core) (m : Memory) (r : GPR) :
-    Core.readReg { registers := c.registers, memory := m, xmms := c.xmms } r = c.readReg r := rfl
+    Core.readReg { registers := c.registers, memory := m, xmms := c.xmms, zmms := c.zmms } r = c.readReg r := rfl
 
 @[simp] private theorem readReg_with_mem' (c : Core) (m : Memory) (r : GPR) :
     Core.readReg { c with memory := m } r = c.readReg r := rfl
@@ -2361,7 +2361,7 @@ private theorem core_setReg_self (c : Core) (r : GPR) (v1 v2 : Word) :
 private theorem core_setReg_comm (x : Core) (r1 r2 : GPR) (v1 v2 : Word) (hne : r1 ≠ r2) :
     (x.setReg r1 v1).setReg r2 v2 = (x.setReg r2 v2).setReg r1 v1 := by
   cases x with
-  | mk regs mem xmms =>
+  | mk regs mem xmms zmms =>
     simp only [Core.setReg]
     congr 1
     funext r

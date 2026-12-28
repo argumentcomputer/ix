@@ -27,6 +27,7 @@ import IxCCTests.PackedCellsTests
 import IxCCTests.Bootstrap.MultiKernelTests
 import IxCCTests.X86.ElfLinkModularTests
 import IxCCTests.SelfHostBlockersTests
+import IxCCTests.ExternCertifiedTest
 
 /-! Test and proof collection. The complete proof/fence target is registered
 separately as `IxCCTests.Proofs`; runtime suites are compiled and run

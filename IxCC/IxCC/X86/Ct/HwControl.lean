@@ -81,7 +81,7 @@ def blockAllDit (block : Block) : Bool :=
   block.instructions.all instrAllDit &&
   match block.terminator with
   | .branch producer _ _ _ _ _ => isDataIndependentTiming producer.mn
-  | .jump _ | .tailCall _ | .ret => true
+  | .jump _ | .tailCall _ | .ret | .externBlob _ => true
 
 /-- Check that an entire `X86.Program` contains only DOIT-whitelisted mnemonics. -/
 def programAllDit (prog : Program) : Bool :=

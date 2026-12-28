@@ -126,6 +126,7 @@ def LinearAgreement (before after : Machine) : Except ByteEval.Fault ByteEval.St
   | .error .divideError => after = before.trap (.semantic .divideError)
   | .error (.decode _) => False
   | .error (.reservedMxcsr _) => False
+  | .error (.unaligned64 _) => False
 
 /-- One generic execution law for every linear row: the byte machine's
 step and the typed step agree on the core or raise the same fault. RIP,
@@ -333,7 +334,8 @@ theorem encoded_instruction_execution (instruction : Instr)
     LinearAgreement machine (executeInstr runtime checked instruction machine)
       (ByteEval.step (before ++ (encodeInstr instruction).bytes ++ after) textBase
         ⟨machine.core, rip, flags⟩) := by
-  rw [ByteEval.step, boundary, instruction_decodeAt instruction wf (single_of_linear linear)]
+  dsimp only [ByteEval.step]
+  rw [boundary, instruction_decodeAt instruction wf (single_of_linear linear)]
   exact instruction_execution instruction linear runtime checked machine rip flags _
 
 /-- The emitted `cmp` row leaves the core unchanged and produces flags

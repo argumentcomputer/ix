@@ -373,6 +373,7 @@ theorem ldmxcsrStub_fpRun_sets_defaultMxcsr
       .ok ⟨c1, textBase + UInt64.ofNat (stubOff + 4), fl1⟩ := by
     have hrip0 : rip = textBase + UInt64.ofNat (stubOff + 0) := by simpa using hrip
     unfold ByteEval.step
+    dsimp only
     rw [hrip0, sub_add_off_toNat textBase stubOff 0 (by omega), hd0]
     simp only [ByteEval.execute, stubOp0, hop0, Except.mapError, bind, Except.bind,
       pure, Except.pure, word_add_ofNat_add, Nat.add_zero]
@@ -392,6 +393,7 @@ theorem ldmxcsrStub_fpRun_sets_defaultMxcsr
   have hs1 : ByteEval.step image textBase ⟨c1, textBase + UInt64.ofNat (stubOff + 4), fl1⟩ =
       .ok ⟨c2, textBase + UInt64.ofNat (stubOff + 11), fl1⟩ := by
     unfold ByteEval.step
+    dsimp only
     rw [sub_add_off_toNat textBase stubOff 4 (by omega), hd4]
     simp only [ByteEval.execute, stubOp4, hop4, Except.mapError, bind, Except.bind,
       pure, Except.pure, word_add_ofNat_add, Nat.add_assoc]
@@ -434,6 +436,7 @@ theorem ldmxcsrStub_fpRun_sets_defaultMxcsr
   have hs3 : ByteEval.step image textBase ⟨c2, textBase + UInt64.ofNat (stubOff + 15), fl1⟩ =
       .ok ⟨c3, textBase + UInt64.ofNat (stubOff + 19), fl2⟩ := by
     unfold ByteEval.step
+    dsimp only
     rw [sub_add_off_toNat textBase stubOff 15 (by omega), hd15]
     simp only [ByteEval.execute, stubOp15, hop15, Except.mapError, bind, Except.bind,
       pure, Except.pure, word_add_ofNat_add]
@@ -451,6 +454,7 @@ theorem ldmxcsrStub_fpRun_sets_defaultMxcsr
   have hs4 : ByteEval.step image textBase ⟨c3, textBase + UInt64.ofNat (stubOff + 19), fl2⟩ =
       .ok ⟨c4, retAddr, fl2⟩ := by
     unfold ByteEval.step
+    dsimp only
     rw [sub_add_off_toNat textBase stubOff 19 (by omega), hd19]
     simp only [ByteEval.execute, Decode.Operation.ret, Op.retZO, hc3_rsp, hret3,
       Except.mapError, bind, Except.bind, pure, Except.pure, c4]
@@ -512,6 +516,7 @@ theorem ldmxcsrStub_fpRun_fault_unreadable
     apply ByteEval.fpStep_lift_step
     have hrip0 : rip = textBase + UInt64.ofNat (stubOff + 0) := by simpa using hrip
     unfold ByteEval.step
+    dsimp only
     rw [hrip0, sub_add_off_toNat textBase stubOff 0 (by omega), hd0]
     simp only [ByteEval.execute, stubOp0, hop0, Except.mapError, bind, Except.bind,
       pure, Except.pure, word_add_ofNat_add, Nat.add_zero]
@@ -528,6 +533,7 @@ theorem ldmxcsrStub_fpRun_fault_unreadable
       .ok ⟨⟨c2, textBase + UInt64.ofNat (stubOff + 11), fl1⟩, dirtyMxcsr⟩ := by
     apply ByteEval.fpStep_lift_step
     unfold ByteEval.step
+    dsimp only
     rw [sub_add_off_toNat textBase stubOff 4 (by omega), hd4]
     simp only [ByteEval.execute, stubOp4, hop4, Except.mapError, bind, Except.bind,
       pure, Except.pure, word_add_ofNat_add, Nat.add_assoc]
@@ -561,6 +567,7 @@ private theorem call_step_of_callsTo {image : ByteArray} {st : ByteEval.State} {
       .ok ⟨{ st.core.setReg .rsp (st.core.readReg .rsp - 8) with memory := m1 }, target, st.flags⟩ := by
   obtain ⟨disp, hdec, hrel⟩ := hct
   unfold ByteEval.step
+  dsimp only
   rw [hdec]
   simp only [ByteEval.execute, Decode.Operation.call, Op.callRel32,
     show UInt64.ofNat 5 = (5 : Word) from rfl, hw, Except.mapError, bind, Except.bind,

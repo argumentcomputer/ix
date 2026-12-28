@@ -26,10 +26,10 @@ def RunMatch (fr : Lir.Frame) (fl : Xl.Frame) (regs : Xl.Regs) : Prop :=
   fl.fn = fr.fn ∧ fl.label = fr.label ∧
   ∃ f o g b bo bl a,
     p.funcs[fr.fn]? = some f ∧ outs[fr.fn]? = some o ∧ q.funcs[fr.fn]? = some g ∧
-    func env fr.fn f o = .ok () ∧ Alloc.apply f o = .ok g ∧
+    func env fr.fn f o p.externs = .ok () ∧ Alloc.apply f o = .ok g ∧
     f.blocks[fr.label]? = some b ∧ o.blocks[fr.label]? = some bo ∧ g.blocks[fr.label]? = some bl ∧
-    BlockRest (funcCtx env f o) (funcInfo f o) b bo bl fr.pos fl.pos a ∧
-    a.Agree fr.env (Xl.read regs fl) ∧ fl.inArgs.size = (funcCtx env f o).stackParams
+    BlockRest (funcCtx env f o p.externs) (funcInfo f o) b bo bl fr.pos fl.pos a ∧
+    a.Agree fr.env (Xl.read regs fl) ∧ fl.inArgs.size = (funcCtx env f o p.externs).stackParams
 
 /-- A suspended Xv caller and its Xl image: whatever values the callee
 returns, the resumed frames match. -/
@@ -56,7 +56,8 @@ end Match
 
 /-! ## Entering a function -/
 
-theorem func_block0 {env : Xl.Env} {f : Func VReg} {o : Output} (hf : FuncOk env f o) :
+theorem func_block0 {env : Xl.Env} {f : Func VReg} {o : Output}
+    {externs : Array X86.ExternBlob} (hf : FuncOk env f o externs) :
     ∃ b0 o0, f.blocks[0]? = some b0 ∧ o.blocks[0]? = some o0 ∧
       (AState.ofList o0.cert).le (entryState f.params) = true := by
   obtain ⟨o0, rest, ho, hle⟩ := hf.entry

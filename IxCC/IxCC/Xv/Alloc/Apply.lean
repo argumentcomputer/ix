@@ -112,6 +112,6 @@ def applyProgram (p : VProgram) (outs : List Output) : Except String LProgram :=
         pure (g :: (← go fs os (i + 1)))
     | _, _, _ => throw "the allocation's function count differs from the program's"
   let funcs ← go p.funcs.toList outs 0
-  pure { funcs := ⟨funcs⟩, main := p.main }
+  pure { funcs := ⟨funcs⟩, main := p.main, externs := p.externs }
 
 end IxCC.Xv.Alloc

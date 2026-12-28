@@ -293,7 +293,7 @@ theorem head {s : ByteEval.State} (hrip : s.rip = addr ce 6 0) :
         (run_comp (run_one e5) (run_comp (run_one e6) (run_comp (run_one e7) (run_comp (run_one e8)
           (run_comp (run_one e9) (run_comp (run_one e10) (run_one e11))))))))))
     have hmem : s₀.core.memory = s.core.memory.write .w64 (R + UInt64.ofNat 16) B := hm
-    refine ⟨s₀, hrun, hmem, ?_, ?_, ?_, ?_, ?_, rfl, rfl⟩
+    refine ⟨s₀, hrun, hmem, ?_, ?_, ?_, ?_, ?_, rfl, rfl, rfl⟩
     · obtain ⟨offset, hsym, hc⟩ := mcallsTo ce (b := 6) (j := 11) (by decide) (name := initSymbol)
         (by rw [block_loop]; rfl) (s := s₀) rfl
       exact ⟨offset, hsym, hc⟩

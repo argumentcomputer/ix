@@ -49,7 +49,7 @@ def _root_.IxCC.X86.Block.targets (b : Block) : List BlockId :=
     match b.terminator with
     | .jump t | .tailCall t => [t]
     | .branch _ _ _ yes no _ => [yes, no]
-    | .ret => []
+    | .ret | .externBlob _ => []
 
 /-- One breadth-first step: the frontier's blocks not seen yet join `seen`, and
 the next frontier is their targets. A block the frontier lists more than once

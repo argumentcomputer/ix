@@ -194,24 +194,26 @@ structure TRel (p : Program) (k : Nat) (m m' : Machine) : Prop where
   core : m'.core = m.core
   returns : m'.returns = m.returns
   status : m'.status = m.status
+  kernel : m'.kernel = m.kernel
   offset : m'.pc.offset = m.pc.offset
   chain : ChainN (blockMap p) k m.pc.block m'.pc.block
   head : k ≠ 0 → m.pc.offset = 0 ∧ m.status = .running
 
 theorem TRel.eq {p : Program} {m m' : Machine} (h : TRel p 0 m m') : m' = m := by
   have hb := h.chain.zero
-  obtain ⟨core, pc, returns, status⟩ := m
-  obtain ⟨core', pc', returns', status'⟩ := m'
+  obtain ⟨core, pc, returns, status, kernel⟩ := m
+  obtain ⟨core', pc', returns', status', kernel'⟩ := m'
   obtain ⟨block, offset⟩ := pc
   obtain ⟨block', offset'⟩ := pc'
   have := h.core
   have := h.returns
   have := h.status
+  have := h.kernel
   have := h.offset
   simp_all
 
 theorem TRel.refl (p : Program) (m : Machine) : TRel p 0 m m :=
-  ⟨rfl, rfl, rfl, rfl, .refl _, fun h => absurd rfl h⟩
+  ⟨rfl, rfl, rfl, rfl, rfl, .refl _, fun h => absurd rfl h⟩
 
 /-- A step of the tunnelled program from the original's machine: the same
 machine, except that a jump or branch lands at the end of the chain its
@@ -259,7 +261,7 @@ theorem tunnel_step {runtime : Runtime} {c c' : Checked} (hc : c'.program = tunn
         refine ⟨k, hk, ?_⟩
         simp only [tunnelTerminator, executeTerminator]
         rw [goto_valid tv, goto_valid (by rw [has]; exact chase_valid c.valid _ tv)]
-        exact ⟨rfl, rfl, rfl, rfl, chain, fun _ => ⟨rfl, hs⟩⟩
+        exact ⟨rfl, rfl, rfl, rfl, rfl, chain, fun _ => ⟨rfl, hs⟩⟩
     | branch producer args cond yes no reach =>
         simp only [ht, Terminator.targetsValid, Bool.and_eq_true] at tv
         simp only [tunnelTerminator, executeTerminator]
@@ -277,17 +279,21 @@ theorem tunnel_step {runtime : Runtime} {c c' : Checked} (hc : c'.program = tunn
               refine ⟨k, hk, ?_⟩
               simp only [Bool.false_eq_true, ite_false]
               rw [goto_valid tv.2, goto_valid (by rw [has]; exact chase_valid c.valid _ tv.2)]
-              exact ⟨rfl, rfl, rfl, rfl, chain, fun _ => ⟨rfl, hs⟩⟩
+              exact ⟨rfl, rfl, rfl, rfl, rfl, chain, fun _ => ⟨rfl, hs⟩⟩
             · obtain ⟨k, hk, chain⟩ := chase_chainN (blockMap c.program) c.program.blocks.size yes
               refine ⟨k, hk, ?_⟩
               simp only [ite_true]
               rw [goto_valid tv.1, goto_valid (by rw [has]; exact chase_valid c.valid _ tv.1)]
-              exact ⟨rfl, rfl, rfl, rfl, chain, fun _ => ⟨rfl, hs⟩⟩
+              exact ⟨rfl, rfl, rfl, rfl, rfl, chain, fun _ => ⟨rfl, hs⟩⟩
     | tailCall t =>
         simp only [tunnelTerminator]
         rw [executeTerminator_congr has]
         exact ⟨0, Nat.zero_le _, .refl _ _⟩
     | ret =>
+        simp only [tunnelTerminator]
+        rw [executeTerminator_congr has]
+        exact ⟨0, Nat.zero_le _, .refl _ _⟩
+    | externBlob k =>
         simp only [tunnelTerminator]
         rw [executeTerminator_congr has]
         exact ⟨0, Nat.zero_le _, .refl _ _⟩
@@ -338,7 +344,7 @@ theorem chain_head_step {runtime : Runtime} {c : Checked} {k : Nat} {m m' : Mach
     refine ⟨u, step_emptyJump runtime c m running inProgram offset empty valid, ?_, ?_⟩
     · intro holes
       simp [holeStep, inProgram, offset0, noInstr, jumps, terminatorHoles]
-    · refine ⟨rel.core, rel.returns, rel.status, ?_, rest, fun _ => ⟨rfl, running⟩⟩
+    · refine ⟨rel.core, rel.returns, rel.status, rel.kernel, ?_, rest, fun _ => ⟨rfl, running⟩⟩
       rw [rel.offset, offset]
 
 /-! ## Transport -/

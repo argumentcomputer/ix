@@ -1098,10 +1098,11 @@ private theorem vecInst_exec_perms {ρ ρ' : Env} {xs xs' : X86.Xmms}
       exact ⟨rfl, rfl, rfl⟩
 
 private theorem inst_execXmm_perms_noVec16 {ρ ρ' : Env} {xs xs' : X86.Xmms}
-    {mem mem' : Memory} {ctx : Word} {i : Inst VReg}
+    {mem mem' : Memory} {ctx : Word} {i : Inst VReg} {ext : ExternSpec.ExternEnv}
     (hnv16 : ∀ op d s1 s2, i ≠ .vec16 op d s1 s2)
-    (h : i.execXmm ρ xs mem ctx = some (ρ', xs', mem')) :
-    mem'.readable = mem.readable ∧ mem'.writable = mem.writable ∧ xs'.size = xs.size := by
+    (h : i.execXmm ρ xs mem ctx ext = some (ρ', xs', mem')) :
+    mem'.readable = mem.readable ∧ mem'.writable = mem.writable ∧
+    (xs.size = 16 → xs'.size = 16) := by
   cases i with
   | call _ _ _ => simp [Inst.execXmm] at h
   | vec16 op d s1 s2 => exact absurd rfl (hnv16 op d s1 s2)
@@ -1109,40 +1110,49 @@ private theorem inst_execXmm_perms_noVec16 {ρ ρ' : Env} {xs xs' : X86.Xmms}
       simp only [Inst.execXmm, Option.bind_eq_bind, Option.bind_eq_some_iff,
         Option.pure_def, Option.some.injEq, Prod.mk.injEq] at h
       obtain ⟨_, _, ⟨_, _, _⟩, hb, rfl, rfl, rfl⟩ := h
-      obtain ⟨r, w⟩ := execBound_perms hb; exact ⟨r, w, rfl⟩
+      obtain ⟨r, w⟩ := execBound_perms hb; exact ⟨r, w, id⟩
   | fused p pargs c defs cargs =>
       simp only [Inst.execXmm, Option.bind_eq_bind, Option.bind_eq_some_iff,
         Option.pure_def, Option.some.injEq, Prod.mk.injEq] at h
       obtain ⟨_, _, _, _, ⟨_, _, _⟩, hb, rfl, rfl, rfl⟩ := h
-      obtain ⟨r, w⟩ := execBound_perms hb; exact ⟨r, w, rfl⟩
+      obtain ⟨r, w⟩ := execBound_perms hb; exact ⟨r, w, id⟩
   | chain parts =>
       simp only [Inst.execXmm, Option.bind_eq_bind, Option.bind_eq_some_iff,
         Option.pure_def, Option.some.injEq, Prod.mk.injEq] at h
       obtain ⟨_, _, ⟨_, _, _⟩, hb, rfl, rfl, rfl⟩ := h
-      obtain ⟨r, w⟩ := execBound_perms hb; exact ⟨r, w, rfl⟩
+      obtain ⟨r, w⟩ := execBound_perms hb; exact ⟨r, w, id⟩
   | move dst src =>
       simp only [Inst.execXmm, Option.bind_eq_bind, Option.bind_eq_some_iff,
         Option.pure_def, Option.some.injEq, Prod.mk.injEq] at h
-      obtain ⟨_, _, rfl, rfl, rfl⟩ := h; exact ⟨rfl, rfl, rfl⟩
+      obtain ⟨_, _, rfl, rfl, rfl⟩ := h; exact ⟨rfl, rfl, id⟩
   | zero x =>
       simp only [Inst.execXmm, Option.bind_eq_bind, Option.bind_eq_some_iff,
         Option.pure_def, Option.some.injEq, Prod.mk.injEq] at h
       obtain ⟨⟨core, fl⟩, hr, rfl, rfl, rfl⟩ := h
-      obtain ⟨r, w⟩ := execRows_perms _ _ core {} fl hr; exact ⟨r, w, rfl⟩
-  | vec vi => exact vecInst_exec_perms h
+      obtain ⟨r, w⟩ := execRows_perms _ _ core {} fl hr; exact ⟨r, w, id⟩
+  | vec vi =>
+      obtain ⟨r, w, sz⟩ := vecInst_exec_perms h
+      exact ⟨r, w, fun hsz => sz.trans hsz⟩
+  | externCall k args rets =>
+      simp only [Inst.execXmm, Option.bind_eq_bind, Option.bind_eq_some_iff,
+        Option.pure_def, Option.some.injEq, Prod.mk.injEq] at h
+      obtain ⟨op, _, _, _, _, _, ⟨_, _⟩, hk, _, _, rfl, rfl, rfl⟩ := h
+      obtain ⟨r, w⟩ := op.exec_perms hk
+      exact ⟨r, w, fun _ => X86.Xmms.size_empty⟩
 
 private theorem inst_execXmm_size {ρ ρ' : Env} {xs xs' : X86.Xmms}
-    {mem mem' : Memory} {ctx : Word} {i : Inst VReg}
-    (h : i.execXmm ρ xs mem ctx = some (ρ', xs', mem')) :
-    xs'.size = xs.size := by
+    {mem mem' : Memory} {ctx : Word} {i : Inst VReg} {ext : ExternSpec.ExternEnv}
+    (hsz : xs.size = 16)
+    (h : i.execXmm ρ xs mem ctx ext = some (ρ', xs', mem')) :
+    xs'.size = 16 := by
   cases i with
   | vec16 op d s1 s2 =>
       simp only [Inst.execXmm, Option.bind_eq_bind, Option.bind_eq_some_iff,
         Option.pure_def, Option.some.injEq, Prod.mk.injEq] at h
       obtain ⟨_, _, _, _, _, _, _, _, rfl, rfl, rfl⟩ := h
-      rw [X86.Xmms.size_clear, X86.Xmms.size_clear]
+      rw [X86.Xmms.size_clear, X86.Xmms.size_clear]; exact hsz
   | _ =>
-      exact (inst_execXmm_perms_noVec16 (fun _ _ _ _ heq => by cases heq) h).2.2
+      exact (inst_execXmm_perms_noVec16 (fun _ _ _ _ heq => by cases heq) h).2.2 hsz
 
 /-! ## 2. `Env`, `EnvRel`, `bindParams`, and `substVReg` Lemmas -/
 
@@ -2660,7 +2670,7 @@ private theorem execBound_get_of_not_def {v : VReg}
 private theorem base_preserved_by_inst {base : Base VReg} {i : Inst VReg}
     {ρ ρ' : Env} {xs xs' : X86.Xmms} {mem mem' : Memory} {ctx : Word}
     (hbi : match base with | .ctx => true | .r v => !i.defs.contains v)
-    (h : i.execXmm ρ xs mem ctx = some (ρ', xs', mem')) :
+    {ext : ExternSpec.ExternEnv} (h : i.execXmm ρ xs mem ctx ext = some (ρ', xs', mem')) :
     evalBase ρ' ctx base = evalBase ρ ctx base := by
   cases base with
   | ctx => rfl
@@ -2669,6 +2679,27 @@ private theorem base_preserved_by_inst {base : Base VReg} {i : Inst VReg}
       simp only [evalBase]
       cases i with
       | call _ _ _ => simp [Inst.execXmm] at h
+      | externCall k args rets =>
+          simp only [Inst.defs] at hbi
+          simp only [Inst.execXmm, Option.bind_eq_bind, Option.bind_eq_some_iff,
+            Option.pure_def, Option.some.injEq, Prod.mk.injEq] at h
+          obtain ⟨_, _, _, _, _, _, ⟨retVals, _⟩, _, ρ1, hbp, rfl, _, _⟩ := h
+          have hnot : ∀ ps vs (r r' : Env), v ∉ ps → Lir.bindParams r ps vs = some r' → r'[v]? = r[v]? := by
+            intro ps; induction ps with
+            | nil =>
+                intro vs r r' _ hb
+                cases vs with
+                | nil => simp only [Lir.bindParams, Option.some.injEq] at hb; subst hb; rfl
+                | cons _ _ => simp [Lir.bindParams] at hb
+            | cons p ps ih =>
+                intro vs r r' hnv hb
+                cases vs with
+                | nil => simp [Lir.bindParams] at hb
+                | cons w ws =>
+                    simp only [List.mem_cons, not_or] at hnv
+                    rw [ih ws (r.insert p w) r' hnv.2 hb, Std.HashMap.getElem?_insert]
+                    simp [beq_false_of_ne (Ne.symm hnv.1)]
+          exact hnot rets retVals ρ ρ1 hbi hbp
       | vec16 _ _ _ _ =>
           simp only [Inst.execXmm, Option.bind_eq_bind, Option.bind_eq_some_iff,
             Option.pure_def, Option.some.injEq, Prod.mk.injEq] at h
@@ -2808,6 +2839,7 @@ private theorem entryBody_mem_ok_aux {q : VProgram} {f : Func VReg} {plan : Loop
         unfold Xv.step; simp only [hfn, hblk_get, hposlt, ↓reduceDIte]
         cases hi : vp.entryBlk.body[fr.pos]'hposlt with
         | call g vs rs => exact absurd hi (hnc g vs rs)
+        | externCall _ _ _ => rw [hi] at hisafe; simp [instSafeInLoop] at hisafe
         | _ => rfl
       cases hex : (vp.entryBlk.body[fr.pos]'hposlt).execXmm fr.env xmms mem ctx with
       | none =>
@@ -3178,6 +3210,8 @@ private theorem optFunc_eq_of_optPlan?_some {f : Func VReg} {plan : LoopPlan}
           simp only [hf, hv, ↓reduceIte, Option.some.injEq] at h; subst h
           exact ⟨hv, by simp [hv]⟩
 
+private theorem optProgram_externs (q : VProgram) : (optProgram q).externs = q.externs := rfl
+
 private theorem optProgram_getFunc (q : VProgram) (fn : FunId) :
     (optProgram q).funcs[fn]? = (q.funcs[fn]?).map optFunc := by
   unfold optProgram
@@ -3409,14 +3443,44 @@ private theorem inst_execXmm_outside {dead : List VReg} {pregs : List X86.XMM}
     (hxm : ∀ x, x ∉ pregs → xs2.get x = xs1.get x)
     (huses : ∀ x ∈ i.uses, x ∉ dead)
     (hrx : ∀ vi, i = .vec vi → ∀ x ∈ vecInstReadXmms vi, x ∉ pregs)
-    (h : i.execXmm ρ1 xs1 mem ctx = some (ρ1', xs1', mem')) :
+    {ext : ExternSpec.ExternEnv} (h : i.execXmm ρ1 xs1 mem ctx ext = some (ρ1', xs1', mem')) :
     ∃ ρ2' xs2',
-      i.execXmm ρ2 xs2 mem ctx = some (ρ2', xs2', mem') ∧
+      i.execXmm ρ2 xs2 mem ctx ext = some (ρ2', xs2', mem') ∧
       EnvRel dead ρ1' ρ2' ∧
       xs1'.size = 16 ∧ xs2'.size = 16 ∧
       (∀ x, x ∉ pregs → xs2'.get x = xs1'.get x) := by
   cases i with
   | call _ _ _ => simp [Inst.execXmm] at h
+  | externCall k args rets =>
+      simp only [Inst.execXmm, Option.bind_eq_bind, Option.bind_eq_some_iff,
+        Option.pure_def, Option.some.injEq, Prod.mk.injEq] at h
+      obtain ⟨op, hop, _, hguard, argVals, hargs, ⟨retVals, m'⟩, hk, ρ1a, hbp, rfl, rfl, rfl⟩ := h
+      have hread : ∀ (xs : List VReg), (∀ x ∈ xs, x ∉ dead) → xs.mapM (fun x => ρ2[x]?) = xs.mapM (fun x => ρ1[x]?) := by
+        intro xs; induction xs with
+        | nil => intro _; rfl
+        | cons x xs ih =>
+            intro hxs
+            have hx0 : ρ2[x]? = ρ1[x]? := hrel x (hxs x List.mem_cons_self)
+            have htl := ih (fun u hu => hxs u (List.mem_cons_of_mem _ hu))
+            simp only [List.mapM_cons, hx0, bind] at htl ⊢
+            cases ρ1[x]? <;> simp [htl]
+      have hbpCon : ∀ ps vs (r1 r2 r1' : Env), EnvRel dead r1 r2 → Lir.bindParams r1 ps vs = some r1' →
+          ∃ r2', Lir.bindParams r2 ps vs = some r2' ∧ EnvRel dead r1' r2' := by
+        intro ps; induction ps with
+        | nil =>
+            intro vs r1 r2 r1' hr hb
+            cases vs with
+            | nil => simp only [Lir.bindParams, Option.some.injEq] at hb; subst hb; exact ⟨r2, rfl, hr⟩
+            | cons _ _ => simp [Lir.bindParams] at hb
+        | cons p ps ih =>
+            intro vs r1 r2 r1' hr hb
+            cases vs with
+            | nil => simp [Lir.bindParams] at hb
+            | cons v vs => exact ih vs (r1.insert p v) (r2.insert p v) r1' (hr.insert p v) hb
+      have hrEq := hread args (fun x hx => huses x (by simpa [Inst.uses] using hx))
+      obtain ⟨ρ2', hbp2, hrel'⟩ := hbpCon rets retVals ρ1 ρ2 ρ1a hrel hbp
+      exact ⟨ρ2', X86.Xmms.empty, by simp only [Inst.execXmm, Option.bind_eq_bind, hop, hguard, Option.bind_some, hrEq, hargs, hk, hbp2, Option.pure_def],
+        hrel', X86.Xmms.size_empty, X86.Xmms.size_empty, fun _ _ => rfl⟩
   | vec vi => exact vecInst_exec_outside hrel hsz1 hsz2 hxm huses (hrx vi rfl) h
   | move dst src =>
       simp only [Inst.execXmm, Option.bind_eq_bind, Option.bind_eq_some_iff, Option.pure_def,
@@ -3543,14 +3607,16 @@ private theorem execJcc_mem_indep {p : X86.Op} {pargs : List (XArg VReg)} {defs 
 
 private theorem inst_execXmm_inLoop_nonVec {ρ1 ρ2 ρ1' : Env} {xs1 xs2 xs1' : X86.Xmms}
     {m1 m1' m2 : Memory} {ctx : Word} {i : Inst VReg} {base : Base VReg} {rows : List PromotedRow}
+    {ext : ExternSpec.ExternEnv}
     (henv : ∀ x : VReg, ρ2[x]? = ρ1[x]?)
     (hnv : ∀ vi, i ≠ .vec vi)
     (hsafe : instSafeInLoop base rows i = true)
-    (h : i.execXmm ρ1 xs1 m1 ctx = some (ρ1', xs1', m1')) :
+    (h : i.execXmm ρ1 xs1 m1 ctx ext = some (ρ1', xs1', m1')) :
     m1' = m1 ∧ xs1' = xs1 ∧
-    ∃ ρ2', i.execXmm ρ2 xs2 m2 ctx = some (ρ2', xs2, m2) ∧ (∀ x : VReg, ρ2'[x]? = ρ1'[x]?) := by
+    ∃ ρ2', i.execXmm ρ2 xs2 m2 ctx ext = some (ρ2', xs2, m2) ∧ (∀ x : VReg, ρ2'[x]? = ρ1'[x]?) := by
   cases i with
   | call _ _ _ => simp [instSafeInLoop] at hsafe
+  | externCall _ _ _ => simp [instSafeInLoop] at hsafe
   | vec16 _ _ _ _ => simp [instSafeInLoop] at hsafe
   | vec vi => exact absurd rfl (hnv vi)
   | move dst src =>
@@ -3776,7 +3842,7 @@ private theorem inLoop_inst_step {q : VProgram} {f : Func VReg} {plan : LoopPlan
     (hxm : ∀ x, x ∉ plan.rows.map (·.reg) → xs2.get x = xs1.get x)
     (hrows : ∀ r ∈ plan.rows, xs2.get r.reg = some (m1.read128 (rowAddr baseVal r.disp)))
     (hwrit : ∀ r ∈ plan.rows, r.modified = true → Memory.rangeAllowed m1.writable (rowAddr baseVal r.disp) 16 = true)
-    (hex : (blk.body[fr1.pos]'hlt).execXmm fr1.env xs1 m1 ctx = some (ρ1', xs1', m1')) :
+    (hex : (blk.body[fr1.pos]'hlt).execXmm fr1.env xs1 m1 ctx (ExternSpec.defaultEnv q.externs) = some (ρ1', xs1', m1')) :
     ∃ fr2' m2' xs2',
       Sem.Star (Xv.step (optProgram q))
         { mem := m2, ctx, xmms := xs2, stack := fr2 :: rest2 } 0
@@ -3808,11 +3874,12 @@ private theorem inLoop_inst_step {q : VProgram} {f : Func VReg} {plan : LoopPlan
     | r v => simp only [evalBase, henv]; rw [hb_eq] at hbv; exact hbv
   cases hi : blk.body[fr1.pos]'hlt with
   | call _ _ _ => rw [hi] at hisafe; simp [instSafeInLoop] at hisafe
+  | externCall _ _ _ => rw [hi] at hisafe; simp [instSafeInLoop] at hisafe
   | vec16 _ _ _ _ => rw [hi] at hisafe; simp [instSafeInLoop] at hisafe
   | op _ _ _ | fused _ _ _ _ _ | chain _ | move _ _ | zero _ =>
       have hnv : ∀ vi, blk.body[fr1.pos]'hlt ≠ .vec vi := fun vi heq => by rw [hi] at heq; cases heq
       obtain ⟨hm1_eq, hxs1_eq, ρ2', hex2, henv'⟩ :=
-        inst_execXmm_inLoop_nonVec (xs2 := xs2) (m2 := m2) henv hnv hisafe hex
+        inst_execXmm_inLoop_nonVec (xs2 := xs2) (m2 := m2) henv hnv hisafe (by rw [hi] at hex ⊢; exact hex)
       subst hm1_eq; subst hxs1_eq
       have hrew : rewriteLoopInst plan.base plan.rows (blk.body[fr1.pos]'hlt) = [blk.body[fr1.pos]'hlt] := by
         rw [hi]; rfl
@@ -3824,8 +3891,8 @@ private theorem inLoop_inst_step {q : VProgram} {f : Func VReg} {plan : LoopPlan
       have hstep2 : Xv.step (optProgram q) { mem := m2, ctx, xmms := xs2, stack := fr2 :: rest2 } =
           .next { mem := m2, ctx, xmms := xs2, stack := { fr2 with pos := fr2.pos + 1, env := ρ2' } :: rest2 } false := by
         unfold Xv.step
-        simp only [hqf', hblk', hlt_blk, ↓reduceDIte, hget_blk]
-        rw [hi] at hex2 ⊢; dsimp only; rw [hex2]
+        simp only [hqf', hblk', hlt_blk, ↓reduceDIte, hget_blk, hi, optProgram_externs]
+        rw [hi] at hex2; rw [hex2]
       have hpos_next : fr2.pos + 1 = loopPosOff plan.base plan.rows blk.body (fr1.pos + 1) := by
         rw [loopPosOff_succ _ _ _ hlt, hrew, hpos2]; rfl
       exact ⟨_, m2, xs2, .single hstep2, hsz1, hsz2,
@@ -4165,8 +4232,8 @@ private theorem step_lt_ne_final {q : VProgram} {s : State} {fr : Frame} {rest :
   cases hi : blk.body[fr.pos]'hlt with
   | call g args rets =>
       cases h1 : (readAll fr.env args >>= enter q g) <;> simp [h1]
-  | op _ _ _ | fused _ _ _ _ _ | chain _ | move _ _ | zero _ | vec16 _ _ _ _ | vec _ =>
-      cases h1 : (blk.body[fr.pos]'hlt).execXmm fr.env s.xmms s.mem s.ctx <;> rw [hi] at h1 <;> simp [h1]
+  | op _ _ _ | fused _ _ _ _ _ | chain _ | move _ _ | zero _ | vec16 _ _ _ _ | vec _ | externCall _ _ _ =>
+      cases h1 : (blk.body[fr.pos]'hlt).execXmm fr.env s.xmms s.mem s.ctx (ExternSpec.defaultEnv q.externs) <;> rw [hi] at h1 <;> simp [h1]
 
 private theorem final_of_ne {sv : Sem.Step State (List Word × Memory)} {r : Lir.Outcome}
     (hf : Sem.Final sv r) (hr : r ≠ .stuck)
@@ -4715,7 +4782,7 @@ private theorem reaches_sim (q : VProgram) {s1 : State} {k : Nat} {res : Lir.Out
                 simp only [hi] at hstep; split at hstep <;> cases hstep
             | _ =>
                 simp only [hi] at hstep
-                cases hex : (blk.body[fr1.pos]'hlt).execXmm fr1.env s1.xmms s1.mem s1.ctx with
+                cases hex : (blk.body[fr1.pos]'hlt).execXmm fr1.env s1.xmms s1.mem s1.ctx (ExternSpec.defaultEnv q.externs) with
                 | none => rw [hi] at hex; rw [hex] at hstep; cases hstep
                 | some tr =>
                     obtain ⟨ρ1', xs1', m1'⟩ := tr
@@ -4725,8 +4792,8 @@ private theorem reaches_sim (q : VProgram) {s1 : State} {k : Nat} {res : Lir.Out
                         .next { s2 with mem := m1', xmms := xs1',
                                         stack := { fr1 with pos := fr1.pos + 1, env := ρ1' } :: rest2 } false := by
                       unfold Xv.step
-                      simp only [hs2, hqf', hblk, hlt, ↓reduceDIte, hi, hmem, hxm, hctx, hex]
-                    have hsz' : xs1'.size = 16 := (inst_execXmm_size hex).trans hsz1
+                      simp only [hs2, hqf', hblk, hlt, ↓reduceDIte, hi, hmem, hxm, hctx, optProgram_externs, hex]
+                    have hsz' : xs1'.size = 16 := inst_execXmm_size hsz1 hex
                     exact .free hstep2 (ih hne ⟨hctx, hsz', hsz', hrest_rel, by simp [hqf, hop]⟩)
           · unfold Xv.step at hstep; simp only [hs1, hqf, hblk, hlt, ↓reduceDIte] at hstep
             cases ht : blk.term with
@@ -4842,7 +4909,7 @@ private theorem reaches_sim (q : VProgram) {s1 : State} {k : Nat} {res : Lir.Out
                     simp only [hi] at hstep; split at hstep <;> cases hstep
                 | _ =>
                     simp only [hi] at hstep
-                    cases hex : (blk.body[fr1.pos]'hlt).execXmm fr1.env s1.xmms s1.mem s1.ctx with
+                    cases hex : (blk.body[fr1.pos]'hlt).execXmm fr1.env s1.xmms s1.mem s1.ctx (ExternSpec.defaultEnv q.externs) with
                     | none => rw [hi] at hex; rw [hex] at hstep; cases hstep
                     | some tr =>
                         obtain ⟨ρ1', xs1', m1'⟩ := tr
@@ -4870,7 +4937,7 @@ private theorem reaches_sim (q : VProgram) {s1 : State} {k : Nat} {res : Lir.Out
                             .next { s2 with mem := m1', xmms := xs2',
                                             stack := { fr2 with pos := fr2.pos + 1, env := ρ2' } :: rest2 } false := by
                           unfold Xv.step
-                          simp only [hs2, hqf', hblk', hlt2, ↓reduceDIte, hget2]
+                          simp only [hs2, hqf', hblk', hlt2, ↓reduceDIte, hget2, optProgram_externs]
                           rw [hi] at hex2 ⊢; dsimp only; rw [hmem, hctx, hex2]
                         refine .free hstep2 (ih hne ⟨hctx, hsz1', hsz2', hrest_rel, ?_⟩)
                         simp only [hqf, hop]
@@ -5174,7 +5241,7 @@ private theorem reaches_sim (q : VProgram) {s1 : State} {k : Nat} {res : Lir.Out
                     rw [hi] at this; simp [instSafeInLoop] at this
                 | _ =>
                     simp only [hi] at hstep
-                    cases hex : (blk.body[fr1.pos]'hlt).execXmm fr1.env s1.xmms s1.mem s1.ctx with
+                    cases hex : (blk.body[fr1.pos]'hlt).execXmm fr1.env s1.xmms s1.mem s1.ctx (ExternSpec.defaultEnv q.externs) with
                     | none => rw [hi] at hex; rw [hex] at hstep; cases hstep
                     | some tr =>
                         obtain ⟨ρ1', xs1', m1'⟩ := tr

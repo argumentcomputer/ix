@@ -332,14 +332,169 @@ theorem execute_mask (d : Decode.Decoded) (s : ByteEval.State) :
   · (simp only [state_mask_core, state_mask_flags, state_mask_rip, exec_mask, ex_mapError_map, ex_bind_map,
       ex_map_bind, ex_map_pure]) <;> rfl
 
+private theorem writeByte_mask_w {m : Memory} {a : Word} {b : UInt8} (hw : m.writable a = true) :
+    (m.writeByte a b).mask = m.mask.writeByte a b := by
+  unfold Memory.mask Memory.writeByte
+  congr 1
+  funext x
+  by_cases hx : x = a
+  · subst hx; simp [hw]
+  · simp [hx]
+
+theorem read512?_mask (m : Memory) (a : Word) : Avx2.Avx512.read512? m.mask a = Avx2.Avx512.read512? m a := by
+  unfold Avx2.Avx512.read512?
+  simp only [mask_readable]
+  by_cases h : Memory.rangeAllowed m.readable a 64 = true
+  · simp only [h, ↓reduceIte, Except.ok.injEq]
+    congr 1
+    funext i
+    have hr := ByteAgree.rangeAllowed_at h i.val i.isLt
+    simp [Memory.mask, hr]
+  · simp [h]
+
+theorem write512?_mask (m : Memory) (a : Word) (v : BitVec 512) :
+    Avx2.Avx512.write512? m.mask a v = (Avx2.Avx512.write512? m a v).map Memory.mask := by
+  unfold Avx2.Avx512.write512?
+  simp only [mask_writable]
+  by_cases h : Memory.rangeAllowed m.writable a 64 = true
+  · simp only [h, ↓reduceIte, Except.map, Except.ok.injEq]
+    unfold Avx2.Avx512.writeBytes64
+    suffices ∀ (xs : List (Fin 64)) (acc : Memory),
+        acc.writable = m.writable →
+        xs.foldl (fun acc i => acc.writeByte (a + UInt64.ofNat i.val) (Avx2.Avx512.lane8_512 v i)) acc.mask =
+        (xs.foldl (fun acc i => acc.writeByte (a + UInt64.ofNat i.val) (Avx2.Avx512.lane8_512 v i)) acc).mask from
+      this (List.finRange 64) m rfl
+    intro xs
+    induction xs with
+    | nil => intro acc _; rfl
+    | cons i xs ih =>
+        intro acc hwr
+        simp only [List.foldl_cons]
+        have hwi : acc.writable (a + UInt64.ofNat i.val) = true := by
+          rw [hwr]; exact ByteAgree.rangeAllowed_at h i.val i.isLt
+        rw [← writeByte_mask_w hwi]
+        exact ih (acc.writeByte (a + UInt64.ofNat i.val) (Avx2.Avx512.lane8_512 v i)) hwr
+  · simp [h, Except.map]
+
+private def avx512Mask (st : Avx2.Avx512.Avx512State) : Avx2.Avx512.Avx512State :=
+  { st with core := st.core.mask }
+
+private theorem setZmm_mask (st : Avx2.Avx512.Avx512State) (dst : Avx2.Avx512.Zmm) (v : BitVec 512) :
+    (avx512Mask st).setZmm dst v = avx512Mask (st.setZmm dst v) := by
+  unfold Avx2.Avx512.Avx512State.setZmm avx512Mask
+  cases dst.toXmm? <;> rfl
+
+private theorem execAvx512Core_mask (i : Avx2.Avx512.Avx512Instr) (st : Avx2.Avx512.Avx512State) :
+    Avx2.Avx512.Avx512State.execInstr i (avx512Mask st) =
+      (Avx2.Avx512.Avx512State.execInstr i st).map avx512Mask := by
+  have hmem : (avx512Mask st).core.memory = st.core.memory.mask := rfl
+  have heval : ∀ addr : MemAddr, addr.eval (avx512Mask st).core = addr.eval st.core := fun _ => rfl
+  have hrz : ∀ src, (avx512Mask st).readZmm src = st.readZmm src := fun _ => rfl
+  cases i with
+  | vmovdqu64Load dst addr =>
+      unfold Avx2.Avx512.Avx512State.execInstr
+      dsimp only
+      rw [hmem, heval addr, read512?_mask]
+      cases Avx2.Avx512.read512? st.core.memory (addr.eval st.core) with
+      | error _ => rfl
+      | ok v => simp only [Except.mapError, bind, Except.bind, pure, Except.pure, Except.map, setZmm_mask]
+  | vmovdqu64Store addr src =>
+      unfold Avx2.Avx512.Avx512State.execInstr
+      dsimp only
+      rw [hmem, heval addr, hrz src, write512?_mask]
+      cases Avx2.Avx512.write512? st.core.memory (addr.eval st.core) (st.readZmm src) <;> rfl
+  | vmovdqa64Load dst addr =>
+      unfold Avx2.Avx512.Avx512State.execInstr
+      dsimp only
+      rw [heval addr]
+      split
+      · rfl
+      · rw [hmem, read512?_mask]
+        cases Avx2.Avx512.read512? st.core.memory (addr.eval st.core) with
+        | error _ => rfl
+        | ok v => simp only [Except.mapError, bind, Except.bind, pure, Except.pure, Except.map, setZmm_mask]
+  | vmovdqa64Store addr src =>
+      unfold Avx2.Avx512.Avx512State.execInstr
+      dsimp only
+      rw [heval addr]
+      split
+      · rfl
+      · rw [hmem, hrz src, write512?_mask]
+        cases Avx2.Avx512.write512? st.core.memory (addr.eval st.core) (st.readZmm src) <;> rfl
+  | vpbroadcastqMem dst addr =>
+      unfold Avx2.Avx512.Avx512State.execInstr Avx2.Avx512.read64U?
+      dsimp only
+      rw [hmem, heval addr, read?_mask]
+      cases st.core.memory.read? .w64 (addr.eval st.core) with
+      | error _ => rfl
+      | ok v => simp only [Except.mapError, bind, Except.bind, pure, Except.pure, Except.map, setZmm_mask]
+  | vpbroadcastdMem dst addr =>
+      unfold Avx2.Avx512.Avx512State.execInstr Avx2.read32U?
+      dsimp only
+      rw [hmem, heval addr, read?_mask]
+      cases st.core.memory.read? .w32 (addr.eval st.core) with
+      | error _ => rfl
+      | ok v => simp only [Except.map, Except.mapError, bind, Except.bind, pure, Except.pure, setZmm_mask]
+  | vpbroadcastbMem dst addr =>
+      unfold Avx2.Avx512.Avx512State.execInstr Avx2.read8U?
+      dsimp only
+      rw [hmem, heval addr, read?_mask]
+      cases st.core.memory.read? .w8 (addr.eval st.core) with
+      | error _ => rfl
+      | ok v => simp only [Except.map, Except.mapError, bind, Except.bind, pure, Except.pure, setZmm_mask]
+  | vzeroupper => rfl
+  | _ => simp only [Avx2.Avx512.Avx512State.execInstr, Except.map, setZmm_mask]; rfl
+
+private theorem execAvx512Ext_mask (i : Avx2.Avx512.Ext.Avx512ExtInstr) (st : Avx2.Avx512.Avx512State) :
+    Avx2.Avx512.Ext.execExtInstr i (avx512Mask st) =
+      (Avx2.Avx512.Ext.execExtInstr i st).map avx512Mask := by
+  have hmem : (avx512Mask st).core.memory = st.core.memory.mask := rfl
+  have heval : ∀ addr : MemAddr, addr.eval (avx512Mask st).core = addr.eval st.core := fun _ => rfl
+  have hrz : ∀ src, (avx512Mask st).readZmm src = st.readZmm src := fun _ => rfl
+  cases i with
+  | vinserti64x2Mem dst s1 addr imm =>
+      unfold Avx2.Avx512.Ext.execExtInstr
+      dsimp only
+      rw [hmem, heval addr, hrz s1, read128?_mask]
+      cases st.core.memory.read128? (addr.eval st.core) with
+      | error _ => rfl
+      | ok v => simp only [Except.mapError, bind, Except.bind, pure, Except.pure, Except.map, setZmm_mask]
+  | _ => simp only [Avx2.Avx512.Ext.execExtInstr, Except.map, setZmm_mask]; rfl
+
+theorem executeAvx512_mask (d : ByteEval.DecodedAvx512) (s : ByteEval.State) :
+    ByteEval.executeAvx512 d s.mask = (ByteEval.executeAvx512 d s).map ByteEval.State.mask := by
+  unfold ByteEval.executeAvx512
+  dsimp only
+  cases d with
+  | core i len =>
+      dsimp only
+      have hst : (⟨s.mask.core, ByteEval.zmmOfCore s.mask.core.zmms, s.mask.rip, s.mask.flags⟩ : Avx2.Avx512.Avx512State) =
+          avx512Mask ⟨s.core, ByteEval.zmmOfCore s.core.zmms, s.rip, s.flags⟩ := rfl
+      rw [hst, execAvx512Core_mask]
+      cases Avx2.Avx512.Avx512State.execInstr i ⟨s.core, ByteEval.zmmOfCore s.core.zmms, s.rip, s.flags⟩ with
+      | error e => cases e <;> rfl
+      | ok st' => rfl
+  | ext i len =>
+      dsimp only
+      have hst : (⟨s.mask.core, ByteEval.zmmOfCore s.mask.core.zmms, s.mask.rip, s.mask.flags⟩ : Avx2.Avx512.Avx512State) =
+          avx512Mask ⟨s.core, ByteEval.zmmOfCore s.core.zmms, s.rip, s.flags⟩ := rfl
+      rw [hst, execAvx512Ext_mask]
+      cases Avx2.Avx512.Ext.execExtInstr i ⟨s.core, ByteEval.zmmOfCore s.core.zmms, s.rip, s.flags⟩ with
+      | error e => cases e <;> rfl
+      | ok st' => rfl
+
 /-- **One step commutes with the mask.** -/
 theorem step_mask (text : ByteArray) (base : Word) (s : ByteEval.State) :
     ByteEval.step text base s.mask = (ByteEval.step text base s).map ByteEval.State.mask := by
   unfold ByteEval.step
+  dsimp only
   rw [state_mask_rip]
   cases Decode.decodeAt text (s.rip - base).toNat with
-  | none => rfl
   | some d => exact execute_mask d s
+  | none =>
+      cases ByteEval.decodeAvx512At text (s.rip - base).toNat with
+      | none => rfl
+      | some d512 => exact executeAvx512_mask d512 s
 
 theorem runTo_mask (text : ByteArray) (base stop : Word) :
     ∀ (k : Nat) (s : ByteEval.State),

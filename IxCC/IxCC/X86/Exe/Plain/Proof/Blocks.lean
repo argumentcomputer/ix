@@ -357,6 +357,9 @@ theorem plainAddr_term_in {b : Nat} (hb : b < 48) :
     simp only [Shell.terminatorMatches, Shell.targets, Bool.and_eq_true] at ht
     have := decodeAt_lt (decodes_some ht.2)
     omega
+  | externBlob _ =>
+    rw [h] at ht
+    simp [Shell.terminatorMatches] at ht
 
 theorem plainAddr_below {b j : Nat} (h : plainAddr ce b j < fileBase + ce.bytes.size) :
     plainAddr ce b j < dataBase := by

@@ -64,6 +64,7 @@ theorem terminatorSizeWith_le (enc : BlockEnc) (terminator : Terminator) :
   | jump _ => cases jmpFall <;> cases jmpShort <;> simp [terminatorSizeWith, Stream.terminatorSize]
   | tailCall _ => cases jmpShort <;> simp [terminatorSizeWith, Stream.terminatorSize]
   | ret => simp [terminatorSizeWith, Stream.terminatorSize]
+  | externBlob _ => simp [terminatorSizeWith, Stream.terminatorSize]
   | branch _ _ _ _ _ reach =>
     cases reach <;> cases jccShort <;> cases jmpShort <;>
       simp [terminatorSizeWith, Stream.terminatorSize] <;> omega
@@ -141,7 +142,7 @@ private theorem shrinkStepNoAlign_go_pad (program : Program) (plan : EncodingPla
       subst hkeq
       simp only [getElem!_def, Array.getElem?_push_size]
       cases program.blocks[i].terminator with
-      | jump _ | tailCall _ | ret => rfl
+      | jump _ | tailCall _ | ret | externBlob _ => rfl
       | branch _ _ _ _ _ reach => cases reach <;> rfl
 
 theorem shrinkStepNoAlign_noPad (program : Program) (plan : EncodingPlan) :

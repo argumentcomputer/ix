@@ -238,6 +238,7 @@ def terminatorMatchesK (p : Program) (starts : List Nat) (image : ByteArray) (or
       targetsK p starts image origin (pos + size) (.branch condition) 6 yes &&
       targetsK p starts image origin (pos + size + 6) .jump 5 no
   | .branch _ _ _ _ _ .fall => false
+  | .externBlob _ => false
 
 theorem terminatorMatchesK_eq (p : Program) (image : ByteArray) (origin pos : Nat) (t : Terminator) :
     terminatorMatchesK p (blockStarts p) image origin pos t = terminatorMatches p image origin pos t := by

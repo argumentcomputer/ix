@@ -174,10 +174,11 @@ def analyse (f : Func VReg) (env : Option Xl.Env := none) : Info := Id.run do
       let i := nb - 1 - k
       let ops := opsAt block i
       for x in opDefs ops do live := live.erase x
-      if let .call g .. := block.body[i]! then
-        let baseClob := match env with
-          | some e => e.clobbers g
-          | none => X86.SysV.callerSaved.toList
+      let callClob? : Option (List X86.GPR) := match block.body[i]! with
+        | .call g .. => some (match env with | some e => e.clobbers g | none => X86.SysV.callerSaved.toList)
+        | .externCall .. => some X86.SysV.callerSaved.toList
+        | _ => none
+      if let some baseClob := callClob? then
         for x in live do
           crossCall := crossCall.insert x
           let mut clob := callClobbers.getD x []

@@ -446,8 +446,8 @@ private theorem run_loop_aux (code : ByteArray) (textBase : Word)
             ih { st1 with rip := textBase + UInt64.ofNat offLoop } (by omega) (by omega) rfl (hInvRip _ _ _ hinv1)
           exact ⟨body.length + 1 + f2, stOut, by rw [mixedRun_add, hrun1]; exact hrun2, hripOut, hinvOut⟩
 
-/-- Master execution theorem for any `TwoLoopAvxKernel` over `mixedRun`. -/
-theorem run_spec (k : TwoLoopAvxKernel)
+/-- Body execution theorem for any `TwoLoopAvxKernel` stopping at `k.offRet` (no `ret` step, no `hret`). -/
+theorem run_body_spec (k : TwoLoopAvxKernel)
     (hvalid : k.prog.all FlatInstr.valid = true)
     (hlinE : k.entry.all isLinearFlat = true)
     (hlinB8 : k.body8.all isLinearFlat = true)
@@ -459,7 +459,7 @@ theorem run_spec (k : TwoLoopAvxKernel)
     (hlenTC : (encodeFlatList k.tailCheck).length < 2 ^ 26)
     (hlenB1 : (encodeFlatList k.body1).length < 2 ^ 26)
     (hlenD  : (encodeFlatList k.done).length < 2 ^ 26)
-    (textBase retAddr : Word) (st0 : Avx512State) (vecCnt tailCnt : Nat)
+    (textBase : Word) (st0 : Avx512State) (vecCnt tailCnt : Nat)
     (hrip0 : st0.rip = textBase) (hvLt : vecCnt < 2 ^ 64) (htLt : tailCnt < 2 ^ 64)
     (InvVec : Nat → Core → ZmmRegisters → Prop)
     (Mid : Core → Prop)
@@ -478,13 +478,11 @@ theorem run_spec (k : TwoLoopAvxKernel)
       ∃ st', execFlatSeq k.body1 st = .ok st' ∧
         st'.flags.zero = some (UInt64.ofNat r == 0) ∧ InvTail r st'.core)
     (hdone : ∀ stD, InvTail 0 stD.core →
-      ∃ stR, execFlatSeq k.done stD = .ok stR ∧
-        stR.core.memory.read64? (stR.core.readReg .rsp) = .ok retAddr ∧ Post stR.core) :
-    ∃ (fuel : Nat) (stF : Avx512State) (coreR : Core),
-      mixedRun k.bytes textBase fuel st0 = .ok stF ∧
-      stF.rip = retAddr ∧
-      stF.core = coreR.setReg .rsp (coreR.readReg .rsp + 8) ∧
-      Post coreR := by
+      ∃ stR, execFlatSeq k.done stD = .ok stR ∧ Post stR.core) :
+    ∃ (fuel : Nat) (stR : Avx512State),
+      mixedRun k.bytes textBase fuel st0 = .ok stR ∧
+      stR.rip = textBase + UInt64.ofNat k.offRet ∧
+      Post stR.core := by
   have hvalMem : ∀ ins ∈ k.prog, ins.valid = true := List.all_eq_true.mp hvalid
   have hlenJzV  : k.jzVec.encode.length   = 6 := jccRel32_len .eq _
   have hlenJnzV : k.jnzVec.encode.length  = 6 := jccRel32_len .ne _
@@ -646,8 +644,8 @@ theorem run_spec (k : TwoLoopAvxKernel)
           htailLoop (t0 + 1) { stT with rip := textBase + UInt64.ofNat k.offTailLoop } (by omega) (by omega) rfl hinvT
         exact ⟨k.tailCheck.length + 1 + fL, stD, by rw [mixedRun_add, hrun1]; exact hrunL, hripD, hinvD⟩
   obtain ⟨fuelD, stD, hrunD, hripD, hinvD⟩ := hreachD
-  -- Phase 5: done + ret
-  obtain ⟨stR, hseqD, hretR, hpost⟩ := hdone stD hinvD
+  -- Phase 5: done (stops at offRet)
+  obtain ⟨stR, hseqD, hpost⟩ := hdone stD hinvD
   have hbytesD : k.bytes =
       ⟨(encodeFlatList (k.entry ++ [k.jzVec] ++ k.body8 ++ [k.jnzVec] ++ k.tailCheck ++ [k.jzTail] ++ k.body1 ++ [k.jnzTail]) ++
         encodeFlatList k.done ++ encodeFlatList [retIns]).toArray⟩ := by
@@ -662,6 +660,37 @@ theorem run_spec (k : TwoLoopAvxKernel)
   have hripR : stR.rip = textBase + UInt64.ofNat k.offRet := by
     rw [execFlatSeq_rip k.done (fun x hx => List.all_eq_true.mp hlinD x hx) stD stR hseqD,
         hripD, rip_add_step _ _ _ (by omega)]; unfold offRet; rfl
+  have hrunPre : mixedRun k.bytes textBase (fuelM + fuelD + k.done.length) st0 = .ok stR := by
+    rw [mixedRun_add, mixedRun_add, hrunM]; simp [Except.bind, hrunD, hrunDone]
+  exact ⟨fuelM + fuelD + k.done.length, stR, hrunPre, hripR, hpost⟩
+
+/-- Append the final `ret` step to any `TwoLoopAvxKernel` body execution. -/
+theorem finish_ret (k : TwoLoopAvxKernel)
+    (hvalid : k.prog.all FlatInstr.valid = true)
+    (hlenE  : (encodeFlatList k.entry).length < 2 ^ 26)
+    (hlenB8 : (encodeFlatList k.body8).length < 2 ^ 26)
+    (hlenTC : (encodeFlatList k.tailCheck).length < 2 ^ 26)
+    (hlenB1 : (encodeFlatList k.body1).length < 2 ^ 26)
+    (hlenD  : (encodeFlatList k.done).length < 2 ^ 26)
+    {textBase retAddr : Word} {fuel : Nat} {st0 stR : Avx512State}
+    (hrun : mixedRun k.bytes textBase fuel st0 = .ok stR)
+    (hripR : stR.rip = textBase + UInt64.ofNat k.offRet)
+    (hretR : stR.core.memory.read64? (stR.core.readReg .rsp) = .ok retAddr) :
+    ∃ stF : Avx512State,
+      mixedRun k.bytes textBase (fuel + 1) st0 = .ok stF ∧
+      stF.rip = retAddr ∧
+      stF.core = stR.core.setReg .rsp (stR.core.readReg .rsp + 8) := by
+  have hvalMem : ∀ ins ∈ k.prog, ins.valid = true := List.all_eq_true.mp hvalid
+  have hlenJzV  : k.jzVec.encode.length   = 6 := jccRel32_len .eq _
+  have hlenJnzV : k.jnzVec.encode.length  = 6 := jccRel32_len .ne _
+  have hlenJzT  : k.jzTail.encode.length  = 6 := jccRel32_len .eq _
+  have hlenJnzT : k.jnzTail.encode.length = 6 := jccRel32_len .ne _
+  have hbR  : k.offRet < 2 ^ 30 := by unfold offRet offDone offJnzTail offTailLoop offTailCheck offJnzVec offVecLoop; omega
+  have hpreR : (encodeFlatList (k.entry ++ [k.jzVec] ++ k.body8 ++ [k.jnzVec] ++ k.tailCheck ++ [k.jzTail] ++ k.body1 ++ [k.jnzTail] ++ k.done)).length =
+      k.offRet := by
+    simp only [encodeFlatList_append, encodeFlatList_singleton, List.length_append,
+      hlenJzV, hlenJnzV, hlenJzT, hlenJnzT]
+    unfold offRet offDone offJnzTail offTailLoop offTailCheck offJnzVec offVecLoop; omega
   have hbytesRet : k.bytes =
       ⟨(encodeFlatList (k.entry ++ [k.jzVec] ++ k.body8 ++ [k.jnzVec] ++ k.tailCheck ++ [k.jzTail] ++ k.body1 ++ [k.jnzTail] ++ k.done) ++
         retIns.encode ++ []).toArray⟩ := by
@@ -674,12 +703,56 @@ theorem run_spec (k : TwoLoopAvxKernel)
     rw [hbytesRet, mixedStep_at _ [] retIns hvRet textBase stR (by rw [hpreR]; exact hripR) (by rw [hpreR]; omega)]
     dsimp only [retIns, execFlat]
     rw [exec_ret retAddr _ ⟨stR.core, stR.rip, stR.flags⟩ hretR]
-  let stF : Avx512State := { stR with core := stR.core.setReg .rsp (stR.core.readReg .rsp + 8), rip := retAddr }
-  have hrunPre : mixedRun k.bytes textBase (fuelM + fuelD + k.done.length) st0 = .ok stR := by
-    rw [mixedRun_add, mixedRun_add, hrunM]; simp [Except.bind, hrunD, hrunDone]
-  have hrunAll : mixedRun k.bytes textBase (fuelM + fuelD + k.done.length + 1) st0 = .ok stF :=
-    mixedRun_add1 hrunPre hstepRet
-  exact ⟨fuelM + fuelD + k.done.length + 1, stF, stR.core, hrunAll, rfl, rfl, hpost⟩
+  exact ⟨_, mixedRun_add1 hrun hstepRet, rfl, rfl⟩
+
+/-- Master execution theorem for any `TwoLoopAvxKernel` over `mixedRun`. -/
+theorem run_spec (k : TwoLoopAvxKernel)
+    (hvalid : k.prog.all FlatInstr.valid = true)
+    (hlinE : k.entry.all isLinearFlat = true)
+    (hlinB8 : k.body8.all isLinearFlat = true)
+    (hlinTC : k.tailCheck.all isLinearFlat = true)
+    (hlinB1 : k.body1.all isLinearFlat = true)
+    (hlinD : k.done.all isLinearFlat = true)
+    (hlenE  : (encodeFlatList k.entry).length < 2 ^ 26)
+    (hlenB8 : (encodeFlatList k.body8).length < 2 ^ 26)
+    (hlenTC : (encodeFlatList k.tailCheck).length < 2 ^ 26)
+    (hlenB1 : (encodeFlatList k.body1).length < 2 ^ 26)
+    (hlenD  : (encodeFlatList k.done).length < 2 ^ 26)
+    (textBase retAddr : Word) (st0 : Avx512State) (vecCnt tailCnt : Nat)
+    (hrip0 : st0.rip = textBase) (hvLt : vecCnt < 2 ^ 64) (htLt : tailCnt < 2 ^ 64)
+    (InvVec : Nat → Core → ZmmRegisters → Prop)
+    (Mid : Core → Prop)
+    (InvTail : Nat → Core → Prop)
+    (Post : Core → Prop)
+    (hentry : ∃ stE, execFlatSeq k.entry st0 = .ok stE ∧
+      stE.flags.zero = some (UInt64.ofNat vecCnt == 0) ∧ InvVec vecCnt stE.core stE.zmms)
+    (hvecBody : ∀ r st, r + 1 ≤ vecCnt → InvVec (r + 1) st.core st.zmms →
+      ∃ st', execFlatSeq k.body8 st = .ok st' ∧
+        st'.flags.zero = some (UInt64.ofNat r == 0) ∧ InvVec r st'.core st'.zmms)
+    (hvecMid : ∀ c z, InvVec 0 c z → Mid c)
+    (htailChk : ∀ st, Mid st.core →
+      ∃ stT, execFlatSeq k.tailCheck st = .ok stT ∧
+        stT.flags.zero = some (UInt64.ofNat tailCnt == 0) ∧ InvTail tailCnt stT.core)
+    (htailBody : ∀ r st, r + 1 ≤ tailCnt → InvTail (r + 1) st.core →
+      ∃ st', execFlatSeq k.body1 st = .ok st' ∧
+        st'.flags.zero = some (UInt64.ofNat r == 0) ∧ InvTail r st'.core)
+    (hdone : ∀ stD, InvTail 0 stD.core →
+      ∃ stR, execFlatSeq k.done stD = .ok stR ∧
+        stR.core.memory.read64? (stR.core.readReg .rsp) = .ok retAddr ∧ Post stR.core) :
+    ∃ (fuel : Nat) (stF : Avx512State) (coreR : Core),
+      mixedRun k.bytes textBase fuel st0 = .ok stF ∧
+      stF.rip = retAddr ∧
+      stF.core = coreR.setReg .rsp (coreR.readReg .rsp + 8) ∧
+      Post coreR := by
+  obtain ⟨fuelB, stR, hrunB, hripR, hretR, hpost⟩ :=
+    k.run_body_spec hvalid hlinE hlinB8 hlinTC hlinB1 hlinD hlenE hlenB8 hlenTC hlenB1 hlenD
+      textBase st0 vecCnt tailCnt hrip0 hvLt htLt InvVec Mid InvTail
+      (fun c => c.memory.read64? (c.readReg .rsp) = .ok retAddr ∧ Post c)
+      hentry hvecBody hvecMid htailChk htailBody
+      (fun stD hinv => let ⟨stR, hs, hr, hp⟩ := hdone stD hinv; ⟨stR, hs, hr, hp⟩)
+  obtain ⟨stF, hrunF, hripF, hcoreF⟩ :=
+    k.finish_ret hvalid hlenE hlenB8 hlenTC hlenB1 hlenD hrunB hripR hretR
+  exact ⟨fuelB + 1, stF, stR.core, hrunF, hripF, hcoreF, hpost⟩
 
 end TwoLoopAvxKernel
 
@@ -692,13 +765,11 @@ def add2Q_zmm (dst a b zQ2 t0 t1 : Zmm) : List FlatInstr := [
   .ext (.vpminuq dst t0 t1)
 ]
 
-theorem exec_add2Q_zmm (dst a b zQ2 t0 t1 : Zmm) (q2 : Word)
+theorem exec_add2Q_zmm_uncond (dst a b zQ2 t0 t1 : Zmm) (q2 : Word)
     (ht0q : t0 ≠ zQ2) (ht01 : t0 ≠ t1)
-    (hq4 : 2 * q2.toNat < 2 ^ 64)
+    (hq2Pos : 0 < q2.toNat)
     (st : Avx512State)
-    (hq2 : ∀ k : Fin 8, lane64_512 (st.readZmm zQ2) k = q2)
-    (ha  : ∀ k : Fin 8, (lane64_512 (st.readZmm a) k).toNat < q2.toNat)
-    (hb  : ∀ k : Fin 8, (lane64_512 (st.readZmm b) k).toNat < q2.toNat) :
+    (hq2 : ∀ k : Fin 8, lane64_512 (st.readZmm zQ2) k = q2) :
     ∃ st', execFlatSeq (add2Q_zmm dst a b zQ2 t0 t1) st = .ok st' ∧
       st'.core.registers = st.core.registers ∧ st'.core.memory = st.core.memory ∧ st'.flags = st.flags ∧
       (∀ k : Fin 8, lane64_512 (st'.readZmm dst) k =
@@ -729,10 +800,24 @@ theorem exec_add2Q_zmm (dst a b zQ2 t0 t1 : Zmm) (q2 : Word)
     have hlane : lane64_512 (st3.readZmm dst) k = lane64_512 r k := by
       rw [show st3.readZmm dst = r from readZmm_setZmm_eq st2 dst r]
     rw [hlane, lane64_vpminuq, lane64_vpsubq, lane64_vpaddq, hq2 k]
-    exact add2Q_eq_min q2 (lane64_512 va k) (lane64_512 vb k) hq4 (ha k) (hb k)
+    exact add2Q_eq_min_uncond q2 (lane64_512 va k) (lane64_512 vb k) hq2Pos
   · intro z hz1 hz2 hz3
     change (((st.setZmm t0 s).setZmm t1 d).setZmm dst r).readZmm z = st.readZmm z
     rw [readZmm_setZmm_ne _ hz1, readZmm_setZmm_ne _ hz3, readZmm_setZmm_ne _ hz2]
+
+theorem exec_add2Q_zmm (dst a b zQ2 t0 t1 : Zmm) (q2 : Word)
+    (ht0q : t0 ≠ zQ2) (ht01 : t0 ≠ t1)
+    (_hq4 : 2 * q2.toNat < 2 ^ 64)
+    (st : Avx512State)
+    (hq2 : ∀ k : Fin 8, lane64_512 (st.readZmm zQ2) k = q2)
+    (ha  : ∀ k : Fin 8, (lane64_512 (st.readZmm a) k).toNat < q2.toNat)
+    (_hb : ∀ k : Fin 8, (lane64_512 (st.readZmm b) k).toNat < q2.toNat) :
+    ∃ st', execFlatSeq (add2Q_zmm dst a b zQ2 t0 t1) st = .ok st' ∧
+      st'.core.registers = st.core.registers ∧ st'.core.memory = st.core.memory ∧ st'.flags = st.flags ∧
+      (∀ k : Fin 8, lane64_512 (st'.readZmm dst) k =
+        add2Q q2 (lane64_512 (st.readZmm a) k) (lane64_512 (st.readZmm b) k)) ∧
+      (∀ z, z ≠ dst → z ≠ t0 → z ≠ t1 → st'.readZmm z = st.readZmm z) :=
+  exec_add2Q_zmm_uncond dst a b zQ2 t0 t1 q2 ht0q ht01 (by have := ha 0; omega) st hq2
 
 /-- 3-instruction branchless `sub2Q` across 8 lanes (`vpsubq; vpaddq; vpminuq`). -/
 def sub2Q_zmm (dst a b zQ2 t0 t1 : Zmm) : List FlatInstr := [
@@ -741,13 +826,10 @@ def sub2Q_zmm (dst a b zQ2 t0 t1 : Zmm) : List FlatInstr := [
   .ext (.vpminuq dst t0 t1)
 ]
 
-theorem exec_sub2Q_zmm (dst a b zQ2 t0 t1 : Zmm) (q2 : Word)
+theorem exec_sub2Q_zmm_uncond (dst a b zQ2 t0 t1 : Zmm) (q2 : Word)
     (ht0q : t0 ≠ zQ2) (ht01 : t0 ≠ t1)
-    (hq4 : 2 * q2.toNat < 2 ^ 64)
     (st : Avx512State)
-    (hq2 : ∀ k : Fin 8, lane64_512 (st.readZmm zQ2) k = q2)
-    (ha  : ∀ k : Fin 8, (lane64_512 (st.readZmm a) k).toNat < q2.toNat)
-    (hb  : ∀ k : Fin 8, (lane64_512 (st.readZmm b) k).toNat < q2.toNat) :
+    (hq2 : ∀ k : Fin 8, lane64_512 (st.readZmm zQ2) k = q2) :
     ∃ st', execFlatSeq (sub2Q_zmm dst a b zQ2 t0 t1) st = .ok st' ∧
       st'.core.registers = st.core.registers ∧ st'.core.memory = st.core.memory ∧ st'.flags = st.flags ∧
       (∀ k : Fin 8, lane64_512 (st'.readZmm dst) k =
@@ -778,25 +860,37 @@ theorem exec_sub2Q_zmm (dst a b zQ2 t0 t1 : Zmm) (q2 : Word)
     have hlane : lane64_512 (st3.readZmm dst) k = lane64_512 r k := by
       rw [show st3.readZmm dst = r from readZmm_setZmm_eq st2 dst r]
     rw [hlane, lane64_vpminuq, lane64_vpaddq, lane64_vpsubq, hq2 k]
-    exact sub2Q_eq_min q2 (lane64_512 va k) (lane64_512 vb k) hq4 (ha k) (hb k)
+    exact sub2Q_eq_min_uncond q2 (lane64_512 va k) (lane64_512 vb k)
   · intro z hz1 hz2 hz3
     change (((st.setZmm t0 t).setZmm t1 t2).setZmm dst r).readZmm z = st.readZmm z
     rw [readZmm_setZmm_ne _ hz1, readZmm_setZmm_ne _ hz3, readZmm_setZmm_ne _ hz2]
+
+theorem exec_sub2Q_zmm (dst a b zQ2 t0 t1 : Zmm) (q2 : Word)
+    (ht0q : t0 ≠ zQ2) (ht01 : t0 ≠ t1)
+    (_hq4 : 2 * q2.toNat < 2 ^ 64)
+    (st : Avx512State)
+    (hq2 : ∀ k : Fin 8, lane64_512 (st.readZmm zQ2) k = q2)
+    (_ha : ∀ k : Fin 8, (lane64_512 (st.readZmm a) k).toNat < q2.toNat)
+    (_hb : ∀ k : Fin 8, (lane64_512 (st.readZmm b) k).toNat < q2.toNat) :
+    ∃ st', execFlatSeq (sub2Q_zmm dst a b zQ2 t0 t1) st = .ok st' ∧
+      st'.core.registers = st.core.registers ∧ st'.core.memory = st.core.memory ∧ st'.flags = st.flags ∧
+      (∀ k : Fin 8, lane64_512 (st'.readZmm dst) k =
+        sub2Q q2 (lane64_512 (st.readZmm a) k) (lane64_512 (st.readZmm b) k)) ∧
+      (∀ z, z ≠ dst → z ≠ t0 → z ≠ t1 → st'.readZmm z = st.readZmm z) :=
+  exec_sub2Q_zmm_uncond dst a b zQ2 t0 t1 q2 ht0q ht01 st hq2
 
 /-- 6-instruction branchless 8-wide radix-2 butterfly `(add2Q q2 a b, sub2Q q2 a b)`. -/
 def butterfly2_zmm (dstAdd dstSub a b zQ2 t0 t1 : Zmm) : List FlatInstr :=
   add2Q_zmm dstAdd a b zQ2 t0 t1 ++ sub2Q_zmm dstSub a b zQ2 t0 t1
 
-theorem exec_butterfly2_zmm (dstAdd dstSub a b zQ2 t0 t1 : Zmm) (q2 : Word)
+theorem exec_butterfly2_zmm_uncond (dstAdd dstSub a b zQ2 t0 t1 : Zmm) (q2 : Word)
     (hdA_a : a ≠ dstAdd) (hdA_b : b ≠ dstAdd) (hdA_q : zQ2 ≠ dstAdd) (hdAS : dstAdd ≠ dstSub)
     (ht0a : a ≠ t0) (ht0b : b ≠ t0) (ht0q : zQ2 ≠ t0) (ht0dA : dstAdd ≠ t0)
     (ht1a : a ≠ t1) (ht1b : b ≠ t1) (ht1q : zQ2 ≠ t1) (ht1dA : dstAdd ≠ t1)
     (ht01 : t0 ≠ t1)
-    (hq4 : 2 * q2.toNat < 2 ^ 64)
+    (hq2Pos : 0 < q2.toNat)
     (st : Avx512State)
-    (hq2 : ∀ k : Fin 8, lane64_512 (st.readZmm zQ2) k = q2)
-    (ha  : ∀ k : Fin 8, (lane64_512 (st.readZmm a) k).toNat < q2.toNat)
-    (hb  : ∀ k : Fin 8, (lane64_512 (st.readZmm b) k).toNat < q2.toNat) :
+    (hq2 : ∀ k : Fin 8, lane64_512 (st.readZmm zQ2) k = q2) :
     ∃ st', execFlatSeq (butterfly2_zmm dstAdd dstSub a b zQ2 t0 t1) st = .ok st' ∧
       st'.core.registers = st.core.registers ∧ st'.core.memory = st.core.memory ∧ st'.flags = st.flags ∧
       (∀ k : Fin 8, lane64_512 (st'.readZmm dstAdd) k =
@@ -805,17 +899,35 @@ theorem exec_butterfly2_zmm (dstAdd dstSub a b zQ2 t0 t1 : Zmm) (q2 : Word)
         sub2Q q2 (lane64_512 (st.readZmm a) k) (lane64_512 (st.readZmm b) k)) ∧
       (∀ z, z ≠ dstAdd → z ≠ dstSub → z ≠ t0 → z ≠ t1 → st'.readZmm z = st.readZmm z) := by
   obtain ⟨st1, hs1, hreg1, hmem1, hfl1, hadd1, hpres1⟩ :=
-    exec_add2Q_zmm dstAdd a b zQ2 t0 t1 q2 ht0q.symm ht01 hq4 st hq2 ha hb
+    exec_add2Q_zmm_uncond dstAdd a b zQ2 t0 t1 q2 ht0q.symm ht01 hq2Pos st hq2
   obtain ⟨st2, hs2, hreg2, hmem2, hfl2, hsub2, hpres2⟩ :=
-    exec_sub2Q_zmm dstSub a b zQ2 t0 t1 q2 ht0q.symm ht01 hq4 st1
+    exec_sub2Q_zmm_uncond dstSub a b zQ2 t0 t1 q2 ht0q.symm ht01 st1
       (fun k => by rw [hpres1 zQ2 hdA_q ht0q ht1q]; exact hq2 k)
-      (fun k => by rw [hpres1 a hdA_a ht0a ht1a]; exact ha k)
-      (fun k => by rw [hpres1 b hdA_b ht0b ht1b]; exact hb k)
   refine ⟨st2, execFlatSeq_append _ _ hs1 hs2, hreg2.trans hreg1, hmem2.trans hmem1, hfl2.trans hfl1,
     ?_, ?_, ?_⟩
   · intro k; rw [hpres2 dstAdd hdAS ht0dA ht1dA]; exact hadd1 k
   · intro k; rw [hsub2 k, hpres1 a hdA_a ht0a ht1a, hpres1 b hdA_b ht0b ht1b]
   · intro z hz1 hz2 hz3 hz4; rw [hpres2 z hz2 hz3 hz4, hpres1 z hz1 hz3 hz4]
+
+theorem exec_butterfly2_zmm (dstAdd dstSub a b zQ2 t0 t1 : Zmm) (q2 : Word)
+    (hdA_a : a ≠ dstAdd) (hdA_b : b ≠ dstAdd) (hdA_q : zQ2 ≠ dstAdd) (hdAS : dstAdd ≠ dstSub)
+    (ht0a : a ≠ t0) (ht0b : b ≠ t0) (ht0q : zQ2 ≠ t0) (ht0dA : dstAdd ≠ t0)
+    (ht1a : a ≠ t1) (ht1b : b ≠ t1) (ht1q : zQ2 ≠ t1) (ht1dA : dstAdd ≠ t1)
+    (ht01 : t0 ≠ t1)
+    (_hq4 : 2 * q2.toNat < 2 ^ 64)
+    (st : Avx512State)
+    (hq2 : ∀ k : Fin 8, lane64_512 (st.readZmm zQ2) k = q2)
+    (ha  : ∀ k : Fin 8, (lane64_512 (st.readZmm a) k).toNat < q2.toNat)
+    (_hb : ∀ k : Fin 8, (lane64_512 (st.readZmm b) k).toNat < q2.toNat) :
+    ∃ st', execFlatSeq (butterfly2_zmm dstAdd dstSub a b zQ2 t0 t1) st = .ok st' ∧
+      st'.core.registers = st.core.registers ∧ st'.core.memory = st.core.memory ∧ st'.flags = st.flags ∧
+      (∀ k : Fin 8, lane64_512 (st'.readZmm dstAdd) k =
+        add2Q q2 (lane64_512 (st.readZmm a) k) (lane64_512 (st.readZmm b) k)) ∧
+      (∀ k : Fin 8, lane64_512 (st'.readZmm dstSub) k =
+        sub2Q q2 (lane64_512 (st.readZmm a) k) (lane64_512 (st.readZmm b) k)) ∧
+      (∀ z, z ≠ dstAdd → z ≠ dstSub → z ≠ t0 → z ≠ t1 → st'.readZmm z = st.readZmm z) :=
+  exec_butterfly2_zmm_uncond dstAdd dstSub a b zQ2 t0 t1 q2 hdA_a hdA_b hdA_q hdAS
+    ht0a ht0b ht0q ht0dA ht1a ht1b ht1q ht1dA ht01 (by have := ha 0; omega) st hq2
 
 /-- 14-instruction exact 8-wide 64×64 → high-64 product (`4 × vpmuludq`, zero branches,
 unconditionally bit-exact for ALL `UInt64`, works even when `a = b` or `dst ∈ {a, b}`). -/
@@ -1608,10 +1720,11 @@ def load8Pairs_add_zmm (wDst wqDst pEven pOdd : Zmm) (ptr strideReg : GPR) : Lis
   .ext (.vpunpckhqdq wqDst pEven pOdd)
 ]
 
-private theorem exec_pairStep_add (zDst : Zmm) (imm : UInt8) (ptr strideReg : GPR)
+private theorem exec_pairStep_add {Pr : Nat → Prop} (zDst : Zmm) (imm : UInt8) (ptr strideReg : GPR)
     (pPtr : Word) (pows : Array UInt64) (idx stride : Nat)
     (hidx : idx + 2 ≤ pows.size) (hno : 8 * (idx + stride) < 2 ^ 64)
-    (st : Avx512State) (hmP : MemArray st.core.memory pPtr pows)
+    (hp0 : Pr idx) (hp1 : Pr (idx + 1))
+    (st : Avx512State) (hmP : MemArrayS st.core.memory pPtr pows Pr)
     (hptr : st.core.readReg ptr = pPtr + UInt64.ofNat (8 * idx))
     (hstr : st.core.readReg strideReg = UInt64.ofNat (8 * stride)) :
     ∃ st', execFlatSeq [
@@ -1632,7 +1745,7 @@ private theorem exec_pairStep_add (zDst : Zmm) (imm : UInt8) (ptr strideReg : GP
     rip := st1.rip + UInt64.ofNat (FlatInstr.scalar { mn := .add, w := .w64, form := .MR } [.reg ptr, .reg strideReg]).encode.length
     flags := ByteEval.aluFlags .add .w64 (pPtr + UInt64.ofNat (8 * idx)) (UInt64.ofNat (8 * stride)) }
   have h1 := execFlat_vinserti64x2Mem zDst zDst (Asm.mBase ptr 0) imm v128 st
-    (by rw [mBase0_eval, hptr]; exact read128?_of_memArray hmP hidx)
+    (by rw [mBase0_eval, hptr]; exact read128?_of_memArrayS hmP hidx hp0 hp1)
   have h2 : execFlat (.scalar { mn := .add, w := .w64, form := .MR } [.reg ptr, .reg strideReg])
       (FlatInstr.scalar { mn := .add, w := .w64, form := .MR } [.reg ptr, .reg strideReg]).encode.length st1 = .ok st2 := by
     have hx := exec_addRR ptr strideReg
@@ -1648,12 +1761,13 @@ private theorem exec_pairStep_add (zDst : Zmm) (imm : UInt8) (ptr strideReg : GP
   · change st1.readZmm zDst = _; exact readZmm_setZmm_eq st zDst _
   · intro z hz; change st1.readZmm z = st.readZmm z; exact readZmm_setZmm_ne st hz _
 
-theorem exec_load8Pairs_add_zmm (wDst wqDst pEven pOdd : Zmm) (ptr strideReg : GPR)
+theorem exec_load8Pairs_add_zmm_S {Pr : Nat → Prop} (wDst wqDst pEven pOdd : Zmm) (ptr strideReg : GPR)
     (hptrNe : ptr ≠ strideReg) (hEO : pEven ≠ pOdd) (hwE : wDst ≠ pEven) (hwO : wDst ≠ pOdd)
     (hwq : wDst ≠ wqDst)
     (pPtr : Word) (pows : Array UInt64) (idx stride : Nat)
     (hs2 : 2 ≤ stride) (hp : idx + 8 * stride ≤ pows.size)
-    (st : Avx512State) (hmP : MemArray st.core.memory pPtr pows)
+    (hPr : ∀ k < 8, Pr (idx + k * stride) ∧ Pr (idx + k * stride + 1))
+    (st : Avx512State) (hmP : MemArrayS st.core.memory pPtr pows Pr)
     (hptr : st.core.readReg ptr = pPtr + UInt64.ofNat (8 * idx))
     (hstr : st.core.readReg strideReg = UInt64.ofNat (8 * stride)) :
     ∃ st', execFlatSeq (load8Pairs_add_zmm wDst wqDst pEven pOdd ptr strideReg) st = .ok st' ∧
@@ -1666,28 +1780,37 @@ theorem exec_load8Pairs_add_zmm (wDst wqDst pEven pOdd : Zmm) (ptr strideReg : G
         pows[idx + k.val * stride + 1]'(by have := k.isLt; have := Nat.mul_le_mul_right stride (show k.val ≤ 7 by omega); omega)) ∧
       (∀ z, z ≠ wDst → z ≠ wqDst → z ≠ pEven → z ≠ pOdd → st'.readZmm z = st.readZmm z) := by
   have hnoP := hmP.noWrap
+  have hpAt : ∀ k < 8, ∀ a, a = idx + k * stride → Pr a ∧ Pr (a + 1) := fun k hk a ha => ha ▸ hPr k hk
   obtain ⟨s1, hs1, hm1, hp1, hg1, he1, hz1⟩ :=
-    exec_pairStep_add pEven 0 ptr strideReg pPtr pows idx stride (by omega) (by omega) st hmP hptr hstr
+    exec_pairStep_add pEven 0 ptr strideReg pPtr pows idx stride (by omega) (by omega)
+      (hpAt 0 (by omega) _ (by omega)).1 (hpAt 0 (by omega) _ (by omega)).2 st hmP hptr hstr
   obtain ⟨s2, hs2', hm2, hp2, hg2, ho2, hz2⟩ :=
     exec_pairStep_add pOdd 0 ptr strideReg pPtr pows (idx + stride) stride (by omega) (by omega)
+      (hpAt 1 (by omega) _ (by omega)).1 (hpAt 1 (by omega) _ (by omega)).2
       s1 (by rw [hm1]; exact hmP) hp1 (by rw [hg1 _ hptrNe.symm]; exact hstr)
   obtain ⟨s3, hs3, hm3, hp3, hg3, he3, hz3⟩ :=
     exec_pairStep_add pEven 1 ptr strideReg pPtr pows (idx + stride + stride) stride (by omega) (by omega)
+      (hpAt 2 (by omega) _ (by omega)).1 (hpAt 2 (by omega) _ (by omega)).2
       s2 (by rw [hm2, hm1]; exact hmP) hp2 (by rw [hg2 _ hptrNe.symm, hg1 _ hptrNe.symm]; exact hstr)
   obtain ⟨s4, hs4, hm4, hp4, hg4, ho4, hz4⟩ :=
     exec_pairStep_add pOdd 1 ptr strideReg pPtr pows (idx + stride + stride + stride) stride (by omega) (by omega)
+      (hpAt 3 (by omega) _ (by omega)).1 (hpAt 3 (by omega) _ (by omega)).2
       s3 (by rw [hm3, hm2, hm1]; exact hmP) hp3 (by rw [hg3 _ hptrNe.symm, hg2 _ hptrNe.symm, hg1 _ hptrNe.symm]; exact hstr)
   obtain ⟨s5, hs5, hm5, hp5, hg5, he5, hz5⟩ :=
     exec_pairStep_add pEven 2 ptr strideReg pPtr pows (idx + stride + stride + stride + stride) stride (by omega) (by omega)
+      (hpAt 4 (by omega) _ (by omega)).1 (hpAt 4 (by omega) _ (by omega)).2
       s4 (by rw [hm4, hm3, hm2, hm1]; exact hmP) hp4 (by rw [hg4 _ hptrNe.symm, hg3 _ hptrNe.symm, hg2 _ hptrNe.symm, hg1 _ hptrNe.symm]; exact hstr)
   obtain ⟨s6, hs6, hm6, hp6, hg6, ho6, hz6⟩ :=
     exec_pairStep_add pOdd 2 ptr strideReg pPtr pows (idx + stride + stride + stride + stride + stride) stride (by omega) (by omega)
+      (hpAt 5 (by omega) _ (by omega)).1 (hpAt 5 (by omega) _ (by omega)).2
       s5 (by rw [hm5, hm4, hm3, hm2, hm1]; exact hmP) hp5 (by rw [hg5 _ hptrNe.symm, hg4 _ hptrNe.symm, hg3 _ hptrNe.symm, hg2 _ hptrNe.symm, hg1 _ hptrNe.symm]; exact hstr)
   obtain ⟨s7, hs7, hm7, hp7, hg7, he7, hz7⟩ :=
     exec_pairStep_add pEven 3 ptr strideReg pPtr pows (idx + stride + stride + stride + stride + stride + stride) stride (by omega) (by omega)
+      (hpAt 6 (by omega) _ (by omega)).1 (hpAt 6 (by omega) _ (by omega)).2
       s6 (by rw [hm6, hm5, hm4, hm3, hm2, hm1]; exact hmP) hp6 (by rw [hg6 _ hptrNe.symm, hg5 _ hptrNe.symm, hg4 _ hptrNe.symm, hg3 _ hptrNe.symm, hg2 _ hptrNe.symm, hg1 _ hptrNe.symm]; exact hstr)
   obtain ⟨s8, hs8, hm8, hp8, hg8, ho8, hz8⟩ :=
     exec_pairStep_add pOdd 3 ptr strideReg pPtr pows (idx + stride + stride + stride + stride + stride + stride + stride) stride (by omega) (by omega)
+      (hpAt 7 (by omega) _ (by omega)).1 (hpAt 7 (by omega) _ (by omega)).2
       s7 (by rw [hm7, hm6, hm5, hm4, hm3, hm2, hm1]; exact hmP) hp7 (by rw [hg7 _ hptrNe.symm, hg6 _ hptrNe.symm, hg5 _ hptrNe.symm, hg4 _ hptrNe.symm, hg3 _ hptrNe.symm, hg2 _ hptrNe.symm, hg1 _ hptrNe.symm]; exact hstr)
   let vw := vec512UnpckLo64 (s8.readZmm pEven) (s8.readZmm pOdd)
   let vwq := vec512UnpckHi64 (s8.readZmm pEven) (s8.readZmm pOdd)
@@ -1753,6 +1876,26 @@ theorem exec_load8Pairs_add_zmm (wDst wqDst pEven pOdd : Zmm) (ptr strideReg : G
       ((hz8 z hzo).trans ((hz7 z hze).trans ((hz6 z hzo).trans ((hz5 z hze).trans
         ((hz4 z hzo).trans ((hz3 z hze).trans ((hz2 z hzo).trans (hz1 z hze)))))))))
 
+theorem exec_load8Pairs_add_zmm (wDst wqDst pEven pOdd : Zmm) (ptr strideReg : GPR)
+    (hptrNe : ptr ≠ strideReg) (hEO : pEven ≠ pOdd) (hwE : wDst ≠ pEven) (hwO : wDst ≠ pOdd)
+    (hwq : wDst ≠ wqDst)
+    (pPtr : Word) (pows : Array UInt64) (idx stride : Nat)
+    (hs2 : 2 ≤ stride) (hp : idx + 8 * stride ≤ pows.size)
+    (st : Avx512State) (hmP : MemArray st.core.memory pPtr pows)
+    (hptr : st.core.readReg ptr = pPtr + UInt64.ofNat (8 * idx))
+    (hstr : st.core.readReg strideReg = UInt64.ofNat (8 * stride)) :
+    ∃ st', execFlatSeq (load8Pairs_add_zmm wDst wqDst pEven pOdd ptr strideReg) st = .ok st' ∧
+      st'.core.memory = st.core.memory ∧
+      st'.core.readReg ptr = pPtr + UInt64.ofNat (8 * (idx + 8 * stride)) ∧
+      (∀ g, g ≠ ptr → st'.core.readReg g = st.core.readReg g) ∧
+      (∀ k : Fin 8, lane64_512 (st'.readZmm wDst) k =
+        pows[idx + k.val * stride]'(by have := k.isLt; have := Nat.mul_le_mul_right stride (show k.val ≤ 7 by omega); omega)) ∧
+      (∀ k : Fin 8, lane64_512 (st'.readZmm wqDst) k =
+        pows[idx + k.val * stride + 1]'(by have := k.isLt; have := Nat.mul_le_mul_right stride (show k.val ≤ 7 by omega); omega)) ∧
+      (∀ z, z ≠ wDst → z ≠ wqDst → z ≠ pEven → z ≠ pOdd → st'.readZmm z = st.readZmm z) :=
+  exec_load8Pairs_add_zmm_S (Pr := fun _ => True) wDst wqDst pEven pOdd ptr strideReg
+    hptrNe hEO hwE hwO hwq pPtr pows idx stride hs2 hp (fun _ _ => ⟨trivial, trivial⟩) st hmP.toS hptr hstr
+
 /-- 18-instruction zero-table 8-pair reverse strided twiddle loader (`sub ptr, strideReg`),
 de-interleaving `pows[pos - k*stride]` into `wDst` and `pows[pos - k*stride + 1]` into `wqDst`,
 and decrementing `ptr` by `8 * stride` limbs (for DIT)! -/
@@ -1777,10 +1920,11 @@ def load8Pairs_sub_zmm (wDst wqDst pEven pOdd : Zmm) (ptr strideReg : GPR) : Lis
   .ext (.vpunpckhqdq wqDst pEven pOdd)
 ]
 
-private theorem exec_pairStep_sub (zDst : Zmm) (imm : UInt8) (ptr strideReg : GPR)
+private theorem exec_pairStep_sub {Pr : Nat → Prop} (zDst : Zmm) (imm : UInt8) (ptr strideReg : GPR)
     (pPtr : Word) (pows : Array UInt64) (pos stride : Nat)
     (hpos : pos + 2 ≤ pows.size) (hle : stride ≤ pos) (hno : 8 * pos < 2 ^ 64)
-    (st : Avx512State) (hmP : MemArray st.core.memory pPtr pows)
+    (hp0 : Pr pos) (hp1 : Pr (pos + 1))
+    (st : Avx512State) (hmP : MemArrayS st.core.memory pPtr pows Pr)
     (hptr : st.core.readReg ptr = pPtr + UInt64.ofNat (8 * pos))
     (hstr : st.core.readReg strideReg = UInt64.ofNat (8 * stride)) :
     ∃ st', execFlatSeq [
@@ -1801,7 +1945,7 @@ private theorem exec_pairStep_sub (zDst : Zmm) (imm : UInt8) (ptr strideReg : GP
     rip := st1.rip + UInt64.ofNat (FlatInstr.scalar { mn := .sub, w := .w64, form := .MR } [.reg ptr, .reg strideReg]).encode.length
     flags := ByteEval.aluFlags .sub .w64 (pPtr + UInt64.ofNat (8 * pos)) (UInt64.ofNat (8 * stride)) }
   have h1 := execFlat_vinserti64x2Mem zDst zDst (Asm.mBase ptr 0) imm v128 st
-    (by rw [mBase0_eval, hptr]; exact read128?_of_memArray hmP hpos)
+    (by rw [mBase0_eval, hptr]; exact read128?_of_memArrayS hmP hpos hp0 hp1)
   have h2 : execFlat (.scalar { mn := .sub, w := .w64, form := .MR } [.reg ptr, .reg strideReg])
       (FlatInstr.scalar { mn := .sub, w := .w64, form := .MR } [.reg ptr, .reg strideReg]).encode.length st1 = .ok st2 := by
     have hx := exec_subRR ptr strideReg
@@ -1817,12 +1961,13 @@ private theorem exec_pairStep_sub (zDst : Zmm) (imm : UInt8) (ptr strideReg : GP
   · change st1.readZmm zDst = _; exact readZmm_setZmm_eq st zDst _
   · intro z hz; change st1.readZmm z = st.readZmm z; exact readZmm_setZmm_ne st hz _
 
-theorem exec_load8Pairs_sub_zmm (wDst wqDst pEven pOdd : Zmm) (ptr strideReg : GPR)
+theorem exec_load8Pairs_sub_zmm_S {Pr : Nat → Prop} (wDst wqDst pEven pOdd : Zmm) (ptr strideReg : GPR)
     (hptrNe : ptr ≠ strideReg) (hEO : pEven ≠ pOdd) (hwE : wDst ≠ pEven) (hwO : wDst ≠ pOdd)
     (hwq : wDst ≠ wqDst)
     (pPtr : Word) (pows : Array UInt64) (pos stride : Nat)
     (hposHi : pos + 2 ≤ pows.size) (hposLo : 8 * stride ≤ pos)
-    (st : Avx512State) (hmP : MemArray st.core.memory pPtr pows)
+    (hPr : ∀ k < 8, Pr (pos - k * stride) ∧ Pr (pos - k * stride + 1))
+    (st : Avx512State) (hmP : MemArrayS st.core.memory pPtr pows Pr)
     (hptr : st.core.readReg ptr = pPtr + UInt64.ofNat (8 * pos))
     (hstr : st.core.readReg strideReg = UInt64.ofNat (8 * stride)) :
     ∃ st', execFlatSeq (load8Pairs_sub_zmm wDst wqDst pEven pOdd ptr strideReg) st = .ok st' ∧
@@ -1835,28 +1980,37 @@ theorem exec_load8Pairs_sub_zmm (wDst wqDst pEven pOdd : Zmm) (ptr strideReg : G
         pows[pos - k.val * stride + 1]'(by have := k.isLt; omega)) ∧
       (∀ z, z ≠ wDst → z ≠ wqDst → z ≠ pEven → z ≠ pOdd → st'.readZmm z = st.readZmm z) := by
   have hnoP := hmP.noWrap
+  have hpAt : ∀ k < 8, ∀ a, a = pos - k * stride → Pr a ∧ Pr (a + 1) := fun k hk a ha => ha ▸ hPr k hk
   obtain ⟨s1, hs1, hm1, hp1, hg1, he1, hz1⟩ :=
-    exec_pairStep_sub pEven 0 ptr strideReg pPtr pows pos stride (by omega) (by omega) (by omega) st hmP hptr hstr
+    exec_pairStep_sub pEven 0 ptr strideReg pPtr pows pos stride (by omega) (by omega) (by omega)
+      (hpAt 0 (by omega) _ (by omega)).1 (hpAt 0 (by omega) _ (by omega)).2 st hmP hptr hstr
   obtain ⟨s2, hs2', hm2, hp2, hg2, ho2, hz2⟩ :=
     exec_pairStep_sub pOdd 0 ptr strideReg pPtr pows (pos - stride) stride (by omega) (by omega) (by omega)
+      (hpAt 1 (by omega) _ (by omega)).1 (hpAt 1 (by omega) _ (by omega)).2
       s1 (by rw [hm1]; exact hmP) hp1 (by rw [hg1 _ hptrNe.symm]; exact hstr)
   obtain ⟨s3, hs3, hm3, hp3, hg3, he3, hz3⟩ :=
     exec_pairStep_sub pEven 1 ptr strideReg pPtr pows (pos - stride - stride) stride (by omega) (by omega) (by omega)
+      (hpAt 2 (by omega) _ (by omega)).1 (hpAt 2 (by omega) _ (by omega)).2
       s2 (by rw [hm2, hm1]; exact hmP) hp2 (by rw [hg2 _ hptrNe.symm, hg1 _ hptrNe.symm]; exact hstr)
   obtain ⟨s4, hs4, hm4, hp4, hg4, ho4, hz4⟩ :=
     exec_pairStep_sub pOdd 1 ptr strideReg pPtr pows (pos - stride - stride - stride) stride (by omega) (by omega) (by omega)
+      (hpAt 3 (by omega) _ (by omega)).1 (hpAt 3 (by omega) _ (by omega)).2
       s3 (by rw [hm3, hm2, hm1]; exact hmP) hp3 (by rw [hg3 _ hptrNe.symm, hg2 _ hptrNe.symm, hg1 _ hptrNe.symm]; exact hstr)
   obtain ⟨s5, hs5, hm5, hp5, hg5, he5, hz5⟩ :=
     exec_pairStep_sub pEven 2 ptr strideReg pPtr pows (pos - stride - stride - stride - stride) stride (by omega) (by omega) (by omega)
+      (hpAt 4 (by omega) _ (by omega)).1 (hpAt 4 (by omega) _ (by omega)).2
       s4 (by rw [hm4, hm3, hm2, hm1]; exact hmP) hp4 (by rw [hg4 _ hptrNe.symm, hg3 _ hptrNe.symm, hg2 _ hptrNe.symm, hg1 _ hptrNe.symm]; exact hstr)
   obtain ⟨s6, hs6, hm6, hp6, hg6, ho6, hz6⟩ :=
     exec_pairStep_sub pOdd 2 ptr strideReg pPtr pows (pos - stride - stride - stride - stride - stride) stride (by omega) (by omega) (by omega)
+      (hpAt 5 (by omega) _ (by omega)).1 (hpAt 5 (by omega) _ (by omega)).2
       s5 (by rw [hm5, hm4, hm3, hm2, hm1]; exact hmP) hp5 (by rw [hg5 _ hptrNe.symm, hg4 _ hptrNe.symm, hg3 _ hptrNe.symm, hg2 _ hptrNe.symm, hg1 _ hptrNe.symm]; exact hstr)
   obtain ⟨s7, hs7, hm7, hp7, hg7, he7, hz7⟩ :=
     exec_pairStep_sub pEven 3 ptr strideReg pPtr pows (pos - stride - stride - stride - stride - stride - stride) stride (by omega) (by omega) (by omega)
+      (hpAt 6 (by omega) _ (by omega)).1 (hpAt 6 (by omega) _ (by omega)).2
       s6 (by rw [hm6, hm5, hm4, hm3, hm2, hm1]; exact hmP) hp6 (by rw [hg6 _ hptrNe.symm, hg5 _ hptrNe.symm, hg4 _ hptrNe.symm, hg3 _ hptrNe.symm, hg2 _ hptrNe.symm, hg1 _ hptrNe.symm]; exact hstr)
   obtain ⟨s8, hs8, hm8, hp8, hg8, ho8, hz8⟩ :=
     exec_pairStep_sub pOdd 3 ptr strideReg pPtr pows (pos - stride - stride - stride - stride - stride - stride - stride) stride (by omega) (by omega) (by omega)
+      (hpAt 7 (by omega) _ (by omega)).1 (hpAt 7 (by omega) _ (by omega)).2
       s7 (by rw [hm7, hm6, hm5, hm4, hm3, hm2, hm1]; exact hmP) hp7 (by rw [hg7 _ hptrNe.symm, hg6 _ hptrNe.symm, hg5 _ hptrNe.symm, hg4 _ hptrNe.symm, hg3 _ hptrNe.symm, hg2 _ hptrNe.symm, hg1 _ hptrNe.symm]; exact hstr)
   let vw := vec512UnpckLo64 (s8.readZmm pEven) (s8.readZmm pOdd)
   let vwq := vec512UnpckHi64 (s8.readZmm pEven) (s8.readZmm pOdd)
@@ -1921,5 +2075,25 @@ theorem exec_load8Pairs_sub_zmm (wDst wqDst pEven pOdd : Zmm) (ptr strideReg : G
     exact (readZmm_setZmm_ne s9 hzwq vwq).trans ((readZmm_setZmm_ne s8 hzw vw).trans
       ((hz8 z hzo).trans ((hz7 z hze).trans ((hz6 z hzo).trans ((hz5 z hze).trans
         ((hz4 z hzo).trans ((hz3 z hze).trans ((hz2 z hzo).trans (hz1 z hze)))))))))
+
+theorem exec_load8Pairs_sub_zmm (wDst wqDst pEven pOdd : Zmm) (ptr strideReg : GPR)
+    (hptrNe : ptr ≠ strideReg) (hEO : pEven ≠ pOdd) (hwE : wDst ≠ pEven) (hwO : wDst ≠ pOdd)
+    (hwq : wDst ≠ wqDst)
+    (pPtr : Word) (pows : Array UInt64) (pos stride : Nat)
+    (hposHi : pos + 2 ≤ pows.size) (hposLo : 8 * stride ≤ pos)
+    (st : Avx512State) (hmP : MemArray st.core.memory pPtr pows)
+    (hptr : st.core.readReg ptr = pPtr + UInt64.ofNat (8 * pos))
+    (hstr : st.core.readReg strideReg = UInt64.ofNat (8 * stride)) :
+    ∃ st', execFlatSeq (load8Pairs_sub_zmm wDst wqDst pEven pOdd ptr strideReg) st = .ok st' ∧
+      st'.core.memory = st.core.memory ∧
+      st'.core.readReg ptr = pPtr + UInt64.ofNat (8 * (pos - 8 * stride)) ∧
+      (∀ g, g ≠ ptr → st'.core.readReg g = st.core.readReg g) ∧
+      (∀ k : Fin 8, lane64_512 (st'.readZmm wDst) k =
+        pows[pos - k.val * stride]'(by have := k.isLt; omega)) ∧
+      (∀ k : Fin 8, lane64_512 (st'.readZmm wqDst) k =
+        pows[pos - k.val * stride + 1]'(by have := k.isLt; omega)) ∧
+      (∀ z, z ≠ wDst → z ≠ wqDst → z ≠ pEven → z ≠ pOdd → st'.readZmm z = st.readZmm z) :=
+  exec_load8Pairs_sub_zmm_S (Pr := fun _ => True) wDst wqDst pEven pOdd ptr strideReg
+    hptrNe hEO hwE hwO hwq pPtr pows pos stride hposHi hposLo (fun _ _ => ⟨trivial, trivial⟩) st hmP.toS hptr hstr
 
 end IxCC.X86.IxMP.Avx512Macros

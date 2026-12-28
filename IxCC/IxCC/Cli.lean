@@ -13,6 +13,10 @@ import IxCC.Exe.Cert.CellsGrounded
 import IxCC.Cli.Thread
 import IxCC.Recheck.Rc.CellsAsserts
 import IxCC.X86.FuelSafepoint
+import IxCC.X86.ExternBlob
+import IxCC.X86.ExternStep
+import IxCC.X86.IxMP.CertBlobs
+import IxCC.Xv.ExternLower
 import IxCK.Host.Limits
 
 /-! # The `ixcc` command line
@@ -123,6 +127,7 @@ structure Options where
   certLevel : X86.Exe.Cert.CertLevel := .grounded
   certLevelExplicit : Bool := false
   isa : Option Xv.Select.IsaTarget := none
+  externFfi : List FilePath := []
   ixosFuel : Bool := false
   ixosSlab : Bool := false
   kernel : List (Ix.Kernel.Host.Setting × String) := []
@@ -133,15 +138,15 @@ def usage : String :=
     "usage:",
     "  ixcc compile CLOSURE.ixe [--root NAME|ADDR|NAME=ADDR]... -o OUT.o",
     "      [--rc auto|on] [--no-opt] [--certified|--grounded|--uncertified|--replay-only]",
-    "      [--isa base|modern|avx512] [--cert FILE] [--emit-cert FILE]",
+    "      [--isa base|modern|avx512] [--extern-ffi FILE.ixffi]... [--cert FILE] [--emit-cert FILE]",
     "      [--dump-ir natcells] [--stats]",
     "      [--exe FILE [--no-embed-cert] [--stdin] [--stack BYTES] [--region BYTES]]",
     "  ixcc check-cert CLOSURE.ixe [--root NAME|ADDR|NAME=ADDR]... --cert FILE",
-    "      [--stdin] [--isa base|modern|avx512] [-o OUT.o] [--stats]",
+    "      [--stdin] [--isa base|modern|avx512] [--extern-ffi FILE.ixffi]... [-o OUT.o] [--stats]",
     "  ixcc verify-exe FILE [--closure CLOSURE.ixe] [--root NAME|ADDR|NAME=ADDR]...",
     "      [--cert FILE] [--certified|--grounded|--uncertified|--replay-only]",
     "      [--stack BYTES] [--region BYTES] [--expect-target ADDR] [--expect-env ADDR]",
-    "      [--isa base|modern|avx512] [--stats] [--ixon]",
+    "      [--isa base|modern|avx512] [--extern-ffi FILE.ixffi]... [--stats] [--ixon]",
     "backend: trap-free arbitrary-precision counted-cells (--nat-cells is an idempotent alias);",
     "      certified validated LIR SSA optimization is enabled by default (--no-opt to disable).",
     "certification levels (compile and verify-exe; recorded in .ix.cert trailers):",
@@ -179,7 +184,8 @@ def setCertLevel (o : Options) (lvl : X86.Exe.Cert.CertLevel) : Except String Op
 
 def parseRest (o : Options) : List String → Except String Options
   | [] =>
-    pure { o with roots := o.roots.reverse, dumps := o.dumps.reverse, kernel := o.kernel.reverse }
+    pure { o with roots := o.roots.reverse, dumps := o.dumps.reverse,
+                  kernel := o.kernel.reverse, externFfi := o.externFfi.reverse }
   | "--closure" :: f :: rest => parseRest { o with closure := some f } rest
   | "--root" :: n :: rest => parseRest { o with roots := n :: o.roots } rest
   | "-o" :: f :: rest => parseRest { o with out := some f } rest
@@ -247,6 +253,8 @@ def parseRest (o : Options) : List String → Except String Options
     | "modern" => parseRest { o with isa := some .modern } rest
     | "avx512" => parseRest { o with isa := some .avx512 } rest
     | _ => throw s!"--isa takes base, modern, or avx512, not {t}"
+  | "--extern-ffi" :: f :: rest =>
+    parseRest { o with externFfi := f :: o.externFfi } rest
   | "--stack" :: n :: rest =>
     match n.toNat? with
     | some b => parseRest { o with layout := { o.layout with stack := b }, layoutGiven := true } rest
@@ -269,7 +277,7 @@ def Options.outputs (o : Options) : List FilePath :=
 
 /-- The files a run reads, as given. -/
 def Options.inputs (o : Options) : List FilePath :=
-  [o.closure, o.cert].filterMap id
+  [o.closure, o.cert].filterMap id ++ o.externFfi
 
 /-- A path as written, without its `.` components and repeated separators. -/
 def pathKey (f : FilePath) : String :=
@@ -638,19 +646,77 @@ private def withCellsDirectHint (e : Err) : Err :=
     { e with message := s!"{e.message}; pass --replay-only to accept a replay-only object" }
   else e
 
+/-! ## Argument-Carrying FFI (`--extern-ffi` & Built-In `IxMP` Table) -/
+
+/-- Extract the optional `Ixon.Address → List String` metadata table from `env`
+(empty on anonymous closures). -/
+def extractAddrNamesOfEnv (env : Ixon.V3.Env) : Std.HashMap Ixon.Address (List String) :=
+  match Src.AutoHints.extractNamedMap env with
+  | .ok m => Xv.ExternLower.invertNamedMap m
+  | .error _ => {}
+
+/-- Decode and fail-closed validate one `.ixffi` (`AccFfiArtifact`) file against `allowedMask`:
+checks canonical `E9 17 00 06` wire encoding, `B2M16` `codeHash64`, non-header-only Pure-`v7`
+STARK envelope (`F9 00`/`F9 02`, `> 141` B), `ExternBlob.wellFormed`, static CFG/`rsp` safety
+(`X86.Stream.checkBlobSafe`, rejecting `pop rsp`, `call`, `syscall`, unaligned stack/jumps,
+and trailing bytes), and ISA feature mask compatibility. -/
+def loadExternFfiFile (path : FilePath) (allowedMask : UInt64) :
+    ExceptT Failure IO X86.ExternEntry := do
+  let bytes ← phase .usage (readBin path)
+  let art ← match X86.decodeAccFfiArtifact bytes with
+    | .ok a => pure a
+    | .error msg => failure .rejected (cliErr "extern.ffi.decode" s!"{path}: {msg}")
+  let blob ← match art.toExternBlob with
+    | .ok b => pure b
+    | .error msg => failure .rejected (cliErr "extern.ffi.blob" s!"{path}: {msg}")
+  unless X86.Stream.checkBlobSafe blob do
+    failure .rejected (cliErr "extern.ffi.cfg"
+      s!"{path}: blob '{blob.symbolName}' failed static CFG / rsp-depth safety validation")
+  unless (blob.abi.isaFeatureMask &&& (~~~allowedMask)) == 0 do
+    failure .rejected (cliErr "extern.ffi.isa"
+      s!"{path}: blob '{blob.symbolName}' requires ISA feature mask 0x{String.ofList (Nat.toDigits 16 blob.abi.isaFeatureMask.toNat)}, \
+        exceeding allowed mask 0x{String.ofList (Nat.toDigits 16 allowedMask.toNat)}")
+  pure {
+    blob
+    specConstAddr := some art.claim.specConstAddr
+    declNames := [art.claim.symbolName]
+    adapterTag := "direct"
+  }
+
+/-- Load all `--extern-ffi` `.ixffi` files fail-closed under `allowedMask`. -/
+def loadExternFfiTable (paths : List FilePath) (allowedMask : UInt64) :
+    ExceptT Failure IO X86.ExternTable := do
+  let mut entries : Array X86.ExternEntry := Array.mkEmpty paths.length
+  for p in paths do
+    let e ← loadExternFfiFile p allowedMask
+    entries := entries.push e
+  pure ⟨entries⟩
+
+/-- Effective certified `ExternTable` for target `isa?`: `.base` uses user `--extern-ffi`
+entries only (zero built-in `IxMP` externs, 100% pure Lean portable); `.modern` and `.avx512`
+prepend the 16 Stage-1 proved built-in `IxMP` blobs (automatically filtered by `allowedIsaMask`). -/
+def effectiveExternTable (isa? : Option Xv.Select.IsaTarget) (extra : X86.ExternTable) :
+    X86.ExternTable :=
+  match isa? with
+  | none | some .base => extra
+  | some .modern | some .avx512 =>
+      X86.IxMP.CertBlobs.ixmpBuiltInExternTable.append extra
+
 /-- Pure certified counted-cells compiler/replayer: produces (or decodes) a `CellsCert` /
 `CellsOptCert` (plain argv-`Nat` or `--stdin` `ByteArray`), enforces `DefAsserts` and written
 `@borrowed`/`@unique` contracts, verifies grounded direct objects (`-o`) via `Compile.CellsDirect`,
-and when `o.exe` is requested builds and self-verifies the ELF as a grounded Mode `0x03`
-`.ix.cert` image or a replay-only trailed/core executable. -/
+and when `o.exe` is requested builds and self-verifies the ELF as a grounded Mode `0x03` /
+Mode `0x04` `.ix.cert` image or a replay-only trailed/core executable. -/
 def compileCellsCertifiedCore (o : Options) (cfg : Config) (inp : Input)
     (certBytes? : Option ByteArray)
     (envBytes : ByteArray := ByteArray.empty)
     (eqBytes : ByteArray := ByteArray.empty)
     (certRoots : List String := [])
-    (limits : Ix.Kernel.Admission.Limits := Src.KernelFront.defaultLimits) :
+    (limits : Ix.Kernel.Admission.Limits := Src.KernelFront.defaultLimits)
+    (externTable : X86.ExternTable := .empty) :
     Except Err (ByteArray × RcReplay.CellsArtifact × Option ByteArray × Bool ×
       Option CompileClaim × Option IxCC.Correct.Abi × Option String) := do
+  let addrNames := extractAddrNamesOfEnv inp.env
   let groundedExe :=
     o.command == "compile" && o.effectiveCertLevel == .grounded && o.embedCert && o.exe.isSome
   let cfgStart :=
@@ -667,23 +733,29 @@ def compileCellsCertifiedCore (o : Options) (cfg : Config) (inp : Input)
         let cert ← RcReplay.decodeCells certBytes
         let art ←
           if o.stdin then do
-            let a ← RcReplay.runCellsBytes cfg' lib.input.program cert lib.entries lib.nUser lib.diags
+            let a ← RcReplay.runCellsBytesWithExterns externTable addrNames cfg'
+              lib.input.program cert lib.entries lib.nUser lib.diags
             Recheck.DefAsserts.checkCellsWithReading lib.input.kernel.rd a cert
             pure a
-          else
-            Recheck.DefAsserts.runCellsWithReading cfg' lib.input.program
-              lib.input.kernel.rd cert lib.entries lib.nUser lib.diags
+          else do
+            let a ← RcReplay.runCellsWithExterns externTable addrNames cfg'
+              lib.input.program cert lib.entries lib.nUser lib.diags
+            Recheck.DefAsserts.checkCellsWithReading lib.input.kernel.rd a cert
+            pure a
         pure (cfg', lib, certBytes, Exe.Cert.CellsGroundedCert.unopt cert, art, false)
       | some .cellsOpt =>
         let cert ← RcReplay.decodeCellsOpt certBytes
         let art ←
           if o.stdin then do
-            let a ← RcReplay.runOptCellsBytes cfg' lib.input.program cert lib.entries lib.nUser lib.diags
+            let a ← RcReplay.runOptCellsBytesWithExterns externTable addrNames cfg'
+              lib.input.program cert lib.entries lib.nUser lib.diags
             Recheck.DefAsserts.checkOptCellsWithReading lib.input.kernel.rd a cert
             pure a
-          else
-            Recheck.DefAsserts.runOptCellsWithReading cfg' lib.input.program
-              lib.input.kernel.rd cert lib.entries lib.nUser lib.diags
+          else do
+            let a ← RcReplay.runOptCellsWithExterns externTable addrNames cfg'
+              lib.input.program cert lib.entries lib.nUser lib.diags
+            Recheck.DefAsserts.checkOptCellsWithReading lib.input.kernel.rd a cert
+            pure a
         pure (cfg', lib, certBytes, Exe.Cert.CellsGroundedCert.opt cert, art, true)
       | none =>
         throw { stage := .cert, code := "cert.parse",
@@ -692,16 +764,20 @@ def compileCellsCertifiedCore (o : Options) (cfg : Config) (inp : Input)
       if o.opt then
         withRetry cfgStart fun cfgAttempt => do
           let (lib, cert, art) ←
-            if o.stdin then RcReplay.produceOptCellsBytesPrepared cfgAttempt inp
-            else RcReplay.produceOptCellsPrepared cfgAttempt inp
+            if o.stdin then
+              RcReplay.produceOptCellsBytesPrepared cfgAttempt inp {} externTable addrNames
+            else
+              RcReplay.produceOptCellsPrepared cfgAttempt inp {} externTable addrNames
           Recheck.DefAsserts.checkOptCellsWithReading lib.input.kernel.rd art cert
           pure (cfgAttempt.forInput lib.input, lib, RcReplay.encodeCellsOpt cert,
             Exe.Cert.CellsGroundedCert.opt cert, art, true)
       else
         withRetry cfgStart fun cfgAttempt => do
           let (lib, cert, art) ←
-            if o.stdin then RcReplay.produceCellsBytesPrepared cfgAttempt inp
-            else RcReplay.produceCellsPrepared cfgAttempt inp
+            if o.stdin then
+              RcReplay.produceCellsBytesPrepared cfgAttempt inp {} externTable addrNames
+            else
+              RcReplay.produceCellsPrepared cfgAttempt inp {} externTable addrNames
           Recheck.DefAsserts.checkCellsWithReading lib.input.kernel.rd art cert
           pure (cfgAttempt.forInput lib.input, lib, RcReplay.encodeCells cert,
             Exe.Cert.CellsGroundedCert.unopt cert, art, false)
@@ -735,12 +811,14 @@ def compileCellsCertifiedCore (o : Options) (cfg : Config) (inp : Input)
         if useV4 then
           let (shipped, claim) ← Exe.Cert.buildCellsGroundedBytesExeV4 inp certRoots isOpt
             (o.isa.getD .base) certBytes art o.layout envBytes eqBytes shapeBytes
-          let vg ← Exe.Cert.verifyCellsExeBytesGroundedBytesV4 shipped none none limits
+          let vg ← Exe.Cert.verifyCellsExeBytesGroundedBytesV4WithExterns externTable
+            extractAddrNamesOfEnv shipped none none limits
           pure (certBytes, art, some shipped, isOpt, some claim, some vg.abi, none)
         else
           let (shipped, claim) ← Exe.Cert.buildCellsGroundedBytesExe inp certRoots isOpt isaNonBase
             certBytes art o.layout envBytes eqBytes shapeBytes
-          let vg ← Exe.Cert.verifyCellsExeBytesGroundedBytes shipped none none limits
+          let vg ← Exe.Cert.verifyCellsExeBytesGroundedBytesWithExterns externTable
+            extractAddrNamesOfEnv shipped none none limits
           pure (certBytes, art, some shipped, isOpt, some claim, some vg.abi, none)
       else
         let scScalar := SrcShape.Produce.produceAll art.src (art.src.roots.map (·.2))
@@ -766,12 +844,14 @@ def compileCellsCertifiedCore (o : Options) (cfg : Config) (inp : Input)
         if useV4 then
           let (shipped, claim) ← Exe.Cert.buildCellsGroundedExeV4 inp certRoots isOpt
             (o.isa.getD .base) certBytes art o.layout envBytes eqBytes shapeBytes
-          let vg ← Exe.Cert.verifyCellsExeBytesGroundedV4 shipped none none limits
+          let vg ← Exe.Cert.verifyCellsExeBytesGroundedV4WithExterns externTable
+            extractAddrNamesOfEnv shipped none none limits
           pure (certBytes, art, some shipped, isOpt, some claim, some vg.abi, none)
         else
           let (shipped, claim) ← Exe.Cert.buildCellsGroundedExe inp certRoots isOpt isaNonBase
             certBytes art o.layout envBytes eqBytes shapeBytes
-          let vg ← Exe.Cert.verifyCellsExeBytesGrounded shipped none none limits
+          let vg ← Exe.Cert.verifyCellsExeBytesGroundedWithExterns externTable
+            extractAddrNamesOfEnv shipped none none limits
           pure (certBytes, art, some shipped, isOpt, some claim, some vg.abi, none)
     else if o.stdin then
       let ⟨_, ce⟩ ← RcReplay.buildCellsBytesExe art o.layout
@@ -861,17 +941,35 @@ private def verifyMode03Plan (o : Options) (limits : Ix.Kernel.Admission.Limits)
   let extEnv? ← phase .usage (match o.closure with
     | some cf => some <$> readBin cf
     | none => pure none)
-  let ((isStdin, isOpt, claim, abi, layout, rootNames, art, coreSize, payloadSize, objectSize),
-      tVerify) ← phase .rejected (timed (lift fun _ => do
+  let payloadHdr ← phase .rejected (lift fun _ => do
     let (_, payloadBytes) ← (Exe.Cert.extractTrailerStrict exeBytes).mapError fun e =>
       { stage := .exe, code := "exe.cert.trailer", message := e.render }
-    let payload ← Exe.Cert.CellsGroundedPayload.decode payloadBytes
-    if payload.isStdin then
-      let vg ← Exe.Cert.verifyCellsExeBytesGroundedBytes exeBytes extEnv? none limits
+    Exe.Cert.CellsGroundedPayload.decode payloadBytes)
+  let effIsa : Xv.Select.IsaTarget := if payloadHdr.isaV3 then .modern else .base
+  let extraExterns ← loadExternFfiTable o.externFfi (Xv.ExternLower.allowedIsaMask (some effIsa))
+  let effExterns := effectiveExternTable (some effIsa) extraExterns
+  let ((isStdin, isOpt, claim, abi, layout, rootNames, art, coreSize, payloadSize, objectSize),
+      tVerify) ← phase .rejected (timed (lift fun _ => do
+    if payloadHdr.isStdin then
+      let res := Exe.Cert.verifyCellsExeBytesGroundedBytesWithExterns effExterns
+        extractAddrNamesOfEnv exeBytes extEnv? none limits
+      let vg ← match res with
+        | .ok v => pure v
+        | .error e =>
+            if payloadHdr.isaV3 && extraExterns.isEmpty then
+              Exe.Cert.verifyCellsExeBytesGroundedBytes exeBytes extEnv? none limits
+            else throw e
       pure (true, vg.isOpt, vg.claim, vg.abi, vg.layout, vg.rootNames, vg.art,
         vg.coreSize, vg.payloadSize, vg.objectSize)
     else
-      let vg ← Exe.Cert.verifyCellsExeBytesGrounded exeBytes extEnv? none limits
+      let res := Exe.Cert.verifyCellsExeBytesGroundedWithExterns effExterns
+        extractAddrNamesOfEnv exeBytes extEnv? none limits
+      let vg ← match res with
+        | .ok v => pure v
+        | .error e =>
+            if payloadHdr.isaV3 && extraExterns.isEmpty then
+              Exe.Cert.verifyCellsExeBytesGrounded exeBytes extEnv? none limits
+            else throw e
       pure (false, vg.isOpt, vg.claim, vg.abi, vg.layout, vg.rootNames, vg.art,
         vg.coreSize, vg.payloadSize, vg.objectSize)))
   let req := Exe.Cert.requiredIsaOf art.backend.program
@@ -923,18 +1021,36 @@ private def verifyMode04Plan (o : Options) (limits : Ix.Kernel.Admission.Limits)
   let extEnv? ← phase .usage (match o.closure with
     | some cf => some <$> readBin cf
     | none => pure none)
+  let payloadHdr ← phase .rejected (lift fun _ => do
+    let (_, payloadBytes) ← (Exe.Cert.extractTrailerStrict exeBytes).mapError fun e =>
+      { stage := .exe, code := "exe.cert.trailer", message := e.render }
+    Exe.Cert.CellsGroundedPayloadV4.decode payloadBytes)
+  let extraExterns ← loadExternFfiTable o.externFfi
+    (Xv.ExternLower.allowedIsaMask (some payloadHdr.isaTarget))
+  let effExterns := effectiveExternTable (some payloadHdr.isaTarget) extraExterns
   let ((isStdin, isOpt, isaTarget, requiredFeatures, claim, abi, layout, rootNames, art,
       coreSize, payloadSize, objectSize),
       tVerify) ← phase .rejected (timed (lift fun _ => do
-    let (_, payloadBytes) ← (Exe.Cert.extractTrailerStrict exeBytes).mapError fun e =>
-      { stage := .exe, code := "exe.cert.trailer", message := e.render }
-    let payload ← Exe.Cert.CellsGroundedPayloadV4.decode payloadBytes
-    if payload.isStdin then
-      let vg ← Exe.Cert.verifyCellsExeBytesGroundedBytesV4 exeBytes extEnv? none limits
+    if payloadHdr.isStdin then
+      let res := Exe.Cert.verifyCellsExeBytesGroundedBytesV4WithExterns effExterns
+        extractAddrNamesOfEnv exeBytes extEnv? none limits
+      let vg ← match res with
+        | .ok v => pure v
+        | .error e =>
+            if payloadHdr.isaTarget != .base && extraExterns.isEmpty then
+              Exe.Cert.verifyCellsExeBytesGroundedBytesV4 exeBytes extEnv? none limits
+            else throw e
       pure (true, vg.isOpt, vg.isaTarget, vg.requiredFeatures, vg.claim, vg.abi, vg.layout,
         vg.rootNames, vg.art, vg.coreSize, vg.payloadSize, vg.objectSize)
     else
-      let vg ← Exe.Cert.verifyCellsExeBytesGroundedV4 exeBytes extEnv? none limits
+      let res := Exe.Cert.verifyCellsExeBytesGroundedV4WithExterns effExterns
+        extractAddrNamesOfEnv exeBytes extEnv? none limits
+      let vg ← match res with
+        | .ok v => pure v
+        | .error e =>
+            if payloadHdr.isaTarget != .base && extraExterns.isEmpty then
+              Exe.Cert.verifyCellsExeBytesGroundedV4 exeBytes extEnv? none limits
+            else throw e
       pure (false, vg.isOpt, vg.isaTarget, vg.requiredFeatures, vg.claim, vg.abi, vg.layout,
         vg.rootNames, vg.art, vg.coreSize, vg.payloadSize, vg.objectSize)))
   let req := Exe.Cert.requiredIsaOf art.backend.program
@@ -1050,6 +1166,9 @@ def compilePlan (o : Options) (limits : Ix.Kernel.Admission.Limits) : ExceptT Fa
     let ((inp, _, _, eqBytes), _) ← timed (ingressAuto bytes o.roots limits o.embedCert)
     pure (bytes, eqBytes, inp, inp.names)
   let cfg := { Config.forInput {} inp with isa := some (o.isa.getD .base), requireIsa := o.isa }
+  let extraExterns ← loadExternFfiTable o.externFfi (Xv.ExternLower.allowedIsaMask cfg.isa)
+  let externTable := effectiveExternTable cfg.isa extraExterns
+  let addrNames := extractAddrNamesOfEnv inp.env
   if o.dumps.contains "natcells" then
     IO.println (← phase .declined (lift fun _ => Recheck.NatCells.dumpCells cfg inp o.packedExports))
   if o.stream then
@@ -1133,7 +1252,8 @@ def compilePlan (o : Options) (limits : Ix.Kernel.Admission.Limits) : ExceptT Fa
           assertions (@[no_rc], @[no_alloc], @[in_place], @[unboxed]); omit --no-embed-cert \
           or pass --emit-cert / --grounded to check assertions" }
     let p ← phase .declined (lift fun _ => withRetry cfg fun cfg =>
-      Recheck.NatCells.produceObject cfg inp o.packedExports (limits.workers.getD 1))
+      Recheck.NatCells.produceObject cfg inp o.packedExports (limits.workers.getD 1)
+        externTable addrNames)
     let mut outputs : Array Output := #[]
     let mut stdout : Array String := #["certification: none (uncertified staging route; \
       no certificate, no replay)"]
@@ -1164,7 +1284,7 @@ def compilePlan (o : Options) (limits : Ix.Kernel.Admission.Limits) : ExceptT Fa
     | none => pure none
   let failKind := if o.cert.isSome then Outcome.rejected else Outcome.declined
   let (certBytes, art, exeBytes?, isOpt, claim?, abi?, directStatus?) ← phase failKind (lift fun _ =>
-    compileCellsCertifiedCore o cfg inp certBytes? bytes eqBytes certRoots limits)
+    compileCellsCertifiedCore o cfg inp certBytes? bytes eqBytes certRoots limits externTable)
   let mut outputs : Array Output := #[]
   let mut ixosLines : Array String := #[]
   if let some f := o.emitCert then outputs := outputs.push { path := f, bytes := certBytes }

@@ -27,6 +27,7 @@ theorem xlPos_start {S : Stk} {fr : Xl.Frame} {f : Func Loc} {l : FrameLayout} {
   have e : pl' = pl := Option.some.inj (hpl'.symm.trans hf.placed)
   subst e
   obtain ⟨hparams, codes, post, t, hlen, hinsts, hterm, rfl⟩ := block_ok hblock
+  rw [term_externBlocks_indep (m2 := fun _ => none)] at hterm
   exact ⟨hparams, codes, post, t, ⟨htb, hfound, hlen, hinsts, hterm, Nat.zero_le _⟩⟩
 
 theorem After.refl {c : FnCtx} {regs : Xl.Regs} {fr : Xl.Frame} {mem : Memory} {ctx : Word} {core : Core}
@@ -75,7 +76,7 @@ theorem Match.jump {S : Stk} {W : Wrap} {s : Xl.State} {m : Machine} {holes : Ho
   obtain ⟨-, codes, post, t, hpos'⟩ := xlPos_start hf'' htb
   have := Match.update hm htop hwrites hafter htop.xmmsSize hxmms hholes hdefined hpos'
   have hoff : offsetOf l L 0 codes = 0 := by simp [offsetOf, preOf, hL]
-  rwa [machine_next hm.running, hoff] at this
+  rwa [machine_next hm.running hm.kernel, hoff] at this
 
 /-- A jump: one checked step to the target label. -/
 theorem step_jmp {S : Stk} {W : Wrap} {s : Xl.State} {m : Machine} {holes : Holes} {fr : Xl.Frame} {a : Act}
@@ -115,7 +116,7 @@ theorem step_jmp {S : Stk} {W : Wrap} {s : Xl.State} {m : Machine} {holes : Hole
     obtain ⟨-, codes', post', t', hpos'⟩ := xlPos_start htop.fn htb
     exact (hpos'.blockCode.1).hasBlock
   have hstep := hcode.safe_jump hvalid Runtime.rejecting m.core m.returns holes
-  rw [← machine_at hm.running hpc] at hstep
+  rw [← machine_at hm.running hm.kernel hpc] at hstep
   refine ⟨_, hstep, by cases decide (e.target ≤ fr.label) <;> simp, ?_⟩
   have := Match.jump hm htop (D := []) (fun _ h => by cases h) (After.refl htop.agree) htop.xmms (fun _ h => h)
     (fun _ h => by cases h) htb hL
@@ -209,7 +210,7 @@ theorem step_jcc {S : Stk} {W : Wrap} {s : Xl.State} {m : Machine} {holes : Hole
     obtain ⟨-, codes', post', t', hpos'⟩ := xlPos_start htop.fn htb
     exact (hpos'.blockCode.1).hasBlock
   have hstep := hcode.safe_branch Runtime.rejecting m.core m.returns holes hsafe hex htested hvalid
-  rw [← machine_at hm.running hpc] at hstep
+  rw [← machine_at hm.running hm.kernel hpc] at hstep
   have htarget : (if taken then UInt32.ofNat ((ctxOf S.placed pl).labelBase + e₁.target)
       else UInt32.ofNat ((ctxOf S.placed pl).labelBase + e₂.target)) =
       UInt32.ofNat ((ctxOf S.placed pl).labelBase + eT.target) := by
@@ -253,7 +254,7 @@ theorem step_fail {S : Stk} {W : Wrap} {s : Xl.State} {m : Machine} {holes : Hol
   rw [hfb] at hcode
   have hvalid : S.cs.program.hasBlock (UInt32.ofNat (k - 1)) = true := (hexit.fail hk1 hk4).hasBlock
   have hjump := hcode.safe_jump hvalid Runtime.rejecting m.core m.returns holes
-  rw [← machine_at hm.running hpc] at hjump
+  rw [← machine_at hm.running hm.kernel hpc] at hjump
   have ef := hm.global.entry.keep (s' := inFrame m.core (UInt32.ofNat (k - 1)) 0 m.returns) rfl rfl
   obtain ⟨n, after, -, hrest, hexit'⟩ := Wrapper.fail_safe hexit Runtime.rejecting hk1 hk4 ef
     (by simp [inFrame]) rfl

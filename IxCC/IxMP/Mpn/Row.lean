@@ -1,4 +1,5 @@
 import IxMP.Word
+import IxCC.ExternCertified
 
 /-!
 # Schoolbook rows (`IxMP.Mpn.Row`)
@@ -150,6 +151,7 @@ def addMulRowFast (dst : Array UInt64) (j : Nat) (a : Array UInt64) (n : Nat) (m
   addMulRowFastFuel dst j a n m hd ha i c (n - i)
 
 /-- Raw `UInt32`-indexed fast loop of `addMulRow` with unboxed counter `rem`. -/
+@[extern_certified "ixmp_addmul1_adx" modern 4 0 1 0]
 def addMulRowFastU32 (dst a : Array UInt64) (j i : UInt32) (m c : UInt64) :
     (rem : Nat) → j.toNat + rem < dst.size → i.toNat + rem ≤ a.size →
     j.toNat + rem < 2 ^ 32 → i.toNat + rem < 2 ^ 32 → Array UInt64
@@ -251,6 +253,7 @@ def addMul2RowFast (dst : Array UInt64) (j : Nat) (a : Array UInt64) (n : Nat) (
   addMul2RowFastFuel dst j a n m0 m1 hd ha i c0 c1 (n - i)
 
 /-- Raw `UInt32`-indexed fast loop of `addMul2Row` with unboxed counter `rem`. -/
+@[extern_certified "ixmp_addmul2_adx" modern 5 0 1 48]
 def addMul2RowFastU32 (dst a : Array UInt64) (j i : UInt32) (m0 m1 c0 c1 : UInt64) :
     (rem : Nat) → j.toNat + rem + 1 < dst.size → i.toNat + rem ≤ a.size →
     j.toNat + rem + 1 < 2 ^ 32 → i.toNat + rem < 2 ^ 32 → Array UInt64

@@ -2249,6 +2249,14 @@ private def collectLargeArg (acc : List Lir.Word) : Arg → List Lir.Word
   | .imm k => if isLargeImm64 k && !acc.contains k then acc ++ [k] else acc
   | .v _ => acc
 
+private def collectLargeLimb (acc : List Lir.Word) : LimbOp → List Lir.Word
+  | .mulWide64 a b => collectLargeArg (collectLargeArg acc a) b
+  | .divWide64 hi lo d => collectLargeArg (collectLargeArg (collectLargeArg acc hi) lo) d
+  | .addCarry64 a b c => collectLargeArg (collectLargeArg (collectLargeArg acc a) b) c
+  | .subBorrow64 a b c => collectLargeArg (collectLargeArg (collectLargeArg acc a) b) c
+  | .mulAddCarry64 a b acc0 carry =>
+      collectLargeArg (collectLargeArg (collectLargeArg (collectLargeArg acc a) b) acc0) carry
+
 private def collectLargeBlock (acc : List Lir.Word) (blk : Block) : List Lir.Word :=
   if blk.cold then acc
   else
@@ -2258,6 +2266,8 @@ private def collectLargeBlock (acc : List Lir.Word) (blk : Block) : List Lir.Wor
       | .assign _ (.test _ .w64 x y) => collectLargeArg (collectLargeArg a x) y
       | .assign _ (.select _ .w64 x y t f) =>
           collectLargeArg (collectLargeArg (collectLargeArg (collectLargeArg a x) y) t) f
+      | .limb _ _ op => collectLargeLimb a op
+      | .store .w64 _ x => collectLargeArg a x
       | _ => a
     match blk.term with
     | .br _ .w64 x y _ _ => collectLargeArg (collectLargeArg acc1 x) y
@@ -2267,12 +2277,23 @@ private def replLargeArg (tbl : List (Lir.Word × VReg)) : Arg → Arg
   | .imm k => match tbl.find? (fun p => p.1 == k) with | some (_, r) => .v r | none => .imm k
   | .v x => .v x
 
+private def replLargeLimb (tbl : List (Lir.Word × VReg)) : LimbOp → LimbOp
+  | .mulWide64 a b => .mulWide64 (replLargeArg tbl a) (replLargeArg tbl b)
+  | .divWide64 hi lo d => .divWide64 (replLargeArg tbl hi) (replLargeArg tbl lo) (replLargeArg tbl d)
+  | .addCarry64 a b c => .addCarry64 (replLargeArg tbl a) (replLargeArg tbl b) (replLargeArg tbl c)
+  | .subBorrow64 a b c => .subBorrow64 (replLargeArg tbl a) (replLargeArg tbl b) (replLargeArg tbl c)
+  | .mulAddCarry64 a b acc0 carry =>
+      .mulAddCarry64 (replLargeArg tbl a) (replLargeArg tbl b)
+        (replLargeArg tbl acc0) (replLargeArg tbl carry)
+
 private def replLargeStmt (tbl : List (Lir.Word × VReg)) : Stmt → Stmt
   | .assign d (.bin o .w64 x y) => .assign d (.bin o .w64 (replLargeArg tbl x) (replLargeArg tbl y))
   | .assign d (.test c .w64 x y) => .assign d (.test c .w64 (replLargeArg tbl x) (replLargeArg tbl y))
   | .assign d (.select c .w64 x y t f) =>
       .assign d (.select c .w64 (replLargeArg tbl x) (replLargeArg tbl y)
         (replLargeArg tbl t) (replLargeArg tbl f))
+  | .limb r1 r2 op => .limb r1 r2 (replLargeLimb tbl op)
+  | .store .w64 m x => .store .w64 m (replLargeArg tbl x)
   | s => s
 
 private def replLargeTerm (tbl : List (Lir.Word × VReg)) : Term → Term
@@ -2289,20 +2310,30 @@ private def countLargeInBlock (blk : Block) : List (Lir.Word × Nat) :=
             else acc ++ [(k, 1)]
           else acc
       | .v _ => acc
+    let addLimb (acc : List (Lir.Word × Nat)) : LimbOp → List (Lir.Word × Nat)
+      | .mulWide64 a b => addW (addW acc a) b
+      | .divWide64 hi lo d => addW (addW (addW acc hi) lo) d
+      | .addCarry64 a b c => addW (addW (addW acc a) b) c
+      | .subBorrow64 a b c => addW (addW (addW acc a) b) c
+      | .mulAddCarry64 a b acc0 carry => addW (addW (addW (addW acc a) b) acc0) carry
     let acc1 := blk.body.foldl (init := []) fun a s =>
       match s with
       | .assign _ (.bin _ .w64 x y) => addW (addW a x) y
       | .assign _ (.test _ .w64 x y) => addW (addW a x) y
       | .assign _ (.select _ .w64 x y t f) => addW (addW (addW (addW a x) y) t) f
+      | .limb _ _ op => addLimb a op
+      | .store .w64 _ x => addW a x
       | _ => a
     match blk.term with
     | .br _ .w64 x y _ _ => addW (addW acc1 x) y
     | _ => acc1
 
-/-- Hoist up to 2 large 64-bit immediates (requiring 10-byte `movabs`, e.g. 64-bit bitmasks or
-magic multipliers) out of call-free natural loops into their preheader, and hoist large immediates
-repeated ≥ 2 times within a single call-free non-cold block to the top of that block. Runs after
-GVN so GVN does not copy-propagate the constants back; validated by `Lir.Opt.check`. -/
+/-- Hoist up to 6 large 64-bit immediates (requiring 10-byte `movabs`, e.g. 64-bit Proth primes,
+bitmasks, or magic multipliers, up to 4 when a cold block contains a slow-path call) out of
+hot-call-free natural loops into their preheader, including `.limb` and `.store .w64` operands,
+and hoist large immediates repeated ≥ 2 times within a single call-free non-cold block to the top
+of that block. Runs after GVN so GVN does not copy-propagate the constants back; validated by
+`Lir.Opt.check`. -/
 def hoistLargeConstsFunc (F : Func) : Func :=
   let n := F.blocks.size
   if n == 0 then F
@@ -2314,11 +2345,15 @@ def hoistLargeConstsFunc (F : Func) : Func :=
     let F1 := headers.foldl (init := F) fun cur h =>
       let backSrcs := (preds[h]!).filter fun b => Lir.Func.dominates doms h b
       let loopNodes := naturalLoopNodes n preds h backSrcs
-      let hasCall := (loopNodes.toList.map Prod.fst).any fun b =>
+      let hasHotCall := (loopNodes.toList.map Prod.fst).any fun b =>
         match cur.blocks[b]? with
-        | some blk => blk.body.any (fun | .call .. => true | _ => false)
+        | some blk => !blk.cold && blk.body.any (fun | .call .. => true | _ => false)
         | none => false
-      if hasCall then cur
+      let hasColdCall := (loopNodes.toList.map Prod.fst).any fun b =>
+        match cur.blocks[b]? with
+        | some blk => blk.cold && blk.body.any (fun | .call .. => true | _ => false)
+        | none => false
+      if hasHotCall then cur
       else
         let outsidePreds := ((preds[h]!).filter fun p => !loopNodes.contains p).eraseDups
         match outsidePreds with
@@ -2330,10 +2365,11 @@ def hoistLargeConstsFunc (F : Func) : Func :=
                 | .jump e =>
                     if e.target != h then cur
                     else
+                      let cap := if hasColdCall then 4 else 6
                       let consts := ((loopNodes.toList.map Prod.fst).foldl (init := ([] : List Lir.Word)) fun acc b =>
                         match cur.blocks[b]? with
                         | some blk => collectLargeBlock acc blk
-                        | none => acc).take 2
+                        | none => acc).take cap
                       if consts.isEmpty then cur
                       else
                         let fr0 := nextFreshVReg cur
@@ -2355,7 +2391,7 @@ def hoistLargeConstsFunc (F : Func) : Func :=
       let hasCall := blk.body.any (fun | .call .. => true | _ => false)
       if blk.cold || hasCall then (bs, fr)
       else
-        let repConsts := ((countLargeInBlock blk).filter (·.2 ≥ 2)).map (·.1) |>.take 2
+        let repConsts := ((countLargeInBlock blk).filter (·.2 ≥ 2)).map (·.1) |>.take 4
         if repConsts.isEmpty then (bs, fr)
         else
           let tbl := repConsts.zipIdx.map fun (k, i) => (k, fr + i)

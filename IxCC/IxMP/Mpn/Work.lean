@@ -1,5 +1,6 @@
 import IxMP.Word
 import IxMP.Mpn.Cmp
+import IxCC.ExternCertified
 
 /-!
 # Kernels over one work buffer (`IxMP.Mpn.Work`)
@@ -106,6 +107,7 @@ def addWLoop (w : Array UInt64) (d a b e : Nat) (c : UInt64) : Array UInt64 :=
 termination_by e - a
 
 /-- Structural helper for `addWFast` driven by `rem = n - i`. -/
+@[extern_certified "ixmp_add_n" modern 4 0 1 0]
 def addWFastFuel (w : Array UInt64) (d a b n : Nat)
     (hd : d + n < w.size) (ha : a + n ≤ w.size) (hb : b + n ≤ w.size)
     (i : Nat) (c : UInt64) : Nat → Array UInt64
@@ -157,6 +159,7 @@ def subWLoop (w : Array UInt64) (d a b e : Nat) (c : UInt64) : Array UInt64 :=
 termination_by e - a
 
 /-- Structural helper for `subWFast` driven by `rem = n - i`. -/
+@[extern_certified "ixmp_sub_n" modern 4 0 1 0]
 def subWFastFuel (w : Array UInt64) (d a b n : Nat)
     (hd : d + n < w.size) (ha : a + n ≤ w.size) (hb : b + n ≤ w.size)
     (i : Nat) (c : UInt64) : Nat → Array UInt64
@@ -546,6 +549,7 @@ def addMulRowWFast (w : Array UInt64) (d a n : Nat) (m : UInt64)
 
 /-- Raw `UInt32`-indexed fast loop of `addMulRowW` with unboxed counter `rem`:
 advances `d, a : UInt32` directly (zero tagged-`Nat` arithmetic or `d + i`/`a + i` recomputation). -/
+@[extern_certified "ixmp_addmul1_adx" modern 4 0 1 0]
 def addMulRowWFastU32 (w : Array UInt64) (d a : UInt32) (m c : UInt64) :
     (rem : Nat) → d.toNat + rem < w.size → a.toNat + rem ≤ w.size →
     d.toNat + rem < 2 ^ 32 → a.toNat + rem < 2 ^ 32 → Array UInt64
@@ -730,6 +734,7 @@ def addMul2RowWFast2Fuel (w : Array UInt64) (d a n : Nat) (m0 m1 : UInt64)
 /-- 2×-unrolled raw `UInt32`-indexed fast loop of `addMul2RowW`: processes `2 * pairs` limbs
 (`4 mulx` per iteration) advancing `d, a : UInt32` directly with unboxed counter `pairs`
 (zero `i`, zero `n`, zero inner bounds checks, zero tagged-`Nat` arithmetic). -/
+@[extern_certified "ixmp_addmul2_adx" modern 5 0 1 48]
 def addMul2RowWFast2U32 (w : Array UInt64) (d a : UInt32) (m0 m1 c0 c1 : UInt64) :
     (pairs : Nat) → d.toNat + 2 * pairs + 1 < w.size → a.toNat + 2 * pairs ≤ w.size →
     d.toNat + 2 * pairs + 1 < 2 ^ 32 → a.toNat + 2 * pairs < 2 ^ 32 → Array UInt64

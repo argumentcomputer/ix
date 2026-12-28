@@ -51,6 +51,7 @@ inductive SpecFault where
   | undefinedFlag (condition : Condition)
   | divideError
   | reservedMxcsr (val : UInt32)
+  | unaligned64 (addr : Word)
   | nonCanonicalRip (rip : Word)
   deriving BEq, ReflBEq, LawfulBEq, DecidableEq, Repr, Inhabited
 
@@ -61,6 +62,7 @@ def SpecFault.ofByte : ByteEval.Fault → SpecFault
   | .undefinedCondition condition => .undefinedFlag condition
   | .divideError => .divideError
   | .reservedMxcsr val => .reservedMxcsr val
+  | .unaligned64 addr => .unaligned64 addr
 
 /-- Translate a `SpecFault` back into a `ByteEval.Fault` (for flat-RIP faults). -/
 def SpecFault.toByte? : SpecFault → Option ByteEval.Fault
@@ -69,6 +71,7 @@ def SpecFault.toByte? : SpecFault → Option ByteEval.Fault
   | .undefinedFlag condition => some (.undefinedCondition condition)
   | .divideError => some .divideError
   | .reservedMxcsr val => some (.reservedMxcsr val)
+  | .unaligned64 addr => some (.unaligned64 addr)
   | .nonCanonicalRip _ => none
 
 @[simp] theorem SpecFault.toByte?_ofByte (f : ByteEval.Fault) :
@@ -80,6 +83,7 @@ No `Choice`, `Rng`, or microarchitectural fields exist anywhere in this state. -
 structure SpecState where
   gprs : GPR → Word
   xmms : XMM → Vec128
+  zmms : ZMMRegisters := ZMMRegisters.zero
   mem : Memory
   rip : Word
   flags : ByteEval.Flags := {}
@@ -88,13 +92,14 @@ structure SpecState where
 def SpecState.ofByte (s : ByteEval.State) : SpecState where
   gprs := s.core.registers
   xmms := s.core.xmms
+  zmms := s.core.zmms
   mem := s.core.memory
   rip := s.rip
   flags := s.flags
 
 /-- Project a `SpecState` back into `ByteEval.State`. -/
 def SpecState.toByte (s : SpecState) : ByteEval.State where
-  core := { registers := s.gprs, xmms := s.xmms, memory := s.mem }
+  core := { registers := s.gprs, xmms := s.xmms, zmms := s.zmms, memory := s.mem }
   rip := s.rip
   flags := s.flags
 

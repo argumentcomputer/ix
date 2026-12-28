@@ -139,7 +139,7 @@ private def blockTargetsPlaced (placed : NatSet) (blk : Block) : Bool :=
     match blk.terminator with
     | .jump t | .tailCall t => placed.contains t.toNat
     | .branch _ _ _ yes no _ => placed.contains yes.toNat && placed.contains no.toNat
-    | .ret => true
+    | .ret | .externBlob _ => true
 
 private theorem blockTargetsPlaced_eq (placed : NatSet) (blk : Block) :
     blockTargetsPlaced placed blk = blk.targets.all (fun t => placed.contains t.toNat) := by

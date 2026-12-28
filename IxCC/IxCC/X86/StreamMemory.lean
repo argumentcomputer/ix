@@ -182,6 +182,7 @@ structure CoreRelated (program : Program) (base : Word) (holes : Holes) (frames 
     (logical physical : Core) : Prop where
   registers : logical.registers = physical.registers
   xmms : logical.xmms = physical.xmms
+  zmms : logical.zmms = physical.zmms
   memory : MemoryRelated holes logical.memory physical.memory
   frames : FramesMapped program base physical.memory frames
 
@@ -202,13 +203,13 @@ theorem CoreRelated.setReg {program : Program} {base : Word} {holes : Holes} {fr
     {logical physical : Core} (related : CoreRelated program base holes frames logical physical)
     (register : GPR) (value : Word) :
     CoreRelated program base holes frames (logical.setReg register value) (physical.setReg register value) :=
-  ⟨congrArg (fun registers => registers.set register value) related.registers, related.xmms, related.memory, related.frames⟩
+  ⟨congrArg (fun registers => registers.set register value) related.registers, related.xmms, related.zmms, related.memory, related.frames⟩
 
 theorem CoreRelated.setXmm {program : Program} {base : Word} {holes : Holes} {frames : List ReturnFrame}
     {logical physical : Core} (related : CoreRelated program base holes frames logical physical)
     (register : XMM) (value : Vec128) :
     CoreRelated program base holes frames (logical.setXmm register value) (physical.setXmm register value) :=
-  ⟨related.registers, congrArg (fun xmms => xmms.set register value) related.xmms, related.memory, related.frames⟩
+  ⟨related.registers, congrArg (fun xmms => xmms.set register value) related.xmms, related.zmms, related.memory, related.frames⟩
 
 theorem CoreRelated.writeReg {program : Program} {base : Word} {holes : Holes} {frames : List ReturnFrame}
     {logical physical : Core} (related : CoreRelated program base holes frames logical physical)
@@ -236,7 +237,7 @@ theorem CoreRelated.write {program : Program} {base : Word} {holes : Holes} {fra
     CoreRelated program base (clearRange holes address count) frames
       { logical with memory := logical.memory.writeLittle address value count }
       { physical with memory := physical.memory.writeLittle address value count } :=
-  ⟨related.registers, related.xmms, related.memory.write_same address value count bound,
+  ⟨related.registers, related.xmms, related.zmms, related.memory.write_same address value count bound,
     related.frames.write address value count disjoint⟩
 
 theorem CoreRelated.write128 {program : Program} {base : Word} {holes : Holes} {frames : List ReturnFrame}
@@ -245,7 +246,7 @@ theorem CoreRelated.write128 {program : Program} {base : Word} {holes : Holes} {
     CoreRelated program base (clearRange holes address 16) frames
       { logical with memory := logical.memory.write128 address value }
       { physical with memory := physical.memory.write128 address value } :=
-  ⟨related.registers, related.xmms, related.memory.write128_same address value,
+  ⟨related.registers, related.xmms, related.zmms, related.memory.write128_same address value,
     related.frames.write128 address value disjoint⟩
 
 end IxCC.X86.Stream

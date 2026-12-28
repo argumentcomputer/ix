@@ -14,6 +14,7 @@ namespace IxCC.X86
 
 abbrev Registers := GPR → Word
 abbrev XMMRegisters := XMM → Vec128
+abbrev ZMMRegisters := Fin 32 → BitVec 512
 
 inductive AccessKind where
   | read | write
@@ -49,6 +50,15 @@ def set (xmms : XMMRegisters) (register : XMM) (value : Vec128) : XMMRegisters :
   fun candidate => if candidate == register then value else xmms candidate
 
 end XMMRegisters
+
+namespace ZMMRegisters
+
+def zero : ZMMRegisters := fun _ => 0
+
+def set (zmms : ZMMRegisters) (register : Fin 32) (value : BitVec 512) : ZMMRegisters :=
+  fun candidate => if candidate == register then value else zmms candidate
+
+end ZMMRegisters
 
 namespace Memory
 
@@ -164,13 +174,15 @@ structure Core where
   registers : Registers
   memory : Memory
   xmms : XMMRegisters := XMMRegisters.zero
+  zmms : ZMMRegisters := ZMMRegisters.zero
 
 namespace Core
 
 def empty (stackTop : Word := 0) : Core :=
   { registers := Registers.zero.set .rsp stackTop
     memory := Memory.flat
-    xmms := XMMRegisters.zero }
+    xmms := XMMRegisters.zero
+    zmms := ZMMRegisters.zero }
 
 def readReg (core : Core) (register : GPR) : Word :=
   core.registers register

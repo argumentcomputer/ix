@@ -1,4 +1,5 @@
 import IxCC.Xv.Stacking.Proof.ShrinkWrap
+import IxCC.Xv.Stacking.Proof.StepExtern
 import IxCC.Sem.Smallstep
 import IxCC.Xv.Stacking.Proof.FlagChain
 
@@ -76,7 +77,9 @@ theorem statusOf_range (r : Sem.Resource) : 1 ≤ statusOf r ∧ statusOf r ≤ 
 
 /-- One Xl step from a matched state, as checked machine steps. -/
 theorem step_sim {S : Stk} {W : Wrap} {s : Xl.State} {m : Machine} {holes : Holes} {fr : Xl.Frame} {a : Act}
-    {ret : ReturnFrame} {below : List (Xl.Frame × Act × ReturnFrame)} (hm : Match S W s m holes fr a ret below)
+    {ret : ReturnFrame} {below : List (Xl.Frame × Act × ReturnFrame)}
+    (hExt : ExternContractsOk S.p (ExternSpec.defaultEnv S.p.externs))
+    (hm : Match S W s m holes fr a ret below)
     (hwc : WrapCont S W) : StepOk S W m holes (Xl.step S.p S.env s) := by
   obtain ⟨f, l, pl, htop⟩ := hm.top
   obtain ⟨b, codes, post, t, hpos, hpc⟩ := htop.code
@@ -157,6 +160,13 @@ theorem step_sim {S : Stk} {W : Wrap} {s : Xl.State} {m : Machine} {holes : Hole
       · rename_i regs' fr'' xmms' mem' hexec
         obtain ⟨holes', m', hst, hm'⟩ := step_vec hm htop hpos hpc hx hexec
         exact .inr ⟨1, holes', m', _, a, ret, below, by simp, hst, .framed hm'⟩
+      · trivial
+    | externCall id args rets =>
+      dsimp only
+      split
+      · rename_i regs' fr'' xmms' mem' hexec
+        obtain ⟨n, holes', m', hst, hm'⟩ := step_externCall hExt hm htop hpos hpc hx hexec
+        exact .inr ⟨n, holes', m', _, a, ret, below, by simp, hst, .framed hm'⟩
       · trivial
   · -- The terminator
     rename_i hge
@@ -246,15 +256,20 @@ theorem step_sim {S : Stk} {W : Wrap} {s : Xl.State} {m : Machine} {holes : Hole
 
 /-- One Xl step from either a framed (`Match`) or unframed (`UnframedMatch`) state. -/
 theorem step_sim_any {S : Stk} {W : Wrap} {s : Xl.State} {m : Machine} {holes : Holes} {fr : Xl.Frame} {a : Act}
-    {ret : ReturnFrame} {below : List (Xl.Frame × Act × ReturnFrame)} (hm : SimMatch S W s m holes fr a ret below)
+    {ret : ReturnFrame} {below : List (Xl.Frame × Act × ReturnFrame)}
+    (hExt : ExternContractsOk S.p (ExternSpec.defaultEnv S.p.externs))
+    (hm : SimMatch S W s m holes fr a ret below)
     (hwc : WrapCont S W) : StepOk S W m holes (Xl.step S.p S.env s) := by
   cases hm with
-  | framed h => exact step_sim h hwc
+  | framed h => exact step_sim hExt h hwc
   | unframed h => exact step_sim_unframed h hwc
 
 /-- **The stacking simulation.** From a state the invariant relates to the
-machine, the machine's checked run ends as Xl's clocked run does. -/
-theorem sim {S : Stk} {W : Wrap} (hwc : WrapCont S W) {s : Xl.State} {k : Nat} {r : Lir.Outcome}
+machine, the machine's checked run ends as Xl's clocked run does, for any
+program whose external blobs satisfy `SafeStepsExternContract`. -/
+theorem sim {S : Stk} {W : Wrap}
+    (hExt : ExternContractsOk S.p (ExternSpec.defaultEnv S.p.externs))
+    (hwc : WrapCont S W) {s : Xl.State} {k : Nat} {r : Lir.Outcome}
     (hr : Sem.Reaches (Xl.step S.p S.env) s k r) :
     ∀ {m : Machine} {holes : Holes} {fr : Xl.Frame} {a : Act} {ret : ReturnFrame}
       {below : List (Xl.Frame × Act × ReturnFrame)}, SimMatch S W s m holes fr a ret below →
@@ -263,7 +278,7 @@ theorem sim {S : Stk} {W : Wrap} (hwc : WrapCont S W) {s : Xl.State} {k : Nat} {
   induction hr with
   | @final s k r hf =>
     intro m holes fr a ret below hm
-    have hstep := step_sim_any hm hwc
+    have hstep := step_sim_any hExt hm hwc
     generalize Xl.step S.p S.env s = st at hf hstep
     cases hf with
     | done =>
@@ -278,7 +293,7 @@ theorem sim {S : Stk} {W : Wrap} (hwc : WrapCont S W) {s : Xl.State} {k : Nat} {
     | stuck => exact ⟨0, holes, m, .refl _ _, .inr trivial⟩
   | @free s s' k r hs _ ih =>
     intro m holes fr a ret below hm
-    have hstep := step_sim_any hm hwc
+    have hstep := step_sim_any hExt hm hwc
     rw [hs] at hstep
     rcases hstep with ⟨n, holes', after, hst, hexit, hdata⟩ | ⟨n, holes', m', fr', a', ret', below', -, hst, hm'⟩
     · exact ⟨n, holes', after, hst, .inl ⟨0, hexit, hdata⟩⟩
@@ -286,7 +301,7 @@ theorem sim {S : Stk} {W : Wrap} (hwc : WrapCont S W) {s : Xl.State} {k : Nat} {
       exact ⟨n + n', holes'', after, hst.append hst', hout.mono (by omega)⟩
   | @charge s s' k r hs _ ih =>
     intro m holes fr a ret below hm
-    have hstep := step_sim_any hm hwc
+    have hstep := step_sim_any hExt hm hwc
     rw [hs] at hstep
     rcases hstep with ⟨n, holes', after, hst, hexit, hdata⟩ | ⟨n, holes', m', fr', a', ret', below', hn, hst, hm'⟩
     · exact ⟨n, holes', after, hst, .inl ⟨0, hexit, hdata⟩⟩

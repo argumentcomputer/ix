@@ -269,6 +269,8 @@ private theorem encodeTerminatorK_bytes_length (terminator : Terminator) :
       simp [encodeTerminatorK, rel32K, encodeList_jmpRel32_zero, Stream.terminatorSize]
   | ret =>
       simp [encodeTerminatorK, encodeList_retZO, Stream.terminatorSize]
+  | externBlob k =>
+      simp [encodeTerminatorK, Stream.terminatorSize, ExternBlob.size]
   | branch producer args condition yes no reach =>
       cases reach with
       | rel32 =>
@@ -293,6 +295,8 @@ private theorem encodeTerminatorK_spaced (terminator : Terminator) :
       simp [encodeTerminatorK, rel32K, encodeList_jmpRel32_zero, FixupsSpaced]
   | ret =>
       simp [encodeTerminatorK, encodeList_retZO, FixupsSpaced]
+  | externBlob _ =>
+      simp [encodeTerminatorK, FixupsSpaced]
   | branch producer args condition yes no reach =>
       cases reach with
       | rel32 =>
@@ -661,7 +665,7 @@ private theorem intrinsicRelocations_shift (base : Nat) (fs : List Fixup) :
 private theorem intrinsicRelocations_terminator (t : Terminator) :
     intrinsicRelocations (encodeTerminatorK t).fixups = [] := by
   cases t with
-  | jump _ | tailCall _ | ret => rfl
+  | jump _ | tailCall _ | ret | externBlob _ => rfl
   | branch _ _ _ _ _ reach =>
       cases reach <;> rfl
 
@@ -1367,6 +1371,20 @@ theorem encode_terminatorMatches {checked : Checked} {output : Output}
         (by decide) (by decide)
       simp only [Stream.terminatorMatches, Stream.decodes, Output.ofLists]
       exact beq_iff_eq.mpr hdec
+  | externBlob k =>
+      simp only [hterm, encodeTerminatorK, shiftFixups, List.map_nil,
+        resolveK, Except.ok.injEq, Prod.mk.injEq] at hresMid
+      obtain ⟨rfl, rfl⟩ := hresMid
+      have hlenEq : len = k.size := by simp [len, hterm, Stream.terminatorSize]
+      rw [hslice1, hterm, hlenEq] at hsliceAfter
+      simp only [encodeTerminatorK] at hsliceAfter
+      simp only [Stream.terminatorMatches, Output.ofLists]
+      rw [Stream.bytesMatchList_iff]
+      intro i hi
+      have hiSz : i < k.size := by simpa [ExternBlob.size] using hi
+      have hget := congrArg (fun l => l[i]?) hsliceAfter
+      rw [List.getElem?_take_of_lt hiSz, List.getElem?_drop, List.getElem?_eq_getElem hi] at hget
+      simpa using hget
   | jump target | tailCall target =>
       have hlenEq : len = 5 := by simp [len, hterm, Stream.terminatorSize]
       rw [hlenEq] at hslice1 hsliceAfter

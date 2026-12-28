@@ -412,7 +412,7 @@ theorem step_chain {S : Stk} {W : Wrap} {s : Xl.State} {m : Machine} {holes : Ho
     (holes := holes) (returns := m.returns) hrunM
   rw [List.length_map] at hchain
   have hsteps := hzero.append hchain
-  rw [← machine_at hm.running hpc] at hsteps
+  rw [← machine_at hm.running hm.kernel hpc] at hsteps
   refine ⟨_, _, _, hsteps, ?_⟩
   have hdefs : (Inst.chain parts).defs = (bss.flatMap Prod.snd).flatMap Bound.defs := by
     simp only [Inst.defs]; exact ((bindParts_regs hbss).2).symm
@@ -423,7 +423,7 @@ theorem step_chain {S : Stk} {W : Wrap} {s : Xl.State} {m : Machine} {holes : Ho
       rw [hdefs] at hy
       obtain ⟨bb, hbb, hyb⟩ := List.mem_flatMap.1 hy
       exact absurd hc (by rw [chainRows_nocell hrows bb hbb y (List.mem_append_right _ hyb)]; simp))
-  rw [machine_next hm.running, offsetOf_succ hcode] at hb
+  rw [machine_next hm.running hm.kernel, offsetOf_succ hcode] at hb
   simpa [Nat.add_assoc] using hb
 
 end IxCC.Xv.Stacking.Proof

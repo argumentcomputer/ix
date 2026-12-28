@@ -63,6 +63,7 @@ def LinearResult (program : Program) (base : Word) (before after : Machine) :
   | .error .divideError => after = before.trap (.semantic .divideError)
   | .error (.decode _) => False
   | .error (.reservedMxcsr _) => False
+  | .error (.unaligned64 _) => False
 
 theorem linear_step {checked : Checked} {output : Encode.Output} {externals : ExternalTargets}
     (valid : Valid checked.program output externals) (runtime : Runtime) (machine : Machine)
@@ -90,6 +91,7 @@ theorem linear_step {checked : Checked} {output : Encode.Output} {externals : Ex
           exact (by simpa [LinearResult, Encode.LinearAgreement, evaluated] using agreement)
       | decode address => simp [Encode.LinearAgreement, evaluated] at agreement
       | reservedMxcsr _ => simp [Encode.LinearAgreement, evaluated] at agreement
+      | unaligned64 _ => simp [Encode.LinearAgreement, evaluated] at agreement
   | ok after =>
       simp only [evaluated, Encode.LinearAgreement, Machine.advanceWith, next.1] at agreement
       rw [agreement]

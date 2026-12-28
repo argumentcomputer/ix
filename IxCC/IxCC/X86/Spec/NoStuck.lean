@@ -2113,6 +2113,7 @@ theorem noStuckA1A49_exec {text : ByteArray} {textBase : Word} {st : SpecState}
         (st.toByte.core.setReg .rsp (st.gprs .rsp - 8)).registers
         (st.mem.write64 (st.gprs .rsp - 8) (st.rip + UInt64.ofNat insn.length))
         st.toByte.core.xmms
+        st.toByte.core.zmms
       let s1 : SpecState := SpecState.ofByte (ByteEval.State.mk c1 (st.rip + UInt64.ofNat insn.length + d) st.flags)
       refine ⟨s1, ?_, hsafe.controlTargetOk d (Or.inl hmn) hargs⟩
       simp [ByteEval.execute, SpecInsn.toDecoded, hmn, hargs, SpecState.toByte, Core.readReg, hwr,

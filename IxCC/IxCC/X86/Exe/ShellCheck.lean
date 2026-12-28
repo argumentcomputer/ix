@@ -80,6 +80,7 @@ def terminatorMatches (p : Program) (image : ByteArray) (origin pos : Nat) : Ter
     Stream.decodes image pos (.op producer args) size && targets p image origin (pos + size) (.branch condition) 6 yes &&
       targets p image origin (pos + size + 6) .jump 5 no
   | .branch _ _ _ _ _ .fall => false
+  | .externBlob _ => false
 
 /-- **The shell's text check** (fail closed; see the module note): at each
 instruction of `p`, placed at file offset `origin`, the file decodes the

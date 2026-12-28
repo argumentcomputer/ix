@@ -123,6 +123,7 @@ def instSafeInLoop (base : Base VReg) (rows : List PromotedRow) (i : Inst VReg) 
   let pregs := rows.map (·.reg)
   match i with
   | .call .. => false
+  | .externCall .. => false
   | .vec16 .. => false
   | .move .. | .zero _ => true
   | .op o _ args => opNoMem o args

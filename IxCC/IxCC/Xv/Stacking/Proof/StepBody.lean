@@ -20,13 +20,14 @@ theorem offsetOf_succ {l : FrameLayout} {label pos : Nat} {codes : List (List In
     List.flatten_nil, List.append_nil, List.length_append]
   omega
 
-theorem machine_next {m : Machine} (hr : m.status = .running) {S : Stk} {pl : Placed} {label offset : Nat}
+theorem machine_next {m : Machine} (hr : m.status = .running) (hk : m.kernel = none)
+    {S : Stk} {pl : Placed} {label offset : Nat}
     {core : Core} :
     { m with core, pc := pcOf S pl label offset } =
       inFrame core (UInt32.ofNat ((ctxOf S.placed pl).labelBase + label)) offset m.returns := by
-  obtain ⟨core₀, pc, returns, status⟩ := m
-  simp only at hr
-  subst hr
+  obtain ⟨core₀, pc, returns, status, kernel⟩ := m
+  simp only at hr hk
+  subst hr hk
   rfl
 
 /-- Holes after a row: only fewer, and none on what it writes. -/
@@ -87,7 +88,7 @@ theorem step_op {S : Stk} {W : Wrap} {s : Xl.State} {m : Machine} {holes : Holes
   obtain ⟨hseg, hfits⟩ := hpos.segment hcode
   have hsafe := hfoot.safe hm htop rfl fun u hu _ => huses u hu
   have hstep := hseg.safe_op (by simpa using hfits) Runtime.rejecting hsafe hex
-  rw [← machine_at hm.running hpc] at hstep
+  rw [← machine_at hm.running hm.kernel hpc] at hstep
   refine ⟨_, _, hstep, ?_⟩
   have hb := Match.body hm htop hpos hx (x := .op o defs args) hafter htop.xmmsSize
     (fun x v hv => by show core'.xmms x = v; rw [hxmmsEq]; exact htop.xmms x v hv)
@@ -95,7 +96,7 @@ theorem step_op {S : Stk} {W : Wrap} {s : Xl.State} {m : Machine} {holes : Holes
     (fun y hy hc mm hmm => by
       have := hfoot.defs y (by rw [(bindRow_regs hbs).2]; exact hy) hc mm hmm
       exact nextHoles_op_clears this)
-  rwa [machine_next hm.running, offsetOf_succ hcode] at hb
+  rwa [machine_next hm.running hm.kernel, offsetOf_succ hcode] at hb
 
 /-- An instruction whose stacked code is one row: one checked step. -/
 theorem step_row {S : Stk} {W : Wrap} {s : Xl.State} {m : Machine} {holes : Holes} {fr : Xl.Frame} {a : Act}
@@ -119,11 +120,11 @@ theorem step_row {S : Stk} {W : Wrap} {s : Xl.State} {m : Machine} {holes : Hole
   obtain ⟨hseg, hfits⟩ := hpos.segment hcode
   have hsafe := hfoot.safe hm htop rfl hU
   have hstep := hseg.safe_op (by simpa using hfits) Runtime.rejecting hsafe hex
-  rw [← machine_at hm.running hpc] at hstep
+  rw [← machine_at hm.running hm.kernel hpc] at hstep
   refine ⟨_, _, hstep, ?_⟩
   have hb := Match.body hm htop hpos hx hafter hxmmsSize hxmms (fun y hy => nextHoles_op_sub y hy)
     (fun y hy hc mm hmm => nextHoles_op_clears (hfoot.defs y (hD y hy hc) hc mm hmm))
-  rwa [machine_next hm.running, offsetOf_succ hcode] at hb
+  rwa [machine_next hm.running hm.kernel, offsetOf_succ hcode] at hb
 
 /-- A move: no step (a location to itself) or one row. -/
 theorem step_move {S : Stk} {W : Wrap} {s : Xl.State} {m : Machine} {holes : Holes} {fr : Xl.Frame} {a : Act}
@@ -354,7 +355,7 @@ theorem step_fused {S : Stk} {W : Wrap} {s : Xl.State} {m : Machine} {holes : Ho
   have hfused := hseg.right.safe_fused (by simp [UInt32.size] at hfits ⊢; omega) Runtime.rejecting hpsafe hqsafe hp hq
   rw [List.length_map] at hfused
   have hsteps := hzero.append hfused
-  rw [← machine_at hm.running hpc] at hsteps
+  rw [← machine_at hm.running hm.kernel hpc] at hsteps
   refine ⟨_, _, _, hsteps, ?_⟩
   have hb := Match.body hm htop hpos hx (x := .fused p pargs q defs cargs) hafter htop.xmmsSize
     (fun x v hv => by show core'.xmms x = v; rw [hxmmsEq]; exact htop.xmms x v hv)
@@ -363,7 +364,7 @@ theorem step_fused {S : Stk} {W : Wrap} {s : Xl.State} {m : Machine} {holes : Ho
       have := footQ.defs y (by rw [(bindRow_regs hqb).2]; exact hy) hc mm hmm
       have hcl := nextHoles_op_clears (holes := holes) this
       rwa [cell_rsp hmm hcz] at hcl)
-  rw [machine_next hm.running, offsetOf_succ hcode] at hb
+  rw [machine_next hm.running hm.kernel, offsetOf_succ hcode] at hb
   simpa [Nat.add_assoc] using hb
 
 /-! ## Scratch-XMM 16-byte operations (`vec16`) -/
@@ -661,7 +662,7 @@ theorem step_vec16 {S : Stk} {W : Wrap} {s : Xl.State} {m : Machine} {holes : Ho
                   exact htop.xmms x v hv
             have hb := Match.body hm htop hpos hx (x := .vec16 op dst src1 src2) hafter hxmmsSz hxmAgree hsub
               (fun _ hy => by cases hy)
-            rw [machine_next hm.running, offsetOf_succ hcode, List.length_map] at hb
+            rw [machine_next hm.running hm.kernel, offsetOf_succ hcode, List.length_map] at hb
             exact hb
           cases op with
           | zero16 =>
@@ -711,7 +712,7 @@ theorem step_vec16 {S : Stk} {W : Wrap} {s : Xl.State} {m : Machine} {holes : Ho
                         simpa [c1, Vec16Op.eval_setXmm, Vec16Op.readXmm_setXmm, hdEq] using hmm')
                   have h2 := hseg12.right.safe_op (by simp [UInt32.size] at hfits ⊢; omega) Runtime.rejecting h2safe h2exec
                   have hsteps := h1.append h2
-                  rw [← machine_at hm.running hpc] at hsteps
+                  rw [← machine_at hm.running hm.kernel hpc] at hsteps
                   exact hfin (core' := { c1 with memory := mm' }) (by simpa [Nat.add_assoc] using hsteps)
                     (fun y hy => nextHoles_op_sub y hy) (fun _ => rfl)
                     (fun x h0 _ => by show c1.readXmm x = m.core.readXmm x; simp [c1, Vec16Op.readXmm_setXmm, h0])
@@ -770,7 +771,7 @@ theorem step_vec16 {S : Stk} {W : Wrap} {s : Xl.State} {m : Machine} {holes : Ho
                           simpa [c1, Vec16Op.eval_setXmm, Vec16Op.readXmm_setXmm, hdEq] using hmm')
                     have h2 := hseg12.right.safe_op (by simp [UInt32.size] at hfits ⊢; omega) Runtime.rejecting h2safe h2exec
                     have hsteps := h1.append h2
-                    rw [← machine_at hm.running hpc] at hsteps
+                    rw [← machine_at hm.running hm.kernel hpc] at hsteps
                     exact hfin (core' := { c1 with memory := mm' }) (by simpa [Nat.add_assoc] using hsteps)
                       (fun y hy => nextHoles_op_sub y hy) (fun _ => rfl)
                       (fun x h0 _ => by show c1.readXmm x = m.core.readXmm x; simp [c1, Vec16Op.readXmm_setXmm, h0])
@@ -896,7 +897,7 @@ theorem step_vec16 {S : Stk} {W : Wrap} {s : Xl.State} {m : Machine} {holes : Ho
                         have h4 := hseg1.right.right.right.safe_op (by simp [UInt32.size] at hfits ⊢; omega)
                           Runtime.rejecting h4safe h4exec
                         have hsteps := ((h1.append h2).append h3).append h4
-                        rw [← machine_at hm.running hpc] at hsteps
+                        rw [← machine_at hm.running hm.kernel hpc] at hsteps
                         exact hfin' (core' := { c3 with memory := mm' }) (by simpa [Nat.add_assoc] using hsteps)
                           (fun y hy => nextHoles_op_sub y hy) (fun _ => rfl)
                           (fun x h0 h1 => by

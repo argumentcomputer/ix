@@ -61,12 +61,27 @@ theorem SafeSteps.run_with_calls_compact {runtime : Runtime} {checked : Checked}
             halting_shape runtime machine related.running middleHalted
           have absent : block.instructions[machine.pc.offset.toNat]? = none := by simp [position]
           have fixedBefore : ∀ mask, holeStep checked.program machine mask = mask := by
-            simp [holeStep, found, absent, term, terminatorHoles]
-          have pcSame : middle.pc = machine.pc := by
-            rw [← first, source_terminator runtime machine related.running found position]
-            simp [term, executeTerminator, returns]
+            intro mask
+            rcases term with hret | ⟨k, hk, hatRet⟩
+            · simp [holeStep, found, absent, hret, terminatorHoles]
+            · have hbeq : ((machine.kernel.getD { relRip := 0, flags := {} }).relRip.toNat == k.retOffset) = true :=
+                beq_iff_eq.mpr hatRet
+              simp [holeStep, found, absent, hk, terminatorHoles, hbeq]
+          have pcKernSame : middle.pc = machine.pc ∧ middle.kernel = machine.kernel := by
+            rcases term with hret | ⟨k, hk, hatRet⟩
+            · rw [← first, source_terminator runtime machine related.running found position]
+              simp [hret, executeTerminator, returns]
+            · have hbeq : ((machine.kernel.getD { relRip := 0, flags := {} }).relRip.toNat == k.retOffset) = true :=
+                beq_iff_eq.mpr hatRet
+              rw [← first, source_terminator runtime machine related.running found position]
+              simp [hk, executeTerminator, hbeq, returns]
           have fixedMiddle : ∀ mask, holeStep checked.program middle mask = mask := by
-            simp [holeStep, pcSame, found, absent, term, terminatorHoles]
+            intro mask
+            rcases term with hret | ⟨k, hk, hatRet⟩
+            · simp [holeStep, pcKernSame.1, found, absent, hret, terminatorHoles]
+            · have hbeq : ((machine.kernel.getD { relRip := 0, flags := {} }).relRip.toNat == k.retOffset) = true :=
+                beq_iff_eq.mpr hatRet
+              simp [holeStep, pcKernSame.1, pcKernSame.2, found, absent, hk, terminatorHoles, hbeq]
           obtain ⟨same, maskSame⟩ := rest.finished (by simp [status]) fixedMiddle
           have maskSame : finalHoles = holes := maskSame.trans (fixedBefore holes)
           obtain ⟨finalState, last, returned, core⟩ := final_ret_with valid runtime machine base holes state

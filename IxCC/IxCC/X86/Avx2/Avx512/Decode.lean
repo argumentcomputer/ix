@@ -111,153 +111,155 @@ def decodeEvexMemory (dispScale : Nat) (rexX rexB : Bool) (modrm : UInt8) : Deco
 
 /-! ## Independent AVX-512 Instruction Parser -/
 
+def decodeEvex : Decode.Parser Avx512Instr := do
+  let e ← parseEvex
+  let op ← Decode.byte
+  if e.z || e.ll != 2 || e.bcast || e.aaa != 0 then Decode.fail
+  let modrm ← Decode.byte
+  let mode := Decode.modMode modrm
+  let regLow := Decode.modReg modrm
+  let rmLow := Decode.modRM modrm
+  if mode == 3 then
+    let rm ← Decode.lift (Zmm.ofBits e.x e.b rmLow)
+    match e.map, e.pp, e.w, op.toNat with
+    | 1, 2, true, 0x6F =>
+        if !e.vp && e.vvvv == 0 then
+          let dst ← Decode.lift (Zmm.ofBits e.rp e.r regLow)
+          pure (.vmovdqu64RR dst rm)
+        else Decode.fail
+    | 1, 1, true, 0x6F =>
+        if !e.vp && e.vvvv == 0 then
+          let dst ← Decode.lift (Zmm.ofBits e.rp e.r regLow)
+          pure (.vmovdqa64RR dst rm)
+        else Decode.fail
+    | 1, 1, true, 0xD4 =>
+        let dst ← Decode.lift (Zmm.ofBits e.rp e.r regLow)
+        let s1 ← Decode.lift (Zmm.ofVvvv e.vp e.vvvv)
+        pure (.vpaddq dst s1 rm)
+    | 1, 1, true, 0xFB =>
+        let dst ← Decode.lift (Zmm.ofBits e.rp e.r regLow)
+        let s1 ← Decode.lift (Zmm.ofVvvv e.vp e.vvvv)
+        pure (.vpsubq dst s1 rm)
+    | 1, 1, false, 0xFE =>
+        let dst ← Decode.lift (Zmm.ofBits e.rp e.r regLow)
+        let s1 ← Decode.lift (Zmm.ofVvvv e.vp e.vvvv)
+        pure (.vpaddd dst s1 rm)
+    | 1, 1, false, 0xFA =>
+        let dst ← Decode.lift (Zmm.ofBits e.rp e.r regLow)
+        let s1 ← Decode.lift (Zmm.ofVvvv e.vp e.vvvv)
+        pure (.vpsubd dst s1 rm)
+    | 1, 1, false, 0xFC =>
+        let dst ← Decode.lift (Zmm.ofBits e.rp e.r regLow)
+        let s1 ← Decode.lift (Zmm.ofVvvv e.vp e.vvvv)
+        pure (.vpaddb dst s1 rm)
+    | 1, 1, false, 0xF8 =>
+        let dst ← Decode.lift (Zmm.ofBits e.rp e.r regLow)
+        let s1 ← Decode.lift (Zmm.ofVvvv e.vp e.vvvv)
+        pure (.vpsubb dst s1 rm)
+    | 1, 1, true, 0xEF =>
+        let dst ← Decode.lift (Zmm.ofBits e.rp e.r regLow)
+        let s1 ← Decode.lift (Zmm.ofVvvv e.vp e.vvvv)
+        pure (.vpxorq dst s1 rm)
+    | 1, 1, true, 0xDB =>
+        let dst ← Decode.lift (Zmm.ofBits e.rp e.r regLow)
+        let s1 ← Decode.lift (Zmm.ofVvvv e.vp e.vvvv)
+        pure (.vpandq dst s1 rm)
+    | 1, 1, true, 0xEB =>
+        let dst ← Decode.lift (Zmm.ofBits e.rp e.r regLow)
+        let s1 ← Decode.lift (Zmm.ofVvvv e.vp e.vvvv)
+        pure (.vporq dst s1 rm)
+    | 1, 1, true, 0x73 =>
+        if !e.rp && !e.r then
+          let dst ← Decode.lift (Zmm.ofVvvv e.vp e.vvvv)
+          let imm ← Decode.byte
+          match regLow with
+          | 6 => pure (.vpsllqImm dst rm imm)
+          | 2 => pure (.vpsrlqImm dst rm imm)
+          | _ => Decode.fail
+        else Decode.fail
+    | 1, 1, true, 0x72 =>
+        if !e.rp && !e.r && regLow == 0 then
+          let dst ← Decode.lift (Zmm.ofVvvv e.vp e.vvvv)
+          let imm ← Decode.byte
+          pure (.vprorqImm dst rm imm)
+        else Decode.fail
+    | 1, 1, false, 0x72 =>
+        if !e.rp && !e.r then
+          let dst ← Decode.lift (Zmm.ofVvvv e.vp e.vvvv)
+          let imm ← Decode.byte
+          match regLow with
+          | 6 => pure (.vpslldImm dst rm imm)
+          | 2 => pure (.vpsrldImm dst rm imm)
+          | _ => Decode.fail
+        else Decode.fail
+    | 2, 1, false, 0x00 =>
+        let dst ← Decode.lift (Zmm.ofBits e.rp e.r regLow)
+        let s1 ← Decode.lift (Zmm.ofVvvv e.vp e.vvvv)
+        pure (.vpshufb dst s1 rm)
+    | 2, 1, true, 0x59 =>
+        if !e.vp && e.vvvv == 0 then
+          let dst ← Decode.lift (Zmm.ofBits e.rp e.r regLow)
+          pure (.vpbroadcastqRR dst rm)
+        else Decode.fail
+    | 2, 1, false, 0x58 =>
+        if !e.vp && e.vvvv == 0 then
+          let dst ← Decode.lift (Zmm.ofBits e.rp e.r regLow)
+          pure (.vpbroadcastdRR dst rm)
+        else Decode.fail
+    | 2, 1, false, 0x78 =>
+        if !e.vp && e.vvvv == 0 then
+          let dst ← Decode.lift (Zmm.ofBits e.rp e.r regLow)
+          pure (.vpbroadcastbRR dst rm)
+        else Decode.fail
+    | 2, 1, false, 0xDC =>
+        let dst ← Decode.lift (Zmm.ofBits e.rp e.r regLow)
+        let s1 ← Decode.lift (Zmm.ofVvvv e.vp e.vvvv)
+        pure (.vaesenc dst s1 rm)
+    | 3, 1, false, 0x44 =>
+        let dst ← Decode.lift (Zmm.ofBits e.rp e.r regLow)
+        let s1 ← Decode.lift (Zmm.ofVvvv e.vp e.vvvv)
+        let imm ← Decode.byte
+        pure (.vpclmulqdq dst s1 rm imm)
+    | 2, 1, true, 0x40 =>
+        let dst ← Decode.lift (Zmm.ofBits e.rp e.r regLow)
+        let s1 ← Decode.lift (Zmm.ofVvvv e.vp e.vvvv)
+        pure (.vpmullq dst s1 rm)
+    | 2, 1, false, 0x8D =>
+        let dst ← Decode.lift (Zmm.ofBits e.rp e.r regLow)
+        let idx ← Decode.lift (Zmm.ofVvvv e.vp e.vvvv)
+        pure (.vpermb dst idx rm)
+    | _, _, _, _ => Decode.fail
+  else
+    if e.vp || e.vvvv != 0 then Decode.fail
+    let reg ← Decode.lift (Zmm.ofBits e.rp e.r regLow)
+    match e.map, e.pp, e.w, op.toNat with
+    | 1, 2, true, 0x6F =>
+        let addr ← decodeEvexMemory 64 e.x e.b modrm
+        pure (.vmovdqu64Load reg addr)
+    | 1, 2, true, 0x7F =>
+        let addr ← decodeEvexMemory 64 e.x e.b modrm
+        pure (.vmovdqu64Store addr reg)
+    | 1, 1, true, 0x6F =>
+        let addr ← decodeEvexMemory 64 e.x e.b modrm
+        pure (.vmovdqa64Load reg addr)
+    | 1, 1, true, 0x7F =>
+        let addr ← decodeEvexMemory 64 e.x e.b modrm
+        pure (.vmovdqa64Store addr reg)
+    | 2, 1, true, 0x59 =>
+        let addr ← decodeEvexMemory 8 e.x e.b modrm
+        pure (.vpbroadcastqMem reg addr)
+    | 2, 1, false, 0x58 =>
+        let addr ← decodeEvexMemory 4 e.x e.b modrm
+        pure (.vpbroadcastdMem reg addr)
+    | 2, 1, false, 0x78 =>
+        let addr ← decodeEvexMemory 1 e.x e.b modrm
+        pure (.vpbroadcastbMem reg addr)
+    | _, _, _, _ => Decode.fail
+
 def decode : Decode.Parser Avx512Instr := fun bytes =>
   match bytes with
   | 0xC5 :: 0xF8 :: 0x77 :: rest => some (.vzeroupper, rest)
-  | _ => ((do
-      let e ← parseEvex
-      let op ← Decode.byte
-      if e.z || e.ll != 2 || e.bcast || e.aaa != 0 then Decode.fail
-      let modrm ← Decode.byte
-      let mode := Decode.modMode modrm
-      let regLow := Decode.modReg modrm
-      let rmLow := Decode.modRM modrm
-      if mode == 3 then
-        let rm ← Decode.lift (Zmm.ofBits e.x e.b rmLow)
-        match e.map, e.pp, e.w, op.toNat with
-        | 1, 2, true, 0x6F =>
-            if !e.vp && e.vvvv == 0 then
-              let dst ← Decode.lift (Zmm.ofBits e.rp e.r regLow)
-              pure (.vmovdqu64RR dst rm)
-            else Decode.fail
-        | 1, 1, true, 0x6F =>
-            if !e.vp && e.vvvv == 0 then
-              let dst ← Decode.lift (Zmm.ofBits e.rp e.r regLow)
-              pure (.vmovdqa64RR dst rm)
-            else Decode.fail
-        | 1, 1, true, 0xD4 =>
-            let dst ← Decode.lift (Zmm.ofBits e.rp e.r regLow)
-            let s1 ← Decode.lift (Zmm.ofVvvv e.vp e.vvvv)
-            pure (.vpaddq dst s1 rm)
-        | 1, 1, true, 0xFB =>
-            let dst ← Decode.lift (Zmm.ofBits e.rp e.r regLow)
-            let s1 ← Decode.lift (Zmm.ofVvvv e.vp e.vvvv)
-            pure (.vpsubq dst s1 rm)
-        | 1, 1, false, 0xFE =>
-            let dst ← Decode.lift (Zmm.ofBits e.rp e.r regLow)
-            let s1 ← Decode.lift (Zmm.ofVvvv e.vp e.vvvv)
-            pure (.vpaddd dst s1 rm)
-        | 1, 1, false, 0xFA =>
-            let dst ← Decode.lift (Zmm.ofBits e.rp e.r regLow)
-            let s1 ← Decode.lift (Zmm.ofVvvv e.vp e.vvvv)
-            pure (.vpsubd dst s1 rm)
-        | 1, 1, false, 0xFC =>
-            let dst ← Decode.lift (Zmm.ofBits e.rp e.r regLow)
-            let s1 ← Decode.lift (Zmm.ofVvvv e.vp e.vvvv)
-            pure (.vpaddb dst s1 rm)
-        | 1, 1, false, 0xF8 =>
-            let dst ← Decode.lift (Zmm.ofBits e.rp e.r regLow)
-            let s1 ← Decode.lift (Zmm.ofVvvv e.vp e.vvvv)
-            pure (.vpsubb dst s1 rm)
-        | 1, 1, true, 0xEF =>
-            let dst ← Decode.lift (Zmm.ofBits e.rp e.r regLow)
-            let s1 ← Decode.lift (Zmm.ofVvvv e.vp e.vvvv)
-            pure (.vpxorq dst s1 rm)
-        | 1, 1, true, 0xDB =>
-            let dst ← Decode.lift (Zmm.ofBits e.rp e.r regLow)
-            let s1 ← Decode.lift (Zmm.ofVvvv e.vp e.vvvv)
-            pure (.vpandq dst s1 rm)
-        | 1, 1, true, 0xEB =>
-            let dst ← Decode.lift (Zmm.ofBits e.rp e.r regLow)
-            let s1 ← Decode.lift (Zmm.ofVvvv e.vp e.vvvv)
-            pure (.vporq dst s1 rm)
-        | 1, 1, true, 0x73 =>
-            if !e.rp && !e.r then
-              let dst ← Decode.lift (Zmm.ofVvvv e.vp e.vvvv)
-              let imm ← Decode.byte
-              match regLow with
-              | 6 => pure (.vpsllqImm dst rm imm)
-              | 2 => pure (.vpsrlqImm dst rm imm)
-              | _ => Decode.fail
-            else Decode.fail
-        | 1, 1, true, 0x72 =>
-            if !e.rp && !e.r && regLow == 0 then
-              let dst ← Decode.lift (Zmm.ofVvvv e.vp e.vvvv)
-              let imm ← Decode.byte
-              pure (.vprorqImm dst rm imm)
-            else Decode.fail
-        | 1, 1, false, 0x72 =>
-            if !e.rp && !e.r then
-              let dst ← Decode.lift (Zmm.ofVvvv e.vp e.vvvv)
-              let imm ← Decode.byte
-              match regLow with
-              | 6 => pure (.vpslldImm dst rm imm)
-              | 2 => pure (.vpsrldImm dst rm imm)
-              | _ => Decode.fail
-            else Decode.fail
-        | 2, 1, false, 0x00 =>
-            let dst ← Decode.lift (Zmm.ofBits e.rp e.r regLow)
-            let s1 ← Decode.lift (Zmm.ofVvvv e.vp e.vvvv)
-            pure (.vpshufb dst s1 rm)
-        | 2, 1, true, 0x59 =>
-            if !e.vp && e.vvvv == 0 then
-              let dst ← Decode.lift (Zmm.ofBits e.rp e.r regLow)
-              pure (.vpbroadcastqRR dst rm)
-            else Decode.fail
-        | 2, 1, false, 0x58 =>
-            if !e.vp && e.vvvv == 0 then
-              let dst ← Decode.lift (Zmm.ofBits e.rp e.r regLow)
-              pure (.vpbroadcastdRR dst rm)
-            else Decode.fail
-        | 2, 1, false, 0x78 =>
-            if !e.vp && e.vvvv == 0 then
-              let dst ← Decode.lift (Zmm.ofBits e.rp e.r regLow)
-              pure (.vpbroadcastbRR dst rm)
-            else Decode.fail
-        | 2, 1, false, 0xDC =>
-            let dst ← Decode.lift (Zmm.ofBits e.rp e.r regLow)
-            let s1 ← Decode.lift (Zmm.ofVvvv e.vp e.vvvv)
-            pure (.vaesenc dst s1 rm)
-        | 3, 1, false, 0x44 =>
-            let dst ← Decode.lift (Zmm.ofBits e.rp e.r regLow)
-            let s1 ← Decode.lift (Zmm.ofVvvv e.vp e.vvvv)
-            let imm ← Decode.byte
-            pure (.vpclmulqdq dst s1 rm imm)
-        | 2, 1, true, 0x40 =>
-            let dst ← Decode.lift (Zmm.ofBits e.rp e.r regLow)
-            let s1 ← Decode.lift (Zmm.ofVvvv e.vp e.vvvv)
-            pure (.vpmullq dst s1 rm)
-        | 2, 1, false, 0x8D =>
-            let dst ← Decode.lift (Zmm.ofBits e.rp e.r regLow)
-            let idx ← Decode.lift (Zmm.ofVvvv e.vp e.vvvv)
-            pure (.vpermb dst idx rm)
-        | _, _, _, _ => Decode.fail
-      else
-        if e.vp || e.vvvv != 0 then Decode.fail
-        let reg ← Decode.lift (Zmm.ofBits e.rp e.r regLow)
-        match e.map, e.pp, e.w, op.toNat with
-        | 1, 2, true, 0x6F =>
-            let addr ← decodeEvexMemory 64 e.x e.b modrm
-            pure (.vmovdqu64Load reg addr)
-        | 1, 2, true, 0x7F =>
-            let addr ← decodeEvexMemory 64 e.x e.b modrm
-            pure (.vmovdqu64Store addr reg)
-        | 1, 1, true, 0x6F =>
-            let addr ← decodeEvexMemory 64 e.x e.b modrm
-            pure (.vmovdqa64Load reg addr)
-        | 1, 1, true, 0x7F =>
-            let addr ← decodeEvexMemory 64 e.x e.b modrm
-            pure (.vmovdqa64Store addr reg)
-        | 2, 1, true, 0x59 =>
-            let addr ← decodeEvexMemory 8 e.x e.b modrm
-            pure (.vpbroadcastqMem reg addr)
-        | 2, 1, false, 0x58 =>
-            let addr ← decodeEvexMemory 4 e.x e.b modrm
-            pure (.vpbroadcastdMem reg addr)
-        | 2, 1, false, 0x78 =>
-            let addr ← decodeEvexMemory 1 e.x e.b modrm
-            pure (.vpbroadcastbMem reg addr)
-        | _, _, _, _ => Decode.fail) : Decode.Parser Avx512Instr) bytes
+  | _ => decodeEvex bytes
 
 /-! ## `ByteArray`-Level Decoder & `ByteEval`-Style Runner -/
 

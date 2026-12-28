@@ -20,13 +20,13 @@ variable {env : Xl.Env} {p : VProgram} {outs : List Output} {q : LProgram}
 /-! ## Instructions -/
 
 /-- A non-call instruction, with its edits. -/
-theorem inst_case {t : Xl.State} {fr : Lir.Frame} {fl : Xl.Frame} {rest' : List Xl.Frame}
+theorem inst_case (hacc : Accepted env p outs q) {t : Xl.State} {fr : Lir.Frame} {fl : Xl.Frame} {rest' : List Xl.Frame}
     (hts : t.stack = fl :: rest') (hsize : t.regs.size = 16)
     {f : Func VReg} {o : Output} {g : Func Loc} {b : Block VReg} {bo : BlockOut} {bl : Block Loc}
     {a : AState} (hr : Running env p outs q fr fl t.regs f o g b bo bl a)
     {inst : Inst VReg} {insts : List (Inst VReg)} (hd : b.body.toList.drop fr.pos = inst :: insts)
     (hnc : ∀ g a r, inst ≠ .call g a r) {ρ : Env} {xmms : X86.Xmms} {mem : X86.Memory}
-    (hx : inst.execXmm fr.env t.xmms t.mem t.ctx = some (ρ, xmms, mem)) :
+    (hx : inst.execXmm fr.env t.xmms t.mem t.ctx (ExternSpec.defaultEnv p.externs) = some (ρ, xmms, mem)) :
     ∃ t', Sem.Star (Xl.step q env) t 0 t' ∧ t'.mem = mem ∧ t'.ctx = t.ctx ∧ t'.xmms = xmms ∧ t'.regs.size = 16 ∧
       ∃ fl', t'.stack = fl' :: rest' ∧
         RunMatch env p outs q { fr with pos := fr.pos + 1, env := ρ } fl' t'.regs := by
@@ -37,6 +37,7 @@ theorem inst_case {t : Xl.State} {fr : Lir.Frame} {fl : Xl.Frame} {rest' : List 
     xl_edits q env hts hg' hbl' hdl he hr.agree hsize hr.inArgs
   obtain ⟨hxnc, regs', fl', hxl, hs', hctl, hag'⟩ :=
     inst_sound hnc hsi hsub hag₁ hs₁ (by rw [hin₁]; exact hr.inArgs) hx
+  rw [← hacc.externs] at hxl
   have hstep := xl_step_inst q env (t := { t with regs := regs₁, stack := fl₁ :: rest' }) rfl
     (by rw [hfn₁]; exact hg') (by rw [hlab₁]; exact hbl') hd₁ hxnc hxl
   refine ⟨_, star_zero_step hstar hstep, rfl, rfl, rfl, hs', _, rfl, ?_⟩
@@ -119,7 +120,7 @@ theorem term_next (hacc : Accepted env p outs q) {s s' : Xv.State} {t : Xl.State
   have hblf : g.blocks[fl₁.label]? = some bl := by rw [hlab₁]; exact hbl'
   have hfn' : fl₁.fn = fr.fn := by rw [hfn₁, hr.fn]
   have hlab' : fl₁.label = fr.label := by rw [hlab₁, hr.label]
-  have hin' : fl₁.inArgs.size = (funcCtx env f o).stackParams := by rw [hin₁]; exact hr.inArgs
+  have hin' : fl₁.inArgs.size = (funcCtx env f o p.externs).stackParams := by rw [hin₁]; exact hr.inArgs
   unfold Xv.step at hs
   rw [hss] at hs
   simp only [hr.hf, hr.hb, hpos, ↓reduceDIte] at hs
@@ -247,7 +248,7 @@ theorem sound (hacc : Accepted env p outs q) {s s' : Xv.State} {t : Xl.State} {c
         exact ⟨t', hstar, by rw [hmem']; exact hmem, by rw [hctx']; exact hctx, hxmms'.symm, hs',
           callee, _, cl, _, rfl, hts', hcm, hret, hstack⟩
     · rename_i hnc
-      cases hx : b.body[fr.pos].execXmm fr.env s.xmms s.mem s.ctx with
+      cases hx : b.body[fr.pos].execXmm fr.env s.xmms s.mem s.ctx (ExternSpec.defaultEnv p.externs) with
       | none => simp [hx] at hs
       | some r =>
         obtain ⟨ρ, xmms', mem⟩ := r
@@ -255,7 +256,7 @@ theorem sound (hacc : Accepted env p outs q) {s s' : Xv.State} {t : Xl.State} {c
         obtain ⟨rfl, rfl⟩ := hs
         rw [hmem, hctx, hxmms] at hx
         obtain ⟨t', hstar, hmem', hctx', hxmms', hs', fl', hts', hrun'⟩ :=
-          inst_case hts hsize hr hd (fun g a r e => hnc g a r e) hx
+          inst_case hacc hts hsize hr hd (fun g a r e => hnc g a r e) hx
         exact ⟨t', hstar, hmem'.symm, by rw [hctx']; exact hctx, hxmms'.symm, hs', _, _, _, _, rfl, hts',
           hrun', hstack⟩
   · exact term_next hacc hmem hctx hxmms hsize hss hts hstack hr hpos hs

@@ -1061,9 +1061,16 @@ abbrev specExec (insn : SpecInsn) (st : SpecState) : Except SpecFault SpecState 
 /-- Flat-RIP deterministic single-step transition (matches `ByteEval.step`). -/
 def specStep (text : ByteArray) (textBase : Word) (st : SpecState) :
     Except SpecFault SpecState :=
-  match Decode.decodeAt text (st.rip - textBase).toNat with
-  | none => .error (.decode st.rip)
+  let off := (st.rip - textBase).toNat
+  match Decode.decodeAt text off with
   | some dec => archExec (SpecInsn.ofDecoded dec) st
+  | none =>
+      match ByteEval.decodeAvx512At text off with
+      | some dec512 =>
+          match ByteEval.executeAvx512 dec512 st.toByte with
+          | .ok bs' => .ok (SpecState.ofByte bs')
+          | .error bf => .error (SpecFault.ofByte bf)
+      | none => .error (.decode st.rip)
 
 /-- Canonical-RIP deterministic single-step transition enforcing 48-bit
 sign-extended addresses on both instruction fetch and post-step RIP

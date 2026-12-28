@@ -117,17 +117,17 @@ private theorem archWriteXmm_eq (bs : ByteEval.State) (r : XMM) (v : Vec128) :
       SpecState.ofByte { bs with core := bs.core.setXmm r v } := by
   simp [archWriteXmm, SpecState.ofByte, Core.setXmm, xmms_set_eq_ite]
 
-private theorem archWriteReg_ofByte_raw (g : Registers) (x : XMMRegisters) (m : Memory)
+private theorem archWriteReg_ofByte_raw (g : Registers) (x : XMMRegisters) (z : ZMMRegisters) (m : Memory)
     (rip : Word) (fl : ByteEval.Flags) (w : Width) (r : GPR) (v : Word) :
-    archWriteReg ⟨g, x, m, rip, fl⟩ w r v =
-      SpecState.ofByte ⟨Core.writeReg ⟨g, m, x⟩ w r v, rip, fl⟩ := by
-  have := archWriteReg_eq ⟨⟨g, m, x⟩, rip, fl⟩ w r v
+    archWriteReg ⟨g, x, z, m, rip, fl⟩ w r v =
+      SpecState.ofByte ⟨Core.writeReg ⟨g, m, x, z⟩ w r v, rip, fl⟩ := by
+  have := archWriteReg_eq ⟨⟨g, m, x, z⟩, rip, fl⟩ w r v
   exact this
 
-private theorem archWriteXmm_ofByte_raw (g : Registers) (x : XMMRegisters) (m : Memory)
+private theorem archWriteXmm_ofByte_raw (g : Registers) (x : XMMRegisters) (z : ZMMRegisters) (m : Memory)
     (rip : Word) (fl : ByteEval.Flags) (r : XMM) (v : Vec128) :
-    archWriteXmm ⟨g, x, m, rip, fl⟩ r v =
-      SpecState.ofByte ⟨Core.setXmm ⟨g, m, x⟩ r v, rip, fl⟩ := by
+    archWriteXmm ⟨g, x, z, m, rip, fl⟩ r v =
+      SpecState.ofByte ⟨Core.setXmm ⟨g, m, x, z⟩ r v, rip, fl⟩ := by
   simp [archWriteXmm, Core.setXmm, SpecState.ofByte, xmms_set_eq_ite]
 
 
@@ -2156,11 +2156,16 @@ theorem specStep_eq_byteStep (text : ByteArray) (textBase : Word) (bs : ByteEval
       | .ok bs' => .ok (SpecState.ofByte bs')
       | .error bf => .error (SpecFault.ofByte bf) := by
   unfold specStep ByteEval.step
-  change (match Decode.decodeAt text (bs.rip - textBase).toNat with
-      | none => (.error (.decode bs.rip) : Except SpecFault SpecState)
-      | some dec => specExec (SpecInsn.ofDecoded dec) (SpecState.ofByte bs)) = _
+  dsimp only
+  have hrip : (SpecState.ofByte bs).rip = bs.rip := rfl
+  rw [hrip]
   cases hdec : Decode.decodeAt text (bs.rip - textBase).toNat with
-  | none => rfl
+  | none =>
+      rw [SpecState.toByte_ofByte]
+      cases h512 : ByteEval.decodeAvx512At text (bs.rip - textBase).toNat with
+      | none => rfl
+      | some dec512 =>
+          cases ByteEval.executeAvx512 dec512 bs <;> rfl
   | some dec =>
       cases dec with
       | mk op len =>

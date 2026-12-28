@@ -123,7 +123,7 @@ theorem step_ret {S : Stk} {W : Wrap} {s : Xl.State} {m : Machine} {holes : Hole
   have hmem : (core₁.setReg .rsp (ret.returnSlot + 8)).memory = m.core.memory := hm₁
   have hchain := Chain.retop (fr := fr₁) (fr' := resumed fr₁) rfl hrest
   rw [← hmem] at hchain hact₁
-  refine ⟨_, _, hst, rfl, rfl, by simp, hm.ctx, ⟨f₁, l₁, pl₁, ⟨hf₁, ⟨b₁, codes₁, post₁, t₁, ⟨hpos₁.block, hpos₁.found, hpos₁.len, hpos₁.insts, hpos₁.term, hpos₁.pos⟩, hcont⟩,
+  refine ⟨_, _, hst, rfl, rfl, rfl, by simp, hm.ctx, ⟨f₁, l₁, pl₁, ⟨hf₁, ⟨b₁, codes₁, post₁, t₁, ⟨hpos₁.block, hpos₁.found, hpos₁.len, hpos₁.instsRaw, hpos₁.term, hpos₁.pos⟩, hcont⟩,
     ⟨hsizeR, ?_, h15, ?_, ?_, ?_⟩, hspNew, ?_, ?_, ?_, fun _ => hroom₁, hin₁,
     X86.Xmms.size_empty, fun _ _ hv => by simp [X86.Xmms.get_empty] at hv⟩⟩, hchain, hglob⟩
   · -- Registers

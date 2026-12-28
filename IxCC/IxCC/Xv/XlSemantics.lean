@@ -287,8 +287,26 @@ def execVecInst (regs : Regs) (fr : Frame) (xmms : X86.Xmms) (mem : X86.Memory) 
       let w := X86.Width.w32.truncate (X86.Table.vecMovMask8 v)
       pure (regs.set r (some w), fr, xmms, mem)
 
-def execInst (regs : Regs) (fr : Frame) (xmms : X86.Xmms) (mem : X86.Memory) (ctx : Word) :
-    Inst Loc → Option (Regs × Frame × X86.Xmms × X86.Memory)
+/-- Registers at a callee's entry: its arguments, and nothing else. -/
+def entryRegs (vals : List Word) : Regs :=
+  (Lir.Conv.argRegs.zip vals).foldl (fun rs (r, v) => rs.set r (some v)) Regs.empty
+
+/-- Registers after a return: the results, nothing in the clobber set, and
+the caller's values elsewhere. -/
+def returnRegs (saved : Regs) (clobber : List X86.GPR) (vals : List Word) : Regs :=
+  let results := Lir.Conv.resultRegs.zip vals
+  (allGPRs.foldl (fun rs r => if clobber.contains r then rs.set r none else rs) saved) |>
+    fun rs => results.foldl (fun rs (r, v) => rs.set r (some v)) rs
+
+def conventionArgs (args : List Loc) : Bool := args == (List.range args.length).map argLoc
+
+def conventionResults (rets : List Loc) : Bool :=
+  rets.length ≤ nResultRegs && rets == (List.range rets.length).filterMap resultLoc
+
+def execInst (regs : Regs) (fr : Frame) (xmms : X86.Xmms) (mem : X86.Memory) (ctx : Word)
+    (i : Inst Loc) (ext : ExternSpec.ExternEnv := ExternSpec.ExternEnv.empty) :
+    Option (Regs × Frame × X86.Xmms × X86.Memory) :=
+  match i with
   | .op o defs args => do
       let bs ← bindRow o defs args
       let (regs, fr, mem, _) ← execBound [(o, bs)] regs fr mem ctx
@@ -319,26 +337,19 @@ def execInst (regs : Regs) (fr : Frame) (xmms : X86.Xmms) (mem : X86.Memory) (ct
       pure (regs, fr, (xmms.clear .xmm0).clear .xmm1, mem')
   | .vec vi => execVecInst regs fr xmms mem ctx vi
   | .call .. => none
+  | .externCall id args rets => do
+      guard (conventionArgs args && conventionResults rets)
+      let op ← ext id
+      guard (args.length == op.abi.arity && rets.length == op.abi.results)
+      let argVals ← readAll regs fr args
+      let (retVals, mem') ← op.exec mem argVals
+      guard (retVals.length == rets.length)
+      let regs' := returnRegs regs X86.SysV.callerSaved.toList retVals
+      pure (regs', { fr with outArgs := {} }, X86.Xmms.empty, mem')
 
 /-! ## Steps -/
 
 abbrev LStep := Sem.Step State (List Word × X86.Memory)
-
-/-- Registers at a callee's entry: its arguments, and nothing else. -/
-def entryRegs (vals : List Word) : Regs :=
-  (Lir.Conv.argRegs.zip vals).foldl (fun rs (r, v) => rs.set r (some v)) Regs.empty
-
-/-- Registers after a return: the results, nothing in the clobber set, and
-the caller's values elsewhere. -/
-def returnRegs (saved : Regs) (clobber : List X86.GPR) (vals : List Word) : Regs :=
-  let results := Lir.Conv.resultRegs.zip vals
-  (allGPRs.foldl (fun rs r => if clobber.contains r then rs.set r none else rs) saved) |>
-    fun rs => results.foldl (fun rs (r, v) => rs.set r (some v)) rs
-
-def conventionArgs (args : List Loc) : Bool := args == (List.range args.length).map argLoc
-
-def conventionResults (rets : List Loc) : Bool :=
-  rets.length ≤ nResultRegs && rets == (List.range rets.length).filterMap resultLoc
 
 def takeEdge (f : Func Loc) (s : State) (fr : Frame) (rest : List Frame) (regs : Regs) (e : Edge Loc) : LStep :=
   match readAll regs fr e.args, f.blocks[e.target]? with
@@ -381,7 +392,7 @@ def step (p : LProgram) (env : Env) (s : State) : LStep :=
               .next { s with regs, xmms := X86.Xmms.empty, stack := callee :: caller :: rest } true
           | none => .stuck
       | inst =>
-          match execInst s.regs fr s.xmms s.mem s.ctx inst with
+          match execInst s.regs fr s.xmms s.mem s.ctx inst (ExternSpec.defaultEnv p.externs) with
           | some (regs, fr', xmms, mem) =>
               .next { s with mem, regs, xmms, stack := { fr' with pos := fr.pos + 1 } :: rest } false
           | none => .stuck

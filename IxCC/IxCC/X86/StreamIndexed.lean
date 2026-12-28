@@ -46,6 +46,7 @@ private def instructionIndexed (program : Program) (layout : Index) (text : Byte
 private def terminatorIndexed (program : Program) (layout : Index) (text : ByteArray) (offset : Nat) : Terminator → Bool
   | .jump target | .tailCall target => targetsIndexed program layout text offset .jump 5 target
   | .ret => decodesIndexed text offset .ret 1
+  | .externBlob k => bytesMatchList text offset k.bytesList
   | .branch producer args condition yes no .rel32 =>
       let size := (Encode.encodeOp producer args).size
       decodesIndexed text offset (.op producer args) size &&
@@ -125,6 +126,7 @@ private theorem terminatorIndexed_eq :
   | branch _ _ _ _ _ reach =>
       cases reach <;>
         simp [terminatorIndexed, terminatorMatches, targetsIndexed_eq, decodesIndexed_eq, fallsIndexed_eq]
+  | externBlob _ => rfl
   | _ => simp [terminatorIndexed, terminatorMatches, targetsIndexed_eq, decodesIndexed_eq]
 
 private theorem block_position {program : Program} {block : Block} {blockIndex index : Nat}

@@ -2876,6 +2876,7 @@ theorem symStepScalarU8_sound {L : LayoutU8} {dead : List VReg} {ρ₀ : Env} {m
   | vec16 _ _ _ _ => simp [symStepScalarU8] at hsym
   | vec _ => simp [symStepScalarU8] at hsym
   | call _ _ _ => simp [symStepScalarU8] at hsym
+  | externCall _ _ _ => simp [symStepScalarU8] at hsym
 
 /-- Single-pass classification of `symStepScalarU8`: captures flag monotonicity,
 non-def register preservation, and mask/prefix activity in one proof! -/
@@ -3162,6 +3163,7 @@ private theorem symStepScalarU8_props {L : LayoutU8} {st st' : SymScalarU8} {ins
   | vec16 _ _ _ _ => simp [symStepScalarU8] at hsym
   | vec _ => simp [symStepScalarU8] at hsym
   | call _ _ _ => simp [symStepScalarU8] at hsym
+  | externCall _ _ _ => simp [symStepScalarU8] at hsym
 
 private theorem symStepScalarU8_mono_flags {L : LayoutU8} {st st' : SymScalarU8} {inst : Inst VReg}
     (h : symStepScalarU8 L st inst = some st') :
@@ -3804,7 +3806,7 @@ private theorem symStepVecU8_mono {L : LayoutU8} {dead : List VReg} {st st' : Sy
           exact ⟨fun _ => id, fun _ => id, fun _ => id, fun _ => id, id, id⟩
       | vshift _ _ _ | vmovdToGpr _ _ | vmovqFromGpr _ _ | vmovqToGpr _ _ | vpmovmskb _ _ =>
           simp [symStepVecU8] at h
-  | zero _ | move _ _ | fused _ _ _ _ _ | chain _ | vec16 _ _ _ _ | call _ _ _ =>
+  | zero _ | move _ _ | fused _ _ _ _ _ | chain _ | vec16 _ _ _ _ | call _ _ _ | externCall _ _ _ =>
       simp [symStepVecU8] at h
 
 private theorem foldlM_symStepVecU8_mono {L : LayoutU8} {dead : List VReg} :
@@ -4201,7 +4203,7 @@ private theorem symStepVecU8_sound {L : LayoutU8} {dead D : List VReg} {σ₀ : 
           rw [vecByte_bin_apply hbop va vb l, (hla l).2, (hlb l).2, hevl]
       | vshift _ _ _ | vmovdToGpr _ _ | vmovqFromGpr _ _ | vmovqToGpr _ _ | vpmovmskb _ _ =>
           simp [symStepVecU8] at hsym
-  | zero _ | move _ _ | fused _ _ _ _ _ | chain _ | vec16 _ _ _ _ | call _ _ _ =>
+  | zero _ | move _ _ | fused _ _ _ _ _ | chain _ | vec16 _ _ _ _ | call _ _ _ | externCall _ _ _ =>
       simp [symStepVecU8] at hsym
 
 private theorem foldlM_symStepVecU8_sound {L : LayoutU8} {dead D : List VReg} {σ₀ : Env} {mem₀ : Memory} {ctx : Word}
@@ -4524,7 +4526,7 @@ theorem validateU8Slice_sound {L : LayoutU8} {slice vec : List (Inst VReg)}
                         | nil => simp [symStepScalarU8] at h1
                     | _ => simp [symStepScalarU8] at h1
                 | nil => simp [symStepScalarU8] at h1
-            | chain _ | vec16 _ _ _ _ | vec _ | call _ _ _ => simp [symStepScalarU8] at h1
+            | chain _ | vec16 _ _ _ _ | vec _ | call _ _ _ | externCall _ _ _ => simp [symStepScalarU8] at h1
       exact hstay slice _ sc rfl hsc
     · have h1 : (L.src2Count == 0 || (!sc.src2ReadAfterDstWrite && !vc.src2LoadAfterDstStore)) = true := by
         split at hsrc2Ord
@@ -4599,7 +4601,7 @@ theorem validateU8Slice_sound {L : LayoutU8} {slice vec : List (Inst VReg)}
                     obtain ⟨_, _, _, _, _, _, rfl⟩ := h1; exact hf
                 | vshift _ _ _ | vmovdToGpr _ _ | vmovqFromGpr _ _ | vmovqToGpr _ _ | vpmovmskb _ _ =>
                     simp [symStepVecU8] at h1
-            | zero _ | move _ _ | fused _ _ _ _ _ | chain _ | vec16 _ _ _ _ | call _ _ _ =>
+            | zero _ | move _ _ | fused _ _ _ _ _ | chain _ | vec16 _ _ _ _ | call _ _ _ | externCall _ _ _ =>
                 simp [symStepVecU8] at h1
       exact hstay vec _ vc rfl hvc
     · have h1 : (L.src2Count == 0 || (!sc.src2ReadAfterDstWrite && !vc.src2LoadAfterDstStore)) = true := by
@@ -5093,7 +5095,7 @@ theorem validateEq16Slice_sound {L : LayoutU8} {slice vec : List (Inst VReg)}
                                         | nil => simp [symStepScalarU8] at ha
                                     | _ => simp [symStepScalarU8] at ha
                                 | nil => simp [symStepScalarU8] at ha
-                            | chain _ | vec16 _ _ _ _ | vec _ | call _ _ _ => simp [symStepScalarU8] at ha
+                            | chain _ | vec16 _ _ _ _ | vec _ | call _ _ _ | externCall _ _ _ => simp [symStepScalarU8] at ha
                           exact ih st1 st' hstep.1 hstep.2 hb
                     exact (hstay body _ sc rfl rfl hsc).2
                   -- Run `symExecScalarU8_sound` on `body`
@@ -5825,8 +5827,8 @@ private theorem evalAmode_congr' {ρ σ : Env} {ctx : Word} {am : Amode VReg}
 
 private theorem inst_exec_congr {D : List VReg} {ρ σ ρ' : Env} {mem mem' : Memory} {ctx : Word}
     {i : Inst VReg} (heq : EnvEq D ρ σ) (hav : ∀ u ∈ i.uses, u ∉ D)
-    (hx : i.exec ρ mem ctx = some (ρ', mem')) :
-    ∃ σ', i.exec σ mem ctx = some (σ', mem') ∧ EnvEq D ρ' σ' := by
+    {ext : ExternSpec.ExternEnv} (hx : i.exec ρ mem ctx ext = some (ρ', mem')) :
+    ∃ σ', i.exec σ mem ctx ext = some (σ', mem') ∧ EnvEq D ρ' σ' := by
   have huEq : ∀ u ∈ i.uses, ρ[u]? = σ[u]? := fun u hu => heq u (hav u hu)
   cases i with
   | op o defs args =>
@@ -5894,6 +5896,34 @@ private theorem inst_exec_congr {D : List VReg} {ρ σ ρ' : Env} {mem mem' : Me
       exact ⟨σ, ⟨d, hd', s1, hs1', s2, hs2', m', hm', rfl, rfl⟩, heq⟩
   | vec _ => simp [Inst.exec] at hx
   | call _ _ _ => simp [Inst.exec] at hx
+  | externCall k args rets =>
+      have hread : ∀ (xs : List VReg), (∀ u ∈ xs, u ∉ D) → xs.mapM (fun x => σ[x]?) = xs.mapM (fun x => ρ[x]?) := by
+        intro xs; induction xs with
+        | nil => intro _; rfl
+        | cons x xs ih =>
+            intro hxs
+            have hx0 : σ[x]? = ρ[x]? := (heq x (hxs x List.mem_cons_self)).symm
+            have htl := ih (fun u hu => hxs u (List.mem_cons_of_mem _ hu))
+            simp only [List.mapM_cons, hx0, bind] at htl ⊢
+            cases ρ[x]? <;> simp [htl]
+      have hbpCon : ∀ ps vs (r1 r2 r1' : Env), EnvEq D r1 r2 → Lir.bindParams r1 ps vs = some r1' →
+          ∃ r2', Lir.bindParams r2 ps vs = some r2' ∧ EnvEq D r1' r2' := by
+        intro ps; induction ps with
+        | nil =>
+            intro vs r1 r2 r1' hr hb
+            cases vs with
+            | nil => simp only [Lir.bindParams, Option.some.injEq] at hb; subst hb; exact ⟨r2, rfl, hr⟩
+            | cons _ _ => simp [Lir.bindParams] at hb
+        | cons p ps ih =>
+            intro vs r1 r2 r1' hr hb
+            cases vs with
+            | nil => simp [Lir.bindParams] at hb
+            | cons v vs => exact ih vs (r1.insert p v) (r2.insert p v) r1' (hr.insert p v) hb
+      have hrEq := hread args (fun u hu => hav u (by simpa [Inst.uses] using hu))
+      simp only [Inst.exec, hrEq, bind, Option.bind_eq_some_iff, pure, Option.some.injEq, Prod.mk.injEq] at hx ⊢
+      obtain ⟨op, hop, u, hguard, argVals, hargs, ⟨retVals, m'⟩, hk, ρ1, hbp, rfl, rfl⟩ := hx
+      obtain ⟨σ1, hbp2, heq'⟩ := hbpCon rets retVals ρ σ ρ1 heq hbp
+      exact ⟨σ1, ⟨op, hop, u, hguard, argVals, hargs, (retVals, m'), hk, σ1, hbp2, rfl, rfl⟩, heq'⟩
 
 private theorem execJcc_congr {D : List VReg} {ρ σ ρ' : Env} {mem mem' : Memory} {ctx : Word}
     {p : X86.Op} {pargs : List (XArg VReg)} {defs : List VReg} {c : X86.Condition} {taken : Bool}
@@ -6112,7 +6142,7 @@ private theorem symStepScalarU8_uses_defs {L : LayoutU8} {st st' : SymScalarU8} 
               | nil => simp [symStepScalarU8] at h
           | _ => simp [symStepScalarU8] at h
       | nil => simp [symStepScalarU8] at h
-  | chain _ | vec16 _ _ _ _ | vec _ | call _ _ _ => simp [symStepScalarU8] at h
+  | chain _ | vec16 _ _ _ _ | vec _ | call _ _ _ | externCall _ _ _ => simp [symStepScalarU8] at h
 
 /-- Slow-path congruence: when `validateU8Slice` succeeded and `slice` succeeded on
 `(ρ₀, mem₀)`, executing `slice` on `(σ₀, mem₀)` with `EnvEq D ρ₀ σ₀` (and `D` avoiding
@@ -6195,7 +6225,7 @@ private theorem execSeq_slow_congr {L : LayoutU8} {slice vec : List (Inst VReg)}
         · exact hpres u (hregs u h1)
         · exact hdefEq u ⟨(c, cb), List.mem_cons_of_mem _ List.mem_cons_self,
             bindRow_defs_mem hcb u (by simpa [Inst.defs] using h2)⟩
-    | chain _ | vec16 _ _ _ _ | vec _ | call _ _ _ => simp [symStepScalarU8] at hst
+    | chain _ | vec16 _ _ _ _ | vec _ | call _ _ _ | externCall _ _ _ => simp [symStepScalarU8] at hst
   have hfold : ∀ (is : List (Inst VReg)) (st st' : SymScalarU8) (ρ σ ρ'' : Env) (mem mem'' : Memory),
       (∀ u, (st.regs.get? u).isSome → ρ[u]? = σ[u]?) →
       EnvEq D ρ σ →
@@ -6864,15 +6894,16 @@ private theorem funcOptU8_of_optFunc (f : Func VReg) : FuncOptU8 f (optFunc f) :
 private def xmmAfter (i : Inst VReg) (xmms : X86.Xmms) : X86.Xmms :=
   match i with
   | .vec16 _ _ _ _ => (xmms.clear .xmm0).clear .xmm1
+  | .externCall _ _ _ => X86.Xmms.empty
   | _ => xmms
 
 private theorem xmmAfter_size (i : Inst VReg) {xmms : X86.Xmms} (h : xmms.size = 16) :
     (xmmAfter i xmms).size = 16 := by
-  cases i <;> simp [xmmAfter, X86.Xmms.size_clear, h]
+  cases i <;> simp [xmmAfter, X86.Xmms.size_clear, X86.Xmms.size_empty, h]
 
 private theorem execXmm_of_exec' {ρ ρ' : Env} {xmms : X86.Xmms} {mem mem' : Memory} {ctx : Word}
-    {i : Inst VReg} (hx : i.exec ρ mem ctx = some (ρ', mem')) :
-    i.execXmm ρ xmms mem ctx = some (ρ', xmmAfter i xmms, mem') := by
+    {i : Inst VReg} {ext : ExternSpec.ExternEnv} (hx : i.exec ρ mem ctx ext = some (ρ', mem')) :
+    i.execXmm ρ xmms mem ctx ext = some (ρ', xmmAfter i xmms, mem') := by
   cases i <;> simpa [xmmAfter] using Inst.execXmm_of_exec (xmms := xmms) hx
 
 private theorem funcHasVec_of_vec {f : Func VReg} {l : Label} {b : Block VReg} {pos : Nat} {vi : VecInst VReg}
@@ -6888,10 +6919,10 @@ private theorem funcHasVec_of_vec {f : Func VReg} {l : Label} {b : Block VReg} {
     exact ⟨b.body[pos]'hlt, Array.mem_toList_iff.2 (Array.getElem_mem hlt), by simp [heq]⟩
 
 private theorem execXmm_to_exec {ρ ρ' : Env} {xmms xmms' : X86.Xmms} {mem mem' : Memory} {ctx : Word}
-    {i : Inst VReg} (hnv : ∀ vi, i ≠ .vec vi)
-    (hx : i.execXmm ρ xmms mem ctx = some (ρ', xmms', mem')) :
-    i.exec ρ mem ctx = some (ρ', mem') ∧ xmms' = xmmAfter i xmms := by
-  cases h : i.exec ρ mem ctx with
+    {i : Inst VReg} {ext : ExternSpec.ExternEnv} (hnv : ∀ vi, i ≠ .vec vi)
+    (hx : i.execXmm ρ xmms mem ctx ext = some (ρ', xmms', mem')) :
+    i.exec ρ mem ctx ext = some (ρ', mem') ∧ xmms' = xmmAfter i xmms := by
+  cases h : i.exec ρ mem ctx ext with
   | some rm =>
       have h1 := execXmm_of_exec' (xmms := xmms) h
       rw [h1] at hx; cases hx; exact ⟨rfl, rfl⟩
@@ -6899,9 +6930,30 @@ private theorem execXmm_to_exec {ρ ρ' : Env} {xmms xmms' : X86.Xmms} {mem mem'
       have h1 := Inst.execXmm_none_of_exec_none (xmms := xmms) hnv h
       rw [h1] at hx; cases hx
 
+private theorem exec_of_empty {ρ ρ' : Env} {mem mem' : Memory} {ctx : Word}
+    {i : Inst VReg} {ext : ExternSpec.ExternEnv} (h : i.exec ρ mem ctx = some (ρ', mem')) :
+    i.exec ρ mem ctx ext = some (ρ', mem') := by
+  cases i with
+  | externCall _ _ _ => simp [Inst.exec, ExternSpec.ExternEnv.empty] at h
+  | _ => exact h
+
+private theorem execXmm_of_empty {ρ ρ' : Env} {xmms xmms' : X86.Xmms} {mem mem' : Memory} {ctx : Word}
+    {i : Inst VReg} {ext : ExternSpec.ExternEnv} (h : i.execXmm ρ xmms mem ctx = some (ρ', xmms', mem')) :
+    i.execXmm ρ xmms mem ctx ext = some (ρ', xmms', mem') := by
+  cases i with
+  | externCall _ _ _ => simp [Inst.execXmm, ExternSpec.ExternEnv.empty] at h
+  | _ => exact h
+
+private theorem exec_to_empty {ρ ρ' : Env} {mem mem' : Memory} {ctx : Word}
+    {i : Inst VReg} {ext : ExternSpec.ExternEnv} (hne : ∀ id a r, i ≠ .externCall id a r)
+    (h : i.exec ρ mem ctx ext = some (ρ', mem')) : i.exec ρ mem ctx = some (ρ', mem') := by
+  cases i with
+  | externCall _ _ _ => exact absurd rfl (hne _ _ _)
+  | _ => exact h
+
 private theorem execXmm_preserves_size {ρ ρ' : Env} {xmms xmms' : X86.Xmms} {mem mem' : Memory} {ctx : Word}
-    {i : Inst VReg} (hsz : xmms.size = 16)
-    (hx : i.execXmm ρ xmms mem ctx = some (ρ', xmms', mem')) : xmms'.size = 16 := by
+    {i : Inst VReg} {ext : ExternSpec.ExternEnv} (hsz : xmms.size = 16)
+    (hx : i.execXmm ρ xmms mem ctx ext = some (ρ', xmms', mem')) : xmms'.size = 16 := by
   cases i with
   | vec vi =>
       cases vi <;>
@@ -6929,12 +6981,15 @@ private theorem execXmm_preserves_size {ρ ρ' : Env} {xmms xmms' : X86.Xmms} {m
       obtain ⟨_, hxm'⟩ := execXmm_to_exec (fun vi h => by cases h) hx
       rw [hxm']; exact xmmAfter_size _ hsz
 
+private theorem optProgramWith_externs (isa : IsaTarget) (q : VProgram) : (optProgramWith isa q).externs = q.externs := rfl
+private theorem optProgram_externs (q : VProgram) : (optProgram q).externs = q.externs := rfl
+
 private theorem step_noncall_eq {p : VProgram} {mem : Memory} {ctx : Word} {xmms : X86.Xmms}
     {fr : Frame} {rest : List Frame} {f : Func VReg} {b : Block VReg}
     (hf : p.funcs[fr.fn]? = some f) (hb : f.blocks[fr.label]? = some b) (hlt : fr.pos < b.body.size)
     (hnc : ∀ g args dsts, b.body[fr.pos]'hlt ≠ .call g args dsts) :
     Xv.step p { mem, ctx, xmms, stack := fr :: rest } =
-      match (b.body[fr.pos]'hlt).execXmm fr.env xmms mem ctx with
+      match (b.body[fr.pos]'hlt).execXmm fr.env xmms mem ctx (ExternSpec.defaultEnv p.externs) with
       | some (ρ', xmms', mem') =>
           .next { mem := mem', ctx, xmms := xmms', stack := { fr with pos := fr.pos + 1, env := ρ' } :: rest } false
       | none => .stuck := by
@@ -6977,7 +7032,7 @@ private theorem star_execInstSeqXmm {p : VProgram} {f : Func VReg} {b : Block VR
           .next { mem := mem1, ctx, xmms := xmms1, stack := { fr with pos := k + 1, env := ρ1 } :: rest } false := by
         rw [step_noncall_eq (fr := { fr with pos := k, env := ρ }) hf hb hlt
               (fun g a d h => hnc x List.mem_cons_self g a d (hget.symm.trans h)),
-            hget, hx1]
+            hget, execXmm_of_empty hx1]
       have hbody' : b.body.toList = (pre ++ [x]) ++ xs ++
           b.body.toList.drop ((pre ++ [x]).length + xs.length) := by
         simpa [List.append_assoc, Nat.add_assoc, Nat.add_comm, Nat.add_left_comm] using hbody
@@ -7019,7 +7074,7 @@ private theorem star_execSeq {p : VProgram} {f : Func VReg} {b : Block VReg} {fr
           simp
         rw [Array.getElem?_toList, Array.getElem?_eq_getElem hlt, Option.some.injEq] at h1
         exact h1
-      have hxmm1 := execXmm_of_exec' (xmms := xmms) hx1
+      have hxmm1 := execXmm_of_exec' (xmms := xmms) (exec_of_empty (ext := ExternSpec.defaultEnv p.externs) hx1)
       have hstep : Xv.step p { mem, ctx, xmms, stack := { fr with pos := k, env := ρ } :: rest } =
           .next { mem := mem1, ctx, xmms := xmmAfter x xmms, stack := { fr with pos := k + 1, env := ρ1 } :: rest } false := by
         rw [step_noncall_eq (fr := { fr with pos := k, env := ρ }) hf hb hlt
@@ -7116,6 +7171,61 @@ private theorem no_call_in_eq16_slice {L : LayoutU8} {slice vec : List (Inst VRe
               rw [hsliceEq, List.mem_append, List.mem_singleton] at hi
               rcases hi with hbody | rfl
               · exact no_call_in_symScalarU8 revBody.reverse _ sc hsc i hbody g args dsts heq
+              · subst heq; simp [matchZeroTest?] at hmz
+
+private theorem no_extern_in_symScalarU8 {L : LayoutU8} :
+    ∀ (is : List (Inst VReg)) (st st' : SymScalarU8),
+      is.foldlM (symStepScalarU8 L) st = some st' →
+      ∀ i ∈ is, ∀ id args dsts, i ≠ .externCall id args dsts
+  | [], _, _, _, _, h, _, _, _, _ => by cases h
+  | x :: xs, st, st', hf, i, hi, id, args, dsts, heq => by
+      simp only [List.foldlM_cons, bind, Option.bind_eq_some_iff] at hf
+      obtain ⟨stm, hm, hrest⟩ := hf
+      rcases List.mem_cons.1 hi with rfl | hi
+      · subst heq; simp [symStepScalarU8] at hm
+      · exact no_extern_in_symScalarU8 xs stm st' hrest i hi id args dsts heq
+
+private theorem no_extern_in_u8_slice {L : LayoutU8} {slice vec : List (Inst VReg)}
+    {dead : List VReg} {needsGuard : Bool}
+    (hval : validateU8Slice L slice vec dead = some needsGuard) :
+    ∀ i ∈ slice, ∀ id args dsts, i ≠ .externCall id args dsts := by
+  unfold validateU8Slice at hval
+  simp only [bind, guard, pure, Option.bind_eq_some_iff] at hval
+  obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, sc, hsc, _⟩ := hval
+  exact no_extern_in_symScalarU8 slice _ sc hsc
+
+private theorem no_extern_in_eq16_slice {L : LayoutU8} {slice vec : List (Inst VReg)}
+    {dead : List VReg}
+    (hval : validateEq16Slice L slice vec dead = true) :
+    ∀ i ∈ slice, ∀ id args dsts, i ≠ .externCall id args dsts := by
+  unfold validateEq16Slice at hval
+  by_cases h1 : (!L.ok || !L.dstRows.isEmpty) = true
+  · simp [h1] at hval
+  simp only [h1, Bool.false_eq_true, ↓reduceIte] at hval
+  by_cases h2 : (!L.src.safe slice dead || !L.src2.safe slice dead) = true
+  · simp [h2] at hval
+  simp only [h2, Bool.false_eq_true, ↓reduceIte] at hval
+  cases hrev : slice.reverse with
+  | nil => simp [hrev] at hval
+  | cons lastInst revBody =>
+      simp only [hrev] at hval
+      cases hmz : matchZeroTest? lastInst with
+      | none => simp [hmz] at hval
+      | some mz =>
+          rcases mz with ⟨acc, res, cond, needsU8⟩
+          simp only [hmz] at hval
+          by_cases h3 : (!defsInDead revBody.reverse dead || dead.contains res) = true
+          · simp only [h3, ↓reduceIte] at hval; cases hval
+          simp only [h3, Bool.false_eq_true, ↓reduceIte] at hval
+          cases hsc : symExecScalarU8 L revBody.reverse with
+          | none => simp only [hsc] at hval; cases hval
+          | some sc =>
+              have hsliceEq : slice = revBody.reverse ++ [lastInst] := by
+                have := congrArg List.reverse hrev; simpa using this
+              intro i hi id args dsts heq
+              rw [hsliceEq, List.mem_append, List.mem_singleton] at hi
+              rcases hi with hbody | rfl
+              · exact no_extern_in_symScalarU8 revBody.reverse _ sc hsc i hbody id args dsts heq
               · subst heq; simp [matchZeroTest?] at hmz
 
 private theorem no_call_in_eq16_vec {L : LayoutU8} {slice vec : List (Inst VReg)}
@@ -7827,7 +7937,7 @@ private theorem inst_step_opt {q : VProgram} {f f' : Func VReg} {b b' : Block VR
     have hnvI : ∀ vi, b.body[fr.pos]'hlt ≠ .vec vi := fun vi h => by
       have := funcHasVec_of_vec hb hlt h; rw [hnv] at this; cases this
     rw [step_noncall_eq hfq hb hlt hnc] at hs
-    cases hx : (b.body[fr.pos]'hlt).execXmm fr.env xmms₁ mem ctx with
+    cases hx : (b.body[fr.pos]'hlt).execXmm fr.env xmms₁ mem ctx (ExternSpec.defaultEnv q.externs) with
     | none => simp [hx] at hs
     | some res =>
         rcases res with ⟨ρ₁, xmms₁', mem₁'⟩
@@ -7841,7 +7951,7 @@ private theorem inst_step_opt {q : VProgram} {f f' : Func VReg} {b b' : Block VR
           Sem.Star.single ?_, rfl, xmmAfter_size _ hxmSz,
           (fun hhv => by simp [hfq, hnv] at hhv), hpostInst ρ₁ σ₁ mem₁' henv',
           stackRel_false_mem_irrel hrest⟩
-        rw [step_noncall_eq hfq' hb' hlt' (fun g a d h => hnc g a d (hiEq.symm.trans h)), hiEq, hx2]
+        rw [step_noncall_eq hfq' hb' hlt' (fun g a d h => hnc g a d (hiEq.symm.trans h)), hiEq, optProgram_externs, hx2]
 
 private theorem optProgram_lockstep_next (q : VProgram) :
     ∀ {s₁ s₂ s₁' c}, StateRel q s₁ s₂ → Xv.step q s₁ = .next s₁' c →
@@ -7898,7 +8008,7 @@ private theorem optProgram_lockstep_next (q : VProgram) :
                           rcases res with ⟨ρ₁, xmms₁', mem₁'⟩
                           simp only [hvx, Sem.Step.next.injEq] at hs
                           obtain ⟨rfl, rfl⟩ := hs
-                          have hsz' : xmms₁'.size = 16 := execXmm_preserves_size hxmSz (i := .vec vi) hvx
+                          have hsz' : xmms₁'.size = 16 := execXmm_preserves_size (ext := ExternSpec.ExternEnv.empty) hxmSz (i := .vec vi) hvx
                           refine ⟨{ mem := mem₁', ctx := ctx₁, xmms := xmms₁',
                                     stack := { fr with pos := fr.pos + 1, env := ρ₁ } :: rest' },
                             Sem.Star.single ?_, rfl, hsz', fun _ => rfl,
@@ -7906,7 +8016,7 @@ private theorem optProgram_lockstep_next (q : VProgram) :
                             stackRel_false_mem_irrel hrest⟩
                           rw [step_noncall_eq hfq' hbl hlt hnc, hi]; simp [Inst.execXmm, hvx]
                     · have hnvI : ∀ vi, blk.body[fr.pos]'hlt ≠ .vec vi := fun vi h => hvec ⟨vi, h⟩
-                      cases hx : (blk.body[fr.pos]'hlt).execXmm fr.env xmms₁ mem₁ ctx₁ with
+                      cases hx : (blk.body[fr.pos]'hlt).execXmm fr.env xmms₁ mem₁ ctx₁ (ExternSpec.defaultEnv q.externs) with
                       | none => simp [hx] at hs
                       | some res =>
                           rcases res with ⟨ρ₁, xmms₁', mem₁'⟩
@@ -7919,7 +8029,7 @@ private theorem optProgram_lockstep_next (q : VProgram) :
                             Sem.Star.single ?_, rfl, xmmAfter_size _ hxmSz, (fun h => by rw [hxm h]),
                             ⟨rfl, rfl, f, f, hfq, hfq', .inl ⟨rfl, rfl, fun _ => rfl⟩⟩,
                             stackRel_false_mem_irrel hrest⟩
-                          rw [step_noncall_eq hfq' hbl hlt hnc, hx2]
+                          rw [step_noncall_eq hfq' hbl hlt hnc, optProgram_externs, hx2]
                 · unfold Xv.step at hs; simp only [hfq, hbl, hlt, ↓reduceDIte] at hs
                   cases ht : blk.term with
                   | jmp e =>
@@ -8052,12 +8162,16 @@ private theorem optProgram_lockstep_next (q : VProgram) :
                   rcases hval with ⟨hv, _⟩ | ⟨hv, _⟩
                   · exact no_call_in_u8_slice hv
                   · exact no_call_in_eq16_slice hv
+                have hneSlice : ∀ i ∈ sp.slice, ∀ id vs rs, i ≠ .externCall id vs rs := by
+                  rcases hval with ⟨hv, _⟩ | ⟨hv, _⟩
+                  · exact no_extern_in_u8_slice hv
+                  · exact no_extern_in_eq16_slice hv
                 have hnc : ∀ g vs rs, b.body[fr.pos]'hlt ≠ .call g vs rs := fun g vs rs h =>
                   hncSlice _ (List.getElem_mem hkLt) g vs rs (hiS.symm.trans h)
                 have hnvI : ∀ vi, b.body[fr.pos]'hlt ≠ .vec vi := fun vi h => by
                   have := funcHasVec_of_vec hb hlt h; rw [hnv] at this; cases this
                 rw [step_noncall_eq hfq hb hlt hnc] at hs
-                cases hx : (b.body[fr.pos]'hlt).execXmm fr.env xmms₁ mem₁ ctx₁ with
+                cases hx : (b.body[fr.pos]'hlt).execXmm fr.env xmms₁ mem₁ ctx₁ (ExternSpec.defaultEnv q.externs) with
                 | none => simp [hx] at hs
                 | some res =>
                     rcases res with ⟨ρ₁, xmms₁', mem₁'⟩
@@ -8065,7 +8179,8 @@ private theorem optProgram_lockstep_next (q : VProgram) :
                     obtain ⟨rfl, rfl⟩ := hs
                     obtain ⟨hex1, _⟩ := execXmm_to_exec hnvI hx
                     rw [hiS] at hex1
-                    have hexNext := execSeq_take_succ hkLt hexTake hex1
+                    have hex1' := exec_to_empty (hneSlice _ (List.getElem_mem hkLt)) hex1
+                    have hexNext := execSeq_take_succ hkLt hexTake hex1'
                     by_cases hlast : fr.pos + 1 < sp.pfx.length + sp.slice.length
                     · have hsub : fr.pos + 1 - sp.pfx.length = (fr.pos - sp.pfx.length) + 1 := by omega
                       refine ⟨{ mem := mem₂, ctx := ctx₁, xmms := xmms₂, stack := fr' :: rest' },
@@ -8190,7 +8305,7 @@ private theorem optProgram_lockstep_next (q : VProgram) :
                 have hnvI : ∀ vi, b.body[fr.pos]'hlt ≠ .vec vi := fun vi h => by
                   have := funcHasVec_of_vec hb hlt h; rw [hnv] at this; cases this
                 rw [step_noncall_eq hfq hb hlt hnc] at hs
-                cases hx : (b.body[fr.pos]'hlt).execXmm fr.env xmms₁ mem₁ ctx₁ with
+                cases hx : (b.body[fr.pos]'hlt).execXmm fr.env xmms₁ mem₁ ctx₁ (ExternSpec.defaultEnv q.externs) with
                 | none => simp [hx] at hs
                 | some res =>
                     rcases res with ⟨ρ₁, xmms₁', mem₁'⟩
@@ -8198,7 +8313,8 @@ private theorem optProgram_lockstep_next (q : VProgram) :
                     obtain ⟨rfl, rfl⟩ := hs
                     obtain ⟨hex1, _⟩ := execXmm_to_exec hnvI hx
                     rw [hiS] at hex1
-                    have hexNext := execSeq_take_succ hkLt hexTake hex1
+                    have hex1' := exec_to_empty (no_extern_in_u8_slice hval _ (List.getElem_mem hkLt)) hex1
+                    have hexNext := execSeq_take_succ hkLt hexTake hex1'
                     by_cases hlast : fr.pos + 1 < sp.pfx.length + sp.slice.length
                     · have hsub : fr.pos + 1 - sp.pfx.length = (fr.pos - sp.pfx.length) + 1 := by omega
                       refine ⟨{ mem := mem₂, ctx := ctx₁, xmms := xmms₂, stack := fr' :: rest' },

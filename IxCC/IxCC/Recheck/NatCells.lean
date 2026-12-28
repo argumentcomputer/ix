@@ -6,6 +6,7 @@ import IxCC.Fir.Print
 import IxCC.X86.Exe.ValidateK
 import IxCC.X86.Exe.CellsCode
 import IxCC.CompileClaim
+import IxCC.Xv.ExternLower
 
 /-! # The uncertified big-`Nat` route (`IxCC.Recheck.NatCells`)
 
@@ -143,7 +144,9 @@ with no entry). When `packedExports := true`, infers cross-export packed array/s
 shapes (`Fir.ShapeInfer.inferPackedExportParams`) so multi-root drivers (`envBuild → envProbe`)
 share `.packed .w32`/`.w64`/`.w8` arrays directly across export boundaries. -/
 def produceObject (cfg : Config) (inp : Recheck.Input) (packedExports : Bool := false)
-    (workers : Nat := 1) :
+    (workers : Nat := 1)
+    (externTable : X86.ExternTable := .empty)
+    (addrNames : Std.HashMap Ixon.Address (List String) := {}) :
     Except Err Produced := do
   let (lib, cfg, front) ← cellsFront cfg inp
   let (rootParams, seedDyns) :=
@@ -190,7 +193,8 @@ def produceObject (cfg : Config) (inp : Recheck.Input) (packedExports : Bool := 
     let layout : Cfg.Rc.Native.Layout :=
       ⟨candidate.base.size, candidate.base.ctors.filter (fun c => c.arity > 0)⟩
     let env := remapXlEnv gcMap { layout.arrEnv cfg.env with allowRbp := cfg.env.allowRbp }
-    let (xv, _) ← (Xv.Select.runFor cfg.isa compactLir).mapError Err.ofSelect
+    let (xv0, _) ← (Xv.Select.runFor cfg.isa compactLir).mapError Err.ofSelect
+    let xv := Xv.ExternLower.run cfg.isa externTable front.src front.fir gcMap addrNames xv0
     let allocated ← (Xv.Alloc.runProducer env xv).mapError fun message =>
       { stage := .alloc, code := "alloc.fallback", message }
     let provenance := cfg.provenance.getD

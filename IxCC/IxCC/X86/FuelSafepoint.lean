@@ -69,7 +69,7 @@ def instrWeight : Instr → Nat
 /-- Static weight of one block terminator (always `≥ 1`). -/
 def termWeight : Terminator → Nat
   | .branch p args _ _ _ _ => opWeight p args + 1
-  | .jump _ | .tailCall _ | .ret => 1
+  | .jump _ | .tailCall _ | .ret | .externBlob _ => 1
 
 /-- Static weight of one basic block (always `≥ 1`). -/
 def blockWeight (blk : Block) : Nat :=
@@ -380,7 +380,7 @@ def blockInDegrees (prog : Program) : Array Nat := Id.run do
     match blk.terminator with
     | .jump t | .tailCall t => deg := bump deg t
     | .branch _ _ _ t f _ => deg := bump (bump deg t) f
-    | .ret => pure ()
+    | .ret | .externBlob _ => pure ()
   return deg
 
 /-- Discover all fail-closed verified bump-allocation slab-refill sites in `prog`. -/
@@ -626,7 +626,7 @@ private def blockPreds (prog : Program) (exports : List (String × BlockId) := [
     | .branch _ _ _ t f _ =>
       preds := addPred preds i t
       preds := addPred preds i f
-    | .ret => pure ()
+    | .ret | .externBlob _ => pure ()
   return (preds, hasCall)
 
 /-- Analyze one candidate `(aIdx -> bIdx)` bump-limit check pair and return the canonical
@@ -883,7 +883,7 @@ def blockSafepointTargets (i : Nat) (blk : Block) : List Nat :=
       (if t.toNat ≤ i then [t.toNat] else []) ++
       (if f.toNat ≤ i then [f.toNat] else [])
     | .tailCall t => [t.toNat]
-    | .ret => []
+    | .ret | .externBlob _ => []
   callTargets ++ termTargets
 
 /-- Set `arr[b] := v` when `b < arr.size`, leaving `arr` unchanged otherwise. -/
@@ -918,7 +918,7 @@ def tailCostOf (mask : Array Bool) (dp : Array Nat) (i : Nat) : Terminator → N
   | .jump t => forwardUnmeteredCost mask dp i t
   | .branch _ _ _ t f _ =>
       max (forwardUnmeteredCost mask dp i t) (forwardUnmeteredCost mask dp i f)
-  | .tailCall _ | .ret => 0
+  | .tailCall _ | .ret | .externBlob _ => 0
 
 /-- Reverse-sweep DP step computing worst-case acyclic op-weighted cost from block `i` to the
 next safepoint, `tailCall`, or `ret`. -/
@@ -1612,6 +1612,7 @@ theorem findSlabRefillSites_valid (prog : Program) {failHeap : BlockId}
               | jump _ => rw [hTerm] at haSome; cases haSome
               | tailCall _ => rw [hTerm] at haSome; cases haSome
               | ret => rw [hTerm] at haSome; cases haSome
+              | externBlob _ => rw [hTerm] at haSome; cases haSome
               | branch cmpOp args condB tB fB reach =>
                 rw [hTerm] at haSome; dsimp only at haSome
                 split at haSome
@@ -1740,6 +1741,7 @@ theorem findDirectSlabRefillSites_valid (prog : Program) (failHeap : BlockId)
       | jump _ => rw [hTerm] at hbSome; cases hbSome
       | tailCall _ => rw [hTerm] at hbSome; cases hbSome
       | ret => rw [hTerm] at hbSome; cases hbSome
+      | externBlob _ => rw [hTerm] at hbSome; cases hbSome
       | branch cmpOp cmpArgs condB tB fB reach =>
         rw [hTerm] at hbSome; dsimp only at hbSome
         split at hbSome

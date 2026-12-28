@@ -107,7 +107,9 @@ byte decoder decodes nothing at `rip` and the bytes there are not the
 `Unspecified.outside`), or the byte machine stops on a condition over a flag
 it leaves undefined. None of these is a fault of the processor. -/
 def Unspecified (image : ByteArray) (s : ByteEval.State) : Prop :=
-  (Decode.decodeAt image (s.rip - fetchBase).toNat = none ∧ ¬ syscallAt image s.rip) ∨
+  (Decode.decodeAt image (s.rip - fetchBase).toNat = none ∧
+   ByteEval.decodeAvx512At image (s.rip - fetchBase).toNat = none ∧
+   ¬ syscallAt image s.rip) ∨
   ∃ c, ByteEval.step image fetchBase s = .error (.undefinedCondition c)
 
 /-- **The processor**: the byte machine fetching from the file `image`,

@@ -218,7 +218,8 @@ private theorem c_safe_callRoot_pre {ws : List Word} {c : Core} {fl : ByteEval.F
         reg ≠ .r9 → reg ≠ .r10 → reg ≠ .r11 → reg ≠ .rsp →
         k11.readReg reg = c.readReg reg) ∧
       k11.memory.bytes = c.memory.bytes ∧
-      k11.xmms = c.xmms := by
+      k11.xmms = c.xmms ∧
+      k11.zmms = c.zmms := by
   have h64 := c_origin_ge64 ce
   have h10 := cells_lt ce (b := 10)
   have hevalSlot : ∀ (x : Core) (d : Nat), x.readReg .rbp = UInt64.ofNat input.layout.stackTop →
@@ -287,7 +288,7 @@ private theorem c_safe_callRoot_pre {ws : List Word} {c : Core} {fl : ByteEval.F
     ⟨_, rfl⟩
   rw [← hk11] at e8
   refine ⟨k11, e0 ⟫ e1 ⟫ e2 ⟫ e3 ⟫ e4 ⟫ e5 ⟫ e6 ⟫ e7 ⟫ e8, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_,
-    ?_, ?_, ?_⟩
+    ?_, ?_, ?_, ?_⟩
   · rw [hk11, hk10, hk9, hk8, hk7, hk6, hk5, hk4, hk3]; rfl
   · rw [hk11, hk10, hk9, hk8, hk7, hk6, hk5, hk4]; rfl
   · rw [hk11, hk10, hk9, hk8, hk7, hk6, hk5]; rfl
@@ -303,6 +304,7 @@ private theorem c_safe_callRoot_pre {ws : List Word} {c : Core} {fl : ByteEval.F
       | exact absurd rfl h4 | exact absurd rfl h5 | exact absurd rfl h6
       | exact absurd rfl h7 | exact absurd rfl h8 | exact absurd rfl h9
       | (rw [hk11, hk10, hk9, hk8, hk7, hk6, hk5, hk4, hk3]; rfl)
+  · rw [hk11, hk10, hk9, hk8, hk7, hk6, hk5, hk4, hk3]; rfl
   · rw [hk11, hk10, hk9, hk8, hk7, hk6, hk5, hk4, hk3]; rfl
   · rw [hk11, hk10, hk9, hk8, hk7, hk6, hk5, hk4, hk3]; rfl
 
@@ -357,6 +359,8 @@ private theorem withSite_flags (D : Driver) (s : Driver.Site) : (D.withSite s).f
   rfl
 private theorem withSite_otherXmm (D : Driver) (s : Driver.Site) :
     (D.withSite s).otherXmm = s.otherXmm := rfl
+private theorem withSite_otherZmm (D : Driver) (s : Driver.Site) :
+    (D.withSite s).otherZmm = s.otherZmm := rfl
 
 private theorem c_callRoot_ret (s₀ : ByteEval.State) (c : Core) (fl : ByteEval.Flags) :
     ((cellsInitDriver ce s₀).withSite (cellsRootSite ce c fl)).ret =
@@ -421,6 +425,12 @@ private theorem c_callRoot_xmms (s₀ : ByteEval.State) {c k11 : Core} (fl : Byt
     (k11.withPerms noHeaderR (inSegsW (cSegs input))).xmms =
       ((cellsInitDriver ce s₀).withSite (cellsRootSite ce c fl)).otherXmm :=
   hk.trans (withSite_otherXmm (cellsInitDriver ce s₀) (cellsRootSite ce c fl)).symm
+
+private theorem c_callRoot_zmms (s₀ : ByteEval.State) {c k11 : Core} (fl : ByteEval.Flags)
+    (hk : k11.zmms = c.zmms) :
+    (k11.withPerms noHeaderR (inSegsW (cSegs input))).zmms =
+      ((cellsInitDriver ce s₀).withSite (cellsRootSite ce c fl)).otherZmm :=
+  hk.trans (withSite_otherZmm (cellsInitDriver ce s₀) (cellsRootSite ce c fl)).symm
 
 private theorem c_callRoot_rsp (s₀ : ByteEval.State) {c k11 : Core} (fl : ByteEval.Flags)
     (hk : k11.readReg .rsp = UInt64.ofNat input.layout.stackTop) :
@@ -503,7 +513,7 @@ private theorem c_safe_from_callRoot {roots : List Linked.Root} {r : Linked.Root
     objPlainCallBig (linkedOf input.object roots) ce.plan.placement.textSize input.result
       ns .stuck := by
   obtain ⟨k11, hpre, hk_rdi, hk_rsi, hk_rdx, hk_rcx, hk_r8, hk_r9, hk_r10, hk_r11, hk_rsp,
-    hk_oth, hk_mem, hk_xmms⟩ := c_safe_callRoot_pre ce hrbp hr13 hr14 hslots
+    hk_oth, hk_mem, hk_xmms, hk_zmms⟩ := c_safe_callRoot_pre ce hrbp hr13 hr14 hslots
   refine safeRun_through_bytes hag hpre heq hr fun s2_img heq2 _ hle2 hr2 => ?_
   obtain ⟨text, htext, htw, hfit⟩ := cells_file_text ce
   obtain ⟨off, hoff, hcalls⟩ := c_callRoot_callsTo ce
@@ -522,7 +532,7 @@ private theorem c_safe_from_callRoot {roots : List Linked.Root} {r : Linked.Root
     (c_callRoot_base ce s₀ c fl) (c_callRoot_addr_ge64 ce) hcalls2 (c_callRoot_ret ce s₀ c fl)
     (c_callRoot_regs ce s₀ fl hk_rdi hk_rsi hk_rdx hk_rcx hk_r8 hk_r9 hk_r10 hk_r11 hk_oth)
     (c_callRoot_rsp ce s₀ fl hk_rsp) hk_mem (c_callRoot_flags ce s₀ c fl)
-    (c_callRoot_xmms ce s₀ fl hk_xmms) (kInit + k)
+    (c_callRoot_xmms ce s₀ fl hk_xmms) (c_callRoot_zmms ce s₀ fl hk_zmms) (kInit + k)
   cases hcall : ObjectEval.call input.object input.root
       ((cellsInitDriver ce s₀).withSite (cellsRootSite ce c fl)).base
       (((cellsInitDriver ce s₀).withSite (cellsRootSite ce c fl)).core ws c.memory.bytes)
@@ -557,7 +567,7 @@ private theorem c_safe_from_callRoot {roots : List Linked.Root} {r : Linked.Root
           (status := 3) (by decide) (by decide) (.inr ⟨hr13, hret⟩) heq1 hr1)
   | ok _ =>
     rw [hcall] at hlift
-    obtain ⟨_, s', _, hr', hret, _, _, _⟩ := hlift
+    obtain ⟨_, s', _, hr', hret, _, _, _, _⟩ := hlift
     exact .inl (c_safe_callRoot_ok ce hag s₀ hrbp hr13 hr' hret heq2 hr2)
 
 private theorem c_safe_callInit_pre {core : Core} {fl : ByteEval.Flags}
@@ -734,7 +744,7 @@ private theorem c_safe_from_callInit {roots : List Linked.Root} {r : Linked.Root
     htext htw hfit hoffInit hD1
     (fun a ha => (c_driver_mapped_safe ce s₀ ha).1)
     (fun a ha => (c_driver_mapped_safe ce s₀ ha).2)
-    rfl h64Init hcallsInit hret0 hregs0 hrsp0 hinitBytesEq.symm rfl rfl kInit
+    rfl h64Init hcallsInit hret0 hregs0 hrsp0 hinitBytesEq.symm rfl rfl rfl kInit
   cases hcall : ObjectEval.call input.object initSymbol D0.base
       (D0.core [D0.size, D0.budget] D0.initBytes) D0.flags kInit with
   | timeout =>

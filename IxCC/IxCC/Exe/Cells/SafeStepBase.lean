@@ -111,6 +111,8 @@ theorem shell_term_lt {b : Nat} (hb : b < P.prog.blocks.size) :
   | tailCall target =>
     rw [h] at ht; simp only [Shell.terminatorMatches, Shell.targets, Bool.and_eq_true] at ht
     have := decodeAt_lt (decodes_some ht.2); omega
+  | externBlob _ =>
+    rw [h] at ht; simp [Shell.terminatorMatches] at ht
 
 theorem readReg_withPerms (c : Core) (r w : Word → Bool) (g : GPR) :
     (c.withPerms r w).readReg g = c.readReg g := rfl
