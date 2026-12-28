@@ -163,15 +163,17 @@ def catalogMemberRoute (vctx? : Option FormalAggregate.VerifyContext)
   | none =>
     if compressed then .compressed (devKeysOuter := devKeysOuter) else .aggregate
 
-/-- Theorem attribution line for `ix verify --aggregate --ixc` (raw `IXAGGR2` and shrunk
-`IXSTARK6` v3 catalog roots): distinguishes uncertified, `--dev-keys` outer, single-class
-non-`Catalog` roots, axiom-bearing or open-condition members, certified compiled-IxVM
-(raw vs transparent/ZK shrunk, dynamic vs `--fixed-ixvm-vk`), and handwritten routes. -/
+/-- Theorem attribution line for `ix verify --aggregate --ixc`: distinguishes standalone
+`CertiWHIR` (`F9 04` / `F9 05`, always `theorem: none` with zero retired-`v6` `OuterCompact`
+attribution), uncertified, `--dev-keys` outer, single-class non-`Catalog` roots, axiom-bearing
+or open-condition members, certified compiled-IxVM (raw vs historical `OuterCompact`
+transparent/ZK, dynamic vs `--fixed-ixvm-vk`), and handwritten routes. -/
 def catalogTheoremLine (vctx : FormalAggregate.VerifyContext)
     (compressed : Bool := false) (zk : Bool := false)
     (devKeysOuter : Bool := vctx.devKeysOuter)
     (expected? : Option Ix.Claim := none)
-    (memberClaims : Array Ix.Claim := #[]) : String :=
+    (memberClaims : Array Ix.Claim := #[])
+    (certiWhir : Bool := false) : String :=
   let anyMemberHasAxioms := memberClaims.any fun c =>
     match Ix.Claim.context? c with
     | some ctx => ctx.axioms.isSome
@@ -183,7 +185,11 @@ def catalogTheoremLine (vctx : FormalAggregate.VerifyContext)
     | _ => true
   let conditionalIntro := "theorem: none; catalog root acceptance alone does not supply an accepted witness tree. \
     Compiled leaves require checkLinked and clock checks for the same program. Conditional result: "
-  if compressed && devKeysOuter then
+  if certiWhir then
+    "theorem: none; CertiWHIR (F9 04 / F9 05) is a standalone PCS proximity envelope without \
+      Hop-4 aggregation-v7 STARK-verifier AIR/GKR circuit binding in Ix 0.6.0 (planned for \
+      0.7 Gauss); no soundness theorem covers F9 04 / F9 05 as a catalog root proof"
+  else if compressed && devKeysOuter then
     if vctx.uncertified then
       "theorem: none; WARNING: unpinned --dev-keys outer shrinker key (and verified under \
         --allow-uncertified-ixvm outside both handwritten and certified compiled-IxVM theorem \
@@ -225,7 +231,7 @@ def catalogTheoremLine (vctx : FormalAggregate.VerifyContext)
             for single-final-proof compressed outer wrapper; over Ix.Cert.Aggr.MultiStarkAggrPcd + Ix.Cert.Aggr.FixedIxvmKey (--fixed-ixvm-vk) + \
             Ix.Cert.MultiStark.OuterCompact.outerVerify_zk_sound_bits_123_7 / \
             Ix.Cert.MultiStark.OuterCompact.outerVerify_zk_sound_pinnedVk_bits_123_7, \
-            hiding Pure Protocol v7 / CertiWHIR ZK (`F9 05 00 06`, < 500 KiB, Fp^5 + BLAKE2b-512), \
+            historical Protocol v6-zk OuterCompact (retired in 0.6.0; does NOT cover CertiWHIR F9 05), \
             WellFounded Dep; R24 MultiStarkAggrPcd.multiHopShrink_relativized_pcd discharges \
             recursion without ChildKnowledgeAfter); see each member's statement above"
         else
@@ -235,7 +241,7 @@ def catalogTheoremLine (vctx : FormalAggregate.VerifyContext)
             for single-final-proof compressed outer wrapper; over Ix.Cert.Aggr.MultiStarkAggrPcd + \
             Ix.Cert.MultiStark.OuterCompact.outerVerify_zk_sound_bits_123_7 / \
             Ix.Cert.MultiStark.OuterCompact.outerVerify_zk_sound_pinnedVk_bits_123_7, \
-            hiding Pure Protocol v7 / CertiWHIR ZK (`F9 05 00 06`, < 500 KiB, Fp^5 + BLAKE2b-512), \
+            historical Protocol v6-zk OuterCompact (retired in 0.6.0; does NOT cover CertiWHIR F9 05), \
             WellFounded Dep; R24 MultiStarkAggrPcd.multiHopShrink_relativized_pcd discharges \
             recursion without ChildKnowledgeAfter); see each member's statement above"
       else if vctx.fixedIxvmVk then
@@ -244,7 +250,7 @@ def catalogTheoremLine (vctx : FormalAggregate.VerifyContext)
           and Refine.EndToEnd.CompiledIxVMOuterExtract.compiled_ixvm_outer_compact_extract_fixed_ixvm_aggr_catalog_vset_e2e_withCap_fused_stream_fromExport_perChip \
           for single-final-proof compressed outer wrapper; over Ix.Cert.Aggr.MultiStarkAggrPcd + Ix.Cert.Aggr.FixedIxvmKey (--fixed-ixvm-vk) + \
           Ix.Cert.MultiStark.OuterCompact.outerVerify_sound, \
-          transparent Pure Protocol v7 / CertiWHIR (`F9 04 00 06`, < 500 KiB, Fp^5 + BLAKE2b-512), \
+          historical Protocol v6 OuterCompact (retired in 0.6.0; does NOT cover CertiWHIR F9 04), \
           WellFounded Dep; R24 MultiStarkAggrPcd.multiHopShrink_relativized_pcd discharges \
           recursion without ChildKnowledgeAfter); see each member's statement above"
       else
@@ -253,7 +259,7 @@ def catalogTheoremLine (vctx : FormalAggregate.VerifyContext)
           and Refine.EndToEnd.CompiledIxVMOuterExtract.compiled_ixvm_outer_compact_extract_handwritten_aggr_catalog_vset_e2e_withCap_fused_stream_fromExport_perChip \
           for single-final-proof compressed outer wrapper; over Ix.Cert.Aggr.MultiStarkAggrPcd + \
           Ix.Cert.MultiStark.OuterCompact.outerVerify_sound, \
-          transparent Pure Protocol v7 / CertiWHIR (`F9 04 00 06`, < 500 KiB, Fp^5 + BLAKE2b-512), \
+          historical Protocol v6 OuterCompact (retired in 0.6.0; does NOT cover CertiWHIR F9 04), \
           WellFounded Dep; R24 MultiStarkAggrPcd.multiHopShrink_relativized_pcd discharges \
           recursion without ChildKnowledgeAfter); see each member's statement above"
     else if vctx.fixedIxvmVk then
@@ -281,17 +287,17 @@ def catalogTheoremLine (vctx : FormalAggregate.VerifyContext)
       WellFounded Dep; R24 MultiStarkAggrPcd.{fixed_ixvm_aggr,handwritten_aggr}_relativized_pcd_bits_123 \
       discharge recursion without ChildKnowledgeAfter)" ++
     (if compressed then
-      "; compressed outer proof wraps the Pure v7 aggregation root through " ++
-      (if zk then "hiding Pure Protocol v7 / CertiWHIR ZK (`F9 05 00 06`, Ix.Cert.MultiStark.OuterCompact.outerVerify_zk_sound_bits_123_7 / Ix.Cert.MultiStark.OuterCompact.outerVerify_zk_sound_pinnedVk_bits_123_7)"
-       else "transparent Pure Protocol v7 / CertiWHIR (`F9 04 00 06`, Ix.Cert.MultiStark.OuterCompact.outerVerify_sound)")
+      "; historical compressed outer proof wraps the aggregation root through " ++
+      (if zk then "historical Protocol v6-zk OuterCompact (Ix.Cert.MultiStark.OuterCompact.outerVerify_zk_sound_bits_123_7 / Ix.Cert.MultiStark.OuterCompact.outerVerify_zk_sound_pinnedVk_bits_123_7; retired in 0.6.0, does NOT cover CertiWHIR F9 05)"
+       else "historical Protocol v6 OuterCompact (Ix.Cert.MultiStark.OuterCompact.outerVerify_sound; retired in 0.6.0, does NOT cover CertiWHIR F9 04)")
     else "") ++
     "; see each member's statement above"
 
 /-- `ix verify --aggregate <root> --ixc <cat.ixc>`: recompute the catalog's
 root claim from its manifest and pieces, check that each proof states it, and
 verify each proof. -/
-def verifyCatalog (p : Cli.Parsed) (ixc : String) (vcfg : BatchVerifier.Config := {}) :
-    IO UInt32 := do
+def verifyCatalog (p : Cli.Parsed) (ixc : String) (vcfg : BatchVerifier.Config := {})
+    (devMode : Bool := false) : IO UInt32 := do
   if p.hasFlag "require-theorem" then
     IO.eprintln "refused: --require-theorem requires a proof from catalog verifier acceptance"
     return 1
@@ -368,16 +374,20 @@ def verifyCatalog (p : Cli.Parsed) (ixc : String) (vcfg : BatchVerifier.Config :
   let memberClaims := members.map (·.1.claim)
   let constants := members.foldl (fun n m => n + m.2.2) 0
   let mut rc : UInt32 := 0
+  let mut partialDiag := false
   for hex in hexes do
     match ← verifyOne vctx expected memberClaims constants members.size hex with
-    | .ok message => IO.println message
+    | .ok (message, isPartial) =>
+      IO.println message
+      if isPartial then partialDiag := true
     | .error e => IO.eprintln s!"error: {e}"; rc := 1
-  return rc
+  if rc != 0 then return rc
+  return if partialDiag then Ix.Cli.Options.exitPartial else 0
 where
   verifyOne (vctx : FormalAggregate.VerifyContext) (expected : Ix.Claim)
       (memberClaims : Array Ix.Claim) (constants count : Nat)
       (hex : String) :
-      IO (Except String String) := do
+      IO (Except String (String × Bool)) := do
     let address ← match addressOfHex hex with
       | .ok a => pure a
       | .error e => return .error e
@@ -388,6 +398,9 @@ where
       return .error s!"aggregate proof {address} states {root.claim}, not the catalog's \
         root {expected}"
     if StarkShrinker.isCertiWhir root.wrapper.proof then
+      let diagPcsOnly := devMode && p.hasFlag "diagnostic-pcs-only"
+      unless diagPcsOnly do
+        return .error (FormalAggregate.certiWhirUnboundErrorMessage s!"catalog proof {address}")
       let zk := StarkShrinker.isCertiWhirZk root.wrapper.proof
       let catalogStmt :=
         s!"  kind: {ClaimPolicy.kind expected} (the catalog's root, claim {Ix.Claim.commit expected}, \
@@ -395,16 +408,18 @@ where
           subject: the {count} members' claims, as admitted above\n  \
           {catalogTheoremLine vctx (compressed := true) (zk := zk)
             (devKeysOuter := p.hasFlag "dev-keys")
-            (expected? := some expected) (memberClaims := memberClaims)}\n  \
+            (expected? := some expected) (memberClaims := memberClaims) (certiWhir := true)}\n  \
           conditions: each member's, as admitted above"
       try
-        let whirRc ← FormalAggregate.verifyCertiWhirProofWith address root.wrapper catalogStmt vctx
-        if whirRc != 0 then
-          return .error s!"CertiWHIR catalog verification of {address} exited with code {whirRc}"
-        return .ok s!"ok: CertiWHIR proof {address} verifies the catalog's root {expected}: \
-          {count} members, {constants} constants, each member's under its own role binding"
+        let whirRc ← FormalAggregate.verifyCertiWhirProofWith address root.wrapper catalogStmt
+          vctx (diagnosticPcsOnly := true)
+        if whirRc != 0 && whirRc != Ix.Cli.Options.exitPartial then
+          return .error s!"CertiWHIR catalog PCS diagnostic of {address} exited with code {whirRc}"
+        return .ok (s!"[DIAGNOSTIC PCS-ONLY — NOT A CLAIM PROOF] CertiWHIR proof {address} passed \
+          standalone PCS proximity check for catalog header {expected}: \
+          {count} members, {constants} constants (no Hop-4 aggregation-v7 STARK-verifier circuit verified)", true)
       catch e =>
-        return .error s!"CertiWHIR catalog verification of {address} failed: {e}"
+        return .error s!"CertiWHIR catalog PCS diagnostic of {address} failed: {e}"
     if StarkShrinker.isShrunk root.wrapper.proof then
       let zk := (StarkShrinker.aiurEnvelopeIsZk root.wrapper.proof).getD false
       let catalogStmt :=
@@ -419,19 +434,19 @@ where
         let shrinkRc ← FormalAggregate.verifyShrunkProofWith p address root.wrapper catalogStmt (some vctx)
         if shrinkRc != 0 then
           return .error s!"shrunk STARK catalog verification of {address} exited with code {shrinkRc}"
-        return .ok s!"ok: shrunk STARK proof {address} verifies the catalog's root {expected}: \
-          {count} members, {constants} constants, each member's under its own role binding"
+        return .ok (s!"ok: shrunk STARK proof {address} verifies the catalog's root {expected}: \
+          {count} members, {constants} constants, each member's under its own role binding", false)
       catch e =>
         return .error s!"shrunk STARK catalog verification of {address} failed: {e}"
     try
       FormalAiur.checkDevKeysIxvmGuard p
       FormalAggregate.verifyAggrWrapper vctx root.wrapper
-      return .ok s!"ok: aggregate proof {address} verifies the catalog's root {expected}: \
+      return .ok (s!"ok: aggregate proof {address} verifies the catalog's root {expected}: \
         {count} members, {constants} constants, each member's under its own role binding\n  \
         kind: {ClaimPolicy.kind expected} (the catalog's root, claim {Ix.Claim.commit expected})\n  \
         subject: the {count} members' claims, as admitted above\n  \
         {catalogTheoremLine vctx (expected? := some expected) (memberClaims := memberClaims)}\n  \
-        conditions: each member's, as admitted above"
+        conditions: each member's, as admitted above", false)
     catch e =>
       return .error s!"aggregate verification of {address} failed: {e}"
 

@@ -11,18 +11,26 @@ public import Ix.Cli.Options
 
 /-! # `ix verify`: Formal STARK Proof Verification CLI (`Ix.Cli.VerifyCmd`)
 
-Production `ix verify` verifies Pure Protocol `v7` / `v7-zk` STARK proofs (`F9 00` /
-`F9 02`, `Fp^5` + `BLAKE2b-512` 128-bit PQ QROM, contractive `mla=4, lfp=8` +
-`FixedIxvmKeyV7` + `CertiWHIR` ZK, `--aggregate --ixc` catalogs, and `--partition-only`)
-under fail-closed `ClaimPolicy` admission and Lean + pure-Lean verification (`Mode.lean`).
+Production `ix verify` verifies fully-bound Pure Protocol `v7` / `v7-zk` STARK proofs
+(`F9 00` / `F9 02` / `IXV7VM0` / `IXV7LF0` / `IXV7AG0`, `Fp^5` + `BLAKE2b-512` 128-bit PQ
+QROM, contractive `mla=4, lfp=8` + `FixedIxvmKeyV7`, `--aggregate --ixc` catalogs, and
+`--partition-only`) under fail-closed `ClaimPolicy` admission and Lean + pure-Lean
+verification (`Mode.lean`).
+
+Standalone `CertiWHIR` (`F9 04 00 06` transparent / `F9 05 00 06` ZOOK MSB ZK) envelopes in
+Ix 0.6.0 are standalone PCS proximity proofs without Hop-4 `aggregation-v7` STARK-verifier
+AIR/GKR circuit binding (planned for Ix 0.7 Gauss) and are **rejected fail-closed (`rc=1`)**
+by release `ix verify`. PCS-only diagnostics live strictly under
+`ix dev verify --diagnostic-pcs-only` (and `ix-prover whir-check`).
 
 Legacy Protocol `v6` (`Fp^3` + BLAKE3: `IXSTARK6\0`, `IXAIUR2\0`, `IXAGGR2\0`, `F8 00 00 06`)
 was retired in Ix 0.6.0 and is rejected fail-closed everywhere.
 
-Bypass flags (`--rust-verifier`, `--dev-keys`, `--allow-uncertified-ixvm`) and prover-chosen
-or unpinned-key flags (`--dynamic-claim`, `--dynamic-vk`, `--linked-entry`,
-`--allow-dynamic-circuit`, `--allow-linked-circuit`, `--allow-elab-claim`, `--elab-proof`,
-`--outer-vk*`, `--outer-meta*`) are confined strictly to `ix dev verify` (`devVerifyCmd`).
+Bypass flags (`--rust-verifier`, `--dev-keys`, `--allow-uncertified-ixvm`,
+`--diagnostic-pcs-only`) and prover-chosen or unpinned-key flags (`--dynamic-claim`,
+`--dynamic-vk`, `--linked-entry`, `--allow-dynamic-circuit`, `--allow-linked-circuit`,
+`--allow-elab-claim`, `--elab-proof`, `--outer-vk*`, `--outer-meta*`) are confined strictly
+to `ix dev verify` (`devVerifyCmd`).
 
 All legacy BLS12-381 pairing verification (`--l3-verifier`, `--aiur-gl`, `--aiur-chain`,
 `--dev-srs`) is confined strictly to `ix legacy verify` (`legacyVerifyCmd`). Legacy BN254
@@ -146,7 +154,8 @@ private def verifyL3Inputs (p : Cli.Parsed) (vcfg : BatchVerifier.Config := {}) 
 Mode-3a `LinkedClaim` validators `12`/`13`, or `EvalAssumedClaim` validators `10`/`11`)
 paired with `IXAGGR2` aggregate proof(s) or Endpoint 1 `IXSTARK6\0` v3 shrunk STARK
 envelope(s). -/
-def verifyDynamicInputs (p : Cli.Parsed) (vcfg : BatchVerifier.Config := {}) : IO UInt32 := do
+def verifyDynamicInputs (p : Cli.Parsed) (vcfg : BatchVerifier.Config := {})
+    (devMode : Bool := false) : IO UInt32 := do
   try
     for flag in #["ixe", "ixes", "shard", "ixc", "record", "structural-above",
         "l3-verifier", "l3-verifier-digest", "binding-proof"] do
@@ -187,12 +196,16 @@ def verifyDynamicInputs (p : Cli.Parsed) (vcfg : BatchVerifier.Config := {}) : I
         some "  note: compiled IxVM artifact is uncertified or unpinned (--allow-uncertified-ixvm / --dev-keys); no compiled-IxVM soundness theorem covers this proof"
       else none
     let claimDigest := Address.blake3 claimBytes
+    let mut partialDiag := false
     for input in inputs do
       let proofBytes ← readBytesInput input
       if FormalAggregate.isV7ZkEnvelopeHeader proofBytes && vcfg.hooks.pureV7Stark?.isNone then
         FormalAggregate.rejectUnwiredV7ZkEnvelope s!"v7-128-zk proof {input}" proofBytes
       FormalAggregate.rejectRetiredV6Proof s!"dynamic proof {input}" proofBytes
       let isWhir := StarkShrinker.isCertiWhir proofBytes
+      let diagPcsOnly := devMode && p.hasFlag "diagnostic-pcs-only"
+      if isWhir && !diagPcsOnly then
+        FormalAggregate.rejectUnboundCertiWhirProof s!"dynamic proof {input}" proofBytes
       let isShrunk := StarkShrinker.isShrunk proofBytes
       let isZk :=
         if isWhir then StarkShrinker.isCertiWhirZk proofBytes
@@ -205,8 +218,10 @@ def verifyDynamicInputs (p : Cli.Parsed) (vcfg : BatchVerifier.Config := {}) : I
         let stmtWithNote := match uncertifiedNote? with
           | some note => s!"{note}\n{statement}"
           | none => statement
-        let _ ← FormalAggregate.verifyCertiWhirRawProofWith input proofBytes claimBytes
-          stmtWithNote vctx
+        let rc ← FormalAggregate.verifyCertiWhirRawProofWith input proofBytes claimBytes
+          stmtWithNote vctx (diagnosticPcsOnly := diagPcsOnly)
+        if rc == exitPartial then partialDiag := true
+        else if rc != 0 then return rc
       else if isShrunk then
         let stmtWithNote := match uncertifiedNote? with
           | some note => s!"{note}\n{statement}"
@@ -224,7 +239,7 @@ def verifyDynamicInputs (p : Cli.Parsed) (vcfg : BatchVerifier.Config := {}) : I
         if let some note := uncertifiedNote? then
           IO.println note
         IO.println statement
-    return exitOk
+    return if partialDiag then exitPartial else exitOk
   catch error =>
     IO.eprintln s!"verify: {error}"
     return exitError
@@ -324,6 +339,7 @@ private def verifyPairedElabProof (p : Cli.Parsed) (elabInput : String)
 /-- Flags prohibited on release `ix verify` and confined strictly to `ix dev verify`. -/
 def devOnlyVerifyFlags : Array String := #[
   "rust-verifier", "dev-keys", "allow-uncertified-ixvm",
+  "diagnostic-pcs-only",
   "dynamic-claim", "dynamic-vk", "linked-entry",
   "allow-dynamic-circuit", "allow-linked-circuit",
   "allow-elab-claim", "elab-proof",
@@ -428,7 +444,7 @@ private def runVerifyCore (p : Cli.Parsed) (legacyMode : Bool) (devMode : Bool :
     else
       return rc
   if p.hasFlag "dynamic-claim" then
-    return ← finishCode .R40 (← verifyDynamicInputs p vcfg)
+    return ← finishCode .R40 (← verifyDynamicInputs p vcfg devMode)
   -- Detect standalone ElabClaim proofs (when `--elab-proof` is absent) and dispatch directly to
   -- the certified frontend verifier path before loading any IxVM artifact or key.
   let elabProofFlag? := (p.flag? "elab-proof").map (·.as! String)
@@ -481,8 +497,9 @@ private def runVerifyCore (p : Cli.Parsed) (legacyMode : Bool) (devMode : Bool :
     let _ ← AiurCompression.options p
   if p.hasFlag "aggregate" then
     if let some ixc := (p.flag? "ixc").map (·.as! String) then
-      return ← reportPairedElab .R42 (← CatalogAggregate.verifyCatalog p ixc vcfg)
-    return ← reportPairedElab .R35 (← FormalAggregate.verify p legacyMode vcfg)
+      return ← reportPairedElab .R42 (← CatalogAggregate.verifyCatalog p ixc vcfg devMode)
+    return ← reportPairedElab .R35 (← FormalAggregate.verify p legacyMode vcfg devMode)
+  let diagPcsOnly := devMode && p.hasFlag "diagnostic-pcs-only"
   for input in p.variableArgsAs! String do
     if let .ok (addr, wrapper) ← (Compression.readProofInput input).toBaseIO then
       if FormalAggregate.isV7ZkEnvelopeHeader wrapper.proof && vcfg.hooks.pureV7Stark?.isNone then
@@ -493,10 +510,13 @@ private def runVerifyCore (p : Cli.Parsed) (legacyMode : Bool) (devMode : Bool :
       if FormalAggregate.isRetiredV6Proof wrapper.proof then
         return ← emitVerifyError ixonMode toolName targetLabel .legacyRouteRefused exitError
           (FormalAggregate.retiredV6ErrorMessage s!"proof {addr}")
+      if StarkShrinker.isCertiWhir wrapper.proof && !diagPcsOnly then
+        return ← emitVerifyError ixonMode toolName targetLabel .verifierRejected exitError
+          (FormalAggregate.certiWhirUnboundErrorMessage s!"proof {addr}")
       if FormalAggregate.isRetiredL3Bn254Proof wrapper.proof then
         return ← emitVerifyError ixonMode toolName targetLabel .legacyRouteRefused exitError
           s!"proof {addr} uses retired BN254 L3 wire format (IXL3BN1), which was removed in \
-          Ix 0.6.0; re-compress with `ix compress` (Pure Protocol v7 + CertiWHIR)"
+          Ix 0.6.0; re-prove with Pure Protocol v7 (F9 00 / F9 02)"
       if FormalAggregate.isL3Proof wrapper.proof then
         return ← emitVerifyError ixonMode toolName targetLabel .legacyRouteRefused exitError
           s!"L3 compressed proof {addr} is a legacy BLS12-381 pairing proof; verify via \
@@ -510,6 +530,9 @@ private def runVerifyCore (p : Cli.Parsed) (legacyMode : Bool) (devMode : Bool :
       if FormalAggregate.isRetiredV6Proof rawBytes then
         return ← emitVerifyError ixonMode toolName targetLabel .legacyRouteRefused exitError
           (FormalAggregate.retiredV6ErrorMessage s!"proof {input}")
+      if StarkShrinker.isCertiWhir rawBytes && !diagPcsOnly then
+        return ← emitVerifyError ixonMode toolName targetLabel .verifierRejected exitError
+          (FormalAggregate.certiWhirUnboundErrorMessage s!"proof {input}")
   let vctxRef ← IO.mkRef (none : Option FormalAggregate.VerifyContext)
   let getVerifyCtx : IO FormalAggregate.VerifyContext := do
     match ← vctxRef.get with
@@ -528,6 +551,7 @@ private def runVerifyCore (p : Cli.Parsed) (legacyMode : Bool) (devMode : Bool :
     let vctx ← getVerifyCtx
     if StarkShrinker.isCertiWhir wrapper.proof then
       FormalAggregate.verifyCertiWhirProofWith addr wrapper stmt vctx
+        (diagnosticPcsOnly := diagPcsOnly)
     else
       FormalAggregate.verifyShrunkProofWith p addr wrapper stmt (some vctx)
   reportPairedElab .R01 (← FormalAiur.verify p verifyShrunk (shrunkRoute? := some shrunkRoute)
@@ -572,6 +596,7 @@ private def verifySpecificFlags : Array Cli.Flag := #[
 
 private def devVerifySpecificFlags : Array Cli.Flag := #[
   boolFlag "rust-verifier" "DEV ONLY: use the Rust verifier alone (no Lean soundness theorem; incompatible with --ixvm-vk/--aggr-vk/--qrom64).",
+  boolFlag "diagnostic-pcs-only" "DEV ONLY: run standalone CertiWHIR (F9 04 / F9 05) PCS proximity check only (NOT a claim validity proof in 0.6.0; exits 4).",
   strFlag "dynamic-claim" "DEV ONLY: path or 64-hex store address of raw dynamic claim bytes (DynamicLinkStatement / LinkedClaim / EvalAssumedClaim).",
   strArrayFlag "linked-entry" "DEV ONLY: path or 64-hex store address of canonical LinkedCircuitEntry preimage for Mode-3a LinkedClaim.",
   strArrayFlag "dynamic-vk" "DEV ONLY: path or 64-hex store address of raw Pure Protocol v7 external VK backing --allow-dynamic-circuit / --allow-linked-circuit.",
@@ -600,7 +625,7 @@ def verifyCmdWith (hooks : Ix.Cli.BatchVerifier.Hooks) : Cli.Cmd :=
   let handler := runVerifyCmdWith hooks
   withFlags `[Cli|
     verify VIA handler;
-    "Verify formal Pure Protocol v7 STARK proof(s) against their bundled claims under fail-closed ClaimPolicy and Lean verification (direct F9 00, aggregate requiring --ixe unless --root-only, catalog --aggregate --ixc, CertiWHIR ZK, or --partition-only; legacy Protocol v6 rejected fail-closed). Bypass and prover-chosen-key flags live under `ix dev verify`."
+    "Verify formal Pure Protocol v7 STARK proof(s) against their bundled claims under fail-closed ClaimPolicy and Lean verification (direct IXV7VM0/IXV7LF0/F9 00/F9 02, aggregate IXV7AG0/F9 00/F9 02 requiring --ixe unless --root-only, catalog --aggregate --ixc, or --partition-only; legacy Protocol v6 and standalone CertiWHIR F9 04/F9 05 PCS envelopes rejected fail-closed). Bypass, prover-chosen-key, and PCS-only diagnostic flags live under `ix dev verify`."
 
     ARGS:
       ...proofs : String; "64-hex store addresses (or files) of proofs to verify. Omit only with --partition-only --ixe --ixes."

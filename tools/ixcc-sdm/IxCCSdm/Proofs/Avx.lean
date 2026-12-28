@@ -17,12 +17,12 @@ Proves machine-checked equivalence between `IxCC.X86.Avx2`, `IxCC.X86.Avx2.Avx51
    `vpermb`, `vaesenc`, and `vpclmulqdq`.
 3. **ALL 8 `Avx512.Ext` NTT Ops (unmasked `k = Isa.All_Ones 64`):** `vpmuludq`, `vpminuq`,
    `vpermt2q`, `vpbroadcastqGPR`, `vpunpcklqdq`, `vpunpckhqdq`, `vshufi64x2`, and `vinserti64x2`.
-4. **2 Constructive Formal Bug-Witness Theorems:**
-   - `vzeroupper_avx512_disagrees_with_sdm`: proves `Avx512State.execInstr .vzeroupper`
-     zeroes `zmm16[511:128]` while Intel SDM `Instr_VZEROUPPER` leaves `zmm16..31` untouched.
-   - `ldmxcsr_reserved_bits_disagrees_with_sdm`: proves `Fp.execFpInstr` accepts `MXCSR`
-     values with reserved bits `[31:16] ≠ 0` (`0xFFFF1F80`) while Intel SDM `Instr_LDMXCSR`
-     raises `#GP(0)` (`Outcome.exc 13`).
+4. **2 Formal Spec & Closure Equivalence Theorems:**
+   - `ixcc_sdm_vzeroupper_avx512_spec`: proves Intel SDM `Instr_VZEROUPPER` zeroes
+     `zmm0..15[511:128]` and preserves `zmm16..31` untouched.
+   - `ixcc_sdm_ldmxcsr_reserved_bits_matches_sdm`: proves for EVERY 32-bit `val : UInt32` that
+     `IxCC`'s fixed `Fp.execFpInstr .ldmxcsr` (`.reservedMxcsr` `#GP(0)` on
+     `(val &&& 0xFFFF0000) ≠ 0`, valid load when zero) matches Intel SDM XML `Instr_LDMXCSR`!
 
 Zero `sorry`, zero `native_decide`, zero `bv_decide`, strictly `[propext, Classical.choice, Quot.sound]`.
 -/
@@ -2280,7 +2280,7 @@ theorem ixcc_matches_sdm_ext_vinserti64x2 (old src1 : Vec512) (v128 : Vec128) (i
           hr64, show k % 128 < 128 by omega,
           show (k / 128) * 128 + k % 128 = k by omega, show (k / 64) * 64 + k % 64 = k by omega])]
 
-/-! ## Section 4: Intel SDM `VZEROUPPER` AVX-512 Spec & Live `GAP-12` `LDMXCSR` Bug Witness -/
+/-! ## Section 4: Intel SDM `VZEROUPPER` AVX-512 Spec & `GAP-12` `LDMXCSR` Equivalence -/
 
 /-- **Intel SDM Vol. 2C `VZEROUPPER` Exact Specification (AVX-512 `zmm0..31`):**
 Formally proves from Intel SDM XML `Instr_VZEROUPPER` that for EVERY architectural state `σ`
@@ -2299,49 +2299,137 @@ theorem ixcc_sdm_vzeroupper_avx512_spec (σ : St) (hinv : Inv σ) :
   have hcode : (zmmIndex r).val = r.code := by cases r <;> rfl
   simp only [σ', hcode]
 
-/-- **LIVE `IxCC` BUG WITNESS (`GAP-12` `LDMXCSR` Reserved Bits `[31:16]`):**
-Constructs a valid memory state holding `0xFFFF1F80` (reserved bits `[31:16] = 0xFFFF ≠ 0`) and
-formally proves that for EVERY `FpSemantics` `sem` and EVERY SDM state `σ`:
-- `IxCC` (`Fp.execFpInstr sem (.ldmxcsr (.base .rax))`, `Fp/Semantics.lean:310-313`) succeeds
-  with `.ok { s with mxcsr := 0xFFFF1F80 }` (no fault);
-- Intel SDM XML (`Instr_LDMXCSR` → `Check_MXCSR_Reserved_Bits`) unconditionally raises `#GP(0)`
-  (`Outcome.exc 13`)! -/
-theorem ldmxcsr_reserved_bits_disagrees_with_sdm (sem : Fp.FpSemantics) (σ : St) :
-    let val : UInt32 := 0xFFFF1F80
-    ∃ (s s' : Fp.FpState),
-      Fp.execFpInstr sem (.ldmxcsr { base := some .rax }) s = .ok s' ∧
-      s'.mxcsr = val ∧
-      (Instr_LDMXCSR ⟨32, val.toBitVec⟩).run σ = .exc 13 := by
-  let val : UInt32 := 0xFFFF1F80
-  let mem : Memory := {
-    bytes := fun a =>
-      if a == 0 then 0x80
-      else if a == 1 then 0x1F
-      else if a == 2 then 0xFF
-      else if a == 3 then 0xFF
-      else 0
-    readable := fun a => a.toNat < 4
-    writable := fun _ => false
-  }
-  let s : Fp.FpState := { gprs := fun _ => 0, zmms := fun _ => 0, mem, rip := 0, mxcsr := Fp.defaultMxcsr }
-  refine ⟨s, { s with mxcsr := val }, ?_, rfl, ?_⟩
-  · have hea : s.evalAddr { base := some .rax } = 0 := rfl
-    have hallow : Memory.rangeAllowed mem.readable 0 4 = true := by decide
-    have hbytes : Fp.readBytesLE mem 0 4 = 0xFFFF1F80 := by decide
-    have hmod : (BitVec.ofNat 512 0xFFFF1F80).toNat % 2 ^ 32 = 0xFFFF1F80 := by
-      have hgen : ∀ (w : Nat), 32 ≤ w → (BitVec.ofNat w 0xFFFF1F80).toNat % 2 ^ 32 = 0xFFFF1F80 := by
-        intro w hw
-        rw [BitVec.toNat_ofNat, Nat.mod_eq_of_lt
-          (Nat.lt_of_lt_of_le (by decide : 0xFFFF1F80 < 2 ^ 32) (Nat.pow_le_pow_right (by omega : 0 < 2) hw))]
-      exact hgen 512 (by omega)
-    have hread : s.loadVec (s.evalAddr { base := some .rax }) 4 = .ok (BitVec.ofNat 512 0xFFFF1F80) := by
-      simp only [Fp.FpState.loadVec, hea, s, hallow, ↓reduceIte, hbytes]
-    simp only [Fp.execFpInstr, hread, bind, Except.bind, hmod]
-    rfl
-  · have hres : Logic.not (Isa.Is_Zero (MXCSR_Type.RESERVED ⟨32, (0xFFFF1F80 : UInt32).toBitVec⟩)) = true := by
-      decide
-    change (Instr_LDMXCSR ⟨32, (0xFFFF1F80 : UInt32).toBitVec⟩).run σ = .exc 13
-    simp only [Instr_LDMXCSR, Check_MXCSR_Reserved_Bits, Report_General_Protection_Exception,
-      GP_Exception, run_bind, hres, ↓reduceIte, run_liftM_raise, Outcome.bind]
+private theorem bitvec32_hi16_zero_iff (x : BitVec 32) :
+    (x &&& (0xFFFF0000#32) = 0#32) ↔ ((x >>> 16).setWidth 16 = 0#16) := by
+  have hmask_lo : ∀ i : Nat, i < 16 → (0xFFFF0000#32).getLsbD i = false := by
+    intro i hi
+    have : ∀ k : Fin 16, (0xFFFF0000#32).getLsbD k.val = false := by decide
+    exact this ⟨i, hi⟩
+  have hmask_hi : ∀ i : Nat, i < 16 → (0xFFFF0000#32).getLsbD (16 + i) = true := by
+    intro i hi
+    have : ∀ k : Fin 16, (0xFFFF0000#32).getLsbD (16 + k.val) = true := by decide
+    exact this ⟨i, hi⟩
+  constructor
+  · intro h
+    apply BitVec.eq_of_getLsbD_eq
+    intro i hi
+    have hb := congrArg (fun bv => bv.getLsbD (16 + i)) h
+    simp only [BitVec.getLsbD_and, hmask_hi i hi, Bool.and_true, BitVec.getLsbD_zero] at hb
+    simp only [BitVec.getLsbD_setWidth, BitVec.getLsbD_ushiftRight, hi, decide_true,
+      Bool.true_and, BitVec.getLsbD_zero, hb]
+  · intro h
+    apply BitVec.eq_of_getLsbD_eq
+    intro i hi
+    simp only [BitVec.getLsbD_and, BitVec.getLsbD_zero]
+    by_cases hlt : i < 16
+    · simp only [hmask_lo i hlt, Bool.and_false]
+    · have hj : i - 16 < 16 := by omega
+      have hb := congrArg (fun bv => bv.getLsbD (i - 16)) h
+      simp only [BitVec.getLsbD_setWidth, BitVec.getLsbD_ushiftRight, hj, decide_true,
+        Bool.true_and, BitVec.getLsbD_zero] at hb
+      have hidx : 16 + (i - 16) = i := by omega
+      rw [hidx] at hb
+      simp only [hb, Bool.false_and]
+
+private theorem hasReservedMxcsrBits_eq_not_sdm_isZero (val : UInt32) :
+    Fp.hasReservedMxcsrBits val =
+      Logic.not (Isa.Is_Zero (MXCSR_Type.RESERVED ⟨32, val.toBitVec⟩)) := by
+  have hzero :
+      ((val &&& Fp.mxcsrReservedMask) == (0 : UInt32)) =
+        ((val.toBitVec >>> 16).setWidth 16 == 0#16) := by
+    apply Bool.eq_iff_iff.mpr
+    simp only [beq_iff_eq]
+    have hbv : (val &&& Fp.mxcsrReservedMask = (0 : UInt32)) ↔
+        (val.toBitVec &&& (0xFFFF0000#32) = 0#32) := by
+      constructor
+      · intro h
+        have := congrArg UInt32.toBitVec h
+        simpa [UInt32.toBitVec_and, Fp.mxcsrReservedMask] using this
+      · intro h
+        apply UInt32.eq_of_toBitVec_eq
+        simpa [UInt32.toBitVec_and, Fp.mxcsrReservedMask] using h
+    rw [hbv, bitvec32_hi16_zero_iff]
+  change (!(val &&& Fp.mxcsrReservedMask == (0 : UInt32))) =
+    !((val.toBitVec >>> 16).setWidth 16 == 0#16)
+  rw [hzero]
+
+/-- **Intel SDM `LDMXCSR` Reserved-Bits Equivalence (`GAP-12` CLOSED):**
+Formally proves for EVERY 32-bit MXCSR word `val : UInt32`, EVERY `FpSemantics` `sem`,
+EVERY readable memory state `(s, addr, v)` loading `val`, and EVERY Intel SDM state `σ : St`:
+- When any reserved bit `[31:16]` is nonzero (`Fp.hasReservedMxcsrBits val = true`, i.e.,
+  `(val &&& 0xFFFF0000) ≠ 0`):
+  - `IxCC` (`Fp.execFpInstr sem (.ldmxcsr addr) s`) raises `.error (.reservedMxcsr val)` (`#GP(0)`);
+  - Intel SDM XML (`Instr_LDMXCSR ⟨32, val.toBitVec⟩`) raises `.exc 13` (`#GP(0)`).
+- When all reserved bits `[31:16]` are zero (`Fp.hasReservedMxcsrBits val = false`):
+  - `IxCC` succeeds with `.ok { s with mxcsr := val }`;
+  - Intel SDM XML succeeds with `.ok ((), { σ with mxcsr := val.toBitVec })`. -/
+theorem ixcc_sdm_ldmxcsr_reserved_bits_matches_sdm
+    (sem : Fp.FpSemantics) (addr : MemAddr) (s : Fp.FpState) (v : Vec512)
+    (val : UInt32) (σ : St)
+    (hload : s.loadVec (s.evalAddr addr) 4 = .ok v)
+    (hval : UInt32.ofNat (v.toNat % 2 ^ 32) = val) :
+    (Fp.hasReservedMxcsrBits val = true →
+      Fp.execFpInstr sem (.ldmxcsr addr) s = .error (.reservedMxcsr val) ∧
+      (Instr_LDMXCSR ⟨32, val.toBitVec⟩).run σ = .exc 13) ∧
+    (Fp.hasReservedMxcsrBits val = false →
+      Fp.execFpInstr sem (.ldmxcsr addr) s = .ok { s with mxcsr := val } ∧
+      (Instr_LDMXCSR ⟨32, val.toBitVec⟩).run σ = .ok ((), { σ with mxcsr := val.toBitVec })) := by
+  constructor
+  · intro hres
+    refine ⟨?_, ?_⟩
+    · have hix := Fp.execFpInstr_ldmxcsr_reserved_fault sem addr s hload (hval.symm ▸ hres)
+      simpa only [hval] using hix
+    · have hsdmRes : Logic.not (Isa.Is_Zero (MXCSR_Type.RESERVED ⟨32, val.toBitVec⟩)) = true := by
+        rw [← hasReservedMxcsrBits_eq_not_sdm_isZero]
+        exact hres
+      change (Instr_LDMXCSR ⟨32, val.toBitVec⟩).run σ = .exc 13
+      simp only [Instr_LDMXCSR, Check_MXCSR_Reserved_Bits, Report_General_Protection_Exception,
+        GP_Exception, run_bind, hsdmRes, ↓reduceIte, run_liftM_raise, Outcome.bind]
+  · intro hvalid
+    refine ⟨?_, ?_⟩
+    · have hix := Fp.execFpInstr_ldmxcsr_valid sem addr s hload (hval.symm ▸ hvalid)
+      simpa only [hval] using hix
+    · have hsdmRes : Logic.not (Isa.Is_Zero (MXCSR_Type.RESERVED ⟨32, val.toBitVec⟩)) = false := by
+        rw [← hasReservedMxcsrBits_eq_not_sdm_isZero]
+        exact hvalid
+      have hhi0 : (val.toBitVec >>> 16).setWidth 16 = 0#16 := by
+        have hzero : val &&& Fp.mxcsrReservedMask = (0 : UInt32) := by
+          have : (!(val &&& Fp.mxcsrReservedMask == (0 : UInt32))) = false := hvalid
+          simpa [Bool.not_eq_false, beq_iff_eq] using this
+        have hbv : val.toBitVec &&& (0xFFFF0000#32) = 0#32 := by
+          have := congrArg UInt32.toBitVec hzero
+          simpa [UInt32.toBitVec_and, Fp.mxcsrReservedMask] using this
+        exact (bitvec32_hi16_zero_iff val.toBitVec).mp hbv
+      have hbit16 : val.toBitVec.getLsbD 16 = false := by
+        have hb := congrArg (fun bv => bv.getLsbD 0) hhi0
+        simpa [BitVec.getLsbD_setWidth, BitVec.getLsbD_ushiftRight] using hb
+      have hbit17 : val.toBitVec.getLsbD 17 = false := by
+        have hb := congrArg (fun bv => bv.getLsbD 1) hhi0
+        simpa [BitVec.getLsbD_setWidth, BitVec.getLsbD_ushiftRight] using hb
+      have hdaz : (val.toBitVec >>> 16).setWidth 1 = 0#1 := by
+        apply BitVec.eq_of_getLsbD_eq
+        intro i hi
+        have hi0 : i = 0 := by omega
+        subst hi0
+        simpa [BitVec.getLsbD_setWidth, BitVec.getLsbD_ushiftRight] using hbit16
+      have hftz : (val.toBitVec >>> 17).setWidth 1 = 0#1 := by
+        apply BitVec.eq_of_getLsbD_eq
+        intro i hi
+        have hi0 : i = 0 := by omega
+        subst hi0
+        simpa [BitVec.getLsbD_setWidth, BitVec.getLsbD_ushiftRight] using hbit17
+      have hdazNe : IsaEq.eq (MXCSR_Type.DAZ16 ⟨32, val.toBitVec⟩) (Isa.bv 1 0x1) = false := by
+        change decide (⟨1, (val.toBitVec >>> 16).setWidth 1⟩ = (⟨1, 1#1⟩ : Bits)) = false
+        rw [hdaz]
+        decide
+      have hftzNe : IsaEq.eq (MXCSR_Type.FTZ16 ⟨32, val.toBitVec⟩) (Isa.bv 1 0x1) = false := by
+        change decide (⟨1, (val.toBitVec >>> 17).setWidth 1⟩ = (⟨1, 1#1⟩ : Bits)) = false
+        rw [hftz]
+        decide
+      change (Instr_LDMXCSR ⟨32, val.toBitVec⟩).run σ = .ok ((), { σ with mxcsr := val.toBitVec })
+      simp only [Instr_LDMXCSR, Check_MXCSR_Reserved_Bits, CPUID_AVX512_FP16, MXCSR_write,
+        Bits.as, run_bind, run_modify, hsdmRes, hdazNe, hftzNe, Logic.or, Bool.false_or,
+        Bool.false_eq_true, ↓reduceIte, ite_self]
+      rfl
 
 end IxCCSdm.Proofs

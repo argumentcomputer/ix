@@ -8,9 +8,10 @@ import IxCCSdm.Proofs.Avx
 # Aggregated Headline `ixcc_matches_sdm` Equivalence Theorems (`IxCCSdm.Proofs.Headline`)
 
 Bundles all 133 individual `ixcc_matches_sdm_*` equivalence theorems, the Intel SDM AVX-512
-`VZEROUPPER` architectural specification (`ixcc_sdm_vzeroupper_avx512_spec`), and the live
-`GAP-12` `LDMXCSR` bug witness (`ldmxcsr_reserved_bits_disagrees_with_sdm`) across every `IxCC`
-instruction family (135 formal theorems total, all compile-time axiom-audited in `IxCCSdm.Axioms`):
+`VZEROUPPER` architectural specification (`ixcc_sdm_vzeroupper_avx512_spec`), and the post-fix
+`GAP-12` `LDMXCSR` reserved-bits equivalence (`ixcc_sdm_ldmxcsr_reserved_bits_matches_sdm`)
+across every `IxCC` instruction family (135 formal theorems total, all compile-time
+axiom-audited in `IxCCSdm.Axioms`):
 
 - `ixcc_matches_sdm_alu_all` / `ixcc_matches_sdm_alu_suite` (19 theorems: ALU, logic, moves, sign/zero-extend, `BSWAP`, `CDQ`/`CQO`)
 - `ixcc_matches_sdm_adx_bmi_all` (14 theorems: `ADCX`/`ADOX`/`MULX` + full-form 64-bit proofs, `RORX`/`SHLX`/`SHRX`/`SARX`, `LZCNT`/`TZCNT`/`POPCNT`/`BSR`)
@@ -19,7 +20,7 @@ instruction family (135 formal theorems total, all compile-time axiom-audited in
 - `ixcc_matches_sdm_avx2_all` (23 theorems: all 22 pure 256-bit AVX2 ops + `VZEROUPPER`)
 - `ixcc_matches_sdm_avx512_all` (22 theorems: 512-bit EVEX ALU/shifts/`VPRORQ`/broadcasts/`VPSHUFB`/`VPERMB`/`VAESENC`/`VPCLMULQDQ`)
 - `ixcc_matches_sdm_avx512_ext_ntt_all` (ALL 8 `Avx512.Ext` NTT ops: `VPMULUDQ`, `VPMINUQ`, `VPERMT2Q`, `VPBROADCASTQ` GPR, `VPUNPCKLQDQ`, `VPUNPCKHQDQ`, `VSHUFI64X2`, `VINSERTI64X2`)
-- `ixcc_matches_sdm_bug_witnesses` (AVX-512 `VZEROUPPER` Intel SDM `zmm0..15` vs `zmm16..31` specification + live `GAP-12` `LDMXCSR` reserved-bits `[31:16]` constructive bug witness)
+- `ixcc_matches_sdm_bug_witnesses` (AVX-512 `VZEROUPPER` Intel SDM `zmm0..15` vs `zmm16..31` specification + post-fix `GAP-12` `LDMXCSR` reserved-bits `[31:16]` equivalence theorem)
 
 Zero `sorry`, zero `native_decide`, zero `bv_decide`, strictly `[propext, Classical.choice, Quot.sound]`.
 -/
@@ -147,7 +148,8 @@ theorem ixcc_matches_sdm_avx512_ext_ntt_all : True :=
   let _ := @ixcc_matches_sdm_ext_vshufi64x2; let _ := @ixcc_matches_sdm_ext_vinserti64x2
   trivial
 
-/-- Intel SDM `VZEROUPPER` AVX-512 spec + live `GAP-12` `LDMXCSR` bug witness bundled together. -/
+/-- Intel SDM `VZEROUPPER` AVX-512 spec + post-fix `GAP-12` `LDMXCSR` reserved-bits equivalence
+bundled together. -/
 theorem ixcc_matches_sdm_bug_witnesses :
     (∀ (σ : Spec.St), Inv σ →
       ∃ σ' : Spec.St,
@@ -155,12 +157,16 @@ theorem ixcc_matches_sdm_bug_witnesses :
         (∀ r : IxCC.X86.Avx2.Avx512.Zmm, σ'.zmm (zmmIndex r) =
           if r.code < 16 then IxCC.X86.Avx2.Avx512.zeroUpper128 (σ.zmm (zmmIndex r))
           else σ.zmm (zmmIndex r))) ∧
-    (∀ (sem : IxCC.X86.Fp.FpSemantics) (σ : Spec.St),
-      let val : UInt32 := 0xFFFF1F80
-      ∃ (s s' : IxCC.X86.Fp.FpState),
-        IxCC.X86.Fp.execFpInstr sem (.ldmxcsr { base := some .rax }) s = .ok s' ∧
-        s'.mxcsr = val ∧
-        (Spec.Instr_LDMXCSR ⟨32, val.toBitVec⟩).run σ = .exc 13) :=
-  ⟨ixcc_sdm_vzeroupper_avx512_spec, ldmxcsr_reserved_bits_disagrees_with_sdm⟩
+    (∀ (sem : IxCC.X86.Fp.FpSemantics) (addr : IxCC.X86.MemAddr)
+       (s : IxCC.X86.Fp.FpState) (v : IxCC.X86.Avx2.Avx512.Vec512) (val : UInt32) (σ : Spec.St),
+      s.loadVec (s.evalAddr addr) 4 = .ok v →
+      UInt32.ofNat (v.toNat % 2 ^ 32) = val →
+      (IxCC.X86.Fp.hasReservedMxcsrBits val = true →
+        IxCC.X86.Fp.execFpInstr sem (.ldmxcsr addr) s = .error (.reservedMxcsr val) ∧
+        (Spec.Instr_LDMXCSR ⟨32, val.toBitVec⟩).run σ = .exc 13) ∧
+      (IxCC.X86.Fp.hasReservedMxcsrBits val = false →
+        IxCC.X86.Fp.execFpInstr sem (.ldmxcsr addr) s = .ok { s with mxcsr := val } ∧
+        (Spec.Instr_LDMXCSR ⟨32, val.toBitVec⟩).run σ = .ok ((), { σ with mxcsr := val.toBitVec }))) :=
+  ⟨ixcc_sdm_vzeroupper_avx512_spec, ixcc_sdm_ldmxcsr_reserved_bits_matches_sdm⟩
 
 end IxCCSdm.Proofs

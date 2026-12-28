@@ -1142,7 +1142,19 @@ def compiledAggrTests : IO Spec := do
        !statementSays cleanMember (route := compDevRoute) ["123-bit classical byte-ROM"] &&
        statementSays cleanMember (route := compZkRoute)
          ["CompiledIxVMOuterE2E", "outerVerify_zk_sound_bits_123_7"]
-     singleClassWithheld && axiomsWithheld && cleanCatalogAdmitted && memberRouteOk)
+     -- P1-1: CertiWHIR (F9 04 / F9 05) catalog roots must ALWAYS report `theorem: none` with
+     -- ZERO attribution to retired v6 `OuterCompact` or `CompiledIxVMOuterE2E` theorems.
+     let certiWhirWithheld := ctxs.all fun (vc, _, zk) =>
+       let s := Ix.Cli.CatalogAggregate.catalogTheoremLine vc true zk false
+         (expected? := some catRootClaim) (memberClaims := #[cleanMember]) (certiWhir := true)
+       contains s "theorem: none" &&
+       contains s "CertiWHIR (F9 04 / F9 05)" &&
+       contains s "PCS proximity" &&
+       !contains s "OuterCompact" &&
+       !contains s "outerVerify_" &&
+       !contains s "CompiledIxVM" &&
+       !contains s "aggregated_root_catalog_sound"
+     singleClassWithheld && axiomsWithheld && cleanCatalogAdmitted && memberRouteOk && certiWhirWithheld)
 
   -- 7b. Wave 5: 3-stage Catalog shrunk-STARK `CompressCmd.checkInput` + `admitForCompress`
   let catalogClaim : Ix.Claim := .catalog (addr "catalog-members")

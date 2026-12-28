@@ -4,7 +4,7 @@ Off-TCB, zero-dependency-impact cross-validation and machine-checked Lean 4 equi
 
 - **Zero TCB contamination:** Quarantined under `tools/ixcc-sdm/` (mirroring `tools/x86-model-diff/`). Never imported by `Ix`, `IxCC`, `IxCCCorrect`, `IxCCGrounding`, or the root `lakefile.lean`; adds zero dependencies to `IxCC/lakefile.lean`.
 - **Closes `docs/ixcc-x86.md:94`'s primary Sail TCB gap:** Cross-validates **100% (`57/57 exact`)** of the Sail-unmapped `Table/Op.rows` (SSE2/SSSE3, `popcnt`, AES-NI, `pclmulqdq`, `lzcnt`/`tzcnt`, ADX, BMI2) plus all **30 `Avx2`**, **32 `Avx512`**, and **8 `Avx512.Ext`** NTT instructions — **`415/415` (`not_in_sdm_xml = 0`)**.
-- **Machine-checked formal equivalence:** Proves **135 Lean 4 theorems** (`133` `ixcc_matches_sdm_*` equivalence proofs + `1` AVX-512 `VZEROUPPER` Intel SDM spec + `1` live `GAP-12` `LDMXCSR` bug witness), verified at compile time via `Lean.collectAxioms` and `#print axioms` to depend strictly on `⊆ [propext, Classical.choice, Quot.sound]` (zero `sorry`, zero `native_decide`, zero `bv_decide`, zero custom axioms).
+- **Machine-checked formal equivalence:** Proves **135 Lean 4 theorems** (`133` `ixcc_matches_sdm_*` equivalence proofs + `1` AVX-512 `VZEROUPPER` Intel SDM spec + `1` post-fix `GAP-12` `LDMXCSR` reserved-bits equivalence theorem `ixcc_sdm_ldmxcsr_reserved_bits_matches_sdm`), verified at compile time via `Lean.collectAxioms` and `#print axioms` to depend strictly on `⊆ [propext, Classical.choice, Quot.sound]` (zero `sorry`, zero `native_decide`, zero `bv_decide`, zero custom axioms).
 
 ---
 
@@ -52,11 +52,11 @@ Full machine-generated output is recorded in [`report.md`](./report.md). Every s
 | `Table/Op.rows` (All 345) | 345 | 304 | 41 | 0 | 0 | 6,265 |
 | └ `Table/Op.rows` (**57 Sail-Unmapped**, `docs/ixcc-x86.md:94`) | 57 | **57** | 0 | 0 | 0 | 385 |
 | `IxCC.X86.Avx2` (`Avx2Instr`, 30 ops) | 30 | **30** | 0 | 0 | 0 | 76 |
-| `IxCC.X86.Avx2.Avx512` (`Avx512Instr`, 32 ops)* | 32 | 31 | 0 | 1 | 0 | 80 |
-| `IxCC.X86.Avx2.Avx512.Ext` (`Avx512ExtInstr`, 8 NTT ops) | 8 | **8** | 0 | 0 | 0 | 21 |
-| **ALL FAMILIES COMBINED** | **415** | **373** | **41** | **1** | **0** | **6,442** |
+| `IxCC.X86.Avx2.Avx512` (`Avx512Instr`, 32 ops) | 32 | **32** | 0 | **0** | 0 | 80 |
+| `IxCC.X86.Avx2.Avx512.Ext` (`Avx512ExtInstr`, 8 NTT ops) | 8 | **8** | 0 | **0** | 0 | 21 |
+| **ALL FAMILIES COMBINED** | **415** | **374** | **41** | **0** | **0** | **6,442** |
 
-*\*Note on `Avx512Instr`: `IxCC.X86.Avx2.Avx512.Avx512Instr` defines 32 constructors (`vmovdqa64Load`..`vzeroupper`). On this branch's base commit (`cc3dbdea95`), `avx512[31] vzeroupper` reports `sdm_mismatch_found` because `ZmmRegisters.zeroAllUpper128` zeroes `zmm16..31[511:128]`; once `r.code < 16` gating lands, `ixcc-sdm-diff` dynamically reports `32/32 exact`.*
+*Both pre-fix bugs originally caught by `ixcc-sdm-diff` (`EDGE-VZEROUPPER` `zmm16..31` clearing and `GAP-12` `LDMXCSR` reserved bits `[31:16]`) are now fixed in `IxCC`, yielding **`415/415` (`374 exact`, `41 audited_refinement`, `0 sdm_mismatch_found`, `0 not_in_sdm_xml`)**.*
 
 ### Audited Refinements (`41` rows)
 
@@ -67,9 +67,9 @@ Full machine-generated output is recorded in [`report.md`](./report.md). Every s
 
 | Audit ID | Target | Verdict | Summary |
 |---|---|---|---|
-| `EDGE-VZEROUPPER` | `VZEROUPPER` `zmm16..31[511:128]` | `sdm_mismatch_found` (on `cc3dbdea95`) | Caught pre-fix `ZmmRegisters.zeroAllUpper128` (`Avx512/Semantics.lean:38-40`) zeroing `zmm16..31`; Intel SDM preserves `zmm16..31` untouched. |
+| `EDGE-VZEROUPPER` | `VZEROUPPER` `zmm16..31[511:128]` | **`exact`** *(fixed)* | `Avx512State.execInstr .vzeroupper` now gates clearing on `r.code < 16`, preserving `zmm16..31` untouched per Intel SDM `VZEROUPPER`. |
 | `GAP-1` | Non-canonical `RET` (`0x0000800000000000`) | `audited_refinement` | `ByteEval` uses flat 64-bit RIP; `Spec.Deterministic.specStepCanonical` enforces 48-bit canonical RIP (`.nonCanonicalRip`) matching Intel SDM `#GP(0)`. |
-| `GAP-12` | `LDMXCSR` reserved bits (`0xFFFF1F80`) | **`sdm_mismatch_found` (LIVE)** | `IxCC` (`Fp/Semantics.lean:310-313` & `ByteEval.lean:133-140`) loads `0xFFFF1F80` without faulting; Intel SDM `Check_MXCSR_Reserved_Bits` raises `#GP(0)`. |
+| `GAP-12` | `LDMXCSR` reserved bits (`0xFFFF1F80`) | **`exact`** *(fixed)* | `IxCC` (`Fp/Semantics.lean` & `ByteEval.lean`) now raises `.reservedMxcsr` (`#GP(0)`) whenever `MXCSR[31:16] ≠ 0`, matching Intel SDM `Check_MXCSR_Reserved_Bits`. |
 | `KRAKEN-302` | 8/16-bit shift `CF` at `count = width` | `audited_refinement` | `IxCC` conservatively leaves `CF = none` whenever `count ≥ width.bits`, so compiled code never relies on `kraken#302` edge-case `CF`. |
 
 ---
@@ -87,30 +87,28 @@ All 135 formal theorems are verified by the Lean 4.37.1 kernel and compile-time 
 | [`IxCCSdm/Proofs/Avx.lean`](./IxCCSdm/Proofs/Avx.lean) (AVX2) | 23 | All 22 pure 256-bit AVX2 ops (`VPXOR`, `VPAND`, `VPOR`, `VPADDB`, `VPSUBB`, `VPADDW`, `VPMULLW`, `VPADDD`, `VPSUBD`, `VPADDQ`, `VPSLLD`, `VPSRLD`, `VPSLLQ`, `VPSRLQ`, `VPCMPEQB`, `VPCMPGTB`, `VPBROADCASTB` byte/xmm, `VPBROADCASTD`, `VPSHUFD`, `VPSHUFB`, `VPERM2I128`) + `Avx2State` `VZEROUPPER` |
 | [`IxCCSdm/Proofs/Avx.lean`](./IxCCSdm/Proofs/Avx.lean) (AVX-512 Core) | 22 | `VPXORQ`, `VPANDQ`, `VPORQ`, `VPADDB`, `VPSUBB`, `VPADDD`, `VPSUBD`, `VPADDQ`, `VPSUBQ`, `VPMULLQ`, `VPSLLD`, `VPSRLD`, `VPSLLQ`, `VPSRLQ`, `VPRORQ`, `VPBROADCASTB/D/Q`, `VPSHUFB`, `VPERMB`, `VAESENC`, `VPCLMULQDQ` |
 | [`IxCCSdm/Proofs/Avx.lean`](./IxCCSdm/Proofs/Avx.lean) (`Avx512.Ext` NTT) | 8 | **All 8** `IxMP` NTT ops: `VPMULUDQ`, `VPMINUQ`, `VPERMT2Q`, `VPBROADCASTQ` (GPR), `VPUNPCKLQDQ`, `VPUNPCKHQDQ`, `VSHUFI64X2`, `VINSERTI64X2` |
-| [`IxCCSdm/Proofs/Avx.lean`](./IxCCSdm/Proofs/Avx.lean) (Spec & Witness) | 2 | `ixcc_sdm_vzeroupper_avx512_spec` (exact Intel SDM `zmm0..15` vs `zmm16..31` spec) + `ldmxcsr_reserved_bits_disagrees_with_sdm` (constructive live `GAP-12` bug witness) |
+| [`IxCCSdm/Proofs/Avx.lean`](./IxCCSdm/Proofs/Avx.lean) (Spec & Closure) | 2 | `ixcc_sdm_vzeroupper_avx512_spec` (exact Intel SDM `zmm0..15` vs `zmm16..31` spec) + `ixcc_sdm_ldmxcsr_reserved_bits_matches_sdm` (post-fix `GAP-12` universal equivalence) |
 | **TOTAL** | **135** | **0 `sorry`, 0 `native_decide`, 0 `bv_decide`, strictly `[propext, Classical.choice, Quot.sound]`** |
 
 ---
 
-## `IxCC` ISA Discrepancies Caught Against Intel SDM XML
+## `IxCC` ISA Discrepancies Caught & Closed Against Intel SDM XML
 
-### 1. Live Bug (`GAP-12`): `LDMXCSR` Accepts Reserved MXCSR Bits `[31:16]` Without Faulting
-- **Exact locations:**
-  - `IxCC/IxCC/X86/Fp/Semantics.lean:310-313` (`execFpInstr .ldmxcsr`)
-  - `IxCC/IxCC/X86/ByteEval.lean:133-140` (`fpStep` `decodeLdmxcsrAt` branch)
+### 1. Fixed (`GAP-12`): `LDMXCSR` Reserved MXCSR Bits `[31:16]` Now Raise `.reservedMxcsr` (`#GP(0)`)
+- **Locations fixed in `IxCC`:**
+  - `IxCC/IxCC/X86/Fp/Semantics.lean` (`execFpInstr .ldmxcsr` + `hasReservedMxcsrBits`)
+  - `IxCC/IxCC/X86/ByteEval.lean` (`fpStep` `decodeLdmxcsrAt` branch)
 - **Intel SDM XML (`LDMXCSR.xml` → `Instr_LDMXCSR` → `Check_MXCSR_Reserved_Bits`):**
   ```
   IF (MXCSR[31:16] != 0) THEN #GP(0); FI;
   MXCSR := SRC[31:0];
   ```
-- **`IxCC` behavior:** Loads `val : UInt32` (e.g. `0xFFFF1F80`) directly into `s.mxcsr` and returns `.ok`, never checking reserved bits `[31:16]`.
-- **Formal witness:** `IxCCSdm.Proofs.ldmxcsr_reserved_bits_disagrees_with_sdm` (`IxCCSdm/Proofs/Avx.lean`).
-- **Recommended fix:** Reject `(val &&& 0xFFFF0000) != 0` with a fault (`Fault` / `FpFault` / `SpecFault`) in both `Fp/Semantics.lean:310-313` and `ByteEval.lean:133-140` (and document/gate `MXCSR_MASK` reserved bits `[31:16]`).
+- **Formal equivalence proof:** `IxCCSdm.Proofs.ixcc_sdm_ldmxcsr_reserved_bits_matches_sdm` (`IxCCSdm/Proofs/Avx.lean`) proves for every `val : UInt32` that both `IxCC` and Intel SDM XML raise `#GP(0)` when `(val &&& 0xFFFF0000) ≠ 0` and write `mxcsr := val` when zero.
 
-### 2. Pre-Fix Discrepancy Caught on Base `cc3dbdea95`: `Avx512.vzeroupper` Zeroed `zmm16..31[511:128]`
-- **Exact location (on `cc3dbdea95`):** `IxCC/IxCC/X86/Avx2/Avx512/Semantics.lean:38-40` (`ZmmRegisters.zeroAllUpper128`) & `IxCC/IxCC/X86/Avx2/Avx512/Proof.lean:907-911` (`vzeroupper_clears_upper`).
+### 2. Fixed (`EDGE-VZEROUPPER`): `Avx512.vzeroupper` Preserves `zmm16..31[511:128]`
+- **Location fixed in `IxCC`:** `IxCC/IxCC/X86/Avx2/Avx512/Semantics.lean` (`ZmmRegisters.zeroAllUpper128` gated on `r.code < 16`).
 - **Intel SDM Vol. 2C (`VZEROUPPER`):** Only zeroes bits `[511:128]` of `zmm0..zmm15` (in 64-bit mode) and leaves `zmm16..zmm31` completely untouched.
-- **Verification:** Caught dynamically by `ixcc-sdm-diff` (`avx512[31] vzeroupper` & `EDGE-VZEROUPPER`) and formally specified in `IxCCSdm.Proofs.ixcc_sdm_vzeroupper_avx512_spec` (written rebase-safely so `tools/ixcc-sdm` builds cleanly both pre-fix and post-fix).
+- **Verification:** Confirmed live `exact` by `ixcc-sdm-diff` (`avx512[31] vzeroupper` & `EDGE-VZEROUPPER`, `32/32 exact`) and formally specified in `IxCCSdm.Proofs.ixcc_sdm_vzeroupper_avx512_spec`.
 
 ---
 

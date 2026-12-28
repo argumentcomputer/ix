@@ -1,6 +1,6 @@
 # Live 4-Kernel `1-of-N` Bootstrap Verification (`Ix 0.6.0` "Bourbaki")
 
-> **Verified Snapshot:** `jcb/ix-0.6` @ `bcd1dbc430` · `tools/formal-aiur.keys` @ `7daa8c0976` · `Cryptix` (`jcb/cryptix-0.6`) @ `598a556`  
+> **Verified Snapshot:** `jcb/ix-0.6` timings @ `bcd1dbc430` · `tools/formal-aiur.keys` post-`ad1eb9f302` (`5` active Pure-`v7` programs with `20` `vk-b2m16` pins incl. `*-zk`, retired `v6` `frontend-*` pruned, verified `5/5` Lean↔Rust byte-equal by `CheckFormalKeys.lean --check`) · `Cryptix` (`jcb/cryptix-0.6`) @ `598a556`  
 > **Reproducible Harness:** [bootstrap-4kernel.sh](../scripts/bootstrap-4kernel.sh) (complements the architectural design in [BOOTSTRAP.md](../BOOTSTRAP.md) and the Rung-1/Stage-2 runner [verify-1-of-n-bootstrap.sh](../scripts/verify-1-of-n-bootstrap.sh))  
 > **Measurement Host:** Clean-room idle Intel Xeon 6975P-C (`64` vCPU / `32` cores, `495 GiB` RAM, Linux `7.0.0-1021-aws`, `x86_64`)
 
@@ -26,7 +26,7 @@ flowchart TD
 
   A1["Literal 3,235 B a1.elf\nExtracted via scripts/extract_rung1.py\nfrom BOTH .ixe and .ndjson\nSHA-256: 52900b00...46a5e36\nB2M16:   cb13d901...33d8ea5e"]
   S2["Bare-Metal Stage-2 Binaries\n(compiled directly by a1.elf; zero C/LLVM/glibc)\n• b2m16_stage2.elf (10,149 B)\n• verify-exe-stage2.elf (18,614 B)"]
-  V7["Locked Pure-v7 Formal Artifacts\n(tools/formal-aiur.keys @ 7daa8c0976)\n• ixvm-a, aggregation-v7, aggregation-v7-a (live-derived)\n• ixvm-c, aggregation-v7-c (provenance-pinned)\n• Fp^5 + BLAKE2b-512, lb=3, mla=4, lfp=8, q=187, qpow=28"]
+  V7["Locked Pure-v7 Formal Artifacts\n(tools/formal-aiur.keys post-ad1eb9f302)\n• ixvm-a, aggregation-v7, aggregation-v7-a (live-derived)\n• ixvm-c, aggregation-v7-c (provenance-pinned)\n• 20 vk-b2m16 pins (*, *-vk64, *-zk-vk64, *-zk) + CheckFormalKeys --check\n• Fp^5 + BLAKE2b-512, lb=3, mla=4, lfp=8, q=187, qpow=28"]
   W3["Wave-3 Final-Tag Stamp (~2 min)\nscripts/bootstrap-4kernel.sh --stamp-*\n• ixcc-gen1 == ixcc-gen2 (bit-exact fixed point)\n• Final con-ix static ELF64 || E9 09"]
 
   SRC --> EXP_ND
@@ -55,7 +55,7 @@ flowchart TD
 | Component | Version / Exact Digest | Implementation / TCB Role |
 | --- | --- | --- |
 | **Repository (`ix`)** | `bcd1dbc430` (`jcb/ix-0.6`) | Source tree under verification |
-| **Formal Keys Pin** | `7daa8c0976` ([tools/formal-aiur.keys](../tools/formal-aiur.keys)) | Pure Protocol `v7` `pkg` BLAKE3, `vk` BLAKE3, `vk-b2m16`, `vk64`, `zk-vk64` |
+| **Formal Keys Pin** | Post-`ad1eb9f302` ([tools/formal-aiur.keys](../tools/formal-aiur.keys)) | Pure Protocol `v7` `pkg` BLAKE3, `vk` BLAKE3, `vk-b2m16`, `*-vk64`, `*-zk-vk64`, `*-zk` (`5` active programs, `20` `B2M16` pins, `v6` `frontend-*` pruned) |
 | **Cryptix PCS Proofs** | `598a556` (`jcb/cryptix-0.6`) | `CertiFRI v7` / `CertiWHIR` 128-bit PQ QROM proofs |
 | **Kernel 1: `Lean 4`** | `v4.37.1` (`commit 6be762c4573d467cf3159beda61a8e74cc269a36`) | Official C++ kernel (`leanchecker --from-export` & `.olean` replay) |
 | **Kernel 2: `IxCK`** | Built from `bcd1dbc430` (`.lake/build/bin/ixck`) | Certified ZFC-sound Ixon v5 (`64 B` `B2M16`) kernel (`meta` & `--anon`) |
@@ -84,7 +84,7 @@ All timings and Peak RSS values were captured sequentially on an idle 64-vCPU Xe
 | | **`con-leche`** (`16T`) | **PASS (`0`)** | `0.74 s` | `412.4 MiB` | `4,473` decls (`4,474` fold) | `--verified` |
 | | **`con-ron`** (`16T`) | **PASS (`0`)** | `0.63 s` | `562.0 MiB` | `4,473` decls (`470,594` expr) | `--verified` |
 
-> **† Note on `IxCK` exit code `0` vs `9` (`exitTier`):** `ixck check` exits `0` **only** when the entire `.ixe` closure is strictly logical with zero typing-tier axioms (verified above on `a1_rung1` and `v7_params`). Closures importing `Init` `ByteArray`/`UInt64` pull auxiliary `_unsafe_rec` siblings referencing `lcProof` (`fe2bbf67...`) into `IxCK`'s isolated typing tier; `ixck` reports `exitTier` (`rc=9`) while still verifying `100%` of logical subjects with `0` failures and `0` non-standard logical axioms. `scripts/bootstrap-4kernel.sh` strictly enforces `rc=0` (never accepting `rc=9`) for zero-axiom logical cores (`a1_rung1`, `v7_params`).
+> **† Note on `IxCK` exit code `0` vs `9` (`exitTier`) & K3/K4 fail-closed policy:** `ixck check` exits `0` **only** when the entire `.ixe` closure is strictly logical with zero typing-tier axioms (verified above on `a1_rung1` and `v7_params`). Closures importing `Init` `ByteArray`/`UInt64` pull auxiliary `_unsafe_rec` siblings referencing `lcProof` (`fe2bbf67...`) into `IxCK`'s isolated typing tier; `ixck` reports `exitTier` (`rc=9`) while still verifying `100%` of logical subjects with `0` failures and `0` non-standard logical axioms. `scripts/bootstrap-4kernel.sh` strictly enforces `rc=0` (never accepting `rc=9`) for zero-axiom logical cores (`a1_rung1`, `v7_params`), requires `failed=0` on `rc=9` tier-annotated closures, **always fails hard (`exit 1`) on any `rc=1` type-check rejection in K2 (`IxCK`), K3 (`con-leche`), or K4 (`con-ron`)** (permitting only `rc=124`/`134` resource limits on `tier_allowed` closures), and fails closed if `--stamp-con-ix` is invoked without an executable `verify-con-ix` binary.
 
 #### Exact `a1.elf` Cryptographic Consensus & Bare-Metal Stage-2 Execution
 - **Extractor self-test:** `python3 scripts/extract_rung1.py --self-test` → **PASS (`9/9`)**.
@@ -117,26 +117,27 @@ All 16 registered `.release` capstones ([IxE2EAudit/Registry.lean](../IxE2EAudit
 
 ---
 
-### 3.3 Target 3 — Locked Pure-`v7` Formal Artifacts (`tools/formal-aiur.keys` @ `7daa8c0976`)
+### 3.3 Target 3 — Locked Pure-`v7` Formal Artifacts (`tools/formal-aiur.keys`, post-`ad1eb9f302`)
 
 #### 3.3.1 Artifact Pin & Live Derivation Verification
 Pure Protocol `v7` parameters pinned in [tools/formal-aiur.keys](../tools/formal-aiur.keys):
 `protocol v7`, `log_blowup = 3`, `max_log_arity = 4`, `log_final_poly_len = 8`, `num_queries = 187`, `query_pow_bits = 28` (`Fp^5` + `BLAKE2b-512` 128-bit PQ QROM `CDHZ25`).
 
 - `lake env lean --run Scripts/CheckFormalKeys.lean --self-test` → **PASS**.
-- Pure-Lean `Ix.Cli.FormalKeys.parse` → **PASS (`9` active pins; zero retired `v6` lines)**.
+- `lake env lean --run Scripts/CheckFormalKeys.lean --check` → **PASS (`5/5` Pure-`v7` programs Lean↔Rust byte-equal, including `vk-b2m16 *-zk` layout-9 pins)**.
+- Pure-Lean `Ix.Cli.FormalKeys.parse` → **PASS (`5` active Pure-`v7` program pins + `20` `vk-b2m16` pins: `<prog>`, `<prog>-vk64`, `<prog>-zk-vk64`, `<prog>-zk`; all retired `v6` and stale `v6` `frontend-*` lines pruned and rejected fail-closed)**.
 - `tools/ixvm-c.pin.json` pure-Lean BLAKE3 == committed `ixvm-c-pin` (`e384e7ca2319ee994d75dcf8924474780b6c65ab977c6b6379608b1e26246cba`, **EXACT MATCH**).
 - `tools/ixvm-c.certified-bindings.json` pure-Lean `B2M16` == `d1f4e8ce82eba4f3...c105b21ec23bd` (`29` bindings, **EXACT MATCH**).
 
-Three of the five artifacts (`ixvm-a`, `aggregation-v7`, `aggregation-v7-a`) were **compiled live from pure Lean source** (`ixvm-a export-claim-trace`, `stark-export export-trace --aggregate-v7`) and hashed through `ix-prover v7-vk` + validated with pure-Lean `Ix.Cert.V7.KeyValidate.validateV7KeyHeader`:
+Three of the five artifacts (`ixvm-a`, `aggregation-v7`, `aggregation-v7-a`) were **compiled live from pure Lean source** (`ixvm-a export-claim-trace`, `stark-export export-trace --aggregate-v7`) and hashed through `ix-prover v7-vk` + validated with pure-Lean `Ix.Cert.V7.KeyValidate.validateV7KeyHeader` (with full `5/5` Lean↔Rust parity including `*-zk` layout-9 pins verified by `CheckFormalKeys.lean --check`):
 
-| Artifact | Circuits (`VK` Size) | `pkg` BLAKE3 (prefix) | `v7` VK `B2M16` (prefix) | `vkDigest64` (`-vk64`, prefix) | `zkVkDigest64` (`-zk-vk64`, prefix) | Verification at `bcd1dbc430` |
-| --- | --- | --- | --- | --- | --- | --- |
-| **`ixvm-a`** | `277` (`1,523,690 B`) | `41f06617af4d354e…` | `037edc4fbd860f60…` | `162f56839e0365ce…` | `96ef34725ca07ec1…` | **LIVE-DERIVED 5/5 BIT-EXACT** (`21.50 s` exp / `1.07 s` `v7-vk`, `KeyValidate` PASS) |
-| **`aggregation-v7`** | `62` (`846,362 B`) | `1e573faad9ac83e3…` | `83ef76ca5e46719b…` | `c9aca6259c10e98f…` | `f61024b1e7ee4a43…` | **LIVE-DERIVED 5/5 BIT-EXACT** (`11.96 s` exp / `0.57 s` `v7-vk`, `KeyValidate` PASS) |
-| **`aggregation-v7-a`** | `69` (`931,933 B`) | `4426ab8bb04f1bb4…` | `5574565fea978c65…` | `59d5ea6b6985ffc0…` | `7c7e63da6e93817f…` | **LIVE-DERIVED 5/5 BIT-EXACT** (`30.02 s` exp / `0.91 s` `v7-vk`, `KeyValidate` PASS) |
-| **`ixvm-c`** | `328` (`20.1 MB` pkg) | `fcc599a74743d5bf…` | `5a067091f4edeb25…` | `adb975d01045ad64…` | `f79d8116b700b0e1…` | **PIN & PROVENANCE VERIFIED** (`ixvm-c-pin` `e384e7ca…` + allowlist `B2M16` exact) |
-| **`aggregation-v7-c`** | fixed `ixvm-c` VK | `9f619e5c78dec1cc…` | `0389ef31f112c268…` | `bb5ea18beda5e2de…` | `a3ce882cc4744259…` | **PIN VERIFIED** (`tools/formal-aiur.keys` @ `7daa8c0976`) |
+| Artifact | Circuits (`VK` Size) | `pkg` BLAKE3 (prefix) | `v7` VK `B2M16` (prefix) | `vkDigest64` (`-vk64`, prefix) | `zkVkDigest64` (`-zk-vk64`, prefix) | `v7-zk` VK `B2M16` (`-zk`, prefix) | Verification |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| **`ixvm-a`** | `277` (`1,523,690 B`) | `41f06617af4d354e…` | `037edc4fbd860f60…` | `162f56839e0365ce…` | `96ef34725ca07ec1…` | `244a0092874cfdb5…` | **LIVE-DERIVED + `CheckFormalKeys --check` BIT-EXACT** (`21.50 s` exp / `1.07 s` `v7-vk`, `KeyValidate` PASS) |
+| **`aggregation-v7`** | `62` (`846,362 B`) | `1e573faad9ac83e3…` | `83ef76ca5e46719b…` | `c9aca6259c10e98f…` | `f61024b1e7ee4a43…` | `4a4b3be3ebbebc08…` | **LIVE-DERIVED + `CheckFormalKeys --check` BIT-EXACT** (`11.96 s` exp / `0.57 s` `v7-vk`, `KeyValidate` PASS) |
+| **`aggregation-v7-a`** | `69` (`931,933 B`) | `4426ab8bb04f1bb4…` | `5574565fea978c65…` | `59d5ea6b6985ffc0…` | `7c7e63da6e93817f…` | `4cdd14f8457b8c00…` | **LIVE-DERIVED + `CheckFormalKeys --check` BIT-EXACT** (`30.02 s` exp / `0.91 s` `v7-vk`, `KeyValidate` PASS) |
+| **`ixvm-c`** | `328` (`20.1 MB` pkg) | `fcc599a74743d5bf…` | `5a067091f4edeb25…` | `adb975d01045ad64…` | `f79d8116b700b0e1…` | `3b41811d3aa8ede5…` | **PIN & PROVENANCE VERIFIED** (`ixvm-c-pin` `e384e7ca…` + allowlist `B2M16` + `CheckFormalKeys --check` exact) |
+| **`aggregation-v7-c`** | fixed `ixvm-c` VK | `9f619e5c78dec1cc…` | `0389ef31f112c268…` | `bb5ea18beda5e2de…` | `a3ce882cc4744259…` | `b6c003a205bf8d81…` | **PIN VERIFIED** (`tools/formal-aiur.keys` post-`ad1eb9f302`, `CheckFormalKeys --check` exact) |
 
 #### 3.3.2 4-Kernel Agreement on the Lean Theorem Closures Behind the Pure-`v7` Artifacts & `con-ix`
 
@@ -175,7 +176,7 @@ Every single kernel was tested against deterministic 1-bit / type-corrupted proo
 | --- | :---: | --- |
 | **Rung-1 `a1.elf` (`3,235 B`) & Stage-2 `b2m16_stage2.elf` / `verify-exe-stage2.elf`** | **FINAL** (4/4 kernels `RC=0`, `0` axioms) | Frozen; re-verified automatically by `scripts/bootstrap-4kernel.sh` |
 | **`e2e-statement-lock --strict-release` (`16/16 strictProved`, `56/56` self-tests)** | **FINAL** (`16/16` Lean 4 + `IxCK`, `13/16` `con-leche` + `con-ron`) | Re-checked automatically by `scripts/bootstrap-4kernel.sh` |
-| **Pure-`v7` Formal Keys (`tools/formal-aiur.keys` @ `7daa8c0976`) & Backing Closures** | **FINAL** (`ixvm-a`, `aggregation-v7`, `aggregation-v7-a` live-derived 5/5 bit-exact; `ixvm-c` pin & allowlist verified) | Re-checked automatically by `scripts/bootstrap-4kernel.sh` |
+| **Pure-`v7` Formal Keys (`tools/formal-aiur.keys` post-`ad1eb9f302`) & Backing Closures** | **FINAL** (`5/5` Pure-`v7` keys incl. `*-zk` Lean↔Rust byte-equal via `CheckFormalKeys --check`; `ixvm-a`, `aggregation-v7`, `aggregation-v7-a` live-derived bit-exact; `ixvm-c` pin & allowlist verified) | Re-checked automatically by `scripts/bootstrap-4kernel.sh` |
 | **Wave-3 Binary #1: Self-Hosted `ixcc-gen1 == ixcc-gen2` Fixed Point** | **Wave-3 Final-Tag Stamp** | Re-stamp in `~2 min` at final tag with `--stamp-ixcc-gen1 <bin> --stamp-ixcc-gen2 <bin>` |
 | **Wave-3 Binary #2: Final Zero-C Static `con-ix` (`ELF64 \|\| E9 09`)** | **Wave-3 Final-Tag Stamp** | Re-stamp in `~2 min` at final tag with `--stamp-con-ix <bin>` (runs `verify-con-ix` + records SHA-256) |
 

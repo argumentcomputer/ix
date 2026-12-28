@@ -25,7 +25,7 @@ use ix_prover::{
   request::{Environment, Request},
   system::{Program, Registry},
   tools,
-  v7::{V7System, V7ZkSystem, configured_v7_params},
+  v7::{V7System, V7ZkSystem},
 };
 use lean_ffi::object::{
   ExternalClass, LeanArray, LeanBorrowed, LeanByteArray, LeanExternal,
@@ -364,21 +364,36 @@ extern "C" fn rs_formal_program_codegen(
   })
 }
 
+fn resolve_v7_params_with_env(
+  req: ix_prover::system::ProtocolParameters,
+  has_params_env: bool,
+  has_arity_env: bool,
+) -> Result<V7Parameters, String> {
+  if has_params_env || has_arity_env {
+    return Err(
+      "IX_V7_PARAMS / IX_V7_ARITY environment overrides are rejected \
+       fail-closed in ix-ffi; pass ProtocolParameters explicitly from Lean"
+        .into(),
+    );
+  }
+  let mut v7_params = V7Parameters::INNER_ARITY16_DEFAULT;
+  v7_params.log_blowup = req.log_blowup;
+  v7_params.num_queries = req.num_queries;
+  v7_params.commit_proof_of_work_bits = req.commit_proof_of_work_bits;
+  v7_params.query_proof_of_work_bits = req.query_proof_of_work_bits;
+  v7_params.check()?;
+  Ok(v7_params)
+}
+
 fn resolve_v7_params(
   params: LeanProtocolParameters<LeanBorrowed<'_>>,
 ) -> Result<V7Parameters, String> {
   let req = records::parameters(params)?;
-  let env_override = std::env::var_os("IX_V7_PARAMS").is_some()
-    || std::env::var_os("IX_V7_ARITY").is_some();
-  let mut v7_params = configured_v7_params()?;
-  if !env_override {
-    v7_params.log_blowup = req.log_blowup;
-    v7_params.num_queries = req.num_queries;
-    v7_params.commit_proof_of_work_bits = req.commit_proof_of_work_bits;
-    v7_params.query_proof_of_work_bits = req.query_proof_of_work_bits;
-  }
-  v7_params.check()?;
-  Ok(v7_params)
+  let has_params_env =
+    std::env::var_os("IX_V7_PARAMS").is_some_and(|v| !v.is_empty());
+  let has_arity_env =
+    std::env::var_os("IX_V7_ARITY").is_some_and(|v| !v.is_empty());
+  resolve_v7_params_with_env(req, has_params_env, has_arity_env)
 }
 
 /// `Ix.FormalProver.Registry.system : @& Registry → @& Program →
@@ -706,4 +721,31 @@ extern "C" fn rs_formal_aggregate_catalog(
     )?;
     Ok(records::lean_address(&root))
   })
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+  use ix_prover::system::ProtocolParameters;
+
+  #[test]
+  fn resolve_v7_params_respects_lean_and_rejects_env_overrides() {
+    let req = ProtocolParameters {
+      log_blowup: 3,
+      num_queries: 187,
+      commit_proof_of_work_bits: 0,
+      query_proof_of_work_bits: 28,
+    };
+    let ok = resolve_v7_params_with_env(req, false, false)
+      .expect("valid Lean V7 parameters must pass");
+    assert_eq!(ok, V7Parameters::INNER_ARITY16_DEFAULT);
+
+    let err_params = resolve_v7_params_with_env(req, true, false)
+      .expect_err("IX_V7_PARAMS override must fail closed");
+    assert!(err_params.contains("IX_V7_PARAMS"), "{err_params}");
+
+    let err_arity = resolve_v7_params_with_env(req, false, true)
+      .expect_err("IX_V7_ARITY override must fail closed");
+    assert!(err_arity.contains("IX_V7_ARITY"), "{err_arity}");
+  }
 }

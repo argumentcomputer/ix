@@ -1649,8 +1649,23 @@ def expectedClaimForVerify (p : Cli.Parsed) : IO (Option Ix.Claim × List Ixon.E
     printCoverageSummary rep.summary
     pure (some (.checkEnv envCtx rep.root none), [env])
 
+/-- Canonical fail-closed rejection message for standalone `CertiWHIR` (`F9 04` / `F9 05`)
+envelopes presented as claim validity proofs in Ix 0.6.0. -/
+def certiWhirUnboundErrorMessage (label : String) : String :=
+  s!"{label}: CertiWHIR (F9 04 / F9 05) is a standalone PCS proximity envelope without \
+    Hop-4 aggregation-v7 STARK-verifier AIR/GKR circuit binding in Ix 0.6.0 (planned for \
+    0.7 Gauss) and is rejected fail-closed as a claim validity proof; verify a fully-bound \
+    Pure Protocol v7 STARK proof (F9 00 / F9 02 / IXV7VM0 / IXV7LF0 / IXV7AG0), or use \
+    `ix dev verify --diagnostic-pcs-only` / `ix-prover whir-check` for PCS-only diagnostics"
+
+/-- Fail-closed gate rejecting standalone `CertiWHIR` (`F9 04` / `F9 05`) envelopes as
+claim validity proofs in Ix 0.6.0. -/
+def rejectUnboundCertiWhirProof (label : String) (proof : ByteArray) : IO Unit := do
+  if StarkShrinker.isCertiWhir proof then
+    throw (IO.userError (certiWhirUnboundErrorMessage label))
+
 def verify (p : Cli.Parsed) (allowLegacy : Bool := false)
-    (vcfg : BatchVerifier.Config := {}) : IO UInt32 := do
+    (vcfg : BatchVerifier.Config := {}) (devMode : Bool := false) : IO UInt32 := do
   FormalAiur.rejectIxvmACompiledConflict p
   FormalAiur.rejectVerifyEnvVars p
   rejectFlags p #["shard", "record"]
@@ -1687,6 +1702,9 @@ def verify (p : Cli.Parsed) (allowLegacy : Bool := false)
     if isV7ZkEnvelopeHeader wrapper.proof && vcfg.hooks.pureV7Stark?.isNone then
       rejectUnwiredV7ZkEnvelope s!"aggregate proof {addr}" wrapper.proof
     rejectRetiredV6Proof s!"aggregate proof {addr}" wrapper.proof
+    let diagPcsOnly := devMode && p.hasFlag "diagnostic-pcs-only"
+    if StarkShrinker.isCertiWhir wrapper.proof && !diagPcsOnly then
+      rejectUnboundCertiWhirProof s!"aggregate proof {addr}" wrapper.proof
     if isRetiredL3Bn254Proof wrapper.proof then
       throw (IO.userError s!"proof {addr} uses retired BN254 L3 wire format (IXL3BN1), \
         which was removed in Ix 0.6.0; re-compress with `ix compress` (Pure Protocol v7 + CertiWHIR)")
@@ -1728,6 +1746,9 @@ def verify (p : Cli.Parsed) (allowLegacy : Bool := false)
         (an aggregate root alone names no verified constant set); pass --ixe FILE [--ixes MANIFEST] \
         to bind the root to a local environment, or pass --root-only to verify only the root hash")
     if isWhir then
+      let diagPcsOnly := devMode && p.hasFlag "diagnostic-pcs-only"
+      unless diagPcsOnly do
+        rejectUnboundCertiWhirProof s!"aggregate proof {addr}" wrapper.proof
       let vctx ← getVerifyCtx
       let statement ← if compiledMode || vctx.fixedIxvmVk then
           ClaimPolicy.admit p wrapper.claim (envs := pure tableEnvs)
@@ -1741,11 +1762,12 @@ def verify (p : Cli.Parsed) (allowLegacy : Bool := false)
       let expectedInnerVkDigest64 := (Address.b2m16 vctx.aggr.key).hash
       let claimsBytes :=
         PureStarkVerifier.aggrClaimsBytes vctx.allowed vctx.aggr.index (Ix.Claim.ser wrapper.claim)
-      let hdr ← PureStarkVerifier.verifyCertiWhirEnvelope expectedInnerVkDigest64 claimsBytes
+      let hdr ← PureStarkVerifier.verifyCertiWhirPcsDiagnostic expectedInnerVkDigest64 claimsBytes
         wrapper.proof vctx.vcfg.hooks.pureV7Stark?
       let modeLabel := if hdr.zk then "v7-whir-128-zk (F9 05, ZOOK MSB ZK)" else "v7-whir-128 (F9 04, transparent)"
-      IO.println s!"ok: CertiWHIR {modeLabel} proof {addr} ({wrapper.proof.size} B, preset {hdr.preset.name}) verifies claim {Address.blake3 (Ix.Claim.ser wrapper.claim)}"
+      IO.println s!"[DIAGNOSTIC PCS-ONLY — NOT A CLAIM PROOF] CertiWHIR {modeLabel} proof {addr} ({wrapper.proof.size} B, preset {hdr.preset.name}) passed standalone PCS proximity check for header claim {Address.blake3 (Ix.Claim.ser wrapper.claim)} (no Hop-4 aggregation-v7 STARK-verifier circuit verified; planned for 0.7 Gauss)"
       IO.println statement
+      devSrsAccepted := true
     else if isShrunk then
       let vctx ← getVerifyCtx
       let statement ← if compiledMode || vctx.fixedIxvmVk then
@@ -1818,12 +1840,18 @@ def verifyAggrV7ZkEnvelope (zkVkBytes allowed outClaimBytes envelope : ByteArray
     throw (IO.userError s!"Protocol v7-zk envelope vk_digest_64 {hdrVkHex} does not match pinned {pin.zkVkDigest64}")
   return hdr
 
-/-- Independently verify a `< 500 KiB` bound `CertiWHIR` (`F9 04 00 06` transparent or
-`F9 05 00 06` ZOOK MSB ZK) envelope against raw claim bytes `outClaimBytes` and `vctx`
-purely in Lean (zero FFI), pinning `vctx.aggr.key` against `tools/formal-aiur.keys`. -/
+/-- Standalone `CertiWHIR` (`F9 04 00 06` transparent or `F9 05 00 06` ZOOK MSB ZK) envelope
+check: **FAILS CLOSED unconditionally when `diagnosticPcsOnly = false` (the default)** because
+`F9 04` / `F9 05` is a standalone PCS proximity proof without Hop-4 `aggregation-v7` STARK-verifier
+AIR/GKR circuit binding in Ix 0.6.0 (planned for 0.7 Gauss). When `diagnosticPcsOnly = true`
+(`ix dev verify --diagnostic-pcs-only` only), runs the pure-Lean PCS proximity diagnostic and
+returns `exitPartial` (`4`), NEVER claiming claim validity. -/
 def verifyCertiWhirRawProofWith (label : String) (proofBytes outClaimBytes : ByteArray)
-    (statement : String) (vctx : VerifyContext) : IO UInt32 := do
+    (statement : String) (vctx : VerifyContext)
+    (diagnosticPcsOnly : Bool := false) : IO UInt32 := do
   rejectRetiredV6Proof s!"CertiWHIR proof {label}" proofBytes
+  unless diagnosticPcsOnly do
+    throw (IO.userError (certiWhirUnboundErrorMessage s!"CertiWHIR proof {label}"))
   let aggrProg :=
     if vctx.fixedIxvmVk then
       if vctx.compiledIxvm then FormalKeys.compiledAggrProgram else FormalKeys.ixvmAFixedAggrProgram
@@ -1831,20 +1859,22 @@ def verifyCertiWhirRawProofWith (label : String) (proofBytes outClaimBytes : Byt
   let _ ← FormalKeys.checkAggregationV7Vk vctx.aggr.key aggrProg
   let expectedInnerVkDigest64 := (Address.b2m16 vctx.aggr.key).hash
   let claimsBytes := PureStarkVerifier.aggrClaimsBytes vctx.allowed vctx.aggr.index outClaimBytes
-  let hdr ← PureStarkVerifier.verifyCertiWhirEnvelope expectedInnerVkDigest64 claimsBytes
+  let hdr ← PureStarkVerifier.verifyCertiWhirPcsDiagnostic expectedInnerVkDigest64 claimsBytes
     proofBytes vctx.vcfg.hooks.pureV7Stark?
   let modeLabel := if hdr.zk then "v7-whir-128-zk (F9 05, ZOOK MSB ZK)" else "v7-whir-128 (F9 04, transparent)"
-  IO.println s!"ok: CertiWHIR {modeLabel} proof {label} ({proofBytes.size} B, preset {hdr.preset.name}) verifies claim {Address.blake3 outClaimBytes}"
+  IO.println s!"[DIAGNOSTIC PCS-ONLY — NOT A CLAIM PROOF] CertiWHIR {modeLabel} proof {label} ({proofBytes.size} B, preset {hdr.preset.name}) passed standalone PCS proximity check for header claim {Address.blake3 outClaimBytes} (no Hop-4 aggregation-v7 STARK-verifier circuit verified; planned for 0.7 Gauss)"
   IO.println statement
-  return 0
+  return Ix.Cli.Options.exitPartial
 
-/-- Verify a wrapped `Ixon.Proof` carrying a bound `CertiWHIR` (`F9 04` / `F9 05`) envelope. -/
+/-- Verify a wrapped `Ixon.Proof` carrying a `CertiWHIR` (`F9 04` / `F9 05`) envelope:
+**FAILS CLOSED by default (`diagnosticPcsOnly = false`)** in Ix 0.6.0. -/
 def verifyCertiWhirProofWith (addr : Address) (wrapper : Ixon.Proof) (statement : String)
-    (vctx : VerifyContext) : IO UInt32 := do
+    (vctx : VerifyContext) (diagnosticPcsOnly : Bool := false) : IO UInt32 := do
   match wrapper.claim with
   | .checkEnv .. | .catalog _ => pure ()
   | _ => throw (IO.userError s!"CertiWHIR proof {addr} does not bundle a CheckEnv or Catalog claim")
-  verifyCertiWhirRawProofWith (toString addr) wrapper.proof (Ix.Claim.ser wrapper.claim) statement vctx
+  verifyCertiWhirRawProofWith (toString addr) wrapper.proof (Ix.Claim.ser wrapper.claim) statement
+    vctx (diagnosticPcsOnly := diagnosticPcsOnly)
 
 end Ix.Cli.FormalAggregate
 end

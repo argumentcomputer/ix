@@ -49,6 +49,7 @@
 #   --ixvm-a BIN               Override `ixvm-a` exporter binary
 #   --stark-export BIN         Override `stark-export` exporter binary
 #   --ix-prover BIN            Override `ix-prover` binary
+#   --verify-con-ix BIN        Override `verify-con-ix` binary (required with `--stamp-con-ix`)
 #   --stamp-ixcc-gen1 PATH     Optional Wave-3 `ixcc-gen1` ELF to stamp & compare
 #   --stamp-ixcc-gen2 PATH     Optional Wave-3 `ixcc-gen2` ELF to assert `gen1 == gen2`
 #   --stamp-con-ix PATH        Optional Wave-3 final `con-ix` ELF to certify & stamp
@@ -114,7 +115,7 @@ while [[ $# -gt 0 ]]; do
     --stamp-ixcc-gen2) STAMP_GEN2="$2"; shift 2 ;;
     --stamp-con-ix)    STAMP_CONIX="$2"; shift 2 ;;
     -h|--help)
-      sed -n '2,56p' "$0"
+      sed -n '2,57p' "$0"
       exit 0 ;;
     *)
       echo "bootstrap-4kernel: unknown argument: $1" >&2
@@ -209,6 +210,7 @@ if [[ "${SKIP_BUILD}" -eq 0 ]]; then
     IxCC.Bootstrap.VerifyExeMiniLir \
     verify-con-ix
   lake build ixck ix-compile ixvm_a/ixvm-a multiStark/stark-export \
+    formal-keys key-parity \
     Ix.Cert.V7 Ix.Cert.V7.KeyValidate Ix.Cert.MultiStark.FixedIxvmKeyCheck \
     Ix.Cert.Aggr.V7OuterQromCapstone Ix.Cert.Aggr.IxVMAAggregateSpec \
     IxVM_A_Refinement.Endpoint.ComposedResidual IxCK.ConIx.Audit.Capstone
@@ -242,6 +244,28 @@ for pair in \
     exit 1
   fi
 done
+
+if [[ -n "${STAMP_GEN1}" || -n "${STAMP_GEN2}" ]]; then
+  if [[ -z "${STAMP_GEN1}" || -z "${STAMP_GEN2}" ]]; then
+    echo "bootstrap-4kernel: FAIL --stamp-ixcc-gen1 and --stamp-ixcc-gen2 must be supplied together" >&2
+    exit 1
+  fi
+  if [[ ! -r "${STAMP_GEN1}" || ! -r "${STAMP_GEN2}" ]]; then
+    echo "bootstrap-4kernel: FAIL --stamp-ixcc-gen1/--stamp-ixcc-gen2 input file not readable" >&2
+    exit 1
+  fi
+fi
+
+if [[ -n "${STAMP_CONIX}" ]]; then
+  if [[ ! -r "${STAMP_CONIX}" ]]; then
+    echo "bootstrap-4kernel: FAIL --stamp-con-ix file not readable: ${STAMP_CONIX}" >&2
+    exit 1
+  fi
+  if [[ -z "${VERIFY_CON_IX_BIN}" || ! -x "${VERIFY_CON_IX_BIN}" ]]; then
+    echo "bootstrap-4kernel: FAIL --stamp-con-ix requires executable verify-con-ix (build verify-con-ix or pass --verify-con-ix <path>)" >&2
+    exit 1
+  fi
+fi
 
 LEAN_VERSION="$(lean --version | head -n 1)"
 GIT_HEAD="$(git rev-parse --short=10 HEAD 2>/dev/null || echo unknown)"
@@ -346,23 +370,24 @@ verify_closure_4k() {
   set -e
   if [[ "${comp_rc}" -eq 0 ]]; then
     run_timed "${label}_k2" "${KERNEL_TIMEOUT}" "${IXCK_BIN}" check --workers "${JOBS}" "${ixe}"
-    local subj
-    subj="$(grep -oE '##check## [0-9]+ [0-9]+' "${LAST_OUT_FILE}" | awk '{print $3}' | tail -n 1 || true)"
+    local subj k2_failed
+    subj="$(grep -oE '##check## [0-9]+ [0-9]+ [0-9]+ [0-9]+' "${LAST_OUT_FILE}" | awk '{print $3}' | tail -n 1 || true)"
+    k2_failed="$(grep -oE '##check## [0-9]+ [0-9]+ [0-9]+ [0-9]+' "${LAST_OUT_FILE}" | awk '{print $4}' | tail -n 1 || true)"
     [[ -n "${subj}" ]] && k2_decls="${subj}"
     if [[ "${LAST_RC}" -eq 0 ]]; then
       k2_st="PASS"
       k2_note="strict rc=0 whole-artifact logical admission"
-    elif [[ "${LAST_RC}" -eq 9 && "${ixck_policy}" == "tier_allowed" ]]; then
+    elif [[ "${LAST_RC}" -eq 9 && "${ixck_policy}" == "tier_allowed" && "${k2_failed}" == "0" ]]; then
       k2_st="PASS_TIER"
-      k2_note="rc=9 exitTier (all logical subjects passed; Init lcProof in typing tier)"
+      k2_note="rc=9 exitTier (failed=0; all logical subjects passed; Init lcProof in typing tier)"
     else
       k2_st="FAIL"
-      k2_note="unexpected rc=${LAST_RC}"
+      k2_note="unexpected rc=${LAST_RC} failed=${k2_failed:-missing}"
     fi
     record_row "${label}" "ixck" "${k2_st}" "${LAST_RC}" "${LAST_WALL}" "${LAST_RSS_KB}" "${k2_decls}" "${nax}" "${k2_note}"
-    echo "  [K2 IxCK]      ${k2_st} (rc=${LAST_RC}, wall=${LAST_WALL}s, rss=${LAST_RSS_KB} KiB, subjects=${k2_decls})"
+    echo "  [K2 IxCK]      ${k2_st} (rc=${LAST_RC}, wall=${LAST_WALL}s, rss=${LAST_RSS_KB} KiB, subjects=${k2_decls}, failed=${k2_failed:-?})"
     if [[ "${k2_st}" == "FAIL" ]]; then
-      echo "bootstrap-4kernel: FAIL K2 IxCK on ${label} (policy=${ixck_policy}, rc=${LAST_RC})" >&2
+      echo "bootstrap-4kernel: FAIL K2 IxCK on ${label} (policy=${ixck_policy}, rc=${LAST_RC}, failed=${k2_failed:-missing})" >&2
       exit 1
     fi
     # For strict0 closures, also check `--anon` mode unconditionally (`rc=0`)!
@@ -391,37 +416,37 @@ verify_closure_4k() {
     fi
   fi
 
-  # Kernel 3: con-leche --verified
+  # Kernel 3: con-leche --verified (NEVER fail open on rc=1 type-check reject!)
   run_timed "${label}_k3" "${KERNEL_TIMEOUT}" "${CON_LECHE_BIN}" --verified --jobs="${JOBS}" "${nd}"
   local k3_st="FAIL"
   if [[ "${LAST_RC}" -eq 0 ]]; then
     k3_st="PASS"
-  elif [[ "${LAST_RC}" -eq 124 ]]; then
+  elif [[ "${ixck_policy}" == "tier_allowed" && "${LAST_RC}" -eq 124 ]]; then
     k3_st="TIMEOUT"
-  elif [[ "${LAST_RC}" -eq 134 ]]; then
+  elif [[ "${ixck_policy}" == "tier_allowed" && "${LAST_RC}" -eq 134 ]]; then
     k3_st="STACK_OVERFLOW"
   fi
   record_row "${label}" "con-leche" "${k3_st}" "${LAST_RC}" "${LAST_WALL}" "${LAST_RSS_KB}" "${ndecl}" "${nax}" "con-leche --verified"
   echo "  [K3 con-leche] ${k3_st} (rc=${LAST_RC}, wall=${LAST_WALL}s, rss=${LAST_RSS_KB} KiB, decls=${ndecl})"
-  if [[ "${ixck_policy}" == "strict0" && "${LAST_RC}" -ne 0 ]]; then
-    echo "bootstrap-4kernel: FAIL K3 con-leche on ${label}" >&2
+  if [[ "${k3_st}" == "FAIL" ]]; then
+    echo "bootstrap-4kernel: FAIL K3 con-leche rejected ${label} (policy=${ixck_policy}, rc=${LAST_RC})" >&2
     exit 1
   fi
 
-  # Kernel 4: con-ron --verified
+  # Kernel 4: con-ron --verified (NEVER fail open on rc=1 type-check reject!)
   run_timed "${label}_k4" "${KERNEL_TIMEOUT}" "${CON_RON_BIN}" --verified --jobs="${JOBS}" "${nd}"
   local k4_st="FAIL"
   if [[ "${LAST_RC}" -eq 0 ]]; then
     k4_st="PASS"
-  elif [[ "${LAST_RC}" -eq 124 ]]; then
+  elif [[ "${ixck_policy}" == "tier_allowed" && "${LAST_RC}" -eq 124 ]]; then
     k4_st="TIMEOUT"
-  elif [[ "${LAST_RC}" -eq 134 ]]; then
+  elif [[ "${ixck_policy}" == "tier_allowed" && "${LAST_RC}" -eq 134 ]]; then
     k4_st="STACK_OVERFLOW"
   fi
   record_row "${label}" "con-ron" "${k4_st}" "${LAST_RC}" "${LAST_WALL}" "${LAST_RSS_KB}" "${ndecl}" "${nax}" "con-ron --verified"
   echo "  [K4 con-ron]   ${k4_st} (rc=${LAST_RC}, wall=${LAST_WALL}s, rss=${LAST_RSS_KB} KiB, decls=${ndecl})"
-  if [[ "${ixck_policy}" == "strict0" && "${LAST_RC}" -ne 0 ]]; then
-    echo "bootstrap-4kernel: FAIL K4 con-ron on ${label}" >&2
+  if [[ "${k4_st}" == "FAIL" ]]; then
+    echo "bootstrap-4kernel: FAIL K4 con-ron rejected ${label} (policy=${ixck_policy}, rc=${LAST_RC})" >&2
     exit 1
   fi
 }
@@ -580,6 +605,7 @@ fi
 echo ""
 echo "=== [Target 3] Locked Pure-v7 Formal Artifacts & Backing Theorem Closures ==="
 lake env lean --run Scripts/CheckFormalKeys.lean --self-test
+lake env lean --run Scripts/CheckFormalKeys.lean --check
 
 cat > "${WORKDIR}/check_formal_pins_pure.lean" <<'EOF'
 import Ix.Cli.FormalKeys
@@ -589,10 +615,27 @@ private def hex (b : ByteArray) : String :=
   String.join (b.toList.map fun x =>
     let s := String.ofList (Nat.toDigits 16 x.toNat)
     if s.length == 1 then "0" ++ s else s)
+private def isLowerHex128 (s : String) : Bool :=
+  s.length == 128 && s.all fun c => ('0' ≤ c && c ≤ '9') || ('a' ≤ c && c ≤ 'f')
 def main : IO Unit := do
   let keysText ← IO.FS.readFile "tools/formal-aiur.keys"
   let pins ← IO.ofExcept (FormalKeys.parse keysText)
   IO.println s!"FORMAL_KEYS_PARSE_OK count={pins.size}"
+  let mut b2mMap : Array (String × String) := #[]
+  for raw in keysText.splitOn "\n" do
+    let s := raw.trimAscii.toString
+    match s.splitOn " " with
+    | ["vk-b2m16", k, dig] =>
+      unless isLowerHex128 dig do
+        throw (IO.userError s!"malformed vk-b2m16 digest for {k}: {dig}")
+      b2mMap := b2mMap.push (k, dig)
+    | _ => pure ()
+  for prog in #["ixvm-a", "ixvm-c", "aggregation-v7", "aggregation-v7-a", "aggregation-v7-c"] do
+    for suffix in #["", "-vk64", "-zk-vk64", "-zk"] do
+      let keyName := prog ++ suffix
+      unless b2mMap.any (·.1 == keyName) do
+        throw (IO.userError s!"tools/formal-aiur.keys missing required `vk-b2m16 {keyName}` pin")
+  IO.println s!"VK_B2M16_ZK_PINS_OK programs=5 quadruples=20"
   let pinJson ← IO.FS.readBinFile "tools/ixvm-c.pin.json"
   let gotPinB3 := hex (AddressV05.blake3Pure pinJson).hash
   let wantPinB3 := (← IO.ofExcept (FormalKeys.parseCompiledPinDigest keysText)).getD ""
@@ -615,7 +658,7 @@ if [[ "${SKIP_V7_DERIVE}" -eq 0 && -x "${IXVM_A_BIN}" && -x "${STARK_EXPORT_BIN}
   "${IX_PROVER_BIN}" v7-vk "${WORKDIR}/aggregation-v7-a.ixa" "${WORKDIR}/aggregation-v7-a.vk.bin" > "${WORKDIR}/aggregation-v7-a.v7vk.json"
 
   python3 - "${WORKDIR}" "${REPO_ROOT}/tools/formal-aiur.keys" "${V7_TSV}" <<'PY'
-import json, os, sys
+import json, os, re, sys
 work, keys_path, out_tsv = sys.argv[1], sys.argv[2], sys.argv[3]
 pins, vk_b2m16 = {}, {}
 for line in open(keys_path):
@@ -628,19 +671,30 @@ for line in open(keys_path):
     elif len(parts) == 4:
         pins[parts[0]] = {"pkg_blake3": parts[1], "vk_blake3": parts[2], "entry": int(parts[3])}
 
+hex128 = re.compile(r"^[0-9a-f]{128}$")
+for prog in ("ixvm-a", "ixvm-c", "aggregation-v7", "aggregation-v7-a", "aggregation-v7-c"):
+    for suffix in ("", "-vk64", "-zk-vk64", "-zk"):
+        k = f"{prog}{suffix}"
+        if k not in vk_b2m16 or not hex128.match(vk_b2m16[k]):
+            raise SystemExit(f"bootstrap-4kernel: FAIL missing or malformed `vk-b2m16 {k}` pin in {keys_path}")
+
 with open(out_tsv, "a") as tf:
     for prog in ("ixvm-a", "aggregation-v7", "aggregation-v7-a"):
         got = json.load(open(os.path.join(work, f"{prog}.v7vk.json")))
+        zk_b2m_ok = True
+        if "zk_vk_b2m16" in got:
+            zk_b2m_ok = got["zk_vk_b2m16"] == vk_b2m16[f"{prog}-zk"]
         ok = (
             got["pkg_blake3"] == pins[prog]["pkg_blake3"]
             and got["vk_blake3"] == pins[prog]["vk_blake3"]
             and got["vk_b2m16"] == vk_b2m16[prog]
             and got["vk_digest_64"] == vk_b2m16[f"{prog}-vk64"]
             and got["zk_vk_digest_64"] == vk_b2m16[f"{prog}-zk-vk64"]
+            and zk_b2m_ok
         )
         if not ok:
             raise SystemExit(f"bootstrap-4kernel: FAIL Pure-v7 digest mismatch on {prog}")
-        print(f"  -> LIVE DERIVED {prog}: PASS (circuits={got['circuits']}, vk_bytes={got['vk_bytes']}, pkg={got['pkg_blake3'][:16]}..., vk_b2m16={got['vk_b2m16'][:16]}...)")
+        print(f"  -> LIVE DERIVED {prog}: PASS (circuits={got['circuits']}, vk_bytes={got['vk_bytes']}, pkg={got['pkg_blake3'][:16]}..., vk_b2m16={got['vk_b2m16'][:16]}..., zk_pin={vk_b2m16[f'{prog}-zk'][:16]}...)")
         tf.write(f"{prog}\tPASS\t{got['circuits']}\t{got['vk_bytes']}\t{got['pkg_blake3']}\t{got['vk_blake3']}\t{got['vk_b2m16']}\t{got['vk_digest_64']}\t{got['zk_vk_digest_64']}\n")
 PY
 
@@ -817,7 +871,11 @@ echo "  -> REJECT [ixck] cfk1_illtyped_prop: $(cat "${WORKDIR}/neg_ixck_tc.out")
 if [[ -n "${STAMP_GEN1}" || -n "${STAMP_GEN2}" || -n "${STAMP_CONIX}" ]]; then
   echo ""
   echo "=== [Wave-3 Final-Tag Stamp] Re-Stamping Shipped Zero-C Binaries ==="
-  if [[ -n "${STAMP_GEN1}" && -n "${STAMP_GEN2}" ]]; then
+  if [[ -n "${STAMP_GEN1}" || -n "${STAMP_GEN2}" ]]; then
+    if [[ -z "${STAMP_GEN1}" || -z "${STAMP_GEN2}" ]]; then
+      echo "bootstrap-4kernel: FAIL --stamp-ixcc-gen1 and --stamp-ixcc-gen2 must be supplied together" >&2
+      exit 1
+    fi
     g1_sz="$(wc -c < "${STAMP_GEN1}")"
     g2_sz="$(wc -c < "${STAMP_GEN2}")"
     g1_sha="$(sha256sum "${STAMP_GEN1}" | awk '{print $1}')"
@@ -830,11 +888,13 @@ if [[ -n "${STAMP_GEN1}" || -n "${STAMP_GEN2}" || -n "${STAMP_CONIX}" ]]; then
     echo "  -> PASS ixcc-gen1 == ixcc-gen2 (${g1_sz} B, sha256=${g1_sha})"
   fi
   if [[ -n "${STAMP_CONIX}" ]]; then
+    if [[ -z "${VERIFY_CON_IX_BIN}" || ! -x "${VERIFY_CON_IX_BIN}" ]]; then
+      echo "bootstrap-4kernel: FAIL --stamp-con-ix requires executable verify-con-ix (build verify-con-ix or pass --verify-con-ix <path>)" >&2
+      exit 1
+    fi
     cx_sz="$(wc -c < "${STAMP_CONIX}")"
     cx_sha="$(sha256sum "${STAMP_CONIX}" | awk '{print $1}')"
-    if [[ -n "${VERIFY_CON_IX_BIN}" && -x "${VERIFY_CON_IX_BIN}" ]]; then
-      "${VERIFY_CON_IX_BIN}" "${STAMP_CONIX}"
-    fi
+    "${VERIFY_CON_IX_BIN}" "${STAMP_CONIX}"
     printf 'con-ix\tPASS\t%s\t%s\n' "${cx_sz}" "${cx_sha}" >> "${STAMP_TSV}"
     echo "  -> PASS con-ix certified (${cx_sz} B, sha256=${cx_sha})"
   fi

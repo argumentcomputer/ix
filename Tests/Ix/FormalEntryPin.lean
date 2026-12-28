@@ -157,20 +157,107 @@ private def checkHeliumP0P1Controls : IO Unit := do
   unless whirHdrBytes.size == Ix.Cert.V7.whirHeaderLen &&
       Ix.Cert.V7.isWhirZkEnvelopePrefix whirHdrBytes && whirDecOk do
     throw (IO.userError "formal-entry-pin: WhirEnvelopeHeader F9 05 round-trip failed")
-  expectFail "P0-2: verifyCertiWhirEnvelope rejects forged innerVkDigest64"
-    "inner_vk_digest_64 does not match pinned verifying key"
+  expectFail "P0-1: release verifyCertiWhirEnvelope fails closed unconditionally on F9 05"
+    "PCS proximity"
     (discard <| PureStarkVerifier.verifyCertiWhirEnvelope
+      validVkDig64.toBytes sampleClaims
+      (whirHdrBytes ++ ByteArray.mk (Array.replicate 900 0))
+      (some PureStarkVerifierKernel.v7Backend))
+  expectFail "P0-2: verifyCertiWhirPcsDiagnostic rejects forged innerVkDigest64"
+    "inner_vk_digest_64 does not match pinned verifying key"
+    (discard <| PureStarkVerifier.verifyCertiWhirPcsDiagnostic
       wrongVkDig64.toBytes sampleClaims
       (whirHdrBytes ++ ByteArray.mk (Array.replicate 900 0))
       (some PureStarkVerifierKernel.v7Backend))
   let otherClaims := ByteArray.mk
     #[1, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 7, 0, 0, 0, 0, 0, 0, 0]
-  expectFail "P0-2: verifyCertiWhirEnvelope rejects forged claimDigest64"
+  expectFail "P0-2: verifyCertiWhirPcsDiagnostic rejects forged claimDigest64"
     "claim_digest_64 does not match expected claim"
-    (discard <| PureStarkVerifier.verifyCertiWhirEnvelope
+    (discard <| PureStarkVerifier.verifyCertiWhirPcsDiagnostic
       validVkDig64.toBytes otherClaims
       (whirHdrBytes ++ ByteArray.mk (Array.replicate 900 0))
       (some PureStarkVerifierKernel.v7Backend))
+  -- 10e. Live P0-1 regression test: forged F9 04 (transparent) and F9 05 (ZK) CertiWHIR
+  --      envelopes claiming an arbitrary forged `False` root MUST be rejected fail-closed
+  --      (`rc = 1`, zero `ok:` on stdout) by default release `ix verify` (both direct and
+  --      `--aggregate --root-only`) and `ix dev verify` without `--diagnostic-pcs-only`;
+  --      `--diagnostic-pcs-only` must be refused (`rc = 2`) on release `ix verify` / `ix compress`;
+  --      and release `ix compress` must fail closed (`rc = 1`) on Pure v7 roots by default.
+  let ixExe ← IO.FS.realPath ".lake/build/bin/ix"
+  let tempHome ← IO.FS.createTempDir
+  try
+    let scrubEnv : Array (String × Option String) :=
+      (Ix.Cli.FormalAiur.verifyForbiddenEnvVars.map fun (k, _) => (k, none)).push
+        ("HOME", some tempHome.toString)
+    let storePut (bytes : ByteArray) : IO Address := do
+      let a := Address.blake3 bytes
+      let hex := toString a
+      let p := tempHome / ".ix/store" / (hex.take 2).toString / ((hex.drop 2).take 2).toString /
+        ((hex.drop 4).take 2).toString / (hex.drop 6).toString
+      IO.FS.createDirAll p.parent.get!
+      IO.FS.writeBinFile p bytes
+      pure a
+    let ctx ← IO.ofExcept Ix.ClaimContext.ofDefaultTable
+    let forgedFalseClaim := Ix.Claim.checkEnv ctx (Address.blake3 "forged-False-claim-P0-1".toUTF8) none
+    let forgedClaimDigestBytes := (Address.b2m16 (Ix.Claim.ser forgedFalseClaim)).hash
+    let some forgedClaimDig64 := Ix.Crypto.Blake2b512.Digest64.ofBytesAt? forgedClaimDigestBytes 0
+      | throw (IO.userError "formal-entry-pin: forgedClaimDig64 decode failed")
+    let mkForgedWhir (zk : Bool) : IO Address := do
+      let hdr : Ix.Cert.V7.WhirEnvelopeHeader := {
+        zk
+        preset := .v7J
+        logN := 20
+        queryPowBits := 28
+        numCols := 20
+        fixedOuterShape := true
+        saltBytes := if zk then 64 else 0
+        innerVkDigest64 := validVkDig64
+        claimDigest64 := forgedClaimDig64
+      }
+      let hb ← IO.ofExcept (hdr.encode.mapError fun e => s!"forged whir hdr: {reprStr e}")
+      let payload := hb ++ ByteArray.mk (Array.replicate (20 * 40 + 64) 0)
+      storePut (Ixon.Proof.ser { claim := forgedFalseClaim, proof := payload })
+    let forgedF904Addr ← mkForgedWhir false
+    let forgedF905Addr ← mkForgedWhir true
+    for (lbl, args) in #[
+        ("default ix verify forged F9 04", #["verify", toString forgedF904Addr]),
+        ("default ix verify forged F9 05", #["verify", toString forgedF905Addr]),
+        ("default ix verify --aggregate --root-only forged F9 04",
+          #["verify", "--aggregate", "--root-only", toString forgedF904Addr]),
+        ("default ix verify --aggregate --root-only forged F9 05",
+          #["verify", "--aggregate", "--root-only", toString forgedF905Addr]),
+        ("ix dev verify without --diagnostic-pcs-only forged F9 05",
+          #["dev", "verify", toString forgedF905Addr])
+      ] do
+      let out ← IO.Process.output { cmd := ixExe.toString, args, env := scrubEnv }
+      unless out.exitCode == 1 do
+        throw (IO.userError s!"formal-entry-pin: {lbl} expected exitCode=1, got {out.exitCode}\nstdout: {out.stdout}\nstderr: {out.stderr}")
+      if mentions out.stdout "ok:" then
+        throw (IO.userError s!"formal-entry-pin: {lbl} unexpectedly printed `ok:` on stdout:\n{out.stdout}")
+      unless mentions out.stderr "PCS proximity" && mentions out.stderr "Hop-4" do
+        throw (IO.userError s!"formal-entry-pin: {lbl} stderr missing honest PCS/Hop-4 message:\n{out.stderr}")
+    -- Release `ix verify` and `ix compress` must reject `--diagnostic-pcs-only` at parse time (rc = 2).
+    for (lbl, args) in #[
+        ("release ix verify --diagnostic-pcs-only", #["verify", "--diagnostic-pcs-only", toString forgedF905Addr]),
+        ("release ix compress --diagnostic-pcs-only", #["compress", "--diagnostic-pcs-only", toString forgedF905Addr])
+      ] do
+      let out ← IO.Process.output { cmd := ixExe.toString, args, env := scrubEnv }
+      unless out.exitCode == 2 do
+        throw (IO.userError s!"formal-entry-pin: {lbl} expected exitCode=2, got {out.exitCode}\nstdout: {out.stdout}\nstderr: {out.stderr}")
+    -- Default release `ix compress` on a Pure v7 formal aggregate root must fail closed (rc = 1).
+    let dummyV7RootAddr ← storePut (Ixon.Proof.ser {
+      claim := forgedFalseClaim
+      proof := "IXV7AG0\x00".toUTF8 ++ ByteArray.mk (Array.replicate 64 0)
+    })
+    let compOut ← IO.Process.output {
+      cmd := ixExe.toString
+      args := #["compress", toString dummyV7RootAddr]
+      env := scrubEnv
+    }
+    unless compOut.exitCode == 1 && mentions compOut.stderr "PCS proximity" && mentions compOut.stderr "Hop-4" do
+      throw (IO.userError s!"formal-entry-pin: default ix compress expected fail-closed rc=1, got {compOut.exitCode}\nstdout: {compOut.stdout}\nstderr: {compOut.stderr}")
+  finally
+    IO.FS.removeDirAll tempHome
 
 private def checkFrontendPinPolicyControls : IO Unit := do
   -- 9. Certified frontend pin policy parity (`CompiledPinTarget.requireUnfused` + `expectedRootName?`):

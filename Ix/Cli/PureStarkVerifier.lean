@@ -63,14 +63,18 @@ structure Backend where
     ByteArray → ByteArray → ByteArray → ByteArray → ByteArray → ByteArray →
     Nat → Nat → Nat → Except String Ep1VerifiedSummary
 
-/-- Executable pure-Lean Protocol `v7` (`F9 00`), `v7-zk` (`F9 02`), and bound `CertiWHIR`
+/-- Executable pure-Lean Protocol `v7` (`F9 00`), `v7-zk` (`F9 02`), and `CertiWHIR`
 (`F9 04` / `F9 05`) verifier backend (implemented by `Ix.Cert.MultiStark.V7PureVerifier` on
-`Cryptix.CertiFRI` + `Cryptix.CertiWHIR`; zero mutable state, zero FFI). -/
+`Cryptix.CertiFRI` + `Cryptix.CertiWHIR`; zero mutable state, zero FFI). In Ix 0.6.0,
+`verifyWhirEnvelope` fails closed unconditionally while `verifyWhirPcsDiagnostic` performs
+non-release PCS-only proximity checks. -/
 structure V7Backend where
   verifyV7Bytes : ByteArray → ByteArray → ByteArray → Bool
   verifyV7ZkBytes : ByteArray → ByteArray → ByteArray → Bool
   verifyV7Envelope : Bool → ByteArray → ByteArray → ByteArray → Except String Unit
   verifyWhirEnvelope : ByteArray → ByteArray → ByteArray → Except String Ix.Cert.V7.WhirEnvelopeHeader
+  verifyWhirPcsDiagnostic : ByteArray → ByteArray → ByteArray → Except String Ix.Cert.V7.WhirEnvelopeHeader :=
+    verifyWhirEnvelope
 
 /-- 8-byte prefix carried by direct IxVM (`IXAIUR2\0`) proofs. -/
 def ixvmMagic : ByteArray := "IXAIUR2\x00".toUTF8
@@ -158,14 +162,26 @@ def verifyProtocolV7Raw (vkBytes claimsBytes rawProofBytes : ByteArray)
   unless backend.verifyV7Bytes vkBytes claimsBytes rawProofBytes do
     throw (IO.userError "Protocol v7 raw STARK batch proof verification failed")
 
-/-- Pure-Lean zero-FFI verification of a `< 500 KiB` bound `CertiWHIR` (`F9 04 00 06`
-transparent or `F9 05 00 06` ZOOK MSB ZK) envelope against pinned 64-byte
-`expectedInnerVkDigest64` (`B2M16(aggrVkBytes)`) and bincode `claimsBytes`. -/
-def verifyCertiWhirEnvelope (expectedInnerVkDigest64 claimsBytes envelope : ByteArray)
+/-- Production claim-validity verifier bridge for `CertiWHIR` (`F9 04` / `F9 05`) envelopes:
+**FAILS CLOSED unconditionally in Ix 0.6.0** because `F9 04` / `F9 05` is a standalone PCS
+proximity envelope without Hop-4 `aggregation-v7` STARK-verifier AIR/GKR circuit binding
+(planned for Ix 0.7 Gauss). -/
+def verifyCertiWhirEnvelope (_expectedInnerVkDigest64 _claimsBytes _envelope : ByteArray)
+    (_backend? : Option V7Backend := none) : IO Ix.Cert.V7.WhirEnvelopeHeader :=
+  throw (IO.userError "CertiWHIR (F9 04 / F9 05) is a standalone PCS proximity envelope without \
+    Hop-4 aggregation-v7 STARK-verifier AIR/GKR circuit binding in Ix 0.6.0 (planned for 0.7 Gauss) \
+    and is rejected fail-closed as a claim validity proof; verify a fully-bound Pure Protocol v7 \
+    STARK proof (F9 00 / F9 02 / IXV7VM0 / IXV7LF0 / IXV7AG0), or use `ix dev verify \
+    --diagnostic-pcs-only` / `ix-prover whir-check` for PCS-only diagnostics")
+
+/-- **DIAGNOSTIC PCS-ONLY (NOT A CLAIM VALIDITY VERIFIER IN 0.6.0):** Pure-Lean zero-FFI
+PCS proximity check of a `< 500 KiB` `CertiWHIR` (`F9 04` / `F9 05`) envelope against
+`expectedInnerVkDigest64` and `claimsBytes`. NEVER invoke on release `ix verify`. -/
+def verifyCertiWhirPcsDiagnostic (expectedInnerVkDigest64 claimsBytes envelope : ByteArray)
     (backend? : Option V7Backend := none) : IO Ix.Cert.V7.WhirEnvelopeHeader := do
   let some backend := backend?
-    | throw (IO.userError "pure-Lean CertiWHIR verifier backend is not provided")
-  IO.ofExcept (backend.verifyWhirEnvelope expectedInnerVkDigest64 claimsBytes envelope)
+    | throw (IO.userError "pure-Lean CertiWHIR PCS diagnostic backend is not provided")
+  IO.ofExcept (backend.verifyWhirPcsDiagnostic expectedInnerVkDigest64 claimsBytes envelope)
 
 /-- Verify a direct `IXAIUR2` IxVM `Ixon.Proof` wrapper purely in Lean. -/
 def verifyIxvmProof (vkBytes : ByteArray) (ixvmEntry : Nat) (wrapper : Ixon.Proof)

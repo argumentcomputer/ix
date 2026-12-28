@@ -19,7 +19,7 @@ use multi_stark::{
   types::Val,
 };
 use stark_shrinker::v7::{
-  V7_128_WIRE_HEADER, V7_128_ZK_WIRE_HEADER, V7_HEADER_LEN,
+  V7_128_WIRE_HEADER, V7_128_ZK_WIRE_HEADER,
   check_cdhz25_params,
 };
 use stark_verifier::v7::{
@@ -28,7 +28,16 @@ use stark_verifier::v7::{
 
 const RETIRED_V6_SHRINKER_ERR: &str =
   "Protocol v6 Endpoint 1 STARK shrinker (IXSTARK6) was retired in Ix 0.6.0; \
-   use Pure v7 (F9 00 / F9 02) + CertiWHIR (F9 04 / F9 05)";
+   use Pure Protocol v7 (F9 00 / F9 02)";
+
+const CERTIWHIR_UNBOUND_ERR: &str =
+  "CertiWHIR (F9 04 / F9 05) is a standalone PCS proximity envelope without \
+   Hop-4 aggregation-v7 STARK-verifier AIR/GKR circuit binding in Ix 0.6.0 \
+   (planned for 0.7 Gauss) and is rejected fail-closed as a claim validity \
+   proof; use Pure Protocol v7 STARK proofs (F9 00 / F9 02 / IXV7VM0 / \
+   IXV7LF0 / IXV7AG0), or explicit diagnostic PCS-only commands \
+   (`ix dev verify --diagnostic-pcs-only`, `ix dev compress --diagnostic-pcs-only`, \
+   `ix-prover whir-check`)";
 
 const RETIRED_V6_VK_ERR: &str =
   "Protocol v6 external verifying key validation (rs_stark_key_validate_v6) \
@@ -258,15 +267,16 @@ fn read_u64_le(bytes: &[u8], pos: &mut usize) -> Result<u64, String> {
 /// Decode bincode `Vec<Vec<Val>>` claims bytes strictly (canonical Goldilocks
 /// elements `< p`, exact EOF) and compute the canonical 64-byte claim digest
 /// matching `Ix.Cert.MultiStark.V7PureVerifier.v7ClaimDigest64`.
-pub(crate) fn claim_digest_64_from_bincode(
+pub(crate) fn decode_bincode_claims(
   claims_bytes: &[u8],
-) -> Result<[u8; 64], String> {
+) -> Result<(Vec<Vec<Val>>, [u8; 64]), String> {
   let mut pos = 0usize;
   let num_claims =
     usize::try_from(read_u64_le(claims_bytes, &mut pos)?).map_err(|_| "claim count overflow")?;
   if num_claims > 65_536 {
     return Err(format!("claim count {num_claims} exceeds limit"));
   }
+  let mut claims = Vec::with_capacity(num_claims);
   let mut flat = Vec::new();
   for _ in 0..num_claims {
     let row_len =
@@ -274,13 +284,17 @@ pub(crate) fn claim_digest_64_from_bincode(
     if row_len > 65_536 {
       return Err(format!("claim row length {row_len} exceeds limit"));
     }
+    let mut row = Vec::with_capacity(row_len);
     for _ in 0..row_len {
       let w = read_u64_le(claims_bytes, &mut pos)?;
       if w >= GOLDILOCKS_P {
         return Err(format!("non-canonical Goldilocks claim word {w}"));
       }
-      flat.push(Val::new(w));
+      let v = Val::new(w);
+      row.push(v);
+      flat.push(v);
     }
+    claims.push(row);
   }
   if pos != claims_bytes.len() {
     return Err(format!(
@@ -288,7 +302,13 @@ pub(crate) fn claim_digest_64_from_bincode(
       claims_bytes.len() - pos
     ));
   }
-  Ok(hash_publics_v7(&flat))
+  Ok((claims, hash_publics_v7(&flat)))
+}
+
+pub(crate) fn claim_digest_64_from_bincode(
+  claims_bytes: &[u8],
+) -> Result<[u8; 64], String> {
+  Ok(decode_bincode_claims(claims_bytes)?.1)
 }
 
 fn preset_from_code(code: u8) -> Result<WhirPreset, String> {
@@ -363,9 +383,9 @@ fn encode_whir_envelope(
     ));
   }
   let total = WHIR_HEADER_LEN + num_cols * 40 + whir_body.len();
-  if total > WHIR_MAX_PROOF_BYTES {
+  if total >= WHIR_MAX_PROOF_BYTES {
     return Err(format!(
-      "CertiWHIR envelope size {total} B exceeds <500 KiB ({WHIR_MAX_PROOF_BYTES} B) cap"
+      "CertiWHIR envelope size {total} B violates strict <500 KiB ({WHIR_MAX_PROOF_BYTES} B) cap"
     ));
   }
   let mut out = Vec::with_capacity(total);
@@ -425,9 +445,9 @@ pub(crate) fn decode_whir_envelope(
       envelope.len()
     ));
   }
-  if envelope.len() > WHIR_MAX_PROOF_BYTES {
+  if envelope.len() >= WHIR_MAX_PROOF_BYTES {
     return Err(format!(
-      "CertiWHIR envelope size {} B exceeds <500 KiB ({WHIR_MAX_PROOF_BYTES} B) cap",
+      "CertiWHIR envelope size {} B violates strict <500 KiB ({WHIR_MAX_PROOF_BYTES} B) cap",
       envelope.len()
     ));
   }
@@ -518,7 +538,11 @@ pub(crate) fn decode_whir_envelope(
   })
 }
 
-pub(crate) fn verify_v7_certiwhir_with_config(
+/// **DIAGNOSTIC PCS-ONLY (NOT A CLAIM VALIDITY VERIFIER IN 0.6.0):**
+/// Checks header metadata and `verify_whir_columns` PCS proximity over
+/// envelope-supplied `targets` only. Does NOT verify an `aggregation-v7` STARK
+/// proof or Hop-4 AIR/GKR verifier circuit.
+pub(crate) fn verify_v7_certiwhir_pcs_diagnostic_with_config(
   cfg: &WhirConfig,
   enforce_prod_geometry: bool,
   expected_inner_vk_digest_64: &[u8],
@@ -557,55 +581,114 @@ pub(crate) fn verify_v7_certiwhir_with_config(
   verify_whir_columns(cfg, dec.body, &eval_point, &dec.targets)?;
   let preset = preset_from_code(dec.preset_code)?;
   Ok(format!(
-    "CertiWHIR {} ({}, {} B)",
+    "CertiWHIR PCS-only diagnostic {} ({}, {} B)",
     cfg.mode.label(),
     preset.name(),
     envelope.len()
   ))
 }
 
+/// Release claim-validity verifier entrypoint for `CertiWHIR` (`F9 04` / `F9 05`):
+/// **FAILS CLOSED unconditionally in Ix 0.6.0**.
 pub(crate) fn verify_v7_certiwhir(
-  expected_inner_vk_digest_64: &[u8],
-  inner_claims: &[u8],
-  envelope: &[u8],
+  _expected_inner_vk_digest_64: &[u8],
+  _inner_claims: &[u8],
+  _envelope: &[u8],
 ) -> Result<String, String> {
-  let dec = decode_whir_envelope(envelope, true)?;
-  let preset = preset_from_code(dec.preset_code)?;
-  let mode = if dec.is_zk { WhirMode::Zk } else { WhirMode::Transparent };
-  let cfg = WhirConfig::from_preset(preset, mode, WHIR_DEFAULT_QUERY_POW_BITS);
-  verify_v7_certiwhir_with_config(
-    &cfg,
-    true,
-    expected_inner_vk_digest_64,
-    inner_claims,
-    envelope,
-  )
+  Err(CERTIWHIR_UNBOUND_ERR.into())
 }
 
-pub(crate) fn compress_v7_certiwhir_with_config(
-  cfg: &WhirConfig,
-  preset_code: u8,
-  enforce_prod_geometry: bool,
-  inner_vk_digest_64: &[u8; 64],
+/// Cryptographically verify an inner Pure Protocol `v7` (`F9 00` or raw /
+/// `IXV7AG0\0` `V7BatchProof`) proof against `(inner_vk, inner_claims)` before
+/// emitting any diagnostic PCS envelope. Refuses retired `v6`, empty/forged, or
+/// non-canonical inner proofs fail-closed.
+fn verify_inner_v7_proof_bytes(
+  inner_vk: &[u8],
   inner_claims: &[u8],
   inner_proof: &[u8],
-) -> Result<Vec<u8>, String> {
+) -> Result<([u8; 64], [u8; 64]), String> {
   if inner_proof.is_empty() {
     return Err("cannot compress empty Pure v7 proof".into());
   }
   if RETIRED_V6_PREFIXES.iter().any(|p| inner_proof.starts_with(p)) {
     return Err(RETIRED_V6_SHRINKER_ERR.into());
   }
-  let claim_digest_64 = claim_digest_64_from_bincode(inner_claims)?;
-  if (inner_proof.starts_with(&V7_128_WIRE_HEADER)
-    || inner_proof.starts_with(&V7_128_ZK_WIRE_HEADER))
-    && (inner_proof.len() < V7_HEADER_LEN || inner_proof[77..141] != claim_digest_64)
-  {
+  let (system, v7_params) = v7_vk_from_bytes(inner_vk)?;
+  check_cdhz25_params(&v7_params)?;
+  let (claims, claim_digest_64) = decode_bincode_claims(inner_claims)?;
+  if claims.is_empty() {
+    return Err("cannot compress Pure v7 proof with empty claims".into());
+  }
+  let proof = if inner_proof.starts_with(&V7_128_WIRE_HEADER) {
+    let (hdr, proof) = stark_shrinker::v7::decode_v7_envelope(inner_proof)?;
+    if hdr.shrinker_vk_digest_64 != system.vk_digest_64 {
+      return Err(
+        "input Pure v7 envelope header vk_digest_64 disagrees with inner_vk"
+          .into(),
+      );
+    }
+    if hdr.claim_digest_64 != claim_digest_64 {
+      return Err(
+        "input Pure v7 envelope header claim_digest_64 disagrees with expected claims"
+          .into(),
+      );
+    }
+    if hdr.params != v7_params {
+      return Err(
+        "input Pure v7 envelope header FRI parameters disagree with inner_vk"
+          .into(),
+      );
+    }
+    proof
+  } else if inner_proof.starts_with(&V7_128_ZK_WIRE_HEADER) {
     return Err(
-      "input Pure v7 envelope header claim_digest_64 disagrees with expected claims"
+      "diagnostic CertiWHIR PCS compression requires a transparent layout-8 \
+       Pure v7 inner proof (F9 00 or IXV7AG0); F9 02 v7-zk envelopes are \
+       already hiding Pure v7 STARK proofs"
         .into(),
     );
+  } else {
+    let raw_body = inner_proof.strip_prefix(b"IXV7AG0\0").unwrap_or(inner_proof);
+    let proof = aiur::trace::stark::decode_v7_batch_proof(raw_body)
+      .map_err(|e| format!("invalid Pure v7 inner proof bytes: {e}"))?;
+    if proof.to_bytes().map_err(|e| e.to_string())? != raw_body {
+      return Err(
+        "noncanonical or trailing bytes in Pure v7 inner proof".into(),
+      );
+    }
+    proof
+  };
+  if proof.preamble.headers.is_empty()
+    || proof.preamble.headers.len() != proof.proofs.len()
+    || proof.pinned.len() != proof.preamble.headers.len()
+  {
+    return Err("invalid Pure v7 inner proof batch shard count".into());
   }
+  if proof.preamble.headers.len() > 4096 {
+    return Err(format!(
+      "Pure v7 inner proof shard count {} exceeds 4096 cap",
+      proof.preamble.headers.len()
+    ));
+  }
+  let claim_slices: Vec<&[Val]> = claims.iter().map(Vec::as_slice).collect();
+  system
+    .verify_batch_statement(&claim_slices, &proof.preamble.messages, &proof)
+    .map_err(|e| {
+      format!("Pure v7 inner proof verification failed before compression: {e:?}")
+    })?;
+  Ok((v7_vk_b2m16_digest(inner_vk), claim_digest_64))
+}
+
+/// Emit a standalone PCS-only `CertiWHIR` envelope for an already-verified
+/// `(inner_vk_digest_64, claim_digest_64)` pair (diagnostic / unit-test helper).
+fn emit_whir_pcs_envelope_diagnostic(
+  cfg: &WhirConfig,
+  preset_code: u8,
+  enforce_prod_geometry: bool,
+  inner_vk_digest_64: &[u8; 64],
+  inner_claims: &[u8],
+  claim_digest_64: &[u8; 64],
+) -> Result<Vec<u8>, String> {
   let zk_seed = if cfg.mode.is_zk() {
     Some(fill_csprng_seed()?)
   } else {
@@ -615,7 +698,7 @@ pub(crate) fn compress_v7_certiwhir_with_config(
     cfg.params.log_n,
     cfg.params.num_cols,
     inner_vk_digest_64,
-    &claim_digest_64,
+    claim_digest_64,
   );
   let eval_point = derive_whir_eval_point(
     cfg.mode.is_zk(),
@@ -623,7 +706,7 @@ pub(crate) fn compress_v7_certiwhir_with_config(
     cfg.params.log_n,
     cfg.params.num_cols,
     inner_vk_digest_64,
-    &claim_digest_64,
+    claim_digest_64,
   );
   let proven = prove_whir_columns(
     cfg,
@@ -638,11 +721,11 @@ pub(crate) fn compress_v7_certiwhir_with_config(
     cfg.params.query_pow_bits,
     cfg.params.num_cols,
     inner_vk_digest_64,
-    &claim_digest_64,
+    claim_digest_64,
     &proven.targets,
     &proven.proof,
   )?;
-  let _ = verify_v7_certiwhir_with_config(
+  let _ = verify_v7_certiwhir_pcs_diagnostic_with_config(
     cfg,
     enforce_prod_geometry,
     inner_vk_digest_64,
@@ -652,7 +735,24 @@ pub(crate) fn compress_v7_certiwhir_with_config(
   Ok(envelope)
 }
 
+/// Release `CertiWHIR` (`F9 04` / `F9 05`) compression entrypoint:
+/// **FAILS CLOSED unconditionally in Ix 0.6.0**.
 pub(crate) fn compress_v7_certiwhir(
+  _inner_vk: &[u8],
+  _inner_claims: &[u8],
+  _inner_proof: &[u8],
+  _is_zk: bool,
+  _preset_code: u8,
+  _device: WhirDevice,
+) -> Result<Vec<u8>, String> {
+  Err(CERTIWHIR_UNBOUND_ERR.into())
+}
+
+/// **DIAGNOSTIC PCS-ONLY (NOT A CLAIM PROOF IN 0.6.0):** Cryptographically
+/// verifies `inner_proof` against `(inner_vk, inner_claims)` FIRST via
+/// `verify_inner_v7_proof_bytes`, then emits a standalone `< 500 KiB`
+/// `CertiWHIR` (`F9 04` / `F9 05`) PCS proximity envelope.
+pub(crate) fn compress_v7_certiwhir_diagnostic(
   inner_vk: &[u8],
   inner_claims: &[u8],
   inner_proof: &[u8],
@@ -660,20 +760,19 @@ pub(crate) fn compress_v7_certiwhir(
   preset_code: u8,
   device: WhirDevice,
 ) -> Result<Vec<u8>, String> {
-  let (_, v7_params) = v7_vk_from_bytes(inner_vk)?;
-  check_cdhz25_params(&v7_params)?;
-  let inner_vk_digest_64 = v7_vk_b2m16_digest(inner_vk);
+  let (inner_vk_digest_64, claim_digest_64) =
+    verify_inner_v7_proof_bytes(inner_vk, inner_claims, inner_proof)?;
   let preset = preset_from_code(preset_code)?;
   let mode = if is_zk { WhirMode::Zk } else { WhirMode::Transparent };
   let cfg = WhirConfig::from_preset(preset, mode, WHIR_DEFAULT_QUERY_POW_BITS)
     .with_device(device);
-  compress_v7_certiwhir_with_config(
+  emit_whir_pcs_envelope_diagnostic(
     &cfg,
     preset_to_code(preset),
     true,
     &inner_vk_digest_64,
     inner_claims,
-    inner_proof,
+    &claim_digest_64,
   )
 }
 
@@ -698,6 +797,39 @@ extern "C" fn rs_certiwhir_compress_v7(
     WhirDevice::Cpu
   };
   match compress_v7_certiwhir(
+    inner_vk.as_bytes(),
+    inner_claims.as_bytes(),
+    inner_proof.as_bytes(),
+    is_zk,
+    preset_code,
+    dev,
+  ) {
+    Ok(envelope) => LeanIOResult::ok(LeanByteArray::from_bytes(&envelope)),
+    Err(err) => LeanIOResult::error_string(&err),
+  }
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn rs_certiwhir_compress_v7_diagnostic(
+  inner_vk: LeanByteArray<LeanBorrowed<'_>>,
+  inner_claims: LeanByteArray<LeanBorrowed<'_>>,
+  inner_proof: LeanByteArray<LeanBorrowed<'_>>,
+  is_zk: bool,
+  preset_code: u8,
+  has_device: bool,
+  device: u32,
+) -> LeanIOResult<LeanOwned> {
+  let dev = if has_device {
+    match i32::try_from(device) {
+      Ok(id) => WhirDevice::Cuda(id),
+      Err(_) => {
+        return LeanIOResult::error_string("CertiWHIR CUDA device id overflow");
+      },
+    }
+  } else {
+    WhirDevice::Cpu
+  };
+  match compress_v7_certiwhir_diagnostic(
     inner_vk.as_bytes(),
     inner_claims.as_bytes(),
     inner_proof.as_bytes(),
@@ -747,7 +879,7 @@ mod tests {
   fn retired_v6_shrinker_ffi_fails_closed() {
     let err = retired_v6_shrinker_result::<()>().unwrap_err();
     assert!(err.contains("Protocol v6") && err.contains("retired"), "{err}");
-    assert!(err.contains("IXSTARK6") && err.contains("CertiWHIR"), "{err}");
+    assert!(err.contains("IXSTARK6") && err.contains("Pure Protocol v7"), "{err}");
   }
 
   fn build_v7_vk(circuits: Vec<CircuitInputs<Val>>) -> Vec<u8> {
@@ -890,52 +1022,66 @@ mod tests {
   }
 
   #[test]
-  fn certiwhir_bound_envelope_roundtrip_and_tamper_rejection() {
+  fn certiwhir_pcs_diagnostic_roundtrip_and_tamper_rejection() {
     let vk_digest = [0x42u8; 64];
     let claims = encode_test_claims(&[1, 0, 11, 22, 33, 44, 55, 66, 77, 88]);
     let other_claims = encode_test_claims(&[1, 0, 11, 22, 33, 44, 55, 66, 77, 89]);
-    let dummy_v7_body = b"pure-v7-verified-body";
+    let claim_digest = claim_digest_64_from_bincode(&claims).expect("claim digest");
 
     for mode in [WhirMode::Transparent, WhirMode::Zk] {
       let mut params = WhirParams::small_test(4);
       params.num_cols = 20;
       let cfg = WhirConfig::custom(mode, params);
-      let env = compress_v7_certiwhir_with_config(
+      let env = emit_whir_pcs_envelope_diagnostic(
         &cfg,
         WHIR_PRESET_V7J,
         false,
         &vk_digest,
         &claims,
-        dummy_v7_body,
+        &claim_digest,
       )
-      .expect("compress CertiWHIR small test");
+      .expect("emit diagnostic CertiWHIR small test");
 
       let expected_prefix = [0xF9, if mode.is_zk() { 0x05 } else { 0x04 }, 0x00, 0x06];
       assert_eq!(&env[..4], &expected_prefix);
       assert!(env.len() < WHIR_MAX_PROOF_BYTES);
 
-      // Valid verification accepts.
-      let summary = verify_v7_certiwhir_with_config(
+      // Diagnostic PCS-only check accepts valid PCS envelope.
+      let summary = verify_v7_certiwhir_pcs_diagnostic_with_config(
         &cfg,
         false,
         &vk_digest,
         &claims,
         &env,
       )
-      .expect("valid CertiWHIR envelope must verify");
-      assert!(summary.contains("CertiWHIR"), "{summary}");
+      .expect("valid diagnostic CertiWHIR PCS envelope must verify");
+      assert!(summary.contains("PCS-only diagnostic"), "{summary}");
 
       // Forged/mismatched VK digest rejects.
       let mut forged_vk = vk_digest;
       forged_vk[0] ^= 1;
       assert!(
-        verify_v7_certiwhir_with_config(&cfg, false, &forged_vk, &claims, &env).is_err(),
+        verify_v7_certiwhir_pcs_diagnostic_with_config(
+          &cfg,
+          false,
+          &forged_vk,
+          &claims,
+          &env
+        )
+        .is_err(),
         "mismatched VK digest must be rejected"
       );
 
       // Mismatched claim rejects.
       assert!(
-        verify_v7_certiwhir_with_config(&cfg, false, &vk_digest, &other_claims, &env).is_err(),
+        verify_v7_certiwhir_pcs_diagnostic_with_config(
+          &cfg,
+          false,
+          &vk_digest,
+          &other_claims,
+          &env
+        )
+        .is_err(),
         "mismatched claim must be rejected"
       );
 
@@ -944,22 +1090,67 @@ mod tests {
         let mut tampered = env.clone();
         tampered[flip_idx] ^= 1;
         assert!(
-          verify_v7_certiwhir_with_config(&cfg, false, &vk_digest, &claims, &tampered).is_err(),
+          verify_v7_certiwhir_pcs_diagnostic_with_config(
+            &cfg,
+            false,
+            &vk_digest,
+            &claims,
+            &tampered
+          )
+          .is_err(),
           "1-bit tamper at offset {flip_idx} must be rejected"
         );
       }
 
-      // Retired v6 input proof rejects before compression.
+      // Release `verify_v7_certiwhir` MUST fail closed on EVERY F9 04/F9 05 envelope
+      // (even a PCS-valid forged envelope for an arbitrary claim)!
+      let rel_err = verify_v7_certiwhir(&vk_digest, &claims, &env)
+        .expect_err("release verify_v7_certiwhir must reject standalone F9 04/F9 05");
       assert!(
-        compress_v7_certiwhir_with_config(
-          &cfg,
-          WHIR_PRESET_V7J,
-          false,
-          &vk_digest,
+        rel_err.contains("PCS proximity") && rel_err.contains("Hop-4"),
+        "{rel_err}"
+      );
+    }
+  }
+
+  #[test]
+  fn certiwhir_release_compress_fails_closed_and_diagnostic_verifies_inner_proof() {
+    let valid_v7_vk = sample_v7_vk_bytes();
+    let claims = encode_test_claims(&[1, 0, 11, 22, 33, 44, 55, 66, 77, 88]);
+
+    // 1. Default release `compress_v7_certiwhir` fails closed unconditionally.
+    for is_zk in [false, true] {
+      let err = compress_v7_certiwhir(
+        &valid_v7_vk,
+        &claims,
+        b"dummy-inner-proof",
+        is_zk,
+        WHIR_PRESET_V7J,
+        WhirDevice::Cpu,
+      )
+      .expect_err("default release compress_v7_certiwhir must fail closed");
+      assert!(err.contains("PCS proximity") && err.contains("Hop-4"), "{err}");
+    }
+
+    // 2. Even diagnostic `compress_v7_certiwhir_diagnostic` MUST verify `inner_proof`
+    //    cryptographically first, rejecting empty, retired v6, and forged/dummy inner proofs!
+    for bad_inner in [
+      b"".as_slice(),
+      b"IXAGGR2\0dummy".as_slice(),
+      b"pure-v7-unverified-dummy-body".as_slice(),
+    ] {
+      assert!(
+        compress_v7_certiwhir_diagnostic(
+          &valid_v7_vk,
           &claims,
-          b"IXAGGR2\0dummy"
+          bad_inner,
+          true,
+          WHIR_PRESET_V7J,
+          WhirDevice::Cpu,
         )
-        .is_err()
+        .is_err(),
+        "diagnostic compress must reject unverified inner_proof of len {}",
+        bad_inner.len()
       );
     }
   }

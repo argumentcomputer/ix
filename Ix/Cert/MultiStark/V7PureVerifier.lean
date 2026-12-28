@@ -645,11 +645,22 @@ private def prodWhirParams (zk : Bool) (preset : Ix.Cert.V7.WhirEnvelopePreset) 
   | .v7J => Cryptix.CertiWHIR.v7JParams mode
   | .cdhz25 => Cryptix.CertiWHIR.cdhz25Params mode
 
-/-- Pure-Lean zero-FFI verification of a bound `CertiWHIR` (`F9 04 00 06` transparent or
-`F9 05 00 06` ZOOK MSB ZK) envelope against an explicit `WhirParams`, pinned 64-byte
-`expectedInnerVkDigest64`, and bincode `claimsBytes`. Used directly by `verifyWhirEnvelopeBytes`
-(with locked production `2^20` presets) and by fast small-domain unit tests. -/
-def verifyWhirEnvelopeBytesWithParams (params : Cryptix.CertiWHIR.WhirParams)
+/-- Canonical fail-closed rejection message for standalone `CertiWHIR` (`F9 04` / `F9 05`)
+envelopes presented as claim validity proofs in Ix 0.6.0. -/
+def certiWhirUnboundErrorMessage : String :=
+  "CertiWHIR (F9 04 / F9 05) is a standalone PCS proximity envelope without Hop-4 \
+   aggregation-v7 STARK-verifier AIR/GKR circuit binding in Ix 0.6.0 (planned for 0.7 Gauss) \
+   and is rejected fail-closed as a claim validity proof; verify a fully-bound Pure Protocol v7 \
+   STARK proof (F9 00 / F9 02 / IXV7VM0 / IXV7LF0 / IXV7AG0), or use `ix dev verify \
+   --diagnostic-pcs-only` / `ix-prover whir-check` for PCS-only diagnostics"
+
+/-- **DIAGNOSTIC PCS-ONLY (NOT A CLAIM VALIDITY VERIFIER IN 0.6.0):** Pure-Lean zero-FFI
+PCS proximity check of a `CertiWHIR` (`F9 04 00 06` transparent or `F9 05 00 06` ZOOK MSB ZK)
+envelope against an explicit `WhirParams`, 64-byte `expectedInnerVkDigest64`, and bincode
+`claimsBytes`. Checks header metadata and `Cryptix.CertiWHIR.verifyMulti` over envelope-supplied
+`targets` only; does **NOT** verify an `aggregation-v7` STARK proof or Hop-4 AIR/GKR verifier
+circuit. NEVER call from default release `ix verify`. -/
+def verifyWhirPcsEnvelopeDiagnosticWithParams (params : Cryptix.CertiWHIR.WhirParams)
     (enforceProdGeometry : Bool)
     (expectedInnerVkDigest64 claimsBytes envelope : ByteArray) :
     Except String Ix.Cert.V7.WhirEnvelopeHeader := do
@@ -682,15 +693,23 @@ def verifyWhirEnvelopeBytesWithParams (params : Cryptix.CertiWHIR.WhirParams)
     throw s!"pure-Lean Cryptix.CertiWHIR {if hdr.zk then "ZK (F9 05)" else "transparent (F9 04)"} verification failed"
   return hdr
 
-/-- Production Pure-Lean zero-FFI verification of a `< 500 KiB` bound `CertiWHIR`
-(`F9 04 00 06` transparent or `F9 05 00 06` ZOOK MSB ZK) envelope against a pinned
-64-byte `expectedInnerVkDigest64` (`B2M16(aggrVkBytes)`) and bincode `claimsBytes`. -/
-def verifyWhirEnvelopeBytes (expectedInnerVkDigest64 claimsBytes envelope : ByteArray) :
+/-- **DIAGNOSTIC PCS-ONLY (NOT A CLAIM VALIDITY VERIFIER IN 0.6.0):** Production-geometry
+Pure-Lean zero-FFI PCS proximity check for a `< 500 KiB` `CertiWHIR` (`F9 04` / `F9 05`)
+envelope. NEVER call from default release `ix verify`. -/
+def verifyWhirPcsEnvelopeDiagnostic (expectedInnerVkDigest64 claimsBytes envelope : ByteArray) :
     Except String Ix.Cert.V7.WhirEnvelopeHeader := do
   let hdr ← (Ix.Cert.V7.WhirEnvelopeHeader.decode envelope
       (enforceProdGeometry := true) (enforceCap := true)).mapError fun e =>
     s!"CertiWHIR envelope header validation failed: {reprStr e}"
   let params := prodWhirParams hdr.zk hdr.preset
-  verifyWhirEnvelopeBytesWithParams params true expectedInnerVkDigest64 claimsBytes envelope
+  verifyWhirPcsEnvelopeDiagnosticWithParams params true expectedInnerVkDigest64 claimsBytes envelope
+
+/-- Production claim-validity verifier entrypoint for `CertiWHIR` (`F9 04` / `F9 05`) envelopes:
+**FAILS CLOSED unconditionally in Ix 0.6.0** because `F9 04` / `F9 05` is a standalone PCS
+proximity envelope without Hop-4 `aggregation-v7` STARK-verifier AIR/GKR circuit binding
+(planned for Ix 0.7 Gauss). -/
+def verifyWhirEnvelopeBytes (_expectedInnerVkDigest64 _claimsBytes _envelope : ByteArray) :
+    Except String Ix.Cert.V7.WhirEnvelopeHeader :=
+  .error certiWhirUnboundErrorMessage
 
 end Ix.Cert.MultiStark.V7PureVerifier

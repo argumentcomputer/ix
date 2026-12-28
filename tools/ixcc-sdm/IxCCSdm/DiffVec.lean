@@ -437,12 +437,15 @@ def runEdgeAudits (idx : FormIndex) : List EdgeAudit := Id.run do
     audits := audits ++ [{
       id := "EDGE-VZEROUPPER"
       title := "VZEROUPPER upper bits of zmm16..31"
-      ixccBehavior := s!"Avx512State zeroes zmm16..31[511:128] (zmm17 hi256={hexBV (hi256 ixZ17)})"
+      ixccBehavior := if z17Diff then
+          s!"Avx512State zeroes zmm16..31[511:128] (zmm17 hi256={hexBV (hi256 ixZ17)})"
+        else
+          s!"Avx512State preserves zmm16..31 untouched (zmm17 hi256={hexBV (hi256 ixZ17)})"
       sdmBehavior := s!"Intel SDM VZEROUPPER preserves zmm16..31 untouched (zmm17 hi256={hexBV (hi256 sdmZ17)})"
       verdict := if z17Diff then .sdmMismatchFound else .exact
       finding := if z17Diff then
         "LIVE IXCC BUG at IxCC/IxCC/X86/Avx2/Avx512/Semantics.lean:38-40 (ZmmRegisters.zeroAllUpper128) & Proof.lean:907-911 (vzeroupper_clears_upper): must gate clearing on r.code < 16."
-        else "Exact match"
+        else "Exact match: Avx512State.execInstr .vzeroupper gates upper-384 clearing on r.code < 16, preserving zmm16..31 untouched per Intel SDM VZEROUPPER."
     }]
 
   -- 2. GAP-1: Non-canonical RET target (`0x0000800000000000`)
@@ -490,6 +493,9 @@ def runEdgeAudits (idx : FormIndex) : List EdgeAudit := Id.run do
     let validOk := match fpValid, sdmValid with
       | .ok s, .ok _ s0 _ => s.mxcsr.toBitVec == s0.mxcsr
       | _, _ => false
+    let resFaultMatch := match fpRes, sdmRes with
+      | .error (.reservedMxcsr _), .exc _ 13 => true
+      | _, _ => false
     let resMismatch := match fpRes, sdmRes with
       | .ok _, .exc _ 13 => true
       | _, _ => false
@@ -498,9 +504,11 @@ def runEdgeAudits (idx : FormIndex) : List EdgeAudit := Id.run do
       title := "LDMXCSR valid (0x1F80) vs reserved bits (0xFFFF1F80)"
       ixccBehavior := s!"valid(0x1F80)={match fpValid with | .ok s => s!"ok(mxcsr=0x{String.ofList (Nat.toDigits 16 s.mxcsr.toNat)})" | .error e => reprStr e}; reserved(0xFFFF1F80)={match fpRes with | .ok s => s!"ok(mxcsr=0x{String.ofList (Nat.toDigits 16 s.mxcsr.toNat)})" | .error e => reprStr e}"
       sdmBehavior := s!"valid(0x1F80)={match sdmValid with | .ok _ s0 _ => s!"ok(mxcsr={hexBV s0.mxcsr})" | .exc _ v => excName v | _ => "err"}; reserved(0xFFFF1F80)={match sdmRes with | .ok _ s0 _ => s!"ok(mxcsr={hexBV s0.mxcsr})" | .exc _ v => excName v | _ => "err"}"
-      verdict := if validOk && resMismatch then .sdmMismatchFound else if validOk then .exact else .sdmMismatchFound
-      finding := if validOk && resMismatch then
-        "LIVE IXCC GAP/BUG at IxCC/IxCC/X86/ByteEval.lean:133-140 (fpStep) & IxCC/IxCC/X86/Fp/Semantics.lean:310-313 (execFpInstr .ldmxcsr): accepts reserved MXCSR[31:16] bits without faulting, whereas Intel SDM LDMXCSR Check_MXCSR_Reserved_Bits raises #GP(0) whenever bits[31:16] != 0."
+      verdict := if validOk && resFaultMatch then .exact else .sdmMismatchFound
+      finding := if validOk && resFaultMatch then
+        "Exact match: IxCC ByteEval.fpStep & Fp.execFpInstr .ldmxcsr raise .reservedMxcsr (#GP(0)) whenever MXCSR[31:16] != 0, matching Intel SDM Check_MXCSR_Reserved_Bits."
+        else if validOk && resMismatch then
+        "LIVE IXCC GAP/BUG at IxCC/IxCC/X86/ByteEval.lean (fpStep) & IxCC/IxCC/X86/Fp/Semantics.lean (execFpInstr .ldmxcsr): accepts reserved MXCSR[31:16] bits without faulting, whereas Intel SDM LDMXCSR Check_MXCSR_Reserved_Bits raises #GP(0) whenever bits[31:16] != 0."
         else "Unexpected LDMXCSR outcome"
     }]
 

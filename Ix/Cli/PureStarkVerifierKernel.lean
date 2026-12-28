@@ -121,13 +121,16 @@ def backend : Ix.Cli.PureStarkVerifier.Backend where
       proofBytes := hdr.proofLen
     }
 
-/-- Production pure-Lean zero-FFI Protocol `v7` (`F9 00`), `v7-zk` (`F9 02`), and bound
-`CertiWHIR` (`F9 04` / `F9 05`) verifier backend routing directly through
-`Ix.Cert.MultiStark.V7PureVerifier` (`Cryptix.CertiFRI` + `Cryptix.CertiWHIR`, zero FFI). -/
+/-- Production pure-Lean zero-FFI Protocol `v7` (`F9 00`), `v7-zk` (`F9 02`), and `CertiWHIR`
+(`F9 04` / `F9 05`) verifier backend routing directly through `Ix.Cert.MultiStark.V7PureVerifier`
+(`Cryptix.CertiFRI` + `Cryptix.CertiWHIR`, zero FFI). `verifyWhirEnvelope` fails closed
+unconditionally in Ix 0.6.0; `verifyWhirPcsDiagnostic` is strictly for explicit non-release
+PCS-only diagnostics (`ix dev verify --diagnostic-pcs-only`). -/
 def v7Backend : Ix.Cli.PureStarkVerifier.V7Backend where
   verifyV7Bytes := Ix.Cert.MultiStark.V7PureVerifier.verifyProtocolV7Bytes
   verifyV7ZkBytes := Ix.Cert.MultiStark.V7PureVerifier.verifyProtocolV7ZkBytes
   verifyV7Envelope := Ix.Cert.MultiStark.V7PureVerifier.verifyV7EnvelopeBytes
   verifyWhirEnvelope := Ix.Cert.MultiStark.V7PureVerifier.verifyWhirEnvelopeBytes
+  verifyWhirPcsDiagnostic := Ix.Cert.MultiStark.V7PureVerifier.verifyWhirPcsEnvelopeDiagnostic
 
 end Ix.Cli.PureStarkVerifierKernel

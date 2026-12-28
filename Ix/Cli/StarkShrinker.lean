@@ -46,19 +46,29 @@ def isCertiWhir (proof : ByteArray) : Bool :=
 def isCertiWhirZk (proof : ByteArray) : Bool :=
   Ix.Cert.V7.isWhirZkEnvelopePrefix proof
 
-/-- Compress a verified Pure Protocol `v7` (`F9 00` / `F9 02` / raw `V7BatchProof`) aggregate
-proof into a `< 500 KiB` bound `CertiWHIR` (`F9 04 00 06` transparent or `F9 05 00 06` ZOOK MSB
-ZK) envelope using `whir-prover` (verifying the input Pure `v7` proof against `innerVk` and
-`innerClaims` before compressing, generating a 32-byte CSPRNG `zk_seed` when `isZk = true`, and
-self-verifying the emitted envelope). -/
+/-- Release FFI entrypoint for `CertiWHIR` (`F9 04` / `F9 05`) compression: **FAILS CLOSED
+unconditionally in Ix 0.6.0** because `F9 04` / `F9 05` is a standalone PCS proximity envelope
+without Hop-4 `aggregation-v7` STARK-verifier AIR/GKR circuit binding (planned for 0.7 Gauss). -/
 @[extern "rs_certiwhir_compress_v7"]
 opaque compressV7CertiWhirRaw
   (innerVk innerClaims innerProof : @& ByteArray)
   (isZk : Bool) (presetCode : UInt8) (hasDevice : Bool) (device : UInt32) :
   IO ByteArray
 
-/-- Rust cross-check verifier for a `< 500 KiB` bound `CertiWHIR` (`F9 04` / `F9 05`) envelope
-against a pinned 64-byte `expectedInnerVkDigest64` and bincode `innerClaims`. -/
+/-- **DIAGNOSTIC PCS-ONLY (NOT A CLAIM PROOF IN 0.6.0):** Verify `innerProof` cryptographically
+against `(innerVk, innerClaims)` in Rust (`multi_stark::System::verify_batch_statement`), then
+emit a standalone `< 500 KiB` `CertiWHIR` (`F9 04` transparent or `F9 05` ZOOK MSB ZK) PCS
+proximity envelope. Used only by `ix dev compress --diagnostic-pcs-only` (rejected by release
+`ix verify`). -/
+@[extern "rs_certiwhir_compress_v7_diagnostic"]
+opaque compressV7CertiWhirDiagnosticRaw
+  (innerVk innerClaims innerProof : @& ByteArray)
+  (isZk : Bool) (presetCode : UInt8) (hasDevice : Bool) (device : UInt32) :
+  IO ByteArray
+
+/-- Release Rust verifier entrypoint for `CertiWHIR` (`F9 04` / `F9 05`) envelopes: **FAILS
+CLOSED unconditionally in Ix 0.6.0** because `F9 04` / `F9 05` carries no Hop-4
+`aggregation-v7` STARK-verifier AIR/GKR circuit binding yet (planned for 0.7 Gauss). -/
 @[extern "rs_certiwhir_verify_v7"]
 opaque verifyV7CertiWhirRaw
   (expectedInnerVkDigest64 innerClaims envelope : @& ByteArray) :

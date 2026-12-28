@@ -157,9 +157,9 @@ open Lean Elab Command
     ``IxCCSdm.Proofs.ixcc_matches_sdm_ext_vpunpckhqdq,
     ``IxCCSdm.Proofs.ixcc_matches_sdm_ext_vshufi64x2,
     ``IxCCSdm.Proofs.ixcc_matches_sdm_ext_vinserti64x2,
-    -- AVX-512 VZEROUPPER Spec & Live GAP-12 LDMXCSR Bug Witness (2)
+    -- AVX-512 VZEROUPPER Spec & GAP-12 LDMXCSR Equivalence (2)
     ``IxCCSdm.Proofs.ixcc_sdm_vzeroupper_avx512_spec,
-    ``IxCCSdm.Proofs.ldmxcsr_reserved_bits_disagrees_with_sdm,
+    ``IxCCSdm.Proofs.ixcc_sdm_ldmxcsr_reserved_bits_matches_sdm,
     -- Headline Suites
     ``IxCCSdm.Proofs.ixcc_matches_sdm_alu_suite,
     ``IxCCSdm.Proofs.ixcc_matches_sdm_bug_witnesses
@@ -186,4 +186,5 @@ open Lean Elab Command
 #print axioms IxCCSdm.Proofs.ixcc_matches_sdm_ext_vpermt2q
 #print axioms IxCCSdm.Proofs.ixcc_matches_sdm_ext_vshufi64x2
 #print axioms IxCCSdm.Proofs.ixcc_matches_sdm_ext_vinserti64x2
+#print axioms IxCCSdm.Proofs.ixcc_sdm_ldmxcsr_reserved_bits_matches_sdm
 #print axioms IxCCSdm.Proofs.ixcc_matches_sdm_bug_witnesses

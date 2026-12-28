@@ -11,33 +11,22 @@
 | Table/Op.rows (All 345) | 345 | 304 | 41 | 0 | 0 | 6265 |
 | Table/Op.rows (57 Sail-Unmapped) | 57 | 57 | 0 | 0 | 0 | 385 |
 | IxCC.X86.Avx2 (30 ops) | 30 | 30 | 0 | 0 | 0 | 76 |
-| IxCC.X86.Avx2.Avx512 (32 ops) | 32 | 31 | 0 | 1 | 0 | 80 |
+| IxCC.X86.Avx2.Avx512 (32 ops) | 32 | 32 | 0 | 0 | 0 | 80 |
 | IxCC.X86.Avx2.Avx512.Ext (8 NTT ops) | 8 | 8 | 0 | 0 | 0 | 21 |
-| **ALL FAMILIES COMBINED** | 415 | 373 | 41 | 1 | 0 | 6442 |
+| **ALL FAMILIES COMBINED** | 415 | 374 | 41 | 0 | 0 | 6442 |
 
 ## Targeted Architectural Edge-Case Audits
 
 | Audit ID | Edge Case | Verdict | IxCC Behavior | Intel SDM Behavior | Finding |
 |---|---|---|---|---|---|
-| `EDGE-VZEROUPPER` | VZEROUPPER upper bits of zmm16..31 | `sdm_mismatch_found` | Avx512State zeroes zmm16..31[511:128] (zmm17 hi256=0x0) | Intel SDM VZEROUPPER preserves zmm16..31 untouched (zmm17 hi256=0xffffffffffffffff7fffffffffffffff8000000000000000fedcba9876543210) | LIVE IXCC BUG at IxCC/IxCC/X86/Avx2/Avx512/Semantics.lean:38-40 (ZmmRegisters.zeroAllUpper128) & Proof.lean:907-911 (vzeroupper_clears_upper): must gate clearing on r.code < 16. |
+| `EDGE-VZEROUPPER` | VZEROUPPER upper bits of zmm16..31 | `exact` | Avx512State preserves zmm16..31 untouched (zmm17 hi256=0xffffffffffffffff7fffffffffffffff8000000000000000fedcba9876543210) | Intel SDM VZEROUPPER preserves zmm16..31 untouched (zmm17 hi256=0xffffffffffffffff7fffffffffffffff8000000000000000fedcba9876543210) | Exact match: Avx512State.execInstr .vzeroupper gates upper-384 clearing on r.code < 16, preserving zmm16..31 untouched per Intel SDM VZEROUPPER. |
 | `GAP-1` | Non-canonical RET target (0x0000800000000000) | `audited_refinement` | ByteEval=ok(rip=0x0000800000000000); specStepCanonical=IxCC.X86.Spec.SpecFault.nonCanonicalRip 140737488355328 | IxCCSdm.Spec.FormName.RET_NEAR raised #GP | ByteEval uses flat 64-bit RIP without canonicality check (safe under verified user-space Low RIP), whereas Spec.Deterministic.specStepCanonical enforces canonical 48-bit RIP and raises .nonCanonicalRip matching Intel SDM #GP(0). |
-| `GAP-12` | LDMXCSR valid (0x1F80) vs reserved bits (0xFFFF1F80) | `sdm_mismatch_found` | valid(0x1F80)=ok(mxcsr=0x1f80); reserved(0xFFFF1F80)=ok(mxcsr=0xffff1f80) | valid(0x1F80)=ok(mxcsr=0x1f80); reserved(0xFFFF1F80)=#GP | LIVE IXCC GAP/BUG at IxCC/IxCC/X86/ByteEval.lean:133-140 (fpStep) & IxCC/IxCC/X86/Fp/Semantics.lean:310-313 (execFpInstr .ldmxcsr): accepts reserved MXCSR[31:16] bits without faulting, whereas Intel SDM LDMXCSR Check_MXCSR_Reserved_Bits raises #GP(0) whenever bits[31:16] != 0. |
+| `GAP-12` | LDMXCSR valid (0x1F80) vs reserved bits (0xFFFF1F80) | `exact` | valid(0x1F80)=ok(mxcsr=0x1f80); reserved(0xFFFF1F80)=IxCC.X86.ByteEval.Fault.reservedMxcsr 4294909824 | valid(0x1F80)=ok(mxcsr=0x1f80); reserved(0xFFFF1F80)=#GP | Exact match: IxCC ByteEval.fpStep & Fp.execFpInstr .ldmxcsr raise .reservedMxcsr (#GP(0)) whenever MXCSR[31:16] != 0, matching Intel SDM Check_MXCSR_Reserved_Bits. |
 | `KRAKEN-302` | 8/16-bit shift CF when masked count >= width (count=8 on w8) | `audited_refinement` | IxCC leaves CF=none (undefined) for shl/shr/sar whenever count >= width.bits | shl8/c=8: ixCF=? sdmCF=1; shr8/c=8: ixCF=? sdmCF=1; sar8/c=8: ixCF=? sdmCF=1 | Sound refinement: Intel SDM pseudocode defines CF for shl/shr (last bit shifted out at count=width) and sar (sign bit); IxCC conservatively marks CF=none so compiled code never relies on kraken#302 edge-case CF. |
 
-## Discrepancies & Non-Exact Findings (`sdm_mismatch_found` / `not_in_sdm_xml`: 1)
+## Discrepancies & Non-Exact Findings (`sdm_mismatch_found` / `not_in_sdm_xml`: 0)
 
-### [Avx512] `vzeroupper` (avx512[31]) — `sdm_mismatch_found`
-- Matched SDM forms: `IxCCSdm.Spec.FormName.VZEROUPPER`
-- Audit note: LIVE IXCC BUG: Avx512/Semantics.lean:38-40 zeroAllUpper128 zeroes zmm16..31[511:128]; Intel SDM VZEROUPPER leaves zmm16..31 unchanged
-- `zmm(zmm16)` (`vzeroupper-0`, bytes `c5 f8 77`, form `IxCCSdm.Spec.FormName.VZEROUPPER`): IxCC=`0xba06d39eedb906a0a6af37bfc95059c0` vs SDM=`0x2e147ad9c82d13e01abcdefaa3c467000765431b7f5bba20f40da73c5af30d40e0b60b5d368a6060cd5e6f7e1221b380ba06d39eedb906a0a6af37bfc95059c0`
-- `zmm(zmm17)` (`vzeroupper-0`, bytes `c5 f8 77`, form `IxCCSdm.Spec.FormName.VZEROUPPER`): IxCC=`0x1122334455667788deadbeefcafebabe` vs SDM=`0xffffffffffffffff7fffffffffffffff8000000000000000fedcba9876543210010203040506070899aabbccddeeff001122334455667788deadbeefcafebabe`
-- `zmm(zmm18)` (`vzeroupper-0`, bytes `c5 f8 77`, form `IxCCSdm.Spec.FormName.VZEROUPPER`): IxCC=`0xa0000000000000001` vs SDM=`0x7000000000000000e0000000000000005000000000000000c0000000000000003000000000000000a0000000000000001`
-- `zmm(zmm19)` (`vzeroupper-0`, bytes `c5 f8 77`, form `IxCCSdm.Spec.FormName.VZEROUPPER`): IxCC=`0xbd70a3d58abc706daa1907f66653c38d` vs SDM=`0x317e4b1065307dad1e26af3140c7d0cd0acf13521c5f23edf7777772f7f6770de41fdb93d38dca2dd0c83fb4af251d4dbd70a3d58abc706daa1907f66653c38d`
-- `zmm(zmm20)` (`vzeroupper-0`, bytes `c5 f8 77`, form `IxCCSdm.Spec.FormName.VZEROUPPER`): IxCC=`0xbe93e93d14683e5cab3c4d5defff917c` vs SDM=`0x32a19077eedc4b9c1f49f498ca739ebc0bf258b9a60af1dcf89abcda81a244fce54320fb5d39981cd1eb851c38d0eb3cbe93e93d14683e5cab3c4d5defff917c`
-- `zmm(zmm21)` (`vzeroupper-0`, bytes `c5 f8 77`, form `IxCCSdm.Spec.FormName.VZEROUPPER`): IxCC=`0xbfb72ea49e140c4bac5f92c579ab5f6b` vs SDM=`0x33c4d5df7888198b206d3a00541f6cab0d159e212fb6bfcbf9be02420b4e12ebe6666662e6e5660bd30eca83c27cb92bbfb72ea49e140c4bac5f92c579ab5f6b`
-- `zmm(zmm22)` (`vzeroupper-0`, bytes `c5 f8 77`, form `IxCCSdm.Spec.FormName.VZEROUPPER`): IxCC=`0xc0da740c27bfda3aad82d82d03572d5a` vs SDM=`0x34e81b470233e77a21907f67ddcb3a9a0e38e388b9628dbafae147a994f9e0dae789abca709133fad4320feb4c28871ac0da740c27bfda3aad82d82d03572d5a`
-- `zmm(zmm23)` (`vzeroupper-0`, bytes `c5 f8 77`, form `IxCCSdm.Spec.FormName.VZEROUPPER`): IxCC=`0xbbbbbbbbbbbbbbbbaaaaaaaaaaaaaaaa` vs SDM=`0xfedcba987654321123456789abcdef0ffffffffffffffffeeeeeeeeeeeeeeeeddddddddddddddddccccccccccccccccbbbbbbbbbbbbbbbbaaaaaaaaaaaaaaaa`
-
+None.
 
 ## Audited Refinements (`41` rows)
 
@@ -215,7 +204,7 @@
 | `vpclmulqdq` | `exact` | 4 | `IxCCSdm.Spec.FormName.VPCLMULQDQ_ZMMu128_ZMMu64_ZMMu64_IMM8_AVX512` |
 | `vpmullq` | `exact` | 2 | `IxCCSdm.Spec.FormName.VPMULLQ_ZMMu64_MASKmskw_ZMMu64_ZMMu64_AVX512_MASK` |
 | `vpermb` | `exact` | 2 | `IxCCSdm.Spec.FormName.VPERMB_ZMMu8_MASKmskw_ZMMu8_ZMMu8_AVX512_MASK` |
-| `vzeroupper` | `sdm_mismatch_found` | 1 | `IxCCSdm.Spec.FormName.VZEROUPPER` |
+| `vzeroupper` | `exact` | 1 | `IxCCSdm.Spec.FormName.VZEROUPPER` |
 
 ## Avx512.Ext (8 NTT Ops) — Detailed Intel SDM Coverage
 

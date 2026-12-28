@@ -1852,8 +1852,9 @@ def checkLoadedProgramIdentity (selected : Selected) (pin : CompiledIxvmPin) : I
   return liveAddr
 
 /-- Enforce explicit CLI/env identity pins, unsigned `.ixa.pin.json` `vk_blake3`/`entry_index`,
-`StarkKey.validateV6`, call namespace, and any committed `ixvm-c` pin when proving/checking/codegen
-a compiled IxVM (`IxVM-C`) artifact (`FormalAiur.run`, `ProveBindingCmd`, `writeGenerated`). -/
+`Ix.Cert.V7.KeyValidate.validateV7KeyHeader`, call namespace, and any committed `ixvm-c` pin when
+proving/checking/codegen a compiled IxVM (`IxVM-C`) artifact (`FormalAiur.run`, `ProveBindingCmd`,
+`writeGenerated`). -/
 def checkCompiledProvingIdentity (p : Cli.Parsed) (selected : Selected) : IO Unit := do
   let some pin := selected.compiledPin? | return
   let livePkgAddr ← checkLoadedProgramIdentity selected pin
@@ -2375,11 +2376,12 @@ given by its flag (`--ixvm-vk`, `--aggr-vk`). No environment variable selects it
 def productionSelected (p : Cli.Parsed) (target : FormalProver.Target) : Bool :=
   p.hasFlag (vkFlag target)
 
-/-- The pinned Protocol `v6` verifying key, entry function index and call namespace of
+/-- The pinned Pure Protocol `v7` verifying key, entry function index and call namespace of
 `target` (`.ixvm` or `.aggregation`) for the pure-Lean production path: the key given by
 `--ixvm-vk` / `--aggr-vk` (a `.vk` file or a 64-hex store address), which must equal the key
-pinned in `tools/formal-aiur.keys` and pass `Ix.Cert.MultiStark.StarkKey.validateV6`; the entry
-index is the pinned one. Loads no `.ixa` and calls no Rust code. -/
+pinned in `tools/formal-aiur.keys` and pass `Ix.Cert.V7.KeyValidate.validateV7KeyHeader`
+(rejecting retired Protocol `v6`); the entry index is the pinned one. Loads no `.ixa` and
+calls no Rust code. -/
 def loadPinnedVk (p : Cli.Parsed) (target : FormalProver.Target) :
     IO (ByteArray × Nat × Nat) := do
   let name := match target with
@@ -3306,7 +3308,7 @@ digest (failing closed on unauthenticated external pins), requires a non-null `v
 `pin.packageBlake3 == cp.identity` and `pin.entryIndex? == entryIndex` against any committed
 `ixvm-c` pin, rejects IxVM-A `ixvm` verifying keys with an explicit `--ixvm-a` diagnostic,
 requires an authoritative VK + entry-index pin (or `--dev-keys`), refuses omitted `entryIndex`,
-and enforces `StarkKey.validateV6`. Loads no `.ixa` and runs no Rust code. -/
+and enforces `Ix.Cert.V7.KeyValidate.validateV7KeyHeader`. Loads no `.ixa` and runs no Rust code. -/
 def loadCompiledIxvmVkWithPin (p : Cli.Parsed)
     (committedPinOverride? : Option (Option FormalKeys.Pin) := none)
     (embeddedPinTextOverride? : Option String := none) :
