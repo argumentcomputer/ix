@@ -3913,12 +3913,12 @@ private def bucketLeafGpuCost (w1 w2 q nodes maxLk totalRows : Nat) (shardRows :
 
 /-- Per-active-shard total proving + aggregation cost in base-field FFT element-op equivalents:
 calibrated leaf proving cost (`singleShardLeafGpuCost`) + recursive verifier
-(`MultiStark::ix_aggr`) / v7 FRI opening cost (`240M` per active circuit + `12M` per committed
+(`MultiStark::ix_aggr`) / v7 FRI opening cost (`360M` per active circuit + `20M` per committed
 v7 base-field column `W1 + W2_v7 + 5*Q` + `4k` per active constraint node, which balances
 leaf FFT against proof size and naturally clusters co-active cold/medium circuits while
 separating disjoint `Check`-only vs `Binding`-only paths). -/
 private def singleShardAggrGpuCost (w1 w2 q nodes maxLk rows : Nat)
-    (aggrCircOps : Nat := 240000000) (aggrColOps : Nat := 12000000)
+    (aggrCircOps : Nat := 360000000) (aggrColOps : Nat := 20000000)
     (aggrNodeOps : Nat := 4000) : Nat :=
   let h := paddedHeight rows
   if h == 0 then 0
@@ -3934,7 +3934,7 @@ private def singleShardAggrGpuCost (w1 w2 q nodes maxLk rows : Nat)
 remains strictly subadditive across all cold/warm merges. -/
 private def bucketAggrGpuCost (w1 w2 q nodes maxLk totalRows : Nat)
     (shardRows : Array Nat) (numShardsEst : Nat := 8)
-    (aggrCircOps : Nat := 240000000) (aggrColOps : Nat := 12000000)
+    (aggrCircOps : Nat := 360000000) (aggrColOps : Nat := 20000000)
     (aggrNodeOps : Nat := 4000) (staticCircOps : Nat := 200000) : Nat :=
   let active :=
     if shardRows.size > 0 then
@@ -4073,12 +4073,18 @@ private def agglomMergeScore? (b1 b2 : AgglomBucket)
   -- buckets: `Grouping.candidate` automatically compiles any mixed group at `constraintCap = 5`,
   -- collapsing `privLifted3 → privLifted5` and doubling `lookup_group_size` (`k = 1 → 2`) for
   -- every `maxDeg ≤ 3` member.
+  -- Under `.aggrGpu`, also guard estimated compiled VK DAG node count
+  -- (`mergedNodes + mergedZeros + 3 * nmaxLk * mergedMembers ≤ 56000`) so dense
+  -- cold/warm merges stay strictly below Protocol v6/v7's `u16` (`65,535`) node ceiling.
+  let vkNodesExceeded :=
+    costMode == .aggrGpu && mergedNodes + mergedZeros + nmaxLk * mergedMembers * 3 > 56000
   let degMismatch := costMode != .aggrGpu && b1.deg != b2.deg
   if degMismatch ||
       mergedMembers > maxMembers ||
       mergedNodes > maxNodes ||
       mergedZeros > maxZeros ||
-      lkExceeded then
+      lkExceeded ||
+      vkNodesExceeded then
     none
   else
     let newMaxCols := max b1.maxCols b2.maxCols
@@ -4130,8 +4136,8 @@ private def agglomMergeScore? (b1 b2 : AgglomBucket)
       let nw1 := 1 + nsh + npr
       let effMaxW1 :=
         if isHotPair then max maxW1 ((newMaxCols * 13) / 10)
-        else if costMode == .aggrGpu && peakRows < 2048 then max maxW1 (min 896 (newMaxCols + 256))
-        else if costMode == .aggrGpu && peakRows < 8192 then max maxW1 (min 576 (newMaxCols + 128))
+        else if costMode == .aggrGpu && peakRows < 4096 then max maxW1 (min 896 (newMaxCols + 256))
+        else if costMode == .aggrGpu && peakRows < 16384 then max maxW1 (min 640 (newMaxCols + 160))
         else maxW1
       if nw1 > effMaxW1 then none
       else
@@ -4344,10 +4350,10 @@ def buildAutoGroupsWithPolicy (policy : AutoGroupPolicy) (entries : List String)
         | none => #[]
       let activeCap :=
         if isGpuPol then min (max maxMembers 48) 64
-        else min (max maxMembers 36) 36
+        else min (max maxMembers 44) 44
       let activeMaxW1 := if isGpuPol then 448 else 576
-      let activeMaxNodes := if isGpuPol then 24000 else 32000
-      let activeMaxZeros := if isGpuPol then 8000 else 12000
+      let activeMaxNodes := if isGpuPol then 24000 else 44000
+      let activeMaxZeros := if isGpuPol then 8000 else 14000
       let activeMaxLk := if isGpuPol then 384 else 512
       let mut totLeafCost : Nat := 0
       for (nm, cols, calls, mem) in chips do
@@ -4440,8 +4446,8 @@ def buildAutoGroupsWithPolicy (policy : AutoGroupPolicy) (entries : List String)
           uninvBuckets := uninvBuckets.push (AutoGroupBucket.single nm .uninvoked cols lk dc 0 m)
       let leafBudget :=
         (if isGpuPol then (totLeafCost * min profile.gpuBudgetBps 200) / 10000 + activeItems.size * 1000000
-         else (totLeafCost * 60) / 1000 + activeItems.size * 500000)
-      let hotCut := if isGpuPol then 16384 else 24576
+         else (totLeafCost * 120) / 1000 + activeItems.size * 500000)
+      let hotCut := if isGpuPol then 16384 else 45056
       let activeGroups :=
         packTierAgglomerative activeItems activeCap activeMaxW1 activeMaxNodes activeMaxZeros
           activeMaxLk leafBudget (circuitWeight := 12) (costMode := .aggrGpu)
