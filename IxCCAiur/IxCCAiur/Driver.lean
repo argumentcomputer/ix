@@ -4095,7 +4095,7 @@ private def agglomMergeScore? (b1 b2 : AgglomBucket)
       let nw1 := 1 + nsh + npr
       let effMaxW1 :=
         if isHotPair then max maxW1 ((newMaxCols * 13) / 10)
-        else if costMode == .aggrGpu && peakRows < 2048 then max maxW1 (min 768 (newMaxCols + 96))
+        else if costMode == .aggrGpu && peakRows < 2048 then max maxW1 (min 576 (newMaxCols + 96))
         else maxW1
       if nw1 > effMaxW1 then none
       else
@@ -4303,10 +4303,10 @@ def buildAutoGroupsWithPolicy (policy : AutoGroupPolicy) (entries : List String)
       let activeCap :=
         if isGpuPol then min (max maxMembers 48) 64
         else min (max maxMembers 64) 96
-      let activeMaxW1 := if isGpuPol then 448 else 608
-      let activeMaxNodes := if isGpuPol then 24000 else 40000
-      let activeMaxZeros := if isGpuPol then 8000 else 14000
-      let activeMaxLk := if isGpuPol then 384 else 512
+      let activeMaxW1 := if isGpuPol then 448 else 480
+      let activeMaxNodes := if isGpuPol then 24000 else 32000
+      let activeMaxZeros := if isGpuPol then 8000 else 11000
+      let activeMaxLk := if isGpuPol then 384 else 384
       let mut totLeafCost : Nat := 0
       for (nm, cols, calls, mem) in chips do
         let (_, r) := chipAutoGroupTier profile hotChips nm
@@ -4396,12 +4396,12 @@ def buildAutoGroupsWithPolicy (policy : AutoGroupPolicy) (entries : List String)
           let m := if dc > 0 then cm5 else cm
           uninvBuckets := uninvBuckets.push (AutoGroupBucket.single nm .uninvoked cols lk dc 0 m)
       let leafBudget :=
-        (if isGpuPol then (totLeafCost * min profile.gpuBudgetBps 200) / 10000
-         else (totLeafCost * 20) / 1000) + activeItems.size * 1000000
+        (if isGpuPol then (totLeafCost * min profile.gpuBudgetBps 200) / 10000 + activeItems.size * 1000000
+         else (totLeafCost * 10) / 1000 + activeItems.size * 200000)
       let activeGroups :=
         packTierAgglomerative activeItems activeCap activeMaxW1 activeMaxNodes activeMaxZeros
           activeMaxLk leafBudget (circuitWeight := 12) (costMode := .aggrGpu)
-          (numShardsEst := numShardsEst) (hotPerShardCutoff := 16384)
+          (numShardsEst := numShardsEst) (hotPerShardCutoff := 8192)
       let mut groups := keptExisting
       let mut grpIdx := 0
       for b in uninvBuckets do

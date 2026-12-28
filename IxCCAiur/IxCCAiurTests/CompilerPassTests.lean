@@ -1494,6 +1494,40 @@ def suite : LSpec.Spec := LSpec.describe "InlineFuse" do
     nestedHoisted && nestedCnt == 1 && fourArmCnt == 1 && zeroVarOk &&
       shadowedUnchanged && twoVaryUnchanged
   )
+  LSpec.itCheck "guard_007: caller-relative lockstep fusion and 2-arm cold outlining" (fun () =>
+    let mkBranchBody (v : String) : Expr :=
+      .matchValue (.var v)
+        [ (.literal 0, .binary .add (.var v) (.literal 1))
+        , (.wildcard, .binary .mul (.var v) (.literal 3)) ]
+    let fns : List Fn :=
+      [ { name := "f652", params := [("c", .field), ("x", .field)], result := .field, isInline := false
+          body := .matchValue (.var "c")
+            [ (.literal 0, .call "j652_1" (some []) [.var "x"])
+            , (.wildcard, .call "j652_2" (some []) [.var "x"]) ] }
+      , { name := "j652_1", params := [("x", .field)], result := .field, isInline := false
+          body := .matchValue (.var "x")
+            [ (.literal 0, .literal 0)
+            , (.wildcard, .call "j652_3" (some []) [.var "x"]) ] }
+      , { name := "j652_2", params := [("x", .field)], result := .field, isInline := false
+          body := .letValue (.bind "a") (.binary .add (.var "x") (.literal 1)) <|
+                  .letValue (.bind "b") (.binary .add (.var "a") (.literal 2)) <|
+                  .letValue (.bind "d") (.binary .add (.var "b") (.literal 3)) <|
+                  .letValue (.bind "e") (.binary .add (.var "d") (.literal 4)) <|
+                  mkBranchBody "e" }
+      , { name := "j652_3", params := [("x", .field)], result := .field, isInline := false
+          body := mkBranchBody "x" } ]
+    let prof : Std.HashMap String Nat :=
+      ({} : Std.HashMap String Nat)
+        |>.insert "Prog::f652" 2000000
+        |>.insert "Prog::j652_1" 200000
+        |>.insert "Prog::j652_2" 30000
+        |>.insert "Prog::j652_3" 195000
+    let imap := buildInlineMap fns (profileRows := prof)
+    let inlNames := imap.map Prod.fst
+    -- `j652_3` (195k / 200k = 97.5% of unique caller `j652_1`, >= 40k) fuses via caller-relative lockstep!
+    -- `j652_2` (30k / 2M = 1.5% < 5% of `f652`, branching 2-arm) stays outlined!
+    inlNames.contains "j652_3" && !inlNames.contains "j652_2"
+  )
 
 end InlineFuseSection
 

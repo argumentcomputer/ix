@@ -243,8 +243,8 @@ private theorem buildInlineMap_eq_pure {fns : List Fn} (h : smallInlineCandB fns
   intro f hf
   have h1 := List.all_eq_true.mp h f hf
   simp only [Bool.and_eq_true, Bool.or_eq_true, Bool.not_eq_true', decide_eq_true_eq] at h1
-  have hjp : ∀ cc mc wm pr, (f.isInline || jpFuseEligible cc mc wm f pr) = f.isInline := by
-    intro cc mc wm pr
+  have hjp : ∀ cc mc wm pr sc, (f.isInline || jpFuseEligible cc mc wm f pr sc) = f.isInline := by
+    intro cc mc wm pr sc
     rcases h1.1 with hinl | ⟨hnotj, hnotf⟩
     · simp [hinl]
     · unfold jpFuseEligible unmarkedFunCandidateName
