@@ -129,40 +129,102 @@ theorem readCore_of_tiered
       subst hcw
       simp [installDecls_of_checkDecls hd]
 
+private theorem except_bind_ok {ε α β : Type} {x : Except ε α} {f : α → Except ε β} {b : β}
+    (h : (x >>= f) = .ok b) : ∃ a, x = .ok a ∧ f a = .ok b := by
+  cases x with
+  | error _ => cases h
+  | ok a => exact ⟨a, rfl, h⟩
+
+private theorem except_mapError_ok {ε₁ ε₂ α : Type} {f : ε₁ → ε₂} {x : Except ε₁ α} {a : α}
+    (h : x.mapError f = .ok a) : x = .ok a := by
+  cases x with
+  | error _ => cases h
+  | ok v => cases h; rfl
+
+/-- `prepare` populates `p.table` from `Ix.Kernel.Admission.admitBinding hash p.binding`. -/
+private theorem prepare_admitBinding {env : Ixon.V3.Env} {limits : Ix.Kernel.Admission.Limits}
+    {p : Src.KernelFront.Prepared} (hp : Src.KernelFront.prepare env limits = .ok p) :
+    Ix.Kernel.Admission.admitBinding Src.KernelFront.hash p.binding = .ok p.table := by
+  unfold Src.KernelFront.prepare at hp
+  cases hb : env.binding with
+  | none =>
+    rw [hb] at hp
+    cases hp
+  | some b =>
+    rw [hb] at hp
+    dsimp only at hp
+    obtain ⟨table, htb_map, hp⟩ := except_bind_ok hp
+    have htb := except_mapError_ok htb_map
+    split at hp
+    · cases hp
+    · obtain ⟨_, _, hp⟩ := except_bind_ok hp
+      obtain ⟨_, _, hp⟩ := except_bind_ok hp
+      obtain ⟨_, _, hp⟩ := except_bind_ok hp
+      obtain ⟨_, _, hp⟩ := except_bind_ok hp
+      obtain ⟨_, _, hp⟩ := except_bind_ok hp
+      split at hp
+      · obtain ⟨_, _, hp⟩ := except_bind_ok hp
+        obtain ⟨_, _, hp⟩ := except_bind_ok hp
+        cases hp
+        exact htb
+      · obtain ⟨_, h, _⟩ := except_bind_ok hp
+        cases h
+
 /-- **The reading of an acceptance's prepared inputs** is the acceptance's reading. -/
 theorem readPrepared_of_acceptPrepared {env : Ixon.V3.Env} {limits : Ix.Kernel.Admission.Limits}
     {p : Src.KernelFront.Prepared}
     {q : { a : Src.KernelFront.Accepted // Src.KernelFront.AcceptedFrom env limits a }}
+    (htable : Ix.Kernel.Admission.admitBinding Src.KernelFront.hash p.binding = .ok p.table)
     (hq : Src.KernelFront.acceptPrepared env limits p = .ok q) :
     readPrepared env limits p = .ok (EnvReading.ofAccepted q.val) := by
-  unfold Src.KernelFront.acceptPrepared at hq
-  split at hq
-  · simp [throw, throwThe, MonadExceptOf.throw] at hq
-  · split at hq
+  have hfields : q.val.binding = p.binding ∧ q.val.pre = p.pre ∧
+      q.val.records = p.records ∧ q.val.table = p.table := by
+    unfold Src.KernelFront.acceptPrepared at hq
+    split at hq
+    · cases hq
     · split at hq
       · split at hq
-        · try simp only at hq
-          split at hq <;> simp [throw, throwThe, MonadExceptOf.throw] at hq
-        · rename_i constants hd
-          try simp only at hq
+        · dsimp only at hq
           split at hq
-          · simp [throw, throwThe, MonadExceptOf.throw] at hq
-          · rename_i kenv tier ha
-            try simp only at hq
-            split at hq
-            · simp [throw, throwThe, MonadExceptOf.throw] at hq
-            · try simp only at hq
-              split at hq
-              · simp [throw, throwThe, MonadExceptOf.throw] at hq
-              · simp only [pure, Except.pure, Except.ok.injEq] at hq
-                subst hq
-                unfold readPrepared
-                simp only [hd, readCore_of_tiered ha, bind, Except.bind, Except.mapError, pure,
-                  Except.pure]
-                simp only [EnvReading.ofAccepted, keyOf_eq]
-                rfl
-      · simp [throw, throwThe, MonadExceptOf.throw] at hq
-    · simp [throw, throwThe, MonadExceptOf.throw] at hq
+          · cases hq
+          · split at hq
+            · cases hq
+            · split at hq
+              · cases hq
+              · split at hq
+                · cases hq
+                · rename_i t hbind
+                  rw [htable] at hbind
+                  injection hbind with ht
+                  subst ht
+                  split at hq
+                  · cases hq
+                  · split at hq
+                    · cases hq
+                    · split at hq
+                      · cases hq
+                      · split at hq
+                        · cases hq
+                        · split at hq
+                          · cases hq
+                          · split at hq
+                            · cases hq
+                            · cases hq
+                              exact ⟨rfl, rfl, rfl, rfl⟩
+        · cases hq
+      · cases hq
+  obtain ⟨hbindEq, hpreEq, hrecEq, htabEq⟩ := hfields
+  obtain ⟨_, _, _, _, hblobsEq, hlimEq, hhintsEq⟩ := q.property
+  have hd : Ix.Kernel.Admission.decodeWithin limits p.records = .ok q.val.constants := by
+    simpa only [hlimEq, hrecEq] using q.val.decoded
+  have ha : Ix.Kernel.Admission.checkBytesTieredUsing (Src.KernelFront.preludeSource p.pre)
+      Src.KernelFront.hash p.binding limits p.records (Src.KernelFront.blobsOf env)
+      (Src.KernelFront.HintTable.of env.hints q.val.constants).lookup = .ok (q.val.env, q.val.tier) := by
+    simpa only [hpreEq, hbindEq, hlimEq, hrecEq, hblobsEq, hhintsEq] using q.val.accepted
+  unfold readPrepared
+  simp only [hd, readCore_of_tiered ha, bind, Except.bind, Except.mapError, pure, Except.pure]
+  simp only [EnvReading.ofAccepted, keyOf_eq, Src.KernelFront.Accepted.ctx, htabEq, hpreEq,
+    hblobsEq, hhintsEq]
 
 /-- **IxCK's acceptance is a reading**: `readEnv` returns the environment `accept` installed and
 the reader's keys of `accept`'s context. -/
@@ -180,7 +242,7 @@ theorem readEnv_of_accept {env : Ixon.V3.Env} {limits : Ix.Kernel.Admission.Limi
     | ok q =>
       simp only [hq, pure, Except.pure, Except.ok.injEq] at h
       subst h
-      exact readPrepared_of_acceptPrepared hq
+      exact readPrepared_of_acceptPrepared (prepare_admitBinding hp) hq
 
 /-- **The environment IxCK installed has a model in every set theory** (the kernel's
 model-existence theorem for the tiered entry's logical part, which every `Accepted` carries). -/
