@@ -47,7 +47,7 @@ open IxCC.AiurBackend.Blake2bSpec
    join7b join7b_toNat u64_add3_sound u64_add2_sound)
 
 open Internal
-open private mulE divE constrainEqE pack4U8Vars listNilE listConsE listNilP listConsP u8Idx pack7Expr pack3Expr pack4WordExpr wordToU8sBody cons4U8Body addrEqTailBody addrEqBody digestWordsEqAux digestWordsEqBody byteCrumbs4Body wVar rwVar bVar sVar letUnpackDigest digestToAddrBody addrToDigestBody prependDigestBody digestToStreamBody addrToStreamBody packRevAux packRevExpr take7Aux take7Body bytesEq8Body u64ToLeBody u64FromLeBody u64ToStreamBody u64FromStreamBody u32Of4 z8Expr blake3HashLeaf33Body blake3HashNode65B0Body blake3HashNode65Body blake3HashProj38Body blake3HashProj39Body blake3HashProjBody words8ToU64x4Body words8ToWordP4Body b2pAdd3XorRotrBody b2pAdd3XorRotr32Body b2pAdd3XorRotr16Body b2pAdd2XorRotr24Body b2pAdd2XorRotr63Body b2pGFnBody b2pRoundBody blake2bRound3Body b2pXorWordPU64Body b2pPermM b2pConstU64 b2pXorConstU64 b2m16Compress64Body pack16BytesModBody toFieldExpr isPlainExpr_toFieldExpr checkFnBody from IxCCAiur.BytesPrimCore
+open private mulE divE constrainEqE pack4U8Vars listNilE listConsE listNilP listConsP u8Idx pack7Expr pack3Expr pack4WordExpr wordToU8sBody cons4U8Body addrEqTailBody addrEqBody digestWordsEqAux digestWordsEqBody byteCrumbs4Body wVar rwVar bVar sVar letUnpackDigest digestToAddrBody addrToDigestBody prependDigestBody digestToStreamBody addrToStreamBody packRevAux packRevExpr take7Aux take7Body bytesEq8Body u64ToLeBody u64FromLeBody u64ToStreamBody u64FromStreamBody u32Of4 z8Expr blake3HashLeaf33Body blake3HashNode65B0Body blake3HashNode65Body blake3HashProj38Body blake3HashProj39Body blake3HashProjBody words8ToU64x4Body words8ToWordP4Body b2pAdd3XorRotrBody b2pAdd3XorRotr32Body b2pAdd3XorRotr16Body b2pAdd2XorRotr24Body b2pAdd2XorRotr63Body b2pGFnBody b2pRoundBody blake2bRound3Body blake2bRound4Body b2pXorWordPU64Body b2pPermM b2pConstU64 b2pXorConstU64 b2m16Compress64Body pack16BytesModBody toFieldExpr isPlainExpr_toFieldExpr checkFnBody from IxCCAiur.BytesPrimCore
 
 section B2RoundSoundness
 
@@ -830,6 +830,64 @@ theorem eval_blake2b_round3_base {world : World F} (fc : FieldCompatible F)
   obtain ⟨rfl, rfl⟩ := eval_var_symm (by solve_find) ed3
   obtain ⟨rfl, rfl⟩ := eval_var_symm (by solve_find) em2
   exact eval_b2p_round fc w cal3
+
+theorem eval_blake2b_round4_base {world : World F} (fc : FieldCompatible F)
+    (w : BytesPrimB2RoundWorld world) {s : Cryptix.CertiBlake2b.State}
+    {m0 m1 m2 m3 : Cryptix.CertiBlake2b.Block} {h h' : Heap F} {r : SourceValue F}
+    (ev : EvalFn world "BytesPrim::blake2b_round4"
+      [ .tuple [wordPV s.v0, wordPV s.v1, wordPV s.v2, wordPV s.v3]
+      , .tuple [u64v s.v4, u64v s.v5, u64v s.v6, u64v s.v7]
+      , .tuple [wordPV s.v8, wordPV s.v9, wordPV s.v10, wordPV s.v11]
+      , .tuple [u64v s.v12, u64v s.v13, u64v s.v14, u64v s.v15]
+      , block128PV m0, block128PV m1, block128PV m2, block128PV m3 ] h r h') :
+    let s1 := Cryptix.CertiBlake2b.roundDiag (Cryptix.CertiBlake2b.roundCol s m0) m0
+    let s2 := Cryptix.CertiBlake2b.roundDiag (Cryptix.CertiBlake2b.roundCol s1 m1) m1
+    let s3 := Cryptix.CertiBlake2b.roundDiag (Cryptix.CertiBlake2b.roundCol s2 m2) m2
+    let s4 := Cryptix.CertiBlake2b.roundDiag (Cryptix.CertiBlake2b.roundCol s3 m3) m3
+    r = state4PV s4 ∧ h' = h := by
+  have hfn := hasFn_of_mem w.toBytesPrimBaseWorld "BytesPrim::blake2b_round4"
+    ["va", "vb", "vc", "vd", "m0", "m1", "m2", "m3"]
+    (toFieldExpr (blake2bRound4Body "BytesPrim::")) (by simp [expectedBytesPrimFns])
+  obtain ⟨_, body⟩ := evalFn_plain_inv hfn (isPlainExpr_toFieldExpr (by decide)) ev
+  simp only [blake2bRound4Body, toFieldExpr, callE, vE,
+    Aiur.Generic.Expr.map, Aiur.Generic.Pattern.map, List.map] at body
+  obtain ⟨_, _, _, _, _, ev1, k1⟩ := evalExpr_let_tuple4_inv body
+  obtain ⟨_, _, _, _, _, _, _, _, _, _, ea1, eb1, ec1, ed1, em0, cal1⟩ := evalExpr_call5_inv ev1
+  obtain ⟨rfl, rfl⟩ := eval_var_symm (by solve_find) ea1
+  obtain ⟨rfl, rfl⟩ := eval_var_symm (by solve_find) eb1
+  obtain ⟨rfl, rfl⟩ := eval_var_symm (by solve_find) ec1
+  obtain ⟨rfl, rfl⟩ := eval_var_symm (by solve_find) ed1
+  obtain ⟨rfl, rfl⟩ := eval_var_symm (by solve_find) em0
+  obtain ⟨hs1, rfl⟩ := eval_b2p_round fc w cal1
+  simp only [state4PV, Value.tuple.injEq, List.cons.injEq, and_true] at hs1
+  rcases hs1 with ⟨rfl, rfl, rfl, rfl⟩
+  obtain ⟨_, _, _, _, _, ev2, k2⟩ := evalExpr_let_tuple4_inv k1
+  obtain ⟨_, _, _, _, _, _, _, _, _, _, ea2, eb2, ec2, ed2, em1, cal2⟩ := evalExpr_call5_inv ev2
+  obtain ⟨rfl, rfl⟩ := eval_var_symm (by solve_find) ea2
+  obtain ⟨rfl, rfl⟩ := eval_var_symm (by solve_find) eb2
+  obtain ⟨rfl, rfl⟩ := eval_var_symm (by solve_find) ec2
+  obtain ⟨rfl, rfl⟩ := eval_var_symm (by solve_find) ed2
+  obtain ⟨rfl, rfl⟩ := eval_var_symm (by solve_find) em1
+  obtain ⟨hs2, rfl⟩ := eval_b2p_round fc w cal2
+  simp only [state4PV, Value.tuple.injEq, List.cons.injEq, and_true] at hs2
+  rcases hs2 with ⟨rfl, rfl, rfl, rfl⟩
+  obtain ⟨_, _, _, _, _, ev3, k3⟩ := evalExpr_let_tuple4_inv k2
+  obtain ⟨_, _, _, _, _, _, _, _, _, _, ea3, eb3, ec3, ed3, em2, cal3⟩ := evalExpr_call5_inv ev3
+  obtain ⟨rfl, rfl⟩ := eval_var_symm (by solve_find) ea3
+  obtain ⟨rfl, rfl⟩ := eval_var_symm (by solve_find) eb3
+  obtain ⟨rfl, rfl⟩ := eval_var_symm (by solve_find) ec3
+  obtain ⟨rfl, rfl⟩ := eval_var_symm (by solve_find) ed3
+  obtain ⟨rfl, rfl⟩ := eval_var_symm (by solve_find) em2
+  obtain ⟨hs3, rfl⟩ := eval_b2p_round fc w cal3
+  simp only [state4PV, Value.tuple.injEq, List.cons.injEq, and_true] at hs3
+  rcases hs3 with ⟨rfl, rfl, rfl, rfl⟩
+  obtain ⟨_, _, _, _, _, _, _, _, _, _, ea4, eb4, ec4, ed4, em3, cal4⟩ := evalExpr_call5_inv k3
+  obtain ⟨rfl, rfl⟩ := eval_var_symm (by solve_find) ea4
+  obtain ⟨rfl, rfl⟩ := eval_var_symm (by solve_find) eb4
+  obtain ⟨rfl, rfl⟩ := eval_var_symm (by solve_find) ec4
+  obtain ⟨rfl, rfl⟩ := eval_var_symm (by solve_find) ed4
+  obtain ⟨rfl, rfl⟩ := eval_var_symm (by solve_find) em3
+  exact eval_b2p_round fc w cal4
 
 
 end B2RoundSoundness

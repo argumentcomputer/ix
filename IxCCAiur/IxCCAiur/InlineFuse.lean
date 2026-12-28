@@ -570,18 +570,6 @@ def isColdOutlinedJp (profileRows : Std.HashMap String Nat) (fnName : String) (s
            (decide (pRows ≥ 400000) && (decide (sz > 64) || hasMatch)))
       | _, _ => false
 
-def inlineNodeLimit (maxInlineNodes maxSingleCallJpNodes maxSingleCallFunNodes : Nat)
-    (callCounts : Std.HashMap String Nat) (f : Fn)
-    (profileRows : Std.HashMap String Nat := {}) : Nat :=
-  let cnt := callCounts.getD f.name 0
-  if cnt == 1 then
-    if f.name.startsWith "j" then max maxInlineNodes maxSingleCallJpNodes
-    else if f.name.startsWith "f" then max maxInlineNodes maxSingleCallFunNodes
-    else maxInlineNodes
-  else if cnt == 2 && isHotLockstepJp profileRows f.name then
-    max maxInlineNodes maxHotTwoCallJpNodes
-  else maxInlineNodes
-
 /-- Maximum AST node size for post-lowering fusion of an unmarked (`isInline = false`)
 non-recursive single-call join point `j*` outside wide (`≥ 4`-arm) switch arm tail-calls. -/
 def maxUnmarkedSingleJpNodes : Nat := 320
@@ -991,16 +979,30 @@ private def reachesSelf (adj : Std.HashMap String (List String)) (fuel : Nat) (t
         go n' (visited.insert nm) (next ++ rest)
   go fuel {} (adj.getD target [])
 
-/-- True iff `f` is a branch-free unmarked user wrapper `f*` whose only calls are qualified
-library primitives (`BytesPrim::*`, `IxCodec::*`, `Blake3::*`, `KernelPrim::*`), such as
-`pack16BytesMod` or `compress64Words32`, so inlining it removes pure adapter rows and lets
-peephole simplification cancel intermediate struct packing/unpacking. -/
+/-- True iff `f` is an unmarked user wrapper `f*` (at most 2-arm `Option`/`Bool` matches) whose
+only calls are qualified library primitives (`BytesPrim::*`, `IxCodec::*`, `Blake3::*`,
+`KernelPrim::*`), such as `pack16BytesMod` or `compress64Words32`, so inlining it removes pure
+adapter rows and lets peephole simplification cancel intermediate struct packing/unpacking. -/
 def isPureLibWrapper (f : Fn) : Bool :=
   unmarkedFunCandidateName f.name &&
-  !exprHasWideMatch 2 f.body &&
+  !exprHasWideMatch 3 f.body &&
   exprNodes f.body ≤ maxLibWrapperNodes &&
   let callees := (collectCalledNames {} f.body).toList
   !callees.isEmpty && callees.all (fun nm => Lower.hasDoubleColon nm.toList)
+
+def inlineNodeLimit (maxInlineNodes maxSingleCallJpNodes maxSingleCallFunNodes : Nat)
+    (callCounts : Std.HashMap String Nat) (f : Fn)
+    (profileRows : Std.HashMap String Nat := {}) : Nat :=
+  let cnt := callCounts.getD f.name 0
+  if cnt == 1 then
+    if f.name.startsWith "j" then max maxInlineNodes maxSingleCallJpNodes
+    else if f.name.startsWith "f" then max maxInlineNodes maxSingleCallFunNodes
+    else maxInlineNodes
+  else if cnt == 2 && isHotLockstepJp profileRows f.name then
+    max maxInlineNodes maxHotTwoCallJpNodes
+  else if isPureLibWrapper f then
+    max maxInlineNodes maxLibWrapperNodes
+  else maxInlineNodes
 
 /-- Map each single-call (`cnt == 1`) function/join point to its unique live caller name. -/
 def collectSingleCallers (live : List Fn) (callCounts : Std.HashMap String Nat) :
@@ -1538,13 +1540,15 @@ def hoistMatchTailCallsFns (fns : List Fn) (counter : Nat) : List Fn × Nat :=
     let (body', c') := (hoistMatchTailCallM f.body).run c
     (acc ++ [{ f with body := body' }], c')
 
-/-- Full pre-peephole un-CPS tail-call hoisting + inline + known-constructor fold + ANF
+/-- Full pre-peephole iterated un-CPS tail-call hoisting + inline + known-constructor fold + ANF
 let-flatten + `Peephole.rewriteExpr` + post-peephole constant `u32_of_field` fold pass. -/
 def optimizeFns (fns : List Fn) (profileRows : Std.HashMap String Nat := {}) : List Fn :=
   let (r0, c0) := hoistMatchTailCallsFns fns 0
   let (r1, c1) := inlineAndFoldOnce r0 c0 profileRows
-  let (r2, c2) := inlineAndFoldOnce r1 c1 profileRows
-  let (r3, _) := inlineAndFoldOnce r2 c2 profileRows
+  let (r1h, c1h) := hoistMatchTailCallsFns r1 c1
+  let (r2, c2) := inlineAndFoldOnce r1h c1h profileRows
+  let (r2h, c2h) := hoistMatchTailCallsFns r2 c2
+  let (r3, _) := inlineAndFoldOnce r2h c2h profileRows
   r3.map fun f =>
     let flat := flattenLets 4096 (simpExpr 32 [] [] [] f.body)
     { f with body := foldConstU32OfField (rewriteExpr (simpExpr 32 [] [] [] flat)) }

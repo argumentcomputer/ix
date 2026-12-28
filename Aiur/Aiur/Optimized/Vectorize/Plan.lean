@@ -67,7 +67,7 @@ private theorem sum_map_const {α : Type} (xs : List α) (c : Nat) :
     (xs.map fun _ => c).sum = xs.length * c := by
   induction xs with
   | nil => simp
-  | cons _ rest ih => simp [ih, Nat.succ_mul, Nat.add_comm]
+  | cons _ rest ih => simp [Nat.succ_mul, Nat.add_comm]
 
 private theorem shiftExpr_zero (p : Circuit.ArithExpr F) : shiftExpr 0 p = p := by
   induction p with
@@ -227,7 +227,7 @@ theorem lowerVectorizedChip_lookups_length [Field F] (callableId : String → Na
 for any `K ≥ 1`, horizontal `K`-lane lowering preserves the exact maximum AIR constraint degree
 of `MultiStarkSpec.lowerSingleChip`. -/
 theorem lowerVectorizedChip_maxAirDegree [Field F] (callableId : String → Nat)
-    (chip : Circuit.Chip F) (activationCol : Nat) {K : Nat} (hK : 1 ≤ K) :
+    (chip : Circuit.Chip F) (activationCol : Nat) {K : Nat} (_hK : 1 ≤ K) :
     maxAirDegree (lowerVectorizedChip callableId chip activationCol K).constraints =
       maxAirDegree (MultiStarkSpec.lowerSingleChip callableId chip activationCol).constraints := by
   unfold lowerVectorizedChip
@@ -1159,7 +1159,7 @@ theorem VectorizedPlan.checkMemo_sound (vplan : VectorizedPlan source id)
             by_cases hz : (Balance.accumulator (fun c => decide (source.MapClaim c)) root
                 rowRules.flatten).isZero = true
             · exact hz
-            · simp only [hz, ↓reduceIte] at hcheck; cases hcheck
+            · simp only [hz] at hcheck; cases hcheck
           have hlift : ∀ (rs : List (VecPlanRow F)) (rrs : List (List (RuleClaims (Message F) × Int))),
               rs.mapM (vplan.weighRow rom) = .ok rrs →
               ∃ opts, (vplan.liftWeightedRows rs).mapM (vplan.base.weigh rom) = .ok opts ∧
@@ -1257,6 +1257,7 @@ def vecPlanPhysicalRowCount (name : String) (rows : List (VecPlanRow F)) : Nat :
     | .vectorized r _ => r.chip == name
     | .scalar _ => false).length
 
+omit [Field F] [DecidableEq F] in
 private theorem filter_vecPlan_scalar_map (name : String) (ws : List (WeightedRow F)) :
     (ws.map VecPlanRow.scalar).filter (fun
       | .vectorized r _ => r.chip == name
@@ -1517,7 +1518,7 @@ theorem VectorizedPlan.packWeightedRows_complete (vplan : VectorizedPlan source 
                     ⟨e.orig.name, List.replicate act.numVars 0⟩ := by
                   rw [hunpackM, List.getElem?_eq_none hge]
                 have hzeroAssign : (⟨e.orig.name, List.replicate act.numVars 0⟩ : Row F).assignment e.orig.numVars = 0 := by
-                  simp only [Row.assignment, Scalar.Circuit.Row.assignment]
+                  simp only [Scalar.Circuit.Row.assignment]
                   have hlt : e.orig.numVars < act.numVars := by simp [act, Activation.compile]
                   simp [hlt]
                 rw [hmultM, hmultVal]
@@ -1872,12 +1873,81 @@ def airExprNodes : MultiStarkSpec.AirExpr F → Nat
   | .neg a => 1 + airExprNodes a
   | .add a b | .sub a b | .mul a b => 1 + airExprNodes a + airExprNodes b
 
-/-- Conservative total expression node count of a compiled circuit. -/
+/-- Hash-consing key for bottom-up `AirExpr` DAG interning (matches `multi_stark::graph::Interner`
+without requiring `[Hashable F]`: distinct field constants are interned in an array pool). -/
+private inductive AirDagKey where
+  | const (idx : Nat)
+  | main (col : Nat)
+  | mainNext (col : Nat)
+  | preprocessed (col : Nat)
+  | isFirstRow
+  | isLastRow
+  | isTransition
+  | add (a b : Nat)
+  | sub (a b : Nat)
+  | mul (a b : Nat)
+  | neg (a : Nat)
+  deriving BEq, Hashable
+
+private structure AirDagState (F : Type) where
+  consts : Array F := #[]
+  intern : Std.HashMap AirDagKey Nat := {}
+  nextId : Nat := 0
+
+private def internAirDagKey (k : AirDagKey) : StateM (AirDagState F) Nat := do
+  let st ← get
+  match st.intern.get? k with
+  | some id => pure id
+  | none =>
+      let id := st.nextId
+      set { st with intern := st.intern.insert k id, nextId := id + 1 }
+      pure id
+
+private def internAirDag : MultiStarkSpec.AirExpr F → StateM (AirDagState F) Nat
+  | .const c => do
+      let st ← get
+      let cIdx ←
+        match st.consts.findIdx? fun x => decide (x = c) with
+        | some i => pure i
+        | none =>
+            let i := st.consts.size
+            set { st with consts := st.consts.push c }
+            pure i
+      internAirDagKey (.const cIdx)
+  | .main i => internAirDagKey (.main i)
+  | .mainNext i => internAirDagKey (.mainNext i)
+  | .preprocessed i => internAirDagKey (.preprocessed i)
+  | .isFirstRow => internAirDagKey .isFirstRow
+  | .isLastRow => internAirDagKey .isLastRow
+  | .isTransition => internAirDagKey .isTransition
+  | .neg a => do
+      let ia ← internAirDag a
+      internAirDagKey (.neg ia)
+  | .add a b => do
+      let ia ← internAirDag a
+      let ib ← internAirDag b
+      internAirDagKey (.add ia ib)
+  | .sub a b => do
+      let ia ← internAirDag a
+      let ib ← internAirDag b
+      internAirDagKey (.sub ia ib)
+  | .mul a b => do
+      let ia ← internAirDag a
+      let ib ← internAirDag b
+      internAirDagKey (.mul ia ib)
+
+/-- Exact interned DAG node count of a compiled circuit (matches `multi_stark::graph::Interner`,
+which interns lookup expressions before zero constraints, avoiding exponential tree overcounting
+on shared subexpressions while staying a sound upper bound on the Protocol v6/v7 VK `u16` limit). -/
 def compiledCircuitNodes (cc : MultiStarkSpec.CompiledCircuit F) : Nat :=
-  let cNodes := (cc.constraints.map airExprNodes).sum
-  let lNodes := (cc.lookups.map fun l =>
-    airExprNodes l.multiplicity + (l.args.map airExprNodes).sum).sum
-  cNodes + lNodes
+  let go : StateM (AirDagState F) Unit := do
+    for l in cc.lookups do
+      let _ ← internAirDag l.multiplicity
+      for arg in l.args do
+        let _ ← internAirDag arg
+    for c in cc.constraints do
+      let _ ← internAirDag c
+  (go.run {}).2.nextId
 
 /-- Live-DAG base scratch slot estimate from stage-1 column width and constraint node count. -/
 def baseDagLiveSlots (main nodes : Nat) : Nat :=
