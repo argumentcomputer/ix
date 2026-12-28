@@ -59,6 +59,11 @@ import IxOS.Util.Sort
 import IxOS.Util.Bytes
 import IxOS.Shell
 import IxOS.Steward
+import IxOS.Json
+import IxOS.JsonProof
+import IxOS.AgentEdit
+import IxOS.AgentProto
+import IxOS.Agent
 import IxOS.GpuIR
 import IxOS.GpuPoseidon2
 import IxOS.GpuSpirv
