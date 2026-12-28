@@ -496,8 +496,10 @@ IxOS GPU compute applies the same isolated-driver, zero-DMA-UAF, capability-atte
 | `IxOS.StandaloneElf` | Pure-Ix zero-`NatLib` static Linux x86-64 ELF64 writer (`emitStandaloneElf`) reusing verified `patchImageText` so any `.ixsip` can also run directly on Linux |
 | `IxOS.NativeCompile` / `ixos-compile-native` | Self-hosted 100% static zero-libc `.o → .ixsip` / `.ixsip → ELF64` compiler CLI (`IxOS/scripts/build_native_ixos_compile.sh`, `IxOS/tender/native_compile_cli.c`), compiled directly via `ixcc` (`0` undefined symbols, bit-for-bit identical to host `ixos-compile`) |
 | `IxOS.ElfPackSip` | 100% pure-Ix live in-OS `.o → .ixsip` Packer SIP (`runElfPackActor`): reads `.o` chunks over `DirCap`, packs via `IxOS.ElfPack.packElfList` inside its multi-slab heap, writes `.ixsip` back over `DirCap`, streams it into the live Monitor via `stageCodeChunk`, and spawns the freshly packed SIP live |
+| `IxOS.PreIxon` / `IxOS.PreIxonProof` | Pure-`Init`, compact, readable, syntax-agnostic, content-addressed pre-elaboration IR (`.ixp`, magic `"IXPR"` v1): 12-constructor `PreExpr` + extensible `PreExpr.form` (zero hardcoded macros/tactics), 4-constructor `PreDecl`, de Bruijn locals with α-invariant `IxOS.Blake3` content hashing, canonical binary codec, readable S-expr printer/parser, and proved α-invariance & binary codec roundtrip theorems |
 | `IxOS.SelfHost.*` / `ixcc-native` | Self-hosted 100% static zero-libc 32-stage `Ixon → x86-64 ELF64 / .ixsip` compiler backend (`IxOS/scripts/build_native_ixcc.sh`, `IxOS/tender/native_ixcc_cli.c`), verified to a 100% bit-for-bit Stage 2 == Stage 3 self-hosting bootstrap fixed point (`--bootstrap`) with zero Lean runtime and zero libc |
 | `IxOS.DevCompiler.*` / `ixcc-dev` | Fast development compiler (`Abi`, `X86Emit`, `IxonDecode`, `UnitCompile`, `Proof`) with **per-Ixon-definition separate compilation** and two-level content caching (`L1` `(addr, prof, flags)` → `L2` body-independent `templateHash` over AST-canonicalized ref indices + `CalleeSig`s, proved in `IxOS.DevCompiler.Proof`). Compiles each reachable constant in parallel via pure-Ix `devCompileUnitRun` into relocatable `.ixobj` (`"IXDO"\x01`), links in `< 1 ms` with D20 binary-search closure dispatch and a 19 KiB zero-libc uniform runtime (`ixdev_rt.c`), and emits `.o`, `.ixsip` (`--ixos` fuel + slab), or static seccomp `--exe [--stdin]` (`140 MB` `dev_unit.ixe` compiles in **91 ms cold / 33 ms warm** vs. `190,674 ms` in `ixcc-native --no-opt`) |
+| `IxOS.SelfHost.StageLeanToPreIxon` / `StagePreIxonElab` / `lean-frontend-native` | Self-hosted 100% static zero-libc 3-stage `Lean → PreIxon (.ixp) → Ixon (.ixe)` frontend (`IxOS/scripts/build_native_lean_frontend.sh`, `IxOS/tender/native_lean_frontend_cli.c`), supporting full Lean compilation, `--emit-pre` (`.ixp`), `--show-pre` (readable S-expr), and syntax-agnostic `--from-pre` / `--from-pre-sexpr` elaboration directly into role-bound `0xE5` `.ixe` |
 | `ixos-compile` (`IxOSCompile.Main`) | Host CLI: `pack <in.o> -o <out.ixsip> [--entry ...] [--param <word\|frozen\|owned\|chan-send\|chan-recv>:<hex64>] [--ret <hex64>] [--sign-recheck <ed25519SeedHex64>] [--stark-proof <vkHex64> <claimFile> <proofFile>] [--standalone-elf <out.elf>]`, `keygen <ed25519SeedHex64>`, `elf <in.ixsip> -o <out.elf>`, `inspect <in.ixsip>` |
 | `ixosd` (`IxOSDaemon.Main` + `IxOS/tender/`) | Multi-core living runtime daemon (`--cores N`, defaulting to host CPU count; `--slabs N`, `--fuel-quantum N`, `--socket PATH`, `--store-dir PATH`, `--mount PATH [--mount-ro]`, `--net-loopback \| --net-allow-all`, `--net-port-range MIN:MAX`, `--gpu-dev <path\|auto\|sw>`, `--pinned-vk HEX64`, `--stark-verifier PATH`, `--dev-allow-unsigned`), executing verified `MonitorState.step` + `AdmissionVerify` on the Monitor thread while $K$ CPU-pinned worker pthreads save/restore full GPR + XMM (`xmm0..xmm15`) context, enforce `IXOS_IO_GPU_{MMAP,MUNMAP}_BO` & the vendor-gated DRM ioctl allowlist (`IxOS/tender/ixos_gpu_hw.h`), and run native `.pure`, `.monadic`, `.monadicStep`, and persistent-heap `.actor` `.ixsip` code |
 | `ixosctl` (`IxOSCtl.Main`) | Control-plane CLI over `ixosd`'s Unix socket: `ping`, `account`, `load`, `lookup`, `spawn`, `spawn-pair`, `spawn-bidir`, `spawn-fs`, `spawn-fs-bidir`, `spawn-net`, `spawn-net-bidir`, `spawn-gpu`, `spawn-gpu-bidir`, `open-chan`, `ps`, `memstat`, `kill`, `kill-account`, `shutdown` |
@@ -736,14 +738,17 @@ nix develop --command bash IxOS/demos/run_selfhost_backend_demo.sh
 nix develop --command bash IxOS/scripts/build_native_ixcc_dev.sh
 nix develop --command bash IxOS/demos/run_ixcc_dev_demo.sh
 
-# Build & verify the 100% static zero-libc self-hosted Lean frontend (`lean-frontend-native`):
+# Build & verify the 100% static zero-libc self-hosted Lean -> PreIxon -> Ixon frontend (`lean-frontend-native`):
 #   - 3 decoupled pure-Ix stages compiled natively by `ixcc-native` with 0 undefined symbols:
-#     `StageLeanParse` (`fe0_`), `StageLeanElab` (`fe1_`), `StageIxeEmit` (`fe2_`)
-#   - emits role-bound authenticated Ixon `.ixe` format-5 (`0xE5` + `0xE8 0x03` RoleTable)
-#     with computable `Nat.rec` core arithmetic (`Nat.pred`/`add`/`sub`/`mul`/`pow`/`beq`/`ble`)
+#     `StageLeanToPreIxon` (`fe0_`: Lean text -> PreIxon `.ixp` / S-expr),
+#     `StagePreIxonElab` (`fe1_`: PreIxon `.ixp` / S-expr -> IxonLite),
+#     `StageIxeEmit` (`fe2_`: IxonLite -> role-bound `.ixe` format-5 `0xE5` + `0xE8 0x03` RoleTable)
+#   - supports `--emit-pre`, `--show-pre`, `--from-pre`, `--from-pre-sexpr`, and computable
+#     `Nat.rec` core arithmetic (`Nat.pred`/`add`/`sub`/`mul`/`pow`/`beq`/`ble`)
 #   - `run_lean_frontend_demo.sh` exercises 100% zero-host-Lean compilation (`source.lean` ->
-#     `lean-frontend-native` -> `ixcc-native --exe` standalone static ELF, 5 fail-closed negative
-#     controls, and live `.ixsip` execution on 4-core static zero-libc `ixosd-native` with 0 leaks)
+#     `lean-frontend-native` -> `ixcc-native --exe` standalone static ELF, 7 fail-closed negative
+#     controls, live `.ixsip` execution on 4-core static zero-libc `ixosd-native` with 0 leaks,
+#     bit-for-bit `--from-pre` / `--from-pre-sexpr` equivalence, and pure hand-authored PreIxon S-expr)
 nix develop --command bash IxOS/scripts/build_native_lean_frontend.sh
 bash IxOS/demos/run_lean_frontend_demo.sh
 

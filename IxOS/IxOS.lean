@@ -61,6 +61,8 @@ import IxOS.Shell
 import IxOS.Steward
 import IxOS.Json
 import IxOS.JsonProof
+import IxOS.PreIxon
+import IxOS.PreIxonProof
 import IxOS.AgentEdit
 import IxOS.AgentProto
 import IxOS.Agent

@@ -1,10 +1,13 @@
 #!/usr/bin/env bash
 # Build 100% static, zero-libc, zero-Lean-runtime `IxOS/.lake/build/bin/lean-frontend-native`
 #
-# Links the 3 pure-Ix self-hosted Lean frontend stages:
-#   - Stage F0 (`fe0_`, `IxOS.SelfHost.StageLeanParse.stageLeanParseRun`): Lean source -> Stx wire
-#   - Stage F1 (`fe1_`, `IxOS.SelfHost.StageLeanElab.stageLeanElabRun`):   Stx wire -> LiteEnvWire
-#   - Stage F2 (`fe2_`, `IxOS.SelfHost.StageIxeEmit.stageIxeEmitRun`):     LiteEnvWire -> .ixe (0xE5/0xE4)
+# Links the 3 pure-Ix self-hosted Lean -> PreIxon -> Ixon frontend stages:
+#   - Stage F0 (`fe0_`, `IxOS.SelfHost.StageLeanToPreIxon.stageLeanToPreIxonRun`):
+#       Lean surface text -> PreIxon (`.ixp` binary or readable S-expr)
+#   - Stage F1 (`fe1_`, `IxOS.SelfHost.StagePreIxonElab.stagePreIxonElabRun`):
+#       PreIxon (`.ixp` or S-expr) -> LiteEnvWire (elaborated IxonLite)
+#   - Stage F2 (`fe2_`, `IxOS.SelfHost.StageIxeEmit.stageIxeEmitRun`):
+#       LiteEnvWire -> role-bound authenticated `.ixe` (0xE5/0xE4)
 #
 # Usage:
 #   IxOS/scripts/build_native_lean_frontend.sh [--force] [--opt] [--compiler ixcc-native|ixcc]
@@ -29,7 +32,7 @@ while [[ $# -gt 0 ]]; do
         --compiler)
             COMPILER_CHOICE="$2"; shift 2 ;;
         -h|--help)
-            sed -n '2,12p' "$0"; exit 0 ;;
+            sed -n '2,15p' "$0"; exit 0 ;;
         *)
             echo "Unknown argument: $1" >&2; exit 2 ;;
     esac
@@ -74,6 +77,17 @@ LEAN_OUT="$IXOS_DIR/.lake/build/native/ixcc/lean"
 OUT_BIN="$IXOS_DIR/.lake/build/bin/lean-frontend-native"
 mkdir -p "$BUILD" "$LEAN_OUT/IxOS/SelfHost" "$(dirname "$OUT_BIN")"
 
+# 0. Ensure pure-Init `IxOS.PreIxon` is built and symlinked into `$LEAN_OUT/IxOS/`.
+PREIXON_SRC="$IXOS_DIR/IxOS/PreIxon.lean"
+PREIXON_OLEAN="$IXOS_DIR/.lake/build/lib/lean/IxOS/PreIxon.olean"
+if [[ "$FORCE" -eq 1 || ! -f "$PREIXON_OLEAN" || "$PREIXON_SRC" -nt "$PREIXON_OLEAN" ]]; then
+    echo "=== Building IxOS.PreIxon (--wfail) ==="
+    (cd "$REPO_ROOT" && lake -d IxOS build --wfail IxOS.PreIxon)
+fi
+for f in "$IXOS_DIR"/.lake/build/lib/lean/IxOS/*.olean; do
+    [[ -f "$f" ]] && ln -sf "$f" "$LEAN_OUT/IxOS/"
+done
+
 BASE_LP="$(cd "$REPO_ROOT" && lake env printenv LEAN_PATH)"
 IXCC_LP="$(cd "$IXCC_DIR" && lake env printenv LEAN_PATH)"
 MERGED_LP="${LEAN_OUT}:${IXCC_LP}:${BASE_LP}"
@@ -114,23 +128,28 @@ verify_static_elf() {
     fi
 }
 
-# 1. Compile pure-Ix Lean frontend stage modules (`-DwarningAsError=true`).
-FE_MODS=(WireBuf V3EnvCodec LiteWire IxeEmit StageLeanParse StageLeanElab StageIxeEmit)
+# 1. Compile pure-Ix frontend stage modules (`-DwarningAsError=true`).
+FE_MODS=(WireBuf V3EnvCodec LiteWire IxeEmit LeanToPreIxon StageLeanToPreIxon PreIxonToElab StagePreIxonElab StageIxeEmit)
 for mod in "${FE_MODS[@]}"; do
     src="$IXOS_DIR/IxOS/SelfHost/${mod}.lean"
     olean="$LEAN_OUT/IxOS/SelfHost/${mod}.olean"
-    if [[ "$FORCE" -eq 1 || ! -f "$olean" || "$src" -nt "$olean" ]]; then
+    pre_stale=0
+    case "$mod" in
+        LeanToPreIxon|StageLeanToPreIxon|PreIxonToElab|StagePreIxonElab)
+            [[ "$PREIXON_OLEAN" -nt "$olean" ]] && pre_stale=1 ;;
+    esac
+    if [[ "$FORCE" -eq 1 || ! -f "$olean" || "$src" -nt "$olean" || "$pre_stale" -eq 1 ]]; then
         echo "=== Compiling IxOS.SelfHost.${mod} (-DwarningAsError=true) ==="
         (cd "$REPO_ROOT" && LEAN_PATH="$MERGED_LP" lake env lean -DwarningAsError=true \
             -R "$IXOS_DIR" -o "$olean" "$src")
     fi
 done
 
-STAGE_NAMES=(parse elab emit)
-STAGE_MODS=(StageLeanParse StageLeanElab StageIxeEmit)
+STAGE_NAMES=(preixon preelab emit)
+STAGE_MODS=(StageLeanToPreIxon StagePreIxonElab StageIxeEmit)
 STAGE_ROOTS=(
-    IxOS.SelfHost.StageLeanParse.stageLeanParseRun
-    IxOS.SelfHost.StageLeanElab.stageLeanElabRun
+    IxOS.SelfHost.StageLeanToPreIxon.stageLeanToPreIxonRun
+    IxOS.SelfHost.StagePreIxonElab.stagePreIxonElabRun
     IxOS.SelfHost.StageIxeEmit.stageIxeEmitRun
 )
 NUM_STAGES=3
@@ -178,20 +197,24 @@ done
 for pid in "${exp_pids[@]}"; do
     wait "$pid"
 done
-ls -lh "$BUILD/fe0_parse.ixe" "$BUILD/fe1_elab.ixe" "$BUILD/fe2_emit.ixe"
+ls -lh "$BUILD/fe0_preixon.ixe" "$BUILD/fe1_preelab.ixe" "$BUILD/fe2_emit.ixe"
 
 comp_pids=()
 for ((i = 0; i < NUM_STAGES; i++)); do
     sname="${STAGE_NAMES[$i]}"
     sroot="${STAGE_ROOTS[$i]}"
     ixe="$BUILD/fe${i}_${sname}.ixe"
-    raw_o="$BUILD/fe${i}_raw.o"
+    raw_o="$BUILD/fe${i}_${sname}_raw.o"
+    # Reuse legacy fe2_raw.o cache if present and up to date for unchanged StageIxeEmit
+    if [[ "$i" -eq 2 && ! -f "$raw_o" && -f "$BUILD/fe2_raw.o" && ! "$ixe" -nt "$BUILD/fe2_raw.o" ]]; then
+        cp -p "$BUILD/fe2_raw.o" "$raw_o"
+    fi
     if [[ "$FORCE" -eq 1 || ! -f "$raw_o" || "$ixe" -nt "$raw_o" ]]; then
-        echo "=== Compiling fe${i}_${sname}.ixe -> fe${i}_raw.o via ${COMPILER_CHOICE} (${OPT_FLAG}) ==="
+        echo "=== Compiling fe${i}_${sname}.ixe -> fe${i}_${sname}_raw.o via ${COMPILER_CHOICE} (${OPT_FLAG}) ==="
         (
             st0="$(date +%s)"
             if [[ "$COMPILER_CHOICE" == "ixcc-native" ]]; then
-                "$COMP_BIN" compile "$OPT_FLAG" --stats \
+                "$COMP_BIN" compile "$OPT_FLAG" --heap-mb 98304 --stats \
                     --root "$sroot" \
                     "$ixe" \
                     -o "$raw_o" > "$BUILD/fe${i}.log" 2>&1
@@ -232,10 +255,12 @@ fi
 echo "=== 3. Verifying 0 undefined symbols & prefixing (fe0_, fe1_, fe2_) ==="
 FE_OBJS=()
 for ((i = 0; i < NUM_STAGES; i++)); do
-    verify_zero_undefs "$BUILD/fe${i}_raw.o"
-    objcopy --prefix-symbols="fe${i}_" "$BUILD/fe${i}_raw.o" "$BUILD/fe${i}.o"
+    sname="${STAGE_NAMES[$i]}"
+    raw_o="$BUILD/fe${i}_${sname}_raw.o"
+    verify_zero_undefs "$raw_o"
+    objcopy --prefix-symbols="fe${i}_" "$raw_o" "$BUILD/fe${i}.o"
     FE_OBJS+=("$BUILD/fe${i}.o")
-    echo "  Verified fe${i}_raw.o: 0 undefined symbols ($(stat -c%s "$BUILD/fe${i}_raw.o") bytes) -> prefixed fe${i}_"
+    echo "  Verified fe${i}_${sname}_raw.o: 0 undefined symbols ($(stat -c%s "$raw_o") bytes) -> prefixed fe${i}_"
 done
 
 # 4. Compile freestanding zero-libc runtime & CLI objects.

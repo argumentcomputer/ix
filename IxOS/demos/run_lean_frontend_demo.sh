@@ -11,15 +11,21 @@ set -euo pipefail
 #   Suite 1: Verify `lean-frontend-native`, `ixcc-native`, and `ixosd-native` are 100% static
 #            zero-libc ELF64 binaries (`readelf -lW` + `ldd`) with ZERO host Lean runtime.
 #   Suite 2: Compile a Lean module (inductives, structures, recursion, Nat arithmetic `+`/`*`/`-`/`==`,
-#            and `by rfl` theorems) through `lean-frontend-native` -> role-bound `.ixe` (`0xE5`) ->
-#            `ixcc-native compile --exe` -> execute the generated standalone static zero-libc
-#            seccomp-confined Linux binary and assert exact output `115`.
+#            and `by rfl` theorems) through `lean-frontend-native` (Lean -> PreIxon -> Ixon) ->
+#            role-bound `.ixe` (`0xE5`) -> `ixcc-native compile --exe` -> execute the generated
+#            standalone static zero-libc seccomp-confined Linux binary and assert exact output `115`.
 #   Suite 3: Adversarial fail-closed negative controls (syntax error, type mismatch, false theorem
-#            `Eq 1 2 := by rfl`, Pollack bidi Trojan Source under `--strict`, missing `--main`).
+#            `Eq 1 2 := by rfl`, Pollack bidi Trojan Source under `--strict`, missing `--main`,
+#            corrupt `.ixp` magic, unknown PreIxon `form` head).
 #   Suite 4: Compile a pure-Ix `.monadicStep` Fibonacci IxOS SIP directly from `.lean` source via
 #            `lean-frontend-native` -> `ixcc-native compile --ixos --ixsip`, load into 4-core static
 #            zero-libc `ixosd-native`, spawn `fibStep(10)`, `fibStep(20)`, `fibStep(25)`, verify
 #            live worker-core output (`55`, `6765`, `75025`), and assert 64/64 free slabs (0 leaks).
+#   Suite 5: Syntax-agnostic `PreIxon` (`.ixp`) binary & direct S-expr pipeline:
+#            `--emit-pre` compact `.ixp` ("IXPR"\x01), `--show-pre` readable S-expr, bit-for-bit
+#            `--from-pre` and `--from-pre-sexpr` equivalence with full Lean compilation, AND
+#            compiling a hand-authored pure `PreIxon` S-expr program (ZERO Lean syntax!) to a
+#            standalone static zero-libc ELF printing `49`.
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 BIN="$ROOT/.lake/build/bin"
@@ -119,12 +125,18 @@ if [[ "$HDR_HEX" != "e5" ]]; then
 fi
 echo "  PASS role-bound .ixe header = 0x$HDR_HEX ($(stat -c%s "$TMP/expr_demo.ixe") bytes)"
 
-"$FE" "$TMP/expr_demo.lean" --parse-only -o "$TMP/expr_demo.stx"
-if [[ ! -s "$TMP/expr_demo.stx" ]]; then
-    echo "FAIL: --parse-only produced empty Stx output" >&2
+"$FE" "$TMP/expr_demo.lean" --emit-pre --strict -o "$TMP/expr_demo.ixp"
+IXP_MAGIC="$(od -An -tx1 -N5 "$TMP/expr_demo.ixp" | tr -d ' \n')"
+if [[ "$IXP_MAGIC" != "4958505201" ]]; then
+    echo "FAIL: expected PreIxon .ixp magic 'IXPR\\x01' (4958505201), got $IXP_MAGIC" >&2
     exit 1
 fi
-echo "  PASS --parse-only emitted canonical Stx wire ($(stat -c%s "$TMP/expr_demo.stx") bytes)"
+IXP_SZ="$(stat -c%s "$TMP/expr_demo.ixp")"
+if [[ "$IXP_SZ" -ge 4096 ]]; then
+    echo "FAIL: expected compact PreIxon .ixp (< 4096 bytes), got $IXP_SZ bytes" >&2
+    exit 1
+fi
+echo "  PASS --emit-pre emitted compact PreIxon .ixp (magic=IXPR v1, ${IXP_SZ} bytes vs $(stat -c%s "$TMP/expr_demo.ixe")B .ixe)"
 
 "$IXCC" compile "$TMP/expr_demo.ixe" --root entry --stats --exe "$TMP/expr_demo.elf"
 verify_static_zero_libc "$TMP/expr_demo.elf"
@@ -160,6 +172,12 @@ printf 'def ok : Nat := 1 -- \xe2\x80\xae trojan\n' > "$TMP/neg_bidi.lean"
 expect_fail "Pollack bidi Trojan Source (--strict)" "$FE" --strict "$TMP/neg_bidi.lean" -o "$TMP/neg.ixe"
 
 expect_fail "missing --main" "$FE" "$TMP/expr_demo.lean" --main doesNotExist -o "$TMP/neg.ixe"
+
+printf 'BAD!' > "$TMP/neg_bad.ixp"
+expect_fail "corrupt .ixp magic (--from-pre)" "$FE" --from-pre "$TMP/neg_bad.ixp" -o "$TMP/neg.ixe"
+
+printf '(def bad () : Nat (form Unknown.customMacro 1))\n' > "$TMP/neg_form.ixps"
+expect_fail "unknown PreIxon form (--from-pre-sexpr)" "$FE" --from-pre-sexpr "$TMP/neg_form.ixps" -o "$TMP/neg.ixe"
 
 echo ""
 echo "=== Suite 4: Live 4-Core IxOS SIP Compiled 100% Without Host Lean ==="
@@ -320,4 +338,56 @@ fi
 echo "  PASS zero slab leaks ($STATUS_OUT)"
 
 echo ""
-echo "=== ALL 4 ZERO-HOST-LEAN SELF-HOSTED LEAN FRONTEND SUITES PASSED! ==="
+echo "=== Suite 5: Syntax-Agnostic PreIxon (.ixp) & Direct S-Expr Elaboration (Zero Lean Syntax!) ==="
+"$FE" "$TMP/expr_demo.lean" --show-pre > "$TMP/expr_demo.ixps"
+for tok in "(inductive ExprTree" "(structure Stats" "(form Core.match" "(form Core.by"; do
+    if ! grep -Fq "$tok" "$TMP/expr_demo.ixps"; then
+        echo "FAIL: --show-pre output missing '$tok'" >&2
+        cat "$TMP/expr_demo.ixps" >&2
+        exit 1
+    fi
+done
+echo "  PASS --show-pre emitted readable PreIxon S-expr ($(stat -c%s "$TMP/expr_demo.ixps") bytes)"
+
+"$FE" "$TMP/expr_demo.ixp" --from-pre --main entry --stats -o "$TMP/expr_demo_from_pre.ixe"
+cmp -s "$TMP/expr_demo.ixe" "$TMP/expr_demo_from_pre.ixe"
+echo "  PASS --from-pre (.ixp -> .ixe) bit-for-bit identical to full Lean compilation"
+
+"$FE" "$TMP/expr_demo.ixps" --from-pre-sexpr --main entry --stats -o "$TMP/expr_demo_from_sexpr.ixe"
+cmp -s "$TMP/expr_demo.ixe" "$TMP/expr_demo_from_sexpr.ixe"
+echo "  PASS --from-pre-sexpr (S-expr -> .ixe) bit-for-bit identical to full Lean compilation"
+
+cat > "$TMP/hand_preixon.ixps" <<'EOF'
+; Pure hand-authored PreIxon S-expr (ZERO Lean surface syntax!)
+(inductive BinTree ()
+  (leaf ((v : Nat)))
+  (node ((l : BinTree) (r : BinTree))))
+
+(def sumTree ((t : BinTree)) : Nat
+  (form Core.match (seq t) (seq
+    (kv ctor (seq (tag BinTree.leaf) (bind ((v)) v)))
+    (kv ctor (seq (tag BinTree.node) (bind ((l) (r)) (Nat.add (sumTree l) (sumTree r))))))))
+
+(def double ((x : Nat)) : Nat
+  (Nat.add x x))
+
+(theorem double_ok () : (Eq (double 3) 6)
+  (form Core.by (seq (form Tactic.rfl))))
+
+(def entry () : Nat
+  (let t (BinTree.node (BinTree.leaf 14) (BinTree.node (BinTree.leaf 20) (BinTree.leaf 15)))
+    (sumTree t)))
+EOF
+
+"$FE" "$TMP/hand_preixon.ixps" --from-pre-sexpr --main entry --stats -o "$TMP/hand_preixon.ixe"
+"$IXCC" compile "$TMP/hand_preixon.ixe" --root entry --stats --exe "$TMP/hand_preixon.elf"
+verify_static_zero_libc "$TMP/hand_preixon.elf"
+HAND_OUT="$("$TMP/hand_preixon.elf")"
+if [[ "$HAND_OUT" != "49" ]]; then
+    echo "FAIL: expected hand-authored PreIxon ELF output '49', got '$HAND_OUT'" >&2
+    exit 1
+fi
+echo "  PASS hand-authored pure PreIxon S-expr (zero Lean syntax!) -> static ELF printed: $HAND_OUT"
+
+echo ""
+echo "=== ALL 5 ZERO-HOST-LEAN SELF-HOSTED LEAN/PREIXON FRONTEND SUITES PASSED! ==="

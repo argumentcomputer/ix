@@ -1,23 +1,23 @@
+import IxOS.PreIxon
 import IxOS.SelfHost.WireBuf
 import IxOS.SelfHost.LiteWire
-import Ix.Frontend.Elab.CorePure
-import Ix.Frontend.Circuit.Wire
+import IxOS.SelfHost.PreIxonToElab
 import Ix.Frontend.Circuit.IxonLite
 
 /-!
-# Self-Hosted Lean Frontend Stage F1: Pure-Ix Elaborator & IxonLite Compiler (`StageLeanElab`)
+# Self-Hosted Frontend Stage F1: Binary `PreIxon` (`.ixp`) → `Ixon` Elaborator (`StagePreIxonElab`)
 
-Decodes canonical `Stx` wire bytes from `StageLeanParse`, runs the 100% first-order
-deterministic Lean elaborator (`Ix.Frontend.Elab.elabModuleSyntaxCorePure`), normalizes
-`.recOn` calls definitionally to `.rec`, compiles all elaborated constants into canonical
-`IxonLite` wire records (`compileClosedEnvLiteWith b2m16HashWords`), and emits compact
-`LiteWire.LiteEnvWire` bytes for Stage F2 (`StageIxeEmit`).
+Decodes a syntax-agnostic canonical binary `.ixp` `PreIxon` module (from Stage F0 or
+`ix-store`, with ZERO text parsers in Stage F1!), elaborates it into a kernel-ready
+`IxElabEnv` with computable `Nat.rec` core operations and `.recOn → .rec` normalization,
+compiles every constant to canonical `IxonLite` records, and emits `LiteWire.LiteEnvWire`
+bytes for Stage F2 (`StageIxeEmit`).
 
-Zero `IxCK.Ixon.Codec` (`EStateM`/`StateM`) dependencies — 100% first-order closure!
+Zero Lean surface parser calls, zero S-expr parser calls, zero `IxCK.Ixon.Codec` (`EStateM`) imports!
 
-Request wire format (output payload of `StageLeanParse`):
-  `[flags:u8] || [mainNameLen:u16 LE] || [mainNameUtf8] || [stxWireBytes...]`
-  - `flags` bit 0 (`0x01`): `seedPrelude` (`1` = seed core prelude)
+Request wire format:
+  `[flags:u8] || [mainNameLen:u16 LE] || [mainNameUtf8] || [ixpBytes...]`
+  - `flags` bit 0 (`0x01`): `seedPrelude` (`1` = seed core prelude + computable `Nat.*`)
 
 Response payload wire format (`WireBuf.encodeResponse 0 msg liteWireBytes`):
   Encoded `LiteWire.LiteEnvWire` bytes ready for `StageIxeEmit`.
@@ -25,10 +25,12 @@ Response payload wire format (`WireBuf.encodeResponse 0 msg liteWireBytes`):
 
 set_option autoImplicit false
 
-namespace IxOS.SelfHost.StageLeanElab
+namespace IxOS.SelfHost.StagePreIxonElab
 
+open IxOS.PreIxon
 open IxOS.SelfHost.WireBuf
 open IxOS.SelfHost.LiteWire
+open IxOS.SelfHost.PreIxonToElab
 open Ix.Frontend
 open Ix.Frontend.Elab
 open Ix.Frontend.Circuit.Wire
@@ -71,7 +73,6 @@ private def seedComputableNatOps : IxElabEnv :=
       cnst := { name := nm, levelParams := #[], type := ty }
       value := val, hints := .regular 1, safety := .safe, all := #[nm]
     })
-  -- Nat.pred (n : Nat) : Nat := Nat.rec (fun _ => Nat) 0 (fun k _ => k) n
   let predVal :=
     Expr.mkLam (Name.simple (str% "n")) natC
       (Expr.mkAppN natRec1 #[
@@ -79,7 +80,6 @@ private def seedComputableNatOps : IxElabEnv :=
         Expr.mkLam (Name.simple (str% "k")) natC
           (Expr.mkLam (Name.simple (str% "_")) natC (Expr.mkBVar 1) .default) .default,
         Expr.mkBVar 0]) .default
-  -- Nat.add (a b : Nat) : Nat := Nat.rec (fun _ => Nat) a (fun _ ih => Nat.succ ih) b
   let addVal :=
     Expr.mkLam (Name.simple (str% "a")) natC
       (Expr.mkLam (Name.simple (str% "b")) natC
@@ -89,7 +89,6 @@ private def seedComputableNatOps : IxElabEnv :=
             (Expr.mkLam (Name.simple (str% "ih")) natC
               (Expr.mkApp natSucc (Expr.mkBVar 0)) .default) .default,
           Expr.mkBVar 0]) .default) .default
-  -- Nat.sub (a b : Nat) : Nat := Nat.rec (fun _ => Nat) a (fun _ ih => Nat.pred ih) b
   let subVal :=
     Expr.mkLam (Name.simple (str% "a")) natC
       (Expr.mkLam (Name.simple (str% "b")) natC
@@ -99,7 +98,6 @@ private def seedComputableNatOps : IxElabEnv :=
             (Expr.mkLam (Name.simple (str% "ih")) natC
               (Expr.mkApp (Expr.mkConst nmPred #[]) (Expr.mkBVar 0)) .default) .default,
           Expr.mkBVar 0]) .default) .default
-  -- Nat.mul (a b : Nat) : Nat := Nat.rec (fun _ => Nat) 0 (fun _ ih => Nat.add ih a) b
   let mulVal :=
     Expr.mkLam (Name.simple (str% "a")) natC
       (Expr.mkLam (Name.simple (str% "b")) natC
@@ -109,7 +107,6 @@ private def seedComputableNatOps : IxElabEnv :=
             (Expr.mkLam (Name.simple (str% "ih")) natC
               (Expr.mkAppN (Expr.mkConst nmAdd #[]) #[Expr.mkBVar 0, Expr.mkBVar 3]) .default) .default,
           Expr.mkBVar 0]) .default) .default
-  -- Nat.pow (a b : Nat) : Nat := Nat.rec (fun _ => Nat) 1 (fun _ ih => Nat.mul ih a) b
   let powVal :=
     Expr.mkLam (Name.simple (str% "a")) natC
       (Expr.mkLam (Name.simple (str% "b")) natC
@@ -119,10 +116,6 @@ private def seedComputableNatOps : IxElabEnv :=
             (Expr.mkLam (Name.simple (str% "ih")) natC
               (Expr.mkAppN (Expr.mkConst nmMul #[]) #[Expr.mkBVar 0, Expr.mkBVar 3]) .default) .default,
           Expr.mkBVar 0]) .default) .default
-  -- Nat.beq (a b : Nat) : Bool :=
-  --   Nat.rec (fun _ => Nat -> Bool)
-  --     (fun m => Nat.rec (fun _ => Bool) true (fun _ _ => false) m)
-  --     (fun _ ih m => Nat.rec (fun _ => Bool) false (fun k _ => ih k) m) a b
   let beqZeroCase :=
     Expr.mkLam (Name.simple (str% "m")) natC
       (Expr.mkAppN natRec1 #[
@@ -145,9 +138,6 @@ private def seedComputableNatOps : IxElabEnv :=
       (Expr.mkLam (Name.simple (str% "b")) natC
         (Expr.mkAppN natRec1 #[motiveNatToBool, beqZeroCase, cmpSuccCase, Expr.mkBVar 1, Expr.mkBVar 0])
         .default) .default
-  -- Nat.ble (a b : Nat) : Bool :=
-  --   Nat.rec (fun _ => Nat -> Bool) (fun _ => true)
-  --     (fun _ ih m => Nat.rec (fun _ => Bool) false (fun k _ => ih k) m) a b
   let bleZeroCase := Expr.mkLam (Name.simple (str% "m")) natC boolTrue .default
   let bleVal :=
     Expr.mkLam (Name.simple (str% "a")) natC
@@ -249,45 +239,45 @@ private def packLiteNamed :
   | (nm, d) :: rest, acc =>
     packLiteNamed rest (acc.push (liteNameOfIx nm, ixAddrOfDigestWords d))
 
-def stageLeanElabRun (req : ByteArray) : ByteArray :=
+def stagePreIxonElabRun (req : ByteArray) : ByteArray :=
   if req.size < 3 then
-    encodeError 2 "lean-elab: request too short"
+    encodeError 2 "preixon-elab: request too short"
   else
     let flags := req.get! 0
     let seedPrelude := (flags &&& 1) != 0
     match readU16LE req 1 with
-    | none => encodeError 2 "lean-elab: truncated main name length"
+    | none => encodeError 2 "preixon-elab: truncated main name length"
     | some mainLen =>
-      let stxOff := 3 + mainLen
-      if stxOff > req.size then
-        encodeError 2 "lean-elab: truncated main name"
+      let preOff := 3 + mainLen
+      if preOff > req.size then
+        encodeError 2 "preixon-elab: truncated main name"
       else
         let mainNameRes : Except String (Option String) :=
           if mainLen == 0 then .ok none
-          else match String.fromUTF8? (req.extract 3 stxOff) with
+          else match String.fromUTF8? (req.extract 3 preOff) with
             | some s => .ok (some s)
-            | none => .error "lean-elab: invalid UTF-8 in --main name"
+            | none => .error "preixon-elab: invalid UTF-8 in --main name"
         match mainNameRes with
         | .error e => encodeError 2 e
         | .ok mainName? =>
-          let stxList := byteArraySliceToByteList req stxOff (req.size - stxOff)
-          match decodeSyntax stxList with
-          | none => encodeError 1 "lean-elab: failed to decode canonical Stx wire stream"
-          | some stx =>
+          let preBytes := req.extract preOff req.size
+          match decodePreModule preBytes with
+          | none => encodeError 1 "preixon-elab: invalid or corrupted .ixp PreIxon binary stream"
+          | some preMod =>
             let initEnv := if seedPrelude then seedComputableNatOps else IxElabEnv.empty
-            match elabModuleSyntaxCorePure stx initEnv seedPrelude with
-            | .error err => encodeError 1 s!"lean-elab: {err}"
+            match elabPreModule preMod initEnv seedPrelude with
+            | .error err => encodeError 1 s!"preixon-elab: {err}"
             | .ok elabEnv =>
               let normEnv := inlineRecOnEnv elabEnv
               match compileClosedEnvLiteWith b2m16HashWords normEnv with
-              | .error err => encodeError 1 s!"lean-ixon: {err}"
+              | .error err => encodeError 1 s!"preixon-ixon: {err}"
               | .ok liteEnv =>
                 let blobs := packLiteEntries liteEnv.blobs (Array.mkEmpty 16)
                 let consts := packLiteEntries liteEnv.consts (Array.mkEmpty 256)
                 let named := packLiteNamed liteEnv.named (Array.mkEmpty 256)
                 let wireBytes := encodeLiteEnvWire { mainName?, blobs, consts, named }
                 encodeResponse 0
-                  s!"leanElab: consts={consts.size} blobs={blobs.size} named={named.size} wire={wireBytes.size}B"
+                  s!"preIxonElab: decls={preMod.decls.length} consts={consts.size} blobs={blobs.size} named={named.size} wire={wireBytes.size}B"
                   wireBytes
 
-end IxOS.SelfHost.StageLeanElab
+end IxOS.SelfHost.StagePreIxonElab
