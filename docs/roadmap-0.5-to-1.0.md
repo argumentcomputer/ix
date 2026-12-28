@@ -566,9 +566,32 @@ next coordinated key rotation:
   `.rodata`, `.note.ixcc`, and shell data in RX `PT_LOAD[0]` (never RWX). 1.0
   splits read-only sections into a `PF_R`-only `PT_LOAD` (matching
   `ThreadShell.lean`'s `.rodata` split).
-- **Cross-arch & macOS backends:** `ixcc` targets `x86_64-linux` only in 0.5.0
-  ([install.md](install.md)). 1.0 adds a certified AArch64 ISA table,
-  ELF64/Mach-O emitters, and macOS release builds.
+- **`IxCC` → `rustc` (LLVM) Compiler Parity Track (`0.7` "Gauss"):** While `0.6.0`
+  already matches or beats `rustc`/Clang/GMP on certified SIMD leaf kernels
+  (`IxFP` AVX-512 `99.5%` of GCC, `IxMP` ADX/AVX-512 `1.04–1.66×` faster than
+  `libgmp`) and FBIP/persistent-tree workloads (`rbmap_fbip`, `queue`, `foldl`),
+  four compiler-architecture tracks are explicitly scoped for **`0.7` ("Gauss")**
+  to close the remaining `rustc`/LLVM gaps without destabilizing `0.6.0`:
+  1. **Loop-invariant RC/uniqueness & bounds-check hoisting (`&mut [T]`-speed
+     array loops):** Hoist uniqueness and bounds proofs out of tight mutable
+     array loops (closing the `0.6.0` `2.33×` `array-qsort` and `1.47×` `nsieve`
+     gaps vs. Clang/Rust) alongside general loop unrolling and auto-vectorization.
+  2. **Live-range-splitting register allocation & interprocedural optimization:**
+     Add greedy live-range splitting, rematerialization, shrink-wrapping,
+     aggressive cross-function inlining, and x86 peepholes (`lea` 3-op folding,
+     predicted `cmov`, µop fusion) to close the `~1.3–1.8×` retired-instruction
+     gap on large state machines (`con-ix`, self-hosted `ixcc`).
+  3. **General unboxed value layouts & stack-SROA:** Support unboxed inline
+     structs, fixed arrays, niche-optimized flat enums, and stack allocation by
+     default instead of requiring manual SoA encodings.
+  4. **Modular separate-`.o` certified compilation & incremental linking:**
+     Build per-module compilation and compositional certified linking on top of
+     `IxCC.X86.Proof.CallSpec`, replacing multi-minute whole-program `.ixe`
+     compiles and `~150 MiB` monolithic `.ix.cert` trailers.
+- **Cross-arch & macOS backends (`0.7` "Gauss"):** `ixcc` targets `x86_64-linux`
+  only in `0.5.0`/`0.6.0` ([install.md](install.md)). `0.7` adds a certified
+  AArch64 ISA table (Kraken Rank 4), NEON/SVE lowering, ELF64/Mach-O emitters,
+  and macOS release builds.
 - **x86-64 specification, totality & Gen-0 trust:** In `x86-v0-local-semantics`,
   288 of 345 rows are mapped by source inspection to Sail-x86
   ([x86-reference-model.json](../IxCC/docs/x86-reference-model.json)) and 57
