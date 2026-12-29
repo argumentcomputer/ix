@@ -950,6 +950,15 @@ private def testInfraFourInterpreters : IO Unit := do
     acct0 0 fleetSpec (some forgedGr) mockGrVerifier
   check "P1-10: costBoundFleet REFUSES unverified/forged GuardrailReceiptV2"
     (match cbForgedGr with | .error (.missingOrInvalidGuardrail _) => true | _ => false)
+  let wrongToolGr := { realGr with toolId := 0x9999 }
+  let cbWrongTool := costBoundFleet orgPol projPol .top costPol (mkAddr "intent") (mkAddr "weights")
+    acct0 0 fleetSpec (some wrongToolGr) (fun _ => true)
+  check "P2-7: costBoundFleet REFUSES GuardrailReceiptV2 with mismatched toolId"
+    (match cbWrongTool with | .error (.missingOrInvalidGuardrail _) => true | _ => false)
+  let cbFailClosedVer := costBoundFleet orgPol projPol .top costPol (mkAddr "intent") (mkAddr "weights")
+    acct0 0 fleetSpec (some realGr) failClosedGuardrailVerifier
+  check "P2-7: failClosedGuardrailVerifier rejects receipts fail-closed"
+    (match cbFailClosedVer with | .error (.missingOrInvalidGuardrail _) => true | _ => false)
   let cbBadSsh := costBoundFleet orgPol projPol .top costPol (mkAddr "intent") (mkAddr "weights")
     acct0 0 badSsh (some realGr) mockGrVerifier
   check "Interpreter 2 (costBound) rejects public SSH port 22 via Cedar"
@@ -1085,23 +1094,46 @@ private def testPureLeanAwsActuator : IO Unit := do
   let badStsReq := signedReq.setHeader "x-amz-security-token" "FORGEDTOKEN"
   check "SigV4 rejects tampered x-amz-security-token"
     (!(verifyRequestSignature badStsReq creds).isOk)
+  let unsortedAuth :=
+    s!"AWS4-HMAC-SHA256 Credential={creds.accessKeyId}/20240229/us-east-1/iam/aws4_request, SignedHeaders=x-amz-date;host, Signature={art.signature}"
+  let unsortedReq := signedReq.setHeader "authorization" unsortedAuth
+  check "P2-9: SigV4 rejects unsorted SignedHeaders"
+    (!(verifyRequestSignature unsortedReq creds).isOk)
+  let dupAuthReq := { signedReq with headers := signedReq.headers ++ [("authorization", art.authorization)] }
+  check "P2-9: SigV4 rejects duplicate Authorization headers"
+    (!(verifyRequestSignature dupAuthReq creds).isOk)
 
-  -- 6b. P1-15 XML single-pass unescape & comment/CDATA/PI-safe tag scanner
-  check "P1-15: XML unescapeXml is single-pass (&amp;lt; -> &lt;, NOT <)"
+  -- 6b. P1-15 & P2-10 XML single-pass unescape, Unicode scalar bound, DOCTYPE & comment/CDATA/PI safety
+  check "P1-15 & P2-10: XML unescapeXml is single-pass & rejects >0x10FFFF wrap (&#4294967361; != 'A')"
     (unescapeXml "&amp;lt;" == "&lt;" &&
      unescapeXml "&amp;amp;gt;" == "&amp;gt;" &&
-     unescapeXml "a&amp;b &lt;c&gt; &quot;d&quot; &apos;e&apos; &#65; &#x42;" == "a&b <c> \"d\" 'e' A B")
+     unescapeXml "a&amp;b &lt;c&gt; &quot;d&quot; &apos;e&apos; &#65; &#x42;" == "a&b <c> \"d\" 'e' A B" &&
+     unescapeXml "&#4294967361;" == "&#4294967361;")
   let spoofXml :=
     "<R><!-- <instanceId>i-evil</instanceId> --><![CDATA[<instanceId>i-cdata</instanceId>]]><?pi <instanceId>i-pi</instanceId>?><instanceId attr=\"a>b\">i-real</instanceId></R>"
   check "P1-15: XML allTagBodies skips comments, CDATA, PIs & handles quoted '>' in attributes"
     (allTagBodies spoofXml "instanceId" == ["i-real"] &&
      firstTagText spoofXml "instanceId" == some "i-real")
+  let doctypeXml :=
+    "<!DOCTYPE foo [ <!ENTITY x \"<instanceId>i-evil</instanceId>\"> ]><R><instanceId>i-after</instanceId></R>"
+  check "P2-10: XML rejects <!DOCTYPE internal subset breakout fail-closed"
+    (allTagBodies doctypeXml "instanceId" == [] &&
+     !(bodyAsXmlStr doctypeXml.toUTF8).isOk)
 
-  -- 6c. P1-14 Cost Explorer zero-dep structural parser (no raw .find(\"Amount\")!)
+  -- 6c. P1-14 & P2-10 Cost Explorer zero-dep structural parser (no raw .find("Amount")!)
   let ceMulti :=
-    "{\"ResultsByTime\":[{\"Total\":{\"UnblendedCost\":{\"Amount\":\"10.254\",\"Unit\":\"USD\"}},\"Groups\":[{\"Metrics\":{\"UnblendedCost\":{\"Amount\":\"999.99\",\"Unit\":\"USD\"}}}],\"Note\":\"\\\"Amount\\\": \\\"888.88\\\"\"},{\"Total\":{\"UnblendedCost\":{\"Amount\":\"22.246\",\"Unit\":\"USD\"}}}]}"
+    "{\"ResultsByTime\":[{\"TimePeriod\":{\"Start\":\"2026-12-27\",\"End\":\"2026-12-28\"},\"Total\":{\"UnblendedCost\":{\"Amount\":\"10.254\",\"Unit\":\"USD\"}},\"Groups\":[{\"Metrics\":{\"UnblendedCost\":{\"Amount\":\"999.99\",\"Unit\":\"USD\"}}}],\"Note\":\"\\\"Amount\\\": \\\"888.88\\\"\"},{\"TimePeriod\":{\"Start\":\"2026-12-28\",\"End\":\"2026-12-29\"},\"Total\":{\"UnblendedCost\":{\"Amount\":\"22.246\",\"Unit\":\"USD\"}}}]}"
   check "P1-14: CeDecode sums ONLY ResultsByTime[*].Total.UnblendedCost (ignores Groups & spoofed strings!)"
     (decodeCostExplorerTotalCents ceMulti.toUTF8 == .ok 3250)
+  let ceDupPeriod :=
+    "{\"ResultsByTime\":[{\"TimePeriod\":{\"Start\":\"2026-12-28\",\"End\":\"2026-12-29\"},\"Total\":{\"UnblendedCost\":{\"Amount\":\"10.00\",\"Unit\":\"USD\"}}},{\"TimePeriod\":{\"Start\":\"2026-12-28\",\"End\":\"2026-12-29\"},\"Total\":{\"UnblendedCost\":{\"Amount\":\"10.00\",\"Unit\":\"USD\"}}}]}"
+  check "P2-10: CeDecode rejects duplicate TimePeriod entries fail-closed"
+    (!(decodeCostExplorerTotalCents ceDupPeriod.toUTF8).isOk)
+  check "P2-10: encodeCostExplorerRequestChecked validates YYYY-MM-DD dates & start <= end"
+    ((encodeCostExplorerRequestChecked "lease-1" "2026-12-28" "2026-12-29").isOk &&
+     !(encodeCostExplorerRequestChecked "lease-1" "2026-02-29" "2026-03-01").isOk &&
+     !(encodeCostExplorerRequestChecked "lease-1" "2026-12-30" "2026-12-29").isOk &&
+     !(encodeCostExplorerRequestChecked "lease-1" "not-a-date" "2026-12-29").isOk)
   let ceNonUsd :=
     "{\"ResultsByTime\":[{\"Total\":{\"UnblendedCost\":{\"Amount\":\"10.00\",\"Unit\":\"EUR\"}}}]}"
   check "P1-14: CeDecode rejects non-USD Unit fail-closed"
@@ -1151,6 +1183,29 @@ private def testPureLeanAwsActuator : IO Unit := do
     (match parseHttp1Response 1024 false validChunked with
      | .ok r => r.status == 200 && r.body == "hello world".toUTF8
      | .error _ => false)
+  let with100Continue := "HTTP/1.1 100 Continue\r\n\r\nHTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok".toUTF8
+  check "P1-10: parseHttp1Response skips interim 100 Continue and parses final 200 OK"
+    (match parseHttp1Response 1024 false with100Continue with
+     | .ok r => r.status == 200 && r.body == "ok".toUTF8
+     | .error _ => false)
+  let bareLfResp := "HTTP/1.1 200 OK\nContent-Length: 2\n\nok".toUTF8
+  let badVerResp := "HTTP/2.0 200 OK\r\nContent-Length: 2\r\n\r\nok".toUTF8
+  let badTeResp := "HTTP/1.1 200 OK\r\nTransfer-Encoding: gzip\r\nContent-Length: 2\r\n\r\nok".toUTF8
+  let truncTrailerChunk := "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n2\r\nhi\r\n0\r\n".toUTF8
+  check "P2-9: parseHttp1Response rejects bare LF, HTTP/2.0, non-identity TE+CL & unterminated chunked trailer"
+    (!(parseHttp1Response 1024 false bareLfResp).isOk &&
+     !(parseHttp1Response 1024 false badVerResp).isOk &&
+     !(parseHttp1Response 1024 false badTeResp).isOk &&
+     !(parseHttp1Response 1024 false truncTrailerChunk).isOk)
+  let curlArgs := buildCurlArgs "https://example.invalid/" "=https" "PUT" 30 1024 (some "/tmp/body.tmp")
+  let curlCfg := formatCurlHeaderConfig signedReq.headers
+  check "P1-10: curlLiveTransport passes headers via stdin --config - (zero secrets in argv) & disables Expect:"
+    (curlArgs.contains "--config" && curlArgs.contains "-" &&
+     !curlArgs.contains "-H" &&
+     !(curlArgs.any fun a => (a.splitOn "Authorization").length > 1 || (a.splitOn "FwoGZXIv").length > 1) &&
+     (curlCfg.splitOn "header = \"Expect:\"").length > 1 &&
+     (curlCfg.splitOn "authorization: AWS4-HMAC-SHA256").length > 1 &&
+     (curlCfg.splitOn "x-amz-security-token:").length > 1)
   let liveGuardRes ← (curlLiveTransport (allowLiveAws := false)).execute
     { sampleReq with host := "ec2.us-east-1.amazonaws.com." }
   check "P1-12: curlLiveTransport refuses live *.amazonaws.com. when allowLiveAws := false"
@@ -1184,12 +1239,13 @@ private def testPureLeanAwsActuator : IO Unit := do
   let failWrite ← walFailSync.writeEntry { sampleWalEntry with stepIdx := 1 }
   check "P1-13: DiskWal propagates directory fsync error (NEVER swallows!)"
     (!failWrite.isOk)
-  -- Fault test: identity mismatch inside WAL file rejected fail-closed!
+  -- Fault test: identity mismatch inside WAL file rejected fail-closed by BOTH readEntry & loadAll (P2-8)!
   let wrongIdEntry := { sampleWalEntry with leaseId := "lease-SPOOFED" }
   IO.FS.writeBinFile (wal.entryPath "lease-mismatch" 0) wrongIdEntry.encode
   let mismatchRead ← wal.readEntry "lease-mismatch" 0
-  check "P1-13: DiskWal readEntry rejects mismatched leaseId inside WAL file"
-    (!mismatchRead.isOk)
+  let mismatchLoadAll ← wal.loadAll
+  check "P1-13 & P2-8: DiskWal readEntry & loadAll reject filename/identity mismatch inside WAL file"
+    (!mismatchRead.isOk && !mismatchLoadAll.isOk)
   try IO.FS.removeDirAll walDir catch _ => pure ()
 
   -- 6f. P1-11 S3 bucket & key validation negative controls
@@ -1231,10 +1287,16 @@ private def testPureLeanAwsActuator : IO Unit := do
     entries := [
       { region := "us-east-1", instanceFamily := "g7e.24xlarge",
         onDemandCentsHour := 3200, spotMaxCentsHour := 1400, ebsCentsGiBMonth := 8 },
+      { region := "us-east-1", instanceFamily := "g7e.8xlarge",
+        onDemandCentsHour := 1100, spotMaxCentsHour := 500, ebsCentsGiBMonth := 8 },
       { region := "us-east-1", instanceFamily := "r8i.4xlarge",
         onDemandCentsHour := 110, spotMaxCentsHour := 45, ebsCentsGiBMonth := 8 },
       { region := "us-west-2", instanceFamily := "g7e.24xlarge",
-        onDemandCentsHour := 3200, spotMaxCentsHour := 1400, ebsCentsGiBMonth := 8 }
+        onDemandCentsHour := 3200, spotMaxCentsHour := 1400, ebsCentsGiBMonth := 8 },
+      { region := "us-west-2", instanceFamily := "g7e.8xlarge",
+        onDemandCentsHour := 1100, spotMaxCentsHour := 500, ebsCentsGiBMonth := 8 },
+      { region := "us-west-2", instanceFamily := "r8i.4xlarge",
+        onDemandCentsHour := 110, spotMaxCentsHour := 45, ebsCentsGiBMonth := 8 }
     ]
     safetyMultiplierBps := 10500
   }
@@ -1413,10 +1475,40 @@ private def testPureLeanAwsActuator : IO Unit := do
   let drRes ← act.ec2CreateFleetSweep orgPol .top .top costPol (mkAddr "sess-dr") (mkAddr "plan-dr")
     (mkAddr "intent-dr") (mkAddr "weights") 9 0 acct 0 drySpec (some dryGr) dryVer
     "ixde-compute-default" ["us-west-2"] ["g7e.24xlarge"]
-  check "Actuator DryRun=true UnauthorizedOperation aborts before mutating AWS"
-    (match drRes with
-     | .error (.dryRunPreflightFailed "UnauthorizedOperation" _) => true
-     | _ => false)
+  let dryWal ← wal2.readEntry drySpec.leaseId 0
+  check "P1-9: Actuator DryRun=true UnauthorizedOperation aborts & NEVER marks WAL .dispatched (stays .prepared!)"
+    (match drRes, dryWal with
+     | .error (.dryRunPreflightFailed "UnauthorizedOperation" _), .ok (some w) => w.phase == .prepared
+     | _, _ => false)
+
+  -- P1-9 adversarial regression: cheap spec + cheap GuardrailReceiptV2 CANNOT launch expensive candidateTypes!
+  let cheapSpec := { mkFleet "lease-p19-bypass" with instanceFamily := "r8i.4xlarge" }
+  let (cheapGr, cheapVer) := mkVerifiedGr (mkAddr "intent-p19") (mkAddr "weights") cheapSpec
+  let p19BypassRes ← act.ec2CreateFleetSweep orgPol .top .top costPol (mkAddr "sess-p19") (mkAddr "plan-p19")
+    (mkAddr "intent-p19") (mkAddr "weights") 11 0 acct 0 cheapSpec (some cheapGr) cheapVer
+    "ixde-compute-default" ["us-east-1"] ["g7e.24xlarge"]
+  check "P1-9: ec2CreateFleetSweep REJECTS cheap spec/guardrail paired with pricier candidateType!"
+    (match p19BypassRes with | .error (.guardrailViolation _) => true | _ => false)
+
+  -- P1-9 adversarial regression: unpriced candidate in sweepRegions × candidateTypes fails closed!
+  let unpricedCostPol := { costPol with allowedFamilies := costPol.allowedFamilies ++ ["g6e.2xlarge"] }
+  let unpricedOrgPol := PolicyLattice.ofCostPolicy unpricedCostPol
+  let p19UnpricedRes ← act.ec2CreateFleetSweep unpricedOrgPol .top .top unpricedCostPol
+    (mkAddr "sess-p19u") (mkAddr "plan-p19u") (mkAddr "intent-p19") (mkAddr "weights") 12 0 acct 0
+    cheapSpec (some cheapGr) cheapVer "ixde-compute-default" ["us-east-1"] ["g6e.2xlarge"]
+  check "P1-9: ec2CreateFleetSweep fails closed on unpriced (region, candidateType) pair"
+    (match p19UnpricedRes with | .error (.missingSkuPricing "us-east-1" "g6e.2xlarge") => true | _ => false)
+
+  -- P2-9 adversarial regression: s3CasPut refuses Object Lock outside v10/epochs/ client-side!
+  let badLockPrefixPut ← act.s3CasPut orgPol .top .top costPol storageSpec
+    (some "v10/cache/should-not-lock") payload .ifNoneMatchStar
+  check "P2-9: s3CasPut client-side refuses Object-Lock headers outside v10/epochs/"
+    (match badLockPrefixPut with | .error (.cedarDenied _) => true | _ => false)
+
+  -- P2-10 adversarial regression: ceGetCostAndUsage rejects invalid YYYY-MM-DD dates!
+  let badDateCe ← act.ceGetCostAndUsage crashSpec.address "lease-act-crash" "2026-02-29" "2026-03-01" 3000 []
+  check "P2-10: ceGetCostAndUsage rejects non-leap/invalid YYYY-MM-DD date"
+    (match badDateCe with | .error (.invalidInput _) => true | _ => false)
 
   -- Capacity Reservation (create + idempotent replay + cancel) & Resize (allowed vs Cedar-denied)
   let crReq : CapacityReservationRequest := {
@@ -1438,6 +1530,10 @@ private def testPureLeanAwsActuator : IO Unit := do
   let resizeDenied ← act.ec2ResizeInstance "us-west-2" sweepOut.instanceId "p5en.48xlarge" costPol acct 0 500
   check "Actuator ec2ResizeInstance refuses unapproved family via Cedar"
     (match resizeDenied with | .error (.cedarDenied _) => true | _ => false)
+  let tinyAcct := BudgetAccount.init { cloudCents := 100, externalReserved := 10 } 64
+  let resizeRepriceDenied ← act.ec2ResizeInstance "us-west-2" sweepOut.instanceId "g7e.24xlarge" costPol tinyAcct 0 0
+  check "P2-9: ec2ResizeInstance re-prices newInstanceType against SkuSnapshot (blocks $0 spoof)"
+    (match resizeRepriceDenied with | .error (.budgetExhausted _ _) => true | _ => false)
   let resizeOk ← act.ec2ResizeInstance "us-west-2" sweepOut.instanceId "r8i.4xlarge" costPol acct 0 500
   check "Actuator ec2ResizeInstance succeeds on approved family r8i.4xlarge" resizeOk.isOk
 

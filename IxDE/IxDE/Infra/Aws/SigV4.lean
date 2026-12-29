@@ -564,16 +564,18 @@ def signRequest (req : HttpRequest) (creds : AwsCredentials)
   let r3 := r2.setHeader "authorization" artifacts.authorization
   (r3, artifacts)
 
-private def hasDuplicateStrings : List String → Bool
-  | [] => false
-  | x :: xs => xs.contains x || hasDuplicateStrings xs
+private def isStrictlySortedStrs : List String → Bool
+  | [] => true
+  | [_] => true
+  | a :: b :: rest => strLt a b && isStrictlySortedStrs (b :: rest)
 
 private def stripPrefix? (s pfx : String) : Option String :=
   if s.startsWith pfx then some ((s.drop pfx.length).toString) else none
 
 /-- Cryptographically verify the AWS SigV4 `Authorization` header on an incoming `HttpRequest`:
-    - Validates `Credential`, `SignedHeaders` (no duplicates, must include `host` and `x-amz-date`),
-      and `Signature`.
+    - Rejects missing or duplicate `Authorization` headers and duplicate/unknown auth fields (`P2-9`).
+    - Validates `Credential`, strictly sorted unique `SignedHeaders` (must include `host` and
+      `x-amz-date`), and `Signature`.
     - Validates calendar ranges of `x-amz-date` and date stamp match.
     - Enforces `x-amz-security-token` match (constant-time) and inclusion in `SignedHeaders`
       whenever `creds.sessionToken?` is `some` (and rejects unexpected token when `none`).
@@ -581,8 +583,10 @@ private def stripPrefix? (s pfx : String) : Option String :=
       in constant time! -/
 def verifyRequestSignature (req : HttpRequest) (creds : AwsCredentials) :
     Except String (String × String) := do
-  let some auth := req.header? "authorization"
-    | throw "sigv4: missing Authorization header"
+  let authHeaders := req.headers.filter fun (k, _) => asciiLowerStr k == "authorization"
+  let [(_, auth)] := authHeaders
+    | if authHeaders.isEmpty then throw "sigv4: missing Authorization header"
+      else throw "sigv4: duplicate Authorization headers rejected"
   let some rest := stripPrefix? auth "AWS4-HMAC-SHA256 "
     | throw "sigv4: unsupported Authorization scheme"
   let parts := (rest.splitOn ",").map (fun p => p.trimAscii.toString)
@@ -591,11 +595,16 @@ def verifyRequestSignature (req : HttpRequest) (creds : AwsCredentials) :
   let mut signature? : Option String := none
   for part in parts do
     if let some v := stripPrefix? part "Credential=" then
+      if credential?.isSome then throw "sigv4: duplicate Credential parameter"
       credential? := some v
     else if let some v := stripPrefix? part "SignedHeaders=" then
+      if signedHeaders?.isSome then throw "sigv4: duplicate SignedHeaders parameter"
       signedHeaders? := some v
     else if let some v := stripPrefix? part "Signature=" then
+      if signature?.isSome then throw "sigv4: duplicate Signature parameter"
       signature? := some v
+    else
+      throw s!"sigv4: unexpected Authorization parameter '{part}'"
   let some credential := credential? | throw "sigv4: missing Credential"
   let some signedHeadersStr := signedHeaders? | throw "sigv4: missing SignedHeaders"
   let some signature := signature? | throw "sigv4: missing Signature"
@@ -615,8 +624,8 @@ def verifyRequestSignature (req : HttpRequest) (creds : AwsCredentials) :
     throw "sigv4: x-amz-date does not match Credential date stamp"
 
   let signedNames := (signedHeadersStr.splitOn ";").map asciiLowerStr
-  if signedNames.isEmpty || signedNames.any String.isEmpty || hasDuplicateStrings signedNames then
-    throw "sigv4: invalid or duplicate SignedHeaders"
+  if signedNames.isEmpty || signedNames.any String.isEmpty || !isStrictlySortedStrs signedNames then
+    throw "sigv4: SignedHeaders must be non-empty, unique, and strictly sorted"
   if !signedNames.contains "host" || !signedNames.contains "x-amz-date" then
     throw "sigv4: SignedHeaders must include host and x-amz-date"
 

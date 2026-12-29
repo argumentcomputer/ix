@@ -126,9 +126,25 @@ data "aws_iam_policy_document" "forgejo_mirror_tls_only" {
     actions   = ["s3:PutObject"]
     resources = ["${one(aws_s3_bucket.forgejo_mirror).arn}/*"]
     condition {
-      test     = "StringNotEquals"
+      test     = "StringNotEqualsIfExists"
       variable = "s3:x-amz-server-side-encryption"
       values   = ["aws:kms"]
+    }
+  }
+
+  statement {
+    sid    = "DenyMissingKmsEncryptionOnForgejoMirrorPut"
+    effect = "Deny"
+    principals {
+      type        = "*"
+      identifiers = ["*"]
+    }
+    actions   = ["s3:PutObject"]
+    resources = ["${one(aws_s3_bucket.forgejo_mirror).arn}/*"]
+    condition {
+      test     = "Null"
+      variable = "s3:x-amz-server-side-encryption"
+      values   = ["true"]
     }
   }
 }

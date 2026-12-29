@@ -564,6 +564,54 @@ theorem hcbpt_delete_singleton_empty (k v : Digest64) :
     Ix.Crypto.Hcbpt512.deleteAt, Ix.Crypto.Hcbpt512.empty, Ix.Crypto.Hcbpt512.root,
     Ix.Crypto.Hcbpt512.nodeHash, digest64_beq_self]
 
+/-- **Theorem 1c (`ofLeanName_bijective_and_rejects_overflow`, `P1-7`):**
+    1. `NsName.ofLeanName` rejects ANY `Lean.Name.num` component `k ≥ 2^64` fail-closed.
+    2. Whenever `NsName.ofLeanName ln = .ok ns`, `ns.toLeanName = ln` (exact left-inverse / bijective!). -/
+theorem ofLeanName_bijective_and_rejects_overflow :
+    (∀ pre k, k ≥ UInt64.size → (NsName.ofLeanName (.num pre k)).isOk = false) ∧
+    (∀ ln ns, NsName.ofLeanName ln = .ok ns → ns.toLeanName = ln) := by
+  refine ⟨?_, ?_⟩
+  · intro pre k hk
+    unfold NsName.ofLeanName
+    simp [hk, throw, throwThe, MonadExceptOf.throw, bind, Except.bind, Except.isOk, Except.toBool]
+  · intro ln
+    induction ln with
+    | anonymous =>
+      intro ns h
+      unfold NsName.ofLeanName at h
+      cases h; rfl
+    | str pre s ih =>
+      intro ns h
+      unfold NsName.ofLeanName at h
+      cases hp : NsName.ofLeanName pre with
+      | error _ => rw [hp] at h; cases h
+      | ok p =>
+        rw [hp] at h
+        simp only [bind, Except.bind, pure, Except.pure, Except.ok.injEq] at h
+        subst h
+        unfold NsName.toLeanName NsName.str NsName.push
+        rw [List.foldl_append]
+        simpa [NsName.toLeanName] using congrArg (fun x => Lean.Name.str x s) (ih p hp)
+    | num pre k ih =>
+      intro ns h
+      unfold NsName.ofLeanName at h
+      by_cases hk : k ≥ UInt64.size
+      · simp [hk, throw, throwThe, MonadExceptOf.throw, bind, Except.bind] at h
+      · simp only [hk, ↓reduceIte, bind, Except.bind, pure, Except.pure] at h
+        cases hp : NsName.ofLeanName pre with
+        | error _ => rw [hp] at h; cases h
+        | ok p =>
+          rw [hp] at h
+          simp only [Except.ok.injEq] at h
+          subst h
+          have hkLt : k < UInt64.size := by omega
+          have hToNat : (UInt64.ofNat k).toNat = k := by
+            rw [UInt64.toNat_ofNat', Nat.mod_eq_of_lt hkLt]
+          unfold NsName.toLeanName NsName.num NsName.push
+          rw [List.foldl_append]
+          simp only [List.foldl_cons, List.foldl_nil, hToNat]
+          exact congrArg (fun x => Lean.Name.num x k) (ih p hp)
+
 /-! ## 2. `.governanceClawback` & `.irrevocable` Theorems -/
 
 /-- **Theorem 2a (`governanceClawback_blocks_unilateral_and_early_overwrite`):**
@@ -633,7 +681,7 @@ theorem irrevocable_blocks_ancestor_overwrite
   · rfl
   · rw [hMode]; rfl
 
-/-! ## 3. KERI Pre-Rotation & Strictly Monotonic `policySeq` Theorems -/
+/-! ## 3. KERI Pre-Rotation, Strictly Monotonic `policySeq`, & End-to-End `applyUpdateEnvelope` (`P0-2`, `P2-6`) -/
 
 /-- **Theorem 3a (`prerotation_blocks_hijack`):**
     KERI pre-rotation unconditionally rejects key rotation when:
@@ -641,12 +689,13 @@ theorem irrevocable_blocks_ancestor_overwrite
     2. `auth.nextKeyDigest = none` (unprecommitted rotation refused). -/
 theorem prerotation_blocks_hijack
     (auth : IxNSAuthClaim) (newKeyBytes : ByteArray) (newSigAlg : SigAlg)
-    (newNextKeyDigest : Option Address) (newPolicySeq : UInt64) :
+    (newNextKeyDigest : Option Address) (newPolicySeq : UInt64)
+    (newKeyPoPSig : PqSignature) (verifyPq : PqSigVerifier) :
     (∀ expected, auth.nextKeyDigest = some expected →
       Address.b2m16Pure newKeyBytes ≠ expected →
-      (validateKeyRotation auth newKeyBytes newSigAlg newNextKeyDigest newPolicySeq).isOk = false) ∧
+      (validateKeyRotation auth newKeyBytes newSigAlg newNextKeyDigest newPolicySeq newKeyPoPSig verifyPq).isOk = false) ∧
     (auth.nextKeyDigest = none →
-      (validateKeyRotation auth newKeyBytes newSigAlg newNextKeyDigest newPolicySeq).isOk = false) := by
+      (validateKeyRotation auth newKeyBytes newSigAlg newNextKeyDigest newPolicySeq newKeyPoPSig verifyPq).isOk = false) := by
   refine ⟨?_, ?_⟩
   · intro expected hDig hNe
     unfold validateKeyRotation
@@ -654,16 +703,20 @@ theorem prerotation_blocks_hijack
     · rfl
     · split
       · rfl
-      · rw [hDig]
-        have hbne : (Address.b2m16Pure newKeyBytes != expected) = true := addr_bne_of_ne hNe
-        simp [hbne, Except.isOk, Except.toBool]
+      · split
+        · rfl
+        · rw [hDig]
+          have hbne : (Address.b2m16Pure newKeyBytes != expected) = true := addr_bne_of_ne hNe
+          simp [hbne, Except.isOk, Except.toBool]
   · intro hNone
     unfold validateKeyRotation
     split
     · rfl
     · split
       · rfl
-      · rw [hNone]; rfl
+      · split
+        · rfl
+        · rw [hNone]; rfl
 
 /-- **Theorem 3b (`policySeq_monotonic_blocks_rollback`):**
     Any policy update or envelope carrying `proposed ≤ current` (`CVE-2026-44544`) is
@@ -671,9 +724,11 @@ theorem prerotation_blocks_hijack
 theorem policySeq_monotonic_blocks_rollback
     (current proposed : UInt64) (hle : proposed ≤ current) :
     validatePolicySeq current proposed = .error (.policySeqRollback current proposed) ∧
-    (∀ (st : ZoneState) (env : IxNSUpdateEnvelope) (v : PqSigVerifier) (hist : Bool),
+    (∀ (st : ZoneState) (env : IxNSUpdateEnvelope) (currentEpoch : UInt64)
+       (v : PqSigVerifier) (vc : ClaimKindVerifier) (hist : Bool)
+       (skew : UInt64) (zDel? : Option IxNSDelegationClaim),
       st.auth.policySeq = current → env.policySeq = proposed →
-      (applyUpdateEnvelope st env v hist).isOk = false) := by
+      (applyUpdateEnvelope st env currentEpoch v vc hist skew zDel?).isOk = false) := by
   have hnotgt : ¬ (proposed > current) := by
     intro hgt
     have := UInt64.lt_iff_toNat_lt.mp hgt
@@ -682,13 +737,194 @@ theorem policySeq_monotonic_blocks_rollback
   have hvp : validatePolicySeq current proposed = .error (.policySeqRollback current proposed) := by
     unfold validatePolicySeq; simp [hnotgt]
   refine ⟨hvp, ?_⟩
-  intro st env v hist hCur hProp
+  intro st env currentEpoch v vc hist skew zDel? hCur hProp
   unfold applyUpdateEnvelope
-  by_cases h1 : (env.zoneAid != st.auth.aid) = true
-  · simp [h1, throw, throwThe, MonadExceptOf.throw, bind, Except.bind, Except.isOk, Except.toBool]
-  · by_cases h2 : (env.expectedEpochSeq != st.epochSeq) = true
-    · simp [h1, h2, throw, throwThe, MonadExceptOf.throw, bind, Except.bind, Except.isOk, Except.toBool]
-    · simp [h1, h2, hCur, hProp, hvp, bind, Except.bind, Except.isOk, Except.toBool]
+  dsimp only [bind, Except.bind, throw, throwThe, MonadExceptOf.throw, pure, Except.pure]
+  cases (env.zoneAid != st.auth.aid) with
+  | true => rfl
+  | false =>
+    rw [ite_eq_right Bool.false_ne_true]
+    cases (env.expectedEpochSeq != st.epochSeq) with
+    | true => rfl
+    | false =>
+      rw [ite_eq_right Bool.false_ne_true]
+      cases (st.epochSeq == AUTH_UINT64_MAX) with
+      | true => rfl
+      | false =>
+        rw [ite_eq_right Bool.false_ne_true]
+        rw [hCur, hProp, hvp]; rfl
+
+/-- **Theorem 3c (`applyUpdateEnvelope_enforces_currentEpoch_and_drl`, `P0-2` + `P2-6`):**
+    End-to-end soundness over `applyUpdateEnvelope` with trusted `currentEpoch`:
+    1. Any envelope with `env.citedEpoch > currentEpoch` is unconditionally rejected.
+    2. On live transitions (`isHistoricalReplay = false`), ANY `EA 00` `DeviceCertV1` that is
+       expired at `currentEpoch` (`currentEpoch > cert.validUntil`) OR revoked in `st.drl` at
+       `currentEpoch` (`drl.revokedAt? cert.deviceKeyAddr = some revAt`, `currentEpoch ≥ revAt`)
+       is unconditionally rejected — **regardless of attacker-chosen `env.citedEpoch` or `maxCitedEpochSkew`!**
+    3. Backdated `.governanceClawback` notices (`notice.noticeEpoch < currentEpoch`) are
+       unconditionally rejected by `validateInitiateClawback`! -/
+theorem applyUpdateEnvelope_enforces_currentEpoch_and_drl :
+    (∀ (st : ZoneState) (env : IxNSUpdateEnvelope) (currentEpoch : UInt64)
+       (v : PqSigVerifier) (vc : ClaimKindVerifier) (hist : Bool)
+       (skew : UInt64) (zDel? : Option IxNSDelegationClaim),
+      env.citedEpoch > currentEpoch →
+      (applyUpdateEnvelope st env currentEpoch v vc hist skew zDel?).isOk = false) ∧
+    (∀ (st : ZoneState) (env : IxNSUpdateEnvelope) (currentEpoch : UInt64)
+       (v : PqSigVerifier) (vc : ClaimKindVerifier) (skew : UInt64)
+       (zDel? : Option IxNSDelegationClaim) (certAddr : Address) (cert : DeviceCertV1),
+      env.signerCertAddr? = some certAddr →
+      st.findDeviceCert? certAddr = some cert →
+      (currentEpoch > cert.validUntil ∨
+        (∃ drl revAt, st.drl = some drl ∧ drl.revokedAt? cert.deviceKeyAddr = some revAt ∧ currentEpoch ≥ revAt)) →
+      (applyUpdateEnvelope st env currentEpoch v vc false skew zDel?).isOk = false) ∧
+    (∀ (parentAuth : IxNSAuthClaim) (existing : IxNSDelegationClaim) (currentEpoch : UInt64)
+       (notice : PendingClawback) (v : PqSigVerifier),
+      notice.noticeEpoch < currentEpoch →
+      (validateInitiateClawback parentAuth existing currentEpoch notice v).isOk = false) := by
+  refine ⟨?_, ?_, ?_⟩
+  · intro st env currentEpoch v vc hist skew zDel? hGt
+    unfold applyUpdateEnvelope
+    dsimp only [bind, Except.bind, throw, throwThe, MonadExceptOf.throw, pure, Except.pure]
+    cases (env.zoneAid != st.auth.aid) with
+    | true => rfl
+    | false =>
+      rw [ite_eq_right Bool.false_ne_true]
+      cases (env.expectedEpochSeq != st.epochSeq) with
+      | true => rfl
+      | false =>
+        rw [ite_eq_right Bool.false_ne_true]
+        cases (st.epochSeq == AUTH_UINT64_MAX) with
+        | true => rfl
+        | false =>
+          rw [ite_eq_right Bool.false_ne_true]
+          cases validatePolicySeq st.auth.policySeq env.policySeq with
+          | error _ => rfl
+          | ok _ =>
+            dsimp only
+            rw [ite_eq_left hGt]; rfl
+  · intro st env currentEpoch v vc skew zDel? certAddr cert hCertAddr hFind hBad
+    have hVcert : (verifyDeviceCertAtEpoch st.auth st.drl cert currentEpoch cert.allowedPrefix v false).isOk = false := by
+      unfold verifyDeviceCertAtEpoch
+      cases (cert.ownerAid != st.auth.aid) with
+      | true => rfl
+      | false =>
+        rw [ite_eq_right Bool.false_ne_true]
+        cases (!cert.ownerSig.alg.isSovereignHashOnly) with
+        | true => rfl
+        | false =>
+          rw [ite_eq_right Bool.false_ne_true]
+          cases (cert.ownerSig.signerKeyAddr != st.auth.activeKeyAddr) with
+          | true => rfl
+          | false =>
+            rw [ite_eq_right Bool.false_ne_true]
+            cases cert.signingDigest with
+            | error _ => rfl
+            | ok certDig =>
+              dsimp only
+              cases (!v cert.ownerSig.alg st.auth.activeKeyAddr certDig cert.ownerSig.sigBytes) with
+              | true => rfl
+              | false =>
+                rw [ite_eq_right Bool.false_ne_true]
+                by_cases h6 : currentEpoch < cert.issuedAtEpoch
+                · rw [ite_eq_left h6]; rfl
+                · rw [ite_eq_right h6]
+                  by_cases h7 : currentEpoch > cert.validUntil
+                  · rw [ite_eq_left h7]; rfl
+                  · rw [ite_eq_right h7]
+                    cases (!cert.allowedPrefix.isPrefixOf cert.allowedPrefix) with
+                    | true => rfl
+                    | false =>
+                      rw [ite_eq_right Bool.false_ne_true]
+                      by_cases h9 : (!false && decide (cert.minRevocationEpoch < st.auth.deviceRevocationEpoch)) = true
+                      · rw [ite_eq_left h9]; rfl
+                      · rw [ite_eq_right h9]
+                        rcases hBad with hExp | ⟨drl, revAt, hDrl, hRev, hGe⟩
+                        · exact False.elim (h7 hExp)
+                        · rw [hDrl]
+                          dsimp only
+                          cases (drl.ownerAid != st.auth.aid) with
+                          | true => rfl
+                          | false =>
+                            rw [ite_eq_right Bool.false_ne_true]
+                            cases (!drl.ownerSig.alg.isSovereignHashOnly ||
+                                   drl.ownerSig.signerKeyAddr != st.auth.activeKeyAddr) with
+                            | true => rfl
+                            | false =>
+                              rw [ite_eq_right Bool.false_ne_true]
+                              cases drl.signingDigest with
+                              | error _ => rfl
+                              | ok drlDig =>
+                                dsimp only
+                                cases (!v drl.ownerSig.alg st.auth.activeKeyAddr drlDig drl.ownerSig.sigBytes) with
+                                | true => rfl
+                                | false =>
+                                  rw [ite_eq_right Bool.false_ne_true]
+                                  rw [hRev]
+                                  dsimp only
+                                  rw [ite_eq_left hGe]; rfl
+    have hVcertErr : ∃ e, verifyDeviceCertAtEpoch st.auth st.drl cert currentEpoch cert.allowedPrefix v false = .error e := by
+      cases hvc : verifyDeviceCertAtEpoch st.auth st.drl cert currentEpoch cert.allowedPrefix v false with
+      | error e => exact ⟨e, rfl⟩
+      | ok _ => rw [hvc] at hVcert; cases hVcert
+    obtain ⟨errV, hErrV⟩ := hVcertErr
+    unfold applyUpdateEnvelope
+    dsimp only [bind, Except.bind, throw, throwThe, MonadExceptOf.throw, pure, Except.pure]
+    cases (env.zoneAid != st.auth.aid) with
+    | true => rfl
+    | false =>
+      rw [ite_eq_right Bool.false_ne_true]
+      cases (env.expectedEpochSeq != st.epochSeq) with
+      | true => rfl
+      | false =>
+        rw [ite_eq_right Bool.false_ne_true]
+        cases (st.epochSeq == AUTH_UINT64_MAX) with
+        | true => rfl
+        | false =>
+          rw [ite_eq_right Bool.false_ne_true]
+          cases validatePolicySeq st.auth.policySeq env.policySeq with
+          | error _ => rfl
+          | ok _ =>
+            dsimp only
+            by_cases h4 : env.citedEpoch > currentEpoch
+            · rw [ite_eq_left h4]; rfl
+            · rw [ite_eq_right h4]
+              by_cases h5 : (!false && decide (currentEpoch.toNat - env.citedEpoch.toNat > skew.toNat)) = true
+              · rw [ite_eq_left h5]; rfl
+              · rw [ite_eq_right h5]
+                cases env.signingDigest with
+                | error _ => rfl
+                | ok _ =>
+                  dsimp only
+                  rw [hCertAddr]
+                  dsimp only
+                  rw [hFind]
+                  dsimp only
+                  cases (env.sig.signerKeyAddr != cert.deviceKeyAddr) with
+                  | true => rfl
+                  | false =>
+                    rw [ite_eq_right Bool.false_ne_true]
+                    cases (env.sig.alg != cert.deviceSigAlg) with
+                    | true => rfl
+                    | false =>
+                      rw [ite_eq_right Bool.false_ne_true]
+                      cases (env.subspaceId != cert.subspaceId) with
+                      | true => rfl
+                      | false =>
+                        rw [ite_eq_right Bool.false_ne_true]
+                        rw [ite_eq_right Bool.false_ne_true]
+                        rw [hErrV]; rfl
+  · intro parentAuth existing currentEpoch notice v hBack
+    unfold validateInitiateClawback
+    cases hMode : existing.covenant.governanceMode with
+    | irrevocable => rfl
+    | parentRevocable => rfl
+    | governanceClawback tl =>
+      dsimp only
+      cases existing.pendingClawback.isSome with
+      | true => rfl
+      | false =>
+        rw [ite_eq_right Bool.false_ne_true]
+        rw [ite_eq_left hBack]; rfl
 
 /-! ## 4. Prefix Confinement & Monotonic `SubtreePredicate` Theorems -/
 
@@ -788,33 +1024,41 @@ theorem subtreePredicate_monotonic :
   · intro unc sec
     rfl
 
-/-! ## 5. Stage-0b Blind Notary Anti-Rollback & Equivocation Detection Theorem -/
+/-! ## 5. Stage-0b Blind Notary Anti-Rollback, Pinned-Notary HWM & Equivocation Detection (`P1-3`, `P2-6`) -/
 
-/-- **Theorem 5 (`notary_rejects_rollback_and_detects_equivocation`):**
-    1. Blind `ixde-notary` refuses any checkpoint with `proposed.epochSeq ≤ latest.latestEpochSeq`,
+/-- **Theorem 5a (`notary_rejects_rollback_and_detects_equivocation`):**
+    1. Authenticated blind `ixde-notary` refuses any checkpoint with `proposed.epochSeq ≤ latest.latestEpochSeq`,
        leaving its state unchanged and returning `.conflict409 latest.latestCheckpoint`!
-    2. Client HWM rejects any valid notary checkpoint with `cp.epochSeq < prev.seenEpoch` as
-       `.rejectedRollback`!
-    3. If the same notary signs two checkpoints at the exact same `(zoneAid, epochSeq)` with
+    2. Client HWM rejects any valid checkpoint from the pinned notary with `cp.epochSeq < prev.seenEpoch`
+       as `.rejectedRollback`!
+    3. If the pinned notary signs two checkpoints at the exact same `(zoneAid, epochSeq)` with
        distinct `stateRoot`s, client HWM emits `.equivocationDetected fp` with `fp.verify verifyPq = true`! -/
 theorem notary_rejects_rollback_and_detects_equivocation :
-    (∀ (st : NotaryState) (proposed : EpochCheckpointV1) (signFn : NotarySigner) (latest : NotaryRow),
-      st.notaryAlg.isSovereignHashOnly = true →
+    (∀ (st : NotaryState) (proposed : EpochCheckpointV1) (verifyZone : PqSigVerifier)
+       (signFn : NotarySigner) (latest : NotaryRow) (propDig : Address) (allowGen : Bool),
+      st.hasValidNotaryIdentity = true →
       (proposed.version = 0x0006 ∨ proposed.version = 0x0100) →
+      st.verifyZoneSubmissionAuth proposed verifyZone = .ok () →
+      proposed.signingDigest = .ok propDig →
       st.findRow? proposed.zoneAid = some latest →
       proposed.epochSeq ≤ latest.latestEpochSeq →
-      ∃ reason, st.submitCheckpoint proposed signFn = (st, .conflict409 latest.latestCheckpoint reason)) ∧
+      ∃ reason, st.submitCheckpoint proposed verifyZone signFn allowGen =
+        (st, .conflict409 latest.latestCheckpoint reason)) ∧
     (∀ (tbl : ClientHwmTable) (cp : EpochCheckpointV1) (verifyPq : PqSigVerifier)
-       (notaryAid : Address) (prev : ClientHwmEntry),
+       (notaryAid cpAddr : Address) (prev : ClientHwmEntry),
       EquivocationFraudProof.verifySingleNotaryCheckpoint verifyPq cp = some notaryAid →
+      cp.address = .ok cpAddr →
       tbl.find? cp.zoneAid = some prev →
+      notaryAid = prev.notaryAid →
       cp.epochSeq < prev.seenEpoch →
       tbl.checkAndAdvance cp verifyPq = .rejectedRollback prev.seenEpoch cp.epochSeq) ∧
     (∀ (tbl : ClientHwmTable) (cp : EpochCheckpointV1) (verifyPq : PqSigVerifier)
-       (notaryAid : Address) (prev : ClientHwmEntry),
+       (notaryAid cpAddr : Address) (prev : ClientHwmEntry),
       EquivocationFraudProof.verifySingleNotaryCheckpoint verifyPq cp = some notaryAid →
       EquivocationFraudProof.verifySingleNotaryCheckpoint verifyPq prev.checkpoint = some notaryAid →
+      cp.address = .ok cpAddr →
       tbl.find? cp.zoneAid = some prev →
+      notaryAid = prev.notaryAid →
       prev.checkpoint.zoneAid = cp.zoneAid →
       prev.checkpoint.epochSeq = prev.seenEpoch →
       cp.epochSeq = prev.seenEpoch →
@@ -822,24 +1066,80 @@ theorem notary_rejects_rollback_and_detects_equivocation :
       tbl.checkAndAdvance cp verifyPq = .equivocationDetected { cp1 := prev.checkpoint, cp2 := cp } ∧
       ({ cp1 := prev.checkpoint, cp2 := cp } : EquivocationFraudProof).verify verifyPq = true) := by
   refine ⟨?_, ?_, ?_⟩
-  · intro st proposed signFn latest hAlg hVer hRow hLe
+  · intro st proposed verifyZone signFn latest propDig allowGen hId hVer hAuth hDig hRow hLe
     unfold NotaryState.submitCheckpoint
-    rcases hVer with hv | hv <;> simp [hAlg, hv, hRow, hLe]
-  · intro tbl cp verifyPq notaryAid prev hSig hPrev hLt
-    unfold ClientHwmTable.checkAndAdvance
-    simp [hSig, hPrev, hLt]
-  · intro tbl cp verifyPq notaryAid prev hSig1 hSigPrev hPrev hZone hPrevEp hEqEp hDiffRoot
+    rcases hVer with hv | hv <;> simp [hId, hv, hAuth, hDig, hRow, hLe]
+  · intro tbl cp verifyPq notaryAid cpAddr prev hSig hAddr hPrev hSameN hLt
+    unfold ClientHwmTable.checkAndAdvance ClientHwmTable.checkAndAdvanceBody
+    simp [hSig, hAddr, hPrev, hSameN, addr_bne_self, hLt]
+  · intro tbl cp verifyPq notaryAid cpAddr prev hSig1 hSigPrev hAddr hPrev hSameN hZone hPrevEp hEqEp hDiffRoot
     have hNeRoot : (cp.stateRoot == prev.checkpoint.stateRoot) = false :=
       addr_beq_false_of_ne hDiffRoot
     have hNeRootSym : (prev.checkpoint.stateRoot == cp.stateRoot) = false :=
       addr_beq_false_of_ne (Ne.symm hDiffRoot)
     refine ⟨?_, ?_⟩
-    · unfold ClientHwmTable.checkAndAdvance
-      simp [hSig1, hPrev, hEqEp, hNeRoot, hSigPrev, addr_beq_self]
+    · unfold ClientHwmTable.checkAndAdvance ClientHwmTable.checkAndAdvanceBody
+      simp [hSig1, hAddr, hPrev, hSameN, addr_bne_self, hEqEp, hNeRoot, hSigPrev, addr_beq_self]
     · unfold EquivocationFraudProof.verify
       simp [hZone, hPrevEp, hEqEp, hNeRootSym, hSigPrev, hSig1, addr_bne_self, addr_beq_self]
 
-/-! ## 6. Zero-Recheck Global Rename & Conflict-Surfacing Merge Theorems -/
+/-- **Theorem 5b (`hwm_rejects_rogue_notary_and_broken_chain`, `P1-3` + `P2-6`):**
+    Pinned-notary hash-chain enforcement in `ClientHwmTable.checkAndAdvance`:
+    1. A rogue sovereign notary (`notaryAid ≠ prev.notaryAid`) is unconditionally rejected with
+       `.rejectedUntrustedNotary` — EVEN WHEN `cp.epochSeq > prev.seenEpoch`!
+    2. A sequential advance (`cp.epochSeq.toNat = prev.seenEpoch.toNat + 1`) whose
+       `cp.prevCheckpoint` does not match `some prev.checkpointAddr` is unconditionally rejected
+       with `.rejectedBrokenChain`! -/
+theorem hwm_rejects_rogue_notary_and_broken_chain :
+    (∀ (tbl : ClientHwmTable) (cp : EpochCheckpointV1) (verifyPq : PqSigVerifier)
+       (notaryAid cpAddr : Address) (prev : ClientHwmEntry) (allowGap : Bool),
+      EquivocationFraudProof.verifySingleNotaryCheckpoint verifyPq cp = some notaryAid →
+      cp.address = .ok cpAddr →
+      tbl.find? cp.zoneAid = some prev →
+      notaryAid ≠ prev.notaryAid →
+      tbl.checkAndAdvance cp verifyPq none allowGap = .rejectedUntrustedNotary prev.notaryAid notaryAid) ∧
+    (∀ (tbl : ClientHwmTable) (cp : EpochCheckpointV1) (verifyPq : PqSigVerifier)
+       (notaryAid cpAddr : Address) (prev : ClientHwmEntry) (allowGap : Bool),
+      EquivocationFraudProof.verifySingleNotaryCheckpoint verifyPq cp = some notaryAid →
+      cp.address = .ok cpAddr →
+      tbl.find? cp.zoneAid = some prev →
+      notaryAid = prev.notaryAid →
+      cp.genesisStateRoot = prev.checkpoint.genesisStateRoot →
+      cp.epochSeq.toNat = prev.seenEpoch.toNat + 1 →
+      cp.prevCheckpoint ≠ some prev.checkpointAddr →
+      ∃ reason, tbl.checkAndAdvance cp verifyPq none allowGap = .rejectedBrokenChain reason) := by
+  refine ⟨?_, ?_⟩
+  · intro tbl cp verifyPq notaryAid cpAddr prev allowGap hSig hAddr hPrev hRogue
+    have hBne : (notaryAid != prev.notaryAid) = true := addr_bne_of_ne hRogue
+    unfold ClientHwmTable.checkAndAdvance ClientHwmTable.checkAndAdvanceBody
+    simp [hSig, hAddr, hPrev, hBne]
+  · intro tbl cp verifyPq notaryAid cpAddr prev allowGap hSig hAddr hPrev hSameN hGen hSeq hBadPrev
+    have hNotLt : ¬ (cp.epochSeq < prev.seenEpoch) := by
+      intro hlt
+      have := UInt64.lt_iff_toNat_lt.mp hlt
+      omega
+    have hNotEq : (cp.epochSeq == prev.seenEpoch) = false := by
+      cases hb : (cp.epochSeq == prev.seenEpoch) with
+      | false => rfl
+      | true =>
+        have heq := beq_iff_eq.mp hb
+        have := congrArg UInt64.toNat heq
+        omega
+    have hPrevNe : (cp.prevCheckpoint != some prev.checkpointAddr) = true := by
+      simp only [bne, Bool.not_eq_true']
+      cases hcp : cp.prevCheckpoint with
+      | none => rfl
+      | some a =>
+        simp only [BEq.beq, instBEqOption.beq]
+        cases hb : (a == prev.checkpointAddr) with
+        | false => exact hb
+        | true =>
+          have ha : a = prev.checkpointAddr := (addr_beq_iff a prev.checkpointAddr).mp hb
+          exact False.elim (hBadPrev (by rw [hcp, ha]))
+    unfold ClientHwmTable.checkAndAdvance ClientHwmTable.checkAndAdvanceBody
+    simp [hSig, hAddr, hPrev, hSameN, addr_bne_self, hNotLt, hNotEq, hGen, hSeq, hPrevNe]
+
+/-! ## 6. Zero-Recheck Global Rename & Conflict-Surfacing Merge Theorems (`P1-8`) -/
 
 /-- **Theorem 6a (`rename_preserves_ixon_addresses`):**
     Renaming `oldName → newName` via `renameInNameMap` / `renameInFrozenEnv` preserves the
@@ -917,6 +1217,162 @@ theorem merge_surfaces_simp_and_instance_conflicts (base left right : FrozenEnvI
     | nil => rw [hc] at hMem; cases hMem
     | cons _ _ => rfl
 
+private theorem delegPin_beq_iff (a b : DelegatedPin) : (a == b) = true ↔ a = b := by
+  cases a; cases b
+  simp only [BEq.beq, instBEqDelegatedPin.beq, Bool.and_eq_true, DelegatedPin.mk.injEq]
+  exact ⟨fun ⟨h1, h2, h3, h4⟩ =>
+      ⟨(nsName_beq_iff _ _).mp h1, (addr_beq_iff _ _).mp h2, beq_iff_eq.mp h3, (addr_beq_iff _ _).mp h4⟩,
+    fun ⟨h1, h2, h3, h4⟩ =>
+      ⟨(nsName_beq_iff _ _).mpr h1, (addr_beq_iff _ _).mpr h2, beq_iff_eq.mpr h3, (addr_beq_iff _ _).mpr h4⟩⟩
+
+private theorem optDelegPin_beq_false_of_ne {a b : Option DelegatedPin} (h : a ≠ b) :
+    (a == b) = false := by
+  cases a <;> cases b
+  · exact False.elim (h rfl)
+  · rfl
+  · rfl
+  · rename_i x y
+    simp only [BEq.beq, instBEqOption.beq]
+    cases hb : (x == y) with
+    | false => exact hb
+    | true => exact False.elim (h (congrArg some ((delegPin_beq_iff x y).mp hb)))
+
+private theorem mem_insertSortedNsName (x : NsName) (l : List NsName) (z : NsName) :
+    (z = x ∨ z ∈ l) → z ∈ insertSortedNsName x l := by
+  induction l with
+  | nil =>
+    intro h; rcases h with rfl | hm
+    · exact List.mem_cons_self
+    · cases hm
+  | cons y rest ih =>
+    intro h
+    unfold insertSortedNsName
+    by_cases hxy : (x == y) = true
+    · simp only [hxy, ↓reduceIte]
+      rcases h with rfl | hm
+      · rw [(nsName_beq_iff z y).mp hxy]; exact List.mem_cons_self
+      · exact hm
+    · simp only [hxy, Bool.false_eq_true, ↓reduceIte]
+      split
+      · rcases h with rfl | hm
+        · exact List.mem_cons_self
+        · exact List.mem_cons_of_mem _ hm
+      · rcases h with rfl | hm
+        · exact List.mem_cons_of_mem _ (ih (Or.inl rfl))
+        · rcases List.mem_cons.mp hm with rfl | hmr
+          · exact List.mem_cons_self
+          · exact List.mem_cons_of_mem _ (ih (Or.inr hmr))
+
+private theorem mem_foldl_insertSortedNsName (xs acc : List NsName) (z : NsName) :
+    (z ∈ acc ∨ z ∈ xs) → z ∈ xs.foldl (fun a n => insertSortedNsName n a) acc := by
+  induction xs generalizing acc with
+  | nil => intro h; exact h.resolve_right (by simp)
+  | cons hd tl ih =>
+    intro h
+    simp only [List.foldl_cons]
+    rcases h with hAcc | hMem
+    · exact ih _ (Or.inl (mem_insertSortedNsName hd acc z (Or.inr hAcc)))
+    · rcases List.mem_cons.mp hMem with rfl | hTl
+      · exact ih _ (Or.inl (mem_insertSortedNsName z acc z (Or.inl rfl)))
+      · exact ih _ (Or.inr hTl)
+
+/-- **Theorem 6c (`merge_surfaces_delegated_pin_conflicts`, `P1-8`):**
+    If `left` and `right` diverge on `delegatedPins` for the same `prefix_` (distinct from
+    each other and from `base`), `mergeFrozenEnvs` NEVER silently unions both pins — it emits
+    `EnvConflict.delegatedPinConflict` and sets `isClean = false`! -/
+theorem merge_surfaces_delegated_pin_conflicts (base left right : FrozenEnvInputs)
+    (pfx : NsName) (pL pR : DelegatedPin)
+    (hBase : base.delegatedPins.find? (fun p => p.prefix_ == pfx) ≠ some pL)
+    (hBaseR : base.delegatedPins.find? (fun p => p.prefix_ == pfx) ≠ some pR)
+    (hLeft : left.delegatedPins.find? (fun p => p.prefix_ == pfx) = some pL)
+    (hRight : right.delegatedPins.find? (fun p => p.prefix_ == pfx) = some pR)
+    (hLMem : pfx ∈ left.delegatedPins.map (·.prefix_))
+    (hNe : pL ≠ pR) :
+    EnvConflict.delegatedPinConflict pfx
+      (base.delegatedPins.find? (fun p => p.prefix_ == pfx)) (some pL) (some pR) ∈
+      (mergeFrozenEnvs base left right).conflicts ∧
+    (mergeFrozenEnvs base left right).isClean = false := by
+  have hMemPinConfs :
+      EnvConflict.delegatedPinConflict pfx
+        (base.delegatedPins.find? (fun p => p.prefix_ == pfx)) (some pL) (some pR) ∈
+        (mergeDelegatedPins base.delegatedPins left.delegatedPins right.delegatedPins).2 := by
+    unfold mergeDelegatedPins
+    have hPfxIn : pfx ∈ (base.delegatedPins.map (·.prefix_) ++ left.delegatedPins.map (·.prefix_) ++
+        right.delegatedPins.map (·.prefix_)) :=
+      List.mem_append_left _ (List.mem_append_right _ hLMem)
+    have hPfxInSorted : pfx ∈
+        (base.delegatedPins.map (·.prefix_) ++ left.delegatedPins.map (·.prefix_) ++
+          right.delegatedPins.map (·.prefix_)).foldl
+          (fun acc p => insertSortedNsName p acc) [] :=
+      mem_foldl_insertSortedNsName _ [] pfx (Or.inr hPfxIn)
+    let target : EnvConflict := EnvConflict.delegatedPinConflict pfx
+      (base.delegatedPins.find? (fun p => p.prefix_ == pfx)) (some pL) (some pR)
+    let step : List DelegatedPin × List EnvConflict → NsName → List DelegatedPin × List EnvConflict :=
+      fun (accPins, accConfs) p =>
+        let b := lookupDelegPin base.delegatedPins p
+        let l := lookupDelegPin left.delegatedPins p
+        let r := lookupDelegPin right.delegatedPins p
+        if l == r then
+          match l with | some x => (accPins ++ [x], accConfs) | none => (accPins, accConfs)
+        else if l == b then
+          match r with | some x => (accPins ++ [x], accConfs) | none => (accPins, accConfs)
+        else if r == b then
+          match l with | some x => (accPins ++ [x], accConfs) | none => (accPins, accConfs)
+        else
+          (accPins, accConfs ++ [.delegatedPinConflict p b l r])
+    have hStepMono : ∀ (hd : NsName) (accP : List DelegatedPin) (accC : List EnvConflict),
+        target ∈ accC → target ∈ (step (accP, accC) hd).2 := by
+      intro hd accP accC hc
+      dsimp only [step]
+      by_cases h1 : (lookupDelegPin left.delegatedPins hd == lookupDelegPin right.delegatedPins hd) = true
+      · simp only [h1, ↓reduceIte]; cases lookupDelegPin left.delegatedPins hd <;> exact hc
+      · simp only [h1, Bool.false_eq_true, ↓reduceIte]
+        by_cases h2 : (lookupDelegPin left.delegatedPins hd == lookupDelegPin base.delegatedPins hd) = true
+        · simp only [h2, ↓reduceIte]; cases lookupDelegPin right.delegatedPins hd <;> exact hc
+        · simp only [h2, Bool.false_eq_true, ↓reduceIte]
+          by_cases h3 : (lookupDelegPin right.delegatedPins hd == lookupDelegPin base.delegatedPins hd) = true
+          · simp only [h3, ↓reduceIte]; cases lookupDelegPin left.delegatedPins hd <;> exact hc
+          · simp only [h3, Bool.false_eq_true, ↓reduceIte]; exact List.mem_append_left _ hc
+    have hStepFold : ∀ (pfxs : List NsName) (accP : List DelegatedPin) (accC : List EnvConflict),
+        (pfx ∈ pfxs ∨ target ∈ accC) → target ∈ (pfxs.foldl step (accP, accC)).2 := by
+      intro pfxs
+      induction pfxs with
+      | nil =>
+        intro accP accC h; exact h.resolve_left (by simp)
+      | cons hd tl ih =>
+        intro accP accC h
+        simp only [List.foldl_cons]
+        by_cases hEq : hd = pfx
+        · subst hEq
+          have hLR : (some pL == some pR) = false :=
+            optDelegPin_beq_false_of_ne (by intro he; cases he; exact hNe rfl)
+          have hLB : (some pL == base.delegatedPins.find? (fun q => q.prefix_ == hd)) = false :=
+            optDelegPin_beq_false_of_ne (fun he => hBase he.symm)
+          have hRB : (some pR == base.delegatedPins.find? (fun q => q.prefix_ == hd)) = false :=
+            optDelegPin_beq_false_of_ne (fun he => hBaseR he.symm)
+          have hNext : target ∈ (step (accP, accC) hd).2 := by
+            dsimp only [step, lookupDelegPin]
+            simp only [hLeft, hRight, hLR, hLB, hRB, Bool.false_eq_true, ↓reduceIte]
+            exact List.mem_append_right _ List.mem_cons_self
+          exact ih _ _ (Or.inr hNext)
+        · rcases h with hMem | hAcc
+          · rcases List.mem_cons.mp hMem with rfl | htl
+            · exact False.elim (hEq rfl)
+            · exact ih _ _ (Or.inl htl)
+          · exact ih _ _ (Or.inr (hStepMono hd accP accC hAcc))
+    exact hStepFold _ [] [] (Or.inl hPfxInSorted)
+  have hMem : EnvConflict.delegatedPinConflict pfx
+      (base.delegatedPins.find? (fun p => p.prefix_ == pfx)) (some pL) (some pR) ∈
+      (mergeFrozenEnvs base left right).conflicts := by
+    unfold mergeFrozenEnvs
+    dsimp only
+    exact List.mem_append_left _ (List.mem_append_left _ (List.mem_append_right _ hMemPinConfs))
+  refine ⟨hMem, ?_⟩
+  unfold EnvMergeResult.isClean
+  cases hc : (mergeFrozenEnvs base left right).conflicts with
+  | nil => rw [hc] at hMem; cases hMem
+  | cons _ _ => rfl
+
 /-! ## 7. Compile-Time Axiom Audit & Zero-JSON Import Fences -/
 
 #guard_module_axioms_under IxDE.IxNS
@@ -926,6 +1382,11 @@ theorem merge_surfaces_simp_and_instance_conflicts (base left right : FrozenEnvI
 
 /-- info: 'IxDE.IxNS.Proof.hcbpt_non_inclusion_disjoint' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms hcbpt_non_inclusion_disjoint
+
+/--
+info: 'IxDE.IxNS.Proof.ofLeanName_bijective_and_rejects_overflow' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs in #print axioms ofLeanName_bijective_and_rejects_overflow
 
 /--
 info: 'IxDE.IxNS.Proof.governanceClawback_blocks_unilateral_and_early_overwrite' depends on axioms: [propext,
@@ -943,6 +1404,13 @@ info: 'IxDE.IxNS.Proof.governanceClawback_blocks_unilateral_and_early_overwrite'
 /-- info: 'IxDE.IxNS.Proof.policySeq_monotonic_blocks_rollback' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms policySeq_monotonic_blocks_rollback
 
+/--
+info: 'IxDE.IxNS.Proof.applyUpdateEnvelope_enforces_currentEpoch_and_drl' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound]
+-/
+#guard_msgs in #print axioms applyUpdateEnvelope_enforces_currentEpoch_and_drl
+
 /-- info: 'IxDE.IxNS.Proof.delegation_prefix_confined' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms delegation_prefix_confined
 
@@ -956,11 +1424,21 @@ info: 'IxDE.IxNS.Proof.notary_rejects_rollback_and_detects_equivocation' depends
 -/
 #guard_msgs in #print axioms notary_rejects_rollback_and_detects_equivocation
 
+/--
+info: 'IxDE.IxNS.Proof.hwm_rejects_rogue_notary_and_broken_chain' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs in #print axioms hwm_rejects_rogue_notary_and_broken_chain
+
 /-- info: 'IxDE.IxNS.Proof.rename_preserves_ixon_addresses' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms rename_preserves_ixon_addresses
 
 /-- info: 'IxDE.IxNS.Proof.merge_surfaces_simp_and_instance_conflicts' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms merge_surfaces_simp_and_instance_conflicts
+
+/--
+info: 'IxDE.IxNS.Proof.merge_surfaces_delegated_pin_conflicts' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs in #print axioms merge_surfaces_delegated_pin_conflicts
 
 -- Compile-time Zero-JSON Import Fence across EVERY `IxDE.IxNS*` module!
 open Lean Elab Command in

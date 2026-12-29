@@ -146,7 +146,41 @@ def test_tofu_hygiene_and_security_invariants() -> None:
                 )
     print("  [PASS] P0-3 runs_on.tf boundary condition, explicit Denies & scoped Allow blocks")
 
-    # P1-16: member_account.tf ec2:CreateTags restrictions & mandatory launch tag denies!
+    # P1-11: ZERO bare `StringNotEquals` missing-key traps anywhere across infra/tofu/*.tf!
+    for rel in tf_files:
+        src = (TOFU_DIR / rel).read_text(encoding="utf-8")
+        assert '"StringNotEquals"' not in src, (
+            f"P1-11 regression: bare StringNotEquals (missing-key bypass!) in {rel}; use StringNotEqualsIfExists + Null=true!"
+        )
+    print("  [PASS] P1-11 zero bare StringNotEquals across all infra/tofu/*.tf")
+
+    # P1-11: runs_on.tf CreateTags lockdown, permission_boundary_arn, Null=true boundary Deny, no :root fallback!
+    assert "RunsOnEc2CreateTagsOnCreationOnly" in runs_on
+    assert "DenyRunsOnSettingProtectedTag" in runs_on
+    assert "DenyRunsOnStrippingMandatoryLeaseTags" in runs_on
+    assert "DenyRunsOnPostLaunchLeaseTagTampering" in runs_on
+    assert "DenyRunsOnUntaggedEc2InstanceLaunch" in runs_on
+    assert "DenyRunsOnLaunchWithoutManagedByTag" in runs_on
+    assert "DenyRunsOnLaunchWithoutExpiresAtTag" in runs_on
+    assert "DenyRunsOnLaunchWithoutLeaseIdTag" in runs_on
+    assert "DenyIamRoleMutationWithMissingPermissionsBoundary" in runs_on
+    assert "permission_boundary_arn = aws_iam_policy.runs_on_deployer_boundary.arn" in runs_on
+    assert ":root\"" not in runs_on, "P2-11 regression: implicit :root ARN fallback in runs_on.tf!"
+    m_runs_on_ec2 = re.search(
+        r'sid\s*=\s*"AllowScopedRunsOnEc2ProvisioningInAllowedRegions"(.*?)\n  \}',
+        runs_on,
+        flags=re.S,
+    )
+    assert m_runs_on_ec2 is not None
+    assert '"ec2:CreateTags"' not in m_runs_on_ec2.group(1), (
+        "P1-11 regression: unscoped ec2:CreateTags inside AllowScopedRunsOnEc2ProvisioningInAllowedRegions!"
+    )
+    assert '"ec2:DeleteTags"' not in m_runs_on_ec2.group(1), (
+        "P1-11 regression: unscoped ec2:DeleteTags inside AllowScopedRunsOnEc2ProvisioningInAllowedRegions!"
+    )
+    print("  [PASS] P1-11 & P2-11 runs_on.tf CreateTags lockdown, permission_boundary_arn & zero :root fallback")
+
+    # P1-16 + P1-11 + P2-11: member_account.tf ec2:CreateTags, Null=true ManagedBy Deny & zero :root fallback!
     member = (TOFU_DIR / "member_account.tf").read_text(encoding="utf-8")
     assert "Ec2CreateTagsOnCreationOnly" in member
     assert 'variable = "ec2:CreateAction"' in member
@@ -155,18 +189,20 @@ def test_tofu_hygiene_and_security_invariants() -> None:
     assert "DenyStrippingMandatoryLeaseTags" in member
     assert "DenyPostLaunchLeaseTagTampering" in member
     assert "DenyUntaggedEc2InstanceLaunch" in member
+    assert "DenyLaunchWithoutManagedByTag" in member
     assert "DenyLaunchWithoutExpiresAtTag" in member
     assert "DenyLaunchWithoutLeaseIdTag" in member
     assert "ec2:CreateCapacityReservation" in member
+    assert ":root\"" not in member, "P2-11 regression: implicit :root ARN fallback in member_account.tf!"
     # Ensure ec2:CreateTags is NOT inside the unscoped Ec2TaggedCreateFleet block!
     m_fleet = re.search(r'sid\s*=\s*"Ec2TaggedCreateFleet"(.*?)\n  \}', member, flags=re.S)
     assert m_fleet is not None
     assert '"ec2:CreateTags"' not in m_fleet.group(1), (
         "P1-16 regression: unscoped ec2:CreateTags inside Ec2TaggedCreateFleet!"
     )
-    print("  [PASS] P1-16 member_account.tf ec2:CreateTags locked down & launch tags enforced")
+    print("  [PASS] P1-16/P1-11/P2-11 member_account.tf ec2:CreateTags locked down, Null=true ManagedBy & zero :root")
 
-    # P1-18a: s3_cas.tf Object-Lock PutObject header enforcement!
+    # P1-18a + P1-11: s3_cas.tf Object-Lock PutObject headers + Null=true KMS/Object-Lock Denies!
     s3 = (TOFU_DIR / "s3_cas.tf").read_text(encoding="utf-8")
     assert "DenyObjectLockOutsideImmutableEpochs" in s3
     assert "DenyPutObjectLockModeOutsideEpochs" in s3
@@ -176,27 +212,41 @@ def test_tofu_hygiene_and_security_invariants() -> None:
     assert 'variable = "s3:object-lock-retain-until-date"' in s3
     assert 'variable = "s3:object-lock-legal-hold"' in s3
     assert "RequireObjectLockModeOnImmutableEpochs" in s3
+    assert "DenyMissingObjectLockModeOnImmutableEpochs" in s3
     assert "RequireObjectLockRetainUntilOnImmutableEpochs" in s3
+    assert "RequireKmsEncryptionOnPut" in s3
+    assert "DenyMissingKmsEncryptionOnPut" in s3
     assert "RequireKmsEncryptionOnBinaryCachePut" in s3
-    print("  [PASS] P1-18a s3_cas.tf Object-Lock PutObject headers enforced on/outside v10/epochs/")
+    assert "DenyMissingKmsEncryptionOnBinaryCachePut" in s3
+    print("  [PASS] P1-18a/P1-11 s3_cas.tf Object-Lock & KMS PutObject Null=true + StringNotEqualsIfExists verified")
 
-    # P1-18b: scp.tf explicit delete denies protecting KMS, S3 CAS, reaper, budgets!
+    # P1-18b + P1-11 + P2-11: scp.tf anti-tamper, missing actions, CreateFleet & IMDSv2 Null=true!
     scp = (TOFU_DIR / "scp.tf").read_text(encoding="utf-8")
     assert "SERVICE_CONTROL_POLICY" in scp
     for action in [
         "kms:ScheduleKeyDeletion",
         "kms:DisableKey",
+        "kms:PutKeyPolicy",
         "s3:DeleteBucket",
         "s3:DeleteBucketPolicy",
+        "s3:PutBucketPolicy",
         "lambda:DeleteFunction",
         "events:DeleteRule",
         "events:RemoveTargets",
+        "events:PutTargets",
         "budgets:DeleteBudget",
         "budgets:UpdateBudget",
         "budgets:DeleteBudgetAction",
+        "ec2:ModifyInstanceMetadataDefaults",
+        "iam:DeleteRolePermissionsBoundary",
     ]:
-        assert action in scp, f"P1-18b regression: {action} missing from scp.tf!"
-    print("  [PASS] P1-18b scp.tf explicit anti-tamper & delete denies verified")
+        assert action in scp, f"P1-18b/P2-11 regression: {action} missing from scp.tf!"
+    assert "DenyImdsV1LaunchMissingMetadataTokens" in scp
+    m_imds = re.search(r'sid\s*=\s*"DenyImdsV1Launch"(.*?)\n  \}', scp, flags=re.S)
+    assert m_imds is not None and '"ec2:CreateFleet"' in m_imds.group(1)
+    m_fam = re.search(r'sid\s*=\s*"DenyUnapprovedInstanceFamilies"(.*?)\n  \}', scp, flags=re.S)
+    assert m_fam is not None and '"ec2:CreateFleet"' in m_fam.group(1)
+    print("  [PASS] P1-18b/P1-11/P2-11 scp.tf anti-tamper, CreateFleet & IMDSv2 Null=true verified")
 
     # Defense-in-depth checks on vpc_ssm.tf, forgejo.tf, reaper_budget.tf
     vpc = (TOFU_DIR / "vpc_ssm.tf").read_text(encoding="utf-8")
@@ -209,15 +259,21 @@ def test_tofu_hygiene_and_security_invariants() -> None:
     forgejo = (TOFU_DIR / "forgejo.tf").read_text(encoding="utf-8")
     assert "object_lock_enabled = false" in forgejo
     assert "RequireKmsEncryptionOnForgejoMirrorPut" in forgejo
+    assert "DenyMissingKmsEncryptionOnForgejoMirrorPut" in forgejo
     assert "DEFAULT_OBJECT_FORMAT = sha256" in forgejo
     assert "DEFAULT_REF_FORMAT    = reftable" in forgejo
     assert "ROOT_PKNAME" in forgejo  # wait loop + root device check before mount!
 
     reaper_tf = (TOFU_DIR / "reaper_budget.tf").read_text(encoding="utf-8")
     assert "aws_iam_role.runs_on_deployer.name" in reaper_tf
+    assert "var.runs_on_runtime_role_names" in reaper_tf
+    assert "role/runs-on-*" in reaper_tf
+    assert "role/ixde-runs-on-*" in reaper_tf
+    assert "apply_emergency_scp_at_100pct" in reaper_tf
+    assert '"APPLY_SCP_POLICY"' in reaper_tf
     assert "ReaperHardDenyProtectedResources" in reaper_tf
     assert "AcceptEnv GH_TOKEN" not in all_tf
-    print("  [PASS] vpc_ssm.tf, forgejo.tf, reaper_budget.tf defense-in-depth verified")
+    print("  [PASS] P1-11 vpc_ssm.tf, forgejo.tf, reaper_budget.tf (runs-on-* runtime & APPLY_SCP_POLICY) verified")
 
     # Zero developer home path leaks across infra/tofu/** and IxDE/IxDE/Infra/**!
     home_prefix = "/" + "home" + "/"
@@ -473,6 +529,37 @@ def test_reaper_py_p1_17() -> None:
     assert len(fake_ec2.cr_calls) == 3
     assert res["cancelled_reservations"] == ["cr-expired-p0", "cr-orphan-p1", "cr-expired-p2"]
     print("  [PASS] <=100 batching, per-instance fallback, 3-page CR pagination & orphan reaping verified")
+
+    # P2-11: handler isolates per-region exceptions so one failing region never aborts the rest!
+    orig_reap_region = reaper.reap_region
+    orig_target_regions = reaper.os.environ.get("TARGET_REGIONS")
+    try:
+        reaper.os.environ["TARGET_REGIONS"] = "us-east-1,us-west-2"
+
+        def _fake_reap_region(region: str, _now: Any, _grace: Any) -> dict[str, list[str]]:
+            if region == "us-east-1":
+                raise RuntimeError("simulated EC2 DescribeInstances timeout")
+            return {
+                "terminated": ["i-usw2-expired"],
+                "stopped": [],
+                "cancelled_reservations": [],
+                "errors": [],
+            }
+
+        reaper.reap_region = _fake_reap_region  # type: ignore[assignment]
+        summary = reaper.handler({}, None)
+        assert "us-east-1" in summary["regions"]
+        assert "us-west-2" in summary["regions"]
+        assert len(summary["regions"]["us-east-1"]["errors"]) == 1
+        assert "timeout" in summary["regions"]["us-east-1"]["errors"][0]
+        assert summary["regions"]["us-west-2"]["terminated"] == ["i-usw2-expired"]
+    finally:
+        reaper.reap_region = orig_reap_region  # type: ignore[assignment]
+        if orig_target_regions is None:
+            reaper.os.environ.pop("TARGET_REGIONS", None)
+        else:
+            reaper.os.environ["TARGET_REGIONS"] = orig_target_regions
+    print("  [PASS] P2-11 handler isolates per-region exceptions and continues reaping remaining regions")
 
 
 def main() -> int:

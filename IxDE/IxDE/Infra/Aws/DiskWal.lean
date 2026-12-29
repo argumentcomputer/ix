@@ -29,10 +29,20 @@ open IxDE.Infra
     and propagating any non-zero exit code fail-closed!). Injectable for fault tests. -/
 abbrev PathSyncFn := System.FilePath → IO (Except String Unit)
 
-/-- Default OS-level `fsync` barrier for a file or parent directory via `sync <path>`. -/
+/-- Default OS-level `fsync` barrier for a regular file or directory (`P2-8`):
+    - Rejects symlinks via `symlinkMetadata` BEFORE invoking `sync` (symlink-safe!).
+    - Prefers absolute `/usr/bin/sync` or `/bin/sync` over `PATH` lookup.
+    - Propagates any non-zero exit code fail-closed! -/
 def osFsyncPath (path : System.FilePath) : IO (Except String Unit) := do
   try
-    let out ← IO.Process.output { cmd := "sync", args := #[path.toString] }
+    let md ← path.symlinkMetadata
+    if md.type != .file && md.type != .dir then
+      return .error s!"wal: refusing to fsync non-regular/non-dir path (type={repr md.type}): {path}"
+    let syncCmd ←
+      if ← (System.FilePath.mk "/usr/bin/sync").pathExists then pure "/usr/bin/sync"
+      else if ← (System.FilePath.mk "/bin/sync").pathExists then pure "/bin/sync"
+      else pure "sync"
+    let out ← IO.Process.output { cmd := syncCmd, args := #["--", path.toString] }
     if out.exitCode != 0 then
       return .error s!"wal: fsync failed for {path}: exit={out.exitCode} stderr={out.stderr.trimAscii}"
     return .ok ()
@@ -69,25 +79,29 @@ def entryPath (wal : DiskWal) (leaseId : String) (stepIdx : UInt64) : System.Fil
   wal.dir / s!"wal_{keyHash}_{padStepIdx stepIdx}.e923"
 
 /-- Atomically persist an `E9 23` `InfraWalEntry` BEFORE dispatching any mutating AWS call:
-    `create-unique-tmp -> write -> flush -> fsync(file) -> rename -> fsync(dir)`.
+    `create-unique-tmp (O_EXCL retry) -> write -> flush -> fsync(file) -> rename -> fsync(dir)`.
     Propagates EVERY error including directory `fsync` failures! -/
 def writeEntry (wal : DiskWal) (entry : InfraWalEntry) : IO (Except String System.FilePath) := do
   let bytes := entry.encode
   let finalPath := wal.entryPath entry.leaseId entry.stepIdx
   let nanos ← IO.monoNanosNow
-  -- Find a guaranteed-fresh sibling temp filename (avoids stale PID-reuse collisions).
-  let mut tmpPath? : Option System.FilePath := none
+  -- Atomically create a guaranteed-fresh sibling temp file via `.writeNew` (`O_CREAT|O_EXCL`),
+  -- retrying on collision (closes P2-8 TOCTOU race!).
+  let mut created? : Option (System.FilePath × IO.FS.Handle) := none
+  let mut lastCreateErr : String := "exhausted temp-file attempts"
   for _ in [:32] do
     let nonce ← wal.nonceRef.modifyGet fun n => (n, n + 1)
     let cand := wal.dir / s!".wal_tmp_{nanos}_{nonce}.tmp"
-    if !(← cand.pathExists) then
-      tmpPath? := some cand
+    try
+      let h ← IO.FS.Handle.mk cand .writeNew
+      created? := some (cand, h)
       break
-  let some tmpPath := tmpPath?
-    | return .error s!"wal: failed to allocate fresh temporary path in {wal.dir}"
+    catch e =>
+      lastCreateErr := toString e
+  let some (tmpPath, h) := created?
+    | return .error s!"wal: failed to allocate fresh temporary path in {wal.dir}: {lastCreateErr}"
 
   try
-    let h ← IO.FS.Handle.mk tmpPath .writeNew
     h.write bytes
     h.flush
   catch e =>
@@ -164,7 +178,11 @@ def loadAll (wal : DiskWal) : IO (Except String (List InfraWalEntry)) := do
         return .error s!"wal: read {p} failed: {e}"
     match InfraWalEntry.decode bytes with
     | .error e => return .error s!"wal: decode {p} failed: {e}"
-    | .ok entry => out := out.push entry
+    | .ok entry =>
+        let expectedPath := wal.entryPath entry.leaseId entry.stepIdx
+        if p != expectedPath then
+          return .error s!"wal: filename/identity mismatch in {p}: expected {expectedPath}"
+        out := out.push entry
   return .ok out.toList
 
 /-- Find the latest WAL entry matching `leaseId` (by highest `stepIdx`). -/

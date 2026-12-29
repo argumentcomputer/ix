@@ -543,9 +543,16 @@ def ec2CreateFleetSweep (act : IxAwsActuator)
     if !costPol.allowedFamilies.contains t then
       return .error (.cedarDenied [s!"forbid-unapproved-sweep-family:{t}"])
 
-  -- Layer 1 hard gate via `IxDE.Infra.Machine.costBoundFleet` (no fabricated GuardrailReceiptV2!).
+  -- P1-9: Compute worst-case ceiling price across ALL `sweepRegions × candidateTypes`
+  -- BEFORE guardrail check (fails closed if any pair lacks SKU pricing or exceeds guardrail!).
+  let sweepCeilingCents ← match worstCaseSweepCeilingCents costPol.skuSnapshot spec regionsToTry typesToTry with
+    | .error e => return .error (ofCostBoundError e)
+    | .ok c => pure c
+
+  -- Layer 1 hard gate via `IxDE.Infra.Machine.costBoundFleet` against `sweepCeilingCents`
+  -- (requires REAL verified GuardrailReceiptV2 covering the sweep ceiling & toolId!).
   let bound ← match costBoundFleet orgPol projPol agentPol costPol intentHash weightBlobRoot
-      acct inboxDepth spec guardrail? verifyGuardrail with
+      acct inboxDepth spec guardrail? verifyGuardrail TOOL_ID_EC2_CREATE_FLEET (some sweepCeilingCents) with
     | .error e => return .error (ofCostBoundError e)
     | .ok b => pure b
 
@@ -616,11 +623,12 @@ def ec2CreateFleetSweep (act : IxAwsActuator)
           else defaultRegionTok
       | none => defaultRegionTok
 
-    -- Persist atomic E9 23 WAL (`prepared` -> `dispatched`) BEFORE calling CreateFleet in this region!
+    -- Persist atomic E9 23 WAL `.prepared` BEFORE DryRun, then run `DryRun=true` preflight,
+    -- and ONLY transition WAL to `.dispatched` AFTER `DryRun=true` succeeds (P1-9!).
     let baseWal : InfraWalEntry := match priorWal? with
       | some w =>
           if w.clientToken == regionTok then w
-          else { w with clientToken := regionTok, phase := .dispatched }
+          else { w with clientToken := regionTok, phase := .prepared }
       | none =>
           { planAddr, stepIdx, clientToken := regionTok, leaseId := spec.leaseId,
             specAddr := spec.address, instanceId? := none,
@@ -629,16 +637,17 @@ def ec2CreateFleetSweep (act : IxAwsActuator)
       match ← act.wal.writeEntry baseWal with
       | .error e => return .error (.walIo e)
       | .ok _ => pure ()
+
+    -- Mandatory DryRun=true IAM preflight BEFORE marking WAL `.dispatched` or mutating AWS!
+    match ← act.ec2DryRunCreateFleet region launchTemplateName spec overrides regionTok tags with
+    | .error e => return .error e
+    | .ok () => pure ()
+
     let dispWal := { baseWal with phase := .dispatched }
     match ← act.wal.writeEntry dispWal with
     | .error e => return .error (.walIo e)
     | .ok _ => pure ()
     lastWal? := some dispWal
-
-    -- Mandatory DryRun=true IAM preflight BEFORE actual CreateFleet!
-    match ← act.ec2DryRunCreateFleet region launchTemplateName spec overrides regionTok tags with
-    | .error e => return .error e
-    | .ok () => pure ()
 
     let params := buildCreateFleetParams launchTemplateName spec overrides regionTok tags false
     let resp ← match ← act.sendEc2Query region "CreateFleet" params with
@@ -791,13 +800,23 @@ def ec2TerminateInstance (act : IxAwsActuator) (region instanceId : String)
 def ec2ResizeInstance (act : IxAwsActuator) (region instanceId newInstanceType : String)
     (costPol : InfraCostPolicy) (acct : BudgetAccount) (inboxDepth : Nat)
     (estimatedCents : UInt64) : IO (Except AwsActuatorError BudgetAccount) := do
+  if !costPol.allowedRegions.contains region then
+    return .error (.cedarDenied [s!"forbid-unapproved-region:{region}"])
   if !costPol.allowedFamilies.contains newInstanceType then
     return .error (.cedarDenied [s!"forbid-unapproved-family:{newInstanceType}"])
-  let meter : Meter := { cloudCents := estimatedCents, externalReserved := 1 }
+  -- P2-9: Re-price `newInstanceType` against pinned `SkuSnapshot` (fail closed if unpriced!).
+  let some skuEntry := costPol.skuSnapshot.lookup region newInstanceType
+    | return .error (.missingSkuPricing region newInstanceType)
+  let minScaledNat : Nat :=
+    (skuEntry.onDemandCentsHour.toNat * costPol.skuSnapshot.safetyMultiplierBps.toNat + 9999) / 10000
+  let effectiveCents : UInt64 := max estimatedCents (satUInt64 minScaledNat)
+  if effectiveCents > costPol.maxSpendCents then
+    return .error (.cedarDenied ["forbid-resize-over-spend-cap"])
+  let meter : Meter := { cloudCents := effectiveCents, externalReserved := 1 }
   if !acct.admitControlOp inboxDepth (.ordinaryWork meter) then
-    return .error (.budgetExhausted estimatedCents.toNat acct.remainingCloudCents)
+    return .error (.budgetExhausted effectiveCents.toNat acct.remainingCloudCents)
   let some nextAcct := acct.reserve meter
-    | return .error (.budgetExhausted estimatedCents.toNat acct.remainingCloudCents)
+    | return .error (.budgetExhausted effectiveCents.toNat acct.remainingCloudCents)
   match ← act.sendEc2Query region "StopInstances" [("InstanceId.1", instanceId)] with
   | .error e => return .error e
   | .ok r1 =>
@@ -806,10 +825,15 @@ def ec2ResizeInstance (act : IxAwsActuator) (region instanceId newInstanceType :
       | .ok () => pure ()
   match ← act.sendEc2Query region "ModifyInstanceAttribute"
       [("InstanceId", instanceId), ("InstanceType.Value", newInstanceType)] with
-  | .error e => return .error e
+  | .error e =>
+      -- P2-9: Best-effort rollback `StartInstances` so instance is not left unexpectedly stopped!
+      let _ ← act.sendEc2Query region "StartInstances" [("InstanceId.1", instanceId)]
+      return .error e
   | .ok r2 =>
       match expectEc2Ok r2 with
-      | .error e => return .error e
+      | .error e =>
+          let _ ← act.sendEc2Query region "StartInstances" [("InstanceId.1", instanceId)]
+          return .error e
       | .ok () => pure ()
   match ← act.sendEc2Query region "StartInstances" [("InstanceId.1", instanceId)] with
   | .error e => return .error e
@@ -970,6 +994,9 @@ def s3CasPut (act : IxAwsActuator)
     | .ifNoneMatchStar => req.setHeader "if-none-match" "*"
     | .ifMatch etag => req.setHeader "if-match" etag
   if storage.objectLockEnabled && !storage.isMutableGitRefPrefix then
+    -- P2-9: Client-side enforce `v10/epochs/` prefix before emitting Object-Lock headers!
+    if !key.startsWith "v10/epochs/" then
+      return .error (.cedarDenied [s!"forbid-object-lock-outside-v10-epochs:{key}"])
     let retentionDays := max 1 storage.cacheTtlDays.toNat
     let retainUntil := (UtcTimestamp.fromUnixSecs (satAddUInt64 now (UInt64.ofNat (retentionDays * 86400)))).rfc3339
     req := req
@@ -1036,6 +1063,9 @@ def s3CasGet (act : IxAwsActuator) (storage : InfraStorageSpec)
 def ceGetCostAndUsage (act : IxAwsActuator) (specAddr : Address)
     (leaseId startDate endDate : String) (estimatedCents : UInt64)
     (activeInstanceIds : List String) : IO (Except AwsActuatorError InfraReceipt) := do
+  let reqBody ← match encodeCostExplorerRequestChecked leaseId startDate endDate with
+    | .error e => return .error (.invalidInput e)
+    | .ok b => pure b
   let (scheme, host, port?) := act.ceEndpoint
   let req : HttpRequest := {
     method := .post, scheme, host, port?, path := "/",
@@ -1043,7 +1073,7 @@ def ceGetCostAndUsage (act : IxAwsActuator) (specAddr : Address)
       ("content-type", "application/x-amz-json-1.1"),
       ("x-amz-target", "AWSInsightsIndexService.GetCostAndUsage")
     ],
-    body := encodeCostExplorerRequest leaseId startDate endDate
+    body := reqBody
   }
   let (signedReq, _) := signRequest req act.creds "us-east-1" "ce" (UtcTimestamp.fromUnixSecs (← act.clock))
   match ← act.transport.execute signedReq with

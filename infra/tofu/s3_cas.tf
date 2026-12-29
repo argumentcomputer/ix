@@ -136,9 +136,25 @@ data "aws_iam_policy_document" "ixstore_v10_policy" {
     actions   = ["s3:PutObject"]
     resources = ["${aws_s3_bucket.ixstore_v10.arn}/*"]
     condition {
-      test     = "StringNotEquals"
+      test     = "StringNotEqualsIfExists"
       variable = "s3:x-amz-server-side-encryption"
       values   = ["aws:kms"]
+    }
+  }
+
+  statement {
+    sid    = "DenyMissingKmsEncryptionOnPut"
+    effect = "Deny"
+    principals {
+      type        = "*"
+      identifiers = ["*"]
+    }
+    actions   = ["s3:PutObject"]
+    resources = ["${aws_s3_bucket.ixstore_v10.arn}/*"]
+    condition {
+      test     = "Null"
+      variable = "s3:x-amz-server-side-encryption"
+      values   = ["true"]
     }
   }
 
@@ -209,7 +225,8 @@ data "aws_iam_policy_document" "ixstore_v10_policy" {
   }
 
   # Require Object-Lock `x-amz-object-lock-mode` and `x-amz-object-lock-retain-until-date`
-  # headers on every immutable `v10/epochs/` checkpoint PutObject!
+  # headers on every immutable `v10/epochs/` checkpoint PutObject (`StringNotEqualsIfExists`
+  # paired with explicit `Null = true` Deny so omitted headers can never bypass!).
   statement {
     sid    = "RequireObjectLockModeOnImmutableEpochs"
     effect = "Deny"
@@ -220,9 +237,25 @@ data "aws_iam_policy_document" "ixstore_v10_policy" {
     actions   = ["s3:PutObject"]
     resources = ["${aws_s3_bucket.ixstore_v10.arn}/v10/epochs/*"]
     condition {
-      test     = "StringNotEquals"
+      test     = "StringNotEqualsIfExists"
       variable = "s3:object-lock-mode"
       values   = ["GOVERNANCE", "COMPLIANCE"]
+    }
+  }
+
+  statement {
+    sid    = "DenyMissingObjectLockModeOnImmutableEpochs"
+    effect = "Deny"
+    principals {
+      type        = "*"
+      identifiers = ["*"]
+    }
+    actions   = ["s3:PutObject"]
+    resources = ["${aws_s3_bucket.ixstore_v10.arn}/v10/epochs/*"]
+    condition {
+      test     = "Null"
+      variable = "s3:object-lock-mode"
+      values   = ["true"]
     }
   }
 
@@ -342,9 +375,25 @@ data "aws_iam_policy_document" "binary_cache_tls_only" {
     actions   = ["s3:PutObject"]
     resources = ["${aws_s3_bucket.binary_cache.arn}/*"]
     condition {
-      test     = "StringNotEquals"
+      test     = "StringNotEqualsIfExists"
       variable = "s3:x-amz-server-side-encryption"
       values   = ["aws:kms"]
+    }
+  }
+
+  statement {
+    sid    = "DenyMissingKmsEncryptionOnBinaryCachePut"
+    effect = "Deny"
+    principals {
+      type        = "*"
+      identifiers = ["*"]
+    }
+    actions   = ["s3:PutObject"]
+    resources = ["${aws_s3_bucket.binary_cache.arn}/*"]
+    condition {
+      test     = "Null"
+      variable = "s3:x-amz-server-side-encryption"
+      values   = ["true"]
     }
   }
 }

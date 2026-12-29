@@ -56,7 +56,7 @@ private def parseNumericCharRef (cs : Array Char) (pos : Nat) : Option (Char × 
   if !sliceStartsWith cs pos patNumRef then return none
   let bodyStart := pos + 2
   let mut semi? : Option Nat := none
-  let maxScan := min cs.size (bodyStart + 9)
+  let maxScan := min cs.size (bodyStart + 16)
   for k in [bodyStart:maxScan] do
     if cs[k]! == ';' then
       semi? := some k
@@ -76,12 +76,15 @@ private def parseNumericCharRef (cs : Array Char) (pos : Nat) : Option (Char × 
         else none
       let some d := d? | return none
       code := code * 16 + d
+      if code > 0x10FFFF then return none
   else
     for k in [bodyStart:semi] do
       let ch := cs[k]!
       if !('0' ≤ ch && ch ≤ '9') then return none
       code := code * 10 + (ch.toNat - '0'.toNat)
-  if code == 0 || !UInt32.isValidChar code.toUInt32 then return none
+      if code > 0x10FFFF then return none
+  -- Enforce Unicode scalar bound BEFORE `toUInt32` (prevents `&#4294967361;` mod-2^32 wrap to 'A'!).
+  if code == 0 || code > 0x10FFFF || !UInt32.isValidChar code.toUInt32 then return none
   return some (Char.ofNat code, semi + 1)
 
 /-- Single-pass left-to-right XML entity unescaping (zero double-unescaping:
@@ -136,9 +139,43 @@ private def findTagClose (cs : Array Char) (start : Nat) : Option Nat := Id.run 
       else if ch == '>' then return some i
   return none
 
+private def asciiLowerChar (c : Char) : Char :=
+  if 'A' ≤ c && c ≤ 'Z' then Char.ofNat (c.toNat + 32) else c
+
+private def sliceStartsWithAsciiCI (cs : Array Char) (pos : Nat) (lowerPat : Array Char) : Bool := Id.run do
+  if pos + lowerPat.size > cs.size then return false
+  for j in [:lowerPat.size] do
+    if asciiLowerChar cs[pos + j]! != lowerPat[j]! then return false
+  return true
+
+private def patDoctypeLower : Array Char := "<!doctype".toList.toArray
+
+/-- True iff `xml` contains a forbidden `<!DOCTYPE` declaration (case-insensitive, outside comments/CDATA). -/
+def containsDoctype (xml : String) : Bool := Id.run do
+  let cs := xml.toList.toArray
+  let mut i : Nat := 0
+  for _ in [:cs.size + 1] do
+    if i >= cs.size then break
+    if cs[i]! == '<' then
+      if sliceStartsWith cs i patCommentOpen then
+        match findSubstrFrom cs (i + 4) patCommentClose with
+        | some endIdx => i := endIdx + 3
+        | none => return false
+      else if sliceStartsWith cs i patCdataOpen then
+        match findSubstrFrom cs (i + 9) patCdataClose with
+        | some endIdx => i := endIdx + 3
+        | none => return false
+      else if sliceStartsWithAsciiCI cs i patDoctypeLower then
+        return true
+      else
+        i := i + 1
+    else
+      i := i + 1
+  return false
+
 /-- Skip XML comments (`<!--...-->`), CDATA (`<![CDATA[...]]>`), processing instructions
     (`<?...?>`), or declarations (`<!...>`) starting at `pos`. Fails closed to `cs.size`
-    on unterminated constructs so spoofed tags after unclosed comments cannot match! -/
+    on `<!DOCTYPE` (preventing internal-subset `[...]` breakout!) and unterminated constructs. -/
 private def skipNonElement (cs : Array Char) (pos : Nat) : Option Nat :=
   if sliceStartsWith cs pos patCommentOpen then
     some <| match findSubstrFrom cs (pos + 4) patCommentClose with
@@ -152,6 +189,9 @@ private def skipNonElement (cs : Array Char) (pos : Nat) : Option Nat :=
     some <| match findSubstrFrom cs (pos + 2) patPiClose with
       | some endIdx => endIdx + 2
       | none => cs.size
+  else if sliceStartsWithAsciiCI cs pos patDoctypeLower then
+    -- Fail closed on `<!DOCTYPE` (prevents `<!DOCTYPE foo [ <!ENTITY ...> ]>` spoof breakout, P2-10).
+    some cs.size
   else if sliceStartsWith cs pos patDeclOpen then
     some <| match findTagClose cs (pos + 2) with
       | some gt => gt + 1
@@ -275,10 +315,14 @@ def parseAwsErrorXml (body : ByteArray) : Option (String × String) := do
   let msg := (firstTagText errBlock "Message").getD ""
   return (code, msg)
 
-/-- Decode UTF-8 XML bytes fail-closed. -/
+/-- Decode UTF-8 XML bytes fail-closed, rejecting any `<!DOCTYPE` declaration (`P2-10`). -/
 def bodyAsXmlStr (body : ByteArray) : Except String String :=
   match String.fromUTF8? body with
-  | some s => .ok s
   | none => .error "xml: AWS XML body is not valid UTF-8"
+  | some s =>
+      if containsDoctype s then
+        .error "xml: DOCTYPE declaration rejected fail-closed"
+      else
+        .ok s
 
 end IxDE.Infra.Aws.Xml

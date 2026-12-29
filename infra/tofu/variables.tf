@@ -88,7 +88,7 @@ variable "ixde_bootstrap_role_name" {
 
 variable "actuator_trusted_principal_arns" {
   type        = list(string)
-  description = "IAM principal ARNs authorized to assume IxdeActuatorRole (e.g., operator SSO role or CI OIDC role)."
+  description = "Explicit non-empty IAM principal ARNs authorized to assume IxdeActuatorRole (e.g., operator SSO role or CI OIDC role; no :root fallback)."
   default     = []
 }
 
@@ -222,8 +222,22 @@ variable "runs_on_deployer_role_name" {
 
 variable "runs_on_deployer_trusted_arns" {
   type        = list(string)
-  description = "IAM principals allowed to assume IxdeRunsOnDeployer."
+  description = "Explicit non-empty IAM principal ARNs allowed to assume IxdeRunsOnDeployer (no :root fallback)."
   default     = []
+}
+
+variable "runs_on_runtime_role_names" {
+  type        = list(string)
+  description = "Runtime `runs-on-*` / `ixde-runs-on-*` IAM role names covered by the 100% AWS Budget Action alongside automatic Emergency SCP."
+  default     = []
+
+  validation {
+    condition = alltrue([
+      for r in var.runs_on_runtime_role_names :
+      startswith(r, "runs-on-") || startswith(r, "ixde-runs-on-")
+    ])
+    error_message = "runs_on_runtime_role_names entries must start with 'runs-on-' or 'ixde-runs-on-'."
+  }
 }
 
 variable "runs_on_github_organization" {

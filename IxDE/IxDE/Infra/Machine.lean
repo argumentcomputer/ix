@@ -202,21 +202,35 @@ inductive CostBoundError where
   | missingOrInvalidGuardrail (reason : String)
   deriving BEq, DecidableEq, Repr
 
+/-- Canonical `GuardrailGate` tool ID for `ec2:CreateFleet` provisioning operations (`P2-7`). -/
+def TOOL_ID_EC2_CREATE_FLEET : UInt16 := 0x0703
+
 /-- Cryptographic/zkML verifier hook for an externally produced `GuardrailReceiptV2`
     (instantiated at the rim by `GuardrailGate` / CertiWHIR verification; NEVER forged!). -/
 abbrev GuardrailVerifier := GuardrailReceiptV2 → Bool
 
+/-- Default fail-closed `GuardrailVerifier` rejecting every unverified receipt. -/
+def failClosedGuardrailVerifier : GuardrailVerifier := fun _ => false
+
+/-- Production `GuardrailVerifier` constructor binding `GuardrailReceiptV2.digest` to a
+    host `CertiWHIR` / `GuardrailGate` cryptographic proof verifier callback. -/
+def mkBoundGuardrailVerifier (verifyReceiptDigest : Address → Bool) : GuardrailVerifier :=
+  fun receipt => verifyReceiptDigest receipt.digest
+
 /-- Fail-closed binding check of a caller-supplied `GuardrailReceiptV2` against the
     expected intent, pinned weight blob root, effective spend cap, fleet spec address,
-    computed worst-case cost `est`, positive safety margin, and cryptographic verifier. -/
+    computed worst-case cost `est`, expected `toolId` (`P2-7`), positive safety margin,
+    and cryptographic verifier. -/
 def verifyFleetGuardrailReceipt
     (verifyGuardrail : GuardrailVerifier)
     (expectedIntent expectedWeightRoot : Address)
     (effectiveMaxSpend : UInt64)
     (spec : InfraFleetSpec)
     (est : UInt64)
-    (receipt : GuardrailReceiptV2) : Bool :=
+    (receipt : GuardrailReceiptV2)
+    (expectedToolId : UInt16 := TOOL_ID_EC2_CREATE_FLEET) : Bool :=
   receipt.check expectedIntent &&
+  decide (receipt.toolId = expectedToolId) &&
   decide (receipt.weightBlobRoot = expectedWeightRoot) &&
   decide (receipt.argsDigest = spec.address) &&
   decide (receipt.spendCents = est) &&
@@ -256,12 +270,29 @@ structure CostBoundOutcome where
   updatedAccount : BudgetAccount
   deriving BEq, DecidableEq, Repr
 
+/-- Compute the worst-case ceiling cost in `u64` cents across `(spec.region, spec.instanceFamily)`
+    AND every `(region, itype)` candidate in `sweepRegions × candidateTypes`, failing closed if
+    any candidate lacks SKU pricing or overflows `u64` (`P1-9`). -/
+def worstCaseSweepCeilingCents (sku : SkuSnapshot) (spec : InfraFleetSpec)
+    (sweepRegions candidateTypes : List String) : Except CostBoundError UInt64 := do
+  let some baseEst := worstCaseFleetCents sku spec
+    | throw (.missingSkuPricing spec.region spec.instanceFamily)
+  let mut ceiling : UInt64 := baseEst
+  for r in sweepRegions do
+    for t in candidateTypes do
+      let candSpec := { spec with region := r, instanceFamily := t }
+      match worstCaseFleetCents sku candSpec with
+      | none => throw (.missingSkuPricing r t)
+      | some c => if c > ceiling then ceiling := c
+  return ceiling
+
 /-- **Interpreter 2 (`costBound`)**: static pre-commit gate verifying:
     1. `CUE` semilattice policy unification `orgPol ⊓ projPol ⊓ agentPol ⊓ costPol ≠ ⊥`
     2. Pure-Lean Cedar policy evaluation returns `.allow` (with `.provision` opKind)
-    3. Pinned `SkuSnapshot` worst-case cost fits in `BudgetAccount` (`charged + reserved + delegated + est ≤ grant`)
+    3. Pinned `SkuSnapshot` worst-case cost (or multi-region sweep ceiling `minSpendFloor?`)
+       fits in `BudgetAccount` (`charged + reserved + delegated + est ≤ grant`)
     4. Caller supplies a REAL, cryptographically verified `u64` `GuardrailReceiptV2`
-       matching `(intentHash, weightBlobRoot, spec.address, est, effectiveMaxSpend)`
+       matching `(intentHash, expectedToolId, weightBlobRoot, spec.address, est, effectiveMaxSpend)`
        — ZERO hardcoded/fabricated receipts! -/
 def costBoundFleet
     (orgPol projPol agentPol : PolicyLattice)
@@ -270,7 +301,9 @@ def costBoundFleet
     (acct : BudgetAccount) (inboxDepth : Nat)
     (spec : InfraFleetSpec)
     (guardrail? : Option GuardrailReceiptV2)
-    (verifyGuardrail : GuardrailVerifier) : Except CostBoundError CostBoundOutcome :=
+    (verifyGuardrail : GuardrailVerifier)
+    (expectedToolId : UInt16 := TOOL_ID_EC2_CREATE_FLEET)
+    (minSpendFloor? : Option UInt64 := none) : Except CostBoundError CostBoundOutcome :=
   match orgPol ⊓ projPol ⊓ agentPol ⊓ PolicyLattice.ofCostPolicy costPol true with
   | .bot | .top => .error .policyLatticeConflict
   | .ok unifiedConstraint _ =>
@@ -281,7 +314,8 @@ def costBoundFleet
               { opKind := .provision, fleet? := some spec, estimatedCents := 0, isStopLane := false } with
           | .deny reasons => .error (.cedarDenied reasons)
           | .allow => .error (.missingSkuPricing spec.region spec.instanceFamily)
-      | some est =>
+      | some baseEst =>
+          let est := (minSpendFloor?.map (max baseEst)).getD baseEst
           match cedarEval (defaultIxdeCedarPolicy costPol)
               { opKind := .provision, fleet? := some spec, estimatedCents := est, isStopLane := false } with
           | .deny reasons => .error (.cedarDenied reasons)
@@ -293,7 +327,7 @@ def costBoundFleet
                 | none => .error (.missingOrInvalidGuardrail "missing GuardrailReceiptV2")
                 | some receipt =>
                     if !verifyFleetGuardrailReceipt verifyGuardrail intentHash weightBlobRoot
-                        unifiedConstraint.maxSpendCents spec est receipt then
+                        unifiedConstraint.maxSpendCents spec est receipt expectedToolId then
                       .error (.missingOrInvalidGuardrail "GuardrailReceiptV2 verification failed")
                     else
                       let reqMeter : Meter := { cloudCents := est, externalReserved := 1 }

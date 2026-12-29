@@ -19,16 +19,17 @@ Implements the pure recursive resolution layer (`IxNS : Lean.Name → Address(Ix
 3. **Recursive Longest-Prefix Delegation Walk (`E8 21`):**
    - Resolves `.` → `.google` → `.google.ix` → `.google.ix.lanes.alice` recursively across
      delegated sub-namespace `ZoneSnapshot`s with cycle-safe fuel and `F8 40` inclusion proof.
-4. **Zero-JSON `ix.lock.ixon` (`E9 12` `artifactPin`) + Nix `follows` Overrides:**
-   - Pins petnames (`` `Init ``, `` `Mathlib ``, `` `LibA ``, `` `LibB ``) to explicit
-     `(zoneAid, epochSeq, stateRoot)` mounts + untrusted fetch locators + `follows` overrides
-     for clean diamond unification.
+   - Propagates `.maxDelegationHopsExceeded` and `.zoneNotFound` fail-closed (ONLY falls back
+     from `activeZoneAid` to `rootZoneAid` on `.nameNotFound`, `P1-6`!).
+4. **Zero-JSON `ix.lock.ixon` (`E9 12` `artifactPin` w/ disjoint 12-byte magic, `P2-1`) + Per-Mount Scoped Nix `follows` (`P1-6`):**
+   - Each mount's `follows` rules are strictly scoped to prefixes inside that mount's `petname`
+     (a mount can NEVER rewrite unrelated prefixes like `.mathlib.*` globally!).
 5. **Credible Exit / Alternate-Root Switching (`switchRoot`):**
    - Switching `.` to any alternate root (including `.irrevocable` roots) requires **zero**
      hash or proof rewrites.
-6. **Canonical 1-to-1 Projections:**
-   - POSIX path projection (`/ixns/self/alicesmith/docs/README.md`, zero dot-escaping)
-   - Stateless zero-trust HTTPS projection (`https://arg.mn/ixns/mathlib/Data/Nat/add_comm`)
+6. **Hardened Canonical Projections (`P1-6`, `P2-5`):**
+   - `projectPosixPath` rejects `.`, `..`, `/`, `\`, `\0`, empty, and control characters fail-closed!
+   - `projectHttpsUrl` validates `gatewayHost` against RFC 3986 host syntax fail-closed!
 
 Zero JSON, zero `sorry`, zero `partial`, zero `unsafe`, standard axioms only.
 -/
@@ -81,9 +82,21 @@ def isShadowed (ov : LocalOverlay) (nm : NsName) : Bool :=
 
 end LocalOverlay
 
-/-! ## 2. Zero-JSON `ix.lock.ixon` (`E9 12` `artifactPin`) + Nix-Style `follows` Overrides -/
+/-! ## 2. Zero-JSON `ix.lock.ixon` (`E9 12` `artifactPin`) + Per-Mount Scoped Nix `follows` Overrides -/
 
-/-- One pinned external namespace mount inside `ix.lock.ixon` (ZERO JSON). -/
+/-- Disjoint 12-byte sub-magic (`0xFFFFFFFF || "IXNSLCK\x01"`) under `E9 12` (`artifactPin`)
+    eliminating any prefix collision with un-subkinded `E9` string-length-prefixed formats (`P2-1`). -/
+def IX_LOCKFILE_MAGIC : List UInt8 :=
+  [0xFF, 0xFF, 0xFF, 0xFF, 0x49, 0x58, 0x4E, 0x53, 0x4C, 0x43, 0x4B, 0x01]
+
+private def stripPrefixBytes (pfx bs : List UInt8) : Option (List UInt8) :=
+  match pfx, bs with
+  | [], rest => some rest
+  | a :: as, b :: rest => if a == b then stripPrefixBytes as rest else none
+  | _ :: _, [] => none
+
+/-- One pinned external namespace mount inside `ix.lock.ixon` (ZERO JSON).
+    Every `(fromP, toP)` in `follows` MUST satisfy `petname.isPrefixOf fromP` (`P1-6`). -/
 structure LockMount where
   petname       : NsName
   zoneAid       : Address
@@ -95,13 +108,22 @@ structure LockMount where
 
 namespace LockMount
 
-def encodeBytes (m : LockMount) : List UInt8 :=
-  m.petname.encodeBytes ++
-    encAddr64 m.zoneAid ++
-    encU64LE m.epochSeq ++
-    encAddr64 m.stateRoot ++
-    encList encStr m.fetchLocators ++
-    encList (fun (a, b) => a.encodeBytes ++ b.encodeBytes) m.follows
+/-- True iff every `follows` rule in this mount is strictly confined within `m.petname` (`P1-6`). -/
+def followsScopedValid (m : LockMount) : Bool :=
+  m.follows.all fun (fromP, _) => !fromP.isAnonymous && m.petname.isPrefixOf fromP
+
+def encodeBytes (m : LockMount) : Except String (List UInt8) := do
+  if !m.followsScopedValid then
+    throw s!"lockMount: follows rule escapes declaring mount '{m.petname.toDotString}'"
+  let pBs ← m.petname.encodeBytes
+  let zBs ← encAddr64 m.zoneAid
+  let sBs ← encAddr64 m.stateRoot
+  let fBs ← encList encStr m.fetchLocators
+  let flBs ← encList (fun (a, b) => do
+    let aBs ← a.encodeBytes
+    let bBs ← b.encodeBytes
+    return aBs ++ bBs) m.follows
+  return pBs ++ zBs ++ encU64LE m.epochSeq ++ sBs ++ fBs ++ flBs
 
 def decodeBytes (bs : List UInt8) : Option (LockMount × List UInt8) := do
   let (petname, r1) ← NsName.decodeBytes bs
@@ -113,7 +135,9 @@ def decodeBytes (bs : List UInt8) : Option (LockMount × List UInt8) := do
     let (a, x1) ← NsName.decodeBytes xs
     let (b, x2) ← NsName.decodeBytes x1
     return ((a, b), x2)) r5
-  return ({ petname, zoneAid, epochSeq, stateRoot, fetchLocators, follows }, r6)
+  let m : LockMount := { petname, zoneAid, epochSeq, stateRoot, fetchLocators, follows }
+  if !m.followsScopedValid then none
+  else return (m, r6)
 
 end LockMount
 
@@ -129,17 +153,6 @@ def empty : IxLockFile := { mounts := [] }
 def findMount? (lf : IxLockFile) (petname : NsName) : Option LockMount :=
   lf.mounts.find? (fun m => m.petname == petname)
 
-/-- Rewrite `name` if any mount specifies a Nix-style `follows` override `(fromPrefix ↦ toPrefix)`. -/
-def applyFollows (lf : IxLockFile) (name : NsName) : NsName :=
-  let allFollows := lf.mounts.flatMap (·.follows)
-  let rec go : List (NsName × NsName) → NsName
-    | [] => name
-    | (fromP, toP) :: rest =>
-      match fromP.stripPrefix? name with
-      | some rem => toP.append rem
-      | none => go rest
-  go allFollows
-
 /-- Longest-prefix matching pinned mount in `lf` for `name`. -/
 def longestMount? (lf : IxLockFile) (name : NsName) : Option (LockMount × NsName) :=
   let cands := lf.mounts.filterMap fun m =>
@@ -149,18 +162,41 @@ def longestMount? (lf : IxLockFile) (name : NsName) : Option (LockMount × NsNam
     | none => some cur
     | some b => if cur.1.petname.length > b.1.petname.length then some cur else best) none
 
-def encodeCanonical (lf : IxLockFile) (ver : IxVersion := IxVersion.current) : ByteArray :=
-  let bs := encTagHeader .artifactPin ver ++ [0x4C] ++ encList LockMount.encodeBytes lf.mounts
-  ByteArray.mk bs.toArray
+/-- Rewrite `name` using ONLY the `follows` rules of the longest-prefix owning mount `m`
+    AND strictly enforcing `m.petname.isPrefixOf fromP` (`P1-6`: a mount can NEVER hijack
+    an unrelated prefix outside its own `petname`!). Bounded by `maxHops` against cycles. -/
+def applyFollows (lf : IxLockFile) (name : NsName) (maxHops : Nat := 8) : NsName :=
+  let rec loop : Nat → NsName → NsName
+    | 0, cur => cur
+    | fuel + 1, cur =>
+      match lf.longestMount? cur with
+      | none => cur
+      | some (mount, _) =>
+        let scopedFollows := mount.follows.filter fun (fromP, _) =>
+          !fromP.isAnonymous && mount.petname.isPrefixOf fromP
+        let matched? := scopedFollows.findSome? fun (fromP, toP) =>
+          (fromP.stripPrefix? cur).map fun rem => toP.append rem
+        match matched? with
+        | none => cur
+        | some rewritten =>
+          if rewritten == cur then cur
+          else loop fuel rewritten
+  loop maxHops name
+
+def encodeCanonical (lf : IxLockFile) (ver : IxVersion := IxVersion.current) :
+    Except String ByteArray := do
+  let mBs ← encList LockMount.encodeBytes lf.mounts
+  let bs := encTagHeader .artifactPin ver ++ IX_LOCKFILE_MAGIC ++ mBs
+  return ByteArray.mk bs.toArray
 
 def decodeCanonical (bytes : ByteArray) : Except String IxLockFile := do
   let body ← stripTagHeader .artifactPin bytes
-  match body with
-  | 0x4C :: rest =>
+  match stripPrefixBytes IX_LOCKFILE_MAGIC body with
+  | some rest =>
     finishDecode "ixLockFile" (do
       let (mounts, r) ← decList LockMount.decodeBytes rest
       return ({ mounts }, r))
-  | _ => throw "ixLockFile: missing lockfile subkind 0x4C"
+  | none => throw "ixLockFile: missing disjoint binary lockfile magic header"
 
 end IxLockFile
 
@@ -280,7 +316,6 @@ private def resolveInZoneRec (ctx : ResolverContext) (origName : NsName) :
       if deleg.delegateAid != zoneAid && (ctx.findZone? deleg.delegateAid).isSome && !rem.isAnonymous then
         resolveInZoneRec ctx origName fuel deleg.delegateAid rem (hops + 1)
       else
-        -- Either exact delegation entry lookup or leaf stored directly inside this zone
         match snap.trie.get relName with
         | some addr =>
           return {
@@ -309,8 +344,9 @@ private def resolveInZoneRec (ctx : ResolverContext) (origName : NsName) :
     1. Cycle-free global root `.` (`NsName.anonymous`) → `rootSnap.rootProofAddr`
     2. Protocol-reserved `.in.*` → STRICTLY `ctx.localOverlay` (never leaks to remote/global zones!)
     3. Local overlay overrides / tombstones (tombstones blocked on `.governanceClawback` / `.irrevocable`!)
-    4. `ix.lock.ixon` pinned mounts + Nix `follows` overrides (verifying pinned `stateRoot`!)
-    5. Recursive longest-prefix walk across `activeZoneAid` / `rootZoneAid` and delegated sub-zones! -/
+    4. `ix.lock.ixon` pinned mounts + per-mount scoped Nix `follows` overrides (`P1-6`!)
+    5. Recursive longest-prefix walk across `activeZoneAid` / `rootZoneAid` and delegated sub-zones
+       (ONLY falling back on `.nameNotFound`, propagating `.maxDelegationHopsExceeded`/`.zoneNotFound`!). -/
 def resolveName (ctx : ResolverContext) (name : NsName) (maxHops : Nat := 16) :
     Except ResolveError ResolvedBinding := do
   -- Step 0: Cycle-free global root `.`
@@ -368,7 +404,7 @@ def resolveName (ctx : ResolverContext) (name : NsName) (maxHops : Nat := 16) :
     if ctx.localOverlay.isShadowed name then
       throw (.localOverlayShadowed name)
 
-  -- Step 3: Apply Nix-style `follows` overrides & check `ix.lock.ixon` pinned mounts
+  -- Step 3: Apply per-mount scoped Nix `follows` overrides & check `ix.lock.ixon` pinned mounts
   let effName := ctx.lockFile.applyFollows name
   match ctx.lockFile.longestMount? effName with
   | some (mount, rem) =>
@@ -380,25 +416,112 @@ def resolveName (ctx : ResolverContext) (name : NsName) (maxHops : Nat := 16) :
     return { res with viaLockMount := true }
   | none => pure ()
 
-  -- Step 4: Try active zone first, then fall back to global `rootZoneAid`
+  -- Step 4: Try active zone first; fall back to `rootZoneAid` STRICTLY on `.nameNotFound` (`P1-6`!).
   match resolveInZoneRec ctx name maxHops ctx.activeZoneAid effName 0 with
   | .ok res => return res
-  | .error _ =>
+  | .error (.nameNotFound _) =>
     if ctx.activeZoneAid == ctx.rootZoneAid then
       throw (.nameNotFound name)
     else
       resolveInZoneRec ctx name maxHops ctx.rootZoneAid effName 0
+  | .error e => throw e
 
-/-! ## 5. Canonical 1-to-1 Projections (POSIX `/ixns/...` & Stateless Zero-Trust HTTPS) -/
+/-! ## 5. Hardened Canonical Projections (POSIX `/ixns/...` & Stateless Zero-Trust HTTPS) -/
+
+private def validatePosixSegment (s : String) : Except String Unit := do
+  if s.isEmpty || s == "." || s == ".." then
+    throw s!"ixns posix projection: forbidden path traversal or empty segment '{s}'"
+  let bs := s.toUTF8
+  for i in [:bs.size] do
+    let b := bs.get! i
+    if b < 0x20 || b == 0x7F || b == '/'.toNat.toUInt8 || b == '\\'.toNat.toUInt8 then
+      throw s!"ixns posix projection: forbidden control or separator byte in segment '{s}'"
+  pure ()
 
 /-- Canonical 1-to-1 POSIX path projection (zero dot-escaping: `.self.alicesmith.docs.«README.md»`
-    → `/ixns/self/alicesmith/docs/README.md`). -/
-def projectPosixPath (name : NsName) : String :=
-  if name.segs.isEmpty then "/ixns"
-  else "/ixns/" ++ "/".intercalate (name.segs.map NameSegment.toString)
+    → `/ixns/self/alicesmith/docs/README.md`). Fails closed on `.`, `..`, `/`, `\`, `\0`, empty,
+    or control-char path-traversal segments (`P1-6`)! -/
+def projectPosixPath (name : NsName) : Except String String := do
+  if name.segs.isEmpty then
+    return "/ixns"
+  let mut parts : List String := []
+  for seg in name.segs do
+    let s := seg.toString
+    validatePosixSegment s
+    parts := parts ++ [s]
+  return "/ixns/" ++ "/".intercalate parts
 
-/-- Canonical 1-to-1 stateless zero-trust HTTPS projection (`https://arg.mn/ixns/mathlib/Data/Nat/add_comm`). -/
-def projectHttpsUrl (gatewayHost : String) (name : NsName) : String :=
-  s!"https://{gatewayHost}{projectPosixPath name}"
+private def isRfc3986HostChar (b : UInt8) : Bool :=
+  (b ≥ 'a'.toNat.toUInt8 && b ≤ 'z'.toNat.toUInt8) ||
+  (b ≥ 'A'.toNat.toUInt8 && b ≤ 'Z'.toNat.toUInt8) ||
+  (b ≥ '0'.toNat.toUInt8 && b ≤ '9'.toNat.toUInt8) ||
+  b == '-'.toNat.toUInt8 || b == '.'.toNat.toUInt8
+
+private def parsePortStr (s : String) : Option Nat := Id.run do
+  let bs := s.toUTF8
+  if bs.isEmpty || bs.size > 5 then return none
+  let mut acc : Nat := 0
+  for i in [:bs.size] do
+    let b := bs.get! i
+    if b < '0'.toNat.toUInt8 || b > '9'.toNat.toUInt8 then return none
+    acc := acc * 10 + (b.toNat - '0'.toNat)
+  if acc == 0 || acc > 65535 then return none
+  return some acc
+
+/-- Validate `gatewayHost` against RFC 3986 DNS host (+ optional `:port`) syntax (`P2-5`). -/
+def validateGatewayHost (host : String) : Except String Unit := do
+  if host.isEmpty || host.toUTF8.size > 255 then
+    throw s!"ixns https projection: invalid gatewayHost length '{host}'"
+  let (hostPart, portPart?) ← match host.splitOn ":" with
+    | [h] => pure (h, none)
+    | [h, p] => pure (h, some p)
+    | _ => throw s!"ixns https projection: malformed gatewayHost '{host}'"
+  if let some p := portPart? then
+    if (parsePortStr p).isNone then
+      throw s!"ixns https projection: invalid port '{p}' in gatewayHost '{host}'"
+  let labels := hostPart.splitOn "."
+  if labels.isEmpty then
+    throw s!"ixns https projection: empty gatewayHost '{host}'"
+  for lbl in labels do
+    let bs := lbl.toUTF8
+    if bs.isEmpty || bs.size > 63 then
+      throw s!"ixns https projection: invalid hostname label '{lbl}' in '{host}'"
+    if bs.get! 0 == '-'.toNat.toUInt8 || bs.get! (bs.size - 1) == '-'.toNat.toUInt8 then
+      throw s!"ixns https projection: hostname label cannot start/end with '-' in '{host}'"
+    for i in [:bs.size] do
+      let b := bs.get! i
+      if !isRfc3986HostChar b || b == '.'.toNat.toUInt8 then
+        throw s!"ixns https projection: invalid host character in '{host}'"
+  pure ()
+
+private def isRfc3986Unreserved (b : UInt8) : Bool :=
+  (b ≥ 'a'.toNat.toUInt8 && b ≤ 'z'.toNat.toUInt8) ||
+  (b ≥ 'A'.toNat.toUInt8 && b ≤ 'Z'.toNat.toUInt8) ||
+  (b ≥ '0'.toNat.toUInt8 && b ≤ '9'.toNat.toUInt8) ||
+  b == '-'.toNat.toUInt8 || b == '.'.toNat.toUInt8 ||
+  b == '_'.toNat.toUInt8 || b == '~'.toNat.toUInt8
+
+private def pctEncodePathSeg (s : String) : String := Id.run do
+  let bs := s.toUTF8
+  let mut chars : Array Char := Array.emptyWithCapacity bs.size
+  for i in [:bs.size] do
+    let b := bs.get! i
+    if isRfc3986Unreserved b then
+      chars := chars.push (Char.ofNat b.toNat)
+    else
+      chars := chars.push '%'
+      chars := chars.push (Ix.Crypto.Blake2b512.Digest64.hexDigit (b >>> 4))
+      chars := chars.push (Ix.Crypto.Blake2b512.Digest64.hexDigit (b &&& 0x0F))
+  return String.ofList chars.toList
+
+/-- Canonical 1-to-1 stateless zero-trust HTTPS projection (`https://arg.mn/ixns/mathlib/Data/Nat/add_comm`),
+    validating `gatewayHost` against RFC 3986 (`P2-5`) and rejecting path traversal (`P1-6`)! -/
+def projectHttpsUrl (gatewayHost : String) (name : NsName) : Except String String := do
+  validateGatewayHost gatewayHost
+  let _ ← projectPosixPath name
+  if name.segs.isEmpty then
+    return s!"https://{gatewayHost}/ixns"
+  let encodedSegs := name.segs.map fun seg => pctEncodePathSeg seg.toString
+  return s!"https://{gatewayHost}/ixns/" ++ "/".intercalate encodedSegs
 
 end IxDE.IxNS

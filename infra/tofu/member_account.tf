@@ -60,10 +60,8 @@ data "aws_iam_policy_document" "actuator_assume" {
     actions = ["sts:AssumeRole"]
 
     principals {
-      type = "AWS"
-      identifiers = length(var.actuator_trusted_principal_arns) > 0 ? var.actuator_trusted_principal_arns : [
-        "arn:aws:iam::${data.aws_caller_identity.member.account_id}:root"
-      ]
+      type        = "AWS"
+      identifiers = var.actuator_trusted_principal_arns
     }
 
     condition {
@@ -79,6 +77,13 @@ resource "aws_iam_role" "ixde_actuator" {
   description          = "Least-privilege role for IxDE.Infra.Aws hot-plane EC2/S3/CostExplorer operations"
   assume_role_policy   = data.aws_iam_policy_document.actuator_assume.json
   max_session_duration = 3600
+
+  lifecycle {
+    precondition {
+      condition     = length(var.actuator_trusted_principal_arns) > 0
+      error_message = "actuator_trusted_principal_arns must specify explicit IAM principal ARNs (no implicit :root trust fallback)."
+    }
+  }
 
   tags = {
     "ixde:ManagedBy" = "ixde-tofu"
@@ -252,7 +257,8 @@ data "aws_iam_policy_document" "actuator_permissions" {
   }
 
   # Enforce mandatory `ixde:ManagedBy=ixde`, `ixde:ExpiresAt`, and `ixde:LeaseId` on every
-  # launched EC2 instance and Capacity Reservation (separate Deny statements = logical OR!).
+  # launched EC2 instance and Capacity Reservation (separate Deny statements = logical OR;
+  # uses `StringNotEqualsIfExists` + explicit `Null = true` Deny to prevent missing-key bypass!).
   statement {
     sid     = "DenyUntaggedEc2InstanceLaunch"
     effect  = "Deny"
@@ -263,9 +269,25 @@ data "aws_iam_policy_document" "actuator_permissions" {
     ]
 
     condition {
-      test     = "StringNotEquals"
+      test     = "StringNotEqualsIfExists"
       variable = "aws:RequestTag/ixde:ManagedBy"
       values   = ["ixde"]
+    }
+  }
+
+  statement {
+    sid     = "DenyLaunchWithoutManagedByTag"
+    effect  = "Deny"
+    actions = ["ec2:RunInstances", "ec2:CreateFleet", "ec2:CreateCapacityReservation"]
+    resources = [
+      "arn:aws:ec2:*:${data.aws_caller_identity.member.account_id}:instance/*",
+      "arn:aws:ec2:*:${data.aws_caller_identity.member.account_id}:capacity-reservation/*",
+    ]
+
+    condition {
+      test     = "Null"
+      variable = "aws:RequestTag/ixde:ManagedBy"
+      values   = ["true"]
     }
   }
 

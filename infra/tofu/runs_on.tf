@@ -357,6 +357,8 @@ data "aws_iam_policy_document" "runs_on_deployer_boundary" {
   }
 
   # 1e. Scoped EC2 runner provisioning strictly within allowed_regions (no wildcard EC2 admin!).
+  # NOTE: `ec2:CreateTags` is intentionally split out below and strictly confined to
+  # creation-time tags excluding `ixde:Protected` so compromised RunsOn cannot evade the reaper!
   statement {
     sid    = "AllowScopedRunsOnEc2ProvisioningInAllowedRegions"
     effect = "Allow"
@@ -374,8 +376,6 @@ data "aws_iam_policy_document" "runs_on_deployer_boundary" {
       "ec2:DeleteSecurityGroup",
       "ec2:AuthorizeSecurityGroupEgress",
       "ec2:RevokeSecurityGroupEgress",
-      "ec2:CreateTags",
-      "ec2:DeleteTags",
     ]
     resources = [
       "arn:aws:ec2:*:${data.aws_caller_identity.member.account_id}:fleet/*",
@@ -395,11 +395,199 @@ data "aws_iam_policy_document" "runs_on_deployer_boundary" {
     }
   }
 
+  # Allow `ec2:CreateTags` ONLY during resource creation AND strictly for allowlisted
+  # runner/lease tags (NEVER `ixde:Protected`, NEVER post-launch lease/expiry tampering!).
+  statement {
+    sid     = "RunsOnEc2CreateTagsOnCreationOnly"
+    effect  = "Allow"
+    actions = ["ec2:CreateTags"]
+    resources = [
+      "arn:aws:ec2:*:${data.aws_caller_identity.member.account_id}:fleet/*",
+      "arn:aws:ec2:*:${data.aws_caller_identity.member.account_id}:instance/*",
+      "arn:aws:ec2:*:${data.aws_caller_identity.member.account_id}:volume/*",
+      "arn:aws:ec2:*:${data.aws_caller_identity.member.account_id}:launch-template/*",
+      "arn:aws:ec2:*:${data.aws_caller_identity.member.account_id}:security-group/*",
+    ]
+
+    condition {
+      test     = "StringEquals"
+      variable = "ec2:CreateAction"
+      values = [
+        "RunInstances",
+        "CreateFleet",
+        "CreateLaunchTemplate",
+        "CreateSecurityGroup",
+        "CreateVolume",
+      ]
+    }
+
+    condition {
+      test     = "ForAllValues:StringEquals"
+      variable = "aws:TagKeys"
+      values = [
+        "Name",
+        "Project",
+        "runs-on-stack-name",
+        "runs-on-job-id",
+        "runs-on-runner",
+        "ixde:ManagedBy",
+        "ixde:LeaseId",
+        "ixde:ExpiresAt",
+        "ixde:MaxCostCents",
+        "ixde:DeletionPolicy",
+      ]
+    }
+
+    condition {
+      test     = "StringEquals"
+      variable = "aws:RequestedRegion"
+      values   = var.allowed_regions
+    }
+  }
+
   # ---------------------------------------------------------------------------
-  # Explicit Hard DENY Guardrails (P0-3 Privilege Escalation & Tamper Defense)
+  # Explicit Hard DENY Guardrails (P0-3 & P1-11 Privilege Escalation & Tamper Defense)
   # ---------------------------------------------------------------------------
 
+  # Hard Deny: RunsOn deployer/runtime can NEVER set/modify/delete `ixde:Protected`!
+  statement {
+    sid     = "DenyRunsOnSettingProtectedTag"
+    effect  = "Deny"
+    actions = ["ec2:CreateTags", "ec2:DeleteTags"]
+    resources = [
+      "arn:aws:ec2:*:${data.aws_caller_identity.member.account_id}:fleet/*",
+      "arn:aws:ec2:*:${data.aws_caller_identity.member.account_id}:instance/*",
+      "arn:aws:ec2:*:${data.aws_caller_identity.member.account_id}:volume/*",
+      "arn:aws:ec2:*:${data.aws_caller_identity.member.account_id}:capacity-reservation/*",
+    ]
+
+    condition {
+      test     = "ForAnyValue:StringEquals"
+      variable = "aws:TagKeys"
+      values   = ["ixde:Protected"]
+    }
+  }
+
+  # Hard Deny: RunsOn deployer/runtime can NEVER strip or post-launch overwrite
+  # `ixde:ManagedBy`, `ixde:ExpiresAt`, or `ixde:LeaseId` to evade the 10-min reaper!
+  statement {
+    sid     = "DenyRunsOnStrippingMandatoryLeaseTags"
+    effect  = "Deny"
+    actions = ["ec2:DeleteTags"]
+    resources = [
+      "arn:aws:ec2:*:${data.aws_caller_identity.member.account_id}:fleet/*",
+      "arn:aws:ec2:*:${data.aws_caller_identity.member.account_id}:instance/*",
+      "arn:aws:ec2:*:${data.aws_caller_identity.member.account_id}:volume/*",
+      "arn:aws:ec2:*:${data.aws_caller_identity.member.account_id}:capacity-reservation/*",
+    ]
+
+    condition {
+      test     = "ForAnyValue:StringEquals"
+      variable = "aws:TagKeys"
+      values = [
+        "ixde:ManagedBy",
+        "ixde:LeaseId",
+        "ixde:ExpiresAt",
+        "ixde:Protected",
+        "ixde:DeletionPolicy",
+        "ixde:MaxCostCents",
+      ]
+    }
+  }
+
+  statement {
+    sid     = "DenyRunsOnPostLaunchLeaseTagTampering"
+    effect  = "Deny"
+    actions = ["ec2:CreateTags"]
+    resources = [
+      "arn:aws:ec2:*:${data.aws_caller_identity.member.account_id}:fleet/*",
+      "arn:aws:ec2:*:${data.aws_caller_identity.member.account_id}:instance/*",
+      "arn:aws:ec2:*:${data.aws_caller_identity.member.account_id}:volume/*",
+      "arn:aws:ec2:*:${data.aws_caller_identity.member.account_id}:capacity-reservation/*",
+    ]
+
+    condition {
+      test     = "Null"
+      variable = "ec2:CreateAction"
+      values   = ["true"]
+    }
+
+    condition {
+      test     = "ForAnyValue:StringEquals"
+      variable = "aws:TagKeys"
+      values = [
+        "ixde:ManagedBy",
+        "ixde:LeaseId",
+        "ixde:ExpiresAt",
+        "ixde:Protected",
+      ]
+    }
+  }
+
+  # Enforce mandatory `ixde:ManagedBy`, `ixde:ExpiresAt`, and `ixde:LeaseId` on every
+  # RunsOn-launched EC2 instance (`StringNotEqualsIfExists` + explicit `Null = true`!).
+  statement {
+    sid     = "DenyRunsOnUntaggedEc2InstanceLaunch"
+    effect  = "Deny"
+    actions = ["ec2:RunInstances", "ec2:CreateFleet"]
+    resources = [
+      "arn:aws:ec2:*:${data.aws_caller_identity.member.account_id}:instance/*",
+    ]
+
+    condition {
+      test     = "StringNotEqualsIfExists"
+      variable = "aws:RequestTag/ixde:ManagedBy"
+      values   = ["ixde", "ixde-tofu"]
+    }
+  }
+
+  statement {
+    sid     = "DenyRunsOnLaunchWithoutManagedByTag"
+    effect  = "Deny"
+    actions = ["ec2:RunInstances", "ec2:CreateFleet"]
+    resources = [
+      "arn:aws:ec2:*:${data.aws_caller_identity.member.account_id}:instance/*",
+    ]
+
+    condition {
+      test     = "Null"
+      variable = "aws:RequestTag/ixde:ManagedBy"
+      values   = ["true"]
+    }
+  }
+
+  statement {
+    sid     = "DenyRunsOnLaunchWithoutExpiresAtTag"
+    effect  = "Deny"
+    actions = ["ec2:RunInstances", "ec2:CreateFleet"]
+    resources = [
+      "arn:aws:ec2:*:${data.aws_caller_identity.member.account_id}:instance/*",
+    ]
+
+    condition {
+      test     = "Null"
+      variable = "aws:RequestTag/ixde:ExpiresAt"
+      values   = ["true"]
+    }
+  }
+
+  statement {
+    sid     = "DenyRunsOnLaunchWithoutLeaseIdTag"
+    effect  = "Deny"
+    actions = ["ec2:RunInstances", "ec2:CreateFleet"]
+    resources = [
+      "arn:aws:ec2:*:${data.aws_caller_identity.member.account_id}:instance/*",
+    ]
+
+    condition {
+      test     = "Null"
+      variable = "aws:RequestTag/ixde:LeaseId"
+      values   = ["true"]
+    }
+  }
+
   # Deny creating or modifying ANY IAM role without the mandatory permission boundary!
+  # Uses `StringNotEqualsIfExists` + explicit `Null = true` Deny (closes missing-key bypass!).
   statement {
     sid    = "DenyIamRoleMutationWithoutPermissionsBoundary"
     effect = "Deny"
@@ -413,9 +601,28 @@ data "aws_iam_policy_document" "runs_on_deployer_boundary" {
     resources = ["*"]
 
     condition {
-      test     = "StringNotEquals"
+      test     = "StringNotEqualsIfExists"
       variable = "iam:PermissionsBoundary"
       values   = [local.runs_on_deployer_boundary_arn]
+    }
+  }
+
+  statement {
+    sid    = "DenyIamRoleMutationWithMissingPermissionsBoundary"
+    effect = "Deny"
+    actions = [
+      "iam:CreateRole",
+      "iam:AttachRolePolicy",
+      "iam:PutRolePolicy",
+      "iam:DetachRolePolicy",
+      "iam:DeleteRolePolicy",
+    ]
+    resources = ["*"]
+
+    condition {
+      test     = "Null"
+      variable = "iam:PermissionsBoundary"
+      values   = ["true"]
     }
   }
 
@@ -531,10 +738,8 @@ data "aws_iam_policy_document" "runs_on_deployer_assume" {
     actions = ["sts:AssumeRole"]
 
     principals {
-      type = "AWS"
-      identifiers = length(var.runs_on_deployer_trusted_arns) > 0 ? var.runs_on_deployer_trusted_arns : [
-        "arn:aws:iam::${data.aws_caller_identity.member.account_id}:root"
-      ]
+      type        = "AWS"
+      identifiers = var.runs_on_deployer_trusted_arns
     }
 
     condition {
@@ -551,6 +756,13 @@ resource "aws_iam_role" "runs_on_deployer" {
   assume_role_policy   = data.aws_iam_policy_document.runs_on_deployer_assume.json
   permissions_boundary = aws_iam_policy.runs_on_deployer_boundary.arn
   max_session_duration = 3600
+
+  lifecycle {
+    precondition {
+      condition     = length(var.runs_on_deployer_trusted_arns) > 0
+      error_message = "runs_on_deployer_trusted_arns must specify explicit IAM principal ARNs (no implicit :root trust fallback)."
+    }
+  }
 
   tags = {
     "ixde:ManagedBy" = "ixde-tofu"
@@ -589,6 +801,10 @@ module "runs_on_flex" {
 
   app_size             = var.runs_on_app_size
   app_budget_daily_usd = var.runs_on_app_budget_daily_usd
+
+  # Pass mandatory permission boundary into RunsOn CloudFormation so every
+  # created `runs-on-*` / `ixde-runs-on-*` IAM role inherits `IxdeRunsOnDeployerBoundary`!
+  permission_boundary_arn = aws_iam_policy.runs_on_deployer_boundary.arn
 
   # SSM Session Manager stays enabled; public SSH port 22 stays OFF!
   ssh_allowed = false

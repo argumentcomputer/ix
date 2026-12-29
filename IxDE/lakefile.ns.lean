@@ -26,7 +26,7 @@ standard axioms `[propext, Classical.choice, Quot.sound]` only, `--wfail`):
                        detector, & runnable `ixde-notary` CLI)
 - `IxDE.IxNS.Proof`   (kernel-proved soundness theorems + axiom & zero-JSON hygiene fences)
 - `IxDETests.IxNSTest` (`ixde-ixns-test`: `D09` 9-control adversarial matrix, Use Cases 1–6,
-                        & Lean ↔ Rust bit-exact golden byte parity)
+                        canonical golden byte fixtures, & P0/P1/P2 adversarial regressions)
 
 Run from repository root:
   `lake -f IxDE/lakefile.ns.lean build --wfail`

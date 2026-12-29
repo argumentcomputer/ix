@@ -75,7 +75,7 @@ resource "aws_iam_role" "budgets_action_executor" {
 
 data "aws_iam_policy_document" "budgets_action_permissions" {
   statement {
-    sid    = "AttachOrDetachOnlyBudgetDenyPolicyOnActuatorRole"
+    sid    = "AttachOrDetachOnlyBudgetDenyPolicyOnActuatorAndRunsOnRoles"
     effect = "Allow"
     actions = [
       "iam:AttachRolePolicy",
@@ -84,6 +84,8 @@ data "aws_iam_policy_document" "budgets_action_permissions" {
     resources = [
       aws_iam_role.ixde_actuator.arn,
       aws_iam_role.runs_on_deployer.arn,
+      "arn:aws:iam::${data.aws_caller_identity.member.account_id}:role/runs-on-*",
+      "arn:aws:iam::${data.aws_caller_identity.member.account_id}:role/ixde-runs-on-*",
     ]
 
     condition {
@@ -91,6 +93,21 @@ data "aws_iam_policy_document" "budgets_action_permissions" {
       variable = "iam:PolicyARN"
       values   = [aws_iam_policy.budget_deny_run_instances.arn]
     }
+  }
+
+  # Allow attaching/detaching ONLY the emergency Deny-RunInstances SCP at 100% spend
+  # so dynamically-created `runs-on-*` / `ixde-runs-on-*` runtime roles are halted too!
+  statement {
+    sid    = "AttachOrDetachEmergencyBudgetScpOnly"
+    effect = "Allow"
+    actions = [
+      "organizations:AttachPolicy",
+      "organizations:DetachPolicy",
+    ]
+    resources = [
+      "arn:aws:organizations::*:policy/*/service_control_policy/*",
+      "arn:aws:organizations::*:account/*/*",
+    ]
   }
 }
 
@@ -150,10 +167,43 @@ resource "aws_budgets_budget_action" "deny_run_instances_at_100pct" {
   definition {
     iam_action_definition {
       policy_arn = aws_iam_policy.budget_deny_run_instances.arn
-      roles = [
-        aws_iam_role.ixde_actuator.name,
-        aws_iam_role.runs_on_deployer.name,
-      ]
+      roles = concat(
+        [
+          aws_iam_role.ixde_actuator.name,
+          aws_iam_role.runs_on_deployer.name,
+        ],
+        var.runs_on_runtime_role_names,
+      )
+    }
+  }
+
+  subscriber {
+    address           = aws_sns_topic.budget_alerts.arn
+    subscription_type = "SNS"
+  }
+}
+
+# Automatic account-wide Emergency SCP Budget Action at 100% monthly spend:
+# Covers ALL dynamically named `runs-on-*` / `ixde-runs-on-*` runtime Lambda/EC2 roles
+# created by CloudFormation without needing pre-known random suffixes (while keeping
+# StopInstances / TerminateInstances / S3 drain unblocked!).
+resource "aws_budgets_budget_action" "apply_emergency_scp_at_100pct" {
+  count              = local.effective_member_account_id != null ? 1 : 0
+  budget_name        = aws_budgets_budget.ixde_monthly.name
+  action_type        = "APPLY_SCP_POLICY"
+  approval_model     = "AUTOMATIC"
+  notification_type  = "ACTUAL"
+  execution_role_arn = aws_iam_role.budgets_action_executor.arn
+
+  action_threshold {
+    action_threshold_type  = "PERCENTAGE"
+    action_threshold_value = 100
+  }
+
+  definition {
+    scp_action_definition {
+      policy_id  = one(aws_organizations_policy.budget_emergency_scp).id
+      target_ids = [local.effective_member_account_id]
     }
   }
 
@@ -222,7 +272,7 @@ data "aws_iam_policy_document" "reaper_permissions" {
     resources = ["arn:aws:ec2:*:${data.aws_caller_identity.member.account_id}:instance/*"]
 
     condition {
-      test     = "StringNotEquals"
+      test     = "StringNotEqualsIfExists"
       variable = "aws:ResourceTag/ixde:Protected"
       values   = ["true"]
     }
@@ -241,7 +291,7 @@ data "aws_iam_policy_document" "reaper_permissions" {
     }
 
     condition {
-      test     = "StringNotEquals"
+      test     = "StringNotEqualsIfExists"
       variable = "aws:ResourceTag/ixde:Protected"
       values   = ["true"]
     }

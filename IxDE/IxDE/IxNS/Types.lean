@@ -2,6 +2,8 @@ import Ix.Address
 import Ix.TagRegistry
 import Ix.Version
 import Ix.Crypto.Blake2b512
+import Cryptix.BlackQuartz
+import Cryptix.CertiMLDSA
 import IxDE.IxNS.Hcbpt
 
 /-!
@@ -95,10 +97,11 @@ instance : BEq PqSignature := ⟨PqSignature.beq⟩
 
 /-- Canonical wire encoding matching `crates/ixde-git/src/ns.rs::PqSignature`:
     `[0xF9, algSub, major, minor] || signerKeyAddr[64] || sigBytes(u32_le + raw)`. -/
-def encodeBytes (s : PqSignature) (ver : IxVersion := IxVersion.current) : List UInt8 :=
-  [0xF9, s.alg.subByte, ver.major, ver.minor] ++
-    encAddr64 s.signerKeyAddr ++
-    encBytes s.sigBytes
+def encodeBytes (s : PqSignature) (ver : IxVersion := IxVersion.current) :
+    Except String (List UInt8) := do
+  let kBs ← encAddr64 s.signerKeyAddr
+  let sBs ← encBytes s.sigBytes
+  return [0xF9, s.alg.subByte, ver.major, ver.minor] ++ kBs ++ sBs
 
 def decodeBytes (bs : List UInt8) : Option (PqSignature × List UInt8) :=
   match bs with
@@ -117,19 +120,137 @@ def decodeBytes (bs : List UInt8) : Option (PqSignature × List UInt8) :=
 end PqSignature
 
 /-- Abstract PQ signature verifier hook `(alg, signerKeyAddr, msgDigest, sigBytes) → Bool`.
-    Instantiated by `Cryptix.BlackQuartz` / ML-DSA at the host rim or deterministic test oracle. -/
+    Instantiated in production by `mkPqSigVerifier` (`Cryptix.BlackQuartz` `F9 20`/`F9 21`
+    + `Cryptix.CertiMLDSA` `F9 22`); NEVER keyless public-input hashing (`P0-1`)! -/
 abbrev PqSigVerifier := SigAlg → Address → Address → ByteArray → Bool
 
-/-- Deterministic test/simulation PQ signature helper (pure hash-based MAC-style witness
-    for executable tests; never replaces real `BlackQuartz` in production!). -/
-def mkTestSig (alg : SigAlg) (signerKeyAddr msgDigest : Address) : PqSignature :=
-  let raw := hashWithPersonal DomainTag.ixNsAuthMsg.personal
-    (ByteArray.mk ([alg.subByte] ++ encAddr64 signerKeyAddr ++ encAddr64 msgDigest).toArray)
-  { alg, signerKeyAddr, sigBytes := raw.toBytes }
+/-- Default fail-closed `PqSigVerifier` rejecting every unauthenticated signature (`P0-1`). -/
+def failClosedSigVerifier : PqSigVerifier := fun _ _ _ _ => false
 
-def testSigVerifier : PqSigVerifier := fun alg keyAddr msgDigest sigBytes =>
-  let expected := (mkTestSig alg keyAddr msgDigest).sigBytes
-  sigBytes.data == expected.data
+/-- Frozen 16-byte pure-mode context bound into every FIPS 205 (`BlackQuartz`) and FIPS 204
+    (`ML-DSA-87`) signature produced or verified by `IxNS`. -/
+def ixnsPqSigContext : ByteArray := DomainTag.ixNsAuthMsg.personal
+
+/-- Canonical `64 B` key address derived from raw PQ public-key bytes via frozen
+    `DomainTag.ixNsPkHash` (matches `validateKeyRotation` bit-for-bit!). -/
+def pkToKeyAddr (pkBytes : ByteArray) : Address :=
+  digestToAddress (hashWithPersonal DomainTag.ixNsPkHash.personal pkBytes)
+
+/-- Real post-quantum signing keypair (`BlackQuartz` `F9 20`/`F9 21` or `ML-DSA-87` `F9 22`).
+    Never derived from a weak seed string; generate strictly from OS CSPRNG entropy (`P0-1`). -/
+structure PqKeyPair where
+  alg     : SigAlg
+  pk      : ByteArray
+  sk      : ByteArray
+  keyAddr : Address
+  deriving BEq, Inhabited
+
+instance : Repr PqKeyPair where
+  reprPrec kp _ :=
+    s!"PqKeyPair(alg := {repr kp.alg}, keyAddr := {hexOfAddr kp.keyAddr}, pkBytes := {kp.pk.size}, sk := <redacted>)"
+
+/-- Expected public-key byte length for each closed-set production `SigAlg`. -/
+def SigAlg.expectedPkBytes : SigAlg → Nat
+  | .slhDsaBlake2b256s => Cryptix.BlackQuartz.pkBytes
+  | .slhDsaShake256s   => Cryptix.BlackQuartz.pkBytes
+  | .mlDsa87CoSig      => Cryptix.CertiMLDSA.mlDsa87.pkSize
+
+/-- Expected secret-key byte length for each closed-set production `SigAlg`. -/
+def SigAlg.expectedSkBytes : SigAlg → Nat
+  | .slhDsaBlake2b256s => Cryptix.BlackQuartz.skBytes
+  | .slhDsaShake256s   => Cryptix.BlackQuartz.skBytes
+  | .mlDsa87CoSig      => Cryptix.CertiMLDSA.mlDsa87.skSize
+
+/-- Required OS CSPRNG entropy bytes for `pqKeygenFromEntropy`. -/
+def SigAlg.keygenEntropyBytes : SigAlg → Nat
+  | .slhDsaBlake2b256s => 3 * Cryptix.BlackQuartz.nBytes  -- 96 B: skSeed || skPrf || pkSeed
+  | .slhDsaShake256s   => 3 * Cryptix.BlackQuartz.nBytes  -- 96 B: skSeed || skPrf || pkSeed
+  | .mlDsa87CoSig      => 32                              -- 32 B: xi
+
+/-- Generate a real post-quantum keypair (`F9 20` `SLH-DSA-BLAKE2b-256s`, `F9 21`
+    `SLH-DSA-SHAKE-256s`, or `F9 22` `ML-DSA-87`) from CSPRNG entropy (`P0-1`). -/
+def pqKeygenFromEntropy (alg : SigAlg) (entropy : ByteArray) : Except String PqKeyPair := do
+  let reqLen := alg.keygenEntropyBytes
+  if entropy.size != reqLen then
+    throw s!"pqKeygen: expected {reqLen} bytes of entropy for {repr alg}, got {entropy.size}"
+  match alg with
+  | .slhDsaBlake2b256s =>
+    let kp := Cryptix.BlackQuartz.Blake2b256s.keygenFromSeeds
+      (entropy.extract 0 32) (entropy.extract 32 64) (entropy.extract 64 96)
+    return { alg, pk := kp.pk, sk := kp.sk, keyAddr := pkToKeyAddr kp.pk }
+  | .slhDsaShake256s =>
+    let kp := Cryptix.BlackQuartz.Shake256s.keygenFromSeeds
+      (entropy.extract 0 32) (entropy.extract 32 64) (entropy.extract 64 96)
+    return { alg, pk := kp.pk, sk := kp.sk, keyAddr := pkToKeyAddr kp.pk }
+  | .mlDsa87CoSig =>
+    match Cryptix.CertiMLDSA.keygen87 entropy with
+    | none => throw "pqKeygen: ML-DSA-87 keygen failed"
+    | some (pk, sk) => return { alg, pk, sk, keyAddr := pkToKeyAddr pk }
+
+/-- Validate internal consistency of a loaded `PqKeyPair` (lengths + `pkToKeyAddr` + embedded PK). -/
+def PqKeyPair.validate (kp : PqKeyPair) : Except String Unit := do
+  if kp.pk.size != kp.alg.expectedPkBytes then
+    throw s!"pqKeyPair: invalid pk length {kp.pk.size} for {repr kp.alg}"
+  if kp.sk.size != kp.alg.expectedSkBytes then
+    throw s!"pqKeyPair: invalid sk length {kp.sk.size} for {repr kp.alg}"
+  if pkToKeyAddr kp.pk != kp.keyAddr then
+    throw "pqKeyPair: keyAddr does not match pkToKeyAddr(pk)"
+  match kp.alg with
+  | .slhDsaBlake2b256s | .slhDsaShake256s =>
+    let embeddedPk := kp.sk.extract (2 * Cryptix.BlackQuartz.nBytes) Cryptix.BlackQuartz.skBytes
+    if embeddedPk.data != kp.pk.data then
+      throw "pqKeyPair: BlackQuartz sk embedded public key mismatches pk"
+  | .mlDsa87CoSig => pure ()
+  pure ()
+
+/-- Sign `msgDigest` with a real post-quantum secret key + 32 bytes of CSPRNG hedging entropy
+    (with mandatory verify-after-sign fault-injection abort inside `BlackQuartz`, `P0-1`). -/
+def pqSignWithEntropy (kp : PqKeyPair) (msgDigest : Address) (optRand : ByteArray) :
+    Except String PqSignature := do
+  kp.validate
+  if msgDigest.hash.size != 64 then
+    throw s!"pqSign: malformed msgDigest width {msgDigest.hash.size}"
+  if optRand.size != 32 then
+    throw s!"pqSign: expected 32 bytes optRand, got {optRand.size}"
+  let sigBytes ← match kp.alg with
+    | .slhDsaBlake2b256s =>
+      match Cryptix.BlackQuartz.Blake2b256s.signWithOptRand kp.sk ixnsPqSigContext msgDigest.hash optRand with
+      | .ok s => pure s
+      | .error e => throw s!"pqSign(F9 20 BlackQuartz): {repr e}"
+    | .slhDsaShake256s =>
+      match Cryptix.BlackQuartz.Shake256s.signWithOptRand kp.sk ixnsPqSigContext msgDigest.hash optRand with
+      | .ok s => pure s
+      | .error e => throw s!"pqSign(F9 21 SLH-DSA-SHAKE): {repr e}"
+    | .mlDsa87CoSig =>
+      match Cryptix.CertiMLDSA.sign87 kp.sk msgDigest.hash ixnsPqSigContext optRand with
+      | some s => pure s
+      | none => throw "pqSign(F9 22 ML-DSA-87): signing failed"
+  return { alg := kp.alg, signerKeyAddr := kp.keyAddr, sigBytes }
+
+/-- Real cryptographic verification of `(alg, sigBytes)` over `msgDigest` against raw public key
+    `pkBytes`, binding `pkToKeyAddr pkBytes == expectedKeyAddr` fail-closed (`P0-1`). -/
+def pqVerifyWithPubKey (alg : SigAlg) (pkBytes : ByteArray)
+    (expectedKeyAddr msgDigest : Address) (sigBytes : ByteArray) : Bool :=
+  if msgDigest.hash.size != 64 || pkBytes.size != alg.expectedPkBytes then
+    false
+  else if pkToKeyAddr pkBytes != expectedKeyAddr then
+    false
+  else
+    match alg with
+    | .slhDsaBlake2b256s =>
+      Cryptix.BlackQuartz.Blake2b256s.verify pkBytes ixnsPqSigContext msgDigest.hash sigBytes
+    | .slhDsaShake256s =>
+      Cryptix.BlackQuartz.Shake256s.verify pkBytes ixnsPqSigContext msgDigest.hash sigBytes
+    | .mlDsa87CoSig =>
+      Cryptix.CertiMLDSA.verify87 pkBytes msgDigest.hash ixnsPqSigContext sigBytes
+
+/-- Production `PqSigVerifier` backed by an explicit public-key keyring (`keyAddr ↦ pkBytes`).
+    Fails closed (`false`) whenever a key is absent, malformed, or fails real PQ verification! -/
+def mkPqSigVerifier (pkLookup : Address → Option ByteArray) : PqSigVerifier :=
+  fun alg signerKeyAddr msgDigest sigBytes =>
+    match pkLookup signerKeyAddr with
+    | none => false
+    | some pkBytes => pqVerifyWithPubKey alg pkBytes signerKeyAddr msgDigest sigBytes
 
 /-! ## 2. Governance Modes, Timelocked `PendingClawback`, `SubtreePredicate`, & `DelegationCovenant` -/
 
@@ -184,34 +305,33 @@ structure PendingClawback where
 namespace PendingClawback
 
 /-- Domain-separated signing digest (`DomainTag.ixNsDelegMsg`) for a `PendingClawback` notice. -/
-def noticeSigningDigest (pc : PendingClawback) : Address :=
+def noticeSigningDigest (pc : PendingClawback) : Except String Address := do
+  let pfxBs ← pc.targetPrefix.encodeBytes
+  let justBs ← encAddr64 pc.justificationHash
+  let newDelBs ← encOpt encAddr64 pc.newDelegateAid
+  let govBs ← encAddr64 pc.governanceQuorumAid
   let payload : List UInt8 :=
-    [0xC1] ++
-      pc.targetPrefix.encodeBytes ++
-      encU64LE pc.noticeEpoch ++
-      encU64LE pc.executeAfterEpoch ++
-      encAddr64 pc.justificationHash ++
-      encOpt encAddr64 pc.newDelegateAid ++
-      encAddr64 pc.governanceQuorumAid
-  digestToAddress (hashWithPersonal DomainTag.ixNsDelegMsg.personal (ByteArray.mk payload.toArray))
+    [0xC1] ++ pfxBs ++ encU64LE pc.noticeEpoch ++ encU64LE pc.executeAfterEpoch ++
+      justBs ++ newDelBs ++ govBs
+  return digestToAddress (hashWithPersonal DomainTag.ixNsDelegMsg.personal (ByteArray.mk payload.toArray))
 
 /-- Domain-separated signing digest for executing a mature `PendingClawback` at `execEpoch`. -/
-def execSigningDigest (pc : PendingClawback) (execEpoch : UInt64) (newPolicySeq : UInt64) : Address :=
+def execSigningDigest (pc : PendingClawback) (execEpoch : UInt64) (newPolicySeq : UInt64) :
+    Except String Address := do
+  let nDig ← pc.noticeSigningDigest
+  let nDigBs ← encAddr64 nDig
   let payload : List UInt8 :=
-    [0xC2] ++
-      encAddr64 pc.noticeSigningDigest ++
-      encU64LE execEpoch ++
-      encU64LE newPolicySeq
-  digestToAddress (hashWithPersonal DomainTag.ixNsDelegMsg.personal (ByteArray.mk payload.toArray))
+    [0xC2] ++ nDigBs ++ encU64LE execEpoch ++ encU64LE newPolicySeq
+  return digestToAddress (hashWithPersonal DomainTag.ixNsDelegMsg.personal (ByteArray.mk payload.toArray))
 
-def encodeBytes (pc : PendingClawback) : List UInt8 :=
-  pc.targetPrefix.encodeBytes ++
-    encU64LE pc.noticeEpoch ++
-    encU64LE pc.executeAfterEpoch ++
-    encAddr64 pc.justificationHash ++
-    encOpt encAddr64 pc.newDelegateAid ++
-    encAddr64 pc.governanceQuorumAid ++
-    pc.quorumSig.encodeBytes
+def encodeBytes (pc : PendingClawback) : Except String (List UInt8) := do
+  let pfxBs ← pc.targetPrefix.encodeBytes
+  let justBs ← encAddr64 pc.justificationHash
+  let newDelBs ← encOpt encAddr64 pc.newDelegateAid
+  let govBs ← encAddr64 pc.governanceQuorumAid
+  let sigBs ← pc.quorumSig.encodeBytes
+  return pfxBs ++ encU64LE pc.noticeEpoch ++ encU64LE pc.executeAfterEpoch ++
+    justBs ++ newDelBs ++ govBs ++ sigBs
 
 def decodeBytes (bs : List UInt8) : Option (PendingClawback × List UInt8) := do
   let (targetPrefix, r1) ← NsName.decodeBytes bs
@@ -264,14 +384,14 @@ inductive ClaimKindSummary where
 
 namespace ClaimKindSummary
 
-def encodeBytes : ClaimKindSummary → List UInt8
-  | .checkClaim zs unc sec => [0] ++ encBool zs ++ encBool unc ++ [encSecurityLevel sec]
-  | .evalClaim d           => 1 :: encAddr64 d
-  | .compileClaim vs       => 2 :: encBool vs
-  | .authorityClaim        => [3]
-  | .elabClaimV2 zs        => 4 :: encBool zs
-  | .revealBlob            => [5]
-  | .customClaim a         => 6 :: encAddr64 a
+def encodeBytes : ClaimKindSummary → Except String (List UInt8)
+  | .checkClaim zs unc sec => .ok ([0] ++ encBool zs ++ encBool unc ++ [encSecurityLevel sec])
+  | .evalClaim d           => (encAddr64 d).map (1 :: ·)
+  | .compileClaim vs       => .ok (2 :: encBool vs)
+  | .authorityClaim        => .ok [3]
+  | .elabClaimV2 zs        => .ok (4 :: encBool zs)
+  | .revealBlob            => .ok [5]
+  | .customClaim a         => (encAddr64 a).map (6 :: ·)
 
 def decodeBytes : List UInt8 → Option (ClaimKindSummary × List UInt8)
   | 0 :: r => do
@@ -333,13 +453,13 @@ def subsumes (parent child : SubtreePredicate) : Bool :=
   | .requireCustom a1, .requireCustom a2 => a1 == a2
   | _, _ => false
 
-def encodeBytes : SubtreePredicate → List UInt8
-  | .any => [0]
-  | .requireCheck zs unc sec => [1] ++ encBool zs ++ encBool unc ++ [encSecurityLevel sec]
-  | .requireEval d? => 2 :: encOpt encAddr64 d?
-  | .requireCompile vs => 3 :: encBool vs
-  | .requireAuthorityOnly => [4]
-  | .requireCustom a => 5 :: encAddr64 a
+def encodeBytes : SubtreePredicate → Except String (List UInt8)
+  | .any => .ok [0]
+  | .requireCheck zs unc sec => .ok ([1] ++ encBool zs ++ encBool unc ++ [encSecurityLevel sec])
+  | .requireEval d? => (encOpt encAddr64 d?).map (2 :: ·)
+  | .requireCompile vs => .ok (3 :: encBool vs)
+  | .requireAuthorityOnly => .ok [4]
+  | .requireCustom a => (encAddr64 a).map (5 :: ·)
 
 def decodeBytes : List UInt8 → Option (SubtreePredicate × List UInt8)
   | 0 :: r => some (.any, r)
@@ -368,12 +488,13 @@ structure DelegationCovenant where
 
 namespace DelegationCovenant
 
-def encodeBytes (c : DelegationCovenant) : List UInt8 :=
-  c.governanceMode.encodeBytes ++
-    c.subtreePredicate.encodeBytes ++
+def encodeBytes (c : DelegationCovenant) : Except String (List UInt8) := do
+  let spBs ← c.subtreePredicate.encodeBytes
+  return c.governanceMode.encodeBytes ++
+    spBs ++
     encBool c.allowSubDelegation ++
     encBool c.allowLocalTombstone ++
-    encOpt encU64LE c.maxTtlEpochs
+    encOptTotal encU64LE c.maxTtlEpochs
 
 def decodeBytes (bs : List UInt8) : Option (DelegationCovenant × List UInt8) := do
   let (governanceMode, r1) ← GovernanceMode.decodeBytes bs
@@ -404,18 +525,27 @@ structure IxNSAuthClaim where
 
 namespace IxNSAuthClaim
 
-def encodeCanonical (c : IxNSAuthClaim) : ByteArray :=
+/-- Domain-separated Proof-of-Possession signing digest required from the incoming key during
+    KERI key rotation (`P2-3`). -/
+def rotationPopDigest (aid : Address) (keyEpoch : UInt64) (newKeyAddr : Address)
+    (newNextKeyDigest : Option Address) (newPolicySeq : UInt64) : Except String Address := do
+  let aidBs ← encAddr64 aid
+  let nkBs ← encAddr64 newKeyAddr
+  let nextBs ← encOpt encAddr64 newNextKeyDigest
+  let payload : List UInt8 :=
+    [0xA2] ++ aidBs ++ encU64LE keyEpoch ++ nkBs ++ nextBs ++ encU64LE newPolicySeq
+  return digestToAddress (hashWithPersonal DomainTag.ixNsAuthMsg.personal (ByteArray.mk payload.toArray))
+
+def encodeCanonical (c : IxNSAuthClaim) : Except String ByteArray := do
+  let aidBs ← encAddr64 c.aid
+  let akBs ← encAddr64 c.activeKeyAddr
+  let nextBs ← encOpt encAddr64 c.nextKeyDigest
+  let govBs ← encOpt encAddr64 c.governanceQuorumAid
   let bs : List UInt8 :=
     encTagHeader .ixnsAuthClaim ++
-      encAddr64 c.aid ++
-      encAddr64 c.activeKeyAddr ++
-      [c.activeSigAlg.subByte] ++
-      encOpt encAddr64 c.nextKeyDigest ++
-      encOpt encAddr64 c.governanceQuorumAid ++
-      encU64LE c.keyEpoch ++
-      encU64LE c.deviceRevocationEpoch ++
-      encU64LE c.policySeq
-  ByteArray.mk bs.toArray
+      aidBs ++ akBs ++ [c.activeSigAlg.subByte] ++ nextBs ++ govBs ++
+      encU64LE c.keyEpoch ++ encU64LE c.deviceRevocationEpoch ++ encU64LE c.policySeq
+  return ByteArray.mk bs.toArray
 
 def decodeCanonical (bytes : ByteArray) : Except String IxNSAuthClaim := do
   let body ← stripTagHeader .ixnsAuthClaim bytes
@@ -432,7 +562,9 @@ def decodeCanonical (bytes : ByteArray) : Except String IxNSAuthClaim := do
     return ({ aid, activeKeyAddr, activeSigAlg, nextKeyDigest, governanceQuorumAid,
               keyEpoch, deviceRevocationEpoch, policySeq }, r8))
 
-def address (c : IxNSAuthClaim) : Address := Address.b2m16Pure c.encodeCanonical
+def address (c : IxNSAuthClaim) : Except String Address := do
+  let raw ← c.encodeCanonical
+  return Address.b2m16Pure raw
 
 end IxNSAuthClaim
 
@@ -457,21 +589,22 @@ structure IxNSDelegationClaim where
 
 namespace IxNSDelegationClaim
 
-def encodeCanonical (c : IxNSDelegationClaim) : ByteArray :=
+def encodeCanonical (c : IxNSDelegationClaim) : Except String ByteArray := do
+  let pfxBs ← c.prefix_.encodeBytes
+  let parBs ← encAddr64 c.parentAid
+  let delBs ← encAddr64 c.delegateAid
+  let subBs ← encAddr64 c.subspaceId
+  let covBs ← c.covenant.encodeBytes
+  let nextBs ← encOpt encAddr64 c.nextKeyDigest
+  let cbBs ← encOpt PendingClawback.encodeBytes c.pendingClawback
   let bs : List UInt8 :=
     encTagHeader .ixnsDelegationClaim ++
-      c.prefix_.encodeBytes ++
-      encAddr64 c.parentAid ++
-      encAddr64 c.delegateAid ++
-      encAddr64 c.subspaceId ++
-      encU64LE c.policySeq ++
-      encU64LE c.validFrom ++
-      encOpt encU64LE c.validUntil ++
-      encOpt encU64LE c.revokedAtEpoch ++
-      c.covenant.encodeBytes ++
-      encOpt encAddr64 c.nextKeyDigest ++
-      encOpt PendingClawback.encodeBytes c.pendingClawback
-  ByteArray.mk bs.toArray
+      pfxBs ++ parBs ++ delBs ++ subBs ++
+      encU64LE c.policySeq ++ encU64LE c.validFrom ++
+      encOptTotal encU64LE c.validUntil ++
+      encOptTotal encU64LE c.revokedAtEpoch ++
+      covBs ++ nextBs ++ cbBs
+  return ByteArray.mk bs.toArray
 
 def decodeCanonical (bytes : ByteArray) : Except String IxNSDelegationClaim := do
   let body ← stripTagHeader .ixnsDelegationClaim bytes
@@ -490,7 +623,9 @@ def decodeCanonical (bytes : ByteArray) : Except String IxNSDelegationClaim := d
     return ({ prefix_, parentAid, delegateAid, subspaceId, policySeq, validFrom,
               validUntil, revokedAtEpoch, covenant, nextKeyDigest, pendingClawback }, r11))
 
-def address (c : IxNSDelegationClaim) : Address := Address.b2m16Pure c.encodeCanonical
+def address (c : IxNSDelegationClaim) : Except String Address := do
+  let raw ← c.encodeCanonical
+  return Address.b2m16Pure raw
 
 end IxNSDelegationClaim
 
@@ -511,19 +646,19 @@ structure IxNSRootClaim where
 
 namespace IxNSRootClaim
 
-def encodeCanonical (c : IxNSRootClaim) : ByteArray :=
+def encodeCanonical (c : IxNSRootClaim) : Except String ByteArray := do
+  let prevRBs ← encOpt encAddr64 c.prevRootProofAddr
+  let prevSBs ← encAddr64 c.prevStateRoot
+  let nextSBs ← encAddr64 c.nextStateRoot
+  let faccBs ← encAddr64 c.forcedAcc
+  let vkBs ← encOpt encAddr64 c.starkVkDigest
   let bs : List UInt8 :=
     encTagHeader .ixnsRootClaim ++
-      encU64LE c.chainId ++
-      encU64LE c.epochSeq ++
-      encOpt encAddr64 c.prevRootProofAddr ++
-      encAddr64 c.prevStateRoot ++
-      encAddr64 c.nextStateRoot ++
-      encU64LE c.forcedQueueHead ++
-      encU64LE c.forcedQueueTail ++
-      encAddr64 c.forcedAcc ++
-      encOpt encAddr64 c.starkVkDigest
-  ByteArray.mk bs.toArray
+      encU64LE c.chainId ++ encU64LE c.epochSeq ++
+      prevRBs ++ prevSBs ++ nextSBs ++
+      encU64LE c.forcedQueueHead ++ encU64LE c.forcedQueueTail ++
+      faccBs ++ vkBs
+  return ByteArray.mk bs.toArray
 
 def decodeCanonical (bytes : ByteArray) : Except String IxNSRootClaim := do
   let body ← stripTagHeader .ixnsRootClaim bytes
@@ -540,7 +675,9 @@ def decodeCanonical (bytes : ByteArray) : Except String IxNSRootClaim := do
     return ({ chainId, epochSeq, prevRootProofAddr, prevStateRoot, nextStateRoot,
               forcedQueueHead, forcedQueueTail, forcedAcc, starkVkDigest }, r9))
 
-def address (c : IxNSRootClaim) : Address := Address.b2m16Pure c.encodeCanonical
+def address (c : IxNSRootClaim) : Except String Address := do
+  let raw ← c.encodeCanonical
+  return Address.b2m16Pure raw
 
 end IxNSRootClaim
 
@@ -554,7 +691,7 @@ inductive IxNSUpdateOp where
   | initiateClawback (prefix_ : NsName) (notice : PendingClawback)
   | executeClawback (prefix_ : NsName) (newPolicySeq : UInt64) (quorumSig : PqSignature)
   | rotateKey (newKeyBytes : ByteArray) (newSigAlg : SigAlg) (newNextKeyDigest : Option Address)
-              (newPolicySeq : UInt64)
+              (newPolicySeq : UInt64) (newKeyPoPSig : PqSignature)
   | bumpDeviceRevocationEpoch (newEpoch : UInt64) (newPolicySeq : UInt64)
   deriving Repr, Inhabited
 
@@ -568,24 +705,45 @@ def beq : IxNSUpdateOp → IxNSUpdateOp → Bool
   | .revokeDelegation p1 e1 s1, .revokeDelegation p2 e2 s2 => p1 == p2 && e1 == e2 && s1 == s2
   | .initiateClawback p1 n1, .initiateClawback p2 n2 => p1 == p2 && n1 == n2
   | .executeClawback p1 s1 q1, .executeClawback p2 s2 q2 => p1 == p2 && s1 == s2 && q1 == q2
-  | .rotateKey k1 a1 d1 s1, .rotateKey k2 a2 d2 s2 =>
-    k1.data == k2.data && a1 == a2 && d1 == d2 && s1 == s2
+  | .rotateKey k1 a1 d1 s1 p1, .rotateKey k2 a2 d2 s2 p2 =>
+    k1.data == k2.data && a1 == a2 && d1 == d2 && s1 == s2 && p1 == p2
   | .bumpDeviceRevocationEpoch e1 s1, .bumpDeviceRevocationEpoch e2 s2 => e1 == e2 && s1 == s2
   | _, _ => false
 
 instance : BEq IxNSUpdateOp := ⟨IxNSUpdateOp.beq⟩
 
-def encodeBytes : IxNSUpdateOp → List UInt8
-  | .bind name addr ck => 0 :: (name.encodeBytes ++ encAddr64 addr ++ ck.encodeBytes)
-  | .unbind name => 1 :: name.encodeBytes
-  | .rename oldN newN => 2 :: (oldN.encodeBytes ++ newN.encodeBytes)
-  | .setDelegation c => 3 :: encBytes c.encodeCanonical
-  | .revokeDelegation p revEp seq => 4 :: (p.encodeBytes ++ encU64LE revEp ++ encU64LE seq)
-  | .initiateClawback p pc => 5 :: (p.encodeBytes ++ pc.encodeBytes)
-  | .executeClawback p seq qsig => 6 :: (p.encodeBytes ++ encU64LE seq ++ qsig.encodeBytes)
-  | .rotateKey kb alg nextD seq =>
-    7 :: (encBytes kb ++ [alg.subByte] ++ encOpt encAddr64 nextD ++ encU64LE seq)
-  | .bumpDeviceRevocationEpoch ep seq => 8 :: (encU64LE ep ++ encU64LE seq)
+def encodeBytes : IxNSUpdateOp → Except String (List UInt8)
+  | .bind name addr ck => do
+    let nBs ← name.encodeBytes
+    let aBs ← encAddr64 addr
+    let kBs ← ck.encodeBytes
+    return 0 :: (nBs ++ aBs ++ kBs)
+  | .unbind name => name.encodeBytes.map (1 :: ·)
+  | .rename oldN newN => do
+    let oBs ← oldN.encodeBytes
+    let nBs ← newN.encodeBytes
+    return 2 :: (oBs ++ nBs)
+  | .setDelegation c => do
+    let raw ← c.encodeCanonical
+    let cBs ← encBytes raw
+    return 3 :: cBs
+  | .revokeDelegation p revEp seq => do
+    let pBs ← p.encodeBytes
+    return 4 :: (pBs ++ encU64LE revEp ++ encU64LE seq)
+  | .initiateClawback p pc => do
+    let pBs ← p.encodeBytes
+    let pcBs ← pc.encodeBytes
+    return 5 :: (pBs ++ pcBs)
+  | .executeClawback p seq qsig => do
+    let pBs ← p.encodeBytes
+    let qBs ← qsig.encodeBytes
+    return 6 :: (pBs ++ encU64LE seq ++ qBs)
+  | .rotateKey kb alg nextD seq popSig => do
+    let kBs ← encBytes kb
+    let nBs ← encOpt encAddr64 nextD
+    let pBs ← popSig.encodeBytes
+    return 7 :: (kBs ++ [alg.subByte] ++ nBs ++ encU64LE seq ++ pBs)
+  | .bumpDeviceRevocationEpoch ep seq => .ok (8 :: (encU64LE ep ++ encU64LE seq))
 
 def decodeBytes : List UInt8 → Option (IxNSUpdateOp × List UInt8)
   | 0 :: r => do
@@ -623,7 +781,8 @@ def decodeBytes : List UInt8 → Option (IxNSUpdateOp × List UInt8)
     let alg ← SigAlg.ofSubByte? algB
     let (nextD, r3) ← decOpt decAddr64 r2
     let (seq, r4) ← decU64LE r3
-    return (.rotateKey kb alg nextD seq, r4)
+    let (popSig, r5) ← PqSignature.decodeBytes r4
+    return (.rotateKey kb alg nextD seq popSig, r5)
   | 8 :: r => do
     let (ep, r1) ← decU64LE r
     let (seq, r2) ← decU64LE r1
@@ -648,22 +807,23 @@ structure IxNSUpdateEnvelope where
 
 namespace IxNSUpdateEnvelope
 
-def unsignedBytes (e : IxNSUpdateEnvelope) : List UInt8 :=
-  encAddr64 e.zoneAid ++
-    encAddr64 e.subspaceId ++
-    encU64LE e.expectedEpochSeq ++
-    encU64LE e.citedEpoch ++
-    encU64LE e.policySeq ++
-    encOpt encAddr64 e.signerCertAddr? ++
-    encList IxNSUpdateOp.encodeBytes e.ops
+def unsignedBytes (e : IxNSUpdateEnvelope) : Except String (List UInt8) := do
+  let zBs ← encAddr64 e.zoneAid
+  let sBs ← encAddr64 e.subspaceId
+  let cBs ← encOpt encAddr64 e.signerCertAddr?
+  let oBs ← encList IxNSUpdateOp.encodeBytes e.ops
+  return zBs ++ sBs ++ encU64LE e.expectedEpochSeq ++ encU64LE e.citedEpoch ++
+    encU64LE e.policySeq ++ cBs ++ oBs
 
-def signingDigest (e : IxNSUpdateEnvelope) : Address :=
-  digestToAddress (hashWithPersonal DomainTag.ixNsUpdateMsg.personal
-    (ByteArray.mk e.unsignedBytes.toArray))
+def signingDigest (e : IxNSUpdateEnvelope) : Except String Address := do
+  let ub ← e.unsignedBytes
+  return digestToAddress (hashWithPersonal DomainTag.ixNsUpdateMsg.personal
+    (ByteArray.mk ub.toArray))
 
-def encodeCanonical (e : IxNSUpdateEnvelope) : ByteArray :=
-  let bs := encTagHeader .ixnsUpdateEnvelope ++ e.unsignedBytes ++ e.sig.encodeBytes
-  ByteArray.mk bs.toArray
+def encodeCanonical (e : IxNSUpdateEnvelope) : Except String ByteArray := do
+  let ub ← e.unsignedBytes
+  let sBs ← e.sig.encodeBytes
+  return ByteArray.mk (encTagHeader .ixnsUpdateEnvelope ++ ub ++ sBs).toArray
 
 def decodeCanonical (bytes : ByteArray) : Except String IxNSUpdateEnvelope := do
   let body ← stripTagHeader .ixnsUpdateEnvelope bytes
@@ -697,23 +857,25 @@ structure DeviceCertV1 where
 
 namespace DeviceCertV1
 
-def unsignedBytes (c : DeviceCertV1) : List UInt8 :=
-  encAddr64 c.ownerAid ++
-    encAddr64 c.deviceKeyAddr ++
-    [c.deviceSigAlg.subByte] ++
-    encAddr64 c.subspaceId ++
-    encU64LE c.issuedAtEpoch ++
-    encU64LE c.validUntil ++
-    encU64LE c.minRevocationEpoch ++
-    c.allowedPrefix.encodeBytes
+def unsignedBytes (c : DeviceCertV1) : Except String (List UInt8) := do
+  let oBs ← encAddr64 c.ownerAid
+  let dBs ← encAddr64 c.deviceKeyAddr
+  let sBs ← encAddr64 c.subspaceId
+  let pBs ← c.allowedPrefix.encodeBytes
+  return oBs ++ dBs ++ [c.deviceSigAlg.subByte] ++ sBs ++
+    encU64LE c.issuedAtEpoch ++ encU64LE c.validUntil ++
+    encU64LE c.minRevocationEpoch ++ pBs
 
-def signingDigest (c : DeviceCertV1) : Address :=
-  digestToAddress (hashWithPersonal DomainTag.ixNsAuthMsg.personal
-    (ByteArray.mk ([0xD0] ++ c.unsignedBytes).toArray))
+def signingDigest (c : DeviceCertV1) : Except String Address := do
+  let ub ← c.unsignedBytes
+  return digestToAddress (hashWithPersonal DomainTag.ixNsAuthMsg.personal
+    (ByteArray.mk ([0xD0] ++ ub).toArray))
 
-def encodeCanonical (c : DeviceCertV1) (ver : IxVersion := IxVersion.current) : ByteArray :=
-  let bs := encTagHeader .deviceCertV1 ver ++ c.unsignedBytes ++ c.ownerSig.encodeBytes
-  ByteArray.mk bs.toArray
+def encodeCanonical (c : DeviceCertV1) (ver : IxVersion := IxVersion.current) :
+    Except String ByteArray := do
+  let ub ← c.unsignedBytes
+  let sigBs ← c.ownerSig.encodeBytes
+  return ByteArray.mk (encTagHeader .deviceCertV1 ver ++ ub ++ sigBs).toArray
 
 def decodeCanonical (bytes : ByteArray) : Except String DeviceCertV1 := do
   let body ← stripTagHeader .deviceCertV1 bytes
@@ -731,7 +893,9 @@ def decodeCanonical (bytes : ByteArray) : Except String DeviceCertV1 := do
     return ({ ownerAid, deviceKeyAddr, deviceSigAlg, subspaceId, issuedAtEpoch,
               validUntil, minRevocationEpoch, allowedPrefix, ownerSig }, r9))
 
-def address (c : DeviceCertV1) : Address := Address.b2m16Pure c.encodeCanonical
+def address (c : DeviceCertV1) : Except String Address := do
+  let raw ← c.encodeCanonical
+  return Address.b2m16Pure raw
 
 end DeviceCertV1
 
@@ -753,24 +917,30 @@ structure DeviceRevocationList where
 
 namespace DeviceRevocationList
 
-def encEntry (e : RevokedDeviceEntry) : List UInt8 :=
-  encAddr64 e.deviceKeyAddr ++ encU64LE e.revokedAtEpoch
+def encEntry (e : RevokedDeviceEntry) : Except String (List UInt8) := do
+  let kBs ← encAddr64 e.deviceKeyAddr
+  return kBs ++ encU64LE e.revokedAtEpoch
 
 def decEntry (bs : List UInt8) : Option (RevokedDeviceEntry × List UInt8) := do
   let (deviceKeyAddr, r1) ← decAddr64 bs
   let (revokedAtEpoch, r2) ← decU64LE r1
   return ({ deviceKeyAddr, revokedAtEpoch }, r2)
 
-def unsignedBytes (d : DeviceRevocationList) : List UInt8 :=
-  encAddr64 d.ownerAid ++ encU64LE d.revocationEpoch ++ encList encEntry d.revokedDevices
+def unsignedBytes (d : DeviceRevocationList) : Except String (List UInt8) := do
+  let oBs ← encAddr64 d.ownerAid
+  let rBs ← encList encEntry d.revokedDevices
+  return oBs ++ encU64LE d.revocationEpoch ++ rBs
 
-def signingDigest (d : DeviceRevocationList) : Address :=
-  digestToAddress (hashWithPersonal DomainTag.ixNsAuthMsg.personal
-    (ByteArray.mk ([0xD1] ++ d.unsignedBytes).toArray))
+def signingDigest (d : DeviceRevocationList) : Except String Address := do
+  let ub ← d.unsignedBytes
+  return digestToAddress (hashWithPersonal DomainTag.ixNsAuthMsg.personal
+    (ByteArray.mk ([0xD1] ++ ub).toArray))
 
-def encodeCanonical (d : DeviceRevocationList) (ver : IxVersion := IxVersion.current) : ByteArray :=
-  let bs := encTagHeader .deviceRevocationList ver ++ d.unsignedBytes ++ d.ownerSig.encodeBytes
-  ByteArray.mk bs.toArray
+def encodeCanonical (d : DeviceRevocationList) (ver : IxVersion := IxVersion.current) :
+    Except String ByteArray := do
+  let ub ← d.unsignedBytes
+  let sigBs ← d.ownerSig.encodeBytes
+  return ByteArray.mk (encTagHeader .deviceRevocationList ver ++ ub ++ sigBs).toArray
 
 def decodeCanonical (bytes : ByteArray) : Except String DeviceRevocationList := do
   let body ← stripTagHeader .deviceRevocationList bytes
@@ -781,9 +951,15 @@ def decodeCanonical (bytes : ByteArray) : Except String DeviceRevocationList := 
     let (ownerSig, r4) ← PqSignature.decodeBytes r3
     return ({ ownerAid, revocationEpoch, revokedDevices, ownerSig }, r4))
 
-/-- Look up the earliest `revokedAtEpoch` for `deviceKeyAddr` in this DRL, if revoked. -/
+/-- Look up the **earliest** (minimum) `revokedAtEpoch` across ALL matching entries for
+    `deviceKeyAddr` in this DRL (`P1-5`: never stops at the first entry!). -/
 def revokedAt? (d : DeviceRevocationList) (deviceKeyAddr : Address) : Option UInt64 :=
-  (d.revokedDevices.find? (fun e => e.deviceKeyAddr == deviceKeyAddr)).map (·.revokedAtEpoch)
+  d.revokedDevices.foldl (fun best e =>
+    if e.deviceKeyAddr == deviceKeyAddr then
+      match best with
+      | none => some e.revokedAtEpoch
+      | some prev => some (min prev e.revokedAtEpoch)
+    else best) none
 
 end DeviceRevocationList
 
@@ -820,14 +996,21 @@ def beq : FinalityProof → FinalityProof → Bool
 
 instance : BEq FinalityProof := ⟨FinalityProof.beq⟩
 
-def encodeBytes : FinalityProof → List UInt8
-  | .localSelfSigned sig => 0 :: sig.encodeBytes
-  | .singleNotary notaryAid sig => 1 :: (encAddr64 notaryAid ++ sig.encodeBytes)
-  | .witnessQuorum quorumId bitmap sigs =>
-    2 :: (encAddr64 quorumId ++ encU64LE bitmap ++ encList encBytes sigs)
-  | .valusCrossTrust valusSetId rootProofAddr fqHead fqTail fqAcc =>
-    3 :: (encAddr64 valusSetId ++ encAddr64 rootProofAddr ++
-          encU64LE fqHead ++ encU64LE fqTail ++ encAddr64 fqAcc)
+def encodeBytes : FinalityProof → Except String (List UInt8)
+  | .localSelfSigned sig => sig.encodeBytes.map (0 :: ·)
+  | .singleNotary notaryAid sig => do
+    let nBs ← encAddr64 notaryAid
+    let sBs ← sig.encodeBytes
+    return 1 :: (nBs ++ sBs)
+  | .witnessQuorum quorumId bitmap sigs => do
+    let qBs ← encAddr64 quorumId
+    let ssBs ← encList encBytes sigs
+    return 2 :: (qBs ++ encU64LE bitmap ++ ssBs)
+  | .valusCrossTrust valusSetId rootProofAddr fqHead fqTail fqAcc => do
+    let vBs ← encAddr64 valusSetId
+    let rBs ← encAddr64 rootProofAddr
+    let aBs ← encAddr64 fqAcc
+    return 3 :: (vBs ++ rBs ++ encU64LE fqHead ++ encU64LE fqTail ++ aBs)
 
 def decodeBytes : List UInt8 → Option (FinalityProof × List UInt8)
   | 0 :: r => (PqSignature.decodeBytes r).map fun (s, rest) => (.localSelfSigned s, rest)
@@ -892,38 +1075,34 @@ def beq (a b : EpochCheckpointV1) : Bool :=
 instance : BEq EpochCheckpointV1 := ⟨EpochCheckpointV1.beq⟩
 
 /-- Unsigned canonical body covered by `finality` signatures (`DomainTag.ixNsUpdateMsg`). -/
-def unsignedBytes (cp : EpochCheckpointV1) : List UInt8 :=
-  encU16LE cp.version ++
-    encU64LE cp.chainId ++
-    encAddr64 cp.zoneAid ++
-    encU64LE cp.epochSeq ++
-    encOpt encAddr64 cp.prevCheckpoint ++
-    encAddr64 cp.genesisStateRoot ++
-    encAddr64 cp.stateRoot ++
-    encOpt encAddr64 cp.envRoot ++
-    encOpt encAddr64 cp.marginRoot ++
-    encOpt encAddr64 cp.milestoneProofAddr ++
-    encOpt encAddr64 cp.starkVkDigest ++
-    encOpt encBytes cp.marginProof513
+def unsignedBytes (cp : EpochCheckpointV1) : Except String (List UInt8) := do
+  let zBs ← encAddr64 cp.zoneAid
+  let prevBs ← encOpt encAddr64 cp.prevCheckpoint
+  let genBs ← encAddr64 cp.genesisStateRoot
+  let stBs ← encAddr64 cp.stateRoot
+  let envBs ← encOpt encAddr64 cp.envRoot
+  let mRootBs ← encOpt encAddr64 cp.marginRoot
+  let mileBs ← encOpt encAddr64 cp.milestoneProofAddr
+  let vkBs ← encOpt encAddr64 cp.starkVkDigest
+  let mpBs ← encOpt encBytes cp.marginProof513
+  return encU16LE cp.version ++ encU64LE cp.chainId ++ zBs ++ encU64LE cp.epochSeq ++
+    prevBs ++ genBs ++ stBs ++ envBs ++ mRootBs ++ mileBs ++ vkBs ++ mpBs
 
 /-- Domain-separated `64 B` signing digest matching `crates/ixde-git/src/ns.rs::signing_digest`. -/
-def signingDigest (cp : EpochCheckpointV1) : Address :=
-  digestToAddress (hashWithPersonal DomainTag.ixNsUpdateMsg.personal
-    (ByteArray.mk cp.unsignedBytes.toArray))
+def signingDigest (cp : EpochCheckpointV1) : Except String Address := do
+  let ub ← cp.unsignedBytes
+  return digestToAddress (hashWithPersonal DomainTag.ixNsUpdateMsg.personal
+    (ByteArray.mk ub.toArray))
 
 /-- Canonical binary `EA 07` wire bytes (ZERO JSON), bit-exact with `crates/ixde-git/src/ns.rs`. -/
 def encodeCanonical (cp : EpochCheckpointV1)
-    (ver : IxVersion := IxVersion.current) : Except String ByteArray :=
-  match cp.marginProof513 with
-  | some mp =>
+    (ver : IxVersion := IxVersion.current) : Except String ByteArray := do
+  if let some mp := cp.marginProof513 then
     if mp.size > MARGIN_MAX_WIRE_BYTES then
-      .error s!"epochCheckpointV1: marginProof513 size {mp.size} exceeds {MARGIN_MAX_WIRE_BYTES} B"
-    else
-      let bs := encTagHeader .epochBundle ver ++ cp.unsignedBytes ++ cp.finality.encodeBytes
-      .ok (ByteArray.mk bs.toArray)
-  | none =>
-    let bs := encTagHeader .epochBundle ver ++ cp.unsignedBytes ++ cp.finality.encodeBytes
-    .ok (ByteArray.mk bs.toArray)
+      throw s!"epochCheckpointV1: marginProof513 size {mp.size} exceeds {MARGIN_MAX_WIRE_BYTES} B"
+  let ub ← cp.unsignedBytes
+  let finBs ← cp.finality.encodeBytes
+  return ByteArray.mk (encTagHeader .epochBundle ver ++ ub ++ finBs).toArray
 
 /-- Fail-closed decoder for canonical binary `EA 07` `EpochCheckpointV1`. -/
 def decodeCanonical (bytes : ByteArray) : Except String EpochCheckpointV1 := do

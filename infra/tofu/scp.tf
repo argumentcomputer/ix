@@ -18,10 +18,12 @@ data "aws_iam_policy_document" "ixde_guardrail_scp" {
     actions = [
       "organizations:LeaveOrganization",
       "ec2:DisableEbsEncryptionByDefault",
+      "ec2:ModifyInstanceMetadataDefaults",
       "s3:PutAccountPublicAccessBlock",
       "kms:ScheduleKeyDeletion",
       "kms:DisableKey",
       "kms:DeleteAlias",
+      "iam:DeleteRolePermissionsBoundary",
     ]
     resources = ["*"]
   }
@@ -37,6 +39,25 @@ data "aws_iam_policy_document" "ixde_guardrail_scp" {
     resources = [
       "arn:aws:s3:::${var.bucket_name_prefix}-*",
     ]
+  }
+
+  statement {
+    sid    = "DenyMutatingIxdeCasBucketAndKmsPoliciesExceptBootstrap"
+    effect = "Deny"
+    actions = [
+      "s3:PutBucketPolicy",
+      "kms:PutKeyPolicy",
+    ]
+    resources = [
+      "arn:aws:s3:::${var.bucket_name_prefix}-*",
+      "arn:aws:kms:*:*:key/*",
+    ]
+
+    condition {
+      test     = "ArnNotLike"
+      variable = "aws:PrincipalArn"
+      values   = ["arn:aws:iam::*:role/${var.ixde_bootstrap_role_name}"]
+    }
   }
 
   statement {
@@ -65,6 +86,7 @@ data "aws_iam_policy_document" "ixde_guardrail_scp" {
       "lambda:UpdateFunctionConfiguration",
       "lambda:PutFunctionConcurrency",
       "events:PutRule",
+      "events:PutTargets",
       "budgets:UpdateBudget",
       "budgets:ModifyBudget",
       "budgets:UpdateBudgetAction",
@@ -96,17 +118,31 @@ data "aws_iam_policy_document" "ixde_guardrail_scp" {
     }
   }
 
-  # Mirror Cedar `forbid-missing-imdsv2`: require IMDSv2 session tokens on every launch.
+  # Mirror Cedar `forbid-missing-imdsv2`: require IMDSv2 session tokens on every launch
+  # (`StringNotEqualsIfExists` + explicit `Null = true` Deny across RunInstances & CreateFleet!).
   statement {
     sid       = "DenyImdsV1Launch"
     effect    = "Deny"
-    actions   = ["ec2:RunInstances"]
+    actions   = ["ec2:RunInstances", "ec2:CreateFleet"]
     resources = ["arn:aws:ec2:*:*:instance/*"]
 
     condition {
-      test     = "StringNotEquals"
+      test     = "StringNotEqualsIfExists"
       variable = "ec2:MetadataHttpTokens"
       values   = ["required"]
+    }
+  }
+
+  statement {
+    sid       = "DenyImdsV1LaunchMissingMetadataTokens"
+    effect    = "Deny"
+    actions   = ["ec2:RunInstances", "ec2:CreateFleet"]
+    resources = ["arn:aws:ec2:*:*:instance/*"]
+
+    condition {
+      test     = "Null"
+      variable = "ec2:MetadataHttpTokens"
+      values   = ["true"]
     }
   }
 
@@ -126,7 +162,7 @@ data "aws_iam_policy_document" "ixde_guardrail_scp" {
     resources = ["*"]
 
     condition {
-      test     = "StringNotEquals"
+      test     = "StringNotEqualsIfExists"
       variable = "aws:RequestedRegion"
       values   = var.allowed_regions
     }
@@ -136,7 +172,7 @@ data "aws_iam_policy_document" "ixde_guardrail_scp" {
   statement {
     sid       = "DenyUnapprovedInstanceFamilies"
     effect    = "Deny"
-    actions   = ["ec2:RunInstances"]
+    actions   = ["ec2:RunInstances", "ec2:CreateFleet"]
     resources = ["arn:aws:ec2:*:*:instance/*"]
 
     condition {

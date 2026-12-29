@@ -99,9 +99,11 @@ def takeBytesAux : Nat → List UInt8 → List UInt8 → Option (List UInt8 × L
   | _ + 1, [], _ => none
   | n + 1, b :: rest, acc => takeBytesAux n rest (b :: acc)
 
-def encBytes (bs : ByteArray) : List UInt8 :=
-  let raw := bs.data.toList
-  encU32LE (UInt32.ofNat raw.length) ++ raw
+def encBytes (bs : ByteArray) : Except String (List UInt8) :=
+  if bs.size >= UInt32.size then
+    .error s!"ixns wire: byte array length {bs.size} exceeds UInt32 max"
+  else
+    .ok (encU32LE (UInt32.ofNat bs.size) ++ bs.data.toList)
 
 def decBytes (bs : List UInt8) : Option (ByteArray × List UInt8) :=
   match decU32LE bs with
@@ -111,7 +113,7 @@ def decBytes (bs : List UInt8) : Option (ByteArray × List UInt8) :=
     | none => none
     | some (raw, r2) => some (ByteArray.mk raw.toArray, r2)
 
-def encStr (s : String) : List UInt8 :=
+def encStr (s : String) : Except String (List UInt8) :=
   encBytes s.toUTF8
 
 def decStr (bs : List UInt8) : Option (String × List UInt8) :=
@@ -122,17 +124,24 @@ def decStr (bs : List UInt8) : Option (String × List UInt8) :=
     | some s => some (s, r)
     | none => none
 
-def encAddr64 (a : Address) : List UInt8 :=
-  let raw := a.hash.data.toList
-  if raw.length == 64 then raw
-  else (raw ++ List.replicate 64 0).take 64
+/-- Fail-closed 64-byte `Address` encoder (P1-7: rejects malformed widths instead of zero-padding/truncating!). -/
+def encAddr64 (a : Address) : Except String (List UInt8) :=
+  if a.hash.size != 64 then
+    .error s!"ixns wire: malformed address width {a.hash.size} (expected 64 bytes)"
+  else
+    .ok a.hash.data.toList
 
 def decAddr64 (bs : List UInt8) : Option (Address × List UInt8) :=
   match takeBytesAux 64 bs [] with
   | none => none
   | some (raw, r) => some (⟨ByteArray.mk raw.toArray⟩, r)
 
-def encOpt {α : Type} (f : α → List UInt8) : Option α → List UInt8
+def encOpt {α : Type} (f : α → Except String (List UInt8)) :
+    Option α → Except String (List UInt8)
+  | none => .ok [0]
+  | some x => (f x).map (1 :: ·)
+
+def encOptTotal {α : Type} (f : α → List UInt8) : Option α → List UInt8
   | none => [0]
   | some x => 1 :: f x
 
@@ -142,11 +151,17 @@ def decOpt {α : Type} (f : List UInt8 → Option (α × List UInt8)) :
   | 1 :: r => (f r).map fun (a, rest) => (some a, rest)
   | _ => none
 
-def encList {α : Type} (f : α → List UInt8) (xs : List α) : List UInt8 :=
-  let rec go : List α → List UInt8
-    | [] => []
-    | x :: r => f x ++ go r
-  encU32LE (UInt32.ofNat xs.length) ++ go xs
+/-- Fail-closed list encoder checking `xs.length < 2^32` (P1-7: zero silent `UInt32` truncation!). -/
+def encList {α : Type} (f : α → Except String (List UInt8)) (xs : List α) :
+    Except String (List UInt8) := do
+  if xs.length >= UInt32.size then
+    throw s!"ixns wire: list length {xs.length} exceeds UInt32 max"
+  let mut acc : Array UInt8 := #[]
+  for x in xs do
+    let enc ← f x
+    for b in enc do
+      acc := acc.push b
+  return encU32LE (UInt32.ofNat xs.length) ++ acc.toList
 
 def decListN {α : Type} (f : List UInt8 → Option (α × List UInt8)) :
     Nat → List UInt8 → List α → Option (List α × List UInt8)
@@ -357,9 +372,12 @@ open Wire
 /-- Wrap a 512-bit `Digest64` as a `64 B` `Address`. -/
 def digestToAddress (d : Digest64) : Address := ⟨d.toBytes⟩
 
-/-- Convert a `64 B` `Address` into a `Digest64` (returns `Digest64.zero` if malformed width). -/
-def addressToDigest (a : Address) : Digest64 :=
-  (Digest64.ofBytes? a.hash).getD Digest64.zero
+/-- Convert a `64 B` `Address` into a `Digest64`, failing closed on malformed width
+    (P1-7: NEVER falls back to `Digest64.zero`!). -/
+def addressToDigest? (a : Address) : Except String Digest64 :=
+  match Digest64.ofBytes? a.hash with
+  | some d => .ok d
+  | none => .error s!"hcbpt: malformed address width {a.hash.size} (expected 64 bytes)"
 
 theorem digestToAddress_size (d : Digest64) : (digestToAddress d).hash.size = 64 :=
   Digest64.toBytes_size d
@@ -426,15 +444,15 @@ def tagByte : NameSegment → UInt8
   | .str _ => 0x01
   | .num _ => 0x02
 
-/-- Canonical bijective segment encoding matching `crates/ixde-git/src/ns.rs`:
+/-- Canonical bijective segment encoding matching `crates/ixde-git/src/ns.rs` (fail-closed on `≥ 2^32` UTF-8 bytes):
     - `.str s` → `[0x01] || u32_le(utf8.size) || utf8`
     - `.num n` → `[0x02] || u64_le(n)` -/
-def encodeBytes : NameSegment → List UInt8
-  | .str s => 0x01 :: encStr s
-  | .num n => 0x02 :: encU64LE n
+def encodeBytes : NameSegment → Except String (List UInt8)
+  | .str s => (encStr s).map (0x01 :: ·)
+  | .num n => .ok (0x02 :: encU64LE n)
 
-def encode (seg : NameSegment) : ByteArray :=
-  ByteArray.mk seg.encodeBytes.toArray
+def encode (seg : NameSegment) : Except String ByteArray :=
+  seg.encodeBytes.map fun bs => ByteArray.mk bs.toArray
 
 def decodeBytes : List UInt8 → Option (NameSegment × List UInt8)
   | 0x01 :: rest => (decStr rest).map fun (s, r) => (.str s, r)
@@ -453,8 +471,8 @@ def toString : NameSegment → String
   | .num n => ToString.toString n
 
 /-- 512-bit segment key `BLAKE2b-512(personal = "ix/ns/segk/v1\0\0\0", encodeSegment seg)`. -/
-def hashKey (seg : NameSegment) : Digest64 :=
-  hashWithPersonal personalIxNsSegKey seg.encode
+def hashKey (seg : NameSegment) : Except String Digest64 :=
+  seg.encode.map (hashWithPersonal personalIxNsSegKey)
 
 end NameSegment
 
@@ -484,22 +502,45 @@ def append (a b : NsName) : NsName := ⟨a.segs ++ b.segs⟩
 /-- Construct an `NsName` from a list of string segments (`ofStrings ["mathlib", "Data", "Nat"]`). -/
 def ofStrings (ss : List String) : NsName := ⟨ss.map NameSegment.str⟩
 
-/-- Parse a dot-separated name string (leading `.` optional; `""` or `"."` → `anonymous`). -/
+/-- **Lossy** string-only convenience parser for dot-separated names (`P2-5` documented):
+    drops empty segments (e.g. `".a..b"` → `[.str "a", .str "b"]`) and emits `.str` segments
+    only (never `.num`). For lossless/canonical conversion or rejecting empty segments, use
+    `ofLeanName`, `ofDotStringStrict`, or canonical binary `NsName.decode?`! -/
 def ofDotString (s : String) : NsName :=
   let cleaned := if s.startsWith "." then s.drop 1 |>.toString else s
   if cleaned.isEmpty then anonymous
   else ⟨(cleaned.splitOn ".").filter (!·.isEmpty) |>.map NameSegment.str⟩
 
-/-- Render with leading `.` (`anonymous` → `"."`, `["google", "ix"]` → `".google.ix"`). -/
+/-- Strict dot-string parser rejecting empty segments (`".a..b"`, `"a."`, `".."`) fail-closed (`P2-5`). -/
+def ofDotStringStrict (s : String) : Except String NsName := do
+  if s.isEmpty || s == "." then
+    return anonymous
+  let cleaned := if s.startsWith "." then (s.drop 1).toString else s
+  let parts := cleaned.splitOn "."
+  for p in parts do
+    if p.isEmpty then
+      throw s!"ixns: empty segment in dot-string '{s}'"
+  return ⟨parts.map NameSegment.str⟩
+
+/-- Render with leading `.` (`anonymous` → `"."`, `["google", "ix"]` → `".google.ix"`).
+    Note: dot-string rendering is display-only (conflates `.str "42"` with `.num 42`);
+    use canonical binary `NsName.encode` for lossless wire identity. -/
 def toDotString (n : NsName) : String :=
   if n.segs.isEmpty then "."
   else "." ++ ".".intercalate (n.segs.map NameSegment.toString)
 
-/-- Convert from `Lean.Name` (preserving exact `str` vs `num` hierarchy). -/
-def ofLeanName : Lean.Name → NsName
-  | .anonymous => anonymous
-  | .str pre s => (ofLeanName pre).str s
-  | .num pre k => (ofLeanName pre).num k.toUInt64
+/-- Fail-closed bijective conversion from `Lean.Name` (`P1-7`):
+    rejects any `.num` component `k ≥ 2^64` instead of silently truncating via `.toUInt64`! -/
+def ofLeanName : Lean.Name → Except String NsName
+  | .anonymous => .ok anonymous
+  | .str pre s => do
+    let p ← ofLeanName pre
+    return p.str s
+  | .num pre k => do
+    if k ≥ UInt64.size then
+      throw s!"ixns: Lean.Name numeric component {k} exceeds UInt64 max (2^64 - 1)"
+    let p ← ofLeanName pre
+    return p.num (UInt64.ofNat k)
 
 /-- Convert back to `Lean.Name`. -/
 def toLeanName (n : NsName) : Lean.Name :=
@@ -541,11 +582,11 @@ def lt (a b : NsName) : Bool :=
   go a.segs b.segs
 
 /-- Canonical bijective encoding: `u32_le(segs.length) || concat (segs.map encodeSegment)`. -/
-def encodeBytes (n : NsName) : List UInt8 :=
+def encodeBytes (n : NsName) : Except String (List UInt8) :=
   encList NameSegment.encodeBytes n.segs
 
-def encode (n : NsName) : ByteArray :=
-  ByteArray.mk n.encodeBytes.toArray
+def encode (n : NsName) : Except String ByteArray :=
+  n.encodeBytes.map fun bs => ByteArray.mk bs.toArray
 
 def decodeBytes (bs : List UInt8) : Option (NsName × List UInt8) :=
   (decList NameSegment.decodeBytes bs).map fun (segs, r) => (⟨segs⟩, r)
@@ -556,24 +597,25 @@ def decode? (bytes : ByteArray) : Option NsName :=
   | _ => none
 
 /-- 512-bit canonical full-name digest `BLAKE2b-512(personal = "ix/ns/name/v1\0\0\0", encode n)`. -/
-def hashKey (n : NsName) : Digest64 :=
-  hashWithPersonal personalIxNsName n.encode
+def hashKey (n : NsName) : Except String Digest64 :=
+  n.encode.map (hashWithPersonal personalIxNsName)
 
-def hashAddress (n : NsName) : Address :=
-  digestToAddress n.hashKey
+def hashAddress (n : NsName) : Except String Address :=
+  n.hashKey.map digestToAddress
 
 end NsName
 
-/-- Pure bijectivity theorem for `NameSegment.encodeBytes` (on strings whose UTF-8 size fits `UInt32`). -/
+/-- Pure bijectivity theorem for `NameSegment.encodeBytes` on numeric segments. -/
 theorem NameSegment.decodeBytes_encodeBytes_num (n : UInt64) (rest : List UInt8) :
-    NameSegment.decodeBytes (NameSegment.encodeBytes (.num n) ++ rest) = some (.num n, rest) := by
-  simp [NameSegment.encodeBytes, NameSegment.decodeBytes, decU64LE_encU64LE]
+    NameSegment.encodeBytes (.num n) = .ok (0x02 :: encU64LE n) ∧
+    NameSegment.decodeBytes ((0x02 :: encU64LE n) ++ rest) = some (.num n, rest) := by
+  exact ⟨rfl, by simp [NameSegment.decodeBytes, decU64LE_encU64LE]⟩
 
 theorem NameSegment.encode_str_ne_num (s : String) (n : UInt64) :
     NameSegment.encodeBytes (.str s) ≠ NameSegment.encodeBytes (.num n) := by
   intro h
-  have h0 := congrArg List.head? h
-  simp [NameSegment.encodeBytes] at h0
+  simp only [NameSegment.encodeBytes, Except.map] at h
+  cases henc : encStr s <;> simp [henc] at h
 
 /-! ## 5. Full 512-Bit Crit-Bit Patricia `H-CBPT` (`F8 40..42`) & Eager-Pruning Hierarchical `NsTrie` -/
 
@@ -611,22 +653,29 @@ private def deleteBindingSorted (nm : NsName) :
     if nm == k then rest
     else (k, v) :: deleteBindingSorted nm rest
 
-/-- Insert or update `nm ↦ proofAddr` in the 512-bit `H-CBPT`. -/
-def insert (t : NsTrie) (nm : NsName) (proofAddr : Address) : NsTrie :=
-  let k := nm.hashKey
-  let v := addressToDigest proofAddr
-  { trie := Ix.Crypto.Hcbpt512.insert t.trie k v
-    bindings := insertBindingSorted nm proofAddr t.bindings }
+/-- Insert or update `nm ↦ proofAddr` in the 512-bit `H-CBPT` (P1-7: fails closed on malformed
+    address width or unencodable name instead of silently corrupting to `Digest64.zero`!). -/
+def insert (t : NsTrie) (nm : NsName) (proofAddr : Address) : Except String NsTrie := do
+  let k ← nm.hashKey
+  let v ← addressToDigest? proofAddr
+  return {
+    trie := Ix.Crypto.Hcbpt512.insert t.trie k v
+    bindings := insertBindingSorted nm proofAddr t.bindings
+  }
 
 /-- Delete `nm` from the 512-bit `H-CBPT` with eager branch re-compression (canonical root!). -/
 def delete (t : NsTrie) (nm : NsName) : NsTrie :=
-  let k := nm.hashKey
-  { trie := Ix.Crypto.Hcbpt512.delete t.trie k
-    bindings := deleteBindingSorted nm t.bindings }
+  match nm.hashKey with
+  | .ok k =>
+    { trie := Ix.Crypto.Hcbpt512.delete t.trie k
+      bindings := deleteBindingSorted nm t.bindings }
+  | .error _ => t
 
 /-- Look up `nm` in the 512-bit `H-CBPT`, returning `some proofAddr` iff present. -/
 def get (t : NsTrie) (nm : NsName) : Option Address :=
-  (Ix.Crypto.Hcbpt512.get t.trie nm.hashKey).map digestToAddress
+  match nm.hashKey with
+  | .ok k => (Ix.Crypto.Hcbpt512.get t.trie k).map digestToAddress
+  | .error _ => none
 
 /-- Return all `(name, proofAddr)` bindings under `prefix_` in canonical sorted order. -/
 def listPrefix (t : NsTrie) (prefix_ : NsName) : List (NsName × Address) :=
@@ -634,23 +683,31 @@ def listPrefix (t : NsTrie) (prefix_ : NsName) : List (NsName × Address) :=
 
 /-- Generate a canonical `F8 40` `InclusionProof` for `nm`. -/
 def proveInclusion (t : NsTrie) (nm : NsName) : Option InclusionProof :=
-  Ix.Crypto.Hcbpt512.proveInclusion t.trie nm.hashKey
+  match nm.hashKey with
+  | .ok k => Ix.Crypto.Hcbpt512.proveInclusion t.trie k
+  | .error _ => none
 
-/-- Verify an `F8 40` `InclusionProof` against `expectedRoot` for `(nm, expectedAddr)`. -/
+/-- Verify an `F8 40` `InclusionProof` against `expectedRoot` for `(nm, expectedAddr)`
+    (P1-7: returns `false` on malformed `expectedAddr` width instead of matching `Digest64.zero`!). -/
 def verifyInclusionFor (expectedRoot : Digest64) (nm : NsName) (expectedAddr : Address)
     (p : InclusionProof) : Bool :=
-  p.key == nm.hashKey &&
-  p.value == addressToDigest expectedAddr &&
-  Ix.Crypto.Hcbpt512.verifyInclusion expectedRoot p
+  match nm.hashKey, addressToDigest? expectedAddr with
+  | .ok k, .ok v =>
+    p.key == k && p.value == v && Ix.Crypto.Hcbpt512.verifyInclusion expectedRoot p
+  | _, _ => false
 
 /-- Generate a canonical `F8 41` `NonInclusionProof` proving `nm` is absent. -/
 def proveNonInclusion (t : NsTrie) (nm : NsName) : Option NonInclusionProof :=
-  Ix.Crypto.Hcbpt512.proveNonInclusion t.trie nm.hashKey
+  match nm.hashKey with
+  | .ok k => Ix.Crypto.Hcbpt512.proveNonInclusion t.trie k
+  | .error _ => none
 
 /-- Verify an `F8 41` `NonInclusionProof` against `expectedRoot` for `nm`. -/
 def verifyNonInclusionFor (expectedRoot : Digest64) (nm : NsName)
     (p : NonInclusionProof) : Bool :=
-  p.key == nm.hashKey && Ix.Crypto.Hcbpt512.verifyNonInclusion expectedRoot p
+  match nm.hashKey with
+  | .ok k => p.key == k && Ix.Crypto.Hcbpt512.verifyNonInclusion expectedRoot p
+  | .error _ => false
 
 /-- Generate a canonical `F8 42` `PrefixListingProof` for bit prefix `queryBits`. -/
 def provePrefixListing (t : NsTrie) (queryBits : List Bool) : PrefixListingProof :=
@@ -663,14 +720,11 @@ end NsTrie
 /-- Recursive per-segment hierarchical `H-CBPT` node:
     - Each child edge is keyed by `NameSegment.hashKey seg` (`DomainTag.ixNsSegKey`, 512 bits)
       inside an `Ix.Crypto.Hcbpt512.Trie`, committing to each child's `nodeHash`.
-    - Node digest uses `DomainTag.ixNsNode`:
-      * empty root (`value? = none ∧ children = []`) → `Ix.Crypto.Hcbpt512.emptyHash` (`#[0x00]`)
-      * branch-only (`value? = none`, non-empty) → `hash(IxNsNode, #[0x01] ++ childrenRoot[64])`
-      * value-bearing (`value? = some a`) → `hash(IxNsNode, #[0x02] ++ a[64] ++ childrenRoot[64])`
+    - Values are stored strictly as validated 512-bit `Digest64`s (zero malformed-width padding!).
     - Eager pruning on `delete`: any child whose `value? = none ∧ children.isEmpty` is pruned
       immediately so roots are 100% history-independent! -/
 inductive NsHierNode where
-  | mk (value? : Option Address) (children : List (NameSegment × NsHierNode))
+  | mk (value? : Option Digest64) (children : List (NameSegment × NsHierNode))
   deriving Repr, Inhabited
 
 namespace NsHierNode
@@ -683,22 +737,25 @@ def isEmpty : NsHierNode → Bool
 
 mutual
   /-- Recompute the per-segment 512-bit `H-CBPT` child trie and `IxNsNode` root hash. -/
-  def nodeHash : NsHierNode → Digest64
-    | .mk none [] => Ix.Crypto.Hcbpt512.emptyHash
-    | .mk none cs =>
-      let childTrie := insertChildrenHcbpt cs Ix.Crypto.Hcbpt512.empty
+  def nodeHash : NsHierNode → Except String Digest64
+    | .mk none [] => .ok Ix.Crypto.Hcbpt512.emptyHash
+    | .mk none cs => do
+      let childTrie ← insertChildrenHcbpt cs Ix.Crypto.Hcbpt512.empty
       let cRoot : Digest64 := Ix.Crypto.Hcbpt512.root childTrie
-      hashWithPersonal personalIxNsNode (ByteArray.mk #[0x01] ++ cRoot.toBytes)
-    | .mk (some val) cs =>
-      let childTrie := insertChildrenHcbpt cs Ix.Crypto.Hcbpt512.empty
+      return hashWithPersonal personalIxNsNode (ByteArray.mk #[0x01] ++ cRoot.toBytes)
+    | .mk (some val) cs => do
+      let childTrie ← insertChildrenHcbpt cs Ix.Crypto.Hcbpt512.empty
       let cRoot : Digest64 := Ix.Crypto.Hcbpt512.root childTrie
-      hashWithPersonal personalIxNsNode
-        (ByteArray.mk #[0x02] ++ ByteArray.mk (encAddr64 val).toArray ++ cRoot.toBytes)
+      return hashWithPersonal personalIxNsNode
+        (ByteArray.mk #[0x02] ++ val.toBytes ++ cRoot.toBytes)
 
-  def insertChildrenHcbpt : List (NameSegment × NsHierNode) → Ix.Crypto.Hcbpt512.Trie → Ix.Crypto.Hcbpt512.Trie
-    | [], acc => acc
-    | (seg, ch) :: rest, acc =>
-      insertChildrenHcbpt rest (Ix.Crypto.Hcbpt512.insert acc seg.hashKey (nodeHash ch))
+  def insertChildrenHcbpt : List (NameSegment × NsHierNode) → Ix.Crypto.Hcbpt512.Trie →
+      Except String Ix.Crypto.Hcbpt512.Trie
+    | [], acc => .ok acc
+    | (seg, ch) :: rest, acc => do
+      let sk ← seg.hashKey
+      let chHash ← nodeHash ch
+      insertChildrenHcbpt rest (Ix.Crypto.Hcbpt512.insert acc sk chHash)
 end
 
 private def lookupChild (seg : NameSegment) : List (NameSegment × NsHierNode) → Option NsHierNode
@@ -718,7 +775,7 @@ private def removeChild (seg : NameSegment) :
   | [] => []
   | (s, ch) :: rest => if seg == s then rest else (s, ch) :: removeChild seg rest
 
-def getSegs : List NameSegment → NsHierNode → Option Address
+def getSegs : List NameSegment → NsHierNode → Option Digest64
   | [], .mk v _ => v
   | seg :: rest, .mk _ cs =>
     match lookupChild seg cs with
@@ -726,17 +783,21 @@ def getSegs : List NameSegment → NsHierNode → Option Address
     | some ch => getSegs rest ch
 
 def get (n : NsHierNode) (nm : NsName) : Option Address :=
-  getSegs nm.segs n
+  (getSegs nm.segs n).map digestToAddress
 
-def insertSegs : List NameSegment → Address → NsHierNode → NsHierNode
+def insertSegs : List NameSegment → Digest64 → NsHierNode → NsHierNode
   | [], val, .mk _ cs => .mk (some val) cs
   | seg :: rest, val, .mk v cs =>
     let sub := (lookupChild seg cs).getD empty
     let sub' := insertSegs rest val sub
     .mk v (upsertChild seg sub' cs)
 
-def insert (n : NsHierNode) (nm : NsName) (val : Address) : NsHierNode :=
-  insertSegs nm.segs val n
+/-- Insert `nm ↦ val` into `NsHierNode`, failing closed on malformed `val` width (`P1-7`). -/
+def insert (n : NsHierNode) (nm : NsName) (val : Address) : Except String NsHierNode := do
+  let d ← addressToDigest? val
+  for seg in nm.segs do
+    let _ ← seg.hashKey
+  return insertSegs nm.segs d n
 
 /-- Delete `segs` with eager pruning: if a child subtree becomes empty, prune it immediately! -/
 def deleteSegs : List NameSegment → NsHierNode → NsHierNode
@@ -753,10 +814,8 @@ def delete (n : NsHierNode) (nm : NsName) : NsHierNode :=
   deleteSegs nm.segs n
 
 /-- Build the 512-bit child `H-CBPT` at the root of `n` (keyed by `NameSegment.hashKey`). -/
-def childHcbpt : NsHierNode → Ix.Crypto.Hcbpt512.Trie
-  | .mk _ cs =>
-    cs.foldl (fun acc (seg, ch) =>
-      Ix.Crypto.Hcbpt512.insert acc seg.hashKey (nodeHash ch)) Ix.Crypto.Hcbpt512.empty
+def childHcbpt : NsHierNode → Except String Ix.Crypto.Hcbpt512.Trie
+  | .mk _ cs => insertChildrenHcbpt cs Ix.Crypto.Hcbpt512.empty
 
 end NsHierNode
 

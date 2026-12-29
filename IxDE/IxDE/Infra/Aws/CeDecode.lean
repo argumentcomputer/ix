@@ -305,9 +305,38 @@ def parseUsdDecimalToCents (raw : String) : Except String UInt64 := do
     throw s!"ce_decode: cents exceed UInt64: {s}"
   return UInt64.ofNat centsNat
 
+private def isLeapYearNat (y : Nat) : Bool :=
+  (y % 4 == 0 && y % 100 != 0) || (y % 400 == 0)
+
+private def daysInMonthNat (y m : Nat) : Nat :=
+  match m with
+  | 1 | 3 | 5 | 7 | 8 | 10 | 12 => 31
+  | 4 | 6 | 9 | 11 => 30
+  | 2 => if isLeapYearNat y then 29 else 28
+  | _ => 0
+
+/-- Strictly validate an ISO-8601 calendar date string `YYYY-MM-DD` (`P2-10`). -/
+def validateIsoDate (s : String) : Except String Unit := do
+  let bs := s.toUTF8
+  if bs.size != 10 then
+    throw s!"ce_decode: invalid YYYY-MM-DD date '{s}'"
+  if bs.get! 4 != '-'.toNat.toUInt8 || bs.get! 7 != '-'.toNat.toUInt8 then
+    throw s!"ce_decode: invalid YYYY-MM-DD separator in '{s}'"
+  for idx in [0, 1, 2, 3, 5, 6, 8, 9] do
+    if !isDigitB (bs.get! idx) then
+      throw s!"ce_decode: non-digit in YYYY-MM-DD date '{s}'"
+  let d (i : Nat) : Nat := (bs.get! i).toNat - '0'.toNat
+  let year := d 0 * 1000 + d 1 * 100 + d 2 * 10 + d 3
+  let month := d 5 * 10 + d 6
+  let day := d 8 * 10 + d 9
+  if year < 1970 || month < 1 || month > 12 || day < 1 || day > daysInMonthNat year month then
+    throw s!"ce_decode: out-of-range calendar date '{s}'"
+  pure ()
+
 /-- Structurally decode `ResultsByTime[*].Total.UnblendedCost.{Amount,Unit}` from an
     AWS Cost Explorer `GetCostAndUsage` HTTP response:
-    - Rejects malformed JSON, duplicate object keys, and non-`"USD"` units.
+    - Rejects malformed JSON, duplicate object keys, non-`"USD"` units, malformed
+      `TimePeriod` dates, and duplicate `TimePeriod` intervals (`P2-10`).
     - Ignores `Groups` entries and unrelated strings (zero double-counting or spoofing!).
     - Sums into exact integer USD cents (`UInt64`, checked against overflow). -/
 def decodeCostExplorerTotalCents (body : ByteArray) : Except String UInt64 := do
@@ -322,9 +351,25 @@ def decodeCostExplorerTotalCents (body : ByteArray) : Except String UInt64 := do
     throw "ce_decode: empty ResultsByTime array in CostExplorer response"
   let mut totalNat : Nat := 0
   let mut idx : Nat := 0
+  let mut seenPeriods : List (String × String) := []
   for period in results do
     let .obj periodObj := period
       | throw s!"ce_decode: ResultsByTime[{idx}] must be an object"
+    -- Deduplicate & validate `TimePeriod` whenever present (prevents double-counting duplicate periods, P2-10!).
+    if let some tpVal := lookupObj periodObj "TimePeriod" then
+      let .obj tpObj := tpVal
+        | throw s!"ce_decode: ResultsByTime[{idx}].TimePeriod must be an object"
+      let some (.str startStr) := lookupObj tpObj "Start"
+        | throw s!"ce_decode: ResultsByTime[{idx}].TimePeriod missing Start string"
+      let some (.str endStr) := lookupObj tpObj "End"
+        | throw s!"ce_decode: ResultsByTime[{idx}].TimePeriod missing End string"
+      validateIsoDate startStr
+      validateIsoDate endStr
+      if startStr > endStr then
+        throw s!"ce_decode: ResultsByTime[{idx}].TimePeriod Start '{startStr}' > End '{endStr}'"
+      if seenPeriods.contains (startStr, endStr) then
+        throw s!"ce_decode: duplicate TimePeriod ({startStr}..{endStr}) rejected fail-closed"
+      seenPeriods := (startStr, endStr) :: seenPeriods
     let some (.obj totalObj) := lookupObj periodObj "Total"
       | throw s!"ce_decode: ResultsByTime[{idx}] missing Total object"
     let some (.obj metricObj) := lookupObj totalObj "UnblendedCost"
@@ -373,5 +418,15 @@ def encodeCostExplorerRequest (leaseId startDate endDate : String) : ByteArray :
     "\"},\"Granularity\":\"DAILY\",\"Metrics\":[\"UnblendedCost\"],\"Filter\":{\"And\":[{\"Tags\":{\"Key\":\"ixde:ManagedBy\",\"Values\":[\"ixde\"]}},{\"Tags\":{\"Key\":\"ixde:LeaseId\",\"Values\":[\"" ++
     escapeCeJsonStr leaseId ++ "\"]}}]}}"
   body.toUTF8
+
+/-- Validated CostExplorer request encoder enforcing strict `YYYY-MM-DD` date syntax
+    and `startDate ≤ endDate` (`P2-10`). -/
+def encodeCostExplorerRequestChecked (leaseId startDate endDate : String) :
+    Except String ByteArray := do
+  validateIsoDate startDate
+  validateIsoDate endDate
+  if startDate > endDate then
+    throw s!"ce_decode: startDate '{startDate}' must be <= endDate '{endDate}'"
+  return encodeCostExplorerRequest leaseId startDate endDate
 
 end IxDE.Infra.Aws.CeDecode

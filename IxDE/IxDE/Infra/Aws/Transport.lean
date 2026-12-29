@@ -152,14 +152,12 @@ private def readLineBounded (bs : ByteArray) (pos : Nat) (maxLen : Nat) :
       if limit < bs.size then
         throw s!"transport: HTTP line exceeds {maxLen}-byte safety limit"
       else
-        -- End of buffer without trailing LF
-        let raw := bs.extract pos bs.size
-        match String.fromUTF8? raw with
-        | some s => return some (s, bs.size)
-        | none => throw "transport: non-UTF8 HTTP header line"
+        throw "transport: unterminated HTTP line (missing CRLF)"
   | some lfIdx =>
-      let lineEnd := if lfIdx > pos && bs.get! (lfIdx - 1) == 0x0D then lfIdx - 1 else lfIdx
-      let raw := bs.extract pos lineEnd
+      -- RFC 9112 strict CRLF enforcement: reject bare LF (P2-9).
+      if lfIdx == pos || bs.get! (lfIdx - 1) != 0x0D then
+        throw "transport: bare LF rejected in HTTP/1.1 framing (RFC 9112 requires CRLF)"
+      let raw := bs.extract pos (lfIdx - 1)
       match String.fromUTF8? raw with
       | some s => return some (s, lfIdx + 1)
       | none => throw "transport: non-UTF8 HTTP header line"
@@ -202,6 +200,19 @@ private def decodeChunkedBodyBounded (bs : ByteArray) (startPos maxResponseBytes
         let some chunkSize := parseHexNat hexPart
           | throw s!"transport: invalid HTTP chunk size '{hexPart}'"
         if chunkSize == 0 then
+          -- Validate chunked trailer section terminates cleanly with an empty CRLF line (P2-9).
+          let mut tPos := nextPos
+          let mut trailerTerminated := false
+          for _ in [:MAX_HTTP_HEADERS + 1] do
+            match ← readLineBounded bs tPos MAX_HTTP_HEADER_LINE_BYTES with
+            | none => throw "transport: truncated chunked HTTP trailer (missing terminating CRLF)"
+            | some (tLine, tNext) =>
+                tPos := tNext
+                if tLine.isEmpty then
+                  trailerTerminated := true
+                  break
+          if !trailerTerminated then
+            throw "transport: unterminated chunked HTTP trailer section"
           finished := true
           break
         -- Check response bound BEFORE any allocation/copy (P1-12 DoS defense)!
@@ -226,17 +237,16 @@ private def splitOnceColon (line : String) : Option (String × String) :=
       | some k, some v => some (k, v)
       | _, _ => none
 
-/-- Strictly parse an HTTP/1.1 response with bounded header count, bounded line length,
-    strict `Content-Length` / chunked / EOF body caps checked BEFORE allocation, and
-    `Transfer-Encoding` + `Content-Length` smuggling rejection (P1-12). -/
-def parseHttp1Response (maxResponseBytes : Nat) (isHead : Bool) (raw : ByteArray) :
-    Except String HttpResponse := do
-  let some (statusLine, afterStatus) ← readLineBounded raw 0 MAX_HTTP_HEADER_LINE_BYTES
+private def parseSingleHttp1Head (raw : ByteArray) (startPos : Nat) :
+    Except String (Nat × Array (String × String) × Option Nat × Bool × Bool × Nat) := do
+  let some (statusLine, afterStatus) ← readLineBounded raw startPos MAX_HTTP_HEADER_LINE_BYTES
     | throw "transport: empty HTTP response"
   let statusParts := statusLine.splitOn " "
-  let statusStr ← match statusParts with
-    | _ :: code :: _ => pure code
+  let (verStr, statusStr) ← match statusParts with
+    | ver :: code :: _ => pure (ver, code)
     | _ => throw s!"transport: malformed HTTP status line '{statusLine}'"
+  if verStr != "HTTP/1.1" && verStr != "HTTP/1.0" then
+    throw s!"transport: unsupported HTTP version '{verStr}' (expected HTTP/1.0 or HTTP/1.1)"
   let some status := parseAsciiNat statusStr
     | throw s!"transport: invalid HTTP status code '{statusStr}'"
   if status < 100 || status > 599 then
@@ -245,6 +255,7 @@ def parseHttp1Response (maxResponseBytes : Nat) (isHead : Bool) (raw : ByteArray
   let mut pos := afterStatus
   let mut headers : Array (String × String) := #[]
   let mut contentLength? : Option Nat := none
+  let mut hasTransferEncoding := false
   let mut chunked := false
   let mut headerEndFound := false
 
@@ -271,17 +282,49 @@ def parseHttp1Response (maxResponseBytes : Nat) (isHead : Bool) (raw : ByteArray
                 throw s!"transport: conflicting duplicate Content-Length ({prev} vs {cl})"
           | none => contentLength? := some cl
         else if name == "transfer-encoding" then
-          if ((asciiLowerStr val).splitOn "chunked").length > 1 then
+          hasTransferEncoding := true
+          let codings := (val.splitOn ",").map (fun c => asciiLowerStr c.trimAscii.toString)
+            |>.filter (!·.isEmpty)
+          if codings.isEmpty then
+            throw "transport: empty Transfer-Encoding header"
+          for c in codings do
+            if c != "chunked" && c != "identity" then
+              throw s!"transport: unsupported Transfer-Encoding coding '{c}'"
+          if codings.getLast? == some "chunked" then
             chunked := true
+          else if codings.any (· == "chunked") then
+            throw "transport: 'chunked' must be the final Transfer-Encoding coding"
         headers := headers.push (name, val)
 
   if !headerEndFound then
     throw "transport: unterminated HTTP response headers"
-  if chunked && contentLength?.isSome then
-    throw "transport: rejected ambiguous Transfer-Encoding: chunked + Content-Length"
+  if hasTransferEncoding && contentLength?.isSome then
+    throw "transport: rejected ambiguous Transfer-Encoding + Content-Length"
+  return (status, headers, contentLength?, hasTransferEncoding, chunked, pos)
+
+/-- Strictly parse an HTTP/1.1 response with:
+    - RFC 9112 CRLF-only framing & `HTTP/1.0`/`HTTP/1.1` version check (`P2-9`),
+    - Automatic skipping of `1xx` interim responses (e.g. `100 Continue`, `P1-10`),
+    - Bounded header count & line length,
+    - Strict `Content-Length` / chunked / EOF body caps checked BEFORE allocation, and
+    - Any `Transfer-Encoding` + `Content-Length` smuggling rejection (`P1-12` / `P2-9`). -/
+def parseHttp1Response (maxResponseBytes : Nat) (isHead : Bool) (raw : ByteArray) :
+    Except String HttpResponse := do
+  let mut curPos : Nat := 0
+  let mut finalHead? : Option (Nat × Array (String × String) × Option Nat × Bool × Bool × Nat) := none
+  -- Skip up to 4 interim `1xx` responses (e.g. `HTTP/1.1 100 Continue\r\n\r\n`, P1-10).
+  for _ in [:5] do
+    let head@(status, _, _, _, _, nextPos) ← parseSingleHttp1Head raw curPos
+    if status >= 100 && status < 200 then
+      curPos := nextPos
+    else
+      finalHead? := some head
+      break
+  let some (status, headers, contentLength?, _hasTe, chunked, pos) := finalHead?
+    | throw "transport: HTTP response ended after 1xx interim status without final response"
 
   let body ←
-    if isHead then
+    if isHead || status == 204 || status == 304 then
       pure ByteArray.empty
     else if chunked then
       decodeChunkedBodyBounded raw pos maxResponseBytes
@@ -308,9 +351,96 @@ def parseHttp1Response (maxResponseBytes : Nat) (isHead : Bool) (raw : ByteArray
 structure AwsTransport where
   execute : HttpRequest → IO (Except String HttpResponse)
 
-/-- Opt-in HTTPS/HTTP transport via `curl` subprocess (no shell interpolation, stdin body
-    piping, CRLF validation, bounded response size, and fail-closed live-AWS guard blocking
-    `*.amazonaws.com` unless `allowLiveAws := true`). -/
+private def escapeCurlConfigStr (s : String) : String := Id.run do
+  let mut out : Array Char := Array.emptyWithCapacity s.length
+  for ch in s.toList do
+    if ch == '\\' then out := out ++ #['\\', '\\']
+    else if ch == '"' then out := out ++ #['\\', '"']
+    else if ch == '\r' || ch == '\n' || ch.toNat == 0 then out := out.push ' '
+    else out := out.push ch
+  return String.ofList out.toList
+
+/-- Format `curl --config -` stdin payload carrying all HTTP headers (incl. `Authorization`
+    and `x-amz-security-token`) plus `Expect:` to disable `100-continue` — NEVER exposing
+    sensitive credentials in process `argv` (`P1-10`). -/
+def formatCurlHeaderConfig (headers : List (String × String)) : String := Id.run do
+  let mut lines : Array String := #["header = \"Expect:\""]
+  for (k, v) in headers do
+    let line := s!"{k}: {v}"
+    lines := lines.push s!"header = \"{escapeCurlConfigStr line}\""
+  return String.intercalate "\n" lines.toList ++ "\n"
+
+/-- Build sanitized `curl` `argv` containing ZERO request headers or credentials (`P1-10`). -/
+def buildCurlArgs (url protoRule method : String) (timeoutSec maxResponseBytes : Nat)
+    (bodyFile? : Option String) : Array String := Id.run do
+  let mut args : Array String := #[
+    "--silent", "--show-error", "--http1.1", "--include",
+    "--proto", protoRule,
+    "--max-time", toString timeoutSec,
+    "--max-filesize", toString maxResponseBytes,
+    "-X", method,
+    "--config", "-"
+  ]
+  if let some bf := bodyFile? then
+    args := args.push "--data-binary"
+    args := args.push s!"@{bf}"
+  args := args.push "--"
+  args := args.push url
+  return args
+
+/-- Bounded binary stream reader enforcing `hardCapBytes` BEFORE full buffering (`P1-10`).
+    Returns `.error` immediately once the stream exceeds `hardCapBytes`. -/
+private def readHandleBounded (h : IO.FS.Handle) (hardCapBytes : Nat) :
+    IO (Except String ByteArray) := do
+  let mut out := ByteArray.empty
+  let maxIters := hardCapBytes / 4096 + 4096
+  for _ in [:maxIters] do
+    let remaining := if out.size <= hardCapBytes then hardCapBytes - out.size + 1 else 1
+    let toRead := min 65536 remaining
+    let chunk ← h.read toRead.toUSize
+    if chunk.isEmpty then
+      return .ok out
+    if out.size + chunk.size > hardCapBytes then
+      return .error s!"transport: stream exceeded {hardCapBytes}-byte safety cap before buffering"
+    out := out ++ chunk
+  return .error s!"transport: stream exceeded bounded read iteration cap"
+
+private def writeSecretTempFile0600 (prefixTag : String) (content : ByteArray) :
+    IO (Except String System.FilePath) := do
+  let nanos ← IO.monoNanosNow
+  let mut created? : Option (System.FilePath × IO.FS.Handle) := none
+  for attempt in [:32] do
+    let cand : System.FilePath := s!"/tmp/{prefixTag}-{nanos}-{attempt}.tmp"
+    try
+      let h ← IO.FS.Handle.mk cand .writeNew
+      created? := some (cand, h)
+      break
+    catch _ => pure ()
+  let some (tmpPath, h) := created?
+    | return .error "transport: failed to allocate unique 0600 temp body file"
+  try
+    let chmodCmd ←
+      if ← (System.FilePath.mk "/usr/bin/chmod").pathExists then pure "/usr/bin/chmod"
+      else if ← (System.FilePath.mk "/bin/chmod").pathExists then pure "/bin/chmod"
+      else pure "chmod"
+    let cOut ← IO.Process.output { cmd := chmodCmd, args := #["0600", "--", tmpPath.toString] }
+    if cOut.exitCode != 0 then
+      try IO.FS.removeFile tmpPath catch _ => pure ()
+      return .error s!"transport: chmod 0600 failed on {tmpPath}"
+    h.write content
+    h.flush
+    return .ok tmpPath
+  catch e =>
+    try IO.FS.removeFile tmpPath catch _ => pure ()
+    return .error s!"transport: temp body write failed: {e}"
+
+/-- Opt-in HTTPS/HTTP transport via `curl` subprocess (`P1-10` hardened):
+    - Passes ALL headers (`Authorization`, `x-amz-security-token`, `Expect:`) strictly via
+      stdin `--config -` (NEVER in process `argv` / `/proc/<pid>/cmdline`!).
+    - Disables `Expect: 100-continue` via `header = "Expect:"` AND skips `1xx` responses.
+    - Enforces bounded stdout reading BEFORE `parseHttp1Response` (kills `curl` immediately
+      if an endpoint streams > `maxResponseBytes` + header headroom, defeating chunked OOM!).
+    - Enforces CRLF validation & fail-closed live-AWS guard blocking `*.amazonaws.com`. -/
 def curlLiveTransport (timeoutSec : Nat := 30)
     (maxResponseBytes : Nat := DEFAULT_MAX_RESPONSE_BYTES)
     (allowLiveAws : Bool := false) : AwsTransport where
@@ -323,20 +453,21 @@ def curlLiveTransport (timeoutSec : Nat := 30)
     | .ok () => pure ()
     let url := s!"{req.scheme.asStr}://{req.hostHeader}{req.requestTarget}"
     let protoRule := match req.scheme with | .https => "=https" | .http => "=http"
-    let mut args : Array String := #[
-      "--silent", "--show-error", "--http1.1", "--include",
-      "--proto", protoRule,
-      "--max-time", toString timeoutSec,
-      "--max-filesize", toString maxResponseBytes,
-      "-X", req.method.asStr
-    ]
-    for (k, v) in req.headers do
-      args := args.push "-H"
-      args := args.push s!"{k}: {v}"
-    if req.body.size > 0 || req.method == .post || req.method == .put then
-      args := args.push "--data-binary"
-      args := args.push "@-"
-    args := args.push url
+    let needsBody := req.body.size > 0 || req.method == .post || req.method == .put
+    let bodyFile? ←
+      if needsBody then
+        match ← writeSecretTempFile0600 "ixde-curl-body" req.body with
+        | .error e => return .error e
+        | .ok p => pure (some p)
+      else pure none
+    let cleanupBody : IO Unit := do
+      if let some p := bodyFile? then
+        try IO.FS.removeFile p catch _ => pure ()
+    let args := buildCurlArgs url protoRule req.method.asStr timeoutSec maxResponseBytes
+      (bodyFile?.map System.FilePath.toString)
+    let cfgBytes := (formatCurlHeaderConfig req.headers).toUTF8
+    -- Hard cap on raw stdout (body cap + bounded header headroom) BEFORE full buffering!
+    let hardStdoutCap := maxResponseBytes + 262144
     try
       let child ← IO.Process.spawn {
         cmd := "curl"
@@ -345,17 +476,26 @@ def curlLiveTransport (timeoutSec : Nat := 30)
         stdout := .piped
         stderr := .piped
       }
-      if req.body.size > 0 || req.method == .post || req.method == .put then
-        child.stdin.write req.body
-        child.stdin.flush
+      child.stdin.write cfgBytes
+      child.stdin.flush
       let (_, child) ← child.takeStdin
-      let rawStdout ← child.stdout.readBinToEnd
-      let errText ← child.stderr.readToEnd
-      let exitCode ← child.wait
-      if exitCode != 0 then
-        return .error s!"transport: curl failed (exit {exitCode}): {errText.trimAscii}"
-      return parseHttp1Response maxResponseBytes (req.method == .head) rawStdout
+      let stdoutRes ← readHandleBounded child.stdout hardStdoutCap
+      match stdoutRes with
+      | .error capErr =>
+          try child.kill catch _ => pure ()
+          let _ ← child.wait
+          cleanupBody
+          return .error capErr
+      | .ok rawStdout =>
+          let stderrBytes ← child.stderr.read 16384
+          let exitCode ← child.wait
+          cleanupBody
+          if exitCode != 0 then
+            let errText := (String.fromUTF8? stderrBytes).getD "<non-utf8 stderr>"
+            return .error s!"transport: curl failed (exit {exitCode}): {errText.trimAscii}"
+          return parseHttp1Response maxResponseBytes (req.method == .head) rawStdout
     catch e =>
+      cleanupBody
       return .error s!"transport: curl spawn failed: {e}"
 
 /-! ## 4. Deterministic Adversarial Fault-Injecting `MockAwsState` & `MockAwsTransport` -/

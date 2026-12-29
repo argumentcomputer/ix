@@ -250,5 +250,13 @@ def handler(event: dict[str, Any], _context: Any) -> dict[str, Any]:
 
     summary: dict[str, Any] = {"timestamp": now.isoformat(), "regions": {}}
     for region in regions:
-        summary["regions"][region] = reap_region(region, now, grace)
+        try:
+            summary["regions"][region] = reap_region(region, now, grace)
+        except Exception as exc:
+            summary["regions"][region] = {
+                "terminated": [],
+                "stopped": [],
+                "cancelled_reservations": [],
+                "errors": [f"region {region}: {exc}"],
+            }
     return summary

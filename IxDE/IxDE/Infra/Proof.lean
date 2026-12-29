@@ -572,23 +572,26 @@ theorem costBoundFleet_rejects_missing_guardrail
   · rfl
   · split
     · split <;> rfl
-    · split
+    · dsimp only
+      split
       · rfl
       · split <;> rfl
 
-/-- P1-10: Every `.ok` outcome of `costBoundFleet` carries the exact caller-supplied
+/-- P1-10 + P2-7: Every `.ok` outcome of `costBoundFleet` carries the exact caller-supplied
     `GuardrailReceiptV2` cryptographically verified by `verifyGuardrail` and bound to
-    `(intentHash, weightBlobRoot, spec.address, worstCaseCents)`. -/
+    `(intentHash, expectedToolId, weightBlobRoot, spec.address, worstCaseCents)`. -/
 theorem costBoundFleet_requires_verified_guardrail
     (orgPol projPol agentPol : PolicyLattice) (costPol : InfraCostPolicy)
     (intentHash weightBlobRoot : Address) (acct : BudgetAccount) (inboxDepth : Nat)
     (spec : InfraFleetSpec) (guardrail? : Option GuardrailReceiptV2)
-    (verifyGuardrail : GuardrailVerifier) (out : CostBoundOutcome)
+    (verifyGuardrail : GuardrailVerifier) (expectedToolId : UInt16)
+    (minSpendFloor? : Option UInt64) (out : CostBoundOutcome)
     (hok : costBoundFleet orgPol projPol agentPol costPol intentHash weightBlobRoot
-      acct inboxDepth spec guardrail? verifyGuardrail = .ok out) :
+      acct inboxDepth spec guardrail? verifyGuardrail expectedToolId minSpendFloor? = .ok out) :
     guardrail? = some out.guardrail ∧
     verifyGuardrail out.guardrail = true ∧
     out.guardrail.check intentHash = true ∧
+    out.guardrail.toolId = expectedToolId ∧
     out.guardrail.argsDigest = spec.address ∧
     out.guardrail.spendCents = out.worstCaseCents := by
   unfold costBoundFleet at hok
@@ -597,7 +600,8 @@ theorem costBoundFleet_requires_verified_guardrail
   · cases hok
   · split at hok
     · split at hok <;> cases hok
-    · split at hok
+    · dsimp only at hok
+      split at hok
       · cases hok
       · split at hok
         · cases hok
@@ -616,7 +620,8 @@ theorem costBoundFleet_requires_verified_guardrail
                 · cases hok
                   unfold verifyFleetGuardrailReceipt at hnotBad
                   simp only [Bool.and_eq_true, decide_eq_true_eq] at hnotBad
-                  exact ⟨rfl, hnotBad.2, hnotBad.1.1.1.1.1.1, hnotBad.1.1.1.1.2, hnotBad.1.1.1.2⟩
+                  exact ⟨rfl, hnotBad.2, hnotBad.1.1.1.1.1.1.1, hnotBad.1.1.1.1.1.1.2,
+                    hnotBad.1.1.1.1.2, hnotBad.1.1.1.2⟩
 
 /-- All five `E9 1F..23` wire decoders reject `0xFF.*` dev versions fail-closed. -/
 theorem infra_e9_codecs_reject_dev (min : UInt8) (payload : List UInt8) :
