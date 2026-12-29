@@ -43,29 +43,65 @@ namespace Ix.Frontend.Parser
   isAsciiLetterByte b || isDigitByte b ||
   Nat.beq b 95 || Nat.beq b 39 || Nat.beq b 63 || Nat.beq b 33
 
-/-- Cold helper: check if a non-ASCII UTF-8 byte sequence starts with a letter-like scalar
-    (Greek `α..ω`/`Α..Ω` excluding `λ`/`Π`/`Σ`, sub/superscripts `U+2070..U+209F`,
-    letterlike symbols `U+2100..U+214F`). Returns `some (revBytes, rest, byteLen)` or `none`. -/
+/-- Cold helper: check if a non-ASCII UTF-8 byte sequence starts with a Lean 4.37 `isLetterLike`
+    scalar (Latin-1/Ext-A excl. `×`/`÷`, Greek/Coptic excl. `λ`/`Π`/`Σ`, Polytonic Greek,
+    Letterlike `U+2100..U+214F`, Math Alphanumeric `U+1D400..U+1D7FF`).
+    EXCLUDES superscripts `U+2070..U+207F` so `x⁻¹` stops cleanly before `⁻¹`!
+    Returns `some (revBytes, rest, byteLen)` or `none`. -/
 def scanUtf8LetterLike : Sym → Option (Sym × Sym × Nat)
   | .cons b0 (.cons b1 rest) =>
-    if Nat.beq b0 206 then
+    if Nat.beq b0 195 then -- Latin-1 supplement U+00C0..U+00FF excl. × (151) & ÷ (183)
+      if Nat.ble 128 b1 && Nat.ble b1 191 && !Nat.beq b1 151 && !Nat.beq b1 183 then
+        some (.cons b1 (.cons b0 .nil), rest, 2)
+      else none
+    else if Nat.beq b0 196 || Nat.beq b0 197 then -- Latin Extended-A U+0100..U+017F
+      if Nat.ble 128 b1 && Nat.ble b1 191 then
+        some (.cons b1 (.cons b0 .nil), rest, 2)
+      else none
+    else if Nat.beq b0 206 then -- Greek U+0391..U+03BF excl. Π, Σ, λ
       let okUpper := Nat.ble 145 b1 && Nat.ble b1 169 && !Nat.beq b1 160 && !Nat.beq b1 163
       let okLower := Nat.ble 177 b1 && Nat.ble b1 191 && !Nat.beq b1 187
       if okUpper || okLower then some (.cons b1 (.cons b0 .nil), rest, 2) else none
-    else if Nat.beq b0 207 then
-      if Nat.ble 128 b1 && Nat.ble b1 137 then some (.cons b1 (.cons b0 .nil), rest, 2) else none
-    else if Nat.beq b0 226 then
+    else if Nat.beq b0 207 then -- Greek/Coptic U+03C0..U+03FB (incl. ϑ, ϕ, ϖ, ϰ, ϱ, ϵ!)
+      if Nat.ble 128 b1 && Nat.ble b1 187 then some (.cons b1 (.cons b0 .nil), rest, 2) else none
+    else if Nat.beq b0 225 then -- Polytonic Greek Extended U+1F00..U+1FFE
+      match rest with
+      | .cons b2 rest3 =>
+        if Nat.ble 188 b1 && Nat.ble b1 191 && Nat.ble 128 b2 && Nat.ble b2 191 then
+          some (.cons b2 (.cons b1 (.cons b0 .nil)), rest3, 3)
+        else none
+      | .nil => none
+    else if Nat.beq b0 226 then -- Letterlike U+2100..U+214F (ℕ, ℤ, ℚ, ℝ, ℂ, ℓ, ℵ, ℶ, ...)
       match rest with
       | .cons b2 rest3 =>
         let ok :=
-          (Nat.beq b1 129 && Nat.ble 176 b2 && Nat.ble b2 191) ||
-          (Nat.beq b1 130 && Nat.ble 128 b2 && Nat.ble b2 159) ||
           (Nat.beq b1 132 && Nat.ble 128 b2 && Nat.ble b2 191) ||
           (Nat.beq b1 133 && Nat.ble 128 b2 && Nat.ble b2 143)
         if ok then some (.cons b2 (.cons b1 (.cons b0 .nil)), rest3, 3) else none
       | .nil => none
+    else if Nat.beq b0 240 then -- 4-byte Mathematical Alphanumeric U+1D400..U+1D7FF (𝒰, 𝒜, 𝕜, 𝕏, 𝔭, ...)
+      match rest with
+      | .cons b2 (.cons b3 rest4) =>
+        if Nat.beq b1 157 && Nat.ble 144 b2 && Nat.ble b2 159 && Nat.ble 128 b3 && Nat.ble b3 191 then
+          some (.cons b3 (.cons b2 (.cons b1 (.cons b0 .nil))), rest4, 4)
+        else none
+      | _ => none
     else
       none
+  | _ => none
+
+/-- Cold helper: check Lean 4.37 `isSubScriptAlnum` for identifier continuations (`₀..₉`, `ₐ..ₜ`,
+    `ᵢ ᵣ ᵤ ᵥ ᵦ ᵧ ᵨ ᵩ ᵪ`, `ⱼ`). Allowed ONLY in `isIdRest`, NOT `isIdFirst`. -/
+def scanUtf8Subscript : Sym → Option (Sym × Sym × Nat)
+  | .cons b0 (.cons b1 (.cons b2 rest3)) =>
+    if Nat.beq b0 226 && Nat.beq b1 130 &&
+       ((Nat.ble 128 b2 && Nat.ble b2 137) || (Nat.ble 144 b2 && Nat.ble b2 156)) then
+      some (.cons b2 (.cons b1 (.cons b0 .nil)), rest3, 3)
+    else if Nat.beq b0 225 && Nat.beq b1 181 && Nat.ble 162 b2 && Nat.ble b2 170 then
+      some (.cons b2 (.cons b1 (.cons b0 .nil)), rest3, 3)
+    else if Nat.beq b0 226 && Nat.beq b1 177 && Nat.beq b2 188 then
+      some (.cons b2 (.cons b1 (.cons b0 .nil)), rest3, 3)
+    else none
   | _ => none
 
 /-! ## Whitespace & Comment Scanners (UTF-8 Bytes, $O(1)$ per Byte) -/
@@ -77,60 +113,68 @@ def skipLineCommentBytes : Sym → Nat → Bool → (Sym × Nat × Bool)
     if Nat.beq b 10 then (rest, Nat.add pos 1, true)
     else skipLineCommentBytes rest (Nat.add pos 1) seenNl
 
-/-- Skip a nested `/- ... -/` block comment on a `Sym` tail in $O(1)$ per byte. -/
-def skipBlockCommentBytes : Nat → Sym → Nat → Nat → Bool → Option (Sym × Nat × Bool)
-  | 0, _, _, _, _ => none
-  | _, .nil, _, _, _ => none
-  | fuel + 1, .cons b0 rest0, pos, nesting, seenNl =>
+/-- Skip a nested `/- ... -/` block comment on a `Sym` tail in $O(1)$ per byte, tracking
+    `seenNl` and the 0-based column after the last newline (`col`). -/
+def skipBlockCommentBytes : Nat → Sym → Nat → Nat → Bool → Nat → Option (Sym × Nat × Bool × Nat)
+  | 0, _, _, _, _, _ => none
+  | _, .nil, _, _, _, _ => none
+  | fuel + 1, .cons b0 rest0, pos, nesting, seenNl, col =>
     if Nat.beq b0 47 then
       match rest0 with
       | .cons b1 rest1 =>
         if Nat.beq b1 45 then
-          skipBlockCommentBytes fuel rest1 (Nat.add pos 2) (Nat.add nesting 1) seenNl
+          skipBlockCommentBytes fuel rest1 (Nat.add pos 2) (Nat.add nesting 1) seenNl (Nat.add col 2)
         else
-          skipBlockCommentBytes fuel rest0 (Nat.add pos 1) nesting seenNl
+          skipBlockCommentBytes fuel rest0 (Nat.add pos 1) nesting seenNl (Nat.add col 1)
       | .nil => none
     else if Nat.beq b0 45 then
       match rest0 with
       | .cons b1 rest1 =>
         if Nat.beq b1 47 then
-          if Nat.ble nesting 1 then some (rest1, Nat.add pos 2, seenNl)
-          else skipBlockCommentBytes fuel rest1 (Nat.add pos 2) (Nat.sub nesting 1) seenNl
+          if Nat.ble nesting 1 then some (rest1, Nat.add pos 2, seenNl, Nat.add col 2)
+          else skipBlockCommentBytes fuel rest1 (Nat.add pos 2) (Nat.sub nesting 1) seenNl (Nat.add col 2)
         else
-          skipBlockCommentBytes fuel rest0 (Nat.add pos 1) nesting seenNl
+          skipBlockCommentBytes fuel rest0 (Nat.add pos 1) nesting seenNl (Nat.add col 1)
       | .nil => none
+    else if Nat.beq b0 10 then
+      skipBlockCommentBytes fuel rest0 (Nat.add pos 1) nesting true 0
     else
-      skipBlockCommentBytes fuel rest0 (Nat.add pos 1) nesting (seenNl || Nat.beq b0 10)
+      skipBlockCommentBytes fuel rest0 (Nat.add pos 1) nesting seenNl (Nat.add col 1)
 
 /-- Advance past whitespace, `--` line comments, and `/- ... -/` block comments on a `Sym` tail,
-    returning `(remainingBytes, nextPos, hasLeadingNewline)` in a single $O(1)$-per-byte pass! -/
-def skipWhitespaceBytes (maxPos : Nat) : Nat → Sym → Nat → Bool → (Sym × Nat × Bool)
-  | 0, bs, pos, seenNl => (bs, pos, seenNl)
-  | fuel + 1, bs, pos, seenNl =>
+    returning `(remainingBytes, nextPos, hasLeadingNewline, colAfterLastNewline)` in a single $O(1)$-per-byte pass! -/
+def skipWhitespaceBytes (maxPos : Nat) : Nat → Sym → Nat → Bool → Nat → (Sym × Nat × Bool × Nat)
+  | 0, bs, pos, seenNl, col => (bs, pos, seenNl, col)
+  | fuel + 1, bs, pos, seenNl, col =>
     match bs with
-    | .nil => (.nil, pos, seenNl)
+    | .nil => (.nil, pos, seenNl, col)
     | .cons b0 rest0 =>
       if isSpaceByte b0 then
-        skipWhitespaceBytes maxPos fuel rest0 (Nat.add pos 1) (seenNl || Nat.beq b0 10)
+        if Nat.beq b0 10 then
+          skipWhitespaceBytes maxPos fuel rest0 (Nat.add pos 1) true 0
+        else if Nat.beq b0 13 then
+          skipWhitespaceBytes maxPos fuel rest0 (Nat.add pos 1) seenNl col
+        else
+          skipWhitespaceBytes maxPos fuel rest0 (Nat.add pos 1) seenNl (Nat.add col 1)
       else if Nat.beq b0 45 then
         match rest0 with
         | .cons b1 rest1 =>
           if Nat.beq b1 45 then
             let (bs', pos', seenNl') := skipLineCommentBytes rest1 (Nat.add pos 2) seenNl
-            skipWhitespaceBytes maxPos fuel bs' pos' seenNl'
-          else (bs, pos, seenNl)
-        | .nil => (bs, pos, seenNl)
+            skipWhitespaceBytes maxPos fuel bs' pos' seenNl' 0
+          else (bs, pos, seenNl, col)
+        | .nil => (bs, pos, seenNl, col)
       else if Nat.beq b0 47 then
         match rest0 with
         | .cons b1 rest1 =>
           if Nat.beq b1 45 then
-            match skipBlockCommentBytes parseFuel rest1 (Nat.add pos 2) 1 seenNl with
-            | some (bs', pos', seenNl') => skipWhitespaceBytes maxPos fuel bs' pos' seenNl'
-            | none                      => (.nil, maxPos, seenNl)
-          else (bs, pos, seenNl)
-        | .nil => (bs, pos, seenNl)
+            match skipBlockCommentBytes parseFuel rest1 (Nat.add pos 2) 1 seenNl (Nat.add col 2) with
+            | some (bs', pos', seenNl', col') => skipWhitespaceBytes maxPos fuel bs' pos' seenNl' col'
+            | none                            => (.nil, maxPos, seenNl, col)
+          else (bs, pos, seenNl, col)
+        | .nil => (bs, pos, seenNl, col)
       else
-        (bs, pos, seenNl)
+        (bs, pos, seenNl, col)
 
 /-- Advance past horizontal spaces (`' '` = 32 and `'\t'` = 9) on a `Sym` tail in $O(1)$ per byte. -/
 def skipHorizontalWhitespaceBytes : Sym → Nat → (Sym × Nat)
@@ -146,6 +190,20 @@ def hasLeadingNewline (stx : Stx) : Bool :=
   match Syntax.getHeadInfoF? 8 stx with
   | some info => info.hasLeadingNewline
   | none => false
+
+/-- Check if there was zero whitespace (and no newline) between the previously consumed
+    token (`s.lastTokStop`) and `nextTok`. Enables $O(1)$ Lean 4 spacing disambiguation
+    (`Type*`, `a[i]`, `a.f`, `n#w`, `f .ctor`). -/
+@[inline] def hasNoSpaceBefore (s : ParserState) (nextTok : Stx) : Bool :=
+  match Syntax.getHeadInfoF? 8 nextTok with
+  | some (.original false nextStart _) => Nat.beq s.lastTokStop nextStart
+  | _ => false
+
+/-- Extract token end byte position (before trailing whitespace) from `Stx`. -/
+@[inline] def stxEndPos (stx : Stx) : Nat :=
+  match Syntax.getHeadInfoF? 8 stx with
+  | some (.original _ _ stopPos) => stopPos
+  | _ => 0
 
 @[inline] def mkOriginalSourceInfoFast (hasNl : Bool) (tokStart tokStop : Nat) : FSourceInfo :=
   .original hasNl tokStart tokStop
@@ -230,49 +288,126 @@ def parseNatLiteralSym (raw : Sym) : Option Nat :=
 def parseNatLiteral (raw : String) : Option Nat :=
   parseNatLiteralSym (Sym.ofString raw)
 
-/-- Scan a base-10, hex (`0x`), or binary (`0b`) natural number literal on `Sym`.
-    Returns `(normalizedDecSym?, remainingBytes, endPos)` (`none` on invalid `0x`/`0b`).
-    Uses tight digit-length bounds (`2 * |revHex| + 1` since `16^L < 10^(2L)`, and
-    `|revBin| + 1` since `2^L ≤ 10^L`) so arbitrarily large literals format with exact fidelity. -/
+/-- Scan strict hex digits (NO `_`) and return `(rem, revHex, endPos, count)`.
+    Used to disambiguate exact 64/128-hex-char Ix content addresses (`#deadbeef...`)
+    from `#[]`, `-1#_`, `#Cardinal`, `#check`, etc. -/
+def scanStrictHexDigitsBytes : Sym → Nat → Sym → Nat → (Sym × Sym × Nat × Nat)
+  | .nil, pos, revAcc, cnt => (.nil, revAcc, pos, cnt)
+  | .cons b rest, pos, revAcc, cnt =>
+    if isHexDigitByte b then
+      scanStrictHexDigitsBytes rest (Nat.add pos 1) (.cons b revAcc) (Nat.add cnt 1)
+    else
+      (.cons b rest, revAcc, pos, cnt)
+
+/-- Scan octal digits (`0..7`, `_`) on a `Sym` tail. -/
+def scanOctDigitsBytes : Sym → Nat → Sym → (Sym × Sym × Nat)
+  | .nil, pos, revAcc => (.nil, revAcc, pos)
+  | .cons b rest, pos, revAcc =>
+    if (Nat.ble 48 b && Nat.ble b 55) || Nat.beq b 95 then
+      scanOctDigitsBytes rest (Nat.add pos 1) (.cons b revAcc)
+    else
+      (.cons b rest, revAcc, pos)
+
+/-- Single-pass octal digit parser on `Sym`. -/
+def parseOctDigitsBytes : Sym → Nat → Bool → Option Nat
+  | .nil, acc, true => some acc
+  | .nil, _, false  => none
+  | .cons b rest, acc, seen =>
+    if Nat.beq b 95 then parseOctDigitsBytes rest acc seen
+    else if Nat.ble 48 b && Nat.ble b 55 then
+      parseOctDigitsBytes rest (Nat.add (Nat.mul acc 8) (Nat.sub b 48)) true
+    else none
+
+/-- Scan a base-10, hex (`0x`), octal (`0o`), binary (`0b`), or scientific/float numeric literal.
+    Only enters `0x`/`0b`/`0o` radix mode when immediately followed by a valid digit of that radix,
+    preventing false errors on Stacks tags like `@[stacks 0BMJ]`! -/
 def scanNumberBytes : Sym → Nat → Option (Sym × Sym × Nat)
   | .cons b0 (.cons b1 rest), pos =>
-    if Nat.beq b0 48 && (Nat.beq b1 120 || Nat.beq b1 88) then
+    let isHexStart := Nat.beq b0 48 && (Nat.beq b1 120 || Nat.beq b1 88) &&
+      match rest with | .cons d _ => isHexDigitByte d | .nil => false
+    let isBinStart := Nat.beq b0 48 && (Nat.beq b1 98 || Nat.beq b1 66) &&
+      match rest with | .cons d _ => Nat.beq d 48 || Nat.beq d 49 | .nil => false
+    let isOctStart := Nat.beq b0 48 && (Nat.beq b1 111 || Nat.beq b1 79) &&
+      match rest with | .cons d _ => Nat.ble 48 d && Nat.ble d 55 | .nil => false
+    if isHexStart then
       let (rem, revHex, endPos) := scanHexDigitsBytes rest (Nat.add pos 2) .nil
       match parseHexDigitsBytes (Sym.reverse revHex) 0 false with
       | some n =>
         let fuel := Nat.add (Nat.mul (Sym.length revHex) 2) 1
         some (Sym.ofNatAux fuel n .nil, rem, endPos)
       | none => none
-    else if Nat.beq b0 48 && (Nat.beq b1 98 || Nat.beq b1 66) then
+    else if isBinStart then
       let (rem, revBin, endPos) := scanBinDigitsBytes rest (Nat.add pos 2) .nil
       match parseBinDigitsBytes (Sym.reverse revBin) 0 false with
       | some n =>
         let fuel := Nat.add (Sym.length revBin) 1
         some (Sym.ofNatAux fuel n .nil, rem, endPos)
       | none => none
+    else if isOctStart then
+      let (rem, revOct, endPos) := scanOctDigitsBytes rest (Nat.add pos 2) .nil
+      match parseOctDigitsBytes (Sym.reverse revOct) 0 false with
+      | some n =>
+        let fuel := Nat.add (Sym.length revOct) 1
+        some (Sym.ofNatAux fuel n .nil, rem, endPos)
+      | none => none
     else
-      let (rem, revDec, endPos) := scanDecDigitsBytes (.cons b0 (.cons b1 rest)) pos .nil
-      some (Sym.reverse revDec, rem, endPos)
+      let (rem1, revDec, endPos1) := scanDecDigitsBytes (.cons b0 (.cons b1 rest)) pos .nil
+      -- Optional fractional part `.digits` (ONLY when `.` is immediately followed by a digit, NOT `.field`!)
+      let (rem2, rev2, endPos2) :=
+        match rem1 with
+        | .cons 46 (.cons d afterD) =>
+          if isDigitByte d then
+            scanDecDigitsBytes afterD (Nat.add endPos1 2) (.cons d (.cons 46 revDec))
+          else (rem1, revDec, endPos1)
+        | _ => (rem1, revDec, endPos1)
+      -- Optional scientific exponent `e[+-]?digits`
+      let (rem3, rev3, endPos3) :=
+        match rem2 with
+        | .cons eByte afterE =>
+          if Nat.beq eByte 101 || Nat.beq eByte 69 then
+            match afterE with
+            | .cons signB (.cons d afterD) =>
+              if (Nat.beq signB 43 || Nat.beq signB 45) && isDigitByte d then
+                scanDecDigitsBytes afterD (Nat.add endPos2 3) (.cons d (.cons signB (.cons eByte rev2)))
+              else if isDigitByte signB then
+                scanDecDigitsBytes (.cons d afterD) (Nat.add endPos2 2) (.cons signB (.cons eByte rev2))
+              else (rem2, rev2, endPos2)
+            | .cons d .nil =>
+              if isDigitByte d then (.nil, .cons d (.cons eByte rev2), Nat.add endPos2 2)
+              else (rem2, rev2, endPos2)
+            | _ => (rem2, rev2, endPos2)
+          else (rem2, rev2, endPos2)
+        | .nil => (.nil, rev2, endPos2)
+      some (Sym.reverse rev3, rem3, endPos3)
   | bs, pos =>
     let (rem, revDec, endPos) := scanDecDigitsBytes bs pos .nil
     some (Sym.reverse revDec, rem, endPos)
 
-/-- Encode a byte `0..255` as reversed UTF-8 bytes prepended to `acc` (for `\xHH` escapes). -/
+/-- Encode a Unicode codepoint as reversed UTF-8 bytes prepended to `acc` (for `\xHH` / `\uHHHH` escapes). -/
 def pushCodepointUtf8Rev (cp : Nat) (acc : Sym) : Sym :=
   if Nat.blt cp 128 then
     .cons cp acc
-  else
+  else if Nat.blt cp 2048 then
     .cons (Nat.add 128 (Nat.mod cp 64)) (.cons (Nat.add 192 (Nat.div cp 64)) acc)
+  else if Nat.blt cp 65536 then
+    let b2 := Nat.add 128 (Nat.mod cp 64)
+    let b1 := Nat.add 128 (Nat.mod (Nat.div cp 64) 64)
+    let b0 := Nat.add 224 (Nat.div cp 4096)
+    .cons b2 (.cons b1 (.cons b0 acc))
+  else
+    let b3 := Nat.add 128 (Nat.mod cp 64)
+    let b2 := Nat.add 128 (Nat.mod (Nat.div cp 64) 64)
+    let b1 := Nat.add 128 (Nat.mod (Nat.div cp 4096) 64)
+    let b0 := Nat.add 240 (Nat.div cp 262144)
+    .cons b3 (.cons b2 (.cons b1 (.cons b0 acc)))
 
-/-- Scan a string literal starting after the opening `"` on a `Sym` tail.
-    Returns `some (decodedUtf8Sym, remainingBytes, posAfterClosingQuote)` or `none`. -/
+/-- Scan a string literal starting after the opening `"` on a `Sym` tail (supports Lean 4
+    multi-line strings and `\n`/`\t`/`\r`/`\\`/`\"`/`\'`/`\0`/`\xHH`/`\uHHHH` escapes). -/
 def scanStringLitBytes : Sym → Nat → Sym → Option (Sym × Sym × Nat)
   | .nil, _, _ => none
   | .cons b rest, pos, acc =>
     if Nat.beq b 34 then
       some (Sym.reverse acc, rest, Nat.add pos 1)
-    else if Nat.beq b 10 then
-      none
     else if Nat.beq b 92 then
       match rest with
       | .nil => none
@@ -292,17 +427,38 @@ def scanStringLitBytes : Sym → Nat → Sym → Option (Sym × Sym × Nat)
               scanStringLitBytes rest4 (Nat.add pos 4) (pushCodepointUtf8Rev cp acc)
             else none
           | _ => none
+        else if Nat.beq esc 117 then
+          match rest2 with
+          | .cons d1 (.cons d2 (.cons d3 (.cons d4 rest6))) =>
+            if isHexDigitByte d1 && isHexDigitByte d2 && isHexDigitByte d3 && isHexDigitByte d4 then
+              let hi := Nat.add (Nat.mul (hexDigitValByte d1) 16) (hexDigitValByte d2)
+              let lo := Nat.add (Nat.mul (hexDigitValByte d3) 16) (hexDigitValByte d4)
+              let cp := Nat.add (Nat.mul hi 256) lo
+              scanStringLitBytes rest6 (Nat.add pos 6) (pushCodepointUtf8Rev cp acc)
+            else none
+          | _ => none
         else
           scanStringLitBytes rest2 (Nat.add pos 2) (.cons esc acc)
     else
       scanStringLitBytes rest (Nat.add pos 1) (.cons b acc)
 
-/-- Scan a character literal starting after the opening `'` on a `Sym` tail.
-    Returns `some (decodedUtf8Sym, remainingBytes, posAfterClosingQuote)` or `none`. -/
+/-- Scan a character literal starting after the opening `'` on a `Sym` tail. -/
 def scanCharLitBytes : Sym → Nat → Option (Sym × Sym × Nat)
   | .cons b0 rest0, pos =>
     if Nat.beq b0 92 then
       match rest0 with
+      | .cons 120 (.cons d1 (.cons d2 (.cons 39 rest4))) =>
+        if isHexDigitByte d1 && isHexDigitByte d2 then
+          let cp := Nat.add (Nat.mul (hexDigitValByte d1) 16) (hexDigitValByte d2)
+          some (Sym.reverse (pushCodepointUtf8Rev cp .nil), rest4, Nat.add pos 5)
+        else none
+      | .cons 117 (.cons d1 (.cons d2 (.cons d3 (.cons d4 (.cons 39 rest6))))) =>
+        if isHexDigitByte d1 && isHexDigitByte d2 && isHexDigitByte d3 && isHexDigitByte d4 then
+          let hi := Nat.add (Nat.mul (hexDigitValByte d1) 16) (hexDigitValByte d2)
+          let lo := Nat.add (Nat.mul (hexDigitValByte d3) 16) (hexDigitValByte d4)
+          let cp := Nat.add (Nat.mul hi 256) lo
+          some (Sym.reverse (pushCodepointUtf8Rev cp .nil), rest6, Nat.add pos 7)
+        else none
       | .cons esc (.cons q rest2) =>
         if Nat.beq q 39 then
           let outByte :=
@@ -341,19 +497,24 @@ def scanCharLitBytes : Sym → Nat → Option (Sym × Sym × Nat)
       | _ => none
   | .nil, _ => none
 
-/-- Scan `[isIdRest]*` on a `Sym` tail in $O(1)$ per byte (fast ASCII loop + cold UTF-8 fallback). -/
+/-- Scan `[isIdRest]*` on a `Sym` tail in $O(1)$ per byte (fast ASCII loop + cold UTF-8
+    `isLetterLike` & `isSubScriptAlnum` fallback). -/
 def scanIdentRestBytes : Nat → Sym → Nat → Sym → (Sym × Sym × Nat)
   | 0, bs, pos, revAcc => (bs, Sym.reverse revAcc, pos)
   | _, .nil, pos, revAcc => (.nil, Sym.reverse revAcc, pos)
   | fuel + 1, .cons b rest, pos, revAcc =>
     if isAsciiIdRestByte b then
       scanIdentRestBytes fuel rest (Nat.add pos 1) (.cons b revAcc)
-    else if Nat.ble 194 b then
+    else if Nat.ble 195 b then
       match scanUtf8LetterLike (.cons b rest) with
       | some (revU, restU, uLen) =>
         scanIdentRestBytes fuel restU (Nat.add pos uLen) (Sym.append revU revAcc)
       | none =>
-        (.cons b rest, Sym.reverse revAcc, pos)
+        match scanUtf8Subscript (.cons b rest) with
+        | some (revS, restS, sLen) =>
+          scanIdentRestBytes fuel restS (Nat.add pos sLen) (Sym.append revS revAcc)
+        | none =>
+          (.cons b rest, Sym.reverse revAcc, pos)
     else
       (.cons b rest, Sym.reverse revAcc, pos)
 
@@ -449,27 +610,38 @@ def isKeywordSym (env : IxParserEnv) (sym : Sym) : Bool :=
       | _ => false
 
 /-- Construct the updated `ParserState` after scanning a token `tok` spanning `[leadStart, trailStop)`
-    with remaining bytes `afterBytes`. -/
+    with remaining bytes `afterBytes` and leading column `tokCol` (updated into `currLineIndent`
+    when `hasNl` is true). -/
 def mkScannedState (s : ParserState) (leadStart trailStop : Nat) (afterBytes : Sym)
-    (tok : Stx) : ParserState :=
+    (tok : Stx) (hasNl : Bool) (tokCol : Nat) : ParserState :=
   match s with
-  | ⟨⟨rev, len⟩, lhsPrec, _, _, _, _⟩ =>
+  | ⟨⟨rev, len⟩, lhsPrec, _, _, _, _, _, lineInd⟩ =>
+    let nextLineInd := if hasNl then tokCol else lineInd
     ⟨⟨tok :: rev, Nat.add len 1⟩, lhsPrec, trailStop, afterBytes,
-      ⟨true, leadStart, trailStop, tok, afterBytes⟩, none⟩
+      ⟨true, leadStart, trailStop, tok, afterBytes, tokCol⟩, none, stxEndPos tok, nextLineInd⟩
 
-/-- Cold helper: scan a content-hash `#<hex>`, string `"..."`, or char `'c'` literal. -/
-def scanSpecialLitToken (s : ParserState) (leadStart tokStart : Nat) (hasNl : Bool)
+/-- Cold helper: scan a content-hash `#<64-or-128-hex>`, string `"..."`, or char `'c'` literal.
+    Disambiguates `#<hex>` strictly by requiring EXACTLY 64 or 128 consecutive hex digits NOT
+    followed by an identifier continuation byte, eliminating collisions with `#[]`, `-1#_`,
+    `#Cardinal`, `#check`, `#guard_msgs`, `#adaptation_note`, etc.! -/
+def scanSpecialLitToken (s : ParserState) (leadStart tokStart : Nat) (hasNl : Bool) (tokCol : Nat)
     (b0 : Nat) (tokBytes restTokBytes : Sym) : Option ParserState :=
-  -- 1. Content-hash reference `#<hex-digits>`
+  -- 1. Content-hash reference `#<exact-64-or-128-hex-digits>`
   if Nat.beq b0 35 then
     match restTokBytes with
     | .cons d _ =>
       if isHexDigitByte d then
-        let (afterHex, revHex, hexEnd) := scanHexDigitsBytes restTokBytes (Nat.add tokStart 1) .nil
-        let (afterTrail, trailStop) := skipHorizontalWhitespaceBytes afterHex hexEnd
-        let info := mkOriginalSourceInfoFast hasNl tokStart hexEnd
-        let tok := Syntax.mkNodeF SyntaxKindF.hashRef (.scons (Syntax.mkAtomF info (Sym.reverse revHex)) .snil) info
-        some (mkScannedState s leadStart trailStop afterTrail tok)
+        let (afterHex, revHex, hexEnd, hexCnt) :=
+          scanStrictHexDigitsBytes restTokBytes (Nat.add tokStart 1) .nil 0
+        let followedByIdRest := match afterHex with
+          | .cons nb _ => isAsciiIdRestByte nb
+          | .nil => false
+        if (Nat.beq hexCnt 64 || Nat.beq hexCnt 128) && !followedByIdRest then
+          let (afterTrail, trailStop) := skipHorizontalWhitespaceBytes afterHex hexEnd
+          let info := mkOriginalSourceInfoFast hasNl tokStart hexEnd
+          let tok := Syntax.mkNodeF SyntaxKindF.hashRef (.scons (Syntax.mkAtomF info (Sym.reverse revHex)) .snil) info
+          some (mkScannedState s leadStart trailStop afterTrail tok hasNl tokCol)
+        else none
       else none
     | .nil => none
   -- 2. String literal `"..."`
@@ -479,7 +651,7 @@ def scanSpecialLitToken (s : ParserState) (leadStart tokStart : Nat) (hasNl : Bo
       let (afterTrail, trailStop) := skipHorizontalWhitespaceBytes afterStr tokStop
       let info := mkOriginalSourceInfoFast hasNl tokStart tokStop
       let tok := Syntax.mkNodeF SyntaxKindF.strLit (.scons (Syntax.mkAtomF info decoded) .snil) info
-      some (mkScannedState s leadStart trailStop afterTrail tok)
+      some (mkScannedState s leadStart trailStop afterTrail tok hasNl tokCol)
     | none =>
       some (s.setPos tokStart tokBytes |>.mkUnexpectedError (s% "unterminated string literal"))
   -- 3. Character literal `'c'`
@@ -489,7 +661,7 @@ def scanSpecialLitToken (s : ParserState) (leadStart tokStart : Nat) (hasNl : Bo
       let (afterTrail, trailStop) := skipHorizontalWhitespaceBytes afterChar tokStop
       let info := mkOriginalSourceInfoFast hasNl tokStart tokStop
       let tok := Syntax.mkNodeF SyntaxKindF.charLit (.scons (Syntax.mkAtomF info decodedSym) .snil) info
-      some (mkScannedState s leadStart trailStop afterTrail tok)
+      some (mkScannedState s leadStart trailStop afterTrail tok hasNl tokCol)
     | none => none
   else
     none
@@ -499,14 +671,14 @@ def scanNextToken (ctx : IxParserContext) (s : ParserState) : ParserState :=
   let c := ctx.inputCtx
   let leadStart := s.pos
   let leadBytes := s.remBytes
-  match skipWhitespaceBytes c.size parseFuel leadBytes leadStart false with
-  | (tokBytes, tokStart, hasNl) =>
+  match skipWhitespaceBytes c.size parseFuel leadBytes leadStart false 0 with
+  | (tokBytes, tokStart, hasNl, tokCol) =>
     match tokBytes with
     | .nil =>
       s.setPos tokStart .nil |>.mkEOIError
     | .cons b0 restTokBytes =>
       -- 1..3. Cold special literals (`#<hex>`, `"..."`, `'c'`)
-      match scanSpecialLitToken s leadStart tokStart hasNl b0 tokBytes restTokBytes with
+      match scanSpecialLitToken s leadStart tokStart hasNl tokCol b0 tokBytes restTokBytes with
       | some st => st
       | none =>
         -- 4. Numeric literal `0..9`
@@ -516,7 +688,7 @@ def scanNextToken (ctx : IxParserContext) (s : ParserState) : ParserState :=
             let (afterTrail, trailStop) := skipHorizontalWhitespaceBytes afterNum tokStop
             let info := mkOriginalSourceInfoFast hasNl tokStart tokStop
             let tok := Syntax.mkNodeF SyntaxKindF.numLit (.scons (Syntax.mkAtomF info numSym) .snil) info
-            mkScannedState s leadStart trailStop afterTrail tok
+            mkScannedState s leadStart trailStop afterTrail tok hasNl tokCol
           | none =>
             s.setPos tokStart tokBytes |>.mkUnexpectedError (s% "invalid numeric literal")
         -- 5. Identifier or keyword (ASCII fast-path, UTF-8 letter, `«...»`, or `#merge`)
@@ -535,7 +707,7 @@ def scanNextToken (ctx : IxParserContext) (s : ParserState) : ParserState :=
                 Syntax.mkAtomF info firstPart
               else
                 Syntax.mkIdentF info firstPart name
-            mkScannedState s leadStart trailStop afterTrail tok
+            mkScannedState s leadStart trailStop afterTrail tok hasNl tokCol
           | none =>
             -- 6. Operator / punctuation symbol: O(1) default table + optional custom `ctx.env.tokens` trie
             let defaultHit := matchDefaultTokenBytes tokStart tokBytes
@@ -553,32 +725,38 @@ def scanNextToken (ctx : IxParserContext) (s : ParserState) : ParserState :=
               let (afterTrail, trailStop) := skipHorizontalWhitespaceBytes afterSym tokStop
               let info := mkOriginalSourceInfoFast hasNl tokStart tokStop
               let tok := Syntax.mkAtomF info sym
-              mkScannedState s leadStart trailStop afterTrail tok
+              mkScannedState s leadStart trailStop afterTrail tok hasNl tokCol
             | none =>
               s.setPos tokStart tokBytes |>.mkUnexpectedError (s% "unexpected character")
 
 /-- Read one token using the single-token cache when `s.cache.valid && s.cache.startPos == s.pos`. -/
 def tokenFn (ctx : IxParserContext) (s : ParserState) : ParserState :=
   match s with
-  | ⟨stack, lhsPrec, pos, _, cache, err⟩ =>
+  | ⟨stack, lhsPrec, pos, _, cache, err, _, lineInd⟩ =>
     if cache.valid && Nat.beq cache.startPos pos then
+      let nextLineInd := if hasLeadingNewline cache.token then cache.tokCol else lineInd
       match stack.push cache.token with
-      | ⟨rev', len'⟩ => ⟨⟨rev', len'⟩, lhsPrec, cache.stopPos, cache.afterBytes, cache, err⟩
+      | ⟨rev', len'⟩ =>
+        ⟨⟨rev', len'⟩, lhsPrec, cache.stopPos, cache.afterBytes, cache, err, stxEndPos cache.token, nextLineInd⟩
     else
       scanNextToken ctx s
 
 /-- Peek at the next token without consuming it (returns `(Option Stx, updatedCacheState)`). -/
 def peekToken (ctx : IxParserContext) (s : ParserState) : Option Stx × ParserState :=
   match s with
-  | ⟨stack, lhsPrec, iniPos, iniBytes, cache, err⟩ =>
+  | ⟨stack, lhsPrec, iniPos, iniBytes, cache, err, lastStop, lineInd⟩ =>
     if err.isNone && cache.valid && Nat.beq cache.startPos iniPos then
       (some cache.token, s)
     else
       let s' := scanNextToken ctx s
       if s'.hasError then
-        (none, ⟨stack, lhsPrec, iniPos, iniBytes, s'.cache, none⟩)
+        (none, ⟨stack, lhsPrec, iniPos, iniBytes, s'.cache, none, lastStop, lineInd⟩)
       else
-        (some s'.cache.token, ⟨stack, lhsPrec, iniPos, iniBytes, s'.cache, none⟩)
+        (some s'.cache.token, ⟨stack, lhsPrec, iniPos, iniBytes, s'.cache, none, lastStop, lineInd⟩)
+
+/-- Return the 0-based column of the peeked token when `hasLeadingNewline` is true (O(1) from cache!). -/
+@[inline] def peekedTokCol (s : ParserState) : Nat :=
+  s.cache.tokCol
 
 @[inline] def bindPeek (ctx : IxParserContext) (s : ParserState)
     (k : Option Stx → ParserState → α) : α :=
@@ -620,7 +798,7 @@ def peekToken (ctx : IxParserContext) (s : ParserState) : Option Stx × ParserSt
 
 /-- Check if the input is at EOI (after skipping whitespace and comments) directly on `s.remBytes`. -/
 def atEOI (ctx : IxParserContext) (s : ParserState) : Bool :=
-  let (rem, _, _) := skipWhitespaceBytes ctx.inputCtx.size parseFuel s.remBytes s.pos false
+  let (rem, _, _, _) := skipWhitespaceBytes ctx.inputCtx.size parseFuel s.remBytes s.pos false 0
   Sym.isEmpty rem
 
 /-! ## Core Combinators -/
@@ -633,12 +811,14 @@ def atomicFn (p : ParserFn) : ParserFn := fun ctx s =>
   let iniSz := s.stackSize
   let iniPos := s.pos
   let iniBytes := s.remBytes
+  let iniLastStop := s.lastTokStop
+  let iniLineInd := s.currLineIndent
   let s' := p ctx s
   if s'.hasError then
     match s' with
-    | ⟨stack', lhsPrec', _, _, cache', err'⟩ =>
+    | ⟨stack', lhsPrec', _, _, cache', err', _, _⟩ =>
       match stack'.shrink iniSz with
-      | ⟨rev', len'⟩ => ⟨⟨rev', len'⟩, lhsPrec', iniPos, iniBytes, cache', err'⟩
+      | ⟨rev', len'⟩ => ⟨⟨rev', len'⟩, lhsPrec', iniPos, iniBytes, cache', err', iniLastStop, iniLineInd⟩
   else
     s'
 
@@ -783,7 +963,13 @@ def hashRefFn : ParserFn := fun ctx s =>
 def withPrecFn (prec : Nat) (p : ParserFn) (ctx : IxParserContext) (s : ParserState) :
     ParserState :=
   match ctx with
-  | ⟨inputCtx, env, _⟩ => p ⟨inputCtx, env, prec⟩ s
+  | ⟨inputCtx, env, _, inNorm, inAbs⟩ => p ⟨inputCtx, env, prec, inNorm, inAbs⟩ s
+
+/-- Run `p` with `inNorm` set (so a closing `‖` inside `‖e‖` is not misread as an argument). -/
+def withInNormFn (flag : Bool) (p : ParserFn) (ctx : IxParserContext) (s : ParserState) :
+    ParserState :=
+  match ctx with
+  | ⟨inputCtx, env, prec, _, inAbs⟩ => p ⟨inputCtx, env, prec, flag, inAbs⟩ s
 
 /-! ## First-Order Specialized Token Loops (Zero `Defun` Closures + `FuelErase`-Ready) -/
 

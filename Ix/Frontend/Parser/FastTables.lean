@@ -9,6 +9,7 @@
 module
 
 public import Ix.Frontend.Parser.Types
+public import Ix.Frontend.Parser.NotationTable
 
 @[expose] public section
 
@@ -85,57 +86,47 @@ def isDefaultKeyword : Sym → Bool
 
 /-! ## 2. O(1) First-Byte-Dispatched Default Token Scanner (64 Maximal-Munch Symbols) -/
 
-/-- Cold helper: maximal-munch match of multi-byte UTF-8 default tokens
-    (`⦃`, `⦄`, `⟨`, `⟩`, `→`, `←`, `↔`, `↦`, `·`, `∀`, `∃`, `λ`, `≠`, `≤`, `≥`, `∧`, `∨`, `¬`). -/
+/-- Cold helper: maximal-munch match of multi-byte UTF-8 default & Mathlib tokens. -/
 def matchDefaultUtf8TokenBytes (pos : Nat) (b0 : Nat) (rest0 : Sym) : Option (Sym × Nat × Sym) :=
-  match rest0 with
-  | .cons b1 rest1 =>
-    if Nat.beq b0 194 then
-      if Nat.beq b1 172 then some (s% "¬", Nat.add pos 2, rest1)
-      else if Nat.beq b1 183 then some (s% "·", Nat.add pos 2, rest1)
-      else none
-    else if Nat.beq b0 206 then
-      if Nat.beq b1 187 then some (s% "λ", Nat.add pos 2, rest1) else none
-    else if Nat.beq b0 226 then
-      match rest1 with
-      | .cons b2 rest2 =>
-        if Nat.beq b1 134 then
-          if Nat.beq b2 146 then some (s% "→", Nat.add pos 3, rest2)
-          else if Nat.beq b2 144 then some (s% "←", Nat.add pos 3, rest2)
-          else if Nat.beq b2 148 then some (s% "↔", Nat.add pos 3, rest2)
-          else if Nat.beq b2 166 then some (s% "↦", Nat.add pos 3, rest2)
-          else none
-        else if Nat.beq b1 136 then
-          if Nat.beq b2 128 then some (s% "∀", Nat.add pos 3, rest2)
-          else if Nat.beq b2 131 then some (s% "∃", Nat.add pos 3, rest2)
-          else if Nat.beq b2 167 then some (s% "∧", Nat.add pos 3, rest2)
-          else if Nat.beq b2 168 then some (s% "∨", Nat.add pos 3, rest2)
-          else none
-        else if Nat.beq b1 137 then
-          if Nat.beq b2 160 then some (s% "≠", Nat.add pos 3, rest2)
-          else if Nat.beq b2 164 then some (s% "≤", Nat.add pos 3, rest2)
-          else if Nat.beq b2 165 then some (s% "≥", Nat.add pos 3, rest2)
-          else none
-        else if Nat.beq b1 159 then
-          if Nat.beq b2 168 then some (s% "⟨", Nat.add pos 3, rest2)
-          else if Nat.beq b2 169 then some (s% "⟩", Nat.add pos 3, rest2)
-          else none
-        else if Nat.beq b1 166 then
-          if Nat.beq b2 131 then some (s% "⦃", Nat.add pos 3, rest2)
-          else if Nat.beq b2 132 then some (s% "⦄", Nat.add pos 3, rest2)
-          else none
-        else none
-      | .nil => none
-    else none
-  | .nil => none
+  matchMathlibUtf8TokenBytes pos b0 rest0
 
 /-- Cold helper: maximal-munch match of less-common ASCII operator/punctuation tokens. -/
 def matchDefaultAsciiOpBytes (pos : Nat) (b0 : Nat) (rest0 : Sym) : Option (Sym × Nat × Sym) :=
-  if Nat.beq b0 60 then -- '<': <=, <-, <->, <;>, <|, <
+  if Nat.beq b0 60 then -- '<': <|>, <$>, <*>, <<<, <=>, <==, <->, <;>, <=, <|, <-, <$, <*, <<, <ᶠ, <
     match rest0 with
     | .cons b1 rest1 =>
-      if Nat.beq b1 61 then some (s% "<=", Nat.add pos 2, rest1)
-      else if Nat.beq b1 124 then some (s% "<|", Nat.add pos 2, rest1)
+      if Nat.beq b1 61 then -- <=, <=>, <==, <=<
+        match rest1 with
+        | .cons 62 rest2 => some (s% "<=>", Nat.add pos 3, rest2)
+        | .cons 61 rest2 => some (s% "<==", Nat.add pos 3, rest2)
+        | .cons 60 rest2 => some (s% "<=<", Nat.add pos 3, rest2)
+        | _ => some (s% "<=", Nat.add pos 2, rest1)
+      else if Nat.beq b1 124 then -- <|>, <|
+        match rest1 with
+        | .cons 62 rest2 => some (s% "<|>", Nat.add pos 3, rest2)
+        | _ => some (s% "<|", Nat.add pos 2, rest1)
+      else if Nat.beq b1 36 then -- <$>, <$
+        match rest1 with
+        | .cons 62 rest2 => some (s% "<$>", Nat.add pos 3, rest2)
+        | _ => some (s% "<$", Nat.add pos 2, rest1)
+      else if Nat.beq b1 42 then -- <*>, <*
+        match rest1 with
+        | .cons 62 rest2 => some (s% "<*>", Nat.add pos 3, rest2)
+        | _ => some (s% "<*", Nat.add pos 2, rest1)
+      else if Nat.beq b1 60 then -- <<<, <<
+        match rest1 with
+        | .cons 60 rest2 => some (s% "<<<", Nat.add pos 3, rest2)
+        | _ => some (s% "<<", Nat.add pos 2, rest1)
+      else if Nat.beq b1 43 then -- <+~, <+:, <+
+        match rest1 with
+        | .cons 126 rest2 => some (s% "<+~", Nat.add pos 3, rest2)
+        | .cons 58 rest2 => some (s% "<+:", Nat.add pos 3, rest2)
+        | _ => some (s% "<+", Nat.add pos 2, rest1)
+      else if Nat.beq b1 58 then -- <:+:, <:+
+        match rest1 with
+        | .cons 43 (.cons 58 rest3) => some (s% "<:+:", Nat.add pos 4, rest3)
+        | .cons 43 rest2 => some (s% "<:+", Nat.add pos 3, rest2)
+        | _ => some (s% "<", Nat.add pos 1, rest0)
       else if Nat.beq b1 45 then
         match rest1 with
         | .cons b2 rest2 =>
@@ -148,67 +139,107 @@ def matchDefaultAsciiOpBytes (pos : Nat) (b0 : Nat) (rest0 : Sym) : Option (Sym 
           if Nat.beq b2 62 then some (s% "<;>", Nat.add pos 3, rest2)
           else some (s% "<", Nat.add pos 1, rest0)
         | .nil => some (s% "<", Nat.add pos 1, rest0)
-      else some (s% "<", Nat.add pos 1, rest0)
+      else
+        match matchSymPrefix (s% "•") rest0 with
+        | some r => some (s% "<•", Nat.add pos 4, r)
+        | none =>
+          match matchSymPrefix (s% "ᶠ") rest0 with
+          | some r => some (s% "<ᶠ", Nat.add pos 4, r)
+          | none => some (s% "<", Nat.add pos 1, rest0)
     | .nil => some (s% "<", Nat.add pos 1, .nil)
-  else if Nat.beq b0 62 then -- '>': >=, >
+  else if Nat.beq b0 62 then -- '>': >=>, >>=, >>>, >>, >=, >ᶠ, >
     match rest0 with
     | .cons b1 rest1 =>
-      if Nat.beq b1 61 then some (s% ">=", Nat.add pos 2, rest1)
-      else some (s% ">", Nat.add pos 1, rest0)
+      if Nat.beq b1 61 then
+        match rest1 with
+        | .cons 62 rest2 => some (s% ">=>", Nat.add pos 3, rest2)
+        | _ => some (s% ">=", Nat.add pos 2, rest1)
+      else if Nat.beq b1 62 then
+        match rest1 with
+        | .cons 61 rest2 => some (s% ">>=", Nat.add pos 3, rest2)
+        | .cons 62 rest2 => some (s% ">>>", Nat.add pos 3, rest2)
+        | _ => some (s% ">>", Nat.add pos 2, rest1)
+      else
+        match matchSymPrefix (s% "ᶠ") rest0 with
+        | some r => some (s% ">ᶠ", Nat.add pos 4, r)
+        | none => some (s% ">", Nat.add pos 1, rest0)
     | .nil => some (s% ">", Nat.add pos 1, .nil)
-  else if Nat.beq b0 43 then -- '+': ++, +
+  else if Nat.beq b0 43 then -- '+': ++, +ᵥ, +
     match rest0 with
-    | .cons b1 rest1 =>
-      if Nat.beq b1 43 then some (s% "++", Nat.add pos 2, rest1)
-      else some (s% "+", Nat.add pos 1, rest0)
-    | .nil => some (s% "+", Nat.add pos 1, .nil)
-  else if Nat.beq b0 33 then -- '!': !=, !
+    | .cons 43 rest1 => some (s% "++", Nat.add pos 2, rest1)
+    | _ =>
+      match matchSymPrefix (s% "ᵥ") rest0 with
+      | some r => some (s% "+ᵥ", Nat.add pos 4, r)
+      | none => some (s% "+", Nat.add pos 1, rest0)
+  else if Nat.beq b0 33 then -- '!': !![, !=, !
     match rest0 with
-    | .cons b1 rest1 =>
-      if Nat.beq b1 61 then some (s% "!=", Nat.add pos 2, rest1)
-      else some (s% "!", Nat.add pos 1, rest0)
-    | .nil => some (s% "!", Nat.add pos 1, .nil)
-  else if Nat.beq b0 38 then -- '&': &&, &
+    | .cons 33 (.cons 91 rest2) => some (s% "!![", Nat.add pos 3, rest2)
+    | .cons 61 rest1 => some (s% "!=", Nat.add pos 2, rest1)
+    | _ => some (s% "!", Nat.add pos 1, rest0)
+  else if Nat.beq b0 38 then -- '&': &&&, &&, &
     match rest0 with
-    | .cons b1 rest1 =>
-      if Nat.beq b1 38 then some (s% "&&", Nat.add pos 2, rest1)
-      else some (s% "&", Nat.add pos 1, rest0)
-    | .nil => some (s% "&", Nat.add pos 1, .nil)
-  else if Nat.beq b0 47 then -- '/': /\, /
+    | .cons 38 rest1 =>
+      match rest1 with
+      | .cons 38 rest2 => some (s% "&&&", Nat.add pos 3, rest2)
+      | _ => some (s% "&&", Nat.add pos 2, rest1)
+    | _ => some (s% "&", Nat.add pos 1, rest0)
+  else if Nat.beq b0 47 then -- '/': //, /\, /
     match rest0 with
-    | .cons b1 rest1 =>
-      if Nat.beq b1 92 then some (s% "/\\", Nat.add pos 2, rest1)
-      else some (s% "/", Nat.add pos 1, rest0)
-    | .nil => some (s% "/", Nat.add pos 1, .nil)
-  else if Nat.beq b0 92 then -- '\': \/
+    | .cons 47 rest1 => some (s% "//", Nat.add pos 2, rest1)
+    | .cons 92 rest1 => some (s% "/\\", Nat.add pos 2, rest1)
+    | _ => some (s% "/", Nat.add pos 1, rest0)
+  else if Nat.beq b0 92 then -- '\': \/, \ (Set.diff)
     match rest0 with
-    | .cons b1 rest1 =>
-      if Nat.beq b1 47 then some (s% "\\/", Nat.add pos 2, rest1) else none
-    | .nil => none
+    | .cons 47 rest1 => some (s% "\\/", Nat.add pos 2, rest1)
+    | _ => some (s% "\\", Nat.add pos 1, rest0)
   else if Nat.beq b0 96 then -- '`': `(, `
     match rest0 with
     | .cons b1 rest1 =>
       if Nat.beq b1 40 then some (s% "`(", Nat.add pos 2, rest1)
       else some (s% "`", Nat.add pos 1, rest0)
     | .nil => some (s% "`", Nat.add pos 1, .nil)
-  else if Nat.beq b0 42 then some (s% "*", Nat.add pos 1, rest0)
+  else if Nat.beq b0 42 then -- '*': *>, **, *
+    match rest0 with
+    | .cons 62 rest1 => some (s% "*>", Nat.add pos 2, rest1)
+    | .cons 42 rest1 => some (s% "**", Nat.add pos 2, rest1)
+    | _ => some (s% "*", Nat.add pos 1, rest0)
   else if Nat.beq b0 37 then some (s% "%", Nat.add pos 1, rest0)
-  else if Nat.beq b0 94 then some (s% "^", Nat.add pos 1, rest0)
+  else if Nat.beq b0 94 then -- '^': ^^^, ^
+    match rest0 with
+    | .cons 94 (.cons 94 rest2) => some (s% "^^^", Nat.add pos 3, rest2)
+    | _ => some (s% "^", Nat.add pos 1, rest0)
   else if Nat.beq b0 91 then some (s% "[", Nat.add pos 1, rest0)
   else if Nat.beq b0 93 then some (s% "]", Nat.add pos 1, rest0)
-  else if Nat.beq b0 64 then -- '@': @[, @
+  else if Nat.beq b0 64 then -- '@': @[, @&, @
     match rest0 with
-    | .cons b1 rest1 =>
-      if Nat.beq b1 91 then some (s% "@[", Nat.add pos 2, rest1)
-      else some (s% "@", Nat.add pos 1, rest0)
-    | .nil => some (s% "@", Nat.add pos 1, .nil)
-  else if Nat.beq b0 36 then some (s% "$", Nat.add pos 1, rest0)
-  else if Nat.beq b0 126 then some (s% "~", Nat.add pos 1, rest0)
+    | .cons 91 rest1 => some (s% "@[", Nat.add pos 2, rest1)
+    | .cons 38 rest1 => some (s% "@&", Nat.add pos 2, rest1)
+    | _ => some (s% "@", Nat.add pos 1, rest0)
+  else if Nat.beq b0 35 then -- '#': #[, # (after exact 64/128-hex hashRef & #merge already tried)
+    match rest0 with
+    | .cons 91 rest1 => some (s% "#[", Nat.add pos 2, rest1)
+    | _ => some (s% "#", Nat.add pos 1, rest0)
+  else if Nat.beq b0 63 then some (s% "?", Nat.add pos 1, rest0)
+  else if Nat.beq b0 36 then -- $>, $
+    match rest0 with
+    | .cons 62 rest1 => some (s% "$>", Nat.add pos 2, rest1)
+    | _ => some (s% "$", Nat.add pos 1, rest0)
+  else if Nat.beq b0 126 then -- '~': ~~~, ~>, ~
+    match rest0 with
+    | .cons 126 (.cons 126 rest2) => some (s% "~~~", Nat.add pos 3, rest2)
+    | .cons 62 rest1 => some (s% "~>", Nat.add pos 2, rest1)
+    | _ => some (s% "~", Nat.add pos 1, rest0)
+  else if Nat.beq b0 39 then -- '' (Set.image) or single ' (for `a[i]'h` proof indexing)
+    match rest0 with
+    | .cons 39 rest1 => some (s% "''", Nat.add pos 2, rest1)
+    | _ => some (s% "'", Nat.add pos 1, rest0)
   else if Nat.beq b0 95 then some (s% "_", Nat.add pos 1, rest0)
   else none
 
 /-- Hot O(1) maximal-munch default token matcher (fast path for `(`, `)`, `:`, `:=`, `,`, `.`,
-    `{`, `}`, `=`, `=>`, `-`, `->`, `|`, `;`, with cold helpers for ops & UTF-8). -/
+    `{`, `}`, `=`, `=>`, `-`, `->`, `|`, `;`, with cold helpers for ops & UTF-8).
+    NOTE: `{` and `}` are ALWAYS lexed as single tokens (fixing the greedy `}}` bug on `.{u}}`);
+    `{{ ... }}` strict-implicit binders are parsed contextually! -/
 def matchDefaultTokenBytes (pos : Nat) : Sym → Option (Sym × Nat × Sym)
   | .nil => none
   | .cons b0 rest0 =>
@@ -223,45 +254,46 @@ def matchDefaultTokenBytes (pos : Nat) : Sym → Option (Sym × Nat × Sym)
       | .nil => some (s% ":", Nat.add pos 1, .nil)
     else if Nat.beq b0 44 then some (s% ",", Nat.add pos 1, rest0)
     else if Nat.beq b0 59 then some (s% ";", Nat.add pos 1, rest0)
-    else if Nat.beq b0 46 then -- '.': .., .{, .
+    else if Nat.beq b0 46 then -- '.': ..., .., .{, .
       match rest0 with
-      | .cons b1 rest1 =>
-        if Nat.beq b1 46 then some (s% "..", Nat.add pos 2, rest1)
-        else if Nat.beq b1 123 then some (s% ".{", Nat.add pos 2, rest1)
-        else some (s% ".", Nat.add pos 1, rest0)
-      | .nil => some (s% ".", Nat.add pos 1, .nil)
-    else if Nat.beq b0 123 then -- '{': {{, {
+      | .cons 46 rest1 =>
+        match rest1 with
+        | .cons 46 rest2 => some (s% "...", Nat.add pos 3, rest2)
+        | _ => some (s% "..", Nat.add pos 2, rest1)
+      | .cons 123 rest1 => some (s% ".{", Nat.add pos 2, rest1)
+      | _ => some (s% ".", Nat.add pos 1, rest0)
+    else if Nat.beq b0 123 then some (s% "{", Nat.add pos 1, rest0)
+    else if Nat.beq b0 125 then some (s% "}", Nat.add pos 1, rest0)
+    else if Nat.beq b0 61 then -- '=': ==>, =<<, =>, ==, =ᶠ, =ᵐ, =
       match rest0 with
-      | .cons b1 rest1 =>
-        if Nat.beq b1 123 then some (s% "{{", Nat.add pos 2, rest1)
-        else some (s% "{", Nat.add pos 1, rest0)
-      | .nil => some (s% "{", Nat.add pos 1, .nil)
-    else if Nat.beq b0 125 then -- '}': }}, }
+      | .cons 61 rest1 =>
+        match rest1 with
+        | .cons 62 rest2 => some (s% "==>", Nat.add pos 3, rest2)
+        | _ => some (s% "==", Nat.add pos 2, rest1)
+      | .cons 60 (.cons 60 rest2) => some (s% "=<<", Nat.add pos 3, rest2)
+      | .cons 62 rest1 => some (s% "=>", Nat.add pos 2, rest1)
+      | _ =>
+        match matchSymPrefix (s% "ᶠ") rest0 with
+        | some r => some (s% "=ᶠ", Nat.add pos 4, r)
+        | none =>
+          match matchSymPrefix (s% "ᵐ") rest0 with
+          | some r => some (s% "=ᵐ", Nat.add pos 4, r)
+          | none => some (s% "=", Nat.add pos 1, rest0)
+    else if Nat.beq b0 45 then -- '-': ->, -ᵥ, -
       match rest0 with
-      | .cons b1 rest1 =>
-        if Nat.beq b1 125 then some (s% "}}", Nat.add pos 2, rest1)
-        else some (s% "}", Nat.add pos 1, rest0)
-      | .nil => some (s% "}", Nat.add pos 1, .nil)
-    else if Nat.beq b0 61 then -- '=': =>, ==, =
+      | .cons 62 rest1 => some (s% "->", Nat.add pos 2, rest1)
+      | _ =>
+        match matchSymPrefix (s% "ᵥ") rest0 with
+        | some r => some (s% "-ᵥ", Nat.add pos 4, r)
+        | none => some (s% "-", Nat.add pos 1, rest0)
+    else if Nat.beq b0 124 then -- '|': |||, ||, |>, |
       match rest0 with
-      | .cons b1 rest1 =>
-        if Nat.beq b1 62 then some (s% "=>", Nat.add pos 2, rest1)
-        else if Nat.beq b1 61 then some (s% "==", Nat.add pos 2, rest1)
-        else some (s% "=", Nat.add pos 1, rest0)
-      | .nil => some (s% "=", Nat.add pos 1, .nil)
-    else if Nat.beq b0 45 then -- '-': ->, -
-      match rest0 with
-      | .cons b1 rest1 =>
-        if Nat.beq b1 62 then some (s% "->", Nat.add pos 2, rest1)
-        else some (s% "-", Nat.add pos 1, rest0)
-      | .nil => some (s% "-", Nat.add pos 1, .nil)
-    else if Nat.beq b0 124 then -- '|': ||, |>, |
-      match rest0 with
-      | .cons b1 rest1 =>
-        if Nat.beq b1 124 then some (s% "||", Nat.add pos 2, rest1)
-        else if Nat.beq b1 62 then some (s% "|>", Nat.add pos 2, rest1)
-        else some (s% "|", Nat.add pos 1, rest0)
-      | .nil => some (s% "|", Nat.add pos 1, .nil)
+      | .cons 124 rest1 =>
+        match rest1 with
+        | .cons 124 rest2 => some (s% "|||", Nat.add pos 3, rest2)
+        | _ => some (s% "||", Nat.add pos 2, rest1)
+      | .cons 62 rest1 => some (s% "|>", Nat.add pos 2, rest1)
+      | _ => some (s% "|", Nat.add pos 1, rest0)
     else if Nat.ble 194 b0 then
       matchDefaultUtf8TokenBytes pos b0 rest0
     else
@@ -364,7 +396,8 @@ def lookupDefaultInfixOpCore (b0 : Nat) (rest : Sym) : Option OperatorSpec :=
     none
 
 /-- Fast O(1) default infix operator check (rejects common delimiters `)`, `(`, `,`, `;`, `.`
-    and letters immediately without entering `lookupDefaultInfixOpCore`). -/
+    and letters immediately without entering `lookupDefaultInfixOpCore`, and falls through
+    to seeded Lean 4 + Mathlib Unicode/ASCII operators via `lookupMathlibInfixOp?`). -/
 def lookupDefaultInfixOp? (sym : Sym) (minPrec : Nat) : Option OperatorSpec :=
   match sym with
   | .nil => none
@@ -377,18 +410,28 @@ def lookupDefaultInfixOp? (sym : Sym) (minPrec : Nat) : Option OperatorSpec :=
     else
       match lookupDefaultInfixOpCore b0 rest with
       | some op => if Nat.ble minPrec op.prec then some op else none
-      | none => none
+      | none => lookupMathlibInfixOp? (.cons b0 rest) minPrec
 
 /-- Fast O(1) check whether an `.atom` symbol can start a juxtaposition argument `f arg`
-    under the default parser environment (no custom operators/notations). -/
+    under the default parser environment (including Lean 4 + Mathlib prefix/delimited/nullary atoms
+    and `fun`/`λ` lambdas!). -/
 def defaultCanStartArgAtom : Sym → Bool
   | .nil => false
   | .cons b0 rest =>
-    -- Always-yes single-byte openers: '(', '[', '{', '@', '_', '$', '`'
-    if Nat.beq b0 40 || Nat.beq b0 91 || Nat.beq b0 64 ||
-       Nat.beq b0 95 || Nat.beq b0 36 || Nat.beq b0 96 then
-      Sym.isEmpty rest || (Nat.beq b0 96 && Sym.beq rest (s% "("))
-    else if Nat.beq b0 123 then true -- '{' or '{{'
+    -- Always-yes single-byte openers: '(', '[', '@', '_', '$', '`', '?', '#', '~'
+    if Nat.beq b0 40 || Nat.beq b0 91 || Nat.beq b0 95 || Nat.beq b0 36 || Nat.beq b0 63 then
+      Sym.isEmpty rest
+    else if Nat.beq b0 64 then -- '@', '@&' (NOT '@[')
+      Sym.isEmpty rest || Sym.beq rest (s% "&")
+    else if Nat.beq b0 35 then -- '#[', '#'
+      Sym.isEmpty rest || Sym.beq rest (s% "[")
+    else if Nat.beq b0 96 then -- '`', '`('
+      Sym.isEmpty rest || Sym.beq rest (s% "(")
+    else if Nat.beq b0 126 then -- '~', '~~~' (NOT '~>')
+      Sym.isEmpty rest || Sym.beq rest (s% "~~")
+    else if Nat.beq b0 123 then true -- '{'
+    else if Nat.beq b0 46 then -- '..' or '...' (single '.' handled contextually for `.ctor`!)
+      Sym.beq rest (s% ".") || Sym.beq rest (s% "..")
     -- Always-no closers, separators, and binary ops: ')', '}', ']', ':', ';', ',', '|', '=', '-', '>', '<', '+', '*', '/', '%', '^', '\'
     else if Nat.beq b0 41 || Nat.beq b0 125 || Nat.beq b0 93 || Nat.beq b0 58 ||
             Nat.beq b0 59 || Nat.beq b0 44 || Nat.beq b0 124 || Nat.beq b0 61 ||
@@ -399,18 +442,24 @@ def defaultCanStartArgAtom : Sym → Bool
     else if Nat.beq b0 80 then Sym.beq rest (s% "rop") -- Prop
     else if Nat.beq b0 84 then Sym.beq rest (s% "ype") -- Type
     else if Nat.beq b0 83 then Sym.beq rest (s% "ort") -- Sort
-    else if Nat.beq b0 226 then -- '⟨' (226, 159, 168) is yes; all other UTF-8 ops/arrows/closers are no
-      match rest with
-      | .cons b1 (.cons b2 .nil) => Nat.beq b1 159 && Nat.beq b2 168
-      | _ => false
+    else if Nat.beq b0 206 then -- 'λ', 'λ_', 'Π', 'Σ', 'Σ''
+      Sym.beq rest (.cons 187 .nil) || Sym.beq rest (.cons 187 (.cons 95 .nil)) ||
+      Sym.beq rest (.cons 160 .nil) ||
+      Sym.beq rest (.cons 163 .nil) || Sym.beq rest (.cons 163 (.cons 39 .nil))
+    else if Nat.beq b0 226 then
+      let full := .cons b0 rest
+      Sym.beq full (s% "⟨") || Sym.beq full (s% "⦃") || isMathlibArgStartAtom full
+    else if Nat.beq b0 194 then
+      let full := .cons b0 rest
+      Sym.beq full (s% "·") || Sym.beq full (s% "±")
     else if Nat.beq b0 116 then -- 'true' yes, 'then'/'theorem' no
       Sym.beq rest (s% "rue")
-    else if Nat.beq b0 102 then -- 'false' yes, 'from'/'fun'/'forall' no
-      Sym.beq rest (s% "alse")
+    else if Nat.beq b0 102 then -- 'false' and 'fun' yes; 'from'/'forall' no
+      Sym.beq rest (s% "alse") || Sym.beq rest (s% "un")
     else if Nat.beq b0 115 then -- 'sorry' yes
       Sym.beq rest (s% "orry")
-    else if Nat.beq b0 33 then -- '!' yes (if not '!='), '!=' no
-      Sym.isEmpty rest
+    else if Nat.beq b0 33 then -- '!' and '!![' yes; '!=' no
+      Sym.isEmpty rest || Sym.beq rest (s% "![")
     else
       !(isDefaultKeyword (.cons b0 rest) || (lookupDefaultInfixOp? (.cons b0 rest) 0).isSome)
 

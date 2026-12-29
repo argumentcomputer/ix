@@ -162,24 +162,32 @@ end ParserError
 
 /-! ## `TokenCacheEntry` & `ParserState` -/
 
-/-- Single-entry token lookahead cache to avoid re-scanning tokens after backtracking. -/
+/-- Single-entry token lookahead cache to avoid re-scanning tokens after backtracking.
+    `tokCol` stores the 0-based leading indentation column when `token` starts a new line. -/
 structure TokenCacheEntry where
   valid      : Bool := false
   startPos   : Nat := 0
   stopPos    : Nat := 0
   token      : Stx := .missing
   afterBytes : Sym := .nil
+  tokCol     : Nat := 0
   deriving Repr, Inhabited
 
 /-- Pure state threaded through every parser combinator.
-    Carries `remBytes : Sym` (`ByteList`) directly so lexing and backtracking are $O(1)$! -/
+    Carries `remBytes : Sym` (`ByteList`) directly so lexing and backtracking are $O(1)$!
+    `lastTokStop` records the byte end position of the last consumed token (before trailing
+    horizontal whitespace), enabling $O(1)$ zero-whitespace checks (`Type*`, `a[i]`, `a.f`, `n#w`).
+    `currLineIndent` records the 0-based column of the first token on the current line in $O(1)$
+    for Lean 4's off-side multiline function application rule! -/
 structure ParserState where
-  stxStack : SyntaxStack := SyntaxStack.empty
-  lhsPrec  : Nat := 0
-  pos      : Nat := 0
-  remBytes : Sym := .nil
-  cache    : TokenCacheEntry := {}
-  errorMsg : Option ParserError := none
+  stxStack       : SyntaxStack := SyntaxStack.empty
+  lhsPrec        : Nat := 0
+  pos            : Nat := 0
+  remBytes       : Sym := .nil
+  cache          : TokenCacheEntry := {}
+  errorMsg       : Option ParserError := none
+  lastTokStop    : Nat := 0
+  currLineIndent : Nat := 0
   deriving Repr, Inhabited
 
 namespace ParserState
@@ -198,73 +206,74 @@ def init (bytes : Sym) : ParserState :=
 
 def restore (s : ParserState) (iniSz : Nat) (iniPos : Nat) (iniBytes : Sym) : ParserState :=
   match s with
-  | ⟨stack, lhsPrec, _, _, cache, _⟩ =>
+  | ⟨stack, lhsPrec, _, _, cache, _, lastStop, lineInd⟩ =>
     match stack.shrink iniSz with
-    | ⟨rev', len'⟩ => ⟨⟨rev', len'⟩, lhsPrec, iniPos, iniBytes, cache, none⟩
+    | ⟨rev', len'⟩ => ⟨⟨rev', len'⟩, lhsPrec, iniPos, iniBytes, cache, none, lastStop, lineInd⟩
 
 def setPos (s : ParserState) (newPos : Nat) (newBytes : Sym) : ParserState :=
   match s with
-  | ⟨stack, lhsPrec, _, _, cache, err⟩ =>
-    ⟨stack, lhsPrec, newPos, newBytes, cache, err⟩
+  | ⟨stack, lhsPrec, _, _, cache, err, lastStop, lineInd⟩ =>
+    ⟨stack, lhsPrec, newPos, newBytes, cache, err, lastStop, lineInd⟩
 
 def pushSyntax (s : ParserState) (stx : Stx) : ParserState :=
   match s with
-  | ⟨stack, lhsPrec, pos, remBytes, cache, err⟩ =>
+  | ⟨stack, lhsPrec, pos, remBytes, cache, err, lastStop, lineInd⟩ =>
     match stack.push stx with
-    | ⟨rev', len'⟩ => ⟨⟨rev', len'⟩, lhsPrec, pos, remBytes, cache, err⟩
+    | ⟨rev', len'⟩ => ⟨⟨rev', len'⟩, lhsPrec, pos, remBytes, cache, err, lastStop, lineInd⟩
 
 def popSyntax (s : ParserState) : ParserState :=
   match s with
-  | ⟨stack, lhsPrec, pos, remBytes, cache, err⟩ =>
+  | ⟨stack, lhsPrec, pos, remBytes, cache, err, lastStop, lineInd⟩ =>
     match stack.pop with
-    | ⟨rev', len'⟩ => ⟨⟨rev', len'⟩, lhsPrec, pos, remBytes, cache, err⟩
+    | ⟨rev', len'⟩ => ⟨⟨rev', len'⟩, lhsPrec, pos, remBytes, cache, err, lastStop, lineInd⟩
 
 def shrinkStack (s : ParserState) (iniSz : Nat) : ParserState :=
   match s with
-  | ⟨stack, lhsPrec, pos, remBytes, cache, err⟩ =>
+  | ⟨stack, lhsPrec, pos, remBytes, cache, err, lastStop, lineInd⟩ =>
     match stack.shrink iniSz with
-    | ⟨rev', len'⟩ => ⟨⟨rev', len'⟩, lhsPrec, pos, remBytes, cache, err⟩
+    | ⟨rev', len'⟩ => ⟨⟨rev', len'⟩, lhsPrec, pos, remBytes, cache, err, lastStop, lineInd⟩
 
 def mkNode (s : ParserState) (k : FName) (iniSz : Nat) : ParserState :=
   match s with
-  | ⟨stack, lhsPrec, pos, remBytes, cache, err⟩ =>
+  | ⟨stack, lhsPrec, pos, remBytes, cache, err, lastStop, lineInd⟩ =>
     if err.isSome && Nat.beq stack.len iniSz then
       match stack.push .missing with
-      | ⟨rev', len'⟩ => ⟨⟨rev', len'⟩, lhsPrec, pos, remBytes, cache, err⟩
+      | ⟨rev', len'⟩ => ⟨⟨rev', len'⟩, lhsPrec, pos, remBytes, cache, err, lastStop, lineInd⟩
     else
       let count := Nat.sub stack.len iniSz
       match SyntaxStack.popTopNStx count stack.rev .snil with
       | (children, restRev) =>
         let newStack : SyntaxStack :=
           ⟨Stx.node .none k children :: restRev, Nat.add iniSz 1⟩
-        ⟨newStack, lhsPrec, pos, remBytes, cache, err⟩
+        ⟨newStack, lhsPrec, pos, remBytes, cache, err, lastStop, lineInd⟩
 
 def mkTrailingNode (s : ParserState) (k : FName) (iniSz : Nat) (lhsPrec : Nat) : ParserState :=
   match s with
-  | ⟨stack, _, pos, remBytes, cache, err⟩ =>
+  | ⟨stack, _, pos, remBytes, cache, err, lastStop, lineInd⟩ =>
     let baseSz := Nat.sub iniSz 1
     let count := Nat.sub stack.len baseSz
     match SyntaxStack.popTopNStx count stack.rev .snil with
     | (children, restRev) =>
       let newStack : SyntaxStack :=
         ⟨Stx.node .none k children :: restRev, Nat.add baseSz 1⟩
-      ⟨newStack, lhsPrec, pos, remBytes, cache, err⟩
+      ⟨newStack, lhsPrec, pos, remBytes, cache, err, lastStop, lineInd⟩
 
 def setError (s : ParserState) (e : ParserError) : ParserState :=
   match s with
-  | ⟨stack, lhsPrec, pos, remBytes, cache, _⟩ => ⟨stack, lhsPrec, pos, remBytes, cache, some e⟩
+  | ⟨stack, lhsPrec, pos, remBytes, cache, _, lastStop, lineInd⟩ =>
+    ⟨stack, lhsPrec, pos, remBytes, cache, some e, lastStop, lineInd⟩
 
 def mkError (s : ParserState) (expected : Sym) : ParserState :=
   match s with
-  | ⟨stack, lhsPrec, pos, remBytes, cache, _⟩ =>
+  | ⟨stack, lhsPrec, pos, remBytes, cache, _, lastStop, lineInd⟩ =>
     match stack.push .missing with
     | ⟨rev', len'⟩ =>
-      ⟨⟨rev', len'⟩, lhsPrec, pos, remBytes, cache, some { pos := pos, expected := [expected] }⟩
+      ⟨⟨rev', len'⟩, lhsPrec, pos, remBytes, cache, some { pos := pos, expected := [expected] }, lastStop, lineInd⟩
 
 def mkUnexpectedError (s : ParserState) (msg : Sym) (expected : List Sym := []) : ParserState :=
   match s with
-  | ⟨stack, lhsPrec, pos, remBytes, cache, _⟩ =>
-    ⟨stack, lhsPrec, pos, remBytes, cache, some { pos := pos, unexpected := msg, expected := expected }⟩
+  | ⟨stack, lhsPrec, pos, remBytes, cache, _, lastStop, lineInd⟩ =>
+    ⟨stack, lhsPrec, pos, remBytes, cache, some { pos := pos, unexpected := msg, expected := expected }, lastStop, lineInd⟩
 
 def mkEOIError (s : ParserState) (expected : List Sym := []) : ParserState :=
   s.mkUnexpectedError (s% "unexpected end of input") expected
@@ -272,10 +281,10 @@ def mkEOIError (s : ParserState) (expected : List Sym := []) : ParserState :=
 def mkErrorAt (s : ParserState) (expected : Sym) (errPos : Nat) (iniSz : Nat)
     (iniBytes : Sym) : ParserState :=
   match s with
-  | ⟨stack, lhsPrec, _, _, cache, _⟩ =>
+  | ⟨stack, lhsPrec, _, _, cache, _, lastStop, lineInd⟩ =>
     match (stack.shrink iniSz).push .missing with
     | ⟨rev', len'⟩ =>
-      ⟨⟨rev', len'⟩, lhsPrec, errPos, iniBytes, cache, some { pos := errPos, expected := [expected] }⟩
+      ⟨⟨rev', len'⟩, lhsPrec, errPos, iniBytes, cache, some { pos := errPos, expected := [expected] }, lastStop, lineInd⟩
 
 end ParserState
 
@@ -416,12 +425,42 @@ def expandTopMacroPure : Nat → List MacroRule → Stx → Stx
       | some stx' => expandTopMacroPure fuel rules stx'
       | none      => stx
 
-/-- Pure parser environment holding token trie, reserved keywords, operators, and mixfix notations. -/
-structure IxParserEnv where
-  tokens    : Trie Sym
-  keywords  : Trie Bool
+/-- Visibility scope of a dynamic notation/operator/macro declaration. -/
+inductive NotationVisibility where
+  | globalVis
+  | localVis
+  | scopedVis (ns? : Option FName := none)
+  deriving BEq, Repr, Inhabited
+
+/-- Rollback snapshot frame pushed on `section` / `namespace` and popped on `end`. -/
+structure NotationScopeFrame where
+  scopeName      : FName := .anon
+  isNamespace    : Bool := false
+  savedTokens    : Trie Sym := Trie.empty
+  savedOperators : List OperatorSpec := []
+  savedNotations : List NotationRule := []
+  savedCurrNs    : FName := .anon
+  deriving Repr, Inhabited
+
+/-- Scoped notation/operator bucket keyed by namespace (activated by `open scoped Ns`). -/
+structure ScopedNotationBucket where
+  ns        : FName
   operators : List OperatorSpec := []
   notations : List NotationRule := []
+  tokens    : List Sym := []
+  deriving Repr, Inhabited
+
+/-- Pure, deterministic, rollback-safe parser environment holding token trie, reserved
+    keywords, dynamic operators, mixfix notations, section/namespace rollback stack,
+    and namespace-keyed `scoped` notation buckets. -/
+structure IxParserEnv where
+  tokens        : Trie Sym
+  keywords      : Trie Bool
+  operators     : List OperatorSpec := []
+  notations     : List NotationRule := []
+  scopeStack    : List NotationScopeFrame := []
+  scopedBuckets : List ScopedNotationBucket := []
+  currNs        : FName := .anon
   deriving Repr, Inhabited
 
 namespace IxParserEnv
@@ -430,11 +469,14 @@ namespace IxParserEnv
 
 end IxParserEnv
 
-/-- Reader context for `ParserFn`. -/
+/-- Reader context for `ParserFn`. `inNorm` / `inAbs` track whether we are inside `‖ ... ‖` or
+    `| ... |` so a closing `‖` / `|` is never misread as a nested argument delimiter! -/
 structure IxParserContext where
   inputCtx : InputContext
   env      : IxParserEnv
   prec     : Nat := 0
+  inNorm   : Bool := false
+  inAbs    : Bool := false
   deriving Repr, Inhabited
 
 /-- A pure, total parser combinator. -/
