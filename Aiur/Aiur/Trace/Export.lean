@@ -175,6 +175,58 @@ structure Replay (F : Type) where
   /-- The final chip this replay reproduces, before comparison with the layout. -/
   chip : Circuit.Chip F
   columns : List Nat
+  /-- Post-propagation materialized degree-2 lookup-argument expressions (in
+  pre-materialization physical column coordinates `0 ..< columns.length`). -/
+  matAssigns : List (Circuit.ArithExpr F) := []
+
+/-- Companion logical witness steps, physical column writes, and total logical
+witness count for any post-propagation materialized lookup arguments in `replay`.
+Returns `(extraSteps, extraWrites, totalRoles)` and is empty/identity when
+`replay.matAssigns.isEmpty`. -/
+def Replay.matPlan [Field F] [DecidableEq F] (replay : Replay F) :
+    Array (Step F) × List (Nat × Nat × Circuit.ArithExpr F) × Nat :=
+  if replay.matAssigns.isEmpty then
+    (#[], [], replay.degree.chip.roles.size)
+  else Id.run do
+    let baseRole := replay.degree.chip.roles.size
+    let wProp := replay.columns.length
+    let colsArr := replay.columns.toArray
+    let mut nextRole := baseRole
+    let mut colExpr : Std.HashMap Nat (Circuit.ArithExpr F) := {}
+    let mut extraSteps : Array (Step F) := #[]
+    for e in replay.matAssigns do
+      for c in Polynomial.vars e do
+        if !colExpr.contains c then
+          let old := colsArr[c]?.getD 0
+          let occ := replay.layout.occupants[old]?.getD []
+          match occ with
+          | [] => colExpr := colExpr.insert c (.const 0)
+          | [id] =>
+            match replay.degree.chip.roles[id]? with
+            | some (.auxiliary scope) =>
+              let tmp := nextRole
+              nextRole := nextRole + 1
+              extraSteps := extraSteps.push (Step.mk scope (.assign [tmp] [.var id]))
+              colExpr := colExpr.insert c (.var tmp)
+            | _ =>
+              colExpr := colExpr.insert c (.var id)
+          | ids =>
+            let tmp := nextRole
+            nextRole := nextRole + 1
+            for id in ids do
+              let scope := match replay.degree.chip.roles[id]? with
+                | some (.auxiliary s) => s
+                | _ => 0
+              extraSteps := extraSteps.push (Step.mk scope (.assign [tmp] [.var id]))
+            colExpr := colExpr.insert c (.var tmp)
+    let mut extraWritesRev : List (Nat × Nat × Circuit.ArithExpr F) := []
+    for (e, j) in replay.matAssigns.zipIdx do
+      let matRole := nextRole
+      nextRole := nextRole + 1
+      let lifted := Polynomial.subst (fun c => colExpr.getD c (.const 0)) e
+      extraSteps := extraSteps.push (Step.mk 0 (.assign [matRole] [lifted]))
+      extraWritesRev := (wProp + j, matRole, .const 1) :: extraWritesRev
+    (extraSteps, extraWritesRev.reverse, nextRole)
 
 def replayFunctionFromSource [Field F] [DecidableEq F] (config : Config)
     (source : Compiler.Result F) : Except String (Replay F) := do
@@ -185,11 +237,21 @@ def replayFunctionFromSource [Field F] [DecidableEq F] (config : Config)
   let degree ← Degree.boundState config simplified
   let layout := allocateColumns config degree.chip
   let merged := (LookupMerging.run config degree.chip layout).chip
-  if config.propagateValues then
-    let (propagated, columns) ← Propagation.runWithColumns merged
-    return ⟨source, degree, layout, propagated.chip, columns⟩
+  let (propChip, columns) ←
+    if config.propagateValues then
+      let (propagated, columns) ← Propagation.runWithColumns merged
+      pure (propagated.chip, columns)
+    else
+      pure (merged, List.range merged.numVars)
+  if hwf : propChip.wellFormed = true then
+    let (matChecked, matAssigns) :=
+      if config.mergeLookups && !degree.chip.choices.isEmpty then
+        MaterializeLookupArgs.run propChip hwf
+      else
+        (.identity propChip, [])
+    return ⟨source, degree, layout, matChecked.chip, columns, matAssigns⟩
   else
-    return ⟨source, degree, layout, merged, List.range merged.numVars⟩
+    return ⟨source, degree, layout, propChip, columns, []⟩
 
 def replayFunction [Field F] [DecidableEq F] (program : Program F) (config : Config)
     (func : Function F) (validateInputs : Bool := true) : Except String (Replay F) := do
@@ -202,7 +264,7 @@ its companion metadata. -/
 def putFunctionOf [Field F] [DecidableEq F] (encode : F → Nat) (config : Config)
     (func : Function F) (replay : Replay F) (layout : LaidOutChip F) (representative : String)
     (bytecode : Execution.Function F) : PoolM Unit := do
-  let ⟨source, degree, replayed, chip, columns⟩ := replay
+  let ⟨source, degree, replayed, chip, columns, matAssigns⟩ := replay
   unless degree.chip == layout.logical do throw s!"trace logical layout mismatch in {func.name}"
   unless replayed == layout.layout do throw s!"trace column allocation mismatch in {func.name}"
   unless chip == layout.chip do
@@ -211,17 +273,19 @@ def putFunctionOf [Field F] [DecidableEq F] (encode : F → Nat) (config : Confi
   let hintPCs := bytecode.code.toList.zipIdx.filterMap fun (op, pc) =>
     match op with | .hint .. => some pc | _ => none
   unless source.hints == hintPCs.length do throw s!"trace hint occurrence mismatch in {func.name}"
+  let (matSteps, matWrites, totalRoles) :=
+    Replay.matPlan ⟨source, degree, replayed, chip, columns, matAssigns⟩
   let steps := source.steps ++ (degree.cache.reverse.map fun (scope, value, dest) =>
-    Step.mk scope (.assign [dest] [value])).toArray
-  let writes := columns.zipIdx.flatMap fun (old, column) =>
+    Step.mk scope (.assign [dest] [value])).toArray ++ matSteps
+  let writes := (columns.zipIdx.flatMap fun (old, column) =>
     (layout.layout.occupants[old]?.getD []).map fun id =>
       let guard := match degree.chip.roles[id]? with
         | some (.auxiliary scope) => source.chip.activation scope
         | _ => .const 1
-      (column, id, guard)
+      (column, id, guard)) ++ matWrites
   str func.name
   str representative
-  nat degree.chip.roles.size
+  nat totalRoles
   nats (source.chip.inputs.flatMap WireValue.words)
   nats source.chip.output.words
   arrayP steps fun step => do
@@ -988,12 +1052,12 @@ private def layoutAndReplayFromSrc [Field F] [DecidableEq F]
   if perChipDegreeBudget then
     let (chosenCfg, laid, _) ←
       DegreeBudget.layOutQuotientAwareWithReplay src.chip logBlowup config extDegree isZk
-    let replay : Replay F := ⟨src, laid.degreeState, laid.layout, laid.chip, laid.columns⟩
+    let replay : Replay F := ⟨src, laid.degreeState, laid.layout, laid.chip, laid.columns, laid.matAssigns⟩
     pure (laid.toCheckedLayout.toLaidOutChip, replay, chosenCfg.maxDegree)
   else
     let pre ← preDegree config src.chip
     let laid ← checkedLayOutFromPreWithReplay config src.chip pre
-    let replay : Replay F := ⟨src, laid.degreeState, laid.layout, laid.chip, laid.columns⟩
+    let replay : Replay F := ⟨src, laid.degreeState, laid.layout, laid.chip, laid.columns, laid.matAssigns⟩
     pure (laid.toCheckedLayout.toLaidOutChip, replay, config.maxDegree)
 
 private theorem layoutAndReplayFromSrc_checked [Field F] [DecidableEq F]
