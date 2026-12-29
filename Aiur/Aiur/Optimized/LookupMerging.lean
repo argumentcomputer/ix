@@ -123,6 +123,50 @@ def mergeMin (minSize : Nat) (ctx : Context F) (calls : ctx.CallsBounded)
   inputTypes := rfl
   outputType := rfl
 
+def mergedChipDeg1 (ctx : Context F) (calls : ctx.CallsBounded)
+    (cells : ctx.CellsBounded) : Circuit.Chip F :=
+  { emitChip ctx.logical ctx.layout with
+    sends := (mergeCallsDeg1 (ctx.calls calls)).map CallSlot.emit
+    memory := (mergeMemoryDeg1 (ctx.cells cells)).map Payload.emitMemory }
+
+theorem mergedChipDeg1_valid (ctx : Context F) (calls : ctx.CallsBounded)
+    (cells : ctx.CellsBounded) (rom : WireROM F) (a : Witness → F) :
+    (mergedChipDeg1 ctx calls cells).ValidAssignment rom a ↔
+      (emitChip ctx.logical ctx.layout).ValidAssignment rom a := by
+  unfold Circuit.Chip.ValidAssignment
+  apply and_congr_right
+  intro valid
+  change ctx.Valid a at valid
+  simp only [mergedChipDeg1, List.forall_mem_map]
+  change memoryValid rom a (mergeMemoryDeg1 (ctx.cells cells)) ↔ _
+  rw [mergeMemoryDeg1_valid _ valid]
+  rw [← ctx.cells_emit cells]
+  simp only [memoryValid, List.forall_mem_map]
+
+theorem mergedChipDeg1_claims (ctx : Context F) (calls : ctx.CallsBounded)
+    (cells : ctx.CellsBounded) {a : Witness → F} (valid : ctx.Valid a) :
+    ((mergedChipDeg1 ctx calls cells).requirements a).Perm
+      ((emitChip ctx.logical ctx.layout).requirements a) := by
+  unfold Circuit.Chip.requirements
+  change ((List.map CallSlot.emit (mergeCallsDeg1 (ctx.calls calls))).filterMap _).Perm _
+  rw [emitCalls_claims, ← ctx.calls_emit calls, emitCalls_claims]
+  exact mergeCallsDeg1_claims _ valid
+
+def mergeDeg1 (ctx : Context F) (calls : ctx.CallsBounded)
+    (cells : ctx.CellsBounded) : Propagation.Checked (emitChip ctx.logical ctx.layout) where
+  chip := mergedChipDeg1 ctx calls cells
+  equivalent := by
+    constructor
+    · intro rom a valid
+      exact ⟨a, (mergedChipDeg1_valid ctx calls cells rom a).mpr valid, rfl,
+        mergedChipDeg1_claims ctx calls cells valid.1⟩
+    · intro rom a valid
+      have original := (mergedChipDeg1_valid ctx calls cells rom a).mp valid
+      exact ⟨a, original, rfl, (mergedChipDeg1_claims ctx calls cells original.1).symm⟩
+  name_eq := rfl
+  inputTypes := rfl
+  outputType := rfl
+
 set_option synthInstance.maxSize 4096 in
 private def decidableAllBoolean (logical : ScopedChip F) :
     Decidable (∀ scope ∈ List.range logical.scopes.size,
@@ -305,10 +349,13 @@ private def retuneShape (userMax : Nat) (degs : List (Nat × Nat))
       else (bestCost, bestS2, bestQ)) (initCost, initS2, initQ)
   (bestS2, bestQ)
 
-/-- Predict MultiSTARK v6 (`blowup = 4`, `extDeg = 3`) `(stage2Width, quotientDeg)`
-under `lookup_groups::retune` (`FftDominance`) for `Activation.compile c`. -/
-private def chipRetuneShape (c : Circuit.Chip F) (blowup : Nat := 4) (extDeg : Nat := 3) :
-    Nat × Nat :=
+/-- Predict MultiSTARK v7 (`blowup = 4`, `extDeg = 5`) `(stage2Width, quotientDeg)`
+under `lookup_groups::retune` (`FftDominance`) for `k` lanes of `Activation.compile c`.
+Using `k = 12` (`lcm(1, 2, 3, 4)`) removes single-lane remainder-bucket masking so
+degree-2 lookup poisoning that would drop `g = 4 → 3` or `3 → 2` on vectorized chips
+is visible immediately during lookup-merging selection. -/
+private def chipRetuneShapeK (c : Circuit.Chip F) (k : Nat := 1)
+    (blowup : Nat := 4) (extDeg : Nat := 5) : Nat × Nat :=
   let userMax := max 2 (c.constraints.foldl (fun acc p => max acc p.degree) 0)
   let recvArgDeg :=
     let inDeg := if c.inputs.any (fun w => !w.words.isEmpty) then 1 else 0
@@ -322,18 +369,25 @@ private def chipRetuneShape (c : Circuit.Chip F) (blowup : Nat := 4) (extDeg : N
     let argDeg := m.value.words.foldl (fun d p => max d p.degree) m.address.degree
     let enDeg := if m.enable == .const 0 then 0 else max 1 m.enable.degree
     (enDeg, argDeg)
-  retuneShape userMax ((1, recvArgDeg) :: sendDegs ++ memDegs) blowup extDeg
+  let baseDegs := (1, recvArgDeg) :: sendDegs ++ memDegs
+  let degs := if k ≤ 1 then baseDegs else (List.replicate k baseDegs).flatten
+  retuneShape userMax degs blowup extDeg
 
-/-- Per-row MultiSTARK v6 FFT cost key `(w1Eff + s2 + 3 * q, q, s2, lookups, w1Eff)`
-used to gate accepting lookup merges and branch-output replacements against
-`.identity original` so deg-2 poisoning never increases `W2` or FFT cost. -/
+/-- Per-row MultiSTARK v7 FFT cost key combining `K = 1` scalar and `K = 12`
+asymptotic multi-lane retune shapes (`extDeg = 5`, `blowup = 4`), so deg-2 lookup
+poisoning cannot hide in a `K = 1` remainder bucket and degrade vectorized chips. -/
 private def candidateCostKey (c : Circuit.Chip F) (w1Saved : Nat) :
     Nat × Nat × Nat × Nat × Nat :=
-  let (s2, q) := chipRetuneShape c
-  let w1Eff := c.numVars - w1Saved
-  let totalColSlope := w1Eff + s2 + 3 * q
+  let (s2_1, q_1) := chipRetuneShapeK c 1 4 5
   let lookups := c.sends.length + c.memory.length
-  (totalColSlope, q, s2, lookups, w1Eff)
+  let (s2_12, q_12) :=
+    if c.numVars ≤ 160 && lookups ≤ 64 then chipRetuneShapeK c 12 4 5
+    else (12 * s2_1, q_1)
+  let w1Eff := c.numVars - w1Saved
+  let totalColSlope1 := w1Eff + s2_1 + 5 * q_1
+  let totalColSlope12 := 12 * w1Eff + s2_12 + 5 * q_12
+  let score := 12 * totalColSlope1 + totalColSlope12
+  (score, q_12, s2_12, lookups, w1Eff)
 
 private def costKeyLt (a b : Nat × Nat × Nat × Nat × Nat) : Bool :=
   a.1 < b.1 ||
@@ -378,12 +432,34 @@ def runWithControl (config : Config) (logical : ScopedChip F) (layout : ColumnLa
                   origOut.chip.maxLookupGuardDegree ≤ 1 then
                 pick best0 origOut (if config.propagateValues then origFacts.length else 0)
               else best0
+          let mergedDeg1 := mergeDeg1 ctx calls cells
+          let best1a :=
+            if mergedDeg1.chip.stats.maxLookupDegree ≤ 2 &&
+                mergedDeg1.chip.maxLookupGuardDegree ≤ 1 then
+              pick best1 mergedDeg1 0
+            else best1
+          let mergedDeg1Facts := outputFacts ctx mergedDeg1.chip rfl
+          let best1b :=
+            if mergedDeg1Facts.isEmpty then best1a
+            else
+              let outputs := replaceOutputs mergedDeg1.chip mergedDeg1Facts
+              if outputs.chip.stats.maxConstraintDegree ≤ config.maxDegree &&
+                  outputs.chip.stats.maxLookupDegree ≤ 2 &&
+                  outputs.chip.maxLookupGuardDegree ≤ 1 then
+                let combined : Propagation.Checked original := {
+                  chip := outputs.chip
+                  equivalent := mergedDeg1.equivalent.trans outputs.equivalent
+                  name_eq := outputs.name_eq.trans mergedDeg1.name_eq
+                  inputTypes := outputs.inputTypes.trans mergedDeg1.inputTypes
+                  outputType := outputs.outputType.trans mergedDeg1.outputType }
+                pick best1a combined (if config.propagateValues then mergedDeg1Facts.length else 0)
+              else best1a
           let mergedGe3 := mergeMin 3 ctx calls cells
           let best2a :=
             if mergedGe3.chip.stats.maxLookupDegree ≤ 2 &&
                 mergedGe3.chip.maxLookupGuardDegree ≤ 1 then
-              pick best1 mergedGe3 0
-            else best1
+              pick best1b mergedGe3 0
+            else best1b
           let mergedGe3Facts := outputFacts ctx mergedGe3.chip rfl
           let best2b :=
             if mergedGe3Facts.isEmpty then best2a

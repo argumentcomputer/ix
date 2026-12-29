@@ -124,6 +124,73 @@ mutual
   termination_by sizeOf ps
 end
 
+mutual
+  theorem patBindsName_false_patternTypes_none {decls : Declarations} {caller name : String}
+      {pat : Pattern α} {ty : Ty} {bs : List (String × Ty)}
+      (ht : patternTypes decls caller pat ty = .ok bs) (hnb : patBindsName name pat = false) :
+      bs.find? (·.1 == name) = none := by
+    cases pat with
+    | wildcard =>
+        simp only [patternTypes, pure, Except.pure, Except.ok.injEq] at ht
+        subst ht; rfl
+    | literal _ =>
+        simp only [patternTypes] at ht
+        obtain ⟨⟨⟩, _, hret⟩ := except_bind_ok.mp ht
+        simp only [pure, Except.pure, Except.ok.injEq] at hret
+        subst hret; rfl
+    | bind n =>
+        simp only [patBindsName] at hnb
+        simp only [patternTypes, pure, Except.pure, Except.ok.injEq] at ht
+        subst ht
+        simp [hnb]
+    | tuple ps =>
+        cases ty with
+        | tuple ts =>
+            simp only [patternTypes] at ht
+            split at ht
+            · cases ht
+            · exact patBindsNameList_false_patternTypes_none ht (by simpa [patBindsName] using hnb)
+        | field | ptr | enum => simp [patternTypes] at ht
+    | construct e c ps =>
+        simp only [patternTypes] at ht
+        obtain ⟨⟨⟩, _, h1⟩ := except_bind_ok.mp ht
+        cases hfc : decls.findConstructor? e c with
+        | none => simp [hfc] at h1
+        | some defn =>
+            simp only [hfc] at h1
+            split at h1
+            · cases h1
+            · exact patBindsNameList_false_patternTypes_none h1 (by simpa [patBindsName] using hnb)
+  termination_by sizeOf pat
+
+  theorem patBindsNameList_false_patternTypes_none {decls : Declarations} {caller name : String}
+      {ps : List (Pattern α)} {ts : List Ty} {bs : List (String × Ty)}
+      (ht : patternTypesList decls caller ps ts = .ok bs)
+      (hnb : patBindsNameList name ps = false) :
+      bs.find? (·.1 == name) = none := by
+    cases ps with
+    | nil =>
+        cases ts with
+        | nil =>
+            simp only [patternTypesList, pure, Except.pure, Except.ok.injEq] at ht
+            subst ht; rfl
+        | cons _ _ => simp [patternTypesList] at ht
+    | cons p rest =>
+        cases ts with
+        | nil => simp [patternTypesList] at ht
+        | cons t tre =>
+            simp only [patBindsNameList, Bool.or_eq_false_iff] at hnb
+            simp only [patternTypesList] at ht
+            obtain ⟨b₁, h₁, h1⟩ := except_bind_ok.mp ht
+            obtain ⟨b₂, h₂, h2⟩ := except_bind_ok.mp h1
+            simp only [pure, Except.pure, Except.ok.injEq] at h2
+            subst h2
+            rw [List.find?_append, patBindsName_false_patternTypes_none h₁ hnb.1,
+              patBindsNameList_false_patternTypes_none h₂ hnb.2]
+            rfl
+  termination_by sizeOf ps
+end
+
 theorem EnvAgreeOn.environmentTypes {expr : Expr F} {env₁ env₂ : Environment F}
     (h : EnvAgreeOn expr env₁ env₂) :
     EnvAgreeOn expr (Aiur.environmentTypes env₁) (Aiur.environmentTypes env₂) := by
@@ -412,7 +479,7 @@ private theorem simplifySingleArm_inferType {program : Program F} {caller : Stri
       obtain ⟨⟨⟩, hca, hret⟩ := except_bind_ok.mp hrest
       obtain rfl := except_pure_ok.mp hret
       have hlet : inferType program caller locals (.letValue pat scrutinee body) = .ok rty := by
-        simp [inferType, hscrut, hcp, hbody, bind, Except.bind, pure, Except.pure]
+        simp [inferType, hscrut, hcp, hbody, bind, Except.bind]
       cases rest with
       | nil => exact hlet
       | cons a₂ rest' =>
@@ -469,7 +536,7 @@ private theorem checkArms_of_forall {program : Program F} {caller : String}
       rcases a with ⟨p, b⟩
       obtain ⟨bs, hcp, hb⟩ := h p b List.mem_cons_self
       have hrest := ih (fun pat body hm => h pat body (List.mem_cons_of_mem _ hm))
-      simp [checkArms, hcp, hb, requireType, hrest, bind, Except.bind, pure, Except.pure]
+      simp [checkArms, hcp, hb, requireType, hrest, bind, Except.bind]
 
 theorem matchValue_inferType_iff {program : Program F} {caller : String}
     {locals : List (String × Ty)} {scrut : Expr F} {arms : List (Pattern F × Expr F)} {rty : Ty} :
@@ -489,7 +556,7 @@ theorem matchValue_inferType_iff {program : Program F} {caller : String}
         obtain ⟨⟨⟩, hca, hret⟩ := except_bind_ok.mp h2
         obtain rfl := except_pure_ok.mp hret
         exact ⟨List.cons_ne_nil _ _, sty, hscrut,
-          by simp [checkArms, hcp, hb, requireType, hca, bind, Except.bind, pure, Except.pure]⟩
+          by simp [checkArms, hcp, hb, requireType, hca, bind, Except.bind]⟩
   · rintro ⟨hne, sty, hscrut, hca⟩
     cases arms with
     | nil => exact absurd rfl hne
@@ -652,7 +719,66 @@ theorem fuseArms_checkArms [DecidableEq F] {program : Program F} {caller : Strin
             rw [inferType_env_congr (EnvAgreeOn.cons_of_not_mentions (hnm b hEl))]
             exact hselT
       have hrest := ih hInRest
-      simp [checkArms, hcp, houtBody, requireType, hrest, bind, Except.bind, pure, Except.pure]
+      simp [checkArms, hcp, houtBody, requireType, hrest, bind, Except.bind]
+
+theorem fuseTuple3Arms_checkArms [DecidableEq F] {program : Program F} {caller : String}
+    {locals : List (String × Ty)} {xTy tTag t1 t2 resTy : Ty}
+    {h b r : String} {innerArms outerArms fusedArms : List (Pattern F × Expr F)}
+    (hhb : h ≠ b) (hhr : h ≠ r) (hbr : b ≠ r)
+    (hrel : List.Forall₂ (FuseTuple3Rel h b r outerArms) innerArms fusedArms)
+    (hIn : checkArms program caller locals xTy (.tuple [tTag, t1, t2]) innerArms = .ok ())
+    (hOut : checkArms program caller ((h, tTag) :: (b, t1) :: (r, t2) :: locals) tTag resTy outerArms = .ok ()) :
+    checkArms program caller locals xTy resTy fusedArms = .ok () := by
+  induction hrel with
+  | nil => simp [checkArms, pure, Except.pure]
+  | @cons inArm outArm inRest outRest hhead htail ih =>
+      rcases inArm with ⟨p₁, b₁⟩
+      rcases outArm with ⟨p₂, b₂⟩
+      rcases hhead with ⟨hpEq, eTag, e1, e2, v, outerBody, hb1, hb2, hv, houter, hnm, hnc⟩
+      dsimp only at hpEq hb1 hb2 hv houter hnm hnc
+      subst hpEq hb1 hb2
+      simp only [checkArms] at hIn
+      obtain ⟨pbs, hcp, h1⟩ := except_bind_ok.mp hIn
+      obtain ⟨bt, htupl, h2⟩ := except_bind_ok.mp h1
+      obtain ⟨⟨⟩, hreq, hInRest⟩ := except_bind_ok.mp h2
+      have hbt := requireType_ok hreq
+      subst hbt
+      simp only [inferType, inferTypes] at htupl
+      obtain ⟨ts, hts, hret⟩ := except_bind_ok.mp htupl
+      simp only [pure, Except.pure, Except.ok.injEq, Ty.tuple.injEq] at hret
+      subst hret
+      obtain ⟨tA, heTag, hts1⟩ := except_bind_ok.mp hts
+      obtain ⟨ts1, hts1', hret1⟩ := except_bind_ok.mp hts1
+      simp only [pure, Except.pure, Except.ok.injEq] at hret1
+      obtain ⟨tB, he1, hts2⟩ := except_bind_ok.mp hts1'
+      obtain ⟨ts2, hts2', hret2⟩ := except_bind_ok.mp hts2
+      simp only [pure, Except.pure, Except.ok.injEq] at hret2
+      obtain ⟨tC, he2, hts3⟩ := except_bind_ok.mp hts2'
+      obtain ⟨ts3, hts3', hret3⟩ := except_bind_ok.mp hts3
+      simp only [pure, Except.pure, Except.ok.injEq] at hret3
+      simp only [pure, Except.pure, Except.ok.injEq] at hts3'
+      subst hts3'; subst hret3; subst hret2
+      injection hret1 with hEqA hrest1
+      injection hrest1 with hEqB hrest2
+      injection hrest2 with hEqC _
+      subst hEqA; subst hEqB; subst hEqC
+      obtain ⟨hvty, hvwf⟩ := exprToConstValue_wellTyped hv heTag
+      have hselT := checkArms_selected (by rw [hvty]; exact hOut) hvwf houter
+      simp only [environmentTypes, List.map_nil, List.nil_append] at hselT
+      have hAgree : EnvAgreeOn outerBody
+          ((b, tB) :: (r, tC) :: (pbs ++ locals))
+          ((h, tA) :: (b, tB) :: (r, tC) :: locals) :=
+        envAgreeOn_tuple3_fused hhb hhr hbr hnm fun name hnb hnr hm =>
+          patBindsName_false_patternTypes_none (checkPattern_types hcp)
+            (patNoCapture_not_binds hnc hnb hnr hm)
+      have houtBody : inferType program caller ((b, tB) :: (r, tC) :: (pbs ++ locals)) outerBody = .ok resTy := by
+        rw [inferType_env_congr hAgree]; exact hselT
+      have hLetT : inferType program caller (pbs ++ locals)
+          (.letValue (.tuple [.bind b, .bind r]) (.tuple [e1, e2]) outerBody) = .ok resTy := by
+        simp [inferType, inferTypes, he1, he2, checkPattern, patternTypes, patternTypesList,
+          findDuplicate, Ne.symm hbr, houtBody, bind, Except.bind, pure, Except.pure]
+      have hrest := ih hInRest
+      simp [checkArms, hcp, hLetT, requireType, hrest, bind, Except.bind]
 
 /-! ## 9. Type Preservation (`simplify_inferType`) -/
 
@@ -740,7 +866,214 @@ private theorem simplifyLet_inferType [DecidableEq F] {program : Program F} {cal
             binary | assertEq | ptrEq | call => exact ht
       | literal | var | tuple | construct | project | letValue | store | load | hint | neg |
         binary | assertEq | ptrEq | call => exact ht
-  | wildcard | literal _ | tuple _ | construct _ _ _ => exact ht
+  | wildcard | literal _ | construct _ _ _ => exact ht
+  | tuple ps =>
+      cases ps with
+      | nil => exact ht
+      | cons p0 ps1 =>
+          cases p0 with
+          | wildcard | literal _ | tuple _ | construct _ _ _ => exact ht
+          | bind h =>
+              cases ps1 with
+              | nil => exact ht
+              | cons p1 ps2 =>
+                  cases p1 with
+                  | wildcard | literal _ | tuple _ | construct _ _ _ => exact ht
+                  | bind b =>
+                      cases ps2 with
+                      | nil => exact ht
+                      | cons p2 ps3 =>
+                          cases p2 with
+                          | wildcard | literal _ | tuple _ | construct _ _ _ => exact ht
+                          | bind r =>
+                              cases ps3 with
+                              | cons _ _ => exact ht
+                              | nil =>
+                                  cases val with
+                                  | literal | var | tuple | construct | project | store |
+                                    load | hint | neg | binary | assertEq | ptrEq | call =>
+                                      exact ht
+                                  | matchValue x innerArms =>
+                                      cases body with
+                                      | literal | var | tuple | construct | project | letValue | store |
+                                        load | hint | neg | binary | assertEq | ptrEq | call => exact ht
+                                      | matchValue scrutOut outerArms =>
+                                          cases scrutOut with
+                                          | literal | tuple | construct | project | letValue | store |
+                                            load | hint | neg | binary | assertEq | ptrEq | call |
+                                            matchValue => exact ht
+                                          | var h' =>
+                                              dsimp only
+                                              split
+                                              · rename_i hheq
+                                                have hhEq : h = h' := beq_iff_eq.mp hheq
+                                                subst hhEq
+                                                cases hf : fuseTuple3Arms h b r innerArms outerArms with
+                                                | none => exact ht
+                                                | some fused =>
+                                                    unfold inferType at ht
+                                                    obtain ⟨vt, hvalT, hrest⟩ := except_bind_ok.mp ht
+                                                    obtain ⟨bs, hcp, hbodyT⟩ := except_bind_ok.mp hrest
+                                                    cases vt with
+                                                    | field | ptr _ | enum _ =>
+                                                        simp [checkPattern, patternTypes, bind, Except.bind] at hcp
+                                                    | tuple ts =>
+                                                        cases ts with
+                                                        | nil => simp [checkPattern, patternTypes, bind, Except.bind] at hcp
+                                                        | cons tTag ts1 =>
+                                                            cases ts1 with
+                                                            | nil => simp [checkPattern, patternTypes, bind, Except.bind] at hcp
+                                                            | cons t1 ts2 =>
+                                                                cases ts2 with
+                                                                | nil => simp [checkPattern, patternTypes, bind, Except.bind] at hcp
+                                                                | cons t2 ts3 =>
+                                                                    cases ts3 with
+                                                                    | cons _ _ => simp [checkPattern, patternTypes, bind, Except.bind] at hcp
+                                                                    | nil =>
+                                                                        obtain ⟨hInNe, hhb, hhr, hbr, hrel⟩ := fuseTuple3Arms_spec hf
+                                                                        have hbsEq : bs = [(h, tTag), (b, t1), (r, t2)] := by
+                                                                          simpa [checkPattern, patternTypes, patternTypesList,
+                                                                            findDuplicate, Ne.symm hhb, Ne.symm hhr, Ne.symm hbr,
+                                                                            bind, Except.bind, pure, Except.pure] using hcp.symm
+                                                                        subst hbsEq
+                                                                        simp only [List.cons_append, List.nil_append] at hbodyT
+                                                                        obtain ⟨_, xTy, hxT, hInCa⟩ := matchValue_inferType_iff.mp hvalT
+                                                                        obtain ⟨_, hTy', hvarT, hOutCa⟩ := matchValue_inferType_iff.mp hbodyT
+                                                                        have hhTyEq : tTag = hTy' := by
+                                                                          simpa [inferType, pure, Except.pure] using hvarT
+                                                                        subst hhTyEq
+                                                                        have hFusedNe : fused ≠ [] := by
+                                                                          cases hrel with
+                                                                          | nil => exact absurd rfl hInNe
+                                                                          | cons => exact List.cons_ne_nil _ _
+                                                                        exact matchValue_inferType_iff.mpr
+                                                                          ⟨hFusedNe, xTy, hxT,
+                                                                            fuseTuple3Arms_checkArms hhb hhr hbr hrel hInCa hOutCa⟩
+                                              · exact ht
+                                  | letValue p0 v0 inner =>
+                                      cases p0 with
+                                      | wildcard | literal _ | bind _ | construct _ _ _ => exact ht
+                                      | tuple p0s =>
+                                          cases p0s with
+                                          | nil => exact ht
+                                          | cons p00 p0r =>
+                                              cases p00 with
+                                              | wildcard | literal _ | tuple _ | construct _ _ _ => exact ht
+                                              | bind s =>
+                                                  cases p0r with
+                                                  | cons _ _ => exact ht
+                                                  | nil =>
+                                                      cases v0 with
+                                                      | literal | var | construct | project | letValue | store |
+                                                        load | hint | neg | binary | assertEq | ptrEq | call |
+                                                        matchValue => exact ht
+                                                      | tuple v0s =>
+                                                          cases v0s with
+                                                          | nil => exact ht
+                                                          | cons arg v0r =>
+                                                              cases v0r with
+                                                              | cons _ _ => exact ht
+                                                              | nil =>
+                                                                  cases inner with
+                                                                  | literal | var | tuple | construct | project |
+                                                                    letValue | store | load | hint | neg | binary |
+                                                                    assertEq | ptrEq | call => exact ht
+                                                                  | matchValue x innerArms =>
+                                                                      cases body with
+                                                                      | literal | var | tuple | construct | project | letValue | store |
+                                                                        load | hint | neg | binary | assertEq | ptrEq | call => exact ht
+                                                                      | matchValue scrutOut outerArms =>
+                                                                          cases scrutOut with
+                                                                          | literal | tuple | construct | project | letValue | store |
+                                                                            load | hint | neg | binary | assertEq | ptrEq | call |
+                                                                            matchValue => exact ht
+                                                                          | var h' =>
+                                                                              dsimp only
+                                                                              split
+                                                                              · rename_i hcond
+                                                                                simp only [Bool.and_eq_true, beq_iff_eq,
+                                                                                  bne_iff_ne, Bool.not_eq_true'] at hcond
+                                                                                rcases hcond with ⟨⟨⟨⟨rfl, hsh⟩, hsb⟩, hsr⟩, hnmS⟩
+                                                                                cases hf : fuseTuple3Arms h b r innerArms outerArms with
+                                                                                | none => exact ht
+                                                                                | some fused =>
+                                                                                    unfold inferType at ht
+                                                                                    obtain ⟨vt, hvalT, hrest⟩ := except_bind_ok.mp ht
+                                                                                    obtain ⟨bs, hcp, hbodyT⟩ := except_bind_ok.mp hrest
+                                                                                    cases vt with
+                                                                                    | field | ptr _ | enum _ =>
+                                                                                        simp [checkPattern, patternTypes, bind, Except.bind] at hcp
+                                                                                    | tuple ts =>
+                                                                                        cases ts with
+                                                                                        | nil => simp [checkPattern, patternTypes, bind, Except.bind] at hcp
+                                                                                        | cons tTag ts1 =>
+                                                                                            cases ts1 with
+                                                                                            | nil => simp [checkPattern, patternTypes, bind, Except.bind] at hcp
+                                                                                            | cons t1 ts2 =>
+                                                                                                cases ts2 with
+                                                                                                | nil => simp [checkPattern, patternTypes, bind, Except.bind] at hcp
+                                                                                                | cons t2 ts3 =>
+                                                                                                    cases ts3 with
+                                                                                                    | cons _ _ => simp [checkPattern, patternTypes, bind, Except.bind] at hcp
+                                                                                                    | nil =>
+                                                                                                        obtain ⟨hInNe, hhb, hhr, hbr, hrel⟩ := fuseTuple3Arms_spec hf
+                                                                                                        have hbsEq : bs = [(h, tTag), (b, t1), (r, t2)] := by
+                                                                                                          simpa [checkPattern, patternTypes, patternTypesList,
+                                                                                                            findDuplicate, Ne.symm hhb, Ne.symm hhr, Ne.symm hbr,
+                                                                                                            bind, Except.bind, pure, Except.pure] using hcp.symm
+                                                                                                        subst hbsEq
+                                                                                                        simp only [List.cons_append, List.nil_append] at hbodyT
+                                                                                                        unfold inferType at hvalT
+                                                                                                        obtain ⟨vt0, hargT, hvalRest⟩ := except_bind_ok.mp hvalT
+                                                                                                        obtain ⟨bs0, hcp0, hinnerT⟩ := except_bind_ok.mp hvalRest
+                                                                                                        simp only [inferType, inferTypes] at hargT
+                                                                                                        obtain ⟨ts0, hts0, hret0⟩ := except_bind_ok.mp hargT
+                                                                                                        obtain ⟨sTy, hargT', hts0'⟩ := except_bind_ok.mp hts0
+                                                                                                        obtain ⟨ts0r, hts0r, hret0'⟩ := except_bind_ok.mp hts0'
+                                                                                                        simp only [pure, Except.pure, Except.ok.injEq] at hts0r hret0' hret0
+                                                                                                        subst hts0r; subst hret0'; subst hret0
+                                                                                                        have hbs0Eq : bs0 = [(s, sTy)] := by
+                                                                                                          simpa [checkPattern, patternTypes, patternTypesList,
+                                                                                                            findDuplicate, bind, Except.bind, pure, Except.pure] using hcp0.symm
+                                                                                                        subst hbs0Eq
+                                                                                                        simp only [List.cons_append, List.nil_append] at hinnerT
+                                                                                                        obtain ⟨_, xTy, hxT, hInCa⟩ := matchValue_inferType_iff.mp hinnerT
+                                                                                                        have hbodyAgree : EnvAgreeOn (.matchValue (.var h) outerArms)
+                                                                                                            ((h, tTag) :: (b, t1) :: (r, t2) :: (s, sTy) :: locals)
+                                                                                                            ((h, tTag) :: (b, t1) :: (r, t2) :: locals) := by
+                                                                                                          intro name hm
+                                                                                                          have hns : name ≠ s := by
+                                                                                                            intro heq; subst heq; rw [hnmS] at hm; cases hm
+                                                                                                          by_cases hnh : name = h
+                                                                                                          · subst hnh; simp
+                                                                                                          · by_cases hnb : name = b
+                                                                                                            · subst hnb; simp [beq_false_of_ne (Ne.symm hnh)]
+                                                                                                            · by_cases hnr : name = r
+                                                                                                              · subst hnr; simp [beq_false_of_ne (Ne.symm hnh), beq_false_of_ne (Ne.symm hnb)]
+                                                                                                              · simp [beq_false_of_ne (Ne.symm hnh), beq_false_of_ne (Ne.symm hnb),
+                                                                                                                  beq_false_of_ne (Ne.symm hnr), beq_false_of_ne (Ne.symm hns)]
+                                                                                                        have hbodyT' : inferType program caller
+                                                                                                            ((h, tTag) :: (b, t1) :: (r, t2) :: (s, sTy) :: locals)
+                                                                                                            (.matchValue (.var h) outerArms) = .ok ty := by
+                                                                                                          rw [inferType_env_congr hbodyAgree]
+                                                                                                          exact hbodyT
+                                                                                                        obtain ⟨_, hTy', hvarT, hOutCa⟩ := matchValue_inferType_iff.mp hbodyT'
+                                                                                                        have hhTyEq : tTag = hTy' := by
+                                                                                                          simpa [inferType, pure, Except.pure] using hvarT
+                                                                                                        subst hhTyEq
+                                                                                                        have hFusedNe : fused ≠ [] := by
+                                                                                                          cases hrel with
+                                                                                                          | nil => exact absurd rfl hInNe
+                                                                                                          | cons => exact List.cons_ne_nil _ _
+                                                                                                        have hMatchT : inferType program caller ((s, sTy) :: locals)
+                                                                                                            (.matchValue x fused) = .ok ty :=
+                                                                                                          matchValue_inferType_iff.mpr
+                                                                                                            ⟨hFusedNe, xTy, hxT,
+                                                                                                              fuseTuple3Arms_checkArms hhb hhr hbr hrel hInCa hOutCa⟩
+                                                                                                        simp [inferType, inferTypes, hargT', checkPattern, patternTypes,
+                                                                                                          patternTypesList, findDuplicate, hMatchT,
+                                                                                                          bind, Except.bind, pure, Except.pure]
+                                                                              · exact ht
 
 mutual
   theorem simplify_inferType [DecidableEq F] {program : Program F} {caller : String}
@@ -926,7 +1259,7 @@ mutual
         have hrest' := simplifyArms_checkArms hrest
         simp only [simplifyArmsWith]
         unfold checkArms
-        simp [hcp, hb', hreq, hrest', bind, Except.bind, pure, Except.pure]
+        simp [hcp, hb', hreq, hrest', bind, Except.bind]
   termination_by sizeOf arms
 
   private theorem simplifyList_length [DecidableEq F] {findEnum : String → Option EnumDecl}
