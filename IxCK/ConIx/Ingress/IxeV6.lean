@@ -917,13 +917,13 @@ structure ParsedV6Dag where
   pos         : Nat          := 0
   deriving Inhabited
 
-def readTagN0U32Loop (bs : Array UInt8) (endPos : Nat) :
+def readTagN0U32Loop (bs : Array UInt8) (endPos nUnivs : Nat) :
     Nat → Nat → Array UInt32 → Bool × Nat × Array UInt32
   | 0, pos, acc => (true, pos, acc)
   | rem + 1, pos, acc =>
     let r := bsReadTagN0 bs endPos pos
-    if !r.ok then (false, r.pos, acc)
-    else readTagN0U32Loop bs endPos rem r.pos (acc.push (UInt32.ofNat r.val))
+    if !r.ok || Nat.ble 4294967296 r.val || !Nat.blt r.val nUnivs then (false, r.pos, acc)
+    else readTagN0U32Loop bs endPos nUnivs rem r.pos (acc.push (UInt32.ofNat r.val))
 
 def readInlineIdxV6 (bs : Array UInt8) (endPos pos : Nat) (aux : UInt8) : Bool × Nat × Nat :=
   if Nat.ble aux.toNat 14 then (true, aux.toNat, pos)
@@ -944,7 +944,7 @@ def readSpineSlotsFromMaskLoop (bs : Array UInt8) (endPos maskOff count : Nat) :
         readSpineSlotsFromMaskLoop bs endPos maskOff count rem (i + 1) pos allImp (acc.push notFound32)
       else
         let r := bsReadTagN0 bs endPos pos
-        if !r.ok then (false, r.pos, false, acc)
+        if !r.ok || Nat.ble 4294967295 r.val then (false, r.pos, false, acc)
         else
           readSpineSlotsFromMaskLoop bs endPos maskOff count rem (i + 1) r.pos false
             (acc.push (UInt32.ofNat r.val))
@@ -957,14 +957,14 @@ def readSpineSlotsV6 (bs : Array UInt8) (endPos pos : Nat) (aux : UInt8) :
       if (aux &&& (1 : UInt8)) == (1 : UInt8) then (true, notFound32, pos)
       else
         let r := bsReadTagN0 bs endPos pos
-        (r.ok, UInt32.ofNat r.val, r.pos)
+        (r.ok && Nat.blt r.val 4294967295, UInt32.ofNat r.val, r.pos)
     if !ok0 then (false, p1, emptyU32 0)
     else
       let (ok1, s1, p2) :=
         if (aux &&& (2 : UInt8)) == (2 : UInt8) then (true, notFound32, p1)
         else
           let r := bsReadTagN0 bs endPos p1
-          (r.ok, UInt32.ofNat r.val, r.pos)
+          (r.ok && Nat.blt r.val 4294967295, UInt32.ofNat r.val, r.pos)
       if !ok1 then (false, p2, emptyU32 0)
       else (true, p2, ((emptyU32 2).push s0).push s1)
   else if Nat.ble a 13 then
@@ -1006,7 +1006,7 @@ def readSpineSlotsV6 (bs : Array UInt8) (endPos pos : Nat) (aux : UInt8) :
     -- `aux == 15`: all implicit, `k = 2 + TagN0`, `count = k + 1`
     let rEx := bsReadTagN0 bs endPos pos
     let count := 3 + rEx.val
-    if !rEx.ok || !Nat.ble count (endPos + 64) then (false, rEx.pos, emptyU32 0)
+    if !rEx.ok || !Nat.ble count (endPos + 64) || Nat.ble 4294967296 count then (false, rEx.pos, emptyU32 0)
     else (true, rEx.pos, mkFill32 count notFound32)
 
 /-- Resolve `rawSlots` right-to-left using `lo[]` into child node IDs, checking all
@@ -1064,7 +1064,7 @@ def pushParseNode (acc : ParseNodesAcc) (pos : Nat) (op32 a0 a1 sOff sLen : UInt
    acc.sOffs.push sOff, acc.sLens.push sLen, acc.modeds.push mBit,
    acc.lo.push lo, resIds, lArgs, nPool⟩
 
-def parseNodeV6RefBody (bs : Array UInt8) (endPos nRefs i p0 : Nat) (op aux : UInt8)
+def parseNodeV6RefBody (bs : Array UInt8) (endPos nRefs nUnivs i p0 : Nat) (op aux : UInt8)
     (acc : ParseNodesAcc) : ParseNodesAcc :=
   let op32 := op.toUInt32
   if aux == (15 : UInt8) then emptyParseNodesAcc
@@ -1077,24 +1077,24 @@ def parseNodeV6RefBody (bs : Array UInt8) (endPos nRefs i p0 : Nat) (op aux : UI
     if !okNU || !Nat.ble nUs (endPos - p1) then emptyParseNodesAcc
     else
       let rIdx := bsReadTagN0 bs endPos p1
-      if !rIdx.ok || (op == (0x2 : UInt8) && !Nat.blt rIdx.val nRefs) then emptyParseNodesAcc
+      if !rIdx.ok || Nat.ble 4294967296 rIdx.val || (op == (0x2 : UInt8) && !Nat.blt rIdx.val nRefs) then emptyParseNodesAcc
       else
         let lStart := acc.lArgs.size
-        let (okUs, p2, lArgs') := readTagN0U32Loop bs endPos nUs rIdx.pos acc.lArgs
+        let (okUs, p2, lArgs') := readTagN0U32Loop bs endPos nUnivs nUs rIdx.pos acc.lArgs
         let packedL := packLvlSlice lStart nUs
         if !okUs || isSentinel32 packedL then emptyParseNodesAcc
         else
           pushParseNode acc p2 op32 (UInt32.ofNat rIdx.val) packedL 0 0 0 (UInt32.ofNat i)
             acc.resIds lArgs' acc.nPool
 
-def parseNodeV6RefGo (bs : Array UInt8) (endPos nRefs i p0 : Nat) (op aux : UInt8)
+def parseNodeV6RefGo (bs : Array UInt8) (endPos nRefs nUnivs i p0 : Nat) (op aux : UInt8)
     (acc : ParseNodesAcc) : Nat → ParseNodesAcc
-  | 0 => parseNodeV6RefBody bs endPos nRefs i p0 op aux acc
-  | n + 1 => parseNodeV6RefGo bs endPos nRefs i p0 op aux acc n
+  | 0 => parseNodeV6RefBody bs endPos nRefs nUnivs i p0 op aux acc
+  | n + 1 => parseNodeV6RefGo bs endPos nRefs nUnivs i p0 op aux acc n
 
-@[inline] def parseNodeV6Ref (bs : Array UInt8) (endPos nRefs i p0 : Nat) (op aux : UInt8)
+@[inline] def parseNodeV6Ref (bs : Array UInt8) (endPos nRefs nUnivs i p0 : Nat) (op aux : UInt8)
     (acc : ParseNodesAcc) : ParseNodesAcc :=
-  parseNodeV6RefGo bs endPos nRefs i p0 op aux acc 0
+  parseNodeV6RefGo bs endPos nRefs nUnivs i p0 op aux acc 0
 
 def parseNodeV6PrjBody (bs : Array UInt8) (endPos nRefs i p0 : Nat) (op aux : UInt8)
     (acc : ParseNodesAcc) : ParseNodesAcc :=
@@ -1111,13 +1111,13 @@ def parseNodeV6PrjBody (bs : Array UInt8) (endPos nRefs i p0 : Nat) (op aux : UI
         else
           let r := bsReadTagN0 bs endPos rRef.pos
           (r.ok, r.val + 1, r.pos)
-      if !okF then emptyParseNodesAcc
+      if !okF || Nat.ble 4294967296 fld then emptyParseNodesAcc
       else
         let (okC, cSlot, p2) :=
           if childImp then (true, notFound32, p1)
           else
             let r := bsReadTagN0 bs endPos p1
-            (r.ok, UInt32.ofNat r.val, r.pos)
+            (r.ok && Nat.blt r.val 4294967295, UInt32.ofNat r.val, r.pos)
         if !okC then emptyParseNodesAcc
         else
           let raw := (emptyU32 1).push cSlot
@@ -1139,10 +1139,10 @@ def parseNodeV6PrjGo (bs : Array UInt8) (endPos nRefs i p0 : Nat) (op aux : UInt
     (acc : ParseNodesAcc) : ParseNodesAcc :=
   parseNodeV6PrjGo bs endPos nRefs i p0 op aux acc 0
 
-def parseNodeV6RefPrj (bs : Array UInt8) (endPos nRefs i p0 : Nat) (op aux : UInt8)
+def parseNodeV6RefPrj (bs : Array UInt8) (endPos nRefs nUnivs i p0 : Nat) (op aux : UInt8)
     (acc : ParseNodesAcc) : ParseNodesAcc :=
   if op == (0x2 : UInt8) || op == (0x3 : UInt8) then
-    parseNodeV6Ref bs endPos nRefs i p0 op aux acc
+    parseNodeV6Ref bs endPos nRefs nUnivs i p0 op aux acc
   else
     parseNodeV6Prj bs endPos nRefs i p0 op aux acc
 
@@ -1237,7 +1237,7 @@ def readLetSlotV6 (bs : Array UInt8) (endPos : Nat) (aux bit : UInt8) (curPos : 
   if (aux &&& bit) != (0 : UInt8) then (true, notFound32, curPos)
   else
     let r := bsReadTagN0 bs endPos curPos
-    (r.ok, UInt32.ofNat r.val, r.pos)
+    (r.ok && Nat.blt r.val 4294967295, UInt32.ofNat r.val, r.pos)
 
 def parseNodeV6LetBody (bs : Array UInt8) (endPos i p0 : Nat) (op aux : UInt8)
     (acc : ParseNodesAcc) : ParseNodesAcc :=
@@ -1306,7 +1306,7 @@ def parseNodesV6LoopGo (bs : Array UInt8) (endPos nRefs nNats nStrs nUnivs nNode
                 lo := acc.lo.push (UInt32.ofNat i) }
           else if op == (0x1 : UInt8) then
             let (ok, bv, p1) := readInlineIdxV6 bs endPos p0 aux
-            if !ok then {}
+            if !ok || Nat.ble 4294967296 bv then {}
             else
               { acc with
                 ok := true, pos := p1
@@ -1314,7 +1314,7 @@ def parseNodesV6LoopGo (bs : Array UInt8) (endPos nRefs nNats nStrs nUnivs nNode
                 sOffs := acc.sOffs.push 0, sLens := acc.sLens.push 0, modeds := acc.modeds.push 0
                 lo := acc.lo.push (UInt32.ofNat i) }
           else if op == (0x2 : UInt8) || op == (0x3 : UInt8) || op == (0x4 : UInt8) then
-            parseNodeV6RefPrj bs endPos nRefs i p0 op aux acc
+            parseNodeV6RefPrj bs endPos nRefs nUnivs i p0 op aux acc
           else if op == (0x5 : UInt8) || op == (0x6 : UInt8) || op == (0x7 : UInt8) then
             parseNodeV6Lit bs endPos nNats nStrs i p0 op aux acc
           else if op == (0x8 : UInt8) || op == (0x9 : UInt8) || op == (0xA : UInt8) ||
@@ -1541,11 +1541,14 @@ def buildBinderSpineEnvLoop (isLam : Bool) (dag : ParsedV6Dag) (sOff k : Nat) (n
       else buildBinderSpineEnvLoop isLam dag sOff k nodeIds j env1 acc1
 
 def gatherIxeDagUnivsLoop (dag : ParsedV6Dag) (univIds : Array UInt32) (lSt : Nat) :
-    Nat → Nat → Array LevelId → Array LevelId
-  | 0, _, acc => acc
+    Nat → Nat → Array LevelId → Bool × Array LevelId
+  | 0, _, acc => (true, acc)
   | r + 1, j, acc =>
-    let uIdx := (dag.lvlArgs.getD (lSt + j) 0).toNat
-    gatherIxeDagUnivsLoop dag univIds lSt r (j + 1) (acc.push (univIds.getD uIdx 0))
+    if !Nat.blt (lSt + j) dag.lvlArgs.size then (false, acc)
+    else
+      let uIdx := (dag.lvlArgs.getD (lSt + j) 0).toNat
+      if !Nat.blt uIdx univIds.size then (false, acc)
+      else gatherIxeDagUnivsLoop dag univIds lSt r (j + 1) (acc.push (univIds.getD uIdx 0))
 
 def materializeOneDagNodeToEnv (bs : Array UInt8) (ix : IxeV6Index) (dag : ParsedV6Dag)
     (refCids natBlobRanks strBlobRanks univIds : Array UInt32) (i : Nat)
@@ -1556,8 +1559,10 @@ def materializeOneDagNodeToEnv (bs : Array UInt8) (ix : IxeV6Index) (dag : Parse
   let sOff := (dag.nodeSlotOff.getD i 0).toNat
   let sLen := (dag.nodeSlotLen.getD i 0).toNat
   if op == (0x0 : UInt32) then
-    let (e1, id) := env.mkSort (univIds.getD a0.toNat 0)
-    (!isSentinel32 id, e1, id)
+    if !Nat.blt a0.toNat univIds.size then (false, env, nullHandle)
+    else
+      let (e1, id) := env.mkSort (univIds.getD a0.toNat 0)
+      (!isSentinel32 id, e1, id)
   else if op == (0x1 : UInt32) then
     let (e1, id) := env.mkBVar a0
     (!isSentinel32 id, e1, id)
@@ -1567,9 +1572,11 @@ def materializeOneDagNodeToEnv (bs : Array UInt8) (ix : IxeV6Index) (dag : Parse
     else
       let lSt := lvlSliceStart a1
       let lLn := lvlSliceLen a1
-      let us := gatherIxeDagUnivsLoop dag univIds lSt lLn 0 (emptyU32 lLn)
-      let (e1, id) := env.mkConst cid us
-      (!isSentinel32 id, e1, id)
+      let (okU, us) := gatherIxeDagUnivsLoop dag univIds lSt lLn 0 (emptyU32 lLn)
+      if !okU then (false, env, nullHandle)
+      else
+        let (e1, id) := env.mkConst cid us
+        (!isSentinel32 id, e1, id)
   else if op == (0x4 : UInt32) then
     let scid := refCids.getD a0.toNat notFound32
     let subN := (dag.resolvedIds.getD sOff 0).toNat
@@ -1686,8 +1693,10 @@ def materializeOneDagNodeToScratch (bs : Array UInt8) (ix : IxeV6Index) (dag : P
   let sOff := (dag.nodeSlotOff.getD i 0).toNat
   let sLen := (dag.nodeSlotLen.getD i 0).toNat
   if op == (0x0 : UInt32) then
-    let (a1', id) := a.mkSort (univIds.getD a0.toNat 0) epoch
-    (!isSentinel32 id, a1', id)
+    if !Nat.blt a0.toNat univIds.size then (false, a, nullHandle)
+    else
+      let (a1', id) := a.mkSort (univIds.getD a0.toNat 0) epoch
+      (!isSentinel32 id, a1', id)
   else if op == (0x1 : UInt32) then
     let (a1', id) := a.mkBVar a0 epoch
     (!isSentinel32 id, a1', id)
@@ -1697,9 +1706,11 @@ def materializeOneDagNodeToScratch (bs : Array UInt8) (ix : IxeV6Index) (dag : P
     else
       let lSt := lvlSliceStart a1
       let lLn := lvlSliceLen a1
-      let us := gatherIxeDagUnivsLoop dag univIds lSt lLn 0 (emptyU32 lLn)
-      let (a1', id) := a.mkConst cid us epoch
-      (!isSentinel32 id, a1', id)
+      let (okU, us) := gatherIxeDagUnivsLoop dag univIds lSt lLn 0 (emptyU32 lLn)
+      if !okU then (false, a, nullHandle)
+      else
+        let (a1', id) := a.mkConst cid us epoch
+        (!isSentinel32 id, a1', id)
   else if op == (0x4 : UInt32) then
     let scid := refCids.getD a0.toNat notFound32
     let subId := out.getD (dag.resolvedIds.getD sOff 0).toNat nullHandle

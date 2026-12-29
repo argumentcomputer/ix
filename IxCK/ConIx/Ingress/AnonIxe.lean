@@ -777,13 +777,87 @@ def decodeAnonIxeProofToScratch (bs : Array UInt8) (res : AnonIxeLoadResult)
                       let valId := nodeIds.getD (rootIds.getD 1 0).toNat nullHandle
                       (true, a2, tyId, valId)
 
+/-- Pure total structural level equality on `ConIxArena` (handles Env↔Scratch handle identity). -/
+def anonLvlStructEq (a : ConIxArena) : Nat → LevelId → LevelId → Bool
+  | 0, _, _ => false
+  | fuel + 1, u, v =>
+    if u == v then true
+    else
+      let tu := a.lvlTag u
+      if tu != a.lvlTag v then false
+      else if tu == ltagZero then true
+      else if tu == ltagParam then a.lvlArg0 u == a.lvlArg0 v
+      else if tu == ltagSucc then anonLvlStructEq a fuel (a.lvlArg0 u) (a.lvlArg0 v)
+      else if tu == ltagMax || tu == ltagIMax then
+        anonLvlStructEq a fuel (a.lvlArg0 u) (a.lvlArg0 v) &&
+        anonLvlStructEq a fuel (a.lvlArg1 u) (a.lvlArg1 v)
+      else false
+
+def anonConstLvlsStructEqLoop (a : ConIxArena) (e1 e2 : ExprId) (n : Nat) : Nat → Nat → Bool
+  | 0, _ => true
+  | rem + 1, i =>
+    if Nat.ble n i then true
+    else if anonLvlStructEq a (anonMaxLvlDepth + 4) (a.exprConstLvlAt e1 i) (a.exprConstLvlAt e2 i) then
+      anonConstLvlsStructEqLoop a e1 e2 n rem (i + 1)
+    else false
+
+/-- Pure total structural expression equality on `ConIxArena` (handles Env↔Scratch handle
+identity across Phase-A committed types and lazily re-decoded Phase-B scratch types,
+closing `audit-w3-helium` P2 fail-closed!). -/
+def anonExprStructEq (a : ConIxArena) : Nat → ExprId → ExprId → Bool
+  | 0, _, _ => false
+  | fuel + 1, x, y =>
+    if x == y then true
+    else
+      let tx := a.exprTag x
+      let ty := a.exprTag y
+      if isConstTag tx && isConstTag ty then
+        if a.exprArg0 x != a.exprArg0 y then false
+        else
+          let nx := a.exprConstLvlCount x
+          if !Nat.beq nx (a.exprConstLvlCount y) then false
+          else anonConstLvlsStructEqLoop a x y nx nx 0
+      else if isNatTag tx && isNatTag ty then
+        Nat.beq (a.exprNatVal x) (a.exprNatVal y)
+      else if tx != ty then false
+      else if tx == etagBVar then a.exprArg0 x == a.exprArg0 y
+      else if tx == etagFVar then
+        a.exprArg0 x == a.exprArg0 y && anonExprStructEq a fuel (a.exprArg1 x) (a.exprArg1 y)
+      else if tx == etagSort then
+        anonLvlStructEq a (anonMaxLvlDepth + 4) (a.exprArg0 x) (a.exprArg0 y)
+      else if tx == etagApp then
+        anonExprStructEq a fuel (a.exprArg0 x) (a.exprArg0 y) &&
+        anonExprStructEq a fuel (a.exprArg1 x) (a.exprArg1 y)
+      else if tx == etagLam || tx == etagForallE then
+        a.exprPwCode x == a.exprPwCode y &&
+        anonExprStructEq a fuel (a.exprArg0 x) (a.exprArg0 y) &&
+        anonExprStructEq a fuel (a.exprArg1 x) (a.exprArg1 y)
+      else if tx == etagLetE then
+        let ex1 := a.exprArg1 x
+        let ex2 := a.exprArg1 y
+        anonExprStructEq a fuel (a.exprArg0 x) (a.exprArg0 y) &&
+        anonExprStructEq a fuel (a.extra0At ex1) (a.extra0At ex2) &&
+        anonExprStructEq a fuel (a.extra1At ex1) (a.extra1At ex2)
+      else if tx == etagStrLit then a.strLitEq x y
+      else if tx == etagProj then
+        let ex1 := a.exprArg1 x
+        let ex2 := a.exprArg1 y
+        a.exprArg0 x == a.exprArg0 y &&
+        a.extra0At ex1 == a.extra0At ex2 &&
+        anonExprStructEq a fuel (a.extra1At ex1) (a.extra1At ex2)
+      else false
+
 /-- **Phase-B Task Verification (`checkAnonIxeTask`):**
-1. For lazy `.thm`/`.opaq` tasks, decodes the 64-bit proof slice into scratch via
-   `decodeAnonIxeProofToScratch`; for `.defn` tasks, reads Phase-A `(tyId, valId)`.
-2. Tries `ConIx-KHM` fast path (`checkValTaskFast`) — returning `fallbackAccept (0)` ONLY on
+1. Looks up Phase-A committed `phaseATyId = res.env.consts.typeIdAt cid`.
+2. For lazy `.thm`/`.opaq` tasks, decodes the 64-bit proof slice into scratch via
+   `decodeAnonIxeProofToScratch` AND explicitly verifies `anonExprStructEq` between the
+   re-decoded `tId` and Phase-A committed `phaseATyId` (closing `audit-w3-helium` P2!),
+   always checking against the Phase-A committed `phaseATyId`!
+3. Tries `ConIx-KHM` fast path (`checkValTaskFast`) — returning `fallbackAccept (0)` ONLY on
    verified `acceptVerdict32`.
-3. On fast-path bailout, converts `(tyId, valId)` via fail-closed `anonArenaToHExpr?` (failing
-   closed with `fallbackReject` on `none`) and delegates to verified `checkValPairHExprNative`! -/
+4. On fast-path bailout, converts `(phaseATyId, valId)` via fail-closed `anonArenaToHExpr?`
+   (failing closed with `fallbackReject` on `none`) and delegates to verified
+   `checkValPairHExprNative`! -/
 def checkAnonIxeTask (bs : Array UInt8) (res : AnonIxeLoadResult)
     (w : ConIxWorker) (cache : CheckCache .anon) (taskIdx fuel : Nat) :
     ConIxWorker × CheckCache .anon × UInt32 :=
@@ -796,12 +870,16 @@ def checkAnonIxeTask (bs : Array UInt8) (res : AnonIxeLoadResult)
     let isThm := (tFlags &&& taskFlagIsThm) != (0 : UInt32)
     let isLazy := res.proofSlices.isLazyAt taskIdx
     let numLvls := (res.proofSlices.numLvlsAt taskIdx).toNat
-    let (okDec, w1, tyId, valId) :=
+    let phaseATyId := res.env.consts.typeIdAt cid
+    let (okDec, w1, valId) :=
       if isLazy then
         let (ok, ar1, tId, vId) := decodeAnonIxeProofToScratch bs res taskIdx w.arena w.curEpoch
-        (ok, { w with arena := ar1 }, tId, vId)
+        let tyMatch := ok && phaseATyId != nullHandle && tId != nullHandle &&
+          anonExprStructEq ar1 (anonMaxExprDepth + 64) tId phaseATyId
+        (tyMatch, { w with arena := ar1 }, vId)
       else
-        (true, w, res.env.consts.typeIdAt cid, (res.env.consts.valOrOff.getD cid.toNat nullHandle) ||| (0 : UInt32))
+        (true, w, (res.env.consts.valOrOff.getD cid.toNat nullHandle) ||| (0 : UInt32))
+    let tyId := phaseATyId
     if !okDec || tyId == nullHandle || valId == nullHandle then (w1, cache, fallbackReject)
     else
       let (w2, vFast) := checkValTaskFast w1 declLim capsSnap isThm tyId valId fuel

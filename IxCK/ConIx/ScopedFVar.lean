@@ -110,9 +110,11 @@ def empty (maxFVars : Nat := 8192) (maxDepth : Nat := 1024) : ScopedFVarTable :=
 
 /-- Linearly zero epoch stamps (called ONLY on `maxEpoch32` wraparound). -/
 @[inline] def clearStamps (t : ScopedFVarTable) : ScopedFVarTable :=
-  { t with
-    byParentDom := t.byParentDom.clearStamps
-    byLetKey    := t.byLetKey.clearStamps }
+  let bpd := t.byParentDom; let blk := t.byLetKey
+  let fd := t.fvarDom; let fe := t.fvarExpr; let fp := t.fvarParent
+  let flv := t.fvarLetVal; let foc := t.fvarOpenCnt; let stk := t.activeStack
+  let ad := t.activeDepth; let nfv := t.nextFVarId; let mf := t.maxFVars; let ac := t.activeCap
+  ⟨bpd.clearStamps, blk.clearStamps, fd, fe, fp, flv, foc, stk, ad, nfv, mf, ac⟩
 
 /-- Whether canonical `fvar` budget reached 75% (triggers proactive `O(1)` session reset). -/
 @[inline] def needsReset (t : ScopedFVarTable) : Bool :=

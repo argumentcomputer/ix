@@ -3,11 +3,15 @@ module
 public import IxCK.ConIx.Table
 public import IxCK.ConIx.Arena
 public import IxCK.ConIx.Mask
+public import IxCK.ConIx.ProofBlank
 public import IxCK.ConIx.ScopedFVar
 public import IxCK.ConIx.Machine
+public import IxCK.ConIx.LazySpine
 public import IxCK.ConIx.Fast
 public import IxCK.ConIx.Order
+public import IxCK.ConIx.TaskOrder
 public import IxCK.ConIx.Ingress.IxeV6
+public import IxCK.ConIx.Ingress.AnonIxe
 public import IxCK.ConIx.Ingress.Export
 public import IxCK.ConIx.Ingress.Olean
 public import IxCK.ConIx.Fallback

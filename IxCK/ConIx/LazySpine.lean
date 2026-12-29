@@ -207,7 +207,7 @@ def wmInst1General (fuel : Nat) (a : ConIxArena) (wm : WmArea) (body arg epoch :
   else
     let envBase := wm.envSp
     let (wm1, ok) := wm.pushEnv arg
-    if !ok then (a, wm, fallbackSentinel32)
+    if !ok then (a, wm1, fallbackSentinel32)
     else
       let (a1, res) := wmInstEnvGeneral wm1 envBase (1 : UInt32) epoch fuel a (0 : UInt32) body
       (a1, wm1.setEnvSp envBase, res)
@@ -411,23 +411,26 @@ def lazySpineStep (isIO : Bool) (epoch : UInt32) (instFuel : Nat)
     if !pwCodeValid effPw then
       (a, wm, .fallback)
     else
-      -- Advance `wm.envExprs` for `codBody` (zero push if `envLen == 0` and `codBody` is closed!)
-      let (wmNext, nextClo, okPush) :=
-        if clo.envLen == (0 : UInt32) && isExactClosedArena a codBody then
-          (wm, ⟨codBody, clo.envBase, (0 : UInt32), clo.lvlBase, clo.lvlLen⟩, true)
+      -- Advance `wm.envExprs` for `codBody` with strict RC=0 on `wm`:
+      -- materialize `domRaw` BEFORE pushing `arg` onto `wm.envExprs`!
+      let codClosed := clo.envLen == (0 : UInt32) && isExactClosedArena a codBody
+      if isIO && effPw == pwCodeNever then
+        if codClosed then
+          (a, wm, .skipArg ⟨codBody, clo.envBase, (0 : UInt32), clo.lvlBase, clo.lvlLen⟩)
         else
           let (wmP, okP) := wm.pushEnv arg
-          if !okP then (wmP, clo, false)
-          else (wmP, ⟨codBody, clo.envBase, clo.envLen + (1 : UInt32), clo.lvlBase, clo.lvlLen⟩, true)
-      if !okPush then (a, wmNext, .fallback)
-      else if isIO && effPw == pwCodeNever then
-        (a, wmNext, .skipArg nextClo)
+          if !okP then (a, wmP, .fallback)
+          else (a, wmP, .skipArg ⟨codBody, clo.envBase, clo.envLen + (1 : UInt32), clo.lvlBase, clo.lvlLen⟩)
       else
-        -- Materialize ONLY `domRaw` using the pre-push `(clo.envBase, clo.envLen)`!
         let (a1, domMat) :=
           wmInstLvlAndEnv wm clo.lvlBase clo.lvlLen clo.envBase clo.envLen epoch instFuel a (0 : UInt32) domRaw
-        if isSentinel32 domMat then (a1, wmNext, .fallback)
-        else (a1, wmNext, .needArgCheck domMat arg nextClo)
+        if isSentinel32 domMat then (a1, wm, .fallback)
+        else if codClosed then
+          (a1, wm, .needArgCheck domMat arg ⟨codBody, clo.envBase, (0 : UInt32), clo.lvlBase, clo.lvlLen⟩)
+        else
+          let (wmP, okP) := wm.pushEnv arg
+          if !okP then (a1, wmP, .fallback)
+          else (a1, wmP, .needArgCheck domMat arg ⟨codBody, clo.envBase, clo.envLen + (1 : UInt32), clo.lvlBase, clo.lvlLen⟩)
 
 /-- Materialize the final residual type at the end of a lazy application spine and restore
 `wm`'s `(envSp, lvlSp, argSp)` watermarks cleanly! -/

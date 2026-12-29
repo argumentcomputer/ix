@@ -39,7 +39,7 @@ namespace Ix.ConIx
 open Ix.Kernel (Key Role Level LevelParam Literal BinderMeta PropWhen ReducibilityHint
   HExpr HConstantVal HConstInfo HRecRule HProjTable FinalHEnv HDeclTask
   hHashKey hNonZeroHash32 keyEqArr hexprEqFO natListNodupFO hMetaBVarRaw hMetaFVarRaw
-  projTableName)
+  projTableName reservedBasisNames keyListContainsFO optKeyEqFO)
 
 local instance (priority := high) instBEqU8Cfk : BEq UInt8 := ⟨beqU8⟩
 local instance (priority := high) instBEqU32Cfk : BEq UInt32 := ⟨beqU32⟩
@@ -429,7 +429,12 @@ def computeCfkCapsSnap (ctx : FinalHEnv .anon) (envNatOpCount tLim : Nat)
 /-- Sentinel stored in `CfkKeyMap` when mirroring a constant fails (preserves monotone `nuc`!). -/
 def cfkFailedCid32 : ConstId := notFound32 - (1 : UInt32)
 
-def cfkEnvInternBudget : Nat := 32768
+def cfkEnvInternBudget : Nat := 131072
+
+def cfkPiSortArity : HExpr .anon → Nat → Option Nat
+  | .forallE _ _ _ bd _, acc => cfkPiSortArity bd (acc + 1)
+  | .sort _ _ _, acc => some acc
+  | _, _ => none
 
 /-- Collision-free 63-bit exact tag for `lps : List Nat` (length ≤ 4, params < 4096),
 returning `0xFFFFFFFFFFFFFFFF` when out-of-range (caller skips `envMemo` cleanly). -/
@@ -652,19 +657,25 @@ def cfkMirrorConst (ctx : FinalHEnv .anon) (ceilLim : Nat) (fuel : Nat)
                   nLvls tyId nullHandle a0 (0 : UInt32) declLimEff 0 0
                 (true, envF, km2, nuc2, enm1, cid)
               | .indInfo _ caps =>
+                let okUnit := caps.unitlike && !keyListContainsFO reservedBasisNames cv.name &&
+                  match cfkPiSortArity cv.type 0 with
+                  | some n => Nat.beq n caps.unitParams
+                  | none => false
                 let cBits : UInt32 :=
-                  (if caps.eta then indCapEta else 0) |||
-                  (if caps.unitlike then indCapUnitLike else 0) |||
+                  (if okUnit then indCapUnitLike else 0) |||
                   (if caps.ruleK then indCapRuleK else 0)
                 let envInd := installConstWithMasks env1 cid cv.name ckindInd hintOpaque false
                   nLvls tyId nullHandle cBits 0 declLimEff 0 0
                 match ctx.findSlot? (projTableName cv.name) with
                 | some (pSlot, .projInfo tbl) =>
-                  let (ctorMatch, cSlot) := match ctx.findSlot? tbl.ctor with
-                    | some (cs, .ctorInfo cvC _ _ _ _) =>
+                  let (ctorMatch, cSlot, etaCtorOk) := match ctx.findSlot? tbl.ctor with
+                    | some (cs, .ctorInfo cvC cnP cnF _ _) =>
                       (Nat.ble cs.toNat ceilLim && cs != (0 : UInt32) &&
-                       Nat.beq cvC.levelParams.length tbl.levelParams.length, cs)
-                    | _ => (false, (0 : UInt32))
+                       Nat.beq cvC.levelParams.length tbl.levelParams.length,
+                       cs,
+                       Nat.beq cnP tbl.numParams && Nat.beq cnF tbl.numFields &&
+                       cfkNatListEq cvC.levelParams cv.levelParams)
+                    | _ => (false, (0 : UInt32), false)
                   if !Nat.ble pSlot.toNat ceilLim || pSlot == (0 : UInt32) ||
                       !Nat.blt tbl.levelParams.length 64 || !natListNodupFO tbl.levelParams ||
                       !cfkNatListEq tbl.levelParams cv.levelParams || !ctorMatch ||
@@ -700,9 +711,17 @@ def cfkMirrorConst (ctx : FinalHEnv .anon) (ceilLim : Nat) (fuel : Nat)
                               (UInt32.ofNat tbl.levelParams.length) (UInt32.ofNat tbl.numParams)
                               sSortId bodyIds guardIds
                             let effDeclLim := u32Max (u32Max declLimEff (pSlot - (1 : UInt32))) (cSlot - (1 : UInt32))
+                            let okEta := caps.eta && etaCtorOk &&
+                              optKeyEqFO caps.etaCtor (some tbl.ctor) &&
+                              Nat.beq caps.etaParams tbl.numParams &&
+                              Nat.beq caps.etaFields tbl.numFields &&
+                              !keyListContainsFO reservedBasisNames cv.name &&
+                              !keyListContainsFO reservedBasisNames tbl.ctor
                             let ⟨m0, ty, val, a0, a1, dl, nLo, nHi, md, cp⟩ := cs3
+                            let oldA0 := a0.getD cid.toNat 0
+                            let a0' := if okEta then a0.setIfInBounds cid.toNat (oldA0 ||| indCapEta) else a0
                             let cs' : ConstSoA :=
-                              ⟨m0, ty, val, a0, a1.setIfInBounds cid.toNat ptIdx,
+                              ⟨m0, ty, val, a0', a1.setIfInBounds cid.toNat ptIdx,
                                dl.setIfInBounds cid.toNat effDeclLim, nLo, nHi, md, cp⟩
                             (true, ⟨l2, ex3, cs', rr3, pt', tk3, ck3, fl3⟩, km4, nuc4, enm3, cid)
                 | _ => (true, envInd, km2, nuc2, enm1, cid)
@@ -789,7 +808,7 @@ def cfkInternEnvExpr (ctx : FinalHEnv .anon) (ceilLim : Nat) (lps : List Nat) (l
     let canMemo := lpsTag != (0xFFFFFFFFFFFFFFFF : UInt64)
     let hit := if canMemo then enm.getRaw e lpsTag (1 : UInt32) false else notFound32
     if hit != notFound32 then (true, env, km, nuc, enm, hit, budget)
-    else if Nat.beq budget 0 then (false, env, km, nuc, enm, nullHandle, 0)
+    else if Nat.beq budget 0 || !u32Lt env.exprs.totalSize (393216 : UInt32) then (false, env, km, nuc, enm, nullHandle, 0)
     else
       let b0 := budget - 1
       match e with
@@ -1048,8 +1067,8 @@ def isSynthPropType (a : ConIxArena) (e : ExprId) (bvPredMask : UInt64) : Bool :
 * When `synthPw = false` (`preAnnotated = true`): preserves exact `bm.pw`.
 * When `synthPw = true` (`valPreAnnotated = false` on `.thm`s): synthesizes `pwCode`
   in one single pass via `expectProp` + `bvarPropMask` + `bvarPredMask` + `npMask` propagation!
-* When `trustHash = true` (untrusted `.thm` proof bodies checked by `checkValTaskFast`):
-  uses O(1) 128-bit `(hash, tag, metaW)` memo matching (zero `hexprEqFO` blowup!). -/
+* `trustHash` is retained for signature compatibility only; `HExprScratchMemo`
+  always verifies structural `hexprEqFO` equality (zero hash-collision trust). -/
 def cfkTranslateToScratchGo (ctx : FinalHEnv .anon) (taskLimit : Nat) (lps : List Nat)
     (synthPw trustHash : Bool) (arEpoch memoEpoch : UInt32)
     (fuel : Nat) (e : HExpr .anon) (expectProp : Bool) (bvMask predMask : UInt64)
@@ -1276,9 +1295,7 @@ def cfkTranslateToScratchGo (ctx : FinalHEnv .anon) (taskLimit : Nat) (lps : Lis
     (w2 : ConIxWorker) (am2 : EpochMap32) : ConIxWorker × EpochMap32 × ExprId :=
   let (w3, res) :=
     if f' == a0 && x' == a1 then (w2, e)
-    else
-      let (ar', id) := w2.arena.mkApp f' x' w2.curEpoch
-      ({ w2 with arena := ar' }, id)
+    else w2.withMkApp f' x'
   if isSentinel32 res then (w3, am2, fallbackSentinel32)
   else (w3, if canMemo then am2.insert mKey res (0 : UInt32) (0 : UInt32) annotEp else am2, res)
 
@@ -1287,9 +1304,7 @@ def cfkTranslateToScratchGo (ctx : FinalHEnv .anon) (taskLimit : Nat) (lps : Lis
     (w1 : ConIxWorker) (am1 : EpochMap32) : ConIxWorker × EpochMap32 × ExprId :=
   let (w2, res) :=
     if sub' == sub then (w1, e)
-    else
-      let (ar', id) := w1.arena.mkProj a0 fIdx sub' w1.curEpoch
-      ({ w1 with arena := ar' }, id)
+    else w1.withMkProj a0 fIdx sub'
   if isSentinel32 res then (w2, am1, fallbackSentinel32)
   else (w2, if canMemo then am1.insert mKey res (0 : UInt32) (0 : UInt32) annotEp else am1, res)
 
@@ -1297,16 +1312,7 @@ def cfkTranslateToScratchGo (ctx : FinalHEnv .anon) (taskLimit : Nat) (lps : Lis
 On failure (`isSentinel32 bodyOpen`), leaves `fvars` closed back to `w1.fvars` depth! -/
 @[inline] def cfkAnnotOpenBody (wmFuel : Nat) (w1 : ConIxWorker) (ty' body : ExprId)
     (domIsProp : Bool) : ConIxWorker × UInt32 × ExprId :=
-  let (fv1, openRes) := w1.fvars.openBinder w1.arena ty' w1.curEpoch domIsProp
-  if isSentinel32 openRes.fvarExpr then
-    ({ w1 with arena := openRes.arena, fvars := fv1 }, (0 : UInt32), fallbackSentinel32)
-  else
-    let (ar2, wm2, bodyOpen) :=
-      wmInst1 wmFuel openRes.arena w1.wm body openRes.fvarExpr w1.curEpoch
-    if isSentinel32 bodyOpen then
-      ({ w1 with arena := ar2, wm := wm2, fvars := fv1.closeBinder }, (0 : UInt32), fallbackSentinel32)
-    else
-      ({ w1 with arena := ar2, wm := wm2, fvars := fv1 }, openRes.fvarId, bodyOpen)
+  w1.withOpenBinderInst1 wmFuel ty' body domIsProp
 
 /-- Non-recursive `@[inline]` finish step for `etagForallE` in `cfkAnnotateScratchGo`. -/
 @[inline] def cfkAnnotForallEFinish (annotEp numLvls : UInt32) (inferFuel wmFuel : Nat)
@@ -1319,13 +1325,9 @@ On failure (`isSentinel32 bodyOpen`), leaves `fvars` closed back to `w1.fvars` d
     let w4 := { w3 with fvars := w3.fvars.closeBinder }
     if !pwCodeValid pw || !pwCodeParamsBounded pw numLvls then (w4, am2, fallbackSentinel32)
     else
-      let (ar3, bAbs) := wmAbstract1 fvId w4.curEpoch wmFuel w4.arena (0 : UInt32) b'
-      if isSentinel32 bAbs then ({ w4 with arena := ar3 }, am2, fallbackSentinel32)
-      else
-        let (ar4, res) := ar3.mkForallE ty' bAbs pw w4.curEpoch
-        let w5 := { w4 with arena := ar4 }
-        if isSentinel32 res then (w5, am2, fallbackSentinel32)
-        else (w5, if canMemo then am2.insert mKey res (0 : UInt32) (0 : UInt32) annotEp else am2, res)
+      let (w5, res) := w4.withAbstractForallE fvId wmFuel ty' b' pw
+      if isSentinel32 res then (w5, am2, fallbackSentinel32)
+      else (w5, if canMemo then am2.insert mKey res (0 : UInt32) (0 : UInt32) annotEp else am2, res)
 
 /-- Non-recursive `@[inline]` finish step for `etagLam` in `cfkAnnotateScratchGo`. -/
 @[inline] def cfkAnnotLamFinish (annotEp numLvls : UInt32) (inferFuel wmFuel : Nat)
@@ -1339,13 +1341,9 @@ On failure (`isSentinel32 bodyOpen`), leaves `fvars` closed back to `w1.fvars` d
     let w4 := { w3 with fvars := w3.fvars.closeBinder }
     if !pwCodeValid pw || !pwCodeParamsBounded pw numLvls then (w4, am2, fallbackSentinel32)
     else
-      let (ar3, bAbs) := wmAbstract1 fvId w4.curEpoch wmFuel w4.arena (0 : UInt32) b'
-      if isSentinel32 bAbs then ({ w4 with arena := ar3 }, am2, fallbackSentinel32)
-      else
-        let (ar4, res) := ar3.mkLam ty' bAbs pw w4.curEpoch
-        let w5 := { w4 with arena := ar4 }
-        if isSentinel32 res then (w5, am2, fallbackSentinel32)
-        else (w5, if canMemo then am2.insert mKey res (0 : UInt32) (0 : UInt32) annotEp else am2, res)
+      let (w5, res) := w4.withAbstractLam fvId wmFuel ty' b' pw
+      if isSentinel32 res then (w5, am2, fallbackSentinel32)
+      else (w5, if canMemo then am2.insert mKey res (0 : UInt32) (0 : UInt32) annotEp else am2, res)
 
 /-- Non-recursive `@[inline]` finish step for `etagLetE` in `cfkAnnotateScratchGo`. -/
 @[inline] def cfkAnnotLetEFinish (annotEp : UInt32) (wmFuel : Nat)
@@ -1355,13 +1353,9 @@ On failure (`isSentinel32 bodyOpen`), leaves `fvars` closed back to `w1.fvars` d
   let w4 := { w3 with fvars := w3.fvars.closeBinder }
   if isSentinel32 b' then (w4, am3, fallbackSentinel32)
   else
-    let (ar3, bAbs) := wmAbstract1 fvId w4.curEpoch wmFuel w4.arena (0 : UInt32) b'
-    if isSentinel32 bAbs then ({ w4 with arena := ar3 }, am3, fallbackSentinel32)
-    else
-      let (ar4, res) := ar3.mkLetE ty' v' bAbs w4.curEpoch
-      let w5 := { w4 with arena := ar4 }
-      if isSentinel32 res then (w5, am3, fallbackSentinel32)
-      else (w5, if canMemo then am3.insert mKey res (0 : UInt32) (0 : UInt32) annotEp else am3, res)
+    let (w5, res) := w4.withAbstractLetE fvId wmFuel ty' v' b'
+    if isSentinel32 res then (w5, am3, fallbackSentinel32)
+    else (w5, if canMemo then am3.insert mKey res (0 : UInt32) (0 : UInt32) annotEp else am3, res)
 
 /-- Parameterized core of `cfkAnnotateScratchGo` (`inferFuel = 256, wmFuel = 1024` at runtime). -/
 def cfkAnnotateScratchGoParam (inferFuel wmFuel : Nat) (annotEp maxScr numLvls : UInt32) :
@@ -1455,19 +1449,22 @@ Purely produces an untrusted candidate `valId'` which `checkValTaskFast` then ce
     ConIxWorker × CfkKeyMap × ConstId × HExprScratchMemo :=
   let hadNatSucc := cmetaKind (w0.arena.env.consts.meta0At cidNatSucc) != ckindEmpty
   if !hadNatSucc && km0a.getRaw (.role .natSucc) == notFound32 && ctx.hasAt tLim (.role .natSucc) then
-    let ⟨ebS, slS, seS⟩ := w0.arena
+    let ar0 := w0.arena; let wm0 := w0.wm; let fv0 := w0.fvars
+    let wcc0 := w0.whnfCoreC; let wc0 := w0.whnfC; let rwc0 := w0.rawWhnfC; let dc0 := w0.deltaC
+    let ic0 := w0.instC; let inf0 := w0.inferC; let iio0 := w0.inferIOC; let deq0 := w0.defeqC
+    let dfc0 := w0.defeqFailC; let ll0 := w0.lvlLeqC
+    let ep0 := w0.curEpoch; let te0 := w0.taskEpoch; let tl0 := w0.taskLimit; let tc0 := w0.taskCaps; let mrl0 := w0.maxReadLim
+    let ⟨ebS, slS, seS⟩ := ar0
     let (_, envS, kmS, nucS, enmS, _) :=
       cfkMirrorConst ctx tLim (fuelNS + 1) (.role .natSucc) ebS.get km0a nuc0a enm0a
-    let wTmp := { w0 with arena := ⟨ConIxEnvBox.wrap envS, slS, seS⟩ }
-    let wFin := if cmetaKind (envS.consts.meta0At cidNatSucc) != ckindEmpty then wTmp.resetSession else wTmp
+    let hasNS := cmetaKind (envS.consts.meta0At cidNatSucc) != ckindEmpty
+    let wTmp : ConIxWorker := ⟨⟨ConIxEnvBox.wrap envS, slS, seS⟩, wm0, fv0, wcc0, wc0, rwc0, dc0, ic0, inf0, iio0, deq0, dfc0, ll0, ep0, te0, tl0, tc0, mrl0⟩
+    let wFin := if hasNS then wTmp.resetSession else wTmp
     (wFin, kmS, nucS, enmS)
   else (w0, km0a, nuc0a, enm0a)
 
 @[inline] def cfkBeginWithReset (w0a : ConIxWorker) (lim32 capsSnap : UInt32) : ConIxWorker :=
-  let halfCap := getScratchExprCap w0a.arena >>> (1 : UInt32)
-  let curCnt := getScratchExprCount w0a.arena
-  let w0' := if u32Le halfCap curCnt then w0a.resetSession else w0a
-  w0'.beginTask lim32 capsSnap
+  w0a.resetSession.beginTask lim32 capsSnap
 
 @[inline] def cfkBumpValMemo (em2 : HExprScratchMemo) (am0 : EpochMap32) (mEp : UInt32) :
     HExprScratchMemo × EpochMap32 × UInt32 :=
@@ -1517,8 +1514,8 @@ Purely produces an untrusted candidate `valId'` which `checkValTaskFast` then ce
         let (w4, v) := checkValTaskFast w3 lim32 capsSnap isThm tyId valId fastFuel
         if v == acceptVerdict32 then
           (⟨w4, km3, nuc3, em3, enm3, am2', mEp2⟩, acceptVerdict32)
-        else if isThm && !valPreAnn && u32Lt valNodes (8192 : UInt32) && !w4.arena.needsReset && !w4.fvars.needsReset then
-          let annBudget := getScratchExprCount w4.arena + (16384 : UInt32)
+        else if isThm && !valPreAnn && u32Lt valNodes (32768 : UInt32) && !w4.arena.needsReset && !w4.fvars.needsReset then
+          let annBudget := getScratchExprCount w4.arena + (65536 : UInt32)
           let (w5, am5, valAnn) := cfkAnnotateScratchGo mEp2 annBudget (UInt32.ofNat lps.length) fuelA w4 am2' valId true
           if isSentinel32 valAnn || w5.arena.needsReset || w5.fvars.needsReset then
             (⟨w5, km3, nuc3, em3, enm3, am5, mEp2⟩, fallbackVerdict32)

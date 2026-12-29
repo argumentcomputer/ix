@@ -1694,31 +1694,47 @@ theorem lazySpineStep_sound (isIO : Bool) (epoch : UInt32) (instFuel : Nat)
               ((CodBody.instantiateLevelParams (List.range us.length) us).instantiateList vs 1)
               { pw := decodePwCode8 effPw } := by
             rw [hT]; simp only [Expr.instantiateLevelParams, Expr.instantiateList, hpwEq]; rfl
-          -- Advance `wm.envExprs` for `codBody`
-          have hAdv :
-              let (wmNext, nextClo, okPush) :=
-                if clo.envLen == (0 : UInt32) && isExactClosedArena a codBody then
-                  (wm, ⟨codBody, clo.envBase, (0 : UInt32), clo.lvlBase, clo.lvlLen⟩, true)
-                else
-                  let (wmP, okP) := wm.pushEnv arg
-                  if !okP then (wmP, clo, false)
-                  else (wmP, ⟨codBody, clo.envBase, clo.envLen + (1 : UInt32), clo.lvlBase, clo.lvlLen⟩, true)
-              wmNext.WellFormed ∧
-              (okPush = true → LazyTypeClo.Denotes a wmNext nextClo
-                (((CodBody.instantiateLevelParams (List.range us.length) us).instantiateList vs 1).instantiate1 Arg 0)) := by
+          have hClosedNext : (clo.envLen == (0 : UInt32) && isExactClosedArena a codBody) = true →
+              LazyTypeClo.Denotes a wm ⟨codBody, clo.envBase, (0 : UInt32), clo.lvlBase, clo.lvlLen⟩
+                (((CodBody.instantiateLevelParams (List.range us.length) us).instantiateList vs 1).instantiate1 Arg 0) := by
+            intro hclCod
+            have ⟨he0, hcl⟩ := (Bool.and_eq_true _ _).mp hclCod
+            have hlen0 : vs.length = 0 := by rw [hvs.1]; exact congrArg UInt32.toNat ((beqU32_eq_true _ _).mp he0)
+            have hnil : vs = [] := List.eq_nil_of_length_eq_zero hlen0
+            subst hnil
+            have hbz := isExactClosedArena_bvarBound_zero hi hCodD hcl
+            have he0' : clo.envLen = (0 : UInt32) := (beqU32_eq_true _ _).mp he0
+            refine ⟨CodBody, us, [], hCodD, hNL.2, hus, he0' ▸ hvs, hvsNL, ?_⟩
+            rw [lazySpine_advance_codomain_eq,
+              Expr.instantiateList_of_bvarBound_le _ _ _ (by rw [instantiateLevelParams_bvarBound, hbz]; omega),
+              instantiateList_nil_ls]
+          have hPushNext : ∀ wmP, wm.pushEnv arg = (wmP, true) →
+              wmP.WellFormed ∧
+              LazyTypeClo.Denotes a wmP ⟨codBody, clo.envBase, clo.envLen + (1 : UInt32), clo.lvlBase, clo.lvlLen⟩
+                (((CodBody.instantiateLevelParams (List.range us.length) us).instantiateList vs 1).instantiate1 Arg 0) := by
+            intro wmP hpr
+            have hps := WmArea.pushEnv_spec hwm arg
+            rw [hpr] at hps; dsimp only at hps
+            have hus' : WmLvlSliceDenotes a wmP clo.lvlBase clo.lvlLen us := by
+              unfold WmLvlSliceDenotes WmArea.lvlAt at hus ⊢
+              rw [hps.2.2.2.2.2.2.2.2.2.2.1]; exact hus
+            have hvs' := wmEnvSliceDenotes_pushEnv hwm hvs hSp hArg hArgCl hpr
+            have hvsNL' : ∀ v ∈ Arg :: vs, NoLetE v := fun v hv => by
+              rcases List.mem_cons.mp hv with rfl | hmem
+              · exact hArgNL
+              · exact hvsNL v hmem
+            refine ⟨hps.1, ⟨CodBody, us, Arg :: vs, hCodD, hNL.2, hus', hvs', hvsNL', ?_⟩⟩
+            exact lazySpine_advance_codomain_eq CodBody us vs Arg
+          cases hskip : (isIO && effPw == pwCodeNever) with
+          | true =>
+            simp only [↓reduceIte]
+            have ⟨hio, hnev⟩ := (Bool.and_eq_true _ _).mp hskip
+            have hnevEq : effPw = pwCodeNever := (beqU32_eq_true _ _).mp hnev
             cases hclCod : (clo.envLen == (0 : UInt32) && isExactClosedArena a codBody) with
             | true =>
               simp only [↓reduceIte]
-              have ⟨he0, hcl⟩ := (Bool.and_eq_true _ _).mp hclCod
-              have hlen0 : vs.length = 0 := by rw [hvs.1]; exact congrArg UInt32.toNat ((beqU32_eq_true _ _).mp he0)
-              have hnil : vs = [] := List.eq_nil_of_length_eq_zero hlen0
-              subst hnil
-              have hbz := isExactClosedArena_bvarBound_zero hi hCodD hcl
-              have he0' : clo.envLen = (0 : UInt32) := (beqU32_eq_true _ _).mp he0
-              refine ⟨hwm, fun _ => ⟨CodBody, us, [], hCodD, hNL.2, hus, he0' ▸ hvs, hvsNL, ?_⟩⟩
-              rw [lazySpine_advance_codomain_eq,
-                Expr.instantiateList_of_bvarBound_le _ _ _ (by rw [instantiateLevelParams_bvarBound, hbz]; omega),
-                instantiateList_nil_ls]
+              refine ⟨ArenaExt.refl _, hi, hwm, hio, _, _, _, hTForm, ?_, hClosedNext hclCod⟩
+              rw [hnevEq]; rfl
             | false =>
               simp only [Bool.false_eq_true, ↓reduceIte]
               have hps := WmArea.pushEnv_spec hwm arg
@@ -1727,56 +1743,45 @@ theorem lazySpineStep_sound (isIO : Bool) (epoch : UInt32) (instFuel : Nat)
               cases okP with
               | false =>
                 simp only [Bool.not_false, ↓reduceIte]
-                exact ⟨hps.1, fun h => Bool.noConfusion h⟩
+                exact ⟨ArenaExt.refl _, hi, hps.1, trivial⟩
               | true =>
                 simp only [Bool.not_true, Bool.false_eq_true, ↓reduceIte]
-                have hus' : WmLvlSliceDenotes a wmP clo.lvlBase clo.lvlLen us := by
-                  unfold WmLvlSliceDenotes WmArea.lvlAt at hus ⊢
-                  rw [hps.2.2.2.2.2.2.2.2.2.2.1]; exact hus
-                have hvs' := wmEnvSliceDenotes_pushEnv hwm hvs hSp hArg hArgCl hpr
-                have hvsNL' : ∀ v ∈ Arg :: vs, NoLetE v := fun v hv => by
-                  rcases List.mem_cons.mp hv with rfl | hmem
-                  · exact hArgNL
-                  · exact hvsNL v hmem
-                refine ⟨hps.1, fun _ => ⟨CodBody, us, Arg :: vs, hCodD, hNL.2, hus', hvs', hvsNL', ?_⟩⟩
-                exact lazySpine_advance_codomain_eq CodBody us vs Arg
-          rcases hAdvRun : (if clo.envLen == (0 : UInt32) && isExactClosedArena a codBody then
-              (wm, ⟨codBody, clo.envBase, (0 : UInt32), clo.lvlBase, clo.lvlLen⟩, true)
-            else
-              let (wmP, okP) := wm.pushEnv arg
-              if !okP then (wmP, clo, false)
-              else (wmP, ⟨codBody, clo.envBase, clo.envLen + (1 : UInt32), clo.lvlBase, clo.lvlLen⟩, true)) with ⟨wmNext, nextClo, okPush⟩
-          rw [hAdvRun] at hAdv; dsimp only at hAdv ⊢
-          cases okPush with
+                have ⟨hwmP, hNextDen⟩ := hPushNext wmP hpr
+                refine ⟨ArenaExt.refl _, hi, hwmP, hio, _, _, _, hTForm, ?_, hNextDen⟩
+                rw [hnevEq]; rfl
           | false =>
-            simp only [Bool.not_false, ↓reduceIte]
-            exact ⟨ArenaExt.refl _, hi, hAdv.1, trivial⟩
-          | true =>
-            simp only [Bool.not_true, Bool.false_eq_true, ↓reduceIte]
-            have hNextDen := hAdv.2 rfl
-            cases hskip : (isIO && effPw == pwCodeNever) with
+            simp only [Bool.false_eq_true, ↓reduceIte]
+            have hdom := wmInstLvlAndEnv_sound wm clo.lvlBase clo.lvlLen clo.envBase clo.envLen epoch
+              instFuel a (0 : UInt32) domRaw hi hus hvs hvsNL hDomD hNL.1 (by simpa using hfuel)
+            rcases hdmr : wmInstLvlAndEnv wm clo.lvlBase clo.lvlLen clo.envBase clo.envLen epoch
+                instFuel a (0 : UInt32) domRaw with ⟨a1, domMat⟩
+            rw [hdmr] at hdom; dsimp only at hdom ⊢
+            cases hsd : isSentinel32 domMat with
             | true =>
               simp only [↓reduceIte]
-              have ⟨hio, hnev⟩ := (Bool.and_eq_true _ _).mp hskip
-              have hnevEq : effPw = pwCodeNever := (beqU32_eq_true _ _).mp hnev
-              refine ⟨ArenaExt.refl _, hi, hAdv.1, hio, _, _, _, hTForm, ?_, hNextDen⟩
-              rw [hnevEq]; rfl
+              exact ⟨hdom.1, hdom.2.1, hwm, trivial⟩
             | false =>
               simp only [Bool.false_eq_true, ↓reduceIte]
-              have hdom := wmInstLvlAndEnv_sound wm clo.lvlBase clo.lvlLen clo.envBase clo.envLen epoch
-                instFuel a (0 : UInt32) domRaw hi hus hvs hvsNL hDomD hNL.1 (by simpa using hfuel)
-              rcases hdmr : wmInstLvlAndEnv wm clo.lvlBase clo.lvlLen clo.envBase clo.envLen epoch
-                  instFuel a (0 : UInt32) domRaw with ⟨a1, domMat⟩
-              rw [hdmr] at hdom; dsimp only at hdom ⊢
-              cases hsd : isSentinel32 domMat with
+              obtain ⟨dom', hDom'D, hDom'Eq⟩ := hdom.2.2 hsd
+              cases hclCod : (clo.envLen == (0 : UInt32) && isExactClosedArena a codBody) with
               | true =>
                 simp only [↓reduceIte]
-                exact ⟨hdom.1, hdom.2.1, hAdv.1, trivial⟩
+                exact ⟨hdom.1, hdom.2.1, hwm, trivial, _, _, _, dom', hTForm, hDom'D, hDom'Eq,
+                  (hClosedNext hclCod).mono hdom.1⟩
               | false =>
                 simp only [Bool.false_eq_true, ↓reduceIte]
-                obtain ⟨dom', hDom'D, hDom'Eq⟩ := hdom.2.2 hsd
-                exact ⟨hdom.1, hdom.2.1, hAdv.1, trivial, _, _, _, dom', hTForm, hDom'D, hDom'Eq,
-                  hNextDen.mono hdom.1⟩
+                have hps := WmArea.pushEnv_spec hwm arg
+                rcases hpr : wm.pushEnv arg with ⟨wmP, okP⟩
+                rw [hpr] at hps; dsimp only at hps ⊢
+                cases okP with
+                | false =>
+                  simp only [Bool.not_false, ↓reduceIte]
+                  exact ⟨hdom.1, hdom.2.1, hps.1, trivial⟩
+                | true =>
+                  simp only [Bool.not_true, Bool.false_eq_true, ↓reduceIte]
+                  have ⟨hwmP, hNextDen⟩ := hPushNext wmP hpr
+                  exact ⟨hdom.1, hdom.2.1, hwmP, trivial, _, _, _, dom', hTForm, hDom'D, hDom'Eq,
+                    hNextDen.mono hdom.1⟩
       | bvar _ ht' _ | fvar _ ht' _ _ _ | sort _ ht' _ _ | const0 _ ht' _
       | const1 _ ht' _ _ _ | const _ ht' _ _ _ _ _ | app _ ht' _ _ _ _
       | lam _ ht' _ _ _ _ | letE _ ht' _ _ _ _ _ _ _ _ | natImm _ ht' _ _

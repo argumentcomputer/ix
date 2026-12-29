@@ -3,6 +3,7 @@ module
 public import IxCK.ConIx.Table
 public import IxCK.ConIx.Arena
 public import IxCK.ConIx.Mask
+public import IxCK.ConIx.ProofBlank
 public import IxCK.ConIx.ScopedFVar
 public import IxCK.ConIx.Machine
 public import IxCK.Kernel.Checker.Utf8Nat
@@ -100,30 +101,21 @@ def ofEnv (env : ConIxEnv) (scratchExprCap : Nat := 16384)
 /-- `O(1)` session reset (5 scalar cursor/epoch stores, zero `free`, zero `memset`).
 Only performs one linear `clearStamps` pass on `0xFFFFFFFF` epoch wraparound. -/
 def resetSession (w : ConIxWorker) : ConIxWorker :=
-  let (ep', wrapped) := nextEpoch w.curEpoch
+  let ar := w.arena; let wm := w.wm; let fv := w.fvars
+  let wcc := w.whnfCoreC; let wc := w.whnfC; let rwc := w.rawWhnfC; let dc := w.deltaC
+  let ic := w.instC; let inf := w.inferC; let iio := w.inferIOC; let deq := w.defeqC
+  let dfc := w.defeqFailC; let ll := w.lvlLeqC
+  let ep := w.curEpoch; let te := w.taskEpoch; let tl := w.taskLimit; let tc := w.taskCaps
+  let (ep', wrapped) := nextEpoch ep
   if wrapped then
-    { w with
-      arena      := w.arena.resetBump.clearStamps
-      wm         := w.wm.reset
-      fvars      := w.fvars.resetSession.clearStamps
-      whnfCoreC  := w.whnfCoreC.clearStamps
-      whnfC      := w.whnfC.clearStamps
-      rawWhnfC   := w.rawWhnfC.clearStamps
-      deltaC     := w.deltaC.clearStamps
-      instC      := w.instC.clearStamps
-      inferC     := w.inferC.clearStamps
-      inferIOC   := w.inferIOC.clearStamps
-      defeqC     := w.defeqC.clearStamps
-      lvlLeqC    := w.lvlLeqC.clearStamps
-      curEpoch   := ep'
-      maxReadLim := (0 : UInt32) }
+    ⟨ar.resetBump.clearStamps, wm.reset, fv.resetSession.clearStamps,
+     wcc.clearStamps, wc.clearStamps, rwc.clearStamps, dc.clearStamps,
+     ic.clearStamps, inf.clearStamps, iio.clearStamps, deq.clearStamps, dfc, ll.clearStamps,
+     ep', te, tl, tc, (0 : UInt32)⟩
   else
-    { w with
-      arena      := w.arena.resetBump
-      wm         := w.wm.reset
-      fvars      := w.fvars.resetSession
-      curEpoch   := ep'
-      maxReadLim := (0 : UInt32) }
+    ⟨ar.resetBump, wm.reset, fv.resetSession,
+     wcc, wc, rwc, dc, ic, inf, iio, deq, dfc, ll,
+     ep', te, tl, tc, (0 : UInt32)⟩
 
 /-- Prepare worker for checking a task at `(declLimit, capsSnap)`.
 Keeps all positive epoch caches warm across tasks unless scratch/fvar usage crossed 75%;
@@ -131,15 +123,22 @@ bumps `taskEpoch` in `O(1)` so per-task negative `defeqFailC` starts fresh on ev
 def beginTask (w : ConIxWorker) (declLimit capsSnap : UInt32) : ConIxWorker :=
   let w1 :=
     if w.arena.needsReset || w.fvars.needsReset then w.resetSession
-    else { w with wm := w.wm.reset, fvars := w.fvars.resetActiveDepth }
-  let (te', twr) := nextEpoch w1.taskEpoch
-  let dfc := if twr then w1.defeqFailC.clearStamps else w1.defeqFailC
-  { w1 with
-    defeqFailC := dfc
-    taskEpoch  := te'
-    taskLimit  := declLimit
-    taskCaps   := capsSnap
-    maxReadLim := (0 : UInt32) }
+    else
+      let ar := w.arena; let wm := w.wm; let fv := w.fvars
+      let wcc := w.whnfCoreC; let wc := w.whnfC; let rwc := w.rawWhnfC; let dc := w.deltaC
+      let ic := w.instC; let inf := w.inferC; let iio := w.inferIOC; let deq := w.defeqC
+      let dfc := w.defeqFailC; let ll := w.lvlLeqC
+      let ep := w.curEpoch; let te := w.taskEpoch; let tl := w.taskLimit; let tc := w.taskCaps; let mrl := w.maxReadLim
+      ⟨ar, wm.reset, fv.resetActiveDepth, wcc, wc, rwc, dc, ic, inf, iio, deq, dfc, ll, ep, te, tl, tc, mrl⟩
+  let ar1 := w1.arena; let wm1 := w1.wm; let fv1 := w1.fvars
+  let wcc1 := w1.whnfCoreC; let wc1 := w1.whnfC; let rwc1 := w1.rawWhnfC; let dc1 := w1.deltaC
+  let ic1 := w1.instC; let inf1 := w1.inferC; let iio1 := w1.inferIOC; let deq1 := w1.defeqC
+  let dfc1 := w1.defeqFailC; let ll1 := w1.lvlLeqC
+  let ep1 := w1.curEpoch; let te1 := w1.taskEpoch
+  let (te', twr) := nextEpoch te1
+  let dfc := if twr then dfc1.clearStamps else dfc1
+  ⟨ar1, wm1, fv1, wcc1, wc1, rwc1, dc1, ic1, inf1, iio1, deq1, dfc, ll1,
+   ep1, te', declLimit, capsSnap, (0 : UInt32)⟩
 
 /-- Extract `WmState` view for calling `Machine.lean` transitions. -/
 @[inline] def toWmState (w : ConIxWorker) : WmState :=
@@ -201,14 +200,44 @@ entering `wmDelta` so `w` is dead (`arena`/`wm`/`rawWhnfC`/`deltaC`/`instC`/`lvl
   let st1 := p.1
   ⟨⟨st1.arena, st1.wm, fv0, wcc0, wc0, st1.rawWhnfC, st1.deltaC, st1.instC, inf0, iio0, deq0, dfc0, st1.lvlLeqC, ep0, te0, tl0, tc0, st1.maxReadLim⟩, p.2⟩
 
-/-- Linear (`rc = 1`) `wmRunLoop` wrapper: zero `toWmState`/`ofWmState` RC=2 COW copies! -/
+/-- Linear (`rc = 0`) `wmRunLoop` wrapper with `0`-step `UnboxProd`/`SmallInline` barrier
+so `whnfResumeLoop` never sees a local `ConIxWorker.mk` constructor on self-calls. -/
+def runWmRunLoopGo (w : ConIxWorker) (fuel : Nat) (doDelta allowZeta : Bool)
+    (cur argBase projBase : UInt32) : Nat → RunWmStep
+  | 0 =>
+    let ar0 := w.arena; let wm0 := w.wm; let fv0 := w.fvars
+    let wcc0 := w.whnfCoreC; let wc0 := w.whnfC; let rwc0 := w.rawWhnfC; let dc0 := w.deltaC; let ic0 := w.instC; let inf0 := w.inferC
+    let iio0 := w.inferIOC; let deq0 := w.defeqC; let dfc0 := w.defeqFailC; let ll0 := w.lvlLeqC
+    let ep0 := w.curEpoch; let te0 := w.taskEpoch; let tl0 := w.taskLimit; let tc0 := w.taskCaps; let mrl0 := w.maxReadLim
+    let p := wmRunLoop fuel doDelta allowZeta ⟨ar0, wm0, rwc0, dc0, ic0, ll0, ep0, tl0, tc0, mrl0⟩ cur argBase projBase
+    let st1 := p.1
+    ⟨⟨st1.arena, st1.wm, fv0, wcc0, wc0, st1.rawWhnfC, st1.deltaC, st1.instC, inf0, iio0, deq0, dfc0, st1.lvlLeqC, ep0, te0, tl0, tc0, st1.maxReadLim⟩, p.2⟩
+  | n + 1 => runWmRunLoopGo w fuel doDelta allowZeta cur argBase projBase n
+
 @[inline] def runWmRunLoop (w : ConIxWorker) (fuel : Nat) (doDelta allowZeta : Bool)
+    (cur argBase projBase : UInt32) : RunWmStep :=
+  runWmRunLoopGo w fuel doDelta allowZeta cur argBase projBase 0
+
+/-- Linear (`rc = 1`) `wmIotaAfterMajor` wrapper for certified `.needIotaMajorWhnf` resumption. -/
+@[inline] def runWmIotaAfterMajor (w : ConIxWorker) (recHead majW recCid majorIdx rulePrefix
+    needArgs numLvls recTop outerArgBase outerProjBase : UInt32) : RunWmStep :=
+  let ar0 := w.arena; let wm0 := w.wm; let fv0 := w.fvars
+  let wcc0 := w.whnfCoreC; let wc0 := w.whnfC; let rwc0 := w.rawWhnfC; let dc0 := w.deltaC; let ic0 := w.instC; let inf0 := w.inferC
+  let iio0 := w.inferIOC; let deq0 := w.defeqC; let dfc0 := w.defeqFailC; let ll0 := w.lvlLeqC
+  let ep0 := w.curEpoch; let te0 := w.taskEpoch; let tl0 := w.taskLimit; let tc0 := w.taskCaps; let mrl0 := w.maxReadLim
+  let p := wmIotaAfterMajor 1024 512 ⟨ar0, wm0, rwc0, dc0, ic0, ll0, ep0, tl0, tc0, mrl0⟩
+    ar0.env.consts recHead majW recCid majorIdx rulePrefix needArgs numLvls recTop outerArgBase outerProjBase
+  let st1 := p.1
+  ⟨⟨st1.arena, st1.wm, fv0, wcc0, wc0, st1.rawWhnfC, st1.deltaC, st1.instC, inf0, iio0, deq0, dfc0, st1.lvlLeqC, ep0, te0, tl0, tc0, st1.maxReadLim⟩, p.2⟩
+
+/-- Linear (`rc = 1`) `wmFinishStuck` wrapper for stuck recursor unwinding after `.needIotaMajorWhnf`. -/
+def runWmFinishStuck (w : ConIxWorker) (fuel : Nat) (allowZeta : Bool)
     (cur argBase projBase : UInt32) : RunWmStep :=
   let ar0 := w.arena; let wm0 := w.wm; let fv0 := w.fvars
   let wcc0 := w.whnfCoreC; let wc0 := w.whnfC; let rwc0 := w.rawWhnfC; let dc0 := w.deltaC; let ic0 := w.instC; let inf0 := w.inferC
   let iio0 := w.inferIOC; let deq0 := w.defeqC; let dfc0 := w.defeqFailC; let ll0 := w.lvlLeqC
   let ep0 := w.curEpoch; let te0 := w.taskEpoch; let tl0 := w.taskLimit; let tc0 := w.taskCaps; let mrl0 := w.maxReadLim
-  let p := wmRunLoop fuel doDelta allowZeta ⟨ar0, wm0, rwc0, dc0, ic0, ll0, ep0, tl0, tc0, mrl0⟩ cur argBase projBase
+  let p := wmFinishStuck fuel allowZeta ⟨ar0, wm0, rwc0, dc0, ic0, ll0, ep0, tl0, tc0, mrl0⟩ cur argBase projBase
   let st1 := p.1
   ⟨⟨st1.arena, st1.wm, fv0, wcc0, wc0, st1.rawWhnfC, st1.deltaC, st1.instC, inf0, iio0, deq0, dfc0, st1.lvlLeqC, ep0, te0, tl0, tc0, st1.maxReadLim⟩, p.2⟩
 
@@ -247,6 +276,284 @@ entering `wmDelta` so `w` is dead (`arena`/`wm`/`rawWhnfC`/`deltaC`/`instC`/`lvl
   let st1 := p.1
   ⟨⟨st1.arena, st1.wm, fv0, wcc0, wc0, st1.rawWhnfC, st1.deltaC, st1.instC, inf0, iio0, deq0, dfc0, st1.lvlLeqC, ep0, te0, tl0, tc0, st1.maxReadLim⟩, p.2⟩
 
+/-- Linear (`rc = 0`) `constLvlsIsEquiv` wrapper consuming `w` (no duplicate `w.wm` argument). -/
+@[inline] abbrev runConstLvlsIsEquivSelf (w : ConIxWorker) (h1 h2 : ExprId) :
+    RunWmBool :=
+  let ar0 := w.arena; let wm0 := w.wm; let fv0 := w.fvars
+  let wcc0 := w.whnfCoreC; let wc0 := w.whnfC; let rwc0 := w.rawWhnfC; let dc0 := w.deltaC; let ic0 := w.instC; let inf0 := w.inferC
+  let iio0 := w.inferIOC; let deq0 := w.defeqC; let dfc0 := w.defeqFailC; let ll0 := w.lvlLeqC
+  let ep0 := w.curEpoch; let te0 := w.taskEpoch; let tl0 := w.taskLimit; let tc0 := w.taskCaps; let mrl0 := w.maxReadLim
+  let p := constLvlsIsEquiv ⟨ar0, wm0, rwc0, dc0, ic0, ll0, ep0, tl0, tc0, mrl0⟩ h1 h2
+  let st1 := p.1; let ok := p.2
+  ⟨⟨st1.arena, st1.wm, fv0, wcc0, wc0, st1.rawWhnfC, st1.deltaC, st1.instC, inf0, iio0, deq0, dfc0, st1.lvlLeqC, ep0, te0, tl0, tc0, st1.maxReadLim⟩, ok⟩
+
+/-- Linear (`rc = 0`) cache insert helpers (`rfl`-equivalent to struct updates, zero COW copies!). -/
+@[inline] abbrev insertWhnfC (w : ConIxWorker) (e out subReq savedLim : UInt32) : ConIxWorker :=
+  let ar := w.arena; let wm := w.wm; let fv := w.fvars
+  let wcc := w.whnfCoreC; let wc := w.whnfC; let rwc := w.rawWhnfC; let dc := w.deltaC
+  let ic := w.instC; let inf := w.inferC; let iio := w.inferIOC; let deq := w.defeqC
+  let dfc := w.defeqFailC; let ll := w.lvlLeqC
+  let ep := w.curEpoch; let te := w.taskEpoch; let tl := w.taskLimit; let tc := w.taskCaps
+  ⟨ar, wm, fv, wcc, wc.insert e out subReq tc ep, rwc, dc, ic, inf, iio, deq, dfc, ll,
+   ep, te, tl, tc, u32Max savedLim subReq⟩
+
+@[inline] abbrev insertWhnfCoreC (w : ConIxWorker) (e out subReq savedLim : UInt32) : ConIxWorker :=
+  let ar := w.arena; let wm := w.wm; let fv := w.fvars
+  let wcc := w.whnfCoreC; let wc := w.whnfC; let rwc := w.rawWhnfC; let dc := w.deltaC
+  let ic := w.instC; let inf := w.inferC; let iio := w.inferIOC; let deq := w.defeqC
+  let dfc := w.defeqFailC; let ll := w.lvlLeqC
+  let ep := w.curEpoch; let te := w.taskEpoch; let tl := w.taskLimit; let tc := w.taskCaps
+  ⟨ar, wm, fv, wcc.insert e out subReq tc ep, wc, rwc, dc, ic, inf, iio, deq, dfc, ll,
+   ep, te, tl, tc, u32Max savedLim subReq⟩
+
+@[inline] abbrev insertInferIOC (w : ConIxWorker) (e tyOut subReq savedLim : UInt32) : ConIxWorker :=
+  let ar := w.arena; let wm := w.wm; let fv := w.fvars
+  let wcc := w.whnfCoreC; let wc := w.whnfC; let rwc := w.rawWhnfC; let dc := w.deltaC
+  let ic := w.instC; let inf := w.inferC; let iio := w.inferIOC; let deq := w.defeqC
+  let dfc := w.defeqFailC; let ll := w.lvlLeqC
+  let ep := w.curEpoch; let te := w.taskEpoch; let tl := w.taskLimit; let tc := w.taskCaps
+  ⟨ar, wm, fv, wcc, wc, rwc, dc, ic, inf, iio.insert e tyOut subReq tc ep, deq, dfc, ll,
+   ep, te, tl, tc, u32Max savedLim subReq⟩
+
+@[inline] abbrev insertInferC (w : ConIxWorker) (e tyOut subReq savedLim : UInt32) : ConIxWorker :=
+  let ar := w.arena; let wm := w.wm; let fv := w.fvars
+  let wcc := w.whnfCoreC; let wc := w.whnfC; let rwc := w.rawWhnfC; let dc := w.deltaC
+  let ic := w.instC; let inf := w.inferC; let iio := w.inferIOC; let deq := w.defeqC
+  let dfc := w.defeqFailC; let ll := w.lvlLeqC
+  let ep := w.curEpoch; let te := w.taskEpoch; let tl := w.taskLimit; let tc := w.taskCaps
+  ⟨ar, wm, fv, wcc, wc, rwc, dc, ic, inf.insert e tyOut subReq tc ep, iio, deq, dfc, ll,
+   ep, te, tl, tc, u32Max savedLim subReq⟩
+
+@[inline] abbrev insertDefEqC (w : ConIxWorker) (key : UInt64) (val subReq savedLim : UInt32) : ConIxWorker :=
+  let ar := w.arena; let wm := w.wm; let fv := w.fvars
+  let wcc := w.whnfCoreC; let wc := w.whnfC; let rwc := w.rawWhnfC; let dc := w.deltaC
+  let ic := w.instC; let inf := w.inferC; let iio := w.inferIOC; let deq := w.defeqC
+  let dfc := w.defeqFailC; let ll := w.lvlLeqC
+  let ep := w.curEpoch; let te := w.taskEpoch; let tl := w.taskLimit; let tc := w.taskCaps
+  ⟨ar, wm, fv, wcc, wc, rwc, dc, ic, inf, iio, deq.insert key val subReq tc ep, dfc, ll,
+   ep, te, tl, tc, u32Max savedLim subReq⟩
+
+@[inline] abbrev insertDefEqFailC (w : ConIxWorker) (key : UInt64) (savedLim : UInt32) (doInsert : Bool) : ConIxWorker :=
+  let ar := w.arena; let wm := w.wm; let fv := w.fvars
+  let wcc := w.whnfCoreC; let wc := w.whnfC; let rwc := w.rawWhnfC; let dc := w.deltaC
+  let ic := w.instC; let inf := w.inferC; let iio := w.inferIOC; let deq := w.defeqC
+  let dfc := w.defeqFailC; let ll := w.lvlLeqC
+  let ep := w.curEpoch; let te := w.taskEpoch; let tl := w.taskLimit; let tc := w.taskCaps; let mrl := w.maxReadLim
+  let dfc1 := if doInsert then dfc.insertSession key (1 : UInt32) te else dfc
+  ⟨ar, wm, fv, wcc, wc, rwc, dc, ic, inf, iio, deq, dfc1, ll,
+   ep, te, tl, tc, u32Max savedLim mrl⟩
+
+/-- Linear (`rc = 0`) `arena`/`wm`/`fvars` mutators (`0`-step `UnboxProd`/`SmallInline`
+barriers on self-call hot paths so `whnfResumeLoop`, `checkTelescopeCertsKhm`, and
+`inferSpineWalkKhm` never trigger `UnboxProd` `needsMaterialize` `inc` storms!). -/
+def withWmInst1Go (w : ConIxWorker) (fuel : Nat) (body arg : ExprId) : Nat → ConIxWorker × ExprId
+  | 0 =>
+    let ar := w.arena; let wm := w.wm; let fv := w.fvars
+    let wcc := w.whnfCoreC; let wc := w.whnfC; let rwc := w.rawWhnfC; let dc := w.deltaC
+    let ic := w.instC; let inf := w.inferC; let iio := w.inferIOC; let deq := w.defeqC
+    let dfc := w.defeqFailC; let ll := w.lvlLeqC
+    let ep := w.curEpoch; let te := w.taskEpoch; let tl := w.taskLimit; let tc := w.taskCaps; let mrl := w.maxReadLim
+    let p := wmInst1 fuel ar wm body arg ep
+    let a1 := p.1; let p2 := p.2; let wm1 := p2.1; let red := p2.2
+    (⟨a1, wm1, fv, wcc, wc, rwc, dc, ic, inf, iio, deq, dfc, ll, ep, te, tl, tc, mrl⟩, red)
+  | n + 1 => withWmInst1Go w fuel body arg n
+
+@[inline] abbrev withWmInst1 (w : ConIxWorker) (fuel : Nat) (body arg : ExprId) : ConIxWorker × ExprId :=
+  withWmInst1Go w fuel body arg 0
+
+@[inline] abbrev withUnwindApp (w : ConIxWorker) (fuel : Nat) (e : ExprId) : ConIxWorker × ExprId × Bool :=
+  let ar := w.arena; let wm := w.wm; let fv := w.fvars
+  let wcc := w.whnfCoreC; let wc := w.whnfC; let rwc := w.rawWhnfC; let dc := w.deltaC
+  let ic := w.instC; let inf := w.inferC; let iio := w.inferIOC; let deq := w.defeqC
+  let dfc := w.defeqFailC; let ll := w.lvlLeqC
+  let ep := w.curEpoch; let te := w.taskEpoch; let tl := w.taskLimit; let tc := w.taskCaps; let mrl := w.maxReadLim
+  let p := unwindAppToStackLoop ar fuel wm e
+  let wm1 := p.1; let p2 := p.2; let hd := p2.1; let ok := p2.2
+  (⟨ar, wm1, fv, wcc, wc, rwc, dc, ic, inf, iio, deq, dfc, ll, ep, te, tl, tc, mrl⟩, hd, ok)
+
+def withPushEnvGo (w : ConIxWorker) (arg : ExprId) : Nat → ConIxWorker × Bool
+  | 0 =>
+    let ar := w.arena; let wm := w.wm; let fv := w.fvars
+    let wcc := w.whnfCoreC; let wc := w.whnfC; let rwc := w.rawWhnfC; let dc := w.deltaC
+    let ic := w.instC; let inf := w.inferC; let iio := w.inferIOC; let deq := w.defeqC
+    let dfc := w.defeqFailC; let ll := w.lvlLeqC
+    let ep := w.curEpoch; let te := w.taskEpoch; let tl := w.taskLimit; let tc := w.taskCaps; let mrl := w.maxReadLim
+    let p := wm.pushEnv arg
+    let wm1 := p.1; let ok := p.2
+    (⟨ar, wm1, fv, wcc, wc, rwc, dc, ic, inf, iio, deq, dfc, ll, ep, te, tl, tc, mrl⟩, ok)
+  | n + 1 => withPushEnvGo w arg n
+
+@[inline] abbrev withPushEnv (w : ConIxWorker) (arg : ExprId) : ConIxWorker × Bool :=
+  withPushEnvGo w arg 0
+
+@[inline] abbrev withMkConst0 (w : ConIxWorker) (cid : ConstId) : ConIxWorker × ExprId :=
+  let ar := w.arena; let wm := w.wm; let fv := w.fvars
+  let wcc := w.whnfCoreC; let wc := w.whnfC; let rwc := w.rawWhnfC; let dc := w.deltaC
+  let ic := w.instC; let inf := w.inferC; let iio := w.inferIOC; let deq := w.defeqC
+  let dfc := w.defeqFailC; let ll := w.lvlLeqC
+  let ep := w.curEpoch; let te := w.taskEpoch; let tl := w.taskLimit; let tc := w.taskCaps; let mrl := w.maxReadLim
+  let p := ar.mkConst0 cid ep
+  let ar1 := p.1; let id := p.2
+  (⟨ar1, wm, fv, wcc, wc, rwc, dc, ic, inf, iio, deq, dfc, ll, ep, te, tl, tc, mrl⟩, id)
+
+@[inline] abbrev withMkNatLit (w : ConIxWorker) (n : Nat) : ConIxWorker × ExprId :=
+  let ar := w.arena; let wm := w.wm; let fv := w.fvars
+  let wcc := w.whnfCoreC; let wc := w.whnfC; let rwc := w.rawWhnfC; let dc := w.deltaC
+  let ic := w.instC; let inf := w.inferC; let iio := w.inferIOC; let deq := w.defeqC
+  let dfc := w.defeqFailC; let ll := w.lvlLeqC
+  let ep := w.curEpoch; let te := w.taskEpoch; let tl := w.taskLimit; let tc := w.taskCaps; let mrl := w.maxReadLim
+  let p := ar.mkNatLit n ep
+  let ar1 := p.1; let id := p.2
+  (⟨ar1, wm, fv, wcc, wc, rwc, dc, ic, inf, iio, deq, dfc, ll, ep, te, tl, tc, mrl⟩, id)
+
+@[inline] abbrev withMkApp (w : ConIxWorker) (fn arg : ExprId) : ConIxWorker × ExprId :=
+  let ar := w.arena; let wm := w.wm; let fv := w.fvars
+  let wcc := w.whnfCoreC; let wc := w.whnfC; let rwc := w.rawWhnfC; let dc := w.deltaC
+  let ic := w.instC; let inf := w.inferC; let iio := w.inferIOC; let deq := w.defeqC
+  let dfc := w.defeqFailC; let ll := w.lvlLeqC
+  let ep := w.curEpoch; let te := w.taskEpoch; let tl := w.taskLimit; let tc := w.taskCaps; let mrl := w.maxReadLim
+  let p := ar.mkApp fn arg ep
+  let ar1 := p.1; let id := p.2
+  (⟨ar1, wm, fv, wcc, wc, rwc, dc, ic, inf, iio, deq, dfc, ll, ep, te, tl, tc, mrl⟩, id)
+
+@[inline] abbrev withMkProj (w : ConIxWorker) (sc fi sub : UInt32) : ConIxWorker × ExprId :=
+  let ar := w.arena; let wm := w.wm; let fv := w.fvars
+  let wcc := w.whnfCoreC; let wc := w.whnfC; let rwc := w.rawWhnfC; let dc := w.deltaC
+  let ic := w.instC; let inf := w.inferC; let iio := w.inferIOC; let deq := w.defeqC
+  let dfc := w.defeqFailC; let ll := w.lvlLeqC
+  let ep := w.curEpoch; let te := w.taskEpoch; let tl := w.taskLimit; let tc := w.taskCaps; let mrl := w.maxReadLim
+  let p := ar.mkProj sc fi sub ep
+  let ar1 := p.1; let id := p.2
+  (⟨ar1, wm, fv, wcc, wc, rwc, dc, ic, inf, iio, deq, dfc, ll, ep, te, tl, tc, mrl⟩, id)
+
+@[inline] abbrev withMkLvlSuccSort (w : ConIxWorker) (u : LevelId) : ConIxWorker × ExprId :=
+  let ar := w.arena; let wm := w.wm; let fv := w.fvars
+  let wcc := w.whnfCoreC; let wc := w.whnfC; let rwc := w.rawWhnfC; let dc := w.deltaC
+  let ic := w.instC; let inf := w.inferC; let iio := w.inferIOC; let deq := w.defeqC
+  let dfc := w.defeqFailC; let ll := w.lvlLeqC
+  let ep := w.curEpoch; let te := w.taskEpoch; let tl := w.taskLimit; let tc := w.taskCaps; let mrl := w.maxReadLim
+  let (ar1, su) := ar.mkLvlSucc u ep
+  if isSentinel32 su then
+    (⟨ar1, wm, fv, wcc, wc, rwc, dc, ic, inf, iio, deq, dfc, ll, ep, te, tl, tc, mrl⟩, fallbackSentinel32)
+  else
+    let (ar2, res) := ar1.mkSort su ep
+    (⟨ar2, wm, fv, wcc, wc, rwc, dc, ic, inf, iio, deq, dfc, ll, ep, te, tl, tc, mrl⟩, res)
+
+@[inline] abbrev withMkLvlIMaxSort (w : ConIxWorker) (u v : LevelId) : ConIxWorker × ExprId :=
+  let ar := w.arena; let wm := w.wm; let fv := w.fvars
+  let wcc := w.whnfCoreC; let wc := w.whnfC; let rwc := w.rawWhnfC; let dc := w.deltaC
+  let ic := w.instC; let inf := w.inferC; let iio := w.inferIOC; let deq := w.defeqC
+  let dfc := w.defeqFailC; let ll := w.lvlLeqC
+  let ep := w.curEpoch; let te := w.taskEpoch; let tl := w.taskLimit; let tc := w.taskCaps; let mrl := w.maxReadLim
+  let (ar1, im) := ar.mkLvlIMax u v ep
+  if isSentinel32 im then
+    (⟨ar1, wm, fv, wcc, wc, rwc, dc, ic, inf, iio, deq, dfc, ll, ep, te, tl, tc, mrl⟩, fallbackSentinel32)
+  else
+    let (ar2, res) := ar1.mkSort im ep
+    (⟨ar2, wm, fv, wcc, wc, rwc, dc, ic, inf, iio, deq, dfc, ll, ep, te, tl, tc, mrl⟩, res)
+
+@[inline] abbrev withAbstractForallE (w : ConIxWorker) (fvId : UInt32) (wmFuel : Nat)
+    (dom body pw : ExprId) : ConIxWorker × ExprId :=
+  let ar := w.arena; let wm := w.wm; let fv := w.fvars
+  let wcc := w.whnfCoreC; let wc := w.whnfC; let rwc := w.rawWhnfC; let dc := w.deltaC
+  let ic := w.instC; let inf := w.inferC; let iio := w.inferIOC; let deq := w.defeqC
+  let dfc := w.defeqFailC; let ll := w.lvlLeqC
+  let ep := w.curEpoch; let te := w.taskEpoch; let tl := w.taskLimit; let tc := w.taskCaps; let mrl := w.maxReadLim
+  let (ar1, bAbs) := wmAbstract1 fvId ep wmFuel ar (0 : UInt32) body
+  if isSentinel32 bAbs then
+    (⟨ar1, wm, fv, wcc, wc, rwc, dc, ic, inf, iio, deq, dfc, ll, ep, te, tl, tc, mrl⟩, fallbackSentinel32)
+  else
+    let (ar2, res) := ar1.mkForallE dom bAbs pw ep
+    (⟨ar2, wm, fv, wcc, wc, rwc, dc, ic, inf, iio, deq, dfc, ll, ep, te, tl, tc, mrl⟩, res)
+
+@[inline] abbrev withAbstractLam (w : ConIxWorker) (fvId : UInt32) (wmFuel : Nat)
+    (dom body pw : ExprId) : ConIxWorker × ExprId :=
+  let ar := w.arena; let wm := w.wm; let fv := w.fvars
+  let wcc := w.whnfCoreC; let wc := w.whnfC; let rwc := w.rawWhnfC; let dc := w.deltaC
+  let ic := w.instC; let inf := w.inferC; let iio := w.inferIOC; let deq := w.defeqC
+  let dfc := w.defeqFailC; let ll := w.lvlLeqC
+  let ep := w.curEpoch; let te := w.taskEpoch; let tl := w.taskLimit; let tc := w.taskCaps; let mrl := w.maxReadLim
+  let (ar1, bAbs) := wmAbstract1 fvId ep wmFuel ar (0 : UInt32) body
+  if isSentinel32 bAbs then
+    (⟨ar1, wm, fv, wcc, wc, rwc, dc, ic, inf, iio, deq, dfc, ll, ep, te, tl, tc, mrl⟩, fallbackSentinel32)
+  else
+    let (ar2, res) := ar1.mkLam dom bAbs pw ep
+    (⟨ar2, wm, fv, wcc, wc, rwc, dc, ic, inf, iio, deq, dfc, ll, ep, te, tl, tc, mrl⟩, res)
+
+@[inline] abbrev withAbstractLetE (w : ConIxWorker) (fvId : UInt32) (wmFuel : Nat)
+    (ty val body : ExprId) : ConIxWorker × ExprId :=
+  let ar := w.arena; let wm := w.wm; let fv := w.fvars
+  let wcc := w.whnfCoreC; let wc := w.whnfC; let rwc := w.rawWhnfC; let dc := w.deltaC
+  let ic := w.instC; let inf := w.inferC; let iio := w.inferIOC; let deq := w.defeqC
+  let dfc := w.defeqFailC; let ll := w.lvlLeqC
+  let ep := w.curEpoch; let te := w.taskEpoch; let tl := w.taskLimit; let tc := w.taskCaps; let mrl := w.maxReadLim
+  let (ar1, bAbs) := wmAbstract1 fvId ep wmFuel ar (0 : UInt32) body
+  if isSentinel32 bAbs then
+    (⟨ar1, wm, fv, wcc, wc, rwc, dc, ic, inf, iio, deq, dfc, ll, ep, te, tl, tc, mrl⟩, fallbackSentinel32)
+  else
+    let (ar2, res) := ar1.mkLetE ty val bAbs ep
+    (⟨ar2, wm, fv, wcc, wc, rwc, dc, ic, inf, iio, deq, dfc, ll, ep, te, tl, tc, mrl⟩, res)
+
+@[inline] abbrev withOpenBinderInst1 (w : ConIxWorker) (wmFuel : Nat) (dom body : ExprId)
+    (domIsProp : Bool) : ConIxWorker × UInt32 × ExprId :=
+  let ar := w.arena; let wm := w.wm; let fv := w.fvars
+  let wcc := w.whnfCoreC; let wc := w.whnfC; let rwc := w.rawWhnfC; let dc := w.deltaC
+  let ic := w.instC; let inf := w.inferC; let iio := w.inferIOC; let deq := w.defeqC
+  let dfc := w.defeqFailC; let ll := w.lvlLeqC
+  let ep := w.curEpoch; let te := w.taskEpoch; let tl := w.taskLimit; let tc := w.taskCaps; let mrl := w.maxReadLim
+  let (fv1, openRes) := fv.openBinder ar dom ep domIsProp
+  let arO := openRes.arena; let fvId := openRes.fvarId; let fvExpr := openRes.fvarExpr
+  if isSentinel32 fvExpr then
+    (⟨arO, wm, fv1, wcc, wc, rwc, dc, ic, inf, iio, deq, dfc, ll, ep, te, tl, tc, mrl⟩, (0 : UInt32), fallbackSentinel32)
+  else
+    let (ar2, wm2, bodyOpen) := wmInst1 wmFuel arO wm body fvExpr ep
+    if isSentinel32 bodyOpen then
+      (⟨ar2, wm2, fv1.closeBinder, wcc, wc, rwc, dc, ic, inf, iio, deq, dfc, ll, ep, te, tl, tc, mrl⟩, (0 : UInt32), fallbackSentinel32)
+    else
+      (⟨ar2, wm2, fv1, wcc, wc, rwc, dc, ic, inf, iio, deq, dfc, ll, ep, te, tl, tc, mrl⟩, fvId, bodyOpen)
+
+@[inline] abbrev withOpenBinderInst2 (w : ConIxWorker) (wmFuel : Nat) (dom bodyA bodyB : ExprId) :
+    ConIxWorker × ExprId × ExprId :=
+  let ar := w.arena; let wm := w.wm; let fv := w.fvars
+  let wcc := w.whnfCoreC; let wc := w.whnfC; let rwc := w.rawWhnfC; let dc := w.deltaC
+  let ic := w.instC; let inf := w.inferC; let iio := w.inferIOC; let deq := w.defeqC
+  let dfc := w.defeqFailC; let ll := w.lvlLeqC
+  let ep := w.curEpoch; let te := w.taskEpoch; let tl := w.taskLimit; let tc := w.taskCaps; let mrl := w.maxReadLim
+  let (fv1, openRes) := fv.openBinder ar dom ep false
+  let arO := openRes.arena; let fvExpr := openRes.fvarExpr
+  if isSentinel32 fvExpr then
+    (⟨arO, wm, fv1, wcc, wc, rwc, dc, ic, inf, iio, deq, dfc, ll, ep, te, tl, tc, mrl⟩, fallbackSentinel32, fallbackSentinel32)
+  else
+    let (ar1, wm1, b1) := wmInst1 wmFuel arO wm bodyA fvExpr ep
+    let (ar2, wm2, b2) :=
+      if isSentinel32 b1 then (ar1, wm1, fallbackSentinel32)
+      else wmInst1 wmFuel ar1 wm1 bodyB fvExpr ep
+    if isSentinel32 b2 then
+      (⟨ar2, wm2, fv1.closeBinder, wcc, wc, rwc, dc, ic, inf, iio, deq, dfc, ll, ep, te, tl, tc, mrl⟩, b1, fallbackSentinel32)
+    else
+      (⟨ar2, wm2, fv1, wcc, wc, rwc, dc, ic, inf, iio, deq, dfc, ll, ep, te, tl, tc, mrl⟩, b1, b2)
+
+@[inline] abbrev withOpenBinderEta (w : ConIxWorker) (wmFuel : Nat) (dom body1 other : ExprId) :
+    ConIxWorker × ExprId × ExprId :=
+  let ar := w.arena; let wm := w.wm; let fv := w.fvars
+  let wcc := w.whnfCoreC; let wc := w.whnfC; let rwc := w.rawWhnfC; let dc := w.deltaC
+  let ic := w.instC; let inf := w.inferC; let iio := w.inferIOC; let deq := w.defeqC
+  let dfc := w.defeqFailC; let ll := w.lvlLeqC
+  let ep := w.curEpoch; let te := w.taskEpoch; let tl := w.taskLimit; let tc := w.taskCaps; let mrl := w.maxReadLim
+  let (fv1, openRes) := fv.openBinder ar dom ep false
+  let arO := openRes.arena; let fvExpr := openRes.fvarExpr
+  if isSentinel32 fvExpr then
+    (⟨arO, wm, fv1, wcc, wc, rwc, dc, ic, inf, iio, deq, dfc, ll, ep, te, tl, tc, mrl⟩, fallbackSentinel32, fallbackSentinel32)
+  else
+    let (ar1, wm1, b1Open) := wmInst1 wmFuel arO wm body1 fvExpr ep
+    let (ar2, appOther) :=
+      if isSentinel32 b1Open then (ar1, fallbackSentinel32)
+      else ar1.mkApp other fvExpr ep
+    if isSentinel32 appOther then
+      (⟨ar2, wm1, fv1.closeBinder, wcc, wc, rwc, dc, ic, inf, iio, deq, dfc, ll, ep, te, tl, tc, mrl⟩, b1Open, fallbackSentinel32)
+    else
+      (⟨ar2, wm1, fv1, wcc, wc, rwc, dc, ic, inf, iio, deq, dfc, ll, ep, te, tl, tc, mrl⟩, b1Open, appOther)
+
 /-- Structural well-formedness invariant of `ConIxWorker` for Track 3 (`FastSound.lean`). -/
 def WellFormed (w : ConIxWorker) : Prop :=
   w.curEpoch ≠ (0 : UInt32) ∧
@@ -264,6 +571,94 @@ def WellFormed (w : ConIxWorker) : Prop :=
   w.lvlLeqC.WellFormed ∧ w.lvlLeqC.StampsBounded w.curEpoch
 
 end ConIxWorker
+
+/-- Restore `(argSp, projSp)` on `w.wm` linearly (`rc = 1`) without duplicating 18-field struct updates. -/
+def restoreWmStacks (w : ConIxWorker) (ab pb : UInt32) : ConIxWorker :=
+  let ar := w.arena; let wm := w.wm; let fv := w.fvars
+  let wcc := w.whnfCoreC; let wc := w.whnfC; let rwc := w.rawWhnfC; let dc := w.deltaC
+  let ic := w.instC; let inf := w.inferC; let iio := w.inferIOC; let deq := w.defeqC
+  let dfc := w.defeqFailC; let ll := w.lvlLeqC
+  let ep := w.curEpoch; let te := w.taskEpoch; let tl := w.taskLimit; let tc := w.taskCaps; let mrl := w.maxReadLim
+  ⟨ar, (wm.setArgSp ab).setProjSp pb, fv, wcc, wc, rwc, dc, ic, inf, iio, deq, dfc, ll, ep, te, tl, tc, mrl⟩
+
+/-- Replace `w.wm` with `wm.setArgSp ab` linearly (`0`-step `UnboxProd`/`SmallInline` barrier). -/
+def setWorkerArgSpGo (w : ConIxWorker) (wm : WmArea) (ab : UInt32) : Nat → ConIxWorker
+  | 0 =>
+    let ar := w.arena; let fv := w.fvars
+    let wcc := w.whnfCoreC; let wc := w.whnfC; let rwc := w.rawWhnfC; let dc := w.deltaC
+    let ic := w.instC; let inf := w.inferC; let iio := w.inferIOC; let deq := w.defeqC
+    let dfc := w.defeqFailC; let ll := w.lvlLeqC
+    let ep := w.curEpoch; let te := w.taskEpoch; let tl := w.taskLimit; let tc := w.taskCaps; let mrl := w.maxReadLim
+    ⟨ar, wm.setArgSp ab, fv, wcc, wc, rwc, dc, ic, inf, iio, deq, dfc, ll, ep, te, tl, tc, mrl⟩
+  | n + 1 => setWorkerArgSpGo w wm ab n
+
+def setWorkerArgSp (w : ConIxWorker) (wm : WmArea) (ab : UInt32) : ConIxWorker :=
+  setWorkerArgSpGo w wm ab 0
+
+/-- Flat 3-field result of `resolveIotaAfterMajor` (avoids nested `Prod` matchers in `whnfResumeLoop`). -/
+structure ResolveIotaRes where
+  w        : ConIxWorker
+  step     : WmStepRes
+  resumeAB : Option UInt32
+
+/-- Non-recursive continuation after certified major-premise WHNF in `whnfResumeLoop`.
+Returns `⟨wOut, stepOut, resumeAB?⟩`: when `resumeAB? = some oAB`, `stepOut = .done rIota`
+and `whnfResumeLoop` continues on `rIota` at `(oAB, projBase)`; otherwise `stepOut` feeds
+directly into the shared `whnfResumeLoop` dispatch (`.done out`, `.needIotaCert ...`, or `.fallback`). -/
+def resolveIotaAfterMajor (w2 : ConIxWorker) (fuel' : Nat)
+    (recHead majW recCid majorIdx rulePrefix needArgs numLvls recTop outerAB outerPB : UInt32) :
+    ResolveIotaRes :=
+  let ⟨w3, iotaRes⟩ := w2.runWmIotaAfterMajor recHead majW recCid majorIdx rulePrefix
+    needArgs numLvls recTop outerAB outerPB
+  match iotaRes with
+  | .done rIota =>
+    if rIota != nullHandle then ⟨w3, .done rIota, some outerAB⟩
+    else
+      let ⟨w4, finRes⟩ := w3.runWmFinishStuck fuel' true recHead outerAB outerPB
+      match finRes with
+      | .done out => ⟨w4, .done out, none⟩
+      | _ => ⟨restoreWmStacks w4 outerAB outerPB, .fallback, none⟩
+  | .needIotaCert recTy ctorTy recArgBase majorIdx' rulePrefix'
+      majorArgBase ctorParams nfields majPrep rhsApp needParamsEq needIdxEq oAB oPB =>
+    ⟨w3, .needIotaCert recTy ctorTy recArgBase majorIdx' rulePrefix'
+      majorArgBase ctorParams nfields majPrep rhsApp needParamsEq needIdxEq oAB oPB, none⟩
+  | _ =>
+    ⟨restoreWmStacks w3 outerAB outerPB, .fallback, none⟩
+
+/-- Pure metadata pre-check for `DefEq.structEta` (kept out of `tryProofIrrelOrUnitKhm` to bound ANF size). -/
+def structEtaMetaOk (a : ConIxArena) (taskLimit ctorCid structCid hX hT arX arT : UInt32) : Bool :=
+  let cs := a.env.consts
+  let pt := a.env.projTbls
+  let tblIdx := cs.aux1At structCid
+  let ti := tblIdx.toNat
+  let ptCtor := (pt.ctorCid.getD ti (0 : UInt32)) ||| (0 : UInt32)
+  let cnP := (pt.numParams.getD ti (0 : UInt32)) ||| (0 : UInt32)
+  let cnF := (pt.numFields.getD ti (0 : UInt32)) ||| (0 : UInt32)
+  let nLvls := (cmetaNumLvls (cs.meta0At structCid)).toNat
+  let rawIndTy := cs.typeIdAt structCid
+  cs.isVisibleAt ctorCid taskLimit && cs.isVisibleAt structCid taskLimit &&
+  cmetaKind (cs.meta0At ctorCid) == ckindCtor &&
+  cmetaKind (cs.meta0At structCid) == ckindInd &&
+  (cs.aux0At structCid &&& indCapEta) != (0 : UInt32) &&
+  tblIdx != (0 : UInt32) && Nat.blt ti pt.structCid.size &&
+  ptCtor == ctorCid &&
+  hi16 (cs.aux0At ctorCid) == cnP && lo16 (cs.aux0At ctorCid) == cnF &&
+  u32Lt (0 : UInt32) cnF &&
+  arT == cnP && u32Le cnP arX && arX - cnP == cnF &&
+  Nat.beq (a.exprConstLvlCount hT) nLvls &&
+  Nat.beq (a.exprConstLvlCount hX) nLvls &&
+  rawIndTy != nullHandle
+
+/-- Pure metadata pre-check for `DefEq.structUnit` (kept out of `tryProofIrrelOrUnitKhm` to bound ANF size). -/
+def structUnitMetaOk (a : ConIxArena) (taskLimit structCid hT : UInt32) : Bool :=
+  let cs := a.env.consts
+  let nLvls := (cmetaNumLvls (cs.meta0At structCid)).toNat
+  let rawIndTy := cs.typeIdAt structCid
+  structCid != cidPUnit && cs.isVisibleAt structCid taskLimit &&
+  cmetaKind (cs.meta0At structCid) == ckindInd &&
+  (cs.aux0At structCid &&& indCapUnitLike) != (0 : UInt32) &&
+  Nat.beq (a.exprConstLvlCount hT) nLvls &&
+  rawIndTy != nullHandle
 
 /-! ## Helper Queries for Lazy-Delta Hint Ordering & Head Inspection -/
 
@@ -324,18 +719,26 @@ def isUnfoldableExpr (w : ConIxWorker) (e : ExprId) : Bool :=
 /-- Unfold head definition of an application `c.{us} a_0 ... a_{k-1}` once (`Red.delta`),
 preserving all arguments on `WmArea.argStack`. Returns `notFound32` if not unfoldable.
 Memoizes level-instantiated constant bodies `(head -> instVal)` in `w.deltaC` via `wmDelta`! -/
-def unfoldHeadOnce (w : ConIxWorker) (e : ExprId) : ConIxWorker × ExprId :=
-  let aBase := w.wm.argSp
-  let (wm1, head, ok) := unwindAppToStackLoop w.arena 1024 w.wm e
-  if !ok || !isConstTag (w.arena.exprTag head) then
-    ({ w with wm := wm1.setArgSp aBase }, notFound32)
+@[inline] def unfoldHeadAfterDelta : WmState → ScopedFVarTable → EpochMap32 → EpochMap32 →
+    EpochMap32 → EpochMap32 → EpochMap64 → EpochMap64 → UInt32 → UInt32 → ExprId →
+    ConIxWorker × ExprId
+  | ⟨ar1, wmD, rwc1, dc1, ic1, ll1, ep0, tl0, tc0, mrl1⟩,
+    fv0, wcc0, wc0, inf0, iio0, deq0, dfc0, te0, aBase, body =>
+  if body == notFound32 || isSentinel32 body then
+    (⟨ar1, wmD.setArgSp aBase, fv0, wcc0, wc0, rwc1, dc1, ic1, inf0, iio0, deq0, dfc0, ll1, ep0, te0, tl0, tc0, mrl1⟩, body)
   else
-    let ⟨w1, body⟩ := w.runWmDelta wm1 head 1024
-    if body == notFound32 || isSentinel32 body then
-      ({ w1 with wm := w1.wm.setArgSp aBase }, body)
-    else
-      let (a1, wm2, rebuilt) := rebuildArgsLoop aBase w1.curEpoch 1024 w1.arena w1.wm body
-      ({ w1 with arena := a1, wm := wm2 }, rebuilt)
+    let (a1, wm2, rebuilt) := rebuildArgsLoop aBase ep0 1024 ar1 wmD body
+    (⟨a1, wm2, fv0, wcc0, wc0, rwc1, dc1, ic1, inf0, iio0, deq0, dfc0, ll1, ep0, te0, tl0, tc0, mrl1⟩, rebuilt)
+
+def unfoldHeadOnce : ConIxWorker → ExprId → ConIxWorker × ExprId
+  | ⟨ar0, wm0, fv0, wcc0, wc0, rwc0, dc0, ic0, inf0, iio0, deq0, dfc0, ll0, ep0, te0, tl0, tc0, mrl0⟩, e =>
+  let aBase := wm0.argSp
+  let (wm1, head, ok) := unwindAppToStackLoop ar0 1024 wm0 e
+  if !ok || !isConstTag (ar0.exprTag head) then
+    (⟨ar0, wm1.setArgSp aBase, fv0, wcc0, wc0, rwc0, dc0, ic0, inf0, iio0, deq0, dfc0, ll0, ep0, te0, tl0, tc0, mrl0⟩, notFound32)
+  else
+    let (st1, body) := wmDelta ⟨ar0, wm1, rwc0, dc0, ic0, ll0, ep0, tl0, tc0, mrl0⟩ head 1024
+    unfoldHeadAfterDelta st1 fv0 wcc0 wc0 inf0 iio0 deq0 dfc0 te0 aBase body
 
 /-- Check whether `e` is a `Sort u` whose level `u` is semantically `AlwaysZero` (`Prop`). -/
 @[inline] def isPropSort (a : ConIxArena) (e : ExprId) : Bool :=
@@ -386,58 +789,82 @@ def pushProjParamsLoop (numParams : Nat) : Nat → Nat → WmArea → WmArea × 
       let (wm', ok) := wm.pushEnv pArg
       if !ok then (wm', false) else pushProjParamsLoop numParams rem (j + 1) wm'
 
+/-- Post-`wmInstLevelsCached` tail of `inferProjFinish` (keeps `stB` pattern-matched cleanly
+for zero runtime overhead and tiny proof terms). -/
+@[inline] def inferProjAfterInst :
+    WmState → ScopedFVarTable → EpochMap32 → EpochMap32 → EpochMap32 → EpochMap32 →
+    EpochMap64 → EpochMap64 → UInt32 → UInt32 → UInt32 → ExprId → ExprId → Nat →
+    ConIxWorker × ExprId
+  | ⟨arB, wmB, rwcB, dcB, icB, llB, epB, tlB, tcB, mrlB⟩,
+    fv0, wcc0, wc0, inf0, iio0, deq0, dfc0, te0, argBase, numParams, sub, instBody, fInst =>
+  if isSentinel32 instBody then
+    (⟨arB, wmB.setArgSp argBase, fv0, wcc0, wc0, rwcB, dcB, icB, inf0, iio0, deq0, dfc0, llB, epB, te0, tlB, tcB, mrlB⟩, fallbackSentinel32)
+  else
+    -- Push `p_0, ..., p_{nP-1}` then `sub` onto `wm.envExprs` so `bvar 0 = sub`,
+    -- `bvar (nP - k) = p_k` (exact match with `ProjEntry.typeAt`!)
+    let envBase := wmB.envSp
+    let (wm4, okP) := pushProjParamsLoop numParams.toNat numParams.toNat 0 wmB
+    let (wm5, okS) := if okP then wm4.pushEnv sub else (wm4, false)
+    if !okS then
+      (⟨arB, (wm5.setEnvSp envBase).setArgSp argBase, fv0, wcc0, wc0, rwcB, dcB, icB, inf0, iio0, deq0, dfc0, llB, epB, te0, tlB, tcB, mrlB⟩, fallbackSentinel32)
+    else
+      let envLen := numParams + (1 : UInt32)
+      let (ar3, resTy) := wmInstEnv wm5 envBase envLen epB fInst arB (0 : UInt32) instBody
+      (⟨ar3, (wm5.setEnvSp envBase).setArgSp argBase, fv0, wcc0, wc0, rwcB, dcB, icB, inf0, iio0, deq0, dfc0, llB, epB, te0, tlB, tcB, mrlB⟩, resTy)
+
+/-- Guard + level-instantiation stage of `inferProjFinish` (keeps each stage tiny for
+zero runtime overhead (`@[inline]`) and `< 2 GiB` kernel proof checking). -/
+@[inline] def inferProjGuardAndInst (ar0 : ConIxArena) (wm2 : WmArea)
+    (fv0 : ScopedFVarTable) (wcc0 wc0 rwc0 dc0 : EpochMap32) (ic0 : EpochMap64)
+    (inf0 iio0 : EpochMap32) (deq0 dfc0 ll0 : EpochMap64)
+    (ep0 te0 tl0 tc0 mrl0 argBase lvlBase numParams numLvls sHead fieldIdx sub : UInt32)
+    (ti fLvl fBody fInst : Nat) : ConIxWorker × ExprId :=
+  let pt := ar0.env.projTbls
+  let structSort := (pt.structSort.getD ti (0 : UInt32)) ||| (0 : UInt32)
+  let pF :=
+    if !ar0.lvlIsAlwaysZero structSort then (ar0, true)
+    else
+      let gIdx := ((pt.guardStart.getD ti (0 : UInt32)) ||| (0 : UInt32)).toNat + fieldIdx.toNat
+      let gLvl := (pt.guards.getD gIdx (0 : UInt32)) ||| (0 : UInt32)
+      let pG := lvlInstFromBufGo wm2 lvlBase numLvls ep0 fLvl ar0 gLvl
+      if isSentinel32 pG.2 then (pG.1, false) else (pG.1, pG.1.lvlIsAlwaysZero pG.2)
+  if !pF.2 then
+    (⟨pF.1, (wm2.setLvlSp lvlBase).setArgSp argBase, fv0, wcc0, wc0, rwc0, dc0, ic0, inf0, iio0, deq0, dfc0, ll0, ep0, te0, tl0, tc0, mrl0⟩, fallbackSentinel32)
+  else
+    let bIdx := ((pt.bodyStart.getD ti (0 : UInt32)) ||| (0 : UInt32)).toNat + fieldIdx.toNat
+    let rawBody := (pt.bodies.getD bIdx nullHandle) ||| (0 : UInt32)
+    let pB := wmInstLevelsCached ⟨pF.1, wm2.setLvlSp lvlBase, rwc0, dc0, ic0, ll0, ep0, tl0, tc0, mrl0⟩ sHead rawBody numLvls.toNat fBody
+    inferProjAfterInst pB.1 fv0 wcc0 wc0 inf0 iio0 deq0 dfc0 te0 argBase numParams sub pB.2 fInst
+
 /-- Non-recursive post-`whnf` tail of `inferCoreKhm` (`etagProj`), parameterized by fuel
 for Track 3 (`FastSound.lean`) with zero runtime overhead (`@[inline]`). -/
-@[inline] def inferProjFinish (w2 : ConIxWorker) (structCid fieldIdx sub te : ExprId)
-    (ti : Nat) (fUnw fLvl fBody fInst : Nat) : ConIxWorker × ExprId :=
-  if !exprMaskClosed w2.arena te || !exprMaskClosed w2.arena sub then (w2, fallbackSentinel32)
+@[inline] def inferProjFinish : ConIxWorker → ExprId → ExprId → ExprId → ExprId →
+    Nat → Nat → Nat → Nat → Nat → ConIxWorker × ExprId
+  | ⟨ar0, wm0, fv0, wcc0, wc0, rwc0, dc0, ic0, inf0, iio0, deq0, dfc0, ll0, ep0, te0, tl0, tc0, mrl0⟩,
+    structCid, fieldIdx, sub, te, ti, fUnw, fLvl, fBody, fInst =>
+  if !ar0.isClosedExact te || !ar0.isClosedExact sub then
+    (⟨ar0, wm0, fv0, wcc0, wc0, rwc0, dc0, ic0, inf0, iio0, deq0, dfc0, ll0, ep0, te0, tl0, tc0, mrl0⟩, fallbackSentinel32)
   else
-  let pt := w2.arena.env.projTbls
-  let argBase := w2.wm.argSp
-  let (wm1, sHead, okU) := unwindAppToStackLoop w2.arena fUnw w2.wm te
-  if !okU then ({ w2 with wm := wm1.setArgSp argBase }, fallbackSentinel32)
+  let pt := ar0.env.projTbls
+  let argBase := wm0.argSp
+  let (wm1, sHead, okU) := unwindAppToStackLoop ar0 fUnw wm0 te
+  if !okU then (⟨ar0, wm1.setArgSp argBase, fv0, wcc0, wc0, rwc0, dc0, ic0, inf0, iio0, deq0, dfc0, ll0, ep0, te0, tl0, tc0, mrl0⟩, fallbackSentinel32)
   else
     let numParams := (pt.numParams.getD ti (0 : UInt32)) ||| (0 : UInt32)
     let numLvls := (pt.numLvls.getD ti (0 : UInt32)) ||| (0 : UInt32)
     let arity := wm1.argSp - argBase
-    let ht := w2.arena.exprTag sHead
-    if !isConstTag ht || w2.arena.exprArg0 sHead != structCid ||
+    let ht := ar0.exprTag sHead
+    if !isConstTag ht || ar0.exprArg0 sHead != structCid ||
         arity != numParams ||
-        !Nat.beq (w2.arena.exprConstLvlCount sHead) numLvls.toNat then
-      ({ w2 with wm := wm1.setArgSp argBase }, fallbackSentinel32)
+        !Nat.beq (ar0.exprConstLvlCount sHead) numLvls.toNat then
+      (⟨ar0, wm1.setArgSp argBase, fv0, wcc0, wc0, rwc0, dc0, ic0, inf0, iio0, deq0, dfc0, ll0, ep0, te0, tl0, tc0, mrl0⟩, fallbackSentinel32)
     else
       let lvlBase := wm1.lvlSp
-      let (wm2, okL) := pushConstLvlsLoop w2.arena sHead numLvls.toNat numLvls.toNat 0 wm1
-      if !okL then ({ w2 with wm := (wm2.setLvlSp lvlBase).setArgSp argBase }, fallbackSentinel32)
+      let (wm2, okL) := pushConstLvlsLoop ar0 sHead numLvls.toNat numLvls.toNat 0 wm1
+      if !okL then (⟨ar0, (wm2.setLvlSp lvlBase).setArgSp argBase, fv0, wcc0, wc0, rwc0, dc0, ic0, inf0, iio0, deq0, dfc0, ll0, ep0, te0, tl0, tc0, mrl0⟩, fallbackSentinel32)
       else
-        let structSort := (pt.structSort.getD ti (0 : UInt32)) ||| (0 : UInt32)
-        let (ar1, fireOk) :=
-          if !w2.arena.lvlIsAlwaysZero structSort then (w2.arena, true)
-          else
-            let gIdx := ((pt.guardStart.getD ti (0 : UInt32)) ||| (0 : UInt32)).toNat + fieldIdx.toNat
-            let gLvl := (pt.guards.getD gIdx (0 : UInt32)) ||| (0 : UInt32)
-            let (aG, instG) := lvlInstFromBufGo wm2 lvlBase numLvls w2.curEpoch fLvl w2.arena gLvl
-            if isSentinel32 instG then (aG, false) else (aG, aG.lvlIsAlwaysZero instG)
-        if !fireOk then
-          ({ w2 with arena := ar1, wm := (wm2.setLvlSp lvlBase).setArgSp argBase }, fallbackSentinel32)
-        else
-          let bIdx := ((pt.bodyStart.getD ti (0 : UInt32)) ||| (0 : UInt32)).toNat + fieldIdx.toNat
-          let rawBody := (pt.bodies.getD bIdx nullHandle) ||| (0 : UInt32)
-          let ⟨w2b, instBody⟩ := ({ w2 with arena := ar1, wm := wm2.setLvlSp lvlBase }).runWmInstLevelsCached sHead rawBody numLvls.toNat fBody
-          if isSentinel32 instBody then
-            ({ w2b with wm := w2b.wm.setArgSp argBase }, fallbackSentinel32)
-          else
-            -- Push `p_0, ..., p_{nP-1}` then `sub` onto `wm.envExprs` so `bvar 0 = sub`,
-            -- `bvar (nP - k) = p_k` (exact match with `ProjEntry.typeAt`!)
-            let envBase := w2b.wm.envSp
-            let (wm4, okP) := pushProjParamsLoop numParams.toNat numParams.toNat 0 w2b.wm
-            let (wm5, okS) := if okP then wm4.pushEnv sub else (wm4, false)
-            if !okS then
-              ({ w2b with wm := (wm5.setEnvSp envBase).setArgSp argBase }, fallbackSentinel32)
-            else
-              let envLen := numParams + (1 : UInt32)
-              let (ar3, resTy) := wmInstEnv wm5 envBase envLen w2b.curEpoch fInst w2b.arena (0 : UInt32) instBody
-              ({ w2b with arena := ar3, wm := (wm5.setEnvSp envBase).setArgSp argBase }, resTy)
+        inferProjGuardAndInst ar0 wm2 fv0 wcc0 wc0 rwc0 dc0 ic0 inf0 iio0 deq0 dfc0 ll0
+          ep0 te0 tl0 tc0 mrl0 argBase lvlBase numParams numLvls sHead fieldIdx sub ti fLvl fBody fInst
 
 /-- O(1) stuck-app bypass: returns `true` iff `e` is guaranteed already in WHNF
 (at `doDelta`), avoiding `whnfC` lookup/insert, `argStack` unwind, and `rebuildArgsLoop` `mkApp`s! -/
@@ -523,6 +950,54 @@ then `proj S i sub` is already in WHNF — return original `e` without allocatin
       (cmetaPropFlags (a.env.consts.meta0At (a.exprArg0 h)) &&& pflagNeverProp) != (0 : UInt32)
     else false
   else false
+
+/-- O(arity) stackless check whether `e` is a saturated application of a visible `ckindCtor`
+with at least one field (`0 < cnF`) — cheap prefilter for `DefEq.structEta` direction selection. -/
+@[inline] def isSatCtorAppHead (w : ConIxWorker) (e : ExprId) : Bool :=
+  let (h, ar) := getAppHeadLoop w.arena 256 e 0
+  if isConstTag (w.arena.exprTag h) then
+    let cid := w.arena.exprArg0 h
+    let cs := w.arena.env.consts
+    if cs.isVisibleAt cid w.taskLimit && cmetaKind (cs.meta0At cid) == ckindCtor then
+      let aux0 := cs.aux0At cid
+      let cnP := (hi16 aux0).toNat
+      let cnF := (lo16 aux0).toNat
+      Nat.blt 0 cnF && Nat.beq ar (cnP + cnF)
+    else false
+  else false
+
+/-- Select `DefEq.structEta` orientation (`1` = `a` ctor vs non-ctor `b`, `2` = `b` ctor vs non-ctor `a`, `0` = skip).
+Skipping when BOTH sides are saturated constructors prevents redundant exponential `mkProj` re-expansion
+after `trySameConstSpineKhm` has already compared same-ctor spines (and a single-ctor structure has only 1 ctor). -/
+@[inline] def pickStructEtaDir (w : ConIxWorker) (a b : ExprId) : UInt32 :=
+  let ca := isSatCtorAppHead w a
+  let cb := isSatCtorAppHead w b
+  if ca && !cb then (1 : UInt32)
+  else if cb && !ca then (2 : UInt32)
+  else (0 : UInt32)
+
+/-- Push `mkProj structCid (rem - 1) b`, ..., `mkProj structCid 0 b` onto `wm.argStack` so
+`proj_j` sits at `pBase + cnF - 1 - j` (matching `checkArgSlicesDefEq` descending order). -/
+def pushEtaProjsLoop (structCid : ConstId) (b : ExprId) (epoch : UInt32) :
+    Nat → ConIxArena → WmArea → ConIxArena × WmArea × Bool
+  | 0, a, wm => (a, wm, true)
+  | rem + 1, a, wm =>
+    let (a1, pj) := a.mkProj structCid (UInt32.ofNat rem) b epoch
+    if isSentinel32 pj then (a1, wm, false)
+    else
+      let (wm1, okP) := wm.pushArg pj
+      if !okP then (a1, wm1, false)
+      else pushEtaProjsLoop structCid b epoch rem a1 wm1
+
+@[inline] abbrev ConIxWorker.withPushEtaProjs (w : ConIxWorker) (structCid y : ExprId) (n : Nat) :
+    ConIxWorker × Bool :=
+  let ar := w.arena; let wm := w.wm; let fv := w.fvars
+  let wcc := w.whnfCoreC; let wc := w.whnfC; let rwc := w.rawWhnfC; let dc := w.deltaC
+  let ic := w.instC; let inf := w.inferC; let iio := w.inferIOC; let deq := w.defeqC
+  let dfc := w.defeqFailC; let ll := w.lvlLeqC
+  let ep := w.curEpoch; let te := w.taskEpoch; let tl := w.taskLimit; let tc := w.taskCaps; let mrl := w.maxReadLim
+  let (arP, wmP, ok) := pushEtaProjsLoop structCid y ep n ar wm
+  (⟨arP, wmP, fv, wcc, wc, rwc, dc, ic, inf, iio, deq, dfc, ll, ep, te, tl, tc, mrl⟩, ok)
 
 /-- Check `IxCK.Kernel.Rules.natAddTyOk` on `cidNatAdd` at `taskLimit`:
 level-monomorphic unfoldable `ckindDefn` of type `Nat → Nat → Nat` with outer binder `pwCode == pwCodeNever`. -/
@@ -723,10 +1198,16 @@ offset `k`, `needAdd → isNatAddTyOk`, and `(baExpr, bbExpr)` are valid base ha
         else
           let wN0 := w2b.noteReadLim (w2b.arena.env.consts.declLimitAt cidNatSucc + (1 : UInt32))
           let wN1 := if needAdd then wN0.noteReadLim (wN0.arena.env.consts.declLimitAt cidNatAdd + (1 : UInt32)) else wN0
-          let (arA, baExpr) := if bA == nullHandle then wN1.arena.mkNatLit 0 wN1.curEpoch else (wN1.arena, bA)
-          let (arB, bbExpr) := if bB == nullHandle then arA.mkNatLit 0 wN1.curEpoch else (arA, bB)
-          if isSentinel32 baExpr || isSentinel32 bbExpr then ({ wN1 with arena := arB }, nullHandle, nullHandle, false)
-          else ({ wN1 with arena := arB }, baExpr, bbExpr, true)
+          let ar0 := wN1.arena; let wm0 := wN1.wm; let fv0 := wN1.fvars
+          let wcc0 := wN1.whnfCoreC; let wc0 := wN1.whnfC; let rwc0 := wN1.rawWhnfC; let dc0 := wN1.deltaC
+          let ic0 := wN1.instC; let inf0 := wN1.inferC; let iio0 := wN1.inferIOC; let deq0 := wN1.defeqC
+          let dfc0 := wN1.defeqFailC; let ll0 := wN1.lvlLeqC
+          let ep0 := wN1.curEpoch; let te0 := wN1.taskEpoch; let tl0 := wN1.taskLimit; let tc0 := wN1.taskCaps; let mrl0 := wN1.maxReadLim
+          let (arA, baExpr) := if bA == nullHandle then ar0.mkNatLit 0 ep0 else (ar0, bA)
+          let (arB, bbExpr) := if bB == nullHandle then arA.mkNatLit 0 ep0 else (arA, bB)
+          let wN2 : ConIxWorker := ⟨arB, wm0, fv0, wcc0, wc0, rwc0, dc0, ic0, inf0, iio0, deq0, dfc0, ll0, ep0, te0, tl0, tc0, mrl0⟩
+          if isSentinel32 baExpr || isSentinel32 bbExpr then (wN2, nullHandle, nullHandle, false)
+          else (wN2, baExpr, bbExpr, true)
   else (w2b, nullHandle, nullHandle, false)
 
 /-! ## Core Mutual Engine (`whnfKhm`, `inferKhm`, `inferSpineKhm`, `defEqKhm`) -/
@@ -741,7 +1222,7 @@ def whnfKhm (fuel : Nat) (doDelta : Bool) (w : ConIxWorker) (e : ExprId) :
   match fuel with
   | 0 => (w, fallbackSentinel32)
   | fuel' + 1 =>
-    if !isValidHandle32 e then (w, fallbackSentinel32)
+    if !isValidHandle32 e || w.arena.isScratchFull then (w, fallbackSentinel32)
     else
       -- Fast leaf & stuck-app bypass: zero `whnfC` pollution, zero `rebuildArgsLoop` `mkApp`!
       let t := w.arena.exprTag e
@@ -775,14 +1256,8 @@ def whnfKhm (fuel : Nat) (doDelta : Bool) (w : ConIxWorker) (e : ExprId) :
           else
             let subReq := w1.maxReadLim
             let w2 :=
-              if doDelta then
-                { w1 with
-                  whnfC := w1.whnfC.insert e out subReq w1.taskCaps w1.curEpoch
-                  maxReadLim := u32Max savedLim subReq }
-              else
-                { w1 with
-                  whnfCoreC := w1.whnfCoreC.insert e out subReq w1.taskCaps w1.curEpoch
-                  maxReadLim := u32Max savedLim subReq }
+              if doDelta then w1.insertWhnfC e out subReq savedLim
+              else w1.insertWhnfCoreC e out subReq savedLim
             (w2, out)
 termination_by structural fuel
 
@@ -791,37 +1266,48 @@ and `Red.iota` certification obligations returned by `Machine.wmRunLoop`). -/
 def whnfResumeLoop (fuel : Nat) (doDelta : Bool) (w : ConIxWorker) (cur : ExprId)
     (argBase projBase : UInt32) : ConIxWorker × ExprId :=
   match fuel with
-  | 0 => ({ w with wm := (w.wm.setArgSp argBase).setProjSp projBase }, fallbackSentinel32)
+  | 0 => (restoreWmStacks w argBase projBase, fallbackSentinel32)
   | fuel' + 1 =>
     let ⟨w1, stepRes⟩ := w.runWmRunLoop fuel' doDelta true cur argBase projBase
-    match stepRes with
-    | .done out => (w1, out)
+    let res : ResolveIotaRes :=
+      match stepRes with
+      | .needIotaMajorWhnf recHead majorRaw recCid majorIdx rulePrefix needArgs numLvls recTop outerAB outerPB =>
+        let (w2, majW) := whnfKhm fuel' true w1 majorRaw
+        if isSentinel32 majW then ⟨restoreWmStacks w2 outerAB outerPB, WmStepRes.fallback, none⟩
+        else resolveIotaAfterMajor w2 fuel' recHead majW recCid majorIdx rulePrefix
+          needArgs numLvls recTop outerAB outerPB
+      | other => ⟨w1, other, none⟩
+    match res.step with
+    | .done out =>
+      match res.resumeAB with
+      | some oAB => whnfResumeLoop fuel' doDelta res.w out oAB projBase
+      | none => (res.w, out)
     | .fallback =>
-      ({ w1 with wm := (w1.wm.setArgSp argBase).setProjSp projBase }, fallbackSentinel32)
+      (restoreWmStacks res.w argBase projBase, fallbackSentinel32)
     | .needBeta ty body arg ab pb =>
       -- Certify `Red.beta`: `Infer .io arg ta ∧ DefEq ta ty`!
-      let (w2, ta) := inferKhm fuel' true w1 arg
+      let (w2, ta) := inferKhm fuel' true res.w arg
       if isSentinel32 ta then
-        ({ w2 with wm := (w2.wm.setArgSp ab).setProjSp pb }, fallbackSentinel32)
+        (restoreWmStacks w2 ab pb, fallbackSentinel32)
       else
         let (w3, okEq) := defEqKhm fuel' w2 ta ty
         if okEq != acceptVerdict32 then
-          ({ w3 with wm := (w3.wm.setArgSp ab).setProjSp pb }, fallbackSentinel32)
+          (restoreWmStacks w3 ab pb, fallbackSentinel32)
         else
-          let (a1, wm1, red) := wmInst1 1024 w3.arena w3.wm body arg w3.curEpoch
+          let (w3i, red) := w3.withWmInst1 1024 body arg
           if isSentinel32 red then
-            ({ w3 with arena := a1, wm := (wm1.setArgSp ab).setProjSp pb }, fallbackSentinel32)
+            (restoreWmStacks w3i ab pb, fallbackSentinel32)
           else
-            whnfResumeLoop fuel' doDelta { w3 with arena := a1, wm := wm1 } red ab pb
+            whnfResumeLoop fuel' doDelta w3i red ab pb
     | .needProjCert ctorTy ctorArgBase ctorArgCount fieldVal outerAB outerPB =>
       -- Certify `Red.proj`: licensed telescope `Certs env d true ctorTy ctorArgs`!
       let (w2, okCerts) :=
-        checkTelescopeCertsKhm fuel' w1 ctorTy ctorArgBase ctorArgCount (0 : UInt32)
-      let wmPop := w2.wm.setArgSp ctorArgBase
+        checkTelescopeCertsKhm fuel' res.w ctorTy ctorArgBase ctorArgCount (0 : UInt32)
+      let w2p := setWorkerArgSp w2 w2.wm ctorArgBase
       if isSentinel32 okCerts then
-        ({ w2 with wm := (wmPop.setArgSp outerAB).setProjSp outerPB }, fallbackSentinel32)
+        (restoreWmStacks w2p outerAB outerPB, fallbackSentinel32)
       else
-        whnfResumeLoop fuel' doDelta { w2 with wm := wmPop } fieldVal outerAB outerPB
+        whnfResumeLoop fuel' doDelta w2p fieldVal outerAB outerPB
     | .needIotaCert recTy ctorTy recArgBase majorIdx rulePrefix
         majorArgBase ctorParams nfields majPrep rhsApp needParamsEq needIdxEq outerAB outerPB =>
       -- Certify `Red.iota`: licensed `Certs` on `ctorTy` (returning `residual = piResidual`),
@@ -831,9 +1317,9 @@ def whnfResumeLoop (fuel : Nat) (doDelta : Bool) (w : ConIxWorker) (cur : ExprId
       let majArgCount := ctorParams + nfields
       -- 1. Check `Certs env d true ctorTy majorArgs` & obtain `residual = piResidual ctorTy majorArgs`
       let (w2, residual) :=
-        checkTelescopeCertsKhm fuel' w1 ctorTy majorArgBase majArgCount (0 : UInt32)
+        checkTelescopeCertsKhm fuel' res.w ctorTy majorArgBase majArgCount (0 : UInt32)
       if isSentinel32 residual then
-        ({ w2 with wm := (w2.wm.setArgSp outerAB).setProjSp outerPB }, fallbackSentinel32)
+        (restoreWmStacks w2 outerAB outerPB, fallbackSentinel32)
       else
         -- 2. Check optional parameter equality (`!paramsBlind`)
         let (w3, okP) :=
@@ -844,47 +1330,49 @@ def whnfResumeLoop (fuel : Nat) (doDelta : Bool) (w : ConIxWorker) (cur : ExprId
               (majorArgBase + majArgCount - (1 : UInt32))
               ctorParams.toNat 0
         if okP != acceptVerdict32 then
-          ({ w3 with wm := (w3.wm.setArgSp outerAB).setProjSp outerPB }, fallbackSentinel32)
+          (restoreWmStacks w3 outerAB outerPB, fallbackSentinel32)
         else
           -- 3. Check optional index equality (`majorIdx != rulePrefix`: `Eq.rec`, `Acc.rec`, `Nat.le.rec`, ...)
           let (w3i, okIdx) :=
             if !needIdxEq then (w3, acceptVerdict32)
             else
               let resBase := w3.wm.argSp
-              let (wmR, resHead, okU) := unwindAppToStackLoop w3.arena 1024 w3.wm residual
-              let resArity := wmR.argSp - resBase
+              let (w3u, resHead, okU) := w3.withUnwindApp 1024 residual
+              let resArity := w3u.wm.argSp - resBase
               let idxCount := majorIdx - rulePrefix
-              if !okU || !isConstTag (w3.arena.exprTag resHead) || !u32Le ctorParams resArity || resArity - ctorParams != idxCount then
-                ({ w3 with wm := wmR.setArgSp resBase }, fallbackVerdict32)
+              if !okU || !isConstTag (w3u.arena.exprTag resHead) || !u32Le ctorParams resArity || resArity - ctorParams != idxCount then
+                (setWorkerArgSp w3u w3u.wm resBase, fallbackVerdict32)
               else
                 let (wI, okI) :=
-                  checkArgSlicesDefEq fuel' { w3 with wm := wmR }
-                    (wmR.argSp - (1 : UInt32) - ctorParams)
+                  checkArgSlicesDefEq fuel' w3u
+                    (w3u.wm.argSp - (1 : UInt32) - ctorParams)
                     (majorArgBase - (1 : UInt32) - rulePrefix)
                     idxCount.toNat 0
-                ({ wI with wm := wI.wm.setArgSp resBase }, okI)
+                (setWorkerArgSp wI wI.wm resBase, okI)
           if okIdx != acceptVerdict32 then
-            ({ w3i with wm := (w3i.wm.setArgSp outerAB).setProjSp outerPB }, fallbackSentinel32)
+            (restoreWmStacks w3i outerAB outerPB, fallbackSentinel32)
           else
             -- 4. Check `Certs env d true recTy (recArgs[0..majorIdx-1] ++ [majPrep])` (`Rel.lean:352`)
             let (w4, recRes) :=
               checkTelescopeCertsKhm fuel' w3i recTy recArgBase recArgCount (0 : UInt32) majPrep
             if isSentinel32 recRes then
-              ({ w4 with wm := (w4.wm.setArgSp outerAB).setProjSp outerPB }, fallbackSentinel32)
+              (restoreWmStacks w4 outerAB outerPB, fallbackSentinel32)
             else
               -- Pop major args + consumed recursor args (`recArgBase`) and resume on `rhsApp`!
-              let wmDone := w4.wm.setArgSp recArgBase
-              whnfResumeLoop fuel' doDelta { w4 with wm := wmDone } rhsApp outerAB outerPB
+              whnfResumeLoop fuel' doDelta (setWorkerArgSp w4 w4.wm recArgBase) rhsApp outerAB outerPB
+    | .needIotaMajorWhnf .. =>
+      (restoreWmStacks res.w argBase projBase, fallbackSentinel32)
 termination_by structural fuel
 
-/-- Check licensed telescope certificate `Certs env d true ty args` where `args` sit on
+/-- Check telescope certificate `Certs env d licensed ty args` where `args` sit on
 `wm.argStack` in reverse order (arg `0` at `argBase + argCount - 1`, arg `k` at
 `argBase + argCount - 1 - k`). When `lastOverride != nullHandle`, the final slot
 `k + 1 == argCount` uses `lastOverride` (used by `Red.iota` for prepared `majPrep`).
 Returns the residual type `piResidual ty args` on success (non-sentinel `ExprId`), or
-`fallbackSentinel32` on failure. Skips `.never` slots via `Certs.skip`! -/
+`fallbackSentinel32` on failure. Skips `.never` slots via `Certs.skip` when `licensed = true`! -/
 def checkTelescopeCertsKhm (fuel : Nat) (w : ConIxWorker) (ty : ExprId)
-    (argBase argCount k : UInt32) (lastOverride : ExprId := nullHandle) : ConIxWorker × ExprId :=
+    (argBase argCount k : UInt32) (lastOverride : ExprId := nullHandle)
+    (licensed : Bool := true) : ConIxWorker × ExprId :=
   match fuel with
   | 0 => (w, fallbackSentinel32)
   | fuel' + 1 =>
@@ -897,10 +1385,10 @@ def checkTelescopeCertsKhm (fuel : Nat) (w : ConIxWorker) (ty : ExprId)
         if lastOverride != nullHandle && k + (1 : UInt32) == argCount then lastOverride
         else w.wm.argAt (argBase + argCount - (1 : UInt32) - k)
       let pw := w.arena.exprPwCode ty
-      if pw == pwCodeNever then
-        let (a1, wm1, nextTy) := wmInst1 1024 w.arena w.wm body arg w.curEpoch
-        if isSentinel32 nextTy then ({ w with arena := a1, wm := wm1 }, fallbackSentinel32)
-        else checkTelescopeCertsKhm fuel' { w with arena := a1, wm := wm1 } nextTy argBase argCount (k + (1 : UInt32)) lastOverride
+      if licensed && pw == pwCodeNever then
+        let (w1, nextTy) := w.withWmInst1 1024 body arg
+        if isSentinel32 nextTy then (w1, fallbackSentinel32)
+        else checkTelescopeCertsKhm fuel' w1 nextTy argBase argCount (k + (1 : UInt32)) lastOverride licensed
       else
         let (w1, ta) := inferKhm fuel' true w arg
         if isSentinel32 ta then (w1, fallbackSentinel32)
@@ -908,9 +1396,9 @@ def checkTelescopeCertsKhm (fuel : Nat) (w : ConIxWorker) (ty : ExprId)
           let (w2, okEq) := defEqKhm fuel' w1 ta dom
           if okEq != acceptVerdict32 then (w2, fallbackSentinel32)
           else
-            let (a1, wm1, nextTy) := wmInst1 1024 w2.arena w2.wm body arg w2.curEpoch
-            if isSentinel32 nextTy then ({ w2 with arena := a1, wm := wm1 }, fallbackSentinel32)
-            else checkTelescopeCertsKhm fuel' { w2 with arena := a1, wm := wm1 } nextTy argBase argCount (k + (1 : UInt32)) lastOverride
+            let (w3, nextTy) := w2.withWmInst1 1024 body arg
+            if isSentinel32 nextTy then (w3, fallbackSentinel32)
+            else checkTelescopeCertsKhm fuel' w3 nextTy argBase argCount (k + (1 : UInt32)) lastOverride licensed
 termination_by structural fuel
 
 /-- Pairwise `DefEq` on two `WmArea.argStack` slices of length `count` (descending from `top1`, `top2`). -/
@@ -959,10 +1447,8 @@ def inferSpineWalkKhm (fuel : Nat) (isIO : Bool) (w : ConIxWorker)
       let (w1, piTy, curEnvLen) :=
         if w.arena.exprTag curTy == etagForallE then (w, curTy, envLen)
         else
-          let (aMat, matTy) :=
-            if envLen == (0 : UInt32) then (w.arena, curTy)
-            else wmInstEnv w.wm envBase envLen w.curEpoch 1024 w.arena (0 : UInt32) curTy
-          let wMat := { w with arena := aMat, wm := w.wm.setEnvSp envBase }
+          let ⟨wMat0, matTy⟩ := w.runWmInstEnv envBase envLen 1024 curTy
+          let wMat := { wMat0 with wm := wMat0.wm.setEnvSp envBase }
           if isSentinel32 matTy then (wMat, fallbackSentinel32, (0 : UInt32))
           else
             let (wW, wh) := whnfKhm fuel' true wMat matTy
@@ -974,17 +1460,16 @@ def inferSpineWalkKhm (fuel : Nat) (isIO : Bool) (w : ConIxWorker)
         let codBody := w1.arena.exprArg1 piTy
         let pw := w1.arena.exprPwCode piTy
         let arg := w1.wm.argAt (argBase + argCount - (1 : UInt32) - k)
-        if !exprMaskClosed w1.arena arg then
+        if !w1.arena.isClosedExact arg then
           ({ w1 with wm := (w1.wm.setEnvSp envBase).setArgSp argBase }, fallbackSentinel32)
         else
           -- `Infer.appSkip` at `.io` grade when `pw == pwCodeNever`, else `Infer.app`!
           let (w2, okArg) :=
             if isIO && pw == pwCodeNever then (w1, acceptVerdict32)
             else
-              let (aDom, domMat) :=
-                if curEnvLen == (0 : UInt32) || exprMaskClosed w1.arena domRaw then (w1.arena, domRaw)
-                else wmInstEnv w1.wm envBase curEnvLen w1.curEpoch 1024 w1.arena (0 : UInt32) domRaw
-              let wDom := { w1 with arena := aDom }
+              let ⟨wDom, domMat⟩ :=
+                if curEnvLen == (0 : UInt32) || w1.arena.isClosedExact domRaw then ⟨w1, domRaw⟩
+                else w1.runWmInstEnv envBase curEnvLen 1024 domRaw
               if isSentinel32 domMat then (wDom, fallbackVerdict32)
               else
                 let (wA, ta) := inferKhm fuel' isIO wDom arg
@@ -994,14 +1479,14 @@ def inferSpineWalkKhm (fuel : Nat) (isIO : Bool) (w : ConIxWorker)
             ({ w2 with wm := (w2.wm.setEnvSp envBase).setArgSp argBase }, fallbackSentinel32)
           else
             -- Advance telescope with ZERO `Π`-node allocation!
-            if curEnvLen == (0 : UInt32) && exprMaskClosed w2.arena codBody then
+            if curEnvLen == (0 : UInt32) && w2.arena.isClosedExact codBody then
               inferSpineWalkKhm fuel' isIO w2 codBody argBase argCount (k + (1 : UInt32)) envBase (0 : UInt32)
             else
-              let (wmPush, okP) := w2.wm.pushEnv arg
+              let (w2p, okP) := w2.withPushEnv arg
               if !okP then
-                ({ w2 with wm := (wmPush.setEnvSp envBase).setArgSp argBase }, fallbackSentinel32)
+                ({ w2p with wm := (w2p.wm.setEnvSp envBase).setArgSp argBase }, fallbackSentinel32)
               else
-                inferSpineWalkKhm fuel' isIO { w2 with wm := wmPush }
+                inferSpineWalkKhm fuel' isIO w2p
                   codBody argBase argCount (k + (1 : UInt32)) envBase (curEnvLen + (1 : UInt32))
 termination_by structural fuel
 
@@ -1012,7 +1497,7 @@ def inferKhm (fuel : Nat) (isIO : Bool) (w : ConIxWorker) (e : ExprId) :
   match fuel with
   | 0 => (w, fallbackSentinel32)
   | fuel' + 1 =>
-    if !isValidHandle32 e || e == blankHandle then (w, fallbackSentinel32)
+    if !isValidHandle32 e || e == blankHandle || w.arena.isScratchFull then (w, fallbackSentinel32)
     else
       let hit :=
         if isIO then w.inferIOC.getHit e w.curEpoch w.taskLimit w.taskCaps
@@ -1028,14 +1513,8 @@ def inferKhm (fuel : Nat) (isIO : Bool) (w : ConIxWorker) (e : ExprId) :
         else
           let subReq := w1.maxReadLim
           let w2 :=
-            if isIO then
-              { w1 with
-                inferIOC := w1.inferIOC.insert e tyOut subReq w1.taskCaps w1.curEpoch
-                maxReadLim := u32Max savedLim subReq }
-            else
-              { w1 with
-                inferC := w1.inferC.insert e tyOut subReq w1.taskCaps w1.curEpoch
-                maxReadLim := u32Max savedLim subReq }
+            if isIO then w1.insertInferIOC e tyOut subReq savedLim
+            else w1.insertInferC e tyOut subReq savedLim
           (w2, tyOut)
 termination_by structural fuel
 
@@ -1050,11 +1529,7 @@ def inferCoreKhm (fuel : Nat) (isIO : Bool) (w : ConIxWorker) (e : ExprId) :
     let a1 := w.arena.exprArg1 e
     if t == etagSort then
       -- `Infer.sort`: `Sort u : Sort (succ u)` (NEVER `Prop : Prop`!)
-      let (ar1, su) := w.arena.mkLvlSucc a0 w.curEpoch
-      if isSentinel32 su then ({ w with arena := ar1 }, fallbackSentinel32)
-      else
-        let (ar2, res) := ar1.mkSort su w.curEpoch
-        ({ w with arena := ar2 }, res)
+      w.withMkLvlSuccSort a0
     else if t == etagFVar then
       -- `Infer.fvar`: must be active on `fvars.activeStack` and match recorded domain!
       if w.fvars.isActive a0 && w.fvars.domOf a0 == a1 then (w, a1)
@@ -1081,16 +1556,14 @@ def inferCoreKhm (fuel : Nat) (isIO : Bool) (w : ConIxWorker) (e : ExprId) :
         (w, fallbackSentinel32)
       else
         let w1 := w.noteReadLim (w.arena.env.consts.declLimitAt cidNat + (1 : UInt32))
-        let (ar1, natTy) := w1.arena.mkConst0 cidNat w1.curEpoch
-        ({ w1 with arena := ar1 }, natTy)
+        w1.withMkConst0 cidNat
     else if t == etagStrLit then
       -- `Infer.strLit`: strictly gated on `capsHasStr taskCaps`!
       if !capsHasStr w.taskCaps || !w.arena.env.consts.isVisibleAt cidString w.taskLimit then
         (w, fallbackSentinel32)
       else
         let w1 := w.noteReadLim (w.arena.env.consts.declLimitAt cidString + (1 : UInt32))
-        let (ar1, strTy) := w1.arena.mkConst0 cidString w1.curEpoch
-        ({ w1 with arena := ar1 }, strTy)
+        w1.withMkConst0 cidString
     else if t == etagForallE then
       -- `Infer.forallE`: validate both sorts + `pwCode == lvlZeronessPwCode vLvl`!
       let pw := w.arena.exprPwCode e
@@ -1103,31 +1576,20 @@ def inferCoreKhm (fuel : Nat) (isIO : Bool) (w : ConIxWorker) (e : ExprId) :
           if isSentinel32 uLvl then (w2, fallbackSentinel32)
           else
             let domIsProp := isTypeSortPropArena w2.arena a0
-            let (fv1, openRes) := w2.fvars.openBinder w2.arena a0 w2.curEpoch domIsProp
-            if isSentinel32 openRes.fvarExpr then
-              ({ w2 with arena := openRes.arena, fvars := fv1 }, fallbackSentinel32)
+            let (w2o, _, bodyOpen) := w2.withOpenBinderInst1 1024 a0 a1 domIsProp
+            if isSentinel32 bodyOpen then (w2o, fallbackSentinel32)
             else
-              let (ar2, wm2, bodyOpen) :=
-                wmInst1 1024 openRes.arena w2.wm a1 openRes.fvarExpr w2.curEpoch
-              if isSentinel32 bodyOpen then
-                ({ w2 with arena := ar2, wm := wm2, fvars := fv1.closeBinder }, fallbackSentinel32)
+              let (w3, sb) := inferKhm fuel' isIO w2o bodyOpen
+              if isSentinel32 sb then
+                ({ w3 with fvars := w3.fvars.closeBinder }, fallbackSentinel32)
               else
-                let (w3, sb) := inferKhm fuel' isIO { w2 with arena := ar2, wm := wm2, fvars := fv1 } bodyOpen
-                if isSentinel32 sb then
-                  ({ w3 with fvars := w3.fvars.closeBinder }, fallbackSentinel32)
+                let (w4, vLvl) := ensureSortKhm fuel' w3 sb
+                let w5 := { w4 with fvars := w4.fvars.closeBinder }
+                if isSentinel32 vLvl then (w5, fallbackSentinel32)
                 else
-                  let (w4, vLvl) := ensureSortKhm fuel' w3 sb
-                  let w5 := { w4 with fvars := w4.fvars.closeBinder }
-                  if isSentinel32 vLvl then (w5, fallbackSentinel32)
-                  else
-                    let expectedPw := w5.arena.lvlZeronessPwCode vLvl
-                    if pw != expectedPw then (w5, fallbackSentinel32)
-                    else
-                      let (ar3, im) := w5.arena.mkLvlIMax uLvl vLvl w5.curEpoch
-                      if isSentinel32 im then ({ w5 with arena := ar3 }, fallbackSentinel32)
-                      else
-                        let (ar4, res) := ar3.mkSort im w5.curEpoch
-                        ({ w5 with arena := ar4 }, res)
+                  let expectedPw := w5.arena.lvlZeronessPwCode vLvl
+                  if pw != expectedPw then (w5, fallbackSentinel32)
+                  else w5.withMkLvlIMaxSort uLvl vLvl
     else if t == etagLam then
       -- `Infer.lam`: full grade checks domain sort; validates codomain `pwCode` chain/leaf!
       let pw := w.arena.exprPwCode e
@@ -1144,44 +1606,36 @@ def inferCoreKhm (fuel : Nat) (isIO : Bool) (w : ConIxWorker) (e : ExprId) :
               else (wS, true, isTypeSortPropArena wS.arena a0)
         if !domOk then (w1, fallbackSentinel32)
         else
-          let (fv1, openRes) := w1.fvars.openBinder w1.arena a0 w1.curEpoch domIsProp
-          if isSentinel32 openRes.fvarExpr then
-            ({ w1 with arena := openRes.arena, fvars := fv1 }, fallbackSentinel32)
+          let (w1o, fvId, bodyOpen) := w1.withOpenBinderInst1 1024 a0 a1 domIsProp
+          if isSentinel32 bodyOpen then (w1o, fallbackSentinel32)
           else
-            let (ar2, wm2, bodyOpen) :=
-              wmInst1 1024 openRes.arena w1.wm a1 openRes.fvarExpr w1.curEpoch
-            if isSentinel32 bodyOpen then
-              ({ w1 with arena := ar2, wm := wm2, fvars := fv1.closeBinder }, fallbackSentinel32)
+            let (w2, bt) := inferKhm fuel' isIO w1o bodyOpen
+            if isSentinel32 bt then
+              ({ w2 with fvars := w2.fvars.closeBinder }, fallbackSentinel32)
             else
-              let (w2, bt) := inferKhm fuel' isIO { w1 with arena := ar2, wm := wm2, fvars := fv1 } bodyOpen
-              if isSentinel32 bt then
-                ({ w2 with fvars := w2.fvars.closeBinder }, fallbackSentinel32)
-              else
-                -- Validate `pwCode` (chain rule if `bodyOpen` is a `λ`, else sort of `bt`)
-                let (w3, pwOk) :=
-                  if w2.arena.exprTag bodyOpen == etagLam then
-                    (w2, pw == w2.arena.exprPwCode bodyOpen)
-                  else
-                    let (wT, btt) := inferKhm fuel' true w2 bt
-                    if isSentinel32 btt then (wT, false)
-                    else
-                      let (wV, vLvl) := ensureSortKhm fuel' wT btt
-                      if isSentinel32 vLvl then (wV, false)
-                      else (wV, pw == wV.arena.lvlZeronessPwCode vLvl)
-                let w4 := { w3 with fvars := w3.fvars.closeBinder }
-                if !pwOk then (w4, fallbackSentinel32)
+              -- Validate `pwCode` (chain rule if `bodyOpen` is a `λ`, else sort of `bt`)
+              let (w3, pwOk) :=
+                if w2.arena.exprTag bodyOpen == etagLam then
+                  (w2, pw == w2.arena.exprPwCode bodyOpen)
                 else
-                  let (ar3, btAbs) := wmAbstract1 openRes.fvarId w4.curEpoch 1024 w4.arena (0 : UInt32) bt
-                  if isSentinel32 btAbs then ({ w4 with arena := ar3 }, fallbackSentinel32)
+                  let (wT, btt) := inferKhm fuel' true w2 bt
+                  if isSentinel32 btt then (wT, false)
                   else
-                    let (ar4, piRes) := ar3.mkForallE a0 btAbs pw w4.curEpoch
-                    ({ w4 with arena := ar4 }, piRes)
+                    let (wV, vLvl) := ensureSortKhm fuel' wT btt
+                    if isSentinel32 vLvl then (wV, false)
+                    else (wV, pw == wV.arena.lvlZeronessPwCode vLvl)
+              let w4 := { w3 with fvars := w3.fvars.closeBinder }
+              if !pwOk then (w4, fallbackSentinel32)
+              else w4.withAbstractForallE fvId 1024 a0 bt pw
     else if t == etagLetE then
-      -- `infer_let` triple at `.full` grade only (`Infer .io` requires let-free terms!)
-      if isIO then (w, fallbackSentinel32)
+      -- `infer_let` triple at `.full` grade; zeta-substitution at `.io` grade (sound via `renCanon`!)
+      let val := w.arena.extra0At a1
+      let body := w.arena.extra1At a1
+      if isIO then
+        let (wSub, bodySub) := w.withWmInst1 1024 body val
+        if isSentinel32 bodySub then (wSub, fallbackSentinel32)
+        else inferKhm fuel' true wSub bodySub
       else
-        let val := w.arena.extra0At a1
-        let body := w.arena.extra1At a1
         let (w1, st) := inferKhm fuel' false w a0
         if isSentinel32 st then (w1, fallbackSentinel32)
         else
@@ -1194,21 +1648,22 @@ def inferCoreKhm (fuel : Nat) (isIO : Bool) (w : ConIxWorker) (e : ExprId) :
               let (w4, okVal) := defEqKhm fuel' w3 tv a0
               if okVal != acceptVerdict32 then (w4, fallbackSentinel32)
               else
-                let (ar1, wm1, bodySub) := wmInst1 1024 w4.arena w4.wm body val w4.curEpoch
-                if isSentinel32 bodySub then ({ w4 with arena := ar1, wm := wm1 }, fallbackSentinel32)
-                else inferKhm fuel' false { w4 with arena := ar1, wm := wm1 } bodySub
+                let (wSub, bodySub) := w4.withWmInst1 1024 body val
+                if isSentinel32 bodySub then (wSub, fallbackSentinel32)
+                else inferKhm fuel' false wSub bodySub
     else if t == etagApp then
       -- Lazy `(ExprId, EnvOff)` application-spine typing (`bee-lean` insight!)
       let argBase := w.wm.argSp
-      let (wm1, head, okUnw) := unwindAppToStackLoop w.arena 1024 w.wm e
-      if !okUnw then ({ w with wm := wm1.setArgSp argBase }, fallbackSentinel32)
+      let (w0u, head, okUnw) := w.withUnwindApp 1024 e
+      if !okUnw then ({ w0u with wm := w0u.wm.setArgSp argBase }, fallbackSentinel32)
       else
-        let argCount := wm1.argSp - argBase
-        let (w1, headTy) := inferKhm fuel' isIO { w with wm := wm1 } head
+        let argCount := w0u.wm.argSp - argBase
+        let (w1, headTy) := inferKhm fuel' isIO w0u head
         if isSentinel32 headTy then
           ({ w1 with wm := w1.wm.setArgSp argBase }, fallbackSentinel32)
         else
-          inferSpineWalkKhm fuel' isIO w1 headTy argBase argCount (0 : UInt32) w1.wm.envSp (0 : UInt32)
+          let envBase := w1.wm.envSp
+          inferSpineWalkKhm fuel' isIO w1 headTy argBase argCount (0 : UInt32) envBase (0 : UInt32)
     else if t == etagProj then
       -- `Infer.proj`: checks `ProjTableSoA`, `FireSem`, instantiates `entry.body[fieldIdx]`!
       let structCid := a0
@@ -1296,29 +1751,28 @@ def trySameConstSpineKhm (fuel : Nat) (w : ConIxWorker) (a b : ExprId) : ConIxWo
   | 0 => (w, fallbackVerdict32)
   | fuel' + 1 =>
     let base1 := w.wm.argSp
-    let (wm1, h1, ok1) := unwindAppToStackLoop w.arena 1024 w.wm a
-    if !ok1 || !isConstTag (w.arena.exprTag h1) then
-      ({ w with wm := wm1.setArgSp base1 }, fallbackVerdict32)
+    let (w0a, h1, ok1) := w.withUnwindApp 1024 a
+    if !ok1 || !isConstTag (w0a.arena.exprTag h1) then
+      ({ w0a with wm := w0a.wm.setArgSp base1 }, fallbackVerdict32)
     else
-      let ar1 := wm1.argSp - base1
-      let base2 := wm1.argSp
-      let (wm2, h2, ok2) := unwindAppToStackLoop w.arena 1024 wm1 b
-      if !ok2 || !isConstTag (w.arena.exprTag h2) then
-        ({ w with wm := wm2.setArgSp base1 }, fallbackVerdict32)
+      let ar1 := w0a.wm.argSp - base1
+      let base2 := w0a.wm.argSp
+      let (w0b, h2, ok2) := w0a.withUnwindApp 1024 b
+      if !ok2 || !isConstTag (w0b.arena.exprTag h2) then
+        ({ w0b with wm := w0b.wm.setArgSp base1 }, fallbackVerdict32)
       else
-        let ar2 := wm2.argSp - base2
-        let cid1 := w.arena.exprArg0 h1
-        let cid2 := w.arena.exprArg0 h2
+        let ar2 := w0b.wm.argSp - base2
+        let cid1 := w0b.arena.exprArg0 h1
+        let cid2 := w0b.arena.exprArg0 h2
         if cid1 != cid2 || ar1 != ar2 then
-          ({ w with wm := wm2.setArgSp base1 }, (2 : UInt32))
+          ({ w0b with wm := w0b.wm.setArgSp base1 }, (2 : UInt32))
         else
-          let ⟨w1, lvlsOk⟩ := w.runConstLvlsIsEquiv wm2 h1 h2
+          let ⟨w1, lvlsOk⟩ := w0b.runConstLvlsIsEquivSelf h1 h2
           if !lvlsOk then
             ({ w1 with wm := w1.wm.setArgSp base1 }, (2 : UInt32))
           else
             let cs := w1.arena.env.consts
-            let npLo := cs.npMaskLoAt cid1
-            let npHi := cs.npMaskHiAt cid1
+            let (npLo, npHi) := computeCallSiteNonProofMask w1.arena h1
             let w2 := if cs.isVisibleAt cid1 w1.taskLimit then
                         w1.noteReadLim (cs.declLimitAt cid1 + (1 : UInt32))
                       else w1
@@ -1337,6 +1791,7 @@ def defEqLazyDeltaKhm (fuel : Nat) (w : ConIxWorker) (a b : ExprId) : ConIxWorke
   | 0 => (w, a, b, false)
   | fuel' + 1 =>
     if a == b then (w, a, b, true)
+    else if w.arena.isScratchFull then (w, a, b, false)
     else
       let key := packDefEqKey a b
       let hit := w.defeqC.getHit key w.curEpoch w.taskLimit w.taskCaps
@@ -1347,19 +1802,45 @@ def defEqLazyDeltaKhm (fuel : Nat) (w : ConIxWorker) (a b : ExprId) : ConIxWorke
       else
         let cmp := cmpHeadHint w a b
         if cmp == (1 : UInt32) then
-          let (w1, a') := unfoldHeadOnce w a
-          if a' == notFound32 || isSentinel32 a' then (w1, a, b, false)
+          -- Mirror `Native.lean:1343`: if `b` is proj-headed, try full-delta `whnf` on `b` before unfolding `a`!
+          let (wP, bP, projProg) :=
+            if hasProjHead w.arena b then
+              let (wB, b1) := whnfKhm fuel' true w b
+              if !isSentinel32 b1 && !projHeadUnchanged wB.arena b b1 then (wB, b1, true)
+              else (wB, b, false)
+            else (w, b, false)
+          if projProg then
+            let (wR, okR) := defEqKhm fuel' wP a bP
+            (wR, a, bP, beqU32 okR acceptVerdict32)
           else
-            let (w2, aW) := whnfKhm fuel' false w1 a'
-            if isSentinel32 aW then (w2, a, b, false)
-            else defEqLazyDeltaKhm fuel' w2 aW b
+            let (w1, a') := unfoldHeadOnce wP a
+            if a' == notFound32 || isSentinel32 a' then (w1, a, b, false)
+            else
+              let (w2, aW) := whnfKhm fuel' false w1 a'
+              if isSentinel32 aW then (w2, a, b, false)
+              else
+                let (wR, okR) := defEqKhm fuel' w2 aW b
+                (wR, aW, b, beqU32 okR acceptVerdict32)
         else if cmp == (2 : UInt32) then
-          let (w1, b') := unfoldHeadOnce w b
-          if b' == notFound32 || isSentinel32 b' then (w1, a, b, false)
+          -- Mirror `Native.lean:1357`: if `a` is proj-headed, try full-delta `whnf` on `a` before unfolding `b`!
+          let (wP, aP, projProg) :=
+            if hasProjHead w.arena a then
+              let (wA, a1) := whnfKhm fuel' true w a
+              if !isSentinel32 a1 && !projHeadUnchanged wA.arena a a1 then (wA, a1, true)
+              else (wA, a, false)
+            else (w, a, false)
+          if projProg then
+            let (wR, okR) := defEqKhm fuel' wP aP b
+            (wR, aP, b, beqU32 okR acceptVerdict32)
           else
-            let (w2, bW) := whnfKhm fuel' false w1 b'
-            if isSentinel32 bW then (w2, a, b, false)
-            else defEqLazyDeltaKhm fuel' w2 a bW
+            let (w1, b') := unfoldHeadOnce wP b
+            if b' == notFound32 || isSentinel32 b' then (w1, a, b, false)
+            else
+              let (w2, bW) := whnfKhm fuel' false w1 b'
+              if isSentinel32 bW then (w2, a, b, false)
+              else
+                let (wR, okR) := defEqKhm fuel' w2 a bW
+                (wR, a, bW, beqU32 okR acceptVerdict32)
         else
           -- Equal eagerness: check if both are unfoldable at same height!
           if isUnfoldableExpr w a && isUnfoldableExpr w b then
@@ -1383,7 +1864,9 @@ def defEqLazyDeltaKhm (fuel : Nat) (w : ConIxWorker) (a b : ExprId) : ConIxWorke
                   let (w3, aW) := whnfKhm fuel' false w2 a'
                   let (w4, bW) := if isSentinel32 aW then (w3, fallbackSentinel32) else whnfKhm fuel' false w3 b'
                   if isSentinel32 bW then (w4, a, b, false)
-                  else defEqLazyDeltaKhm fuel' w4 aW bW
+                  else
+                    let (wR, okR) := defEqKhm fuel' w4 aW bW
+                    (wR, aW, bW, beqU32 okR acceptVerdict32)
             else
               let (w1, a') := unfoldHeadOnce w a
               let (w2, b') := unfoldHeadOnce w1 b
@@ -1393,7 +1876,9 @@ def defEqLazyDeltaKhm (fuel : Nat) (w : ConIxWorker) (a b : ExprId) : ConIxWorke
                 let (w3, aW) := whnfKhm fuel' false w2 a'
                 let (w4, bW) := if isSentinel32 aW then (w3, fallbackSentinel32) else whnfKhm fuel' false w3 b'
                 if isSentinel32 bW then (w4, a, b, false)
-                else defEqLazyDeltaKhm fuel' w4 aW bW
+                else
+                  let (wR, okR) := defEqKhm fuel' w4 aW bW
+                  (wR, aW, bW, beqU32 okR acceptVerdict32)
           else
             (w, a, b, false)
 termination_by structural fuel
@@ -1419,19 +1904,11 @@ def tryFunEtaKhm (fuel : Nat) (w : ConIxWorker) (lamId other : ExprId) : ConIxWo
           let (w3, okDom) := defEqKhm fuel' w2 ty2 ty1
           if okDom != acceptVerdict32 then (w3, fallbackVerdict32)
           else
-            let (fv1, openRes) := w3.fvars.openBinder w3.arena ty1 w3.curEpoch false
-            if isSentinel32 openRes.fvarExpr then
-              ({ w3 with arena := openRes.arena, fvars := fv1 }, fallbackVerdict32)
+            let (w3o, b1Open, appOther) := w3.withOpenBinderEta 1024 ty1 body1 other
+            if isSentinel32 appOther then (w3o, fallbackVerdict32)
             else
-              let (ar1, wm1, b1Open) := wmInst1 1024 openRes.arena w3.wm body1 openRes.fvarExpr w3.curEpoch
-              let (ar2, appOther) :=
-                if isSentinel32 b1Open then (ar1, fallbackSentinel32)
-                else ar1.mkApp other openRes.fvarExpr w3.curEpoch
-              if isSentinel32 appOther then
-                ({ w3 with arena := ar2, wm := wm1, fvars := fv1.closeBinder }, fallbackVerdict32)
-              else
-                let (w4, okBody) := defEqKhm fuel' { w3 with arena := ar2, wm := wm1, fvars := fv1 } b1Open appOther
-                ({ w4 with fvars := w4.fvars.closeBinder }, okBody)
+              let (w4, okBody) := defEqKhm fuel' w3o b1Open appOther
+              ({ w4 with fvars := w4.fvars.closeBinder }, okBody)
 termination_by structural fuel
 
 /-- **Accept-Only Definitional Equality (`defEqKhm`):**
@@ -1442,7 +1919,7 @@ def defEqKhm (fuel : Nat) (w : ConIxWorker) (a b : ExprId) : ConIxWorker × UInt
   match fuel with
   | 0 => (w, fallbackVerdict32)
   | fuel' + 1 =>
-    if !isValidHandle32 a || !isValidHandle32 b then (w, fallbackVerdict32)
+    if !isValidHandle32 a || !isValidHandle32 b || w.arena.isScratchFull then (w, fallbackVerdict32)
     else if a == b then (w, acceptVerdict32)
     else
       let (wF1, pf1) := checkProofFastVisible w a
@@ -1463,16 +1940,10 @@ def defEqKhm (fuel : Nat) (w : ConIxWorker) (a b : ExprId) : ConIxWorker × UInt
           let (w1, verdict) := defEqCoreKhm fuel' w0 a b
           if verdict == acceptVerdict32 then
             let subReq := w1.maxReadLim
-            let w2 := { w1 with
-              defeqC := w1.defeqC.insert key acceptVerdict32 subReq w1.taskCaps w1.curEpoch
-              maxReadLim := u32Max savedLim subReq }
-            (w2, acceptVerdict32)
+            (w1.insertDefEqC key acceptVerdict32 subReq savedLim, acceptVerdict32)
           else
-            let dfc1 :=
-              if Nat.ble 64 fuel' then
-                w1.defeqFailC.insertSession key (1 : UInt32) w1.taskEpoch
-              else w1.defeqFailC
-            ({ w1 with defeqFailC := dfc1, maxReadLim := u32Max savedLim w1.maxReadLim }, fallbackVerdict32)
+            let doIns := Nat.ble 64 fuel' && !w1.arena.isScratchFull
+            (w1.insertDefEqFailC key savedLim doIns, fallbackVerdict32)
 termination_by structural fuel
 
 /-- Uncached body of `defEqKhm` matching `IxCK.Kernel.Rules.DefEq`. -/
@@ -1504,19 +1975,11 @@ def defEqCoreKhm (fuel : Nat) (w : ConIxWorker) (a b : ExprId) : ConIxWorker × 
           -- Open BOTH bodies with the RIGHT domain `dom2` (`DefEq.forallE` / `DefEq.lam`)!
           let bodyA := w1.arena.exprArg1 a
           let bodyB := w1.arena.exprArg1 b
-          let (fv1, openRes) := w1.fvars.openBinder w1.arena dom2 w1.curEpoch false
-          if isSentinel32 openRes.fvarExpr then
-            ({ w1 with arena := openRes.arena, fvars := fv1 }, fallbackVerdict32)
+          let (w1o, b1, b2) := w1.withOpenBinderInst2 1024 dom2 bodyA bodyB
+          if isSentinel32 b2 then (w1o, fallbackVerdict32)
           else
-            let (ar1, wm1, b1) := wmInst1 1024 openRes.arena w1.wm bodyA openRes.fvarExpr w1.curEpoch
-            let (ar2, wm2, b2) :=
-              if isSentinel32 b1 then (ar1, wm1, fallbackSentinel32)
-              else wmInst1 1024 ar1 wm1 bodyB openRes.fvarExpr w1.curEpoch
-            if isSentinel32 b2 then
-              ({ w1 with arena := ar2, wm := wm2, fvars := fv1.closeBinder }, fallbackVerdict32)
-            else
-              let (w2, okBody) := defEqKhm fuel' { w1 with arena := ar2, wm := wm2, fvars := fv1 } b1 b2
-              ({ w2 with fvars := w2.fvars.closeBinder }, okBody)
+            let (w2, okBody) := defEqKhm fuel' w1o b1 b2
+            ({ w2 with fvars := w2.fvars.closeBinder }, okBody)
     else
       -- Reduce both sides via Krivine Head Machine (`whnfKhm false`, `DefEq.redL` + `DefEq.symm`)
       let (w1, a1) := whnfKhm fuel' false w a
@@ -1545,8 +2008,19 @@ def defEqCoreKhm (fuel : Nat) (w : ConIxWorker) (a b : ExprId) : ConIxWorker × 
             else
             -- Lazy delta loop (`Red.delta` + same-head masked short-circuit) — skip when neither side unfolds!
             if isUnfoldableExpr w2c a1 || isUnfoldableExpr w2c b1 then
-              let (w3, a2, b2, matched) := defEqLazyDeltaKhm fuel' w2c a1 b1
+              -- Check `DefEq.proofIrrel` BEFORE lazy delta on potential proofs (kills proof-unfolding spin-loops!)
+              let (w2p, prfHit) :=
+                if isNeverProofFast w2c.arena a1 || isNeverProofFast w2c.arena b1 then (w2c, false)
+                else
+                  let (wP1, p1) := isProofSlowKhm fuel' w2c a1
+                  if !p1 then (wP1, false)
+                  else isProofSlowKhm fuel' wP1 b1
+              if prfHit then (w2p, acceptVerdict32)
+              else
+              let (w3, a2, b2, matched) := defEqLazyDeltaKhm fuel' w2p a1 b1
               if matched || a2 == b2 then (w3, acceptVerdict32)
+              else if w3.defeqFailC.getSessionRaw (packDefEqKey a2 b2) w3.taskEpoch != notFound32 then
+                (w3, fallbackVerdict32)
               else
                 let (w3a, pf2a) := checkProofFastVisible w3 a2
                 let (w3b, pf2b) := if pf2a then checkProofFastVisible w3a b2 else (w3a, false)
@@ -1571,7 +2045,7 @@ def defEqStuckKhm (fuel : Nat) (w : ConIxWorker) (a b : ExprId) : ConIxWorker ×
     else if isConstTag ta && isConstTag tb then
       if w.arena.exprArg0 a != w.arena.exprArg0 b then (w, fallbackVerdict32)
       else
-        let ⟨w1, ok⟩ := w.runConstLvlsIsEquiv w.wm a b
+        let ⟨w1, ok⟩ := w.runConstLvlsIsEquivSelf a b
         (w1, if ok then acceptVerdict32 else fallbackVerdict32)
     else if (ta == etagForallE && tb == etagForallE) || (ta == etagLam && tb == etagLam) then
       defEqCoreKhm fuel' w a b
@@ -1591,9 +2065,9 @@ def defEqStuckKhm (fuel : Nat) (w : ConIxWorker) (a b : ExprId) : ConIxWorker ×
       if Nat.beq n 0 then (w, fallbackVerdict32)
       else
         let bArg := w.arena.exprArg1 b
-        let (ar1, litPrev) := w.arena.mkNatLit (n - 1) w.curEpoch
-        if isSentinel32 litPrev then ({ w with arena := ar1 }, fallbackVerdict32)
-        else defEqKhm fuel' { w with arena := ar1 } litPrev bArg
+        let (w1, litPrev) := w.withMkNatLit (n - 1)
+        if isSentinel32 litPrev then (w1, fallbackVerdict32)
+        else defEqKhm fuel' w1 litPrev bArg
     else if isNatTag tb && ta == etagApp &&
         w.arena.exprTag (w.arena.exprArg0 a) == etagConst0 &&
         w.arena.exprArg0 (w.arena.exprArg0 a) == cidNatSucc then
@@ -1601,16 +2075,42 @@ def defEqStuckKhm (fuel : Nat) (w : ConIxWorker) (a b : ExprId) : ConIxWorker ×
       if Nat.beq n 0 then (w, fallbackVerdict32)
       else
         let aArg := w.arena.exprArg1 a
-        let (ar1, litPrev) := w.arena.mkNatLit (n - 1) w.curEpoch
-        if isSentinel32 litPrev then ({ w with arena := ar1 }, fallbackVerdict32)
-        else defEqKhm fuel' { w with arena := ar1 } aArg litPrev
-    -- Application congruence (masked same-const fast path, then general `DefEq.app`)
+        let (w1, litPrev) := w.withMkNatLit (n - 1)
+        if isSentinel32 litPrev then (w1, fallbackVerdict32)
+        else defEqKhm fuel' w1 aArg litPrev
+    -- Application congruence (masked same-const fast path, applied proj congruence `projPairRes`, then general `DefEq.app`)
     else if ta == etagApp && tb == etagApp then
       let (w1, okConst) := trySameConstSpineKhm fuel' w a b
       if okConst == acceptVerdict32 then (w1, acceptVerdict32)
       else if okConst == (2 : UInt32) then
         -- Same constant head & arity already failed spine/levels: avoid O(2^arity) prefix re-walk!
         tryProofIrrelOrUnitKhm fuel' w1 a b
+      else if hasProjHead w1.arena a && hasProjHead w1.arena b then
+        -- Applied `.proj` congruence (`projPairRes`, matching `Native.lean:1387`, #1 Mathlib CPU consumer!)
+        let base1 := w1.wm.argSp
+        let (w1a, h1, ok1) := w1.withUnwindApp 1024 a
+        let ar1 := w1a.wm.argSp - base1
+        let base2 := w1a.wm.argSp
+        let (w1b, h2, ok2) := if ok1 then w1a.withUnwindApp 1024 b else (w1a, b, false)
+        let ar2 := w1b.wm.argSp - base2
+        if ok1 && ok2 && ar1 == ar2 &&
+            w1b.arena.exprTag h1 == etagProj && w1b.arena.exprTag h2 == etagProj &&
+            w1b.arena.exprArg0 h1 == w1b.arena.exprArg0 h2 &&
+            w1b.arena.extra0At (w1b.arena.exprArg1 h1) == w1b.arena.extra0At (w1b.arena.exprArg1 h2) then
+          let (w2, okSub) := defEqKhm fuel' w1b
+            (w1b.arena.extra1At (w1b.arena.exprArg1 h1))
+            (w1b.arena.extra1At (w1b.arena.exprArg1 h2))
+          if okSub == acceptVerdict32 then
+            let top1 := base1 + ar1 - (1 : UInt32)
+            let top2 := base2 + ar2 - (1 : UInt32)
+            let (w3, okArgs) := checkArgSlicesDefEq fuel' w2 top1 top2 ar1.toNat 0
+            let w3R := setWorkerArgSp w3 w3.wm base1
+            if okArgs == acceptVerdict32 then (w3R, acceptVerdict32)
+            else tryProofIrrelOrUnitKhm fuel' w3R a b
+          else
+            tryProofIrrelOrUnitKhm fuel' (setWorkerArgSp w2 w2.wm base1) a b
+        else
+          tryProofIrrelOrUnitKhm fuel' (setWorkerArgSp w1b w1b.wm base1) a b
       else
         let (w2, okFn) := defEqKhm fuel' w1 (w1.arena.exprArg0 a) (w1.arena.exprArg0 b)
         if okFn == acceptVerdict32 then
@@ -1641,8 +2141,8 @@ def defEqStuckKhm (fuel : Nat) (w : ConIxWorker) (a b : ExprId) : ConIxWorker ×
       tryProofIrrelOrUnitKhm fuel' w a b
 termination_by structural fuel
 
-/-- Full-delta projection retry (for `cheapProj` mode) followed by slow `DefEq.proofIrrel`
-and basis `DefEq.unitLike` (`PUnit`) discharge. -/
+/-- Full-delta projection retry (for `cheapProj` mode) followed by slow `DefEq.proofIrrel`,
+`DefEq.structEta`, basis `DefEq.unitLike` (`PUnit`), and general `DefEq.structUnit` discharge. -/
 def tryProofIrrelOrUnitKhm (fuel : Nat) (w : ConIxWorker) (a b : ExprId) : ConIxWorker × UInt32 :=
   match fuel with
   | 0 => (w, fallbackVerdict32)
@@ -1671,32 +2171,141 @@ def tryProofIrrelOrUnitKhm (fuel : Nat) (w : ConIxWorker) (a b : ExprId) : ConIx
     if pA then
       let (w2, pB) := isProofSlowKhm fuel' w1 b
       if pB then (w2, acceptVerdict32) else (w2, fallbackVerdict32)
-    else if capsHasPUnit w1.taskCaps && w1.arena.env.consts.isVisibleAt cidPUnit w1.taskLimit then
-      let ta0 := w1.arena.exprTag a
-      let tb0 := w1.arena.exprTag b
-      if ta0 == etagSort || tb0 == etagSort || ta0 == etagForallE || tb0 == etagForallE ||
-          ta0 == etagLam || tb0 == etagLam || isNatTag ta0 || isNatTag tb0 ||
-          ta0 == etagStrLit || tb0 == etagStrLit then
-        (w1, fallbackVerdict32)
-      else
-      let (w2, ta) := inferKhm fuel' true w1 a
-      if isSentinel32 ta then (w2, fallbackVerdict32)
-      else
-        let (w3, wta) := whnfKhm fuel' true w2 ta
-        if isSentinel32 wta || !isConstTag (w3.arena.exprTag wta) || w3.arena.exprArg0 wta != cidPUnit then
-          (w3, fallbackVerdict32)
-        else
-          let (w4, tb) := inferKhm fuel' true w3 b
-          if isSentinel32 tb then (w4, fallbackVerdict32)
-          else
-            let (w5, wtb) := whnfKhm fuel' true w4 tb
-            if isSentinel32 wtb || !isConstTag (w5.arena.exprTag wtb) || w5.arena.exprArg0 wtb != cidPUnit then
-              (w5, fallbackVerdict32)
-            else
-              let w6 := w5.noteReadLim (w5.arena.env.consts.declLimitAt cidPUnit + (1 : UInt32))
-              (w6, acceptVerdict32)
     else
-      (w1, fallbackVerdict32)
+      -- Structure `η` (`DefEq.structEta`, Rank #1 fallback across Init/InitStd/Mathlib!)
+      let etaDir := pickStructEtaDir w1 a b
+      if etaDir != (0 : UInt32) then
+        let x := if etaDir == (1 : UInt32) then a else b
+        let y := if etaDir == (1 : UInt32) then b else a
+        let (wE1, tb) := inferKhm fuel' true w1 y
+        if isSentinel32 tb then (wE1, fallbackVerdict32)
+        else
+          let (wE2, wtb) := whnfKhm fuel' true wE1 tb
+          if isSentinel32 wtb then (wE2, fallbackVerdict32)
+          else
+            let aBase := wE2.wm.argSp
+            let (wE2a, hX, okX) := wE2.withUnwindApp 1024 x
+            let arX := wE2a.wm.argSp - aBase
+            let tBase := wE2a.wm.argSp
+            let (wE3, hT, okT) :=
+              if okX then wE2a.withUnwindApp 1024 wtb else (wE2a, wtb, false)
+            let arT := wE3.wm.argSp - tBase
+            if !okX || !okT || !isConstTag (wE3.arena.exprTag hX) || !isConstTag (wE3.arena.exprTag hT) then
+              (setWorkerArgSp wE3 wE3.wm aBase, fallbackVerdict32)
+            else
+              let ctorCid := wE3.arena.exprArg0 hX
+              let structCid := wE3.arena.exprArg0 hT
+              if !structEtaMetaOk wE3.arena wE3.taskLimit ctorCid structCid hX hT arX arT then
+                (setWorkerArgSp wE3 wE3.wm aBase, fallbackVerdict32)
+              else
+                let cs := wE3.arena.env.consts
+                let pt := wE3.arena.env.projTbls
+                let ti := (cs.aux1At structCid).toNat
+                let cnP := (pt.numParams.getD ti (0 : UInt32)) ||| (0 : UInt32)
+                let cnF := (pt.numFields.getD ti (0 : UInt32)) ||| (0 : UInt32)
+                let nLvls := (cmetaNumLvls (cs.meta0At structCid)).toNat
+                let rawIndTy := cs.typeIdAt structCid
+                let ⟨wE4, lvlsOk⟩ := wE3.runConstLvlsIsEquivSelf hX hT
+                if !lvlsOk then
+                  (setWorkerArgSp wE4 wE4.wm aBase, fallbackVerdict32)
+                else
+                  let (wE5, indTy) :=
+                    if Nat.beq nLvls 0 || !wE4.arena.exprHasLP rawIndTy then (wE4, rawIndTy)
+                    else
+                      let ⟨wI, tyI⟩ := wE4.runWmInstLevelsCached hT rawIndTy nLvls 1024
+                      (wI, tyI)
+                  if isSentinel32 indTy then
+                    (setWorkerArgSp wE5 wE5.wm aBase, fallbackVerdict32)
+                  else
+                    let (wE6, resCert) :=
+                      checkTelescopeCertsKhm fuel' wE5 indTy tBase cnP (0 : UInt32) nullHandle false
+                    if isSentinel32 resCert then
+                      (setWorkerArgSp wE6 wE6.wm aBase, fallbackVerdict32)
+                    else
+                      let (wE7, okParams) :=
+                        checkArgSlicesDefEq fuel' wE6
+                          (aBase + arX - (1 : UInt32)) (tBase + cnP - (1 : UInt32)) cnP.toNat 0
+                      if okParams != acceptVerdict32 then
+                        (setWorkerArgSp wE7 wE7.wm aBase, fallbackVerdict32)
+                      else
+                        let pBase := wE7.wm.argSp
+                        let (wE7p, okPush) := wE7.withPushEtaProjs structCid y cnF.toNat
+                        if !okPush then
+                          (setWorkerArgSp wE7p wE7p.wm aBase, fallbackVerdict32)
+                        else
+                          let (wE8, okFields) :=
+                            checkArgSlicesDefEq fuel' wE7p
+                              (aBase + cnF - (1 : UInt32)) (pBase + cnF - (1 : UInt32)) cnF.toNat 0
+                          let wE8R := setWorkerArgSp wE8 wE8.wm aBase
+                          if okFields != acceptVerdict32 then (wE8R, fallbackVerdict32)
+                          else
+                            let wE9 := (wE8R.noteReadLim (cs.declLimitAt ctorCid + (1 : UInt32))).noteReadLim
+                              (cs.declLimitAt structCid + (1 : UInt32))
+                            (wE9, acceptVerdict32)
+      else
+        -- Basis `DefEq.unitLike` (`PUnit`) & general `DefEq.structUnit` (`indCapUnitLike`)
+        let ta0 := w1.arena.exprTag a
+        let tb0 := w1.arena.exprTag b
+        if ta0 == etagSort || tb0 == etagSort || ta0 == etagForallE || tb0 == etagForallE ||
+            ta0 == etagLam || tb0 == etagLam || isNatTag ta0 || isNatTag tb0 ||
+            ta0 == etagStrLit || tb0 == etagStrLit then
+          (w1, fallbackVerdict32)
+        else
+          let (w2, ta) := inferKhm fuel' true w1 a
+          if isSentinel32 ta then (w2, fallbackVerdict32)
+          else
+            let (w3, wta) := whnfKhm fuel' true w2 ta
+            if isSentinel32 wta then (w3, fallbackVerdict32)
+            else if capsHasPUnit w3.taskCaps && w3.arena.env.consts.isVisibleAt cidPUnit w3.taskLimit &&
+                isConstTag (w3.arena.exprTag wta) && w3.arena.exprArg0 wta == cidPUnit then
+              let (w4, tb) := inferKhm fuel' true w3 b
+              if isSentinel32 tb then (w4, fallbackVerdict32)
+              else
+                let (w5, wtb) := whnfKhm fuel' true w4 tb
+                if isSentinel32 wtb || !isConstTag (w5.arena.exprTag wtb) || w5.arena.exprArg0 wtb != cidPUnit then
+                  (w5, fallbackVerdict32)
+                else
+                  let w6 := w5.noteReadLim (w5.arena.env.consts.declLimitAt cidPUnit + (1 : UInt32))
+                  (w6, acceptVerdict32)
+            else
+              let tBase := w3.wm.argSp
+              let (w3a, hT, okT) := w3.withUnwindApp 1024 wta
+              let arT := w3a.wm.argSp - tBase
+              if !okT || !isConstTag (w3a.arena.exprTag hT) then
+                (setWorkerArgSp w3a w3a.wm tBase, fallbackVerdict32)
+              else
+                let structCid := w3a.arena.exprArg0 hT
+                if !structUnitMetaOk w3a.arena w3a.taskLimit structCid hT then
+                  (setWorkerArgSp w3a w3a.wm tBase, fallbackVerdict32)
+                else
+                  let cs := w3a.arena.env.consts
+                  let nLvls := (cmetaNumLvls (cs.meta0At structCid)).toNat
+                  let rawIndTy := cs.typeIdAt structCid
+                  let (w4, indTy) :=
+                    if Nat.beq nLvls 0 || !w3a.arena.exprHasLP rawIndTy then (w3a, rawIndTy)
+                    else
+                      let ⟨wI, tyI⟩ := w3a.runWmInstLevelsCached hT rawIndTy nLvls 1024
+                      (wI, tyI)
+                  if isSentinel32 indTy then
+                    (setWorkerArgSp w4 w4.wm tBase, fallbackVerdict32)
+                  else
+                    let (w5, resCert) :=
+                      checkTelescopeCertsKhm fuel' w4 indTy tBase arT (0 : UInt32) nullHandle false
+                    let w5R := setWorkerArgSp w5 w5.wm tBase
+                    if isSentinel32 resCert || w5R.arena.exprTag resCert != etagSort then
+                      (w5R, fallbackVerdict32)
+                    else
+                      let (w6, tb) := inferKhm fuel' true w5R b
+                      if isSentinel32 tb then (w6, fallbackVerdict32)
+                      else
+                        let (w7, wtb) := whnfKhm fuel' true w6 tb
+                        if isSentinel32 wtb then (w7, fallbackVerdict32)
+                        else
+                          let (w8, okEq) := defEqKhm fuel' w7 wta wtb
+                          if okEq != acceptVerdict32 then (w8, fallbackVerdict32)
+                          else
+                            let w9 := w8.noteReadLim (cs.declLimitAt structCid + (1 : UInt32))
+                            (w9, acceptVerdict32)
 termination_by structural fuel
 
 end
@@ -1712,7 +2321,7 @@ Returns `1` (`acceptVerdict32`) on verified accept, `0` (`fallbackVerdict32`) ot
 def checkTypeFast (w : ConIxWorker) (declLimit capsSnap : UInt32) (tyId : ExprId)
     (fuel : Nat := 1024) : ConIxWorker × UInt32 :=
   let w0 := w.beginTask declLimit capsSnap
-  if !isValidHandle32 tyId || !exprMaskClosed w0.arena tyId || w0.arena.exprHasFVar tyId then
+  if !isValidHandle32 tyId || !w0.arena.isClosedExact tyId || w0.arena.exprHasFVar tyId then
     (w0, fallbackVerdict32)
   else
     let (w1, st) := inferKhm fuel false w0 tyId
@@ -1732,8 +2341,8 @@ def checkValTaskFast (w : ConIxWorker) (declLimit capsSnap : UInt32)
     (isThm : Bool) (tyId valId : ExprId) (fuel : Nat := 1024) : ConIxWorker × UInt32 :=
   let w0 := w.beginTask declLimit capsSnap
   if !isValidHandle32 tyId || !isValidHandle32 valId ||
-      !exprMaskClosed w0.arena tyId || w0.arena.exprHasFVar tyId ||
-      !exprMaskClosed w0.arena valId || w0.arena.exprHasFVar valId then
+      !w0.arena.isClosedExact tyId || w0.arena.exprHasFVar tyId ||
+      !w0.arena.isClosedExact valId || w0.arena.exprHasFVar valId then
     (w0, fallbackVerdict32)
   else
     let (w1, st) := inferKhm fuel false w0 tyId

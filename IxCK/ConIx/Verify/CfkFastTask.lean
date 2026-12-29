@@ -2522,6 +2522,7 @@ private theorem cfkAnnotOpenBody_spec {envAt : UInt32 → Env .anon}
     (hDomProp : domIsProp = true → TypeSortPropSpec w1.arena.env Ty') :
     CfkAnnotOpenPost envAt w1 Ty' Bd (cfkAnnotOpenBody wmFuel w1 ty' body domIsProp) := by
   unfold cfkAnnotOpenBody
+  dsimp only [ConIxWorker.withOpenBinderInst1]
   have hOpen := openBinder_spec (isPrf := domIsProp)
     hw1.arenaInv hw1.fvarValid hw1.fvarChain hw1.fvarEntries hTyD' hDomProp
   rcases hrOp : w1.fvars.openBinder w1.arena ty' w1.curEpoch domIsProp with ⟨fv1, openRes⟩
@@ -3225,7 +3226,8 @@ private theorem preInternParamsLoop_spec {ctx : FinalHEnv .anon} {envAt : UInt32
     have hinv1 : CfkMirrorInv ctx envAt ce1 km nuc enm :=
       { envInv := hce1, keysClean := hclean1, emptyMeta0 := hinv.emptyMeta0,
         globalInj := hinv.globalInj, fastSim := hsim1, projWF := hinv.projWF, recWF := hinv.recWF,
-        projCtorSp := hinv.projCtorSp, recRuleSp := hrec1, aux1ProjBd := hinv.aux1ProjBd,
+        projCtorSp := hinv.projCtorSp, recRuleSp := hrec1, indEtaSp := hinv.indEtaSp,
+        aux1ProjBd := hinv.aux1ProjBd,
         aux1RecBd := hinv.aux1RecBd, nucGe64 := hinv.nucGe64, nucLeMax := hinv.nucLeMax,
         kmWF := hinv.kmWF, kmLenLeNuc := hinv.kmLenLeNuc, kmNoEmpty := hinv.kmNoEmpty,
         kmSound := hinv.kmSound, slotBound := hinv.slotBound, instBound := hinv.instBound,
@@ -3290,6 +3292,8 @@ private theorem conIxEnv_empty_cfkMirrorInv {ctx : FinalHEnv .anon} {envAt : UIn
       projCtorInfo := fun hv => by rw [hneVis] at hv; exact Bool.noConfusion hv
       proofFastConst := fun hv => by rw [hneVis] at hv; exact Bool.noConfusion hv
       typeSortPropConst := fun hv => by rw [hneVis] at hv; exact Bool.noConfusion hv
+      indEta := fun hv => by rw [hneVis] at hv; exact Bool.noConfusion hv
+      indUnitLike := fun hv => by rw [hneVis] at hv; exact Bool.noConfusion hv
       keyInj := fun _ _ h => hinj0 h
       envClosed := ⟨hce0.lvlClosed, hce0.exprClosed⟩ }
   refine {
@@ -3304,6 +3308,7 @@ private theorem conIxEnv_empty_cfkMirrorInv {ctx : FinalHEnv .anon} {envAt : UIn
       change ti < (ProjTableSoA.empty 32).structCid.size at hlt
       unfold ProjTableSoA.empty envEmptyU32 at hlt; simp at hlt; omega
     recRuleSp := fun hrec => by rw [hmeta0] at hrec; exact absurd hrec (by decide)
+    indEtaSp := fun hind => by rw [hmeta0] at hind; exact absurd hind (by decide)
     aux1ProjBd := fun c hne => by rw [hmeta0] at hne; exact absurd rfl hne
     aux1RecBd := fun c hrec => by rw [hmeta0] at hrec; exact absurd hrec (by decide)
     nucGe64 := Nat.le_refl _
@@ -3391,8 +3396,8 @@ private theorem checkValTaskFast_ext_post {envAt : UInt32 → Env .anon}
   unfold checkValTaskFast; dsimp only
   generalize hw0Eq : w.beginTask declLimit capsSnap = w0 at hw0 henv0 had0 hTy0 hVal0 hext0 ⊢
   cases hguard : (!isValidHandle32 tyId || !isValidHandle32 valId ||
-      !exprMaskClosed w0.arena tyId || w0.arena.exprHasFVar tyId ||
-      !exprMaskClosed w0.arena valId || w0.arena.exprHasFVar valId) with
+      !w0.arena.isClosedExact tyId || w0.arena.exprHasFVar tyId ||
+      !w0.arena.isClosedExact valId || w0.arena.exprHasFVar valId) with
   | true => simp only [↓reduceIte]; exact ⟨hw0, hext0, henv0, had0⟩
   | false =>
     simp only [Bool.false_eq_true, ↓reduceIte]
@@ -3574,7 +3579,7 @@ private theorem checkCfkValTaskFastParam_sound {ctx : FinalHEnv .anon} {envAt : 
               dsimp only
               have hrEq : ({ wX with taskLimit := tl, taskCaps := tc } : ConIxWorker).resetSession =
                   { wX.resetSession with taskLimit := tl, taskCaps := tc } := by
-                unfold ConIxWorker.resetSession; rcases nextEpoch wX.curEpoch with ⟨ep, wr⟩; cases wr <;> rfl
+                unfold ConIxWorker.resetSession; dsimp only; rcases nextEpoch wX.curEpoch with ⟨ep, wr⟩; cases wr <;> rfl
               rw [hrEq]; dsimp only; rcases nextEpoch wX.resetSession.taskEpoch with ⟨te, twr⟩; cases twr <;> rfl
           let aTmp : ConIxArena := ⟨ConIxEnvBox.wrap ceNew, wBase.arena.scratchLvls, wBase.arena.scratchExprs⟩
           have haTmpEnv : aTmp.env = ceNew := envBox_wrap_get ceNew
@@ -3598,6 +3603,7 @@ private theorem checkCfkValTaskFastParam_sound {ctx : FinalHEnv .anon} {envAt : 
               LvlLeqCacheInv wR.arena wR.curEpoch wR.lvlLeqC ∧
               wR.maxReadLim = (0 : UInt32) := by
             unfold ConIxWorker.resetSession
+            dsimp only
             rcases hneR : nextEpoch wTmp.curEpoch with ⟨epR, wrR⟩
             rw [hneR] at hspecR; dsimp only at hspecR ⊢
             have hhiRb := arenaInv_resetBump hiTmp (haTmpEnv ▸ hsimN.envClosed.1) (haTmpEnv ▸ hsimN.envClosed.2)
@@ -3659,21 +3665,13 @@ private theorem checkCfkValTaskFastParam_sound {ctx : FinalHEnv .anon} {envAt : 
           unfold cfkEagerNatSuccStep cfkBeginWithReset; dsimp only
           have hWrapBegin : ∀ (wX : ConIxWorker), WorkerInv envAt wX →
               ∀ (limC capsC : UInt32), CapsSound wX.arena.env envAt limC capsC →
-                let w0' := if u32Le (getScratchExprCap wX.arena >>> (1 : UInt32)) (getScratchExprCount wX.arena) then wX.resetSession else wX
-                let w1 := w0'.beginTask limC capsC
+                let w1 := wX.resetSession.beginTask limC capsC
                 WorkerInv envAt w1 ∧ w1.arena.env = wX.arena.env ∧
                 w1.fvars.activeDepth = (0 : UInt32) ∧ w1.taskLimit = limC ∧ w1.taskCaps = capsC := by
             intro wX hwX limC capsC hcsC
-            cases u32Le (getScratchExprCap wX.arena >>> (1 : UInt32)) (getScratchExprCount wX.arena) with
-            | false =>
-              simp only [Bool.false_eq_true, ↓reduceIte]
-              have hbt := beginTask_workerInv hwX hcsC
-              exact ⟨hbt.1, hbt.2.1, hbt.2.2.1, hbt.2.2.2.1, hbt.2.2.2.2.1⟩
-            | true =>
-              simp only [↓reduceIte]
-              have hrs := resetSession_workerInv hwX
-              have hbt := beginTask_workerInv hrs.1 (hrs.2.1.symm ▸ hcsC)
-              exact ⟨hbt.1, hbt.2.1.trans hrs.2.1, hbt.2.2.1, hbt.2.2.2.1, hbt.2.2.2.2.1⟩
+            have hrs := resetSession_workerInv hwX
+            have hbt := beginTask_workerInv hrs.1 (hrs.2.1.symm ▸ hcsC)
+            exact ⟨hbt.1, hbt.2.1.trans hrs.2.1, hbt.2.2.1, hbt.2.2.2.1, hbt.2.2.2.2.1⟩
           cases hDoNS : (!(cmetaKind (w0.arena.env.consts.meta0At cidNatSucc) != ckindEmpty) &&
               km0a.getRaw (.role .natSucc) == notFound32 && ctx.hasAt tLim (.role .natSucc)) with
           | false =>
@@ -3703,7 +3701,7 @@ private theorem checkCfkValTaskFastParam_sound {ctx : FinalHEnv .anon} {envAt : 
             let wTmp : ConIxWorker := ⟨⟨ConIxEnvBox.wrap envS, slS, seS⟩, wm0, fv0, wcc0, wc0, rwc0, dc0, ic0, inf0, iio0, deq0, dfc0, ll0, ep0, te0, tl0, tc0, mrl0⟩
             have hResetTC : ∀ (wX : ConIxWorker) (tc : UInt32),
                 ({ wX with taskCaps := tc } : ConIxWorker).resetSession = { wX.resetSession with taskCaps := tc } := fun wX tc => by
-              unfold ConIxWorker.resetSession; rcases nextEpoch wX.curEpoch with ⟨ep, wr⟩; cases wr <;> rfl
+              unfold ConIxWorker.resetSession; dsimp only; rcases nextEpoch wX.curEpoch with ⟨ep, wr⟩; cases wr <;> rfl
             have hBeginTC : ∀ (wX : ConIxWorker) (tc limC capsC : UInt32),
                 ({ wX with taskCaps := tc } : ConIxWorker).beginTask limC capsC = wX.beginTask limC capsC := fun wX tc limC capsC => by
               unfold ConIxWorker.beginTask
@@ -3720,20 +3718,13 @@ private theorem checkCfkValTaskFastParam_sound {ctx : FinalHEnv .anon} {envAt : 
               change CfkMirrorInv ctx envAt wTmp.resetSession.arena.env kmS nucS enmS ∧
                 CfkNatSuccClosed ctx tLim wTmp.resetSession.arena.env kmS nucS ∧ _
               refine ⟨hREnv.symm ▸ hinvS, Or.inl (hREnv.symm ▸ hneNS), fun limC capsC hcsC => ?_⟩
-              cases u32Le (getScratchExprCap wTmp.resetSession.arena >>> (1 : UInt32)) (getScratchExprCount wTmp.resetSession.arena) with
-              | false =>
-                simp only [Bool.false_eq_true, ↓reduceIte]
-                have hb := hRBegin limC capsC (hREnv ▸ hcsC)
-                exact ⟨hb.1, hb.2.1.trans hREnv.symm, hb.2.2.1, hb.2.2.2.1, hb.2.2.2.2⟩
-              | true =>
-                simp only [↓reduceIte]
-                have hR2 := resetSession_workerInv hR0
-                have hbtEq : wTmp.resetSession.resetSession.beginTask limC capsC =
-                    ({ wTmp.resetSession with taskCaps := (0 : UInt32) } : ConIxWorker).resetSession.beginTask limC capsC := by
-                  rw [hResetTC wTmp.resetSession 0]; exact (hBeginTC wTmp.resetSession.resetSession 0 limC capsC).symm
-                rw [hbtEq]
-                have hbt := beginTask_workerInv hR2.1 (hR2.2.1.symm ▸ hcsC)
-                exact ⟨hbt.1, hbt.2.1.trans hR2.2.1, hbt.2.2.1, hbt.2.2.2.1, hbt.2.2.2.2.1⟩
+              have hR2 := resetSession_workerInv hR0
+              have hbtEq : wTmp.resetSession.resetSession.beginTask limC capsC =
+                  ({ wTmp.resetSession with taskCaps := (0 : UInt32) } : ConIxWorker).resetSession.beginTask limC capsC := by
+                rw [hResetTC wTmp.resetSession 0]; exact (hBeginTC wTmp.resetSession.resetSession 0 limC capsC).symm
+              rw [hbtEq]
+              have hbt := beginTask_workerInv hR2.1 (hR2.2.1.symm ▸ hcsC)
+              exact ⟨hbt.1, hbt.2.1.trans hR2.2.1, hbt.2.2.1, hbt.2.2.2.1, hbt.2.2.2.2.1⟩
             | false =>
               simp only [Bool.false_eq_true, ↓reduceIte]
               have hEqNS : cmetaKind (envS.consts.meta0At cidNatSucc) = ckindEmpty := (bneU32_eq_false _ _).mp hInstNS
@@ -3757,14 +3748,9 @@ private theorem checkCfkValTaskFastParam_sound {ctx : FinalHEnv .anon} {envAt : 
                 CfkNatSuccClosed ctx tLim wTmp.arena.env kmS nucS ∧ _
               refine ⟨haTmpEnv.symm ▸ hinvS, haTmpEnv.symm ▸ hNSClosedS, fun limC capsC hcsC => ?_⟩
               have hWrap := hWrapBegin { wTmp with taskCaps := (0 : UInt32) } hwTmp0 limC capsC hcsC
-              have hEqBT : (if u32Le (getScratchExprCap wTmp.arena >>> (1 : UInt32)) (getScratchExprCount wTmp.arena) = true
-                    then wTmp.resetSession else wTmp).beginTask limC capsC =
-                  (if u32Le (getScratchExprCap wTmp.arena >>> (1 : UInt32)) (getScratchExprCount wTmp.arena) = true
-                    then ({ wTmp with taskCaps := (0 : UInt32) } : ConIxWorker).resetSession
-                    else { wTmp with taskCaps := (0 : UInt32) }).beginTask limC capsC := by
-                cases u32Le (getScratchExprCap wTmp.arena >>> (1 : UInt32)) (getScratchExprCount wTmp.arena) with
-                | false => exact (hBeginTC wTmp 0 limC capsC).symm
-                | true => simp only [↓reduceIte]; rw [hResetTC]; exact (hBeginTC _ 0 limC capsC).symm
+              have hEqBT : wTmp.resetSession.beginTask limC capsC =
+                  ({ wTmp with taskCaps := (0 : UInt32) } : ConIxWorker).resetSession.beginTask limC capsC := by
+                rw [hResetTC]; exact (hBeginTC _ 0 limC capsC).symm
               rw [hEqBT]; exact hWrap
         -- Extract Step 1 result cleanly (O(1) without touching `cfkMirrorConst 64`!)
         rcases hS1Eq : cfkEagerNatSuccStep ctx tLim fuelNS w0 km0a nuc0a enm0a with ⟨w0a, km0, nuc0, enm0⟩
@@ -3930,7 +3916,7 @@ private theorem checkCfkValTaskFastParam_sound {ctx : FinalHEnv .anon} {envAt : 
                    ⟨Val, Tv1, hValLP3, hValB1, hValFV1, hAnnV1, hInfV1, hDefV1, hValEx3, hValChk3⟩⟩⟩
               | false =>
                 simp only [Bool.false_eq_true, ↓reduceIte]
-                cases hDoP2 : (isThm && !valPreAnn && u32Lt (getScratchExprCount ar3 - getScratchExprCount ar1) 8192 &&
+                cases hDoP2 : (isThm && !valPreAnn && u32Lt (getScratchExprCount ar3 - getScratchExprCount ar1) 32768 &&
                     !w4.arena.needsReset && !w4.fvars.needsReset) with
                 | false =>
                   simp only [Bool.false_eq_true, ↓reduceIte]
@@ -3948,10 +3934,10 @@ private theorem checkCfkValTaskFastParam_sound {ctx : FinalHEnv .anon} {envAt : 
                   have hLP4 : Val.allLevelParamsDefined (List.range (UInt32.ofNat lps.length).toNat) = true := by
                     rwa [u32_ofNat_toNat hLpsLt]
                   have hAnn := cfkAnnotateScratchGo_sound (envAt := envAt)
-                    mEp2 (getScratchExprCount w4.arena + 16384) (UInt32.ofNat lps.length)
+                    mEp2 (getScratchExprCount w4.arena + 65536) (UInt32.ofNat lps.length)
                     fuelA w4 am2' valId true hw4 (ham2'Fresh _)
                     (hValD3.mono hext34) (fVarsOrdered_of_not_hasFvar _ hValNoFV3) hLP4
-                  rcases hAnnEq : cfkAnnotateScratchGo mEp2 (getScratchExprCount w4.arena + 16384)
+                  rcases hAnnEq : cfkAnnotateScratchGo mEp2 (getScratchExprCount w4.arena + 65536)
                       (UInt32.ofNat lps.length) fuelA w4 am2' valId true with ⟨w5, am5, valAnn⟩
                   rw [hAnnEq] at hAnn; dsimp only at hAnn ⊢
                   obtain ⟨hw5, hext45, _, _, _, _, _, ham5, hAnnOk⟩ := hAnn

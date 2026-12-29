@@ -1,5 +1,6 @@
 import IxCK.ConIx.Verify.IngressSound
 import IxCK.ConIx.Verify.CfkFastSound
+import IxCK.ConIx.Verify.IxeV6Sound
 import IxCK.ConIx.Audit.CoreCapstone
 import IxCK.Kernel.Audit.NativeAudit
 import IxCK.Kernel.Audit.Axioms
@@ -304,6 +305,45 @@ theorem pass4_p1_3_olean_dup_lvl_param_rejected :
     u32ArrNodupLoop #[(1 : UInt32), (1 : UInt32)] 2 0 = false := by
   decide
 
+/-! ## 3b. `#1149` (`qc-helium-conix-p1`) Kernel-Checked `.ixe` v6 Overflow/OOB Regression Witnesses -/
+
+/-- `#1149` `P1-1` kernel witness: `.ixe` v6 `VAR` (`0x1F`, inline overflow TagN0 `0xC2` with
+`4278108017` -> `16859264 + 4278108017 = 2^32 - 15`, so `bv = 15 + (2^32 - 15) = 2^32`) is
+rejected fail-closed (`ok = false`) instead of wrapping to `bvar 0`! -/
+theorem qc_p1_1_ixev6_var_u32_overflow_rejected :
+    -- `0x1F` = op=1, aux=15; TagN0 `0xC2` (code=2, 4B LE + 16859264): `0xFEFEBFF1` -> `val = 2^32 - 15`
+    let bs : Array UInt8 := #[(0x1F : UInt8), 0xC2, 0xF1, 0xBF, 0xFE, 0xFE]
+    (parseNodesV6LoopGo bs bs.size 0 0 0 0 1 1 0 { ok := true }).ok = false := by
+  decide
+
+/-- `#1149` `P1-2` kernel witness: `.ixe` v6 `PRJ` (`0x41`, child implicit, field `TagN0 = 2^32 - 1`
+so `fld = 2^32`) is rejected fail-closed (`ok = false`) instead of wrapping to `proj S 0 x`! -/
+theorem qc_p1_2_ixev6_prj_u32_overflow_rejected :
+    -- `rRef = 0` (`0x00`), `fld - 1 = 0xFFFFFFFF` (`0xC2`, `0xFEFEBFFF` = `2^32 - 1 - 16859264`)
+    let bs : Array UInt8 := #[(0x00 : UInt8), 0xC2, 0xFF, 0xBF, 0xFE, 0xFE]
+    (parseNodeV6PrjBody bs bs.size 1 1 0 (0x4 : UInt8) (0x1 : UInt8) { ok := true }).ok = false := by
+  decide
+
+/-- `#1149` `P1-3` kernel witness: `.ixe` v6 `readTagN0U32Loop` rejects out-of-bounds (`uIdx >= nUnivs`)
+and `>= 2^32` universe indices, and `gatherIxeDagUnivsLoop` fails closed on OOB `uIdx`! -/
+theorem qc_p1_3_ixev6_ref_univ_oob_rejected :
+    let bsOob : Array UInt8 := #[(0x05 : UInt8)]
+    let bsWrap : Array UInt8 := #[(0xC2 : UInt8), 0x00, 0xC0, 0xFE, 0xFE]
+    (readTagN0U32Loop bsOob bsOob.size 1 1 0 #[]).1 = false ∧
+    (readTagN0U32Loop bsWrap bsWrap.size 1 1 0 #[]).1 = false ∧
+    (gatherIxeDagUnivsLoop { lvlArgs := #[(5 : UInt32)] } #[(0 : UInt32)] 0 1 0 #[]).1 = false := by
+  decide
+
+/-- `#1149` `P1-4` kernel witness: `.ixe` v6 DAG back-reference deltas `>= 2^32 - 1` (`notFound32`
+spoof `0xFFFFFFFF` and `2^32` wraparound) are rejected fail-closed by `readLetSlotV6` & `readSpineSlotsV6`! -/
+theorem qc_p1_4_ixev6_backref_delta_overflow_rejected :
+    let bsMax : Array UInt8 := #[(0xC2 : UInt8), 0xFF, 0xBF, 0xFE, 0xFE]
+    let bsWrap : Array UInt8 := #[(0xC2 : UInt8), 0x00, 0xC0, 0xFE, 0xFE]
+    (readLetSlotV6 bsMax bsMax.size (0 : UInt8) (1 : UInt8) 0).1 = false ∧
+    (readLetSlotV6 bsWrap bsWrap.size (0 : UInt8) (1 : UInt8) 0).1 = false ∧
+    (readSpineSlotsV6 bsWrap bsWrap.size 0 (2 : UInt8)).1 = false := by
+  decide
+
 /-! ## 4. Machine-Checked Standard-Axiom Audit (`⊆ [propext, Classical.choice, Quot.sound]`) -/
 
 #guard_kernel_axioms Ix.ConIx.Verify.parseOleanRegionSet_disjoint [propext, Classical.choice, Quot.sound]
@@ -319,6 +359,14 @@ theorem pass4_p1_3_olean_dup_lvl_param_rejected :
 #guard_kernel_axioms Ix.ConIx.Verify.checkDeclSeqNativeFallback_envModelTU [propext, Classical.choice, Quot.sound]
 #guard_kernel_axioms Ix.ConIx.Verify.checkConIxBatchLoop_all_accept [propext, Classical.choice, Quot.sound]
 #guard_kernel_axioms Ix.ConIx.Verify.checkOneConIxTask_phaseADecline_not_accept [propext, Classical.choice, Quot.sound]
+#guard_kernel_axioms Ix.ConIx.Verify.wmRunLoop_sound [propext, Classical.choice, Quot.sound]
+#guard_kernel_axioms Ix.ConIx.Verify.wmRun_sound [propext, Classical.choice, Quot.sound]
+#guard_kernel_axioms Ix.ConIx.Verify.conIxFast_accept_sound [propext, Classical.choice, Quot.sound]
+#guard_kernel_axioms Ix.ConIx.Verify.ixePhaseA_fastEnvSim [propext, Classical.choice, Quot.sound]
+#guard_kernel_axioms Ix.ConIx.Verify.conIxABI_ixeV6_has_model [propext, Classical.choice, Quot.sound]
+#guard_kernel_axioms Ix.ConIx.Verify.conIxABI_ixeV6_cached_has_model [propext, Classical.choice, Quot.sound]
+#guard_kernel_axioms Ix.ConIx.Verify.conIxABI_ixeV6_no_proof_of_False [propext, Classical.choice, Quot.sound]
+#guard_kernel_axioms Ix.ConIx.Verify.conIxABI_ixeV6_no_proof_of_Empty [propext, Classical.choice, Quot.sound]
 #guard_kernel_axioms Ix.ConIx.Audit.conIx_has_model [propext, Classical.choice, Quot.sound]
 #guard_kernel_axioms Ix.ConIx.Audit.conIx_no_proof_of_False [propext, Classical.choice, Quot.sound]
 #guard_kernel_axioms Ix.ConIx.Audit.conIx_no_proof_of_Empty [propext, Classical.choice, Quot.sound]
@@ -331,5 +379,9 @@ theorem pass4_p1_3_olean_dup_lvl_param_rejected :
 #guard_kernel_axioms Ix.ConIx.Audit.pass4_p0_1_ixev6_evilRecr_hdr_vkind [propext, Classical.choice, Quot.sound]
 #guard_kernel_axioms Ix.ConIx.Audit.pass4_p1_3_ixev6_undeclared_param_rejected [propext, Classical.choice, Quot.sound]
 #guard_kernel_axioms Ix.ConIx.Audit.pass4_p1_3_olean_dup_lvl_param_rejected []
+#guard_kernel_axioms Ix.ConIx.Audit.qc_p1_1_ixev6_var_u32_overflow_rejected [propext, Classical.choice, Quot.sound]
+#guard_kernel_axioms Ix.ConIx.Audit.qc_p1_2_ixev6_prj_u32_overflow_rejected [propext, Classical.choice, Quot.sound]
+#guard_kernel_axioms Ix.ConIx.Audit.qc_p1_3_ixev6_ref_univ_oob_rejected [propext, Classical.choice, Quot.sound]
+#guard_kernel_axioms Ix.ConIx.Audit.qc_p1_4_ixev6_backref_delta_overflow_rejected [propext, Classical.choice, Quot.sound]
 
 end Ix.ConIx.Audit

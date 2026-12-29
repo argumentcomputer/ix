@@ -397,7 +397,9 @@ def empty (cap : Nat := 16384) : ScratchLevelSoA :=
   { s with count := (0 : UInt32) }
 
 @[inline] def clearStamps (s : ScratchLevelSoA) : ScratchLevelSoA :=
-  { s with hc := s.hc.clearStamps }
+  let inf := s.info; let a0 := s.arg0; let a1 := s.arg1
+  let cnt := s.count; let cap := s.cap; let hc := s.hc
+  ⟨inf, a0, a1, cnt, cap, hc.clearStamps⟩
 
 @[inline] def needsReset (s : ScratchLevelSoA) : Bool :=
   u32Le ((s.cap * (3 : UInt32)) >>> (2 : UInt32)) s.count
@@ -1390,7 +1392,20 @@ def empty (exprCap : Nat := 16384) : ScratchExprSoA :=
     strByteCount  := (0 : UInt32) }
 
 @[inline] def clearStamps (s : ScratchExprSoA) : ScratchExprSoA :=
-  { s with hc := s.hc.clearStamps, substMemo := s.substMemo.clearStamps, substEpoch := (1 : UInt32) }
+  let inf := s.info; let x0 := s.arg0; let x1 := s.arg1; let hs := s.hash32
+  let lo := s.bvarMaskLo; let hi := s.bvarMaskHi; let sl := s.lvlSlices
+  let e0 := s.extra0; let e1 := s.extra1; let np := s.natPool
+  let so := s.strOff; let sb := s.strBytes
+  let ec := s.exprCount; let ecap := s.exprCap; let rth := s.resetThresh
+  let slc := s.lvlSliceCount; let slcap := s.lvlSliceCap
+  let exc := s.extraCount; let excap := s.extraCap
+  let nc := s.natCount; let ncap := s.natCap
+  let soc := s.strOffCount; let socap := s.strOffCap
+  let sbc := s.strByteCount; let sbcap := s.strByteCap
+  let hc := s.hc; let sm := s.substMemo
+  ⟨inf, x0, x1, hs, lo, hi, sl, e0, e1, np, so, sb,
+   ec, ecap, rth, slc, slcap, exc, excap, nc, ncap, soc, socap, sbc, sbcap,
+   hc.clearStamps, sm.clearStamps, (1 : UInt32)⟩
 
 /-- Advance the per-pass DAG memoization epoch (`O(1)` scalar bump, zero heap allocation). -/
 def beginSubstMemo (s : ScratchExprSoA) : ScratchExprSoA :=
@@ -1410,6 +1425,23 @@ def substMemoPut (s : ScratchExprSoA) (key : UInt64) (val : ExprId) : ScratchExp
   let sm' := sm.insertSession key val se
   ⟨inf, x0, x1, hs, lo, hi, sl, e0, e1, np, so, sb,
    ec, ecap, rth, slc, slcap, exc, excap, nc, ncap, soc, socap, sbc, sbcap, hc, sm', se⟩
+
+/-- Linear (`rc = 0`) hash-cons insert into `s.hc` (projects all fields before mutating `hc`). -/
+@[inline] abbrev insertHc (s : ScratchExprSoA) (key : UInt64) (val epoch : UInt32) : ScratchExprSoA :=
+  let inf := s.info; let x0 := s.arg0; let x1 := s.arg1; let hs := s.hash32
+  let lo := s.bvarMaskLo; let hi := s.bvarMaskHi; let sl := s.lvlSlices
+  let e0 := s.extra0; let e1 := s.extra1; let np := s.natPool
+  let so := s.strOff; let sb := s.strBytes
+  let ec := s.exprCount; let ecap := s.exprCap; let rth := s.resetThresh
+  let slc := s.lvlSliceCount; let slcap := s.lvlSliceCap
+  let exc := s.extraCount; let excap := s.extraCap
+  let nc := s.natCount; let ncap := s.natCap
+  let soc := s.strOffCount; let socap := s.strOffCap
+  let sbc := s.strByteCount; let sbcap := s.strByteCap
+  let hc := s.hc; let sm := s.substMemo; let se := s.substEpoch
+  ⟨inf, x0, x1, hs, lo, hi, sl, e0, e1, np, so, sb,
+   ec, ecap, rth, slc, slcap, exc, excap, nc, ncap, soc, socap, sbc, sbcap,
+   hc.insertSession key val epoch, sm, se⟩
 
 @[inline] def needsReset (s : ScratchExprSoA) : Bool :=
   u32Le s.resetThresh s.exprCount ||
@@ -1520,14 +1552,12 @@ def ofEnv (env : ConIxEnv) (scratchExprCap : Nat := 16384) (scratchLvlCap : Nat 
 @[inline] def env (a : ConIxArena) : ConIxEnv := a.envBox.get
 
 @[inline] def resetBump (a : ConIxArena) : ConIxArena :=
-  { a with
-    scratchLvls  := a.scratchLvls.resetBump
-    scratchExprs := a.scratchExprs.resetBump }
+  let eb := a.envBox; let sl := a.scratchLvls; let se := a.scratchExprs
+  ⟨eb, sl.resetBump, se.resetBump⟩
 
 @[inline] def clearStamps (a : ConIxArena) : ConIxArena :=
-  { a with
-    scratchLvls  := a.scratchLvls.clearStamps
-    scratchExprs := a.scratchExprs.clearStamps }
+  let eb := a.envBox; let sl := a.scratchLvls; let se := a.scratchExprs
+  ⟨eb, sl.clearStamps, se.clearStamps⟩
 
 @[inline] def beginSubstMemo (a : ConIxArena) : ConIxArena :=
   let ⟨eb, sl, se⟩ := a
@@ -1542,6 +1572,17 @@ def ofEnv (env : ConIxEnv) (scratchExprCap : Nat := 16384) (scratchLvlCap : Nat 
 
 @[inline] def needsReset (a : ConIxArena) : Bool :=
   a.scratchLvls.needsReset || a.scratchExprs.needsReset
+
+/-- Hard-full scratch capacity guard (strictly tighter than the 75% inter-task `needsReset`
+watermark so mid-task bailouts never trigger on healthy tasks, while immediately aborting
+spin-loops when scratch is genuinely exhausted!). -/
+@[inline] def isScratchFull (a : ConIxArena) : Bool :=
+  let s := a.scratchExprs
+  let sl := a.scratchLvls
+  (u32Lt (32 : UInt32) s.exprCap && u32Le (s.exprCap - (32 : UInt32)) s.exprCount) ||
+  (u32Lt (16 : UInt32) s.extraCap && u32Le (s.extraCap - (16 : UInt32)) s.extraCount) ||
+  (u32Lt (32 : UInt32) s.lvlSliceCap && u32Le (s.lvlSliceCap - (32 : UInt32)) s.lvlSliceCount) ||
+  (u32Lt (16 : UInt32) sl.cap && u32Le (sl.cap - (16 : UInt32)) sl.count)
 
 /-! ### Uniform O(1) level readers (single bit-29 branch) -/
 
@@ -1596,6 +1637,12 @@ def ofEnv (env : ConIxEnv) (scratchExprCap : Nat := 16384) (scratchLvlCap : Nat 
 @[inline] def exprMaskHi (a : ConIxArena) (e : ExprId) : UInt32 :=
   (if isScratchHandle e then a.scratchExprs.maskHiAt (scratchIndex e)
    else a.env.exprs.maskHiAt e) ||| (0 : UInt32)
+
+/-- Exact `O(1)` closedness test: returns `true` iff `e` has zero loose `bvar`s,
+handling BOTH the 64-bit `(bvarMaskLo, bvarMaskHi)` fast path AND depth-`≥ 64` closed terms
+where sticky bit 63 remained set while `bvarBound16` decremented cleanly to `0`! -/
+@[inline] def isClosedExact (a : ConIxArena) (e : ExprId) : Bool :=
+  (a.exprMaskLo e ||| a.exprMaskHi e) == (0 : UInt32) || a.exprBVarBound e == (0 : UInt32)
 
 @[inline] def extra0At (a : ConIxArena) (h : UInt32) : UInt32 :=
   (if isScratchHandle h then a.scratchExprs.extra0.getD (scratchIndex h) (0 : UInt32)
@@ -1757,7 +1804,7 @@ def mkScratchExpr2 (a : ConIxArena) (etag a0 a1 info h mLo mHi epoch : UInt32) :
         let (se1, id) := se.allocNode info a0 a1 h mLo mHi
         if isSentinel32 id then (⟨eb, sl, se1⟩, id)
         else
-          let se2 := { se1 with hc := se1.hc.insertSession locKey id epoch }
+          let se2 := se1.insertHc locKey id epoch
           (⟨eb, sl, se2⟩, id)
   else
     let locKey := packTagHash58 etag.toUInt8 (mix58 (packPair30 a0 a1) info.toUInt64)
@@ -1778,7 +1825,7 @@ def mkScratchExpr2 (a : ConIxArena) (etag a0 a1 info h mLo mHi epoch : UInt32) :
       let (se1, id) := se.allocNode info a0 a1 h mLo mHi
       if isSentinel32 id then (⟨eb, sl, se1⟩, id)
       else
-        let se2 := { se1 with hc := se1.hc.insertSession locKey id epoch }
+        let se2 := se1.insertHc locKey id epoch
         (⟨eb, sl, se2⟩, id)
 
 def mkBVar (a : ConIxArena) (idx epoch : UInt32) : ConIxArena × ExprId :=
@@ -1944,7 +1991,7 @@ def mkProj (a : ConIxArena) (structCid fieldIdx sub epoch : UInt32) : ConIxArena
       let (se2, id) := se1.allocNode info structCid ex (1 : UInt32) mLo mHi
       if isSentinel32 id then (⟨eb, sl, se2⟩, id)
       else
-        let se3 := { se2 with hc := se2.hc.insertSession locKey id epoch }
+        let se3 := se2.insertHc locKey id epoch
         (⟨eb, sl, se3⟩, id)
 
 @[inline] def strOffAt (a : ConIxArena) (h : UInt32) : UInt32 :=
@@ -1986,25 +2033,37 @@ def writeScratchBytesLoop (src : Array UInt8) (dstBase : Nat) : Nat → Nat → 
 
 /-- Intern raw UTF-8 bytes as a worker-local `etagStrLit` in `ScratchExprSoA` (zero `String`). -/
 def mkStrLit (a : ConIxArena) (bs : Array UInt8) (epoch : UInt32) : ConIxArena × ExprId :=
-  let se := a.scratchExprs
   let len := bs.size
-  if u32Le se.strOffCap se.strOffCount ||
-      !Nat.ble (se.strByteCount.toNat + len) se.strByteCap.toNat then
+  if u32Le a.scratchExprs.strOffCap a.scratchExprs.strOffCount ||
+      !Nat.ble (a.scratchExprs.strByteCount.toNat + len) a.scratchExprs.strByteCap.toNat then
     (a, fallbackSentinel32)
   else
+    let eb := a.envBox; let sl := a.scratchLvls; let se := a.scratchExprs
     let offIdx := se.strOffCount.toNat
     let byteStart := se.strByteCount.toNat
     let offHandle := mkScratchHandle offIdx
-    let se1 := { se with
-      strOff       := se.strOff.setIfInBounds offIdx (UInt32.ofNat byteStart)
-      strBytes     := writeScratchBytesLoop bs byteStart len 0 se.strBytes
-      strOffCount  := se.strOffCount + (1 : UInt32)
-      strByteCount := se.strByteCount + UInt32.ofNat len }
+    let inf := se.info; let x0 := se.arg0; let x1 := se.arg1; let hs := se.hash32
+    let lo := se.bvarMaskLo; let hi := se.bvarMaskHi; let sls := se.lvlSlices
+    let e0 := se.extra0; let e1 := se.extra1; let np := se.natPool
+    let so := se.strOff; let sb := se.strBytes
+    let ec := se.exprCount; let ecap := se.exprCap; let rth := se.resetThresh
+    let slc := se.lvlSliceCount; let slcap := se.lvlSliceCap
+    let exc := se.extraCount; let excap := se.extraCap
+    let nc := se.natCount; let ncap := se.natCap
+    let soc := se.strOffCount; let socap := se.strOffCap
+    let sbc := se.strByteCount; let sbcap := se.strByteCap
+    let hc := se.hc; let sm := se.substMemo; let sep := se.substEpoch
+    let se1 : ScratchExprSoA :=
+      ⟨inf, x0, x1, hs, lo, hi, sls, e0, e1, np,
+       so.setIfInBounds offIdx (UInt32.ofNat byteStart),
+       writeScratchBytesLoop bs byteStart len 0 sb,
+       ec, ecap, rth, slc, slcap, exc, excap, nc, ncap,
+       soc + (1 : UInt32), socap, sbc + UInt32.ofNat len, sbcap, hc, sm, sep⟩
     let info := packInfo etagStrLit false false false false pwCodeUnknown (0 : UInt32)
     let h := ConIxEnv.hashBytesU8Loop bs len 0 (mixHash32 (47 : UInt32) (UInt32.ofNat len))
     let (se2, id) := se1.allocNode info offHandle (UInt32.ofNat len) h (0 : UInt32) (0 : UInt32)
     let _ := epoch
-    ({ a with scratchExprs := se2 }, id)
+    (⟨eb, sl, se2⟩, id)
 
 /-! ## Specification / Verification Hooks (`toLevel`, `toExpr`, `toHExpr`, `wellFormed`)
 
