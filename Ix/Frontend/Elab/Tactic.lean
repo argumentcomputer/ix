@@ -1482,11 +1482,16 @@ def evalSimpOrDSimpTactic (elabRec : Stx → Option Ix.Expr → IxElabM Ix.Expr)
       (Syntax.getArgs (Syntax.getArg optRulesNode 1)).toList
     else
       []
-  let atHyp? : Option Ix.Name :=
+  let (atHyp?, isAtStar) : Option Ix.Name × Bool :=
     if Syntax.getNumArgs optAtNode >= 2 then
-      some (Syntax.getId (Syntax.getArg optAtNode 1))
+      let atArg := Syntax.getArg optAtNode 1
+      let atomVal := Syntax.getAtomVal atArg
+      let hypNm := Syntax.getId atArg
+      if atomVal == (str% "*") || Name.isAnonymous hypNm then (none, true)
+      else (some hypNm, false)
     else
-      none
+      (none, false)
+  let _ := isAtStar
   withMainGoalContext (some tac) fun gId gDecl gTy => do
     match atHyp? with
     | none =>

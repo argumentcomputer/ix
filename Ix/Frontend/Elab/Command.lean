@@ -16,6 +16,7 @@
 module
 
 public import Ix.Frontend.Elab.Term
+public import Ix.Frontend.Elab.AttrGen
 
 @[expose] public section
 
@@ -1417,6 +1418,37 @@ def prependStxWork (bound : NameSet) : List Stx → List AutoImpWork → List Au
   | [], tail => tail
   | child :: rest, tail => AutoImpWork.stx bound child :: prependStxWork bound rest tail
 
+/-- Find the first unbound candidate identifier inside `s` in left-to-right source order
+    (used by `scanAutoImplicitWork` to avoid auto-binding the binder variable of `_bigOp.*`
+    and `setOf` expressions like `∏ i, f i`, `⨅ i, f i`, `{i | P i}`, `∃! x, p x`!). -/
+def findFirstBigOpBoundVar (scope : ScopeSnapshot) (modIdx : ModuleIndex)
+    (env : IxElabEnv) (bound : NameSet) : Nat → Stx → Option Ix.Name
+  | 0, _ => none
+  | _ + 1, .ident _ _ idF =>
+    let id := FName.toIxName idF
+    let isKnown (nm : Ix.Name) : Bool :=
+      let res := resolveIdentInScopeMap scope modIdx env.consts nm
+      env.contains res || modIdx.declByName.contains res ||
+      env.isCtor res || modIdx.isModuleCtor res ||
+      (mathlibUnicodeIdentAlias? env nm).isSome
+    if isAutoImplicitCandidate id && !bound.contains id then
+      if isKnown id then none else some id
+    else if isKnown id then none
+    else match Name.components id with
+      | root :: _ :: _ =>
+        let rNm := Name.simple root
+        if isAutoImplicitCandidate rNm && !bound.contains rNm && !isKnown rNm then some rNm else none
+      | _ => none
+  | f + 1, .node _ _ args =>
+    let rec goArgs : List Stx → Option Ix.Name
+      | [] => none
+      | c :: cs =>
+        match findFirstBigOpBoundVar scope modIdx env bound f c with
+        | some hit => some hit
+        | none => goArgs cs
+    goArgs args.toList
+  | _, _ => none
+
 /-- Structurally recursive worklist syntax scanner for auto-implicit candidates
     (100% first-order, single `Nat.rec`, zero `let rec`/`WellFounded.fix`/`opaqueId`). -/
 def scanAutoImplicitWork (scope : ScopeSnapshot) (modIdx : ModuleIndex)
@@ -1457,13 +1489,27 @@ def scanAutoImplicitWork (scope : ScopeSnapshot) (modIdx : ModuleIndex)
           if isAutoImplicitCandidate id && !bound.contains id && !acc.contains id then
             let res := resolveIdentInScopeMap scope modIdx env.consts id
             let isKnown := env.contains res || modIdx.declByName.contains res ||
-                           env.isCtor res || modIdx.isModuleCtor res
+                           env.isCtor res || modIdx.isModuleCtor res ||
+                           (mathlibUnicodeIdentAlias? env id).isSome
             if isKnown then acc else acc ++ [id]
           else acc
         scanAutoImplicitWork scope modIdx env f rest acc'
       | .node _ kF args =>
         let k := FName.toIxName kF
-        if k == SyntaxKind.typeTerm || k == SyntaxKind.sortTerm ||
+        if k == SyntaxKind.appTerm && args.size == 2 &&
+           (match args.getD 0 .missing with
+            | .ident _ _ hdF =>
+              match FName.toIxName hdF with
+              | .str (.str (.anonymous _) pfx _) _ _ => pfx == (str% "_bigOp")
+              | .str (.anonymous _) nmS _ => nmS == (str% "setOf")
+              | _ => false
+            | _ => false) then
+          let bodyS := args.getD 1 .missing
+          let bound' := match findFirstBigOpBoundVar scope modIdx env bound 64 bodyS with
+            | some bv => bound.insert bv
+            | none => bound
+          scanAutoImplicitWork scope modIdx env f (.stx bound' bodyS :: rest) acc
+        else if k == SyntaxKind.typeTerm || k == SyntaxKind.sortTerm ||
            k == SyntaxKind.explicitTerm || k == SyntaxKind.projTerm then
           if k == SyntaxKind.projTerm then
             scanAutoImplicitWork scope modIdx env f (.stx bound (args.getD 0 .missing) :: rest) acc
@@ -1645,6 +1691,57 @@ def defsHaveLevelMVarLoop : List Ix.DefinitionVal → Bool
     if hasExprLevelMVar d.cnst.type || hasExprLevelMVar d.value then true
     else defsHaveLevelMVarLoop rest
 
+/-- Collect any identifier names in `allowed` that appear anywhere in `stx` (structural on `Stx`).
+    Used to preserve `universe u v` parameters referenced in inductive/structure bodies while
+    stripping genuinely unused scope universe parameters! -/
+def collectStxAllowedIdents (allowed : List Ix.Name) : Stx → NameSet → NameSet
+  | .ident _ _ idF, acc =>
+    let nm := FName.toIxName idF
+    if allowed.contains nm then acc.insert nm else acc
+  | .node _ _ args, acc => collectStxAllowedIdents allowed args acc
+  | .scons c rest, acc => collectStxAllowedIdents allowed rest (collectStxAllowedIdents allowed c acc)
+  | _, acc => acc
+
+def collectStxListAllowedIdents (allowed : List Ix.Name) : List Stx → NameSet → NameSet
+  | [], acc => acc
+  | s :: rest, acc => collectStxListAllowedIdents allowed rest (collectStxAllowedIdents allowed s acc)
+
+/-- Pure expression substitution replacing any `.fvar fvId` present in `substs` (in order). -/
+def replaceFVarsExpr (substs : List (Ix.Name × Ix.Expr)) (e : Ix.Expr) : Ix.Expr :=
+  if substs.isEmpty then e
+  else
+    let rec lookup : List (Ix.Name × Ix.Expr) → Ix.Name → Option Ix.Expr
+      | [], _ => none
+      | (id, val) :: rest, target => if id == target then some val else lookup rest target
+    let rec go : Ix.Expr → Ix.Expr
+      | fv@(.fvar id _) => match lookup substs id with | some v => v | none => fv
+      | .app f a _ => Expr.mkApp (go f) (go a)
+      | .lam nm t b bi _ => Expr.mkLam nm (go t) (go b) bi
+      | .forallE nm t b bi _ => Expr.mkForallE nm (go t) (go b) bi
+      | .letE nm t v b nd _ => Expr.mkLetE nm (go t) (go v) (go b) nd
+      | .proj nm i s _ => Expr.mkProj nm i (go s)
+      | .mdata md x _ => Expr.mkMData md (go x)
+      | other => other
+    go e
+
+/-- Unify each parameter FVar's domain in `ctx.lctx` against the corresponding binder domain
+    of `indType` so `Type*` level MVars in constructor/structure params unify with `indType`! -/
+def unifyParamFVarsWithIndTypePure (ctx : ElabContext) (st : ElabState) (fuel : Nat)
+    (indType : Ix.Expr) (paramFVars : List Ix.Name) : ElabState :=
+  let rec go (s : ElabState) (curIndTy : Ix.Expr) : List Ix.Name → ElabState
+    | [] => s
+    | fvId :: rest =>
+      match stripMData curIndTy with
+      | .forallE _ indDom indBody _ _ =>
+        let s1 := match ctx.lctx.findFVar? fvId with
+          | some decl =>
+            let (_, s') := isDefEqPure ctx s fuel decl.type indDom
+            s'
+          | none => s
+        go s1 (instantiate1 indBody (Expr.mkFVar fvId)) rest
+      | _ => s
+  go st indType paramFVars
+
 /-! ## Inductive, Structure, and Class SCC Elaboration -/
 
 /-- Elaborate the header `(numParams, numIndices, levelParams, fullType)` of an
@@ -1684,11 +1781,14 @@ def elabInductiveHeaderWith (elabTermFn : Nat → Stx → Option Ix.Expr → IxE
           instantiateMVars 32 t
       let nIndices := countForalls 64 resultTy
       let fullType ← mkForallFVars paramFVars resultTy
-      let fullType ← instantiateMVars 32 fullType
-      let fullType ← promoteTypeStarLevelMVars (decl.univParams ++ decl.scope.levelNames) fullType
+      let fullType ← instantiateMVars 256 fullType
+      let fullType ← promoteTypeStarLevelMVars (decl.univParams ++ decl.scope.levelNames) fullType (!decl.scope.levelNames.isEmpty || !decl.scope.varBinders.isEmpty)
       let fullType ← ensureNoLevelMVars (str% "type of the inductive declaration") fullType (some decl.stx)
       let st ← get
-      let lvlParams := Array.mk (decl.univParams ++ decl.scope.levelNames ++ st.autoBoundUnivs).eraseDups
+      let usedLvls := collectStxListAllowedIdents decl.scope.levelNames bodyStxs
+        (collectUsedLevelParamsExpr fullType NameSet.empty)
+      let usedScopeLvls := filterUsedScopeLevelNames usedLvls decl.scope.levelNames
+      let lvlParams := Array.mk (decl.univParams ++ usedScopeLvls ++ st.autoBoundUnivs).eraseDups
       return (paramFVars.size, nIndices, lvlParams, fullType)
 
 /-! ## Soundness Validation Helpers (Constructor Targets, Unresolved Recursion, Transitive Safety) -/
@@ -1790,7 +1890,7 @@ def exprViolatesSafety (env : IxElabEnv) (declIsUnsafe declIsPartial : Bool) : I
 
 /-- Elaborate a single constructor `| shortId binders [: optType]` of an inductive `decl`. -/
 def elabOneConstructorWith (elabTermFn : Nat → Stx → Option Ix.Expr → IxElabM Ix.Expr)
-    (decl : ModuleDecl) (lvlParams : Array Ix.Name)
+    (decl : ModuleDecl) (lvlParams : Array Ix.Name) (indType : Ix.Expr)
     (paramGroups : List ParsedBinderGroup) (ctorStx : Stx) (cidx : Nat)
     (fuel : Nat := 128) :
     IxElabM (Ix.ConstructorVal × Array Ixon.BinderContract × Ixon.ValueContract) := do
@@ -1809,6 +1909,8 @@ def elabOneConstructorWith (elabTermFn : Nat → Stx → Option Ix.Expr → IxEl
       currDecl? := some fullCtorName
       univParams := lvlParams.toList }) do
     elabBinderGroups (fun s exp? => elabTermFn fuel s exp?) implicitParamGroups #[] fun paramFVars => do
+      let ctxP ← read
+      modify fun stP => unifyParamFVarsWithIndTypePure ctxP stP fuel indType paramFVars.toList
       elabBinderGroups (fun s exp? => elabTermFn fuel s exp?) cGroups #[] fun fieldFVars => do
         let indUnivs := lvlParams.map Level.mkParam
         let paramExprs := paramFVars.map Expr.mkFVar
@@ -1852,9 +1954,10 @@ def elabOneConstructorWith (elabTermFn : Nat → Stx → Option Ix.Expr → IxEl
         return (cval, bcs, retContract)
 
 /-- Elaborate a `structure` or `class` field list (including `extends Parent₁, Parent₂` with
-    diamond field deduplication) into a single constructor, `StructInfo`, and parent projection definitions. -/
+    diamond field deduplication and local parent instance synthesis!) into a single constructor,
+    `StructInfo`, and parent projection definitions. -/
 def elabStructureFieldsWith (elabTermFn : Nat → Stx → Option Ix.Expr → IxElabM Ix.Expr)
-    (decl : ModuleDecl) (lvlParams : Array Ix.Name)
+    (decl : ModuleDecl) (lvlParams : Array Ix.Name) (indType : Ix.Expr)
     (paramGroups : List ParsedBinderGroup) (ctorFullName : Ix.Name)
     (fieldsNode : Stx) (fuel : Nat := 128) :
     IxElabM (Ix.ConstructorVal × StructInfo × Array Ixon.BinderContract × Array Ix.DefinitionVal) := do
@@ -1868,7 +1971,12 @@ def elabStructureFieldsWith (elabTermFn : Nat → Stx → Option Ix.Expr → IxE
       currDecl? := some ctorFullName
       univParams := lvlParams.toList }) do
     elabBinderGroups (fun s exp? => elabTermFn fuel s exp?) implicitParamGroups #[] fun paramFVars => do
-      -- Flatten `fieldDecl` items into `(shortFieldName, bi, contract, tyStx, defaultStx?)`
+      let ctxP ← read
+      modify fun stP => unifyParamFVarsWithIndTypePure ctxP stP fuel indType paramFVars.toList
+      -- Flatten `fieldDecl` items into `(shortFieldName, bi, contract, tyStx, defaultStx?)`.
+      -- Note: default-value overrides with parameters (`compare a b := compareOfLessAndEq a b`)
+      -- have NO `: ty` (`tyNode` missing/none) and `optDef` present; only `ids[0]` is the field
+      -- name, while `ids[1..]` are lambda parameters wrapping `defStx` (fixes `class LinearOrder`!).
       let flatFields : List (Ix.Name × Lean.BinderInfo × Ixon.BinderContract × Stx × Option Stx) :=
         fieldItems.flatMap fun item =>
           let firstAtom := Syntax.getAtomVal (Syntax.getArg item 0)
@@ -1883,11 +1991,29 @@ def elabStructureFieldsWith (elabTermFn : Nat → Stx → Option Ix.Expr → IxE
           let optDef    := if isBrack then Syntax.getArg item 6 else Syntax.getArg item 5
           let defStx?   := (Syntax.getOptional? optDef).map fun seq => Syntax.getArg seq 1
           let contract  := (mergeParsedContracts (decodeContractPrefix bPrefNode) (decodeContractPrefix vPrefNode)).toBinderContract
-          (Syntax.getArgs idsNode).toList.map fun idStx =>
-            (Syntax.getId idStx, bi, contract, tyNode, defStx?)
+          let idList    := (Syntax.getArgs idsNode).toList
+          let tyIsOmitted := Syntax.isNone tyNode || Syntax.isMissing tyNode || Syntax.isOfKind tyNode SyntaxKind.holeTerm
+          if defStx?.isSome && tyIsOmitted && idList.length >= 2 then
+            match idList with
+            | fIdStx :: paramIdStxs =>
+              let wrappedDef? := defStx?.map fun dStx =>
+                let binderNodes := Array.mk <| paramIdStxs.map fun pid =>
+                  Syntax.mkNode SyntaxKind.explicitBinder
+                    #[Syntax.mkNode SyntaxKind.binderPrefix #[], Syntax.mkNullNode #[pid],
+                      Syntax.mkNode SyntaxKind.valuePrefix #[], Syntax.mkNullNode #[]]
+                Syntax.mkNode SyntaxKind.funTerm
+                  #[Syntax.mkSimpleAtom (str% "fun"), Syntax.mkNullNode binderNodes,
+                    Syntax.mkSimpleAtom (str% "=>"), dStx]
+              [(Syntax.getId fIdStx, bi, contract, tyNode, wrappedDef?)]
+            | [] => []
+          else
+            idList.map fun idStx =>
+              (Syntax.getId idStx, bi, contract, tyNode, defStx?)
 
       -- Non-CPS own-field elaboration returning `(fvars, fInfos, extendedCtx)`
-      let rec elabFieldLoop
+      -- Substitutes synthetic local `to<Parent>` FVars into each field's domain before pushing
+      -- so the final constructor telescope contains ZERO dangling auxiliary FVars!
+      let rec elabFieldLoop (parentSubsts : List (Ix.Name × Ix.Expr))
           (rem : List (Ix.Name × Lean.BinderInfo × Ixon.BinderContract × Stx × Option Stx))
           (fIdx : Nat) (fvars : Array Ix.Name) (fInfos : Array StructFieldInfo) :
           ElabContext → ElabState → ElabRes (Array Ix.Name × Array StructFieldInfo × ElabContext) :=
@@ -1903,28 +2029,72 @@ def elabStructureFieldsWith (elabTermFn : Nat → Stx → Option Ix.Expr → IxE
                   fInfos.set existingIdx { fInfos[existingIdx] with defaultVal := some dStx }
                 else fInfos
               | none => fInfos
-            elabFieldLoop rest fIdx fvars fInfos' ctx st
+            elabFieldLoop parentSubsts rest fIdx fvars fInfos' ctx st
           | none =>
-            match elabTermFn fuel tyStx none ctx st with
+            -- Helper: attempt elaborating field type directly; if it fails with `"unknown identifier"`
+            -- because `Parser` discarded field-level binders (`protected le_total (a b : α) : a ≤ b ∨ b ≤ a`,
+            -- `mul_left_cancel (a : G) : IsLeftRegular a`), scan for unbound local identifiers and bind
+            -- them as untyped `_ubmvar` universal binders (`∀ a b, ...`)!
+            let elabFieldTy (c0 : ElabContext) (s0 : ElabState) : ElabRes Ix.Expr :=
+              match elabTermFn fuel tyStx none c0 s0 with
+              | .ok fTy s1 =>
+                match ensureSortPure c0 s1 32 fTy with
+                | .ok _ s2 => .ok fTy s2
+                | .error e => .error e
+              | .error err1 =>
+                if err1.msg != (str% "unknown identifier") then .error err1
+                else
+                  let lctxBound := c0.lctx.revDecls.foldl (fun acc d => acc.insert d.userName) NameSet.empty
+                  let unboundVars0 := scanAutoImplicitStx decl.scope c0.modIdx s0.env 64 lctxBound tyStx []
+                  -- Also catch roots of dotted local projections like `n` in `n.succ` / `n.factorial`!
+                  let allRoots := collectStxIdentNames 64 tyStx NameSet.empty
+                  let extraRoots := allRoots.toList.filterMap fun nm =>
+                    let rootNm := match Name.components nm with
+                      | r :: _ => Name.simple r
+                      | [] => nm
+                    if isAutoImplicitCandidate rootNm && !lctxBound.contains rootNm && !unboundVars0.contains rootNm &&
+                       !(let res := resolveIdentInScopeMap decl.scope c0.modIdx s0.env.consts rootNm
+                         s0.env.contains res || c0.modIdx.declByName.contains res ||
+                         s0.env.isCtor res || c0.modIdx.isModuleCtor res) then
+                      some rootNm
+                    else none
+                  let unboundVars := (unboundVars0 ++ extraRoots).eraseDups
+                  if unboundVars.isEmpty then .error err1
+                  else
+                    let bindGroups : List ParsedBinderGroup := unboundVars.map fun nm =>
+                      { names := #[nm], typeStx? := none, binderInfo := .default, contract := default }
+                    match elabFlatBinderItemsDirect (fun s exp? => elabTermFn fuel s exp?)
+                            (flattenBinderGroups bindGroups) [] c0 s0 with
+                    | .error _ => .error err1
+                    | .ok (extraFVs, cExt) sExt =>
+                      match elabTermFn fuel tyStx none cExt sExt with
+                      | .error _ => .error err1
+                      | .ok innerTy sInner =>
+                        let sSolved := match solveUnassignedClassMVarsInExpr 64 innerTy cExt sInner with
+                          | .ok () sS => sS
+                          | .error _ => sInner
+                        let innerTyI := instantiateMVarsPure sSolved.mctx 64 innerTy
+                        match ensureSortPure cExt sSolved 32 innerTyI with
+                        | .error _ => .error err1
+                        | .ok _ sSort =>
+                          .ok (mkForallFVarsList cExt.lctx .shared extraFVs.toList innerTyI) sSort
+            match elabFieldTy ctx st with
             | .error e => .error e
-            | .ok fTy st1 =>
-              match ensureSortPure ctx st1 32 fTy with
-              | .error e => .error e
-              | .ok _ st2 =>
-                let fTyInst := instantiateMVarsPure st2.mctx 32 fTy
-                let fInfo : StructFieldInfo := {
-                  fieldName  := fShort
-                  projFnName := Name.append decl.fullName fShort
-                  fieldIdx   := fIdx
-                  binderInfo := bi
-                  contract   := contract
-                  defaultVal := defStx?
-                }
-                let (fvId, _, ctx', st3) := pushLocalDeclPure ctx st2 fShort fTyInst bi contract none none false
-                elabFieldLoop rest (fIdx + 1) (fvars.push fvId) (fInfos.push fInfo) ctx' st3
+            | .ok fTy st2 =>
+              let fTyInst := replaceFVarsExpr parentSubsts (instantiateMVarsPure st2.mctx 32 fTy)
+              let fInfo : StructFieldInfo := {
+                fieldName  := fShort
+                projFnName := Name.append decl.fullName fShort
+                fieldIdx   := fIdx
+                binderInfo := bi
+                contract   := contract
+                defaultVal := defStx?
+              }
+              let (fvId, _, ctx', st3) := pushLocalDeclPure ctx st2 fShort fTyInst bi contract none none false
+              elabFieldLoop parentSubsts rest (fIdx + 1) (fvars.push fvId) (fInfos.push fInfo) ctx' st3
 
       -- Non-CPS inherited parent-field elaboration returning `(fIdx, fvars, fInfos, extendedCtx)`
-      let rec elabParentFields
+      let rec elabParentFields (parentSubsts : List (Ix.Name × Ix.Expr))
           (remPFields : List StructFieldInfo) (curPCtorTy : Ix.Expr)
           (fIdx : Nat) (fvars : Array Ix.Name) (fInfos : Array StructFieldInfo) :
           ElabContext → ElabState → ElabRes (Nat × Array Ix.Name × Array StructFieldInfo × ElabContext) :=
@@ -1938,9 +2108,9 @@ def elabStructureFieldsWith (elabTermFn : Nat → Stx → Option Ix.Expr → IxE
             match fInfos.findIdx? (fun fi => fi.fieldName == pf.fieldName) with
             | some existingIdx =>
               let existingFvExpr := Expr.mkFVar (fvars.getD existingIdx Name.mkAnon)
-              elabParentFields restPF (instantiate1 fBody existingFvExpr) fIdx fvars fInfos ctx st
+              elabParentFields parentSubsts restPF (instantiate1 fBody existingFvExpr) fIdx fvars fInfos ctx st
             | none =>
-              let fDomInst := instantiateMVarsPure st.mctx 32 fDom
+              let fDomInst := replaceFVarsExpr parentSubsts (instantiateMVarsPure st.mctx 32 fDom)
               let fInfo : StructFieldInfo := {
                 fieldName  := pf.fieldName
                 projFnName := Name.append decl.fullName pf.fieldName
@@ -1948,21 +2118,25 @@ def elabStructureFieldsWith (elabTermFn : Nat → Stx → Option Ix.Expr → IxE
                 binderInfo := pf.binderInfo
                 contract   := pf.contract
                 defaultVal := pf.defaultVal
+                isSubobject := pf.isSubobject
               }
               let (fvId, fvExpr, ctx', st1) := pushLocalDeclPure ctx st pf.fieldName fDomInst pf.binderInfo pf.contract none none false
-              elabParentFields restPF (instantiate1 fBody fvExpr) (fIdx + 1) (fvars.push fvId) (fInfos.push fInfo) ctx' st1
+              elabParentFields parentSubsts restPF (instantiate1 fBody fvExpr) (fIdx + 1) (fvars.push fvId) (fInfos.push fInfo) ctx' st1
           | _ => .ok (fIdx, fvars, fInfos, ctx) st
 
-      -- Non-CPS loop over `extends P₁, P₂` parents returning `(fIdx, fvars, fInfos, parentSpecs, extendedCtx)`
+      -- Non-CPS loop over `extends P₁, P₂` parents: after unpacking parent `P`'s fields,
+      -- push a synthetic local parent instance `toP : P := P.mk ...` (`.instImplicit` for classes)
+      -- into `lctx` so subsequent parents and class fields (e.g. `a ≤ a`, `a * b`) synthesize cleanly!
       let rec elabParentsLoop
           (remParents : List Stx)
           (fIdx : Nat) (fvars : Array Ix.Name) (fInfos : Array StructFieldInfo)
-          (parentSpecs : Array (Ix.Name × Array Ix.Level × Array Ix.Expr × StructInfo)) :
+          (parentSpecs : Array (Ix.Name × Array Ix.Level × Array Ix.Expr × StructInfo))
+          (parentSubsts : List (Ix.Name × Ix.Expr)) :
           ElabContext → ElabState →
-          ElabRes (Nat × Array Ix.Name × Array StructFieldInfo × Array (Ix.Name × Array Ix.Level × Array Ix.Expr × StructInfo) × ElabContext) :=
+          ElabRes (Nat × Array Ix.Name × Array StructFieldInfo × Array (Ix.Name × Array Ix.Level × Array Ix.Expr × StructInfo) × List (Ix.Name × Ix.Expr) × ElabContext) :=
         fun ctx st =>
         match remParents with
-        | [] => .ok (fIdx, fvars, fInfos, parentSpecs, ctx) st
+        | [] => .ok (fIdx, fvars, fInfos, parentSpecs, parentSubsts, ctx) st
         | pStx :: restP =>
           match elabTermFn fuel pStx none ctx st with
           | .error e => .error e
@@ -1979,14 +2153,29 @@ def elabStructureFieldsWith (elabTermFn : Nat → Stx → Option Ix.Expr → IxE
                 | some pInfo =>
                   match st2.env.find? pInfo.ctorName with
                   | some (.ctorInfo pCval) =>
-                    let pCtorInstTy := pArgs.foldl (fun cur pa =>
+                    let pArgsClean := pArgs.map (replaceFVarsExpr parentSubsts)
+                    let pCtorInstTy := pArgsClean.foldl (fun cur pa =>
                       match stripMData cur with
                       | .forallE _ _ b _ _ => instantiate1 b pa
                       | other => other) (substExprLevelParams pCval.cnst.levelParams pUnivs pCval.cnst.type)
-                    match elabParentFields pInfo.fields.toList pCtorInstTy fIdx fvars fInfos ctx st2 with
+                    match elabParentFields parentSubsts pInfo.fields.toList pCtorInstTy fIdx fvars fInfos ctx st2 with
                     | .error e => .error e
                     | .ok (fIdx', fvars', fInfos', ctx') st3 =>
-                      elabParentsLoop restP fIdx' fvars' fInfos' (parentSpecs.push (pStructName, pUnivs, pArgs, pInfo)) ctx' st3
+                      -- Construct `pVal := P.mk pArgs f₁ ... fₖ` and bind local `toP : P := pVal`
+                      let pFieldExprs : Array Ix.Expr := pInfo.fields.map fun pf =>
+                        match fInfos'.findIdx? (fun fi => fi.fieldName == pf.fieldName) with
+                        | some idx => Expr.mkFVar (fvars'.getD idx Name.mkAnon)
+                        | none => Expr.mkProp
+                      let pVal := Expr.mkAppN (Expr.mkConst pInfo.ctorName pUnivs) (pArgsClean ++ pFieldExprs)
+                      let pRetTy := Expr.mkAppN (Expr.mkConst pStructName pUnivs) pArgsClean
+                      let basePName := (Name.conflictOrigName? pStructName).getD pStructName
+                      let pShort := (Name.components basePName).getLastD (str% "Parent")
+                      let toPName := Name.simple (Sym.toString (Sym.append (s% "to") (Sym.ofString pShort)))
+                      let pBi : Lean.BinderInfo := if pInfo.isClass || st3.env.classSet.contains pStructName then .instImplicit else .default
+                      let (toPFvId, _, ctx'', st4) := pushLocalDeclPure ctx' st3 toPName pRetTy pBi default (some pVal) (some .value) false
+                      elabParentsLoop restP fIdx' fvars' fInfos'
+                        (parentSpecs.push (pStructName, pUnivs, pArgsClean, pInfo))
+                        ((toPFvId, pVal) :: parentSubsts) ctx'' st4
                   | _ =>
                     .error { pos? := (Syntax.getPos? pStx).orElse (fun _ => ctx.refPos?), msg := str% "missing constructor for parent structure" }
                 | none =>
@@ -1994,21 +2183,33 @@ def elabStructureFieldsWith (elabTermFn : Nat → Stx → Option Ix.Expr → IxE
               | _ =>
                 .error { pos? := (Syntax.getPos? pStx).orElse (fun _ => ctx.refPos?), msg := str% "parent in 'extends' must be a structure or class application" }
 
-      let (fIdx0, fvars0, fInfos0, parentSpecs, ctxAfterParents) ← elabParentsLoop parentStxs 0 #[] #[] #[]
-      let (fieldFVars, fieldInfos, ctxAfterFields) ← withReader (fun _ => ctxAfterParents) (elabFieldLoop flatFields fIdx0 fvars0 fInfos0)
+      let (fIdx0, fvars0, fInfos0, parentSpecs, parentSubsts, ctxAfterParents) ← elabParentsLoop parentStxs 0 #[] #[] #[] []
+      let (fieldFVars, fieldInfos, ctxAfterFields) ← withReader (fun _ => ctxAfterParents) (elabFieldLoop parentSubsts flatFields fIdx0 fvars0 fInfos0)
       withReader (fun _ => ctxAfterFields) do
         let indUnivs := lvlParams.map Level.mkParam
         let paramExprs := paramFVars.map Expr.mkFVar
         let retTy := Expr.mkAppN (Expr.mkConst decl.fullName indUnivs) paramExprs
         let allFVars := paramFVars ++ fieldFVars
-        let ctorTy ← mkForallFVars allFVars retTy
-        let ctorTy ← instantiateMVars 32 ctorTy
-        let ctorTy ← promoteTypeStarLevelMVars lvlParams.toList ctorTy
-        let ctorTy ← ensureNoLevelMVars (str% "structure constructor type") ctorTy (some decl.stx)
-        if hasExprMVar ctorTy then
+        let ctorTy0 ← mkForallFVars allFVars retTy
+        let ctorTy0 ← instantiateMVars 256 ctorTy0
+        let ctorTy0 ← promoteTypeStarLevelMVars (lvlParams.toList ++ decl.scope.levelNames) ctorTy0 (!decl.scope.levelNames.isEmpty || !decl.scope.varBinders.isEmpty)
+        let ctorTy0 ← ensureNoLevelMVars (str% "structure constructor type") ctorTy0 (some decl.stx)
+        if hasExprMVar ctorTy0 then
           throwElabError (str% "unsolved metavariables in structure constructor type") (some decl.stx)
         let (isUnsafe, _) := extractSafetyModifiers (Syntax.getArg decl.stx 0)
         let stNow ← get
+        let finalLvls := Array.mk (lvlParams.toList ++ stNow.autoBoundUnivs).eraseDups
+        let finalIndUnivs := finalLvls.map Level.mkParam
+        let retTyFinal := Expr.mkAppN (Expr.mkConst decl.fullName finalIndUnivs) paramExprs
+        let ctorTy :=
+          if finalLvls.size == lvlParams.size then ctorTy0
+          else
+            let rec fixRet : Ix.Expr → Ix.Expr
+              | .forallE nm d b bi _ => Expr.mkForallE nm d (fixRet b) bi
+              | c@(.const nm _ _) => if nm == decl.fullName then Expr.mkConst nm finalIndUnivs else c
+              | .app f a _ => Expr.mkApp (fixRet f) a
+              | other => other
+            fixRet ctorTy0
         if exprViolatesSafety stNow.env isUnsafe false ctorTy then
           throwElabError (str% "safe structure cannot reference unsafe or partial declaration") (some decl.stx)
         let tpSafety : Lean.DefinitionSafety := if isUnsafe then .unsafe else .safe
@@ -2018,7 +2219,7 @@ def elabStructureFieldsWith (elabTermFn : Nat → Stx → Option Ix.Expr → IxE
         let cval : Ix.ConstructorVal := {
           cnst := {
             name        := ctorFullName
-            levelParams := lvlParams
+            levelParams := finalLvls
             type        := ctorTy
           }
           induct    := decl.fullName
@@ -2046,7 +2247,7 @@ def elabStructureFieldsWith (elabTermFn : Nat → Stx → Option Ix.Expr → IxE
             let pShort := (Name.components basePName).getLastD (str% "")
             let toParentName := Name.mkStr decl.fullName (Sym.toString (Sym.append (s% "to") (Sym.ofString pShort)))
             let pRetTy := Expr.mkAppN (Expr.mkConst pName pUnivs) pArgs
-            let (tpTy, tpVal) ← withLocalDecl (Name.simple (str% "self")) retTy selfBi default fun selfFvId selfExpr => do
+            let (tpTy, tpVal) ← withLocalDecl (Name.simple (str% "self")) retTyFinal selfBi default fun selfFvId selfExpr => do
               let ctorCall := pInfo.fields.toList.foldl (fun acc pf =>
                 let cIdx := (fieldInfos.find? (fun cf => cf.fieldName == pf.fieldName)).map (·.fieldIdx) |>.getD 0
                 Expr.mkApp acc (Expr.mkProj decl.fullName cIdx selfExpr))
@@ -2057,7 +2258,7 @@ def elabStructureFieldsWith (elabTermFn : Nat → Stx → Option Ix.Expr → IxE
               let fnVal ← instantiateMVars 32 fnVal
               pure (← ensureNoLevelMVars (str% "type of the parent projection") fnTy (some decl.stx), ← ensureNoLevelMVars (str% "value of the parent projection") fnVal (some decl.stx))
             let tpDef : Ix.DefinitionVal := {
-              cnst := { name := toParentName, levelParams := lvlParams, type := tpTy }
+              cnst := { name := toParentName, levelParams := finalLvls, type := tpTy }
               value := tpVal
               hints := .abbrev
               safety := tpSafety
@@ -2268,14 +2469,14 @@ def elabInductiveSCCWith (elabTermFn : Nat → Stx → Option Ix.Expr → IxElab
 
   -- Step 2: Elaborate constructors / structure fields for each inductive in the SCC
   let indNameSet : NameSet := allNames.foldl (fun s n => s.insert n) NameSet.empty
-  let rec elabCtorsList (decl : ModuleDecl) (lvlParams : Array Ix.Name)
+  let rec elabCtorsList (decl : ModuleDecl) (lvlParams : Array Ix.Name) (indType : Ix.Expr)
       (paramGroups : List ParsedBinderGroup) :
       List Stx → Nat → List Ix.ConstructorVal → IxElabM (Array Ix.ConstructorVal)
     | [], _, revCs => pure (Array.mk revCs.reverse)
     | ctorStx :: rest, cidx, revCs => do
-      let (cval, bcs, retC) ← elabOneConstructorWith elabTermFn decl lvlParams paramGroups ctorStx cidx fuel
+      let (cval, bcs, retC) ← elabOneConstructorWith elabTermFn decl lvlParams indType paramGroups ctorStx cidx fuel
       modifyEnv (·.addContracts cval.cnst.name bcs retC)
-      elabCtorsList decl lvlParams paramGroups rest (cidx + 1) (cval :: revCs)
+      elabCtorsList decl lvlParams indType paramGroups rest (cidx + 1) (cval :: revCs)
 
   let rec elabBodiesLoop :
       List (ModuleDecl × Nat × Nat × Array Ix.Name × Ix.Expr) →
@@ -2304,7 +2505,7 @@ def elabInductiveSCCWith (elabTermFn : Nat → Stx → Option Ix.Expr → IxElab
       if k == SyntaxKind.inductiveDecl then
         let ctorsNode := Syntax.getArg cmd 7
         let ctorStxs := Syntax.getArgs ctorsNode
-        let ctors ← elabCtorsList decl lvlParams paramGroups ctorStxs.toList 0 []
+        let ctors ← elabCtorsList decl lvlParams indType paramGroups ctorStxs.toList 0 []
         let isRec := ctors.any fun cv =>
           let (_, fieldDecls, _) := openForallTelescope (cv.numParams + cv.numFields) cv.cnst.type (str% "rc") 0 #[] #[]
           (Stx.arraySlice fieldDecls cv.numParams fieldDecls.size).any fun fd =>
@@ -2323,7 +2524,7 @@ def elabInductiveSCCWith (elabTermFn : Nat → Stx → Option Ix.Expr → IxElab
           | some c0 => Syntax.isOfKind c0 SyntaxKind.ctorDecl
           | none    => false
         if isCtorStyleClass == true then
-          let ctors ← elabCtorsList decl lvlParams paramGroups children.toList 0 []
+          let ctors ← elabCtorsList decl lvlParams indType paramGroups children.toList 0 []
           let isRec := ctors.any fun cv =>
             let (_, fieldDecls, _) := openForallTelescope (cv.numParams + cv.numFields) cv.cnst.type (str% "rc") 0 #[] #[]
             (Stx.arraySlice fieldDecls cv.numParams fieldDecls.size).any fun fd =>
@@ -2339,12 +2540,12 @@ def elabInductiveSCCWith (elabTermFn : Nat → Stx → Option Ix.Expr → IxElab
           elabBodiesLoop rest ((indVal, ctors) :: revRaw) revStructs
         else
           let ctorFullName := decl.ctorNames.headD (Name.mkStr decl.fullName (str% "mk"))
-          let (cval, sInfo, bcs, toParentDefs) ← elabStructureFieldsWith elabTermFn decl lvlParams paramGroups ctorFullName fieldsOrCtorsNode fuel
+          let (cval, sInfo, bcs, toParentDefs) ← elabStructureFieldsWith elabTermFn decl lvlParams indType paramGroups ctorFullName fieldsOrCtorsNode fuel
           modifyEnv fun env =>
             let env := env.addContracts cval.cnst.name bcs .shared
             env.addStructInfo sInfo
           let indVal : Ix.InductiveVal := {
-            cnst := { name := decl.fullName, levelParams := lvlParams, type := indType }
+            cnst := { name := decl.fullName, levelParams := cval.cnst.levelParams, type := indType }
             numParams := nParams, numIndices := nIndices, all := allNames
             ctors := #[cval.cnst.name], numNested := 0
             isRec := false, isUnsafe := isUnsafe, isReflexive := false
@@ -2379,13 +2580,18 @@ def elabInductiveSCCWith (elabTermFn : Nat → Stx → Option Ix.Expr → IxElab
       registerStructsLoop rest
   registerStructsLoop structToGenerate.toList
 
-  -- Step 6: Run `deriving` handlers (`Inhabited`, `BEq`, `DecidableEq`)
+  -- Step 6: Run `deriving` handlers (`Inhabited`, `BEq`, `DecidableEq`) and `@[to_additive]`/`@[to_dual]`
   let rec runDerivingLoop : List (ModuleDecl × Nat × Nat × Array Ix.Name × Ix.Expr) → IxElabM Unit
     | [] => pure ()
     | (decl, _, _, _, _) :: rest => do
       let stAfter ← get
       if let some (.inductInfo ival) := stAfter.env.find? decl.fullName then
         elabDerivingHandlersWith elabTermFn decl ival fuel
+      let attrs := extractDeclAttributes (Syntax.getArg decl.stx 0)
+      if attrs.contains (Name.simple (str% "to_additive")) then
+        modifyEnv fun env => (AttrGen.applyToAdditive env decl.fullName).1
+      if attrs.contains (Name.simple (str% "to_dual")) then
+        modifyEnv fun env => (AttrGen.applyToDual env decl.fullName).1
       runDerivingLoop rest
   runDerivingLoop headers.toList
 
@@ -2394,9 +2600,37 @@ def elabInductiveSCC (decls : Array ModuleDecl) (fuel : Nat := 128) : IxElabM Un
 
 /-! ## Value Declaration SCC Elaboration (`def`, `abbrev`, `theorem`, `opaque`, `axiom`, `instance`) -/
 
+/-- Pure O(1) check whether a name component starts with `"_inst_"`. -/
+def isAnonInstLastName (s : String) : Bool :=
+  match Sym.ofString s with
+  | .cons 95 (.cons 105 (.cons 110 (.cons 115 (.cons 116 (.cons 95 _))))) => true
+  | _ => false
+
+/-- If `decl` is an anonymous `instance` whose auto-generated `_inst_<n>` name already exists
+    in `env` (e.g. incremental per-chunk elaboration where `Scope` resets `anonCount := 0`),
+    pick the first unused `<ns>._inst_<k>` so consecutive anonymous instances (`Coe`, `Zero`,
+    `One`, `Union`, `Inter`, `Lattice`, ...) never overwrite each other! -/
+def disambiguateAnonInstDecl (env : IxElabEnv) (decl : ModuleDecl) : ModuleDecl :=
+  if decl.kind != .inst then decl
+  else
+    match decl.fullName with
+    | .str parent last _ =>
+      if isAnonInstLastName last && env.contains decl.fullName then
+        let rec findFresh : Nat → Nat → Ix.Name
+          | 0, k => Name.mkStr parent (strAppendPure (str% "_inst_") (Sym.toString (Sym.ofNat k)))
+          | fuel + 1, k =>
+            let cand := Name.mkStr parent (strAppendPure (str% "_inst_") (Sym.toString (Sym.ofNat k)))
+            if env.contains cand then findFresh fuel (k + 1) else cand
+        let freshNm := findFresh (env.instances.length + 64) 1
+        { decl with fullName := freshNm }
+      else decl
+    | _ => decl
+
 /-- Elaborate a strongly connected component of value/axiom declarations. -/
 def elabValueSCCWith (elabTermFn : Nat → Stx → Option Ix.Expr → IxElabM Ix.Expr)
     (decls : Array ModuleDecl) (isRecursive : Bool := true) (fuel : Nat := 128) : IxElabM Unit := do
+  let stInit ← get
+  let decls := decls.map (disambiguateAnonInstDecl stInit.env)
   -- Step 1: Elaborate each declaration's signature and pre-register a temporary header
   -- so recursive and mutually recursive references resolve during body elaboration.
   -- (For a single non-recursive non-axiom declaration, skip Step 1 to avoid elaborating the signature twice!)
@@ -2415,7 +2649,19 @@ def elabValueSCCWith (elabTermFn : Nat → Stx → Option Ix.Expr → IxElabM Ix
         throwElabError (str% "theorem cannot be 'unsafe' or 'partial'") (some cmd)
       if (k == SyntaxKind.axiomDecl || k == SyntaxKind.opaqueDecl) && isPartial then
         throwElabError (str% "declaration cannot be 'partial'") (some cmd)
-      if !isRecursive && decls.size == 1 && k != SyntaxKind.axiomDecl then
+      let dottedSelfRec : Bool :=
+        if k == SyntaxKind.axiomDecl then false
+        else
+          let comps := Name.components decl.fullName
+          if comps.length >= 2 then
+            let shortNm := Name.simple (comps.getLastD (str% ""))
+            let bodyNode :=
+              if Syntax.getNumArgs cmd >= 9 then Syntax.getArg cmd 8
+              else if Syntax.getNumArgs cmd == 8 then Syntax.getArg cmd 7
+              else .missing
+            (collectStxIdentNames 256 bodyNode NameSet.empty).contains shortNm
+          else false
+      if !isRecursive && !dottedSelfRec && decls.size == 1 && k != SyntaxKind.axiomDecl then
         let initLvls := Array.mk (decl.univParams ++ decl.scope.levelNames).eraseDups
         elabSigsLoop rest ((decl, initLvls, Expr.mkProp, #[], retContract) :: revSigs)
       else
@@ -2450,15 +2696,25 @@ def elabValueSCCWith (elabTermFn : Nat → Stx → Option Ix.Expr → IxElabM Ix
               else
                 let t ← elabTermFn fuel optTypeNode none
                 let _ ← ensureSortIfNotForall 32 t
-                instantiateMVars 32 t
+                let tI ← instantiateMVars 256 t
+                if hasExprMVar tI then
+                  solveUnassignedClassMVarsInExpr 64 tI
+                  instantiateMVars 256 tI
+                else pure tI
             let piTy ← mkForallFVars paramFVars retTy retContract
-            let piTy ← instantiateMVars 32 piTy
-            let piTy ← promoteTypeStarLevelMVars (decl.univParams ++ decl.scope.levelNames) piTy
+            let piTy ← instantiateMVars 256 piTy
+            let piTy ← promoteTypeStarLevelMVars (decl.univParams ++ decl.scope.levelNames) piTy (!decl.scope.levelNames.isEmpty || !decl.scope.varBinders.isEmpty)
             let ctxNow ← read
             let bcs : Array Ixon.BinderContract := Array.mk <| paramFVars.toList.filterMap fun fv =>
               (ctxNow.lctx.findFVar? fv).map (·.contract)
             let stNow ← get
-            let lvls := Array.mk (decl.univParams ++ decl.scope.levelNames ++ stNow.autoBoundUnivs).eraseDups
+            let usedLvls := collectUsedLevelParamsExpr piTy NameSet.empty
+            let usedScopeLvls :=
+              if k == SyntaxKind.axiomDecl then filterUsedScopeLevelNames usedLvls decl.scope.levelNames
+              else
+                let bodyUsed := collectStxListAllowedIdents decl.scope.levelNames sigBodyStxs usedLvls
+                filterUsedScopeLevelNames bodyUsed decl.scope.levelNames
+            let lvls := Array.mk (decl.univParams ++ usedScopeLvls ++ stNow.autoBoundUnivs).eraseDups
             return (lvls, piTy, bcs)
 
         -- Pre-register temporary `.axiomInfo` header for recursive calls (or final `.axiomInfo` for `axiom`)
@@ -2501,7 +2757,17 @@ def elabValueSCCWith (elabTermFn : Nat → Stx → Option Ix.Expr → IxElabM Ix
           throwElabError (str% "safe axiom cannot reference unsafe or partial declaration") (some cmd)
         elabValueBodiesLoop rest revDefs
       else
-        modify fun st => match st with | ⟨env, _, nextIdx, _, _⟩ => ⟨env, {}, nextIdx, initLvlParams.toList, #[]⟩
+        modify fun st => match st with | ⟨env, _, nextIdx, _, _⟩ => ⟨env, {}, nextIdx, [], #[]⟩
+        -- Prevent a non-recursive `instance` from accidentally synthesizing a stale pre-existing
+        -- imported instance with the exact same `decl.fullName` (e.g. `Complex.instZero` / `instOne`)!
+        if k == SyntaxKind.instanceDecl && !isRecursive && decls.size == 1 then
+          let stPre ← get
+          if stPre.env.instances.any (fun ie => ie.instName == decl.fullName) then
+            modifyEnv fun env =>
+              { env with
+                  instances := env.instances.filter (fun ie => ie.instName != decl.fullName)
+                  instancesByClass := env.instancesByClass.toList.foldl (fun acc (cNm, ies) =>
+                    acc.insert cNm (ies.filter (fun ie => ie.instName != decl.fullName))) NameMap.empty }
         let rawVarGroups := decl.scope.varBinders.toList.map decodeBinderNode
         let rawParamBinders := (Syntax.getArgs (Syntax.getArg cmd 4)).toList.map decodeBinderNode
         let optTypeNode := Syntax.getArg cmd 6
@@ -2518,11 +2784,12 @@ def elabValueSCCWith (elabTermFn : Nat → Stx → Option Ix.Expr → IxElabM Ix
         let autoGroups := collectAutoImplicitGroups decl.scope ctx0.modIdx st0.env varGroups rawParamBinders optTypeExpanded
         let paramGroups := varGroups ++ autoGroups ++ rawParamBinders
 
+        let _ := initLvlParams
         let (finalLvls, finalType, finalVal, finalBcs, finalLcs) ← withReader (fun ctx => { ctx with
             lctx := LocalContext.empty
             scope := decl.scope
             currDecl? := some decl.fullName
-            univParams := initLvlParams.toList }) do
+            univParams := decl.univParams }) do
           elabBinderGroups (fun s exp? => elabTermFn fuel s exp?) paramGroups #[] fun paramFVars => do
             let expRetTy? ←
               if Syntax.isNone optTypeNode || Syntax.isMissing optTypeNode then
@@ -2552,50 +2819,97 @@ def elabValueSCCWith (elabTermFn : Nat → Stx → Option Ix.Expr → IxElabM Ix
                 pure (val, rTy, #[])
               else if Syntax.getNumArgs cmd == 8 && k != SyntaxKind.axiomDecl then
                 let altsNode := Syntax.getArg cmd 7
-                let ctxNow ← read
-                let rec stxMentions (nm : Ix.Name) (fuelM : Nat) (s : Stx) : Bool :=
-                  match fuelM with
-                  | 0 => false
-                  | f + 1 =>
-                    match s with
-                    | .ident _ _ idF => FName.toIxName idF == nm
-                    | .node _ _ as    => as.any (stxMentions nm f)
-                    | _               => false
-                let targetFvId? :=
-                  (paramFVars.find? fun fvId =>
-                    match ctxNow.lctx.findFVar? fvId with
-                    | some d => d.binderInfo == .default && !stxMentions d.userName 64 altsNode
-                    | none   => false).orElse (fun _ => paramFVars.back?)
-                match targetFvId? with
-                | some lastFvId =>
-                  let lastName := match ctxNow.lctx.findFVar? lastFvId with
-                    | some d => d.userName
-                    | none   => Name.simple (str% "x")
-                  let discrIdent := Syntax.mkSimpleIdent lastName
-                  let matchStx := Syntax.mkNode SyntaxKind.matchTerm
-                    #[Syntax.mkSimpleAtom (str% "match"), Syntax.mkNullNode #[discrIdent],
-                      Syntax.mkSimpleAtom (str% "with"), altsNode]
-                  let val ← elabTermFn fuel matchStx expRetTy?
-                  let rTy ← match expRetTy? with | some t => pure t | none => inferType fuel val
-                  pure (val, rTy, #[])
-                | none =>
+                let altArr := Syntax.getArgs altsNode
+                let numPats : Nat := match altArr[0]? with
+                  | some a0 => (Syntax.getArgs (Syntax.getArg a0 1)).size
+                  | none => 1
+                -- Helper: when `expRetTy?` is a `.forallE`, peel `rem` leading arguments for
+                -- Lean 4 equation-compiler `| p₁, p₂ => rhs` definitions (e.g. `List.headI`, `Nat.iterate`)!
+                let tryPeelRetForalls? : Option (IxElabM (Ix.Expr × Ix.Expr × Array Ix.Name)) :=
                   match expRetTy? with
                   | some rTy =>
-                    let rTyW ← whnf fuel rTy
-                    match stripMData rTyW with
-                    | .forallE _ dom cod bi _ =>
-                      let discrName := Name.simple (str% "_x")
-                      withLocalDecl discrName dom bi default fun fvId fvExpr => do
-                        let codInst := instantiate1 cod fvExpr
-                        let matchStx := Syntax.mkNode SyntaxKind.matchTerm
-                          #[Syntax.mkSimpleAtom (str% "match"), Syntax.mkNullNode #[Syntax.mkSimpleIdent discrName],
-                            Syntax.mkSimpleAtom (str% "with"), altsNode]
-                        let val ← elabTermFn fuel matchStx (some codInst)
-                        let lamVal ← mkLambdaFVars #[fvId] val
-                        let piTy ← mkForallFVars #[fvId] codInst
-                        pure (lamVal, piTy, #[])
-                    | _ => throwElabError "pattern-matching definition requires a parameter or function return type" (some cmd)
-                  | none => throwElabError "pattern-matching definition requires a parameter or type signature" (some cmd)
+                    let isRetForall : Bool := match stripMData rTy with | .forallE .. => true | _ => false
+                    if !isRetForall then none
+                    else some do
+                      let rec peelPats : Nat → Nat → Ix.Expr → List (Ix.Name × Ix.Name) →
+                          IxElabM (Ix.Expr × Ix.Expr × Array Ix.Name)
+                        | 0, _, curCod, revDiscrs => do
+                          let discrs := revDiscrs.reverse
+                          match discrs with
+                          | [] => throwElabError "pattern-matching definition requires a discriminant" (some cmd)
+                          | (_, d0Name) :: extraDiscrs =>
+                            -- Rewrite multi-pattern alts `| p0, p1, ... => rhs` into single-pattern
+                            -- `| p0 => let p1 := d1; ...; rhs` (supporting constructor on p0 + var/hole on p1..)!
+                            let normAlts := altArr.map fun altStx =>
+                              let pats := Syntax.getArgs (Syntax.getArg altStx 1)
+                              let p0 := pats.getD 0 .missing
+                              let rhs0 := Syntax.getArg altStx 3
+                              let wrappedRhs := (extraDiscrs.zip (pats.toList.drop 1)).foldr (fun ((_, dNm), pStx) accRhs =>
+                                let pId := Syntax.getId pStx
+                                if Name.isAnonymous pId || Syntax.isOfKind pStx SyntaxKind.holeTerm || Syntax.getAtomVal pStx == (str% "_") then
+                                  accRhs
+                                else
+                                  Syntax.mkNode SyntaxKind.letTerm
+                                    #[Syntax.mkSimpleAtom (str% "let"), Syntax.mkNode SyntaxKind.binderPrefix #[],
+                                      Syntax.mkSimpleIdent pId, Syntax.mkNullNode #[], Syntax.mkNullNode #[],
+                                      Syntax.mkSimpleAtom (str% ":="), Syntax.mkSimpleIdent dNm,
+                                      Syntax.mkSimpleAtom (str% ";"), accRhs]) rhs0
+                              Syntax.mkNode SyntaxKind.matchAlt
+                                #[Syntax.mkSimpleAtom (str% "|"), Syntax.mkNullNode #[p0],
+                                  Syntax.mkSimpleAtom (str% "=>"), wrappedRhs]
+                            let matchStx := Syntax.mkNode SyntaxKind.matchTerm
+                              #[Syntax.mkSimpleAtom (str% "match"), Syntax.mkNullNode #[Syntax.mkSimpleIdent d0Name],
+                                Syntax.mkSimpleAtom (str% "with"), Syntax.mkNullNode normAlts]
+                            let val ← elabTermFn fuel matchStx (some curCod)
+                            let fvIds := Array.mk (discrs.map (·.1))
+                            let lamVal ← mkLambdaFVars fvIds val
+                            let piTy ← mkForallFVars fvIds curCod
+                            pure (lamVal, piTy, #[])
+                        | rem + 1, idx, curTy, revDiscrs => do
+                          let curW ← whnf fuel curTy
+                          match stripMData curW with
+                          | .forallE _ dom cod bi _ =>
+                            let dName := Name.mkNat (Name.simple (str% "_pat")) idx
+                            withLocalDecl dName dom bi default fun fvId fvExpr =>
+                              peelPats rem (idx + 1) (instantiate1 cod fvExpr) ((fvId, dName) :: revDiscrs)
+                          | _ => peelPats 0 idx curTy revDiscrs
+                      peelPats (max 1 numPats) 0 rTy []
+                  | none => none
+                match tryPeelRetForalls? with
+                | some act => act
+                | none =>
+                  let ctxNow ← read
+                  let rec stxMentions (nm : Ix.Name) (fuelM : Nat) (s : Stx) : Bool :=
+                    match fuelM with
+                    | 0 => false
+                    | f + 1 =>
+                      match s with
+                      | .ident _ _ idF => FName.toIxName idF == nm
+                      | .node _ _ as    => as.any (stxMentions nm f)
+                      | _               => false
+                  let defaultFVars := paramFVars.filter fun fvId =>
+                    match ctxNow.lctx.findFVar? fvId with
+                    | some d => d.binderInfo == .default
+                    | none => false
+                  let targetFvId? :=
+                    (defaultFVars.find? fun fvId =>
+                      match ctxNow.lctx.findFVar? fvId with
+                      | some d => !stxMentions d.userName 64 altsNode
+                      | none   => false).orElse (fun _ => defaultFVars.back?)
+                  match targetFvId? with
+                  | some lastFvId =>
+                    let lastName := match ctxNow.lctx.findFVar? lastFvId with
+                      | some d => d.userName
+                      | none   => Name.simple (str% "x")
+                    let discrIdent := Syntax.mkSimpleIdent lastName
+                    let matchStx := Syntax.mkNode SyntaxKind.matchTerm
+                      #[Syntax.mkSimpleAtom (str% "match"), Syntax.mkNullNode #[discrIdent],
+                        Syntax.mkSimpleAtom (str% "with"), altsNode]
+                    let val ← elabTermFn fuel matchStx expRetTy?
+                    let rTy ← match expRetTy? with | some t => pure t | none => inferType fuel val
+                    pure (val, rTy, #[])
+                  | none =>
+                    throwElabError "pattern-matching definition requires a parameter or function return type" (some cmd)
               else
                 let bodyStx := Syntax.getArg cmd 8
                 let val ← elabTermFn fuel bodyStx expRetTy?
@@ -2603,12 +2917,19 @@ def elabValueSCCWith (elabTermFn : Nat → Stx → Option Ix.Expr → IxElabM Ix
                 pure (val, rTy, #[])
 
             let allParamFVars := paramFVars ++ extraFVars
-            let fullTy ← mkForallFVars allParamFVars bodyRetTy retContract
-            let fullVal ← mkLambdaFVars allParamFVars bodyExpr
-            let fullTy ← instantiateMVars 32 fullTy
-            let fullVal ← instantiateMVars 32 fullVal
-            let fullTy ← promoteTypeStarLevelMVars (decl.univParams ++ decl.scope.levelNames) fullTy
-            let fullVal ← promoteTypeStarLevelMVars (decl.univParams ++ decl.scope.levelNames) fullVal
+            let fullTy0 ← mkForallFVars allParamFVars bodyRetTy retContract
+            let fullVal0 ← mkLambdaFVars allParamFVars bodyExpr
+            let fullTy1 ← instantiateMVars 256 fullTy0
+            let fullVal1 ← instantiateMVars 256 fullVal0
+            let (fullTy, fullVal) ←
+              if hasExprMVar fullTy1 || hasExprMVar fullVal1 then
+                if hasExprMVar fullTy1 then solveUnassignedClassMVarsInExpr 64 bodyRetTy
+                if hasExprMVar fullVal1 then solveUnassignedClassMVarsInExpr 64 bodyExpr
+                pure (← instantiateMVars 256 fullTy1, ← instantiateMVars 256 fullVal1)
+              else pure (fullTy1, fullVal1)
+            let promoteSig := !decl.scope.levelNames.isEmpty || !decl.scope.varBinders.isEmpty
+            let fullTy ← promoteTypeStarLevelMVars (decl.univParams ++ decl.scope.levelNames) fullTy promoteSig
+            let fullVal ← promoteTypeStarLevelMVars (decl.univParams ++ decl.scope.levelNames) fullVal promoteSig
             let fullTy ← ensureNoLevelMVars (str% "type of the declaration") fullTy (some cmd)
             let fullVal ← ensureNoLevelMVars (str% "value of the declaration") fullVal (some cmd)
             if hasExprMVar fullTy || hasExprMVar fullVal then
@@ -2617,14 +2938,21 @@ def elabValueSCCWith (elabTermFn : Nat → Stx → Option Ix.Expr → IxElabM Ix
             let bcs : Array Ixon.BinderContract := Array.mk <| allParamFVars.toList.filterMap fun fv =>
               (ctxNow.lctx.findFVar? fv).map (·.contract)
             let stNow ← get
-            let lvls := Array.mk (decl.univParams ++ decl.scope.levelNames ++ stNow.autoBoundUnivs).eraseDups
+            let usedLvls := collectUsedLevelParamsExpr fullVal (collectUsedLevelParamsExpr fullTy NameSet.empty)
+            let usedScopeLvls := filterUsedScopeLevelNames usedLvls decl.scope.levelNames
+            let lvls := Array.mk (decl.univParams ++ usedScopeLvls ++ stNow.autoBoundUnivs).eraseDups
             return (lvls, fullTy, fullVal, bcs, stNow.localLetContracts)
 
-        -- If this is a single recursive definition, try lowering structural `casesOn` self-recursion to `recOn`
+        -- If this is a single recursive definition (incl. dotted `def Nat.iterate ... => iterate ...`),
+        -- try lowering structural `casesOn` self-recursion to `recOn`
         let stNow ← get
         let (isUnsafe, isPartial) := extractSafetyModifiers (Syntax.getArg cmd 0)
+        let isDottedSelfRec : Bool :=
+          let comps := Name.components decl.fullName
+          comps.length >= 2 && exprMentionsNameInList [decl.fullName] finalVal
         let finalVal :=
-          if isRecursive && decls.size == 1 then tryLowerStructuralRecToRecOn stNow.env decl.fullName finalVal
+          if (isRecursive || isDottedSelfRec) && decls.size == 1 then
+            tryLowerStructuralRecToRecOn stNow.env decl.fullName finalVal
           else finalVal
         if !isUnsafe && !isPartial && exprMentionsNameInList sccNames finalVal then
           throwElabError (str% "unresolved recursion in non-partial/non-unsafe declaration") (some cmd)
@@ -2702,6 +3030,21 @@ def elabValueSCCWith (elabTermFn : Nat → Stx → Option Ix.Expr → IxElabM Ix
         addCanonSccs rest
     addCanonSccs canonSccs.toList
 
+  -- Step 4: Run pure deterministic `AttrGen` handlers (`@[to_additive]`, `@[to_dual]`, `@[simps]`)!
+  let rec runAttrGenLoop : List ModuleDecl → IxElabM Unit
+    | [] => pure ()
+    | decl :: rest => do
+      let attrs := extractDeclAttributes (Syntax.getArg decl.stx 0)
+      let hasSimp := attrs.contains (Name.simple (str% "simp"))
+      if attrs.contains (Name.simple (str% "to_additive")) then
+        modifyEnv fun env => (AttrGen.applyToAdditive env decl.fullName none NameMap.empty hasSimp).1
+      if attrs.contains (Name.simple (str% "to_dual")) then
+        modifyEnv fun env => (AttrGen.applyToDual env decl.fullName none NameMap.empty hasSimp).1
+      if attrs.contains (Name.simple (str% "simps")) then
+        modifyEnv fun env => (AttrGen.applySimpsAttr env decl.fullName).1
+      runAttrGenLoop rest
+  runAttrGenLoop decls.toList
+
 def elabValueSCC (decls : Array ModuleDecl) (isRecursive : Bool := true) (fuel : Nat := 128) : IxElabM Unit :=
   elabValueSCCWith elabTerm decls isRecursive fuel
 
@@ -2750,7 +3093,7 @@ def elabModuleSyntaxWith (elabTermFn : Nat → Stx → Option Ix.Expr → IxElab
       (fun n => baseEnv'.contains n)
       (fun n => baseEnv'.isCtor n)
     match elabModuleScheduleWith elabTermFn sched baseEnv' false with
-    | .ok env  => return env
+    | .ok env  => return AttrGen.processModuleHeaderDirectives moduleStx env
     | .error e => throw e.msg
 
 def elabModuleSyntax (moduleStx : Stx)

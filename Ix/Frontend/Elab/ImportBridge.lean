@@ -56,6 +56,7 @@ structure LoadedImportEnv where
   instanceTree    : InstanceDiscrTree  := InstanceDiscrTree.empty
   simpTheorems    : SimpTheorems       := SimpTheorems.empty
   knownNames      : NameSet            := NameSet.empty
+  exportAliases   : List (Ix.Name × Ix.Name) := []
   manifest?       : Option ImportManifestV2 := none
   importsAddr?    : Option AddressV1   := none
   importedCount   : Nat                := 0
@@ -240,6 +241,7 @@ structure ImportedMetadata where
   reducibility  : List (Ix.Name × ReducibilityStatus) := []
   operators     : List (NotationVisibility × OperatorSpec) := []
   notations     : List (NotationVisibility × NotationRule × List Sym) := []
+  exportAliases : List (Ix.Name × Ix.Name) := []
   deriving Repr, Inhabited
 
 /-- Fast O(1)-lookup indexed mirror of `VisibilityEnv` so `loadFromIxEnvironment` and
@@ -360,7 +362,9 @@ def loadFromConstArray (consts : Array Ix.ConstantInfo) (visEnv : VisibilityEnv)
         | none => acc
       | _ => acc) env3
   -- 4. Register visible typeclass instances (and mark their head class in `classSet`)
-  let env5 := metaInfo.instances.foldl (fun acc ie =>
+  --    Fold right-to-left (`reverse.foldl`) because `addInstance` prepends, preserving
+  --    priority order (bridge & parent instances stay at the front of `instancesByClass`!).
+  let env5 := metaInfo.instances.reverse.foldl (fun acc ie =>
     if acc.contains ie.instName && acc.contains ie.className then
       let acc' := { acc with classSet := acc.classSet.insert ie.className }
       acc'.addInstance ie
@@ -378,6 +382,7 @@ def loadFromConstArray (consts : Array Ix.ConstantInfo) (visEnv : VisibilityEnv)
   let outMap := reg.classes.foldl (fun acc k v => acc.insert k v.outParams) NameMap.empty
   let idt := InstanceDiscrTree.ofElabEnv env6 outMap
   let pEnv := seedParserEnvFromImports baseParserEnv metaInfo.operators metaInfo.notations
+  let visibleAliases := metaInfo.exportAliases.filter fun (_, targetNm) => env6.contains targetNm
   { elabEnv := env6
     parserEnv := pEnv
     visibilityEnv := visEnv
@@ -386,6 +391,7 @@ def loadFromConstArray (consts : Array Ix.ConstantInfo) (visEnv : VisibilityEnv)
     instanceTree := idt
     simpTheorems := simpDb
     knownNames := known1
+    exportAliases := visibleAliases
     manifest? := none
     importsAddr? := none
     importedCount := impCount
@@ -439,7 +445,7 @@ def loadFromImportBundleV2 (bundle : ImportBundleV2) (expectedImportsAddr : Addr
         | some si => acc.addStructInfo si
         | none => acc
       | _ => acc) env5
-  let env7 := extraMeta.instances.foldl (fun acc ie =>
+  let env7 := extraMeta.instances.reverse.foldl (fun acc ie =>
     if acc.contains ie.instName && acc.contains ie.className then
       let acc' := { acc with classSet := acc.classSet.insert ie.className }
       acc'.addInstance ie

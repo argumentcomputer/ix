@@ -603,7 +603,7 @@ def elabFunItemsGo (elabRec : ElabTermRec) (fuel : Nat) (c0 : ElabContext) (s0 :
         | some expD => .ok expD s0
         | none =>
           let (u, s1) := mkFreshTypeStarLevelMVarPure s0
-          let (mv, s2) := mkFreshExprMVarPure c0 s1 (Expr.mkSort u) item.name
+          let (mv, s2) := mkFreshUntypedBinderMVarPure c0 s1 (Expr.mkSort u) item.name
           .ok mv s2
     match domRes with
     | .error e => .error e
@@ -1760,7 +1760,7 @@ def elabBinderGroupsCorePure (ctx : ElabContext) (st : ElabState) (fuel : Nat)
             | .ok _ s2 => .ok ty s2
         | none =>
           let (u, s1) := mkFreshTypeStarLevelMVarPure s0
-          let (mv, s2) := mkFreshExprMVarPure c0 s1 (Expr.mkSort u) item.name
+          let (mv, s2) := mkFreshUntypedBinderMVarPure c0 s1 (Expr.mkSort u) item.name
           .ok mv s2
       match domRes with
       | .error e => .error e
@@ -1809,16 +1809,19 @@ def elabInductiveHeaderCorePure (ctx : ElabContext) (st : ElabState) (decl : Mod
     | .error e => .error e
     | .ok resultTy st2 =>
       let nIndices := countForalls 64 resultTy
-      let fullType0 := instantiateMVarsPure st2.mctx 32 (mkForallFVarsPure ctx2 paramFVars resultTy)
-      let (fullType, st2') := promoteTypeStarLevelMVarsPure (decl.univParams ++ decl.scope.levelNames) st2 fullType0
+      let fullType0 := instantiateMVarsPure st2.mctx 256 (mkForallFVarsPure ctx2 paramFVars resultTy)
+      let (fullType, st2') := promoteTypeStarLevelMVarsPure (decl.univParams ++ decl.scope.levelNames) st2 fullType0 (!decl.scope.levelNames.isEmpty || !decl.scope.varBinders.isEmpty)
       if hasExprLevelMVar fullType then
         errPure ctx2 (leftoverLevelMVarMsg (str% "type of the inductive declaration")) (some decl.stx)
       else
-      let lvlParams := Array.mk (dedupNamesAcc [] (decl.univParams ++ decl.scope.levelNames ++ st2'.autoBoundUnivs))
+      let usedLvls := collectStxListAllowedIdents decl.scope.levelNames bodyStxs
+        (collectUsedLevelParamsExpr fullType NameSet.empty)
+      let usedScopeLvls := filterUsedScopeLevelNames usedLvls decl.scope.levelNames
+      let lvlParams := Array.mk (dedupNamesAcc [] (decl.univParams ++ usedScopeLvls ++ st2'.autoBoundUnivs))
       .ok (paramFVars.size, nIndices, lvlParams, fullType) st2'
 
 def elabOneConstructorCorePure (ctx : ElabContext) (st : ElabState) (decl : ModuleDecl)
-    (lvlParams : Array Ix.Name) (paramGroups : List ParsedBinderGroup)
+    (lvlParams : Array Ix.Name) (indType : Ix.Expr) (paramGroups : List ParsedBinderGroup)
     (ctorStx : Stx) (cidx : Nat) (fuel : Nat) :
     ElabRes (Ix.ConstructorVal × Array Ixon.BinderContract × Ixon.ValueContract) :=
   let shortId := Syntax.getId (Syntax.getArg ctorStx 1)
@@ -1836,7 +1839,8 @@ def elabOneConstructorCorePure (ctx : ElabContext) (st : ElabState) (decl : Modu
     univParams := lvlParams.toList }
   match elabBinderGroupsCorePure ctx1 st fuel implicitParamGroups with
   | .error e => .error e
-  | .ok (paramFVars, ctx2) st1 =>
+  | .ok (paramFVars, ctx2) st1a =>
+    let st1 := unifyParamFVarsWithIndTypePure ctx2 st1a fuel indType paramFVars.toList
     match elabBinderGroupsCorePure ctx2 st1 fuel cGroups with
     | .error e => .error e
     | .ok (fieldFVars, ctx3) st2 =>
@@ -1929,7 +1933,7 @@ def buildParentCtorCallLoop (structName : Ix.Name) (fieldInfos : List StructFiel
       (Expr.mkApp acc (Expr.mkProj structName cIdx selfExpr))
 
 def elabStructureFieldsCorePure (ctx : ElabContext) (st : ElabState) (decl : ModuleDecl)
-    (lvlParams : Array Ix.Name) (paramGroups : List ParsedBinderGroup)
+    (lvlParams : Array Ix.Name) (indType : Ix.Expr) (paramGroups : List ParsedBinderGroup)
     (ctorFullName : Ix.Name) (fieldsNode : Stx) (fuel : Nat) :
     ElabRes (Ix.ConstructorVal × StructInfo × Array Ixon.BinderContract × Array Ix.DefinitionVal) :=
   let implicitParamGroups := mkImplicitBinderGroups paramGroups
@@ -1943,10 +1947,11 @@ def elabStructureFieldsCorePure (ctx : ElabContext) (st : ElabState) (decl : Mod
     univParams := lvlParams.toList }
   match elabBinderGroupsCorePure ctx1 st fuel implicitParamGroups with
   | .error e => .error e
-  | .ok (paramFVars, ctx2) st1 =>
+  | .ok (paramFVars, ctx2) st1a =>
+    let st1 := unifyParamFVarsWithIndTypePure ctx2 st1a fuel indType paramFVars.toList
     let flatFields := flattenStructFieldsLoop fieldItems []
 
-    let rec elabParentFields (c0 : ElabContext) (s0 : ElabState) :
+    let rec elabParentFields (parentSubsts : List (Ix.Name × Ix.Expr)) (c0 : ElabContext) (s0 : ElabState) :
         List StructFieldInfo → Ix.Expr → Nat → Array Ix.Name → Array StructFieldInfo →
         ElabRes (Nat × Array Ix.Name × Array StructFieldInfo × ElabContext)
       | [], _, fIdx, fvars, fInfos => .ok (fIdx, fvars, fInfos, c0) s0
@@ -1957,23 +1962,38 @@ def elabStructureFieldsCorePure (ctx : ElabContext) (st : ElabState) (decl : Mod
           match findStructFieldIdx? pf.fieldName 0 fInfos.toList with
           | some existingIdx =>
             let existingFvExpr := Expr.mkFVar (fvars.getD existingIdx Name.mkAnon)
-            elabParentFields c0 s0 restPF (instantiate1 fBody existingFvExpr) fIdx fvars fInfos
+            elabParentFields parentSubsts c0 s0 restPF (instantiate1 fBody existingFvExpr) fIdx fvars fInfos
           | none =>
-            let fDomInst := instantiateMVarsPure s0.mctx 32 fDom
+            let fDomInst := replaceFVarsExpr parentSubsts (instantiateMVarsPure s0.mctx 32 fDom)
             let fInfo : StructFieldInfo := {
               fieldName := pf.fieldName, projFnName := Name.append decl.fullName pf.fieldName
               fieldIdx := fIdx, binderInfo := pf.binderInfo, contract := pf.contract, defaultVal := pf.defaultVal
+              isSubobject := pf.isSubobject
             }
             let (fvId, fvExpr, c', s1) := pushLocalDeclPure c0 s0 pf.fieldName fDomInst pf.binderInfo pf.contract none none false
-            elabParentFields c' s1 restPF (instantiate1 fBody fvExpr) (fIdx + 1) (fvars.push fvId) (fInfos.push fInfo)
+            elabParentFields parentSubsts c' s1 restPF (instantiate1 fBody fvExpr) (fIdx + 1) (fvars.push fvId) (fInfos.push fInfo)
         | _ => .ok (fIdx, fvars, fInfos, c0) s0
+
+    let rec collectPFieldExprs (fInfos' : Array StructFieldInfo) (fvars' : Array Ix.Name) :
+        List StructFieldInfo → List Ix.Expr → Array Ix.Expr
+      | [], rev => Array.mk rev.reverse
+      | pf :: rest, rev =>
+        let e := match findStructFieldIdx? pf.fieldName 0 fInfos'.toList with
+          | some idx => Expr.mkFVar (fvars'.getD idx Name.mkAnon)
+          | none => Expr.mkProp
+        collectPFieldExprs fInfos' fvars' rest (e :: rev)
+
+    let rec mapReplaceArgs (ps : List (Ix.Name × Ix.Expr)) : List Ix.Expr → List Ix.Expr → Array Ix.Expr
+      | [], rev => Array.mk rev.reverse
+      | a :: rest, rev => mapReplaceArgs ps rest (replaceFVarsExpr ps a :: rev)
 
     let rec elabParentsLoop (c0 : ElabContext) (s0 : ElabState) :
         List Stx → Nat → Array Ix.Name → Array StructFieldInfo →
         Array (Ix.Name × Array Ix.Level × Array Ix.Expr × StructInfo) →
-        ElabRes (Nat × Array Ix.Name × Array StructFieldInfo × Array (Ix.Name × Array Ix.Level × Array Ix.Expr × StructInfo) × ElabContext)
-      | [], fIdx, fvars, fInfos, parentSpecs => .ok (fIdx, fvars, fInfos, parentSpecs, c0) s0
-      | pStx :: restP, fIdx, fvars, fInfos, parentSpecs =>
+        List (Ix.Name × Ix.Expr) →
+        ElabRes (Nat × Array Ix.Name × Array StructFieldInfo × Array (Ix.Name × Array Ix.Level × Array Ix.Expr × StructInfo) × List (Ix.Name × Ix.Expr) × ElabContext)
+      | [], fIdx, fvars, fInfos, parentSpecs, parentSubsts => .ok (fIdx, fvars, fInfos, parentSpecs, parentSubsts, c0) s0
+      | pStx :: restP, fIdx, fvars, fInfos, parentSpecs, parentSubsts =>
         match elabTermCoreDirect c0 s0 fuel pStx none with
         | .error e => .error e
         | .ok pTy s1 =>
@@ -1988,17 +2008,28 @@ def elabStructureFieldsCorePure (ctx : ElabContext) (st : ElabState) (decl : Mod
               | some pInfo =>
                 match s2.env.find? pInfo.ctorName with
                 | some (.ctorInfo pCval) =>
-                  let pCtorInstTy := instForallParamsLoop pArgs.toList
+                  let pArgsClean := mapReplaceArgs parentSubsts pArgs.toList []
+                  let pCtorInstTy := instForallParamsLoop pArgsClean.toList
                     (substExprLevelParams pCval.cnst.levelParams pUnivs pCval.cnst.type)
-                  match elabParentFields c0 s2 pInfo.fields.toList pCtorInstTy fIdx fvars fInfos with
+                  match elabParentFields parentSubsts c0 s2 pInfo.fields.toList pCtorInstTy fIdx fvars fInfos with
                   | .error e => .error e
                   | .ok (fIdx', fvars', fInfos', c') s3 =>
-                    elabParentsLoop c' s3 restP fIdx' fvars' fInfos' (parentSpecs.push (pStructName, pUnivs, pArgs, pInfo))
+                    let pFieldExprs := collectPFieldExprs fInfos' fvars' pInfo.fields.toList []
+                    let pVal := Expr.mkAppN (Expr.mkConst pInfo.ctorName pUnivs) (pArgsClean ++ pFieldExprs)
+                    let pRetTy := Expr.mkAppN (Expr.mkConst pStructName pUnivs) pArgsClean
+                    let basePName := (Name.conflictOrigName? pStructName).getD pStructName
+                    let pShort := (Name.components basePName).getLastD (str% "Parent")
+                    let toPName := Name.simple (Sym.toString (Sym.append (s% "to") (Sym.ofString pShort)))
+                    let pBi : Lean.BinderInfo := if pInfo.isClass || s3.env.classSet.contains pStructName then .instImplicit else .default
+                    let (toPFvId, _, c'', s4) := pushLocalDeclPure c' s3 toPName pRetTy pBi default (some pVal) (some .value) false
+                    elabParentsLoop c'' s4 restP fIdx' fvars' fInfos'
+                      (parentSpecs.push (pStructName, pUnivs, pArgsClean, pInfo))
+                      ((toPFvId, pVal) :: parentSubsts)
                 | _ => errPure c0 (str% "missing constructor for parent structure") (some pStx)
               | none => errPure c0 (str% "parent in 'extends' is not a structure or class") (some pStx)
             | _ => errPure c0 (str% "parent in 'extends' must be a structure or class application") (some pStx)
 
-    let rec elabFieldLoop (c0 : ElabContext) (s0 : ElabState) :
+    let rec elabFieldLoop (parentSubsts : List (Ix.Name × Ix.Expr)) (c0 : ElabContext) (s0 : ElabState) :
         List (Ix.Name × Lean.BinderInfo × Ixon.BinderContract × Stx × Option Stx) →
         Nat → Array Ix.Name → Array StructFieldInfo →
         ElabRes (Array Ix.Name × Array StructFieldInfo × ElabContext)
@@ -2012,7 +2043,7 @@ def elabStructureFieldsCorePure (ctx : ElabContext) (st : ElabState) (decl : Mod
                 fInfos.set existingIdx { fInfos[existingIdx] with defaultVal := some dStx }
               else fInfos
             | none => fInfos
-          elabFieldLoop c0 s0 rest fIdx fvars fInfos'
+          elabFieldLoop parentSubsts c0 s0 rest fIdx fvars fInfos'
         | none =>
           match elabTermCoreDirect c0 s0 fuel tyStx none with
           | .error e => .error e
@@ -2020,25 +2051,25 @@ def elabStructureFieldsCorePure (ctx : ElabContext) (st : ElabState) (decl : Mod
             match ensureSortPure c0 s1 32 fTy with
             | .error e => .error e
             | .ok _ s2 =>
-              let fTyInst := instantiateMVarsPure s2.mctx 32 fTy
+              let fTyInst := replaceFVarsExpr parentSubsts (instantiateMVarsPure s2.mctx 32 fTy)
               let fInfo : StructFieldInfo := {
                 fieldName := fShort, projFnName := Name.append decl.fullName fShort
                 fieldIdx := fIdx, binderInfo := bi, contract := contract, defaultVal := defStx?
               }
               let (fvId, _, c', s3) := pushLocalDeclPure c0 s2 fShort fTyInst bi contract none none false
-              elabFieldLoop c' s3 rest (fIdx + 1) (fvars.push fvId) (fInfos.push fInfo)
+              elabFieldLoop parentSubsts c' s3 rest (fIdx + 1) (fvars.push fvId) (fInfos.push fInfo)
 
-    match elabParentsLoop ctx2 st1 parentStxs 0 #[] #[] #[] with
+    match elabParentsLoop ctx2 st1 parentStxs 0 #[] #[] #[] [] with
     | .error e => .error e
-    | .ok (fIdx0, fvars0, fInfos0, parentSpecs, ctxAfterParents) st2 =>
-      match elabFieldLoop ctxAfterParents st2 flatFields fIdx0 fvars0 fInfos0 with
+    | .ok (fIdx0, fvars0, fInfos0, parentSpecs, parentSubsts, ctxAfterParents) st2 =>
+      match elabFieldLoop parentSubsts ctxAfterParents st2 flatFields fIdx0 fvars0 fInfos0 with
       | .error e => .error e
       | .ok (fieldFVars, fieldInfos, ctxAfterFields) st3 =>
         let indUnivs := mkParamLevelsLoop lvlParams.toList []
         let paramExprs := mkFVarExprsLoop paramFVars.toList []
         let retTy := Expr.mkAppN (Expr.mkConst decl.fullName indUnivs) paramExprs
         let allFVars := paramFVars ++ fieldFVars
-        let ctorTy0 := instantiateMVarsPure st3.mctx 32 (mkForallFVarsPure ctxAfterFields allFVars retTy)
+        let ctorTy0 := instantiateMVarsPure st3.mctx 256 (mkForallFVarsPure ctxAfterFields allFVars retTy)
         let (ctorTy, st3) := promoteTypeStarLevelMVarsPure lvlParams.toList st3 ctorTy0
         if hasExprLevelMVar ctorTy then
           errPure ctxAfterFields (leftoverLevelMVarMsg (str% "structure constructor type")) (some decl.stx)
@@ -2332,16 +2363,16 @@ def elabInductiveSCCCorePure (ctx : ElabContext) (st : ElabState)
 
   let indNameSet : NameSet := insertNameListSet NameSet.empty allNames.toList
 
-  let rec elabCtorsList (s0 : ElabState) (decl : ModuleDecl) (lvlParams : Array Ix.Name)
+  let rec elabCtorsList (s0 : ElabState) (decl : ModuleDecl) (lvlParams : Array Ix.Name) (indType : Ix.Expr)
       (paramGroups : List ParsedBinderGroup) :
       List Stx → Nat → List Ix.ConstructorVal → ElabRes (Array Ix.ConstructorVal)
     | [], _, revCs => .ok (Array.mk revCs.reverse) s0
     | ctorStx :: rest, cidx, revCs =>
-      match elabOneConstructorCorePure ctx s0 decl lvlParams paramGroups ctorStx cidx fuel with
+      match elabOneConstructorCorePure ctx s0 decl lvlParams indType paramGroups ctorStx cidx fuel with
       | .error e => .error e
       | .ok (cval, bcs, retC) s1 =>
         elabCtorsList (setEnvPure s1 (s1.env.addContracts cval.cnst.name bcs retC))
-          decl lvlParams paramGroups rest (cidx + 1) (cval :: revCs)
+          decl lvlParams indType paramGroups rest (cidx + 1) (cval :: revCs)
 
   let rec elabBodiesLoop (s0 : ElabState) :
       List (ModuleDecl × Nat × Nat × Array Ix.Name × Ix.Expr) →
@@ -2367,7 +2398,7 @@ def elabInductiveSCCCorePure (ctx : ElabContext) (st : ElabState)
       let paramGroups := varGroups ++ autoGroups ++ rawParamGroups
       if k == SyntaxKind.inductiveDecl then
         let ctorStxs := Syntax.getArgs (Syntax.getArg cmd 7)
-        match elabCtorsList s0 decl lvlParams paramGroups ctorStxs.toList 0 [] with
+        match elabCtorsList s0 decl lvlParams indType paramGroups ctorStxs.toList 0 [] with
         | .error e => .error e
         | .ok ctors s1 =>
           let isRec := ctorsHaveRecRef indNameSet ctors.toList
@@ -2385,7 +2416,7 @@ def elabInductiveSCCCorePure (ctx : ElabContext) (st : ElabState)
           | some c0 => Syntax.isOfKind c0 SyntaxKind.ctorDecl
           | none    => false
         if isCtorStyleClass == true then
-          match elabCtorsList s0 decl lvlParams paramGroups children.toList 0 [] with
+          match elabCtorsList s0 decl lvlParams indType paramGroups children.toList 0 [] with
           | .error e => .error e
           | .ok ctors s1 =>
             let isRec := ctorsHaveRecRef indNameSet ctors.toList
@@ -2402,7 +2433,7 @@ def elabInductiveSCCCorePure (ctx : ElabContext) (st : ElabState)
             elabBodiesLoop s2 rest ((indVal, ctors) :: revRaw) revStructs
         else
           let ctorFullName := decl.ctorNames.headD (Name.mkStr decl.fullName (str% "mk"))
-          match elabStructureFieldsCorePure ctx s0 decl lvlParams paramGroups ctorFullName fieldsOrCtorsNode fuel with
+          match elabStructureFieldsCorePure ctx s0 decl lvlParams indType paramGroups ctorFullName fieldsOrCtorsNode fuel with
           | .error e => .error e
           | .ok (cval, sInfo, bcs, toParentDefs) s1 =>
             let env1 := (s1.env.addContracts cval.cnst.name bcs .shared).addStructInfo sInfo
@@ -2546,10 +2577,11 @@ def finalizeValueDefPure (ctx2 : ElabContext) (s4 : ElabState) (decl : ModuleDec
     (cmd : Stx) (attrs : Array Ix.Name) (sccNames : List Ix.Name)
     (isRecursive : Bool) (isSingleDecl : Bool) (retContract : Ixon.ValueContract)
     (allParamFVars : Array Ix.Name) (bodyExpr bodyRetTy : Ix.Expr) : ElabRes Ix.Def :=
-  let finalType0 := instantiateMVarsPure s4.mctx 32 (mkForallFVarsPure ctx2 allParamFVars bodyRetTy retContract)
-  let finalVal00 := instantiateMVarsPure s4.mctx 32 (mkLambdaFVarsPure ctx2 allParamFVars bodyExpr)
-  let (finalType, s4a) := promoteTypeStarLevelMVarsPure (decl.univParams ++ decl.scope.levelNames) s4 finalType0
-  let (finalVal0, s4) := promoteTypeStarLevelMVarsPure (decl.univParams ++ decl.scope.levelNames) s4a finalVal00
+  let finalType0 := instantiateMVarsPure s4.mctx 256 (mkForallFVarsPure ctx2 allParamFVars bodyRetTy retContract)
+  let finalVal00 := instantiateMVarsPure s4.mctx 256 (mkLambdaFVarsPure ctx2 allParamFVars bodyExpr)
+  let promoteSig := !decl.scope.levelNames.isEmpty || !decl.scope.varBinders.isEmpty
+  let (finalType, s4a) := promoteTypeStarLevelMVarsPure (decl.univParams ++ decl.scope.levelNames) s4 finalType0 promoteSig
+  let (finalVal0, s4) := promoteTypeStarLevelMVarsPure (decl.univParams ++ decl.scope.levelNames) s4a finalVal00 promoteSig
   if hasExprLevelMVar finalType then
     errPure ctx2 (leftoverLevelMVarMsg (str% "type of the declaration")) (some cmd)
   else if hasExprLevelMVar finalVal0 then
@@ -2558,7 +2590,9 @@ def finalizeValueDefPure (ctx2 : ElabContext) (s4 : ElabState) (decl : ModuleDec
     errPure ctx2 (str% "unsolved metavariables in declaration") (some cmd)
   else
   let finalBcs : Array Ixon.BinderContract := collectBinderContractsLoop ctx2.lctx allParamFVars.toList []
-  let finalLvls := Array.mk (dedupNamesAcc [] (decl.univParams ++ decl.scope.levelNames ++ s4.autoBoundUnivs))
+  let usedLvls := collectUsedLevelParamsExpr finalVal0 (collectUsedLevelParamsExpr finalType NameSet.empty)
+  let usedScopeLvls := filterUsedScopeLevelNames usedLvls decl.scope.levelNames
+  let finalLvls := Array.mk (dedupNamesAcc [] (decl.univParams ++ usedScopeLvls ++ s4.autoBoundUnivs))
   let (isUnsafe, isPartial) := extractSafetyModifiers (Syntax.getArg cmd 0)
   let finalVal :=
     if isRecursive && isSingleDecl then tryLowerStructuralRecToRecOn s4.env decl.fullName finalVal0
@@ -2598,6 +2632,7 @@ def finalizeValueDefPure (ctx2 : ElabContext) (s4 : ElabState) (decl : ModuleDec
 
 def elabValueSCCCorePure (ctx : ElabContext) (st : ElabState)
     (decls : Array ModuleDecl) (isRecursive : Bool := true) (fuel : Nat := 128) : ElabRes Unit :=
+  let decls := decls.map (disambiguateAnonInstDecl st.env)
   let rec elabSigsLoop (s0 : ElabState) : List ModuleDecl →
       List (ModuleDecl × Array Ix.Name × Ix.Expr × Array Ixon.BinderContract × Ixon.ValueContract) →
       ElabRes (Array (ModuleDecl × Array Ix.Name × Ix.Expr × Array Ixon.BinderContract × Ixon.ValueContract))
@@ -2647,10 +2682,10 @@ def elabValueSCCCorePure (ctx : ElabContext) (st : ElabState)
         match retTyRes with
         | .error e => .error e
         | .ok retTy s3 =>
-          let fullType0 := instantiateMVarsPure s3.mctx 32 (mkForallFVarsPure ctx2 paramFVars retTy retContract)
+          let fullType0 := instantiateMVarsPure s3.mctx 256 (mkForallFVarsPure ctx2 paramFVars retTy retContract)
           let (fullType, s3) :=
             if k == SyntaxKind.axiomDecl then
-              promoteTypeStarLevelMVarsPure (decl.univParams ++ decl.scope.levelNames) s3 fullType0
+              promoteTypeStarLevelMVarsPure (decl.univParams ++ decl.scope.levelNames) s3 fullType0 (!decl.scope.levelNames.isEmpty || !decl.scope.varBinders.isEmpty)
             else (fullType0, s3)
           -- For an `axiom` this header is the finished declaration: a leftover universe level
           -- metavariable is an error. For the other kinds it is temporary (the finished declaration
@@ -2660,7 +2695,13 @@ def elabValueSCCCorePure (ctx : ElabContext) (st : ElabState)
             errPure ctx2 (leftoverLevelMVarMsg (str% "type of the axiom")) (some decl.stx)
           else
           let bcs : Array Ixon.BinderContract := collectBinderContractsLoop ctx2.lctx paramFVars.toList []
-          let lvlParams := Array.mk (dedupNamesAcc [] (decl.univParams ++ decl.scope.levelNames ++ s3.autoBoundUnivs))
+          let usedLvls := collectUsedLevelParamsExpr fullType NameSet.empty
+          let usedScopeLvls :=
+            if k == SyntaxKind.axiomDecl then filterUsedScopeLevelNames usedLvls decl.scope.levelNames
+            else
+              let bodyUsed := collectStxListAllowedIdents decl.scope.levelNames sigBodyStxs usedLvls
+              filterUsedScopeLevelNames bodyUsed decl.scope.levelNames
+          let lvlParams := Array.mk (dedupNamesAcc [] (decl.univParams ++ usedScopeLvls ++ s3.autoBoundUnivs))
           let tempAx : Ix.AxiomVal := {
             cnst := { name := decl.fullName, levelParams := lvlParams, type := defaultUnassignedExprLevelMVars fullType }
             isUnsafe := isUnsafe
@@ -2691,7 +2732,8 @@ def elabValueSCCCorePure (ctx : ElabContext) (st : ElabState)
         else
           elabValueBodiesLoop s0' rest revDefs
       else
-        let s1 : ElabState := match s0' with | ⟨env, _, nextIdx, _, _⟩ => ⟨env, {}, nextIdx, initLvlParams.toList, #[]⟩
+        let _ := initLvlParams
+        let s1 : ElabState := match s0' with | ⟨env, _, nextIdx, _, _⟩ => ⟨env, {}, nextIdx, [], #[]⟩
         let rawVarGroups := decodeBinderNodesLoop decl.scope.varBinders.toList []
         let rawParamBinders := decodeBinderNodesLoop (Syntax.getArgs (Syntax.getArg cmd 4)).toList []
         let optTypeNode := Syntax.getArg cmd 6
@@ -2705,7 +2747,7 @@ def elabValueSCCCorePure (ctx : ElabContext) (st : ElabState)
         let paramGroups := varGroups ++ autoGroups ++ rawParamBinders
         let ctx1 : ElabContext := { ctx with
           lctx := LocalContext.empty, scope := decl.scope
-          currDecl? := some decl.fullName, univParams := initLvlParams.toList }
+          currDecl? := some decl.fullName, univParams := decl.univParams }
         match elabBinderGroupsCorePure ctx1 s1 fuel paramGroups with
         | .error e => .error e
         | .ok (paramFVars, ctx2) s2 =>

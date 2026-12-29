@@ -209,6 +209,7 @@ structure PostponeState where
   queue               : List SyntheticMVarDecl := []
   nextOrderId         : Nat                := 0
   maxPostponesPerMVar : Nat                := 16
+  maxSynthSteps       : Nat                := 256
   stuckLog            : Array StuckMVarReport := #[]
   solvedCount         : Nat                := 0
   postponeEvents      : Nat                := 0
@@ -382,6 +383,7 @@ def synthesizeOneSyntheticMVar (ctx : ElabContext) (handlers : SyntheticHandlers
         else
           let (res?, ms3, xc3, _stats) :=
             synthInstanceV2? ctxLocal ps1.cfg ps1.idt ps1.reg ps1.filter ps1.xcache ms2 goalInst
+              none false ps1.maxSynthSteps
           let ps2 := { ps1 with metaState := ms3, xcache := xc3 }
           match res? with
           | none =>

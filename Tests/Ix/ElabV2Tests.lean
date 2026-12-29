@@ -37,6 +37,7 @@ import Ix.Frontend.VerifyElabV1
 import Ix.Frontend.VerifyElabV2
 import Ix.Frontend.Elab.MetaIrBridge
 import Ix.Frontend.Elab.ImportBridge
+import Ix.Frontend.Elab.AttrGen
 import Ix.Cert.Frontend.VerifyElabV2Sound
 
 set_option autoImplicit false
@@ -1056,6 +1057,178 @@ private def testImportBridgeEndToEnd : IO Unit := do
   | .ok cEnv => assertTrue "useLib elaborated against LoadedImportEnv" (cEnv.contains (Name.simple "useLib"))
   | .error e => throw <| IO.userError s!"FAIL (elabStxWithLoadedImports): {e.msg}"
 
+/-! ## Test 9: Phase 3 Track P3-A Hill-Climb Features & Regressions -/
+
+private def testPhase3HillClimbFeatures : IO Unit := do
+  -- 9a. `AttrGen`: `@[to_additive]`, `@[to_dual]`, `@[simps]`, `alias`, `alias ⟨a, b⟩`, `export`,
+  --     and soundness check `checkExprAppsWellTyped` rejecting ill-typed applications!
+  let attrSrc :=
+    "class MyMul (α : Type) where\n" ++
+    "  mul : α → α → α\n" ++
+    "class MyAdd (α : Type) where\n" ++
+    "  add : α → α → α\n" ++
+    "@[to_additive]\n" ++
+    "theorem my_mul_self {α : Type} [MyMul α] (a : α) : MyMul.mul a a = MyMul.mul a a := Eq.refl _\n" ++
+    "structure PairBox (α : Type) where\n" ++
+    "  fstVal : α\n" ++
+    "  sndVal : α\n" ++
+    "@[simps]\n" ++
+    "def mkPairBox {α : Type} (x : α) : PairBox α := PairBox.mk x x\n" ++
+    "theorem pair_iff (P : Prop) : P ↔ P := Iff.intro (fun h => h) (fun h => h)\n" ++
+    "alias pair_iff_alias := pair_iff\n" ++
+    "alias ⟨pair_iff_fwd, pair_iff_bwd⟩ := pair_iff\n" ++
+    "namespace ExportedNs\n" ++
+    "def hiddenVal : Nat := 7\n" ++
+    "end ExportedNs\n" ++
+    "export ExportedNs (hiddenVal)\n"
+  let (stxAttr, _) ← assertOk "parse attrSrc" (parseModuleWithEnv attrSrc "<attrgen>" defaultParserEnv)
+  let envAttr ← assertOk "elab attrSrc (AttrGen)" (elabModuleSyntax stxAttr IxElabEnv.empty true)
+  assertTrue "AttrGen @[to_additive] generated my_add_self" (envAttr.contains (Name.simple "my_add_self"))
+  assertTrue "AttrGen @[simps] generated mkPairBox_fstVal" (envAttr.contains (Name.simple "mkPairBox_fstVal"))
+  assertTrue "AttrGen @[simps] generated mkPairBox_sndVal" (envAttr.contains (Name.simple "mkPairBox_sndVal"))
+  assertTrue "AttrGen `alias` generated pair_iff_alias" (envAttr.contains (Name.simple "pair_iff_alias"))
+  assertTrue "AttrGen `alias ⟨fwd, bwd⟩` generated pair_iff_fwd" (envAttr.contains (Name.simple "pair_iff_fwd"))
+  assertTrue "AttrGen `alias ⟨fwd, bwd⟩` generated pair_iff_bwd" (envAttr.contains (Name.simple "pair_iff_bwd"))
+  assertTrue "AttrGen `export` exposed hiddenVal" (envAttr.contains (Name.simple "hiddenVal"))
+  let (stxUseExp, _) ← assertOk "parse useExported"
+    (parseModuleWithEnv "def useExported : Nat := hiddenVal\n" "<useexp>" defaultParserEnv)
+  let envUseExp ← assertOk "elab useExported against exported hiddenVal"
+    (elabModuleSyntax stxUseExp envAttr true)
+  assertTrue "useExported elaborated cleanly" (envUseExp.contains (Name.simple "useExported"))
+  -- Soundness negative control: `checkExprAppsWellTyped` rejects applying `Nat.succ : Nat → Nat` to `Prop`!
+  let badApp := _root_.Ix.Frontend.Expr.mkApp
+    (_root_.Ix.Frontend.Expr.mkConst (Name.mkStr2 "Nat" "succ") #[])
+    _root_.Ix.Frontend.Expr.mkProp
+  assertTrue "AttrGen checkExprAppsWellTyped rejects ill-typed `Nat.succ Prop`"
+    (!Ix.Frontend.Elab.AttrGen.checkExprAppsWellTyped 32 {} { env := envAttr } badApp)
+  let goodApp := _root_.Ix.Frontend.Expr.mkApp
+    (_root_.Ix.Frontend.Expr.mkConst (Name.mkStr2 "Nat" "succ") #[])
+    (_root_.Ix.Frontend.Expr.mkConst (Name.mkStr2 "Nat" "zero") #[])
+  assertTrue "AttrGen checkExprAppsWellTyped accepts well-typed `Nat.succ Nat.zero`"
+    (Ix.Frontend.Elab.AttrGen.checkExprAppsWellTyped 32 {} { env := envAttr } goodApp)
+
+  -- 9b. Bound-aware `collectFreeStxIdentNames` + incremental anonymous `instance` disambiguation!
+  --     Simulates per-chunk incremental elaboration where `Scope` resets `_inst_0` across chunks AND
+  --     `fun s t => ...` reuses section variable names `{s t : MySet α}`!
+  let chunk1Src :=
+    "structure MySet (α : Type) where\n" ++
+    "  pred : α → Prop\n" ++
+    "class MyUnion (γ : Type) where\n" ++
+    "  uop : γ → γ → γ\n" ++
+    "class MyInter (γ : Type) where\n" ++
+    "  iop : γ → γ → γ\n"
+  let (stxC1, _) ← assertOk "parse chunk1Src" (parseModuleWithEnv chunk1Src "<c1>" defaultParserEnv)
+  let envC1 ← assertOk "elab chunk1Src" (elabModuleSyntax stxC1 IxElabEnv.empty true)
+  let chunk2Src :=
+    "variable {α : Type} {s t : MySet α}\n" ++
+    "instance : MyUnion (MySet α) := ⟨fun s t => ⟨fun x => s.pred x ∨ t.pred x⟩⟩\n"
+  let (stxC2, _) ← assertOk "parse chunk2Src" (parseModuleWithEnv chunk2Src "<c2>" defaultParserEnv)
+  let envC2 ← assertOk "elab chunk2Src (anon inst 1)" (elabModuleSyntax stxC2 envC1 true)
+  let chunk3Src :=
+    "variable {α : Type} {s t : MySet α}\n" ++
+    "instance : MyInter (MySet α) := ⟨fun s t => ⟨fun x => s.pred x ∧ t.pred x⟩⟩\n"
+  let (stxC3, _) ← assertOk "parse chunk3Src" (parseModuleWithEnv chunk3Src "<c3>" defaultParserEnv)
+  let envC3 ← assertOk "elab chunk3Src (anon inst 2)" (elabModuleSyntax stxC3 envC2 true)
+  let chunk4Src :=
+    "variable {α : Type} {s t : MySet α}\n" ++
+    "def useBothAnon (a b : MySet α) : MySet α := MyUnion.uop a (MyInter.iop a b)\n"
+  let (stxC4, _) ← assertOk "parse chunk4Src" (parseModuleWithEnv chunk4Src "<c4>" defaultParserEnv)
+  let envC4 ← assertOk "elab chunk4Src (BOTH anon insts survive & have ZERO phantom {s t} params!)"
+    (elabModuleSyntax stxC4 envC3 true)
+  assertTrue "useBothAnon elaborated cleanly" (envC4.contains (Name.simple "useBothAnon"))
+  assertTrue "anon inst 1 (_inst_0) preserved" (envC4.contains (Name.simple "_inst_0"))
+  assertTrue "anon inst 2 disambiguated (_inst_1)" (envC4.contains (Name.simple "_inst_1"))
+
+  -- 9c. `Type*` universe generalization, `class ... extends` local parent BFS, `abbrev` carrier
+  --     unfolding (`unfoldAbbrevHeadName?`), multi-base `{ b1, b2 with }`, numeric `.1`/`.2` on
+  --     implicit `Iff`, and `dottedSelfRec`!
+  let p3CoreSrc :=
+    "class SemiA (α : Type*) where\n" ++
+    "  opA : α → α\n" ++
+    "class MonA (α : Type*) extends SemiA α where\n" ++
+    "  unitA : α\n" ++
+    "def useParentBfs {α : Type*} [MonA α] (x : α) : α := SemiA.opA x\n" ++
+    "structure CarrierBox (α : Type) where\n" ++
+    "  item : α\n" ++
+    "class BoxTag (γ : Type) where\n" ++
+    "  tagVal : γ → Nat\n" ++
+    "instance instBoxTagCarrier {α : Type} : BoxTag (CarrierBox α) := ⟨fun _ => 42⟩\n" ++
+    "abbrev CarrierAlias (α : Type) := CarrierBox α\n" ++
+    "def useAbbrevInst {α : Type} (x : CarrierAlias α) : Nat := BoxTag.tagVal x\n" ++
+    "structure Base1 where\n" ++
+    "  f1 : Nat\n" ++
+    "structure Base2 where\n" ++
+    "  f2 : Nat\n" ++
+    "structure Combined extends Base1, Base2 where\n" ++
+    "  f3 : Nat\n" ++
+    "def mkCombined (b1 : Base1) (b2 : Base2) : Combined := { b1, b2 with f3 := 3 }\n" ++
+    "theorem iffImp {P Q : Prop} (h : P ↔ Q) : P → Q := h.1\n" ++
+    "def MyRec.countdown (n : Nat) : Nat :=\n" ++
+    "  match n with\n" ++
+    "  | 0 => 0\n" ++
+    "  | k + 1 => countdown k\n"
+  let (stxP3, _) ← assertOk "parse p3CoreSrc" (parseModuleWithEnv p3CoreSrc "<p3core>" defaultParserEnv)
+  let envP3 ← assertOk "elab p3CoreSrc (Type*, parent BFS, abbrev inst, multi-base, .1, dottedSelfRec)"
+    (elabModuleSyntax stxP3 IxElabEnv.empty true)
+  assertTrue "useParentBfs elaborated" (envP3.contains (Name.simple "useParentBfs"))
+  assertTrue "useAbbrevInst elaborated" (envP3.contains (Name.simple "useAbbrevInst"))
+  assertTrue "mkCombined elaborated" (envP3.contains (Name.simple "mkCombined"))
+  assertTrue "iffImp elaborated" (envP3.contains (Name.simple "iffImp"))
+  assertTrue "MyRec.countdown elaborated via dottedSelfRec" (envP3.contains (Name.mkStr2 "MyRec" "countdown"))
+
+  -- 9d. `isDefEqPureBudget` Nat.succ ↔ .lit + structure-η + `unfoldAbbrevHeadName?` unit check
+  let twoLit := _root_.Ix.Frontend.Expr.mkNatLit 2
+  let twoSucc := _root_.Ix.Frontend.Expr.mkApp
+    (_root_.Ix.Frontend.Expr.mkConst (Name.mkStr2 "Nat" "succ") #[])
+    (_root_.Ix.Frontend.Expr.mkApp
+      (_root_.Ix.Frontend.Expr.mkConst (Name.mkStr2 "Nat" "succ") #[])
+      (_root_.Ix.Frontend.Expr.mkConst (Name.mkStr2 "Nat" "zero") #[]))
+  let (litEq, _) := Ix.Frontend.Elab.isDefEqPure {} { env := envP3 } 32 twoLit twoSucc
+  assertTrue "isDefEqPure equates Nat literal 2 with Nat.succ (Nat.succ Nat.zero)" litEq
+  assertTrue "unfoldAbbrevHeadName? unfolds CarrierAlias -> CarrierBox"
+    (Ix.Frontend.Elab.unfoldAbbrevHeadName? envP3 4 (Name.simple "CarrierAlias") == some (Name.simple "CarrierBox"))
+
+  -- 9e. Dependent untyped binder MVar instantiation before De Bruijn abstraction (`mkForallFVars`):
+  --     `∀ a b, p a b` where `b : ?Tb := β a` MUST contain ZERO dangling `.fvar`s!
+  let depSrc :=
+    "variable {α : Sort*} {β : α → Sort*}\n" ++
+    "theorem dep_forall2_imp {p q : ∀ a, β a → Prop} (h : ∀ a b, p a b → q a b) :\n" ++
+    "    (∀ a b, p a b) → ∀ a b, q a b := fun hp a b => h a b (hp a b)\n"
+  let (stxDep, _) ← assertOk "parse depSrc" (parseModuleWithEnv depSrc "<dep>" defaultParserEnv)
+  let envDep ← assertOk "elab depSrc (dependent untyped ∀ a b)" (elabModuleSyntax stxDep IxElabEnv.empty true)
+  match envDep.find? (Name.simple "dep_forall2_imp") with
+  | some (.thmInfo tv) =>
+    let rec hasAnyFVar : Nat → Ix.Expr → Bool
+      | 0, _ => false
+      | k + 1, e => match e with
+        | .fvar _ _ => true
+        | .app f a _ => hasAnyFVar k f || hasAnyFVar k a
+        | .lam _ t b _ _ => hasAnyFVar k t || hasAnyFVar k b
+        | .forallE _ t b _ _ => hasAnyFVar k t || hasAnyFVar k b
+        | .letE _ t v b _ _ => hasAnyFVar k t || hasAnyFVar k v || hasAnyFVar k b
+        | .proj _ _ s _ => hasAnyFVar k s
+        | .mdata _ x _ => hasAnyFVar k x
+        | _ => false
+    assertTrue "dep_forall2_imp type has ZERO dangling fvars" (!hasAnyFVar 256 tv.cnst.type)
+    assertTrue "dep_forall2_imp value has ZERO dangling fvars" (!hasAnyFVar 256 tv.value)
+  | _ => throw <| IO.userError "FAIL: dep_forall2_imp missing"
+
+  -- 9f. Generalized dot-notation on dotted local-variable identifiers with non-first receiver slot
+  --     AND pre-unify lookahead typing untyped lambda arguments (`s.myFilter (fun x => ...)`!)
+  let dotGenSrc :=
+    "structure MyBag (α : Type) where\n" ++
+    "  head : α\n" ++
+    "def MyBag.myFilter {α : Type} (p : α → Prop) (b : MyBag α) : MyBag α := b\n" ++
+    "theorem bag_filter_id {α : Type} (b : MyBag α) (p : α → Prop) :\n" ++
+    "    b.myFilter p = b := Eq.refl b\n" ++
+    "theorem bag_filter_lam {α : Type} (b : MyBag α) :\n" ++
+    "    (b.myFilter fun x => x = x) = b := Eq.refl b\n"
+  let (stxDotGen, _) ← assertOk "parse dotGenSrc" (parseModuleWithEnv dotGenSrc "<dotgen>" defaultParserEnv)
+  let envDotGen ← assertOk "elab dotGenSrc (non-first receiver dotted local ident + pre-unify lambda)"
+    (elabModuleSyntax stxDotGen IxElabEnv.empty true)
+  assertTrue "bag_filter_id elaborated" (envDotGen.contains (Name.simple "bag_filter_id"))
+  assertTrue "bag_filter_lam elaborated" (envDotGen.contains (Name.simple "bag_filter_lam"))
+
 def runAll : IO Unit := do
   testVisibilityModelAndRealizeConst
   testImportManifestV2RoundTripAndValidation
@@ -1065,7 +1238,8 @@ def runAll : IO Unit := do
   testP2CElaboratorBugFixes
   testMetaIrBridgeLiveHost
   testImportBridgeEndToEnd
-  IO.println "OK Tests.Ix.ElabV2Tests: all positive & adversarial Tier-1, Visibility, ImportManifestV2, safe set_option, P2-C fixes, MetaIrBridge, ImportBridge, and Defense 1-5 tests passed"
+  testPhase3HillClimbFeatures
+  IO.println "OK Tests.Ix.ElabV2Tests: all positive & adversarial Tier-1, Visibility, ImportManifestV2, safe set_option, P2-C fixes, MetaIrBridge, ImportBridge, Phase 3 P3-A, and Defense 1-5 tests passed"
 
 end Tests.Ix.ElabV2Tests
 

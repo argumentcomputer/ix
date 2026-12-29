@@ -193,17 +193,25 @@ private def analyzeLeanType (fuel : Nat) (ty : Lean.Expr) :
         (clsAcc, allImp, retHead?)
   go fuel ty [] true
 
-/-- True if `nm` looks like a compiler/aux/recursor/equational name that should not be
-    registered as a typeclass instance. -/
+/-- True if `nm` looks like a compiler/aux/recursor/equational or non-instance conversion name
+    that should NOT be registered as a global typeclass instance (e.g. `leOfOrd`/`Ord.toLE`,
+    which hijack `LE`/`LT`/`Max`/`Min` goals with unsolvable `Ord` subgoals!). -/
 private def isSkippedInstName (nm : Lean.Name) : Bool :=
   if Lean.isPrivateName nm then true
   else
     let last := leanNameLastStr nm
+    let full := nm.toString
     last.isEmpty ||
     last.startsWith "_" ||
     last == "mk" || last == "rec" || last == "recOn" || last == "casesOn" ||
     last == "noConfusion" || last == "noConfusionType" || last == "below" ||
     last == "brecOn" || last == "binductionOn" || last == "sizeOf_spec" ||
+    last == "leOfOrd" || last == "ltOfOrd" || last == "beqOfOrd" || last == "ofOrd" ||
+    full == "Ord.toLE" || full == "Ord.toLT" || full == "Ord.toMax" || full == "Ord.toMin" ||
+    full == "LE.ofOrd" || full == "LT.ofOrd" ||
+    (full.startsWith "AddGroupSeminorm." && last.startsWith "to") ||
+    (full.startsWith "GroupSeminorm." && last.startsWith "to") ||
+    (full.startsWith "Seminorm." && last.startsWith "to") ||
     last.startsWith "eq_" || last.endsWith ".inj" || last.endsWith "_inj" ||
     last.endsWith ".injEq" || last.startsWith "match_"
 
@@ -318,7 +326,26 @@ private def extractFileSeeds (src : String) : Array String × Array Lean.Name :=
     ("∑", ["Finset.sum"]), ("∏", ["Finset.prod"]),
     ("⨆", ["iSup"]), ("⨅", ["iInf"]), ("⋃", ["Set.iUnion"]), ("⋂", ["Set.iInter"]),
     ("•", ["HSMul.hSMul", "SMul.smul"]), ("∘", ["Function.comp"]),
-    ("𝓝", ["nhds"]), ("π", ["Real.pi"])
+    ("𝓝", ["nhds"]), ("π", ["Real.pi"]),
+    ("→*", ["MonoidHom"]), ("→+", ["AddMonoidHom"]), ("→+*", ["RingHom"]),
+    ("→ₙ*", ["MulHom"]), ("→ₙ+", ["AddHom"]), ("→o", ["OrderHom"]), ("→ₜ", ["ContinuousMap"]),
+    ("→ₗ", ["LinearMap"]), ("→ₛₗ", ["LinearMap"]), ("→L", ["ContinuousLinearMap"]),
+    ("→SL", ["ContinuousLinearMap"]), ("→ₐ", ["AlgHom"]),
+    ("≃*", ["MulEquiv"]), ("≃+", ["AddEquiv"]), ("≃+*", ["RingEquiv"]),
+    ("≃ₗ", ["LinearEquiv"]), ("≃ₛₗ", ["LinearEquiv"]), ("≃o", ["OrderIso"]),
+    ("↪o", ["OrderEmbedding"]), ("≃ᵃ", ["AffineEquiv"]), ("→ᴬ", ["ContinuousAffineMap"]),
+    ("^[", ["Nat.iterate"]), ("∃!", ["ExistsUnique"]),
+    ("ω", ["Ordinal.omega0"]), ("ℵ₀", ["Cardinal.aleph0"]),
+    ("𝟭", ["CategoryTheory.Functor.id"]), ("𝟙", ["CategoryTheory.CategoryStruct.id"]),
+    ("⟶", ["Quiver.Hom"]), ("⥤", ["CategoryTheory.Functor"]),
+    ("≫", ["CategoryTheory.CategoryStruct.comp", "PartialEquiv.trans", "OpenPartialHomeomorph.trans"]),
+    ("⋙", ["CategoryTheory.Functor.comp"]),
+    ("‖₊", ["NNNorm.nnnorm"]), ("×ℂ", ["Complex.reProdIm"]),
+    ("→ₗ⁅", ["LieHom"]), ("≃ₗ⁅", ["LieEquiv"]),
+    ("ᶜ", ["HasCompl.compl", "Compl.compl"]), ("ᵒᵖ", ["Opposite.op"]), ("ᵐᵒᵖ", ["MulOpposite.op"]),
+    (">>>", ["HShiftRight.hShiftRight"]), ("<<<", ["HShiftLeft.hShiftLeft"]),
+    ("∈", ["Membership.mem"]), ("∉", ["Membership.mem", "Not"]),
+    ("∤", ["Dvd.dvd", "Not"])
   ]
   for (sym, targets) in unicodeAliasChecks do
     if (stripped.splitOn sym).length > 1 then
@@ -368,11 +395,17 @@ private def extractFileSeeds (src : String) : Array String × Array Lean.Name :=
           let clean := t.replace "(" "" |>.replace ")" "" |>.replace "," ""
           if !clean.isEmpty && clean != "scoped" then
             let nm := parseLeanName clean
+            let prevArr := nsArr
             let (s1, a1) := addNs nm nsSet nsArr
             nsSet := s1; nsArr := a1
             if let top :: _ := nsStack then
               let (s2, a2) := addNs (top ++ nm) nsSet nsArr
               nsSet := s2; nsArr := a2
+            -- Pairwise relative `open` composition (`open CategoryTheory Limits` → `CategoryTheory.Limits`)!
+            for prevNs in prevArr.extract 0 (min prevArr.size 16) do
+              if !prevNs.isAnonymous && prevNs != nm then
+                let (s3, a3) := addNs (prevNs ++ nm) nsSet nsArr
+                nsSet := s3; nsArr := a3
     | _ => pure ()
   return (ids, nsArr)
 
@@ -396,6 +429,11 @@ private def coreImportedSeedNames : Array Lean.Name := #[
   `Coe, `Coe.coe, `CoeT, `CoeT.coe, `CoeTC, `CoeTC.coe, `CoeHTCT, `CoeHTCT.coe,
   `CoeOut, `CoeOut.coe, `CoeHead, `CoeTail, `CoeDep, `CoeFun, `CoeFun.coe, `CoeSort, `CoeSort.coe,
   `DFunLike, `DFunLike.coe, `FunLike, `FunLike.coe,
+  `SetLike, `SetLike.coe, `SetLike.instCoeSortType, `SetLike.instCoeTCSet,
+  `NatCast, `NatCast.natCast, `Nat.cast, `IntCast, `IntCast.intCast, `Int.cast,
+  `instOfNatAtLeastTwo, `Nat.AtLeastTwo, `NeZero, `Nat.instNeZeroSucc, `Fintype, `Fin.fintype,
+  `WithTop, `WithBot, `WithTop.coe, `WithBot.coe,
+  `Classical.decPred, `Classical.decRel, `Classical.decEq, `Classical.dec,
   `outParam, `semiOutParam, `optParam, `autoParam, `id, `Function.comp, `Function.const,
   `OfNat, `OfNat.ofNat, `instOfNatNat, `Zero.toOfNat0, `One.toOfNat1,
   `instHAdd, `instHSub, `instHMul, `instHDiv, `instHMod, `instHPow, `instHSMul, `instPowNat,
@@ -412,11 +450,25 @@ private def coreImportedSeedNames : Array Lean.Name := #[
   `Pow, `Pow.pow, `Neg, `Neg.neg, `Inv, `Inv.inv, `Zero, `Zero.zero, `One, `One.one,
   `LE, `LE.le, `LT, `LT.lt, `GE, `GE.ge, `GT, `GT.gt, `BEq, `BEq.beq,
   `Membership, `Membership.mem, `HasSubset, `HasSubset.Subset, `HasSSubset, `HasSSubset.SSubset,
+  `UsesSetNotationForOrder,
   `Union, `Union.union, `Inter, `Inter.inter, `SDiff, `SDiff.sdiff,
   `EmptyCollection, `EmptyCollection.emptyCollection, `Singleton, `Singleton.singleton,
   `Insert, `Insert.insert, `Bot, `Bot.bot, `Top, `Top.top, `Min, `Min.min, `Max, `Max.max,
-  `Dvd, `Dvd.dvd, `Complement, `Complement.complement, `HasEquiv, `HasEquiv.Equiv,
-  `Set, `Set.image, `Set.preimage, `Equiv, `Function.Embedding, `Classical.propDecidable,
+  `Dvd, `Dvd.dvd, `Complement, `Complement.complement, `HasCompl, `HasCompl.compl,
+  `Compl, `Compl.compl, `InfSet, `InfSet.sInf, `SupSet, `SupSet.sSup,
+  `Opposite, `Opposite.op, `MulOpposite, `MulOpposite.op,
+  `Finset.sum, `Finset.prod, `Finset.univ, `Set.iUnion, `Set.iInter, `iSup, `iInf,
+  `Std.Refl.refl, `Std.Symm.symm, `Std.Irrefl.irrefl, `Std.Asymm.asymm,
+  `HasEquiv, `HasEquiv.Equiv,
+  `Set, `Set.setOf, `setOf, `Set.univ, `Set.image, `Set.preimage, `ExistsUnique,
+  `Equiv, `Function.Embedding, `Function.onFun, `CanLift,
+  `Dist, `Dist.dist, `Norm, `Norm.norm, `NNNorm, `NNNorm.nnnorm,
+  `LinearMap, `LinearEquiv, `RingHom, `RingHom.id, `RingHomClass.toRingHom, `RingEquiv, `MonoidHom, `AddMonoidHom,
+  `MulEquiv, `AddEquiv, `OrderHom, `OrderIso, `ContinuousMap, `LieHom, `LieEquiv,
+  `SemilinearMapClass, `LinearMapClass, `RingHomClass, `MonoidHomClass, `EquivLike,
+  `CategoryTheory.Functor.id, `CategoryTheory.CategoryStruct.id,
+  `CategoryTheory.Functor, `CategoryTheory.CategoryStruct.comp, `CategoryTheory.Functor.comp,
+  `Quiver.Hom, `Classical.propDecidable,
   `Classical.choice, `propext, `Quot, `Quot.mk, `Quot.lift, `Quot.ind, `Quot.sound,
   `funext, `congrArg, `congrFun, `congr, `absurd, `mt, `not_not, `of_eq_true, `eq_true, `eq_false,
   `if_pos, `if_neg, `ite_true, `ite_false, `and_true, `true_and, `and_false, `false_and,
@@ -576,6 +628,19 @@ private def instanceReturnRelevant (visited : Std.HashSet Lean.Name) (ty : Lean.
         allKnown := false
   return (!hasAnyConst) || allKnown
 
+/-- True if `ty`'s return arguments mention at least one file-specific carrier type in `targets`. -/
+private def instanceMentionsAny (targets : Std.HashSet Lean.Name) (ty : Lean.Expr) : Bool := Id.run do
+  let rec peel : Nat → Lean.Expr → Lean.Expr
+    | 0, e => e
+    | f + 1, .mdata _ inner => peel f inner
+    | f + 1, .forallE _ _ b _ => peel f b
+    | _, e => e
+  let ret := peel 64 ty
+  for a in ret.getAppArgs do
+    for c in a.getUsedConstants do
+      if targets.contains c then return true
+  return false
+
 /-- Build a minimal deterministic `RoleTableV6` byte buffer for self-authenticating
     `ImportManifestV2` snapshot verification in `--with-imports` mode. -/
 private def mkHarnessRoleTableBytes : Except String ByteArray := do
@@ -655,12 +720,36 @@ private def loadImportsForFile (cacheRef : IO.Ref (Option CachedLeanEnv))
   for c in coreImportedSeedNames do
     let (v1, w1, d1) := pushConst c false visited work directSeeds
     visited := v1; work := w1; directSeeds := d1
+  -- Exclude only primitive Init types from `fileSpecificNames` (KEEP `Set`, `Finset`, `WithTop`,
+  -- `WithBot`, `Ordinal`, `Cardinal`, `Complex`, `Real`, `NNReal`, `Submodule`, `Ideal`, `Fin`!)
+  let primitiveExcludeSet : Std.HashSet Lean.Name :=
+    #[`Prop, `Sort, `Type, `True, `False, `Eq, `Ne, `HEq, `And, `Or, `Iff, `Not,
+      `Nat, `Int, `Bool, `Char, `String, `Unit, `PUnit, `Empty, `PEmpty,
+      `Prod, `PProd, `Sum, `PSum, `Option, `List, `Array, `Subtype, `Sigma, `PSigma,
+      `Decidable, `Inhabited, `BEq].foldl (fun s n => s.insert n) {}
+  let mut fileSpecificNames : Std.HashSet Lean.Name := {}
+  let mut exportAliasArr : Array (Ix.Name × Ix.Name) := #[]
+  let mut seenAliases : Std.HashSet Lean.Name := {}
   for tok in fileTokens do
     let relNm := parseLeanName tok
     for ns in nsPrefixes do
       let cand := if ns.isAnonymous then relNm else ns ++ relNm
       let (v1, w1, d1) := pushConst cand true visited work directSeeds
+      if v1.contains cand && !primitiveExcludeSet.contains cand then
+        fileSpecificNames := fileSpecificNames.insert cand
       visited := v1; work := w1; directSeeds := d1
+      -- Also resolve Lean 4 `export` aliases (`dist` → `Dist.dist`, `norm` → `Norm.norm`,
+      -- `decide` → `Decidable.decide`, `default` → `Inhabited.default`, `min` → `Min.min`, etc.)!
+      let aliases := Lean.getAliases leanEnv cand false
+      if !aliases.isEmpty then
+        for target in aliases.take 4 do
+          let (v2, w2, d2) := pushConst target true visited work directSeeds
+          visited := v2; work := w2; directSeeds := d2
+        if !seenAliases.contains cand then
+          if let some bestTarget := aliases.head? then
+            if visited.contains bestTarget then
+              seenAliases := seenAliases.insert cand
+              exportAliasArr := exportAliasArr.push (fastNameS cand, fastNameS bestTarget)
   -- 3. Demand-driven BFS transitive closure over types, structures, inductives & reducible defs
   let mut headIdx : Nat := 0
   let maxIters := maxConsts * 2
@@ -730,17 +819,15 @@ private def loadImportsForFile (cacheRef : IO.Ref (Option CachedLeanEnv))
             visited := v1; work := w1; directSeeds := d1
             dotAdded := dotAdded + 1
   for i in [0 : dotBaseWorkSize] do
-    if dotAdded < 300 && visited.size < maxConsts + 450 then
+    if dotAdded < 400 && visited.size < maxConsts + 550 then
       let typeNm := work[i]!
       let isDotBase : Bool := match leanEnv.find? typeNm with
         | some (.inductInfo _) => true
-        | some (.defnInfo dv) =>
-          (match dv.hints with | .abbrev => true | _ => false) ||
-          typeNm == `Set || typeNm == `Function
+        | some (.defnInfo _) => true
         | _ => false
       if isDotBase then
         for fld in shortFieldToks do
-          if dotAdded < 300 && visited.size < maxConsts + 450 then
+          if dotAdded < 400 && visited.size < maxConsts + 550 then
             let cand := typeNm.str fld
             if !visited.contains cand then
               if (leanEnv.find? cand).isSome then
@@ -759,26 +846,122 @@ private def loadImportsForFile (cacheRef : IO.Ref (Option CachedLeanEnv))
         if visited.size < maxConsts + 650 then
           let (v1, w1, d1) := pushConst dep false visited work directSeeds
           visited := v1; work := w1; directSeeds := d1
+  -- 3c. Auto-register root `export` aliases for field projections of reachable imported classes
+  --     (`Dist.dist` → `dist`, `Norm.norm` → `norm`, `InfSet.sInf` → `sInf`, `SupSet.sSup` → `sSup`,
+  --      `Min.min` → `min`, `Max.max` → `max`, `Ord.compare` → `compare`, `Insert.insert` → `insert`,
+  --      `Decidable.decide` → `decide`, `Inhabited.default` → `default`, etc.)!
+  --     Avoids needing `Lean.importModules loadExts:=true` (zero extra RAM!).
+  let fileTokSet : Std.HashSet String := fileTokens.foldl (fun s t => s.insert t) {}
+  let stdExportMap : List (String × Lean.Name) := [
+    ("dist", `Dist.dist), ("edist", `EDist.edist), ("norm", `Norm.norm),
+    ("nnnorm", `NNNorm.nnnorm), ("enorm", `ENorm.enorm),
+    ("sInf", `InfSet.sInf), ("sSup", `SupSet.sSup),
+    ("min", `Min.min), ("max", `Max.max), ("compare", `Ord.compare),
+    ("decide", `Decidable.decide), ("default", `Inhabited.default),
+    ("insert", `Insert.insert), ("singleton", `Singleton.singleton),
+    ("emptyCollection", `EmptyCollection.emptyCollection),
+    ("compl", `HasCompl.compl), ("compl", `Compl.compl),
+    ("symm", `Std.Symm.symm), ("refl", `Std.Refl.refl),
+    ("irrefl", `Std.Irrefl.irrefl), ("asymm", `Std.Asymm.asymm),
+    ("setOf", `Set.setOf), ("univ", `Set.univ), ("onFun", `Function.onFun),
+    ("some", `Option.some), ("none", `Option.none),
+    ("inl", `Sum.inl), ("inr", `Sum.inr), ("succ", `Nat.succ), ("zero", `Nat.zero)
+  ]
+  for (shortStr, targetNm) in stdExportMap do
+    if fileTokSet.contains shortStr then
+      let shortLn := Lean.Name.mkSimple shortStr
+      if !seenAliases.contains shortLn && (leanEnv.find? shortLn).isNone then
+        if (leanEnv.find? targetNm).isSome then
+          let (v1, w1, d1) := pushConst targetNm true visited work directSeeds
+          visited := v1; work := w1; directSeeds := d1
+          seenAliases := seenAliases.insert shortLn
+          exportAliasArr := exportAliasArr.push (fastNameS shortLn, fastNameS targetNm)
+  for nm in work do
+    if cached.classSet.contains nm then
+      if let some si := Lean.getStructureInfo? leanEnv nm then
+        for fi in si.fieldInfo do
+          let fldStr := leanNameLastStr fi.fieldName
+          if !fldStr.isEmpty && !fldStr.startsWith "to" && fileTokSet.contains fldStr then
+            let shortLn := Lean.Name.mkSimple fldStr
+            if !seenAliases.contains shortLn && (leanEnv.find? shortLn).isNone then
+              if (leanEnv.find? fi.projFn).isSome then
+                let (v1, w1, d1) := pushConst fi.projFn false visited work directSeeds
+                visited := v1; work := w1; directSeeds := d1
+                seenAliases := seenAliases.insert shortLn
+                exportAliasArr := exportAliasArr.push (fastNameS shortLn, fastNameS fi.projFn)
   -- 4. Pull relevant typeclass instances for every reachable class in `visited`!
   --    Prioritize core bridge instances (`instHMul`, `instHAdd`, `instHPow`, `One.toOfNat1`,
   --    `Zero.toOfNat0`, `to<Parent>` subobject projections) FIRST so they are never truncated!
   let mut importedInstEntries : Array InstanceEntry := #[]
   let mut addedInstNames : Std.HashSet Lean.Name := {}
   let mut instAdded : Nat := 0
-  let maxInstsTotal : Nat := 900
+  let maxInstsTotal : Nat := 2200
   let visitedSnapshot := visited
   -- 4a. Core algebraic/heterogeneous bridge instances & parent subobject projections already in `visited`
   let priorityBridgeInsts : Array (Lean.Name × Lean.Name) := #[
     (`instHAdd, `HAdd), (`instHSub, `HSub), (`instHMul, `HMul), (`instHDiv, `HDiv),
     (`instHMod, `HMod), (`instHPow, `HPow), (`instHSMul, `HSMul), (`instPowNat, `Pow),
+    (`Monoid.instPow, `Pow), (`DivInvMonoid.instPow, `Pow),
+    (`AddMonoid.instSMul, `SMul), (`SubNegMonoid.instSMul, `SMul),
+    (`instHShiftLeft, `HShiftLeft), (`instHShiftRight, `HShiftRight),
+    (`instHAnd, `HAnd), (`instHOr, `HOr), (`instHXor, `HXor),
     (`instOfNatNat, `OfNat), (`Zero.toOfNat0, `OfNat), (`One.toOfNat1, `OfNat),
+    (`instOfNatAtLeastTwo, `OfNat), (`Nat.instAtLeastTwoHAddOfNat, `Nat.AtLeastTwo),
+    (`Nat.instNeZeroSucc, `NeZero),
+    (`instOfNat, `OfNat), (`Int.instOfNat, `OfNat), (`Fin.instOfNat, `OfNat),
     (`instAddNat, `Add), (`instSubNat, `Sub), (`instMulNat, `Mul), (`instDivNat, `Div),
     (`instModNat, `Mod), (`instLENat, `LE), (`instLTNat, `LT),
-    (`Classical.propDecidable, `Decidable), (`instDecidableAnd, `Decidable),
-    (`instDecidableOr, `Decidable), (`instDecidableNot, `Decidable),
-    (`instDecidableIff, `Decidable), (`instDecidableTrue, `Decidable),
-    (`instDecidableFalse, `Decidable), (`instDecidableEqNat, `DecidableEq),
-    (`instDecidableLeNat, `Decidable), (`instDecidableLtNat, `Decidable)
+    (`Int.instAdd, `Add), (`Int.instSub, `Sub), (`Int.instMul, `Mul), (`Int.instNeg, `Neg),
+    (`Int.instLEInt, `LE), (`Int.instLTInt, `LT),
+    (`instBEqOfDecidableEq, `BEq),
+    (`List.instMembership, `Membership), (`Set.instMembership, `Membership),
+    (`Finset.instMembership, `Membership), (`Option.instMembership, `Membership),
+    (`List.instInsert, `Insert), (`List.instSingleton, `Singleton), (`List.instEmptyCollection, `EmptyCollection),
+    (`Set.instInsert, `Insert), (`Set.instSingleton, `Singleton), (`Set.instEmptyCollection, `EmptyCollection),
+    (`Set.instSDiff, `SDiff), (`Set.instDistribLattice, `DistribLattice), (`Set.instLE, `LE),
+    (`Set.instBoundedOrder, `BoundedOrder), (`Set.instUsesSetNotationForOrder, `UsesSetNotationForOrder),
+    (`Finset.instInsert, `Insert), (`Finset.instSingleton, `Singleton), (`Finset.instEmptyCollection, `EmptyCollection),
+    (`Finset.instPartialOrder, `PartialOrder), (`Finset.instOrderBot, `OrderBot),
+    (`Finset.instLattice, `Lattice), (`Finset.instMax, `Max), (`Finset.instMin, `Min),
+    (`Finset.instUnion, `Union), (`Finset.instInter, `Inter),
+    (`Finset.instUsesSetNotationForOrder, `UsesSetNotationForOrder),
+    (`Fin.fintype, `Fintype),
+    (`Real.instField, `Field), (`Real.instZero, `Zero), (`Real.instOne, `One),
+    (`Real.instLE, `LE), (`Real.instLT, `LT), (`Real.linearOrder, `LinearOrder),
+    (`Real.normedField, `NormedField), (`Real.pseudoMetricSpace, `PseudoMetricSpace),
+    (`Semiring.toModule, `Module), (`Submodule.instPartialOrder, `PartialOrder),
+    (`Submodule.completeLattice, `CompleteLattice), (`SetLike.instMembership, `Membership),
+    (`Submodule.setLike, `SetLike), (`Submodule.addCommMonoid, `AddCommMonoid),
+    (`Submodule.addCommGroup, `AddCommGroup), (`Submodule.module, `Module),
+    (`Submodule.toAddSubmonoid, `AddSubmonoid), (`AddSubmonoidClass.toAddCommMonoid, `AddCommMonoid),
+    (`SetLike.instCoeSortType, `CoeSort), (`SetLike.instCoeTCSet, `CoeTC),
+    (`Pi.instLE, `LE), (`Pi.instLT, `LT), (`Pi.preorder, `Preorder), (`Pi.partialOrder, `PartialOrder),
+    (`Pi.instCompl, `Compl), (`Prop.instCompl, `Compl), (`Set.instCompl, `Compl),
+    (`Pi.instHasCompl, `HasCompl), (`Prop.instHasCompl, `HasCompl), (`Set.instHasCompl, `HasCompl),
+    (`Ordinal.instLinearOrder, `LinearOrder), (`Ordinal.partialOrder, `PartialOrder),
+    (`Cardinal.linearOrder, `LinearOrder), (`Cardinal.partialOrder, `PartialOrder), (`Cardinal.instLE, `LE),
+    (`WithTop.top, `Top), (`WithBot.bot, `Bot),
+    (`WithTop.coe, `Coe), (`WithBot.coe, `Coe),
+    (`WithTop.instInfSet, `InfSet), (`WithTop.instSupSet, `SupSet),
+    (`WithBot.instInfSet, `InfSet), (`WithBot.instSupSet, `SupSet),
+    (`NNReal.instSemiring, `Semiring), (`NNReal.instCommSemiring, `CommSemiring),
+    (`NNReal.instLinearOrder, `LinearOrder), (`NNReal.instDiv, `Div),
+    (`Equiv.instCoeFun, `CoeFun), (`Function.Embedding.instFunLike, `FunLike),
+    (`ContinuousLinearMap.funLike, `DFunLike), (`ContinuousLinearMap.funLike, `FunLike),
+    (`ContinuousLinearMap.zero, `Zero),
+    (`List.instInsertOfDecidableEq_mathlib, `Insert), (`List.instHasSubset, `HasSubset),
+    (`List.instAlternativeMonad_mathlib, `AlternativeMonad),
+    (`LinearMap.instFunLike, `FunLike), (`RingHom.instFunLike, `FunLike),
+    (`MonoidHom.instFunLike, `FunLike), (`AddMonoidHom.instFunLike, `FunLike),
+    (`OrderHom.instFunLike, `FunLike), (`ContinuousMap.instFunLike, `FunLike),
+    (`instCoeT, `CoeT), (`instCoeHTCT, `CoeHTCT), (`instCoeHTC, `CoeHTC),
+    (`instCoeTC, `CoeTC), (`instCoeOut, `CoeOut),
+    (`DFunLike.instCoeFunForAll, `CoeFun), (`FunLike.instCoeFunForAll, `CoeFun),
+    (`Classical.propDecidable, `Decidable), (`Classical.dec, `Decidable),
+    (`Classical.decPred, `DecidablePred), (`Classical.decRel, `DecidableRel), (`Classical.decEq, `DecidableEq),
+    (`instDecidableAnd, `Decidable), (`instDecidableOr, `Decidable), (`instDecidableNot, `Decidable),
+    (`instDecidableIff, `Decidable), (`instDecidableTrue, `Decidable), (`instDecidableFalse, `Decidable),
+    (`instDecidableEqNat, `DecidableEq), (`instDecidableLeNat, `Decidable), (`instDecidableLtNat, `Decidable)
   ]
   for (instNm, clsNm) in priorityBridgeInsts do
     if !addedInstNames.contains instNm then
@@ -816,7 +999,34 @@ private def loadImportsForFile (cacheRef : IO.Ref (Option CachedLeanEnv))
               }
               addedInstNames := addedInstNames.insert pi.projFn
               instAdded := instAdded + 1
-  -- 4c. Remaining relevant class instances up to `maxInstsTotal`
+  -- 4c-1. Pass 1: File-specific carrier instances FIRST! Guarantees instances for carriers
+  --       actually mentioned in `src` (e.g. `Finset`, `Ordinal`, `Cardinal`, `Submodule`, `Complex`,
+  --       `WithTop`, `NNReal`, `FreeMonoid`, `LinearMap`, `Scheme`, `Fin`) are NEVER starved out
+  --       by generic `Nat`/`Bool`/`Prod`/`Option` instances!
+  for nm in work do
+    if cached.classSet.contains nm && instAdded < maxInstsTotal then
+      let cands := cached.instsByClass.getD nm #[]
+      let mut perClass : Nat := 0
+      for instNm in cands do
+        if perClass < 32 && instAdded < maxInstsTotal && !addedInstNames.contains instNm then
+          if let some ici := leanEnv.find? instNm then
+            if instanceMentionsAny fileSpecificNames ici.type &&
+               instanceReturnRelevant visitedSnapshot ici.type then
+              let (v1, w1, d1) := pushConst instNm false visited work directSeeds
+              visited := v1; work := w1; directSeeds := d1
+              for dep in ici.type.getUsedConstants do
+                if visited.size < maxConsts + 1400 then
+                  let (v2, w2, d2) := pushConst dep false visited work directSeeds
+                  visited := v2; work := w2; directSeeds := d2
+              importedInstEntries := importedInstEntries.push {
+                instName := fastNameS instNm
+                className := fastNameS nm
+                prio := 1000
+              }
+              addedInstNames := addedInstNames.insert instNm
+              perClass := perClass + 1
+              instAdded := instAdded + 1
+  -- 4c-2. Pass 2: Remaining relevant blanket/core class instances up to `maxInstsTotal`
   for nm in work do
     if cached.classSet.contains nm && instAdded < maxInstsTotal then
       let cands := cached.instsByClass.getD nm #[]
@@ -828,7 +1038,7 @@ private def loadImportsForFile (cacheRef : IO.Ref (Option CachedLeanEnv))
               let (v1, w1, d1) := pushConst instNm false visited work directSeeds
               visited := v1; work := w1; directSeeds := d1
               for dep in ici.type.getUsedConstants do
-                if visited.size < maxConsts + 1000 then
+                if visited.size < maxConsts + 1400 then
                   let (v2, w2, d2) := pushConst dep false visited work directSeeds
                   visited := v2; work := w2; directSeeds := d2
               importedInstEntries := importedInstEntries.push {
@@ -839,11 +1049,59 @@ private def loadImportsForFile (cacheRef : IO.Ref (Option CachedLeanEnv))
               addedInstNames := addedInstNames.insert instNm
               perClass := perClass + 1
               instAdded := instAdded + 1
+  -- 4d. Post-instance superclass & structure closure: scan ALL classes/structures in `work`
+  --     (including those pushed near the end of Step 3 BFS as well as newly added by `4a`/`4b`/`4c`),
+  --     transitively loading their constructors (`*.mk`) and `parentInfo` superclass projections
+  --     (`toPreorder`, `toLE`, `toMax`, `toMin`, `toAddMonoidWithOne`, `toNatCast`) so `structTable`
+  --     and O(1) superclass BFS always have the COMPLETE chain!
+  let mut postHead : Nat := 0
+  let mut postIter : Nat := 0
+  let postCap : Nat := maxConsts + 2600
+  while postHead < work.size && visited.size < postCap && postIter < 8000 do
+    let nm := work[postHead]!
+    postHead := postHead + 1
+    postIter := postIter + 1
+    if let some ci := leanEnv.find? nm then
+      match ci with
+      | .inductInfo iv =>
+        for c in iv.ctors do
+          if visited.size < postCap then
+            let (v1, w1, d1) := pushConst c false visited work directSeeds
+            visited := v1; work := w1; directSeeds := d1
+        if let some si := Lean.getStructureInfo? leanEnv nm then
+          for fi in si.fieldInfo do
+            if visited.size < postCap then
+              let (v1, w1, d1) := pushConst fi.projFn false visited work directSeeds
+              visited := v1; work := w1; directSeeds := d1
+          for pi in si.parentInfo do
+            if visited.size < postCap then
+              let (v1, w1, d1) := pushConst pi.structName false visited work directSeeds
+              visited := v1; work := w1; directSeeds := d1
+              let (v2, w2, d2) := pushConst pi.projFn false visited work directSeeds
+              visited := v2; work := w2; directSeeds := d2
+              if cached.classSet.contains pi.structName && !addedInstNames.contains pi.projFn then
+                importedInstEntries := importedInstEntries.push {
+                  instName := fastNameS pi.projFn
+                  className := fastNameS pi.structName
+                  prio := 1000
+                }
+                addedInstNames := addedInstNames.insert pi.projFn
+      | .ctorInfo cv =>
+        for dep in cv.type.getUsedConstants do
+          if visited.size < postCap then
+            let (v1, w1, d1) := pushConst dep false visited work directSeeds
+            visited := v1; work := w1; directSeeds := d1
+      | .defnInfo dv =>
+        if (leanNameLastStr nm).startsWith "to" then
+          for dep in dv.type.getUsedConstants do
+            if visited.size < postCap then
+              let (v1, w1, d1) := pushConst dep false visited work directSeeds
+              visited := v1; work := w1; directSeeds := d1
+      | _ => pure ()
   -- 5. Convert collected closure into `Array Ix.ConstantInfo`, `VisibilityEnv`, and `ImportedMetadata`
   let mut ixConstArr : Array Ix.ConstantInfo := #[]
   let mut visEntries : List VisibilityEntry := []
   let mut classNamesIx : List Ix.Name := []
-  let mut structInfosIx : List StructInfo := []
   let mut manifestSample : Array (Ix.ConstantInfo × VisibilityEntry) := #[]
   let directSet : Std.HashSet Lean.Name :=
     directSeeds.foldl (fun acc n => acc.insert n) {}
@@ -858,28 +1116,10 @@ private def loadImportsForFile (cacheRef : IO.Ref (Option CachedLeanEnv))
         manifestSample := manifestSample.push (ixCi, ve)
       if cached.classSet.contains nm then
         classNamesIx := ixNm :: classNamesIx
-      if let some si := Lean.getStructureInfo? leanEnv nm then
-        if let .inductInfo iv := ci then
-          let ctorNm := match iv.ctors with | c :: _ => fastNameS c | [] => Name.mkAnon
-          let mut fArr : Array StructFieldInfo := #[]
-          for idx in [0 : si.fieldInfo.size] do
-            let fi := si.fieldInfo[idx]!
-            fArr := fArr.push {
-              fieldName := fastNameS fi.fieldName
-              projFnName := fastNameS fi.projFn
-              fieldIdx := idx
-              binderInfo := fi.binderInfo
-              isSubobject := fi.subobject?.isSome
-            }
-          let pArr := si.parentInfo.map fun pi => fastNameS pi.structName
-          structInfosIx := {
-            structName := ixNm
-            ctorName := ctorNm
-            numParams := iv.numParams
-            fields := fArr
-            parents := pArr
-            isClass := cached.classSet.contains nm
-          } :: structInfosIx
+      -- Note: let `ImportBridge.reconstructImportedStructInfo?` derive `StructInfo` directly
+      -- from each structure's actual constructor telescope (`ctorInfo`), so `fields`, `fieldIdx`,
+      -- `isSubobject`, and `parents` match the kernel constructor 1-to-1 (avoiding `si.fieldInfo`
+      -- flattened-ancestor arity mismatches!).
   -- Build VisibilityEnv respecting `import` vs `import all` + module graph
   let currMod := moduleNameOfRelPath relPath
   let mut modAccesses : List ModuleAccess := []
@@ -905,7 +1145,8 @@ private def loadImportsForFile (cacheRef : IO.Ref (Option CachedLeanEnv))
     classNames := classNamesIx
     instances := importedInstEntries.toList
     simpLemmas := simpNamesIx
-    structInfos := structInfosIx
+    structInfos := []
+    exportAliases := exportAliasArr.toList
   }
   let loaded := loadFromConstArray ixConstArr visEnv metaInfo defaultParserEnv false
   -- 6. Self-verify a real authenticated `ImportManifestV2` / `ImportBundleV2` snapshot on direct imports!
@@ -974,8 +1215,13 @@ private def ixLevelToKernel (lps : Array Ix.Name) : Ix.Level → Ix.Kernel.Level
   | .param n _ => .param (resolveLevelParamIdx lps n)
   | .mvar n _ => .param (resolveLevelParamIdx lps n)
 
-/-- Convert `Ix.Expr` to `Ix.Kernel.Expr .source` (stripping `.mdata`). -/
-private def ixExprToKernel (lps : Array Ix.Name) (fuel : Nat) (e : Ix.Expr) : Option (Ix.Kernel.Expr .source) :=
+/-- Convert `Ix.Expr` to `Ix.Kernel.Expr .source` (stripping `.mdata`).
+    When `inlineLets = true` (used for pre-checked environment dependency definitions in `kEnv`,
+    since `IxCK` `whnfCore`/`inferTypeCore` assumes already-annotated `let`-free env records!),
+    ζ-inlines `.letE` nodes into their body. Target declarations keep `inlineLets = false` and
+    go through full `Ix.Kernel.annotateCore`! -/
+private def ixExprToKernel (lps : Array Ix.Name) (fuel : Nat) (e : Ix.Expr)
+    (inlineLets : Bool := false) : Option (Ix.Kernel.Expr .source) :=
   match fuel with
   | 0 => none
   | f + 1 =>
@@ -986,27 +1232,30 @@ private def ixExprToKernel (lps : Array Ix.Name) (fuel : Nat) (e : Ix.Expr) : Op
     | .sort u _ => some (.sort (ixLevelToKernel lps u))
     | .const nm us _ => some (.const (ixNameToKernelKey nm) (us.toList.map (ixLevelToKernel lps)))
     | .app fn a _ => do
-      let kf ← ixExprToKernel lps f fn
-      let ka ← ixExprToKernel lps f a
+      let kf ← ixExprToKernel lps f fn inlineLets
+      let ka ← ixExprToKernel lps f a inlineLets
       pure (.app kf ka)
     | .lam _ ty b _ _ => do
-      let kt ← ixExprToKernel lps f ty
-      let kb ← ixExprToKernel lps f b
+      let kt ← ixExprToKernel lps f ty inlineLets
+      let kb ← ixExprToKernel lps f b inlineLets
       pure (.lam kt kb Ix.Kernel.BinderMeta.leanNever)
     | .forallE _ ty b _ _ => do
-      let kt ← ixExprToKernel lps f ty
-      let kb ← ixExprToKernel lps f b
+      let kt ← ixExprToKernel lps f ty inlineLets
+      let kb ← ixExprToKernel lps f b inlineLets
       pure (.forallE kt kb Ix.Kernel.BinderMeta.leanNever)
     | .letE _ ty v b nd _ => do
-      let kt ← ixExprToKernel lps f ty
-      let kv ← ixExprToKernel lps f v
-      let kb ← ixExprToKernel lps f b
-      pure (.letE kt kv kb { nonDep := nd })
+      if inlineLets then
+        ixExprToKernel lps f (instantiate1 b v) true
+      else
+        let kt ← ixExprToKernel lps f ty false
+        let kv ← ixExprToKernel lps f v false
+        let kb ← ixExprToKernel lps f b false
+        pure (.letE kt kv kb { nonDep := nd })
     | .lit (.natVal n) _ => some (.lit (.natVal n))
     | .lit (.strVal s) _ => some (.lit (.strVal s))
-    | .mdata _ inner _ => ixExprToKernel lps f inner
+    | .mdata _ inner _ => ixExprToKernel lps f inner inlineLets
     | .proj sNm idx s _ => do
-      let ks ← ixExprToKernel lps f s
+      let ks ← ixExprToKernel lps f s inlineLets
       pure (.proj (ixNameToKernelKey sNm) idx ks)
 
 /-- Convert `Ix.ConstantInfo` into `List (Ix.Kernel.ConstantInfo .source)` (emitting a
@@ -1015,7 +1264,7 @@ private def ixConstToKernel (env : IxElabEnv) (ci : Ix.ConstantInfo) :
     Option (List (Ix.Kernel.ConstantInfo .source)) := do
   let cnst := Expr.ConstantInfo.getCnstPure ci
   let lps := cnst.levelParams
-  let kType ← ixExprToKernel lps 512 cnst.type
+  let kType ← ixExprToKernel lps 1024 cnst.type true
   let kVal : Ix.Kernel.ConstantVal .source := {
     name := ixNameToKernelKey cnst.name
     levelParams := List.range lps.size
@@ -1024,14 +1273,14 @@ private def ixConstToKernel (env : IxElabEnv) (ci : Ix.ConstantInfo) :
   match ci with
   | .axiomInfo _ => pure [.axiomInfo kVal]
   | .defnInfo dv =>
-    let kv ← ixExprToKernel lps 512 dv.value
+    let kv ← ixExprToKernel lps 1024 dv.value true
     let kh : Ix.Kernel.ReducibilityHint := match dv.hints with
       | .opaque => .opaque
       | .abbrev => .abbrev
       | .regular h => .regular h.toNat
     pure [.defnInfo kVal kv kh]
   | .thmInfo tv =>
-    let kv := (ixExprToKernel lps 512 tv.value).getD (.sort .zero)
+    let kv := (ixExprToKernel lps 1024 tv.value true).getD (.sort .zero)
     pure [.thmInfo kVal kv]
   | .opaqueInfo _ => pure [.axiomInfo kVal]
   | .quotInfo _ => pure [.axiomInfo kVal]
@@ -1041,7 +1290,7 @@ private def ixConstToKernel (env : IxElabEnv) (ci : Ix.ConstantInfo) :
     if isSingle then
       if let some ctorNm := iv.ctors[0]? then
         if let some (.ctorInfo cv) := env.find? ctorNm then
-          if let some kCty := ixExprToKernel cv.cnst.levelParams 512 cv.cnst.type then
+          if let some kCty := ixExprToKernel cv.cnst.levelParams 1024 cv.cnst.type true then
             if let some bodies := Ix.Kernel.structProjBodies kVal.name cv.numParams cv.numFields kCty then
               let tbl : Ix.Kernel.ProjTable .source := {
                 structName := kVal.name
@@ -1062,7 +1311,7 @@ private def ixConstToKernel (env : IxElabEnv) (ci : Ix.ConstantInfo) :
     let rulePrefix := rv.numParams + rv.numMotives + rv.numMinors
     let mut kRules : List (Ix.Kernel.RecRule .source) := []
     for r in rv.rules do
-      if let some krhs := ixExprToKernel lps 512 r.rhs then
+      if let some krhs := ixExprToKernel lps 512 r.rhs true then
         let cParams := match env.find? r.ctor with
           | some (.ctorInfo cv) => cv.numParams
           | _ => rv.numParams
@@ -1103,57 +1352,73 @@ private def ixckCheckConstant (env : IxElabEnv) (targetCi : Ix.ConstantInfo)
     | .defnInfo dv => depSet := collectIxExprConsts 256 dv.value depSet
     | .thmInfo tv => depSet := collectIxExprConsts 256 tv.value depSet
     | _ => pure ()
-  -- BFS transitive closure up to 400 constants for fast, bounded `IxCK` checking
+  -- True FIFO BFS transitive closure up to 800 constants for fast, complete `IxCK` checking
+  -- (using FIFO array queue ensures ALL direct dependencies of `targetCi` are visited first!)
   let mut visited : NameSet := NameSet.empty
-  let mut queue : List Ix.Name := depSet.toList
+  let mut qArr : Array Ix.Name := depSet.toList.toArray
+  let mut qHead : Nat := 0
   let mut ordered : List Ix.Name := []
   let mut steps : Nat := 0
-  while !queue.isEmpty && steps < 400 do
-    match queue with
-    | [] => break
-    | nm :: rest =>
-      queue := rest
-      if !visited.contains nm && nm != cnst.name then
-        visited := visited.insert nm
-        ordered := nm :: ordered
-        steps := steps + 1
-        if let some ci := env.find? nm then
-          let c := Expr.ConstantInfo.getCnstPure ci
-          let mut nextDeps := collectIxExprConsts 128 c.type NameSet.empty
-          match ci with
-          | .defnInfo dv => nextDeps := collectIxExprConsts 128 dv.value nextDeps
-          | .inductInfo iv =>
-            for ct in iv.ctors do nextDeps := nextDeps.insert ct
-          | .ctorInfo cv => nextDeps := nextDeps.insert cv.induct
-          | _ => pure ()
-          for d in nextDeps.toList do
-            if !visited.contains d then
-              queue := d :: queue
-  -- Convert collected dependencies to `Ix.Kernel.Env .source`
+  while qHead < qArr.size && steps < 1200 do
+    let nm := qArr[qHead]!
+    qHead := qHead + 1
+    if !visited.contains nm && nm != cnst.name then
+      visited := visited.insert nm
+      ordered := nm :: ordered
+      steps := steps + 1
+      if let some ci := env.find? nm then
+        let c := Expr.ConstantInfo.getCnstPure ci
+        let mut nextDeps := collectIxExprConsts 128 c.type NameSet.empty
+        match ci with
+        | .defnInfo dv => nextDeps := collectIxExprConsts 128 dv.value nextDeps
+        | .inductInfo iv =>
+          for ct in iv.ctors do nextDeps := nextDeps.insert ct
+        | .ctorInfo cv => nextDeps := nextDeps.insert cv.induct
+        | _ => pure ()
+        for d in nextDeps.toList do
+          if !visited.contains d then
+            qArr := qArr.push d
+  -- Convert collected dependencies to `Ix.Kernel.Env .source`.
+  -- For pre-checked imported `.defnInfo` dependencies whose body references a private/masked
+  -- helper not present in `env` (e.g. `_private.Mathlib.Basic.Real.Basic.0.Real.le`), register
+  -- the pre-checked dependency as an opaque `.axiomInfo` (exact Lean 4.37 module visibility:
+  -- private imported bodies are opaque to downstream modules; target `targetCi` is NEVER weakened!).
   let mut kConsts : List (Ix.Kernel.ConstantInfo .source) := []
   for nm in ordered do
     if let some ci := env.find? nm then
-      if let some kCis := ixConstToKernel env ci then
+      let ciEffective : Ix.ConstantInfo := match ci with
+        | .defnInfo dv =>
+          let valDeps := collectIxExprConsts 128 dv.value NameSet.empty
+          if valDeps.toList.all (fun d => env.contains d) then ci
+          else .axiomInfo { cnst := dv.cnst, isUnsafe := dv.safety == .unsafe }
+        | other => other
+      if let some kCis := ixConstToKernel env ciEffective then
         kConsts := kCis ++ kConsts
   let kEnv : Ix.Kernel.Env .source := ⟨kConsts⟩
-  let some kType := ixExprToKernel cnst.levelParams 512 cnst.type
+  let some kTypeRaw := ixExprToKernel cnst.levelParams 1024 cnst.type false
     | return .error "ixExprToKernel failed on type (free/meta var or depth)"
-  -- 1. Check that the declaration's type is well-typed and its inferred type is a valid `Sort` in `IxCK`!
+  -- 1. Annotate (checks every binder & ζ-reduces `let`!) and check type is a valid `Sort` in `IxCK`!
+  let kType ← match Ix.Kernel.annotateCore .trusted kEnv 8192 0 kTypeRaw with
+    | .error e => return .error s!"IxCK annotateCore(type) failed: {repr e}"
+    | .ok annTy => pure annTy
   match Ix.Kernel.inferTypeCore .trusted kEnv 8192 0 kType with
   | .error e => return .error s!"IxCK inferTypeCore(type) failed: {repr e}"
   | .ok tySort =>
     match Ix.Kernel.ensureSortCore .trusted kEnv 8192 0 tySort with
     | .error e => return .error s!"IxCK ensureSortCore(tySort) failed: {repr e}"
     | .ok _ => pure ()
-  -- 2. If `checkValue` is requested on a `defnInfo` or `thmInfo`, infer value type & check `isDefEqCore`!
+  -- 2. If `checkValue` is requested on a `defnInfo` or `thmInfo`, annotate + infer value type & check `isDefEqCore`!
   if checkValue then
     let valOpt : Option Ix.Expr := match targetCi with
       | .defnInfo dv => some dv.value
       | .thmInfo tv => some tv.value
       | _ => none
     if let some valExpr := valOpt then
-      let some kVal := ixExprToKernel cnst.levelParams 512 valExpr
+      let some kValRaw := ixExprToKernel cnst.levelParams 1024 valExpr false
         | return .error "ixExprToKernel failed on value (free/meta var or depth)"
+      let kVal ← match Ix.Kernel.annotateCore .trusted kEnv 8192 0 kValRaw with
+        | .error e => return .error s!"IxCK annotateCore(val) failed: {repr e}"
+        | .ok annVal => pure annVal
       match Ix.Kernel.inferTypeCore .trusted kEnv 8192 0 kVal with
       | .error e => return .error s!"IxCK inferTypeCore failed: {repr e}"
       | .ok infTy =>
@@ -1168,10 +1433,15 @@ private def ixckCheckConstant (env : IxElabEnv) (targetCi : Ix.ConstantInfo)
 /-- Elaborate a parsed `Stx` module against `baseEnv`, preserving `ElabError.pos?` for precise
     failure attribution. When `coreOnly = true`, uses `elabTermCore`. -/
 private def elabStxWithPos (moduleStx : Stx) (baseEnv : IxElabEnv) (seedPrelude : Bool)
-    (coreOnly : Bool := false) : Except ElabError IxElabEnv := do
+    (coreOnly : Bool := false) (exportOpenDecls : List OpenDecl := []) : Except ElabError IxElabEnv := do
   match buildModuleIndex moduleStx with
   | .error msg => .error { pos? := none, msg }
-  | .ok modIdx =>
+  | .ok modIdx0 =>
+    let modIdx :=
+      if exportOpenDecls.isEmpty then modIdx0
+      else
+        { modIdx0 with decls := modIdx0.decls.map fun d =>
+            { d with scope := { d.scope with openDecls := d.scope.openDecls ++ exportOpenDecls } } }
     let env0 := if seedPrelude then seedCorePreludeIfMissing baseEnv modIdx else baseEnv
     match scheduleModuleDecls modIdx (fun n => env0.contains n) (fun n => env0.isCtor n) with
     | .error msg => .error { pos? := none, msg }
@@ -1199,20 +1469,33 @@ private def wrapWithScope (scopeLines : Array String) (openNsDepth : Nat) (chunk
     let full := if openNsDepth == 0 then pre ++ chunkSrc else pre ++ chunkSrc ++ "\n" ++ ends
     (full, preLineCount)
 
+/-- Compact single-line summary of a declaration's header (skipping `@[...]` attribute lines
+    and collapsing whitespace) for failure profiling. -/
+private def extractDeclHeader (raw : String) : String :=
+  let lines := raw.splitOn "\n"
+  let nonAttr := lines.filter fun ln =>
+    let t := trimStr ln
+    !t.isEmpty && !t.startsWith "@[" && !t.startsWith "--" && !t.startsWith "/-"
+  let joined := String.intercalate " " (nonAttr.take 3 |>.map trimStr)
+  let clean := joined.replace "\t" " " |>.replace "\r" " "
+  if clean.length > 180 then (clean.take 180).toString ++ "..." else clean
+
 /-- Audit a single file with `Ix.Frontend.Parser`, `Ix.Frontend.Elab`, optional
     `--with-imports` (`ImportBridge`), and optional `--ixck-check` (`IxCK`). -/
 def auditFile (cacheRef : IO.Ref (Option CachedLeanEnv)) (rootDir relPath : String)
-    (skipElab coreOnly withImports ixckCheck verifyManifest verbose : Bool) (acc : SliceAuditSummary) :
+    (skipElab coreOnly withImports ixckCheck verifyManifest verbose : Bool)
+    (dumpFailures? : Option String) (acc : SliceAuditSummary) :
     IO SliceAuditSummary := do
   let fullPath : System.FilePath := System.FilePath.mk rootDir / relPath
   let src ← IO.FS.readFile fullPath
   let mut s := acc
+  let mut dumpLines : Array String := #[]
   s := { s with filesTotal := s.filesTotal + 1 }
   let mut fres : FileAuditResult := { relPath }
 
   -- 0. Load transitive imports via `ImportBridge` when `--with-imports` is enabled!
   let tStart ← IO.monoMsNow
-  let (baseElabEnv, baseParserEnv, seedPreludeFlag) ←
+  let (baseElabEnv, baseParserEnv, seedPreludeFlag, exportOpenDecls) ←
     if withImports && !skipElab then do
       let (loaded, instCnt, manAtt, manOk) ← loadImportsForFile cacheRef relPath src verifyManifest
       let tImp ← IO.monoMsNow
@@ -1227,9 +1510,10 @@ def auditFile (cacheRef : IO.Ref (Option CachedLeanEnv)) (rootDir relPath : Stri
         totalImportedInsts := s.totalImportedInsts + instCnt
         manifestsAttempted := s.manifestsAttempted + (if manAtt then 1 else 0)
         manifestsVerified := s.manifestsVerified + (if manOk then 1 else 0) }
-      pure (loaded.elabEnv, loaded.parserEnv, loaded.importedCount == 0)
+      let expDecls := loaded.exportAliases.map fun (a, d) => OpenDecl.explicit a d
+      pure (loaded.elabEnv, loaded.parserEnv, loaded.importedCount == 0, expDecls)
     else
-      pure (mkAuditBaseEnv, defaultParserEnv, true)
+      pure (mkAuditBaseEnv, defaultParserEnv, true, [])
 
   -- 1. Raw whole-file strict parse & elab
   match parseModuleWithEnv src relPath baseParserEnv with
@@ -1237,7 +1521,7 @@ def auditFile (cacheRef : IO.Ref (Option CachedLeanEnv)) (rootDir relPath : Stri
     fres := { fres with rawFileParsed := true }
     s := { s with filesRawParsed := s.filesRawParsed + 1 }
     if !skipElab then
-      match elabStxWithPos stx baseElabEnv seedPreludeFlag coreOnly with
+      match elabStxWithPos stx baseElabEnv seedPreludeFlag coreOnly exportOpenDecls with
       | .ok _ =>
         fres := { fres with rawFileElabbed := true }
         s := { s with filesRawElabbed := s.filesRawElabbed + 1 }
@@ -1260,7 +1544,7 @@ def auditFile (cacheRef : IO.Ref (Option CachedLeanEnv)) (rootDir relPath : Stri
     fres := { fres with noHdrFileParsed := true }
     s := { s with filesNoHdrParsed := s.filesNoHdrParsed + 1 }
     if !skipElab then
-      match elabStxWithPos stx baseElabEnv seedPreludeFlag coreOnly with
+      match elabStxWithPos stx baseElabEnv seedPreludeFlag coreOnly exportOpenDecls with
       | .ok _ =>
         fres := { fres with noHdrFileElabbed := true }
         s := { s with filesNoHdrElabbed := s.filesNoHdrElabbed + 1 }
@@ -1313,6 +1597,15 @@ def auditFile (cacheRef : IO.Ref (Option CachedLeanEnv)) (rootDir relPath : Stri
             openNsDepth := openNsDepth - 1
         else if ch.declKw == "universe" || ch.declKw == "variable" || ch.declKw == "open" then
           scopeLines := scopeLines.push ch.rawText
+      if !ch.isDecl && !skipElab then
+        if let .ok mIdx := buildModuleIndex stx then
+          if !mIdx.macroRules.isEmpty then
+            eEnv := eEnv.addMacroRules mIdx.macroRules.toList
+        let (wrappedDir, _) := wrapWithScope scopeLines openNsDepth ch.rawText
+        let dirStx := match parseModuleWithEnv wrappedDir relPath pEnv with
+          | .ok (wStx, _) => wStx
+          | .error _ => stx
+        eEnv := Ix.Frontend.Elab.AttrGen.processModuleHeaderDirectives dirStx eEnv
       if ch.isDecl then
         fres := { fres with parsedDecls := fres.parsedDecls + 1 }
         s := { s with declsParsed := s.declsParsed + 1 }
@@ -1331,10 +1624,19 @@ def auditFile (cacheRef : IO.Ref (Option CachedLeanEnv)) (rootDir relPath : Stri
             | .error _      => stx
           let elabSrc := if preLines > 0 then wrapped else ch.rawText
           let prevOrderLen := eEnv.constOrder.length
-          match elabStxWithPos elabTargetStx eEnv seedPreludeFlag coreOnly with
+          match elabStxWithPos elabTargetStx eEnv seedPreludeFlag coreOnly exportOpenDecls with
           | .ok eEnv' =>
             fullDeclSucceeded := true
-            eEnv := eEnv'
+            -- Apply any explicit custom `@[to_additive customName]` / `@[to_dual customName]` override
+            let mut eEnvFinal := eEnv'
+            if eEnv'.constOrder.length > prevOrderLen then
+              let newNames := eEnv'.constOrder.take (eEnv'.constOrder.length - prevOrderLen)
+              if let some origNm := newNames.reverse.head? then
+                if let some (some ov, hasSimp) := Ix.Frontend.Elab.AttrGen.extractAttrOverrideFromSource ch.rawText "to_additive" then
+                  eEnvFinal := (Ix.Frontend.Elab.AttrGen.applyToAdditive eEnvFinal origNm (some ov) NameMap.empty hasSimp).1
+                if let some (some ov, hasSimp) := Ix.Frontend.Elab.AttrGen.extractAttrOverrideFromSource ch.rawText "to_dual" then
+                  eEnvFinal := (Ix.Frontend.Elab.AttrGen.applyToDual eEnvFinal origNm (some ov) NameMap.empty hasSimp).1
+            eEnv := eEnvFinal
             fres := { fres with declsElabbedFull := fres.declsElabbedFull + 1 }
             s := { s with declsElabbedFull := s.declsElabbedFull + 1 }
             if !ch.isTheorem then
@@ -1342,17 +1644,18 @@ def auditFile (cacheRef : IO.Ref (Option CachedLeanEnv)) (rootDir relPath : Stri
               s := { s with defsElabbed := s.defsElabbed + 1 }
             -- Optional `IxCK` kernel type-check sanity check on newly elaborated declaration!
             if ixckCheck && eEnv'.constOrder.length > prevOrderLen then
-              if let some newestNm := eEnv'.constOrder.head? then
-                if let some newestCi := eEnv'.find? newestNm then
+              let newNames := eEnv'.constOrder.take (eEnv'.constOrder.length - prevOrderLen)
+              if let some origNm := newNames.reverse.head? then
+                if let some origCi := eEnv'.find? origNm then
                   fres := { fres with ixckDeclAttempted := fres.ixckDeclAttempted + 1 }
                   s := { s with ixckDeclAttempted := s.ixckDeclAttempted + 1 }
-                  match ixckCheckConstant eEnv' newestCi true with
+                  match ixckCheckConstant eEnv' origCi true with
                   | .ok () =>
                     fres := { fres with ixckDeclPassed := fres.ixckDeclPassed + 1 }
                     s := { s with ixckDeclPassed := s.ixckDeclPassed + 1 }
                   | .error kErr =>
                     if s.ixckSamples.size < 5 then
-                      s := { s with ixckSamples := s.ixckSamples.push s!"[decl] {relPath}:{ch.startLine} {Name.toStringTotal newestNm}: {kErr}" }
+                      s := { s with ixckSamples := s.ixckSamples.push s!"[decl] {relPath}:{ch.startLine} {Name.toStringTotal origNm}: {kErr}" }
           | .error err =>
             let (relLn, tok) := match err.pos? with
               | some bp => extractTokenAtBytePos elabSrc bp
@@ -1361,6 +1664,12 @@ def auditFile (cacheRef : IO.Ref (Option CachedLeanEnv)) (rootDir relPath : Stri
             let fileLn := ch.startLine + chunkLn - 1
             let snip := extractLineSnippet ch.rawText chunkLn
             let fc := classifyElabFailure err.msg tok snip
+            if dumpFailures?.isSome then
+              let kind := if ch.isTheorem then "full_thm" else "def"
+              let hdr := extractDeclHeader ch.rawText
+              let em := err.msg.replace "\t" " " |>.replace "\n" " "
+              let sn := snip.replace "\t" " " |>.replace "\n" " "
+              dumpLines := dumpLines.push s!"{kind}\t{relPath}\t{fileLn}\t{fc.bucket}\t{tok}\t{em}\t{sn}\t{hdr}"
             s := { s with elabBuckets := (recordBucket s.elabBuckets fc
               { file := relPath, line := fileLn, token := tok, errorMsg := err.msg, snippet := snip }) }
             if fc.isExternalImport then
@@ -1396,26 +1705,35 @@ def auditFile (cacheRef : IO.Ref (Option CachedLeanEnv)) (rootDir relPath : Stri
               | .error _      => stubStx
             let elabSrc := if preLines > 0 then wrapped else stub
             let prevOrderLen := eEnv.constOrder.length
-            match elabStxWithPos targetStx eEnv seedPreludeFlag coreOnly with
+            match elabStxWithPos targetStx eEnv seedPreludeFlag coreOnly exportOpenDecls with
             | .ok eEnvStmt =>
               fres := { fres with thmStmtsElabbed := fres.thmStmtsElabbed + 1 }
               s := { s with thmStmtsElabbed := s.thmStmtsElabbed + 1 }
               -- Propagate elaborated theorem statement into `eEnv` if full proof failed so
               -- later declarations in the same file can cite this theorem's statement!
               if !fullDeclSucceeded then
-                eEnv := eEnvStmt
+                let mut eEnvSFinal := eEnvStmt
+                if eEnvStmt.constOrder.length > prevOrderLen then
+                  let newNames := eEnvStmt.constOrder.take (eEnvStmt.constOrder.length - prevOrderLen)
+                  if let some origNm := newNames.reverse.head? then
+                    if let some (some ov, hasSimp) := Ix.Frontend.Elab.AttrGen.extractAttrOverrideFromSource ch.rawText "to_additive" then
+                      eEnvSFinal := (Ix.Frontend.Elab.AttrGen.applyToAdditive eEnvSFinal origNm (some ov) NameMap.empty hasSimp).1
+                    if let some (some ov, hasSimp) := Ix.Frontend.Elab.AttrGen.extractAttrOverrideFromSource ch.rawText "to_dual" then
+                      eEnvSFinal := (Ix.Frontend.Elab.AttrGen.applyToDual eEnvSFinal origNm (some ov) NameMap.empty hasSimp).1
+                eEnv := eEnvSFinal
               if ixckCheck && eEnvStmt.constOrder.length > prevOrderLen then
-                if let some newestNm := eEnvStmt.constOrder.head? then
-                  if let some newestCi := eEnvStmt.find? newestNm then
+                let newNames := eEnvStmt.constOrder.take (eEnvStmt.constOrder.length - prevOrderLen)
+                if let some origNm := newNames.reverse.head? then
+                  if let some origCi := eEnvStmt.find? origNm then
                     fres := { fres with ixckStmtAttempted := fres.ixckStmtAttempted + 1 }
                     s := { s with ixckStmtAttempted := s.ixckStmtAttempted + 1 }
-                    match ixckCheckConstant eEnvStmt newestCi false with
+                    match ixckCheckConstant eEnvStmt origCi false with
                     | .ok () =>
                       fres := { fres with ixckStmtPassed := fres.ixckStmtPassed + 1 }
                       s := { s with ixckStmtPassed := s.ixckStmtPassed + 1 }
                     | .error kErr =>
                       if s.ixckSamples.size < 5 then
-                        s := { s with ixckSamples := s.ixckSamples.push s!"[stmt] {relPath}:{ch.startLine} {Name.toStringTotal newestNm}: {kErr}" }
+                        s := { s with ixckSamples := s.ixckSamples.push s!"[stmt] {relPath}:{ch.startLine} {Name.toStringTotal origNm}: {kErr}" }
             | .error err =>
               let (relLn, tok) := match err.pos? with
                 | some bp => extractTokenAtBytePos elabSrc bp
@@ -1424,6 +1742,11 @@ def auditFile (cacheRef : IO.Ref (Option CachedLeanEnv)) (rootDir relPath : Stri
               let fileLn := ch.startLine + chunkLn - 1
               let snip := extractLineSnippet stub chunkLn
               let fc := classifyElabFailure err.msg tok snip
+              if dumpFailures?.isSome then
+                let hdr := extractDeclHeader ch.rawText
+                let em := err.msg.replace "\t" " " |>.replace "\n" " "
+                let sn := snip.replace "\t" " " |>.replace "\n" " "
+                dumpLines := dumpLines.push s!"stmt\t{relPath}\t{fileLn}\t{fc.bucket}\t{tok}\t{em}\t{sn}\t{hdr}"
               s := { s with stmtElabBuckets := (recordBucket s.stmtElabBuckets fc
                 { file := relPath, line := fileLn, token := tok, errorMsg := err.msg, snippet := snip }) }
               if fc.isExternalImport then
@@ -1432,6 +1755,10 @@ def auditFile (cacheRef : IO.Ref (Option CachedLeanEnv)) (rootDir relPath : Stri
                 s := { s with thmStmtsIntFail := s.thmStmtsIntFail + 1 }
         | .error _ => pure ()
 
+  if let some dp := dumpFailures? then
+    if !dumpLines.isEmpty then
+      let h ← IO.FS.Handle.mk (System.FilePath.mk dp) .append
+      h.putStr (String.intercalate "\n" dumpLines.toList ++ "\n")
   s := { s with fileResults := s.fileResults.push fres }
   return s
 
@@ -1741,6 +2068,7 @@ structure CliConfig where
   ixckCheck      : Bool := false
   verifyManifest : Bool := true
   verbose        : Bool := false
+  dumpFailures   : Option String := none
   deriving Repr, Inhabited
 
 def parseCliArgs : List String → CliConfig → Except String CliConfig
@@ -1772,6 +2100,7 @@ def parseCliArgs : List String → CliConfig → Except String CliConfig
   | "--ixck-check" :: rest, cfg => parseCliArgs rest { cfg with ixckCheck := true }
   | "--no-manifest-check" :: rest, cfg => parseCliArgs rest { cfg with verifyManifest := false }
   | "--verbose" :: rest, cfg => parseCliArgs rest { cfg with verbose := true }
+  | "--dump-failures" :: p :: rest, cfg => parseCliArgs rest { cfg with dumpFailures := some p }
   | "--" :: rest, cfg => parseCliArgs rest cfg
   | arg :: _, _ => .error s!"unknown argument: {arg}"
 
@@ -1840,6 +2169,8 @@ def main (args : List String) : IO UInt32 := do
         if !cfg.verifyManifest then childArgs := childArgs.push "--no-manifest-check"
         if !cfg.oleanPaths.isEmpty then
           childArgs := childArgs.push "--olean-path" |>.push (String.intercalate ":" cfg.oleanPaths)
+        if let some dp := cfg.dumpFailures then
+          childArgs := childArgs.push "--dump-failures" |>.push dp
         if cfg.verbose then
           IO.eprintln s!"[{bIdx + 1}/{files.size}] child batch ({bLen} file(s)): {files[bIdx]!}"
         let out ← IO.Process.output { cmd := selfExe.toString, args := childArgs }
@@ -1881,7 +2212,7 @@ def main (args : List String) : IO UInt32 := do
       if cfg.verbose then
         IO.eprintln s!"[{idx + 1}/{files.size}] auditing {rel} ..."
       summary ← auditFile cacheRef cfg.rootDir rel cfg.skipElab cfg.coreOnly
-        cfg.withImports cfg.ixckCheck cfg.verifyManifest cfg.verbose summary
+        cfg.withImports cfg.ixckCheck cfg.verifyManifest cfg.verbose cfg.dumpFailures summary
     let peakRss ← readPeakRssKiB
     printSummary summary peakRss
     if let some outPath := cfg.jsonOut then

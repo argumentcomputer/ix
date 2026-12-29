@@ -515,18 +515,47 @@ def filterUnassignedSubgoals (mctx : MetavarContext) : List Ix.Name → List Ix.
     if mctx.isExprAssigned mv then filterUnassignedSubgoals mctx rest
     else mv :: filterUnassignedSubgoals mctx rest
 
+/-- Bounded AST node budget check: returns remaining budget (`0` means size limit exceeded). -/
+def exprSizeRem : Nat → Ix.Expr → Nat
+  | 0, _ => 0
+  | rem + 1, .app f a _ =>
+    let r1 := exprSizeRem rem f
+    if r1 == 0 then 0 else exprSizeRem r1 a
+  | rem + 1, .lam _ t b _ _ =>
+    let r1 := exprSizeRem rem t
+    if r1 == 0 then 0 else exprSizeRem r1 b
+  | rem + 1, .forallE _ t b _ _ =>
+    let r1 := exprSizeRem rem t
+    if r1 == 0 then 0 else exprSizeRem r1 b
+  | rem + 1, .letE _ t v b _ _ =>
+    let r1 := exprSizeRem rem t
+    let r2 := if r1 == 0 then 0 else exprSizeRem r1 v
+    if r2 == 0 then 0 else exprSizeRem r2 b
+  | rem + 1, .proj _ _ s _ => exprSizeRem rem s
+  | rem + 1, .mdata _ x _ => exprSizeRem rem x
+  | rem + 1, _ => rem
+
 /-- Record a newly produced answer for `cn.goalKey`, deduplicating via `isNewAnswer` and
-    notifying all registered waiters (immediately terminating if `Waiter.root` is waiting!). -/
+    enforcing Lean 4.37-style `synthInstance.maxSize` + AST-size bounds (preventing cyclic
+    polymorphic goals like `CommRing ?R → CauSeq.commRing → CommRing.toRing → CommRing ?R`
+    from amplifying answer size exponentially!). -/
 def addTableAnswer (ctx : ElabContext) (cfg : MetaV2Config) (st : TabledSearchState)
     (cn : CNode) : TabledSearchState :=
-  let (val, s1) := instantiateMVarsV2 st.metaState 64 (Expr.mkMVar cn.goalMVar)
-  let (resTy, s2) := match inferTypeV2 ctx cfg.withInferTypeConfig 64 s1 val with
-    | (some t, sT) => instantiateMVarsV2 sT 64 t
-    | (none, sT)   => instantiateMVarsV2 sT 64 cn.goalType
-  let ansKey := mkTableKey resTy
+  if cn.size > 12 then st
+  else
   match st.table.find? cn.goalKey with
-  | none => { st with metaState := s2 }
+  | none => st
   | some entry =>
+    if entry.answers.size >= 8 then st
+    else
+    let (val, s1) := instantiateMVarsV2 st.metaState 64 (Expr.mkMVar cn.goalMVar)
+    if exprSizeRem 512 val == 0 then
+      { st with metaState := s1 }
+    else
+    let (resTy, s2) := match inferTypeV2 ctx cfg.withInferTypeConfig 64 s1 val with
+      | (some t, sT) => instantiateMVarsV2 sT 64 t
+      | (none, sT)   => instantiateMVarsV2 sT 64 cn.goalType
+    let ansKey := mkTableKey resTy
     -- Lean 4.37 `isNewAnswer`: suppress duplicate answers from diamond paths!
     let isDup := entry.answers.any (fun a => a.answerKey == ansKey)
     if isDup then
@@ -556,11 +585,14 @@ def addTableAnswer (ctx : ElabContext) (cfg : MetaV2Config) (st : TabledSearchSt
       }
       let entry' := { entry with answers := entry.answers.push ans }
       let table' := st.table.set entry'
-      -- Dispatch answer to all waiters
+      -- Dispatch answer to waiters within size & rstack bounds
       let (rootDone?, rstack') := entry.waiters.foldl (fun (found?, rs) w =>
         match w with
         | .root => (some ans, rs)
-        | .consumer waiterCn => (found?, (waiterCn, ans) :: rs)) (st.result?, st.rstack)
+        | .consumer waiterCn =>
+          if waiterCn.size + ans.size <= 12 && rs.length < 16 then
+            (found?, (waiterCn, ans) :: rs)
+          else (found?, rs)) (st.result?, st.rstack)
       { st with
         metaState := s2
         table     := table'
@@ -575,6 +607,8 @@ def addTableAnswer (ctx : ElabContext) (cfg : MetaV2Config) (st : TabledSearchSt
 def consumeCNode (ctx : ElabContext) (cfg : MetaV2Config) (idt : InstanceDiscrTree)
     (reg : ClassRegistry) (filter : InstanceFilter) (st : TabledSearchState) (cn0 : CNode) :
     TabledSearchState :=
+  if cn0.size > 12 then st
+  else
   let s0 := st.metaState.restoreSnapshot cn0.snap
   let remSubgoals := filterUnassignedSubgoals s0.elabState.mctx cn0.subgoals
   let cn := { cn0 with subgoals := remSubgoals }
@@ -594,7 +628,8 @@ def consumeCNode (ctx : ElabContext) (cfg : MetaV2Config) (idt : InstanceDiscrTr
           waiters := existing.waiters.push (.consumer cn)
           tainted := true }
         let table' := st.table.set existing'
-        let rstack' := existing.answers.foldl (fun rs a => (cn, a) :: rs) st.rstack
+        let rstack' := existing.answers.foldl (fun rs a =>
+          if cn.size + a.size <= 12 && rs.length < 16 then (cn, a) :: rs else rs) st.rstack
         { st with
           metaState := s2
           table     := table'
@@ -602,8 +637,14 @@ def consumeCNode (ctx : ElabContext) (cfg : MetaV2Config) (idt : InstanceDiscrTr
           stats     := { st.stats with tableHits := st.stats.tableHits + 1 } }
       | none =>
         -- TABLE MISS: create entry and push new generator node!
-        let (cands, sawHid, candHit, xcache') :=
+        let (rawCands, sawHid, candHit, xcache') :=
           getCandidatesForGoal sgDecl.lctx idt reg filter cfg st.xcache sgTypeW
+        -- Cap candidate fanout on all-MVar wildcard subgoals (e.g. `CommRing ?R`) to prevent
+        -- cyclic polymorphic instance towers (`CauSeq.Completion.Cauchy.commRing`!).
+        let (_, sgArgs) := getAppFnArgs (stripMData sgTypeW)
+        let allSgArgsMVar : Bool :=
+          !sgArgs.isEmpty && sgArgs.all (fun a => match stripMData a with | .mvar _ _ => true | _ => false)
+        let cands := if allSgArgsMVar then rawCands.take 8 else rawCands
         let entry : TableEntry := {
           key := sgKey
           answers := #[]
@@ -637,6 +678,8 @@ def consumeCNode (ctx : ElabContext) (cfg : MetaV2Config) (idt : InstanceDiscrTr
 def resumeConsumer (ctx : ElabContext) (cfg : MetaV2Config) (idt : InstanceDiscrTree)
     (reg : ClassRegistry) (filter : InstanceFilter) (st : TabledSearchState)
     (cn : CNode) (ans : TableAnswer) : TabledSearchState :=
+  if cn.size + ans.size > 12 then st
+  else
   let s0 := st.metaState.restoreSnapshot cn.snap
   match cn.subgoals with
   | [] => { st with metaState := s0 }

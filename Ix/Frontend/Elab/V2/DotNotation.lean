@@ -242,6 +242,34 @@ def elabDotNotationV2 (ctx : ElabContext) (ps : PostponeState)
   | (none, ms0) => (none, { ps with metaState := ms0 })
   | (some baseTyRaw, ms0) =>
     let (baseTyInst, ms1) := instantiateMVarsV2 ms0 32 baseTyRaw
+    -- 0. First check UN-UNFOLDED head of `baseTyInst` (preserves `abbrev`/`def` type aliases
+    --    such as `Set`, `Ideal`, `Filter`, `Const`, `Comp`, `Submodule`, `Subgroup`, `Scheme`!)
+    let ps0 := { ps with metaState := ms1 }
+    let env0 := ps0.metaState.elabState.env
+    let rawAttempt? : Option (DotResult × PostponeState) :=
+      match getAppFn (stripMData baseTyInst) with
+      | .const rawTypeName _ _ =>
+        let rawMethod := Name.append rawTypeName fieldName
+        if env0.contains rawMethod then
+          let snap0 := ps0.saveSnapshot
+          match mkConstFreshV2 ctx ps0 rawMethod with
+          | (none, _) => none
+          | (some (mC, mTy), ps0a) =>
+            match applyGeneralizedMethodV2 ctx ps0a mC mTy baseExpr baseTyInst extraArgs with
+            | (none, _) => none
+            | (some (appE, appTy, pos), ps0b) =>
+              let kind := DotResolutionKind.namespaceMethod rawMethod pos
+              match expectedType? with
+              | none => some ({ expr := appE, resultType := appTy, kind }, ps0b)
+              | some expTy =>
+                match coerceTermV2 ctx ps0b appE appTy expTy allowPostpone with
+                | (some cR, ps0c) => some ({ expr := cR.expr, resultType := cR.resultType, kind }, ps0c)
+                | (none, ps0c) => let _ := ps0c.restoreSnapshot snap0; none
+        else none
+      | _ => none
+    match rawAttempt? with
+    | some (res, psHit) => (some res, psHit)
+    | none =>
     let (baseTyW, ms2) := whnfV2 ctx ps.cfg 32 ms1 baseTyInst
     let ps1 := { ps with metaState := ms2 }
     let (headFn, _) := getAppFnArgs (stripMData baseTyW)

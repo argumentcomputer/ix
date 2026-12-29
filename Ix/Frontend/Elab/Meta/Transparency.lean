@@ -519,6 +519,7 @@ structure MetaV2State where
   sunfoldHits        : Nat                  := 0
   respectTransRejects : Nat                 := 0
   synthPendingDepth  : Nat                  := 0
+  defEqBudget        : Nat                  := 256
   deriving Repr, Inhabited
 
 namespace MetaV2State
@@ -834,10 +835,10 @@ def whnfCoreV2 (ctx : ElabContext) (cfg : MetaV2Config) :
           whnfCoreV2 ctx cfg fuel s1 (Expr.mkAppN (instantiate1 body firstArg) restArgs)
       | .const nm us _ =>
         let primHit? : Option (Ix.Expr × MetaV2State) :=
-          if allArgs.size == 1 then
+          if allArgs.size == 1 && isUnaryPrimName nm then
             let (a0, sA) := whnfCoreV2 ctx cfg fuel s1 (allArgs.getD 0 headFn)
             (tryReduceUnaryPrim nm a0).map (fun r => (r, sA))
-          else if allArgs.size == 2 then
+          else if allArgs.size == 2 && isBinaryPrimName nm then
             let (a0, sA) := whnfCoreV2 ctx cfg fuel s1 (allArgs.getD 0 headFn)
             let (a1, sB) := whnfCoreV2 ctx cfg fuel sA (allArgs.getD 1 headFn)
             (tryReduceBinaryPrim nm a0 a1).map (fun r => (r, sB))
@@ -1179,14 +1180,20 @@ def headConstName? (e : Ix.Expr) : Option Ix.Name :=
   | .const nm _ _ => some nm
   | _ => none
 
-/-- Full Lean 4.37 transparency-aware, proof-irrelevance-fast, lazy-delta-ordered `isDefEqV2`!
+/-- Linear-budget core worker for `isDefEqV2`: strictly decrements `s.defEqBudget` across
+    ALL recursive calls (including across `restoreSnapshot` rollbacks!) so `isDefEqV2` can NEVER
+    explode exponentially or grow `TermArena` unboundedly on deep Mathlib algebraic diamonds!
     Non-mutual structural recursion on `fuel : Nat` (zero `WellFounded.fix`, zero `partial`). -/
-def isDefEqV2 (ctx : ElabContext) (cfg : MetaV2Config) :
+def isDefEqV2Core (ctx : ElabContext) (cfg : MetaV2Config) :
     Nat → MetaV2State → Ix.Expr → Ix.Expr → Bool × MetaV2State
   | 0, s, t, u => (stripMData t == stripMData u, s)
-  | fuel + 1, s, t0, u0 =>
+  | fuel + 1, s0, t0, u0 =>
+    if s0.defEqBudget == 0 then (stripMData t0 == stripMData u0, s0)
+    else
+    let s := { s0 with defEqBudget := s0.defEqBudget - 1 }
+    let innerFuel := min fuel 24
     let recEq (c : ElabContext) (cf : MetaV2Config) (st : MetaV2State) (a b : Ix.Expr) :=
-      isDefEqV2 c cf fuel st a b
+      isDefEqV2Core c cf fuel st a b
     let (t1, s1) := instantiateMVarsV2 s 32 (stripMData t0)
     let (u1, s2) := instantiateMVarsV2 s1 32 (stripMData u0)
     if t1 == u1 then (true, s2)
@@ -1206,15 +1213,15 @@ def isDefEqV2 (ctx : ElabContext) (cfg : MetaV2Config) :
           let (proofIrrel?, s5) :=
             if !cfg.proofIrrelevance then (none, s4)
             else
-              let (isPt, sP1) := isProofFast ctx cfg fuel s4 t1
+              let (isPt, sP1) := isProofFast ctx cfg innerFuel s4 t1
               if !isPt then (none, sP1)
               else
-                let (isPu, sP2) := isProofFast ctx cfg fuel sP1 u1
+                let (isPu, sP2) := isProofFast ctx cfg innerFuel sP1 u1
                 if !isPu then (none, sP2)
                 else
-                  match inferTypeV2 ctx cfg.withInferTypeConfig fuel sP2 t1 with
+                  match inferTypeV2 ctx cfg.withInferTypeConfig innerFuel sP2 t1 with
                   | (some tyT, sT) =>
-                    match inferTypeV2 ctx cfg.withInferTypeConfig fuel sT u1 with
+                    match inferTypeV2 ctx cfg.withInferTypeConfig innerFuel sT u1 with
                     | (some tyU, sU) =>
                       let (eqTy, sEq) := recEq ctx cfg sU tyT tyU
                       (some eqTy, sEq)
@@ -1243,20 +1250,20 @@ def isDefEqV2 (ctx : ElabContext) (cfg : MetaV2Config) :
                 let (ok1, sM1) := assignMVarPatternV2 recEq ctx cfg s5 m1 tArgs u1
                 if ok1 then (true, sM1)
                 else
-                  let (uW, sW) := whnfV2 ctx cfg fuel sM1 u1
+                  let (uW, sW) := whnfV2 ctx cfg innerFuel sM1 u1
                   if uW == u1 then (false, sW)
                   else assignMVarPatternV2 recEq ctx cfg sW m1 tArgs uW
               | _, .mvar m2 _ =>
                 let (ok2, sM2) := assignMVarPatternV2 recEq ctx cfg s5 m2 uArgs t1
                 if ok2 then (true, sM2)
                 else
-                  let (tW, sW) := whnfV2 ctx cfg fuel sM2 t1
+                  let (tW, sW) := whnfV2 ctx cfg innerFuel sM2 t1
                   if tW == t1 then (false, sW)
                   else assignMVarPatternV2 recEq ctx cfg sW m2 uArgs tW
               | _, _ =>
                 -- Step 3: Core WHNF (no δ-unfolding yet!)
-                let (tCore, sC1) := whnfCoreV2 ctx cfg fuel s5 t1
-                let (uCore, sC2) := whnfCoreV2 ctx cfg fuel sC1 u1
+                let (tCore, sC1) := whnfCoreV2 ctx cfg innerFuel s5 t1
+                let (uCore, sC2) := whnfCoreV2 ctx cfg innerFuel sC1 u1
                 if tCore == uCore then (true, sC2)
                 else
                   -- Check Nat literal equality after core WHNF
@@ -1341,27 +1348,27 @@ def isDefEqV2 (ctx : ElabContext) (cfg : MetaV2Config) :
                         | .unfoldLeft =>
                           match tcFn with
                           | .const nm us _ =>
-                            match deltaUnfoldStep (fun c st x => whnfV2 ctx c fuel st x) cfg sH nm us tcArgs with
+                            match deltaUnfoldStep (fun c st x => whnfV2 ctx c innerFuel st x) cfg sH nm us tcArgs with
                             | some (t', sU) => recEq ctx cfg sU t' uCore
                             | none => (false, sH)
                           | _ => (false, sH)
                         | .unfoldRight =>
                           match ucFn with
                           | .const nm us _ =>
-                            match deltaUnfoldStep (fun c st x => whnfV2 ctx c fuel st x) cfg sH nm us ucArgs with
+                            match deltaUnfoldStep (fun c st x => whnfV2 ctx c innerFuel st x) cfg sH nm us ucArgs with
                             | some (u', sU) => recEq ctx cfg sU tCore u'
                             | none => (false, sH)
                           | _ => (false, sH)
                         | .unfoldBoth =>
                           let (t', sU1, didL) := match tcFn with
                             | .const nm us _ =>
-                              match deltaUnfoldStep (fun c st x => whnfV2 ctx c fuel st x) cfg sH nm us tcArgs with
+                              match deltaUnfoldStep (fun c st x => whnfV2 ctx c innerFuel st x) cfg sH nm us tcArgs with
                               | some (x, st) => (x, st, true)
                               | none => (tCore, sH, false)
                             | _ => (tCore, sH, false)
                           let (u', sU2, didR) := match ucFn with
                             | .const nm us _ =>
-                              match deltaUnfoldStep (fun c st x => whnfV2 ctx c fuel st x) cfg sU1 nm us ucArgs with
+                              match deltaUnfoldStep (fun c st x => whnfV2 ctx c innerFuel st x) cfg sU1 nm us ucArgs with
                               | some (x, st) => (x, st, true)
                               | none => (uCore, sU1, false)
                             | _ => (uCore, sU1, false)
@@ -1370,6 +1377,13 @@ def isDefEqV2 (ctx : ElabContext) (cfg : MetaV2Config) :
           -- Store result in transient defeq memo
           let memoFinal := sFinal.memo.storeDefEq tId uId cKey result
           (result, { sFinal with memo := memoFinal })
+
+/-- Full Lean 4.37 transparency-aware, proof-irrelevance-fast, lazy-delta-ordered `isDefEqV2`!
+    Backed by linear-budget `isDefEqV2Core` (`defEqBudget := 256`). -/
+def isDefEqV2 (ctx : ElabContext) (cfg : MetaV2Config)
+    (fuel : Nat) (s : MetaV2State) (t u : Ix.Expr) : Bool × MetaV2State :=
+  let (ok, sOut) := isDefEqV2Core ctx cfg fuel { s with defEqBudget := 256 } t u
+  (ok, { sOut with defEqBudget := s.defEqBudget })
 
 /-! ## Clean Adapter Hooks to `Ix.Frontend.Elab.Meta` -/
 
