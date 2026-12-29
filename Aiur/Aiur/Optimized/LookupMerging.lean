@@ -1,6 +1,7 @@
 import Aiur.Optimized.LookupCalls
 import Aiur.Optimized.LookupMemory
 import Aiur.Optimized.BranchOutputs
+import Aiur.Optimized.MaterializeLookupArgs
 
 namespace Aiur.Optimized.LookupMerging
 
@@ -181,229 +182,11 @@ private def decidableAllBoolean (logical : ScopedChip F) :
       (Control.zeroEquation_iff_indexed logical polynomial).symm
   infer_instance
 
-private def divCeilNat (a b : Nat) : Nat :=
-  let b' := max b 1
-  (a + b' - 1) / b'
-
-private def nextPow2Nat (n : Nat) : Nat :=
-  if n = 0 then 0
-  else if n ≤ 1 then 1
-  else 2 ^ (Nat.log2 (n - 1) + 1)
-
-private def chunkLogupDeg (degs : List (Nat × Nat)) : Nat :=
-  let sumP := (degs.map Prod.snd).sum
-  let prod := sumP + 1
-  let mult := degs.foldl (fun acc (md, pd) => max acc (md + sumP - pd)) 0
-  max prod mult
-
-private def minHeapPushAux (a : Array Nat) (idx : Nat) : Array Nat :=
-  if h : idx > 0 then
-    let parent := (idx - 1) / 2
-    if a[idx]?.getD 0 < a[parent]?.getD 0 then
-      minHeapPushAux (a.swapIfInBounds idx parent) parent
-    else a
-  else a
-termination_by idx
-decreasing_by omega
-
-private def minHeapPush (a : Array Nat) (v : Nat) : Array Nat :=
-  let a' := a.push v
-  minHeapPushAux a' (a'.size - 1)
-
-private def minHeapSiftDown (a : Array Nat) (idx : Nat) : Array Nat :=
-  let n := a.size
-  let l := 2 * idx + 1
-  if hl : l < n then
-    let r := l + 1
-    let vl := a[l]!
-    let best := if r < n && a[r]! < vl then r else l
-    if a[best]! < a[idx]?.getD 0 then
-      minHeapSiftDown (a.swapIfInBounds idx best) best
-    else a
-  else a
-termination_by a.size - idx
-decreasing_by
-  simp only [Array.size_swapIfInBounds]
-  have h1 : idx < best := by dsimp [best, r, l]; split <;> omega
-  have h2 : idx < a.size := by omega
-  exact Nat.sub_lt_sub_left h2 h1
-
-private def minHeapPop (a : Array Nat) : Array Nat :=
-  if a.size ≤ 1 then #[]
-  else
-    let last := a.back!
-    minHeapSiftDown (a.pop.set! 0 last) 0
-
-private def allDegsUniform : List (Nat × Nat) → Option (Nat × Nat)
-  | [] => none
-  | d0 :: rest => if rest.all (· == d0) then some d0 else none
-
-/-- Exact `O(N · K · log N)` state-grouped balanced lookup chunking matching
-`crates/aiur/src/trace/stark/lookup_groups.rs` (`balanced_lookup_order`) and
-`Aiur.MultiStarkSpec.balancedLookupOrder`, where `K` is the small number of distinct
-active `(isEmpty, sumP, worstMult, cap, remCap)` bucket states. -/
-private def balancedLogupMaxDeg (degs : List (Nat × Nat)) (groupSize : Nat) : Nat := Id.run do
-  let n := degs.length
-  if n == 0 then return 1
-  let g := max groupSize 1
-  if n ≤ 1 || g ≤ 1 then
-    return degs.foldl (fun acc d => max acc (chunkLogupDeg [d])) 1
-  if let some d0 := allDegsUniform degs then
-    return chunkLogupDeg (List.replicate (min n g) d0)
-  let numChunks := divCeilNat n g
-  let rem := n % g
-  let indexed := (degs.zipIdx).mergeSort fun a b =>
-    if a.1.2 != b.1.2 then a.1.2 > b.1.2
-    else if a.1.1 != b.1.1 then a.1.1 > b.1.1
-    else a.2 ≤ b.2
-  -- State key: `(isEmpty, sumP, worstW, cap, remCap)`.
-  -- Initial buckets `0 .. fullCount - 1` have `(true, 0, 0, g, g)` in sorted heap order;
-  -- if `rem != 0`, bucket `numChunks - 1` has `(true, 0, 0, rem, rem)`.
-  let mut stateHeaps : Std.HashMap (Bool × Nat × Nat × Nat × Nat) (Array Nat) := {}
-  if rem == 0 then
-    stateHeaps := stateHeaps.insert (true, 0, 0, g, g) (Array.range numChunks)
-  else
-    if numChunks > 1 then
-      stateHeaps := stateHeaps.insert (true, 0, 0, g, g) (Array.range (numChunks - 1))
-    stateHeaps := stateHeaps.insert (true, 0, 0, rem, rem) #[numChunks - 1]
-  let mut worst := 1
-  for (d, _) in indexed do
-    let (md, pd) := d
-    let mut found := false
-    let mut bestKey : Nat × Nat × Nat × Nat := (0, 0, 0, 0)
-    let mut bestSt : Bool × Nat × Nat × Nat × Nat := (true, 0, 0, 0, 0)
-    let mut bestB : Nat := 0
-    let mut bestNewSum : Nat := 0
-    let mut bestNewW : Nat := 0
-    for (st, heap) in stateHeaps.toList do
-      if !heap.isEmpty then
-        let (isEmp, sP, w, cap, _) := st
-        let b := heap[0]!
-        let newSum := sP + pd
-        let prod := newSum + 1
-        let newW := if isEmp then md else max (md + sP) (w + pd)
-        let key := (max prod newW, newSum, cap, b)
-        if !found ||
-            key.1 < bestKey.1 ||
-            (key.1 == bestKey.1 &&
-              (key.2.1 < bestKey.2.1 ||
-                (key.2.1 == bestKey.2.1 &&
-                  (key.2.2.1 < bestKey.2.2.1 ||
-                    (key.2.2.1 == bestKey.2.2.1 && key.2.2.2 < bestKey.2.2.2))))) then
-          found := true
-          bestKey := key
-          bestSt := st
-          bestB := b
-          bestNewSum := newSum
-          bestNewW := newW
-    let popped := minHeapPop (stateHeaps.getD bestSt #[])
-    if popped.isEmpty then
-      stateHeaps := stateHeaps.erase bestSt
-    else
-      stateHeaps := stateHeaps.insert bestSt popped
-    worst := max worst (max (bestNewSum + 1) bestNewW)
-    let (_, _, _, cap, remCap) := bestSt
-    if remCap > 1 then
-      let nextSt := (false, bestNewSum, bestNewW, cap, remCap - 1)
-      let nextHeap := minHeapPush (stateHeaps.getD nextSt #[]) bestB
-      stateHeaps := stateHeaps.insert nextSt nextHeap
-  return worst
-
-private def fftCostFor (stage2 quotient : Nat) (blowup : Nat := 4) (extDeg : Nat := 3) :
-    Nat × Nat × Nat × Nat :=
-  let logQ := Nat.log2 quotient
-  let logB := Nat.log2 blowup
-  let qd := quotient * extDeg
-  let trace := (blowup + 1) * stage2
-  let slope := (blowup + 1) * (stage2 + qd)
-  let intercept := qd * (logQ + blowup * logB)
-  let one := trace + qd * (max logQ 1 + blowup * max logB 1)
-  let two := slope + intercept
-  (one, two, slope, intercept)
-
-private def costNoWorse (a b : Nat × Nat × Nat × Nat) : Bool :=
-  a.1 ≤ b.1 && a.2.1 ≤ b.2.1 && a.2.2.1 ≤ b.2.2.1
-
-private def costScoreLt (a b : Nat × Nat × Nat × Nat) : Bool :=
-  a.2.2.1 < b.2.2.1 ||
-    (a.2.2.1 == b.2.2.1 &&
-      (a.2.2.2 < b.2.2.2 || (a.2.2.2 == b.2.2.2 && a.1 < b.1)))
-
-private def retuneShape (userMax : Nat) (degs : List (Nat × Nat))
-    (blowup : Nat := 4) (extDeg : Nat := 3) : Nat × Nat :=
-  let n := degs.length
-  let initMaxDeg := max userMax (balancedLogupMaxDeg degs 1)
-  let initQ := nextPow2Nat (max initMaxDeg 2 - 1)
-  let initS2 := max (divCeilNat n 1) 1 * extDeg
-  let initCost := fftCostFor initS2 initQ blowup extDeg
-  let maxGroup := max 1 (min n 8)
-  let (_, bestS2, bestQ) := (List.range maxGroup).foldl (fun (bestCost, bestS2, bestQ) g0 =>
-    let g := g0 + 1
-    let maxD := max userMax (balancedLogupMaxDeg degs g)
-    let q := nextPow2Nat (max maxD 2 - 1)
-    if q > blowup then (bestCost, bestS2, bestQ)
-    else
-      let s2 := max (divCeilNat n g) 1 * extDeg
-      let c := fftCostFor s2 q blowup extDeg
-      if costNoWorse c bestCost && costScoreLt c bestCost then (c, s2, q)
-      else (bestCost, bestS2, bestQ)) (initCost, initS2, initQ)
-  (bestS2, bestQ)
-
-/-- Predict MultiSTARK v7 (`blowup = 4`, `extDeg = 5`) `(stage2Width, quotientDeg)`
-under `lookup_groups::retune` (`FftDominance`) for `k` lanes of `Activation.compile c`.
-Using `k = 12` (`lcm(1, 2, 3, 4)`) removes single-lane remainder-bucket masking so
-degree-2 lookup poisoning that would drop `g = 4 → 3` or `3 → 2` on vectorized chips
-is visible immediately during lookup-merging selection. -/
-private def chipRetuneShapeK (c : Circuit.Chip F) (k : Nat := 1)
-    (blowup : Nat := 4) (extDeg : Nat := 5) : Nat × Nat :=
-  let userMax := max 2 (c.constraints.foldl (fun acc p => max acc p.degree) 0)
-  let recvArgDeg :=
-    let inDeg := if c.inputs.any (fun w => !w.words.isEmpty) then 1 else 0
-    c.output.words.foldl (fun acc p => max acc p.degree) inDeg
-  let sendDegs := c.sends.map fun s =>
-    let resDeg := if s.result.words.isEmpty then 0 else 1
-    let argDeg := s.args.foldl (fun acc w => w.words.foldl (fun d p => max d p.degree) acc) resDeg
-    let enDeg := if s.enable == .const 0 then 0 else max 1 s.enable.degree
-    (enDeg, argDeg)
-  let memDegs := c.memory.map fun m =>
-    let argDeg := m.value.words.foldl (fun d p => max d p.degree) m.address.degree
-    let enDeg := if m.enable == .const 0 then 0 else max 1 m.enable.degree
-    (enDeg, argDeg)
-  let baseDegs := (1, recvArgDeg) :: sendDegs ++ memDegs
-  let degs := if k ≤ 1 then baseDegs else (List.replicate k baseDegs).flatten
-  retuneShape userMax degs blowup extDeg
-
-/-- Per-row MultiSTARK v7 FFT cost key combining `K = 1` scalar and `K = 12`
-asymptotic multi-lane retune shapes (`extDeg = 5`, `blowup = 4`), so deg-2 lookup
-poisoning cannot hide in a `K = 1` remainder bucket and degrade vectorized chips. -/
-private def candidateCostKey (c : Circuit.Chip F) (w1Saved : Nat) :
-    Nat × Nat × Nat × Nat × Nat :=
-  let (s2_1, q_1) := chipRetuneShapeK c 1 4 5
-  let lookups := c.sends.length + c.memory.length
-  let (s2_12, q_12) :=
-    if c.numVars ≤ 160 && lookups ≤ 64 then chipRetuneShapeK c 12 4 5
-    else (12 * s2_1, q_1)
-  let w1Eff := c.numVars - w1Saved
-  let totalColSlope1 := w1Eff + s2_1 + 5 * q_1
-  let totalColSlope12 := 12 * w1Eff + s2_12 + 5 * q_12
-  let score := 12 * totalColSlope1 + totalColSlope12
-  (score, q_12, s2_12, lookups, w1Eff)
-
-private def costKeyLt (a b : Nat × Nat × Nat × Nat × Nat) : Bool :=
-  a.1 < b.1 ||
-    (a.1 == b.1 &&
-      (a.2.1 < b.2.1 ||
-        (a.2.1 == b.2.1 &&
-          (a.2.2.1 < b.2.2.1 ||
-            (a.2.2.1 == b.2.2.1 &&
-              (a.2.2.2.1 < b.2.2.2.1 ||
-                (a.2.2.2.1 == b.2.2.2.1 && a.2.2.2.2 < b.2.2.2.2)))))))
-
 /-- Lookup merging reusing an already-certified `Control.Certificate logical`
 and hash-indexed `ZeroEquation` checks (`O(E + S)` instead of `O(S · E)`).
 Gates accepting merged / branch-output candidates against `.identity original`
-using `chipRetuneShape` (`FftDominance`) so deg-2 lookup poisoning never
-increases `W2` or per-row FFT cost. -/
+using `MaterializeLookupArgs.effectiveCostKey` (MultiSTARK v7 `K=1` + `K=12`
+with lookahead through post-propagation degree-2 lookup-arg materialization). -/
 def runWithControl (config : Config) (logical : ScopedChip F) (layout : ColumnLayout)
     (control : Control.Certificate logical) :
     Propagation.Checked (emitChip logical layout) :=
@@ -415,13 +198,13 @@ def runWithControl (config : Config) (logical : ScopedChip F) (layout : ColumnLa
       let ctx : Context F := ⟨logical, layout, control, boolean⟩
       if calls : ctx.CallsBounded then
         if cells : ctx.CellsBounded then
-          let best0 : Propagation.Checked original × (Nat × Nat × Nat × Nat × Nat) :=
-            (.identity original, candidateCostKey original 0)
-          let pick (best : Propagation.Checked original × (Nat × Nat × Nat × Nat × Nat))
+          let best0 : Propagation.Checked original × MaterializeLookupArgs.CostKey :=
+            (.identity original, MaterializeLookupArgs.effectiveCostKey original 0)
+          let pick (best : Propagation.Checked original × MaterializeLookupArgs.CostKey)
               (cand : Propagation.Checked original) (w1Saved : Nat) :
-              Propagation.Checked original × (Nat × Nat × Nat × Nat × Nat) :=
-            let key := candidateCostKey cand.chip w1Saved
-            if costKeyLt key best.2 then (cand, key) else best
+              Propagation.Checked original × MaterializeLookupArgs.CostKey :=
+            let key := MaterializeLookupArgs.effectiveCostKey cand.chip w1Saved
+            if MaterializeLookupArgs.costKeyLt key best.2 then (cand, key) else best
           let origFacts := outputFacts ctx original rfl
           let best1 :=
             if origFacts.isEmpty then best0

@@ -991,7 +991,7 @@ theorem rte_plan (hcast : ∀ x, ((encode x : Nat) : F) = x) (hlt : ∀ x, encod
       (fun _ : Array (ArithExpr F) => getNat) := fun x => (rtp_lift (rt1_nat x)).rte
   have str1 : ∀ x, RTE true enc m (monadLift (str x) : PoolM Unit)
       (fun _ : Array (ArithExpr F) => getString) := fun x => (rtp_lift (rt1_str x)).rte
-  obtain ⟨source, degree, replayed, chip, columns⟩ := replay
+  obtain ⟨source, degree, replayed, chip, columns, matAssigns⟩ := replay
   unfold putFunctionOf getIPlan
   dsimp only
   iterate 4 (split; rotate_left; exact rte_throw_seq; refine rte_pure_seq ?_)

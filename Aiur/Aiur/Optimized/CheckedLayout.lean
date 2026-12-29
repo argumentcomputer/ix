@@ -58,6 +58,7 @@ companion `Replay` directly from the certified run without re-running layout. -/
 structure CheckedLayoutWithReplay (source : ScopedChip F) extends CheckedLayout source where
   degreeState : Degree.State F
   columns : List Witness
+  matAssigns : List (Circuit.ArithExpr F) := []
 
 def checkedLayOutFromPreWithReplay (config : Config) (chip : ScopedChip F)
     (pre : Degree.Checked chip) : Except String (CheckedLayoutWithReplay chip) := do
@@ -77,31 +78,39 @@ def checkedLayOutFromPreWithReplay (config : Config) (chip : ScopedChip F)
         else
           .ok (Propagation.Checked.identity lookups.chip, List.range lookups.chip.numVars)
       let (propagatedValues, columns) ← propPair
-      let values : Propagation.Checked physical := {
-        chip := propagatedValues.chip
-        equivalent := lookups.equivalent.trans propagatedValues.equivalent
-        name_eq := propagatedValues.name_eq.trans lookups.name_eq
-        inputTypes := propagatedValues.inputTypes.trans lookups.inputTypes
-        outputType := propagatedValues.outputType.trans lookups.outputType }
-      let lookupCap := if config.mergeLookups && !logical.choices.isEmpty then 2 else 1
-      if finalFormed : values.chip.wellFormed = true then
-        if values.chip.stats.maxConstraintDegree > config.maxDegree || values.chip.stats.maxLookupDegree > lookupCap ||
-            values.chip.maxLookupGuardDegree > 1 then
-          throw s!"degree reduction failed in {chip.name}"
-        return {
-          logical, layout, chip := values.chip
-          equivalent := fun rom root premises =>
-            (realizes_emit (pre.equivalent.trans degreeEquiv)
-              allocation formed rom root premises).trans
-              (values.equivalent.localRule formed finalFormed rom root premises)
-          name_eq := values.name_eq.trans (degreeNameEq.trans pre.name_eq)
-          inputTypes := values.inputTypes.trans (by
-            simp [physical, emitChip, logical, degreeInputsEq, pre.inputs_eq,
-              List.map_map, Function.comp_def])
-          outputType := values.outputType.trans (by
-            simp [physical, emitChip, logical, degreeOutputEq, pre.output_eq])
-          degreeState
-          columns }
+      if propFormed : propagatedValues.chip.wellFormed = true then
+        let (matChecked, matAssigns) :=
+          if config.mergeLookups && !logical.choices.isEmpty then
+            MaterializeLookupArgs.run propagatedValues.chip propFormed
+          else
+            (.identity propagatedValues.chip, [])
+        let values : Propagation.Checked physical := {
+          chip := matChecked.chip
+          equivalent := lookups.equivalent.trans (propagatedValues.equivalent.trans matChecked.equivalent)
+          name_eq := matChecked.name_eq.trans (propagatedValues.name_eq.trans lookups.name_eq)
+          inputTypes := matChecked.inputTypes.trans (propagatedValues.inputTypes.trans lookups.inputTypes)
+          outputType := matChecked.outputType.trans (propagatedValues.outputType.trans lookups.outputType) }
+        let lookupCap := if config.mergeLookups && !logical.choices.isEmpty then 2 else 1
+        if finalFormed : values.chip.wellFormed = true then
+          if values.chip.stats.maxConstraintDegree > config.maxDegree || values.chip.stats.maxLookupDegree > lookupCap ||
+              values.chip.maxLookupGuardDegree > 1 then
+            throw s!"degree reduction failed in {chip.name}"
+          return {
+            logical, layout, chip := values.chip
+            equivalent := fun rom root premises =>
+              (realizes_emit (pre.equivalent.trans degreeEquiv)
+                allocation formed rom root premises).trans
+                (values.equivalent.localRule formed finalFormed rom root premises)
+            name_eq := values.name_eq.trans (degreeNameEq.trans pre.name_eq)
+            inputTypes := values.inputTypes.trans (by
+              simp [physical, emitChip, logical, degreeInputsEq, pre.inputs_eq,
+                List.map_map, Function.comp_def])
+            outputType := values.outputType.trans (by
+              simp [physical, emitChip, logical, degreeOutputEq, pre.output_eq])
+            degreeState
+            columns
+            matAssigns }
+        else throw s!"invalid materialized layout in {chip.name}"
       else throw s!"invalid propagated layout in {chip.name}"
     else throw s!"invalid optimized layout in {chip.name}"
   else throw s!"invalid column-allocation certificate in {chip.name}"
