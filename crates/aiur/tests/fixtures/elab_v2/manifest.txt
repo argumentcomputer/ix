@@ -1,0 +1,10 @@
+case1_tier1_prop_def 1 558
+case1b_paired_checkenv 1 762
+case2_meta_v2_simp_metair 1 652
+negA_wrong_output_digest 0 558
+negB_tampered_witness 0 463
+negC_sorryAx_injection 0 515
+negD_by_sorry_smuggle 0 462
+negE_witness_on_def 0 392
+negF_impure_metair_extern 0 189
+negG_retired_flag_0x10 0 169
