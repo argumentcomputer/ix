@@ -866,6 +866,9 @@ def run (o : CliOpts) : IO UInt32 := do
       IO.eprintln s!"[elab-mut-compile] compileFirToMutable ERROR: {e}"
       return 1
     | .ok (_, prog) =>
+      if !checkBaseNoWitnessHints prog then
+        IO.eprintln "[elab-mut-compile] FAIL-CLOSED ERROR: plain compiled program references witness hint channels or helpers!"
+        return 1
       let tLow ← IO.monoMsNow
       let fp := prog.toField PrimSpec.GF
       match typecheckWithoutTables fp with
@@ -873,9 +876,27 @@ def run (o : CliOpts) : IO UInt32 := do
         IO.eprintln s!"[elab-mut-compile] typecheckWithoutTables ERROR: {repr e}"
         return 1
       | .ok () =>
-        let tTc ← IO.monoMsNow
         let entries := (List.range fir.exports.length).map entryName
-        IO.println s!"[elab-mut-compile] plain compileFirToMutable OK in {tLow - tFront} ms (tc={tTc - tLow} ms): mutFns={prog.functions.length}, noMemo={prog.noMemoize}, entries={entries}"
+        for eName in entries do
+          match Aiur.Mutable.checkEntry fp eName with
+          | .error e =>
+            IO.eprintln s!"[elab-mut-compile] plain checkEntry({eName}) ERROR: {repr e}"
+            return 1
+          | .ok () => pure ()
+        let tTc ← IO.monoMsNow
+        -- P1-3 FAIL CLOSED: plain mode ALSO enforces compileCircuitChecked + checkMutSystemOpt!
+        let sys ← match Examples.compileCircuitChecked fp with
+          | .error e =>
+            IO.eprintln s!"[elab-mut-compile] plain compileCircuitChecked ERROR: {repr e}"
+            return 1
+          | .ok s => pure s
+        let optCert := mkIdMutOptCert sys
+        let (optOk, badChips) ← verifyMutSystemOptParallel sys optCert 8
+        if !optOk then
+          IO.eprintln s!"[elab-mut-compile] FAIL-CLOSED ERROR: plain checkMutSystemOpt failed on {badChips.length}/{sys.chips.length} chips (first 10: {badChips.take 10})!"
+          return 1
+        let tOpt ← IO.monoMsNow
+        IO.println s!"[elab-mut-compile] plain compileFirToMutable + checkMutSystemOpt OK in {tLow - tFront} ms (tc={tTc - tLow} ms, opt={tOpt - tTc} ms, chips={sys.chips.length}): mutFns={prog.functions.length}, noMemo={prog.noMemoize}, entries={entries}"
         if let some outP := o.outPath then
           match Examples.compileToBytecodeFast fir entries with
           | .error e =>
@@ -889,7 +910,7 @@ def run (o : CliOpts) : IO UInt32 := do
             | .ok pkgBytes =>
               IO.FS.writeBinFile outP pkgBytes
               let tEnd ← IO.monoMsNow
-              IO.println s!"[elab-mut-compile] wrote {outP} ({pkgBytes.size} B, v{mutBytecodeVersion bc}, bcFns={bc.functions.length}) in {tEnd - tTc} ms (total {tEnd - t0} ms)"
+              IO.println s!"[elab-mut-compile] wrote {outP} ({pkgBytes.size} B, v{mutBytecodeVersion bc}, bcFns={bc.functions.length}) in {tEnd - tOpt} ms (total {tEnd - t0} ms)"
         return 0
   else
     match hcomp : compileFirToMutableWithWitness fir with

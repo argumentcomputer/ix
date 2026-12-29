@@ -9,7 +9,7 @@ set_option backward.do.legacy false
 Composes:
 1. `Aiur.Mutable.Circuit.mutable_circuit_sound` / `optimized_mutable_circuit_sound`
    (Goldilocks Multi-STARK AIR + offline sorted `<MEM_TRACE:w>` / `<SLICE_INIT:3>` / `<RANGE16>`
-   within `maxRustClockTicks = 2^32` matching Rust `MAX_CLOCK_EXCLUSIVE = 1 << 32` + certified
+   within `maxRustClockTicks = 2^32 - 1` (`< 2^32`, matching Rust `MAX_CLOCK_EXCLUSIVE = 1 << 32`) + certified
    circuit optimization `checkMutSystemOpt`),
 2. `IxCCAiur.Mutable.Elab.WitnessIO.compileFirToMutableWithWitness_stark_sound_goldilocks_general`
    & `compileFirToMutableWithWitness_opt_stark_sound_goldilocks_general`
@@ -147,7 +147,7 @@ theorem compileElabV2_typecheck_and_invariants
 /-- **End-to-End Goldilocks Multi-STARK Soundness for `VerifyElabV2` (`IxCCAiur.Mutable`):**
 Any accepted Goldilocks Multi-STARK trace of the compiled `VerifyElabV2` mutable circuit
 `witness_main<i>` on 16 public 32-bit commitment words `d0..d15` outputting `1` (within the Rust
-`<MEM_TRACE:w>` clock budget `≤ maxRustClockTicks = 2^32`) certifies the existence of a valid byte
+`<MEM_TRACE:w>` clock budget `≤ maxRustClockTicks = 2^32 - 1`, i.e., `< 2^32`) certifies the existence of a valid byte
 array witness `bs` (`∀ b ∈ bs, b < 256`) satisfying the full `VerifyElabV2MutableSpec`. -/
 theorem verifyElabV2_mutable_stark_sound_goldilocks
     {fir : IxCC.Fir.Program} {P : IxCC.Own.Plain.Program} {prog progW : MutProgram Nat}
@@ -188,7 +188,7 @@ theorem verifyElabV2_mutable_stark_sound_goldilocks
 /-- **Certified-Optimized End-to-End Goldilocks Multi-STARK Soundness for `VerifyElabV2`:**
 Exact counterpart of `verifyElabV2_mutable_stark_sound_goldilocks` through certified circuit
 optimization (`checkMutSystemOpt origSys optSys cert = true`) and
-`Aiur.Mutable.Circuit.optimized_mutable_circuit_sound` within `maxRustClockTicks = 2^32`. -/
+`Aiur.Mutable.Circuit.optimized_mutable_circuit_sound` within `maxRustClockTicks = 2^32 - 1` (`< 2^32`). -/
 theorem verifyElabV2_mutable_opt_stark_sound_goldilocks
     {fir : IxCC.Fir.Program} {P : IxCC.Own.Plain.Program} {prog progW : MutProgram Nat}
     {origSys optSys : Aiur.Mutable.Circuit.MutSystem PrimSpec.GF}
@@ -262,7 +262,7 @@ theorem verifyElabV2_mutable_opt_stark_extracts_claim_and_defenses
     (hres : output.decode (progW.toField PrimSpec.GF).enums = some (.field (1 : PrimSpec.GF))) :
     ∃ (mode : Nat) (claimBytes srcBytes : ByteArray) (ec : ElabClaimV2Core)
       (wb? : Option (List TheoremProofWitnessCore)) (targetClaim? metaIr? : Option ByteArray)
-      (modAst : SModule),
+      (targetConstName? : Option CName) (modAst : SModule),
       mode < 3 ∧
       digestMatchesWords16 (AddressV1.b2m16Pure claimBytes).hash
         d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15 = true ∧
@@ -272,6 +272,10 @@ theorem verifyElabV2_mutable_opt_stark_extracts_claim_and_defenses
       ec.importsAddr? = none ∧ ec.syntaxAddr? = none ∧ ec.exportsAddr? = none ∧
       (AddressV1.b2m16Pure srcBytes).hash = ec.sourceAddr ∧
       Ix.Frontend.Sym.validateUtf8SourceSafe (Ix.Frontend.Sym.ofUInt8List srcBytes.data.toList) = true ∧
+      (∀ expWit, ec.proofWitness? = some expWit →
+        ∃ ws, wb? = some ws ∧
+          ValidatedCircuitWitnessBundleSpec ws expWit ∧
+          Ix.Cert.Frontend.V2.ValidatedProofWitnessBundleSpec (toVerifyWitnessBundle ws) ⟨expWit⟩) ∧
       parseCircuitModule (byteArrayToListNat srcBytes) = some modAst ∧
       modAst.imports = [] ∧
       (modAst.isModuleFile = true → ec.moduleName ≠ []) ∧
@@ -288,16 +292,16 @@ theorem verifyElabV2_mutable_opt_stark_extracts_claim_and_defenses
             | none => finalEnv = elabEnv0
             | some irBa => mode = 2 ∧ runCircuitMetaIr metaCfg elabEnv0 irBa = some finalEnv) ∧
           PostElabEnvSpec finalEnv ∧
-          computeKindOutputAddr? ec.kind baseEnv.consts.size finalEnv = some ec.outputAddr ∧
+          computeKindOutputAddr? ec.kind baseEnv.consts.size modAst targetConstName? finalEnv = some ec.outputAddr ∧
           (mode = 1 → ∃ tBa, targetClaim? = some tBa ∧
             ValidatedPairedClaimV1Spec ec pinnedPairedSpecDigest pinnedPairedBindingDigest tBa))) := by
-  obtain ⟨_, _, mode, claimBytes, srcBytes, ec, wb?, targetClaim?, metaIr?, modAst,
+  obtain ⟨_, _, mode, claimBytes, srcBytes, ec, wb?, targetClaim?, metaIr?, targetConstName?, modAst,
     hmode, hcdig, _, hdecOk, hwf, hmodSafe, himpN, hstxN, hexpN,
-    hsrcHash, hutfSafe, _, _, hparse, himpNil, hmodFile, hbranch⟩ :=
+    hsrcHash, hutfSafe, _, hwbSome, hparse, himpNil, hmodFile, hbranch⟩ :=
     verifyElabV2_mutable_opt_stark_sound_goldilocks
       hcompW htcProg hsys hopt hentry hexp hexpLt hrefine hwords optTrace hticks hargs hres
-  exact ⟨mode, claimBytes, srcBytes, ec, wb?, targetClaim?, metaIr?, modAst,
+  exact ⟨mode, claimBytes, srcBytes, ec, wb?, targetClaim?, metaIr?, targetConstName?, modAst,
     hmode, hcdig, hdecOk, hwf, hmodSafe, himpN, hstxN, hexpN,
-    hsrcHash, hutfSafe, hparse, himpNil, hmodFile, hbranch⟩
+    hsrcHash, hutfSafe, hwbSome, hparse, himpNil, hmodFile, hbranch⟩
 
 end IxCCAiur.Mutable.Elab.Soundness

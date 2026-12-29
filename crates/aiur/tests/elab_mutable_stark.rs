@@ -595,8 +595,10 @@ fn stark_elab_v2_mutable_end_to_end_prove_verify_and_negative_controls() {
   );
   let ixa_bytes = ixa_bytes_res.unwrap();
 
-  // 0. P2-3 Provenance Pin Check: authenticate `verify_elab_v2.ixa` byte length
+  // 0. P2-3/P2-4 Provenance Pin Check: authenticate `verify_elab_v2.ixa` byte length
   //    AND 64-byte `BLAKE2b-512 B2M16` digest against `manifest.txt`!
+  //    (Note: `ixe_bytes` / `ixe_b2m16` record the source `.ixe` build input digest for
+  //    external CI/reproducible-build cross-checks; the 19 MB `.ixe` is not committed to git.)
   let manifest = parse_provenance_manifest(&fix_dir.join("manifest.txt"));
   assert_eq!(
     manifest.root,
@@ -647,7 +649,7 @@ fn stark_elab_v2_mutable_end_to_end_prove_verify_and_negative_controls() {
     checked.program().no_memoize,
   );
 
-  // 1. Execute ALL 24 fixtures (3 positive + 21 negative controls) in the Mutable VM.
+  // 1. Execute ALL 27 fixtures (3 positive + 24 negative controls) in the Mutable VM.
   let positive_fixtures: &[&str] = &[
     "case1_tier1_prop_def",
     "case1b_paired_checkenv",
@@ -675,6 +677,9 @@ fn stark_elab_v2_mutable_end_to_end_prove_verify_and_negative_controls() {
     "negS_bidi_source_utf8",
     "negT_bad_inductive_sort",
     "negU_macro_rules_smuggle",
+    "negV_prop_struct_large_elim",
+    "negW_empty_nat_prop_no_prelude",
+    "negX_impredicative_type_inductive",
   ];
   assert_eq!(
     manifest.fixture_rows.len(),
@@ -914,7 +919,7 @@ fn stark_elab_v2_mutable_end_to_end_prove_verify_and_negative_controls() {
     "[elab-neg-PASS] 1-bit digest tamper, wrong output, wrong clock, AND Stage-1 trace-cell tamper REJECTED"
   );
 
-  // 4e. P2-1: Real Protocol v6 STARK proofs on ALL 21 negative controls (`negA`..`negU`)!
+  // 4e. P2-1/P2-4: Real Protocol v6 STARK proofs on ALL 24 negative controls (`negA`..`negX`)!
   //     For every single adversarial negative control:
   //     - Prove output == [0],
   //     - Verify honest REJECT [0] ACCEPTED,
@@ -946,6 +951,7 @@ fn stark_elab_v2_mutable_end_to_end_prove_verify_and_negative_controls() {
         .is_err(),
       "{neg_name}: STARK verifier MUST reject ACCEPT [1] claim!"
     );
+    drop(proof_reject);
     // Attempting to forge a fresh proof claiming ACCEPT [1] from the rejecting trace MUST FAIL:
     let forged_traces = backend.build_traces(&rec).unwrap();
     let forged_proof = backend
@@ -964,6 +970,6 @@ fn stark_elab_v2_mutable_end_to_end_prove_verify_and_negative_controls() {
 
   let final_hwm_mib = read_vm_hwm_kb().map_or(0.0, |kb| kb as f64 / 1024.0);
   eprintln!(
-    "[elab-stark-v6] ALL 3 POSITIVE + 21 NEGATIVE STARK PROOFS + PROVENANCE + TRACE-TAMPER PASSED! Peak RSS={final_hwm_mib:.1} MiB"
+    "[elab-stark-v6] ALL 3 POSITIVE + 24 NEGATIVE STARK PROOFS + PROVENANCE + TRACE-TAMPER PASSED! Peak RSS={final_hwm_mib:.1} MiB"
   );
 }

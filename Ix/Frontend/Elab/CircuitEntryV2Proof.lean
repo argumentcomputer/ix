@@ -17,8 +17,14 @@
     `.letE`, `.proj`), Tier-1 proof-witness kernel typechecking (`elabWitnessedDecl_sound`),
     unconditional rejection of unchecked user `axiom`s and duplicate/shadowing declarations,
     and `MetaIr` opcode `0x08` typing/sort/non-shadowing soundness.
-  - Exact `Ix.ClaimV1.de` wire parity + `VerifyElabV2.validatePairedContextV2` satisfaction
-    with pinned `spec` and `binding` digests.
+  - Exact `Ix.ClaimV1.de` wire parity + pinned `spec` (`B2M16(Ix.SpecDigest.specBytes)`) and
+    `binding` (`B2M16(RoleTableV6.encode empty)`) envelope-binding verification in Mode 1.
+  - P0-1 (`cProjFieldType_blocks_prop_large_elim`, `cInferTypeV2_proj_sound`,
+    `elabStructFieldsAux_prop_requires_prop_fields`) and P0-2 (`cInferTypeV2_natLit_requires_canonical_nat`,
+    `cInferTypeV2_natLit_rejects_prop_nat`) fail-closed soundness guarantees.
+  - Direct instantiation of `Ix.Cert.Frontend.V2.ValidatedProofWitnessBundleSpec` inside
+    `verifyElabV2MutableEntry_sound` via `decodeWitnessBundle?_valid` +
+    `validateProofWitnessBundleCore_implies_v2_spec`.
   - Post-elaboration banned-axiom, strict prelude-axiom allowlist, name-uniqueness, and
     private-value / struct-field visibility confinement (`checkPostElabEnv_sound`).
 
@@ -1484,6 +1490,375 @@ theorem decodeCNameWireAux_sourceSafe :
             simpa [cNameSourceSafe] using decodeCNameWireAux_sourceSafe f hpre
       | _ + 3 => cases h
 
+/-- Pollack-Defense-2 source-safe UTF-8 strictly implies valid UTF-8. -/
+theorem validateUtf8SourceSafeBytes_implies_utf8
+    (bs : List Nat) (h : validateUtf8SourceSafeBytes bs = true) :
+    validateUtf8Bytes bs = true := by
+  rw [validateUtf8Bytes_eq_sym]
+  rw [validateUtf8SourceSafeBytes_eq_noBidi] at h
+  exact validateUtf8_of_noBidi (listNatToSym bs) h
+
+theorem cNameSourceSafe_implies_validUtf8 :
+    ∀ {nm : CName}, cNameSourceSafe nm = true → cNameValidUtf8 nm = true
+  | .anon, _ => rfl
+  | .str pre seg, h => by
+    simp only [cNameSourceSafe, Bool.and_eq_true] at h
+    simp only [cNameValidUtf8, Bool.and_eq_true]
+    exact ⟨validateUtf8SourceSafeBytes_implies_utf8 seg h.1, cNameSourceSafe_implies_validUtf8 h.2⟩
+  | .num pre _, h => cNameSourceSafe_implies_validUtf8 (nm := pre) h
+
+theorem decodeCNameWireAux_validUtf8 (f : Nat) {c c1 : Cursor} {nm : CName}
+    (h : decodeCNameWireAux f c = some (nm, c1)) : cNameValidUtf8 nm = true :=
+  cNameSourceSafe_implies_validUtf8 (decodeCNameWireAux_sourceSafe f h)
+
+theorem decodeCNameListWireAux_validUtf8 :
+    ∀ (k : Nat) {c c1 : Cursor} {acc res : List CName},
+      (∀ x ∈ acc, cNameValidUtf8 x = true) →
+      decodeCNameListWireAux k c acc = some (res, c1) →
+      ∀ x ∈ res, cNameValidUtf8 x = true
+  | 0, _, _, acc, res, hacc, h => by
+    simp only [decodeCNameListWireAux, Option.some.injEq, Prod.mk.injEq] at h
+    obtain ⟨rfl, rfl⟩ := h
+    intro x hx; exact hacc x (List.mem_reverse.mp hx)
+  | k + 1, c, c1, acc, res, hacc, h => by
+    unfold decodeCNameListWireAux at h
+    cases hnm : decodeCNameWireAux 64 c with
+    | none => simp [hnm] at h
+    | some p =>
+      rcases p with ⟨nm, c'⟩; simp only [hnm] at h
+      refine decodeCNameListWireAux_validUtf8 k ?_ h
+      intro x hx
+      rcases List.mem_cons.mp hx with rfl | hx'
+      · exact decodeCNameWireAux_validUtf8 64 hnm
+      · exact hacc x hx'
+
+theorem decodeCLevelWireAux_validUtf8 :
+    ∀ (f : Nat) {c c1 : Cursor} {u : CLevel},
+      decodeCLevelWireAux f c = some (u, c1) → cLevelValidUtf8 u = true
+  | 0, _, _, _, h => by cases h
+  | f + 1, c, c1, u, h => by
+    unfold decodeCLevelWireAux at h
+    cases hr : readByte? c with
+    | none => simp [hr] at h
+    | some p =>
+      rcases p with ⟨tag, c'⟩; simp only [hr] at h
+      match tag with
+      | 0 =>
+        injection h with h1; injection h1 with hu _; subst hu; rfl
+      | 1 =>
+        cases hu : decodeCLevelWireAux f c' with
+        | none => simp [hu] at h
+        | some p1 =>
+          rcases p1 with ⟨u1, c2⟩
+          simp only [hu, Option.some.injEq, Prod.mk.injEq] at h
+          obtain ⟨rfl, rfl⟩ := h
+          simpa [cLevelValidUtf8] using decodeCLevelWireAux_validUtf8 f hu
+      | 2 =>
+        cases ha : decodeCLevelWireAux f c' with
+        | none => simp [ha] at h
+        | some p1 =>
+          rcases p1 with ⟨a, c2⟩; simp only [ha] at h
+          cases hb : decodeCLevelWireAux f c2 with
+          | none => simp [hb] at h
+          | some p2 =>
+            rcases p2 with ⟨b, c3⟩
+            simp only [hb, Option.some.injEq, Prod.mk.injEq] at h
+            obtain ⟨rfl, rfl⟩ := h
+            simp [cLevelValidUtf8, decodeCLevelWireAux_validUtf8 f ha, decodeCLevelWireAux_validUtf8 f hb]
+      | 3 =>
+        cases ha : decodeCLevelWireAux f c' with
+        | none => simp [ha] at h
+        | some p1 =>
+          rcases p1 with ⟨a, c2⟩; simp only [ha] at h
+          cases hb : decodeCLevelWireAux f c2 with
+          | none => simp [hb] at h
+          | some p2 =>
+            rcases p2 with ⟨b, c3⟩
+            simp only [hb, Option.some.injEq, Prod.mk.injEq] at h
+            obtain ⟨rfl, rfl⟩ := h
+            simp [cLevelValidUtf8, decodeCLevelWireAux_validUtf8 f ha, decodeCLevelWireAux_validUtf8 f hb]
+      | 4 =>
+        cases hnm : decodeCNameWireAux 64 c' with
+        | none => simp [hnm] at h
+        | some p1 =>
+          rcases p1 with ⟨nm, c2⟩
+          simp only [hnm, Option.some.injEq, Prod.mk.injEq] at h
+          obtain ⟨rfl, rfl⟩ := h
+          exact decodeCNameWireAux_validUtf8 64 hnm
+      | _ + 5 => cases h
+
+theorem decodeCLevelListWireAux_validUtf8 :
+    ∀ (k : Nat) {c c1 : Cursor} {acc res : List CLevel},
+      (∀ x ∈ acc, cLevelValidUtf8 x = true) →
+      decodeCLevelListWireAux k c acc = some (res, c1) →
+      ∀ x ∈ res, cLevelValidUtf8 x = true
+  | 0, _, _, acc, res, hacc, h => by
+    simp only [decodeCLevelListWireAux, Option.some.injEq, Prod.mk.injEq] at h
+    obtain ⟨rfl, rfl⟩ := h
+    intro x hx; exact hacc x (List.mem_reverse.mp hx)
+  | k + 1, c, c1, acc, res, hacc, h => by
+    unfold decodeCLevelListWireAux at h
+    cases hu : decodeCLevelWireAux 64 c with
+    | none => simp [hu] at h
+    | some p =>
+      rcases p with ⟨u, c'⟩; simp only [hu] at h
+      refine decodeCLevelListWireAux_validUtf8 k ?_ h
+      intro x hx
+      rcases List.mem_cons.mp hx with rfl | hx'
+      · exact decodeCLevelWireAux_validUtf8 64 hu
+      · exact hacc x hx'
+
+/-- **P1-2 Soundness (`decodeCExprWireAux_validCanon`):** every `CExpr` decoded from wire format
+    satisfies `cExprValidCanon e = true` (valid UTF-8 names & `bi < 4` on every binder!). -/
+theorem decodeCExprWireAux_validCanon :
+    ∀ (f : Nat) {c c1 : Cursor} {e : CExpr},
+      decodeCExprWireAux f c = some (e, c1) → cExprValidCanon e = true
+  | 0, _, _, _, h => by cases h
+  | f + 1, c, c1, e, h => by
+    unfold decodeCExprWireAux at h
+    cases hr : readByte? c with
+    | none => simp [hr] at h
+    | some p =>
+      rcases p with ⟨tag, c'⟩; simp only [hr] at h
+      match tag with
+      | 0 =>
+        cases hn : readU64LE? c' with
+        | none => simp [hn] at h
+        | some p1 =>
+          rcases p1 with ⟨idx, c2⟩
+          simp only [hn, Option.some.injEq, Prod.mk.injEq] at h
+          obtain ⟨rfl, rfl⟩ := h; rfl
+      | 3 =>
+        cases hu : decodeCLevelWireAux 64 c' with
+        | none => simp [hu] at h
+        | some p1 =>
+          rcases p1 with ⟨u, c2⟩
+          simp only [hu, Option.some.injEq, Prod.mk.injEq] at h
+          obtain ⟨rfl, rfl⟩ := h
+          exact decodeCLevelWireAux_validUtf8 64 hu
+      | 4 =>
+        cases hnm : decodeCNameWireAux 64 c' with
+        | none => simp [hnm] at h
+        | some p1 =>
+          rcases p1 with ⟨nm, c2⟩; simp only [hnm] at h
+          cases hnl : readU64LE? c2 with
+          | none => simp [hnl] at h
+          | some p2 =>
+            rcases p2 with ⟨nLvls, c3⟩; simp only [hnl] at h
+            cases hcap : Nat.blt 32 nLvls with
+            | true => simp [hcap] at h
+            | false =>
+              simp only [hcap, Bool.false_eq_true, ↓reduceIte] at h
+              cases hus : decodeCLevelListWireAux nLvls c3 [] with
+              | none => simp [hus] at h
+              | some p3 =>
+                rcases p3 with ⟨us, c4⟩
+                simp only [hus, Option.some.injEq, Prod.mk.injEq] at h
+                obtain ⟨rfl, rfl⟩ := h
+                simp only [cExprValidCanon, Bool.and_eq_true, List.all_eq_true]
+                exact ⟨decodeCNameWireAux_validUtf8 64 hnm,
+                       decodeCLevelListWireAux_validUtf8 nLvls (fun _ hx => by cases hx) hus⟩
+      | 5 =>
+        cases hfn : decodeCExprWireAux f c' with
+        | none => simp [hfn] at h
+        | some p1 =>
+          rcases p1 with ⟨fn, c2⟩; simp only [hfn] at h
+          cases harg : decodeCExprWireAux f c2 with
+          | none => simp [harg] at h
+          | some p2 =>
+            rcases p2 with ⟨arg, c3⟩
+            simp only [harg, Option.some.injEq, Prod.mk.injEq] at h
+            obtain ⟨rfl, rfl⟩ := h
+            simp [cExprValidCanon, decodeCExprWireAux_validCanon f hfn,
+                  decodeCExprWireAux_validCanon f harg]
+      | 6 =>
+        cases hnm : decodeCNameWireAux 64 c' with
+        | none => simp [hnm] at h
+        | some p1 =>
+          rcases p1 with ⟨nm, c2⟩; simp only [hnm] at h
+          cases hbi : readByte? c2 with
+          | none => simp [hbi] at h
+          | some p2 =>
+            rcases p2 with ⟨bi, c3⟩; simp only [hbi] at h
+            cases hbiOk : Nat.blt bi 4 with
+            | false => simp [hbiOk] at h
+            | true =>
+              simp only [hbiOk, Bool.not_true, Bool.false_eq_true, ↓reduceIte] at h
+              cases hty : decodeCExprWireAux f c3 with
+              | none => simp [hty] at h
+              | some p3 =>
+                rcases p3 with ⟨ty, c4⟩; simp only [hty] at h
+                cases hbd : decodeCExprWireAux f c4 with
+                | none => simp [hbd] at h
+                | some p4 =>
+                  rcases p4 with ⟨body, c5⟩
+                  simp only [hbd, Option.some.injEq, Prod.mk.injEq] at h
+                  obtain ⟨rfl, rfl⟩ := h
+                  simp [cExprValidCanon, decodeCNameWireAux_validUtf8 64 hnm, hbiOk,
+                        decodeCExprWireAux_validCanon f hty, decodeCExprWireAux_validCanon f hbd]
+      | 7 =>
+        cases hnm : decodeCNameWireAux 64 c' with
+        | none => simp [hnm] at h
+        | some p1 =>
+          rcases p1 with ⟨nm, c2⟩; simp only [hnm] at h
+          cases hbi : readByte? c2 with
+          | none => simp [hbi] at h
+          | some p2 =>
+            rcases p2 with ⟨bi, c3⟩; simp only [hbi] at h
+            cases hbiOk : Nat.blt bi 4 with
+            | false => simp [hbiOk] at h
+            | true =>
+              simp only [hbiOk, Bool.not_true, Bool.false_eq_true, ↓reduceIte] at h
+              cases hty : decodeCExprWireAux f c3 with
+              | none => simp [hty] at h
+              | some p3 =>
+                rcases p3 with ⟨ty, c4⟩; simp only [hty] at h
+                cases hbd : decodeCExprWireAux f c4 with
+                | none => simp [hbd] at h
+                | some p4 =>
+                  rcases p4 with ⟨body, c5⟩
+                  simp only [hbd, Option.some.injEq, Prod.mk.injEq] at h
+                  obtain ⟨rfl, rfl⟩ := h
+                  simp [cExprValidCanon, decodeCNameWireAux_validUtf8 64 hnm, hbiOk,
+                        decodeCExprWireAux_validCanon f hty, decodeCExprWireAux_validCanon f hbd]
+      | 8 =>
+        cases hnm : decodeCNameWireAux 64 c' with
+        | none => simp [hnm] at h
+        | some p1 =>
+          rcases p1 with ⟨nm, c2⟩; simp only [hnm] at h
+          cases hnd : readByte? c2 with
+          | none => simp [hnd] at h
+          | some p2 =>
+            rcases p2 with ⟨nd, c3⟩; simp only [hnd] at h
+            cases hndOk : Nat.blt nd 2 with
+            | false => simp [hndOk] at h
+            | true =>
+              simp only [hndOk, Bool.not_true, Bool.false_eq_true, ↓reduceIte] at h
+              cases hty : decodeCExprWireAux f c3 with
+              | none => simp [hty] at h
+              | some p3 =>
+                rcases p3 with ⟨ty, c4⟩; simp only [hty] at h
+                cases hv : decodeCExprWireAux f c4 with
+                | none => simp [hv] at h
+                | some p4 =>
+                  rcases p4 with ⟨val, c5⟩; simp only [hv] at h
+                  cases hbd : decodeCExprWireAux f c5 with
+                  | none => simp [hbd] at h
+                  | some p5 =>
+                    rcases p5 with ⟨body, c6⟩
+                    simp only [hbd, Option.some.injEq, Prod.mk.injEq] at h
+                    obtain ⟨rfl, rfl⟩ := h
+                    simp [cExprValidCanon, decodeCNameWireAux_validUtf8 64 hnm,
+                          decodeCExprWireAux_validCanon f hty,
+                          decodeCExprWireAux_validCanon f hv,
+                          decodeCExprWireAux_validCanon f hbd]
+      | 9 =>
+        cases hn : readU64LE? c' with
+        | none => simp [hn] at h
+        | some p1 =>
+          rcases p1 with ⟨n, c2⟩
+          simp only [hn, Option.some.injEq, Prod.mk.injEq] at h
+          obtain ⟨rfl, rfl⟩ := h; rfl
+      | 12 =>
+        cases hnm : decodeCNameWireAux 64 c' with
+        | none => simp [hnm] at h
+        | some p1 =>
+          rcases p1 with ⟨sNm, c2⟩; simp only [hnm] at h
+          cases hidx : readU64LE? c2 with
+          | none => simp [hidx] at h
+          | some p2 =>
+            rcases p2 with ⟨idx, c3⟩; simp only [hidx] at h
+            cases hs : decodeCExprWireAux f c3 with
+            | none => simp [hs] at h
+            | some p3 =>
+              rcases p3 with ⟨s, c4⟩
+              simp only [hs, Option.some.injEq, Prod.mk.injEq] at h
+              obtain ⟨rfl, rfl⟩ := h
+              simp [cExprValidCanon, decodeCNameWireAux_validUtf8 64 hnm,
+                    decodeCExprWireAux_validCanon f hs]
+      | 1 | 2 | 10 | 11 | _ + 13 => cases h
+
+theorem decodeWitnessEntry?_valid {c c1 : Cursor} {w : TheoremProofWitnessCore}
+    (h : decodeWitnessEntry? c = some (w, c1)) :
+    cNameValidUtf8 w.declName = true ∧
+    (∀ l ∈ w.levelParams, cNameValidUtf8 l = true) ∧
+    cExprValidCanon w.proofTerm = true := by
+  unfold decodeWitnessEntry? at h
+  cases hnm : decodeCNameWireAux 64 c with
+  | none => simp [hnm] at h
+  | some p1 =>
+    rcases p1 with ⟨declName, c1'⟩; simp only [hnm] at h
+    cases hnl : readU64LE? c1' with
+    | none => simp [hnl] at h
+    | some p2 =>
+      rcases p2 with ⟨nLvls, c2⟩; simp only [hnl] at h
+      cases hcap : Nat.blt 32 nLvls with
+      | true => simp [hcap] at h
+      | false =>
+        simp only [hcap, Bool.false_eq_true, ↓reduceIte] at h
+        cases hls : decodeCNameListWireAux nLvls c2 [] with
+        | none => simp [hls] at h
+        | some p3 =>
+          rcases p3 with ⟨levelParams, c3⟩; simp only [hls] at h
+          cases hdig : readExactBytes? c3 64 with
+          | none => simp [hdig] at h
+          | some p4 =>
+            rcases p4 with ⟨witnessDigest, c4⟩; simp only [hdig] at h
+            cases hpt : decodeCExprWireAux 512 c4 with
+            | none => simp [hpt] at h
+            | some p5 =>
+              rcases p5 with ⟨proofTerm, c5⟩
+              simp only [hpt, Option.some.injEq, Prod.mk.injEq] at h
+              obtain ⟨rfl, rfl⟩ := h
+              exact ⟨decodeCNameWireAux_validUtf8 64 hnm,
+                     decodeCNameListWireAux_validUtf8 nLvls (fun _ hx => by cases hx) hls,
+                     decodeCExprWireAux_validCanon 512 hpt⟩
+
+theorem decodeWitnessListAux_valid :
+    ∀ (k : Nat) {c c1 : Cursor} {acc res : List TheoremProofWitnessCore},
+      (∀ w ∈ acc, cNameValidUtf8 w.declName = true ∧
+        (∀ l ∈ w.levelParams, cNameValidUtf8 l = true) ∧
+        cExprValidCanon w.proofTerm = true) →
+      decodeWitnessListAux k c acc = some (res, c1) →
+      ∀ w ∈ res, cNameValidUtf8 w.declName = true ∧
+        (∀ l ∈ w.levelParams, cNameValidUtf8 l = true) ∧
+        cExprValidCanon w.proofTerm = true
+  | 0, _, _, acc, res, hacc, h => by
+    simp only [decodeWitnessListAux, Option.some.injEq, Prod.mk.injEq] at h
+    obtain ⟨rfl, rfl⟩ := h
+    intro w hw; exact hacc w (List.mem_reverse.mp hw)
+  | k + 1, c, c1, acc, res, hacc, h => by
+    unfold decodeWitnessListAux at h
+    cases hw : decodeWitnessEntry? c with
+    | none => simp [hw] at h
+    | some p =>
+      rcases p with ⟨w, c'⟩; simp only [hw] at h
+      refine decodeWitnessListAux_valid k ?_ h
+      intro w' hw'
+      rcases List.mem_cons.mp hw' with rfl | hw''
+      · exact decodeWitnessEntry?_valid hw
+      · exact hacc w' hw''
+
+/-- **P1-2 Witness Bundle Decode Validity (`decodeWitnessBundle?_valid`):**
+    every witness entry decoded by `decodeWitnessBundle?` has valid UTF-8 names & level params
+    and a canonical `cExprValidCanon` proof term, enabling direct instantiation of
+    `validateProofWitnessBundleCore_implies_v2_spec` inside `verifyElabV2MutableEntry_sound`! -/
+theorem decodeWitnessBundle?_valid {c c1 : Cursor} {ws : List TheoremProofWitnessCore}
+    (h : decodeWitnessBundle? c = some (ws, c1)) :
+    ∀ w ∈ ws, cNameValidUtf8 w.declName = true ∧
+      (∀ l ∈ w.levelParams, cNameValidUtf8 l = true) ∧
+      cExprValidCanon w.proofTerm = true := by
+  unfold decodeWitnessBundle? at h
+  cases hcnt : readU32LE? c with
+  | none => simp [hcnt] at h
+  | some p =>
+    rcases p with ⟨cnt, c'⟩; simp only [hcnt] at h
+    cases hcap : Nat.blt 64 cnt with
+    | true => simp [hcap] at h
+    | false =>
+      simp only [hcap, Bool.false_eq_true, ↓reduceIte] at h
+      exact decodeWitnessListAux_valid cnt (fun _ hx => by cases hx) h
+
 private theorem cNameEq_iff_eq : ∀ (a b : CName), cNameEq a b = true ↔ a = b
   | .anon, .anon => by simp [cNameEq]
   | .str p1 s1, .str p2 s2 => by
@@ -2387,25 +2762,81 @@ theorem cInferTypeV2_letE_sound {env : CEnv} {lctx : List CLocalDecl} {cfg : CMe
             exact ⟨tySort, u, valTy, bodyTy, rfl, hw, rfl, hde, rfl, h.symm⟩
     | _ => simp [hw] at h
 
+/-- **Re-audit P0-1 Soundness (`cProjFieldType_blocks_prop_large_elim`):**
+    `cProjFieldType` UNCONDITIONALLY rejects projecting a non-`Prop` field type out of any
+    `Prop`-sorted scrutinee (closing the `PNat : Prop where n : Nat` ⇒ `0 = 1` large-elimination exploit!). -/
+theorem cProjFieldType_blocks_prop_large_elim {env : CEnv} {lctx : List CLocalDecl}
+    {cfg : CMetaConfig} {nextFv f idx : Nat} {sNm : CName} {s sTy resTy : CExpr}
+    (h : cProjFieldType env lctx cfg nextFv (f + 1) sNm idx s sTy = some resTy) :
+    cIsPropTypeV2 env lctx cfg nextFv f sTy = true →
+    cIsPropTypeV2 env lctx cfg nextFv f resTy = true := by
+  unfold cProjFieldType at h
+  cases hsm : cEnvFindStruct? env sNm with
+  | none => simp [hsm] at h
+  | some sm =>
+    simp only [hsm] at h
+    cases hfld : listGetOpt sm.fields idx with
+    | none => simp [hfld] at h
+    | some p =>
+      rcases p with ⟨fn, fieldTy⟩; simp only [hfld] at h
+      cases hsp : cAppSpine (cWhnfV2 env lctx cfg f sTy) with
+      | mk hd args =>
+        simp only [hsp] at h
+        cases hd with
+        | const hdNm us =>
+          simp only at h
+          cases hbad : (!cNameEq hdNm sm.structNm || !Nat.beq args.length sm.numParams) with
+          | true => simp [hbad] at h
+          | false =>
+            simp only [hbad, Bool.false_eq_true, ↓reduceIte] at h
+            cases hind : cEnvFind? env sm.structNm with
+            | none => simp [hind] at h
+            | some indCe =>
+              simp only [hind] at h
+              cases hlu : Nat.beq us.length indCe.levelParams.length with
+              | false => simp [hlu] at h
+              | true =>
+                simp only [hlu, Bool.not_true, Bool.false_eq_true, ↓reduceIte] at h
+                generalize hinst : cInstantiateRevList (mkPriorProjsRevAux sNm s idx 0 [] ++ args.reverse)
+                    (cSubstLevelExpr indCe.levelParams us fieldTy) = instTy at h
+                cases hlb : cHasLooseBVars instTy with
+                | true => simp [hlb] at h
+                | false =>
+                  simp only [hlb, Bool.false_eq_true, ↓reduceIte] at h
+                  cases hprop : (cIsPropTypeV2 env lctx cfg nextFv f sTy &&
+                                 !cIsPropTypeV2 env lctx cfg nextFv f instTy) with
+                  | true => simp [hprop] at h
+                  | false =>
+                    simp only [hprop, Bool.false_eq_true, ↓reduceIte, Option.some.injEq] at h
+                    subst h
+                    intro hsProp
+                    rw [hsProp, Bool.true_and, Bool.not_eq_false'] at hprop
+                    exact hprop
+        | bvar _ | fvar _ | sort _ | app _ _ | lam _ _ _ _
+        | forallE _ _ _ _ | letE _ _ _ _ _ | natLit _ | proj _ _ _ => simp at h
+
 /-- **P0-1 Typing Soundness (`.proj`):** verifies scrutinee `s` has struct type `sNm` with exact
-    parameter count & level arity, and valid field index! -/
+    parameter count & level arity, valid field index, AND enforces the `Prop` large-elimination guard! -/
 theorem cInferTypeV2_proj_sound {env : CEnv} {lctx : List CLocalDecl} {cfg : CMetaConfig}
     {nextFv f idx : Nat} {sNm : CName} {s resTy : CExpr}
-    (h : cInferTypeV2 env lctx cfg nextFv (f + 1) (.proj sNm idx s) = some resTy) :
+    (h : cInferTypeV2 env lctx cfg nextFv (f + 2) (.proj sNm idx s) = some resTy) :
     ∃ sTy sm fn fieldTy hdNm us args indCe,
-      cInferTypeV2 env lctx cfg nextFv f s = some sTy ∧
+      cInferTypeV2 env lctx cfg nextFv (f + 1) s = some sTy ∧
       cEnvFindStruct? env sNm = some sm ∧
       listGetOpt sm.fields idx = some (fn, fieldTy) ∧
       cAppSpine (cWhnfV2 env lctx cfg f sTy) = (.const hdNm us, args) ∧
       hdNm = sm.structNm ∧
       args.length = sm.numParams ∧
       cEnvFind? env sm.structNm = some indCe ∧
-      us.length = indCe.levelParams.length := by
+      us.length = indCe.levelParams.length ∧
+      (cIsPropTypeV2 env lctx cfg nextFv f sTy = true →
+       cIsPropTypeV2 env lctx cfg nextFv f resTy = true) := by
   unfold cInferTypeV2 at h
-  cases hs : cInferTypeV2 env lctx cfg nextFv f s with
+  cases hs : cInferTypeV2 env lctx cfg nextFv (f + 1) s with
   | none => simp [hs] at h
   | some sTy =>
     simp only [hs] at h
+    have hpropGuard := cProjFieldType_blocks_prop_large_elim h
     unfold cProjFieldType at h
     cases hsm : cEnvFindStruct? env sNm with
     | none => simp [hsm] at h
@@ -2435,9 +2866,109 @@ theorem cInferTypeV2_proj_sound {env : CEnv} {lctx : List CLocalDecl} {cfg : CMe
                 | false => simp [hlu] at h
                 | true =>
                   exact ⟨sTy, sm, fn, fieldTy, hdNm, us, args, indCe,
-                    rfl, rfl, hfld, hsp, hbad.1, hbad.2, hind, Nat.eq_of_beq_eq_true hlu⟩
+                    rfl, rfl, hfld, hsp, hbad.1, hbad.2, hind, Nat.eq_of_beq_eq_true hlu, hpropGuard⟩
           | bvar _ | fvar _ | sort _ | app _ _ | lam _ _ _ _
           | forallE _ _ _ _ | letE _ _ _ _ _ | natLit _ | proj _ _ _ => simp at h
+
+/-- **Re-audit P0-1 Struct Elaborator Soundness (`elabStructFieldsAux_prop_requires_prop_fields`):**
+    every field elaborated into a `Prop`-sorted structure MUST have a `Prop` sort! -/
+theorem elabStructFieldsAux_prop_requires_prop_fields {cfg : CMetaConfig} {indSort : CLevel}
+    {curEnv : CEnv} {fd : SFieldDecl} {rest : List SFieldDecl}
+    {lctx : List CLocalDecl} {nextFv : Nat} {revFvs : List Nat}
+    {revSm : List (List Nat × CExpr)} {revB : List (CName × Nat × Nat × CExpr)}
+    {res : List (List Nat × CExpr) × List (CName × Nat × Nat × CExpr)}
+    (hProp : isPropSort indSort = true)
+    (h : elabStructFieldsAux cfg indSort curEnv (fd :: rest) lctx nextFv revFvs revSm revB = some res) :
+    ∃ fTy fLvl,
+      elabSTerm curEnv lctx cfg nextFv 64 fd.ty none = some fTy ∧
+      inferSortLvl? curEnv lctx cfg nextFv fTy = some fLvl ∧
+      isPropSort fLvl = true := by
+  unfold elabStructFieldsAux at h
+  cases he : elabSTerm curEnv lctx cfg nextFv 64 fd.ty none with
+  | none => simp [he] at h
+  | some fTy =>
+    simp only [he] at h
+    cases hban : cExprMentionsBannedAxiom fTy with
+    | true => simp [hban] at h
+    | false =>
+      simp only [hban, Bool.false_eq_true, ↓reduceIte] at h
+      cases hlvl : inferSortLvl? curEnv lctx cfg nextFv fTy with
+      | none => simp [hlvl] at h
+      | some fLvl =>
+        simp only [hlvl, hProp, Bool.true_and] at h
+        cases hfp : isPropSort fLvl with
+        | false => simp [hfp] at h
+        | true => exact ⟨fTy, fLvl, rfl, hlvl, hfp⟩
+
+/-- **Re-audit P0-2 Soundness (`cInferTypeV2_natLit_requires_canonical_nat`):**
+    `.natLit n` typechecks ONLY when `env` defines the exact canonical prelude
+    `Nat : Type 0` (`.induct 0 [Nat.zero, Nat.succ]`), `Nat.zero`, and `Nat.succ`! -/
+theorem cInferTypeV2_natLit_requires_canonical_nat {env : CEnv} {lctx : List CLocalDecl}
+    {cfg : CMetaConfig} {nextFv f n : Nat} {ty : CExpr}
+    (h : cInferTypeV2 env lctx cfg nextFv (f + 1) (.natLit n) = some ty) :
+    hasCanonicalNatCtors env = true ∧
+    (∃ ce, cEnvFind? env (mkCSimple bNat) = some ce ∧
+      isExactConstEntryMatch ce preludeNatEntry = true) ∧
+    ty = .const (mkCSimple bNat) [] := by
+  unfold cInferTypeV2 at h
+  cases hcan : hasCanonicalNatCtors env with
+  | false => simp [hcan] at h
+  | true =>
+    simp only [hcan, ↓reduceIte, Option.some.injEq] at h
+    have hnat : hasCanonicalNatType env = true := by
+      unfold hasCanonicalNatCtors at hcan
+      simp only [Bool.and_eq_true] at hcan
+      exact hcan.1.1
+    unfold hasCanonicalNatType at hnat
+    cases hfind : cEnvFind? env (mkCSimple bNat) with
+    | none => simp [hfind] at hnat
+    | some ce =>
+      simp only [hfind] at hnat
+      exact ⟨rfl, ⟨ce, rfl, hnat⟩, h.symm⟩
+
+/-- **Re-audit P0-2 Negative Control (`cInferTypeV2_natLit_rejects_prop_nat`):**
+    if a user defines `inductive Nat : Prop where` (with `seedPrelude = false`), `.natLit n`
+    is UNCONDITIONALLY rejected (`none`)! -/
+theorem cInferTypeV2_natLit_rejects_prop_nat {env : CEnv} {lctx : List CLocalDecl}
+    {cfg : CMetaConfig} {nextFv f n : Nat} {ce : CConstEntry}
+    (hfind : cEnvFind? env (mkCSimple bNat) = some ce)
+    (hprop : ce.type = .sort .zero) :
+    cInferTypeV2 env lctx cfg nextFv (f + 1) (.natLit n) = none := by
+  cases h : cInferTypeV2 env lctx cfg nextFv (f + 1) (.natLit n) with
+  | none => rfl
+  | some ty =>
+    have ⟨_, ⟨ce', hfind', hmatch⟩, _⟩ := cInferTypeV2_natLit_requires_canonical_nat h
+    rw [hfind, Option.some.injEq] at hfind'; subst hfind'
+    unfold isExactConstEntryMatch preludeNatEntry at hmatch
+    rw [hprop] at hmatch
+    simp only [cExprEq, Bool.and_eq_true] at hmatch
+    have hbad : cLevelEq (cLevelNorm 16 .zero) (cLevelNorm 16 (.succ .zero)) = false := by decide
+    rw [hbad] at hmatch
+    cases hmatch.1.2
+
+/-- **Re-audit P1-4 Predicativity Check:** `Sort 2` (`Type 1`) is NOT `≤ Sort 1` (`Type 0`),
+    blocking `inductive Bad : Type where | mk : Type -> Bad`! -/
+theorem cLevelLe_impredicative_type_false :
+    cLevelLe (.succ (.succ .zero)) (.succ .zero) = false := by decide
+
+/-- **Re-audit P1-1 Real Binding Pin:** `pinnedPairedBindingDigest` equals the exact `B2M16`
+    digest of canonical empty `Ix.IxonV6.RoleTableV6` (`{ bound := #[], evidence := #[] }`). -/
+theorem pinnedPairedBindingDigest_eq_empty_roleTableV6 :
+    ∃ rtBytes : ByteArray,
+      Ix.IxonV6.RoleTableV6.RoleTableV6.encode
+        { version := Ix.IxonV6.RoleTableV6.wireVersion, bound := #[], evidence := #[] } = .ok rtBytes ∧
+      pinnedPairedBindingDigest = (AddressV1.b2m16Pure rtBytes).hash := by
+  refine ⟨listNatToByteArray emptyRoleTableV6Bytes, ?_, rfl⟩
+  unfold Ix.IxonV6.RoleTableV6.RoleTableV6.encode Ix.IxonV6.RoleTableV6.RoleTableV6.wireWF
+  simp [Ix.IxonV6.RoleTableV6.RoleTableV6.idxStrictlyAscending,
+    Ix.IxonV6.RoleTableV6.wireVersion, Ix.IxVersion.validateProduction,
+    Ix.IxVersion.current, Ix.IxVersion.MAJOR_DEV, Ix.IxVersion.MAJOR_CURRENT,
+    Ix.IxVersion.MINOR_CURRENT, Ix.IxonV6.RoleTableV6.TAG_BYTE_0, Ix.IxonV6.RoleTableV6.TAG_BYTE_1,
+    Ixon.runPut, Ixon.putU8, Ixon.putTagN0, Ixon.putTagNAt,
+    Ixon.tagNEndAt1, Ixon.tagNHeaderAt,
+    listNatToByteArray, listNatToByteArrayAux, emptyRoleTableV6Bytes,
+    StateT.bind, StateT.pure, StateT.run, Bind.bind, Pure.pure, Except.pure, Except.isOk]
+  rfl
 
 /-- **P0-2 & P0-3 Tier-1 Witness Soundness (`elabWitnessedDecl_sound`):**
     Whenever `elabWitnessedDecl` accepts a Tier-1 witnessed theorem, it guarantees:
@@ -3133,7 +3664,7 @@ def VerifyElabV2MutableSpec
     (_wit : Array Nat) : Prop :=
   ∃ (mode : Nat) (claimBytes srcBytes : ByteArray) (ec : ElabClaimV2Core)
     (wb? : Option (List TheoremProofWitnessCore)) (targetClaim? metaIr? : Option ByteArray)
-    (modAst : SModule),
+    (targetConstName? : Option CName) (modAst : SModule),
     -- 1. Valid envelope mode (`0 = standalone`, `1 = paired ClaimV1`, `2 = MetaIr`)
     mode < 3 ∧
     -- 2. Exact `B2M16` commitment binding `claimBytes` to the 16 public inputs `d0..d15`
@@ -3149,17 +3680,20 @@ def VerifyElabV2MutableSpec
     -- 4. Exact `B2M16` source binding + Pollack Defense 2 (`Sym.validateUtf8SourceSafe = true`)
     (AddressV1.b2m16Pure srcBytes).hash = ec.sourceAddr ∧
     Sym.validateUtf8SourceSafe (Sym.ofUInt8List srcBytes.data.toList) = true ∧
-    -- 5. Tier-1 `ProofWitnessBundleV2` authenticity, `Nodup`, closedness & Defense 5
+    -- 5. Tier-1 `ProofWitnessBundleV2` authenticity, `Nodup`, closedness, Defense 5, AND
+    --    direct `Ix.Cert.Frontend.V2.ValidatedProofWitnessBundleSpec` instantiation!
     (ec.proofWitness? = none → wb? = none) ∧
     (∀ expWit, ec.proofWitness? = some expWit →
-      ∃ ws, wb? = some ws ∧ ValidatedCircuitWitnessBundleSpec ws expWit) ∧
+      ∃ ws, wb? = some ws ∧
+        ValidatedCircuitWitnessBundleSpec ws expWit ∧
+        Ix.Cert.Frontend.V2.ValidatedProofWitnessBundleSpec (toVerifyWitnessBundle ws) ⟨expWit⟩) ∧
     -- 6. Strict surface module parse (raw + comment-stripped Defense 1, safe `set_option` allowlist,
     --    zero unauthenticated imports, non-empty `moduleName` on `module` files)
     parseCircuitModule (byteArrayToListNat srcBytes) = some modAst ∧
     modAst.imports = [] ∧
     (modAst.isModuleFile = true → ec.moduleName ≠ []) ∧
     -- 7. Elaboration + optional pure `MetaIr` + strengthened `PostElabEnvSpec` +
-    --    canonical kind-dispatched output commitment + exact `Ix.ClaimV1.de` paired linkage
+    --    canonical kind-dispatched output commitment + exact `Ix.ClaimV1.de` paired envelope linkage
     ((ec.kind = 0 ∧ mode = 0 ∧
       ec.seedPrelude = false ∧ ec.proofWitness? = none ∧
       computeParsedModuleAddr modAst = ec.outputAddr) ∨
@@ -3173,7 +3707,7 @@ def VerifyElabV2MutableSpec
           | none => finalEnv = elabEnv0
           | some irBa => mode = 2 ∧ runCircuitMetaIr metaCfg elabEnv0 irBa = some finalEnv) ∧
         PostElabEnvSpec finalEnv ∧
-        computeKindOutputAddr? ec.kind baseEnv.consts.size finalEnv = some ec.outputAddr ∧
+        computeKindOutputAddr? ec.kind baseEnv.consts.size modAst targetConstName? finalEnv = some ec.outputAddr ∧
         (mode = 1 → ∃ tBa, targetClaim? = some tBa ∧
           ValidatedPairedClaimV1Spec ec pinnedPairedSpecDigest pinnedPairedBindingDigest tBa)))
 
@@ -3311,138 +3845,173 @@ theorem verifyElabV2MutableEntry_sound
                                     | some pi =>
                                       rcases pi with ⟨metaIr?, c10⟩
                                       dsimp only at hcore
-                                      cases heof : Nat.beq c10.pos witBa.size with
-                                      | false => simp [heof] at hcore
-                                      | true =>
-                                        simp only [heof, Bool.not_true, Bool.false_eq_true, ↓reduceIte] at hcore
-                                        cases hm1a : (Nat.beq (baGetNat witBa 4) 1 && targetClaim?.isNone) with
-                                        | true => simp [hm1a] at hcore
-                                        | false =>
-                                          simp only [hm1a, Bool.false_eq_true, ↓reduceIte] at hcore
-                                          cases hm1b : (!Nat.beq (baGetNat witBa 4) 1 && targetClaim?.isSome) with
-                                          | true => simp [hm1b] at hcore
+                                      generalize htnResEq : (if Nat.beq ec.kind 3 = true then
+                                        match decodeCNameWireAux 64 c10 with
+                                        | some (tNm, c11) => some (some tNm, c11)
+                                        | none => none
+                                        else some (none, c10)) = targetNameRes at hcore
+                                      cases targetNameRes with
+                                      | none => simp at hcore
+                                      | some ptn =>
+                                        rcases ptn with ⟨targetConstName?, cEnd⟩
+                                        dsimp only at hcore
+                                        cases heof : Nat.beq cEnd.pos witBa.size with
+                                        | false => simp [heof] at hcore
+                                        | true =>
+                                          simp only [heof, Bool.not_true, Bool.false_eq_true, ↓reduceIte] at hcore
+                                          cases hm1a : (Nat.beq (baGetNat witBa 4) 1 && targetClaim?.isNone) with
+                                          | true => simp [hm1a] at hcore
                                           | false =>
-                                            simp only [hm1b, Bool.false_eq_true, ↓reduceIte] at hcore
-                                            cases hm2 : (!Nat.beq (baGetNat witBa 4) 2 && metaIr?.isSome) with
-                                            | true => simp [hm2] at hcore
+                                            simp only [hm1a, Bool.false_eq_true, ↓reduceIte] at hcore
+                                            cases hm1b : (!Nat.beq (baGetNat witBa 4) 1 && targetClaim?.isSome) with
+                                            | true => simp [hm1b] at hcore
                                             | false =>
-                                              simp only [hm2, Bool.false_eq_true, ↓reduceIte] at hcore
-                                              cases hparse : parseCircuitModule (byteArrayToListNat srcBytes) with
-                                              | none => simp [hparse] at hcore
-                                              | some modAst =>
-                                                simp only [hparse] at hcore
-                                                cases himps : modAst.imports.isEmpty with
-                                                | false => simp [himps] at hcore
-                                                | true =>
-                                                  simp only [himps, Bool.not_true, Bool.false_eq_true, ↓reduceIte] at hcore
-                                                  have himpsNil : modAst.imports = [] := by
-                                                    cases hmi : modAst.imports with
-                                                    | nil => rfl
-                                                    | cons _ _ => simp [hmi] at himps
-                                                  cases hmodEmp : (modAst.isModuleFile && ec.moduleName.isEmpty) with
-                                                  | true => simp [hmodEmp] at hcore
-                                                  | false =>
-                                                    simp only [hmodEmp, Bool.false_eq_true, ↓reduceIte] at hcore
-                                                    have hmodFileNe : modAst.isModuleFile = true → ec.moduleName ≠ [] := by
-                                                      intro hmf hnil
-                                                      rw [hmf, hnil] at hmodEmp; cases hmodEmp
-                                                    have hwbNone : ec.proofWitness? = none → wb? = none := by
-                                                      intro hn; rw [hn] at hwbAuth
-                                                      cases wb? <;> simp at hwbAuth ⊢
-                                                    have hwbSome : ∀ expWit, ec.proofWitness? = some expWit →
-                                                        ∃ ws, wb? = some ws ∧ ValidatedCircuitWitnessBundleSpec ws expWit := by
-                                                      intro expWit hs; rw [hs] at hwbAuth
-                                                      cases wb? with
-                                                      | none => simp at hwbAuth
-                                                      | some ws => exact ⟨ws, rfl, validateProofWitnessBundleCore_sound hwbAuth⟩
-                                                    refine ⟨baGetNat witBa 4, claimBytes, srcBytes, ec, wb?,
-                                                      targetClaim?, metaIr?, modAst,
-                                                      Nat.blt_eq.mp hmode, hcdig, hdec, hdecS.2.2.2.2.2.2.2.2.2,
-                                                      hdecS.2.2.2.2.2.2.2.2.1, hmodSafeSym, himpNone, hstxNone, hexpNone,
-                                                      baEq_sound hsdig, hutfSym,
-                                                      hwbNone, hwbSome, hparse, himpsNil, hmodFileNe, ?_⟩
-                                                    cases hk0 : Nat.beq ec.kind 0 with
-                                                    | true =>
-                                                      simp only [hk0, ↓reduceIte] at hcore
-                                                      cases hpf : (ec.seedPrelude || ec.proofWitness?.isSome ||
-                                                          !Nat.beq (baGetNat witBa 4) 0) with
-                                                      | true => simp [hpf] at hcore
-                                                      | false =>
-                                                        simp only [hpf, Bool.false_eq_true, ↓reduceIte] at hcore
-                                                        simp only [Bool.or_eq_false_iff, Bool.not_eq_false',
-                                                          Option.isSome_eq_false_iff, Option.isNone_iff_eq_none,
-                                                          Nat.beq_eq] at hpf
-                                                        exact Or.inl ⟨Nat.eq_of_beq_eq_true hk0, hpf.2,
-                                                          hpf.1.1, hpf.1.2, baEq_sound hcore⟩
+                                              simp only [hm1b, Bool.false_eq_true, ↓reduceIte] at hcore
+                                              cases hm2 : (!Nat.beq (baGetNat witBa 4) 2 && metaIr?.isSome) with
+                                              | true => simp [hm2] at hcore
+                                              | false =>
+                                                simp only [hm2, Bool.false_eq_true, ↓reduceIte] at hcore
+                                                cases hparse : parseCircuitModule (byteArrayToListNat srcBytes) with
+                                                | none => simp [hparse] at hcore
+                                                | some modAst =>
+                                                  simp only [hparse] at hcore
+                                                  cases himps : modAst.imports.isEmpty with
+                                                  | false => simp [himps] at hcore
+                                                  | true =>
+                                                    simp only [himps, Bool.not_true, Bool.false_eq_true, ↓reduceIte] at hcore
+                                                    have himpsNil : modAst.imports = [] := by
+                                                      cases hmi : modAst.imports with
+                                                      | nil => rfl
+                                                      | cons _ _ => simp [hmi] at himps
+                                                    cases hmodEmp : (modAst.isModuleFile && ec.moduleName.isEmpty) with
+                                                    | true => simp [hmodEmp] at hcore
                                                     | false =>
-                                                      simp only [hk0, Bool.false_eq_true, ↓reduceIte] at hcore
-                                                      have hkNe : ec.kind ≠ 0 := fun h0 => by
-                                                        rw [Nat.beq_eq.mpr h0] at hk0; cases hk0
-                                                      clear h hwit hsz hmag hmode hrc1 hrc2 hcdig hdec hdecS
-                                                        hmodSafe hmodSafeSym himpNone hstxNone hexpNone
-                                                        hrs1 hrs2 hsdig hutf hutfSym hrwb0 hwbResEq hwbAuth
-                                                        hrt0 htResEq hri0 hiResEq heof hm1b hparse himps himpsNil
-                                                        hmodEmp hmodFileNe hwbNone hwbSome hk0
-                                                      cases helab : elabDeclList
-                                                          { transparency := 2, respectTransparency := modAst.respectTrans }
-                                                          wb? modAst.decls
-                                                          (if ec.seedPrelude then seedCircuitPrelude {} else {}) [] with
-                                                      | none => rw [helab] at hcore; cases hcore
-                                                      | some pelab =>
-                                                        rcases pelab with ⟨elabEnv0, consumed⟩
-                                                        rw [helab] at hcore
-                                                        dsimp only at hcore
-                                                        obtain ⟨hcons, hcore⟩ := if_not_eq_true hcore
-                                                        cases metaIr? with
-                                                        | none =>
+                                                      simp only [hmodEmp, Bool.false_eq_true, ↓reduceIte] at hcore
+                                                      have hmodFileNe : modAst.isModuleFile = true → ec.moduleName ≠ [] := by
+                                                        intro hmf hnil
+                                                        rw [hmf, hnil] at hmodEmp; cases hmodEmp
+                                                      have hwbNone : ec.proofWitness? = none → wb? = none := by
+                                                        intro hn; rw [hn] at hwbAuth
+                                                        cases wb? <;> simp at hwbAuth ⊢
+                                                      have hwbValid : ∀ ws, wb? = some ws →
+                                                          ∀ w ∈ ws, cNameValidUtf8 w.declName = true ∧
+                                                            (∀ l ∈ w.levelParams, cNameValidUtf8 l = true) ∧
+                                                            cExprValidCanon w.proofTerm = true := by
+                                                        intro ws hws
+                                                        rw [hws] at hwbResEq
+                                                        split at hwbResEq
+                                                        · cases hwbResEq
+                                                        · split at hwbResEq
+                                                          · cases hdw : decodeWitnessBundle? c5 with
+                                                            | none => simp [hdw] at hwbResEq
+                                                            | some p =>
+                                                              rcases p with ⟨ws', c6'⟩
+                                                              simp only [hdw, Option.some.injEq, Prod.mk.injEq] at hwbResEq
+                                                              obtain ⟨hwsEq, _⟩ := hwbResEq
+                                                              subst hwsEq
+                                                              exact decodeWitnessBundle?_valid hdw
+                                                          · cases hwbResEq
+                                                      have hwbSome : ∀ expWit, ec.proofWitness? = some expWit →
+                                                          ∃ ws, wb? = some ws ∧
+                                                            ValidatedCircuitWitnessBundleSpec ws expWit ∧
+                                                            Ix.Cert.Frontend.V2.ValidatedProofWitnessBundleSpec
+                                                              (toVerifyWitnessBundle ws) ⟨expWit⟩ := by
+                                                        intro expWit hs; rw [hs] at hwbAuth
+                                                        cases hwbEq : wb? with
+                                                        | none => rw [hwbEq] at hwbAuth; simp at hwbAuth
+                                                        | some ws =>
+                                                          rw [hwbEq] at hwbAuth
+                                                          exact ⟨ws, rfl, validateProofWitnessBundleCore_sound hwbAuth,
+                                                            validateProofWitnessBundleCore_implies_v2_spec
+                                                              (hwbValid ws hwbEq) hwbAuth⟩
+                                                      refine ⟨baGetNat witBa 4, claimBytes, srcBytes, ec, wb?,
+                                                        targetClaim?, metaIr?, targetConstName?, modAst,
+                                                        Nat.blt_eq.mp hmode, hcdig, hdec, hdecS.2.2.2.2.2.2.2.2.2,
+                                                        hdecS.2.2.2.2.2.2.2.2.1, hmodSafeSym, himpNone, hstxNone, hexpNone,
+                                                        baEq_sound hsdig, hutfSym,
+                                                        hwbNone, hwbSome, hparse, himpsNil, hmodFileNe, ?_⟩
+                                                      cases hk0 : Nat.beq ec.kind 0 with
+                                                      | true =>
+                                                        simp only [hk0, ↓reduceIte] at hcore
+                                                        cases hpf : (ec.seedPrelude || ec.proofWitness?.isSome ||
+                                                            !Nat.beq (baGetNat witBa 4) 0) with
+                                                        | true => simp [hpf] at hcore
+                                                        | false =>
+                                                          simp only [hpf, Bool.false_eq_true, ↓reduceIte] at hcore
+                                                          simp only [Bool.or_eq_false_iff, Bool.not_eq_false',
+                                                            Option.isSome_eq_false_iff, Option.isNone_iff_eq_none,
+                                                            Nat.beq_eq] at hpf
+                                                          exact Or.inl ⟨Nat.eq_of_beq_eq_true hk0, hpf.2,
+                                                            hpf.1.1, hpf.1.2, baEq_sound hcore⟩
+                                                      | false =>
+                                                        simp only [hk0, Bool.false_eq_true, ↓reduceIte] at hcore
+                                                        have hkNe : ec.kind ≠ 0 := fun h0 => by
+                                                          rw [Nat.beq_eq.mpr h0] at hk0; cases hk0
+                                                        clear h hwit hsz hmag hmode hrc1 hrc2 hcdig hdec hdecS
+                                                          hmodSafe hmodSafeSym himpNone hstxNone hexpNone
+                                                          hrs1 hrs2 hsdig hutf hutfSym hrwb0 hwbResEq hwbAuth hwbValid
+                                                          hrt0 htResEq hri0 hiResEq htnResEq heof hm1b hparse himps himpsNil
+                                                          hmodEmp hmodFileNe hwbNone hwbSome hk0
+                                                        cases helab : elabDeclList
+                                                            { transparency := 2, respectTransparency := modAst.respectTrans }
+                                                            wb? modAst.decls
+                                                            (if ec.seedPrelude then seedCircuitPrelude {} else {}) [] with
+                                                        | none => rw [helab] at hcore; cases hcore
+                                                        | some pelab =>
+                                                          rcases pelab with ⟨elabEnv0, consumed⟩
+                                                          rw [helab] at hcore
                                                           dsimp only at hcore
-                                                          obtain ⟨hpost, hcore⟩ := if_not_eq_true hcore
-                                                          cases hout? : computeKindOutputAddr? ec.kind
-                                                              (if ec.seedPrelude then seedCircuitPrelude {} else {}).consts.size
-                                                              elabEnv0 with
-                                                          | none => rw [hout?] at hcore; cases hcore
-                                                          | some outDigest =>
-                                                            rw [hout?] at hcore; dsimp only at hcore
-                                                            obtain ⟨hout, hcore⟩ := if_not_eq_true hcore
-                                                            have houtEq := baEq_sound hout
-                                                            rw [houtEq] at hout?
-                                                            refine Or.inr ⟨hkNe, elabEnv0, elabEnv0, consumed,
-                                                              helab, ?_, rfl, checkPostElabEnv_sound hpost,
-                                                              hout?, ?_⟩
-                                                            · intro ws hws; rw [hws] at hcons; exact hcons
-                                                            · intro hm1Eq
-                                                              cases targetClaim? with
-                                                              | none => simp [hm1Eq] at hm1a
-                                                              | some tBa => exact ⟨tBa, rfl, validatePairedClaimV1Core_sound hcore⟩
-                                                        | some irBa =>
-                                                          simp only [Option.isSome_some, Bool.and_true,
-                                                            Bool.not_eq_false'] at hm2
-                                                          dsimp only at hcore
-                                                          cases hir : runCircuitMetaIr
-                                                              { transparency := 2, respectTransparency := modAst.respectTrans }
-                                                              elabEnv0 irBa with
-                                                          | none => rw [hir] at hcore; cases hcore
-                                                          | some finalEnv =>
-                                                            rw [hir] at hcore
+                                                          obtain ⟨hcons, hcore⟩ := if_not_eq_true hcore
+                                                          cases metaIr? with
+                                                          | none =>
                                                             dsimp only at hcore
                                                             obtain ⟨hpost, hcore⟩ := if_not_eq_true hcore
                                                             cases hout? : computeKindOutputAddr? ec.kind
                                                                 (if ec.seedPrelude then seedCircuitPrelude {} else {}).consts.size
-                                                                finalEnv with
+                                                                modAst targetConstName? elabEnv0 with
                                                             | none => rw [hout?] at hcore; cases hcore
                                                             | some outDigest =>
                                                               rw [hout?] at hcore; dsimp only at hcore
                                                               obtain ⟨hout, hcore⟩ := if_not_eq_true hcore
                                                               have houtEq := baEq_sound hout
                                                               rw [houtEq] at hout?
-                                                              refine Or.inr ⟨hkNe, elabEnv0, finalEnv, consumed,
-                                                                helab, ?_, ⟨Nat.eq_of_beq_eq_true hm2, hir⟩,
-                                                                checkPostElabEnv_sound hpost, hout?, ?_⟩
+                                                              refine Or.inr ⟨hkNe, elabEnv0, elabEnv0, consumed,
+                                                                helab, ?_, rfl, checkPostElabEnv_sound hpost,
+                                                                hout?, ?_⟩
                                                               · intro ws hws; rw [hws] at hcons; exact hcons
                                                               · intro hm1Eq
                                                                 cases targetClaim? with
                                                                 | none => simp [hm1Eq] at hm1a
                                                                 | some tBa => exact ⟨tBa, rfl, validatePairedClaimV1Core_sound hcore⟩
+                                                          | some irBa =>
+                                                            simp only [Option.isSome_some, Bool.and_true,
+                                                              Bool.not_eq_false'] at hm2
+                                                            dsimp only at hcore
+                                                            cases hir : runCircuitMetaIr
+                                                                { transparency := 2, respectTransparency := modAst.respectTrans }
+                                                                elabEnv0 irBa with
+                                                            | none => rw [hir] at hcore; cases hcore
+                                                            | some finalEnv =>
+                                                              rw [hir] at hcore
+                                                              dsimp only at hcore
+                                                              obtain ⟨hpost, hcore⟩ := if_not_eq_true hcore
+                                                              cases hout? : computeKindOutputAddr? ec.kind
+                                                                  (if ec.seedPrelude then seedCircuitPrelude {} else {}).consts.size
+                                                                  modAst targetConstName? finalEnv with
+                                                              | none => rw [hout?] at hcore; cases hcore
+                                                              | some outDigest =>
+                                                                rw [hout?] at hcore; dsimp only at hcore
+                                                                obtain ⟨hout, hcore⟩ := if_not_eq_true hcore
+                                                                have houtEq := baEq_sound hout
+                                                                rw [houtEq] at hout?
+                                                                refine Or.inr ⟨hkNe, elabEnv0, finalEnv, consumed,
+                                                                  helab, ?_, ⟨Nat.eq_of_beq_eq_true hm2, hir⟩,
+                                                                  checkPostElabEnv_sound hpost, hout?, ?_⟩
+                                                                · intro ws hws; rw [hws] at hcons; exact hcons
+                                                                · intro hm1Eq
+                                                                  cases targetClaim? with
+                                                                  | none => simp [hm1Eq] at hm1a
+                                                                  | some tBa => exact ⟨tBa, rfl, validatePairedClaimV1Core_sound hcore⟩
 
 /-! ## Section 9: Strict `#print axioms` Fences (`⊆ [propext, Classical.choice, Quot.sound]`) -/
 
@@ -3505,5 +4074,33 @@ theorem verifyElabV2MutableEntry_sound
 /-- info: 'Ix.Frontend.Elab.CircuitEntryV2Proof.runMetaIrSteps_rejects_impure_opcode' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms runMetaIrSteps_rejects_impure_opcode
+
+/-- info: 'Ix.Frontend.Elab.CircuitEntryV2Proof.decodeWitnessBundle?_valid' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms decodeWitnessBundle?_valid
+
+/-- info: 'Ix.Frontend.Elab.CircuitEntryV2Proof.cProjFieldType_blocks_prop_large_elim' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms cProjFieldType_blocks_prop_large_elim
+
+/-- info: 'Ix.Frontend.Elab.CircuitEntryV2Proof.cInferTypeV2_proj_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms cInferTypeV2_proj_sound
+
+/-- info: 'Ix.Frontend.Elab.CircuitEntryV2Proof.elabStructFieldsAux_prop_requires_prop_fields' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms elabStructFieldsAux_prop_requires_prop_fields
+
+/-- info: 'Ix.Frontend.Elab.CircuitEntryV2Proof.cInferTypeV2_natLit_requires_canonical_nat' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms cInferTypeV2_natLit_requires_canonical_nat
+
+/-- info: 'Ix.Frontend.Elab.CircuitEntryV2Proof.cInferTypeV2_natLit_rejects_prop_nat' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms cInferTypeV2_natLit_rejects_prop_nat
+
+/-- info: 'Ix.Frontend.Elab.CircuitEntryV2Proof.pinnedPairedBindingDigest_eq_empty_roleTableV6' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms pinnedPairedBindingDigest_eq_empty_roleTableV6
 
 end Ix.Frontend.Elab.CircuitEntryV2Proof

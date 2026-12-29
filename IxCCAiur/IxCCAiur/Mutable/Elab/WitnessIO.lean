@@ -67,9 +67,10 @@ def witnessEntryName (i : Nat) : String :=
   String.ofList ('w' :: 'i' :: 't' :: 'n' :: 'e' :: 's' :: 's' :: '_' ::
     'm' :: 'a' :: 'i' :: 'n' :: natDigits i)
 
-/-- Maximum logical RAM clock budget supported by the current Rust 2×16-bit `<RANGE16>`
-`<MEM_TRACE:w>` backend (`crates/aiur/src/trace/stark/ram.rs`, `MAX_CLOCK_EXCLUSIVE = 1 << 32`). -/
-def maxRustClockTicks : Nat := 2 ^ 32
+/-- Maximum inclusive logical RAM clock ticks supported by the current Rust 2×16-bit `<RANGE16>`
+`<MEM_TRACE:w>` backend (`crates/aiur/src/trace/stark/ram.rs`, `MAX_CLOCK_EXCLUSIVE = 1 << 32`,
+requiring `final_clock < 2^32`, i.e., `≤ 2^32 - 1`). -/
+def maxRustClockTicks : Nat := 2 ^ 32 - 1
 
 /-! ### Single-Call Witness-Stream Repeatability Discipline (`P1-5`)
 
@@ -2461,7 +2462,7 @@ end WitnessSpecs
 /-- **General Goldilocks Multi-STARK Existential NP Soundness (`compileFirToMutableWithWitness`):**
 Any accepted Mutable Aiur Goldilocks Multi-STARK trace of `witness_main<i>` on public 63-bit
 inputs `ns` returning `r : GF` within the Rust 2×16-bit `<MEM_TRACE:w>` clock budget
-(`totalOwnTicks ≤ maxRustClockTicks = 2^32`, matching `MAX_CLOCK_EXCLUSIVE = 1 << 32` in
+(`totalOwnTicks ≤ maxRustClockTicks = 2^32 - 1`, matching `final_clock < MAX_CLOCK_EXCLUSIVE = 1 << 32` in
 `crates/aiur/src/trace/stark/ram.rs`) implies there EXISTS a finite byte list `bs : List Nat`
 (`∀ b ∈ bs, b < 256`) such that the original `IxCC.Fir.Program` evaluates cleanly with `.ok w`
 on `litArgs ns ++ [firByteArrayVal bs]` matching `r` via `ScalarOutputMatch`. -/
@@ -2508,7 +2509,7 @@ theorem compileFirToMutableWithWitness_stark_sound_goldilocks_general
 /-- **General Certified-Optimized Goldilocks Multi-STARK Existential NP Soundness:**
 Composes certified circuit optimization (`checkMutSystemOpt`) and
 `Aiur.Mutable.Circuit.optimized_mutable_circuit_sound` with
-`compileFirToMutableWithWitness_entry_backward` within `maxRustClockTicks = 2^32`. -/
+`compileFirToMutableWithWitness_entry_backward` within `maxRustClockTicks = 2^32 - 1` (`< 2^32`). -/
 theorem compileFirToMutableWithWitness_opt_stark_sound_goldilocks_general
     {fir : IxCC.Fir.Program} {P : IxCC.Own.Plain.Program} {prog progW : MutProgram Nat}
     {origSys optSys : Aiur.Mutable.Circuit.MutSystem PrimSpec.GF}
