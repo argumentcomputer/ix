@@ -36,6 +36,13 @@ require «ix-ck» from "../IxCK"
 lean_lib IxCC where
   roots := #[`IxCC]
 
+/- Self-hosted 32-stage decoupled pure-Ix compiler modules (`IxCC.Bootstrap.SelfHost.*`),
+kept as a separate library target so core `IxCC`/`ixcc` builds remain lean while every
+on-disk module under `IxCC/IxCC/Bootstrap/SelfHost/` is audited by `check-build-graph`
+and `check-trusted-externs`. -/
+lean_lib IxCCSelfHost where
+  roots := #[`IxCC.Bootstrap.SelfHost]
+
 /- The compiler: `ixcc compile CLOSURE.ixe --equations EQ.json
 --root NAME -o OUT.o` runs ingress, `produce` and `Recheck.run` and writes the
 ELF object; `ixcc check-cert` rechecks a certificate. The logic is in

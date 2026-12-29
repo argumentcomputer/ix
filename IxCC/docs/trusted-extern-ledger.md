@@ -16,11 +16,11 @@ The machine-readable ledger is [`trusted-externs.json`](trusted-externs.json) (s
 | Seed & build trust entries | **4** |
 | Specification assumptions | **7** |
 | Required checks (`nix/checks.nix`) | **4** (`cli`, `lib`, `proofs`, `trusted-extern-ledger`) |
-| Tracked integrity-pinned files | **3397** |
+| Tracked integrity-pinned files | **3451** |
 | Repository-pinned files | **1** |
 | Locked flake nodes | **16** |
 | Pinned CI actions | **3** |
-| Canonical pin-listing BLAKE3 (`E9 12 00 06`) | `f22fa7d47ed3b258cd3d29201327a22805eeae2e8db4d4b93772c3312a7e018a4e45405fddeb72da58e2aed7f3f0e3f3839b6a3954544992a05316e62498d5fa` |
+| Canonical pin-listing BLAKE3 (`E9 12 00 06`) | `2d7a831da5ed0f66d0db0ea54e6835f2b0cd17db240bc27f3d03d919566da84b2e3a2238bba87a80447ac30405dcdb3b08436b636f5bc2916f341a8dfc4a1eb9` |
 
 ## No native interface
 
