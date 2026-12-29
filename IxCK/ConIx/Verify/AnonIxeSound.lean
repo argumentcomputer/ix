@@ -686,6 +686,421 @@ theorem checkAnonIxeTask_accept_cases {bs : Array UInt8} {res : AnonIxeLoadResul
             exact Or.inr ⟨tyH, valH, anonArenaToHExpr?_wf _ _ _ _ hTyH,
               anonArenaToHExpr?_wf _ _ _ _ hValH, rfl, rfl, hAcc⟩
 
+theorem anonLvlStructEq_sound (a : ConIxArena) :
+    ∀ (fuel : Nat) {u v : LevelId} {L1 L2 : Level},
+      LvlDenotes a u L1 → LvlDenotes a v L2 →
+      anonLvlStructEq a fuel u v = true → L1 = L2
+  | 0, _, _, _, _, _, _, h => by cases h
+  | fuel + 1, u, v, L1, L2, h1, h2, hEq => by
+    unfold anonLvlStructEq at hEq
+    cases huv : (u == v) with
+    | true =>
+      have huveq : u = v := (beqU32_eq_true _ _).mp huv
+      subst huveq
+      exact h1.det h2
+    | false =>
+      simp only [huv, Bool.false_eq_true, ↓reduceIte] at hEq
+      cases hTagNe : (a.lvlTag u != a.lvlTag v) with
+      | true => simp only [hTagNe, ↓reduceIte] at hEq; exact Bool.noConfusion hEq
+      | false =>
+        have hTagEq : a.lvlTag u = a.lvlTag v := by
+          cases hb : beqU32 (a.lvlTag u) (a.lvlTag v) with
+          | true => exact (beqU32_eq_true _ _).mp hb
+          | false =>
+            have hne : (a.lvlTag u != a.lvlTag v) = true := by
+              change (!beqU32 (a.lvlTag u) (a.lvlTag v)) = true; rw [hb]; rfl
+            rw [hne] at hTagNe; exact Bool.noConfusion hTagNe
+        simp only [hTagNe, Bool.false_eq_true, ↓reduceIte] at hEq
+        cases h1 with
+        | zero _ ht1 =>
+          cases h2 with
+          | zero _ _ => rfl
+          | succ _ ht2 _ _ | max _ ht2 _ _ _ _ | imax _ ht2 _ _ _ _ | param _ ht2 _ =>
+            rw [ht1, ht2] at hTagEq; exact absurd hTagEq (by decide)
+        | param _ ht1 ha1 =>
+          cases h2 with
+          | param _ _ ha2 =>
+            rw [ht1] at hEq
+            have hp : (a.lvlArg0 u == a.lvlArg0 v) = true := by
+              simpa [show (ltagParam == ltagZero) = false by decide,
+                     show (ltagParam == ltagParam) = true by decide] using hEq
+            have hpeq := (beqU32_eq_true _ _).mp hp
+            rw [ha1, ha2] at hpeq; rw [hpeq]
+          | zero _ ht2 | succ _ ht2 _ _ | max _ ht2 _ _ _ _ | imax _ ht2 _ _ _ _ =>
+            rw [ht1, ht2] at hTagEq; exact absurd hTagEq (by decide)
+        | succ _ ht1 ha1 h1' =>
+          cases h2 with
+          | succ _ _ ha2 h2' =>
+            rw [ht1] at hEq
+            have hsub : anonLvlStructEq a fuel (a.lvlArg0 u) (a.lvlArg0 v) = true := by
+              simpa [show (ltagSucc == ltagZero) = false by decide,
+                     show (ltagSucc == ltagParam) = false by decide,
+                     show (ltagSucc == ltagSucc) = true by decide] using hEq
+            rw [ha1, ha2] at hsub
+            exact congrArg Level.succ (anonLvlStructEq_sound a fuel h1' h2' hsub)
+          | zero _ ht2 | param _ ht2 _ | max _ ht2 _ _ _ _ | imax _ ht2 _ _ _ _ =>
+            rw [ht1, ht2] at hTagEq; exact absurd hTagEq (by decide)
+        | max _ ht1 ha0 ha1 h10 h11 =>
+          cases h2 with
+          | max _ _ hb0 hb1 h20 h21 =>
+            rw [ht1] at hEq
+            have hsub : (anonLvlStructEq a fuel (a.lvlArg0 u) (a.lvlArg0 v) &&
+                anonLvlStructEq a fuel (a.lvlArg1 u) (a.lvlArg1 v)) = true := by
+              simpa [show (ltagMax == ltagZero) = false by decide,
+                     show (ltagMax == ltagParam) = false by decide,
+                     show (ltagMax == ltagSucc) = false by decide,
+                     show (ltagMax == ltagMax) = true by decide] using hEq
+            obtain ⟨hs0, hs1⟩ := Bool.and_eq_true _ _ |>.mp hsub
+            rw [ha0, hb0] at hs0; rw [ha1, hb1] at hs1
+            rw [anonLvlStructEq_sound a fuel h10 h20 hs0, anonLvlStructEq_sound a fuel h11 h21 hs1]
+          | zero _ ht2 | param _ ht2 _ | succ _ ht2 _ _ | imax _ ht2 _ _ _ _ =>
+            rw [ht1, ht2] at hTagEq; exact absurd hTagEq (by decide)
+        | imax _ ht1 ha0 ha1 h10 h11 =>
+          cases h2 with
+          | imax _ _ hb0 hb1 h20 h21 =>
+            rw [ht1] at hEq
+            have hsub : (anonLvlStructEq a fuel (a.lvlArg0 u) (a.lvlArg0 v) &&
+                anonLvlStructEq a fuel (a.lvlArg1 u) (a.lvlArg1 v)) = true := by
+              simpa [show (ltagIMax == ltagZero) = false by decide,
+                     show (ltagIMax == ltagParam) = false by decide,
+                     show (ltagIMax == ltagSucc) = false by decide,
+                     show (ltagIMax == ltagMax) = false by decide,
+                     show (ltagIMax == ltagIMax) = true by decide] using hEq
+            obtain ⟨hs0, hs1⟩ := Bool.and_eq_true _ _ |>.mp hsub
+            rw [ha0, hb0] at hs0; rw [ha1, hb1] at hs1
+            rw [anonLvlStructEq_sound a fuel h10 h20 hs0, anonLvlStructEq_sound a fuel h11 h21 hs1]
+          | zero _ ht2 | param _ ht2 _ | succ _ ht2 _ _ | max _ ht2 _ _ _ _ =>
+            rw [ht1, ht2] at hTagEq; exact absurd hTagEq (by decide)
+
+private theorem anonConstLvlsStructEqLoop_sound (a : ConIxArena) (e1 e2 : ExprId)
+    (us1 us2 : List Level) (hLenEq : us1.length = us2.length)
+    (h1 : ∀ (k : Nat) (hk : k < us1.length), LvlDenotes a (a.exprConstLvlAt e1 k) us1[k])
+    (h2 : ∀ (k : Nat) (hk : k < us2.length), LvlDenotes a (a.exprConstLvlAt e2 k) us2[k]) :
+    ∀ (rem i : Nat), i + rem = us1.length →
+      anonConstLvlsStructEqLoop a e1 e2 us1.length rem i = true →
+      ∀ (k : Nat) (hk1 : k < us1.length) (hk2 : k < us2.length), i ≤ k → us1[k] = us2[k]
+  | 0, i, hsum, _, k, hk1, _, hik => by omega
+  | rem + 1, i, hsum, hEq, k, hk1, hk2, hik => by
+    unfold anonConstLvlsStructEqLoop at hEq
+    have hNotBle : Nat.ble us1.length i = false := by
+      cases hb : Nat.ble us1.length i with
+      | false => rfl
+      | true => have := natBle_eq_true_le hb; omega
+    simp only [hNotBle, Bool.false_eq_true, ↓reduceIte] at hEq
+    cases hStep : anonLvlStructEq a (anonMaxLvlDepth + 4) (a.exprConstLvlAt e1 i) (a.exprConstLvlAt e2 i) with
+    | false => rw [hStep] at hEq; exact Bool.noConfusion hEq
+    | true =>
+      rw [hStep] at hEq; simp only [↓reduceIte] at hEq
+      by_cases hki : k = i
+      · subst hki
+        exact anonLvlStructEq_sound a (anonMaxLvlDepth + 4) (h1 k hk1) (h2 k hk2) hStep
+      · exact anonConstLvlsStructEqLoop_sound a e1 e2 us1 us2 hLenEq h1 h2 rem (i + 1)
+          (by omega) hEq k hk1 hk2 (by omega)
+
+private theorem exprDenotes_const_parts {a : ConIxArena} {e : ExprId} {E : Expr .anon}
+    (h : ExprDenotes a e E) (hc : isConstTag (a.exprTag e) = true) :
+    ∃ us : List Level,
+      E = .const (a.env.keyOfCid (a.exprArg0 e)) us ∧
+      us.length = a.exprConstLvlCount e ∧
+      (∀ (k : Nat) (hk : k < us.length), LvlDenotes a (a.exprConstLvlAt e k) us[k]) := by
+  cases h with
+  | const0 _ ht ha0 =>
+    refine ⟨[], by rw [ha0], ?_, fun k hk => by simp at hk⟩
+    unfold ConIxArena.exprConstLvlCount; rw [ht]
+    simp only [show (etagConst0 == etagConst0) = true by decide, ↓reduceIte]; rfl
+  | const1 _ ht ha0 ha1 hu =>
+    refine ⟨[_], by rw [ha0], ?_, fun k hk => ?_⟩
+    · unfold ConIxArena.exprConstLvlCount; rw [ht]
+      simp only [show (etagConst1 == etagConst0) = false by decide,
+                 show (etagConst1 == etagConst1) = true by decide,
+                 Bool.false_eq_true, ↓reduceIte]; rfl
+    · simp only [List.length_singleton] at hk
+      have hk0 : k = 0 := by omega
+      subst hk0
+      unfold ConIxArena.exprConstLvlAt
+      rw [ht, ha1]; simpa [show (etagConst1 == etagConst1) = true by decide] using hu
+  | const _ ht ha0 ha1 _ hlen hus =>
+    refine ⟨_, by rw [ha0], ?_, fun k hk => ?_⟩
+    · unfold ConIxArena.exprConstLvlCount; rw [ht, ha1]
+      simpa [show (etagConst == etagConst0) = false by decide,
+             show (etagConst == etagConst1) = false by decide,
+             show (etagConst == etagConst) = true by decide] using hlen
+    · unfold ConIxArena.exprConstLvlAt
+      rw [ht, ha1]
+      simpa [show (etagConst == etagConst1) = false by decide,
+             show (etagConst == etagConst) = true by decide] using hus k hk
+  | bvar _ ht _ | fvar _ ht _ _ _ | sort _ ht _ _ | app _ ht _ _ _ _
+  | lam _ ht _ _ _ _ | forallE _ ht _ _ _ _ | letE _ ht _ _ _ _ _ _ _ _
+  | natImm _ ht _ _ | natBig _ ht _ _ | strLit _ ht _ _ _ | proj _ ht _ _ _ _ _ _ =>
+    rw [ht] at hc; exact absurd hc (by decide)
+
+private theorem exprDenotes_nat_eq {a : ConIxArena} {e : ExprId} {E : Expr .anon}
+    (h : ExprDenotes a e E) (hn : isNatTag (a.exprTag e) = true) :
+    E = .lit (.natVal (a.exprNatVal e)) := by
+  cases h with
+  | natImm _ ht ha0 ha1 =>
+    unfold ConIxArena.exprNatVal; rw [ht, ha0, ha1]
+    simp only [show (etagNatImm == etagNatImm) = true by decide, ↓reduceIte]
+  | natBig _ ht ha0 _ =>
+    unfold ConIxArena.exprNatVal; rw [ht, ha0]
+    simp only [show (etagNatBig == etagNatImm) = false by decide,
+               show (etagNatBig == etagNatBig) = true by decide,
+               Bool.false_eq_true, ↓reduceIte]
+  | bvar _ ht _ | fvar _ ht _ _ _ | sort _ ht _ _ | const0 _ ht _
+  | const1 _ ht _ _ _ | const _ ht _ _ _ _ _ | app _ ht _ _ _ _
+  | lam _ ht _ _ _ _ | forallE _ ht _ _ _ _ | letE _ ht _ _ _ _ _ _ _ _
+  | strLit _ ht _ _ _ | proj _ ht _ _ _ _ _ _ =>
+    rw [ht] at hn; exact absurd hn (by decide)
+
+/-- **Standalone `anonExprStructEq` Soundness (`qc-conix-w2-p2` P2-2):**
+Whenever `anonExprStructEq a fuel x y = true` holds for two arena handles denoting
+`E1` and `E2`, their denoted kernel expressions are identically equal (`E1 = E2`)! -/
+theorem anonExprStructEq_sound (a : ConIxArena) :
+    ∀ (fuel : Nat) {x y : ExprId} {E1 E2 : Expr .anon},
+      ExprDenotes a x E1 → ExprDenotes a y E2 →
+      anonExprStructEq a fuel x y = true → E1 = E2
+  | 0, _, _, _, _, _, _, h => by cases h
+  | fuel + 1, x, y, E1, E2, h1, h2, hEq => by
+    unfold anonExprStructEq at hEq
+    cases hxy : (x == y) with
+    | true =>
+      have heq := (beqU32_eq_true _ _).mp hxy
+      subst heq; exact h1.det h2
+    | false =>
+      simp only [hxy, Bool.false_eq_true, ↓reduceIte] at hEq
+      cases hConst : (isConstTag (a.exprTag x) && isConstTag (a.exprTag y)) with
+      | true =>
+        simp only [hConst, ↓reduceIte] at hEq
+        obtain ⟨hcx, hcy⟩ := Bool.and_eq_true _ _ |>.mp hConst
+        obtain ⟨us1, hE1, hL1, hU1⟩ := exprDenotes_const_parts h1 hcx
+        obtain ⟨us2, hE2, hL2, hU2⟩ := exprDenotes_const_parts h2 hcy
+        cases hCidNe : (a.exprArg0 x != a.exprArg0 y) with
+        | true => simp only [hCidNe, ↓reduceIte] at hEq; exact Bool.noConfusion hEq
+        | false =>
+          have hCidEq : a.exprArg0 x = a.exprArg0 y := by
+            cases hb : beqU32 (a.exprArg0 x) (a.exprArg0 y) with
+            | true => exact (beqU32_eq_true _ _).mp hb
+            | false =>
+              have : (a.exprArg0 x != a.exprArg0 y) = true := by
+                change (!beqU32 (a.exprArg0 x) (a.exprArg0 y)) = true; rw [hb]; rfl
+              rw [this] at hCidNe; exact Bool.noConfusion hCidNe
+          simp only [hCidNe, Bool.false_eq_true, ↓reduceIte] at hEq
+          cases hCnt : Nat.beq (a.exprConstLvlCount x) (a.exprConstLvlCount y) with
+          | false =>
+            simp only [hCnt, Bool.not_false, ↓reduceIte] at hEq; exact Bool.noConfusion hEq
+          | true =>
+            simp only [hCnt, Bool.not_true, Bool.false_eq_true, ↓reduceIte] at hEq
+            have hCntEq : a.exprConstLvlCount x = a.exprConstLvlCount y := Nat.eq_of_beq_eq_true hCnt
+            have hLenEq : us1.length = us2.length := by omega
+            rw [← hL1] at hEq
+            have hUsEq : us1 = us2 := List.ext_getElem hLenEq fun k hk1 hk2 =>
+              anonConstLvlsStructEqLoop_sound a x y us1 us2 hLenEq hU1 hU2 us1.length 0
+                (by omega) hEq k hk1 hk2 (Nat.zero_le k)
+            rw [hE1, hE2, hCidEq, hUsEq]
+      | false =>
+        simp only [hConst, Bool.false_eq_true, ↓reduceIte] at hEq
+        cases hNat : (isNatTag (a.exprTag x) && isNatTag (a.exprTag y)) with
+        | true =>
+          simp only [hNat, ↓reduceIte] at hEq
+          obtain ⟨hnx, hny⟩ := Bool.and_eq_true _ _ |>.mp hNat
+          rw [exprDenotes_nat_eq h1 hnx, exprDenotes_nat_eq h2 hny, Nat.eq_of_beq_eq_true hEq]
+        | false =>
+          simp only [hNat, Bool.false_eq_true, ↓reduceIte] at hEq
+          cases hTagNe : (a.exprTag x != a.exprTag y) with
+          | true => simp only [hTagNe, ↓reduceIte] at hEq; exact Bool.noConfusion hEq
+          | false =>
+            have hTagEq : a.exprTag x = a.exprTag y := by
+              cases hb : beqU32 (a.exprTag x) (a.exprTag y) with
+              | true => exact (beqU32_eq_true _ _).mp hb
+              | false =>
+                have : (a.exprTag x != a.exprTag y) = true := by
+                  change (!beqU32 (a.exprTag x) (a.exprTag y)) = true; rw [hb]; rfl
+                rw [this] at hTagNe; exact Bool.noConfusion hTagNe
+            simp only [hTagNe, Bool.false_eq_true, ↓reduceIte] at hEq
+            cases h1 with
+            | bvar _ ht1 ha0 =>
+              cases h2 with
+              | bvar _ _ hb0 =>
+                rw [ht1] at hEq
+                have heqB : beqU32 (a.exprArg0 x) (a.exprArg0 y) = true := by
+                  simp only [show (etagBVar == etagBVar) = true by decide, ↓reduceIte] at hEq
+                  exact hEq
+                have heq : a.exprArg0 x = a.exprArg0 y := (beqU32_eq_true _ _).mp heqB
+                rw [ha0, hb0] at heq; rw [heq]
+              | fvar _ ht2 _ _ _ | sort _ ht2 _ _ | const0 _ ht2 _ | const1 _ ht2 _ _ _
+              | const _ ht2 _ _ _ _ _ | app _ ht2 _ _ _ _ | lam _ ht2 _ _ _ _ | forallE _ ht2 _ _ _ _
+              | letE _ ht2 _ _ _ _ _ _ _ _ | natImm _ ht2 _ _ | natBig _ ht2 _ _ | strLit _ ht2 _ _ _
+              | proj _ ht2 _ _ _ _ _ _ => rw [ht1, ht2] at hTagEq; exact absurd hTagEq (by decide)
+            | fvar _ ht1 ha0 ha1 h1t =>
+              cases h2 with
+              | fvar _ _ hb0 hb1 h2t =>
+                rw [ht1] at hEq
+                have hpair : (a.exprArg0 x == a.exprArg0 y && anonExprStructEq a fuel (a.exprArg1 x) (a.exprArg1 y)) = true := by
+                  simpa [show (etagFVar == etagBVar) = false by decide,
+                         show (etagFVar == etagFVar) = true by decide] using hEq
+                obtain ⟨h0, h1s⟩ := Bool.and_eq_true _ _ |>.mp hpair
+                have hfEq := (beqU32_eq_true _ _).mp h0
+                rw [ha0, hb0] at hfEq; rw [ha1, hb1] at h1s
+                rw [hfEq, anonExprStructEq_sound a fuel h1t h2t h1s]
+              | bvar _ ht2 _ | sort _ ht2 _ _ | const0 _ ht2 _ | const1 _ ht2 _ _ _
+              | const _ ht2 _ _ _ _ _ | app _ ht2 _ _ _ _ | lam _ ht2 _ _ _ _ | forallE _ ht2 _ _ _ _
+              | letE _ ht2 _ _ _ _ _ _ _ _ | natImm _ ht2 _ _ | natBig _ ht2 _ _ | strLit _ ht2 _ _ _
+              | proj _ ht2 _ _ _ _ _ _ => rw [ht1, ht2] at hTagEq; exact absurd hTagEq (by decide)
+            | sort _ ht1 ha0 hu1 =>
+              cases h2 with
+              | sort _ _ hb0 hu2 =>
+                rw [ht1] at hEq
+                have hsub : anonLvlStructEq a (anonMaxLvlDepth + 4) (a.exprArg0 x) (a.exprArg0 y) = true := by
+                  simpa [show (etagSort == etagBVar) = false by decide,
+                         show (etagSort == etagFVar) = false by decide,
+                         show (etagSort == etagSort) = true by decide] using hEq
+                rw [ha0, hb0] at hsub
+                rw [anonLvlStructEq_sound a (anonMaxLvlDepth + 4) hu1 hu2 hsub]
+              | bvar _ ht2 _ | fvar _ ht2 _ _ _ | const0 _ ht2 _ | const1 _ ht2 _ _ _
+              | const _ ht2 _ _ _ _ _ | app _ ht2 _ _ _ _ | lam _ ht2 _ _ _ _ | forallE _ ht2 _ _ _ _
+              | letE _ ht2 _ _ _ _ _ _ _ _ | natImm _ ht2 _ _ | natBig _ ht2 _ _ | strLit _ ht2 _ _ _
+              | proj _ ht2 _ _ _ _ _ _ => rw [ht1, ht2] at hTagEq; exact absurd hTagEq (by decide)
+            | const0 _ ht1 _ | const1 _ ht1 _ _ _ | const _ ht1 _ _ _ _ _ =>
+              rw [ht1] at hConst hTagEq
+              rw [← hTagEq] at hConst
+              exact absurd hConst (by decide)
+            | app _ ht1 ha0 ha1 h1f h1a =>
+              cases h2 with
+              | app _ _ hb0 hb1 h2f h2a =>
+                rw [ht1] at hEq
+                have hpair : (anonExprStructEq a fuel (a.exprArg0 x) (a.exprArg0 y) &&
+                    anonExprStructEq a fuel (a.exprArg1 x) (a.exprArg1 y)) = true := by
+                  simpa [show (etagApp == etagBVar) = false by decide,
+                         show (etagApp == etagFVar) = false by decide,
+                         show (etagApp == etagSort) = false by decide,
+                         show (etagApp == etagApp) = true by decide] using hEq
+                obtain ⟨hs0, hs1⟩ := Bool.and_eq_true _ _ |>.mp hpair
+                rw [ha0, hb0] at hs0; rw [ha1, hb1] at hs1
+                rw [anonExprStructEq_sound a fuel h1f h2f hs0, anonExprStructEq_sound a fuel h1a h2a hs1]
+              | bvar _ ht2 _ | fvar _ ht2 _ _ _ | sort _ ht2 _ _ | const0 _ ht2 _ | const1 _ ht2 _ _ _
+              | const _ ht2 _ _ _ _ _ | lam _ ht2 _ _ _ _ | forallE _ ht2 _ _ _ _
+              | letE _ ht2 _ _ _ _ _ _ _ _ | natImm _ ht2 _ _ | natBig _ ht2 _ _ | strLit _ ht2 _ _ _
+              | proj _ ht2 _ _ _ _ _ _ => rw [ht1, ht2] at hTagEq; exact absurd hTagEq (by decide)
+            | lam _ ht1 ha0 ha1 h1d h1b =>
+              cases h2 with
+              | lam _ _ hb0 hb1 h2d h2b =>
+                rw [ht1] at hEq
+                have h3 : (a.exprPwCode x == a.exprPwCode y &&
+                    anonExprStructEq a fuel (a.exprArg0 x) (a.exprArg0 y) &&
+                    anonExprStructEq a fuel (a.exprArg1 x) (a.exprArg1 y)) = true := by
+                  simpa [show (etagLam == etagBVar) = false by decide,
+                         show (etagLam == etagFVar) = false by decide,
+                         show (etagLam == etagSort) = false by decide,
+                         show (etagLam == etagApp) = false by decide,
+                         show (etagLam == etagLam) = true by decide] using hEq
+                obtain ⟨h12, hs1⟩ := Bool.and_eq_true _ _ |>.mp h3
+                obtain ⟨hpw, hs0⟩ := Bool.and_eq_true _ _ |>.mp h12
+                rw [ha0, hb0] at hs0; rw [ha1, hb1] at hs1
+                rw [(beqU32_eq_true _ _).mp hpw,
+                    anonExprStructEq_sound a fuel h1d h2d hs0,
+                    anonExprStructEq_sound a fuel h1b h2b hs1]
+              | bvar _ ht2 _ | fvar _ ht2 _ _ _ | sort _ ht2 _ _ | const0 _ ht2 _ | const1 _ ht2 _ _ _
+              | const _ ht2 _ _ _ _ _ | app _ ht2 _ _ _ _ | forallE _ ht2 _ _ _ _
+              | letE _ ht2 _ _ _ _ _ _ _ _ | natImm _ ht2 _ _ | natBig _ ht2 _ _ | strLit _ ht2 _ _ _
+              | proj _ ht2 _ _ _ _ _ _ => rw [ht1, ht2] at hTagEq; exact absurd hTagEq (by decide)
+            | forallE _ ht1 ha0 ha1 h1d h1b =>
+              cases h2 with
+              | forallE _ _ hb0 hb1 h2d h2b =>
+                rw [ht1] at hEq
+                have h3 : (a.exprPwCode x == a.exprPwCode y &&
+                    anonExprStructEq a fuel (a.exprArg0 x) (a.exprArg0 y) &&
+                    anonExprStructEq a fuel (a.exprArg1 x) (a.exprArg1 y)) = true := by
+                  simpa [show (etagForallE == etagBVar) = false by decide,
+                         show (etagForallE == etagFVar) = false by decide,
+                         show (etagForallE == etagSort) = false by decide,
+                         show (etagForallE == etagApp) = false by decide,
+                         show (etagForallE == etagLam) = false by decide,
+                         show (etagForallE == etagForallE) = true by decide] using hEq
+                obtain ⟨h12, hs1⟩ := Bool.and_eq_true _ _ |>.mp h3
+                obtain ⟨hpw, hs0⟩ := Bool.and_eq_true _ _ |>.mp h12
+                rw [ha0, hb0] at hs0; rw [ha1, hb1] at hs1
+                rw [(beqU32_eq_true _ _).mp hpw,
+                    anonExprStructEq_sound a fuel h1d h2d hs0,
+                    anonExprStructEq_sound a fuel h1b h2b hs1]
+              | bvar _ ht2 _ | fvar _ ht2 _ _ _ | sort _ ht2 _ _ | const0 _ ht2 _ | const1 _ ht2 _ _ _
+              | const _ ht2 _ _ _ _ _ | app _ ht2 _ _ _ _ | lam _ ht2 _ _ _ _
+              | letE _ ht2 _ _ _ _ _ _ _ _ | natImm _ ht2 _ _ | natBig _ ht2 _ _ | strLit _ ht2 _ _ _
+              | proj _ ht2 _ _ _ _ _ _ => rw [ht1, ht2] at hTagEq; exact absurd hTagEq (by decide)
+            | letE _ ht1 ha0 ha1 _ hex0 hex1 h1t h1v h1b =>
+              cases h2 with
+              | letE _ _ hb0 hb1 _ hex0' hex1' h2t h2v h2b =>
+                rw [ht1] at hEq
+                have h3 : (anonExprStructEq a fuel (a.exprArg0 x) (a.exprArg0 y) &&
+                    anonExprStructEq a fuel (a.extra0At (a.exprArg1 x)) (a.extra0At (a.exprArg1 y)) &&
+                    anonExprStructEq a fuel (a.extra1At (a.exprArg1 x)) (a.extra1At (a.exprArg1 y))) = true := by
+                  simpa [show (etagLetE == etagBVar) = false by decide,
+                         show (etagLetE == etagFVar) = false by decide,
+                         show (etagLetE == etagSort) = false by decide,
+                         show (etagLetE == etagApp) = false by decide,
+                         show (etagLetE == etagLam) = false by decide,
+                         show (etagLetE == etagForallE) = false by decide,
+                         show (etagLetE == etagLetE) = true by decide] using hEq
+                obtain ⟨h12, hsb⟩ := Bool.and_eq_true _ _ |>.mp h3
+                obtain ⟨hst, hsv⟩ := Bool.and_eq_true _ _ |>.mp h12
+                rw [ha0, hb0] at hst
+                rw [ha1, hb1, hex0, hex0'] at hsv
+                rw [ha1, hb1, hex1, hex1'] at hsb
+                rw [anonExprStructEq_sound a fuel h1t h2t hst,
+                    anonExprStructEq_sound a fuel h1v h2v hsv,
+                    anonExprStructEq_sound a fuel h1b h2b hsb]
+              | bvar _ ht2 _ | fvar _ ht2 _ _ _ | sort _ ht2 _ _ | const0 _ ht2 _ | const1 _ ht2 _ _ _
+              | const _ ht2 _ _ _ _ _ | app _ ht2 _ _ _ _ | lam _ ht2 _ _ _ _ | forallE _ ht2 _ _ _ _
+              | natImm _ ht2 _ _ | natBig _ ht2 _ _ | strLit _ ht2 _ _ _
+              | proj _ ht2 _ _ _ _ _ _ => rw [ht1, ht2] at hTagEq; exact absurd hTagEq (by decide)
+            | natImm _ ht1 _ _ | natBig _ ht1 _ _ =>
+              rw [← hTagEq, ht1] at hNat; exact absurd hNat (by decide)
+            | strLit hr1 ht1 ha0 ha1 hls1 =>
+              cases h2 with
+              | strLit hr2 ht2 hb0 hb1 hls2 =>
+                rw [ht1] at hEq
+                have hse : a.strLitEq x y = true := by
+                  simpa [show (etagStrLit == etagBVar) = false by decide,
+                         show (etagStrLit == etagFVar) = false by decide,
+                         show (etagStrLit == etagSort) = false by decide,
+                         show (etagStrLit == etagApp) = false by decide,
+                         show (etagStrLit == etagLam) = false by decide,
+                         show (etagStrLit == etagForallE) = false by decide,
+                         show (etagStrLit == etagLetE) = false by decide,
+                         show (etagStrLit == etagStrLit) = true by decide] using hEq
+                exact strLitEq_sound a x y (.strLit hr1 ht1 ha0 ha1 hls1) (.strLit hr2 ht2 hb0 hb1 hls2) hse
+              | bvar _ ht2 _ | fvar _ ht2 _ _ _ | sort _ ht2 _ _ | const0 _ ht2 _ | const1 _ ht2 _ _ _
+              | const _ ht2 _ _ _ _ _ | app _ ht2 _ _ _ _ | lam _ ht2 _ _ _ _ | forallE _ ht2 _ _ _ _
+              | letE _ ht2 _ _ _ _ _ _ _ _ | natImm _ ht2 _ _ | natBig _ ht2 _ _
+              | proj _ ht2 _ _ _ _ _ _ => rw [ht1, ht2] at hTagEq; exact absurd hTagEq (by decide)
+            | proj _ ht1 ha0 ha1 _ hex0 hex1 h1s =>
+              cases h2 with
+              | proj _ _ hb0 hb1 _ hex0' hex1' h2s =>
+                rw [ht1] at hEq
+                have h3 : (a.exprArg0 x == a.exprArg0 y &&
+                    a.extra0At (a.exprArg1 x) == a.extra0At (a.exprArg1 y) &&
+                    anonExprStructEq a fuel (a.extra1At (a.exprArg1 x)) (a.extra1At (a.exprArg1 y))) = true := by
+                  simpa [show (etagProj == etagBVar) = false by decide,
+                         show (etagProj == etagFVar) = false by decide,
+                         show (etagProj == etagSort) = false by decide,
+                         show (etagProj == etagApp) = false by decide,
+                         show (etagProj == etagLam) = false by decide,
+                         show (etagProj == etagForallE) = false by decide,
+                         show (etagProj == etagLetE) = false by decide,
+                         show (etagProj == etagStrLit) = false by decide,
+                         show (etagProj == etagProj) = true by decide] using hEq
+                obtain ⟨h12, hsub⟩ := Bool.and_eq_true _ _ |>.mp h3
+                obtain ⟨hsc, hfi⟩ := Bool.and_eq_true _ _ |>.mp h12
+                have hscEq := (beqU32_eq_true _ _).mp hsc
+                have hfiEq := (beqU32_eq_true _ _).mp hfi
+                rw [ha0, hb0] at hscEq
+                rw [ha1, hb1, hex0, hex0'] at hfiEq
+                rw [ha1, hb1, hex1, hex1'] at hsub
+                rw [hscEq, hfiEq, anonExprStructEq_sound a fuel h1s h2s hsub]
+              | bvar _ ht2 _ | fvar _ ht2 _ _ _ | sort _ ht2 _ _ | const0 _ ht2 _ | const1 _ ht2 _ _ _
+              | const _ ht2 _ _ _ _ _ | app _ ht2 _ _ _ _ | lam _ ht2 _ _ _ _ | forallE _ ht2 _ _ _ _
+              | letE _ ht2 _ _ _ _ _ _ _ _ | natImm _ ht2 _ _ | natBig _ ht2 _ _ | strLit _ ht2 _ _ _ =>
+                rw [ht1, ht2] at hTagEq; exact absurd hTagEq (by decide)
+
 /-! ## 5. `#1072 P0-2` End-to-End ZFC Model Existence & Consistency (`anonIxe_has_model`) -/
 
 /-- A declaration stream accepted by the two-tier anonymous `.ixe` v6 ingress pipeline
@@ -759,6 +1174,8 @@ theorem anonIxe_p1_5_slice_5GiB_roundtrip_and_overflow_rejected :
 #guard_kernel_axioms Ix.ConIx.Verify.anonReadInlineU32_lt [propext, Classical.choice, Quot.sound]
 #guard_kernel_axioms Ix.ConIx.Verify.anonIxe_phaseA_thm_elided [propext, Classical.choice, Quot.sound]
 #guard_kernel_axioms Ix.ConIx.Verify.checkAnonIxeTask_accept_cases [propext, Classical.choice, Quot.sound]
+#guard_kernel_axioms Ix.ConIx.Verify.anonLvlStructEq_sound [propext, Classical.choice, Quot.sound]
+#guard_kernel_axioms Ix.ConIx.Verify.anonExprStructEq_sound [propext, Classical.choice, Quot.sound]
 #guard_kernel_axioms Ix.ConIx.Verify.anonIxe_has_model [propext, Classical.choice, Quot.sound]
 #guard_kernel_axioms Ix.ConIx.Verify.anonIxe_no_proof_of_False [propext, Classical.choice, Quot.sound]
 #guard_kernel_axioms Ix.ConIx.Verify.anonIxe_no_proof_of_Empty [propext, Classical.choice, Quot.sound]
