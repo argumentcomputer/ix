@@ -346,7 +346,7 @@ def allocateColumns (config : Config) (chip : ScopedChip F) : ColumnLayout := Id
               shCols := shCols.push (colIdx, paths)
               c2s := c2s.insert colIdx newIdx
     return (lay, shCols, c2s)
-  -- Channel-aware call-result + call-arg pre-allocation (`U4b`): align mutually-exclusive
+  -- Channel-aware call-result + call-arg pre-allocation: align mutually-exclusive
   -- calls on the same channel so `LookupMerging.CallSlot.Compatible` (`left.result
   -- = right.result`) fires without column-shift misses, and keep merged `call.args`,
   -- same-width ROM `cell.address`/`cell.value`, and `BranchOutputs` leaf vars at

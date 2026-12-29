@@ -2,7 +2,7 @@ import IxCCAiur.BytesPrimSpecBase
 import IxCCAiur.Blake2bSpec
 import Batteries.Tactic.OpenPrivate
 
-/-! # Operational `EvalFn` Contracts for Packed `WordP` `BytesPrim::blake2b_round3` (`IxCCAiur.BytesPrimSpecB2Round`) -/
+/-! # Operational `EvalFn` Contracts for Packed `WordP` BLAKE2b Round Primitives (`IxCCAiur.BytesPrimSpecB2Round`) -/
 
 set_option autoImplicit false
 

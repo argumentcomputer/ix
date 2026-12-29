@@ -2558,7 +2558,7 @@ private def ixvmReadStreamBody (readBytesName : String) : Expr :=
 
 /-- `IxVMIO::read_stream(channel: Field, idx: Field, len: Field) -> Bytes::Stream`:
 inline alias delegating directly to `IxVMIO::read_byte_stream` (which validates `len < 2^32`
-and streams `len` checked bytes at 16 bytes/row). -/
+and streams `len` checked bytes at 32 bytes/row). -/
 def ixvmIoReadStreamFn : Fn :=
   { name := "read_stream"
     params := [("channel", .field), ("idx", .field), ("len", .field)]
@@ -3511,7 +3511,7 @@ structure IxVMIOWorld (world : World F) : Prop where
   stream_to_addr32 :
     WorldHasFn world "IxVMIO::stream_to_addr32" ["s"] ixvmIoStreamToAddr32BodyF
 
-/-- Executable check that all 17 `IxVMIO` functions are bound in `s` with their exact
+/-- Executable check that all 18 `IxVMIO` functions are bound in `s` with their exact
 elaborated bodies. -/
 def checkIxvmIOFunctions (s : Generic.Source F) : Bool :=
   checkFnBody s "IxVMIO::read_tail4" ["channel", "idx", "rem"] ixvmIoReadTail4BodyF &&

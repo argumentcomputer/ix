@@ -1239,7 +1239,7 @@ private theorem evalExprN_let_tuple2_wild2_inv_fwd {w : World F} {d : Nat}
       subst hmE
       exact ⟨v0, v1, _, evE, evB⟩
 
-/-- 7. Forward lockstep: `IxCodec::read_tag4` → `vCodecQual d "read_tag4"` (Variant B, 0 `.store`s). -/
+/-- 7. Forward lockstep: `IxCodec::read_tag4` → `vCodecQual d "read_tag4"` (`ixcc.divmod` bit-split, 0 `.store`s). -/
 theorem vCodec_read_tag4_fwd (fc : FieldCompatible F) {wS wD : World F}
     {d : DataByteListDesc} (hneCtor : d.nilCtor ≠ d.consCtor)
     (hCodecS : CodecPrimSpec.CodecPrimWorld wS)

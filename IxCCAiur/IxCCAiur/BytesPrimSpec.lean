@@ -727,10 +727,12 @@ private def u8SmokeTemplates : Aiur.Modules.Program Nat :=
               | none => t }
         | body => body } }
 
-/-- Elaborates `bytesPrimModule` atop `U8 + U32 + U64 + List + Field + Bytes + Blake3 + IxVMIO`
+/-- Elaborates `bytesPrimModuleWith b2Rounds` for all certified round-unroll modes
+(`4`, `3`, `6`, `12`) atop `U8 + U32 + U64 + List + Field + Bytes + Blake3 + Blake2b512 + IxVMIO`
 with a field-typed `BytesPrimSmoke::roundtrip` entry shim calling every `BytesPrim` chip on
 Goldilocks, and verifies `checkU8BitDecompTable`, `checkU32Functions`, `checkU64Functions`,
-`checkBlake3Functions`, `checkIxvmIOFunctions`, and all 23 functions in `checkBytesPrimFunctions`. -/
+`checkBlake3Functions`, `checkBlake2b512Functions`, `checkIxvmIOFunctions`, and
+`checkBytesPrimFunctions`. -/
 def smokeCheckBytesPrimElab : String :=
   let smokeEntryMod : Aiur.Modules.Program Nat :=
     { modules := [{
@@ -771,32 +773,34 @@ def smokeCheckBytesPrimElab : String :=
           }]
         }}
       }] }
-  let prog : Aiur.Modules.Program Aiur.Library.U32.Goldilocks.F :=
-    ((((((((((u8SmokeTemplates.append Aiur.Library.U32.declarations).append
-        Aiur.Library.U64.declarations).append
-        Aiur.Library.List.declarations).append
-        Aiur.Library.Field.declarations).append
-        Aiur.Library.Bytes.declarations).append
-        Aiur.Library.Blake3.declarations).append
-        Aiur.Library.Blake2b512.declarations).append
-        WitnessIO.ixvmIOModule).append
-        bytesPrimModule).append
-        smokeEntryMod).toField _
-  match Aiur.Modules.prepare prog ["BytesPrimSmoke::roundtrip"] with
-  | .error e => s!"prepare_error: {e}"
-  | .ok prep =>
-    let s := prep.environment.source
-    if !checkU8BitDecompTable s then "fail: checkU8BitDecompTable"
-    else if !checkU32Functions s then "fail: checkU32Functions"
-    else if !checkU64Functions s then "fail: checkU64Functions"
-    else if !checkBlake3Functions s then "fail: checkBlake3Functions"
-    else if !checkBlake2b512Functions s then "fail: checkBlake2b512Functions"
-    else if !checkIxvmIOFunctions s then "fail: checkIxvmIOFunctions"
-    else if !checkBytesPrimFunctions s then
-      let failing := (expectedBytesPrimFns (F := Aiur.Library.U32.Goldilocks.F)).filterMap fun entry =>
-        if checkFnBody s entry.1 entry.2.1 entry.2.2 then none else some entry.1
-      s!"fail: checkBytesPrimFunctions {reprStr failing}"
-    else "ok"
+  let checkOne (b2Rounds : Nat) : String :=
+    let prog : Aiur.Modules.Program Aiur.Library.U32.Goldilocks.F :=
+      ((((((((((u8SmokeTemplates.append Aiur.Library.U32.declarations).append
+          Aiur.Library.U64.declarations).append
+          Aiur.Library.List.declarations).append
+          Aiur.Library.Field.declarations).append
+          Aiur.Library.Bytes.declarations).append
+          Aiur.Library.Blake3.declarations).append
+          Aiur.Library.Blake2b512.declarations).append
+          WitnessIO.ixvmIOModule).append
+          (bytesPrimModuleWith b2Rounds)).append
+          smokeEntryMod).toField _
+    match Aiur.Modules.prepare prog ["BytesPrimSmoke::roundtrip"] with
+    | .error e => s!"prepare_error(r={b2Rounds}): {e}"
+    | .ok prep =>
+      let s := prep.environment.source
+      if !checkU8BitDecompTable s then s!"fail(r={b2Rounds}): checkU8BitDecompTable"
+      else if !checkU32Functions s then s!"fail(r={b2Rounds}): checkU32Functions"
+      else if !checkU64Functions s then s!"fail(r={b2Rounds}): checkU64Functions"
+      else if !checkBlake3Functions s then s!"fail(r={b2Rounds}): checkBlake3Functions"
+      else if !checkBlake2b512Functions s then s!"fail(r={b2Rounds}): checkBlake2b512Functions"
+      else if !checkIxvmIOFunctions s then s!"fail(r={b2Rounds}): checkIxvmIOFunctions"
+      else if !checkBytesPrimFunctions s then
+        let failing := (expectedBytesPrimFns (F := Aiur.Library.U32.Goldilocks.F)).filterMap fun entry =>
+          if checkFnBody s entry.1 entry.2.1 entry.2.2 then none else some entry.1
+        s!"fail(r={b2Rounds}): checkBytesPrimFunctions {reprStr failing}"
+      else "ok"
+  ([4, 3, 6, 12].foldl (fun acc r => if acc == "ok" then checkOne r else acc) "ok")
 
 
 /-! ## Section 7: Axiom Fences -/
