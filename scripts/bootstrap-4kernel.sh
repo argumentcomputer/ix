@@ -624,12 +624,19 @@ def main : IO Unit := do
   let mut b2mMap : Array (String × String) := #[]
   for raw in keysText.splitOn "\n" do
     let s := raw.trimAscii.toString
-    match s.splitOn " " with
-    | ["vk-b2m16", k, dig] =>
-      unless isLowerHex128 dig do
-        throw (IO.userError s!"malformed vk-b2m16 digest for {k}: {dig}")
-      b2mMap := b2mMap.push (k, dig)
-    | _ => pure ()
+    if s.isEmpty || s.startsWith "#" then
+      continue
+    let toks := (s.splitToList Char.isWhitespace).filter (· != "")
+    if toks.head? == some "vk-b2m16" then
+      match toks with
+      | ["vk-b2m16", k, dig] =>
+        unless isLowerHex128 dig do
+          throw (IO.userError s!"malformed vk-b2m16 digest for {k}: {dig}")
+        if b2mMap.any (·.1 == k) then
+          throw (IO.userError s!"duplicate `vk-b2m16 {k}` entry in tools/formal-aiur.keys")
+        b2mMap := b2mMap.push (k, dig)
+      | _ =>
+        throw (IO.userError s!"malformed `vk-b2m16` line in tools/formal-aiur.keys: {s}")
   for prog in #["ixvm-a", "ixvm-c", "aggregation-v7", "aggregation-v7-a", "aggregation-v7-c"] do
     for suffix in #["", "-vk64", "-zk-vk64", "-zk"] do
       let keyName := prog ++ suffix
@@ -667,6 +674,10 @@ for line in open(keys_path):
         continue
     parts = s.split()
     if parts[0] == "vk-b2m16":
+        if len(parts) != 3:
+            raise SystemExit(f"bootstrap-4kernel: FAIL malformed `vk-b2m16` line in {keys_path}: {s}")
+        if parts[1] in vk_b2m16:
+            raise SystemExit(f"bootstrap-4kernel: FAIL duplicate `vk-b2m16 {parts[1]}` entry in {keys_path}")
         vk_b2m16[parts[1]] = parts[2]
     elif len(parts) == 4:
         pins[parts[0]] = {"pkg_blake3": parts[1], "vk_blake3": parts[2], "entry": int(parts[3])}
@@ -681,9 +692,13 @@ for prog in ("ixvm-a", "ixvm-c", "aggregation-v7", "aggregation-v7-a", "aggregat
 with open(out_tsv, "a") as tf:
     for prog in ("ixvm-a", "aggregation-v7", "aggregation-v7-a"):
         got = json.load(open(os.path.join(work, f"{prog}.v7vk.json")))
-        zk_b2m_ok = True
-        if "zk_vk_b2m16" in got:
-            zk_b2m_ok = got["zk_vk_b2m16"] == vk_b2m16[f"{prog}-zk"]
+        zk_vk_b2m16 = got.get("zk_vk_b2m16")
+        if not isinstance(zk_vk_b2m16, str) or not hex128.match(zk_vk_b2m16):
+            raise SystemExit(
+                f"bootstrap-4kernel: FAIL missing or malformed `zk_vk_b2m16` in {prog}.v7vk.json "
+                f"(ix-prover `v7-vk` must emit `zk_vk_b2m16` to verify `{prog}-zk` fail-closed)"
+            )
+        zk_b2m_ok = zk_vk_b2m16 == vk_b2m16[f"{prog}-zk"]
         ok = (
             got["pkg_blake3"] == pins[prog]["pkg_blake3"]
             and got["vk_blake3"] == pins[prog]["vk_blake3"]
@@ -694,8 +709,8 @@ with open(out_tsv, "a") as tf:
         )
         if not ok:
             raise SystemExit(f"bootstrap-4kernel: FAIL Pure-v7 digest mismatch on {prog}")
-        print(f"  -> LIVE DERIVED {prog}: PASS (circuits={got['circuits']}, vk_bytes={got['vk_bytes']}, pkg={got['pkg_blake3'][:16]}..., vk_b2m16={got['vk_b2m16'][:16]}..., zk_pin={vk_b2m16[f'{prog}-zk'][:16]}...)")
-        tf.write(f"{prog}\tPASS\t{got['circuits']}\t{got['vk_bytes']}\t{got['pkg_blake3']}\t{got['vk_blake3']}\t{got['vk_b2m16']}\t{got['vk_digest_64']}\t{got['zk_vk_digest_64']}\n")
+        print(f"  -> LIVE DERIVED {prog}: PASS (circuits={got['circuits']}, vk_bytes={got['vk_bytes']}, pkg={got['pkg_blake3'][:16]}..., vk_b2m16={got['vk_b2m16'][:16]}..., zk_vk_b2m16={zk_vk_b2m16[:16]}...)")
+        tf.write(f"{prog}\tPASS\t{got['circuits']}\t{got['vk_bytes']}\t{got['pkg_blake3']}\t{got['vk_blake3']}\t{got['vk_b2m16']}\t{got['vk_digest_64']}\t{got['zk_vk_digest_64']}\t{zk_vk_b2m16}\n")
 PY
 
   cat > "${WORKDIR}/check_vk_hdrs.lean" <<EOF
@@ -938,7 +953,7 @@ summary = {
         "b2m16": a1_b2m,
     },
     "kernel_checks": read_rows(res_tsv, ["closure", "kernel", "status", "rc", "wall_sec", "rss_kib", "decls", "axioms", "note"]),
-    "v7_live_derived": read_rows(v7_tsv, ["program", "status", "circuits", "vk_bytes", "pkg_blake3", "vk_blake3", "vk_b2m16", "vk_digest_64", "zk_vk_digest_64"]),
+    "v7_live_derived": read_rows(v7_tsv, ["program", "status", "circuits", "vk_bytes", "pkg_blake3", "vk_blake3", "vk_b2m16", "vk_digest_64", "zk_vk_digest_64", "zk_vk_b2m16"]),
     "negative_controls": read_rows(neg_tsv, ["control", "kernel", "expected", "rc", "status", "detail"]),
     "wave3_stamps": read_rows(stamp_tsv, ["artifact", "status", "size_bytes", "sha256"]),
 }
