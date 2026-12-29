@@ -1,6 +1,5 @@
 import Aiur.Modules.Function
 import Aiur.Modules.Correctness
-import Aiur.Optimized.Program
 
 /-! # Formal Aiur Modules & Program Composition (`Aiur.Modules`)
 

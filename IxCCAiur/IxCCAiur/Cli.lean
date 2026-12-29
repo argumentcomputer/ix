@@ -322,261 +322,280 @@ private def parseBlake3Hex32 (flag : String) (hex : String) : Except String Byte
   | some a => pure (a.hash.extract 32 64)
   | none => throw s!"{flag}: invalid hex digit in digest '{hex}'"
 
-def parse : List String → Options → Except String Options
-  | [], o => .ok (finalizeOptions o)
-  | "--preset" :: name :: rest, o => do parse rest (← applyPreset name o)
-  | "--root" :: name :: rest, o => parse rest { o with root := some name }
-  | "--args" :: ns :: rest, o => do parse rest { o with args := some (← parseNats ns) }
-  | "-o" :: path :: rest, o => parse rest { o with out := some path }
-  | "--advice-out" :: path :: rest, o => parse rest { o with adviceOut := some path }
-  | "--exec" :: rest, o => parse rest { o with execPackage := true }
-  | "--typed" :: rest, o => parse rest { o with typed := true, typedExplicit := true }
-  | "--inline-fuse" :: rest, o => parse rest { o with inlineFuse := true, inlineFuseExplicit := true }
-  | "--no-inline-fuse" :: rest, o => parse rest { o with inlineFuse := false, inlineFuseExplicit := true }
-  | "--stream-elim" :: rest, o => parse rest { o with streamElim := true, streamElimExplicit := true }
-  | "--no-stream-elim" :: rest, o => parse rest { o with streamElim := false, streamElimExplicit := true }
-  | "--partial-eval" :: rest, o => parse rest { o with partialEval := true, partialEvalTargeted := false }
-  | "--partial-eval-targeted" :: rest, o => parse rest { o with partialEval := true, partialEvalTargeted := true }
-  | "--no-partial-eval" :: rest, o => parse rest { o with partialEval := false, partialEvalTargeted := false }
-  | "--bignat-proof-fragment" :: rest, o => parse rest { o with bigNatProofFragment := true }
-  | "--goldilocks-limb-add" :: rest, o => parse rest { o with fastGoldilocksAdd := true }
-  | "--goldilocks-limb-fast" :: rest, o => parse rest { o with fastGoldilocksLimbs := true }
-  | "--field-lower" :: rest, o => parse rest { o with fieldLower := true }
-  | "--aggr-wrap-entry" :: kind :: rest, o => do
-    let entry ← match kind with
-      | "ixvm" => pure AggrStreamABI.Entry.wrapIxvm
-      | "aggregate" => pure AggrStreamABI.Entry.wrapAggregate
-      | _ => throw "--aggr-wrap-entry expects ixvm or aggregate"
-    if o.aggrEntry?.isSome then throw "choose one aggregation entry"
-    parse rest { o with aggrEntry? := some entry, typed := true, typedExplicit := true, witnessIO := true, witnessIOExplicit := true }
-  | "--aggr-range-entry" :: rest, o => do
-    if o.aggrEntry?.isSome then throw "choose one aggregation entry"
-    parse rest { o with aggrEntry? := some .rangeLeaf, typed := true, typedExplicit := true, witnessIO := true, witnessIOExplicit := true }
-  | "--aggr-envelope-entry" :: rest, o => do
-    if o.aggrEntry?.isSome then throw "choose one aggregation entry"
-    parse rest { o with aggrEntry? := some .envelope, typed := true, typedExplicit := true, witnessIO := true, witnessIOExplicit := true }
-  | "--aggr-pair-entry" :: kind :: rest, o => do
-    let entry ← match parsePairEntry? kind with
-      | some e => pure e
-      | none => throw "--aggr-pair-entry expects (flat|tree)-(ixvm|aggr)-(ixvm|aggr)"
-    if o.aggrEntry?.isSome then throw "choose one aggregation entry"
-    parse rest { o with aggrEntry? := some entry, typed := true, typedExplicit := true, witnessIO := true, witnessIOExplicit := true }
-  | "--recursive-entry" :: rest, o =>
-    parse rest { o with recursiveEntry := true, typed := true, typedExplicit := true, witnessIO := true, witnessIOExplicit := true }
-  | "--params-stream-entry" :: rest, o =>
-    parse rest { o with paramsStreamEntry := true }
-  | "--field" :: name :: rest, o =>
-    match Driver.FieldTarget.parse? name with
-    | some target => parse rest { o with field := target }
-    | none => .error s!"invalid --field '{name}' (expected goldilocks, bn254, or bls12-381)"
-  | "--degree-budget" :: rest, o => parse rest { o with degreeBudget := true }
-  | "--log-blowup" :: nStr :: rest, o =>
-    match nStr.toNat? with
-    | some n =>
-      if n == 0 then .error "--log-blowup must be positive (>= 1)"
-      else parse rest { o with logBlowup := n }
-    | none => .error s!"invalid --log-blowup '{nStr}' (expected positive natural number)"
-  | "--enable-guesses" :: rest, o => parse rest { o with enableGuesses := true }
-  | "--skip-aiur-eval" :: rest, o => parse rest { o with skipAiurEval := true }
-  | "--skip-shape-check" :: rest, o => parse rest { o with skipShapeCheck := true }
-  | "--require-shape-check" :: rest, o => parse rest { o with requireShapeCheck := true }
-  | "--auto-group" :: rest, o => parse rest { o with autoGroup := true }
-  | "--auto-group-dense" :: rest, o => parse rest { o with autoGroup := true, autoGroupDense := true }
-  | "--auto-group-cold-rows" :: nStr :: rest, o =>
-    match nStr.toNat? with
-    | some n => parse rest { o with autoGroup := true, autoGroupDense := true, autoGroupColdRows := n }
-    | none => .error s!"invalid --auto-group-cold-rows '{nStr}' (expected natural number)"
-  | "--auto-group-max-members" :: nStr :: rest, o =>
-    match nStr.toNat? with
-    | some n =>
-      if n < 2 then .error "--auto-group-max-members must be >= 2"
-      else parse rest { o with autoGroup := true, autoGroupMaxMembers := n }
-    | none => .error s!"invalid --auto-group-max-members '{nStr}' (expected natural number >= 2)"
-  | "--auto-group-policy" :: pol :: rest, o =>
-    match Driver.AutoGroupPolicy.ofString? pol with
-    | some p => parse rest { o with autoGroup := true, autoGroupPolicy := p, autoGroupPolicyExplicit := true }
-    | none => .error s!"invalid --auto-group-policy '{pol}' (expected conservative, balanced, shrink, or gpu)"
-  | "--auto-group-budget-bps" :: nStr :: rest, o =>
-    match nStr.toNat? with
-    | some n => parse rest { o with autoGroup := true, autoGroupBudgetBps := n }
-    | none => .error s!"invalid --auto-group-budget-bps '{nStr}' (expected natural number)"
-  | "--profile-rows" :: path :: rest, o =>
-    let policy := if o.autoGroupPolicyExplicit then o.autoGroupPolicy else .balanced
-    parse rest { o with autoGroup := true, autoGroupPolicy := policy, profileRows := some path }
-  | "--hot-row-threshold" :: nStr :: rest, o =>
-    match nStr.toNat? with
-    | some n =>
-      if n == 0 then .error "--hot-row-threshold must be positive (>= 1)"
-      else parse rest { o with hotRowThreshold := n }
-    | none => .error s!"invalid --hot-row-threshold '{nStr}' (expected positive natural number)"
-  | "--cold-row-threshold" :: nStr :: rest, o =>
-    match nStr.toNat? with
-    | some n => parse rest { o with coldRowThreshold := n }
-    | none => .error s!"invalid --cold-row-threshold '{nStr}' (expected natural number)"
-  | "--group-plan" :: path :: rest, o => parse rest { o with groupPlan := some path }
-  | "--schedule" :: path :: rest, o => parse rest { o with schedule := some path }
-  | "--no-inline" :: rest, o => parse rest { o with noInline := true }
-  | "--inline-max-nodes" :: nStr :: rest, o =>
-    match nStr.toNat? with
-    | some n => parse rest { o with inlineMaxNodes := some n }
-    | none => .error s!"invalid --inline-max-nodes '{nStr}' (expected natural number)"
-  | "--front-noinline" :: rest, o => parse rest { o with frontNoInline := some true }
-  | "--no-front-noinline" :: rest, o => parse rest { o with frontNoInline := some false }
-  | "--pair-table" :: rest, o => parse rest { o with pairTable := true }
-  | "--stats" :: rest, o => parse rest { o with stats := true }
-  | "--entry-name" :: name :: rest, o => parse rest { o with entryName := some name, entryNameExplicit := true }
-  | "--assert-ok" :: rest, o => parse rest { o with assertOk := true, assertOkExplicit := true }
-  | "--emulate-goldilocks" :: rest, o => parse rest { o with emulateGoldilocks := true }
-  | "--link-blake3" :: rest, o => parse rest { o with linkBlake3 := true, linkBlake3Explicit := true }
-  | "--witness-io" :: rest, o => parse rest { o with witnessIO := true, witnessIOExplicit := true }
-  | "--max-ixe-bytes" :: nStr :: rest, o =>
-    match nStr.toNat? with
-    | some n =>
-      if n == 0 then .error "--max-ixe-bytes must be positive (>= 1)"
-      else parse rest { o with maxIxeBytes := n }
-    | none => .error s!"invalid --max-ixe-bytes '{nStr}' (expected positive natural number)"
-  | "--max-back-work" :: nStr :: rest, o =>
-    match nStr.toNat? with
-    | some n =>
-      if n == 0 then .error "--max-back-work must be positive (>= 1)"
-      else parse rest { o with maxBackWork := n }
-    | none => .error s!"invalid --max-back-work '{nStr}' (expected positive natural number)"
-  | "--anf-inline-size" :: nStr :: rest, o =>
-    match nStr.toNat? with
-    | some n => parse rest { o with anfInlineSize := some n }
-    | none => .error s!"invalid --anf-inline-size '{nStr}' (expected natural number)"
-  | "--anf-inline-rounds" :: nStr :: rest, o =>
-    match nStr.toNat? with
-    | some n => parse rest { o with anfInlineRounds := some n }
-    | none => .error s!"invalid --anf-inline-rounds '{nStr}' (expected natural number)"
-  | "--anf-max-specs" :: nStr :: rest, o =>
-    match nStr.toNat? with
-    | some n => parse rest { o with anfMaxSpecs := some n }
-    | none => .error s!"invalid --anf-max-specs '{nStr}' (expected natural number)"
-  | "--dict-spec" :: rest, o => parse rest { o with dictSpecFirst := true }
-  | "--no-fuel-erase" :: rest, o => parse rest { o with fuelErase := false }
-  | "--fuel-erase-min" :: nStr :: rest, o =>
-    match nStr.toNat? with
-    | some n => parse rest { o with fuelEraseMin := n, fuelEraseMinExplicit := true }
-    | none => .error s!"invalid --fuel-erase-min '{nStr}' (expected natural number)"
-  | "--no-dead-field-erase" :: rest, o => parse rest { o with deadFieldErase := false }
-  | "--const-fold" :: rest, o => parse rest { o with constFold := true, constFoldExplicit := true }
-  | "--no-const-fold" :: rest, o => parse rest { o with constFold := false, constFoldExplicit := true }
-  | "--no-embedded-meta" :: rest, o => parse rest { o with embeddedMeta := false }
-  | "--certified-compile" :: rest, o => parse rest { o with certifiedCompile := true, certifiedCompileExplicit := true }
-  | "--certified-build" :: rest, o =>
-    parse rest { o with certifiedBuild := true, certifiedBuildExplicit := true, uncertified := false }
-  | "--uncertified" :: rest, o =>
-    parse rest { o with uncertified := true, certifiedBuild := false, certifiedBuildExplicit := false }
-  | "--certified-link" :: rest, o => parse rest { o with certifiedLink := true, certifiedLinkExplicit := true }
-  | "--certified-word-prims" :: rest, o => parse rest { o with certifiedWordPrimsOnly := true, certifiedWordPrimsExplicit := true }
-  | "--no-certified-word-prims" :: rest, o => parse rest { o with certifiedWordPrimsOnly := false, certifiedWordPrimsExplicit := true }
-  | "--grounded-front" :: rest, o => parse rest { o with groundedFront := true }
-  | "--params-entry" :: rest, o => parse rest { o with paramsEntry := true, paramsEntryExplicit := true, typed := true, typedExplicit := true }
-  | "--no-params-entry" :: rest, o => parse rest { o with paramsEntry := false, paramsEntryExplicit := true }
-  | "--max-degree" :: nStr :: rest, o =>
-    match nStr.toNat? with
-    | some n => parse rest { o with maxDegree := some n }
-    | none => .error s!"invalid --max-degree '{nStr}' (expected natural number)"
-  | "--drop-intrinsics" :: ps :: rest, o =>
-    parse rest { o with dropIntrinsics := (ps.splitOn ",").filter (· != "") }
-  | "--certified-bindings-allowlist" :: path :: rest, o =>
-    parse rest { o with certifiedBindingsAllowlist := some path }
-  | "--certified-bindings-allowlist-digest" :: hex :: rest, o => do
-    let d ← CertifiedBuild.parseHexDigest64 "--certified-bindings-allowlist-digest" hex
-    parse rest { o with certifiedBindingsAllowlistDigest := some d }
-  | "--expected-root-address" :: hex :: rest, o => do
-    let a ← CertifiedBuild.parseHexDigest64 "--expected-root-address" hex
-    parse rest { o with expectedRootAddress := some a }
-  | "--row-cap" :: nStr :: rest, o =>
-    match nStr.toNat? with
-    | some n => parse rest { o with rowCap := some n }
-    | none => .error s!"invalid --row-cap '{nStr}' (expected natural number)"
-  | "--auto-vectorize" :: rest, o =>
-    parse rest { o with autoVectorize := true }
-  | "--vec-slot-mode" :: modeStr :: rest, o =>
-    match parseVecSlotMode? modeStr with
-    | some mode => parse rest { o with vecSlotMode := mode }
-    | none => .error s!"invalid --vec-slot-mode '{modeStr}' (expected pinned, streamed-zeros, or streamed)"
-  | "--vec-max-width" :: nStr :: rest, o =>
-    match nStr.toNat? with
-    | some n =>
-      if n < 3 then .error "--vec-max-width must be >= 3"
-      else parse rest { o with vecMaxWidth := n }
-    | none => .error s!"invalid --vec-max-width '{nStr}' (expected natural number >= 3)"
-  | "--vec-max-lanes" :: nStr :: rest, o =>
-    match nStr.toNat? with
-    | some n =>
-      if n < 2 then .error "--vec-max-lanes must be >= 2"
-      else parse rest { o with vecMaxLanes := n }
-    | none => .error s!"invalid --vec-max-lanes '{nStr}' (expected natural number >= 2)"
-  | "--vec-max-total-width" :: nStr :: rest, o =>
-    match nStr.toNat? with
-    | some n =>
-      if n < 8 then .error "--vec-max-total-width must be >= 8"
-      else parse rest { o with vecMaxTotalWidth := n }
-    | none => .error s!"invalid --vec-max-total-width '{nStr}' (expected natural number >= 8)"
-  | "--vec-max-slots" :: nStr :: rest, o =>
-    match nStr.toNat? with
-    | some n =>
-      if n == 0 then .error "--vec-max-slots must be positive (>= 1)"
-      else parse rest { o with vecMaxSlots := n }
-    | none => .error s!"invalid --vec-max-slots '{nStr}' (expected positive natural number)"
-  | "--vec-min-rows" :: nStr :: rest, o =>
-    match nStr.toNat? with
-    | some n => parse rest { o with vecMinRows := n }
-    | none => .error s!"invalid --vec-min-rows '{nStr}' (expected natural number)"
-  | "--vec-aggr-col-ops" :: nStr :: rest, o =>
-    match nStr.toNat? with
-    | some n => parse rest { o with vecAggrColOps := n }
-    | none => .error s!"invalid --vec-aggr-col-ops '{nStr}' (expected natural number)"
-  | "--vec-ext-degree" :: nStr :: rest, o =>
-    match nStr.toNat? with
-    | some n =>
-      if n == 0 then .error "--vec-ext-degree must be positive (>= 1)"
-      else parse rest { o with vecExtDegree := n }
-    | none => .error s!"invalid --vec-ext-degree '{nStr}' (expected positive natural number)"
-  | "--vec-all-lanes" :: rest, o =>
-    parse rest { o with vecAllLanes := true }
-  | "--degree-ext-degree" :: nStr :: rest, o =>
-    match nStr.toNat? with
-    | some n =>
-      if n == 0 then .error "--degree-ext-degree must be positive (>= 1)"
-      else parse rest { o with degreeExtDegree := n }
-    | none => .error s!"invalid --degree-ext-degree '{nStr}' (expected positive natural number)"
-  | "--blake2b-rounds" :: nStr :: rest, o =>
-    match nStr.toNat? with
-    | some 3 => parse rest { o with blake2bRounds := 3 }
-    | some 4 => parse rest { o with blake2bRounds := 4 }
-    | some 6 => parse rest { o with blake2bRounds := 6 }
-    | some 12 => parse rest { o with blake2bRounds := 12 }
-    | _ => .error s!"invalid --blake2b-rounds '{nStr}' (expected 3, 4, 6, or 12)"
-  | "--vec-allow-q4" :: rest, o =>
-    parse rest { o with vecAllowQ4 := true }
-  | "--vec-ungroup-narrow" :: rest, o =>
-    parse rest { o with vecUngroupNarrow := true }
-  | "--vec-profile" :: path :: rest, o =>
-    parse rest { o with vecProfile := some path }
-  | "--vectorize-plan" :: path :: rest, o =>
-    parse rest { o with vectorizePlan := some path }
-  | "--vec-out" :: path :: rest, o =>
-    parse rest { o with vecOut := some path }
-  | "verify-ixvm-pin" :: rest, o =>
-    let o' := if o.preset?.isNone then { o with preset? := some "ixvm" } else o
-    parse rest o'
-  | "--verify-pin" :: path :: rest, o =>
-    parse rest { o with verifyPin := some path }
-  | "--pin-json" :: path :: rest, o =>
-    parse rest { o with pinJson := some path }
-  | "--vk-file" :: path :: rest, o =>
-    parse rest { o with vkFile := some path }
-  | "--vk-blake3" :: hex :: rest, o => do
-    let d ← parseBlake3Hex32 "--vk-blake3" hex
-    parse rest { o with vkBlake3 := some d }
-  | arg :: rest, o =>
-    if arg.startsWith "-" then .error s!"unknown option {arg}"
-    else if o.closure.isNone then parse rest { o with closure := some arg }
-    else .error s!"unexpected argument {arg}"
+@[noinline]
+private def parseNoArgFlag? (arg : String) (o : Options) : Option (Except String Options) :=
+  match arg with
+  | "--exec" => some (.ok { o with execPackage := true })
+  | "--typed" => some (.ok { o with typed := true, typedExplicit := true })
+  | "--inline-fuse" => some (.ok { o with inlineFuse := true, inlineFuseExplicit := true })
+  | "--no-inline-fuse" => some (.ok { o with inlineFuse := false, inlineFuseExplicit := true })
+  | "--stream-elim" => some (.ok { o with streamElim := true, streamElimExplicit := true })
+  | "--no-stream-elim" => some (.ok { o with streamElim := false, streamElimExplicit := true })
+  | "--partial-eval" => some (.ok { o with partialEval := true, partialEvalTargeted := false })
+  | "--partial-eval-targeted" => some (.ok { o with partialEval := true, partialEvalTargeted := true })
+  | "--no-partial-eval" => some (.ok { o with partialEval := false, partialEvalTargeted := false })
+  | "--bignat-proof-fragment" => some (.ok { o with bigNatProofFragment := true })
+  | "--goldilocks-limb-add" => some (.ok { o with fastGoldilocksAdd := true })
+  | "--goldilocks-limb-fast" => some (.ok { o with fastGoldilocksLimbs := true })
+  | "--field-lower" => some (.ok { o with fieldLower := true })
+  | "--aggr-range-entry" => some <|
+      if o.aggrEntry?.isSome then .error "choose one aggregation entry"
+      else .ok { o with aggrEntry? := some .rangeLeaf, typed := true, typedExplicit := true, witnessIO := true, witnessIOExplicit := true }
+  | "--aggr-envelope-entry" => some <|
+      if o.aggrEntry?.isSome then .error "choose one aggregation entry"
+      else .ok { o with aggrEntry? := some .envelope, typed := true, typedExplicit := true, witnessIO := true, witnessIOExplicit := true }
+  | "--recursive-entry" => some (.ok { o with recursiveEntry := true, typed := true, typedExplicit := true, witnessIO := true, witnessIOExplicit := true })
+  | "--params-stream-entry" => some (.ok { o with paramsStreamEntry := true })
+  | "--degree-budget" => some (.ok { o with degreeBudget := true })
+  | "--enable-guesses" => some (.ok { o with enableGuesses := true })
+  | "--skip-aiur-eval" => some (.ok { o with skipAiurEval := true })
+  | "--skip-shape-check" => some (.ok { o with skipShapeCheck := true })
+  | "--require-shape-check" => some (.ok { o with requireShapeCheck := true })
+  | "--auto-group" => some (.ok { o with autoGroup := true })
+  | "--auto-group-dense" => some (.ok { o with autoGroup := true, autoGroupDense := true })
+  | "--no-inline" => some (.ok { o with noInline := true })
+  | "--front-noinline" => some (.ok { o with frontNoInline := some true })
+  | "--no-front-noinline" => some (.ok { o with frontNoInline := some false })
+  | "--pair-table" => some (.ok { o with pairTable := true })
+  | "--stats" => some (.ok { o with stats := true })
+  | "--assert-ok" => some (.ok { o with assertOk := true, assertOkExplicit := true })
+  | "--emulate-goldilocks" => some (.ok { o with emulateGoldilocks := true })
+  | "--link-blake3" => some (.ok { o with linkBlake3 := true, linkBlake3Explicit := true })
+  | "--witness-io" => some (.ok { o with witnessIO := true, witnessIOExplicit := true })
+  | "--dict-spec" => some (.ok { o with dictSpecFirst := true })
+  | "--no-fuel-erase" => some (.ok { o with fuelErase := false })
+  | "--no-dead-field-erase" => some (.ok { o with deadFieldErase := false })
+  | "--const-fold" => some (.ok { o with constFold := true, constFoldExplicit := true })
+  | "--no-const-fold" => some (.ok { o with constFold := false, constFoldExplicit := true })
+  | "--no-embedded-meta" => some (.ok { o with embeddedMeta := false })
+  | "--certified-compile" => some (.ok { o with certifiedCompile := true, certifiedCompileExplicit := true })
+  | "--certified-build" => some (.ok { o with certifiedBuild := true, certifiedBuildExplicit := true, uncertified := false })
+  | "--uncertified" => some (.ok { o with uncertified := true, certifiedBuild := false, certifiedBuildExplicit := false })
+  | "--certified-link" => some (.ok { o with certifiedLink := true, certifiedLinkExplicit := true })
+  | "--certified-word-prims" => some (.ok { o with certifiedWordPrimsOnly := true, certifiedWordPrimsExplicit := true })
+  | "--no-certified-word-prims" => some (.ok { o with certifiedWordPrimsOnly := false, certifiedWordPrimsExplicit := true })
+  | "--grounded-front" => some (.ok { o with groundedFront := true })
+  | "--params-entry" => some (.ok { o with paramsEntry := true, paramsEntryExplicit := true, typed := true, typedExplicit := true })
+  | "--no-params-entry" => some (.ok { o with paramsEntry := false, paramsEntryExplicit := true })
+  | "--auto-vectorize" => some (.ok { o with autoVectorize := true })
+  | "--vec-all-lanes" => some (.ok { o with vecAllLanes := true })
+  | "--vec-allow-q4" => some (.ok { o with vecAllowQ4 := true })
+  | "--vec-ungroup-narrow" => some (.ok { o with vecUngroupNarrow := true })
+  | "verify-ixvm-pin" => some (.ok (if o.preset?.isNone then { o with preset? := some "ixvm" } else o))
+  | _ => none
+
+@[noinline]
+private def parseOneArgFlagCore? (flag val : String) (o : Options) : Option (Except String Options) :=
+  match flag with
+  | "--preset" => some (applyPreset val o)
+  | "--root" => some (.ok { o with root := some val })
+  | "--args" => some ((parseNats val).map fun ns => { o with args := some ns })
+  | "-o" => some (.ok { o with out := some val })
+  | "--advice-out" => some (.ok { o with adviceOut := some val })
+  | "--aggr-wrap-entry" => some <| do
+      let entry ← match val with
+        | "ixvm" => pure AggrStreamABI.Entry.wrapIxvm
+        | "aggregate" => pure AggrStreamABI.Entry.wrapAggregate
+        | _ => throw "--aggr-wrap-entry expects ixvm or aggregate"
+      if o.aggrEntry?.isSome then throw "choose one aggregation entry"
+      pure { o with aggrEntry? := some entry, typed := true, typedExplicit := true, witnessIO := true, witnessIOExplicit := true }
+  | "--aggr-pair-entry" => some <| do
+      let entry ← match parsePairEntry? val with
+        | some e => pure e
+        | none => throw "--aggr-pair-entry expects (flat|tree)-(ixvm|aggr)-(ixvm|aggr)"
+      if o.aggrEntry?.isSome then throw "choose one aggregation entry"
+      pure { o with aggrEntry? := some entry, typed := true, typedExplicit := true, witnessIO := true, witnessIOExplicit := true }
+  | "--field" => some <|
+      match Driver.FieldTarget.parse? val with
+      | some target => .ok { o with field := target }
+      | none => .error s!"invalid --field '{val}' (expected goldilocks, bn254, or bls12-381)"
+  | "--log-blowup" => some <|
+      match val.toNat? with
+      | some n =>
+        if n == 0 then .error "--log-blowup must be positive (>= 1)"
+        else .ok { o with logBlowup := n }
+      | none => .error s!"invalid --log-blowup '{val}' (expected positive natural number)"
+  | "--auto-group-cold-rows" => some <|
+      match val.toNat? with
+      | some n => .ok { o with autoGroup := true, autoGroupDense := true, autoGroupColdRows := n }
+      | none => .error s!"invalid --auto-group-cold-rows '{val}' (expected natural number)"
+  | "--auto-group-max-members" => some <|
+      match val.toNat? with
+      | some n =>
+        if n < 2 then .error "--auto-group-max-members must be >= 2"
+        else .ok { o with autoGroup := true, autoGroupMaxMembers := n }
+      | none => .error s!"invalid --auto-group-max-members '{val}' (expected natural number >= 2)"
+  | "--auto-group-policy" => some <|
+      match Driver.AutoGroupPolicy.ofString? val with
+      | some p => .ok { o with autoGroup := true, autoGroupPolicy := p, autoGroupPolicyExplicit := true }
+      | none => .error s!"invalid --auto-group-policy '{val}' (expected conservative, balanced, shrink, or gpu)"
+  | "--auto-group-budget-bps" => some <|
+      match val.toNat? with
+      | some n => .ok { o with autoGroup := true, autoGroupBudgetBps := n }
+      | none => .error s!"invalid --auto-group-budget-bps '{val}' (expected natural number)"
+  | "--profile-rows" =>
+      let policy := if o.autoGroupPolicyExplicit then o.autoGroupPolicy else .balanced
+      some (.ok { o with autoGroup := true, autoGroupPolicy := policy, profileRows := some val })
+  | "--hot-row-threshold" => some <|
+      match val.toNat? with
+      | some n =>
+        if n == 0 then .error "--hot-row-threshold must be positive (>= 1)"
+        else .ok { o with hotRowThreshold := n }
+      | none => .error s!"invalid --hot-row-threshold '{val}' (expected positive natural number)"
+  | "--cold-row-threshold" => some <|
+      match val.toNat? with
+      | some n => .ok { o with coldRowThreshold := n }
+      | none => .error s!"invalid --cold-row-threshold '{val}' (expected natural number)"
+  | "--group-plan" => some (.ok { o with groupPlan := some val })
+  | "--schedule" => some (.ok { o with schedule := some val })
+  | "--inline-max-nodes" => some <|
+      match val.toNat? with
+      | some n => .ok { o with inlineMaxNodes := some n }
+      | none => .error s!"invalid --inline-max-nodes '{val}' (expected natural number)"
+  | "--entry-name" => some (.ok { o with entryName := some val, entryNameExplicit := true })
+  | "--max-ixe-bytes" => some <|
+      match val.toNat? with
+      | some n =>
+        if n == 0 then .error "--max-ixe-bytes must be positive (>= 1)"
+        else .ok { o with maxIxeBytes := n }
+      | none => .error s!"invalid --max-ixe-bytes '{val}' (expected positive natural number)"
+  | "--max-back-work" => some <|
+      match val.toNat? with
+      | some n =>
+        if n == 0 then .error "--max-back-work must be positive (>= 1)"
+        else .ok { o with maxBackWork := n }
+      | none => .error s!"invalid --max-back-work '{val}' (expected positive natural number)"
+  | "--anf-inline-size" => some <|
+      match val.toNat? with
+      | some n => .ok { o with anfInlineSize := some n }
+      | none => .error s!"invalid --anf-inline-size '{val}' (expected natural number)"
+  | "--anf-inline-rounds" => some <|
+      match val.toNat? with
+      | some n => .ok { o with anfInlineRounds := some n }
+      | none => .error s!"invalid --anf-inline-rounds '{val}' (expected natural number)"
+  | "--anf-max-specs" => some <|
+      match val.toNat? with
+      | some n => .ok { o with anfMaxSpecs := some n }
+      | none => .error s!"invalid --anf-max-specs '{val}' (expected natural number)"
+  | _ => none
+
+@[noinline]
+private def parseOneArgFlagExt? (flag val : String) (o : Options) : Option (Except String Options) :=
+  match flag with
+  | "--fuel-erase-min" => some <|
+      match val.toNat? with
+      | some n => .ok { o with fuelEraseMin := n, fuelEraseMinExplicit := true }
+      | none => .error s!"invalid --fuel-erase-min '{val}' (expected natural number)"
+  | "--max-degree" => some <|
+      match val.toNat? with
+      | some n => .ok { o with maxDegree := some n }
+      | none => .error s!"invalid --max-degree '{val}' (expected natural number)"
+  | "--drop-intrinsics" =>
+      some (.ok { o with dropIntrinsics := (val.splitOn ",").filter (· != "") })
+  | "--certified-bindings-allowlist" =>
+      some (.ok { o with certifiedBindingsAllowlist := some val })
+  | "--certified-bindings-allowlist-digest" => some <| do
+      let d ← CertifiedBuild.parseHexDigest64 "--certified-bindings-allowlist-digest" val
+      pure { o with certifiedBindingsAllowlistDigest := some d }
+  | "--expected-root-address" => some <| do
+      let a ← CertifiedBuild.parseHexDigest64 "--expected-root-address" val
+      pure { o with expectedRootAddress := some a }
+  | "--row-cap" => some <|
+      match val.toNat? with
+      | some n => .ok { o with rowCap := some n }
+      | none => .error s!"invalid --row-cap '{val}' (expected natural number)"
+  | "--vec-slot-mode" => some <|
+      match parseVecSlotMode? val with
+      | some mode => .ok { o with vecSlotMode := mode }
+      | none => .error s!"invalid --vec-slot-mode '{val}' (expected pinned, streamed-zeros, or streamed)"
+  | "--vec-max-width" => some <|
+      match val.toNat? with
+      | some n =>
+        if n < 3 then .error "--vec-max-width must be >= 3"
+        else .ok { o with vecMaxWidth := n }
+      | none => .error s!"invalid --vec-max-width '{val}' (expected natural number >= 3)"
+  | "--vec-max-lanes" => some <|
+      match val.toNat? with
+      | some n =>
+        if n < 2 then .error "--vec-max-lanes must be >= 2"
+        else .ok { o with vecMaxLanes := n }
+      | none => .error s!"invalid --vec-max-lanes '{val}' (expected natural number >= 2)"
+  | "--vec-max-total-width" => some <|
+      match val.toNat? with
+      | some n =>
+        if n < 8 then .error "--vec-max-total-width must be >= 8"
+        else .ok { o with vecMaxTotalWidth := n }
+      | none => .error s!"invalid --vec-max-total-width '{val}' (expected natural number >= 8)"
+  | "--vec-max-slots" => some <|
+      match val.toNat? with
+      | some n =>
+        if n == 0 then .error "--vec-max-slots must be positive (>= 1)"
+        else .ok { o with vecMaxSlots := n }
+      | none => .error s!"invalid --vec-max-slots '{val}' (expected positive natural number)"
+  | "--vec-min-rows" => some <|
+      match val.toNat? with
+      | some n => .ok { o with vecMinRows := n }
+      | none => .error s!"invalid --vec-min-rows '{val}' (expected natural number)"
+  | "--vec-aggr-col-ops" => some <|
+      match val.toNat? with
+      | some n => .ok { o with vecAggrColOps := n }
+      | none => .error s!"invalid --vec-aggr-col-ops '{val}' (expected natural number)"
+  | "--vec-ext-degree" => some <|
+      match val.toNat? with
+      | some n =>
+        if n == 0 then .error "--vec-ext-degree must be positive (>= 1)"
+        else .ok { o with vecExtDegree := n }
+      | none => .error s!"invalid --vec-ext-degree '{val}' (expected positive natural number)"
+  | "--degree-ext-degree" => some <|
+      match val.toNat? with
+      | some n =>
+        if n == 0 then .error "--degree-ext-degree must be positive (>= 1)"
+        else .ok { o with degreeExtDegree := n }
+      | none => .error s!"invalid --degree-ext-degree '{val}' (expected positive natural number)"
+  | "--blake2b-rounds" => some <|
+      match val.toNat? with
+      | some 3 => .ok { o with blake2bRounds := 3 }
+      | some 4 => .ok { o with blake2bRounds := 4 }
+      | some 6 => .ok { o with blake2bRounds := 6 }
+      | some 12 => .ok { o with blake2bRounds := 12 }
+      | _ => .error s!"invalid --blake2b-rounds '{val}' (expected 3, 4, 6, or 12)"
+  | "--vec-profile" => some (.ok { o with vecProfile := some val })
+  | "--vectorize-plan" => some (.ok { o with vectorizePlan := some val })
+  | "--vec-out" => some (.ok { o with vecOut := some val })
+  | "--verify-pin" => some (.ok { o with verifyPin := some val })
+  | "--pin-json" => some (.ok { o with pinJson := some val })
+  | "--vk-file" => some (.ok { o with vkFile := some val })
+  | "--vk-blake3" => some <| do
+      let d ← parseBlake3Hex32 "--vk-blake3" val
+      pure { o with vkBlake3 := some d }
+  | _ => none
+
+def parse (args : List String) (o : Options) : Except String Options :=
+  match args with
+  | [] => .ok (finalizeOptions o)
+  | arg :: rest =>
+    match parseNoArgFlag? arg o with
+    | some (.ok o') => parse rest o'
+    | some (.error e) => .error e
+    | none =>
+      match rest with
+      | val :: rest' =>
+        match parseOneArgFlagCore? arg val o with
+        | some (.ok o') => parse rest' o'
+        | some (.error e) => .error e
+        | none =>
+          match parseOneArgFlagExt? arg val o with
+          | some (.ok o') => parse rest' o'
+          | some (.error e) => .error e
+          | none =>
+            if arg.startsWith "-" then .error s!"unknown option {arg}"
+            else if o.closure.isNone then parse (val :: rest') { o with closure := some arg }
+            else .error s!"unexpected argument {arg}"
+      | [] =>
+        if arg.startsWith "-" then .error s!"unknown option {arg}"
+        else if o.closure.isNone then parse [] { o with closure := some arg }
+        else .error s!"unexpected argument {arg}"
+termination_by args.length
 
 def showObs : Option Sem.Obs → String
   | some o => reprStr o
@@ -1561,71 +1580,9 @@ def verifyIxvmPinIO (o : Options) (linked : Driver.TypedLinked)
       IO.println s!"verify_ixvm_pin_all_ok: {allOk}"
       return if allOk then 0 else 1
 
-def runTyped (o : Options) (front : Driver.Front) (baseSched : Schedule.CircuitSchedule)
-    (closureBytes : ByteArray) (equationsBytes? : Option ByteArray)
-    (groundCheckOk? : Option Bool := none)
-    (certifiedAllowlist : CertifiedBindings23.CertifiedBindingAllowlist := [])
-    (certifiedBindingsAllowlistDigest? : Option String := none) : IO UInt32 := do
-  if o.paramsStreamEntry then
-    IO.eprintln "ixcc-aiur: --params-stream-entry is retired in favor of the certified --params-entry ABI; pass --params-entry instead; no package written"
-    return 1
-  if [o.paramsEntry, o.recursiveEntry, o.aggrEntry?.isSome].count true > 1 then
-    IO.eprintln "ixcc-aiur: choose one structured entry ABI (--params-entry, --recursive-entry, --aggr-*-entry)"
-    return 2
-  let aggregation := o.aggrEntry?.isSome
-  let structured := o.recursiveEntry || aggregation
-  if let some code ← checkCertifiedPolicy o then
-    return code
-  if structured && (o.field.isWide || o.enableGuesses) then
-    IO.eprintln "ixcc-aiur: structured entries require the regular Goldilocks typed path"
-    return 2
-  if structured && (o.args.isSome || o.execPackage) then
-    IO.eprintln "ixcc-aiur: structured entries build a program with witness channels; --args and --exec require a flat input"
-    return 2
-  if !o.certifiedBuild && (o.witnessIO || o.linkBlake3 || o.paramsEntry) then
-    IO.println "ixcc-aiur: UNCERTIFIED build (--uncertified opt-out; omit --uncertified for the fail-closed certified gate; pin stamped certified_build=false)"
-  if o.field.isWide then
-    return ← runTypedWide o front baseSched closureBytes equationsBytes? groundCheckOk?
-      certifiedBindingsAllowlistDigest?
-  let fir := front.userFir
-  let sched : Schedule.CircuitSchedule := {
-    baseSched with
-    autoInline := if o.noInline then false else baseSched.autoInline
-    inlineMaxNodes := o.inlineMaxNodes.getD baseSched.inlineMaxNodes
-    rangeCheck := if o.pairTable then .pairTable else baseSched.rangeCheck
-  }
-  let autoGroupProfile ← loadAutoGroupProfile o
-  let profileRows := autoGroupProfile.rows?.getD {}
-  let start ← IO.monoMsNow
-  let comp := o.compression
-  let (linked, advice?, firWork) ←
-    if o.enableGuesses then
-      let addrToName : Std.HashMap Ixon.Address String :=
-        match IxCC.Src.AutoHints.extractNamedMap front.input.env with
-        | .ok nmMap => nmMap.fold (init := {}) fun m nm a => m.insert a nm
-        | .error _ => {}
-      let res ← Driver.linkTypedWithGuessesIO front.levels.src fir 0 sched
-        o.inlineFuse o.partialEval o.fieldLower .goldilocks comp o.fuelErase o.fuelEraseMin o.deadFieldErase o.constFold o.partialEvalTargeted addrToName
-      let chs := res.manifest.channels.map (·.channel)
-      IO.println s!"guesses: rewritten {res.resolved.length} ({chs}), skipped {res.skipped.length}, \
-        complete={CertifiedBuild.checkResolvedGuessesComplete res.resolved}"
-      for (cid, reason) in res.skipped do
-        IO.println s!"guesses: skipped cid={cid}: {reason}"
-      pure (res.linked, res.advice, res.foldedFir)
-    else
-      let linked ← IO.ofExcept <|
-        if structured then
-          Driver.linkTyped front.levels.src fir 0 sched
-            o.inlineFuse o.partialEval o.fieldLower comp o.fuelErase o.fuelEraseMin o.deadFieldErase o.constFold
-            o.partialEvalTargeted o.certifiedLink false
-            none
-            (if o.recursiveEntry then some front.input.env else none)
-            (if aggregation then some front.input.env else none) (o.aggrEntry?.getD .rangeLeaf)
-            profileRows
-        else
-          Driver.linkTypedWithEnv (some front.input.env) front.levels.src fir 0 sched
-            o.inlineFuse o.partialEval o.fieldLower comp o.fuelErase o.fuelEraseMin o.deadFieldErase o.constFold o.partialEvalTargeted o.certifiedLink o.paramsEntry o.streamElim profileRows
-      pure (linked, none, linked.firWork)
+@[noinline]
+private def logLinkedStatsIO (o : Options) (front : Driver.Front)
+    (sched : Schedule.CircuitSchedule) (linked : Driver.TypedLinked) (start : Nat) : IO (Option UInt32) := do
   if o.bigNatProofFragment then
     IO.println "big-nat: checked whole-program proof fragment"
   if o.fuelErase then
@@ -1635,7 +1592,7 @@ def runTyped (o : Options) (front : Driver.Front) (baseSched : Schedule.CircuitS
       extRejects {linked.fuelErase.extRejects.length}, memRejects {linked.fuelErase.memRejects.length}){diagSuffix}"
     if o.preset? == some "ixvm" && !CertifiedBuild.checkFuelEraseNoExtRejects linked then
       IO.eprintln s!"ixcc-aiur: --preset ixvm failed closed on FuelErase rejects (extRejects={linked.fuelErase.extRejects.length}: {linked.fuelErase.extRejects}, memRejects={linked.fuelErase.memRejects.length}: {linked.fuelErase.memRejects}); no package written"
-      return 1
+      return some 1
   unless linked.shapeDiag.isEmpty do
     IO.println s!"poly-shape: {linked.shapeDiag}"
   if linked.deadFieldsErased > 0 then
@@ -1684,11 +1641,11 @@ def runTyped (o : Options) (front : Driver.Front) (baseSched : Schedule.CircuitS
       lines := lines.push s!"f{fid}\t{addrHex}\t{leanNm}\t{grp}\t{fd.params.length}\t{fd.body.size}\t{isInl}\t{reprStr fd.key}"
     IO.FS.writeFile dumpPath ("\n".intercalate lines.toList ++ "\n")
     IO.println s!"fir-diag: wrote {lines.size - 1} fns to {dumpPath}"
-  let world := Driver.typedWorldReport linked
-  IO.println s!"world: tables {world.tables}, library {world.library}, functions {world.functions}, \
-    refuses changed bodies and a changed table {world.refuses}"
-  unless world.failing.isEmpty do
-    IO.println s!"world: lowered functions that differ from the prepared source: {world.failing}"
+  return none
+
+@[noinline]
+private def runCutoverChecksIO (o : Options) (front : Driver.Front) (linked : Driver.TypedLinked)
+    (certifiedAllowlist : CertifiedBindings23.CertifiedBindingAllowlist) : IO (Option UInt32) := do
   let certRep? : Option CertifiedBuild.CertifiedCutoverReport :=
     if (o.certifiedBuild && o.paramsEntry) || (!o.certifiedBuild && (o.witnessIO || o.linkBlake3 || o.paramsEntry)) then
       let expectedRoot := CertifiedBuild.resolveCertifiedCutoverRoot o.root
@@ -1760,33 +1717,19 @@ def runTyped (o : Options) (front : Driver.Front) (baseSched : Schedule.CircuitS
       IO.println s!"certified-checks: failed strict checks (strictOk=false; mandatoryOk={cut.mandatoryOk}, ptrEqCtorBoundedOk={cut.ptrEqCtorBoundedOk}, guessesCompleteOk={cut.guessesCompleteOk}): {cut.failedStrict}"
       if o.certifiedBuild then
         IO.eprintln s!"ixcc-aiur: --certified-build failed closed on strictOk ({strictGates}; failedStrict={cut.failedStrict}); no package written"
-        return 1
-  if let some pkgPath := o.verifyPin then
-    return ← verifyIxvmPinIO o linked sched pkgPath
-  let arity := match o.args with
-    | some ns => ns.length
-    | none =>
-      match fir.exports[0]?.bind fir.fun? with
-      | some fd => fd.params.length
-      | none => 0
-  let (shapeOk?, shapeCanonOk?) ←
-    if let some entry := o.aggrEntry? then do
-      IO.println s!"shape: checked {entry.publicName} source signature and FIR certificate, two public digests and {entry.slots.length} private byte streams"
-      pure (none, none)
-    else if o.recursiveEntry then do
-      IO.println "shape: checked recursive source signature and FIR certificate; two public digests and three private byte streams"
-      pure (none, none)
-    else
-      match ← checkRootShape o front arity with
-      | .ok r => pure r
-      | .error code => return code
+        return some 1
+  return none
+
+@[noinline]
+private def runGeneralChecksIO (o : Options) (front : Driver.Front) (linked : Driver.TypedLinked)
+    (arity : Nat) (certifiedAllowlist : CertifiedBindings23.CertifiedBindingAllowlist) : IO (Option UInt32) := do
   if o.certifiedBuild && !o.paramsEntry then
     if let some expAddr := o.expectedRootAddress then
       unless CertifiedBuild.checkFrontPureVerifyRootAddress front 0 (some expAddr) do
         let actualHex := (front.levels.src.roots[0]?.map (fun p => p.1.toHex)).getD "<none>"
         IO.eprintln s!"ixcc-aiur: --certified-build (general) failed closed on --expected-root-address \
           (expected {expAddr.toHex}, got {actualHex}, inConsts={front.input.env.consts.contains expAddr}); no package written"
-        return 1
+        return some 1
     let genRep := CertifiedBuild.evaluateGeneralCertifiedChecks linked front arity
       o.fuelEraseMin o.inlineFuse (some certifiedAllowlist) o.constFold true
     IO.println s!"general-certified-checks: mandatoryOk={genRep.mandatoryOk}, \
@@ -1806,7 +1749,248 @@ def runTyped (o : Options) (front : Driver.Front) (baseSched : Schedule.CircuitS
       IO.println s!"bigCore-diag: {CertifiedBuild.diagnoseBigCoreProgram linked.firWork linked.lowered.cert linked.bigNatPlan}"
     unless genRep.mandatoryOk do
       IO.eprintln s!"ixcc-aiur: --certified-build (general) failed closed on: {genRep.failedMandatory}; no package written"
+      return some 1
+  return none
+
+@[noinline]
+private def emitTypedPackageIO (o : Options) (front : Driver.Front)
+    (sched : Schedule.CircuitSchedule) (linked : Driver.TypedLinked)
+    (autoGroupProfile : Driver.AutoGroupProfile)
+    (closureBytes : ByteArray) (equationsBytes? : Option ByteArray)
+    (shapeOk? shapeCanonOk? groundCheckOk? : Option Bool)
+    (certifiedAllowlist : CertifiedBindings23.CertifiedBindingAllowlist)
+    (certifiedBindingsAllowlistDigest? : Option String)
+    (path : String) : IO UInt32 := do
+  let groupPlan? ← loadGroupPlan? o.groupPlan
+  let vecExplicit ← loadVectorizePlan? o.vectorizePlan
+  if o.certifiedBuild then
+    if let some (badChip, badLanes) := vecExplicit.find? fun (_, k) =>
+        decide (k > Aiur.Optimized.Vectorize.maxVectorizedLanes) then
+      IO.eprintln s!"ixcc-aiur: --certified-build forbids --vectorize-plan entry '{badChip}' with {badLanes} lanes (> {Aiur.Optimized.Vectorize.maxVectorizedLanes}); no package written"
       return 1
+  let vecProfileRows ← loadVectorizeProfile? (effectiveVecProfilePath o)
+  let vecOpts : Driver.VectorizeOptions := {
+    auto := o.autoVectorize
+    slotMode := o.vecSlotMode
+    maxNarrowMainWidth := o.vecMaxWidth
+    maxLanes := o.vecMaxLanes
+    maxTotalMainWidth := o.vecMaxTotalWidth
+    maxSlotCount := o.vecMaxSlots
+    minLogicalRows := o.vecMinRows
+    aggrColOps := o.vecAggrColOps
+    extDegree := o.vecExtDegree
+    allLanes := o.vecAllLanes
+    allowQuotientBump := o.vecAllowQ4
+    ungroupNarrow := o.vecUngroupNarrow
+    profileRows := vecProfileRows
+    explicit := vecExplicit
+  }
+  let kind : CompiledCert.ArtifactKind := if o.execPackage then .execution else .program
+  let start ← IO.monoMsNow
+  let compiled ←
+    if o.certifiedCompile || o.certifiedBuild then
+      Driver.compileTypedPackageCertifiedIO linked sched kind (o.args.getD [])
+        o.maxDegree o.logBlowup o.autoGroup o.autoGroupMaxMembers groupPlan? vecOpts
+        o.autoGroupDense o.autoGroupColdRows o.autoGroupPolicy autoGroupProfile o.degreeExtDegree
+    else
+      Driver.compileTypedPackageIO linked sched kind (o.args.getD [])
+        o.degreeBudget o.logBlowup o.autoGroup o.autoGroupMaxMembers groupPlan? vecOpts
+        o.autoGroupDense o.autoGroupColdRows o.autoGroupPolicy autoGroupProfile
+  let elapsed := (← IO.monoMsNow) - start
+  if o.certifiedBuild && !compiled.certifiedArtifact then
+    IO.eprintln "ixcc-aiur: --certified-build requires an ArtifactValid-certified compile; no package written"
+    return 1
+  let hasBindings := o.linkBlake3 || !linked.linkedBindings.isEmpty || !linked.boundFunIds.isEmpty
+  let bindSlope := if hasBindings then 63 else 0
+  let bindSlack := if hasBindings then 256 else 0
+  let firLow : IxCC.Fir.Program :=
+    if o.paramsEntry then { linked.firWork with exports := [] } else linked.firWork
+  let ptrSlope := CertifiedBuild.activePtrEqSlope firLow linked.lowered.cert
+    linked.resolvedSched linked.bigNatPlan
+  let ptrSlack := CertifiedBuild.activePtrEqSlack firLow linked.lowered.cert
+    linked.resolvedSched linked.bigNatPlan
+  let paramRowCap := o.rowCap.getD
+    (if (ptrSlope > 0 || hasBindings) && o.fuelEraseMin < 2 ^ 61 then 2 ^ 30
+     else if o.inlineFuse && o.fuelEraseMin < 2 ^ 62 - 1 then 2 ^ 37
+     else CertifiedBuild.goldilocksMaxRowCap)
+  if o.certifiedBuild && (paramRowCap == 0 || paramRowCap > CertifiedBuild.goldilocksMaxRowCap) then
+    IO.eprintln s!"ixcc-aiur: --certified-build requires 1 <= --row-cap <= {CertifiedBuild.goldilocksMaxRowCap} (2^39), got {paramRowCap}; no package written"
+    return 1
+  let romDepth := if ptrSlope == 0 then 0 else paramRowCap * compiled.romDepthPerRow
+  let u32D := if o.inlineFuse then InlineFuseDriverBridge.u32SpecDepth else 0
+  let mut rowCapPin? : Option Nat := none
+  let mut staticHfuelPin? : Option Bool := none
+  if compiled.certifiedArtifact then
+    let maxRows :=
+      if o.inlineFuse then
+        CertifiedBuild.maxRowsForInlineFuseHfuel o.fuelEraseMin
+          compiled.inlinedFnCount compiled.maxExpandDepth u32D
+      else
+        CertifiedBuild.maxRowsForGroupedHfuel o.fuelEraseMin
+          compiled.inlinedFnCount compiled.maxExpandDepth
+    let maxRowsBound :=
+      if o.inlineFuse then
+        CertifiedBuild.maxRowsForInlineFuseHfuel o.fuelEraseMin
+          compiled.inlinedFnCount compiled.maxExpandDepth u32D
+          bindSlope bindSlack ptrSlope ptrSlack romDepth
+      else
+        CertifiedBuild.maxRowsForGroupedHfuel o.fuelEraseMin
+          compiled.inlinedFnCount compiled.maxExpandDepth
+          bindSlope bindSlack ptrSlope ptrSlack romDepth
+    let static55 := CertifiedBuild.checkStaticHfuel55 o.inlineFuse o.fuelEraseMin
+      compiled.inlinedFnCount compiled.maxExpandDepth u32D
+      bindSlope bindSlack ptrSlope ptrSlack romDepth
+    let staticParam := CertifiedBuild.checkStaticHfuelParametric o.inlineFuse paramRowCap
+      o.fuelEraseMin compiled.inlinedFnCount compiled.maxExpandDepth
+      bindSlope bindSlack ptrSlope ptrSlack romDepth u32D o.constFold
+    let depthCapOk := CertifiedBuild.checkGroupedCallDepthCap paramRowCap
+      compiled.inlinedFnCount compiled.maxExpandDepth o.inlineFuse u32D
+    let inlinedFnsPos := decide (0 < compiled.inlinedFnCount)
+    rowCapPin? := some paramRowCap
+    staticHfuelPin? := some (staticParam && depthCapOk && inlinedFnsPos)
+    IO.println s!"certified-compile: ArtifactValid=true, inlineFuse={o.inlineFuse}, \
+      inlinedFns={compiled.inlinedFnCount}, maxExpandDepth={compiled.maxExpandDepth}, \
+      fuelEraseMin={o.fuelEraseMin}, hfuelMaxRows(slopes=0,u32D={u32D})={maxRows}, \
+      staticHfuel55={static55}, \
+      hfuelMaxRows(bindSlope={bindSlope},bindSlack={bindSlack},ptrSlope={ptrSlope},ptrSlack={ptrSlack},romDepth={romDepth},u32D={u32D})={maxRowsBound}, \
+      staticHfuelParametric(rowCap={paramRowCap},bindSlope={bindSlope},bindSlack={bindSlack},ptrSlope={ptrSlope},ptrSlack={ptrSlack},romDepth={romDepth},u32D={u32D})={staticParam}, \
+      groupedCallDepthCap(2^56)={depthCapOk}"
+    if o.certifiedBuild && !inlinedFnsPos then
+      IO.eprintln s!"ixcc-aiur: --certified-build requires inlinedFns >= 1, got {compiled.inlinedFnCount}; no package written"
+      return 1
+    if o.certifiedBuild && !depthCapOk then
+      let baseDepth := CertifiedBuild.groupedCallDepthVal paramRowCap
+        compiled.inlinedFnCount compiled.maxExpandDepth
+      let effDepth :=
+        if o.inlineFuse then InlineFuseDriverBridge.inlineFuseDepthBound u32D baseDepth
+        else baseDepth
+      IO.eprintln s!"ixcc-aiur: --certified-build failed closed on groupedCallDepth cap \
+        (inlineFuse={o.inlineFuse}, u32D={u32D}, rowCap={paramRowCap}, \
+        inlinedFns={compiled.inlinedFnCount}, maxExpandDepth={compiled.maxExpandDepth}: \
+        effectiveDepth + 1 = {effDepth + 1} > {CertifiedBuild.groupedCallDepthLimit} = 2^56); \
+        no package written"
+      return 1
+    if o.certifiedBuild && !staticParam then
+      IO.eprintln s!"ixcc-aiur: --certified-build failed closed on staticHfuelParametric \
+        (rowCap={paramRowCap}, bindSlope={bindSlope}, bindSlack={bindSlack}, \
+        ptrSlope={ptrSlope}, ptrSlack={ptrSlack}, romDepth={romDepth}, u32D={u32D}, \
+        fuelEraseMin={o.fuelEraseMin}, inlinedFns={compiled.inlinedFnCount}, \
+        maxExpandDepth={compiled.maxExpandDepth}, staticHfuel55={static55}); no package written"
+      return 1
+  if o.degreeBudget then
+    IO.println s!"degree-budget: logBlowup {o.logBlowup}, chosen maxDegree {compiled.chosenMaxDegree}"
+  let rootAddr? := front.levels.src.roots[0]?.map Prod.fst
+  writePackageAndPin path closureBytes equationsBytes? front.userNames 0 linked.entry
+    (o.args.getD []) compiled elapsed o.stats o.certifiedBuild o.constFold
+    o.paramsEntry o.inlineFuse o.fuelEraseMin rootAddr? shapeOk? shapeCanonOk?
+    (o.paramsStreamEntry || (linked.byteListElimFired && o.paramsEntry))
+    o.recursiveEntry o.aggrEntry? o.bigNatProofFragment groundCheckOk?
+    rowCapPin? bindSlope bindSlack ptrSlope ptrSlack romDepth u32D staticHfuelPin?
+    (if o.certifiedBuild then some certifiedAllowlist.length else none)
+    certifiedBindingsAllowlistDigest?
+    (byteListElim := linked.byteListElimFired)
+  if let some vecPath := o.vecOut then
+    let vecBytes ← IO.ofExcept (Aiur.Trace.encodeVectorizationEntries compiled.vectorizedSpecs)
+    Aiur.Artifact.write vecPath vecBytes
+    IO.println s!"vectorization: {vecPath}, {vecBytes.size} bytes, entries {compiled.vectorizedSpecs.length}"
+  writeDemandAdvice path front linked.firWork linked.lowered.program.functions linked.entry compiled
+  return 0
+
+def runTyped (o : Options) (front : Driver.Front) (baseSched : Schedule.CircuitSchedule)
+    (closureBytes : ByteArray) (equationsBytes? : Option ByteArray)
+    (groundCheckOk? : Option Bool := none)
+    (certifiedAllowlist : CertifiedBindings23.CertifiedBindingAllowlist := [])
+    (certifiedBindingsAllowlistDigest? : Option String := none) : IO UInt32 := do
+  if o.paramsStreamEntry then
+    IO.eprintln "ixcc-aiur: --params-stream-entry is retired in favor of the certified --params-entry ABI; pass --params-entry instead; no package written"
+    return 1
+  if [o.paramsEntry, o.recursiveEntry, o.aggrEntry?.isSome].count true > 1 then
+    IO.eprintln "ixcc-aiur: choose one structured entry ABI (--params-entry, --recursive-entry, --aggr-*-entry)"
+    return 2
+  let aggregation := o.aggrEntry?.isSome
+  let structured := o.recursiveEntry || aggregation
+  if let some code ← checkCertifiedPolicy o then
+    return code
+  if structured && (o.field.isWide || o.enableGuesses) then
+    IO.eprintln "ixcc-aiur: structured entries require the regular Goldilocks typed path"
+    return 2
+  if structured && (o.args.isSome || o.execPackage) then
+    IO.eprintln "ixcc-aiur: structured entries build a program with witness channels; --args and --exec require a flat input"
+    return 2
+  if !o.certifiedBuild && (o.witnessIO || o.linkBlake3 || o.paramsEntry) then
+    IO.println "ixcc-aiur: UNCERTIFIED build (--uncertified opt-out; omit --uncertified for the fail-closed certified gate; pin stamped certified_build=false)"
+  if o.field.isWide then
+    return ← runTypedWide o front baseSched closureBytes equationsBytes? groundCheckOk?
+      certifiedBindingsAllowlistDigest?
+  let fir := front.userFir
+  let sched : Schedule.CircuitSchedule := {
+    baseSched with
+    autoInline := if o.noInline then false else baseSched.autoInline
+    inlineMaxNodes := o.inlineMaxNodes.getD baseSched.inlineMaxNodes
+    rangeCheck := if o.pairTable then .pairTable else baseSched.rangeCheck
+  }
+  let autoGroupProfile ← loadAutoGroupProfile o
+  let profileRows := autoGroupProfile.rows?.getD {}
+  let start ← IO.monoMsNow
+  let comp := o.compression
+  let (linked, advice?, firWork) ←
+    if o.enableGuesses then
+      let addrToName : Std.HashMap Ixon.Address String :=
+        match IxCC.Src.AutoHints.extractNamedMap front.input.env with
+        | .ok nmMap => nmMap.fold (init := {}) fun m nm a => m.insert a nm
+        | .error _ => {}
+      let res ← Driver.linkTypedWithGuessesIO front.levels.src fir 0 sched
+        o.inlineFuse o.partialEval o.fieldLower .goldilocks comp o.fuelErase o.fuelEraseMin o.deadFieldErase o.constFold o.partialEvalTargeted addrToName
+      let chs := res.manifest.channels.map (·.channel)
+      IO.println s!"guesses: rewritten {res.resolved.length} ({chs}), skipped {res.skipped.length}, \
+        complete={CertifiedBuild.checkResolvedGuessesComplete res.resolved}"
+      for (cid, reason) in res.skipped do
+        IO.println s!"guesses: skipped cid={cid}: {reason}"
+      pure (res.linked, res.advice, res.foldedFir)
+    else
+      let linked ← IO.ofExcept <|
+        if structured then
+          Driver.linkTyped front.levels.src fir 0 sched
+            o.inlineFuse o.partialEval o.fieldLower comp o.fuelErase o.fuelEraseMin o.deadFieldErase o.constFold
+            o.partialEvalTargeted o.certifiedLink false
+            none
+            (if o.recursiveEntry then some front.input.env else none)
+            (if aggregation then some front.input.env else none) (o.aggrEntry?.getD .rangeLeaf)
+            profileRows
+        else
+          Driver.linkTypedWithEnv (some front.input.env) front.levels.src fir 0 sched
+            o.inlineFuse o.partialEval o.fieldLower comp o.fuelErase o.fuelEraseMin o.deadFieldErase o.constFold o.partialEvalTargeted o.certifiedLink o.paramsEntry o.streamElim profileRows
+      pure (linked, none, linked.firWork)
+  if let some code ← logLinkedStatsIO o front sched linked start then
+    return code
+  let world := Driver.typedWorldReport linked
+  IO.println s!"world: tables {world.tables}, library {world.library}, functions {world.functions}, \
+    refuses changed bodies and a changed table {world.refuses}"
+  unless world.failing.isEmpty do
+    IO.println s!"world: lowered functions that differ from the prepared source: {world.failing}"
+  if let some code ← runCutoverChecksIO o front linked certifiedAllowlist then
+    return code
+  if let some pkgPath := o.verifyPin then
+    return ← verifyIxvmPinIO o linked sched pkgPath
+  let arity := match o.args with
+    | some ns => ns.length
+    | none =>
+      match fir.exports[0]?.bind fir.fun? with
+      | some fd => fd.params.length
+      | none => 0
+  let (shapeOk?, shapeCanonOk?) ←
+    if let some entry := o.aggrEntry? then do
+      IO.println s!"shape: checked {entry.publicName} source signature and FIR certificate, two public digests and {entry.slots.length} private byte streams"
+      pure (none, none)
+    else if o.recursiveEntry then do
+      IO.println "shape: checked recursive source signature and FIR certificate; two public digests and three private byte streams"
+      pure (none, none)
+    else
+      match ← checkRootShape o front arity with
+      | .ok r => pure r
+      | .error code => return code
+  if let some code ← runGeneralChecksIO o front linked arity certifiedAllowlist then
+    return code
   let mut agree := true
   if let some args := o.args then
     let start ← IO.monoMsNow
@@ -1847,139 +2031,8 @@ def runTyped (o : Options) (front : Driver.Front) (baseSched : Schedule.CircuitS
     unless agree do
       IO.eprintln "ixcc-aiur: the evaluators do not agree on a value; no package written"
       return 1
-    let groupPlan? ← loadGroupPlan? o.groupPlan
-    let vecExplicit ← loadVectorizePlan? o.vectorizePlan
-    if o.certifiedBuild then
-      if let some (badChip, badLanes) := vecExplicit.find? fun (_, k) =>
-          decide (k > Aiur.Optimized.Vectorize.maxVectorizedLanes) then
-        IO.eprintln s!"ixcc-aiur: --certified-build forbids --vectorize-plan entry '{badChip}' with {badLanes} lanes (> {Aiur.Optimized.Vectorize.maxVectorizedLanes}); no package written"
-        return 1
-    let vecProfileRows ← loadVectorizeProfile? (effectiveVecProfilePath o)
-    let vecOpts : Driver.VectorizeOptions := {
-      auto := o.autoVectorize
-      slotMode := o.vecSlotMode
-      maxNarrowMainWidth := o.vecMaxWidth
-      maxLanes := o.vecMaxLanes
-      maxTotalMainWidth := o.vecMaxTotalWidth
-      maxSlotCount := o.vecMaxSlots
-      minLogicalRows := o.vecMinRows
-      aggrColOps := o.vecAggrColOps
-      extDegree := o.vecExtDegree
-      allLanes := o.vecAllLanes
-      allowQuotientBump := o.vecAllowQ4
-      ungroupNarrow := o.vecUngroupNarrow
-      profileRows := vecProfileRows
-      explicit := vecExplicit
-    }
-    let kind : CompiledCert.ArtifactKind := if o.execPackage then .execution else .program
-    let start ← IO.monoMsNow
-    let compiled ←
-      if o.certifiedCompile || o.certifiedBuild then
-        Driver.compileTypedPackageCertifiedIO linked sched kind (o.args.getD [])
-          o.maxDegree o.logBlowup o.autoGroup o.autoGroupMaxMembers groupPlan? vecOpts
-          o.autoGroupDense o.autoGroupColdRows o.autoGroupPolicy autoGroupProfile o.degreeExtDegree
-      else
-        Driver.compileTypedPackageIO linked sched kind (o.args.getD [])
-          o.degreeBudget o.logBlowup o.autoGroup o.autoGroupMaxMembers groupPlan? vecOpts
-          o.autoGroupDense o.autoGroupColdRows o.autoGroupPolicy autoGroupProfile
-    let elapsed := (← IO.monoMsNow) - start
-    if o.certifiedBuild && !compiled.certifiedArtifact then
-      IO.eprintln "ixcc-aiur: --certified-build requires an ArtifactValid-certified compile; no package written"
-      return 1
-    let hasBindings := o.linkBlake3 || !linked.linkedBindings.isEmpty || !linked.boundFunIds.isEmpty
-    let bindSlope := if hasBindings then 63 else 0
-    let bindSlack := if hasBindings then 256 else 0
-    let firLow : IxCC.Fir.Program :=
-      if o.paramsEntry then { linked.firWork with exports := [] } else linked.firWork
-    let ptrSlope := CertifiedBuild.activePtrEqSlope firLow linked.lowered.cert
-      linked.resolvedSched linked.bigNatPlan
-    let ptrSlack := CertifiedBuild.activePtrEqSlack firLow linked.lowered.cert
-      linked.resolvedSched linked.bigNatPlan
-    let paramRowCap := o.rowCap.getD
-      (if (ptrSlope > 0 || hasBindings) && o.fuelEraseMin < 2 ^ 61 then 2 ^ 30
-       else if o.inlineFuse && o.fuelEraseMin < 2 ^ 62 - 1 then 2 ^ 37
-       else CertifiedBuild.goldilocksMaxRowCap)
-    if o.certifiedBuild && (paramRowCap == 0 || paramRowCap > CertifiedBuild.goldilocksMaxRowCap) then
-      IO.eprintln s!"ixcc-aiur: --certified-build requires 1 <= --row-cap <= {CertifiedBuild.goldilocksMaxRowCap} (2^39), got {paramRowCap}; no package written"
-      return 1
-    let romDepth := if ptrSlope == 0 then 0 else paramRowCap * compiled.romDepthPerRow
-    let u32D := if o.inlineFuse then InlineFuseDriverBridge.u32SpecDepth else 0
-    let mut rowCapPin? : Option Nat := none
-    let mut staticHfuelPin? : Option Bool := none
-    if compiled.certifiedArtifact then
-      let maxRows :=
-        if o.inlineFuse then
-          CertifiedBuild.maxRowsForInlineFuseHfuel o.fuelEraseMin
-            compiled.inlinedFnCount compiled.maxExpandDepth u32D
-        else
-          CertifiedBuild.maxRowsForGroupedHfuel o.fuelEraseMin
-            compiled.inlinedFnCount compiled.maxExpandDepth
-      let maxRowsBound :=
-        if o.inlineFuse then
-          CertifiedBuild.maxRowsForInlineFuseHfuel o.fuelEraseMin
-            compiled.inlinedFnCount compiled.maxExpandDepth u32D
-            bindSlope bindSlack ptrSlope ptrSlack romDepth
-        else
-          CertifiedBuild.maxRowsForGroupedHfuel o.fuelEraseMin
-            compiled.inlinedFnCount compiled.maxExpandDepth
-            bindSlope bindSlack ptrSlope ptrSlack romDepth
-      let static55 := CertifiedBuild.checkStaticHfuel55 o.inlineFuse o.fuelEraseMin
-        compiled.inlinedFnCount compiled.maxExpandDepth u32D
-        bindSlope bindSlack ptrSlope ptrSlack romDepth
-      let staticParam := CertifiedBuild.checkStaticHfuelParametric o.inlineFuse paramRowCap
-        o.fuelEraseMin compiled.inlinedFnCount compiled.maxExpandDepth
-        bindSlope bindSlack ptrSlope ptrSlack romDepth u32D o.constFold
-      let depthCapOk := CertifiedBuild.checkGroupedCallDepthCap paramRowCap
-        compiled.inlinedFnCount compiled.maxExpandDepth o.inlineFuse u32D
-      let inlinedFnsPos := decide (0 < compiled.inlinedFnCount)
-      rowCapPin? := some paramRowCap
-      staticHfuelPin? := some (staticParam && depthCapOk && inlinedFnsPos)
-      IO.println s!"certified-compile: ArtifactValid=true, inlineFuse={o.inlineFuse}, \
-        inlinedFns={compiled.inlinedFnCount}, maxExpandDepth={compiled.maxExpandDepth}, \
-        fuelEraseMin={o.fuelEraseMin}, hfuelMaxRows(slopes=0,u32D={u32D})={maxRows}, \
-        staticHfuel55={static55}, \
-        hfuelMaxRows(bindSlope={bindSlope},bindSlack={bindSlack},ptrSlope={ptrSlope},ptrSlack={ptrSlack},romDepth={romDepth},u32D={u32D})={maxRowsBound}, \
-        staticHfuelParametric(rowCap={paramRowCap},bindSlope={bindSlope},bindSlack={bindSlack},ptrSlope={ptrSlope},ptrSlack={ptrSlack},romDepth={romDepth},u32D={u32D})={staticParam}, \
-        groupedCallDepthCap(2^56)={depthCapOk}"
-      if o.certifiedBuild && !inlinedFnsPos then
-        IO.eprintln s!"ixcc-aiur: --certified-build requires inlinedFns >= 1, got {compiled.inlinedFnCount}; no package written"
-        return 1
-      if o.certifiedBuild && !depthCapOk then
-        let baseDepth := CertifiedBuild.groupedCallDepthVal paramRowCap
-          compiled.inlinedFnCount compiled.maxExpandDepth
-        let effDepth :=
-          if o.inlineFuse then InlineFuseDriverBridge.inlineFuseDepthBound u32D baseDepth
-          else baseDepth
-        IO.eprintln s!"ixcc-aiur: --certified-build failed closed on groupedCallDepth cap \
-          (inlineFuse={o.inlineFuse}, u32D={u32D}, rowCap={paramRowCap}, \
-          inlinedFns={compiled.inlinedFnCount}, maxExpandDepth={compiled.maxExpandDepth}: \
-          effectiveDepth + 1 = {effDepth + 1} > {CertifiedBuild.groupedCallDepthLimit} = 2^56); \
-          no package written"
-        return 1
-      if o.certifiedBuild && !staticParam then
-        IO.eprintln s!"ixcc-aiur: --certified-build failed closed on staticHfuelParametric \
-          (rowCap={paramRowCap}, bindSlope={bindSlope}, bindSlack={bindSlack}, \
-          ptrSlope={ptrSlope}, ptrSlack={ptrSlack}, romDepth={romDepth}, u32D={u32D}, \
-          fuelEraseMin={o.fuelEraseMin}, inlinedFns={compiled.inlinedFnCount}, \
-          maxExpandDepth={compiled.maxExpandDepth}, staticHfuel55={static55}); no package written"
-        return 1
-    if o.degreeBudget then
-      IO.println s!"degree-budget: logBlowup {o.logBlowup}, chosen maxDegree {compiled.chosenMaxDegree}"
-    let rootAddr? := front.levels.src.roots[0]?.map Prod.fst
-    writePackageAndPin path closureBytes equationsBytes? front.userNames 0 linked.entry
-      (o.args.getD []) compiled elapsed o.stats o.certifiedBuild o.constFold
-      o.paramsEntry o.inlineFuse o.fuelEraseMin rootAddr? shapeOk? shapeCanonOk?
-      (o.paramsStreamEntry || (linked.byteListElimFired && o.paramsEntry))
-      o.recursiveEntry o.aggrEntry? o.bigNatProofFragment groundCheckOk?
-      rowCapPin? bindSlope bindSlack ptrSlope ptrSlack romDepth u32D staticHfuelPin?
-      (if o.certifiedBuild then some certifiedAllowlist.length else none)
-      certifiedBindingsAllowlistDigest?
-      (byteListElim := linked.byteListElimFired)
-    if let some vecPath := o.vecOut then
-      let vecBytes ← IO.ofExcept (Aiur.Trace.encodeVectorizationEntries compiled.vectorizedSpecs)
-      Aiur.Artifact.write vecPath vecBytes
-      IO.println s!"vectorization: {vecPath}, {vecBytes.size} bytes, entries {compiled.vectorizedSpecs.length}"
-    writeDemandAdvice path front linked.firWork linked.lowered.program.functions linked.entry compiled
+    return ← emitTypedPackageIO o front sched linked autoGroupProfile closureBytes equationsBytes?
+      shapeOk? shapeCanonOk? groundCheckOk? certifiedAllowlist certifiedBindingsAllowlistDigest? path
   else if o.stats then
     let start ← IO.monoMsNow
     let chips ← IO.ofExcept (Driver.typedChipStats linked sched o.degreeBudget o.logBlowup)

@@ -1,4 +1,5 @@
 import Aiur.Modules
+import Aiur.Optimized.Program
 import Aiur.Library.Carry
 import Mathlib.Algebra.Field.Rat
 import Mathlib.Algebra.Field.ZMod

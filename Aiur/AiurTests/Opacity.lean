@@ -1,4 +1,5 @@
 import Aiur.Modules
+import Aiur.Optimized.Program
 import Aiur.Optimized.NativeCorrectness
 import Mathlib.Algebra.Field.Rat
 

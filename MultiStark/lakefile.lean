@@ -15,6 +15,8 @@ require Blake3 from "../vendor/Blake3"
 @[default_target]
 lean_lib MultiStark where
   globs := #[.andSubmodules `MultiStark]
+  -- Pure static `aiur⟦...⟧` AST literals (175 MB `.c`), matching `IxVM_A`.
+  moreLeancArgs := #["-O0"]
 
 lean_exe «stark-export» where
   root := `MultiStark.Main

@@ -1,5 +1,6 @@
 import Aiur.Library.U32.Correctness
 import Aiur.Library.U32.Hints
+import Aiur.Optimized.Program
 import Mathlib.Algebra.Field.Rat
 
 namespace AiurU32Tests
