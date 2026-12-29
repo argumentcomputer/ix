@@ -9,12 +9,16 @@
 use std::{
   fs,
   path::{Path, PathBuf},
-  sync::Mutex,
+  sync::{Arc, Mutex},
   time::Instant,
 };
 
-use aggregate_controller::plan::{
-  PlanOp, QuadJoinMode, build_statement_specs_with_quad, resolve_quad_joins,
+use aggregate_controller::{
+  backend::Backend as _,
+  plan::{
+    PlanOp, QuadJoinMode, build_statement_specs_with_quad, resolve_quad_joins,
+  },
+  protocol::ChildKind,
 };
 use aiur::trace::stark::{ShardFeed, V7Retention, planning::Options};
 use ix_common::address::Address;
@@ -30,8 +34,8 @@ use serde_json::{Value, json};
 
 use crate::{
   aggregate::{
-    FormalV7Config, LaneConfig, execute_ixvm_claim_record, parse_protocol_mode,
-    prove_lanes_v7,
+    FormalV7, FormalV7Config, LaneConfig, V7FormalProof,
+    execute_ixvm_claim_record, parse_protocol_mode, prove_lanes_v7,
   },
   load_program,
   protocol::ProtocolMode,
@@ -699,7 +703,7 @@ pub fn run_e2e_prove(
         zk_seed: None,
       };
       let t_run = Instant::now();
-      let bundle = prove_lanes_v7(&lane_cfg, v7_cfg, &env, &ixvm_prog, &aggr_prog)?;
+      let bundle = prove_lanes_v7(&lane_cfg, v7_cfg.clone(), &env, &ixvm_prog, &aggr_prog)?;
       let prove_wall_s = t_run.elapsed().as_secs_f64();
 
       fs::write(out_dir.join("ixvm.vk.bin"), &bundle.ixvm_vk)
@@ -772,12 +776,43 @@ pub fn run_e2e_prove(
 
       // Bound Option D2 CertiWHIR (`WHIR-in-WHIR`, Option A `m_4 = 23`) terminal proofs!
       let mut whir_reports = Vec::new();
+      let mut root_shrink_report: Option<Value> = None;
       if let Some(wmode) = whir_mode {
-        release_cuda_if_enabled(device);
-        let wdev = WhirDevice::from_option(device);
         let pb_root = whir_prover::decode_v7_pinned_batch_proof(&bundle.root_v7_proof_bytes)
           .map_err(|e| format!("decode root v7 batch proof for Option D2: {e:?}"))?;
-        let shard_count = pb_root.headers.len();
+        let initial_shards = pb_root.headers.len();
+        let (whir_root_bytes, whir_claims_bytes, shard_count) =
+          if initial_shards > 1 {
+            let shrunk = shrink_root_for_whir(
+              &ixvm_prog,
+              &aggr_prog,
+              device,
+              lane_cfg.max_ram_bytes,
+              v7_cfg.clone(),
+              &bundle.root_claim_bytes,
+              &bundle.root_outer_claims_bytes,
+              &bundle.root_v7_proof_bytes,
+              initial_shards,
+              &out_dir,
+            )?;
+            root_shrink_report = Some(json!({
+              "initial_shards": initial_shards,
+              "final_shards": shrunk.final_shards,
+              "hop_shards": shrunk.hop_shards,
+              "wall_s": shrunk.wall_s,
+              "proof_bytes": shrunk.proof_bytes.len(),
+              "envelope_bytes": shrunk.envelope_bytes.as_ref().map_or(0, Vec::len),
+            }));
+            (shrunk.proof_bytes, shrunk.claims_bytes, shrunk.final_shards)
+          } else {
+            (
+              bundle.root_v7_proof_bytes.clone(),
+              bundle.root_outer_claims_bytes.clone(),
+              initial_shards,
+            )
+          };
+        release_cuda_if_enabled(device);
+        let wdev = WhirDevice::from_option(device);
         for preset in whir_preset.presets() {
           let tier = crate::whir_d2::Hop3Tier::select_for_shards(shard_count)
             .map_err(|e| e.to_string())?;
@@ -799,8 +834,8 @@ pub fn run_e2e_prove(
           let wproof = prove_bound_root_d2(
             &wcfg,
             &bundle.aggr_vk,
-            &bundle.root_outer_claims_bytes,
-            &bundle.root_v7_proof_bytes,
+            &whir_claims_bytes,
+            &whir_root_bytes,
             shard_count,
             fresh_seed.as_ref().map(|s| s.as_slice()),
             false,
@@ -913,6 +948,7 @@ pub fn run_e2e_prove(
         "load_ms": load_ms,
         "prove_wall_s": prove_wall_s,
         "total_wall_s": t_total.elapsed().as_secs_f64(),
+        "root_shrink": root_shrink_report,
         "terminal_whir": whir_reports,
         "rss_cur_mib": rss_cur_mib(),
         "rss_hwm_mib": rss_hwm_mib(),
@@ -1861,7 +1897,7 @@ pub fn run_subtree_prove(
       let t_aggr = Instant::now();
       let bundle = crate::aggregate::aggregate_v7_bundle(
         &aggr_cfg,
-        v7_cfg,
+        v7_cfg.clone(),
         &env,
         &ixvm_prog,
         &aggr_prog,
@@ -1920,11 +1956,33 @@ pub fn run_subtree_prove(
 
       let mut whir_reports = Vec::new();
       if let Some(wmode) = whir_mode {
-        release_cuda_if_enabled(device);
-        let wdev = WhirDevice::from_option(device);
         let pb_root = whir_prover::decode_v7_pinned_batch_proof(&bundle.root_v7_proof_bytes)
           .map_err(|e| format!("decode subtree root v7 batch proof for Option D2: {e:?}"))?;
-        let shard_count = pb_root.headers.len();
+        let initial_shards = pb_root.headers.len();
+        let (whir_root_bytes, whir_claims_bytes, shard_count) =
+          if initial_shards > 1 {
+            let shrunk = shrink_root_for_whir(
+              &ixvm_prog,
+              &aggr_prog,
+              device,
+              lane_cfg.max_ram_bytes,
+              v7_cfg.clone(),
+              &bundle.root_claim_bytes,
+              &bundle.root_outer_claims_bytes,
+              &bundle.root_v7_proof_bytes,
+              initial_shards,
+              &out_dir,
+            )?;
+            (shrunk.proof_bytes, shrunk.claims_bytes, shrunk.final_shards)
+          } else {
+            (
+              bundle.root_v7_proof_bytes.clone(),
+              bundle.root_outer_claims_bytes.clone(),
+              initial_shards,
+            )
+          };
+        release_cuda_if_enabled(device);
+        let wdev = WhirDevice::from_option(device);
         for preset in whir_preset.presets() {
           let tier = crate::whir_d2::Hop3Tier::select_for_shards(shard_count)
             .map_err(|e| e.to_string())?;
@@ -1945,8 +2003,8 @@ pub fn run_subtree_prove(
           let wproof = prove_bound_root_d2(
             &wcfg,
             &bundle.aggr_vk,
-            &bundle.root_outer_claims_bytes,
-            &bundle.root_v7_proof_bytes,
+            &whir_claims_bytes,
+            &whir_root_bytes,
             shard_count,
             fresh_seed.as_ref().map(|s| s.as_slice()),
             false,
@@ -2035,6 +2093,414 @@ pub fn run_subtree_prove(
   let pretty =
     serde_json::to_string_pretty(&summary).map_err(|e| e.to_string())?;
   fs::write(&summary_path, &pretty).map_err(|e| e.to_string())?;
+  println!("{pretty}");
+  Ok(())
+}
+
+struct ShrunkRootForWhir {
+  proof_bytes: Vec<u8>,
+  claims_bytes: Vec<u8>,
+  envelope_bytes: Option<Vec<u8>>,
+  final_shards: usize,
+  hop_shards: Vec<usize>,
+  wall_s: f64,
+}
+
+#[allow(clippy::too_many_arguments)]
+fn shrink_root_for_whir(
+  ixvm_prog: &crate::system::Program,
+  aggr_prog: &crate::system::Program,
+  device: Option<i32>,
+  max_ram_bytes: usize,
+  v7_cfg: FormalV7Config,
+  root_claim_bytes: &[u8],
+  root_outer_claims_bytes: &[u8],
+  root_v7_proof_bytes: &[u8],
+  initial_shards: usize,
+  out_dir: &Path,
+) -> Result<ShrunkRootForWhir, String> {
+  let backend = FormalV7::new(ixvm_prog, aggr_prog, 1, device, v7_cfg)?
+    .with_max_ram_bytes(max_ram_bytes);
+  let lanes = backend.lanes(1)?;
+  let root_proof = V7FormalProof::from_raw(
+    ChildKind::Aggr,
+    Arc::from(root_v7_proof_bytes),
+    initial_shards,
+  );
+  let outcome = backend.shrink_root_to_single_shard(
+    &lanes[0],
+    root_claim_bytes,
+    &root_proof,
+    root_outer_claims_bytes,
+  )?;
+  let shrunk_bytes = outcome.proof.raw_bytes()?.to_vec();
+  fs::write(out_dir.join("root_v7_1sh_proof.bin"), &shrunk_bytes)
+    .map_err(|e| e.to_string())?;
+  if let Some(ref env_bytes) = outcome.envelope_bytes {
+    fs::write(out_dir.join("root_v7_1sh_envelope.bin"), env_bytes)
+      .map_err(|e| e.to_string())?;
+  }
+  backend.release_device_memory(&lanes[0]);
+  eprintln!(
+    "[e2e-prove] unary root shrink {:?} completed in {:.2}s ({} B)",
+    outcome.hop_shards,
+    outcome.wall_s,
+    shrunk_bytes.len(),
+  );
+  Ok(ShrunkRootForWhir {
+    proof_bytes: shrunk_bytes,
+    claims_bytes: outcome.claims_bytes,
+    envelope_bytes: outcome.envelope_bytes,
+    final_shards: outcome.proof.shards,
+    hop_shards: outcome.hop_shards,
+    wall_s: outcome.wall_s,
+  })
+}
+
+/// Shrink an existing verified multi-shard Pure `v7` root proof down to a
+/// single shard (`18 -> 4 -> 1`) via iterative unary `aggregation-v7` wraps
+/// and optionally compress it into a bound Option D2 `CertiWHIR` (`F9 04` /
+/// `F9 05`) terminal proof.
+pub fn run_v7_shrink_whir<I: Iterator<Item = String>>(
+  mut args: I,
+) -> Result<(), String> {
+  let mut ixvm_path: Option<PathBuf> = None;
+  let mut aggr_path: Option<PathBuf> = None;
+  let mut root_claim_path: Option<PathBuf> = None;
+  let mut root_proof_path: Option<PathBuf> = None;
+  let mut out_dir: Option<PathBuf> = None;
+  let mut device: Option<i32> =
+    if cfg!(feature = "cuda") { Some(0) } else { None };
+  let mut max_ram_gib: usize = 0;
+  let mut v7_params = configured_v7_params()?;
+  let mut v7_max_cells: Option<u64> = None;
+  let mut v7_aggr_max_cells: Option<u64> =
+    configured_v7_kind_max_cells("IX_V7_AGGR_MAX_CELLS")?;
+  let mut shard_max_rows_override: Option<usize> = None;
+  let mut shard_max_rows_aggr: Option<usize> =
+    configured_v7_kind_max_cells("IX_V7_AGGR_MAX_ROWS")?
+      .map(|n| {
+        usize::try_from(n).map_err(|_| "IX_V7_AGGR_MAX_ROWS overflow".to_owned())
+      })
+      .transpose()?;
+  let mut whir_mode: Option<WhirMode> = Some(WhirMode::Zk);
+  let mut whir_preset = WhirPresetChoice::V7J;
+  let mut whir_qpow_override: Option<usize> = None;
+
+  while let Some(arg) = args.next() {
+    match arg.as_str() {
+      "--ixvm" => ixvm_path = Some(PathBuf::from(args.next().ok_or("--ixvm requires PATH")?)),
+      "--aggr" => aggr_path = Some(PathBuf::from(args.next().ok_or("--aggr requires PATH")?)),
+      "--root-claim" => {
+        root_claim_path =
+          Some(PathBuf::from(args.next().ok_or("--root-claim requires PATH")?))
+      },
+      "--root-proof" => {
+        root_proof_path =
+          Some(PathBuf::from(args.next().ok_or("--root-proof requires PATH")?))
+      },
+      "--out-dir" => {
+        out_dir = Some(PathBuf::from(args.next().ok_or("--out-dir requires DIR")?))
+      },
+      "--device" => {
+        let s = args.next().ok_or("--device requires cpu|N")?;
+        device = if s.eq_ignore_ascii_case("cpu") || s.eq_ignore_ascii_case("none") {
+          None
+        } else {
+          Some(s.parse().map_err(|e| format!("invalid --device {s:?}: {e}"))?)
+        };
+      },
+      "--max-ram-gib" => {
+        let s = args.next().ok_or("--max-ram-gib requires N")?;
+        max_ram_gib = s.parse().map_err(|e| format!("invalid --max-ram-gib {s:?}: {e}"))?;
+      },
+      "--v7-arity" => {
+        let s = args.next().ok_or("--v7-arity requires 16|8")?;
+        v7_params = parse_v7_arity(&s)?;
+      },
+      "--v7-params" => {
+        let s = args.next().ok_or("--v7-params requires arity16|arity8|ep1")?;
+        v7_params = parse_v7_params(&s)?;
+      },
+      "--v7-max-cells" => {
+        let s = args.next().ok_or("--v7-max-cells requires N")?;
+        v7_max_cells = Some(s.parse().map_err(|e| format!("invalid --v7-max-cells {s:?}: {e}"))?);
+      },
+      "--v7-aggr-max-cells" => {
+        let s = args.next().ok_or("--v7-aggr-max-cells requires N")?;
+        v7_aggr_max_cells =
+          Some(s.parse().map_err(|e| format!("invalid --v7-aggr-max-cells {s:?}: {e}"))?);
+      },
+      "--shard-max-rows" => {
+        let s = args.next().ok_or("--shard-max-rows requires N")?;
+        shard_max_rows_override =
+          Some(s.parse().map_err(|e| format!("invalid --shard-max-rows {s:?}: {e}"))?);
+      },
+      "--v7-aggr-max-rows" => {
+        let s = args.next().ok_or("--v7-aggr-max-rows requires N")?;
+        shard_max_rows_aggr =
+          Some(s.parse().map_err(|e| format!("invalid --v7-aggr-max-rows {s:?}: {e}"))?);
+      },
+      "--whir-terminal" => {
+        let s = args.next().ok_or("--whir-terminal requires zk|transparent|off")?;
+        whir_mode = if s.eq_ignore_ascii_case("off") || s.eq_ignore_ascii_case("none") || s == "0" {
+          None
+        } else {
+          Some(WhirMode::parse(&s)?)
+        };
+      },
+      "--whir-preset" => {
+        let s = args.next().ok_or("--whir-preset requires cdhz25|v7-j|both")?;
+        whir_preset = WhirPresetChoice::parse(&s)?;
+      },
+      "--whir-qpow" => {
+        let s = args.next().ok_or("--whir-qpow requires N")?;
+        whir_qpow_override = Some(s.parse().map_err(|e| format!("invalid --whir-qpow {s:?}: {e}"))?);
+      },
+      other => return Err(format!("unknown v7-shrink-whir argument {other:?}")),
+    }
+  }
+
+  let ixvm_path = ixvm_path.ok_or("--ixvm is required")?;
+  let aggr_path = aggr_path.ok_or("--aggr is required")?;
+  let root_claim_path = root_claim_path.ok_or("--root-claim is required")?;
+  let root_proof_path = root_proof_path.ok_or("--root-proof is required")?;
+  let out_dir = out_dir.ok_or("--out-dir is required")?;
+  fs::create_dir_all(&out_dir).map_err(|e| format!("create {}: {e}", out_dir.display()))?;
+
+  let t_total = Instant::now();
+  let ixvm_prog = load_program(&ixvm_path)?;
+  let aggr_prog = load_program(&aggr_path)?;
+  let root_claim_bytes = fs::read(&root_claim_path)
+    .map_err(|e| format!("read {}: {e}", root_claim_path.display()))?;
+  let raw_proof_bytes = fs::read(&root_proof_path)
+    .map_err(|e| format!("read {}: {e}", root_proof_path.display()))?;
+  let raw_proof_bytes = raw_proof_bytes
+    .strip_prefix(crate::aggregate::AGGR_V7_MAGIC)
+    .unwrap_or(&raw_proof_bytes)
+    .to_vec();
+
+  let pb_in = whir_prover::decode_v7_pinned_batch_proof(&raw_proof_bytes)
+    .map_err(|e| format!("decode input root v7 batch proof: {e:?}"))?;
+  let initial_shards = pb_in.headers.len();
+  let shard_max_rows = match shard_max_rows_override {
+    Some(r) => r,
+    None => configured_v7_shard_max_rows_for_device(device)?,
+  };
+  let effective_max_ram_bytes = if max_ram_gib > 0 {
+    max_ram_gib.saturating_mul(1usize << 30)
+  } else {
+    record_pool::host::total_memory()
+      .map(|total| ((total / 4).saturating_mul(3)).min(180usize << 30))
+      .unwrap_or(0)
+  };
+  let v7_cfg = FormalV7Config {
+    params: v7_params,
+    mode: ProtocolMode::V7,
+    terminal_whir: None,
+    shard_max_cells: v7_max_cells,
+    shard_max_cells_leaf: None,
+    shard_max_cells_aggr: v7_aggr_max_cells,
+    shard_max_rows,
+    shard_max_rows_leaf: None,
+    shard_max_rows_aggr,
+    retention: configured_v7_retention().unwrap_or(V7Retention::Drop),
+    zk_seed: None,
+  };
+
+  let backend = FormalV7::new(&ixvm_prog, &aggr_prog, 1, device, v7_cfg)?
+    .with_max_ram_bytes(effective_max_ram_bytes);
+  let outer = aggregate_controller::backend::Identity::outer_claim(
+    &backend,
+    ChildKind::Aggr,
+    &root_claim_bytes,
+  );
+  let claims_bytes =
+    aggregate_controller::backend::Identity::claims_bytes(&backend, &outer);
+  let in_proof = V7FormalProof::from_raw(
+    ChildKind::Aggr,
+    Arc::from(raw_proof_bytes.as_slice()),
+    initial_shards,
+  );
+  // Fail closed: verify the input root proof before shrinking.
+  backend.verify(ChildKind::Aggr, &outer, &in_proof)?;
+
+  let lanes = backend.lanes(1)?;
+  let shrunk = backend.shrink_root_to_single_shard(
+    &lanes[0],
+    &root_claim_bytes,
+    &in_proof,
+    &claims_bytes,
+  )?;
+  let aggr_vk = backend.aggr_vk().to_vec();
+  let shrunk_proof_bytes = shrunk.proof.raw_bytes()?.to_vec();
+  let final_shards = shrunk.proof.shards;
+  backend.release_device_memory(&lanes[0]);
+  drop(lanes);
+  drop(backend);
+
+  fs::write(out_dir.join("aggr.vk.bin"), &aggr_vk).map_err(|e| e.to_string())?;
+  fs::write(out_dir.join("root_claim.bin"), &root_claim_bytes)
+    .map_err(|e| e.to_string())?;
+  fs::write(out_dir.join("root_claims.bin"), &shrunk.claims_bytes)
+    .map_err(|e| e.to_string())?;
+  fs::write(out_dir.join("root_v7_proof.bin"), &shrunk_proof_bytes)
+    .map_err(|e| e.to_string())?;
+
+  let mut v7_verify_ms = 0.0f64;
+  let mut v7_env_bytes = 0usize;
+  let mut v7_tamper_rejected = false;
+  if let Some(ref env_bytes) = shrunk.envelope_bytes {
+    v7_env_bytes = env_bytes.len();
+    fs::write(out_dir.join("root_v7_envelope.bin"), env_bytes)
+      .map_err(|e| e.to_string())?;
+    let t_v = Instant::now();
+    let (sys, params) = stark_verifier::v7::v7_vk_from_bytes(&aggr_vk)?;
+    let (hdr, proof) = stark_shrinker::v7::decode_v7_envelope(env_bytes)?;
+    if hdr.params != params || hdr.shrinker_vk_digest_64 != sys.vk_digest_64 {
+      return Err("shrunk root v7 envelope header mismatch".into());
+    }
+    let claim_vals = decode_claims_vals(&shrunk.claims_bytes)?;
+    let flat: Vec<Val> = claim_vals.iter().flat_map(|c| c.iter().copied()).collect();
+    if hdr.claim_digest_64 != stark_shrinker::v7::hash_publics_v7(&flat) {
+      return Err("shrunk root v7 envelope claim_digest_64 mismatch".into());
+    }
+    let slices: Vec<&[Val]> = claim_vals.iter().map(Vec::as_slice).collect();
+    sys
+      .verify_batch_statement(&slices, &proof.preamble.messages, &proof)
+      .map_err(|e| format!("shrunk root v7 verify failed: {e:?}"))?;
+    v7_verify_ms = t_v.elapsed().as_secs_f64() * 1000.0;
+
+    let mut bad = env_bytes.clone();
+    let mid = stark_shrinker::v7::V7_HEADER_LEN
+      + (bad.len() - stark_shrinker::v7::V7_HEADER_LEN) / 2;
+    bad[mid] ^= 1;
+    v7_tamper_rejected = match stark_shrinker::v7::decode_v7_envelope(&bad) {
+      Err(_) => true,
+      Ok((_, bp)) => sys
+        .verify_batch_statement(&slices, &bp.preamble.messages, &bp)
+        .is_err(),
+    };
+    if !v7_tamper_rejected {
+      return Err("CONTROL FAILED: shrunk root v7 verifier accepted tamper".into());
+    }
+  }
+
+  let mut whir_reports = Vec::new();
+  if let Some(wmode) = whir_mode {
+    release_cuda_if_enabled(device);
+    let wdev = WhirDevice::from_option(device);
+    for preset in whir_preset.presets() {
+      let tier = crate::whir_d2::Hop3Tier::select_for_shards(final_shards)
+        .map_err(|e| e.to_string())?;
+      let locked_qpow: usize =
+        if !wmode.is_zk() && !matches!(tier, crate::whir_d2::Hop3Tier::Shard1) {
+          usize::from(crate::whir_d2::WHIR_PROD_M24_TRANS_QPOW)
+        } else {
+          usize::from(preset.to_d2_preset().expected_prod_query_pow_bits(wmode.is_zk()))
+        };
+      let effective_qpow = whir_qpow_override.unwrap_or(locked_qpow);
+      let wcfg =
+        WhirConfig::from_preset(preset, wmode, effective_qpow).with_device(wdev);
+      let fresh_seed = if wmode.is_zk() {
+        Some(crate::whir_d2::fill_os_csprng_seed()?)
+      } else {
+        None
+      };
+      let t_w = Instant::now();
+      let wproof = prove_bound_root_d2(
+        &wcfg,
+        &aggr_vk,
+        &shrunk.claims_bytes,
+        &shrunk_proof_bytes,
+        final_shards,
+        fresh_seed.as_ref().map(|s| s.as_slice()),
+        false,
+      )?;
+      let w_wall_ms = t_w.elapsed().as_secs_f64() * 1000.0;
+      let (vroot, vms) = verify_hop4(&wcfg, &wproof.proof)?;
+      if vroot != wproof.root0 {
+        return Err("CertiWHIR verify root0 mismatch".into());
+      }
+      let mut bad = wproof.proof.clone();
+      if let Some(last) = bad.last_mut() {
+        *last ^= 1;
+      }
+      if verify_hop4(&wcfg, &bad).is_ok() {
+        return Err("CONTROL FAILED: CertiWHIR accepted tampered proof".into());
+      }
+      let other_mode = match wmode {
+        WhirMode::Transparent => WhirMode::Zk,
+        WhirMode::Zk => WhirMode::Transparent,
+      };
+      let other_qpow = usize::from(
+        preset.to_d2_preset().expected_prod_query_pow_bits(other_mode.is_zk()),
+      );
+      let other_cfg = WhirConfig::from_preset(preset, other_mode, other_qpow);
+      if verify_hop4(&other_cfg, &wproof.proof).is_ok() {
+        return Err("CONTROL FAILED: CertiWHIR accepted wrong mode".into());
+      }
+      let tag = match preset {
+        WhirPreset::Cdhz25 => "cdhz25",
+        WhirPreset::V7J => "v7j",
+      };
+      let mode_tag = if wmode.is_zk() { "zk" } else { "transparent" };
+      let fname = format!("terminal_whir_{tag}_{mode_tag}.bin");
+      fs::write(out_dir.join(&fname), &wproof.proof).map_err(|e| e.to_string())?;
+      let mode_cap = wmode.max_envelope_bytes();
+      eprintln!(
+        "[v7-shrink-whir] Option D2 CertiWHIR {} {} (dev={}, shards={}): {} B ({:.2} KiB < {} B), prove={:.1}ms, wall={:.1}ms, verify={:.2}ms, tamper=REJECT",
+        preset.name(),
+        wmode.label(),
+        wdev.label(),
+        final_shards,
+        wproof.proof.len(),
+        wproof.proof.len() as f64 / 1024.0,
+        mode_cap,
+        wproof.stats.prove_ms,
+        w_wall_ms,
+        vms,
+      );
+      whir_reports.push(json!({
+        "file": fname,
+        "preset": preset.name(),
+        "mode": wmode.label(),
+        "qpow": wproof.params.query_pow_bits,
+        "device": wdev.label(),
+        "proof_bytes": wproof.proof.len(),
+        "proof_kib": wproof.proof.len() as f64 / 1024.0,
+        "under_mode_cap": wproof.proof.len() < mode_cap,
+        "prove_ms": wproof.stats.prove_ms,
+        "wall_ms": w_wall_ms,
+        "verify_ms": vms,
+        "root0_hex": hex_digest64(&wproof.root0),
+        "tamper_rejected": true,
+        "cross_mode_rejected": true,
+      }));
+    }
+  }
+
+  let vram = cuda_vram_info(device);
+  let summary = json!({
+    "root_claim_b2m16": Address::hash(&root_claim_bytes).hex(),
+    "aggr_vk_b2m16": Address::hash(&aggr_vk).hex(),
+    "initial_shards": initial_shards,
+    "final_shards": final_shards,
+    "hop_shards": shrunk.hop_shards,
+    "shrink_wall_s": shrunk.wall_s,
+    "root_v7_proof_bytes": shrunk_proof_bytes.len(),
+    "root_v7_envelope_bytes": v7_env_bytes,
+    "root_v7_rust_verify_ms": v7_verify_ms,
+    "root_v7_tamper_rejected": v7_tamper_rejected,
+    "terminal_whir": whir_reports,
+    "total_wall_s": t_total.elapsed().as_secs_f64(),
+    "rss_hwm_mib": rss_hwm_mib(),
+    "vram_used_mib": vram.map(|(u, _)| u),
+    "vram_total_mib": vram.map(|(_, t)| t),
+  });
+  let pretty =
+    serde_json::to_string_pretty(&summary).map_err(|e| e.to_string())?;
+  fs::write(out_dir.join("summary.json"), &pretty).map_err(|e| e.to_string())?;
   println!("{pretty}");
   Ok(())
 }

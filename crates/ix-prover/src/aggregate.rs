@@ -5275,7 +5275,7 @@ impl V7FormalProof {
     }
   }
 
-  fn from_raw(kind: ChildKind, raw: Arc<[u8]>, shards: usize) -> Self {
+  pub fn from_raw(kind: ChildKind, raw: Arc<[u8]>, shards: usize) -> Self {
     let cell = OnceLock::new();
     let _ = cell.set(raw);
     Self {
@@ -5293,7 +5293,7 @@ impl V7FormalProof {
   /// Borrow canonical serialized `V7BatchProof` bytes, encoding lazily off the
   /// GPU lane on first access and dropping the in-memory `V7BatchProof` tree
   /// immediately once materialized.
-  pub(crate) fn raw_bytes(&self) -> Result<&[u8], String> {
+  pub fn raw_bytes(&self) -> Result<&[u8], String> {
     if let Some(raw) = self.raw.get() {
       return Ok(raw.as_ref());
     }
@@ -6239,12 +6239,195 @@ impl FormalV7 {
     Ok(proof)
   }
 
+  /// Encode a canonical `F9 00` Protocol `v7` envelope for a verified
+  /// `ChildKind::Aggr` root proof (returns `Ok(None)` if parameters fall below
+  /// the CDHZ25 security floor).
+  pub fn encode_root_v7_envelope(
+    &self,
+    root_claim_bytes: &[u8],
+    proof: &V7FormalProof,
+  ) -> Result<Option<Vec<u8>>, String> {
+    if proof.kind != ChildKind::Aggr {
+      return Err(
+        "encode_root_v7_envelope requires an aggregate (ChildKind::Aggr) proof"
+          .into(),
+      );
+    }
+    let raw = proof.raw_bytes()?;
+    let batch = aiur::trace::stark::decode_v7_batch_proof(raw)
+      .map_err(|e| format!("v7 root envelope decode: {e}"))?;
+    let args = self
+      .aggr
+      .program()
+      .checked()
+      .field()
+      .decode(&self.public_input(root_claim_bytes))?;
+    let claim_vals =
+      self.aggr.backend().claim(self.aggr_entry, &args, &[])?;
+    let header = stark_shrinker::v7::V7EnvelopeHeader {
+      zk: false,
+      ext_degree: u8::try_from(stark_key::security::EXTENSION_DEGREE_V7)
+        .unwrap(),
+      params: self.config.params,
+      fixed_outer_shape: true,
+      salt_bytes: 0,
+      shrinker_vk_digest_64: self.aggr.vk_digest_64(),
+      claim_digest_64: stark_shrinker::v7::hash_publics_v7(&claim_vals),
+    };
+    Ok(
+      stark_shrinker::v7::check_cdhz25_params(&self.config.params)
+        .ok()
+        .and_then(|()| {
+          stark_shrinker::v7::encode_v7_envelope(&header, &batch).ok()
+        }),
+    )
+  }
+
+  /// Iteratively shrink a multi-shard root proof down to a single trace shard
+  /// (`18 -> 4 -> 1`) via up to [`MAX_ROOT_SHRINK_HOPS`] unary `aggregation-v7`
+  /// wrap hops, preserving the exact `root_claim_bytes` and `aggr_vk`.
+  ///
+  /// Fails closed if `root_proof.shards == 0`, if any `Aggr -> Aggr` hop fails
+  /// to strictly reduce shard count (`next_shards >= cur_shards`), if the outer
+  /// claim mismatches, or if the final shard count still exceeds
+  /// [`MAX_WHIR_HOP3_SHARDS`] (`8`) after the hop budget.
+  pub fn shrink_root_to_single_shard(
+    &self,
+    lane: &V7Lane,
+    root_claim_bytes: &[u8],
+    root_proof: &V7FormalProof,
+    root_claims_bytes: &[u8],
+  ) -> Result<RootShrinkOutcome, String> {
+    if root_proof.shards == 0 {
+      return Err("cannot shrink a 0-shard v7 root proof".into());
+    }
+    let expected_aggr_outer =
+      self.outer_claim(ChildKind::Aggr, root_claim_bytes);
+    let expected_aggr_claims_bytes = self.claims_bytes(&expected_aggr_outer);
+    if root_proof.kind == ChildKind::Aggr && root_proof.shards == 1 {
+      return Ok(RootShrinkOutcome {
+        proof: root_proof.clone(),
+        claims_bytes: expected_aggr_claims_bytes,
+        envelope_bytes: self
+          .encode_root_v7_envelope(root_claim_bytes, root_proof)?,
+        hop_shards: vec![1],
+        wall_s: 0.0,
+      });
+    }
+
+    let t_total = Instant::now();
+    lane.warm_aggr();
+    let pool_limit = self
+      .max_ram_bytes
+      .and_then(|n| usize::try_from(n).ok())
+      .filter(|&n| n > 0)
+      .or_else(|| record_pool::host::default_budget_for_lanes(1))
+      .unwrap_or(64usize << 30)
+      .max(64usize << 30);
+    let pool = record_pool::RecordPool::new(pool_limit, 16usize << 20);
+    let mut cur_proof = root_proof.clone();
+    let mut cur_claims_bytes = root_claims_bytes.to_vec();
+    let mut hop_shards = vec![cur_proof.shards];
+    let mut hops_used = 0usize;
+
+    for hop in 1..=MAX_ROOT_SHRINK_HOPS {
+      if cur_proof.kind == ChildKind::Aggr && cur_proof.shards <= 1 {
+        break;
+      }
+      let prev_kind = cur_proof.kind;
+      let prev_shards = cur_proof.shards;
+      let reservation = pool
+        .try_admit()
+        .map_err(|e| format!("root shrink hop {hop} pool admission: {e:?}"))?
+        .ok_or_else(|| {
+          format!("root shrink hop {hop} failed to acquire record reservation")
+        })?;
+      let streams = streams::wrap_with_mode(
+        self.keys(),
+        self.ixvm_vk_mode,
+        aggregate_controller::protocol::shape_code(prev_kind, None),
+        Transport {
+          kind: prev_kind,
+          proof: cur_proof.raw_bytes()?,
+          claims: &cur_claims_bytes,
+        },
+      );
+      let t_exec = Instant::now();
+      let (args, mut record) = self
+        .execute_v7_streams(&streams, root_claim_bytes, &reservation)
+        .map_err(String::from)?;
+      drop(streams);
+      compact_v7_host_record(
+        self.aggr.program(),
+        self.aggr_entry,
+        &mut record,
+        Some(&reservation),
+      )
+      .map_err(String::from)?;
+      let exec_ms = t_exec.elapsed().as_secs_f64() * 1000.0;
+      let (wrapped, prove_wall_s, _, _) = self.prove_v7_on_lane_timed(
+        lane,
+        ChildKind::Aggr,
+        &record,
+        self.aggr_entry,
+        &args,
+        true,
+      )?;
+      drop(record);
+      drop(reservation);
+      ix_common::release_host_memory();
+
+      let outer: Vec<u64> = self
+        .aggr
+        .backend()
+        .claim(self.aggr_entry, &args, &[])?
+        .iter()
+        .map(PrimeField64::as_canonical_u64)
+        .collect();
+      if outer != expected_aggr_outer {
+        return Err(format!(
+          "unary root shrink hop {hop} produced mismatched outer claim"
+        ));
+      }
+      let next_shards = wrapped.shards;
+      validate_root_shrink_progress(
+        hop,
+        prev_kind == ChildKind::Aggr,
+        prev_shards,
+        next_shards,
+      )?;
+      eprintln!(
+        "[lanes-v7] root shrink hop {hop}: {prev_shards} -> {next_shards} shard(s), exec={exec_ms:.1}ms, prove_wall={prove_wall_s:.2}s",
+      );
+      hop_shards.push(next_shards);
+      cur_proof = wrapped;
+      cur_claims_bytes = expected_aggr_claims_bytes.clone();
+      hops_used = hop;
+      if next_shards <= 1 {
+        break;
+      }
+    }
+
+    validate_root_shrink_final(hops_used, cur_proof.shards)?;
+    let envelope_bytes =
+      self.encode_root_v7_envelope(root_claim_bytes, &cur_proof)?;
+    Ok(RootShrinkOutcome {
+      proof: cur_proof,
+      claims_bytes: cur_claims_bytes,
+      envelope_bytes,
+      hop_shards,
+      wall_s: t_total.elapsed().as_secs_f64(),
+    })
+  }
+
   /// Wrap a verified Protocol `v7` (`F9 00`) root proof into:
   /// 1. an optional hiding Protocol `v7-zk` (`F9 02`) outer wrap (when
   ///    `config.mode == ProtocolMode::V7Zk`), and
   /// 2. an optional cryptographically bound Option D2 (`WHIR-in-WHIR`,
   ///    `WhirEnvelopeHeaderV2`, `F9 04` `< 512,000 B` / `F9 05` `< 560,000 B`)
-  ///    terminal root proof (when `config.terminal_whir.is_some()`).
+  ///    terminal root proof (when `config.terminal_whir.is_some()`), shrinking
+  ///    multi-shard roots down to a single shard (`Shard1`, `m=24 -> m=23`)
+  ///    fail-closed before entering `CertiWHIR`.
   pub fn wrap_root_terminal(
     &self,
     lane: &V7Lane,
@@ -6280,6 +6463,24 @@ impl FormalV7 {
     }
 
     let whir_proof = if let Some(whir_cfg) = &self.config.terminal_whir {
+      let shrunk_opt = if root_proof.shards > 1 || root_proof.kind != ChildKind::Aggr {
+        Some(self.shrink_root_to_single_shard(
+          lane,
+          root_claim_bytes,
+          root_proof,
+          root_claims_bytes,
+        )?)
+      } else {
+        None
+      };
+      let (whir_raw_bytes, whir_claims_bytes, whir_shards) = match &shrunk_opt {
+        Some(shrunk) => (
+          shrunk.proof.raw_bytes()?,
+          shrunk.claims_bytes.as_slice(),
+          shrunk.proof.shards,
+        ),
+        None => (raw_root_bytes, root_claims_bytes, root_proof.shards),
+      };
       self.release_device_memory(lane);
       let mut cfg = whir_cfg.clone();
       if matches!(cfg.device, WhirDevice::Cuda(_)) {
@@ -6290,9 +6491,9 @@ impl FormalV7 {
       Some(prove_bound_root_d2(
         &cfg,
         self.aggr_vk(),
-        root_claims_bytes,
-        raw_root_bytes,
-        root_proof.shards,
+        whir_claims_bytes,
+        whir_raw_bytes,
+        whir_shards,
         self.config.zk_seed.as_deref(),
         false,
       )?)
@@ -6301,6 +6502,54 @@ impl FormalV7 {
     };
     Ok((zk_envelope, whir_proof))
   }
+}
+
+/// Maximum unary `aggregation-v7` shrink hops allowed to reduce a multi-shard
+/// root proof down to a single trace shard (`18 -> 4 -> 1`) prior to Option D2
+/// `CertiWHIR`.
+pub const MAX_ROOT_SHRINK_HOPS: usize = 4;
+/// Maximum trace shard count supported by `Hop3Tier::select_for_shards`.
+pub const MAX_WHIR_HOP3_SHARDS: usize = 8;
+
+/// Outcome of [`FormalV7::shrink_root_to_single_shard`].
+#[derive(Clone, Debug)]
+pub struct RootShrinkOutcome {
+  pub proof: V7FormalProof,
+  pub claims_bytes: Vec<u8>,
+  pub envelope_bytes: Option<Vec<u8>>,
+  pub hop_shards: Vec<usize>,
+  pub wall_s: f64,
+}
+
+/// Fail-closed progress check for one unary root shrink hop.
+pub fn validate_root_shrink_progress(
+  hop: usize,
+  prev_is_aggr: bool,
+  prev_shards: usize,
+  next_shards: usize,
+) -> Result<(), String> {
+  if next_shards == 0 {
+    return Err(format!("unary root shrink hop {hop} returned 0 trace shards"));
+  }
+  if prev_is_aggr && next_shards >= prev_shards {
+    return Err(format!(
+      "unary root shrink hop {hop} failed to reduce trace shards ({prev_shards} -> {next_shards})"
+    ));
+  }
+  Ok(())
+}
+
+/// Fail-closed post-loop bound check after unary root shrinking.
+pub fn validate_root_shrink_final(
+  hops_used: usize,
+  final_shards: usize,
+) -> Result<(), String> {
+  if final_shards == 0 || final_shards > MAX_WHIR_HOP3_SHARDS {
+    return Err(format!(
+      "unary root shrink failed to reach <= {MAX_WHIR_HOP3_SHARDS} trace shards within {MAX_ROOT_SHRINK_HOPS} hops (hops={hops_used}, remaining={final_shards})"
+    ));
+  }
+  Ok(())
 }
 
 impl Identity for FormalV7 {
@@ -9960,6 +10209,25 @@ mod tests {
       dropper.defer(vec![0u8; 1024]);
     }
     drop(dropper);
+  }
+
+  #[test]
+  fn root_shrink_validation_fails_closed_on_non_reducing_or_oversized_roots() {
+    // Valid 18 -> 4 -> 1 shrink trajectory passes every guard.
+    assert!(validate_root_shrink_progress(1, true, 18, 4).is_ok());
+    assert!(validate_root_shrink_progress(2, true, 4, 1).is_ok());
+    assert!(validate_root_shrink_final(2, 1).is_ok());
+    assert!(validate_root_shrink_final(4, 8).is_ok());
+    // Leaf -> Aggr initial wrap may keep 1 -> 1.
+    assert!(validate_root_shrink_progress(1, false, 1, 1).is_ok());
+    // Non-reducing or growing Aggr -> Aggr hop MUST fail closed.
+    assert!(validate_root_shrink_progress(1, true, 4, 4).is_err());
+    assert!(validate_root_shrink_progress(1, true, 4, 5).is_err());
+    assert!(validate_root_shrink_progress(1, true, 4, 0).is_err());
+    // Final shard count 0 or > 8 MUST fail closed.
+    assert!(validate_root_shrink_final(4, 0).is_err());
+    assert!(validate_root_shrink_final(4, 9).is_err());
+    assert!(validate_root_shrink_final(4, 18).is_err());
   }
 
   #[test]

@@ -1803,13 +1803,25 @@ mod tests {
         )
         .is_err()
     );
+    assert!(
+      sys7zk
+        .prove_record(
+          &record,
+          "cube_plus_one",
+          &args,
+          &record.output,
+          Some(&[0x3Cu8; 32]),
+        )
+        .is_err()
+    );
+    let test_seed: [u8; 32] = std::array::from_fn(|i| 0x3Cu8.wrapping_add(i as u8));
     let proven7zk = sys7zk
       .prove_record(
         &record,
         "cube_plus_one",
         &args,
         &record.output,
-        Some(&[0x3Cu8; 32]),
+        Some(&test_seed),
       )
       .expect("prove v7-zk");
     assert_eq!(proven7zk.mode, ProtocolMode::V7Zk);

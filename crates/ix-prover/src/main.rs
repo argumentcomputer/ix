@@ -540,6 +540,9 @@ fn main() {
       e2e_prove::run_subtree_prove(args.into_iter().skip(2))
     },
     Some("e2e-prove") => e2e_prove::run_e2e_prove(args.into_iter().skip(2)),
+    Some("v7-shrink-whir") => {
+      e2e_prove::run_v7_shrink_whir(args.into_iter().skip(2))
+    },
     Some("bench-v7") => e2e_prove::run_bench_v7(args.into_iter().skip(2)),
     Some("bench-v6-v7") => e2e_prove::run_bench_v6_v7(args.into_iter().skip(2)),
     Some("v7-vk") => v7_vk_cmd(args.into_iter().skip(2)),
