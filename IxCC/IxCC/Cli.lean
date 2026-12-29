@@ -131,6 +131,8 @@ structure Options where
   unsafeUnverifiedExternFfi : Bool := false
   ixosFuel : Bool := false
   ixosSlab : Bool := false
+  cacheDir : Option FilePath := none
+  noCache : Bool := false
   kernel : List (Ix.Kernel.Host.Setting × String) := []
   deriving Inhabited
 
@@ -140,7 +142,7 @@ def usage : String :=
     "  ixcc compile CLOSURE.ixe [--root NAME|ADDR|NAME=ADDR]... -o OUT.o",
     "      [--rc auto|on] [--no-opt] [--certified|--grounded|--uncertified|--replay-only]",
     "      [--isa base|modern|avx512] [--extern-ffi FILE.ixffi]... [--cert FILE] [--emit-cert FILE]",
-    "      [--dump-ir natcells] [--stats]",
+    "      [--cache-dir DIR | --no-cache] [--dump-ir natcells] [--stats]",
     "      [--exe FILE [--no-embed-cert] [--stdin] [--stack BYTES] [--region BYTES]]",
     "  ixcc check-cert CLOSURE.ixe [--root NAME|ADDR|NAME=ADDR]... --cert FILE",
     "      [--stdin] [--isa base|modern|avx512] [--extern-ffi FILE.ixffi]... [-o OUT.o] [--stats]",
@@ -170,6 +172,10 @@ def usage : String :=
     "  ixcc thread-exe --obj WORKER.o -o OUT.elf [--root NAME] [--arity 2..5] [--reduce sum|xor]",
     "      [--threads 1..64] [--stack BYTES] [--region BYTES] [--shared-input FILE]",
     "  ixcc thread-exe verify OUT.elf [--stats]",
+    "  --dump-ir natcells prints the cells layout diagnostics.",
+    "incremental cache (producer-only on compile; strictly refused on verify-exe and check-cert):",
+    "  --cache-dir DIR enables content-addressed B2M16 per-function caching (bit-identical .o);",
+    "  --no-cache disables disk caching explicitly (default when --cache-dir is omitted).",
     "outputs (-o, --exe, --emit-cert) are written together once everything is computed;",
     "      a failed run writes none and leaves pre-existing files untouched.",
     "kernel limits: --max-records N --max-blobs N --max-total-bytes N --max-record-bytes N",
@@ -227,6 +233,8 @@ def parseRest (o : Options) : List String → Except String Options
     if l == "natcells" then parseRest { o with dumps := l :: o.dumps } rest
     else throw s!"unknown IR level {l} (supported: natcells)"
   | "--stats" :: rest => parseRest { o with stats := true } rest
+  | "--cache-dir" :: d :: rest => parseRest { o with cacheDir := some d } rest
+  | "--no-cache" :: rest => parseRest { o with noCache := true } rest
   | "--ixos-fuel" :: rest => parseRest { o with ixosFuel := true } rest
   | "--ixos-slab" :: rest => parseRest { o with ixosSlab := true } rest
   | "--ixos" :: rest => parseRest { o with ixosFuel := true, ixosSlab := true } rest
@@ -364,6 +372,12 @@ def validateClosureOptions (cmd : Command) (o : Options) : Except String Options
   if (o.ixosFuel || o.ixosSlab) && (cmd != .compile || o.out.isNone) then
     throw "--ixos-fuel/--ixos-slab/--ixos apply only to compile -o OUT.o"
   if o.cert.isSome && o.rcExplicit then throw "cannot combine --rc with --cert"
+  if cmd == .checkCert && (o.cacheDir.isSome || o.noCache) then
+    throw "--cache-dir and --no-cache are refused by check-cert (verification never reads any disk cache)"
+  if o.cacheDir.isSome && o.noCache then
+    throw "cannot combine --cache-dir with --no-cache"
+  if o.cacheDir.isSome && o.cert.isSome then
+    throw "cannot combine --cache-dir with --cert (certificate replay never reads any disk cache)"
   if cmd == .checkCert && o.cert.isNone then throw "check-cert needs --cert"
   if let some why := outputClash o then throw why
   pure o
@@ -381,6 +395,8 @@ def validateVerifyExeOptions (o : Options) : Except String Options := do
   if o.unsafeUnverifiedExternFfi then
     throw "--unsafe-unverified-extern-ffi is refused by verify-exe; verify arbitrary external \
       .ixffi STARK proofs via IxCCArgument.AccFfi.verifyAccFfiProduction"
+  if o.cacheDir.isSome || o.noCache then
+    throw "--cache-dir and --no-cache are refused by verify-exe (verification never reads any disk cache)"
   if o.out.isSome || o.exe.isSome || o.emitCert.isSome || o.signatures.isSome ||
       !o.dumps.isEmpty || o.rcExplicit || o.optExplicit || o.ixosFuel || o.ixosSlab ||
       o.stdin || o.stream || o.packedExports || o.maxInput.isSome || o.embedCert || o.noEmbedCert then
@@ -1207,8 +1223,100 @@ def verifyPlan (o : Options) (limits : Ix.Kernel.Admission.Limits) : ExceptT Fai
     out := out.push s!"time: read {tRead} ms, ingress {tIngress} ms, verify {tVerify} ms"
   return { stdout := out }
 
+/-- Untrusted producer-side incremental certificate builder for certified `compile --cache-dir`:
+accelerates per-function `Select` + `Alloc` + `Stacking` via `Incremental.PerFunc.runBackendPerFuncCached`,
+encodes the candidate `CellsCert`/`CellsOptCert`, and hands it off to the 100% uncached trusted
+replay checker (`compileCellsCertifiedCore` → `RcReplay.run*CellsWithExterns`). Zero TCB expansion. -/
+private def produceCellsCertBytesCached (o : Options) (cfgStart : Config) (inp : Input)
+    (cacheCfg : Incremental.Store.CacheConfig) (workers : Nat)
+    (externTable : X86.ExternTable) (addrNames : Std.HashMap Ixon.Address (List String)) :
+    ExceptT Err IO (ByteArray × Incremental.Store.CacheStats) := do
+  let tFront0 ← IO.monoMsNow
+  let (_, cfg', front, pl) ← ExceptT.mk (IO.lazyPure fun _ => do
+    let (lib, cfg', front) ← Recheck.NatCells.cellsFront cfgStart inp
+    let pl ← RcReplay.produceCellsLowered cfg' front lib.entries lib.nUser lib.diags {}
+    pure (lib, cfg', front, pl))
+  let frontMs := (← IO.monoMsNow) - tFront0
+  let layout : Cfg.Rc.Native.Layout :=
+    ⟨pl.cfg.base.size, pl.cfg.base.ctors.filter (fun c => c.arity > 0)⟩
+  let flags : Incremental.Key.CompileFlags :=
+    { isa := cfg'.isa
+      opt := o.opt
+      allowRbp := cfg'.env.allowRbp
+      packedExports := false
+      natCells := true
+      relaxShort := true
+      alignLoops := true
+      externsEnabled := !externTable.isEmpty }
+  let tBack0 ← IO.monoMsNow
+  if o.opt then
+    let preLir := Recheck.NatCells.stubCellsProgram pl.lowered.runtime.program
+    let (optLir, optTrace) := Lir.Opt.runTraced preLir
+      (Recheck.OptReplay.optDeny cfg' pl.cfg.base preLir)
+    let (compactLir, gcMap) := Lir.Gc.compactExports optLir
+    let reps := Lir.Gc.remapReps gcMap (Recheck.NatCells.cellsReps pl.lowered)
+    let rcEnv := Recheck.OptReplay.remapXlEnv gcMap (layout.arrEnv cfg'.env)
+    let extCtx? : Option Incremental.PerFunc.ExternLowerCtx :=
+      if externTable.isEmpty then none
+      else some { externTable, src := front.src, fir := pl.fir, gcMap, addrNames }
+    let be ← ExceptT.mk <| do
+      match ← Incremental.PerFunc.runBackendPerFuncCached (some cacheCfg) flags workers cfg'.isa
+          rcEnv compactLir extCtx? with
+      | .ok r => pure (.ok r)
+      | .error e => pure (.error (Incremental.Driver.recheckErrOfFunc e))
+    let tLay0 ← IO.monoMsNow
+    let stacked ← lift fun _ =>
+      (Xv.Stacking.run be.lprogram be.frames reps rcEnv).mapError (Err.ofBackend ∘ .stacking)
+    let order := X86.Layout.Order.produce (X86.Layout.tunnel stacked.program) stacked.shape
+    let base : Recheck.Cert :=
+      { table := front.tableCert, relevance := front.relevance, mid := front.mid,
+        alloc := be.allocOuts, frames := be.frames, order, allowRbp := cfg'.env.allowRbp }
+    let cert : RcReplay.CellsOptCert := { cells := { base, own := pl.ownP }, trace := optTrace }
+    let tNow ← IO.monoMsNow
+    let stats : Incremental.Store.CacheStats :=
+      { xvSelect := be.selectStats
+        xvAllocStack := be.allocStackStats
+        backendCombined := be.combinedStats
+        frontMs
+        layFinishMs := tNow - tLay0
+        totalMs := frontMs + (tNow - tBack0) }
+    pure (RcReplay.encodeCellsOpt cert, stats)
+  else
+    let reps := Recheck.NatCells.cellsReps pl.lowered
+    let rcEnv := layout.arrEnv cfg'.env
+    let gcMap := ((List.range pl.lowered.runtime.program.funcs.size).map some).toArray
+    let extCtx? : Option Incremental.PerFunc.ExternLowerCtx :=
+      if externTable.isEmpty then none
+      else some { externTable, src := front.src, fir := pl.fir, gcMap, addrNames }
+    let be ← ExceptT.mk <| do
+      match ← Incremental.PerFunc.runBackendPerFuncCached (some cacheCfg) flags workers cfg'.isa
+          rcEnv pl.lowered.runtime.program extCtx? with
+      | .ok r => pure (.ok r)
+      | .error e => pure (.error (Incremental.Driver.recheckErrOfFunc e))
+    let tLay0 ← IO.monoMsNow
+    let stacked ← lift fun _ =>
+      (Xv.Stacking.run be.lprogram be.frames reps rcEnv).mapError (Err.ofBackend ∘ .stacking)
+    let order := X86.Layout.Order.produce (X86.Layout.tunnel stacked.program) stacked.shape
+    let base : Recheck.Cert :=
+      { table := front.tableCert, relevance := front.relevance, mid := front.mid,
+        alloc := be.allocOuts, frames := be.frames, order, allowRbp := cfg'.env.allowRbp }
+    let cert : RcReplay.CellsCert := { base, own := pl.ownP }
+    let tNow ← IO.monoMsNow
+    let stats : Incremental.Store.CacheStats :=
+      { xvSelect := be.selectStats
+        xvAllocStack := be.allocStackStats
+        backendCombined := be.combinedStats
+        frontMs
+        layFinishMs := tNow - tLay0
+        totalMs := frontMs + (tNow - tBack0) }
+    pure (RcReplay.encodeCells cert, stats)
+
 /-- `compile` and `check-cert` on the unified counted-cells backend. -/
 def compilePlan (o : Options) (limits : Ix.Kernel.Admission.Limits) : ExceptT Failure IO Plan := do
+  let cacheCfg? : Option Incremental.Store.CacheConfig :=
+    if o.command == "compile" && !o.noCache then
+      o.cacheDir.map fun dir => { dir }
+    else none
   if o.noEmbedCert then
     IO.eprintln "ixcc: note: --no-embed-cert: the executable carries no certificate and no \
       end-to-end claim"
@@ -1311,9 +1419,17 @@ def compilePlan (o : Options) (limits : Ix.Kernel.Admission.Limits) : ExceptT Fa
                           message := "uncertified staging route checks no definition \
           assertions (@[no_rc], @[no_alloc], @[in_place], @[unboxed]); omit --no-embed-cert \
           or pass --emit-cert / --grounded to check assertions" }
-    let p ← phase .declined (lift fun _ => withRetry cfg fun cfg =>
-      Recheck.NatCells.produceObject cfg inp o.packedExports (limits.workers.getD 1)
-        externTable addrNames)
+    let (p, cacheStats?) ← match cacheCfg? with
+      | some cacheCfg =>
+          let (prod, st) ← phase .declined (withRetry cfg fun cfg =>
+            Recheck.NatCells.produceObjectCached cfg inp (some cacheCfg) o.packedExports
+              (limits.workers.getD 1) externTable addrNames)
+          pure (prod, some st)
+      | none =>
+          let (prod, st) ← phase .declined (withRetry cfg fun cfg =>
+            Recheck.NatCells.produceObjectCached cfg inp none o.packedExports
+              (limits.workers.getD 1) externTable addrNames)
+          pure (prod, if o.stats then some st else none)
     let mut outputs : Array Output := #[]
     let mut stdout : Array String := unsafeBanner ++ #["certification: none (uncertified staging route; \
       no certificate, no replay)"]
@@ -1338,13 +1454,33 @@ def compilePlan (o : Options) (limits : Ix.Kernel.Admission.Limits) : ExceptT Fa
       let bytes ← phase .declined (lift fun _ => Recheck.NatCells.buildExe p o.layout)
       outputs := outputs.push { path := f, bytes, executable := true }
     stdout := stdout.push (requiresLine p.backend.program)
+    if o.stats then
+      if let some st := cacheStats? then
+        stdout := stdout ++ st.renderLines
     return { outputs, stdout }
   let certBytes? ← match o.cert with
     | some f => some <$> phase .usage (readBin f)
     | none => pure none
   let failKind := if o.cert.isSome then Outcome.rejected else Outcome.declined
+  let (certBytesForCore?, certCacheStats?) ← match certBytes?, cacheCfg? with
+    | none, some cacheCfg =>
+        if !o.stdin then
+          let groundedExe :=
+            o.command == "compile" && o.effectiveCertLevel == .grounded && o.embedCert && o.exe.isSome
+          let cfgStart :=
+            if groundedExe then
+              { Config.forInput { names := certRoots } inp with
+                isa := some (o.isa.getD .base), requireIsa := o.isa }
+            else cfg
+          let (cb, st) ← phase .declined (withRetry cfgStart fun cfgAttempt =>
+            produceCellsCertBytesCached o cfgAttempt inp cacheCfg (limits.workers.getD 1)
+              externTable addrNames)
+          pure (some cb, some st)
+        else
+          pure (none, none)
+    | _, _ => pure (certBytes?, none)
   let (certBytes, art, exeBytes?, isOpt, claim?, abi?, directStatus?) ← phase failKind (lift fun _ =>
-    compileCellsCertifiedCore o cfg inp certBytes? bytes eqBytes certRoots limits externTable)
+    compileCellsCertifiedCore o cfg inp certBytesForCore? bytes eqBytes certRoots limits externTable)
   let mut outputs : Array Output := #[]
   let mut ixosLines : Array String := #[]
   if let some f := o.emitCert then outputs := outputs.push { path := f, bytes := certBytes }
@@ -1392,6 +1528,9 @@ def compilePlan (o : Options) (limits : Ix.Kernel.Admission.Limits) : ExceptT Fa
         checkCanonicalRelevance, and NatLib gates); for grounded verification run: \
         ixcc verify-exe FILE --expect-target ADDR --expect-env ADDR"
   stdout := stdout.push (requiresLine art.backend.program)
+  if o.stats then
+    if let some st := certCacheStats? then
+      stdout := stdout ++ st.renderLines
   return { outputs, stdout }
 
 /-- Dispatch a parsed core `Command` to its plan builder. -/

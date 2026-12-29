@@ -7,6 +7,7 @@ import IxCC.X86.Exe.ValidateK
 import IxCC.X86.Exe.CellsCode
 import IxCC.CompileClaim
 import IxCC.Xv.ExternLower
+import IxCC.Incremental.Driver
 
 /-! # The uncertified big-`Nat` route (`IxCC.Recheck.NatCells`)
 
@@ -209,5 +210,84 @@ def produceObject (cfg : Config) (inp : Recheck.Input) (packedExports : Bool := 
     let rows := (List.range front.src.roots.length).zip
       (front.src.roots.zip (candidate.base.exports.zip lowered.runtime.roots))
     pure { backend, src := front.src, roots := Recheck.rootsOf cfg front.src candidate.base lowered.runtime rows }
+
+/-- Incremental producer-cached variant of `produceObject`: runs the exact same front end,
+`Box`, plain-RC ownership, and lowering as `produceObject`, then accelerates per-function
+`Lir.Opt` and back-end (`Select` + `Alloc` + `Stacking`) via the content-addressed `B2M16`
+disk cache (`IxCC.Incremental.Driver.finishLoweredCached`). Produces 100% bit-for-bit identical
+`.o` bytes to `produceObject` across cold, warm, and incrementally edited builds.
+
+**Producer-only:** never invoked on any verification or certificate-replay path. -/
+def produceObjectCached (cfg : Config) (inp : Recheck.Input)
+    (cache? : Option Incremental.Store.CacheConfig)
+    (packedExports : Bool := false)
+    (workers : Nat := 1)
+    (externTable : X86.ExternTable := .empty)
+    (addrNames : Std.HashMap Ixon.Address (List String) := {}) :
+    ExceptT Err IO (Produced × Incremental.Store.CacheStats) := do
+  let tFront0 ← IO.monoMsNow
+  let (cfg', front, candidate, lowered) ← ExceptT.mk (IO.lazyPure fun _ => do
+    let (lib, cfg', front) ← cellsFront cfg inp
+    let (rootParams, seedDyns) :=
+      if packedExports then
+        Fir.ShapeInfer.inferPackedExportParams (Own.Plain.plainLowerFir front.firRawOpt)
+      else (.leaf, [])
+    let expParams := Cfg.Rc.Raw.exportParamsOfMap rootParams
+    let boxed :=
+      if packedExports then Cfg.Rc.NatCells.Box.runWith expParams rootParams seedDyns front.firRawOpt
+      else Cfg.Rc.NatCells.Box.run front.firRawOpt
+    let front := { front with firRawOpt := boxed, fir := Own.Plain.plainLowerFir boxed }
+    (Own.Plain.Certificate.checkParamTotal Anf.maxParamTotal front.fir).mapError fun message =>
+      { stage := .cert, code := "own.plain", message }
+    (Own.Plain.writtenHonouredE front.enrichedFir .leaf .leaf).mapError fun message =>
+      { stage := .cert, code := "assert.contract.written", message }
+    let bodies := Own.Plain.Live.liveMap front.enrichedFir true
+    let ownP := Own.Plain.Certificate.proposalNatCells front.fir bodies .leaf .leaf
+    RcReplay.checkProposalFits ownP
+    let admittedOwn ← (Own.Plain.Certificate.admitNatCells front.fir ownP).mapError fun message =>
+      { stage := .cert, code := "own.plain", message }
+    let some candidate := Cfg.Rc.generate front.fir admittedOwn.bodies |
+      throw { stage := .rt, code := "rc.cfg", message := "ownership candidate lowering declined" }
+    unless Cfg.Rc.checkScopedProgramN true front.fir admittedOwn.bodies candidate admittedOwn.borrows
+        admittedOwn.uniqs do
+      throw { stage := .rt, code := "rc.scope", message := "scoped dense-source RC gate refused" }
+    if !(Rt.lowerStrs candidate.base).isEmpty then
+      throw { stage := .rt, code := "rt.string",
+              message := "surviving string literal on the plain-RC path" }
+    let slow ← NatLib.slowChecked front.fir lib.entries lib.nUser lib.diags
+    let lowered ←
+      (if packedExports then
+        Cfg.Rc.ArrayInline.lowerPublicWith expParams rootParams seedDyns { names := cfg'.names }
+          front.fir admittedOwn.bodies candidate admittedOwn.borrows admittedOwn.uniqs {}
+          (slow := slow)
+      else
+        Cfg.Rc.ArrayInline.lowerPublic { names := cfg'.names } front.fir admittedOwn.bodies
+          candidate admittedOwn.borrows admittedOwn.uniqs {} (natCells := true)
+          (slow := slow)).mapError fun message =>
+      { stage := .rt, code := "rc.lower", message }
+    pure (cfg', front, candidate, lowered))
+  let frontMs := (← IO.monoMsNow) - tFront0
+  let layout : Cfg.Rc.Native.Layout :=
+    ⟨candidate.base.size, candidate.base.ctors.filter (fun c => c.arity > 0)⟩
+  let rawEnv : Xv.Xl.Env := { layout.arrEnv cfg'.env with allowRbp := cfg'.env.allowRbp }
+  let provenance := cfg'.provenance.getD
+    (.ixir1Policy ((front.src.roots.head?.map (·.1)).getD default) 3 Recheck.optPassPolicy)
+  let flags : Incremental.Key.CompileFlags :=
+    { isa := cfg'.isa
+      opt := true
+      allowRbp := cfg'.env.allowRbp
+      packedExports
+      natCells := true
+      relaxShort := true
+      alignLoops := true
+      externsEnabled := !externTable.isEmpty }
+  let (backend, stats) ← ExceptT.mk <|
+    Incremental.Driver.finishLoweredCached cache? flags workers cfg'.isa rawEnv lowered
+      (cellsReps lowered) provenance externTable front.src front.fir addrNames frontMs
+  let rows := (List.range front.src.roots.length).zip
+    (front.src.roots.zip (candidate.base.exports.zip lowered.runtime.roots))
+  let prod : Produced :=
+    { backend, src := front.src, roots := Recheck.rootsOf cfg' front.src candidate.base lowered.runtime rows }
+  pure (prod, stats)
 
 end IxCC.Recheck.NatCells
