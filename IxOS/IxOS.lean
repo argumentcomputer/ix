@@ -63,6 +63,9 @@ import IxOS.Json
 import IxOS.JsonProof
 import IxOS.PreIxon
 import IxOS.PreIxonProof
+import IxOS.IxStoreCore
+import IxOS.IxStoreProof
+import IxOS.IxStore
 import IxOS.AgentEdit
 import IxOS.AgentProto
 import IxOS.Agent

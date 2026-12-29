@@ -502,6 +502,24 @@ def storeDemoClientAddr : Hash256 :=
 def memFsDemoClientAddr : Hash256 :=
   Hash256.mk8 0x00000000 0x0000f500 0x00000000 0x00000000 0x00000000 0x00000000 0x00000000 0x0000000b
 
+/-- Real α-invariant 256-bit prefix of Ix 0.6 B2M16 hash of `IxOS.IxStoreCore.IxStoreReq`:
+`ffd05bbf29d658008b62b2facb14fc02c5f777ea9017d70187ce06079ed21c4f`. -/
+def ixStoreReqHash : Hash256 :=
+  Hash256.mk8 0xffd05bbf 0x29d65800 0x8b62b2fa 0xcb14fc02 0xc5f777ea 0x9017d701 0x87ce0607 0x9ed21c4f
+
+/-- Real α-invariant 256-bit prefix of Ix 0.6 B2M16 hash of `IxOS.IxStoreCore.IxStoreResp`:
+`81f12e55d26539de4d9238f01b52916df40d95efa2a60ea2b95433e25daad0d6`. -/
+def ixStoreRespHash : Hash256 :=
+  Hash256.mk8 0x81f12e55 0xd26539de 0x4d9238f0 0x1b52916d 0xf40d95ef 0xa2a60ea2 0xb95433e2 0x5daad0d6
+
+/-- Well-known entrypoint address for the 100% pure-Ix JJ-like `PreIxon` `IxStore` SIP. -/
+def ixStoreAddr : Hash256 :=
+  Hash256.mk8 0x00000000 0x0000f500 0x00000000 0x00000000 0x00000000 0x00000000 0x00000000 0x0000000c
+
+/-- Well-known entrypoint address for the pure-Ix `IxStore` E2E test client actor. -/
+def ixStoreDemoClientAddr : Hash256 :=
+  Hash256.mk8 0x00000000 0x0000f500 0x00000000 0x00000000 0x00000000 0x00000000 0x00000000 0x0000000d
+
 /-! ### Networking Service & App Entrypoint Hashes (`0x0000a801` / `0x0000a802`) -/
 
 def ixNetHttpClientAddr : Hash256 :=
