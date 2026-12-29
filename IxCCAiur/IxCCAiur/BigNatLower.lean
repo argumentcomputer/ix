@@ -246,32 +246,11 @@ private def dataCanReachFast (adj : Array (Array Nat)) (start target : Nat) : Bo
           stack := next :: stack
   return false
 
-private def dataWordWidthAuxFast (env : FastRepEnv) (ptrDataArr : Array Bool) :
-    Nat → Std.HashSet Nat → Nat → Nat
-  | 0, _, _ => 1
-  | fuel + 1, seen, d =>
-    if seen.contains d || ptrDataArr.getD d false then 1
-    else match env.datasArr[d]? with
-    | none => 1
-    | some D =>
-      let seen' := seen.insert d
-      let tagW := if D.ctors.length ≤ 1 then 0 else 1
-      let maxArm := D.ctors.foldl (init := 0) fun acc (_, fl) =>
-        if acc > 12 then acc
-        else
-          let armW := fl.foldl (init := 0) fun s sh =>
-            if s > 12 then s
-            else
-              let fw := match env.repOf sh with
-                | .irr => 0
-                | .nat _ | .w8 | .w16 | .enum _ => 1
-                | .obj => 13
-                | .w32 => 4
-                | .w64 => 8
-                | .data d' => dataWordWidthAuxFast env ptrDataArr fuel seen' d'
-              s + fw
-          max acc armW
-      tagW + maxArm
+private def fieldBoxThreshFast (nCtors : Nat) : Nat :=
+  if nCtors ≥ 6 then 1
+  else if nCtors ≥ 4 then 2
+  else if nCtors ≥ 2 then 4
+  else 0
 
 private def isIntrinsicListDeclFast (env : FastRepEnv) (d : Nat)
     (D : IxCC.Shape.DataDecl CtorKey) : Bool :=
@@ -302,33 +281,6 @@ private def isIntrinsicDigestDeclFast (env : FastRepEnv)
       | _ => false
   | _ => false
 
-private def postCyclicWidthAuxFast (env : FastRepEnv) (cyclicPtrArr : Array Bool) :
-    Nat → Std.HashSet Nat → Nat → Nat
-  | 0, _, _ => 1
-  | fuel + 1, seen, d =>
-    if seen.contains d || cyclicPtrArr.getD d false then 1
-    else match env.datasArr[d]? with
-    | none => 1
-    | some D =>
-      let seen' := seen.insert d
-      let tagW := if D.ctors.length ≤ 1 then 0 else 1
-      let maxArm := D.ctors.foldl (init := 0) fun acc (_, fl) =>
-        if acc > 12 then acc
-        else
-          let armW := fl.foldl (init := 0) fun s sh =>
-            if s > 12 then s
-            else
-              let fw := match env.repOf sh with
-                | .irr => 0
-                | .nat _ | .w8 | .w16 | .enum _ => 1
-                | .obj => 13
-                | .w32 => 4
-                | .w64 => 8
-                | .data d' => postCyclicWidthAuxFast env cyclicPtrArr fuel seen' d'
-              s + fw
-          max acc armW
-      tagW + maxArm
-
 private def dataHasPtrFieldAuxFast (env : FastRepEnv) (cyclicPtrArr : Array Bool) :
     Nat → Std.HashSet Nat → Nat → Bool
   | 0, _, _ => false
@@ -345,6 +297,58 @@ private def dataHasPtrFieldAuxFast (env : FastRepEnv) (cyclicPtrArr : Array Bool
           | .data d' => cyclicPtrArr.getD d' false || dataHasPtrFieldAuxFast env cyclicPtrArr fuel seen' d'
           | _ => false
 
+private def dataLayoutAuxFast (env : FastRepEnv) (dataAdj : Array (Array Nat))
+    (enumWidthMap : Std.HashMap IxCC.Src.CId Nat)
+    (exportDataSet : Std.HashSet Nat) (cyclicArr cyclicPtrArr : Array Bool)
+    (paramFunCounts dataOwnerCounts : Array Nat) :
+    Nat → Std.HashSet Nat → Nat → Bool × Nat
+  | 0, _, _ => (false, 1)
+  | fuel + 1, seen, d =>
+    if !env.validDataArr.getD d false then (false, 1)
+    else if cyclicPtrArr.getD d false then (true, 1)
+    else if seen.contains d then (false, 1)
+    else match env.datasArr[d]? with
+    | none => (false, 1)
+    | some D =>
+      let seen' := seen.insert d
+      let nCtors := D.ctors.length
+      let tagW := if nCtors ≤ 1 then 0 else 1
+      let thresh := fieldBoxThreshFast nCtors
+      let maxArm := D.ctors.foldl (init := 0) fun acc (_, fl) =>
+        if acc > 12 then acc
+        else
+          let armW := fl.foldl (init := 0) fun s sh =>
+            if s > 12 then s
+            else
+              let fw := match env.repOf sh with
+                | .irr => 0
+                | .nat _ | .w8 | .w16 => 1
+                | .enum ind => enumWidthMap.getD ind 0
+                | .obj => 13
+                | .w32 => 4
+                | .w64 => 8
+                | .data d' =>
+                  if dataCanReachFast dataAdj d' d then 1
+                  else
+                    let (cPtr, cW) := dataLayoutAuxFast env dataAdj enumWidthMap exportDataSet
+                      cyclicArr cyclicPtrArr paramFunCounts dataOwnerCounts fuel seen' d'
+                    if cPtr || (thresh > 0 && cW > thresh) then 1 else cW
+              s + fw
+          max acc armW
+      let w : Nat := tagW + maxArm
+      let isPtr :=
+        if exportDataSet.contains d || isIntrinsicListDeclFast env d D ||
+            isIntrinsicDigestDeclFast env D then false
+        else if cyclicArr.getD d false then true
+        else if nCtors ≥ 2 then decide (w > 3)
+        else
+          dataHasPtrFieldAuxFast env cyclicPtrArr 4 {} d &&
+            (decide (w ≥ 5) ||
+              (decide (w ≥ 3) &&
+                (decide (paramFunCounts.getD d 0 > 8) ||
+                  decide (dataOwnerCounts.getD d 0 > 0))))
+      (isPtr, w)
+
 def buildFastRepEnv (P : Program) (cert : ShapeCert) (feat : Features) : FastRepEnv := Id.run do
   let mut ctorSrcMap : Std.HashMap IxCC.Src.CId (Nat × Lam.CtorInfo) := {}
   for (e, idx) in P.ctors.zipIdx do
@@ -352,7 +356,10 @@ def buildFastRepEnv (P : Program) (cert : ShapeCert) (feat : Features) : FastRep
       if !ctorSrcMap.contains cid then
         ctorSrcMap := ctorSrcMap.insert cid (idx, e)
   let mut validEnumSet : Std.HashSet IxCC.Src.CId := {}
+  let mut enumWidthMap : Std.HashMap IxCC.Src.CId Nat := {}
   for (ind, ks) in cert.enums do
+    if !enumWidthMap.contains ind then
+      enumWidthMap := enumWidthMap.insert ind (if ks.length ≤ 1 then 0 else 1)
     let ok := !ks.isEmpty && ks.all fun k =>
       match k with
       | .src cid => match ctorSrcMap[cid]? with | some (_, e) => e.arity == 0 | none => false
@@ -366,15 +373,23 @@ def buildFastRepEnv (P : Program) (cert : ShapeCert) (feat : Features) : FastRep
       | .src cid => match ctorSrcMap[cid]? with | some (_, e) => e.arity == fl.length | none => false
       | _ => match Lower.ctorEntry? P k with | some (_, e) => e.arity == fl.length | none => false
   let baseEnv : FastRepEnv := { feat, datasArr, validDataArr, validEnumSet, ctorSrcMap }
+  if datasArr.isEmpty then
+    return baseEnv
   let mut datasHasW32 := false
   let mut dataAdj : Array (Array Nat) := Array.emptyWithCapacity datasArr.size
+  let mut dataOwnerCounts : Array Nat := Array.replicate datasArr.size 0
   for d in [0:datasArr.size] do
     let D := datasArr[d]!
     let isVal := validDataArr.getD d false
     let mut nbrs : Array Nat := #[]
     let mut seenNbr : Std.HashSet Nat := {}
+    let mut seenOwn : Std.HashSet Nat := {}
     for (_, fl) in D.ctors do
       for sh in fl do
+        if let .data child := sh then
+          if child != d && child < datasArr.size && !seenOwn.contains child then
+            seenOwn := seenOwn.insert child
+            dataOwnerCounts := dataOwnerCounts.modify child (· + 1)
         match baseEnv.repOf sh with
         | .w32 =>
           if isVal then datasHasW32 := true
@@ -384,6 +399,15 @@ def buildFastRepEnv (P : Program) (cert : ShapeCert) (feat : Features) : FastRep
             nbrs := nbrs.push next
         | _ => ()
     dataAdj := dataAdj.push nbrs
+  let mut paramFunCounts : Array Nat := Array.replicate datasArr.size 0
+  for (fid, fd) in P.funList do
+    let fs := cert.fn fid
+    let mut seenD : Std.HashSet Nat := {}
+    for (v, _) in fd.params do
+      if let .data d := fs.var v then
+        if d < datasArr.size && !seenD.contains d then
+          seenD := seenD.insert d
+          paramFunCounts := paramFunCounts.modify d (· + 1)
   let mut exportDataSet : Std.HashSet Nat := {}
   for fid in P.exports do
     if let .data d := baseEnv.repOf (cert.fn fid).ret then
@@ -398,32 +422,51 @@ def buildFastRepEnv (P : Program) (cert : ShapeCert) (feat : Features) : FastRep
       validDataArr.getD d false && !exportDataSet.contains d &&
       !isIntrinsicListDeclFast baseEnv d D && isCyc
     cyclicPtrArr := cyclicPtrArr.push isCycPtr
-  let mut ptrDataArr : Array Bool := Array.emptyWithCapacity datasArr.size
+  let mut layoutArr : Array (Bool × Nat) := Array.emptyWithCapacity datasArr.size
   for d in [0:datasArr.size] do
-    let D := datasArr[d]!
-    let isPtr :=
-      if !validDataArr.getD d false || exportDataSet.contains d then false
-      else if isIntrinsicListDeclFast baseEnv d D || isIntrinsicDigestDeclFast baseEnv D then false
-      else if cyclicArr.getD d false then true
-      else
-        let w := postCyclicWidthAuxFast baseEnv cyclicPtrArr 4 {} d
-        if D.ctors.length ≥ 2 then decide (w > 3)
-        else decide (w ≥ 3) && dataHasPtrFieldAuxFast baseEnv cyclicPtrArr 4 {} d
-    ptrDataArr := ptrDataArr.push isPtr
+    layoutArr := layoutArr.push (dataLayoutAuxFast baseEnv dataAdj enumWidthMap exportDataSet
+      cyclicArr cyclicPtrArr paramFunCounts dataOwnerCounts 6 {} d)
+  let ptrDataArr := layoutArr.map Prod.fst
   let mut ptrNeeds : Std.HashSet (Nat × Nat) := {}
   for owner in [0:datasArr.size] do
-    let nCtors := datasArr[owner]!.ctors.length
-    let thresh :=
-      if nCtors ≥ 6 then 1
-      else if nCtors ≥ 4 then 2
-      else if nCtors ≥ 2 then 4
-      else 0
+    let D := datasArr[owner]!
+    let nCtors := D.ctors.length
+    let thresh := fieldBoxThreshFast nCtors
+    let fieldBaseW (sh : Shape) : Nat × Bool :=
+      match baseEnv.repOf sh with
+      | .irr => (0, false)
+      | .nat _ | .w8 | .w16 => (1, false)
+      | .enum ind => (enumWidthMap.getD ind 0, false)
+      | .obj => (13, false)
+      | .w32 => (4, false)
+      | .w64 => (8, false)
+      | .data sub =>
+        let (sPtr, sW) := layoutArr.getD sub (false, 1)
+        if sPtr || dataCanReachFast dataAdj sub owner then (1, false)
+        else if thresh > 0 && sW > thresh then (1, true)
+        else (sW, false)
+    let armBaseStats :=
+      if thresh == 0 then #[]
+      else D.ctors.toArray.map fun (_, fl) =>
+        fl.foldl (init := (0, 0)) fun (aw, boxedCnt) sh =>
+          let (fw, isTBox) := fieldBaseW sh
+          (aw + fw, if isTBox then boxedCnt + 1 else boxedCnt)
+    let baseMaxArm := armBaseStats.foldl (init := 0) fun acc (aw, _) => max acc aw
     for d' in dataAdj[owner]! do
       if !ptrDataArr.getD d' false then
         let need :=
-          dataCanReachFast dataAdj d' owner ||
-          (thresh > 0 &&
-            dataWordWidthAuxFast baseEnv ptrDataArr 4 (({} : Std.HashSet Nat).insert owner) d' > thresh)
+          if dataCanReachFast dataAdj d' owner then true
+          else if thresh == 0 then false
+          else
+            let w' := (layoutArr.getD d' (false, 1)).2
+            if w' ≤ thresh then false
+            else
+              let fitsFree := (List.range D.ctors.length).all fun idx =>
+                let (_, fl) := D.ctors[idx]!
+                let hasD' := fl.any fun sh => sh == .data d'
+                let (aw, boxedCnt) := armBaseStats.getD idx (0, 0)
+                !hasD' || (boxedCnt == 1 && aw + (w' - 1) ≤ baseMaxArm)
+              !fitsFree
         if need then
           ptrNeeds := ptrNeeds.insert (owner, d')
   return { baseEnv with ptrDataArr, ptrNeeds, datasHasW32 }
