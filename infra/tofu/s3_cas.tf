@@ -142,8 +142,8 @@ data "aws_iam_policy_document" "ixstore_v10_policy" {
     }
   }
 
-  # Enforce Cedar `forbid-mutable-git-object-lock`: Object Lock retention may ONLY
-  # be placed on immutable `v10/epochs/` objects — NEVER on mutable Git refs or caches!
+  # Enforce Cedar `forbid-mutable-git-object-lock`: Object Lock retention/legal-hold
+  # may ONLY be placed on immutable `v10/epochs/` objects — NEVER on mutable Git refs or caches!
   statement {
     sid    = "DenyObjectLockOutsideImmutableEpochs"
     effect = "Deny"
@@ -156,6 +156,101 @@ data "aws_iam_policy_document" "ixstore_v10_policy" {
       "s3:PutObjectLegalHold",
     ]
     not_resources = ["${aws_s3_bucket.ixstore_v10.arn}/v10/epochs/*"]
+  }
+
+  # Block `s3:PutObject` carrying `x-amz-object-lock-*` request headers outside `v10/epochs/*`
+  # (separate statements so ANY Object-Lock header triggers Deny — keeping mutable Git refs unlocked!).
+  statement {
+    sid    = "DenyPutObjectLockModeOutsideEpochs"
+    effect = "Deny"
+    principals {
+      type        = "*"
+      identifiers = ["*"]
+    }
+    actions       = ["s3:PutObject"]
+    not_resources = ["${aws_s3_bucket.ixstore_v10.arn}/v10/epochs/*"]
+    condition {
+      test     = "Null"
+      variable = "s3:object-lock-mode"
+      values   = ["false"]
+    }
+  }
+
+  statement {
+    sid    = "DenyPutObjectLockRetainUntilOutsideEpochs"
+    effect = "Deny"
+    principals {
+      type        = "*"
+      identifiers = ["*"]
+    }
+    actions       = ["s3:PutObject"]
+    not_resources = ["${aws_s3_bucket.ixstore_v10.arn}/v10/epochs/*"]
+    condition {
+      test     = "Null"
+      variable = "s3:object-lock-retain-until-date"
+      values   = ["false"]
+    }
+  }
+
+  statement {
+    sid    = "DenyPutObjectLockLegalHoldOutsideEpochs"
+    effect = "Deny"
+    principals {
+      type        = "*"
+      identifiers = ["*"]
+    }
+    actions       = ["s3:PutObject"]
+    not_resources = ["${aws_s3_bucket.ixstore_v10.arn}/v10/epochs/*"]
+    condition {
+      test     = "Null"
+      variable = "s3:object-lock-legal-hold"
+      values   = ["false"]
+    }
+  }
+
+  # Require Object-Lock `x-amz-object-lock-mode` and `x-amz-object-lock-retain-until-date`
+  # headers on every immutable `v10/epochs/` checkpoint PutObject!
+  statement {
+    sid    = "RequireObjectLockModeOnImmutableEpochs"
+    effect = "Deny"
+    principals {
+      type        = "*"
+      identifiers = ["*"]
+    }
+    actions   = ["s3:PutObject"]
+    resources = ["${aws_s3_bucket.ixstore_v10.arn}/v10/epochs/*"]
+    condition {
+      test     = "StringNotEquals"
+      variable = "s3:object-lock-mode"
+      values   = ["GOVERNANCE", "COMPLIANCE"]
+    }
+  }
+
+  statement {
+    sid    = "RequireObjectLockRetainUntilOnImmutableEpochs"
+    effect = "Deny"
+    principals {
+      type        = "*"
+      identifiers = ["*"]
+    }
+    actions   = ["s3:PutObject"]
+    resources = ["${aws_s3_bucket.ixstore_v10.arn}/v10/epochs/*"]
+    condition {
+      test     = "Null"
+      variable = "s3:object-lock-retain-until-date"
+      values   = ["true"]
+    }
+  }
+
+  statement {
+    sid    = "DenyBypassingEpochGovernanceRetention"
+    effect = "Deny"
+    principals {
+      type        = "*"
+      identifiers = ["*"]
+    }
+    actions   = ["s3:BypassGovernanceRetention"]
+    resources = ["${aws_s3_bucket.ixstore_v10.arn}/v10/epochs/*"]
   }
 }
 
@@ -234,6 +329,22 @@ data "aws_iam_policy_document" "binary_cache_tls_only" {
       test     = "Bool"
       variable = "aws:SecureTransport"
       values   = ["false"]
+    }
+  }
+
+  statement {
+    sid    = "RequireKmsEncryptionOnBinaryCachePut"
+    effect = "Deny"
+    principals {
+      type        = "*"
+      identifiers = ["*"]
+    }
+    actions   = ["s3:PutObject"]
+    resources = ["${aws_s3_bucket.binary_cache.arn}/*"]
+    condition {
+      test     = "StringNotEquals"
+      variable = "s3:x-amz-server-side-encryption"
+      values   = ["aws:kms"]
     }
   }
 }

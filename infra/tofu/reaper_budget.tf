@@ -81,7 +81,10 @@ data "aws_iam_policy_document" "budgets_action_permissions" {
       "iam:AttachRolePolicy",
       "iam:DetachRolePolicy",
     ]
-    resources = [aws_iam_role.ixde_actuator.arn]
+    resources = [
+      aws_iam_role.ixde_actuator.arn,
+      aws_iam_role.runs_on_deployer.arn,
+    ]
 
     condition {
       test     = "ArnEquals"
@@ -147,7 +150,10 @@ resource "aws_budgets_budget_action" "deny_run_instances_at_100pct" {
   definition {
     iam_action_definition {
       policy_arn = aws_iam_policy.budget_deny_run_instances.arn
-      roles      = [aws_iam_role.ixde_actuator.name]
+      roles = [
+        aws_iam_role.ixde_actuator.name,
+        aws_iam_role.runs_on_deployer.name,
+      ]
     }
   }
 
@@ -232,6 +238,30 @@ data "aws_iam_policy_document" "reaper_permissions" {
       test     = "StringEquals"
       variable = "aws:ResourceTag/ixde:ManagedBy"
       values   = ["ixde"]
+    }
+
+    condition {
+      test     = "StringNotEquals"
+      variable = "aws:ResourceTag/ixde:Protected"
+      values   = ["true"]
+    }
+  }
+
+  # Explicit defense-in-depth Deny ensuring the reaper can NEVER touch `ixde:Protected=true`.
+  statement {
+    sid    = "ReaperHardDenyProtectedResources"
+    effect = "Deny"
+    actions = [
+      "ec2:StopInstances",
+      "ec2:TerminateInstances",
+      "ec2:CancelCapacityReservation",
+    ]
+    resources = ["*"]
+
+    condition {
+      test     = "StringEquals"
+      variable = "aws:ResourceTag/ixde:Protected"
+      values   = ["true"]
     }
   }
 }

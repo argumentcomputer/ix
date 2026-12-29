@@ -47,7 +47,7 @@ locals {
 }
 
 # -----------------------------------------------------------------------------
-# Least-Privilege IAM Role for `crates/ix-aws` Hot-Plane Actuator
+# Least-Privilege IAM Role for `IxDE.Infra.Aws` Hot-Plane Actuator
 # (Mirrors `IxDE.Infra.Spec.synthesizeMinimalIam`: zero wildcard `*` IAM admin!)
 # -----------------------------------------------------------------------------
 
@@ -76,7 +76,7 @@ data "aws_iam_policy_document" "actuator_assume" {
 
 resource "aws_iam_role" "ixde_actuator" {
   name                 = "IxdeActuatorRole"
-  description          = "Least-privilege role for crates/ix-aws hot-plane EC2/S3/CostExplorer operations"
+  description          = "Least-privilege role for IxDE.Infra.Aws hot-plane EC2/S3/CostExplorer operations"
   assume_role_policy   = data.aws_iam_policy_document.actuator_assume.json
   max_session_duration = 3600
 
@@ -102,14 +102,15 @@ data "aws_iam_policy_document" "actuator_permissions" {
     resources = ["*"]
   }
 
-  # 2. EC2 CreateFleet & RunInstances gated by mandatory ixde:* tags!
+  # 2. EC2 CreateFleet, RunInstances & CreateCapacityReservation gated by mandatory ixde:* tags!
+  # NOTE: `ec2:CreateTags` is intentionally split out below and strictly confined to
+  # creation-time tags excluding `ixde:Protected` so the actuator can NEVER evade the reaper!
   statement {
     sid    = "Ec2TaggedCreateFleet"
     effect = "Allow"
     actions = [
       "ec2:CreateFleet",
       "ec2:RunInstances",
-      "ec2:CreateTags",
       "ec2:CreateCapacityReservation",
     ]
     resources = [
@@ -131,19 +132,172 @@ data "aws_iam_policy_document" "actuator_permissions" {
     }
   }
 
-  # Enforce mandatory ixde:* lease/cost tags on every launched EC2 instance.
+  # Allow `ec2:CreateTags` ONLY during resource creation AND strictly for the allowlisted
+  # lease/cost tag keys (NEVER `ixde:Protected`, and NEVER post-launch tampering!).
+  statement {
+    sid     = "Ec2CreateTagsOnCreationOnly"
+    effect  = "Allow"
+    actions = ["ec2:CreateTags"]
+    resources = [
+      "arn:aws:ec2:*:${data.aws_caller_identity.member.account_id}:fleet/*",
+      "arn:aws:ec2:*:${data.aws_caller_identity.member.account_id}:instance/*",
+      "arn:aws:ec2:*:${data.aws_caller_identity.member.account_id}:volume/*",
+      "arn:aws:ec2:*:${data.aws_caller_identity.member.account_id}:capacity-reservation/*",
+    ]
+
+    condition {
+      test     = "StringEquals"
+      variable = "ec2:CreateAction"
+      values = [
+        "RunInstances",
+        "CreateFleet",
+        "CreateCapacityReservation",
+      ]
+    }
+
+    condition {
+      test     = "ForAllValues:StringEquals"
+      variable = "aws:TagKeys"
+      values = [
+        "Name",
+        "ixde:ManagedBy",
+        "ixde:LeaseId",
+        "ixde:IntentHash",
+        "ixde:ExpiresAt",
+        "ixde:MaxCostCents",
+        "ixde:DeletionPolicy",
+      ]
+    }
+
+    condition {
+      test     = "StringEquals"
+      variable = "aws:RequestedRegion"
+      values   = var.allowed_regions
+    }
+  }
+
+  # Hard Deny: IxdeActuatorRole can NEVER set/modify `ixde:Protected` (reaper bypass!).
+  statement {
+    sid     = "DenySettingProtectedTag"
+    effect  = "Deny"
+    actions = ["ec2:CreateTags", "ec2:DeleteTags"]
+    resources = [
+      "arn:aws:ec2:*:${data.aws_caller_identity.member.account_id}:fleet/*",
+      "arn:aws:ec2:*:${data.aws_caller_identity.member.account_id}:instance/*",
+      "arn:aws:ec2:*:${data.aws_caller_identity.member.account_id}:volume/*",
+      "arn:aws:ec2:*:${data.aws_caller_identity.member.account_id}:capacity-reservation/*",
+    ]
+
+    condition {
+      test     = "ForAnyValue:StringEquals"
+      variable = "aws:TagKeys"
+      values   = ["ixde:Protected"]
+    }
+  }
+
+  # Hard Deny: IxdeActuatorRole can NEVER strip or post-launch overwrite `ixde:ManagedBy`,
+  # `ixde:ExpiresAt`, or `ixde:LeaseId` to evade the 10-minute lease reaper!
+  statement {
+    sid     = "DenyStrippingMandatoryLeaseTags"
+    effect  = "Deny"
+    actions = ["ec2:DeleteTags"]
+    resources = [
+      "arn:aws:ec2:*:${data.aws_caller_identity.member.account_id}:fleet/*",
+      "arn:aws:ec2:*:${data.aws_caller_identity.member.account_id}:instance/*",
+      "arn:aws:ec2:*:${data.aws_caller_identity.member.account_id}:volume/*",
+      "arn:aws:ec2:*:${data.aws_caller_identity.member.account_id}:capacity-reservation/*",
+    ]
+
+    condition {
+      test     = "ForAnyValue:StringEquals"
+      variable = "aws:TagKeys"
+      values = [
+        "ixde:ManagedBy",
+        "ixde:LeaseId",
+        "ixde:ExpiresAt",
+        "ixde:Protected",
+        "ixde:DeletionPolicy",
+        "ixde:MaxCostCents",
+      ]
+    }
+  }
+
+  statement {
+    sid     = "DenyPostLaunchLeaseTagTampering"
+    effect  = "Deny"
+    actions = ["ec2:CreateTags"]
+    resources = [
+      "arn:aws:ec2:*:${data.aws_caller_identity.member.account_id}:fleet/*",
+      "arn:aws:ec2:*:${data.aws_caller_identity.member.account_id}:instance/*",
+      "arn:aws:ec2:*:${data.aws_caller_identity.member.account_id}:volume/*",
+      "arn:aws:ec2:*:${data.aws_caller_identity.member.account_id}:capacity-reservation/*",
+    ]
+
+    condition {
+      test     = "Null"
+      variable = "ec2:CreateAction"
+      values   = ["true"]
+    }
+
+    condition {
+      test     = "ForAnyValue:StringEquals"
+      variable = "aws:TagKeys"
+      values = [
+        "ixde:ManagedBy",
+        "ixde:LeaseId",
+        "ixde:ExpiresAt",
+        "ixde:Protected",
+      ]
+    }
+  }
+
+  # Enforce mandatory `ixde:ManagedBy=ixde`, `ixde:ExpiresAt`, and `ixde:LeaseId` on every
+  # launched EC2 instance and Capacity Reservation (separate Deny statements = logical OR!).
   statement {
     sid     = "DenyUntaggedEc2InstanceLaunch"
     effect  = "Deny"
-    actions = ["ec2:RunInstances", "ec2:CreateFleet"]
+    actions = ["ec2:RunInstances", "ec2:CreateFleet", "ec2:CreateCapacityReservation"]
     resources = [
       "arn:aws:ec2:*:${data.aws_caller_identity.member.account_id}:instance/*",
+      "arn:aws:ec2:*:${data.aws_caller_identity.member.account_id}:capacity-reservation/*",
     ]
 
     condition {
       test     = "StringNotEquals"
       variable = "aws:RequestTag/ixde:ManagedBy"
       values   = ["ixde"]
+    }
+  }
+
+  statement {
+    sid     = "DenyLaunchWithoutExpiresAtTag"
+    effect  = "Deny"
+    actions = ["ec2:RunInstances", "ec2:CreateFleet", "ec2:CreateCapacityReservation"]
+    resources = [
+      "arn:aws:ec2:*:${data.aws_caller_identity.member.account_id}:instance/*",
+      "arn:aws:ec2:*:${data.aws_caller_identity.member.account_id}:capacity-reservation/*",
+    ]
+
+    condition {
+      test     = "Null"
+      variable = "aws:RequestTag/ixde:ExpiresAt"
+      values   = ["true"]
+    }
+  }
+
+  statement {
+    sid     = "DenyLaunchWithoutLeaseIdTag"
+    effect  = "Deny"
+    actions = ["ec2:RunInstances", "ec2:CreateFleet", "ec2:CreateCapacityReservation"]
+    resources = [
+      "arn:aws:ec2:*:${data.aws_caller_identity.member.account_id}:instance/*",
+      "arn:aws:ec2:*:${data.aws_caller_identity.member.account_id}:capacity-reservation/*",
+    ]
+
+    condition {
+      test     = "Null"
+      variable = "aws:RequestTag/ixde:LeaseId"
+      values   = ["true"]
     }
   }
 

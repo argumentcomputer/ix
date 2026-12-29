@@ -6,7 +6,7 @@ for IxDE 0.7 (Gate G5b, `docs/0.7-ixde-plan.md` §7.3).
 All hot-plane compute provisioning (`CreateFleet` sweeps, crash-safe `E9 23` WAL
 adoption across AWS's 8-hour `ClientToken` expiry, `Stop`-lane emergency
 termination at 0 budget, S3 `IxStore v10` `64 B` `B2M16` CAS conditional writes,
-and `CostExplorer` `E9 22` reconciliation) is owned by **`crates/ix-aws`** under
+and `CostExplorer` `E9 22` reconciliation) is owned by pure-Lean **`IxDE.Infra.Aws`** under
 the formal **`IxDE.Infra`** specification — **not** by OpenTofu state.
 
 ## Architecture & Security Invariants

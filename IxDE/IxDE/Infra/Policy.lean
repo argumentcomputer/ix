@@ -545,8 +545,25 @@ inductive CedarEffect where
   | forbid
   deriving BEq, DecidableEq, Repr, Inhabited
 
+/-- Operation kind evaluated by Cedar so stop-lane exemption is strictly confined
+    to teardown / read-only operations and can NEVER bypass security/budget forbids
+    on provisioning requests (P2-13). -/
+inductive InfraOpKind where
+  | provision
+  | stop
+  | terminate
+  | readOnly
+  deriving BEq, DecidableEq, Repr, Inhabited
+
+def InfraOpKind.isTeardownOrReadOnly : InfraOpKind → Bool
+  | .provision => false
+  | .stop => true
+  | .terminate => true
+  | .readOnly => true
+
 /-- Authorization request evaluated by the Cedar-style policy engine. -/
 structure InfraAuthRequest where
+  opKind         : InfraOpKind := .provision
   fleet?         : Option InfraFleetSpec := none
   storage?       : Option InfraStorageSpec := none
   estimatedCents : UInt64 := 0
@@ -572,14 +589,15 @@ inductive CedarCond where
 
 def CedarCond.eval (req : InfraAuthRequest) : CedarCond → Bool
   | .always => true
-  | .isStopLane => req.isStopLane
+  | .isStopLane => req.isStopLane && req.opKind.isTeardownOrReadOnly
   | .ebsUnencrypted =>
-      match req.fleet? with
-      | some f => !f.ebs.encrypted
-      | none =>
-        match req.storage? with
+      let fleetBad := match req.fleet? with
+        | some f => !f.ebs.encrypted
+        | none => false
+      let storageBad := match req.storage? with
         | some s => !s.encrypted
         | none => false
+      fleetBad || storageBad
   | .publicSshPort22 =>
       match req.fleet? with
       | some f => decide (f.accessMode = .sshPublicPort22)
@@ -593,12 +611,13 @@ def CedarCond.eval (req : InfraAuthRequest) : CedarCond → Bool
       | some f => !allowed.contains f.instanceFamily
       | none => false
   | .unapprovedRegion allowed =>
-      match req.fleet? with
-      | some f => !allowed.contains f.region
-      | none =>
-        match req.storage? with
+      let fleetBad := match req.fleet? with
+        | some f => !allowed.contains f.region
+        | none => false
+      let storageBad := match req.storage? with
         | some s => !allowed.contains s.region
         | none => false
+      fleetBad || storageBad
   | .missingImdsV2 =>
       match req.fleet? with
       | some f => !f.imdsV2Required
@@ -755,13 +774,55 @@ theorem defaultPolicy_forbids_unapproved_family (pol : InfraCostPolicy)
       cond := .and (.not .isStopLane) (.unapprovedFamily pol.allowedFamilies) }
   · simp [defaultIxdeCedarPolicy]
   · rfl
-  · simp only [CedarCond.eval, Bool.not_false, Bool.true_and, hunapp]
+  · simp only [CedarCond.eval, hunapp, Bool.false_and, Bool.not_false, Bool.and_true]
 
-/-- Reserved `Stop`-lane requests (e.g. emergency termination of a runaway box) are NEVER
-    blocked by `defaultIxdeCedarPolicy`, even when estimated spend exceeds `maxSpendCents`! -/
+/-- Reserved `Stop`-lane teardown/read-only requests (e.g. emergency termination of a
+    runaway box) are NEVER blocked by `defaultIxdeCedarPolicy`, even when estimated spend
+    exceeds `maxSpendCents`! Provisioning requests cannot spoof `isStopLane := true`. -/
 theorem defaultPolicy_allows_stop_lane (pol : InfraCostPolicy) (req : InfraAuthRequest)
-    (hstop : req.isStopLane = true) :
+    (hstop : req.isStopLane = true) (hop : req.opKind.isTeardownOrReadOnly = true) :
     cedarEval (defaultIxdeCedarPolicy pol) req = .allow := by
-  simp [cedarEval, defaultIxdeCedarPolicy, CedarCond.eval, hstop]
+  simp [cedarEval, defaultIxdeCedarPolicy, CedarCond.eval, hstop, hop]
+
+/-- P1-10: Unencrypted `storage?` is NEVER masked when `fleet?` is `some`! -/
+theorem defaultPolicy_forbids_unencrypted_storage_with_fleet (pol : InfraCostPolicy)
+    (f : InfraFleetSpec) (s : InfraStorageSpec) (est : UInt64)
+    (hunenc : s.encrypted = false) :
+    cedarEval (defaultIxdeCedarPolicy pol)
+      { opKind := .provision, fleet? := some f, storage? := some s,
+        estimatedCents := est, isStopLane := false } ≠ .allow := by
+  apply cedar_forbid_overrides_permit _ _
+    { id := "forbid-unencrypted-ebs", effect := .forbid,
+      cond := .and (.not .isStopLane) .ebsUnencrypted }
+  · simp [defaultIxdeCedarPolicy]
+  · rfl
+  · simp [CedarCond.eval, hunenc]
+
+/-- P1-10: Out-of-region `storage?` is NEVER masked when `fleet?` is `some`! -/
+theorem defaultPolicy_forbids_unapproved_storage_region_with_fleet (pol : InfraCostPolicy)
+    (f : InfraFleetSpec) (s : InfraStorageSpec) (est : UInt64)
+    (hunapp : pol.allowedRegions.contains s.region = false) :
+    cedarEval (defaultIxdeCedarPolicy pol)
+      { opKind := .provision, fleet? := some f, storage? := some s,
+        estimatedCents := est, isStopLane := false } ≠ .allow := by
+  apply cedar_forbid_overrides_permit _ _
+    { id := "forbid-unapproved-region", effect := .forbid,
+      cond := .and (.not .isStopLane) (.unapprovedRegion pol.allowedRegions) }
+  · simp [defaultIxdeCedarPolicy]
+  · rfl
+  · simp only [CedarCond.eval, hunapp, Bool.false_and, Bool.not_false, Bool.or_true, Bool.and_true]
+
+/-- P2-13: Setting `isStopLane := true` on a `.provision` request CANNOT bypass Cedar forbids! -/
+theorem defaultPolicy_forbids_provision_stop_lane_spoof (pol : InfraCostPolicy)
+    (spec : InfraFleetSpec) (est : UInt64) (hssh : spec.accessMode = .sshPublicPort22) :
+    cedarEval (defaultIxdeCedarPolicy pol)
+      { opKind := .provision, fleet? := some spec, estimatedCents := est,
+        isStopLane := true } ≠ .allow := by
+  apply cedar_forbid_overrides_permit _ _
+    { id := "forbid-public-ssh-port-22", effect := .forbid,
+      cond := .and (.not .isStopLane) .publicSshPort22 }
+  · simp [defaultIxdeCedarPolicy]
+  · rfl
+  · simp [CedarCond.eval, InfraOpKind.isTeardownOrReadOnly, hssh]
 
 end IxDE.Infra

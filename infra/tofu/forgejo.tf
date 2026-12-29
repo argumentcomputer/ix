@@ -115,6 +115,22 @@ data "aws_iam_policy_document" "forgejo_mirror_tls_only" {
       values   = ["false"]
     }
   }
+
+  statement {
+    sid    = "RequireKmsEncryptionOnForgejoMirrorPut"
+    effect = "Deny"
+    principals {
+      type        = "*"
+      identifiers = ["*"]
+    }
+    actions   = ["s3:PutObject"]
+    resources = ["${one(aws_s3_bucket.forgejo_mirror).arn}/*"]
+    condition {
+      test     = "StringNotEquals"
+      variable = "s3:x-amz-server-side-encryption"
+      values   = ["aws:kms"]
+    }
+  }
 }
 
 resource "aws_s3_bucket_policy" "forgejo_mirror" {
@@ -225,9 +241,24 @@ resource "aws_instance" "forgejo" {
     # Disable public SSH listener (Tailscale + SSM only; zero GH_TOKEN forwarding!).
     systemctl disable --now ssh.service ssh.socket 2>/dev/null || true
 
-    # Mount persistent KMS-encrypted Forgejo data volume at /var/lib/forgejo.
-    DATA_DEV="/dev/nvme1n1"
-    if [ -b "$DATA_DEV" ]; then
+    # Wait for asynchronous aws_volume_attachment (/dev/sdf -> NVMe secondary volume)
+    # before formatting and mounting persistent KMS-encrypted Forgejo data at /var/lib/forgejo.
+    ROOT_PKNAME="$(lsblk -no PKNAME "$(findmnt -no SOURCE /)" 2>/dev/null | head -n1 || true)"
+    DATA_DEV=""
+    for _ in $(seq 1 60); do
+      for cand in /dev/sdf /dev/xvdf /dev/nvme1n1; do
+        if [ -b "$cand" ]; then
+          REAL_DEV="$(readlink -f "$cand")"
+          if [ -n "$ROOT_PKNAME" ] && [ "$(basename "$REAL_DEV")" = "$ROOT_PKNAME" ]; then
+            continue
+          fi
+          DATA_DEV="$REAL_DEV"
+          break 2
+        fi
+      done
+      sleep 2
+    done
+    if [ -n "$DATA_DEV" ] && [ -b "$DATA_DEV" ]; then
       blkid "$DATA_DEV" || mkfs.ext4 -L forgejo-data "$DATA_DEV"
       mkdir -p /var/lib/forgejo
       grep -q "LABEL=forgejo-data" /etc/fstab || echo "LABEL=forgejo-data /var/lib/forgejo ext4 defaults,nofail 0 2" >> /etc/fstab

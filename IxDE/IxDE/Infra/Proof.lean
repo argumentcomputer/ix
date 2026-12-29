@@ -514,18 +514,109 @@ theorem ec2RunningCents_min_60s (hourlyCents elapsedSec : UInt64)
 /-- Stopped EC2 instances with nonzero EBS rate STILL accrue positive EBS billing! -/
 theorem ebsStoppedCents_positive_while_stopped (ebsHourlyCents elapsedSec : UInt64)
     (hRate : 0 < ebsHourlyCents.toNat) (hTime : 0 < elapsedSec.toNat)
-    (hNoOv : (ebsHourlyCents.toNat * elapsedSec.toNat + 3599) / 3600 < UInt64.size) :
+    (_hNoOv : (ebsHourlyCents.toNat * elapsedSec.toNat + 3599) / 3600 < UInt64.size) :
     0 < (awsLiveTickBilling 0 ebsHourlyCents elapsedSec false).toNat := by
   have hne : (elapsedSec == 0) = false := by
     apply beq_false_of_ne
     intro h; subst h; simp at hTime
   unfold awsLiveTickBilling ebsStoppedCents
-  simp only [Bool.false_eq_true, ↓reduceIte, hne]
+  simp only [Bool.false_eq_true, ↓reduceIte, hne, satUInt64_toNat]
   have hmul : 1 ≤ ebsHourlyCents.toNat * elapsedSec.toNat := Nat.mul_pos hRate hTime
   have hdiv : 1 ≤ (ebsHourlyCents.toNat * elapsedSec.toNat + 3599) / 3600 := by omega
-  have hval : (UInt64.ofNat ((ebsHourlyCents.toNat * elapsedSec.toNat + 3599) / 3600)).toNat =
-      (ebsHourlyCents.toNat * elapsedSec.toNat + 3599) / 3600 := Nat.mod_eq_of_lt hNoOv
+  have hmaxPos : 1 ≤ UInt64.size - 1 := by decide
   omega
+
+/-- P1-9: `ec2RunningCents` saturates at `UINT64_MAX` on overflow and NEVER wraps modulo `2^64`. -/
+theorem ec2RunningCents_saturates_no_wrap (hourlyCents elapsedSec : UInt64)
+    (hPos : elapsedSec ≠ 0)
+    (hOv : UInt64.size ≤ (hourlyCents.toNat * max 60 elapsedSec.toNat + 3599) / 3600) :
+    ec2RunningCents hourlyCents elapsedSec = UINT64_MAX := by
+  have hne : (elapsedSec == 0) = false := beq_false_of_ne hPos
+  unfold ec2RunningCents
+  simp only [hne, Bool.false_eq_true, ↓reduceIte]
+  exact satUInt64_of_ge hOv
+
+/-- P1-9: `InfraReceipt.compute` saturates `driftBps` to `UINT64_MAX` and ALWAYS sets
+    `driftFlagged = true` on huge cost blowouts (NEVER wraps below `500` bps!). -/
+theorem infraReceipt_drift_saturates_and_flags (specAddr : Address) (leaseId : String)
+    (estimatedCents observedCents : UInt64) (activeIds : List String)
+    (hOv : UInt64.size ≤
+      ((if observedCents.toNat ≥ estimatedCents.toNat then
+          observedCents.toNat - estimatedCents.toNat
+        else
+          estimatedCents.toNat - observedCents.toNat) * 10000) / max 1 estimatedCents.toNat) :
+    let r := InfraReceipt.compute specAddr leaseId estimatedCents observedCents activeIds
+    r.driftBps = UINT64_MAX ∧ r.driftFlagged = true := by
+  dsimp only [InfraReceipt.compute]
+  have hsat : satUInt64
+      (((if observedCents.toNat ≥ estimatedCents.toNat then
+           observedCents.toNat - estimatedCents.toNat
+         else
+           estimatedCents.toNat - observedCents.toNat) * 10000) / max 1 estimatedCents.toNat) =
+      UINT64_MAX := satUInt64_of_ge hOv
+  rw [hsat]
+  refine ⟨rfl, ?_⟩
+  decide
+
+/-- P1-10: `costBoundFleet` NEVER fabricates a `GuardrailReceiptV2` — omitting `guardrail?`
+    always fails closed! -/
+theorem costBoundFleet_rejects_missing_guardrail
+    (orgPol projPol agentPol : PolicyLattice) (costPol : InfraCostPolicy)
+    (intentHash weightBlobRoot : Address) (acct : BudgetAccount) (inboxDepth : Nat)
+    (spec : InfraFleetSpec) (verifyGuardrail : GuardrailVerifier) :
+    (costBoundFleet orgPol projPol agentPol costPol intentHash weightBlobRoot
+      acct inboxDepth spec none verifyGuardrail).isOk = false := by
+  unfold costBoundFleet
+  split
+  · rfl
+  · rfl
+  · split
+    · split <;> rfl
+    · split
+      · rfl
+      · split <;> rfl
+
+/-- P1-10: Every `.ok` outcome of `costBoundFleet` carries the exact caller-supplied
+    `GuardrailReceiptV2` cryptographically verified by `verifyGuardrail` and bound to
+    `(intentHash, weightBlobRoot, spec.address, worstCaseCents)`. -/
+theorem costBoundFleet_requires_verified_guardrail
+    (orgPol projPol agentPol : PolicyLattice) (costPol : InfraCostPolicy)
+    (intentHash weightBlobRoot : Address) (acct : BudgetAccount) (inboxDepth : Nat)
+    (spec : InfraFleetSpec) (guardrail? : Option GuardrailReceiptV2)
+    (verifyGuardrail : GuardrailVerifier) (out : CostBoundOutcome)
+    (hok : costBoundFleet orgPol projPol agentPol costPol intentHash weightBlobRoot
+      acct inboxDepth spec guardrail? verifyGuardrail = .ok out) :
+    guardrail? = some out.guardrail ∧
+    verifyGuardrail out.guardrail = true ∧
+    out.guardrail.check intentHash = true ∧
+    out.guardrail.argsDigest = spec.address ∧
+    out.guardrail.spendCents = out.worstCaseCents := by
+  unfold costBoundFleet at hok
+  split at hok
+  · cases hok
+  · cases hok
+  · split at hok
+    · split at hok <;> cases hok
+    · split at hok
+      · cases hok
+      · split at hok
+        · cases hok
+        · cases guardrail? with
+          | none => cases hok
+          | some r =>
+            dsimp only at hok
+            split at hok
+            · cases hok
+            · rename_i hnotBad
+              simp only [Bool.not_eq_true', Bool.not_eq_false] at hnotBad
+              split at hok
+              · cases hok
+              · split at hok
+                · cases hok
+                · cases hok
+                  unfold verifyFleetGuardrailReceipt at hnotBad
+                  simp only [Bool.and_eq_true, decide_eq_true_eq] at hnotBad
+                  exact ⟨rfl, hnotBad.2, hnotBad.1.1.1.1.1.1, hnotBad.1.1.1.1.2, hnotBad.1.1.1.2⟩
 
 /-- All five `E9 1F..23` wire decoders reject `0xFF.*` dev versions fail-closed. -/
 theorem infra_e9_codecs_reject_dev (min : UInt8) (payload : List UInt8) :

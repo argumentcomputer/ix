@@ -161,7 +161,7 @@ def dryRunPlan {α : Type} (sku : SkuSnapshot) (existingLeaseIds : List String)
           modify fun r =>
             { diffs := r.diffs ++ [{ action := .create, resourceKind := "ec2:fleet",
                                      resourceId := spec.leaseId, estimatedCents := est }]
-              totalWorstCaseCents := r.totalWorstCaseCents + est }
+              totalWorstCaseCents := satAddUInt64 r.totalWorstCaseCents est }
           return .launched s!"dryrun-new-{spec.leaseId}" false
     | .describeByLease leaseId => do
         if existingLeaseIds.contains leaseId then
@@ -199,7 +199,56 @@ inductive CostBoundError where
   | cedarDenied (reasons : List String)
   | missingSkuPricing (region family : String)
   | budgetExhausted (required available : Nat)
+  | missingOrInvalidGuardrail (reason : String)
   deriving BEq, DecidableEq, Repr
+
+/-- Cryptographic/zkML verifier hook for an externally produced `GuardrailReceiptV2`
+    (instantiated at the rim by `GuardrailGate` / CertiWHIR verification; NEVER forged!). -/
+abbrev GuardrailVerifier := GuardrailReceiptV2 → Bool
+
+/-- Fail-closed binding check of a caller-supplied `GuardrailReceiptV2` against the
+    expected intent, pinned weight blob root, effective spend cap, fleet spec address,
+    computed worst-case cost `est`, positive safety margin, and cryptographic verifier. -/
+def verifyFleetGuardrailReceipt
+    (verifyGuardrail : GuardrailVerifier)
+    (expectedIntent expectedWeightRoot : Address)
+    (effectiveMaxSpend : UInt64)
+    (spec : InfraFleetSpec)
+    (est : UInt64)
+    (receipt : GuardrailReceiptV2) : Bool :=
+  receipt.check expectedIntent &&
+  decide (receipt.weightBlobRoot = expectedWeightRoot) &&
+  decide (receipt.argsDigest = spec.address) &&
+  decide (receipt.spendCents = est) &&
+  decide (receipt.maxSpendCents ≤ effectiveMaxSpend) &&
+  decide (receipt.minMargin > 0) &&
+  verifyGuardrail receipt
+
+/-- Check narrowed `PolicyConstraint` invariants against a fleet request. -/
+def PolicyConstraint.allowsFleet (c : PolicyConstraint) (spec : InfraFleetSpec)
+    (est : UInt64) : Bool :=
+  let regOk := match c.allowedRegions with
+    | .any => true
+    | .only s => s.mem spec.region
+  let famOk := match c.allowedFamilies with
+    | .any => true
+    | .only s => s.mem spec.instanceFamily
+  let leaseOk := !c.requireFiniteLease ||
+    (spec.leaseTtlSeconds != 0 && decide (spec.leaseTtlSeconds ≤ c.maxLeaseSeconds))
+  decide (est ≤ c.maxSpendCents) &&
+  regOk &&
+  famOk &&
+  leaseOk &&
+  (!c.requireEncryptedEbs || spec.ebs.encrypted) &&
+  (!c.forbidPublicSsh || decide (spec.accessMode ≠ .sshPublicPort22)) &&
+  (!c.requireImdsV2 || spec.imdsV2Required)
+
+/-- Check narrowed `PolicyConstraint` invariants against a storage request. -/
+def PolicyConstraint.allowsStorage (c : PolicyConstraint) (storage : InfraStorageSpec) : Bool :=
+  let regOk := match c.allowedRegions with
+    | .any => true
+    | .only s => s.mem storage.region
+  regOk && (!c.requireEncryptedEbs || storage.encrypted)
 
 structure CostBoundOutcome where
   worstCaseCents : UInt64
@@ -208,50 +257,71 @@ structure CostBoundOutcome where
   deriving BEq, DecidableEq, Repr
 
 /-- **Interpreter 2 (`costBound`)**: static pre-commit gate verifying:
-    1. `CUE` semilattice policy unification `orgPol ⊓ projPol ⊓ agentPol ≠ ⊥`
-    2. Pure-Lean Cedar policy evaluation returns `.allow`
+    1. `CUE` semilattice policy unification `orgPol ⊓ projPol ⊓ agentPol ⊓ costPol ≠ ⊥`
+    2. Pure-Lean Cedar policy evaluation returns `.allow` (with `.provision` opKind)
     3. Pinned `SkuSnapshot` worst-case cost fits in `BudgetAccount` (`charged + reserved + delegated + est ≤ grant`)
-    4. Emits a verified `u64` `GuardrailReceiptV2` (`spendCents ≤ maxSpendCents`)! -/
+    4. Caller supplies a REAL, cryptographically verified `u64` `GuardrailReceiptV2`
+       matching `(intentHash, weightBlobRoot, spec.address, est, effectiveMaxSpend)`
+       — ZERO hardcoded/fabricated receipts! -/
 def costBoundFleet
     (orgPol projPol agentPol : PolicyLattice)
     (costPol : InfraCostPolicy)
     (intentHash weightBlobRoot : Address)
     (acct : BudgetAccount) (inboxDepth : Nat)
-    (spec : InfraFleetSpec) : Except CostBoundError CostBoundOutcome := do
-  let unified := orgPol ⊓ projPol ⊓ agentPol
-  match unified with
-  | .bot => throw .policyLatticeConflict
-  | _ => pure ()
-  let est ← match worstCaseFleetCents costPol.skuSnapshot spec with
-    | some c => pure c
-    | none =>
-        -- Check Cedar first if lease TTL is 0 so infinite lease reports exact Cedar forbid
-        match cedarEval (defaultIxdeCedarPolicy costPol)
-            { fleet? := some spec, estimatedCents := 0, isStopLane := false } with
-        | .deny reasons => throw (.cedarDenied reasons)
-        | .allow => throw (.missingSkuPricing spec.region spec.instanceFamily)
+    (spec : InfraFleetSpec)
+    (guardrail? : Option GuardrailReceiptV2)
+    (verifyGuardrail : GuardrailVerifier) : Except CostBoundError CostBoundOutcome :=
+  match orgPol ⊓ projPol ⊓ agentPol ⊓ PolicyLattice.ofCostPolicy costPol true with
+  | .bot | .top => .error .policyLatticeConflict
+  | .ok unifiedConstraint _ =>
+      match worstCaseFleetCents costPol.skuSnapshot spec with
+      | none =>
+          -- Check Cedar first if lease TTL is 0 so infinite lease reports exact Cedar forbid
+          match cedarEval (defaultIxdeCedarPolicy costPol)
+              { opKind := .provision, fleet? := some spec, estimatedCents := 0, isStopLane := false } with
+          | .deny reasons => .error (.cedarDenied reasons)
+          | .allow => .error (.missingSkuPricing spec.region spec.instanceFamily)
+      | some est =>
+          match cedarEval (defaultIxdeCedarPolicy costPol)
+              { opKind := .provision, fleet? := some spec, estimatedCents := est, isStopLane := false } with
+          | .deny reasons => .error (.cedarDenied reasons)
+          | .allow =>
+              if !unifiedConstraint.allowsFleet spec est then
+                .error (.cedarDenied ["policy-lattice-constraint-denied"])
+              else
+                match guardrail? with
+                | none => .error (.missingOrInvalidGuardrail "missing GuardrailReceiptV2")
+                | some receipt =>
+                    if !verifyFleetGuardrailReceipt verifyGuardrail intentHash weightBlobRoot
+                        unifiedConstraint.maxSpendCents spec est receipt then
+                      .error (.missingOrInvalidGuardrail "GuardrailReceiptV2 verification failed")
+                    else
+                      let reqMeter : Meter := { cloudCents := est, externalReserved := 1 }
+                      if !acct.admitControlOp inboxDepth (.ordinaryWork reqMeter) then
+                        .error (.budgetExhausted est.toNat acct.remainingCloudCents)
+                      else
+                        match acct.reserve reqMeter with
+                        | none => .error (.budgetExhausted est.toNat acct.remainingCloudCents)
+                        | some acct' =>
+                            .ok { worstCaseCents := est, guardrail := receipt, updatedAccount := acct' }
+
+/-- Pre-commit storage policy gate combining `PolicyLattice` meet AND Cedar evaluation. -/
+def checkStoragePolicy
+    (orgPol projPol agentPol : PolicyLattice)
+    (costPol : InfraCostPolicy)
+    (storage : InfraStorageSpec) : Except CostBoundError Unit := do
+  let unified := orgPol ⊓ projPol ⊓ agentPol ⊓ PolicyLattice.ofCostPolicy costPol true
+  let unifiedConstraint ← match unified with
+    | .bot => throw .policyLatticeConflict
+    | .ok c _ => pure c
+    | .top => throw .policyLatticeConflict
   match cedarEval (defaultIxdeCedarPolicy costPol)
-      { fleet? := some spec, estimatedCents := est, isStopLane := false } with
+      { opKind := .provision, storage? := some storage, estimatedCents := 0, isStopLane := false } with
   | .deny reasons => throw (.cedarDenied reasons)
   | .allow => pure ()
-  let reqMeter : Meter := { cloudCents := est, externalReserved := 1 }
-  if !acct.admitControlOp inboxDepth (.ordinaryWork reqMeter) then
-    throw (.budgetExhausted est.toNat acct.remainingCloudCents)
-  let acct' ← match acct.reserve reqMeter with
-    | some a => pure a
-    | none => throw (.budgetExhausted est.toNat acct.remainingCloudCents)
-  let receipt : GuardrailReceiptV2 := {
-    intentHash := intentHash
-    toolId := 0x0703
-    spendCents := est
-    maxSpendCents := costPol.maxSpendCents
-    policyFlags := 1
-    weightBlobRoot := weightBlobRoot
-    minMargin := 1
-    observedMargin := 16
-    argsDigest := spec.address
-  }
-  return { worstCaseCents := est, guardrail := receipt, updatedAccount := acct' }
+  if !unifiedConstraint.allowsStorage storage then
+    throw (.cedarDenied ["policy-lattice-storage-denied"])
+  pure ()
 
 /-! ## 4. Interpreter 3: `awsLive` (Abstract Crash-Safe Effector + WAL + >8 h Recovery + Undo Saga) -/
 
@@ -351,11 +421,13 @@ def awsLiveRollbackSaga {S : Type} (B : CloudBackend S) (st : LiveEffectorState 
     | _ => b) st.backend
   { st with backend := bFinal, completedSpec := [] }
 
-/-- Live burn ticker: charges EC2 60 s-minimum while running AND continuous EBS while stopped! -/
+/-- Live burn ticker: charges EC2 60 s-minimum while running AND continuous EBS while stopped,
+    using saturating `UInt64` addition (zero wraparound on large inputs!). -/
 def awsLiveTickBilling (ec2HourlyCents ebsHourlyCents elapsedSec : UInt64) (isRunning : Bool) :
     UInt64 :=
   if isRunning then
-    ec2RunningCents ec2HourlyCents elapsedSec + ebsStoppedCents ebsHourlyCents elapsedSec
+    satAddUInt64 (ec2RunningCents ec2HourlyCents elapsedSec)
+      (ebsStoppedCents ebsHourlyCents elapsedSec)
   else
     ebsStoppedCents ebsHourlyCents elapsedSec
 

@@ -22,11 +22,11 @@ data "aws_iam_policy_document" "kms_key_policy" {
   }
 
   statement {
-    sid    = "AllowEbsAndS3ServiceUse"
+    sid    = "AllowEbsS3DlmAndBudgetSnsServiceUse"
     effect = "Allow"
     principals {
       type        = "Service"
-      identifiers = ["ec2.amazonaws.com", "s3.amazonaws.com", "dlm.amazonaws.com"]
+      identifiers = ["ec2.amazonaws.com", "s3.amazonaws.com", "dlm.amazonaws.com", "sns.amazonaws.com", "budgets.amazonaws.com"]
     }
     actions = [
       "kms:Decrypt",
@@ -37,6 +37,12 @@ data "aws_iam_policy_document" "kms_key_policy" {
       "kms:DescribeKey",
     ]
     resources = ["*"]
+
+    condition {
+      test     = "StringEquals"
+      variable = "aws:SourceAccount"
+      values   = [data.aws_caller_identity.member.account_id]
+    }
   }
 }
 
@@ -337,7 +343,7 @@ resource "aws_iam_instance_profile" "ixde_compute" {
   role = aws_iam_role.ixde_compute_instance.name
 }
 
-# Hardened IMDSv2 + KMS-encrypted EBS launch template default used by `crates/ix-aws`
+# Hardened IMDSv2 + KMS-encrypted EBS launch template default used by `IxDE.Infra.Aws`
 # `ec2_create_fleet` sweeps (ZERO port 22, ZERO static SSH keys, ZERO GH_TOKEN forwarding!).
 data "aws_ami" "ubuntu_amd64" {
   most_recent = true

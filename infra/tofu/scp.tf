@@ -10,7 +10,8 @@
 # -----------------------------------------------------------------------------
 
 data "aws_iam_policy_document" "ixde_guardrail_scp" {
-  # Block leaving the Organization or disabling account-level EBS/S3 protections.
+  # Block leaving the Organization, disabling account-level EBS/S3 protections,
+  # or deleting KMS keys, S3 CAS buckets/policies, reaper Lambda/EventBridge, or Budgets!
   statement {
     sid    = "DenyTamperingWithOrgAndAccountDefaults"
     effect = "Deny"
@@ -18,8 +19,67 @@ data "aws_iam_policy_document" "ixde_guardrail_scp" {
       "organizations:LeaveOrganization",
       "ec2:DisableEbsEncryptionByDefault",
       "s3:PutAccountPublicAccessBlock",
+      "kms:ScheduleKeyDeletion",
+      "kms:DisableKey",
+      "kms:DeleteAlias",
     ]
     resources = ["*"]
+  }
+
+  statement {
+    sid    = "DenyDeletingIxdeCasBucketsAndPolicies"
+    effect = "Deny"
+    actions = [
+      "s3:DeleteBucket",
+      "s3:DeleteBucketPolicy",
+      "s3:PutBucketPublicAccessBlock",
+    ]
+    resources = [
+      "arn:aws:s3:::${var.bucket_name_prefix}-*",
+    ]
+  }
+
+  statement {
+    sid    = "DenyDeletingReaperAndBudgets"
+    effect = "Deny"
+    actions = [
+      "lambda:DeleteFunction",
+      "events:DeleteRule",
+      "events:RemoveTargets",
+      "events:DisableRule",
+      "budgets:DeleteBudget",
+      "budgets:DeleteBudgetAction",
+    ]
+    resources = [
+      "arn:aws:lambda:*:*:function:ixde-lease-reaper*",
+      "arn:aws:events:*:*:rule/ixde-lease-reaper*",
+      "arn:aws:budgets::*:budget/ixde-*",
+    ]
+  }
+
+  statement {
+    sid    = "DenyMutatingReaperAndBudgetsExceptBootstrap"
+    effect = "Deny"
+    actions = [
+      "lambda:UpdateFunctionCode",
+      "lambda:UpdateFunctionConfiguration",
+      "lambda:PutFunctionConcurrency",
+      "events:PutRule",
+      "budgets:UpdateBudget",
+      "budgets:ModifyBudget",
+      "budgets:UpdateBudgetAction",
+    ]
+    resources = [
+      "arn:aws:lambda:*:*:function:ixde-lease-reaper*",
+      "arn:aws:events:*:*:rule/ixde-lease-reaper*",
+      "arn:aws:budgets::*:budget/ixde-*",
+    ]
+
+    condition {
+      test     = "ArnNotLike"
+      variable = "aws:PrincipalArn"
+      values   = ["arn:aws:iam::*:role/${var.ixde_bootstrap_role_name}"]
+    }
   }
 
   # Mirror Cedar `forbid-unencrypted-ebs`: deny launching EC2 or creating EBS without encryption.

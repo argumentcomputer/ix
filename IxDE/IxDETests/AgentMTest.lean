@@ -1,3 +1,4 @@
+import Lean
 import IxDE.AgentM
 import IxDE.Infra
 
@@ -41,6 +42,9 @@ open IxDE.AgentM.AgentM
 open IxDE.AgentM.Turn
 open IxDE.AgentM.Boundary
 open IxDE.Infra
+open IxDE.Infra.Aws
+open IxDE.Infra.Aws.Xml
+open IxDE.Infra.Aws.CeDecode
 
 /-! ## 1. Standard-Axiom Fences (`#guard_msgs in #print axioms`) -/
 
@@ -311,6 +315,70 @@ info: 'IxDE.Infra.ebsStoppedCents_positive_while_stopped' depends on axioms: [pr
 -/
 #guard_msgs in
 #print axioms IxDE.Infra.ebsStoppedCents_positive_while_stopped
+
+/--
+info: 'IxDE.Infra.ec2RunningCents_saturates_no_wrap' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs in
+#print axioms IxDE.Infra.ec2RunningCents_saturates_no_wrap
+
+/--
+info: 'IxDE.Infra.infraReceipt_drift_saturates_and_flags' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs in
+#print axioms IxDE.Infra.infraReceipt_drift_saturates_and_flags
+
+/--
+info: 'IxDE.Infra.defaultPolicy_forbids_unencrypted_storage_with_fleet' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound]
+-/
+#guard_msgs in
+#print axioms IxDE.Infra.defaultPolicy_forbids_unencrypted_storage_with_fleet
+
+/--
+info: 'IxDE.Infra.defaultPolicy_forbids_unapproved_storage_region_with_fleet' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound]
+-/
+#guard_msgs in
+#print axioms IxDE.Infra.defaultPolicy_forbids_unapproved_storage_region_with_fleet
+
+/--
+info: 'IxDE.Infra.defaultPolicy_forbids_provision_stop_lane_spoof' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs in
+#print axioms IxDE.Infra.defaultPolicy_forbids_provision_stop_lane_spoof
+
+/--
+info: 'IxDE.Infra.costBoundFleet_rejects_missing_guardrail' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs in
+#print axioms IxDE.Infra.costBoundFleet_rejects_missing_guardrail
+
+/--
+info: 'IxDE.Infra.costBoundFleet_requires_verified_guardrail' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs in
+#print axioms IxDE.Infra.costBoundFleet_requires_verified_guardrail
+
+-- Compile-time Zero-JSON import fence across ALL IxDE.AgentM & IxDE.Infra (incl. IxDE.Infra.Aws)!
+open Lean in
+run_meta do
+  let env ← getEnv
+  let mods := env.header.moduleNames.filter fun m =>
+    `IxDE.AgentM == m || (`IxDE.AgentM).isPrefixOf m ||
+    `IxDE.Infra == m || (`IxDE.Infra).isPrefixOf m
+  if mods.size < 16 then
+    throwError m!"AgentMTest zero-JSON fence: expected >= 16 AgentM+Infra modules, got {mods.size}"
+  for modName in mods do
+    let some idx := env.getModuleIdx? modName
+      | throwError m!"AgentMTest: missing module index for {modName}"
+    let some mdata := env.header.moduleData[idx]?
+      | throwError m!"AgentMTest: missing module data for {modName}"
+    for imp in mdata.imports do
+      if `Lean.Data.Json == imp.module || (`Lean.Data.Json).isPrefixOf imp.module then
+        throwError m!"AgentMTest zero-JSON fence: forbidden JSON import `{imp.module}` in `{modName}`"
 
 end AxiomFences
 
@@ -799,6 +867,39 @@ private def testInfraFourInterpreters : IO Unit := do
   let badGitLock := { storageSpec with isMutableGitRefPrefix := true, objectLockEnabled := true }
   check "D02: Cedar FORBIDS Object Lock on mutable Git ref prefix"
     (cedarEval cedarRules { storage? := some badGitLock, estimatedCents := 0 } != .allow)
+  -- P1-10 negative controls: storage violations MUST NOT be masked when fleet is Some!
+  let badStorageUnenc := { storageSpec with encrypted := false }
+  check "P1-10: Cedar FORBIDS unencrypted storage even when fleet is Some (encrypted)"
+    (cedarEval cedarRules { fleet? := some fleetSpec, storage? := some badStorageUnenc, estimatedCents := 3000 } != .allow)
+  let badStorageReg := { storageSpec with region := "eu-central-1" }
+  check "P1-10: Cedar FORBIDS out-of-region storage even when fleet is Some (approved region)"
+    (cedarEval cedarRules { fleet? := some fleetSpec, storage? := some badStorageReg, estimatedCents := 3000 } != .allow)
+  -- P2-13 negative control: isStopLane=true CANNOT bypass Cedar on .provision requests!
+  check "P2-13: Cedar FORBIDS spoofed isStopLane=true on .provision request (SSH port 22)"
+    (cedarEval cedarRules { opKind := .provision, fleet? := some badSsh, estimatedCents := 3000, isStopLane := true } != .allow)
+  check "P2-13: Cedar ALLOWS genuine .terminate stop-lane request even over spend cap"
+    (cedarEval cedarRules { opKind := .terminate, fleet? := some fleetSpec, estimatedCents := 999999, isStopLane := true } == .allow)
+
+  -- P1-9 negative controls: saturating billing & driftBps (ZERO wraparound!)
+  let hugeEc2 := ec2RunningCents UINT64_MAX 7200
+  check "P1-9: ec2RunningCents saturates at UINT64_MAX (zero mod-2^64 wrap)"
+    (hugeEc2 == UINT64_MAX)
+  let hugeEbs := ebsStoppedCents UINT64_MAX 7200
+  check "P1-9: ebsStoppedCents saturates at UINT64_MAX (zero mod-2^64 wrap)"
+    (hugeEbs == UINT64_MAX)
+  check "P1-9: awsLiveTickBilling saturates at UINT64_MAX (zero addition wrap)"
+    (awsLiveTickBilling UINT64_MAX UINT64_MAX 7200 true == UINT64_MAX)
+  let hugeDrift := InfraReceipt.compute fleetSpec.address fleetSpec.leaseId 1 11068046444225731 ["i-1"]
+  check "P1-9: InfraReceipt.driftBps saturates at UINT64_MAX and flags drift (no wrap below 500 bps!)"
+    (hugeDrift.driftBps == UINT64_MAX && hugeDrift.driftFlagged)
+  let hugeSpec := { fleetSpec with instanceCount := UINT64_MAX }
+  check "P1-9: worstCaseFleetCents fails closed (none) on overflow"
+    (worstCaseFleetCents sku hugeSpec == none)
+  -- Per-region client token distinctness (P1-11 parity)
+  let regTokA := deriveRegionClientToken (mkAddr "sess") 1 0 fleetSpec.address "us-east-1"
+  let regTokB := deriveRegionClientToken (mkAddr "sess") 1 0 fleetSpec.address "us-west-2"
+  check "P1-11: deriveRegionClientToken produces distinct 64-hex tokens per region"
+    (regTokA.length == 64 && regTokB.length == 64 && regTokA != regTokB)
 
   -- Interpreter 1: dryRunPlan
   let tok := deriveClientToken (mkAddr "sess") 1 0 fleetSpec.address
@@ -809,17 +910,50 @@ private def testInfraFourInterpreters : IO Unit := do
   check "Interpreter 1 (dryRunPlan) plans zero cost when lease already exists"
     (drExist.diffs.isEmpty && drExist.totalWorstCaseCents == 0)
 
-  -- Interpreter 2: costBound
+  -- Interpreter 2: costBound (P1-10: real verified GuardrailReceiptV2 required!)
   let acct0 := BudgetAccount.init { cloudCents := 100000, externalReserved := 10 }
-  let cbOk := costBoundFleet orgPol projPol .top costPol (mkAddr "intent") (mkAddr "weights") acct0 0 fleetSpec
-  check "Interpreter 2 (costBound) admits compliant fleet & emits u64 GuardrailReceiptV2"
-    (match cbOk with | .ok o => o.guardrail.check (mkAddr "intent") | .error _ => false)
-  let cbBadSsh := costBoundFleet orgPol projPol .top costPol (mkAddr "intent") (mkAddr "weights") acct0 0 badSsh
+  let estFleet := (worstCaseFleetCents sku fleetSpec).getD 0
+  let realGr : GuardrailReceiptV2 := {
+    intentHash := mkAddr "intent"
+    toolId := 0x0703
+    spendCents := estFleet
+    maxSpendCents := 100000
+    policyFlags := 1
+    weightBlobRoot := mkAddr "weights"
+    minMargin := 2
+    observedMargin := 18
+    argsDigest := fleetSpec.address
+  }
+  let validGrDigest := realGr.digest
+  let mockGrVerifier : GuardrailVerifier := fun r => r.digest == validGrDigest
+  let cbOk := costBoundFleet orgPol projPol .top costPol (mkAddr "intent") (mkAddr "weights")
+    acct0 0 fleetSpec (some realGr) mockGrVerifier
+  check "Interpreter 2 (costBound) admits compliant fleet with verified u64 GuardrailReceiptV2"
+    (match cbOk with | .ok o => o.guardrail == realGr && o.guardrail.check (mkAddr "intent") | .error _ => false)
+  let overNarrowCapGr := { realGr with maxSpendCents := costPol.maxSpendCents }
+  let cbOverNarrow := costBoundFleet orgPol projPol .top costPol (mkAddr "intent") (mkAddr "weights")
+    acct0 0 fleetSpec (some overNarrowCapGr) (fun _ => true)
+  check "P1-10: costBoundFleet rejects GuardrailReceiptV2 exceeding narrowed PolicyLattice cap"
+    (match cbOverNarrow with | .error (.missingOrInvalidGuardrail _) => true | _ => false)
+  let cbMissingGr := costBoundFleet orgPol projPol .top costPol (mkAddr "intent") (mkAddr "weights")
+    acct0 0 fleetSpec none mockGrVerifier
+  check "P1-10: costBoundFleet REFUSES missing GuardrailReceiptV2 (no fabricated receipts!)"
+    (match cbMissingGr with | .error (.missingOrInvalidGuardrail _) => true | _ => false)
+  let forgedGr := { realGr with observedMargin := 100 }
+  let cbForgedGr := costBoundFleet orgPol projPol .top costPol (mkAddr "intent") (mkAddr "weights")
+    acct0 0 fleetSpec (some forgedGr) mockGrVerifier
+  check "P1-10: costBoundFleet REFUSES unverified/forged GuardrailReceiptV2"
+    (match cbForgedGr with | .error (.missingOrInvalidGuardrail _) => true | _ => false)
+  let cbBadSsh := costBoundFleet orgPol projPol .top costPol (mkAddr "intent") (mkAddr "weights")
+    acct0 0 badSsh (some realGr) mockGrVerifier
   check "Interpreter 2 (costBound) rejects public SSH port 22 via Cedar"
     (match cbBadSsh with | .error (.cedarDenied _) => true | .error _ | .ok _ => false)
-  let cbConflict := costBoundFleet orgPol conflictPol .top costPol (mkAddr "intent") (mkAddr "weights") acct0 0 fleetSpec
+  let cbConflict := costBoundFleet orgPol conflictPol .top costPol (mkAddr "intent") (mkAddr "weights")
+    acct0 0 fleetSpec (some realGr) mockGrVerifier
   check "Interpreter 2 (costBound) rejects CUE ⊥ policy conflict"
     (cbConflict == .error .policyLatticeConflict)
+  check "P1-10: checkStoragePolicy rejects PolicyLattice conflict (⊥)"
+    (checkStoragePolicy orgPol conflictPol .top costPol storageSpec == .error .policyLatticeConflict)
 
   -- Interpreters 3 & 4 (awsLive + mockCloud): crash mid-CreateFleet (< 8 h AND > 8 h!)
   let st0 : MockCloudState := { clockEpochSec := 1000 }
@@ -898,6 +1032,439 @@ private def testInfraFourInterpreters : IO Unit := do
      | some (a', s', true) => a'.stopped && s'.liveByLease fleetSpec.leaseId == []
      | _ => false)
 
+private def testPureLeanAwsActuator : IO Unit := do
+  IO.println "6. Pure-Lean IxDE.Infra.Aws (SigV4, Xml, CeDecode, DiskWal, Transport, Actuator)..."
+
+  -- 6a. Pure-Lean SHA-256, HMAC-SHA256, Base64, UTC calendar & SigV4 sign/verify
+  check "SHA-256 FIPS 180-4 'abc' vector exact"
+    (sha256Hex "abc".toUTF8 == "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad")
+  check "HMAC-SHA256 RFC 4231 Test Case 2 exact"
+    (bytesToHexLower (hmacSha256 "Jefe".toUTF8 "what do ya want for nothing?".toUTF8) ==
+      "5bdcc146bf60754e6a042426089575c75a003f089d2739839dec58b964ec3843")
+  check "Base64 SHA-256 empty payload vector exact"
+    (sha256Base64 ByteArray.empty == "47DEQpj8HBSa+/TImW+5JCeuQeRkm5NMpJWZG3hSuFU=")
+
+  let leapTs := UtcTimestamp.fromUnixSecs 1709251199
+  check "Howard Hinnant UTC leap-year 2024-02-29T23:59:59Z exact"
+    (leapTs.rfc3339 == "2024-02-29T23:59:59Z" &&
+     UtcTimestamp.parseAmzDate leapTs.amzDate == .ok leapTs)
+  check "SigV4 parseAmzDate rejects non-leap Feb 29, month 13, hour 25"
+    (!(UtcTimestamp.parseAmzDate "20230229T000000Z").isOk &&
+     !(UtcTimestamp.parseAmzDate "20261301T000000Z").isOk &&
+     !(UtcTimestamp.parseAmzDate "20260101T250000Z").isOk)
+
+  let creds : AwsCredentials := {
+    accessKeyId := "AKIAIXDETESTEXAMPLE"
+    secretAccessKey := "wJalrXUtnFEMI/K7MDENG/bPxRfiCYIXDETESTKEY"
+    sessionToken? := some "FwoGZXIvYXdzEIXDESESSIONTOKEN"
+  }
+  let credRepr := toString (repr creds)
+  check "AwsCredentials Repr redacts secret key & session token"
+    ((credRepr.splitOn "wJalrXUtnFEMI").length == 1 &&
+     (credRepr.splitOn "FwoGZXIvYXdz").length == 1 &&
+     (credRepr.splitOn "<redacted>").length > 1)
+
+  let sampleReq : HttpRequest := {
+    method := .get, scheme := .https, host := "iam.amazonaws.com", path := "/",
+    query := [("Action", "ListUsers"), ("Version", "2010-05-08")],
+    headers := [("content-type", "application/x-www-form-urlencoded; charset=utf-8")]
+  }
+  let (signedReq, art) := signRequest sampleReq creds "us-east-1" "iam" leapTs
+  check "SigV4 signRequest + verifyRequestSignature roundtrip (w/ STS session token)"
+    (art.amzDate == "20240229T235959Z" &&
+     verifyRequestSignature signedReq creds == .ok ("us-east-1", "iam"))
+  let tamperedBodyReq := { signedReq with body := signedReq.body.push 0x01 }
+  check "SigV4 rejects 1-bit body tamper"
+    (!(verifyRequestSignature tamperedBodyReq creds).isOk)
+  let badStsReq := signedReq.setHeader "x-amz-security-token" "FORGEDTOKEN"
+  check "SigV4 rejects tampered x-amz-security-token"
+    (!(verifyRequestSignature badStsReq creds).isOk)
+
+  -- 6b. P1-15 XML single-pass unescape & comment/CDATA/PI-safe tag scanner
+  check "P1-15: XML unescapeXml is single-pass (&amp;lt; -> &lt;, NOT <)"
+    (unescapeXml "&amp;lt;" == "&lt;" &&
+     unescapeXml "&amp;amp;gt;" == "&amp;gt;" &&
+     unescapeXml "a&amp;b &lt;c&gt; &quot;d&quot; &apos;e&apos; &#65; &#x42;" == "a&b <c> \"d\" 'e' A B")
+  let spoofXml :=
+    "<R><!-- <instanceId>i-evil</instanceId> --><![CDATA[<instanceId>i-cdata</instanceId>]]><?pi <instanceId>i-pi</instanceId>?><instanceId attr=\"a>b\">i-real</instanceId></R>"
+  check "P1-15: XML allTagBodies skips comments, CDATA, PIs & handles quoted '>' in attributes"
+    (allTagBodies spoofXml "instanceId" == ["i-real"] &&
+     firstTagText spoofXml "instanceId" == some "i-real")
+
+  -- 6c. P1-14 Cost Explorer zero-dep structural parser (no raw .find(\"Amount\")!)
+  let ceMulti :=
+    "{\"ResultsByTime\":[{\"Total\":{\"UnblendedCost\":{\"Amount\":\"10.254\",\"Unit\":\"USD\"}},\"Groups\":[{\"Metrics\":{\"UnblendedCost\":{\"Amount\":\"999.99\",\"Unit\":\"USD\"}}}],\"Note\":\"\\\"Amount\\\": \\\"888.88\\\"\"},{\"Total\":{\"UnblendedCost\":{\"Amount\":\"22.246\",\"Unit\":\"USD\"}}}]}"
+  check "P1-14: CeDecode sums ONLY ResultsByTime[*].Total.UnblendedCost (ignores Groups & spoofed strings!)"
+    (decodeCostExplorerTotalCents ceMulti.toUTF8 == .ok 3250)
+  let ceNonUsd :=
+    "{\"ResultsByTime\":[{\"Total\":{\"UnblendedCost\":{\"Amount\":\"10.00\",\"Unit\":\"EUR\"}}}]}"
+  check "P1-14: CeDecode rejects non-USD Unit fail-closed"
+    (!(decodeCostExplorerTotalCents ceNonUsd.toUTF8).isOk)
+  let ceDupKey :=
+    "{\"ResultsByTime\":[{\"Total\":{\"UnblendedCost\":{\"Amount\":\"1.00\",\"Amount\":\"2.00\",\"Unit\":\"USD\"}}}]}"
+  check "P1-14: CeDecode rejects duplicate JSON keys fail-closed"
+    (!(decodeCostExplorerTotalCents ceDupKey.toUTF8).isOk)
+  check "P1-14: parseUsdDecimalToCents rejects multi-sign/multi-dot/negative & accepts -0.00"
+    (parseUsdDecimalToCents "-0.00" == .ok 0 &&
+     parseUsdDecimalToCents "12.345" == .ok 1235 &&
+     !(parseUsdDecimalToCents "--0.00").isOk &&
+     !(parseUsdDecimalToCents "-0.0.0").isOk &&
+     !(parseUsdDecimalToCents "-1.00").isOk &&
+     !(parseUsdDecimalToCents ".5").isOk &&
+     !(parseUsdDecimalToCents "1.").isOk)
+  let ceReqStr := (String.fromUTF8? (encodeCostExplorerRequest "lease\"\n\x00x" "2026-12-28" "2026-12-29")).getD ""
+  check "CeDecode encodeCostExplorerRequest escapes quotes, newlines & NUL control chars"
+    ((ceReqStr.splitOn "\\u0000").length > 1 && (ceReqStr.splitOn "\\n").length > 1)
+
+  -- 6d. P1-12 Transport CRLF injection, trailing-dot DNS guard & bounded HTTP response DoS defense
+  let crlfHdrReq := { sampleReq with headers := [("x-test", "ok\r\nEvil: injected")] }
+  check "P1-12: validateHttpRequest rejects CRLF in header value"
+    (!(validateHttpRequest crlfHdrReq).isOk)
+  let badHdrNameReq := { sampleReq with headers := [("x-bad:name", "v")] }
+  check "P1-12: validateHttpRequest rejects ':' in header name"
+    (!(validateHttpRequest badHdrNameReq).isOk)
+  let crlfPathReq := { sampleReq with path := "/ok HTTP/1.1\r\nHost: evil" }
+  check "P1-12: validateHttpRequest rejects CRLF/space in HTTP path"
+    (!(validateHttpRequest crlfPathReq).isOk)
+  check "P1-12: checkEndpointPolicy blocks *.amazonaws.com AND trailing-dot *.amazonaws.com."
+    (!(checkEndpointPolicy false "ec2.us-east-1.amazonaws.com").isOk &&
+     !(checkEndpointPolicy false "ec2.us-east-1.amazonaws.com.").isOk &&
+     !(checkEndpointPolicy false "s3.amazonaws.com.cn.").isOk &&
+     (checkEndpointPolicy true "ec2.us-east-1.amazonaws.com").isOk)
+  let hugeClResp := "HTTP/1.1 200 OK\r\nContent-Length: 999999999999\r\n\r\nhi".toUTF8
+  check "P1-12: parseHttp1Response rejects malicious oversized Content-Length BEFORE allocation"
+    (!(parseHttp1Response 1024 false hugeClResp).isOk)
+  let oversizedChunk := "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n14\r\n01234567890123456789\r\n0\r\n\r\n".toUTF8
+  check "P1-12: parseHttp1Response rejects oversized chunked response"
+    (!(parseHttp1Response 16 false oversizedChunk).isOk)
+  let smuggleResp := "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\nContent-Length: 5\r\n\r\n0\r\n\r\n".toUTF8
+  check "P1-12: parseHttp1Response rejects Transfer-Encoding + Content-Length smuggling"
+    (!(parseHttp1Response 1024 false smuggleResp).isOk)
+  let validChunked := "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n5\r\nhello\r\n6\r\n world\r\n0\r\n\r\n".toUTF8
+  check "parseHttp1Response decodes valid bounded chunked HTTP/1.1 response"
+    (match parseHttp1Response 1024 false validChunked with
+     | .ok r => r.status == 200 && r.body == "hello world".toUTF8
+     | .error _ => false)
+  let liveGuardRes ← (curlLiveTransport (allowLiveAws := false)).execute
+    { sampleReq with host := "ec2.us-east-1.amazonaws.com." }
+  check "P1-12: curlLiveTransport refuses live *.amazonaws.com. when allowLiveAws := false"
+    (!liveGuardRes.isOk)
+
+  -- 6e. P1-13 DiskWal full 64 B (128-hex) digest, identity check, & dir fsync error propagation
+  let nanos ← IO.monoNanosNow
+  let walDir : System.FilePath := s!"/tmp/ixde-aws-wal-test-{nanos}"
+  let .ok wal ← DiskWal.openDir walDir | throw (IO.userError "DiskWal.openDir failed")
+  let ePath := wal.entryPath "lease-wal-01" 0
+  let expectedHex128 := bytesToHexLower (Address.b2m16Pure "lease-wal-01".toUTF8).hash
+  check "P1-13: DiskWal filename uses full 64 B (128-hex) B2M16 digest (NOT 96-bit truncated)"
+    (expectedHex128.length == 128 && (ePath.toString.splitOn expectedHex128).length > 1)
+  let sampleWalEntry : InfraWalEntry := {
+    planAddr := mkAddr "plan-w", stepIdx := 0,
+    clientToken := deriveRegionClientToken (mkAddr "s") 1 0 (mkAddr "sp") "us-east-1",
+    leaseId := "lease-wal-01", specAddr := mkAddr "sp",
+    instanceId? := none, createdEpochSec := 1798500000, phase := .dispatched
+  }
+  let writeRes ← wal.writeEntry sampleWalEntry
+  check "P1-13: DiskWal atomic write-tmp + fsync(file) + rename + fsync(dir) succeeds"
+    writeRes.isOk
+  let readRes ← wal.readEntry "lease-wal-01" 0
+  check "P1-13: DiskWal readEntry verifies E9 23 decode & identity match"
+    (readRes == .ok (some sampleWalEntry))
+  -- Fault test: dir fsync failure MUST propagate (NEVER silently swallowed!)
+  let failDirFsync : PathSyncFn := fun p => do
+    if p == walDir then return .error "injected EIO on dir fsync"
+    else osFsyncPath p
+  let walFailSync : DiskWal := { wal with fsyncPath := failDirFsync }
+  let failWrite ← walFailSync.writeEntry { sampleWalEntry with stepIdx := 1 }
+  check "P1-13: DiskWal propagates directory fsync error (NEVER swallows!)"
+    (!failWrite.isOk)
+  -- Fault test: identity mismatch inside WAL file rejected fail-closed!
+  let wrongIdEntry := { sampleWalEntry with leaseId := "lease-SPOOFED" }
+  IO.FS.writeBinFile (wal.entryPath "lease-mismatch" 0) wrongIdEntry.encode
+  let mismatchRead ← wal.readEntry "lease-mismatch" 0
+  check "P1-13: DiskWal readEntry rejects mismatched leaseId inside WAL file"
+    (!mismatchRead.isOk)
+  try IO.FS.removeDirAll walDir catch _ => pure ()
+
+  -- 6f. P1-11 S3 bucket & key validation negative controls
+  check "P1-11: validateS3BucketName accepts valid bucket & rejects invalid/IPv4/traversal"
+    ((validateS3BucketName "ixde-store-v10").isOk &&
+     !(validateS3BucketName "Bad_Bucket").isOk &&
+     !(validateS3BucketName "192.168.1.1").isOk &&
+     !(validateS3BucketName "bad..bucket").isOk &&
+     !(validateS3BucketName "a/b").isOk)
+  check "P1-11: validateS3ObjectKey rejects '..', leading '/', '?', '#', '%', '\\r\\n', NUL"
+    ((validateS3ObjectKey "v10/epochs/ab/deadbeef").isOk &&
+     !(validateS3ObjectKey "../etc/passwd").isOk &&
+     !(validateS3ObjectKey "v10/a/../b").isOk &&
+     !(validateS3ObjectKey "/leading/slash").isOk &&
+     !(validateS3ObjectKey "v10/key?acl=public").isOk &&
+     !(validateS3ObjectKey "v10/key#frag").isOk &&
+     !(validateS3ObjectKey "v10/key\r\nX-Inject: 1").isOk)
+
+  -- 6g. Full Pure-Lean IxAwsActuator fault injection (crash <8h & >=8h, multi-region per-region
+  --     ClientToken, throttle reconciliation, IdempotentParameterMismatch, DryRun auth fail,
+  --     S3 412 + 1-bit B2M16 corruption, CR, Spot reclaim, Stop-lane at 0 budget, CostExplorer!)
+  let walDir2 : System.FilePath := s!"/tmp/ixde-aws-act-test-{nanos}"
+  let .ok wal2 ← DiskWal.openDir walDir2 | throw (IO.userError "DiskWal.openDir 2 failed")
+  let mock ← MockAwsTransport.create {
+    verifySigv4Creds? := some creds
+    crashAfterLaunchOnce := true
+    ceCostsUsd := [("lease-act-crash", "32.50")]
+  }
+  let act : IxAwsActuator := {
+    transport := mock.transport
+    creds := creds
+    wal := wal2
+    clock := mock.clockFn
+  }
+
+  let sku : SkuSnapshot := {
+    snapshotId := mkAddr "aws-price-2026-12"
+    capturedEpochSec := 1798500000
+    entries := [
+      { region := "us-east-1", instanceFamily := "g7e.24xlarge",
+        onDemandCentsHour := 3200, spotMaxCentsHour := 1400, ebsCentsGiBMonth := 8 },
+      { region := "us-east-1", instanceFamily := "r8i.4xlarge",
+        onDemandCentsHour := 110, spotMaxCentsHour := 45, ebsCentsGiBMonth := 8 },
+      { region := "us-west-2", instanceFamily := "g7e.24xlarge",
+        onDemandCentsHour := 3200, spotMaxCentsHour := 1400, ebsCentsGiBMonth := 8 }
+    ]
+    safetyMultiplierBps := 10500
+  }
+  let costPol : InfraCostPolicy := {
+    skuSnapshot := sku, maxSpendCents := 200000, maxLeaseSeconds := 14400,
+    allowedRegions := ["us-east-1", "us-west-2"],
+    allowedFamilies := ["g7e.24xlarge", "g7e.8xlarge", "r8i.4xlarge"]
+  }
+  let orgPol := PolicyLattice.ofCostPolicy costPol
+  let acct := BudgetAccount.init { cloudCents := 100000, externalReserved := 10 } 64
+  let mkFleet (lid : String) : InfraFleetSpec := {
+    name := "gpu-prover-1", region := "us-east-1", instanceFamily := "g7e.24xlarge",
+    instanceCount := 1, isSpot := true, leaseTtlSeconds := 7200,
+    accessMode := .tailscale (mkAddr "device-cert-ea00"), imdsV2Required := true,
+    ebs := { sizeGiB := 512, encrypted := true, kmsKeyId := some "kms/ixde", hourlyCents := 6 },
+    deletionPolicy := .delete, orphanApproved := false, leaseId := lid
+  }
+  let mkVerifiedGr (intentHash weights : Address) (spec : InfraFleetSpec) :
+      GuardrailReceiptV2 × GuardrailVerifier :=
+    let est := (worstCaseFleetCents sku spec).getD 0
+    let gr : GuardrailReceiptV2 := {
+      intentHash, toolId := 0x0703, spendCents := est, maxSpendCents := costPol.maxSpendCents,
+      policyFlags := 1, weightBlobRoot := weights, minMargin := 2, observedMargin := 16,
+      argsDigest := spec.address
+    }
+    (gr, fun r => r.digest == gr.digest)
+
+  let crashSpec := mkFleet "lease-act-crash"
+  let (crashGr, crashVer) := mkVerifiedGr (mkAddr "intent-c") (mkAddr "weights") crashSpec
+
+  -- Missing GuardrailReceiptV2 MUST fail closed before any AWS call!
+  let noGrRes ← act.ec2CreateFleetSweep orgPol .top .top costPol (mkAddr "sess") (mkAddr "plan")
+    (mkAddr "intent-c") (mkAddr "weights") 1 0 acct 0 crashSpec none crashVer
+    "ixde-compute-default" ["us-east-1"] ["g7e.24xlarge"]
+  check "P1-10: IxAwsActuator.ec2CreateFleetSweep rejects missing GuardrailReceiptV2"
+    (match noGrRes with | .error (.guardrailViolation _) => true | _ => false)
+
+  -- Crash mid-CreateFleet -> leaves WAL in Dispatched (instanceId? = none), mock launched 1 box!
+  let crashRes ← act.ec2CreateFleetSweep orgPol .top .top costPol (mkAddr "sess") (mkAddr "plan")
+    (mkAddr "intent-c") (mkAddr "weights") 1 0 acct 0 crashSpec (some crashGr) crashVer
+    "ixde-compute-default" ["us-east-1"] ["g7e.24xlarge"]
+  check "Actuator crash mid-CreateFleet returns transport error while AWS launched 1 box"
+    (match crashRes with | .error (.transport _) => true | _ => false)
+  let persistedWal ← wal2.readEntry "lease-act-crash" 0
+  let some pw := persistedWal.toOption.join | throw (IO.userError "expected persisted WAL")
+  check "Actuator persisted E9 23 Dispatched WAL before crash"
+    (pw.phase == .dispatched && pw.instanceId? == none && pw.clientToken.length == 64)
+
+  -- Recovery A (< 8 h = +600 s) -> idempotent ClientToken cache hit, launchCount stays 1!
+  mock.stateRef.modify fun s => s.advanceClock 600
+  let recShort ← act.ec2CreateFleetSweep orgPol .top .top costPol (mkAddr "sess") (mkAddr "plan")
+    (mkAddr "intent-c") (mkAddr "weights") 1 0 acct 0 crashSpec (some crashGr) crashVer
+    "ixde-compute-default" ["us-east-1"] ["g7e.24xlarge"]
+  let stAfterShort ← mock.stateRef.get
+  check "Actuator < 8 h crash recovery adopts i-ixde-0001 with ZERO duplicate launch (SigV4 verified!)"
+    (match recShort with
+     | .ok o => o.instanceId == "i-ixde-0001" && o.wasIdempotentReplay &&
+                stAfterShort.launchCount == 1 && stAfterShort.sigv4VerifiedCount >= 4
+     | .error _ => false)
+
+  -- Recovery B (>= 8 h = +30000 s > 28800 s) -> ClientToken expired! Recovers via tag:ixde:LeaseId!
+  let _ ← wal2.writeEntry { pw with instanceId? := none, phase := .dispatched }
+  mock.stateRef.modify fun s => s.advanceClock 30000
+  let stBeforeLong ← mock.stateRef.get
+  check "Mock ClientToken cache genuinely expired after > 8 h"
+    (!stBeforeLong.hasLiveToken "us-east-1" pw.clientToken)
+  let recLong ← act.ec2CreateFleetSweep orgPol .top .top costPol (mkAddr "sess") (mkAddr "plan")
+    (mkAddr "intent-c") (mkAddr "weights") 1 0 acct 0 crashSpec (some crashGr) crashVer
+    "ixde-compute-default" ["us-east-1"] ["g7e.24xlarge"]
+  let stAfterLong ← mock.stateRef.get
+  check "Actuator >= 8 h crash recovery adopts i-ixde-0001 via tag:ixde:LeaseId with ZERO duplicate launch!"
+    (match recLong with
+     | .ok o => o.instanceId == "i-ixde-0001" && o.wasIdempotentReplay && stAfterLong.launchCount == 1
+     | .error _ => false)
+
+  -- CostExplorer reconciliation -> canonical E9 22 InfraReceipt flagging 833 bps (>5%) drift!
+  let ceRec ← act.ceGetCostAndUsage crashSpec.address "lease-act-crash" "2026-12-28" "2026-12-29" 3000 ["i-ixde-0001"]
+  check "Actuator CostExplorer reconciliation emits E9 22 InfraReceipt flagging > 5% drift (833 bps)"
+    (match ceRec with
+     | .ok r => r.observedCents == 3250 && r.driftBps == 833 && r.driftFlagged &&
+                InfraReceipt.decode r.encode == .ok r
+     | .error _ => false)
+
+  -- Multi-region sweep (P1-11): us-east-1 capacity miss -> us-west-2 launch with DISTINCT per-region ClientToken!
+  mock.stateRef.modify fun s =>
+    { s.setRegionFault "us-east-1" .insufficientCapacity with recordedClientTokens := [] }
+  let sweepSpec := mkFleet "lease-act-sweep"
+  let (sweepGr, sweepVer) := mkVerifiedGr (mkAddr "intent-sw") (mkAddr "weights") sweepSpec
+  let sweepRes ← act.ec2CreateFleetSweep orgPol .top .top costPol (mkAddr "sess-sw") (mkAddr "plan-sw")
+    (mkAddr "intent-sw") (mkAddr "weights") 2 0 acct 0 sweepSpec (some sweepGr) sweepVer
+    "ixde-compute-default" ["us-east-1", "us-west-2"] ["g7e.24xlarge", "g7e.8xlarge"]
+  let stSweep ← mock.stateRef.get
+  let toksUse1 := stSweep.recordedClientTokens.filterMap fun (r, t) => if r == "us-east-1" then some t else none
+  let toksUsw2 := stSweep.recordedClientTokens.filterMap fun (r, t) => if r == "us-west-2" then some t else none
+  check "P1-11: multi-region sweep uses STRICTLY DISTINCT per-region ClientTokens (us-east-1 != us-west-2)"
+    (match sweepRes, toksUse1, toksUsw2 with
+     | .ok o, t1 :: _, t2 :: _ => o.region == "us-west-2" && t1 != t2 && o.clientToken == t2
+     | _, _, _ => false)
+
+  -- Multi-region throttle reconciliation (P1-11): us-east-1 silently launches then returns 503 Throttling ->
+  -- actuator MUST reconcile us-east-1 via ByLeaseId and adopt WITHOUT launching duplicate in us-west-2!
+  let launchesBeforeThrot := stSweep.launchCount
+  mock.stateRef.modify fun s =>
+    { s.setRegionFault "us-east-1" .throttled with silentLaunchOnThrottle := true }
+  let throtSpec := mkFleet "lease-act-throttle"
+  let (throtGr, throtVer) := mkVerifiedGr (mkAddr "intent-th") (mkAddr "weights") throtSpec
+  let throtRes ← act.ec2CreateFleetSweep orgPol .top .top costPol (mkAddr "sess-th") (mkAddr "plan-th")
+    (mkAddr "intent-th") (mkAddr "weights") 3 0 acct 0 throtSpec (some throtGr) throtVer
+    "ixde-compute-default" ["us-east-1", "us-west-2"] ["g7e.24xlarge"]
+  let stAfterThrot ← mock.stateRef.get
+  check "P1-11: multi-region throttle reconciles & adopts us-east-1 box with ZERO duplicate in us-west-2"
+    (match throtRes with
+     | .ok o => o.region == "us-east-1" && o.wasIdempotentReplay &&
+                stAfterThrot.launchCount == launchesBeforeThrot + 1
+     | .error _ => false)
+
+  -- S3 CAS: If-None-Match:* 412, If-Match, x-amz-checksum-sha256, 1-bit B2M16 corruption rejection!
+  let storageSpec : InfraStorageSpec := {
+    bucketName := "ixde-store-v10", region := "us-east-1", prefixPath := "v10/epochs/",
+    objectLockEnabled := true, isMutableGitRefPrefix := false, cacheTtlDays := 21,
+    encrypted := true, requireConditionalWrites := true, deletionPolicy := .orphan, orphanApproved := true
+  }
+  let payload := "IxStore v10 pure-Lean B2M16 CAS epoch payload!".toUTF8
+  let payloadAddr := Address.b2m16Pure payload
+  let put1 ← act.s3CasPut orgPol .top .top costPol storageSpec none payload .ifNoneMatchStar
+  let (s3Key, s3Etag) ← match put1 with
+    | .ok (.stored k a etag _) =>
+        let stS3 ← mock.stateRef.get
+        let storedLock := (stS3.s3Objects.find? fun kv => kv.1 == k).bind fun kv => kv.2.objectLock
+        check "Actuator S3 CAS Put stores payload w/ matching B2M16 addr & GOVERNANCE Object Lock"
+          (a == payloadAddr && storedLock == some "GOVERNANCE")
+        pure (k, etag)
+    | other => throw (IO.userError s!"expected S3 stored, got {repr other}")
+  let putDup ← act.s3CasPut orgPol .top .top costPol storageSpec (some s3Key) "overwrite".toUTF8 .ifNoneMatchStar
+  check "Actuator S3 CAS If-None-Match:* returns 412 PreconditionFailed on existing key"
+    (match putDup with | .ok (.preconditionFailed412 _ _) => true | _ => false)
+  let putBadEtag ← act.s3CasPut orgPol .top .top costPol storageSpec (some s3Key) payload (.ifMatch "\"wrong\"")
+  check "Actuator S3 CAS wrong If-Match ETag returns 412"
+    (match putBadEtag with | .ok (.preconditionFailed412 _ _) => true | _ => false)
+  let putGoodEtag ← act.s3CasPut orgPol .top .top costPol storageSpec (some s3Key) payload (.ifMatch s3Etag)
+  check "Actuator S3 CAS matching If-Match ETag succeeds"
+    (match putGoodEtag with | .ok (.stored _ _ _ _) => true | _ => false)
+  let getOk ← act.s3CasGet storageSpec (some s3Key) payloadAddr
+  check "Actuator S3 CAS Get passes fail-closed B2M16 verification" (getOk == .ok payload)
+  mock.stateRef.modify fun s => s.corruptS3OnGet s3Key 7
+  let getCorrupt ← act.s3CasGet storageSpec (some s3Key) payloadAddr
+  check "Actuator S3 CAS Get REJECTS 1-bit transit corruption via B2M16 == addr!"
+    (match getCorrupt with | .error (.s3IntegrityMismatch _ _ _) => true | _ => false)
+  let badTraversalPut ← act.s3CasPut orgPol .top .top costPol storageSpec (some "../evil") payload .ifNoneMatchStar
+  check "P1-11: Actuator S3 CAS Put rejects path traversal key_override"
+    (match badTraversalPut with | .error (.invalidInput _) => true | _ => false)
+
+  -- IdempotentParameterMismatch & DryRunUnauthorized via IxAwsActuator
+  let some sweepOut := sweepRes.toOption | throw (IO.userError "expected sweepRes ok")
+  let launchesBeforeMis := (← mock.stateRef.get).launchCount
+  let mutatedSpec := { sweepSpec with instanceFamily := "r8i.4xlarge", leaseId := "lease-act-mismatch" }
+  let (mutGr, mutVer) := mkVerifiedGr (mkAddr "intent-mis") (mkAddr "weights") mutatedSpec
+  let _ ← wal2.writeEntry {
+    planAddr := mkAddr "plan-sw", stepIdx := 0, clientToken := sweepOut.clientToken,
+    leaseId := mutatedSpec.leaseId, specAddr := mutatedSpec.address,
+    instanceId? := none, createdEpochSec := (← mock.clockFn), phase := .dispatched
+  }
+  let misRes ← act.ec2CreateFleetSweep orgPol .top .top costPol (mkAddr "sess-sw") (mkAddr "plan-sw")
+    (mkAddr "intent-mis") (mkAddr "weights") 2 0 acct 0 mutatedSpec (some mutGr) mutVer
+    "ixde-compute-default" ["us-west-2"] ["r8i.4xlarge"]
+  check "Actuator IdempotentParameterMismatch rejected with 0 new launches"
+    (match misRes with
+     | .error (.idempotentParameterMismatch _) => true
+     | _ => false)
+  check "Actuator IdempotentParameterMismatch did not increment launchCount"
+    ((← mock.stateRef.get).launchCount == launchesBeforeMis)
+
+  mock.stateRef.modify fun s => s.setRegionFault "us-west-2" .dryRunUnauthorized
+  let drySpec := mkFleet "lease-act-dryrun"
+  let (dryGr, dryVer) := mkVerifiedGr (mkAddr "intent-dr") (mkAddr "weights") drySpec
+  let drRes ← act.ec2CreateFleetSweep orgPol .top .top costPol (mkAddr "sess-dr") (mkAddr "plan-dr")
+    (mkAddr "intent-dr") (mkAddr "weights") 9 0 acct 0 drySpec (some dryGr) dryVer
+    "ixde-compute-default" ["us-west-2"] ["g7e.24xlarge"]
+  check "Actuator DryRun=true UnauthorizedOperation aborts before mutating AWS"
+    (match drRes with
+     | .error (.dryRunPreflightFailed "UnauthorizedOperation" _) => true
+     | _ => false)
+
+  -- Capacity Reservation (create + idempotent replay + cancel) & Resize (allowed vs Cedar-denied)
+  let crReq : CapacityReservationRequest := {
+    region := "us-east-1", availabilityZone := "us-east-1a", instanceType := "g7e.24xlarge",
+    instanceCount := 1, leaseId := "lease-cr-01", durationSeconds := 3600,
+    maxCostCents := 4000, intentHash := mkAddr "cr-intent"
+  }
+  let cr1Res ← act.ec2CreateCapacityReservation costPol (mkAddr "sess") 10 0 acct 0 crReq
+  let (acctCr, cr1) ← match cr1Res with
+    | .ok p => pure p
+    | .error e => throw (IO.userError s!"CR create failed: {repr e}")
+  let crReplay ← act.ec2CreateCapacityReservation costPol (mkAddr "sess") 10 0 acctCr 0 crReq
+  let crCancel ← act.ec2CancelCapacityReservation "us-east-1" cr1.reservationId
+  check "Actuator CapacityReservation create (64-hex token) + idempotent replay + cancel"
+    (cr1.clientToken.length == 64 &&
+     (match crReplay with | .ok (_, r2) => r2.reservationId == cr1.reservationId | .error _ => false) &&
+     crCancel == .ok true)
+
+  let resizeDenied ← act.ec2ResizeInstance "us-west-2" sweepOut.instanceId "p5en.48xlarge" costPol acct 0 500
+  check "Actuator ec2ResizeInstance refuses unapproved family via Cedar"
+    (match resizeDenied with | .error (.cedarDenied _) => true | _ => false)
+  let resizeOk ← act.ec2ResizeInstance "us-west-2" sweepOut.instanceId "r8i.4xlarge" costPol acct 0 500
+  check "Actuator ec2ResizeInstance succeeds on approved family r8i.4xlarge" resizeOk.isOk
+
+  -- Stop-lane termination at 0 remaining cloudCents & 999,999 inbox flood + Reverse Undo Saga!
+  let exhaustedAcct : BudgetAccount := {
+    grant := { cloudCents := 5000, externalReserved := 10 },
+    charged := { cloudCents := 5000, externalReserved := 10 },
+    reserved := Meter.zero, delegated := Meter.zero, maxInboxDepth := 10
+  }
+  let startDenied ← act.ec2StartInstance "us-east-1" "i-ixde-0001" exhaustedAcct 0 100
+  check "Actuator refuses ordinary ec2StartInstance at 0 remaining budget"
+    (match startDenied with | .error (.budgetExhausted _ _) => true | _ => false)
+  let termOk ← act.ec2TerminateInstance "us-east-1" "i-ixde-0001" exhaustedAcct 999999
+  check "Actuator Stop-lane ec2TerminateInstance SUCCEEDS at 0 budget AND 999,999 inbox flood!"
+    (match termOk with | .ok (a', "terminated") => a'.stopped | _ => false)
+
+  -- Reverse Propellor undo saga at 0 budget: terminates .delete box, preserves .orphan box!
+  let some throtOut := throtRes.toOption | throw (IO.userError "expected throtRes ok")
+  let completedSaga : List (RevertableSpec Unit UndoAction) := [
+    { specId := sweepSpec.leaseId, deletionPolicy := .orphan, setup := (),
+      undo := .terminateInstance "us-west-2" sweepOut.instanceId },
+    { specId := throtSpec.leaseId, deletionPolicy := .delete, setup := (),
+      undo := .terminateInstance "us-east-1" throtOut.instanceId }
+  ]
+  let sagaRes ← act.executeRollbackSaga completedSaga exhaustedAcct 999999
+  let stSaga ← mock.stateRef.get
+  check "Actuator reverse undo saga at 0 budget terminates .delete box & preserves .orphan box"
+    (sagaRes.isOk &&
+     stSaga.liveInstancesByLease throtSpec.leaseId == [] &&
+     stSaga.liveInstancesByLease sweepSpec.leaseId == [sweepOut.instanceId])
+
+  try IO.FS.removeDirAll walDir2 catch _ => pure ()
+
 def main : IO UInt32 := do
   IO.println "=== IxDE 0.7 Gate G4 AgentM + Infra Verification Suite ==="
   testAgentMCore
@@ -905,5 +1472,6 @@ def main : IO UInt32 := do
   testTurnEpisodeCommandLedger
   testBoundaryAMSD4
   testInfraFourInterpreters
+  testPureLeanAwsActuator
   IO.println "=== ALL IxDE Gate G4 AgentM + Infra CHECKS PASSED ==="
   return 0

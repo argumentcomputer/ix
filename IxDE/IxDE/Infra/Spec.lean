@@ -29,6 +29,58 @@ namespace IxDE.Infra
 
 open IxDE.AgentM.Wire
 
+/-! ## 0. Saturating `UInt64` Helpers (Zero Wraparound on Billing & Drift) -/
+
+/-- Maximum representable `UInt64` value (`2^64 - 1`). -/
+def UINT64_MAX : UInt64 := UInt64.ofNat (UInt64.size - 1)
+
+/-- Saturating conversion from `Nat` to `UInt64` (NEVER wraps modulo `2^64`). -/
+def satUInt64 (n : Nat) : UInt64 :=
+  if n < UInt64.size then UInt64.ofNat n else UINT64_MAX
+
+/-- Saturating `UInt64` addition (NEVER wraps modulo `2^64`). -/
+def satAddUInt64 (a b : UInt64) : UInt64 :=
+  satUInt64 (a.toNat + b.toNat)
+
+theorem satUInt64_toNat (n : Nat) :
+    (satUInt64 n).toNat = min n (UInt64.size - 1) := by
+  unfold satUInt64 UINT64_MAX
+  by_cases h : n < UInt64.size
+  · simp only [h, ↓reduceIte]
+    have hEq : (UInt64.ofNat n).toNat = n := by
+      rw [UInt64.toNat_ofNat', Nat.mod_eq_of_lt h]
+    omega
+  · simp only [h, ↓reduceIte]
+    have hmax : UInt64.size - 1 < UInt64.size := by decide
+    have hEq : (UInt64.ofNat (UInt64.size - 1)).toNat = UInt64.size - 1 := by
+      rw [UInt64.toNat_ofNat', Nat.mod_eq_of_lt hmax]
+    omega
+
+theorem satUInt64_of_ge {n : Nat} (h : UInt64.size ≤ n) :
+    satUInt64 n = UINT64_MAX := by
+  unfold satUInt64
+  have hnot : ¬ (n < UInt64.size) := by omega
+  simp [hnot]
+
+/-- Deterministically derive a region-scoped 64-character hex AWS `ClientToken` from
+    `("IXIT-REG:" ‖ sessionAddr ‖ seq ‖ opIdx ‖ specAddr ‖ encString region)` via `64 B` `B2M16`,
+    preventing cross-region `ClientToken` reuse/collision during multi-region sweeps. -/
+def deriveRegionClientToken (sessionAddr : Address) (seq opIdx : UInt64)
+    (specAddr : Address) (region : String) : String :=
+  let preimage :=
+    "IXIT-REG:".toUTF8.data.toList ++
+    encAddr64 sessionAddr ++
+    encU64LE seq ++
+    encU64LE opIdx ++
+    encAddr64 specAddr ++
+    encString region
+  hex64OfAddr (Address.b2m16Pure (ByteArray.mk preimage.toArray))
+
+theorem deriveRegionClientToken_length (sessionAddr : Address) (seq opIdx : UInt64)
+    (specAddr : Address) (region : String) :
+    (deriveRegionClientToken sessionAddr seq opIdx specAddr region).length = 64 :=
+  hex64OfAddr_length _
+
 /-! ## 1. Core Pure-Data Specs (`DeletionPolicy`, `AccessMode`, `E9 1F..23`) -/
 
 /-- `Crossplane`-style mandatory deletion policy. Default is `.delete` for compute/scratch;
@@ -345,7 +397,8 @@ def compute (specAddr : Address) (leaseId : String)
     else
       estimatedCents.toNat - observedCents.toNat
   let denom : Nat := max 1 estimatedCents.toNat
-  let bps : UInt64 := UInt64.ofNat ((diff * 10000) / denom)
+  let bpsNat : Nat := (diff * 10000) / denom
+  let bps : UInt64 := satUInt64 bpsNat
   let flagged : Bool := bps > 500
   let seed :=
     encAddr64 specAddr ++ encString leaseId ++ encU64LE estimatedCents ++
@@ -537,28 +590,33 @@ theorem synthesizeMinimalIam_no_wildcard_admin (fleet : InfraFleetSpec)
 
 /-! ## 4. Live Billing Model (EC2 60 s Minimum + Continuous Stopped EBS) -/
 
-/-- AWS EC2 per-second billing enforces a strict **60-second minimum** per running interval. -/
+/-- AWS EC2 per-second billing enforces a strict **60-second minimum** per running interval,
+    saturating cleanly at `UINT64_MAX` (zero wraparound modulo `2^64`). -/
 def ec2RunningCents (hourlyCents elapsedSec : UInt64) : UInt64 :=
   if elapsedSec == 0 then 0
   else
     let billSec : Nat := max 60 elapsedSec.toNat
-    UInt64.ofNat ((hourlyCents.toNat * billSec + 3599) / 3600)
+    satUInt64 ((hourlyCents.toNat * billSec + 3599) / 3600)
 
-/-- EBS volumes continue billing continuously even while the attached EC2 box is `.stopped`! -/
+/-- EBS volumes continue billing continuously even while the attached EC2 box is `.stopped`,
+    saturating cleanly at `UINT64_MAX` (zero wraparound modulo `2^64`). -/
 def ebsStoppedCents (ebsHourlyCents elapsedSec : UInt64) : UInt64 :=
   if elapsedSec == 0 then 0
   else
-    UInt64.ofNat ((ebsHourlyCents.toNat * elapsedSec.toNat + 3599) / 3600)
+    satUInt64 ((ebsHourlyCents.toNat * elapsedSec.toNat + 3599) / 3600)
 
-/-- Worst-case fleet cost estimate (in `u64` cents) from a pinned `SkuSnapshot` (`E9 21`),
-    including EC2 compute (60 s min), EBS storage, `instanceCount`, and `safetyMultiplierBps`. -/
+/-- Worst-case fleet cost estimate (in checked `u64` cents) from a pinned `SkuSnapshot` (`E9 21`),
+    including EC2 compute (60 s min), EBS storage, `instanceCount`, and `safetyMultiplierBps`.
+    Fails closed (`none`) on ANY intermediate `u64` overflow (zero silent wraparound!). -/
 def worstCaseFleetCents (sku : SkuSnapshot) (spec : InfraFleetSpec) : Option UInt64 := do
   if spec.leaseTtlSeconds == 0 || spec.instanceCount == 0 then none
   let entry ← sku.lookup spec.region spec.instanceFamily
   let ec2Rate := if spec.isSpot then entry.spotMaxCentsHour else entry.onDemandCentsHour
-  let ec2PerBox := ec2RunningCents ec2Rate spec.leaseTtlSeconds
-  let ebsPerBox := ebsStoppedCents spec.ebs.hourlyCents spec.leaseTtlSeconds
-  let rawTotal : Nat := spec.instanceCount.toNat * (ec2PerBox.toNat + ebsPerBox.toNat)
+  let ec2PerBoxNat : Nat := (ec2Rate.toNat * max 60 spec.leaseTtlSeconds.toNat + 3599) / 3600
+  let ebsPerBoxNat : Nat := (spec.ebs.hourlyCents.toNat * spec.leaseTtlSeconds.toNat + 3599) / 3600
+  if ec2PerBoxNat ≥ UInt64.size || ebsPerBoxNat ≥ UInt64.size then none
+  let rawTotal : Nat := spec.instanceCount.toNat * (ec2PerBoxNat + ebsPerBoxNat)
+  if rawTotal ≥ UInt64.size then none
   let scaled : Nat := (rawTotal * sku.safetyMultiplierBps.toNat + 9999) / 10000
   if scaled < UInt64.size then some (UInt64.ofNat scaled) else none
 

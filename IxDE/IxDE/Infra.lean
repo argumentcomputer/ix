@@ -2,6 +2,7 @@ import IxDE.Infra.Spec
 import IxDE.Infra.Policy
 import IxDE.Infra.Machine
 import IxDE.Infra.Proof
+import IxDE.Infra.Aws
 
 /-!
 # `IxDE.Infra` — Functional DevOps 4-Interpreter Formal Core (IxDE 0.7 §7.3 / Gate G5b)

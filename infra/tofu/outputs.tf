@@ -4,7 +4,7 @@ output "ixde_member_account_id" {
 }
 
 output "ixde_actuator_role_arn" {
-  description = "Least-privilege IAM role ARN for crates/ix-aws hot-plane operations."
+  description = "Least-privilege IAM role ARN for IxDE.Infra.Aws hot-plane operations."
   value       = aws_iam_role.ixde_actuator.arn
 }
 
