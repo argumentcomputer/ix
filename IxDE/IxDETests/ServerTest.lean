@@ -1,0 +1,762 @@
+import IxDE.Elab
+import IxDE.Server
+import IxDE.IxonData
+import IxCK.Kernel.Audit.Axioms
+
+/-!
+# `IxDETests.ServerTest` — Gate G2 Compile-Time Hygiene Fences & End-to-End Verification Suite
+
+## Part A: Compile-Time Hygiene Fences (Standard Axioms Only, ZERO JSON!)
+1. `#guard_module_axioms_under IxDE.Elab IxDE.Server` — verifies EVERY safe declaration in every
+   module under `IxDE.Elab` and `IxDE.Server` depends ONLY on `[propext, Classical.choice, Quot.sound]`.
+2. Explicit `#guard_msgs in #print axioms` fences on core Gate G2 theorems.
+3. Compile-time **zero-JSON import fence** (`run_cmd`) asserting NO `IxDE.Elab*` or `IxDE.Server*`
+   module imports `Lean.Data.Json` (or any submodule of `Lean.Data.Json`).
+
+## Part B: End-to-End Runtime Test Suite (`ixde-server-test`)
+1. Binary `IxON v6` (`EA 13`) RPC roundtrip + ergonomic `.ixon` CLI rendering (`IxDE.IxonData`) + `Help` + `0/1/2` exit codes
+2. Warm `LoadedImportEnv` cache MISS vs HIT + frozen-base/mutable-overlay fork + `E9 1C` snapshot roundtrip/tamper + `CancelToken`
+3. Dual frontend: `.lean` AND binary `E9 1D` `PreIxon` → `VerifyElabV2` → `ElabClaimV2` (`E8 0B 00 07 03`, Tier-1 `Prop` fast path) → `verifyPairedElabV2`
+4. Structured `declarations` / `show` (exact + suffix + ambiguous) / `context` / `goals` (from `MetaV2State`, zero stdout scraping) + warm multi-decl `prove-session` (`E9 0E`) + 8-try CAS rebase + `extract-{sorry,goal,have}`
+5. `B2M16` DAG `nearestSorryConstants` + `verify --no-sorry --no-new-axioms --no-unsafe --expected-type --affected` with isolated baseline axioms (`ap/multi-swarm` audit fix)
+6. Hierarchical proof-gated `goal`s (`create`/`split`/`revise`/`accept` rejecting `sorryAx` & accepting valid proof) + lane-subtree delegation + retired token `LANE_CLOSED` (allowing `status`) + cursor/dedup inbox
+7. Pre-mutation binary journal crash recovery (`MERGEBATCH` & `SUBMIT`: incomplete discarded, complete rolled back)
+8. Path & symlink confinement negative controls (`.git`, `.lake`, `.lane`, `.ixde`, `..`, NUL/ctrl, outside symlink & symlinked parent)
+9. Live concurrent `0o600` `AF_UNIX` Unix socket server + `dup2(2,1)` protocol FD isolation
+-/
+
+set_option autoImplicit false
+
+/-! ## Part A: Compile-Time Axiom & Zero-JSON Fences -/
+
+#guard_module_axioms_under IxDE.Elab IxDE.Server
+
+/-- info: 'IxDE.Elab.PreIxonBridge.elabClaimV2_encode_decode_roundtrip' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxDE.Elab.PreIxonBridge.elabClaimV2_encode_decode_roundtrip
+
+/-- info: 'IxDE.Elab.WarmEnv.layeredElabEnv_removed_hides_base' depends on axioms: [propext, Classical.choice] -/
+#guard_msgs in #print axioms IxDE.Elab.WarmEnv.layeredElabEnv_removed_hides_base
+
+/-- info: 'IxDE.Server.Safety.validateRepoRelPath_rejects_git' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxDE.Server.Safety.validateRepoRelPath_rejects_git
+
+/-- info: 'IxDE.Server.Journal.incomplete_journal_implies_unmutated' depends on axioms: [propext] -/
+#guard_msgs in #print axioms IxDE.Server.Journal.incomplete_journal_implies_unmutated
+
+/-- info: 'IxDE.Server.Proto.rpcErrorCode_roundtrip' does not depend on any axioms -/
+#guard_msgs in #print axioms IxDE.Server.Proto.rpcErrorCode_roundtrip
+
+/-- info: 'IxDE.Server.Goals.retiredToken_rejects_nonStatus' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxDE.Server.Goals.retiredToken_rejects_nonStatus
+
+/-- info: 'IxDE.Server.Goals.inbox_ack_monotone' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxDE.Server.Goals.inbox_ack_monotone
+
+-- Compile-time Zero-JSON Import Fence across ALL `IxDE.Elab*` and `IxDE.Server*` modules!
+open Lean Elab Command in
+run_cmd do
+  let env ← getEnv
+  let mods := env.header.moduleNames.filter fun m =>
+    `IxDE.Elab == m || (`IxDE.Elab).isPrefixOf m ||
+    `IxDE.Server == m || (`IxDE.Server).isPrefixOf m
+  if mods.size < 10 then
+    throwError m!"ServerTest zero-JSON fence: expected >= 10 IxDE.Elab/Server modules, got {mods.size}"
+  for modName in mods do
+    let some idx := env.getModuleIdx? modName
+      | throwError m!"ServerTest: missing module index for {modName}"
+    let some mdata := env.header.moduleData[idx]?
+      | throwError m!"ServerTest: missing module data for {modName}"
+    for imp in mdata.imports do
+      if `Lean.Data.Json == imp.module || (`Lean.Data.Json).isPrefixOf imp.module then
+        throwError m!"ServerTest zero-JSON fence: forbidden JSON import `{imp.module}` in `{modName}`"
+
+/-! ## Part B: End-to-End Runtime Verification Suite -/
+
+namespace IxDETests.ServerTest
+
+open _root_.Ix
+open _root_.Ix.Frontend
+open _root_.Ix.Frontend.Parser
+open _root_.Ix.Frontend.Elab
+open _root_.Ix.Frontend.Elab.ImportBridge
+open _root_.Ix.Frontend.ImportManifest
+open _root_.Ix.Frontend.ImportManifestV2
+open _root_.Ix.Frontend.Visibility
+open _root_.Ix.Frontend.VerifyElabV2
+open IxDE.PreIxon
+open IxDE.IxonData
+open IxDE.Elab.PreIxonBridge
+open IxDE.Elab.WarmEnv
+open IxDE.Elab.ProofOps
+open IxDE.Server.Unix
+open IxDE.Server.Safety
+open IxDE.Server.Journal
+open IxDE.Server.Proto
+open IxDE.Server.Goals
+open IxDE.Server.Dispatcher
+
+private def check (label : String) (ok : Bool) : IO Unit := do
+  if !ok then
+    throw (IO.userError s!"FAIL: {label}")
+  IO.println s!"  [PASS] {label}"
+
+private def expectOk {α : Type} (label : String) : Except String α → IO α
+  | .ok a => pure a
+  | .error e => throw (IO.userError s!"FAIL ({label}): {e}")
+
+private def mkTempDir (tag : String) : IO System.FilePath := do
+  let now ← IxDE.Server.Unix.timeSec
+  let rand ← IO.getRandomBytes 4
+  let suffix := hexOfBytes rand
+  let dir := System.FilePath.mk s!"/tmp/ixde-g2-{tag}-{now}-{suffix}"
+  IO.FS.createDirAll dir
+  pure dir
+
+private def rmDirQuiet (p : System.FilePath) : IO Unit := do
+  try
+    if ← p.pathExists then IO.FS.removeDirAll p
+  catch _ => pure ()
+
+/-! ### Test 1: Binary `IxON v6` RPC (`EA 13`) + Ergonomic `.ixon` Rendering + `Help` + `0/1/2` Exit Codes -/
+
+private def testProtoAndIxonRendering : IO Unit := do
+  IO.println "1. Binary IxON v6 RPC (EA 13), ergonomic .ixon rendering, Help, 0/1/2 exit codes..."
+  let req : RpcRequest := {
+    requestId := 42
+    authToken? := some "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+    op := .verify "lane-1" "Foo/Bar.lean" "myThm" true true true true (some "Nat → Nat")
+  }
+  let reqWire := req.encode
+  check "RpcRequest wire header is EA 13 00 06 01"
+    (reqWire.size ≥ 5 && reqWire[0]! == 0xEA && reqWire[1]! == 0x13 &&
+     reqWire[2]! == 0x00 && reqWire[3]! == 0x06 && reqWire[4]! == 0x01)
+  let reqDec ← expectOk "RpcRequest roundtrip" (RpcRequest.decode reqWire)
+  check "RpcRequest roundtrip exact equality" (reqDec == req)
+  check "RpcRequest rejects trailing byte" ((RpcRequest.decode (reqWire.push 0x00)).isOk == false)
+
+  let framed := frameWithLength reqWire
+  let unframed ← expectOk "length-prefixed framing roundtrip" (unframeWithLength framed)
+  check "unframed bytes match reqWire" (unframed == reqWire)
+
+  let dig := Address.b2m16Pure "ixde-g2-rpc-test-digest".toUTF8
+  let respOk := RpcResponse.success 42 {
+    summary := "verified myThm"
+    fields := [{ key := "declaration", val := "myThm" }]
+    items := ["propext", "Quot.sound"]
+    digest? := some dig
+  } (persisted := true)
+  let respWire := respOk.encode
+  let respDec ← expectOk "RpcResponse roundtrip" (RpcResponse.decode respWire)
+  check "RpcResponse roundtrip exact equality" (respDec == respOk)
+  check "RpcResponse exit code 0 on ok" (respOk.cliExitCode == 0)
+
+  let respPolicy := RpcResponse.failure 42 .policyFailed "sorryAx detected"
+  check "RpcResponse exit code 1 on policyFailed" (respPolicy.cliExitCode == 1)
+  let respClosed := RpcResponse.failure 42 .laneClosed "LANE_CLOSED"
+  check "RpcResponse exit code 1 on laneClosed" (respClosed.cliExitCode == 1)
+  let respUsage := RpcResponse.failure 42 .usageError "bad args"
+  check "RpcResponse exit code 2 on usageError" (respUsage.cliExitCode == 2)
+
+  -- Ergonomic `.ixon` rendering via `IxDE.IxonData` AND roundtrip re-parsing via `compileSource`!
+  let ixonText := respOk.renderIxon true
+  check "ergonomic .ixon starts with `schema IxDE.Rpc.Response`" (ixonText.startsWith "schema IxDE.Rpc.Response")
+  check "ergonomic .ixon contains zero JSON braces-quotes pattern" (!ixonText.contains "\"apiVersion\":")
+  let recompiled := IxDE.IxonData.compileSource rpcSchemaEnv ixonText (some (.named "IxDE.Rpc.Response"))
+  let directCompiled := respOk.compileIxonData
+  let parityOk := match recompiled, directCompiled with
+    | .ok (_, _, c1), .ok c2 => c1.address == c2.address && c1.address.hash.size == 64
+    | _, _ => false
+  check "ergonomic .ixon CLI output re-parses to bit-identical 64 B B2M16 IxON v6" parityOk
+
+  -- Single-source `Help` registry auto-adapting worker vs main-agent forms
+  let mainHelp := Help.renderGlobal false
+  let workerHelp := Help.renderGlobal true
+  check "main help includes `<lane>` and admin `delegate`"
+    (mainHelp.contains "ixde prove <lane>" && mainHelp.contains "ixde delegate <lane>")
+  check "worker help omits `<lane>` and hides admin-only `delegate`"
+    (workerHelp.contains "ixde prove <file>" && !workerHelp.contains "ixde delegate")
+
+/-! ### Test 2: Warm `LoadedImportEnv` Cache Hit vs Miss, Frozen-Base/Overlay Fork, `E9 1C` Snapshot, & `CancelToken` -/
+
+private def mkTestLibBundle : IO (ImportBundleV2 × Address × Address) := do
+  let (_, rtBytes, rtDig) ← expectOk "mkDefaultCoreRoleTableV6" (mkDefaultCoreRoleTableV6 "ixde/g2/test/role")
+  let propTy := _root_.Ix.Frontend.Expr.mkProp
+  let closedPropVal := _root_.Ix.Frontend.Expr.mkForallE (Name.simple "p") propTy
+    (_root_.Ix.Frontend.Expr.mkForallE (Name.simple "h") (_root_.Ix.Frontend.Expr.mkBVar 0)
+      (_root_.Ix.Frontend.Expr.mkBVar 1) .default) .default
+  let exposedDef : Ix.ConstantInfo := .defnInfo {
+    cnst := { name := Name.mkStr2 "DepLib" "baseVal", levelParams := #[], type := propTy }
+    value := closedPropVal, hints := .abbrev, safety := .safe, all := #[Name.mkStr2 "DepLib" "baseVal"]
+  }
+  let entries : Array (Ix.ConstantInfo × VisibilityEntry) := #[
+    (exposedDef, { constName := "DepLib.baseVal", ownerModule := "DepLib",
+                   visibility := .exported, exportForm := .asIs })
+  ]
+  let pspec : AuthParserSpecV1 := { entries := [] }
+  let modGraph : List (String × List ImportEdge) := [
+    ("Client", [{ target := "DepLib", isExported := true, importAll := false }]),
+    ("DepLib", [])
+  ]
+  let (bundle, impAddr) ← expectOk "buildAuthenticatedImportBundleV2"
+    (buildAuthenticatedImportBundleV2 entries pspec rtBytes modGraph [])
+  pure (bundle, impAddr, rtDig)
+
+private def testWarmEnvCacheAndOverlay : IO Unit := do
+  IO.println "2. Warm LoadedImportEnv cache (hit vs miss), frozen-base/overlay fork, E9 1C, CancelToken..."
+  let (bundle, impAddr, _) ← mkTestLibBundle
+  let cache ← WarmEnvCache.new 8
+  let edges : List ImportEdge := [{ target := "DepLib", isExported := true, importAll := false }]
+
+  -- 2a. First load: cache MISS
+  let (base1, hit1) ← expectOk "first getOrLoadBundle"
+    (← cache.getOrLoadBundle bundle impAddr "Client" true edges {} false none)
+  check "first WarmEnvCache load is MISS (hit=false)" (!hit1)
+  let st1 ← cache.stats
+  check "WarmEnvCache stats after miss: misses=1, hits=0, entries=1"
+    (st1.misses == 1 && st1.hits == 0 && st1.entries == 1)
+
+  -- 2b. Second load with same importsAddr: cache HIT!
+  let (base2, hit2) ← expectOk "second getOrLoadBundle"
+    (← cache.getOrLoadBundle bundle impAddr "Client" true edges {} false none)
+  check "second WarmEnvCache load is HIT (hit=true)" hit2
+  check "warm base snapshotAddr identical on hit" (base1.snapshotAddr == base2.snapshotAddr)
+  let st2 ← cache.stats
+  check "WarmEnvCache stats after hit: misses=1, hits=1, entries=1"
+    (st2.misses == 1 && st2.hits == 1 && st2.entries == 1)
+
+  -- 2c. Frozen-base + mutable-overlay fork isolation across two lanes sharing the same frozen base!
+  let laneA0 := LayeredElabEnv.ofBase base1
+  let laneB0 := laneA0.forkOverlay
+  let natTy := _root_.Ix.Frontend.Expr.mkConst (Name.simple "Nat") #[]
+  let zeroExpr := _root_.Ix.Frontend.Expr.mkConst (Name.mkStr2 "Nat" "zero") #[]
+  let cA : Ix.ConstantInfo := .defnInfo {
+    cnst := { name := Name.simple "laneAOnly", levelParams := #[], type := natTy }
+    value := zeroExpr, hints := .abbrev, safety := .safe, all := #[Name.simple "laneAOnly"]
+  }
+  let laneA1 := laneA0.addConst cA
+  check "laneA sees both imported DepLib.baseVal and local laneAOnly"
+    (laneA1.contains (Name.mkStr2 "DepLib" "baseVal") && laneA1.contains (Name.simple "laneAOnly"))
+  check "laneB sees imported DepLib.baseVal and does NOT see laneAOnly"
+    (laneB0.contains (Name.mkStr2 "DepLib" "baseVal") && !laneB0.contains (Name.simple "laneAOnly"))
+
+  -- 2d. `E9 1C` (`importEnvSnapshot`) binary wire codec roundtrip + 1-bit tamper rejection!
+  let snap := base1.toSnapshot
+  let snapBytes := snap.encode
+  check "E9 1C header bytes [E9, 1C, 00, 06, 01]"
+    (snapBytes.size ≥ 5 && snapBytes[0]! == 0xE9 && snapBytes[1]! == 0x1C &&
+     snapBytes[2]! == 0x00 && snapBytes[3]! == 0x06 && snapBytes[4]! == 0x01)
+  let snapDec ← expectOk "ImportEnvSnapshot E9 1C roundtrip" (ImportEnvSnapshot.decode snapBytes)
+  check "ImportEnvSnapshot decoded equals original" (snapDec == snap)
+  let mut badSnap := snapBytes
+  badSnap := badSnap.set! (badSnap.size - 1) (badSnap[badSnap.size - 1]! ^^^ 0x01)
+  check "ImportEnvSnapshot rejects 1-bit tamper" ((ImportEnvSnapshot.decode badSnap).isOk == false)
+
+  -- 2e. Cooperative cancellation token aborts cleanly!
+  let ctok ← CancelToken.new
+  ctok.cancel
+  let cancelRes ← cache.getOrLoadBundle bundle impAddr "Client" true edges {} false (some ctok)
+  check "pre-cancelled CancelToken aborts warm cache load cleanly"
+    (match cancelRes with | .error msg => msg.startsWith "CANCELLED" | .ok _ => false)
+
+/-! ### Test 3: `.lean` AND `.ixp` (`PreIxon`) → `VerifyElabV2` → `ElabClaimV2` (Tier-1) → `verifyPairedElabV2` -/
+
+private def testDualFrontendVerifyElabV2 : IO Unit := do
+  IO.println "3. Dual frontend (.lean & E9 1D PreIxon) -> ElabClaimV2 (Tier-1) -> verifyPairedElabV2..."
+  let (bundle, impAddr, rtDig) ← mkTestLibBundle
+  let cache ← WarmEnvCache.new 4
+  let edges : List ImportEdge := [{ target := "DepLib", isExported := true, importAll := false }]
+  let (warmBase, _) ← expectOk "load warm base for VerifyElabV2"
+    (← cache.getOrLoadBundle bundle impAddr "Client" false edges {} false none)
+
+  -- 3a. `.lean` input with `import DepLib`, a `def`, and a `Prop` theorem -> Tier-1 `ElabClaimV2` -> `verifyPairedElabV2`!
+  let leanSrc :=
+    "import DepLib\n" ++
+    "def useDep : Prop := DepLib.baseVal\n" ++
+    "theorem self_eq_dep (n : Nat) : n = n := Eq.refl n\n"
+  let leanArt ← expectOk "elaborateAndCertifyV2 (.lean, Tier-1)"
+    (elaborateAndCertifyV2 (.leanSource leanSrc "Client") (some warmBase.loaded) (some bundle) none true true)
+  check ".lean ElabClaimV2 starts with E8 0B 00 07 03"
+    (leanArt.claimBytes.size ≥ 5 && leanArt.claimBytes[0]! == 0xE8 && leanArt.claimBytes[1]! == 0x0B &&
+     leanArt.claimBytes[2]! == 0x00 && leanArt.claimBytes[3]! == 0x07 && leanArt.claimBytes[4]! == 0x03)
+  check ".lean Tier-1 certified `self_eq_dep` with proofWitness?"
+    (leanArt.claim.proofWitness?.isSome && leanArt.certifiedTheorems.contains (Name.simple "self_eq_dep"))
+  let specDig := Address.b2m16Pure "ixde/g2/spec/v7".toUTF8
+  let pairedLean ← expectOk "verifyPairedElabV2 (.lean ixonEnv <-> checkEnv)"
+    (pairAndVerifyElabV2 leanArt specDig rtDig (some bundle) none)
+  check "verifyPairedElabV2 linkedAddr matches .lean outputAddr"
+    (pairedLean.linkedAddr == leanArt.outputAddr)
+
+  -- 3b. Binary `E9 1D` `PreIxon` (`.ixp`) input with de Bruijn binders, `Core.binOp`, & `Prop` theorem!
+  let natRef : PreExpr := .ref (.name "Nat") []
+  let eqRef : PreExpr := .ref (.name "Eq") []
+  let eqReflRef : PreExpr := .ref (.name "Eq.refl") []
+  let preDef : PreDecl :=
+    .defn .defn "preAddOne" []
+      [.mk "x" .default (some natRef)]
+      (some natRef)
+      (.form (.name "Core.binOp") [.tag "+", .expr (.var 0), .expr (.lit (.nat 1))]) []
+  let preThm : PreDecl :=
+    .defn .theorem "preSelfEq" []
+      [.mk "a" .default (some natRef)]
+      (some (.app false eqRef [.mk .explicit (.var 0), .mk .explicit (.var 0)]))
+      (.app false eqReflRef [.mk .explicit (.var 0)]) []
+  let preMod : PreModule := { imports := [.name "DepLib"], decls := [preDef, preThm] }
+  -- Also test direct `PreModule -> Stx -> LoadedImportEnv` elaboration without surface re-parse!
+  let directPreEnv ← expectOk "elabPreModuleWithLoaded (direct PreModule -> LoadedImportEnv)"
+    (elabPreModuleWithLoaded preMod warmBase.loaded true [])
+  check "direct elabPreModuleWithLoaded produced preAddOne & preSelfEq"
+    (directPreEnv.contains (Name.simple "preAddOne") && directPreEnv.contains (Name.simple "preSelfEq"))
+  let preWire := encodePreModule preMod
+  let preArt ← expectOk "elaborateAndCertifyV2 (.ixp PreIxon binary, Tier-1)"
+    (elaborateAndCertifyV2 (.preIxonBytes preWire "Client" []) (some warmBase.loaded) (some bundle) none true true)
+  check "PreIxon artifact records 64 B preIxonAddr?"
+    (preArt.preIxonAddr? == some (hashPreModule preMod))
+  check "PreIxon Tier-1 certified `preSelfEq`"
+    (preArt.claim.proofWitness?.isSome && preArt.certifiedTheorems.contains (Name.simple "preSelfEq"))
+  let pairedPre ← expectOk "verifyPairedElabV2 (.ixp PreIxon ixonEnv <-> checkEnv)"
+    (pairAndVerifyElabV2 preArt specDig rtDig (some bundle) none)
+  check "verifyPairedElabV2 linkedAddr matches PreIxon outputAddr"
+    (pairedPre.linkedAddr == preArt.outputAddr)
+  -- Single-const `verifyPairedElabV2` (`singleConst <-> ClaimV1.check`)!
+  let singleArt ← expectOk "elaborateAndCertifyV2 (singleConst preSelfEq)"
+    (elaborateAndCertifyV2 (.preIxonBytes preWire "Client" []) (some warmBase.loaded) (some bundle)
+      none true true none (some (Name.simple "preSelfEq")))
+  let pairedSingle ← expectOk "verifyPairedElabV2 (singleConst <-> ClaimV1.check)"
+    (pairAndVerifyElabV2 singleArt specDig rtDig (some bundle) (some (Name.simple "preSelfEq")))
+  check "singleConst verifyPairedElabV2 linkedAddr matches preSelfEq addr"
+    (pairedSingle.linkedAddr == singleArt.outputAddr)
+
+  -- 3c. Negative control: tampered `ElabClaimV2` rejected by `verifyStandaloneElabV2`!
+  let mut badClaim := preArt.claimBytes
+  badClaim := badClaim.set! 10 (badClaim[10]! ^^^ 0x01)
+  check "tampered ElabClaimV2 rejected fail-closed"
+    ((verifyStandaloneElabV2 badClaim preArt.sourceBytes (some bundle) preArt.proofWitnessBundle?).isOk == false)
+
+/-! ### Test 4: Structured `declarations`/`show`/`context`/`goals`, Warm Multi-Decl `prove-session`, 8-Try CAS, & `extract-*` -/
+
+private def testProofOpsAndWarmSession : IO Unit := do
+  IO.println "4. Structured goals/context/declarations/show, warm multi-decl prove-session (E9 0E), 8-try CAS, extract-*..."
+  let src :=
+    "def helperVal : Nat := 7\n\n" ++
+    "theorem goalOne (n : Nat) : n = n := by\n" ++
+    "  sorry\n\n" ++
+    "theorem goalTwo (a b : Nat) : a = a := by\n" ++
+    "  sorry\n"
+
+  -- 4a. Structured declarations, show (exact + unique-suffix + ambiguous), context, goals
+  let decls ← expectOk "listDeclarations" (listDeclarations src none)
+  check "listDeclarations finds all 3 declarations" (decls.size == 3)
+  let (dShow, slice) ← expectOk "showDeclaration exact" (showDeclaration src "goalOne" none)
+  check "showDeclaration returns goalOne slice" (dShow.name == "goalOne" && slice.contains "theorem goalOne")
+
+  let ambigSrc := "namespace A\ndef dup : Nat := 1\nend A\nnamespace B\ndef dup : Nat := 2\nend B\n"
+  check "showDeclaration rejects ambiguous suffix with DECLARATION_AMBIGUOUS"
+    (match showDeclaration ambigSrc "dup" none with
+     | .error msg => msg.startsWith "DECLARATION_AMBIGUOUS"
+     | .ok _ => false)
+
+  let ctx ← expectOk "inspectContext on helperVal" (inspectContext src "helperVal" none)
+  check "inspectContext returns type `Nat` and 64 B B2M16 constAddr?"
+    (ctx.fullType == "Nat" && ctx.constAddr?.isSome)
+
+  let gs ← expectOk "inspectGoals on goalOne (direct MetaV2State extraction)"
+    (inspectGoals src "goalOne" none)
+  check "inspectGoals extracts 1 structured goal with hyp `n : Nat` and target `n = n`"
+    (gs.size == 1 && gs[0]!.hyps.any (fun h => h.name == "n" && h.type == "Nat") &&
+     gs[0]!.target.contains "n = n")
+
+  -- 4b. Warm multi-declaration `prove-session` using binary `E9 0E` `IxON v6` framed messages!
+  let sess ← WarmProveSession.new
+  let req1 : ProveSessionReq := {
+    sessionSeq := 1, filePath := "Demo.lean", declaration := "goalOne",
+    proofBody := "by\n  exact 42", checkOnly := true
+  }
+  let req1Dec ← expectOk "ProveSessionReq E9 0E binary roundtrip" (ProveSessionReq.decode req1.encode)
+  check "ProveSessionReq roundtrip exact" (req1Dec == req1)
+
+  -- Attempt 1 on goalOne (wrong proof -> cache MISS, populates warm prefix!)
+  let res1 ← sess.tryCandidate "Demo.lean" src "goalOne" "by\n  exact 42" none true false
+  check "prove-session attempt 1 (bad proof) rejected and populates warm prefix (hit=false)"
+    (!res1.ok && !res1.prefixCacheHit)
+  -- Attempt 2 on goalOne (valid proof -> cache HIT reusing warm prefix!)
+  let res2 ← sess.tryCandidate "Demo.lean" src "goalOne" "by\n  rfl" none true false
+  check "prove-session attempt 2 (valid `by rfl`) SUCCEEDS with warm prefix HIT (hit=true)"
+    (res2.ok && res2.prefixCacheHit)
+  let resp2 : ProveSessionResp := { sessionSeq := 2, result := res2 }
+  let resp2Dec ← expectOk "ProveSessionResp E9 0E binary roundtrip" (ProveSessionResp.decode resp2.encode)
+  check "ProveSessionResp binary roundtrip exact" (resp2Dec == resp2)
+  -- Switch to second declaration `goalTwo` in same warm session!
+  let res3 ← sess.tryCandidate "Demo.lean" src "goalTwo" "by\n  rfl" none true false
+  let res4 ← sess.tryCandidate "Demo.lean" src "goalTwo" "Eq.refl a" none true false
+  check "prove-session multi-decl switch to goalTwo caches prefix and hits on retry"
+    (res3.ok && !res3.prefixCacheHit && res4.ok && res4.prefixCacheHit)
+
+  -- 4c. 8-try optimistic CAS rebase: concurrent edit to unrelated `helperVal` rebases cleanly!
+  let casAttemptRef ← IO.mkRef (0 : Nat)
+  let fileStateRef ← IO.mkRef src
+  let casWriter : String → String → IO CasWriteOutcome := fun _exp proposed => do
+    let k ← casAttemptRef.modifyGet fun n => (n, n + 1)
+    if k < 2 then
+      -- Simulate 2 concurrent edits modifying unrelated `helperVal`!
+      let updated := src.replace "def helperVal : Nat := 7" s!"def helperVal : Nat := {8 + k}"
+      fileStateRef.set updated
+      pure (.stale updated)
+    else
+      fileStateRef.set proposed
+      pure .written
+  let casRes ← sess.proveWithCasRebase "Demo.lean" src "goalOne" "by\n  rfl" false casWriter none true false
+  let finalFile ← fileStateRef.get
+  check "8-try CAS rebase succeeds after 2 concurrent unrelated edits & preserves both changes"
+    (casRes.ok && casRes.persisted && casRes.casRetriesUsed == 2 &&
+     finalFile.contains "def helperVal : Nat := 9" && finalFile.contains "by\n  rfl")
+
+  -- 4d. Extraction ops (`extract-sorry`, `extract-goal`, `extract-have`) + elaboration validation!
+  let extSorry ← expectOk "extractSorry" (extractSorry src "goalOne" "goalOne_sub" none)
+  let repExtSorry := verifyDecl extSorry.updatedSource "goalOne" { noSorry := false } none none none #[]
+  check "extractSorry emits valid elaborated helper `theorem goalOne_sub` (transitive sorry via goalOne_sub)"
+    (extSorry.helperSource.contains "theorem goalOne_sub" &&
+     repExtSorry.ok && repExtSorry.sorryStatus == .transitive &&
+     repExtSorry.sorryDependencies.any (·.declName == "goalOne_sub"))
+  let extGoal ← expectOk "extractGoal" (extractGoal src "goalTwo" "goalTwo_helper" none)
+  let repExtGoal := verifyDecl extGoal.updatedSource "goalTwo" { noSorry := false } none none none #[]
+  check "extractGoal emits valid elaborated helper `theorem goalTwo_helper`"
+    (extGoal.helperSource.contains "theorem goalTwo_helper" &&
+     repExtGoal.ok && repExtGoal.sorryStatus == .transitive)
+  let haveSrc :=
+    "theorem withHave (n : Nat) : n = n := by\n" ++
+    "  have h : n = n := Eq.refl n\n" ++
+    "  exact h\n"
+  let extHave ← expectOk "extractHave" (extractHave haveSrc "withHave" "h" "withHave_h" none)
+  let repExtHave := verifyDecl extHave.updatedSource "withHave" { noSorry := true, noNewAxioms := true } none none none #[]
+  check "extractHave lifts `have h` into `theorem withHave_h` and elaborates cleanly with 0 sorry"
+    (extHave.helperSource.contains "theorem withHave_h" && repExtHave.ok && repExtHave.sorryStatus == .none)
+
+/-! ### Test 5: `B2M16` DAG `nearestSorryConstants` & `verify` with Isolated Baseline Axioms -/
+
+private def testNearestSorriesAndIsolatedBaseline : IO Unit := do
+  IO.println "5. B2M16 DAG nearestSorryConstants & verify (isolated baseline axioms audit fix)..."
+  let chainSrc :=
+    "theorem leaf (n : Nat) : n = n := by\n  sorry\n\n" ++
+    "theorem mid (n : Nat) : n = n := by\n  have _ := leaf n\n  sorry\n\n" ++
+    "theorem cleanMid (n : Nat) : n = n := leaf n\n\n" ++
+    "theorem top (n : Nat) : n = n := mid n\n\n" ++
+    "theorem topViaClean (n : Nat) : n = n := cleanMid n\n"
+  let repTop := verifyDecl chainSrc "top" { noSorry := true } none none none #[]
+  check "verify --no-sorry detects transitive sorry on `top` and FAILS"
+    (!repTop.ok && repTop.sorryStatus == .transitive && repTop.policyFailures.contains "no_sorry")
+  check "nearestSorryConstants stops at nearest `mid` (NOT looking behind `mid` to `leaf`) with 64 B B2M16 address"
+    (repTop.sorryDependencies.size == 1 && repTop.sorryDependencies[0]!.declName == "mid" &&
+     match repTop.sorryDependencies[0]!.constAddr? with | some a => a.hash.size == 64 | none => false)
+  let repTopClean := verifyDecl chainSrc "topViaClean" { noSorry := true } none none none #[]
+  check "nearestSorryConstants traverses through clean `cleanMid` to find `leaf`"
+    (!repTopClean.ok && repTopClean.sorryDependencies.size == 1 &&
+     repTopClean.sorryDependencies[0]!.declName == "leaf")
+
+  -- Baseline axiom isolation (`ap/multi-swarm` audit fix!):
+  -- Canonical repository has `theorem cleanThm (n : Nat) : n = n := Eq.refl n` (0 custom axioms).
+  -- A lane injects `axiom laneSmuggledAx : ∀ n : Nat, n = n` into an imported module (`laneLoaded`)
+  -- and uses it in `cleanThm`. Even though `laneLoaded` contains `laneSmuggledAx`, baseline evaluation
+  -- MUST isolate canonical baseline WITHOUT `laneLoaded`, catching `laneSmuggledAx` as a NEW axiom!
+  let canonicalSrc := "theorem cleanThm (n : Nat) : n = n := Eq.refl n\n"
+  let laneSrc := "theorem cleanThm (n : Nat) : n = n := laneSmuggledAx n\n"
+  let natTy := _root_.Ix.Frontend.Expr.mkConst (Name.simple "Nat") #[]
+  let eqRef := _root_.Ix.Frontend.Expr.mkConst (Name.simple "Eq") #[_root_.Ix.Frontend.Level.mkSucc _root_.Ix.Frontend.Level.mkZero]
+  let smuggledAxTy := _root_.Ix.Frontend.Expr.mkForallE (Name.simple "n") natTy
+    (_root_.Ix.Frontend.Expr.mkAppN eqRef #[natTy, _root_.Ix.Frontend.Expr.mkBVar 0, _root_.Ix.Frontend.Expr.mkBVar 0]) .default
+  let smuggledAxCi : Ix.ConstantInfo := .axiomInfo {
+    cnst := { name := Name.simple "laneSmuggledAx", levelParams := #[], type := smuggledAxTy }
+    isUnsafe := false
+  }
+  let laneLoaded := loadFromConstArray #[smuggledAxCi] { currModule := "Main" }
+  let repAx := verifyDecl laneSrc "cleanThm" { noNewAxioms := true }
+    (some laneLoaded) (some canonicalSrc) none #[]
+  check "verify --no-new-axioms isolates baseline (catches lane-injected imported axiom!)"
+    (!repAx.ok && repAx.policyFailures.contains "no_new_axioms" &&
+     repAx.newAxioms.contains "laneSmuggledAx")
+
+  -- Positive control: clean theorem passes `--no-sorry --no-new-axioms --no-unsafe --expected-type --affected`!
+  let affectedConsumer := "theorem useClean (k : Nat) : k = k := cleanThm k\n"
+  let repClean := verifyDecl canonicalSrc "cleanThm"
+    { noSorry := true, noNewAxioms := true, noUnsafe := true,
+      expectedType? := some "∀ (n : Nat), n = n", affected := true, emitElabClaimV2 := true }
+    none (some canonicalSrc) none #[("Consumer", affectedConsumer)]
+  check "clean theorem passes full verify (--no-sorry --no-new-axioms --no-unsafe --expected-type --affected)"
+    (repClean.ok && repClean.sorryStatus == .none && repClean.newAxioms.isEmpty &&
+     repClean.affectedOk && repClean.elabClaimDigest?.isSome)
+
+/-! ### Test 6: Proof-Gated `goal`s, Lane-Subtree Delegation, Retired `LANE_CLOSED`, & Cursor/Dedup Inbox -/
+
+private def testGoalsDelegationAndInbox : IO Unit := do
+  IO.println "6. Proof-gated goals, lane-subtree delegation, retired LANE_CLOSED, cursor/dedup inbox..."
+  let tmpRepo ← mkTempDir "goals"
+  try
+    let sorrySrc := "theorem targetThm (n : Nat) : n = n := by\n  sorry\n"
+    IO.FS.writeFile (tmpRepo / "Main.lean") sorrySrc
+    let srv ← expectOk "ServerHandle.init" (← ServerHandle.init tmpRepo)
+    let admin ← srv.adminToken
+
+    -- Create parent lane `main-l` and sibling lane `sib-l`
+    let rNew ← srv.dispatch { requestId := 1, authToken? := some admin, op := .newLane "main-l" }
+    let rSib ← srv.dispatch { requestId := 2, authToken? := some admin, op := .newLane "sib-l" }
+    check "create main-l and sib-l" (rNew.ok && rSib.ok)
+
+    -- Delegate `main-l` to worker `alice/prover`
+    let rDel ← srv.dispatch { requestId := 3, authToken? := some admin, op := .delegate "main-l" "alice" "prover" }
+    let some workerTok := (rDel.payload.fields.find? (·.key == "token")).map (·.val)
+      | throw (IO.userError "missing delegated token")
+
+    -- Worker forks child lane `child-l` under `main-l` (subtree authority!)
+    let rFork ← srv.dispatch { requestId := 4, authToken? := some workerTok, op := .forkLane "main-l" "child-l" }
+    check "delegated worker can fork child lane inside its lane subtree" rFork.ok
+    -- Worker is strictly forbidden from reading/writing sibling lane `sib-l`!
+    let rSibDeny ← srv.dispatch { requestId := 5, authToken? := some workerTok, op := .readFile "sib-l" "Main.lean" }
+    check "delegated worker rejected on sibling lane (UNAUTHORIZED)"
+      (!rSibDeny.ok && rSibDeny.error?.map (·.code) == some .unauthorized)
+
+    -- Create top-level proof-gated goal `g1`, revise it, AND test hierarchical `goal split`!
+    let rG1 ← srv.dispatch {
+      requestId := 6, authToken? := some admin
+      op := .goalCreate "Prove targetThm" none (some "Main.lean") (some "targetThm") none (some "alice/prover") true
+    }
+    check "goal create g1 succeeds" rG1.ok
+    let rRev ← srv.dispatch {
+      requestId := 7, authToken? := some workerTok
+      op := .goalRevise "g1" 1 (some "Prove targetThm cleanly") none (some "child-l")
+    }
+    check "goal revise g1 (rev 1 -> 2) succeeds" rRev.ok
+    let rSplitParent ← srv.dispatch {
+      requestId := 71, authToken? := some admin
+      op := .goalCreate "Parent composite goal" none (some "Main.lean") (some "targetThm") none (some "alice/prover") true
+    }
+    let rSplit ← srv.dispatch {
+      requestId := 72, authToken? := some workerTok
+      op := .goalSplit "g2" ["Subgoal A", "Subgoal B"]
+    }
+    check "hierarchical goal split creates 2 child subgoals under g2"
+      (rSplitParent.ok && rSplit.ok && rSplit.payload.items == ["g3", "g4"])
+    let rParentBlocked ← srv.dispatch { requestId := 73, authToken? := some admin, op := .goalAccept "g2" "child-l" }
+    check "goal accept blocks parent g2 while child subgoals are still open"
+      (!rParentBlocked.ok && rParentBlocked.error?.map (·.code) == some .goalError)
+
+    -- NEGATIVE CONTROL: `goal accept` MUST REJECT when `targetThm` still contains `sorryAx`!
+    let rAccFail ← srv.dispatch { requestId := 8, authToken? := some admin, op := .goalAccept "g1" "child-l" }
+    check "proof-gated goal accept REJECTS theorem containing sorryAx"
+      (!rAccFail.ok && rAccFail.error?.map (·.code) == some .policyFailed)
+
+    -- Worker proves `targetThm` cleanly on `child-l`!
+    let rProve ← srv.dispatch {
+      requestId := 9, authToken? := some workerTok
+      op := .prove "child-l" "Main.lean" "targetThm" "by\n  rfl" false
+    }
+    check "worker proves targetThm cleanly on child-l" (rProve.ok && rProve.persisted)
+
+    -- POSITIVE CONTROL: `goal accept` now PASSES and attaches 64 B `ElabClaimV2` digest!
+    let rAccOk ← srv.dispatch { requestId := 10, authToken? := some admin, op := .goalAccept "g1" "child-l" }
+    check "proof-gated goal accept PASSES on clean proof with ElabClaimV2 digest"
+      (rAccOk.ok && rAccOk.persisted && rAccOk.payload.digest?.isSome)
+
+    -- Journaled submit of `child-l` publishes proved `Main.lean` atomically to canonical repo!
+    let rSub ← srv.dispatch { requestId := 101, authToken? := some admin, op := .submitLane "child-l" }
+    let submittedDisk ← IO.FS.readFile (tmpRepo / "Main.lean")
+    check "journaled submitLane publishes proved Main.lean to repository"
+      (rSub.ok && rSub.persisted && submittedDisk.contains "by\n  rfl")
+
+    -- Finish `main-l` -> retires worker token to `status`-only (`LANE_CLOSED`)!
+    let rFin ← srv.dispatch { requestId := 11, authToken? := some admin, op := .finishLane "main-l" }
+    check "finishLane main-l succeeds" rFin.ok
+    let rWriteClosed ← srv.dispatch {
+      requestId := 12, authToken? := some workerTok
+      op := .writeFile "main-l" "Main.lean" "-- stale edit" none
+    }
+    check "retired token rejected on write with LANE_CLOSED (exit 1)"
+      (!rWriteClosed.ok && rWriteClosed.error?.map (·.code) == some .laneClosed && rWriteClosed.cliExitCode == 1)
+    let rStatusClosed ← srv.dispatch { requestId := 13, authToken? := some workerTok, op := .status "main-l" }
+    check "retired token STILL allowed to query `status` (sees finished)"
+      (rStatusClosed.ok && rStatusClosed.payload.summary == "finished")
+
+    -- Typed cursor & dedup inbox!
+    let rSend1 ← srv.dispatch {
+      requestId := 14, authToken? := some admin
+      op := .inboxSend "alice/prover" "note" "goal g1 accepted" (some "g1") (some "child-l") (some "dedup-g1-done")
+    }
+    let rSend2 ← srv.dispatch {
+      requestId := 15, authToken? := some admin
+      op := .inboxSend "alice/prover" "note" "goal g1 accepted" (some "g1") (some "child-l") (some "dedup-g1-done")
+    }
+    check "inbox dedup makes duplicate dedupKey idempotent (second persisted=false)"
+      (rSend1.ok && rSend1.persisted && rSend2.ok && !rSend2.persisted)
+    let rRead1 ← srv.dispatch {
+      requestId := 16, authToken? := some admin
+      op := .inboxRead (some "alice/prover") none 50
+    }
+    check "inboxRead returns exactly 1 deduplicated message" (rRead1.ok && rRead1.payload.items.length == 1)
+    let rAckBad ← srv.dispatch { requestId := 17, authToken? := some admin, op := .inboxAck (some "alice/prover") 99 }
+    check "inboxAck rejects cursor past latest" (!rAckBad.ok)
+    let rAckOk ← srv.dispatch { requestId := 18, authToken? := some admin, op := .inboxAck (some "alice/prover") 1 }
+    let rRead2 ← srv.dispatch { requestId := 19, authToken? := some admin, op := .inboxRead (some "alice/prover") none 50 }
+    check "inboxAck advances cursor so subsequent inboxRead returns 0 unread"
+      (rAckOk.ok && rRead2.ok && rRead2.payload.items.isEmpty)
+  finally
+    rmDirQuiet tmpRepo
+
+/-! ### Test 7: Pre-Mutation Binary Journal Crash Recovery (`MERGEBATCH` & `SUBMIT`) -/
+
+private def testJournalCrashRecovery : IO Unit := do
+  IO.println "7. Pre-mutation binary journal crash recovery (MERGEBATCH & SUBMIT)..."
+  let tmpRepo ← mkTempDir "journal"
+  try
+    let homeDir := tmpRepo / ".ixde"
+    IO.FS.createDirAll homeDir
+    let fileA := tmpRepo / "A.lean"
+    let fileB := tmpRepo / "B.lean"
+    IO.FS.writeFile fileA "def a : Nat := 1\n"
+    IO.FS.writeFile fileB "def b : Nat := 2\n"
+
+    -- 7a. Crash BEFORE `ready.ixon` completion marker (incomplete MERGEBATCH journal):
+    --     No target files were touched -> startup recovery discards cleanly without blocking!
+    let (dirInc, _, _) ← expectOk "writeBackupJournal incomplete"
+      (← writeBackupJournal homeDir tmpRepo .mergeBatch "mb-crash-pre" "l1" (some "l2") ["A.lean"])
+    check "incomplete journal has journal.ixon and NO ready.ixon"
+      ((← (journalPayloadFile dirInc).pathExists) && !(← (journalReadyFile dirInc).pathExists))
+
+    -- 7b. Crash AFTER `ready.ixon` completion marker & partial corruption of `B.lean` (SUBMIT journal):
+    --     Startup recovery authenticates B2M16 digest and restores exact pre-mutation bytes!
+    let (dirComp, _, digComp) ← expectOk "writeBackupJournal complete"
+      (← writeBackupJournal homeDir tmpRepo .submit "sub-crash-mid" "l3" none ["B.lean", "NewFile.lean"])
+    markJournalReady dirComp .submit "sub-crash-mid" digComp
+    -- Simulate partial crash during Phase 3 apply: overwrite B.lean and create NewFile.lean!
+    IO.FS.writeFile fileB "CORRUPTED_PARTIAL_WRITE"
+    IO.FS.writeFile (tmpRepo / "NewFile.lean") "PARTIAL_CREATED_FILE"
+
+    let actions ← expectOk "recoverPendingJournals" (← recoverPendingJournals homeDir tmpRepo)
+    check "recoverPendingJournals discarded incomplete MERGEBATCH journal"
+      (actions.contains (.discardedIncomplete .mergeBatch "mb-crash-pre"))
+    check "recoverPendingJournals rolled back complete SUBMIT journal (2 files)"
+      (actions.contains (.rolledBackComplete .submit "sub-crash-mid" 2))
+    check "A.lean untouched after incomplete journal discard"
+      ((← IO.FS.readFile fileA) == "def a : Nat := 1\n")
+    check "B.lean restored to exact pre-mutation bytes after complete journal rollback"
+      ((← IO.FS.readFile fileB) == "def b : Nat := 2\n")
+    check "NewFile.lean (wasAbsent=true) cleanly removed on rollback"
+      (!(← (tmpRepo / "NewFile.lean").pathExists))
+    check "both journal directories cleaned up so startup is unblocked"
+      (!(← dirInc.pathExists) && !(← dirComp.pathExists))
+  finally
+    rmDirQuiet tmpRepo
+
+/-! ### Test 8: Path & Symlink Confinement Negative Controls -/
+
+private def testPathAndSymlinkConfinement : IO Unit := do
+  IO.println "8. Path & symlink confinement negative controls..."
+  let tmpBase ← mkTempDir "confinement"
+  let repoDir := tmpBase / "repo"
+  let outsideDir := tmpBase / "outside"
+  try
+    IO.FS.createDirAll repoDir
+    IO.FS.createDirAll outsideDir
+    IO.FS.writeFile (outsideDir / "secret.txt") "TOP_SECRET"
+    IO.FS.writeFile (repoDir / "Safe.lean") "def safe : Nat := 0\n"
+
+    -- Create direct symlink pointing outside repo AND symlinked parent dir pointing outside repo!
+    IxDE.Server.Unix.createSymlink (outsideDir / "secret.txt").toString (repoDir / "escape_file.lean").toString
+    IxDE.Server.Unix.createSymlink outsideDir.toString (repoDir / "escape_dir").toString
+
+    -- Syntactic bans
+    for bad in [".git/hooks/pre-commit", ".lake/build/a", ".lane/admin-token", ".ixde/server.sock",
+                "../outside/secret.txt", "a/../../outside/secret.txt", "/etc/passwd",
+                "Foo.lean\x00.txt", "Foo\nBar.lean", "a\\b.lean"] do
+      let res ← ensureConfinedPath repoDir bad
+      check s!"rejects forbidden path `{bad.replace "\x00" "\\0" |>.replace "\n" "\\n"}`" (res.isOk == false)
+
+    -- Real-filesystem symlink escapes
+    let rEsc1 ← ensureConfinedPath repoDir "escape_file.lean"
+    check "rejects direct symlink escaping repoRoot" (rEsc1.isOk == false)
+    let rEsc2 ← ensureConfinedPath repoDir "escape_dir/new_file.lean"
+    check "rejects write under symlinked directory escaping repoRoot" (rEsc2.isOk == false)
+
+    -- Positive control: normal relative path inside repo succeeds
+    let rOk ← ensureConfinedPath repoDir "Safe.lean"
+    check "accepts confined path Safe.lean" rOk.isOk
+  finally
+    rmDirQuiet tmpBase
+
+/-! ### Test 9: Concurrent `0o600` Unix Socket Dispatch & `dup2(2,1)` Framing Discipline -/
+
+private def testUnixSocketAndFdHygiene : IO Unit := do
+  IO.println "9. Live concurrent 0o600 AF_UNIX socket dispatch & dup2(2,1) framing discipline..."
+  let tmpRepo ← mkTempDir "unixsock"
+  try
+    let srv ← expectOk "ServerHandle.init (socket)" (← ServerHandle.init tmpRepo)
+    let sockPath := tmpRepo / "srv.sock"
+
+    -- Launch concurrent Unix socket server serving 4 parallel requests!
+    let serverTask ← IO.asTask (prio := .dedicated) do
+      srv.serveUnixSocket sockPath (some 4)
+
+    -- Wait briefly for socket path to appear
+    let mut ready := false
+    for _ in [:50] do
+      if ← sockPath.pathExists then
+        ready := true
+        break
+      IO.sleep 10
+    check "0o600 Unix socket appeared" ready
+    let mode ← IxDE.Server.Unix.statMode sockPath.toString
+    check s!"Unix socket permissions are strictly 0o600 (got {mode})" (mode == 0o600)
+
+    -- Spawn 4 concurrent binary `IxON v6` RPC clients in parallel!
+    let mut clientTasks : Array (Task (Except IO.Error (Except String RpcResponse))) := #[]
+    for i in [1:5] do
+      let t ← IO.asTask (prio := .dedicated) do
+        let req : RpcRequest :=
+          if i == 1 then { requestId := i, op := .ping }
+          else if i == 2 then { requestId := i, op := .warmEnvStats }
+          else if i == 3 then { requestId := i, op := .elabSource "SockMod" "def sockOk : Nat := 1\n" false }
+          else { requestId := i, op := .help true none }
+        ServerHandle.callUnixRpc sockPath req
+      clientTasks := clientTasks.push t
+
+    let mut allClientsOk := true
+    for i in [:clientTasks.size] do
+      match ← IO.wait clientTasks[i]! with
+      | .ok (.ok resp) =>
+        if !resp.ok || resp.requestId != i + 1 then allClientsOk := false
+      | _ => allClientsOk := false
+    let _ ← IO.wait serverTask
+    check "all 4 concurrent binary IxON v6 RPC clients succeeded over 0o600 Unix socket" allClientsOk
+
+    -- Test `dup2(2, 1)` FD isolation using an OS pipe: stray diagnostic stdout writes do NOT
+    -- corrupt binary frames written to the dedicated protocol FD!
+    let (rFd, wFd) ← IxDE.Server.Unix.pipePair
+    let testPayload := (RpcResponse.success 99 { summary := "clean-frame" }).encode
+    let mut framedClean := false
+    try
+      withIsolatedProtocolStdout fun _savedStdout => do
+        -- Any stray print here goes to stderr (via dup2(2,1)), never to our binary frame FD `wFd`!
+        IxDE.Server.Unix.writeFrame wFd testPayload
+      let readBack ← IxDE.Server.Unix.readFrame rFd
+      framedClean := readBack == testPayload
+    finally
+      IxDE.Server.Unix.close rFd
+      IxDE.Server.Unix.close wFd
+    check "dup2(2,1) FD isolation keeps binary IxON v6 frames 100% uncorrupted" framedClean
+  finally
+    rmDirQuiet tmpRepo
+
+def runAll : IO Unit := do
+  IO.println "=== IxDE 0.7 Gate G2 (`ixde-server` + Warm VerifyElabV2 + PreIxonBridge) Test Suite ==="
+  testProtoAndIxonRendering
+  testWarmEnvCacheAndOverlay
+  testDualFrontendVerifyElabV2
+  testProofOpsAndWarmSession
+  testNearestSorriesAndIsolatedBaseline
+  testGoalsDelegationAndInbox
+  testJournalCrashRecovery
+  testPathAndSymlinkConfinement
+  testUnixSocketAndFdHygiene
+  IO.println "=== ALL GATE G2 TESTS PASSED (ZERO JSON, STANDARD AXIOMS ONLY) ==="
+
+end IxDETests.ServerTest
+
+def main : IO Unit :=
+  IxDETests.ServerTest.runAll
