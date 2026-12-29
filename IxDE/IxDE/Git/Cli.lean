@@ -382,6 +382,3 @@ def runCli (args : List String) : IO UInt32 :=
     return 2
 
 end IxDE.Git.Cli
-
-def main (args : List String) : IO UInt32 :=
-  IxDE.Git.Cli.runCli args

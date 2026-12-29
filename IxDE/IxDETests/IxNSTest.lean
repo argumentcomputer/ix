@@ -809,7 +809,7 @@ private def testUseCases1To6 : IO Unit := do
   let (tn3, .ok200 ep44Merged) := tn2.submitCheckpoint ep44Req testOnlySigVerifier testOnlyNotarySigner
     | throw (IO.userError "uc2 merged 44 failed")
   let tnBin ← expectOk "notary encode" tn3.encodeCanonical
-  let tnReloadedOk := isOkEq (NotaryState.decodeCanonical tnBin) tn3
+  let tnReloadedOk := isOkEq (NotaryState.decodeCanonical tnBin (some testOnlySigVerifier)) tn3
   let nmBase := NsName.ofDotString ".Proj.Base"
   let nmPriv := NsName.ofDotString ".Proj.PrivHelper"
   let nmExp  := NsName.ofDotString ".Proj.ExpHelper"
@@ -1239,6 +1239,46 @@ private def testAdversarialP0P1P2Regressions : IO Unit := do
     (match applyUpdateEnvelope stRen1 renSpoofEnv 10 testOnlySigVerifier testOnlyClaimVerifier with
      | .error (.unilateralClawbackBlocked _) => true | _ => false)
 
+  -- P1-1: Root hot sequencer CANNOT shadow a protected delegated zone via longer-prefix `.setDelegation`!
+  let shadowCbDel : IxNSDelegationClaim := {
+    prefix_ := NsName.ofDotString ".google.evil", parentAid := stRen0.auth.aid,
+    delegateAid := addrOf "attacker-shadow-aid", subspaceId := addrOf "attacker-sub",
+    policySeq := 2, validFrom := 1,
+    covenant := { governanceMode := .parentRevocable, subtreePredicate := .any }
+  }
+  let shadowCbEnv ← signEnvIO .slhDsaBlake2b256s rootKey {
+    zoneAid := stRen0.auth.aid, subspaceId := addrOf "root-sub", expectedEpochSeq := 1,
+    citedEpoch := 10, policySeq := 2,
+    ops := [.setDelegation shadowCbDel], sig := default
+  }
+  check "P1-1a: .setDelegation .google.evil under .governanceClawback .google -> REJECT (blocks shadowing!)"
+    (match applyUpdateEnvelope stRen0 shadowCbEnv 10 testOnlySigVerifier testOnlyClaimVerifier with
+     | .error (.unilateralClawbackBlocked pfx) => pfx == NsName.ofDotString ".google"
+     | _ => false)
+
+  let irrevParentDel : IxNSDelegationClaim := {
+    prefix_ := NsName.ofDotString ".crypto", parentAid := stP02.auth.aid,
+    delegateAid := addrOf "crypto-sovereign-aid", subspaceId := addrOf "crypto-sub",
+    policySeq := 2, validFrom := 1,
+    covenant := { governanceMode := .irrevocable, allowSubDelegation := true, subtreePredicate := .any }
+  }
+  let stWithIrrev := stP02.upsertDelegation irrevParentDel
+  let shadowIrrevDel : IxNSDelegationClaim := {
+    prefix_ := NsName.ofDotString ".crypto.evil", parentAid := stWithIrrev.auth.aid,
+    delegateAid := addrOf "attacker-shadow-aid", subspaceId := addrOf "attacker-sub",
+    policySeq := 3, validFrom := 1,
+    covenant := { governanceMode := .parentRevocable, subtreePredicate := .any }
+  }
+  let shadowIrrevEnv ← signEnvIO .slhDsaBlake2b256s rootKey {
+    zoneAid := stWithIrrev.auth.aid, subspaceId := addrOf "root-sub", expectedEpochSeq := 1,
+    citedEpoch := 10, policySeq := 3,
+    ops := [.setDelegation shadowIrrevDel], sig := default
+  }
+  check "P1-1b: .setDelegation .crypto.evil under .irrevocable .crypto -> REJECT (blocks shadowing!)"
+    (match applyUpdateEnvelope stWithIrrev shadowIrrevEnv 10 testOnlySigVerifier testOnlyClaimVerifier with
+     | .error (.irrevocableOverwriteBlocked pfx) => pfx == NsName.ofDotString ".crypto"
+     | _ => false)
+
   -- Monotonic `revokedAtEpoch`: cannot push 10 -> 9999!
   let revDel : IxNSDelegationClaim := {
     prefix_ := NsName.ofDotString ".team.alice", parentAid := stP02.auth.aid,
@@ -1369,11 +1409,45 @@ private def testAdversarialP0P1P2Regressions : IO Unit := do
   let forgedAddrBytes ← expectOk "forgedAddr enc" forgedAddrSt.encodeCanonical
   let dbPath := tmpDir / "notary.db"
   let _ ← expectOk "atomic save" (← saveNotaryState dbPath n14Good)
-  let reloadedN14 ← expectOk "reload" (← loadNotaryState dbPath)
+  let reloadedN14 ← expectOk "reload" (← loadNotaryState dbPath (some testOnlySigVerifier))
   check "P1-4b: decodeCanonical rejects duplicate zoneAid & forged checkpointAddr; atomic save roundtrips"
-    (!(NotaryState.decodeCanonical dupRowBytes).isOk &&
-     !(NotaryState.decodeCanonical forgedAddrBytes).isOk &&
+    (!(NotaryState.decodeCanonical dupRowBytes (some testOnlySigVerifier)).isOk &&
+     !(NotaryState.decodeCanonical forgedAddrBytes (some testOnlySigVerifier)).isOk &&
      reloadedN14 == n14Good && okGenAddr == reloadedN14.rows.head!.latestCheckpointAddr)
+
+  -- === P2-3: Real PQ signature verification on NotaryState DB load (`decodeCanonical` default `realVerifier`) ===
+  let nRealInit ← expectOk "nReal init" (NotaryState.init bqKp.pk .slhDsaBlake2b256s)
+  let nRealReg ← expectOk "nReal reg" (nRealInit.registerZone (addrOf "z-real") bqKp.pk)
+  let realCpRaw : EpochCheckpointV1 := {
+    zoneAid := addrOf "z-real", epochSeq := 1, prevCheckpoint := none,
+    genesisStateRoot := addrOf "g-real", stateRoot := addrOf "r-real",
+    finality := .localSelfSigned default
+  }
+  let realCpDig ← expectOk "realCpDig" realCpRaw.signingDigest
+  let realZoneRand ← expectOk "realZoneRand" (← readOsCsprngBytes 32)
+  let realZoneSig ← expectOk "realZoneSig" (pqSignWithEntropy bqKp realCpDig realZoneRand)
+  let realCpProposed := { realCpRaw with finality := .localSelfSigned realZoneSig }
+  let realNotaryRand ← expectOk "realNotaryRand" (← readOsCsprngBytes 32)
+  let realSigner : NotarySigner := fun _ _ dig => pqSignWithEntropy bqKp dig realNotaryRand
+  let (nRealSigned, .ok200 realCpNotarized) :=
+    nRealReg.submitCheckpoint realCpProposed nRealReg.realVerifier realSigner
+    | throw (IO.userError "P2-3 real notary submit failed")
+  let realDbPath := tmpDir / "notary-real-pq.db"
+  let _ ← expectOk "save real PQ db" (← saveNotaryState realDbPath nRealSigned)
+  let realReloaded ← expectOk "load real PQ db (default realVerifier)" (← loadNotaryState realDbPath)
+  -- Forge a 1-bit flipped signature inside stored row (even with recomputed latestCheckpointAddr!) -> MUST FAIL on load!
+  let badCpNotarized := match realCpNotarized.finality with
+    | .singleNotary nAid sig =>
+      let badSig := { sig with sigBytes := sig.sigBytes.set! 10 (sig.sigBytes[10]! ^^^ 0x01) }
+      { realCpNotarized with finality := .singleNotary nAid badSig }
+    | other => { realCpNotarized with finality := other }
+  let badCpAddr ← expectOk "badCpAddr" badCpNotarized.address
+  let forgedSigState := { nRealSigned with
+    rows := [{ zoneAid := addrOf "z-real", latestEpochSeq := 1,
+               latestCheckpointAddr := badCpAddr, latestCheckpoint := badCpNotarized }] }
+  let forgedSigBytes ← expectOk "forgedSigState enc" forgedSigState.encodeCanonical
+  check "P2-3: NotaryState load verifies real PQ row signatures by default & rejects 1-bit tampered row sig"
+    (realReloaded == nRealSigned && !(NotaryState.decodeCanonical forgedSigBytes).isOk)
 
   -- === P1-5: DRL.revokedAt? takes MINIMUM epoch; wrong drl.ownerAid & signerKeyAddr fail closed ===
   let multiDrlRaw : DeviceRevocationList := {

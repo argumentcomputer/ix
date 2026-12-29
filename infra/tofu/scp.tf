@@ -169,6 +169,10 @@ data "aws_iam_policy_document" "ixde_guardrail_scp" {
   }
 
   # Mirror Cedar `forbid-unapproved-family`: deny launching EC2 outside the approved family list.
+  # Paired `StringNotEqualsIfExists` + explicit `Null = true` Deny on `arn:aws:ec2:*:*:instance/*`
+  # (where AWS always populates single-valued `ec2:InstanceType` for both `RunInstances` and
+  # `CreateFleet`, closing P2-6 while leaving non-instance resources like volumes/ENIs unaffected;
+  # note `DenyUnapprovedRegions` above intentionally uses `IfExists` alone for global services).
   statement {
     sid       = "DenyUnapprovedInstanceFamilies"
     effect    = "Deny"
@@ -179,6 +183,19 @@ data "aws_iam_policy_document" "ixde_guardrail_scp" {
       test     = "StringNotEqualsIfExists"
       variable = "ec2:InstanceType"
       values   = var.allowed_instance_families
+    }
+  }
+
+  statement {
+    sid       = "DenyUnapprovedInstanceFamiliesMissingType"
+    effect    = "Deny"
+    actions   = ["ec2:RunInstances", "ec2:CreateFleet"]
+    resources = ["arn:aws:ec2:*:*:instance/*"]
+
+    condition {
+      test     = "Null"
+      variable = "ec2:InstanceType"
+      values   = ["true"]
     }
   }
 }

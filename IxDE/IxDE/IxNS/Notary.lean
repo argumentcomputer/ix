@@ -296,8 +296,11 @@ private def decNotaryRow (bs : List UInt8) : Option (NotaryRow × List UInt8) :=
   | .ok cp => some ({ zoneAid, latestEpochSeq, latestCheckpointAddr, latestCheckpoint := cp }, r4)
   | .error _ => none
 
-/-- Fail-closed decoder with FULL row/checkpoint/identity/duplicate cross-checks (`P1-4`). -/
-def decodeCanonical (bytes : ByteArray) : Except String NotaryState := do
+/-- Fail-closed decoder with FULL row/checkpoint/identity/duplicate AND PQ-signature cross-checks
+    (`P1-4`, `P2-3`). Defaults to `st.realVerifier` (real PQ verification of every stored row's
+    `EA 07` signature against `st.notaryPubKey`!). -/
+def decodeCanonical (bytes : ByteArray) (verifyPq? : Option PqSigVerifier := none) :
+    Except String NotaryState := do
   let body ← stripTagHeader .eventsLog bytes
   let some rest := stripPrefixBytes NOTARY_STATE_MAGIC body
     | throw "notaryState: missing disjoint binary notary magic header"
@@ -311,6 +314,7 @@ def decodeCanonical (bytes : ByteArray) : Except String NotaryState := do
     return ({ notaryAid, notaryAlg, notaryPubKey, authorizedZones, rows }, r5))
   if !st.hasValidNotaryIdentity then
     throw "notaryState: invalid notaryAlg/notaryPubKey/notaryAid binding"
+  let verifyRowSig : PqSigVerifier := verifyPq?.getD st.realVerifier
   -- Reject duplicate zoneAid in authorizedZones
   let mut seenAuth : List Address := []
   for az in st.authorizedZones do
@@ -319,7 +323,7 @@ def decodeCanonical (bytes : ByteArray) : Except String NotaryState := do
     if seenAuth.contains az.zoneAid then
       throw "notaryState: duplicate zoneAid in authorizedZones"
     seenAuth := az.zoneAid :: seenAuth
-  -- Reject duplicate zoneAid in rows AND cross-check every row against its embedded checkpoint!
+  -- Reject duplicate zoneAid in rows AND cross-check every row + PQ signature against its embedded checkpoint!
   let mut seenRows : List Address := []
   for r in st.rows do
     if seenRows.contains r.zoneAid then
@@ -340,6 +344,9 @@ def decodeCanonical (bytes : ByteArray) : Except String NotaryState := do
     | .singleNotary nAid sig =>
       if nAid != st.notaryAid || sig.signerKeyAddr != st.notaryAid || sig.alg != st.notaryAlg then
         throw "notaryState: row checkpoint finality does not match notary identity"
+      let cpDigest ← r.latestCheckpoint.signingDigest
+      if !verifyRowSig sig.alg st.notaryAid cpDigest sig.sigBytes then
+        throw "notaryState: row checkpoint PQ signature verification failed on DB load"
     | _ =>
       throw "notaryState: row checkpoint finality must be singleNotary"
   return st
@@ -605,14 +612,16 @@ def saveNotaryState (path : System.FilePath) (st : NotaryState) : IO (Except Str
   | .error e => return .error e
   | .ok bytes => atomicWriteFile path bytes false
 
-/-- Load `NotaryState` from `path`, failing closed on corruption, wrong magic, or invalid rows. -/
-def loadNotaryState (path : System.FilePath) : IO (Except String NotaryState) := do
+/-- Load `NotaryState` from `path`, failing closed on corruption, wrong magic, invalid rows,
+    or invalid embedded PQ signatures (`P1-4`, `P2-3`). -/
+def loadNotaryState (path : System.FilePath) (verifyPq? : Option PqSigVerifier := none) :
+    IO (Except String NotaryState) := do
   try
     let md ← path.symlinkMetadata
     if md.type != .file then
       return .error s!"notary: refusing to load non-regular DB path: {path}"
     let bytes ← IO.FS.readBinFile path
-    return NotaryState.decodeCanonical bytes
+    return NotaryState.decodeCanonical bytes verifyPq?
   catch e =>
     return .error s!"notary: read {path} failed: {e}"
 
@@ -632,18 +641,27 @@ def saveNotaryKeyFile0600 (path : System.FilePath) (kp : PqKeyPair) : IO (Except
     | .ok b => pure b
   atomicWriteFile path encoded true
 
-/-- Load a `0600`/`0400` `PqKeyPair` file, rejecting symlinks, loose POSIX permissions, or
-    inconsistent public/secret key material fail-closed (`P0-1`). -/
+/-- Load a `0600`/`0400` `PqKeyPair` file owned by current `euid`, rejecting symlinks, foreign
+    owner uid, loose POSIX permissions, or inconsistent key material fail-closed (`P0-1`, `P2-3`). -/
 def loadNotaryKeyFile (path : System.FilePath) : IO (Except String PqKeyPair) := do
   try
     let md ← path.symlinkMetadata
     if md.type != .file then
       return .error s!"notary key: refusing non-regular key file {path}"
     let statBin ← resolveSystemBin "/usr/bin/stat" "/bin/stat" "stat"
-    let sOut ← IO.Process.output { cmd := statBin, args := #["-c", "%a", "--", path.toString] }
+    let sOut ← IO.Process.output { cmd := statBin, args := #["-c", "%u:%a", "--", path.toString] }
     if sOut.exitCode != 0 then
       return .error s!"notary key: stat failed on {path}: {sOut.stderr.trimAscii}"
-    let permStr := sOut.stdout.trimAscii.toString
+    let idBin ← resolveSystemBin "/usr/bin/id" "/bin/id" "id"
+    let idOut ← IO.Process.output { cmd := idBin, args := #["-u"] }
+    if idOut.exitCode != 0 then
+      return .error s!"notary key: id -u failed: {idOut.stderr.trimAscii}"
+    let euidStr := idOut.stdout.trimAscii.toString
+    let statParts := (sOut.stdout.trimAscii.toString).splitOn ":"
+    let [fileUidStr, permStr] := statParts
+      | return .error s!"notary key: unexpected stat -c %u:%a output '{sOut.stdout.trimAscii}' on {path}"
+    if fileUidStr != euidStr then
+      return .error s!"notary key: owner uid '{fileUidStr}' does not match current euid '{euidStr}' on {path}"
     if permStr != "600" && permStr != "400" then
       return .error s!"notary key: unsafe permissions '{permStr}' on {path} (must be 600 or 400!)"
     let raw ← IO.FS.readBinFile path

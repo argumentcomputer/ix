@@ -395,6 +395,8 @@ def dispatch (srv : ServerHandle) (req : RpcRequest)
         return RpcResponse.failure reqId .staleSource s!"lane '{laneId}' is currently being submitted"
       let some lrec := st.lanes[laneId]?
         | return RpcResponse.failure reqId .laneNotFound s!"unknown lane '{laneId}'"
+      if lrec.state == .submitted || lrec.state == .discarded then
+        return RpcResponse.failure reqId .laneClosed s!"LANE_CLOSED: lane '{laneId}' is already '{lrec.state.render}'"
       let lrec' := { lrec with state := .finished, version := lrec.version + 1 }
       let lanes' := st.lanes.insert laneId lrec'
       let tokens' := st.tokens.retireLaneTokens lanes' laneId "finished"
@@ -413,6 +415,8 @@ def dispatch (srv : ServerHandle) (req : RpcRequest)
         return RpcResponse.failure reqId .staleSource s!"lane '{laneId}' is currently being submitted"
       let some lrec := st.lanes[laneId]?
         | return RpcResponse.failure reqId .laneNotFound s!"unknown lane '{laneId}'"
+      if lrec.state == .submitted || lrec.state == .discarded then
+        return RpcResponse.failure reqId .laneClosed s!"LANE_CLOSED: lane '{laneId}' is already '{lrec.state.render}'"
       let lrec' := { lrec with state := .discarded, version := lrec.version + 1 }
       let lanes' := st.lanes.insert laneId lrec'
       let tokens' := st.tokens.retireLaneTokens lanes' laneId "discarded"

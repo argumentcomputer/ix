@@ -26,7 +26,8 @@
  * - AF_UNIX SOCK_STREAM listener strictly pinned to an owner-only `0700` parent directory
  *   opened with `O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC` and verified via `fstat(dirfd)`
  *   (`st_uid == geteuid()` and `(st_mode & 0077) == 0`), using `fstatat(dirfd, ...)` /
- *   `unlinkat(dirfd, ...)` and pre-bind `fchmod(fd, 0600)` (eliminating P1-1 & P1-2 TOCTOU)
+ *   `unlinkat(dirfd, ...)` and post-bind `fchmodat(dirfd, base, 0600, 0)` + re-verification
+ *   (Linux ignores pre-bind `fchmod(fd, 0600)` on unbound AF_UNIX sockets; eliminating P1-1/P1-2/P2-1)
  * - Monotonic per-frame deadline (`CLOCK_MONOTONIC` + `poll()`) defeating slow-drip DoS (P2-10)
  * - Incremental direct-`lean_alloc_sarray` read growth (no 2x-target final copy spike, P2-10)
  * - Strict `(int)fd >= 0` validation on all FD syscalls & leak-free `restore_stdout` (P2-10)
@@ -406,12 +407,12 @@ LEAN_EXPORT lean_obj_res ixde_unix_listen(b_lean_obj_arg path_obj, lean_obj_arg 
     }
 
     /*
-     * P1-1: Never touch process-wide `umask()`. On Linux, `fchmod(fd, 0600)` before `bind()`
-     * atomically sets the bound socket inode mode to `0600` (and `dirfd` is already verified
-     * `0700` owner-only so no other user can traverse into `parent_dir`!).
+     * P1-1 / P2-1: Never touch process-wide `umask()`. Note that Linux ignores pre-bind
+     * `fchmod(fd, 0600)` on unbound `AF_UNIX` sockets (it modifies only the anonymous sockfs
+     * inode, not the newly created filesystem socket node). Instead, `dirfd` is already
+     * verified owner-only `0700` (`O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC`), so no other user
+     * can traverse `parent_dir` or race `bind()` -> `fchmodat(dirfd, base_name, 0600, 0)`.
      */
-    (void)fchmod(fd, (mode_t)0600);
-
     memset(&addr, 0, sizeof(addr));
     addr.sun_family = AF_UNIX;
     memcpy(addr.sun_path, path, path_len + 1);
@@ -423,7 +424,11 @@ LEAN_EXPORT lean_obj_res ixde_unix_listen(b_lean_obj_arg path_obj, lean_obj_arg 
         return mk_errno_err("bind", bind_err);
     }
 
-    /* Verify post-bind node relative to `dirfd` (resetting `errno = 0` to eliminate stale errno, P1-2). */
+    /*
+     * Verify post-bind node relative to `dirfd` (resetting `errno = 0`, P1-2), then
+     * unconditionally apply post-bind `fchmodat(dirfd, base_name, 0600, 0)` (P2-1) and
+     * re-verify exact owner-only `0600` socket permissions via `AT_SYMLINK_NOFOLLOW`.
+     */
     errno = 0;
     if (fstatat(dirfd, base_name, &st, AT_SYMLINK_NOFOLLOW) < 0) {
         int v_err = errno;
@@ -436,30 +441,28 @@ LEAN_EXPORT lean_obj_res ixde_unix_listen(b_lean_obj_arg path_obj, lean_obj_arg 
         close(dirfd);
         return mk_msg_err("ixde-unix: post-bind verification failed (non-socket or foreign owner)");
     }
-    if ((st.st_mode & 0077) != 0) {
-        /* Fallback for platforms ignoring pre-bind fchmod (still strictly shielded inside 0700 dirfd). */
-        if (fchmodat(dirfd, base_name, (mode_t)0600, 0) < 0) {
-            int c_err = errno;
+    if (fchmodat(dirfd, base_name, (mode_t)0600, 0) < 0) {
+        int c_err = errno;
+        (void)unlinkat(dirfd, base_name, 0);
+        close(fd);
+        close(dirfd);
+        return mk_errno_err("fchmodat(0600 socket)", c_err);
+    }
+    errno = 0;
+    if (fstatat(dirfd, base_name, &st, AT_SYMLINK_NOFOLLOW) < 0) {
+        int v_err = errno;
+        (void)unlinkat(dirfd, base_name, 0);
+        close(fd);
+        close(dirfd);
+        return mk_errno_err("fstatat(re-verify socket)", v_err);
+    }
+    if (!S_ISSOCK(st.st_mode) || st.st_uid != euid || ((st.st_mode & 0777) != 0600)) {
+        if (S_ISSOCK(st.st_mode) && st.st_uid == euid) {
             (void)unlinkat(dirfd, base_name, 0);
-            close(fd);
-            close(dirfd);
-            return mk_errno_err("fchmodat(0600 socket)", c_err);
         }
-        errno = 0;
-        if (fstatat(dirfd, base_name, &st, AT_SYMLINK_NOFOLLOW) < 0) {
-            int v_err = errno;
-            close(fd);
-            close(dirfd);
-            return mk_errno_err("fstatat(re-verify socket)", v_err);
-        }
-        if (!S_ISSOCK(st.st_mode) || st.st_uid != euid || ((st.st_mode & 0077) != 0)) {
-            if (S_ISSOCK(st.st_mode) && st.st_uid == euid) {
-                (void)unlinkat(dirfd, base_name, 0);
-            }
-            close(fd);
-            close(dirfd);
-            return mk_msg_err("ixde-unix: socket failed 0600 owner-only verification");
-        }
+        close(fd);
+        close(dirfd);
+        return mk_msg_err("ixde-unix: socket failed 0600 owner-only verification");
     }
 
     if (listen(fd, 64) < 0) {

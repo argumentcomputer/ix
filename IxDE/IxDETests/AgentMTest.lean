@@ -1565,6 +1565,25 @@ private def testPureLeanAwsActuator : IO Unit := do
      stSaga.liveInstancesByLease throtSpec.leaseId == [] &&
      stSaga.liveInstancesByLease sweepSpec.leaseId == [sweepOut.instanceId])
 
+  -- P2-2: Verify `writeSecretTempFile0600` uses CSPRNG-named 0700 private dir + 0600 exclusive file + closed handle!
+  let tmp1 ← match ← writeSecretTempFile0600 "ixde-p22-test" "secret-body-1".toUTF8 with
+    | .ok p => pure p
+    | .error e => throw (IO.userError s!"P2-2 writeSecretTempFile0600 #1 failed: {e}")
+  let tmp2 ← match ← writeSecretTempFile0600 "ixde-p22-test" "secret-body-2".toUTF8 with
+    | .ok p => pure p
+    | .error e => throw (IO.userError s!"P2-2 writeSecretTempFile0600 #2 failed: {e}")
+  let dirMode1 ← IxDE.Server.Unix.statMode tmp1.1.toString
+  let fileMode1 ← IxDE.Server.Unix.statMode tmp1.2.toString
+  let body1 ← IO.FS.readBinFile tmp1.2
+  try IO.FS.removeFile tmp1.2 catch _ => pure ()
+  try IO.FS.removeDir tmp1.1 catch _ => pure ()
+  try IO.FS.removeFile tmp2.2 catch _ => pure ()
+  try IO.FS.removeDir tmp2.1 catch _ => pure ()
+  check "P2-2: writeSecretTempFile0600 uses unique CSPRNG 0700 dir + 0600 file + closed/flushed bytes"
+    (dirMode1 == 0o700 && fileMode1 == 0o600 &&
+     tmp1.1 != tmp2.1 && tmp1.2 != tmp2.2 &&
+     body1 == "secret-body-1".toUTF8)
+
   try IO.FS.removeDirAll walDir2 catch _ => pure ()
 
 def main : IO UInt32 := do

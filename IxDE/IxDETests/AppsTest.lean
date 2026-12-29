@@ -104,6 +104,9 @@ info: 'IxDE.Issues.verifyWitness_unconfigured_verifiers_fail_closed' depends on 
 -/
 #guard_msgs in #print axioms IxDE.Issues.verifyWitness_unconfigured_verifiers_fail_closed
 
+/-- info: 'IxDE.Issues.verifyWitness_nonElab_rejects_unscoped_theorem' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxDE.Issues.verifyWitness_nonElab_rejects_unscoped_theorem
+
 /--
 info: 'IxDE.Issues.Reviews.ReviewMergeState.review_never_grants_authority' depends on axioms: [propext,
  Classical.choice,
@@ -716,6 +719,21 @@ private def testIssues (art : ElabV2Artifact) : IO (IssueRepoState × WitnessSto
      (verifyWitnessForSpec storeExtra2 (.requireWitness [.margin513] (some pinnedRoot))
        { kind := .margin513, receiptAddr := mAddr, targetEnvRoot := pinnedRoot }).isOk)
 
+  -- P2-4: Non-.elabV2 witnesses MUST fail closed under non-.elabV2-only `.requireTheoremWitness`,
+  -- while multi-kind `.requireTheoremWitness [.elabV2, .margin513]` succeeds ONLY when BOTH verify!
+  check "P2-4: CertiFRI & Margin513 fail closed under .requireTheoremWitness without .elabV2"
+    (!(verifyWitnessForSpec storeExtra2 (.requireTheoremWitness [.certiFri] pinnedRoot "g5_id_eq" true true)
+        { kind := .certiFri, receiptAddr := friGoodAddr, targetEnvRoot := pinnedRoot }).isOk &&
+     !(verifyWitnessForSpec storeExtra2 (.requireTheoremWitness [.margin513] pinnedRoot "g5_id_eq" true true)
+        { kind := .margin513, receiptAddr := mAddr, targetEnvRoot := pinnedRoot }).isOk &&
+     !(checkWitnessesSatisfySpec storeExtra2
+        (.requireTheoremWitness [.elabV2, .margin513] pinnedRoot "g5_id_eq" true true)
+        [{ kind := .margin513, receiptAddr := mAddr, targetEnvRoot := pinnedRoot }]).isOk &&
+     (checkWitnessesSatisfySpec storeExtra2
+        (.requireTheoremWitness [.elabV2, .margin513] pinnedRoot "g5_id_eq" true true)
+        [{ kind := .elabV2, receiptAddr := goodAddr, targetEnvRoot := pinnedRoot },
+         { kind := .margin513, receiptAddr := mAddr, targetEnvRoot := pinnedRoot }]).isOk)
+
   return (repoClosed, storeExtra2, issueId)
 
 /-! ### Test 3: Semantic Reviews (`E9 1A`), Case A–D over `IxDE.Store`, PQ Sig & Candidate-Only Merge -/
@@ -1106,6 +1124,13 @@ private def testTraceCert (art : ElabV2Artifact) : IO (ProgressiveCover × HostA
     })
   check "Trace-gated issue CLOSES cleanly once both verified F8 03 & verified F9 05 CertiWHIR are attached!"
     ((iRepo2.closeIssue stW2 tIssueId 4 "alice" "certified" (some f905Addr)).isOk)
+
+  -- P2-4: `.hostAdmission` and `.certiWhir` MUST fail closed under non-`.elabV2`-only `.requireTheoremWitness`!
+  check "P2-4: hostAdmission & certiWhir fail closed under .requireTheoremWitness without .elabV2"
+    (!(verifyWitnessForSpec stW2 (.requireTheoremWitness [.hostAdmission] envRoot "trace_thm" true true)
+        { kind := .hostAdmission, receiptAddr := f803Addr, targetEnvRoot := envRoot }).isOk &&
+     !(verifyWitnessForSpec stW2 (.requireTheoremWitness [.certiWhir] envRoot "trace_thm" true true)
+        { kind := .certiWhir, receiptAddr := f905Addr, targetEnvRoot := envRoot }).isOk)
 
   return (covDone, receipt, hdrZk)
 

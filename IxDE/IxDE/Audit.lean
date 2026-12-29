@@ -1,40 +1,73 @@
-import IxDE.IxonData
+import IxDE
+import IxDE.Server.Cli
+import IxDE.Console.Cli
+import IxDE.Git.ProofCli
 import IxCK.Kernel.Audit.Axioms
 
 /-!
-# `IxDE.Audit` — Axiom-Sweep & Zero-JSON Hygiene Fence
+# `IxDE.Audit` — Unified Compile-Time Axiom-Sweep, Zero-JSON & Zero-Mathlib Hygiene Fence
 
-Compile-time audit gate for `IxDE.IxonData`:
-1. `#guard_module_axioms_under IxDE.IxonData` checks every safe declaration in
-   every `IxDE.IxonData.*` module depends ONLY on standard logical axioms
-   `[propext, Classical.choice, Quot.sound]` (0 `sorryAx`, 0 custom axioms,
-   0 `Lean.ofReduceBool` / `native_decide`).
-2. `#guard_kernel_axioms` pins exact axiom sets on every `IxDE.IxonData` theorem.
-3. Zero-JSON import fence: verifies that NO `IxDE.IxonData.*` module imports
-   `Lean.Data.Json` (directly or via `Lean.Data.Json.*`).
+Enforces across **100% of `IxDE/**`** (covering `IxonData`, `PreIxon`, `Store`, `AgentM`,
+`Infra`, `IxNS`, `Elab`, `Server`, `Server.Cli`, `Wiki`, `Issues`, `TraceCert`, `Console`,
+`Console.Cli`, `Git`, `Git.Cli`, `Git.ProofCli`):
+1. `#guard_module_axioms_under IxDE`: every safe declaration in every imported `IxDE.*`
+   module depends ONLY on standard logical axioms `[propext, Classical.choice, Quot.sound]`
+   (0 `sorryAx`, 0 custom axioms, 0 `Lean.ofReduceBool` / `native_decide` / `Lean.trustCompiler`).
+2. `#guard_kernel_axioms`: pins exact axiom sets on headline theorems across `IxDE`.
+3. **Zero-JSON import fence**: fails elaboration if ANY `IxDE` or `IxDE.*` module imports
+   `Lean.Data.Json` (directly or any submodule `Lean.Data.Json.*`).
+4. **Zero-Mathlib import fence**: fails elaboration if ANY `IxDE` or `IxDE.*` module imports
+   `Mathlib` (directly or any submodule `Mathlib.*`).
 -/
 
 set_option autoImplicit false
 
 namespace IxDE.Audit
 
-#guard_module_axioms_under IxDE.IxonData
+#guard_module_axioms_under IxDE
 
+-- Pinned exact axiom sets on headline kernel theorems across IxDE 0.7:
 #guard_kernel_axioms IxDE.IxonData.DataVal.beq_refl [propext, Classical.choice, Quot.sound]
 #guard_kernel_axioms IxDE.IxonData.constSymbolAddr_size [propext, Classical.choice, Quot.sound]
 #guard_kernel_axioms IxDE.IxonData.compileData_address_size [propext, Classical.choice, Quot.sound]
 #guard_kernel_axioms IxDE.IxonData.compileData_deterministic [propext, Classical.choice, Quot.sound]
 #guard_kernel_axioms IxDE.IxonData.decodeCompiled_rejects_tampered_address [propext, Classical.choice, Quot.sound]
+#guard_kernel_axioms IxDE.IxNS.Proof.setDelegation_cannot_shadow_protected_zone [propext, Classical.choice, Quot.sound]
+#guard_kernel_axioms IxDE.Issues.verifyWitness_nonElab_rejects_unscoped_theorem [propext, Classical.choice, Quot.sound]
+#guard_kernel_axioms IxDE.Issues.closeIssue_sound [propext, Classical.choice, Quot.sound]
 
-/- Zero-JSON import gate: fails elaboration if any `IxDE.IxonData*` module
-imports `Lean.Data.Json` (or any submodule of `Lean.Data.Json`). -/
+/- Unified compile-time Zero-JSON & Zero-Mathlib import fence across 100% of `IxDE/**`! -/
 open Lean Elab Command in
 run_cmd do
   let env ← getEnv
   let ixdeMods := env.header.moduleNames.filter (fun m =>
-    `IxDE.IxonData == m || (`IxDE.IxonData).isPrefixOf m)
-  if ixdeMods.isEmpty then
-    throwError "IxDE.Audit: expected at least one IxDE.IxonData module"
+    `IxDE == m || (`IxDE).isPrefixOf m)
+  let requiredModules : Array Name := #[
+    `IxDE,
+    `IxDE.IxonData,
+    `IxDE.PreIxon,
+    `IxDE.Store,
+    `IxDE.AgentM,
+    `IxDE.Infra,
+    `IxDE.Infra.Aws,
+    `IxDE.IxNS,
+    `IxDE.IxNS.Proof,
+    `IxDE.Elab,
+    `IxDE.Server,
+    `IxDE.Server.Cli,
+    `IxDE.Wiki,
+    `IxDE.Issues,
+    `IxDE.TraceCert,
+    `IxDE.Console,
+    `IxDE.Console.Cli,
+    `IxDE.Git,
+    `IxDE.Git.Cli,
+    `IxDE.Git.Proof,
+    `IxDE.Git.ProofCli
+  ]
+  for req in requiredModules do
+    if !ixdeMods.contains req then
+      throwError m!"IxDE.Audit: expected subsystem module `{req}` in audited module closure"
   let mut checked : Nat := 0
   for modName in ixdeMods do
     let some idx := env.getModuleIdx? modName
@@ -44,8 +77,10 @@ run_cmd do
     for imp in mdata.imports do
       if `Lean.Data.Json == imp.module || (`Lean.Data.Json).isPrefixOf imp.module then
         throwError m!"IxDE.Audit: forbidden JSON import `{imp.module}` in `{modName}`"
+      if `Mathlib == imp.module || (`Mathlib).isPrefixOf imp.module then
+        throwError m!"IxDE.Audit: forbidden Mathlib import `{imp.module}` in `{modName}`"
     checked := checked + 1
-  if checked < 5 then
-    throwError m!"IxDE.Audit: expected >= 5 IxDE.IxonData modules checked, got {checked}"
+  if checked < 55 then
+    throwError m!"IxDE.Audit: expected >= 55 IxDE modules checked across all subsystems, got {checked}"
 
 end IxDE.Audit

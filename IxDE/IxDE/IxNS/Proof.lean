@@ -681,6 +681,232 @@ theorem irrevocable_blocks_ancestor_overwrite
   · rfl
   · rw [hMode]; rfl
 
+private theorem nsName_bne_of_ne {a b : NsName} (h : a ≠ b) : (a != b) = true := by
+  simp only [bne, Bool.not_eq_true']
+  cases hb : (a == b) with
+  | false => rfl
+  | true => exact False.elim (h ((nsName_beq_iff a b).mp hb))
+
+private theorem checkProtectedStrictAncestorDelegation_err_of_mem
+    (st : ZoneState) (target : NsName) (d : IxNSDelegationClaim)
+    (hMem : d ∈ st.delegations)
+    (hPre : d.prefix_.isPrefixOf target = true)
+    (hStrict : d.prefix_ ≠ target)
+    (hOther : d.delegateAid ≠ st.auth.aid)
+    (hProt : d.covenant.governanceMode.isProtected = true) :
+    ∃ err, checkProtectedStrictAncestorDelegation st target = .error err := by
+  have hCov : d ∈ st.coveringDelegations target :=
+    List.mem_filter.mpr ⟨hMem, hPre⟩
+  let pred : IxNSDelegationClaim → Bool := fun x =>
+    x.prefix_ != target && x.delegateAid != st.auth.aid && x.covenant.governanceMode.isProtected
+  have hPredD : pred d = true := by
+    simp only [pred, Bool.and_eq_true]
+    exact ⟨⟨nsName_bne_of_ne hStrict, addr_bne_of_ne hOther⟩, hProt⟩
+  unfold checkProtectedStrictAncestorDelegation
+  cases hf : (st.coveringDelegations target).find? pred with
+  | none =>
+    have hNone := List.find?_eq_none.mp hf d hCov
+    exact False.elim (hNone hPredD)
+  | some existing =>
+    have hEx : pred existing = true := List.find?_some hf
+    simp only [pred, Bool.and_eq_true] at hEx
+    dsimp only
+    cases hgm : existing.covenant.governanceMode with
+    | irrevocable => exact ⟨.irrevocableOverwriteBlocked existing.prefix_, rfl⟩
+    | governanceClawback _ => exact ⟨.unilateralClawbackBlocked existing.prefix_, rfl⟩
+    | parentRevocable => rw [hgm] at hEx; cases hEx.2
+
+private theorem applySingleOp_setDelegation_err_of_protected_ancestor
+    (st : ZoneState) (effectiveEpoch : UInt64)
+    (allowedPrefix : NsName) (isRootSigner : Bool)
+    (verifyPq : PqSigVerifier) (verifyClaimKind : ClaimKindVerifier)
+    (claim : IxNSDelegationClaim) (err : AuthError)
+    (hChk : checkProtectedStrictAncestorDelegation st claim.prefix_ = .error err) :
+    ∃ err', applySingleOp st effectiveEpoch allowedPrefix isRootSigner verifyPq verifyClaimKind
+      (.setDelegation claim) = .error err' := by
+  unfold applySingleOp
+  dsimp only [bind, Except.bind, throw, throwThe, MonadExceptOf.throw, pure, Except.pure,
+    opTargetPrefix]
+  cases (!allowedPrefix.isPrefixOf claim.prefix_) with
+  | true => exact ⟨_, rfl⟩
+  | false =>
+    rw [ite_eq_right Bool.false_ne_true]
+    cases (!isRootSigner) with
+    | true => exact ⟨_, rfl⟩
+    | false =>
+      rw [ite_eq_right Bool.false_ne_true]
+      cases claim.prefix_.isAnonymous with
+      | true => exact ⟨_, rfl⟩
+      | false =>
+        rw [ite_eq_right Bool.false_ne_true]
+        cases (claim.parentAid != st.auth.aid) with
+        | true => exact ⟨_, rfl⟩
+        | false =>
+          rw [ite_eq_right Bool.false_ne_true]
+          cases (claim.covenant.governanceMode.isProtected && claim.covenant.allowLocalTombstone) with
+          | true => exact ⟨_, rfl⟩
+          | false =>
+            rw [ite_eq_right Bool.false_ne_true]
+            cases hvu : claim.validUntil with
+            | none =>
+              dsimp only
+              cases (!st.isLocalOverlay && claim.prefix_.isLocalIn) with
+              | true => exact ⟨_, rfl⟩
+              | false =>
+                rw [ite_eq_right Bool.false_ne_true]
+                rw [hChk]; exact ⟨err, rfl⟩
+            | some vu =>
+              dsimp only
+              by_cases hlt : vu < claim.validFrom
+              · rw [ite_eq_left hlt]; exact ⟨_, rfl⟩
+              · rw [ite_eq_right hlt]
+                cases (!st.isLocalOverlay && claim.prefix_.isLocalIn) with
+                | true => exact ⟨_, rfl⟩
+                | false =>
+                  rw [ite_eq_right Bool.false_ne_true]
+                  rw [hChk]; exact ⟨err, rfl⟩
+
+/-- **Theorem 2c (`setDelegation_cannot_shadow_protected_zone`, `P1-1`):**
+    If a zone state `st` contains ANY strict ancestor delegation `d ∈ st.delegations`
+    (`d.prefix_.isPrefixOf claim.prefix_ = true`, `d.prefix_ ≠ claim.prefix_`) owned by
+    another zone (`d.delegateAid ≠ st.auth.aid`) with protected governance mode
+    (`.irrevocable` or `.governanceClawback _`), then:
+    1. `checkProtectedStrictAncestorDelegation st claim.prefix_` fails closed (`isOk = false`).
+    2. `applySingleOp` rejects `.setDelegation claim` unconditionally (`isOk = false`).
+    3. End-to-end `applyUpdateEnvelope` rejects ANY envelope whose leading operation is
+       `.setDelegation claim` — at ANY epoch, with ANY signer or key! -/
+theorem setDelegation_cannot_shadow_protected_zone
+    (st : ZoneState) (claim : IxNSDelegationClaim) (d : IxNSDelegationClaim)
+    (hMem : d ∈ st.delegations)
+    (hPre : d.prefix_.isPrefixOf claim.prefix_ = true)
+    (hStrict : d.prefix_ ≠ claim.prefix_)
+    (hOther : d.delegateAid ≠ st.auth.aid)
+    (hProt : d.covenant.governanceMode.isProtected = true) :
+    (checkProtectedStrictAncestorDelegation st claim.prefix_).isOk = false ∧
+    (∀ (effectiveEpoch : UInt64) (allowedPrefix : NsName) (isRootSigner : Bool)
+       (v : PqSigVerifier) (vc : ClaimKindVerifier),
+      (applySingleOp st effectiveEpoch allowedPrefix isRootSigner v vc (.setDelegation claim)).isOk = false) ∧
+    (∀ (env : IxNSUpdateEnvelope) (rest : List IxNSUpdateOp) (currentEpoch : UInt64)
+       (v : PqSigVerifier) (vc : ClaimKindVerifier) (hist : Bool)
+       (skew : UInt64) (zDel? : Option IxNSDelegationClaim),
+      env.ops = (.setDelegation claim) :: rest →
+      (applyUpdateEnvelope st env currentEpoch v vc hist skew zDel?).isOk = false) := by
+  obtain ⟨err, hChk⟩ :=
+    checkProtectedStrictAncestorDelegation_err_of_mem st claim.prefix_ d hMem hPre hStrict hOther hProt
+  refine ⟨by rw [hChk]; rfl, ?_, ?_⟩
+  · intro effectiveEpoch allowedPrefix isRootSigner v vc
+    obtain ⟨err', hSingle⟩ :=
+      applySingleOp_setDelegation_err_of_protected_ancestor st effectiveEpoch allowedPrefix
+        isRootSigner v vc claim err hChk
+    rw [hSingle]; rfl
+  · intro env rest currentEpoch v vc hist skew zDel? hOps
+    have hLoop : ∀ (eff : UInt64) (ap : NsName) (isR : Bool),
+        (Except.bind
+          (forIn ((.setDelegation claim) :: rest) st fun op r =>
+            do
+              if let some deleg := zDel? then
+                validateDelegationWrite deleg (opTargetPrefix op) eff
+                if let .rename _ newNm := op then
+                  validateDelegationWrite deleg newNm eff
+              let curSt ← applySingleOp r eff ap isR v vc op
+              pure (ForInStep.yield curSt))
+          (fun curSt => pure {
+            curSt with
+            epochSeq := curSt.epochSeq + 1
+            auth := { curSt.auth with policySeq := max curSt.auth.policySeq env.policySeq }
+          })).isOk = false := by
+      intro eff ap isR
+      obtain ⟨err', hSingle⟩ :=
+        applySingleOp_setDelegation_err_of_protected_ancestor st eff ap isR v vc claim err hChk
+      cases zDel? with
+      | none =>
+        dsimp only [forIn, forIn', List.forIn', List.forIn'.loop, bind, Except.bind, pure, Except.pure]
+        rw [hSingle]; rfl
+      | some deleg =>
+        cases hvd : validateDelegationWrite deleg claim.prefix_ eff with
+        | error e =>
+          dsimp only [forIn, forIn', List.forIn', List.forIn'.loop, bind, Except.bind, pure, Except.pure, opTargetPrefix]
+          rw [hvd]; rfl
+        | ok _ =>
+          dsimp only [forIn, forIn', List.forIn', List.forIn'.loop, bind, Except.bind, pure, Except.pure, opTargetPrefix]
+          rw [hvd]
+          dsimp only [bind, Except.bind, pure, Except.pure]
+          rw [hSingle]; rfl
+    unfold applyUpdateEnvelope
+    dsimp only [bind, Except.bind, throw, throwThe, MonadExceptOf.throw, pure, Except.pure]
+    cases (env.zoneAid != st.auth.aid) with
+    | true => rfl
+    | false =>
+      rw [ite_eq_right Bool.false_ne_true]
+      cases (env.expectedEpochSeq != st.epochSeq) with
+      | true => rfl
+      | false =>
+        rw [ite_eq_right Bool.false_ne_true]
+        cases (st.epochSeq == AUTH_UINT64_MAX) with
+        | true => rfl
+        | false =>
+          rw [ite_eq_right Bool.false_ne_true]
+          cases validatePolicySeq st.auth.policySeq env.policySeq with
+          | error _ => rfl
+          | ok _ =>
+            dsimp only
+            by_cases h4 : env.citedEpoch > currentEpoch
+            · rw [ite_eq_left h4]; rfl
+            · rw [ite_eq_right h4]
+              by_cases h5 : (!hist && decide (currentEpoch.toNat - env.citedEpoch.toNat > skew.toNat)) = true
+              · rw [ite_eq_left h5]; rfl
+              · rw [ite_eq_right h5]
+                cases env.signingDigest with
+                | error _ => rfl
+                | ok envDig =>
+                  dsimp only
+                  cases env.signerCertAddr? with
+                  | none =>
+                    dsimp only
+                    cases (env.sig.signerKeyAddr != st.auth.activeKeyAddr) with
+                    | true => rfl
+                    | false =>
+                      rw [ite_eq_right Bool.false_ne_true]
+                      cases (env.sig.alg != st.auth.activeSigAlg) with
+                      | true => rfl
+                      | false =>
+                        rw [ite_eq_right Bool.false_ne_true]
+                        cases (!v env.sig.alg st.auth.activeKeyAddr envDig env.sig.sigBytes) with
+                        | true => rfl
+                        | false =>
+                          rw [ite_eq_right Bool.false_ne_true]
+                          rw [hOps]
+                          exact hLoop _ NsName.anonymous true
+                  | some certAddr =>
+                    dsimp only
+                    cases st.findDeviceCert? certAddr with
+                    | none => rfl
+                    | some cert =>
+                      dsimp only
+                      cases (env.sig.signerKeyAddr != cert.deviceKeyAddr) with
+                      | true => rfl
+                      | false =>
+                        rw [ite_eq_right Bool.false_ne_true]
+                        cases (env.sig.alg != cert.deviceSigAlg) with
+                        | true => rfl
+                        | false =>
+                          rw [ite_eq_right Bool.false_ne_true]
+                          cases (env.subspaceId != cert.subspaceId) with
+                          | true => rfl
+                          | false =>
+                            rw [ite_eq_right Bool.false_ne_true]
+                            cases verifyDeviceCertAtEpoch st.auth st.drl cert
+                              (if hist then env.citedEpoch else currentEpoch) cert.allowedPrefix v hist with
+                            | error _ => rfl
+                            | ok _ =>
+                              dsimp only
+                              cases (!v env.sig.alg cert.deviceKeyAddr envDig env.sig.sigBytes) with
+                              | true => rfl
+                              | false =>
+                                rw [ite_eq_right Bool.false_ne_true]
+                                rw [hOps]
+                                exact hLoop _ cert.allowedPrefix false
+
 /-! ## 3. KERI Pre-Rotation, Strictly Monotonic `policySeq`, & End-to-End `applyUpdateEnvelope` (`P0-2`, `P2-6`) -/
 
 /-- **Theorem 3a (`prerotation_blocks_hijack`):**
@@ -1397,6 +1623,9 @@ info: 'IxDE.IxNS.Proof.governanceClawback_blocks_unilateral_and_early_overwrite'
 
 /-- info: 'IxDE.IxNS.Proof.irrevocable_blocks_ancestor_overwrite' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms irrevocable_blocks_ancestor_overwrite
+
+/-- info: 'IxDE.IxNS.Proof.setDelegation_cannot_shadow_protected_zone' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms setDelegation_cannot_shadow_protected_zone
 
 /-- info: 'IxDE.IxNS.Proof.prerotation_blocks_hijack' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms prerotation_blocks_hijack

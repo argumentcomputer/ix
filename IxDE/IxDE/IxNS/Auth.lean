@@ -489,6 +489,23 @@ def checkProtectedChildWrite (st : ZoneState) (target : NsName) : Except AuthErr
       | .governanceClawback _ => throw (.unilateralClawbackBlocked existing.prefix_)
       | .parentRevocable => pure ()
 
+/-- Block a parent zone from inserting, modifying, or revoking a strict sub-delegation
+    (e.g. `.google.evil`) under an existing protected child delegation (e.g. `.google` owned
+    by another `delegateAid` with `.irrevocable` or `.governanceClawback`), preventing the
+    root hot sequencer from shadowing a protected zone via `longestDelegation?` (`P1-1`). -/
+def checkProtectedStrictAncestorDelegation (st : ZoneState) (target : NsName) :
+    Except AuthError Unit :=
+  match (st.coveringDelegations target).find? (fun d =>
+      d.prefix_ != target &&
+      d.delegateAid != st.auth.aid &&
+      d.covenant.governanceMode.isProtected) with
+  | none => .ok ()
+  | some existing =>
+    match existing.covenant.governanceMode with
+    | .irrevocable => .error (.irrevocableOverwriteBlocked existing.prefix_)
+    | .governanceClawback _ => .error (.unilateralClawbackBlocked existing.prefix_)
+    | .parentRevocable => .ok ()
+
 /-- Validate all active covering self-delegations (or strictly-covering ancestor delegations)
     using `validateDelegationWrite` (`P0-2`). -/
 def validateCoveringDelegationWrites (st : ZoneState) (target : NsName)
@@ -515,7 +532,7 @@ def opTargetPrefix : IxNSUpdateOp → NsName
   | .rotateKey _ _ _ _ _ => NsName.anonymous
   | .bumpDeviceRevocationEpoch _ _ => NsName.anonymous
 
-private def applySingleOp (st : ZoneState) (effectiveEpoch : UInt64)
+def applySingleOp (st : ZoneState) (effectiveEpoch : UInt64)
     (allowedPrefix : NsName) (isRootSigner : Bool)
     (verifyPq : PqSigVerifier) (verifyClaimKind : ClaimKindVerifier)
     (op : IxNSUpdateOp) : Except AuthError ZoneState := do
@@ -593,6 +610,9 @@ private def applySingleOp (st : ZoneState) (effectiveEpoch : UInt64)
         throw (.invalidCovenant "delegation validUntil cannot precede validFrom")
     if !st.isLocalOverlay && claim.prefix_.isLocalIn then
       throw (.reservedLocalPrefixGlobal claim.prefix_)
+    -- P1-1: Block shadowing a strict ancestor protected delegation (`.irrevocable` / `.governanceClawback`)
+    -- owned by another `delegateAid` via a longer-prefix sub-delegation (e.g. `.google.evil`)!
+    checkProtectedStrictAncestorDelegation st claim.prefix_
     -- P0-2: ALWAYS validate covering ancestor delegations via `validateDelegationWrite`!
     validateCoveringDelegationWrites st claim.prefix_ effectiveEpoch true
     validateSubDelegationMonotonic st.delegations claim
@@ -627,6 +647,8 @@ private def applySingleOp (st : ZoneState) (effectiveEpoch : UInt64)
       throw (.unauthorizedSigner st.auth.activeKeyAddr)
     let some existing := st.findDelegation? prefix_
       | throw (.delegationNotFound prefix_)
+    -- P1-1: Block revoking a sub-delegation nested under a strict ancestor protected delegation!
+    checkProtectedStrictAncestorDelegation st prefix_
     validateCoveringDelegationWrites st prefix_ effectiveEpoch true
     validateParentMutationOfChild st.auth existing effectiveEpoch newPolicySeq false none verifyPq
     -- P1-2: Monotonic `revokedAtEpoch` (cannot move revocation forward to un-revoke past epochs!).
@@ -653,6 +675,8 @@ private def applySingleOp (st : ZoneState) (effectiveEpoch : UInt64)
       throw (.unauthorizedSigner st.auth.activeKeyAddr)
     let some existing := st.findDelegation? prefix_
       | throw (.delegationNotFound prefix_)
+    -- P1-1: Block revoking a sub-delegation nested under a strict ancestor protected delegation!
+    checkProtectedStrictAncestorDelegation st prefix_
     validateCoveringDelegationWrites st prefix_ effectiveEpoch true
     let updated ← validateInitiateClawback st.auth existing effectiveEpoch notice verifyPq
     let updAddr ← match updated.address with
@@ -670,6 +694,8 @@ private def applySingleOp (st : ZoneState) (effectiveEpoch : UInt64)
       throw (.unauthorizedSigner st.auth.activeKeyAddr)
     let some existing := st.findDelegation? prefix_
       | throw (.delegationNotFound prefix_)
+    -- P1-1: Block revoking a sub-delegation nested under a strict ancestor protected delegation!
+    checkProtectedStrictAncestorDelegation st prefix_
     validateCoveringDelegationWrites st prefix_ effectiveEpoch true
     validateParentMutationOfChild st.auth existing effectiveEpoch newPolicySeq true (some quorumSig) verifyPq
     let some notice := existing.pendingClawback

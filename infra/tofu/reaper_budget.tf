@@ -74,6 +74,10 @@ resource "aws_iam_role" "budgets_action_executor" {
 }
 
 data "aws_iam_policy_document" "budgets_action_permissions" {
+  # Member-account Budgets Action executor: strictly scoped to `APPLY_IAM_POLICY`
+  # for `IxdeBudgetActionDenyRunInstances` on member compute roles (zero `organizations:*`!).
+  # Organizations `APPLY_SCP_POLICY` runs separately in the management account via
+  # `aws_iam_role.org_budgets_scp_executor` (`provider = aws.org_management`) below!
   statement {
     sid    = "AttachOrDetachOnlyBudgetDenyPolicyOnActuatorAndRunsOnRoles"
     effect = "Allow"
@@ -93,21 +97,6 @@ data "aws_iam_policy_document" "budgets_action_permissions" {
       variable = "iam:PolicyARN"
       values   = [aws_iam_policy.budget_deny_run_instances.arn]
     }
-  }
-
-  # Allow attaching/detaching ONLY the emergency Deny-RunInstances SCP at 100% spend
-  # so dynamically-created `runs-on-*` / `ixde-runs-on-*` runtime roles are halted too!
-  statement {
-    sid    = "AttachOrDetachEmergencyBudgetScpOnly"
-    effect = "Allow"
-    actions = [
-      "organizations:AttachPolicy",
-      "organizations:DetachPolicy",
-    ]
-    resources = [
-      "arn:aws:organizations::*:policy/*/service_control_policy/*",
-      "arn:aws:organizations::*:account/*/*",
-    ]
   }
 }
 
@@ -183,17 +172,105 @@ resource "aws_budgets_budget_action" "deny_run_instances_at_100pct" {
   }
 }
 
+# -----------------------------------------------------------------------------
+# 1b. Organizations Management-Account Emergency SCP Budget Action (P2-5)
+#
+# IMPORTANT: AWS Budgets `APPLY_SCP_POLICY` REQUIRES management-account (or
+# Organizations delegated-admin) execution authority and cannot be executed by a
+# member-account IAM role. Therefore the linked-account budget, its scoped
+# executor role, and the `APPLY_SCP_POLICY` action all run under
+# `provider = aws.org_management`, pinning the EXACT `budget_emergency_scp` ARN
+# and exact member account ARN (ZERO wildcard `service_control_policy/*`!).
+# -----------------------------------------------------------------------------
+
+data "aws_caller_identity" "org_management" {
+  count    = local.effective_member_account_id != null ? 1 : 0
+  provider = aws.org_management
+}
+
+resource "aws_sns_topic" "org_budget_alerts" {
+  count    = local.effective_member_account_id != null ? 1 : 0
+  provider = aws.org_management
+  name     = "ixde-org-budget-alerts"
+
+  tags = {
+    "ixde:Protected" = "true"
+  }
+}
+
+resource "aws_iam_role" "org_budgets_scp_executor" {
+  count              = local.effective_member_account_id != null ? 1 : 0
+  provider           = aws.org_management
+  name               = "IxdeOrgBudgetsScpExecutorRole"
+  description        = "Organizations management-account execution role scoped strictly to attaching/detaching IxdeBudgetEmergencyDenyRunInstances on the dedicated IxDE member account"
+  assume_role_policy = data.aws_iam_policy_document.budgets_action_assume.json
+
+  tags = {
+    "ixde:Protected" = "true"
+  }
+}
+
+data "aws_iam_policy_document" "org_budgets_scp_permissions" {
+  count = local.effective_member_account_id != null ? 1 : 0
+
+  # Pin the EXACT emergency budget SCP ARN and target member account ARN (ZERO wildcard SCP ARN!).
+  statement {
+    sid    = "AttachOrDetachEmergencyBudgetScpOnly"
+    effect = "Allow"
+    actions = [
+      "organizations:AttachPolicy",
+      "organizations:DetachPolicy",
+    ]
+    resources = [
+      one(aws_organizations_policy.budget_emergency_scp).arn,
+      "arn:aws:organizations::${one(data.aws_caller_identity.org_management).account_id}:account/*/${local.effective_member_account_id}",
+    ]
+  }
+}
+
+resource "aws_iam_role_policy" "org_budgets_scp_permissions" {
+  count    = local.effective_member_account_id != null ? 1 : 0
+  provider = aws.org_management
+  name     = "IxdeOrgBudgetsScpScopedPolicy"
+  role     = one(aws_iam_role.org_budgets_scp_executor).id
+  policy   = one(data.aws_iam_policy_document.org_budgets_scp_permissions).json
+}
+
+resource "aws_budgets_budget" "ixde_member_org_cap" {
+  count        = local.effective_member_account_id != null ? 1 : 0
+  provider     = aws.org_management
+  name         = "ixde-member-org-hard-cap"
+  budget_type  = "COST"
+  limit_amount = tostring(var.monthly_budget_limit_usd)
+  limit_unit   = "USD"
+  time_unit    = "MONTHLY"
+
+  cost_filter {
+    name   = "LinkedAccount"
+    values = [local.effective_member_account_id]
+  }
+
+  notification {
+    comparison_operator       = "GREATER_THAN"
+    threshold                 = 100
+    threshold_type            = "PERCENTAGE"
+    notification_type         = "ACTUAL"
+    subscriber_sns_topic_arns = [one(aws_sns_topic.org_budget_alerts).arn]
+  }
+}
+
 # Automatic account-wide Emergency SCP Budget Action at 100% monthly spend:
-# Covers ALL dynamically named `runs-on-*` / `ixde-runs-on-*` runtime Lambda/EC2 roles
-# created by CloudFormation without needing pre-known random suffixes (while keeping
-# StopInstances / TerminateInstances / S3 drain unblocked!).
+# Executed from the Organizations management account (`provider = aws.org_management`),
+# halting ALL dynamically named `runs-on-*` / `ixde-runs-on-*` runtime roles
+# while keeping StopInstances / TerminateInstances / S3 drain unblocked!
 resource "aws_budgets_budget_action" "apply_emergency_scp_at_100pct" {
   count              = local.effective_member_account_id != null ? 1 : 0
-  budget_name        = aws_budgets_budget.ixde_monthly.name
+  provider           = aws.org_management
+  budget_name        = one(aws_budgets_budget.ixde_member_org_cap).name
   action_type        = "APPLY_SCP_POLICY"
   approval_model     = "AUTOMATIC"
   notification_type  = "ACTUAL"
-  execution_role_arn = aws_iam_role.budgets_action_executor.arn
+  execution_role_arn = one(aws_iam_role.org_budgets_scp_executor).arn
 
   action_threshold {
     action_threshold_type  = "PERCENTAGE"
@@ -208,7 +285,7 @@ resource "aws_budgets_budget_action" "apply_emergency_scp_at_100pct" {
   }
 
   subscriber {
-    address           = aws_sns_topic.budget_alerts.arn
+    address           = one(aws_sns_topic.org_budget_alerts).arn
     subscription_type = "SNS"
   }
 }

@@ -2,6 +2,7 @@ import IxDE.Infra.Spec
 import IxDE.Infra.Machine
 import IxDE.Infra.Aws.SigV4
 import IxDE.Infra.Aws.Xml
+import IxDE.Server.Unix
 
 /-!
 # `IxDE.Infra.Aws.Transport` — CRLF-Safe, Bounded HTTP/1.1 Transport & Fault-Injecting Mock AWS
@@ -405,38 +406,48 @@ private def readHandleBounded (h : IO.FS.Handle) (hardCapBytes : Nat) :
     out := out ++ chunk
   return .error s!"transport: stream exceeded bounded read iteration cap"
 
-private def writeSecretTempFile0600 (prefixTag : String) (content : ByteArray) :
-    IO (Except String System.FilePath) := do
-  let nanos ← IO.monoNanosNow
-  let mut created? : Option (System.FilePath × IO.FS.Handle) := none
-  for attempt in [:32] do
-    let cand : System.FilePath := s!"/tmp/{prefixTag}-{nanos}-{attempt}.tmp"
+/-- Write sensitive HTTP request body bytes into a fresh OS-CSPRNG-named `0600` file inside a
+    verified private `0700` directory via `O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC`, flushing
+    (`fsync`) and explicitly closing the descriptor BEFORE returning so `curl` reads a fully
+    committed, owner-only file with zero `/tmp` filename prediction (`P2-2`). -/
+def writeSecretTempFile0600 (prefixTag : String) (content : ByteArray) :
+    IO (Except String (System.FilePath × System.FilePath)) := do
+  let runtimeBase : System.FilePath ← do
+    match ← IO.getEnv "XDG_RUNTIME_DIR" with
+    | some d => if !d.isEmpty then pure (System.FilePath.mk d) else pure (System.FilePath.mk "/tmp")
+    | none =>
+      match ← IO.getEnv "TMPDIR" with
+      | some d => if !d.isEmpty then pure (System.FilePath.mk d) else pure (System.FilePath.mk "/tmp")
+      | none => pure (System.FilePath.mk "/tmp")
+  let mkDirRes : Except String (System.FilePath × System.FilePath) ←
     try
-      let h ← IO.FS.Handle.mk cand .writeNew
-      created? := some (cand, h)
-      break
-    catch _ => pure ()
-  let some (tmpPath, h) := created?
-    | return .error "transport: failed to allocate unique 0600 temp body file"
-  try
-    let chmodCmd ←
-      if ← (System.FilePath.mk "/usr/bin/chmod").pathExists then pure "/usr/bin/chmod"
-      else if ← (System.FilePath.mk "/bin/chmod").pathExists then pure "/bin/chmod"
-      else pure "chmod"
-    let cOut ← IO.Process.output { cmd := chmodCmd, args := #["0600", "--", tmpPath.toString] }
-    if cOut.exitCode != 0 then
+      let dirNonce ← IxDE.Server.Unix.csprngHex 16
+      let fileNonce ← IxDE.Server.Unix.csprngHex 16
+      let tmpDir := runtimeBase / s!"ixde-aws-{dirNonce}"
+      -- Atomically create & verify owner-only `0700` directory (`O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC`).
+      IxDE.Server.Unix.ensurePrivateDir tmpDir.toString
+      let tmpPath := tmpDir / s!"{prefixTag}-{fileNonce}.tmp"
+      pure (.ok (tmpDir, tmpPath))
+    catch e =>
+      pure (.error s!"transport: failed to allocate 0700 CSPRNG temp body dir: {e}")
+  match mkDirRes with
+  | .error e => return .error e
+  | .ok (tmpDir, tmpPath) =>
+    try
+      -- `writeFileExcl` creates `0600` via `O_CREAT|O_EXCL|O_NOFOLLOW|O_CLOEXEC`, writes all bytes,
+      -- calls `fsync(fd)`, and explicitly calls `close(fd)` before returning!
+      IxDE.Server.Unix.writeFileExcl tmpPath.toString content
+      return .ok (tmpDir, tmpPath)
+    catch e =>
       try IO.FS.removeFile tmpPath catch _ => pure ()
-      return .error s!"transport: chmod 0600 failed on {tmpPath}"
-    h.write content
-    h.flush
-    return .ok tmpPath
-  catch e =>
-    try IO.FS.removeFile tmpPath catch _ => pure ()
-    return .error s!"transport: temp body write failed: {e}"
+      try IO.FS.removeDir tmpDir catch _ => pure ()
+      return .error s!"transport: temp body write failed: {e}"
 
-/-- Opt-in HTTPS/HTTP transport via `curl` subprocess (`P1-10` hardened):
+/-- Opt-in HTTPS/HTTP transport via `curl` subprocess (`P1-10`, `P2-2` hardened):
     - Passes ALL headers (`Authorization`, `x-amz-security-token`, `Expect:`) strictly via
       stdin `--config -` (NEVER in process `argv` / `/proc/<pid>/cmdline`!).
+    - Places body files inside a CSPRNG-named `0700` private dir via `Unix.writeFileExcl`
+      (`O_CREAT|O_EXCL|O_NOFOLLOW|O_CLOEXEC`, `0600`, `fsync`, explicit `close(fd)` before spawn).
     - Disables `Expect: 100-continue` via `header = "Expect:"` AND skips `1xx` responses.
     - Enforces bounded stdout reading BEFORE `parseHttp1Response` (kills `curl` immediately
       if an endpoint streams > `maxResponseBytes` + header headroom, defeating chunked OOM!).
@@ -454,17 +465,18 @@ def curlLiveTransport (timeoutSec : Nat := 30)
     let url := s!"{req.scheme.asStr}://{req.hostHeader}{req.requestTarget}"
     let protoRule := match req.scheme with | .https => "=https" | .http => "=http"
     let needsBody := req.body.size > 0 || req.method == .post || req.method == .put
-    let bodyFile? ←
+    let bodyTmp? ←
       if needsBody then
         match ← writeSecretTempFile0600 "ixde-curl-body" req.body with
         | .error e => return .error e
-        | .ok p => pure (some p)
+        | .ok pair => pure (some pair)
       else pure none
     let cleanupBody : IO Unit := do
-      if let some p := bodyFile? then
+      if let some (d, p) := bodyTmp? then
         try IO.FS.removeFile p catch _ => pure ()
+        try IO.FS.removeDir d catch _ => pure ()
     let args := buildCurlArgs url protoRule req.method.asStr timeoutSec maxResponseBytes
-      (bodyFile?.map System.FilePath.toString)
+      (bodyTmp?.map (fun (_, p) => p.toString))
     let cfgBytes := (formatCurlHeaderConfig req.headers).toUTF8
     -- Hard cap on raw stdout (body cap + bounded header headroom) BEFORE full buffering!
     let hardStdoutCap := maxResponseBytes + 262144

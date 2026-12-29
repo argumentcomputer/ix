@@ -242,11 +242,14 @@ def test_tofu_hygiene_and_security_invariants() -> None:
     ]:
         assert action in scp, f"P1-18b/P2-11 regression: {action} missing from scp.tf!"
     assert "DenyImdsV1LaunchMissingMetadataTokens" in scp
+    assert "DenyUnapprovedInstanceFamiliesMissingType" in scp
     m_imds = re.search(r'sid\s*=\s*"DenyImdsV1Launch"(.*?)\n  \}', scp, flags=re.S)
     assert m_imds is not None and '"ec2:CreateFleet"' in m_imds.group(1)
     m_fam = re.search(r'sid\s*=\s*"DenyUnapprovedInstanceFamilies"(.*?)\n  \}', scp, flags=re.S)
     assert m_fam is not None and '"ec2:CreateFleet"' in m_fam.group(1)
-    print("  [PASS] P1-18b/P1-11/P2-11 scp.tf anti-tamper, CreateFleet & IMDSv2 Null=true verified")
+    m_fam_null = re.search(r'sid\s*=\s*"DenyUnapprovedInstanceFamiliesMissingType"(.*?)\n  \}', scp, flags=re.S)
+    assert m_fam_null is not None and '"ec2:CreateFleet"' in m_fam_null.group(1) and '"Null"' in m_fam_null.group(1)
+    print("  [PASS] P1-18b/P1-11/P2-6/P2-11 scp.tf anti-tamper, CreateFleet, IMDSv2 & InstanceType Null=true verified")
 
     # Defense-in-depth checks on vpc_ssm.tf, forgejo.tf, reaper_budget.tf
     vpc = (TOFU_DIR / "vpc_ssm.tf").read_text(encoding="utf-8")
@@ -271,9 +274,15 @@ def test_tofu_hygiene_and_security_invariants() -> None:
     assert "role/ixde-runs-on-*" in reaper_tf
     assert "apply_emergency_scp_at_100pct" in reaper_tf
     assert '"APPLY_SCP_POLICY"' in reaper_tf
+    assert "org_budgets_scp_executor" in reaper_tf
+    assert "one(aws_organizations_policy.budget_emergency_scp).arn" in reaper_tf
+    assert "arn:aws:organizations::*:policy/*/service_control_policy/*" not in reaper_tf, (
+        "P2-5 regression: wildcard service_control_policy/* ARN in reaper_budget.tf!"
+    )
+    assert "provider           = aws.org_management" in reaper_tf
     assert "ReaperHardDenyProtectedResources" in reaper_tf
     assert "AcceptEnv GH_TOKEN" not in all_tf
-    print("  [PASS] P1-11 vpc_ssm.tf, forgejo.tf, reaper_budget.tf (runs-on-* runtime & APPLY_SCP_POLICY) verified")
+    print("  [PASS] P1-11/P2-5 vpc_ssm.tf, forgejo.tf, reaper_budget.tf (pinned SCP ARN & org_management APPLY_SCP_POLICY) verified")
 
     # Zero developer home path leaks across infra/tofu/** and IxDE/IxDE/Infra/**!
     home_prefix = "/" + "home" + "/"

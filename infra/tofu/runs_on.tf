@@ -802,8 +802,10 @@ module "runs_on_flex" {
   app_size             = var.runs_on_app_size
   app_budget_daily_usd = var.runs_on_app_budget_daily_usd
 
-  # Pass mandatory permission boundary into RunsOn CloudFormation so every
-  # created `runs-on-*` / `ixde-runs-on-*` IAM role inherits `IxdeRunsOnDeployerBoundary`!
+  # Pass mandatory permission boundary into RunsOn v3.6.0 (`runs-on/runs-on/aws//modules/flex`
+  # input variable `permission_boundary_arn`, type `string`, verified against RunsOn Flex v3.6.0
+  # schema) so every created `runs-on-*` / `ixde-runs-on-*` IAM role inherits
+  # `IxdeRunsOnDeployerBoundary`!
   permission_boundary_arn = aws_iam_policy.runs_on_deployer_boundary.arn
 
   # SSM Session Manager stays enabled; public SSH port 22 stays OFF!

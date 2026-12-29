@@ -674,6 +674,14 @@ def checkVerifiedElabSourcePolicy (src : String) (reqTheorem? : Option String)
               .error (.verifyReportFailed d.name)
             else .ok ()
 
+/-- True iff `spec` explicitly requires an `.elabV2` witness (which verifies theorem name,
+    `forbidSorry`, and `forbidNewAx` against the committed source). Used by `P2-4` to reject
+    non-`.elabV2`-only theorem specs on `.hostAdmission`/`.certiWhir`/`.certiFri`/`.margin513`. -/
+def specRequiresElabV2 : AcceptanceSpec → Bool
+  | .open_ => false
+  | .requireWitness ks _ => ks.contains .elabV2
+  | .requireTheoremWitness ks _ _ _ _ => ks.contains .elabV2
+
 /-- Pure fail-closed verification of a single `WitnessAttachment` against `(store, spec)` (`P0-2`).
     Hashes and decodes ONLY the single authoritative `rec_.rawBytes` and performs real
     cryptographic/structural verification for EVERY witness kind. -/
@@ -811,6 +819,7 @@ def verifyWitnessForSpec (store : WitnessStore) (spec : AcceptanceSpec)
         | .hostAdmission =>
           -- P0-1: Decode `F8 03` `HostAdmissionReceipt` AND require cryptographic verification
           -- (`verifyHostAdmission?` kernel replay OR trusted PQ `hostAttestorAuth?`), failing closed!
+          -- P2-4: Reject theorem-gated specs when no `.elabV2` witness is required to bind `reqTheorem?`!
           match HostAdmissionReceipt.decode rec_.rawBytes with
           | .error e => .error (.invalidReceiptFormat s!"invalid F8 03 HostAdmissionReceipt: {e}")
           | .ok hr =>
@@ -826,10 +835,16 @@ def verifyWitnessForSpec (store : WitnessStore) (spec : AcceptanceSpec)
                 .error (.wrongEnvRoot (reqEnvRoot?.getD att.targetEnvRoot) hr.contentRoot)
               else if !verifyHostAdmissionCrypto store rec_.rawBytes rec_.receiptAddr hr then
                 .error (.invalidReceiptFormat "hostAdmission: cryptographic kernel/PQ attestation verification failed or not configured (fail-closed)")
-              else .ok ()
+              else
+                match reqTheorem? with
+                | some expectedThm =>
+                  if specRequiresElabV2 spec then .ok ()
+                  else .error (.wrongTheorem expectedThm "<hostAdmission-unscoped>")
+                | none => .ok ()
         | .certiWhir =>
           -- P0-1: Require non-empty `trustedWhirInnerVks` (FAIL CLOSED when empty!), verified
           -- `claimDigest64` binding, valid targets, AND explicit cryptographic `verifyCertiWhir?`!
+          -- P2-4: Reject theorem-gated specs when no `.elabV2` witness is required to bind `reqTheorem?`!
           match WhirEnvelopeHeader.decode rec_.rawBytes true true with
           | .error e => .error (.invalidReceiptFormat s!"invalid F9 04/05 CertiWHIR envelope: {repr e}")
           | .ok hdr =>
@@ -855,11 +870,18 @@ def verifyWitnessForSpec (store : WitnessStore) (spec : AcceptanceSpec)
                   | some verifyFn =>
                     let evalPoint := deriveWhirEvalPointWords hdr
                     let innerProof := rec_.rawBytes.extract minTotal rec_.rawBytes.size
-                    if verifyFn rec_.rawBytes hdr targets evalPoint innerProof then .ok ()
-                    else .error (.invalidReceiptFormat "certiWhir: cryptographic WHIR proof verification failed")
+                    if !verifyFn rec_.rawBytes hdr targets evalPoint innerProof then
+                      .error (.invalidReceiptFormat "certiWhir: cryptographic WHIR proof verification failed")
+                    else
+                      match reqTheorem? with
+                      | some expectedThm =>
+                        if specRequiresElabV2 spec then .ok ()
+                        else .error (.wrongTheorem expectedThm "<certiWhir-unscoped>")
+                      | none => .ok ()
         | .certiFri =>
           -- P0-1: Require production `F9 00`/`F9 02`, non-empty `trustedWhirInnerVks` (FAIL CLOSED when empty!),
           -- cryptographically bound `claimDigest64`, AND explicit cryptographic `verifyCertiFri?`!
+          -- P2-4: Reject theorem-gated specs when no `.elabV2` witness is required to bind `reqTheorem?`!
           match Ix.TagRegistry.peekHeader rec_.rawBytes (allowTestOnly := false) with
           | .error e => .error (.invalidReceiptFormat s!"certiFri: invalid TagRegistry header: {repr e}")
           | .ok h =>
@@ -886,12 +908,19 @@ def verifyWitnessForSpec (store : WitnessStore) (spec : AcceptanceSpec)
                     .error (.invalidReceiptFormat "certiFri: cryptographic FRI verifier not configured (fail-closed)")
                   | some verifyFn =>
                     let proofBody := rec_.rawBytes.extract (h.payloadOffset + 128) rec_.rawBytes.size
-                    if verifyFn rec_.rawBytes h.tag vkDig claimDig proofBody then .ok ()
-                    else .error (.invalidReceiptFormat "certiFri: cryptographic FRI proof verification failed")
+                    if !verifyFn rec_.rawBytes h.tag vkDig claimDig proofBody then
+                      .error (.invalidReceiptFormat "certiFri: cryptographic FRI proof verification failed")
+                    else
+                      match reqTheorem? with
+                      | some expectedThm =>
+                        if specRequiresElabV2 spec then .ok ()
+                        else .error (.wrongTheorem expectedThm "<certiFri-unscoped>")
+                      | none => .ok ()
               | _, _ => .error (.invalidReceiptFormat "certiFri: malformed 64 B digests")
         | .margin513 =>
           -- P0-2: Decode `<= 513 B` `Ix.Margin.MarginProof` AND cryptographically verify inclusion
           -- of `att.targetEnvRoot` against an authenticated manifest root in `store.marginRoots`!
+          -- P2-4: Reject theorem-gated specs when no `.elabV2` witness is required to bind `reqTheorem?`!
           match Ix.Margin.MarginProof.de rec_.rawBytes with
           | .error e => .error (.invalidReceiptFormat s!"invalid <=513B Ix.Margin proof: {e}")
           | .ok p =>
@@ -901,7 +930,12 @@ def verifyWitnessForSpec (store : WitnessStore) (spec : AcceptanceSpec)
               .error (.invalidReceiptFormat "margin513: no authenticated manifest root in WitnessStore")
             else if !(store.marginRoots.any fun root => p.verify root att.targetEnvRoot) then
               .error (.invalidReceiptFormat "margin513: Merkle inclusion proof failed against authenticated roots")
-            else .ok ()
+            else
+              match reqTheorem? with
+              | some expectedThm =>
+                if specRequiresElabV2 spec then .ok ()
+                else .error (.wrongTheorem expectedThm "<margin513-unscoped>")
+              | none => .ok ()
 
 /-- Check that every required `WitnessKind` is covered by at least one verified attachment. -/
 def checkRequiredKinds (verified : List WitnessAttachment) (reqKinds : List WitnessKind) :
@@ -1469,6 +1503,100 @@ theorem verifyWitness_unconfigured_verifiers_fail_closed
               refine isOk_ite_err _ _ _ (isOk_ite_err _ _ _ (isOk_ite_err _ _ _ (isOk_ite_err _ _ _ ?_)))
               rw [hcfg]
               rfl
+
+/-- Under `.requireTheoremWitness reqKinds root thm ns na` where `reqKinds` does NOT require
+    `.elabV2`, EVERY non-`.elabV2` witness kind fails closed so a theorem-gated issue can NEVER
+    close without an `.elabV2` theorem binding (`P2-4`)! -/
+theorem verifyWitness_nonElab_rejects_unscoped_theorem
+    {store : WitnessStore} {reqKinds : List WitnessKind} {root : Address}
+    {thm : String} {ns na : Bool} {att : WitnessAttachment}
+    (hNoElab : reqKinds.contains .elabV2 = false)
+    (hKind : att.kind ≠ .elabV2) :
+    (verifyWitnessForSpec store (.requireTheoremWitness reqKinds root thm ns na) att).isOk = false := by
+  have hSpecNoElab : specRequiresElabV2 (.requireTheoremWitness reqKinds root thm ns na) = false := hNoElab
+  unfold verifyWitnessForSpec
+  dsimp only
+  split
+  · rfl
+  · cases store.find? att.receiptAddr with
+    | none => rfl
+    | some rec_ =>
+      dsimp only
+      refine isOk_ite_err _ _ _ (isOk_ite_err _ _ _ ?_)
+      cases hk : att.kind with
+      | elabV2 => exact False.elim (hKind hk)
+      | checkEnv =>
+        cases _root_.Ix.ClaimV1.de rec_.rawBytes with
+        | error _ => rfl
+        | ok cl =>
+          cases cl with
+          | checkEnv _ _ _ =>
+            dsimp only
+            refine isOk_ite_err _ _ _ (isOk_ite_err _ _ _ (isOk_ite_err _ _ _
+              (isOk_ite_err _ _ _ (isOk_ite_err _ _ _ rfl))))
+          | _ => rfl
+      | eval =>
+        cases _root_.Ix.ClaimV1.de rec_.rawBytes with
+        | error _ => rfl
+        | ok cl =>
+          cases cl with
+          | eval _ _ _ _ =>
+            dsimp only
+            refine isOk_ite_err _ _ _ (isOk_ite_err _ _ _ (isOk_ite_err _ _ _
+              (isOk_ite_err _ _ _ (isOk_ite_err _ _ _ rfl))))
+          | _ => rfl
+      | hostAdmission =>
+        cases HostAdmissionReceipt.decode rec_.rawBytes with
+        | error _ => rfl
+        | ok hr =>
+          dsimp only
+          refine isOk_ite_err _ _ _ (isOk_ite_err _ _ _ (isOk_ite_err _ _ _
+            (isOk_ite_err _ _ _ ?_)))
+          rw [hSpecNoElab]; rfl
+      | certiWhir =>
+        cases WhirEnvelopeHeader.decode rec_.rawBytes true true with
+        | error _ => rfl
+        | ok hdr =>
+          dsimp only
+          refine isOk_ite_err _ _ _ (isOk_ite_err _ _ _ (isOk_ite_err _ _ _ (isOk_ite_err _ _ _ ?_)))
+          cases decodeWhirTargetsWords rec_.rawBytes whirHeaderLen hdr.numCols with
+          | error _ => rfl
+          | ok targets =>
+            dsimp only
+            refine isOk_ite_prop_err _ _ _ ?_
+            cases store.verifiers.verifyCertiWhir? with
+            | none => rfl
+            | some _ =>
+              dsimp only
+              refine isOk_ite_err _ _ _ ?_
+              rw [hSpecNoElab]; rfl
+      | certiFri =>
+        cases Ix.TagRegistry.peekHeader rec_.rawBytes false with
+        | error _ => rfl
+        | ok h =>
+          dsimp only
+          refine isOk_ite_err _ _ _ (isOk_ite_prop_err _ _ _ ?_)
+          cases Digest64.ofBytesAt? (rec_.rawBytes.extract h.payloadOffset (h.payloadOffset + 64)) 0 with
+          | none => rfl
+          | some vkDig =>
+            cases Digest64.ofBytesAt? (rec_.rawBytes.extract (h.payloadOffset + 64) (h.payloadOffset + 128)) 0 with
+            | none => rfl
+            | some claimDig =>
+              dsimp only
+              refine isOk_ite_err _ _ _ (isOk_ite_err _ _ _ (isOk_ite_err _ _ _ (isOk_ite_err _ _ _ ?_)))
+              cases store.verifiers.verifyCertiFri? with
+              | none => rfl
+              | some _ =>
+                dsimp only
+                refine isOk_ite_err _ _ _ ?_
+                rw [hSpecNoElab]; rfl
+      | margin513 =>
+        cases Ix.Margin.MarginProof.de rec_.rawBytes with
+        | error _ => rfl
+        | ok p =>
+          dsimp only
+          refine isOk_ite_prop_err _ _ _ (isOk_ite_err _ _ _ (isOk_ite_err _ _ _ ?_))
+          rw [hSpecNoElab]; rfl
 
 /-- Closing a proof-gated issue with ZERO attached witnesses ALWAYS fails closed! -/
 theorem closeIssue_rejects_missing_witness
