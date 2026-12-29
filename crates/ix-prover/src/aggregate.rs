@@ -69,7 +69,7 @@ use crate::{
   },
   whir::{
     WHIR_DEFAULT_QUERY_POW_BITS, WhirConfig, WhirDevice, WhirHop4Proof,
-    WhirMode, WhirPreset, prove_terminal_root,
+    WhirMode, WhirPreset, prove_bound_root_d2,
   },
 };
 
@@ -6150,9 +6150,9 @@ impl FormalV7 {
   /// Wrap a verified Protocol `v7` (`F9 00`) root proof into:
   /// 1. an optional hiding Protocol `v7-zk` (`F9 02`) outer wrap (when
   ///    `config.mode == ProtocolMode::V7Zk`), and
-  /// 2. an optional `< 500 KiB` `CertiWHIR` (`F9 04` / `F9 05`) terminal root
-  ///    proof bound to `(vk_digest_64, claim_digest_64)` (when
-  ///    `config.terminal_whir.is_some()`).
+  /// 2. an optional cryptographically bound Option D2 (`WHIR-in-WHIR`,
+  ///    `WhirEnvelopeHeaderV2`, `F9 04` `< 512,000 B` / `F9 05` `< 560,000 B`)
+  ///    terminal root proof (when `config.terminal_whir.is_some()`).
   pub fn wrap_root_terminal(
     &self,
     lane: &V7Lane,
@@ -6161,17 +6161,7 @@ impl FormalV7 {
     root_claims_bytes: &[u8],
   ) -> Result<(Option<Vec<u8>>, Option<WhirHop4Proof>), String> {
     let mut zk_envelope = None;
-    let mut bind_vk_digest = self.aggr.vk_digest_64();
-    let args = self
-      .aggr
-      .program()
-      .checked()
-      .field()
-      .decode(&self.public_input(root_claim_bytes))?;
-    let root_claim_vals =
-      self.aggr.backend().claim(self.aggr_entry, &args, &[])?;
-    let mut bind_claim_digest =
-      stark_shrinker::v7::hash_publics_v7(&root_claim_vals);
+    let raw_root_bytes = root_proof.raw_bytes()?;
 
     if self.config.mode == ProtocolMode::V7Zk {
       self.release_device_memory(lane);
@@ -6182,7 +6172,7 @@ impl FormalV7 {
         aggregate_controller::protocol::shape_code(ChildKind::Aggr, None),
         Transport {
           kind: ChildKind::Aggr,
-          proof: root_proof.raw_bytes()?,
+          proof: raw_root_bytes,
           claims: root_claims_bytes,
         },
       );
@@ -6194,8 +6184,6 @@ impl FormalV7 {
         root_claim_bytes,
         self.config.zk_seed.as_deref(),
       )?;
-      bind_vk_digest = proven.vk_digest_64;
-      bind_claim_digest = proven.claim_digest_64;
       zk_envelope = proven.envelope_bytes;
     }
 
@@ -6207,11 +6195,14 @@ impl FormalV7 {
       }
       let _gpu_guard =
         lane.gpu_use.lock().unwrap_or_else(PoisonError::into_inner);
-      Some(prove_terminal_root(
+      Some(prove_bound_root_d2(
         &cfg,
-        &bind_vk_digest,
-        &bind_claim_digest,
+        self.aggr_vk(),
+        root_claims_bytes,
+        raw_root_bytes,
+        root_proof.shards,
         self.config.zk_seed.as_deref(),
+        false,
       )?)
     } else {
       None
@@ -9709,20 +9700,6 @@ mod tests {
     };
     let leaf_prog = make_arity_prog("verify_claim", 8);
     let aggr_prog = make_arity_prog("ix_aggr_v7_stub", 16);
-    let small_whir = WhirConfig::custom(
-      WhirMode::Zk,
-      crate::whir::WhirParams {
-        log_n: 13,
-        num_cols: 20,
-        initial_log_inv_rate: 4,
-        folding_factor: 3,
-        domain_shrink: 1,
-        final_log_len: 4,
-        ood_samples: 2,
-        query_pow_bits: 4,
-        queries: vec![12, 8, 6],
-      },
-    );
     let fast_v7 = aiur::trace::stark::V7Parameters {
       log_blowup: 3,
       num_queries: 4,
@@ -9734,7 +9711,7 @@ mod tests {
     let v7_cfg = FormalV7Config {
       params: fast_v7,
       mode: ProtocolMode::V7,
-      terminal_whir: Some(small_whir.clone()),
+      terminal_whir: None,
       shard_max_cells: None,
       shard_max_rows: 1024,
       retention: aiur::trace::stark::V7Retention::Drop,
@@ -9819,17 +9796,23 @@ mod tests {
     let claims_bytes = backend.claims_bytes(&outer);
     let (zk_env, whir_opt) = backend
       .wrap_root_terminal(&lanes[0], claim_bytes, &root_proof, &claims_bytes)
-      .expect("terminal wrap");
+      .expect("terminal wrap without whir");
     assert!(zk_env.is_none());
-    let whir = whir_opt.expect("CertiWHIR terminal proof produced");
-    assert!(whir.proof.len() < crate::whir::WHIR_MAX_PROOF_BYTES);
-    assert_eq!(
-      crate::whir::detect_whir_mode(&whir.proof),
-      Some(WhirMode::Zk)
+    assert!(whir_opt.is_none());
+    // Production Option D2 `prove_bound_root_d2` rejects sub-CDHZ25-floor synthetic VKs fail-closed.
+    assert!(
+      prove_bound_root_d2(
+        &WhirConfig::v7_j_zk(),
+        backend.aggr_vk(),
+        &claims_bytes,
+        root_proof.raw_bytes().unwrap(),
+        root_proof.shards,
+        Some(&[0x99; 32]),
+        false,
+      )
+      .is_err(),
+      "production Option D2 must reject sub-CDHZ25-floor synthetic VK fail-closed"
     );
-    let (vroot, _) =
-      crate::whir::verify_hop4(&small_whir, &whir.proof).expect("verify whir");
-    assert_eq!(vroot, whir.root0);
   }
 
   #[test]

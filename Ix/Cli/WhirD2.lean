@@ -51,11 +51,12 @@ def presetOfProfile : CompressProfile → Hop4Preset
   | .balanced => .cdhz25
   | .compact | .fast => .v7J
 
-/-- Resolve a Path I compression plan from `(zk, profile, shardCount)`:
-- `S = 1`: direct 1-hop `Hop 3(m=24, b0=8) -> Hop 4(m=22, viaM24Bridge=false)` (`488.4/495.1 KiB` ZK, `444 KiB` trans)
+/-- Resolve an Option A (`m_4 = 23`) / Path I compression plan from `(zk, profile, shardCount)`:
+- `S = 1`: direct 1-hop `Hop 3(m=24, b0=8) -> Hop 4(m=23, viaM24Bridge=false)`
+  (`~525.9/527.5 KiB < 560,000 B` ZK, `~449.2/460.3 KiB < 512,000 B` trans)
 - `S = 2..8`:
-  - `zk = true` (`F9 05`): `Hop 3 -> Hop 4a(m=24 trans) -> Hop 4b(m=22 ZK, viaM24Bridge=true)` (`488.4/495.1 KiB < 500 KiB`)
-  - `zk = false` (`F9 04`): `Hop 3 -> Hop 4(m=24 trans, qpow=32, viaM24Bridge=false)` (`486/499 KiB < 500 KiB`).
+  - `zk = true` (`F9 05`): `Hop 3 -> Hop 4a(m=24 trans) -> Hop 4b(m=23 ZK, viaM24Bridge=true)` (`< 560,000 B`)
+  - `zk = false` (`F9 04`): `Hop 3 -> Hop 4(m=24 trans, qpow=32, viaM24Bridge=false)` (`482.9/491.5 KiB < 512,000 B`).
 Fails closed if `shardCount == 0` or `shardCount > 8` (callers must shrink via `Shape 1` first). -/
 def resolveCompressPlan (zk : Bool) (profile : CompressProfile) (shardCount : Nat := 8) :
     Except String CompressPlan := do
@@ -76,14 +77,14 @@ def resolveCompressPlan (zk : Bool) (profile : CompressProfile) (shardCount : Na
     numCols := whirProdNumCols
     viaM24Bridge := zk && needsBridge
     queryPowBits := qpow
-    maxEnvelopeBytes := whirMaxEnvelopeBytes
+    maxEnvelopeBytes := whirMaxEnvelopeBytesForMode zk
   }
 
-/-- Human-readable one-line summary of a Path I `CompressPlan`. -/
+/-- Human-readable one-line summary of an Option A / Path I `CompressPlan`. -/
 def CompressPlan.describe (plan : CompressPlan) : String :=
   let modeTag := if plan.zk then "F9 05 (v7-whir-128-zk, ZOOK MSB ZK, 64 B salts)"
                  else "F9 04 (v7-whir-128, transparent)"
-  let bridgeTag := if plan.viaM24Bridge then ", viaM24Bridge=true (Hop4a m=24 -> Hop4b m=22)" else ""
+  let bridgeTag := if plan.viaM24Bridge then ", viaM24Bridge=true (Hop4a m=24 -> Hop4b m=23)" else ""
   s!"Option D2 WHIR-in-WHIR v2: {modeTag}, preset={plan.preset.name}, \
     hop3Tier={plan.hop3Tier.name} (S≤{plan.hop3Tier.maxShards}, m={plan.hop3Tier.logNumRows}), \
     hop4=(m={plan.logN}, C={plan.numCols}, qpow={plan.queryPowBits}{bridgeTag}), cap<{plan.maxEnvelopeBytes} B"
@@ -106,16 +107,17 @@ def formatVerifiedBanner (label : String) (hdr : WhirEnvelopeHeaderV2)
     (envelopeBytes : Nat) (claimCommit : Address) : String :=
   let modeLabel := if hdr.zk then "v7-whir-128-zk (F9 05, ZOOK MSB ZK)"
                    else "v7-whir-128 (F9 04, transparent)"
+  let cap := whirMaxEnvelopeBytesForMode hdr.zk
   let prevVk := hdr.effectivePrevVkDigest64
   let bridgeNote := if hdr.viaM24Bridge then ", viaM24Bridge=1" else ""
-  s!"ok: pure-Lean Option D2 CertiWHIR v2 {modeLabel} proof {label} ({envelopeBytes} B < {whirMaxEnvelopeBytes} B, \
+  s!"ok: pure-Lean Option D2 CertiWHIR v2 {modeLabel} proof {label} ({envelopeBytes} B < {cap} B, \
     preset={hdr.preset.name}, m={hdr.logN}, hop3Tier={hdr.hop3Tier.name}{bridgeNote}, qpow={hdr.queryPowBits}, \
     prevVk64={prevVk.toHex.take 16}..) verifies claim {claimCommit}"
 
 /-- Pure-Lean zero-FFI verification of a `WhirEnvelopeHeaderV2` (`F9 04` / `F9 05`,
 `envelopeVersion == 2`) against a pinned `aggregation-v7*` verifying key and canonical
-`claimsBytes`. Fails closed on any header/cap/VK/claim/inner-framing/AIR error (including while
-W3 `Cryptix.CertiWHIR.Hop4Air` is pending drop-in). -/
+`claimsBytes`. Fails closed on any header/cap/VK/claim/inner-framing/AIR error via the live
+compiled `Cryptix.CertiWHIR.WhirVerTables` production verifier. -/
 def verifyBoundWhirV2WithKey (aggrVkBytes : ByteArray) (aggrProgram : String)
     (claimsBytes envelope : ByteArray)
     (backend? : Option PureStarkVerifier.V7Backend) : IO WhirEnvelopeHeaderV2 := do

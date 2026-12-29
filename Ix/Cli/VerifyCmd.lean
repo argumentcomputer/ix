@@ -18,11 +18,13 @@ QROM, contractive `mla=4, lfp=8` + `FixedIxvmKeyV7`, `--aggregate --ixc` catalog
 `--partition-only`) under fail-closed `ClaimPolicy` admission and Lean + pure-Lean
 verification (`Mode.lean`).
 
-Standalone `CertiWHIR` (`F9 04 00 06` transparent / `F9 05 00 06` ZOOK MSB ZK) envelopes in
-Ix 0.6.0 are standalone PCS proximity proofs without Hop-4 `aggregation-v7` STARK-verifier
-AIR/GKR circuit binding (planned for Ix 0.7 Gauss) and are **rejected fail-closed (`rc=1`)**
-by release `ix verify`. PCS-only diagnostics live strictly under
-`ix dev verify --diagnostic-pcs-only` (and `ix-prover whir-check`).
+Bound Option D2 `CertiWHIR` (`WHIR-in-WHIR`, `WhirEnvelopeHeaderV2`, `envelopeVersion = 2`,
+`F9 04 00 06` `< 512,000 B` Transparent / `F9 05 00 06` `< 560,000 B` ZOOK MSB ZK) envelopes
+are verified **purely in Lean (zero FFI)** by `Ix.Cert.Whir.BoundVerifier` against the compiled
+`Cryptix.CertiWHIR.WhirVerTables` production schedules and pinned `aggregation-v7{,-a,-c}-vk64`
+digests. Legacy standalone `v1` (`envelopeVersion = 1`) PCS-only `CertiWHIR` envelopes carry no
+Hop-4 STARK-verifier circuit binding and remain **rejected fail-closed (`rc=1`)** by release
+`ix verify` (diagnostic PCS-only checks remain strictly under `ix dev verify --diagnostic-pcs-only`).
 
 Legacy Protocol `v6` (`Fp^3` + BLAKE3: `IXSTARK6\0`, `IXAIUR2\0`, `IXAGGR2\0`, `F8 00 00 06`)
 was retired in Ix 0.6.0 and is rejected fail-closed everywhere.
@@ -657,7 +659,7 @@ def verifyCmdWith (hooks : Ix.Cli.BatchVerifier.Hooks) : Cli.Cmd :=
   let handler := runVerifyCmdWith hooks
   withFlags `[Cli|
     verify VIA handler;
-    "Verify formal Pure Protocol v7 STARK proof(s) against their bundled claims under fail-closed ClaimPolicy and Lean verification (direct IXV7VM0/IXV7LF0/F9 00/F9 02, aggregate IXV7AG0/F9 00/F9 02 requiring --ixe unless --root-only, catalog --aggregate --ixc, or --partition-only; legacy Protocol v6 and standalone CertiWHIR F9 04/F9 05 PCS envelopes rejected fail-closed). Bypass, prover-chosen-key, and PCS-only diagnostic flags live under `ix dev verify`."
+    "Verify formal Pure Protocol v7 STARK and bound Option D2 CertiWHIR v2 proof(s) against their bundled claims under fail-closed ClaimPolicy and pure-Lean verification (direct IXV7VM0/IXV7LF0/F9 00/F9 02, aggregate IXV7AG0/F9 00/F9 02, bound Option D2 CertiWHIR v2 F9 04/F9 05, catalog --aggregate --ixc, or --partition-only; legacy Protocol v6 and standalone v1 CertiWHIR PCS stubs rejected fail-closed). Bypass, prover-chosen-key, and PCS-only diagnostic flags live under `ix dev verify`."
 
     ARGS:
       ...proofs : String; "64-hex store addresses (or files) of proofs to verify. Omit only with --partition-only --ixe --ixes."

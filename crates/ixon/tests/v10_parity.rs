@@ -334,7 +334,7 @@ fn semver_incompatibility_0x_and_minor_bump_1x_invariance() {
 
 #[test]
 fn tag_registry_roundtrip_and_reject_matrix() {
-  assert_eq!(ObjectTag::ALL.len(), 89);
+  assert_eq!(ObjectTag::ALL.len(), 93);
   for tag in ObjectTag::ALL {
     let hdr = encode_header(tag, IxVersion::CURRENT);
     let parsed = peek_header(&hdr, true, None)
@@ -348,16 +348,38 @@ fn tag_registry_roundtrip_and_reject_matrix() {
   }
   assert_eq!(
     ObjectTag::ALL.into_iter().filter(|t| !t.is_test_only()).count(),
-    88
+    92
   );
   assert_eq!(
     ObjectTag::ALL.into_iter().filter(|t| !t.is_deprecated_migration_only()).count(),
-    88
+    92
   );
   assert_eq!(
     ObjectTag::ALL.into_iter().filter(|t| t.is_production_allowed()).count(),
-    87
+    91
   );
+  // AccFfi (`E8 11` versioned 4B, `E9 17`) & CertiWHIR (`F9 04`, `F9 05`) parity with Lean TagRegistry.
+  assert!(ObjectTag::AccFfiClaim.carries_ix_version());
+  assert!(ObjectTag::AccFfiArtifact.carries_ix_version());
+  assert_eq!(encode_header(ObjectTag::AccFfiClaim, IxVersion::CURRENT), vec![0xE8, 0x11, 0x00, 0x06]);
+  assert_eq!(encode_header(ObjectTag::AccFfiArtifact, IxVersion::CURRENT), vec![0xE9, 0x17, 0x00, 0x06]);
+  assert_eq!(encode_header(ObjectTag::CertiWhirV7_128, IxVersion::CURRENT), vec![0xF9, 0x04, 0x00, 0x06]);
+  assert_eq!(encode_header(ObjectTag::CertiWhirV7_128Zk, IxVersion::CURRENT), vec![0xF9, 0x05, 0x00, 0x06]);
+  assert!(ixon::tag_registry::peek_header_production(&[0xE8, 0x11], None).is_err());
+  assert_eq!(
+    ixon::tag_registry::peek_header_production(&[0xE8, 0x11, 0x00, 0x06], None).unwrap().tag,
+    ObjectTag::AccFfiClaim
+  );
+  assert_eq!(
+    ixon::tag_registry::peek_header_production(&[0xE9, 0x17, 0x00, 0x06], None).unwrap().tag,
+    ObjectTag::AccFfiArtifact
+  );
+  let wh_t = ixon::tag_registry::peek_header_production(&[0xF9, 0x04, 0x00, 0x06], None).unwrap();
+  assert_eq!(wh_t.tag, ObjectTag::CertiWhirV7_128);
+  assert_eq!(wh_t.security_level, Some(SecurityLevel::Qrom128HashOnly));
+  let wh_z = ixon::tag_registry::peek_header_production(&[0xF9, 0x05, 0x00, 0x06], None).unwrap();
+  assert_eq!(wh_z.tag, ObjectTag::CertiWhirV7_128Zk);
+  assert_eq!(wh_z.security_level, Some(SecurityLevel::Qrom128HashOnly));
   assert!(ObjectTag::RoleTable.is_deprecated_migration_only());
   assert!(!ObjectTag::RoleTable.is_production_allowed());
   assert!(!ObjectTag::RoleTableV6.is_deprecated_migration_only());
@@ -395,6 +417,14 @@ fn tag_registry_roundtrip_and_reject_matrix() {
   );
   assert_eq!(
     security_level_of(CryptoPayloadTag::CertiFriV7_128Zk),
+    SecurityLevel::Qrom128HashOnly
+  );
+  assert_eq!(
+    security_level_of(CryptoPayloadTag::CertiWhirV7_128),
+    SecurityLevel::Qrom128HashOnly
+  );
+  assert_eq!(
+    security_level_of(CryptoPayloadTag::CertiWhirV7_128Zk),
     SecurityLevel::Qrom128HashOnly
   );
   assert_eq!(

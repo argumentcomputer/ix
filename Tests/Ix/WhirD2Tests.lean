@@ -94,14 +94,14 @@ def mkValidEnvelope (zk : Bool) (preset : Hop4Preset) (tier : Hop3Tier)
 /-- Mock accepting `BoundHop4Backend` that verifies all arguments are passed faithfully
 without skipping any outer header / cap / pinned-VK / claim / framing check. -/
 def mockAcceptingBackend : BoundHop4Backend where
-  verifyTransparent := fun p _ _ _ inner =>
-    p.mode == .transparent && (p.logNumRows == 22 || p.logNumRows == 24) &&
-    p.numCols == 20 && inner.size ≥ 8
-  verifyZk := fun p _ _ _ inner =>
-    p.mode == .zk && p.logNumRows == 22 && p.numCols == 20 && inner.size ≥ 8
+  verifyTransparent := fun _ _ p _ _ _ inner h4a? =>
+    p.mode == .transparent && (p.logNumRows == 23 || p.logNumRows == 24) &&
+    p.numCols == 20 && inner.size ≥ 8 && h4a?.isNone
+  verifyZk := fun _ _ p _ _ _ inner _ =>
+    p.mode == .zk && p.logNumRows == 23 && p.numCols == 20 && inner.size ≥ 8
   isLinked := true
 
-/-- Pinned Lean ↔ Rust KAT hex constants (cross-checked bit-for-bit against
+/-- Pinned Lean ↔ Rust KAT hex constants (Option A `m_4 = 23`, cross-checked bit-for-bit against
 `crates/ix-prover/src/whir_d2.rs::tests::kat_vectors_for_lean_rust_parity`). -/
 def katSampleClaimHex : String :=
   "4d38d2243fc43fc27b83f0a0a2ad9e031bc8220652c1be20eba7c4cb4b7a4fb9b2be3de6caea4b0575430ee38732850396ecca56458a9e948ecc75d8116511c5"
@@ -112,7 +112,7 @@ def katHop3VkS5V7CHex : String :=
 def katHop3VkS8V7CHex : String :=
   "001c232d3e879de97f442fb5ce4011584db70f26a721a8ea6637dfc849ec228121691995a99d9d662f3b243ccd1d44779e767daae00dfb5fa9061a6204e5f018"
 def katHeader141Cdhz25ZkS5V7CHex : String :=
-  "f9050006050216002214050240bb5ea18beda5e2dee4c7f4a5486d6829dceb367b4d69f0f66adc2903cdfe1c5bc240cc11442f4a83b6d2c0d438e0b5f5da945c48a306ec2d02c31b769d7e1cbe4d38d2243fc43fc27b83f0a0a2ad9e031bc8220652c1be20eba7c4cb4b7a4fb9b2be3de6caea4b0575430ee38732850396ecca56458a9e948ecc75d8116511c5"
+  "f9050006050217002214050240bb5ea18beda5e2dee4c7f4a5486d6829dceb367b4d69f0f66adc2903cdfe1c5bc240cc11442f4a83b6d2c0d438e0b5f5da945c48a306ec2d02c31b769d7e1cbe4d38d2243fc43fc27b83f0a0a2ad9e031bc8220652c1be20eba7c4cb4b7a4fb9b2be3de6caea4b0575430ee38732850396ecca56458a9e948ecc75d8116511c5"
 def katPubIo208HashHex : String :=
   "c4b1eca3fce3fd0370def9131e12854d283060ba7e51dde51a902ee34ed79a140f38a5dd099d7a4ea216ec66960b88d0f4626e26f1139c26fc7f7e05bdcf106f"
 def katHop4aVkCdhz25S5V7CHex : String :=
@@ -120,7 +120,7 @@ def katHop4aVkCdhz25S5V7CHex : String :=
 def katHop4aVkV7jS8V7CHex : String :=
   "85669475991337858bc8719077f35b0a1ae50ac6de5aa6b5de89ff71c29d0931c26686a453ad48509fc8631116acae03bacc49baef1eb7b7dd2101b136a9344e"
 def katHeader141BridgeCdhz25ZkS5V7CHex : String :=
-  "f90500060502160022140d0240bb5ea18beda5e2dee4c7f4a5486d6829dceb367b4d69f0f66adc2903cdfe1c5bc240cc11442f4a83b6d2c0d438e0b5f5da945c48a306ec2d02c31b769d7e1cbe4d38d2243fc43fc27b83f0a0a2ad9e031bc8220652c1be20eba7c4cb4b7a4fb9b2be3de6caea4b0575430ee38732850396ecca56458a9e948ecc75d8116511c5"
+  "f90500060502170022140d0240bb5ea18beda5e2dee4c7f4a5486d6829dceb367b4d69f0f66adc2903cdfe1c5bc240cc11442f4a83b6d2c0d438e0b5f5da945c48a306ec2d02c31b769d7e1cbe4d38d2243fc43fc27b83f0a0a2ad9e031bc8220652c1be20eba7c4cb4b7a4fb9b2be3de6caea4b0575430ee38732850396ecca56458a9e948ecc75d8116511c5"
 
 /-- Run all Option D2 executable & adversarial negative-control checks. -/
 def runChecks : IO Unit := do
@@ -156,19 +156,31 @@ def runChecks : IO Unit := do
   check "unpinned VK rejected by isPinnedAggrV7Vk64"
     (!isPinnedAggrV7Vk64 unpinnedVkDigest64)
 
-  -- 3. Strict `< 512,000 B` cap: `511,999` OK, `512,000` REJECTED, `512,001` REJECTED!
+  -- 3. Strict mode-aware caps:
+  --    - `F9 05` ZK: `559,999` OK, `560,000` REJECTED, `560,001` REJECTED!
+  --    - `F9 04` Transparent: `511,999` OK, `512,000` REJECTED!
   let baseHdr := WhirEnvelopeHeaderV2.mkProd true .v7J .s5 vkC sampleClaimDigest64
   let baseEnc ← IO.ofExcept <| (baseHdr.encode true).mapError fun e => s!"baseEnc {reprStr e}"
-  let okMax := baseEnc ++ ByteArray.mk (Array.replicate (whirMaxEnvelopeBytes - 1 - whirHeaderV2Len) 0)
-  check "511,999 B accepted by header decode"
-    (okMax.size == 511999 && WhirEnvelopeHeaderV2.decode okMax true true == .ok baseHdr)
-  let exactCap := baseEnc ++ ByteArray.mk (Array.replicate (whirMaxEnvelopeBytes - whirHeaderV2Len) 0)
-  check "512,000 B strictly rejected with .oversized"
-    (exactCap.size == 512000 &&
-     WhirEnvelopeHeaderV2.decode exactCap true true == .error (.oversized 512000 512000))
-  let overCap := exactCap.push 0
-  check "512,001 B strictly rejected with .oversized"
-    (WhirEnvelopeHeaderV2.decode overCap true true == .error (.oversized 512001 512000))
+  let okMaxZk := baseEnc ++ ByteArray.mk (Array.replicate (whirMaxEnvelopeBytes - 1 - whirHeaderV2Len) 0)
+  check "559,999 B ZK accepted by header decode"
+    (okMaxZk.size == 559999 && WhirEnvelopeHeaderV2.decode okMaxZk true true == .ok baseHdr)
+  let exactCapZk := baseEnc ++ ByteArray.mk (Array.replicate (whirMaxEnvelopeBytes - whirHeaderV2Len) 0)
+  check "560,000 B ZK strictly rejected with .oversized"
+    (exactCapZk.size == 560000 &&
+     WhirEnvelopeHeaderV2.decode exactCapZk true true == .error (.oversized 560000 560000))
+  let overCapZk := exactCapZk.push 0
+  check "560,001 B ZK strictly rejected with .oversized"
+    (WhirEnvelopeHeaderV2.decode overCapZk true true == .error (.oversized 560001 560000))
+
+  let transHdr := WhirEnvelopeHeaderV2.mkProd false .v7J .s1 vkC sampleClaimDigest64
+  let transEnc ← IO.ofExcept <| (transHdr.encode true).mapError fun e => s!"transEnc {reprStr e}"
+  let okMaxTrans := transEnc ++ ByteArray.mk (Array.replicate (whirMaxTransparentEnvelopeBytes - 1 - whirHeaderV2Len) 0)
+  check "511,999 B Transparent accepted by header decode"
+    (okMaxTrans.size == 511999 && WhirEnvelopeHeaderV2.decode okMaxTrans true true == .ok transHdr)
+  let exactCapTrans := transEnc ++ ByteArray.mk (Array.replicate (whirMaxTransparentEnvelopeBytes - whirHeaderV2Len) 0)
+  check "512,000 B Transparent strictly rejected with .oversized"
+    (exactCapTrans.size == 512000 &&
+     WhirEnvelopeHeaderV2.decode exactCapTrans true true == .error (.oversized 512000 512000))
 
   -- 4. Truncated, v1 stub, dev envelope versions, dev IxVersion, retired tags, bad extDeg/preset.
   check "140 B truncated rejected"
@@ -215,6 +227,9 @@ def runChecks : IO Unit := do
   let m24TransBridge := m24TransEnc.set! 10 ((m24TransEnc.get! 10) ||| 0x08)
   check "m=24 transparent with viaM24Bridge=1 rejected"
     (WhirEnvelopeHeaderV2.decode m24TransBridge true true == .error (.invalidGeometry 24 20 32))
+  let m23TransBridge := transEnc.set! 10 ((transEnc.get! 10) ||| 0x08)
+  check "m=23 transparent with viaM24Bridge=1 rejected (Helium QC P2-2)"
+    (WhirEnvelopeHeaderV2.decode m23TransBridge true true == .error (.invalidGeometry 23 20 28))
   let noFix := baseEnc.set! 10 ((baseEnc.get! 10) &&& (~~~0x01))
   check "ZK missing fixedOuterShape rejected"
     (WhirEnvelopeHeaderV2.decode noFix true true == .error .missingFixedOuterShape)
@@ -223,11 +238,14 @@ def runChecks : IO Unit := do
   let oldLogN := (baseEnc.set! 6 20).set! 7 0
   check "old v1 logN=20 rejected in prod geometry"
     (WhirEnvelopeHeaderV2.decode oldLogN true true == .error (.invalidGeometry 20 20 32))
+  let oldM22 := (baseEnc.set! 6 22).set! 7 0
+  check "retired m=22 ZK rejected under Option A m_4=23 prod geometry"
+    (WhirEnvelopeHeaderV2.decode oldM22 true true == .error (.invalidGeometry 22 20 32))
   let cdhzEnc ← IO.ofExcept <|
     ((WhirEnvelopeHeaderV2.mkProd true .cdhz25 .s8 vkC sampleClaimDigest64).encode true).mapError fun e =>
       s!"cdhzEnc {reprStr e}"
   check "CDHZ25 ZK qpow=32 rejected (requires 34)"
-    (WhirEnvelopeHeaderV2.decode (cdhzEnc.set! 8 32) true true == .error (.invalidGeometry 22 20 32))
+    (WhirEnvelopeHeaderV2.decode (cdhzEnc.set! 8 32) true true == .error (.invalidGeometry 23 20 32))
 
   -- 6. Inner `packHop4InnerEnvelope` / `unpackHop4InnerEnvelope` & trailing-byte rejection.
   for zk in [false, true] do
@@ -244,24 +262,36 @@ def runChecks : IO Unit := do
     check s!"inner opposite mode rejected (zk={zk})"
       (unpackHop4InnerEnvelope packed (!zk) == .error (.innerHeaderMismatch (!zk)))
 
-  -- 7. `verifyBoundWhirEnvelopeV2With` (fail-closed pending W3 + mock accepting backend controls).
+  -- 7. Live `defaultBoundHop4Backend` (compiled `WhirVerTables`) + `verifyBoundWhirEnvelopeV2With` controls.
+  check "defaultBoundHop4Backend is live-linked to compiled WhirVerTables (isLinked=true)"
+    defaultBoundHop4Backend.isLinked
+  for viaBridge in [false, true] do
+    for tier in [Hop3Tier.s8, Hop3Tier.s1, Hop3Tier.s5] do
+      for preset in [Hop4Preset.v7J, Hop4Preset.cdhz25] do
+        let cfg := Cryptix.CertiWHIR.WhirVerTables.prodWhirVerConfigFor
+          viaBridge (toCryptixHop3Tier tier) (toCryptixHop4Preset preset)
+        check s!"prodWhirVerConfigFor(bridge={viaBridge},{tier.name},{preset.name}) isValid"
+          cfg.isValid
   let validEnv := mkValidEnvelope true .cdhz25 .s5 vkC sampleClaimDigest64
-  check "default verifyBoundWhirEnvelopeV2Bytes fails closed pending W3"
+  check "live default verifyBoundWhirEnvelopeV2Bytes rejects synthetic/forged ZK body fail-closed"
     (!(verifyBoundWhirEnvelopeV2Bytes vkC.toBytes sampleClaimsBincode validEnv).isOk)
-  check "PureStarkVerifierKernel.v7Backend.verifyWhirV2Envelope fails closed pending W3"
+  let validTransS1 := mkValidEnvelope false .v7J .s1 vkC sampleClaimDigest64
+  check "live default verifyBoundWhirEnvelopeV2Bytes rejects synthetic/forged Transparent body fail-closed"
+    (!(verifyBoundWhirEnvelopeV2Bytes vkC.toBytes sampleClaimsBincode validTransS1).isOk)
+  check "live PureStarkVerifierKernel.v7Backend.verifyWhirV2Envelope rejects synthetic/forged body fail-closed"
     (!(PureStarkVerifierKernel.v7Backend.verifyWhirV2Envelope vkC.toBytes sampleClaimsBincode validEnv).isOk)
 
   match verifyBoundWhirEnvelopeV2With mockAcceptingBackend vkC.toBytes sampleClaimsBincode validEnv true with
   | .ok res =>
     let expH3 := deriveHop3VkDigest64 .s5 vkC
     let expH4a := deriveHop4aVkDigest64 .cdhz25 vkC expH3
-    check "mock bound verify (Path I S=5 ZK viaM24Bridge=true) binds pinned program, hop3Vk & hop4aVk"
+    check "mock bound verify (Option A S=5 ZK viaM24Bridge=true) binds pinned program, hop3Vk & hop4aVk"
       (res.pinnedProgram? == some .aggregationV7C &&
        res.header.viaM24Bridge == true &&
        res.hop3VkDigest64 == expH3 &&
        res.hop4aVkDigest64? == some expH4a &&
        res.boundPrevVkDigest64 == expH4a &&
-       res.hop4Params.logNumRows == 22 &&
+       res.hop4Params.logNumRows == 23 &&
        res.envelopeBytes == validEnv.size &&
        res.envelopeBytes < whirMaxEnvelopeBytes)
   | .error e =>
@@ -280,7 +310,7 @@ def runChecks : IO Unit := do
        res.hop4aVkDigest64? == none &&
        res.boundPrevVkDigest64 == expH3 &&
        res.hop4Params.logNumRows == 24 &&
-       res.envelopeBytes < whirMaxEnvelopeBytes)
+       res.envelopeBytes < whirMaxTransparentEnvelopeBytes)
   | .error e =>
     throw (IO.userError s!"WhirD2Tests FAILED: mock bound verify rejected valid m=24 trans envelope: {e}")
 
@@ -288,14 +318,14 @@ def runChecks : IO Unit := do
   match verifyBoundWhirEnvelopeV2With mockAcceptingBackend vkC.toBytes sampleClaimsBincode validS1Zk true with
   | .ok res =>
     let expH3 := deriveHop3VkDigest64 .s1 vkC
-    check "mock bound verify (Path I S=1 direct ZK m=22 viaM24Bridge=false) binds pinned program & hop3Vk"
+    check "mock bound verify (Option A S=1 direct ZK m=23 viaM24Bridge=false) binds pinned program & hop3Vk"
       (res.pinnedProgram? == some .aggregationV7C &&
-       res.header.logN == 22 &&
+       res.header.logN == 23 &&
        res.header.viaM24Bridge == false &&
        res.hop3VkDigest64 == expH3 &&
        res.hop4aVkDigest64? == none &&
        res.boundPrevVkDigest64 == expH3 &&
-       res.hop4Params.logNumRows == 22)
+       res.hop4Params.logNumRows == 23)
   | .error e =>
     throw (IO.userError s!"WhirD2Tests FAILED: mock bound verify rejected valid S=1 direct ZK envelope: {e}")
 
@@ -310,12 +340,18 @@ def runChecks : IO Unit := do
   check "wrong claimsBytes rejected"
     (!(verifyBoundWhirEnvelopeV2With mockAcceptingBackend vkC.toBytes
       otherClaimsBincode validEnv true).isOk)
-  let oversizedEnv := mkValidEnvelope true .v7J .s1 vkC sampleClaimDigest64
+  let oversizedZkEnv := mkValidEnvelope true .v7J .s1 vkC sampleClaimDigest64
     (whirMaxEnvelopeBytes - whirHeaderV2Len - 12)
-  check "oversized 512,000 B envelope rejected even with accepting backend"
-    (oversizedEnv.size == whirMaxEnvelopeBytes &&
+  check "oversized 560,000 B ZK envelope rejected even with accepting backend"
+    (oversizedZkEnv.size == whirMaxEnvelopeBytes &&
      !(verifyBoundWhirEnvelopeV2With mockAcceptingBackend vkC.toBytes
-       sampleClaimsBincode oversizedEnv true).isOk)
+       sampleClaimsBincode oversizedZkEnv true).isOk)
+  let oversizedTransEnv := mkValidEnvelope false .v7J .s1 vkC sampleClaimDigest64
+    (whirMaxTransparentEnvelopeBytes - whirHeaderV2Len - 12)
+  check "oversized 512,000 B Transparent envelope rejected even with accepting backend"
+    (oversizedTransEnv.size == whirMaxTransparentEnvelopeBytes &&
+     !(verifyBoundWhirEnvelopeV2With mockAcceptingBackend vkC.toBytes
+       sampleClaimsBincode oversizedTransEnv true).isOk)
   let v1Env := validEnv.set! 11 1
   check "v1 envelope rejected even with accepting backend"
     (!(verifyBoundWhirEnvelopeV2With mockAcceptingBackend vkC.toBytes
@@ -325,23 +361,27 @@ def runChecks : IO Unit := do
     (!(verifyBoundWhirEnvelopeV2With mockAcceptingBackend vkC.toBytes
       sampleClaimsBincode badInnerMode true).isOk)
 
-  -- 8. CLI `WhirD2.resolveCompressPlan` Path I shard tier & bridge auto-selection.
+  -- 8. CLI `WhirD2.resolveCompressPlan` Option A / Path I shard tier & bridge auto-selection.
   check "resolveCompressPlan S=0 rejected"
     (!(WhirD2.resolveCompressPlan true .compact 0).isOk)
   check "resolveCompressPlan S=9 rejected"
     (!(WhirD2.resolveCompressPlan true .compact 9).isOk)
-  check "resolveCompressPlan S=1 compact ZK -> s1, v7J, m=22, bridge=false (direct 1-hop!), qpow=32"
+  check "resolveCompressPlan S=1 compact ZK -> s1, v7J, m=23, bridge=false (direct 1-hop!), qpow=32, cap=560000"
     (WhirD2.resolveCompressPlan true .compact 1 ==
-      .ok { zk := true, preset := .v7J, hop3Tier := .s1, logN := 22, viaM24Bridge := false, queryPowBits := 32 })
-  check "resolveCompressPlan S=1 compact trans -> s1, v7J, m=22, bridge=false, qpow=28"
+      .ok { zk := true, preset := .v7J, hop3Tier := .s1, logN := 23, viaM24Bridge := false,
+            queryPowBits := 32, maxEnvelopeBytes := 560000 })
+  check "resolveCompressPlan S=1 compact trans -> s1, v7J, m=23, bridge=false, qpow=28, cap=512000"
     (WhirD2.resolveCompressPlan false .compact 1 ==
-      .ok { zk := false, preset := .v7J, hop3Tier := .s1, logN := 22, viaM24Bridge := false, queryPowBits := 28 })
-  check "resolveCompressPlan S=4 balanced ZK -> s5, cdhz25, m=22, bridge=true, qpow=34"
+      .ok { zk := false, preset := .v7J, hop3Tier := .s1, logN := 23, viaM24Bridge := false,
+            queryPowBits := 28, maxEnvelopeBytes := 512000 })
+  check "resolveCompressPlan S=4 balanced ZK -> s5, cdhz25, m=23, bridge=true, qpow=34, cap=560000"
     (WhirD2.resolveCompressPlan true .balanced 4 ==
-      .ok { zk := true, preset := .cdhz25, hop3Tier := .s5, logN := 22, viaM24Bridge := true, queryPowBits := 34 })
-  check "resolveCompressPlan S=8 compact trans -> s8, v7J, m=24, bridge=false, qpow=32"
+      .ok { zk := true, preset := .cdhz25, hop3Tier := .s5, logN := 23, viaM24Bridge := true,
+            queryPowBits := 34, maxEnvelopeBytes := 560000 })
+  check "resolveCompressPlan S=8 compact trans -> s8, v7J, m=24, bridge=false, qpow=32, cap=512000"
     (WhirD2.resolveCompressPlan false .compact 8 ==
-      .ok { zk := false, preset := .v7J, hop3Tier := .s8, logN := 24, viaM24Bridge := false, queryPowBits := 32 })
+      .ok { zk := false, preset := .v7J, hop3Tier := .s8, logN := 24, viaM24Bridge := false,
+            queryPowBits := 32, maxEnvelopeBytes := 512000 })
 
   -- 9. Hard Lean ↔ Rust KAT parity assertions (`claimDigest64`, all 3 `hop3VkDigest64`,
   --    direct & Option B+ `141 B` `WhirEnvelopeHeaderV2`, `hop4aVkDigest64`, and `208 B` `hop4PubIoBytes` hash).
@@ -377,7 +417,12 @@ def runChecks : IO Unit := do
     (h4aCdhzS5.toHex == katHop4aVkCdhz25S5V7CHex)
   check "KAT parity: hop4aVk(v7J, s8, v7c) matches Rust whir_d2.rs"
     (h4aV7jS8.toHex == katHop4aVkV7jS8V7CHex)
-  check "KAT parity: 141 B Path I bridged WhirEnvelopeHeaderV2(cdhz25,zk,s5,bridge=1,v7c) matches Rust whir_d2.rs"
+  let pubIo272 := hop4PubIoBytesOpt vkC sampleClaimDigest64 h3S5 (some h4aCdhzS5)
+  check "hop4PubIoBytesOpt bridged exact 272 B layout"
+    (pubIo272.size == 272 &&
+     pubIo272.extract 0 208 == pubIo &&
+     pubIo272.extract 208 272 == h4aCdhzS5.toBytes)
+  check "KAT parity: 141 B Option A bridged WhirEnvelopeHeaderV2(cdhz25,zk,s5,bridge=1,v7c) matches Rust whir_d2.rs"
     (byteArrayToHex hdrBBytes == katHeader141BridgeCdhz25ZkS5V7CHex &&
      hdrB.effectivePrevVkDigest64 == h4aCdhzS5)
 

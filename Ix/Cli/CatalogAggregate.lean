@@ -397,6 +397,30 @@ where
     if root.claim != expected then
       return .error s!"aggregate proof {address} states {root.claim}, not the catalog's \
         root {expected}"
+    if Ix.Cert.Whir.isWhirV2EnvelopePrefix root.wrapper.proof then
+      let zk := StarkShrinker.isCertiWhirZk root.wrapper.proof
+      let aggrProg :=
+        if vctx.fixedIxvmVk then
+          if vctx.compiledIxvm then FormalKeys.compiledAggrProgram else FormalKeys.ixvmAFixedAggrProgram
+        else FormalKeys.aggrV7Program
+      let claimsBytes :=
+        PureStarkVerifier.aggrClaimsBytes vctx.allowed vctx.aggr.index (Ix.Claim.ser root.wrapper.claim)
+      try
+        let hdr ← WhirD2.verifyBoundWhirV2WithKey vctx.aggr.key aggrProg claimsBytes
+          root.wrapper.proof vctx.vcfg.hooks.pureV7Stark?
+        let banner := WhirD2.formatVerifiedBanner (toString address) hdr root.wrapper.proof.size
+          (Ix.Claim.commit expected)
+        let catalogStmt :=
+          s!"  kind: {ClaimPolicy.kind expected} (the catalog's root, claim {Ix.Claim.commit expected}, \
+            {count} members, {constants} constants, each member's under its own role binding)\n  \
+            subject: the {count} members' claims, as admitted above\n  \
+            {catalogTheoremLine vctx (compressed := true) (zk := zk)
+              (devKeysOuter := p.hasFlag "dev-keys")
+              (expected? := some expected) (memberClaims := memberClaims) (certiWhir := true)}\n  \
+            conditions: each member's, as admitted above"
+        return .ok (s!"{banner}\n{catalogStmt}", false)
+      catch e =>
+        return .error s!"pure-Lean Option D2 CertiWHIR v2 catalog verification of {address} failed: {e}"
     if StarkShrinker.isCertiWhir root.wrapper.proof then
       let diagPcsOnly := devMode && p.hasFlag "diagnostic-pcs-only"
       unless diagPcsOnly do

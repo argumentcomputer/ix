@@ -1,37 +1,40 @@
 /-
   Canonical Bound Option D2 (`WHIR-in-WHIR`) `CertiWHIR` Wire Envelope v2
-  (`F9 04 00 06` Transparent & `F9 05 00 06` ZOOK MSB ZK, strict `< 512,000 B`)
-  (`Ix.Cert.Whir.EnvelopeV2`).
+  (`F9 04 00 06` Transparent `< 512,000 B` & `F9 05 00 06` ZOOK MSB ZK `< 560,000 B`,
+  Option A `m_4 = 23`) (`Ix.Cert.Whir.EnvelopeV2`).
 
-  Implements `whir-d2-interface-spec.md` §0, §3.1, §4.1, §4.3, §5, and §7.5
+  Implements `whir-d2-interface-spec.md` §0, §3.1, §4.1, §4.3, §5, §7.5, and §8.1
   bit-for-bit against Rust `whir-prover/src/wire.rs` and `crates/ix-prover/src/whir_d2.rs`:
   - `[0..2]`:    `[0xF9, 0x04]` (`certiWhirV7_128`, transparent) or
                  `[0xF9, 0x05]` (`certiWhirV7_128Zk`, ZOOK MSB ZK)
   - `[2..4]`:    `[0x00, 0x06]` (`IxVersion.current`, exact-match; rejects dev `0xFF.*`)
   - `[4]`:       `extDegree = 5` (`GoldilocksExt5 = Fp[X] / (X^5 - 3)`)
   - `[5]`:       `preset` (`1 = v7-J`, `2 = CDHZ25`)
-  - `[6..8]`:    `logN` (`UInt16` LE; locked to `22` for `F9 05` ZK / `S=1` direct `Hop 4`, or
-                 `24` for `S=2..8` `F9 04` transparent `Hop 4` / `Hop 4a` bridge under Path I)
+  - `[6..8]`:    `logN` (`UInt16` LE; locked to `23` for `F9 05` ZK / `S=1` direct `Hop 4`
+                 under Option A, or `24` for `S=2..8` `F9 04` transparent `Hop 4` / `Hop 4a`
+                 bridge under Path I)
   - `[8]`:       `queryPowBits` (`UInt8`; locked to `32` for `v7-J` ZK / `m=24` trans, `34` for
-                 `CDHZ25` ZK, `28` for `m=22` trans in production Option D2 Path I Hop 4)
+                 `CDHZ25` ZK, `28` for `m=23` trans in production Option A / Path I Hop 4)
   - `[9]`:       `numCols` (`UInt8`; locked to `20` in production)
   - `[10]`:      `flags`:
                    - bit `0`: `fixedOuterShape` (`1` mandatory for ZK; `0`/`1` for transparent)
                    - bits `1..2`: `hop3Tier` (`0 = S <= 8 m=27`, `1 = S = 1 m=24`,
                      `2 = S <= 5 m=26`, `3 = rejected`)
-                   - bit `3`: `viaM24Bridge` (`1` = `Hop 4b` `m=22` verifying `Hop 4a` `m=24`
-                     transparent bridge for `S=2..8` ZK; `0` = direct `Hop 3 -> Hop 4`; rejected if `logN = 24`)
+                   - bit `3`: `viaM24Bridge` (`1` = `Hop 4b` `m=23` ZK verifying `Hop 4a` `m=24`
+                     transparent bridge for `S=2..8` ZK; `0` = direct `Hop 3 -> Hop 4`;
+                     unconditionally rejected on transparent `F9 04` envelopes!)
                    - bits `4..7`: reserved (must be `0`)
   - `[11]`:      `envelopeVersion = 2` (strictly rejects unbound `v1` PCS-only stubs & dev versions)
   - `[12]`:      `saltBytes` (`0` for `F9 04`, `64` for `F9 05`)
   - `[13..77]`:  `innerVkDigest64` (`64 B` LE `*-vk64` digest under `Blake2bDomain.v7VerifyingKey`,
                  pinned against `tools/formal-aiur.keys` `aggregation-v7{,-a,-c}-vk64`)
   - `[77..141]`: `claimDigest64` (`64 B` LE `v7ClaimDigest64(claimsBytes)`)
-  - `[141..end]`: `pack_hop4_envelope(air_section, whir_body)` (`CoreChipAir` v2 Micro-VM,
-                  `ROM_IO_BASE = 0x1_0000`, ZERO separate untrusted `targets` array!).
+  - `[141..end]`: `pack_hop4_envelope(air_section, whir_body)` (`WhirVerAir` §8,
+                  ZERO separate untrusted `targets` array!).
 
-  Strict size cap (closes `audit-w3-helium` P2-1 off-by-one):
-  `bs.size < 512_000` (`500 * 1024`, strictly `<`, rejecting `bs.size = 512_000` fail-closed).
+  Strict mode-aware size caps (Option A `#1295`):
+  - `F9 04` Transparent: `bs.size < 512_000` (`< 500 KiB`, rejecting `bs.size = 512_000` fail-closed).
+  - `F9 05` ZK: `bs.size < 560_000` (`< 550 KiB`, rejecting `bs.size = 560_000` fail-closed).
 
   Zero `sorry`, zero `admit`, zero custom `axiom`, zero `native_decide`, zero `bv_decide`.
 -/
@@ -56,8 +59,16 @@ open Ix.Crypto.Blake2b512
 /-- Fixed byte length of the `WhirEnvelopeHeaderV2` outer header (`141` B). -/
 def whirHeaderV2Len : Nat := 141
 
-/-- Strict `< 500 KiB` (`< 512,000` B) total envelope cap (closes `audit-w3-helium` P2-1). -/
-def whirMaxEnvelopeBytes : Nat := 500 * 1024
+/-- Strict `< 500 KiB` (`< 512,000` B) total envelope cap for `F9 04` Transparent envelopes. -/
+def whirMaxTransparentEnvelopeBytes : Nat := 500 * 1024
+
+/-- Strict `< 550 KiB` (`< 560,000` B) total envelope cap for `F9 05` ZK envelopes (Option A `#1295`). -/
+def whirMaxEnvelopeBytes : Nat := 560000
+
+/-- Mode-specific strict envelope byte cap (`< 512,000` B for `F9 04` Transparent,
+`< 560,000` B for `F9 05` ZK), matching `wire.rs` & `Hop4Air.lean` bit-for-bit. -/
+@[inline] def whirMaxEnvelopeBytesForMode (zk : Bool) : Nat :=
+  if zk then whirMaxEnvelopeBytes else whirMaxTransparentEnvelopeBytes
 
 /-- Bound Option D2 `CertiWHIR` envelope schema version (`2`; rejects `v1` stubs fail-closed). -/
 def whirEnvelopeVersionV2 : UInt8 := 2
@@ -71,9 +82,10 @@ def whirExtDegreeFp5 : UInt8 := 5
 /-- Per-leaf keyed `BLAKE2b-512` salt length in `F9 05` ZK mode (`64` B). -/
 def whirZkSaltBytes : UInt8 := 64
 
-/-- Locked production `Hop 4` / `Hop 4b` hypercube log-rows (`m = 22`, `4,194,304` rows;
-strictly `< 500 KiB` for `F9 05` ZK: `488.4 KiB` `v7-J`, `495.1 KiB` `CDHZ25`, and `S=1` trans `444 KiB`). -/
-def whirProdLogN : Nat := 22
+/-- Locked production Option A (`#1295`) `Hop 4` / `Hop 4b` hypercube log-rows (`m_4 = 23`,
+`8,388,608` rows, `2,093,056` compute macro-rows; strictly `< 560,000 B` for `F9 05` ZK:
+`~525.9 KiB` `v7-J`, `~527.5 KiB` `CDHZ25`, and `< 512,000 B` for `S=1` trans: `~449.2/460.3 KiB`). -/
+def whirProdLogN : Nat := 23
 
 /-- Locked production Path I `Hop 4` / `Hop 4a` transparent bridge hypercube log-rows (`m = 24`,
 `16,777,216` rows, `4,177,920` compute macro-rows; strictly `< 500 KiB` for `F9 04` transparent:
@@ -452,12 +464,12 @@ def isWhirV2EnvelopePrefix (bs : ByteArray) : Bool :=
 def isWhirV1EnvelopePrefix (bs : ByteArray) : Bool :=
   isWhirPrefix bs && bs.size ≥ 12 && byteOrZero bs 11 == whirEnvelopeVersionV1
 
-/-- Construct a production-geometry Path I `WhirEnvelopeHeaderV2`:
-- `hop3Tier = .s1` (`S = 1`): direct 1-hop `logN = 22`, `viaM24Bridge = false`
-  (`488.4/495.1 KiB` ZK `qpow=32/34`; `444 KiB` trans `qpow=28`).
+/-- Construct a production-geometry Option A / Path I `WhirEnvelopeHeaderV2`:
+- `hop3Tier = .s1` (`S = 1`): direct 1-hop `logN = 23`, `viaM24Bridge = false`
+  (`~525.9/527.5 KiB < 560,000 B` ZK `qpow=32/34`; `~449.2/460.3 KiB < 512,000 B` trans `qpow=28`).
 - `hop3Tier ∈ {.s5, .s8}` (`S = 2..8`):
-  - `zk = true` (`F9 05`): `logN = 22`, `viaM24Bridge = true`, `qpow = 32/34` (`488.4/495.1 KiB`).
-  - `zk = false` (`F9 04`): `logN = 24`, `viaM24Bridge = false`, `qpow = 32` (`486/499 KiB`).
+  - `zk = true` (`F9 05`): `logN = 23`, `viaM24Bridge = true`, `qpow = 32/34` (`~525.9/527.5 KiB < 560,000 B`).
+  - `zk = false` (`F9 04`): `logN = 24`, `viaM24Bridge = false`, `qpow = 32` (`482.9/491.5 KiB < 512,000 B`).
 Pass explicit `viaM24Bridge` / `logN` / `queryPowBits` to override defaults. -/
 def WhirEnvelopeHeaderV2.mkProd (zk : Bool) (preset : Hop4Preset) (hop3Tier : Hop3Tier)
     (innerVkDigest64 claimDigest64 : Digest64)
@@ -479,12 +491,11 @@ def WhirEnvelopeHeaderV2.mkProd (zk : Bool) (preset : Hop4Preset) (hop3Tier : Ho
     innerVkDigest64
     claimDigest64 }
 
-/-- Valid geometry predicate for `WhirEnvelopeHeaderV2`.
-In production (`enforceProd = true`), enforces Path I locked geometry:
-- `zk = true` (`F9 05`): `logN = 22` (direct or `viaM24Bridge = true`), `numCols = 20`, `qpow = 32/34`.
-- `zk = false` (`F9 04`):
-  - `logN = 22, qpow = 28` (direct `S=1` or bridged `m=22`), OR
-  - `logN = 24, viaM24Bridge = false, qpow = 32` (`S=2..8` transparent `Hop 4` / `Hop 4a`). -/
+/-- Valid geometry predicate for `WhirEnvelopeHeaderV2`, matching `wire.rs` & `Hop4Air.lean` bit-for-bit.
+In production (`enforceProd = true`), enforces Option A / Path I locked geometry:
+- `zk = true` (`F9 05`): `logN = 23` (direct or `viaM24Bridge = true`), `numCols = 20`, `qpow = 32/34`.
+- `zk = false` (`F9 04`): `!viaM24Bridge` ALWAYS (transparent envelopes reject `viaM24Bridge = true`!),
+  `numCols = 20`, AND either `(logN = 23, qpow = 28)` (`S=1` direct) OR `(logN = 24, qpow = 32)` (`Hop 4a`). -/
 def WhirEnvelopeHeaderV2.geometryValid (enforceProd : Bool) (zk : Bool) (preset : Hop4Preset)
     (logN numCols queryPowBits : Nat) (viaM24Bridge : Bool := false) : Bool :=
   if enforceProd then
@@ -492,10 +503,12 @@ def WhirEnvelopeHeaderV2.geometryValid (enforceProd : Bool) (zk : Bool) (preset 
     if zk then
       logN == whirProdLogN && queryPowBits == preset.expectedProdQueryPowBits true
     else
-      (logN == whirProdLogN && queryPowBits == preset.expectedProdQueryPowBits false) ||
-      (logN == whirProdM24LogN && !viaM24Bridge && queryPowBits == whirProdM24TransQueryPowBits)
+      !viaM24Bridge &&
+      ((logN == whirProdLogN && queryPowBits == preset.expectedProdQueryPowBits false) ||
+       (logN == whirProdM24LogN && queryPowBits == whirProdM24TransQueryPowBits))
   else
-    0 < logN && logN ≤ 30 && 0 < numCols && numCols ≤ 255 && queryPowBits < 64
+    0 < logN && logN ≤ 30 && 0 < numCols && numCols ≤ 255 && queryPowBits < 64 &&
+    (zk || !viaM24Bridge)
 
 /-- Raw 13-byte fixed metadata prefix of `WhirEnvelopeHeaderV2` (bytes `[0..13)`). -/
 def WhirEnvelopeHeaderV2.encodePrefix13 (h : WhirEnvelopeHeaderV2) : ByteArray :=
@@ -531,10 +544,11 @@ def WhirEnvelopeHeaderV2.encode (h : WhirEnvelopeHeaderV2)
 
 /-- Decode and validate a `141`-byte `F9 04 00 06` / `F9 05 00 06` `WhirEnvelopeHeaderV2`
 fail-closed.
-When `enforceCap = true` (default), enforces **strict** `bs.size < 512_000` (`500 * 1024`,
-rejecting `bs.size = 512_000` fail-closed!).
-When `enforceProdGeometry = true` (default), enforces locked Path I Hop-4 production
-geometry (`F9 05`: `m=22, qpow=32/34`; `F9 04`: `m=22, qpow=28` or `m=24, bridge=0, qpow=32`; `C=20`). -/
+When `enforceCap = true` (default), enforces **strict** mode-aware byte caps (Option A `#1295`):
+- `F9 04` Transparent: `bs.size < 512_000` (`< 500 KiB`, rejecting `bs.size = 512_000` fail-closed)
+- `F9 05` ZK: `bs.size < 560_000` (`< 550 KiB`, rejecting `bs.size = 560_000` fail-closed).
+When `enforceProdGeometry = true` (default), enforces locked Option A / Path I Hop-4 production
+geometry (`F9 05`: `m=23, qpow=32/34`; `F9 04`: `!viaM24Bridge`, `m=23 qpow=28` or `m=24 qpow=32`; `C=20`). -/
 def WhirEnvelopeHeaderV2.decode (bs : ByteArray)
     (enforceProdGeometry : Bool := true) (enforceCap : Bool := true) :
     Except WhirHeaderV2Error WhirEnvelopeHeaderV2 :=
@@ -552,56 +566,60 @@ def WhirEnvelopeHeaderV2.decode (bs : ByteArray)
     match zk? with
     | none => .error (.invalidTag b0 b1)
     | some zk =>
-      let maj := byteOrZero bs 2
-      let min := byteOrZero bs 3
-      if maj != IxVersion.current.major || min != IxVersion.current.minor then
-        .error (.invalidVersion maj min)
+      let modeCap := whirMaxEnvelopeBytesForMode zk
+      if enforceCap && bs.size ≥ modeCap then
+        .error (.oversized bs.size modeCap)
       else
-        let extB := byteOrZero bs 4
-        if extB != whirExtDegreeFp5 then
-          .error (.invalidExtDegree extB)
+        let maj := byteOrZero bs 2
+        let min := byteOrZero bs 3
+        if maj != IxVersion.current.major || min != IxVersion.current.minor then
+          .error (.invalidVersion maj min)
         else
-          let presetB := byteOrZero bs 5
-          match Hop4Preset.ofCode? presetB with
-          | none => .error (.invalidPreset presetB)
-          | some preset =>
-            let flags := byteOrZero bs 10
-            if (flags &&& (~~~0x0F)) != 0 then
-              .error (.reservedFlagsNonZero flags)
-            else
-              let fixedOuterShape := (flags &&& 0x01) != 0
-              let tierBits : UInt8 := (flags >>> 1) &&& 0x03
-              let viaM24Bridge := (flags &&& 0x08) != 0
-              match Hop3Tier.ofCode? tierBits with
-              | none => .error (.invalidHop3Tier tierBits)
-              | some hop3Tier =>
-                let envVer := byteOrZero bs 11
-                if envVer != whirEnvelopeVersionV2 then
-                  .error (.unsupportedEnvelopeVersion envVer)
-                else
-                  let logN := (readU16LE bs 6).toNat
-                  let queryPowBits := (byteOrZero bs 8).toNat
-                  let numCols := (byteOrZero bs 9).toNat
-                  if !WhirEnvelopeHeaderV2.geometryValid enforceProdGeometry zk preset
-                      logN numCols queryPowBits viaM24Bridge then
-                    .error (.invalidGeometry logN numCols queryPowBits)
+          let extB := byteOrZero bs 4
+          if extB != whirExtDegreeFp5 then
+            .error (.invalidExtDegree extB)
+          else
+            let presetB := byteOrZero bs 5
+            match Hop4Preset.ofCode? presetB with
+            | none => .error (.invalidPreset presetB)
+            | some preset =>
+              let flags := byteOrZero bs 10
+              if (flags &&& (~~~0x0F)) != 0 then
+                .error (.reservedFlagsNonZero flags)
+              else
+                let fixedOuterShape := (flags &&& 0x01) != 0
+                let tierBits : UInt8 := (flags >>> 1) &&& 0x03
+                let viaM24Bridge := (flags &&& 0x08) != 0
+                match Hop3Tier.ofCode? tierBits with
+                | none => .error (.invalidHop3Tier tierBits)
+                | some hop3Tier =>
+                  let envVer := byteOrZero bs 11
+                  if envVer != whirEnvelopeVersionV2 then
+                    .error (.unsupportedEnvelopeVersion envVer)
                   else
-                    let saltBytes := byteOrZero bs 12
-                    if zk && !fixedOuterShape then
-                      .error .missingFixedOuterShape
-                    else if zk && saltBytes != whirZkSaltBytes then
-                      .error (.invalidSaltBytes true saltBytes)
-                    else if !zk && saltBytes != 0 then
-                      .error (.invalidSaltBytes false saltBytes)
+                    let logN := (readU16LE bs 6).toNat
+                    let queryPowBits := (byteOrZero bs 8).toNat
+                    let numCols := (byteOrZero bs 9).toNat
+                    if !WhirEnvelopeHeaderV2.geometryValid enforceProdGeometry zk preset
+                        logN numCols queryPowBits viaM24Bridge then
+                      .error (.invalidGeometry logN numCols queryPowBits)
                     else
-                      match Digest64.ofBytesAt? bs 13, Digest64.ofBytesAt? bs 77 with
-                      | some vk, some cl =>
-                        .ok {
-                          zk, preset, logN, queryPowBits, numCols, fixedOuterShape,
-                          hop3Tier, viaM24Bridge, saltBytes,
-                          innerVkDigest64 := vk, claimDigest64 := cl
-                        }
-                      | _, _ => .error .digestDecodeFailed
+                      let saltBytes := byteOrZero bs 12
+                      if zk && !fixedOuterShape then
+                        .error .missingFixedOuterShape
+                      else if zk && saltBytes != whirZkSaltBytes then
+                        .error (.invalidSaltBytes true saltBytes)
+                      else if !zk && saltBytes != 0 then
+                        .error (.invalidSaltBytes false saltBytes)
+                      else
+                        match Digest64.ofBytesAt? bs 13, Digest64.ofBytesAt? bs 77 with
+                        | some vk, some cl =>
+                          .ok {
+                            zk, preset, logN, queryPowBits, numCols, fixedOuterShape,
+                            hop3Tier, viaM24Bridge, saltBytes,
+                            innerVkDigest64 := vk, claimDigest64 := cl
+                          }
+                        | _, _ => .error .digestDecodeFailed
 
 /-- Decode the 141-byte `WhirEnvelopeHeaderV2` and return `(header, innerBody)` (`bs[141..]`). -/
 def WhirEnvelopeHeaderV2.decodeEnvelope (bs : ByteArray)
@@ -747,19 +765,43 @@ def WhirEnvelopeHeaderV2.effectivePrevVkDigest64 (h : WhirEnvelopeHeaderV2) : Di
   let hop3Vk := deriveHop3VkDigest64 h.hop3Tier h.innerVkDigest64
   if h.viaM24Bridge then deriveHop4aVkDigest64 h.preset h.innerVkDigest64 hop3Vk else hop3Vk
 
-/-- Canonical `208`-byte `Hop 4` public statement preimage (`whir-d2-interface-spec.md` §4.1):
+/-- Canonical `208`-byte (direct) or `272`-byte (bridged `Hop 4b`, `viaM24Bridge = true`) `Hop 4`
+public statement preimage (`whir-d2-interface-spec.md` §4.1 & §8.1), matching Rust
+`Hop4WhirVerAir::encode_pub_io_bytes_opt` and `Cryptix.CertiWHIR.Hop4Air.hop4PubIoBytesOpt`
+bit-for-bit:
+- `hop4aVkDigest64? = none`: `"ix/whir/hop4/v2\0" || innerVk || claim || hop3Vk` (`208 B`)
+- `hop4aVkDigest64? = some h4a`: appends `|| hop4aVkDigest64` (`272 B`). -/
+def hop4PubIoBytesOpt (innerVkDigest64 claimDigest64 hop3VkDigest64 : Digest64)
+    (hop4aVkDigest64? : Option Digest64 := none) : ByteArray :=
+  let base :=
+    whirHop4PubIoDomain ++
+      innerVkDigest64.toBytes ++
+      claimDigest64.toBytes ++
+      hop3VkDigest64.toBytes
+  match hop4aVkDigest64? with
+  | none => base
+  | some h4a => base ++ h4a.toBytes
+
+/-- Canonical `208`-byte direct `Hop 4` public statement preimage (`whir-d2-interface-spec.md` §4.1):
 `"ix/whir/hop4/v2\0" (16 B) || innerVkDigest64 (64 B) || claimDigest64 (64 B) || hop3VkDigest64 (64 B)`. -/
 def hop4PubIoBytes (innerVkDigest64 claimDigest64 hop3VkDigest64 : Digest64) : ByteArray :=
-  whirHop4PubIoDomain ++
-    innerVkDigest64.toBytes ++
-    claimDigest64.toBytes ++
-    hop3VkDigest64.toBytes
+  hop4PubIoBytesOpt innerVkDigest64 claimDigest64 hop3VkDigest64 none
+
+theorem hop4PubIoBytesOpt_size (vk cl h3 : Digest64) (h4a? : Option Digest64) :
+    (hop4PubIoBytesOpt vk cl h3 h4a?).size = match h4a? with | none => 208 | some _ => 272 := by
+  cases h4a? with
+  | none =>
+    unfold hop4PubIoBytesOpt whirHop4PubIoDomain
+    simp only [ByteArray.size_append, Digest64.toBytes_size]
+    decide
+  | some h4a =>
+    unfold hop4PubIoBytesOpt whirHop4PubIoDomain
+    simp only [ByteArray.size_append, Digest64.toBytes_size]
+    decide
 
 theorem hop4PubIoBytes_size (vk cl h3 : Digest64) :
-    (hop4PubIoBytes vk cl h3).size = 208 := by
-  unfold hop4PubIoBytes whirHop4PubIoDomain
-  simp only [ByteArray.size_append, Digest64.toBytes_size]
-  decide
+    (hop4PubIoBytes vk cl h3).size = 208 :=
+  hop4PubIoBytesOpt_size vk cl h3 none
 
 /-! ## Formal Soundness & Fail-Closed Theorems (Zero `sorry`, Standard 3 Axioms) -/
 
@@ -1157,23 +1199,31 @@ private theorem encodePrefix13_bytes (h : WhirEnvelopeHeaderV2) :
 private theorem geometryValid_bounds {enforceProd zk viaM24Bridge : Bool} {preset : Hop4Preset}
     {logN numCols qpow : Nat}
     (h : WhirEnvelopeHeaderV2.geometryValid enforceProd zk preset logN numCols qpow viaM24Bridge = true) :
-    logN < 2 ^ 16 ∧ numCols < 256 ∧ qpow < 256 := by
+    logN < 2 ^ 16 ∧ numCols < 256 ∧ qpow < 256 ∧ (zk = false → viaM24Bridge = false) := by
   unfold WhirEnvelopeHeaderV2.geometryValid at h
   cases enforceProd
-  · simp only [Bool.false_eq_true, ↓reduceIte, Bool.and_eq_true, decide_eq_true_eq] at h
-    exact ⟨by omega, by omega, by omega⟩
+  · simp only [Bool.false_eq_true, ↓reduceIte, Bool.and_eq_true, Bool.or_eq_true,
+      Bool.not_eq_true', decide_eq_true_eq] at h
+    refine ⟨by omega, by omega, by omega, fun hzk => ?_⟩
+    rw [hzk] at h
+    rcases h.2 with hf | hnb
+    · cases hf
+    · exact hnb
   · simp only [↓reduceIte, Bool.and_eq_true, beq_iff_eq] at h
     obtain ⟨hcols, hrest⟩ := h
     cases zk
-    · simp only [Bool.false_eq_true, ↓reduceIte, Bool.or_eq_true, Bool.and_eq_true, beq_iff_eq] at hrest
-      rcases hrest with ⟨h22, hq28⟩ | ⟨⟨h24, _⟩, hq32⟩
-      · have hq : qpow < 256 := by rw [hq28]; cases preset <;> decide
-        exact ⟨by rw [h22]; decide, by rw [hcols]; decide, hq⟩
-      · exact ⟨by rw [h24]; decide, by rw [hcols]; decide, by rw [hq32]; decide⟩
+    · simp only [Bool.false_eq_true, ↓reduceIte, Bool.and_eq_true, Bool.or_eq_true,
+        Bool.not_eq_true', beq_iff_eq] at hrest
+      obtain ⟨hnb, h23 | h24⟩ := hrest
+      · obtain ⟨h23, hq28⟩ := h23
+        have hq : qpow < 256 := by rw [hq28]; cases preset <;> decide
+        exact ⟨by rw [h23]; decide, by rw [hcols]; decide, hq, fun _ => hnb⟩
+      · obtain ⟨h24, hq32⟩ := h24
+        exact ⟨by rw [h24]; decide, by rw [hcols]; decide, by rw [hq32]; decide, fun _ => hnb⟩
     · simp only [↓reduceIte, Bool.and_eq_true, beq_iff_eq] at hrest
-      obtain ⟨h22, hq⟩ := hrest
+      obtain ⟨h23, hq⟩ := hrest
       have hq' : qpow < 256 := by rw [hq]; cases preset <;> decide
-      exact ⟨by rw [h22]; decide, by rw [hcols]; decide, hq'⟩
+      exact ⟨by rw [h23]; decide, by rw [hcols]; decide, hq', fun hf => by cases hf⟩
 
 /-- Kernel-checked: every successfully encoded `WhirEnvelopeHeaderV2` is strictly `141` bytes. -/
 theorem WhirEnvelopeHeaderV2.encode_size {h : WhirEnvelopeHeaderV2} {enforceProd : Bool}
@@ -1188,11 +1238,12 @@ theorem WhirEnvelopeHeaderV2.encode_size {h : WhirEnvelopeHeaderV2} {enforceProd
   simp only [ByteArray.size_append, encodePrefix13_size, Digest64.toBytes_size, whirHeaderV2Len]
 
 /-- Kernel-checked: `WhirEnvelopeHeaderV2.encode` followed by `decode` (even with an arbitrary
-attached `body` keeping total length strictly `< 512_000`) round-trips bit-for-bit! -/
+attached `body` keeping total length strictly `< whirMaxEnvelopeBytesForMode h.zk`:
+`< 512_000` for `F9 04` Transparent, `< 560_000` for `F9 05` ZK) round-trips bit-for-bit! -/
 theorem WhirEnvelopeHeaderV2.encode_decode_with_body {h : WhirEnvelopeHeaderV2}
     {enforceProd enforceCap : Bool} {hdrBytes body : ByteArray}
     (henc : h.encode enforceProd = .ok hdrBytes)
-    (hcap : enforceCap = true → hdrBytes.size + body.size < whirMaxEnvelopeBytes) :
+    (hcap : enforceCap = true → hdrBytes.size + body.size < whirMaxEnvelopeBytesForMode h.zk) :
     WhirEnvelopeHeaderV2.decode (hdrBytes ++ body) enforceProd enforceCap = .ok h := by
   have hsz : hdrBytes.size = 141 := WhirEnvelopeHeaderV2.encode_size henc
   unfold WhirEnvelopeHeaderV2.encode at henc
@@ -1211,19 +1262,28 @@ theorem WhirEnvelopeHeaderV2.encode_decode_with_body {h : WhirEnvelopeHeaderV2}
         h.logN h.numCols h.queryPowBits h.viaM24Bridge
     · simp [hg] at hgeomNot
     · rfl
-  obtain ⟨hlogN_lt, hcols_lt, hqpow_lt⟩ := geometryValid_bounds hgeom
+  obtain ⟨hlogN_lt, hcols_lt, hqpow_lt, _⟩ := geometryValid_bounds hgeom
   let full := h.encodePrefix13 ++ h.innerVkDigest64.toBytes ++ h.claimDigest64.toBytes ++ body
   have hfull_sz : full.size = 141 + body.size := by
     dsimp [full]
     simp only [ByteArray.size_append, encodePrefix13_size, Digest64.toBytes_size]
   have hnot_trunc : ¬ full.size < whirHeaderV2Len := by
     rw [hfull_sz]; unfold whirHeaderV2Len; omega
+  have hmodeLe : whirMaxEnvelopeBytesForMode h.zk ≤ whirMaxEnvelopeBytes := by
+    cases h.zk <;> decide
   have hnot_over : (enforceCap && decide (full.size ≥ whirMaxEnvelopeBytes)) = false := by
     cases hEC : enforceCap
     · rfl
     · have hlt := hcap hEC
       rw [hsz] at hlt
       simp [hfull_sz, show ¬ 141 + body.size ≥ whirMaxEnvelopeBytes by omega]
+  have hnot_over_mode :
+      (enforceCap && decide (full.size ≥ whirMaxEnvelopeBytesForMode h.zk)) = false := by
+    cases hEC : enforceCap
+    · rfl
+    · have hlt := hcap hEC
+      rw [hsz] at hlt
+      simp [hfull_sz, show ¬ 141 + body.size ≥ whirMaxEnvelopeBytesForMode h.zk by omega]
   have hget_pre : ∀ i : Nat, i < 13 → byteOrZero full i = byteOrZero h.encodePrefix13 i := by
     intro i hi
     dsimp [full]
@@ -1288,9 +1348,9 @@ theorem WhirEnvelopeHeaderV2.encode_decode_with_body {h : WhirEnvelopeHeaderV2}
     cases h.zk <;> decide
   change WhirEnvelopeHeaderV2.decode full enforceProd enforceCap = .ok h
   unfold WhirEnvelopeHeaderV2.decode
-  simp only [hnot_trunc, hnot_over, ↓reduceIte, hzk_match, hb2, hb3, hb4, hb5, hb10, hb11, hb12,
-    hlogN_rt, hqpow_rt, hcols_rt, hvk_rt, hcl_rt, Hop4Preset.ofCode_roundtrip, hgeom,
-    hfl.1, hfl.2.1, hfl.2.2.1, hfl.2.2.2, hzkFix, hzkSalt, htrSalt, bne_self_eq_false,
+  simp only [hnot_trunc, hnot_over, ↓reduceIte, hzk_match, hnot_over_mode, hb2, hb3, hb4, hb5,
+    hb10, hb11, hb12, hlogN_rt, hqpow_rt, hcols_rt, hvk_rt, hcl_rt, Hop4Preset.ofCode_roundtrip,
+    hgeom, hfl.1, hfl.2.1, hfl.2.2.1, hfl.2.2.2, hzkFix, hzkSalt, htrSalt, bne_self_eq_false,
     Bool.false_or, Bool.not_true, Bool.false_eq_true]
 
 /-- Kernel-checked: `WhirEnvelopeHeaderV2.encode` followed by `decode` round-trips bit-for-bit! -/
@@ -1300,10 +1360,10 @@ theorem WhirEnvelopeHeaderV2.encode_decode_roundtrip {h : WhirEnvelopeHeaderV2}
     WhirEnvelopeHeaderV2.decode bs enforceProd true = .ok h := by
   have hsz := WhirEnvelopeHeaderV2.encode_size henc
   have h := WhirEnvelopeHeaderV2.encode_decode_with_body (body := ByteArray.empty)
-    (enforceCap := true) henc (fun _ => by rw [hsz]; decide)
+    (enforceCap := true) henc (fun _ => by rw [hsz]; cases h.zk <;> decide)
   simpa using h
 
-/-- Kernel-checked: ANY envelope with `bs.size ≥ 512_000` (including exact boundary `512_000`!)
+/-- Kernel-checked: ANY envelope with `bs.size ≥ 560_000` (including exact boundary `560_000`!)
 fails closed under `WhirEnvelopeHeaderV2.decode` (`enforceCap = true`). -/
 theorem WhirEnvelopeHeaderV2.decode_rejects_oversized (bs : ByteArray)
     (enforceProd : Bool) (hsize : bs.size ≥ whirMaxEnvelopeBytes) :
@@ -1329,7 +1389,9 @@ private theorem WhirEnvelopeHeaderV2.decode_ok_invariants {bs : ByteArray}
     byteOrZero bs 3 = IxVersion.current.minor ∧
     (byteOrZero bs 10 &&& (~~~0x0F)) = 0 ∧
     ((byteOrZero bs 10 >>> 1) &&& 0x03) ≠ 3 ∧
-    byteOrZero bs 11 = whirEnvelopeVersionV2 := by
+    byteOrZero bs 11 = whirEnvelopeVersionV2 ∧
+    (enforceCap = true → bs.size < whirMaxEnvelopeBytesForMode h.zk) ∧
+    (h.zk = false → h.viaM24Bridge = false) := by
   have hsz : ¬ bs.size < whirHeaderV2Len := by
     intro hlt
     simp [WhirEnvelopeHeaderV2.decode, hlt] at hok
@@ -1351,6 +1413,12 @@ private theorem WhirEnvelopeHeaderV2.decode_ok_invariants {bs : ByteArray}
       cases hok
     | some zk => exact ⟨zk, rfl⟩
   obtain ⟨zk, hzk_eq⟩ := hzk
+  have hmodeCap : (enforceCap && decide (bs.size ≥ whirMaxEnvelopeBytesForMode zk)) = false := by
+    cases hcm : (enforceCap && decide (bs.size ≥ whirMaxEnvelopeBytesForMode zk))
+    · rfl
+    · unfold WhirEnvelopeHeaderV2.decode at hok
+      simp only [hsz, hcap, ↓reduceIte, hzk_eq, hcm] at hok
+      cases hok
   have htag : byteOrZero bs 0 = 0xF9 ∧ (byteOrZero bs 1 = 0x04 ∨ byteOrZero bs 1 = 0x05) := by
     by_cases h04 : (byteOrZero bs 0 == 0xF9 && byteOrZero bs 1 == 0x04) = true
     · simp only [Bool.and_eq_true, beq_iff_eq] at h04
@@ -1368,13 +1436,13 @@ private theorem WhirEnvelopeHeaderV2.decode_ok_invariants {bs : ByteArray}
             byteOrZero bs 3 != IxVersion.current.minor) = true := by
           simp [bne_iff_ne, hn]
         unfold WhirEnvelopeHeaderV2.decode at hok
-        simp only [hsz, hcap, ↓reduceIte, hzk_eq, hverT] at hok
+        simp only [hsz, hcap, ↓reduceIte, hzk_eq, hmodeCap, hverT] at hok
         cases hok
     · have hverT : (byteOrZero bs 2 != IxVersion.current.major ||
           byteOrZero bs 3 != IxVersion.current.minor) = true := by
         simp [bne_iff_ne, hm]
       unfold WhirEnvelopeHeaderV2.decode at hok
-      simp only [hsz, hcap, ↓reduceIte, hzk_eq, hverT] at hok
+      simp only [hsz, hcap, ↓reduceIte, hzk_eq, hmodeCap, hverT] at hok
       cases hok
   have hverF : (byteOrZero bs 2 != IxVersion.current.major ||
       byteOrZero bs 3 != IxVersion.current.minor) = false := by
@@ -1384,14 +1452,14 @@ private theorem WhirEnvelopeHeaderV2.decode_ok_invariants {bs : ByteArray}
     · exact hgood
     · have hT : (byteOrZero bs 4 != whirExtDegreeFp5) = true := by simp [bne_iff_ne, hgood]
       unfold WhirEnvelopeHeaderV2.decode at hok
-      simp only [hsz, hcap, ↓reduceIte, hzk_eq, hverF, hT] at hok
+      simp only [hsz, hcap, ↓reduceIte, hzk_eq, hmodeCap, hverF, hT] at hok
       cases hok
   have hextF : (byteOrZero bs 4 != whirExtDegreeFp5) = false := by simp [hext]
   have hpre : ∃ preset, Hop4Preset.ofCode? (byteOrZero bs 5) = some preset := by
     cases hp : Hop4Preset.ofCode? (byteOrZero bs 5) with
     | none =>
       unfold WhirEnvelopeHeaderV2.decode at hok
-      simp only [hsz, hcap, ↓reduceIte, hzk_eq, hverF, hextF, hp] at hok
+      simp only [hsz, hcap, ↓reduceIte, hzk_eq, hmodeCap, hverF, hextF, hp] at hok
       cases hok
     | some preset => exact ⟨preset, rfl⟩
   obtain ⟨preset, hpre_eq⟩ := hpre
@@ -1401,7 +1469,7 @@ private theorem WhirEnvelopeHeaderV2.decode_ok_invariants {bs : ByteArray}
     · have hT : (byteOrZero bs 10 &&& (~~~0x0F) != 0) = true := by
         simp only [bne_iff_ne]; exact hgood
       unfold WhirEnvelopeHeaderV2.decode at hok
-      simp only [hsz, hcap, ↓reduceIte, hzk_eq, hverF, hextF, hpre_eq, hT] at hok
+      simp only [hsz, hcap, ↓reduceIte, hzk_eq, hmodeCap, hverF, hextF, hpre_eq, hT] at hok
       cases hok
   have hresF : (byteOrZero bs 10 &&& (~~~0x0F) != 0) = false := by
     simp only [bne_eq_false_iff_eq]; exact hres
@@ -1409,7 +1477,7 @@ private theorem WhirEnvelopeHeaderV2.decode_ok_invariants {bs : ByteArray}
     cases ht : Hop3Tier.ofCode? ((byteOrZero bs 10 >>> 1) &&& 0x03) with
     | none =>
       unfold WhirEnvelopeHeaderV2.decode at hok
-      simp only [hsz, hcap, ↓reduceIte, hzk_eq, hverF, hextF, hpre_eq, hresF, ht] at hok
+      simp only [hsz, hcap, ↓reduceIte, hzk_eq, hmodeCap, hverF, hextF, hpre_eq, hresF, ht] at hok
       cases hok
     | some t => exact ⟨t, rfl⟩
   obtain ⟨t, htier_eq⟩ := htier
@@ -1422,10 +1490,62 @@ private theorem WhirEnvelopeHeaderV2.decode_ok_invariants {bs : ByteArray}
     · exact hgood
     · have hT : (byteOrZero bs 11 != whirEnvelopeVersionV2) = true := by simp [bne_iff_ne, hgood]
       unfold WhirEnvelopeHeaderV2.decode at hok
-      simp only [hsz, hcap, ↓reduceIte, hzk_eq, hverF, hextF, hpre_eq, hresF,
+      simp only [hsz, hcap, ↓reduceIte, hzk_eq, hmodeCap, hverF, hextF, hpre_eq, hresF,
         htier_eq, hT] at hok
       cases hok
-  exact ⟨htag, hver.1, hver.2, hres, htierNe3, hvv⟩
+  have hvvF : (byteOrZero bs 11 != whirEnvelopeVersionV2) = false := by simp [hvv]
+  have hgeom : WhirEnvelopeHeaderV2.geometryValid enforceProd zk preset
+      (readU16LE bs 6).toNat (byteOrZero bs 9).toNat (byteOrZero bs 8).toNat
+      ((byteOrZero bs 10 &&& 0x08) != 0) = true := by
+    cases hg : WhirEnvelopeHeaderV2.geometryValid enforceProd zk preset
+        (readU16LE bs 6).toNat (byteOrZero bs 9).toNat (byteOrZero bs 8).toNat
+        ((byteOrZero bs 10 &&& 0x08) != 0)
+    · unfold WhirEnvelopeHeaderV2.decode at hok
+      simp only [hsz, hcap, ↓reduceIte, hzk_eq, hmodeCap, hverF, hextF, hpre_eq, hresF,
+        htier_eq, hvvF, hg, Bool.not_false] at hok
+      cases hok
+    · rfl
+  have hzk_and_bridge : h.zk = zk ∧ h.viaM24Bridge = ((byteOrZero bs 10 &&& 0x08) != 0) := by
+    unfold WhirEnvelopeHeaderV2.decode at hok
+    simp only [hsz, hcap, ↓reduceIte, hzk_eq, hmodeCap, hverF, hextF, hpre_eq, hresF,
+      htier_eq, hvvF, hgeom, Bool.not_true, Bool.false_eq_true] at hok
+    split at hok; · cases hok
+    split at hok; · cases hok
+    split at hok; · cases hok
+    cases hd1 : Digest64.ofBytesAt? bs 13 <;> cases hd2 : Digest64.ofBytesAt? bs 77 <;>
+      simp [hd1, hd2] at hok
+    cases hok
+    exact ⟨rfl, rfl⟩
+  have hltMode : enforceCap = true → bs.size < whirMaxEnvelopeBytesForMode h.zk := by
+    intro hEC
+    rw [hzk_and_bridge.1]
+    rw [hEC] at hmodeCap
+    simp only [Bool.true_and, decide_eq_false_iff_not] at hmodeCap
+    omega
+  have hnoTrBridge : h.zk = false → h.viaM24Bridge = false := by
+    intro hzkF
+    rw [hzk_and_bridge.1] at hzkF
+    rw [hzk_and_bridge.2]
+    exact (geometryValid_bounds hgeom).2.2.2 hzkF
+  exact ⟨htag, hver.1, hver.2, hres, htierNe3, hvv, hltMode, hnoTrBridge⟩
+
+/-- Kernel-checked: ANY envelope accepted by `WhirEnvelopeHeaderV2.decode` with `enforceCap = true`
+strictly obeys its mode-specific byte cap (`< 512_000` B for `F9 04` Transparent,
+`< 560_000` B for `F9 05` ZK). -/
+theorem WhirEnvelopeHeaderV2.decode_strict_mode_cap {bs : ByteArray} {enforceProd : Bool}
+    {h : WhirEnvelopeHeaderV2}
+    (hok : WhirEnvelopeHeaderV2.decode bs enforceProd true = .ok h) :
+    bs.size < whirMaxEnvelopeBytesForMode h.zk :=
+  (WhirEnvelopeHeaderV2.decode_ok_invariants hok).2.2.2.2.2.2.1 rfl
+
+/-- Kernel-checked: ANY transparent `F9 04` envelope decoded by `WhirEnvelopeHeaderV2.decode`
+has `viaM24Bridge = false` (Helium QC P2-2: transparent envelopes reject `flags` bit 3). -/
+theorem WhirEnvelopeHeaderV2.decode_rejects_transparent_bridge {bs : ByteArray}
+    {enforceProd enforceCap : Bool} {h : WhirEnvelopeHeaderV2}
+    (hok : WhirEnvelopeHeaderV2.decode bs enforceProd enforceCap = .ok h)
+    (htrans : h.zk = false) :
+    h.viaM24Bridge = false :=
+  (WhirEnvelopeHeaderV2.decode_ok_invariants hok).2.2.2.2.2.2.2 htrans
 
 /-- Kernel-checked: non-`[0x00, 0x06]` `IxVersion` headers (including dev `0xFF.*` tags)
 are rejected fail-closed by `WhirEnvelopeHeaderV2.decode`. -/
@@ -1465,7 +1585,7 @@ theorem WhirEnvelopeHeaderV2.decode_rejects_non_v2_version (bs : ByteArray)
   | error _ => rfl
   | ok h =>
     have inv := WhirEnvelopeHeaderV2.decode_ok_invariants hd
-    exact absurd inv.2.2.2.2.2 hbad
+    exact absurd inv.2.2.2.2.2.1 hbad
 
 /-- Kernel-checked: `v1` standalone PCS stubs (`envelopeVersion = 1`) are unconditionally
 rejected by `WhirEnvelopeHeaderV2.decode`. -/

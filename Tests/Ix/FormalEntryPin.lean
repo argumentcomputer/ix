@@ -244,7 +244,36 @@ private def checkHeliumP0P1Controls : IO Unit := do
       let out ← IO.Process.output { cmd := ixExe.toString, args, env := scrubEnv }
       unless out.exitCode == 2 do
         throw (IO.userError s!"formal-entry-pin: {lbl} expected exitCode=2, got {out.exitCode}\nstdout: {out.stdout}\nstderr: {out.stderr}")
-    -- Default release `ix compress` on a Pure v7 formal aggregate root must fail closed (rc = 1).
+    -- Forged Option D2 v2 (`WhirEnvelopeHeaderV2`) `F9 04` and `F9 05` envelopes with
+    -- synthetic bodies MUST also be rejected fail-closed (`rc = 1`, zero `ok:` on stdout)
+    -- by live Pure-Lean `WhirVerAir` (`defaultBoundHop4Backend`, `isLinked = true`).
+    let mkForgedWhirV2 (zk : Bool) : IO Address := do
+      let hdr := Ix.Cert.Whir.WhirEnvelopeHeaderV2.mkProd zk .v7J .s1
+        validVkDig64 forgedClaimDig64
+      let hb ← IO.ofExcept (hdr.encode true |>.mapError fun e => s!"forged whir v2 hdr: {reprStr e}")
+      let hdr4 := Ix.Cert.Whir.whirModeHeader4 zk
+      let air := hdr4 ++ ByteArray.mk #[0x11, 0x22, 0x33, 0x44]
+      let whir := hdr4 ++ ByteArray.mk (Array.replicate 64 0xAA)
+      let inner ← IO.ofExcept (Ix.Cert.Whir.packHop4InnerEnvelope zk air whir |>.mapError fun e =>
+        s!"forged whir v2 inner: {reprStr e}")
+      storePut (Ixon.Proof.ser { claim := forgedFalseClaim, proof := hb ++ inner })
+    let forgedV2F904Addr ← mkForgedWhirV2 false
+    let forgedV2F905Addr ← mkForgedWhirV2 true
+    for (lbl, args) in #[
+        ("default ix verify forged v2 F9 04", #["verify", toString forgedV2F904Addr]),
+        ("default ix verify forged v2 F9 05", #["verify", toString forgedV2F905Addr]),
+        ("default ix verify --aggregate --root-only forged v2 F9 04",
+          #["verify", "--aggregate", "--root-only", toString forgedV2F904Addr]),
+        ("default ix verify --aggregate --root-only forged v2 F9 05",
+          #["verify", "--aggregate", "--root-only", toString forgedV2F905Addr])
+      ] do
+      let out ← IO.Process.output { cmd := ixExe.toString, args, env := scrubEnv }
+      unless out.exitCode == 1 do
+        throw (IO.userError s!"formal-entry-pin: {lbl} expected exitCode=1, got {out.exitCode}\nstdout: {out.stdout}\nstderr: {out.stderr}")
+      if mentions out.stdout "ok:" then
+        throw (IO.userError s!"formal-entry-pin: {lbl} unexpectedly printed `ok:` on stdout:\n{out.stdout}")
+    -- Default release `ix compress` on a forged/dummy Pure v7 formal aggregate root must
+    -- fail closed (`rc = 1`, zero proof address on stdout) during inner Pure v7 verification.
     let dummyV7RootAddr ← storePut (Ixon.Proof.ser {
       claim := forgedFalseClaim
       proof := "IXV7AG0\x00".toUTF8 ++ ByteArray.mk (Array.replicate 64 0)
@@ -254,8 +283,8 @@ private def checkHeliumP0P1Controls : IO Unit := do
       args := #["compress", toString dummyV7RootAddr]
       env := scrubEnv
     }
-    unless compOut.exitCode == 1 && mentions compOut.stderr "PCS proximity" && mentions compOut.stderr "Hop-4" do
-      throw (IO.userError s!"formal-entry-pin: default ix compress expected fail-closed rc=1, got {compOut.exitCode}\nstdout: {compOut.stdout}\nstderr: {compOut.stderr}")
+    unless compOut.exitCode == 1 && compOut.stdout.trimAscii.isEmpty do
+      throw (IO.userError s!"formal-entry-pin: default ix compress on dummy v7 root expected fail-closed rc=1, got {compOut.exitCode}\nstdout: {compOut.stdout}\nstderr: {compOut.stderr}")
   finally
     IO.FS.removeDirAll tempHome
 

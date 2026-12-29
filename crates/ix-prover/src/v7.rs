@@ -2539,20 +2539,23 @@ mod tests {
       vram_note(),
     );
 
-    // 7. Terminal `< 500 KiB` CertiWHIR ZK (`F9 05`, N=2^20, qpow=28) bound to
-    //    the verified root claim digest + `aggr_v7.vk_digest_64()`!
+    // 7. Bound Option D2 (`WHIR-in-WHIR`, Option A `m_4 = 23`) CertiWHIR ZK (`F9 05`)
+    //    verifying the real Hop-1 `aggregation-v7` batch proof (`aggr_vk`, `hop1_claims_bytes`)!
     let do_whir = cfg!(feature = "cuda")
       || std::env::var("IX_V7_WHIR_TERMINAL").as_deref() == Ok("1");
     let mut whir_cdhz25_bytes: Option<Vec<u8>> = None;
     let mut whir_v7j_bytes: Option<Vec<u8>> = None;
     if do_whir {
       use crate::whir::{
-        WHIR_MAX_PROOF_BYTES, WhirConfig, WhirDevice, WhirMode,
-        detect_whir_mode, prove_terminal_root, verify_hop4,
+        WHIR_MAX_ZK_PROOF_BYTES, WhirConfig, WhirDevice, WhirMode,
+        detect_whir_mode, prove_bound_root_d2, verify_hop4,
       };
       aggr_v7.release_device_memory();
       aggr_v7zk.release_device_memory();
       let whir_dev = WhirDevice::from_option(device);
+      let pb_hop1 = whir_prover::decode_v7_pinned_batch_proof(&hop1.proof_bytes)
+        .expect("decode hop1 v7 batch proof");
+      let shard_count = pb_hop1.headers.len();
       for (label, cfg, slot) in [
         (
           "CDHZ25",
@@ -2566,18 +2569,21 @@ mod tests {
         ),
       ] {
         let t_w = Instant::now();
-        let w = prove_terminal_root(
+        let w = prove_bound_root_d2(
           &cfg,
-          &aggr_v7.vk_digest_64(),
-          &hop1.claim_digest_64,
+          &aggr_vk,
+          &hop1_claims_bytes,
+          &hop1.proof_bytes,
+          shard_count,
           Some(&zk_seed),
+          false,
         )
-        .expect("terminal CertiWHIR ZK prove");
+        .expect("Option D2 CertiWHIR ZK prove");
         let w_wall_ms = t_w.elapsed().as_secs_f64() * 1000.0;
         assert_eq!(detect_whir_mode(&w.proof), Some(WhirMode::Zk));
         assert!(
-          w.proof.len() < WHIR_MAX_PROOF_BYTES,
-          "terminal CertiWHIR {label} proof {} B must be < 500 KiB",
+          w.proof.len() < WHIR_MAX_ZK_PROOF_BYTES,
+          "Option D2 CertiWHIR {label} proof {} B must be < 560,000 B",
           w.proof.len()
         );
         let (vroot, vms) = verify_hop4(&cfg, &w.proof).expect("verify whir");
@@ -2591,7 +2597,7 @@ mod tests {
           "cross-mode whir rejected"
         );
         eprintln!(
-          "[v7-e2e] Terminal CertiWHIR {label} ZK (F9 05, N=2^20, qpow=28, dev={}): proof={}B ({:.2} KiB < 500 KiB), prove={:.1}ms, wall={:.1}ms, verify={:.2}ms, rss_hwm={:.1}MiB {}",
+          "[v7-e2e] Option D2 CertiWHIR {label} ZK (F9 05, m_4=23, dev={}): proof={}B ({:.2} KiB < 560,000 B), prove={:.1}ms, wall={:.1}ms, verify={:.2}ms, rss_hwm={:.1}MiB {}",
           whir_dev.label(),
           w.proof.len(),
           w.proof.len() as f64 / 1024.0,

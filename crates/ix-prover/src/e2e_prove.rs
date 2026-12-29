@@ -41,8 +41,8 @@ use crate::{
     parse_v7_arity, parse_v7_params, v7_params_label,
   },
   whir::{
-    WHIR_DEFAULT_QUERY_POW_BITS, WHIR_MAX_PROOF_BYTES, WhirConfig, WhirDevice,
-    WhirMode, WhirPreset, prove_terminal_root, verify_hop4,
+    WHIR_DEFAULT_QUERY_POW_BITS, WhirConfig, WhirDevice, WhirMode, WhirPreset,
+    prove_bound_root_d2, verify_hop4,
   },
 };
 
@@ -645,9 +645,6 @@ pub fn run_e2e_prove(
       let mut v7_verify_ms = 0.0f64;
       let mut v7_env_bytes = 0usize;
       let mut v7_tamper_rejected = false;
-      let mut bind_vk_digest = *Address::hash(&bundle.aggr_vk).as_bytes();
-      let mut bind_claim_digest =
-        *Address::hash(&bundle.root_outer_claims_bytes).as_bytes();
 
       if let Some(ref env_bytes) = bundle.root_v7_envelope {
         v7_env_bytes = env_bytes.len();
@@ -670,8 +667,6 @@ pub fn run_e2e_prove(
           .verify_batch_statement(&slices, &proof.preamble.messages, &proof)
           .map_err(|e| format!("root v7 verify failed: {e:?}"))?;
         v7_verify_ms = t_v.elapsed().as_secs_f64() * 1000.0;
-        bind_vk_digest = hdr.shrinker_vk_digest_64;
-        bind_claim_digest = hdr.claim_digest_64;
 
         // Tamper negative control: flip 1 bit in body.
         let mut bad = env_bytes.clone();
@@ -697,25 +692,29 @@ pub fn run_e2e_prove(
         v7zk_env_bytes = zk_env.len();
         fs::write(out_dir.join("root_v7_zk_envelope.bin"), zk_env)
           .map_err(|e| e.to_string())?;
-        let (hdr, _) = stark_shrinker::v7::decode_v7_zk_envelope(zk_env)?;
-        bind_vk_digest = hdr.shrinker_vk_digest_64;
-        bind_claim_digest = hdr.claim_digest_64;
+        let _ = stark_shrinker::v7::decode_v7_zk_envelope(zk_env)?;
       }
 
-      // Terminal `< 500 KiB` CertiWHIR proofs (CDHZ25 and/or v7-J)!
+      // Bound Option D2 CertiWHIR (`WHIR-in-WHIR`, Option A `m_4 = 23`) terminal proofs!
       let mut whir_reports = Vec::new();
       if let Some(wmode) = whir_mode {
         release_cuda_if_enabled(device);
         let wdev = WhirDevice::from_option(device);
+        let pb_root = whir_prover::decode_v7_pinned_batch_proof(&bundle.root_v7_proof_bytes)
+          .map_err(|e| format!("decode root v7 batch proof for Option D2: {e:?}"))?;
+        let shard_count = pb_root.headers.len();
         for preset in whir_preset.presets() {
           let wcfg = WhirConfig::from_preset(preset, wmode, whir_qpow)
             .with_device(wdev);
           let t_w = Instant::now();
-          let wproof = prove_terminal_root(
+          let wproof = prove_bound_root_d2(
             &wcfg,
-            &bind_vk_digest,
-            &bind_claim_digest,
+            &bundle.aggr_vk,
+            &bundle.root_outer_claims_bytes,
+            &bundle.root_v7_proof_bytes,
+            shard_count,
             Some(&zk_seed),
+            false,
           )?;
           let w_wall_ms = t_w.elapsed().as_secs_f64() * 1000.0;
           let (vroot, vms) = verify_hop4(&wcfg, &wproof.proof)?;
@@ -746,14 +745,16 @@ pub fn run_e2e_prove(
           let fname = format!("terminal_whir_{tag}_{mode_tag}.bin");
           fs::write(out_dir.join(&fname), &wproof.proof)
             .map_err(|e| e.to_string())?;
+          let mode_cap = wmode.max_envelope_bytes();
           eprintln!(
-            "[e2e-prove] CertiWHIR {} {} (qpow={}, dev={}): {} B ({:.2} KiB < 500 KiB), prove={:.1}ms, wall={:.1}ms, verify={:.2}ms, tamper=REJECT",
+            "[e2e-prove] Option D2 CertiWHIR {} {} (dev={}, shards={}): {} B ({:.2} KiB < {} B), prove={:.1}ms, wall={:.1}ms, verify={:.2}ms, tamper=REJECT",
             preset.name(),
             wmode.label(),
-            whir_qpow,
             wdev.label(),
+            shard_count,
             wproof.proof.len(),
             wproof.proof.len() as f64 / 1024.0,
+            mode_cap,
             wproof.stats.prove_ms,
             w_wall_ms,
             vms,
@@ -762,11 +763,11 @@ pub fn run_e2e_prove(
             "file": fname,
             "preset": preset.name(),
             "mode": wmode.label(),
-            "qpow": whir_qpow,
+            "qpow": wproof.params.query_pow_bits,
             "device": wdev.label(),
             "proof_bytes": wproof.proof.len(),
             "proof_kib": wproof.proof.len() as f64 / 1024.0,
-            "under_500_kib": wproof.proof.len() < WHIR_MAX_PROOF_BYTES,
+            "under_mode_cap": wproof.proof.len() < mode_cap,
             "prove_ms": wproof.stats.prove_ms,
             "wall_ms": w_wall_ms,
             "verify_ms": vms,
@@ -1636,9 +1637,6 @@ pub fn run_subtree_prove(
       let mut v7_verify_ms = 0.0f64;
       let mut v7_env_bytes = 0usize;
       let mut v7_tamper_rejected = false;
-      let mut bind_vk_digest = *Address::hash(&bundle.aggr_vk).as_bytes();
-      let mut bind_claim_digest =
-        *Address::hash(&bundle.root_outer_claims_bytes).as_bytes();
       if let Some(ref env_bytes) = bundle.root_v7_envelope {
         v7_env_bytes = env_bytes.len();
         fs::write(out_dir.join("root_v7_envelope.bin"), env_bytes).map_err(|e| e.to_string())?;
@@ -1654,8 +1652,6 @@ pub fn run_subtree_prove(
           .verify_batch_statement(&slices, &proof.preamble.messages, &proof)
           .map_err(|e| format!("subtree v7 verify failed: {e:?}"))?;
         v7_verify_ms = t_v.elapsed().as_secs_f64() * 1000.0;
-        bind_vk_digest = hdr.shrinker_vk_digest_64;
-        bind_claim_digest = hdr.claim_digest_64;
         let mut bad = env_bytes.clone();
         let mid = stark_shrinker::v7::V7_HEADER_LEN
           + (bad.len() - stark_shrinker::v7::V7_HEADER_LEN) / 2;
@@ -1674,19 +1670,28 @@ pub fn run_subtree_prove(
       if let Some(ref zk_env) = bundle.root_v7_zk_envelope {
         v7zk_env_bytes = zk_env.len();
         fs::write(out_dir.join("root_v7_zk_envelope.bin"), zk_env).map_err(|e| e.to_string())?;
-        let (hdr, _) = stark_shrinker::v7::decode_v7_zk_envelope(zk_env)?;
-        bind_vk_digest = hdr.shrinker_vk_digest_64;
-        bind_claim_digest = hdr.claim_digest_64;
+        let _ = stark_shrinker::v7::decode_v7_zk_envelope(zk_env)?;
       }
 
       let mut whir_reports = Vec::new();
       if let Some(wmode) = whir_mode {
         release_cuda_if_enabled(device);
         let wdev = WhirDevice::from_option(device);
+        let pb_root = whir_prover::decode_v7_pinned_batch_proof(&bundle.root_v7_proof_bytes)
+          .map_err(|e| format!("decode subtree root v7 batch proof for Option D2: {e:?}"))?;
+        let shard_count = pb_root.headers.len();
         for preset in whir_preset.presets() {
           let wcfg = WhirConfig::from_preset(preset, wmode, whir_qpow).with_device(wdev);
           let t_w = Instant::now();
-          let wproof = prove_terminal_root(&wcfg, &bind_vk_digest, &bind_claim_digest, Some(&zk_seed))?;
+          let wproof = prove_bound_root_d2(
+            &wcfg,
+            &bundle.aggr_vk,
+            &bundle.root_outer_claims_bytes,
+            &bundle.root_v7_proof_bytes,
+            shard_count,
+            Some(&zk_seed),
+            false,
+          )?;
           let w_wall_ms = t_w.elapsed().as_secs_f64() * 1000.0;
           let (vroot, vms) = verify_hop4(&wcfg, &wproof.proof)?;
           if vroot != wproof.root0 {
@@ -1706,15 +1711,16 @@ pub fn run_subtree_prove(
           let mode_tag = if wmode.is_zk() { "zk" } else { "transparent" };
           let fname = format!("terminal_whir_{tag}_{mode_tag}.bin");
           fs::write(out_dir.join(&fname), &wproof.proof).map_err(|e| e.to_string())?;
+          let mode_cap = wmode.max_envelope_bytes();
           whir_reports.push(json!({
             "file": fname,
             "preset": preset.name(),
             "mode": wmode.label(),
-            "qpow": whir_qpow,
+            "qpow": wproof.params.query_pow_bits,
             "device": wdev.label(),
             "proof_bytes": wproof.proof.len(),
             "proof_kib": wproof.proof.len() as f64 / 1024.0,
-            "under_500_kib": wproof.proof.len() < WHIR_MAX_PROOF_BYTES,
+            "under_mode_cap": wproof.proof.len() < mode_cap,
             "prove_ms": wproof.stats.prove_ms,
             "wall_ms": w_wall_ms,
             "verify_ms": vms,
