@@ -138,8 +138,7 @@ mutual
                             List.mem_map, forall_exists_index, and_imp,
                             forall_apply_eq_imp_iff₂, id_eq] at hirref
                           rcases hirref with ⟨honly, hps⟩
-                          simp only [Declarations.findConstructor?, hfe, Option.bind_some,
-                            List.find?_cons, List.find?_nil] at hfc
+                          simp only [Declarations.findConstructor?, hfe] at hfc
                           cases hact : (only.name == actualCtor) with
                           | false => simp [hact] at hfc
                           | true =>
@@ -151,7 +150,7 @@ mutual
                               have hfc' : decls.findConstructor? name ctor = some only := by
                                 simp [Declarations.findConstructor?, hfe, hact]
                               simp only [patternTypes, Value.type, requireType, ↓reduceIte,
-                                pure_bind, bind, Except.bind, pure, Except.pure, hfc'] at hpat
+                                bind, Except.bind, pure, Except.pure, hfc'] at hpat
                               split at hpat
                               · cases hpat
                               · rw [← hfields] at hpat
@@ -276,10 +275,10 @@ end
 
 private theorem simplifySingleArm_sound [Field F] [DecidableEq F] {program : Program F}
     {rom : ROM F} {calls : CallRelation F}
-    (htypedCalls : CallsTyped program calls) (hrom : rom.WellFormed program.enums)
+    (_htypedCalls : CallsTyped program calls) (_hrom : rom.WellFormed program.enums)
     {env : Environment F} {caller : String} {scrutinee : Expr F}
     {arms : List (Pattern F × Expr F)} {ty : Ty} {res : Value F}
-    (henv : env.WellFormed program.enums)
+    (_henv : env.WellFormed program.enums)
     (ht : inferType program caller (environmentTypes env) (.matchValue scrutinee arms) = .ok ty)
     (heval : ROMEvalExprWith program.enums rom calls env
       (simplifySingleArmWith program.enums.findEnum? scrutinee arms) res) :
@@ -602,7 +601,7 @@ private theorem collapseCaseB_selectArm_eq [DecidableEq F] {program : Program F}
                               subst e_v
                               obtain ⟨cdecl, hfc, hfields, hargsWF⟩ :=
                                 (Value.wellFormed_construct _ _ _ _).mp hwf
-                              simp only [Declarations.findConstructor?, hfe, Option.bind_some] at hfc
+                              simp only [Declarations.findConstructor?, hfe] at hfc
                               have hcdeclMem : cdecl ∈ edecl.constructors := List.mem_of_find?_eq_some hfc
                               have hcdeclName : cdecl.name = c_v := by simpa using List.find?_some hfc
                               have hcInSeen : c_v ∈ seen := by
@@ -860,6 +859,98 @@ private theorem simplifyMatch_complete_step [Field F] [DecidableEq F] {program :
           rw [← collapseFallthroughArms_selectArm_eq (by rw [hvty]; exact hca) hvwf] at hsel
           exact .matchValue hscrut hsel hbody
 
+mutual
+  theorem patBindsName_false_of_bindings_nil [DecidableEq F] {name : String}
+      {pat : Pattern F} {v : Value F} (h : pat.bindings v = some []) :
+      patBindsName name pat = false := by
+    cases pat with
+    | wildcard | literal _ => simp [patBindsName]
+    | bind n => simp [Pattern.bindings] at h
+    | tuple ps =>
+        cases v with
+        | field | ptr | construct => simp [Pattern.bindings] at h
+        | tuple vs =>
+            simp only [Pattern.bindings] at h
+            simpa [patBindsName] using patBindsNameList_false_of_bindingsList_nil h
+    | construct e c ps =>
+        cases v with
+        | field | ptr | tuple => simp [Pattern.bindings] at h
+        | construct e' c' vs =>
+            simp only [Pattern.bindings] at h
+            split at h
+            · simpa [patBindsName] using patBindsNameList_false_of_bindingsList_nil h
+            · cases h
+  termination_by sizeOf pat
+
+  theorem patBindsNameList_false_of_bindingsList_nil [DecidableEq F] {name : String}
+      {ps : List (Pattern F)} {vs : List (Value F)} (h : Pattern.bindingsList ps vs = some []) :
+      patBindsNameList name ps = false := by
+    cases ps with
+    | nil => simp [patBindsNameList]
+    | cons p ps' =>
+        cases vs with
+        | nil => simp [Pattern.bindingsList] at h
+        | cons v vs' =>
+            simp only [Pattern.bindingsList, bind, Option.bind, Option.pure_def] at h
+            cases h1 : p.bindings v with
+            | none => simp [h1] at h
+            | some bs1 =>
+                simp only [h1] at h
+                cases h2 : Pattern.bindingsList ps' vs' with
+                | none => simp [h2] at h
+                | some bs2 =>
+                    simp only [h2, Option.some.injEq, List.append_eq_nil_iff] at h
+                    rcases h with ⟨rfl, rfl⟩
+                    simp [patBindsNameList, patBindsName_false_of_bindings_nil h1,
+                      patBindsNameList_false_of_bindingsList_nil h2]
+  termination_by sizeOf ps
+end
+
+theorem mentionsVar_false_of_selectArm_nil [DecidableEq F] {name : String}
+    {v : Value F} {arms : List (Pattern F × Expr F)} {body : Expr F}
+    (hnm : mentionsVarArms name arms = false) (hsel : selectArm v arms = some ([], body)) :
+    mentionsVar name body = false := by
+  induction arms with
+  | nil => simp [selectArm] at hsel
+  | cons a rest ih =>
+      rcases a with ⟨p, b⟩
+      simp only [mentionsVarArms, Bool.or_eq_false_iff, Bool.and_eq_false_iff,
+        Bool.not_eq_false'] at hnm
+      cases hm : p.bindings v with
+      | some bs =>
+          simp only [selectArm, hm, Option.some.injEq, Prod.mk.injEq] at hsel
+          rcases hsel with ⟨rfl, rfl⟩
+          have hnb := patBindsName_false_of_bindings_nil (name := name) hm
+          rcases hnm.1 with htrue | hfalse
+          · rw [hnb] at htrue; cases htrue
+          · exact hfalse
+      | none =>
+          exact ih hnm.2 (by simpa [selectArm, hm] using hsel)
+
+theorem envAgreeOn_tuple3_fused_with_s {β : Type} {h b r s : String} {outerBody : Expr α}
+    {vTag v1 v2 vs : β} {pbs env : List (String × β)}
+    (hhb : h ≠ b) (hhr : h ≠ r) (hbr : b ≠ r)
+    (hnm : mentionsVar h outerBody = false)
+    (hnmS : mentionsVar s outerBody = false)
+    (hpbs : ∀ name, name ≠ b → name ≠ r → mentionsVar name outerBody = true →
+      pbs.find? (·.1 == name) = none) :
+    EnvAgreeOn outerBody
+      ((b, v1) :: (r, v2) :: (pbs ++ (s, vs) :: env))
+      ((h, vTag) :: (b, v1) :: (r, v2) :: env) := by
+  intro name hm
+  by_cases hnb : name = b
+  · subst hnb; simp [beq_false_of_ne hhb]
+  · by_cases hnr : name = r
+    · subst hnr; simp [beq_false_of_ne hhr, beq_false_of_ne hbr]
+    · have hnh : h ≠ name := by
+        intro heq; subst heq; rw [hnm] at hm; cases hm
+      have hns : s ≠ name := by
+        intro heq; subst heq; rw [hnmS] at hm; cases hm
+      simp only [List.find?_cons, beq_false_of_ne hnh, beq_false_of_ne (Ne.symm hnb),
+        beq_false_of_ne (Ne.symm hnr), List.find?_append, hpbs name hnb hnr hm,
+        beq_false_of_ne hns]
+      rfl
+
 private theorem simplifyLet_sound_step [Field F] [DecidableEq F] {program : Program F}
     {rom : ROM F} {calls : CallRelation F}
     (htypedCalls : CallsTyped program calls) (hrom : rom.WellFormed program.enums)
@@ -872,7 +963,277 @@ private theorem simplifyLet_sound_step [Field F] [DecidableEq F] {program : Prog
     ROMEvalExprWith program.enums rom calls env (.letValue pat val body) res := by
   unfold simplifyLetWith at heval
   cases pat with
-  | wildcard | literal _ | tuple _ | construct _ _ _ => exact heval
+  | wildcard | literal _ | construct _ _ _ => exact heval
+  | tuple ps =>
+      cases ps with
+      | nil => exact heval
+      | cons p0 ps1 =>
+          cases p0 with
+          | wildcard | literal _ | tuple _ | construct _ _ _ => exact heval
+          | bind h =>
+              cases ps1 with
+              | nil => exact heval
+              | cons p1 ps2 =>
+                  cases p1 with
+                  | wildcard | literal _ | tuple _ | construct _ _ _ => exact heval
+                  | bind b =>
+                      cases ps2 with
+                      | nil => exact heval
+                      | cons p2 ps3 =>
+                          cases p2 with
+                          | wildcard | literal _ | tuple _ | construct _ _ _ => exact heval
+                          | bind r =>
+                              cases ps3 with
+                              | cons _ _ => exact heval
+                              | nil =>
+                                  cases val with
+                                  | literal | var | tuple | construct | project | store |
+                                    load | hint | neg | binary | assertEq | ptrEq | call =>
+                                      exact heval
+                                  | matchValue x innerArms =>
+                                      cases body with
+                                      | literal | var | tuple | construct | project | letValue |
+                                        store | load | hint | neg | binary | assertEq | ptrEq |
+                                        call => exact heval
+                                      | matchValue scrutOut outerArms =>
+                                          cases scrutOut with
+                                          | literal | tuple | construct | project | letValue |
+                                            store | load | hint | neg | binary | assertEq | ptrEq |
+                                            call | matchValue => exact heval
+                                          | var h' =>
+                                              dsimp only at heval
+                                              split at heval
+                                              · rename_i hheq
+                                                have hhEq : h = h' := beq_iff_eq.mp hheq
+                                                subst hhEq
+                                                cases hf : fuseTuple3Arms h b r innerArms outerArms with
+                                                | none => simp only [hf] at heval; exact heval
+                                                | some fused =>
+                                                    simp only [hf] at heval
+                                                    obtain ⟨_, hhb, hhr, hbr, hrel⟩ :=
+                                                      fuseTuple3Arms_spec hf
+                                                    cases heval with
+                                                    | matchValue hxEval hselFused hLetEval =>
+                                                        obtain ⟨p, eTag, e1, e2, vTag, outerBody,
+                                                          rfl, hpm, hselIn, hv, hselOut, hnm, hnc⟩ :=
+                                                          selectArm_of_fuseTuple3Rel_fwd hrel hselFused
+                                                        cases hLetEval with
+                                                        | letValue hTup hBindBR hOuter =>
+                                                            cases hTup with
+                                                            | tuple hItems =>
+                                                                cases hItems with
+                                                                | cons he1 hItems1 =>
+                                                                    cases hItems1 with
+                                                                    | cons he2 hItems2 =>
+                                                                        cases hItems2 with
+                                                                        | nil =>
+                                                                            rename_i v1 v2
+                                                                            simp only [Pattern.bindings,
+                                                                              Pattern.bindingsList,
+                                                                              bind, Option.bind,
+                                                                              Option.pure_def,
+                                                                              List.cons_append,
+                                                                              List.nil_append,
+                                                                              Option.some.injEq] at hBindBR
+                                                                            subst hBindBR
+                                                                            have hInner :
+                                                                                ROMEvalExprWith
+                                                                                  program.enums rom
+                                                                                  calls env
+                                                                                  (.matchValue x
+                                                                                    innerArms)
+                                                                                  (.tuple [vTag, v1, v2]) :=
+                                                                              .matchValue hxEval hselIn
+                                                                                (.tuple (.cons
+                                                                                  (exprToConstValue_eval hv)
+                                                                                  (.cons he1
+                                                                                    (.cons he2 .nil))))
+                                                                            have hOuter' :=
+                                                                              eval_env_congr (by simpa using hOuter)
+                                                                                (envAgreeOn_tuple3_fused (vTag := vTag)
+                                                                                  hhb hhr hbr hnm
+                                                                                  fun name hnb hnr hm =>
+                                                                                    patBindsName_false_find?_none
+                                                                                      hpm
+                                                                                      (patNoCapture_not_binds
+                                                                                        hnc hnb hnr hm))
+                                                                            exact .letValue
+                                                                              (bindings :=
+                                                                                [(h, vTag), (b, v1), (r, v2)])
+                                                                              hInner
+                                                                              (by simp [Pattern.bindings,
+                                                                                Pattern.bindingsList])
+                                                                              (.matchValue
+                                                                                (.var (by simp))
+                                                                                hselOut
+                                                                                (by simpa using hOuter'))
+                                              · exact heval
+                                  | letValue p0 v0 inner =>
+                                      cases p0 with
+                                      | wildcard | literal _ | bind _ | construct _ _ _ => exact heval
+                                      | tuple p0s =>
+                                          cases p0s with
+                                          | nil => exact heval
+                                          | cons p00 p0r =>
+                                              cases p00 with
+                                              | wildcard | literal _ | tuple _ | construct _ _ _ =>
+                                                  exact heval
+                                              | bind s =>
+                                                  cases p0r with
+                                                  | cons _ _ => exact heval
+                                                  | nil =>
+                                                      cases v0 with
+                                                      | literal | var | construct | project |
+                                                        letValue | store | load | hint | neg |
+                                                        binary | assertEq | ptrEq | call |
+                                                        matchValue => exact heval
+                                                      | tuple v0s =>
+                                                          cases v0s with
+                                                          | nil => exact heval
+                                                          | cons arg v0r =>
+                                                              cases v0r with
+                                                              | cons _ _ => exact heval
+                                                              | nil =>
+                                                                  cases inner with
+                                                                  | literal | var | tuple |
+                                                                    construct | project | letValue |
+                                                                    store | load | hint | neg |
+                                                                    binary | assertEq | ptrEq |
+                                                                    call => exact heval
+                                                                  | matchValue x innerArms =>
+                                                                      cases body with
+                                                                      | literal | var | tuple |
+                                                                        construct | project |
+                                                                        letValue | store | load |
+                                                                        hint | neg | binary |
+                                                                        assertEq | ptrEq | call =>
+                                                                          exact heval
+                                                                      | matchValue scrutOut outerArms =>
+                                                                          cases scrutOut with
+                                                                          | literal | tuple |
+                                                                            construct | project |
+                                                                            letValue | store |
+                                                                            load | hint | neg |
+                                                                            binary | assertEq |
+                                                                            ptrEq | call |
+                                                                            matchValue => exact heval
+                                                                          | var h' =>
+                                                                              dsimp only at heval
+                                                                              split at heval
+                                                                              · rename_i hcond
+                                                                                simp only [Bool.and_eq_true,
+                                                                                  beq_iff_eq, bne_iff_ne,
+                                                                                  Bool.not_eq_true'] at hcond
+                                                                                rcases hcond with
+                                                                                  ⟨⟨⟨⟨rfl, _⟩, _⟩, _⟩, hnmS⟩
+                                                                                cases hf : fuseTuple3Arms h b r
+                                                                                  innerArms outerArms with
+                                                                                | none =>
+                                                                                    simp only [hf] at heval
+                                                                                    exact heval
+                                                                                | some fused =>
+                                                                                    simp only [hf] at heval
+                                                                                    obtain ⟨_, hhb, hhr, hbr,
+                                                                                      hrel⟩ :=
+                                                                                      fuseTuple3Arms_spec hf
+                                                                                    cases heval with
+                                                                                    | letValue hArgTup hBindS
+                                                                                        hMatchFused =>
+                                                                                        cases hArgTup with
+                                                                                        | tuple hArgItems =>
+                                                                                            cases hArgItems with
+                                                                                            | cons hArg hArgNil =>
+                                                                                                cases hArgNil with
+                                                                                                | nil =>
+                                                                                                    rename_i vs
+                                                                                                    simp only
+                                                                                                      [Pattern.bindings,
+                                                                                                        Pattern.bindingsList,
+                                                                                                        bind, Option.bind,
+                                                                                                        Option.pure_def,
+                                                                                                        List.cons_append,
+                                                                                                        List.nil_append,
+                                                                                                        Option.some.injEq] at hBindS
+                                                                                                    subst hBindS
+                                                                                                    cases hMatchFused with
+                                                                                                    | matchValue hxEval
+                                                                                                        hselFused hLetEval =>
+                                                                                                        obtain ⟨p, eTag, e1, e2,
+                                                                                                          vTag, outerBody, rfl,
+                                                                                                          hpm, hselIn, hv,
+                                                                                                          hselOut, hnm, hnc⟩ :=
+                                                                                                          selectArm_of_fuseTuple3Rel_fwd
+                                                                                                            hrel hselFused
+                                                                                                        cases hLetEval with
+                                                                                                        | letValue hTup hBindBR
+                                                                                                            hOuter =>
+                                                                                                            cases hTup with
+                                                                                                            | tuple hItems =>
+                                                                                                                cases hItems with
+                                                                                                                | cons he1 hItems1 =>
+                                                                                                                    cases hItems1 with
+                                                                                                                    | cons he2 hItems2 =>
+                                                                                                                        cases hItems2 with
+                                                                                                                        | nil =>
+                                                                                                                            rename_i v1 v2
+                                                                                                                            simp only
+                                                                                                                              [Pattern.bindings,
+                                                                                                                                Pattern.bindingsList,
+                                                                                                                                bind, Option.bind,
+                                                                                                                                Option.pure_def,
+                                                                                                                                List.cons_append,
+                                                                                                                                List.nil_append,
+                                                                                                                                Option.some.injEq] at hBindBR
+                                                                                                                            subst hBindBR
+                                                                                                                            have hnmSOut :
+                                                                                                                                mentionsVar s
+                                                                                                                                  outerBody =
+                                                                                                                                false :=
+                                                                                                                              mentionsVar_false_of_selectArm_nil
+                                                                                                                                (by
+                                                                                                                                  simp [mentionsVar] at hnmS
+                                                                                                                                  exact hnmS.2)
+                                                                                                                                hselOut
+                                                                                                                            have hInner :
+                                                                                                                                ROMEvalExprWith
+                                                                                                                                  program.enums rom
+                                                                                                                                  calls env
+                                                                                                                                  (.letValue
+                                                                                                                                    (.tuple [.bind s])
+                                                                                                                                    (.tuple [arg])
+                                                                                                                                    (.matchValue x
+                                                                                                                                      innerArms))
+                                                                                                                                  (.tuple [vTag, v1, v2]) :=
+                                                                                                                              .letValue
+                                                                                                                                (bindings := [(s, vs)])
+                                                                                                                                (.tuple (.cons hArg .nil))
+                                                                                                                                (by simp [Pattern.bindings,
+                                                                                                                                  Pattern.bindingsList])
+                                                                                                                                (.matchValue hxEval hselIn
+                                                                                                                                  (.tuple (.cons
+                                                                                                                                    (exprToConstValue_eval hv)
+                                                                                                                                    (.cons he1
+                                                                                                                                      (.cons he2 .nil)))))
+                                                                                                                            have hOuter' :=
+                                                                                                                              eval_env_congr (by simpa using hOuter)
+                                                                                                                                (envAgreeOn_tuple3_fused_with_s (vTag := vTag)
+                                                                                                                                  hhb hhr hbr hnm hnmSOut
+                                                                                                                                  fun name hnb hnr hm =>
+                                                                                                                                    patBindsName_false_find?_none
+                                                                                                                                      hpm
+                                                                                                                                      (patNoCapture_not_binds
+                                                                                                                                        hnc hnb hnr hm))
+                                                                                                                            exact .letValue
+                                                                                                                              (bindings :=
+                                                                                                                                [(h, vTag), (b, v1), (r, v2)])
+                                                                                                                              hInner
+                                                                                                                              (by simp [Pattern.bindings,
+                                                                                                                                Pattern.bindingsList])
+                                                                                                                              (.matchValue
+                                                                                                                                (.var (by simp))
+                                                                                                                                hselOut
+                                                                                                                                (by simpa using hOuter'))
+                                                                              · exact heval
   | bind b =>
       cases val with
       | literal | var | tuple | construct | project | letValue | store | load | hint | neg |
@@ -949,7 +1310,301 @@ private theorem simplifyLet_complete_step [Field F] [DecidableEq F] {program : P
       (simplifyLetWith program.enums.findEnum? pat val body) res := by
   unfold simplifyLetWith
   cases pat with
-  | wildcard | literal _ | tuple _ | construct _ _ _ => exact heval
+  | wildcard | literal _ | construct _ _ _ => exact heval
+  | tuple ps =>
+      cases ps with
+      | nil => exact heval
+      | cons p0 ps1 =>
+          cases p0 with
+          | wildcard | literal _ | tuple _ | construct _ _ _ => exact heval
+          | bind h =>
+              cases ps1 with
+              | nil => exact heval
+              | cons p1 ps2 =>
+                  cases p1 with
+                  | wildcard | literal _ | tuple _ | construct _ _ _ => exact heval
+                  | bind b =>
+                      cases ps2 with
+                      | nil => exact heval
+                      | cons p2 ps3 =>
+                          cases p2 with
+                          | wildcard | literal _ | tuple _ | construct _ _ _ => exact heval
+                          | bind r =>
+                              cases ps3 with
+                              | cons _ _ => exact heval
+                              | nil =>
+                                  cases val with
+                                  | literal | var | tuple | construct | project | store |
+                                    load | hint | neg | binary | assertEq | ptrEq | call =>
+                                      exact heval
+                                  | matchValue x innerArms =>
+                                      cases body with
+                                      | literal | var | tuple | construct | project | letValue |
+                                        store | load | hint | neg | binary | assertEq | ptrEq |
+                                        call => exact heval
+                                      | matchValue scrutOut outerArms =>
+                                          cases scrutOut with
+                                          | literal | tuple | construct | project | letValue |
+                                            store | load | hint | neg | binary | assertEq | ptrEq |
+                                            call | matchValue => exact heval
+                                          | var h' =>
+                                              dsimp only
+                                              split
+                                              · rename_i hheq
+                                                have hhEq : h = h' := beq_iff_eq.mp hheq
+                                                subst hhEq
+                                                cases hf : fuseTuple3Arms h b r innerArms outerArms with
+                                                | none => exact heval
+                                                | some fused =>
+                                                    obtain ⟨_, hhb, hhr, hbr, hrel⟩ :=
+                                                      fuseTuple3Arms_spec hf
+                                                    cases heval with
+                                                    | letValue hInner hBindHBR hOuter =>
+                                                        cases hInner with
+                                                        | matchValue hxEval hselIn hTup =>
+                                                            obtain ⟨p, eTag, e1, e2, vTag, outerBody,
+                                                              rfl, hpm, hselFused, hv, hselOut',
+                                                              hnm, hnc⟩ :=
+                                                              selectArm_of_fuseTuple3Rel_bwd
+                                                                hrel hselIn
+                                                            cases hTup with
+                                                            | tuple hItems =>
+                                                                cases hItems with
+                                                                | cons heTag hItems1 =>
+                                                                    cases hItems1 with
+                                                                    | cons he1 hItems2 =>
+                                                                        cases hItems2 with
+                                                                        | cons he2 hItems3 =>
+                                                                            cases hItems3 with
+                                                                            | nil =>
+                                                                                rename_i _ v1 v2
+                                                                                have hvEq :=
+                                                                                  exprToConstValue_eval_det
+                                                                                    hv heTag
+                                                                                subst hvEq
+                                                                                simp only
+                                                                                  [Pattern.bindings,
+                                                                                    Pattern.bindingsList,
+                                                                                    bind, Option.bind,
+                                                                                    Option.pure_def,
+                                                                                    List.cons_append,
+                                                                                    List.nil_append,
+                                                                                    Option.some.injEq] at hBindHBR
+                                                                                subst hBindHBR
+                                                                                cases hOuter with
+                                                                                | matchValue hVar hselOut
+                                                                                    hOuterBody =>
+                                                                                    cases hVar with
+                                                                                    | var hlookup =>
+                                                                                        simp only
+                                                                                          [List.cons_append,
+                                                                                            List.nil_append,
+                                                                                            List.find?_cons,
+                                                                                            beq_self_eq_true,
+                                                                                            Option.some.injEq,
+                                                                                            Prod.mk.injEq] at hlookup
+                                                                                        rcases hlookup with
+                                                                                          ⟨_, rfl⟩
+                                                                                        rw [hselOut'] at hselOut
+                                                                                        simp only
+                                                                                          [Option.some.injEq,
+                                                                                            Prod.mk.injEq] at hselOut
+                                                                                        rcases hselOut with
+                                                                                          ⟨rfl, rfl⟩
+                                                                                        have hOuterBody' :=
+                                                                                          eval_env_congr
+                                                                                            (by simpa using hOuterBody)
+                                                                                            (envAgreeOn_tuple3_fused
+                                                                                              hhb hhr hbr hnm
+                                                                                              fun name hnb hnr hm =>
+                                                                                                patBindsName_false_find?_none
+                                                                                                  hpm
+                                                                                                  (patNoCapture_not_binds
+                                                                                                    hnc hnb hnr hm)).symm
+                                                                                        exact .matchValue
+                                                                                          hxEval hselFused
+                                                                                          (.letValue
+                                                                                            (bindings := [(b, v1), (r, v2)])
+                                                                                            (.tuple (.cons he1
+                                                                                              (.cons he2 .nil)))
+                                                                                            (by simp [Pattern.bindings,
+                                                                                              Pattern.bindingsList])
+                                                                                            (by simpa using hOuterBody'))
+                                              · exact heval
+                                  | letValue p0 v0 inner =>
+                                      cases p0 with
+                                      | wildcard | literal _ | bind _ | construct _ _ _ => exact heval
+                                      | tuple p0s =>
+                                          cases p0s with
+                                          | nil => exact heval
+                                          | cons p00 p0r =>
+                                              cases p00 with
+                                              | wildcard | literal _ | tuple _ | construct _ _ _ =>
+                                                  exact heval
+                                              | bind s =>
+                                                  cases p0r with
+                                                  | cons _ _ => exact heval
+                                                  | nil =>
+                                                      cases v0 with
+                                                      | literal | var | construct | project |
+                                                        letValue | store | load | hint | neg |
+                                                        binary | assertEq | ptrEq | call |
+                                                        matchValue => exact heval
+                                                      | tuple v0s =>
+                                                          cases v0s with
+                                                          | nil => exact heval
+                                                          | cons arg v0r =>
+                                                              cases v0r with
+                                                              | cons _ _ => exact heval
+                                                              | nil =>
+                                                                  cases inner with
+                                                                  | literal | var | tuple |
+                                                                    construct | project | letValue |
+                                                                    store | load | hint | neg |
+                                                                    binary | assertEq | ptrEq |
+                                                                    call => exact heval
+                                                                  | matchValue x innerArms =>
+                                                                      cases body with
+                                                                      | literal | var | tuple |
+                                                                        construct | project |
+                                                                        letValue | store | load |
+                                                                        hint | neg | binary |
+                                                                        assertEq | ptrEq | call =>
+                                                                          exact heval
+                                                                      | matchValue scrutOut outerArms =>
+                                                                          cases scrutOut with
+                                                                          | literal | tuple |
+                                                                            construct | project |
+                                                                            letValue | store |
+                                                                            load | hint | neg |
+                                                                            binary | assertEq |
+                                                                            ptrEq | call |
+                                                                            matchValue => exact heval
+                                                                          | var h' =>
+                                                                              dsimp only
+                                                                              split
+                                                                              · rename_i hcond
+                                                                                simp only [Bool.and_eq_true,
+                                                                                  beq_iff_eq, bne_iff_ne,
+                                                                                  Bool.not_eq_true'] at hcond
+                                                                                rcases hcond with
+                                                                                  ⟨⟨⟨⟨rfl, _⟩, _⟩, _⟩, hnmS⟩
+                                                                                cases hf : fuseTuple3Arms h b r
+                                                                                  innerArms outerArms with
+                                                                                | none => exact heval
+                                                                                | some fused =>
+                                                                                    obtain ⟨_, hhb, hhr, hbr,
+                                                                                      hrel⟩ :=
+                                                                                      fuseTuple3Arms_spec hf
+                                                                                    cases heval with
+                                                                                    | letValue hInner hBindHBR
+                                                                                        hOuter =>
+                                                                                        cases hInner with
+                                                                                        | letValue hArgTup hBindS
+                                                                                            hMatchIn =>
+                                                                                            cases hArgTup with
+                                                                                            | tuple hArgItems =>
+                                                                                                cases hArgItems with
+                                                                                                | cons hArg hArgNil =>
+                                                                                                    cases hArgNil with
+                                                                                                    | nil =>
+                                                                                                        rename_i vs
+                                                                                                        simp only
+                                                                                                          [Pattern.bindings,
+                                                                                                            Pattern.bindingsList,
+                                                                                                            bind, Option.bind,
+                                                                                                            Option.pure_def,
+                                                                                                            List.cons_append,
+                                                                                                            List.nil_append,
+                                                                                                            Option.some.injEq] at hBindS
+                                                                                                        subst hBindS
+                                                                                                        cases hMatchIn with
+                                                                                                        | matchValue hxEval
+                                                                                                            hselIn hTup =>
+                                                                                                            obtain ⟨p, eTag, e1, e2,
+                                                                                                              vTag, outerBody, rfl,
+                                                                                                              hpm, hselFused, hv,
+                                                                                                              hselOut', hnm, hnc⟩ :=
+                                                                                                              selectArm_of_fuseTuple3Rel_bwd
+                                                                                                                hrel hselIn
+                                                                                                            cases hTup with
+                                                                                                            | tuple hItems =>
+                                                                                                                cases hItems with
+                                                                                                                | cons heTag hItems1 =>
+                                                                                                                    cases hItems1 with
+                                                                                                                    | cons he1 hItems2 =>
+                                                                                                                        cases hItems2 with
+                                                                                                                        | cons he2 hItems3 =>
+                                                                                                                            cases hItems3 with
+                                                                                                                            | nil =>
+                                                                                                                                rename_i _ v1 v2
+                                                                                                                                have hvEq :=
+                                                                                                                                  exprToConstValue_eval_det
+                                                                                                                                    hv heTag
+                                                                                                                                subst hvEq
+                                                                                                                                simp only
+                                                                                                                                  [Pattern.bindings,
+                                                                                                                                    Pattern.bindingsList,
+                                                                                                                                    bind, Option.bind,
+                                                                                                                                    Option.pure_def,
+                                                                                                                                    List.cons_append,
+                                                                                                                                    List.nil_append,
+                                                                                                                                    Option.some.injEq] at hBindHBR
+                                                                                                                                subst hBindHBR
+                                                                                                                                cases hOuter with
+                                                                                                                                | matchValue hVar hselOut
+                                                                                                                                    hOuterBody =>
+                                                                                                                                    cases hVar with
+                                                                                                                                    | var hlookup =>
+                                                                                                                                        simp only
+                                                                                                                                          [List.cons_append,
+                                                                                                                                            List.nil_append,
+                                                                                                                                            List.find?_cons,
+                                                                                                                                            beq_self_eq_true,
+                                                                                                                                            Option.some.injEq,
+                                                                                                                                            Prod.mk.injEq] at hlookup
+                                                                                                                                        rcases hlookup with
+                                                                                                                                          ⟨_, rfl⟩
+                                                                                                                                        rw [hselOut'] at hselOut
+                                                                                                                                        simp only
+                                                                                                                                          [Option.some.injEq,
+                                                                                                                                            Prod.mk.injEq] at hselOut
+                                                                                                                                        rcases hselOut with
+                                                                                                                                          ⟨rfl, rfl⟩
+                                                                                                                                        have hnmSOut :
+                                                                                                                                            mentionsVar s
+                                                                                                                                              outerBody =
+                                                                                                                                            false :=
+                                                                                                                                          mentionsVar_false_of_selectArm_nil
+                                                                                                                                            (by
+                                                                                                                                              simp [mentionsVar] at hnmS
+                                                                                                                                              exact hnmS.2)
+                                                                                                                                            hselOut'
+                                                                                                                                        have hOuterBody' :=
+                                                                                                                                          eval_env_congr
+                                                                                                                                            (by simpa using hOuterBody)
+                                                                                                                                            (envAgreeOn_tuple3_fused_with_s
+                                                                                                                                              (vs := vs)
+                                                                                                                                              hhb hhr hbr hnm hnmSOut
+                                                                                                                                              fun name hnb hnr hm =>
+                                                                                                                                                patBindsName_false_find?_none
+                                                                                                                                                  hpm
+                                                                                                                                                  (patNoCapture_not_binds
+                                                                                                                                                    hnc hnb hnr hm)).symm
+                                                                                                                                        exact .letValue
+                                                                                                                                          (bindings := [(s, vs)])
+                                                                                                                                          (.tuple (.cons hArg .nil))
+                                                                                                                                          (by simp [Pattern.bindings,
+                                                                                                                                            Pattern.bindingsList])
+                                                                                                                                          (.matchValue hxEval hselFused
+                                                                                                                                            (.letValue
+                                                                                                                                              (bindings := [(b, v1), (r, v2)])
+                                                                                                                                              (.tuple (.cons he1
+                                                                                                                                                (.cons he2 .nil)))
+                                                                                                                                              (by simp [Pattern.bindings,
+                                                                                                                                                Pattern.bindingsList])
+                                                                                                                                              (by simpa using hOuterBody')))
+                                                                              · exact heval
   | bind b =>
       cases val with
       | literal | var | tuple | construct | project | letValue | store | load | hint | neg |
@@ -1071,7 +1726,7 @@ mutual
         have hletT : inferType program caller (environmentTypes env)
             (.letValue pat (simplify program.enums val) (simplify program.enums body)) = .ok ty := by
           simp [inferType, simplify_inferType hv, hcp, simplify_inferType hb,
-            bind, Except.bind, pure, Except.pure]
+            bind, Except.bind]
         simp only [simplify, simplifyWith] at heval
         have hstep := simplifyLet_sound_step htypedCalls hrom henv hletT heval
         cases hstep with
@@ -1271,7 +1926,7 @@ mutual
         have hletT : inferType program caller (environmentTypes env)
             (.letValue pat (simplify program.enums val) (simplify program.enums body)) = .ok ty := by
           simp [inferType, simplify_inferType hv, hcp, simplify_inferType hb,
-            bind, Except.bind, pure, Except.pure]
+            bind, Except.bind]
         simp only [simplify, simplifyWith]
         apply simplifyLet_complete_step htypedCalls hrom henv hletT
         cases heval with
