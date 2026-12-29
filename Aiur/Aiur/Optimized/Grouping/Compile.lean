@@ -190,16 +190,17 @@ def directBoolVarSet (origin : Chip F) : Std.HashSet Nat :=
   directBoolVarSetWith (ExclCtx.ofConstraints origin.constraints) origin.numVars
 
 /-- True when a member's original lookup enable `origEn` (before activation) is
-a degree-≤2 proven-boolean expression that can be kept out of member-private
+a degree-≤`maxDeg` proven-boolean expression that can be kept out of member-private
 columns: either directly via shared boolean source vars (`isStarkSafeSharedBoolEnable`,
 including arbitrarily long positive sums `v₁ + … + vₖ` with no `ExclCtx` fuel cap)
 or materialized into a shared boolean write column `c ∈ sharedBoolCols`
-(`s_m * (c - ren origEn) = 0` of degree ≤ 3, enable `s_m * c`) when `ctx.isBool origEn = true`. -/
+(`s_m * (c - ren origEn) = 0` of degree `≤ 1 + maxDeg`, enable `s_m * c`) when
+`ctx.isBool origEn = true`. -/
 def isExemptSharedBoolEnable (boolVars : Std.HashSet Nat) (ctx : ExclCtx F)
-    (origEn : Polynomial F) : Bool :=
+    (origEn : Polynomial F) (maxDeg : Nat := 2) : Bool :=
   isStarkSafeSharedBoolEnable boolVars origEn ||
     let e := origEn.simplify
-    e.degree ≤ 2 && ctx.isBool e
+    e.degree ≤ maxDeg && ctx.isBool e
 
 private def balancedSumAux (ps : Array (Polynomial F)) (lo hi : Nat) : Polynomial F :=
   if hle : hi ≤ lo then .const 0
@@ -231,8 +232,9 @@ def privateColumns (source : Chip F) (selector : Nat)
     else
       match origEnables, exemptCtx with
       | some origEns, some (boolVars, ctx) =>
+          let maxEnDeg := maxConstraintDegree - 1
           (quiet.zip origEns).filterMap fun (actEn, origEn) =>
-            if isExemptSharedBoolEnable boolVars ctx origEn then none else some actEn
+            if isExemptSharedBoolEnable boolVars ctx origEn maxEnDeg then none else some actEn
       | _, _ => quiet
   let threshold := maxConstraintDegree - 1
   let required := source.constraints.filter (·.degree > threshold) ++ quietReq
@@ -665,7 +667,7 @@ def groupMemberColumnSplit (origin chip : Chip F)
           if !privSet.contains v && boolVars.contains v && !reqSet.contains v then
             reqSet := reqSet.insert v
             reqRev := v :: reqRev
-      else if isExemptSharedBoolEnable boolVars ctx oe then
+      else if isExemptSharedBoolEnable boolVars ctx oe (constraintCap - 1) then
         let k := equationKey oe
         let bkt := complexMap.getD k []
         if !bkt.contains oe then
@@ -762,7 +764,8 @@ private def tryAlignWordGroup (sharedBoolPoolSize genPoolSize argWriteBase : Nat
     (maxW : Nat)
     (maxAlignWrites : Nat)
     (curExtraCols : Nat)
-    (maxExtraCols : Nat) :
+    (maxExtraCols : Nat)
+    (maxWordDeg : Nat := 1) :
     Option (Array (MemberAlignState F) × Array (AlignedWordPlan F) × Nat × Nat) := Id.run do
   let mut cur := states
   let mut plans : Array (AlignedWordPlan F) := Array.emptyWithCapacity maxW
@@ -776,12 +779,12 @@ private def tryAlignWordGroup (sharedBoolPoolSize genPoolSize argWriteBase : Nat
     let mut firstConst : Option F := none
     let mut sameConst := true
     let mut allTrivial := true
-    let mut allDegLe1 := true
+    let mut allDegOk := true
     for mIdx in partsArr do
       let st := cur[mIdx]!
       let p := (getWord st w).simplify
-      if p.degree > 1 then
-        allDegLe1 := false
+      if p.degree > maxWordDeg then
+        allDegOk := false
         break
       words := words.push p
       match p with
@@ -792,9 +795,9 @@ private def tryAlignWordGroup (sharedBoolPoolSize genPoolSize argWriteBase : Nat
       | _ =>
           allConst := false
           sameConst := false
-          if !silentSet st.privSet p then
+          if !silentSet st.privSet p || p.degree > 1 then
             allTrivial := false
-    if !allDegLe1 then return none
+    if !allDegOk then return none
     if allConst && sameConst then
       plans := plans.push (.sameConst (firstConst.getD 0))
     else if allTrivial then
@@ -1057,7 +1060,8 @@ private def buildMultiMemberLayout (name : String) (constraintCap : Nat) (optimi
     Except String (Layout F) := do
   let emptyLk : Lookup F := ⟨.const 0, []⟩
   let maxSlots := initStates.foldl (fun acc st => max acc st.buckets.size) 0
-  let maxGroupAlignWrites : Nat := 3000
+  let maxGroupAlignWrites : Nat := if constraintCap ≥ 5 then 12000 else 6000
+  let maxAlignWordDeg : Nat := min 2 (constraintCap - 1)
   let mut prepStates := initStates
   let mut usedAlignWrites : Nat := 0
   let mut extraAlignCols : Nat := 0
@@ -1095,7 +1099,7 @@ private def buildMultiMemberLayout (name : String) (constraintCap : Nat) (optimi
           if let some (nextSts, sPlans, nw, nextExtra) := tryAlignWordGroup
               sharedBoolPoolSize genPoolSize argWriteBase prepStates
               parts (fun st w => st.buckets[s]!.origWords[w]?.getD (.const 0)) slotMaxW
-              (maxGroupAlignWrites - usedAlignWrites) extraAlignCols maxExtraCols then
+              (maxGroupAlignWrites - usedAlignWrites) extraAlignCols maxExtraCols maxAlignWordDeg then
             prepStates := nextSts
             alignedSlotPlans := alignedSlotPlans.set! s (some sPlans)
             usedAlignWrites := usedAlignWrites + nw
@@ -1110,7 +1114,7 @@ private def buildMultiMemberLayout (name : String) (constraintCap : Nat) (optimi
         if let some (nextSts, rPlans, nw, nextExtra) := tryAlignWordGroup
             sharedBoolPoolSize genPoolSize argWriteBase prepStates
             allParts (fun st w => st.origProvided[w]?.getD (.const 0)) recvMaxW
-            (maxGroupAlignWrites - usedAlignWrites) extraAlignCols maxExtraCols then
+            (maxGroupAlignWrites - usedAlignWrites) extraAlignCols maxExtraCols maxAlignWordDeg then
           prepStates := nextSts
           alignedRecvPlan := some rPlans
           usedAlignWrites := usedAlignWrites + nw

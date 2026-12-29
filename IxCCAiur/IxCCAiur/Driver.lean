@@ -7445,7 +7445,7 @@ def compileTypedPackageCertifiedIO (l : TypedLinked)
             else pure none
           let grpAggrColOps :=
             if vectorize.isActive && vectorize.aggrColOps > 0 then
-              max 2500000 ((vectorize.aggrColOps * 3) / 2)
+              max 4000000 ((vectorize.aggrColOps * 3) / 2)
             else 6000000
           let groups := if autoGroup then buildAutoGroupsWithPolicy autoGroupPolicy artifact.entries physChips
               boundedGroups autoGroupMaxMembers (chipMetrics := chipMetrics)
@@ -8014,6 +8014,7 @@ private def collectExprPtrAndUnboxed {α : Type} (e : Aiur.Generic.Expr α)
   | .global _ t => match t with | some ty => collectTyPtrAndUnboxed false ty acc | none => acc
   | .tuple xs | .array xs | .record _ xs | .update _ xs | .builtin _ xs =>
     collectExprListPtrAndUnboxed xs acc
+  | .store (.constructAs _ t _ xs) => collectExprListPtrAndUnboxed xs (collectTyPtrAndUnboxed true t acc)
   | .repeat v _ | .index v _ | .slice v _ _ | .member v _ | .project v _ | .store v | .load v | .neg v | .control _ v =>
     collectExprPtrAndUnboxed v acc
   | .construct _ _ _ xs | .call _ _ xs => collectExprListPtrAndUnboxed xs acc
@@ -8053,8 +8054,12 @@ private def tyWordWidthAux (enumMap : Std.HashMap String Aiur.Generic.EnumDecl) 
   | _, .named "UInt8::U8" [] => some 1
   | _, .named "UInt32::U32" [] => some 4
   | _, .named "UInt64::U64" [] => some 8
-  | _, .named "Lists::List" _ | _, .named "Bytes::Stream" [] | _, .named "KernelPrim::Limbs" [] => some 1
+  | _, .named "Lists::List" _ | _, .named "Bytes::Stream" [] | _, .named "Bytes::ByteStream" []
+  | _, .named "Bytes::AddressRef" [] | _, .named "KernelPrim::Limbs" [] => some 1
+  | _, .named "Bytes::Address" [] | _, .named "Blake3::Digest" [] => some 32
   | _, .named "KernelPrim::IntVal" [] => some 2
+  | fuel + 1, .named "Options::Option" [vt] =>
+    (tyWordWidthAux enumMap fuel vt).map (1 + ·)
   | 0, .named _ _ => none
   | fuel + 1, .named nm [] =>
     match enumMap[nm]? with
@@ -8069,6 +8074,34 @@ private def tyWordWidthAux (enumMap : Std.HashMap String Aiur.Generic.EnumDecl) 
     | none => none
   | _, .named _ _ => none
 
+mutual
+private def collectConstructEnums {α : Type} (acc : Std.HashSet String) :
+    Aiur.Generic.Expr α → Std.HashSet String
+  | .literal _ | .var _ | .global _ _ => acc
+  | .tuple xs | .array xs | .record _ xs | .update _ xs | .builtin _ xs | .call _ _ xs =>
+    collectConstructListEnums acc xs
+  | .repeat v _ | .index v _ | .slice v _ _ | .member v _ | .project v _ | .store v | .load v | .neg v | .control _ v =>
+    collectConstructEnums acc v
+  | .construct nm _ _ xs => collectConstructListEnums (acc.insert nm) xs
+  | .constructAs _ t _ xs =>
+    let acc1 := match t with | .named nm [] => acc.insert nm | _ => acc
+    collectConstructListEnums acc1 xs
+  | .letValue _ v b => collectConstructEnums (collectConstructEnums acc v) b
+  | .hint _ k _ => collectConstructEnums acc k
+  | .binary _ l r => collectConstructEnums (collectConstructEnums acc l) r
+  | .matchValue s arms => collectConstructArmEnums (collectConstructEnums acc s) arms
+
+private def collectConstructListEnums {α : Type} (acc : Std.HashSet String) :
+    List (Aiur.Generic.Expr α) → Std.HashSet String
+  | [] => acc
+  | e :: rest => collectConstructListEnums (collectConstructEnums acc e) rest
+
+private def collectConstructArmEnums {α : Type} (acc : Std.HashSet String) :
+    List (Aiur.Generic.Pattern α × Aiur.Generic.Expr α) → Std.HashSet String
+  | [] => acc
+  | (_, e) :: rest => collectConstructArmEnums (collectConstructEnums acc e) rest
+end
+
 /-- Coalesce cold pointer-only `Prog::D<d>` enum widths into the next wider active anchor
 ROM width by appending an unreachable `__rom_pad([Field; targetW - 1])` constructor.
 Eliminates ~10–13 cold `<ROM:w>` circuits (`~650–750 avg_v7` cols) without changing any
@@ -8076,8 +8109,10 @@ function body or any unboxed enum layout; soundness is preserved automatically b
 `__rom_pad` never appears in any constructor, pattern, table, or hint type. -/
 def coalesceColdRomEnums {α : Type} (fns : List (Aiur.Generic.Function α))
     (enums : List Aiur.Generic.EnumDecl) (profileRows : Std.HashMap String Nat)
-    (anchorRowThresh : Nat := 400000) : List Aiur.Generic.EnumDecl := Id.run do
+    (anchorPerShardThresh : Nat := 40000) : List Aiur.Generic.EnumDecl := Id.run do
   if profileRows.isEmpty || enums.isEmpty then return enums
+  let numShards := max 1 (profileRows.getD "IxVM::verify_claim" 1)
+  let anchorRowThresh := anchorPerShardThresh * numShards
   let mut enumMap : Std.HashMap String Aiur.Generic.EnumDecl := {}
   for e in enums do
     if !enumMap.contains e.name then
@@ -8093,15 +8128,14 @@ def coalesceColdRomEnums {α : Type} (fns : List (Aiur.Generic.Function α))
       (ptrs, unb) := collectTyPtrAndUnboxed false t (ptrs, unb)
     (ptrs, unb) := collectTyPtrAndUnboxed false f.result (ptrs, unb)
     (ptrs, unb) := collectExprPtrAndUnboxed f.body (ptrs, unb)
-  -- Estimate per-enum ROM activity by summing `profileRows` over functions mentioning the enum.
+  -- Estimate per-enum ROM allocation activity by summing `profileRows` ONLY over functions
+  -- whose bodies actually construct `e.name` (avoiding inflation from functions that merely
+  -- pass `&D<d>` pointers in their signatures or read existing ROM pointers).
   let mut enumScore : Std.HashMap String Nat := {}
   for f in fns do
     let r := profileRows.getD ("Prog::" ++ f.name) 0
     if r > 0 then
-      let mut refs : Std.HashSet String := {}
-      for (_, t) in f.params do refs := collectTyEnums refs t
-      refs := collectTyEnums refs f.result
-      refs := collectExprEnums refs f.body
+      let refs := collectConstructEnums {} f.body
       for nm in refs.toList do
         enumScore := enumScore.insert nm (enumScore.getD nm 0 + r)
   let fuel := enums.length + 2
