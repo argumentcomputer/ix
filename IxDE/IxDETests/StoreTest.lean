@@ -144,16 +144,16 @@ private def testJjStoreWorkflow : IO Unit := do
   check "cascadeRename rewrites 2 decls (helperA + entry)" (cnt == 2)
   check "dependentsOf computeA finds entry" (dependentsOf r12 cRen.commitId "computeA" == ["entry"])
 
-  -- Commit record binary encode/decode roundtrip (E9 0A 00 06 11)
-  let cBytes := encodeCommitRecord cRen
+  -- Commit record binary encode/decode roundtrip (E9 0A 00 06 11, checked P2-13)
+  let .ok cBytes := encodeCommitRecord cRen | throw (IO.userError "encodeCommitRecord failed")
   check "Commit binary record roundtrip" (decodeCommitRecord cBytes == some cRen)
   let mut badCommit := cBytes
   badCommit := badCommit.set! 10 (badCommit[10]! ^^^ 0x01)
   check "Commit binary record rejects 1-bit tamper" (decodeCommitRecord badCommit == none)
 
-  -- OpEntry binary encode/decode roundtrip (E9 0B 00 06 13)
+  -- OpEntry binary encode/decode roundtrip (E9 0B 00 06 13, checked P2-13)
   let some headOp := r12.oplog.head? | throw (IO.userError "empty oplog")
-  let opBytes := encodeOpEntry headOp
+  let .ok opBytes := encodeOpEntry headOp | throw (IO.userError "encodeOpEntry failed")
   check "OpEntry binary record roundtrip" (decodeOpEntry opBytes == some headOp)
 
   -- Undo restores `helperA` and removes `computeA`
@@ -179,13 +179,16 @@ private def testJjStoreWorkflow : IO Unit := do
     | throw (IO.userError "exportCommitModule failed")
   check "exportCommitModule returns all 4 resolved declarations" (exported.decls.length == 4)
 
-  -- P2-5: Enforce 64-byte Address width & pairwise LCA octopus 3-parent merge!
+  -- P2-5 / P2-13: Enforce 64-byte Address width on checked commit & opEntry encoders!
   let badShortAddr : Address := ⟨ByteArray.mk #[0x01, 0x02]⟩
-  check "P2-5: newCommitOp / editCommitOp / setBookmarkOp reject non-64-byte addresses"
+  check "P2-5/P2-13: newCommitOp / editCommitOp / setBookmarkOp / encodeCommitRecord / encodeOpEntry reject non-64-byte addresses"
     (!(newCommitOp r15 "default" [badShortAddr] "bad").isOk &&
      !(editCommitOp r15 "default" badShortAddr).isOk &&
      !(setBookmarkOp r15 "badbm" badShortAddr).isOk &&
-     !(encodeCommitRecordChecked { cRen with treeHash := badShortAddr }).isOk)
+     !(encodeCommitRecordChecked { cRen with treeHash := badShortAddr }).isOk &&
+     !(encodeCommitRecord { cRen with treeHash := badShortAddr }).isOk &&
+     !(encodeOpEntryChecked { headOp with opId := badShortAddr }).isOk &&
+     !(encodeOpEntry { headOp with opId := badShortAddr }).isOk)
 
   -- Octopus 3-parent merge test: root -> mid (adds `midFn`) -> p1 (adds `p1Fn`), p2 (adds `p2Fn`),
   -- and root -> p3 (adds `p3Fn`). Pairwise LCA between {p1, p2} and p3 MUST be `root` (NOT `mid`),

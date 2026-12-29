@@ -392,20 +392,30 @@ private def concatByteArrays (chunks : Array ByteArray) : ByteArray := Id.run do
     out := out ++ c
   return out
 
-private def readHandleAllAux (h : IO.FS.Handle) (acc : Array ByteArray) :
-    Nat → IO (Array ByteArray)
-  | 0 => pure acc
+/-- Default maximum stdout byte cap for binary `git` pipe reads (`128 MiB`, `P2-3`). -/
+def DEFAULT_MAX_PIPE_BYTES : Nat := 128 * 1024 * 1024
+
+private def readHandleAllAux (h : IO.FS.Handle) (maxBytes soFar : Nat) (acc : Array ByteArray) :
+    Nat → IO (Except GitError (Array ByteArray))
+  | 0 => return .error (.ioError s!"pipe read fuel exhausted before EOF ({soFar} bytes read)")
   | fuel + 1 => do
     let chunk ← h.read 65536
     if chunk.isEmpty then
-      pure acc
+      return .ok acc
     else
-      readHandleAllAux h (acc.push chunk) fuel
+      let nextTotal := soFar + chunk.size
+      if nextTotal > maxBytes then
+        return .error (.ioError s!"pipe output exceeded maxBytes cap ({nextTotal} > {maxBytes})")
+      readHandleAllAux h maxBytes nextTotal (acc.push chunk) fuel
 
-/-- Total binary read-to-EOF from an `IO.FS.Handle` (up to 64 GiB across 64 KiB chunks). -/
-def readHandleAll (h : IO.FS.Handle) : IO ByteArray := do
-  let chunks ← readHandleAllAux h #[] 1048576
-  return concatByteArrays chunks
+/-- Total bounded binary read-to-EOF from an `IO.FS.Handle` (`P2-3`: fails closed on
+    `maxBytes` or fuel exhaustion instead of silently truncating!). -/
+def readHandleAll (h : IO.FS.Handle) (maxBytes : Nat := DEFAULT_MAX_PIPE_BYTES) :
+    IO (Except GitError ByteArray) := do
+  let fuel := (maxBytes / 65536) + 4096
+  match ← readHandleAllAux h maxBytes 0 #[] fuel with
+  | .error e => return .error e
+  | .ok chunks => return .ok (concatByteArrays chunks)
 
 private def writeAndCloseStdin (stdin : IO.FS.Handle) (data : ByteArray) : IO Unit := do
   if !data.isEmpty then
@@ -427,10 +437,13 @@ def runGitText (args : Array String) (cwd? : Option System.FilePath := none)
       return .ok out.stdout
 
 /-- Execute `git` with direct `argv`, raw `ByteArray` stdin, and raw `ByteArray` stdout
-    (NEVER roundtrips binary data through UTF-8 `String`!). -/
+    (NEVER roundtrips binary data through UTF-8 `String`!).
+    Drains stdout and stderr CONCURRENTLY with writing stdin (`P2-3`: prevents pipe deadlock
+    when `stdinData > 64 KiB` and `git` emits early stdout/stderr!) and enforces `maxStdoutBytes`. -/
 def runGitBinary (args : Array String) (stdinData : ByteArray)
     (cwd? : Option System.FilePath := none)
-    (env : Array (String × Option String) := #[]) : IO (Except GitError ByteArray) := do
+    (env : Array (String × Option String) := #[])
+    (maxStdoutBytes : Nat := DEFAULT_MAX_PIPE_BYTES) : IO (Except GitError ByteArray) := do
   match validateArgsNoNul args with
   | .error e => return .error e
   | .ok () =>
@@ -445,18 +458,27 @@ def runGitBinary (args : Array String) (stdinData : ByteArray)
         stderr := .piped
       }
       let (stdin, child) ← child.takeStdin
-      writeAndCloseStdin stdin stdinData
-      let stdoutBytes ← readHandleAll child.stdout
-      let stderrStr ← child.stderr.readToEnd
+      let stdoutTask ← IO.asTask (prio := .dedicated) (readHandleAll child.stdout maxStdoutBytes)
+      let stderrTask ← IO.asTask (prio := .dedicated) child.stderr.readToEnd
+      -- Write & drop stdin handle (ignore EPIPE here so real git stderr/exitCode surfaces cleanly!)
+      let writeRes ← (writeAndCloseStdin stdin stdinData).toBaseIO
+      let stdoutRes ← match ← IO.wait stdoutTask with
+        | .ok r => pure r
+        | .error e => pure (.error (.ioError s!"reading git stdout: {e}"))
+      let stderrStr ← match ← IO.wait stderrTask with
+        | .ok s => pure s
+        | .error _ => pure ""
       let exitCode ← child.wait
-      pure (exitCode, stdoutBytes, stderrStr)).toBaseIO
+      pure (exitCode, stdoutRes, stderrStr, writeRes)).toBaseIO
     match res with
     | .error e => return .error (.ioError s!"running git binary pipe: {e}")
-    | .ok (exitCode, stdoutBytes, stderrStr) =>
+    | .ok (exitCode, stdoutRes, stderrStr, writeRes) =>
       if exitCode != 0 then
         let cmdLabel := "git " ++ " ".intercalate args.toList
         return .error (.gitCommandFailed cmdLabel exitCode stderrStr.trimAscii.toString)
-      return .ok stdoutBytes
+      match writeRes with
+      | .error e => return .error (.ioError s!"writing git stdin: {e}")
+      | .ok () => return stdoutRes
 
 private def resolvePathRelativeTo (base : System.FilePath) (raw : String) : System.FilePath :=
   let p := System.FilePath.mk raw
@@ -494,29 +516,34 @@ def openRepo (path : System.FilePath) : IO (Except GitError GitRepo) := do
       return .error (.corruptRepository s!"unexpected `git rev-parse` output: {stdout}")
 
 /-- Initialize a new Git repository (defaulting to `--object-format=sha256 --ref-format=reftable`)
-    and write canonical `.gitattributes` when non-bare. -/
+    and write canonical `.gitattributes` when non-bare. Passes `--` before `path` (`P2-1`) and
+    validates against embedded NUL bytes. -/
 def initRepo (path : System.FilePath) (objectFormat : GitObjectFormat := .sha256)
     (refFormat : RefFormat := .reftable) (bare : Bool := false) :
     IO (Except GitError GitRepo) := do
-  match ← (IO.FS.createDirAll path).toBaseIO with
-  | .error e => return .error (.ioError s!"creating repo dir {path}: {e}")
+  match validateNoNul "repo path" path.toString with
+  | .error e => return .error e
   | .ok () =>
-    let mut args : Array String := #[
-      "init", "--quiet",
-      s!"--object-format={objectFormat.asGitArg}",
-      s!"--ref-format={refFormat.asGitArg}"
-    ]
-    if bare then
-      args := args.push "--bare"
-    args := args.push path.toString
-    match ← runGitText args with
-    | .error e => return .error e
-    | .ok _ =>
-      if !bare then
-        match ← ensureGitattributes path with
-        | .error e => return .error e
-        | .ok () => pure ()
-      openRepo path
+    match ← (IO.FS.createDirAll path).toBaseIO with
+    | .error e => return .error (.ioError s!"creating repo dir {path}: {e}")
+    | .ok () =>
+      let mut args : Array String := #[
+        "init", "--quiet",
+        s!"--object-format={objectFormat.asGitArg}",
+        s!"--ref-format={refFormat.asGitArg}"
+      ]
+      if bare then
+        args := args.push "--bare"
+      args := args.push "--"
+      args := args.push path.toString
+      match ← runGitText args with
+      | .error e => return .error e
+      | .ok _ =>
+        if !bare then
+          match ← ensureGitattributes path with
+          | .error e => return .error e
+          | .ok () => pure ()
+        openRepo path
 
 /-- Run `git fsck --full --strict` against `repo`, failing closed on any integrity error. -/
 def fsck (repo : GitRepo) : IO (Except GitError Unit) := do
@@ -582,13 +609,19 @@ private def findByteFrom (bs : ByteArray) (target : UInt8) (start : Nat) : Optio
   termination_by bs.size - i
   go start
 
-/-- Read a single Git object `(type, rawBytes)` via `git cat-file --batch` (100% binary-safe). -/
-def catFileBatchOne (repo : GitRepo) (oid : GitOid) : IO (Except GitError (String × ByteArray)) := do
+/-- Read a single Git object `(type, rawBytes)` via `git cat-file --batch` (100% binary-safe),
+    enforcing optional `maxBytes?` ceiling during pipe read AND header validation (`P2-3`). -/
+def catFileBatchOne (repo : GitRepo) (oid : GitOid) (maxBytes? : Option Nat := none) :
+    IO (Except GitError (String × ByteArray)) := do
   match checkOidFormat repo oid with
   | .error e => return .error e
   | .ok () =>
     let req := (oid.toHex ++ "\n").toUTF8
-    match ← runGitBinary #["--git-dir", repo.commonDir.toString, "cat-file", "--batch"] req with
+    let pipeCap := match maxBytes? with
+      | some cap => cap + 512
+      | none => DEFAULT_MAX_PIPE_BYTES
+    match ← runGitBinary #["--git-dir", repo.commonDir.toString, "cat-file", "--batch"] req
+        none #[] pipeCap with
     | .error e => return .error e
     | .ok raw =>
       let some nlIdx := findByteFrom raw 0x0A 0
@@ -605,6 +638,10 @@ def catFileBatchOne (repo : GitRepo) (oid : GitOid) : IO (Except GitError (Strin
           return .error (.corruptRepository s!"`cat-file --batch` OID mismatch: expected {oid.toHex}, got {gotOid}")
         let some expectedSize := sizeStr.toNat?
           | return .error (.corruptRepository s!"invalid `cat-file --batch` size '{sizeStr}'")
+        if let some cap := maxBytes? then
+          if expectedSize > cap then
+            return .error (.corruptRepository
+              s!"Git object {oid.toHex} size {expectedSize} exceeds maxBytes cap {cap}")
         let bodyStart := nlIdx + 1
         let bodyEnd := bodyStart + expectedSize
         if bodyEnd + 1 != raw.size then
@@ -616,9 +653,11 @@ def catFileBatchOne (repo : GitRepo) (oid : GitOid) : IO (Except GitError (Strin
       | _ =>
         return .error (.corruptRepository s!"unrecognized `cat-file --batch` header: '{hdrStr}'")
 
-/-- Read raw binary blob bytes from Git's ODB via `cat-file --batch` (NEVER UTF-8 roundtripped). -/
-def readBlob (repo : GitRepo) (oid : GitOid) : IO (Except GitError ByteArray) := do
-  match ← catFileBatchOne repo oid with
+/-- Read raw binary blob bytes from Git's ODB via `cat-file --batch` (NEVER UTF-8 roundtripped),
+    with optional `maxBytes?` ceiling enforced fail-closed (`P2-3`). -/
+def readBlob (repo : GitRepo) (oid : GitOid) (maxBytes? : Option Nat := none) :
+    IO (Except GitError ByteArray) := do
+  match ← catFileBatchOne repo oid maxBytes? with
   | .error e => return .error e
   | .ok (objType, bytes) =>
     if objType != "blob" then
@@ -696,8 +735,10 @@ def upsertTreeEntry (entries : List TreeEntry) (entry : TreeEntry) : List TreeEn
 def findTreeEntry (entries : List TreeEntry) (name : String) : Option TreeEntry :=
   entries.find? (fun e => e.name == name)
 
-/-- Read a blob at a nested relative path `parts` under `rootTree` (binary-safe). -/
-def readTreePathBlob (repo : GitRepo) (rootTree : GitOid) (parts : List String) :
+/-- Read a blob at a nested relative path `parts` under `rootTree` (binary-safe), enforcing
+    optional `maxBytes?` pre-read size cap (`blobSize` + bounded `readBlob`, `P2-13`). -/
+def readTreePathBlob (repo : GitRepo) (rootTree : GitOid) (parts : List String)
+    (maxBytes? : Option Nat := none) :
     IO (Except GitError (Option (GitOid × ByteArray))) := do
   let rec walk (curTree : GitOid) : List String → IO (Except GitError (Option (GitOid × ByteArray)))
     | [] => return .ok none
@@ -710,7 +751,14 @@ def readTreePathBlob (repo : GitRepo) (rootTree : GitOid) (parts : List String) 
         | some e =>
           if e.mode != .blob && e.mode != .blobExec then
             return .error (.corruptRepository s!"expected blob at '{leaf}'")
-          match ← readBlob repo e.oid with
+          if let some cap := maxBytes? then
+            match ← blobSize repo e.oid with
+            | .error err => return .error err
+            | .ok sz =>
+              if sz > cap then
+                return .error (.corruptRepository
+                  s!"blob at '{leaf}' ({sz} bytes) exceeds maxBytes cap ({cap})")
+          match ← readBlob repo e.oid maxBytes? with
           | .error err => return .error err
           | .ok bs => return .ok (some (e.oid, bs))
     | dir :: rest => do
@@ -832,6 +880,8 @@ def readCommit (repo : GitRepo) (oid : GitOid) : IO (Except GitError CommitInfo)
     let mut commitTime : Int := 0
     for line in headerPart.splitOn "\n" do
       if line.startsWith "tree " then
+        if tree?.isSome then
+          return .error (.corruptRepository s!"commit {oid.toHex} has duplicate `tree` header")
         let hex := (line.toSlice.drop 5).toString.trimAscii.toString
         match GitOid.fromHexForFormat hex repo.objectFormat with
         | .ok t => tree? := some t
@@ -850,9 +900,10 @@ def readCommit (repo : GitRepo) (oid : GitOid) : IO (Except GitError CommitInfo)
 
 /-! ## 8. Ref Plumbing (`for-each-ref`, `rev-parse`, Atomic CAS `update-ref --stdin`) -/
 
-/-- List all refs matching `prefix` sorted lexically via `git for-each-ref`. -/
-def listRefs (repo : GitRepo) (prefix_ : String := "refs/") :
-    IO (Except GitError (List (String × GitOid))) := do
+/-- List refs matching `prefix` sorted lexically via `git for-each-ref`, failing closed on
+    malformed lines (`P2-3`) and optionally rejecting symbolic refs (`P2-2`). -/
+def listRefsChecked (repo : GitRepo) (prefix_ : String := "refs/")
+    (rejectSymrefs : Bool := false) : IO (Except GitError (List (String × GitOid))) := do
   match validateNoNul "ref prefix" prefix_ with
   | .error e => return .error e
   | .ok () =>
@@ -861,7 +912,7 @@ def listRefs (repo : GitRepo) (prefix_ : String := "refs/") :
     let mut args : Array String := #[
       "--git-dir", repo.commonDir.toString,
       "for-each-ref",
-      "--format=%(refname) %(objectname)"
+      "--format=%(refname)%09%(objectname)%09%(symref)"
     ]
     let trimmed :=
       if prefix_.endsWith "/" then (prefix_.toSlice.dropEnd 1).toString else prefix_
@@ -873,28 +924,42 @@ def listRefs (repo : GitRepo) (prefix_ : String := "refs/") :
       let mut out : List (String × GitOid) := []
       for line in stdout.splitOn "\n" do
         if !line.isEmpty then
-          match line.splitOn " " with
-          | [refName, hex] =>
+          match line.splitOn "\t" with
+          | [refName, hex, symref] =>
             if refName.startsWith prefix_ then
-              match GitOid.fromHexForFormat hex repo.objectFormat with
-              | .ok oid => out := out ++ [(refName, oid)]
-              | .error e => return .error e
-          | _ => pure ()
+              if !symref.isEmpty then
+                if rejectSymrefs then
+                  return .error (.invalidRefName refName
+                    s!"symbolic ref forbidden (points to '{symref}')")
+                else
+                  pure ()
+              else
+                match GitOid.fromHexForFormat hex repo.objectFormat with
+                | .ok oid => out := out ++ [(refName, oid)]
+                | .error e => return .error e
+          | _ =>
+            return .error (.corruptRepository s!"malformed `git for-each-ref` line: '{line}'")
       return .ok out
 
-/-- Read the exact direct OID target of `refName`, or `none` if absent. -/
+/-- List all direct (non-symbolic) refs matching `prefix` sorted lexically via `git for-each-ref`. -/
+def listRefs (repo : GitRepo) (prefix_ : String := "refs/") :
+    IO (Except GitError (List (String × GitOid))) :=
+  listRefsChecked repo prefix_ false
+
+/-- Read the exact direct OID target of `refName`, or `none` if absent.
+    Fails closed if `refName` is a symbolic ref (`P2-2`)! -/
 def readRef (repo : GitRepo) (refName : String) : IO (Except GitError (Option GitOid)) := do
   match validateRefName refName with
   | .error e => return .error e
   | .ok () =>
-    match ← listRefs repo refName with
+    match ← listRefsChecked repo refName true with
     | .error e => return .error e
     | .ok pairs =>
       match pairs.find? (fun p => p.1 == refName) with
       | some (_, oid) => return .ok (some oid)
       | none => return .ok none
 
-/-- Resolve an arbitrary Git revision string via `git rev-parse --verify --quiet`. -/
+/-- Resolve an arbitrary Git revision string via `git rev-parse --verify --quiet --end-of-options` (`P2-3`). -/
 def revParse (repo : GitRepo) (rev : String) : IO (Except GitError (Option GitOid)) := do
   match validateNoNul "rev" rev with
   | .error e => return .error e
@@ -903,7 +968,7 @@ def revParse (repo : GitRepo) (rev : String) : IO (Except GitError (Option GitOi
       return .error (.invalidIdentifier "rev" rev "revision cannot start with `-`")
     match ← (IO.Process.output {
       cmd := "git"
-      args := #["--git-dir", repo.commonDir.toString, "rev-parse", "--verify", "--quiet", rev]
+      args := #["--git-dir", repo.commonDir.toString, "rev-parse", "--verify", "--quiet", "--end-of-options", rev]
     }).toBaseIO with
     | .error e => return .error (.ioError s!"running `git rev-parse`: {e}")
     | .ok out =>
@@ -914,9 +979,9 @@ def revParse (repo : GitRepo) (rev : String) : IO (Except GitError (Option GitOi
       | .ok oid => return .ok (some oid)
       | .error e => return .error e
 
-/-- Atomically compare-and-swap a batch of refs via `git update-ref --stdin`
-    (`start` / `update` / `delete` / `verify` / `prepare` / `commit`), detecting
-    stale `oldoid` mismatches fail-closed and returning typed `GitError.refConflict`. -/
+/-- Atomically compare-and-swap a batch of refs via `git update-ref --no-deref --stdin` (`P2-2`)
+    (`start` / `update` / `delete` / `verify` / `prepare` / `commit`), refusing symbolic-ref
+    dereferencing and detecting stale `oldoid` mismatches fail-closed with `GitError.refConflict`. -/
 def casBatch (repo : GitRepo) (updates : List RefUpdate) : IO (Except GitError Unit) := do
   if updates.isEmpty then
     return .ok ()
@@ -956,7 +1021,7 @@ def casBatch (repo : GitRepo) (updates : List RefUpdate) : IO (Except GitError U
   let args : Array String := #[
     "--git-dir", repo.commonDir.toString,
     "-c", "core.filesRefLockTimeout=5000",
-    "update-ref", "--stdin"
+    "update-ref", "--no-deref", "--stdin"
   ]
   match ← runGitBinary args script.toUTF8 with
   | .ok _ => return .ok ()

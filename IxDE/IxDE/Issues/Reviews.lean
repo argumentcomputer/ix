@@ -118,15 +118,38 @@ def beq (a b : ReviewRecord) : Bool :=
 
 instance : BEq ReviewRecord := ⟨ReviewRecord.beq⟩
 
+/-- Extract production `PqSigAlg`, wire `payloadOffset`, and exact canonical payload byte length
+    via `Ix.TagRegistry.peekHeader` (`P1-19`, `P2-9`). -/
+def extractPqSigHeaderInfo? (sigBytes : ByteArray) : Option (PqSigAlg × Nat × Nat) :=
+  match Ix.TagRegistry.peekHeader sigBytes (allowTestOnly := false) with
+  | .ok h =>
+    match h.tag with
+    | .slhDsaBlake2b256s => some (.slhDsaBlake2b256s, h.payloadOffset, 29792)
+    | .slhDsaShake256s   => some (.slhDsaShake256s, h.payloadOffset, 29792)
+    | .mlDsa87CoSig      => some (.mlDsa87CoSig, h.payloadOffset, 4627)
+    | _                  => none
+  | .error _ => none
+
+/-- True iff `sigBytes` carries a production `F9 20/21/22` PQ signature header AND exact
+    canonical payload length (`29792` B for `F9 20`/`F9 21`, `4627` B for `F9 22`, zero trailing
+    garbage bytes, `P2-9`). -/
+def isExactPqSignatureEnvelope (sigBytes : ByteArray) : Bool :=
+  if !isPqSignatureHeader sigBytes then false
+  else
+    match extractPqSigHeaderInfo? sigBytes with
+    | some (_, payloadOffset, exactPayloadLen) =>
+      sigBytes.size == payloadOffset + exactPayloadLen
+    | none => false
+
 /-- Encode `ReviewRecord` into canonical binary `E9 1A` (`reviewRecord`) bytes (ZERO JSON).
-    Fails closed if `pqSignature` does not begin with a production `F9 20/21/22` header! -/
+    Fails closed if `pqSignature` does not carry an exact-length production `F9 20/21/22` envelope (`P2-9`)! -/
 def encodeCanonical (r : ReviewRecord)
     (ver : Ix.IxVersion := Ix.IxVersion.current) : Except String ByteArray :=
   let sigOk : Bool := match r.pqSignature with
     | none => true
-    | some sig => isPqSignatureHeader sig
+    | some sig => isExactPqSignatureEnvelope sig
   if !sigOk then
-    .error "reviewRecord: pqSignature must start with production F9 20/21/22 header"
+    .error "reviewRecord: pqSignature must carry exact-length production F9 20/21/22 envelope"
   else
     let bs : List UInt8 :=
       encGitTagHeader .reviewRecord ver ++
@@ -158,8 +181,8 @@ def decodeCanonical (bytes : ByteArray) : Except String ReviewRecord := do
     return ({ lamportTs, reviewer, targetLane, baseRev, candidateRev,
               verdict, summary, milestoneProofAddr, pqSignature }, r9))
   if let some sig := rec_.pqSignature then
-    if !isPqSignatureHeader sig then
-      throw "reviewRecord: decoded pqSignature has invalid or non-production PQ tag"
+    if !isExactPqSignatureEnvelope sig then
+      throw "reviewRecord: decoded pqSignature has invalid tag or non-canonical byte length"
   return rec_
 
 /-- Canonical `64 B` `B2M16` content address of this `ReviewRecord`. -/
@@ -182,33 +205,21 @@ def signingDigest (r : ReviewRecord) : Address :=
     encOpt encAddr64 r.milestoneProofAddr
   Address.b2m16Pure (ByteArray.mk payload.toArray)
 
-/-- Extract production `PqSigAlg`, wire `payloadOffset`, and canonical minimum payload byte length
-    via `Ix.TagRegistry.peekHeader` (`P1-19` & `P2-9`). -/
-def extractPqSigHeaderInfo? (sigBytes : ByteArray) : Option (PqSigAlg × Nat × Nat) :=
-  match Ix.TagRegistry.peekHeader sigBytes (allowTestOnly := false) with
-  | .ok h =>
-    match h.tag with
-    | .slhDsaBlake2b256s => some (.slhDsaBlake2b256s, h.payloadOffset, 29792)
-    | .slhDsaShake256s   => some (.slhDsaShake256s, h.payloadOffset, 29792)
-    | .mlDsa87CoSig      => some (.mlDsa87CoSig, h.payloadOffset, 4627)
-    | _                  => none
-  | .error _ => none
-
 /-- Extract production `PqSigAlg` from a `pqSignature` wire payload (`F9 20/21/22`). -/
 def extractPqSigAlg? (sigBytes : ByteArray) : Option PqSigAlg :=
   (extractPqSigHeaderInfo? sigBytes).map Prod.fst
 
 /-- Verify a `ReviewRecord`'s PQ signature fail-closed using `verifyPq` against `reviewerKeyAddr`:
-    uses `TagRegistry.peekHeader`'s `payloadOffset` and enforces minimum canonical PQ signature
-    byte lengths (`29792` B for `F9 20`/`F9 21`, `4627` B for `F9 22`) (`P1-19`). -/
+    uses `TagRegistry.peekHeader`'s `payloadOffset` and enforces EXACT canonical PQ signature
+    byte length (`29792` B for `F9 20`/`F9 21`, `4627` B for `F9 22`, zero trailing bytes, `P2-9`). -/
 def verifyPqSignature (verifyPq : PqVerifier) (reviewerKeyAddr : Address)
     (r : ReviewRecord) : Except String Unit := do
   let some sig := r.pqSignature
     | throw "reviewRecord: missing PQ signature"
-  let some (alg, payloadOffset, minPayloadLen) := extractPqSigHeaderInfo? sig
+  let some (alg, payloadOffset, exactPayloadLen) := extractPqSigHeaderInfo? sig
     | throw "reviewRecord: pqSignature does not carry production F9 20/21/22 header"
-  if sig.size < payloadOffset + minPayloadLen then
-    throw s!"reviewRecord: PQ signature payload truncated ({sig.size - payloadOffset} < {minPayloadLen} bytes)"
+  if sig.size != payloadOffset + exactPayloadLen then
+    throw s!"reviewRecord: PQ signature payload length mismatch ({sig.size - payloadOffset} != {exactPayloadLen} bytes)"
   let rawSig := sig.extract payloadOffset sig.size
   if !verifyPq alg reviewerKeyAddr r.signingDigest rawSig then
     throw "reviewRecord: PQ signature verification failed"
@@ -316,19 +327,110 @@ def classifySemanticMerge (base left right : List SemTreeEntry) : SemanticMergeC
     else
       .disjoint
 
-/-- Canonicalize a list of mutual declarations by replacing every internal mutual declaration name
-    consistently with positional placeholders `_mut_0`, `_mut_1`, ... across all bodies AND erasing
-    top-level declaration names (`P1-19`: α/rename-invariant hashing for `.mutual` blocks!). -/
+private def lookupRenameMany (renames : List (String × String)) (s : String) : String :=
+  match renames.find? (fun p => p.1 == s) with
+  | some (_, dst) => dst
+  | none => s
+
+private def renamePreRefMany (renames : List (String × String)) : IxDE.PreIxon.PreRef → IxDE.PreIxon.PreRef
+  | .name s => .name (lookupRenameMany renames s)
+  | .hash h => .hash h
+
+mutual
+  private def renameOptExprMany (renames : List (String × String)) :
+      Option IxDE.PreIxon.PreExpr → Option IxDE.PreIxon.PreExpr
+    | none => none
+    | some e => some (renamePreExprMany renames e)
+
+  private def renameBinderMany (renames : List (String × String)) :
+      IxDE.PreIxon.PreBinder → IxDE.PreIxon.PreBinder
+    | .mk nm bi ty? => .mk nm bi (renameOptExprMany renames ty?)
+
+  private def renameBindersMany (renames : List (String × String)) :
+      List IxDE.PreIxon.PreBinder → List IxDE.PreIxon.PreBinder
+    | [] => []
+    | b :: rest => renameBinderMany renames b :: renameBindersMany renames rest
+
+  private def renamePreArgsMany (renames : List (String × String)) :
+      List IxDE.PreIxon.PreArg → List IxDE.PreIxon.PreArg
+    | [] => []
+    | .mk k e :: rest => .mk k (renamePreExprMany renames e) :: renamePreArgsMany renames rest
+
+  private def renameFormArgMany (renames : List (String × String)) :
+      IxDE.PreIxon.FormArg → IxDE.PreIxon.FormArg
+    | .expr e => .expr (renamePreExprMany renames e)
+    | .bind bs b => .bind (renameBindersMany renames bs) (renameFormArgMany renames b)
+    | .seq xs => .seq (renameFormArgsMany renames xs)
+    | .kv k v => .kv k (renameFormArgMany renames v)
+    | .tag s => .tag (lookupRenameMany renames s)
+
+  private def renameFormArgsMany (renames : List (String × String)) :
+      List IxDE.PreIxon.FormArg → List IxDE.PreIxon.FormArg
+    | [] => []
+    | a :: rest => renameFormArgMany renames a :: renameFormArgsMany renames rest
+
+  private def renamePreExprMany (renames : List (String × String)) :
+      IxDE.PreIxon.PreExpr → IxDE.PreIxon.PreExpr
+    | .var i => .var i
+    | .ref r us => .ref (renamePreRefMany renames r) us
+    | .sort l => .sort l
+    | .lit v => .lit v
+    | .hole h => .hole h
+    | .app atF fn args =>
+      .app atF (renamePreExprMany renames fn) (renamePreArgsMany renames args)
+    | .lam bs body =>
+      .lam (renameBindersMany renames bs) (renamePreExprMany renames body)
+    | .pi bs ret =>
+      .pi (renameBindersMany renames bs) (renamePreExprMany renames ret)
+    | .letE b val body =>
+      .letE (renameBinderMany renames b)
+        (renamePreExprMany renames val) (renamePreExprMany renames body)
+    | .ann e ty => .ann (renamePreExprMany renames e) (renamePreExprMany renames ty)
+    | .proj e f => .proj (renamePreExprMany renames e) f
+    | .form h args => .form (renamePreRefMany renames h) (renameFormArgsMany renames args)
+end
+
+private def renamePreCtorsMany (renames : List (String × String)) :
+    List IxDE.PreIxon.PreCtor → List IxDE.PreIxon.PreCtor
+  | [] => []
+  | c :: rest =>
+    { name := c.name
+      binders := renameBindersMany renames c.binders
+      retTy? := renameOptExprMany renames c.retTy? } ::
+    renamePreCtorsMany renames rest
+
+mutual
+  /-- Simultaneous single-pass substitution of `renames` across a `PreDecl` (`P2-9`: eliminates
+      sequential-rename capture/collision when a mutual member is already named `_mut_k`!). -/
+  private def renamePreDeclMany (renames : List (String × String)) :
+      IxDE.PreIxon.PreDecl → IxDE.PreIxon.PreDecl
+    | .defn k nm us bs rt? bd attrs =>
+      .defn k (lookupRenameMany renames nm) us (renameBindersMany renames bs)
+        (renameOptExprMany renames rt?) (renamePreExprMany renames bd) attrs
+    | .axio nm us bs rt attrs =>
+      .axio (lookupRenameMany renames nm) us (renameBindersMany renames bs)
+        (renamePreExprMany renames rt) attrs
+    | .induct k nm us ps rt? cs attrs =>
+      .induct k (lookupRenameMany renames nm) us (renameBindersMany renames ps)
+        (renameOptExprMany renames rt?) (renamePreCtorsMany renames cs) attrs
+    | .mutual ds => .mutual (renamePreDeclsMany renames ds)
+
+  private def renamePreDeclsMany (renames : List (String × String)) :
+      List IxDE.PreIxon.PreDecl → List IxDE.PreIxon.PreDecl
+    | [] => []
+    | d :: rest => renamePreDeclMany renames d :: renamePreDeclsMany renames rest
+end
+
+/-- Canonicalize a list of mutual declarations via SIMULTANEOUS single-pass substitution of every
+    internal mutual declaration name to positional placeholders `_mut_0`, `_mut_1`, ... AND erasing
+    top-level declaration names (`P1-19`, `P2-9`: capture-free even if members are named `_mut_k`!). -/
 private def canonicalizeMutualDecls (ds : List IxDE.PreIxon.PreDecl) : List IxDE.PreIxon.PreDecl :=
   let indexed := ds.zipIdx
   let renames : List (String × String) := indexed.filterMap fun (d, i) =>
     let nm := IxDE.PreIxon.preDeclName d
     if nm.isEmpty then none else some (nm, s!"_mut_{i}")
-  let applyRenames (d : IxDE.PreIxon.PreDecl) : IxDE.PreIxon.PreDecl :=
-    renames.foldl (fun acc (oldNm, canonNm) =>
-      IxDE.PreIxon.renamePreDecl oldNm canonNm true acc) d
   ds.map fun d =>
-    match applyRenames d with
+    match renamePreDeclMany renames d with
     | .defn k _ us bs rt bd attrs => .defn k "" us bs rt bd attrs
     | .axio _ us bs rt attrs => .axio "" us bs rt attrs
     | .induct k _ us ps rt cs attrs => .induct k "" us ps rt cs attrs
@@ -546,7 +648,7 @@ theorem classifySemanticMerge_conflict_iff (base left right : List SemTreeEntry)
 theorem reviewRecord_rejects_legacy_akita_sig (r : ReviewRecord) (payload : List UInt8)
     (hsig : r.pqSignature = some (ByteArray.mk ([0xF9, 0x11, 0x00, 0x06] ++ payload).toArray)) :
     (r.encodeCanonical).isOk = false := by
-  unfold ReviewRecord.encodeCanonical
+  unfold ReviewRecord.encodeCanonical ReviewRecord.isExactPqSignatureEnvelope
   rw [hsig]
   dsimp only
   rw [isPqSignatureHeader_rejects_legacyAkita payload]

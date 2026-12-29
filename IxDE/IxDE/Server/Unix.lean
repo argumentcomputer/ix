@@ -19,9 +19,16 @@ namespace IxDE.Server.Unix
 /-- Default maximum binary RPC frame size: 16 MiB (read incrementally from <= 64 KiB). -/
 def defaultMaxFrameBytes : UInt32 := 16 * 1024 * 1024
 
-/-- Bind and listen on an `AF_UNIX` socket path with strict `0o600` owner-only permissions. -/
+/-- Bind and listen on an `AF_UNIX` socket path inside a verified owner-only `0700` parent
+    directory (opened via `O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC`, `fstat(dirfd)` verified,
+    ZERO process-wide `umask()` mutation, `0o600` socket permissions). -/
 @[extern "ixde_unix_listen"]
 opaque listen (path : @& String) : IO UInt32
+
+/-- Atomically create (if absent) or harden (if owned by euid) a non-symlink `0700` private
+    directory via `O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC` + `fstat` + `fchmod(dirfd, 0700)`. -/
+@[extern "ixde_unix_ensure_private_dir"]
+opaque ensurePrivateDir (path : @& String) : IO Unit
 
 /-- Accept one client connection on a listening `AF_UNIX` socket FD. -/
 @[extern "ixde_unix_accept"]
@@ -81,6 +88,20 @@ opaque setSocketTimeout (fd : UInt32) (timeoutMs : UInt32) : IO Unit
     mode `0600`, followed by `fsync`), refusing symlinks and pre-existing files fail-closed. -/
 @[extern "ixde_unix_write_file_excl"]
 opaque writeFileExcl (path : @& String) (bytes : @& ByteArray) : IO Unit
+
+/-- Read exact `[offset, offset + len)` bytes from a regular file using `pread` with
+    `O_RDONLY | O_NOFOLLOW | O_CLOEXEC | O_NONBLOCK` and `fstat` `S_ISREG` + exact/max size checks.
+    Pass `expectedTotalSize = 0xFFFFFFFFFFFFFFFF` to disable exact total-size matching,
+    and `maxTotalSize = 0` to disable the extra ceiling. -/
+@[extern "ixde_unix_read_file_range_strict"]
+opaque readFileRangeStrict (path : @& String) (offset len expectedTotalSize maxTotalSize : UInt64) :
+    IO ByteArray
+
+/-- Read an entire regular file strictly (`O_RDONLY | O_NOFOLLOW | O_CLOEXEC | O_NONBLOCK`,
+    `fstat` `S_ISREG`, exact `expectedTotalSize` when `≠ 0xFFFFFFFFFFFFFFFF`, and `maxTotalSize`
+    ceiling when `> 0`) via `pread`. -/
+@[extern "ixde_unix_read_file_strict"]
+opaque readFileStrict (path : @& String) (expectedTotalSize maxTotalSize : UInt64) : IO ByteArray
 
 /-- Read exact `count` cryptographically secure random bytes from OS CSPRNG (`/dev/urandom`). -/
 @[extern "ixde_unix_csprng_bytes"]

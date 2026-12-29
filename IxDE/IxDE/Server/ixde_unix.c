@@ -3,6 +3,8 @@
 #include <lean/lean.h>
 #include <errno.h>
 #include <fcntl.h>
+#include <limits.h>
+#include <poll.h>
 #include <signal.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -17,18 +19,21 @@
 #include <unistd.h>
 
 /*
- * Hardened POSIX transport, CSPRNG & crash-recovery shim for `IxDE.Server.Unix`:
+ * Hardened POSIX transport, CSPRNG, strict-regular-file I/O & crash-recovery shim for `IxDE.Server.Unix`:
  * - Embedded-NUL validation on every Lean String path argument (no silent truncation)
  * - SOCK_CLOEXEC / O_CLOEXEC / O_NOFOLLOW across all descriptors
- * - AF_UNIX SOCK_STREAM listener bound under umask(0177) (atomic 0o600, no chmod TOCTOU)
- *   with pre-unlink S_ISSOCK verification (refuses to unlink regular files or symlinks)
- * - SO_RCVTIMEO / SO_SNDTIMEO enforcement on accepted & connected sockets
- * - Incremental read-buffer growth (initial cap <= 64 KiB, growing only as bytes arrive,
- *   strictly enforcing len <= max_bytes to prevent upfront-allocation OOM DoS)
- * - Strict `(int)fd >= 0` validation on all FD syscalls
+ * - ZERO process-wide `umask()` mutation (thread-safe in multi-threaded Lean runtime, P1-1)
+ * - AF_UNIX SOCK_STREAM listener strictly pinned to an owner-only `0700` parent directory
+ *   opened with `O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC` and verified via `fstat(dirfd)`
+ *   (`st_uid == geteuid()` and `(st_mode & 0077) == 0`), using `fstatat(dirfd, ...)` /
+ *   `unlinkat(dirfd, ...)` and pre-bind `fchmod(fd, 0600)` (eliminating P1-1 & P1-2 TOCTOU)
+ * - Monotonic per-frame deadline (`CLOCK_MONOTONIC` + `poll()`) defeating slow-drip DoS (P2-10)
+ * - Incremental direct-`lean_alloc_sarray` read growth (no 2x-target final copy spike, P2-10)
+ * - Strict `(int)fd >= 0` validation on all FD syscalls & leak-free `restore_stdout` (P2-10)
+ * - Strict `O_NOFOLLOW | O_NONBLOCK | S_ISREG` + exact-size/cap `pread` chunk reader (P1-6)
  * - OS CSPRNG (`/dev/urandom` with O_NOFOLLOW | O_CLOEXEC) for >=256-bit tokens/nonces
  * - Exclusive atomic temp-file creation (`O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC`)
- * - Strict `fsync` error propagation (only documenting/exempting EINVAL on non-syncable pseudo-FS)
+ * - Strict `fsync` error propagation (only exempting EINVAL on non-regular/non-dir pseudo-FS)
  */
 
 #define IXDE_READ_INITIAL_CAP ((size_t)65536u)
@@ -78,6 +83,29 @@ static int apply_socket_timeouts(int fd, uint32_t timeout_ms) {
     return 0;
 }
 
+static uint64_t monotonic_now_ns(void) {
+    struct timespec ts;
+    if (clock_gettime(CLOCK_MONOTONIC, &ts) != 0) {
+        return 0;
+    }
+    if (ts.tv_sec < 0) return 0;
+    return (uint64_t)ts.tv_sec * 1000000000ULL + (uint64_t)ts.tv_nsec;
+}
+
+static uint32_t effective_recv_timeout_ms(int fd) {
+    struct timeval tv;
+    socklen_t len = sizeof(tv);
+    if (getsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &tv, &len) == 0 && len == sizeof(tv)) {
+        if (tv.tv_sec > 0 || tv.tv_usec > 0) {
+            uint64_t ms = (uint64_t)tv.tv_sec * 1000ULL + (uint64_t)((tv.tv_usec + 999) / 1000);
+            if (ms == 0) ms = 1;
+            if (ms > UINT32_MAX) ms = UINT32_MAX;
+            return (uint32_t)ms;
+        }
+    }
+    return IXDE_DEFAULT_SOCKET_TIMEOUT_MS;
+}
+
 static int write_all_fd(int fd, const uint8_t *buf, size_t len) {
     size_t off = 0;
     while (off < len) {
@@ -121,6 +149,186 @@ static int read_exact_fd(int fd, uint8_t *buf, size_t len) {
     return 0;
 }
 
+/*
+ * Wait for `fd` to become readable without exceeding `deadline_ns` (monotonic clock),
+ * then perform a single `read()`. Eliminates slow-drip per-read SO_RCVTIMEO resets (P2-10).
+ */
+static ssize_t read_some_deadline(int fd, uint8_t *buf, size_t max_len, uint64_t deadline_ns) {
+    for (;;) {
+        uint64_t now = monotonic_now_ns();
+        if (deadline_ns > 0 && now >= deadline_ns) {
+            errno = ETIMEDOUT;
+            return -1;
+        }
+        int wait_ms = -1;
+        if (deadline_ns > 0) {
+            uint64_t rem_ns = deadline_ns - now;
+            uint64_t rem_ms = (rem_ns + 999999ULL) / 1000000ULL;
+            if (rem_ms == 0) rem_ms = 1;
+            wait_ms = rem_ms > (uint64_t)INT_MAX ? INT_MAX : (int)rem_ms;
+        }
+        struct pollfd pfd;
+        pfd.fd = fd;
+        pfd.events = POLLIN;
+        pfd.revents = 0;
+        int prc = poll(&pfd, 1, wait_ms);
+        if (prc < 0) {
+            if (errno == EINTR) continue;
+            return -1;
+        }
+        if (prc == 0) {
+            errno = ETIMEDOUT;
+            return -1;
+        }
+        if (pfd.revents & POLLNVAL) {
+            errno = EBADF;
+            return -1;
+        }
+        ssize_t n = read(fd, buf, max_len);
+        if (n < 0) {
+            if (errno == EINTR) continue;
+            if (errno == EAGAIN || errno == EWOULDBLOCK) {
+                /* Re-check monotonic deadline before retrying poll. */
+                continue;
+            }
+            return -1;
+        }
+        return n;
+    }
+}
+
+static int read_exact_deadline(int fd, uint8_t *buf, size_t len, uint64_t deadline_ns) {
+    size_t off = 0;
+    while (off < len) {
+        ssize_t n = read_some_deadline(fd, buf + off, len - off, deadline_ns);
+        if (n < 0) return -1;
+        if (n == 0) {
+            errno = EPIPE;
+            return -1;
+        }
+        off += (size_t)n;
+    }
+    return 0;
+}
+
+static int split_parent_and_base(const char *path, size_t path_len,
+                                 char *parent_out, size_t parent_sz,
+                                 const char **base_out) {
+    if (path_len == 0 || path[path_len - 1] == '/') {
+        return -1;
+    }
+    const char *slash = strrchr(path, '/');
+    const char *base = NULL;
+    if (slash == NULL) {
+        if (parent_sz < 2) return -1;
+        parent_out[0] = '.';
+        parent_out[1] = '\0';
+        base = path;
+    } else if (slash == path) {
+        if (parent_sz < 2) return -1;
+        parent_out[0] = '/';
+        parent_out[1] = '\0';
+        base = slash + 1;
+    } else {
+        size_t plen = (size_t)(slash - path);
+        if (plen >= parent_sz) return -1;
+        memcpy(parent_out, path, plen);
+        parent_out[plen] = '\0';
+        base = slash + 1;
+    }
+    if (base[0] == '\0' || strcmp(base, ".") == 0 || strcmp(base, "..") == 0) {
+        return -1;
+    }
+    *base_out = base;
+    return 0;
+}
+
+/*
+ * Open and authenticate a parent directory via `O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC` and
+ * `fstat(dirfd)` without touching process-wide `umask()` (P1-1, P1-2):
+ * - Verifies `S_ISDIR(st_mode)` and `st_uid == geteuid()`.
+ * - When `auto_chmod_owner != 0`, atomically tightens owned directory permissions via
+ *   `fchmod(dirfd, 0700)`.
+ * - Enforces `(st_mode & 0077) == 0` and `(st_mode & 0700) == 0700` fail-closed.
+ */
+static int open_verified_private_dir(const char *dir_path, int create_if_missing,
+                                     int auto_chmod_owner, int *out_dirfd,
+                                     int *out_errno, const char **out_msg) {
+    *out_dirfd = -1;
+    *out_errno = 0;
+    *out_msg = NULL;
+
+    int flags = O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC;
+    int dirfd = open(dir_path, flags);
+    if (dirfd < 0 && errno == ENOENT && create_if_missing) {
+        if (mkdir(dir_path, (mode_t)0700) < 0 && errno != EEXIST) {
+            *out_errno = errno;
+            return -1;
+        }
+        dirfd = open(dir_path, flags);
+    }
+    if (dirfd < 0) {
+        *out_errno = errno;
+        return -1;
+    }
+
+    struct stat dst;
+    if (fstat(dirfd, &dst) < 0) {
+        *out_errno = errno;
+        close(dirfd);
+        return -1;
+    }
+    if (!S_ISDIR(dst.st_mode)) {
+        close(dirfd);
+        *out_msg = "ixde-unix: socket parent path is not a directory";
+        return -1;
+    }
+    uid_t euid = geteuid();
+    if (dst.st_uid != euid) {
+        close(dirfd);
+        *out_msg = "ixde-unix: socket parent directory must be owned by current euid (refusing shared directory)";
+        return -1;
+    }
+    if (auto_chmod_owner && ((dst.st_mode & 07777) != 0700)) {
+        if (fchmod(dirfd, (mode_t)0700) < 0) {
+            *out_errno = errno;
+            close(dirfd);
+            return -1;
+        }
+        if (fstat(dirfd, &dst) < 0) {
+            *out_errno = errno;
+            close(dirfd);
+            return -1;
+        }
+    }
+    if (((dst.st_mode & 0077) != 0) || ((dst.st_mode & 0700) != 0700)) {
+        close(dirfd);
+        *out_msg = "ixde-unix: socket parent directory must be owner-only 0700 (group/other bits forbidden)";
+        return -1;
+    }
+
+    *out_dirfd = dirfd;
+    return 0;
+}
+
+LEAN_EXPORT lean_obj_res ixde_unix_ensure_private_dir(b_lean_obj_arg path_obj, lean_obj_arg world) {
+    (void)world;
+    const char *path = NULL;
+    size_t path_len = 0;
+    if (validate_lean_cstr(path_obj, &path, &path_len) < 0 || path_len == 0) {
+        return mk_msg_err("ixde-unix: invalid or embedded-NUL path in ensurePrivateDir");
+    }
+    int dirfd = -1;
+    int err = 0;
+    const char *msg = NULL;
+    if (open_verified_private_dir(path, 1, 1, &dirfd, &err, &msg) < 0) {
+        if (msg != NULL) return mk_msg_err(msg);
+        return mk_errno_err("ensurePrivateDir", err);
+    }
+    close(dirfd);
+    return lean_io_result_mk_ok(lean_box(0));
+}
+
 LEAN_EXPORT lean_obj_res ixde_unix_listen(b_lean_obj_arg path_obj, lean_obj_arg world) {
     (void)world;
     const char *path = NULL;
@@ -133,65 +341,135 @@ LEAN_EXPORT lean_obj_res ixde_unix_listen(b_lean_obj_arg path_obj, lean_obj_arg 
         return mk_msg_err("ixde-unix: socket path empty or exceeds sun_path limit");
     }
 
+    char parent_dir[sizeof(addr.sun_path) + 4];
+    const char *base_name = NULL;
+    if (split_parent_and_base(path, path_len, parent_dir, sizeof(parent_dir), &base_name) < 0) {
+        return mk_msg_err("ixde-unix: invalid socket path parent/basename");
+    }
+
+    /*
+     * P1-1 & P1-2: Open/verify parent directory via `O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC`
+     * + `fstat(dirfd)` enforcing `st_uid == geteuid()` and strict `0700` permissions, WITHOUT
+     * mutating process-wide `umask()`. Missing leaf parent directories are created `0700`.
+     */
+    int dirfd = -1;
+    int dir_err = 0;
+    const char *dir_msg = NULL;
+    if (open_verified_private_dir(parent_dir, 1, 0, &dirfd, &dir_err, &dir_msg) < 0) {
+        if (dir_msg != NULL) return mk_msg_err(dir_msg);
+        return mk_errno_err("open(0700 socket parent dir)", dir_err);
+    }
+
     int sock_flags = SOCK_STREAM;
 #ifdef SOCK_CLOEXEC
     sock_flags |= SOCK_CLOEXEC;
 #endif
     int fd = socket(AF_UNIX, sock_flags, 0);
-    if (fd < 0) return mk_errno_err("socket", errno);
+    if (fd < 0) {
+        int s_err = errno;
+        close(dirfd);
+        return mk_errno_err("socket", s_err);
+    }
 #ifndef SOCK_CLOEXEC
     (void)fcntl(fd, F_SETFD, FD_CLOEXEC);
 #endif
 
-    /* Refuse to unlink anything that is not an existing Unix domain socket (prevents symlink/file clobber). */
+    /*
+     * Refuse to unlink anything that is not an existing Unix domain socket owned by euid,
+     * anchored strictly to `dirfd` (`fstatat`/`unlinkat`, eliminating P1-2 path-walk races).
+     */
+    uid_t euid = geteuid();
     struct stat st;
-    if (lstat(path, &st) == 0) {
+    errno = 0;
+    if (fstatat(dirfd, base_name, &st, AT_SYMLINK_NOFOLLOW) == 0) {
         if (!S_ISSOCK(st.st_mode)) {
             close(fd);
+            close(dirfd);
             return mk_msg_err("ixde-unix: refusing to unlink non-socket path before bind");
         }
-        if (unlink(path) < 0 && errno != ENOENT) {
+        if (st.st_uid != euid) {
+            close(fd);
+            close(dirfd);
+            return mk_msg_err("ixde-unix: refusing to unlink socket owned by another user");
+        }
+        if (unlinkat(dirfd, base_name, 0) < 0 && errno != ENOENT) {
             int u_err = errno;
             close(fd);
-            return mk_errno_err("unlink(stale socket)", u_err);
+            close(dirfd);
+            return mk_errno_err("unlinkat(stale socket)", u_err);
         }
     } else if (errno != ENOENT) {
         int s_err = errno;
         close(fd);
-        return mk_errno_err("lstat(socket path)", s_err);
+        close(dirfd);
+        return mk_errno_err("fstatat(socket path)", s_err);
     }
+
+    /*
+     * P1-1: Never touch process-wide `umask()`. On Linux, `fchmod(fd, 0600)` before `bind()`
+     * atomically sets the bound socket inode mode to `0600` (and `dirfd` is already verified
+     * `0700` owner-only so no other user can traverse into `parent_dir`!).
+     */
+    (void)fchmod(fd, (mode_t)0600);
 
     memset(&addr, 0, sizeof(addr));
     addr.sun_family = AF_UNIX;
     memcpy(addr.sun_path, path, path_len + 1);
 
-    /*
-     * Bind under restrictive 0177 umask (0777 & ~0177 = 0600 on Linux AF_UNIX,
-     * owner read/write only) eliminating any post-bind chmod(path, 0600) TOCTOU window!
-     */
-    mode_t old_mask = umask(0177);
-    int rc = bind(fd, (struct sockaddr *)&addr, sizeof(addr));
-    int bind_err = errno;
-    umask(old_mask);
-    if (rc < 0) {
+    if (bind(fd, (struct sockaddr *)&addr, sizeof(addr)) < 0) {
+        int bind_err = errno;
         close(fd);
+        close(dirfd);
         return mk_errno_err("bind", bind_err);
     }
 
-    /* Verify atomically via lstat (no symlink following) that created node is a 0600 socket. */
-    if (lstat(path, &st) < 0 || !S_ISSOCK(st.st_mode) || ((st.st_mode & 0077) != 0)) {
+    /* Verify post-bind node relative to `dirfd` (resetting `errno = 0` to eliminate stale errno, P1-2). */
+    errno = 0;
+    if (fstatat(dirfd, base_name, &st, AT_SYMLINK_NOFOLLOW) < 0) {
         int v_err = errno;
         close(fd);
-        unlink(path);
-        return mk_errno_err("verify(0600 socket)", v_err ? v_err : EPERM);
+        close(dirfd);
+        return mk_errno_err("fstatat(post-bind socket)", v_err);
+    }
+    if (!S_ISSOCK(st.st_mode) || st.st_uid != euid) {
+        close(fd);
+        close(dirfd);
+        return mk_msg_err("ixde-unix: post-bind verification failed (non-socket or foreign owner)");
+    }
+    if ((st.st_mode & 0077) != 0) {
+        /* Fallback for platforms ignoring pre-bind fchmod (still strictly shielded inside 0700 dirfd). */
+        if (fchmodat(dirfd, base_name, (mode_t)0600, 0) < 0) {
+            int c_err = errno;
+            (void)unlinkat(dirfd, base_name, 0);
+            close(fd);
+            close(dirfd);
+            return mk_errno_err("fchmodat(0600 socket)", c_err);
+        }
+        errno = 0;
+        if (fstatat(dirfd, base_name, &st, AT_SYMLINK_NOFOLLOW) < 0) {
+            int v_err = errno;
+            close(fd);
+            close(dirfd);
+            return mk_errno_err("fstatat(re-verify socket)", v_err);
+        }
+        if (!S_ISSOCK(st.st_mode) || st.st_uid != euid || ((st.st_mode & 0077) != 0)) {
+            if (S_ISSOCK(st.st_mode) && st.st_uid == euid) {
+                (void)unlinkat(dirfd, base_name, 0);
+            }
+            close(fd);
+            close(dirfd);
+            return mk_msg_err("ixde-unix: socket failed 0600 owner-only verification");
+        }
     }
 
     if (listen(fd, 64) < 0) {
         int l_err = errno;
+        (void)unlinkat(dirfd, base_name, 0);
         close(fd);
-        unlink(path);
+        close(dirfd);
         return mk_errno_err("listen", l_err);
     }
+    close(dirfd);
     return lean_io_result_mk_ok(lean_box_uint32((uint32_t)fd));
 }
 
@@ -315,11 +593,13 @@ LEAN_EXPORT lean_obj_res ixde_unix_write_frame(uint32_t fd_u32, b_lean_obj_arg p
 }
 
 /*
- * Hardened length-prefixed frame reader:
+ * Hardened length-prefixed frame reader (P2-10):
  * - Enforces `(int)fd >= 0` and `len <= max_bytes`.
- * - NEVER allocates `len` bytes upfront: starts at `min(len, 64 KiB)` and grows
- *   incrementally ONLY as bytes actually arrive on the socket, preventing slow/stalling
- *   header-only OOM DoS!
+ * - Enforces a monotonic per-frame deadline via `CLOCK_MONOTONIC` + `poll()` so slow-drip
+ *   clients cannot hold a handler thread indefinitely.
+ * - Allocates directly into a Lean `ByteArray` (`lean_alloc_sarray`), starting at
+ *   `min(len, 64 KiB)` and growing incrementally ONLY as bytes arrive — eliminating both
+ *   upfront OOM DoS and the final `2x target` copy spike!
  */
 LEAN_EXPORT lean_obj_res ixde_unix_read_frame(uint32_t fd_u32, uint32_t max_bytes, lean_obj_arg world) {
     (void)world;
@@ -327,8 +607,12 @@ LEAN_EXPORT lean_obj_res ixde_unix_read_frame(uint32_t fd_u32, uint32_t max_byte
     if (validate_fd(fd_u32, &fd) < 0) {
         return mk_errno_err("read_frame", EBADF);
     }
+    uint32_t timeout_ms = effective_recv_timeout_ms(fd);
+    uint64_t now_ns = monotonic_now_ns();
+    uint64_t deadline_ns = now_ns > 0 ? (now_ns + (uint64_t)timeout_ms * 1000000ULL) : 0;
+
     uint8_t hdr[4];
-    if (read_exact_fd(fd, hdr, 4) < 0) {
+    if (read_exact_deadline(fd, hdr, 4, deadline_ns) < 0) {
         return mk_errno_err("read_frame(hdr)", errno);
     }
     uint32_t len = ((uint32_t)hdr[0]) |
@@ -344,40 +628,32 @@ LEAN_EXPORT lean_obj_res ixde_unix_read_frame(uint32_t fd_u32, uint32_t max_byte
 
     size_t target = (size_t)len;
     size_t cap = target < IXDE_READ_INITIAL_CAP ? target : IXDE_READ_INITIAL_CAP;
-    uint8_t *buf = (uint8_t *)malloc(cap);
-    if (buf == NULL) {
-        return mk_errno_err("read_frame(malloc)", ENOMEM);
-    }
+    lean_obj_res arr = lean_alloc_sarray(1, 0, cap);
     size_t off = 0;
     while (off < target) {
         if (off == cap) {
             size_t next_cap = cap <= (target / 2) ? (cap * 2) : target;
             if (next_cap > target) next_cap = target;
-            uint8_t *grown = (uint8_t *)realloc(buf, next_cap);
-            if (grown == NULL) {
-                free(buf);
-                return mk_errno_err("read_frame(realloc)", ENOMEM);
-            }
-            buf = grown;
+            lean_obj_res grown = lean_alloc_sarray(1, off, next_cap);
+            memcpy(lean_sarray_cptr(grown), lean_sarray_cptr(arr), off);
+            lean_dec_ref(arr);
+            arr = grown;
             cap = next_cap;
         }
-        ssize_t n = read(fd, buf + off, cap - off);
+        ssize_t n = read_some_deadline(fd, lean_sarray_cptr(arr) + off, cap - off, deadline_ns);
         if (n < 0) {
-            if (errno == EINTR) continue;
             int r_err = errno;
-            free(buf);
+            lean_dec_ref(arr);
             return mk_errno_err("read_frame(body)", r_err);
         }
         if (n == 0) {
-            free(buf);
+            lean_dec_ref(arr);
             return mk_errno_err("read_frame(body)", EPIPE);
         }
         off += (size_t)n;
+        lean_sarray_set_size(arr, off);
     }
 
-    lean_obj_res arr = lean_alloc_sarray(1, target, target);
-    memcpy(lean_sarray_cptr(arr), buf, target);
-    free(buf);
     return lean_io_result_mk_ok(arr);
 }
 
@@ -413,7 +689,10 @@ LEAN_EXPORT lean_obj_res ixde_unix_restore_stdout(uint32_t saved_fd_u32, lean_ob
     }
     fflush(stdout);
     if (dup2(saved_fd, STDOUT_FILENO) < 0) {
-        return mk_errno_err("dup2(saved, 1)", errno);
+        int err = errno;
+        /* P2-10: Never leak `saved_fd` even if `dup2` fails! */
+        close(saved_fd);
+        return mk_errno_err("dup2(saved, 1)", err);
     }
     close(saved_fd);
     return lean_io_result_mk_ok(lean_box(0));
@@ -422,8 +701,8 @@ LEAN_EXPORT lean_obj_res ixde_unix_restore_stdout(uint32_t saved_fd_u32, lean_ob
 /*
  * Flush file or directory to durable storage via `fsync`.
  * Opens with `O_RDONLY | O_CLOEXEC | O_NOFOLLOW` to refuse symlinks and avoid FD leaks.
- * Propagates ALL fsync errors (including `EROFS`, `EIO`, `ENOSPC`, `EDQUOT`), documenting
- * only `EINVAL` specifically on non-syncable pseudo-FS nodes (e.g. FIFO/pipe/special files).
+ * Propagates ALL fsync errors (including `EROFS`, `EIO`, `ENOSPC`, `EDQUOT`), exempting
+ * only `EINVAL` specifically on non-regular, non-directory special/pseudo-FS nodes.
  */
 LEAN_EXPORT lean_obj_res ixde_unix_sync_path(b_lean_obj_arg path_obj, lean_obj_arg world) {
     (void)world;
@@ -484,6 +763,146 @@ LEAN_EXPORT lean_obj_res ixde_unix_write_file_excl(b_lean_obj_arg path_obj, b_le
         return mk_errno_err("close(excl)", c_err);
     }
     return lean_io_result_mk_ok(lean_box(0));
+}
+
+/*
+ * Strict regular-file range reader (`pread`) for O(N) LocalV10Hydrator chunk hydration (P1-6):
+ * - Opens with `O_RDONLY | O_NOFOLLOW | O_CLOEXEC | O_NONBLOCK` (refuses symlinks & never blocks on FIFOs)
+ * - Verifies `fstat(fd)`: `S_ISREG(st_mode)`, `st_size <= max_total_size` (when non-zero), and
+ *   `st_size == expected_total_size` (when `expected_total_size != UINT64_MAX`)
+ * - Reads ONLY exact `[offset, offset + len)` bytes via `pread()`!
+ */
+static int pread_exact_fd(int fd, uint8_t *buf, size_t len, uint64_t offset) {
+    size_t off = 0;
+    while (off < len) {
+        ssize_t n = pread(fd, buf + off, len - off, (off_t)(offset + (uint64_t)off));
+        if (n < 0) {
+            if (errno == EINTR) continue;
+            return -1;
+        }
+        if (n == 0) {
+            errno = EPIPE;
+            return -1;
+        }
+        off += (size_t)n;
+    }
+    return 0;
+}
+
+LEAN_EXPORT lean_obj_res ixde_unix_read_file_range_strict(
+    b_lean_obj_arg path_obj,
+    uint64_t offset,
+    uint64_t len,
+    uint64_t expected_total_size,
+    uint64_t max_total_size,
+    lean_obj_arg world) {
+    (void)world;
+    const char *path = NULL;
+    if (validate_lean_cstr(path_obj, &path, NULL) < 0) {
+        return mk_msg_err("ixde-unix: embedded NUL byte forbidden in readFileRangeStrict path");
+    }
+    int fd = open(path, O_RDONLY | O_NOFOLLOW | O_CLOEXEC | O_NONBLOCK);
+    if (fd < 0) {
+        return mk_errno_err("open(O_NOFOLLOW|O_NONBLOCK)", errno);
+    }
+    struct stat st;
+    if (fstat(fd, &st) < 0) {
+        int s_err = errno;
+        close(fd);
+        return mk_errno_err("fstat(readFileRangeStrict)", s_err);
+    }
+    if (!S_ISREG(st.st_mode)) {
+        close(fd);
+        return mk_msg_err("ixde-unix: refusing non-regular file (S_ISREG required)");
+    }
+    if (st.st_size < 0) {
+        close(fd);
+        return mk_msg_err("ixde-unix: negative file size");
+    }
+    uint64_t fsize = (uint64_t)st.st_size;
+    if (max_total_size > 0 && fsize > max_total_size) {
+        close(fd);
+        return mk_msg_err("ixde-unix: file size exceeds max_total_size cap");
+    }
+    if (expected_total_size != UINT64_MAX && fsize != expected_total_size) {
+        close(fd);
+        return mk_msg_err("ixde-unix: file size mismatch vs expected_total_size");
+    }
+    if (offset > fsize || len > fsize - offset) {
+        close(fd);
+        return mk_msg_err("ixde-unix: requested byte range exceeds file size");
+    }
+    if (len > (uint64_t)SIZE_MAX) {
+        close(fd);
+        return mk_msg_err("ixde-unix: requested range length exceeds SIZE_MAX");
+    }
+    size_t req_len = (size_t)len;
+    lean_obj_res arr = lean_alloc_sarray(1, req_len, req_len);
+    if (req_len > 0) {
+        if (pread_exact_fd(fd, lean_sarray_cptr(arr), req_len, offset) < 0) {
+            int r_err = errno;
+            close(fd);
+            lean_dec_ref(arr);
+            return mk_errno_err("pread(readFileRangeStrict)", r_err);
+        }
+    }
+    close(fd);
+    return lean_io_result_mk_ok(arr);
+}
+
+LEAN_EXPORT lean_obj_res ixde_unix_read_file_strict(
+    b_lean_obj_arg path_obj,
+    uint64_t expected_total_size,
+    uint64_t max_total_size,
+    lean_obj_arg world) {
+    (void)world;
+    const char *path = NULL;
+    if (validate_lean_cstr(path_obj, &path, NULL) < 0) {
+        return mk_msg_err("ixde-unix: embedded NUL byte forbidden in readFileStrict path");
+    }
+    int fd = open(path, O_RDONLY | O_NOFOLLOW | O_CLOEXEC | O_NONBLOCK);
+    if (fd < 0) {
+        return mk_errno_err("open(O_NOFOLLOW|O_NONBLOCK)", errno);
+    }
+    struct stat st;
+    if (fstat(fd, &st) < 0) {
+        int s_err = errno;
+        close(fd);
+        return mk_errno_err("fstat(readFileStrict)", s_err);
+    }
+    if (!S_ISREG(st.st_mode)) {
+        close(fd);
+        return mk_msg_err("ixde-unix: refusing non-regular file (S_ISREG required)");
+    }
+    if (st.st_size < 0) {
+        close(fd);
+        return mk_msg_err("ixde-unix: negative file size");
+    }
+    uint64_t fsize = (uint64_t)st.st_size;
+    if (max_total_size > 0 && fsize > max_total_size) {
+        close(fd);
+        return mk_msg_err("ixde-unix: file size exceeds max_total_size cap");
+    }
+    if (expected_total_size != UINT64_MAX && fsize != expected_total_size) {
+        close(fd);
+        return mk_msg_err("ixde-unix: file size mismatch vs expected_total_size");
+    }
+    if (fsize > (uint64_t)SIZE_MAX) {
+        close(fd);
+        return mk_msg_err("ixde-unix: file size exceeds SIZE_MAX");
+    }
+    size_t req_len = (size_t)fsize;
+    lean_obj_res arr = lean_alloc_sarray(1, req_len, req_len);
+    if (req_len > 0) {
+        if (pread_exact_fd(fd, lean_sarray_cptr(arr), req_len, 0) < 0) {
+            int r_err = errno;
+            close(fd);
+            lean_dec_ref(arr);
+            return mk_errno_err("pread(readFileStrict)", r_err);
+        }
+    }
+    close(fd);
+    return lean_io_result_mk_ok(arr);
 }
 
 /*

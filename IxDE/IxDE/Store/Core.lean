@@ -270,14 +270,10 @@ def encodeCommitRecordChecked (c : Commit) (ver : Ix.IxVersion := Ix.IxVersion.c
       encU64LE c.seq ++ encList encAddr64 c.predecessors
   pure (ByteArray.mk bs.toArray)
 
-/-- Canonical binary commit record (`E9 0A 00 06 11`). -/
-def encodeCommitRecord (c : Commit) (ver : Ix.IxVersion := Ix.IxVersion.current) : ByteArray :=
-  let bs :=
-    workspaceRevHeaderBytes ver ++ [VCS_SUBKIND_COMMIT] ++
-      encAddr64 c.commitId ++ encAddr64 c.changeId ++ encList encAddr64 c.parents ++
-      encAddr64 c.treeHash ++ encString c.description ++ encString c.author ++
-      encU64LE c.seq ++ encList encAddr64 c.predecessors
-  ByteArray.mk bs.toArray
+/-- Canonical binary commit record (`E9 0A 00 06 11`), fail-closed on malformed addresses (`P2-13`). -/
+def encodeCommitRecord (c : Commit) (ver : Ix.IxVersion := Ix.IxVersion.current) :
+    Except StoreError ByteArray :=
+  encodeCommitRecordChecked c ver
 
 /-- Decode a canonical binary commit record, validating the `E9 0A` header and recomputing `commitId`. -/
 def decodeCommitRecord (bytes : ByteArray) : Option Commit :=
@@ -336,13 +332,10 @@ def encodeOpEntryChecked (op : OpEntry) (ver : Ix.IxVersion := Ix.IxVersion.curr
       encList encWorkspace op.workspaces ++ encList encBookmark op.bookmarks
   pure (ByteArray.mk bs.toArray)
 
-/-- Canonical binary `OpEntry` record (`E9 0B 00 06 13`). -/
-def encodeOpEntry (op : OpEntry) (ver : Ix.IxVersion := Ix.IxVersion.current) : ByteArray :=
-  let bs :=
-    eventsLogHeaderBytes ver ++ [VCS_SUBKIND_OPENTRY] ++
-      encAddr64 op.opId ++ encU64LE op.seq ++ encString op.description ++
-      encList encWorkspace op.workspaces ++ encList encBookmark op.bookmarks
-  ByteArray.mk bs.toArray
+/-- Canonical binary `OpEntry` record (`E9 0B 00 06 13`), fail-closed on malformed addresses (`P2-13`). -/
+def encodeOpEntry (op : OpEntry) (ver : Ix.IxVersion := Ix.IxVersion.current) :
+    Except StoreError ByteArray :=
+  encodeOpEntryChecked op ver
 
 /-- Decode a canonical binary `OpEntry` record, validating `E9 0B` header and `opId` digest. -/
 def decodeOpEntry (bytes : ByteArray) : Option OpEntry :=

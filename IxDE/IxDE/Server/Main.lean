@@ -74,16 +74,41 @@ def runCli (args : List String) : IO UInt32 := do
       IO.eprintln s!"ixde-server: startup failed: {e}"
       return 2
     | .ok srv =>
+      -- P2-11: Persist ephemeral CSPRNG adminToken atomically with mode `0600` (`O_CREAT|O_EXCL|O_NOFOLLOW`)
+      -- inside `0700` `homeDir` (or `--token-file <path>`) so operators can authenticate fail-closed!
+      let tokenPath := match parseFlag? "--token-file" rest with
+        | some p => System.FilePath.mk p
+        | none => srv.homeDir / "admin-token"
+      if ← Unix.isSymlink tokenPath.toString then
+        IO.eprintln s!"ixde-server: refusing to write admin token through symlink '{tokenPath}'"
+        return 2
+      let adminTok ← srv.adminToken
+      try
+        IxDE.Server.Journal.atomicWriteBytesDurable tokenPath (adminTok ++ "\n").toUTF8
+      catch e =>
+        IO.eprintln s!"ixde-server: failed to persist 0600 admin token at '{tokenPath}': {e}"
+        return 2
       -- Isolate stdout -> stderr via `dup2(2, 1)` so diagnostics NEVER corrupt framed channels!
       withIsolatedProtocolStdout fun _protoFd => do
-        IO.eprintln s!"ixde-server: listening on {sockPath} (mode 0600, recovered={srv.startupRecovery.size})"
+        IO.eprintln s!"ixde-server: listening on {sockPath} (mode 0600, token_file={tokenPath}, recovered={srv.startupRecovery.size})"
         srv.serveUnixSocket sockPath maxReq?
       return 0
   | "ping" :: rest =>
     let some sockStr := parseFlag? "--socket" rest
       | let r := RpcResponse.failure 1 .usageError "ping requires --socket <path>"
         emitResponse r wireFormat
-    let tok? := parseFlag? "--token" rest
+    let tok? ← match parseFlag? "--token" rest with
+      | some t => pure (some t)
+      | none =>
+        match parseFlag? "--token-file" rest with
+        | none => pure none
+        | some tf =>
+          try
+            let raw ← Unix.readFileStrict tf 0xFFFFFFFFFFFFFFFF 4096
+            match String.fromUTF8? raw with
+            | some s => pure (some s.trimAscii.toString)
+            | none => pure none
+          catch _ => pure none
     let req : RpcRequest := { requestId := 1, authToken? := tok?, op := .ping }
     match ← ServerHandle.callUnixRpc (System.FilePath.mk sockStr) req with
     | .error e =>

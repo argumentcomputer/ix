@@ -127,19 +127,19 @@ def isInLaneSubtree (lanes : Std.HashMap String LaneRecord)
         | none => false
         | some parent => isInLaneSubtree lanes rootLane parent f
 
-/-- Constant-time byte-array equality fold (no early exit on mismatching bytes, `P0-1`).
-    Iterates over `max a.size b.size`, accumulating `(a.size != b.size)` and XOR of every byte
-    index into a single `UInt8` difference mask before deciding equality at the end. -/
-def constantTimeBytesEq (a b : ByteArray) : Bool :=
-  let maxLen := max a.size b.size
+/-- Constant-time byte-array equality fold (no early exit on mismatching bytes, `P0-1`, `P2-11`).
+    Iterates strictly `secret.size` times (never revealing candidate length via loop bound!),
+    accumulating `(candidate.size != secret.size)` and XOR of every byte index into a single
+    `UInt8` difference mask before deciding equality at the end. -/
+def constantTimeBytesEq (candidate secret : ByteArray) : Bool :=
   let rec go (idx : Nat) (diff : UInt8) : Nat → UInt8
     | 0 => diff
     | rem + 1 =>
-      let ba : UInt8 := if h : idx < a.size then a[idx]'h else 0
-      let bb : UInt8 := if h : idx < b.size then b[idx]'h else 0
+      let ba : UInt8 := if h : idx < candidate.size then candidate[idx]'h else 0
+      let bb : UInt8 := if h : idx < secret.size then secret[idx]'h else 0
       go (idx + 1) (diff ||| (ba ^^^ bb)) rem
-  let lenDiff : UInt8 := if a.size == b.size then 0 else 1
-  (go 0 lenDiff maxLen) == 0
+  let lenDiff : UInt8 := if candidate.size == secret.size then 0 else 1
+  (go 0 lenDiff secret.size) == 0
 
 /-- Constant-time UTF-8 string comparison for secret capability tokens (`P0-1`). -/
 def constantTimeStringEq (a b : String) : Bool :=
@@ -263,12 +263,14 @@ def GoalStatus.render : GoalStatus → String
 
 /-- Formal proof acceptance obligation attached to a goal. -/
 structure GoalSpec where
-  file          : String
-  declaration   : String
-  expectedType? : Option String := none
-  noSorry       : Bool := true
-  noNewAxioms   : Bool := true
-  noUnsafe      : Bool := true
+  file            : String
+  declaration     : String
+  expectedType?   : Option String := none
+  noSorry         : Bool := true
+  noNewAxioms     : Bool := true
+  noUnsafe        : Bool := true
+  /-- When `true`, `acceptGoal` fails closed if zero dependent affected modules were discovered (`P2-12`). -/
+  requireAffected : Bool := false
   deriving BEq, Repr, Inhabited
 
 /-- Hierarchical goal record with optimistic revisioning (`rev`, `statementRev`) and
@@ -432,6 +434,8 @@ def acceptGoal (gs : GoalStore) (actor : Principal) (goalId laneId : String)
       throw (.goalError, s!"cannot accept goal '{goalId}': missing child subgoal '{cid}'")
   let some sp := g.spec?
     | throw (.goalError, s!"cannot proof-gate accept goal '{goalId}': no formal GoalSpec (file + declaration) attached")
+  if sp.requireAffected && affectedModuleSources.isEmpty then
+    throw (.policyFailed, s!"goal '{goalId}' proof gate REJECTED '{sp.declaration}': requireAffected=true but no dependent affected modules discovered")
   let vOpts : VerifyOptions := {
     noSorry := true        -- ALWAYS fail-closed on sorryAx during goal accept!
     noNewAxioms := sp.noNewAxioms

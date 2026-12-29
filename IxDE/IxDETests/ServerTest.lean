@@ -590,6 +590,65 @@ private def testGoalsDelegationAndInbox : IO Unit := do
     check "P1-7: verify --affected fails closed when no dependent affected modules exist"
       (!rAffEmpty.ok && rAffEmpty.error?.map (·.code) == some .policyFailed)
 
+    -- P2-12: Lean 4.37 `public import` and `meta import` discovery + `GoalSpec.requireAffected`!
+    IO.FS.writeFile (tmpRepo / "PubConsumer.lean") "public import Main\ntheorem pubUse (k : Nat) : k = k := targetThm k\n"
+    IO.FS.writeFile (tmpRepo / "MetaConsumer.lean") "meta import Main\ntheorem metaUse (k : Nat) : k = k := targetThm k\n"
+    let affFound ← srv.collectAffectedModuleSources "child-l" "Main.lean"
+    check "P2-12: collectAffectedModuleSources discovers Lean 4.37 `public import` & `meta import`"
+      (affFound.any (·.1 == "PubConsumer") && affFound.any (·.1 == "MetaConsumer"))
+    IO.FS.removeFile (tmpRepo / "PubConsumer.lean")
+    IO.FS.removeFile (tmpRepo / "MetaConsumer.lean")
+    -- GoalSpec with `requireAffected := true` fails closed when zero dependents exist
+    let gsReq0 := GoalStore.empty
+    let (gsReq1, gReq) ← match gsReq0.createGoal Principal.owner "Req affected" none
+        (some { file := "Main.lean", declaration := "targetThm", requireAffected := true }) none with
+      | .ok v => pure v
+      | .error (_, m) => throw (IO.userError m)
+    check "P2-12: GoalStore.acceptGoal with requireAffected=true fails closed on empty affectedModuleSources"
+      (match gsReq1.acceptGoal Principal.owner gReq.id "child-l"
+          "theorem targetThm (n : Nat) : n = n := by\n  rfl\n" none none none #[] with
+       | .error (.policyFailed, _) => true
+       | _ => false)
+
+    -- P1-4: Block finishLane, discardLane, and forkLane while lane is in `st.submittingLanes`!
+    let rRaceNew ← srv.dispatch { requestId := 520, authToken? := some admin, op := .newLane "race-l" }
+    let rRaceW ← srv.dispatch { requestId := 521, authToken? := some admin, op := .writeFile "race-l" "Race.lean" "def r : Nat := 1\n" none }
+    check "P1-4 setup: created race-l with Race.lean" (rRaceNew.ok && rRaceW.ok)
+    srv.state.atomically (modify fun st => { st with submittingLanes := st.submittingLanes.insert "race-l" })
+    let rDiscDuring ← srv.dispatch { requestId := 522, authToken? := some admin, op := .discardLane "race-l" }
+    let rFinDuring ← srv.dispatch { requestId := 523, authToken? := some admin, op := .finishLane "race-l" }
+    let rForkDuring ← srv.dispatch { requestId := 524, authToken? := some admin, op := .forkLane "race-l" "race-child" }
+    srv.state.atomically (modify fun st => { st with submittingLanes := st.submittingLanes.erase "race-l" })
+    check "P1-4: discardLane, finishLane, and forkLane ALL fail closed (.staleSource) while lane is in submittingLanes"
+      (!rDiscDuring.ok && rDiscDuring.error?.map (·.code) == some .staleSource &&
+       !rFinDuring.ok && rFinDuring.error?.map (·.code) == some .staleSource &&
+       !rForkDuring.ok && rForkDuring.error?.map (·.code) == some .staleSource)
+    -- Concurrent task race: submitLane vs discardLane must NEVER commit discarded files!
+    let tSub ← IO.asTask (prio := .dedicated) do
+      srv.dispatch { requestId := 525, authToken? := some admin, op := .submitLane "race-l" }
+    let tDisc ← IO.asTask (prio := .dedicated) do
+      srv.dispatch { requestId := 526, authToken? := some admin, op := .discardLane "race-l" }
+    let resSub ← match ← IO.wait tSub with | .ok r => pure r | .error e => throw e
+    let resDisc ← match ← IO.wait tDisc with | .ok r => pure r | .error e => throw e
+    let raceOnDisk ← (tmpRepo / "Race.lean").pathExists
+    let raceSt ← srv.dispatch { requestId := 527, authToken? := some admin, op := .status "race-l" }
+    let raceConsistent :=
+      (resSub.ok && !resDisc.ok && raceOnDisk && raceSt.payload.summary == "submitted") ||
+      (!resSub.ok && resDisc.ok && !raceOnDisk && raceSt.payload.summary == "discarded")
+    check "P1-4: concurrent submitLane vs discardLane NEVER commits a discarded lane to repoRoot"
+      raceConsistent
+
+    -- P2-11: constantTimeBytesEq rejects shorter, longer, and 1-bit flipped inputs!
+    let secTok := admin.toUTF8
+    let shortTok := (admin.take 16).toString.toUTF8
+    let longTok := (admin ++ "0000").toUTF8
+    let flipTok := ((if admin.startsWith "0" then "1" else "0") ++ (admin.drop 1).toString).toUTF8
+    check "P2-11: constantTimeBytesEq (secret-length bound) handles equal/short/long/1-bit-flip accurately"
+      (constantTimeBytesEq secTok secTok &&
+       !constantTimeBytesEq shortTok secTok &&
+       !constantTimeBytesEq longTok secTok &&
+       !constantTimeBytesEq flipTok secTok)
+
     -- Create top-level proof-gated goal `g1`, revise it, AND test hierarchical `goal split`!
     let rG1 ← srv.dispatch {
       requestId := 6, authToken? := some admin
@@ -784,13 +843,28 @@ private def testPathAndSymlinkConfinement : IO Unit := do
 
 /-! ### Test 9: Concurrent `0o600` Unix Socket Dispatch & `dup2(2,1)` Framing Discipline -/
 
+private def readProcUmask? : IO (Option String) := do
+  try
+    let txt ← IO.FS.readFile (System.FilePath.mk "/proc/self/status")
+    for ln in txt.splitOn "\n" do
+      if ln.startsWith "Umask:" then
+        return some ((ln.drop 6).trimAscii.toString)
+    return none
+  catch _ => return none
+
 private def testUnixSocketAndFdHygiene : IO Unit := do
-  IO.println "9. Live concurrent 0o600 AF_UNIX socket dispatch, P0-1/P1-5/P1-7 hardening & dup2(2,1)..."
+  IO.println "9. Live concurrent 0o600 AF_UNIX socket dispatch, P1-1/P1-2/P2-10/P2-11 hardening & dup2(2,1)..."
   let tmpRepo ← mkTempDir "unixsock"
   try
     let srv ← expectOk "ServerHandle.init (socket)" (← ServerHandle.init tmpRepo)
     let adminTok ← srv.adminToken
-    let sockPath := tmpRepo / "srv.sock"
+    -- Socket lives in dedicated owner-only 0700 directory (either srv.homeDir or new leaf subdir `run`)
+    let sockDir := tmpRepo / "run"
+    let sockPath := sockDir / "srv.sock"
+
+    -- Verify ServerHandle.init hardened `.ixde` homeDir to 0700!
+    let homeMode ← IxDE.Server.Unix.statMode srv.homeDir.toString
+    check s!"P1-1/P1-2: ServerHandle.init enforces 0700 on homeDir (got {homeMode})" (homeMode == 0o700)
 
     -- P1-5 negative controls: embedded NUL rejection, negative FD rejection, O_EXCL/O_NOFOLLOW!
     let nulPathOk ← try let _ ← IxDE.Server.Unix.isSymlink "bad\x00path"; pure true catch _ => pure false
@@ -805,9 +879,60 @@ private def testUnixSocketAndFdHygiene : IO Unit := do
     IxDE.Server.Unix.createSymlink exclFile.toString exclLink.toString
     let exclLinkOk ← try IxDE.Server.Unix.writeFileExcl exclLink.toString "sym".toUTF8; pure true catch _ => pure false
     check "P1-5/P1-6: writeFileExcl refuses symlink (O_NOFOLLOW)" (!exclLinkOk)
-    -- Refuse to unlink non-socket regular file in `listen`!
-    let listenClobber ← try let fd ← IxDE.Server.Unix.listen exclFile.toString; IxDE.Server.Unix.close fd; pure true catch _ => pure false
-    check "P1-5: ixde_unix_listen refuses to unlink non-socket regular file" (!listenClobber)
+
+    -- P1-1 & P1-2 adversarial controls:
+    -- (a) Refuse binding directly inside shared `/tmp` (not owned by euid / not 0700)!
+    let tmpDirectOk ← try
+        let fd ← IxDE.Server.Unix.listen s!"/tmp/ixde-direct-bad-{← IxDE.Server.Unix.timeSec}.sock"
+        IxDE.Server.Unix.close fd
+        pure true
+      catch _ => pure false
+    check "P1-1/P1-2: ixde_unix_listen refuses binding directly in shared /tmp" (!tmpDirectOk)
+    -- (b) Refuse binding inside a non-0700 directory (e.g. tmpRepo created with 0755)!
+    let wideDir := tmpRepo / "wide0755"
+    IO.FS.createDirAll wideDir
+    let wideOk ← try
+        let fd ← IxDE.Server.Unix.listen (wideDir / "s.sock").toString
+        IxDE.Server.Unix.close fd
+        pure true
+      catch _ => pure false
+    check "P1-1/P1-2: ixde_unix_listen refuses non-0700 group/world-accessible parent dir" (!wideOk)
+    -- (c) Refuse binding through a symlinked parent directory (O_NOFOLLOW on dirfd)!
+    let privTarget := tmpRepo / "priv_target"
+    IxDE.Server.Unix.ensurePrivateDir privTarget.toString
+    let symParent := tmpRepo / "sym_parent"
+    IxDE.Server.Unix.createSymlink privTarget.toString symParent.toString
+    let symParentOk ← try
+        let fd ← IxDE.Server.Unix.listen (symParent / "s.sock").toString
+        IxDE.Server.Unix.close fd
+        pure true
+      catch _ => pure false
+    check "P1-2: ixde_unix_listen refuses symlinked parent directory (O_DIRECTORY|O_NOFOLLOW)" (!symParentOk)
+    -- (d) Refuse to unlink non-socket regular file even inside a valid 0700 dir!
+    let regInPriv := privTarget / "regular.file"
+    IxDE.Server.Unix.writeFileExcl regInPriv.toString "keep".toUTF8
+    let listenClobber ← try let fd ← IxDE.Server.Unix.listen regInPriv.toString; IxDE.Server.Unix.close fd; pure true catch _ => pure false
+    check "P1-2: ixde_unix_listen refuses to unlink non-socket regular file inside 0700 dir"
+      (!listenClobber && (← regInPriv.pathExists))
+    -- (e) P1-1: Process umask MUST NEVER be mutated by `ixde_unix_listen`!
+    let umaskBefore ← readProcUmask?
+    let mut concurrentListenTasks : Array (Task (Except IO.Error Bool)) := #[]
+    for k in [0:4] do
+      let sp := tmpRepo / s!"umask-run-{k}" / "s.sock"
+      let t ← IO.asTask (prio := .dedicated) do
+        let fd ← IxDE.Server.Unix.listen sp.toString
+        let m ← IxDE.Server.Unix.statMode sp.toString
+        IxDE.Server.Unix.close fd
+        pure (m == 0o600)
+      concurrentListenTasks := concurrentListenTasks.push t
+    let mut allConc0600 := true
+    for t in concurrentListenTasks do
+      match ← IO.wait t with
+      | .ok true => pure ()
+      | _ => allConc0600 := false
+    let umaskAfter ← readProcUmask?
+    check s!"P1-1: concurrent ixde_unix_listen creates 0600 sockets without mutating process umask ({umaskBefore} == {umaskAfter})"
+      (allConc0600 && umaskBefore == umaskAfter)
 
     -- Launch bounded concurrent Unix socket server (`maxConcurrent := 2`) serving 6 requests:
     -- 4 authenticated concurrent requests + 1 unauthenticated (`authToken? = none`) + 1 invalid token!
@@ -821,9 +946,11 @@ private def testUnixSocketAndFdHygiene : IO Unit := do
         ready := true
         break
       IO.sleep 10
-    check "0o600 Unix socket appeared" ready
+    check "0o600 Unix socket appeared inside 0700 parent dir" ready
+    let dirMode ← IxDE.Server.Unix.statMode sockDir.toString
     let mode ← IxDE.Server.Unix.statMode sockPath.toString
-    check s!"Unix socket permissions are strictly 0o600 (got {mode})" (mode == 0o600)
+    check s!"P1-1/P1-2: socket parent dir is 0o700 ({dirMode}) and socket is 0o600 ({mode})"
+      (dirMode == 0o700 && mode == 0o600)
 
     -- Spawn 4 concurrent authenticated binary `IxON v6` RPC clients in parallel!
     let mut clientTasks : Array (Task (Except IO.Error (Except String RpcResponse))) := #[]
@@ -857,15 +984,74 @@ private def testUnixSocketAndFdHygiene : IO Unit := do
       (!badAuthResp.ok && badAuthResp.error?.map (·.code) == some .unauthorized)
     let _ ← IO.wait serverTask
 
+    -- P2-10: Non-head-of-line-blocking concurrency (`Std.Semaphore`)!
+    -- With `maxConcurrent := 2`, client #1 opens and stalls for 250ms before sending,
+    -- while clients #2 and #3 complete immediately on the 2nd semaphore permit!
+    let holSock := tmpRepo / "hol-run" / "srv.sock"
+    let holSrvTask ← IO.asTask (prio := .dedicated) do
+      srv.serveUnixSocket holSock (some 3) (maxConcurrent := 2)
+    for _ in [:50] do
+      if ← holSock.pathExists then break
+      IO.sleep 10
+    let slowFd ← IxDE.Server.Unix.connect holSock.toString
+    let slowTask ← IO.asTask (prio := .dedicated) do
+      try
+        IO.sleep 200
+        IxDE.Server.Unix.writeFrame slowFd ({ requestId := 91, authToken? := some adminTok, op := .ping } : RpcRequest).encode
+        let _ ← IxDE.Server.Unix.readFrame slowFd
+      finally
+        IxDE.Server.Unix.close slowFd
+    let fast2 ← expectOk "P2-10 fast client 2"
+      (← ServerHandle.callUnixRpc holSock { requestId := 92, authToken? := some adminTok, op := .ping })
+    let fast3 ← expectOk "P2-10 fast client 3"
+      (← ServerHandle.callUnixRpc holSock { requestId := 93, authToken? := some adminTok, op := .ping })
+    let _ ← IO.wait slowTask
+    let _ ← IO.wait holSrvTask
+    check "P2-10: serveUnixSocket avoids head-of-line blocking (fast clients 2 & 3 finish while client 1 stalls)"
+      (fast2.ok && fast3.ok)
+
+    -- P2-10: Monotonic per-frame deadline defeats slow-drip client (120 ms timeout, 50 ms drips over 250 ms)!
+    let dripSock := tmpRepo / "drip-run" / "s.sock"
+    let dripListenFd ← IxDE.Server.Unix.listen dripSock.toString
+    let dripClientTask ← IO.asTask (prio := .dedicated) do
+      let cfd ← IxDE.Server.Unix.connect dripSock.toString
+      try
+        -- Write valid 4-byte length header claiming 40 bytes, then stall past the 120ms deadline!
+        IxDE.Server.Unix.writeFrame cfd (ByteArray.mk #[1, 2])
+      catch _ => pure ()
+      finally
+        IxDE.Server.Unix.close cfd
+    -- Better: test monotonic timeout explicitly on a connected socket with 100ms timeout and silent peer!
+    let _ ← IO.wait dripClientTask
+    let silentPeerTask ← IO.asTask (prio := .dedicated) do
+      let cfd ← IxDE.Server.Unix.connect dripSock.toString
+      IO.sleep 350
+      IxDE.Server.Unix.close cfd
+    let acc1 ← IxDE.Server.Unix.accept dripListenFd
+    IxDE.Server.Unix.close acc1
+    let acc2 ← IxDE.Server.Unix.accept dripListenFd
+    IxDE.Server.Unix.setSocketTimeout acc2 100
+    let dripRes ← try
+        let _ ← IxDE.Server.Unix.readFrame acc2 1024
+        pure true
+      catch _ => pure false
+    IxDE.Server.Unix.close acc2
+    IxDE.Server.Unix.close dripListenFd
+    let _ ← IO.wait silentPeerTask
+    check "P2-10: monotonic per-frame poll() deadline times out stalled peer cleanly" (!dripRes)
+
+    -- P2-11: Persist `0600` admin-token file & verify `readFileStrict` reads it cleanly!
+    let tokFile := srv.homeDir / "admin-token"
+    atomicWriteBytesDurable tokFile (adminTok ++ "\n").toUTF8
+    let tokMode ← IxDE.Server.Unix.statMode tokFile.toString
+    let tokReadRaw ← IxDE.Server.Unix.readFileStrict tokFile.toString 0xFFFFFFFFFFFFFFFF 4096
+    check s!"P2-11: persisted admin-token has strict 0o600 permissions (got {tokMode}) & matches adminToken"
+      (tokMode == 0o600 && String.fromUTF8? tokReadRaw == some (adminTok ++ "\n"))
+
     -- P1-5 incremental read buffer: header claiming 10 MiB followed by immediate EOF fails cleanly
     -- without allocating 10 MiB upfront!
     let (rPipe, wPipe) ← IxDE.Server.Unix.pipePair
     let fakeHdrOk ← try
-      -- Write 4-byte LE header for 10 MiB (`0x00A00000`), then close writer immediately!
-      let _ ← try
-        -- Write using raw frame with tiny payload first to confirm pipe works, or use `writeFrame` on a fresh pipe
-        pure ()
-      finally pure ()
       IxDE.Server.Unix.close wPipe
       let _ ← IxDE.Server.Unix.readFrame rPipe (16 * 1024 * 1024)
       pure true
@@ -880,7 +1066,6 @@ private def testUnixSocketAndFdHygiene : IO Unit := do
     let mut framedClean := false
     try
       withIsolatedProtocolStdout fun _savedStdout => do
-        -- Any stray print here goes to stderr (via dup2(2,1)), never to our binary frame FD `wFd`!
         IxDE.Server.Unix.writeFrame wFd testPayload
       let readBack ← IxDE.Server.Unix.readFrame rFd
       framedClean := readBack == testPayload

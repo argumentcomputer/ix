@@ -329,18 +329,107 @@ def decodeCanonical (bytes : ByteArray) : Except String IssueOp := do
     let (kind, r4) ← decKind r3
     return ({ lamportTs, author, parents, kind }, r4))
 
-/-- Canonical `64 B` `B2M16` content address of this `IssueOp`. -/
-def opHash (op : IssueOp) : Address :=
-  Address.b2m16Pure op.encodeCanonical
+/-- Canonical `64 B` `B2M16` content address of this `IssueOp`.
+    When `issueId? = some issueId` (all non-genesis ops inside an issue DAG, `P1-3`),
+    domain-separates the hash per `issueId` (`B2M16("IXDE-ISSUE-OP-V1:" || issueId || wire)`)
+    so ops and maintainer PQ signatures can NEVER replay across distinct issues! -/
+def opHash (op : IssueOp) (issueId? : Option Address := none) : Address :=
+  match issueId? with
+  | none => Address.b2m16Pure op.encodeCanonical
+  | some issueId =>
+    let preimage : List UInt8 :=
+      "IXDE-ISSUE-OP-V1:".toUTF8.data.toList ++
+      encAddr64 issueId ++
+      op.encodeCanonical.data.toList
+    Address.b2m16Pure (ByteArray.mk preimage.toArray)
+
+/-- Authoritative content address of `op` bound to `issueId`:
+    genesis `.create` ops define `issueId` via `op.opHash none`, while EVERY non-genesis op
+    is domain-separated by `issueId` via `op.opHash (some issueId)` (`P1-3`). -/
+def opHashInIssue (issueId : Address) (op : IssueOp) : Address :=
+  match op.kind with
+  | .create .. => op.opHash none
+  | _ => op.opHash (some issueId)
 
 end IssueOp
 
-/-! ## 3. Authoritative Content-Addressed `WitnessStore` (ZERO Unauthenticated Sidecars, `P0-2`) -/
+/-! ## 3. Authoritative Content-Addressed `WitnessStore` & Fail-Closed Cryptographic Verifiers (`P0-1`, `P1-3`, `P2-9`) -/
+
+/-- Exact canonical PQ signature payload length in bytes (`P2-9`):
+    - `F9 20` / `F9 21` (FIPS 205 SLH-DSA-256s): exact `29792` B
+    - `F9 22` (FIPS 204 ML-DSA-87): exact `4627` B -/
+def exactPqSigPayloadLen : PqSigAlg → Nat
+  | .slhDsaBlake2b256s => 29792
+  | .slhDsaShake256s   => 29792
+  | .mlDsa87CoSig      => 4627
+
+/-- Fail-closed verification of a production PQ signature wire envelope (`F9 20`/`F9 21`/`F9 22`),
+    enforcing EXACT canonical payload length (`sigBytes.size == h.payloadOffset + exactLen`, `P2-9`). -/
+def verifyExactPqEnvelope (verifyPq : PqVerifier) (keyAddr digest : Address)
+    (sigBytes : ByteArray) : Bool :=
+  match Ix.TagRegistry.peekHeader sigBytes (allowTestOnly := false) with
+  | .error _ => false
+  | .ok h =>
+    let alg? : Option PqSigAlg := match h.tag with
+      | .slhDsaBlake2b256s => some .slhDsaBlake2b256s
+      | .slhDsaShake256s   => some .slhDsaShake256s
+      | .mlDsa87CoSig      => some .mlDsa87CoSig
+      | _                  => none
+    match alg? with
+    | none => false
+    | some alg =>
+      let exactLen := exactPqSigPayloadLen alg
+      if sigBytes.size != h.payloadOffset + exactLen then false
+      else
+        let rawSig := sigBytes.extract h.payloadOffset sigBytes.size
+        verifyPq alg keyAddr digest rawSig
+
+/-- Domain-separated `64 B` `B2M16` digest for PQ-attested `F8 03` `HostAdmissionReceipt`s (`P0-1`). -/
+def hostAdmissionAttestDigest (receiptAddr : Address) : Address :=
+  Address.b2m16Pure (ByteArray.mk (
+    "IXDE-HOST-ADMISSION-ATTEST-V1:".toUTF8.data.toList ++
+    encAddr64 receiptAddr).toArray)
+
+/-- Optional trusted PQ host-attestor authority for `F8 03` `HostAdmissionReceipt`s (`P0-1`). -/
+structure HostAttestorAuth where
+  attestorKeyAddr   : Address
+  verifyPq          : PqVerifier
+  /-- Map from `receiptAddr` (`B2M16(rawBytes)`) to exact-length production `F9 20..22` signature
+      over `hostAdmissionAttestDigest receiptAddr`. -/
+  receiptSignatures : List (Address × ByteArray) := []
+
+def HostAttestorAuth.verifiesReceipt (auth : HostAttestorAuth) (receiptAddr : Address) : Bool :=
+  match auth.receiptSignatures.find? (fun p => p.1 == receiptAddr) with
+  | none => false
+  | some (_, sigBytes) =>
+    verifyExactPqEnvelope auth.verifyPq auth.attestorKeyAddr
+      (hostAdmissionAttestDigest receiptAddr) sigBytes
+
+/-- Explicit cryptographic verifier callbacks for non-local witness kinds (`P0-1`).
+    **Fail-Closed Invariant:** EVERY field defaults to `none` — omitting any cryptographic
+    verifier causes the corresponding witness kind (`.checkEnv`, `.eval`, `.hostAdmission`,
+    `.certiWhir`, `.certiFri`) to be unconditionally REJECTED fail-closed! -/
+structure WitnessVerifierConfig where
+  /-- Cryptographic verifier for `ClaimV1.checkEnv` `(rawBytes, ctx, envRoot, receiptAddr)`. -/
+  verifyCheckEnv?      : Option (ByteArray → _root_.Ix.ClaimV1.ClaimContextV1 → Address → Address → Bool) := none
+  /-- Cryptographic verifier for `ClaimV1.eval` `(rawBytes, ctx, inputAddr, outputAddr, receiptAddr)`. -/
+  verifyEval?          : Option (ByteArray → _root_.Ix.ClaimV1.ClaimContextV1 → Address → Address → Address → Bool) := none
+  /-- Cryptographic / kernel-replay verifier for `F8 03` `HostAdmissionReceipt`
+      `(rawBytes, receipt, receiptAddr)`. -/
+  verifyHostAdmission? : Option (ByteArray → HostAdmissionReceipt → Address → Bool) := none
+  /-- Optional trusted host-attestor PQ signature authority for `F8 03` receipts. -/
+  hostAttestorAuth?    : Option HostAttestorAuth := none
+  /-- Cryptographic verifier for `F9 04`/`F9 05` `CertiWHIR` proofs
+      `(rawBytes, hdr, targets, evalPoint, innerProofBytes)`. -/
+  verifyCertiWhir?     : Option (ByteArray → WhirEnvelopeHeader → Array (Array UInt64) → Array (Array UInt64) → ByteArray → Bool) := none
+  /-- Cryptographic verifier for `F9 00`/`F9 02` `CertiFRI` proofs
+      `(rawBytes, tag, innerVkDigest64, claimDigest64, proofBody)`. -/
+  verifyCertiFri?      : Option (ByteArray → Ix.TagRegistry.ObjectTag → Digest64 → Digest64 → ByteArray → Bool) := none
+  deriving Inhabited
 
 /-- One content-addressed witness artifact stored in `WitnessStore`.
-    **P0-2 Hardening:** Contains ONLY the single authoritative `rawBytes` authenticated by
-    `Address.b2m16Pure rawBytes == receiptAddr` — ZERO unauthenticated sidecar `claimBytes`,
-    `theoremName`, `hasSorry`, `hasNewAxioms`, or `verifyOk` metadata! -/
+    **P0-1/P0-2 Hardening:** Contains ONLY the single authoritative `rawBytes` authenticated by
+    `Address.b2m16Pure rawBytes == receiptAddr` — ZERO unauthenticated sidecar metadata! -/
 structure StoredWitnessRecord where
   receiptAddr : Address
   kind        : WitnessKind
@@ -349,8 +438,9 @@ structure StoredWitnessRecord where
 
 /-- Content-addressed witness store mapping `receiptAddr` (`64 B` `B2M16`) to authoritative witness
     bytes, plus content-addressed source blobs (`Address.b2m16Pure sourceBytes == sourceAddr`),
-    optional `ImportBundleV2` / `ProofWitnessBundleV2` witnesses, trusted `CertiWHIR` inner VKs,
-    and authenticated `Ix.Margin` curated manifest roots. -/
+    optional `ImportBundleV2` / `ProofWitnessBundleV2` witnesses, trusted non-empty `CertiWHIR`/
+    `CertiFRI` inner VKs, authenticated `Ix.Margin` curated manifest roots, and explicit fail-closed
+    cryptographic verifier callbacks (`verifiers`, `P0-1`). -/
 structure WitnessStore where
   records             : List StoredWitnessRecord := []
   sources             : List (Address × ByteArray) := []
@@ -358,6 +448,7 @@ structure WitnessStore where
   proofWitnesses      : List (Address × ProofWitnessBundleV2) := []
   trustedWhirInnerVks : List Digest64 := []
   marginRoots         : List Address := []
+  verifiers           : WitnessVerifierConfig := {}
   deriving Inhabited
 
 namespace WitnessStore
@@ -401,6 +492,33 @@ def addMarginRoot (s : WitnessStore) (root : Address) : WitnessStore :=
   if s.marginRoots.contains root then s
   else { s with marginRoots := root :: s.marginRoots }
 
+/-- Install explicit cryptographic verifiers (`P0-1`). -/
+def withVerifiers (s : WitnessStore) (cfg : WitnessVerifierConfig) : WitnessStore :=
+  { s with verifiers := cfg }
+
+def withCheckEnvVerifier (s : WitnessStore)
+    (fn : ByteArray → _root_.Ix.ClaimV1.ClaimContextV1 → Address → Address → Bool) : WitnessStore :=
+  { s with verifiers := { s.verifiers with verifyCheckEnv? := some fn } }
+
+def withEvalVerifier (s : WitnessStore)
+    (fn : ByteArray → _root_.Ix.ClaimV1.ClaimContextV1 → Address → Address → Address → Bool) : WitnessStore :=
+  { s with verifiers := { s.verifiers with verifyEval? := some fn } }
+
+def withHostAdmissionVerifier (s : WitnessStore)
+    (fn : ByteArray → HostAdmissionReceipt → Address → Bool) : WitnessStore :=
+  { s with verifiers := { s.verifiers with verifyHostAdmission? := some fn } }
+
+def withHostAttestorAuth (s : WitnessStore) (auth : HostAttestorAuth) : WitnessStore :=
+  { s with verifiers := { s.verifiers with hostAttestorAuth? := some auth } }
+
+def withCertiWhirVerifier (s : WitnessStore)
+    (fn : ByteArray → WhirEnvelopeHeader → Array (Array UInt64) → Array (Array UInt64) → ByteArray → Bool) : WitnessStore :=
+  { s with verifiers := { s.verifiers with verifyCertiWhir? := some fn } }
+
+def withCertiFriVerifier (s : WitnessStore)
+    (fn : ByteArray → Ix.TagRegistry.ObjectTag → Digest64 → Digest64 → ByteArray → Bool) : WitnessStore :=
+  { s with verifiers := { s.verifiers with verifyCertiFri? := some fn } }
+
 /-- Insert a raw record at an explicit key (used strictly for tamper negative-control testing!). -/
 def putRawAt (s : WitnessStore) (rec_ : StoredWitnessRecord) : WitnessStore :=
   { s with records := rec_ :: s.records.filter (·.receiptAddr != rec_.receiptAddr) }
@@ -419,41 +537,33 @@ def findProofWitness? (s : WitnessStore) (claimDigest : Address) : Option ProofW
 
 end WitnessStore
 
-/-- Maintainer PQ signature authority authorizing proof-gate weakening in `SetAcceptanceSpec` (`P0-2`). -/
+/-- Maintainer PQ signature authority authorizing proof-gate weakening in `SetAcceptanceSpec` (`P1-3`). -/
 structure MaintainerSpecAuth where
   maintainerKeyAddr : Address
   verifyPq          : PqVerifier
-  /-- Map from `IssueOp.opHash` (`64 B` `B2M16`) to canonical production PQ signature envelope
-      (`F9 20`/`F9 21`/`F9 22` with canonical minimum length). -/
+  /-- Map from `MaintainerSpecAuth.weakeningSigningDigest issueId opHash` (`64 B` `B2M16`,
+      domain-separated per `(issueId, opHash)`) to exact-length canonical production PQ signature
+      envelope (`F9 20`/`F9 21`/`F9 22`, `P1-3`, `P2-9`). -/
   opSignatures      : List (Address × ByteArray) := []
 
 namespace MaintainerSpecAuth
 
-/-- Verify a maintainer's production PQ signature (`F9 20`/`F9 21`/`F9 22`) over `opHash` fail-closed. -/
-def verifiesOp (auth : MaintainerSpecAuth) (opHash : Address) : Bool :=
-  match auth.opSignatures.find? (·.1 == opHash) with
+/-- Domain-separated `64 B` `B2M16` signing digest binding BOTH `issueId` AND `opHash` (`P1-3`)
+    so a maintainer weakening signature for one issue can NEVER be replayed onto another issue! -/
+def weakeningSigningDigest (issueId opHash : Address) : Address :=
+  Address.b2m16Pure (ByteArray.mk (
+    "IXDE-ISSUE-SPEC-WEAKEN-V1:".toUTF8.data.toList ++
+    encAddr64 issueId ++
+    encAddr64 opHash).toArray)
+
+/-- Verify a maintainer's production PQ signature (`F9 20`/`F9 21`/`F9 22`, exact canonical
+    length `P2-9`) over `weakeningSigningDigest issueId opHash` fail-closed (`P1-3`). -/
+def verifiesOp (auth : MaintainerSpecAuth) (issueId opHash : Address) : Bool :=
+  let sigDigest := weakeningSigningDigest issueId opHash
+  match auth.opSignatures.find? (fun p => p.1 == sigDigest) with
   | none => false
   | some (_, sigBytes) =>
-    if !isPqSignatureHeader sigBytes then false
-    else
-      match Ix.TagRegistry.peekHeader sigBytes (allowTestOnly := false) with
-      | .error _ => false
-      | .ok h =>
-        let alg? : Option PqSigAlg := match h.tag with
-          | .slhDsaBlake2b256s => some .slhDsaBlake2b256s
-          | .slhDsaShake256s   => some .slhDsaShake256s
-          | .mlDsa87CoSig      => some .mlDsa87CoSig
-          | _                  => none
-        match alg? with
-        | none => false
-        | some alg =>
-          let minLen := match alg with
-            | .mlDsa87CoSig => 4627
-            | _ => 29792
-          if sigBytes.size < h.payloadOffset + minLen then false
-          else
-            let rawSig := sigBytes.extract h.payloadOffset sigBytes.size
-            auth.verifyPq alg auth.maintainerKeyAddr opHash rawSig
+    verifyExactPqEnvelope auth.verifyPq auth.maintainerKeyAddr sigDigest sigBytes
 
 end MaintainerSpecAuth
 
@@ -475,10 +585,26 @@ inductive IssueVerifyError where
   | explicitWitnessNotVerified (addr : Address)
   deriving BEq, Repr
 
+/-- Fail-closed cryptographic verification of a decoded `F8 03` `HostAdmissionReceipt` (`P0-1`):
+    NEVER accepts self-consistent `F8 03` hashes alone — requires either an explicit cryptographic
+    `verifyHostAdmission?` callback (e.g., `verifyTraceKernel` replay) OR a verified trusted
+    host-attestor PQ signature (`hostAttestorAuth?`)! -/
+private def verifyHostAdmissionCrypto (store : WitnessStore) (rawBytes : ByteArray)
+    (receiptAddr : Address) (hr : HostAdmissionReceipt) : Bool :=
+  if hr.hostSpecDigest != TRACE_KERNEL_SPEC_DIGEST then false
+  else
+    let cbOk := match store.verifiers.verifyHostAdmission? with
+      | some fn => fn rawBytes hr receiptAddr
+      | none => false
+    let pqOk := match store.verifiers.hostAttestorAuth? with
+      | some auth => auth.verifiesReceipt receiptAddr
+      | none => false
+    cbOk || pqOk
+
 /-- Check whether `claimDigest64` is cryptographically bound to `targetEnvRoot` either directly
-    (`claimDigest64 == addressToDigest64 targetEnvRoot`) or via an authenticated `F8 03`
-    `HostAdmissionReceipt` in `store` whose `contentRoot == targetEnvRoot` and
-    `toWhirClaimDigest64 == claimDigest64` (`P0-2`). -/
+    (`claimDigest64 == addressToDigest64 targetEnvRoot`) or via a CRYPTOGRAPHICALLY VERIFIED
+    `F8 03` `HostAdmissionReceipt` in `store` (`verifyHostAdmissionCrypto = true`, `P0-1`).
+    NEVER trusts self-fabricated unverified `F8 03` receipts in `store`! -/
 private def claimDigestBindsTargetEnvRoot (store : WitnessStore) (targetEnvRoot : Address)
     (claimDigest64 : Digest64) : Bool :=
   if claimDigest64 == Digest64.zero then false
@@ -491,7 +617,8 @@ private def claimDigestBindsTargetEnvRoot (store : WitnessStore) (targetEnvRoot 
       | .ok hr =>
         hr.hostSpecDigest == TRACE_KERNEL_SPEC_DIGEST &&
         hr.contentRoot == targetEnvRoot &&
-        hr.toWhirClaimDigest64 == claimDigest64
+        hr.toWhirClaimDigest64 == claimDigest64 &&
+        verifyHostAdmissionCrypto store r.rawBytes r.receiptAddr hr
       | .error _ => false
 
 /-- Check an authenticated `ElabClaimV2` source string against `(reqTheorem?, forbidSorry, forbidNewAx)`
@@ -582,31 +709,21 @@ def verifyWitnessForSpec (store : WitnessStore) (spec : AcceptanceSpec)
           match ElabClaimV2.decode rec_.rawBytes with
           | .error e => .error (.invalidClaimWire e)
           | .ok claim =>
-            if decide (claim.base.outputAddr ≠ att.targetEnvRoot) then
+            -- P2-8: Fail closed on `.parseOnly` claims (syntax-only parse never proves kernel elaboration!)
+            if claim.base.kind == .parseOnly then
+              .error (.invalidClaimWire "elabV2: parseOnly claims cannot gate issue closure")
+            else if decide (claim.base.outputAddr ≠ att.targetEnvRoot) then
               .error (.wrongEnvRoot att.targetEnvRoot claim.base.outputAddr)
             else
-              match reqEnvRoot? with
-              | some expectedRoot =>
-                if decide (claim.base.outputAddr ≠ expectedRoot) then
-                  .error (.wrongEnvRoot expectedRoot claim.base.outputAddr)
-                else
-                  match store.findSource? claim.base.sourceAddr with
-                  | none =>
-                    .error (.invalidReceiptFormat "elabV2: missing committed sourceBytes for claim.sourceAddr")
-                  | some srcBytes =>
-                    let actualSrcAddr := Address.b2m16Pure srcBytes
-                    if decide (actualSrcAddr ≠ claim.base.sourceAddr) then
-                      .error (.tamperedWitnessBytes claim.base.sourceAddr actualSrcAddr)
-                    else
-                      let impBundle? := claim.base.importsAddr.bind store.findImportBundle?
-                      let pwBundle? := store.findProofWitness? claim.commitV2
-                      match verifyStandaloneElabV2 rec_.rawBytes srcBytes impBundle? pwBundle? with
-                      | .error e => .error (.invalidClaimWire s!"verifyElabClaimV2 failed: {e}")
-                      | .ok _ =>
-                        match String.fromUTF8? srcBytes with
-                        | none => .error (.invalidClaimWire "elabV2: committed sourceBytes is not valid UTF-8")
-                        | some src =>
-                          checkVerifiedElabSourcePolicy src reqTheorem? forbidSorry forbidNewAx
+              let reqMismatch : Option IssueVerifyError :=
+                match reqEnvRoot? with
+                | some expectedRoot =>
+                  if decide (claim.base.outputAddr ≠ expectedRoot) then
+                    some (.wrongEnvRoot expectedRoot claim.base.outputAddr)
+                  else none
+                | none => none
+              match reqMismatch with
+              | some err => .error err
               | none =>
                 match store.findSource? claim.base.sourceAddr with
                 | none =>
@@ -644,12 +761,19 @@ def verifyWitnessForSpec (store : WitnessStore) (spec : AcceptanceSpec)
               | some expectedThm =>
                 .error (.wrongTheorem expectedThm "<checkEnv-unscoped>")
               | none =>
-                match reqEnvRoot? with
-                | some expectedRoot =>
-                  if decide (root ≠ expectedRoot) then
-                    .error (.wrongEnvRoot expectedRoot root)
-                  else .ok ()
-                | none => .ok ()
+                let rootOk := match reqEnvRoot? with
+                  | some expectedRoot => decide (root = expectedRoot)
+                  | none => true
+                if !rootOk then
+                  .error (.wrongEnvRoot (reqEnvRoot?.getD att.targetEnvRoot) root)
+                else
+                  -- P0-1: NEVER accept wire-deserialized ClaimV1 alone — require cryptographic verification!
+                  match store.verifiers.verifyCheckEnv? with
+                  | none =>
+                    .error (.invalidReceiptFormat "checkEnv: cryptographic verifier not configured (fail-closed)")
+                  | some verifyFn =>
+                    if verifyFn rec_.rawBytes ctx root rec_.receiptAddr then .ok ()
+                    else .error (.invalidReceiptFormat "checkEnv: cryptographic proof/attestation verification failed")
           | .ok _ => .error (.invalidClaimWire "expected ClaimV1.checkEnv (E5)")
         | .eval =>
           match _root_.Ix.ClaimV1.de rec_.rawBytes with
@@ -670,16 +794,23 @@ def verifyWitnessForSpec (store : WitnessStore) (spec : AcceptanceSpec)
               match reqTheorem? with
               | some expectedThm => .error (.wrongTheorem expectedThm "<eval-unscoped>")
               | none =>
-                match reqEnvRoot? with
-                | some expectedRoot =>
-                  if decide (outputAddr ≠ expectedRoot) then
-                    .error (.wrongEnvRoot expectedRoot outputAddr)
-                  else .ok ()
-                | none => .ok ()
+                let rootOk := match reqEnvRoot? with
+                  | some expectedRoot => decide (outputAddr = expectedRoot)
+                  | none => true
+                if !rootOk then
+                  .error (.wrongEnvRoot (reqEnvRoot?.getD att.targetEnvRoot) outputAddr)
+                else
+                  -- P0-1: NEVER accept wire-deserialized ClaimV1 alone — require cryptographic verification!
+                  match store.verifiers.verifyEval? with
+                  | none =>
+                    .error (.invalidReceiptFormat "eval: cryptographic verifier not configured (fail-closed)")
+                  | some verifyFn =>
+                    if verifyFn rec_.rawBytes ctx inputAddr outputAddr rec_.receiptAddr then .ok ()
+                    else .error (.invalidReceiptFormat "eval: cryptographic proof/attestation verification failed")
           | .ok _ => .error (.invalidClaimWire "expected ClaimV1.eval (E3)")
         | .hostAdmission =>
-          -- P0-2: Real `HostAdmissionReceipt.decode` verifying `F8 03` header, `bindingHash`,
-          -- `whirClaimDigest64`, `hostSpecDigest == TRACE_KERNEL_SPEC_DIGEST`, and `contentRoot`!
+          -- P0-1: Decode `F8 03` `HostAdmissionReceipt` AND require cryptographic verification
+          -- (`verifyHostAdmission?` kernel replay OR trusted PQ `hostAttestorAuth?`), failing closed!
           match HostAdmissionReceipt.decode rec_.rawBytes with
           | .error e => .error (.invalidReceiptFormat s!"invalid F8 03 HostAdmissionReceipt: {e}")
           | .ok hr =>
@@ -688,37 +819,47 @@ def verifyWitnessForSpec (store : WitnessStore) (spec : AcceptanceSpec)
             else if decide (hr.contentRoot ≠ att.targetEnvRoot) then
               .error (.wrongEnvRoot att.targetEnvRoot hr.contentRoot)
             else
-              match reqEnvRoot? with
-              | some expectedRoot =>
-                if decide (hr.contentRoot ≠ expectedRoot) then
-                  .error (.wrongEnvRoot expectedRoot hr.contentRoot)
-                else .ok ()
-              | none => .ok ()
+              let rootOk := match reqEnvRoot? with
+                | some expectedRoot => decide (hr.contentRoot = expectedRoot)
+                | none => true
+              if !rootOk then
+                .error (.wrongEnvRoot (reqEnvRoot?.getD att.targetEnvRoot) hr.contentRoot)
+              else if !verifyHostAdmissionCrypto store rec_.rawBytes rec_.receiptAddr hr then
+                .error (.invalidReceiptFormat "hostAdmission: cryptographic kernel/PQ attestation verification failed or not configured (fail-closed)")
+              else .ok ()
         | .certiWhir =>
-          -- P0-2: Validate production F9 04/05 header (`IxVersion`, <=500 KiB, locked geometry),
-          -- all Ext5 target words, non-empty inner proof body, non-zero & trusted `innerVkDigest64`,
-          -- AND cryptographic binding of `claimDigest64` to `targetEnvRoot`!
+          -- P0-1: Require non-empty `trustedWhirInnerVks` (FAIL CLOSED when empty!), verified
+          -- `claimDigest64` binding, valid targets, AND explicit cryptographic `verifyCertiWhir?`!
           match WhirEnvelopeHeader.decode rec_.rawBytes true true with
           | .error e => .error (.invalidReceiptFormat s!"invalid F9 04/05 CertiWHIR envelope: {repr e}")
           | .ok hdr =>
             if hdr.innerVkDigest64 == Digest64.zero then
               .error (.invalidReceiptFormat "certiWhir: zero innerVkDigest64 rejected")
-            else if !store.trustedWhirInnerVks.isEmpty &&
-                    !store.trustedWhirInnerVks.contains hdr.innerVkDigest64 then
+            else if store.trustedWhirInnerVks.isEmpty then
+              .error (.invalidReceiptFormat "certiWhir: trustedWhirInnerVks is empty (fail-closed)")
+            else if !store.trustedWhirInnerVks.contains hdr.innerVkDigest64 then
               .error (.invalidReceiptFormat "certiWhir: untrusted innerVkDigest64")
             else if !claimDigestBindsTargetEnvRoot store att.targetEnvRoot hdr.claimDigest64 then
-              .error (.invalidReceiptFormat "certiWhir: claimDigest64 not bound to targetEnvRoot")
+              .error (.invalidReceiptFormat "certiWhir: claimDigest64 not cryptographically bound to targetEnvRoot")
             else
               match decodeWhirTargetsWords rec_.rawBytes whirHeaderLen hdr.numCols with
               | .error e => .error (.invalidReceiptFormat s!"certiWhir: invalid Ext5 targets: {repr e}")
-              | .ok _ =>
+              | .ok targets =>
                 let minTotal := whirHeaderLen + hdr.numCols * 40
                 if rec_.rawBytes.size ≤ minTotal then
                   .error (.invalidReceiptFormat "certiWhir: empty inner WHIR proof body")
-                else .ok ()
+                else
+                  match store.verifiers.verifyCertiWhir? with
+                  | none =>
+                    .error (.invalidReceiptFormat "certiWhir: cryptographic WHIR verifier not configured (fail-closed)")
+                  | some verifyFn =>
+                    let evalPoint := deriveWhirEvalPointWords hdr
+                    let innerProof := rec_.rawBytes.extract minTotal rec_.rawBytes.size
+                    if verifyFn rec_.rawBytes hdr targets evalPoint innerProof then .ok ()
+                    else .error (.invalidReceiptFormat "certiWhir: cryptographic WHIR proof verification failed")
         | .certiFri =>
-          -- P0-2: Validate production `IxVersion` via `TagRegistry.peekHeader` (`F9 00`/`F9 02`),
-          -- non-zero `innerVkDigest64`, bound `claimDigest64`, and non-empty proof body!
+          -- P0-1: Require production `F9 00`/`F9 02`, non-empty `trustedWhirInnerVks` (FAIL CLOSED when empty!),
+          -- cryptographically bound `claimDigest64`, AND explicit cryptographic `verifyCertiFri?`!
           match Ix.TagRegistry.peekHeader rec_.rawBytes (allowTestOnly := false) with
           | .error e => .error (.invalidReceiptFormat s!"certiFri: invalid TagRegistry header: {repr e}")
           | .ok h =>
@@ -733,12 +874,20 @@ def verifyWitnessForSpec (store : WitnessStore) (spec : AcceptanceSpec)
               | some vkDig, some claimDig =>
                 if vkDig == Digest64.zero then
                   .error (.invalidReceiptFormat "certiFri: zero innerVkDigest64 rejected")
-                else if !store.trustedWhirInnerVks.isEmpty &&
-                        !store.trustedWhirInnerVks.contains vkDig then
+                else if store.trustedWhirInnerVks.isEmpty then
+                  .error (.invalidReceiptFormat "certiFri: trustedWhirInnerVks is empty (fail-closed)")
+                else if !store.trustedWhirInnerVks.contains vkDig then
                   .error (.invalidReceiptFormat "certiFri: untrusted innerVkDigest64")
                 else if !claimDigestBindsTargetEnvRoot store att.targetEnvRoot claimDig then
-                  .error (.invalidReceiptFormat "certiFri: claimDigest64 not bound to targetEnvRoot")
-                else .ok ()
+                  .error (.invalidReceiptFormat "certiFri: claimDigest64 not cryptographically bound to targetEnvRoot")
+                else
+                  match store.verifiers.verifyCertiFri? with
+                  | none =>
+                    .error (.invalidReceiptFormat "certiFri: cryptographic FRI verifier not configured (fail-closed)")
+                  | some verifyFn =>
+                    let proofBody := rec_.rawBytes.extract (h.payloadOffset + 128) rec_.rawBytes.size
+                    if verifyFn rec_.rawBytes h.tag vkDig claimDig proofBody then .ok ()
+                    else .error (.invalidReceiptFormat "certiFri: cryptographic FRI proof verification failed")
               | _, _ => .error (.invalidReceiptFormat "certiFri: malformed 64 B digests")
         | .margin513 =>
           -- P0-2: Decode `<= 513 B` `Ix.Margin.MarginProof` AND cryptographically verify inclusion
@@ -829,14 +978,16 @@ private def insertUniqueWitness (w : WitnessAttachment) (xs : List WitnessAttach
 private def insertUniqueOid (o : GitOid) (xs : List GitOid) : List GitOid :=
   if xs.contains o then xs else xs ++ [o]
 
-/-- Deterministically fold a single causal step of an issue op history (`P0-2`):
+/-- Deterministically fold a single causal step of an issue op history (`P0-1`, `P1-3`):
     - Strictly causal-order: NEVER applies future `SetAcceptanceSpec` or future `AttachWitness`
       retroactively over earlier `Close` ops!
-    - Enforces monotonic `AcceptanceSpec` transitions: weakening a proof gate is IGNORED unless
-      authorized by a verified maintainer PQ signature in `maintainerAuth?`! -/
+    - Recomputes the authoritative issue-bound `boundHash := op.opHashInIssue st.issueId` and
+      verifies `auth.verifiesOp st.issueId boundHash` (domain-separated per `(issueId, opHash)`,
+      preventing cross-issue PQ signature replay!). -/
 def foldIssueStep (store : WitnessStore) (maintainerAuth? : Option MaintainerSpecAuth)
     (st : FoldedIssue) (entry : Address × IssueOp) : FoldedIssue :=
-  let (h, op) := entry
+  let (_h, op) := entry
+  let boundHash := op.opHashInIssue st.issueId
   match op.kind with
   | .create t b ls spec =>
     let lbls' := ls.foldl (fun acc l => insertUniqueSortedStr l acc) st.labels
@@ -844,12 +995,12 @@ def foldIssueStep (store : WitnessStore) (maintainerAuth? : Option MaintainerSpe
     let spec' :=
       if AcceptanceSpec.isAtLeastAsStrongAs st.acceptanceSpec spec then spec
       else match maintainerAuth? with
-        | some auth => if auth.verifiesOp h then spec else st.acceptanceSpec
+        | some auth => if auth.verifiesOp st.issueId boundHash then spec else st.acceptanceSpec
         | none => st.acceptanceSpec
     { st with title := t, body := b, labels := lbls', acceptanceSpec := spec', opCount := st.opCount + 1 }
   | .comment cbody =>
     { st with
-      comments := st.comments ++ [{ opHash := h, lamportTs := op.lamportTs, author := op.author, body := cbody }]
+      comments := st.comments ++ [{ opHash := boundHash, lamportTs := op.lamportTs, author := op.author, body := cbody }]
       opCount := st.opCount + 1 }
   | .setAcceptanceSpec newSpec =>
     let spec' :=
@@ -857,7 +1008,7 @@ def foldIssueStep (store : WitnessStore) (maintainerAuth? : Option MaintainerSpe
         newSpec
       else
         match maintainerAuth? with
-        | some auth => if auth.verifiesOp h then newSpec else st.acceptanceSpec
+        | some auth => if auth.verifiesOp st.issueId boundHash then newSpec else st.acceptanceSpec
         | none => st.acceptanceSpec
     { st with acceptanceSpec := spec', opCount := st.opCount + 1 }
   | .bindSession sid =>
@@ -923,29 +1074,47 @@ def createIssue (repo : IssueRepoState) (op : IssueOp) :
     Except String (IssueRepoState × Address) :=
   match op.kind with
   | .create .. =>
-    let issueId := op.opHash
-    .ok ({ issues := (issueId, [(issueId, op)]) :: repo.issues.filter (·.1 != issueId) }, issueId)
+    if !op.parents.isEmpty then
+      .error "createIssue: genesis op must have empty parents"
+    else
+      let issueId := op.opHash none
+      .ok ({ issues := (issueId, [(issueId, op)]) :: repo.issues.filter (·.1 != issueId) }, issueId)
   | _ => .error "createIssue: genesis op must be IssueOpKind.create"
 
-/-- Append an `IssueOp` (`E9 19`), failing closed if attempting:
-    - `SetAcceptanceSpec` weakening without a verified maintainer PQ signature (`P0-2`), OR
-    - `Close` / `SetStatus .closed` without verified witness(es) satisfying `acceptanceSpec`! -/
+/-- Append a non-genesis `IssueOp` (`E9 19`), failing closed if:
+    - attempting to append a second `.create` op,
+    - `op.parents` is empty or references any parent hash not present in `existingOps` (`P1-3`),
+    - `SetAcceptanceSpec` weakens an active proof gate without a verified issue-bound maintainer
+      PQ signature over `(issueId, op.opHash (some issueId))` (`P1-3`), OR
+    - `Close` / `SetStatus .closed` lacks verified witness(es) satisfying `acceptanceSpec` (`P0-1`)! -/
 def appendIssueOp (repo : IssueRepoState) (store : WitnessStore)
     (issueId : Address) (op : IssueOp)
     (maintainerAuth? : Option MaintainerSpecAuth := none) :
     Except String (IssueRepoState × Address) := do
   let some existingOps := repo.opsFor issueId
     | throw s!"issue not found: {hex128OfAddr issueId}"
-  let h := op.opHash
+  match op.kind with
+  | .create .. =>
+    throw "appendIssueOp: cannot append a second genesis .create op to an existing issue"
+  | _ => pure ()
+  -- P1-3: Enforce non-empty causal parent linkage inside this issue's DAG!
+  if op.parents.isEmpty then
+    throw "appendIssueOp: non-genesis op must reference at least one causal parent in issue history"
+  for p in op.parents do
+    if !(existingOps.any fun e => e.1 == p) then
+      throw s!"appendIssueOp: unknown causal parent {hex128OfAddr p} not in issue {hex128OfAddr issueId}"
+  let h := op.opHash (some issueId)
+  if existingOps.any (fun e => e.1 == h) then
+    throw s!"appendIssueOp: duplicate opHash {hex128OfAddr h}"
   match op.kind with
   | .setAcceptanceSpec newSpec =>
     let folded ← foldIssueOps store issueId existingOps maintainerAuth?
     if !AcceptanceSpec.isAtLeastAsStrongAs folded.acceptanceSpec newSpec then
       let authorized := match maintainerAuth? with
-        | some auth => auth.verifiesOp h
+        | some auth => auth.verifiesOp issueId h
         | none => false
       unless authorized do
-        throw "setAcceptanceSpec refused: weakening a proof gate requires a verified maintainer PQ signature"
+        throw "setAcceptanceSpec refused: weakening a proof gate requires an issue-bound verified maintainer PQ signature"
   | .close _ wAddr? =>
     let folded ← foldIssueOps store issueId existingOps maintainerAuth?
     match checkWitnessesSatisfySpec store folded.acceptanceSpec folded.witnesses wAddr? with
@@ -976,7 +1145,7 @@ def closeIssue (repo : IssueRepoState) (store : WitnessStore)
     lamportTs, author, parents := existingOps.map Prod.fst
     kind := .close resolution witnessAddr?
   }
-  let h := op.opHash
+  let h := op.opHash (some issueId)
   let updated := (h, op) :: existingOps
   return ({ issues := (issueId, updated) :: repo.issues.filter (·.1 != issueId) }, h)
 
@@ -1010,8 +1179,31 @@ theorem verifyWitness_rejects_tampered_bytes
     simp only at hspec
     simp [verifyWitnessForSpec, hspec, hfind, htamper]
 
+private theorem elabOutputKind_beq_parseOnly_false {k : Ixon.ElabOutputKind}
+    (hne : k ≠ .parseOnly) : (k == .parseOnly) = false := by
+  cases k with
+  | parseOnly => exact absurd rfl hne
+  | alphaEnv => rfl
+  | ixonEnv => rfl
+  | singleConst => rfl
+
+private theorem elabOutputKind_parseOnly_beq_self :
+    (Ixon.ElabOutputKind.parseOnly == Ixon.ElabOutputKind.parseOnly) = true := rfl
+
+private theorem isOk_ite_err {α ε : Type} (c : Bool) (e : ε) (k : Except ε α)
+    (hk : k.isOk = false) : (if c = true then Except.error e else k).isOk = false := by
+  cases c with
+  | true => rfl
+  | false => exact hk
+
+private theorem isOk_ite_prop_err {α ε : Type} (p : Prop) [Decidable p] (e : ε) (k : Except ε α)
+    (hk : k.isOk = false) : (if p then Except.error e else k).isOk = false := by
+  by_cases h : p
+  · simp [h, Except.isOk, Except.toBool]
+  · simp [h, hk]
+
 /-- Any `.elabV2` witness whose verified source theorem carries `sorryAx` (`rep.sorryStatus ≠ .none`)
-    is ALWAYS rejected fail-closed by `verifyWitnessForSpec` (`P0-2`)! -/
+    is ALWAYS rejected fail-closed by `verifyWitnessForSpec` (`P0-1`, `P2-8`)! -/
 theorem verifyWitness_rejects_sorryAx
     {store : WitnessStore} {ks : List WitnessKind} {root : Address} {thm : String} {na : Bool}
     {att : WitnessAttachment} {rec_ : StoredWitnessRecord} {claim : ElabClaimV2}
@@ -1023,6 +1215,7 @@ theorem verifyWitness_rejects_sorryAx
     (hhash : Address.b2m16Pure rec_.rawBytes = att.receiptAddr)
     (hrkind : rec_.kind = .elabV2)
     (hdec : ElabClaimV2.decode rec_.rawBytes = .ok claim)
+    (hNotParseOnly : claim.base.kind ≠ .parseOnly)
     (hout : claim.base.outputAddr = root)
     (hsrcFind : store.findSource? claim.base.sourceAddr = some srcBytes)
     (hsrcHash : Address.b2m16Pure srcBytes = claim.base.sourceAddr)
@@ -1038,6 +1231,8 @@ theorem verifyWitness_rejects_sorryAx
       } none none none #[]).sorryStatus ≠ .none) :
     verifyWitnessForSpec store (.requireTheoremWitness ks root thm true na) att =
       .error (.sorryAxRejected d.name) := by
+  have hpoB : (claim.base.kind == .parseOnly) = false :=
+    elabOutputKind_beq_parseOnly_false hNotParseOnly
   have hsorryB : ((verifyDecl src d.name {
         noSorry := true, noNewAxioms := na, noUnsafe := true,
         emitElabClaimV2 := false, seedPrelude := true
@@ -1049,7 +1244,7 @@ theorem verifyWitness_rejects_sorryAx
     · exact absurd hs hsorry
     all_goals rfl
   simp [verifyWitnessForSpec, checkVerifiedElabSourcePolicy, hkind, hroot, hfind, hhash, hrkind,
-    hdec, hout, hsrcFind, hsrcHash, hver, hutf8, hdecls, hres, hsorryB]
+    hdec, hpoB, hout, hsrcFind, hsrcHash, hver, hutf8, hdecls, hres, hsorryB]
 
 /-- Any witness targeting a wrong `env_root` is ALWAYS rejected fail-closed! -/
 theorem verifyWitness_rejects_wrong_env_root
@@ -1072,6 +1267,7 @@ theorem verifyWitness_rejects_wrong_theorem
     (hhash : Address.b2m16Pure rec_.rawBytes = att.receiptAddr)
     (hrkind : rec_.kind = .elabV2)
     (hdec : ElabClaimV2.decode rec_.rawBytes = .ok claim)
+    (hNotParseOnly : claim.base.kind ≠ .parseOnly)
     (hout : claim.base.outputAddr = root)
     (hsrcFind : store.findSource? claim.base.sourceAddr = some srcBytes)
     (hsrcHash : Address.b2m16Pure srcBytes = claim.base.sourceAddr)
@@ -1083,8 +1279,196 @@ theorem verifyWitness_rejects_wrong_theorem
     (hmiss : resolveDeclName decls expectedThm = .notFound expectedThm) :
     verifyWitnessForSpec store (.requireTheoremWitness ks root expectedThm true true) att =
       .error (.wrongTheorem expectedThm "<absent>") := by
+  have hpoB : (claim.base.kind == .parseOnly) = false :=
+    elabOutputKind_beq_parseOnly_false hNotParseOnly
   simp [verifyWitnessForSpec, checkVerifiedElabSourcePolicy, hkind, hroot, hfind, hhash, hrkind,
-    hdec, hout, hsrcFind, hsrcHash, hver, hutf8, hdecls, hmiss]
+    hdec, hpoB, hout, hsrcFind, hsrcHash, hver, hutf8, hdecls, hmiss]
+
+/-- Any `.elabV2` witness with `claim.base.kind = .parseOnly` is ALWAYS rejected fail-closed (`P2-8`)! -/
+theorem verifyWitness_elabV2_rejects_parseOnly
+    {store : WitnessStore} {spec : AcceptanceSpec} {att : WitnessAttachment}
+    {rec_ : StoredWitnessRecord} {claim : ElabClaimV2}
+    (hspec : match spec with
+             | .open_ => True
+             | .requireWitness _ none => True
+             | .requireWitness _ (some r) => att.targetEnvRoot = r
+             | .requireTheoremWitness _ r _ _ _ => att.targetEnvRoot = r)
+    (hkind : att.kind = .elabV2)
+    (hfind : store.find? att.receiptAddr = some rec_)
+    (hhash : Address.b2m16Pure rec_.rawBytes = att.receiptAddr)
+    (hrkind : rec_.kind = .elabV2)
+    (hdec : ElabClaimV2.decode rec_.rawBytes = .ok claim)
+    (hpo : claim.base.kind = .parseOnly) :
+    verifyWitnessForSpec store spec att =
+      .error (.invalidClaimWire "elabV2: parseOnly claims cannot gate issue closure") := by
+  cases spec with
+  | open_ =>
+    simp [verifyWitnessForSpec, hkind, hfind, hhash, hrkind, hdec, hpo, elabOutputKind_parseOnly_beq_self]
+  | requireWitness ks root? =>
+    cases root? with
+    | none => simp [verifyWitnessForSpec, hkind, hfind, hhash, hrkind, hdec, hpo, elabOutputKind_parseOnly_beq_self]
+    | some r =>
+      simp only at hspec
+      simp [verifyWitnessForSpec, hspec, hkind, hfind, hhash, hrkind, hdec, hpo, elabOutputKind_parseOnly_beq_self]
+  | requireTheoremWitness ks r thm ns na =>
+    simp only at hspec
+    simp [verifyWitnessForSpec, hspec, hkind, hfind, hhash, hrkind, hdec, hpo, elabOutputKind_parseOnly_beq_self]
+
+/-- Any `.certiWhir` witness fails closed whenever `store.trustedWhirInnerVks` is empty (`P0-1`)! -/
+theorem verifyWitness_certiWhir_rejects_empty_trustedVks
+    {store : WitnessStore} {spec : AcceptanceSpec} {att : WitnessAttachment}
+    (hkind : att.kind = .certiWhir)
+    (hempty : store.trustedWhirInnerVks = []) :
+    (verifyWitnessForSpec store spec att).isOk = false := by
+  unfold verifyWitnessForSpec
+  rw [hkind]
+  dsimp only
+  split
+  · rfl
+  · cases store.find? att.receiptAddr with
+    | none => rfl
+    | some rec_ =>
+      dsimp only
+      refine isOk_ite_err _ _ _ (isOk_ite_err _ _ _ ?_)
+      cases WhirEnvelopeHeader.decode rec_.rawBytes true true with
+      | error _ => rfl
+      | ok hdr =>
+        dsimp only
+        refine isOk_ite_err _ _ _ ?_
+        rw [hempty]
+        rfl
+
+/-- Any `.certiFri` witness fails closed whenever `store.trustedWhirInnerVks` is empty (`P0-1`)! -/
+theorem verifyWitness_certiFri_rejects_empty_trustedVks
+    {store : WitnessStore} {spec : AcceptanceSpec} {att : WitnessAttachment}
+    (hkind : att.kind = .certiFri)
+    (hempty : store.trustedWhirInnerVks = []) :
+    (verifyWitnessForSpec store spec att).isOk = false := by
+  unfold verifyWitnessForSpec
+  rw [hkind]
+  dsimp only
+  split
+  · rfl
+  · cases store.find? att.receiptAddr with
+    | none => rfl
+    | some rec_ =>
+      dsimp only
+      refine isOk_ite_err _ _ _ (isOk_ite_err _ _ _ ?_)
+      cases Ix.TagRegistry.peekHeader rec_.rawBytes false with
+      | error _ => rfl
+      | ok h =>
+        dsimp only
+        refine isOk_ite_err _ _ _ (isOk_ite_prop_err _ _ _ ?_)
+        cases Digest64.ofBytesAt? (rec_.rawBytes.extract h.payloadOffset (h.payloadOffset + 64)) 0 with
+        | none => rfl
+        | some vkDig =>
+          cases Digest64.ofBytesAt? (rec_.rawBytes.extract (h.payloadOffset + 64) (h.payloadOffset + 128)) 0 with
+          | none => rfl
+          | some claimDig =>
+            dsimp only
+            refine isOk_ite_err _ _ _ ?_
+            rw [hempty]
+            rfl
+
+/-- Default (unconfigured) `WitnessVerifierConfig = {}` fails closed on ALL 5 non-local witness
+    kinds (`.checkEnv`, `.eval`, `.hostAdmission`, `.certiWhir`, `.certiFri`) (`P0-1`)! -/
+theorem verifyWitness_unconfigured_verifiers_fail_closed
+    {store : WitnessStore} {spec : AcceptanceSpec} {att : WitnessAttachment}
+    (hcfg : store.verifiers = {})
+    (hkind : att.kind = .checkEnv ∨ att.kind = .eval ∨ att.kind = .hostAdmission ∨
+             att.kind = .certiWhir ∨ att.kind = .certiFri) :
+    (verifyWitnessForSpec store spec att).isOk = false := by
+  unfold verifyWitnessForSpec
+  dsimp only
+  split
+  · rfl
+  · cases store.find? att.receiptAddr with
+    | none => rfl
+    | some rec_ =>
+      dsimp only
+      refine isOk_ite_err _ _ _ (isOk_ite_err _ _ _ ?_)
+      rcases hkind with hk | hk | hk | hk | hk
+      · rw [hk]
+        cases _root_.Ix.ClaimV1.de rec_.rawBytes with
+        | error _ => rfl
+        | ok cl =>
+          cases cl with
+          | checkEnv ctx root assumptions? =>
+            dsimp only
+            refine isOk_ite_err _ _ _ (isOk_ite_err _ _ _ (isOk_ite_err _ _ _
+              (isOk_ite_err _ _ _ (isOk_ite_err _ _ _ ?_))))
+            cases (match spec with
+              | .open_ => (none, none, true, false)
+              | .requireWitness _ root? => (root?, none, true, true)
+              | .requireTheoremWitness _ root thm ns na => (some root, some thm, ns, na)).2.1 with
+            | some _ => rfl
+            | none =>
+              dsimp only
+              refine isOk_ite_err _ _ _ ?_
+              rw [hcfg]
+              rfl
+          | _ => rfl
+      · rw [hk]
+        cases _root_.Ix.ClaimV1.de rec_.rawBytes with
+        | error _ => rfl
+        | ok cl =>
+          cases cl with
+          | eval ctx inA outA assumptions? =>
+            dsimp only
+            refine isOk_ite_err _ _ _ (isOk_ite_err _ _ _ (isOk_ite_err _ _ _
+              (isOk_ite_err _ _ _ (isOk_ite_err _ _ _ ?_))))
+            cases (match spec with
+              | .open_ => (none, none, true, false)
+              | .requireWitness _ root? => (root?, none, true, true)
+              | .requireTheoremWitness _ root thm ns na => (some root, some thm, ns, na)).2.1 with
+            | some _ => rfl
+            | none =>
+              dsimp only
+              refine isOk_ite_err _ _ _ ?_
+              rw [hcfg]
+              rfl
+          | _ => rfl
+      · rw [hk]
+        cases HostAdmissionReceipt.decode rec_.rawBytes with
+        | error _ => rfl
+        | ok hr =>
+          dsimp only
+          have hcrypto : verifyHostAdmissionCrypto store rec_.rawBytes rec_.receiptAddr hr = false := by
+            unfold verifyHostAdmissionCrypto
+            rw [hcfg]
+            split <;> rfl
+          refine isOk_ite_err _ _ _ (isOk_ite_err _ _ _ (isOk_ite_err _ _ _ ?_))
+          rw [hcrypto]
+          rfl
+      · rw [hk]
+        cases WhirEnvelopeHeader.decode rec_.rawBytes true true with
+        | error _ => rfl
+        | ok hdr =>
+          dsimp only
+          refine isOk_ite_err _ _ _ (isOk_ite_err _ _ _ (isOk_ite_err _ _ _ (isOk_ite_err _ _ _ ?_)))
+          cases decodeWhirTargetsWords rec_.rawBytes whirHeaderLen hdr.numCols with
+          | error _ => rfl
+          | ok targets =>
+            dsimp only
+            refine isOk_ite_prop_err _ _ _ ?_
+            rw [hcfg]
+            rfl
+      · rw [hk]
+        cases Ix.TagRegistry.peekHeader rec_.rawBytes false with
+        | error _ => rfl
+        | ok h =>
+          dsimp only
+          refine isOk_ite_err _ _ _ (isOk_ite_prop_err _ _ _ ?_)
+          cases Digest64.ofBytesAt? (rec_.rawBytes.extract h.payloadOffset (h.payloadOffset + 64)) 0 with
+          | none => rfl
+          | some vkDig =>
+            cases Digest64.ofBytesAt? (rec_.rawBytes.extract (h.payloadOffset + 64) (h.payloadOffset + 128)) 0 with
+            | none => rfl
+            | some claimDig =>
+              dsimp only
+              refine isOk_ite_err _ _ _ (isOk_ite_err _ _ _ (isOk_ite_err _ _ _ (isOk_ite_err _ _ _ ?_)))
+              rw [hcfg]
+              rfl
 
 /-- Closing a proof-gated issue with ZERO attached witnesses ALWAYS fails closed! -/
 theorem closeIssue_rejects_missing_witness

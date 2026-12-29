@@ -1,4 +1,5 @@
 import Std.Sync.Mutex
+import Std.Sync.Semaphore
 import IxDE.Elab
 import IxDE.Server.Unix
 import IxDE.Server.Safety
@@ -63,7 +64,9 @@ def init (repoRoot : System.FilePath) (homeDir? : Option System.FilePath := none
   let realRepo ← try IO.FS.realPath repoRoot catch e =>
     return .error s!"ixde-server: invalid repoRoot '{repoRoot}': {e}"
   let homeDir := homeDir?.getD (realRepo / ".ixde")
-  IO.FS.createDirAll homeDir
+  if let some parent := homeDir.parent then
+    IO.FS.createDirAll parent
+  Unix.ensurePrivateDir homeDir.toString
   let recovery ← match ← recoverPendingJournals homeDir realRepo with
     | .ok acts => pure acts
     | .error e => return .error e
@@ -186,16 +189,19 @@ private def moduleNameOfRelPath (relPath : String) : String :=
   let noExt := if relPath.endsWith ".lean" then (relPath.dropEnd 5).toString else relPath
   noExt.replace "/" "."
 
+private def stripImportModifiers : List String → List String
+  | "public" :: rest => stripImportModifiers rest
+  | "meta" :: rest => stripImportModifiers rest
+  | "private" :: rest => stripImportModifiers rest
+  | xs => xs
+
 private def sourceImportsModule (src targetMod targetShort : String) : Bool :=
   (src.splitOn "\n").any fun ln =>
-    let t := ln.trimAscii.toString
-    if !t.startsWith "import " then false
-    else
-      let rest := (t.drop 7).trimAscii.toString
-      let modTok :=
-        if rest.startsWith "all " then ((rest.drop 4).trimAscii.toString.splitOn " ").headD ""
-        else (rest.splitOn " ").headD ""
-      modTok == targetMod || modTok == targetShort
+    let toks := (ln.trimAscii.toString.splitOn " ").filter (!·.isEmpty)
+    match stripImportModifiers toks with
+    | "import" :: "all" :: modTok :: _ => modTok == targetMod || modTok == targetShort
+    | "import" :: modTok :: _ => modTok == targetMod || modTok == targetShort
+    | _ => false
 
 /-- Discover real dependent `.lean` module sources in `laneId` (overlay + confined canonical repo)
     that `import` `targetRelPath` (`P1-7`: replaces hardcoded `#[]` in `verify` and `goalAccept`). -/
@@ -360,6 +366,8 @@ def dispatch (srv : ServerHandle) (req : RpcRequest)
       return RpcResponse.failure reqId .invalidLaneId "invalid parent or child lane ID"
     srv.state.atomically do
       let st ← get
+      if st.submittingLanes.contains parentId then
+        return RpcResponse.failure reqId .staleSource s!"parent lane '{parentId}' is currently being submitted"
       let some parent := st.lanes[parentId]?
         | return RpcResponse.failure reqId .laneNotFound s!"unknown parent lane '{parentId}'"
       unless parent.state == .active do
@@ -383,9 +391,11 @@ def dispatch (srv : ServerHandle) (req : RpcRequest)
   | .finishLane laneId =>
     srv.state.atomically do
       let st ← get
+      if st.submittingLanes.contains laneId then
+        return RpcResponse.failure reqId .staleSource s!"lane '{laneId}' is currently being submitted"
       let some lrec := st.lanes[laneId]?
         | return RpcResponse.failure reqId .laneNotFound s!"unknown lane '{laneId}'"
-      let lrec' := { lrec with state := .finished }
+      let lrec' := { lrec with state := .finished, version := lrec.version + 1 }
       let lanes' := st.lanes.insert laneId lrec'
       let tokens' := st.tokens.retireLaneTokens lanes' laneId "finished"
       set { st with lanes := lanes', tokens := tokens' }
@@ -399,9 +409,11 @@ def dispatch (srv : ServerHandle) (req : RpcRequest)
       return RpcResponse.failure reqId .unauthorized "only owner may discard lanes"
     srv.state.atomically do
       let st ← get
+      if st.submittingLanes.contains laneId then
+        return RpcResponse.failure reqId .staleSource s!"lane '{laneId}' is currently being submitted"
       let some lrec := st.lanes[laneId]?
         | return RpcResponse.failure reqId .laneNotFound s!"unknown lane '{laneId}'"
-      let lrec' := { lrec with state := .discarded }
+      let lrec' := { lrec with state := .discarded, version := lrec.version + 1 }
       let lanes' := st.lanes.insert laneId lrec'
       let tokens' := st.tokens.retireLaneTokens lanes' laneId "discarded"
       set { st with lanes := lanes', tokens := tokens' }
@@ -948,26 +960,31 @@ private def pruneFinishedTasks (tasks : Array (Task (Except IO.Error Unit))) :
   pure live
 
 /-- Serve bounded concurrent binary length-framed `IxON v6` RPC requests on a `0o600` `AF_UNIX`
-    socket (`P1-7`). Caps live concurrent handler tasks to `maxConcurrent` (default 16) and
-    continuously prunes completed `Task` handles to eliminate unbounded thread/memory leaks.
-    When `maxRequests? = some n`, exits cleanly after serving `n` client connections. -/
+    socket inside a verified `0700` owner-only parent directory (`P1-1`, `P1-2`, `P2-10`).
+    Uses a `Std.Semaphore` to cap concurrent handler tasks to `maxConcurrent` (default 16)
+    WITHOUT head-of-line blocking on `activeTasks[0]`, continuously prunes completed `Task`
+    handles, and loops unbounded when `maxRequests? = none`. -/
 def serveUnixSocket (srv : ServerHandle) (socketPath : System.FilePath)
     (maxRequests? : Option Nat := none) (maxConcurrent : Nat := 16) : IO Unit := do
   if let some parent := socketPath.parent then
-    IO.FS.createDirAll parent
+    if let some grandParent := parent.parent then
+      IO.FS.createDirAll grandParent
   let cap := max 1 maxConcurrent
   let listenFd ← Unix.listen socketPath.toString
+  let sem ← Std.Semaphore.new cap
   let mut activeTasks : Array (Task (Except IO.Error Unit)) := #[]
-  let limit := maxRequests?.getD 1000000000
+  let mut served : Nat := 0
   try
-    for _ in [:limit] do
-      -- P1-7: Prune completed tasks and enforce bounded concurrency before accepting next client!
+    while (match maxRequests? with | some lim => decide (served < lim) | none => true) do
+      -- P2-10: Acquire semaphore permit (wakes immediately as soon as ANY handler finishes!)
+      let permit ← sem.acquire
+      let _ ← IO.wait permit.result?
       activeTasks ← pruneFinishedTasks activeTasks
-      if activeTasks.size ≥ cap then
-        if h : 0 < activeTasks.size then
-          let _ ← IO.wait activeTasks[0]
-          activeTasks ← pruneFinishedTasks (activeTasks.extract 1 activeTasks.size)
-      let clientFd ← Unix.accept listenFd
+      let clientFd ← try
+          Unix.accept listenFd
+        catch e =>
+          sem.release
+          throw e
       let t ← IO.asTask (prio := .dedicated) do
         try
           let reqBytes ← Unix.readFrame clientFd
@@ -975,7 +992,9 @@ def serveUnixSocket (srv : ServerHandle) (socketPath : System.FilePath)
           Unix.writeFrame clientFd respBytes
         finally
           Unix.close clientFd
+          sem.release
       activeTasks := activeTasks.push t
+      served := served + 1
     for t in activeTasks do
       let _ ← IO.wait t
   finally

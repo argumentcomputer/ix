@@ -163,6 +163,40 @@ private def testPlumbingAndFormats (c : TestCounter) (rootTmp : System.FilePath)
       (r == "refs/ixde/batch-b" && afterA == some cA)
   | _ =>
     assertTrue c "atomic casBatch with stale second ref MUST fail with RefConflict" false
+  -- P2-1: `initRepo` handles leading-`-` path safely via `--`!
+  let dashDir := rootTmp / "-leading-dash-repo"
+  let repoDash ← expectOk "P2-1 initRepo leading-dash path" (← initRepo dashDir .sha256 .reftable)
+  let _ ← expectOk "P2-1 leading-dash fsck" (← fsck repoDash)
+  assertTrue c "P2-1: initRepo handles leading-`-` path safely via `--` and passes fsck"
+    (repoDash.objectFormat == .sha256)
+
+  -- P2-2: Symbolic ref rejection in `readRef` + `--no-deref` in `casBatch`!
+  let _ ← expectOk "P2-2 create protected ref"
+    (← casRef repo "refs/heads/protected-target" none cA)
+  let _ ← expectOk "P2-2 create symbolic ref trap"
+    (← runGitText #["--git-dir", repo.commonDir.toString, "symbolic-ref",
+      "refs/ixde/sym-trap", "refs/heads/protected-target"])
+  match ← readRef repo "refs/ixde/sym-trap" with
+  | .error (.invalidRefName r _) =>
+    assertTrue c "P2-2: readRef rejects symbolic ref fail-closed" (r == "refs/ixde/sym-trap")
+  | _ =>
+    assertTrue c "P2-2: readRef MUST reject symbolic ref" false
+  -- Even if someone tries casRef on the symref, `--no-deref` prevents overwriting protected-target!
+  let _ ← casRef repo "refs/ixde/sym-trap" (some cA) cB
+  let protAfter ← expectOk "P2-2 readRef protected-target" (← readRef repo "refs/heads/protected-target")
+  assertTrue c "P2-2: casRef --no-deref NEVER overwrites target of symbolic ref"
+    (protAfter == some cA)
+  -- Remove sym-trap so final fsck is pristine
+  let _ ← runGitText #["--git-dir", repo.commonDir.toString, "update-ref", "--no-deref", "-d", "refs/ixde/sym-trap"]
+
+  -- P2-3: `revParse --end-of-options` & bounded `readBlob`
+  let rpOk ← expectOk "P2-3 revParse valid ref" (← revParse repo "refs/heads/protected-target")
+  assertTrue c "P2-3: revParse resolves valid ref and rejects leading-`-` flag"
+    (rpOk == some cA && !(← revParse repo "--all").isOk)
+  let bigBlobOid ← expectOk "P2-3 hashObjectWrite 256B" (← hashObjectWrite repo (mkBytesPattern 256 33))
+  match ← readBlob repo bigBlobOid (some 64) with
+  | .error _ => assertTrue c "P2-3: readBlob enforces built-in maxBytes cap fail-closed" true
+  | .ok _ => assertTrue c "P2-3: readBlob MUST enforce maxBytes cap" false
   return repo
 
 private def testGitDietAndPointers (c : TestCounter) (repo : GitRepo)
@@ -379,6 +413,79 @@ private def testTamperControls (c : TestCounter) (repo : GitRepo)
   | .inline _ _ =>
     assertTrue c "multiChunk2 expected pointer" false
 
+  -- (f) P1-5 Adversarial Test: Pre-verification OOM DoS pointer (64 GiB & UInt64.MAX) rejected
+  --     IMMEDIATELY before allocation or fetching!
+  let fetchCalledRef ← IO.mkRef false
+  let spyHydrator : ObjectHydrator := {
+    fetchOutboard := fun _ => do fetchCalledRef.set true; return .ok ByteArray.empty
+    fetchChunk := fun _ _ => do fetchCalledRef.set true; return .ok ByteArray.empty
+  }
+  let ptr64GiB : IxPtrV10 := {
+    b2m16Root := Address.b2m16Pure "oom-64gib".toUTF8
+    outboardAddr := Address.b2m16Pure "oom-ob".toUTF8
+    byteLen := 0x0000001000000000
+  }
+  let ptrU64Max : IxPtrV10 := { ptr64GiB with byteLen := 0xFFFFFFFFFFFFFFFF }
+  let res64G ← hydrateVerified ptr64GiB spyHydrator
+  let resMax ← hydrateVerified ptrU64Max spyHydrator
+  let spyCalled ← fetchCalledRef.get
+  assertTrue c "P1-5: hydrateVerified rejects 64 GiB & UInt64.MAX IXPT pointers BEFORE allocation or fetch"
+    ((match res64G with | .error (.invalidPointer _) => true | _ => false) &&
+     (match resMax with | .error (.invalidPointer _) => true | _ => false) &&
+     !spyCalled)
+
+  -- (g) P1-6 Adversarial Tests: LocalV10Hydrator O(N) pread + symlink/size-mismatch rejection!
+  let multi10 := mkBytesPattern (16384 * 10 + 123) 19 -- 11 chunks (163,963 B)
+  let out10 ← expectOk "P1-6 put 11-chunk payload"
+    (← objectPutWithStore repo multi10 .blob .heavyBlob localStore .anchored)
+  match out10 with
+  | .pointer addr10 _ rec10 ob10 =>
+    let hyd10 ← expectOk "P1-6 O(N) pread 11-chunk hydration"
+      (← objectGetVerified repo addr10 (some localStore.toHydrator))
+    assertTrue c "P1-6: LocalV10Hydrator O(N) pread chunk reader hydrates 11 chunks bit-exact"
+      (hyd10.data == multi10.data)
+    -- Size-mismatch file rejected BEFORE reading chunks!
+    let badSizeStore : LocalV10Hydrator := { storeDir := storeDir / "bad-size" }
+    let _ ← expectOk "P1-6 write padded payload" (← badSizeStore.writeV10At addr10 (multi10.push 0x00))
+    let _ ← expectOk "P1-6 write valid ob" (← badSizeStore.writeV10At ob10.outboardAddr ob10.outboardBytes)
+    assertTrue c "P1-6: LocalV10Hydrator rejects size-mismatched payload file fail-closed"
+      (!(← hydrateVerified rec10 badSizeStore.toHydrator).isOk)
+    -- Symlink at v10 object path rejected via O_NOFOLLOW + symlinkMetadata!
+    let symStore : LocalV10Hydrator := { storeDir := storeDir / "sym-store" }
+    let symObjPath := symStore.objectPath addr10
+    if let some par := symObjPath.parent then IO.FS.createDirAll par
+    IxDE.Server.Unix.createSymlink (localStore.objectPath addr10).toString symObjPath.toString
+    let _ ← expectOk "P1-6 write ob for symStore" (← symStore.writeV10At ob10.outboardAddr ob10.outboardBytes)
+    assertTrue c "P1-6: LocalV10Hydrator refuses symlinked v10 blob (O_NOFOLLOW)"
+      (!(← symStore.readV10 addr10).isOk && !(← hydrateVerified rec10 symStore.toHydrator).isOk)
+    -- P2-4: atomicPublishFileNoFollow refuses to overwrite a symlink target!
+    assertTrue c "P2-4: atomicPublishFileNoFollow refuses symlink destination"
+      (!(← atomicPublishFileNoFollow symObjPath "nope".toUTF8).isOk)
+  | .inline _ _ =>
+    assertTrue c "P1-6 expected pointer for heavyBlob" false
+
+  -- (h) P2-5 Adversarial Tests:
+  -- 1. Planted > 64 KiB non-CertiWHIR inline blob rejected on READ!
+  let badInline70k := mkBytesPattern 70000 44
+  let badInline70kAddr := Address.b2m16Pure badInline70k
+  plantRawObjectInStore repo badInline70kAddr false badInline70k
+  match ← objectGetEntry repo badInline70kAddr with
+  | .error (.corruptRepository msg) =>
+    assertTrue c "P2-5: objectGetEntry rejects planted > 64 KiB non-CertiWHIR inline blob on read"
+      ((msg.splitOn "Git-Diet").length > 1)
+  | _ =>
+    assertTrue c "P2-5: planted > 64 KiB non-CertiWHIR inline blob MUST be rejected on read" false
+  -- 2. objectPutPointers rejects conflicting duplicate b2m16Root in batch!
+  let dupRoot := Address.b2m16Pure "dup-ptr-root".toUTF8
+  let dupPtr1 : IxPtrV10 := {
+    b2m16Root := dupRoot, outboardAddr := Address.b2m16Pure "ob1".toUTF8, byteLen := 100
+  }
+  let dupPtr2 : IxPtrV10 := {
+    b2m16Root := dupRoot, outboardAddr := Address.b2m16Pure "ob2".toUTF8, byteLen := 200
+  }
+  assertTrue c "P2-5: objectPutPointers fails closed on conflicting duplicate b2m16Root"
+    (!(← objectPutPointers repo [dupPtr1, dupPtr2]).isOk)
+
 private def testOrphanRefsAndCas (c : TestCounter) (repo : GitRepo) : IO Unit := do
   IO.println "4. Orphan/headless refs with atomic CAS & stale-oldoid conflict rejection (canonical IxDE codecs)..."
   let a1 := Address.b2m16Pure "ref-test-a1".toUTF8
@@ -551,6 +658,13 @@ private def testOrphanRefsAndCas (c : TestCounter) (repo : GitRepo) : IO Unit :=
       (r == REF_IXDE_OP_LOG && exp == some oRes1.commitOid && act == some wrRes1.commitOid)
   | _ =>
     assertTrue c "refs/ixde/op-log stale oldoid MUST fail with RefConflict" false
+
+  -- P2-13: Checked writeOpEntryCas rejects malformed <64 B Address & readOrphanBytes enforces maxBytes cap!
+  let badOpEntry : OpEntry := { opEntry with opId := ⟨ByteArray.mk #[0x01, 0x02]⟩ }
+  assertTrue c "P2-13: writeOpEntryCas fails closed on malformed non-64-byte Address (encodeOpEntryChecked)"
+    (!(← writeOpEntryCas repo (some wrRes1.commitOid) badOpEntry).isOk)
+  assertTrue c "P2-13: readOrphanBytes enforces configurable maxBytes cap before reading"
+    (!(← readOrphanBytes repo REF_IXDE_WIKI "wiki-op.ixon" 8).isOk)
 
 private def testFsckFinal (c : TestCounter) (repo : GitRepo) : IO Unit := do
   IO.println "5. Final real `git fsck --full --strict` verification..."

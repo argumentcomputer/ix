@@ -118,8 +118,13 @@ def writeOrphanBytesCas (repo : GitRepo) (refName : String) (expectedOld : Optio
       recordAddr := Address.b2m16Pure bytes
     }
 
-/-- Read raw binary bytes stored at `blobPath` on orphan/headless ref `refName`. -/
-def readOrphanBytes (repo : GitRepo) (refName : String) (blobPath : String) :
+/-- Default maximum orphan-ref blob byte cap checked before reading (`16 MiB`, `P2-13`). -/
+def DEFAULT_MAX_ORPHAN_BYTES : Nat := 16 * 1024 * 1024
+
+/-- Read raw binary bytes stored at `blobPath` on orphan/headless ref `refName`,
+    enforcing pre-read `maxBytes` ceiling via `blobSize` and bounded `readBlob` (`P2-13`). -/
+def readOrphanBytes (repo : GitRepo) (refName : String) (blobPath : String)
+    (maxBytes : Nat := DEFAULT_MAX_ORPHAN_BYTES) :
     IO (Except GitError (Option (GitOid × GitOid × ByteArray))) := do
   match validateRefName refName with
   | .error e => return .error e
@@ -135,7 +140,7 @@ def readOrphanBytes (repo : GitRepo) (refName : String) (blobPath : String) :
   let info ← match ← readCommit repo tip with
     | .ok i => pure i
     | .error e => return .error e
-  match ← readTreePathBlob repo info.tree parts with
+  match ← readTreePathBlob repo info.tree parts (some maxBytes) with
   | .error e => return .error e
   | .ok none => return .ok none
   | .ok (some (blobOid, bytes)) => return .ok (some (tip, blobOid, bytes))
@@ -144,8 +149,9 @@ private def mapWireErr (e : String) : GitError :=
   .wireFormat e
 
 private def readOrphanDecoded {α : Type} (repo : GitRepo) (refName blobPath : String)
-    (decodeFn : ByteArray → Except String α) : IO (Except GitError (Option (OrphanRecord α))) := do
-  match ← readOrphanBytes repo refName blobPath with
+    (decodeFn : ByteArray → Except String α) (maxBytes : Nat := DEFAULT_MAX_ORPHAN_BYTES) :
+    IO (Except GitError (Option (OrphanRecord α))) := do
+  match ← readOrphanBytes repo refName blobPath maxBytes with
   | .error e => return .error e
   | .ok none => return .ok none
   | .ok (some (commitOid, blobOid, bytes)) =>
@@ -242,11 +248,15 @@ def readNsCheckpoint (repo : GitRepo) (refName : String := REF_IXDE_NS) :
     IO (Except GitError (Option (OrphanRecord EpochCheckpointV1))) :=
   readOrphanDecoded repo refName "epoch-checkpoint.ixon" EpochCheckpointV1.decodeCanonical
 
-/-- Atomically write a canonical `E9 0B` `IxDE.Store.OpEntry` to `refs/ixde/op-log` with CAS. -/
+/-- Atomically write a canonical `E9 0B` `IxDE.Store.OpEntry` to `refs/ixde/op-log` with CAS,
+    using fail-closed `encodeOpEntryChecked` (`P2-13`). -/
 def writeOpEntryCas (repo : GitRepo) (expectedOld : Option GitOid) (op : OpEntry)
     (refName : String := REF_IXDE_OP_LOG) (timestampSeconds : Nat := 0) :
-    IO (Except GitError OrphanWriteResult) :=
-  writeOrphanBytesCas repo refName expectedOld "op-entry.ixon" (encodeOpEntry op)
+    IO (Except GitError OrphanWriteResult) := do
+  let bytes ← match encodeOpEntryChecked op with
+    | .ok bs => pure bs
+    | .error se => return .error (.wireFormat s!"opEntry: {repr se}")
+  writeOrphanBytesCas repo refName expectedOld "op-entry.ixon" bytes
     s!"ixde/op-log: seq={op.seq} {op.description}" timestampSeconds
 
 /-- Read and decode the canonical `E9 0B` `IxDE.Store.OpEntry` from `refs/ixde/op-log`. -/

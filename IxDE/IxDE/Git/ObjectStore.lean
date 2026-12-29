@@ -3,6 +3,7 @@ import Ix.TagRegistry
 import Ix.Version
 import IxDE.AgentM.Wire
 import IxDE.Wiki.Wire
+import IxDE.Server.Unix
 import IxDE.Git.Plumbing
 import IxDE.Git.B2M16Stream
 
@@ -61,6 +62,12 @@ def MAX_OBJECT_PUT_ATTEMPTS : Nat := 64
 
 /-- Maximum `.ixptr` pointer blob size checked via `cat-file -s` before reading (`64 KiB`). -/
 def MAX_IXPTR_BLOB_BYTES : Nat := 65536
+
+/-- Default maximum payload byte size accepted during `IXPT v1.0` hydration (`256 MiB`, `P1-5`). -/
+def DEFAULT_MAX_HYDRATE_BYTES : Nat := 256 * 1024 * 1024
+
+/-- Maximum `E9 08` outboard byte size accepted before reading (`64 MiB`, `P1-6`). -/
+def MAX_OUTBOARD_BYTES : Nat := 64 * 1024 * 1024
 
 /-- Suffix appended to the 124-hex leaf filename for `IXPT v1.0` pointer entries. -/
 def IXPTR_SUFFIX : String := ".ixptr"
@@ -409,20 +416,39 @@ structure ObjectHydrator where
   fetchOutboard : IxPtrV10 → IO (Except GitError ByteArray)
   fetchChunk    : IxPtrV10 → Nat → IO (Except GitError ByteArray)
 
-private def atomicPublishFile (path : System.FilePath) (bytes : ByteArray) :
+/-- Hardened atomic crash-safe file publication (`P2-4`, `P2-6`):
+    - Refuses to write through or replace an existing symlink at `path` (`Unix.isSymlink`).
+    - Creates temp file exclusively with `O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC`
+      (mode `0600`) using PID + 128-bit OS CSPRNG nonce (`Unix.csprngHex 16`) and `fsync(tmp)`.
+    - Atomically renames `tmp` → `path` (cleaning up `tmp` on error) and `fsync`s parent dir! -/
+def atomicPublishFileNoFollow (path : System.FilePath) (bytes : ByteArray) :
     IO (Except GitError Unit) := do
   let work : IO Unit := do
+    if ← IxDE.Server.Unix.isSymlink path.toString then
+      throw <| IO.userError s!"refusing to publish file onto symlink '{path}'"
     if let some parent := path.parent then
       if !(← parent.pathExists) then
         IO.FS.createDirAll parent
     let pid ← IO.Process.getPID
-    let stamp ← IO.monoNanosNow
-    let tmp := System.FilePath.mk s!"{path}.tmp.{pid}.{stamp}"
-    IO.FS.writeBinFile tmp bytes
-    IO.FS.rename tmp path
+    let nonce ← IxDE.Server.Unix.csprngHex 16
+    let tmp := System.FilePath.mk s!"{path}.tmp.{pid}.{nonce}"
+    IxDE.Server.Unix.writeFileExcl tmp.toString bytes
+    try
+      if ← IxDE.Server.Unix.isSymlink path.toString then
+        throw <| IO.userError s!"refusing to rename onto symlink '{path}'"
+      IO.FS.rename tmp path
+    catch e =>
+      try IO.FS.removeFile tmp catch _ => pure ()
+      throw e
+    if let some parent := path.parent then
+      IxDE.Server.Unix.syncPath parent.toString
   match ← work.toBaseIO with
   | .ok () => return .ok ()
   | .error e => return .error (.ioError s!"atomic publish {path}: {e}")
+
+private def atomicPublishFile (path : System.FilePath) (bytes : ByteArray) :
+    IO (Except GitError Unit) :=
+  atomicPublishFileNoFollow path bytes
 
 /-- Local `IxStore v10` hydrator storing/reading raw payloads and `E9 08` outboards under
     `<storeDir>/v10/<b0>/<b1>/<b2>/<122-hex>` (matching `Ix/Store.lean` layout). -/
@@ -447,14 +473,54 @@ def writeV10At (h : LocalV10Hydrator) (addr : Address) (bytes : ByteArray) :
     IO (Except GitError Unit) :=
   atomicPublishFile (h.objectPath addr) bytes
 
-/-- Read raw bytes from `<storeDir>/v10/<b0>/<b1>/<b2>/<122-hex>`. -/
-def readV10 (h : LocalV10Hydrator) (addr : Address) : IO (Except GitError ByteArray) := do
+/-- Strictly read raw bytes from `<storeDir>/v10/<b0>/<b1>/<b2>/<122-hex>` (`P1-6`):
+    enforces `O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC`, `fstat` `S_ISREG` (rejecting symlinks,
+    FIFOs, directories, devices), optional exact `expectedSize?`, and `maxBytes` cap BEFORE reading! -/
+def readV10 (h : LocalV10Hydrator) (addr : Address)
+    (expectedSize? : Option Nat := Option.none)
+    (maxBytes : Nat := DEFAULT_MAX_HYDRATE_BYTES) : IO (Except GitError ByteArray) := do
   let p := h.objectPath addr
-  if !(← p.pathExists) then
-    return .error (.objectNotFound addr)
-  match ← (IO.FS.readBinFile p).toBaseIO with
+  match ← p.symlinkMetadata.toBaseIO with
+  | .error _ => return .error (.objectNotFound addr)
+  | .ok md =>
+    if md.type == .symlink then
+      return .error (.ioError s!"refusing symlink in IxStore v10 object {p}")
+    if md.type != .file then
+      return .error (.ioError s!"refusing non-regular file in IxStore v10 object {p}")
+  let expU64 : UInt64 := match expectedSize? with
+    | some n => UInt64.ofNat n
+    | Option.none => 0xFFFFFFFFFFFFFFFF
+  match ← (IxDE.Server.Unix.readFileStrict p.toString expU64 (UInt64.ofNat maxBytes)).toBaseIO with
   | .ok bs => return .ok bs
   | .error e => return .error (.ioError s!"reading IxStore v10 object {p}: {e}")
+
+/-- Strictly read ONLY the exact `[chunkIdx * 16 KiB, ...)` chunk byte range via `pread` (`P1-6`):
+    eliminates O(N²) full-file re-reads, enforces `O_NOFOLLOW | O_NONBLOCK | S_ISREG`,
+    and verifies exact file size `== ptr.byteLen` AND `≤ maxBytes` BEFORE reading! -/
+def readV10Chunk (h : LocalV10Hydrator) (ptr : IxPtrV10) (chunkIdx : Nat)
+    (maxBytes : Nat := DEFAULT_MAX_HYDRATE_BYTES) : IO (Except GitError ByteArray) := do
+  let totalLen := ptr.byteLen.toNat
+  if totalLen > maxBytes then
+    return .error (.invalidPointer s!"IXPT v1.0 byte_len {ptr.byteLen} exceeds maxBytes cap {maxBytes}")
+  let totalChunks := Ix.Address.B2M16.chunkCount totalLen
+  if chunkIdx ≥ totalChunks then
+    return .error (.b2m16VerificationFailed ptr.b2m16Root chunkIdx
+      "chunk index out of range in IxStore v10 object")
+  let p := h.objectPath ptr.b2m16Root
+  match ← p.symlinkMetadata.toBaseIO with
+  | .error _ => return .error (.objectNotFound ptr.b2m16Root)
+  | .ok md =>
+    if md.type == .symlink then
+      return .error (.ioError s!"refusing symlink in IxStore v10 object {p}")
+    if md.type != .file then
+      return .error (.ioError s!"refusing non-regular file in IxStore v10 object {p}")
+  let offset := chunkIdx * B2M16_CHUNK_SIZE
+  let len := Ix.Address.B2M16.chunkLen totalLen chunkIdx
+  match ← (IxDE.Server.Unix.readFileRangeStrict p.toString
+      (UInt64.ofNat offset) (UInt64.ofNat len) ptr.byteLen (UInt64.ofNat maxBytes)).toBaseIO with
+  | .ok chunk => return .ok chunk
+  | .error e =>
+    return .error (.ioError s!"reading IxStore v10 chunk #{chunkIdx} from {p}: {e}")
 
 /-- Atomically persist both raw payload bytes and their `E9 08` outboard into `IxStore v10`. -/
 def persistPayloadAndOutboard (h : LocalV10Hydrator) (bytes : ByteArray)
@@ -463,18 +529,19 @@ def persistPayloadAndOutboard (h : LocalV10Hydrator) (bytes : ByteArray)
   | .error e => return .error e
   | .ok () => h.writeV10At ob.outboardAddr ob.outboardBytes
 
-/-- Convert `LocalV10Hydrator` into a generic streaming `ObjectHydrator`. -/
-def toHydrator (h : LocalV10Hydrator) : ObjectHydrator := {
-  fetchOutboard := fun ptr => h.readV10 ptr.outboardAddr
-  fetchChunk := fun ptr chunkIdx => do
-    match ← h.readV10 ptr.b2m16Root with
-    | .error e => return .error e
-    | .ok payload =>
-      match sliceChunk payload chunkIdx with
-      | some chunk => return .ok chunk
-      | Option.none =>
-        return .error (.b2m16VerificationFailed ptr.b2m16Root chunkIdx
-          "chunk index out of range in IxStore v10 object")
+/-- Convert `LocalV10Hydrator` into a strictly O(N) streaming `ObjectHydrator` (`P1-6`):
+    - `fetchOutboard` enforces exact `expectedOutboardSize ptr.byteLen` + `O_NOFOLLOW`/`S_ISREG`
+    - `fetchChunk` uses `pread` on ONLY the exact `<= 16 KiB` byte slice (ZERO full-file re-reads!) -/
+def toHydrator (h : LocalV10Hydrator) (maxBytes : Nat := DEFAULT_MAX_HYDRATE_BYTES) : ObjectHydrator := {
+  fetchOutboard := fun ptr => do
+    let totalLen := ptr.byteLen.toNat
+    if totalLen > maxBytes then
+      return .error (.invalidPointer s!"IXPT v1.0 byte_len {ptr.byteLen} exceeds maxBytes cap {maxBytes}")
+    let expObSize := Ix.Address.B2M16.expectedOutboardSize totalLen
+    if expObSize > MAX_OUTBOARD_BYTES then
+      return .error (.invalidPointer s!"expected E9 08 outboard size {expObSize} exceeds cap {MAX_OUTBOARD_BYTES}")
+    h.readV10 ptr.outboardAddr (some expObSize) MAX_OUTBOARD_BYTES
+  fetchChunk := fun ptr chunkIdx => h.readV10Chunk ptr chunkIdx maxBytes
 }
 
 end LocalV10Hydrator
@@ -486,11 +553,19 @@ private def mapStreamErr (addr : Address) (e : B2m16StreamError) : GitError :=
   | other =>
     .b2m16VerificationFailed addr other.chunkIndex other.toMessage
 
-/-- Hydrate `ptr` chunk-by-chunk, invoking `onVerifiedChunk` STRICTLY AFTER fail-closed
+/-- Hydrate `ptr` chunk-by-chunk, enforcing `ptr.validate` and `ptr.byteLen ≤ maxBytes` (`P1-5`)
+    BEFORE fetching anything, and invoking `onVerifiedChunk` STRICTLY AFTER fail-closed
     `16 KiB` `B2M16` verification succeeds at each chunk index! -/
 def hydrateStream (ptr : IxPtrV10) (hydrator : ObjectHydrator)
-    (onVerifiedChunk : Nat → ByteArray → IO (Except GitError Unit)) :
+    (onVerifiedChunk : Nat → ByteArray → IO (Except GitError Unit))
+    (maxBytes : Nat := DEFAULT_MAX_HYDRATE_BYTES) :
     IO (Except GitError Unit) := do
+  match ptr.validate with
+  | .error e => return .error e
+  | .ok () => pure ()
+  if ptr.byteLen.toNat > maxBytes then
+    return .error (.invalidPointer
+      s!"IXPT v1.0 byte_len {ptr.byteLen} exceeds max hydration cap ({maxBytes} bytes)")
   match ← hydrator.fetchOutboard ptr with
   | .error e => return .error e
   | .ok outboardBytes =>
@@ -515,16 +590,42 @@ def hydrateStream (ptr : IxPtrV10) (hydrator : ObjectHydrator)
     | .ok () => return .ok ()
     | .error e => return .error (mapStreamErr ptr.b2m16Root e)
 
-/-- Hydrate `ptr` completely into memory after verifying the `E9 08` outboard and every
-    `16 KiB` `B2M16` chunk sequentially. -/
-def hydrateVerified (ptr : IxPtrV10) (hydrator : ObjectHydrator) :
+private def concatVerifiedChunks (chunks : Array ByteArray) (totalBytes : Nat) : ByteArray := Id.run do
+  let mut out := ByteArray.emptyWithCapacity totalBytes
+  for c in chunks do
+    out := out ++ c
+  return out
+
+/-- Hydrate `ptr` completely into memory (`P1-5`):
+    - Enforces `ptr.validate` and `ptr.byteLen ≤ maxBytes` BEFORE any fetch or allocation.
+    - NEVER pre-allocates `ptr.byteLen.toNat` bytes before outboard & chunk verification!
+    - Accumulates ONLY chunks that pass `B2M16Stream` verification incrementally, and
+      concatenates them once `stream.finish` succeeds. -/
+def hydrateVerified (ptr : IxPtrV10) (hydrator : ObjectHydrator)
+    (maxBytes : Nat := DEFAULT_MAX_HYDRATE_BYTES) :
     IO (Except GitError ByteArray) := do
-  let accRef ← IO.mkRef (ByteArray.emptyWithCapacity ptr.byteLen.toNat)
-  match ← hydrateStream ptr hydrator (fun _idx chunk => do
-    accRef.modify (fun acc => acc ++ chunk)
-    return .ok ()) with
+  match ptr.validate with
   | .error e => return .error e
-  | .ok () => return .ok (← accRef.get)
+  | .ok () => pure ()
+  if ptr.byteLen.toNat > maxBytes then
+    return .error (.invalidPointer
+      s!"IXPT v1.0 byte_len {ptr.byteLen} exceeds max hydration cap ({maxBytes} bytes)")
+  let chunksRef ← IO.mkRef (#[] : Array ByteArray)
+  let totalRef ← IO.mkRef (0 : Nat)
+  match ← hydrateStream ptr hydrator (fun _idx chunk => do
+    let prevTotal ← totalRef.get
+    let nextTotal := prevTotal + chunk.size
+    if nextTotal > maxBytes then
+      return .error (.invalidPointer
+        s!"hydrated byte count {nextTotal} exceeds max hydration cap ({maxBytes} bytes)")
+    totalRef.set nextTotal
+    chunksRef.modify (fun cs => cs.push chunk)
+    return .ok ()) maxBytes with
+  | .error e => return .error e
+  | .ok () =>
+    let chunks ← chunksRef.get
+    let total ← totalRef.get
+    return .ok (concatVerifiedChunks chunks total)
 
 /-! ## 5. Sharded `2+2+124` Object Store Operations (`refs/ix/store/v1.0/objects`) -/
 
@@ -570,8 +671,9 @@ private def lookupAtTree (repo : GitRepo) (rootTree : GitOid) (addr : Address) :
   | Option.none, Option.none =>
     return .ok Option.none
 
-/-- Enforce `INLINE_MILESTONE_PROOF_MAX_BYTES` via `cat-file -s` BEFORE reading inline blob body,
-    then verify `Address.b2m16Pure bytes == addr` fail-closed. -/
+/-- Enforce `INLINE_MILESTONE_PROOF_MAX_BYTES` via `cat-file -s` AND bounded `readBlob` (`P2-3`),
+    enforce read-side `P2-12` (`> 64 KiB` inline blob MUST carry a valid production `CertiWHIR`
+    header, `P2-5`), and verify `Address.b2m16Pure bytes == addr` fail-closed. -/
 private def readAndVerifyInline (repo : GitRepo) (addr : Address) (blobOid : GitOid) :
     IO (Except GitError ByteArray) := do
   let sz ← match ← blobSize repo blobOid with
@@ -580,15 +682,19 @@ private def readAndVerifyInline (repo : GitRepo) (addr : Address) (blobOid : Git
   if sz > INLINE_MILESTONE_PROOF_MAX_BYTES then
     return .error (.corruptRepository
       s!"inline blob {hex128OfAddr addr} has {sz} bytes exceeding {INLINE_MILESTONE_PROOF_MAX_BYTES} hard ceiling")
-  let bytes ← match ← readBlob repo blobOid with
+  let bytes ← match ← readBlob repo blobOid (some INLINE_MILESTONE_PROOF_MAX_BYTES) with
     | .ok bs => pure bs
     | .error e => return .error e
+  if bytes.size > INLINE_METADATA_MAX_BYTES && !IxDE.Wiki.Wire.isCertiWhirHeader bytes then
+    return .error (.corruptRepository
+      s!"inline blob {hex128OfAddr addr} ({bytes.size} bytes > 64 KiB) violates Git-Diet policy (non-CertiWHIR header)")
   let actual := Address.b2m16Pure bytes
   if actual != addr then
     return .error (.integrityMismatch addr (hex128OfAddr addr) (hex128OfAddr actual))
   return .ok bytes
 
-/-- Enforce size bound via `cat-file -s`, decode `E9 03` `IXPT v1.0`, and verify `b2m16Root == addr`. -/
+/-- Enforce size bound via `cat-file -s` + bounded `readBlob`, decode `E9 03` `IXPT v1.0`,
+    and verify `b2m16Root == addr`. -/
 private def readAndVerifyPointer (repo : GitRepo) (addr : Address) (blobOid : GitOid) :
     IO (Except GitError IxPtrV10) := do
   let sz ← match ← blobSize repo blobOid with
@@ -597,7 +703,7 @@ private def readAndVerifyPointer (repo : GitRepo) (addr : Address) (blobOid : Gi
   if sz > MAX_IXPTR_BLOB_BYTES then
     return .error (.invalidPointer
       s!"pointer blob {hex128OfAddr addr} has {sz} bytes exceeding {MAX_IXPTR_BLOB_BYTES}")
-  let bytes ← match ← readBlob repo blobOid with
+  let bytes ← match ← readBlob repo blobOid (some MAX_IXPTR_BLOB_BYTES) with
     | .ok bs => pure bs
     | .error e => return .error e
   match IxPtrV10.decode bytes with
@@ -834,7 +940,8 @@ def objectPutWithStore (repo : GitRepo) (bytes : ByteArray) (kind : ObjectKind)
       | .ok () => return .ok out
     | .inline _ _ => return .ok out
 
-/-- Publish pre-built `IxPtrV10` pointer records directly into `refs/ix/store/v1.0/objects`. -/
+/-- Publish pre-built `IxPtrV10` pointer records directly into `refs/ix/store/v1.0/objects`,
+    failing closed on conflicting duplicate `b2m16Root` entries (`P2-5`). -/
 def objectPutPointers (repo : GitRepo) (pointers : List IxPtrV10) :
     IO (Except GitError (List GitOid)) := do
   if pointers.isEmpty then
@@ -845,12 +952,23 @@ def objectPutPointers (repo : GitRepo) (pointers : List IxPtrV10) :
     let encoded ← match ptr.encode with
       | .ok bs => pure bs
       | .error e => return .error e
-    let oid ← match ← hashObjectWrite repo encoded with
-      | .ok o => pure o
-      | .error e => return .error e
+    let oid ← match pending.find? (fun p => p.1 == ptr.b2m16Root) with
+      | some (_, .pointer prevPtr prevOid) =>
+        if prevPtr.outboardAddr != ptr.outboardAddr || prevPtr.byteLen != ptr.byteLen ||
+           prevPtr.objectKind != ptr.objectKind || prevPtr.objectClass != ptr.objectClass then
+          return .error (.corruptRepository
+            s!"conflicting duplicate IXPT v1.0 pointer in batch for {hex128OfAddr ptr.b2m16Root}")
+        pure prevOid
+      | some (_, .inline _ _) =>
+        return .error (.corruptRepository
+          s!"address {hex128OfAddr ptr.b2m16Root} mixed inline and pointer in batch")
+      | Option.none =>
+        match ← hashObjectWrite repo encoded with
+        | .ok o =>
+          pending := pending ++ [(ptr.b2m16Root, .pointer ptr o)]
+          pure o
+        | .error e => return .error e
     oids := oids ++ [oid]
-    if !(pending.any (fun p => p.1 == ptr.b2m16Root)) then
-      pending := pending ++ [(ptr.b2m16Root, .pointer ptr oid)]
   match ← commitPendingObjects repo pending with
   | .error e => return .error e
   | .ok () => return .ok oids
@@ -890,9 +1008,10 @@ def objectGetInline (repo : GitRepo) (addr : Address) : IO (Except GitError Byte
   | .ok Option.none => return .error (.objectNotFound addr)
 
 /-- Read and cryptographically verify an object, hydrating `IXPT v1.0` pointers through
-    `hydrator?` with chunk-by-chunk `16 KiB` `B2M16` verification. -/
+    `hydrator?` with chunk-by-chunk `16 KiB` `B2M16` verification and `maxBytes` cap (`P1-5`). -/
 def objectGetVerified (repo : GitRepo) (addr : Address)
-    (hydrator? : Option ObjectHydrator := Option.none) : IO (Except GitError ByteArray) := do
+    (hydrator? : Option ObjectHydrator := Option.none)
+    (maxBytes : Nat := DEFAULT_MAX_HYDRATE_BYTES) : IO (Except GitError ByteArray) := do
   match ← objectGetEntry repo addr with
   | .error e => return .error e
   | .ok (some (.inline bytes)) => return .ok bytes
@@ -901,7 +1020,7 @@ def objectGetVerified (repo : GitRepo) (addr : Address)
     | Option.none =>
       return .error (.invalidPointer
         s!"object {hex128OfAddr addr} is an IXPT v1.0 pointer and requires an ObjectHydrator")
-    | some hydrator => hydrateVerified ptr hydrator
+    | some hydrator => hydrateVerified ptr hydrator maxBytes
   | .ok Option.none => return .error (.objectNotFound addr)
 
 /-- Return `true` iff `addr` is present (inline or `.ixptr`) and passes integrity verification. -/

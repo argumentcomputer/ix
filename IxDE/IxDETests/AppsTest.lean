@@ -81,6 +81,30 @@ info: 'IxDE.Issues.foldIssueStep_rejects_unsigned_weakening' depends on axioms: 
 #guard_msgs in #print axioms IxDE.Issues.foldIssueStep_rejects_unsigned_weakening
 
 /--
+info: 'IxDE.Issues.verifyWitness_elabV2_rejects_parseOnly' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs in #print axioms IxDE.Issues.verifyWitness_elabV2_rejects_parseOnly
+
+/--
+info: 'IxDE.Issues.verifyWitness_certiWhir_rejects_empty_trustedVks' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound]
+-/
+#guard_msgs in #print axioms IxDE.Issues.verifyWitness_certiWhir_rejects_empty_trustedVks
+
+/--
+info: 'IxDE.Issues.verifyWitness_certiFri_rejects_empty_trustedVks' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs in #print axioms IxDE.Issues.verifyWitness_certiFri_rejects_empty_trustedVks
+
+/--
+info: 'IxDE.Issues.verifyWitness_unconfigured_verifiers_fail_closed' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound]
+-/
+#guard_msgs in #print axioms IxDE.Issues.verifyWitness_unconfigured_verifiers_fail_closed
+
+/--
 info: 'IxDE.Issues.Reviews.ReviewMergeState.review_never_grants_authority' depends on axioms: [propext,
  Classical.choice,
  Quot.sound]
@@ -421,45 +445,64 @@ private def testIssues (art : ElabV2Artifact) : IO (IssueRepoState × WitnessSto
     kind := .create "Certify g5_id_eq" "Require sorry-free VerifyElabV2 proof." ["g5"] spec
   }
   let (repo0, issueId) ← expectOk "createIssue" (IssueRepoState.empty.createIssue genesisOp)
-  let (repo1, _) ← expectOk "bindSession"
+  let (repo1, bindH) ← expectOk "bindSession"
     (repo0.appendIssueOp WitnessStore.empty issueId {
-      lamportTs := 2, author := "alice", kind := .bindSession "sess-g5-01"
+      lamportTs := 2, author := "alice", parents := [issueId], kind := .bindSession "sess-g5-01"
     })
-  let (repo2, _) ← expectOk "comment"
+  let (repo2, commentH) ← expectOk "comment"
     (repo1.appendIssueOp WitnessStore.empty issueId {
-      lamportTs := 3, author := "bob", kind := .comment "Working on proof <script>alert(1)</script>"
+      lamportTs := 3, author := "bob", parents := [bindH],
+      kind := .comment "Working on proof <script>alert(1)</script>"
     })
+
+  -- P1-3 negative controls: empty parents OR unknown/foreign parent MUST be rejected by appendIssueOp!
+  check "P1-3: appendIssueOp REFUSES op with empty parents []"
+    (!(repo2.appendIssueOp WitnessStore.empty issueId {
+      lamportTs := 4, author := "eve", parents := [], kind := .comment "orphan"
+    }).isOk)
+  check "P1-3: appendIssueOp REFUSES op with foreign/unknown parent"
+    (!(repo2.appendIssueOp WitnessStore.empty issueId {
+      lamportTs := 4, author := "eve", parents := [flipAddrBit issueId], kind := .comment "foreign"
+    }).isOk)
 
   -- Negative control 1: Close with missing witness -> REFUSED!
   check "Close refused when witness missing"
     (!(repo2.closeIssue WitnessStore.empty issueId 4 "eve" "trust me" none).isOk)
 
   -- Negative control 2 (P0-2): Proof with `sorry` (`sorryAx`) -> REFUSED without trusting sidecar flags!
-  -- Even if an attacker commits a source containing `sorry`, `verifyWitnessForSpec` verifies the
-  -- authoritative `rec_.rawBytes` via real `verifyStandaloneElabV2` + `verifyDecl`!
   let sorrySrc := "theorem g5_id_eq (x : Nat) : x = x := by sorry\n"
   let (storeSorry, sorryAddr) := WitnessStore.empty.put .elabV2 art.claimBytes
-  -- Store with mismatched/missing sourceBytes for `art.claim.base.sourceAddr` MUST fail closed!
   let (storeSorryWithWrongSrc, _) := storeSorry.putSource sorrySrc.toUTF8
   let (repoSorry, _) ← expectOk "attach elab witness without committed source"
     (repo2.appendIssueOp storeSorryWithWrongSrc issueId {
-      lamportTs := 5, author := "eve",
+      lamportTs := 5, author := "eve", parents := [commentH],
       kind := .attachWitness { kind := .elabV2, receiptAddr := sorryAddr, targetEnvRoot := pinnedRoot }
     })
   check "P0-2: Close REFUSES elabV2 witness lacking authenticated committed sourceBytes"
     (!(repoSorry.closeIssue storeSorryWithWrongSrc issueId 6 "eve" "sneaky sorry" (some sorryAddr)).isOk)
 
+  -- P2-8 negative control: `.parseOnly` ElabClaimV2 MUST be rejected fail-closed!
+  let parseOnlyClaim : _root_.Ix.Frontend.VerifyElabV2.ElabClaimV2 := {
+    base := { art.claim.base with kind := .parseOnly, seedPrelude := false, syntaxAddr := none, exportsAddr := none }
+    proofWitness? := none
+  }
+  let parseOnlyBytes := parseOnlyClaim.encode
+  let (storeParseOnly, poAddr) := (WitnessStore.empty.putSource art.sourceBytes).1.put .elabV2 parseOnlyBytes
+  check "P2-8: verifyWitnessForSpec REFUSES .parseOnly ElabClaimV2 witness fail-closed"
+    (!(verifyWitnessForSpec storeParseOnly (.requireWitness [.elabV2] (some pinnedRoot))
+      { kind := .elabV2, receiptAddr := poAddr, targetEnvRoot := pinnedRoot }).isOk)
+
   -- Negative control 3: Valid ElabV2Artifact but WRONG `env_root` -> REFUSED!
   let (storeGood, goodAddr) := WitnessStore.empty.putElabV2Artifact art
   let (repoWrongRoot, _) ← expectOk "attach wrong env_root witness"
     (repo2.appendIssueOp storeGood issueId {
-      lamportTs := 5, author := "bob",
+      lamportTs := 5, author := "bob", parents := [commentH],
       kind := .attachWitness { kind := .elabV2, receiptAddr := goodAddr, targetEnvRoot := flipAddrBit pinnedRoot }
     })
   check "Close REFUSES wrong env_root witness"
     (!(repoWrongRoot.closeIssue storeGood issueId 6 "bob" "wrong root" (some goodAddr)).isOk)
 
-  -- Negative control 4 (P0-2): Valid proof of a DIFFERENT theorem (`nonexistent_thm` not in verified source) -> REFUSED!
+  -- Negative control 4 (P0-2): Valid proof of a DIFFERENT theorem (`other_missing_thm`) -> REFUSED!
   let wrongThmSpec : AcceptanceSpec :=
     .requireTheoremWitness [.elabV2] pinnedRoot "other_missing_thm" true true
   check "P0-2: verifyWitnessForSpec REFUSES ElabV2 witness for absent target theorem"
@@ -473,37 +516,62 @@ private def testIssues (art : ElabV2Artifact) : IO (IssueRepoState × WitnessSto
   }
   let (repoTamper, _) ← expectOk "attach tampered witness"
     (repo2.appendIssueOp tamperedStore issueId {
-      lamportTs := 5, author := "eve",
+      lamportTs := 5, author := "eve", parents := [commentH],
       kind := .attachWitness { kind := .elabV2, receiptAddr := goodAddr, targetEnvRoot := pinnedRoot }
     })
   check "Close REFUSES 1-bit tampered witness bytes"
     (!(repoTamper.closeIssue tamperedStore issueId 6 "eve" "tampered" (some goodAddr)).isOk)
 
-  -- Negative control 6 (P0-2): Dummy F8 03 bytes with matching offset [130..194] but fake bindingHash -> REFUSED!
+  -- Negative control 6 (P0-1): Dummy F8 03 bytes AND self-consistent forged F8 03 receipt -> BOTH REFUSED!
   let fakeF803 :=
     ByteArray.mk (#[0xF8, 0x03] ++ Array.replicate 128 0xAA ++ pinnedRoot.hash.data ++ Array.replicate 64 0xBB)
   let (storeFakeHost, fakeHostAddr) := storeGood.put .hostAdmission fakeF803
-  check "P0-2: hostAdmission REFUSES forged F8 03 bytes with invalid bindingHash/decode"
+  check "P0-1: hostAdmission REFUSES invalid F8 03 bytes"
     (!(verifyWitnessForSpec storeFakeHost (.requireWitness [.hostAdmission] (some pinnedRoot))
       { kind := .hostAdmission, receiptAddr := fakeHostAddr, targetEnvRoot := pinnedRoot }).isOk)
+  let forgedPlan := Address.b2m16Pure "forged-plan".toUTF8
+  let forgedGrant := Address.b2m16Pure "forged-grant".toUTF8
+  let forgedLog := Address.b2m16Pure "forged-log".toUTF8
+  let forgedGr := Address.b2m16Pure "forged-gr".toUTF8
+  let forgedEl := Address.b2m16Pure "forged-el".toUTF8
+  let forgedBind := computeHostBindingHash forgedPlan forgedGrant forgedLog forgedGr forgedEl
+  let forgedWhir := computeWhirTraceClaimDigest TRACE_KERNEL_SPEC_DIGEST forgedBind pinnedRoot
+    forgedLog forgedPlan forgedGrant forgedGr forgedEl Meter.zero 0
+  let selfConsistentForgedReceipt : HostAdmissionReceipt := {
+    hostSpecDigest := TRACE_KERNEL_SPEC_DIGEST
+    bindingHash := forgedBind
+    contentRoot := pinnedRoot
+    eventsLogAddr := forgedLog
+    planAddr := forgedPlan
+    grantAddr := forgedGrant
+    guardrailRoot := forgedGr
+    elabClaimsRoot := forgedEl
+    meterTotal := Meter.zero
+    eventCount := 0
+    whirClaimDigest64 := forgedWhir
+  }
+  let (storeSelfForged, selfForgedAddr) := storeGood.put .hostAdmission selfConsistentForgedReceipt.encode
+  check "P0-1: hostAdmission REFUSES self-consistent forged F8 03 receipt without cryptographic verification"
+    (!(verifyWitnessForSpec storeSelfForged (.requireWitness [.hostAdmission] (some pinnedRoot))
+      { kind := .hostAdmission, receiptAddr := selfForgedAddr, targetEnvRoot := pinnedRoot }).isOk)
 
-  -- Negative control 7 (P0-2): Unsigned `SetAcceptanceSpec .open_` CANNOT strip proof gate OR retroactively close!
+  -- Negative control 7 (P0-2 + P1-3 + P2-9): Unsigned weakening AND cross-issue PQ signature replay REFUSED!
   let weakenOp : IssueOp := {
-    lamportTs := 20, author := "eve", kind := .setAcceptanceSpec .open_
+    lamportTs := 20, author := "eve", parents := [commentH], kind := .setAcceptanceSpec .open_
   }
   check "P0-2: appendIssueOp REFUSES unsigned SetAcceptanceSpec(.open_) weakening"
     (!(repo2.appendIssueOp storeGood issueId weakenOp none).isOk)
+  let weakenHash := weakenOp.opHash (some issueId)
+  let closeBefore : IssueOp := { lamportTs := 10, author := "eve", parents := [commentH], kind := .close "unproved" none }
   let forgedOpsWithWeaken :=
-    (weakenOp.opHash, weakenOp) ::
-    let closeBefore : IssueOp := { lamportTs := 10, author := "eve", kind := .close "unproved" none }
-    (closeBefore.opHash, closeBefore) ::
+    (weakenHash, weakenOp) ::
+    (closeBefore.opHash (some issueId), closeBefore) ::
     (repo2.opsFor issueId |>.getD [])
   let foldedForged ← expectOk "fold with unsigned weaken" (foldIssueOps storeGood issueId forgedOpsWithWeaken none)
   check "P0-2: foldIssueOps ignores unsigned SetAcceptanceSpec(.open_) & keeps issue open"
     (foldedForged.status != .closed && foldedForged.acceptanceSpec == spec)
 
-  -- Causal-order test (P0-2): Even a PQ-signed maintainer weakening at ts=20 does NOT retroactively
-  -- validate an unproved Close at ts=10, while a subsequent Close at ts=30 IS permitted!
+  -- Causal-order + P1-3 cross-issue replay + P2-9 exact PQ length checks!
   let maintKey := Address.b2m16Pure "maintainer-pq-pk".toUTF8
   let mkMaintSig (dig : Address) : ByteArray :=
     let hdr := ByteArray.mk #[0xF9, 0x22, 0x00, 0x06]
@@ -511,25 +579,55 @@ private def testIssues (art : ElabV2Artifact) : IO (IssueRepoState × WitnessSto
     hdr ++ tag.hash ++ ByteArray.mk (Array.replicate (4627 - 64) 0x5A)
   let maintVerify : PqVerifier := fun _alg keyAddr digest sigBytes =>
     let expected := Address.b2m16Pure (ByteArray.mk (IxDE.AgentM.Wire.encAddr64 keyAddr ++ IxDE.AgentM.Wire.encAddr64 digest).toArray)
-    sigBytes.size ≥ 4627 && sigBytes.extract 0 64 == expected.hash
+    sigBytes.size == 4627 && sigBytes.extract 0 64 == expected.hash
+  let weakenSigDig := MaintainerSpecAuth.weakeningSigningDigest issueId weakenHash
+  -- P2-9: 1 trailing garbage byte on maintainer PQ signature MUST be rejected!
+  let trailingMaintAuth : MaintainerSpecAuth := {
+    maintainerKeyAddr := maintKey
+    verifyPq := maintVerify
+    opSignatures := [(weakenSigDig, (mkMaintSig weakenSigDig).push 0x99)]
+  }
+  check "P2-9: MaintainerSpecAuth REJECTS PQ signature with 1 trailing garbage byte"
+    (!trailingMaintAuth.verifiesOp issueId weakenHash)
+
   let maintAuth : MaintainerSpecAuth := {
     maintainerKeyAddr := maintKey
     verifyPq := maintVerify
-    opSignatures := [(weakenOp.opHash, mkMaintSig weakenOp.opHash)]
+    opSignatures := [(weakenSigDig, mkMaintSig weakenSigDig)]
   }
   let foldedRetro ← expectOk "fold causal retro check" (foldIssueOps storeGood issueId forgedOpsWithWeaken (some maintAuth))
   check "P0-2: Maintainer-signed weaken at ts=20 does NOT retroactively close earlier unproved Close at ts=10!"
     (foldedRetro.status != .closed && foldedRetro.acceptanceSpec == .open_)
-  let closeAfter : IssueOp := { lamportTs := 30, author := "maintainer", kind := .close "waived" none }
+  let closeAfter : IssueOp := { lamportTs := 30, author := "maintainer", parents := [weakenHash], kind := .close "waived" none }
   let foldedAfter ← expectOk "fold after signed weaken"
-    (foldIssueOps storeGood issueId ((closeAfter.opHash, closeAfter) :: forgedOpsWithWeaken) (some maintAuth))
+    (foldIssueOps storeGood issueId ((closeAfter.opHash (some issueId), closeAfter) :: forgedOpsWithWeaken) (some maintAuth))
   check "P0-2: Maintainer-signed weaken at ts=20 permits subsequent Close at ts=30"
     (foldedAfter.status == .closed && foldedAfter.resolution == some "waived")
+
+  -- P1-3 Adversarial Test: Cross-issue replay of `maintAuth`'s genuine weakening signature onto `issueId2` MUST FAIL!
+  let genesisOp2 : IssueOp := {
+    lamportTs := 1, author := "alice",
+    kind := .create "Second gated issue" "Must NOT be weakened by issue #1 signature!" ["g5"] spec
+  }
+  let (repoOther, issueId2) ← expectOk "createIssue #2" (IssueRepoState.empty.createIssue genesisOp2)
+  check "P1-3: opHash is domain-separated per issueId"
+    (weakenOp.opHash (some issueId) != weakenOp.opHash (some issueId2))
+  let replaySameOp := weakenOp -- parents := [commentH] (foreign parent!)
+  check "P1-3: appendIssueOp REJECTS replayed weakenOp on issue #2 (foreign parents + wrong issueId)"
+    (!(repoOther.appendIssueOp storeGood issueId2 replaySameOp (some maintAuth)).isOk)
+  let replayFixedParents : IssueOp := { weakenOp with parents := [issueId2] }
+  check "P1-3: appendIssueOp REJECTS issue-#1 maintainer PQ sig replayed onto issue #2 even with valid parents"
+    (!(repoOther.appendIssueOp storeGood issueId2 replayFixedParents (some maintAuth)).isOk)
+  let foldedReplay2 ← expectOk "fold cross-issue replay on issue #2"
+    (foldIssueOps storeGood issueId2
+      ((weakenHash, replaySameOp) :: (repoOther.opsFor issueId2 |>.getD [])) (some maintAuth))
+  check "P1-3: foldIssueOps ignores cross-issue replayed weakenOp & preserves proof gate on issue #2"
+    (foldedReplay2.acceptanceSpec == spec)
 
   -- Positive control: Valid sorry-free `VerifyElabV2` witness closes the issue cleanly!
   let (repoAttached, _) ← expectOk "attach valid witness"
     (repo2.appendIssueOp storeGood issueId {
-      lamportTs := 5, author := "bob",
+      lamportTs := 5, author := "bob", parents := [commentH],
       kind := .attachWitness { kind := .elabV2, receiptAddr := goodAddr, targetEnvRoot := pinnedRoot }
     })
   let (repoClosed, _) ← match repoAttached.closeIssue storeGood issueId 6 "bob" "verified" (some goodAddr) with
@@ -540,7 +638,7 @@ private def testIssues (art : ElabV2Artifact) : IO (IssueRepoState × WitnessSto
   check "Proof-gated Close SUCCEEDS with valid VerifyElabV2 witness"
     (folded.status == .closed && folded.resolution == some "verified")
 
-  -- Also verify unconditional `CheckEnv` (`E5`) & `513 B` `Ix.Margin` witness verification!
+  -- P0-1 Adversarial & Positive Controls for `.checkEnv`, `.eval`, `.certiWhir`, `.certiFri`, & `.margin513`!
   let ctxV1 : _root_.Ix.ClaimV1.ClaimContextV1 := {
     spec := Address.b2m16Pure "spec".toUTF8
     binding := Address.b2m16Pure "binding".toUTF8
@@ -549,21 +647,66 @@ private def testIssues (art : ElabV2Artifact) : IO (IssueRepoState × WitnessSto
     literalClass := false
   }
   let checkEnvBytes := _root_.Ix.ClaimV1.ser (.checkEnv ctxV1 pinnedRoot none)
-  let (storeExtra, ceAddr) := storeGood.put .checkEnv checkEnvBytes
-  check "CheckEnv (E5) unconditional witness verifies cleanly"
+  let (storeExtraNoVer, ceAddr) := storeGood.put .checkEnv checkEnvBytes
+  check "P0-1: CheckEnv (E5) bare ClaimV1 REJECTED fail-closed without cryptographic verifier"
+    (!(verifyWitnessForSpec storeExtraNoVer (.requireWitness [.checkEnv] (some pinnedRoot))
+      { kind := .checkEnv, receiptAddr := ceAddr, targetEnvRoot := pinnedRoot }).isOk)
+  let storeExtra := storeExtraNoVer.withCheckEnvVerifier (fun _raw _ctx root rAddr =>
+    root == pinnedRoot && rAddr == ceAddr)
+  check "P0-1: CheckEnv (E5) verifies ONLY with configured cryptographic verifier"
     ((verifyWitnessForSpec storeExtra (.requireWitness [.checkEnv] (some pinnedRoot))
       { kind := .checkEnv, receiptAddr := ceAddr, targetEnvRoot := pinnedRoot }).isOk)
-  -- P0-2: CheckEnv with custom axioms MUST fail under forbidNewAxioms!
   let ctxWithAx := { ctxV1 with axioms := some (Address.b2m16Pure "extra-ax".toUTF8) }
   let (storeExtraAx, ceAxAddr) := storeExtra.put .checkEnv (_root_.Ix.ClaimV1.ser (.checkEnv ctxWithAx pinnedRoot none))
   check "P0-2: CheckEnv with non-standard axioms REJECTED fail-closed"
     (!(verifyWitnessForSpec storeExtraAx (.requireWitness [.checkEnv] (some pinnedRoot))
       { kind := .checkEnv, receiptAddr := ceAxAddr, targetEnvRoot := pinnedRoot }).isOk)
 
+  -- P0-1 `.eval`: bare ClaimV1 rejected fail-closed; succeeds ONLY with configured verifier!
+  let evalInput := Address.b2m16Pure "eval-input".toUTF8
+  let evalBytes := _root_.Ix.ClaimV1.ser (.eval ctxV1 evalInput pinnedRoot none)
+  let (storeEvalNoVer, evAddr) := storeExtra.put .eval evalBytes
+  check "P0-1: Eval (E3) bare ClaimV1 REJECTED fail-closed without cryptographic verifier"
+    (!(verifyWitnessForSpec storeEvalNoVer (.requireWitness [.eval] (some pinnedRoot))
+      { kind := .eval, receiptAddr := evAddr, targetEnvRoot := pinnedRoot }).isOk)
+  let storeEvalOk := storeEvalNoVer.withEvalVerifier (fun _raw _ctx inA outA rAddr =>
+    inA == evalInput && outA == pinnedRoot && rAddr == evAddr)
+  check "P0-1: Eval (E3) verifies ONLY with configured cryptographic verifier"
+    ((verifyWitnessForSpec storeEvalOk (.requireWitness [.eval] (some pinnedRoot))
+      { kind := .eval, receiptAddr := evAddr, targetEnvRoot := pinnedRoot }).isOk)
+
+  -- P0-1 `.certiFri`: 1-byte garbage proof body, empty trustedWhirInnerVks, & unconfigured verifier ALL REJECTED!
+  let friVk := addressToDigest64 (Address.b2m16Pure "fri-inner-vk".toUTF8)
+  let friDirectBytes :=
+    ByteArray.mk #[0xF9, 0x00, 0x00, 0x06] ++
+    friVk.toBytes ++
+    (addressToDigest64 pinnedRoot).toBytes ++
+    ByteArray.mk #[0x42] -- 1-byte garbage body!
+  let (storeFriEmptyVk, friAddr) := (storeEvalOk.withCertiFriVerifier (fun _ _ _ _ body => body.size ≥ 64)).put .certiFri friDirectBytes
+  check "P0-1: CertiFRI REJECTED when trustedWhirInnerVks is empty (fail-closed)"
+    (!(verifyWitnessForSpec storeFriEmptyVk (.requireWitness [.certiFri] (some pinnedRoot))
+      { kind := .certiFri, receiptAddr := friAddr, targetEnvRoot := pinnedRoot }).isOk)
+  let storeFriNoVer := (storeEvalOk.addTrustedWhirInnerVk friVk).put .certiFri friDirectBytes |>.1
+  check "P0-1: CertiFRI REJECTED when verifyCertiFri? is not configured (fail-closed)"
+    (!(verifyWitnessForSpec storeFriNoVer (.requireWitness [.certiFri] (some pinnedRoot))
+      { kind := .certiFri, receiptAddr := friAddr, targetEnvRoot := pinnedRoot }).isOk)
+  let storeFri1Byte := (storeFriEmptyVk.addTrustedWhirInnerVk friVk)
+  check "P0-1: CertiFRI 1-byte garbage payload REJECTED by cryptographic verifier"
+    (!(verifyWitnessForSpec storeFri1Byte (.requireWitness [.certiFri] (some pinnedRoot))
+      { kind := .certiFri, receiptAddr := friAddr, targetEnvRoot := pinnedRoot }).isOk)
+  let friGoodBody := ByteArray.mk (Array.replicate 128 0x77)
+  let friGoodBytes :=
+    ByteArray.mk #[0xF9, 0x00, 0x00, 0x06] ++
+    friVk.toBytes ++ (addressToDigest64 pinnedRoot).toBytes ++ friGoodBody
+  let (storeFriGood, friGoodAddr) := storeFri1Byte.put .certiFri friGoodBytes
+  check "P0-1: CertiFRI verifies with non-empty trustedWhirInnerVks & cryptographic verifier"
+    ((verifyWitnessForSpec storeFriGood (.requireWitness [.certiFri] (some pinnedRoot))
+      { kind := .certiFri, receiptAddr := friGoodAddr, targetEnvRoot := pinnedRoot }).isOk)
+
   let mEntry : Ix.Margin.MarginEntry := { address := pinnedRoot, name := some "g5_id_eq" }
   let manifest ← expectOk "CuratedManifest.build" (CuratedManifest.build #[mEntry])
   let marginBytes ← expectOk "proveInclusionBytes" (manifest.proveInclusionBytes pinnedRoot)
-  let (storeExtra2NoRoot, mAddr) := storeExtra.put .margin513 marginBytes
+  let (storeExtra2NoRoot, mAddr) := storeFriGood.put .margin513 marginBytes
   check "P0-2: Margin513 REJECTED without authenticated manifest root in WitnessStore"
     (!(verifyWitnessForSpec storeExtra2NoRoot (.requireWitness [.margin513] (some pinnedRoot))
       { kind := .margin513, receiptAddr := mAddr, targetEnvRoot := pinnedRoot }).isOk)
@@ -672,7 +815,7 @@ private def testReviews : IO (FoldedReview × SemanticReviewDiff) := do
   check "ReviewRecord PQ signature verifies cleanly"
     ((decodedRec.verifyPqSignature testPqVerify reviewerKey).isOk)
 
-  -- Negative controls: banned F9 11 `legacyAkitaCat1`, short/empty PQ sig (P1-19/P2-9), & wrong signer key rejected!
+  -- Negative controls: banned F9 11 `legacyAkitaCat1`, short/empty PQ sig, trailing garbage PQ sig (P2-9), & wrong signer key rejected!
   let legacyRec : ReviewRecord := {
     baseRec with pqSignature := some (ByteArray.mk #[0xF9, 0x11, 0x00, 0x06, 0xDE, 0xAD])
   }
@@ -683,6 +826,11 @@ private def testReviews : IO (FoldedReview × SemanticReviewDiff) := do
   }
   check "P1-19/P2-9: ReviewRecord rejects truncated/4-byte header-only PQ signature"
     (!(shortPqRec.encodeCanonical).isOk && !isPqSignatureHeader (ByteArray.mk #[0xF9, 0x20, 0x00, 0x06]))
+  let trailingPqRec : ReviewRecord := {
+    baseRec with pqSignature := some (validSig.push 0x00)
+  }
+  check "P2-9: ReviewRecord rejects PQ signature with 1 trailing garbage byte (exact length enforced)"
+    (!(trailingPqRec.encodeCanonical).isOk && !(trailingPqRec.verifyPqSignature testPqVerify reviewerKey).isOk)
   check "ReviewRecord rejects wrong reviewer key"
     (!(decodedRec.verifyPqSignature testPqVerify (flipAddrBit reviewerKey)).isOk)
 
@@ -704,7 +852,7 @@ private def testReviews : IO (FoldedReview × SemanticReviewDiff) := do
   check "Candidate-only invariant: approved PQ-signed review NEVER alters Grant authority"
     (st1.authority == initGrant && st1.candidates.length == 1)
 
-  -- P1-19: `bodyHashPreDecl` canonicalizes `.mutual` blocks under internal mutual renames!
+  -- P1-19 + P2-9: `bodyHashPreDecl` canonicalizes `.mutual` blocks capture-free EVEN when members are named `_mut_1`/`_mut_0`!
   let mutA : PreDecl := .mutual [
     .defn .defn "evenF" [] [] (some (.ref (.name "Nat") [])) (.ref (.name "oddF") []) [],
     .defn .defn "oddF"  [] [] (some (.ref (.name "Nat") [])) (.ref (.name "evenF") []) []
@@ -713,8 +861,13 @@ private def testReviews : IO (FoldedReview × SemanticReviewDiff) := do
     .defn .defn "isEven" [] [] (some (.ref (.name "Nat") [])) (.ref (.name "isOdd") []) [],
     .defn .defn "isOdd"  [] [] (some (.ref (.name "Nat") [])) (.ref (.name "isEven") []) []
   ]
-  check "P1-19: bodyHashPreDecl canonicalizes .mutual blocks under internal renames"
-    (bodyHashPreDecl mutA == bodyHashPreDecl mutB)
+  let mutCapture : PreDecl := .mutual [
+    .defn .defn "_mut_1" [] [] (some (.ref (.name "Nat") [])) (.ref (.name "_mut_0") []) [],
+    .defn .defn "_mut_0" [] [] (some (.ref (.name "Nat") [])) (.ref (.name "_mut_1") []) []
+  ]
+  check "P1-19/P2-9: bodyHashPreDecl canonicalizes .mutual blocks capture-free (including _mut_1/_mut_0 swap!)"
+    (bodyHashPreDecl mutA == bodyHashPreDecl mutB &&
+     bodyHashPreDecl mutA == bodyHashPreDecl mutCapture)
 
   -- Also verify `F9 22` (`ML-DSA-87`) co-signature header works cleanly
   let mldsaSig := mkTestPqSig .mlDsa87CoSig reviewerKey baseRec.signingDigest
@@ -889,11 +1042,47 @@ private def testTraceCert (art : ElabV2Artifact) : IO (ProgressiveCover × HostA
   check "verifyWhirTraceEnvelope REJECTS > 500 KiB oversized envelope"
     (!(verifyWhirTraceEnvelope receipt innerVkDig oversized).isOk)
 
-  -- End-to-end TraceCert -> Proof-Gated Issue Closure using emitted F8 03 + F9 05 CertiWHIR!
-  let (stW1, f803Addr) := WitnessStore.empty.put .hostAdmission f803Bytes
-  let (stW2, f905Addr) := (stW1.addTrustedWhirInnerVk innerVkDig).put .certiWhir envF905
-  -- P0-2: CertiWHIR with untrusted innerVk fails closed!
-  let stWrongVk := (stW1.addTrustedWhirInnerVk (addressToDigest64 (Address.b2m16Pure "other-vk".toUTF8))).put .certiWhir envF905 |>.1
+  -- End-to-end TraceCert -> Proof-Gated Issue Closure using emitted F8 03 + F9 05 CertiWHIR (`P0-1`)!
+  let (stW0, f803Addr) := WitnessStore.empty.put .hostAdmission f803Bytes
+  let (stWUnver, f905Addr) := (stW0.addTrustedWhirInnerVk innerVkDig).put .certiWhir envF905
+
+  -- P0-1 adversarial checks:
+  -- 1. Empty `trustedWhirInnerVks` fails closed EVEN with a verifier!
+  let stEmptyVk := (stW0.withCertiWhirVerifier (fun _ _ _ _ _ => true)).put .certiWhir envF905 |>.1
+  check "P0-1: CertiWHIR REJECTED fail-closed when trustedWhirInnerVks is empty"
+    (!(verifyWitnessForSpec stEmptyVk (.requireWitness [.certiWhir] (some envRoot))
+      { kind := .certiWhir, receiptAddr := f905Addr, targetEnvRoot := envRoot }).isOk)
+  -- 2. Unconfigured `verifyCertiWhir?` fails closed even with trusted VK!
+  check "P0-1: CertiWHIR REJECTED fail-closed when verifyCertiWhir? is not configured"
+    (!(verifyWitnessForSpec stWUnver (.requireWitness [.certiWhir] (some envRoot))
+      { kind := .certiWhir, receiptAddr := f905Addr, targetEnvRoot := envRoot }).isOk)
+  -- 3. Unverified `F8 03` receipt in store CANNOT satisfy `claimDigestBindsTargetEnvRoot` for CertiWHIR!
+  let stWhirUnverHost := stWUnver.withCertiWhirVerifier (fun _ hdr _ _ body =>
+    hdr.innerVkDigest64 == innerVkDig && body.size ≥ 1024)
+  check "P0-1: CertiWHIR REJECTED when F8 03 hostAdmission binding in store is NOT cryptographically verified!"
+    (!(verifyWitnessForSpec stWhirUnverHost (.requireWitness [.certiWhir] (some envRoot))
+      { kind := .certiWhir, receiptAddr := f905Addr, targetEnvRoot := envRoot }).isOk)
+  -- 4. 1-byte garbage CertiWHIR proof body rejected by cryptographic verifier!
+  let oneByteWhir ← expectOk "encode 1-byte garbage whir"
+    (encodeWhirTraceEnvelope receipt innerVkDig targets (ByteArray.mk #[0x01]) .cdhz25 true)
+  let (stW1Byte, oneByteWhirAddr) :=
+    (stWhirUnverHost.withHostAdmissionVerifier (fun _ hr rAddr =>
+      rAddr == f803Addr && hr == receipt)).put .certiWhir oneByteWhir
+  check "P0-1: CertiWHIR with 1-byte garbage proof body REJECTED by cryptographic verifier"
+    (!(verifyWitnessForSpec stW1Byte (.requireWitness [.certiWhir] (some envRoot))
+      { kind := .certiWhir, receiptAddr := oneByteWhirAddr, targetEnvRoot := envRoot }).isOk)
+
+  -- Positive control: configure real trace-kernel host verifier + cryptographic WHIR verifier!
+  let stW2 := stWhirUnverHost.withHostAdmissionVerifier (fun raw hr rAddr =>
+    rAddr == f803Addr && raw == f803Bytes &&
+    match verifyTraceKernel bundle with
+    | .ok verifiedReceipt => hr == verifiedReceipt
+    | .error _ => false)
+  -- P0-2: CertiWHIR with untrusted innerVk still fails closed!
+  let stWrongVk := ((stW0.addTrustedWhirInnerVk (addressToDigest64 (Address.b2m16Pure "other-vk".toUTF8)))
+    |>.withHostAdmissionVerifier (fun _ _ _ => true)
+    |>.withCertiWhirVerifier (fun _ _ _ _ _ => true)
+    |>.put .certiWhir envF905).1
   check "P0-2: CertiWHIR witness REJECTED when innerVkDigest64 not in trustedWhirInnerVks"
     (!(verifyWitnessForSpec stWrongVk (.requireWitness [.certiWhir] (some envRoot))
       { kind := .certiWhir, receiptAddr := f905Addr, targetEnvRoot := envRoot }).isOk)
@@ -903,19 +1092,19 @@ private def testTraceCert (art : ElabV2Artifact) : IO (ProgressiveCover × HostA
       lamportTs := 1, author := "alice",
       kind := .create "Certify AgentM trace" "Require F8 03 + F9 05 CertiWHIR." ["trace"] traceIssueSpec
     })
-  let (iRepo1, _) ← expectOk "attach F8 03"
+  let (iRepo1, attH1) ← expectOk "attach F8 03"
     (iRepo0.appendIssueOp stW2 tIssueId {
-      lamportTs := 2, author := "alice",
+      lamportTs := 2, author := "alice", parents := [tIssueId],
       kind := .attachWitness { kind := .hostAdmission, receiptAddr := f803Addr, targetEnvRoot := envRoot }
     })
   check "Trace-gated issue refuses Close with only F8 03 (missing F9 05 CertiWHIR)"
     (!(iRepo1.closeIssue stW2 tIssueId 3 "alice" "premature" none).isOk)
   let (iRepo2, _) ← expectOk "attach F9 05"
     (iRepo1.appendIssueOp stW2 tIssueId {
-      lamportTs := 3, author := "alice",
+      lamportTs := 3, author := "alice", parents := [attH1],
       kind := .attachWitness { kind := .certiWhir, receiptAddr := f905Addr, targetEnvRoot := envRoot }
     })
-  check "Trace-gated issue CLOSES cleanly once both F8 03 & F9 05 CertiWHIR are attached!"
+  check "Trace-gated issue CLOSES cleanly once both verified F8 03 & verified F9 05 CertiWHIR are attached!"
     ((iRepo2.closeIssue stW2 tIssueId 4 "alice" "certified" (some f905Addr)).isOk)
 
   return (covDone, receipt, hdrZk)

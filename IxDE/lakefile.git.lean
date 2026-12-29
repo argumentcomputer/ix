@@ -44,6 +44,19 @@ require «batteries-recycling» from git
   "https://github.com/leanprover-community/batteries-recycling" @ "966bfe1e564821a4681a8cdf4573efdd074b8b63"
 require «ix-ck» from "IxCK"
 
+-- POSIX `O_NOFOLLOW`/`S_ISREG` `pread`, `O_CREAT|O_EXCL|O_NOFOLLOW` `fsync`, and CSPRNG C shim.
+target ixde_unix_o pkg : System.FilePath := do
+  let oFile := pkg.buildDir / "ixde_unix.o"
+  let srcJob ← inputTextFile (pkg.dir / "IxDE" / "IxDE" / "Server" / "ixde_unix.c")
+  let leanIncludeDir ← getLeanIncludeDir
+  let weakArgs := #["-fPIC", "-O2", "-Wall", "-Wextra", "-I", leanIncludeDir.toString]
+  buildO oFile srcJob weakArgs #[] "cc" getLeanTrace
+
+target ixde_unix_c pkg : System.FilePath := do
+  let oJob ← ixde_unix_o.fetch
+  let name := nameToStaticLib "ixde_unix_c"
+  buildStaticLib (pkg.staticLibDir / name) #[oJob]
+
 -- Non-default: resolves only the lightweight `Ix.*` modules imported by `IxDE.*`
 -- (ZERO Mathlib!). `linter.deprecated` is silenced only on upstream `Ix`.
 lean_lib Ix where
@@ -57,6 +70,7 @@ lean_lib IxDE where
     `IxDE.PreIxon.Core,
     `IxDE.Store.Core,
     `IxDE.Store.WorkspaceRevision,
+    `IxDE.Server.Unix,
     `IxDE.Elab,
     `IxDE.AgentM,
     `IxDE.TraceCert,
@@ -71,6 +85,7 @@ lean_lib IxDE where
     .one `IxDE.PreIxon.Core,
     .one `IxDE.Store.Core,
     .one `IxDE.Store.WorkspaceRevision,
+    .one `IxDE.Server.Unix,
     .andSubmodules `IxDE.Elab,
     .andSubmodules `IxDE.AgentM,
     .andSubmodules `IxDE.TraceCert,
@@ -80,6 +95,7 @@ lean_lib IxDE where
     .one `IxDE.IxNS.Types,
     .andSubmodules `IxDE.Git
   ]
+  moreLinkObjs := #[ixde_unix_c]
 
 @[default_target]
 lean_lib IxDETests where
@@ -90,8 +106,10 @@ lean_lib IxDETests where
 lean_exe «ixde-git» where
   srcDir := "IxDE"
   root := `IxDE.Git.Cli
+  moreLinkObjs := #[ixde_unix_c]
 
 @[default_target]
 lean_exe «ixde-git-test» where
   srcDir := "IxDE"
   root := `IxDETests.GitTest
+  moreLinkObjs := #[ixde_unix_c]

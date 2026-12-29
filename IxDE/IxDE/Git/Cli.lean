@@ -14,6 +14,12 @@ Supports:
 - `ixde-git ref cas <repo> <ref-name> <new-oid> [--old=<old-oid|none>]`
 - `ixde-git fsck <repo>`
 
+Hardening (`P2-6`):
+- Strict single-pass option parser (`parseCliArgs`) handling `--` end-of-options cleanly
+  (never dropping the argument after `--`), failing closed on unknown `--flags` or `-x`
+  short flags, failing closed on duplicate flags, and failing closed on missing flag values.
+- Atomic `O_NOFOLLOW` + `O_CREAT|O_EXCL` + `fsync` output write in `object get`.
+
 Zero JSON, zero `sorry`, zero `partial`, zero `unsafe`, standard axioms only.
 -/
 
@@ -25,42 +31,92 @@ open IxDE.AgentM.Wire
 open IxDE.Wiki.Wire
 open IxDE.Git
 
-private def stripPrefix? (pfx s : String) : Option String :=
-  if s.startsWith pfx then
-    some (s.toSlice.drop pfx.length).toString
-  else
-    none
+/-- Parsed CLI arguments produced by `parseCliArgs` (`P2-6`). -/
+structure ParsedCliArgs where
+  positionals : List String := []
+  valueFlags  : List (String × String) := []
+  boolFlags   : List String := []
+  deriving BEq, DecidableEq, Repr, Inhabited
 
-private def findOptionValue? (flagPrefix : String) : List String → Option String
-  | [] => none
-  | arg :: rest =>
-    match stripPrefix? (flagPrefix ++ "=") arg with
-    | some v => some v
-    | none =>
-      if arg == flagPrefix then
-        match rest with
-        | v :: _ => some v
-        | [] => none
-      else
-        findOptionValue? flagPrefix rest
+namespace ParsedCliArgs
 
-private def positionalArgs : List String → List String
-  | [] => []
+def getValue? (p : ParsedCliArgs) (flag : String) : Option String :=
+  (p.valueFlags.find? (fun kv => kv.1 == flag)).map Prod.snd
+
+def hasFlag (p : ParsedCliArgs) (flag : String) : Bool :=
+  p.boolFlags.contains flag
+
+end ParsedCliArgs
+
+def startsWithDashDash (s : String) : Bool :=
+  match s.toList with
+  | '-' :: '-' :: _ => true
+  | _ => false
+
+def startsWithShortFlag (s : String) : Bool :=
+  match s.toList with
+  | '-' :: _ :: _ => true
+  | _ => false
+
+def splitEqCharsAux : List Char → List Char → Option (String × String)
+  | [], _ => none
+  | '=' :: rest, acc => some (String.ofList acc.reverse, String.ofList rest)
+  | c :: rest, acc => splitEqCharsAux rest (c :: acc)
+
+def splitFlagEq? (arg : String) : Option (String × String) :=
+  splitEqCharsAux arg.toList []
+
+def parseCliArgsAux (allowedValueFlags allowedBoolFlags : List String)
+    (afterSep : Bool) (acc : ParsedCliArgs) : List String → Except String ParsedCliArgs
+  | [] => .ok acc
   | arg :: rest =>
-    if arg == "--bare" || arg == "--help" || arg == "-h" then
-      positionalArgs rest
-    else if arg.startsWith "--" then
-      if (arg.splitOn "=").length > 1 then
-        positionalArgs rest
+    if afterSep then
+      parseCliArgsAux allowedValueFlags allowedBoolFlags true
+        { acc with positionals := acc.positionals ++ [arg] } rest
+    else if arg == "--" then
+      parseCliArgsAux allowedValueFlags allowedBoolFlags true acc rest
+    else if allowedBoolFlags.contains arg then
+      if acc.boolFlags.contains arg then
+        .error s!"duplicate flag '{arg}'"
       else
-        match rest with
-        | _ :: tail => positionalArgs tail
-        | [] => []
+        parseCliArgsAux allowedValueFlags allowedBoolFlags false
+          { acc with boolFlags := acc.boolFlags ++ [arg] } rest
+    else if startsWithDashDash arg then
+      match splitFlagEq? arg with
+      | some (flag, val) =>
+        if !allowedValueFlags.contains flag then
+          .error s!"unknown flag '{flag}'"
+        else if (acc.valueFlags.find? (fun kv => kv.1 == flag)).isSome then
+          .error s!"duplicate flag '{flag}'"
+        else
+          parseCliArgsAux allowedValueFlags allowedBoolFlags false
+            { acc with valueFlags := acc.valueFlags ++ [(flag, val)] } rest
+      | none =>
+        if !allowedValueFlags.contains arg then
+          .error s!"unknown flag '{arg}'"
+        else if (acc.valueFlags.find? (fun kv => kv.1 == arg)).isSome then
+          .error s!"duplicate flag '{arg}'"
+        else
+          match rest with
+          | [] => .error s!"flag '{arg}' requires a value"
+          | val :: tail =>
+            parseCliArgsAux allowedValueFlags allowedBoolFlags false
+              { acc with valueFlags := acc.valueFlags ++ [(arg, val)] } tail
+    else if startsWithShortFlag arg then
+      .error s!"unknown flag '{arg}' (use `--` before positional arguments starting with `-`)"
     else
-      arg :: positionalArgs rest
+      parseCliArgsAux allowedValueFlags allowedBoolFlags false
+        { acc with positionals := acc.positionals ++ [arg] } rest
 
-private def parseInlinePolicy (args : List String) : Except String InlineProofsPolicy :=
-  match findOptionValue? "--inline-proofs" args with
+/-- Strict fail-closed CLI argument parser (`P2-6`):
+    handles `--` end-of-options properly, rejects unknown `--flags` / `-x` short flags,
+    rejects duplicate flags, and rejects missing flag values. -/
+def parseCliArgs (allowedValueFlags allowedBoolFlags : List String) (args : List String) :
+    Except String ParsedCliArgs :=
+  parseCliArgsAux allowedValueFlags allowedBoolFlags false {} args
+
+private def parseInlinePolicy (parsed : ParsedCliArgs) : Except String InlineProofsPolicy :=
+  match parsed.getValue? "--inline-proofs" with
   | none => .ok .anchored
   | some s =>
     match InlineProofsPolicy.ofStr? s with
@@ -80,11 +136,15 @@ private def usageText : String :=
   ]
 
 private def runInit (args : List String) : IO UInt32 := do
-  let pos := positionalArgs args
-  let some pathStr := pos.head?
-    | IO.eprintln "ixde-git init: missing <path>"
+  let parsed ← match parseCliArgs ["--object-format", "--ref-format"] ["--bare"] args with
+    | .ok p => pure p
+    | .error e =>
+      IO.eprintln s!"ixde-git init: {e}"
       return 2
-  let objFmt ← match findOptionValue? "--object-format" args with
+  let [pathStr] := parsed.positionals
+    | IO.eprintln "ixde-git init: expected exactly 1 positional <path>"
+      return 2
+  let objFmt ← match parsed.getValue? "--object-format" with
     | none => pure GitObjectFormat.sha256
     | some s =>
       match GitObjectFormat.ofGitArg? s with
@@ -92,7 +152,7 @@ private def runInit (args : List String) : IO UInt32 := do
       | none =>
         IO.eprintln s!"ixde-git init: unsupported --object-format '{s}'"
         return 2
-  let refFmt ← match findOptionValue? "--ref-format" args with
+  let refFmt ← match parsed.getValue? "--ref-format" with
     | none => pure RefFormat.reftable
     | some s =>
       match RefFormat.ofGitArg? s with
@@ -100,7 +160,7 @@ private def runInit (args : List String) : IO UInt32 := do
       | none =>
         IO.eprintln s!"ixde-git init: unsupported --ref-format '{s}'"
         return 2
-  let bare := args.contains "--bare"
+  let bare := parsed.hasFlag "--bare"
   match ← initRepo (System.FilePath.mk pathStr) objFmt refFmt bare with
   | .error e =>
     IO.eprintln s!"ixde-git init: {e}"
@@ -113,16 +173,20 @@ private def runInit (args : List String) : IO UInt32 := do
     return 0
 
 private def runObjectPut (args : List String) : IO UInt32 := do
-  let pos := positionalArgs args
-  let [repoStr, fileStr] := pos
-    | IO.eprintln "ixde-git object put: expected <repo> <file>"
-      return 2
-  let policy ← match parseInlinePolicy args with
+  let parsed ← match parseCliArgs ["--store", "--inline-proofs", "--class", "--kind"] [] args with
     | .ok p => pure p
     | .error e =>
       IO.eprintln s!"ixde-git object put: {e}"
       return 2
-  let cls ← match findOptionValue? "--class" args with
+  let [repoStr, fileStr] := parsed.positionals
+    | IO.eprintln "ixde-git object put: expected <repo> <file>"
+      return 2
+  let policy ← match parseInlinePolicy parsed with
+    | .ok p => pure p
+    | .error e =>
+      IO.eprintln s!"ixde-git object put: {e}"
+      return 2
+  let cls ← match parsed.getValue? "--class" with
     | none => pure ObjectClass.metadata
     | some s =>
       match ObjectClass.ofStr? s with
@@ -130,7 +194,7 @@ private def runObjectPut (args : List String) : IO UInt32 := do
       | none =>
         IO.eprintln s!"ixde-git object put: unknown --class '{s}'"
         return 2
-  let kind ← match findOptionValue? "--kind" args with
+  let kind ← match parsed.getValue? "--kind" with
     | none => pure ObjectKind.raw
     | some s =>
       match ObjectKind.ofStr? s with
@@ -148,7 +212,7 @@ private def runObjectPut (args : List String) : IO UInt32 := do
     | .error e =>
       IO.eprintln s!"ixde-git object put: reading {fileStr}: {e}"
       return 1
-  let outRes ← match findOptionValue? "--store" args with
+  let outRes ← match parsed.getValue? "--store" with
     | some storeDir =>
       objectPutWithStore repo bytes kind cls { storeDir := System.FilePath.mk storeDir } policy
     | none =>
@@ -175,8 +239,12 @@ private def runObjectPut (args : List String) : IO UInt32 := do
     return 0
 
 private def runObjectGet (args : List String) : IO UInt32 := do
-  let pos := positionalArgs args
-  let [repoStr, addrHex, outFileStr] := pos
+  let parsed ← match parseCliArgs ["--store"] [] args with
+    | .ok p => pure p
+    | .error e =>
+      IO.eprintln s!"ixde-git object get: {e}"
+      return 2
+  let [repoStr, addrHex, outFileStr] := parsed.positionals
     | IO.eprintln "ixde-git object get: expected <repo> <128-hex-addr> <out-file>"
       return 2
   let some addr := decodeHex128? addrHex
@@ -187,14 +255,15 @@ private def runObjectGet (args : List String) : IO UInt32 := do
     | .error e =>
       IO.eprintln s!"ixde-git object get: {e}"
       return 1
-  let hydrator? := (findOptionValue? "--store" args).map fun dir =>
+  let hydrator? := (parsed.getValue? "--store").map fun dir =>
     ({ storeDir := System.FilePath.mk dir } : LocalV10Hydrator).toHydrator
   match ← objectGetVerified repo addr hydrator? with
   | .error e =>
     IO.eprintln s!"ixde-git object get: {e}"
     return 1
   | .ok bytes =>
-    match ← (IO.FS.writeBinFile (System.FilePath.mk outFileStr) bytes).toBaseIO with
+    -- P2-6: Write output atomically with O_CREAT|O_EXCL|O_NOFOLLOW + fsync (refuses symlinks!)
+    match ← atomicPublishFileNoFollow (System.FilePath.mk outFileStr) bytes with
     | .error e =>
       IO.eprintln s!"ixde-git object get: writing {outFileStr}: {e}"
       return 1
@@ -205,8 +274,12 @@ private def runObjectGet (args : List String) : IO UInt32 := do
       return 0
 
 private def runRefRead (args : List String) : IO UInt32 := do
-  let pos := positionalArgs args
-  let [repoStr, refName] := pos
+  let parsed ← match parseCliArgs [] [] args with
+    | .ok p => pure p
+    | .error e =>
+      IO.eprintln s!"ixde-git ref read: {e}"
+      return 2
+  let [repoStr, refName] := parsed.positionals
     | IO.eprintln "ixde-git ref read: expected <repo> <ref-name>"
       return 2
   let repo ← match ← openRepo (System.FilePath.mk repoStr) with
@@ -229,8 +302,12 @@ private def runRefRead (args : List String) : IO UInt32 := do
     return 0
 
 private def runRefCas (args : List String) : IO UInt32 := do
-  let pos := positionalArgs args
-  let [repoStr, refName, newOidHex] := pos
+  let parsed ← match parseCliArgs ["--old"] [] args with
+    | .ok p => pure p
+    | .error e =>
+      IO.eprintln s!"ixde-git ref cas: {e}"
+      return 2
+  let [repoStr, refName, newOidHex] := parsed.positionals
     | IO.eprintln "ixde-git ref cas: expected <repo> <ref-name> <new-oid> [--old=<oid|none>]"
       return 2
   let repo ← match ← openRepo (System.FilePath.mk repoStr) with
@@ -243,7 +320,7 @@ private def runRefCas (args : List String) : IO UInt32 := do
     | .error e =>
       IO.eprintln s!"ixde-git ref cas: {e}"
       return 2
-  let expectedOld ← match findOptionValue? "--old" args with
+  let expectedOld ← match parsed.getValue? "--old" with
     | none | some "none" => pure none
     | some oldHex =>
       match GitOid.fromHexForFormat oldHex repo.objectFormat with
@@ -265,8 +342,12 @@ private def runRefCas (args : List String) : IO UInt32 := do
     return 1
 
 private def runFsck (args : List String) : IO UInt32 := do
-  let pos := positionalArgs args
-  let [repoStr] := pos
+  let parsed ← match parseCliArgs [] [] args with
+    | .ok p => pure p
+    | .error e =>
+      IO.eprintln s!"ixde-git fsck: {e}"
+      return 2
+  let [repoStr] := parsed.positionals
     | IO.eprintln "ixde-git fsck: expected <repo>"
       return 2
   let repo ← match ← openRepo (System.FilePath.mk repoStr) with
