@@ -153,6 +153,8 @@ structure Graph where
   adjSet : Std.HashSet UInt64
   /-- Extra virtual-virtual interferences skipped due to deferral (for 100% sound spill-slot reuse). -/
   extraFullAdj : Std.HashSet UInt64
+  /-- Sparse adjacency lists for `extraFullAdj` (indexed by node ID) for `O(deg_full)` spill-slot reuse. -/
+  extraFullAdjList : Array (Array Nat) := #[]
   /-- Loop-weighted spill cost for each node. -/
   weight : Array Nat
   /-- Whether node `u` has any register-requiring operand (`.reg`, `.fixed`, or `.reuse`-tied). -/
@@ -187,9 +189,70 @@ def Graph.interferesFull (g : Graph) (u v : Nat) : Bool :=
     let k := edgeKey u v
     g.adjSet.contains k || g.extraFullAdj.contains k
 
-/-- Exact backward dataflow liveness (fuel-bounded, ignoring dead block params). -/
-private def exactLiveness (f : Func VReg) (order : Array Label) :
-    Except String (Array (Std.HashSet VReg) × Array (Std.HashSet VReg)) := do
+@[inline] private def bsSet (bs : Array UInt64) (id : Nat) : Array UInt64 :=
+  let wi := id >>> 6
+  let bit := (1 : UInt64) <<< UInt64.ofNat (id &&& 63)
+  bs.set! wi (bs[wi]! ||| bit)
+
+@[inline] private def bsClear (bs : Array UInt64) (id : Nat) : Array UInt64 :=
+  let wi := id >>> 6
+  let bit := (1 : UInt64) <<< UInt64.ofNat (id &&& 63)
+  bs.set! wi (bs[wi]! &&& (bit ^^^ 0xFFFFFFFFFFFFFFFF))
+
+@[inline] private def bsTest (bs : Array UInt64) (id : Nat) : Bool :=
+  let wi := id >>> 6
+  let bit := (1 : UInt64) <<< UInt64.ofNat (id &&& 63)
+  (bs[wi]! &&& bit) != 0
+
+private def bsToVRegSet (bs : Array UInt64) (vregs : Array VReg) : Std.HashSet VReg := Id.run do
+  let mut s : Std.HashSet VReg := {}
+  for wi in [:bs.size] do
+    let w := bs[wi]!
+    if w != 0 then
+      let base := wi <<< 6
+      let mut rem := w
+      let mut bit := 0
+      for _ in [:64] do
+        if rem == 0 then break
+        if (rem &&& 0xFF) == 0 then
+          rem := rem >>> 8
+          bit := bit + 8
+        else
+          if (rem &&& 1) != 0 then
+            let id := base + bit
+            if h : id < vregs.size then s := s.insert vregs[id]
+          rem := rem >>> 1
+          bit := bit + 1
+  return s
+
+private def bsToNodes (bs : Array UInt64) (numColors nv : Nat) : Array Nat := Id.run do
+  let mut out : Array Nat := #[]
+  for wi in [:bs.size] do
+    let w := bs[wi]!
+    if w != 0 then
+      let base := wi <<< 6
+      let mut rem := w
+      let mut bit := 0
+      for _ in [:64] do
+        if rem == 0 then break
+        if (rem &&& 0xFF) == 0 then
+          rem := rem >>> 8
+          bit := bit + 8
+        else
+          if (rem &&& 1) != 0 then
+            let id := base + bit
+            if id < nv then out := out.push (numColors + id)
+          rem := rem >>> 1
+          bit := bit + 1
+  return out
+
+/-- Exact backward dataflow liveness (fuel-bounded, ignoring dead block params),
+using precomputed per-block `gen`/`kill` `UInt64` bitsets and dirty worklist.
+Since `vregs.size ≤ maxVRegs = 8000`, each block bitset is at most 125 `UInt64`s. -/
+private def exactLiveness (f : Func VReg) (order : Array Label) (preds : Array (List Label))
+    (numColors : Nat) (vregs : Array VReg) (vregToNode : Std.HashMap VReg Nat) :
+    Except String (Array (Std.HashSet VReg) × Array (Std.HashSet VReg) ×
+      Array (Array Nat) × Array (Array Nat)) := do
   let n := f.blocks.size
   for h : b in [:n] do
     for e in f.blocks[b].term.edges do
@@ -198,28 +261,109 @@ private def exactLiveness (f : Func VReg) (order : Array Label) :
       | some s =>
           if e.args.length != s.params.length then
             throw s!"block {b}: edge arity mismatch to block {e.target}"
-  let mut liveIn : Array (Std.HashSet VReg) := Array.replicate n {}
-  let mut liveOut : Array (Std.HashSet VReg) := Array.replicate n {}
+  let nv := vregs.size
+  let words := (nv + 63) >>> 6
+  if words == 0 then
+    return (Array.replicate n {}, Array.replicate n {}, Array.replicate n #[], Array.replicate n #[])
+  let zeroW : Array UInt64 := Array.replicate words 0
+  let allOnesW : Array UInt64 := Array.replicate words 0xFFFFFFFFFFFFFFFF
+  let mut genBits : Array (Array UInt64) := Array.replicate n zeroW
+  let mut killBits : Array (Array UInt64) := Array.replicate n zeroW
+  let mut keepMask : Array (Array UInt64) := Array.replicate n allOnesW
+  let mut edgePairs : Array (Array (Nat × Array (Nat × Nat))) := Array.replicate n #[]
+  for b in [:n] do
+    let block := f.blocks[b]!
+    let nb := block.body.size
+    let mut gen := zeroW
+    let mut kill := zeroW
+    let tops := block.term.operands
+    for o in tops do
+      if o.kind == .define then
+        if let some u := vregToNode[o.v]? then
+          let id := u - numColors
+          gen := bsClear gen id
+          kill := bsSet kill id
+    for o in tops do
+      if o.kind == .use then
+        if let some u := vregToNode[o.v]? then
+          gen := bsSet gen (u - numColors)
+    for k in [:nb] do
+      let i := nb - 1 - k
+      let ops := opsAt block i
+      for o in ops do
+        if o.kind == .define then
+          if let some u := vregToNode[o.v]? then
+            let id := u - numColors
+            gen := bsClear gen id
+            kill := bsSet kill id
+      for o in ops do
+        if o.kind == .use then
+          if let some u := vregToNode[o.v]? then
+            gen := bsSet gen (u - numColors)
+    genBits := genBits.set! b gen
+    killBits := killBits.set! b kill
+    let mut km := allOnesW
+    for p in block.params do
+      if let some u := vregToNode[p]? then
+        km := bsClear km (u - numColors)
+    keepMask := keepMask.set! b km
+    let mut ep : Array (Nat × Array (Nat × Nat)) := #[]
+    for e in block.term.edges do
+      let s := f.blocks[e.target]!
+      let mut pairs : Array (Nat × Nat) := #[]
+      for (p, a) in s.params.zip e.args do
+        if let (some up, some ua) := (vregToNode[p]?, vregToNode[a]?) then
+          pairs := pairs.push (up - numColors, ua - numColors)
+      ep := ep.push (e.target, pairs)
+    edgePairs := edgePairs.set! b ep
+
+  let mut inBits : Array (Array UInt64) := Array.replicate n zeroW
+  let mut outBits : Array (Array UInt64) := Array.replicate n zeroW
+  let mut dirty : Array Bool := Array.replicate n true
   let post := order.reverse
-  let mut changed := true
+  let mut anyDirty := true
   for _ in [:n + 2] do
-    if !changed then break
-    changed := false
+    if !anyDirty then break
+    anyDirty := false
     for b in post do
-      let block := f.blocks[b]!
-      let mut out : Std.HashSet VReg := {}
-      for e in block.term.edges do
-        let s := f.blocks[e.target]!
-        let sLive := liveIn[e.target]!
-        for x in sLive do
-          if !s.params.contains x then out := out.insert x
-        for (p, a) in s.params.zip e.args do
-          if sLive.contains p then out := out.insert a
-      let top := liveTop block out
-      if top.size != liveIn[b]!.size || out.size != liveOut[b]!.size then changed := true
-      liveIn := liveIn.set! b top
-      liveOut := liveOut.set! b out
-  return (liveIn, liveOut)
+      if !dirty[b]! then continue
+      dirty := dirty.set! b false
+      let mut out := zeroW
+      for (target, pairs) in edgePairs[b]! do
+        let sIn := inBits[target]!
+        let sKeep := keepMask[target]!
+        for wi in [:words] do
+          let nw := out[wi]! ||| (sIn[wi]! &&& sKeep[wi]!)
+          if nw != out[wi]! then out := out.set! wi nw
+        for (pId, aId) in pairs do
+          if bsTest sIn pId then out := bsSet out aId
+      let gen := genBits[b]!
+      let kill := killBits[b]!
+      let curIn := inBits[b]!
+      let mut top := curIn
+      let mut inChanged := false
+      for wi in [:words] do
+        let nw := gen[wi]! ||| (out[wi]! &&& (kill[wi]! ^^^ 0xFFFFFFFFFFFFFFFF))
+        if nw != curIn[wi]! then
+          top := top.set! wi nw
+          inChanged := true
+      outBits := outBits.set! b out
+      if inChanged then
+        inBits := inBits.set! b top
+        for p in preds[b]! do
+          if !dirty[p]! then dirty := dirty.set! p true
+        anyDirty := true
+
+  let mut liveIn : Array (Std.HashSet VReg) := Array.mkEmpty n
+  let mut liveOut : Array (Std.HashSet VReg) := Array.mkEmpty n
+  let mut liveInNodes : Array (Array Nat) := Array.mkEmpty n
+  let mut liveOutNodes : Array (Array Nat) := Array.mkEmpty n
+  for b in [:n] do
+    liveIn := liveIn.push (bsToVRegSet inBits[b]! vregs)
+    liveOut := liveOut.push (bsToVRegSet outBits[b]! vregs)
+    liveInNodes := liveInNodes.push (bsToNodes inBits[b]! numColors nv)
+    liveOutNodes := liveOutNodes.push (bsToNodes outBits[b]! numColors nv)
+  return (liveIn, liveOut, liveInNodes, liveOutNodes)
 
 /-- Loop-weighted move weight for an edge or instruction at loop depth `d`. -/
 private def moveWeight (d : Nat) (base : Nat) : Nat :=
@@ -355,9 +499,10 @@ def buildGraph (env : Xl.Env) (f : Func VReg) : Except String Graph := do
   if order.size != n then throw "unreachable blocks"
   let preds := g.preds
   let (depth, header) := loopDepth f preds
-  let (liveIn, liveOut) ← exactLiveness f order
+  let (liveIn, liveOut, liveInNodes, liveOutNodes) ←
+    exactLiveness f order preds numColors vregs vregToNode
   for b in order do
-    let m := max liveIn[b]!.size liveOut[b]!.size
+    let m := max liveInNodes[b]!.size liveOutNodes[b]!.size
     if m > maxLive then
       throw s!"graph-coloring live-set budget exceeded (block {b}: {m} > {maxLive})"
   let numNodes := numColors + vregs.size
@@ -380,34 +525,44 @@ def buildGraph (env : Xl.Env) (f : Func VReg) : Except String Graph := do
     let block := f.blocks[b]!
     let nb := block.body.size
     let db := depth[b]!
-    let mut live := liveOut[b]!
-    for x in opDefs block.term.operands do live := live.erase x
-    for x in opUses block.term.operands do live := live.insert x
-    for k in [:nb] do
-      let i := nb - 1 - k
-      let ops := opsAt block i
-      for x in opDefs ops do live := live.erase x
-      if !block.cold then
+    let hasHotCall := !block.cold && block.body.any fun
+      | .call .. | .externCall .. => true
+      | _ => false
+    if hasHotCall then
+      let mut live := liveOut[b]!
+      for x in opDefs block.term.operands do live := live.erase x
+      for x in opUses block.term.operands do live := live.insert x
+      for k in [:nb] do
+        let i := nb - 1 - k
+        let ops := opsAt block i
+        for x in opDefs ops do live := live.erase x
         let callClob? : Option (List X86.GPR) := match block.body[i]! with
           | .call gId .. => some (env.clobbers gId)
           | .externCall .. => some X86.SysV.callerSaved.toList
           | _ => none
         if let some clobList := callClob? then
           let mut cMask := regsMaskIn allowRbp clobList
+          let mut allFixedUseMask : UInt16 := 0
+          let mut fixedUses : Array (VReg × UInt16) := #[]
           for o in ops do
-            if o.kind == .define then
-              if let .fixed r := o.con then
-                if let some c := gprToColorIn allowRbp r then cMask := cMask ||| colorBit c
+            if let .fixed r := o.con then
+              if let some c := gprToColorIn allowRbp r then
+                let cb := colorBit c
+                if o.kind == .define then cMask := cMask ||| cb
+                else
+                  allFixedUseMask := allFixedUseMask ||| cb
+                  fixedUses := fixedUses.push (o.v, cb)
+          let fullMask := cMask ||| allFixedUseMask
           for x in live do
             if let some u := vregToNode[x]? then
               crossCall := crossCall.set! u true
-              let mut m := cMask
-              for o in ops do
-                if o.kind == .use && o.v != x then
-                  if let .fixed r := o.con then
-                    if let some c := gprToColorIn allowRbp r then m := m ||| colorBit c
+              let m :=
+                if fixedUses.isEmpty || !fixedUses.any (fun (v, _) => v == x) then fullMask
+                else
+                  fixedUses.foldl (init := cMask) fun acc (v, cb) =>
+                    if v != x then acc ||| cb else acc
               callClobMask := callClobMask.modify u (· ||| m)
-      for x in opUses ops do live := live.insert x
+        for x in opUses ops do live := live.insert x
     -- Operand weights (treat `.reuse`-tied uses as register-preferring, same as `.reg`;
     -- downweight cold blocks so cold RC slow paths never steal registers from hot paths).
     for i in [:nb + 1] do
@@ -454,6 +609,7 @@ def buildGraph (env : Xl.Env) (f : Func VReg) : Except String Graph := do
   let mut adjList : Array (Array Nat) := Array.replicate numNodes #[]
   let mut adjSet : Std.HashSet UInt64 := {}
   let mut extraFullAdj : Std.HashSet UInt64 := {}
+  let mut extraFullAdjList : Array (Array Nat) := Array.replicate numNodes #[]
   let mut moveWeights : Std.HashMap UInt64 Nat := {}
 
   let addPre (preMask : Array UInt16) (u c : Nat) : Array UInt16 :=
@@ -462,11 +618,13 @@ def buildGraph (env : Xl.Env) (f : Func VReg) : Except String Graph := do
   let addPreMask (preMask : Array UInt16) (u : Nat) (m : UInt16) : Array UInt16 :=
     if u ≥ numColors then preMask.modify u (· ||| m) else preMask
 
-  let addExtraFull (ef : Std.HashSet UInt64) (adjSet : Std.HashSet UInt64) (u v : Nat) : Std.HashSet UInt64 :=
-    if u == v || u < numColors || v < numColors then ef
+  let addExtraFull (ef : Std.HashSet UInt64) (efList : Array (Array Nat))
+      (adjSet : Std.HashSet UInt64) (u v : Nat) : Std.HashSet UInt64 × Array (Array Nat) :=
+    if u == v || u < numColors || v < numColors then (ef, efList)
     else
       let k := edgeKey u v
-      if adjSet.contains k then ef else ef.insert k
+      if adjSet.contains k || ef.contains k then (ef, efList)
+      else (ef.insert k, (efList.modify u (·.push v)).modify v (·.push u))
 
   let addVEdge (adjList : Array (Array Nat)) (adjSet : Std.HashSet UInt64) (u v : Nat) :
       Array (Array Nat) × Std.HashSet UInt64 :=
@@ -516,9 +674,7 @@ def buildGraph (env : Xl.Env) (f : Func VReg) : Except String Graph := do
     -- for `b > 0`, every pass-through pair already interfered at its definition or entry,
     -- so only newly defined `block.params` and cross-terminator deferred results need edges
     -- against `liveIn[b]`.
-    let mut inNodes : Array Nat := #[]
-    for x in liveIn[b]! do
-      if let some u := vregToNode[x]? then inNodes := inNodes.push u
+    let inNodes := liveInNodes[b]!
     if b == 0 then
       (adjList, adjSet) ← addClique adjList adjSet inNodes
     else
@@ -540,16 +696,15 @@ def buildGraph (env : Xl.Env) (f : Func VReg) : Except String Graph := do
     if blockHasDefer then
       let mut outNodes : Array Nat := #[]
       let mut deferredOut : Array Nat := #[]
-      for x in liveOut[b]! do
-        if let some u := vregToNode[x]? then
-          if isHomeActive deferOf b nb u then outNodes := outNodes.push u
-          else deferredOut := deferredOut.push u
+      for u in liveOutNodes[b]! do
+        if isHomeActive deferOf b nb u then outNodes := outNodes.push u
+        else deferredOut := deferredOut.push u
       if !deferredOut.isEmpty then
         for du in deferredOut do
           for ou in outNodes do
-            extraFullAdj := addExtraFull extraFullAdj adjSet du ou
+            (extraFullAdj, extraFullAdjList) := addExtraFull extraFullAdj extraFullAdjList adjSet du ou
           for du2 in deferredOut do
-            extraFullAdj := addExtraFull extraFullAdj adjSet du du2
+            (extraFullAdj, extraFullAdjList) := addExtraFull extraFullAdj extraFullAdjList adjSet du du2
 
     for e in block.term.edges do
       let s := f.blocks[e.target]!
@@ -563,8 +718,7 @@ def buildGraph (env : Xl.Env) (f : Func VReg) : Except String Graph := do
 
     -- 3. Backward instruction walk using dense node IDs in `live`.
     let mut live : Std.HashSet Nat := {}
-    for x in liveOut[b]! do
-      if let some u := vregToNode[x]? then live := live.insert u
+    for u in liveOutNodes[b]! do live := live.insert u
     for k in [:nb + 1] do
       let i := nb - k
       let ops := opsAt block i
@@ -589,23 +743,30 @@ def buildGraph (env : Xl.Env) (f : Func VReg) : Except String Graph := do
       -- Separate uses and defs as node IDs.
       let mut defNodes : Array (Operand VReg × Nat) := #[]
       let mut useNodes : Array (Operand VReg × Nat) := #[]
+      let mut hasFixedUse := false
       for o in ops do
         if let some u := vregToNode[o.v]? then
           if o.kind == .define then defNodes := defNodes.push (o, u)
-          else useNodes := useNodes.push (o, u)
+          else
+            useNodes := useNodes.push (o, u)
+            if let .fixed _ := o.con then hasFixedUse := true
 
       let isDefNode (u : Nat) : Bool := defNodes.any fun (_, ud) => ud == u
+      let hasParked := blockHasDefer && !parked[b]![i]!.isEmpty
+      let needActiveAfter := !defNodes.isEmpty || hasParked
+      let needLiveAcross := clobMask != 0 || (hasFixedUse && !(block.cold && isCallInst))
 
-      -- Collect active live-after nodes and live-across nodes (`activeAfter \ defs`).
+      -- Collect active live-after nodes and live-across nodes only when needed.
       let mut activeAfter : Array Nat := #[]
       let mut liveAcross : Array Nat := #[]
       let mut deferredAfter : Array Nat := #[]
-      for u in live do
-        if !blockHasDefer || isHomeActive deferOf b i u then
-          activeAfter := activeAfter.push u
-          if !isDefNode u then liveAcross := liveAcross.push u
-        else
-          deferredAfter := deferredAfter.push u
+      if needActiveAfter || needLiveAcross then
+        for u in live do
+          if !blockHasDefer || isHomeActive deferOf b i u then
+            if needActiveAfter then activeAfter := activeAfter.push u
+            if needLiveAcross && !isDefNode u then liveAcross := liveAcross.push u
+          else
+            if needActiveAfter then deferredAfter := deferredAfter.push u
 
       -- Call clobbers apply to values live ACROSS the call (not the call's own results!).
       if clobMask != 0 then
@@ -620,16 +781,18 @@ def buildGraph (env : Xl.Env) (f : Func VReg) : Except String Graph := do
           for dj in [di + 1 : defNodes.size] do
             let (_, ud2) := defNodes[dj]!
             if !activeD || !isHomeActive deferOf b i ud2 then
-              extraFullAdj := addExtraFull extraFullAdj adjSet ud ud2
+              (extraFullAdj, extraFullAdjList) := addExtraFull extraFullAdj extraFullAdjList adjSet ud ud2
           for ua in deferredAfter do
-            if ua != ud then extraFullAdj := addExtraFull extraFullAdj adjSet ud ua
+            if ua != ud then
+              (extraFullAdj, extraFullAdjList) := addExtraFull extraFullAdj extraFullAdjList adjSet ud ua
           if !activeD then
             for ua in activeAfter do
-              if ua != ud then extraFullAdj := addExtraFull extraFullAdj adjSet ud ua
+              if ua != ud then
+                (extraFullAdj, extraFullAdjList) := addExtraFull extraFullAdj extraFullAdjList adjSet ud ua
           if od.pos == .early then
             for (_, uu) in useNodes do
               if uu != ud && (!activeD || !isHomeActive deferOf b i uu) then
-                extraFullAdj := addExtraFull extraFullAdj adjSet ud uu
+                (extraFullAdj, extraFullAdjList) := addExtraFull extraFullAdj extraFullAdjList adjSet ud uu
         if activeD then
           for dj in [di + 1 : defNodes.size] do
             let (_, ud2) := defNodes[dj]!
@@ -677,7 +840,7 @@ def buildGraph (env : Xl.Env) (f : Func VReg) : Except String Graph := do
               if activeU && (!blockHasDefer || isHomeActive deferOf b i ud) then
                 (adjList, adjSet) := addVEdge adjList adjSet uu ud
               else
-                extraFullAdj := addExtraFull extraFullAdj adjSet uu ud
+                (extraFullAdj, extraFullAdjList) := addExtraFull extraFullAdj extraFullAdjList adjSet uu ud
         if let .fixed r := ou.con then
           if let some c := gprToColorIn allowRbp r then
             if activeU then
@@ -740,7 +903,7 @@ def buildGraph (env : Xl.Env) (f : Func VReg) : Except String Graph := do
     numColors, allMask, allowRbp,
     order, preds, depth, header, liveIn, liveOut, uses,
     vregs, vregToNode, numNodes, inArgIdx,
-    preMask, adjList, adjSet, extraFullAdj, weight, mustReg, crossCall, callClobMask, moves, deferOf
+    preMask, adjList, adjSet, extraFullAdj, extraFullAdjList, weight, mustReg, crossCall, callClobMask, moves, deferOf
   }
 
 end IxCC.Xv.Alloc.GraphColor

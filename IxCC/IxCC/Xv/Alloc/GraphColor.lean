@@ -65,6 +65,80 @@ structure ColorResult where
   coalescedMoves : Nat
   deriving Inhabited
 
+@[inline] private def spillKeyLt (a b : Nat × Nat × Nat) : Bool :=
+  a.1 * b.2.1 < b.1 * a.2.1 || (a.1 * b.2.1 == b.1 * a.2.1 && a.2.2 < b.2.2)
+
+private def spillHeapPush (h : Array (Nat × Nat × Nat)) (x : Nat × Nat × Nat) :
+    Array (Nat × Nat × Nat) := Id.run do
+  let mut h := h.push x
+  let mut i := h.size - 1
+  for _ in [:32] do
+    if i == 0 then break
+    let p := (i - 1) >>> 1
+    let pv := h[p]!
+    if spillKeyLt x pv then
+      h := h.set! i pv
+      i := p
+    else break
+  return h.set! i x
+
+private def spillHeapPop (h : Array (Nat × Nat × Nat)) :
+    Option ((Nat × Nat × Nat) × Array (Nat × Nat × Nat)) := Id.run do
+  if h.isEmpty then return none
+  let top := h[0]!
+  let last := h[h.size - 1]!
+  let mut h := h.pop
+  if h.isEmpty then return some (top, h)
+  let sz := h.size
+  let mut i := 0
+  for _ in [:32] do
+    let l := (i <<< 1) + 1
+    if l ≥ sz then break
+    let r := l + 1
+    let best := if r < sz && spillKeyLt h[r]! h[l]! then r else l
+    let bv := h[best]!
+    if spillKeyLt bv last then
+      h := h.set! i bv
+      i := best
+    else break
+  return some (top, h.set! i last)
+
+@[inline] private def freezeKeyLt (a b : Nat × Nat) : Bool :=
+  a.1 < b.1 || (a.1 == b.1 && a.2 < b.2)
+
+private def freezeHeapPush (h : Array (Nat × Nat)) (x : Nat × Nat) : Array (Nat × Nat) := Id.run do
+  let mut h := h.push x
+  let mut i := h.size - 1
+  for _ in [:32] do
+    if i == 0 then break
+    let p := (i - 1) >>> 1
+    let pv := h[p]!
+    if freezeKeyLt x pv then
+      h := h.set! i pv
+      i := p
+    else break
+  return h.set! i x
+
+private def freezeHeapPop (h : Array (Nat × Nat)) : Option ((Nat × Nat) × Array (Nat × Nat)) := Id.run do
+  if h.isEmpty then return none
+  let top := h[0]!
+  let last := h[h.size - 1]!
+  let mut h := h.pop
+  if h.isEmpty then return some (top, h)
+  let sz := h.size
+  let mut i := 0
+  for _ in [:32] do
+    let l := (i <<< 1) + 1
+    if l ≥ sz then break
+    let r := l + 1
+    let best := if r < sz && freezeKeyLt h[r]! h[l]! then r else l
+    let bv := h[best]!
+    if freezeKeyLt bv last then
+      h := h.set! i bv
+      i := best
+    else break
+  return some (top, h.set! i last)
+
 private structure IrcSt where
   numColors : Nat
   allMask : UInt16
@@ -72,14 +146,17 @@ private structure IrcSt where
   adjList : Array (Array Nat)
   adjSet : Std.HashSet UInt64
   deg : Array Nat
+  origDeg : Array Nat
   weight : Array Nat
   alias : Array Nat
   status : Array NodeState
   moveStatus : Array MoveState
   nodeMoves : Array (Array Nat)
+  moveWeightSum : Array Nat
   simplifyWL : Array Nat := #[]
-  freezeWL : Array Nat := #[]
+  freezeHeap : Array (Nat × Nat) := #[]
   spillWL : Array Nat := #[]
+  spillHeap : Array (Nat × Nat × Nat) := #[]
   moveWL : Array Nat := #[]
   selectStack : Array Nat := #[]
   coalescedCount : Nat := 0
@@ -123,10 +200,33 @@ private def decrementDegree (s : IrcSt) (m : Nat) : IrcSt :=
     if d == s.numColors then
       let s := enableMovesAround s m
       if isMoveRelated s m then
-        { s with status := s.status.set! m .freeze, freezeWL := s.freezeWL.push m }
+        { s with
+          status := s.status.set! m .freeze
+          freezeHeap := freezeHeapPush s.freezeHeap (s.moveWeightSum[m]!, m) }
       else
         { s with status := s.status.set! m .simplify, simplifyWL := s.simplifyWL.push m }
     else s
+
+/-- Transition move `mi` out of `{worklist, active}` into `st`, updating both
+endpoints' cached `moveWeightSum` and pushing onto `freezeHeap` when decreased. -/
+private def setMoveDone (s : IrcSt) (moves : Array MoveEdge) (mi : Nat) (st : MoveState) : IrcSt := Id.run do
+  let prev := s.moveStatus[mi]!
+  let mut s := { s with moveStatus := s.moveStatus.set! mi st }
+  if prev == .worklist || prev == .active then
+    let m := moves[mi]!
+    let a := getAlias s.alias s.status m.u
+    let b := getAlias s.alias s.status m.v
+    if !isPrecoloredK s.numColors a then
+      let na := s.moveWeightSum[a]! - m.weight
+      s := { s with moveWeightSum := s.moveWeightSum.set! a na }
+      if s.status[a]! == .freeze then
+        s := { s with freezeHeap := freezeHeapPush s.freezeHeap (na, a) }
+    if !isPrecoloredK s.numColors b then
+      let nb := s.moveWeightSum[b]! - m.weight
+      s := { s with moveWeightSum := s.moveWeightSum.set! b nb }
+      if s.status[b]! == .freeze then
+        s := { s with freezeHeap := freezeHeapPush s.freezeHeap (nb, b) }
+  return s
 
 private def addWorklist (s : IrcSt) (u : Nat) : IrcSt :=
   if !isPrecoloredK s.numColors u && s.status[u]! == .freeze && !isMoveRelated s u && s.deg[u]! < s.numColors then
@@ -168,7 +268,7 @@ private def conservativeBriggs (s : IrcSt) (u v : Nat) : Bool := Id.run do
   return sig < s.numColors
 
 /-- Merge non-precolored `v` into `u` (which may be precolored or virtual). -/
-private def combine (s : IrcSt) (u v : Nat) : IrcSt := Id.run do
+private def combine (s : IrcSt) (u v : Nat) (trackSpillWL : Bool) : IrcSt := Id.run do
   let mut s := { s with
     status := s.status.set! v .coalesced
     alias := s.alias.set! v u
@@ -176,14 +276,18 @@ private def combine (s : IrcSt) (u v : Nat) : IrcSt := Id.run do
   -- Re-enable active moves of `v` so they are re-evaluated against `u`.
   s := enableNodeMoves s v
   if !isPrecoloredK s.numColors u then
+    -- Swap out `nodeMoves[u]` before pushing so RC == 1 (in-place push, avoids `O(M^2)` copies).
     let mut uMoves := s.nodeMoves[u]!
-    for mi in s.nodeMoves[v]! do
+    let vMoves := s.nodeMoves[v]!
+    s := { s with nodeMoves := s.nodeMoves.set! u #[] }
+    for mi in vMoves do
       let ms := s.moveStatus[mi]!
       if ms == .worklist || ms == .active then
         uMoves := uMoves.push mi
     s := { s with
       nodeMoves := s.nodeMoves.set! u uMoves
-      weight := s.weight.modify u (· + s.weight[v]!) }
+      weight := s.weight.modify u (· + s.weight[v]!)
+      moveWeightSum := s.moveWeightSum.modify u (· + s.moveWeightSum[v]!) }
   let vAdj := s.adjList[v]!
   if isPrecoloredK s.numColors u then
     for t in vAdj do
@@ -207,8 +311,13 @@ private def combine (s : IrcSt) (u v : Nat) : IrcSt := Id.run do
             adjSet := s.adjSet.insert k
             adjList := (s.adjList.modify u (·.push t)).modify t (·.push u)
             deg := s.deg.modify u (· + 1) }
-    if s.deg[u]! ≥ s.numColors && (s.status[u]! == .freeze || s.status[u]! == .simplify) then
-      s := { s with status := s.status.set! u .spill, spillWL := s.spillWL.push u }
+    if s.deg[u]! ≥ s.numColors then
+      if s.status[u]! == .freeze || s.status[u]! == .simplify then
+        s := { s with status := s.status.set! u .spill }
+        if trackSpillWL then s := { s with spillWL := s.spillWL.push u }
+      if s.status[u]! == .spill then
+        let d := max 1 (s.deg[u]! + s.origDeg[u]!)
+        s := { s with spillHeap := spillHeapPush s.spillHeap (s.weight[u]!, d, u) }
   return s
 
 private def freezeNode (s : IrcSt) (moves : Array MoveEdge) (u : Nat) : IrcSt := Id.run do
@@ -218,7 +327,7 @@ private def freezeNode (s : IrcSt) (moves : Array MoveEdge) (u : Nat) : IrcSt :=
   for mi in s.nodeMoves[u]! do
     let ms := s.moveStatus[mi]!
     if ms == .active || ms == .worklist then
-      s := { s with moveStatus := s.moveStatus.set! mi .frozen }
+      s := setMoveDone s moves mi .frozen
       let m := moves[mi]!
       let a := getAlias s.alias s.status m.u
       let b := getAlias s.alias s.status m.v
@@ -284,22 +393,27 @@ def colorGraph (g : Graph) (chaos : Chaos) (rng0 : UInt64)
   let origDeg := deg
 
   let mut nodeMoves : Array (Array Nat) := Array.replicate n #[]
+  let mut moveWeightSum : Array Nat := Array.replicate n 0
   for h : mi in [:moves.size] do
     let m := moves[mi]
     nodeMoves := (nodeMoves.modify m.u (·.push mi)).modify m.v (·.push mi)
+    moveWeightSum := (moveWeightSum.modify m.u (· + m.weight)).modify m.v (· + m.weight)
 
+  let trackSpillWL := chaos.randomVictim > 0
   let mut status : Array NodeState := Array.replicate n .simplify
   let mut simplifyWL : Array Nat := #[]
-  let mut freezeWL : Array Nat := #[]
+  let mut freezeHeap : Array (Nat × Nat) := #[]
   let mut spillWL : Array Nat := #[]
+  let mut spillHeap : Array (Nat × Nat × Nat) := #[]
   for c in [:numColors] do status := status.set! c .precolored
   for u in [numColors : n] do
     if deg[u]! ≥ numColors then
       status := status.set! u .spill
-      spillWL := spillWL.push u
+      if trackSpillWL then spillWL := spillWL.push u
+      spillHeap := spillHeapPush spillHeap (initWeight[u]!, max 1 (deg[u]! + origDeg[u]!), u)
     else if !nodeMoves[u]!.isEmpty then
       status := status.set! u .freeze
-      freezeWL := freezeWL.push u
+      freezeHeap := freezeHeapPush freezeHeap (moveWeightSum[u]!, u)
     else
       status := status.set! u .simplify
       simplifyWL := simplifyWL.push u
@@ -314,14 +428,17 @@ def colorGraph (g : Graph) (chaos : Chaos) (rng0 : UInt64)
     adjList := g.adjList
     adjSet := g.adjSet
     deg
+    origDeg
     weight := initWeight
     alias
     status
     moveStatus := Array.replicate moves.size .worklist
     nodeMoves
+    moveWeightSum
     simplifyWL
-    freezeWL
+    freezeHeap
     spillWL
+    spillHeap
     moveWL
     rng := rng0
   }
@@ -361,19 +478,19 @@ def colorGraph (g : Graph) (chaos : Chaos) (rng0 : UInt64)
             let (skipChaos, rng') := ircChance s.rng chaos.ignoreHint
             s := { s with rng := rng' }
             if u == v then
-              s := { s with moveStatus := s.moveStatus.set! mi .coalesced }
+              s := setMoveDone s moves mi .coalesced
               s := addWorklist s u
             else if isPrecoloredK numColors v || ircInterferes s u v then
-              s := { s with moveStatus := s.moveStatus.set! mi .constrained }
+              s := setMoveDone s moves mi .constrained
               s := addWorklist s u
               s := addWorklist s v
             else if skipChaos then
-              s := { s with moveStatus := s.moveStatus.set! mi .frozen }
+              s := setMoveDone s moves mi .frozen
               s := addWorklist s u
               s := addWorklist s v
             else if (isPrecoloredK numColors u && okGeorge s u v) || (!isPrecoloredK numColors u && conservativeBriggs s u v) then
-              s := { s with moveStatus := s.moveStatus.set! mi .coalesced }
-              s := combine s u v
+              s := setMoveDone s moves mi .coalesced
+              s := combine s u v trackSpillWL
               s := addWorklist s u
             else
               s := { s with moveStatus := s.moveStatus.set! mi .active }
@@ -381,53 +498,77 @@ def colorGraph (g : Graph) (chaos : Chaos) (rng0 : UInt64)
             break
     if didStep then continue
 
-    -- 3. Freeze: pick lowest move-weight active node in `freezeWL`.
-    if !s.freezeWL.isEmpty then
-      let mut liveFreeze : Array Nat := #[]
+    -- 3. Freeze: pop lowest move-weight active node from lazy min-heap (`O(log V)` amortized).
+    if !s.freezeHeap.isEmpty then
       let mut bestNode : Option Nat := none
-      let mut bestW : Nat := 0
-      for u in s.freezeWL do
-        if s.status[u]! == .freeze then
-          liveFreeze := liveFreeze.push u
-          let mut mw := 0
-          for mi in s.nodeMoves[u]! do
-            let ms := s.moveStatus[mi]!
-            if ms == .active || ms == .worklist then mw := mw + moves[mi]!.weight
-          match bestNode with
-          | none => bestNode := some u; bestW := mw
-          | some bn =>
-              if mw < bestW || (mw == bestW && u < bn) then
-                bestNode := some u; bestW := mw
-      s := { s with freezeWL := liveFreeze }
+      let maxFreezePops := s.freezeHeap.size + n + 1
+      for _ in [:maxFreezePops] do
+        match freezeHeapPop s.freezeHeap with
+        | none => break
+        | some ((mw, u), h') =>
+            s := { s with freezeHeap := h' }
+            if s.status[u]! != .freeze then continue
+            let curMw := s.moveWeightSum[u]!
+            if mw == curMw then
+              bestNode := some u
+              break
+            else if mw < curMw then
+              s := { s with freezeHeap := freezeHeapPush s.freezeHeap (curMw, u) }
       if let some u := bestNode then
         s := freezeNode s moves u
         continue
 
-    -- 4. SelectSpill: pick active high-degree node with lowest `weight / deg`.
-    if !s.spillWL.isEmpty then
-      let mut liveSpill : Array Nat := #[]
-      for u in s.spillWL do
-        if s.status[u]! == .spill then liveSpill := liveSpill.push u
-      s := { s with spillWL := liveSpill }
-      if !liveSpill.isEmpty then
-        let (randPick, rng') := ircChance s.rng chaos.randomVictim
-        s := { s with rng := rng' }
-        let chosen : Nat ←
-          if randPick then
-            let t := s.rng + 0x9e3779b97f4a7c15
-            s := { s with rng := t }
-            pure liveSpill[(mix64 t).toNat % liveSpill.size]!
-          else
-            let mut best := liveSpill[0]!
-            let mut bestW := s.weight[best]!
-            let mut bestD := max 1 (s.deg[best]! + origDeg[best]!)
-            for idx in [1 : liveSpill.size] do
-              let u := liveSpill[idx]!
-              let wu := s.weight[u]!
-              let du := max 1 (s.deg[u]! + origDeg[u]!)
-              if wu * bestD < bestW * du || (wu * bestD == bestW * du && u < best) then
-                best := u; bestW := wu; bestD := du
-            pure best
+    -- 4. SelectSpill: pick active high-degree node with lowest `weight / deg`
+    -- via lazy-deletion binary min-heap (`O(log V)` amortized instead of `O(V^2)` scan).
+    if trackSpillWL then
+      if !s.spillWL.isEmpty then
+        let mut liveSpill : Array Nat := #[]
+        for u in s.spillWL do
+          if s.status[u]! == .spill then liveSpill := liveSpill.push u
+        s := { s with spillWL := liveSpill }
+        if !liveSpill.isEmpty then
+          let (randPick, rng') := ircChance s.rng chaos.randomVictim
+          s := { s with rng := rng' }
+          let chosen : Nat ←
+            if randPick then
+              let t := s.rng + 0x9e3779b97f4a7c15
+              s := { s with rng := t }
+              pure liveSpill[(mix64 t).toNat % liveSpill.size]!
+            else
+              let mut best := liveSpill[0]!
+              let mut bestW := s.weight[best]!
+              let mut bestD := max 1 (s.deg[best]! + origDeg[best]!)
+              for idx in [1 : liveSpill.size] do
+                let u := liveSpill[idx]!
+                let wu := s.weight[u]!
+                let du := max 1 (s.deg[u]! + origDeg[u]!)
+                if wu * bestD < bestW * du || (wu * bestD == bestW * du && u < best) then
+                  best := u; bestW := wu; bestD := du
+              pure best
+          s := { s with
+            status := s.status.set! chosen .stacked
+            selectStack := s.selectStack.push chosen }
+          for m in s.adjList[chosen]! do
+            if s.status[m]!.isActive then
+              s := decrementDegree s m
+          continue
+    else if !s.spillHeap.isEmpty then
+      let mut chosenOpt : Option Nat := none
+      let maxSpillPops := s.spillHeap.size + n + 1
+      for _ in [:maxSpillPops] do
+        match spillHeapPop s.spillHeap with
+        | none => break
+        | some ((w, d, u), h') =>
+            s := { s with spillHeap := h' }
+            if s.status[u]! != .spill then continue
+            let curW := s.weight[u]!
+            let curD := max 1 (s.deg[u]! + origDeg[u]!)
+            if w == curW && d == curD then
+              chosenOpt := some u
+              break
+            else if spillKeyLt (w, d, u) (curW, curD, u) then
+              s := { s with spillHeap := spillHeapPush s.spillHeap (curW, curD, u) }
+      if let some chosen := chosenOpt then
         s := { s with
           status := s.status.set! chosen .stacked
           selectStack := s.selectStack.push chosen }
@@ -459,6 +600,23 @@ def colorGraph (g : Graph) (chaos : Chaos) (rng0 : UInt64)
   let limitOrder := prefOrder.take (max 1 effLimit)
   let limitMask : UInt16 := limitOrder.foldl (fun m c => m ||| colorBit c) 0
 
+  -- Precompute post-coalescing representatives once (`O(V)`) and build incremental
+  -- `partnerColorMask` + `aliasMovePartners` (`O(M)`) to avoid cubic `avoidMask` loops.
+  let aliasOf : Array Nat := Array.ofFn (n := n) fun i => getAlias s.alias s.status i.val
+  let mut partnerColorMask : Array UInt16 := Array.replicate n 0
+  let mut aliasMovePartners : Array (Array Nat) := Array.replicate n #[]
+  for mi in [:moves.size] do
+    let m := moves[mi]!
+    let a := aliasOf[m.u]!
+    let b := aliasOf[m.v]!
+    if a != b then
+      if isPrecoloredK numColors a then
+        partnerColorMask := partnerColorMask.modify b (· ||| colorBit a)
+      else if isPrecoloredK numColors b then
+        partnerColorMask := partnerColorMask.modify a (· ||| colorBit b)
+      else
+        aliasMovePartners := (aliasMovePartners.modify a (·.push b)).modify b (·.push a)
+
   -- Select phase: pop `selectStack` LIFO with biased coloring.
   let mut color : Array (Option Nat) := Array.replicate n none
   for c in [:numColors] do color := color.set! c (some c)
@@ -467,7 +625,7 @@ def colorGraph (g : Graph) (chaos : Chaos) (rng0 : UInt64)
     let u := s.selectStack[s.selectStack.size - 1 - idx]!
     let mut used : UInt16 := s.preMask[u]!
     for w in s.adjList[u]! do
-      let a := getAlias s.alias s.status w
+      let a := aliasOf[w]!
       if let some c := color[a]! then
         used := used ||| colorBit c
 
@@ -479,8 +637,8 @@ def colorGraph (g : Graph) (chaos : Chaos) (rng0 : UInt64)
     if !ignoreBias then
       for mi in s.nodeMoves[u]! do
         let m := moves[mi]!
-        let a := getAlias s.alias s.status m.u
-        let b := getAlias s.alias s.status m.v
+        let a := aliasOf[m.u]!
+        let b := aliasOf[m.v]!
         let other := if a == u then b else a
         if let some c := color[other]! then
           if (used &&& colorBit c) == 0 && (!chaos.enabled || (limitMask &&& colorBit c) != 0) then
@@ -496,7 +654,7 @@ def colorGraph (g : Graph) (chaos : Chaos) (rng0 : UInt64)
           let freeColor (c : Nat) : Bool := (used &&& colorBit c) == 0
           let pick : Option Nat :=
             if !ignoreBias && !chaos.enabled then
-              -- Uncolored move-partner compatibility + neighbor anti-biasing:
+              -- Uncolored move-partner compatibility + O(deg(u)) neighbor anti-biasing:
               -- 1) prefer a color allowed by `u`'s highest-weight uncolored move partner `w`
               --    (so `w` can coalesce into `u` when popped later), and
               -- 2) avoid colors wanted by uncolored interfering neighbors' already-colored move partners.
@@ -505,8 +663,8 @@ def colorGraph (g : Graph) (chaos : Chaos) (rng0 : UInt64)
                 let mut bestPW : Nat := 0
                 for mi in s.nodeMoves[u]! do
                   let m := moves[mi]!
-                  let a := getAlias s.alias s.status m.u
-                  let b := getAlias s.alias s.status m.v
+                  let a := aliasOf[m.u]!
+                  let b := aliasOf[m.v]!
                   let other := if a == u then b else a
                   if other != u && color[other]!.isNone && !ircInterferes s u other then
                     if bestPartner.isNone || m.weight > bestPW then
@@ -517,22 +675,16 @@ def colorGraph (g : Graph) (chaos : Chaos) (rng0 : UInt64)
                 | some w =>
                     let mut wUsed : UInt16 := s.preMask[w]!
                     for wn in s.adjList[w]! do
-                      let wa := getAlias s.alias s.status wn
+                      let wa := aliasOf[wn]!
                       if let some wc := color[wa]! then
                         wUsed := wUsed ||| colorBit wc
                     return (allMask &&& (allMask ^^^ wUsed), true)
               let avoidMask : UInt16 := Id.run do
                 let mut avoid : UInt16 := 0
                 for wn in s.adjList[u]! do
-                  let w := getAlias s.alias s.status wn
+                  let w := aliasOf[wn]!
                   if w != u && color[w]!.isNone then
-                    for mi in s.nodeMoves[w]! do
-                      let m := moves[mi]!
-                      let a := getAlias s.alias s.status m.u
-                      let b := getAlias s.alias s.status m.v
-                      let p := if a == w then b else a
-                      if let some pc := color[p]! then
-                        avoid := avoid ||| colorBit pc
+                    avoid := avoid ||| partnerColorMask[w]!
                 return avoid
               (if hasCompat then
                 limitOrder.find? fun c =>
@@ -553,16 +705,20 @@ def colorGraph (g : Graph) (chaos : Chaos) (rng0 : UInt64)
               if chaos.enabled && effLimit < numColors then none
               else prefOrder.find? freeColor
     color := color.set! u chosen
+    if let some c := chosen then
+      let cb := colorBit c
+      for other in aliasMovePartners[u]! do
+        if color[other]!.isNone then
+          partnerColorMask := partnerColorMask.modify other (· ||| cb)
 
   -- Propagate colors to coalesced nodes.
   for u in [numColors : n] do
     if s.status[u]! == .coalesced then
-      let a := getAlias s.alias s.status u
-      color := color.set! u color[a]!
+      color := color.set! u color[aliasOf[u]!]!
 
   -- Phase 2b: Graph-coloring spill-slot reuse using full un-deferred interference
-  -- (so two simultaneously-live spilled values never share a slot even if one was deferred),
-  -- with biased spill-slot coalescing across move-related spilled partners.
+  -- (`adjList` + `extraFullAdjList`) with a stamp array (`O(S + E_full)` instead of `O(S^2)`),
+  -- preserving biased spill-slot coalescing across move-related spilled partners.
   let mut spilledNodes : Array Nat := #[]
   let mut isSpilled : Array Bool := Array.replicate n false
   for u in [numColors : n] do
@@ -581,11 +737,18 @@ def colorGraph (g : Graph) (chaos : Chaos) (rng0 : UInt64)
       (spillDeg[a]! == spillDeg[b]! && (g.weight[a]! > g.weight[b]! || (g.weight[a]! == g.weight[b]! && a < b)))
 
   let mut slot : Array (Option Nat) := Array.replicate n none
-  let mut slotGroups : Array (Array Nat) := #[]
+  let mut usedSlotStamp : Array Nat := #[]
+  let mut slotStampId : Nat := 0
   let mut numSpillSlots : Nat := 0
   for u in spilledNodes do
-    let slotFits (k : Nat) : Bool :=
-      (slotGroups[k]!).all fun w => !g.interferesFull u w
+    slotStampId := slotStampId + 1
+    for w in g.adjList[u]! do
+      if let some k := slot[w]! then
+        usedSlotStamp := usedSlotStamp.set! k slotStampId
+    if u < g.extraFullAdjList.size then
+      for w in g.extraFullAdjList[u]! do
+        if let some k := slot[w]! then
+          usedSlotStamp := usedSlotStamp.set! k slotStampId
     -- Biased spill-slot reuse: prefer the slot of a non-interfering move partner.
     let mut picked : Option Nat := none
     if !chaos.enabled then
@@ -594,7 +757,7 @@ def colorGraph (g : Graph) (chaos : Chaos) (rng0 : UInt64)
         let m := moves[mi]!
         let other := if m.u == u then m.v else m.u
         if let some k := slot[other]! then
-          if slotFits k && (picked.isNone || m.weight > bestW) then
+          if usedSlotStamp[k]! != slotStampId && (picked.isNone || m.weight > bestW) then
             picked := some k
             bestW := m.weight
     let k ← match picked with
@@ -603,16 +766,14 @@ def colorGraph (g : Graph) (chaos : Chaos) (rng0 : UInt64)
           let mut found := numSpillSlots
           if !chaos.enabled then
             for cand in [:numSpillSlots] do
-              if slotFits cand then
+              if usedSlotStamp[cand]! != slotStampId then
                 found := cand
                 break
           pure found
     slot := slot.set! u (some k)
     if k ≥ numSpillSlots then
-      slotGroups := slotGroups.push #[u]
+      usedSlotStamp := usedSlotStamp.push 0
       numSpillSlots := k + 1
-    else
-      slotGroups := slotGroups.modify k (·.push u)
 
   return { color, slot, numSpillSlots, coalescedMoves := s.coalescedCount }
 
@@ -637,6 +798,9 @@ private structure MSt where
   homes : Std.HashMap VReg Loc := {}
   slotRemap : Std.HashMap Nat Nat := {}
   slotOwners : Array (List Nat) := #[]
+  nodeSlot : Array (Option Nat) := #[]
+  busySlotStamp : Array Nat := #[]
+  busyStampId : Nat := 0
   nextSlot : Nat := 0
   cycleSlot : Option Nat := none
   saveSlot : Option Nat := none
@@ -699,7 +863,7 @@ private def weightOf (v : VReg) : M Nat := do
   | none => return 1
 
 /-- Home cell of `v`: its incoming stack arg, its lazily materialized IRC-colored
-spill slot, or a fresh/reused non-interfering frame slot. -/
+spill slot, or a fresh/reused non-interfering frame slot (`O(deg_full)` via stamp array). -/
 private def homeOf (v : VReg) : M Loc := do
   match (← get).homes[v]? with
   | some l => pure l
@@ -710,12 +874,28 @@ private def homeOf (v : VReg) : M Loc := do
       -- First check if IRC assigned a colored spill slot for `v`.
       if !cfg.chaos.enabled then
         if let some u := uOpt then
+          -- Mark slots occupied by any full-interference neighbor of `u` in `O(deg_full(u))`.
+          let stampId := s.busyStampId + 1
+          let mut stamp :=
+            if s.busySlotStamp.size < s.nextSlot then
+              s.busySlotStamp ++ Array.replicate (s.nextSlot - s.busySlotStamp.size) 0
+            else s.busySlotStamp
+          for w in cfg.g.adjList[u]! do
+            if let some k := s.nodeSlot[w]! then
+              if k < stamp.size then stamp := stamp.set! k stampId
+          if u < cfg.g.extraFullAdjList.size then
+            for w in cfg.g.extraFullAdjList[u]! do
+              if let some k := s.nodeSlot[w]! then
+                if k < stamp.size then stamp := stamp.set! k stampId
           if let some ircSlot := cfg.col.slot[u]! then
             match s.slotRemap[ircSlot]? with
             | some k =>
-                if (s.slotOwners[k]!).all fun w => !cfg.g.interferesFull w u then
+                if k < stamp.size && stamp[k]! != stampId then
                   set { s with homes := s.homes.insert v (.slot k)
-                               slotOwners := s.slotOwners.modify k (u :: ·) }
+                               slotOwners := s.slotOwners.modify k (u :: ·)
+                               nodeSlot := s.nodeSlot.set! u (some k)
+                               busySlotStamp := stamp
+                               busyStampId := stampId }
                   return .slot k
             | none =>
                 let k := s.nextSlot
@@ -723,19 +903,40 @@ private def homeOf (v : VReg) : M Loc := do
                 set { s with homes := s.homes.insert v (.slot k)
                              slotRemap := s.slotRemap.insert ircSlot k
                              slotOwners := owners
+                             nodeSlot := s.nodeSlot.set! u (some k)
+                             busySlotStamp := stamp.push 0
+                             busyStampId := stampId
                              nextSlot := k + 1 }
                 return .slot k
-          -- Otherwise try reusing any non-interfering allocated slot.
-          if let some k := (List.range s.nextSlot).find? fun k =>
-              match s.slotOwners[k]? with
-              | some os => !os.isEmpty && os.all fun w => !cfg.g.interferesFull w u
-              | none => false then
+          -- Otherwise try reusing the smallest non-interfering allocated slot (`O(deg_full)`).
+          let mut reuseOpt : Option Nat := none
+          for k in [:s.nextSlot] do
+            if k < stamp.size && stamp[k]! != stampId then
+              if let some os := s.slotOwners[k]? then
+                if !os.isEmpty then
+                  reuseOpt := some k
+                  break
+          if let some k := reuseOpt then
             let owners := u :: s.slotOwners[k]!
-            set { s with homes := s.homes.insert v (.slot k), slotOwners := s.slotOwners.set! k owners }
+            set { s with homes := s.homes.insert v (.slot k)
+                         slotOwners := s.slotOwners.set! k owners
+                         nodeSlot := s.nodeSlot.set! u (some k)
+                         busySlotStamp := stamp
+                         busyStampId := stampId }
             return .slot k
+          let k := s.nextSlot
+          let owners := (s.slotOwners ++ Array.replicate (k + 1 - s.slotOwners.size) []).set! k [u]
+          set { s with homes := s.homes.insert v (.slot k)
+                       slotOwners := owners
+                       nodeSlot := s.nodeSlot.set! u (some k)
+                       busySlotStamp := stamp.push 0
+                       busyStampId := stampId
+                       nextSlot := k + 1 }
+          return .slot k
       let k := s.nextSlot
       let owners := (s.slotOwners ++ Array.replicate (k + 1 - s.slotOwners.size) []).set! k (uOpt.toList)
-      set { s with homes := s.homes.insert v (.slot k), slotOwners := owners, nextSlot := k + 1 }
+      let nodeSlot := match uOpt with | some u => s.nodeSlot.set! u (some k) | none => s.nodeSlot
+      set { s with homes := s.homes.insert v (.slot k), slotOwners := owners, nodeSlot, nextSlot := k + 1 }
       return .slot k
 
 private def srcIn (s : RState) (v : VReg) : M Loc :=
@@ -747,13 +948,13 @@ private def liveAfter (b : Label) (i : Nat) (v : VReg) : M Bool := do
   let cfg ← read
   if cfg.g.liveOut[b]!.contains v then return true
   match cfg.g.uses[b]![v]? with
-  | some ps => return ps.any (· > i)
+  | some ps => return hasPosAfter ps i
   | none => return false
 
 private def nextUse (b : Label) (i : Nat) (v : VReg) : M Nat := do
   let cfg ← read
   let n := cfg.f.blocks[b]!.body.size
-  match (cfg.g.uses[b]![v]?).bind (·.find? (· > i)) with
+  match (cfg.g.uses[b]![v]?).bind (firstPosAfter · i) with
   | some j => return j - i
   | none => return n + 1 - i + 64
 
@@ -1511,6 +1712,7 @@ def runWithOptions (env : Xl.Env) (f : Func VReg) (chaos : Chaos := {})
 
   let st : MSt := {
     homes
+    nodeSlot := Array.replicate g.numNodes none
     rng := rng0
     edits := Array.replicate n #[]
     locs := Array.replicate n #[]

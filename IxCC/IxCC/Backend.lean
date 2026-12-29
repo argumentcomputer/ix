@@ -12,6 +12,7 @@ import IxCC.X86.StreamK
 import IxCC.X86.CompactK
 import IxCC.X86.ELFWriteK
 import IxCC.X86.BlockSharing
+import IxCC.Backend.Par
 
 /-!
 # The backend
@@ -287,5 +288,165 @@ def compileWithOptCert (cert : Lir.Program) (p : Lir.Program) (cfg : Config) :
     Except Error Artifact := do
   let q ← (Lir.Opt.validateCert p cert).mapError .select
   compile q cfg
+
+/-! ## Deterministic Parallel Back-End (`layPar`, `layWithPar`, `finishPar`, `emitPar`, `compilePar`) -/
+
+/-- Parallel `Backend.lay`: runs `Stacking.producePar`, `Stacking.runPar`,
+`Par.tunnelPar`, `Par.orderProducePar`, and `Par.layoutRunPar` across `workers`
+threads. Provably equal to `Backend.lay` (`layPar_eq_lay`). -/
+def layPar (workers : Nat) (p : LProgram) (cfg : Config) :
+    Except Error (Stacking.Stacked × X86.Program × List (String × X86.BlockId)) := do
+  let layouts := cfg.layouts.getD (Stacking.producePar workers p)
+  let stacked ← (Stacking.runPar workers p layouts cfg.reps cfg.env).mapError .stacking
+  let tunnelled := Par.tunnelPar workers stacked.program
+  let order := cfg.order.getD (Par.orderProducePar workers tunnelled stacked.shape)
+  let (program, pos) ← (Par.layoutRunPar workers tunnelled stacked.shape order).mapError .layout
+  let exports := stacked.exports.map fun e => (e.symbol, UInt32.ofNat ((pos.get? e.block).getD e.block))
+  pure (stacked, program, exports)
+
+/-- **Kernel-proved propositional equality (`layPar_eq_lay`)**: for every worker
+count `workers`, `LProgram` `p`, and `Config` `cfg`, `layPar workers p cfg = lay p cfg`. -/
+theorem layPar_eq_lay (workers : Nat) (p : LProgram) (cfg : Config) :
+    layPar workers p cfg = lay p cfg := by
+  unfold layPar lay
+  simp only [Stacking.producePar_eq_produce, Stacking.runPar_eq_run,
+    Par.tunnelPar_eq, Par.orderProducePar_eq, Par.layoutRunPar_eq]
+
+/-- Parallel `Backend.layWith`: runs `layPar` followed by `planForLayoutK`.
+Provably equal to `Backend.layWith` (`layWithPar_eq_layWith`). -/
+def layWithPar (workers : Nat) (p : LProgram) (cfg : Config) :
+    Except Error (Stacking.Stacked × X86.Program × List (String × X86.BlockId) × X86.Compact.EncodingPlan) := do
+  let layouts := cfg.layouts.getD (Stacking.producePar workers p)
+  let stacked ← (Stacking.runPar workers p layouts cfg.reps cfg.env).mapError .stacking
+  let tunnelled := Par.tunnelPar workers stacked.program
+  let order := cfg.order.getD (Par.orderProducePar workers tunnelled stacked.shape)
+  let (program, pos) ← (Par.layoutRunPar workers tunnelled stacked.shape order).mapError .layout
+  let plan := X86.Layout.planForLayoutK program stacked.shape pos cfg.layoutOpts
+  let exports := stacked.exports.map fun e => (e.symbol, UInt32.ofNat ((pos.get? e.block).getD e.block))
+  pure (stacked, program, exports, plan)
+
+/-- **Kernel-proved propositional equality (`layWithPar_eq_layWith`)**: for every
+worker count `workers`, `LProgram` `p`, and `Config` `cfg`,
+`layWithPar workers p cfg = layWith p cfg`. -/
+theorem layWithPar_eq_layWith (workers : Nat) (p : LProgram) (cfg : Config) :
+    layWithPar workers p cfg = layWith p cfg := by
+  unfold layWithPar layWith X86.Layout.runWithK
+  simp only [Stacking.producePar_eq_produce, Stacking.runPar_eq_run,
+    Par.tunnelPar_eq, Par.orderProducePar_eq, Par.layoutRunPar_eq]
+  dsimp only [bind, Except.bind, pure, Except.pure, Except.mapError]
+  cases Stacking.run p (cfg.layouts.getD (Stacking.produce p)) cfg.reps cfg.env with
+  | error e => rfl
+  | ok stacked =>
+      dsimp only
+      cases X86.Layout.run (X86.Layout.tunnel stacked.program) stacked.shape
+          (cfg.order.getD (X86.Layout.Order.produce (X86.Layout.tunnel stacked.program) stacked.shape)) with
+      | error e => rfl
+      | ok res => rfl
+
+/-- Parallel twin of `shareCheckedFast`: checks the shared program with `Par.checkKPar`. -/
+def shareCheckedPar (workers : Nat) (program : X86.Program) (checked0 : X86.Checked)
+    (exports : List (String × X86.BlockId)) (plan? : Option X86.Compact.EncodingPlan) :
+    X86.Program × X86.Checked × List (String × X86.BlockId) × X86.Compact.EncodingPlan × Option (Array Nat) :=
+  match X86.BlockSharing.shareProgramChecked program with
+  | some (shared, map) =>
+      if shared.blocks.size < program.blocks.size then
+        match Par.checkKPar workers shared with
+        | .ok sc =>
+            let splan := X86.Layout.planForProgramK shared { relaxShort := true, alignLoops := true }
+            (shared, sc, X86.BlockSharing.remapExports map exports, splan, some map)
+        | .error _ =>
+            let plan0 := plan?.getD (X86.Layout.planForProgramK program { relaxShort := true, alignLoops := true })
+            (program, checked0, exports, plan0, none)
+      else
+        let plan0 := plan?.getD (X86.Layout.planForProgramK program { relaxShort := true, alignLoops := true })
+        (program, checked0, exports, plan0, none)
+  | none =>
+      let plan0 := plan?.getD (X86.Layout.planForProgramK program { relaxShort := true, alignLoops := true })
+      (program, checked0, exports, plan0, none)
+
+theorem shareCheckedPar_eq (workers : Nat) (program : X86.Program) (checked0 : X86.Checked)
+    (exports : List (String × X86.BlockId)) (plan? : Option X86.Compact.EncodingPlan) :
+    shareCheckedPar workers program checked0 exports plan? =
+      shareCheckedFast program checked0 exports plan? := by
+  unfold shareCheckedPar shareCheckedFast
+  simp only [Par.checkKPar_eq]
+
+/-- **Deterministic parallel `Backend.finishPar`**: runs `Par.checkKPar`,
+`shareCheckedPar`, `Par.streamEncodePar` (parallel per-block x86 instruction
+encoding + deterministic offset layout & relocation patching + parallel x86
+stream decode validation), and `ELF.writeCheckedK` across `workers` threads.
+Provably bit-exact with `Backend.finish` (`finishPar_eq_finish`). -/
+def finishPar (workers : Nat) (main : Lir.FunId) (stacked : Stacking.Stacked) (program : X86.Program)
+    (exports : List (String × X86.BlockId)) (provenance : X86.ELF.Provenance)
+    (plan? : Option X86.Compact.EncodingPlan := none) :
+    Except Error Artifact := do
+  let checked0 ← (Par.checkKPar workers program).mapError .check
+  let (program, checked, exports, plan, _) := shareCheckedPar workers program checked0 exports plan?
+  let stream ← (Par.streamEncodePar workers checked plan).mapError .stream
+  let some entry := stacked.exports.find? (·.fn == main) | throw (.stacking .noEntry)
+  let object ← (X86.ELF.writeCheckedK
+    { encoded := stream.output, entryBlock := program.entry, exportName := entry.symbol,
+      exports := exports.filter (·.1 != entry.symbol), provenance }).mapError .elf
+  pure { stacked, program, checked, plan, encoded := stream.output, object := object.bytes,
+         exportName := entry.symbol, exports }
+
+/-- **Kernel-proved bit-exact propositional equality (`finishPar_eq_finish`)**:
+for every worker count `workers`, `finishPar` returns the exact same
+`Except Error Artifact` (including bit-exact `.o` `ByteArray`) as `finish`. -/
+theorem finishPar_eq_finish (workers : Nat) (main : Lir.FunId) (stacked : Stacking.Stacked)
+    (program : X86.Program) (exports : List (String × X86.BlockId))
+    (provenance : X86.ELF.Provenance) (plan? : Option X86.Compact.EncodingPlan := none) :
+    finishPar workers main stacked program exports provenance plan? =
+      finish main stacked program exports provenance plan? := by
+  change finishPar workers main stacked program exports provenance plan? =
+    finishFast main stacked program exports provenance plan?
+  unfold finishPar finishFast
+  rw [Par.checkKPar_eq]
+  dsimp only [bind, Except.bind, pure, Except.pure, Except.mapError]
+  cases program.checkK with
+  | error e => rfl
+  | ok checked0 =>
+      dsimp only
+      rw [shareCheckedPar_eq, Par.streamEncodePar_eq]
+
+/-- Parallel `Backend.emit`: `layWithPar` + `checkSymbols` + `finishPar`. -/
+def emitPar (workers : Nat) (p : LProgram) (cfg : Config) : Except Error Artifact := do
+  let (stacked, program, exports, plan) ← layWithPar workers p cfg
+  checkSymbols stacked.exports
+  finishPar workers p.main stacked program exports cfg.provenance (some plan)
+
+/-- **Kernel-proved propositional equality (`emitPar_eq_emit`)**:
+`emitPar workers p cfg = emit p cfg`. -/
+theorem emitPar_eq_emit (workers : Nat) (p : LProgram) (cfg : Config) :
+    emitPar workers p cfg = emit p cfg := by
+  unfold emitPar emit
+  simp only [layWithPar_eq_layWith, finishPar_eq_finish]
+
+/-- Parallel end-to-end back-end (`Select.selectForPar` + `Alloc.runPar` + `emitPar`),
+provably bit-exact with `Backend.compile` (`compilePar_eq_compile`). -/
+def compilePar (workers : Nat) (p : Lir.Program) (cfg : Config) : Except Error Artifact := do
+  let xv ← (Select.selectForPar workers cfg.isa p).mapError fun e => .select s!"{e.form}: {e.reason}"
+  let xl ← ((·.program) <$> Alloc.runPar workers cfg.env xv).mapError .alloc
+  emitPar workers xl cfg
+
+/-- **Kernel-proved end-to-end propositional equality (`compilePar_eq_compile`)**:
+for every worker count `workers`, LIR program `p`, and `Config` `cfg`, full
+parallel back-end compilation returns the exact same `Except Error Artifact`
+(including bit-exact ELF bytes) as sequential `Backend.compile`. -/
+theorem compilePar_eq_compile (workers : Nat) (p : Lir.Program) (cfg : Config) :
+    compilePar workers p cfg = compile p cfg := by
+  unfold compilePar compile compileWith
+  rw [Select.selectForPar_eq_selectFor, ← Select.runFor_fst_eq_selectFor]
+  dsimp only [bind, Except.bind, Except.mapError, Except.map, Functor.map]
+  cases Select.runFor cfg.isa p with
+  | error e => rfl
+  | ok res =>
+      dsimp only
+      rw [Alloc.runPar_eq_run]
+      cases Alloc.run cfg.env res.1 with
+      | error e => rfl
+      | ok r =>
+          dsimp only
+          exact emitPar_eq_emit workers r.program cfg
 
 end IxCC.Backend

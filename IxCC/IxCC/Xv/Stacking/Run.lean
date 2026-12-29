@@ -1,4 +1,5 @@
 import IxCC.Xv.Stacking.Wrapper
+import IxCC.Xv.Stacking.Par
 import IxCC.X86.Layout.Basic
 import IxCC.X86.CheckK
 
@@ -1300,5 +1301,106 @@ theorem run_eq_fast (p : LProgram) (layouts : List FrameLayout)
 @[csimp] theorem run_csimp : @run = @runFast := by
   funext p layouts reps env
   exact run_eq_fast p layouts reps env
+
+/-! ## Deterministic LPT-Weighted Parallel Stacking (`producePar`, `runPar`) -/
+
+/-- **Deterministic LPT-weighted parallel frame layout production (`producePar`)**:
+computes `FrameLayout.produce f.facts` for every function in `p` across `workers`
+threads weighted by `lfuncWeight` (largest functions scheduled first). -/
+def producePar (workers : Nat) (p : LProgram) : List FrameLayout :=
+  (parMapArrWeighted workers lfuncWeight p.funcs fun f => FrameLayout.produce f.facts).toList
+
+/-- **Kernel-proved propositional equality (`producePar_eq_produce`)**: for every
+worker count `workers` and `LProgram` `p`, `producePar workers p = produce p`. -/
+theorem producePar_eq_produce (workers : Nat) (p : LProgram) :
+    producePar workers p = produce p := by
+  unfold producePar produce
+  rw [parMapArrWeighted_eq, Array.toList_map]
+
+/-- **Deterministic LPT-weighted parallel stacking (`runPar`)**: runs per-function
+layout/clobber/arity/`rbp` checks AND `emitFunc` / `wellFormedK` / `coldBlocks`
+emission across a bounded `workers`-thread LPT pool weighted by `lfuncWeight`,
+then deterministically assembles the exact same `X86.Program`, `Layout.Shape`,
+and `Export` list as `Stacking.run`. -/
+def runPar (workers : Nat) (p : LProgram) (layouts : List FrameLayout)
+    (reps : FunId → Option (List ArgRep) := fun _ => none) (env : Xl.Env := {}) :
+    Except Error Stacked := do
+  let funcs := p.funcs.toList.zipIdx
+  unless layouts.length == funcs.length do throw (.layouts funcs.length layouts.length)
+  let clobMasks : Array UInt32 := (Array.range p.funcs.size).map fun g => gprMask (env.clobbers g)
+  let tailMasks : Array UInt32 := p.funcs.map fun f => gprMask (Lir.Conv.resultRegs.take f.results)
+  let callerSavedMask : UInt32 := gprMask X86.SysV.callerSaved.toList
+  let rawFns : Array ((Func Loc × FunId) × FrameLayout) := (funcs.zip layouts).toArray
+  let fnChecksArr : Array FnCheck :=
+    parMapArrWeighted workers (fun ((f, _), _) => lfuncWeight f) rawFns fun ((f, fn), l) =>
+      let a := f.facts
+      { func := f, fn, layout := l, facts := a
+        layoutOk := l.check a
+        extraOk := extraChangesEmpty env clobMasks tailMasks callerSavedMask f fn l a
+        arityOk := aritiesOkFast p f
+        rbpBad := if env.allowRbp then false else usesRbpFast f
+        nBlocks := funcBlocks f l a }
+  let fnChecks := fnChecksArr.toList
+  match fnChecks.find? (fun c => !c.layoutOk) with
+  | some c => throw (Error.layout c.fn)
+  | none => pure ()
+  match fnChecks.find? (fun c => !c.extraOk) with
+  | some c => throw (.clobbers c.fn (extraChanges p env c.func c.fn c.layout c.facts))
+  | none => pure ()
+  match fnChecks.find? (fun c => !c.arityOk) with
+  | some c => throw (.arity c.fn)
+  | none => pure ()
+  checkRbpFast env fnChecks
+  let checkedFns := fnChecks.map FnCheck.toTuple
+  let exports := exportsOf reps checkedFns
+  let (wrappers, next) := placeExports exports
+  let (placedWithCount, funcEnd) := placeFuncsWithCount fnChecks next
+  let usedExts := usedExterns p
+  let total := funcEnd + usedExts.length
+  unless total < 2 ^ 32 do throw (.tooLarge total)
+  let placed := placedWithCount.map Prod.fst
+  let entries := entriesOf placed
+  let externMap := externBlocksOf funcEnd usedExts
+  let wrapperCode ← (wrappers.zip exports).mapM fun (w, (_, _, _, f)) => wrapperOf entries w f
+  let emittedArr :=
+    parMapArrWeighted workers (fun (pl, _) => lfuncWeight pl.func) placedWithCount.toArray fun (pl, nb) =>
+      emitPlacedOne entries externMap total pl nb
+  let emitted ← sequenceExceptAux emittedArr.toList []
+  let externBlks := externBlockList usedExts
+  let some main := wrappers.find? (·.fn == p.main) | throw .noEntry
+  let exitBlks := exitGroup 0
+  let funcBlks := emitted.map (·.1)
+  let blocks := appendListToArray (appendListsToArray (appendListsToArray (appendListToArray (Array.mkEmpty total) exitBlks) wrapperCode) funcBlks) externBlks
+  let program : X86.Program := { blocks, entry := UInt32.ofNat main.start }
+  let wfOk :=
+    match blocks.size == total with
+    | true =>
+        !blocks.isEmpty && decide (total < 2 ^ 32) && decide (program.entry.toNat < total) &&
+        exitBlks.all (X86.Block.wellFormedK total) &&
+        wrapperCode.all (·.all (X86.Block.wellFormedK total)) &&
+        emitted.all (·.2.1) &&
+        externBlks.all (X86.Block.wellFormedK total)
+    | false =>
+        program.wellFormedK
+  unless wfOk do throw .malformed
+  let groups :=
+    (wrappers.map fun w => { start := w.start, count := wrapperBlocks w.reps, entry := some w.start }) ++
+    (emitted.map (·.2.2)) ++
+    [{ start := 0, count := exitBlocks, cold := (List.range exitBlocks).map (0 + ·) }] ++
+    externGroups funcEnd usedExts
+  pure {
+    program
+    shape := { groups, roots := wrappers.map (·.start) }
+    exports := wrappers.map fun w => { fn := w.fn, symbol := w.symbol, block := w.start } }
+
+/-- **Kernel-proved propositional equality (`runPar_eq_run`)**: for every worker
+count `workers`, `LProgram` `p`, `layouts`, `reps`, and `env`, LPT-weighted
+parallel `runPar` returns the exact same `Except Error Stacked` as `Stacking.run`. -/
+theorem runPar_eq_run (workers : Nat) (p : LProgram) (layouts : List FrameLayout)
+    (reps : FunId → Option (List ArgRep) := fun _ => none) (env : Xl.Env := {}) :
+    runPar workers p layouts reps env = run p layouts reps env := by
+  rw [run_eq_fast]
+  unfold runPar runFast
+  simp only [parMapArrWeighted_eq, parMapArr_eq]
 
 end IxCC.Xv.Stacking

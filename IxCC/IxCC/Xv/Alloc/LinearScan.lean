@@ -55,6 +55,8 @@ structure Cfg where
   chaos : Chaos
   order : List X86.GPR
   uses : Array (Std.HashMap VReg (Array Nat))
+  /-- Per-block sorted body indices of `.call`/`.externCall` instructions. -/
+  callPositions : Array (Array Nat) := #[]
 
 structure St where
   homes : Std.HashMap VReg Loc := {}
@@ -70,9 +72,12 @@ structure St where
   entry : Array (Option RState)
   hints : Std.HashMap VReg X86.GPR := {}
   cur : RState := {}
-  /-- Per block, the liveness spans (`Info.spans`) of the registers homed in each slot:
-  `(slot, first, last)`. `homeOf` reads it for the slots a new home may not share. -/
-  slotSpans : Std.HashMap Label (Array (Nat × Nat × Nat)) := {}
+  /-- Per block (dense `Array` indexed by `Label`), the liveness spans (`Info.spans`)
+  of the registers homed in each slot: `(slot, first, last)`. -/
+  slotSpans : Array (Array (Nat × Nat × Nat)) := #[]
+  /-- Reusable stamp array for `O(overlaps)` busy-slot marking in `homeOf`. -/
+  busyStamp : Array Nat := #[]
+  busyStampId : Nat := 0
 
 abbrev M := ReaderT Cfg (StateT St (Except String))
 
@@ -88,55 +93,65 @@ def pickOne {α : Type} [Inhabited α] (xs : List α) : M α := do
 
 /-- `spans` (a register's `(block, first, last)` liveness spans) recorded as slot `k`'s in the
 per-block index `St.slotSpans`. -/
-def addSlotSpans (idx : Std.HashMap Label (Array (Nat × Nat × Nat))) (k : Nat)
-    (spans : Array (Nat × Nat × Nat)) : Std.HashMap Label (Array (Nat × Nat × Nat)) :=
+def addSlotSpans (idx : Array (Array (Nat × Nat × Nat))) (k : Nat)
+    (spans : Array (Nat × Nat × Nat)) : Array (Array (Nat × Nat × Nat)) :=
   spans.foldl (init := idx) fun idx (b, l, r) =>
-    -- taken out of the map before the push, so that the push is in place
-    let a := idx.getD b #[]
-    let idx := idx.erase b
-    idx.insert b (a.push (k, l, r))
-
-/-- The slots one of whose registers interferes with a register of liveness spans `spans`
-(`Info.interferes`: overlapping spans in some block), from the per-block index. -/
-def busySlots (idx : Std.HashMap Label (Array (Nat × Nat × Nat))) (spans : Array (Nat × Nat × Nat)) :
-    Std.HashSet Nat :=
-  spans.foldl (init := {}) fun acc (b, l, r) =>
-    (idx.getD b #[]).foldl (init := acc) fun acc (k, l2, r2) =>
-      if l ≤ r2 && l2 ≤ r then acc.insert k else acc
+    if b < idx.size then idx.modify b (·.push (k, l, r)) else idx
 
 /-- The home of `v`: its existing one, else (without chaos) the first slot with owners none of
-which interferes with `v`, else a fresh slot. A slot interferes with `v` exactly when one of its
-owners' liveness spans overlaps one of `v`'s in the same block (`Info.interferes`; `v` owns no
-slot yet), which the per-block index `St.slotSpans` answers in time proportional to the overlap
-instead of every owner's spans times `v`'s. -/
+which interferes with `v`, else a fresh slot. Uses a reusable stamp array and dense per-block
+`slotSpans` index to avoid per-spill `HashSet` allocations. -/
 def homeOf (v : VReg) : M Loc := do
   match (← get).homes[v]? with
   | some l => pure l
   | none =>
       let cfg ← read
       let spans := cfg.info.spans.getD v #[]
-      let shared? : Option Nat ←
-        if cfg.chaos.enabled then pure none
-        else do
-          let s ← get
-          let busy := busySlots s.slotSpans spans
-          pure <| (List.range s.nextSlot).find? fun k =>
-            match s.slotOwners[k]? with
-            | some os => !os.isEmpty && !busy.contains k
-            | none => false
-      match shared? with
-      | some k =>
-        modify fun s => { s with
-          homes := s.homes.insert v (.slot k)
-          slotOwners := s.slotOwners.modify k (v :: ·)
-          slotSpans := addSlotSpans s.slotSpans k spans }
-        return .slot k
-      | none =>
+      if cfg.chaos.enabled then
         modifyGet fun s =>
           let k := s.nextSlot
           let owners := (s.slotOwners ++ Array.replicate (k + 1 - s.slotOwners.size) []).set! k [v]
           (.slot k, { s with homes := s.homes.insert v (.slot k), slotOwners := owners, nextSlot := k + 1
                              slotSpans := addSlotSpans s.slotSpans k spans })
+      else
+        let s ← get
+        let stampId := s.busyStampId + 1
+        let mut stamp :=
+          if s.busyStamp.size < s.nextSlot then
+            s.busyStamp ++ Array.replicate (s.nextSlot - s.busyStamp.size) 0
+          else s.busyStamp
+        for (b, l, r) in spans do
+          if b < s.slotSpans.size then
+            for (k, l2, r2) in s.slotSpans[b]! do
+              if k < stamp.size && stamp[k]! != stampId && l ≤ r2 && l2 ≤ r then
+                stamp := stamp.set! k stampId
+        let mut shared? : Option Nat := none
+        for k in [:s.nextSlot] do
+          if k < stamp.size && stamp[k]! != stampId then
+            if let some os := s.slotOwners[k]? then
+              if !os.isEmpty then
+                shared? := some k
+                break
+        match shared? with
+        | some k =>
+          set { s with
+            homes := s.homes.insert v (.slot k)
+            slotOwners := s.slotOwners.modify k (v :: ·)
+            slotSpans := addSlotSpans s.slotSpans k spans
+            busyStamp := stamp
+            busyStampId := stampId }
+          return .slot k
+        | none =>
+          let k := s.nextSlot
+          let owners := (s.slotOwners ++ Array.replicate (k + 1 - s.slotOwners.size) []).set! k [v]
+          set { s with
+            homes := s.homes.insert v (.slot k)
+            slotOwners := owners
+            nextSlot := k + 1
+            slotSpans := addSlotSpans s.slotSpans k spans
+            busyStamp := stamp.push 0
+            busyStampId := stampId }
+          return .slot k
 
 def srcIn (s : RState) (v : VReg) : M Loc :=
   match s.reg[v]? with
@@ -148,14 +163,14 @@ def liveAfter (b : Label) (i : Nat) (v : VReg) : M Bool := do
   let cfg ← read
   if cfg.info.liveOut[b]!.contains v then return true
   match cfg.uses[b]![v]? with
-  | some ps => return ps.any (· > i)
+  | some ps => return hasPosAfter ps i
   | none => return false
 
 /-- Instructions to `v`'s next use in block `b` after `i` (far when none). -/
 def nextUse (b : Label) (i : Nat) (v : VReg) : M Nat := do
   let cfg ← read
   let n := cfg.f.blocks[b]!.body.size
-  match (cfg.uses[b]![v]?).bind (·.find? (· > i)) with
+  match (cfg.uses[b]![v]?).bind (firstPosAfter · i) with
   | some j => return j - i
   | none => return n + 1 - i + 64
 
@@ -298,11 +313,24 @@ def grabLate (hint : Option X86.GPR) (acrossCall : Bool) (preferDying : Bool)
   | none => evict fun _ => true
 
 /-- Whether a call later in block `b` clobbers or overwrites `r` while `u` is
-live across it: then `u` must leave `r` before that call anyway. -/
+live across it: then `u` must leave `r` before that call anyway. Uses
+precomputed `callPositions[b]` to skip non-call instructions (`O(log C + #calls)`). -/
 def leavesBeforeCall (b : Label) (i : Nat) (u : VReg) (r : X86.GPR) : M Bool := do
   let cfg ← read
+  let calls := cfg.callPositions[b]!
+  if !hasPosAfter calls i then return false
   let body := cfg.f.blocks[b]!.body
-  for c in [i + 1:body.size] do
+  -- Binary-search the first index `lo` in `calls` with `calls[lo]! > i`.
+  let mut lo := 0
+  if calls[0]! ≤ i then
+    let mut hi := calls.size - 1
+    for _ in [:64] do
+      if lo + 1 ≥ hi then break
+      let mid := (lo + hi) >>> 1
+      if calls[mid]! > i then hi := mid else lo := mid
+    lo := hi
+  for idx in [lo : calls.size] do
+    let c := calls[idx]!
     let clob? : Option (List X86.GPR) := match body[c]! with
       | .call g .. => some (cfg.env.clobbers g)
       | .externCall .. => some X86.SysV.callerSaved.toList
@@ -734,7 +762,14 @@ def run (env : Xl.Env) (f : Func VReg) (chaos : Chaos := {}) : Except String Out
         mix64 (rng0 + UInt64.ofNat (gprIndex a)) < mix64 (rng0 + UInt64.ofNat (gprIndex b)) ||
           (mix64 (rng0 + UInt64.ofNat (gprIndex a)) == mix64 (rng0 + UInt64.ofNat (gprIndex b)) && i < j)).toList.map (·.1)
     else baseOrder
-  let cfg : Cfg := { f, info, env, chaos, order, uses := f.blocks.map usePositions }
+  let callPositions : Array (Array Nat) := f.blocks.map fun blk => Id.run do
+    let mut ps : Array Nat := #[]
+    for h : i in [:blk.body.size] do
+      match blk.body[i] with
+      | .call .. | .externCall .. => ps := ps.push i
+      | _ => pure ()
+    return ps
+  let cfg : Cfg := { f, info, env, chaos, order, uses := f.blocks.map usePositions, callPositions }
   -- The entry: parameters where the convention puts them.
   let mut homes : Std.HashMap VReg Loc := {}
   let mut E : RState := {}
@@ -750,7 +785,8 @@ def run (env : Xl.Env) (f : Func VReg) (chaos : Chaos := {}) : Except String Out
   let st : St := { homes, rng := rng0
                    edits := Array.replicate n #[], locs := Array.replicate n #[]
                    termLocs := Array.replicate n [], certs := (Array.replicate n none).set! 0 (some cert)
-                   entry := (Array.replicate n none).set! 0 (some E) }
+                   entry := (Array.replicate n none).set! 0 (some E)
+                   slotSpans := Array.replicate n #[] }
   let go : M Unit := do for b in info.order do allocBlock b
   let ((), st) ← (go.run cfg).run st
   let blocks := (List.range n).map fun b =>
