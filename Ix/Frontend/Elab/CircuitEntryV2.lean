@@ -164,6 +164,77 @@ def bytesCmp : List Nat → List Nat → Ordering
     else if Nat.blt y x then .gt
     else bytesCmp xs ys
 
+/-- Byte-by-byte lexicographical comparison on `ByteArray` (matches `Address.cmpBytes`). -/
+def baCmpAux (a b : ByteArray) : Nat → Nat → Ordering
+  | 0, _ =>
+    if Nat.blt a.size b.size then .lt
+    else if Nat.blt b.size a.size then .gt
+    else .eq
+  | r + 1, i =>
+    let xa := baGetNat a i
+    let xb := baGetNat b i
+    if Nat.blt xa xb then .lt
+    else if Nat.blt xb xa then .gt
+    else baCmpAux a b r (i + 1)
+
+def baCmp (a b : ByteArray) : Ordering :=
+  baCmpAux a b (if Nat.blt a.size b.size then a.size else b.size) 0
+
+/-- 16-byte personalization `"ix/mrk/leaf/v1\x00\x00"` (exact mirror of `DomainTag.ixMrkLeaf`). -/
+def bMrkLeafPersonal : List Nat :=
+  [105, 120, 47, 109, 114, 107, 47, 108, 101, 97, 102, 47, 118, 49, 0, 0]
+
+/-- 16-byte personalization `"ix/mrk/node/v1\x00\x00"` (exact mirror of `DomainTag.ixMrkNode`). -/
+def bMrkNodePersonal : List Nat :=
+  [105, 120, 47, 109, 114, 107, 47, 110, 111, 100, 101, 47, 118, 49, 0, 0]
+
+/-- 64-byte zero sentinel for canonical `MerkleV1` odd-level padding. -/
+def zeroAddr64Core : ByteArray :=
+  ByteArray.mk (Array.replicate 64 (0 : UInt8))
+
+/-- Exact `Ix.Merkle.leafHashV1` (`BLAKE2b-512` with `ix/mrk/leaf/v1\0\0`). -/
+def merkleLeafHashV1Core (addr : ByteArray) : ByteArray :=
+  (Ix.Crypto.Blake2b512.hashWithSaltPersonal ByteArray.empty
+    (listNatToByteArray bMrkLeafPersonal) addr).toBytes
+
+/-- Exact `Ix.Merkle.nodeHashV1` (`BLAKE2b-512` with `ix/mrk/node/v1\0\0`). -/
+def merkleNodeHashV1Core (left right : ByteArray) : ByteArray :=
+  (Ix.Crypto.Blake2b512.hashWithSaltPersonal ByteArray.empty
+    (listNatToByteArray bMrkNodePersonal) (baAppend left right)).toBytes
+
+/-- Insert `x` into a strictly ascending deduplicated list of `ByteArray`s. -/
+def insertSortedDedupBa (x : ByteArray) : List ByteArray → List ByteArray
+  | [] => [x]
+  | y :: rest =>
+    match baCmp x y with
+    | .lt => x :: y :: rest
+    | .eq => y :: rest
+    | .gt => y :: insertSortedDedupBa x rest
+
+def sortDedupBaListAux : List ByteArray → List ByteArray → List ByteArray
+  | [], acc => acc
+  | x :: rest, acc => sortDedupBaListAux rest (insertSortedDedupBa x acc)
+
+def merkleReduceLevelV1Core : List ByteArray → List ByteArray
+  | [] => []
+  | [x] => [merkleNodeHashV1Core x zeroAddr64Core]
+  | x :: y :: rest => merkleNodeHashV1Core x y :: merkleReduceLevelV1Core rest
+
+def merkleBuildTreeV1Aux : Nat → List ByteArray → Option ByteArray
+  | _, [] => none
+  | _, [root] => some root
+  | 0, _ => none
+  | f + 1, lvl => merkleBuildTreeV1Aux f (merkleReduceLevelV1Core lvl)
+
+/-- Canonical `Ix 1.0` `MerkleV1` root over 64-byte `AddressV1` leaves
+    (matches `Ix.Merkle.merkleRootCanonicalV1` bit-for-bit!). -/
+def merkleRootCanonicalV1Core (leaves : List ByteArray) : Option ByteArray :=
+  let sorted := sortDedupBaListAux leaves []
+  match sorted with
+  | [] => none
+  | [x] => some (merkleLeafHashV1Core x)
+  | _ => merkleBuildTreeV1Aux 64 (sorted.map merkleLeafHashV1Core)
+
 /-! ## Section 2: Pollack Defense 2 — Strict RFC 3629 UTF-8 + Bidi/Invisible/Control Ban -/
 
 /-- Banned bidi, invisible format, and non-whitespace ASCII control code points
@@ -394,14 +465,33 @@ def decodeElabClaimV2Core? (bs : ByteArray) : Option ElabClaimV2Core :=
                         }
                       else none
 
+/-- Pinned specification digest label `"ix/spec/v7"` (zero `Lit.str`). -/
+def bIxSpecV7 : List Nat := [105, 120, 47, 115, 112, 101, 99, 47, 118, 55]
+
+/-- Pinned role-table binding label `"ix/roletable/v6"` (zero `Lit.str`). -/
+def bIxRoleTableV6 : List Nat :=
+  [105, 120, 47, 114, 111, 108, 101, 116, 97, 98, 108, 101, 47, 118, 54]
+
+/-- Pinned `64 B` `B2M16` specification digest for Mode 1 paired `ClaimV1` checks. -/
+def pinnedPairedSpecDigest : ByteArray :=
+  (AddressV1.b2m16Pure (listNatToByteArray bIxSpecV7)).hash
+
+/-- Pinned `64 B` `B2M16` role-table binding digest for Mode 1 paired `ClaimV1` checks. -/
+def pinnedPairedBindingDigest : ByteArray :=
+  (AddressV1.b2m16Pure (listNatToByteArray bIxRoleTableV6)).hash
+
 /-- Validate an unconditional paired `ClaimV1.check` (`0xE4`) or `ClaimV1.checkEnv` (`0xE5`)
-    target claim linked to `ec` (`validator = 3`, `bindingAssumed = false`, `literalClass = false`,
-    `axioms = none`, `assumptions = none`, non-zero `spec`/`binding`, exact `outputAddr` linkage). -/
-def validatePairedClaimV1Core (ec : ElabClaimV2Core) (targetBytes : ByteArray) : Bool :=
+    target claim linked to `ec`, enforcing exact `expectedSpec` and `expectedBinding` digests,
+    `validator = 3` (`bindingAssumed = false`, `literalClass = false`), `axioms = none`,
+    `assumptions = none`, and exact `ec.outputAddr` linkage. -/
+def validatePairedClaimV1Core (ec : ElabClaimV2Core)
+    (expectedSpec expectedBinding : ByteArray) (targetBytes : ByteArray) : Bool :=
   -- Exact unconditional `ClaimV1.{check,checkEnv}` layout = 198 bytes:
   -- [tag(0xE4|0xE5), major(0x00), minor(0x06), validator(0x03),
   --  spec(64), binding(64), optAxioms(0x00), targetAddr(64), optAssumptions(0x00)]
   if !Nat.beq targetBytes.size 198 then false
+  else if !Nat.beq expectedSpec.size 64 || isZeroAddr64 expectedSpec then false
+  else if !Nat.beq expectedBinding.size 64 || isZeroAddr64 expectedBinding then false
   else
     let tag := baGetNat targetBytes 0
     let maj := baGetNat targetBytes 1
@@ -419,7 +509,7 @@ def validatePairedClaimV1Core (ec : ElabClaimV2Core) (targetBytes : ByteArray) :
       let specAddr := readExactBytesAux targetBytes 64 4 ByteArray.empty
       let bindAddr := readExactBytesAux targetBytes 64 68 ByteArray.empty
       let linkedAddr := readExactBytesAux targetBytes 64 133 ByteArray.empty
-      !isZeroAddr64 specAddr && !isZeroAddr64 bindAddr && baEq linkedAddr ec.outputAddr
+      baEq specAddr expectedSpec && baEq bindAddr expectedBinding && baEq linkedAddr ec.outputAddr
 
 /-! ## Section 4: Pure First-Order `CName`, `CLevel`, `CExpr` & Pollack Defense 5 -/
 
@@ -473,7 +563,9 @@ def encodeCNameWire : CName → ByteArray
   | .num pre n =>
     baAppend (pushU64LEBytes (ByteArray.empty.push 2) n) (encodeCNameWire pre)
 
-def decodeCNameCanonAux : Nat → Cursor → Option (CName × Cursor)
+/-- Prefix wire decoder for `CName` (inverse of `encodeCNameWire`), enforcing Pollack Defense 2
+    (`validateUtf8SourceSafeBytes`) on every string segment to block bidi/invisible/control names! -/
+def decodeCNameWireAux : Nat → Cursor → Option (CName × Cursor)
   | 0, _ => none
   | f + 1, c =>
     match readByte? c with
@@ -486,15 +578,15 @@ def decodeCNameCanonAux : Nat → Cursor → Option (CName × Cursor)
         match readExactList? c2 len with
         | none => none
         | some (seg, c3) =>
-          if !validateUtf8Bytes seg then none
-          else match decodeCNameCanonAux f c3 with
+          if !validateUtf8SourceSafeBytes seg then none
+          else match decodeCNameWireAux f c3 with
           | some (pre, c4) => some (.str pre seg, c4)
           | none => none
     | some (2, c1) =>
       match readU64LE? c1 with
       | none => none
       | some (n, c2) =>
-        match decodeCNameCanonAux f c2 with
+        match decodeCNameWireAux f c2 with
         | some (pre, c3) => some (.num pre n, c3)
         | none => none
     | _ => none
@@ -513,12 +605,12 @@ def encodeCNameListCanonAux : List CName → ByteArray → ByteArray
 def encodeCNameListCanon (ns : List CName) : ByteArray :=
   encodeCNameListCanonAux ns (pushU64LEBytes ByteArray.empty ns.length)
 
-def decodeCNameListCanonAux : Nat → Cursor → List CName → Option (List CName × Cursor)
+def decodeCNameListWireAux : Nat → Cursor → List CName → Option (List CName × Cursor)
   | 0, c, rev => some (rev.reverse, c)
   | k + 1, c, rev =>
-    match decodeCNameCanonAux 64 c with
+    match decodeCNameWireAux 64 c with
     | none => none
-    | some (nm, c1) => decodeCNameListCanonAux k c1 (nm :: rev)
+    | some (nm, c1) => decodeCNameListWireAux k c1 (nm :: rev)
 
 /-- First-order universe level. -/
 inductive CLevel where
@@ -565,32 +657,32 @@ def encodeCLevelCanon : CLevel → ByteArray
   | .imax x y => baAppend (baAppend (ByteArray.empty.push 3) (encodeCLevelCanon x)) (encodeCLevelCanon y)
   | .param n => baAppend (ByteArray.empty.push 4) (encodeCNameCanon n)
 
-def decodeCLevelCanonAux : Nat → Cursor → Option (CLevel × Cursor)
+def decodeCLevelWireAux : Nat → Cursor → Option (CLevel × Cursor)
   | 0, _ => none
   | f + 1, c =>
     match readByte? c with
     | none => none
     | some (0, c1) => some (.zero, c1)
     | some (1, c1) =>
-      match decodeCLevelCanonAux f c1 with
+      match decodeCLevelWireAux f c1 with
       | some (x, c2) => some (.succ x, c2)
       | none => none
     | some (2, c1) =>
-      match decodeCLevelCanonAux f c1 with
+      match decodeCLevelWireAux f c1 with
       | none => none
       | some (x, c2) =>
-        match decodeCLevelCanonAux f c2 with
+        match decodeCLevelWireAux f c2 with
         | some (y, c3) => some (.max x y, c3)
         | none => none
     | some (3, c1) =>
-      match decodeCLevelCanonAux f c1 with
+      match decodeCLevelWireAux f c1 with
       | none => none
       | some (x, c2) =>
-        match decodeCLevelCanonAux f c2 with
+        match decodeCLevelWireAux f c2 with
         | some (y, c3) => some (.imax x y, c3)
         | none => none
     | some (4, c1) =>
-      match decodeCNameCanonAux 64 c1 with
+      match decodeCNameWireAux 64 c1 with
       | some (nm, c2) => some (.param nm, c2)
       | none => none
     | _ => none
@@ -599,12 +691,12 @@ def encodeCLevelListCanonAux : List CLevel → ByteArray → ByteArray
   | [], acc => acc
   | l :: rest, acc => encodeCLevelListCanonAux rest (baAppend acc (encodeCLevelCanon l))
 
-def decodeCLevelListCanonAux : Nat → Cursor → List CLevel → Option (List CLevel × Cursor)
+def decodeCLevelListWireAux : Nat → Cursor → List CLevel → Option (List CLevel × Cursor)
   | 0, c, rev => some (rev.reverse, c)
   | k + 1, c, rev =>
-    match decodeCLevelCanonAux 64 c with
+    match decodeCLevelWireAux 64 c with
     | none => none
-    | some (l, c1) => decodeCLevelListCanonAux k c1 (l :: rev)
+    | some (l, c1) => decodeCLevelListWireAux k c1 (l :: rev)
 
 /-- First-order kernel expression (`CExpr`), mirroring `Ix.Expr` with bit-exact canonical wire
     encoding (`encodeCExprCanon` = `ImportManifest.encodeExprCanonV1`!). -/
@@ -623,7 +715,7 @@ inductive CExpr where
 
 def cLevelListEq : List CLevel → List CLevel → Bool
   | [], [] => true
-  | x :: xs, y :: ys => cLevelEq x y && cLevelListEq xs ys
+  | x :: xs, y :: ys => cLevelEq (cLevelNorm 16 x) (cLevelNorm 16 y) && cLevelListEq xs ys
   | _, _ => false
 
 def cExprEq : CExpr → CExpr → Bool
@@ -693,72 +785,102 @@ def encodeCLevelListWireAux : List CLevel → ByteArray → ByteArray
   | [], acc => acc
   | l :: rest, acc => encodeCLevelListWireAux rest (baAppend acc (encodeCLevelWire l))
 
-/-- Prefix wire encoder for `CExpr` (exact inverse of `decodeCExprCanonAux`). -/
-def encodeCExprWireAux : Nat → CExpr → ByteArray
-  | 0, _ => ByteArray.empty.push 0xFF
+/-- Fail-closed prefix wire encoder for `CExpr` (exact inverse of `decodeCExprWireAux`;
+    returns `none` on fuel exhaustion — ZERO `0xFF` truncation!). -/
+def encodeCExprWireAux : Nat → CExpr → Option ByteArray
+  | 0, _ => none
   | f + 1, e =>
     match e with
-    | .bvar idx => pushU64LEBytes (ByteArray.empty.push 0) idx
-    | .fvar id => baAppend (ByteArray.empty.push 1) (encodeCNameWire (.num .anon id))
-    | .sort u => baAppend (ByteArray.empty.push 3) (encodeCLevelWire u)
+    | .bvar idx => some (pushU64LEBytes (ByteArray.empty.push 0) idx)
+    | .fvar id => some (baAppend (ByteArray.empty.push 1) (encodeCNameWire (.num .anon id)))
+    | .sort u => some (baAppend (ByteArray.empty.push 3) (encodeCLevelWire u))
     | .const nm us =>
       let b := baAppend (ByteArray.empty.push 4) (encodeCNameWire nm)
       let b := pushU64LEBytes b us.length
-      encodeCLevelListWireAux us b
+      some (encodeCLevelListWireAux us b)
     | .app fn arg =>
-      baAppend (baAppend (ByteArray.empty.push 5) (encodeCExprWireAux f fn)) (encodeCExprWireAux f arg)
+      match encodeCExprWireAux f fn, encodeCExprWireAux f arg with
+      | some bf, some ba => some (baAppend (baAppend (ByteArray.empty.push 5) bf) ba)
+      | _, _ => none
     | .lam nm bi ty body =>
-      let b := (baAppend (ByteArray.empty.push 6) (encodeCNameWire nm)).push (UInt8.ofNat bi)
-      baAppend (baAppend b (encodeCExprWireAux f ty)) (encodeCExprWireAux f body)
+      match encodeCExprWireAux f ty, encodeCExprWireAux f body with
+      | some bt, some bb =>
+        let b := (baAppend (ByteArray.empty.push 6) (encodeCNameWire nm)).push (UInt8.ofNat bi)
+        some (baAppend (baAppend b bt) bb)
+      | _, _ => none
     | .forallE nm bi ty body =>
-      let b := (baAppend (ByteArray.empty.push 7) (encodeCNameWire nm)).push (UInt8.ofNat bi)
-      baAppend (baAppend b (encodeCExprWireAux f ty)) (encodeCExprWireAux f body)
+      match encodeCExprWireAux f ty, encodeCExprWireAux f body with
+      | some bt, some bb =>
+        let b := (baAppend (ByteArray.empty.push 7) (encodeCNameWire nm)).push (UInt8.ofNat bi)
+        some (baAppend (baAppend b bt) bb)
+      | _, _ => none
     | .letE nm nonDep ty val body =>
-      let b := (baAppend (ByteArray.empty.push 8) (encodeCNameWire nm)).push (if nonDep then 1 else 0)
-      baAppend (baAppend (baAppend b (encodeCExprWireAux f ty)) (encodeCExprWireAux f val))
-        (encodeCExprWireAux f body)
-    | .natLit n => pushU64LEBytes (ByteArray.empty.push 9) n
+      match encodeCExprWireAux f ty, encodeCExprWireAux f val, encodeCExprWireAux f body with
+      | some bt, some bv, some bb =>
+        let b := (baAppend (ByteArray.empty.push 8) (encodeCNameWire nm)).push (if nonDep then 1 else 0)
+        some (baAppend (baAppend (baAppend b bt) bv) bb)
+      | _, _, _ => none
+    | .natLit n => some (pushU64LEBytes (ByteArray.empty.push 9) n)
     | .proj structNm idx s =>
-      let b := pushU64LEBytes (baAppend (ByteArray.empty.push 12) (encodeCNameWire structNm)) idx
-      baAppend b (encodeCExprWireAux f s)
+      match encodeCExprWireAux f s with
+      | some bs =>
+        let b := pushU64LEBytes (baAppend (ByteArray.empty.push 12) (encodeCNameWire structNm)) idx
+        some (baAppend b bs)
+      | none => none
 
-def encodeCExprWire (e : CExpr) : ByteArray :=
-  encodeCExprWireAux 256 e
+def encodeCExprWire? (e : CExpr) : Option ByteArray :=
+  encodeCExprWireAux 4096 e
 
-/-- Canonical `encodeExprCanonV1` matching `Ix.Frontend.ImportManifest.encodeExprCanonV1` bit-for-bit! -/
-def encodeCExprCanonAux : Nat → CExpr → ByteArray
-  | 0, _ => ByteArray.empty.push 0xFF
+/-- Fail-closed canonical `encodeExprCanonV1` matching `Ix.Frontend.ImportManifest.encodeExprCanonV1`
+    bit-for-bit on every expression within fuel `4096` (returns `none` on fuel exhaustion —
+    ZERO `0xFF` truncation collisions!). -/
+def encodeCExprCanonAux : Nat → CExpr → Option ByteArray
+  | 0, _ => none
   | f + 1, e =>
     match e with
-    | .bvar idx => pushU64LEBytes (ByteArray.empty.push 0) idx
-    | .fvar id => baAppend (ByteArray.empty.push 1) (encodeCNameCanon (.num .anon id))
-    | .sort u => baAppend (ByteArray.empty.push 3) (encodeCLevelCanon u)
+    | .bvar idx => some (pushU64LEBytes (ByteArray.empty.push 0) idx)
+    | .fvar id => some (baAppend (ByteArray.empty.push 1) (encodeCNameCanon (.num .anon id)))
+    | .sort u => some (baAppend (ByteArray.empty.push 3) (encodeCLevelCanon u))
     | .const nm us =>
       let b := baAppend (ByteArray.empty.push 4) (encodeCNameCanon nm)
       let b := pushU64LEBytes b us.length
-      encodeCLevelListCanonAux us b
+      some (encodeCLevelListCanonAux us b)
     | .app fn arg =>
-      baAppend (baAppend (ByteArray.empty.push 5) (encodeCExprCanonAux f fn)) (encodeCExprCanonAux f arg)
+      match encodeCExprCanonAux f fn, encodeCExprCanonAux f arg with
+      | some bf, some ba => some (baAppend (baAppend (ByteArray.empty.push 5) bf) ba)
+      | _, _ => none
     | .lam nm bi ty body =>
-      let b := (baAppend (ByteArray.empty.push 6) (encodeCNameCanon nm)).push (UInt8.ofNat bi)
-      baAppend (baAppend b (encodeCExprCanonAux f ty)) (encodeCExprCanonAux f body)
+      match encodeCExprCanonAux f ty, encodeCExprCanonAux f body with
+      | some bt, some bb =>
+        let b := (baAppend (ByteArray.empty.push 6) (encodeCNameCanon nm)).push (UInt8.ofNat bi)
+        some (baAppend (baAppend b bt) bb)
+      | _, _ => none
     | .forallE nm bi ty body =>
-      let b := (baAppend (ByteArray.empty.push 7) (encodeCNameCanon nm)).push (UInt8.ofNat bi)
-      baAppend (baAppend b (encodeCExprCanonAux f ty)) (encodeCExprCanonAux f body)
+      match encodeCExprCanonAux f ty, encodeCExprCanonAux f body with
+      | some bt, some bb =>
+        let b := (baAppend (ByteArray.empty.push 7) (encodeCNameCanon nm)).push (UInt8.ofNat bi)
+        some (baAppend (baAppend b bt) bb)
+      | _, _ => none
     | .letE nm nonDep ty val body =>
-      let b := (baAppend (ByteArray.empty.push 8) (encodeCNameCanon nm)).push (if nonDep then 1 else 0)
-      baAppend (baAppend (baAppend b (encodeCExprCanonAux f ty)) (encodeCExprCanonAux f val))
-        (encodeCExprCanonAux f body)
-    | .natLit n => pushU64LEBytes (ByteArray.empty.push 9) n
+      match encodeCExprCanonAux f ty, encodeCExprCanonAux f val, encodeCExprCanonAux f body with
+      | some bt, some bv, some bb =>
+        let b := (baAppend (ByteArray.empty.push 8) (encodeCNameCanon nm)).push (if nonDep then 1 else 0)
+        some (baAppend (baAppend (baAppend b bt) bv) bb)
+      | _, _, _ => none
+    | .natLit n => some (pushU64LEBytes (ByteArray.empty.push 9) n)
     | .proj structNm idx s =>
-      let b := pushU64LEBytes (baAppend (ByteArray.empty.push 12) (encodeCNameCanon structNm)) idx
-      baAppend b (encodeCExprCanonAux f s)
+      match encodeCExprCanonAux f s with
+      | some bs =>
+        let b := pushU64LEBytes (baAppend (ByteArray.empty.push 12) (encodeCNameCanon structNm)) idx
+        some (baAppend b bs)
+      | none => none
 
-def encodeCExprCanon (e : CExpr) : ByteArray :=
-  encodeCExprCanonAux 256 e
+def encodeCExprCanon? (e : CExpr) : Option ByteArray :=
+  encodeCExprCanonAux 4096 e
 
-/-- Canonical `CExpr` decoder (rejects mvars / unknown tags / invalid binder info fail-closed). -/
-def decodeCExprCanonAux : Nat → Cursor → Option (CExpr × Cursor)
+/-- Prefix wire `CExpr` decoder (exact inverse of `encodeCExprWireAux`; rejects fvars, mvars,
+    unknown tags, invalid binder info, and bidi/control names fail-closed). -/
+def decodeCExprWireAux : Nat → Cursor → Option (CExpr × Cursor)
   | 0, _ => none
   | f + 1, c =>
     match readByte? c with
@@ -768,11 +890,11 @@ def decodeCExprCanonAux : Nat → Cursor → Option (CExpr × Cursor)
       | some (idx, c2) => some (.bvar idx, c2)
       | none => none
     | some (3, c1) =>
-      match decodeCLevelCanonAux 64 c1 with
+      match decodeCLevelWireAux 64 c1 with
       | some (u, c2) => some (.sort u, c2)
       | none => none
     | some (4, c1) =>
-      match decodeCNameCanonAux 64 c1 with
+      match decodeCNameWireAux 64 c1 with
       | none => none
       | some (nm, c2) =>
         match readU64LE? c2 with
@@ -780,59 +902,59 @@ def decodeCExprCanonAux : Nat → Cursor → Option (CExpr × Cursor)
         | some (nLvls, c3) =>
           if Nat.blt 32 nLvls then none
           else
-            match decodeCLevelListCanonAux nLvls c3 [] with
+            match decodeCLevelListWireAux nLvls c3 [] with
             | some (us, c4) => some (.const nm us, c4)
             | none => none
     | some (5, c1) =>
-      match decodeCExprCanonAux f c1 with
+      match decodeCExprWireAux f c1 with
       | none => none
       | some (fn, c2) =>
-        match decodeCExprCanonAux f c2 with
+        match decodeCExprWireAux f c2 with
         | some (arg, c3) => some (.app fn arg, c3)
         | none => none
     | some (6, c1) =>
-      match decodeCNameCanonAux 64 c1 with
+      match decodeCNameWireAux 64 c1 with
       | none => none
       | some (nm, c2) =>
         match readByte? c2 with
         | none => none
         | some (bi, c3) =>
           if !Nat.blt bi 4 then none
-          else match decodeCExprCanonAux f c3 with
+          else match decodeCExprWireAux f c3 with
           | none => none
           | some (ty, c4) =>
-            match decodeCExprCanonAux f c4 with
+            match decodeCExprWireAux f c4 with
             | some (body, c5) => some (.lam nm bi ty body, c5)
             | none => none
     | some (7, c1) =>
-      match decodeCNameCanonAux 64 c1 with
+      match decodeCNameWireAux 64 c1 with
       | none => none
       | some (nm, c2) =>
         match readByte? c2 with
         | none => none
         | some (bi, c3) =>
           if !Nat.blt bi 4 then none
-          else match decodeCExprCanonAux f c3 with
+          else match decodeCExprWireAux f c3 with
           | none => none
           | some (ty, c4) =>
-            match decodeCExprCanonAux f c4 with
+            match decodeCExprWireAux f c4 with
             | some (body, c5) => some (.forallE nm bi ty body, c5)
             | none => none
     | some (8, c1) =>
-      match decodeCNameCanonAux 64 c1 with
+      match decodeCNameWireAux 64 c1 with
       | none => none
       | some (nm, c2) =>
         match readByte? c2 with
         | none => none
         | some (nd, c3) =>
           if !Nat.blt nd 2 then none
-          else match decodeCExprCanonAux f c3 with
+          else match decodeCExprWireAux f c3 with
           | none => none
           | some (ty, c4) =>
-            match decodeCExprCanonAux f c4 with
+            match decodeCExprWireAux f c4 with
             | none => none
             | some (val, c5) =>
-              match decodeCExprCanonAux f c5 with
+              match decodeCExprWireAux f c5 with
               | some (body, c6) => some (.letE nm (Nat.beq nd 1) ty val body, c6)
               | none => none
     | some (9, c1) =>
@@ -840,13 +962,13 @@ def decodeCExprCanonAux : Nat → Cursor → Option (CExpr × Cursor)
       | some (n, c2) => some (.natLit n, c2)
       | none => none
     | some (12, c1) =>
-      match decodeCNameCanonAux 64 c1 with
+      match decodeCNameWireAux 64 c1 with
       | none => none
       | some (sNm, c2) =>
         match readU64LE? c2 with
         | none => none
         | some (idx, c3) =>
-          match decodeCExprCanonAux f c3 with
+          match decodeCExprWireAux f c3 with
           | some (s, c4) => some (.proj sNm idx s, c4)
           | none => none
     | _ => none
@@ -868,6 +990,7 @@ def bUnsafe : List Nat := [117, 110, 115, 97, 102, 101]
 def bPartial : List Nat := [112, 97, 114, 116, 105, 97, 108]
 def bSetOption : List Nat := [115, 101, 116, 95, 111, 112, 116, 105, 111, 110]
 def bMacro : List Nat := [109, 97, 99, 114, 111]
+def bMacroRules : List Nat := [109, 97, 99, 114, 111, 95, 114, 117, 108, 101, 115] -- "macro_rules"
 def bNotation : List Nat := [110, 111, 116, 97, 116, 105, 111, 110]
 def bSyntax : List Nat := [115, 121, 110, 116, 97, 120]
 
@@ -977,25 +1100,33 @@ structure TheoremProofWitnessCore where
   witnessDigest : ByteArray -- 64 B B2M16
   deriving Inhabited
 
-/-- Bit-exact `B2M16` witness term digest matching `Ix.Frontend.VerifyElabV2.witnessTermDigest`. -/
-def witnessTermDigestCore (declName : CName) (levelParams : List CName) (proofTerm : CExpr) : ByteArray :=
-  let payload := baAppend (baAppend (encodeCNameCanon declName) (encodeCNameListCanon levelParams))
-    (encodeCExprCanon proofTerm)
-  hashDomainBytes domWitV2 payload
+/-- Fail-closed `B2M16` witness term digest matching `Ix.Frontend.VerifyElabV2.witnessTermDigest`
+    bit-for-bit (returns `none` on expression encoding fuel exhaustion — zero `0xFF` collisions!). -/
+def witnessTermDigestCore? (declName : CName) (levelParams : List CName)
+    (proofTerm : CExpr) : Option ByteArray :=
+  match encodeCExprCanon? proofTerm with
+  | none => none
+  | some encPt =>
+    let payload := baAppend (baAppend (encodeCNameCanon declName) (encodeCNameListCanon levelParams)) encPt
+    some (hashDomainBytes domWitV2 payload)
 
-def computeBundlePayloadAux : List TheoremProofWitnessCore → ByteArray → ByteArray
-  | [], acc => acc
+def computeBundlePayloadAux? : List TheoremProofWitnessCore → ByteArray → Option ByteArray
+  | [], acc => some acc
   | w :: rest, acc =>
-    let b1 := baAppend acc (encodeCNameCanon w.declName)
-    let b2 := baAppend b1 (encodeCNameListCanon w.levelParams)
-    let b3 := baAppend b2 w.witnessDigest
-    let b4 := baAppend b3 (encodeCExprCanon w.proofTerm)
-    computeBundlePayloadAux rest b4
+    match encodeCExprCanon? w.proofTerm with
+    | none => none
+    | some encPt =>
+      let b1 := baAppend acc (encodeCNameCanon w.declName)
+      let b2 := baAppend b1 (encodeCNameListCanon w.levelParams)
+      let b3 := baAppend b2 w.witnessDigest
+      let b4 := baAppend b3 encPt
+      computeBundlePayloadAux? rest b4
 
-/-- Bit-exact `B2M16` bundle digest matching `ProofWitnessBundleV2.computeDigest`. -/
-def computeBundleDigestCore (ws : List TheoremProofWitnessCore) : ByteArray :=
-  let payload := computeBundlePayloadAux ws (pushU64LEBytes ByteArray.empty ws.length)
-  hashDomainBytes domWitBundleV2 payload
+/-- Fail-closed `B2M16` bundle digest matching `ProofWitnessBundleV2.computeDigest` bit-for-bit! -/
+def computeBundleDigestCore? (ws : List TheoremProofWitnessCore) : Option ByteArray :=
+  match computeBundlePayloadAux? ws (pushU64LEBytes ByteArray.empty ws.length) with
+  | none => none
+  | some payload => some (hashDomainBytes domWitBundleV2 payload)
 
 def cNameInList (nm : CName) : List CName → Bool
   | [] => false
@@ -1007,35 +1138,39 @@ def validateWitnessListCore : List TheoremProofWitnessCore → List CName → Bo
     if cNameInList w.declName seen then false
     else if !Nat.beq w.witnessDigest.size 64 then false
     else
-      let expW := witnessTermDigestCore w.declName w.levelParams w.proofTerm
-      if !baEq w.witnessDigest expW then false
-      else if cHasLooseBVars w.proofTerm || cHasFVar w.proofTerm then false
-      else if cExprMentionsBannedAxiom w.proofTerm then false
-      else validateWitnessListCore rest (w.declName :: seen)
+      match witnessTermDigestCore? w.declName w.levelParams w.proofTerm with
+      | none => false
+      | some expW =>
+        if !baEq w.witnessDigest expW then false
+        else if cHasLooseBVars w.proofTerm || cHasFVar w.proofTerm then false
+        else if cExprMentionsBannedAxiom w.proofTerm then false
+        else validateWitnessListCore rest (w.declName :: seen)
 
 /-- Validate `ProofWitnessBundleV2` against `expectedDigest` (matches `VerifyElabV2.validateProofWitnessBundleV2`). -/
 def validateProofWitnessBundleCore (ws : List TheoremProofWitnessCore) (expectedDigest : ByteArray) : Bool :=
   match ws with
   | [] => false
   | _ =>
-    validateWitnessListCore ws [] &&
-    baEq (computeBundleDigestCore ws) expectedDigest
+    if !validateWitnessListCore ws [] then false
+    else match computeBundleDigestCore? ws with
+    | none => false
+    | some actual => baEq actual expectedDigest
 
 def decodeWitnessEntry? (c : Cursor) : Option (TheoremProofWitnessCore × Cursor) :=
-  match decodeCNameCanonAux 64 c with
+  match decodeCNameWireAux 64 c with
   | none => none
   | some (declName, c1) =>
     match readU64LE? c1 with
     | none => none
     | some (nLvls, c2) =>
       if Nat.blt 32 nLvls then none
-      else match decodeCNameListCanonAux nLvls c2 [] with
+      else match decodeCNameListWireAux nLvls c2 [] with
       | none => none
       | some (levelParams, c3) =>
         match readExactBytes? c3 64 with
         | none => none
         | some (witnessDigest, c4) =>
-          match decodeCExprCanonAux 256 c4 with
+          match decodeCExprWireAux 512 c4 with
           | none => none
           | some (proofTerm, c5) =>
             some ({ declName, levelParams, proofTerm, witnessDigest }, c5)
@@ -1198,11 +1333,44 @@ def stripLeanCommentsBytesAux : Nat → List Nat → Nat → Bool → Bool → L
 def stripLeanCommentsBytes (bs : List Nat) : List Nat :=
   stripLeanCommentsBytesAux (bs.length + 1) bs 0 false false []
 
+/-- Collapse runs of ASCII whitespace (`' '`, `'\t'`, `'\n'`, `'\r'`) into a single space (`32`),
+    trimming leading whitespace (used by raw-text Pollack Defense 1 banned-option scan). -/
+def normalizeWsBytesAux : List Nat → Bool → List Nat → List Nat
+  | [], _, rev => rev.reverse
+  | b :: rest, prevWs, rev =>
+    if Nat.beq b 32 || Nat.beq b 9 || Nat.beq b 10 || Nat.beq b 13 then
+      normalizeWsBytesAux rest true rev
+    else
+      let rev1 := if prevWs && !rev.isEmpty then 32 :: rev else rev
+      normalizeWsBytesAux rest false (b :: rev1)
+
+def normalizeWsBytes (bs : List Nat) : List Nat :=
+  normalizeWsBytesAux bs false []
+
+def bSetOptAutoTrue : List Nat := bSetOption ++ [32] ++ bAutoImplicit ++ [32] ++ bTrue
+def bSetOptRelaxedTrue : List Nat := bSetOption ++ [32] ++ bRelaxedAutoImplicit ++ [32] ++ bTrue
+def bSetOptAutoOne : List Nat := bSetOption ++ [32] ++ bAutoImplicit ++ [32, 49]
+def bSetOptRelaxedOne : List Nat := bSetOption ++ [32] ++ bRelaxedAutoImplicit ++ [32, 49]
+
+/-- Check normalized raw or stripped text bytes for hard-banned `set_option autoImplicit` /
+    `relaxedAutoImplicit` directives (matches `ImportManifest.checkNoBannedAutoImplicitOptionStrict`). -/
+def checkNoBannedAutoImplicitOneBytes (bs : List Nat) : Bool :=
+  let norm := normalizeWsBytes bs
+  !bytesHasSubstr norm bSetOptAutoTrue &&
+  !bytesHasSubstr norm bSetOptRelaxedTrue &&
+  !bytesHasSubstr norm bSetOptAutoOne &&
+  !bytesHasSubstr norm bSetOptRelaxedOne
+
+def checkNoBannedAutoImplicitRawBytes (srcBytes : List Nat) : Bool :=
+  checkNoBannedAutoImplicitOneBytes srcBytes &&
+  checkNoBannedAutoImplicitOneBytes (stripLeanCommentsBytes srcBytes)
+
 /-! ## Section 7: Pure First-Order Lean Lexer & Surface Parser (Zero `Lit.str`) -/
 
 inductive CTok where
   | ident (bs : List Nat)
   | num (n : Nat)
+  | strLit (bs : List Nat)
   | sym (bs : List Nat)
   deriving Inhabited
 
@@ -1234,13 +1402,29 @@ def scanNumLoop : Nat → List Nat → Nat → Nat × List Nat
     if isDigitByte b then scanNumLoop f rest (acc * 10 + (b - 48))
     else (acc, b :: rest)
 
-/-- Lex comment-stripped Lean source bytes into a flat token stream. -/
+/-- Scan a double-quoted Lean string literal `"..."` (handling `\` escapes, fail-closed on EOF). -/
+def scanStrLitLoop : Nat → List Nat → List Nat → Option (List Nat × List Nat)
+  | 0, _, _ => none
+  | _, [], _ => none
+  | f + 1, b :: rest, rev =>
+    if Nat.beq b 34 then some (rev.reverse, rest) -- closing '"'
+    else if Nat.beq b 92 then -- '\\'
+      match rest with
+      | b2 :: r2 => scanStrLitLoop f r2 (b2 :: rev)
+      | [] => none
+    else scanStrLitLoop f rest (b :: rev)
+
+/-- Lex comment-stripped Lean source bytes into a flat token stream (including string literals). -/
 def lexSourceAux : Nat → List Nat → List CTok → Option (List CTok)
   | 0, [], rev => some rev.reverse
   | 0, _ :: _, _ => none
   | _, [], rev => some rev.reverse
   | f + 1, b :: rest, rev =>
     if isWsByte b then lexSourceAux f rest rev
+    else if Nat.beq b 34 then -- '"' string literal
+      match scanStrLitLoop f rest [] with
+      | none => none
+      | some (sBs, r1) => lexSourceAux f r1 (.strLit sBs :: rev)
     else if isIdentStartByte b then
       let (idBs, r1) := scanIdentLoop f rest [b]
       lexSourceAux f r1 (.ident idBs :: rev)
@@ -1297,6 +1481,7 @@ def parseOptionValTok? : CTok → Option COptionVal
     else if bytesEq bs bFalse then some (.ofBool false)
     else none
   | .num n => some (.ofNat n)
+  | .strLit bs => some (.ofBytes bs)
   | _ => none
 
 /-- Surface syntax AST for terms, tactics, and module declarations. -/
@@ -1354,17 +1539,18 @@ structure SFieldDecl where
   deriving Inhabited
 
 structure SDecl where
-  kind      : SDeclKind
-  isPrivate : Bool
-  isUnsafe  : Bool
-  isPartial : Bool
-  name      : List Nat
-  binders   : List SBinder
-  retType?  : Option STerm
-  body?     : Option STerm
-  ctors     : List SCtorDecl
-  fields    : List SFieldDecl
-  whereToks : List CTok
+  kind         : SDeclKind
+  isPrivate    : Bool
+  isUnsafe     : Bool
+  isPartial    : Bool
+  respectTrans : Bool := true
+  name         : List Nat
+  binders      : List SBinder
+  retType?     : Option STerm
+  body?        : Option STerm
+  ctors        : List SCtorDecl
+  fields       : List SFieldDecl
+  whereToks    : List CTok
   deriving Inhabited
 
 structure SModule where
@@ -1404,7 +1590,8 @@ def isForbiddenSmuggleBytes (bs : List Nat) : Bool :=
   bytesEq bs bSetOption || bytesEq bs bSorry || bytesEq bs bSorryAx ||
   bytesEq bs bAdmit || bytesEq bs bNativeDecide || bytesEq bs bDecideCert ||
   bytesEq bs bOfReduceBool || bytesEq bs bOfReduceNat || bytesEq bs bTrustCompiler ||
-  bytesEq bs bMacro || bytesEq bs bNotation || bytesEq bs bSyntax || bytesEq bs bUnsafe ||
+  bytesEq bs bMacro || bytesEq bs bMacroRules || bytesEq bs bNotation ||
+  bytesEq bs bSyntax || bytesEq bs bUnsafe || bytesEq bs bPartial ||
   bytesEq bs (bIxU ++ [46] ++ bDecideCert) ||
   bytesEq bs (bLean ++ [46] ++ bOfReduceBool) ||
   bytesEq bs (bLean ++ [46] ++ bOfReduceNat) ||
@@ -1726,23 +1913,24 @@ def takeWhereToks : Nat → List CTok → List CTok → List CTok × List CTok
     else takeWhereToks f rest (t :: rev)
 
 /-- Parse a complete Lean 4.37 module token stream, validating EVERY `set_option` directive
-    against the safe allowlist (`validateSafeOptionBytes`) and extracting module headers,
-    visibility modifiers, `inductive`/`structure`/`def`/`abbrev`/`theorem`/`opaque`/`axiom` decls. -/
-def parseModuleToksAux : Nat → List CTok → Bool → Bool → Bool →
+    against the safe allowlist (`validateSafeOptionBytes`), scoping `set_option ... in` strictly
+    to the single immediately following declaration, and extracting module headers, visibility
+    modifiers, and `inductive`/`structure`/`def`/`abbrev`/`theorem`/`opaque`/`axiom` decls. -/
+def parseModuleToksAux : Nat → List CTok → Bool → Bool → Option Bool → Bool →
     List (Bool × Bool × List Nat) → List (List Nat × COptionVal) → List SDecl →
     Option SModule
-  | 0, [], isMod, respT, _, imps, opts, decls =>
+  | 0, [], isMod, respT, _, _, imps, opts, decls =>
     some { isModuleFile := isMod, respectTrans := respT,
            imports := imps.reverse, options := opts.reverse, decls := decls.reverse }
-  | 0, _ :: _, _, _, _, _, _, _ => none
-  | _, [], isMod, respT, _, imps, opts, decls =>
+  | 0, _ :: _, _, _, _, _, _, _, _ => none
+  | _, [], isMod, respT, _, _, imps, opts, decls =>
     some { isModuleFile := isMod, respectTrans := respT,
            imports := imps.reverse, options := opts.reverse, decls := decls.reverse }
-  | f + 1, ts, isMod, respT, inHdr, imps, opts, decls =>
+  | f + 1, ts, isMod, respT, scopedRespT?, inHdr, imps, opts, decls =>
     match ts with
     | .ident bs :: rest =>
       if bytesEq bs bModule then
-        if inHdr then parseModuleToksAux f rest true respT true imps opts decls
+        if inHdr then parseModuleToksAux f rest true respT scopedRespT? true imps opts decls
         else none
       else if bytesEq bs bSetOption then
         match rest with
@@ -1752,65 +1940,75 @@ def parseModuleToksAux : Nat → List CTok → Bool → Bool → Bool →
           | some ov =>
             if !validateSafeOptionBytes key ov then none
             else
-              let respT' :=
+              let isScopedIn : Bool := match r1 with
+                | .ident kIn :: _ => bytesEq kIn bIn
+                | _ => false
+              let r2 := match r1 with
+                | .ident kIn :: r' => if bytesEq kIn bIn then r' else r1
+                | _ => r1
+              let optBool? : Option Bool :=
                 if bytesEq key bOptRespTrans then
-                  match ov with | .ofBool b => b | _ => respT
-                else respT
-              let r2 := match r1 with | .ident kIn :: r' => if bytesEq kIn bIn then r' else r1 | _ => r1
-              parseModuleToksAux f r2 isMod respT' inHdr imps ((key, ov) :: opts) decls
+                  match ov with | .ofBool b => some b | _ => none
+                else none
+              if isScopedIn then
+                let scoped' := match optBool? with | some b => some b | none => scopedRespT?
+                parseModuleToksAux f r2 isMod respT scoped' inHdr imps ((key, ov) :: opts) decls
+              else
+                let respT' := match optBool? with | some b => b | none => respT
+                parseModuleToksAux f r2 isMod respT' none inHdr imps ((key, ov) :: opts) decls
         | _ => none
       else if bytesEq bs bImport then
         match rest with
         | .ident kAll :: .ident modNm :: r1 =>
           if bytesEq kAll bAll then
-            parseModuleToksAux f r1 isMod respT inHdr ((!isMod, true, modNm) :: imps) opts decls
+            parseModuleToksAux f r1 isMod respT none inHdr ((!isMod, true, modNm) :: imps) opts decls
           else
-            parseModuleToksAux f (.ident modNm :: r1) isMod respT inHdr ((!isMod, false, kAll) :: imps) opts decls
+            parseModuleToksAux f (.ident modNm :: r1) isMod respT none inHdr ((!isMod, false, kAll) :: imps) opts decls
         | .ident modNm :: r1 =>
-          parseModuleToksAux f r1 isMod respT inHdr ((!isMod, false, modNm) :: imps) opts decls
+          parseModuleToksAux f r1 isMod respT none inHdr ((!isMod, false, modNm) :: imps) opts decls
         | _ => none
       else if bytesEq bs bPublic then
         match rest with
         | .ident kImp :: .ident kAll :: .ident modNm :: r1 =>
           if bytesEq kImp bImport && bytesEq kAll bAll then
-            parseModuleToksAux f r1 isMod respT inHdr ((true, true, modNm) :: imps) opts decls
+            parseModuleToksAux f r1 isMod respT none inHdr ((true, true, modNm) :: imps) opts decls
           else none
         | .ident kImp :: .ident modNm :: r1 =>
           if bytesEq kImp bImport then
-            parseModuleToksAux f r1 isMod respT inHdr ((true, false, modNm) :: imps) opts decls
+            parseModuleToksAux f r1 isMod respT none inHdr ((true, false, modNm) :: imps) opts decls
           else none
         | _ => none
       else if bytesEq bs bMeta then
         match rest with
         | .ident kImp :: .ident modNm :: r1 =>
           if bytesEq kImp bImport then
-            parseModuleToksAux f r1 isMod respT inHdr ((false, false, modNm) :: imps) opts decls
+            parseModuleToksAux f r1 isMod respT none inHdr ((false, false, modNm) :: imps) opts decls
           else none
         | _ => none
       else if bytesEq bs bPrivate then
         match rest with
         | .ident kImp :: .ident kAll :: .ident modNm :: r1 =>
           if bytesEq kImp bImport && bytesEq kAll bAll then
-            parseModuleToksAux f r1 isMod respT inHdr ((false, true, modNm) :: imps) opts decls
+            parseModuleToksAux f r1 isMod respT none inHdr ((false, true, modNm) :: imps) opts decls
           else
-            parseDeclToks f rest true false false isMod respT imps opts decls
+            parseDeclToks f rest true false false isMod respT (scopedRespT?.getD respT) imps opts decls
         | .ident kImp :: .ident modNm :: r1 =>
           if bytesEq kImp bImport then
-            parseModuleToksAux f r1 isMod respT inHdr ((false, false, modNm) :: imps) opts decls
+            parseModuleToksAux f r1 isMod respT none inHdr ((false, false, modNm) :: imps) opts decls
           else
-            parseDeclToks f rest true false false isMod respT imps opts decls
+            parseDeclToks f rest true false false isMod respT (scopedRespT?.getD respT) imps opts decls
         | _ =>
-          parseDeclToks f rest true false false isMod respT imps opts decls
+          parseDeclToks f rest true false false isMod respT (scopedRespT?.getD respT) imps opts decls
       else if bytesEq bs bUnsafe then
-        parseDeclToks f rest false true false isMod respT imps opts decls
+        parseDeclToks f rest false true false isMod respT (scopedRespT?.getD respT) imps opts decls
       else if bytesEq bs bPartial then
-        parseDeclToks f rest false false true isMod respT imps opts decls
+        parseDeclToks f rest false false true isMod respT (scopedRespT?.getD respT) imps opts decls
       else
-        parseDeclToks f ts false false false isMod respT imps opts decls
+        parseDeclToks f ts false false false isMod respT (scopedRespT?.getD respT) imps opts decls
     | _ => none
 where
   parseDeclToks (f : Nat) (ts : List CTok) (isPriv isUnsafe isPartial : Bool)
-      (isMod respT : Bool) (imps : List (Bool × Bool × List Nat))
+      (isMod respT declRespT : Bool) (imps : List (Bool × Bool × List Nat))
       (opts : List (List Nat × COptionVal)) (decls : List SDecl) : Option SModule :=
     match ts with
     | .ident kw :: .ident dName :: rest =>
@@ -1831,64 +2029,71 @@ where
         match parseBindersAux f rest [] with
         | none => none
         | some (binders, r1) =>
-          let (retTy?, r2) :=
+          let retParsed? : Option (Option STerm × List CTok) :=
             match r1 with
             | .sym [58] :: r1' =>
               match parseTermFuel f r1' with
-              | some (t, r1'') => (some t, r1'')
-              | none => (none, r1)
-            | _ => (none, r1)
-          match kind with
-          | .induct =>
-            match r2 with
-            | .ident kW :: r3 =>
-              if bytesEq kW bWhere then
-                match parseCtorsAux f r3 [] with
-                | some (ctors, r4) =>
-                  let d : SDecl := {
-                    kind, isPrivate := isPriv, isUnsafe, isPartial, name := dName,
-                    binders, retType? := retTy?, body? := none, ctors, fields := [], whereToks := []
-                  }
-                  parseModuleToksAux f r4 isMod respT false imps opts (d :: decls)
+              | some (t, r1'') => some (some t, r1'')
+              | none => none -- fail closed on malformed `: <type>`!
+            | _ => some (none, r1)
+          match retParsed? with
+          | none => none
+          | some (retTy?, r2) =>
+            match kind with
+            | .induct =>
+              match r2 with
+              | .ident kW :: r3 =>
+                if bytesEq kW bWhere then
+                  match parseCtorsAux f r3 [] with
+                  | some (ctors, r4) =>
+                    let d : SDecl := {
+                      kind, isPrivate := isPriv, isUnsafe, isPartial, respectTrans := declRespT,
+                      name := dName, binders, retType? := retTy?, body? := none,
+                      ctors, fields := [], whereToks := []
+                    }
+                    parseModuleToksAux f r4 isMod respT none false imps opts (d :: decls)
+                  | none => none
+                else none
+              | _ => none
+            | .struct | .cls =>
+              match r2 with
+              | .ident kW :: r3 =>
+                if bytesEq kW bWhere then
+                  match parseFieldsAux f r3 [] with
+                  | some (fields, r4) =>
+                    let d : SDecl := {
+                      kind, isPrivate := isPriv, isUnsafe, isPartial, respectTrans := declRespT,
+                      name := dName, binders, retType? := retTy?, body? := none,
+                      ctors := [], fields, whereToks := []
+                    }
+                    parseModuleToksAux f r4 isMod respT none false imps opts (d :: decls)
+                  | none => none
+                else none
+              | _ => none
+            | .axio =>
+              let d : SDecl := {
+                kind, isPrivate := isPriv, isUnsafe, isPartial, respectTrans := declRespT,
+                name := dName, binders, retType? := retTy?, body? := none,
+                ctors := [], fields := [], whereToks := []
+              }
+              parseModuleToksAux f r2 isMod respT none false imps opts (d :: decls)
+            | _ =>
+              match r2 with
+              | .sym [58, 61] :: r3 => -- ':='
+                match parseTermFuel f r3 with
                 | none => none
-              else none
-            | _ => none
-          | .struct | .cls =>
-            match r2 with
-            | .ident kW :: r3 =>
-              if bytesEq kW bWhere then
-                match parseFieldsAux f r3 [] with
-                | some (fields, r4) =>
+                | some (body, r4) =>
+                  let (wToks, r5) := match r4 with
+                    | .ident kW :: r4' =>
+                      if bytesEq kW bWhere then takeWhereToks f r4' [] else ([], r4)
+                    | _ => ([], r4)
                   let d : SDecl := {
-                    kind, isPrivate := isPriv, isUnsafe, isPartial, name := dName,
-                    binders, retType? := retTy?, body? := none, ctors := [], fields, whereToks := []
+                    kind, isPrivate := isPriv, isUnsafe, isPartial, respectTrans := declRespT,
+                    name := dName, binders, retType? := retTy?, body? := some body,
+                    ctors := [], fields := [], whereToks := wToks
                   }
-                  parseModuleToksAux f r4 isMod respT false imps opts (d :: decls)
-                | none => none
-              else none
-            | _ => none
-          | .axio =>
-            let d : SDecl := {
-              kind, isPrivate := isPriv, isUnsafe, isPartial, name := dName,
-              binders, retType? := retTy?, body? := none, ctors := [], fields := [], whereToks := []
-            }
-            parseModuleToksAux f r2 isMod respT false imps opts (d :: decls)
-          | _ =>
-            match r2 with
-            | .sym [58, 61] :: r3 => -- ':='
-              match parseTermFuel f r3 with
-              | none => none
-              | some (body, r4) =>
-                let (wToks, r5) := match r4 with
-                  | .ident kW :: r4' =>
-                    if bytesEq kW bWhere then takeWhereToks f r4' [] else ([], r4)
-                  | _ => ([], r4)
-                let d : SDecl := {
-                  kind, isPrivate := isPriv, isUnsafe, isPartial, name := dName,
-                  binders, retType? := retTy?, body? := some body, ctors := [], fields := [], whereToks := wToks
-                }
-                parseModuleToksAux f r5 isMod respT false imps opts (d :: decls)
-            | _ => none
+                  parseModuleToksAux f r5 isMod respT none false imps opts (d :: decls)
+              | _ => none
     | _ => none
 
 /-- Scan ALL tokens anywhere in the module for `set_option` (blocking options hidden inside tactics/`where`!). -/
@@ -1906,11 +2111,39 @@ def scanAllTokensSetOptions : List CTok → Bool
   | _ :: rest => scanAllTokensSetOptions rest
 
 def parseCircuitModule (srcBytes : List Nat) : Option SModule :=
-  match lexSourceBytes srcBytes with
+  if !checkNoBannedAutoImplicitRawBytes srcBytes then none
+  else match lexSourceBytes srcBytes with
   | none => none
   | some toks =>
     if !scanAllTokensSetOptions toks then none
-    else parseModuleToksAux (toks.length + 16) toks false true true [] [] []
+    else parseModuleToksAux (toks.length + 16) toks false true none true [] [] []
+
+/-- Domain tag `"ix/elab/stx/v2\x00\x00"` (16 bytes) for `parseOnly` AST commitment. -/
+def domStxV2 : List Nat := [105, 120, 47, 101, 108, 97, 98, 47, 115, 116, 120, 47, 118, 50, 0, 0]
+
+def encodeSDeclKindByte : SDeclKind → UInt8
+  | .defn => 0 | .abbrev => 1 | .thm => 2 | .opaq => 3 | .axio => 4
+  | .induct => 5 | .struct => 6 | .cls => 7 | .inst => 8
+
+def encodeSDeclHeaderCanon (d : SDecl) : ByteArray :=
+  let b0 := ByteArray.empty.push (encodeSDeclKindByte d.kind)
+  let b1 := b0.push (if d.isPrivate then 1 else 0)
+  let b2 := b1.push (if d.respectTrans then 1 else 0)
+  let b3 := pushLenBytesLE b2 (listNatToByteArray d.name)
+  let b4 := pushU64LEBytes b3 d.binders.length
+  let b5 := pushU64LEBytes b4 d.ctors.length
+  pushU64LEBytes b5 d.fields.length
+
+def encodeSModuleCanonAux : List SDecl → ByteArray → ByteArray
+  | [], acc => acc
+  | d :: rest, acc => encodeSModuleCanonAux rest (baAppend acc (encodeSDeclHeaderCanon d))
+
+/-- Deterministic canonical `B2M16` commitment over a parsed `SModule` AST (for `kind = 0`). -/
+def computeParsedModuleAddr (m : SModule) : ByteArray :=
+  let hdr := (ByteArray.empty.push (if m.isModuleFile then 1 else 0)).push
+    (if m.respectTrans then 1 else 0)
+  let b1 := pushU64LEBytes (pushU64LEBytes hdr m.options.length) m.decls.length
+  hashDomainBytes domStxV2 (encodeSModuleCanonAux m.decls b1)
 
 /-! ## Section 8: `MetaCore` v2 Engine (`cWhnfV2`, `cInferTypeV2`, `cIsDefEqV2`) + `SimpV2` -/
 
@@ -2017,6 +2250,12 @@ def cEnvFind? (env : CEnv) (nm : CName) : Option CConstEntry :=
 def cEnvAdd (env : CEnv) (e : CConstEntry) : CEnv :=
   { env with consts := env.consts.push e }
 
+/-- Fail-closed constant insertion rejecting any duplicate / shadowing constant name! -/
+def cEnvAdd? (env : CEnv) (e : CConstEntry) : Option CEnv :=
+  match cEnvFind? env e.name with
+  | some _ => none
+  | none => some { env with consts := env.consts.push e }
+
 def cEnvFindStructAux (ss : Array CStructMeta) (nm : CName) : Nat → Option CStructMeta
   | 0 => none
   | k + 1 =>
@@ -2027,6 +2266,12 @@ def cEnvFindStructAux (ss : Array CStructMeta) (nm : CName) : Nat → Option CSt
 
 def cEnvFindStruct? (env : CEnv) (nm : CName) : Option CStructMeta :=
   cEnvFindStructAux env.structs nm env.structs.size
+
+/-- Fail-closed struct metadata insertion rejecting duplicate struct names! -/
+def cEnvAddStruct? (env : CEnv) (sm : CStructMeta) : Option CEnv :=
+  match cEnvFindStruct? env sm.structNm with
+  | some _ => none
+  | none => some { env with structs := env.structs.push sm }
 
 /-- Local context entry `(fvarId, name, type, value?)`. -/
 structure CLocalDecl where
@@ -2050,11 +2295,13 @@ structure CMetaConfig where
   respectTransparency : Bool := true
   deriving Inhabited
 
+/-- Transparency gate honoring `cfg.transparency` and `cfg.respectTransparency`
+    (never unfolds `.thm`, `.opaq`, `.axio`, `.induct`, `.ctor`, or `.recr`!). -/
 def canUnfoldConst (cfg : CMetaConfig) (c : CConstEntry) : Bool :=
   match c.kind with
   | .defn isRed _ =>
     if Nat.beq cfg.transparency 0 then false
-    else if Nat.beq cfg.transparency 1 then isRed
+    else if Nat.beq cfg.transparency 1 then isRed || !cfg.respectTransparency
     else true
   | _ => false
 
@@ -2075,8 +2322,31 @@ def evalNatExpr? : CExpr → Option Nat
     else none
   | _ => none
 
+def cSubstLevelParamLookup (nm : CName) : List CName → List CLevel → CLevel
+  | p :: ps, u :: us => if cNameEq p nm then u else cSubstLevelParamLookup nm ps us
+  | _, _ => .param nm
+
+def cSubstLevel (ps : List CName) (us : List CLevel) : CLevel → CLevel
+  | .zero => .zero
+  | .succ a => .succ (cSubstLevel ps us a)
+  | .max a b => .max (cSubstLevel ps us a) (cSubstLevel ps us b)
+  | .imax a b => .imax (cSubstLevel ps us a) (cSubstLevel ps us b)
+  | .param nm => cSubstLevelParamLookup nm ps us
+
+def cSubstLevelExpr (ps : List CName) (us : List CLevel) : CExpr → CExpr
+  | .sort u => .sort (cSubstLevel ps us u)
+  | .const nm ls => .const nm (ls.map (cSubstLevel ps us))
+  | .app f a => .app (cSubstLevelExpr ps us f) (cSubstLevelExpr ps us a)
+  | .lam n bi t b => .lam n bi (cSubstLevelExpr ps us t) (cSubstLevelExpr ps us b)
+  | .forallE n bi t b => .forallE n bi (cSubstLevelExpr ps us t) (cSubstLevelExpr ps us b)
+  | .letE n nd t v b =>
+    .letE n nd (cSubstLevelExpr ps us t) (cSubstLevelExpr ps us v) (cSubstLevelExpr ps us b)
+  | .proj s i e => .proj s i (cSubstLevelExpr ps us e)
+  | e => e
+
 /-- `MetaCore` v2 weak-head normal form (`cWhnfV2`):
-    β, ζ, ζ-δ (local let), δ (transparency-gated), structure `.proj`, and `Nat.add` reduction! -/
+    β, ζ, ζ-δ (local let), δ (transparency-gated + level-instantiated),
+    structure `.proj`, and `Nat.add` reduction! -/
 def cWhnfV2 (env : CEnv) (lctx : List CLocalDecl) (cfg : CMetaConfig) : Nat → CExpr → CExpr
   | 0, e => e
   | f + 1, e =>
@@ -2106,8 +2376,8 @@ def cWhnfV2 (env : CEnv) (lctx : List CLocalDecl) (cfg : CMetaConfig) : Nat → 
       match hdW, args with
       | .lam _ _ _ body, a :: rest =>
         cWhnfV2 env lctx cfg f (cMkAppList (cInstantiate1 body a) rest)
-      | .const nm _, [a, b] =>
-        if cNameEq nm (mkCStr2 bNat bAdd) then
+      | .const nm us, [a, b] =>
+        if cNameEq nm (mkCStr2 bNat bAdd) && us.isEmpty then
           let aW := cWhnfV2 env lctx cfg f a
           let bW := cWhnfV2 env lctx cfg f b
           match evalNatExpr? aW, evalNatExpr? bW with
@@ -2122,56 +2392,86 @@ def cWhnfV2 (env : CEnv) (lctx : List CLocalDecl) (cfg : CMetaConfig) : Nat → 
         else
           match cEnvFind? env nm with
           | some ce =>
-            if canUnfoldConst cfg ce then
+            if canUnfoldConst cfg ce && Nat.beq us.length ce.levelParams.length then
               match ce.value? with
-              | some v => cWhnfV2 env lctx cfg f (cMkAppList v args)
+              | some v => cWhnfV2 env lctx cfg f (cMkAppList (cSubstLevelExpr ce.levelParams us v) args)
               | none => cMkAppList hdW args
             else cMkAppList hdW args
           | none => cMkAppList hdW args
-      | .const nm _, _ =>
+      | .const nm us, _ =>
         match cEnvFind? env nm with
         | some ce =>
-          if canUnfoldConst cfg ce then
+          if canUnfoldConst cfg ce && Nat.beq us.length ce.levelParams.length then
             match ce.value? with
-            | some v => cWhnfV2 env lctx cfg f (cMkAppList v args)
+            | some v => cWhnfV2 env lctx cfg f (cMkAppList (cSubstLevelExpr ce.levelParams us v) args)
             | none => cMkAppList hdW args
           else cMkAppList hdW args
         | none => cMkAppList hdW args
       | _, _ => cMkAppList hdW args
-    | .const nm _ =>
+    | .const nm us =>
       match cEnvFind? env nm with
       | some ce =>
-        if canUnfoldConst cfg ce then
+        if canUnfoldConst cfg ce && Nat.beq us.length ce.levelParams.length then
           match ce.value? with
-          | some v => cWhnfV2 env lctx cfg f v
+          | some v => cWhnfV2 env lctx cfg f (cSubstLevelExpr ce.levelParams us v)
           | none => e
         else e
       | none => e
     | _ => e
 
-def cSubstLevelParamLookup (nm : CName) : List CName → List CLevel → CLevel
-  | p :: ps, u :: us => if cNameEq p nm then u else cSubstLevelParamLookup nm ps us
-  | _, _ => .param nm
+/-- Abstract a stack of free-variable IDs `[fv_0, fv_1, ...]` (innermost first) into
+    `.bvar depth`, `.bvar (depth + 1)`, ... -/
+def cAbstractFVarStack (depth : Nat) : List Nat → CExpr → CExpr
+  | [], e => e
+  | fv :: rest, e => cAbstractFVarStack (depth + 1) rest (cAbstractFVarAt fv depth e)
 
-def cSubstLevel (ps : List CName) (us : List CLevel) : CLevel → CLevel
-  | .zero => .zero
-  | .succ a => .succ (cSubstLevel ps us a)
-  | .max a b => .max (cSubstLevel ps us a) (cSubstLevel ps us b)
-  | .imax a b => .imax (cSubstLevel ps us a) (cSubstLevel ps us b)
-  | .param nm => cSubstLevelParamLookup nm ps us
+/-- Instantiate a list of closed arguments `[a_0, a_1, ...]` (innermost `.bvar 0` first). -/
+def cInstantiateRevList : List CExpr → CExpr → CExpr
+  | [], e => e
+  | a :: rest, e => cInstantiateRevList rest (cInstantiate1 e a)
 
-def cSubstLevelExpr (ps : List CName) (us : List CLevel) : CExpr → CExpr
-  | .sort u => .sort (cSubstLevel ps us u)
-  | .const nm ls => .const nm (ls.map (cSubstLevel ps us))
-  | .app f a => .app (cSubstLevelExpr ps us f) (cSubstLevelExpr ps us a)
-  | .lam n bi t b => .lam n bi (cSubstLevelExpr ps us t) (cSubstLevelExpr ps us b)
-  | .forallE n bi t b => .forallE n bi (cSubstLevelExpr ps us t) (cSubstLevelExpr ps us b)
-  | .letE n nd t v b =>
-    .letE n nd (cSubstLevelExpr ps us t) (cSubstLevelExpr ps us v) (cSubstLevelExpr ps us b)
-  | .proj s i e => .proj s i (cSubstLevelExpr ps us e)
-  | e => e
+/-- Build `[.proj sNm (idx-1) s, ..., .proj sNm 0 s]` (innermost field first). -/
+def mkPriorProjsRevAux (sNm : CName) (s : CExpr) : Nat → Nat → List CExpr → List CExpr
+  | 0, _, acc => acc
+  | r + 1, i, acc => mkPriorProjsRevAux sNm s r (i + 1) (.proj sNm i s :: acc)
 
-/-- `MetaCore` v2 type inference (`cInferTypeV2`). -/
+/-- Helper computing the exact instantiated field type of `.proj sNm idx s` from `s`'s inferred type `sTy`. -/
+def cProjFieldType (env : CEnv) (lctx : List CLocalDecl) (cfg : CMetaConfig) (f : Nat)
+    (sNm : CName) (idx : Nat) (s sTy : CExpr) : Option CExpr :=
+  match cEnvFindStruct? env sNm with
+  | none => none
+  | some sm =>
+    match listGetOpt sm.fields idx with
+    | none => none
+    | some (_, fieldTy) =>
+      match cAppSpine (cWhnfV2 env lctx cfg f sTy) with
+      | (.const hdNm us, args) =>
+        if !cNameEq hdNm sm.structNm || !Nat.beq args.length sm.numParams then none
+        else match cEnvFind? env sm.structNm with
+        | none => none
+        | some indCe =>
+          if !Nat.beq us.length indCe.levelParams.length then none
+          else
+            let fieldTyLvl := cSubstLevelExpr indCe.levelParams us fieldTy
+            let priorRev := mkPriorProjsRevAux sNm s idx 0 []
+            let instTy := cInstantiateRevList (priorRev ++ args.reverse) fieldTyLvl
+            if cHasLooseBVars instTy then none else some instTy
+      | _ => none
+
+-- Mutually recursive fail-closed `MetaCore` v2 kernel typechecker (`cInferTypeV2`),
+-- strict `Prop` sort verifier (`cIsPropTypeV2`), and definitional equality (`cIsDefEqV2`),
+-- structurally decreasing on `Nat` fuel (ZERO `WellFounded.fix`, ZERO hardcoded `nextFv`!).
+mutual
+/-- Fail-closed `MetaCore` v2 typechecker verifying EVERY constructor:
+    - `.const`: exact level-param arity match + level substitution.
+    - `.app`: infers `fnTy`, checks `fnTy` WHNFs to `.forallE _ _ dom body`, infers `argTy`,
+      AND enforces `cIsDefEqV2 ... argTy dom`!
+    - `.lam`: enforces `ty : Sort u` and infers body type under extended `lctx`.
+    - `.forallE`: enforces `ty : Sort u1` and `body : Sort u2`.
+    - `.letE`: enforces `ty : Sort u`, infers `valTy`, enforces `cIsDefEqV2 ... valTy ty`,
+      and infers body type under let-extended `lctx`.
+    - `.proj`: infers `sTy`, confirms `s` has struct type `sNm` with exact `numParams`,
+      checks level arity, and substitutes params + prior fields into the field type! -/
 def cInferTypeV2 (env : CEnv) (lctx : List CLocalDecl) (cfg : CMetaConfig) (nextFv : Nat) :
     Nat → CExpr → Option CExpr
   | 0, _ => none
@@ -2180,21 +2480,42 @@ def cInferTypeV2 (env : CEnv) (lctx : List CLocalDecl) (cfg : CMetaConfig) (next
     | .bvar _ => none
     | .fvar id => (lctxFindById? id lctx).map (·.type)
     | .sort u => some (.sort (.succ u))
-    | .natLit _ => some (.const (mkCSimple bNat) [])
-    | .const nm us => (cEnvFind? env nm).map (fun ce => cSubstLevelExpr ce.levelParams us ce.type)
+    | .natLit _ =>
+      match cEnvFind? env (mkCSimple bNat) with
+      | some _ => some (.const (mkCSimple bNat) [])
+      | none => none
+    | .const nm us =>
+      match cEnvFind? env nm with
+      | none => none
+      | some ce =>
+        if Nat.beq us.length ce.levelParams.length then
+          some (cSubstLevelExpr ce.levelParams us ce.type)
+        else none
     | .app fn arg =>
       match cInferTypeV2 env lctx cfg nextFv f fn with
       | none => none
       | some fnTy =>
         match cWhnfV2 env lctx cfg f fnTy with
-        | .forallE _ _ _ body => some (cInstantiate1 body arg)
+        | .forallE _ _ dom body =>
+          match cInferTypeV2 env lctx cfg nextFv f arg with
+          | none => none
+          | some argTy =>
+            if cIsDefEqV2 env lctx cfg nextFv f argTy dom then
+              some (cInstantiate1 body arg)
+            else none
         | _ => none
     | .lam nm bi ty body =>
-      let fv : CLocalDecl := { fvarId := nextFv, name := [], type := ty }
-      let bodyInst := cInstantiate1 body (.fvar nextFv)
-      match cInferTypeV2 env (fv :: lctx) cfg (nextFv + 1) f bodyInst with
-      | some bodyTy => some (.forallE nm bi ty (cAbstractFVar nextFv bodyTy))
+      match cInferTypeV2 env lctx cfg nextFv f ty with
       | none => none
+      | some tySort =>
+        match cWhnfV2 env lctx cfg f tySort with
+        | .sort _ =>
+          let fv : CLocalDecl := { fvarId := nextFv, name := [], type := ty }
+          let bodyInst := cInstantiate1 body (.fvar nextFv)
+          match cInferTypeV2 env (fv :: lctx) cfg (nextFv + 1) f bodyInst with
+          | some bodyTy => some (.forallE nm bi ty (cAbstractFVar nextFv bodyTy))
+          | none => none
+        | _ => none
     | .forallE _ _ ty body =>
       match cInferTypeV2 env lctx cfg nextFv f ty with
       | none => none
@@ -2211,30 +2532,44 @@ def cInferTypeV2 (env : CEnv) (lctx : List CLocalDecl) (cfg : CMetaConfig) (next
             | _ => none
         | _ => none
     | .letE _ _ ty val body =>
-      let fv : CLocalDecl := { fvarId := nextFv, name := [], type := ty, val? := some val }
-      let bodyInst := cInstantiate1 body (.fvar nextFv)
-      match cInferTypeV2 env (fv :: lctx) cfg (nextFv + 1) f bodyInst with
-      | some bodyTy => some (cInstantiate1 (cAbstractFVar nextFv bodyTy) val)
+      match cInferTypeV2 env lctx cfg nextFv f ty with
       | none => none
-    | .proj sNm idx _ =>
-      match cEnvFindStruct? env sNm with
-      | some sm => (listGetOpt sm.fields idx).map (·.2)
+      | some tySort =>
+        match cWhnfV2 env lctx cfg f tySort with
+        | .sort _ =>
+          match cInferTypeV2 env lctx cfg nextFv f val with
+          | none => none
+          | some valTy =>
+            if !cIsDefEqV2 env lctx cfg nextFv f valTy ty then none
+            else
+              let fv : CLocalDecl := { fvarId := nextFv, name := [], type := ty, val? := some val }
+              let bodyInst := cInstantiate1 body (.fvar nextFv)
+              match cInferTypeV2 env (fv :: lctx) cfg (nextFv + 1) f bodyInst with
+              | some bodyTy => some (cInstantiate1 (cAbstractFVar nextFv bodyTy) val)
+              | none => none
+        | _ => none
+    | .proj sNm idx s =>
+      match cInferTypeV2 env lctx cfg nextFv f s with
       | none => none
+      | some sTy => cProjFieldType env lctx cfg f sNm idx s sTy
 
-/-- Strict `Prop` sort verification (`Γ ⊢ ty : Sort 0`), used by Tier-1 `proofWitness?` gate! -/
-def cIsPropTypeV2 (env : CEnv) (lctx : List CLocalDecl) (cfg : CMetaConfig) (ty : CExpr) : Bool :=
-  match cInferTypeV2 env lctx cfg 1000 48 ty with
-  | none => false
-  | some s =>
-    match cWhnfV2 env lctx cfg 32 s with
-    | .sort u =>
-      match cLevelNorm 16 u with
-      | .zero => true
+/-- Strict `Prop` sort verification (`Γ ⊢ ty : Sort 0`), threading `nextFv` and fuel `f`. -/
+def cIsPropTypeV2 (env : CEnv) (lctx : List CLocalDecl) (cfg : CMetaConfig) (nextFv : Nat) :
+    Nat → CExpr → Bool
+  | 0, _ => false
+  | f + 1, ty =>
+    match cInferTypeV2 env lctx cfg nextFv f ty with
+    | none => false
+    | some s =>
+      match cWhnfV2 env lctx cfg f s with
+      | .sort u =>
+        match cLevelNorm 16 u with
+        | .zero => true
+        | _ => false
       | _ => false
-    | _ => false
 
-/-- `MetaCore` v2 definitional equality (`cIsDefEqV2`) with lazy height-ordered δ-unfolding,
-    `Nat` literal equivalence, proof irrelevance (`Prop`), and binder α-equivalence! -/
+/-- `MetaCore` v2 definitional equality (`cIsDefEqV2`) with transparency-gated δ-unfolding,
+    `Nat` literal equivalence, proof irrelevance (`Prop`), and binder α-equivalence. -/
 def cIsDefEqV2 (env : CEnv) (lctx : List CLocalDecl) (cfg : CMetaConfig) (nextFv : Nat) :
     Nat → CExpr → CExpr → Bool
   | 0, _, _ => false
@@ -2265,13 +2600,14 @@ def cIsDefEqV2 (env : CEnv) (lctx : List CLocalDecl) (cfg : CMetaConfig) (nextFv
           | .proj s1 i1 e1, .proj s2 i2 e2 =>
             cNameEq s1 s2 && Nat.beq i1 i2 && cIsDefEqV2 env lctx cfg nextFv f e1 e2
           | _, _ =>
-            -- Proof irrelevance: two terms of the same `Prop` type are defeq!
+            -- Proof irrelevance: two well-typed terms of the same `Prop` type are defeq!
             match cInferTypeV2 env lctx cfg nextFv f a, cInferTypeV2 env lctx cfg nextFv f b with
             | some ta, some tb =>
-              cIsPropTypeV2 env lctx cfg ta && cIsDefEqV2 env lctx cfg nextFv f ta tb
+              cIsPropTypeV2 env lctx cfg nextFv f ta && cIsDefEqV2 env lctx cfg nextFv f ta tb
             | _, _ => false
+end
 
-/-! ### Cycle-Free Proof-Producing `SimpV2` (`cSimpV2`) -/
+/-! ### Cycle-Free Proof-Producing `SimpV2` (`cSimpV2`, Fail-Closed — ZERO `Nat` Fallback!) -/
 
 structure CSimpRule where
   lhs   : CExpr
@@ -2311,110 +2647,227 @@ def trySimpRules (e : CExpr) (visited : List CExpr) : List CSimpRule → Option 
       else some { expr := r.rhs, proof? := some r.proof }
     else trySimpRules e visited rest
 
-def inferSortLvl (env : CEnv) (lctx : List CLocalDecl) (cfg : CMetaConfig) (ty : CExpr) : CLevel :=
-  match cInferTypeV2 env lctx cfg 2000 24 ty with
+/-- Fail-closed sort-level inference (`Γ ⊢ ty : Sort u`, threading `nextFv`, ZERO fallback!). -/
+def inferSortLvl? (env : CEnv) (lctx : List CLocalDecl) (cfg : CMetaConfig) (nextFv : Nat)
+    (ty : CExpr) : Option CLevel :=
+  match cInferTypeV2 env lctx cfg nextFv 32 ty with
   | some s =>
-    match cWhnfV2 env lctx cfg 16 s with
-    | .sort u => cLevelNorm 16 u
-    | _ => .succ .zero
-  | none => .succ .zero
+    match cWhnfV2 env lctx cfg 24 s with
+    | .sort u => some (cLevelNorm 16 u)
+    | _ => none
+  | none => none
 
-def combineSimpProof (env : CEnv) (lctx : List CLocalDecl) (cfg : CMetaConfig)
-    (e0 : CExpr) (r1 r2 : CSimpRes) : CSimpRes :=
+/-- Fail-closed transitivity proof combinator for `SimpV2` (ZERO `.getD Nat` fallback!). -/
+def combineSimpProof? (env : CEnv) (lctx : List CLocalDecl) (cfg : CMetaConfig) (nextFv : Nat)
+    (e0 : CExpr) (r1 r2 : CSimpRes) : Option CSimpRes :=
   match r1.proof?, r2.proof? with
-  | none, none => { expr := r2.expr, proof? := none }
-  | some p1, none => { expr := r2.expr, proof? := some p1 }
-  | none, some p2 => { expr := r2.expr, proof? := some p2 }
+  | none, none => some { expr := r2.expr, proof? := none }
+  | some p1, none => some { expr := r2.expr, proof? := some p1 }
+  | none, some p2 => some { expr := r2.expr, proof? := some p2 }
   | some p1, some p2 =>
-    let ty := (cInferTypeV2 env lctx cfg 2000 24 e0).getD (.const (mkCSimple bNat) [])
-    let u := inferSortLvl env lctx cfg ty
-    { expr := r2.expr, proof? := some (mkEqTransExpr u ty e0 r1.expr r2.expr p1 p2) }
+    match cInferTypeV2 env lctx cfg nextFv 32 e0 with
+    | none => none
+    | some ty =>
+      match inferSortLvl? env lctx cfg nextFv ty with
+      | none => none
+      | some u =>
+        some { expr := r2.expr, proof? := some (mkEqTransExpr u ty e0 r1.expr r2.expr p1 p2) }
 
-/-- Cycle-free proof-producing `SimpV2` engine:
+/-- Cycle-free fail-closed proof-producing `SimpV2` engine:
     1. β/ζ/proj/Nat reduction step (with cycle-guard visited list).
     2. Pre-order rewrite rules gated by `visited` + permutative `cExprCmp`.
-    3. Proof-producing congruence closure (`congrFun` / `congrArg`).
+    3. Fail-closed proof-producing congruence closure (`congrFun` / `congrArg`, ZERO `Nat` fallback).
     4. Post-order rewrite rules + fixpoint continuation. -/
-def cSimpV2 (env : CEnv) (lctx : List CLocalDecl) (cfg : CMetaConfig) (rules : List CSimpRule) :
-    Nat → List CExpr → CExpr → CSimpRes
-  | 0, _, e => { expr := e, proof? := none }
+def cSimpV2 (env : CEnv) (lctx : List CLocalDecl) (cfg : CMetaConfig) (rules : List CSimpRule)
+    (nextFv : Nat) : Nat → List CExpr → CExpr → Option CSimpRes
+  | 0, _, e => some { expr := e, proof? := none }
   | f + 1, visited, e =>
     let visited' := e :: visited
     -- Phase 1: Definitional reduction (β/ζ/proj/ground)
     let eW := cWhnfV2 env lctx cfg 16 e
     if !cExprEq eW e && !cExprInList eW visited' then
-      cSimpV2 env lctx cfg rules f visited' eW
+      cSimpV2 env lctx cfg rules nextFv f visited' eW
     else
       -- Phase 2: Pre-order rewrite
       match trySimpRules e visited' rules with
       | some r1 =>
-        let r2 := cSimpV2 env lctx cfg rules f visited' r1.expr
-        combineSimpProof env lctx cfg e r1 r2
+        match cSimpV2 env lctx cfg rules nextFv f visited' r1.expr with
+        | none => none
+        | some r2 => combineSimpProof? env lctx cfg nextFv e r1 r2
       | none =>
-        -- Phase 3: Congruence closure on `.app fn arg`
-        let rSub : CSimpRes :=
+        -- Phase 3: Fail-closed congruence closure on `.app fn arg`
+        let rSub? : Option CSimpRes :=
           match e with
           | .app fn arg =>
-            let rF := cSimpV2 env lctx cfg rules f [] fn
-            let rA := cSimpV2 env lctx cfg rules f [] arg
-            match rF.proof?, rA.proof? with
-            | none, none => { expr := e, proof? := none }
-            | some pfF, none =>
-              let α := (cInferTypeV2 env lctx cfg 2000 24 arg).getD (.const (mkCSimple bNat) [])
-              let β := (cInferTypeV2 env lctx cfg 2000 24 e).getD (.const (mkCSimple bNat) [])
-              let u := inferSortLvl env lctx cfg α
-              let v := inferSortLvl env lctx cfg β
-              { expr := .app rF.expr arg
-                proof? := some (mkCongrFunExpr u v α β fn rF.expr pfF arg) }
-            | none, some pfA =>
-              let α := (cInferTypeV2 env lctx cfg 2000 24 arg).getD (.const (mkCSimple bNat) [])
-              let β := (cInferTypeV2 env lctx cfg 2000 24 e).getD (.const (mkCSimple bNat) [])
-              let u := inferSortLvl env lctx cfg α
-              let v := inferSortLvl env lctx cfg β
-              { expr := .app fn rA.expr
-                proof? := some (mkCongrArgExpr u v α β arg rA.expr fn pfA) }
-            | some pfF, some pfA =>
-              let α := (cInferTypeV2 env lctx cfg 2000 24 arg).getD (.const (mkCSimple bNat) [])
-              let β := (cInferTypeV2 env lctx cfg 2000 24 e).getD (.const (mkCSimple bNat) [])
-              let u := inferSortLvl env lctx cfg α
-              let v := inferSortLvl env lctx cfg β
-              let p1 := mkCongrFunExpr u v α β fn rF.expr pfF arg
-              let p2 := mkCongrArgExpr u v α β arg rA.expr rF.expr pfA
-              { expr := .app rF.expr rA.expr
-                proof? := some (mkEqTransExpr v β e (.app rF.expr arg) (.app rF.expr rA.expr) p1 p2) }
-          | _ => { expr := e, proof? := none }
-        -- Phase 4: Post-order rewrite
-        let visPost := if cExprEq rSub.expr e then visited' else rSub.expr :: visited'
-        match trySimpRules rSub.expr visPost rules with
-        | none => rSub
-        | some rPost =>
-          let r12 := combineSimpProof env lctx cfg e rSub rPost
-          let rCont := cSimpV2 env lctx cfg rules f visPost r12.expr
-          combineSimpProof env lctx cfg e r12 rCont
+            match cSimpV2 env lctx cfg rules nextFv f [] fn,
+                  cSimpV2 env lctx cfg rules nextFv f [] arg with
+            | some rF, some rA =>
+              match rF.proof?, rA.proof? with
+              | none, none => some { expr := e, proof? := none }
+              | some pfF, none =>
+                match cInferTypeV2 env lctx cfg nextFv 32 arg,
+                      cInferTypeV2 env lctx cfg nextFv 32 e with
+                | some α, some β =>
+                  match inferSortLvl? env lctx cfg nextFv α,
+                        inferSortLvl? env lctx cfg nextFv β with
+                  | some u, some v =>
+                    some { expr := .app rF.expr arg
+                           proof? := some (mkCongrFunExpr u v α β fn rF.expr pfF arg) }
+                  | _, _ => none
+                | _, _ => none
+              | none, some pfA =>
+                match cInferTypeV2 env lctx cfg nextFv 32 arg,
+                      cInferTypeV2 env lctx cfg nextFv 32 e with
+                | some α, some β =>
+                  match inferSortLvl? env lctx cfg nextFv α,
+                        inferSortLvl? env lctx cfg nextFv β with
+                  | some u, some v =>
+                    some { expr := .app fn rA.expr
+                           proof? := some (mkCongrArgExpr u v α β arg rA.expr fn pfA) }
+                  | _, _ => none
+                | _, _ => none
+              | some pfF, some pfA =>
+                match cInferTypeV2 env lctx cfg nextFv 32 arg,
+                      cInferTypeV2 env lctx cfg nextFv 32 e with
+                | some α, some β =>
+                  match inferSortLvl? env lctx cfg nextFv α,
+                        inferSortLvl? env lctx cfg nextFv β with
+                  | some u, some v =>
+                    let p1 := mkCongrFunExpr u v α β fn rF.expr pfF arg
+                    let p2 := mkCongrArgExpr u v α β arg rA.expr rF.expr pfA
+                    some { expr := .app rF.expr rA.expr
+                           proof? := some (mkEqTransExpr v β e (.app rF.expr arg) (.app rF.expr rA.expr) p1 p2) }
+                  | _, _ => none
+                | _, _ => none
+            | _, _ => none
+          | _ => some { expr := e, proof? := none }
+        match rSub? with
+        | none => none
+        | some rSub =>
+          -- Phase 4: Post-order rewrite
+          let visPost := if cExprEq rSub.expr e then visited' else rSub.expr :: visited'
+          match trySimpRules rSub.expr visPost rules with
+          | none => some rSub
+          | some rPost =>
+            match combineSimpProof? env lctx cfg nextFv e rSub rPost with
+            | none => none
+            | some r12 =>
+              match cSimpV2 env lctx cfg rules nextFv f visPost r12.expr with
+              | none => none
+              | some rCont => combineSimpProof? env lctx cfg nextFv e r12 rCont
 
 /-! ## Section 9: Core Prelude, Surface Elaborator (`Tier-1` + `MetaCore` v2 Tactics) & `MetaIr` -/
+
+/-- Exact trusted prelude `.axio` entries shared between `seedCircuitPrelude` and `isPreludeAxiomEntry`. -/
+def preludeNatAddEntry : CConstEntry :=
+  let cNat := CExpr.const (mkCSimple bNat) []
+  let nUnder := mkCSimple [95]
+  { name := mkCStr2 bNat bAdd, kind := .axio, isPrivate := false, levelParams := [],
+    type := .forallE nUnder 0 cNat (.forallE nUnder 0 cNat cNat), value? := none }
+
+def preludeEqEntry : CConstEntry :=
+  let cProp := CExpr.sort .zero
+  let uN := mkCSimple [117]
+  let sU := CExpr.sort (CLevel.param uN)
+  { name := mkCSimple bEq, kind := .axio, isPrivate := false, levelParams := [uN],
+    type := .forallE (mkCSimple [97]) 1 sU
+      (.forallE (mkCSimple [120]) 0 (.bvar 0) (.forallE (mkCSimple [121]) 0 (.bvar 1) cProp)),
+    value? := none }
+
+def preludeEqReflEntry : CConstEntry :=
+  let uN := mkCSimple [117]
+  let uP := CLevel.param uN
+  let sU := CExpr.sort uP
+  { name := mkCStr2 bEq bRefl, kind := .axio, isPrivate := false, levelParams := [uN],
+    type := .forallE (mkCSimple [97]) 1 sU
+      (.forallE (mkCSimple [120]) 0 (.bvar 0) (mkEqExpr uP (.bvar 1) (.bvar 0) (.bvar 0))),
+    value? := none }
+
+def preludeEqSymmEntry : CConstEntry :=
+  let uN := mkCSimple [117]
+  let uP := CLevel.param uN
+  let sU := CExpr.sort uP
+  { name := mkCStr2 bEq bSymm, kind := .axio, isPrivate := false, levelParams := [uN],
+    type := .forallE (mkCSimple [97]) 1 sU (.forallE (mkCSimple [120]) 1 (.bvar 0)
+      (.forallE (mkCSimple [121]) 1 (.bvar 1)
+        (.forallE (mkCSimple [104]) 0 (mkEqExpr uP (.bvar 2) (.bvar 1) (.bvar 0))
+          (mkEqExpr uP (.bvar 3) (.bvar 1) (.bvar 2))))),
+    value? := none }
+
+def preludeEqTransEntry : CConstEntry :=
+  let uN := mkCSimple [117]
+  let uP := CLevel.param uN
+  let sU := CExpr.sort uP
+  { name := mkCStr2 bEq bTrans, kind := .axio, isPrivate := false, levelParams := [uN],
+    type := .forallE (mkCSimple [97]) 1 sU (.forallE (mkCSimple [120]) 1 (.bvar 0)
+      (.forallE (mkCSimple [121]) 1 (.bvar 1) (.forallE (mkCSimple [122]) 1 (.bvar 2)
+        (.forallE (mkCSimple [104]) 0 (mkEqExpr uP (.bvar 3) (.bvar 2) (.bvar 1))
+          (.forallE (mkCSimple [104]) 0 (mkEqExpr uP (.bvar 4) (.bvar 2) (.bvar 1))
+            (mkEqExpr uP (.bvar 5) (.bvar 4) (.bvar 2))))))),
+    value? := none }
+
+def preludeCongrArgEntry : CConstEntry :=
+  let uN := mkCSimple [117]
+  let vN := mkCSimple [118]
+  let uP := CLevel.param uN
+  let vP := CLevel.param vN
+  let sU := CExpr.sort uP
+  let sV := CExpr.sort vP
+  let nUnder := mkCSimple [95]
+  { name := mkCSimple bCongrArg, kind := .axio, isPrivate := false, levelParams := [uN, vN],
+    type := .forallE (mkCSimple [97]) 1 sU (.forallE (mkCSimple [98]) 1 sV
+      (.forallE (mkCSimple [120]) 1 (.bvar 1) (.forallE (mkCSimple [121]) 1 (.bvar 2)
+        (.forallE (mkCSimple [102]) 0 (.forallE nUnder 0 (.bvar 3) (.bvar 3))
+          (.forallE (mkCSimple [104]) 0 (mkEqExpr uP (.bvar 4) (.bvar 2) (.bvar 1))
+            (mkEqExpr vP (.bvar 4) (.app (.bvar 1) (.bvar 3)) (.app (.bvar 1) (.bvar 2)))))))),
+    value? := none }
+
+def preludeCongrFunEntry : CConstEntry :=
+  let uN := mkCSimple [117]
+  let vN := mkCSimple [118]
+  let uP := CLevel.param uN
+  let vP := CLevel.param vN
+  let sU := CExpr.sort uP
+  let sV := CExpr.sort vP
+  let nUnder := mkCSimple [95]
+  { name := mkCSimple bCongrFun, kind := .axio, isPrivate := false, levelParams := [uN, vN],
+    type := .forallE (mkCSimple [97]) 1 sU (.forallE (mkCSimple [98]) 1 sV
+      (.forallE (mkCSimple [102]) 1 (.forallE nUnder 0 (.bvar 1) (.bvar 1))
+        (.forallE (mkCSimple [103]) 1 (.forallE nUnder 0 (.bvar 2) (.bvar 2))
+          (.forallE (mkCSimple [104]) 0
+            (mkEqExpr (.imax uP vP) (.forallE nUnder 0 (.bvar 3) (.bvar 3)) (.bvar 1) (.bvar 0))
+            (.forallE (mkCSimple [120]) 0 (.bvar 4)
+              (mkEqExpr vP (.bvar 4) (.app (.bvar 3) (.bvar 0)) (.app (.bvar 2) (.bvar 0)))))))),
+    value? := none }
+
+def cNameListEq : List CName → List CName → Bool
+  | [], [] => true
+  | x :: xs, y :: ys => cNameEq x y && cNameListEq xs ys
+  | _, _ => false
+
+def isExactAxiomMatch (ce ref : CConstEntry) : Bool :=
+  cNameEq ce.name ref.name &&
+  !ce.isPrivate &&
+  cNameListEq ce.levelParams ref.levelParams &&
+  cExprEq ce.type ref.type &&
+  ce.value?.isNone
+
+/-- True iff `ce` is strictly one of the 7 exact trusted prelude axioms (with exact signature). -/
+def isPreludeAxiomEntry (ce : CConstEntry) : Bool :=
+  isExactAxiomMatch ce preludeNatAddEntry ||
+  isExactAxiomMatch ce preludeEqEntry ||
+  isExactAxiomMatch ce preludeEqReflEntry ||
+  isExactAxiomMatch ce preludeEqSymmEntry ||
+  isExactAxiomMatch ce preludeEqTransEntry ||
+  isExactAxiomMatch ce preludeCongrArgEntry ||
+  isExactAxiomMatch ce preludeCongrFunEntry
 
 /-- Seed minimal core prelude (`Nat`, `Bool`, `True`, `False`, `Eq`, `congrArg`, `congrFun`). -/
 def seedCircuitPrelude (env0 : CEnv) : CEnv :=
   let cNat := CExpr.const (mkCSimple bNat) []
   let cProp := CExpr.sort .zero
   let cType := CExpr.sort (.succ .zero)
-  let uP := CLevel.param (mkCSimple [117])
-  let vP := CLevel.param (mkCSimple [118])
-  let uN := mkCSimple [117]
-  let vN := mkCSimple [118]
-  let sU := CExpr.sort uP
-  let sV := CExpr.sort vP
-  let eqApp (l : CLevel) (ty a b : CExpr) := mkEqExpr l ty a b
   let nUnder := mkCSimple [95]
-  let nA := mkCSimple [97]
-  let nB := mkCSimple [98]
-  let nF := mkCSimple [102]
-  let nG := mkCSimple [103]
-  let nH := mkCSimple [104]
-  let nX := mkCSimple [120]
-  let nY := mkCSimple [121]
-  let nZ := mkCSimple [122]
   let e1 := cEnvAdd env0 {
     name := mkCSimple bNat, kind := .induct 0 [mkCStr2 bNat bZero, mkCStr2 bNat bSucc],
     isPrivate := false, levelParams := [], type := cType, value? := none }
@@ -2424,10 +2877,7 @@ def seedCircuitPrelude (env0 : CEnv) : CEnv :=
   let e3 := cEnvAdd e2 {
     name := mkCStr2 bNat bSucc, kind := .ctor (mkCSimple bNat) 0 1,
     isPrivate := false, levelParams := [], type := .forallE nUnder 0 cNat cNat, value? := none }
-  let e4 := cEnvAdd e3 {
-    name := mkCStr2 bNat bAdd, kind := .axio,
-    isPrivate := false, levelParams := [],
-    type := .forallE nUnder 0 cNat (.forallE nUnder 0 cNat cNat), value? := none }
+  let e4 := cEnvAdd e3 preludeNatAddEntry
   let e5 := cEnvAdd e4 {
     name := mkCSimple bBool, kind := .induct 0 [mkCStr2 bBool bFalse, mkCStr2 bBool bTrue],
     isPrivate := false, levelParams := [], type := cType, value? := none }
@@ -2447,51 +2897,12 @@ def seedCircuitPrelude (env0 : CEnv) : CEnv :=
   let e10 := cEnvAdd e9 {
     name := mkCSimple bFalseCap, kind := .induct 0 [],
     isPrivate := false, levelParams := [], type := cProp, value? := none }
-  -- Eq : {α : Sort u} → α → α → Prop
-  let e11 := cEnvAdd e10 {
-    name := mkCSimple bEq, kind := .axio, isPrivate := false, levelParams := [uN],
-    type := .forallE nA 1 sU (.forallE nX 0 (.bvar 0) (.forallE nY 0 (.bvar 1) cProp)),
-    value? := none }
-  -- Eq.refl : ∀ {α : Sort u} (a : α), Eq α a a
-  let e12 := cEnvAdd e11 {
-    name := mkCStr2 bEq bRefl, kind := .axio, isPrivate := false, levelParams := [uN],
-    type := .forallE nA 1 sU (.forallE nX 0 (.bvar 0) (eqApp uP (.bvar 1) (.bvar 0) (.bvar 0))),
-    value? := none }
-  -- Eq.symm : ∀ {α : Sort u} {a b : α}, Eq α a b → Eq α b a
-  let e13 := cEnvAdd e12 {
-    name := mkCStr2 bEq bSymm, kind := .axio, isPrivate := false, levelParams := [uN],
-    type := .forallE nA 1 sU (.forallE nX 1 (.bvar 0) (.forallE nY 1 (.bvar 1)
-      (.forallE nH 0 (eqApp uP (.bvar 2) (.bvar 1) (.bvar 0))
-        (eqApp uP (.bvar 3) (.bvar 1) (.bvar 2))))),
-    value? := none }
-  -- Eq.trans : ∀ {α : Sort u} {a b c : α}, Eq α a b → Eq α b c → Eq α a c
-  let e14 := cEnvAdd e13 {
-    name := mkCStr2 bEq bTrans, kind := .axio, isPrivate := false, levelParams := [uN],
-    type := .forallE nA 1 sU (.forallE nX 1 (.bvar 0) (.forallE nY 1 (.bvar 1)
-      (.forallE nZ 1 (.bvar 2)
-        (.forallE nH 0 (eqApp uP (.bvar 3) (.bvar 2) (.bvar 1))
-          (.forallE nH 0 (eqApp uP (.bvar 4) (.bvar 2) (.bvar 1))
-            (eqApp uP (.bvar 5) (.bvar 4) (.bvar 2))))))),
-    value? := none }
-  -- congrArg : ∀ {α : Sort u} {β : Sort v} {a1 a2 : α} (f : α → β), Eq α a1 a2 → Eq β (f a1) (f a2)
-  let e15 := cEnvAdd e14 {
-    name := mkCSimple bCongrArg, kind := .axio, isPrivate := false, levelParams := [uN, vN],
-    type := .forallE nA 1 sU (.forallE nB 1 sV
-      (.forallE nX 1 (.bvar 1) (.forallE nY 1 (.bvar 2)
-        (.forallE nF 0 (.forallE nUnder 0 (.bvar 3) (.bvar 3))
-          (.forallE nH 0 (eqApp uP (.bvar 4) (.bvar 2) (.bvar 1))
-            (eqApp vP (.bvar 4) (.app (.bvar 1) (.bvar 3)) (.app (.bvar 1) (.bvar 2)))))))),
-    value? := none }
-  -- congrFun : ∀ {α : Sort u} {β : Sort v} {f1 f2 : α → β}, Eq (α → β) f1 f2 → ∀ a : α, Eq β (f1 a) (f2 a)
-  cEnvAdd e15 {
-    name := mkCSimple bCongrFun, kind := .axio, isPrivate := false, levelParams := [uN, vN],
-    type := .forallE nA 1 sU (.forallE nB 1 sV
-      (.forallE nF 1 (.forallE nUnder 0 (.bvar 1) (.bvar 1))
-        (.forallE nG 1 (.forallE nUnder 0 (.bvar 2) (.bvar 2))
-          (.forallE nH 0 (eqApp (.imax uP vP) (.forallE nUnder 0 (.bvar 3) (.bvar 3)) (.bvar 1) (.bvar 0))
-            (.forallE nX 0 (.bvar 4)
-              (eqApp vP (.bvar 4) (.app (.bvar 3) (.bvar 0)) (.app (.bvar 2) (.bvar 0)))))))),
-    value? := none }
+  let e11 := cEnvAdd e10 preludeEqEntry
+  let e12 := cEnvAdd e11 preludeEqReflEntry
+  let e13 := cEnvAdd e12 preludeEqSymmEntry
+  let e14 := cEnvAdd e13 preludeEqTransEntry
+  let e15 := cEnvAdd e14 preludeCongrArgEntry
+  cEnvAdd e15 preludeCongrFunEntry
 
 /-- Resolve a dotted identifier against `lctx` (including `s.field` structure projections!) or `env`.
     **Pollack Defense 1:** returns `none` on any unbound identifier (ZERO auto-implicit insertion!). -/
@@ -2537,29 +2948,34 @@ def mkSimpRuleFromHyp? (env : CEnv) (lctx : List CLocalDecl) (cfg : CMetaConfig)
     else none
   | _ => none
 
-/-- Collect `CSimpRule`s from named local/env lemmas (for `simp [h1, h2]`). -/
-def collectSimpRules (env : CEnv) (lctx : List CLocalDecl) (cfg : CMetaConfig) :
-    List (List Nat) → List CSimpRule
-  | [] => []
+/-- Fail-closed collection of `CSimpRule`s from named local/env equality lemmas
+    (instantiates universe parameters on env constants and rejects unknown/non-equality rules!). -/
+def collectSimpRules? (env : CEnv) (lctx : List CLocalDecl) (cfg : CMetaConfig) :
+    List (List Nat) → Option (List CSimpRule)
+  | [] => some []
   | rNm :: rest =>
-    let tail := collectSimpRules env lctx cfg rest
-    match lctxFindByName? rNm lctx with
-    | some d =>
-      match mkSimpRuleFromHyp? env lctx cfg d with
-      | some r => r :: tail
-      | none => tail
-    | none =>
-      match cEnvFind? env (cNameOfDottedBytes rNm) with
-      | some ce =>
-        let tyW := cWhnfV2 env lctx cfg 24 ce.type
-        match cAppSpine tyW with
-        | (.const nm us, [eqTy, lhs, rhs]) =>
-          if cNameEq nm (mkCSimple bEq) then
-            let lvl := match us with | u :: _ => u | [] => .succ .zero
-            { lhs, rhs, eqTy, eqLvl := lvl, proof := .const ce.name [], perm := false } :: tail
-          else tail
-        | _ => tail
-      | none => tail
+    match collectSimpRules? env lctx cfg rest with
+    | none => none
+    | some tail =>
+      match lctxFindByName? rNm lctx with
+      | some d =>
+        match mkSimpRuleFromHyp? env lctx cfg d with
+        | some r => some (r :: tail)
+        | none => none
+      | none =>
+        match cEnvFind? env (cNameOfDottedBytes rNm) with
+        | some ce =>
+          let lvls := ce.levelParams.map (fun _ => CLevel.succ .zero)
+          let tyInst := cSubstLevelExpr ce.levelParams lvls ce.type
+          let tyW := cWhnfV2 env lctx cfg 24 tyInst
+          match cAppSpine tyW with
+          | (.const nm us, [eqTy, lhs, rhs]) =>
+            if cNameEq nm (mkCSimple bEq) then
+              let lvl := match us with | u :: _ => u | [] => .succ .zero
+              some ({ lhs, rhs, eqTy, eqLvl := lvl, proof := .const ce.name lvls, perm := false } :: tail)
+            else none
+          | _ => none
+        | none => none
 
 def findAssumptionLoop (env : CEnv) (lctx : List CLocalDecl) (cfg : CMetaConfig)
     (nextFv : Nat) (goalTy : CExpr) : List CLocalDecl → Option CExpr
@@ -2592,10 +3008,11 @@ def elabSTerm (env : CEnv) (lctx : List CLocalDecl) (cfg : CMetaConfig) (nextFv 
     | .eq aS bS =>
       match elabSTerm env lctx cfg nextFv f aS none, elabSTerm env lctx cfg nextFv f bS none with
       | some aE, some bE =>
-        match cInferTypeV2 env lctx cfg nextFv 32 aE with
+        match cInferTypeV2 env lctx cfg nextFv 48 aE with
         | some tyA =>
-          let u := inferSortLvl env lctx cfg tyA
-          some (mkEqExpr u tyA aE bE)
+          match inferSortLvl? env lctx cfg nextFv tyA with
+          | some u => some (mkEqExpr u tyA aE bE)
+          | none => none
         | none => none
       | _, _ => none
     | .lam nm ty? bodyS =>
@@ -2736,32 +3153,45 @@ def elabTacticList (env : CEnv) (lctx : List CLocalDecl) (cfg : CMetaConfig) (ne
         | [] | [.done] => some pf
         | _ => none
       | none => none
-    | .simp _ ruleNames =>
-      let rules := collectSimpRules env lctx cfg ruleNames
-      let gW := cWhnfV2 env lctx cfg 24 goalTy
-      match cAppSpine gW with
-      | (.const nm us, [eqTy, lhs, rhs]) =>
-        if cNameEq nm (mkCSimple bEq) then
-          let lvl := match us with | u :: _ => u | [] => .succ .zero
-          let rL := cSimpV2 env lctx cfg rules 24 [] lhs
-          let rR := cSimpV2 env lctx cfg rules 24 [] rhs
-          if cIsDefEqV2 env lctx cfg nextFv 32 rL.expr rR.expr then
-            let pfL := rL.proof?.getD (mkEqReflExpr lvl eqTy lhs)
-            let pf := match rR.proof? with
-              | none => pfL
-              | some pR =>
-                let pRSymm := cMkAppList (.const (mkCStr2 bEq bSymm) [lvl]) [eqTy, rhs, rR.expr, pR]
-                mkEqTransExpr lvl eqTy lhs rL.expr rhs pfL pRSymm
-            match rest with
-            | [] | [.done] => some pf
-            | _ => none
+    | .simp onlyMode ruleNames =>
+      match collectSimpRules? env lctx cfg ruleNames with
+      | none => none
+      | some rules =>
+        let simpCfg : CMetaConfig :=
+          if onlyMode then { cfg with transparency := 0 } else cfg
+        let gW := cWhnfV2 env lctx cfg 24 goalTy
+        match cAppSpine gW with
+        | (.const nm us, [eqTy, lhs, rhs]) =>
+          if cNameEq nm (mkCSimple bEq) then
+            let lvl := match us with | u :: _ => u | [] => .succ .zero
+            match cSimpV2 env lctx simpCfg rules nextFv 24 [] lhs,
+                  cSimpV2 env lctx simpCfg rules nextFv 24 [] rhs with
+            | some rL, some rR =>
+              if cIsDefEqV2 env lctx cfg nextFv 32 rL.expr rR.expr then
+                let pfL := rL.proof?.getD (mkEqReflExpr lvl eqTy lhs)
+                let pf := match rR.proof? with
+                  | none => pfL
+                  | some pR =>
+                    let pRSymm := cMkAppList (.const (mkCStr2 bEq bSymm) [lvl]) [eqTy, rhs, rR.expr, pR]
+                    mkEqTransExpr lvl eqTy lhs rL.expr rhs pfL pRSymm
+                -- Kernel-verify the produced `simp` proof term against `goalTy`!
+                match cInferTypeV2 env lctx cfg nextFv 48 pf with
+                | some pfTy =>
+                  if cIsDefEqV2 env lctx cfg nextFv 32 pfTy goalTy then
+                    match rest with
+                    | [] | [.done] => some pf
+                    | _ => none
+                  else none
+                | none => none
+              else none
+            | _, _ => none
           else none
-        else none
-      | _ => none
+        | _ => none
     | .done | .opaqueTactic .. => none
 end
 
-/-- Elaborate binder telescope `(x₁ : T₁) ... (xₖ : Tₖ)` into local context + FVar list. -/
+/-- Elaborate binder telescope `(x₁ : T₁) ... (xₖ : Tₖ)` into local context + FVar list,
+    enforcing `Tᵢ : Sort u` for every binder! -/
 def elabBindersAux (env : CEnv) (cfg : CMetaConfig) :
     List SBinder → List CLocalDecl → Nat → List (CName × Nat × Nat × CExpr) →
     Option (List CLocalDecl × Nat × List (CName × Nat × Nat × CExpr))
@@ -2770,9 +3200,12 @@ def elabBindersAux (env : CEnv) (cfg : CMetaConfig) :
     match elabSTerm env lctx cfg nextFv 64 b.ty none with
     | none => none
     | some tyE =>
-      let fv : CLocalDecl := { fvarId := nextFv, name := b.name, type := tyE }
-      elabBindersAux env cfg rest (fv :: lctx) (nextFv + 1)
-        ((mkCSimple b.name, b.bi, nextFv, tyE) :: rev)
+      match inferSortLvl? env lctx cfg nextFv tyE with
+      | none => none
+      | some _ =>
+        let fv : CLocalDecl := { fvarId := nextFv, name := b.name, type := tyE }
+        elabBindersAux env cfg rest (fv :: lctx) (nextFv + 1)
+          ((mkCSimple b.name, b.bi, nextFv, tyE) :: rev)
 
 def wrapForalls : List (CName × Nat × Nat × CExpr) → CExpr → CExpr
   | [], body => body
@@ -2790,6 +3223,45 @@ def sDeclKindForbidsWitness : SDeclKind → Bool
   | .thm | .inst => false
   | _ => true
 
+/-- True iff constant `nm` occurs syntactically anywhere inside `e`. -/
+def cExprMentionsConst (nm : CName) : CExpr → Bool
+  | .const h _ => cNameEq h nm
+  | .app f a => cExprMentionsConst nm f || cExprMentionsConst nm a
+  | .lam _ _ t b => cExprMentionsConst nm t || cExprMentionsConst nm b
+  | .forallE _ _ t b => cExprMentionsConst nm t || cExprMentionsConst nm b
+  | .letE _ _ t v b =>
+    cExprMentionsConst nm t || cExprMentionsConst nm v || cExprMentionsConst nm b
+  | .proj s _ e => cNameEq s nm || cExprMentionsConst nm e
+  | _ => false
+
+/-- Strict positivity check for inductive argument binder types: `indNm` MUST NOT occur
+    to the left of an arrow or inside index/parameter arguments of another type constructor. -/
+def cExprStrictlyPositiveArg (indNm : CName) : CExpr → Bool
+  | .forallE _ _ dom body =>
+    !cExprMentionsConst indNm dom && cExprStrictlyPositiveArg indNm body
+  | e =>
+    if !cExprMentionsConst indNm e then true
+    else
+      let (hd, args) := cAppSpine e
+      match hd with
+      | .const h _ => cNameEq h indNm && args.all (fun a => !cExprMentionsConst indNm a)
+      | _ => false
+
+/-- Validate an inductive constructor type: checks strict positivity of every field binder,
+    verifies final return head is strictly `indNm` (with no recursive occurrence in args),
+    and returns the total binder count! -/
+def checkCtorTypeStrictPosAux (indNm : CName) : CExpr → Nat → Option Nat
+  | .forallE _ _ dom body, acc =>
+    if cExprStrictlyPositiveArg indNm dom then checkCtorTypeStrictPosAux indNm body (acc + 1)
+    else none
+  | ret, acc =>
+    let (hd, args) := cAppSpine ret
+    match hd with
+    | .const h _ =>
+      if cNameEq h indNm && args.all (fun a => !cExprMentionsConst indNm a) then some acc
+      else none
+    | _ => none
+
 def addIndCtorsAux (cfg : CMetaConfig) (d : SDecl) (fullNm : CName) (curEnv : CEnv) :
     List SCtorDecl → Option CEnv
   | [] => some curEnv
@@ -2797,155 +3269,261 @@ def addIndCtorsAux (cfg : CMetaConfig) (d : SDecl) (fullNm : CName) (curEnv : CE
     match elabSTerm curEnv [] cfg 1 64 c.ty none with
     | none => none
     | some cTy =>
-      let eNext := cEnvAdd curEnv {
-        name := mkCStr2 d.name c.name, kind := .ctor fullNm d.binders.length 0,
-        isPrivate := d.isPrivate, levelParams := [], type := cTy, value? := none }
-      addIndCtorsAux cfg d fullNm eNext cs
+      if cHasLooseBVars cTy || cHasFVar cTy || cExprMentionsBannedAxiom cTy then none
+      else match inferSortLvl? curEnv [] cfg 1 cTy with
+      | none => none
+      | some _ =>
+        match checkCtorTypeStrictPosAux fullNm cTy 0 with
+        | none => none
+        | some totalBinders =>
+          if Nat.blt totalBinders d.binders.length then none
+          else
+            let numFields := totalBinders - d.binders.length
+            match cEnvAdd? curEnv {
+              name := mkCStr2 d.name c.name, kind := .ctor fullNm d.binders.length numFields,
+              isPrivate := d.isPrivate, levelParams := [], type := cTy, value? := none } with
+            | none => none
+            | some eNext => addIndCtorsAux cfg d fullNm eNext cs
 
+/-- Elaborate structure fields sequentially under `(params ++ priorFields)`, verifying
+    `fTy : Sort u` for every field, returning both abstracted `sm.fields` and raw binder info. -/
 def elabStructFieldsAux (cfg : CMetaConfig) (curEnv : CEnv) :
-    List SFieldDecl → List (List Nat × CExpr) → Option (List (List Nat × CExpr))
-  | [], rev => some rev.reverse
-  | fd :: rest, rev =>
-    match elabSTerm curEnv [] cfg 1 64 fd.ty none with
+    List SFieldDecl → List CLocalDecl → Nat → List Nat →
+    List (List Nat × CExpr) → List (CName × Nat × Nat × CExpr) →
+    Option (List (List Nat × CExpr) × List (CName × Nat × Nat × CExpr))
+  | [], _, _, _, revSm, revB => some (revSm.reverse, revB.reverse)
+  | fd :: rest, lctx, nextFv, revFvs, revSm, revB =>
+    match elabSTerm curEnv lctx cfg nextFv 64 fd.ty none with
     | none => none
-    | some fTy => elabStructFieldsAux cfg curEnv rest ((fd.name, fTy) :: rev)
+    | some fTy =>
+      if cExprMentionsBannedAxiom fTy then none
+      else match inferSortLvl? curEnv lctx cfg nextFv fTy with
+      | none => none
+      | some _ =>
+        let absTy := cAbstractFVarStack 0 revFvs fTy
+        let fv : CLocalDecl := { fvarId := nextFv, name := fd.name, type := fTy }
+        elabStructFieldsAux cfg curEnv rest (fv :: lctx) (nextFv + 1) (nextFv :: revFvs)
+          ((fd.name, absTy) :: revSm) ((mkCSimple fd.name, 0, nextFv, fTy) :: revB)
 
-def addStructProjsAux (d : SDecl) (fullNm : CName) (curEnv : CEnv) (idx : Nat) :
-    List (List Nat × CExpr) → CEnv
-  | [] => curEnv
-  | (fn, fTy) :: rest =>
+def addStructProjsAux (d : SDecl) (fullNm : CName)
+    (pInfo : List (CName × Nat × Nat × CExpr)) (sApp : CExpr)
+    (curEnv : CEnv) (idx : Nat) :
+    List (List Nat × CExpr) → Option CEnv
+  | [] => some curEnv
+  | (fn, absFTy) :: rest =>
+    -- Project field `idx` on `(s : Struct params...)`, substituting prior fields `(proj 0 s ...)`
+    -- into `absFTy` while leaving param bvars bound by `pInfo`!
     let nS := mkCSimple [115]
-    let pTy := .forallE nS 0 (.const fullNm []) fTy
-    let pVal := .lam nS 0 (.const fullNm []) (.proj fullNm idx (.bvar 0))
-    let eNext := cEnvAdd curEnv {
+    let priorRev := mkPriorProjsRevAux fullNm (.bvar 0) idx 0 []
+    let bodyFTy := cInstantiateRevList priorRev (cLiftBVars 1 idx absFTy)
+    let pTy := wrapForalls pInfo (.forallE nS 0 sApp bodyFTy)
+    let pVal := wrapLambdas pInfo (.lam nS 0 sApp (.proj fullNm idx (.bvar 0)))
+    if cHasLooseBVars pTy || cHasFVar pTy || cHasLooseBVars pVal || cHasFVar pVal then none
+    else match cEnvAdd? curEnv {
       name := mkCStr2 d.name fn, kind := .defn true 1,
-      isPrivate := d.isPrivate, levelParams := [], type := pTy, value? := some pVal }
-    addStructProjsAux d fullNm eNext (idx + 1) rest
+      isPrivate := d.isPrivate, levelParams := [], type := pTy, value? := some pVal } with
+    | none => none
+    | some eNext => addStructProjsAux d fullNm pInfo sApp eNext (idx + 1) rest
 
-/-- Elaborate one module declaration (Tier-1 `Prop`-only fast path when witnessed, else full
-    `MetaCore` v2 + `SimpV2` elaboration for `def`/`abbrev`/`theorem`/`inductive`/`structure`). -/
+/-- Factored Tier-1 witnessed theorem elaborator:
+    checks `Prop` sort, anti-smuggling, non-shadowing, AND kernel-typechecks `w.proofTerm : finalType`! -/
+def elabWitnessedDecl (declCfg : CMetaConfig) (env : CEnv) (d : SDecl)
+    (w : TheoremProofWitnessCore) (consumed : List CName) : Option (CEnv × List CName) :=
+  let fullNm := mkCSimple d.name
+  if sDeclKindForbidsWitness d.kind then none
+  else match d.retType?, d.body? with
+  | some retTyS, some bodyS =>
+    if !checkSTermNoSmuggling bodyS || !checkToksNoSmuggling d.whereToks then none
+    else match elabBindersAux env declCfg d.binders [] 1 [] with
+    | none => none
+    | some (lctx, nextFv, bInfo) =>
+      match elabSTerm env lctx declCfg nextFv 64 retTyS none with
+      | none => none
+      | some retTyE =>
+        let finalType := wrapForalls bInfo retTyE
+        if cHasLooseBVars finalType || cHasFVar finalType then none
+        else if !cIsPropTypeV2 env [] declCfg 1 48 finalType then none
+        else if !w.levelParams.isEmpty then none
+        else if cExprMentionsBannedAxiom finalType || cExprMentionsBannedAxiom w.proofTerm then none
+        else
+          -- P0-2 CRITICAL FAIL-CLOSED CHECK: kernel-typecheck `w.proofTerm : finalType`!
+          match cInferTypeV2 env [] declCfg 1 64 w.proofTerm with
+          | none => none
+          | some witTy =>
+            if !cIsDefEqV2 env [] declCfg 1 48 witTy finalType then none
+            else match cEnvAdd? env {
+              name := fullNm, kind := .thm, isPrivate := d.isPrivate,
+              levelParams := [], type := finalType, value? := some w.proofTerm
+            } with
+            | none => none
+            | some env1 => some (env1, fullNm :: consumed)
+  | _, _ => none
+
+/-- Factored `inductive` elaborator (strict sort check, strict positivity, return-head check, no `.getD`!). -/
+def elabInductDecl (declCfg : CMetaConfig) (env : CEnv) (d : SDecl) (consumed : List CName) :
+    Option (CEnv × List CName) :=
+  let fullNm := mkCSimple d.name
+  match elabBindersAux env declCfg d.binders [] 1 [] with
+  | none => none
+  | some (lctx, nextFv, bInfo) =>
+    let retE? : Option CExpr := match d.retType? with
+      | none => some (.sort (.succ .zero))
+      | some tS =>
+        match elabSTerm env lctx declCfg nextFv 64 tS none with
+        | none => none
+        | some tE =>
+          match cWhnfV2 env lctx declCfg 24 tE with
+          | .sort u => some (.sort (cLevelNorm 16 u))
+          | _ => none
+    match retE? with
+    | none => none
+    | some retE =>
+      let indTy := wrapForalls bInfo retE
+      if cHasLooseBVars indTy || cHasFVar indTy || cExprMentionsBannedAxiom indTy then none
+      else
+        let ctorNames := d.ctors.map (fun c => mkCStr2 d.name c.name)
+        match cEnvAdd? env {
+          name := fullNm, kind := .induct d.binders.length ctorNames,
+          isPrivate := d.isPrivate, levelParams := [], type := indTy, value? := none } with
+        | none => none
+        | some env1 =>
+          match addIndCtorsAux declCfg d fullNm env1 d.ctors with
+          | none => none
+          | some env2 =>
+            match cEnvAdd? env2 {
+              name := mkCStr2 d.name bRec, kind := .recr fullNm,
+              isPrivate := d.isPrivate, levelParams := [], type := .sort (.succ .zero), value? := none } with
+            | none => none
+            | some env3 => some (env3, consumed)
+
+/-- Factored `structure`/`class` elaborator (honors `d.binders` `numParams`, strict sort & field checks!). -/
+def elabStructDecl (declCfg : CMetaConfig) (env : CEnv) (d : SDecl) (consumed : List CName) :
+    Option (CEnv × List CName) :=
+  let fullNm := mkCSimple d.name
+  let ctorNm := mkCStr2 d.name bMk
+  match elabBindersAux env declCfg d.binders [] 1 [] with
+  | none => none
+  | some (pLctx, nextFv, pInfo) =>
+    let retE? : Option CExpr := match d.retType? with
+      | none => some (.sort (.succ .zero))
+      | some tS =>
+        match elabSTerm env pLctx declCfg nextFv 64 tS none with
+        | none => none
+        | some tE =>
+          match cWhnfV2 env pLctx declCfg 24 tE with
+          | .sort u => some (.sort (cLevelNorm 16 u))
+          | _ => none
+    match retE? with
+    | none => none
+    | some retE =>
+      let structTy := wrapForalls pInfo retE
+      if cHasLooseBVars structTy || cHasFVar structTy || cExprMentionsBannedAxiom structTy then none
+      else match cEnvAdd? env {
+        name := fullNm, kind := .induct d.binders.length [ctorNm],
+        isPrivate := d.isPrivate, levelParams := [], type := structTy, value? := none } with
+      | none => none
+      | some env1 =>
+        let pRevFvs := (pInfo.map (fun x => x.2.2.1)).reverse
+        match elabStructFieldsAux declCfg env1 d.fields pLctx nextFv pRevFvs [] [] with
+        | none => none
+        | some (smFields, fBInfo) =>
+          let pFVarArgs := pInfo.map (fun x => CExpr.fvar x.2.2.1)
+          let sApp := cMkAppList (.const fullNm []) pFVarArgs
+          let ctorTy := wrapForalls (pInfo ++ fBInfo) sApp
+          if cHasLooseBVars ctorTy || cHasFVar ctorTy then none
+          else match cEnvAdd? env1 {
+            name := ctorNm, kind := .ctor fullNm d.binders.length smFields.length,
+            isPrivate := d.isPrivate, levelParams := [], type := ctorTy, value? := none } with
+          | none => none
+          | some env2 =>
+            let sm : CStructMeta := {
+              structNm := fullNm, ctorNm, numParams := d.binders.length, fields := smFields
+            }
+            match cEnvAddStruct? env2 sm with
+            | none => none
+            | some env3 =>
+              match addStructProjsAux d fullNm pInfo sApp env3 0 smFields with
+              | none => none
+              | some env4 => some (env4, consumed)
+
+/-- Factored `def`/`abbrev`/`theorem`/`opaque`/`instance` elaborator (fail-closed typecheck!). -/
+def elabValueDecl (declCfg : CMetaConfig) (env : CEnv) (d : SDecl) (consumed : List CName) :
+    Option (CEnv × List CName) :=
+  let fullNm := mkCSimple d.name
+  match d.body? with
+  | none => none
+  | some bodyS =>
+    if !checkSTermNoSmuggling bodyS || !checkToksNoSmuggling d.whereToks then none
+    else match elabBindersAux env declCfg d.binders [] 1 [] with
+    | none => none
+    | some (lctx, nextFv, bInfo) =>
+      let retCheck? : Option (Option CExpr) := match d.retType? with
+        | none => some none
+        | some tS =>
+          match elabSTerm env lctx declCfg nextFv 64 tS none with
+          | none => none
+          | some tE =>
+            match inferSortLvl? env lctx declCfg nextFv tE with
+            | none => none
+            | some _ => some (some tE)
+      match retCheck? with
+      | none => none
+      | some retTy? =>
+        match elabSTerm env lctx declCfg nextFv 64 bodyS retTy? with
+        | none => none
+        | some bodyE =>
+          match cInferTypeV2 env lctx declCfg nextFv 64 bodyE with
+          | none => none
+          | some inferredRet =>
+            let okTy := match retTy? with
+              | some expT => cIsDefEqV2 env lctx declCfg nextFv 48 inferredRet expT
+              | none => true
+            if !okTy then none
+            else
+              let finalRet := retTy?.getD inferredRet
+              let finalType := wrapForalls bInfo finalRet
+              let finalVal := wrapLambdas bInfo bodyE
+              if cHasLooseBVars finalType || cHasFVar finalType ||
+                 cHasLooseBVars finalVal || cHasFVar finalVal ||
+                 cExprMentionsBannedAxiom finalType || cExprMentionsBannedAxiom finalVal then none
+              else if d.kind == .thm && !cIsPropTypeV2 env [] declCfg 1 48 finalType then none
+              else
+                let ck : CConstKind := match d.kind with
+                  | .thm => .thm
+                  | .abbrev => .defn true 1
+                  | .opaq => .opaq
+                  | _ => .defn false 1
+                match cEnvAdd? env {
+                  name := fullNm, kind := ck, isPrivate := d.isPrivate,
+                  levelParams := [], type := finalType, value? := some finalVal } with
+                | none => none
+                | some env1 => some (env1, consumed)
+
+/-- Elaborate one module declaration (rejecting `unsafe`/`partial`, shadowing, unchecked user
+    `axiom`s, and unverified Tier-1 proof witnesses!). -/
 def elabOneDecl (cfg : CMetaConfig) (wb? : Option (List TheoremProofWitnessCore))
     (env : CEnv) (d : SDecl) (consumed : List CName) : Option (CEnv × List CName) :=
   -- Pollack Defense 5: forbid unsafe / partial declarations!
   if d.isUnsafe || d.isPartial then none
   else
     let fullNm := mkCSimple d.name
-    let wit? := match wb? with
-      | some ws => findWitnessByName? fullNm ws
-      | none => none
-    -- CRITICAL INVARIANT 1: `def`/`abbrev`/`opaque`/`inductive`/`structure`/`class`/`axiom`
-    -- UNCONDITIONALLY REJECT `proofWitness?`!
-    match wit? with
-    | some w =>
-      if sDeclKindForbidsWitness d.kind then none
-      else match d.retType?, d.body? with
-      | some retTyS, some bodyS =>
-        -- Anti-smuggling on theorem body & `where` clause!
-        if !checkSTermNoSmuggling bodyS || !checkToksNoSmuggling d.whereToks then none
-        else match elabBindersAux env cfg d.binders [] 1 [] with
-        | none => none
-        | some (lctx, nextFv, bInfo) =>
-          match elabSTerm env lctx cfg nextFv 64 retTyS none with
-          | none => none
-          | some retTyE =>
-            let finalType := wrapForalls bInfo retTyE
-            if cHasLooseBVars finalType || cHasFVar finalType then none
-            -- CRITICAL FAIL-CLOSED INVARIANT: verify `finalType : Prop` (`Sort 0`)!
-            else if !cIsPropTypeV2 env [] cfg finalType then none
-            else if !w.levelParams.isEmpty then none
-            else if cExprMentionsBannedAxiom finalType || cExprMentionsBannedAxiom w.proofTerm then none
-            else
-              let env1 := cEnvAdd env {
-                name := fullNm, kind := .thm, isPrivate := d.isPrivate,
-                levelParams := [], type := finalType, value? := some w.proofTerm
-              }
-              some (env1, fullNm :: consumed)
-      | _, _ => none
+    -- P0-3: reject duplicate / shadowing constant names!
+    match cEnvFind? env fullNm with
+    | some _ => none
     | none =>
-      match d.kind with
-      | .induct =>
-        let indTy := match d.retType? with
-          | some tS => (elabSTerm env [] cfg 1 64 tS none).getD (.sort (.succ .zero))
-          | none => .sort (.succ .zero)
-        let ctorNames := d.ctors.map (fun c => mkCStr2 d.name c.name)
-        let env1 := cEnvAdd env {
-          name := fullNm, kind := .induct d.binders.length ctorNames,
-          isPrivate := d.isPrivate, levelParams := [], type := indTy, value? := none }
-        match addIndCtorsAux cfg d fullNm env1 d.ctors with
-        | some env2 =>
-          -- Register `.rec` recursor
-          let env3 := cEnvAdd env2 {
-            name := mkCStr2 d.name bRec, kind := .recr fullNm,
-            isPrivate := d.isPrivate, levelParams := [], type := .sort (.succ .zero), value? := none }
-          some (env3, consumed)
+      let declCfg : CMetaConfig := { cfg with respectTransparency := d.respectTrans }
+      let wit? := match wb? with
+        | some ws => findWitnessByName? fullNm ws
         | none => none
-      | .struct | .cls =>
-        let ctorNm := mkCStr2 d.name bMk
-        let env1 := cEnvAdd env {
-          name := fullNm, kind := .induct d.binders.length [ctorNm],
-          isPrivate := d.isPrivate, levelParams := [], type := .sort (.succ .zero), value? := none }
-        match elabStructFieldsAux cfg env1 d.fields [] with
-        | none => none
-        | some fieldPairs =>
-          let ctorTy := fieldPairs.foldr (fun (fn, ft) acc => .forallE (mkCSimple fn) 0 ft acc)
-            (.const fullNm [])
-          let env2 := cEnvAdd env1 {
-            name := ctorNm, kind := .ctor fullNm 0 fieldPairs.length,
-            isPrivate := d.isPrivate, levelParams := [], type := ctorTy, value? := none }
-          let sm : CStructMeta := { structNm := fullNm, ctorNm, numParams := 0, fields := fieldPairs }
-          let env3 := { env2 with structs := env2.structs.push sm }
-          some (addStructProjsAux d fullNm env3 0 fieldPairs, consumed)
-      | .axio =>
-        match d.retType? with
-        | none => none
-        | some retTyS =>
-          match elabBindersAux env cfg d.binders [] 1 [] with
-          | none => none
-          | some (lctx, nextFv, bInfo) =>
-            match elabSTerm env lctx cfg nextFv 64 retTyS none with
-            | none => none
-            | some retTyE =>
-              let finalType := wrapForalls bInfo retTyE
-              if cHasLooseBVars finalType || cHasFVar finalType then none
-              else some (cEnvAdd env {
-                name := fullNm, kind := .axio, isPrivate := d.isPrivate,
-                levelParams := [], type := finalType, value? := none }, consumed)
-      | .defn | .abbrev | .thm | .opaq | .inst =>
-        match d.body? with
-        | none => none
-        | some bodyS =>
-          match elabBindersAux env cfg d.binders [] 1 [] with
-          | none => none
-          | some (lctx, nextFv, bInfo) =>
-            let retTy? := match d.retType? with
-              | some tS => elabSTerm env lctx cfg nextFv 64 tS none
-              | none => none
-            match elabSTerm env lctx cfg nextFv 64 bodyS retTy? with
-            | none => none
-            | some bodyE =>
-              match cInferTypeV2 env lctx cfg nextFv 48 bodyE with
-              | none => none
-              | some inferredRet =>
-                let okTy := match retTy? with
-                  | some expT => cIsDefEqV2 env lctx cfg nextFv 32 inferredRet expT
-                  | none => true
-                if !okTy then none
-                else
-                  let finalRet := retTy?.getD inferredRet
-                  let finalType := wrapForalls bInfo finalRet
-                  let finalVal := wrapLambdas bInfo bodyE
-                  if cHasLooseBVars finalType || cHasFVar finalType ||
-                     cHasLooseBVars finalVal || cHasFVar finalVal then none
-                  else
-                    let ck : CConstKind := match d.kind with
-                      | .thm => .thm
-                      | .abbrev => .defn true 1
-                      | .opaq => .opaq
-                      | _ => .defn false 1
-                    let env1 := cEnvAdd env {
-                      name := fullNm, kind := ck, isPrivate := d.isPrivate,
-                      levelParams := [], type := finalType, value? := some finalVal }
-                    some (env1, consumed)
+      match wit? with
+      | some w => elabWitnessedDecl declCfg env d w consumed
+      | none =>
+        match d.kind with
+        | .induct => elabInductDecl declCfg env d consumed
+        | .struct | .cls => elabStructDecl declCfg env d consumed
+        -- P0-3: reject all unchecked user `axiom` declarations fail-closed!
+        | .axio => none
+        | .defn | .abbrev | .thm | .opaq | .inst => elabValueDecl declCfg env d consumed
 
 def elabDeclList (cfg : CMetaConfig) (wb? : Option (List TheoremProofWitnessCore)) :
     List SDecl → CEnv → List CName → Option (CEnv × List CName)
@@ -2969,24 +3547,41 @@ inductive CIrVal where
   | expr (e : CExpr)
   deriving Inhabited
 
-def irRegGet (regs : Array CIrVal) (r : Nat) : CIrVal :=
-  if h : r < regs.size then regs[r] else .unit
+def irRegGet? (regs : Array CIrVal) (r : Nat) : Option CIrVal :=
+  if h : r < regs.size then some regs[r] else none
 
-def irRegSet (regs : Array CIrVal) (r : Nat) (v : CIrVal) : Array CIrVal :=
-  if h : r < regs.size then regs.set r v h else regs
+def irRegSet? (regs : Array CIrVal) (r : Nat) (v : CIrVal) : Option (Array CIrVal) :=
+  if h : r < regs.size then some (regs.set r v h) else none
 
-/-- Execute a binary `MetaIr` callback program against live `(CEnv, CMetaConfig)`:
-    - `0x01`: `constExpr dst expr`
-    - `0x02`: `whnf dst reg` (`MetaCore` v2 `cWhnfV2`)
-    - `0x03`: `inferType dst reg` (`MetaCore` v2 `cInferTypeV2`)
-    - `0x04`: `isExprDefEq dst reg1 reg2` (`MetaCore` v2 `cIsDefEqV2`)
-    - `0x05`: `simpMainCore dst reg` (`SimpV2` `cSimpV2`)
-    - `0x06`: `exprEqual dst reg1 reg2`
-    - `0x07`: `exprInstantiate1 dst bodyReg argReg`
-    - `0x08`: `elabAddDecl isThm name typeReg valReg` (checked by `cInferTypeV2` + `cIsDefEqV2` + Defense 5!)
-    - `0x09`: `assertTrue reg`
-    - `0x0A`: `ret` (success)
-    - **ANY OTHER OPCODE (`0xF0..0xFF` impure OS/IO/LLVM/libm externs, etc.) → FAIL CLOSED (`none`)!** -/
+/-- Checked `MetaIr` opcode `0x08` (`elabAddDecl`) helper:
+    enforces boolean `isThmByte ∈ {0, 1}`, closedness, Defense 5, non-shadowing (`cEnvAdd?`),
+    `tyE : Sort u` (with `u = 0` when `isThmByte == 1`), and `valE : tyE`! -/
+def metaIrAddDecl (cfg : CMetaConfig) (env : CEnv) (isThmByte : Nat) (nm : CName)
+    (tyE valE : CExpr) : Option CEnv :=
+  if !(Nat.beq isThmByte 0 || Nat.beq isThmByte 1) then none
+  else if isBannedCAxiomName nm || cExprMentionsBannedAxiom tyE ||
+     cExprMentionsBannedAxiom valE || cHasLooseBVars tyE ||
+     cHasLooseBVars valE || cHasFVar tyE || cHasFVar valE then none
+  else match inferSortLvl? env [] cfg 1 tyE with
+  | none => none
+  | some tyLvl =>
+    let propOk := if Nat.beq isThmByte 1 then
+      match tyLvl with | .zero => true | _ => false
+    else true
+    if !propOk then none
+    else match cInferTypeV2 env [] cfg 1 64 valE with
+    | none => none
+    | some vTy =>
+      if !cIsDefEqV2 env [] cfg 1 48 vTy tyE then none
+      else
+        let ck := if Nat.beq isThmByte 1 then CConstKind.thm else CConstKind.defn false 1
+        cEnvAdd? env {
+          name := nm, kind := ck, isPrivate := false,
+          levelParams := [], type := tyE, value? := some valE }
+
+/-- Execute a binary `MetaIr` callback program against live `(CEnv, CMetaConfig)` —
+    fail-closed on OOB registers, non-closed `0x01`, non-bool `isThmByte`, missing `tyE : Sort u`,
+    shadowing `0x08`, and ALL unknown / impure extern opcodes! -/
 def runMetaIrSteps (cfg : CMetaConfig) : Nat → Cursor → CEnv → Array CIrVal → Option CEnv
   | 0, _, _, _ => none
   | f + 1, c, env, regs =>
@@ -2998,11 +3593,13 @@ def runMetaIrSteps (cfg : CMetaConfig) : Nat → Cursor → CEnv → Array CIrVa
       match readByte? c1 with
       | none => none
       | some (dst, c2) =>
-        match decodeCExprCanonAux 128 c2 with
+        match decodeCExprWireAux 512 c2 with
         | none => none
         | some (e, c3) =>
-          if cExprMentionsBannedAxiom e then none
-          else runMetaIrSteps cfg f c3 env (irRegSet regs dst (.expr e))
+          if cExprMentionsBannedAxiom e || cHasLooseBVars e || cHasFVar e then none
+          else match irRegSet? regs dst (.expr e) with
+          | none => none
+          | some regs1 => runMetaIrSteps cfg f c3 env regs1
     | some (0x02, c1) => -- whnf dst src
       match readByte? c1 with
       | none => none
@@ -3010,8 +3607,11 @@ def runMetaIrSteps (cfg : CMetaConfig) : Nat → Cursor → CEnv → Array CIrVa
         match readByte? c2 with
         | none => none
         | some (src, c3) =>
-          match irRegGet regs src with
-          | .expr e => runMetaIrSteps cfg f c3 env (irRegSet regs dst (.expr (cWhnfV2 env [] cfg 24 e)))
+          match irRegGet? regs src with
+          | some (.expr e) =>
+            match irRegSet? regs dst (.expr (cWhnfV2 env [] cfg 24 e)) with
+            | none => none
+            | some regs1 => runMetaIrSteps cfg f c3 env regs1
           | _ => none
     | some (0x03, c1) => -- inferType dst src
       match readByte? c1 with
@@ -3020,10 +3620,13 @@ def runMetaIrSteps (cfg : CMetaConfig) : Nat → Cursor → CEnv → Array CIrVa
         match readByte? c2 with
         | none => none
         | some (src, c3) =>
-          match irRegGet regs src with
-          | .expr e =>
-            match cInferTypeV2 env [] cfg 1 32 e with
-            | some ty => runMetaIrSteps cfg f c3 env (irRegSet regs dst (.expr ty))
+          match irRegGet? regs src with
+          | some (.expr e) =>
+            match cInferTypeV2 env [] cfg 1 64 e with
+            | some ty =>
+              match irRegSet? regs dst (.expr ty) with
+              | none => none
+              | some regs1 => runMetaIrSteps cfg f c3 env regs1
             | none => none
           | _ => none
     | some (0x04, c1) => -- isExprDefEq dst r1 r2
@@ -3036,10 +3639,12 @@ def runMetaIrSteps (cfg : CMetaConfig) : Nat → Cursor → CEnv → Array CIrVa
           match readByte? c3 with
           | none => none
           | some (r2, c4) =>
-            match irRegGet regs r1, irRegGet regs r2 with
-            | .expr e1, .expr e2 =>
-              let ok := cIsDefEqV2 env [] cfg 1 32 e1 e2
-              runMetaIrSteps cfg f c4 env (irRegSet regs dst (.bool ok))
+            match irRegGet? regs r1, irRegGet? regs r2 with
+            | some (.expr e1), some (.expr e2) =>
+              let ok := cIsDefEqV2 env [] cfg 1 48 e1 e2
+              match irRegSet? regs dst (.bool ok) with
+              | none => none
+              | some regs1 => runMetaIrSteps cfg f c4 env regs1
             | _, _ => none
     | some (0x05, c1) => -- simpMainCore dst src
       match readByte? c1 with
@@ -3048,10 +3653,14 @@ def runMetaIrSteps (cfg : CMetaConfig) : Nat → Cursor → CEnv → Array CIrVa
         match readByte? c2 with
         | none => none
         | some (src, c3) =>
-          match irRegGet regs src with
-          | .expr e =>
-            let res := cSimpV2 env [] cfg [] 24 [] e
-            runMetaIrSteps cfg f c3 env (irRegSet regs dst (.expr res.expr))
+          match irRegGet? regs src with
+          | some (.expr e) =>
+            match cSimpV2 env [] cfg [] 1 24 [] e with
+            | none => none
+            | some res =>
+              match irRegSet? regs dst (.expr res.expr) with
+              | none => none
+              | some regs1 => runMetaIrSteps cfg f c3 env regs1
           | _ => none
     | some (0x06, c1) => -- exprEqual dst r1 r2
       match readByte? c1 with
@@ -3063,9 +3672,11 @@ def runMetaIrSteps (cfg : CMetaConfig) : Nat → Cursor → CEnv → Array CIrVa
           match readByte? c3 with
           | none => none
           | some (r2, c4) =>
-            match irRegGet regs r1, irRegGet regs r2 with
-            | .expr e1, .expr e2 =>
-              runMetaIrSteps cfg f c4 env (irRegSet regs dst (.bool (cExprEq e1 e2)))
+            match irRegGet? regs r1, irRegGet? regs r2 with
+            | some (.expr e1), some (.expr e2) =>
+              match irRegSet? regs dst (.bool (cExprEq e1 e2)) with
+              | none => none
+              | some regs1 => runMetaIrSteps cfg f c4 env regs1
             | _, _ => none
     | some (0x07, c1) => -- exprInstantiate1 dst bodyR argR
       match readByte? c1 with
@@ -3077,15 +3688,17 @@ def runMetaIrSteps (cfg : CMetaConfig) : Nat → Cursor → CEnv → Array CIrVa
           match readByte? c3 with
           | none => none
           | some (aR, c4) =>
-            match irRegGet regs bR, irRegGet regs aR with
-            | .expr bE, .expr aE =>
-              runMetaIrSteps cfg f c4 env (irRegSet regs dst (.expr (cInstantiate1 bE aE)))
+            match irRegGet? regs bR, irRegGet? regs aR with
+            | some (.expr bE), some (.expr aE) =>
+              match irRegSet? regs dst (.expr (cInstantiate1 bE aE)) with
+              | none => none
+              | some regs1 => runMetaIrSteps cfg f c4 env regs1
             | _, _ => none
     | some (0x08, c1) => -- elabAddDecl isThm name typeR valR
       match readByte? c1 with
       | none => none
       | some (isThmByte, c2) =>
-        match decodeCNameCanonAux 64 c2 with
+        match decodeCNameWireAux 64 c2 with
         | none => none
         | some (nm, c3) =>
           match readByte? c3 with
@@ -3094,29 +3707,18 @@ def runMetaIrSteps (cfg : CMetaConfig) : Nat → Cursor → CEnv → Array CIrVa
             match readByte? c4 with
             | none => none
             | some (valR, c5) =>
-              match irRegGet regs tyR, irRegGet regs valR with
-              | .expr tyE, .expr valE =>
-                if isBannedCAxiomName nm || cExprMentionsBannedAxiom tyE ||
-                   cExprMentionsBannedAxiom valE || cHasLooseBVars tyE ||
-                   cHasLooseBVars valE || cHasFVar tyE || cHasFVar valE then none
-                else
-                  match cInferTypeV2 env [] cfg 1 32 valE with
-                  | none => none
-                  | some vTy =>
-                    if !cIsDefEqV2 env [] cfg 1 32 vTy tyE then none
-                    else
-                      let ck := if Nat.beq isThmByte 1 then CConstKind.thm else CConstKind.defn false 1
-                      let env1 := cEnvAdd env {
-                        name := nm, kind := ck, isPrivate := false,
-                        levelParams := [], type := tyE, value? := some valE }
-                      runMetaIrSteps cfg f c5 env1 regs
+              match irRegGet? regs tyR, irRegGet? regs valR with
+              | some (.expr tyE), some (.expr valE) =>
+                match metaIrAddDecl cfg env isThmByte nm tyE valE with
+                | none => none
+                | some env1 => runMetaIrSteps cfg f c5 env1 regs
               | _, _ => none
     | some (0x09, c1) => -- assertTrue reg
       match readByte? c1 with
       | none => none
       | some (r, c2) =>
-        match irRegGet regs r with
-        | .bool true => runMetaIrSteps cfg f c2 env regs
+        match irRegGet? regs r with
+        | some (.bool true) => runMetaIrSteps cfg f c2 env regs
         | _ => none
     | _ => none -- Fail-closed on all unknown & impure extern opcodes!
 
@@ -3145,27 +3747,74 @@ def cExprMentionsPrivate (env : CEnv) : CExpr → Bool
     sPriv || cExprMentionsPrivate env s
   | _ => false
 
-/-- Post-elaboration Pollack Defense 5 + Lean 4.37 public/private visibility confinement check. -/
+/-- Check that `env.consts[i].name` does not appear anywhere earlier in `env.consts[0..i)`. -/
+def checkNoPriorConstName (cs : Array CConstEntry) (nm : CName) : Nat → Bool
+  | 0 => true
+  | k + 1 =>
+    if h : k < cs.size then
+      !cNameEq cs[k].name nm && checkNoPriorConstName cs nm k
+    else true
+
+def checkNoPriorStructName (ss : Array CStructMeta) (nm : CName) : Nat → Bool
+  | 0 => true
+  | k + 1 =>
+    if h : k < ss.size then
+      !cNameEq ss[k].structNm nm && checkNoPriorStructName ss nm k
+    else true
+
+def checkStructFieldsPost (env : CEnv) (isPublicStruct : Bool) : List (List Nat × CExpr) → Bool
+  | [] => true
+  | (_, fTy) :: rest =>
+    !cExprMentionsBannedAxiom fTy &&
+    (!isPublicStruct || !cExprMentionsPrivate env fTy) &&
+    checkStructFieldsPost env isPublicStruct rest
+
+def checkPostElabStructsAux (env : CEnv) : Nat → Nat → Bool
+  | 0, _ => true
+  | r + 1, i =>
+    if h : i < env.structs.size then
+      let sm := env.structs[i]
+      if !checkNoPriorStructName env.structs sm.structNm i then false
+      else match cEnvFind? env sm.structNm with
+      | none => false
+      | some sCe =>
+        checkStructFieldsPost env (!sCe.isPrivate) sm.fields &&
+        checkPostElabStructsAux env r (i + 1)
+    else true
+
+/-- Post-elaboration Pollack Defense 5 + strict axiom allowlist + non-shadowing uniqueness +
+    Lean 4.37 public/private visibility confinement (covering `ce.type`, public `.defn` `ce.value?`,
+    and `env.structs` field types!). -/
 def checkPostElabEnvAux (env : CEnv) : Nat → Nat → Bool
   | 0, _ => true
   | r + 1, i =>
     if h : i < env.consts.size then
       let ce := env.consts[i]
-      if isBannedCAxiomName ce.name then false
-      else if cExprMentionsBannedAxiom ce.type then false
-      else if !ce.isPrivate && cExprMentionsPrivate env ce.type then false
-      else
-        let valOk := match ce.value? with
-          | none => true
-          | some v => !cExprMentionsBannedAxiom v
-        valOk && checkPostElabEnvAux env r (i + 1)
+      let axOk : Bool := match ce.kind with
+        | .axio => isPreludeAxiomEntry ce
+        | _ => true
+      let valOk : Bool := match ce.value? with
+        | none => true
+        | some v =>
+          !cExprMentionsBannedAxiom v &&
+          (match ce.kind with
+           | .defn _ _ => ce.isPrivate || !cExprMentionsPrivate env v
+           | _ => true)
+      !isBannedCAxiomName ce.name &&
+      checkNoPriorConstName env.consts ce.name i &&
+      axOk &&
+      !cExprMentionsBannedAxiom ce.type &&
+      (ce.isPrivate || !cExprMentionsPrivate env ce.type) &&
+      valOk &&
+      checkPostElabEnvAux env r (i + 1)
     else true
 
 def checkPostElabEnv (env : CEnv) : Bool :=
-  checkPostElabEnvAux env env.consts.size 0
+  checkPostElabEnvAux env env.consts.size 0 &&
+  checkPostElabStructsAux env env.structs.size 0
 
-/-- Canonical output serializer for `CEnv` (committed by `AddressV1.b2m16Pure` against `outputAddr`). -/
-def encodeConstEntryCanon (ce : CConstEntry) : ByteArray :=
+/-- Fail-closed canonical output serializer for a `CConstEntry` (ZERO `0xFF` truncation!). -/
+def encodeConstEntryCanon? (ce : CConstEntry) : Option ByteArray :=
   let tag : UInt8 := match ce.kind with
     | .axio => 0
     | .defn _ _ => 1
@@ -3174,25 +3823,75 @@ def encodeConstEntryCanon (ce : CConstEntry) : ByteArray :=
     | .induct .. => 5
     | .ctor .. => 6
     | .recr .. => 7
-  let b1 := baAppend (ByteArray.empty.push tag) (encodeCNameCanon ce.name)
-  let b2 := baAppend b1 (encodeCNameListCanon ce.levelParams)
-  let b3 := baAppend b2 (encodeCExprCanon ce.type)
-  match ce.value? with
-  | none => b3.push 0
-  | some v => baAppend (b3.push 1) (encodeCExprCanon v)
+  match encodeCExprCanon? ce.type with
+  | none => none
+  | some encTy =>
+    let b1 := baAppend (ByteArray.empty.push tag) (encodeCNameCanon ce.name)
+    let b2 := baAppend b1 (encodeCNameListCanon ce.levelParams)
+    let b3 := baAppend b2 encTy
+    match ce.value? with
+    | none => some (b3.push 0)
+    | some v =>
+      match encodeCExprCanon? v with
+      | none => none
+      | some encV => some (baAppend (b3.push 1) encV)
 
-def encodeCEnvCanonAux (cs : Array CConstEntry) : Nat → Nat → ByteArray → ByteArray
-  | 0, _, acc => acc
+def encodeCEnvCanonAux? (cs : Array CConstEntry) : Nat → Nat → ByteArray → Option ByteArray
+  | 0, _, acc => some acc
   | r + 1, i, acc =>
     if h : i < cs.size then
-      encodeCEnvCanonAux cs r (i + 1) (baAppend acc (encodeConstEntryCanon cs[i]))
-    else acc
+      match encodeConstEntryCanon? cs[i] with
+      | none => none
+      | some enc => encodeCEnvCanonAux? cs r (i + 1) (baAppend acc enc)
+    else some acc
 
-def encodeCEnvCanon (env : CEnv) : ByteArray :=
-  encodeCEnvCanonAux env.consts env.consts.size 0 (pushU64LEBytes ByteArray.empty env.consts.size)
+def encodeCEnvCanon? (env : CEnv) : Option ByteArray :=
+  encodeCEnvCanonAux? env.consts env.consts.size 0 (pushU64LEBytes ByteArray.empty env.consts.size)
 
-def computeEnvOutputAddr (env : CEnv) : ByteArray :=
-  (AddressV1.b2m16Pure (encodeCEnvCanon env)).hash
+/-- Canonical `B2M16` `alphaEnv` output commitment (`kind = 1`, fail-closed). -/
+def computeEnvOutputAddr? (env : CEnv) : Option ByteArray :=
+  match encodeCEnvCanon? env with
+  | none => none
+  | some enc => some (AddressV1.b2m16Pure enc).hash
+
+def collectConstLeafAddrsAux? (cs : Array CConstEntry) : Nat → Nat → List ByteArray → Option (List ByteArray)
+  | 0, _, acc => some acc
+  | r + 1, i, acc =>
+    if h : i < cs.size then
+      match encodeConstEntryCanon? cs[i] with
+      | none => none
+      | some enc =>
+        let leaf := (AddressV1.b2m16Pure enc).hash
+        collectConstLeafAddrsAux? cs r (i + 1) (leaf :: acc)
+    else some acc
+
+/-- Canonical `Ix 1.0` `MerkleV1` root over sorted per-constant canonical `B2M16` addresses
+    (`kind = 2` `ixonEnv`, fail-closed). -/
+def computeEnvMerkleRootV1? (env : CEnv) : Option ByteArray :=
+  match collectConstLeafAddrsAux? env.consts env.consts.size 0 [] with
+  | none => none
+  | some leaves => merkleRootCanonicalV1Core leaves
+
+/-- Canonical `B2M16` single-constant commitment (`kind = 3` `singleConst`, fail-closed):
+    requires at least one non-private user constant added beyond `baseSize`. -/
+def computeSingleConstAddr? (baseSize : Nat) (env : CEnv) : Option ByteArray :=
+  if !Nat.blt baseSize env.consts.size then none
+  else
+    let lastIdx := env.consts.size - 1
+    if h : lastIdx < env.consts.size then
+      let ce := env.consts[lastIdx]
+      if ce.isPrivate then none
+      else match encodeConstEntryCanon? ce with
+      | none => none
+      | some enc => some (AddressV1.b2m16Pure enc).hash
+    else none
+
+/-- Dispatch canonical output address check strictly by `ec.kind` (`1=alphaEnv`, `2=ixonEnv`, `3=singleConst`). -/
+def computeKindOutputAddr? (kind baseSize : Nat) (finalEnv : CEnv) : Option ByteArray :=
+  if Nat.beq kind 1 then computeEnvOutputAddr? finalEnv
+  else if Nat.beq kind 2 then computeEnvMerkleRootV1? finalEnv
+  else if Nat.beq kind 3 then computeSingleConstAddr? baseSize finalEnv
+  else none
 
 /-! ## Section 11: Unified Witness-Ingress Entrypoint (`verifyElabV2MutableEntry`) -/
 
@@ -3224,6 +3923,12 @@ def verifyElabV2Core
           else match decodeElabClaimV2Core? claimBytes with
           | none => false
           | some ec =>
+            -- P0-4: Enforce Defense 2 on `moduleName` and fail closed on unauthenticated
+            -- `importsAddr?` / `syntaxAddr?` / `exportsAddr?` (incl. `exportsAddr?` on `singleConst`!).
+            if !validateUtf8SourceSafeBytes ec.moduleName ||
+               ec.importsAddr?.isSome || ec.syntaxAddr?.isSome || ec.exportsAddr?.isSome then
+              false
+            else
             -- 2. Read & authenticate `srcBytes` against `ec.sourceAddr` + Pollack Defense 2!
             match readU32LE? c2 with
             | none => false
@@ -3301,38 +4006,49 @@ def verifyElabV2Core
                                     match parseCircuitModule srcList with
                                     | none => false
                                     | some modAst =>
-                                      let metaCfg : CMetaConfig := {
-                                        transparency := 2
-                                        respectTransparency := modAst.respectTrans
-                                      }
-                                      if Nat.beq ec.kind 0 then
-                                        -- `parseOnly`: forbids seedPrelude/syntax/exports/proofWitness?
-                                        if ec.seedPrelude || ec.syntaxAddr?.isSome ||
-                                           ec.exportsAddr?.isSome || ec.proofWitness?.isSome then false
-                                        else baEq (AddressV1.b2m16Pure srcBytes).hash ec.outputAddr
+                                      -- P0-4: Fail closed on non-empty `modAst.imports` (no import bundle!)
+                                      -- and require non-empty `ec.moduleName` on Lean 4.37 `module` files!
+                                      if !modAst.imports.isEmpty then false
+                                      else if modAst.isModuleFile && ec.moduleName.isEmpty then false
                                       else
-                                        let baseEnv := if ec.seedPrelude then seedCircuitPrelude {} else {}
-                                        match elabDeclList metaCfg wb? modAst.decls baseEnv [] with
-                                        | none => false
-                                        | some (elabEnv0, consumed) =>
-                                          let allConsOk := match wb? with
-                                            | none => true
-                                            | some ws => allWitnessesConsumed consumed ws
-                                          if !allConsOk then false
-                                          else
-                                            let envAfterIr? := match metaIr? with
-                                              | none => some elabEnv0
-                                              | some irBa => runCircuitMetaIr metaCfg elabEnv0 irBa
-                                            match envAfterIr? with
-                                            | none => false
-                                            | some finalEnv =>
-                                              if !checkPostElabEnv finalEnv then false
-                                              else
-                                                let outDigest := computeEnvOutputAddr finalEnv
-                                                if !baEq outDigest ec.outputAddr then false
-                                                else match targetClaim? with
-                                                  | none => true
-                                                  | some tBa => validatePairedClaimV1Core ec tBa
+                                        let metaCfg : CMetaConfig := {
+                                          transparency := 2
+                                          respectTransparency := modAst.respectTrans
+                                        }
+                                        if Nat.beq ec.kind 0 then
+                                          -- `parseOnly`: forbids seedPrelude/proofWitness?/mode!=0;
+                                          -- commits strictly to canonical parsed `SModule` AST!
+                                          if ec.seedPrelude || ec.proofWitness?.isSome ||
+                                             !Nat.beq mode 0 then false
+                                          else baEq (computeParsedModuleAddr modAst) ec.outputAddr
+                                        else
+                                          let baseEnv := if ec.seedPrelude then seedCircuitPrelude {} else {}
+                                          match elabDeclList metaCfg wb? modAst.decls baseEnv [] with
+                                          | none => false
+                                          | some (elabEnv0, consumed) =>
+                                            let allConsOk := match wb? with
+                                              | none => true
+                                              | some ws => allWitnessesConsumed consumed ws
+                                            if !allConsOk then false
+                                            else
+                                              let envAfterIr? := match metaIr? with
+                                                | none => some elabEnv0
+                                                | some irBa => runCircuitMetaIr metaCfg elabEnv0 irBa
+                                              match envAfterIr? with
+                                              | none => false
+                                              | some finalEnv =>
+                                                if !checkPostElabEnv finalEnv then false
+                                                else
+                                                  match computeKindOutputAddr? ec.kind baseEnv.consts.size finalEnv with
+                                                  | none => false
+                                                  | some outDigest =>
+                                                    if !baEq outDigest ec.outputAddr then false
+                                                    else match targetClaim? with
+                                                      | none => true
+                                                      | some tBa =>
+                                                        validatePairedClaimV1Core ec
+                                                          pinnedPairedSpecDigest
+                                                          pinnedPairedBindingDigest tBa
 
 /-- **Primary `IxCCAiur.Mutable` Circuit Entrypoint (`verifyElabV2MutableEntry`):**
     - Public inputs: `d0..d15` (`16 × u32` LE words of `ElabClaimV2.commitV2`).
@@ -3378,7 +4094,7 @@ def encodeWitnessBundleCore (ws : List TheoremProofWitnessCore) : ByteArray :=
       let b1 := baAppend acc (encodeCNameWire w.declName)
       let b2 := baAppend b1 (encodeCNameListWire w.levelParams)
       let b3 := baAppend b2 w.witnessDigest
-      let b4 := baAppend b3 (encodeCExprWire w.proofTerm)
+      let b4 := baAppend b3 ((encodeCExprWire? w.proofTerm).getD ByteArray.empty)
       go rest b4
   go ws (pushU32LEBytes ByteArray.empty ws.length)
 
@@ -3414,10 +4130,22 @@ def evalEntryWithWords (words : Array Nat) (wit : Array Nat) : Nat :=
     (arrGetNat words 12) (arrGetNat words 13) (arrGetNat words 14) (arrGetNat words 15)
     wit
 
-/-- Helper to build a valid `TheoremProofWitnessCore`. -/
+/-- Host-only helper to build a valid `TheoremProofWitnessCore`. -/
 def mkWitnessCore (declName : CName) (proofTerm : CExpr) : TheoremProofWitnessCore :=
   { declName, levelParams := [], proofTerm
-    witnessDigest := witnessTermDigestCore declName [] proofTerm }
+    witnessDigest := (witnessTermDigestCore? declName [] proofTerm).getD zeroAddr64Core }
+
+/-- Host-only helper to compute bundle digest for fixtures. -/
+def computeBundleDigestHost (ws : List TheoremProofWitnessCore) : ByteArray :=
+  (computeBundleDigestCore? ws).getD zeroAddr64Core
+
+/-- Host-only helper to compute `alphaEnv` output address for fixtures. -/
+def computeEnvOutputAddrHost (env : CEnv) : ByteArray :=
+  (computeEnvOutputAddr? env).getD zeroAddr64Core
+
+/-- Host-only helper to compute canonical `MerkleV1` root for `ixonEnv` fixtures. -/
+def computeEnvMerkleRootHost (env : CEnv) : ByteArray :=
+  (computeEnvMerkleRootV1? env).getD zeroAddr64Core
 
 /-- Encode an unconditional `ClaimV1.checkEnv` (198 B) for paired Mode 1 tests. -/
 def encodePairedCheckEnv (specAddr bindAddr rootAddr : ByteArray) : ByteArray :=
@@ -3426,6 +4154,11 @@ def encodePairedCheckEnv (specAddr bindAddr rootAddr : ByteArray) : ByteArray :=
   let b2 := baAppend (b1.push 0x00) rootAddr
   b2.push 0x00
 
+/-- Build a closed nested lambda chain of depth `k` ending at `leaf` (`5*k + 9` bytes on wire!). -/
+def mkDeepLamExpr : Nat → CExpr → CExpr
+  | 0, leaf => leaf
+  | k + 1, leaf => .lam .anon 0 (.sort .zero) (mkDeepLamExpr k leaf)
+
 /-- **Test Case 1 (Tier-1 `Prop` Proof + `def` Value + Safe `set_option`):**
     ```lean
     set_option backward.isDefEq.respectTransparency false
@@ -3433,7 +4166,7 @@ def encodePairedCheckEnv (specAddr bindAddr rootAddr : ByteArray) : ByteArray :=
     theorem nat_self_eq (n : Nat) : n = n := by ring
     ```
     Tier-1 skips `by ring`, certifies `∀ n : Nat, n = n : Prop` + `def myId` deterministically,
-    and authenticates `ProofWitnessBundleV2` (`fun n : Nat => Eq.refl Nat n`)! -/
+    authenticates `ProofWitnessBundleV2`, AND kernel-typechecks `fun n : Nat => Eq.refl Nat n`! -/
 def testCase1Fixture : Array Nat × Array Nat :=
   let srcStr :=
     "set_option backward.isDefEq.respectTransparency false\n" ++
@@ -3446,12 +4179,12 @@ def testCase1Fixture : Array Nat × Array Nat :=
   let thmNm := mkCSimple (byteArrayToListNat "nat_self_eq".toUTF8)
   let wit := mkWitnessCore thmNm proofTerm
   let wb := [wit]
-  let wbDigest := computeBundleDigestCore wb
+  let wbDigest := computeBundleDigestHost wb
   let modAst := (parseCircuitModule (byteArrayToListNat srcBytes)).getD
     { isModuleFile := false, respectTrans := false, imports := [], options := [], decls := [] }
   let metaCfg : CMetaConfig := { transparency := 2, respectTransparency := modAst.respectTrans }
   let (envOut, _) := (elabDeclList metaCfg (some wb) modAst.decls (seedCircuitPrelude {}) []).getD ({}, [])
-  let outAddr := computeEnvOutputAddr envOut
+  let outAddr := computeEnvOutputAddrHost envOut
   let ec : ElabClaimV2Core := {
     kind := 1, seedPrelude := true,
     sourceAddr := (AddressV1.b2m16Pure srcBytes).hash,
@@ -3464,10 +4197,39 @@ def testCase1Fixture : Array Nat × Array Nat :=
   let claimDigest := (AddressV1.b2m16Pure claimBytes).hash
   (digestToWords16 claimDigest, packWitnessEnvelopeV2 0 claimBytes srcBytes (some wb))
 
+/-- **Test Case 1b (Paired Mode 1: Tier-1 `ElabClaimV2` `ixonEnv` Canonical `MerkleV1` Root ↔ Unconditional `ClaimV1.checkEnv`):** -/
+def testCase1PairedFixture : Array Nat × Array Nat :=
+  let srcStr :=
+    "set_option backward.isDefEq.respectTransparency false\n" ++
+    "def myId (n : Nat) : Nat := n\n" ++
+    "theorem nat_self_eq (n : Nat) : n = n := by ring"
+  let srcBytes := srcStr.toUTF8
+  let cNat := CExpr.const (mkCSimple bNat) []
+  let proofTerm : CExpr :=
+    .lam (mkCSimple [110]) 0 cNat (mkEqReflExpr (.succ .zero) cNat (.bvar 0))
+  let thmNm := mkCSimple (byteArrayToListNat "nat_self_eq".toUTF8)
+  let wb := [mkWitnessCore thmNm proofTerm]
+  let modAst := (parseCircuitModule (byteArrayToListNat srcBytes)).getD
+    { isModuleFile := false, respectTrans := false, imports := [], options := [], decls := [] }
+  let (envOut, _) := (elabDeclList { transparency := 2, respectTransparency := false }
+    (some wb) modAst.decls (seedCircuitPrelude {}) []).getD ({}, [])
+  let outAddr := computeEnvMerkleRootHost envOut
+  let ec : ElabClaimV2Core := {
+    kind := 2, seedPrelude := true, -- ixonEnv -> canonical MerkleV1 root
+    sourceAddr := (AddressV1.b2m16Pure srcBytes).hash,
+    outputAddr := outAddr,
+    importsAddr? := none, syntaxAddr? := none, exportsAddr? := none,
+    proofWitness? := some (computeBundleDigestHost wb),
+    moduleName := byteArrayToListNat "Tier1Paired".toUTF8
+  }
+  let claimBytes := encodeElabClaimV2Core ec
+  let targetBytes := encodePairedCheckEnv pinnedPairedSpecDigest pinnedPairedBindingDigest outAddr
+  (digestToWords16 (AddressV1.b2m16Pure claimBytes).hash,
+   packWitnessEnvelopeV2 1 claimBytes srcBytes (some wb) (some targetBytes))
+
 /-- **Test Case 2 (Multi-Decl Module with `MetaCore` v2 + `SimpV2` Tactics + `inductive`/`structure` + `MetaIr`):**
     Exercises `inductive`, `structure`, `def`, `rfl`, `intro`, `exact`, `simp [h]` (cycle-free
-    proof-producing `cSimpV2`), AND a real `MetaIr` callback sequence (`constExpr` → `whnf` →
-    `inferType` → `isExprDefEq` → `simpMainCore` → `elabAddDecl` → `assertTrue` → `ret`)! -/
+    kernel-verified proof-producing `cSimpV2`), AND a real `MetaIr` callback sequence! -/
 def testCase2Fixture : Array Nat × Array Nat :=
   let srcStr :=
     "inductive Color : Type where\n" ++
@@ -3486,24 +4248,14 @@ def testCase2Fixture : Array Nat × Array Nat :=
   let srcBytes := srcStr.toUTF8
   let cUnbox := CExpr.const (mkCSimple (byteArrayToListNat "unbox".toUTF8)) []
   let cBoxMk := CExpr.const (mkCStr2 (byteArrayToListNat "Box".toUTF8) bMk) []
-  -- MetaIr program:
-  --   r0 := unbox (Box.mk 42)
-  --   r1 := whnf(r0)                     (= 42)
-  --   r2 := 42
-  --   r3 := isExprDefEq(r1, r2)          (= true)
-  --   assertTrue(r3)
-  --   r4 := simpMainCore(r0)             (= 42)
-  --   r5 := inferType(r4)                (= Nat)
-  --   elabAddDecl(def, "metaIrFortyTwo", r5, r4)
-  --   ret
   let e0 : CExpr := .app cUnbox (.app cBoxMk (.natLit 42))
   let e2 : CExpr := .natLit 42
   let addNm := mkCSimple (byteArrayToListNat "metaIrFortyTwo".toUTF8)
   let irBytes : ByteArray :=
     let b := ByteArray.empty.push 6 -- 6 regs
-    let b := baAppend (b.push 0x01 |>.push 0) (encodeCExprWire e0)
+    let b := baAppend (b.push 0x01 |>.push 0) ((encodeCExprWire? e0).getD ByteArray.empty)
     let b := b.push 0x02 |>.push 1 |>.push 0
-    let b := baAppend (b.push 0x01 |>.push 2) (encodeCExprWire e2)
+    let b := baAppend (b.push 0x01 |>.push 2) ((encodeCExprWire? e2).getD ByteArray.empty)
     let b := b.push 0x04 |>.push 3 |>.push 1 |>.push 2
     let b := b.push 0x09 |>.push 3
     let b := b.push 0x05 |>.push 4 |>.push 0
@@ -3515,7 +4267,7 @@ def testCase2Fixture : Array Nat × Array Nat :=
   let metaCfg : CMetaConfig := { transparency := 2, respectTransparency := modAst.respectTrans }
   let (env0, _) := (elabDeclList metaCfg none modAst.decls (seedCircuitPrelude {}) []).getD ({}, [])
   let envOut := (runCircuitMetaIr metaCfg env0 irBytes).getD env0
-  let outAddr := computeEnvOutputAddr envOut
+  let outAddr := computeEnvOutputAddrHost envOut
   let ec : ElabClaimV2Core := {
     kind := 1, seedPrelude := true,
     sourceAddr := (AddressV1.b2m16Pure srcBytes).hash,
@@ -3544,7 +4296,7 @@ def negControlWrongOutputDigest : Array Nat × Array Nat :=
     sourceAddr := (AddressV1.b2m16Pure srcBytes).hash,
     outputAddr := (AddressV1.b2m16Pure "forged-wrong-output".toUTF8).hash,
     importsAddr? := none, syntaxAddr? := none, exportsAddr? := none,
-    proofWitness? := some (computeBundleDigestCore wb),
+    proofWitness? := some (computeBundleDigestHost wb),
     moduleName := byteArrayToListNat "Tier1Demo".toUTF8
   }
   let claimBytes := encodeElabClaimV2Core ec
@@ -3565,9 +4317,8 @@ def negControlTamperedWitness : Array Nat × Array Nat :=
   let forgedProof : CExpr := .natLit 999
   let thmNm := mkCSimple (byteArrayToListNat "nat_self_eq".toUTF8)
   let honestWb := [mkWitnessCore thmNm honestProof]
-  -- Swap proof term while keeping original witnessDigest (triggers witnessTermDigest mismatch!)
   let tamperedWb := [{ declName := thmNm, levelParams := [], proofTerm := forgedProof,
-                       witnessDigest := witnessTermDigestCore thmNm [] honestProof }]
+                       witnessDigest := (witnessTermDigestCore? thmNm [] honestProof).getD zeroAddr64Core }]
   let modAst := (parseCircuitModule (byteArrayToListNat srcBytes)).getD
     { isModuleFile := false, respectTrans := false, imports := [], options := [], decls := [] }
   let (envOut, _) := (elabDeclList { transparency := 2, respectTransparency := false }
@@ -3575,15 +4326,16 @@ def negControlTamperedWitness : Array Nat × Array Nat :=
   let ec : ElabClaimV2Core := {
     kind := 1, seedPrelude := true,
     sourceAddr := (AddressV1.b2m16Pure srcBytes).hash,
-    outputAddr := computeEnvOutputAddr envOut,
+    outputAddr := computeEnvOutputAddrHost envOut,
     importsAddr? := none, syntaxAddr? := none, exportsAddr? := none,
-    proofWitness? := some (computeBundleDigestCore honestWb),
+    proofWitness? := some (computeBundleDigestHost honestWb),
     moduleName := byteArrayToListNat "Tier1Demo".toUTF8
   }
   let claimBytes := encodeElabClaimV2Core ec
   (words, packWitnessEnvelopeV2 0 claimBytes srcBytes (some tamperedWb))
 
-/-- **Negative Control C:** `sorryAx` injection inside Tier-1 proof witness (Defense 5) → REJECT (`0`)! -/
+/-- **Negative Control C:** `sorryAx` injection inside Tier-1 proof witness (Defense 5) with valid
+    self-consistent `outputAddr` → REJECT (`0`)! -/
 def negControlSorryAxInjection : Array Nat × Array Nat :=
   let srcStr :=
     "set_option backward.isDefEq.respectTransparency false\n" ++
@@ -3594,66 +4346,90 @@ def negControlSorryAxInjection : Array Nat × Array Nat :=
   let sorryProof : CExpr := .lam (mkCSimple [110]) 0 cNat (.const (mkCSimple bSorryAx) [])
   let thmNm := mkCSimple (byteArrayToListNat "nat_self_eq".toUTF8)
   let sorryWb := [mkWitnessCore thmNm sorryProof]
+  -- Valid non-dummy would-be `outputAddr` (myId + nat_self_eq with sorryProof):
+  let envBase := cEnvAdd (seedCircuitPrelude {}) {
+    name := mkCSimple (byteArrayToListNat "myId".toUTF8), kind := .defn false 1,
+    isPrivate := false, levelParams := [],
+    type := .forallE (mkCSimple [110]) 0 cNat cNat,
+    value? := some (.lam (mkCSimple [110]) 0 cNat (.bvar 0)) }
+  let envWouldBe := cEnvAdd envBase {
+    name := thmNm, kind := .thm, isPrivate := false, levelParams := [],
+    type := .forallE (mkCSimple [110]) 0 cNat (mkEqExpr (.succ .zero) cNat (.bvar 0) (.bvar 0)),
+    value? := some sorryProof }
   let ec : ElabClaimV2Core := {
     kind := 1, seedPrelude := true,
     sourceAddr := (AddressV1.b2m16Pure srcBytes).hash,
-    outputAddr := (AddressV1.b2m16Pure "sorry-env".toUTF8).hash,
+    outputAddr := computeEnvOutputAddrHost envWouldBe,
     importsAddr? := none, syntaxAddr? := none, exportsAddr? := none,
-    proofWitness? := some (computeBundleDigestCore sorryWb),
+    proofWitness? := some (computeBundleDigestHost sorryWb),
     moduleName := byteArrayToListNat "Tier1Demo".toUTF8
   }
   let claimBytes := encodeElabClaimV2Core ec
   (digestToWords16 (AddressV1.b2m16Pure claimBytes).hash,
    packWitnessEnvelopeV2 0 claimBytes srcBytes (some sorryWb))
 
-/-- **Negative Control D:** `by sorry` smuggling inside witnessed theorem body → REJECT (`0`)! -/
+/-- **Negative Control D:** `by sorry` smuggling inside witnessed theorem body (valid `outputAddr`) → REJECT (`0`)! -/
 def negControlBySorrySmuggle : Array Nat × Array Nat :=
   let srcStr := "theorem sneaky (n : Nat) : n = n := by sorry"
   let srcBytes := srcStr.toUTF8
   let cNat := CExpr.const (mkCSimple bNat) []
   let proofTerm : CExpr :=
     .lam (mkCSimple [110]) 0 cNat (mkEqReflExpr (.succ .zero) cNat (.bvar 0))
-  let wb := [mkWitnessCore (mkCSimple (byteArrayToListNat "sneaky".toUTF8)) proofTerm]
+  let thmNm := mkCSimple (byteArrayToListNat "sneaky".toUTF8)
+  let wb := [mkWitnessCore thmNm proofTerm]
+  let envWouldBe := cEnvAdd (seedCircuitPrelude {}) {
+    name := thmNm, kind := .thm, isPrivate := false, levelParams := [],
+    type := .forallE (mkCSimple [110]) 0 cNat (mkEqExpr (.succ .zero) cNat (.bvar 0) (.bvar 0)),
+    value? := some proofTerm }
   let ec : ElabClaimV2Core := {
     kind := 1, seedPrelude := true,
     sourceAddr := (AddressV1.b2m16Pure srcBytes).hash,
-    outputAddr := (AddressV1.b2m16Pure "sneaky-env".toUTF8).hash,
+    outputAddr := computeEnvOutputAddrHost envWouldBe,
     importsAddr? := none, syntaxAddr? := none, exportsAddr? := none,
-    proofWitness? := some (computeBundleDigestCore wb),
+    proofWitness? := some (computeBundleDigestHost wb),
     moduleName := byteArrayToListNat "Sneaky".toUTF8
   }
   let claimBytes := encodeElabClaimV2Core ec
   (digestToWords16 (AddressV1.b2m16Pure claimBytes).hash,
    packWitnessEnvelopeV2 0 claimBytes srcBytes (some wb))
 
-/-- **Negative Control E:** `proofWitness?` smuggled onto a `def` → REJECT (`0`)! -/
+/-- **Negative Control E:** `proofWitness?` smuggled onto a `def` (valid `outputAddr`) → REJECT (`0`)! -/
 def negControlWitnessOnDef : Array Nat × Array Nat :=
   let srcStr := "def evilDef (n : Nat) : Nat := n"
   let srcBytes := srcStr.toUTF8
   let cNat := CExpr.const (mkCSimple bNat) []
-  let wb := [mkWitnessCore (mkCSimple (byteArrayToListNat "evilDef".toUTF8))
-    (.lam (mkCSimple [110]) 0 cNat (.natLit 0))]
+  let defNm := mkCSimple (byteArrayToListNat "evilDef".toUTF8)
+  let witTerm : CExpr := .lam (mkCSimple [110]) 0 cNat (.natLit 0)
+  let wb := [mkWitnessCore defNm witTerm]
+  let envWouldBe := cEnvAdd (seedCircuitPrelude {}) {
+    name := defNm, kind := .thm, isPrivate := false, levelParams := [],
+    type := .forallE (mkCSimple [110]) 0 cNat cNat,
+    value? := some witTerm }
   let ec : ElabClaimV2Core := {
     kind := 1, seedPrelude := true,
     sourceAddr := (AddressV1.b2m16Pure srcBytes).hash,
-    outputAddr := (AddressV1.b2m16Pure "evil-def".toUTF8).hash,
+    outputAddr := computeEnvOutputAddrHost envWouldBe,
     importsAddr? := none, syntaxAddr? := none, exportsAddr? := none,
-    proofWitness? := some (computeBundleDigestCore wb),
+    proofWitness? := some (computeBundleDigestHost wb),
     moduleName := byteArrayToListNat "EvilDef".toUTF8
   }
   let claimBytes := encodeElabClaimV2Core ec
   (digestToWords16 (AddressV1.b2m16Pure claimBytes).hash,
    packWitnessEnvelopeV2 0 claimBytes srcBytes (some wb))
 
-/-- **Negative Control F:** Impure OS/IO extern opcode (`0xF1`) in `MetaIr` → REJECT (`0`)! -/
+/-- **Negative Control F:** Impure OS/IO extern opcode (`0xF1`) in `MetaIr` (valid `outputAddr`) → REJECT (`0`)! -/
 def negControlImpureMetaIr : Array Nat × Array Nat :=
   let srcStr := "def pureVal : Nat := 7"
   let srcBytes := srcStr.toUTF8
   let impureIr := listNatToByteArray [2, 0xF1, 0x0A]
+  let envWouldBe := cEnvAdd (seedCircuitPrelude {}) {
+    name := mkCSimple (byteArrayToListNat "pureVal".toUTF8), kind := .defn false 1,
+    isPrivate := false, levelParams := [], type := .const (mkCSimple bNat) [],
+    value? := some (.natLit 7) }
   let ec : ElabClaimV2Core := {
     kind := 1, seedPrelude := true,
     sourceAddr := (AddressV1.b2m16Pure srcBytes).hash,
-    outputAddr := (AddressV1.b2m16Pure "impure-ir".toUTF8).hash,
+    outputAddr := computeEnvOutputAddrHost envWouldBe,
     importsAddr? := none, syntaxAddr? := none, exportsAddr? := none,
     proofWitness? := none,
     moduleName := byteArrayToListNat "ImpureIr".toUTF8
@@ -3662,8 +4438,166 @@ def negControlImpureMetaIr : Array Nat × Array Nat :=
   (digestToWords16 (AddressV1.b2m16Pure claimBytes).hash,
    packWitnessEnvelopeV2 2 claimBytes srcBytes none none (some impureIr))
 
-/-- **Test Case 1b (Paired Mode 1: Tier-1 `ElabClaimV2` `ixonEnv` ↔ Unconditional `ClaimV1.checkEnv`):** -/
-def testCase1PairedFixture : Array Nat × Array Nat :=
+/-- **Negative Control G:** Retired `FLAG_FULL_COMPILER = 0x10` in `ElabClaimV2` header (valid `outputAddr`) → REJECT (`0`)! -/
+def negControlRetiredFlag : Array Nat × Array Nat :=
+  let srcBytes := "def ok : Nat := 1".toUTF8
+  let envWouldBe := cEnvAdd (seedCircuitPrelude {}) {
+    name := mkCSimple (byteArrayToListNat "ok".toUTF8), kind := .defn false 1,
+    isPrivate := false, levelParams := [], type := .const (mkCSimple bNat) [],
+    value? := some (.natLit 1) }
+  let rawHdr := listNatToByteArray [0xE8, 0x0B, 0x00, 0x07, 0x03, 1, 0x11] -- 0x10 retired bit set!
+  let claimBytes := baAppend (baAppend rawHdr (AddressV1.b2m16Pure srcBytes).hash)
+    (baAppend (computeEnvOutputAddrHost envWouldBe) (ByteArray.empty.push 0))
+  (digestToWords16 (AddressV1.b2m16Pure claimBytes).hash,
+   packWitnessEnvelopeV2 0 claimBytes srcBytes)
+
+/-- **Negative Control H (P0-1 Exploit):** Ill-typed `.app` arguments in `Eq.trans` (`0 = 1`) → REJECT (`0`)!
+    `theorem one_eq_zero : 0 = 1 := by exact Eq.trans Nat 0 0 1 42 99` -/
+def negControlOneEqZeroApp : Array Nat × Array Nat :=
+  let srcStr := "theorem one_eq_zero : 0 = 1 := by exact Eq.trans Nat 0 0 1 42 99"
+  let srcBytes := srcStr.toUTF8
+  let cNat := CExpr.const (mkCSimple bNat) []
+  let badProof := mkEqTransExpr (.succ .zero) cNat (.natLit 0) (.natLit 0) (.natLit 1)
+    (.natLit 42) (.natLit 99)
+  let envWouldBe := cEnvAdd (seedCircuitPrelude {}) {
+    name := mkCSimple (byteArrayToListNat "one_eq_zero".toUTF8), kind := .thm,
+    isPrivate := false, levelParams := [],
+    type := mkEqExpr (.succ .zero) cNat (.natLit 0) (.natLit 1),
+    value? := some badProof }
+  let ec : ElabClaimV2Core := {
+    kind := 1, seedPrelude := true,
+    sourceAddr := (AddressV1.b2m16Pure srcBytes).hash,
+    outputAddr := computeEnvOutputAddrHost envWouldBe,
+    importsAddr? := none, syntaxAddr? := none, exportsAddr? := none,
+    proofWitness? := none,
+    moduleName := byteArrayToListNat "OneEqZero".toUTF8
+  }
+  let claimBytes := encodeElabClaimV2Core ec
+  (digestToWords16 (AddressV1.b2m16Pure claimBytes).hash,
+   packWitnessEnvelopeV2 0 claimBytes srcBytes)
+
+/-- **Negative Control I (P0-2 Exploit):** `theorem bogus : False := by ring` with `proofTerm := 999`
+    AND **recomputed self-consistent `witnessDigest`, `bundleDigest`, `outputAddr`, and `claimBytes`** → REJECT (`0`)! -/
+def negControlBogusFalseValidDigest : Array Nat × Array Nat :=
+  let srcStr := "theorem bogus : False := by ring"
+  let srcBytes := srcStr.toUTF8
+  let thmNm := mkCSimple (byteArrayToListNat "bogus".toUTF8)
+  let bogusProof : CExpr := .natLit 999
+  let wb := [mkWitnessCore thmNm bogusProof] -- fully recomputed valid witnessDigest!
+  let envWouldBe := cEnvAdd (seedCircuitPrelude {}) {
+    name := thmNm, kind := .thm, isPrivate := false, levelParams := [],
+    type := .const (mkCSimple bFalseCap) [],
+    value? := some bogusProof }
+  let ec : ElabClaimV2Core := {
+    kind := 1, seedPrelude := true,
+    sourceAddr := (AddressV1.b2m16Pure srcBytes).hash,
+    outputAddr := computeEnvOutputAddrHost envWouldBe,
+    importsAddr? := none, syntaxAddr? := none, exportsAddr? := none,
+    proofWitness? := some (computeBundleDigestHost wb),
+    moduleName := byteArrayToListNat "BogusFalse".toUTF8
+  }
+  let claimBytes := encodeElabClaimV2Core ec
+  (digestToWords16 (AddressV1.b2m16Pure claimBytes).hash,
+   packWitnessEnvelopeV2 0 claimBytes srcBytes (some wb))
+
+/-- **Negative Control J (P0-3 Exploit):** Unchecked `axiom myFalse : False` (valid `outputAddr`) → REJECT (`0`)! -/
+def negControlUncheckedAxiom : Array Nat × Array Nat :=
+  let srcStr := "axiom myFalse : False"
+  let srcBytes := srcStr.toUTF8
+  let envWouldBe := cEnvAdd (seedCircuitPrelude {}) {
+    name := mkCSimple (byteArrayToListNat "myFalse".toUTF8), kind := .axio,
+    isPrivate := false, levelParams := [],
+    type := .const (mkCSimple bFalseCap) [], value? := none }
+  let ec : ElabClaimV2Core := {
+    kind := 1, seedPrelude := true,
+    sourceAddr := (AddressV1.b2m16Pure srcBytes).hash,
+    outputAddr := computeEnvOutputAddrHost envWouldBe,
+    importsAddr? := none, syntaxAddr? := none, exportsAddr? := none,
+    proofWitness? := none,
+    moduleName := byteArrayToListNat "AxiomFalse".toUTF8
+  }
+  let claimBytes := encodeElabClaimV2Core ec
+  (digestToWords16 (AddressV1.b2m16Pure claimBytes).hash,
+   packWitnessEnvelopeV2 0 claimBytes srcBytes)
+
+/-- **Negative Control K (P0-3 Exploit):** Shadowing prelude `True` via `def True : Prop := False` → REJECT (`0`)! -/
+def negControlShadowPreludeTrue : Array Nat × Array Nat :=
+  let srcStr := "def True : Prop := False"
+  let srcBytes := srcStr.toUTF8
+  let envWouldBe := cEnvAdd (seedCircuitPrelude {}) {
+    name := mkCSimple bTrueCap, kind := .defn false 1,
+    isPrivate := false, levelParams := [],
+    type := .sort .zero, value? := some (.const (mkCSimple bFalseCap) []) }
+  let ec : ElabClaimV2Core := {
+    kind := 1, seedPrelude := true,
+    sourceAddr := (AddressV1.b2m16Pure srcBytes).hash,
+    outputAddr := computeEnvOutputAddrHost envWouldBe,
+    importsAddr? := none, syntaxAddr? := none, exportsAddr? := none,
+    proofWitness? := none,
+    moduleName := byteArrayToListNat "ShadowTrue".toUTF8
+  }
+  let claimBytes := encodeElabClaimV2Core ec
+  (digestToWords16 (AddressV1.b2m16Pure claimBytes).hash,
+   packWitnessEnvelopeV2 0 claimBytes srcBytes)
+
+/-- **Negative Control L (P0-3 Exploit):** Shadowing prelude `Eq` via `MetaIr` opcode `0x08` → REJECT (`0`)! -/
+def negControlShadowPreludeEqMetaIr : Array Nat × Array Nat :=
+  let srcStr := "def ok : Nat := 1"
+  let srcBytes := srcStr.toUTF8
+  let eTy : CExpr := .const (mkCSimple bNat) []
+  let eVal : CExpr := .natLit 7
+  let eqNm := mkCSimple bEq
+  let irBytes : ByteArray :=
+    let b := ByteArray.empty.push 2
+    let b := baAppend (b.push 0x01 |>.push 0) ((encodeCExprWire? eTy).getD ByteArray.empty)
+    let b := baAppend (b.push 0x01 |>.push 1) ((encodeCExprWire? eVal).getD ByteArray.empty)
+    let b := baAppend (b.push 0x08 |>.push 0) (encodeCNameWire eqNm) |>.push 0 |>.push 1
+    b.push 0x0A
+  let env0 := cEnvAdd (seedCircuitPrelude {}) {
+    name := mkCSimple (byteArrayToListNat "ok".toUTF8), kind := .defn false 1,
+    isPrivate := false, levelParams := [], type := eTy, value? := some (.natLit 1) }
+  let envWouldBe := cEnvAdd env0 {
+    name := eqNm, kind := .defn false 1, isPrivate := false, levelParams := [],
+    type := eTy, value? := some eVal }
+  let ec : ElabClaimV2Core := {
+    kind := 1, seedPrelude := true,
+    sourceAddr := (AddressV1.b2m16Pure srcBytes).hash,
+    outputAddr := computeEnvOutputAddrHost envWouldBe,
+    importsAddr? := none, syntaxAddr? := none, exportsAddr? := none,
+    proofWitness? := none,
+    moduleName := byteArrayToListNat "ShadowEq".toUTF8
+  }
+  let claimBytes := encodeElabClaimV2Core ec
+  (digestToWords16 (AddressV1.b2m16Pure claimBytes).hash,
+   packWitnessEnvelopeV2 2 claimBytes srcBytes none none (some irBytes))
+
+/-- **Negative Control M (P0-4 Exploit):** Private value leak (`private def secret; abbrev pub := secret`) → REJECT (`0`)! -/
+def negControlPrivateValueLeak : Array Nat × Array Nat :=
+  let srcStr := "private def secret : Nat := 1\nabbrev pub : Nat := secret"
+  let srcBytes := srcStr.toUTF8
+  let cNat := CExpr.const (mkCSimple bNat) []
+  let secNm := mkCSimple (byteArrayToListNat "secret".toUTF8)
+  let env1 := cEnvAdd (seedCircuitPrelude {}) {
+    name := secNm, kind := .defn false 1, isPrivate := true, levelParams := [],
+    type := cNat, value? := some (.natLit 1) }
+  let envWouldBe := cEnvAdd env1 {
+    name := mkCSimple (byteArrayToListNat "pub".toUTF8), kind := .defn true 1,
+    isPrivate := false, levelParams := [],
+    type := cNat, value? := some (.const secNm []) }
+  let ec : ElabClaimV2Core := {
+    kind := 1, seedPrelude := true,
+    sourceAddr := (AddressV1.b2m16Pure srcBytes).hash,
+    outputAddr := computeEnvOutputAddrHost envWouldBe,
+    importsAddr? := none, syntaxAddr? := none, exportsAddr? := none,
+    proofWitness? := none,
+    moduleName := byteArrayToListNat "PrivLeak".toUTF8
+  }
+  let claimBytes := encodeElabClaimV2Core ec
+  (digestToWords16 (AddressV1.b2m16Pure claimBytes).hash,
+   packWitnessEnvelopeV2 0 claimBytes srcBytes)
+
+/-- **Negative Control N (P0-4 Exploit):** Mode 1 paired `ClaimV1.checkEnv` with forged `spec = 64×0x01, binding = 64×0x02` → REJECT (`0`)! -/
+def negControlPairedForgedSpecBinding : Array Nat × Array Nat :=
   let srcStr :=
     "set_option backward.isDefEq.respectTransparency false\n" ++
     "def myId (n : Nat) : Nat := n\n" ++
@@ -3678,43 +4612,225 @@ def testCase1PairedFixture : Array Nat × Array Nat :=
     { isModuleFile := false, respectTrans := false, imports := [], options := [], decls := [] }
   let (envOut, _) := (elabDeclList { transparency := 2, respectTransparency := false }
     (some wb) modAst.decls (seedCircuitPrelude {}) []).getD ({}, [])
-  let outAddr := computeEnvOutputAddr envOut
+  let outAddr := computeEnvMerkleRootHost envOut
   let ec : ElabClaimV2Core := {
-    kind := 2, seedPrelude := true, -- ixonEnv
+    kind := 2, seedPrelude := true,
     sourceAddr := (AddressV1.b2m16Pure srcBytes).hash,
     outputAddr := outAddr,
     importsAddr? := none, syntaxAddr? := none, exportsAddr? := none,
-    proofWitness? := some (computeBundleDigestCore wb),
+    proofWitness? := some (computeBundleDigestHost wb),
     moduleName := byteArrayToListNat "Tier1Paired".toUTF8
   }
   let claimBytes := encodeElabClaimV2Core ec
-  let specAddr := (AddressV1.b2m16Pure "ix/spec/v7".toUTF8).hash
-  let bindAddr := (AddressV1.b2m16Pure "ix/roletable/v6".toUTF8).hash
-  let targetBytes := encodePairedCheckEnv specAddr bindAddr outAddr
+  let forgedSpec := ByteArray.mk (Array.replicate 64 (0x01 : UInt8))
+  let forgedBind := ByteArray.mk (Array.replicate 64 (0x02 : UInt8))
+  let targetBytes := encodePairedCheckEnv forgedSpec forgedBind outAddr
   (digestToWords16 (AddressV1.b2m16Pure claimBytes).hash,
    packWitnessEnvelopeV2 1 claimBytes srcBytes (some wb) (some targetBytes))
 
-/-- **Negative Control G:** Retired `FLAG_FULL_COMPILER = 0x10` in `ElabClaimV2` header → REJECT (`0`)! -/
-def negControlRetiredFlag : Array Nat × Array Nat :=
-  let srcBytes := "def ok : Nat := 1".toUTF8
-  let rawHdr := listNatToByteArray [0xE8, 0x0B, 0x00, 0x07, 0x03, 1, 0x11] -- 0x10 retired bit set!
-  let claimBytes := baAppend (baAppend rawHdr (AddressV1.b2m16Pure srcBytes).hash)
-    (baAppend (AddressV1.b2m16Pure "out".toUTF8).hash (ByteArray.empty.push 0))
+/-- **Negative Control O (P0-4 Exploit):** Unauthenticated `public import all SecretMod` + `importsAddr?`/`exportsAddr?` on `singleConst` (`kind = 3`) → REJECT (`0`)! -/
+def negControlUnauthImportExportsAddr : Array Nat × Array Nat :=
+  let srcStr := "public import all SecretMod\ndef x : Nat := 1"
+  let srcBytes := srcStr.toUTF8
+  let xEntry : CConstEntry := {
+    name := mkCSimple (byteArrayToListNat "x".toUTF8), kind := .defn false 1,
+    isPrivate := false, levelParams := [],
+    type := .const (mkCSimple bNat) [], value? := some (.natLit 1) }
+  let outAddr := (AddressV1.b2m16Pure ((encodeConstEntryCanon? xEntry).getD ByteArray.empty)).hash
+  let ec : ElabClaimV2Core := {
+    kind := 3, seedPrelude := true, -- singleConst forbids exportsAddr? AND importsAddr?
+    sourceAddr := (AddressV1.b2m16Pure srcBytes).hash,
+    outputAddr := outAddr,
+    importsAddr? := some (ByteArray.mk (Array.replicate 64 (0xAA : UInt8))),
+    syntaxAddr? := none,
+    exportsAddr? := some (ByteArray.mk (Array.replicate 64 (0xBB : UInt8))),
+    proofWitness? := none,
+    moduleName := byteArrayToListNat "UnauthImport".toUTF8
+  }
+  let claimBytes := encodeElabClaimV2Core ec
   (digestToWords16 (AddressV1.b2m16Pure claimBytes).hash,
    packWitnessEnvelopeV2 0 claimBytes srcBytes)
 
-/-- Complete executable suite (positive + negative controls) for host & Rust STARK fixture export. -/
+/-- **Negative Control P (P1-3 Exploit):** Depth-257 witness term (`lam^257 1`) claiming `witnessDigest`
+    of `lam^257 0` (previously collided at `0xFF` under fuel-256 truncation!) → REJECT (`0`)! -/
+def negControlFuel256Truncation : Array Nat × Array Nat :=
+  let srcStr := "theorem deep (n : Nat) : n = n := by ring"
+  let srcBytes := srcStr.toUTF8
+  let thmNm := mkCSimple (byteArrayToListNat "deep".toUTF8)
+  let deep0 := mkDeepLamExpr 257 (.natLit 0)
+  let deep1 := mkDeepLamExpr 257 (.natLit 1)
+  let dig0 := (witnessTermDigestCore? thmNm [] deep0).getD zeroAddr64Core
+  -- Submit `deep1` with `deep0`'s digest: fails closed because fuel-4096 `encodeCExprCanon?`
+  -- NEVER truncates at depth 256 (ZERO `0xFF` collision)!
+  let wbForged := [{ declName := thmNm, levelParams := [], proofTerm := deep1, witnessDigest := dig0 }]
+  let envWouldBe := cEnvAdd (seedCircuitPrelude {}) {
+    name := thmNm, kind := .thm, isPrivate := false, levelParams := [],
+    type := .forallE (mkCSimple [110]) 0 (.const (mkCSimple bNat) [])
+      (mkEqExpr (.succ .zero) (.const (mkCSimple bNat) []) (.bvar 0) (.bvar 0)),
+    value? := some deep1 }
+  let ec : ElabClaimV2Core := {
+    kind := 1, seedPrelude := true,
+    sourceAddr := (AddressV1.b2m16Pure srcBytes).hash,
+    outputAddr := computeEnvOutputAddrHost envWouldBe,
+    importsAddr? := none, syntaxAddr? := none, exportsAddr? := none,
+    proofWitness? := some (computeBundleDigestHost wbForged),
+    moduleName := byteArrayToListNat "Fuel256".toUTF8
+  }
+  let claimBytes := encodeElabClaimV2Core ec
+  (digestToWords16 (AddressV1.b2m16Pure claimBytes).hash,
+   packWitnessEnvelopeV2 0 claimBytes srcBytes (some wbForged))
+
+/-- **Negative Control Q (P1-3 Exploit):** Trojan-Source bidi override (`U+202E`) embedded in
+    `MetaIr 0x08` declaration name → REJECT (`0`)! -/
+def negControlBidiNameMetaIr : Array Nat × Array Nat :=
+  let srcStr := "def ok : Nat := 1"
+  let srcBytes := srcStr.toUTF8
+  let eTy : CExpr := .const (mkCSimple bNat) []
+  let eVal : CExpr := .natLit 7
+  -- "evil" ++ U+202E (0xE2 0x80 0xAE) ++ "ok"
+  let bidiNm := mkCSimple [101, 118, 105, 108, 0xE2, 0x80, 0xAE, 111, 107]
+  let irBytes : ByteArray :=
+    let b := ByteArray.empty.push 2
+    let b := baAppend (b.push 0x01 |>.push 0) ((encodeCExprWire? eTy).getD ByteArray.empty)
+    let b := baAppend (b.push 0x01 |>.push 1) ((encodeCExprWire? eVal).getD ByteArray.empty)
+    let b := baAppend (b.push 0x08 |>.push 0) (encodeCNameWire bidiNm) |>.push 0 |>.push 1
+    b.push 0x0A
+  let env0 := cEnvAdd (seedCircuitPrelude {}) {
+    name := mkCSimple (byteArrayToListNat "ok".toUTF8), kind := .defn false 1,
+    isPrivate := false, levelParams := [], type := eTy, value? := some (.natLit 1) }
+  let envWouldBe := cEnvAdd env0 {
+    name := bidiNm, kind := .defn false 1, isPrivate := false, levelParams := [],
+    type := eTy, value? := some eVal }
+  let ec : ElabClaimV2Core := {
+    kind := 1, seedPrelude := true,
+    sourceAddr := (AddressV1.b2m16Pure srcBytes).hash,
+    outputAddr := computeEnvOutputAddrHost envWouldBe,
+    importsAddr? := none, syntaxAddr? := none, exportsAddr? := none,
+    proofWitness? := none,
+    moduleName := byteArrayToListNat "BidiName".toUTF8
+  }
+  let claimBytes := encodeElabClaimV2Core ec
+  (digestToWords16 (AddressV1.b2m16Pure claimBytes).hash,
+   packWitnessEnvelopeV2 2 claimBytes srcBytes none none (some irBytes))
+
+/-- **Negative Control R (Pollack Defense 1):** `set_option autoImplicit true` → REJECT (`0`)! -/
+def negControlAutoImplicitOption : Array Nat × Array Nat :=
+  let srcStr := "set_option autoImplicit true\ndef ok : Nat := 1"
+  let srcBytes := srcStr.toUTF8
+  let envWouldBe := cEnvAdd (seedCircuitPrelude {}) {
+    name := mkCSimple (byteArrayToListNat "ok".toUTF8), kind := .defn false 1,
+    isPrivate := false, levelParams := [], type := .const (mkCSimple bNat) [],
+    value? := some (.natLit 1) }
+  let ec : ElabClaimV2Core := {
+    kind := 1, seedPrelude := true,
+    sourceAddr := (AddressV1.b2m16Pure srcBytes).hash,
+    outputAddr := computeEnvOutputAddrHost envWouldBe,
+    importsAddr? := none, syntaxAddr? := none, exportsAddr? := none,
+    proofWitness? := none,
+    moduleName := byteArrayToListNat "AutoImp".toUTF8
+  }
+  let claimBytes := encodeElabClaimV2Core ec
+  (digestToWords16 (AddressV1.b2m16Pure claimBytes).hash,
+   packWitnessEnvelopeV2 0 claimBytes srcBytes)
+
+/-- **Negative Control S (Pollack Defense 2):** Trojan-Source bidi override (`U+202E`) in source UTF-8 → REJECT (`0`)! -/
+def negControlBidiSourceUtf8 : Array Nat × Array Nat :=
+  let srcBytes := listNatToByteArray
+    (byteArrayToListNat "def ok : Nat := 1 -- ".toUTF8 ++ [0xE2, 0x80, 0xAE])
+  let envWouldBe := cEnvAdd (seedCircuitPrelude {}) {
+    name := mkCSimple (byteArrayToListNat "ok".toUTF8), kind := .defn false 1,
+    isPrivate := false, levelParams := [], type := .const (mkCSimple bNat) [],
+    value? := some (.natLit 1) }
+  let ec : ElabClaimV2Core := {
+    kind := 1, seedPrelude := true,
+    sourceAddr := (AddressV1.b2m16Pure srcBytes).hash,
+    outputAddr := computeEnvOutputAddrHost envWouldBe,
+    importsAddr? := none, syntaxAddr? := none, exportsAddr? := none,
+    proofWitness? := none,
+    moduleName := byteArrayToListNat "BidiSrc".toUTF8
+  }
+  let claimBytes := encodeElabClaimV2Core ec
+  (digestToWords16 (AddressV1.b2m16Pure claimBytes).hash,
+   packWitnessEnvelopeV2 0 claimBytes srcBytes)
+
+/-- **Negative Control T (P1-4 Exploit):** Ill-sorted `inductive Bad : 0 where | mk : Nat` → REJECT (`0`)! -/
+def negControlBadInductiveSort : Array Nat × Array Nat :=
+  let srcStr := "inductive Bad : 0 where\n  | mk : Nat"
+  let srcBytes := srcStr.toUTF8
+  let badNm := mkCSimple (byteArrayToListNat "Bad".toUTF8)
+  let mkNm := mkCStr2 (byteArrayToListNat "Bad".toUTF8) bMk
+  let env1 := cEnvAdd (seedCircuitPrelude {}) {
+    name := badNm, kind := .induct 0 [mkNm], isPrivate := false, levelParams := [],
+    type := .sort (.succ .zero), value? := none }
+  let env2 := cEnvAdd env1 {
+    name := mkNm, kind := .ctor badNm 0 0, isPrivate := false, levelParams := [],
+    type := .const (mkCSimple bNat) [], value? := none }
+  let envWouldBe := cEnvAdd env2 {
+    name := mkCStr2 (byteArrayToListNat "Bad".toUTF8) bRec, kind := .recr badNm,
+    isPrivate := false, levelParams := [], type := .sort (.succ .zero), value? := none }
+  let ec : ElabClaimV2Core := {
+    kind := 1, seedPrelude := true,
+    sourceAddr := (AddressV1.b2m16Pure srcBytes).hash,
+    outputAddr := computeEnvOutputAddrHost envWouldBe,
+    importsAddr? := none, syntaxAddr? := none, exportsAddr? := none,
+    proofWitness? := none,
+    moduleName := byteArrayToListNat "BadInd".toUTF8
+  }
+  let claimBytes := encodeElabClaimV2Core ec
+  (digestToWords16 (AddressV1.b2m16Pure claimBytes).hash,
+   packWitnessEnvelopeV2 0 claimBytes srcBytes)
+
+/-- **Negative Control U (P1-4 Exploit):** `macro_rules` smuggling in witnessed theorem body → REJECT (`0`)! -/
+def negControlMacroRulesSmuggle : Array Nat × Array Nat :=
+  let srcStr := "theorem sneakyMacro (n : Nat) : n = n := by macro_rules"
+  let srcBytes := srcStr.toUTF8
+  let cNat := CExpr.const (mkCSimple bNat) []
+  let proofTerm : CExpr :=
+    .lam (mkCSimple [110]) 0 cNat (mkEqReflExpr (.succ .zero) cNat (.bvar 0))
+  let thmNm := mkCSimple (byteArrayToListNat "sneakyMacro".toUTF8)
+  let wb := [mkWitnessCore thmNm proofTerm]
+  let envWouldBe := cEnvAdd (seedCircuitPrelude {}) {
+    name := thmNm, kind := .thm, isPrivate := false, levelParams := [],
+    type := .forallE (mkCSimple [110]) 0 cNat (mkEqExpr (.succ .zero) cNat (.bvar 0) (.bvar 0)),
+    value? := some proofTerm }
+  let ec : ElabClaimV2Core := {
+    kind := 1, seedPrelude := true,
+    sourceAddr := (AddressV1.b2m16Pure srcBytes).hash,
+    outputAddr := computeEnvOutputAddrHost envWouldBe,
+    importsAddr? := none, syntaxAddr? := none, exportsAddr? := none,
+    proofWitness? := some (computeBundleDigestHost wb),
+    moduleName := byteArrayToListNat "MacroSmuggle".toUTF8
+  }
+  let claimBytes := encodeElabClaimV2Core ec
+  (digestToWords16 (AddressV1.b2m16Pure claimBytes).hash,
+   packWitnessEnvelopeV2 0 claimBytes srcBytes (some wb))
+
+/-- Complete executable suite (3 positive + 21 negative controls = 24 fixtures) for host & Rust STARK export. -/
 def allCircuitFixtures : List (String × Nat × Array Nat × Array Nat) := [
-  ("case1_tier1_prop_def",       1, testCase1Fixture.1,            testCase1Fixture.2),
-  ("case1b_paired_checkenv",     1, testCase1PairedFixture.1,      testCase1PairedFixture.2),
-  ("case2_meta_v2_simp_metair",  1, testCase2Fixture.1,            testCase2Fixture.2),
-  ("negA_wrong_output_digest",   0, negControlWrongOutputDigest.1, negControlWrongOutputDigest.2),
-  ("negB_tampered_witness",      0, negControlTamperedWitness.1,   negControlTamperedWitness.2),
-  ("negC_sorryAx_injection",     0, negControlSorryAxInjection.1,  negControlSorryAxInjection.2),
-  ("negD_by_sorry_smuggle",      0, negControlBySorrySmuggle.1,    negControlBySorrySmuggle.2),
-  ("negE_witness_on_def",        0, negControlWitnessOnDef.1,      negControlWitnessOnDef.2),
-  ("negF_impure_metair_extern",  0, negControlImpureMetaIr.1,      negControlImpureMetaIr.2),
-  ("negG_retired_flag_0x10",     0, negControlRetiredFlag.1,       negControlRetiredFlag.2)
+  ("case1_tier1_prop_def",             1, testCase1Fixture.1,                  testCase1Fixture.2),
+  ("case1b_paired_checkenv",           1, testCase1PairedFixture.1,            testCase1PairedFixture.2),
+  ("case2_meta_v2_simp_metair",        1, testCase2Fixture.1,                  testCase2Fixture.2),
+  ("negA_wrong_output_digest",         0, negControlWrongOutputDigest.1,       negControlWrongOutputDigest.2),
+  ("negB_tampered_witness",            0, negControlTamperedWitness.1,         negControlTamperedWitness.2),
+  ("negC_sorryAx_injection",           0, negControlSorryAxInjection.1,        negControlSorryAxInjection.2),
+  ("negD_by_sorry_smuggle",            0, negControlBySorrySmuggle.1,          negControlBySorrySmuggle.2),
+  ("negE_witness_on_def",              0, negControlWitnessOnDef.1,            negControlWitnessOnDef.2),
+  ("negF_impure_metair_extern",        0, negControlImpureMetaIr.1,            negControlImpureMetaIr.2),
+  ("negG_retired_flag_0x10",           0, negControlRetiredFlag.1,             negControlRetiredFlag.2),
+  ("negH_one_eq_zero_app_illtyped",    0, negControlOneEqZeroApp.1,            negControlOneEqZeroApp.2),
+  ("negI_bogus_false_999_valid_digest",0, negControlBogusFalseValidDigest.1,   negControlBogusFalseValidDigest.2),
+  ("negJ_unchecked_axiom_myFalse",     0, negControlUncheckedAxiom.1,          negControlUncheckedAxiom.2),
+  ("negK_shadow_prelude_True",         0, negControlShadowPreludeTrue.1,       negControlShadowPreludeTrue.2),
+  ("negL_shadow_prelude_Eq_metair",    0, negControlShadowPreludeEqMetaIr.1,   negControlShadowPreludeEqMetaIr.2),
+  ("negM_private_value_leak",          0, negControlPrivateValueLeak.1,        negControlPrivateValueLeak.2),
+  ("negN_paired_forged_spec_binding",  0, negControlPairedForgedSpecBinding.1, negControlPairedForgedSpecBinding.2),
+  ("negO_unauth_import_and_exportsAddr",0, negControlUnauthImportExportsAddr.1, negControlUnauthImportExportsAddr.2),
+  ("negP_fuel256_depth257_truncation", 0, negControlFuel256Truncation.1,       negControlFuel256Truncation.2),
+  ("negQ_bidi_name_metair",            0, negControlBidiNameMetaIr.1,          negControlBidiNameMetaIr.2),
+  ("negR_autoImplicit_option",         0, negControlAutoImplicitOption.1,      negControlAutoImplicitOption.2),
+  ("negS_bidi_source_utf8",            0, negControlBidiSourceUtf8.1,          negControlBidiSourceUtf8.2),
+  ("negT_bad_inductive_sort",          0, negControlBadInductiveSort.1,        negControlBadInductiveSort.2),
+  ("negU_macro_rules_smuggle",         0, negControlMacroRulesSmuggle.1,       negControlMacroRulesSmuggle.2)
 ]
 
 end Ix.Frontend.Elab.CircuitEntryV2

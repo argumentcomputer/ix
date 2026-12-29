@@ -1,3 +1,9 @@
+# root Ix.Frontend.Elab.CircuitEntryV2.verifyElabV2MutableEntry
+# ixe_bytes 19035387
+# ixe_b2m16 3ff85f10331f8e5f3eb88b8e06857ad27b445440c0deb4500b5b4c096363749934f69798e79184b9829faa0ec1740d2f4d6fc3c43540e7ed0555c98e6a84e394
+# check_mut_system_opt pass chips=756
+# ixa_bytes 3736653
+# ixa_b2m16 062f62a12c0d25ad0e2537440bc5d44a9a40ff93b1333e32b5e64987ff96077eebee0ded8b694d241d8249298d9e03dbcd3351ac5e3ed2b821dc1162d7b7037a
 case1_tier1_prop_def 1 558
 case1b_paired_checkenv 1 762
 case2_meta_v2_simp_metair 1 652
@@ -8,3 +14,17 @@ negD_by_sorry_smuggle 0 462
 negE_witness_on_def 0 392
 negF_impure_metair_extern 0 189
 negG_retired_flag_0x10 0 169
+negH_one_eq_zero_app_illtyped 0 225
+negI_bogus_false_999_valid_digest 0 358
+negJ_unchecked_axiom_myFalse 0 183
+negK_shadow_prelude_True 0 186
+negL_shadow_prelude_Eq_metair 0 234
+negM_private_value_leak 0 216
+negN_paired_forged_spec_binding 0 762
+negO_unauth_import_and_exportsAddr 0 336
+negP_fuel256_depth257_truncation 0 1648
+negQ_bidi_name_metair 0 241
+negR_autoImplicit_option 0 205
+negS_bidi_source_utf8 0 183
+negT_bad_inductive_sort 0 194
+negU_macro_rules_smuggle 0 484

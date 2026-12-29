@@ -24,6 +24,10 @@ namespace IxCCAiur.Mutable.Elab.Audit
 
 /-! ### 1. Certified Witness-Stream Ingress (`WitnessIO`) -/
 
+/-- info: 'IxCCAiur.Mutable.Elab.WitnessIO.mkWitnessFunctionsWithCert_singleCall_discipline' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms IxCCAiur.Mutable.Elab.WitnessIO.mkWitnessFunctionsWithCert_singleCall_discipline
+
 /-- info: 'IxCCAiur.Mutable.Elab.WitnessIO.compileFirToMutableWithWitness_invariants' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms IxCCAiur.Mutable.Elab.WitnessIO.compileFirToMutableWithWitness_invariants
@@ -62,9 +66,37 @@ namespace IxCCAiur.Mutable.Elab.Audit
 #guard_msgs (whitespace := lax) in
 #print axioms Ix.Frontend.Elab.CircuitEntryV2Proof.decodeElabClaimV2Core_sound
 
+/-- info: 'Ix.Frontend.Elab.CircuitEntryV2Proof.witnessTermDigestCore?_eq_v2' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms Ix.Frontend.Elab.CircuitEntryV2Proof.witnessTermDigestCore?_eq_v2
+
 /-- info: 'Ix.Frontend.Elab.CircuitEntryV2Proof.validateProofWitnessBundleCore_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms Ix.Frontend.Elab.CircuitEntryV2Proof.validateProofWitnessBundleCore_sound
+
+/-- info: 'Ix.Frontend.Elab.CircuitEntryV2Proof.validateProofWitnessBundleCore_implies_v2_spec' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms Ix.Frontend.Elab.CircuitEntryV2Proof.validateProofWitnessBundleCore_implies_v2_spec
+
+/-- info: 'Ix.Frontend.Elab.CircuitEntryV2Proof.cInferTypeV2_app_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms Ix.Frontend.Elab.CircuitEntryV2Proof.cInferTypeV2_app_sound
+
+/-- info: 'Ix.Frontend.Elab.CircuitEntryV2Proof.elabWitnessedDecl_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms Ix.Frontend.Elab.CircuitEntryV2Proof.elabWitnessedDecl_sound
+
+/-- info: 'Ix.Frontend.Elab.CircuitEntryV2Proof.elabOneDecl_rejects_axiom' depends on axioms: [propext, Classical.choice] -/
+#guard_msgs (whitespace := lax) in
+#print axioms Ix.Frontend.Elab.CircuitEntryV2Proof.elabOneDecl_rejects_axiom
+
+/-- info: 'Ix.Frontend.Elab.CircuitEntryV2Proof.elabOneDecl_rejects_duplicate_name' depends on axioms: [propext, Classical.choice] -/
+#guard_msgs (whitespace := lax) in
+#print axioms Ix.Frontend.Elab.CircuitEntryV2Proof.elabOneDecl_rejects_duplicate_name
+
+/-- info: 'Ix.Frontend.Elab.CircuitEntryV2Proof.metaIrAddDecl_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms Ix.Frontend.Elab.CircuitEntryV2Proof.metaIrAddDecl_sound
 
 /-- info: 'Ix.Frontend.Elab.CircuitEntryV2Proof.validatePairedClaimV1Core_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in

@@ -67,6 +67,88 @@ def witnessEntryName (i : Nat) : String :=
   String.ofList ('w' :: 'i' :: 't' :: 'n' :: 'e' :: 's' :: 's' :: '_' ::
     'm' :: 'a' :: 'i' :: 'n' :: natDigits i)
 
+/-- Maximum logical RAM clock budget supported by the current Rust 2×16-bit `<RANGE16>`
+`<MEM_TRACE:w>` backend (`crates/aiur/src/trace/stark/ram.rs`, `MAX_CLOCK_EXCLUSIVE = 1 << 32`). -/
+def maxRustClockTicks : Nat := 2 ^ 32
+
+/-! ### Single-Call Witness-Stream Repeatability Discipline (`P1-5`)
+
+Because `CompiledOp::Hint` emits no AIR repeatability constraint forcing identical `(channel, key)`
+hint queries to return identical values, soundness of witness-stream ingress relies on the
+**single-call witness-stream discipline**:
+1. Every generated `witness_main<i>` invokes `rt_read_witness_bytes` **strictly once** and never
+   calls `"elab.witness.len"`, `"elab.witness.byte"`, or `rt_witness_fill` directly.
+2. `rt_read_witness_bytes` invokes `"elab.witness.len"` **strictly once** (`key = 0`) and invokes
+   `rt_witness_fill(data, 0, len)` **strictly once**.
+3. `rt_witness_fill` queries `"elab.witness.byte"` at each distinct index `i ∈ [0, len)`
+   **strictly once** (monotonically incrementing `i → i + 1` until `i = len`), committing every
+   range-checked byte permanently into `<MEM_TRACE:w>` (`ArrCell::Live`) before handing the
+   populated slice to `f<exp>`.
+4. Compiled base `prog` functions never invoke `"elab.witness.*"` hint channels or the witness
+   runtime helpers (enforced by `checkBaseNoWitnessHints` at compile time and by
+   `evalFn_append_backward` semantically). -/
+
+mutual
+/-- Count syntactic occurrences of `.hint _ _ chan` inside a `MutExpr`. -/
+def countHintChan {α : Type} (chan : String) : MutExpr α → Nat
+  | .literal _ | .var _ => 0
+  | .tuple items | .construct _ _ items | .call _ items => countHintChanList chan items
+  | .project v _ | .store v | .load v | .alloc v | .read v | .sliceLen v | .neg v =>
+      countHintChan chan v
+  | .hint _ v ch => (if ch == chan then 1 else 0) + countHintChan chan v
+  | .letValue _ v b | .write v b | .allocSlice v b | .sliceRead v b
+  | .binary _ v b | .assertEq _ v b | .ptrEq v b | .mutPtrEq v b =>
+      countHintChan chan v + countHintChan chan b
+  | .sliceWrite a b c | .sliceSub a b c =>
+      countHintChan chan a + countHintChan chan b + countHintChan chan c
+  | .matchValue s arms => countHintChan chan s + countHintChanArms chan arms
+
+def countHintChanList {α : Type} (chan : String) : List (MutExpr α) → Nat
+  | [] => 0
+  | e :: es => countHintChan chan e + countHintChanList chan es
+
+def countHintChanArms {α : Type} (chan : String) : List (MutPattern α × MutExpr α) → Nat
+  | [] => 0
+  | (_, e) :: rest => countHintChan chan e + countHintChanArms chan rest
+end
+
+mutual
+/-- Count syntactic occurrences of `.call target _` inside a `MutExpr`. -/
+def countFnCalls {α : Type} (target : String) : MutExpr α → Nat
+  | .literal _ | .var _ => 0
+  | .tuple items | .construct _ _ items => countFnCallsList target items
+  | .call nm items => (if nm == target then 1 else 0) + countFnCallsList target items
+  | .project v _ | .store v | .load v | .alloc v | .read v | .sliceLen v
+  | .neg v | .hint _ v _ => countFnCalls target v
+  | .letValue _ v b | .write v b | .allocSlice v b | .sliceRead v b
+  | .binary _ v b | .assertEq _ v b | .ptrEq v b | .mutPtrEq v b =>
+      countFnCalls target v + countFnCalls target b
+  | .sliceWrite a b c | .sliceSub a b c =>
+      countFnCalls target a + countFnCalls target b + countFnCalls target c
+  | .matchValue s arms => countFnCalls target s + countFnCallsArms target arms
+
+def countFnCallsList {α : Type} (target : String) : List (MutExpr α) → Nat
+  | [] => 0
+  | e :: es => countFnCalls target e + countFnCallsList target es
+
+def countFnCallsArms {α : Type} (target : String) : List (MutPattern α × MutExpr α) → Nat
+  | [] => 0
+  | (_, e) :: rest => countFnCalls target e + countFnCallsArms target rest
+end
+
+/-- True iff `e` contains zero syntactic references to `"elab.witness.len"` or `"elab.witness.byte"`. -/
+def noWitnessHintChans {α : Type} (e : MutExpr α) : Bool :=
+  Nat.beq (countHintChan witnessLenChannel e) 0 &&
+  Nat.beq (countHintChan witnessByteChannel e) 0
+
+/-- Executable compile-time check enforcing that NO base compiled function in `prog` references
+any witness hint channel or witness runtime helper (`P1-5`). -/
+def checkBaseNoWitnessHints (prog : MutProgram Nat) : Bool :=
+  prog.functions.all fun f =>
+    noWitnessHintChans f.body &&
+    Nat.beq (countFnCalls rtReadWitnessBytesName f.body) 0 &&
+    Nat.beq (countFnCalls rtWitnessFillName f.body) 0
+
 /-- Canonical `IxCC.Fir.Val` representation of a byte array `Array Nat` in `IxCC.Fir`:
 `Val.ctor (IxCC.Fir.arrInfo bs.length) (bs.map fun b => .lit (.nat b))`. -/
 def firByteArrayVal (bs : List Nat) : IxCC.Fir.Val :=
@@ -203,6 +285,217 @@ theorem noImmutablePtrs_fn_read_witness_bytes :
   simp [fn_read_witness_bytes, noImmutablePtrs, letE, seqE, varE, litE,
     valEE, arrVal0E, arrValSomeE, arrCellLiveE]
 
+/-- Single-call hint counts on `fn_read_witness_bytes` (`P1-5`):
+exactly 1 `"elab.witness.len"` hint, 0 `"elab.witness.byte"` hints, and 1 `rt_witness_fill` call. -/
+theorem fn_read_witness_bytes_singleCall :
+    countHintChan witnessLenChannel fn_read_witness_bytes.body = 1 ∧
+    countHintChan witnessByteChannel fn_read_witness_bytes.body = 0 ∧
+    countFnCalls rtWitnessFillName fn_read_witness_bytes.body = 1 := by
+  decide
+
+/-- Single-call hint counts on `fn_witness_fill` (`P1-5`):
+0 `"elab.witness.len"` hints and 1 `"elab.witness.byte"` hint per monotonically-increasing index step. -/
+theorem fn_witness_fill_singleCall :
+    countHintChan witnessLenChannel fn_witness_fill.body = 0 ∧
+    countHintChan witnessByteChannel fn_witness_fill.body = 1 := by
+  decide
+
+private theorem countHintChan_entryWrapArgs (ch : String) :
+    ∀ (ps : List (Nat × MutRep)) (body : MutExpr Nat),
+      countHintChan ch (entryWrapArgs ps body) ≤ countHintChan ch body
+  | [], _ => Nat.le_refl _
+  | (_, r) :: rest, body => by
+    have ih := countHintChan_entryWrapArgs ch rest body
+    cases r <;>
+      simp [entryWrapArgs, seqE, letE, varE, litE, valNE, trapFieldE, trapAssert,
+        countHintChan, countHintChanList, ih]
+
+private theorem countFnCalls_entryWrapArgs (tgt : String) :
+    ∀ (ps : List (Nat × MutRep)) (body : MutExpr Nat),
+      (tgt = rtReadWitnessBytesName ∨ tgt = rtWitnessFillName) →
+      countFnCalls tgt (entryWrapArgs ps body) ≤ countFnCalls tgt body
+  | [], _, _ => Nat.le_refl _
+  | (_, r) :: rest, body, htgt => by
+    have hne2 : ("p_range16" == tgt) = false := by rcases htgt with rfl | rfl <;> decide
+    have hne3 : ("p_range32" == tgt) = false := by rcases htgt with rfl | rfl <;> decide
+    have hne5 : ("p_u64_of_field" == tgt) = false := by rcases htgt with rfl | rfl <;> decide
+    have hne6 : ("u8_range" == tgt) = false := by rcases htgt with rfl | rfl <;> decide
+    have ih := countFnCalls_entryWrapArgs tgt rest body htgt
+    cases r <;>
+      simp [entryWrapArgs, seqE, letE, varE, litE, valNE, trapFieldE, trapAssert,
+        countFnCalls, countFnCallsList, hne2, hne3, hne5, hne6, ih]
+
+private theorem countHintChan_coerceRep_arr (ch : String) (dst : MutRep) (e : MutExpr Nat) :
+    countHintChan ch (coerceRep .arr dst e) = countHintChan ch e := by
+  unfold coerceRep
+  split
+  · rfl
+  · cases dst <;>
+      simp [countHintChan, countHintChanList, countHintChanArms,
+        seqE, varE, litE, unitE, valEE, valArr0E, valPAE,
+        arrVal0E, trapForRep, trapUnitE, trapFieldE, trapU64E, trapArrValE,
+        trapPtrOfE, trapAssert]
+
+private theorem countFnCalls_coerceRep_arr (tgt : String) (dst : MutRep) (e : MutExpr Nat) :
+    countFnCalls tgt (coerceRep .arr dst e) = countFnCalls tgt e := by
+  unfold coerceRep
+  split
+  · rfl
+  · cases dst <;>
+      simp [countFnCalls, countFnCallsList, countFnCallsArms,
+        seqE, varE, litE, unitE, valEE, valArr0E, valPAE,
+        arrVal0E, trapForRep, trapUnitE, trapFieldE, trapU64E, trapArrValE,
+        trapPtrOfE, trapAssert]
+
+private theorem countHintChanList_vars (ch : String) :
+    ∀ (ns : List Nat), countHintChanList (α := Nat) ch (ns.map fun j => MutExpr.var (localName j)) = 0
+  | [] => rfl
+  | _ :: rest => by simp [countHintChanList, countHintChan, countHintChanList_vars ch rest]
+
+private theorem countFnCallsList_vars (tgt : String) :
+    ∀ (ns : List Nat), countFnCallsList (α := Nat) tgt (ns.map fun j => MutExpr.var (localName j)) = 0
+  | [] => rfl
+  | _ :: rest => by simp [countFnCallsList, countFnCalls, countFnCallsList_vars tgt rest]
+
+private theorem funName_ne_witness_helpers (exp : Nat) :
+    (funName exp == rtReadWitnessBytesName) = false ∧
+    (funName exp == rtWitnessFillName) = false := by
+  have h1 : (funName exp).toList.head? = some 'f' := by simp [funName]
+  constructor
+  · cases hb : (funName exp == rtReadWitnessBytesName)
+    · rfl
+    · exfalso
+      have heq := beq_iff_eq.mp hb
+      rw [heq] at h1
+      have h2 : rtReadWitnessBytesName.toList.head? = some 'r' := by decide
+      rw [h2] at h1; cases h1
+  · cases hb : (funName exp == rtWitnessFillName)
+    · rfl
+    · exfalso
+      have heq := beq_iff_eq.mp hb
+      rw [heq] at h1
+      have h2 : rtWitnessFillName.toList.head? = some 'r' := by decide
+      rw [h2] at h1; cases h1
+
+/-- **Single-Call Witness-Stream Invariant on `witnessEntryE` (`P1-5`):**
+Every generated `witness_main<i>` wrapper queries witness hint channels directly 0 times,
+invokes `rt_read_witness_bytes` at most ONCE (`≤ 1`, strictly once on valid scalar-arg entries),
+and invokes `rt_witness_fill` directly 0 times. -/
+theorem witnessEntryE_singleCall_discipline {cx : Cx} {i : Nat} {exp : IxCC.Fir.FunId}
+    {f : MutFunction Nat} (h : witnessEntryE cx i exp = .ok f) :
+    noWitnessHintChans f.body = true ∧
+    countFnCalls rtReadWitnessBytesName f.body ≤ 1 ∧
+    countFnCalls rtWitnessFillName f.body = 0 := by
+  unfold witnessEntryE at h
+  cases hfd : cx.F.fun? exp with
+  | none => simp [hfd, throw, throwThe, MonadExceptOf.throw] at h
+  | some fd =>
+    simp only [hfd] at h
+    by_cases hlt : exp < cx.F.size
+    · simp only [hlt, ↓reduceIte] at h
+      by_cases hge : fd.params.length ≥ 1
+      · simp only [hge, ↓reduceIte, pure, Except.pure, Except.ok.injEq] at h
+        subst h
+        have hfnNe := funName_ne_witness_helpers exp
+        have hnePackR : ("p_field_of_u64" == rtReadWitnessBytesName) = false := by decide
+        have hnePackF : ("p_field_of_u64" == rtWitnessFillName) = false := by decide
+        have hneReadFill : (rtReadWitnessBytesName == rtWitnessFillName) = false := by decide
+        have hreadSelf : (rtReadWitnessBytesName == rtReadWitnessBytesName) = true := by decide
+        refine ⟨?_, ?_, ?_⟩
+        · unfold noWitnessHintChans
+          rw [Bool.and_eq_true, Nat.beq_eq, Nat.beq_eq]
+          constructor
+          · refine Nat.eq_zero_of_le_zero (Nat.le_trans (countHintChan_entryWrapArgs witnessLenChannel _ _) ?_)
+            simp only [letE, countHintChan, countHintChan_coerceRep_arr, countHintChanList]
+            cases cx.funRetRep exp <;>
+              simp [seqE, varE, litE, trapFieldE, trapAssert,
+                countHintChan, countHintChanList, countHintChanArms, countHintChanList_vars]
+          · refine Nat.eq_zero_of_le_zero (Nat.le_trans (countHintChan_entryWrapArgs witnessByteChannel _ _) ?_)
+            simp only [letE, countHintChan, countHintChan_coerceRep_arr, countHintChanList]
+            cases cx.funRetRep exp <;>
+              simp [seqE, varE, litE, trapFieldE, trapAssert,
+                countHintChan, countHintChanList, countHintChanArms, countHintChanList_vars]
+        · refine Nat.le_trans (countFnCalls_entryWrapArgs rtReadWitnessBytesName _ _ (Or.inl rfl)) ?_
+          simp only [letE, countFnCalls, countFnCalls_coerceRep_arr, countFnCallsList, hreadSelf, ↓reduceIte]
+          cases cx.funRetRep exp <;>
+            simp [seqE, varE, litE, trapFieldE, trapAssert,
+              countFnCalls, countFnCallsList, countFnCallsArms, countFnCallsList_vars,
+              hfnNe.1, hnePackR]
+        · refine Nat.eq_zero_of_le_zero (Nat.le_trans (countFnCalls_entryWrapArgs rtWitnessFillName _ _ (Or.inr rfl)) ?_)
+          simp only [letE, countFnCalls, countFnCalls_coerceRep_arr, countFnCallsList,
+            hneReadFill, Bool.false_eq_true, ↓reduceIte]
+          cases cx.funRetRep exp <;>
+            simp [seqE, varE, litE, trapFieldE, trapAssert,
+              countFnCalls, countFnCallsList, countFnCallsArms, countFnCallsList_vars,
+              hfnNe.2, hnePackF]
+      · simp [hge, throw, throwThe, MonadExceptOf.throw, bind, Except.bind] at h
+    · simp [hlt, throw, throwThe, MonadExceptOf.throw, bind, Except.bind] at h
+
+private theorem list_mapM_mem_inv {α β : Type} {f : α → Except String β} :
+    ∀ {xs : List α} {ys : List β}, xs.mapM f = .ok ys →
+      ∀ y ∈ ys, ∃ x ∈ xs, f x = .ok y
+  | [], ys, hm, y, hy => by
+    simp only [List.mapM_nil, pure, Except.pure, Except.ok.injEq] at hm
+    subst hm; cases hy
+  | a :: as, ys, hm, y, hy => by
+    simp only [List.mapM_cons] at hm
+    obtain ⟨b, hb, hrest⟩ := Aiur.except_bind_ok.mp hm
+    obtain ⟨bs, hbs, hdone⟩ := Aiur.except_bind_ok.mp hrest
+    obtain rfl := Aiur.except_pure_ok.mp hdone
+    rcases List.mem_cons.mp hy with rfl | hy'
+    · exact ⟨a, List.mem_cons_self, hb⟩
+    · obtain ⟨x, hx, hfx⟩ := list_mapM_mem_inv hbs y hy'
+      exact ⟨x, List.mem_cons_of_mem a hx, hfx⟩
+
+private theorem list_mapM_mem_fwd {α β : Type} {f : α → Except String β} :
+    ∀ {xs : List α} {ys : List β}, xs.mapM f = .ok ys →
+      ∀ x ∈ xs, ∃ y, f x = .ok y ∧ y ∈ ys
+  | [], _, _, _, hx => by cases hx
+  | a :: as, ys, hm, x, hx => by
+    simp only [List.mapM_cons] at hm
+    obtain ⟨b, hb, hrest⟩ := Aiur.except_bind_ok.mp hm
+    obtain ⟨bs, hbs, hdone⟩ := Aiur.except_bind_ok.mp hrest
+    obtain rfl := Aiur.except_pure_ok.mp hdone
+    rcases List.mem_cons.mp hx with rfl | hx'
+    · exact ⟨b, hb, List.mem_cons_self⟩
+    · obtain ⟨y, hfy, hy⟩ := list_mapM_mem_fwd hbs x hx'
+      exact ⟨y, hfy, List.mem_cons_of_mem b hy⟩
+
+/-- Complete single-call witness-stream repeatability discipline on `mkWitnessFunctionsWithCert`:
+`fn_read_witness_bytes` reads `"elab.witness.len"` strictly once and fills `[0..len)` strictly
+once via `fn_witness_fill`, and every `witness_main<i>` entry reads `rt_read_witness_bytes`
+at most once (`≤ 1`) with zero direct witness-hint calls (`P1-5`). -/
+def SingleCallWitnessDiscipline (extra : List (MutFunction Nat)) : Prop :=
+  countHintChan witnessLenChannel fn_read_witness_bytes.body = 1 ∧
+  countHintChan witnessByteChannel fn_read_witness_bytes.body = 0 ∧
+  countFnCalls rtWitnessFillName fn_read_witness_bytes.body = 1 ∧
+  countHintChan witnessLenChannel fn_witness_fill.body = 0 ∧
+  countHintChan witnessByteChannel fn_witness_fill.body = 1 ∧
+  ∀ f ∈ extra,
+    f = fn_witness_fill ∨ f = fn_read_witness_bytes ∨
+    (noWitnessHintChans f.body = true ∧
+     countFnCalls rtReadWitnessBytesName f.body ≤ 1 ∧
+     countFnCalls rtWitnessFillName f.body = 0)
+
+theorem mkWitnessFunctionsWithCert_singleCall_discipline
+    {P : IxCC.Own.Plain.Program} {cert : IxCC.Fir.Shape.ShapeCert}
+    {extra : List (MutFunction Nat)}
+    (hextra : mkWitnessFunctionsWithCert P cert = .ok extra) :
+    SingleCallWitnessDiscipline extra := by
+  refine ⟨fn_read_witness_bytes_singleCall.1, fn_read_witness_bytes_singleCall.2.1,
+    fn_read_witness_bytes_singleCall.2.2, fn_witness_fill_singleCall.1,
+    fn_witness_fill_singleCall.2, ?_⟩
+  unfold mkWitnessFunctionsWithCert at hextra
+  obtain ⟨entries, hentries, hdone⟩ := Aiur.except_bind_ok.mp hextra
+  obtain rfl := Aiur.except_pure_ok.mp hdone
+  intro f hf
+  rcases List.mem_cons.mp hf with rfl | hf1
+  · exact Or.inl rfl
+  · rcases List.mem_cons.mp hf1 with rfl | hf2
+    · exact Or.inr (Or.inl rfl)
+    · obtain ⟨⟨i, exp⟩, _, hfnOk⟩ := list_mapM_mem_inv hentries f hf2
+      exact Or.inr (Or.inr (witnessEntryE_singleCall_discipline hfnOk))
+
 private theorem noImmutablePtrs_entryWrapArgs :
     ∀ (ps : List (Nat × MutRep)) (body : MutExpr Nat),
       noImmutablePtrs body = true →
@@ -249,36 +542,6 @@ theorem noImmutablePtrs_witnessEntryE {cx : Cx} {i : Nat} {exp : IxCC.Fir.FunId}
           simp [seqE, varE, litE, trapFieldE, trapAssert]
       · simp [hge, throw, throwThe, MonadExceptOf.throw, bind, Except.bind] at h
     · simp [hlt, throw, throwThe, MonadExceptOf.throw, bind, Except.bind] at h
-
-private theorem list_mapM_mem_inv {α β : Type} {f : α → Except String β} :
-    ∀ {xs : List α} {ys : List β}, xs.mapM f = .ok ys →
-      ∀ y ∈ ys, ∃ x ∈ xs, f x = .ok y
-  | [], ys, hm, y, hy => by
-    simp only [List.mapM_nil, pure, Except.pure, Except.ok.injEq] at hm
-    subst hm; cases hy
-  | a :: as, ys, hm, y, hy => by
-    simp only [List.mapM_cons] at hm
-    obtain ⟨b, hb, hrest⟩ := Aiur.except_bind_ok.mp hm
-    obtain ⟨bs, hbs, hdone⟩ := Aiur.except_bind_ok.mp hrest
-    obtain rfl := Aiur.except_pure_ok.mp hdone
-    rcases List.mem_cons.mp hy with rfl | hy'
-    · exact ⟨a, List.mem_cons_self, hb⟩
-    · obtain ⟨x, hx, hfx⟩ := list_mapM_mem_inv hbs y hy'
-      exact ⟨x, List.mem_cons_of_mem a hx, hfx⟩
-
-private theorem list_mapM_mem_fwd {α β : Type} {f : α → Except String β} :
-    ∀ {xs : List α} {ys : List β}, xs.mapM f = .ok ys →
-      ∀ x ∈ xs, ∃ y, f x = .ok y ∧ y ∈ ys
-  | [], _, _, _, hx => by cases hx
-  | a :: as, ys, hm, x, hx => by
-    simp only [List.mapM_cons] at hm
-    obtain ⟨b, hb, hrest⟩ := Aiur.except_bind_ok.mp hm
-    obtain ⟨bs, hbs, hdone⟩ := Aiur.except_bind_ok.mp hrest
-    obtain rfl := Aiur.except_pure_ok.mp hdone
-    rcases List.mem_cons.mp hx with rfl | hx'
-    · exact ⟨b, hb, List.mem_cons_self⟩
-    · obtain ⟨y, hfy, hy⟩ := list_mapM_mem_fwd hbs x hx'
-      exact ⟨y, hfy, List.mem_cons_of_mem b hy⟩
 
 private theorem lowerOwnPlainWithCert_tables_maps {P : IxCC.Own.Plain.Program}
     {cert : IxCC.Fir.Shape.ShapeCert} {prog : MutProgram Nat}
@@ -2197,10 +2460,11 @@ end WitnessSpecs
 
 /-- **General Goldilocks Multi-STARK Existential NP Soundness (`compileFirToMutableWithWitness`):**
 Any accepted Mutable Aiur Goldilocks Multi-STARK trace of `witness_main<i>` on public 63-bit
-inputs `ns` returning `r : GF` (within total timestamp budget `≤ 2^56`) implies there EXISTS a
-finite byte list `bs : List Nat` (`∀ b ∈ bs, b < 256`) such that the original `IxCC.Fir.Program`
-evaluates cleanly with `.ok w` on `litArgs ns ++ [firByteArrayVal bs]` matching `r` via
-`ScalarOutputMatch`. -/
+inputs `ns` returning `r : GF` within the Rust 2×16-bit `<MEM_TRACE:w>` clock budget
+(`totalOwnTicks ≤ maxRustClockTicks = 2^32`, matching `MAX_CLOCK_EXCLUSIVE = 1 << 32` in
+`crates/aiur/src/trace/stark/ram.rs`) implies there EXISTS a finite byte list `bs : List Nat`
+(`∀ b ∈ bs, b < 256`) such that the original `IxCC.Fir.Program` evaluates cleanly with `.ok w`
+on `litArgs ns ++ [firByteArrayVal bs]` matching `r` via `ScalarOutputMatch`. -/
 theorem compileFirToMutableWithWitness_stark_sound_goldilocks_general
     {fir : IxCC.Fir.Program} {P : IxCC.Own.Plain.Program} {prog progW : MutProgram Nat}
     {system : Aiur.Mutable.Circuit.MutSystem PrimSpec.GF}
@@ -2218,7 +2482,7 @@ theorem compileFirToMutableWithWitness_stark_sound_goldilocks_general
     {tOut r : PrimSpec.GF}
     (trace : Aiur.Mutable.Circuit.AcceptedMutTrace system
       ⟨witnessEntryName i, wires, output, some (0, tOut)⟩)
-    (hticks : trace.totalOwnTicks ≤ 2 ^ 56)
+    (hticks : trace.totalOwnTicks ≤ maxRustClockTicks)
     (hargs : Aiur.Mutable.Circuit.Compiler.DecodesValues
       (progW.toField PrimSpec.GF).enums wires
       (Aiur.Mutable.Circuit.entryValues (ns.map fun n => .field (n : PrimSpec.GF))))
@@ -2233,6 +2497,7 @@ theorem compileFirToMutableWithWitness_stark_sound_goldilocks_general
   have hSmall : Aiur.Mutable.Circuit.OfflineRam.SmallCast PrimSpec.GF (trace.totalOwnTicks + 2 ^ 50) :=
     Aiur.Mutable.Circuit.OfflineRam.smallCast_zmod Aiur.Library.U32.Goldilocks.modulus (by
       have hmod : Aiur.Library.U32.Goldilocks.modulus = 2 ^ 64 - 2 ^ 32 + 1 := rfl
+      unfold maxRustClockTicks at hticks
       omega)
   obtain ⟨source, heap, ram, _, heval, _, hrep⟩ :=
     Aiur.Mutable.Circuit.mutable_circuit_sound hsys hentry trace hSmall hargs hres
@@ -2243,7 +2508,7 @@ theorem compileFirToMutableWithWitness_stark_sound_goldilocks_general
 /-- **General Certified-Optimized Goldilocks Multi-STARK Existential NP Soundness:**
 Composes certified circuit optimization (`checkMutSystemOpt`) and
 `Aiur.Mutable.Circuit.optimized_mutable_circuit_sound` with
-`compileFirToMutableWithWitness_entry_backward`. -/
+`compileFirToMutableWithWitness_entry_backward` within `maxRustClockTicks = 2^32`. -/
 theorem compileFirToMutableWithWitness_opt_stark_sound_goldilocks_general
     {fir : IxCC.Fir.Program} {P : IxCC.Own.Plain.Program} {prog progW : MutProgram Nat}
     {origSys optSys : Aiur.Mutable.Circuit.MutSystem PrimSpec.GF}
@@ -2263,7 +2528,7 @@ theorem compileFirToMutableWithWitness_opt_stark_sound_goldilocks_general
     {tOut r : PrimSpec.GF}
     (optTrace : Aiur.Mutable.Circuit.AcceptedMutTrace optSys
       ⟨witnessEntryName i, wires, output, some (0, tOut)⟩)
-    (hticks : optTrace.totalOwnTicks ≤ 2 ^ 56)
+    (hticks : optTrace.totalOwnTicks ≤ maxRustClockTicks)
     (hargs : Aiur.Mutable.Circuit.Compiler.DecodesValues
       (progW.toField PrimSpec.GF).enums wires
       (Aiur.Mutable.Circuit.entryValues (ns.map fun n => .field (n : PrimSpec.GF))))
@@ -2278,6 +2543,7 @@ theorem compileFirToMutableWithWitness_opt_stark_sound_goldilocks_general
   have hSmall : Aiur.Mutable.Circuit.OfflineRam.SmallCast PrimSpec.GF (optTrace.totalOwnTicks + 2 ^ 50) :=
     Aiur.Mutable.Circuit.OfflineRam.smallCast_zmod Aiur.Library.U32.Goldilocks.modulus (by
       have hmod : Aiur.Library.U32.Goldilocks.modulus = 2 ^ 64 - 2 ^ 32 + 1 := rfl
+      unfold maxRustClockTicks at hticks
       omega)
   obtain ⟨source, heap, ram, _, heval, _, hrep⟩ :=
     Aiur.Mutable.Circuit.optimized_mutable_circuit_sound hsys hopt hentry optTrace hSmall hargs hres

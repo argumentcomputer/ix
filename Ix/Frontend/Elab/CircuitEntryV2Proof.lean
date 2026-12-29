@@ -2,8 +2,25 @@
   Ix.Frontend.Elab.CircuitEntryV2Proof: Machine-Checked Propositional Equivalences &
   End-to-End Soundness Linking `Ix.Frontend.Elab.CircuitEntryV2` (Pure First-Order
   `IxCCAiur.Mutable` Circuit Entrypoint) to `Ix.Frontend.VerifyElabV2`,
-  `Ix.Frontend.ImportManifestV2`, `Ix.Frontend.Sym`, `Ix.ClaimV1`, and
-  `Ix.Cert.Frontend.V2.VerifyElabV2Sound`.
+  `Ix.Frontend.ImportManifest`, `Ix.Frontend.ImportManifestV2`, `Ix.Frontend.Sym`,
+  `Ix.ClaimV1`, and `Ix.Cert.Frontend.V2.VerifyElabV2Sound`.
+
+  Proved Machine-Checked Guarantees:
+  - Bit-exact `ElabClaimV2` (`E8 0B 00 07 03`) decoding parity with `VerifyElabV2.ElabClaimV2.decode`.
+  - Exact Pollack Defense 2 (`Sym.validateUtf8SourceSafe`) and Defense 1 safe `set_option` allowlist
+    parity with `ImportManifestV2`.
+  - Exact canonical `CName`/`CLevel`/`CExpr` encoding parity with `ImportManifest.encode*CanonV1`,
+    fail-closed fuel exhaustion (zero `0xFF` truncation collisions), bidi/control-safe `CName` decoding,
+    exact `witnessTermDigest` / `ProofWitnessBundleV2.computeDigest` parity, `Nodup` witness names,
+    and direct linkage to `Ix.Cert.Frontend.V2.ValidatedProofWitnessBundleSpec`.
+  - Constructor-level fail-closed typing inversion for `cInferTypeV2` (`.const`, `.app`, `.lam`,
+    `.letE`, `.proj`), Tier-1 proof-witness kernel typechecking (`elabWitnessedDecl_sound`),
+    unconditional rejection of unchecked user `axiom`s and duplicate/shadowing declarations,
+    and `MetaIr` opcode `0x08` typing/sort/non-shadowing soundness.
+  - Exact `Ix.ClaimV1.de` wire parity + `VerifyElabV2.validatePairedContextV2` satisfaction
+    with pinned `spec` and `binding` digests.
+  - Post-elaboration banned-axiom, strict prelude-axiom allowlist, name-uniqueness, and
+    private-value / struct-field visibility confinement (`checkPostElabEnv_sound`).
 
   Strictly outside the `.ixe` circuit closure — never increases circuit size!
   Zero `sorry`, zero `admit`, zero custom `axiom`, zero `native_decide`, zero `bv_decide`.
@@ -1243,7 +1260,36 @@ theorem decodeElabClaimV2Core_sound {bs : ByteArray} {ec : ElabClaimV2Core}
                             simp only [hdec1, hdec2, hf1, hdec3, hf2, hdec4, hf3, hdec5, hf5, hdec6, hdecStr, hf0]
                             rfl
 
-/-! ## Section 5: `ProofWitnessBundleV2` & Pollack Defense 5 Equivalence -/
+/-! ## Section 5: Canonical Codec Parity, Fuel Exhaustion, `ProofWitnessBundleV2` & `VerifyElabV2Sound` Linkage -/
+
+/-- Structural UTF-8 validity predicate on `CName` segments. -/
+def cNameValidUtf8 : CName → Bool
+  | .anon => true
+  | .str pre seg => validateUtf8Bytes seg && cNameValidUtf8 pre
+  | .num pre _ => cNameValidUtf8 pre
+
+/-- Structural Pollack Defense 2 validity predicate on `CName` segments (no bidi/invisible/control). -/
+def cNameSourceSafe : CName → Bool
+  | .anon => true
+  | .str pre seg => validateUtf8SourceSafeBytes seg && cNameSourceSafe pre
+  | .num pre _ => cNameSourceSafe pre
+
+def cLevelValidUtf8 : CLevel → Bool
+  | .zero => true
+  | .succ u => cLevelValidUtf8 u
+  | .max a b | .imax a b => cLevelValidUtf8 a && cLevelValidUtf8 b
+  | .param nm => cNameValidUtf8 nm
+
+def cExprValidCanon : CExpr → Bool
+  | .bvar _ | .fvar _ | .natLit _ => true
+  | .sort u => cLevelValidUtf8 u
+  | .const nm us => cNameValidUtf8 nm && us.all cLevelValidUtf8
+  | .app f a => cExprValidCanon f && cExprValidCanon a
+  | .lam nm bi t b | .forallE nm bi t b =>
+    cNameValidUtf8 nm && Nat.blt bi 4 && cExprValidCanon t && cExprValidCanon b
+  | .letE nm _ t v b =>
+    cNameValidUtf8 nm && cExprValidCanon t && cExprValidCanon v && cExprValidCanon b
+  | .proj sNm _ s => cNameValidUtf8 sNm && cExprValidCanon s
 
 /-- Convert a valid-UTF-8 `CName` to `Ix.Name`. -/
 def cNameToIxName : CName → Ix.Name
@@ -1259,6 +1305,12 @@ def cLevelToIxLevel : CLevel → Ix.Level
   | .imax a b => .imax (cLevelToIxLevel a) (cLevelToIxLevel b) ⟨ByteArray.empty⟩
   | .param nm => .param (cNameToIxName nm) ⟨ByteArray.empty⟩
 
+def natToBinderInfo : Nat → Lean.BinderInfo
+  | 1 => .implicit
+  | 2 => .strictImplicit
+  | 3 => .instImplicit
+  | _ => .default
+
 /-- Convert a `CExpr` to `Ix.Expr`. -/
 def cExprToIxExpr : CExpr → Ix.Expr
   | .bvar idx => .bvar idx ⟨ByteArray.empty⟩
@@ -1267,28 +1319,566 @@ def cExprToIxExpr : CExpr → Ix.Expr
   | .const nm us => .const (cNameToIxName nm) (Array.mk (us.map cLevelToIxLevel)) ⟨ByteArray.empty⟩
   | .app fn arg => .app (cExprToIxExpr fn) (cExprToIxExpr arg) ⟨ByteArray.empty⟩
   | .lam nm bi ty body =>
-    let lbi := match bi with | 1 => .implicit | 2 => .strictImplicit | 3 => .instImplicit | _ => .default
-    .lam (cNameToIxName nm) (cExprToIxExpr ty) (cExprToIxExpr body) lbi ⟨ByteArray.empty⟩
+    .lam (cNameToIxName nm) (cExprToIxExpr ty) (cExprToIxExpr body) (natToBinderInfo bi) ⟨ByteArray.empty⟩
   | .forallE nm bi ty body =>
-    let lbi := match bi with | 1 => .implicit | 2 => .strictImplicit | 3 => .instImplicit | _ => .default
-    .forallE (cNameToIxName nm) (cExprToIxExpr ty) (cExprToIxExpr body) lbi ⟨ByteArray.empty⟩
+    .forallE (cNameToIxName nm) (cExprToIxExpr ty) (cExprToIxExpr body) (natToBinderInfo bi) ⟨ByteArray.empty⟩
   | .letE nm nonDep ty val body =>
     .letE (cNameToIxName nm) (cExprToIxExpr ty) (cExprToIxExpr val) (cExprToIxExpr body) nonDep ⟨ByteArray.empty⟩
   | .natLit n => .lit (.natVal n) ⟨ByteArray.empty⟩
   | .proj sNm idx s => .proj (cNameToIxName sNm) idx (cExprToIxExpr s) ⟨ByteArray.empty⟩
 
-/-- Soundness of `validateWitnessListCore` (exact counterpart to `validateProofWitnessesList_sound`). -/
+/-- Convert a circuit `TheoremProofWitnessCore` to `VerifyElabV2.TheoremProofWitnessV2`. -/
+def toVerifyWitness (w : TheoremProofWitnessCore) : TheoremProofWitnessV2 :=
+  { declName := cNameToIxName w.declName
+    levelParams := Array.mk (w.levelParams.map cNameToIxName)
+    proofTerm := cExprToIxExpr w.proofTerm
+    witnessDigest := ⟨w.witnessDigest⟩ }
+
+/-- Convert a circuit witness list to `VerifyElabV2.ProofWitnessBundleV2`. -/
+def toVerifyWitnessBundle (ws : List TheoremProofWitnessCore) : ProofWitnessBundleV2 :=
+  { witnesses := Array.mk (ws.map toVerifyWitness) }
+
+/-- Fail-closed fuel exhaustion: `encodeCExprCanonAux 0` ALWAYS returns `none` (ZERO `0xFF` sentinel!). -/
+theorem encodeCExprCanonAux_zero_none (e : CExpr) :
+    encodeCExprCanonAux 0 e = none := rfl
+
+private theorem baAppend_left_inj {p a b : ByteArray}
+    (h : baAppend p a = baAppend p b) : a = b := by
+  have ha := baAppendAux_eq_append_aux a a.size 0 p (Nat.zero_add _)
+  have hb := baAppendAux_eq_append_aux b b.size 0 p (Nat.zero_add _)
+  have hl : p.data.toList ++ a.data.toList = p.data.toList ++ b.data.toList := by
+    change (baAppend p a).data.toList = p.data.toList ++ a.data.toList at ha
+    change (baAppend p b).data.toList = p.data.toList ++ b.data.toList at hb
+    rw [← ha, ← hb, h]
+  apply ByteArray.ext; apply Array.ext'
+  exact List.append_cancel_left hl
+
+private theorem encodeCExprCanonAux_mkDeepLamExpr_none :
+    ∀ (k m : Nat) (e : CExpr), k ≤ m → encodeCExprCanonAux k (mkDeepLamExpr m e) = none
+  | 0, _, _, _ => rfl
+  | k + 1, 0, _, h => by omega
+  | k + 1, m + 1, e, h => by
+    cases k with
+    | zero => rfl
+    | succ k' =>
+      have ih := encodeCExprCanonAux_mkDeepLamExpr_none (k' + 1) m e (by omega)
+      change (match encodeCExprCanonAux (k' + 1) (.sort .zero),
+                    encodeCExprCanonAux (k' + 1) (mkDeepLamExpr m e) with
+        | some bt, some bb => _
+        | _, _ => none) = none
+      rw [ih]
+      cases encodeCExprCanonAux (k' + 1) (.sort .zero) <;> rfl
+
+private theorem encodeCExprCanonAux_mkDeepLamExpr_inj :
+    ∀ (k f : Nat) (e1 e2 : CExpr), k < f →
+      encodeCExprCanonAux f (mkDeepLamExpr k e1) = encodeCExprCanonAux f (mkDeepLamExpr k e2) →
+      encodeCExprCanonAux (f - k) e1 = encodeCExprCanonAux (f - k) e2
+  | 0, _, _, _, _, h => h
+  | k + 1, 0, _, _, hlt, _ => by omega
+  | k + 1, f + 1, e1, e2, hlt, h => by
+    obtain ⟨f', rfl⟩ : ∃ f', f = f' + 1 := ⟨f - 1, by omega⟩
+    let pfx := baAppend ((baAppend (ByteArray.empty.push 6) (encodeCNameCanon .anon)).push (UInt8.ofNat 0))
+      (baAppend (ByteArray.empty.push 3) (encodeCLevelCanon .zero))
+    have hstep : ∀ (x : CExpr),
+        encodeCExprCanonAux (f' + 2) (mkDeepLamExpr (k + 1) x) =
+          match encodeCExprCanonAux (f' + 1) (mkDeepLamExpr k x) with
+          | some bb => some (baAppend pfx bb)
+          | none => none := by
+      intro x
+      change (match some (baAppend (ByteArray.empty.push 3) (encodeCLevelCanon .zero)),
+                    encodeCExprCanonAux (f' + 1) (mkDeepLamExpr k x) with
+        | some bt, some bb =>
+          some (baAppend (baAppend ((baAppend (ByteArray.empty.push 6) (encodeCNameCanon .anon)).push (UInt8.ofNat 0)) bt) bb)
+        | _, _ => none) = _
+      cases encodeCExprCanonAux (f' + 1) (mkDeepLamExpr k x) <;> rfl
+    rw [hstep e1, hstep e2] at h
+    cases h1 : encodeCExprCanonAux (f' + 1) (mkDeepLamExpr k e1) with
+    | none =>
+      rw [h1] at h
+      cases h2 : encodeCExprCanonAux (f' + 1) (mkDeepLamExpr k e2) with
+      | none =>
+        have hsub : f' + 1 + 1 - (k + 1) = (f' + 1) - k := by omega
+        rw [hsub]
+        exact encodeCExprCanonAux_mkDeepLamExpr_inj k (f' + 1) e1 e2 (by omega) (h1.trans h2.symm)
+      | some _ => rw [h2] at h; cases h
+    | some b1 =>
+      rw [h1] at h
+      cases h2 : encodeCExprCanonAux (f' + 1) (mkDeepLamExpr k e2) with
+      | none => rw [h2] at h; cases h
+      | some b2 =>
+        rw [h2] at h
+        injection h with hba
+        have hbEq := baAppend_left_inj hba
+        have hsub : f' + 1 + 1 - (k + 1) = (f' + 1) - k := by omega
+        rw [hsub]
+        exact encodeCExprCanonAux_mkDeepLamExpr_inj k (f' + 1) e1 e2 (by omega)
+          (h1.trans (congrArg some hbEq |>.trans h2.symm))
+
+/-- Depth-257 non-collision & fuel-256 fail-closed exhaustion (`P1-3`):
+    two depth-257 expressions differing only at depth 257 produce DISTINCT `encodeCExprCanon?`
+    encodings (never colliding at `0xFF`), while fuel `256` fails closed with `none`. -/
+theorem encodeCExprCanon?_depth257_distinct :
+    encodeCExprCanon? (mkDeepLamExpr 257 (.natLit 0)) ≠
+      encodeCExprCanon? (mkDeepLamExpr 257 (.natLit 1)) ∧
+    encodeCExprCanonAux 256 (mkDeepLamExpr 257 (.natLit 0)) = none := by
+  constructor
+  · intro h
+    have hleaf := encodeCExprCanonAux_mkDeepLamExpr_inj 257 4096 (.natLit 0) (.natLit 1) (by omega) h
+    have hne : encodeCExprCanonAux 3839 (.natLit 0) ≠ encodeCExprCanonAux 3839 (.natLit 1) := by
+      intro heq
+      have h0 : encodeCExprCanonAux 3839 (.natLit 0) = some (pushU64LEBytes (ByteArray.empty.push 9) 0) := rfl
+      have h1 : encodeCExprCanonAux 3839 (.natLit 1) = some (pushU64LEBytes (ByteArray.empty.push 9) 1) := rfl
+      rw [h0, h1] at heq
+      injection heq with hba
+      have hb1 := congrArg (fun x => baGetNat x 1) hba
+      simp [pushU64LEBytes, baGetNat] at hb1
+    exact hne hleaf
+  · exact encodeCExprCanonAux_mkDeepLamExpr_none 256 257 (.natLit 0) (by omega)
+
+/-- Every `CName` decoded by `decodeCNameWireAux` is Pollack-Defense-2 source-safe (zero bidi/control!). -/
+theorem decodeCNameWireAux_sourceSafe :
+    ∀ (f : Nat) {c c1 : Cursor} {nm : CName},
+      decodeCNameWireAux f c = some (nm, c1) → cNameSourceSafe nm = true
+  | 0, _, _, _, h => by cases h
+  | f + 1, c, c1, nm, h => by
+    unfold decodeCNameWireAux at h
+    cases hr : readByte? c with
+    | none => simp [hr] at h
+    | some p =>
+      rcases p with ⟨tag, c'⟩
+      simp only [hr] at h
+      match tag with
+      | 0 =>
+        injection h with h1; injection h1 with hnm _; subst hnm; rfl
+      | 1 =>
+        cases hlen : readU64LE? c' with
+        | none => simp [hlen] at h
+        | some pl =>
+          rcases pl with ⟨len, c2⟩; simp only [hlen] at h
+          cases hseg : readExactList? c2 len with
+          | none => simp [hseg] at h
+          | some ps =>
+            rcases ps with ⟨seg, c3⟩; simp only [hseg] at h
+            cases hsafe : validateUtf8SourceSafeBytes seg with
+            | false => simp [hsafe] at h
+            | true =>
+              simp only [hsafe, Bool.not_true, Bool.false_eq_true, ↓reduceIte] at h
+              cases hpre : decodeCNameWireAux f c3 with
+              | none => simp [hpre] at h
+              | some pp =>
+                rcases pp with ⟨pre, c4⟩
+                simp only [hpre, Option.some.injEq, Prod.mk.injEq] at h
+                obtain ⟨rfl, rfl⟩ := h
+                simp [cNameSourceSafe, hsafe, decodeCNameWireAux_sourceSafe f hpre]
+      | 2 =>
+        cases hn : readU64LE? c' with
+        | none => simp [hn] at h
+        | some pn =>
+          rcases pn with ⟨n, c2⟩; simp only [hn] at h
+          cases hpre : decodeCNameWireAux f c2 with
+          | none => simp [hpre] at h
+          | some pp =>
+            rcases pp with ⟨pre, c3⟩
+            simp only [hpre, Option.some.injEq, Prod.mk.injEq] at h
+            obtain ⟨rfl, rfl⟩ := h
+            simpa [cNameSourceSafe] using decodeCNameWireAux_sourceSafe f hpre
+      | _ + 3 => cases h
+
+private theorem cNameEq_iff_eq : ∀ (a b : CName), cNameEq a b = true ↔ a = b
+  | .anon, .anon => by simp [cNameEq]
+  | .str p1 s1, .str p2 s2 => by
+    simp only [cNameEq, Bool.and_eq_true, CName.str.injEq]
+    have hbytes : ∀ (xs ys : List Nat), bytesEq xs ys = true ↔ xs = ys := by
+      intro xs
+      induction xs with
+      | nil => intro ys; cases ys <;> simp [bytesEq]
+      | cons x xs ih =>
+        intro ys; cases ys with
+        | nil => simp [bytesEq]
+        | cons y ys =>
+          simp only [bytesEq, Bool.and_eq_true, Nat.beq_eq, List.cons.injEq]
+          exact ⟨fun ⟨h1, h2⟩ => ⟨h1, (ih ys).mp h2⟩, fun ⟨h1, h2⟩ => ⟨h1, (ih ys).mpr h2⟩⟩
+    exact ⟨fun ⟨hs, hp⟩ => ⟨(cNameEq_iff_eq p1 p2).mp hp, (hbytes s1 s2).mp hs⟩,
+           fun ⟨hp, hs⟩ => ⟨(hbytes s1 s2).mpr hs, (cNameEq_iff_eq p1 p2).mpr hp⟩⟩
+  | .num p1 n1, .num p2 n2 => by
+    simp only [cNameEq, Bool.and_eq_true, Nat.beq_eq, CName.num.injEq]
+    exact ⟨fun ⟨hn, hp⟩ => ⟨(cNameEq_iff_eq p1 p2).mp hp, hn⟩,
+           fun ⟨hp, hn⟩ => ⟨hn, (cNameEq_iff_eq p1 p2).mpr hp⟩⟩
+  | .anon, .str .. | .anon, .num .. | .str .., .anon | .str .., .num ..
+  | .num .., .anon | .num .., .str .. => by simp [cNameEq]
+
+private theorem cNameInList_iff_mem (nm : CName) :
+    ∀ (xs : List CName), cNameInList nm xs = true ↔ nm ∈ xs
+  | [] => by simp [cNameInList]
+  | x :: xs => by
+    simp only [cNameInList, Bool.or_eq_true, cNameEq_iff_eq, cNameInList_iff_mem nm xs, List.mem_cons]
+
+private theorem u64_shift_toUInt8_eq (n : Nat) (k : Nat) (hk : k ≤ 56) :
+    ((n.toUInt64 >>> k.toUInt64).toUInt8) = UInt8.ofNat ((n / 2 ^ k) % 256) := by
+  apply uint8_eq_of_toNat
+  have hlt64 : k < 64 := by omega
+  have hdiv : 2 ^ 64 = 2 ^ k * (256 * 2 ^ (56 - k)) := by
+    have h256 : (256 : Nat) = 2 ^ 8 := by decide
+    rw [h256, ← Nat.pow_add, ← Nat.pow_add]
+    congr 1; omega
+  have h1 : n / 2 ^ k = (n / 2 ^ 64) * (256 * 2 ^ (56 - k)) + (n % 2 ^ 64) / 2 ^ k := by
+    have hq : n = 2 ^ k * ((n / 2 ^ 64) * (256 * 2 ^ (56 - k))) + n % 2 ^ 64 := by
+      have hdm := (Nat.div_add_mod n (2 ^ 64)).symm
+      calc n = 2 ^ 64 * (n / 2 ^ 64) + n % 2 ^ 64 := hdm
+        _ = 2 ^ k * (256 * 2 ^ (56 - k)) * (n / 2 ^ 64) + n % 2 ^ 64 := by rw [hdiv]
+        _ = 2 ^ k * ((n / 2 ^ 64) * (256 * 2 ^ (56 - k))) + n % 2 ^ 64 := by
+          rw [Nat.mul_assoc, Nat.mul_comm (256 * 2 ^ (56 - k)) (n / 2 ^ 64)]
+    calc n / 2 ^ k = (2 ^ k * ((n / 2 ^ 64) * (256 * 2 ^ (56 - k))) + n % 2 ^ 64) / 2 ^ k :=
+          congrArg (· / 2 ^ k) hq
+      _ = (n / 2 ^ 64) * (256 * 2 ^ (56 - k)) + (n % 2 ^ 64) / 2 ^ k :=
+          Nat.mul_add_div (Nat.two_pow_pos k) _ _
+  have hmod : (n % 2 ^ 64) / 2 ^ k % 256 = (n / 2 ^ k) % 256 := by
+    rw [h1]
+    have hmul : (n / 2 ^ 64) * (256 * 2 ^ (56 - k)) = 256 * ((n / 2 ^ 64) * 2 ^ (56 - k)) := by
+      rw [Nat.mul_left_comm]
+    rw [hmul, Nat.mul_add_mod]
+  have hpow : k % 2 ^ 64 % 64 = k := by
+    rw [Nat.mod_eq_of_lt (by omega : k < 2 ^ 64), Nat.mod_eq_of_lt hlt64]
+  simp only [UInt64.toNat_toUInt8, UInt64.toNat_shiftRight, Nat.toUInt64,
+    UInt64.toNat_ofNat', Nat.shiftRight_eq_div_pow, UInt8.toNat_ofNat', Nat.mod_mod]
+  rw [hpow]
+  exact hmod
+
+theorem pushU64LEBytes_eq_pushU64LE (bs : ByteArray) (n : Nat) :
+    pushU64LEBytes bs n = ImportManifest.pushU64LE bs n.toUInt64 := by
+  unfold pushU64LEBytes ImportManifest.pushU64LE
+  have h0 : n.toUInt64.toUInt8 = UInt8.ofNat (n % 256) := by
+    simpa using u64_shift_toUInt8_eq n 0 (by omega)
+  have h8 : (n.toUInt64 >>> 8).toUInt8 = UInt8.ofNat ((n / 256) % 256) := by
+    simpa using u64_shift_toUInt8_eq n 8 (by omega)
+  have h16 : (n.toUInt64 >>> 16).toUInt8 = UInt8.ofNat ((n / 65536) % 256) := by
+    simpa using u64_shift_toUInt8_eq n 16 (by omega)
+  have h24 : (n.toUInt64 >>> 24).toUInt8 = UInt8.ofNat ((n / 16777216) % 256) := by
+    simpa using u64_shift_toUInt8_eq n 24 (by omega)
+  have h32 : (n.toUInt64 >>> 32).toUInt8 = UInt8.ofNat ((n / 4294967296) % 256) := by
+    simpa using u64_shift_toUInt8_eq n 32 (by omega)
+  have h40 : (n.toUInt64 >>> 40).toUInt8 = UInt8.ofNat ((n / 1099511627776) % 256) := by
+    simpa using u64_shift_toUInt8_eq n 40 (by omega)
+  have h48 : (n.toUInt64 >>> 48).toUInt8 = UInt8.ofNat ((n / 281474976710656) % 256) := by
+    simpa using u64_shift_toUInt8_eq n 48 (by omega)
+  have h56 : (n.toUInt64 >>> 56).toUInt8 = UInt8.ofNat ((n / 72057594037927936) % 256) := by
+    simpa using u64_shift_toUInt8_eq n 56 (by omega)
+  rw [h0, h8, h16, h24, h32, h40, h48, h56]
+
+theorem pushLenBytesLE_eq_pushLenBytes (bs data : ByteArray) :
+    pushLenBytesLE bs data = ImportManifest.pushLenBytes bs data := by
+  unfold pushLenBytesLE ImportManifest.pushLenBytes
+  rw [baAppend_eq_append, pushU64LEBytes_eq_pushU64LE]
+
+private theorem listNatToByteArray_eq_symToByteArray :
+    ∀ (seg : List Nat),
+      Sym.toByteArray (listNatToSym seg) = listNatToByteArray seg := by
+  intro seg
+  have hgo : ∀ (xs : List Nat) (acc : List UInt8),
+      Sym.toByteArray.go (listNatToSym xs) acc = acc.reverse ++ xs.map UInt8.ofNat := by
+    intro xs
+    induction xs with
+    | nil => intro acc; simp [listNatToSym, Sym.toByteArray.go]
+    | cons x xs ih =>
+      intro acc
+      simp only [listNatToSym, Sym.toByteArray.go, ih, List.reverse_cons, List.append_assoc,
+        List.singleton_append, List.map_cons]
+  apply ByteArray.ext
+  apply Array.ext'
+  rw [listNatToByteArray_toList]
+  unfold Sym.toByteArray
+  rw [hgo seg []]
+  rfl
+
+private theorem symToString_toUTF8_eq_listNatToByteArray {seg : List Nat}
+    (hutf : validateUtf8Bytes seg = true) :
+    (Sym.toString (listNatToSym seg)).toUTF8 = listNatToByteArray seg := by
+  have hsym : Sym.validateUtf8 (listNatToSym seg) = true := by
+    rw [← validateUtf8Bytes_eq_sym]; exact hutf
+  unfold Sym.toString
+  simp only [hsym, ↓reduceDIte]
+  exact listNatToByteArray_eq_symToByteArray seg
+
+theorem hashDomainBytes_eq_hashDomain (dom : String) (payload : ByteArray) :
+    hashDomainBytes (strToByteNats dom) payload = (ImportManifest.hashDomain dom payload).hash := by
+  unfold hashDomainBytes ImportManifest.hashDomain ImportManifest.pushLenStr
+  dsimp only
+  rw [baAppend_eq_append, pushLenBytesLE_eq_pushLenBytes]
+  have hdom : listNatToByteArray (strToByteNats dom) = dom.toUTF8 := by
+    apply ByteArray.ext; apply Array.ext'
+    rw [listNatToByteArray_toList]
+    unfold strToByteNats
+    rw [List.map_map]
+    have hid : (UInt8.ofNat ∘ UInt8.toNat) = id := by
+      funext x; exact UInt8.ofNat_toNat
+    rw [hid, List.map_id]
+  rw [hdom]
+
+/-- Bit-exact `encodeCNameCanon` parity with `ImportManifest.encodeNameCanonV1`. -/
+theorem encodeCNameCanon_eq_v1 : ∀ {nm : CName},
+    cNameValidUtf8 nm = true →
+    encodeCNameCanon nm = ImportManifest.encodeNameCanonV1 (cNameToIxName nm)
+  | .anon, _ => rfl
+  | .str pre seg, h => by
+    simp only [cNameValidUtf8, Bool.and_eq_true] at h
+    unfold encodeCNameCanon cNameToIxName ImportManifest.encodeNameCanonV1 ImportManifest.pushLenStr
+    rw [pushLenBytesLE_eq_pushLenBytes, encodeCNameCanon_eq_v1 h.2,
+        symToString_toUTF8_eq_listNatToByteArray h.1]
+  | .num pre n, h => by
+    unfold encodeCNameCanon cNameToIxName ImportManifest.encodeNameCanonV1
+    rw [pushU64LEBytes_eq_pushU64LE, encodeCNameCanon_eq_v1 (nm := pre) h]
+
+private theorem encodeCNameListCanonAux_eq_foldl :
+    ∀ (ns : List CName) (acc : ByteArray),
+      (∀ n ∈ ns, cNameValidUtf8 n = true) →
+      encodeCNameListCanonAux ns acc =
+        ns.foldl (fun a n => a ++ ImportManifest.encodeNameCanonV1 (cNameToIxName n)) acc
+  | [], acc, _ => rfl
+  | n :: rest, acc, h => by
+    unfold encodeCNameListCanonAux
+    rw [baAppend_eq_append, encodeCNameCanon_eq_v1 (h n List.mem_cons_self)]
+    exact encodeCNameListCanonAux_eq_foldl rest _ (fun x hx => h x (List.mem_cons_of_mem _ hx))
+
+theorem encodeCNameListCanon_eq_v1 {ns : List CName}
+    (h : ∀ n ∈ ns, cNameValidUtf8 n = true) :
+    encodeCNameListCanon ns =
+      ImportManifest.encodeNameArrayCanonV1 (Array.mk (ns.map cNameToIxName)) := by
+  unfold encodeCNameListCanon ImportManifest.encodeNameArrayCanonV1
+  rw [pushU64LEBytes_eq_pushU64LE, encodeCNameListCanonAux_eq_foldl ns _ h]
+  rw [← Array.foldl_toList, List.foldl_map]
+  simp only [Array.size, List.length_map]
+
+/-- Bit-exact `encodeCLevelCanon` parity with `ImportManifest.encodeLevelCanonV1`. -/
+theorem encodeCLevelCanon_eq_v1 : ∀ {l : CLevel},
+    cLevelValidUtf8 l = true →
+    encodeCLevelCanon l = ImportManifest.encodeLevelCanonV1 (cLevelToIxLevel l)
+  | .zero, _ => rfl
+  | .succ x, h => by
+    unfold encodeCLevelCanon cLevelToIxLevel ImportManifest.encodeLevelCanonV1
+    rw [baAppend_eq_append, encodeCLevelCanon_eq_v1 (l := x) h]
+  | .max x y, h => by
+    simp only [cLevelValidUtf8, Bool.and_eq_true] at h
+    unfold encodeCLevelCanon cLevelToIxLevel ImportManifest.encodeLevelCanonV1
+    rw [baAppend_eq_append, baAppend_eq_append, encodeCLevelCanon_eq_v1 h.1, encodeCLevelCanon_eq_v1 h.2]
+  | .imax x y, h => by
+    simp only [cLevelValidUtf8, Bool.and_eq_true] at h
+    unfold encodeCLevelCanon cLevelToIxLevel ImportManifest.encodeLevelCanonV1
+    rw [baAppend_eq_append, baAppend_eq_append, encodeCLevelCanon_eq_v1 h.1, encodeCLevelCanon_eq_v1 h.2]
+  | .param nm, h => by
+    unfold encodeCLevelCanon cLevelToIxLevel ImportManifest.encodeLevelCanonV1
+    rw [baAppend_eq_append, encodeCNameCanon_eq_v1 h]
+
+private theorem encodeCLevelListCanonAux_eq_foldl :
+    ∀ (ls : List CLevel) (acc : ByteArray),
+      (∀ l ∈ ls, cLevelValidUtf8 l = true) →
+      encodeCLevelListCanonAux ls acc =
+        ls.foldl (fun a l => a ++ ImportManifest.encodeLevelCanonV1 (cLevelToIxLevel l)) acc
+  | [], acc, _ => rfl
+  | l :: rest, acc, h => by
+    unfold encodeCLevelListCanonAux
+    rw [baAppend_eq_append, encodeCLevelCanon_eq_v1 (h l List.mem_cons_self)]
+    exact encodeCLevelListCanonAux_eq_foldl rest _ (fun x hx => h x (List.mem_cons_of_mem _ hx))
+
+private theorem encodeBinderInfoV1_ofNat {bi : Nat} (h : Nat.blt bi 4 = true) :
+    UInt8.ofNat bi = ImportManifest.encodeBinderInfoV1 (natToBinderInfo bi) := by
+  have hlt : bi < 4 := Nat.blt_eq.mp h
+  match bi with
+  | 0 | 1 | 2 | 3 => rfl
+  | _ + 4 => omega
+
+/-- Bit-exact `encodeCExprCanonAux` parity with `ImportManifest.encodeExprCanonV1Aux`
+    (whenever `encodeCExprCanonAux f e = some bs`, ZERO `0xFF` truncation occurred!). -/
+theorem encodeCExprCanonAux_eq_v1 :
+    ∀ (f : Nat) {e : CExpr} {bs : ByteArray},
+      cExprValidCanon e = true →
+      encodeCExprCanonAux f e = some bs →
+      bs = ImportManifest.encodeExprCanonV1Aux f (cExprToIxExpr e)
+  | 0, _, _, _, h => by cases h
+  | f + 1, e, bs, hv, h => by
+    cases e with
+    | bvar idx =>
+      simp only [encodeCExprCanonAux, Option.some.injEq] at h; subst h
+      unfold cExprToIxExpr ImportManifest.encodeExprCanonV1Aux
+      exact pushU64LEBytes_eq_pushU64LE _ _
+    | fvar id =>
+      simp only [encodeCExprCanonAux, Option.some.injEq] at h; subst h
+      unfold cExprToIxExpr ImportManifest.encodeExprCanonV1Aux
+      rw [baAppend_eq_append, encodeCNameCanon_eq_v1 (nm := .num .anon id) rfl]
+      rfl
+    | sort u =>
+      simp only [encodeCExprCanonAux, Option.some.injEq] at h; subst h
+      unfold cExprToIxExpr ImportManifest.encodeExprCanonV1Aux
+      rw [baAppend_eq_append, encodeCLevelCanon_eq_v1 hv]
+    | const nm us =>
+      simp only [cExprValidCanon, Bool.and_eq_true, List.all_eq_true] at hv
+      simp only [encodeCExprCanonAux, Option.some.injEq] at h; subst h
+      unfold cExprToIxExpr ImportManifest.encodeExprCanonV1Aux
+      dsimp only
+      rw [baAppend_eq_append, encodeCNameCanon_eq_v1 hv.1, pushU64LEBytes_eq_pushU64LE,
+          encodeCLevelListCanonAux_eq_foldl us _ hv.2]
+      rw [← Array.foldl_toList, List.foldl_map]
+      simp only [Array.size, List.length_map]
+    | app fn arg =>
+      simp only [cExprValidCanon, Bool.and_eq_true] at hv
+      unfold encodeCExprCanonAux at h
+      cases hf : encodeCExprCanonAux f fn with
+      | none => simp [hf] at h
+      | some bf =>
+        cases ha : encodeCExprCanonAux f arg with
+        | none => simp [hf, ha] at h
+        | some ba =>
+          simp only [hf, ha, Option.some.injEq] at h; subst h
+          unfold cExprToIxExpr ImportManifest.encodeExprCanonV1Aux
+          rw [baAppend_eq_append, baAppend_eq_append,
+              encodeCExprCanonAux_eq_v1 f hv.1 hf, encodeCExprCanonAux_eq_v1 f hv.2 ha]
+    | lam nm bi ty body =>
+      simp only [cExprValidCanon, Bool.and_eq_true] at hv
+      unfold encodeCExprCanonAux at h
+      cases ht : encodeCExprCanonAux f ty with
+      | none => simp [ht] at h
+      | some bt =>
+        cases hb : encodeCExprCanonAux f body with
+        | none => simp [ht, hb] at h
+        | some bb =>
+          simp only [ht, hb, Option.some.injEq] at h; subst h
+          unfold cExprToIxExpr ImportManifest.encodeExprCanonV1Aux
+          rw [baAppend_eq_append, baAppend_eq_append, baAppend_eq_append,
+              encodeCNameCanon_eq_v1 hv.1.1.1, encodeBinderInfoV1_ofNat hv.1.1.2,
+              encodeCExprCanonAux_eq_v1 f hv.1.2 ht, encodeCExprCanonAux_eq_v1 f hv.2 hb]
+    | forallE nm bi ty body =>
+      simp only [cExprValidCanon, Bool.and_eq_true] at hv
+      unfold encodeCExprCanonAux at h
+      cases ht : encodeCExprCanonAux f ty with
+      | none => simp [ht] at h
+      | some bt =>
+        cases hb : encodeCExprCanonAux f body with
+        | none => simp [ht, hb] at h
+        | some bb =>
+          simp only [ht, hb, Option.some.injEq] at h; subst h
+          unfold cExprToIxExpr ImportManifest.encodeExprCanonV1Aux
+          rw [baAppend_eq_append, baAppend_eq_append, baAppend_eq_append,
+              encodeCNameCanon_eq_v1 hv.1.1.1, encodeBinderInfoV1_ofNat hv.1.1.2,
+              encodeCExprCanonAux_eq_v1 f hv.1.2 ht, encodeCExprCanonAux_eq_v1 f hv.2 hb]
+    | letE nm nonDep ty val body =>
+      simp only [cExprValidCanon, Bool.and_eq_true] at hv
+      unfold encodeCExprCanonAux at h
+      cases ht : encodeCExprCanonAux f ty with
+      | none => simp [ht] at h
+      | some bt =>
+        cases hv0 : encodeCExprCanonAux f val with
+        | none => simp [ht, hv0] at h
+        | some bv =>
+          cases hb : encodeCExprCanonAux f body with
+          | none => simp [ht, hv0, hb] at h
+          | some bb =>
+            simp only [ht, hv0, hb, Option.some.injEq] at h; subst h
+            unfold cExprToIxExpr ImportManifest.encodeExprCanonV1Aux ImportManifest.pushBoolByte
+            rw [baAppend_eq_append, baAppend_eq_append, baAppend_eq_append, baAppend_eq_append,
+                encodeCNameCanon_eq_v1 hv.1.1.1,
+                encodeCExprCanonAux_eq_v1 f hv.1.1.2 ht,
+                encodeCExprCanonAux_eq_v1 f hv.1.2 hv0,
+                encodeCExprCanonAux_eq_v1 f hv.2 hb]
+    | natLit n =>
+      simp only [encodeCExprCanonAux, Option.some.injEq] at h; subst h
+      unfold cExprToIxExpr ImportManifest.encodeExprCanonV1Aux
+      exact pushU64LEBytes_eq_pushU64LE _ _
+    | proj sNm idx s =>
+      simp only [cExprValidCanon, Bool.and_eq_true] at hv
+      unfold encodeCExprCanonAux at h
+      cases hs : encodeCExprCanonAux f s with
+      | none => simp [hs] at h
+      | some bs0 =>
+        simp only [hs, Option.some.injEq] at h; subst h
+        unfold cExprToIxExpr ImportManifest.encodeExprCanonV1Aux
+        rw [baAppend_eq_append, pushU64LEBytes_eq_pushU64LE, baAppend_eq_append,
+            encodeCNameCanon_eq_v1 hv.1, encodeCExprCanonAux_eq_v1 f hv.2 hs]
+
+/-- **Bit-Exact `witnessTermDigest` Parity (`P1-3`):**
+    `witnessTermDigestCore?` matches `Ix.Frontend.VerifyElabV2.witnessTermDigest` bit-for-bit! -/
+theorem witnessTermDigestCore?_eq_v2 {nm : CName} {ls : List CName} {pt : CExpr} {d : ByteArray}
+    (hnm : cNameValidUtf8 nm = true)
+    (hls : ∀ l ∈ ls, cNameValidUtf8 l = true)
+    (hpt : cExprValidCanon pt = true)
+    (h : witnessTermDigestCore? nm ls pt = some d) :
+    AddressV1.mk d =
+      VerifyElabV2.witnessTermDigest (cNameToIxName nm) (Array.mk (ls.map cNameToIxName)) (cExprToIxExpr pt) := by
+  unfold witnessTermDigestCore? at h
+  cases he : encodeCExprCanon? pt with
+  | none => simp [he] at h
+  | some encPt =>
+    simp only [he, Option.some.injEq] at h; subst h
+    have hdom : domWitV2 = strToByteNats "ix/elab/wit/v2\x00\x00" := by decide
+    have hptEq := encodeCExprCanonAux_eq_v1 4096 hpt he
+    apply congrArg AddressV1.mk
+    rw [hdom, hashDomainBytes_eq_hashDomain, baAppend_eq_append, baAppend_eq_append,
+        encodeCNameCanon_eq_v1 hnm, encodeCNameListCanon_eq_v1 hls, hptEq]
+    rfl
+
+private theorem computeBundlePayloadAux?_eq_foldl :
+    ∀ (ws : List TheoremProofWitnessCore) (acc out : ByteArray),
+      (∀ w ∈ ws, cNameValidUtf8 w.declName = true ∧
+        (∀ l ∈ w.levelParams, cNameValidUtf8 l = true) ∧
+        cExprValidCanon w.proofTerm = true) →
+      computeBundlePayloadAux? ws acc = some out →
+      out = ws.foldl (fun a w =>
+        a ++ ImportManifest.encodeNameCanonV1 (cNameToIxName w.declName) ++
+          ImportManifest.encodeNameArrayCanonV1 (Array.mk (w.levelParams.map cNameToIxName)) ++
+          w.witnessDigest ++
+          ImportManifest.encodeExprCanonV1 (cExprToIxExpr w.proofTerm)) acc
+  | [], acc, out, _, h => by
+    simp only [computeBundlePayloadAux?, Option.some.injEq] at h; exact h.symm
+  | w :: rest, acc, out, hv, h => by
+    unfold computeBundlePayloadAux? at h
+    cases he : encodeCExprCanon? w.proofTerm with
+    | none => simp [he] at h
+    | some encPt =>
+      simp only [he] at h
+      have hwv := hv w List.mem_cons_self
+      have hrec := computeBundlePayloadAux?_eq_foldl rest _ out
+        (fun x hx => hv x (List.mem_cons_of_mem _ hx)) h
+      rw [hrec]
+      simp only [List.foldl_cons]
+      rw [baAppend_eq_append, baAppend_eq_append, baAppend_eq_append, baAppend_eq_append,
+          encodeCNameCanon_eq_v1 hwv.1, encodeCNameListCanon_eq_v1 hwv.2.1,
+          encodeCExprCanonAux_eq_v1 4096 hwv.2.2 he]
+      rfl
+
+/-- **Bit-Exact `ProofWitnessBundleV2.computeDigest` Parity (`P1-3`):**
+    `computeBundleDigestCore?` matches `(toVerifyWitnessBundle ws).computeDigest` bit-for-bit! -/
+theorem computeBundleDigestCore?_eq_v2 {ws : List TheoremProofWitnessCore} {d : ByteArray}
+    (hv : ∀ w ∈ ws, cNameValidUtf8 w.declName = true ∧
+      (∀ l ∈ w.levelParams, cNameValidUtf8 l = true) ∧
+      cExprValidCanon w.proofTerm = true)
+    (h : computeBundleDigestCore? ws = some d) :
+    AddressV1.mk d = (toVerifyWitnessBundle ws).computeDigest := by
+  unfold computeBundleDigestCore? at h
+  cases hp : computeBundlePayloadAux? ws (pushU64LEBytes ByteArray.empty ws.length) with
+  | none => simp [hp] at h
+  | some payload =>
+    simp only [hp, Option.some.injEq] at h; subst h
+    have hdom : domWitBundleV2 = strToByteNats "ix/elab/witb/v2\x00" := by decide
+    have hpay := computeBundlePayloadAux?_eq_foldl ws _ payload hv hp
+    unfold ProofWitnessBundleV2.computeDigest toVerifyWitnessBundle toVerifyWitness
+    apply congrArg AddressV1.mk
+    rw [hdom, hashDomainBytes_eq_hashDomain, hpay, pushU64LEBytes_eq_pushU64LE]
+    rw [← Array.foldl_toList, List.foldl_map]
+    simp only [Array.size, List.length_map]
+    rfl
+
+/-- Soundness of `validateWitnessListCore` including **`(ws.map (·.declName)).Nodup`** (`P1-3`). -/
 theorem validateWitnessListCore_sound :
     ∀ {ws : List TheoremProofWitnessCore} {seen : List CName},
       validateWitnessListCore ws seen = true →
+      (ws.map (·.declName)).Nodup ∧
+      (∀ w ∈ ws, w.declName ∉ seen) ∧
       ∀ w ∈ ws,
         w.witnessDigest.size = 64 ∧
-        w.witnessDigest = witnessTermDigestCore w.declName w.levelParams w.proofTerm ∧
+        witnessTermDigestCore? w.declName w.levelParams w.proofTerm = some w.witnessDigest ∧
         cHasLooseBVars w.proofTerm = false ∧
         cHasFVar w.proofTerm = false ∧
         cExprMentionsBannedAxiom w.proofTerm = false
-  | [], _, _, _, hw => by cases hw
-  | w :: rest, seen, h, w', hw' => by
+  | [], _, _ => ⟨List.nodup_nil, (fun _ hw => by cases hw), (fun _ hw => by cases hw)⟩
+  | w :: rest, seen, h => by
     unfold validateWitnessListCore at h
     cases hdup : cNameInList w.declName seen with
     | true => simp [hdup] at h
@@ -1298,30 +1888,53 @@ theorem validateWitnessListCore_sound :
       | false => simp [hsz] at h
       | true =>
         simp only [hsz, Bool.not_true, Bool.false_eq_true, ↓reduceIte] at h
-        cases hdig : baEq w.witnessDigest (witnessTermDigestCore w.declName w.levelParams w.proofTerm) with
-        | false => simp [hdig] at h
-        | true =>
-          simp only [hdig, Bool.not_true, Bool.false_eq_true, ↓reduceIte] at h
-          cases hcl : (cHasLooseBVars w.proofTerm || cHasFVar w.proofTerm) with
-          | true => simp [hcl] at h
-          | false =>
-            simp only [hcl, Bool.false_eq_true, ↓reduceIte] at h
-            cases hban : cExprMentionsBannedAxiom w.proofTerm with
-            | true => simp [hban] at h
+        cases hdig? : witnessTermDigestCore? w.declName w.levelParams w.proofTerm with
+        | none => simp [hdig?] at h
+        | some expW =>
+          simp only [hdig?] at h
+          cases hdig : baEq w.witnessDigest expW with
+          | false => simp [hdig] at h
+          | true =>
+            simp only [hdig, Bool.not_true, Bool.false_eq_true, ↓reduceIte] at h
+            cases hcl : (cHasLooseBVars w.proofTerm || cHasFVar w.proofTerm) with
+            | true => simp [hcl] at h
             | false =>
-              simp only [hban, Bool.false_eq_true, ↓reduceIte] at h
-              rcases List.mem_cons.mp hw' with rfl | hmem
-              · have ⟨hlb, hfv⟩ := Bool.or_eq_false_iff.mp hcl
-                exact ⟨Nat.eq_of_beq_eq_true hsz, baEq_sound hdig, hlb, hfv, hban⟩
-              · exact validateWitnessListCore_sound h w' hmem
+              simp only [hcl, Bool.false_eq_true, ↓reduceIte] at h
+              cases hban : cExprMentionsBannedAxiom w.proofTerm with
+              | true => simp [hban] at h
+              | false =>
+                simp only [hban, Bool.false_eq_true, ↓reduceIte] at h
+                have ⟨hnodupRest, hnotSeenRest, hallRest⟩ := validateWitnessListCore_sound h
+                have hnotSeenW : w.declName ∉ seen := by
+                  intro hmem
+                  have := (cNameInList_iff_mem w.declName seen).mpr hmem
+                  rw [hdup] at this; cases this
+                have hnotInRest : w.declName ∉ rest.map (·.declName) := by
+                  intro hmem
+                  obtain ⟨w', hw'Mem, hw'Eq⟩ := List.mem_map.mp hmem
+                  have hns := hnotSeenRest w' hw'Mem
+                  exact hns (by rw [hw'Eq]; exact List.mem_cons_self)
+                refine ⟨List.nodup_cons.mpr ⟨hnotInRest, hnodupRest⟩, ?_, ?_⟩
+                · intro w' hw'
+                  rcases List.mem_cons.mp hw' with rfl | hmem
+                  · exact hnotSeenW
+                  · exact fun hs => hnotSeenRest w' hmem (List.mem_cons_of_mem _ hs)
+                · intro w' hw'
+                  rcases List.mem_cons.mp hw' with rfl | hmem
+                  · have ⟨hlb, hfv⟩ := Bool.or_eq_false_iff.mp hcl
+                    have hweq := baEq_sound hdig
+                    rw [← hweq] at hdig?
+                    exact ⟨Nat.eq_of_beq_eq_true hsz, hdig?, hlb, hfv, hban⟩
+                  · exact hallRest w' hmem
 
-/-- Specification established by `validateProofWitnessBundleCore`. -/
+/-- Specification established by `validateProofWitnessBundleCore` (including `Nodup`!). -/
 def ValidatedCircuitWitnessBundleSpec (ws : List TheoremProofWitnessCore) (expectedDigest : ByteArray) : Prop :=
   ws ≠ [] ∧
-  computeBundleDigestCore ws = expectedDigest ∧
+  (ws.map (·.declName)).Nodup ∧
+  computeBundleDigestCore? ws = some expectedDigest ∧
   ∀ w ∈ ws,
     w.witnessDigest.size = 64 ∧
-    w.witnessDigest = witnessTermDigestCore w.declName w.levelParams w.proofTerm ∧
+    witnessTermDigestCore? w.declName w.levelParams w.proofTerm = some w.witnessDigest ∧
     cHasLooseBVars w.proofTerm = false ∧
     cHasFVar w.proofTerm = false ∧
     cExprMentionsBannedAxiom w.proofTerm = false
@@ -1334,8 +1947,295 @@ theorem validateProofWitnessBundleCore_sound {ws : List TheoremProofWitnessCore}
   | nil => cases h
   | cons w rest =>
     unfold validateProofWitnessBundleCore at h
-    rw [Bool.and_eq_true] at h
-    exact ⟨List.cons_ne_nil _ _, baEq_sound h.2, validateWitnessListCore_sound h.1⟩
+    cases hlist : validateWitnessListCore (w :: rest) [] with
+    | false => simp [hlist] at h
+    | true =>
+      simp only [hlist, Bool.not_true, Bool.false_eq_true, ↓reduceIte] at h
+      cases hdig? : computeBundleDigestCore? (w :: rest) with
+      | none => simp [hdig?] at h
+      | some actual =>
+        simp only [hdig?] at h
+        have hEq := baEq_sound h
+        rw [hEq] at hdig?
+        have ⟨hnodup, _, hall⟩ := validateWitnessListCore_sound hlist
+        exact ⟨List.cons_ne_nil _ _, hnodup, hdig?, hall⟩
+
+private theorem cExprToIxExpr_no_mvars : ∀ (e : CExpr),
+    hasExprMVar (cExprToIxExpr e) = false ∧ hasExprLevelMVar (cExprToIxExpr e) = false := by
+  have hlvl : ∀ (l : CLevel), hasLevelMVar (cLevelToIxLevel l) = false := by
+    intro l
+    induction l with
+    | zero | param _ => rfl
+    | succ _ ih => exact ih
+    | max _ _ ih1 ih2 | imax _ _ ih1 ih2 => simp [cLevelToIxLevel, hasLevelMVar, ih1, ih2]
+  intro e
+  induction e with
+  | bvar _ | fvar _ | natLit _ => exact ⟨rfl, rfl⟩
+  | sort u => exact ⟨rfl, hlvl u⟩
+  | const nm us =>
+    refine ⟨rfl, ?_⟩
+    simp only [cExprToIxExpr, hasExprLevelMVar]
+    induction us with
+    | nil => rfl
+    | cons u rest ih => simp [listAnyLevelMVar, hlvl u, ih]
+  | app _ _ ih1 ih2 | lam _ _ _ _ ih1 ih2 | forallE _ _ _ _ ih1 ih2 =>
+    simp [cExprToIxExpr, hasExprMVar, hasExprLevelMVar, ih1.1, ih1.2, ih2.1, ih2.2]
+  | letE _ _ _ _ _ ih1 ih2 ih3 =>
+    simp [cExprToIxExpr, hasExprMVar, hasExprLevelMVar,
+      ih1.1, ih1.2, ih2.1, ih2.2, ih3.1, ih3.2]
+  | proj _ _ _ ih => exact ih
+
+private theorem cExprToIxExpr_hasLooseBVars : ∀ (e : CExpr) (c : Nat),
+    hasLooseBVarsAt (cExprToIxExpr e) c = cHasLooseBVarsAt e c
+  | .bvar i, c => by
+    unfold cExprToIxExpr hasLooseBVarsAt cHasLooseBVarsAt
+    apply Bool.eq_iff_iff.mpr
+    simp [Nat.ble_eq]
+  | .fvar _, _ | .sort _, _ | .const _ _, _ | .natLit _, _ => rfl
+  | .app f a, c => by
+    simp [cExprToIxExpr, hasLooseBVarsAt, cHasLooseBVarsAt,
+      cExprToIxExpr_hasLooseBVars f c, cExprToIxExpr_hasLooseBVars a c]
+  | .lam _ _ t b, c | .forallE _ _ t b, c => by
+    simp [cExprToIxExpr, hasLooseBVarsAt, cHasLooseBVarsAt,
+      cExprToIxExpr_hasLooseBVars t c, cExprToIxExpr_hasLooseBVars b (c + 1)]
+  | .letE _ _ t v b, c => by
+    simp [cExprToIxExpr, hasLooseBVarsAt, cHasLooseBVarsAt,
+      cExprToIxExpr_hasLooseBVars t c, cExprToIxExpr_hasLooseBVars v c,
+      cExprToIxExpr_hasLooseBVars b (c + 1)]
+  | .proj _ _ s, c => cExprToIxExpr_hasLooseBVars s c
+
+private theorem validateUtf8Bytes_lt256 :
+    ∀ (xs : List Nat), validateUtf8Bytes xs = true → ∀ b ∈ xs, b < 256
+  | [], _, _, hb => by cases hb
+  | b0 :: rest, h, b, hb => by
+    unfold validateUtf8Bytes at h
+    by_cases c1 : Nat.blt b0 128 = true
+    · simp only [c1, ↓reduceIte] at h
+      rcases List.mem_cons.mp hb with rfl | hr
+      · have := Nat.blt_eq.mp c1; omega
+      · exact validateUtf8Bytes_lt256 rest h b hr
+    · simp only [c1, Bool.false_eq_true, ↓reduceIte] at h
+      by_cases c2 : (Nat.ble 194 b0 && Nat.ble b0 223) = true
+      · simp only [c2, ↓reduceIte] at h
+        cases rest with
+        | nil => cases h
+        | cons b1 r1 =>
+          simp only [Bool.and_eq_true, Nat.ble_eq, Nat.blt_eq] at c2 h
+          rcases List.mem_cons.mp hb with rfl | hr
+          · omega
+          · rcases List.mem_cons.mp hr with rfl | hr1
+            · omega
+            · exact validateUtf8Bytes_lt256 r1 h.2 b hr1
+      · simp only [c2, Bool.false_eq_true, ↓reduceIte] at h
+        by_cases c3 : (Nat.ble 224 b0 && Nat.ble b0 239) = true
+        · simp only [c3, ↓reduceIte] at h
+          cases rest with
+          | nil => cases h
+          | cons b1 r1 =>
+            cases r1 with
+            | nil => cases h
+            | cons b2 r2 =>
+              simp only [Bool.and_eq_true, Nat.ble_eq] at c3
+              cases hcont : (Nat.ble 128 b1 && Nat.blt b1 192 && Nat.ble 128 b2 && Nat.blt b2 192) with
+              | false => simp [hcont] at h
+              | true =>
+                simp only [hcont, ↓reduceIte, Bool.and_eq_true] at h
+                simp only [Bool.and_eq_true, Nat.ble_eq, Nat.blt_eq] at hcont
+                rcases List.mem_cons.mp hb with rfl | hr
+                · omega
+                · rcases List.mem_cons.mp hr with rfl | hr1
+                  · omega
+                  · rcases List.mem_cons.mp hr1 with rfl | hr2
+                    · omega
+                    · exact validateUtf8Bytes_lt256 r2 h.2 b hr2
+        · simp only [c3, Bool.false_eq_true, ↓reduceIte] at h
+          by_cases c4 : (Nat.ble 240 b0 && Nat.ble b0 244) = true
+          · simp only [c4, ↓reduceIte] at h
+            cases rest with
+            | nil => cases h
+            | cons b1 r1 =>
+              cases r1 with
+              | nil => cases h
+              | cons b2 r2 =>
+                cases r2 with
+                | nil => cases h
+                | cons b3 r3 =>
+                  simp only [Bool.and_eq_true, Nat.ble_eq] at c4
+                  cases hcont : (Nat.ble 128 b1 && Nat.blt b1 192 && Nat.ble 128 b2 && Nat.blt b2 192 &&
+                                 Nat.ble 128 b3 && Nat.blt b3 192) with
+                  | false => simp [hcont] at h
+                  | true =>
+                    simp only [hcont, ↓reduceIte, Bool.and_eq_true] at h
+                    simp only [Bool.and_eq_true, Nat.ble_eq, Nat.blt_eq] at hcont
+                    rcases List.mem_cons.mp hb with rfl | hr
+                    · omega
+                    · rcases List.mem_cons.mp hr with rfl | hr1
+                      · omega
+                      · rcases List.mem_cons.mp hr1 with rfl | hr2
+                        · omega
+                        · rcases List.mem_cons.mp hr2 with rfl | hr3
+                          · omega
+                          · exact validateUtf8Bytes_lt256 r3 h.2 b hr3
+          · simp [c4] at h
+
+private theorem symStr_beq_iff_bytesEq {seg : List Nat} {s : String}
+    (hutf : validateUtf8Bytes seg = true) :
+    (Sym.toString (listNatToSym seg) == s) = bytesEq seg (strToByteNats s) := by
+  rw [string_beq_iff_utf8_beq, symToString_toUTF8_eq_listNatToByteArray hutf]
+  apply Bool.eq_iff_iff.mpr
+  rw [beq_iff_eq]
+  have hbytes : ∀ (xs ys : List Nat), bytesEq xs ys = true ↔ xs = ys := by
+    intro xs; induction xs with
+    | nil => intro ys; cases ys <;> simp [bytesEq]
+    | cons x xs ih =>
+      intro ys; cases ys with
+      | nil => simp [bytesEq]
+      | cons y ys =>
+        simp only [bytesEq, Bool.and_eq_true, Nat.beq_eq, List.cons.injEq]
+        exact ⟨fun ⟨a, b⟩ => ⟨a, (ih ys).mp b⟩, fun ⟨a, b⟩ => ⟨a, (ih ys).mpr b⟩⟩
+  rw [hbytes]
+  have hlt := validateUtf8Bytes_lt256 seg hutf
+  constructor
+  · intro hlist
+    rw [listNatToByteArray_toList] at hlist
+    have hmap := congrArg (List.map UInt8.toNat) hlist
+    rw [List.map_map] at hmap
+    have hsegEq : ∀ (xs : List Nat), (∀ b ∈ xs, b < 256) →
+        xs.map (UInt8.toNat ∘ UInt8.ofNat) = xs := by
+      intro xs
+      induction xs with
+      | nil => intro _; rfl
+      | cons b r ih =>
+        intro h
+        simp only [List.map_cons, Function.comp_apply, UInt8.toNat_ofNat',
+          Nat.mod_eq_of_lt (h b List.mem_cons_self),
+          ih (fun x hx => h x (List.mem_cons_of_mem _ hx))]
+    rw [hsegEq seg hlt] at hmap
+    exact hmap
+  · intro hseg; subst hseg
+    rw [listNatToByteArray_toList]
+    unfold strToByteNats
+    rw [List.map_map]
+    have hid : (UInt8.ofNat ∘ UInt8.toNat) = id := by funext x; exact UInt8.ofNat_toNat
+    rw [hid, List.map_id]
+
+private theorem cNameToIxName_eq_mkSimple_iff {nm : CName} {s : String}
+    (hnm : cNameValidUtf8 nm = true) :
+    (cNameToIxName nm == Name.mkStr Name.mkAnon s) = cNameEq nm (mkCSimple (strToByteNats s)) := by
+  cases nm with
+  | anon => rfl
+  | num _ _ => rfl
+  | str pre seg =>
+    cases pre with
+    | anon =>
+      simp only [cNameValidUtf8, Bool.and_eq_true] at hnm
+      unfold cNameToIxName mkCSimple cNameEq
+      change (Name.beqStruct (.str (.anonymous _) (Sym.toString (listNatToSym seg)) _)
+        (.str (.anonymous _) s _)) = (bytesEq seg (strToByteNats s) && true)
+      simp only [Name.beqStruct, Bool.and_true]
+      have hstr : strBeqPure (Sym.toString (listNatToSym seg)) s = (Sym.toString (listNatToSym seg) == s) := rfl
+      rw [hstr]
+      exact symStr_beq_iff_bytesEq hnm.1
+    | str _ _ =>
+      change (Name.beqStruct (.str (.str _ _ _) _ _) (.str (.anonymous _) _ _)) =
+        (bytesEq seg (strToByteNats s) && false)
+      simp [Name.beqStruct]
+    | num _ _ =>
+      change (Name.beqStruct (.str (.num _ _ _) _ _) (.str (.anonymous _) _ _)) =
+        (bytesEq seg (strToByteNats s) && false)
+      simp [Name.beqStruct]
+
+private theorem cNameToIxName_eq_mkStr2_iff {nm : CName} {s1 s2 : String}
+    (hnm : cNameValidUtf8 nm = true) :
+    (cNameToIxName nm == Name.mkStr2 s1 s2) =
+      cNameEq nm (mkCStr2 (strToByteNats s1) (strToByteNats s2)) := by
+  cases nm with
+  | anon => rfl
+  | num _ _ => rfl
+  | str pre seg =>
+    simp only [cNameValidUtf8, Bool.and_eq_true] at hnm
+    have hpre := cNameToIxName_eq_mkSimple_iff (nm := pre) (s := s1) hnm.2
+    have hseg := symStr_beq_iff_bytesEq (seg := seg) (s := s2) hnm.1
+    change (Name.beqStruct (.str (cNameToIxName pre) (Sym.toString (listNatToSym seg)) _)
+      (.str (.str (.anonymous _) s1 _) s2 _)) =
+      (bytesEq seg (strToByteNats s2) && cNameEq pre (mkCSimple (strToByteNats s1)))
+    simp only [Name.beqStruct]
+    have hstr : strBeqPure (Sym.toString (listNatToSym seg)) s2 = (Sym.toString (listNatToSym seg) == s2) := rfl
+    have hpre' : Name.beqStruct (cNameToIxName pre) (Name.mkStr Name.mkAnon s1) =
+        cNameEq pre (mkCSimple (strToByteNats s1)) := hpre
+    rw [hstr, hseg]
+    exact congrArg (bytesEq seg (strToByteNats s2) && ·) hpre'
+
+private theorem exprMentionsBannedAxiom_eq_circuit : ∀ {e : CExpr},
+    cExprValidCanon e = true →
+    exprMentionsBannedAxiom (cExprToIxExpr e) = cExprMentionsBannedAxiom e
+  | .bvar _, _ | .fvar _, _ | .sort _, _ | .natLit _, _ => rfl
+  | .const nm _, hv => by
+    simp only [cExprValidCanon, Bool.and_eq_true] at hv
+    unfold cExprToIxExpr exprMentionsBannedAxiom isBannedAxiomName
+      cExprMentionsBannedAxiom isBannedCAxiomName Name.simple
+    have h1 : bSorryAx = strToByteNats "sorryAx" := by decide
+    have h2 : bLean = strToByteNats "Lean" := by decide
+    have h3 : bTrustCompiler = strToByteNats "trustCompiler" := by decide
+    have h4 : bOfReduceBool = strToByteNats "ofReduceBool" := by decide
+    have h5 : bOfReduceNat = strToByteNats "ofReduceNat" := by decide
+    have h6 : bIxU = strToByteNats "_Ix" := by decide
+    have h7 : bDecideCert = strToByteNats "decideCert" := by decide
+    rw [h1, h2, h3, h4, h5, h6, h7]
+    rw [cNameToIxName_eq_mkSimple_iff hv.1,
+        cNameToIxName_eq_mkStr2_iff hv.1,
+        cNameToIxName_eq_mkStr2_iff hv.1,
+        cNameToIxName_eq_mkStr2_iff hv.1,
+        cNameToIxName_eq_mkStr2_iff hv.1]
+  | .app f a, hv => by
+    simp only [cExprValidCanon, Bool.and_eq_true] at hv
+    simp [cExprToIxExpr, exprMentionsBannedAxiom, cExprMentionsBannedAxiom,
+      exprMentionsBannedAxiom_eq_circuit hv.1, exprMentionsBannedAxiom_eq_circuit hv.2]
+  | .lam _ _ t b, hv | .forallE _ _ t b, hv => by
+    simp only [cExprValidCanon, Bool.and_eq_true] at hv
+    simp [cExprToIxExpr, exprMentionsBannedAxiom, cExprMentionsBannedAxiom,
+      exprMentionsBannedAxiom_eq_circuit hv.1.2, exprMentionsBannedAxiom_eq_circuit hv.2]
+  | .letE _ _ t v b, hv => by
+    simp only [cExprValidCanon, Bool.and_eq_true] at hv
+    simp [cExprToIxExpr, exprMentionsBannedAxiom, cExprMentionsBannedAxiom,
+      exprMentionsBannedAxiom_eq_circuit hv.1.1.2, exprMentionsBannedAxiom_eq_circuit hv.1.2,
+      exprMentionsBannedAxiom_eq_circuit hv.2]
+  | .proj _ _ s, hv => by
+    simp only [cExprValidCanon, Bool.and_eq_true] at hv
+    unfold cExprToIxExpr exprMentionsBannedAxiom cExprMentionsBannedAxiom
+    exact exprMentionsBannedAxiom_eq_circuit hv.2
+
+/-- **Direct Linkage to `Ix.Cert.Frontend.V2.ValidatedProofWitnessBundleSpec` (`P0-5`, `P1-3`):**
+    Any valid-UTF-8/canonical `ProofWitnessBundleV2` accepted by `validateProofWitnessBundleCore`
+    directly satisfies `Ix.Cert.Frontend.V2.ValidatedProofWitnessBundleSpec` from
+    `Ix.Cert.Frontend.VerifyElabV2Sound`! -/
+theorem validateProofWitnessBundleCore_implies_v2_spec
+    {ws : List TheoremProofWitnessCore} {expectedDigest : ByteArray}
+    (hv : ∀ w ∈ ws, cNameValidUtf8 w.declName = true ∧
+      (∀ l ∈ w.levelParams, cNameValidUtf8 l = true) ∧
+      cExprValidCanon w.proofTerm = true)
+    (h : validateProofWitnessBundleCore ws expectedDigest = true) :
+    Ix.Cert.Frontend.V2.ValidatedProofWitnessBundleSpec (toVerifyWitnessBundle ws) ⟨expectedDigest⟩ := by
+  have ⟨hne, _, hbdig, hall⟩ := validateProofWitnessBundleCore_sound h
+  have hcompEq := computeBundleDigestCore?_eq_v2 hv hbdig
+  refine ⟨?_, hcompEq.symm, ?_⟩
+  · cases ws with
+    | nil => exact absurd rfl hne
+    | cons _ _ => rfl
+  · intro w' hw'
+    simp only [toVerifyWitnessBundle, List.mem_map] at hw'
+    obtain ⟨w, hwMem, rfl⟩ := hw'
+    have ⟨hsz, hwdig, hlb, _, hban⟩ := hall w hwMem
+    have hwv := hv w hwMem
+    have hwdEq := witnessTermDigestCore?_eq_v2 hwv.1 hwv.2.1 hwv.2.2 hwdig
+    have hmv := cExprToIxExpr_no_mvars w.proofTerm
+    unfold toVerifyWitness
+    refine ⟨hsz, hwdEq, ?_, hmv.1, hmv.2, ?_⟩
+    · unfold hasLooseBVars
+      rw [cExprToIxExpr_hasLooseBVars]
+      exact hlb
+    · rw [exprMentionsBannedAxiom_eq_circuit hwv.2.2]
+      exact hban
 
 /-- **Fail-Closed Negative Control:** ANY witness bundle containing `sorryAx`,
     `Lean.ofReduceBool`, `Lean.ofReduceNat`, `Lean.trustCompiler`, or `_Ix.decideCert`
@@ -1347,7 +2247,7 @@ theorem validateProofWitnessBundleCore_rejects_banned_axiom
   cases h : validateProofWitnessBundleCore ws exp with
   | false => rfl
   | true =>
-    have ⟨_, _, hall⟩ := validateProofWitnessBundleCore_sound h
+    have ⟨_, _, _, hall⟩ := validateProofWitnessBundleCore_sound h
     have ⟨_, _, _, _, hnotBan⟩ := hall w hw
     rw [hban] at hnotBan; cases hnotBan
 
@@ -1375,7 +2275,248 @@ theorem validateProofWitnessBundleCore_rejects_ofReduceBool
   apply validateProofWitnessBundleCore_rejects_banned_axiom hw
   rw [hp]; unfold cExprMentionsBannedAxiom isBannedCAxiomName; decide
 
-/-! ## Section 6: Fail-Closed Elaborator, `MetaIr` & Paired `ClaimV1` Soundness -/
+/-! ## Section 6: Fail-Closed `MetaCore` v2 Typing, Elaborator, `MetaIr` & Paired `ClaimV1.de` Parity -/
+
+/-- **P0-1 Typing Soundness (`.const`):** verifies exact level-parameter arity match! -/
+theorem cInferTypeV2_const_sound {env : CEnv} {lctx : List CLocalDecl} {cfg : CMetaConfig}
+    {nextFv f : Nat} {nm : CName} {us : List CLevel} {ty : CExpr}
+    (h : cInferTypeV2 env lctx cfg nextFv (f + 1) (.const nm us) = some ty) :
+    ∃ ce, cEnvFind? env nm = some ce ∧
+      us.length = ce.levelParams.length ∧
+      ty = cSubstLevelExpr ce.levelParams us ce.type := by
+  unfold cInferTypeV2 at h
+  cases hf : cEnvFind? env nm with
+  | none => simp [hf] at h
+  | some ce =>
+    simp only [hf] at h
+    cases hl : Nat.beq us.length ce.levelParams.length with
+    | false => simp [hl] at h
+    | true =>
+      simp only [hl, ↓reduceIte, Option.some.injEq] at h
+      exact ⟨ce, rfl, Nat.eq_of_beq_eq_true hl, h.symm⟩
+
+/-- **P0-1 Typing Soundness (`.app`):** verifies BOTH function domain AND argument type `argTy =?= dom`! -/
+theorem cInferTypeV2_app_sound {env : CEnv} {lctx : List CLocalDecl} {cfg : CMetaConfig}
+    {nextFv f : Nat} {fn arg ty : CExpr}
+    (h : cInferTypeV2 env lctx cfg nextFv (f + 1) (.app fn arg) = some ty) :
+    ∃ fnTy nm bi dom body argTy,
+      cInferTypeV2 env lctx cfg nextFv f fn = some fnTy ∧
+      cWhnfV2 env lctx cfg f fnTy = .forallE nm bi dom body ∧
+      cInferTypeV2 env lctx cfg nextFv f arg = some argTy ∧
+      cIsDefEqV2 env lctx cfg nextFv f argTy dom = true ∧
+      ty = cInstantiate1 body arg := by
+  unfold cInferTypeV2 at h
+  cases hf : cInferTypeV2 env lctx cfg nextFv f fn with
+  | none => simp [hf] at h
+  | some fnTy =>
+    simp only [hf] at h
+    cases hw : cWhnfV2 env lctx cfg f fnTy with
+    | forallE nm bi dom body =>
+      simp only [hw] at h
+      cases ha : cInferTypeV2 env lctx cfg nextFv f arg with
+      | none => simp [ha] at h
+      | some argTy =>
+        simp only [ha] at h
+        cases hde : cIsDefEqV2 env lctx cfg nextFv f argTy dom with
+        | false => simp [hde] at h
+        | true =>
+          simp only [hde, ↓reduceIte, Option.some.injEq] at h
+          exact ⟨fnTy, nm, bi, dom, body, argTy, rfl, hw, rfl, hde, h.symm⟩
+    | _ => simp [hw] at h
+
+/-- **P0-1 Typing Soundness (`.lam`):** verifies domain type `ty : Sort u`! -/
+theorem cInferTypeV2_lam_sound {env : CEnv} {lctx : List CLocalDecl} {cfg : CMetaConfig}
+    {nextFv f bi : Nat} {nm : CName} {ty body resTy : CExpr}
+    (h : cInferTypeV2 env lctx cfg nextFv (f + 1) (.lam nm bi ty body) = some resTy) :
+    ∃ tySort u bodyTy,
+      cInferTypeV2 env lctx cfg nextFv f ty = some tySort ∧
+      cWhnfV2 env lctx cfg f tySort = .sort u ∧
+      cInferTypeV2 env ({ fvarId := nextFv, name := [], type := ty } :: lctx) cfg (nextFv + 1) f
+        (cInstantiate1 body (.fvar nextFv)) = some bodyTy ∧
+      resTy = .forallE nm bi ty (cAbstractFVar nextFv bodyTy) := by
+  unfold cInferTypeV2 at h
+  cases ht : cInferTypeV2 env lctx cfg nextFv f ty with
+  | none => simp [ht] at h
+  | some tySort =>
+    simp only [ht] at h
+    cases hw : cWhnfV2 env lctx cfg f tySort with
+    | sort u =>
+      simp only [hw] at h
+      cases hb : cInferTypeV2 env ({ fvarId := nextFv, name := [], type := ty } :: lctx) cfg (nextFv + 1) f
+          (cInstantiate1 body (.fvar nextFv)) with
+      | none => simp [hb] at h
+      | some bodyTy =>
+        simp only [hb, Option.some.injEq] at h
+        exact ⟨tySort, u, bodyTy, rfl, hw, rfl, h.symm⟩
+    | _ => simp [hw] at h
+
+/-- **P0-1 Typing Soundness (`.letE`):** verifies `ty : Sort u` AND `valTy =?= ty`! -/
+theorem cInferTypeV2_letE_sound {env : CEnv} {lctx : List CLocalDecl} {cfg : CMetaConfig}
+    {nextFv f : Nat} {nm : CName} {nd : Bool} {ty val body resTy : CExpr}
+    (h : cInferTypeV2 env lctx cfg nextFv (f + 1) (.letE nm nd ty val body) = some resTy) :
+    ∃ tySort u valTy bodyTy,
+      cInferTypeV2 env lctx cfg nextFv f ty = some tySort ∧
+      cWhnfV2 env lctx cfg f tySort = .sort u ∧
+      cInferTypeV2 env lctx cfg nextFv f val = some valTy ∧
+      cIsDefEqV2 env lctx cfg nextFv f valTy ty = true ∧
+      cInferTypeV2 env ({ fvarId := nextFv, name := [], type := ty, val? := some val } :: lctx)
+        cfg (nextFv + 1) f (cInstantiate1 body (.fvar nextFv)) = some bodyTy ∧
+      resTy = cInstantiate1 (cAbstractFVar nextFv bodyTy) val := by
+  unfold cInferTypeV2 at h
+  cases ht : cInferTypeV2 env lctx cfg nextFv f ty with
+  | none => simp [ht] at h
+  | some tySort =>
+    simp only [ht] at h
+    cases hw : cWhnfV2 env lctx cfg f tySort with
+    | sort u =>
+      simp only [hw] at h
+      cases hv : cInferTypeV2 env lctx cfg nextFv f val with
+      | none => simp [hv] at h
+      | some valTy =>
+        simp only [hv] at h
+        cases hde : cIsDefEqV2 env lctx cfg nextFv f valTy ty with
+        | false => simp [hde] at h
+        | true =>
+          simp only [hde, Bool.not_true, Bool.false_eq_true, ↓reduceIte] at h
+          cases hb : cInferTypeV2 env
+              ({ fvarId := nextFv, name := [], type := ty, val? := some val } :: lctx)
+              cfg (nextFv + 1) f (cInstantiate1 body (.fvar nextFv)) with
+          | none => simp [hb] at h
+          | some bodyTy =>
+            simp only [hb, Option.some.injEq] at h
+            exact ⟨tySort, u, valTy, bodyTy, rfl, hw, rfl, hde, rfl, h.symm⟩
+    | _ => simp [hw] at h
+
+/-- **P0-1 Typing Soundness (`.proj`):** verifies scrutinee `s` has struct type `sNm` with exact
+    parameter count & level arity, and valid field index! -/
+theorem cInferTypeV2_proj_sound {env : CEnv} {lctx : List CLocalDecl} {cfg : CMetaConfig}
+    {nextFv f idx : Nat} {sNm : CName} {s resTy : CExpr}
+    (h : cInferTypeV2 env lctx cfg nextFv (f + 1) (.proj sNm idx s) = some resTy) :
+    ∃ sTy sm fn fieldTy hdNm us args indCe,
+      cInferTypeV2 env lctx cfg nextFv f s = some sTy ∧
+      cEnvFindStruct? env sNm = some sm ∧
+      listGetOpt sm.fields idx = some (fn, fieldTy) ∧
+      cAppSpine (cWhnfV2 env lctx cfg f sTy) = (.const hdNm us, args) ∧
+      hdNm = sm.structNm ∧
+      args.length = sm.numParams ∧
+      cEnvFind? env sm.structNm = some indCe ∧
+      us.length = indCe.levelParams.length := by
+  unfold cInferTypeV2 at h
+  cases hs : cInferTypeV2 env lctx cfg nextFv f s with
+  | none => simp [hs] at h
+  | some sTy =>
+    simp only [hs] at h
+    unfold cProjFieldType at h
+    cases hsm : cEnvFindStruct? env sNm with
+    | none => simp [hsm] at h
+    | some sm =>
+      simp only [hsm] at h
+      cases hfld : listGetOpt sm.fields idx with
+      | none => simp [hfld] at h
+      | some p =>
+        rcases p with ⟨fn, fieldTy⟩
+        simp only [hfld] at h
+        cases hsp : cAppSpine (cWhnfV2 env lctx cfg f sTy) with
+        | mk hd args =>
+          simp only [hsp] at h
+          cases hd with
+          | const hdNm us =>
+            simp only at h
+            cases hbad : (!cNameEq hdNm sm.structNm || !Nat.beq args.length sm.numParams) with
+            | true => simp [hbad] at h
+            | false =>
+              simp only [hbad, Bool.false_eq_true, ↓reduceIte] at h
+              simp only [Bool.or_eq_false_iff, Bool.not_eq_false', cNameEq_iff_eq, Nat.beq_eq] at hbad
+              cases hind : cEnvFind? env sm.structNm with
+              | none => simp [hind] at h
+              | some indCe =>
+                simp only [hind] at h
+                cases hlu : Nat.beq us.length indCe.levelParams.length with
+                | false => simp [hlu] at h
+                | true =>
+                  exact ⟨sTy, sm, fn, fieldTy, hdNm, us, args, indCe,
+                    rfl, rfl, hfld, hsp, hbad.1, hbad.2, hind, Nat.eq_of_beq_eq_true hlu⟩
+          | bvar _ | fvar _ | sort _ | app _ _ | lam _ _ _ _
+          | forallE _ _ _ _ | letE _ _ _ _ _ | natLit _ | proj _ _ _ => simp at h
+
+/-- **P0-2 & P0-3 Tier-1 Witness Soundness (`elabWitnessedDecl_sound`):**
+    Whenever `elabWitnessedDecl` accepts a Tier-1 witnessed theorem, it guarantees:
+    1. `sDeclKindForbidsWitness d.kind = false`, anti-smuggling passed, `finalType : Prop`,
+    2. **Kernel typecheck of `w.proofTerm`:** `∃ witTy, cInferTypeV2 env [] declCfg 1 64 w.proofTerm = some witTy ∧ cIsDefEqV2 env [] declCfg 1 48 witTy finalType = true`,
+    3. **Non-shadowing:** `cEnvFind? env (mkCSimple d.name) = none`! -/
+theorem elabWitnessedDecl_sound {declCfg : CMetaConfig} {env env1 : CEnv} {d : SDecl}
+    {w : TheoremProofWitnessCore} {consumed consumed1 : List CName}
+    (h : elabWitnessedDecl declCfg env d w consumed = some (env1, consumed1)) :
+    sDeclKindForbidsWitness d.kind = false ∧
+    cEnvFind? env (mkCSimple d.name) = none ∧
+    ∃ retTyS bodyS lctx nextFv bInfo retTyE witTy,
+      d.retType? = some retTyS ∧
+      d.body? = some bodyS ∧
+      checkSTermNoSmuggling bodyS = true ∧
+      checkToksNoSmuggling d.whereToks = true ∧
+      elabBindersAux env declCfg d.binders [] 1 [] = some (lctx, nextFv, bInfo) ∧
+      elabSTerm env lctx declCfg nextFv 64 retTyS none = some retTyE ∧
+      let finalType := wrapForalls bInfo retTyE
+      cIsPropTypeV2 env [] declCfg 1 48 finalType = true ∧
+      cInferTypeV2 env [] declCfg 1 64 w.proofTerm = some witTy ∧
+      cIsDefEqV2 env [] declCfg 1 48 witTy finalType = true := by
+  unfold elabWitnessedDecl at h
+  cases hforb : sDeclKindForbidsWitness d.kind with
+  | true => simp [hforb] at h
+  | false =>
+    simp only [hforb, Bool.false_eq_true, ↓reduceIte] at h
+    cases hret : d.retType? with
+    | none => simp [hret] at h
+    | some retTyS =>
+      cases hbod : d.body? with
+      | none => simp [hret, hbod] at h
+      | some bodyS =>
+        simp only [hret, hbod] at h
+        cases hsmug : (!checkSTermNoSmuggling bodyS || !checkToksNoSmuggling d.whereToks) with
+        | true => simp [hsmug] at h
+        | false =>
+          simp only [hsmug, Bool.false_eq_true, ↓reduceIte] at h
+          simp only [Bool.or_eq_false_iff, Bool.not_eq_false'] at hsmug
+          cases hbin : elabBindersAux env declCfg d.binders [] 1 [] with
+          | none => simp [hbin] at h
+          | some pb =>
+            rcases pb with ⟨lctx, nextFv, bInfo⟩
+            simp only [hbin] at h
+            cases hrt : elabSTerm env lctx declCfg nextFv 64 retTyS none with
+            | none => simp [hrt] at h
+            | some retTyE =>
+              simp only [hrt] at h
+              let finalType := wrapForalls bInfo retTyE
+              cases hcl : (cHasLooseBVars finalType || cHasFVar finalType) with
+              | true => simp [hcl, finalType] at h
+              | false =>
+                simp only [hcl, Bool.false_eq_true, ↓reduceIte, finalType] at h
+                cases hprop : cIsPropTypeV2 env [] declCfg 1 48 finalType with
+                | false => simp [hprop, finalType] at h
+                | true =>
+                  simp only [hprop, Bool.not_true, Bool.false_eq_true, ↓reduceIte, finalType] at h
+                  cases hlp : w.levelParams.isEmpty with
+                  | false => simp [hlp] at h
+                  | true =>
+                    simp only [hlp, Bool.not_true, Bool.false_eq_true, ↓reduceIte] at h
+                    cases hban : (cExprMentionsBannedAxiom finalType || cExprMentionsBannedAxiom w.proofTerm) with
+                    | true => simp [hban, finalType] at h
+                    | false =>
+                      simp only [hban, Bool.false_eq_true, ↓reduceIte, finalType] at h
+                      cases hinf : cInferTypeV2 env [] declCfg 1 64 w.proofTerm with
+                      | none => simp [hinf] at h
+                      | some witTy =>
+                        simp only [hinf] at h
+                        cases hde : cIsDefEqV2 env [] declCfg 1 48 witTy finalType with
+                        | false => simp [hde, finalType] at h
+                        | true =>
+                          simp only [hde, Bool.not_true, Bool.false_eq_true, ↓reduceIte, finalType] at h
+                          unfold cEnvAdd? at h
+                          cases hfind : cEnvFind? env (mkCSimple d.name) with
+                          | some _ => simp [hfind] at h
+                          | none =>
+                            exact ⟨rfl, rfl, retTyS, bodyS, lctx, nextFv, bInfo, retTyE, witTy,
+                              rfl, rfl, hsmug.1, hsmug.2, rfl, hrt, hprop, rfl, hde⟩
 
 /-- **Fail-Closed Negative Control:** `elabOneDecl` UNCONDITIONALLY REJECTS a Tier-1
     `proofWitness?` targeting ANY non-`Prop` declaration kind (`def`, `abbrev`, `opaque`,
@@ -1388,7 +2529,10 @@ theorem elabOneDecl_rejects_proofWitness_on_non_prop
     elabOneDecl cfg (some ws) env d consumed = none := by
   unfold elabOneDecl
   cases hbad : (d.isUnsafe || d.isPartial)
-  · simp [hfind, hforb]
+  · simp only [Bool.false_eq_true, ↓reduceIte]
+    cases cEnvFind? env (mkCSimple d.name)
+    · simp [hfind, elabWitnessedDecl, hforb]
+    · rfl
   · rfl
 
 theorem elabOneDecl_rejects_proofWitness_on_def
@@ -1398,6 +2542,102 @@ theorem elabOneDecl_rejects_proofWitness_on_def
     (hdef : d.kind = .defn) :
     elabOneDecl cfg (some ws) env d consumed = none :=
   elabOneDecl_rejects_proofWitness_on_non_prop hfind (by rw [hdef]; rfl)
+
+/-- **P0-3 Fail-Closed Negative Control:** ALL user `axiom` declarations (`axiom myFalse : False`)
+    are UNCONDITIONALLY REJECTED by `elabOneDecl`! -/
+theorem elabOneDecl_rejects_axiom
+    {cfg : CMetaConfig} {wb? : Option (List TheoremProofWitnessCore)} {env : CEnv}
+    {d : SDecl} {consumed : List CName}
+    (hax : d.kind = .axio) :
+    elabOneDecl cfg wb? env d consumed = none := by
+  unfold elabOneDecl
+  cases (d.isUnsafe || d.isPartial)
+  · simp only [Bool.false_eq_true, ↓reduceIte]
+    cases cEnvFind? env (mkCSimple d.name)
+    · cases wb? with
+      | none => simp [hax]
+      | some ws =>
+        cases hfw : findWitnessByName? (mkCSimple d.name) ws with
+        | none => simp [hfw, hax]
+        | some w => simp [hfw, elabWitnessedDecl, sDeclKindForbidsWitness, hax]
+    · rfl
+  · rfl
+
+/-- **P0-3 Fail-Closed Negative Control:** Duplicate / shadowing declaration names
+    (e.g., `def True : Prop := False`) are UNCONDITIONALLY REJECTED by `elabOneDecl`! -/
+theorem elabOneDecl_rejects_duplicate_name
+    {cfg : CMetaConfig} {wb? : Option (List TheoremProofWitnessCore)} {env : CEnv}
+    {d : SDecl} {consumed : List CName} {prev : CConstEntry}
+    (hdup : cEnvFind? env (mkCSimple d.name) = some prev) :
+    elabOneDecl cfg wb? env d consumed = none := by
+  unfold elabOneDecl
+  cases (d.isUnsafe || d.isPartial) <;> simp [hdup]
+
+/-- **P0-3 & P1-4 `MetaIr` `0x08` Soundness (`metaIrAddDecl_sound`):**
+    Any declaration installed by `MetaIr` `0x08` MUST have boolean `isThmByte ∈ {0, 1}`,
+    no shadowing (`cEnvFind? env nm = none`), `tyE : Sort tyLvl` (with `tyLvl = .zero` for theorems),
+    and verified `valE : tyE`! -/
+theorem metaIrAddDecl_sound {cfg : CMetaConfig} {env env1 : CEnv}
+    {isThmByte : Nat} {nm : CName} {tyE valE : CExpr}
+    (h : metaIrAddDecl cfg env isThmByte nm tyE valE = some env1) :
+    (isThmByte = 0 ∨ isThmByte = 1) ∧
+    cEnvFind? env nm = none ∧
+    ∃ tyLvl vTy,
+      inferSortLvl? env [] cfg 1 tyE = some tyLvl ∧
+      (isThmByte = 1 → tyLvl = .zero) ∧
+      cInferTypeV2 env [] cfg 1 64 valE = some vTy ∧
+      cIsDefEqV2 env [] cfg 1 48 vTy tyE = true := by
+  unfold metaIrAddDecl at h
+  cases hbool : (Nat.beq isThmByte 0 || Nat.beq isThmByte 1) with
+  | false => simp [hbool] at h
+  | true =>
+    simp only [hbool, Bool.not_true, Bool.false_eq_true, ↓reduceIte] at h
+    have h01 : isThmByte = 0 ∨ isThmByte = 1 := by
+      simpa [Bool.or_eq_true, Nat.beq_eq] using hbool
+    cases hbad : (isBannedCAxiomName nm || cExprMentionsBannedAxiom tyE ||
+                  cExprMentionsBannedAxiom valE || cHasLooseBVars tyE ||
+                  cHasLooseBVars valE || cHasFVar tyE || cHasFVar valE) with
+    | true => simp [hbad] at h
+    | false =>
+      simp only [hbad, Bool.false_eq_true, ↓reduceIte] at h
+      cases hsort : inferSortLvl? env [] cfg 1 tyE with
+      | none => simp [hsort] at h
+      | some tyLvl =>
+        simp only [hsort] at h
+        rcases h01 with rfl | rfl
+        · simp only [show Nat.beq 0 1 = false from rfl, Bool.false_eq_true, ↓reduceIte,
+            Bool.not_true] at h
+          cases hinf : cInferTypeV2 env [] cfg 1 64 valE with
+          | none => simp [hinf] at h
+          | some vTy =>
+            simp only [hinf] at h
+            cases hde : cIsDefEqV2 env [] cfg 1 48 vTy tyE with
+            | false => simp [hde] at h
+            | true =>
+              simp only [hde, Bool.not_true, Bool.false_eq_true, ↓reduceIte] at h
+              unfold cEnvAdd? at h
+              cases hfind : cEnvFind? env nm with
+              | some _ => simp [hfind] at h
+              | none =>
+                exact ⟨Or.inl rfl, rfl, tyLvl, vTy, rfl, (fun h1 => by omega), rfl, hde⟩
+        · cases tyLvl with
+          | succ _ | max _ _ | imax _ _ | param _ => simp at h
+          | zero =>
+            simp only [show Nat.beq 1 1 = true from rfl, ↓reduceIte, Bool.not_true,
+              Bool.false_eq_true] at h
+            cases hinf : cInferTypeV2 env [] cfg 1 64 valE with
+            | none => simp [hinf] at h
+            | some vTy =>
+              simp only [hinf] at h
+              cases hde : cIsDefEqV2 env [] cfg 1 48 vTy tyE with
+              | false => simp [hde] at h
+              | true =>
+                simp only [hde, Bool.not_true, Bool.false_eq_true, ↓reduceIte] at h
+                unfold cEnvAdd? at h
+                cases hfind : cEnvFind? env nm with
+                | some _ => simp [hfind] at h
+                | none =>
+                  exact ⟨Or.inr rfl, rfl, .zero, vTy, rfl, (fun _ => rfl), rfl, hde⟩
 
 /-- **Fail-Closed Negative Control (`MetaIr`):** Any unknown or impure extern opcode
     (`op = 0 ∨ op > 0x0A`, e.g. `0xF0` `IO.Process` / `IO.FS` / `LLVM` / `libm`)
@@ -1416,11 +2656,221 @@ theorem runMetaIrSteps_rejects_impure_opcode
     | 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 => omega
     | _ + 11 => rfl
 
-/-- Specification established by `validatePairedClaimV1Core` (unconditional `ClaimV1.check` /
-    `ClaimV1.checkEnv` linkage with zero conditional assumptions, `bindingAssumed = false`,
-    `literalClass = false`, non-zero `spec`/`binding`, exact `outputAddr` linkage). -/
-def ValidatedPairedClaimV1Spec (ec : ElabClaimV2Core) (targetBytes : ByteArray) : Prop :=
+private theorem readExactBytesAux_eq_extract (buf : ByteArray) (r i : Nat) (h : i + r ≤ buf.size) :
+    readExactBytesAux buf r i ByteArray.empty = buf.extract i (i + r) := by
+  apply ByteArray.ext
+  apply Array.ext'
+  have h1 := readExactBytesAux_toList buf r i ByteArray.empty h
+  have hemp : ByteArray.empty.data.toList = [] := rfl
+  rw [hemp, List.nil_append] at h1
+  rw [h1]
+  have hexSz : (buf.extract i (i + r)).size = r := by
+    rw [ByteArray.size_extract]; omega
+  have h2 : (buf.extract i (i + r)).data.toList = (buf.data.toList.drop i).take r := by
+    have hsz : (buf.extract i (i + r)).data.toList.length = ((buf.data.toList.drop i).take r).length := by
+      rw [Array.length_toList, List.length_take, List.length_drop, Array.length_toList]
+      change (buf.extract i (i + r)).size = min r (buf.size - i)
+      rw [hexSz]; omega
+    apply List.ext_getElem hsz
+    intro k hk1 hk2
+    have hkLt : k < r := by
+      have : (buf.extract i (i + r)).data.toList.length = r := by
+        rw [Array.length_toList]; exact hexSz
+      omega
+    have hkExt : k < (buf.extract i (i + r)).size := by omega
+    rw [List.getElem_take, List.getElem_drop]
+    change (buf.extract i (i + r))[k]'hkExt = buf[i + k]'(by omega)
+    rw [ByteArray.getElem_extract]
+  exact h2.symm
+
+private theorem getM_bind_ok {α β : Type} {m : Ixon.GetM α} {f : α → Ixon.GetM β}
+    {s s1 : Ixon.GetState} {a : α}
+    (h : m s = EStateM.Result.ok a s1) :
+    (m >>= f) s = f a s1 := by
+  simp only [Bind.bind, EStateM.bind, h]
+
+private theorem getM_bind_trans {α β : Type} {m : Ixon.GetM α} {f : α → Ixon.GetM β}
+    {s s1 : Ixon.GetState} {a : α} {r : EStateM.Result String Ixon.GetState β}
+    (hm : m s = EStateM.Result.ok a s1) (hf : f a s1 = r) :
+    (m >>= f) s = r := by
+  rw [getM_bind_ok hm]; exact hf
+
+private theorem getU8_step (bytes : ByteArray) (idx : Nat) (h : idx < bytes.size) :
+    Ixon.getU8 ({ bytes, idx } : Ixon.GetState) =
+      EStateM.Result.ok (bytes[idx]!) ({ bytes, idx := idx + 1 } : Ixon.GetState) := by
+  unfold Ixon.getU8
+  refine getM_bind_trans (show (MonadState.get : Ixon.GetM Ixon.GetState) { bytes, idx } =
+    EStateM.Result.ok { bytes, idx } { bytes, idx } from rfl) ?_
+  simp only [h, ↓reduceIte]
+  rfl
+
+private theorem getBytes_step (bytes : ByteArray) (idx n : Nat) (h : idx + n ≤ bytes.size) :
+    Ixon.getBytes n ({ bytes, idx } : Ixon.GetState) =
+      EStateM.Result.ok (bytes.extract idx (idx + n)) ({ bytes, idx := idx + n } : Ixon.GetState) := by
+  unfold Ixon.getBytes
+  refine getM_bind_trans (show (MonadState.get : Ixon.GetM Ixon.GetState) { bytes, idx } =
+    EStateM.Result.ok { bytes, idx } { bytes, idx } from rfl) ?_
+  simp only [h, ↓reduceIte]
+  rfl
+
+private theorem getTagN_small_step (bytes : ByteArray) (idx flagBits : Nat) (b : UInt8)
+    (h : idx < bytes.size) (hb : bytes[idx]! = b)
+    (hsmall : b.toNat % 2 ^ (8 - flagBits) < 2 ^ (8 - flagBits - 1)) :
+    Ixon.getTagN flagBits ({ bytes, idx } : Ixon.GetState) =
+      EStateM.Result.ok
+        (Ixon.TagN.mk (b.toNat / 2 ^ (8 - flagBits)).toUInt8 (b.toNat % 2 ^ (8 - flagBits)).toUInt64)
+        ({ bytes, idx := idx + 1 } : Ixon.GetState) := by
+  unfold Ixon.getTagN
+  refine getM_bind_trans (getU8_step bytes idx h) ?_
+  rw [hb]
+  simp only [hsmall, ↓reduceIte]
+  rfl
+
+private theorem claimV1_de_paired_ok {targetBytes expSpec expBind outAddr : ByteArray} {kind : Nat}
+    (hsz : targetBytes.size = 198)
+    (hkind : (kind = 2 ∧ baGetNat targetBytes 0 = 0xE5) ∨
+             (kind = 3 ∧ baGetNat targetBytes 0 = 0xE4))
+    (hmaj : baGetNat targetBytes 1 = 0x00)
+    (hmin : baGetNat targetBytes 2 = 0x06)
+    (hval : baGetNat targetBytes 3 = 0x03)
+    (hax : baGetNat targetBytes 132 = 0x00)
+    (hasm : baGetNat targetBytes 197 = 0x00)
+    (hspec : readExactBytesAux targetBytes 64 4 ByteArray.empty = expSpec)
+    (hbind : readExactBytesAux targetBytes 64 68 ByteArray.empty = expBind)
+    (hlink : readExactBytesAux targetBytes 64 133 ByteArray.empty = outAddr) :
+    let ctx : ClaimContextV1 := {
+      spec := ⟨expSpec⟩, binding := ⟨expBind⟩, axioms := none,
+      bindingAssumed := false, literalClass := false }
+    Ix.ClaimV1.de targetBytes none =
+      .ok (if kind = 2 then .checkEnv ctx ⟨outAddr⟩ none else .check ctx ⟨outAddr⟩ none) := by
+  intro ctx
+  have hget : ∀ k (hk : k < targetBytes.size),
+      targetBytes[k]! = UInt8.ofNat (baGetNat targetBytes k) := by
+    intro k hk
+    have hpos : targetBytes[k]! = targetBytes[k]'hk := getElem!_pos targetBytes k hk
+    rw [hpos]; unfold baGetNat; simp only [hk, ↓reduceDIte]
+    exact UInt8.ofNat_toNat.symm
+  have hb1 : targetBytes[1]! = 0x00 := by rw [hget 1 (by omega), hmaj]; rfl
+  have hb2 : targetBytes[2]! = 0x06 := by rw [hget 2 (by omega), hmin]; rfl
+  have hb3 : targetBytes[3]! = 0x03 := by rw [hget 3 (by omega), hval]; rfl
+  have hb132 : targetBytes[132]! = 0x00 := by rw [hget 132 (by omega), hax]; rfl
+  have hb197 : targetBytes[197]! = 0x00 := by rw [hget 197 (by omega), hasm]; rfl
+  have hver : targetBytes.extract 1 3 = ByteArray.mk #[0x00, 0x06] := by
+    have hexSz : (targetBytes.extract 1 3).size = 2 := by rw [ByteArray.size_extract]; omega
+    apply ByteArray.ext; apply Array.ext
+    · exact hexSz
+    · intro i hi1 hi2
+      have hiExt : i < (targetBytes.extract 1 3).size := hi1
+      have hi : i = 0 ∨ i = 1 := by simp at hi2; omega
+      rcases hi with rfl | rfl
+      · change (targetBytes.extract 1 3)[0]'hiExt = 0x00
+        rw [ByteArray.getElem_extract]
+        have h1 : targetBytes[1]'(by omega) = targetBytes[1]! := (getElem!_pos targetBytes 1 (by omega)).symm
+        rw [h1, hb1]
+      · change (targetBytes.extract 1 3)[1]'hiExt = 0x06
+        rw [ByteArray.getElem_extract]
+        have h2 : targetBytes[2]'(by omega) = targetBytes[2]! := (getElem!_pos targetBytes 2 (by omega)).symm
+        rw [h2, hb2]
+  have he4 : targetBytes.extract 4 68 = expSpec := by
+    rw [← hspec]; exact (readExactBytesAux_eq_extract targetBytes 64 4 (by omega)).symm
+  have he68 : targetBytes.extract 68 132 = expBind := by
+    rw [← hbind]; exact (readExactBytesAux_eq_extract targetBytes 64 68 (by omega)).symm
+  have he133 : targetBytes.extract 133 197 = outAddr := by
+    rw [← hlink]; exact (readExactBytesAux_eq_extract targetBytes 64 133 (by omega)).symm
+  have hscope : ∀ (v : UInt64), (v = 5 ∨ v = 4) →
+      Ix.ClaimV1.getScopeV1 v none ({ bytes := targetBytes, idx := 1 } : Ixon.GetState) =
+        EStateM.Result.ok (⟨0x00, 0x06⟩, 0x03) ({ bytes := targetBytes, idx := 4 } : Ixon.GetState) := by
+    intro v hv
+    have hg2 := getBytes_step targetBytes 1 2 (by omega)
+    rw [hver] at hg2
+    have hg3 := getTagN_small_step targetBytes 3 0 0x03 (by omega) hb3 (by decide)
+    have htag0 : (Ixon.getTagN 0 >>= fun t => pure t.value) ({ bytes := targetBytes, idx := 3 } : Ixon.GetState) =
+        EStateM.Result.ok (3 : UInt64) ({ bytes := targetBytes, idx := 4 } : Ixon.GetState) := by
+      refine getM_bind_trans hg3 rfl
+    unfold Ix.ClaimV1.getScopeV1
+    refine getM_bind_trans hg2 ?_
+    dsimp only
+    have hof : Ix.IxVersion.ofBytesAt? (ByteArray.mk #[0x00, 0x06]) 0 = .ok ⟨0x00, 0x06⟩ := rfl
+    have hvp : Ix.IxVersion.validateProduction ⟨0x00, 0x06⟩ = .ok ⟨0x00, 0x06⟩ := rfl
+    rw [hof]; dsimp only
+    refine getM_bind_trans (show (pure ⟨0x00, 0x06⟩ : Ixon.GetM Ix.IxVersion) { bytes := targetBytes, idx := 3 } =
+      EStateM.Result.ok ⟨0x00, 0x06⟩ { bytes := targetBytes, idx := 3 } from rfl) ?_
+    rw [hvp]; dsimp only
+    refine getM_bind_trans (show (pure ⟨0x00, 0x06⟩ : Ixon.GetM Ix.IxVersion) { bytes := targetBytes, idx := 3 } =
+      EStateM.Result.ok ⟨0x00, 0x06⟩ { bytes := targetBytes, idx := 3 } from rfl) ?_
+    refine getM_bind_trans htag0 ?_
+    rcases hv with rfl | rfl <;> rfl
+  have hctx : Ix.ClaimV1.getContextV1 ({ bytes := targetBytes, idx := 4 } : Ixon.GetState) =
+      EStateM.Result.ok { spec := ⟨expSpec⟩, binding := ⟨expBind⟩, axioms := none }
+        ({ bytes := targetBytes, idx := 133 } : Ixon.GetState) := by
+    have hg4 := getBytes_step targetBytes 4 64 (by omega)
+    rw [he4] at hg4
+    have hg68 := getBytes_step targetBytes 68 64 (by omega)
+    rw [he68] at hg68
+    have hg132 := getU8_step targetBytes 132 (by omega)
+    rw [hb132] at hg132
+    have ha4 : (Ixon.getBytes 64 >>= fun bs => pure (AddressV1.mk bs)) ({ bytes := targetBytes, idx := 4 } : Ixon.GetState) =
+        EStateM.Result.ok (AddressV1.mk expSpec) ({ bytes := targetBytes, idx := 68 } : Ixon.GetState) :=
+      getM_bind_trans hg4 rfl
+    have ha68 : (Ixon.getBytes 64 >>= fun bs => pure (AddressV1.mk bs)) ({ bytes := targetBytes, idx := 68 } : Ixon.GetState) =
+        EStateM.Result.ok (AddressV1.mk expBind) ({ bytes := targetBytes, idx := 132 } : Ixon.GetState) :=
+      getM_bind_trans hg68 rfl
+    unfold Ix.ClaimV1.getContextV1
+    refine getM_bind_trans ha4 ?_
+    refine getM_bind_trans ha68 ?_
+    refine getM_bind_trans (a := (none : Option AddressV1)) (s1 := { bytes := targetBytes, idx := 133 }) ?_ rfl
+    exact getM_bind_trans hg132 rfl
+  have hg133 := getBytes_step targetBytes 133 64 (by omega)
+  rw [he133] at hg133
+  have ha133 : (Ixon.getBytes 64 >>= fun bs => pure (AddressV1.mk bs)) ({ bytes := targetBytes, idx := 133 } : Ixon.GetState) =
+      EStateM.Result.ok (AddressV1.mk outAddr) ({ bytes := targetBytes, idx := 197 } : Ixon.GetState) :=
+    getM_bind_trans hg133 rfl
+  have hg197 := getU8_step targetBytes 197 (by omega)
+  rw [hb197] at hg197
+  rcases hkind with ⟨rfl, hb0n⟩ | ⟨rfl, hb0n⟩
+  · have hb0 : targetBytes[0]! = 0xE5 := by rw [hget 0 (by omega), hb0n]; rfl
+    have hg0 := getTagN_small_step targetBytes 0 4 0xE5 (by omega) hb0 (by decide)
+    have hgetClaim : Ix.ClaimV1.get none ({ bytes := targetBytes, idx := 0 } : Ixon.GetState) =
+        EStateM.Result.ok (.checkEnv ctx ⟨outAddr⟩ none)
+          ({ bytes := targetBytes, idx := 198 } : Ixon.GetState) := by
+      unfold Ix.ClaimV1.get
+      refine getM_bind_trans hg0 ?_
+      dsimp only
+      refine getM_bind_trans (hscope 5 (Or.inl rfl)) ?_
+      dsimp only
+      refine getM_bind_trans hctx ?_
+      refine getM_bind_trans ha133 ?_
+      refine getM_bind_trans (a := (none : Option AddressV1)) (s1 := { bytes := targetBytes, idx := 198 }) ?_ rfl
+      exact getM_bind_trans hg197 rfl
+    unfold Ix.ClaimV1.de Ixon.runGetExact
+    simp only [↓reduceIte, EStateM.run, hgetClaim, hsz]
+  · have hb0 : targetBytes[0]! = 0xE4 := by rw [hget 0 (by omega), hb0n]; rfl
+    have hg0 := getTagN_small_step targetBytes 0 4 0xE4 (by omega) hb0 (by decide)
+    have hgetClaim : Ix.ClaimV1.get none ({ bytes := targetBytes, idx := 0 } : Ixon.GetState) =
+        EStateM.Result.ok (.check ctx ⟨outAddr⟩ none)
+          ({ bytes := targetBytes, idx := 198 } : Ixon.GetState) := by
+      unfold Ix.ClaimV1.get
+      refine getM_bind_trans hg0 ?_
+      dsimp only
+      refine getM_bind_trans (hscope 4 (Or.inr rfl)) ?_
+      dsimp only
+      refine getM_bind_trans hctx ?_
+      refine getM_bind_trans ha133 ?_
+      refine getM_bind_trans (a := (none : Option AddressV1)) (s1 := { bytes := targetBytes, idx := 198 }) ?_ rfl
+      exact getM_bind_trans hg197 rfl
+    unfold Ix.ClaimV1.de Ixon.runGetExact
+    simp only [show (3 = 2) = False by decide, ↓reduceIte, EStateM.run, hgetClaim, hsz]
+
+/-- Specification established by `validatePairedClaimV1Core` — including **EXACT `Ix.ClaimV1.de`
+    wire decoding parity** (`P1-3`) AND exact `expectedSpec` / `expectedBinding` pinning (`P0-4`)! -/
+def ValidatedPairedClaimV1Spec (ec : ElabClaimV2Core)
+    (expectedSpec expectedBinding targetBytes : ByteArray) : Prop :=
+  let ctx : ClaimContextV1 := {
+    spec := ⟨expectedSpec⟩, binding := ⟨expectedBinding⟩, axioms := none,
+    bindingAssumed := false, literalClass := false }
   targetBytes.size = 198 ∧
+  expectedSpec.size = 64 ∧ isZeroAddr64 expectedSpec = false ∧
+  expectedBinding.size = 64 ∧ isZeroAddr64 expectedBinding = false ∧
   ((ec.kind = 2 ∧ baGetNat targetBytes 0 = 0xE5) ∨
    (ec.kind = 3 ∧ baGetNat targetBytes 0 = 0xE4)) ∧
   baGetNat targetBytes 1 = 0x00 ∧
@@ -1428,75 +2878,173 @@ def ValidatedPairedClaimV1Spec (ec : ElabClaimV2Core) (targetBytes : ByteArray) 
   baGetNat targetBytes 3 = 0x03 ∧
   baGetNat targetBytes 132 = 0x00 ∧
   baGetNat targetBytes 197 = 0x00 ∧
-  isZeroAddr64 (readExactBytesAux targetBytes 64 4 ByteArray.empty) = false ∧
-  isZeroAddr64 (readExactBytesAux targetBytes 64 68 ByteArray.empty) = false ∧
-  readExactBytesAux targetBytes 64 133 ByteArray.empty = ec.outputAddr
+  readExactBytesAux targetBytes 64 4 ByteArray.empty = expectedSpec ∧
+  readExactBytesAux targetBytes 64 68 ByteArray.empty = expectedBinding ∧
+  readExactBytesAux targetBytes 64 133 ByteArray.empty = ec.outputAddr ∧
+  Ix.ClaimV1.de targetBytes none =
+    .ok (if ec.kind = 2 then .checkEnv ctx ⟨ec.outputAddr⟩ none else .check ctx ⟨ec.outputAddr⟩ none)
 
-theorem validatePairedClaimV1Core_sound {ec : ElabClaimV2Core} {targetBytes : ByteArray}
-    (h : validatePairedClaimV1Core ec targetBytes = true) :
-    ValidatedPairedClaimV1Spec ec targetBytes := by
+theorem validatePairedClaimV1Core_sound {ec : ElabClaimV2Core}
+    {expectedSpec expectedBinding targetBytes : ByteArray}
+    (h : validatePairedClaimV1Core ec expectedSpec expectedBinding targetBytes = true) :
+    ValidatedPairedClaimV1Spec ec expectedSpec expectedBinding targetBytes := by
   unfold validatePairedClaimV1Core at h
   cases hsz : Nat.beq targetBytes.size 198 with
   | false => simp [hsz] at h
   | true =>
     simp only [hsz, Bool.not_true, Bool.false_eq_true, ↓reduceIte] at h
-    let tagOk : Bool :=
-      if Nat.beq ec.kind 2 then Nat.beq (baGetNat targetBytes 0) 0xE5
-      else if Nat.beq ec.kind 3 then Nat.beq (baGetNat targetBytes 0) 0xE4
-      else false
-    cases hhdr : (!tagOk || !Nat.beq (baGetNat targetBytes 1) 0x00 ||
-                  !Nat.beq (baGetNat targetBytes 2) 0x06 ||
-                  !Nat.beq (baGetNat targetBytes 3) 0x03) with
-    | true =>
-      change (if (!tagOk || !Nat.beq (baGetNat targetBytes 1) 0x00 ||
-                  !Nat.beq (baGetNat targetBytes 2) 0x06 ||
-                  !Nat.beq (baGetNat targetBytes 3) 0x03) = true then false else _) = true at h
-      simp [hhdr] at h
+    cases hsp : (!Nat.beq expectedSpec.size 64 || isZeroAddr64 expectedSpec) with
+    | true => simp [hsp] at h
     | false =>
-      change (if (!tagOk || !Nat.beq (baGetNat targetBytes 1) 0x00 ||
-                  !Nat.beq (baGetNat targetBytes 2) 0x06 ||
-                  !Nat.beq (baGetNat targetBytes 3) 0x03) = true then false else _) = true at h
-      simp only [hhdr, Bool.false_eq_true, ↓reduceIte] at h
-      simp only [Bool.or_eq_false_iff, Bool.not_eq_false', Nat.beq_eq] at hhdr
-      obtain ⟨⟨⟨htagT, hm1⟩, hm2⟩, hm3⟩ := hhdr
-      cases hopt : (!Nat.beq (baGetNat targetBytes 132) 0x00 ||
-                    !Nat.beq (baGetNat targetBytes 197) 0x00) with
-      | true => simp [hopt] at h
+      simp only [hsp, Bool.false_eq_true, ↓reduceIte] at h
+      simp only [Bool.or_eq_false_iff, Bool.not_eq_false', Nat.beq_eq] at hsp
+      cases hbd : (!Nat.beq expectedBinding.size 64 || isZeroAddr64 expectedBinding) with
+      | true => simp [hbd] at h
       | false =>
-        simp only [hopt, Bool.false_eq_true, ↓reduceIte, Bool.and_eq_true, Bool.not_eq_true'] at h
-        simp only [Bool.or_eq_false_iff, Bool.not_eq_false', Nat.beq_eq] at hopt
-        have hkindTag : (ec.kind = 2 ∧ baGetNat targetBytes 0 = 0xE5) ∨
-                        (ec.kind = 3 ∧ baGetNat targetBytes 0 = 0xE4) := by
-          unfold tagOk at htagT
-          cases hk2 : Nat.beq ec.kind 2 with
-          | true =>
-            rw [hk2] at htagT; simp only [↓reduceIte, Nat.beq_eq] at htagT
-            exact Or.inl ⟨Nat.eq_of_beq_eq_true hk2, htagT⟩
+        simp only [hbd, Bool.false_eq_true, ↓reduceIte] at h
+        simp only [Bool.or_eq_false_iff, Bool.not_eq_false', Nat.beq_eq] at hbd
+        let tagOk : Bool :=
+          if Nat.beq ec.kind 2 then Nat.beq (baGetNat targetBytes 0) 0xE5
+          else if Nat.beq ec.kind 3 then Nat.beq (baGetNat targetBytes 0) 0xE4
+          else false
+        cases hhdr : (!tagOk || !Nat.beq (baGetNat targetBytes 1) 0x00 ||
+                      !Nat.beq (baGetNat targetBytes 2) 0x06 ||
+                      !Nat.beq (baGetNat targetBytes 3) 0x03) with
+        | true =>
+          change (if (!tagOk || !Nat.beq (baGetNat targetBytes 1) 0x00 ||
+                      !Nat.beq (baGetNat targetBytes 2) 0x06 ||
+                      !Nat.beq (baGetNat targetBytes 3) 0x03) = true then false else _) = true at h
+          simp [hhdr] at h
+        | false =>
+          change (if (!tagOk || !Nat.beq (baGetNat targetBytes 1) 0x00 ||
+                      !Nat.beq (baGetNat targetBytes 2) 0x06 ||
+                      !Nat.beq (baGetNat targetBytes 3) 0x03) = true then false else _) = true at h
+          simp only [hhdr, Bool.false_eq_true, ↓reduceIte] at h
+          simp only [Bool.or_eq_false_iff, Bool.not_eq_false', Nat.beq_eq] at hhdr
+          obtain ⟨⟨⟨htagT, hm1⟩, hm2⟩, hm3⟩ := hhdr
+          cases hopt : (!Nat.beq (baGetNat targetBytes 132) 0x00 ||
+                        !Nat.beq (baGetNat targetBytes 197) 0x00) with
+          | true => simp [hopt] at h
           | false =>
-            rw [hk2] at htagT; simp only [Bool.false_eq_true, ↓reduceIte] at htagT
-            cases hk3 : Nat.beq ec.kind 3 with
-            | true =>
-              rw [hk3] at htagT; simp only [↓reduceIte, Nat.beq_eq] at htagT
-              exact Or.inr ⟨Nat.eq_of_beq_eq_true hk3, htagT⟩
-            | false => rw [hk3] at htagT; simp at htagT
-        exact ⟨Nat.eq_of_beq_eq_true hsz, hkindTag, hm1, hm2, hm3, hopt.1, hopt.2,
-          h.1.1, h.1.2, baEq_sound h.2⟩
+            simp only [hopt, Bool.false_eq_true, ↓reduceIte, Bool.and_eq_true] at h
+            simp only [Bool.or_eq_false_iff, Bool.not_eq_false', Nat.beq_eq] at hopt
+            have hkindTag : (ec.kind = 2 ∧ baGetNat targetBytes 0 = 0xE5) ∨
+                            (ec.kind = 3 ∧ baGetNat targetBytes 0 = 0xE4) := by
+              unfold tagOk at htagT
+              cases hk2 : Nat.beq ec.kind 2 with
+              | true =>
+                rw [hk2] at htagT; simp only [↓reduceIte, Nat.beq_eq] at htagT
+                exact Or.inl ⟨Nat.eq_of_beq_eq_true hk2, htagT⟩
+              | false =>
+                rw [hk2] at htagT; simp only [Bool.false_eq_true, ↓reduceIte] at htagT
+                cases hk3 : Nat.beq ec.kind 3 with
+                | true =>
+                  rw [hk3] at htagT; simp only [↓reduceIte, Nat.beq_eq] at htagT
+                  exact Or.inr ⟨Nat.eq_of_beq_eq_true hk3, htagT⟩
+                | false => rw [hk3] at htagT; simp at htagT
+            have hszEq := Nat.eq_of_beq_eq_true hsz
+            have hspEq := baEq_sound h.1.1
+            have hbdEq := baEq_sound h.1.2
+            have hlkEq := baEq_sound h.2
+            have hde := claimV1_de_paired_ok hszEq hkindTag hm1 hm2 hm3 hopt.1 hopt.2 hspEq hbdEq hlkEq
+            exact ⟨hszEq, hsp.1, hsp.2, hbd.1, hbd.2, hkindTag, hm1, hm2, hm3,
+              hopt.1, hopt.2, hspEq, hbdEq, hlkEq, hde⟩
 
 /-- **Fail-Closed Negative Control:** conditional `ClaimV1` (`optAssumptions ≠ 0` at byte 197,
     or `bindingAssumed`/`literalClass` validator byte `≠ 3` at byte 3) is UNCONDITIONALLY REJECTED! -/
 theorem validatePairedClaimV1Core_rejects_conditional_or_assumed
-    {ec : ElabClaimV2Core} {targetBytes : ByteArray}
+    {ec : ElabClaimV2Core} {expectedSpec expectedBinding targetBytes : ByteArray}
     (hbad : baGetNat targetBytes 3 ≠ 0x03 ∨ baGetNat targetBytes 197 ≠ 0x00) :
-    validatePairedClaimV1Core ec targetBytes = false := by
-  cases h : validatePairedClaimV1Core ec targetBytes with
+    validatePairedClaimV1Core ec expectedSpec expectedBinding targetBytes = false := by
+  cases h : validatePairedClaimV1Core ec expectedSpec expectedBinding targetBytes with
   | false => rfl
   | true =>
     have hs := validatePairedClaimV1Core_sound h
     rcases hbad with hv | ha
-    · exact absurd hs.2.2.2.2.1 hv
-    · exact absurd hs.2.2.2.2.2.2.1 ha
+    · exact absurd hs.2.2.2.2.2.2.2.2.1 hv
+    · exact absurd hs.2.2.2.2.2.2.2.2.2.2.1 ha
 
-/-! ## Section 7: Post-Elab Defense 5 & Lean 4.37 Visibility Confinement Soundness -/
+/-- **P0-4 Fail-Closed Negative Control:** forged `spec` or `binding` digest in paired `ClaimV1`
+    is UNCONDITIONALLY REJECTED! -/
+theorem validatePairedClaimV1Core_rejects_forged_spec_or_binding
+    {ec : ElabClaimV2Core} {expectedSpec expectedBinding targetBytes : ByteArray}
+    (hbad : readExactBytesAux targetBytes 64 4 ByteArray.empty ≠ expectedSpec ∨
+            readExactBytesAux targetBytes 64 68 ByteArray.empty ≠ expectedBinding) :
+    validatePairedClaimV1Core ec expectedSpec expectedBinding targetBytes = false := by
+  cases h : validatePairedClaimV1Core ec expectedSpec expectedBinding targetBytes with
+  | false => rfl
+  | true =>
+    have hs := validatePairedClaimV1Core_sound h
+    rcases hbad with hsNe | hbNe
+    · exact absurd hs.2.2.2.2.2.2.2.2.2.2.2.1 hsNe
+    · exact absurd hs.2.2.2.2.2.2.2.2.2.2.2.2.1 hbNe
+
+/-! ## Section 7: Post-Elab Defense 5, Strict Axiom Allowlist, Uniqueness & Private-Value/Struct Confinement -/
+
+private theorem checkNoPriorConstName_sound (cs : Array CConstEntry) (nm : CName) :
+    ∀ (k : Nat), k ≤ cs.size → checkNoPriorConstName cs nm k = true →
+      ∀ j (hj : j < cs.size), j < k → (cs[j]'hj).name ≠ nm
+  | 0, _, _, _, _, hlt => by omega
+  | k + 1, hkLe, h, j, hj, hlt => by
+    unfold checkNoPriorConstName at h
+    have hk : k < cs.size := by omega
+    simp only [hk, ↓reduceDIte, Bool.and_eq_true, Bool.not_eq_true'] at h
+    by_cases hjk : j = k
+    · subst hjk
+      intro heq
+      have := (cNameEq_iff_eq _ _).mpr heq
+      rw [h.1] at this; cases this
+    · exact checkNoPriorConstName_sound cs nm k (by omega) h.2 j hj (by omega)
+
+private theorem checkNoPriorStructName_sound (ss : Array CStructMeta) (nm : CName) :
+    ∀ (k : Nat), k ≤ ss.size → checkNoPriorStructName ss nm k = true →
+      ∀ j (hj : j < ss.size), j < k → (ss[j]'hj).structNm ≠ nm
+  | 0, _, _, _, _, hlt => by omega
+  | k + 1, hkLe, h, j, hj, hlt => by
+    unfold checkNoPriorStructName at h
+    have hk : k < ss.size := by omega
+    simp only [hk, ↓reduceDIte, Bool.and_eq_true, Bool.not_eq_true'] at h
+    by_cases hjk : j = k
+    · subst hjk
+      intro heq
+      have := (cNameEq_iff_eq _ _).mpr heq
+      rw [h.1] at this; cases this
+    · exact checkNoPriorStructName_sound ss nm k (by omega) h.2 j hj (by omega)
+
+private theorem checkStructFieldsPost_sound (env : CEnv) (isPub : Bool) :
+    ∀ (fs : List (List Nat × CExpr)),
+      checkStructFieldsPost env isPub fs = true →
+      ∀ f ∈ fs, cExprMentionsBannedAxiom f.2 = false ∧
+        (isPub = true → cExprMentionsPrivate env f.2 = false)
+  | [], _, _, hf => by cases hf
+  | (_, fTy) :: rest, h, f, hf => by
+    simp only [checkStructFieldsPost, Bool.and_eq_true, Bool.or_eq_true, Bool.not_eq_true'] at h
+    rcases List.mem_cons.mp hf with rfl | hmem
+    · refine ⟨h.1.1, ?_⟩
+      intro hpub
+      rcases h.1.2 with hnp | hpriv
+      · rw [hpub] at hnp; cases hnp
+      · exact hpriv
+    · exact checkStructFieldsPost_sound env isPub rest h.2 f hmem
+
+/-- Complete post-elaboration environment confinement specification (`P0-3`, `P0-4`). -/
+def PostElabEnvSpec (env : CEnv) : Prop :=
+  (∀ k (hk : k < env.consts.size),
+    let ce := env.consts[k]'hk
+    isBannedCAxiomName ce.name = false ∧
+    (∀ j (hj : j < env.consts.size), j < k → (env.consts[j]'hj).name ≠ ce.name) ∧
+    (ce.kind = .axio → isPreludeAxiomEntry ce = true) ∧
+    cExprMentionsBannedAxiom ce.type = false ∧
+    (ce.isPrivate = false → cExprMentionsPrivate env ce.type = false) ∧
+    (∀ v, ce.value? = some v → cExprMentionsBannedAxiom v = false) ∧
+    (∀ isRed h v, ce.kind = .defn isRed h → ce.isPrivate = false → ce.value? = some v →
+      cExprMentionsPrivate env v = false)) ∧
+  (∀ k (hk : k < env.structs.size),
+    let sm := env.structs[k]'hk
+    (∀ j (hj : j < env.structs.size), j < k → (env.structs[j]'hj).structNm ≠ sm.structNm) ∧
+    ∃ sCe, cEnvFind? env sm.structNm = some sCe ∧
+      ∀ f ∈ sm.fields, cExprMentionsBannedAxiom f.2 = false ∧
+        (sCe.isPrivate = false → cExprMentionsPrivate env f.2 = false))
 
 private theorem checkPostElabEnvAux_sound (env : CEnv) :
     ∀ (r i : Nat),
@@ -1504,53 +3052,82 @@ private theorem checkPostElabEnvAux_sound (env : CEnv) :
       ∀ k (hk : k < env.consts.size), i ≤ k → k < i + r →
         let ce := env.consts[k]'hk
         isBannedCAxiomName ce.name = false ∧
+        (∀ j (hj : j < env.consts.size), j < k → (env.consts[j]'hj).name ≠ ce.name) ∧
+        (ce.kind = .axio → isPreludeAxiomEntry ce = true) ∧
         cExprMentionsBannedAxiom ce.type = false ∧
         (ce.isPrivate = false → cExprMentionsPrivate env ce.type = false) ∧
-        (∀ v, ce.value? = some v → cExprMentionsBannedAxiom v = false)
+        (∀ v, ce.value? = some v → cExprMentionsBannedAxiom v = false) ∧
+        (∀ isRed h v, ce.kind = .defn isRed h → ce.isPrivate = false → ce.value? = some v →
+          cExprMentionsPrivate env v = false)
   | 0, i, _, k, _, hk1, hk2 => by omega
   | r + 1, i, h, k, hk, hk1, hk2 => by
     unfold checkPostElabEnvAux at h
     by_cases hi : i < env.consts.size
+    · simp only [hi, ↓reduceDIte, Bool.and_eq_true, Bool.or_eq_true, Bool.not_eq_true'] at h
+      obtain ⟨⟨⟨⟨⟨⟨hbanNm, huniq⟩, hax⟩, hbanTy⟩, hprivTy⟩, hvalOk⟩, hrest⟩ := h
+      by_cases hki : k = i
+      · subst hki
+        refine ⟨hbanNm, checkNoPriorConstName_sound env.consts _ k (by omega) huniq, ?_, hbanTy, ?_, ?_, ?_⟩
+        · intro hka; rw [hka] at hax; exact hax
+        · intro hnp
+          rcases hprivTy with hp | hpriv
+          · rw [hnp] at hp; cases hp
+          · exact hpriv
+        · intro v hv
+          rw [hv] at hvalOk
+          simp only [Bool.and_eq_true, Bool.not_eq_true'] at hvalOk
+          exact hvalOk.1
+        · intro isRed hgt v hkd hnp hv
+          rw [hv, hkd] at hvalOk
+          simp only [Bool.and_eq_true, Bool.or_eq_true, Bool.not_eq_true'] at hvalOk
+          rcases hvalOk.2 with hp | hpriv
+          · rw [hnp] at hp; cases hp
+          · exact hpriv
+      · exact checkPostElabEnvAux_sound env r (i + 1) hrest k hk (by omega) (by omega)
+    · omega
+
+private theorem checkPostElabStructsAux_sound (env : CEnv) :
+    ∀ (r i : Nat),
+      checkPostElabStructsAux env r i = true →
+      ∀ k (hk : k < env.structs.size), i ≤ k → k < i + r →
+        let sm := env.structs[k]'hk
+        (∀ j (hj : j < env.structs.size), j < k → (env.structs[j]'hj).structNm ≠ sm.structNm) ∧
+        ∃ sCe, cEnvFind? env sm.structNm = some sCe ∧
+          ∀ f ∈ sm.fields, cExprMentionsBannedAxiom f.2 = false ∧
+            (sCe.isPrivate = false → cExprMentionsPrivate env f.2 = false)
+  | 0, i, _, k, _, hk1, hk2 => by omega
+  | r + 1, i, h, k, hk, hk1, hk2 => by
+    unfold checkPostElabStructsAux at h
+    by_cases hi : i < env.structs.size
     · simp only [hi, ↓reduceDIte] at h
-      cases hbanNm : isBannedCAxiomName (env.consts[i]'hi).name with
-      | true => simp [hbanNm] at h
-      | false =>
-        simp only [hbanNm, Bool.false_eq_true, ↓reduceIte] at h
-        cases hbanTy : cExprMentionsBannedAxiom (env.consts[i]'hi).type with
-        | true => simp [hbanTy] at h
-        | false =>
-          simp only [hbanTy, Bool.false_eq_true, ↓reduceIte] at h
-          cases hpriv : (!(env.consts[i]'hi).isPrivate && cExprMentionsPrivate env (env.consts[i]'hi).type) with
-          | true => simp [hpriv] at h
-          | false =>
-            simp only [hpriv, Bool.false_eq_true, ↓reduceIte, Bool.and_eq_true] at h
-            rcases h with ⟨hvalOk, hrest⟩
-            by_cases hki : k = i
-            · subst hki
-              refine ⟨hbanNm, hbanTy, ?_, ?_⟩
-              · intro hnp
-                simp [hnp] at hpriv
-                exact hpriv
-              · intro v hv
-                rw [hv] at hvalOk
-                simp only [Bool.not_eq_true'] at hvalOk
-                exact hvalOk
-            · exact checkPostElabEnvAux_sound env r (i + 1) hrest k hk (by omega) (by omega)
+      cases huniq : checkNoPriorStructName env.structs (env.structs[i]'hi).structNm i with
+      | false => simp [huniq] at h
+      | true =>
+        simp only [huniq, Bool.not_true, Bool.false_eq_true, ↓reduceIte] at h
+        cases hfind : cEnvFind? env (env.structs[i]'hi).structNm with
+        | none => simp [hfind] at h
+        | some sCe =>
+          simp only [hfind, Bool.and_eq_true] at h
+          by_cases hki : k = i
+          · subst hki
+            refine ⟨checkNoPriorStructName_sound env.structs _ k (by omega) huniq, sCe, hfind, ?_⟩
+            intro f hf
+            have hfs := checkStructFieldsPost_sound env (!sCe.isPrivate) _ h.1 f hf
+            exact ⟨hfs.1, fun hnp => hfs.2 (by simp [hnp])⟩
+          · exact checkPostElabStructsAux_sound env r (i + 1) h.2 k hk (by omega) (by omega)
     · omega
 
 theorem checkPostElabEnv_sound {env : CEnv} (h : checkPostElabEnv env = true) :
-    ∀ k (hk : k < env.consts.size),
-      let ce := env.consts[k]'hk
-      isBannedCAxiomName ce.name = false ∧
-      cExprMentionsBannedAxiom ce.type = false ∧
-      (ce.isPrivate = false → cExprMentionsPrivate env ce.type = false) ∧
-      (∀ v, ce.value? = some v → cExprMentionsBannedAxiom v = false) :=
-  fun k hk => checkPostElabEnvAux_sound env env.consts.size 0 h k hk (Nat.zero_le _) (by omega)
+    PostElabEnvSpec env := by
+  unfold checkPostElabEnv at h
+  rw [Bool.and_eq_true] at h
+  exact ⟨fun k hk => checkPostElabEnvAux_sound env env.consts.size 0 h.1 k hk (Nat.zero_le _) (by omega),
+         fun k hk => checkPostElabStructsAux_sound env env.structs.size 0 h.2 k hk (Nat.zero_le _) (by omega)⟩
 
 /-! ## Section 8: Master End-to-End `VerifyElabV2` Circuit Entrypoint Soundness -/
 
 /-- Complete machine-checked semantic specification guaranteed whenever
-    `verifyElabV2MutableEntry d0..d15 wit = 1`. -/
+    `verifyElabV2MutableEntry d0..d15 wit = 1` (zero vacuous tautologies!). -/
 def VerifyElabV2MutableSpec
     (d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15 : Nat)
     (_wit : Array Nat) : Prop :=
@@ -1562,23 +3139,30 @@ def VerifyElabV2MutableSpec
     -- 2. Exact `B2M16` commitment binding `claimBytes` to the 16 public inputs `d0..d15`
     digestMatchesWords16 (AddressV1.b2m16Pure claimBytes).hash
       d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15 = true ∧
-    -- 3. Bit-exact `ElabClaimV2` (`E8 0B 00 07 03`) decoding (retiring `0x10`, `0xC0`)
+    -- 3. Bit-exact `ElabClaimV2` (`E8 0B 00 07 03`) decoding (retiring `0x10`, `0xC0`),
+    --    Defense 2 on `moduleName`, and fail-closed rejection of unauthenticated external metadata!
     decodeElabClaimV2Core? claimBytes = some ec ∧
     ElabClaimV2.decode claimBytes = .ok (toVerifyClaim ec) ∧
     (toVerifyClaim ec).WF ∧
+    Sym.validateUtf8SourceSafe (listNatToSym ec.moduleName) = true ∧
+    ec.importsAddr? = none ∧ ec.syntaxAddr? = none ∧ ec.exportsAddr? = none ∧
     -- 4. Exact `B2M16` source binding + Pollack Defense 2 (`Sym.validateUtf8SourceSafe = true`)
     (AddressV1.b2m16Pure srcBytes).hash = ec.sourceAddr ∧
     Sym.validateUtf8SourceSafe (Sym.ofUInt8List srcBytes.data.toList) = true ∧
-    -- 5. Tier-1 `ProofWitnessBundleV2` authenticity, closedness & Defense 5
+    -- 5. Tier-1 `ProofWitnessBundleV2` authenticity, `Nodup`, closedness & Defense 5
     (ec.proofWitness? = none → wb? = none) ∧
     (∀ expWit, ec.proofWitness? = some expWit →
       ∃ ws, wb? = some ws ∧ ValidatedCircuitWitnessBundleSpec ws expWit) ∧
-    -- 6. Strict surface module parse (enforcing safe `set_option` allowlist + Defenses 1–5)
+    -- 6. Strict surface module parse (raw + comment-stripped Defense 1, safe `set_option` allowlist,
+    --    zero unauthenticated imports, non-empty `moduleName` on `module` files)
     parseCircuitModule (byteArrayToListNat srcBytes) = some modAst ∧
-    -- 7. Elaboration + optional pure `MetaIr` + post-elab Defense 5 + visibility confinement + output `B2M16`
-    ((ec.kind = 0 ∧
-      ec.seedPrelude = false ∧ ec.syntaxAddr? = none ∧ ec.exportsAddr? = none ∧
-      ec.proofWitness? = none ∧ (AddressV1.b2m16Pure srcBytes).hash = ec.outputAddr) ∨
+    modAst.imports = [] ∧
+    (modAst.isModuleFile = true → ec.moduleName ≠ []) ∧
+    -- 7. Elaboration + optional pure `MetaIr` + strengthened `PostElabEnvSpec` +
+    --    canonical kind-dispatched output commitment + exact `Ix.ClaimV1.de` paired linkage
+    ((ec.kind = 0 ∧ mode = 0 ∧
+      ec.seedPrelude = false ∧ ec.proofWitness? = none ∧
+      computeParsedModuleAddr modAst = ec.outputAddr) ∨
      (ec.kind ≠ 0 ∧
       ∃ (elabEnv0 finalEnv : CEnv) (consumed : List CName),
         let metaCfg : CMetaConfig := { transparency := 2, respectTransparency := modAst.respectTrans }
@@ -1588,16 +3172,10 @@ def VerifyElabV2MutableSpec
         (match metaIr? with
           | none => finalEnv = elabEnv0
           | some irBa => mode = 2 ∧ runCircuitMetaIr metaCfg elabEnv0 irBa = some finalEnv) ∧
-        (∀ k (hk : k < finalEnv.consts.size),
-          let ce := finalEnv.consts[k]'hk
-          isBannedCAxiomName ce.name = false ∧
-          cExprMentionsBannedAxiom ce.type = false ∧
-          (ce.isPrivate = false → cExprMentionsPrivate finalEnv ce.type = false) ∧
-          (∀ v, ce.value? = some v → cExprMentionsBannedAxiom v = false)) ∧
-        computeEnvOutputAddr finalEnv = ec.outputAddr ∧
-        (mode = 1 → ∃ tBa, targetClaim? = some tBa ∧ ValidatedPairedClaimV1Spec ec tBa))) ∧
-    -- 8. Proof irrelevance grounding Tier-1 `Prop`-only statement certification
-    (∀ (P : Prop) (p₁ p₂ : P), p₁ = p₂)
+        PostElabEnvSpec finalEnv ∧
+        computeKindOutputAddr? ec.kind baseEnv.consts.size finalEnv = some ec.outputAddr ∧
+        (mode = 1 → ∃ tBa, targetClaim? = some tBa ∧
+          ValidatedPairedClaimV1Spec ec pinnedPairedSpecDigest pinnedPairedBindingDigest tBa)))
 
 /-- **Master Soundness Theorem (`verifyElabV2MutableEntry_sound`):**
     Whenever the pure first-order `IxCCAiur.Mutable` circuit entrypoint
@@ -1647,45 +3225,55 @@ theorem verifyElabV2MutableEntry_sound
               | some ec =>
                 simp only [hdec] at hcore
                 have hdecS := decodeElabClaimV2Core_sound hdec
-                cases hrs1 : readU32LE? c2 with
-                | none => simp [hrs1] at hcore
-                | some ps1 =>
-                  rcases ps1 with ⟨srcLen, c3⟩
-                  simp only [hrs1] at hcore
-                  cases hrs2 : readExactBytes? c3 srcLen with
-                  | none => simp [hrs2] at hcore
-                  | some ps2 =>
-                    rcases ps2 with ⟨srcBytes, c4⟩
-                    simp only [hrs2] at hcore
-                    cases hsdig : baEq (AddressV1.b2m16Pure srcBytes).hash ec.sourceAddr with
-                    | false => simp [hsdig] at hcore
-                    | true =>
-                      simp only [hsdig, Bool.not_true, Bool.false_eq_true, ↓reduceIte] at hcore
-                      cases hutf : validateUtf8SourceSafeBytes (byteArrayToListNat srcBytes) with
-                      | false => simp [hutf] at hcore
+                cases hmeta : (!validateUtf8SourceSafeBytes ec.moduleName ||
+                               ec.importsAddr?.isSome || ec.syntaxAddr?.isSome || ec.exportsAddr?.isSome) with
+                | true => simp [hmeta] at hcore
+                | false =>
+                  simp only [hmeta, Bool.false_eq_true, ↓reduceIte] at hcore
+                  simp only [Bool.or_eq_false_iff, Bool.not_eq_false',
+                    Option.isSome_eq_false_iff, Option.isNone_iff_eq_none] at hmeta
+                  obtain ⟨⟨⟨hmodSafe, himpNone⟩, hstxNone⟩, hexpNone⟩ := hmeta
+                  have hmodSafeSym : Sym.validateUtf8SourceSafe (listNatToSym ec.moduleName) = true := by
+                    rw [← validateUtf8SourceSafeBytes_eq_sym]; exact hmodSafe
+                  cases hrs1 : readU32LE? c2 with
+                  | none => simp [hrs1] at hcore
+                  | some ps1 =>
+                    rcases ps1 with ⟨srcLen, c3⟩
+                    simp only [hrs1] at hcore
+                    cases hrs2 : readExactBytes? c3 srcLen with
+                    | none => simp [hrs2] at hcore
+                    | some ps2 =>
+                      rcases ps2 with ⟨srcBytes, c4⟩
+                      simp only [hrs2] at hcore
+                      cases hsdig : baEq (AddressV1.b2m16Pure srcBytes).hash ec.sourceAddr with
+                      | false => simp [hsdig] at hcore
                       | true =>
-                        simp only [hutf, Bool.not_true, Bool.false_eq_true, ↓reduceIte] at hcore
-                        have hutfSym : Sym.validateUtf8SourceSafe (Sym.ofUInt8List srcBytes.data.toList) = true := by
-                          rw [← listNatToSym_byteArrayToListNat, ← validateUtf8SourceSafeBytes_eq_sym]
-                          exact hutf
-                        cases hrwb0 : readByte? c4 with
-                        | none => simp [hrwb0] at hcore
-                        | some pwb0 =>
-                          rcases pwb0 with ⟨hasWb, c5⟩
-                          simp only [hrwb0] at hcore
-                          generalize hwbResEq : (if Nat.beq hasWb 0 = true then some (none, c5)
-                            else if Nat.beq hasWb 1 = true then
-                              match decodeWitnessBundle? c5 with
-                              | some (ws, c6) => some (some ws, c6)
-                              | none => none
-                            else none) = wbRes at hcore
-                          cases wbRes with
-                          | none => simp at hcore
-                          | some pwb =>
-                            rcases pwb with ⟨wb?, c6⟩
-                            dsimp only at hcore
-                            obtain ⟨hwbAuth, hcore⟩ := if_not_eq_true hcore
-                            cases hrt0 : readByte? c6 with
+                        simp only [hsdig, Bool.not_true, Bool.false_eq_true, ↓reduceIte] at hcore
+                        cases hutf : validateUtf8SourceSafeBytes (byteArrayToListNat srcBytes) with
+                        | false => simp [hutf] at hcore
+                        | true =>
+                          simp only [hutf, Bool.not_true, Bool.false_eq_true, ↓reduceIte] at hcore
+                          have hutfSym : Sym.validateUtf8SourceSafe (Sym.ofUInt8List srcBytes.data.toList) = true := by
+                            rw [← listNatToSym_byteArrayToListNat, ← validateUtf8SourceSafeBytes_eq_sym]
+                            exact hutf
+                          cases hrwb0 : readByte? c4 with
+                          | none => simp [hrwb0] at hcore
+                          | some pwb0 =>
+                            rcases pwb0 with ⟨hasWb, c5⟩
+                            simp only [hrwb0] at hcore
+                            generalize hwbResEq : (if Nat.beq hasWb 0 = true then some (none, c5)
+                              else if Nat.beq hasWb 1 = true then
+                                match decodeWitnessBundle? c5 with
+                                | some (ws, c6) => some (some ws, c6)
+                                | none => none
+                              else none) = wbRes at hcore
+                            cases wbRes with
+                            | none => simp at hcore
+                            | some pwb =>
+                              rcases pwb with ⟨wb?, c6⟩
+                              dsimp only at hcore
+                              obtain ⟨hwbAuth, hcore⟩ := if_not_eq_true hcore
+                              cases hrt0 : readByte? c6 with
                               | none => simp [hrt0] at hcore
                               | some pt0 =>
                                 rcases pt0 with ⟨hasTarget, c7⟩
@@ -1743,83 +3331,118 @@ theorem verifyElabV2MutableEntry_sound
                                               | none => simp [hparse] at hcore
                                               | some modAst =>
                                                 simp only [hparse] at hcore
-                                                have hwbNone : ec.proofWitness? = none → wb? = none := by
-                                                  intro hn; rw [hn] at hwbAuth
-                                                  cases wb? <;> simp at hwbAuth ⊢
-                                                have hwbSome : ∀ expWit, ec.proofWitness? = some expWit →
-                                                    ∃ ws, wb? = some ws ∧ ValidatedCircuitWitnessBundleSpec ws expWit := by
-                                                  intro expWit hs; rw [hs] at hwbAuth
-                                                  cases wb? with
-                                                  | none => simp at hwbAuth
-                                                  | some ws => exact ⟨ws, rfl, validateProofWitnessBundleCore_sound hwbAuth⟩
-                                                refine ⟨baGetNat witBa 4, claimBytes, srcBytes, ec, wb?,
-                                                  targetClaim?, metaIr?, modAst,
-                                                  Nat.blt_eq.mp hmode, hcdig, hdec, hdecS.2.2.2.2.2.2.2.2.2,
-                                                  hdecS.2.2.2.2.2.2.2.2.1, baEq_sound hsdig, hutfSym,
-                                                  hwbNone, hwbSome, hparse, ?_, fun _ p₁ p₂ => proof_irrel p₁ p₂⟩
-                                                cases hk0 : Nat.beq ec.kind 0 with
+                                                cases himps : modAst.imports.isEmpty with
+                                                | false => simp [himps] at hcore
                                                 | true =>
-                                                  simp only [hk0, ↓reduceIte] at hcore
-                                                  cases hpf : (ec.seedPrelude || ec.syntaxAddr?.isSome ||
-                                                      ec.exportsAddr?.isSome || ec.proofWitness?.isSome) with
-                                                  | true => simp [hpf] at hcore
+                                                  simp only [himps, Bool.not_true, Bool.false_eq_true, ↓reduceIte] at hcore
+                                                  have himpsNil : modAst.imports = [] := by
+                                                    cases hmi : modAst.imports with
+                                                    | nil => rfl
+                                                    | cons _ _ => simp [hmi] at himps
+                                                  cases hmodEmp : (modAst.isModuleFile && ec.moduleName.isEmpty) with
+                                                  | true => simp [hmodEmp] at hcore
                                                   | false =>
-                                                    simp only [hpf, Bool.false_eq_true, ↓reduceIte] at hcore
-                                                    simp only [Bool.or_eq_false_iff, Option.isSome_eq_false_iff,
-                                                      Option.isNone_iff_eq_none] at hpf
-                                                    exact Or.inl ⟨Nat.eq_of_beq_eq_true hk0, hpf.1.1.1,
-                                                      hpf.1.1.2, hpf.1.2, hpf.2, baEq_sound hcore⟩
-                                                | false =>
-                                                  simp only [hk0, Bool.false_eq_true, ↓reduceIte] at hcore
-                                                  have hkNe : ec.kind ≠ 0 := fun h0 => by
-                                                    rw [Nat.beq_eq.mpr h0] at hk0; cases hk0
-                                                  clear h hwit hsz hmag hmode hrc1 hrc2 hcdig hdec hdecS
-                                                    hrs1 hrs2 hsdig hutf hutfSym hrwb0 hwbResEq hwbAuth
-                                                    hrt0 htResEq hri0 hiResEq heof hm1b hparse hwbNone hwbSome hk0
-                                                  cases helab : elabDeclList
-                                                      { transparency := 2, respectTransparency := modAst.respectTrans }
-                                                      wb? modAst.decls
-                                                      (if ec.seedPrelude then seedCircuitPrelude {} else {}) [] with
-                                                  | none => rw [helab] at hcore; cases hcore
-                                                  | some pelab =>
-                                                    rcases pelab with ⟨elabEnv0, consumed⟩
-                                                    rw [helab] at hcore
-                                                    dsimp only at hcore
-                                                    obtain ⟨hcons, hcore⟩ := if_not_eq_true hcore
-                                                    cases metaIr? with
-                                                    | none =>
-                                                      dsimp only at hcore
-                                                      obtain ⟨hpost, hcore⟩ := if_not_eq_true hcore
-                                                      obtain ⟨hout, hcore⟩ := if_not_eq_true hcore
-                                                      refine Or.inr ⟨hkNe, elabEnv0, elabEnv0, consumed,
-                                                        helab, ?_, rfl, checkPostElabEnv_sound hpost,
-                                                        baEq_sound hout, ?_⟩
-                                                      · intro ws hws; rw [hws] at hcons; exact hcons
-                                                      · intro hm1Eq
-                                                        cases targetClaim? with
-                                                        | none => simp [hm1Eq] at hm1a
-                                                        | some tBa => exact ⟨tBa, rfl, validatePairedClaimV1Core_sound hcore⟩
-                                                    | some irBa =>
-                                                      simp only [Option.isSome_some, Bool.and_true,
-                                                        Bool.not_eq_false'] at hm2
-                                                      dsimp only at hcore
-                                                      cases hir : runCircuitMetaIr
+                                                    simp only [hmodEmp, Bool.false_eq_true, ↓reduceIte] at hcore
+                                                    have hmodFileNe : modAst.isModuleFile = true → ec.moduleName ≠ [] := by
+                                                      intro hmf hnil
+                                                      rw [hmf, hnil] at hmodEmp; cases hmodEmp
+                                                    have hwbNone : ec.proofWitness? = none → wb? = none := by
+                                                      intro hn; rw [hn] at hwbAuth
+                                                      cases wb? <;> simp at hwbAuth ⊢
+                                                    have hwbSome : ∀ expWit, ec.proofWitness? = some expWit →
+                                                        ∃ ws, wb? = some ws ∧ ValidatedCircuitWitnessBundleSpec ws expWit := by
+                                                      intro expWit hs; rw [hs] at hwbAuth
+                                                      cases wb? with
+                                                      | none => simp at hwbAuth
+                                                      | some ws => exact ⟨ws, rfl, validateProofWitnessBundleCore_sound hwbAuth⟩
+                                                    refine ⟨baGetNat witBa 4, claimBytes, srcBytes, ec, wb?,
+                                                      targetClaim?, metaIr?, modAst,
+                                                      Nat.blt_eq.mp hmode, hcdig, hdec, hdecS.2.2.2.2.2.2.2.2.2,
+                                                      hdecS.2.2.2.2.2.2.2.2.1, hmodSafeSym, himpNone, hstxNone, hexpNone,
+                                                      baEq_sound hsdig, hutfSym,
+                                                      hwbNone, hwbSome, hparse, himpsNil, hmodFileNe, ?_⟩
+                                                    cases hk0 : Nat.beq ec.kind 0 with
+                                                    | true =>
+                                                      simp only [hk0, ↓reduceIte] at hcore
+                                                      cases hpf : (ec.seedPrelude || ec.proofWitness?.isSome ||
+                                                          !Nat.beq (baGetNat witBa 4) 0) with
+                                                      | true => simp [hpf] at hcore
+                                                      | false =>
+                                                        simp only [hpf, Bool.false_eq_true, ↓reduceIte] at hcore
+                                                        simp only [Bool.or_eq_false_iff, Bool.not_eq_false',
+                                                          Option.isSome_eq_false_iff, Option.isNone_iff_eq_none,
+                                                          Nat.beq_eq] at hpf
+                                                        exact Or.inl ⟨Nat.eq_of_beq_eq_true hk0, hpf.2,
+                                                          hpf.1.1, hpf.1.2, baEq_sound hcore⟩
+                                                    | false =>
+                                                      simp only [hk0, Bool.false_eq_true, ↓reduceIte] at hcore
+                                                      have hkNe : ec.kind ≠ 0 := fun h0 => by
+                                                        rw [Nat.beq_eq.mpr h0] at hk0; cases hk0
+                                                      clear h hwit hsz hmag hmode hrc1 hrc2 hcdig hdec hdecS
+                                                        hmodSafe hmodSafeSym himpNone hstxNone hexpNone
+                                                        hrs1 hrs2 hsdig hutf hutfSym hrwb0 hwbResEq hwbAuth
+                                                        hrt0 htResEq hri0 hiResEq heof hm1b hparse himps himpsNil
+                                                        hmodEmp hmodFileNe hwbNone hwbSome hk0
+                                                      cases helab : elabDeclList
                                                           { transparency := 2, respectTransparency := modAst.respectTrans }
-                                                          elabEnv0 irBa with
-                                                      | none => rw [hir] at hcore; cases hcore
-                                                      | some finalEnv =>
-                                                        rw [hir] at hcore
+                                                          wb? modAst.decls
+                                                          (if ec.seedPrelude then seedCircuitPrelude {} else {}) [] with
+                                                      | none => rw [helab] at hcore; cases hcore
+                                                      | some pelab =>
+                                                        rcases pelab with ⟨elabEnv0, consumed⟩
+                                                        rw [helab] at hcore
                                                         dsimp only at hcore
-                                                        obtain ⟨hpost, hcore⟩ := if_not_eq_true hcore
-                                                        obtain ⟨hout, hcore⟩ := if_not_eq_true hcore
-                                                        refine Or.inr ⟨hkNe, elabEnv0, finalEnv, consumed,
-                                                          helab, ?_, ⟨Nat.eq_of_beq_eq_true hm2, hir⟩,
-                                                          checkPostElabEnv_sound hpost, baEq_sound hout, ?_⟩
-                                                        · intro ws hws; rw [hws] at hcons; exact hcons
-                                                        · intro hm1Eq
-                                                          cases targetClaim? with
-                                                          | none => simp [hm1Eq] at hm1a
-                                                          | some tBa => exact ⟨tBa, rfl, validatePairedClaimV1Core_sound hcore⟩
+                                                        obtain ⟨hcons, hcore⟩ := if_not_eq_true hcore
+                                                        cases metaIr? with
+                                                        | none =>
+                                                          dsimp only at hcore
+                                                          obtain ⟨hpost, hcore⟩ := if_not_eq_true hcore
+                                                          cases hout? : computeKindOutputAddr? ec.kind
+                                                              (if ec.seedPrelude then seedCircuitPrelude {} else {}).consts.size
+                                                              elabEnv0 with
+                                                          | none => rw [hout?] at hcore; cases hcore
+                                                          | some outDigest =>
+                                                            rw [hout?] at hcore; dsimp only at hcore
+                                                            obtain ⟨hout, hcore⟩ := if_not_eq_true hcore
+                                                            have houtEq := baEq_sound hout
+                                                            rw [houtEq] at hout?
+                                                            refine Or.inr ⟨hkNe, elabEnv0, elabEnv0, consumed,
+                                                              helab, ?_, rfl, checkPostElabEnv_sound hpost,
+                                                              hout?, ?_⟩
+                                                            · intro ws hws; rw [hws] at hcons; exact hcons
+                                                            · intro hm1Eq
+                                                              cases targetClaim? with
+                                                              | none => simp [hm1Eq] at hm1a
+                                                              | some tBa => exact ⟨tBa, rfl, validatePairedClaimV1Core_sound hcore⟩
+                                                        | some irBa =>
+                                                          simp only [Option.isSome_some, Bool.and_true,
+                                                            Bool.not_eq_false'] at hm2
+                                                          dsimp only at hcore
+                                                          cases hir : runCircuitMetaIr
+                                                              { transparency := 2, respectTransparency := modAst.respectTrans }
+                                                              elabEnv0 irBa with
+                                                          | none => rw [hir] at hcore; cases hcore
+                                                          | some finalEnv =>
+                                                            rw [hir] at hcore
+                                                            dsimp only at hcore
+                                                            obtain ⟨hpost, hcore⟩ := if_not_eq_true hcore
+                                                            cases hout? : computeKindOutputAddr? ec.kind
+                                                                (if ec.seedPrelude then seedCircuitPrelude {} else {}).consts.size
+                                                                finalEnv with
+                                                            | none => rw [hout?] at hcore; cases hcore
+                                                            | some outDigest =>
+                                                              rw [hout?] at hcore; dsimp only at hcore
+                                                              obtain ⟨hout, hcore⟩ := if_not_eq_true hcore
+                                                              have houtEq := baEq_sound hout
+                                                              rw [houtEq] at hout?
+                                                              refine Or.inr ⟨hkNe, elabEnv0, finalEnv, consumed,
+                                                                helab, ?_, ⟨Nat.eq_of_beq_eq_true hm2, hir⟩,
+                                                                checkPostElabEnv_sound hpost, hout?, ?_⟩
+                                                              · intro ws hws; rw [hws] at hcons; exact hcons
+                                                              · intro hm1Eq
+                                                                cases targetClaim? with
+                                                                | none => simp [hm1Eq] at hm1a
+                                                                | some tBa => exact ⟨tBa, rfl, validatePairedClaimV1Core_sound hcore⟩
 
 /-! ## Section 9: Strict `#print axioms` Fences (`⊆ [propext, Classical.choice, Quot.sound]`) -/
 
@@ -1839,9 +3462,33 @@ theorem verifyElabV2MutableEntry_sound
 #guard_msgs (whitespace := lax) in
 #print axioms decodeElabClaimV2Core_sound
 
-/-- info: 'Ix.Frontend.Elab.CircuitEntryV2Proof.validateProofWitnessBundleCore_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+/-- info: 'Ix.Frontend.Elab.CircuitEntryV2Proof.witnessTermDigestCore?_eq_v2' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
-#print axioms validateProofWitnessBundleCore_sound
+#print axioms witnessTermDigestCore?_eq_v2
+
+/-- info: 'Ix.Frontend.Elab.CircuitEntryV2Proof.validateProofWitnessBundleCore_implies_v2_spec' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms validateProofWitnessBundleCore_implies_v2_spec
+
+/-- info: 'Ix.Frontend.Elab.CircuitEntryV2Proof.cInferTypeV2_app_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms cInferTypeV2_app_sound
+
+/-- info: 'Ix.Frontend.Elab.CircuitEntryV2Proof.elabWitnessedDecl_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms elabWitnessedDecl_sound
+
+/-- info: 'Ix.Frontend.Elab.CircuitEntryV2Proof.elabOneDecl_rejects_axiom' depends on axioms: [propext, Classical.choice] -/
+#guard_msgs (whitespace := lax) in
+#print axioms elabOneDecl_rejects_axiom
+
+/-- info: 'Ix.Frontend.Elab.CircuitEntryV2Proof.elabOneDecl_rejects_duplicate_name' depends on axioms: [propext, Classical.choice] -/
+#guard_msgs (whitespace := lax) in
+#print axioms elabOneDecl_rejects_duplicate_name
+
+/-- info: 'Ix.Frontend.Elab.CircuitEntryV2Proof.metaIrAddDecl_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms metaIrAddDecl_sound
 
 /-- info: 'Ix.Frontend.Elab.CircuitEntryV2Proof.validatePairedClaimV1Core_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
