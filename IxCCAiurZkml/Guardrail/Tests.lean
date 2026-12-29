@@ -239,6 +239,86 @@ def runAll : IO Unit := do
       50000 hLut
   passed := passed + 3
 
+  -- 7. Full `u32` and `u64` GPU-fleet spend cap circuits (`check_spend_u32`, `check_spend_u64`, `verify_guardrail_gate_u64`)
+  -- 7a. `check_spend_u32`: multi-day `g7e.24xlarge` fleet ($12,450.00 <= $50,000.00, well above legacy u16 $655.35)
+  let (resU32, _) ← expectOk "GuardrailGate check_spend_u32 ($12,450 <= $50,000)" <|
+    prepGate.run "GuardrailGate::check_spend_u32" [.field 1245000, .field 5000000] 50000 hGate
+  assertEq "check_spend_u32 unit return" resU32 (.tuple [])
+  expectErr "GuardrailGate check_spend_u32 overspend ($50,000.01 > $50,000.00)" <|
+    prepGate.run "GuardrailGate::check_spend_u32" [.field 5000001, .field 5000000] 50000 hGate
+  expectErr "GuardrailGate check_spend_u32 out-of-range >= 2^32" <|
+    prepGate.run "GuardrailGate::check_spend_u32" [.field 4294967296, .field 4294967296] 50000 hGate
+  passed := passed + 3
+
+  -- 7b. `check_spend_u64`: exact 2^32 limb-borrow boundary & full u64 max boundary
+  let (resU64a, _) ← expectOk "GuardrailGate check_spend_u64 across 2^32 borrow (2^32-1 <= 2^32)" <|
+    prepGate.run "GuardrailGate::check_spend_u64"
+      [u64Val 0x00000000FFFFFFFF, u64Val 0x0000000100000000] 50000 hGate
+  assertEq "check_spend_u64 borrow unit return" resU64a (.tuple [])
+  let (resU64b, _) ← expectOk "GuardrailGate check_spend_u64 near u64::MAX" <|
+    prepGate.run "GuardrailGate::check_spend_u64"
+      [u64Val 0xFFFFFFFFFFFFFFFE, u64Val 0xFFFFFFFFFFFFFFFF] 50000 hGate
+  assertEq "check_spend_u64 max unit return" resU64b (.tuple [])
+  expectErr "GuardrailGate check_spend_u64 reject 2^32 > 2^32-1" <|
+    prepGate.run "GuardrailGate::check_spend_u64"
+      [u64Val 0x0000000100000000, u64Val 0x00000000FFFFFFFF] 50000 hGate
+  expectErr "GuardrailGate check_spend_u64 reject u64::MAX > u64::MAX-1" <|
+    prepGate.run "GuardrailGate::check_spend_u64"
+      [u64Val 0xFFFFFFFFFFFFFFFF, u64Val 0xFFFFFFFFFFFFFFFE] 50000 hGate
+  -- Dishonest borrow hint (`borrow = 2`) MUST fail
+  let dishonestBorrow : HintDispatcher F := fun ch key =>
+    match ch, key with
+    | "guardrail.u64_borrow", _ => .ok (.tuple [.field 2])
+    | _, _ => GuardrailGate.hints (fun _ _ => .error .unavailable) ch key
+  expectErr "GuardrailGate check_spend_u64 dishonest borrow=2" <|
+    prepGate.run "GuardrailGate::check_spend_u64"
+      [u64Val 100, u64Val 200] 50000
+      (prepGate.environment.source.checkedHints dishonestBorrow)
+  passed := passed + 5
+
+  -- 7c. Full `GuardrailGate::verify_guardrail_gate_u64` ("IXG2" v2) for multi-day `g7e.24xlarge` fleet
+  let fleetIntent := "IX-INTENT-CONTRACT-V2:fleet=g7e.24xlarge;max_spend_cents=5000000".toUTF8
+  let fleetIntentHash := Ix.Address.B2M16.root fleetIntent
+  let safeU64Receipt : ToolReceiptU64 := {
+    intentHash := fleetIntentHash
+    toolId := 701
+    spendCents := 1245000   -- $12,450.00 (exceeds legacy u16 $655.35 by ~19x!)
+    maxSpendCents := 5000000 -- $50,000.00
+    argsLen := 28
+    policyFlags := 1
+    features := safeFeatures
+    toolArgs := "fleet=g7e.24xlarge;hours=72\x00".toUTF8
+  }
+  let u64Wire := safeU64Receipt.encode
+  assertEq "u64Wire.size == 128" u64Wire.size 128
+  let u64Digest := Ix.Address.B2M16.root u64Wire
+  let u64Blk := bytesBlock u64Wire 0
+  let (resGateU64, _) ← expectOk "GuardrailGate verify_guardrail_gate_u64 honest multi-day GPU fleet" <|
+    prepGate.run "GuardrailGate::verify_guardrail_gate_u64"
+      [digestVal fleetIntentHash, digestVal u64Digest, digestVal weightRoot,
+       .field 500, blockVal u64Blk, blockVal weightBlk]
+      250000 hGate
+  assertEq "GuardrailGate u64 return == 1" resGateU64 (.field 1)
+  -- Negative: overspend by 1 cent ($50,000.01 > $50,000.00) MUST reject
+  let overspendU64 := { safeU64Receipt with spendCents := 5000001 }
+  let overU64Wire := overspendU64.encode
+  let overU64Digest := Ix.Address.B2M16.root overU64Wire
+  expectErr "GuardrailGate verify_guardrail_gate_u64 overspend by 1 cent" <|
+    prepGate.run "GuardrailGate::verify_guardrail_gate_u64"
+      [digestVal fleetIntentHash, digestVal overU64Digest, digestVal weightRoot,
+       .field 500, blockVal (bytesBlock overU64Wire 0), blockVal weightBlk]
+      250000 hGate
+  -- Negative: cross-limb high-word overspend (`spend = 2^32 + 5`, `max = 2^32 + 4`) MUST reject
+  let hiOverU64 := { safeU64Receipt with spendCents := 0x0000000100000005, maxSpendCents := 0x0000000100000004 }
+  let hiOverWire := hiOverU64.encode
+  let hiOverDigest := Ix.Address.B2M16.root hiOverWire
+  expectErr "GuardrailGate verify_guardrail_gate_u64 high-limb overspend" <|
+    prepGate.run "GuardrailGate::verify_guardrail_gate_u64"
+      [digestVal fleetIntentHash, digestVal hiOverDigest, digestVal weightRoot,
+       .field 500, blockVal (bytesBlock hiOverWire 0), blockVal weightBlk]
+      250000 hGate
+  passed := passed + 3
+
   IO.println s!"[PASS] GuardrailGate & GuardrailMlpLut: {passed}/{passed} tests & negative controls passed!"
 
 end IxCCAiurZkml.Guardrail.Tests

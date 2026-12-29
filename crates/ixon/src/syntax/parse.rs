@@ -430,7 +430,7 @@ impl<'a> P<'a> {
   }
 
   /// `#hex` reference, NO leading whitespace skip (callers control
-  /// adjacency). 4–64 lowercase hex digits.
+  /// adjacency). 4–128 lowercase hex digits (`64 B` `B2M16`).
   fn hash_raw(&self, i: &'a str) -> R<'a, HashRef> {
     let start = i;
     let Some(r) = i.strip_prefix('#') else {
@@ -462,10 +462,10 @@ impl<'a> P<'a> {
         span,
       );
     }
-    if run.len() > 64 {
+    if run.len() > 128 {
       return self.fatal(
         ErrorKind::InvalidHash {
-          reason: format!("too long ({} digits, maximum 64)", run.len()),
+          reason: format!("too long ({} digits, maximum 128)", run.len()),
         },
         span,
       );
@@ -1584,7 +1584,7 @@ impl<'a> P<'a> {
       let (r, h) = cut(self.hash_raw(r))?;
       (r, Some(n), h)
     };
-    if hash.hex.len() != 64 {
+    if hash.hex.len() != 128 {
       return self.fatal(
         ErrorKind::ImportHashLength { found: hash.hex.len() },
         hash.span,

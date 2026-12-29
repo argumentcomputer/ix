@@ -171,7 +171,7 @@ claimed environment, not typing by Lean's kernel. These three fields say which:
 
 - `spec`: the specification digest (`Ix.SpecDigest.specDigest`), naming the
   specifications every bound role is validated against;
-- `binding`: the binding hash, the BLAKE3 hash of the role table's section
+- `binding`: the binding hash, the 64-byte `B2M16` hash of the role table's section
   bytes (`Ixon.RoleBinding.address`), naming which constant plays each role;
 - `axioms`: the axioms the claim depends on beyond the standard three
   (`propext`, `Classical.choice`, `Quot.sound`), as the canonical merkle root
@@ -225,7 +225,7 @@ inductive CompilePolicy where
 /-- Asserts that `target` in the Ixon environment with Merkle root `env`, read
 under the role table with binding hash `roleTable` (`none` for an environment
 without a role binding), compiles under `policy` with ABI parameter count
-`abiArity` to an x86-64 ELF64 object whose BLAKE3 digest is `elfHash`. A
+`abiArity` to an x86-64 ELF64 object whose 64-byte `B2M16` digest is `elfHash`. A
 typing claim about the same artifact names the same pair: its `root` and its
 context's `binding`. -/
 structure CompileClaim where
@@ -240,7 +240,7 @@ structure CompileClaim where
 /--
 A claim that can be proven.
 
-Eight active variants in six families (variant 9 `resource` is retired):
+Nine active variants in seven families (variant 9 `resource` is retired):
 
 - **Typechecking claims** (`eval`, `check`, `checkEnv`): assert that a
   constant evaluates, a constant type-checks, or every constant in an env
@@ -268,12 +268,15 @@ Eight active variants in six families (variant 9 `resource` is retired):
 - **`compile`**: certified compilation claim asserting that `target` in the
   environment with Merkle root `env` and role table `roleTable` compiles under
   `policy` with ABI parameter count `abiArity` to an x86-64 ELF64 object with
-  BLAKE3 digest `elfHash` (tag 13, 2-byte header `E8 05`, object format `04`,
-  validator `07`, followed by `env` (32B), `roleTable` (`00`, or `01` and 32B),
-  `target` (32B), `policy` (1B), `putTagN 0 0 abiArity`, and `elfHash` (32B)).
-  The former format (validator `06`, without `roleTable`) is refused. Values 11
-  and 12 of the tag space are the role-binding section (`E8 03`) and the
-  literal-class preimage (`E8 04`).
+  64-byte `B2M16` digest `elfHash` (tag 13, 2-byte header `E8 05`, object format
+  `Ixon.Env.OBJECT_FORMAT`, validator `07`, followed by `env` (64B), `roleTable`
+  (`00`, or `01` and 64B), `target` (64B), `policy` (1B), `putTagN 0 0 abiArity`,
+  and `elfHash` (64B)). The former format (validator `06`, without `roleTable`)
+  is refused. Values 11, 12, and 20 of the tag space are legacy `roleTable`
+  (`E8 03`, deprecated migration-only), `literalClass` (`E8 04`), and
+  `roleTableV6` (`E8 0C`).
+- **`elab`**: certified frontend elaboration claim (`E8 0B`) binding a UTF-8
+  source digest to its parsed syntax or elaborated output (`Ixon.ElabClaim`).
 
 A `catalog` claim is formed only by aggregation (`ix_aggr` shape 16), from
 unconditional `checkEnv` claims (validator `erased-lean-v2` or
@@ -300,7 +303,7 @@ inductive Claim where
   role table `roleTable`, and target constant `target` under `policy` and
   `abiArity` to `elfHash`. -/
   | compile  (c : CompileClaim)
-  /-- Certified frontend elaboration claim (`0xE8 0x0B | 04 03`) binding a
+  /-- Certified frontend elaboration claim (`0xE8 0x0B`) binding a
   UTF-8 source digest to its parsed syntax or elaborated output. -/
   | elab     (e : Ixon.ElabClaim)
   deriving BEq, Repr, Inhabited
@@ -691,60 +694,59 @@ namespace Claim
 
 /-! ## Tag registry
 
-This table is the registry of record (`crates/ixon/src/proof.rs` mirrors it). It
-lists every number in use under the claim flag `0xE`, the proof flag `0xF` and
-the validator byte of a claim's scope, in this tree and in the IxCC and frontend
-trees, with this tree's allocation. Under `0xE` and `0xF` a value below 8 is the
-one byte `E0`–`E7` (`F0`–`F7`); from 8 on the TagN header is two bytes (`E8 00`
-is 8). A claim's scope is two bytes: the object format's version
-(`Ixon.Env.OBJECT_FORMAT`) first, then the validator byte.
+`Ix/TagRegistry.lean` (mirrored bijectively by `crates/ixon/src/tag_registry.rs`)
+is the single authoritative registry of record for all top-level `0xE*` and `0xF*`
+`TagN(4)` object headers. Under `0xE` and `0xF`, a value below 8 is the single
+byte `E0`–`E7` (`F0`–`F7`); from 8 on the TagN header is two bytes (`E8 00` is 8,
+`E9 00` opens Bank 1, `EA 00` opens Bank 2). A claim's scope is two bytes: the
+object format's version (`Ixon.Env.OBJECT_FORMAT`) first, then the validator byte.
 
 | Space | Value (bytes) | Allocation |
 |---|---|---|
-| 0xE | 0 (`E0`) | reserved |
-| 0xE | 1 (`E1`) | commitment (`Ixon.Comm`) |
-| 0xE | 2–7 (`E2`–`E7`) | assumption tree, eval, check, checkEnv, reveal, contains |
-| 0xE | 4, 5 (`E4`, `E5`) also | `.ixe` header: envelope version 4 / 5 (the same bytes as check / checkEnv, told apart by position; a version reset of the header moves them) |
-| 0xE | 8 (`E8 00`) | catalog claim |
-| 0xE | 9 (`E8 01`) | **retired** (resource claim): refused |
-| 0xE | 10 (`E8 02`) | binding claim |
-| 0xE | 11 (`E8 03`) | role-table section preimage |
-| 0xE | 12 (`E8 04`) | literal-class preimage (`Ix.ClaimContext`) |
-| 0xE | 13 (`E8 05`) | IxCC compile claim (Lean-only; refused by Rust `crates/ixon`) |
-| 0xE | 14 (`E8 06`) | reserved: frontend `.ixsp` header |
-| 0xE | 15–18 (`E8 07`–`E8 0A`) | reserved: frontend `.ixc`, `.ixes`, `.ixprof` and host-admission tags (this tree's files of those kinds use ASCII magic) |
-| 0xE | 19 (`E8 0B`) | frontend elaboration claim (Lean-only; refused by Rust `crates/ixon`) |
-| 0xE | 20 (`E8 0C`) | reserved: frontend `.ixs` header |
-| 0xE | 21 (`E8 0D`) | `DynamicLinkStatement` (Tier 1 Shape 17 output; `Ix.DynamicLink.Codec`, refused by `Ix.Claim.de`) |
-| 0xE | 22 (`E8 0E`) | `EvalAssumption` leaf preimage (Tier 2 Merkle leaf; `Ix.DynamicLink.Codec`, refused by `Ix.Claim.de`) |
-| 0xE | 23 (`E8 0F`) | `LinkedCircuitEntry` leaf preimage (Mode 3a Merkle leaf; `Ix.DynamicLink.Codec`, refused by `Ix.Claim.de`) |
-| 0xF | 0–5, 7 (`F0`–`F5`, `F7`) | eval, check, checkEnv, reveal, contains, catalog, binding proofs |
-| 0xF | 6 (`F6`) | **retired** (resource proof): refused |
-| 0xF | 8 (`F8 00`) | IxCC compile proof (Lean-only; refused by Rust `crates/ixon`) |
-| 0xF | 9 (`F8 01`) | `DynamicLinkProof` envelope (`Ix.DynamicLink.Codec`, refused by `Ixon.Proof.get`) |
-| 0xF | 10 (`F8 02`) | frontend elaboration proof (Lean-only; refused by Rust `crates/ixon`) |
+| 0xE Rung 1 | 0 (`E0`) | reserved (unallocated) |
+| 0xE Rung 1 | 1 (`E1`) | commitment (`Ixon.Comm`) |
+| 0xE Rung 1 | 2–7 (`E2`–`E7`) | assumption tree, eval, check, checkEnv, reveal, contains (`.ixe` moved to `E9 00`) |
+| 0xE8 Bank 0 | `E8 00` | catalog claim |
+| 0xE8 Bank 0 | `E8 01` | **retired** (resource claim): refused |
+| 0xE8 Bank 0 | `E8 02` | binding claim |
+| 0xE8 Bank 0 | `E8 03` | legacy role-table section preimage (deprecated `v0.5` migration-only; superseded by `E8 0C`) |
+| 0xE8 Bank 0 | `E8 04` | literal-class preimage (`Ix.ClaimContext`) |
+| 0xE8 Bank 0 | `E8 05` | IxCC compile claim |
+| 0xE8 Bank 0 | `E8 06`–`E8 0A` | legacy `v0.5` container slots (refused fail-closed; moved to `E9 00..06`) |
+| 0xE8 Bank 0 | `E8 0B` | frontend elaboration claim (`ElabClaim` / `ElabClaimV2`) |
+| 0xE8 Bank 0 | `E8 0C` | `RoleTableV6` (112-slot sparse union role table) |
+| 0xE8 Bank 0 | `E8 0D`–`E8 10` | `DynamicLinkStatement`, `EvalAssumption`, `LinkedCircuitEntry`, `CircuitMeta` |
+| 0xE8 Bank 0 | `E8 11` | reserved (`accFfiClaim` per `jcb/ix-0.6`) |
+| 0xE8 Bank 0 | `E8 20`–`E8 25` | `IxNS` claims (`Auth`, `Delegation`, `Root`, `UpdateEnvelope`, `RevealPredicate`) & `FsBlob` |
+| 0xE9 Bank 1 | `E9 00`–`E9 16` | versioned `[E9, kind, major, minor]` containers, manifests, reports, pins, `TensorBlobV1` (`E9 14`), `.ixh` (`E9 15`), `.ixsplit` (`E9 16`) |
+| 0xE9 Bank 1 | `E9 17` | reserved (`accFfiArtifact` per `jcb/ix-0.6`) |
+| 0xE9 Bank 1 | `E9 18`–`E9 23` | IxDE 0.7 & Infra (`wikiPageOp`, `issueOp`, `reviewRecord`, `convNode`, `importEnvSnapshot`, `preIxon`, `ixccIncEntry`, `infraFleetSpec`, `infraStorageSpec`, `infraCostPolicy`, `infraReceipt`, `infraWalEntry`) |
+| 0xEA Bank 2 | `EA 00`–`EA 0A`, `EA 10`–`EA 14` | versioned identity, epoch, sealed envelope, TEE quote & RPC headers |
+| 0xF Rung 1 | 0–5, 7 (`F0`–`F5`, `F7`) | eval, check, checkEnv, reveal, contains, catalog, binding proofs |
+| 0xF Rung 1 | 6 (`F6`) | **retired** (resource proof): refused |
+| 0xF8 Bank 0 | `F8 00`–`F8 03` | `CompileProof`, `DynamicLinkProof`, `ElabProof`, `HostAdmissionReceipt` (`F8 00 00 06` retired v6 STARK envelope refused) |
+| 0xF8 Bank 0 | `F8 20`–`F8 22`, `F8 24`, `F8 40`–`F8 42` | `IxNS` proofs & `H-CBPT` Merkle proofs |
+| 0xF9 Bank 1 | `F9 00`–`F9 02`, `F9 04`–`F9 05`, `F9 10`–`F9 11`, `F9 20`–`F9 22` | versioned `CertiFRI v7`, `CertiWHIR v7`, `Hachiko256`, test-only `LegacyAkitaCat1`, and PQ signatures (`SLH-DSA`, `ML-DSA-87`) |
 | validator | 0, 3, 4, 5 | structural-v1, erased-lean-v2, erased-lean-v2-assumed, erased-lean-v2-class |
 | validator | 1 | retired (erased-lean-v1): refused |
 | validator | 2 | **retired** (resource-v1): refused |
 | validator | 6 | **retired** (IxCC compile-v1, without role table): refused |
-| validator | 7 | IxCC compile-v2 (`compile` claim, Lean-only; reserved/refused by Rust) |
-| validator | 8 | reserved: erased-lean-v2-modes (claims about modes): refused until a validator for it exists |
-| validator | 9 | reserved: IxCC compile-v3 (future compile-claim version): refused |
+| validator | 7 | IxCC compile-v2 (`compile` claim, admitted solely on `E8 05`) |
+| validator | 8 | reserved: erased-lean-v2-modes: refused until a validator exists |
+| validator | 9 | reserved: IxCC compile-v3: refused |
 | validator | 10–17 | dynamic circuit linking validators (`erased-lean-v2-{,binding-}{eval-assumed,linked,eval-discharged,eval-mode2-partial}`; see `Ix/DynamicLink/Codec.lean:12-23`, strictly refused by `Ix.Claim.de`) |
 
-`E9` is not a tag value: under TagN `E9` opens a two-byte header. -/
+See `Ix/TagRegistry.lean` for the kernel-checked disjointness and round-trip proofs. -/
 
 -- TagN (`f = 4`) value dispatch (variants 2–10 mirror crates/ixon/src/proof.rs;
--- variant 13 `compile` is Lean-only for IxCC).
+-- variant 13 `compile` and variant 19 `elab` are extended Bank 0 claims).
 -- Flag 0xE holds Comm, AssumptionTree, and claims. Variants 0–7 are in
 -- rung 1, the single bytes 0xE0–0xE7; from 8 on the header is two bytes,
 -- so catalog is `E8 00`, binding `E8 02`, and compile `E8 05` (`E8 01`, the
--- resource claim, is retired: refused). The `.ixe` header also uses flag 0xE,
--- with the format version as the value (`0xE4` for version 4, the same byte as
--- the check claim tag).
+-- resource claim, is retired: refused). `.ixe` envelopes use `E9 00` in Bank 1.
 -- Flag 0xF holds proofs (single-byte tags 0xF0–0xF7 for variants 0–7, where
 -- 0xF6 is retired/refused, and two-byte tag `F8 00` for variant 8 `compile`).
--- Proof variant `v` wraps claim variant `v + 3`, except `compile`'s
+-- Proof variant `v` wraps claim variant `v + 3`, except `compile` and `elab`
 -- (`claimVariantOfProof`).
 
 def FLAG_CLAIM : UInt8 := 0xE
@@ -781,7 +783,7 @@ def claimVariantOfProof (variant : UInt64) : UInt64 :=
   else if variant == VARIANT_ELAB_PROOF then VARIANT_ELAB_CLAIM
   else variant + 3
 
-/-- Encode an `Option Address` as `[0x00]` (none) or `[0x01][addr:32]`
+/-- Encode an `Option Address` as `[0x00]` (none) or `[0x01][addr:64]`
     (some). Mirrors `put_opt_addr` in crates/ixon/src/proof.rs. -/
 def putOptAddr : Option Address → PutM Unit
   | none => putU8 0x00

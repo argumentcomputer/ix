@@ -111,6 +111,8 @@ def termCorpus : List String := [
   "Nat.add_comm#deadbeef",
   "#deadbeef",
   "#deadbeef.{u} x",
+  "Nat.add_comm#0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+  "#fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210",
   "proj Prod 0 p",
   "proj #abcd1234 1 (mk x y)",
   "42",
@@ -163,14 +165,13 @@ def letVsHave : LSpec.Spec := do
     SAME canonical bytes the Rust printer emits (shared golden). -/
 def acceptanceFixture : LSpec.Spec := do
   it "acceptance fixture prints the shared canonical golden" do
-    let src := "ixon 3\n"
-      ++ "import #9c41aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa9c41\n"
-      ++ "\n"
+    let h := "9c41aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa9c41"
+      ++ "9c41aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa9c41"
+    let src := s!"ixon 3\nimport #{h}\n\n"
       ++ "def : String → Except PatchError String :=\n"
       ++ "  fun (s : String) => Except.ok PatchError String s\n"
     let canonical :=
-      "ixon 3\n\nimport #9c41aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa9c41\n"
-      ++ "\n"
+      s!"ixon 3\n\nimport #{h}\n\n"
       ++ "def : String → Except PatchError String := "
       ++ "fun (s : String) => Except.ok PatchError String s\n"
     let printed ← expectOk (roundtripFile src)
@@ -179,8 +180,8 @@ def acceptanceFixture : LSpec.Spec := do
 def kitchenSink : LSpec.Spec := do
   let src := "ixon 3
 
-import #aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
-import Std.V2#bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
+import #aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+import Std.V2#bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
 
 def id.{u} : (α : Sort u) → α → α := fun (α : Sort u) (a : α) => a
 
@@ -232,8 +233,8 @@ def mainExpression : LSpec.Spec := do
     ("ixon : Nat\n", "⊢ ixon : Nat\n"),
     ("fun (s : String) => Except.ok PatchError String s : String -> Except PatchError String\n",
       "⊢ (fun (s : String) => Except.ok PatchError String s) : String → Except PatchError String\n"),
-    ("import #aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\nfun (x : Nat) => x : Nat → Nat\n",
-      "import #aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\n\n⊢ (fun (x : Nat) => x) : Nat → Nat\n")]
+    ("import #aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\nfun (x : Nat) => x : Nat → Nat\n",
+      "import #aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\n\n⊢ (fun (x : Nat) => x) : Nat → Nat\n")]
   for (src, expected) in cases do
     itBool s!"v3 main {repr src}"
       (rtFileEq ("ixon 3\n" ++ src) ("ixon 3\n\n" ++ expected))
@@ -269,6 +270,17 @@ def importHashLength : LSpec.Spec := do
   itBool "short import hash rejected"
     (errKind (parseFile "ixon 3\nimport #abcd\n")
       fun k => k == .importHashLength 4)
+  itBool "legacy 64-hex import hash rejected (requires 128-hex B2M16)"
+    (errKind (parseFile "ixon 3\nimport #aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\n")
+      fun k => k == .importHashLength 64)
+  itBool "129-hex hash rejected in term position"
+    (errKind (parseTerm ("#" ++ "".pushn 'a' 129))
+      fun k => match k with | .invalidHash _ => true | _ => false)
+  itBool "128-hex B2M16 hash accepted in term position"
+    (isOk (parseTerm ("#" ++ "".pushn 'a' 128)) fun t =>
+      match t with
+      | .ref r => match r.hash with | some h => h.hex.length == 128 | none => false
+      | _ => false)
 
 def errorShapes : LSpec.Spec := do
   itBool "missing => positioned"

@@ -43,9 +43,9 @@ pub struct SName {
   pub span: Span,
 }
 
-/// A `#hex` reference: 4–64 lowercase hex digits (exactly 64 in import
-/// position). Stored as the raw hex string; address resolution belongs
-/// to the resolve stage.
+/// A `#hex` reference: 4–128 lowercase hex digits (`64 B` `B2M16`;
+/// exactly 128 in import position). Stored as the raw hex string;
+/// address resolution belongs to the resolve stage.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct HashRef {
   pub hex: String,
@@ -342,7 +342,7 @@ impl Decl {
 }
 
 /// `import Foo.Bar#hash` (mount under prefix) or `import #hash` (mount
-/// at root). Import hashes are always full 64-hex.
+/// at root). Import hashes are always full 128-hex (`64 B` `B2M16`).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ImportDecl {
   pub prefix: Option<SName>,

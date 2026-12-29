@@ -334,7 +334,7 @@ fn semver_incompatibility_0x_and_minor_bump_1x_invariance() {
 
 #[test]
 fn tag_registry_roundtrip_and_reject_matrix() {
-  assert_eq!(ObjectTag::ALL.len(), 89);
+  assert_eq!(ObjectTag::ALL.len(), 103);
   for tag in ObjectTag::ALL {
     let hdr = encode_header(tag, IxVersion::CURRENT);
     let parsed = peek_header(&hdr, true, None)
@@ -348,15 +348,15 @@ fn tag_registry_roundtrip_and_reject_matrix() {
   }
   assert_eq!(
     ObjectTag::ALL.into_iter().filter(|t| !t.is_test_only()).count(),
-    88
+    102
   );
   assert_eq!(
     ObjectTag::ALL.into_iter().filter(|t| !t.is_deprecated_migration_only()).count(),
-    88
+    102
   );
   assert_eq!(
     ObjectTag::ALL.into_iter().filter(|t| t.is_production_allowed()).count(),
-    87
+    101
   );
   assert!(ObjectTag::RoleTable.is_deprecated_migration_only());
   assert!(!ObjectTag::RoleTable.is_production_allowed());
@@ -395,6 +395,14 @@ fn tag_registry_roundtrip_and_reject_matrix() {
   );
   assert_eq!(
     security_level_of(CryptoPayloadTag::CertiFriV7_128Zk),
+    SecurityLevel::Qrom128HashOnly
+  );
+  assert_eq!(
+    security_level_of(CryptoPayloadTag::CertiWhirV7_128),
+    SecurityLevel::Qrom128HashOnly
+  );
+  assert_eq!(
+    security_level_of(CryptoPayloadTag::CertiWhirV7_128Zk),
     SecurityLevel::Qrom128HashOnly
   );
   assert_eq!(
@@ -466,6 +474,51 @@ fn tag_registry_roundtrip_and_reject_matrix() {
   assert_eq!(
     peek_header(&[0xE9, 0x16, 0x00, 0x06], false, None).unwrap().tag,
     ObjectTag::IxsplitPlan
+  );
+  // E8 11 / E9 17 reserved per jcb/ix-0.6 (unallocated here for clean cherry-pick).
+  assert_eq!(
+    peek_header(&[0xE8, 0x11], false, None),
+    Err(HeaderError::UnallocatedTag { b0: 0xE8, b1: Some(0x11) })
+  );
+  assert_eq!(
+    peek_header(&[0xE9, 0x17, 0x00, 0x06], false, None),
+    Err(HeaderError::UnallocatedTag { b0: 0xE9, b1: Some(0x17) })
+  );
+  // IxDE 0.7 + Infra slots E9 18..23 and CertiWHIR v7 F9 04..05.
+  for (sub, expected) in [
+    (0x18u8, ObjectTag::WikiPageOp),
+    (0x19, ObjectTag::IssueOp),
+    (0x1A, ObjectTag::ReviewRecord),
+    (0x1B, ObjectTag::ConvNode),
+    (0x1C, ObjectTag::ImportEnvSnapshot),
+    (0x1D, ObjectTag::PreIxon),
+    (0x1E, ObjectTag::IxccIncEntry),
+    (0x1F, ObjectTag::InfraFleetSpec),
+    (0x20, ObjectTag::InfraStorageSpec),
+    (0x21, ObjectTag::InfraCostPolicy),
+    (0x22, ObjectTag::InfraReceipt),
+    (0x23, ObjectTag::InfraWalEntry),
+  ] {
+    assert_eq!(
+      peek_header(&[0xE9, sub, 0x00, 0x06], false, None).unwrap().tag,
+      expected
+    );
+  }
+  assert_eq!(
+    peek_header(&[0xE9, 0x24, 0x00, 0x06], false, None),
+    Err(HeaderError::UnallocatedTag { b0: 0xE9, b1: Some(0x24) })
+  );
+  assert_eq!(
+    peek_header(&[0xF9, 0x04, 0x00, 0x06], false, None).unwrap().tag,
+    ObjectTag::CertiWhirV7_128
+  );
+  assert_eq!(
+    peek_header(&[0xF9, 0x05, 0x00, 0x06], false, None).unwrap().tag,
+    ObjectTag::CertiWhirV7_128Zk
+  );
+  assert_eq!(
+    peek_header(&[0xF8, 0x00, 0x00, 0x06], false, None),
+    Err(HeaderError::RetiredTag { b0: 0xF8, b1: Some(0x00) })
   );
 }
 

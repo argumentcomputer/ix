@@ -203,6 +203,68 @@ def ToolReceipt.encode (r : ToolReceipt) : ByteArray := Id.run do
 def ToolReceipt.digest (r : ToolReceipt) : Digest64 :=
   Ix.Address.B2M16.root r.encode
 
+/-- Structured v2 (`"IXG2"`) 128-byte Tool-Call Receipt with full **`UInt64` cents** spend cap
+for multi-day GPU fleets (`g7e.24xlarge`, exceeding the legacy `u16` `$655.35` ceiling):
+- Bytes `0..63` (`block[0..7]`): 64-byte `B2M16` `intentHash`
+- Bytes `64..71` (`block[8]`): `"IXG2"` (`[0x49, 0x58, 0x47, 0x32]`) || `toolId : u16_le` || `argsLen : u8` || `policyFlags : u8` (`0x01`)
+- Bytes `72..79` (`block[9]`): `spendCents : u64_le` (full unsigned 64-bit cents)
+- Bytes `80..87` (`block[10]`): `maxSpendCents : u64_le` (full unsigned 64-bit cents)
+- Bytes `88..95` (`block[11]`): 8 two's-complement `INT8` safety-judge input features
+- Bytes `96..127` (`block[12..15]`): 32-byte canonical `toolArgs` / args-digest payload -/
+structure ToolReceiptU64 where
+  intentHash : Digest64
+  toolId : Nat
+  spendCents : UInt64
+  maxSpendCents : UInt64
+  argsLen : Nat
+  policyFlags : Nat
+  features : List Int
+  toolArgs : ByteArray
+  deriving BEq
+
+/-- Serialize a `ToolReceiptU64` into its canonical 128-byte `B2M16` leaf payload (`"IXG2"`). -/
+def ToolReceiptU64.encode (r : ToolReceiptU64) : ByteArray := Id.run do
+  let mut out : Array UInt8 := Array.mkEmpty 128
+  out := pushU64LE out r.intentHash.w0
+  out := pushU64LE out r.intentHash.w1
+  out := pushU64LE out r.intentHash.w2
+  out := pushU64LE out r.intentHash.w3
+  out := pushU64LE out r.intentHash.w4
+  out := pushU64LE out r.intentHash.w5
+  out := pushU64LE out r.intentHash.w6
+  out := pushU64LE out r.intentHash.w7
+  -- Word 8: "IXG2" (4 B) + toolId (u16_le) + argsLen (u8) + policyFlags (u8)
+  out := out.push 0x49 |>.push 0x58 |>.push 0x47 |>.push 0x32
+  out := out.push (r.toolId % 256).toUInt8 |>.push ((r.toolId / 256) % 256).toUInt8
+  out := out.push (r.argsLen % 256).toUInt8
+  out := out.push (r.policyFlags % 256).toUInt8
+  -- Word 9: spendCents (u64_le)
+  out := pushU64LE out r.spendCents
+  -- Word 10: maxSpendCents (u64_le)
+  out := pushU64LE out r.maxSpendCents
+  -- Word 11: 8 signed INT8 safety features
+  for i in [0:8] do
+    out := out.push (encodeS8 (r.features.getD i 0))
+  -- Words 12..15: 32 bytes of toolArgs (zero-padded)
+  for i in [0:32] do
+    let b := if i < r.toolArgs.size then r.toolArgs.get! i else 0
+    out := out.push b
+  return ByteArray.mk out
+
+/-- `B2M16` commitment digest of a canonical 128-byte `"IXG2"` `ToolReceiptU64`. -/
+def ToolReceiptU64.digest (r : ToolReceiptU64) : Digest64 :=
+  Ix.Address.B2M16.root r.encode
+
+/-- Exact 2-limb (`u32` low + `u32` high + boolean borrow) `u64` unsigned comparison law:
+if `0 ≤ dLo, dHi < 2^32` and `borrow ∈ {0, 1}` witness the limb subtraction equations over `ℤ`,
+then `sLo + 2^32 * sHi ≤ mLo + 2^32 * mHi` with zero Goldilocks wraparound! -/
+theorem u64_two_limb_le_sound {sLo sHi mLo mHi dLo dHi borrow : Nat}
+    (hb : borrow = 0 ∨ borrow = 1)
+    (hLo : (mLo : Int) + 4294967296 * (borrow : Int) - (sLo : Int) = (dLo : Int))
+    (hHi : (mHi : Int) - (borrow : Int) - (sHi : Int) = (dHi : Int)) :
+    sLo + 4294967296 * sHi ≤ mLo + 4294967296 * mHi := by
+  rcases hb with rfl | rfl <;> omega
+
 /-! ## Section 3: Exact Magnitude & No-Wraparound Bounds over Goldilocks -/
 
 private theorem dotInt_8_bounds {xs ys : List Int} (hx : xs.length = 8) (hy : ys.length = 8)

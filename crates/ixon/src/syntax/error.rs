@@ -29,7 +29,7 @@ pub enum ErrorKind {
   CapExceeded { which: Cap, limit: usize },
   /// Malformed `#hex` reference (bad char, bad length, uppercase).
   InvalidHash { reason: String },
-  /// Import hashes must be exactly 64 hex digits.
+  /// Import hashes must be exactly 128 hex digits (`64 B` `B2M16`).
   ImportHashLength { found: usize },
   /// Malformed string escape.
   InvalidEscape,
@@ -115,7 +115,7 @@ impl std::fmt::Display for SyntaxError {
         write!(f, "invalid #hash reference: {reason}")
       },
       ErrorKind::ImportHashLength { found } => {
-        write!(f, "import hashes must be exactly 64 hex digits, found {found}")
+        write!(f, "import hashes must be exactly 128 hex digits, found {found}")
       },
       ErrorKind::InvalidEscape => write!(f, "invalid string escape"),
       ErrorKind::UnterminatedString => {

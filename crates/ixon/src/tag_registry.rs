@@ -5,15 +5,15 @@
 //!   by [`peek_header`] (zero Gratzer `Sig`/`Body` split, zero `unfolded_bodies`).
 //! - `E0..E7` core claims & commitments (`.ixe` moved to `E9 00`).
 //! - `E8 00..25` extended claims & preimages (fixing `E8 0D..10` drift; `E8 0C`
-//!   `RoleTableV6` superseding deprecated migration-only `E8 03`).
-//! - `E9 00..16` containers, manifests, typed reports, pins, tensor blobs &
-//!   sidecars (incl. `E9 0F` `ToolReport`, `E9 10` `BenchReport`, `E9 11`
-//!   `MigrationManifest`, `E9 12` `ArtifactPin`, `E9 13` `CompileEquations`,
-//!   `E9 14` `TensorBlob`, `E9 15` `IxhBinderHints`, `E9 16` `IxsplitPlan`).
+//!   `RoleTableV6` superseding deprecated migration-only `E8 03`; `E8 11`
+//!   reserved for `AccFfiClaim` per `jcb/ix-0.6`).
+//! - `E9 00..16, 18..23` containers, manifests, typed reports, pins, tensor blobs,
+//!   sidecars, and IxDE 0.7 / Infra objects (`E9 17` reserved for
+//!   `AccFfiArtifact` per `jcb/ix-0.6`; `E9 18..23` allocate `WikiPageOp`..`InfraWalEntry`).
 //! - `EA 00..14` identity, network, RPC & sealed envelopes.
 //! - `F0..F5`/`F7` core proofs (`F6` retired).
 //! - `F8 00..42` extended proofs & `H-CBPT` Merkle proofs.
-//! - `F9 00..22` proof-system & signature payloads with pure total
+//! - `F9 00..02, 04..05, 10..11, 20..22` proof-system & signature payloads with pure total
 //!   [`security_level_of`].
 
 use core::fmt;
@@ -111,6 +111,19 @@ pub enum ObjectTag {
   TensorBlob,
   IxhBinderHints,
   IxsplitPlan,
+  // E9 17 reserved for `AccFfiArtifact` per `jcb/ix-0.6`
+  WikiPageOp,
+  IssueOp,
+  ReviewRecord,
+  ConvNode,
+  ImportEnvSnapshot,
+  PreIxon,
+  IxccIncEntry,
+  InfraFleetSpec,
+  InfraStorageSpec,
+  InfraCostPolicy,
+  InfraReceipt,
+  InfraWalEntry,
   // 0xEA xx (Bank 2)
   DeviceCertV1,
   DeviceRevocationList,
@@ -152,6 +165,8 @@ pub enum ObjectTag {
   CertiFriV7_128,
   CertiFriV7_100,
   CertiFriV7_128Zk,
+  CertiWhirV7_128,
+  CertiWhirV7_128Zk,
   Hachiko256,
   LegacyAkitaCat1,
   SlhDsaBlake2b256s,
@@ -165,6 +180,8 @@ pub enum CryptoPayloadTag {
   CertiFriV7_128,
   CertiFriV7_100,
   CertiFriV7_128Zk,
+  CertiWhirV7_128,
+  CertiWhirV7_128Zk,
   Hachiko256,
   LegacyAkitaCat1,
   SlhDsaBlake2b256s,
@@ -178,6 +195,8 @@ pub const fn security_level_of(tag: CryptoPayloadTag) -> SecurityLevel {
   match tag {
     CryptoPayloadTag::CertiFriV7_128
     | CryptoPayloadTag::CertiFriV7_128Zk
+    | CryptoPayloadTag::CertiWhirV7_128
+    | CryptoPayloadTag::CertiWhirV7_128Zk
     | CryptoPayloadTag::SlhDsaBlake2b256s
     | CryptoPayloadTag::SlhDsaShake256s => SecurityLevel::Qrom128HashOnly,
     CryptoPayloadTag::CertiFriV7_100 => SecurityLevel::Qrom100HashOnly,
@@ -188,10 +207,10 @@ pub const fn security_level_of(tag: CryptoPayloadTag) -> SecurityLevel {
 }
 
 impl ObjectTag {
-  /// Ordered slice of all 89 allocated `Ix 1.0` enum entries
-  /// (88 non-test-only slots; 88 non-deprecated slots; 87 strict production slots
+  /// Ordered slice of all 103 allocated `Ix 1.0` enum entries
+  /// (102 non-test-only slots; 102 non-deprecated slots; 101 strict production slots
   /// excluding test-only `F9 11` and deprecated migration-only `E8 03`).
-  pub const ALL: [Self; 89] = [
+  pub const ALL: [Self; 103] = [
     Self::Comm,
     Self::AssumptionTree,
     Self::EvalClaim,
@@ -239,6 +258,18 @@ impl ObjectTag {
     Self::TensorBlob,
     Self::IxhBinderHints,
     Self::IxsplitPlan,
+    Self::WikiPageOp,
+    Self::IssueOp,
+    Self::ReviewRecord,
+    Self::ConvNode,
+    Self::ImportEnvSnapshot,
+    Self::PreIxon,
+    Self::IxccIncEntry,
+    Self::InfraFleetSpec,
+    Self::InfraStorageSpec,
+    Self::InfraCostPolicy,
+    Self::InfraReceipt,
+    Self::InfraWalEntry,
     Self::DeviceCertV1,
     Self::DeviceRevocationList,
     Self::SwarmTicketV1,
@@ -276,6 +307,8 @@ impl ObjectTag {
     Self::CertiFriV7_128,
     Self::CertiFriV7_100,
     Self::CertiFriV7_128Zk,
+    Self::CertiWhirV7_128,
+    Self::CertiWhirV7_128Zk,
     Self::Hachiko256,
     Self::LegacyAkitaCat1,
     Self::SlhDsaBlake2b256s,
@@ -334,6 +367,18 @@ impl ObjectTag {
       Self::TensorBlob => &[0xE9, 0x14],
       Self::IxhBinderHints => &[0xE9, 0x15],
       Self::IxsplitPlan => &[0xE9, 0x16],
+      Self::WikiPageOp => &[0xE9, 0x18],
+      Self::IssueOp => &[0xE9, 0x19],
+      Self::ReviewRecord => &[0xE9, 0x1A],
+      Self::ConvNode => &[0xE9, 0x1B],
+      Self::ImportEnvSnapshot => &[0xE9, 0x1C],
+      Self::PreIxon => &[0xE9, 0x1D],
+      Self::IxccIncEntry => &[0xE9, 0x1E],
+      Self::InfraFleetSpec => &[0xE9, 0x1F],
+      Self::InfraStorageSpec => &[0xE9, 0x20],
+      Self::InfraCostPolicy => &[0xE9, 0x21],
+      Self::InfraReceipt => &[0xE9, 0x22],
+      Self::InfraWalEntry => &[0xE9, 0x23],
       Self::DeviceCertV1 => &[0xEA, 0x00],
       Self::DeviceRevocationList => &[0xEA, 0x01],
       Self::SwarmTicketV1 => &[0xEA, 0x02],
@@ -371,6 +416,8 @@ impl ObjectTag {
       Self::CertiFriV7_128 => &[0xF9, 0x00],
       Self::CertiFriV7_100 => &[0xF9, 0x01],
       Self::CertiFriV7_128Zk => &[0xF9, 0x02],
+      Self::CertiWhirV7_128 => &[0xF9, 0x04],
+      Self::CertiWhirV7_128Zk => &[0xF9, 0x05],
       Self::Hachiko256 => &[0xF9, 0x10],
       Self::LegacyAkitaCat1 => &[0xF9, 0x11],
       Self::SlhDsaBlake2b256s => &[0xF9, 0x20],
@@ -426,6 +473,8 @@ impl ObjectTag {
       Self::CertiFriV7_128 => Some(CryptoPayloadTag::CertiFriV7_128),
       Self::CertiFriV7_100 => Some(CryptoPayloadTag::CertiFriV7_100),
       Self::CertiFriV7_128Zk => Some(CryptoPayloadTag::CertiFriV7_128Zk),
+      Self::CertiWhirV7_128 => Some(CryptoPayloadTag::CertiWhirV7_128),
+      Self::CertiWhirV7_128Zk => Some(CryptoPayloadTag::CertiWhirV7_128Zk),
       Self::Hachiko256 => Some(CryptoPayloadTag::Hachiko256),
       Self::LegacyAkitaCat1 => Some(CryptoPayloadTag::LegacyAkitaCat1),
       Self::SlhDsaBlake2b256s => Some(CryptoPayloadTag::SlhDsaBlake2b256s),
@@ -589,6 +638,19 @@ const fn decode_e9(sub: u8) -> Result<ObjectTag, HeaderError> {
     0x14 => Ok(ObjectTag::TensorBlob),
     0x15 => Ok(ObjectTag::IxhBinderHints),
     0x16 => Ok(ObjectTag::IxsplitPlan),
+    // 0x17 reserved for `AccFfiArtifact` per `jcb/ix-0.6`
+    0x18 => Ok(ObjectTag::WikiPageOp),
+    0x19 => Ok(ObjectTag::IssueOp),
+    0x1A => Ok(ObjectTag::ReviewRecord),
+    0x1B => Ok(ObjectTag::ConvNode),
+    0x1C => Ok(ObjectTag::ImportEnvSnapshot),
+    0x1D => Ok(ObjectTag::PreIxon),
+    0x1E => Ok(ObjectTag::IxccIncEntry),
+    0x1F => Ok(ObjectTag::InfraFleetSpec),
+    0x20 => Ok(ObjectTag::InfraStorageSpec),
+    0x21 => Ok(ObjectTag::InfraCostPolicy),
+    0x22 => Ok(ObjectTag::InfraReceipt),
+    0x23 => Ok(ObjectTag::InfraWalEntry),
     _ => Err(HeaderError::UnallocatedTag { b0: 0xE9, b1: Some(sub) }),
   }
 }
@@ -637,6 +699,8 @@ const fn decode_f9(sub: u8) -> Result<ObjectTag, HeaderError> {
     0x00 => Ok(ObjectTag::CertiFriV7_128),
     0x01 => Ok(ObjectTag::CertiFriV7_100),
     0x02 => Ok(ObjectTag::CertiFriV7_128Zk),
+    0x04 => Ok(ObjectTag::CertiWhirV7_128),
+    0x05 => Ok(ObjectTag::CertiWhirV7_128Zk),
     0x10 => Ok(ObjectTag::Hachiko256),
     0x11 => Ok(ObjectTag::LegacyAkitaCat1),
     0x20 => Ok(ObjectTag::SlhDsaBlake2b256s),
@@ -690,7 +754,12 @@ pub fn peek_header(
       0xE8 => decode_e8(b1)?,
       0xE9 => decode_e9(b1)?,
       0xEA => decode_ea(b1)?,
-      0xF8 => decode_f8(b1)?,
+      0xF8 => {
+        if b1 == 0x00 && bytes.len() >= 4 && bytes[2] == 0x00 && bytes[3] == 0x06 {
+          return Err(HeaderError::RetiredTag { b0: 0xF8, b1: Some(0x00) });
+        }
+        decode_f8(b1)?
+      },
       0xF9 => decode_f9(b1)?,
       _ => return Err(HeaderError::UnallocatedTag { b0, b1: Some(b1) }),
     };
@@ -779,5 +848,5 @@ const fn all_wire_bytes_disjoint() -> bool {
   true
 }
 
-// Compile-time check: all 89 allocated tags have distinct wire bytes.
+// Compile-time check: all 103 allocated tags have distinct wire bytes.
 const _: () = assert!(all_wire_bytes_disjoint());

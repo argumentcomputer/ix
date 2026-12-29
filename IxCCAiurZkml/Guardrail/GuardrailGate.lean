@@ -90,6 +90,38 @@ module GuardrailGate {
       "guardrail u32");
   }
 
+  -- Check `0 <= spend <= max_spend < 2^32` cents (`<= $42,949,672.95`), overcoming the
+  -- legacy `u16` (`$655.35`) ceiling for multi-day GPU fleets.
+  fn check_spend_u32(spend: Field, max_spend: Field) -> () {
+    check_u32(spend);
+    check_u32(max_spend);
+    check_u32(max_spend - spend);
+  }
+
+  -- Validate all 8 bytes of a little-endian `RawU64` in `[0, 255]` and pack into `(lo, hi)` `u32` limbs.
+  fn u64_to_u32_limbs(w: RawU64) -> [Field; 2] {
+    let (b0, b1) = UInt8::from_fields(w[0], w[1]);
+    let (b2, b3) = UInt8::from_fields(w[2], w[3]);
+    let (b4, b5) = UInt8::from_fields(w[4], w[5]);
+    let (b6, b7) = UInt8::from_fields(w[6], w[7]);
+    let lo = UInt8::to_field(b0) + 256 * UInt8::to_field(b1) +
+             65536 * UInt8::to_field(b2) + 16777216 * UInt8::to_field(b3);
+    let hi = UInt8::to_field(b4) + 256 * UInt8::to_field(b5) +
+             65536 * UInt8::to_field(b6) + 16777216 * UInt8::to_field(b7);
+    [lo, hi]
+  }
+
+  -- Exact wrap-free unsigned `u64` cents spend cap (`0 <= spend <= max_spend < 2^64`)
+  -- via 2 `u32` limbs + 1 boolean borrow bit (`"guardrail.u64_borrow"`).
+  fn check_spend_u64(spend: RawU64, max_spend: RawU64) -> () {
+    let [spend_lo, spend_hi] = u64_to_u32_limbs(spend);
+    let [max_lo, max_hi] = u64_to_u32_limbs(max_spend);
+    let [borrow] = hint::<[Field; 1]>("guardrail.u64_borrow", (max_lo, spend_lo));
+    constrain_eq!(borrow * (borrow - 1), 0, "guardrail u64 borrow boolean");
+    check_u32(max_lo + 4294967296 * borrow - spend_lo);
+    check_u32(max_hi - borrow - spend_hi);
+  }
+
   -- Exact signed `INT8` decoding of an unsigned byte `b ∈ [0, 255]` into `[-128, 127]`:
   -- `s8(b) = b - 256 * bits[7]` (enforces `b < 256` via `UInt8::raw_bit_decomposition`).
   fn decode_s8(b: Field) -> Field {
@@ -205,6 +237,54 @@ module GuardrailGate {
     check_u32(allow_score - deny_score - min_margin);
     1
   }
+
+  -- Full Verifiable Agent Guardrail & Tool-Calling Policy Gate v2 (`"IXG2"`, full `u64` cents spend cap):
+  -- 1. Verifies `receipt_block[0..7] == intent_hash`, magic `"IXG2"`, and `policy_flags == 1`.
+  -- 2. Verifies `B2M16::verify_leaf_single_block(receipt_digest, receipt_block, 0, 128, 1)`.
+  -- 3. Enforces exact full 64-bit unsigned spend policy `spend_cents <= max_spend_cents` (`check_spend_u64`).
+  -- 4. Verifies `B2M16::verify_tensor_blob_v1_single_block(weight_blob_root, weight_block, 110)`
+  --    plus `dtype == 0x10 (i8)` and `rank == 1`.
+  -- 5. Runs exact 2-layer `INT8` MLP safety judge (`8 -> 4 -> 2` + ReLU) on `receipt_block[11]`
+  --    and enforces `allow_score - deny_score >= min_margin` (`0 <= min_margin < 65536`).
+  fn verify_guardrail_gate_u64(
+    intent_hash: RawDigest64,
+    receipt_digest: RawDigest64,
+    weight_blob_root: RawDigest64,
+    min_margin: Field,
+    receipt_block: RawBlock128,
+    weight_block: RawBlock128
+  ) -> Field {
+    -- (1) Intent-Contract & `"IXG2"` magic header binding
+    eq_raw_u64(receipt_block[0], intent_hash[0]);
+    eq_raw_u64(receipt_block[1], intent_hash[1]);
+    eq_raw_u64(receipt_block[2], intent_hash[2]);
+    eq_raw_u64(receipt_block[3], intent_hash[3]);
+    eq_raw_u64(receipt_block[4], intent_hash[4]);
+    eq_raw_u64(receipt_block[5], intent_hash[5]);
+    eq_raw_u64(receipt_block[6], intent_hash[6]);
+    eq_raw_u64(receipt_block[7], intent_hash[7]);
+    let meta0 = receipt_block[8];
+    constrain_eq!(meta0[0], 73, "guardrail v2 magic I");
+    constrain_eq!(meta0[1], 88, "guardrail v2 magic X");
+    constrain_eq!(meta0[2], 71, "guardrail v2 magic G");
+    constrain_eq!(meta0[3], 50, "guardrail v2 magic 2");
+    -- (2) `B2M16` Tool-Receipt commitment opening (checks all 128 bytes in [0, 255] + BLAKE2b-512!)
+    let _ = B2M16::verify_leaf_single_block(
+      receipt_digest, receipt_block, [0, 0, 0, 0, 0, 0, 0, 0], 128, 1
+    );
+    -- (3) Exact full `u64` spend cap (`spend <= max_spend`) & `policy_flags == 1`
+    check_spend_u64(receipt_block[9], receipt_block[10]);
+    constrain_eq!(meta0[7], 1, "guardrail v2 policy_flags must be 1");
+    -- (4) `TensorBlobV1` (`0xE9 14`) weight commitment opening (`len = 110`, `dtype = 0x10 i8`)
+    let _ = B2M16::verify_tensor_blob_v1_single_block(weight_blob_root, weight_block, 110);
+    constrain_eq!(weight_block[0][4], 16, "guardrail v2 weight blob dtype must be i8 (0x10)");
+    constrain_eq!(weight_block[0][6], 1,  "guardrail v2 weight blob rank must be 1");
+    -- (5) Exact 2-layer `INT8` MLP safety judge + allow/deny margin check
+    check_u16(min_margin);
+    let [allow_score, deny_score] = eval_mlp_8_4_2(weight_block, receipt_block[11]);
+    check_u32(allow_score - deny_score - min_margin);
+    1
+  }
 }
 ⟧
 
@@ -223,7 +303,10 @@ def publicEntries : List String := [
   "GuardrailGate::decode_s8",
   "GuardrailGate::exact_relu",
   "GuardrailGate::eval_mlp_8_4_2",
-  "GuardrailGate::verify_guardrail_gate"
+  "GuardrailGate::check_spend_u32",
+  "GuardrailGate::check_spend_u64",
+  "GuardrailGate::verify_guardrail_gate",
+  "GuardrailGate::verify_guardrail_gate_u64"
 ]
 
 /-- Honest typed-channel `HintDispatcher F` for `GuardrailGate` (extends `Blake2bCore.hints`). -/
@@ -245,6 +328,8 @@ def hints (fallback : HintDispatcher F := fun _ _ => .error .unavailable) : Hint
         .field (((n / 256) % 256 : Nat) : F),
         .field (((n / 65536) % 256 : Nat) : F),
         .field (((n / 16777216) % 256 : Nat) : F)])
+    | "guardrail.u64_borrow", .tuple [.field maxLo, .field spendLo] =>
+      .ok (.tuple [.field (if maxLo.val < spendLo.val then 1 else 0)])
     | "guardrail.relu_abs", .field x =>
       let z := decodeSigned x
       if 0 ≤ z then .ok (.tuple [.field 1, .field (z.toNat : F)])
@@ -402,6 +487,27 @@ private theorem find_check_u32 :
   sourceFunction?_of_mem_plain (f := Emitted.GuardrailGate.check_u32) emitted_fnNames_nodup
     (by simp [Emitted.program, Emitted.functions]) rfl rfl
 
+private theorem find_check_spend_u32 :
+    Emitted.program.sourceFunction? "GuardrailGate::check_spend_u32" =
+      some { types := [], params := Emitted.GuardrailGate.check_spend_u32.params.map (fun p => (p.1, (p.2.subst []).toCore)),
+             body := Emitted.GuardrailGate.check_spend_u32.body } :=
+  sourceFunction?_of_mem_plain (f := Emitted.GuardrailGate.check_spend_u32) emitted_fnNames_nodup
+    (by simp [Emitted.program, Emitted.functions]) rfl rfl
+
+private theorem find_u64_to_u32_limbs :
+    Emitted.program.sourceFunction? "GuardrailGate::u64_to_u32_limbs" =
+      some { types := [], params := Emitted.GuardrailGate.u64_to_u32_limbs.params.map (fun p => (p.1, (p.2.subst []).toCore)),
+             body := Emitted.GuardrailGate.u64_to_u32_limbs.body } :=
+  sourceFunction?_of_mem_plain (f := Emitted.GuardrailGate.u64_to_u32_limbs) emitted_fnNames_nodup
+    (by simp [Emitted.program, Emitted.functions]) rfl rfl
+
+private theorem find_check_spend_u64 :
+    Emitted.program.sourceFunction? "GuardrailGate::check_spend_u64" =
+      some { types := [], params := Emitted.GuardrailGate.check_spend_u64.params.map (fun p => (p.1, (p.2.subst []).toCore)),
+             body := Emitted.GuardrailGate.check_spend_u64.body } :=
+  sourceFunction?_of_mem_plain (f := Emitted.GuardrailGate.check_spend_u64) emitted_fnNames_nodup
+    (by simp [Emitted.program, Emitted.functions]) rfl rfl
+
 private theorem find_decode_s8 :
     Emitted.program.sourceFunction? "GuardrailGate::decode_s8" =
       some { types := [], params := Emitted.GuardrailGate.decode_s8.params.map (fun p => (p.1, (p.2.subst []).toCore)),
@@ -442,6 +548,13 @@ private theorem find_verify_guardrail_gate :
       some { types := [], params := Emitted.GuardrailGate.verify_guardrail_gate.params.map (fun p => (p.1, (p.2.subst []).toCore)),
              body := Emitted.GuardrailGate.verify_guardrail_gate.body } :=
   sourceFunction?_of_mem_plain (f := Emitted.GuardrailGate.verify_guardrail_gate) emitted_fnNames_nodup
+    (by simp [Emitted.program, Emitted.functions]) rfl rfl
+
+private theorem find_verify_guardrail_gate_u64 :
+    Emitted.program.sourceFunction? "GuardrailGate::verify_guardrail_gate_u64" =
+      some { types := [], params := Emitted.GuardrailGate.verify_guardrail_gate_u64.params.map (fun p => (p.1, (p.2.subst []).toCore)),
+             body := Emitted.GuardrailGate.verify_guardrail_gate_u64.body } :=
+  sourceFunction?_of_mem_plain (f := Emitted.GuardrailGate.verify_guardrail_gate_u64) emitted_fnNames_nodup
     (by simp [Emitted.program, Emitted.functions]) rfl rfl
 
 /-! ### Transferring `B2M16` Calls Inside `GuardrailGate.W` to `Blake2bCore.W` via `EvalFn.rec` -/
@@ -1425,6 +1538,277 @@ private theorem check_u32_eval_sound {x : F} {r : SourceValue F} {h h' : Heap F}
   have := Value.field.inj hEq
   simpa [Nat.cast_add, Nat.cast_mul] using this
 
+/-- Exact `EvalFn` soundness of `GuardrailGate::check_spend_u32`:
+enforces `0 ≤ spend ≤ maxSpend < 2^32` cents (`≤ $42,949,672.95`) with zero Goldilocks wraparound. -/
+theorem check_spend_u32_eval_sound {spendF maxSpendF : F} {r : SourceValue F} {h h' : Heap F}
+    (ev : EvalFn W "GuardrailGate::check_spend_u32" [.field spendF, .field maxSpendF] h r h') :
+    ∃ s m : Nat, s ≤ m ∧ m < 4294967296 ∧ spendF = (s : F) ∧ maxSpendF = (m : F) ∧
+      r = .tuple [] ∧ h' = h := by
+  have body := EvalFn.function_inv find_check_spend_u32 (by decide +kernel) ev
+  dsimp only [Emitted.GuardrailGate.check_spend_u32] at body
+  -- check_u32(spend)
+  obtain ⟨_, m1, _, hC1, hM1, body⟩ := body.letValue_inv
+  obtain ⟨vs1, m1', hA1, hF1⟩ := hC1.call_inv
+  obtain ⟨v1, _, m1a, rfl, hV1, hN1⟩ := hA1.cons_inv
+  obtain ⟨rfl, hm1a⟩ := computes_var (world := W) (h := h) (n := "spend") rfl v1 m1a hV1; subst m1a
+  obtain ⟨rfl, hm1'⟩ := hN1.nil_inv; subst m1'; simp only [instanceName_plain_some] at hF1
+  obtain ⟨s, hsLt, rfl, _, hm1⟩ := check_u32_eval_sound hF1; subst m1
+  rw [matchPattern_wildcard] at hM1; cases hM1; simp only [List.nil_append] at body
+  -- check_u32(max_spend)
+  obtain ⟨_, m2, _, hC2, hM2, body⟩ := body.letValue_inv
+  obtain ⟨vs2, m2', hA2, hF2⟩ := hC2.call_inv
+  obtain ⟨v2, _, m2a, rfl, hV2, hN2⟩ := hA2.cons_inv
+  obtain ⟨rfl, hm2a⟩ := computes_var (world := W) (h := h) (n := "max_spend") rfl v2 m2a hV2; subst m2a
+  obtain ⟨rfl, hm2'⟩ := hN2.nil_inv; subst m2'; simp only [instanceName_plain_some] at hF2
+  obtain ⟨m, hmLt, rfl, _, hm2⟩ := check_u32_eval_sound hF2; subst m2
+  rw [matchPattern_wildcard] at hM2; cases hM2; simp only [List.nil_append] at body
+  -- check_u32(max_spend - spend)
+  obtain ⟨_, m3, _, hC3, hM3, hRet⟩ := body.letValue_inv
+  obtain ⟨vs3, m3', hA3, hF3⟩ := hC3.call_inv
+  obtain ⟨v3, _, m3a, rfl, hV3, hN3⟩ := hA3.cons_inv
+  obtain ⟨rfl, hm3a⟩ := computes_sub (world := W) (h := h)
+    (computes_var (n := "max_spend") rfl) (computes_var (n := "spend") rfl) v3 m3a hV3; subst m3a
+  obtain ⟨rfl, hm3'⟩ := hN3.nil_inv; subst m3'; simp only [instanceName_plain_some] at hF3
+  obtain ⟨d, hdLt, hdEq, _, hm3⟩ := check_u32_eval_sound hF3; subst m3
+  rw [matchPattern_wildcard] at hM3; cases hM3
+  obtain ⟨rs, hT, rfl⟩ := hRet.tuple_inv
+  obtain ⟨rfl, rfl⟩ := hT.nil_inv
+  have hLe : s ≤ m := by
+    have hhm : (halfModulus : Int) = 9223372034707292160 := rfl
+    have hEqZ : (m : Int) - (s : Int) = (d : Int) := by
+      apply intCast_inj (by omega) (by omega) (by omega) (by omega)
+      simpa [Int.cast_sub, Int.cast_natCast] using hdEq
+    omega
+  exact ⟨s, m, hLe, hmLt, rfl, rfl, rfl, rfl⟩
+
+private theorem u64_le_bytes_eq (w : UInt64) :
+    let lo := w.toUInt8.toNat + 256 * (w >>> 8).toUInt8.toNat +
+              65536 * (w >>> 16).toUInt8.toNat + 16777216 * (w >>> 24).toUInt8.toNat
+    let hi := (w >>> 32).toUInt8.toNat + 256 * (w >>> 40).toUInt8.toNat +
+              65536 * (w >>> 48).toUInt8.toNat + 16777216 * (w >>> 56).toUInt8.toNat
+    lo < 4294967296 ∧ hi < 4294967296 ∧ w.toNat = lo + 4294967296 * hi := by
+  have hb : ∀ k : Nat, k < 64 → (w >>> UInt64.ofNat k).toUInt8.toNat = (w.toNat / 2 ^ k) % 256 := by
+    intro k hk
+    have h1 : (UInt64.ofNat k).toNat % 64 = k := by
+      have hk64 : k < 2 ^ 64 := by omega
+      rw [UInt64.toNat_ofNat', Nat.mod_eq_of_lt hk64, Nat.mod_eq_of_lt hk]
+    rw [UInt64.toNat_toUInt8, UInt64.toNat_shiftRight, h1, Nat.shiftRight_eq_div_pow]
+  have h0 : w.toUInt8.toNat = w.toNat % 256 := by rw [UInt64.toNat_toUInt8]
+  have h8 : (w >>> 8).toUInt8.toNat = (w.toNat / 2 ^ 8) % 256 := hb 8 (by decide)
+  have h16 : (w >>> 16).toUInt8.toNat = (w.toNat / 2 ^ 16) % 256 := hb 16 (by decide)
+  have h24 : (w >>> 24).toUInt8.toNat = (w.toNat / 2 ^ 24) % 256 := hb 24 (by decide)
+  have h32 : (w >>> 32).toUInt8.toNat = (w.toNat / 2 ^ 32) % 256 := hb 32 (by decide)
+  have h40 : (w >>> 40).toUInt8.toNat = (w.toNat / 2 ^ 40) % 256 := hb 40 (by decide)
+  have h48 : (w >>> 48).toUInt8.toNat = (w.toNat / 2 ^ 48) % 256 := hb 48 (by decide)
+  have h56 : (w >>> 56).toUInt8.toNat = (w.toNat / 2 ^ 56) % 256 := hb 56 (by decide)
+  have hwLt : w.toNat < 18446744073709551616 := w.toNat_lt
+  dsimp only
+  rw [h0, h8, h16, h24, h32, h40, h48, h56]
+  omega
+
+private theorem u64_to_u32_limbs_eval_sound {w : UInt64} {r : SourceValue F} {h h' : Heap F}
+    (ev : EvalFn W "GuardrailGate::u64_to_u32_limbs" [u64Val w] h r h') :
+    let lo := w.toUInt8.toNat + 256 * (w >>> 8).toUInt8.toNat +
+              65536 * (w >>> 16).toUInt8.toNat + 16777216 * (w >>> 24).toUInt8.toNat
+    let hi := (w >>> 32).toUInt8.toNat + 256 * (w >>> 40).toUInt8.toNat +
+              65536 * (w >>> 48).toUInt8.toNat + 16777216 * (w >>> 56).toUInt8.toNat
+    r = .tuple [.field (lo : F), .field (hi : F)] ∧ h' = h := by
+  have body := EvalFn.function_inv find_u64_to_u32_limbs (by decide +kernel) ev
+  dsimp only [Emitted.GuardrailGate.u64_to_u32_limbs] at body
+  have hPair : ∀ {locs : Environment F Nat} {i j : Nat} {bi bj : UInt8}
+      {na nb : String} {rest : Generic.Expr F} {res : SourceValue F} {hh' : Heap F},
+      locs.find? (·.1 == "w") = some ("w", u64Val w) →
+      (u64Bytes w)[i]? = some bi → (u64Bytes w)[j]? = some bj →
+      EvalExpr W [] locs
+        (.letValue (.tuple [.bind na, .bind nb])
+          (.call "UInt8::from_fields" (some []) [.index (.var "w") i, .index (.var "w") j]) rest)
+        h res hh' →
+      EvalExpr W [] ((na, .field (bi.toNat : F)) :: (nb, .field (bj.toNat : F)) :: locs)
+        rest h res hh' := by
+    intro locs i j bi bj na nb rest res hh' hw hi hj hev
+    obtain ⟨_, m, _, hC, hM, brest⟩ := hev.letValue_inv
+    obtain ⟨vs, m', hA, hF⟩ := hC.call_inv
+    obtain ⟨v0, _, ma, rfl, hV0, hA1⟩ := hA.cons_inv
+    obtain ⟨inp0, hv0, hp0⟩ := evalExpr_index_inv hV0
+    obtain ⟨hl0, hma⟩ := hv0.var_inv; subst ma; rw [hw] at hl0; cases hl0
+    simp only [u64Val, u8Val, projectValue, List.getElem?_map, hi, Option.map_some, pure,
+      Except.pure, Except.ok.injEq] at hp0; cases hp0
+    obtain ⟨v1, _, mb, rfl, hV1, hN⟩ := hA1.cons_inv
+    obtain ⟨inp1, hv1, hp1⟩ := evalExpr_index_inv hV1
+    obtain ⟨hl1, hmb⟩ := hv1.var_inv; subst mb; rw [hw] at hl1; cases hl1
+    simp only [u64Val, u8Val, projectValue, List.getElem?_map, hj, Option.map_some, pure,
+      Except.pure, Except.ok.injEq] at hp1; cases hp1
+    obtain ⟨rfl, hm'⟩ := hN.nil_inv; subst m'; simp only [instanceName_plain_some] at hF
+    obtain ⟨a, b, ha, hb, heqa, heqb, hRes, hm⟩ := u8_from_fields_eval_sound hF; subst m
+    rw [hRes, ← heqa, ← heqb] at hM
+    simp only [source, Generic.Source.world, Generic.sourceWorld, World.matchPattern,
+      matchPatternWith, matchListWith, List.attach_cons, List.attach_nil, List.map_cons,
+      List.map_nil, List.length_cons, List.length_nil, bne_self_eq_false, Bool.false_eq_true,
+      ↓reduceIte, bind, Except.bind, pure, Except.pure, Except.ok.injEq, Option.some.injEq] at hM
+    cases hM; simpa only [List.cons_append, List.nil_append] using brest
+  have body := hPair (i := 0) (j := 1) rfl rfl rfl body
+  have body := hPair (i := 2) (j := 3) rfl rfl rfl body
+  have body := hPair (i := 4) (j := 5) rfl rfl rfl body
+  have body := hPair (i := 6) (j := 7) rfl rfl rfl body
+  have hTF : ∀ (nm : String) (v : F) (locs : Environment F Nat),
+      locs.find? (·.1 == nm) = some (nm, .field v) →
+      ComputesAt W h locs (.call "UInt8::to_field" (some []) [.var nm]) v := by
+    intro nm v locs hloc res hh hev
+    obtain ⟨vs, mm, hA, hF⟩ := hev.call_inv
+    obtain ⟨va, _, mm', rfl, hVa, hNa⟩ := hA.cons_inv
+    obtain ⟨rfl, hmm⟩ := hNa.nil_inv; subst mm
+    obtain ⟨rfl, hmm'⟩ := computes_var (world := W) (h := h) hloc va mm' hVa; subst mm'
+    simp only [instanceName_plain_some] at hF
+    exact u8_to_field_eval_sound hF
+  -- let lo = ...
+  obtain ⟨vLo, mLo, _, hELo, hMLo, body⟩ := body.letValue_inv
+  obtain ⟨rfl, hmLo⟩ := computes_add (world := W) (h := h)
+    (computes_add
+      (computes_add (hTF "b0" (w.toUInt8.toNat : F) _ rfl)
+        (computes_mul (computes_lit 256) (hTF "b1" ((w >>> 8).toUInt8.toNat : F) _ rfl)))
+      (computes_mul (computes_lit 65536) (hTF "b2" ((w >>> 16).toUInt8.toNat : F) _ rfl)))
+    (computes_mul (computes_lit 16777216) (hTF "b3" ((w >>> 24).toUInt8.toNat : F) _ rfl)) vLo mLo hELo
+  subst mLo; rw [matchPattern_bind] at hMLo; cases hMLo; simp only [List.cons_append, List.nil_append] at body
+  -- let hi = ...
+  obtain ⟨vHi, mHi, _, hEHi, hMHi, body⟩ := body.letValue_inv
+  obtain ⟨rfl, hmHi⟩ := computes_add (world := W) (h := h)
+    (computes_add
+      (computes_add (hTF "b4" ((w >>> 32).toUInt8.toNat : F) _ rfl)
+        (computes_mul (computes_lit 256) (hTF "b5" ((w >>> 40).toUInt8.toNat : F) _ rfl)))
+      (computes_mul (computes_lit 65536) (hTF "b6" ((w >>> 48).toUInt8.toNat : F) _ rfl)))
+    (computes_mul (computes_lit 16777216) (hTF "b7" ((w >>> 56).toUInt8.toNat : F) _ rfl)) vHi mHi hEHi
+  subst mHi; rw [matchPattern_bind] at hMHi; cases hMHi; simp only [List.cons_append, List.nil_append] at body
+  -- [lo, hi]
+  obtain ⟨rs, hA, rfl⟩ := body.array_inv
+  obtain ⟨_, _, ma, rfl, hVa, hA1⟩ := hA.cons_inv
+  obtain ⟨rfl, hma⟩ := computes_var (world := W) (h := h) (n := "lo") rfl _ ma hVa; subst ma
+  obtain ⟨_, _, mb, rfl, hVb, hN⟩ := hA1.cons_inv
+  obtain ⟨rfl, hmb⟩ := computes_var (world := W) (h := h) (n := "hi") rfl _ mb hVb; subst mb
+  obtain ⟨rfl, rfl⟩ := hN.nil_inv
+  exact ⟨by simp [Nat.cast_add, Nat.cast_mul], rfl⟩
+
+/-- Exact `EvalFn` soundness of `GuardrailGate::check_spend_u64`:
+enforces exact full 64-bit unsigned inequality `spend.toNat ≤ maxSpend.toNat` across `[0, 2^64 - 1]`
+with zero Goldilocks wraparound! -/
+theorem check_spend_u64_eval_sound {spend maxSpend : UInt64} {r : SourceValue F} {h h' : Heap F}
+    (ev : EvalFn W "GuardrailGate::check_spend_u64" [u64Val spend, u64Val maxSpend] h r h') :
+    spend.toNat ≤ maxSpend.toNat ∧ r = .tuple [] ∧ h' = h := by
+  have body := EvalFn.function_inv find_check_spend_u64 (by decide +kernel) ev
+  dsimp only [Emitted.GuardrailGate.check_spend_u64] at body
+  set sLo : Nat := spend.toUInt8.toNat + 256 * (spend >>> 8).toUInt8.toNat +
+    65536 * (spend >>> 16).toUInt8.toNat + 16777216 * (spend >>> 24).toUInt8.toNat
+  set sHi : Nat := (spend >>> 32).toUInt8.toNat + 256 * (spend >>> 40).toUInt8.toNat +
+    65536 * (spend >>> 48).toUInt8.toNat + 16777216 * (spend >>> 56).toUInt8.toNat
+  set mLo : Nat := maxSpend.toUInt8.toNat + 256 * (maxSpend >>> 8).toUInt8.toNat +
+    65536 * (maxSpend >>> 16).toUInt8.toNat + 16777216 * (maxSpend >>> 24).toUInt8.toNat
+  set mHi : Nat := (maxSpend >>> 32).toUInt8.toNat + 256 * (maxSpend >>> 40).toUInt8.toNat +
+    65536 * (maxSpend >>> 48).toUInt8.toNat + 16777216 * (maxSpend >>> 56).toUInt8.toNat
+  obtain ⟨hsLoLt, hsHiLt, hsEq⟩ := u64_le_bytes_eq spend
+  obtain ⟨hmLoLt, hmHiLt, hmEq⟩ := u64_le_bytes_eq maxSpend
+  -- let [spend_lo, spend_hi] = u64_to_u32_limbs(spend)
+  obtain ⟨_, m1, _, hC1, hM1, body⟩ := body.letValue_inv
+  obtain ⟨vs1, m1', hA1, hF1⟩ := hC1.call_inv
+  obtain ⟨v1, _, m1a, rfl, hV1, hN1⟩ := hA1.cons_inv
+  obtain ⟨hl1, hm1a⟩ := hV1.var_inv; subst m1a; cases hl1
+  obtain ⟨rfl, hm1'⟩ := hN1.nil_inv; subst m1'; simp only [instanceName_plain_some] at hF1
+  obtain ⟨hRes1, hm1⟩ := u64_to_u32_limbs_eval_sound hF1; subst m1
+  rw [hRes1] at hM1
+  simp only [source, Generic.Source.world, Generic.sourceWorld, World.matchPattern,
+    matchPatternWith, matchListWith, List.attach_cons, List.attach_nil, List.map_cons,
+    List.map_nil, List.length_cons, List.length_nil, bne_self_eq_false, Bool.false_eq_true,
+    ↓reduceIte, bind, Except.bind, pure, Except.pure, Except.ok.injEq, Option.some.injEq] at hM1
+  cases hM1; simp only [List.cons_append, List.nil_append] at body
+  -- let [max_lo, max_hi] = u64_to_u32_limbs(max_spend)
+  obtain ⟨_, m2, _, hC2, hM2, body⟩ := body.letValue_inv
+  obtain ⟨vs2, m2', hA2, hF2⟩ := hC2.call_inv
+  obtain ⟨v2, _, m2a, rfl, hV2, hN2⟩ := hA2.cons_inv
+  obtain ⟨hl2, hm2a⟩ := hV2.var_inv; subst m2a; cases hl2
+  obtain ⟨rfl, hm2'⟩ := hN2.nil_inv; subst m2'; simp only [instanceName_plain_some] at hF2
+  obtain ⟨hRes2, hm2⟩ := u64_to_u32_limbs_eval_sound hF2; subst m2
+  rw [hRes2] at hM2
+  simp only [source, Generic.Source.world, Generic.sourceWorld, World.matchPattern,
+    matchPatternWith, matchListWith, List.attach_cons, List.attach_nil, List.map_cons,
+    List.map_nil, List.length_cons, List.length_nil, bne_self_eq_false, Bool.false_eq_true,
+    ↓reduceIte, bind, Except.bind, pure, Except.pure, Except.ok.injEq, Option.some.injEq] at hM2
+  cases hM2; simp only [List.cons_append, List.nil_append] at body
+  -- let [borrow] = hint::<[Field; 1]>("guardrail.u64_borrow", (max_lo, spend_lo))
+  obtain ⟨_, m3, _, hHint, hM3, body⟩ := body.letValue_inv
+  obtain ⟨_, c0, hKey, hTyp, rfl⟩ := (SourceSemantics.evalExpr_hint_iff).mp hHint
+  obtain ⟨ks, hKT, _⟩ := hKey.tuple_inv
+  obtain ⟨_, _, mka, rfl, hKa, hKT1⟩ := hKT.cons_inv
+  obtain ⟨_, hmka⟩ := hKa.var_inv; subst mka
+  obtain ⟨_, _, mkb, rfl, hKb, hKN⟩ := hKT1.cons_inv
+  obtain ⟨_, hmkb⟩ := hKb.var_inv; subst mkb
+  obtain ⟨rfl, hm3⟩ := hKN.nil_inv; subst m3
+  obtain ⟨xs, hlen, hcVal⟩ := constant_typed_field_tuple (n := 1)
+    (by simpa [W, source, Generic.Source.world, Generic.sourceWorld, Generic.Ty.subst, Generic.Ty.toCore] using hTyp)
+  rcases xs with _ | ⟨borrowF, _ | _⟩; all_goals simp at hlen
+  rw [hcVal] at hM3
+  simp only [source, Generic.Source.world, Generic.sourceWorld, World.matchPattern,
+    matchPatternWith, matchListWith, List.attach_cons, List.attach_nil, List.map_cons,
+    List.map_nil, List.length_cons, List.length_nil, bne_self_eq_false, Bool.false_eq_true,
+    ↓reduceIte, bind, Except.bind, pure, Except.pure, Except.ok.injEq, Option.some.injEq] at hM3
+  cases hM3; simp only [List.cons_append, List.nil_append] at body
+  -- constrain_eq!(borrow * (borrow - 1), 0)
+  obtain ⟨_, m4, _, hChk4, hM4, body⟩ := body.letValue_inv
+  obtain ⟨vx4, mL4, vy4, hL4, hR4, hEq4, _⟩ := evalExpr_assertEq_inv hChk4
+  obtain ⟨rfl, hmL4⟩ := computes_mul (world := W) (h := h)
+    (computes_var (n := "borrow") rfl)
+    (computes_sub (computes_var (n := "borrow") rfl) (computes_lit 1)) vx4 mL4 hL4; subst mL4
+  obtain ⟨rfl, hm4⟩ := hR4.literal_inv; subst m4
+  have hBool := bool_of_mul_sub_one (Value.field.inj hEq4)
+  rw [matchPattern_wildcard] at hM4; cases hM4; simp only [List.nil_append] at body
+  -- check_u32(max_lo + 4294967296 * borrow - spend_lo)
+  obtain ⟨_, m5, _, hC5, hM5, body⟩ := body.letValue_inv
+  obtain ⟨vs5, m5', hA5, hF5⟩ := hC5.call_inv
+  obtain ⟨v5, _, m5a, rfl, hV5, hN5⟩ := hA5.cons_inv
+  obtain ⟨rfl, hm5a⟩ := computes_sub (world := W) (h := h)
+    (computes_add (computes_var (n := "max_lo") rfl)
+      (computes_mul (computes_lit 4294967296) (computes_var (n := "borrow") rfl)))
+    (computes_var (n := "spend_lo") rfl) v5 m5a hV5; subst m5a
+  obtain ⟨rfl, hm5'⟩ := hN5.nil_inv; subst m5'; simp only [instanceName_plain_some] at hF5
+  obtain ⟨dLo, hdLoLt, hdLoEq, _, hm5⟩ := check_u32_eval_sound hF5; subst m5
+  rw [matchPattern_wildcard] at hM5; cases hM5; simp only [List.nil_append] at body
+  -- check_u32(max_hi - borrow - spend_hi)
+  obtain ⟨_, m6, _, hC6, hM6, hRet⟩ := body.letValue_inv
+  obtain ⟨vs6, m6', hA6, hF6⟩ := hC6.call_inv
+  obtain ⟨v6, _, m6a, rfl, hV6, hN6⟩ := hA6.cons_inv
+  obtain ⟨rfl, hm6a⟩ := computes_sub (world := W) (h := h)
+    (computes_sub (computes_var (n := "max_hi") rfl) (computes_var (n := "borrow") rfl))
+    (computes_var (n := "spend_hi") rfl) v6 m6a hV6; subst m6a
+  obtain ⟨rfl, hm6'⟩ := hN6.nil_inv; subst m6'; simp only [instanceName_plain_some] at hF6
+  obtain ⟨dHi, hdHiLt, hdHiEq, _, hm6⟩ := check_u32_eval_sound hF6; subst m6
+  rw [matchPattern_wildcard] at hM6; cases hM6
+  obtain ⟨rs, hT, rfl⟩ := hRet.tuple_inv
+  obtain ⟨rfl, rfl⟩ := hT.nil_inv
+  have hhm : (halfModulus : Int) = 9223372034707292160 := rfl
+  have hLeLimbs : sLo + 4294967296 * sHi ≤ mLo + 4294967296 * mHi := by
+    have h429 : ((4294967296 : Int) : F) = (4294967296 : F) := by decide
+    rcases hBool with rfl | rfl
+    · have hLoZ : (mLo : Int) + 4294967296 * (0 : Int) - (sLo : Int) = (dLo : Int) := by
+        apply intCast_inj (by omega) (by omega) (by omega) (by omega)
+        rw [Int.cast_sub, Int.cast_add, Int.cast_mul, Int.cast_natCast, Int.cast_natCast,
+            Int.cast_natCast, Int.cast_zero, h429]
+        exact hdLoEq
+      have hHiZ : (mHi : Int) - (0 : Int) - (sHi : Int) = (dHi : Int) := by
+        apply intCast_inj (by omega) (by omega) (by omega) (by omega)
+        rw [Int.cast_sub, Int.cast_sub, Int.cast_natCast, Int.cast_natCast,
+            Int.cast_natCast, Int.cast_zero]
+        exact hdHiEq
+      exact u64_two_limb_le_sound (Or.inl rfl) hLoZ hHiZ
+    · have hLoZ : (mLo : Int) + 4294967296 * (1 : Int) - (sLo : Int) = (dLo : Int) := by
+        apply intCast_inj (by omega) (by omega) (by omega) (by omega)
+        rw [Int.cast_sub, Int.cast_add, Int.cast_mul, Int.cast_natCast, Int.cast_natCast,
+            Int.cast_natCast, Int.cast_one, h429]
+        exact hdLoEq
+      have hHiZ : (mHi : Int) - (1 : Int) - (sHi : Int) = (dHi : Int) := by
+        apply intCast_inj (by omega) (by omega) (by omega) (by omega)
+        rw [Int.cast_sub, Int.cast_sub, Int.cast_natCast, Int.cast_natCast,
+            Int.cast_natCast, Int.cast_one]
+        exact hdHiEq
+      exact u64_two_limb_le_sound (Or.inr rfl) hLoZ hHiZ
+  exact ⟨by omega, rfl, rfl⟩
+
 /-- Exact `EvalFn` soundness of `GuardrailGate::decode_s8`:
 enforces `x = (b : F)` for `b < 256` and returns `(decodeS8Nat b : F)`. -/
 theorem decode_s8_eval_sound {x : F} {r : SourceValue F} {h h' : Heap F}
@@ -2156,10 +2540,312 @@ theorem guardrail_accept_implies_intent_and_policy_pass {entries : List String}
   exact ⟨rb, ww, mm, hInt, hRSz, hRBlk, hRRoot, hSp, hFl, hWSz, hWBlk, hWHdr, hWRoot,
     hMMLt, hMMF, hMar⟩
 
+/-- Exact `EvalFn` soundness of `GuardrailGate::verify_guardrail_gate_u64` (`"IXG2"` v2 full `u64` spend cap):
+proves full `B2M16` receipt binding, `"IXG2"` header, exact `u64` spend compliance
+`receiptBlock.m9.toNat ≤ receiptBlock.m10.toNat`, `policyFlags = 1`, `TensorBlobV1` binding,
+and neural safety judge margin pass `mlpMargin (weightsOfBlock weightBlock) (u64S8List receiptBlock.m11) ≥ minMargin`! -/
+theorem verify_guardrail_gate_u64_eval_sound
+    {intentHash receiptDigest weightBlobRoot : Digest64}
+    {minMarginF : F} {receiptBlock weightBlock : Block}
+    {r : SourceValue F} {h h' : Heap F}
+    (ev : EvalFn W "GuardrailGate::verify_guardrail_gate_u64"
+      [digestVal intentHash, digestVal receiptDigest, digestVal weightBlobRoot,
+       .field minMarginF, blockVal receiptBlock, blockVal weightBlock] h r h') :
+    ∃ (receiptBytes weightWire : ByteArray) (minMargin : Nat),
+      (receiptBlock.m0 = intentHash.w0 ∧ receiptBlock.m1 = intentHash.w1 ∧
+       receiptBlock.m2 = intentHash.w2 ∧ receiptBlock.m3 = intentHash.w3 ∧
+       receiptBlock.m4 = intentHash.w4 ∧ receiptBlock.m5 = intentHash.w5 ∧
+       receiptBlock.m6 = intentHash.w6 ∧ receiptBlock.m7 = intentHash.w7) ∧
+      (receiptBlock.m8.toUInt8 = 0x49 ∧ (receiptBlock.m8 >>> 8).toUInt8 = 0x58 ∧
+       (receiptBlock.m8 >>> 16).toUInt8 = 0x47 ∧ (receiptBlock.m8 >>> 24).toUInt8 = 0x32) ∧
+      receiptBytes.size = 128 ∧
+      receiptBlock = bytesBlock receiptBytes 0 ∧
+      Ix.Address.B2M16.root receiptBytes = receiptDigest ∧
+      receiptBlock.m9.toNat ≤ receiptBlock.m10.toNat ∧
+      (receiptBlock.m8 >>> 56).toUInt8 = 1 ∧
+      weightWire.size = 110 ∧
+      weightBlock = bytesBlock weightWire 0 ∧
+      Blake2b512.ValidTensorBlobV1Header weightWire ∧
+      Ix.Address.B2M16.root weightWire = weightBlobRoot ∧
+      minMargin < 65536 ∧
+      minMarginF = (minMargin : F) ∧
+      mlpMargin (weightsOfBlock weightBlock) (u64S8List receiptBlock.m11) ≥ (minMargin : Int) ∧
+      r = .field 1 ∧ h' = h := by
+  have body := EvalFn.function_inv find_verify_guardrail_gate_u64 (by decide +kernel) ev
+  dsimp only [Emitted.GuardrailGate.verify_guardrail_gate_u64] at body
+  have stepEqWord : ∀ {locs : Environment F Nat} {i : Nat} {rw_ iw : UInt64} {rest : Generic.Expr F}
+      {res : SourceValue F} {hh' : Heap F},
+      locs.find? (·.1 == "receipt_block") = some ("receipt_block", blockVal receiptBlock) →
+      locs.find? (·.1 == "intent_hash") = some ("intent_hash", digestVal intentHash) →
+      ([receiptBlock.m0, receiptBlock.m1, receiptBlock.m2, receiptBlock.m3,
+        receiptBlock.m4, receiptBlock.m5, receiptBlock.m6, receiptBlock.m7,
+        receiptBlock.m8, receiptBlock.m9, receiptBlock.m10, receiptBlock.m11,
+        receiptBlock.m12, receiptBlock.m13, receiptBlock.m14, receiptBlock.m15])[i]? = some rw_ →
+      ([intentHash.w0, intentHash.w1, intentHash.w2, intentHash.w3,
+        intentHash.w4, intentHash.w5, intentHash.w6, intentHash.w7])[i]? = some iw →
+      EvalExpr W [] locs
+        (.letValue .wildcard (.call "GuardrailGate::eq_raw_u64" (some [])
+          [.index (.var "receipt_block") i, .index (.var "intent_hash") i]) rest) h res hh' →
+      rw_ = iw ∧ EvalExpr W [] locs rest h res hh' := by
+    intro locs i rw_ iw rest res hh' hrb hih hrw hiw hev
+    obtain ⟨_, m, _, hC, hM, brest⟩ := hev.letValue_inv
+    obtain ⟨vs, m', hA, hF⟩ := hC.call_inv
+    obtain ⟨v0, _, ma, rfl, hV0, hA1⟩ := hA.cons_inv
+    obtain ⟨inp0, hv0, hp0⟩ := evalExpr_index_inv hV0
+    obtain ⟨hl0, hma⟩ := hv0.var_inv; subst ma; rw [hrb] at hl0; cases hl0
+    simp only [blockVal, projectValue, List.getElem?_map, hrw, Option.map_some, pure, Except.pure,
+      Except.ok.injEq] at hp0; cases hp0
+    obtain ⟨v1, _, mb, rfl, hV1, hN⟩ := hA1.cons_inv
+    obtain ⟨inp1, hv1, hp1⟩ := evalExpr_index_inv hV1
+    obtain ⟨hl1, hmb⟩ := hv1.var_inv; subst mb; rw [hih] at hl1; cases hl1
+    simp only [digestVal, projectValue, List.getElem?_map, hiw, Option.map_some, pure, Except.pure,
+      Except.ok.injEq] at hp1; cases hp1
+    obtain ⟨rfl, hm'⟩ := hN.nil_inv; subst m'; simp only [instanceName_plain_some] at hF
+    obtain ⟨heqW, _, hm⟩ := eq_raw_u64_eval_sound hF; subst m
+    rw [matchPattern_wildcard] at hM; cases hM; simp only [List.nil_append] at brest
+    exact ⟨heqW, brest⟩
+  obtain ⟨hm0, body⟩ := stepEqWord (i := 0) rfl rfl rfl rfl body
+  obtain ⟨hm1, body⟩ := stepEqWord (i := 1) rfl rfl rfl rfl body
+  obtain ⟨hm2, body⟩ := stepEqWord (i := 2) rfl rfl rfl rfl body
+  obtain ⟨hm3, body⟩ := stepEqWord (i := 3) rfl rfl rfl rfl body
+  obtain ⟨hm4, body⟩ := stepEqWord (i := 4) rfl rfl rfl rfl body
+  obtain ⟨hm5, body⟩ := stepEqWord (i := 5) rfl rfl rfl rfl body
+  obtain ⟨hm6, body⟩ := stepEqWord (i := 6) rfl rfl rfl rfl body
+  obtain ⟨hm7, body⟩ := stepEqWord (i := 7) rfl rfl rfl rfl body
+  -- let meta0 = receipt_block[8]
+  obtain ⟨_, ma0, _, hI8, hMa0, body⟩ := body.letValue_inv
+  obtain ⟨inp8, hv8, hp8⟩ := evalExpr_index_inv hI8
+  obtain ⟨hl8, hma0⟩ := hv8.var_inv; subst ma0; cases hl8; simp only [blockVal, projectValue] at hp8; cases hp8
+  rw [matchPattern_bind] at hMa0; cases hMa0; simp only [List.cons_append, List.nil_append] at body
+  have stepMagic : ∀ {locs : Environment F Nat} {nm : String} {u : UInt64} {i : Nat} {b : UInt8}
+      {lit : F} {msg : Assertion} {rest : Generic.Expr F} {res : SourceValue F} {hh' : Heap F},
+      locs.find? (·.1 == nm) = some (nm, u64Val u) →
+      (u64Bytes u)[i]? = some b →
+      EvalExpr W [] locs
+        (.letValue .wildcard (.builtin (.assertEq msg) [.index (.var nm) i, .literal lit]) rest) h res hh' →
+      (b.toNat : F) = lit ∧ EvalExpr W [] locs rest h res hh' := by
+    intro locs nm u i b lit msg rest res hh' hloc hbi hev
+    obtain ⟨_, m, _, hChk, hM, brest⟩ := hev.letValue_inv
+    obtain ⟨vx, mL, vy, hL, hR, hEq, _⟩ := evalExpr_assertEq_inv hChk
+    obtain ⟨inp, hv, hp⟩ := evalExpr_index_inv hL
+    obtain ⟨hl, hmL⟩ := hv.var_inv; subst mL; rw [hloc] at hl; cases hl
+    simp only [u64Val, projectValue, List.getElem?_map, hbi, Option.map_some, pure, Except.pure,
+      Except.ok.injEq] at hp; cases hp
+    obtain ⟨rfl, hm⟩ := hR.literal_inv; subst m
+    rw [matchPattern_wildcard] at hM; cases hM; simp only [List.nil_append] at brest
+    exact ⟨Value.field.inj hEq, brest⟩
+  have hByteLit : ∀ (b : UInt8) (c : Nat), c < 256 → (b.toNat : F) = (c : F) → b = UInt8.ofNat c := by
+    intro b c hc heq
+    have hn := natCast_inj (lt_trans b.toNat_lt (by decide)) (lt_trans hc (by decide)) heq
+    apply UInt8.toNat_inj.mp; rw [hn, UInt8.toNat_ofNat', Nat.mod_eq_of_lt hc]
+  obtain ⟨hmg0, body⟩ := stepMagic (nm := "meta0") (u := receiptBlock.m8) (i := 0) rfl rfl body
+  obtain ⟨hmg1, body⟩ := stepMagic (nm := "meta0") (u := receiptBlock.m8) (i := 1) rfl rfl body
+  obtain ⟨hmg2, body⟩ := stepMagic (nm := "meta0") (u := receiptBlock.m8) (i := 2) rfl rfl body
+  obtain ⟨hmg3, body⟩ := stepMagic (nm := "meta0") (u := receiptBlock.m8) (i := 3) rfl rfl body
+  have hI : receiptBlock.m8.toUInt8 = 0x49 := hByteLit _ 73 (by decide) hmg0
+  have hX : (receiptBlock.m8 >>> 8).toUInt8 = 0x58 := hByteLit _ 88 (by decide) hmg1
+  have hG : (receiptBlock.m8 >>> 16).toUInt8 = 0x47 := hByteLit _ 71 (by decide) hmg2
+  have h2 : (receiptBlock.m8 >>> 24).toUInt8 = 0x32 := hByteLit _ 50 (by decide) hmg3
+  -- (2) B2M16::verify_leaf_single_block
+  obtain ⟨_, mLeaf, _, hCLeaf, hMLeaf, body⟩ := body.letValue_inv
+  obtain ⟨vsL, mL', hAL, hFL⟩ := hCLeaf.call_inv
+  obtain ⟨vL0, _, mLa, rfl, hVL0, hAL1⟩ := hAL.cons_inv
+  obtain ⟨hlL0, hmLa⟩ := hVL0.var_inv; subst mLa; cases hlL0
+  obtain ⟨vL1, _, mLb, rfl, hVL1, hAL2⟩ := hAL1.cons_inv
+  obtain ⟨hlL1, hmLb⟩ := hVL1.var_inv; subst mLb; cases hlL1
+  obtain ⟨vL2, _, mLc, rfl, hVL2, hAL3⟩ := hAL2.cons_inv
+  have hArr0 : ∀ {locs : Environment F Nat} {v : SourceValue F} {mm : Heap F},
+      EvalExpr W [] locs (.array [.literal 0, .literal 0, .literal 0, .literal 0,
+        .literal 0, .literal 0, .literal 0, .literal 0]) h v mm → v = u64Val 0 ∧ mm = h := by
+    intro locs v mm hev
+    obtain ⟨rs, hA, rfl⟩ := hev.array_inv
+    obtain ⟨_, _, m1, rfl, e1, hA⟩ := hA.cons_inv; obtain ⟨rfl, hm1⟩ := e1.literal_inv; subst m1
+    obtain ⟨_, _, m2, rfl, e2, hA⟩ := hA.cons_inv; obtain ⟨rfl, hm2⟩ := e2.literal_inv; subst m2
+    obtain ⟨_, _, m3, rfl, e3, hA⟩ := hA.cons_inv; obtain ⟨rfl, hm3⟩ := e3.literal_inv; subst m3
+    obtain ⟨_, _, m4, rfl, e4, hA⟩ := hA.cons_inv; obtain ⟨rfl, hm4⟩ := e4.literal_inv; subst m4
+    obtain ⟨_, _, m5, rfl, e5, hA⟩ := hA.cons_inv; obtain ⟨rfl, hm5⟩ := e5.literal_inv; subst m5
+    obtain ⟨_, _, m6, rfl, e6, hA⟩ := hA.cons_inv; obtain ⟨rfl, hm6⟩ := e6.literal_inv; subst m6
+    obtain ⟨_, _, m7, rfl, e7, hA⟩ := hA.cons_inv; obtain ⟨rfl, hm7⟩ := e7.literal_inv; subst m7
+    obtain ⟨_, _, m8, rfl, e8, hA⟩ := hA.cons_inv; obtain ⟨rfl, hm8⟩ := e8.literal_inv; subst m8
+    obtain ⟨rfl, rfl⟩ := hA.nil_inv; exact ⟨rfl, rfl⟩
+  obtain ⟨rfl, hmLc⟩ := hArr0 hVL2; subst mLc
+  obtain ⟨vL3, _, mLd, rfl, hVL3, hAL4⟩ := hAL3.cons_inv
+  obtain ⟨rfl, hmLd⟩ := hVL3.literal_inv; subst mLd
+  obtain ⟨vL4, _, mLe, rfl, hVL4, hAL5⟩ := hAL4.cons_inv
+  obtain ⟨rfl, hmLe⟩ := hVL4.literal_inv; subst mLe
+  obtain ⟨rfl, hmL'⟩ := hAL5.nil_inv; subst mL'; simp only [instanceName_plain_some] at hFL
+  obtain ⟨receiptBytes, hRecLe, hRecLenF, hRecBlkEq, _, hRecHash, _, hmLeaf⟩ :=
+    Blake2b512.verify_leaf_single_block_untrusted_eval_sound (transfer_verify_leaf_single_block hFL)
+  subst mLeaf
+  have hRecSize : receiptBytes.size = 128 :=
+    (natCast_inj (by decide) (lt_trans (Nat.lt_succ_of_le hRecLe) (by decide)) hRecLenF).symm
+  have hRecRoot : Ix.Address.B2M16.root receiptBytes = receiptDigest := by
+    have h10 : decide ((1 : F) ≠ 0) = true := by decide
+    rw [h10] at hRecHash
+    rw [Blake2b512.b2m16_root_single_chunk receiptBytes (by unfold chunkSize; omega), hRecHash]
+  rw [matchPattern_wildcard] at hMLeaf; cases hMLeaf; simp only [List.nil_append] at body
+  -- (3) check_spend_u64(receipt_block[9], receipt_block[10]) & policy_flags == 1
+  obtain ⟨_, mSp, _, hCSp, hMSp, body⟩ := body.letValue_inv
+  obtain ⟨vsS, mS', hAS, hFS⟩ := hCSp.call_inv
+  obtain ⟨vS0, _, mSa, rfl, hVS0, hAS1⟩ := hAS.cons_inv
+  obtain ⟨inpS0, hvS0, hpS0⟩ := evalExpr_index_inv hVS0
+  obtain ⟨hlS0, hmSa⟩ := hvS0.var_inv; subst mSa; cases hlS0
+  simp only [blockVal, projectValue] at hpS0; cases hpS0
+  obtain ⟨vS1, _, mSb, rfl, hVS1, hNS⟩ := hAS1.cons_inv
+  obtain ⟨inpS1, hvS1, hpS1⟩ := evalExpr_index_inv hVS1
+  obtain ⟨hlS1, hmSb⟩ := hvS1.var_inv; subst mSb; cases hlS1
+  simp only [blockVal, projectValue] at hpS1; cases hpS1
+  obtain ⟨rfl, hmS'⟩ := hNS.nil_inv; subst mS'; simp only [instanceName_plain_some] at hFS
+  obtain ⟨hSpendLe, _, hmSp⟩ := check_spend_u64_eval_sound hFS; subst mSp
+  rw [matchPattern_wildcard] at hMSp; cases hMSp; simp only [List.nil_append] at body
+  obtain ⟨hfl1, body⟩ := stepMagic (nm := "meta0") (u := receiptBlock.m8) (i := 7) rfl rfl body
+  have hPolicyFlag : (receiptBlock.m8 >>> 56).toUInt8 = 1 := hByteLit _ 1 (by decide) hfl1
+  -- (4) TensorBlobV1 weight commitment opening
+  obtain ⟨_, mTB, _, hCTB, hMTB, body⟩ := body.letValue_inv
+  obtain ⟨vsT, mT', hAT, hFT⟩ := hCTB.call_inv
+  obtain ⟨vT0, _, mTa, rfl, hVT0, hAT1⟩ := hAT.cons_inv
+  obtain ⟨hlT0, hmTa⟩ := hVT0.var_inv; subst mTa; cases hlT0
+  obtain ⟨vT1, _, mTb, rfl, hVT1, hAT2⟩ := hAT1.cons_inv
+  obtain ⟨hlT1, hmTb⟩ := hVT1.var_inv; subst mTb; cases hlT1
+  obtain ⟨vT2, _, mTc, rfl, hVT2, hAT3⟩ := hAT2.cons_inv
+  obtain ⟨rfl, hmTc⟩ := hVT2.literal_inv; subst mTc
+  obtain ⟨rfl, hmT'⟩ := hAT3.nil_inv; subst mT'; simp only [instanceName_plain_some] at hFT
+  obtain ⟨weightWire, hWLe, hWLenF, hWBlkEq, hWHdr, hWRoot, _, hmTB⟩ :=
+    Blake2b512.verify_tensor_blob_v1_single_block_untrusted_eval_sound
+      (transfer_verify_tensor_blob_v1_single_block hFT)
+  subst mTB
+  have hWSize : weightWire.size = 110 :=
+    (natCast_inj (by decide) (lt_trans (Nat.lt_succ_of_le hWLe) (by decide)) hWLenF).symm
+  rw [matchPattern_wildcard] at hMTB; cases hMTB; simp only [List.nil_append] at body
+  have stepSkipAssert : ∀ {locs : Environment F Nat} {lhs rhs rest : Generic.Expr F}
+      {msg : Assertion} {res : SourceValue F} {hh' : Heap F},
+      (∀ x m, EvalExpr W [] locs lhs h x m → m = h) →
+      EvalExpr W [] locs (.letValue .wildcard (.builtin (.assertEq msg) [lhs, rhs]) rest) h res hh' →
+      (∀ y m, EvalExpr W [] locs rhs h y m → m = h) →
+      EvalExpr W [] locs rest h res hh' := by
+    intro locs lhs rhs rest msg res hh' hLm hev hRm
+    obtain ⟨_, m, _, hChk, hM, brest⟩ := hev.letValue_inv
+    obtain ⟨vx, mL, vy, hL, hR, _, _⟩ := evalExpr_assertEq_inv hChk
+    have hmL := hLm vx mL hL; subst mL
+    have hm := hRm vy m hR; subst m
+    rw [matchPattern_wildcard] at hM; cases hM; exact brest
+  have hIdxIdx : ∀ {locs : Environment F Nat} {i j : Nat} {x : SourceValue F} {mm : Heap F},
+      locs.find? (·.1 == "weight_block") = some ("weight_block", blockVal weightBlock) →
+      EvalExpr W [] locs (.index (.index (.var "weight_block") i) j) h x mm → mm = h := by
+    intro locs i j x mm hloc hev
+    obtain ⟨inp1, h1, _⟩ := evalExpr_index_inv hev
+    obtain ⟨inp0, h0, _⟩ := evalExpr_index_inv h1
+    exact h0.var_inv.2
+  have body := stepSkipAssert (fun _ _ hx => hIdxIdx rfl hx) body (fun _ _ hy => hy.literal_inv.2)
+  have body := stepSkipAssert (fun _ _ hx => hIdxIdx rfl hx) body (fun _ _ hy => hy.literal_inv.2)
+  -- (5) check_u16(min_margin) & eval_mlp_8_4_2(weight_block, receipt_block[11])
+  obtain ⟨_, mMM, _, hCMM, hMMM, body⟩ := body.letValue_inv
+  obtain ⟨vsM, mM', hAM, hFM⟩ := hCMM.call_inv
+  obtain ⟨vM0, _, mMa, rfl, hVM0, hNM⟩ := hAM.cons_inv
+  obtain ⟨rfl, hmMa⟩ := computes_var (world := W) (h := h) (n := "min_margin") rfl vM0 mMa hVM0; subst mMa
+  obtain ⟨rfl, hmM'⟩ := hNM.nil_inv; subst mM'; simp only [instanceName_plain_some] at hFM
+  obtain ⟨minMargin, hMinMarginLt, rfl, _, hmMM⟩ := check_u16_eval_sound hFM; subst mMM
+  rw [matchPattern_wildcard] at hMMM; cases hMMM; simp only [List.nil_append] at body
+  obtain ⟨vMlp, mMlp, _, hCMlp, hMMlp, body⟩ := body.letValue_inv
+  obtain ⟨vsP, mP', hAP, hFP⟩ := hCMlp.call_inv
+  obtain ⟨vP0, _, mPa, rfl, hVP0, hAP1⟩ := hAP.cons_inv
+  obtain ⟨hlP0, hmPa⟩ := hVP0.var_inv; subst mPa; cases hlP0
+  obtain ⟨vP1, _, mPb, rfl, hVP1, hNP⟩ := hAP1.cons_inv
+  obtain ⟨inp11, hv11, hp11⟩ := evalExpr_index_inv hVP1
+  obtain ⟨hl11, hmPb⟩ := hv11.var_inv; subst mPb; cases hl11
+  simp only [blockVal, projectValue] at hp11; cases hp11
+  obtain ⟨rfl, hmP'⟩ := hNP.nil_inv; subst mP'; simp only [instanceName_plain_some] at hFP
+  obtain ⟨hMlpRes, hmMlp, hAllowB, hDenyB⟩ := eval_mlp_8_4_2_eval_sound hFP; subst mMlp
+  rw [hMlpRes] at hMMlp
+  simp only [source, Generic.Source.world, Generic.sourceWorld, World.matchPattern,
+    matchPatternWith, matchListWith, List.attach_cons, List.attach_nil, List.map_cons,
+    List.map_nil, List.length_cons, List.length_nil, bne_self_eq_false, Bool.false_eq_true,
+    ↓reduceIte, bind, Except.bind, pure, Except.pure, Except.ok.injEq, Option.some.injEq] at hMMlp
+  cases hMMlp; simp only [List.cons_append, List.nil_append] at body
+  obtain ⟨_, mMar, _, hCMar, hMMar, body⟩ := body.letValue_inv
+  obtain ⟨vsR, mR', hAR, hFR⟩ := hCMar.call_inv
+  obtain ⟨vR0, _, mRa, rfl, hVR0, hNR⟩ := hAR.cons_inv
+  obtain ⟨rfl, hmRa⟩ := computes_sub (world := W) (h := h)
+    (computes_sub (computes_var (n := "allow_score") rfl) (computes_var (n := "deny_score") rfl))
+    (computes_var (n := "min_margin") rfl) vR0 mRa hVR0; subst mRa
+  obtain ⟨rfl, hmR'⟩ := hNR.nil_inv; subst mR'; simp only [instanceName_plain_some] at hFR
+  obtain ⟨excessN, hexcessLt, hexcessEq, _, hmMar⟩ := check_u32_eval_sound hFR; subst mMar
+  rw [matchPattern_wildcard] at hMMar; cases hMMar; simp only [List.nil_append] at body
+  obtain ⟨rfl, rfl⟩ := body.literal_inv
+  have hMarginPass : mlpMargin (weightsOfBlock weightBlock) (u64S8List receiptBlock.m11) ≥ (minMargin : Int) := by
+    unfold mlpMargin
+    have hBnd := guardrail_margin_no_wraparound hAllowB hDenyB (show 0 ≤ (minMargin : Int) ∧ (minMargin : Int) < 65536 by omega)
+    have hEqZ : (mlpLogits (weightsOfBlock weightBlock) (u64S8List receiptBlock.m11)).1 -
+        (mlpLogits (weightsOfBlock weightBlock) (u64S8List receiptBlock.m11)).2 - (minMargin : Int) =
+        (excessN : Int) := by
+      apply intCast_inj hBnd.1 hBnd.2 (by have := halfModulus_eq; omega) (by have := halfModulus_eq; omega)
+      simpa [Int.cast_sub, Int.cast_natCast] using hexcessEq
+    rcases hLog : mlpLogits (weightsOfBlock weightBlock) (u64S8List receiptBlock.m11) with ⟨aLog, dLog⟩
+    simp only [hLog] at hEqZ
+    dsimp only
+    omega
+  exact ⟨receiptBytes, weightWire, minMargin,
+    ⟨hm0, hm1, hm2, hm3, hm4, hm5, hm6, hm7⟩, ⟨hI, hX, hG, h2⟩,
+    hRecSize, hRecBlkEq, hRecRoot, hSpendLe, hPolicyFlag,
+    hWSize, hWBlkEq, hWHdr, hWRoot, hMinMarginLt, rfl, hMarginPass, rfl, rfl⟩
+
+/-- **Headline AIR Soundness Theorem (`guardrail_u64_accept_implies_intent_and_policy_pass`):**
+For ANY compiled Formal Aiur `GuardrailGate` artifact, an accepting AIR trace for
+`GuardrailGate::verify_guardrail_gate_u64` (`"IXG2"`) returning `1` cryptographically proves
+`B2M16` receipt & intent binding, exact full `u64` spend compliance
+`receiptBlock.m9.toNat ≤ receiptBlock.m10.toNat` (gating multi-day GPU fleets beyond `$655.35`!),
+`policyFlags = 1`, `TensorBlobV1` weight binding, and neural safety-judge margin pass! -/
+theorem guardrail_u64_accept_implies_intent_and_policy_pass {entries : List String}
+    {specialized : Generic.Specialized source entries}
+    (compiled : Optimized.GenericArtifact specialized)
+    {rom : WireROM F}
+    {intentHash receiptDigest weightBlobRoot : Digest64}
+    {minMarginF : F} {receiptBlock weightBlock : Block}
+    {wires : List (WireValue F)} {output : WireValue F} {rows : List (Circuit.Row F)}
+    (checked : compiled.artifact.check rom ⟨"GuardrailGate::verify_guardrail_gate_u64", wires, output⟩ rows = .ok ())
+    (arguments : DecodesValues specialized.program.enums wires
+      (entryValues [digestVal intentHash, digestVal receiptDigest, digestVal weightBlobRoot,
+                    .field minMarginF, blockVal receiptBlock, blockVal weightBlock]))
+    (decoded : output.decode specialized.program.enums = some (.field 1)) :
+    ∃ (receiptBytes weightWire : ByteArray) (minMargin : Nat),
+      (receiptBlock.m0 = intentHash.w0 ∧ receiptBlock.m1 = intentHash.w1 ∧
+       receiptBlock.m2 = intentHash.w2 ∧ receiptBlock.m3 = intentHash.w3 ∧
+       receiptBlock.m4 = intentHash.w4 ∧ receiptBlock.m5 = intentHash.w5 ∧
+       receiptBlock.m6 = intentHash.w6 ∧ receiptBlock.m7 = intentHash.w7) ∧
+      receiptBytes.size = 128 ∧
+      receiptBlock = bytesBlock receiptBytes 0 ∧
+      Ix.Address.B2M16.root receiptBytes = receiptDigest ∧
+      receiptBlock.m9.toNat ≤ receiptBlock.m10.toNat ∧
+      (receiptBlock.m8 >>> 56).toUInt8 = 1 ∧
+      weightWire.size = 110 ∧
+      weightBlock = bytesBlock weightWire 0 ∧
+      Blake2b512.ValidTensorBlobV1Header weightWire ∧
+      Ix.Address.B2M16.root weightWire = weightBlobRoot ∧
+      minMargin < 65536 ∧
+      minMarginF = (minMargin : F) ∧
+      mlpMargin (weightsOfBlock weightBlock) (u64S8List receiptBlock.m11) ≥ (minMargin : Int) := by
+  obtain ⟨_, hev⟩ := genericArtifact_check_sound_field compiled checked arguments decoded
+  obtain ⟨rb, ww, mm, hInt, _, hRSz, hRBlk, hRRoot, hSp, hFl, hWSz, hWBlk, hWHdr, hWRoot,
+    hMMLt, hMMF, hMar, _, _⟩ := verify_guardrail_gate_u64_eval_sound hev
+  exact ⟨rb, ww, mm, hInt, hRSz, hRBlk, hRRoot, hSp, hFl, hWSz, hWBlk, hWHdr, hWRoot,
+    hMMLt, hMMF, hMar⟩
+
 /-! ## Section 6: Axiom Audits -/
 
 /-- info: 'IxCCAiurZkml.Guardrail.GuardrailGate.guardrail_accept_implies_intent_and_policy_pass' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms guardrail_accept_implies_intent_and_policy_pass
+
+/-- info: 'IxCCAiurZkml.Guardrail.GuardrailGate.guardrail_u64_accept_implies_intent_and_policy_pass' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms guardrail_u64_accept_implies_intent_and_policy_pass
+
+/-- info: 'IxCCAiurZkml.Guardrail.GuardrailGate.check_spend_u32_eval_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms check_spend_u32_eval_sound
+
+/-- info: 'IxCCAiurZkml.Guardrail.GuardrailGate.check_spend_u64_eval_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms check_spend_u64_eval_sound
 
 end IxCCAiurZkml.Guardrail.GuardrailGate

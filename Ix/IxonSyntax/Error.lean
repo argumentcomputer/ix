@@ -80,7 +80,7 @@ def ErrorKind.render : ErrorKind → String
     s!"{w} limit exceeded (max {limit})"
   | .invalidHash reason => s!"invalid #hash reference: {reason}"
   | .importHashLength found =>
-    s!"import hashes must be exactly 64 hex digits, found {found}"
+    s!"import hashes must be exactly 128 hex digits, found {found}"
   | .invalidEscape => "invalid string escape"
   | .unterminatedString => "unterminated string literal"
   | .unterminatedQuotedName => "unterminated «…» name component"

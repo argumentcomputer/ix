@@ -96,7 +96,11 @@ fn arb_hex(g: &mut Gen, len: usize) -> String {
 }
 
 fn arb_hash(g: &mut Gen) -> HashRef {
-  let len = 4 + pick(g, 61);
+  let len = match pick(g, 7) {
+    0 => 64,
+    1 | 2 => 128,
+    _ => 4 + pick(g, 125),
+  };
   HashRef { hex: arb_hex(g, len), span: Span::default() }
 }
 
@@ -373,7 +377,7 @@ fn arb_decl(g: &mut Gen, depth: usize) -> Decl {
 fn arb_import(g: &mut Gen) -> ImportDecl {
   ImportDecl {
     prefix: if pick(g, 2) == 0 { Some(arb_sname(g)) } else { None },
-    hash: HashRef { hex: arb_hex(g, 64), span: Span::default() },
+    hash: HashRef { hex: arb_hex(g, 128), span: Span::default() },
     span: Span::default(),
   }
 }

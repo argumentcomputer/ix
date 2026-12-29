@@ -368,7 +368,7 @@ def isHexAny (c : Char) : Bool :=
   c.isDigit || ('a' ≤ c && c ≤ 'f') || ('A' ≤ c && c ≤ 'F')
 
 /-- `#hex` reference at the CURRENT index, no leading-whitespace skip
-    (callers control adjacency). 4–64 lowercase hex digits. -/
+    (callers control adjacency). 4–128 lowercase hex digits (`64 B` `B2M16`). -/
 def hashRaw : M HashRef := do
   let ctx ← read
   let start ← curIdx
@@ -392,9 +392,9 @@ def hashRaw : M HashRef := do
           failFatal
             (.invalidHash s!"too short ({run.length} digits, minimum 4)")
             span
-        else if run.length > 64 then
+        else if run.length > 128 then
           failFatal
-            (.invalidHash s!"too long ({run.length} digits, maximum 64)")
+            (.invalidHash s!"too long ({run.length} digits, maximum 128)")
             span
         else do
           setIdx j
@@ -1235,7 +1235,7 @@ partial def importDecl : M ImportDecl := do
       else do
         let h ← cut hashRaw
         pure (some n, h)
-  if hash.hex.length != 64 then
+  if hash.hex.length != 128 then
     failFatal (.importHashLength hash.hex.length) hash.span
   else
     return { prefixName, hash, span := ← sp startIdx (← curIdx) }

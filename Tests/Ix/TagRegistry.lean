@@ -2,9 +2,10 @@
   Tests for `Ix.Version` and `Ix.TagRegistry`:
   - `IxVersion = [0x00, 0x06]`, `0xFF.*` dev rejection, standard SemVer rules
     (`0.x` minor epochs incompatible; `1.x` minor bumps compatible).
-  - All 89 allocated `TagN(4)` enum entries bijective through `encodeHeader` / `peekHeader`
-    (88 non-test-only; 88 non-deprecated; 87 strict production slots).
+  - All 103 allocated `TagN(4)` enum entries bijective through `encodeHeader` / `peekHeader`
+    (102 non-test-only; 102 non-deprecated; 101 strict production slots).
   - Live drift fixes (`E8 0D..10`), Wave 5A slots (`E8 0C` `roleTableV6`, `E9 14..16`),
+    IxDE 0.7 + Infra slots (`E9 18..23`, reserving `E8 11`/`E9 17` per `jcb/ix-0.6`),
     legacy `E8 03` `roleTable` deprecated migration-only, typed report/pin slots (`E9 0F..13`).
   - Frozen `0x0..0xD` core nibbles (zero Gratzer `Sig`/`Body` split).
   - Pure total `securityLevelOf` and fail-closed rejection matrix.
@@ -76,11 +77,11 @@ def runAll : IO Unit := do
 /-- Compiled LSpec suite covering all 55 concrete TagRegistry/IxVersion checks plus `runAll`. -/
 def suite : LSpec.Spec := do
   LSpec.describe "ObjectTag counts" do
-    -- Exact count of allocated Ix 1.0 enum entries (7 + 17 + 23 + 16 + 7 + 13 + 8 = 91).
-    itBool "ObjectTag.all.length == 91" (ObjectTag.all.length == 91)
-    itBool "non-test-only count == 90" ((ObjectTag.all.filter (!·.isTestOnly)).length == 90)
-    itBool "non-deprecated count == 90" ((ObjectTag.all.filter (!·.isDeprecatedMigrationOnly)).length == 90)
-    itBool "production-allowed count == 89" ((ObjectTag.all.filter (·.isProductionAllowed)).length == 89)
+    -- Exact count of allocated Ix 1.0 enum entries (7 + 17 + 35 + 16 + 7 + 11 + 10 = 103).
+    itBool "ObjectTag.all.length == 103" (ObjectTag.all.length == 103)
+    itBool "non-test-only count == 102" ((ObjectTag.all.filter (!·.isTestOnly)).length == 102)
+    itBool "non-deprecated count == 102" ((ObjectTag.all.filter (!·.isDeprecatedMigrationOnly)).length == 102)
+    itBool "production-allowed count == 101" ((ObjectTag.all.filter (·.isProductionAllowed)).length == 101)
 
   LSpec.describe "IxVersion compatibility" do
     itBool "IxVersion.current == 0.6" (IxVersion.current == ⟨0x00, 0x06⟩)
@@ -134,6 +135,36 @@ def suite : LSpec.Spec := do
       (eqExcept (peekHeader (ByteArray.mk #[0xE9, 0x15, 0x00, 0x06])) (.ok ⟨.ixhBinderHints, some ⟨0x00, 0x06⟩, 4, none⟩))
     itBool "E9 16 00 06 ixsplitPlan"
       (eqExcept (peekHeader (ByteArray.mk #[0xE9, 0x16, 0x00, 0x06])) (.ok ⟨.ixsplitPlan, some ⟨0x00, 0x06⟩, 4, none⟩))
+    itBool "E9 17 reserved (unallocated per jcb/ix-0.6)"
+      (eqExcept (peekHeader (ByteArray.mk #[0xE9, 0x17, 0x00, 0x06])) (.error (.unallocatedTag 0xE9 (some 0x17))))
+    itBool "E8 11 reserved (unallocated per jcb/ix-0.6)"
+      (eqExcept (peekHeader (ByteArray.mk #[0xE8, 0x11])) (.error (.unallocatedTag 0xE8 (some 0x11))))
+    itBool "E9 18 00 06 wikiPageOp"
+      (eqExcept (peekHeader (ByteArray.mk #[0xE9, 0x18, 0x00, 0x06])) (.ok ⟨.wikiPageOp, some ⟨0x00, 0x06⟩, 4, none⟩))
+    itBool "E9 19 00 06 issueOp"
+      (eqExcept (peekHeader (ByteArray.mk #[0xE9, 0x19, 0x00, 0x06])) (.ok ⟨.issueOp, some ⟨0x00, 0x06⟩, 4, none⟩))
+    itBool "E9 1A 00 06 reviewRecord"
+      (eqExcept (peekHeader (ByteArray.mk #[0xE9, 0x1A, 0x00, 0x06])) (.ok ⟨.reviewRecord, some ⟨0x00, 0x06⟩, 4, none⟩))
+    itBool "E9 1B 00 06 convNode"
+      (eqExcept (peekHeader (ByteArray.mk #[0xE9, 0x1B, 0x00, 0x06])) (.ok ⟨.convNode, some ⟨0x00, 0x06⟩, 4, none⟩))
+    itBool "E9 1C 00 06 importEnvSnapshot"
+      (eqExcept (peekHeader (ByteArray.mk #[0xE9, 0x1C, 0x00, 0x06])) (.ok ⟨.importEnvSnapshot, some ⟨0x00, 0x06⟩, 4, none⟩))
+    itBool "E9 1D 00 06 preIxon"
+      (eqExcept (peekHeader (ByteArray.mk #[0xE9, 0x1D, 0x00, 0x06])) (.ok ⟨.preIxon, some ⟨0x00, 0x06⟩, 4, none⟩))
+    itBool "E9 1E 00 06 ixccIncEntry"
+      (eqExcept (peekHeader (ByteArray.mk #[0xE9, 0x1E, 0x00, 0x06])) (.ok ⟨.ixccIncEntry, some ⟨0x00, 0x06⟩, 4, none⟩))
+    itBool "E9 1F 00 06 infraFleetSpec"
+      (eqExcept (peekHeader (ByteArray.mk #[0xE9, 0x1F, 0x00, 0x06])) (.ok ⟨.infraFleetSpec, some ⟨0x00, 0x06⟩, 4, none⟩))
+    itBool "E9 20 00 06 infraStorageSpec"
+      (eqExcept (peekHeader (ByteArray.mk #[0xE9, 0x20, 0x00, 0x06])) (.ok ⟨.infraStorageSpec, some ⟨0x00, 0x06⟩, 4, none⟩))
+    itBool "E9 21 00 06 infraCostPolicy"
+      (eqExcept (peekHeader (ByteArray.mk #[0xE9, 0x21, 0x00, 0x06])) (.ok ⟨.infraCostPolicy, some ⟨0x00, 0x06⟩, 4, none⟩))
+    itBool "E9 22 00 06 infraReceipt"
+      (eqExcept (peekHeader (ByteArray.mk #[0xE9, 0x22, 0x00, 0x06])) (.ok ⟨.infraReceipt, some ⟨0x00, 0x06⟩, 4, none⟩))
+    itBool "E9 23 00 06 infraWalEntry"
+      (eqExcept (peekHeader (ByteArray.mk #[0xE9, 0x23, 0x00, 0x06])) (.ok ⟨.infraWalEntry, some ⟨0x00, 0x06⟩, 4, none⟩))
+    itBool "unallocated E9 24"
+      (eqExcept (peekHeader (ByteArray.mk #[0xE9, 0x24, 0x00, 0x06])) (.error (.unallocatedTag 0xE9 (some 0x24))))
     itBool "unallocated E0" (eqExcept (peekHeader (ByteArray.mk #[0xE0])) (.error (.unallocatedTag 0xE0 none)))
     itBool "test-only F9 11 rejected by default"
       (eqExcept (peekHeader (ByteArray.mk #[0xF9, 0x11, 0x00, 0x06])) (.error (.testOnlyTagRejected .legacyAkitaCat1)))
@@ -202,7 +233,7 @@ def suite : LSpec.Spec := do
        isRetiredV6ProofTag (ByteArray.mk #[0xF9, 0x04, 0x00, 0x06]) == false &&
        isRetiredV6ProofTag (ByteArray.mk #[0xF9, 0x05, 0x00, 0x06]) == false)
 
-  LSpec.itThunk "runAll: all 91 tags distinct, round-trip encodeHeader/peekHeader, and reject 0.5/0.7/1.0"
+  LSpec.itThunk "runAll: all 103 tags distinct, round-trip encodeHeader/peekHeader, and reject 0.5/0.7/1.0"
     fun () => liftM (m := IO) runAll
 
 end Tests.Ix.TagRegistry
@@ -215,5 +246,6 @@ end Tests.Ix.TagRegistry
 #print axioms Ix.TagRegistry.all_roundtrip_peekHeader
 #print axioms Ix.TagRegistry.roleTable_deprecated_migration_only
 #print axioms Ix.TagRegistry.wave5a_new_slots_ok
+#print axioms Ix.TagRegistry.ixde07_new_slots_ok
 #print axioms Ix.TagRegistry.securityLevelOf_exact
 #print axioms Ix.TagRegistry.retired_v6_tags_reserved

@@ -3,7 +3,7 @@
 
   Reads the canonical binary `.ixon` golden vectors in `Tests/Fixtures/IxonV10/`
   (zero JSON!) and verifies bit-exact parity across Lean and Rust for:
-  1. All 88 non-test-only `TagN(4)` headers (`headers_prod_valid.ixon`).
+  1. All 102 non-test-only `TagN(4)` headers (`headers_prod_valid.ixon`).
   2. All 22 fail-closed rejected headers (`headers_reject.ixon`).
   3. RFC 7693 `BLAKE2b-512` + `outLen` + `key` + `salt` + `personal` KATs
      (`blake2b_kats.ixon`, incl. `0 B`, `3 B`, `127 B`, `128 B`, `129 B`, `1 KiB`).
@@ -69,8 +69,8 @@ def checkHeadersProdValid : IO Unit := do
   let mut off ← expectToolReportHeader "headers_prod_valid.ixon" bytes
   let count := readU16LE bytes off
   off := off + 2
-  if count != 88 then
-    throw <| IO.userError s!"headers_prod_valid.ixon: expected 88 tags, got {count}"
+  if count != 102 then
+    throw <| IO.userError s!"headers_prod_valid.ixon: expected 102 tags, got {count}"
   for i in [0:count] do
     let len := (byteOrZero bytes off).toNat
     off := off + 1

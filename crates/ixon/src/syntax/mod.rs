@@ -171,6 +171,8 @@ mod tests {
       "Nat.add_comm#deadbeef",
       "#deadbeef",
       "#deadbeef.{u} x",
+      "Nat.add_comm#0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+      "#fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210",
       "proj Prod 0 p",
       "proj #abcd1234 1 (mk x y)",
       "42",
@@ -235,7 +237,7 @@ mod tests {
     // Hand-formatted input…
     let src = "\
 ixon 3
-import #9c41aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa9c41
+import #9c41aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa9c419c41aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa9c41
 
 def : String → Except PatchError String :=
   fun (s : String) => Except.ok PatchError String s
@@ -244,7 +246,7 @@ def : String → Except PatchError String :=
     let canonical = "\
 ixon 3
 
-import #9c41aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa9c41
+import #9c41aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa9c419c41aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa9c41
 
 def : String → Except PatchError String := \
 fun (s : String) => Except.ok PatchError String s
@@ -257,8 +259,8 @@ fun (s : String) => Except.ok PatchError String s
   fn kitchen_sink_file() {
     let src = r#"ixon 3
 
-import #aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
-import Std.V2#bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
+import #aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+import Std.V2#bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
 
 def id.{u} : (α : Sort u) → α → α := fun (α : Sort u) (a : α) => a
 
@@ -313,8 +315,8 @@ cprj Nat'.succ := #dddd 0 1
         "⊢ (fun (s : String) => Except.ok PatchError String s) : String → Except PatchError String\n",
       ),
       (
-        "import #aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\nfun (x : Nat) => x : Nat → Nat\n",
-        "import #aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\n\n⊢ (fun (x : Nat) => x) : Nat → Nat\n",
+        "import #aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\nfun (x : Nat) => x : Nat → Nat\n",
+        "import #aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\n\n⊢ (fun (x : Nat) => x) : Nat → Nat\n",
       ),
     ];
     for (src, expected) in cases {
@@ -368,6 +370,18 @@ cprj Nat'.succ := #dddd 0 1
   fn import_hash_must_be_full() {
     let e = parse_file("ixon 3\nimport #abcd\n", &lims()).unwrap_err();
     assert!(matches!(e.kind, ErrorKind::ImportHashLength { found: 4 }));
+    // Legacy 64-hex BLAKE3 import hashes are rejected (B2M16 requires 128 hex).
+    let legacy = format!("ixon 3\nimport #{}\n", "a".repeat(64));
+    let e64 = parse_file(&legacy, &lims()).unwrap_err();
+    assert!(matches!(e64.kind, ErrorKind::ImportHashLength { found: 64 }));
+    // 129-hex exceeds maximum 128 digits in term position.
+    let too_long = format!("#{}", "a".repeat(129));
+    let e129 = parse_term(&too_long, &lims()).unwrap_err();
+    assert!(matches!(e129.kind, ErrorKind::InvalidHash { .. }));
+    // Exact 128-hex B2M16 reference succeeds in term position.
+    let full = format!("#{}", "a".repeat(128));
+    let t = parse_term(&full, &lims()).unwrap();
+    assert!(matches!(&t, Term::Ref(r) if r.hash.as_ref().is_some_and(|h| h.hex.len() == 128)));
   }
 
   #[test]

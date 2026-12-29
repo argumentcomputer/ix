@@ -62,8 +62,8 @@ structure SName where
   span : Span := {}
   deriving BEq, Repr, Inhabited
 
-/-- A `#hex` reference: 4–64 lowercase hex digits (exactly 64 in
-    import position). -/
+/-- A `#hex` reference: 4–128 lowercase hex digits (`64 B` `B2M16`;
+    exactly 128 in import position). -/
 structure HashRef where
   hex : String
   span : Span := {}
@@ -304,7 +304,7 @@ def Decl.span : Decl → Span
   | .prj d => d.span
 
 /-- `import Foo.Bar#hash` (mount under prefix) / `import #hash` (mount
-    at root); import hashes are always full 64-hex. -/
+    at root); import hashes are always full 128-hex (`64 B` `B2M16`). -/
 structure ImportDecl where
   prefixName : Option SName := none
   hash : HashRef

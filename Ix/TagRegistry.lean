@@ -10,18 +10,20 @@
     `.ixe` `E4`/`E5` collision).
   - `0xE8 xx` (Bank 0): extended claims & preimages (`00..10` incl. live drift
     fix `E8 0D..10`, `0C` `RoleTableV6` superseding deprecated migration-only
-    `03`, plus `20..25` `IxNS` claims).
+    `03`, `E8 11` reserved for `accFfiClaim` per `jcb/ix-0.6`, plus `20..25`
+    `IxNS` claims).
   - `0xE9 xx` (Bank 1): storage, file, container, report, manifest & pin headers
-    (`00..16`, wire `[0xE9, kind, major, minor]`, replacing ASCII magics and
-    JSON-first formats).
+    (`00..16`, `E9 17` reserved for `accFfiArtifact` per `jcb/ix-0.6`, plus
+    `18..23` IxDE 0.7 & Infra control-plane objects, wire `[0xE9, kind, major, minor]`,
+    replacing ASCII magics and JSON-first formats).
   - `0xEA xx` (Bank 2): identity, network, RPC & sealed envelopes (`00..0A`,
     `10..14`, wire `[0xEA, kind, major, minor]`).
   - `0xEB xx` (Bank 3): reserved / experimental / local dev.
   - `0xF` Rung 1 (`F0..F7`): core proofs (`F6` retired).
   - `0xF8 xx` (Bank 0): extended proofs (`00..03`, `20..22`, `24`) and
     `H-CBPT` Merkle proofs (`40..42`).
-  - `0xF9 xx` (Bank 1): proof-system & signature payloads (`00..02`, `10..11`,
-    `20..22`, wire `[0xF9, alg, major, minor]`). `securityLevelOf` is a pure
+  - `0xF9 xx` (Bank 1): proof-system & signature payloads (`00..02`, `04..05`,
+    `10..11`, `20..22`, wire `[0xF9, alg, major, minor]`). `securityLevelOf` is a pure
     total function of `0xF9 xx`. Zero slots exist for `SLH-DSA-128s/192s`,
     KZG (`BLS12-381`, or retired `BN254` / `IXL3BN1\0`), or `Ed25519CompatV05`.
 -/
@@ -97,6 +99,7 @@ inductive ObjectTag where
   | evalAssumption            -- E8 0E (drift fix vs proof.rs)
   | linkedCircuitEntry        -- E8 0F (drift fix vs proof.rs)
   | circuitMeta               -- E8 10 (unhashed §7 trailer; drift fix vs Claim.lean/proof.rs)
+  -- E8 11 reserved for `accFfiClaim` per `jcb/ix-0.6` (left unallocated here for clean cherry-pick)
   | ixnsAuthClaim             -- E8 20
   | ixnsDelegationClaim       -- E8 21
   | ixnsRootClaim             -- E8 22
@@ -127,6 +130,19 @@ inductive ObjectTag where
   | tensorBlob                -- E9 14 (64B-aligned TensorBlobV1 weights/tensors)
   | ixhBinderHints            -- E9 15 (.ixh untrusted RLE PropWhen/waveRank sidecar)
   | ixsplitPlan               -- E9 16 (.ixsplit untrusted sub-declaration sharding plan)
+  -- E9 17 reserved for `accFfiArtifact` per `jcb/ix-0.6` (left unallocated here for clean cherry-pick)
+  | wikiPageOp                -- E9 18 (IxDE 0.7 Verso wiki causal op / snapshot)
+  | issueOp                   -- E9 19 (IxDE 0.7 proof-gated issue causal op / spec)
+  | reviewRecord              -- E9 1A (IxDE 0.7 merge proposal & PQ review record)
+  | convNode                  -- E9 1B (IxDE 0.7 MCT ConvNode envelope; inner 1-byte subtype 0..8)
+  | importEnvSnapshot         -- E9 1C (IxDE 0.7 pre-indexed LoadedImportEnv snapshot)
+  | preIxon                   -- E9 1D (IxDE 0.7 PreIxon .ixp pre-elab IR on 64 B B2M16)
+  | ixccIncEntry              -- E9 1E (IxDE 0.7 IxCC.Incremental per-fn cache entry)
+  | infraFleetSpec            -- E9 1F (IxDE 0.7 Infra EC2/GPU/Xeon fleet spec)
+  | infraStorageSpec          -- E9 20 (IxDE 0.7 Infra S3 CAS + Forgejo storage spec)
+  | infraCostPolicy           -- E9 21 (IxDE 0.7 Infra pinned SkuSnapshot & u64 spend cap policy)
+  | infraReceipt              -- E9 22 (IxDE 0.7 Infra live-inventory / CostExplorer reconcile receipt)
+  | infraWalEntry             -- E9 23 (IxDE 0.7 Infra E0 PendingBoundary WAL record)
   -- 0xEA xx (Bank 2): Identity, Network, RPC & Sealed Envelopes
   | deviceCertV1              -- EA 00
   | deviceRevocationList      -- EA 01
@@ -228,6 +244,18 @@ def wireBytes : ObjectTag → List UInt8
   | .tensorBlob               => [0xE9, 0x14]
   | .ixhBinderHints           => [0xE9, 0x15]
   | .ixsplitPlan              => [0xE9, 0x16]
+  | .wikiPageOp               => [0xE9, 0x18]
+  | .issueOp                  => [0xE9, 0x19]
+  | .reviewRecord             => [0xE9, 0x1A]
+  | .convNode                 => [0xE9, 0x1B]
+  | .importEnvSnapshot        => [0xE9, 0x1C]
+  | .preIxon                  => [0xE9, 0x1D]
+  | .ixccIncEntry             => [0xE9, 0x1E]
+  | .infraFleetSpec           => [0xE9, 0x1F]
+  | .infraStorageSpec         => [0xE9, 0x20]
+  | .infraCostPolicy          => [0xE9, 0x21]
+  | .infraReceipt             => [0xE9, 0x22]
+  | .infraWalEntry            => [0xE9, 0x23]
   | .deviceCertV1             => [0xEA, 0x00]
   | .deviceRevocationList     => [0xEA, 0x01]
   | .swarmTicketV1            => [0xEA, 0x02]
@@ -296,7 +324,10 @@ def bank : ObjectTag → TagBank
   | .ixprofProfile | .modelAdvice | .b2m16Outboard | .binaryCert
   | .workspaceRevision | .eventsLog | .proxyTranscript | .storedPlan
   | .workerFrame | .toolReport | .benchReport | .migrationManifest
-  | .artifactPin | .compileEquations | .tensorBlob | .ixhBinderHints | .ixsplitPlan => .e9
+  | .artifactPin | .compileEquations | .tensorBlob | .ixhBinderHints | .ixsplitPlan
+  | .wikiPageOp | .issueOp | .reviewRecord | .convNode | .importEnvSnapshot
+  | .preIxon | .ixccIncEntry | .infraFleetSpec | .infraStorageSpec
+  | .infraCostPolicy | .infraReceipt | .infraWalEntry => .e9
   | .deviceCertV1 | .deviceRevocationList | .swarmTicketV1 | .nodeCapsV1
   | .jobDescriptorV1 | .endpointRecord | .softReceipt | .epochBundle
   | .hsmRootDelegationCert | .sealedEnvelope | .teeQuote | .rpcBlob
@@ -337,8 +368,8 @@ def isDeprecatedMigrationOnly (t : ObjectTag) : Bool :=
 def isProductionAllowed (t : ObjectTag) : Bool :=
   !t.isTestOnly && !t.isDeprecatedMigrationOnly
 
-/-- Complete ordered enumeration of all 91 allocated `Ix 1.0` enum entries
-(90 non-test-only slots; 90 non-deprecated slots; 89 strict production slots
+/-- Complete ordered enumeration of all 103 allocated `Ix 1.0` enum entries
+(102 non-test-only slots; 102 non-deprecated slots; 101 strict production slots
 excluding test-only `F9 11` and deprecated migration-only `E8 03`). -/
 def all : List ObjectTag := [
   .comm, .assumptionTree, .evalClaim, .checkClaim, .checkEnvClaim,
@@ -352,6 +383,9 @@ def all : List ObjectTag := [
   .workspaceRevision, .eventsLog, .proxyTranscript, .storedPlan,
   .workerFrame, .toolReport, .benchReport, .migrationManifest,
   .artifactPin, .compileEquations, .tensorBlob, .ixhBinderHints, .ixsplitPlan,
+  .wikiPageOp, .issueOp, .reviewRecord, .convNode, .importEnvSnapshot,
+  .preIxon, .ixccIncEntry, .infraFleetSpec, .infraStorageSpec,
+  .infraCostPolicy, .infraReceipt, .infraWalEntry,
   .deviceCertV1, .deviceRevocationList, .swarmTicketV1, .nodeCapsV1,
   .jobDescriptorV1, .endpointRecord, .softReceipt, .epochBundle,
   .hsmRootDelegationCert, .sealedEnvelope, .teeQuote, .rpcBlob,
@@ -483,6 +517,19 @@ def decodeE9? : UInt8 → Option ObjectTag
   | 0x14 => some .tensorBlob
   | 0x15 => some .ixhBinderHints
   | 0x16 => some .ixsplitPlan
+  -- 0x17 reserved for `accFfiArtifact` per `jcb/ix-0.6`
+  | 0x18 => some .wikiPageOp
+  | 0x19 => some .issueOp
+  | 0x1A => some .reviewRecord
+  | 0x1B => some .convNode
+  | 0x1C => some .importEnvSnapshot
+  | 0x1D => some .preIxon
+  | 0x1E => some .ixccIncEntry
+  | 0x1F => some .infraFleetSpec
+  | 0x20 => some .infraStorageSpec
+  | 0x21 => some .infraCostPolicy
+  | 0x22 => some .infraReceipt
+  | 0x23 => some .infraWalEntry
   | _    => none
 
 /-- Map a `0xEA sub` byte to its `ObjectTag`. -/
@@ -673,9 +720,44 @@ def allWireBytesDistinct : Bool :=
   let ws := ObjectTag.all.map ObjectTag.wireBytes
   ws.length == ws.eraseDups.length
 
-/-- Kernel-checked: all 89 allocated `ObjectTag` wire encodings are pairwise disjoint. -/
+/-- Kernel-checked: all 103 allocated `ObjectTag` wire encodings are pairwise disjoint. -/
 theorem all_wireBytes_distinct : allWireBytesDistinct = true := by
   decide
+
+/-- Kernel-checked: IxDE 0.7 + Infra slots `E9 18..23` decode cleanly, while
+`E8 11` / `E9 17` (reserved per `jcb/ix-0.6`) and `E9 24` remain unallocated. -/
+theorem ixde07_new_slots_ok :
+    peekHeader (ByteArray.mk #[0xE9, 0x18, 0x00, 0x06]) =
+      .ok ⟨.wikiPageOp, some IxVersion.current, 4, none⟩ ∧
+    peekHeader (ByteArray.mk #[0xE9, 0x19, 0x00, 0x06]) =
+      .ok ⟨.issueOp, some IxVersion.current, 4, none⟩ ∧
+    peekHeader (ByteArray.mk #[0xE9, 0x1A, 0x00, 0x06]) =
+      .ok ⟨.reviewRecord, some IxVersion.current, 4, none⟩ ∧
+    peekHeader (ByteArray.mk #[0xE9, 0x1B, 0x00, 0x06]) =
+      .ok ⟨.convNode, some IxVersion.current, 4, none⟩ ∧
+    peekHeader (ByteArray.mk #[0xE9, 0x1C, 0x00, 0x06]) =
+      .ok ⟨.importEnvSnapshot, some IxVersion.current, 4, none⟩ ∧
+    peekHeader (ByteArray.mk #[0xE9, 0x1D, 0x00, 0x06]) =
+      .ok ⟨.preIxon, some IxVersion.current, 4, none⟩ ∧
+    peekHeader (ByteArray.mk #[0xE9, 0x1E, 0x00, 0x06]) =
+      .ok ⟨.ixccIncEntry, some IxVersion.current, 4, none⟩ ∧
+    peekHeader (ByteArray.mk #[0xE9, 0x1F, 0x00, 0x06]) =
+      .ok ⟨.infraFleetSpec, some IxVersion.current, 4, none⟩ ∧
+    peekHeader (ByteArray.mk #[0xE9, 0x20, 0x00, 0x06]) =
+      .ok ⟨.infraStorageSpec, some IxVersion.current, 4, none⟩ ∧
+    peekHeader (ByteArray.mk #[0xE9, 0x21, 0x00, 0x06]) =
+      .ok ⟨.infraCostPolicy, some IxVersion.current, 4, none⟩ ∧
+    peekHeader (ByteArray.mk #[0xE9, 0x22, 0x00, 0x06]) =
+      .ok ⟨.infraReceipt, some IxVersion.current, 4, none⟩ ∧
+    peekHeader (ByteArray.mk #[0xE9, 0x23, 0x00, 0x06]) =
+      .ok ⟨.infraWalEntry, some IxVersion.current, 4, none⟩ ∧
+    peekHeader (ByteArray.mk #[0xE8, 0x11]) =
+      .error (.unallocatedTag 0xE8 (some 0x11)) ∧
+    peekHeader (ByteArray.mk #[0xE9, 0x17, 0x00, 0x06]) =
+      .error (.unallocatedTag 0xE9 (some 0x17)) ∧
+    peekHeader (ByteArray.mk #[0xE9, 0x24, 0x00, 0x06]) =
+      .error (.unallocatedTag 0xE9 (some 0x24)) := by
+  exact ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
 
 /-- Kernel-checked: legacy `E8 03` (`roleTable`) is deprecated migration-only,
 still accepted by `peekHeader` for `v0.5` migration, and rejected by

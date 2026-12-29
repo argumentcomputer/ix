@@ -65,7 +65,12 @@ def genHex (len : Nat) : Gen String := do
   return s
 
 def genHash : Gen HashRef := do
-  return { hex := ← genHex (4 + (← Gen.chooseNat 0 11)) }
+  let len ← frequency [
+    (4, do return 4 + (← Gen.chooseNat 0 11)),
+    (1, pure 64),
+    (2, pure 128)
+  ]
+  return { hex := ← genHex len }
 
 /-- Universe variables: `Str` only; includes `"max"` (must print
     escaped in universe positions). -/
@@ -284,7 +289,7 @@ def genDecl (depth : Nat) : Gen Decl := do
 
 def genImport : Gen ImportDecl := do
   return { prefixName := ← frequency [(1, some <$> genSName), (1, pure none)]
-           hash := { hex := ← genHex 64 } }
+           hash := { hex := ← genHex 128 } }
 
 def genFile : Gen File := do
   let nImports ← Gen.chooseNat 0 2
