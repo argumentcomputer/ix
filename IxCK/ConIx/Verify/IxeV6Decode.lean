@@ -506,7 +506,10 @@ private theorem materializeOneDagNodeToEnv_spec (bs : Array UInt8) (ix : IxeV6In
   let sOff := (dag.nodeSlotOff.getD i 0).toNat
   let sLen := (dag.nodeSlotLen.getD i 0).toNat
   by_cases h0 : (op == (0x0 : UInt32)) = true
-  · rw [ite_eq_left h0]; dsimp only
+  · rw [ite_eq_left h0]
+    by_cases hlt : (!Nat.blt a0.toNat univIds.size) = true
+    · rw [ite_eq_left hlt]; dsimp only; exact ⟨EnvLvlsExprsExt.refl ce, hce, fun h => Bool.noConfusion h⟩
+    rw [ite_eq_right hlt]; dsimp only
     obtain ⟨L, hL⟩ := array_getD_lvl_zero_denotes hce huniv a0.toNat
     have hm := ConIxEnv.mkSort_spec ce (univIds.getD a0.toNat 0) hce hL
     rcases hM : ce.mkSort (univIds.getD a0.toNat 0) with ⟨e1, id⟩
@@ -526,25 +529,35 @@ private theorem materializeOneDagNodeToEnv_spec (bs : Array UInt8) (ix : IxeV6In
   · rw [ite_eq_left h2]
     by_cases hnf : (refCids.getD a0.toNat notFound32 == notFound32) = true
     · rw [ite_eq_left hnf]; dsimp only; exact ⟨EnvLvlsExprsExt.refl ce, hce, fun h => Bool.noConfusion h⟩
-    rw [ite_eq_right hnf]; dsimp only
+    rw [ite_eq_right hnf]
     have hgu : ∀ (r j : Nat) (acc : Array LevelId),
         (∀ k, k < acc.size → ∃ L, LvlDenotes (ConIxArena.ofEnv ce 64 64) (acc.getD k 0) L) →
-        ∀ k, k < (gatherIxeDagUnivsLoop dag univIds (lvlSliceStart a1) r j acc).size →
-          ∃ L, LvlDenotes (ConIxArena.ofEnv ce 64 64) ((gatherIxeDagUnivsLoop dag univIds (lvlSliceStart a1) r j acc).getD k 0) L := by
+        ∀ k, k < (gatherIxeDagUnivsLoop dag univIds (lvlSliceStart a1) r j acc).2.size →
+          ∃ L, LvlDenotes (ConIxArena.ofEnv ce 64 64) ((gatherIxeDagUnivsLoop dag univIds (lvlSliceStart a1) r j acc).2.getD k 0) L := by
       intro r; induction r with
       | zero => intro _ _ hacc; exact hacc
       | succ r ih =>
         intro j acc hacc
-        apply ih (j + 1)
-        intro k hk; rw [Array.size_push] at hk
-        by_cases hlt : k < acc.size
-        · rw [array_getD_push_lt _ _ 0 hlt]; exact hacc k hlt
-        · have hkEq : k = acc.size := by omega
-          subst hkEq; rw [array_getD_push_eq]; exact array_getD_lvl_zero_denotes hce huniv _
+        unfold gatherIxeDagUnivsLoop; dsimp only
+        split
+        · exact hacc
+        · split
+          · exact hacc
+          · apply ih (j + 1)
+            intro k hk; rw [Array.size_push] at hk
+            by_cases hlt : k < acc.size
+            · rw [array_getD_push_lt _ _ 0 hlt]; exact hacc k hlt
+            · have hkEq : k = acc.size := by omega
+              subst hkEq; rw [array_getD_push_eq]; exact array_getD_lvl_zero_denotes hce huniv _
     have hus := hgu (lvlSliceLen a1) 0 (emptyU32 (lvlSliceLen a1)) (fun _ hk => by simp [emptyU32] at hk)
+    rcases hG : gatherIxeDagUnivsLoop dag univIds (lvlSliceStart a1) (lvlSliceLen a1) 0 (emptyU32 (lvlSliceLen a1)) with ⟨okU, us⟩
+    rw [hG] at hus; dsimp only at hus ⊢
+    by_cases hoku : (!okU) = true
+    · rw [ite_eq_left hoku]; dsimp only; exact ⟨EnvLvlsExprsExt.refl ce, hce, fun h => Bool.noConfusion h⟩
+    rw [ite_eq_right hoku]; dsimp only
     obtain ⟨Ls, hlen, hden⟩ := exist_lvl_list_of_arr _ hus
-    have hm := ConIxEnv.mkConst_spec ce (refCids.getD a0.toNat notFound32) _ hce hlen hden
-    rcases hM : ce.mkConst (refCids.getD a0.toNat notFound32) _ with ⟨e1, id⟩
+    have hm := ConIxEnv.mkConst_spec ce (refCids.getD a0.toNat notFound32) us hce hlen hden
+    rcases hM : ce.mkConst (refCids.getD a0.toNat notFound32) us with ⟨e1, id⟩
     rw [hM] at hm; dsimp only at hm ⊢
     exact ⟨⟨hm.2.2.2.2.2.2.2.1, hm.2.1, hm.2.2.1, hm.2.2.2.1, hm.2.2.2.2.1, hm.2.2.2.2.2.1, hm.2.2.2.2.2.2.1⟩,
            hm.2.2.2.2.2.2.2.2.1, fun hok => ⟨_, hm.2.2.2.2.2.2.2.2.2 (by cases h : isSentinel32 id <;> simp_all)⟩⟩
@@ -1909,7 +1922,10 @@ private theorem materializeOneDagNodeToScratch_spec (bs : Array UInt8) (ix : Ixe
   let sOff := (dag.nodeSlotOff.getD i 0).toNat
   let sLen := (dag.nodeSlotLen.getD i 0).toNat
   by_cases h0 : (op == (0x0 : UInt32)) = true
-  · rw [ite_eq_left h0]; dsimp only
+  · rw [ite_eq_left h0]
+    by_cases hlt : (!Nat.blt a0.toNat univIds.size) = true
+    · rw [ite_eq_left hlt]; dsimp only; exact ⟨ArenaExt.refl a, hi, fun h => Bool.noConfusion h⟩
+    rw [ite_eq_right hlt]; dsimp only
     obtain ⟨L, hL, hLd⟩ := array_getD_lvl_zero_scratch hi huniv a0.toNat
     have hm := mkSort_spec a (univIds.getD a0.toNat 0) epoch hi hL
     rcases hM : a.mkSort (univIds.getD a0.toNat 0) epoch with ⟨a1', id⟩
@@ -1927,26 +1943,36 @@ private theorem materializeOneDagNodeToScratch_spec (bs : Array UInt8) (ix : Ixe
   · rw [ite_eq_left h2]
     by_cases hnf : (refCids.getD a0.toNat notFound32 == notFound32) = true
     · rw [ite_eq_left hnf]; dsimp only; exact ⟨ArenaExt.refl a, hi, fun h => Bool.noConfusion h⟩
-    rw [ite_eq_right hnf]; dsimp only
+    rw [ite_eq_right hnf]
     have hgu : ∀ (r j : Nat) (acc : Array LevelId),
         (∀ k, k < acc.size → ∃ L, LvlDenotes a (acc.getD k 0) L ∧ L.allParamsDefined (List.range numLvls) = true) →
-        ∀ k, k < (gatherIxeDagUnivsLoop dag univIds (lvlSliceStart a1) r j acc).size →
-          ∃ L, LvlDenotes a ((gatherIxeDagUnivsLoop dag univIds (lvlSliceStart a1) r j acc).getD k 0) L ∧
+        ∀ k, k < (gatherIxeDagUnivsLoop dag univIds (lvlSliceStart a1) r j acc).2.size →
+          ∃ L, LvlDenotes a ((gatherIxeDagUnivsLoop dag univIds (lvlSliceStart a1) r j acc).2.getD k 0) L ∧
             L.allParamsDefined (List.range numLvls) = true := by
       intro r; induction r with
       | zero => intro _ _ hacc; exact hacc
       | succ r ih =>
         intro j acc hacc
-        apply ih (j + 1)
-        intro k hk; rw [Array.size_push] at hk
-        by_cases hlt : k < acc.size
-        · rw [array_getD_push_lt _ _ 0 hlt]; exact hacc k hlt
-        · have hkEq : k = acc.size := by omega
-          subst hkEq; rw [array_getD_push_eq]; exact array_getD_lvl_zero_scratch hi huniv _
+        unfold gatherIxeDagUnivsLoop; dsimp only
+        split
+        · exact hacc
+        · split
+          · exact hacc
+          · apply ih (j + 1)
+            intro k hk; rw [Array.size_push] at hk
+            by_cases hlt : k < acc.size
+            · rw [array_getD_push_lt _ _ 0 hlt]; exact hacc k hlt
+            · have hkEq : k = acc.size := by omega
+              subst hkEq; rw [array_getD_push_eq]; exact array_getD_lvl_zero_scratch hi huniv _
     have hus := hgu (lvlSliceLen a1) 0 (emptyU32 (lvlSliceLen a1)) (fun _ hk => by simp [emptyU32] at hk)
+    rcases hG : gatherIxeDagUnivsLoop dag univIds (lvlSliceStart a1) (lvlSliceLen a1) 0 (emptyU32 (lvlSliceLen a1)) with ⟨okU, us⟩
+    rw [hG] at hus; dsimp only at hus ⊢
+    by_cases hoku : (!okU) = true
+    · rw [ite_eq_left hoku]; dsimp only; exact ⟨ArenaExt.refl a, hi, fun h => Bool.noConfusion h⟩
+    rw [ite_eq_right hoku]; dsimp only
     obtain ⟨Ls, hlen, hden, hdef⟩ := exist_lvl_list_def_of_arr _ hus
-    have hm := mkConst_spec a (refCids.getD a0.toNat notFound32) _ epoch hi hlen hden
-    rcases hM : a.mkConst (refCids.getD a0.toNat notFound32) _ epoch with ⟨a1', id⟩
+    have hm := mkConst_spec a (refCids.getD a0.toNat notFound32) us epoch hi hlen hden
+    rcases hM : a.mkConst (refCids.getD a0.toNat notFound32) us epoch with ⟨a1', id⟩
     rw [hM] at hm; dsimp only at hm ⊢
     exact ⟨hm.1, hm.2.1, fun hok => ⟨_, hm.2.2 (by cases h : isSentinel32 id <;> simp_all), hdef⟩⟩
   rw [ite_eq_right h2]

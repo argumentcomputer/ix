@@ -1484,6 +1484,21 @@ theorem khmRed_exprMapKeys {env : Env .anon} (hne : StoreNoEmptyKeys env)
     rw [exprMapKeys_natOpResult hfix hres]
     exact .natOp hmem hst (khmRed_exprMapKeys hne hfix hnoSucc hnoAdd hr1) (exprMapKeys_rawNatLit? hfix hraw1)
       (khmRed_exprMapKeys hne hfix hnoSucc hnoAdd hr2) (exprMapKeys_rawNatLit? hfix hraw2) hres
+  | _, _, _, @KhmRed.natAddSucc _ d us b k hsup hty => by
+    by_cases hk : k = 0
+    · simp only [Ix.Kernel.Rules.natAddLit, hk, ↓reduceIte, exprMapKeys,
+        hfix Ix.Kernel.natAddName (not_isConIxEmptyKey_role _),
+        hfix natSuccName (not_isConIxEmptyKey_role _)]
+      have h := KhmRed.natAddSucc (d := d) (us := us) (b := exprMapKeys σ b) (k := 0) hsup hty
+      simpa [Ix.Kernel.Rules.natAddLit] using h
+    · simp only [Ix.Kernel.Rules.natAddLit, hk, ↓reduceIte, exprMapKeys,
+        hfix Ix.Kernel.natAddName (not_isConIxEmptyKey_role _),
+        hfix natSuccName (not_isConIxEmptyKey_role _)]
+      have h := KhmRed.natAddSucc (d := d) (us := us) (b := exprMapKeys σ b) (k := k) hsup hty
+      simpa [Ix.Kernel.Rules.natAddLit, hk] using h
+  | _, _, _, .natAddZero hsup hty hr hraw => by
+    simp only [exprMapKeys, hfix Ix.Kernel.natAddName (not_isConIxEmptyKey_role _)]
+    exact .natAddZero hsup hty (khmRed_exprMapKeys hne hfix hnoSucc hnoAdd hr) (exprMapKeys_rawNatLit? hfix hraw)
   | _, _, _, @KhmRed.proj _ _ sn _ _ entry _ _ _ _ hfp hfn hi hlen hus hfire hfc hcerts => by
     obtain ⟨hsnNE, hctorNE, _⟩ := env_findProj?_noEmptyKeys hne hfp
     have hciNE := hne _ (List.mem_of_find?_eq_some hfc)
@@ -1606,6 +1621,46 @@ theorem khmDefEq_exprMapKeys {env : Env .anon} (hne : StoreNoEmptyKeys env)
       (khmRed_exprMapKeys hne hfix hnoSucc hnoAdd h2) (exprMapKeys_isUnitLikeTy hfix h3)
       (khmInfer_exprMapKeys hne hfix hnoSucc hnoAdd h4)
       (khmRed_exprMapKeys hne hfix hnoSucc hnoAdd h5) (exprMapKeys_isUnitLikeTy hfix h6)
+  | _, _, _, @KhmDefEq.structEta _ _ a b tb wtb c us cvc cnP cnF T us' cvT caps
+      hb htb hfnA hfc hlenA hfnW hfT heta hetaC hnrT hnrC hlenW husLen hlps htw hlvEq hcerts htake hdrop => by
+    have hcNE := hne _ (List.mem_of_find?_eq_some hfc)
+    have hTNE := hne _ (List.mem_of_find?_eq_some hfT)
+    have hnmC : cvc.name = c := by simpa [ConstantInfo.name, ConstantInfo.toConstantVal] using List.find?_some hfc
+    have hnmT : cvT.name = T := by simpa [ConstantInfo.name, ConstantInfo.toConstantVal] using List.find?_some hfT
+    have hcerts' := khmCerts_exprMapKeys hne hfix hnoSucc hnoAdd hcerts
+    rw [exprMapKeys_eq_self_of_noEmptyKeys_gen hfix (exprNoEmptyKeys_instLevels _ _ hTNE.2)] at hcerts'
+    have hdrop' := khmDefEqList_exprMapKeys hne hfix hnoSucc hnoAdd hdrop
+    have hprojMap : (List.map (fun j => Expr.proj T j b) (List.range caps.etaFields)).map (exprMapKeys σ) =
+        (List.range caps.etaFields).map (fun j => Expr.proj T j (exprMapKeys σ b)) := by
+      rw [List.map_map]
+      apply List.map_congr_left
+      intro j _
+      simp only [Function.comp, exprMapKeys, hfix T (hnmT ▸ hTNE.1)]
+    rw [hprojMap, List.map_drop] at hdrop'
+    exact .structEta (khmInfer_exprMapKeys hne hfix hnoSucc hnoAdd hb)
+      (khmRed_exprMapKeys hne hfix hnoSucc hnoAdd htb)
+      (by rw [exprMapKeys_getAppFn, hfnA]; simp [exprMapKeys, hfix c (hnmC ▸ hcNE.1)])
+      hfc (by rw [exprMapKeys_getAppArgs, List.length_map]; exact hlenA)
+      (by rw [exprMapKeys_getAppFn, hfnW]; simp [exprMapKeys, hfix T (hnmT ▸ hTNE.1)])
+      hfT heta hetaC hnrT hnrC (by rw [exprMapKeys_getAppArgs, List.length_map]; exact hlenW)
+      husLen hlps htw hlvEq
+      (by rw [exprMapKeys_getAppArgs]; exact hcerts')
+      (by rw [exprMapKeys_getAppArgs, exprMapKeys_getAppArgs, ← List.map_take]; exact khmDefEqList_exprMapKeys hne hfix hnoSucc hnoAdd htake)
+      (by rw [exprMapKeys_getAppArgs]; exact hdrop')
+  | _, _, _, @KhmDefEq.structUnit _ _ a ta wta b tb wtb T us' cvT caps
+      ha hta hfnA hfT hunit hnrT hlenA husLen hb htb hdeq hcerts => by
+    have hTNE := hne _ (List.mem_of_find?_eq_some hfT)
+    have hnmT : cvT.name = T := by simpa [ConstantInfo.name, ConstantInfo.toConstantVal] using List.find?_some hfT
+    have hcerts' := khmCerts_exprMapKeys hne hfix hnoSucc hnoAdd hcerts
+    rw [exprMapKeys_eq_self_of_noEmptyKeys_gen hfix (exprNoEmptyKeys_instLevels _ _ hTNE.2)] at hcerts'
+    exact .structUnit (khmInfer_exprMapKeys hne hfix hnoSucc hnoAdd ha)
+      (khmRed_exprMapKeys hne hfix hnoSucc hnoAdd hta)
+      (by rw [exprMapKeys_getAppFn, hfnA]; simp [exprMapKeys, hfix T (hnmT ▸ hTNE.1)])
+      hfT hunit hnrT (by rw [exprMapKeys_getAppArgs, List.length_map]; exact hlenA)
+      husLen (khmInfer_exprMapKeys hne hfix hnoSucc hnoAdd hb)
+      (khmRed_exprMapKeys hne hfix hnoSucc hnoAdd htb)
+      (khmDefEq_exprMapKeys hne hfix hnoSucc hnoAdd hdeq)
+      (by rw [exprMapKeys_getAppArgs]; exact hcerts')
 
 theorem khmInfer_exprMapKeys {env : Env .anon} (hne : StoreNoEmptyKeys env)
     {σ : Key .anon → Key .anon}

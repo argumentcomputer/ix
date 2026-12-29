@@ -465,6 +465,8 @@ theorem lvlLeqCore_eqn (fuel : Nat) (st : WmState) (uIn : LevelId) (kuIn : Nat)
         let ku := ku0 - common
         let kv := kv0 - common
         if u == v then (st, Nat.ble ku kv)
+        else if st.arena.lvlTag u == ltagParam && st.arena.lvlTag v == ltagParam &&
+            st.arena.lvlArg0 u == st.arena.lvlArg0 v then (st, Nat.ble ku kv)
         else if st.arena.lvlIsAlwaysZero u && Nat.ble ku kv then (st, true)
         else if st.arena.lvlIsAlwaysZero v && Nat.blt kv ku then (st, false)
         else
@@ -490,21 +492,22 @@ theorem lvlLeqCore_eqn (fuel : Nat) (st : WmState) (uIn : LevelId) (kuIn : Nat)
                   let (st1, ok1) := lvlLeqCore fuel st u1 ku v kv
                   if !ok1 then (st1, false) else lvlLeqCore fuel st1 u2 ku v kv
                 else if st.arena.lvlTag u2 == ltagParam then
-                  lvlLeqSplitParam fuel st (st.arena.lvlArg0 u2) u ku v kv
+                  let p := st.arena.lvlArg0 u2
+                  lvlLeqSplitParam fuel st p u ku v kv
                 else if st.arena.lvlTag u2 == ltagMax then
-                  let ep := st.curEpoch
-                  let (a1, ia) := st.arena.mkLvlIMax u1 (st.arena.lvlArg0 u2) ep
-                  let (a2, ib) := a1.mkLvlIMax u1 (st.arena.lvlArg1 u2) ep
-                  if isSentinel32 ia || isSentinel32 ib then ({ st with arena := a2 }, false)
+                  let u2a := st.arena.lvlArg0 u2
+                  let u2b := st.arena.lvlArg1 u2
+                  let (st2, ia, ib) := wmStateMkLvlIMax2 st u1 u2a u2b
+                  if isSentinel32 ia || isSentinel32 ib then (st2, false)
                   else
-                    let (st1, ok1) := lvlLeqCore fuel { st with arena := a2 } ia ku v kv
+                    let (st1, ok1) := lvlLeqCore fuel st2 ia ku v kv
                     if !ok1 then (st1, false) else lvlLeqCore fuel st1 ib ku v kv
                 else if st.arena.lvlTag u2 == ltagIMax then
-                  let ep := st.curEpoch
-                  let (a1, ia) := st.arena.mkLvlIMax u1 (st.arena.lvlArg1 u2) ep
-                  if isSentinel32 ia then ({ st with arena := a1 }, false)
+                  let u2b := st.arena.lvlArg1 u2
+                  let (st2, ia) := wmStateMkLvlIMax1 st u1 u2b
+                  if isSentinel32 ia then (st2, false)
                   else
-                    let (st1, ok1) := lvlLeqCore fuel { st with arena := a1 } ia ku v kv
+                    let (st1, ok1) := lvlLeqCore fuel st2 ia ku v kv
                     if !ok1 then (st1, false) else lvlLeqCore fuel st1 u2 ku v kv
                 else (st, false)
               else if tv == ltagMax then
@@ -528,27 +531,28 @@ theorem lvlLeqCore_eqn (fuel : Nat) (st : WmState) (uIn : LevelId) (kuIn : Nat)
                   let (st1, ok1) := lvlLeqCore fuel st u ku v1 kv
                   if ok1 then (st1, true) else lvlLeqCore fuel st1 u ku v2 kv
                 else if st.arena.lvlTag v2 == ltagParam then
-                  lvlLeqSplitParam fuel st (st.arena.lvlArg0 v2) u ku v kv
+                  let p := st.arena.lvlArg0 v2
+                  lvlLeqSplitParam fuel st p u ku v kv
                 else if st.arena.lvlTag v2 == ltagMax then
-                  let ep := st.curEpoch
-                  let (a1, ia) := st.arena.mkLvlIMax v1 (st.arena.lvlArg0 v2) ep
-                  let (a2, ib) := a1.mkLvlIMax v1 (st.arena.lvlArg1 v2) ep
-                  if isSentinel32 ia || isSentinel32 ib then ({ st with arena := a2 }, false)
+                  let v2a := st.arena.lvlArg0 v2
+                  let v2b := st.arena.lvlArg1 v2
+                  let (st2, ia, ib) := wmStateMkLvlIMax2 st v1 v2a v2b
+                  if isSentinel32 ia || isSentinel32 ib then (st2, false)
                   else
-                    let (st1, ok1) := lvlLeqCore fuel { st with arena := a2 } u ku ia kv
+                    let (st1, ok1) := lvlLeqCore fuel st2 u ku ia kv
                     if ok1 then (st1, true) else lvlLeqCore fuel st1 u ku ib kv
                 else if st.arena.lvlTag v2 == ltagIMax then
-                  let ep := st.curEpoch
-                  let (a1, ia) := st.arena.mkLvlIMax v1 (st.arena.lvlArg1 v2) ep
-                  if isSentinel32 ia then ({ st with arena := a1 }, false)
+                  let v2b := st.arena.lvlArg1 v2
+                  let (st2, ia) := wmStateMkLvlIMax1 st v1 v2b
+                  if isSentinel32 ia then (st2, false)
                   else
-                    let (st1, ok1) := lvlLeqCore fuel { st with arena := a1 } u ku ia kv
+                    let (st1, ok1) := lvlLeqCore fuel st2 u ku ia kv
                     if ok1 then (st1, true) else lvlLeqCore fuel st1 u ku v2 kv
                 else (st, false)
               else (st, false)
             if ok then
               if canCache then
-                ({ stRes with lvlLeqC := stRes.lvlLeqC.insertSession key acceptVerdict32 stRes.curEpoch }, true)
+                (stRes.insertLvlLeqC key acceptVerdict32, true)
               else (stRes, true)
             else (stRes, false) := by
   cases fuel <;> rfl
@@ -568,10 +572,8 @@ theorem inferSpineWalkKhm_eqn (fuel : Nat) (isIO : Bool) (w : ConIxWorker)
           let (w1, piTy, curEnvLen) :=
             if w.arena.exprTag curTy == etagForallE then (w, curTy, envLen)
             else
-              let (aMat, matTy) :=
-                if envLen == (0 : UInt32) then (w.arena, curTy)
-                else wmInstEnv w.wm envBase envLen w.curEpoch 1024 w.arena (0 : UInt32) curTy
-              let wMat := { w with arena := aMat, wm := w.wm.setEnvSp envBase }
+              let ⟨wMat0, matTy⟩ := w.runWmInstEnv envBase envLen 1024 curTy
+              let wMat := { wMat0 with wm := wMat0.wm.setEnvSp envBase }
               if isSentinel32 matTy then (wMat, fallbackSentinel32, (0 : UInt32))
               else
                 let (wW, wh) := whnfKhm fuel' true wMat matTy
@@ -583,16 +585,15 @@ theorem inferSpineWalkKhm_eqn (fuel : Nat) (isIO : Bool) (w : ConIxWorker)
             let codBody := w1.arena.exprArg1 piTy
             let pw := w1.arena.exprPwCode piTy
             let arg := w1.wm.argAt (argBase + argCount - (1 : UInt32) - k)
-            if !exprMaskClosed w1.arena arg then
+            if !w1.arena.isClosedExact arg then
               ({ w1 with wm := (w1.wm.setEnvSp envBase).setArgSp argBase }, fallbackSentinel32)
             else
               let (w2, okArg) :=
                 if isIO && pw == pwCodeNever then (w1, acceptVerdict32)
                 else
-                  let (aDom, domMat) :=
-                    if curEnvLen == (0 : UInt32) || exprMaskClosed w1.arena domRaw then (w1.arena, domRaw)
-                    else wmInstEnv w1.wm envBase curEnvLen w1.curEpoch 1024 w1.arena (0 : UInt32) domRaw
-                  let wDom := { w1 with arena := aDom }
+                  let ⟨wDom, domMat⟩ :=
+                    if curEnvLen == (0 : UInt32) || w1.arena.isClosedExact domRaw then ⟨w1, domRaw⟩
+                    else w1.runWmInstEnv envBase curEnvLen 1024 domRaw
                   if isSentinel32 domMat then (wDom, fallbackVerdict32)
                   else
                     let (wA, ta) := inferKhm fuel' isIO wDom arg
@@ -601,14 +602,14 @@ theorem inferSpineWalkKhm_eqn (fuel : Nat) (isIO : Bool) (w : ConIxWorker)
               if okArg != acceptVerdict32 then
                 ({ w2 with wm := (w2.wm.setEnvSp envBase).setArgSp argBase }, fallbackSentinel32)
               else
-                if curEnvLen == (0 : UInt32) && exprMaskClosed w2.arena codBody then
+                if curEnvLen == (0 : UInt32) && w2.arena.isClosedExact codBody then
                   inferSpineWalkKhm fuel' isIO w2 codBody argBase argCount (k + (1 : UInt32)) envBase (0 : UInt32)
                 else
-                  let (wmPush, okP) := w2.wm.pushEnv arg
+                  let (w2p, okP) := w2.withPushEnv arg
                   if !okP then
-                    ({ w2 with wm := (wmPush.setEnvSp envBase).setArgSp argBase }, fallbackSentinel32)
+                    ({ w2p with wm := (w2p.wm.setEnvSp envBase).setArgSp argBase }, fallbackSentinel32)
                   else
-                    inferSpineWalkKhm fuel' isIO { w2 with wm := wmPush }
+                    inferSpineWalkKhm fuel' isIO w2p
                       codBody argBase argCount (k + (1 : UInt32)) envBase (curEnvLen + (1 : UInt32)) := by
   cases fuel <;> rfl
 
@@ -663,11 +664,11 @@ private abbrev FastBrecMExp : Nat → Type := fun _ =>
   (PProd (Bool → ConIxWorker → ExprId → UInt32 → UInt32 → UInt32 → UInt32 → UInt32 → ConIxWorker × ExprId)
   (PProd (ConIxWorker → ExprId → ConIxWorker × LevelId)
   (PProd (ConIxWorker → ExprId → ExprId → ConIxWorker × UInt32)
+  (PProd (ConIxWorker → ExprId → UInt32 → UInt32 → UInt32 → ExprId → Bool → ConIxWorker × ExprId)
   (PProd (ConIxWorker → ExprId → ConIxWorker × Bool)
   (PProd (ConIxWorker → ExprId → ExprId → ConIxWorker × UInt32)
   (PProd (ConIxWorker → UInt32 → UInt32 → UInt32 → UInt32 → Nat → Nat → ConIxWorker × UInt32)
-  (PProd (ConIxWorker → ExprId → ExprId → ConIxWorker × ExprId × ExprId × Bool)
-   (ConIxWorker → ExprId → UInt32 → UInt32 → UInt32 → ExprId → ConIxWorker × UInt32))))))))))))))))
+   (ConIxWorker → ExprId → ExprId → ConIxWorker × ExprId × ExprId × Bool))))))))))))))))
 
 private noncomputable abbrev fastBrecFExp :
     (n : Nat) → Nat.below (motive := FastBrecMExp) n → FastBrecMExp n := fun n x =>
@@ -675,9 +676,8 @@ private noncomputable abbrev fastBrecFExp :
     ⟨defEqKhm._f n x, ⟨defEqCoreKhm._f n x, ⟨defEqStuckKhm._f n x,
     ⟨tryFunEtaKhm._f n x, ⟨inferKhm._f n x, ⟨inferCoreKhm._f n x,
     ⟨inferSpineWalkKhm._f n x, ⟨ensureSortKhm._f n x, ⟨tryProofIrrelOrUnitKhm._f n x,
-    ⟨isProofSlowKhm._f n x, ⟨trySameConstSpineKhm._f n x,
-    ⟨defEqConstSpineMaskedLoop._f n x, ⟨defEqLazyDeltaKhm._f n x,
-    checkTelescopeCertsKhm._f n x⟩⟩⟩⟩⟩⟩⟩⟩⟩⟩⟩⟩⟩⟩⟩⟩
+    ⟨checkTelescopeCertsKhm._f n x, ⟨isProofSlowKhm._f n x, ⟨trySameConstSpineKhm._f n x,
+    ⟨defEqConstSpineMaskedLoop._f n x, defEqLazyDeltaKhm._f n x⟩⟩⟩⟩⟩⟩⟩⟩⟩⟩⟩⟩⟩⟩⟩⟩
 
 private theorem fastBrecTuple_exp (fuel : Nat) :
     @Nat.brecOn FastBrecMExp fuel fastBrecFExp =
@@ -685,14 +685,14 @@ private theorem fastBrecTuple_exp (fuel : Nat) :
         ⟨defEqKhm fuel, ⟨defEqCoreKhm fuel, ⟨defEqStuckKhm fuel,
         ⟨tryFunEtaKhm fuel, ⟨inferKhm fuel, ⟨inferCoreKhm fuel,
         ⟨inferSpineWalkKhm fuel, ⟨ensureSortKhm fuel, ⟨tryProofIrrelOrUnitKhm fuel,
+        ⟨fun w ty ab ac k lo lic => checkTelescopeCertsKhm fuel w ty ab ac k lo lic,
         ⟨isProofSlowKhm fuel, ⟨trySameConstSpineKhm fuel,
-        ⟨defEqConstSpineMaskedLoop fuel, ⟨defEqLazyDeltaKhm fuel,
-        fun w ty ab ac k lo => checkTelescopeCertsKhm fuel w ty ab ac k lo⟩⟩⟩⟩⟩⟩⟩⟩⟩⟩⟩⟩⟩⟩⟩⟩ := by
+        ⟨defEqConstSpineMaskedLoop fuel, defEqLazyDeltaKhm fuel⟩⟩⟩⟩⟩⟩⟩⟩⟩⟩⟩⟩⟩⟩⟩⟩ := by
   have h := pprod17_eta_exp (@Nat.brecOn FastBrecMExp fuel fastBrecFExp)
   delta whnfKhm whnfResumeLoop checkArgSlicesDefEq defEqKhm defEqCoreKhm defEqStuckKhm
         tryFunEtaKhm inferKhm inferCoreKhm inferSpineWalkKhm ensureSortKhm
-        tryProofIrrelOrUnitKhm isProofSlowKhm trySameConstSpineKhm
-        defEqConstSpineMaskedLoop defEqLazyDeltaKhm checkTelescopeCertsKhm
+        tryProofIrrelOrUnitKhm checkTelescopeCertsKhm isProofSlowKhm trySameConstSpineKhm
+        defEqConstSpineMaskedLoop defEqLazyDeltaKhm
   exact h
 
 theorem inferCoreKhm_zero_pt (isIO : Bool) (w : ConIxWorker) (e : ExprId) :
@@ -748,6 +748,16 @@ private theorem wmBrecTuple_exp (fuel : Nat) :
   delta wmNatLit wmRunLoop wmFinishStuck wmIota
   exact h0
 
+theorem wmNatLit_succ_exp (fuel : Nat) :
+    ∃ rest : Nat.below (motive := WmBrecMExp) fuel,
+      let prev : Nat.below (motive := WmBrecMExp) (Nat.succ fuel) :=
+        ⟨⟨wmNatLit fuel, ⟨wmRunLoop fuel, ⟨wmFinishStuck fuel,
+          fun st e f a l => wmIota fuel st e f a l⟩⟩⟩, rest⟩
+      wmNatLit (Nat.succ fuel) = wmNatLit._f (Nat.succ fuel) prev := by
+  obtain ⟨rest, h1⟩ := brec_succ_gen_exp (motive := WmBrecMExp) wmBrecFExp fuel
+  rw [wmBrecTuple_exp (Nat.succ fuel), wmBrecTuple_exp fuel] at h1
+  exact ⟨rest, (pprod2_inj_exp h1).1⟩
+
 theorem wmRunLoop_succ_exp (fuel : Nat) :
     ∃ rest : Nat.below (motive := WmBrecMExp) fuel,
       let prev : Nat.below (motive := WmBrecMExp) (Nat.succ fuel) :=
@@ -758,6 +768,106 @@ theorem wmRunLoop_succ_exp (fuel : Nat) :
   rw [wmBrecTuple_exp (Nat.succ fuel), wmBrecTuple_exp fuel] at h1
   exact ⟨rest, (pprod2_inj_exp (pprod2_inj_exp h1).2).1⟩
 
+theorem wmFinishStuck_succ_exp (fuel : Nat) :
+    ∃ rest : Nat.below (motive := WmBrecMExp) fuel,
+      let prev : Nat.below (motive := WmBrecMExp) (Nat.succ fuel) :=
+        ⟨⟨wmNatLit fuel, ⟨wmRunLoop fuel, ⟨wmFinishStuck fuel,
+          fun st e f a l => wmIota fuel st e f a l⟩⟩⟩, rest⟩
+      wmFinishStuck (Nat.succ fuel) = wmFinishStuck._f (Nat.succ fuel) prev := by
+  obtain ⟨rest, h1⟩ := brec_succ_gen_exp (motive := WmBrecMExp) wmBrecFExp fuel
+  rw [wmBrecTuple_exp (Nat.succ fuel), wmBrecTuple_exp fuel] at h1
+  exact ⟨rest, (pprod2_inj_exp (pprod2_inj_exp (pprod2_inj_exp h1).2).2).1⟩
+
+theorem wmIota_succ_exp (fuel : Nat) :
+    ∃ rest : Nat.below (motive := WmBrecMExp) fuel,
+      let prev : Nat.below (motive := WmBrecMExp) (Nat.succ fuel) :=
+        ⟨⟨wmNatLit fuel, ⟨wmRunLoop fuel, ⟨wmFinishStuck fuel,
+          fun st e f a l => wmIota fuel st e f a l⟩⟩⟩, rest⟩
+      (fun st e f a l => wmIota (Nat.succ fuel) st e f a l) = wmIota._f (Nat.succ fuel) prev := by
+  obtain ⟨rest, h1⟩ := brec_succ_gen_exp (motive := WmBrecMExp) wmBrecFExp fuel
+  rw [wmBrecTuple_exp (Nat.succ fuel), wmBrecTuple_exp fuel] at h1
+  exact ⟨rest, (pprod2_inj_exp (pprod2_inj_exp (pprod2_inj_exp h1).2).2).2⟩
+
+theorem whnfKhm_succ_exp (fuel : Nat) :
+    ∃ rest : Nat.below (motive := FastBrecMExp) fuel,
+      let prev : Nat.below (motive := FastBrecMExp) (Nat.succ fuel) :=
+        ⟨⟨whnfKhm fuel, ⟨whnfResumeLoop fuel, ⟨checkArgSlicesDefEq fuel,
+          ⟨defEqKhm fuel, ⟨defEqCoreKhm fuel, ⟨defEqStuckKhm fuel,
+          ⟨tryFunEtaKhm fuel, ⟨inferKhm fuel, ⟨inferCoreKhm fuel,
+          ⟨inferSpineWalkKhm fuel, ⟨ensureSortKhm fuel, ⟨tryProofIrrelOrUnitKhm fuel,
+          ⟨fun w ty ab ac k lo lic => checkTelescopeCertsKhm fuel w ty ab ac k lo lic,
+          ⟨isProofSlowKhm fuel, ⟨trySameConstSpineKhm fuel,
+          ⟨defEqConstSpineMaskedLoop fuel, defEqLazyDeltaKhm fuel⟩⟩⟩⟩⟩⟩⟩⟩⟩⟩⟩⟩⟩⟩⟩⟩, rest⟩
+      whnfKhm (Nat.succ fuel) = whnfKhm._f (Nat.succ fuel) prev := by
+  obtain ⟨rest, h1⟩ := brec_succ_gen_exp (motive := FastBrecMExp) fastBrecFExp fuel
+  rw [fastBrecTuple_exp (Nat.succ fuel), fastBrecTuple_exp fuel] at h1
+  exact ⟨rest, (pprod4_inj_exp h1).1⟩
+
+theorem defEqKhm_succ_exp (fuel : Nat) :
+    ∃ rest : Nat.below (motive := FastBrecMExp) fuel,
+      let prev : Nat.below (motive := FastBrecMExp) (Nat.succ fuel) :=
+        ⟨⟨whnfKhm fuel, ⟨whnfResumeLoop fuel, ⟨checkArgSlicesDefEq fuel,
+          ⟨defEqKhm fuel, ⟨defEqCoreKhm fuel, ⟨defEqStuckKhm fuel,
+          ⟨tryFunEtaKhm fuel, ⟨inferKhm fuel, ⟨inferCoreKhm fuel,
+          ⟨inferSpineWalkKhm fuel, ⟨ensureSortKhm fuel, ⟨tryProofIrrelOrUnitKhm fuel,
+          ⟨fun w ty ab ac k lo lic => checkTelescopeCertsKhm fuel w ty ab ac k lo lic,
+          ⟨isProofSlowKhm fuel, ⟨trySameConstSpineKhm fuel,
+          ⟨defEqConstSpineMaskedLoop fuel, defEqLazyDeltaKhm fuel⟩⟩⟩⟩⟩⟩⟩⟩⟩⟩⟩⟩⟩⟩⟩⟩, rest⟩
+      defEqKhm (Nat.succ fuel) = defEqKhm._f (Nat.succ fuel) prev := by
+  obtain ⟨rest, h1⟩ := brec_succ_gen_exp (motive := FastBrecMExp) fastBrecFExp fuel
+  rw [fastBrecTuple_exp (Nat.succ fuel), fastBrecTuple_exp fuel] at h1
+  exact ⟨rest, (pprod4_inj_exp h1).2.2.2.1⟩
+
+theorem defEqStuckKhm_succ_exp (fuel : Nat) :
+    ∃ rest : Nat.below (motive := FastBrecMExp) fuel,
+      let prev : Nat.below (motive := FastBrecMExp) (Nat.succ fuel) :=
+        ⟨⟨whnfKhm fuel, ⟨whnfResumeLoop fuel, ⟨checkArgSlicesDefEq fuel,
+          ⟨defEqKhm fuel, ⟨defEqCoreKhm fuel, ⟨defEqStuckKhm fuel,
+          ⟨tryFunEtaKhm fuel, ⟨inferKhm fuel, ⟨inferCoreKhm fuel,
+          ⟨inferSpineWalkKhm fuel, ⟨ensureSortKhm fuel, ⟨tryProofIrrelOrUnitKhm fuel,
+          ⟨fun w ty ab ac k lo lic => checkTelescopeCertsKhm fuel w ty ab ac k lo lic,
+          ⟨isProofSlowKhm fuel, ⟨trySameConstSpineKhm fuel,
+          ⟨defEqConstSpineMaskedLoop fuel, defEqLazyDeltaKhm fuel⟩⟩⟩⟩⟩⟩⟩⟩⟩⟩⟩⟩⟩⟩⟩⟩, rest⟩
+      defEqStuckKhm (Nat.succ fuel) = defEqStuckKhm._f (Nat.succ fuel) prev := by
+  obtain ⟨rest, h1⟩ := brec_succ_gen_exp (motive := FastBrecMExp) fastBrecFExp fuel
+  rw [fastBrecTuple_exp (Nat.succ fuel), fastBrecTuple_exp fuel] at h1
+  have h1' := pprod4_inj_exp h1
+  exact ⟨rest, (pprod4_inj_exp h1'.2.2.2.2).2.1⟩
+
+theorem inferKhm_succ_exp (fuel : Nat) :
+    ∃ rest : Nat.below (motive := FastBrecMExp) fuel,
+      let prev : Nat.below (motive := FastBrecMExp) (Nat.succ fuel) :=
+        ⟨⟨whnfKhm fuel, ⟨whnfResumeLoop fuel, ⟨checkArgSlicesDefEq fuel,
+          ⟨defEqKhm fuel, ⟨defEqCoreKhm fuel, ⟨defEqStuckKhm fuel,
+          ⟨tryFunEtaKhm fuel, ⟨inferKhm fuel, ⟨inferCoreKhm fuel,
+          ⟨inferSpineWalkKhm fuel, ⟨ensureSortKhm fuel, ⟨tryProofIrrelOrUnitKhm fuel,
+          ⟨fun w ty ab ac k lo lic => checkTelescopeCertsKhm fuel w ty ab ac k lo lic,
+          ⟨isProofSlowKhm fuel, ⟨trySameConstSpineKhm fuel,
+          ⟨defEqConstSpineMaskedLoop fuel, defEqLazyDeltaKhm fuel⟩⟩⟩⟩⟩⟩⟩⟩⟩⟩⟩⟩⟩⟩⟩⟩, rest⟩
+      inferKhm (Nat.succ fuel) = inferKhm._f (Nat.succ fuel) prev := by
+  obtain ⟨rest, h1⟩ := brec_succ_gen_exp (motive := FastBrecMExp) fastBrecFExp fuel
+  rw [fastBrecTuple_exp (Nat.succ fuel), fastBrecTuple_exp fuel] at h1
+  have h1' := pprod4_inj_exp h1
+  exact ⟨rest, (pprod4_inj_exp h1'.2.2.2.2).2.2.2.1⟩
+
+theorem trySameConstSpineKhm_succ_exp (fuel : Nat) :
+    ∃ rest : Nat.below (motive := FastBrecMExp) fuel,
+      let prev : Nat.below (motive := FastBrecMExp) (Nat.succ fuel) :=
+        ⟨⟨whnfKhm fuel, ⟨whnfResumeLoop fuel, ⟨checkArgSlicesDefEq fuel,
+          ⟨defEqKhm fuel, ⟨defEqCoreKhm fuel, ⟨defEqStuckKhm fuel,
+          ⟨tryFunEtaKhm fuel, ⟨inferKhm fuel, ⟨inferCoreKhm fuel,
+          ⟨inferSpineWalkKhm fuel, ⟨ensureSortKhm fuel, ⟨tryProofIrrelOrUnitKhm fuel,
+          ⟨fun w ty ab ac k lo lic => checkTelescopeCertsKhm fuel w ty ab ac k lo lic,
+          ⟨isProofSlowKhm fuel, ⟨trySameConstSpineKhm fuel,
+          ⟨defEqConstSpineMaskedLoop fuel, defEqLazyDeltaKhm fuel⟩⟩⟩⟩⟩⟩⟩⟩⟩⟩⟩⟩⟩⟩⟩⟩, rest⟩
+      trySameConstSpineKhm (Nat.succ fuel) = trySameConstSpineKhm._f (Nat.succ fuel) prev := by
+  obtain ⟨rest, h1⟩ := brec_succ_gen_exp (motive := FastBrecMExp) fastBrecFExp fuel
+  rw [fastBrecTuple_exp (Nat.succ fuel), fastBrecTuple_exp fuel] at h1
+  have h1' := pprod4_inj_exp h1
+  have h2' := pprod4_inj_exp h1'.2.2.2.2
+  have h3' := pprod4_inj_exp h2'.2.2.2.2
+  exact ⟨rest, (pprod4_inj_exp h3'.2.2.2.2).2.2.1⟩
+
 theorem whnfResumeLoop_succ_exp (fuel : Nat) :
     ∃ rest : Nat.below (motive := FastBrecMExp) fuel,
       let prev : Nat.below (motive := FastBrecMExp) (Nat.succ fuel) :=
@@ -765,9 +875,9 @@ theorem whnfResumeLoop_succ_exp (fuel : Nat) :
           ⟨defEqKhm fuel, ⟨defEqCoreKhm fuel, ⟨defEqStuckKhm fuel,
           ⟨tryFunEtaKhm fuel, ⟨inferKhm fuel, ⟨inferCoreKhm fuel,
           ⟨inferSpineWalkKhm fuel, ⟨ensureSortKhm fuel, ⟨tryProofIrrelOrUnitKhm fuel,
+          ⟨fun w ty ab ac k lo lic => checkTelescopeCertsKhm fuel w ty ab ac k lo lic,
           ⟨isProofSlowKhm fuel, ⟨trySameConstSpineKhm fuel,
-          ⟨defEqConstSpineMaskedLoop fuel, ⟨defEqLazyDeltaKhm fuel,
-          fun w ty ab ac k lo => checkTelescopeCertsKhm fuel w ty ab ac k lo⟩⟩⟩⟩⟩⟩⟩⟩⟩⟩⟩⟩⟩⟩⟩⟩, rest⟩
+          ⟨defEqConstSpineMaskedLoop fuel, defEqLazyDeltaKhm fuel⟩⟩⟩⟩⟩⟩⟩⟩⟩⟩⟩⟩⟩⟩⟩⟩, rest⟩
       whnfResumeLoop (Nat.succ fuel) = whnfResumeLoop._f (Nat.succ fuel) prev := by
   obtain ⟨rest, h1⟩ := brec_succ_gen_exp (motive := FastBrecMExp) fastBrecFExp fuel
   rw [fastBrecTuple_exp (Nat.succ fuel), fastBrecTuple_exp fuel] at h1
@@ -780,9 +890,9 @@ theorem defEqCoreKhm_succ_exp (fuel : Nat) :
           ⟨defEqKhm fuel, ⟨defEqCoreKhm fuel, ⟨defEqStuckKhm fuel,
           ⟨tryFunEtaKhm fuel, ⟨inferKhm fuel, ⟨inferCoreKhm fuel,
           ⟨inferSpineWalkKhm fuel, ⟨ensureSortKhm fuel, ⟨tryProofIrrelOrUnitKhm fuel,
+          ⟨fun w ty ab ac k lo lic => checkTelescopeCertsKhm fuel w ty ab ac k lo lic,
           ⟨isProofSlowKhm fuel, ⟨trySameConstSpineKhm fuel,
-          ⟨defEqConstSpineMaskedLoop fuel, ⟨defEqLazyDeltaKhm fuel,
-          fun w ty ab ac k lo => checkTelescopeCertsKhm fuel w ty ab ac k lo⟩⟩⟩⟩⟩⟩⟩⟩⟩⟩⟩⟩⟩⟩⟩⟩, rest⟩
+          ⟨defEqConstSpineMaskedLoop fuel, defEqLazyDeltaKhm fuel⟩⟩⟩⟩⟩⟩⟩⟩⟩⟩⟩⟩⟩⟩⟩⟩, rest⟩
       defEqCoreKhm (Nat.succ fuel) = defEqCoreKhm._f (Nat.succ fuel) prev := by
   obtain ⟨rest, h1⟩ := brec_succ_gen_exp (motive := FastBrecMExp) fastBrecFExp fuel
   rw [fastBrecTuple_exp (Nat.succ fuel), fastBrecTuple_exp fuel] at h1
@@ -796,9 +906,9 @@ theorem tryFunEtaKhm_succ_exp (fuel : Nat) :
           ⟨defEqKhm fuel, ⟨defEqCoreKhm fuel, ⟨defEqStuckKhm fuel,
           ⟨tryFunEtaKhm fuel, ⟨inferKhm fuel, ⟨inferCoreKhm fuel,
           ⟨inferSpineWalkKhm fuel, ⟨ensureSortKhm fuel, ⟨tryProofIrrelOrUnitKhm fuel,
+          ⟨fun w ty ab ac k lo lic => checkTelescopeCertsKhm fuel w ty ab ac k lo lic,
           ⟨isProofSlowKhm fuel, ⟨trySameConstSpineKhm fuel,
-          ⟨defEqConstSpineMaskedLoop fuel, ⟨defEqLazyDeltaKhm fuel,
-          fun w ty ab ac k lo => checkTelescopeCertsKhm fuel w ty ab ac k lo⟩⟩⟩⟩⟩⟩⟩⟩⟩⟩⟩⟩⟩⟩⟩⟩, rest⟩
+          ⟨defEqConstSpineMaskedLoop fuel, defEqLazyDeltaKhm fuel⟩⟩⟩⟩⟩⟩⟩⟩⟩⟩⟩⟩⟩⟩⟩⟩, rest⟩
       tryFunEtaKhm (Nat.succ fuel) = tryFunEtaKhm._f (Nat.succ fuel) prev := by
   obtain ⟨rest, h1⟩ := brec_succ_gen_exp (motive := FastBrecMExp) fastBrecFExp fuel
   rw [fastBrecTuple_exp (Nat.succ fuel), fastBrecTuple_exp fuel] at h1
@@ -812,16 +922,16 @@ theorem defEqLazyDeltaKhm_succ_exp (fuel : Nat) :
           ⟨defEqKhm fuel, ⟨defEqCoreKhm fuel, ⟨defEqStuckKhm fuel,
           ⟨tryFunEtaKhm fuel, ⟨inferKhm fuel, ⟨inferCoreKhm fuel,
           ⟨inferSpineWalkKhm fuel, ⟨ensureSortKhm fuel, ⟨tryProofIrrelOrUnitKhm fuel,
+          ⟨fun w ty ab ac k lo lic => checkTelescopeCertsKhm fuel w ty ab ac k lo lic,
           ⟨isProofSlowKhm fuel, ⟨trySameConstSpineKhm fuel,
-          ⟨defEqConstSpineMaskedLoop fuel, ⟨defEqLazyDeltaKhm fuel,
-          fun w ty ab ac k lo => checkTelescopeCertsKhm fuel w ty ab ac k lo⟩⟩⟩⟩⟩⟩⟩⟩⟩⟩⟩⟩⟩⟩⟩⟩, rest⟩
+          ⟨defEqConstSpineMaskedLoop fuel, defEqLazyDeltaKhm fuel⟩⟩⟩⟩⟩⟩⟩⟩⟩⟩⟩⟩⟩⟩⟩⟩, rest⟩
       defEqLazyDeltaKhm (Nat.succ fuel) = defEqLazyDeltaKhm._f (Nat.succ fuel) prev := by
   obtain ⟨rest, h1⟩ := brec_succ_gen_exp (motive := FastBrecMExp) fastBrecFExp fuel
   rw [fastBrecTuple_exp (Nat.succ fuel), fastBrecTuple_exp fuel] at h1
   have h1' := pprod4_inj_exp h1
   have h2' := pprod4_inj_exp h1'.2.2.2.2
   have h3' := pprod4_inj_exp h2'.2.2.2.2
-  exact ⟨rest, (pprod4_inj_exp h3'.2.2.2.2).2.2.2.1⟩
+  exact ⟨rest, (pprod4_inj_exp h3'.2.2.2.2).2.2.2.2⟩
 
 theorem checkTelescopeCertsKhm_succ_exp (fuel : Nat) :
     ∃ rest : Nat.below (motive := FastBrecMExp) fuel,
@@ -830,17 +940,17 @@ theorem checkTelescopeCertsKhm_succ_exp (fuel : Nat) :
           ⟨defEqKhm fuel, ⟨defEqCoreKhm fuel, ⟨defEqStuckKhm fuel,
           ⟨tryFunEtaKhm fuel, ⟨inferKhm fuel, ⟨inferCoreKhm fuel,
           ⟨inferSpineWalkKhm fuel, ⟨ensureSortKhm fuel, ⟨tryProofIrrelOrUnitKhm fuel,
+          ⟨fun w ty ab ac k lo lic => checkTelescopeCertsKhm fuel w ty ab ac k lo lic,
           ⟨isProofSlowKhm fuel, ⟨trySameConstSpineKhm fuel,
-          ⟨defEqConstSpineMaskedLoop fuel, ⟨defEqLazyDeltaKhm fuel,
-          fun w ty ab ac k lo => checkTelescopeCertsKhm fuel w ty ab ac k lo⟩⟩⟩⟩⟩⟩⟩⟩⟩⟩⟩⟩⟩⟩⟩⟩, rest⟩
-      (fun w ty ab ac k lo => checkTelescopeCertsKhm (Nat.succ fuel) w ty ab ac k lo) =
+          ⟨defEqConstSpineMaskedLoop fuel, defEqLazyDeltaKhm fuel⟩⟩⟩⟩⟩⟩⟩⟩⟩⟩⟩⟩⟩⟩⟩⟩, rest⟩
+      (fun w ty ab ac k lo lic => checkTelescopeCertsKhm (Nat.succ fuel) w ty ab ac k lo lic) =
         checkTelescopeCertsKhm._f (Nat.succ fuel) prev := by
   obtain ⟨rest, h1⟩ := brec_succ_gen_exp (motive := FastBrecMExp) fastBrecFExp fuel
   rw [fastBrecTuple_exp (Nat.succ fuel), fastBrecTuple_exp fuel] at h1
   have h1' := pprod4_inj_exp h1
   have h2' := pprod4_inj_exp h1'.2.2.2.2
   have h3' := pprod4_inj_exp h2'.2.2.2.2
-  exact ⟨rest, (pprod4_inj_exp h3'.2.2.2.2).2.2.2.2⟩
+  exact ⟨rest, (pprod4_inj_exp h3'.2.2.2.2).1⟩
 
 theorem inferCoreKhm_succ_exp (fuel : Nat) :
     ∃ rest : Nat.below (motive := FastBrecMExp) fuel,
@@ -849,9 +959,9 @@ theorem inferCoreKhm_succ_exp (fuel : Nat) :
           ⟨defEqKhm fuel, ⟨defEqCoreKhm fuel, ⟨defEqStuckKhm fuel,
           ⟨tryFunEtaKhm fuel, ⟨inferKhm fuel, ⟨inferCoreKhm fuel,
           ⟨inferSpineWalkKhm fuel, ⟨ensureSortKhm fuel, ⟨tryProofIrrelOrUnitKhm fuel,
+          ⟨fun w ty ab ac k lo lic => checkTelescopeCertsKhm fuel w ty ab ac k lo lic,
           ⟨isProofSlowKhm fuel, ⟨trySameConstSpineKhm fuel,
-          ⟨defEqConstSpineMaskedLoop fuel, ⟨defEqLazyDeltaKhm fuel,
-          fun w ty ab ac k lo => checkTelescopeCertsKhm fuel w ty ab ac k lo⟩⟩⟩⟩⟩⟩⟩⟩⟩⟩⟩⟩⟩⟩⟩⟩, rest⟩
+          ⟨defEqConstSpineMaskedLoop fuel, defEqLazyDeltaKhm fuel⟩⟩⟩⟩⟩⟩⟩⟩⟩⟩⟩⟩⟩⟩⟩⟩, rest⟩
       inferCoreKhm (Nat.succ fuel) = inferCoreKhm._f (Nat.succ fuel) prev := by
   obtain ⟨rest, h1⟩ := brec_succ_gen_exp (motive := FastBrecMExp) fastBrecFExp fuel
   rw [fastBrecTuple_exp (Nat.succ fuel), fastBrecTuple_exp fuel] at h1
@@ -859,6 +969,24 @@ theorem inferCoreKhm_succ_exp (fuel : Nat) :
   have h2' := pprod4_inj_exp h1'.2.2.2.2
   have h3' := pprod4_inj_exp h2'.2.2.2.2
   exact ⟨rest, h3'.1⟩
+
+theorem tryProofIrrelOrUnitKhm_succ_exp (fuel : Nat) :
+    ∃ rest : Nat.below (motive := FastBrecMExp) fuel,
+      let prev : Nat.below (motive := FastBrecMExp) (Nat.succ fuel) :=
+        ⟨⟨whnfKhm fuel, ⟨whnfResumeLoop fuel, ⟨checkArgSlicesDefEq fuel,
+          ⟨defEqKhm fuel, ⟨defEqCoreKhm fuel, ⟨defEqStuckKhm fuel,
+          ⟨tryFunEtaKhm fuel, ⟨inferKhm fuel, ⟨inferCoreKhm fuel,
+          ⟨inferSpineWalkKhm fuel, ⟨ensureSortKhm fuel, ⟨tryProofIrrelOrUnitKhm fuel,
+          ⟨fun w ty ab ac k lo lic => checkTelescopeCertsKhm fuel w ty ab ac k lo lic,
+          ⟨isProofSlowKhm fuel, ⟨trySameConstSpineKhm fuel,
+          ⟨defEqConstSpineMaskedLoop fuel, defEqLazyDeltaKhm fuel⟩⟩⟩⟩⟩⟩⟩⟩⟩⟩⟩⟩⟩⟩⟩⟩, rest⟩
+      tryProofIrrelOrUnitKhm (Nat.succ fuel) = tryProofIrrelOrUnitKhm._f (Nat.succ fuel) prev := by
+  obtain ⟨rest, h1⟩ := brec_succ_gen_exp (motive := FastBrecMExp) fastBrecFExp fuel
+  rw [fastBrecTuple_exp (Nat.succ fuel), fastBrecTuple_exp fuel] at h1
+  have h1' := pprod4_inj_exp h1
+  have h2' := pprod4_inj_exp h1'.2.2.2.2
+  have h3' := pprod4_inj_exp h2'.2.2.2.2
+  exact ⟨rest, h3'.2.2.2.1⟩
 
 theorem congr5_exp {A B C D E R : Type} (G : A → B → C → D → E → R)
     {a1 a2 : A} {b1 b2 : B} {c1 c2 : C} {d1 d2 : D} {e1 e2 : E}
@@ -880,78 +1008,8 @@ theorem materializeDagToEnvLoop_eqn (bs : Array UInt8) (ix : IxeV6Index) (dag : 
           materializeDagToEnvLoop bs ix dag refCids natBlobRanks strBlobRanks univIds marks
             rem (i + 1) env (out.push nullHandle)
         else
-          let op := dag.nodeOp.getD i 0
-          let a0 := dag.nodeAux0.getD i 0
-          let a1 := dag.nodeAux1.getD i 0
-          let sOff := (dag.nodeSlotOff.getD i 0).toNat
-          let sLen := (dag.nodeSlotLen.getD i 0).toNat
-          let (ok, env1, eid) : Bool × ConIxEnv × ExprId :=
-            if op == (0x0 : UInt32) then
-              let (e1, id) := env.mkSort (univIds.getD a0.toNat 0)
-              (!isSentinel32 id, e1, id)
-            else if op == (0x1 : UInt32) then
-              let (e1, id) := env.mkBVar a0
-              (!isSentinel32 id, e1, id)
-            else if op == (0x2 : UInt32) then
-              let cid := refCids.getD a0.toNat notFound32
-              if cid == notFound32 then (false, env, nullHandle)
-              else
-                let lSt := lvlSliceStart a1
-                let lLn := lvlSliceLen a1
-                let us := materializeDagToEnvLoop.gatherUs dag univIds lSt lLn 0 (emptyU32 lLn)
-                let (e1, id) := env.mkConst cid us
-                (!isSentinel32 id, e1, id)
-            else if op == (0x4 : UInt32) then
-              let scid := refCids.getD a0.toNat notFound32
-              let subN := (dag.resolvedIds.getD sOff 0).toNat
-              let subId := out.getD subN nullHandle
-              if scid == notFound32 || subId == nullHandle then (false, env, nullHandle)
-              else
-                let (e1, id) := env.mkProj scid a1 subId
-                (!isSentinel32 id, e1, id)
-            else if op == (0x5 : UInt32) then
-              let bRank := (strBlobRanks.getD a0.toNat notFound32).toNat
-              let (okB, bOff, bLen, _) := ixeBlobSpanAt bs ix bRank
-              if !okB then (false, env, nullHandle)
-              else
-                let (e1, id) := env.mkStrLit (bsSliceU8 bs bOff bLen)
-                (!isSentinel32 id, e1, id)
-            else if op == (0x6 : UInt32) then
-              let v := dag.natImmPool.getD a0.toNat 0
-              let (e1, id) := env.mkNatLit v
-              (!isSentinel32 id, e1, id)
-            else if op == (0x7 : UInt32) then
-              let bRank := (natBlobRanks.getD a0.toNat notFound32).toNat
-              let (okB, bOff, bLen, _) := ixeBlobSpanAt bs ix bRank
-              if !okB then (false, env, nullHandle)
-              else
-                let (okN, v) := decodeBigNatV6Slice bs bOff bLen
-                if !okN then (false, env, nullHandle)
-                else
-                  let (e1, id) := env.mkNatLit v
-                  (!isSentinel32 id, e1, id)
-            else if op == (0x8 : UInt32) then
-              let fnN := (dag.resolvedIds.getD sOff 0).toNat
-              let fnId := out.getD fnN nullHandle
-              let (e1, id) := buildAppSpineEnvLoop dag sOff out (sLen - 1) 1 env fnId
-              (!isSentinel32 id, e1, id)
-            else if op == (0x9 : UInt32) || op == (0xD : UInt32) then
-              let bodyN := (dag.resolvedIds.getD (sOff + sLen - 1) 0).toNat
-              let bodyId := out.getD bodyN nullHandle
-              let (e1, id) := buildBinderSpineEnvLoop true dag sOff (sLen - 1) out (sLen - 1) env bodyId
-              (!isSentinel32 id, e1, id)
-            else if op == (0xA : UInt32) || op == (0xE : UInt32) then
-              let bodyN := (dag.resolvedIds.getD (sOff + sLen - 1) 0).toNat
-              let bodyId := out.getD bodyN nullHandle
-              let (e1, id) := buildBinderSpineEnvLoop false dag sOff (sLen - 1) out (sLen - 1) env bodyId
-              (!isSentinel32 id, e1, id)
-            else if op == (0xB : UInt32) || op == (0xC : UInt32) then
-              let tyId := out.getD (dag.resolvedIds.getD sOff 0).toNat nullHandle
-              let valId := out.getD (dag.resolvedIds.getD (sOff + 1) 0).toNat nullHandle
-              let bodyId := out.getD (dag.resolvedIds.getD (sOff + 2) 0).toNat nullHandle
-              let (e1, id) := env.mkLetE tyId valId bodyId
-              (!isSentinel32 id, e1, id)
-            else (false, env, nullHandle)
+          let (ok, env1, eid) :=
+            materializeOneDagNodeToEnv bs ix dag refCids natBlobRanks strBlobRanks univIds i env out
           if !ok then (false, env1, out)
           else
             materializeDagToEnvLoop bs ix dag refCids natBlobRanks strBlobRanks univIds marks
@@ -972,74 +1030,8 @@ theorem materializeDagToScratchLoop_eqn (bs : Array UInt8) (ix : IxeV6Index) (da
           materializeDagToScratchLoop bs ix dag refCids natBlobRanks strBlobRanks univIds marks epoch
             rem (i + 1) a (out.push nullHandle)
         else
-          let op := dag.nodeOp.getD i 0
-          let a0 := dag.nodeAux0.getD i 0
-          let a1 := dag.nodeAux1.getD i 0
-          let sOff := (dag.nodeSlotOff.getD i 0).toNat
-          let sLen := (dag.nodeSlotLen.getD i 0).toNat
-          let (ok, a', eid) : Bool × ConIxArena × ExprId :=
-            if op == (0x0 : UInt32) then
-              let (a1', id) := a.mkSort (univIds.getD a0.toNat 0) epoch
-              (!isSentinel32 id, a1', id)
-            else if op == (0x1 : UInt32) then
-              let (a1', id) := a.mkBVar a0 epoch
-              (!isSentinel32 id, a1', id)
-            else if op == (0x2 : UInt32) then
-              let cid := refCids.getD a0.toNat notFound32
-              if cid == notFound32 then (false, a, nullHandle)
-              else
-                let lSt := lvlSliceStart a1
-                let lLn := lvlSliceLen a1
-                let us := materializeDagToScratchLoop.gatherUs dag univIds lSt lLn 0 (emptyU32 lLn)
-                let (a1', id) := a.mkConst cid us epoch
-                (!isSentinel32 id, a1', id)
-            else if op == (0x4 : UInt32) then
-              let scid := refCids.getD a0.toNat notFound32
-              let subId := out.getD (dag.resolvedIds.getD sOff 0).toNat nullHandle
-              if scid == notFound32 || subId == nullHandle then (false, a, nullHandle)
-              else
-                let (a1', id) := a.mkProj scid a1 subId epoch
-                (!isSentinel32 id, a1', id)
-            else if op == (0x5 : UInt32) then
-              let bRank := (strBlobRanks.getD a0.toNat notFound32).toNat
-              let (okB, bOff, bLen, _) := ixeBlobSpanAt bs ix bRank
-              if !okB then (false, a, nullHandle)
-              else
-                let (a1', id) := a.mkStrLit (bsSliceU8 bs bOff bLen) epoch
-                (!isSentinel32 id, a1', id)
-            else if op == (0x6 : UInt32) then
-              let v := dag.natImmPool.getD a0.toNat 0
-              let (a1', id) := a.mkNatLit v epoch
-              (!isSentinel32 id, a1', id)
-            else if op == (0x7 : UInt32) then
-              let bRank := (natBlobRanks.getD a0.toNat notFound32).toNat
-              let (okB, bOff, bLen, _) := ixeBlobSpanAt bs ix bRank
-              if !okB then (false, a, nullHandle)
-              else
-                let (okN, v) := decodeBigNatV6Slice bs bOff bLen
-                if !okN then (false, a, nullHandle)
-                else
-                  let (a1', id) := a.mkNatLit v epoch
-                  (!isSentinel32 id, a1', id)
-            else if op == (0x8 : UInt32) then
-              let fnId := out.getD (dag.resolvedIds.getD sOff 0).toNat nullHandle
-              let (a1', id) := buildAppSpineScratchLoop dag sOff out epoch (sLen - 1) 1 a fnId
-              (!isSentinel32 id, a1', id)
-            else if op == (0x9 : UInt32) || op == (0xD : UInt32) then
-              let bodyId := out.getD (dag.resolvedIds.getD (sOff + sLen - 1) 0).toNat nullHandle
-              let (a1', id) := buildBinderSpineScratchLoop true dag sOff (sLen - 1) out epoch (sLen - 1) a bodyId
-              (!isSentinel32 id, a1', id)
-            else if op == (0xA : UInt32) || op == (0xE : UInt32) then
-              let bodyId := out.getD (dag.resolvedIds.getD (sOff + sLen - 1) 0).toNat nullHandle
-              let (a1', id) := buildBinderSpineScratchLoop false dag sOff (sLen - 1) out epoch (sLen - 1) a bodyId
-              (!isSentinel32 id, a1', id)
-            else if op == (0xB : UInt32) || op == (0xC : UInt32) then
-              let tyId := out.getD (dag.resolvedIds.getD sOff 0).toNat nullHandle
-              let valId := out.getD (dag.resolvedIds.getD (sOff + 1) 0).toNat nullHandle
-              let bodyId := out.getD (dag.resolvedIds.getD (sOff + 2) 0).toNat nullHandle
-              let (a1', id) := a.mkLetE tyId valId bodyId epoch
-              (!isSentinel32 id, a1', id)
-            else (false, a, nullHandle)
+          let (ok, a', eid) :=
+            materializeOneDagNodeToScratch bs ix dag refCids natBlobRanks strBlobRanks univIds epoch i a out
           if !ok then (false, a', out)
           else
             materializeDagToScratchLoop bs ix dag refCids natBlobRanks strBlobRanks univIds marks epoch
@@ -1185,6 +1177,339 @@ theorem oleanDecodeExprToEHGo_eqn (bs : Array UInt8) (rs : OleanRegionSet)
           else (arenaReject, nt, memo, .sort .zero, Ix.Kernel.HExpr.mkSort .zero) := by
   cases fuel <;> rfl
 
+section CfkEqns
+
+open Ix.Kernel (Key Role Level LevelParam Literal BinderMeta PropWhen ReducibilityHint
+  HExpr HConstantVal HConstInfo HRecRule HProjTable FinalHEnv HDeclTask
+  hHashKey hNonZeroHash32 keyEqArr hexprEqFO natListNodupFO hMetaBVarRaw hMetaFVarRaw
+  projTableName reservedBasisNames keyListContainsFO optKeyEqFO)
+
+local instance (priority := high) : BEq UInt8 := ⟨beqU8⟩
+local instance (priority := high) : BEq UInt32 := ⟨beqU32⟩
+local instance (priority := high) : BEq UInt64 := ⟨beqU64⟩
+local instance (priority := high) : BEq Nat := ⟨Nat.beq⟩
+local instance (priority := high) : BEq Bool := ⟨beqBool⟩
+
+theorem cfkMirrorConst_eqn (ctx : FinalHEnv .anon) (ceilLim : Nat) (fuel : Nat)
+    (k : Key .anon) (env : ConIxEnv) (km : CfkKeyMap) (nuc : ConstId) (enm : HExprScratchMemo) :
+    cfkMirrorConst ctx ceilLim fuel k env km nuc enm =
+      match fuel with
+      | 0 => (false, env, km, nuc, enm, notFound32)
+      | fuel' + 1 =>
+        let hit := km.getRaw k
+        if hit == cfkFailedCid32 then
+          (false, env, km, nuc, enm, notFound32)
+        else if hit != notFound32 then
+          if cmetaKind (env.consts.meta0At hit) != ckindEmpty then
+            (u32Lt (env.consts.declLimitAt hit) (UInt32.ofNat ceilLim), env, km, nuc, enm, hit)
+          else
+            (true, env, km, nuc, enm, hit)
+        else
+          match ctx.findSlot? k with
+          | none => (false, env, km, nuc, enm, notFound32)
+          | some (slot, hci) =>
+            if !Nat.ble slot.toNat ceilLim || slot == (0 : UInt32) ||
+               isReservedCfkEmptyKey k || !u32Lt nuc (0x10000000 : UInt32) then
+              (false, env, km, nuc, enm, notFound32)
+            else
+              let declLim : UInt32 := slot - (1 : UInt32)
+              let (env0, km1, nuc1, cid) := reserveCfkCid env km nuc k
+              match hci with
+              | .projInfo _ => (false, env0, km1.insert k cfkFailedCid32, nuc1, enm, notFound32)
+              | _ =>
+                let cv := hci.toConstantVal
+                let lps := cv.levelParams
+                if !Nat.blt lps.length 64 || !natListNodupFO lps then
+                  (false, env0, km1.insert k cfkFailedCid32, nuc1, enm, notFound32)
+                else
+                let lpsTag := cfkPackLpsTag lps
+                let nLvls := UInt32.ofNat lps.length
+                let (okT, env1, km2, nuc2, enm1, tyId, _) :=
+                  cfkInternEnvExpr ctx ceilLim lps lpsTag fuel' cv.type env0 km1 nuc1 enm cfkEnvInternBudget
+                if !okT then
+                  (false, env1, km2.insert k cfkFailedCid32, nuc2, enm1, notFound32)
+                else
+                  let declLimEff := cfkEffDeclLimForTy env1 tyId declLim
+                  match hci with
+                  | .axiomInfo _ =>
+                    let envF := installConstWithMasks env1 cid cv.name ckindAxiom hintOpaque false
+                      nLvls tyId nullHandle 0 0 declLimEff 0 0
+                    (true, envF, km2, nuc2, enm1, cid)
+                  | .thmInfo _ _ =>
+                    let envF := installConstWithMasks env1 cid cv.name ckindThm hintOpaque false
+                      nLvls tyId nullHandle 0 0 declLimEff 0 0
+                    (true, envF, km2, nuc2, enm1, cid)
+                  | .defnInfo _ valH hint =>
+                    let (okV, env2, km3, nuc3, enm2, valId, _) :=
+                      cfkInternEnvExpr ctx ceilLim lps lpsTag fuel' valH env1 km2 nuc2 enm1 cfkEnvInternBudget
+                    let safeVal := if okV then valId else nullHandle
+                    let (hKind, hHeight) := match hint with
+                      | .abbrev => (hintAbbrev, (0 : UInt32))
+                      | .regular h => (hintRegular, UInt32.ofNat h)
+                      | .opaque => (hintOpaque, (0 : UInt32))
+                    let envF := installConstWithMasks env2 cid cv.name ckindDefn hKind okV
+                      nLvls tyId safeVal hHeight 0 (cfkEffDeclLimForTy env2 tyId declLim) 0 0
+                    (true, envF, km3, nuc3, enm2, cid)
+                  | .ctorInfo _ nP nF _ _ =>
+                    if !Nat.blt nP 65536 || !Nat.blt nF 65536 then
+                      (false, env1, km2.insert k cfkFailedCid32, nuc2, enm1, notFound32)
+                    else
+                    let a0 := packHiLo16 (UInt32.ofNat nP) (UInt32.ofNat nF)
+                    let envF := installConstWithMasks env1 cid cv.name ckindCtor hintOpaque false
+                      nLvls tyId nullHandle a0 (0 : UInt32) declLimEff 0 0
+                    (true, envF, km2, nuc2, enm1, cid)
+                  | .indInfo _ caps =>
+                    let okUnit := caps.unitlike && !keyListContainsFO reservedBasisNames cv.name &&
+                      match cfkPiSortArity cv.type 0 with
+                      | some n => Nat.beq n caps.unitParams
+                      | none => false
+                    let cBits : UInt32 :=
+                      (if okUnit then indCapUnitLike else 0) |||
+                      (if caps.ruleK then indCapRuleK else 0)
+                    let envInd := installConstWithMasks env1 cid cv.name ckindInd hintOpaque false
+                      nLvls tyId nullHandle cBits 0 declLimEff 0 0
+                    match ctx.findSlot? (projTableName cv.name) with
+                    | some (pSlot, .projInfo tbl) =>
+                      let (ctorMatch, cSlot, etaCtorOk) := match ctx.findSlot? tbl.ctor with
+                        | some (cs, .ctorInfo cvC cnP cnF _ _) =>
+                          (Nat.ble cs.toNat ceilLim && cs != (0 : UInt32) &&
+                           Nat.beq cvC.levelParams.length tbl.levelParams.length,
+                           cs,
+                           Nat.beq cnP tbl.numParams && Nat.beq cnF tbl.numFields &&
+                           cfkNatListEq cvC.levelParams cv.levelParams)
+                        | _ => (false, (0 : UInt32), false)
+                      if !Nat.ble pSlot.toNat ceilLim || pSlot == (0 : UInt32) ||
+                          !Nat.blt tbl.levelParams.length 64 || !natListNodupFO tbl.levelParams ||
+                          !cfkNatListEq tbl.levelParams cv.levelParams || !ctorMatch ||
+                          !Nat.blt tbl.numParams 65536 ||
+                          !Nat.beq tbl.bodies.size tbl.numFields || !Nat.beq tbl.guards.length tbl.numFields ||
+                          !Nat.blt (tbl.numParams + tbl.numFields) 0x100000000 then
+                        (true, envInd, km2, nuc2, enm1, cid)
+                      else
+                        let (okC, env2, km3, nuc3, enm2, cCid) :=
+                          cfkMirrorConst ctx ceilLim fuel' tbl.ctor envInd km2 nuc2 enm1
+                        if !okC then (true, env2, km3, nuc3, enm2, cid)
+                        else
+                          let ⟨el0, ex0, cs0, rr0, pt0, tk0, ck0, fl0⟩ := env2
+                          let (l1, sSortId) := cfkInternEnvLevel el0 tbl.levelParams tbl.structSort
+                          let env2a : ConIxEnv := ⟨l1, ex0, cs0, rr0, pt0, tk0, ck0, fl0⟩
+                          if isSentinel32 sSortId ||
+                              (Ix.Kernel.Level.isEquiv tbl.structSort .zero == some true && !l1.isAlwaysZeroAt sSortId.toNat) then
+                            (true, env2a, km3, nuc3, enm2, cid)
+                          else
+                            let (okBs, env3, km4, nuc4, enm3, bodyIds) :=
+                              cfkInternProjBodies ctx ceilLim tbl.levelParams (cfkPackLpsTag tbl.levelParams) tbl.bodies
+                                fuel' 0 env2a km3 nuc3 enm2 (emptyU32 tbl.bodies.size)
+                            if !okBs then (true, env3, km4, nuc4, enm3, cid)
+                            else
+                              let ⟨el3, ex3, cs3, rr3, pt3, tk3, ck3, fl3⟩ := env3
+                              let (okGs, l2, guardIds) :=
+                                cfkInternEnvLevels tbl.levelParams tbl.guards el3 (emptyU32 tbl.guards.length)
+                              if !okGs || !Nat.blt pt3.structCid.size 16777216 ||
+                                  !Nat.blt pt3.bodies.size 0x100000000 || !Nat.blt pt3.guards.size 0x100000000 then
+                                (true, ⟨l2, ex3, cs3, rr3, pt3, tk3, ck3, fl3⟩, km4, nuc4, enm3, cid)
+                              else
+                                let (pt', ptIdx) := pt3.pushTable cid cCid
+                                  (UInt32.ofNat tbl.levelParams.length) (UInt32.ofNat tbl.numParams)
+                                  sSortId bodyIds guardIds
+                                let effDeclLim := u32Max (u32Max declLimEff (pSlot - (1 : UInt32))) (cSlot - (1 : UInt32))
+                                let okEta := caps.eta && etaCtorOk &&
+                                  optKeyEqFO caps.etaCtor (some tbl.ctor) &&
+                                  Nat.beq caps.etaParams tbl.numParams &&
+                                  Nat.beq caps.etaFields tbl.numFields &&
+                                  !keyListContainsFO reservedBasisNames cv.name &&
+                                  !keyListContainsFO reservedBasisNames tbl.ctor
+                                let ⟨m0, ty, val, a0, a1, dl, nLo, nHi, md, cp⟩ := cs3
+                                let a0' := if okEta then
+                                  let oldA0 := a0.getD cid.toNat 0
+                                  a0.setIfInBounds cid.toNat (oldA0 ||| indCapEta)
+                                else a0
+                                let cs' : ConstSoA :=
+                                  ⟨m0, ty, val, a0', a1.setIfInBounds cid.toNat ptIdx,
+                                   dl.setIfInBounds cid.toNat effDeclLim, nLo, nHi, md, cp⟩
+                                (true, ⟨l2, ex3, cs', rr3, pt', tk3, ck3, fl3⟩, km4, nuc4, enm3, cid)
+                    | _ => (true, envInd, km2, nuc2, enm1, cid)
+                  | .recInfo _ mI rP rules _ =>
+                    if !Nat.blt mI 65536 || !Nat.blt rP 65536 then
+                      (false, env1, km2.insert k cfkFailedCid32, nuc2, enm1, notFound32)
+                    else
+                    let (okRs, env2, km3, nuc3, enm2, rBuf) :=
+                      if Nat.ble rP mI && cfkRecRulesUniqueCtors rules then
+                        cfkInternRecRules ctx slot.toNat lps lpsTag rP fuel' rules env1 km2 nuc2 enm1 (RecRuleSoA.empty 4)
+                      else (false, env1, km2, nuc2, enm1, RecRuleSoA.empty 0)
+                    let a0 := packHiLo16 (UInt32.ofNat mI) (UInt32.ofNat rP)
+                    let (env3, a1, recDeclLim) :=
+                      if okRs && !Nat.beq rBuf.size 0 && Nat.blt env2.recRules.size 16777216 && Nat.blt rBuf.size 256 then
+                        let rStart := UInt32.ofNat env2.recRules.size
+                        let rCnt := UInt32.ofNat rBuf.size
+                        let ⟨elR, exR, csR, rrR, ptR, tkR, ckR, flR⟩ := env2
+                        let envA : ConIxEnv := ⟨elR, exR, csR, cfkAppendRecRules rrR rBuf, ptR, tkR, ckR, flR⟩
+                        (envA, packRecRulesSlice rStart rCnt,
+                         cfkRecRulesMaxDeclLim envA rBuf rBuf.size 0 (cfkEffDeclLimForTy envA tyId declLim))
+                      else (env2, (0 : UInt32), cfkEffDeclLimForTy env2 tyId declLim)
+                    let envF := installConstWithMasks env3 cid cv.name ckindRec hintOpaque false
+                      nLvls tyId nullHandle a0 a1 recDeclLim 0 0
+                    (true, envF, km3, nuc3, enm2, cid)
+                  | .projInfo _ => (false, env1, km2.insert k cfkFailedCid32, nuc2, enm1, notFound32) := by
+  cases fuel <;> rfl
+
+theorem cfkInternProjBodies_eqn (ctx : FinalHEnv .anon) (ceilLim : Nat) (lps : List Nat) (lpsTag : UInt64)
+    (bodies : Array (HExpr .anon)) (fuel : Nat) (i : Nat)
+    (env : ConIxEnv) (km : CfkKeyMap) (nuc : ConstId) (enm : HExprScratchMemo) (acc : Array ExprId) :
+    cfkInternProjBodies ctx ceilLim lps lpsTag bodies fuel i env km nuc enm acc =
+      match fuel with
+      | 0 => (Nat.ble bodies.size i, env, km, nuc, enm, acc)
+      | fuel' + 1 =>
+        if Nat.ble bodies.size i then (true, env, km, nuc, enm, acc)
+        else
+          let bH := bodies.getD i HExpr.dummy
+          let (okB, env1, km1, nuc1, enm1, bid, _) :=
+            cfkInternEnvExpr ctx ceilLim lps lpsTag fuel' bH env km nuc enm cfkEnvInternBudget
+          if !okB then (false, env1, km1, nuc1, enm1, acc)
+          else cfkInternProjBodies ctx ceilLim lps lpsTag bodies fuel' (i + 1) env1 km1 nuc1 enm1 (acc.push bid) := by
+  cases fuel <;> rfl
+
+theorem cfkInternRecRules_eqn (ctx : FinalHEnv .anon) (ceilLim : Nat) (lps : List Nat) (lpsTag : UInt64) (rP fuel : Nat)
+    (rules : List (HRecRule .anon)) (env : ConIxEnv) (km : CfkKeyMap) (nuc : ConstId) (enm : HExprScratchMemo) (buf : RecRuleSoA) :
+    cfkInternRecRules ctx ceilLim lps lpsTag rP fuel rules env km nuc enm buf =
+      match fuel with
+      | 0 => (match rules with | [] => true | _ => false, env, km, nuc, enm, buf)
+      | fuel' + 1 =>
+        match rules with
+        | [] => (true, env, km, nuc, enm, buf)
+        | rl :: rest =>
+          let ctorLpsOk := match ctx.findSlot? rl.ctor with
+            | some (cSlot, .ctorInfo cvC _ _ _ _) =>
+              Nat.ble cSlot.toNat ceilLim && cfkRecLpsSuffixOk lps cvC.levelParams
+            | _ => false
+          if !Nat.blt rl.ctorParams 65536 || !Nat.blt rl.nfields 65536 ||
+             !Nat.ble rl.ctorParams rP || !Nat.blt (rl.ctorParams + rl.nfields) 0x100000000 ||
+             !ctorLpsOk then (false, env, km, nuc, enm, buf)
+          else
+          let (okC, env1, km1, nuc1, enm1, cCid) := cfkMirrorConst ctx ceilLim fuel' rl.ctor env km nuc enm
+          if !okC then (false, env1, km1, nuc1, enm1, buf)
+          else
+            let (okR, env2, km2, nuc2, enm2, rhsId, _) :=
+              cfkInternEnvExpr ctx ceilLim lps lpsTag fuel' rl.rhs env1 km1 nuc1 enm1 cfkEnvInternBudget
+            if !okR then (false, env2, km2, nuc2, enm2, buf)
+            else
+              let fl : UInt32 :=
+                (match rl.fire with | .inert => rflagInert | .plain => rflagPlain | .nested _ _ => rflagInert) |||
+                (if rl.k then rflagIsK else 0) |||
+                (if rl.eta then rflagIsEta else 0) |||
+                (if rl.paramsBlind then rflagParamsBlind else 0)
+              let (buf', _) := buf.pushRule cCid (UInt32.ofNat rl.ctorParams)
+                (UInt32.ofNat rl.nfields) rhsId fl
+              cfkInternRecRules ctx ceilLim lps lpsTag rP fuel' rest env2 km2 nuc2 enm2 buf' := by
+  cases fuel <;> rfl
+
+theorem cfkInternEnvExpr_eqn (ctx : FinalHEnv .anon) (ceilLim : Nat) (lps : List Nat) (lpsTag : UInt64) (fuel : Nat)
+    (e : HExpr .anon) (env : ConIxEnv) (km : CfkKeyMap) (nuc : ConstId) (enm : HExprScratchMemo) (budget : Nat) :
+    cfkInternEnvExpr ctx ceilLim lps lpsTag fuel e env km nuc enm budget =
+      match fuel with
+      | 0 => (false, env, km, nuc, enm, nullHandle, 0)
+      | fuel' + 1 =>
+        let canMemo := lpsTag != (0xFFFFFFFFFFFFFFFF : UInt64)
+        let hit := if canMemo then enm.getRaw e lpsTag (1 : UInt32) false else notFound32
+        if hit != notFound32 then (true, env, km, nuc, enm, hit, budget)
+        else if Nat.beq budget 0 || !u32Lt env.exprs.totalSize (393216 : UInt32) then
+          (false, env, km, nuc, enm, nullHandle, 0)
+        else
+          let b0 := budget - 1
+          match e with
+          | .bvar _ _ i =>
+            if !Nat.blt i 0x100000000 then (false, env, km, nuc, enm, nullHandle, b0)
+            else
+            let (e1, id) := env.mkBVar (UInt32.ofNat i)
+            if isSentinel32 id then (false, e1, km, nuc, enm, nullHandle, b0)
+            else (true, e1, km, nuc, if canMemo then enm.insert e lpsTag id (1 : UInt32) false else enm, id, b0)
+          | .fvar _ _ _ _ => (false, env, km, nuc, enm, nullHandle, b0)
+          | .sort _ _ u =>
+            let ⟨levels, exprs, consts, recRules, projTbls, tasks, constKeys, failed⟩ := env
+            let (l1, uid) := cfkInternEnvLevel levels lps u
+            let env1 : ConIxEnv := ⟨l1, exprs, consts, recRules, projTbls, tasks, constKeys, failed⟩
+            if isSentinel32 uid then (false, env1, km, nuc, enm, nullHandle, b0)
+            else
+              let (e1, id) := env1.mkSort uid
+              if isSentinel32 id then (false, e1, km, nuc, enm, nullHandle, b0)
+              else (true, e1, km, nuc, if canMemo then enm.insert e lpsTag id (1 : UInt32) false else enm, id, b0)
+          | .const _ _ k us =>
+            let (okC, env1, km1, nuc1, enm1, cid) := cfkMirrorConst ctx ceilLim fuel' k env km nuc enm
+            if !okC then (false, env1, km1, nuc1, enm1, nullHandle, b0)
+            else
+              let ⟨levels, exprs, consts, recRules, projTbls, tasks, constKeys, failed⟩ := env1
+              let (okU, l1, uIds) := cfkInternEnvLevels lps us levels (emptyU32 us.length)
+              let env2 : ConIxEnv := ⟨l1, exprs, consts, recRules, projTbls, tasks, constKeys, failed⟩
+              if !okU then (false, env2, km1, nuc1, enm1, nullHandle, b0)
+              else
+                let (e1, id) := env2.mkConst cid uIds
+                if isSentinel32 id then (false, e1, km1, nuc1, enm1, nullHandle, b0)
+                else (true, e1, km1, nuc1, if canMemo then enm1.insert e lpsTag id (1 : UInt32) false else enm1, id, b0)
+          | .app _ _ f a =>
+            let (ok1, e1, km1, nuc1, enm1, fid, b1) := cfkInternEnvExpr ctx ceilLim lps lpsTag fuel' f env km nuc enm b0
+            if !ok1 then (false, e1, km1, nuc1, enm1, nullHandle, b1)
+            else
+              let (ok2, e2, km2, nuc2, enm2, aid, b2) := cfkInternEnvExpr ctx ceilLim lps lpsTag fuel' a e1 km1 nuc1 enm1 b1
+              if !ok2 then (false, e2, km2, nuc2, enm2, nullHandle, b2)
+              else
+                let (e3, id) := e2.mkApp fid aid
+                if isSentinel32 id then (false, e3, km2, nuc2, enm2, nullHandle, b2)
+                else (true, e3, km2, nuc2, if canMemo then enm2.insert e lpsTag id (1 : UInt32) false else enm2, id, b2)
+          | .lam _ _ ty bd bm =>
+            let pw := cfkEncodePwCode lps bm.pw
+            if !pwCodeValid pw then (false, env, km, nuc, enm, nullHandle, b0)
+            else
+            let (ok1, e1, km1, nuc1, enm1, tid, b1) := cfkInternEnvExpr ctx ceilLim lps lpsTag fuel' ty env km nuc enm b0
+            if !ok1 then (false, e1, km1, nuc1, enm1, nullHandle, b1)
+            else
+              let (ok2, e2, km2, nuc2, enm2, bid, b2) := cfkInternEnvExpr ctx ceilLim lps lpsTag fuel' bd e1 km1 nuc1 enm1 b1
+              if !ok2 then (false, e2, km2, nuc2, enm2, nullHandle, b2)
+              else
+                let (e3, id) := e2.mkLam tid bid pw
+                if isSentinel32 id then (false, e3, km2, nuc2, enm2, nullHandle, b2)
+                else (true, e3, km2, nuc2, if canMemo then enm2.insert e lpsTag id (1 : UInt32) false else enm2, id, b2)
+          | .forallE _ _ ty bd bm =>
+            let pw := cfkEncodePwCode lps bm.pw
+            if !pwCodeValid pw then (false, env, km, nuc, enm, nullHandle, b0)
+            else
+            let (ok1, e1, km1, nuc1, enm1, tid, b1) := cfkInternEnvExpr ctx ceilLim lps lpsTag fuel' ty env km nuc enm b0
+            if !ok1 then (false, e1, km1, nuc1, enm1, nullHandle, b1)
+            else
+              let (ok2, e2, km2, nuc2, enm2, bid, b2) := cfkInternEnvExpr ctx ceilLim lps lpsTag fuel' bd e1 km1 nuc1 enm1 b1
+              if !ok2 then (false, e2, km2, nuc2, enm2, nullHandle, b2)
+              else
+                let (e3, id) := e2.mkForallE tid bid pw
+                if isSentinel32 id then (false, e3, km2, nuc2, enm2, nullHandle, b2)
+                else (true, e3, km2, nuc2, if canMemo then enm2.insert e lpsTag id (1 : UInt32) false else enm2, id, b2)
+          | .letE _ _ _ _ _ _ =>
+            (false, env, km, nuc, enm, nullHandle, b0)
+          | .lit _ _ (.natVal n) =>
+            let (e1, id) := env.mkNatLit n
+            if isSentinel32 id then (false, e1, km, nuc, enm, nullHandle, b0)
+            else (true, e1, km, nuc, if canMemo then enm.insert e lpsTag id (1 : UInt32) false else enm, id, b0)
+          | .lit _ _ (.strVal s) =>
+            let bs := s.toUTF8.data
+            if !Nat.blt bs.size 0x100000000 then (false, env, km, nuc, enm, nullHandle, b0)
+            else
+            let (e1, id) := env.mkStrLit bs
+            if isSentinel32 id then (false, e1, km, nuc, enm, nullHandle, b0)
+            else (true, e1, km, nuc, if canMemo then enm.insert e lpsTag id (1 : UInt32) false else enm, id, b0)
+          | .proj _ _ sn i sub =>
+            if !Nat.blt i 0x100000000 then (false, env, km, nuc, enm, nullHandle, b0)
+            else
+            let (okC, e1, km1, nuc1, enm1, scid) := cfkMirrorConst ctx ceilLim fuel' sn env km nuc enm
+            if !okC then (false, e1, km1, nuc1, enm1, nullHandle, b0)
+            else
+              let (ok1, e2, km2, nuc2, enm2, sid, b1) := cfkInternEnvExpr ctx ceilLim lps lpsTag fuel' sub e1 km1 nuc1 enm1 b0
+              if !ok1 then (false, e2, km2, nuc2, enm2, nullHandle, b1)
+              else
+                let (e3, id) := e2.mkProj scid (UInt32.ofNat i) sid
+                if isSentinel32 id then (false, e3, km2, nuc2, enm2, nullHandle, b1)
+                else (true, e3, km2, nuc2, if canMemo then enm2.insert e lpsTag id (1 : UInt32) false else enm2, id, b1) := by
+  cases fuel <;> rfl
+
+end CfkEqns
+
 end Ix.ConIx
 
 /-- Generic O(1) `Nat.brecOn` successor unfolding lemma used by `RegisterHandWrittenEqDefs`
@@ -1227,8 +1552,23 @@ private def mkPProdProj (total : Nat) (base : Expr) (idx : Nat) : Expr := Id.run
   cur
 
 open Lean Elab Command Meta in
-private def stepOneHead (fnFName : Name) (e : Expr) : MetaM Expr := do
+private def isNatCtorDiscr (e : Expr) : MetaM Bool := do
+  let head := e.getAppFn
+  let .const mName _ := head | return false
+  let some info ← getMatcherInfo? mName | return false
+  let args := e.getAppArgs
+  if args.size < info.arity then return false
+  let first := info.getFirstDiscrPos
+  for i in [0:info.numDiscrs] do
+    let d := args[first + i]!
+    if d == mkNatLit 0 || d.isConstOf ``Nat.zero || d.isAppOfArity ``Nat.succ 1 then
+      return true
+  return false
+
+open Lean Elab Command Meta in
+private def stepOneHead (fnFName : Name) (e : Expr) : MetaM (Expr × Bool) := do
   let mut cur := e.headBeta
+  let mut matched := false
   for _ in [0:12] do
     cur := cur.headBeta
     if let some e' ← reduceProj? cur then
@@ -1240,34 +1580,44 @@ private def stepOneHead (fnFName : Name) (e : Expr) : MetaM Expr := do
       let lvls := head.constLevels!
       cur := ((fdi.value.instantiateLevelParams fdi.levelParams lvls).beta cur.getAppArgs).headBeta
       continue
+    if matched then break
     if head.isConstOf ``Nat.casesOn && cur.getAppArgs.size >= 4 then
       let a := cur.getAppArgs
       let maj := a[1]!
       let rest := a.extract 4 a.size
       if maj == mkNatLit 0 || maj.isConstOf ``Nat.zero then
         cur := (mkAppN a[2]! rest).headBeta
-        continue
+        matched := true
+        break
       else if maj.isAppOfArity ``Nat.succ 1 then
         cur := (mkAppN (a[3]!.beta #[maj.appArg!]) rest).headBeta
-        continue
-    match ← Meta.reduceMatcher? cur with
-    | .reduced e' =>
-      cur := e'.headBeta
-      continue
-    | _ =>
+        matched := true
+        break
+    -- Reduce ONLY the outer `Nat` match whose single discriminant is syntactically
+    -- `0`, `Nat.zero`, or `Nat.succ _` — never inner `match`es like `let ⟨w1, stepRes⟩ := w.runWmRunLoop ...`!
+    if ← isNatCtorDiscr cur then
+      match ← Meta.reduceMatcher? cur with
+      | .reduced e' =>
+        cur := e'.headBeta
+        matched := true
+        break
+      | _ => break
+    else
       if let .const mName _ := head then
         if let some info ← getMatcherInfo? mName then
           let ar := info.arity
           let args := cur.getAppArgs
           if args.size > ar then
             let inner := mkAppN head (args.extract 0 ar)
-            match ← Meta.reduceMatcher? inner with
-            | .reduced e' =>
-              cur := (mkAppN e' (args.extract ar args.size)).headBeta
-              continue
-            | _ => break
+            if ← isNatCtorDiscr inner then
+              match ← Meta.reduceMatcher? inner with
+              | .reduced e' =>
+                cur := (mkAppN e' (args.extract ar args.size)).headBeta
+                matched := true
+                break
+              | _ => break
       break
-  return cur
+  return (cur, matched)
 
 open Lean Elab Command Meta in
 private def registerNatBrecEqDef (fNames : Array Name) (targetIdx : Nat)
@@ -1314,9 +1664,13 @@ private def registerNatBrecEqDef (fNames : Array Name) (targetIdx : Nat)
     let evalF (argN argBelow : Expr) : MetaM Expr := do
       let tup := F.beta #[argN, argBelow]
       let proj := if N == 1 then tup else mkPProdProj N tup targetIdx
-      let proj' ← stepOneHead fnFName proj
-      stepOneHead fnFName (mkAppN proj' extraArgs)
-    let zBranch ← evalF (mkNatLit 0) (mkConst ``PUnit.unit)
+      let (proj', matched) ← stepOneHead fnFName proj
+      if matched then
+        return (mkAppN proj' extraArgs).headBeta
+      else
+        let (res, _) ← stepOneHead fnFName (mkAppN proj' extraArgs)
+        return res
+    let zBranch ← evalF (mkNatLit 0) (mkConst ``PUnit.unit [1])
     let buildGAndClean (fuel' : Expr) : MetaM (Expr × Expr × Array Nat × Array Expr) := do
       let prev ← mkPrev fuel'
       let fSucc ← mkAppM ``Nat.succ #[fuel']
@@ -1453,7 +1807,11 @@ run_cmd do
     (`Ix.ConIx.materializeDagToEnvLoop_eqn, `Ix.ConIx.materializeDagToEnvLoop.eq_def),
     (`Ix.ConIx.materializeDagToScratchLoop_eqn, `Ix.ConIx.materializeDagToScratchLoop.eq_def),
     (`Ix.ConIx.oleanDecodeExprToScratch_eqn, `Ix.ConIx.oleanDecodeExprToScratch.eq_def),
-    (`Ix.ConIx.oleanDecodeExprToEHGo_eqn, `Ix.ConIx.oleanDecodeExprToEHGo.eq_def)
+    (`Ix.ConIx.oleanDecodeExprToEHGo_eqn, `Ix.ConIx.oleanDecodeExprToEHGo.eq_def),
+    (`Ix.ConIx.cfkMirrorConst_eqn, `Ix.ConIx.cfkMirrorConst.eq_def),
+    (`Ix.ConIx.cfkInternProjBodies_eqn, `Ix.ConIx.cfkInternProjBodies.eq_def),
+    (`Ix.ConIx.cfkInternRecRules_eqn, `Ix.ConIx.cfkInternRecRules.eq_def),
+    (`Ix.ConIx.cfkInternEnvExpr_eqn, `Ix.ConIx.cfkInternEnvExpr.eq_def)
   ]
   for (srcName, dstName) in pairs do
     let env ← getEnv
@@ -1469,29 +1827,44 @@ run_cmd do
       `Ix.ConIx.oleanDecodeLevelToScratch, `Ix.ConIx.oleanDecodeLevelToKernel,
       `Ix.ConIx.oleanDecodeRecRulesLoop, `Ix.ConIx.oleanExprRefsReadyGo,
       `Ix.ConIx.oleanParseIndTysLoop, `Ix.ConIx.oleanParseIndCtorsLoop,
-      `Ix.ConIx.oleanParseIndRecsLoop
+      `Ix.ConIx.oleanParseIndRecsLoop,
+      `Ix.ConIx.cfkTranslateToScratchGo, `Ix.ConIx.cfkAnnotateScratchGoParam,
+      `Ix.ConIx.cfkEnvExprMaxDeclLim, `Ix.ConIx.cfkRecRulesMaxDeclLim,
+      `Ix.ConIx.checkCfkBatchLoop, `Ix.ConIx.checkCfkOneTaskGo
     ]
     for n in singles do
       registerNatBrecEqDef #[n] 0
     registerNatBrecEqDef #[`Ix.ConIx.lvlLeqSplitParam, `Ix.ConIx.lvlLeqCore] 0
       (some `Ix.ConIx.lvlLeqSplitParam_succ_exp)
+    registerNatBrecEqDef #[`Ix.ConIx.wmNatLit, `Ix.ConIx.wmRunLoop, `Ix.ConIx.wmFinishStuck, `Ix.ConIx.wmIota] 0
+      (some `Ix.ConIx.wmNatLit_succ_exp)
     registerNatBrecEqDef #[`Ix.ConIx.wmNatLit, `Ix.ConIx.wmRunLoop, `Ix.ConIx.wmFinishStuck, `Ix.ConIx.wmIota] 1
       (some `Ix.ConIx.wmRunLoop_succ_exp)
+    registerNatBrecEqDef #[`Ix.ConIx.wmNatLit, `Ix.ConIx.wmRunLoop, `Ix.ConIx.wmFinishStuck, `Ix.ConIx.wmIota] 2
+      (some `Ix.ConIx.wmFinishStuck_succ_exp)
+    registerNatBrecEqDef #[`Ix.ConIx.wmNatLit, `Ix.ConIx.wmRunLoop, `Ix.ConIx.wmFinishStuck, `Ix.ConIx.wmIota] 3
+      (some `Ix.ConIx.wmIota_succ_exp)
     let mut17 : Array Name := #[
       `Ix.ConIx.whnfKhm, `Ix.ConIx.whnfResumeLoop, `Ix.ConIx.checkArgSlicesDefEq,
       `Ix.ConIx.defEqKhm, `Ix.ConIx.defEqCoreKhm, `Ix.ConIx.defEqStuckKhm,
       `Ix.ConIx.tryFunEtaKhm, `Ix.ConIx.inferKhm, `Ix.ConIx.inferCoreKhm,
       `Ix.ConIx.inferSpineWalkKhm, `Ix.ConIx.ensureSortKhm, `Ix.ConIx.tryProofIrrelOrUnitKhm,
-      `Ix.ConIx.isProofSlowKhm, `Ix.ConIx.trySameConstSpineKhm, `Ix.ConIx.defEqConstSpineMaskedLoop,
-      `Ix.ConIx.defEqLazyDeltaKhm, `Ix.ConIx.checkTelescopeCertsKhm
+      `Ix.ConIx.checkTelescopeCertsKhm, `Ix.ConIx.isProofSlowKhm, `Ix.ConIx.trySameConstSpineKhm,
+      `Ix.ConIx.defEqConstSpineMaskedLoop, `Ix.ConIx.defEqLazyDeltaKhm
     ]
     let mut17Succs : List (Nat × Name) := [
+      (0, `Ix.ConIx.whnfKhm_succ_exp),
       (1, `Ix.ConIx.whnfResumeLoop_succ_exp),
+      (3, `Ix.ConIx.defEqKhm_succ_exp),
       (4, `Ix.ConIx.defEqCoreKhm_succ_exp),
+      (5, `Ix.ConIx.defEqStuckKhm_succ_exp),
       (6, `Ix.ConIx.tryFunEtaKhm_succ_exp),
+      (7, `Ix.ConIx.inferKhm_succ_exp),
       (8, `Ix.ConIx.inferCoreKhm_succ_exp),
-      (15, `Ix.ConIx.defEqLazyDeltaKhm_succ_exp),
-      (16, `Ix.ConIx.checkTelescopeCertsKhm_succ_exp)
+      (11, `Ix.ConIx.tryProofIrrelOrUnitKhm_succ_exp),
+      (12, `Ix.ConIx.checkTelescopeCertsKhm_succ_exp),
+      (14, `Ix.ConIx.trySameConstSpineKhm_succ_exp),
+      (16, `Ix.ConIx.defEqLazyDeltaKhm_succ_exp)
     ]
     for (idx, thmNm) in mut17Succs do
       registerNatBrecEqDef mut17 idx (some thmNm)

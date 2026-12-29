@@ -841,6 +841,17 @@ theorem ixePhaseA_fastEnvSim {c0 : CheckCache .anon} {lc0 : LiftCache .anon}
         dsimp only; rw [hfn, hHeadPrf]; rfl
     typeSortPropConst := fun hvis hpf har hnl hfn hna hdus =>
       hTypeSortProp hvis hpf har hnl hfn hna hdus
+    indEta := fun _ _ _ hne hlt => by
+      rw [hinv.noProjTbls] at hlt
+      exact absurd (u32_eq_of_toNat_eq_is (show _ = (0 : UInt32).toNat by
+        have : (0 : UInt32).toNat = 0 := rfl; omega)) hne
+    indUnitLike := fun hvis _ hkd _ => by
+      obtain ⟨t, ht, hcid, _, _⟩ := hVisStep hvis
+      have hs := hinv.stepsSpec t ht
+      dsimp only at hs; rw [hcid] at hs
+      rw [hs.2.2.2.1, hs.2.2.2.2.1] at hkd
+      unfold IxeDeclRec.ckind at hkd
+      cases hkind : (steps[t]'ht).kind <;> rw [hkind] at hkd <;> exact absurd hkd (by decide)
   }, hinv.keyInj, ⟨hinv.envInv.lvlClosed, hinv.envInv.exprClosed⟩⟩
 
 /-- Transfer `EnvSoAInv` across `scheduleEnvTasks` (which changes ONLY `.tasks`). -/
@@ -963,6 +974,17 @@ theorem fastEnvSim_of_same_fields {ce₁ ce₂ : ConIxEnv} {envAt : UInt32 → E
         h20, fun a ha _ => hDenTr ha (h21 _ (env_ofEnv _ 64 64) hi1), h22⟩
     proofFastConst := hsim.proofFastConst
     typeSortPropConst := hsim.typeSortPropConst
+    indEta := fun hvis hkd hbit hne hlt hcv hck hnp hnf hpos => by
+      obtain ⟨cvT, caps, cvc, IndTyRaw, h1, h2, h3, h4, h5, h6, h7, h8, h9, h10, h11, h12, h13⟩ :=
+        hsim.indEta hvis hkd hbit hne hlt hcv hck hnp hnf hpos
+      have h12a := h12 (ConIxArena.ofEnv _ 64 64) (env_ofEnv _ 64 64) hi1
+      exact ⟨cvT, caps, cvc, IndTyRaw, h1, h2, h3, h4, h5, h6, h7, h8, h9, h10, h11,
+        fun a ha _ => hDenTr ha h12a, h13⟩
+    indUnitLike := fun hvis hneP hkd hbit => by
+      obtain ⟨cvT, caps, IndTyRaw, h1, h2, h3, h4, h5, h6, h7, h8⟩ :=
+        hsim.indUnitLike hvis hneP hkd hbit
+      have h7a := h7 (ConIxArena.ofEnv _ 64 64) (env_ofEnv _ 64 64) hi1
+      exact ⟨cvT, caps, IndTyRaw, h1, h2, h3, h4, h5, h6, fun a ha _ => hDenTr ha h7a, h8⟩
   }, hsim.keyInj, ⟨hce₂.lvlClosed, hce₂.exprClosed⟩⟩
 
 /-! ## Section 4: Phase-B Soundness, Forward Replay, & ZFC+ω Capstones -/

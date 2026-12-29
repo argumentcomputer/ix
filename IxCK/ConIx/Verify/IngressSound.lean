@@ -1081,31 +1081,31 @@ theorem conixLoadChunks_cfk1_eq :
       | nil => exact hMC1
       | cons _ _ => exact hRestMode (by intro h; cases h)
 
-/-- Exact equality between `conix_check_batch` and `Ix.Kernel.nativeCheckBatch` on small `modeCfk1` batches (`tasks.size ≤ 8`). -/
+/-- Exact equality between `conix_check_batch` and `Ix.Kernel.nativeCheckBatch` on `modeCfk1` batches. -/
 theorem conix_check_batch_cfk1_eq {env : ConIxPhaseAEnv}
     (hf : env.failed = false) (hm : env.mode = modeCfk1)
-    (hSmall : env.nativeEnv.tasks.size ≤ 8) (lo hi fuel : Nat) :
+    (_hSmall : env.nativeEnv.tasks.size ≤ 8) (lo hi fuel : Nat) :
     conix_check_batch env lo hi fuel = nativeCheckBatch env.nativeEnv lo hi fuel := by
   unfold conix_check_batch
   have hNotStr : (modeCfk1 == modeStreaming) = false := by decide
   have hEqCfk : (modeCfk1 == modeCfk1) = true := by decide
-  have hBle : Nat.ble env.nativeEnv.tasks.size 8 = true := Nat.ble_eq_true_of_le hSmall
-  simp only [hf, hm, hNotStr, hEqCfk, hBle, Bool.false_eq_true, ↓reduceIte]
+  simp only [hf, hm, hNotStr, hEqCfk, Bool.false_eq_true, ↓reduceIte]
 
 /-- Exact equality between `conix_check_batch_cached` and `Ix.Kernel.nativeCheckBatchCached`
-on small `modeCfk1` batches (`wc.small = true ∧ tasks.size ≤ 8`, preserving both `result` and `nativeCache`). -/
+on `modeCfk1` batches (preserving both `result` and `nativeCache`). -/
 theorem conix_check_batch_cached_cfk1_full_eq {env : ConIxPhaseAEnv}
     (hf : env.failed = false) (hm : env.mode = modeCfk1)
-    (wc : ConIxWorkerCache) (hWcSmall : wc.small = true) (hSmall : env.nativeEnv.tasks.size ≤ 8)
+    (wc : ConIxWorkerCache) (_hWcSmall : wc.small = true) (_hSmall : env.nativeEnv.tasks.size ≤ 8)
     (lo hi fuel : Nat) :
     conix_check_batch_cached env wc lo hi fuel =
       let r := nativeCheckBatchCached env.nativeEnv wc.nativeCache lo hi fuel
       ⟨r.result, { wc with nativeCache := r.cache }⟩ := by
+  rcases wc with ⟨isSmall, isBound, w, cfkOpt, nc⟩
+  dsimp only
   unfold conix_check_batch_cached
   have hNotStr : (modeCfk1 == modeStreaming) = false := by decide
   have hEqCfk : (modeCfk1 == modeCfk1) = true := by decide
-  have hBle : Nat.ble env.nativeEnv.tasks.size 8 = true := Nat.ble_eq_true_of_le hSmall
-  simp only [hf, hm, hNotStr, hEqCfk, hWcSmall, hBle, Bool.and_true, Bool.false_eq_true, ↓reduceIte]
+  simp only [hf, hm, hNotStr, hEqCfk, Bool.false_eq_true, ↓reduceIte]
 
 theorem conix_check_batch_cached_cfk1_eq {env : ConIxPhaseAEnv}
     (hf : env.failed = false) (hm : env.mode = modeCfk1)

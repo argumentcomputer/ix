@@ -359,10 +359,163 @@ theorem anonReadTagN0U32_lt {bs : Array UInt8} {endPos pos : Nat} {v32 : UInt32}
 
 /-! ## 4. Gratzer Phase-A Fence & Phase-B Accept-Only Soundness -/
 
+private theorem internEnvExpr2_consts (env : ConIxEnv) (tag a0 a1 info h mLo mHi : UInt32) :
+    (env.internEnvExpr2 tag a0 a1 info h mLo mHi).1.consts = env.consts := by
+  rcases env with ⟨lv, ex, cs, rr, pt, tk, ks, fl⟩
+  unfold ConIxEnv.internEnvExpr2; dsimp only
+  split
+  · split
+    · rfl
+    · split <;> rfl
+  · rfl
+
+private theorem mkConst_consts (env : ConIxEnv) (cid : ConstId) (us : Array LevelId) :
+    (env.mkConst cid us).1.consts = env.consts := by
+  unfold ConIxEnv.mkConst; dsimp only
+  split
+  · exact internEnvExpr2_consts ..
+  · split
+    · exact internEnvExpr2_consts ..
+    · have h1 : (env.pushEnvLvlSlice us).1.consts = env.consts := by
+        rcases env with ⟨lv, ex, cs, rr, pt, tk, ks, fl⟩; unfold ConIxEnv.pushEnvLvlSlice; dsimp only; split <;> rfl
+      split
+      · exact h1
+      · exact h1
+
+private theorem mkNatLit_consts (env : ConIxEnv) (n : Nat) :
+    (env.mkNatLit n).1.consts = env.consts := by
+  unfold ConIxEnv.mkNatLit; dsimp only
+  split
+  · rfl
+  · rcases env with ⟨lv, ex, cs, rr, pt, tk, ks, fl⟩; dsimp only
+    split <;> rfl
+
+private theorem mkStrLit_consts (env : ConIxEnv) (bs : Array UInt8) :
+    (env.mkStrLit bs).1.consts = env.consts := by
+  rcases env with ⟨lv, ex, cs, rr, pt, tk, ks, fl⟩
+  unfold ConIxEnv.mkStrLit; dsimp only
+  split <;> rfl
+
+private theorem mkProj_consts (env : ConIxEnv) (scid fidx sub : UInt32) :
+    (env.mkProj scid fidx sub).1.consts = env.consts := by
+  unfold ConIxEnv.mkProj; dsimp only
+  have h1 : (env.pushEnvExtra fidx sub).1.consts = env.consts := by
+    rcases env with ⟨lv, ex, cs, rr, pt, tk, ks, fl⟩; unfold ConIxEnv.pushEnvExtra; dsimp only; split <;> rfl
+  split
+  · exact h1
+  · exact h1
+
+/-- `internIxeHExprToEnvGo` mutates ONLY `env.levels`/`env.exprs` and NEVER touches `env.consts`. -/
+private theorem internIxeHExprToEnvGo_consts (keyToCid : Ix.Kernel.KeyTrie .anon ConstId) (numLvls : Nat) :
+    ∀ (fuel : Nat) (e : HExpr .anon) (env : ConIxEnv) (budget : Nat),
+      (internIxeHExprToEnvGo keyToCid numLvls fuel e env budget).2.1.consts = env.consts
+  | 0, _, _, _ => rfl
+  | fuel + 1, e, env, budget => by
+    unfold internIxeHExprToEnvGo
+    cases budget with
+    | zero => rfl
+    | succ b0 =>
+      have hne0 : Nat.beq (b0 + 1) 0 = false := rfl
+      rw [hne0]; simp only [Bool.false_eq_true, ↓reduceIte, Nat.add_sub_cancel]
+      cases e with
+      | bvar _ _ i =>
+        dsimp only; split
+        · rfl
+        · exact internEnvExpr2_consts ..
+      | fvar _ _ _ _ => rfl
+      | sort _ _ u =>
+        dsimp only; split
+        · rfl
+        · exact internEnvExpr2_consts ..
+      | const _ _ k us =>
+        dsimp only
+        cases keyToCid.find? k with
+        | none => rfl
+        | some cid =>
+          dsimp only; split
+          · rfl
+          · exact mkConst_consts ..
+      | app _ _ f a =>
+        dsimp only
+        have ih1 := internIxeHExprToEnvGo_consts keyToCid numLvls fuel f env b0
+        rcases h1 : internIxeHExprToEnvGo keyToCid numLvls fuel f env b0 with ⟨ok1, e1, fid, b1⟩
+        rw [h1] at ih1; dsimp only at ih1 ⊢
+        cases ok1 with
+        | false => exact ih1
+        | true =>
+          simp only [Bool.not_true, Bool.false_eq_true, ↓reduceIte]
+          have ih2 := internIxeHExprToEnvGo_consts keyToCid numLvls fuel a e1 b1
+          rcases h2 : internIxeHExprToEnvGo keyToCid numLvls fuel a e1 b1 with ⟨ok2, e2, aid, b2⟩
+          rw [h2] at ih2; dsimp only at ih2 ⊢
+          cases ok2 with
+          | false => exact ih2.trans ih1
+          | true =>
+            simp only [Bool.not_true, Bool.false_eq_true, ↓reduceIte]
+            exact (internEnvExpr2_consts ..).trans (ih2.trans ih1)
+      | lam _ _ ty bd bm =>
+        dsimp only; split
+        · rfl
+        · have ih1 := internIxeHExprToEnvGo_consts keyToCid numLvls fuel ty env b0
+          rcases h1 : internIxeHExprToEnvGo keyToCid numLvls fuel ty env b0 with ⟨ok1, e1, tid, b1⟩
+          rw [h1] at ih1; dsimp only at ih1 ⊢
+          cases ok1 with
+          | false => exact ih1
+          | true =>
+            simp only [Bool.not_true, Bool.false_eq_true, ↓reduceIte]
+            have ih2 := internIxeHExprToEnvGo_consts keyToCid numLvls fuel bd e1 b1
+            rcases h2 : internIxeHExprToEnvGo keyToCid numLvls fuel bd e1 b1 with ⟨ok2, e2, bid, b2⟩
+            rw [h2] at ih2; dsimp only at ih2 ⊢
+            cases ok2 with
+            | false => exact ih2.trans ih1
+            | true =>
+              simp only [Bool.not_true, Bool.false_eq_true, ↓reduceIte]
+              unfold ConIxEnv.mkLam
+              exact ih2.trans ih1
+      | forallE _ _ ty bd bm =>
+        dsimp only; split
+        · rfl
+        · have ih1 := internIxeHExprToEnvGo_consts keyToCid numLvls fuel ty env b0
+          rcases h1 : internIxeHExprToEnvGo keyToCid numLvls fuel ty env b0 with ⟨ok1, e1, tid, b1⟩
+          rw [h1] at ih1; dsimp only at ih1 ⊢
+          cases ok1 with
+          | false => exact ih1
+          | true =>
+            simp only [Bool.not_true, Bool.false_eq_true, ↓reduceIte]
+            have ih2 := internIxeHExprToEnvGo_consts keyToCid numLvls fuel bd e1 b1
+            rcases h2 : internIxeHExprToEnvGo keyToCid numLvls fuel bd e1 b1 with ⟨ok2, e2, bid, b2⟩
+            rw [h2] at ih2; dsimp only at ih2 ⊢
+            cases ok2 with
+            | false => exact ih2.trans ih1
+            | true =>
+              simp only [Bool.not_true, Bool.false_eq_true, ↓reduceIte]
+              unfold ConIxEnv.mkForallE
+              exact ih2.trans ih1
+      | letE _ _ _ _ _ _ => rfl
+      | lit _ _ l =>
+        cases l with
+        | natVal n => exact mkNatLit_consts ..
+        | strVal s =>
+          dsimp only; split
+          · rfl
+          · exact mkStrLit_consts ..
+      | proj _ _ sn idx sub =>
+        dsimp only; split
+        · rfl
+        · cases keyToCid.find? sn with
+          | none => rfl
+          | some scid =>
+            dsimp only
+            have ih1 := internIxeHExprToEnvGo_consts keyToCid numLvls fuel sub env b0
+            rcases h1 : internIxeHExprToEnvGo keyToCid numLvls fuel sub env b0 with ⟨ok1, e1, sid, b1⟩
+            rw [h1] at ih1; dsimp only at ih1 ⊢
+            cases ok1 with
+            | false => exact ih1
+            | true => exact (mkProj_consts ..).trans ih1
+
 /-- **Gratzer Fence (`anonIxe_phaseA_thm_elided`):**
 Installing any `.thm` (`isThm = true`) or `.opaq` (`isThm = false`) via `loadOneIxeLazy`
-NEVER writes a proof body into `ConstSoA.valOrOff` (`= nullHandle`) and NEVER marks it
-unfoldable (`canUnfold = false`) in Phase A! -/
+preserves `env2.consts` (`env2a.consts = env2.consts`), NEVER writes a proof body into
+`ConstSoA.valOrOff` (`= nullHandle`), and NEVER marks it unfoldable (`canUnfold = false`)! -/
 theorem anonIxe_phaseA_thm_elided (isThm : Bool) (hdr : V6HdrInfo)
     (cid : ConstId) (key : Key .anon) (lpList : List Nat) (tyId declLim myKey nsGroup : UInt32)
     (tyH : HExpr .anon) (cOff cLen : Nat) (env2 : ConIxEnv) (st : IxeV6PhaseAState)
@@ -370,6 +523,7 @@ theorem anonIxe_phaseA_thm_elided (isThm : Bool) (hdr : V6HdrInfo)
     (_hSt0 : st.status = 0) :
     let resEnv := (loadOneIxeLazy isThm hdr cid key lpList tyId declLim myKey nsGroup tyH cOff cLen env2 st).env
     ∃ env2a safeTyId,
+      env2a.consts = env2.consts ∧
       resEnv.consts =
         (installConstWithMasks env2a cid key (if isThm then ckindThm else ckindOpaque)
           hintOpaque false hdr.numLvls safeTyId nullHandle 0 0 declLim myKey st.capsSnap).consts := by
@@ -405,12 +559,22 @@ theorem anonIxe_phaseA_thm_elided (isThm : Bool) (hdr : V6HdrInfo)
                     else (true, env2, tyId)) with
                 | mk okTeRaw p =>
                   rcases p with ⟨env2a, tyIdA⟩
-                  exact ⟨env2a, _, rfl⟩
+                  have hConstsEq : env2a.consts = env2.consts := by
+                    cases hb : HExpr.hasBLP tyH with
+                    | false => simp only [hb, Bool.false_eq_true, ↓reduceIte] at hInt; cases hInt; rfl
+                    | true =>
+                      simp only [hb, ↓reduceIte, internIxeHExprToEnv] at hInt
+                      have hc := internIxeHExprToEnvGo_consts st.keyToCid hdr.numLvls.toNat 16384 tyA env2 32768
+                      rcases hgo : internIxeHExprToEnvGo st.keyToCid hdr.numLvls.toNat 16384 tyA env2 32768 with ⟨_, e1, _, _⟩
+                      rw [hgo] at hInt hc; cases hInt; exact hc
+                  exact ⟨env2a, _, hConstsEq, rfl⟩
   · simp only [hPre, ↓reduceIte, rejectIxeStEnv] at hOk; exact absurd hOk (by decide)
 
 /-- **Accept-Only Phase-B Theorem (`checkAnonIxeTask_accept_cases`):**
 Whenever `checkAnonIxeTask bs res w cache taskIdx fuel` returns `fallbackAccept (0)`:
-1. `taskIdx < res.env.tasks.size`, decoding succeeded (`okDec = true`), and `tyId, valId ≠ nullHandle`;
+1. `taskIdx < res.env.tasks.size`, `tyId` is the exact Phase-A committed type `res.env.consts.typeIdAt cid`,
+   `tyId, valId ≠ nullHandle`, and for lazy `.thm`/`.opaq` tasks the re-decoded `tId` structurally
+   matched `phaseATyId` via `anonExprStructEq` (`audit-w3-helium` P2 closed!);
 2. EITHER `ConIx-KHM`'s fast path returned `FastAcceptOutcome (acceptVerdict32 = 1)`,
    OR fail-closed `anonArenaToHExpr?` succeeded (`some tyH`, `some valH`, both `.Wf`!) AND
    verified `checkValPairHExprNative` returned `fallbackAccept (0)`! -/
@@ -418,12 +582,18 @@ theorem checkAnonIxeTask_accept_cases {bs : Array UInt8} {res : AnonIxeLoadResul
     {w : ConIxWorker} {cache : CheckCache .anon} {taskIdx fuel : Nat}
     (hAcc : (checkAnonIxeTask bs res w cache taskIdx fuel).2.2 = fallbackAccept) :
     taskIdx < res.env.tasks.size ∧
-    ∃ (w1 : ConIxWorker) (tyId valId : ExprId),
+    ∃ (w1 : ConIxWorker) (valId : ExprId),
+      let cid := (res.env.tasks.taskCid.getD taskIdx (0 : UInt32)) ||| (0 : UInt32)
+      let tyId := res.env.consts.typeIdAt cid
       let declLim := (res.env.tasks.taskDeclLimit.getD taskIdx (0 : UInt32)) ||| (0 : UInt32)
       let capsSnap := (res.env.tasks.taskCapsSnap.getD taskIdx (0 : UInt32)) ||| (0 : UInt32)
       let isThm := (((res.env.tasks.taskFlags.getD taskIdx (0 : UInt32)) ||| (0 : UInt32)) &&& taskFlagIsThm) != (0 : UInt32)
       let numLvls := (res.proofSlices.numLvlsAt taskIdx).toNat
       tyId ≠ nullHandle ∧ valId ≠ nullHandle ∧
+      (res.proofSlices.isLazyAt taskIdx = true →
+        let dec := decodeAnonIxeProofToScratch bs res taskIdx w.arena w.curEpoch
+        dec.1 = true ∧
+        anonExprStructEq dec.2.1 (anonMaxExprDepth + 64) dec.2.2.1 tyId = true) ∧
       (FastAcceptOutcome (checkValTaskFast w1 declLim capsSnap isThm tyId valId fuel).2 ∨
        ∃ tyH valH : HExpr .anon,
          tyH.Wf ∧ valH.Wf ∧
@@ -448,28 +618,48 @@ theorem checkAnonIxeTask_accept_cases {bs : Array UInt8} {res : AnonIxeLoadResul
     let isThm := (tFlags &&& taskFlagIsThm) != (0 : UInt32)
     let isLazy := res.proofSlices.isLazyAt taskIdx
     let numLvls := (res.proofSlices.numLvlsAt taskIdx).toNat
-    generalize hDec : (if isLazy = true then
-      let p := decodeAnonIxeProofToScratch bs res taskIdx w.arena w.curEpoch
-      (p.1, { w with arena := p.2.1 }, p.2.2.1, p.2.2.2)
-      else (true, w, res.env.consts.typeIdAt cid, (res.env.consts.valOrOff.getD cid.toNat nullHandle) ||| (0 : UInt32))) = dec at hAcc
-    rcases dec with ⟨okDec, w1, tyId, valId⟩
+    let phaseATyId := res.env.consts.typeIdAt cid
+    have hDecShape : ∃ okDec w1 valId,
+        (if isLazy = true then
+          let p := decodeAnonIxeProofToScratch bs res taskIdx w.arena w.curEpoch
+          let tyMatch := p.1 && phaseATyId != nullHandle && p.2.2.1 != nullHandle &&
+            anonExprStructEq p.2.1 (anonMaxExprDepth + 64) p.2.2.1 phaseATyId
+          (tyMatch, { w with arena := p.2.1 }, p.2.2.2)
+         else (true, w, (res.env.consts.valOrOff.getD cid.toNat nullHandle) ||| (0 : UInt32))) =
+        (okDec, w1, valId) ∧
+        (okDec = true → isLazy = true →
+          let dec := decodeAnonIxeProofToScratch bs res taskIdx w.arena w.curEpoch
+          dec.1 = true ∧
+          anonExprStructEq dec.2.1 (anonMaxExprDepth + 64) dec.2.2.1 phaseATyId = true) := by
+      cases hL : isLazy with
+      | false => exact ⟨true, w, (res.env.consts.valOrOff.getD cid.toNat nullHandle) ||| (0 : UInt32), rfl, fun _ h => Bool.noConfusion h⟩
+      | true =>
+        let p := decodeAnonIxeProofToScratch bs res taskIdx w.arena w.curEpoch
+        refine ⟨p.1 && phaseATyId != nullHandle && p.2.2.1 != nullHandle &&
+            anonExprStructEq p.2.1 (anonMaxExprDepth + 64) p.2.2.1 phaseATyId,
+            { w with arena := p.2.1 }, p.2.2.2, rfl, fun hOk _ => ?_⟩
+        rw [Bool.and_eq_true, Bool.and_eq_true, Bool.and_eq_true] at hOk
+        exact ⟨hOk.1.1.1, hOk.2⟩
+    obtain ⟨okDec, w1, valId, hDecEq, hLazyOk⟩ := hDecShape
+    rw [hDecEq] at hAcc
     dsimp only at hAcc
-    cases hBad : (!okDec || tyId == nullHandle || valId == nullHandle) with
+    cases hBad : (!okDec || phaseATyId == nullHandle || valId == nullHandle) with
     | true =>
       rw [hBad] at hAcc; simp only [↓reduceIte] at hAcc
       exact absurd hAcc (by decide)
     | false =>
       rw [hBad] at hAcc; simp only [Bool.false_eq_true, ↓reduceIte] at hAcc
       obtain ⟨h12, hvNeB⟩ := Bool.or_eq_false_iff.mp hBad
-      obtain ⟨_, htNeB⟩ := Bool.or_eq_false_iff.mp h12
-      have htNe : tyId ≠ nullHandle := (beqU32_eq_false _ _).mp htNeB
+      obtain ⟨hokF, htNeB⟩ := Bool.or_eq_false_iff.mp h12
+      have hokT : okDec = true := by cases okDec with | true => rfl | false => exact Bool.noConfusion hokF
+      have htNe : phaseATyId ≠ nullHandle := (beqU32_eq_false _ _).mp htNeB
       have hvNe : valId ≠ nullHandle := (beqU32_eq_false _ _).mp hvNeB
-      refine ⟨hIdxLt, w1, tyId, valId, htNe, hvNe, ?_⟩
-      dsimp only [declLim, capsSnap, isThm, tFlags, isLazy, numLvls, cid] at *
+      refine ⟨hIdxLt, w1, valId, htNe, hvNe, hLazyOk hokT, ?_⟩
+      dsimp only [phaseATyId, declLim, capsSnap, isThm, tFlags, isLazy, numLvls, cid] at *
       cases hFast : ((checkValTaskFast w1 ((res.env.tasks.taskDeclLimit.getD taskIdx (0 : UInt32)) ||| (0 : UInt32))
           ((res.env.tasks.taskCapsSnap.getD taskIdx (0 : UInt32)) ||| (0 : UInt32))
           ((((res.env.tasks.taskFlags.getD taskIdx (0 : UInt32)) ||| (0 : UInt32)) &&& taskFlagIsThm) != (0 : UInt32))
-          tyId valId fuel).2 == acceptVerdict32) with
+          (res.env.consts.typeIdAt ((res.env.tasks.taskCid.getD taskIdx (0 : UInt32)) ||| (0 : UInt32))) valId fuel).2 == acceptVerdict32) with
       | true =>
         exact Or.inl ((beqU32_eq_true _ _).mp hFast)
       | false =>
@@ -479,7 +669,8 @@ theorem checkAnonIxeTask_accept_cases {bs : Array UInt8} {res : AnonIxeLoadResul
             (checkValTaskFast w1 ((res.env.tasks.taskDeclLimit.getD taskIdx (0 : UInt32)) ||| (0 : UInt32))
               ((res.env.tasks.taskCapsSnap.getD taskIdx (0 : UInt32)) ||| (0 : UInt32))
               ((((res.env.tasks.taskFlags.getD taskIdx (0 : UInt32)) ||| (0 : UInt32)) &&& taskFlagIsThm) != (0 : UInt32))
-              tyId valId fuel).1.arena tyId with
+              (res.env.consts.typeIdAt ((res.env.tasks.taskCid.getD taskIdx (0 : UInt32)) ||| (0 : UInt32))) valId fuel).1.arena
+              (res.env.consts.typeIdAt ((res.env.tasks.taskCid.getD taskIdx (0 : UInt32)) ||| (0 : UInt32))) with
         | none =>
           rw [hTyH] at hAcc; dsimp only at hAcc; exact absurd hAcc (by decide)
         | some tyH =>
@@ -487,7 +678,7 @@ theorem checkAnonIxeTask_accept_cases {bs : Array UInt8} {res : AnonIxeLoadResul
               (checkValTaskFast w1 ((res.env.tasks.taskDeclLimit.getD taskIdx (0 : UInt32)) ||| (0 : UInt32))
                 ((res.env.tasks.taskCapsSnap.getD taskIdx (0 : UInt32)) ||| (0 : UInt32))
                 ((((res.env.tasks.taskFlags.getD taskIdx (0 : UInt32)) ||| (0 : UInt32)) &&& taskFlagIsThm) != (0 : UInt32))
-                tyId valId fuel).1.arena valId with
+                (res.env.consts.typeIdAt ((res.env.tasks.taskCid.getD taskIdx (0 : UInt32)) ||| (0 : UInt32))) valId fuel).1.arena valId with
           | none =>
             rw [hTyH, hValH] at hAcc; dsimp only at hAcc; exact absurd hAcc (by decide)
           | some valH =>

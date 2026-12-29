@@ -1821,8 +1821,8 @@ theorem checkValTaskFast_workerInv {envAt : UInt32 → Env .anon}
   dsimp only
   generalize hw0Eq : w.beginTask declLimit capsSnap = w0 at hw0 henv0 hTy0 hVal0 ⊢
   cases hguard : (!isValidHandle32 tyId || !isValidHandle32 valId ||
-      !exprMaskClosed w0.arena tyId || w0.arena.exprHasFVar tyId ||
-      !exprMaskClosed w0.arena valId || w0.arena.exprHasFVar valId) with
+      !w0.arena.isClosedExact tyId || w0.arena.exprHasFVar tyId ||
+      !w0.arena.isClosedExact valId || w0.arena.exprHasFVar valId) with
   | true => simp only [↓reduceIte]; exact ⟨hw0, henv0⟩
   | false =>
     simp only [Bool.false_eq_true, ↓reduceIte]

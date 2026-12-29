@@ -341,11 +341,9 @@ private theorem zeta_wmInst1_eq (a : ConIxArena) (wm : WmArea) (body arg epoch :
     zeta (Body.instantiate1 Arg 0) = (zeta Body).instantiate1 (zeta Arg) 0 ∧
     zeta (Body.instantiate1 Arg 0) = (zeta Body).instantiate1Lift (zeta Arg) 0 := by
   unfold wmInst1 at hns
-  cases hclB : exprMaskClosed a body with
+  cases hclB : a.isClosedExact body with
   | true =>
-    have hb0 : Body.bvarBound = 0 :=
-      Nat.eq_zero_of_le_zero ((looseBVarsBounded_iff_bvarBound_le Body 0).mp
-        (maskIsClosed_looseBVarsBounded (hi.metaOk hbody).mask hclB))
+    have hb0 : Body.bvarBound = 0 := bvarBound_zero_of_isClosedExact hi hbody hclB
     have hzb0 : (zeta Body).bvarBound = 0 := Nat.eq_zero_of_le_zero (hb0 ▸ bvarBound_zeta Body)
     rw [Expr.instantiate1_of_bvarBound_le Body Arg 0 (by omega),
         Expr.instantiate1_of_bvarBound_le (zeta Body) (zeta Arg) 0 (by omega),
@@ -381,14 +379,12 @@ private theorem zeta_wmInst1_eq (a : ConIxArena) (wm : WmArea) (body arg epoch :
         rw [htEq] at ht'; exact absurd ht' (by decide)
     | false =>
       simp only [hbv0, Bool.false_eq_true, ↓reduceIte] at hns
-      cases hclA : exprMaskClosed a arg with
+      cases hclA : a.isClosedExact arg with
       | false =>
         simp only [hclA, Bool.not_false, ↓reduceIte, isSentinel32_fallback] at hns
         exact Bool.noConfusion hns
       | true =>
-        have ha0 : Arg.bvarBound = 0 :=
-          Nat.eq_zero_of_le_zero ((looseBVarsBounded_iff_bvarBound_le Arg 0).mp
-            (maskIsClosed_looseBVarsBounded (hi.metaOk harg).mask hclA))
+        have ha0 : Arg.bvarBound = 0 := bvarBound_zero_of_isClosedExact hi harg hclA
         have hza0 : (zeta Arg).bvarBound = 0 := Nat.eq_zero_of_le_zero (ha0 ▸ bvarBound_zeta Arg)
         rw [zeta_instantiate1 ha0 Body 0, instantiate1Lift_eq_instantiate1 hza0 (zeta Body) 0]
         exact ⟨rfl, rfl⟩
@@ -648,14 +644,16 @@ private theorem wmBetaPeelLoop_spec {envAt : UInt32 → Env .anon}
             apply u32_eq_of_toNat_eq; rw [u32_sub_toNat (by show (0 : UInt32).toNat ≤ _; exact Nat.zero_le _)]; simp
           rwa [hsub0] at h0
         refine ite_not_elim (fun _ => hstop) (fun hclA => ?_)
-        have hArgCl : Arg.bvarBound = 0 :=
-          Nat.eq_zero_of_le_zero ((looseBVarsBounded_iff_bvarBound_le Arg 0).mp
-            (maskIsClosed_looseBVarsBounded (hi.metaOk hargD).mask hclA))
+        have hArgCl : Arg.bvarBound = 0 := bvarBound_zero_of_isClosedExact hi hargD hclA
         have htopLe : (wm.argSp - (1 : UInt32)).toNat ≤ wm.argCap.toNat := by
           have h1n : (1 : UInt32).toNat = 1 := rfl
           rw [u32_sub_toNat (by rw [h1n]; omega)]; have := hwm.1; omega
         have hwmSet := WmArea.setArgSp_wf hwm htopLe
         have hpE := WmArea.pushEnv_spec hwmSet (wm.argAt (wm.argSp - (1 : UInt32)))
+        have hpeEq : wmAreaPopArgPushEnv wm (wm.argSp - (1 : UInt32)) (wm.argAt (wm.argSp - (1 : UInt32))) =
+            (wm.setArgSp (wm.argSp - (1 : UInt32))).pushEnv (wm.argAt (wm.argSp - (1 : UInt32))) := by
+          cases wm; rfl
+        rw [hpeEq]
         rcases hrpe : (wm.setArgSp (wm.argSp - (1 : UInt32))).pushEnv (wm.argAt (wm.argSp - (1 : UInt32))) with ⟨wm1, ok⟩
         rw [hrpe] at hpE; dsimp only [WmArea.setArgSp] at hpE
         obtain ⟨hwm1, haS1, haSp1, haC1, heC1, hpSt1, hpFd1, hpMk1, hpSp1, hpC1, _, _, _, _, hok1⟩ := hpE
@@ -875,9 +873,7 @@ theorem wmBetaSpine_sound {envAt : UInt32 → Env .anon} {st : WmState}
     · exact ⟨ArenaExt.refl _, hst.withWm hwmReset, rfl, rfl, rfl, rfl,
              haS1, haC1, hpSt1, hpFd1, hpMk1, hpSp1, hpC1, trivial⟩
     refine ite_elim (fun hclB => ?_) (fun _ => ?_)
-    · have hb0 : BOut.bvarBound = 0 :=
-        Nat.eq_zero_of_le_zero ((looseBVarsBounded_iff_bvarBound_le BOut 0).mp
-          (maskIsClosed_looseBVarsBounded (hst.arenaInv.metaOk hBOutD).mask hclB))
+    · have hb0 : BOut.bvarBound = 0 := bvarBound_zero_of_isClosedExact hst.arenaInv hBOutD hclB
       have hinstEq : BOut.instantiateList peeled.reverse 0 = BOut :=
         Expr.instantiateList_of_bvarBound_le BOut peeled.reverse 0 (by omega)
       rw [hinstEq] at hfvOut hRedDone
@@ -1025,6 +1021,7 @@ private theorem wmDeltaAfterNote_sound {envAt : UInt32 → Env .anon} {st st1 : 
       KhmRedLE (envAt lim) d (.const (st.arena.env.keyOfCid (st.arena.exprArg0 constExpr)) us) Out :=
     fun lim d Out hlim2 hOutLE => hstepReq lim d Out (Nat.le_trans hlimLe1 hlim2) hOutLE
   unfold wmDeltaAfterNote
+  dsimp (config := { zeta := true, iota := false }) only
   refine ite_elim (fun hskip => ?_) (fun _ => ?_)
   · have hValSelfLE : LevelEquivExpr (ValRaw.instantiateLevelParams (List.range us.length) us) ValRaw := by
       rcases (Bool.or_eq_true _ _).mp hskip with h0 | hnlp
@@ -1244,72 +1241,393 @@ theorem wmRawNatLit?_sound {a : ConIxArena} {envAt : UInt32 → Env .anon}
         CapsSound st.arena.env envAt lim caps →
         KhmRedLE (envAt lim) d E Out)
 
+private theorem u32_eq_of_bne_false_mr {x y : UInt32} (h : (x != y) = false) : x = y := by
+  cases hb : (x == y) with
+  | true => exact (beqU32_eq_true _ _).mp hb
+  | false =>
+    have hne : (x != y) = true := by show (!beqU32 x y) = true; exact congrArg (!·) hb
+    rw [hne] at h; exact Bool.noConfusion h
+
+theorem isNatAddTyOkWm_sound {envAt : UInt32 → Env .anon} {st : WmState}
+    (hst : WmFullStateInv envAt st) (hok : isNatAddTyOkWm st = true) :
+    st.arena.env.consts.isVisibleAt cidNatAdd st.taskLimit = true ∧
+    ∀ lim : UInt32, (st.arena.env.consts.declLimitAt cidNatAdd + (1 : UInt32)).toNat ≤ lim.toNat →
+      Ix.Kernel.Rules.natAddTyOk ((envAt lim).find? natAddName) = true := by
+  unfold isNatAddTyOkWm at hok; dsimp only at hok
+  cases hvis : st.arena.env.consts.isVisibleAt cidNatAdd st.taskLimit with
+  | false => rw [hvis] at hok; exact Bool.noConfusion hok
+  | true =>
+    rw [hvis] at hok; simp only [Bool.not_true, Bool.false_eq_true, ↓reduceIte] at hok
+    refine ⟨rfl, fun lim hlim => ?_⟩
+    cases hc1 : (cmetaKind (st.arena.env.consts.meta0At cidNatAdd) != ckindDefn ||
+        !cmetaCanUnfold (st.arena.env.consts.meta0At cidNatAdd) ||
+        st.arena.env.consts.valAt cidNatAdd == nullHandle ||
+        cmetaNumLvls (st.arena.env.consts.meta0At cidNatAdd) != (0 : UInt32)) with
+    | true => rw [hc1] at hok; exact Bool.noConfusion hok
+    | false =>
+      rw [hc1] at hok; simp only [Bool.false_eq_true, ↓reduceIte] at hok
+      have ⟨hc123, hnl0B⟩ := Bool.or_eq_false_iff.mp hc1
+      have ⟨hc12, hvalNeB⟩ := Bool.or_eq_false_iff.mp hc123
+      have ⟨hkindB, hunfB⟩ := Bool.or_eq_false_iff.mp hc12
+      have hkind : cmetaKind (st.arena.env.consts.meta0At cidNatAdd) = ckindDefn :=
+        u32_eq_of_bne_false_mr hkindB
+      have hunf : cmetaCanUnfold (st.arena.env.consts.meta0At cidNatAdd) = true := by
+        cases h : cmetaCanUnfold (st.arena.env.consts.meta0At cidNatAdd) <;> simp [h] at hunfB ⊢
+      have hvalNe : st.arena.env.consts.valAt cidNatAdd ≠ nullHandle := fun h => by
+        rw [h] at hvalNeB; exact absurd hvalNeB (by decide)
+      have hnl0 : cmetaNumLvls (st.arena.env.consts.meta0At cidNatAdd) = (0 : UInt32) :=
+        u32_eq_of_bne_false_mr hnl0B
+      let ty := st.arena.env.consts.typeIdAt cidNatAdd
+      cases hc2 : (ty == nullHandle || st.arena.exprTag ty != etagForallE || st.arena.exprPwCode ty != pwCodeNever) with
+      | true => rw [hc2] at hok; exact Bool.noConfusion hok
+      | false =>
+        rw [hc2] at hok; simp only [Bool.false_eq_true, ↓reduceIte] at hok
+        have ⟨hc21, hpwB⟩ := Bool.or_eq_false_iff.mp hc2
+        have ⟨htyNeB, htyTagB⟩ := Bool.or_eq_false_iff.mp hc21
+        have htyNe : ty ≠ nullHandle := fun h => by
+          rw [h] at htyNeB; exact absurd htyNeB (by decide)
+        have htyTag : st.arena.exprTag ty = etagForallE := u32_eq_of_bne_false_mr htyTagB
+        have htyPw : st.arena.exprPwCode ty = pwCodeNever := u32_eq_of_bne_false_mr hpwB
+        let d1 := st.arena.exprArg0 ty
+        let b1 := st.arena.exprArg1 ty
+        cases hc3 : (st.arena.exprTag d1 != etagConst0 || st.arena.exprArg0 d1 != cidNat || st.arena.exprTag b1 != etagForallE) with
+        | true => rw [hc3] at hok; exact Bool.noConfusion hok
+        | false =>
+          rw [hc3] at hok; simp only [Bool.false_eq_true, ↓reduceIte] at hok
+          have ⟨hc31, hb1TagB⟩ := Bool.or_eq_false_iff.mp hc3
+          have ⟨hd1TagB, hd1CidB⟩ := Bool.or_eq_false_iff.mp hc31
+          have hd1Tag : st.arena.exprTag d1 = etagConst0 := u32_eq_of_bne_false_mr hd1TagB
+          have hd1Cid : st.arena.exprArg0 d1 = cidNat := u32_eq_of_bne_false_mr hd1CidB
+          have hb1Tag : st.arena.exprTag b1 = etagForallE := u32_eq_of_bne_false_mr hb1TagB
+          have ⟨hc41, hc42⟩ := (Bool.and_eq_true _ _).mp hok
+          have ⟨hc411, hc412⟩ := (Bool.and_eq_true _ _).mp hc41
+          have ⟨hd2TagB, hd2CidB⟩ := (Bool.and_eq_true _ _).mp hc411
+          have hd2Tag : st.arena.exprTag (st.arena.exprArg0 b1) = etagConst0 := (beqU32_eq_true _ _).mp hd2TagB
+          have hd2Cid : st.arena.exprArg0 (st.arena.exprArg0 b1) = cidNat := (beqU32_eq_true _ _).mp hd2CidB
+          have hcTag : st.arena.exprTag (st.arena.exprArg1 b1) = etagConst0 := (beqU32_eq_true _ _).mp hc412
+          have hcCid : st.arena.exprArg0 (st.arena.exprArg1 b1) = cidNat := (beqU32_eq_true _ _).mp hc42
+          have hvisL := isVisibleAt_of_declLimit_succ_le hvis hlim
+          obtain ⟨cv, val, hint, _, hfindD, hlenD, _, _, _⟩ := hst.envSim.defnUnfold hvisL hkind hunf hvalNe
+          obtain ⟨ci, TyRaw, hfindC, _, _, hTyNL, hTyDen, hTyInst⟩ := hst.envSim.constInfo hvisL htyNe
+          rw [hfindD] at hfindC; injection hfindC with hciEq; subst hciEq
+          have hlpNil : cv.levelParams = [] := List.eq_nil_of_length_eq_zero (by rw [hlenD, hnl0]; rfl)
+          have hAddKey : st.arena.env.keyOfCid cidNatAdd = natAddName := hst.envSim.pinnedRoles cidNatAdd .natAdd rfl
+          have hNatKey : st.arena.env.keyOfCid cidNat = natName := hst.envSim.pinnedRoles cidNat .nat rfl
+          rw [hAddKey] at hfindD
+          have hTyD := hTyDen st.arena rfl hst.arenaInv
+          have hTyEq : ∃ mb2, TyRaw = .forallE (.const natName []) (.forallE (.const natName []) (.const natName []) mb2) { pw := .never } := by
+            cases hTyD with
+            | @forallE _ _ _ D1 B1 _ _ ha0 ha1 hD1 hB1 =>
+              have hpwN : decodePwCode8 (st.arena.exprPwCode ty) = .never := by rw [htyPw]; rfl
+              cases hD1 with
+              | const0 _ _ hc0 =>
+                cases hB1 with
+                | @forallE _ _ _ D2 C _ _ hb0 hb1 hD2 hC =>
+                  cases hD2 with
+                  | const0 _ _ hd20 =>
+                    cases hC with
+                    | const0 _ _ hc0' =>
+                      rw [← ha0] at hc0; rw [hd1Cid] at hc0
+                      rw [← ha1] at hb0 hb1
+                      rw [← hb0, hd2Cid] at hd20
+                      rw [← hb1, hcCid] at hc0'
+                      rw [hpwN, ← hc0, ← hd20, ← hc0', hNatKey]
+                      exact ⟨_, rfl⟩
+                    | bvar _ ht _ | fvar _ ht _ _ _ | sort _ ht _ _ | const1 _ ht _ _ _
+                    | const _ ht _ _ _ _ _ | app _ ht _ _ _ _ | lam _ ht _ _ _ _ | forallE _ ht _ _ _ _
+                    | letE _ ht _ _ _ _ _ _ _ _ | natImm _ ht _ _ | natBig _ ht _ _
+                    | strLit _ ht _ _ _ | proj _ ht _ _ _ _ _ _ => rw [← hb1, ← ha1, hcTag] at ht; exact absurd ht (by decide)
+                  | bvar _ ht _ | fvar _ ht _ _ _ | sort _ ht _ _ | const1 _ ht _ _ _
+                  | const _ ht _ _ _ _ _ | app _ ht _ _ _ _ | lam _ ht _ _ _ _ | forallE _ ht _ _ _ _
+                  | letE _ ht _ _ _ _ _ _ _ _ | natImm _ ht _ _ | natBig _ ht _ _
+                  | strLit _ ht _ _ _ | proj _ ht _ _ _ _ _ _ => rw [← hb0, ← ha1, hd2Tag] at ht; exact absurd ht (by decide)
+                | bvar _ ht _ | fvar _ ht _ _ _ | sort _ ht _ _ | const0 _ ht _ | const1 _ ht _ _ _
+                | const _ ht _ _ _ _ _ | app _ ht _ _ _ _ | lam _ ht _ _ _ _
+                | letE _ ht _ _ _ _ _ _ _ _ | natImm _ ht _ _ | natBig _ ht _ _
+                | strLit _ ht _ _ _ | proj _ ht _ _ _ _ _ _ => rw [← ha1, hb1Tag] at ht; exact absurd ht (by decide)
+              | bvar _ ht _ | fvar _ ht _ _ _ | sort _ ht _ _ | const1 _ ht _ _ _
+              | const _ ht _ _ _ _ _ | app _ ht _ _ _ _ | lam _ ht _ _ _ _ | forallE _ ht _ _ _ _
+              | letE _ ht _ _ _ _ _ _ _ _ | natImm _ ht _ _ | natBig _ ht _ _
+              | strLit _ ht _ _ _ | proj _ ht _ _ _ _ _ _ => rw [← ha0, hd1Tag] at ht; exact absurd ht (by decide)
+            | bvar _ ht _ | fvar _ ht _ _ _ | sort _ ht _ _ | const0 _ ht _ | const1 _ ht _ _ _
+            | const _ ht _ _ _ _ _ | app _ ht _ _ _ _ | lam _ ht _ _ _ _
+            | letE _ ht _ _ _ _ _ _ _ _ | natImm _ ht _ _ | natBig _ ht _ _
+            | strLit _ ht _ _ _ | proj _ ht _ _ _ _ _ _ => rw [htyTag] at ht; exact absurd ht (by decide)
+          dsimp only [ConstantInfo.toConstantVal] at hTyInst
+          have hInst0 := hTyInst [] (by rw [hlpNil]; rfl)
+          rw [hlpNil] at hInst0
+          have hInstNil : ∀ e : Expr .anon, NoLetE e → e.instantiateLevelParams [] [] = e := by
+            have hs0 : ∀ u : Level, Level.subst [] [] u = u := by
+              intro u; induction u with
+              | zero => rfl | succ _ ih => simp [Level.subst, ih]
+              | max _ _ i1 i2 | imax _ _ i1 i2 => simp [Level.subst, i1, i2] | param _ => rfl
+            have hm0 : ∀ ls : List Level, ls.map (Level.subst [] []) = ls := by
+              intro ls; induction ls with | nil => rfl | cons a as ih => simp [hs0 a, ih]
+            intro x; induction x with
+            | bvar _ | lit _ => intro _; rfl
+            | fvar _ _ ih => intro h; simp [Expr.instantiateLevelParams, ih h]
+            | sort u => intro _; simp [Expr.instantiateLevelParams, hs0 u]
+            | const _ ls => intro _; simp [Expr.instantiateLevelParams, hm0 ls]
+            | app _ _ i1 i2 => intro ⟨h1, h2⟩; simp [Expr.instantiateLevelParams, i1 h1, i2 h2]
+            | lam _ _ mb i1 i2 | forallE _ _ mb i1 i2 =>
+              intro ⟨h1, h2⟩
+              have hp : Level.substPW [] [] mb.pw = mb.pw := by
+                rw [PropWhen.eq_iff_holds]; intro φ; rw [Level.holds_substPW]; rfl
+              simp [Expr.instantiateLevelParams, i1 h1, i2 h2, hp]
+            | letE _ _ _ _ => intro h; exact False.elim h
+            | proj _ _ _ ih => intro h; simp [Expr.instantiateLevelParams, ih h]
+          have hCvNL : NoLetE cv.type := (hst.envSim.storeNoLetE lim).type hfindD
+          rw [List.length_nil, List.range_zero, hInstNil TyRaw hTyNL, hInstNil cv.type hCvNL] at hInst0
+          obtain ⟨mb2, hTyEq⟩ := hTyEq
+          rw [hfindD]; unfold Ix.Kernel.Rules.natAddTyOk
+          rw [hlpNil, ← hInst0, hTyEq]
+          rfl
+
 theorem wmNatLitToCtor_sound {envAt : UInt32 → Env .anon} {st : WmState}
     {e : ExprId} {E : Expr .anon}
     (hst : WmFullStateInv envAt st) (he : ExprDenotes st.arena e E) :
     WmNatLitToCtorPost envAt st E (wmNatLitToCtor st e) := by
-  unfold wmNatLitToCtor; dsimp only
-  cases hcond : (!capsHasNat st.taskCaps || !isNatTag (st.arena.exprTag e)) with
-  | true =>
-    rw [if_bool_true rfl]
-    exact ⟨ArenaExt.refl _, hst, rfl, rfl, rfl, rfl, Nat.le_refl _,
-           fun _ => ⟨E, he, fun _ h => h, fun _ _ _ _ _ _ => KhmRedLE.refl E⟩⟩
+  have hnoop : WmNatLitToCtorPost envAt st E (st, e) :=
+    ⟨ArenaExt.refl _, hst, rfl, rfl, rfl, rfl, Nat.le_refl _,
+     fun _ => ⟨E, he, fun _ h => h, fun _ _ _ _ _ _ => KhmRedLE.refl E⟩⟩
+  unfold wmNatLitToCtor
+  dsimp only [WmState.withMkConst0]
+  cases hcap : capsHasNat st.taskCaps with
   | false =>
-    rw [if_bool_false rfl]
-    have ⟨h1, h2⟩ := Bool.or_eq_false_iff.mp hcond
-    have hnatCap : capsHasNat st.taskCaps = true := by cases hb : capsHasNat st.taskCaps with | true => rfl | false => rw [hb] at h1; exact Bool.noConfusion h1
-    have hnatTag : isNatTag (st.arena.exprTag e) = true := by cases hb : isNatTag (st.arena.exprTag e) with | true => rfl | false => rw [hb] at h2; exact Bool.noConfusion h2
-    have hEeq := he.nat_inv hnatTag
-    have hvisSucc := (hst.capsSound.natLit hnatCap).2
-    have hnr := noteReadLim_spec hst (declLimit_succ_le_of_visible hvisSucc).2
-    let st1 := st.noteReadLim (st.arena.env.consts.declLimitAt cidNatSucc + (1 : UInt32))
-    obtain ⟨ha1, hwm1, _, hep1, htl1, htc1, hmrLe1, _, hst1⟩ := hnr
-    cases hn : st.arena.exprNatVal e with
-    | zero =>
-      have hmc := mkConst0_spec st1.arena cidNatZero st1.curEpoch hst1.arenaInv
-      rcases hrm : st1.arena.mkConst0 cidNatZero st1.curEpoch with ⟨a1, z⟩
-      rw [hrm] at hmc; dsimp only at hmc ⊢
-      obtain ⟨hext1, hi1, hok1⟩ := hmc
-      refine ⟨ha1 ▸ hext1, hst1.withArena hext1 hi1, hwm1, hep1, htl1, htc1, hmrLe1, fun hns => ?_⟩
-      refine ⟨.const (st1.arena.env.keyOfCid cidNatZero) [], hok1 hns, fun _ _ => trivial, fun lim caps d _ hcomp hcs => ?_⟩
-      apply KhmRedLE.of_red
-      rw [hEeq, hn, ha1, hst.envSim.pinnedRoles cidNatZero .natZero rfl]
-      exact .natLit (hcs.natLit (capsCompatible_hasNat hcomp hnatCap)).1
-    | succ k =>
-      have hmc := mkConst0_spec st1.arena cidNatSucc st1.curEpoch hst1.arenaInv
-      rcases hrm : st1.arena.mkConst0 cidNatSucc st1.curEpoch with ⟨a1, sHead⟩
-      rw [hrm] at hmc; dsimp only at hmc ⊢
-      obtain ⟨hext1, hi1, hok1⟩ := hmc
-      cases hs1 : isSentinel32 sHead with
-      | true =>
-        rw [if_bool_true rfl]
-        exact ⟨ha1 ▸ hext1, hst1.withArena hext1 hi1, hwm1, hep1, htl1, htc1, hmrLe1,
-               fun h => Bool.noConfusion (hs1.symm.trans h)⟩
-      | false =>
-        rw [if_bool_false rfl]
-        have hml := mkNatLit_spec a1 k st1.curEpoch hi1
-        rcases hrl : a1.mkNatLit k st1.curEpoch with ⟨a2, litK⟩
-        rw [hrl] at hml; dsimp only at hml ⊢
-        obtain ⟨hext2, hi2, hok2⟩ := hml
-        cases hs2 : isSentinel32 litK with
+    rw [Bool.not_false, if_bool_true rfl]; exact hnoop
+  | true =>
+    rw [Bool.not_true, if_bool_false rfl]
+    cases hnatTag : isNatTag (st.arena.exprTag e) with
+    | true =>
+      rw [if_bool_true rfl]
+      have hEeq := he.nat_inv hnatTag
+      have hvisSucc := (hst.capsSound.natLit hcap).2
+      have hnr := noteReadLim_spec hst (declLimit_succ_le_of_visible hvisSucc).2
+      let st1 := st.noteReadLim (st.arena.env.consts.declLimitAt cidNatSucc + (1 : UInt32))
+      obtain ⟨ha1, hwm1, _, hep1, htl1, htc1, hmrLe1, _, hst1⟩ := hnr
+      cases hn : st.arena.exprNatVal e with
+      | zero =>
+        have hmc := mkConst0_spec st1.arena cidNatZero st1.curEpoch hst1.arenaInv
+        rcases hrm : st1.arena.mkConst0 cidNatZero st1.curEpoch with ⟨a1, z⟩
+        rw [hrm] at hmc; dsimp only at hmc ⊢
+        obtain ⟨hext1, hi1, hok1⟩ := hmc
+        refine ⟨ha1 ▸ hext1, hst1.withArena hext1 hi1, hwm1, hep1, htl1, htc1, hmrLe1, fun hns => ?_⟩
+        refine ⟨.const (st1.arena.env.keyOfCid cidNatZero) [], hok1 hns, fun _ _ => trivial, fun lim caps d _ hcomp hcs => ?_⟩
+        apply KhmRedLE.of_red
+        rw [hEeq, hn, ha1, hst.envSim.pinnedRoles cidNatZero .natZero rfl]
+        exact .natLit (hcs.natLit (capsCompatible_hasNat hcomp hcap)).1
+      | succ k =>
+        have hmc := mkConst0_spec st1.arena cidNatSucc st1.curEpoch hst1.arenaInv
+        rcases hrm : st1.arena.mkConst0 cidNatSucc st1.curEpoch with ⟨a1, sHead⟩
+        rw [hrm] at hmc; dsimp only at hmc ⊢
+        obtain ⟨hext1, hi1, hok1⟩ := hmc
+        cases hs1 : isSentinel32 sHead with
         | true =>
           rw [if_bool_true rfl]
-          exact ⟨ha1 ▸ (hext1.trans hext2), hst1.withArena (hext1.trans hext2) hi2,
-                 hwm1, hep1, htl1, htc1, hmrLe1, fun h => Bool.noConfusion (hs2.symm.trans h)⟩
+          exact ⟨ha1 ▸ hext1, hst1.withArena hext1 hi1, hwm1, hep1, htl1, htc1, hmrLe1,
+                 fun h => Bool.noConfusion (hs1.symm.trans h)⟩
         | false =>
           rw [if_bool_false rfl]
-          have hma := mkApp_spec a2 sHead litK st1.curEpoch hi2 ((hok1 hs1).mono hext2) (hok2 hs2)
-          rcases hra : a2.mkApp sHead litK st1.curEpoch with ⟨a3, res⟩
-          rw [hra] at hma; dsimp only at hma ⊢
-          obtain ⟨hext3, hi3, hok3⟩ := hma
-          refine ⟨ha1 ▸ ((hext1.trans hext2).trans hext3),
-                  hst1.withArena ((hext1.trans hext2).trans hext3) hi3,
-                  hwm1, hep1, htl1, htc1, hmrLe1, fun hns => ?_⟩
-          refine ⟨.app (.const (st1.arena.env.keyOfCid cidNatSucc) []) (.lit (.natVal k)),
-                  hok3 hns, fun _ _ => ⟨trivial, trivial⟩, fun lim caps d _ hcomp hcs => ?_⟩
-          apply KhmRedLE.of_red
-          rw [hEeq, hn, ha1, hst.envSim.pinnedRoles cidNatSucc .natSucc rfl]
-          exact .natLit (hcs.natLit (capsCompatible_hasNat hcomp hnatCap)).1
+          have hml := mkNatLit_spec a1 k st1.curEpoch hi1
+          rcases hrl : a1.mkNatLit k st1.curEpoch with ⟨a2, litK⟩
+          rw [hrl] at hml; dsimp only at hml ⊢
+          obtain ⟨hext2, hi2, hok2⟩ := hml
+          cases hs2 : isSentinel32 litK with
+          | true =>
+            rw [if_bool_true rfl]
+            exact ⟨ha1 ▸ (hext1.trans hext2), hst1.withArena (hext1.trans hext2) hi2,
+                   hwm1, hep1, htl1, htc1, hmrLe1, fun h => Bool.noConfusion (hs2.symm.trans h)⟩
+          | false =>
+            rw [if_bool_false rfl]
+            have hma := mkApp_spec a2 sHead litK st1.curEpoch hi2 ((hok1 hs1).mono hext2) (hok2 hs2)
+            rcases hra : a2.mkApp sHead litK st1.curEpoch with ⟨a3, res⟩
+            rw [hra] at hma; dsimp only at hma ⊢
+            obtain ⟨hext3, hi3, hok3⟩ := hma
+            refine ⟨ha1 ▸ ((hext1.trans hext2).trans hext3),
+                    hst1.withArena ((hext1.trans hext2).trans hext3) hi3,
+                    hwm1, hep1, htl1, htc1, hmrLe1, fun hns => ?_⟩
+            refine ⟨.app (.const (st1.arena.env.keyOfCid cidNatSucc) []) (.lit (.natVal k)),
+                    hok3 hns, fun _ _ => ⟨trivial, trivial⟩, fun lim caps d _ hcomp hcs => ?_⟩
+            apply KhmRedLE.of_red
+            rw [hEeq, hn, ha1, hst.envSim.pinnedRoles cidNatSucc .natSucc rfl]
+            exact .natLit (hcs.natLit (capsCompatible_hasNat hcomp hcap)).1
+    | false =>
+      rw [if_bool_false rfl]
+      cases haddCond : (st.arena.exprTag e == etagApp && isNatAddTyOkWm st) with
+      | false => rw [if_bool_false rfl]; exact hnoop
+      | true =>
+        rw [if_bool_true rfl]
+        have ⟨htApp, haddOk⟩ := (Bool.and_eq_true _ _).mp haddCond
+        have htAppEq : st.arena.exprTag e = etagApp := (beqU32_eq_true _ _).mp htApp
+        obtain ⟨hvisAdd, haddTyOk⟩ := isNatAddTyOkWm_sound hst haddOk
+        cases he with
+        | @app _ fn rhs Fn Rhs _ _ ha0 ha1 hfn hrhs =>
+          rw [ha0, ha1]
+          cases hfnCond : (st.arena.exprTag fn == etagApp &&
+              isConstTag (st.arena.exprTag (st.arena.exprArg0 fn)) &&
+              st.arena.exprArg0 (st.arena.exprArg0 fn) == cidNatAdd) with
+          | false => rw [if_bool_false rfl]; exact hnoop
+          | true =>
+            rw [if_bool_true rfl]
+            have ⟨h12, hcidAddB⟩ := (Bool.and_eq_true _ _).mp hfnCond
+            have ⟨htFnAppB, hctAddB⟩ := (Bool.and_eq_true _ _).mp h12
+            have htFnApp : st.arena.exprTag fn = etagApp := (beqU32_eq_true _ _).mp htFnAppB
+            have hcidAdd : st.arena.exprArg0 (st.arena.exprArg0 fn) = cidNatAdd := (beqU32_eq_true _ _).mp hcidAddB
+            cases hfn with
+            | @app _ addH lhs AddH Lhs _ _ hfa0 hfa1 haddH hlhs =>
+              rw [hfa0] at hctAddB hcidAdd
+              rw [hfa1]
+              obtain ⟨usAdd, hAddHEq, _, _⟩ := haddH.const_inv hctAddB
+              rw [hcidAdd, hst.envSim.pinnedRoles cidNatAdd .natAdd rfl] at hAddHEq
+              subst hAddHEq
+              have hvisSucc := (hst.capsSound.natLit hcap).2
+              have hlimSucc := (declLimit_succ_le_of_visible hvisSucc).2
+              have hlimAdd := (declLimit_succ_le_of_visible hvisAdd).2
+              have hmaxLimLe : (u32Max (st.arena.env.consts.declLimitAt cidNatSucc + (1 : UInt32))
+                  (st.arena.env.consts.declLimitAt cidNatAdd + (1 : UInt32))).toNat ≤ st.taskLimit.toNat := by
+                unfold u32Max; split <;> assumption
+              have hnr := noteReadLim_spec hst hmaxLimLe
+              generalize hst1Eq : st.noteReadLim (u32Max (st.arena.env.consts.declLimitAt cidNatSucc + (1 : UInt32))
+                  (st.arena.env.consts.declLimitAt cidNatAdd + (1 : UInt32))) = st1
+              rw [hst1Eq] at hnr
+              obtain ⟨ha1s, hwm1, _, hep1, htl1, htc1, hmrLe1, hread1, hst1⟩ := hnr
+              have haddRead : (st.arena.env.consts.declLimitAt cidNatAdd + (1 : UInt32)).toNat ≤ st1.maxReadLim.toNat :=
+                Nat.le_trans (u32Max_le_right _ _) hread1
+              cases hraw : wmRawNatLit? st1.arena rhs with
+              | none => dsimp only; exact hnoop
+              | some n =>
+                cases n with
+                | zero =>
+                  dsimp only
+                  refine ⟨by rw [ha1s]; exact ArenaExt.refl _, hst1, hwm1, hep1, htl1, htc1, hmrLe1, fun _ => ?_⟩
+                  refine ⟨Lhs, ha1s ▸ hlhs, fun _ hO => hO.1.2, fun lim caps d hlim hcomp hcs => ?_⟩
+                  apply KhmRedLE.of_red
+                  have hns := (hcs.natLit (capsCompatible_hasNat hcomp hcap)).1
+                  have hty := haddTyOk lim (Nat.le_trans haddRead hlim)
+                  have hrawZ : rawNatLit? (zeta Rhs) = some 0 :=
+                    wmRawNatLit?_sound (ha1s ▸ hst.envSim) (ha1s ▸ hrhs) hraw
+                  exact .natAddZero hns hty .refl hrawZ
+                | succ k =>
+                  dsimp only
+                  cases hrt : isNatTag (st1.arena.exprTag rhs) with
+                  | false => rw [if_bool_false rfl]; exact hnoop
+                  | true =>
+                    rw [if_bool_true rfl]
+                    have hRhsVal : Rhs = .lit (.natVal (k + 1)) := by
+                      have hnv := (ha1s ▸ hrhs).nat_inv hrt
+                      unfold wmRawNatLit? at hraw; dsimp only at hraw
+                      rw [hrt, if_bool_true rfl] at hraw
+                      injection hraw with hkEq
+                      rw [hnv, hkEq]
+                    have hmcS := mkConst0_spec st1.arena cidNatSucc st1.curEpoch hst1.arenaInv
+                    rcases hrmS : st1.arena.mkConst0 cidNatSucc st1.curEpoch with ⟨a1, sHead⟩
+                    rw [hrmS] at hmcS; dsimp only at hmcS ⊢
+                    obtain ⟨hext1, hi1, hok1⟩ := hmcS
+                    cases hs1 : isSentinel32 sHead with
+                    | true =>
+                      rw [if_bool_true rfl]
+                      exact ⟨by rw [← ha1s]; exact hext1, hst1.withArena hext1 hi1, hwm1, hep1, htl1, htc1, hmrLe1,
+                             fun h => Bool.noConfusion (hs1.symm.trans h)⟩
+                    | false =>
+                      rw [if_bool_false rfl]
+                      cases hk0 : k with
+                      | zero =>
+                        have hbeq0 : Nat.beq 0 0 = true := rfl
+                        rw [hbeq0, if_bool_true rfl]
+                        have hma := mkApp_spec a1 sHead lhs st1.curEpoch hi1 (hok1 hs1) ((ha1s ▸ hlhs).mono hext1)
+                        rcases hra : a1.mkApp sHead lhs st1.curEpoch with ⟨a2, res⟩
+                        rw [hra] at hma; dsimp only at hma ⊢
+                        obtain ⟨hext2, hi2, hok2⟩ := hma
+                        refine ⟨by rw [← ha1s]; exact hext1.trans hext2, hst1.withArena (hext1.trans hext2) hi2,
+                                hwm1, hep1, htl1, htc1, hmrLe1, fun hns => ?_⟩
+                        refine ⟨.app (.const (st1.arena.env.keyOfCid cidNatSucc) []) Lhs,
+                                hok2 hns, fun _ hO => ⟨trivial, hO.1.2⟩, fun lim caps d hlim hcomp hcs => ?_⟩
+                        apply KhmRedLE.of_red
+                        have hns' := (hcs.natLit (capsCompatible_hasNat hcomp hcap)).1
+                        have hty := haddTyOk lim (Nat.le_trans haddRead hlim)
+                        rw [hRhsVal, hk0, ha1s, hst.envSim.pinnedRoles cidNatSucc .natSucc rfl]
+                        exact .natAddSucc (k := 0) hns' hty
+                      | succ k' =>
+                        have hbeqS : Nat.beq (k' + 1) 0 = false := rfl
+                        rw [hbeqS, if_bool_false rfl]
+                        have hmcA := mkConst0_spec a1 cidNatAdd st1.curEpoch hi1
+                        rcases hrmA : a1.mkConst0 cidNatAdd st1.curEpoch with ⟨a2, addHead⟩
+                        rw [hrmA] at hmcA; dsimp only at hmcA ⊢
+                        obtain ⟨hext2, hi2, hok2⟩ := hmcA
+                        cases hs2 : isSentinel32 addHead with
+                        | true =>
+                          rw [if_bool_true rfl]
+                          exact ⟨by rw [← ha1s]; exact hext1.trans hext2, hst1.withArena (hext1.trans hext2) hi2,
+                                 hwm1, hep1, htl1, htc1, hmrLe1, fun h => Bool.noConfusion (hs2.symm.trans h)⟩
+                        | false =>
+                          rw [if_bool_false rfl]
+                          have hmaL := mkApp_spec a2 addHead lhs st1.curEpoch hi2 (hok2 hs2)
+                            ((ha1s ▸ hlhs).mono (hext1.trans hext2))
+                          rcases hraL : a2.mkApp addHead lhs st1.curEpoch with ⟨a3, addLhs⟩
+                          rw [hraL] at hmaL; dsimp only at hmaL ⊢
+                          obtain ⟨hext3, hi3, hok3⟩ := hmaL
+                          cases hs3 : isSentinel32 addLhs with
+                          | true =>
+                            rw [if_bool_true rfl]
+                            exact ⟨by rw [← ha1s]; exact (hext1.trans hext2).trans hext3,
+                                   hst1.withArena ((hext1.trans hext2).trans hext3) hi3,
+                                   hwm1, hep1, htl1, htc1, hmrLe1, fun h => Bool.noConfusion (hs3.symm.trans h)⟩
+                          | false =>
+                            rw [if_bool_false rfl]
+                            have hmlK := mkNatLit_spec a3 (k' + 1) st1.curEpoch hi3
+                            rcases hrlK : a3.mkNatLit (k' + 1) st1.curEpoch with ⟨a4, litK⟩
+                            rw [hrlK] at hmlK; dsimp only at hmlK ⊢
+                            obtain ⟨hext4, hi4, hok4⟩ := hmlK
+                            cases hs4 : isSentinel32 litK with
+                            | true =>
+                              rw [if_bool_true rfl]
+                              exact ⟨by rw [← ha1s]; exact ((hext1.trans hext2).trans hext3).trans hext4,
+                                     hst1.withArena (((hext1.trans hext2).trans hext3).trans hext4) hi4,
+                                     hwm1, hep1, htl1, htc1, hmrLe1, fun h => Bool.noConfusion (hs4.symm.trans h)⟩
+                            | false =>
+                              rw [if_bool_false rfl]
+                              have hmaIn := mkApp_spec a4 addLhs litK st1.curEpoch hi4 ((hok3 hs3).mono hext4) (hok4 hs4)
+                              rcases hraIn : a4.mkApp addLhs litK st1.curEpoch with ⟨a5, inner⟩
+                              rw [hraIn] at hmaIn; dsimp only at hmaIn ⊢
+                              obtain ⟨hext5, hi5, hok5⟩ := hmaIn
+                              cases hs5 : isSentinel32 inner with
+                              | true =>
+                                rw [if_bool_true rfl]
+                                exact ⟨by rw [← ha1s]; exact (((hext1.trans hext2).trans hext3).trans hext4).trans hext5,
+                                       hst1.withArena ((((hext1.trans hext2).trans hext3).trans hext4).trans hext5) hi5,
+                                       hwm1, hep1, htl1, htc1, hmrLe1, fun h => Bool.noConfusion (hs5.symm.trans h)⟩
+                              | false =>
+                                rw [if_bool_false rfl]
+                                have hext15 : ArenaExt a1 a5 := ((hext2.trans hext3).trans hext4).trans hext5
+                                have hmaOut := mkApp_spec a5 sHead inner st1.curEpoch hi5 ((hok1 hs1).mono hext15) (hok5 hs5)
+                                rcases hraOut : a5.mkApp sHead inner st1.curEpoch with ⟨a6, res⟩
+                                rw [hraOut] at hmaOut; dsimp only at hmaOut ⊢
+                                obtain ⟨hext6, hi6, hok6⟩ := hmaOut
+                                refine ⟨by rw [← ha1s]; exact (hext1.trans hext15).trans hext6,
+                                        hst1.withArena ((hext1.trans hext15).trans hext6) hi6,
+                                        hwm1, hep1, htl1, htc1, hmrLe1, fun hns => ?_⟩
+                                refine ⟨.app (.const (st1.arena.env.keyOfCid cidNatSucc) [])
+                                          (.app (.app (.const (st1.arena.env.keyOfCid cidNatAdd) []) Lhs) (.lit (.natVal (k' + 1)))),
+                                        by rw [hext1.env_eq_get] at hok6; exact hok6 hns,
+                                        fun _ hO => ⟨trivial, ⟨⟨trivial, hO.1.2⟩, trivial⟩⟩,
+                                        fun lim caps d hlim hcomp hcs => ?_⟩
+                                apply KhmRedLE.of_red
+                                have hns' := (hcs.natLit (capsCompatible_hasNat hcomp hcap)).1
+                                have hty := haddTyOk lim (Nat.le_trans haddRead hlim)
+                                rw [hRhsVal, hk0, ha1s,
+                                    hst.envSim.pinnedRoles cidNatSucc .natSucc rfl,
+                                    hst.envSim.pinnedRoles cidNatAdd .natAdd rfl]
+                                exact .natAddSucc (k := k' + 1) hns' hty
+            | bvar _ ht _ | fvar _ ht _ _ _ | sort _ ht _ _ | const0 _ ht _ | const1 _ ht _ _ _
+            | const _ ht _ _ _ _ _ | lam _ ht _ _ _ _ | forallE _ ht _ _ _ _
+            | letE _ ht _ _ _ _ _ _ _ _ | natImm _ ht _ _ | natBig _ ht _ _
+            | strLit _ ht _ _ _ | proj _ ht _ _ _ _ _ _ =>
+              rw [htFnApp] at ht; exact absurd ht (by decide)
+        | bvar _ ht _ | fvar _ ht _ _ _ | sort _ ht _ _ | const0 _ ht _ | const1 _ ht _ _ _
+        | const _ ht _ _ _ _ _ | lam _ ht _ _ _ _ | forallE _ ht _ _ _ _
+        | letE _ ht _ _ _ _ _ _ _ _ | natImm _ ht _ _ | natBig _ ht _ _
+        | strLit _ ht _ _ _ | proj _ ht _ _ _ _ _ _ =>
+          rw [htAppEq] at ht; exact absurd ht (by decide)
 
 @[expose] def WmNatOpEvalPost (envAt : UInt32 → Env .anon) (st : WmState)
     (cid : ConstId) (n1 n2 : Nat) (res : WmState × ExprId) : Prop :=
@@ -1341,7 +1659,8 @@ theorem wmNatOpEval_sound {envAt : UInt32 → Env .anon} {st : WmState}
   have hfail : WmNatOpEvalPost envAt st cid n1 n2 (st, notFound32) :=
     ⟨ArenaExt.refl _, hst, rfl, rfl, rfl, rfl, rfl,
      fun h => by rw [show isSentinel32 notFound32 = true by decide] at h; exact Bool.noConfusion h⟩
-  unfold wmNatOpEval; dsimp only
+  unfold wmNatOpEval
+  dsimp only [WmState.withMkNatLit, WmState.withMkConst0]
   cases hc1 : (cid == cidNatPred) with
   | true =>
     rw [if_bool_true rfl]; obtain rfl := (beqU32_eq_true _ _).mp hc1
@@ -1585,27 +1904,30 @@ private theorem wmProjAfterNote_sound {envAt : UInt32 → Env .anon} {st st1 : W
     WmProjPost envAt st structCid fieldIdx outerArgBase outerProjBase Sub
       (wmProjAfterNote fLvl fInst st1 cs pt ti fieldIdx ctorCid numParams numLvls
         ctorArgBase cHead cArity outerArgBase outerProjBase) := by
-  unfold wmProjAfterNote
-  have hpush := pushConstLvlsLoop_spec st1.arena cHead numLvls.toNat numLvls.toNat 0 st1.wm
-    (Nat.zero_add _) hst1.wmWF
-  rcases hrp : pushConstLvlsLoop st1.arena cHead numLvls.toNat numLvls.toNat 0 st1.wm with ⟨wm2, okLvls⟩
+  rcases st1 with ⟨ar0, wm0, rwc0, dc0, ic0, ll0, ep0, tl0, tc0, mrl0⟩
+  dsimp only at ha1 hep1 htl1 htc1 hmrLe1 haLe1 haC1 haKeep1 hpSt1 hpFd1 hpMk1 hpSp1 hpC1 hcAr hcArgsD hSRead hCRead
+  have hst1' : WmFullStateInv envAt ⟨ar0, wm0, rwc0, dc0, ic0, ll0, ep0, tl0, tc0, mrl0⟩ := hst1
+  have hpush := pushConstLvlsLoop_spec ar0 cHead numLvls.toNat numLvls.toNat 0 wm0
+    (Nat.zero_add _) hst1'.wmWF
+  rw [wmProjAfterNote]
+  rcases hrp : pushConstLvlsLoop ar0 cHead numLvls.toNat numLvls.toNat 0 wm0 with ⟨wm2, okLvls⟩
   rw [hrp] at hpush; dsimp only at hpush
   obtain ⟨hwm2, haS2, haSp2, haC2, _, _, _, hpSt2, hpFd2, hpMk2, hpSp2, hpC2, hlC2, _, _, hokL⟩ := hpush
-  have hwm3WF : (wm2.setLvlSp st1.wm.lvlSp).WellFormed :=
-    WmArea.setLvlSp_wf hwm2 (by rw [hlC2]; exact hst1.wmWF.2.2.2.2.2.2.2.2.1)
-  have hwmR3WF : ((wm2.setLvlSp st1.wm.lvlSp).setArgSp ctorArgBase).WellFormed :=
+  have hwm3WF : (wm2.setLvlSp wm0.lvlSp).WellFormed :=
+    WmArea.setLvlSp_wf hwm2 (by rw [hlC2]; exact hst1'.wmWF.2.2.2.2.2.2.2.2.1)
+  have hwmR3WF : ((wm2.setLvlSp wm0.lvlSp).setArgSp ctorArgBase).WellFormed :=
     WmArea.setArgSp_wf hwm3WF (by dsimp only [WmArea.setLvlSp]; rw [hcAB, haC2, haC1]; exact hst.wmWF.1)
   refine ite_not_elim (P := WmProjPost envAt st structCid fieldIdx outerArgBase outerProjBase Sub)
     (fun _ => ?_) (fun hokLT => ?_)
-  · exact ⟨ha1 ▸ ArenaExt.refl _, hst1.withWm hwmR3WF, hep1, htl1, htc1, hmrLe1,
+  · exact ⟨ha1 ▸ ArenaExt.refl _, hst1'.withWm hwmR3WF, hep1, htl1, htc1, hmrLe1,
            by change st.wm.argSp.toNat ≤ ctorArgBase.toNat; rw [hcAB]; exact Nat.le_refl _,
            haC2.trans haC1,
            fun idx hidx => by unfold WmArea.argAt; dsimp only [WmArea.setArgSp, WmArea.setLvlSp]; rw [haS2]; exact haKeep1 idx hidx,
            hpSt2.trans hpSt1, hpFd2.trans hpFd1, hpMk2.trans hpMk1, hpSp2.trans hpSp1, hpC2.trans hpC1, hcAB⟩
   · obtain ⟨hlSp2, hget2⟩ := hokL hokLT
     have hspLt : wm2.lvlSp.toNat < 2 ^ 32 := UInt32.toNat_lt wm2.lvlSp
-    have ha1Env : st1.arena.env = st.arena.env := congrArg ConIxArena.env ha1
-    have hslice : WmLvlSliceDenotes st1.arena wm2 st1.wm.lvlSp numLvls us := by
+    have ha1Env : ar0.env = st.arena.env := congrArg ConIxArena.env ha1
+    have hslice : WmLvlSliceDenotes ar0 wm2 wm0.lvlSp numLvls us := by
       refine ⟨husLen, by omega, fun k hk => ?_⟩
       rw [hget2 k (by omega), Nat.zero_add, ha1]
       exact husD k hk
@@ -1614,53 +1936,53 @@ private theorem wmProjAfterNote_sound {envAt : UInt32 → Env .anon} {st st1 : W
     have htblLt' : (st.arena.env.consts.aux1At structCid).toNat < st.arena.env.projTbls.structCid.size := by
       rw [← hti]; exact htblLt
     let Pfire : ConIxArena × Bool → Prop := fun p =>
-      ArenaExt st1.arena p.1 ∧ ArenaInv p.1 ∧
-      (p.2 = true → ∀ (lim : UInt32), st1.maxReadLim.toNat ≤ lim.toNat →
+      ArenaExt ar0 p.1 ∧ ArenaInv p.1 ∧
+      (p.2 = true → ∀ (lim : UInt32), mrl0.toNat ≤ lim.toNat →
         ∀ entry : ProjEntry .anon,
           (envAt lim).findProj? (st.arena.env.keyOfCid structCid) fieldIdx.toNat = some entry →
           FireSem entry us)
     have hfireSpec :
-        Pfire (if !st1.arena.lvlIsAlwaysZero ((pt.structSort.getD ti 0) ||| 0) then (st1.arena, true)
+        Pfire (if !ar0.lvlIsAlwaysZero ((pt.structSort.getD ti 0) ||| 0) then (ar0, true)
           else
             let gIdx := ((pt.guardStart.getD ti 0) ||| 0).toNat + fieldIdx.toNat
             let guardLvl := (pt.guards.getD gIdx 0) ||| 0
-            let (aG, instG) := lvlInstFromBufGo wm2 st1.wm.lvlSp numLvls st1.curEpoch fLvl st1.arena guardLvl
+            let (aG, instG) := lvlInstFromBufGo wm2 wm0.lvlSp numLvls ep0 fLvl ar0 guardLvl
             if isSentinel32 instG then (aG, false)
             else (aG, aG.lvlIsAlwaysZero instG)) := by
       refine ite_not_elim (fun hazS => ?_) (fun hazS => ?_)
-      · refine ⟨ArenaExt.refl _, hst1.arenaInv, fun _ lim hlim2 entry hent Hzero => ?_⟩
+      · refine ⟨ArenaExt.refl _, hst1'.arenaInv, fun _ lim hlim2 entry hent Hzero => ?_⟩
         have hvisSL := isVisibleAt_of_declLimit_succ_le hvis (Nat.le_trans hSRead hlim2)
         obtain ⟨entry', _, hent', _, _, _, _, _, hguard, _⟩ :=
           hst.envSim.projTable hvisSL htblNe htblLt' hflLt'
         rw [hent] at hent'; cases hent'
-        obtain ⟨_, _, hguardZ⟩ := hguard st1.arena ha1Env hst1.arenaInv
+        obtain ⟨_, _, hguardZ⟩ := hguard ar0 ha1Env hst1'.arenaInv
         have hazT := (hguardZ Hzero).1
         rw [← hti, ← hpt] at hazT
         rw [hazT] at hazS; exact Bool.noConfusion hazS
       · obtain ⟨entry0, _, hent0, _, _, _, _, _, hguard0, _⟩ :=
           hst.envSim.projTable hvis htblNe htblLt' hflLt'
-        obtain ⟨gL0, hgD0, _⟩ := hguard0 st1.arena ha1Env hst1.arenaInv
+        obtain ⟨gL0, hgD0, _⟩ := hguard0 ar0 ha1Env hst1'.arenaInv
         rw [← hti, ← hpt] at hgD0
-        have hexG := lvlInstFromBufGo_ext wm2 st1.wm.lvlSp numLvls st1.curEpoch fLvl
-          st1.arena ((pt.guards.getD (((pt.guardStart.getD ti 0) ||| 0).toNat + fieldIdx.toNat) 0) ||| 0)
-          hst1.arenaInv.lvlInv hslice hgD0
-        have hspG := lvlInstFromBufGo_sound wm2 st1.wm.lvlSp numLvls st1.curEpoch fLvl
-          st1.arena ((pt.guards.getD (((pt.guardStart.getD ti 0) ||| 0).toNat + fieldIdx.toNat) 0) ||| 0)
-          hst1.arenaInv.lvlInv hslice hgD0
-        rcases hrg : lvlInstFromBufGo wm2 st1.wm.lvlSp numLvls st1.curEpoch fLvl st1.arena
+        have hexG := lvlInstFromBufGo_ext wm2 wm0.lvlSp numLvls ep0 fLvl
+          ar0 ((pt.guards.getD (((pt.guardStart.getD ti 0) ||| 0).toNat + fieldIdx.toNat) 0) ||| 0)
+          hst1'.arenaInv.lvlInv hslice hgD0
+        have hspG := lvlInstFromBufGo_sound wm2 wm0.lvlSp numLvls ep0 fLvl
+          ar0 ((pt.guards.getD (((pt.guardStart.getD ti 0) ||| 0).toNat + fieldIdx.toNat) 0) ||| 0)
+          hst1'.arenaInv.lvlInv hslice hgD0
+        rcases hrg : lvlInstFromBufGo wm2 wm0.lvlSp numLvls ep0 fLvl ar0
             ((pt.guards.getD (((pt.guardStart.getD ti 0) ||| 0).toNat + fieldIdx.toNat) 0) ||| 0) with ⟨aG, instG⟩
         rw [hrg] at hexG hspG; dsimp only at hexG hspG
         have hgoalEq :
             (let gIdx := ((pt.guardStart.getD ti 0) ||| 0).toNat + fieldIdx.toNat
              let guardLvl := (pt.guards.getD gIdx 0) ||| 0
-             let (aG, instG) := lvlInstFromBufGo wm2 st1.wm.lvlSp numLvls st1.curEpoch fLvl st1.arena guardLvl
+             let (aG, instG) := lvlInstFromBufGo wm2 wm0.lvlSp numLvls ep0 fLvl ar0 guardLvl
              if isSentinel32 instG then (aG, false) else (aG, aG.lvlIsAlwaysZero instG)) =
             (if isSentinel32 instG then (aG, false) else (aG, aG.lvlIsAlwaysZero instG)) := by
           dsimp only; rw [hrg]
         rw [hgoalEq]
         obtain ⟨hextG, hexprG, hlvlG⟩ := hexG
-        have hiG := arenaInv_of_same_exprCount hst1.arenaInv hextG hlvlG
-          (by rw [hexprG]; exact hst1.arenaInv.sizesOk) (by rw [hexprG])
+        have hiG := arenaInv_of_same_exprCount hst1'.arenaInv hextG hlvlG
+          (by rw [hexprG]; exact hst1'.arenaInv.sizesOk) (by rw [hexprG])
         refine ite_elim (fun _ => ⟨hextG, hiG, fun h => Bool.noConfusion h⟩) (fun hsG => ?_)
         obtain ⟨_, _, _, Linst, hLinstD, hLinstEq⟩ := hspG hsG
         refine ⟨hextG, hiG, fun hazG lim hlim2 entry hent Hzero φ => ?_⟩
@@ -1668,7 +1990,7 @@ private theorem wmProjAfterNote_sound {envAt : UInt32 → Env .anon} {st st1 : W
         obtain ⟨entry', _, hent', _, _, _, _, _, hguard, _⟩ :=
           hst.envSim.projTable hvisSL htblNe htblLt' hflLt'
         rw [hent] at hent'; cases hent'
-        obtain ⟨gL, hgD, hguardZ⟩ := hguard st1.arena ha1Env hst1.arenaInv
+        obtain ⟨gL, hgD, hguardZ⟩ := hguard ar0 ha1Env hst1'.arenaInv
         rw [← hti, ← hpt] at hgD
         obtain rfl := hgD0.det hgD
         have h0 := (hlvlG.flagsSound hLinstD).1 hazG φ
@@ -1681,15 +2003,15 @@ private theorem wmProjAfterNote_sound {envAt : UInt32 → Env .anon} {st st1 : W
         WmProjPost envAt st structCid fieldIdx outerArgBase outerProjBase Sub
           (let (a1, fireOk) := fireRes
            if !fireOk then
-             ({ st1 with arena := a1, wm := (wm2.setLvlSp st1.wm.lvlSp).setArgSp ctorArgBase }, .done nullHandle)
+             (⟨a1, (wm2.setLvlSp wm0.lvlSp).setArgSp ctorArgBase, rwc0, dc0, ic0, ll0, ep0, tl0, tc0, mrl0⟩, .done nullHandle)
            else
              let fieldPos := numParams + fieldIdx
              let fieldVal := wm2.argAt (wm2.argSp - (1 : UInt32) - fieldPos)
              let rawCtorTy := cs.typeIdAt ctorCid
              if telescopeSlotsAllNever a1 cArity.toNat rawCtorTy then
-               ({ st1 with arena := a1, wm := (wm2.setLvlSp st1.wm.lvlSp).setArgSp ctorArgBase }, .done fieldVal)
+               (⟨a1, (wm2.setLvlSp wm0.lvlSp).setArgSp ctorArgBase, rwc0, dc0, ic0, ll0, ep0, tl0, tc0, mrl0⟩, .done fieldVal)
              else
-               let st2a := { st1 with arena := a1, wm := wm2.setLvlSp st1.wm.lvlSp }
+               let st2a : WmState := ⟨a1, wm2.setLvlSp wm0.lvlSp, rwc0, dc0, ic0, ll0, ep0, tl0, tc0, mrl0⟩
                let (st2, ctorTyInst) := wmInstLevelsCached st2a cHead rawCtorTy numLvls.toNat fInst
                if isSentinel32 ctorTyInst then
                  ({ st2 with wm := st2.wm.setArgSp ctorArgBase }, .fallback)
@@ -1704,7 +2026,7 @@ private theorem wmProjAfterNote_sound {envAt : UInt32 → Env .anon} {st st1 : W
     dsimp only
     refine ite_not_elim (P := WmProjPost envAt st structCid fieldIdx outerArgBase outerProjBase Sub)
       (fun _ => ?_) (fun hfireT => ?_)
-    · exact ⟨ha1 ▸ hext1, hst1.withArenaWm hext1 hi1 hwmR3WF, hep1, htl1, htc1, hmrLe1,
+    · exact ⟨ha1 ▸ hext1, hst1'.withArenaWm hext1 hi1 hwmR3WF, hep1, htl1, htc1, hmrLe1,
              by change st.wm.argSp.toNat ≤ ctorArgBase.toNat; rw [hcAB]; exact Nat.le_refl _,
              haC2.trans haC1,
              fun idx hidx => by unfold WmArea.argAt; dsimp only [WmArea.setArgSp, WmArea.setLvlSp]; rw [haS2]; exact haKeep1 idx hidx,
@@ -1724,7 +2046,7 @@ private theorem wmProjAfterNote_sound {envAt : UInt32 → Env .anon} {st st1 : W
         rw [harEq, UInt32.toNat_add, Nat.mod_eq_of_lt hNPF32']
       have hcArgsLen : Sub.getAppArgs.length = numParams.toNat + numFields.toNat := by
         have h1 := hcArgsD.2.2.1
-        have h2 : cArity.toNat = st1.wm.argSp.toNat - st.wm.argSp.toNat := by rw [hcAr]; exact u32_sub_toNat haLe1
+        have h2 : cArity.toNat = wm0.argSp.toNat - st.wm.argSp.toNat := by rw [hcAr]; exact u32_sub_toNat haLe1
         omega
       have hfPosNat : (numParams + fieldIdx).toNat = numParams.toNat + fieldIdx.toNat := by
         rw [UInt32.toNat_add, Nat.mod_eq_of_lt (by omega)]
@@ -1732,7 +2054,7 @@ private theorem wmProjAfterNote_sound {envAt : UInt32 → Env .anon} {st st1 : W
       have hfPosU32 : numParams + fieldIdx = UInt32.ofNat (numParams.toNat + fieldIdx.toNat) :=
         u32_eq_of_toNat_eq (by rw [hfPosNat, u32_ofNat_toNat (by omega)])
       have hwm2Args : ArgStackDenotes a1 wm2 st.wm.argSp wm2.argSp Sub.getAppArgs := by
-        have h1 : ArgStackDenotes a1 st1.wm st.wm.argSp st1.wm.argSp Sub.getAppArgs := hcArgsD.mono (ha1 ▸ hext1)
+        have h1 : ArgStackDenotes a1 wm0 st.wm.argSp wm0.argSp Sub.getAppArgs := hcArgsD.mono (ha1 ▸ hext1)
         rw [haSp2]
         exact h1.agree (by rw [haSp2]; exact Nat.le_refl _) (fun idx _ => by unfold WmArea.argAt; rw [haS2])
       have hFValD1 : ExprDenotes a1 (wm2.argAt (wm2.argSp - (1 : UInt32) - (numParams + fieldIdx)))
@@ -1740,7 +2062,7 @@ private theorem wmProjAfterNote_sound {envAt : UInt32 → Env .anon} {st st1 : W
         rw [hfPosU32]; exact hwm2Args.2.2.2 (numParams.toNat + fieldIdx.toNat) hfLtArgs
       refine ite_elim (P := WmProjPost envAt st structCid fieldIdx outerArgBase outerProjBase Sub)
         (fun hrawNev => ?_) (fun _ => ?_)
-      · refine ⟨ha1 ▸ hext1, hst1.withArenaWm hext1 hi1 hwmR3WF, hep1, htl1, htc1, hmrLe1,
+      · refine ⟨ha1 ▸ hext1, hst1'.withArenaWm hext1 hi1 hwmR3WF, hep1, htl1, htc1, hmrLe1,
                 by change st.wm.argSp.toNat ≤ ctorArgBase.toNat; rw [hcAB]; exact Nat.le_refl _,
                 haC2.trans haC1,
                 fun idx hidx => by unfold WmArea.argAt; dsimp only [WmArea.setArgSp, WmArea.setLvlSp]; rw [haS2]; exact haKeep1 idx hidx,
@@ -1795,19 +2117,22 @@ private theorem wmProjAfterNote_sound {envAt : UInt32 → Env .anon} {st st1 : W
                 Option.getD_some, List.getElem_map]
           rw [hGetD] at hR
           exact KhmRedLE.of_red hR
-      · have hst2a : WmFullStateInv envAt { st1 with arena := a1, wm := wm2.setLvlSp st1.wm.lvlSp } :=
-          hst1.withArenaWm hext1 hi1 hwm3WF
-        have hcHeadD1 : ExprDenotes ({ st1 with arena := a1, wm := wm2.setLvlSp st1.wm.lvlSp } : WmState).arena
+      · have hst2a : WmFullStateInv envAt
+            ⟨a1, wm2.setLvlSp wm0.lvlSp, rwc0, dc0, ic0, ll0, ep0, tl0, tc0, mrl0⟩ :=
+          hst1'.withArenaWm hext1 hi1 hwm3WF
+        have hcHeadD1 : ExprDenotes
+            (⟨a1, wm2.setLvlSp wm0.lvlSp, rwc0, dc0, ic0, ll0, ep0, tl0, tc0, mrl0⟩ : WmState).arena
             cHead (.const (st.arena.env.keyOfCid ctorCid) us) :=
           hcHeadD.mono (ha1 ▸ hext1)
         have hinstC := wmInstLevelsCached_sound (envAt := envAt) (instFuel := fInst)
           hst2a hcHeadD1 husLen hCtorD1 hCtorNL
-        rcases hric : wmInstLevelsCached { st1 with arena := a1, wm := wm2.setLvlSp st1.wm.lvlSp }
+        rcases hric : wmInstLevelsCached
+            ⟨a1, wm2.setLvlSp wm0.lvlSp, rwc0, dc0, ic0, ll0, ep0, tl0, tc0, mrl0⟩
             cHead (cs.typeIdAt ctorCid) numLvls.toNat fInst with ⟨st2, ctorTyInst⟩
         rw [hric] at hinstC; dsimp only at hinstC ⊢
         obtain ⟨hext2, hst2, hep2, htl2, htc2, hmr2, haS2', haSp2', haC2',
                 hpSt2', hpFd2', hpMk2', hpSp2', hpC2', _, _, hokC⟩ := hinstC
-        have hext12 : ArenaExt st1.arena st2.arena := hext1.trans hext2
+        have hext12 : ArenaExt ar0 st2.arena := hext1.trans hext2
         have hext02 : ArenaExt st.arena st2.arena := ha1 ▸ hext12
         have hwmR2WF : (st2.wm.setArgSp ctorArgBase).WellFormed :=
           WmArea.setArgSp_wf hst2.wmWF (by rw [hcAB, haC2']; change st.wm.argSp.toNat ≤ wm2.argCap.toNat; rw [haC2, haC1]; exact hst.wmWF.1)
@@ -1830,7 +2155,7 @@ private theorem wmProjAfterNote_sound {envAt : UInt32 → Env .anon} {st st1 : W
               KhmRedLE (envAt lim) d (.proj (st.arena.env.keyOfCid structCid) fieldIdx.toNat Sub)
                 Sub.getAppArgs[numParams.toNat + fieldIdx.toNat] := by
             intro lim d hlim2 hCerts
-            have hlim1 : st1.maxReadLim.toNat ≤ lim.toNat := hmr2 ▸ hlim2
+            have hlim1 : mrl0.toNat ≤ lim.toNat := hmr2 ▸ hlim2
             have hvisSL := isVisibleAt_of_declLimit_succ_le hvis (Nat.le_trans hSRead hlim1)
             have hvisCL := isVisibleAt_of_declLimit_succ_le hvisC (Nat.le_trans hCRead hlim1)
             have hvisCL' : st.arena.env.consts.isVisibleAt ((st.arena.env.projTbls.ctorCid.getD (st.arena.env.consts.aux1At structCid).toNat 0) ||| 0) lim = true := by
@@ -1935,6 +2260,7 @@ theorem wmProjCore_sound {envAt : UInt32 → Env .anon} {st : WmState}
     ⟨ArenaExt.refl _, hst, rfl, rfl, rfl, Nat.le_refl _, Nat.le_refl _, rfl, fun _ _ => rfl,
      rfl, rfl, rfl, rfl, rfl, rfl, fun h => absurd rfl h⟩
   unfold wmProjCore
+  dsimp (config := { zeta := true, iota := false }) only
   refine ite_not_elim (fun _ => hstuck) (fun hvis => ?_)
   refine ite_elim (fun _ => hstuck) (fun htbl => ?_)
   have ⟨ht1, ht2⟩ := Bool.or_eq_false_iff.mp htbl
@@ -2153,7 +2479,7 @@ private theorem levelEquivList_length_mr {us₁ us₂ : List Level} (h : LevelEq
 
 /-- Postcondition of `wmIota` (`Red.iota`, covering fast `.done rhsApp`, stuck `.done nullHandle`,
 certified `.needIotaCert`, and `.fallback`). -/
-@[expose] def WmIotaPost (envAt : UInt32 → Env .anon) (st : WmState)
+@[expose] def WmIotaPostD (envAt : UInt32 → Env .anon) (dOk : Nat → Prop) (st : WmState)
     (recCid : ConstId) (us : List Level) (recArgs : List (Expr .anon))
     (outerArgBase outerProjBase : UInt32) (res : WmState × WmStepRes) : Prop :=
   let (st', sr) := res
@@ -2186,6 +2512,7 @@ certified `.needIotaCert`, and `.fallback`). -/
           FVarsOrdered S (Expr.mkAppN (.const (st.arena.env.keyOfCid recCid) us) recArgs) →
           FVarsOrdered S (Expr.mkAppN RhsApp (recArgs.drop nConsumed))) ∧
         ∀ (lim caps : UInt32) (d : Nat),
+          dOk d →
           st'.maxReadLim.toNat ≤ lim.toNat →
           capsCompatible st.taskCaps caps = true →
           CapsSound st.arena.env envAt lim caps →
@@ -2221,6 +2548,7 @@ certified `.needIotaCert`, and `.fallback`). -/
         (∀ a ∈ majArgs, FVarsOrdered S a) ∧
         FVarsOrdered S (Expr.mkAppN RhsApp (recArgs.drop (majorIdx.toNat + 1)))) ∧
       ∀ (lim caps : UInt32) (d : Nat),
+        dOk d →
         st'.maxReadLim.toNat ≤ lim.toNat →
         capsCompatible st.taskCaps caps = true →
         CapsSound st.arena.env envAt lim caps →
@@ -2240,8 +2568,28 @@ certified `.needIotaCert`, and `.fallback`). -/
         KhmRedLE (envAt lim) d
           (Expr.mkAppN (.const (st.arena.env.keyOfCid recCid) us) recArgs)
           (Expr.mkAppN RhsApp (recArgs.drop (majorIdx.toNat + 1)))
+  | .needIotaMajorWhnf recHead majorRaw recCid' majorIdx rulePrefix needArgs numLvls recTop oAB oPB =>
+    recCid' = recCid ∧
+    oAB = outerArgBase ∧ oPB = outerProjBase ∧
+    st'.wm.argSp = st.wm.argSp ∧
+    (∀ idx : UInt32, idx.toNat < st.wm.argSp.toNat → st'.wm.argAt idx = st.wm.argAt idx) ∧
+    recTop = st'.wm.argSp - (1 : UInt32) ∧
+    majorIdx = hi16 (st.arena.env.consts.aux0At recCid) ∧
+    rulePrefix = lo16 (st.arena.env.consts.aux0At recCid) ∧
+    needArgs = majorIdx + (1 : UInt32) ∧
+    numLvls = cmetaNumLvls (st.arena.env.consts.meta0At recCid) ∧
+    st.arena.env.consts.isVisibleAt recCid st.taskLimit = true ∧
+    cmetaKind (st.arena.env.consts.meta0At recCid) = ckindRec ∧
+    (st.arena.env.consts.declLimitAt recCid + (1 : UInt32)).toNat ≤ st'.maxReadLim.toNat ∧
+    ExprDenotes st'.arena recHead (.const (st.arena.env.keyOfCid recCid) us) ∧
+    us.length = numLvls.toNat ∧
+    ∃ hle : majorIdx.toNat + 1 ≤ recArgs.length,
+      ExprDenotes st'.arena majorRaw (recArgs[majorIdx.toNat]'(by omega))
   | .fallback => st'.wm.argSp = st.wm.argSp
   | _ => False
+
+abbrev WmIotaPost (envAt : UInt32 → Env .anon) :=
+  WmIotaPostD envAt (fun _ => True)
 
 private theorem peelNeverLamsLoop_spec {envAt : UInt32 → Env .anon} (a : ConIxArena) :
     ∀ (rem : Nat) (cur : ExprId) {Cur : Expr .anon},
@@ -2349,16 +2697,14 @@ private theorem pushClosedStackSliceLoop_spec (a : ConIxArena) (hi : ArenaInv a)
     | cons Arg rest =>
       have hArgD : ExprDenotes a (wm.argAt (topIdx - UInt32.ofNat k)) Arg := by
         simpa [Nat.add_zero] using hargD 0 (Nat.zero_lt_succ rem)
-      cases hclA : exprMaskClosed a (wm.argAt (topIdx - UInt32.ofNat k)) with
+      cases hclA : a.isClosedExact (wm.argAt (topIdx - UInt32.ofNat k)) with
       | false =>
         simp only [Bool.not_false, ↓reduceIte]
         exact ⟨hwm, trivial, trivial, trivial, trivial, trivial, trivial, trivial, trivial, trivial,
                Nat.le_refl _, fun _ _ => trivial, fun h => Bool.noConfusion h⟩
       | true =>
         simp only [Bool.not_true, Bool.false_eq_true, ↓reduceIte]
-        have hArgCl : Arg.bvarBound = 0 :=
-          Nat.eq_zero_of_le_zero ((looseBVarsBounded_iff_bvarBound_le Arg 0).mp
-            (maskIsClosed_looseBVarsBounded (hi.metaOk hArgD).mask hclA))
+        have hArgCl : Arg.bvarBound = 0 := bvarBound_zero_of_isClosedExact hi hArgD hclA
         have hpE := WmArea.pushEnv_spec hwm (wm.argAt (topIdx - UInt32.ofNat k))
         rcases hrp : wm.pushEnv (wm.argAt (topIdx - UInt32.ofNat k)) with ⟨wm1, ok1⟩
         rw [hrp] at hpE; dsimp only at hpE ⊢
@@ -2434,7 +2780,7 @@ private theorem pushClosedStackSliceLoop_spec (a : ConIxArena) (hi : ArenaInv a)
                   fun idx hidx => (hkeep' idx (by omega)).trans (hkeep1 idx hidx),
                   fun h => by rw [hrev]; exact hok' h⟩
 
-private theorem wmIotaAfterCtor_sound {envAt : UInt32 → Env .anon} {st st3 : WmState}
+private theorem wmIotaAfterCtor_sound {envAt : UInt32 → Env .anon} {dOk : Nat → Prop} {st st3 : WmState}
     {fInst : Nat} {cs : ConstSoA}
     {recHead cHead majPrep recCid ctorCid majorIdx rulePrefix needArgs numLvls ctorNumLvls
      recTop majArgBase majArity ctorParams nfields rFlags rhsRaw outerArgBase outerProjBase : UInt32}
@@ -2494,11 +2840,12 @@ private theorem wmIotaAfterCtor_sound {envAt : UInt32 → Env .anon} {st st3 : W
     (hmajArgsD : ArgStackDenotes st3.arena st3.wm st.wm.argSp st3.wm.argSp MajPrep.getAppArgs)
     (hMajOrd : ∀ S : Nat → Prop, FVarsOrdered S recArgs[majorIdx.toNat] → FVarsOrdered S MajPrep)
     (hMajRed : ∀ (lim caps : UInt32) (d : Nat),
+      dOk d →
       st3.maxReadLim.toNat ≤ lim.toNat →
       capsCompatible st.taskCaps caps = true →
       CapsSound st.arena.env envAt lim caps →
       KhmRedLE (envAt lim) d recArgs[majorIdx.toNat] MajPrep) :
-    WmIotaPost envAt st recCid usR recArgs outerArgBase outerProjBase
+    WmIotaPostD envAt dOk st recCid usR recArgs outerArgBase outerProjBase
       (wmIotaAfterCtor fInst st3 cs recHead cHead majPrep recCid ctorCid majorIdx rulePrefix
         needArgs numLvls ctorNumLvls recTop majArgBase majArity ctorParams nfields rFlags rhsRaw
         outerArgBase outerProjBase lvlOff) := by
@@ -2529,6 +2876,7 @@ private theorem wmIotaAfterCtor_sound {envAt : UInt32 → Env .anon} {st st3 : W
     hcHeadD.live hrecHeadD.live
   have hdc34 := wmIotaCheckLvls_caches cHead recHead ctorNumLvls.toNat lvlOff ctorNumLvls.toNat 0 st3
   unfold wmIotaAfterCtor
+  dsimp (config := { zeta := true, iota := false }) only
   rcases hcl : wmIotaCheckLvls cHead recHead ctorNumLvls.toNat lvlOff ctorNumLvls.toNat 0 st3 with ⟨st4, lvlsOk⟩
   rw [hcl] at hclSpec hdc34; dsimp only at hclSpec hdc34
   obtain ⟨hext34, hexpr34, hwm34, hep34, htl34, htc34, hmr34, hlvl4, hlvlsOk⟩ := hclSpec
@@ -2668,13 +3016,14 @@ private theorem wmIotaAfterCtor_sound {envAt : UInt32 → Env .anon} {st st3 : W
           rw [fVarsOrdered_mkAppN_iff_mr, fVarsOrdered_mkAppN_iff_mr]
           exact ⟨⟨hRhsInstO, hArgListO⟩, fun a ha => hRecArgsO a (List.mem_of_mem_drop ha)⟩
         have hIotaRedAll : ∀ (lim caps : UInt32) (d : Nat),
+            dOk d →
             st5.maxReadLim.toNat ≤ lim.toNat →
             capsCompatible st.taskCaps caps = true →
             CapsSound st.arena.env envAt lim caps →
             KhmRedLE (envAt lim) d
               (Expr.mkAppN (.const (st.arena.env.keyOfCid recCid) usR) (recArgs.take (majorIdx.toNat + 1)))
               RhsApp := by
-          intro lim caps d hlim2 hcomp hcsLim
+          intro lim caps d hdOk hlim2 hcomp hcsLim
           have hlim3 : st3.maxReadLim.toNat ≤ lim.toNat := hmr34 ▸ hmr45 ▸ hlim2
           have hvisRL := isVisibleAt_of_declLimit_succ_le hvisR (Nat.le_trans hRRead hlim3)
           have hvisCL := isVisibleAt_of_declLimit_succ_le hvisC (Nat.le_trans hCRead hlim3)
@@ -2703,7 +3052,7 @@ private theorem wmIotaAfterCtor_sound {envAt : UInt32 → Env .anon} {st st3 : W
           have hRfind' : (envAt lim).find? (st.arena.env.keyOfCid recCid) =
               some (.recInfo cv majorIdx.toNat rulePrefix.toNat rules) := by
             rw [hmI, hrP, hcs]; exact hRfind
-          obtain ⟨Maj', hMajRed', hMajLE⟩ := hMajRed lim caps d hlim3 hcomp hcsLim
+          obtain ⟨Maj', hMajRed', hMajLE⟩ := hMajRed lim caps d hdOk hlim3 hcomp hcsLim
           have hMajEq : MajPrep = Expr.mkAppN (.const (st.arena.env.keyOfCid ctorCid) usC) MajPrep.getAppArgs := by
             rw [← hmajHeadEq]; exact (mkAppN_getAppFn_getAppArgs MajPrep).symm
           have hMajZeta : zeta MajPrep = Expr.mkAppN (.const (st.arena.env.keyOfCid ctorCid) usC) (MajPrep.getAppArgs.map zeta) :=
@@ -2833,7 +3182,7 @@ private theorem wmIotaAfterCtor_sound {envAt : UInt32 → Env .anon} {st st3 : W
             wmX.argStack = st5.wm.argStack → wmX.argSp = st5.wm.argSp → wmX.argCap = st5.wm.argCap →
             wmX.projStruct = st5.wm.projStruct → wmX.projField = st5.wm.projField →
             wmX.projArgMark = st5.wm.projArgMark → wmX.projSp = st5.wm.projSp → wmX.projCap = st5.wm.projCap →
-            WmIotaPost envAt st recCid usR recArgs outerArgBase outerProjBase
+            WmIotaPostD envAt dOk st recCid usR recArgs outerArgBase outerProjBase
               (let (a4, rhsWithPrefix) := applyStackSliceLoop wmX recTop st5.curEpoch rulePrefix.toNat 0 st5.arena rhsInst
                if isSentinel32 rhsWithPrefix then ({ st5 with arena := a4, wm := wmX.setArgSp majArgBase }, .fallback)
                else
@@ -2909,9 +3258,9 @@ private theorem wmIotaAfterCtor_sound {envAt : UInt32 → Env .anon} {st st3 : W
               refine ⟨majorIdx.toNat + 1, RhsApp, hneedLe, hrecABNat, hoABleRec,
                       fun idx hidx => haKeepX idx (by change idx.toNat < (majArgBase - needArgs).toNat at hidx; omega),
                       hAppD, hRemArgsX, fun S hAppO => (hfvRhsApp S hAppO).2.2,
-                      fun lim caps d hlim2 hcomp hcsLim => ?_⟩
+                      fun lim caps d hdOk hlim2 hcomp hcsLim => ?_⟩
               rw [hFullEq]
-              exact (hIotaRedAll lim caps d hlim2 hcomp hcsLim).mkAppN_fn (recArgs.drop (majorIdx.toNat + 1))
+              exact (hIotaRedAll lim caps d hdOk hlim2 hcomp hcsLim).mkAppN_fn (recArgs.drop (majorIdx.toNat + 1))
         -- Now handle the fused ι→β fast path vs the non-fused `hRebuild` fallback!
         dsimp only
         have hpeel := peelNeverLamsLoop_spec (envAt := envAt) st5.arena (rulePrefix + nfields).toNat rhsInst hRhsInstD
@@ -3013,6 +3362,7 @@ private theorem wmIotaAfterCtor_sound {envAt : UInt32 → Env .anon} {st st3 : W
                   FVarsOrdered S (Expr.mkAppN (.const (st.arena.env.keyOfCid recCid) usR) recArgs) →
                   FVarsOrdered S (Expr.mkAppN Red (recArgs.drop (majorIdx.toNat + 1)))) ∧
                 (∀ (lim caps : UInt32) (d : Nat),
+                  dOk d →
                   st5.maxReadLim.toNat ≤ lim.toNat →
                   capsCompatible st.taskCaps caps = true →
                   CapsSound st.arena.env envAt lim caps →
@@ -3021,14 +3371,14 @@ private theorem wmIotaAfterCtor_sound {envAt : UInt32 → Env .anon} {st st3 : W
                     (Expr.mkAppN Red (recArgs.drop (majorIdx.toNat + 1)))) := by
               intro Red hRedEq
               subst hRedEq
-              refine ⟨fun S hAppO => ?_, fun lim caps d hlim2 hcomp hcsLim => ?_⟩
+              refine ⟨fun S hAppO => ?_, fun lim caps d hdOk hlim2 hcomp hcsLim => ?_⟩
               · have ⟨hRhsO, hArgLO, hDropO⟩ := hfvRhsApp S hAppO
                 rw [fVarsOrdered_mkAppN_iff_mr] at hDropO ⊢
                 refine ⟨fVarsOrdered_instantiateList_closed_mr InnerBody argList.reverse 0
                           (fun v hv => hargsCl v (List.mem_reverse.mp hv))
                           (hfvIn S hRhsO)
                           (fun v hv => hArgLO v (List.mem_reverse.mp hv)), hDropO.2⟩
-              · have hstep1 := hIotaRedAll lim caps d hlim2 hcomp hcsLim
+              · have hstep1 := hIotaRedAll lim caps d hdOk hlim2 hcomp hcsLim
                 have hstep2 : KhmRedLE (envAt lim) d RhsApp (InnerBody.instantiateList argList.reverse 0) := by
                   have h0 := hRedIn [] argList (by rw [hargListLen, htotAdd]) (fun _ h => nomatch h) hargsCl lim d
                   rw [instantiateList_nil, List.append_nil] at h0
@@ -3036,9 +3386,7 @@ private theorem wmIotaAfterCtor_sound {envAt : UInt32 → Env .anon} {st st3 : W
                 rw [hFullEq]
                 exact (hstep1.trans (hst.envSim.storeNoLetE lim) hstep2).mkAppN_fn (recArgs.drop (majorIdx.toNat + 1))
             refine ite_elim (fun hclIn => ?_) (fun _ => ?_)
-            · have hb0 : InnerBody.bvarBound = 0 :=
-                Nat.eq_zero_of_le_zero ((looseBVarsBounded_iff_bvarBound_le InnerBody 0).mp
-                  (maskIsClosed_looseBVarsBounded (hst5.arenaInv.metaOk hInD).mask hclIn))
+            · have hb0 : InnerBody.bvarBound = 0 := bvarBound_zero_of_isClosedExact hst5.arenaInv hInD hclIn
               have hinstEq : InnerBody = InnerBody.instantiateList argList.reverse 0 :=
                 (Expr.instantiateList_of_bvarBound_le InnerBody argList.reverse 0 (by omega)).symm
               have ⟨hfvF, hRedF⟩ := hFusedOut InnerBody hinstEq
@@ -3164,6 +3512,7 @@ private theorem wmIotaAfterCtor_sound {envAt : UInt32 → Env .anon} {st st3 : W
                  fun idx hidx => haKeep7 idx (by omega), hpKeep7, hpSp7, hmajAB⟩
         · obtain ⟨CtorTyInst, hCtorInstD, hCtorInstLE⟩ := hokCtor hsCtor
           unfold wmIotaAfterCtorTy
+          dsimp (config := { zeta := true, iota := false }) only
           have hwm7ArgAt : ∀ idx : UInt32, st7.wm.argAt idx = st3.wm.argAt idx := by
             intro idx; unfold WmArea.argAt; rw [haS67, haS56, haS45, hwm34]
           have hrecArgs3 : ArgStackDenotes st7.arena st7.wm outerArgBase st.wm.argSp recArgs :=
@@ -3257,6 +3606,7 @@ private theorem wmIotaAfterCtor_sound {envAt : UInt32 → Env .anon} {st st3 : W
                 hmajPrepD.mono (hext34.trans (hext45.trans (hext56.trans (hext67.trans hext75))))
               have hiotaRule :
                   ∀ (lim caps : UInt32) (d : Nat),
+                    dOk d →
                     st7.maxReadLim.toNat ≤ lim.toNat →
                     capsCompatible st.taskCaps caps = true →
                     CapsSound st.arena.env envAt lim caps →
@@ -3276,7 +3626,7 @@ private theorem wmIotaAfterCtor_sound {envAt : UInt32 → Env .anon} {st st3 : W
                     KhmRedLE (envAt lim) d
                       (Expr.mkAppN (.const (st.arena.env.keyOfCid recCid) usR) recArgs)
                       (Expr.mkAppN RhsApp (recArgs.drop (majorIdx.toNat + 1))) := by
-                intro lim caps d hlim2 hcomp hcsLim hCertC hParEq hIdxEq hCertR
+                intro lim caps d hdOk hlim2 hcomp hcsLim hCertC hParEq hIdxEq hCertR
                 have hlim3 : st3.maxReadLim.toNat ≤ lim.toNat := hmr34 ▸ hmr45 ▸ hmr56 ▸ hmr67 ▸ hlim2
                 have hvisRL := isVisibleAt_of_declLimit_succ_le hvisR (Nat.le_trans hRRead hlim3)
                 have hvisCL := isVisibleAt_of_declLimit_succ_le hvisC (Nat.le_trans hCRead hlim3)
@@ -3305,7 +3655,7 @@ private theorem wmIotaAfterCtor_sound {envAt : UInt32 → Env .anon} {st st3 : W
                 have hRfind' : (envAt lim).find? (st.arena.env.keyOfCid recCid) =
                     some (.recInfo cv majorIdx.toNat rulePrefix.toNat rules) := by
                   rw [hmI, hrP, hcs]; exact hRfind
-                obtain ⟨Maj', hMajRed', hMajLE⟩ := hMajRed lim caps d hlim3 hcomp hcsLim
+                obtain ⟨Maj', hMajRed', hMajLE⟩ := hMajRed lim caps d hdOk hlim3 hcomp hcsLim
                 have hMajEq : MajPrep = Expr.mkAppN (.const (st.arena.env.keyOfCid ctorCid) usC) MajPrep.getAppArgs := by
                   rw [← hmajHeadEq]; exact (mkAppN_getAppFn_getAppArgs MajPrep).symm
                 have hMajZeta : zeta MajPrep = Expr.mkAppN (.const (st.arena.env.keyOfCid ctorCid) usC) (MajPrep.getAppArgs.map zeta) :=
@@ -3527,8 +3877,8 @@ private theorem wmIotaAfterCtor_sound {envAt : UInt32 → Env .anon} {st st3 : W
                         hAppD,
                         hRemArgsD.agree (Nat.le_refl _) (fun _ _ => rfl),
                         fun S hAppO => (hfvIota S hAppO).2.2.2.2.2,
-                        fun lim caps d hlim2 hcomp hcsLim => ?_⟩
-                exact hiotaRule lim caps d hlim2 hcomp hcsLim
+                        fun lim caps d hdOk hlim2 hcomp hcsLim => ?_⟩
+                exact hiotaRule lim caps d hdOk hlim2 hcomp hcsLim
                   (telescopeSlotsAllNever_sound a5 majArity.toNat ctorTyInst MajPrep.getAppArgs
                     (by rw [hmajArgsLen, hmajArNat]) hCtorInstD5 h4)
                   (fun h => by rw [hnpF] at h; exact Bool.noConfusion h)
@@ -3553,7 +3903,7 @@ private theorem wmIotaAfterCtor_sound {envAt : UInt32 → Env .anon} {st st3 : W
                         hRecInstD5, hCtorInstD5, hMajPrepD5, hAppD,
                         hRemArgsD, hHeadArgsD, hMajArgsD5, hfvIota, hiotaRule⟩
 
-theorem wmIotaAfterMajor_sound {envAt : UInt32 → Env .anon} {st st1 : WmState}
+theorem wmIotaAfterMajor_sound {envAt : UInt32 → Env .anon} {dOk : Nat → Prop} {st st1 : WmState}
     {fUnw fInst : Nat} {cs : ConstSoA}
     {recHead majW recCid majorIdx rulePrefix needArgs numLvls recTop outerArgBase outerProjBase : UInt32}
     {usR : List Level} {recArgs : List (Expr .anon)} {MajW : Expr .anon}
@@ -3588,16 +3938,18 @@ theorem wmIotaAfterMajor_sound {envAt : UInt32 → Env .anon} {st st1 : WmState}
     (hmajWD : ExprDenotes st1.arena majW MajW)
     (hMajWOrd : ∀ S : Nat → Prop, FVarsOrdered S recArgs[majorIdx.toNat] → FVarsOrdered S MajW)
     (hMajWRed : ∀ (lim caps : UInt32) (d : Nat),
+      dOk d →
       st1.maxReadLim.toNat ≤ lim.toNat →
       capsCompatible st.taskCaps caps = true →
       CapsSound st.arena.env envAt lim caps →
       KhmRedLE (envAt lim) d recArgs[majorIdx.toNat] MajW) :
-    WmIotaPost envAt st recCid usR recArgs outerArgBase outerProjBase
+    WmIotaPostD envAt dOk st recCid usR recArgs outerArgBase outerProjBase
       (wmIotaAfterMajor fUnw fInst st1 cs recHead majW recCid majorIdx rulePrefix needArgs numLvls recTop
         outerArgBase outerProjBase) := by
   have hoABle : outerArgBase.toNat ≤ st.wm.argSp.toNat := hrecArgsD.1
   have hnlc := wmNatLitToCtor_sound hst1 hmajWD
   unfold wmIotaAfterMajor
+  dsimp (config := { zeta := true, iota := false }) only
   rcases hrn : wmNatLitToCtor st1 majW with ⟨st2, majPrep⟩
   rw [hrn] at hnlc
   obtain ⟨hext12, hst2, hwm12, hep12, htl12, htc12, hmrLe12, hokPrep⟩ := hnlc
@@ -3634,13 +3986,13 @@ theorem wmIotaAfterMajor_sound {envAt : UInt32 → Env .anon} {st st1 : WmState}
         wm1.projField.getD idx 0 = st.wm.projField.getD idx 0 ∧
         wm1.projArgMark.getD idx 0 = st.wm.projArgMark.getD idx 0 := by
       intro idx hidx; rw [hpSt1', hpFd1', hpMk1']; exact hpKeep2 idx hidx
-    have hstuck : WmIotaPost envAt st recCid usR recArgs outerArgBase outerProjBase
+    have hstuck : WmIotaPostD envAt dOk st recCid usR recArgs outerArgBase outerProjBase
         ({ st2 with wm := wm1.setArgSp st2.wm.argSp }, .done nullHandle) :=
       ⟨hext02, hst2.withWm hwmReset, hep2, htl2, htc2, hmrLe2,
        haC1'.trans haC2, hpC1'.trans hpC2, fun idx hidx => haKeep1'' idx (by omega),
        hpKeep1'', hpSp1'.trans hpSp2,
        by dsimp only; rw [prop_ite_true rfl]; exact ⟨haSp2, haKeep1''⟩⟩
-    have hfall : WmIotaPost envAt st recCid usR recArgs outerArgBase outerProjBase
+    have hfall : WmIotaPostD envAt dOk st recCid usR recArgs outerArgBase outerProjBase
         ({ st2 with wm := wm1.setArgSp st2.wm.argSp }, .fallback) :=
       ⟨hext02, hst2.withWm hwmReset, hep2, htl2, htc2, hmrLe2,
        haC1'.trans haC2, hpC1'.trans hpC2, fun idx hidx => haKeep1'' idx (by omega),
@@ -3748,8 +4100,8 @@ theorem wmIotaAfterMajor_sound {envAt : UInt32 → Env .anon} {st st1 : WmState}
       hneedLe (by rw [ha3]; exact hMajPrepD) (by rw [ha3]; exact hcHeadD') hMajHeadEq
       (husCLen.trans hclCnt) (by rw [ha3]; exact husCD2) (by rw [ha3, hwm3, ← haSp2]; exact hmajArgsD)
       (fun S hM0 => hPrepOrd S (hMajWOrd S hM0))
-      (fun lim caps d hlim3 hcomp hcsLim =>
-        (hMajWRed lim caps d (Nat.le_trans (Nat.le_trans hmrLe12 hmrLe3) hlim3) hcomp hcsLim).trans
+      (fun lim caps d hdOk hlim3 hcomp hcsLim =>
+        (hMajWRed lim caps d hdOk (Nat.le_trans (Nat.le_trans hmrLe12 hmrLe3) hlim3) hcomp hcsLim).trans
           (hst.envSim.storeNoLetE lim)
           (hPrepRed lim caps d (Nat.le_trans hmrLe3 hlim3) (htc1 ▸ hcomp) (hext01.env_eq_get ▸ hcsLim)))
 

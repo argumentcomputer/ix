@@ -181,6 +181,34 @@ private local instance (priority := high) : BEq Bool := ⟨beqBool⟩
         KhmCerts (envAt lim) d true (zeta RecTy)
           ((headRecArgs.take majorIdx.toNat ++ [MajPrep]).map zeta) →
         KhmRedLE (envAt lim) d Target (curCtx (Expr.mkAppN RhsApp remRecArgs))
+  | .needIotaMajorWhnf recHead majorRaw recCid majorIdx rulePrefix needArgs numLvls recTop oAB oPB =>
+    oPB = projBase ∧
+    rootArgBase.toNat ≤ oAB.toNat ∧
+    oAB.toNat ≤ st'.wm.argSp.toNat ∧
+    projBase.toNat ≤ st'.wm.projSp.toNat ∧
+    recTop = st'.wm.argSp - (1 : UInt32) ∧
+    majorIdx = hi16 (st.arena.env.consts.aux0At recCid) ∧
+    rulePrefix = lo16 (st.arena.env.consts.aux0At recCid) ∧
+    needArgs = majorIdx + (1 : UInt32) ∧
+    numLvls = cmetaNumLvls (st.arena.env.consts.meta0At recCid) ∧
+    st.arena.env.consts.isVisibleAt recCid st.taskLimit = true ∧
+    cmetaKind (st.arena.env.consts.meta0At recCid) = ckindRec ∧
+    (st.arena.env.consts.declLimitAt recCid + (1 : UInt32)).toNat ≤ st'.maxReadLim.toNat ∧
+    ∃ (us : List Level) (recArgs : List (Expr .anon)) (curCtx : Expr .anon → Expr .anon)
+      (hle : majorIdx.toNat + 1 ≤ recArgs.length),
+      us.length = numLvls.toNat ∧
+      ExprDenotes st'.arena recHead (.const (st.arena.env.keyOfCid recCid) us) ∧
+      ExprDenotes st'.arena majorRaw (recArgs[majorIdx.toNat]'(by omega)) ∧
+      ArgStackDenotes st'.arena st'.wm oAB st'.wm.argSp recArgs ∧
+      ProjStackDenotes st'.arena st'.wm projBase rootArgBase st'.wm.projSp oAB curCtx ∧
+      (∀ S : Nat → Prop, FVarsOrdered S Target →
+        FVarsOrdered S (curCtx (Expr.mkAppN (.const (st.arena.env.keyOfCid recCid) us) recArgs))) ∧
+      ∀ (lim caps : UInt32) (d : Nat),
+        st'.maxReadLim.toNat ≤ lim.toNat →
+        capsCompatible st.taskCaps caps = true →
+        CapsSound st.arena.env envAt lim caps →
+        KhmRedLE (envAt lim) d Target
+          (curCtx (Expr.mkAppN (.const (st.arena.env.keyOfCid recCid) us) recArgs))
   | .fallback => True
 
 /-- Compose a single head-reduction transition `st → st1` (`Target ↦ Target'`) before a
@@ -252,6 +280,23 @@ theorem WmStepPost.prepend_step {envAt : UInt32 → Env .anon} {st st1 : WmState
         (hstep lim caps d (Nat.le_trans hmr' hlim) hcomp hcsLim).trans
           (hst.envSim.storeNoLetE lim)
           (hRed lim caps d hlim (htc1 ▸ hcomp) (hext01.env_eq_get ▸ hcsLim) hC1 hP hIdx hC2)⟩
+  | needIotaMajorWhnf recHead majorRaw recCid majorIdx rulePrefix needArgs numLvls recTop oAB oPB =>
+    obtain ⟨h1, h2, h3, h4, h5, h6, h7, h8, h9, h10, h11, h12,
+            us, recArgs, curCtx, hle, husL, hd1, hd2, haS, hpS, hfv, hRed⟩ := hsr
+    refine ⟨h1, h2, h3, h4, h5, by rw [← hext01.env_eq_get]; exact h6,
+      by rw [← hext01.env_eq_get]; exact h7, h8,
+      by rw [← hext01.env_eq_get]; exact h9,
+      by rw [← hext01.env_eq_get, ← htl1]; exact h10,
+      by rw [← hext01.env_eq_get]; exact h11,
+      by rw [← hext01.env_eq_get]; exact h12,
+      us, recArgs, curCtx, hle, husL,
+      by rw [← hext01.env_eq_get]; exact hd1, hd2, haS, hpS,
+      fun S hTO => by rw [← hext01.env_eq_get]; exact hfv S (hstepRaw S hTO),
+      fun lim caps d hlim hcomp hcsLim => ?_⟩
+    rw [← hext01.env_eq_get]
+    exact (hstep lim caps d (Nat.le_trans hmr' hlim) hcomp hcsLim).trans
+      (hst.envSim.storeNoLetE lim)
+      (hRed lim caps d hlim (htc1 ▸ hcomp) (hext01.env_eq_get ▸ hcsLim))
 
 private theorem brec_succ_4_step {A B C D : Type}
     (f1 : ∀ t, Nat.below (motive := fun _ => PProd A (PProd B (PProd C D))) t → A)
@@ -291,63 +336,87 @@ private theorem wmRunLoop_zero (dd az : Bool) (st : WmState) (cur ab pb : UInt32
     wmRunLoop 0 dd az st cur ab pb =
       ({ st with wm := (st.wm.setArgSp ab).setProjSp pb }, .fallback) := by delta wmRunLoop; rfl
 
+private def wmNatArgEval (fuel : Nat) (st : WmState) (arg aSp0 pSp0 : UInt32) : WmState × ExprId :=
+  match wmRawNatLit? st.arena arg with
+  | some _ => (st, arg)
+  | none =>
+    let wHit := st.rawWhnfC.getHit arg st.curEpoch st.taskLimit st.taskCaps
+    if wHit.isHit then (st.noteReadLim wHit.reqLim, wHit.val)
+    else
+      let savedLim := st.maxReadLim
+      let (stR, r0) := wmRunLoop fuel true true { st with maxReadLim := (0 : UInt32) } arg aSp0 pSp0
+      wmNatRunFinish stR arg r0 aSp0 pSp0 savedLim
+
+private theorem ite_branch_eq {p : Prop} [Decidable p] {α : Type _} {a b c d : α}
+    (ht : p → a = c) (he : ¬ p → b = d) :
+    (if p then a else b) = (if p then c else d) := by
+  by_cases h : p
+  · simp only [h, ↓reduceIte]; exact ht h
+  · simp only [h, ↓reduceIte]; exact he h
+
 private theorem wmNatLit_succ (fuel : Nat) (st : WmState) (headExpr : ExprId) (nArgs : UInt32) :
     wmNatLit (fuel + 1) st headExpr nArgs =
       if (st.arena.exprTag headExpr != etagConst0) = true then (st, notFound32)
       else if (st.arena.exprArg0 headExpr == cidNatSucc && u32Le (1 : UInt32) nArgs && capsHasNat st.taskCaps) = true then
-        if st.arena.exprHasFVar (st.wm.argAt (st.wm.argSp - (1 : UInt32))) = true then (st, notFound32)
+        let arg0 := st.wm.argAt (st.wm.argSp - (1 : UInt32))
+        if st.arena.exprHasFVar arg0 = true then (st, notFound32)
         else
-        Prod.casesOn (wmRunLoop fuel true true st (st.wm.argAt (st.wm.argSp - (1 : UInt32))) st.wm.argSp st.wm.projSp) fun st1 r0 =>
-          match r0 with
-          | .done w0 =>
-            match wmRawNatLit? st1.arena w0 with
-            | some n =>
-              Prod.casesOn ((st1.noteReadLim (st1.arena.env.consts.declLimitAt cidNatSucc + (1 : UInt32))).arena.mkNatLit
-                  (n + 1) (st1.noteReadLim (st1.arena.env.consts.declLimitAt cidNatSucc + (1 : UInt32))).curEpoch) fun a1 res =>
-                let st2 := st1.noteReadLim (st1.arena.env.consts.declLimitAt cidNatSucc + (1 : UInt32))
-                if isSentinel32 res = true then ({ st2 with arena := a1 }, fallbackSentinel32)
-                else ({ st2 with arena := a1, wm := st2.wm.setArgSp (st2.wm.argSp - (1 : UInt32)) }, res)
-            | none => (st1, notFound32)
-          | _ => ({ st1 with wm := (st1.wm.setArgSp st.wm.argSp).setProjSp st.wm.projSp }, notFound32)
+        let p1 := wmNatArgEval fuel st arg0 st.wm.argSp st.wm.projSp
+        let st1 := p1.1
+        let w0 := p1.2
+        if (w0 == notFound32) = true then (st1, notFound32)
+        else
+          match wmRawNatLit? st1.arena w0 with
+          | some n =>
+            let st2 := st1.noteReadLim (st1.arena.env.consts.declLimitAt cidNatSucc + (1 : UInt32))
+            let (a1, res) := st2.arena.mkNatLit (n + 1) st2.curEpoch
+            if isSentinel32 res = true then ({ st2 with arena := a1 }, fallbackSentinel32)
+            else ({ st2 with arena := a1, wm := st2.wm.setArgSp (st2.wm.argSp - (1 : UInt32)) }, res)
+          | none => (st1, notFound32)
       else if (natOpIdxOfCid (st.arena.exprArg0 headExpr) == notFound32 ||
                !capsHasNatOp st.taskCaps (natOpIdxOfCid (st.arena.exprArg0 headExpr))) = true then (st, notFound32)
       else if (!st.arena.env.consts.isVisibleAt (st.arena.exprArg0 headExpr) st.taskLimit) = true then (st, notFound32)
       else if (st.arena.exprArg0 headExpr == cidNatPred && u32Le (1 : UInt32) nArgs) = true then
-        if st.arena.exprHasFVar (st.wm.argAt (st.wm.argSp - (1 : UInt32))) = true then (st, notFound32)
+        let arg0 := st.wm.argAt (st.wm.argSp - (1 : UInt32))
+        if st.arena.exprHasFVar arg0 = true then (st, notFound32)
         else
-        Prod.casesOn (wmRunLoop fuel true true st (st.wm.argAt (st.wm.argSp - (1 : UInt32))) st.wm.argSp st.wm.projSp) fun st1 r0 =>
-          match r0 with
-          | .done w0 =>
-            match wmRawNatLit? st1.arena w0 with
-            | some n =>
-              Prod.casesOn (wmNatOpEval (st1.noteReadLim (st1.arena.env.consts.declLimitAt (st.arena.exprArg0 headExpr) + (1 : UInt32)))
-                  (st.arena.exprArg0 headExpr) n 0) fun st3 res =>
-                if (res == notFound32 || isSentinel32 res) = true then (st3, res)
-                else ({ st3 with wm := st3.wm.setArgSp (st3.wm.argSp - (1 : UInt32)) }, res)
-            | none => (st1, notFound32)
-          | _ => ({ st1 with wm := (st1.wm.setArgSp st.wm.argSp).setProjSp st.wm.projSp }, notFound32)
+        let p1 := wmNatArgEval fuel st arg0 st.wm.argSp st.wm.projSp
+        let st1 := p1.1
+        let w0 := p1.2
+        if (w0 == notFound32) = true then (st1, notFound32)
+        else
+          match wmRawNatLit? st1.arena w0 with
+          | some n =>
+            let st2 := st1.noteReadLim (st1.arena.env.consts.declLimitAt (st.arena.exprArg0 headExpr) + (1 : UInt32))
+            let (st3, res) := wmNatOpEval st2 (st.arena.exprArg0 headExpr) n 0
+            if (res == notFound32 || isSentinel32 res) = true then (st3, res)
+            else ({ st3 with wm := st3.wm.setArgSp (st3.wm.argSp - (1 : UInt32)) }, res)
+          | none => (st1, notFound32)
       else if (st.arena.exprArg0 headExpr != cidNatPred && u32Le (2 : UInt32) nArgs) = true then
-        if (st.arena.exprHasFVar (st.wm.argAt (st.wm.argSp - (1 : UInt32))) ||
-            st.arena.exprHasFVar (st.wm.argAt (st.wm.argSp - (2 : UInt32)))) = true then (st, notFound32)
+        let arg0 := st.wm.argAt (st.wm.argSp - (1 : UInt32))
+        let arg1 := st.wm.argAt (st.wm.argSp - (2 : UInt32))
+        if (st.arena.exprHasFVar arg0 || st.arena.exprHasFVar arg1) = true then (st, notFound32)
         else
-        Prod.casesOn (wmRunLoop fuel true true st (st.wm.argAt (st.wm.argSp - (1 : UInt32))) st.wm.argSp st.wm.projSp) fun st1 r0 =>
-          match r0 with
-          | .done w0 =>
-            match wmRawNatLit? st1.arena w0 with
-            | some n1 =>
-              Prod.casesOn (wmRunLoop fuel true true st1 (st.wm.argAt (st.wm.argSp - (2 : UInt32))) st1.wm.argSp st1.wm.projSp) fun st2 r1 =>
-                match r1 with
-                | .done w1 =>
-                  match wmRawNatLit? st2.arena w1 with
-                  | some n2 =>
-                    Prod.casesOn (wmNatOpEval (st2.noteReadLim (st2.arena.env.consts.declLimitAt (st.arena.exprArg0 headExpr) + (1 : UInt32)))
-                        (st.arena.exprArg0 headExpr) n1 n2) fun st4 res =>
-                      if (res == notFound32 || isSentinel32 res) = true then (st4, res)
-                      else ({ st4 with wm := st4.wm.setArgSp (st4.wm.argSp - (2 : UInt32)) }, res)
-                  | none => (st2, notFound32)
-                | _ => ({ st2 with wm := (st2.wm.setArgSp st.wm.argSp).setProjSp st.wm.projSp }, notFound32)
-            | none => (st1, notFound32)
-          | _ => ({ st1 with wm := (st1.wm.setArgSp st.wm.argSp).setProjSp st.wm.projSp }, notFound32)
+        let p1 := wmNatArgEval fuel st arg0 st.wm.argSp st.wm.projSp
+        let st1 := p1.1
+        let w0 := p1.2
+        if (w0 == notFound32) = true then (st1, notFound32)
+        else
+          match wmRawNatLit? st1.arena w0 with
+          | some n1 =>
+            let p2 := wmNatArgEval fuel st1 arg1 st.wm.argSp st.wm.projSp
+            let st2 := p2.1
+            let w1 := p2.2
+            if (w1 == notFound32) = true then (st2, notFound32)
+            else
+              match wmRawNatLit? st2.arena w1 with
+              | some n2 =>
+                let st3 := st2.noteReadLim (st2.arena.env.consts.declLimitAt (st.arena.exprArg0 headExpr) + (1 : UInt32))
+                let (st4, res) := wmNatOpEval st3 (st.arena.exprArg0 headExpr) n1 n2
+                if (res == notFound32 || isSentinel32 res) = true then (st4, res)
+                else ({ st4 with wm := st4.wm.setArgSp (st4.wm.argSp - (2 : UInt32)) }, res)
+              | none => (st2, notFound32)
+          | none => (st1, notFound32)
       else (st, notFound32) := by
   obtain ⟨rest, h⟩ := brec_succ_4_step wmNatLit._f wmRunLoop._f wmFinishStuck._f wmIota._f fuel
   have h1 : (Nat.brecOn (motive := fun _ => PProd _ (PProd _ (PProd _ _))) fuel
@@ -370,7 +439,164 @@ private theorem wmNatLit_succ (fuel : Nat) (st : WmState) (headExpr : ExprId) (n
       (Nat.brecOn (motive := fun _ => PProd _ (PProd _ (PProd _ _))) (fuel + 1)
         (fun t h => ⟨wmNatLit._f t h, ⟨wmRunLoop._f t h, ⟨wmFinishStuck._f t h, wmIota._f t h⟩⟩⟩)).1 st headExpr nArgs := by
     delta wmNatLit; rfl
-  exact h0.trans (congrFun (congrFun (congrFun hstep st) headExpr) nArgs)
+  rw [h0, congrFun (congrFun (congrFun hstep st) headExpr) nArgs]
+  delta wmNatLit._f
+  refine ite_branch_eq (fun _ => rfl) (fun _ => ?_)
+  refine ite_branch_eq (fun _ => ?_) (fun _ => ?_)
+  · refine ite_branch_eq (fun _ => rfl) (fun _ => ?_)
+    refine congrArg (fun p1 : WmState × ExprId =>
+      let st1 := p1.1
+      let w0 := p1.2
+      if (w0 == notFound32) = true then (st1, notFound32)
+      else
+        match wmRawNatLit? st1.arena w0 with
+        | some n =>
+          let st2 := st1.noteReadLim (st1.arena.env.consts.declLimitAt cidNatSucc + (1 : UInt32))
+          let (a1, res) := st2.arena.mkNatLit (n + 1) st2.curEpoch
+          if isSentinel32 res = true then ({ st2 with arena := a1 }, fallbackSentinel32)
+          else ({ st2 with arena := a1, wm := st2.wm.setArgSp (st2.wm.argSp - (1 : UInt32)) }, res)
+        | none => (st1, notFound32)) ?_
+    unfold wmNatArgEval
+    cases wmRawNatLit? st.arena (st.wm.argAt (st.wm.argSp - 1)) with
+    | some _ => rfl
+    | none => rfl
+  · refine ite_branch_eq (fun _ => rfl) (fun _ => ?_)
+    refine ite_branch_eq (fun _ => rfl) (fun _ => ?_)
+    refine ite_branch_eq (fun _ => ?_) (fun _ => ?_)
+    · refine ite_branch_eq (fun _ => rfl) (fun _ => ?_)
+      refine congrArg (fun p1 : WmState × ExprId =>
+        let st1 := p1.1
+        let w0 := p1.2
+        if (w0 == notFound32) = true then (st1, notFound32)
+        else
+          match wmRawNatLit? st1.arena w0 with
+          | some n =>
+            let st2 := st1.noteReadLim (st1.arena.env.consts.declLimitAt (st.arena.exprArg0 headExpr) + (1 : UInt32))
+            let (st3, res) := wmNatOpEval st2 (st.arena.exprArg0 headExpr) n 0
+            if (res == notFound32 || isSentinel32 res) = true then (st3, res)
+            else ({ st3 with wm := st3.wm.setArgSp (st3.wm.argSp - (1 : UInt32)) }, res)
+          | none => (st1, notFound32)) ?_
+      unfold wmNatArgEval
+      cases wmRawNatLit? st.arena (st.wm.argAt (st.wm.argSp - 1)) with
+      | some _ => rfl
+      | none => rfl
+    · refine ite_branch_eq (fun _ => ?_) (fun _ => rfl)
+      refine ite_branch_eq (fun _ => rfl) (fun _ => ?_)
+      have hp1 :
+          (match wmRawNatLit? st.arena (st.wm.argAt (st.wm.argSp - 1)) with
+          | some _ => (st, st.wm.argAt (st.wm.argSp - 1))
+          | none =>
+            let wHit := st.rawWhnfC.getHit (st.wm.argAt (st.wm.argSp - 1)) st.curEpoch st.taskLimit st.taskCaps
+            if wHit.isHit then (st.noteReadLim wHit.reqLim, wHit.val)
+            else
+              let savedLim := st.maxReadLim
+              let (stR, r0) := wmRunLoop fuel true true { st with maxReadLim := (0 : UInt32) } (st.wm.argAt (st.wm.argSp - 1)) st.wm.argSp st.wm.projSp
+              wmNatRunFinish stR (st.wm.argAt (st.wm.argSp - 1)) r0 st.wm.argSp st.wm.projSp savedLim) =
+          wmNatArgEval fuel st (st.wm.argAt (st.wm.argSp - 1)) st.wm.argSp st.wm.projSp := by
+        unfold wmNatArgEval
+        cases wmRawNatLit? st.arena (st.wm.argAt (st.wm.argSp - 1)) with
+        | some _ => rfl
+        | none => rfl
+      have hStep1 : ∀ (p1 : WmState × ExprId),
+          (let st1 := p1.1
+          let w0 := p1.2
+          if (w0 == notFound32) = true then (st1, notFound32)
+          else
+            match wmRawNatLit? st1.arena w0 with
+            | some n1 =>
+              let p2 :=
+                match wmRawNatLit? st1.arena (st.wm.argAt (st.wm.argSp - 2)) with
+                | some _ => (st1, st.wm.argAt (st.wm.argSp - 2))
+                | none =>
+                  let wHit := st1.rawWhnfC.getHit (st.wm.argAt (st.wm.argSp - 2)) st1.curEpoch st1.taskLimit st1.taskCaps
+                  if wHit.isHit then (st1.noteReadLim wHit.reqLim, wHit.val)
+                  else
+                    let savedLim := st1.maxReadLim
+                    let (stR, r1) := wmRunLoop fuel true true { st1 with maxReadLim := (0 : UInt32) } (st.wm.argAt (st.wm.argSp - 2)) st.wm.argSp st.wm.projSp
+                    wmNatRunFinish stR (st.wm.argAt (st.wm.argSp - 2)) r1 st.wm.argSp st.wm.projSp savedLim
+              let st2 := p2.1
+              let w1 := p2.2
+              if (w1 == notFound32) = true then (st2, notFound32)
+              else
+                match wmRawNatLit? st2.arena w1 with
+                | some n2 =>
+                  let st3 := st2.noteReadLim (st2.arena.env.consts.declLimitAt (st.arena.exprArg0 headExpr) + (1 : UInt32))
+                  let (st4, res) := wmNatOpEval st3 (st.arena.exprArg0 headExpr) n1 n2
+                  if (res == notFound32 || isSentinel32 res) = true then (st4, res)
+                  else ({ st4 with wm := st4.wm.setArgSp (st4.wm.argSp - (2 : UInt32)) }, res)
+                | none => (st2, notFound32)
+            | none => (st1, notFound32)) =
+          (let st1 := p1.1
+          let w0 := p1.2
+          if (w0 == notFound32) = true then (st1, notFound32)
+          else
+            match wmRawNatLit? st1.arena w0 with
+            | some n1 =>
+              let p2 := wmNatArgEval fuel st1 (st.wm.argAt (st.wm.argSp - 2)) st.wm.argSp st.wm.projSp
+              let st2 := p2.1
+              let w1 := p2.2
+              if (w1 == notFound32) = true then (st2, notFound32)
+              else
+                match wmRawNatLit? st2.arena w1 with
+                | some n2 =>
+                  let st3 := st2.noteReadLim (st2.arena.env.consts.declLimitAt (st.arena.exprArg0 headExpr) + (1 : UInt32))
+                  let (st4, res) := wmNatOpEval st3 (st.arena.exprArg0 headExpr) n1 n2
+                  if (res == notFound32 || isSentinel32 res) = true then (st4, res)
+                  else ({ st4 with wm := st4.wm.setArgSp (st4.wm.argSp - (2 : UInt32)) }, res)
+                | none => (st2, notFound32)
+            | none => (st1, notFound32)) := by
+        intro p1
+        refine ite_branch_eq (fun _ => rfl) (fun _ => ?_)
+        cases wmRawNatLit? p1.1.arena p1.2 with
+        | none => rfl
+        | some n1 =>
+          refine congrArg (fun p2 : WmState × ExprId =>
+            let st2 := p2.1
+            let w1 := p2.2
+            if (w1 == notFound32) = true then (st2, notFound32)
+            else
+              match wmRawNatLit? st2.arena w1 with
+              | some n2 =>
+                let st3 := st2.noteReadLim (st2.arena.env.consts.declLimitAt (st.arena.exprArg0 headExpr) + (1 : UInt32))
+                let (st4, res) := wmNatOpEval st3 (st.arena.exprArg0 headExpr) n1 n2
+                if (res == notFound32 || isSentinel32 res) = true then (st4, res)
+                else ({ st4 with wm := st4.wm.setArgSp (st4.wm.argSp - (2 : UInt32)) }, res)
+              | none => (st2, notFound32)) ?_
+          unfold wmNatArgEval
+          cases wmRawNatLit? p1.1.arena (st.wm.argAt (st.wm.argSp - 2)) with
+          | some _ => rfl
+          | none => rfl
+      refine Eq.trans ?_ (hStep1 (wmNatArgEval fuel st (st.wm.argAt (st.wm.argSp - 1)) st.wm.argSp st.wm.projSp))
+      refine congrArg (fun p1 : WmState × ExprId =>
+        let st1 := p1.1
+        let w0 := p1.2
+        if (w0 == notFound32) = true then (st1, notFound32)
+        else
+          match wmRawNatLit? st1.arena w0 with
+          | some n1 =>
+            let p2 :=
+              match wmRawNatLit? st1.arena (st.wm.argAt (st.wm.argSp - 2)) with
+              | some _ => (st1, st.wm.argAt (st.wm.argSp - 2))
+              | none =>
+                let wHit := st1.rawWhnfC.getHit (st.wm.argAt (st.wm.argSp - 2)) st1.curEpoch st1.taskLimit st1.taskCaps
+                if wHit.isHit then (st1.noteReadLim wHit.reqLim, wHit.val)
+                else
+                  let savedLim := st1.maxReadLim
+                  let (stR, r1) := wmRunLoop fuel true true { st1 with maxReadLim := (0 : UInt32) } (st.wm.argAt (st.wm.argSp - 2)) st.wm.argSp st.wm.projSp
+                  wmNatRunFinish stR (st.wm.argAt (st.wm.argSp - 2)) r1 st.wm.argSp st.wm.projSp savedLim
+            let st2 := p2.1
+            let w1 := p2.2
+            if (w1 == notFound32) = true then (st2, notFound32)
+            else
+              match wmRawNatLit? st2.arena w1 with
+              | some n2 =>
+                let st3 := st2.noteReadLim (st2.arena.env.consts.declLimitAt (st.arena.exprArg0 headExpr) + (1 : UInt32))
+                let (st4, res) := wmNatOpEval st3 (st.arena.exprArg0 headExpr) n1 n2
+                if (res == notFound32 || isSentinel32 res) = true then (st4, res)
+                else ({ st4 with wm := st4.wm.setArgSp (st4.wm.argSp - (2 : UInt32)) }, res)
+              | none => (st2, notFound32)
+          | none => (st1, notFound32)) ?_
+      exact hp1
 
 private theorem wmIota_succ (fuel : Nat) (st : WmState) (recHead : ExprId)
     (nArgs outerArgBase outerProjBase : UInt32) :
@@ -416,10 +642,20 @@ private theorem wmIota_succ (fuel : Nat) (st : WmState) (recHead : ExprId)
                   (hi16 (st.arena.env.consts.aux0At (st.arena.exprArg0 recHead)) + (1 : UInt32))
                   (cmetaNumLvls (st.arena.env.consts.meta0At (st.arena.exprArg0 recHead)))
                   (st0.wm.argSp - (1 : UInt32)) outerArgBase outerProjBase
+              | .fallback =>
+                ({ st1 with
+                   wm := (st1.wm.setArgSp st0.wm.argSp).setProjSp st0.wm.projSp
+                   maxReadLim := u32Max savedLim st1.maxReadLim }, .fallback)
               | _ =>
                 ({ st1 with
                    wm := (st1.wm.setArgSp st0.wm.argSp).setProjSp st0.wm.projSp
-                   maxReadLim := u32Max savedLim st1.maxReadLim }, .fallback) := by
+                   maxReadLim := u32Max savedLim st1.maxReadLim },
+                 .needIotaMajorWhnf recHead majorRaw (st.arena.exprArg0 recHead)
+                   (hi16 (st.arena.env.consts.aux0At (st.arena.exprArg0 recHead)))
+                   (lo16 (st.arena.env.consts.aux0At (st.arena.exprArg0 recHead)))
+                   (hi16 (st.arena.env.consts.aux0At (st.arena.exprArg0 recHead)) + (1 : UInt32))
+                   (cmetaNumLvls (st.arena.env.consts.meta0At (st.arena.exprArg0 recHead)))
+                   (st0.wm.argSp - (1 : UInt32)) outerArgBase outerProjBase) := by
   obtain ⟨rest, h⟩ := brec_succ_4_step wmNatLit._f wmRunLoop._f wmFinishStuck._f wmIota._f fuel
   have h1 : (Nat.brecOn (motive := fun _ => PProd _ (PProd _ (PProd _ _))) fuel
       (fun t h => ⟨wmNatLit._f t h, ⟨wmRunLoop._f t h, ⟨wmFinishStuck._f t h, wmIota._f t h⟩⟩⟩)).1 = wmNatLit fuel := by
@@ -632,6 +868,124 @@ private theorem natOpResult_noFVar {n : Key .anon} {a b : Nat} {e : Expr .anon}
   rw [h] at hm
   exact Option.some.inj hm
 
+private theorem wmNatArgReduce_sound {envAt : UInt32 → Env .anon} {fuel : Nat}
+    (ihRun : ∀ (doDelta allowZeta : Bool) (st : WmState) (cur : ExprId) (argBase projBase rootArgBase : UInt32)
+      (Cur : Expr .anon) (args : List (Expr .anon)) (ctx : Expr .anon → Expr .anon),
+      WmFullStateInv envAt st → ExprDenotes st.arena cur Cur →
+      ArgStackDenotes st.arena st.wm argBase st.wm.argSp args →
+      ProjStackDenotes st.arena st.wm projBase rootArgBase st.wm.projSp argBase ctx →
+      WmStepPost envAt st rootArgBase projBase (ctx (Expr.mkAppN Cur args))
+        (wmRunLoop fuel doDelta allowZeta st cur argBase projBase))
+    {st : WmState} {arg aSp0 pSp0 : UInt32} {Arg : Expr .anon}
+    (hst : WmFullStateInv envAt st) (harg : ExprDenotes st.arena arg Arg)
+    (haSp0 : st.wm.argSp = aSp0) (hpSp0 : st.wm.projSp = pSp0) :
+    let res : WmState × ExprId := wmNatArgEval fuel st arg aSp0 pSp0
+    ArenaExt st.arena res.1.arena ∧
+    WmFullStateInv envAt res.1 ∧
+    res.1.curEpoch = st.curEpoch ∧
+    res.1.taskLimit = st.taskLimit ∧
+    res.1.taskCaps = st.taskCaps ∧
+    st.maxReadLim.toNat ≤ res.1.maxReadLim.toNat ∧
+    res.1.wm.argCap = st.wm.argCap ∧
+    res.1.wm.projCap = st.wm.projCap ∧
+    res.1.wm.argSp = aSp0 ∧
+    res.1.wm.projSp = pSp0 ∧
+    (∀ idx : UInt32, idx.toNat < aSp0.toNat → res.1.wm.argAt idx = st.wm.argAt idx) ∧
+    (∀ idx : Nat, idx < pSp0.toNat →
+      res.1.wm.projStruct.getD idx 0 = st.wm.projStruct.getD idx 0 ∧
+      res.1.wm.projField.getD idx 0 = st.wm.projField.getD idx 0 ∧
+      res.1.wm.projArgMark.getD idx 0 = st.wm.projArgMark.getD idx 0) ∧
+    (res.2 ≠ notFound32 →
+      ∃ W, ExprDenotes res.1.arena res.2 W ∧
+        (∀ (lim caps : UInt32) (d : Nat),
+          res.1.maxReadLim.toNat ≤ lim.toNat → capsCompatible st.taskCaps caps = true →
+          CapsSound st.arena.env envAt lim caps →
+          KhmRedLE (envAt lim) d Arg W)) := by
+  subst haSp0; subst hpSp0
+  unfold wmNatArgEval
+  cases hraw : wmRawNatLit? st.arena arg with
+  | some _ =>
+    exact ⟨ArenaExt.refl _, hst, rfl, rfl, rfl, Nat.le_refl _, rfl, rfl, rfl, rfl,
+           fun _ _ => rfl, fun _ _ => ⟨rfl, rfl, rfl⟩,
+           fun _ => ⟨Arg, harg, fun _ _ _ _ _ _ => KhmRedLE.refl _⟩⟩
+  | none =>
+    dsimp only
+    cases hhit : (st.rawWhnfC.getHit arg st.curEpoch st.taskLimit st.taskCaps).isHit with
+    | true =>
+      simp only [↓reduceIte]
+      have hgh := EpochMap32.getHit_sound hst.rawWhnfCache arg st.taskLimit st.taskCaps hhit
+      obtain ⟨hreqLe, _, hcomp0, E0, W, hE0, hWD, _, hWRed⟩ := hgh
+      have hEeq : E0 = Arg := hE0.det harg
+      rw [hEeq] at hWRed
+      have hnr := noteReadLim_spec hst hreqLe
+      obtain ⟨ha1, hwm1, _, hep1, htl1, htc1, hmr1, hreqRead, hst1⟩ := hnr
+      exact ⟨ha1 ▸ ArenaExt.refl _, hst1, hep1, htl1, htc1, hmr1,
+             congrArg WmArea.argCap hwm1, congrArg WmArea.projCap hwm1,
+             congrArg WmArea.argSp hwm1, congrArg WmArea.projSp hwm1,
+             fun _ _ => by rw [hwm1], fun _ _ => by rw [hwm1]; exact ⟨rfl, rfl, rfl⟩,
+             fun _ => ⟨W, ha1 ▸ hWD, fun lim caps d hlim hcomp hcs =>
+               hWRed lim caps d (Nat.le_trans hreqRead hlim) (capsCompatible_trans hcomp0 hcomp) hcs⟩⟩
+    | false =>
+      simp only [Bool.false_eq_true, ↓reduceIte]
+      have hstz : WmFullStateInv envAt { st with maxReadLim := (0 : UInt32) } :=
+        ⟨hst.arenaInv, hst.wmWF, hst.rawWhnfCache, hst.deltaCache, hst.instCache,
+         hst.lvlCache, hst.envSim, hst.capsSound, Nat.zero_le _⟩
+      have hrun := ihRun true true { st with maxReadLim := (0 : UInt32) } arg
+        st.wm.argSp st.wm.projSp st.wm.argSp Arg [] id hstz harg
+        (ArgStackDenotes.nil (Nat.le_refl _))
+        (ProjStackDenotes.nil (Nat.le_refl _) (Nat.le_refl _))
+      rcases hr0 : wmRunLoop fuel true true { st with maxReadLim := (0 : UInt32) } arg st.wm.argSp st.wm.projSp with ⟨stR, r0⟩
+      rw [hr0] at hrun; dsimp only [Prod.fst, Prod.snd]
+      obtain ⟨hextR, hstR, hepR, htlR, htcR, _, haCR, hpCR, haKR, hpKR, hsr0⟩ := hrun
+      have hmaxLe : (u32Max st.maxReadLim stR.maxReadLim).toNat ≤ stR.taskLimit.toNat := by
+        unfold u32Max; split
+        · exact hstR.readLimLe
+        · rw [htlR]; exact hst.readLimLe
+      have hwmRWF : ((stR.wm.setArgSp st.wm.argSp).setProjSp st.wm.projSp).WellFormed :=
+        WmArea.setProjSp_wf (WmArea.setArgSp_wf hstR.wmWF (by rw [haCR]; exact hst.wmWF.1))
+          (by change st.wm.projSp.toNat ≤ stR.wm.projCap.toNat; rw [hpCR]; exact hst.wmWF.2.2.2.2.1)
+      have hfail : ArenaExt st.arena stR.arena ∧
+          WmFullStateInv envAt { stR with wm := (stR.wm.setArgSp st.wm.argSp).setProjSp st.wm.projSp, maxReadLim := u32Max st.maxReadLim stR.maxReadLim } ∧
+          stR.curEpoch = st.curEpoch ∧ stR.taskLimit = st.taskLimit ∧ stR.taskCaps = st.taskCaps ∧
+          st.maxReadLim.toNat ≤ (u32Max st.maxReadLim stR.maxReadLim).toNat ∧
+          stR.wm.argCap = st.wm.argCap ∧ stR.wm.projCap = st.wm.projCap ∧
+          st.wm.argSp = st.wm.argSp ∧ st.wm.projSp = st.wm.projSp ∧
+          (∀ idx : UInt32, idx.toNat < st.wm.argSp.toNat → stR.wm.argAt idx = st.wm.argAt idx) ∧
+          (∀ idx : Nat, idx < st.wm.projSp.toNat →
+            stR.wm.projStruct.getD idx 0 = st.wm.projStruct.getD idx 0 ∧
+            stR.wm.projField.getD idx 0 = st.wm.projField.getD idx 0 ∧
+            stR.wm.projArgMark.getD idx 0 = st.wm.projArgMark.getD idx 0) ∧
+          (notFound32 ≠ notFound32 →
+            ∃ W, ExprDenotes stR.arena notFound32 W ∧
+              (∀ (lim caps : UInt32) (d : Nat),
+                (u32Max st.maxReadLim stR.maxReadLim).toNat ≤ lim.toNat → capsCompatible st.taskCaps caps = true →
+                CapsSound st.arena.env envAt lim caps → KhmRedLE (envAt lim) d Arg W)) :=
+        ⟨hextR, ⟨hstR.arenaInv, hwmRWF, hstR.rawWhnfCache, hstR.deltaCache, hstR.instCache,
+                 hstR.lvlCache, hstR.envSim, hstR.capsSound, hmaxLe⟩,
+         hepR, htlR, htcR, u32Max_le_left _ _, haCR, hpCR, rfl, rfl, haKR, hpKR, fun h => absurd rfl h⟩
+      dsimp only [wmNatRunFinish]
+      cases r0 with
+      | needBeta _ _ _ _ _ | needProjCert _ _ _ _ _ _ | needIotaCert _ _ _ _ _ _ _ _ _ _ _ _ _ _ | needIotaMajorWhnf _ _ _ _ _ _ _ _ _ _ | fallback =>
+        exact hfail
+      | done w0 =>
+        dsimp only
+        obtain ⟨haSpR, hpSpR, W0, hW0D, hW0Ord, hW0Red⟩ := hsr0
+        have hrwc1 : (stR.rawWhnfC.insert arg w0 stR.maxReadLim stR.taskCaps stR.curEpoch).Inv
+            (WmWhnfCacheEntry envAt stR.arena) stR.curEpoch :=
+          EpochMap32.insert_inv hstR.rawWhnfCache
+            ⟨Arg, W0, harg.mono hextR, hW0D, hW0Ord,
+             fun lim caps d hlim hcomp hcsLim =>
+               hW0Red lim caps d hlim (htcR ▸ hcomp) (hextR.env_eq_get ▸ hcsLim)⟩
+        have hstC : WmFullStateInv envAt
+            { stR with rawWhnfC := stR.rawWhnfC.insert arg w0 stR.maxReadLim stR.taskCaps stR.curEpoch,
+                       maxReadLim := u32Max st.maxReadLim stR.maxReadLim } :=
+          ⟨hstR.arenaInv, hstR.wmWF, hrwc1, hstR.deltaCache, hstR.instCache,
+           hstR.lvlCache, hstR.envSim, hstR.capsSound, hmaxLe⟩
+        exact ⟨hextR, hstC, hepR, htlR, htcR, u32Max_le_left _ _, haCR, hpCR,
+               haSpR, hpSpR, haKR, hpKR,
+               fun _ => ⟨W0, hW0D, fun lim caps d hlim hcomp hcs =>
+                 hW0Red lim caps d (Nat.le_trans (u32Max_le_right _ _) hlim) hcomp hcs⟩⟩
+
 private theorem wmNatLit_step {envAt : UInt32 → Env .anon} {fuel : Nat}
     (ihRun : ∀ (doDelta allowZeta : Bool) (st : WmState) (cur : ExprId) (argBase projBase rootArgBase : UInt32)
       (Cur : Expr .anon) (args : List (Expr .anon)) (ctx : Expr .anon → Expr .anon),
@@ -681,94 +1035,83 @@ private theorem wmNatLit_step {envAt : UInt32 → Env .anon} {fuel : Nat}
         apply u32_eq_of_toNat_eq; rw [u32_sub_toNat (by show (0 : UInt32).toNat ≤ _; exact Nat.zero_le _)]; simp
       rwa [hsub0] at h0
     refine ite_elim (fun _ => hmiss) (fun _ => ?_)
-    have hrun := ihRun true true st (st.wm.argAt (st.wm.argSp - (1 : UInt32)))
-      st.wm.argSp st.wm.projSp st.wm.argSp args[0] [] id hst harg0D
-      (ArgStackDenotes.nil (Nat.le_refl _)) (ProjStackDenotes.nil (Nat.le_refl _) (Nat.le_refl _))
-    rcases hr0 : wmRunLoop fuel true true st (st.wm.argAt (st.wm.argSp - (1 : UInt32)))
-        st.wm.argSp st.wm.projSp with ⟨st1, r0⟩
-    rw [hr0] at hrun; rw [prod_casesOn_mk]
-    obtain ⟨hext1, hst1, hep1, htl1, htc1, hmr1, haC1, hpC1, haK1, hpK1, hsr0⟩ := hrun
-    have hwmR1WF : ((st1.wm.setArgSp st.wm.argSp).setProjSp st.wm.projSp).WellFormed :=
-      WmArea.setProjSp_wf (WmArea.setArgSp_wf hst1.wmWF (by rw [haC1]; exact hst.wmWF.1))
-        (by change st.wm.projSp.toNat ≤ st1.wm.projCap.toNat; rw [hpC1]; exact hst.wmWF.2.2.2.2.1)
-    have hmissR : WmNatLitPost envAt st argBase Head args
-        ({ st1 with wm := (st1.wm.setArgSp st.wm.argSp).setProjSp st.wm.projSp }, notFound32) :=
-      ⟨hext1, hst1.withWm hwmR1WF, hep1, htl1, htc1, hmr1, haC1, hpC1, rfl, hpK1,
-       by rw [prop_ite_true rfl]; exact ⟨rfl, haK1⟩⟩
-    cases r0 with
-    | needBeta _ _ _ _ _ | needProjCert _ _ _ _ _ _ | needIotaCert _ _ _ _ _ _ _ _ _ _ _ _ _ _ | fallback =>
-      exact hmissR
-    | done w0 =>
+    have hred0 := wmNatArgReduce_sound ihRun hst harg0D rfl rfl
+    rcases hr0 : wmNatArgEval fuel st (st.wm.argAt (st.wm.argSp - (1 : UInt32))) st.wm.argSp st.wm.projSp with ⟨st1, w0⟩
+    rw [hr0] at hred0; dsimp only [Prod.fst, Prod.snd]
+    obtain ⟨hext1, hst1, hep1, htl1, htc1, hmr1, haC1, hpC1, haSp1, hpSp1, haK1, hpK1, hW0Ok⟩ := hred0
+    refine ite_elim (fun _ =>
+      ⟨hext1, hst1, hep1, htl1, htc1, hmr1, haC1, hpC1, hpSp1, hpK1,
+       by rw [prop_ite_true rfl]; exact ⟨haSp1, haK1⟩⟩) (fun hne0 => ?_)
+    have hne0' : w0 ≠ notFound32 := fun h => Bool.noConfusion (((beqU32_eq_true _ _).mpr h).symm.trans hne0)
+    obtain ⟨W0, hW0D, hW0Red⟩ := hW0Ok hne0'
+    cases hraw : wmRawNatLit? st1.arena w0 with
+    | none =>
       dsimp only
-      obtain ⟨haSp1, hpSp1, W0, hW0D, _, hW0Red⟩ := hsr0
-      cases hraw : wmRawNatLit? st1.arena w0 with
-      | none =>
-        dsimp only
-        exact ⟨hext1, hst1, hep1, htl1, htc1, hmr1, haC1, hpC1, hpSp1, hpK1,
-               by rw [prop_ite_true rfl]; exact ⟨haSp1, haK1⟩⟩
-      | some n =>
-        dsimp only
-        have hvisSucc := (hst.capsSound.natLit hcapNat).2
-        have hnr := noteReadLim_spec (lim := st1.arena.env.consts.declLimitAt cidNatSucc + (1 : UInt32))
-          hst1 (by rw [htl1, hext1.env_eq_get]; exact (declLimit_succ_le_of_visible hvisSucc).2)
-        generalize hst2Eq : st1.noteReadLim (st1.arena.env.consts.declLimitAt cidNatSucc + (1 : UInt32)) = st2
-        rw [hst2Eq] at hnr
-        obtain ⟨ha2, hwm2, _, hep2, htl2, htc2, hmr2, _, hst2⟩ := hnr
-        have hml := mkNatLit_spec st2.arena (n + 1) st2.curEpoch hst2.arenaInv
-        rcases hrm : st2.arena.mkNatLit (n + 1) st2.curEpoch with ⟨a1, res⟩
-        rw [hrm] at hml; dsimp only at hml
-        obtain ⟨hext2, hi1, hresD⟩ := hml
-        have hsp2 : st2.wm.argSp = st.wm.argSp := (congrArg WmArea.argSp hwm2).trans haSp1
-        have hsub1 : (st2.wm.argSp - (1 : UInt32)).toNat = st.wm.argSp.toNat - 1 := by
-          rw [hsp2, u32_sub_toNat (by show 1 ≤ st.wm.argSp.toNat; have := hargs.1; have := hargs.2.2.1; omega)]; rfl
-        have hwmPopWF : (st2.wm.setArgSp (st2.wm.argSp - (1 : UInt32))).WellFormed :=
-          WmArea.setArgSp_wf hst2.wmWF (by rw [hsub1]; have := hst2.wmWF.1; rw [hsp2] at this; omega)
-        have hkeepPop : ∀ idx : UInt32, idx.toNat < (st2.wm.argSp - (1 : UInt32)).toNat →
-            st2.wm.argAt idx = st.wm.argAt idx := by
-          intro idx hidx; rw [hwm2]; exact haK1 idx (by omega)
-        refine ite_elim (fun _ => ?_) (fun hs => ?_)
-        · refine ⟨(hext1.trans (ha2 ▸ ArenaExt.refl _)).trans hext2,
-                  hst2.withArena hext2 hi1,
-                  hep2.trans hep1, htl2.trans htl1, htc2.trans htc1, Nat.le_trans hmr1 hmr2,
-                  (congrArg WmArea.argCap hwm2).trans haC1, (congrArg WmArea.projCap hwm2).trans hpC1,
-                  (congrArg WmArea.projSp hwm2).trans hpSp1,
-                  fun idx hidx => by rw [hwm2]; exact hpK1 idx hidx, ?_⟩
-          rw [prop_ite_false (by decide), prop_ite_true isSentinel32_fallback]
-          intro idx hidx; rw [hwm2]; exact haK1 idx (by have := hargs.1; omega)
-        · have hneNF : res ≠ notFound32 := fun h0 => by
-            rw [h0, show isSentinel32 notFound32 = true by decide] at hs; exact Bool.noConfusion hs
-          have hsplit := argStack_split_top (n := 1)
-            ((hargs.mono ((hext1.trans (ha2 ▸ ArenaExt.refl _)).trans hext2)).agree
-              (by rw [hsp2]; exact Nat.le_refl _) (fun idx hidx => by rw [hwm2]; exact haK1 idx hidx))
-            hge1
-          have hremD : ArgStackDenotes a1 (st2.wm.setArgSp (st2.wm.argSp - (1 : UInt32)))
-              argBase (st2.wm.argSp - (1 : UInt32)) (args.drop 1) := by
-            have h0 := hsplit.2.2.2.agree (wm' := st2.wm.setArgSp (st2.wm.argSp - (1 : UInt32)))
-              (by change (st.wm.argSp - (1 : UInt32)).toNat ≤ (st2.wm.argSp - (1 : UInt32)).toNat; rw [hsp2]; exact Nat.le_refl _)
-              (fun _ _ => rfl)
-            rwa [← hsp2] at h0
-          refine ⟨(hext1.trans (ha2 ▸ ArenaExt.refl _)).trans hext2,
-                  hst2.withArenaWm hext2 hi1 hwmPopWF,
-                  hep2.trans hep1, htl2.trans htl1, htc2.trans htc1, Nat.le_trans hmr1 hmr2,
-                  (congrArg WmArea.argCap hwm2).trans haC1, (congrArg WmArea.projCap hwm2).trans hpC1,
-                  (congrArg WmArea.projSp hwm2).trans hpSp1,
-                  fun idx hidx => by rw [hwm2]; exact hpK1 idx hidx, ?_⟩
-          rw [prop_ite_false hneNF, prop_ite_false (by rw [hs]; decide)]
-          refine ⟨1, .lit (.natVal (n + 1)), hge1, hsub1,
-                  by change argBase.toNat ≤ (st2.wm.argSp - (1 : UInt32)).toNat; rw [hsub1]; have := hargs.1; have := hargs.2.2.1; omega,
-                  hkeepPop, hresD hs, hremD, fun _ => trivial, fun lim caps d hlim hcomp hcsLim => ?_⟩
-          obtain ⟨K, hKR, hKLE⟩ := hW0Red lim caps d (Nat.le_trans hmr2 hlim) hcomp hcsLim
-          have hrawW0 := wmRawNatLit?_sound (hext1.env_eq_get ▸ hst.envSim) hW0D hraw
-          have hrawK : rawNatLit? K = some n := (LevelEquivExpr.rawNatLit?_eq hKLE).trans hrawW0
-          have hnatSup := (hcsLim.natLit (capsCompatible_hasNat hcomp hcapNat)).1
-          have hStep : KhmRedLE (envAt lim) d (.app Head args[0]) (.lit (.natVal (n + 1))) := by
-            apply KhmRedLE.of_red
-            rw [hHeadEq, show st.arena.env.keyOfCid cid = natSuccName from
-              by rw [hcidEq, hst.envSim.pinnedRoles cidNatSucc .natSucc rfl]]
-            exact .natSucc hnatSup hKR hrawK
-          cases args with
-          | nil => simp at hge1
-          | cons a0 rest => exact hStep.mkAppN_fn rest
+      exact ⟨hext1, hst1, hep1, htl1, htc1, hmr1, haC1, hpC1, hpSp1, hpK1,
+             by rw [prop_ite_true rfl]; exact ⟨haSp1, haK1⟩⟩
+    | some n =>
+      dsimp only
+      have hvisSucc := (hst.capsSound.natLit hcapNat).2
+      have hnr := noteReadLim_spec (lim := st1.arena.env.consts.declLimitAt cidNatSucc + (1 : UInt32))
+        hst1 (by rw [htl1, hext1.env_eq_get]; exact (declLimit_succ_le_of_visible hvisSucc).2)
+      generalize hst2Eq : st1.noteReadLim (st1.arena.env.consts.declLimitAt cidNatSucc + (1 : UInt32)) = st2
+      rw [hst2Eq] at hnr
+      obtain ⟨ha2, hwm2, _, hep2, htl2, htc2, hmr2, _, hst2⟩ := hnr
+      have hml := mkNatLit_spec st2.arena (n + 1) st2.curEpoch hst2.arenaInv
+      rcases hrm : st2.arena.mkNatLit (n + 1) st2.curEpoch with ⟨a1, res⟩
+      rw [hrm] at hml; dsimp only at hml
+      obtain ⟨hext2, hi1, hresD⟩ := hml
+      have hsp2 : st2.wm.argSp = st.wm.argSp := (congrArg WmArea.argSp hwm2).trans haSp1
+      have hsub1 : (st2.wm.argSp - (1 : UInt32)).toNat = st.wm.argSp.toNat - 1 := by
+        rw [hsp2, u32_sub_toNat (by show 1 ≤ st.wm.argSp.toNat; have := hargs.1; have := hargs.2.2.1; omega)]; rfl
+      have hwmPopWF : (st2.wm.setArgSp (st2.wm.argSp - (1 : UInt32))).WellFormed :=
+        WmArea.setArgSp_wf hst2.wmWF (by rw [hsub1]; have := hst2.wmWF.1; rw [hsp2] at this; omega)
+      have hkeepPop : ∀ idx : UInt32, idx.toNat < (st2.wm.argSp - (1 : UInt32)).toNat →
+          st2.wm.argAt idx = st.wm.argAt idx := by
+        intro idx hidx; rw [hwm2]; exact haK1 idx (by omega)
+      refine ite_elim (fun _ => ?_) (fun hs => ?_)
+      · refine ⟨(hext1.trans (ha2 ▸ ArenaExt.refl _)).trans hext2,
+                hst2.withArena hext2 hi1,
+                hep2.trans hep1, htl2.trans htl1, htc2.trans htc1, Nat.le_trans hmr1 hmr2,
+                (congrArg WmArea.argCap hwm2).trans haC1, (congrArg WmArea.projCap hwm2).trans hpC1,
+                (congrArg WmArea.projSp hwm2).trans hpSp1,
+                fun idx hidx => by rw [hwm2]; exact hpK1 idx hidx, ?_⟩
+        rw [prop_ite_false (by decide), prop_ite_true isSentinel32_fallback]
+        intro idx hidx; rw [hwm2]; exact haK1 idx (by have := hargs.1; omega)
+      · have hneNF : res ≠ notFound32 := fun h0 => by
+          rw [h0, show isSentinel32 notFound32 = true by decide] at hs; exact Bool.noConfusion hs
+        have hsplit := argStack_split_top (n := 1)
+          ((hargs.mono ((hext1.trans (ha2 ▸ ArenaExt.refl _)).trans hext2)).agree
+            (by rw [hsp2]; exact Nat.le_refl _) (fun idx hidx => by rw [hwm2]; exact haK1 idx hidx))
+          hge1
+        have hremD : ArgStackDenotes a1 (st2.wm.setArgSp (st2.wm.argSp - (1 : UInt32)))
+            argBase (st2.wm.argSp - (1 : UInt32)) (args.drop 1) := by
+          have h0 := hsplit.2.2.2.agree (wm' := st2.wm.setArgSp (st2.wm.argSp - (1 : UInt32)))
+            (by change (st.wm.argSp - (1 : UInt32)).toNat ≤ (st2.wm.argSp - (1 : UInt32)).toNat; rw [hsp2]; exact Nat.le_refl _)
+            (fun _ _ => rfl)
+          rwa [← hsp2] at h0
+        refine ⟨(hext1.trans (ha2 ▸ ArenaExt.refl _)).trans hext2,
+                hst2.withArenaWm hext2 hi1 hwmPopWF,
+                hep2.trans hep1, htl2.trans htl1, htc2.trans htc1, Nat.le_trans hmr1 hmr2,
+                (congrArg WmArea.argCap hwm2).trans haC1, (congrArg WmArea.projCap hwm2).trans hpC1,
+                (congrArg WmArea.projSp hwm2).trans hpSp1,
+                fun idx hidx => by rw [hwm2]; exact hpK1 idx hidx, ?_⟩
+        rw [prop_ite_false hneNF, prop_ite_false (by rw [hs]; decide)]
+        refine ⟨1, .lit (.natVal (n + 1)), hge1, hsub1,
+                by change argBase.toNat ≤ (st2.wm.argSp - (1 : UInt32)).toNat; rw [hsub1]; have := hargs.1; have := hargs.2.2.1; omega,
+                hkeepPop, hresD hs, hremD, fun _ => trivial, fun lim caps d hlim hcomp hcsLim => ?_⟩
+        obtain ⟨K, hKR, hKLE⟩ := hW0Red lim caps d (Nat.le_trans hmr2 hlim) hcomp hcsLim
+        have hrawW0 := wmRawNatLit?_sound (hext1.env_eq_get ▸ hst.envSim) hW0D hraw
+        have hrawK : rawNatLit? K = some n := (LevelEquivExpr.rawNatLit?_eq hKLE).trans hrawW0
+        have hnatSup := (hcsLim.natLit (capsCompatible_hasNat hcomp hcapNat)).1
+        have hStep : KhmRedLE (envAt lim) d (.app Head args[0]) (.lit (.natVal (n + 1))) := by
+          apply KhmRedLE.of_red
+          rw [hHeadEq, show st.arena.env.keyOfCid cid = natSuccName from
+            by rw [hcidEq, hst.envSim.pinnedRoles cidNatSucc .natSucc rfl]]
+          exact .natSucc hnatSup hKR hrawK
+        cases args with
+        | nil => simp at hge1
+        | cons a0 rest => exact hStep.mkAppN_fn rest
   -- Branch 2: `Nat` ops (`Nat.pred` or binary)
   · refine ite_elim (fun _ => hmiss) (fun hopOk => ?_)
     have ⟨hopNe, hcapOp⟩ := Bool.or_eq_false_iff.mp hopOk
@@ -790,111 +1133,100 @@ private theorem wmNatLit_step {envAt : UInt32 → Env .anon} {fuel : Nat}
           apply u32_eq_of_toNat_eq; rw [u32_sub_toNat (by show (0 : UInt32).toNat ≤ _; exact Nat.zero_le _)]; simp
         rwa [hsub0] at h0
       refine ite_elim (fun _ => hmiss) (fun _ => ?_)
-      have hrun := ihRun true true st (st.wm.argAt (st.wm.argSp - (1 : UInt32)))
-        st.wm.argSp st.wm.projSp st.wm.argSp args[0] [] id hst harg0D
-        (ArgStackDenotes.nil (Nat.le_refl _)) (ProjStackDenotes.nil (Nat.le_refl _) (Nat.le_refl _))
-      rcases hr0 : wmRunLoop fuel true true st (st.wm.argAt (st.wm.argSp - (1 : UInt32)))
-          st.wm.argSp st.wm.projSp with ⟨st1, r0⟩
-      rw [hr0] at hrun; rw [prod_casesOn_mk]
-      obtain ⟨hext1, hst1, hep1, htl1, htc1, hmr1, haC1, hpC1, haK1, hpK1, hsr0⟩ := hrun
-      have hwmR1WF : ((st1.wm.setArgSp st.wm.argSp).setProjSp st.wm.projSp).WellFormed :=
-        WmArea.setProjSp_wf (WmArea.setArgSp_wf hst1.wmWF (by rw [haC1]; exact hst.wmWF.1))
-          (by change st.wm.projSp.toNat ≤ st1.wm.projCap.toNat; rw [hpC1]; exact hst.wmWF.2.2.2.2.1)
-      have hmissR : WmNatLitPost envAt st argBase Head args
-          ({ st1 with wm := (st1.wm.setArgSp st.wm.argSp).setProjSp st.wm.projSp }, notFound32) :=
-        ⟨hext1, hst1.withWm hwmR1WF, hep1, htl1, htc1, hmr1, haC1, hpC1, rfl, hpK1,
-         by rw [prop_ite_true rfl]; exact ⟨rfl, haK1⟩⟩
-      cases r0 with
-      | needBeta _ _ _ _ _ | needProjCert _ _ _ _ _ _ | needIotaCert _ _ _ _ _ _ _ _ _ _ _ _ _ _ | fallback =>
-        exact hmissR
-      | done w0 =>
+      have hred0 := wmNatArgReduce_sound ihRun hst harg0D rfl rfl
+      rcases hr0 : wmNatArgEval fuel st (st.wm.argAt (st.wm.argSp - (1 : UInt32))) st.wm.argSp st.wm.projSp with ⟨st1, w0⟩
+      rw [hr0] at hred0; dsimp only [Prod.fst, Prod.snd]
+      obtain ⟨hext1, hst1, hep1, htl1, htc1, hmr1, haC1, hpC1, haSp1, hpSp1, haK1, hpK1, hW0Ok⟩ := hred0
+      refine ite_elim (fun _ =>
+        ⟨hext1, hst1, hep1, htl1, htc1, hmr1, haC1, hpC1, hpSp1, hpK1,
+         by rw [prop_ite_true rfl]; exact ⟨haSp1, haK1⟩⟩) (fun hne0 => ?_)
+      have hne0' : w0 ≠ notFound32 := fun h => Bool.noConfusion (((beqU32_eq_true _ _).mpr h).symm.trans hne0)
+      obtain ⟨W0, hW0D, hW0Red⟩ := hW0Ok hne0'
+      cases hraw : wmRawNatLit? st1.arena w0 with
+      | none =>
         dsimp only
-        obtain ⟨haSp1, hpSp1, W0, hW0D, _, hW0Red⟩ := hsr0
-        cases hraw : wmRawNatLit? st1.arena w0 with
-        | none =>
-          dsimp only
-          exact ⟨hext1, hst1, hep1, htl1, htc1, hmr1, haC1, hpC1, hpSp1, hpK1,
-                 by rw [prop_ite_true rfl]; exact ⟨haSp1, haK1⟩⟩
-        | some n =>
-          dsimp only
-          have hlimOp := declLimit_succ_le_of_visible hvisOp
-          have hnr := noteReadLim_spec (lim := st1.arena.env.consts.declLimitAt cid + (1 : UInt32))
-            hst1 (by rw [htl1, hext1.env_eq_get]; exact hlimOp.2)
-          generalize hst2Eq : st1.noteReadLim (st1.arena.env.consts.declLimitAt cid + (1 : UInt32)) = st2
-          rw [hst2Eq] at hnr
-          obtain ⟨ha2, hwm2, _, hep2, htl2, htc2, hmr2, hOpRead, hst2⟩ := hnr
-          have hev := wmNatOpEval_sound cid n 0 hst2
-          rcases hre : wmNatOpEval st2 cid n 0 with ⟨st3, res⟩
-          rw [hre] at hev
-          obtain ⟨hext3, hst3, hwm3, hep3, htl3, htc3, hmr3, hresOk⟩ := hev
-          have hext03 : ArenaExt st.arena st3.arena := (hext1.trans (ha2 ▸ ArenaExt.refl _)).trans hext3
-          have hsp3 : st3.wm.argSp = st.wm.argSp := (congrArg WmArea.argSp (hwm3.trans hwm2)).trans haSp1
-          have haC3 : st3.wm.argCap = st.wm.argCap := (congrArg WmArea.argCap (hwm3.trans hwm2)).trans haC1
-          have hpC3 : st3.wm.projCap = st.wm.projCap := (congrArg WmArea.projCap (hwm3.trans hwm2)).trans hpC1
-          have hpSp3 : st3.wm.projSp = st.wm.projSp := (congrArg WmArea.projSp (hwm3.trans hwm2)).trans hpSp1
-          have haK3 : ∀ idx : UInt32, idx.toNat < st.wm.argSp.toNat → st3.wm.argAt idx = st.wm.argAt idx := by
-            intro idx hidx; rw [hwm3, hwm2]; exact haK1 idx hidx
-          have hpK3 : ∀ idx : Nat, idx < st.wm.projSp.toNat →
-              st3.wm.projStruct.getD idx 0 = st.wm.projStruct.getD idx 0 ∧
-              st3.wm.projField.getD idx 0 = st.wm.projField.getD idx 0 ∧
-              st3.wm.projArgMark.getD idx 0 = st.wm.projArgMark.getD idx 0 := by
-            intro idx hidx; rw [hwm3, hwm2]; exact hpK1 idx hidx
-          refine ite_elim (fun hbad => ?_) (fun hgood => ?_)
-          · refine ⟨hext03, hst3, hep3.trans (hep2.trans hep1), htl3.trans (htl2.trans htl1),
-                    htc3.trans (htc2.trans htc1), hmr3 ▸ Nat.le_trans hmr1 hmr2,
-                    haC3, hpC3, hpSp3, hpK3, ?_⟩
-            by_cases hnf : res = notFound32
-            · rw [prop_ite_true hnf]; exact ⟨hsp3, haK3⟩
-            · rw [prop_ite_false hnf]
-              have hsT : isSentinel32 res = true := by
-                rcases (Bool.or_eq_true _ _).mp hbad with h1 | h2
-                · exact absurd ((beqU32_eq_true _ _).mp h1) hnf
-                · exact h2
-              rw [prop_ite_true hsT]
-              intro idx hidx; exact haK3 idx (by have := hargs.1; omega)
-          · have ⟨hnfB, hnsB⟩ := Bool.or_eq_false_iff.mp hgood
-            have hnf : res ≠ notFound32 := fun h => Bool.noConfusion (((beqU32_eq_true _ _).mpr h).symm.trans hnfB)
-            obtain ⟨Out, hOutD, hOpRes, _⟩ := hresOk hnsB
-            have hsub1 : (st3.wm.argSp - (1 : UInt32)).toNat = st.wm.argSp.toNat - 1 := by
-              rw [hsp3, u32_sub_toNat (by show 1 ≤ st.wm.argSp.toNat; have := hargs.1; have := hargs.2.2.1; omega)]; rfl
-            have hwmPopWF : (st3.wm.setArgSp (st3.wm.argSp - (1 : UInt32))).WellFormed :=
-              WmArea.setArgSp_wf hst3.wmWF (by rw [hsub1]; have := hst3.wmWF.1; rw [hsp3] at this; omega)
-            have hsplit := argStack_split_top (n := 1)
-              ((hargs.mono hext03).agree (by rw [hsp3]; exact Nat.le_refl _) haK3) hge1
-            have hremD : ArgStackDenotes st3.arena (st3.wm.setArgSp (st3.wm.argSp - (1 : UInt32)))
-                argBase (st3.wm.argSp - (1 : UInt32)) (args.drop 1) := by
-              have h0 := hsplit.2.2.2.agree (wm' := st3.wm.setArgSp (st3.wm.argSp - (1 : UInt32)))
-                (by change (st.wm.argSp - (1 : UInt32)).toNat ≤ (st3.wm.argSp - (1 : UInt32)).toNat; rw [hsp3]; exact Nat.le_refl _)
-                (fun _ _ => rfl)
-              rwa [← hsp3] at h0
-            refine ⟨hext03, hst3.withWm hwmPopWF, hep3.trans (hep2.trans hep1),
-                    htl3.trans (htl2.trans htl1), htc3.trans (htc2.trans htc1),
-                    hmr3 ▸ Nat.le_trans hmr1 hmr2, haC3, hpC3, hpSp3, hpK3, ?_⟩
-            rw [prop_ite_false hnf, prop_ite_false (by rw [hnsB]; decide)]
-            refine ⟨1, Out, hge1, hsub1,
-                    by change argBase.toNat ≤ (st3.wm.argSp - (1 : UInt32)).toNat; rw [hsub1]; have := hargs.1; have := hargs.2.2.1; omega,
-                    fun idx hidx => haK3 idx (by change idx.toNat < (st3.wm.argSp - (1 : UInt32)).toNat at hidx; rw [hsub1] at hidx; omega),
-                    hOutD, hremD, fun S => fVarsOrdered_of_not_hasFvar S (natOpResult_noFVar hOpRes),
-                    fun lim caps d hlim hcomp hcsLim => ?_⟩
-            obtain ⟨K, hKR, hKLE⟩ := hW0Red lim caps d (Nat.le_trans hmr2 (hmr3 ▸ hlim)) hcomp hcsLim
-            have hrawK : rawNatLit? K = some n :=
-              (LevelEquivExpr.rawNatLit?_eq hKLE).trans (wmRawNatLit?_sound (hext1.env_eq_get ▸ hst.envSim) hW0D hraw)
-            have hvisLim : st.arena.env.consts.isVisibleAt cid lim = true :=
-              isVisibleAt_of_declLimit_succ_le hvisOp (Nat.le_trans (hext1.env_eq_get ▸ hOpRead) (hmr3 ▸ hlim))
-            have hstored := hcsLim.natOp cid hopNe' (capsCompatible_hasNatOp hcomp hcapOp') hvisLim
-            have hpredName : st.arena.env.keyOfCid cid = natPredName := by
-              rw [hcidEq, hst.envSim.pinnedRoles cidNatPred .natPred rfl]
-            rw [hpredName] at hstored
-            have hOutEq : Out = .lit (.natVal (n - 1)) := by
-              rw [ha2, hext1.env_eq_get, hpredName] at hOpRes
-              simp [natOpResult, natPredName] at hOpRes; exact hOpRes.symm
-            have hStep : KhmRedLE (envAt lim) d (.app Head args[0]) Out := by
-              apply KhmRedLE.of_red
-              rw [hHeadEq, hpredName, hOutEq]
-              exact .natPred hstored hKR hrawK
-            cases args with
-            | nil => simp at hge1
-            | cons a0 rest => exact hStep.mkAppN_fn rest
+        exact ⟨hext1, hst1, hep1, htl1, htc1, hmr1, haC1, hpC1, hpSp1, hpK1,
+               by rw [prop_ite_true rfl]; exact ⟨haSp1, haK1⟩⟩
+      | some n =>
+        dsimp only
+        have hlimOp := declLimit_succ_le_of_visible hvisOp
+        have hnr := noteReadLim_spec (lim := st1.arena.env.consts.declLimitAt cid + (1 : UInt32))
+          hst1 (by rw [htl1, hext1.env_eq_get]; exact hlimOp.2)
+        generalize hst2Eq : st1.noteReadLim (st1.arena.env.consts.declLimitAt cid + (1 : UInt32)) = st2
+        rw [hst2Eq] at hnr
+        obtain ⟨ha2, hwm2, _, hep2, htl2, htc2, hmr2, hOpRead, hst2⟩ := hnr
+        have hev := wmNatOpEval_sound cid n 0 hst2
+        rcases hre : wmNatOpEval st2 cid n 0 with ⟨st3, res⟩
+        rw [hre] at hev
+        obtain ⟨hext3, hst3, hwm3, hep3, htl3, htc3, hmr3, hresOk⟩ := hev
+        have hext03 : ArenaExt st.arena st3.arena := (hext1.trans (ha2 ▸ ArenaExt.refl _)).trans hext3
+        have hsp3 : st3.wm.argSp = st.wm.argSp := (congrArg WmArea.argSp (hwm3.trans hwm2)).trans haSp1
+        have haC3 : st3.wm.argCap = st.wm.argCap := (congrArg WmArea.argCap (hwm3.trans hwm2)).trans haC1
+        have hpC3 : st3.wm.projCap = st.wm.projCap := (congrArg WmArea.projCap (hwm3.trans hwm2)).trans hpC1
+        have hpSp3 : st3.wm.projSp = st.wm.projSp := (congrArg WmArea.projSp (hwm3.trans hwm2)).trans hpSp1
+        have haK3 : ∀ idx : UInt32, idx.toNat < st.wm.argSp.toNat → st3.wm.argAt idx = st.wm.argAt idx := by
+          intro idx hidx; rw [hwm3, hwm2]; exact haK1 idx hidx
+        have hpK3 : ∀ idx : Nat, idx < st.wm.projSp.toNat →
+            st3.wm.projStruct.getD idx 0 = st.wm.projStruct.getD idx 0 ∧
+            st3.wm.projField.getD idx 0 = st.wm.projField.getD idx 0 ∧
+            st3.wm.projArgMark.getD idx 0 = st.wm.projArgMark.getD idx 0 := by
+          intro idx hidx; rw [hwm3, hwm2]; exact hpK1 idx hidx
+        refine ite_elim (fun hbad => ?_) (fun hgood => ?_)
+        · refine ⟨hext03, hst3, hep3.trans (hep2.trans hep1), htl3.trans (htl2.trans htl1),
+                  htc3.trans (htc2.trans htc1), hmr3 ▸ Nat.le_trans hmr1 hmr2,
+                  haC3, hpC3, hpSp3, hpK3, ?_⟩
+          by_cases hnf : res = notFound32
+          · rw [prop_ite_true hnf]; exact ⟨hsp3, haK3⟩
+          · rw [prop_ite_false hnf]
+            have hsT : isSentinel32 res = true := by
+              rcases (Bool.or_eq_true _ _).mp hbad with h1 | h2
+              · exact absurd ((beqU32_eq_true _ _).mp h1) hnf
+              · exact h2
+            rw [prop_ite_true hsT]
+            intro idx hidx; exact haK3 idx (by have := hargs.1; omega)
+        · have ⟨hnfB, hnsB⟩ := Bool.or_eq_false_iff.mp hgood
+          have hnf : res ≠ notFound32 := fun h => Bool.noConfusion (((beqU32_eq_true _ _).mpr h).symm.trans hnfB)
+          obtain ⟨Out, hOutD, hOpRes, _⟩ := hresOk hnsB
+          have hsub1 : (st3.wm.argSp - (1 : UInt32)).toNat = st.wm.argSp.toNat - 1 := by
+            rw [hsp3, u32_sub_toNat (by show 1 ≤ st.wm.argSp.toNat; have := hargs.1; have := hargs.2.2.1; omega)]; rfl
+          have hwmPopWF : (st3.wm.setArgSp (st3.wm.argSp - (1 : UInt32))).WellFormed :=
+            WmArea.setArgSp_wf hst3.wmWF (by rw [hsub1]; have := hst3.wmWF.1; rw [hsp3] at this; omega)
+          have hsplit := argStack_split_top (n := 1)
+            ((hargs.mono hext03).agree (by rw [hsp3]; exact Nat.le_refl _) haK3) hge1
+          have hremD : ArgStackDenotes st3.arena (st3.wm.setArgSp (st3.wm.argSp - (1 : UInt32)))
+              argBase (st3.wm.argSp - (1 : UInt32)) (args.drop 1) := by
+            have h0 := hsplit.2.2.2.agree (wm' := st3.wm.setArgSp (st3.wm.argSp - (1 : UInt32)))
+              (by change (st.wm.argSp - (1 : UInt32)).toNat ≤ (st3.wm.argSp - (1 : UInt32)).toNat; rw [hsp3]; exact Nat.le_refl _)
+              (fun _ _ => rfl)
+            rwa [← hsp3] at h0
+          refine ⟨hext03, hst3.withWm hwmPopWF, hep3.trans (hep2.trans hep1),
+                  htl3.trans (htl2.trans htl1), htc3.trans (htc2.trans htc1),
+                  hmr3 ▸ Nat.le_trans hmr1 hmr2, haC3, hpC3, hpSp3, hpK3, ?_⟩
+          rw [prop_ite_false hnf, prop_ite_false (by rw [hnsB]; decide)]
+          refine ⟨1, Out, hge1, hsub1,
+                  by change argBase.toNat ≤ (st3.wm.argSp - (1 : UInt32)).toNat; rw [hsub1]; have := hargs.1; have := hargs.2.2.1; omega,
+                  fun idx hidx => haK3 idx (by change idx.toNat < (st3.wm.argSp - (1 : UInt32)).toNat at hidx; rw [hsub1] at hidx; omega),
+                  hOutD, hremD, fun S => fVarsOrdered_of_not_hasFvar S (natOpResult_noFVar hOpRes),
+                  fun lim caps d hlim hcomp hcsLim => ?_⟩
+          obtain ⟨K, hKR, hKLE⟩ := hW0Red lim caps d (Nat.le_trans hmr2 (hmr3 ▸ hlim)) hcomp hcsLim
+          have hrawK : rawNatLit? K = some n :=
+            (LevelEquivExpr.rawNatLit?_eq hKLE).trans (wmRawNatLit?_sound (hext1.env_eq_get ▸ hst.envSim) hW0D hraw)
+          have hvisLim : st.arena.env.consts.isVisibleAt cid lim = true :=
+            isVisibleAt_of_declLimit_succ_le hvisOp (Nat.le_trans (hext1.env_eq_get ▸ hOpRead) (hmr3 ▸ hlim))
+          have hstored := hcsLim.natOp cid hopNe' (capsCompatible_hasNatOp hcomp hcapOp') hvisLim
+          have hpredName : st.arena.env.keyOfCid cid = natPredName := by
+            rw [hcidEq, hst.envSim.pinnedRoles cidNatPred .natPred rfl]
+          rw [hpredName] at hstored
+          have hOutEq : Out = .lit (.natVal (n - 1)) := by
+            rw [ha2, hext1.env_eq_get, hpredName] at hOpRes
+            simp [natOpResult, natPredName] at hOpRes; exact hOpRes.symm
+          have hStep : KhmRedLE (envAt lim) d (.app Head args[0]) Out := by
+            apply KhmRedLE.of_red
+            rw [hHeadEq, hpredName, hOutEq]
+            exact .natPred hstored hKR hrawK
+          cases args with
+          | nil => simp at hge1
+          | cons a0 rest => exact hStep.mkAppN_fn rest
     -- Branch 2b: binary `Nat` ops
     · refine ite_elim (fun hbin => ?_) (fun _ => hmiss)
       have ⟨hnePredB, hge2B⟩ := (Bool.and_eq_true _ _).mp hbin
@@ -920,161 +1252,137 @@ private theorem wmNatLit_step {envAt : UInt32 → Env .anon} {fuel : Nat}
               u32_sub_toNat (by rw [h2n]; omega), h1n, h2n]; omega
         rwa [hsub1] at h1
       refine ite_elim (fun _ => hmiss) (fun _ => ?_)
-      have hrun0 := ihRun true true st (st.wm.argAt (st.wm.argSp - (1 : UInt32)))
-        st.wm.argSp st.wm.projSp st.wm.argSp args[0] [] id hst harg0D
-        (ArgStackDenotes.nil (Nat.le_refl _)) (ProjStackDenotes.nil (Nat.le_refl _) (Nat.le_refl _))
-      rcases hr0 : wmRunLoop fuel true true st (st.wm.argAt (st.wm.argSp - (1 : UInt32)))
-          st.wm.argSp st.wm.projSp with ⟨st1, r0⟩
-      rw [hr0] at hrun0; rw [prod_casesOn_mk]
-      obtain ⟨hext1, hst1, hep1, htl1, htc1, hmr1, haC1, hpC1, haK1, hpK1, hsr0⟩ := hrun0
-      have hwmR1WF : ((st1.wm.setArgSp st.wm.argSp).setProjSp st.wm.projSp).WellFormed :=
-        WmArea.setProjSp_wf (WmArea.setArgSp_wf hst1.wmWF (by rw [haC1]; exact hst.wmWF.1))
-          (by change st.wm.projSp.toNat ≤ st1.wm.projCap.toNat; rw [hpC1]; exact hst.wmWF.2.2.2.2.1)
-      have hmissR1 : WmNatLitPost envAt st argBase Head args
-          ({ st1 with wm := (st1.wm.setArgSp st.wm.argSp).setProjSp st.wm.projSp }, notFound32) :=
-        ⟨hext1, hst1.withWm hwmR1WF, hep1, htl1, htc1, hmr1, haC1, hpC1, rfl, hpK1,
-         by rw [prop_ite_true rfl]; exact ⟨rfl, haK1⟩⟩
-      cases r0 with
-      | needBeta _ _ _ _ _ | needProjCert _ _ _ _ _ _ | needIotaCert _ _ _ _ _ _ _ _ _ _ _ _ _ _ | fallback =>
-        exact hmissR1
-      | done w0 =>
+      have hred0 := wmNatArgReduce_sound ihRun hst harg0D rfl rfl
+      rcases hr0 : wmNatArgEval fuel st (st.wm.argAt (st.wm.argSp - (1 : UInt32))) st.wm.argSp st.wm.projSp with ⟨st1, w0⟩
+      rw [hr0] at hred0; dsimp only [Prod.fst, Prod.snd]
+      obtain ⟨hext1, hst1, hep1, htl1, htc1, hmr1, haC1, hpC1, haSp1, hpSp1, haK1, hpK1, hW0Ok⟩ := hred0
+      refine ite_elim (fun _ =>
+        ⟨hext1, hst1, hep1, htl1, htc1, hmr1, haC1, hpC1, hpSp1, hpK1,
+         by rw [prop_ite_true rfl]; exact ⟨haSp1, haK1⟩⟩) (fun hne0 => ?_)
+      have hne0' : w0 ≠ notFound32 := fun h => Bool.noConfusion (((beqU32_eq_true _ _).mpr h).symm.trans hne0)
+      obtain ⟨W0, hW0D, hW0Red⟩ := hW0Ok hne0'
+      cases hraw0 : wmRawNatLit? st1.arena w0 with
+      | none =>
         dsimp only
-        obtain ⟨haSp1, hpSp1, W0, hW0D, _, hW0Red⟩ := hsr0
-        cases hraw0 : wmRawNatLit? st1.arena w0 with
+        exact ⟨hext1, hst1, hep1, htl1, htc1, hmr1, haC1, hpC1, hpSp1, hpK1,
+               by rw [prop_ite_true rfl]; exact ⟨haSp1, haK1⟩⟩
+      | some n1 =>
+        dsimp only
+        have hred1 := wmNatArgReduce_sound ihRun hst1 (harg1D.mono hext1) haSp1 hpSp1
+        rcases hr1 : wmNatArgEval fuel st1 (st.wm.argAt (st.wm.argSp - (2 : UInt32))) st.wm.argSp st.wm.projSp with ⟨st2, w1⟩
+        rw [hr1] at hred1; dsimp only [Prod.fst, Prod.snd]
+        obtain ⟨hext2, hst2, hep2, htl2, htc2, hmr2, haC2, hpC2, haSp02, hpSp02, haK2, hpK2, hW1Ok⟩ := hred1
+        have hext02 : ArenaExt st.arena st2.arena := hext1.trans hext2
+        have haK02 : ∀ idx : UInt32, idx.toNat < st.wm.argSp.toNat → st2.wm.argAt idx = st.wm.argAt idx :=
+          fun idx hidx => (haK2 idx hidx).trans (haK1 idx hidx)
+        have hpK02 : ∀ idx : Nat, idx < st.wm.projSp.toNat →
+            st2.wm.projStruct.getD idx 0 = st.wm.projStruct.getD idx 0 ∧
+            st2.wm.projField.getD idx 0 = st.wm.projField.getD idx 0 ∧
+            st2.wm.projArgMark.getD idx 0 = st.wm.projArgMark.getD idx 0 :=
+          fun idx hidx =>
+            ⟨(hpK2 idx hidx).1.trans (hpK1 idx hidx).1,
+             (hpK2 idx hidx).2.1.trans (hpK1 idx hidx).2.1,
+             (hpK2 idx hidx).2.2.trans (hpK1 idx hidx).2.2⟩
+        refine ite_elim (fun _ =>
+          ⟨hext02, hst2, hep2.trans hep1, htl2.trans htl1, htc2.trans htc1,
+           Nat.le_trans hmr1 hmr2, haC2.trans haC1, hpC2.trans hpC1, hpSp02, hpK02,
+           by rw [prop_ite_true rfl]; exact ⟨haSp02, haK02⟩⟩) (fun hne1 => ?_)
+        have hne1' : w1 ≠ notFound32 := fun h => Bool.noConfusion (((beqU32_eq_true _ _).mpr h).symm.trans hne1)
+        obtain ⟨W1, hW1D, hW1Red⟩ := hW1Ok hne1'
+        cases hraw1 : wmRawNatLit? st2.arena w1 with
         | none =>
           dsimp only
-          exact ⟨hext1, hst1, hep1, htl1, htc1, hmr1, haC1, hpC1, hpSp1, hpK1,
-                 by rw [prop_ite_true rfl]; exact ⟨haSp1, haK1⟩⟩
-        | some n1 =>
+          exact ⟨hext02, hst2, hep2.trans hep1, htl2.trans htl1, htc2.trans htc1,
+                 Nat.le_trans hmr1 hmr2, haC2.trans haC1, hpC2.trans hpC1, hpSp02, hpK02,
+                 by rw [prop_ite_true rfl]; exact ⟨haSp02, haK02⟩⟩
+        | some n2 =>
           dsimp only
-          have hrun1 := ihRun true true st1 (st.wm.argAt (st.wm.argSp - (2 : UInt32)))
-            st1.wm.argSp st1.wm.projSp st1.wm.argSp args[1] [] id hst1 (harg1D.mono hext1)
-            (ArgStackDenotes.nil (Nat.le_refl _)) (ProjStackDenotes.nil (Nat.le_refl _) (Nat.le_refl _))
-          rcases hr1 : wmRunLoop fuel true true st1 (st.wm.argAt (st.wm.argSp - (2 : UInt32)))
-              st1.wm.argSp st1.wm.projSp with ⟨st2, r1⟩
-          rw [hr1] at hrun1; dsimp only
-          obtain ⟨hext2, hst2, hep2, htl2, htc2, hmr2, haC2, hpC2, haK2, hpK2, hsr1⟩ := hrun1
-          have hext02 : ArenaExt st.arena st2.arena := hext1.trans hext2
-          have haK02 : ∀ idx : UInt32, idx.toNat < st.wm.argSp.toNat → st2.wm.argAt idx = st.wm.argAt idx :=
-            fun idx hidx => (haK2 idx (haSp1.symm ▸ hidx)).trans (haK1 idx hidx)
-          have hpK02 : ∀ idx : Nat, idx < st.wm.projSp.toNat →
-              st2.wm.projStruct.getD idx 0 = st.wm.projStruct.getD idx 0 ∧
-              st2.wm.projField.getD idx 0 = st.wm.projField.getD idx 0 ∧
-              st2.wm.projArgMark.getD idx 0 = st.wm.projArgMark.getD idx 0 :=
-            fun idx hidx =>
-              ⟨(hpK2 idx (hpSp1.symm ▸ hidx)).1.trans (hpK1 idx hidx).1,
-               (hpK2 idx (hpSp1.symm ▸ hidx)).2.1.trans (hpK1 idx hidx).2.1,
-               (hpK2 idx (hpSp1.symm ▸ hidx)).2.2.trans (hpK1 idx hidx).2.2⟩
-          have hwmR2WF : ((st2.wm.setArgSp st.wm.argSp).setProjSp st.wm.projSp).WellFormed :=
-            WmArea.setProjSp_wf (WmArea.setArgSp_wf hst2.wmWF (by rw [haC2, haC1]; exact hst.wmWF.1))
-              (by change st.wm.projSp.toNat ≤ st2.wm.projCap.toNat; rw [hpC2, hpC1]; exact hst.wmWF.2.2.2.2.1)
-          have hmissR2 : WmNatLitPost envAt st argBase Head args
-              ({ st2 with wm := (st2.wm.setArgSp st.wm.argSp).setProjSp st.wm.projSp }, notFound32) :=
-            ⟨hext02, hst2.withWm hwmR2WF, hep2.trans hep1, htl2.trans htl1, htc2.trans htc1,
-             Nat.le_trans hmr1 hmr2, haC2.trans haC1, hpC2.trans hpC1, rfl, hpK02,
-             by rw [prop_ite_true rfl]; exact ⟨rfl, haK02⟩⟩
-          cases r1 with
-          | needBeta _ _ _ _ _ | needProjCert _ _ _ _ _ _ | needIotaCert _ _ _ _ _ _ _ _ _ _ _ _ _ _ | fallback =>
-            exact hmissR2
-          | done w1 =>
-            dsimp only
-            obtain ⟨haSp2, hpSp2, W1, hW1D, _, hW1Red⟩ := hsr1
-            have haSp02 : st2.wm.argSp = st.wm.argSp := haSp2.trans haSp1
-            have hpSp02 : st2.wm.projSp = st.wm.projSp := hpSp2.trans hpSp1
-            cases hraw1 : wmRawNatLit? st2.arena w1 with
-            | none =>
-              dsimp only
-              exact ⟨hext02, hst2, hep2.trans hep1, htl2.trans htl1, htc2.trans htc1,
-                     Nat.le_trans hmr1 hmr2, haC2.trans haC1, hpC2.trans hpC1, hpSp02, hpK02,
-                     by rw [prop_ite_true rfl]; exact ⟨haSp02, haK02⟩⟩
-            | some n2 =>
-              dsimp only
-              have hlimOp := declLimit_succ_le_of_visible hvisOp
-              have hnr := noteReadLim_spec (lim := st2.arena.env.consts.declLimitAt cid + (1 : UInt32))
-                hst2 (by rw [htl2, htl1, hext02.env_eq_get]; exact hlimOp.2)
-              generalize hst3Eq : st2.noteReadLim (st2.arena.env.consts.declLimitAt cid + (1 : UInt32)) = st3
-              rw [hst3Eq] at hnr
-              obtain ⟨ha3, hwm3, _, hep3, htl3, htc3, hmr3, hOpRead, hst3⟩ := hnr
-              have hev := wmNatOpEval_sound cid n1 n2 hst3
-              rcases hre : wmNatOpEval st3 cid n1 n2 with ⟨st4, res⟩
-              rw [hre] at hev
-              obtain ⟨hext4, hst4, hwm4, hep4, htl4, htc4, hmr4, hresOk⟩ := hev
-              have hext04 : ArenaExt st.arena st4.arena := (hext02.trans (ha3 ▸ ArenaExt.refl _)).trans hext4
-              have hsp4 : st4.wm.argSp = st.wm.argSp := (congrArg WmArea.argSp (hwm4.trans hwm3)).trans haSp02
-              have haC4 : st4.wm.argCap = st.wm.argCap := (congrArg WmArea.argCap (hwm4.trans hwm3)).trans (haC2.trans haC1)
-              have hpC4 : st4.wm.projCap = st.wm.projCap := (congrArg WmArea.projCap (hwm4.trans hwm3)).trans (hpC2.trans hpC1)
-              have hpSp4 : st4.wm.projSp = st.wm.projSp := (congrArg WmArea.projSp (hwm4.trans hwm3)).trans hpSp02
-              have haK4 : ∀ idx : UInt32, idx.toNat < st.wm.argSp.toNat → st4.wm.argAt idx = st.wm.argAt idx := by
-                intro idx hidx; rw [hwm4, hwm3]; exact haK02 idx hidx
-              have hpK4 : ∀ idx : Nat, idx < st.wm.projSp.toNat →
-                  st4.wm.projStruct.getD idx 0 = st.wm.projStruct.getD idx 0 ∧
-                  st4.wm.projField.getD idx 0 = st.wm.projField.getD idx 0 ∧
-                  st4.wm.projArgMark.getD idx 0 = st.wm.projArgMark.getD idx 0 := by
-                intro idx hidx; rw [hwm4, hwm3]; exact hpK02 idx hidx
-              refine ite_elim (fun hbad => ?_) (fun hgood => ?_)
-              · refine ⟨hext04, hst4, hep4.trans (hep3.trans (hep2.trans hep1)),
-                        htl4.trans (htl3.trans (htl2.trans htl1)),
-                        htc4.trans (htc3.trans (htc2.trans htc1)),
-                        hmr4 ▸ Nat.le_trans (Nat.le_trans hmr1 hmr2) hmr3,
-                        haC4, hpC4, hpSp4, hpK4, ?_⟩
-                by_cases hnf : res = notFound32
-                · rw [prop_ite_true hnf]; exact ⟨hsp4, haK4⟩
-                · rw [prop_ite_false hnf]
-                  have hsT : isSentinel32 res = true := by
-                    rcases (Bool.or_eq_true _ _).mp hbad with h1 | h2
-                    · exact absurd ((beqU32_eq_true _ _).mp h1) hnf
-                    · exact h2
-                  rw [prop_ite_true hsT]
-                  intro idx hidx; exact haK4 idx (by have := hargs.1; omega)
-              · have ⟨hnfB, hnsB⟩ := Bool.or_eq_false_iff.mp hgood
-                have hnf : res ≠ notFound32 := fun h => Bool.noConfusion (((beqU32_eq_true _ _).mpr h).symm.trans hnfB)
-                obtain ⟨Out, hOutD, hOpRes, hOpBin⟩ := hresOk hnsB
-                have hsub2 : (st4.wm.argSp - (2 : UInt32)).toNat = st.wm.argSp.toNat - 2 := by
-                  rw [hsp4, u32_sub_toNat (by have := hargs.1; have := hargs.2.2.1; show 2 ≤ _; omega)]; rfl
-                have hwmPopWF : (st4.wm.setArgSp (st4.wm.argSp - (2 : UInt32))).WellFormed :=
-                  WmArea.setArgSp_wf hst4.wmWF (by rw [hsub2]; have := hst4.wmWF.1; rw [hsp4] at this; omega)
-                have hsplit := argStack_split_top (n := 2)
-                  ((hargs.mono hext04).agree (by rw [hsp4]; exact Nat.le_refl _) haK4) hge2
-                have hremD : ArgStackDenotes st4.arena (st4.wm.setArgSp (st4.wm.argSp - (2 : UInt32)))
-                    argBase (st4.wm.argSp - (2 : UInt32)) (args.drop 2) := by
-                  have h0 := hsplit.2.2.2.agree (wm' := st4.wm.setArgSp (st4.wm.argSp - (2 : UInt32)))
-                    (by change (st.wm.argSp - (2 : UInt32)).toNat ≤ (st4.wm.argSp - (2 : UInt32)).toNat; rw [hsp4]; exact Nat.le_refl _)
-                    (fun _ _ => rfl)
-                  rwa [← hsp4] at h0
-                refine ⟨hext04, hst4.withWm hwmPopWF,
-                        hep4.trans (hep3.trans (hep2.trans hep1)),
-                        htl4.trans (htl3.trans (htl2.trans htl1)),
-                        htc4.trans (htc3.trans (htc2.trans htc1)),
-                        hmr4 ▸ Nat.le_trans (Nat.le_trans hmr1 hmr2) hmr3,
-                        haC4, hpC4, hpSp4, hpK4, ?_⟩
-                rw [prop_ite_false hnf, prop_ite_false (by rw [hnsB]; decide)]
-                refine ⟨2, Out, hge2, hsub2,
-                        by change argBase.toNat ≤ (st4.wm.argSp - (2 : UInt32)).toNat; rw [hsub2]; have := hargs.1; have := hargs.2.2.1; omega,
-                        fun idx hidx => haK4 idx (by change idx.toNat < (st4.wm.argSp - (2 : UInt32)).toNat at hidx; rw [hsub2] at hidx; omega),
-                        hOutD, hremD, fun S => fVarsOrdered_of_not_hasFvar S (natOpResult_noFVar hOpRes),
-                        fun lim caps d hlim hcomp hcsLim => ?_⟩
-                obtain ⟨K0, hK0R, hK0LE⟩ := hW0Red lim caps d
-                  (Nat.le_trans (Nat.le_trans hmr2 hmr3) (hmr4 ▸ hlim)) hcomp hcsLim
-                obtain ⟨K1, hK1R, hK1LE⟩ := hW1Red lim caps d
-                  (Nat.le_trans hmr3 (hmr4 ▸ hlim)) (htc1 ▸ hcomp) (hext1.env_eq_get ▸ hcsLim)
-                have hrawK0 : rawNatLit? K0 = some n1 :=
-                  (LevelEquivExpr.rawNatLit?_eq hK0LE).trans (wmRawNatLit?_sound (hext1.env_eq_get ▸ hst.envSim) hW0D hraw0)
-                have hrawK1 : rawNatLit? K1 = some n2 :=
-                  (LevelEquivExpr.rawNatLit?_eq hK1LE).trans (wmRawNatLit?_sound (hext02.env_eq_get ▸ hst.envSim) hW1D hraw1)
-                have hvisLim : st.arena.env.consts.isVisibleAt cid lim = true :=
-                  isVisibleAt_of_declLimit_succ_le hvisOp (Nat.le_trans (hext02.env_eq_get ▸ hOpRead) (hmr4 ▸ hlim))
-                have hstored := hcsLim.natOp cid hopNe' (capsCompatible_hasNatOp hcomp hcapOp') hvisLim
-                rw [ha3, hext02.env_eq_get] at hOpRes hOpBin
-                have hOutZeta : zeta Out = Out := zeta_of_noLetE (natOpResult_noLetE hOpRes)
-                have hStep : KhmRedLE (envAt lim) d (.app (.app Head args[0]) args[1]) Out := by
-                  apply KhmRedLE.of_red
-                  rw [hHeadEq, hOutZeta]
-                  exact .natOp (hOpBin hnePred) hstored hK0R hrawK0 hK1R hrawK1 hOpRes
-                cases args with
-                | nil => simp at hge2
-                | cons a0 tl => cases tl with
-                  | nil => simp at hge2
-                  | cons a1 rest => exact hStep.mkAppN_fn rest
+          have hlimOp := declLimit_succ_le_of_visible hvisOp
+          have hnr := noteReadLim_spec (lim := st2.arena.env.consts.declLimitAt cid + (1 : UInt32))
+            hst2 (by rw [htl2, htl1, hext02.env_eq_get]; exact hlimOp.2)
+          generalize hst3Eq : st2.noteReadLim (st2.arena.env.consts.declLimitAt cid + (1 : UInt32)) = st3
+          rw [hst3Eq] at hnr
+          obtain ⟨ha3, hwm3, _, hep3, htl3, htc3, hmr3, hOpRead, hst3⟩ := hnr
+          have hev := wmNatOpEval_sound cid n1 n2 hst3
+          rcases hre : wmNatOpEval st3 cid n1 n2 with ⟨st4, res⟩
+          rw [hre] at hev
+          obtain ⟨hext4, hst4, hwm4, hep4, htl4, htc4, hmr4, hresOk⟩ := hev
+          have hext04 : ArenaExt st.arena st4.arena := (hext02.trans (ha3 ▸ ArenaExt.refl _)).trans hext4
+          have hsp4 : st4.wm.argSp = st.wm.argSp := (congrArg WmArea.argSp (hwm4.trans hwm3)).trans haSp02
+          have haC4 : st4.wm.argCap = st.wm.argCap := (congrArg WmArea.argCap (hwm4.trans hwm3)).trans (haC2.trans haC1)
+          have hpC4 : st4.wm.projCap = st.wm.projCap := (congrArg WmArea.projCap (hwm4.trans hwm3)).trans (hpC2.trans hpC1)
+          have hpSp4 : st4.wm.projSp = st.wm.projSp := (congrArg WmArea.projSp (hwm4.trans hwm3)).trans hpSp02
+          have haK4 : ∀ idx : UInt32, idx.toNat < st.wm.argSp.toNat → st4.wm.argAt idx = st.wm.argAt idx := by
+            intro idx hidx; rw [hwm4, hwm3]; exact haK02 idx hidx
+          have hpK4 : ∀ idx : Nat, idx < st.wm.projSp.toNat →
+              st4.wm.projStruct.getD idx 0 = st.wm.projStruct.getD idx 0 ∧
+              st4.wm.projField.getD idx 0 = st.wm.projField.getD idx 0 ∧
+              st4.wm.projArgMark.getD idx 0 = st.wm.projArgMark.getD idx 0 := by
+            intro idx hidx; rw [hwm4, hwm3]; exact hpK02 idx hidx
+          refine ite_elim (fun hbad => ?_) (fun hgood => ?_)
+          · refine ⟨hext04, hst4, hep4.trans (hep3.trans (hep2.trans hep1)),
+                    htl4.trans (htl3.trans (htl2.trans htl1)),
+                    htc4.trans (htc3.trans (htc2.trans htc1)),
+                    hmr4 ▸ Nat.le_trans (Nat.le_trans hmr1 hmr2) hmr3,
+                    haC4, hpC4, hpSp4, hpK4, ?_⟩
+            by_cases hnf : res = notFound32
+            · rw [prop_ite_true hnf]; exact ⟨hsp4, haK4⟩
+            · rw [prop_ite_false hnf]
+              have hsT : isSentinel32 res = true := by
+                rcases (Bool.or_eq_true _ _).mp hbad with h1 | h2
+                · exact absurd ((beqU32_eq_true _ _).mp h1) hnf
+                · exact h2
+              rw [prop_ite_true hsT]
+              intro idx hidx; exact haK4 idx (by have := hargs.1; omega)
+          · have ⟨hnfB, hnsB⟩ := Bool.or_eq_false_iff.mp hgood
+            have hnf : res ≠ notFound32 := fun h => Bool.noConfusion (((beqU32_eq_true _ _).mpr h).symm.trans hnfB)
+            obtain ⟨Out, hOutD, hOpRes, hOpBin⟩ := hresOk hnsB
+            have hsub2 : (st4.wm.argSp - (2 : UInt32)).toNat = st.wm.argSp.toNat - 2 := by
+              rw [hsp4, u32_sub_toNat (by have := hargs.1; have := hargs.2.2.1; show 2 ≤ _; omega)]; rfl
+            have hwmPopWF : (st4.wm.setArgSp (st4.wm.argSp - (2 : UInt32))).WellFormed :=
+              WmArea.setArgSp_wf hst4.wmWF (by rw [hsub2]; have := hst4.wmWF.1; rw [hsp4] at this; omega)
+            have hsplit := argStack_split_top (n := 2)
+              ((hargs.mono hext04).agree (by rw [hsp4]; exact Nat.le_refl _) haK4) hge2
+            have hremD : ArgStackDenotes st4.arena (st4.wm.setArgSp (st4.wm.argSp - (2 : UInt32)))
+                argBase (st4.wm.argSp - (2 : UInt32)) (args.drop 2) := by
+              have h0 := hsplit.2.2.2.agree (wm' := st4.wm.setArgSp (st4.wm.argSp - (2 : UInt32)))
+                (by change (st.wm.argSp - (2 : UInt32)).toNat ≤ (st4.wm.argSp - (2 : UInt32)).toNat; rw [hsp4]; exact Nat.le_refl _)
+                (fun _ _ => rfl)
+              rwa [← hsp4] at h0
+            refine ⟨hext04, hst4.withWm hwmPopWF,
+                    hep4.trans (hep3.trans (hep2.trans hep1)),
+                    htl4.trans (htl3.trans (htl2.trans htl1)),
+                    htc4.trans (htc3.trans (htc2.trans htc1)),
+                    hmr4 ▸ Nat.le_trans (Nat.le_trans hmr1 hmr2) hmr3,
+                    haC4, hpC4, hpSp4, hpK4, ?_⟩
+            rw [prop_ite_false hnf, prop_ite_false (by rw [hnsB]; decide)]
+            refine ⟨2, Out, hge2, hsub2,
+                    by change argBase.toNat ≤ (st4.wm.argSp - (2 : UInt32)).toNat; rw [hsub2]; have := hargs.1; have := hargs.2.2.1; omega,
+                    fun idx hidx => haK4 idx (by change idx.toNat < (st4.wm.argSp - (2 : UInt32)).toNat at hidx; rw [hsub2] at hidx; omega),
+                    hOutD, hremD, fun S => fVarsOrdered_of_not_hasFvar S (natOpResult_noFVar hOpRes),
+                    fun lim caps d hlim hcomp hcsLim => ?_⟩
+            obtain ⟨K0, hK0R, hK0LE⟩ := hW0Red lim caps d
+              (Nat.le_trans (Nat.le_trans hmr2 hmr3) (hmr4 ▸ hlim)) hcomp hcsLim
+            obtain ⟨K1, hK1R, hK1LE⟩ := hW1Red lim caps d
+              (Nat.le_trans hmr3 (hmr4 ▸ hlim)) (htc1 ▸ hcomp) (hext1.env_eq_get ▸ hcsLim)
+            have hrawK0 : rawNatLit? K0 = some n1 :=
+              (LevelEquivExpr.rawNatLit?_eq hK0LE).trans (wmRawNatLit?_sound (hext1.env_eq_get ▸ hst.envSim) hW0D hraw0)
+            have hrawK1 : rawNatLit? K1 = some n2 :=
+              (LevelEquivExpr.rawNatLit?_eq hK1LE).trans (wmRawNatLit?_sound (hext02.env_eq_get ▸ hst.envSim) hW1D hraw1)
+            have hvisLim : st.arena.env.consts.isVisibleAt cid lim = true :=
+              isVisibleAt_of_declLimit_succ_le hvisOp (Nat.le_trans (hext02.env_eq_get ▸ hOpRead) (hmr4 ▸ hlim))
+            have hstored := hcsLim.natOp cid hopNe' (capsCompatible_hasNatOp hcomp hcapOp') hvisLim
+            rw [ha3, hext02.env_eq_get] at hOpRes hOpBin
+            have hOutZeta : zeta Out = Out := zeta_of_noLetE (natOpResult_noLetE hOpRes)
+            have hStep : KhmRedLE (envAt lim) d (.app (.app Head args[0]) args[1]) Out := by
+              apply KhmRedLE.of_red
+              rw [hHeadEq, hOutZeta]
+              exact .natOp (hOpBin hnePred) hstored hK0R hrawK0 hK1R hrawK1 hOpRes
+            cases args with
+            | nil => simp at hge2
+            | cons a0 tl => cases tl with
+              | nil => simp at hge2
+              | cons a1 rest => exact hStep.mkAppN_fn rest
 
 private theorem wmIota_step {envAt : UInt32 → Env .anon} {fuel : Nat}
     (ihRun : ∀ (doDelta allowZeta : Bool) (st : WmState) (cur : ExprId) (argBase projBase rootArgBase : UInt32)
@@ -1165,7 +1473,7 @@ private theorem wmIota_step {envAt : UInt32 → Env .anon} {fuel : Nat}
       hvisR hkindR hRRead
       (ha0 ▸ hhead) hlvEq (fun j hj => (ha0 ▸ hhead).const_lvl_denotes j hj)
       (by rw [ha0, hwm0]; exact hargs)
-      hneedLe hmajD (fun _ h => h) (fun _ _ _ _ _ _ => KhmRedLE.refl _)
+      hneedLe hmajD (fun _ h => h) (fun _ _ _ _ _ _ _ => KhmRedLE.refl _)
   · refine ite_elim (P := WmIotaPost envAt st (st.arena.exprArg0 recHead) us recArgs outerArgBase outerProjBase)
       (fun hhit => ?_) (fun _ => ?_)
     · have hgh := EpochMap32.getHit_sound hst0.rawWhnfCache majorRaw st0.taskLimit st0.taskCaps hhit
@@ -1198,7 +1506,7 @@ private theorem wmIota_step {envAt : UInt32 → Env .anon} {fuel : Nat}
         ((ha1.trans ha0) ▸ hhead) hlvEq (fun j hj => ((ha1.trans ha0) ▸ hhead).const_lvl_denotes j hj)
         (by rw [ha1, ha0, hwm1, hwm0]; exact hargs)
         hneedLe (ha1 ▸ hMajWD) hMajWOrd
-        (fun lim caps d hlim hcomp hcsLim =>
+        (fun lim caps d _ hlim hcomp hcsLim =>
           hMajWRed lim caps d (Nat.le_trans hreqRead hlim)
             (capsCompatible_trans hcomp0 (htc0 ▸ hcomp)) (ha0 ▸ hcsLim))
     · have hst0z : WmFullStateInv envAt { st0 with maxReadLim := (0 : UInt32) } :=
@@ -1234,9 +1542,30 @@ private theorem wmIota_step {envAt : UInt32 → Env .anon} {fuel : Nat}
          fun idx hidx => by rw [hwm0] at hpK1; exact hpK1 idx hidx,
          by change st0.wm.projSp = _; rw [hwm0],
          by change st0.wm.argSp = _; rw [hwm0]⟩
+      have hneedMajR : WmIotaPost envAt st (st.arena.exprArg0 recHead) us recArgs outerArgBase outerProjBase
+          ({ st1 with wm := (st1.wm.setArgSp st0.wm.argSp).setProjSp st0.wm.projSp,
+                      maxReadLim := u32Max st0.maxReadLim st1.maxReadLim },
+           .needIotaMajorWhnf recHead majorRaw (st.arena.exprArg0 recHead)
+             majorIdx (lo16 (st.arena.env.consts.aux0At (st.arena.exprArg0 recHead)))
+             (majorIdx + (1 : UInt32))
+             (cmetaNumLvls (st.arena.env.consts.meta0At (st.arena.exprArg0 recHead)))
+             (st0.wm.argSp - (1 : UInt32)) outerArgBase outerProjBase) :=
+        ⟨hext01, hst1Fall, hep1.trans hep0, htl1.trans htl0, htc1.trans htc0,
+         Nat.le_trans hmr0 (u32Max_le_left _ _), haC1.trans (congrArg WmArea.argCap hwm0),
+         hpC1.trans (congrArg WmArea.projCap hwm0),
+         fun idx hidx => (haK1 idx (by rw [hwm0]; have := hargs.1; omega)).trans (by rw [hwm0]),
+         fun idx hidx => by rw [hwm0] at hpK1; exact hpK1 idx hidx,
+         by change st0.wm.projSp = _; rw [hwm0],
+         rfl, rfl, rfl,
+         by change st0.wm.argSp = _; rw [hwm0],
+         fun idx hidx => (haK1 idx (by rw [hwm0]; exact hidx)).trans (by rw [hwm0]),
+         rfl, rfl, rfl, rfl, rfl, hvisR, hkindR,
+         Nat.le_trans hRRead (u32Max_le_left _ _),
+         hhead.mono hext01, hlvEq, hneedLe, hmajD.mono hext1⟩
       cases rMaj with
-      | needBeta _ _ _ _ _ | needProjCert _ _ _ _ _ _ | needIotaCert _ _ _ _ _ _ _ _ _ _ _ _ _ _ | fallback =>
-        exact hfallR
+      | fallback => exact hfallR
+      | needBeta _ _ _ _ _ | needProjCert _ _ _ _ _ _ | needIotaCert _ _ _ _ _ _ _ _ _ _ _ _ _ _ | needIotaMajorWhnf _ _ _ _ _ _ _ _ _ _ =>
+        exact hneedMajR
       | done majW =>
         obtain ⟨haSp1, hpSp1, MajW, hMajWD, hMajWOrd, hMajWRed⟩ := hsrM
         have hrwc1 : (st1.rawWhnfC.insert majorRaw majW st1.maxReadLim st1.taskCaps st1.curEpoch).Inv
@@ -1273,7 +1602,7 @@ private theorem wmIota_step {envAt : UInt32 → Env .anon} {fuel : Nat}
           ((hargs.mono hext01).agree (by rw [haSp1, hwm0]; exact Nat.le_refl _)
             (fun idx hidx => (haK1 idx (by rw [hwm0]; exact hidx)).trans (by rw [hwm0])))
           hneedLe hMajWD hMajWOrd
-          (fun lim caps d hlim hcomp hcsLim =>
+          (fun lim caps d _ hlim hcomp hcsLim =>
             hMajWRed lim caps d (Nat.le_trans (u32Max_le_right _ _) hlim) (htc0 ▸ hcomp) (ha0 ▸ hcsLim))
 
 private theorem wmFinishStuck_step {envAt : UInt32 → Env .anon} {fuel : Nat}
@@ -1370,7 +1699,7 @@ private theorem wmFinishStuck_step {envAt : UInt32 → Env .anon} {fuel : Nat}
           outerCtx (Expr.mkAppN (.proj (st.arena.env.keyOfCid pStruct) pField.toNat (Expr.mkAppN Cur args)) outerArgs) := by
         rw [hpSEq, hpFEq]; exact hctxEq (Expr.mkAppN Cur args)
       cases pRes with
-      | needBeta _ _ _ _ _ | needIotaCert _ _ _ _ _ _ _ _ _ _ _ _ _ _ => exact False.elim hsrP
+      | needBeta _ _ _ _ _ | needIotaCert _ _ _ _ _ _ _ _ _ _ _ _ _ _ | needIotaMajorWhnf _ _ _ _ _ _ _ _ _ _ => exact False.elim hsrP
       | fallback =>
         exact ⟨hext0P, hstP, hepP, htlP, htcP, hmrP,
                haCP.trans haC1, hpCP.trans hpC1,
@@ -1619,7 +1948,7 @@ private theorem wmRunLoop_step {envAt : UInt32 → Env .anon} {fuel : Nat}
          haC1, hpC1, fun idx _ => by dsimp only [WmArea.argAt, WmArea.setArgSp, WmArea.setProjSp]; rw [haS1],
          fun idx _ => by dsimp only [WmArea.setArgSp, WmArea.setProjSp]; rw [hpSt1, hpFd1, hpMk1]; exact ⟨rfl, rfl, rfl⟩, trivial⟩
       cases rZ with
-      | needBeta _ _ _ _ _ | needProjCert _ _ _ _ _ _ | needIotaCert _ _ _ _ _ _ _ _ _ _ _ _ _ _ | fallback =>
+      | needBeta _ _ _ _ _ | needProjCert _ _ _ _ _ _ | needIotaCert _ _ _ _ _ _ _ _ _ _ _ _ _ _ | needIotaMajorWhnf _ _ _ _ _ _ _ _ _ _ | fallback =>
         exact hfallZ
       | done red =>
         obtain ⟨hredD, hredR⟩ := hsrZ
@@ -1670,7 +1999,7 @@ private theorem wmRunLoop_step {envAt : UInt32 → Env .anon} {fuel : Nat}
          fun idx _ => by dsimp only [WmArea.argAt, WmArea.setArgSp, WmArea.setProjSp]; rw [haS1],
          fun idx _ => by dsimp only [WmArea.setArgSp, WmArea.setProjSp]; rw [hpSt1, hpFd1, hpMk1]; exact ⟨rfl, rfl, rfl⟩, trivial⟩
       cases rB with
-      | needProjCert _ _ _ _ _ _ | needIotaCert _ _ _ _ _ _ _ _ _ _ _ _ _ _ | fallback => exact hfallB
+      | needProjCert _ _ _ _ _ _ | needIotaCert _ _ _ _ _ _ _ _ _ _ _ _ _ _ | needIotaMajorWhnf _ _ _ _ _ _ _ _ _ _ | fallback => exact hfallB
       | done red =>
         obtain ⟨RedE, remArgs, hredD, hremArgs, hfvB, hredR⟩ := hsrB
         have hproj1 : ProjStackDenotes st1.arena st1.wm projBase rootArgBase st1.wm.projSp argBase ctx := by
@@ -1812,6 +2141,32 @@ private theorem wmRunLoop_step {envAt : UInt32 → Env .anon} {fuel : Nat}
       | fallback =>
         exact ⟨hext0I, hstI, hepI.trans hepN, htlI.trans htlN, htcI.trans htcN,
                Nat.le_trans hmrN hmrI, haCI.trans haCN, hpCI.trans hpCN, haKI0, hpKI0, trivial⟩
+      | needIotaMajorWhnf recHead majorRaw recCid' majorIdx rulePrefix needArgs numLvls recTop oAB oPB =>
+        obtain ⟨hrcidEq, hoAB, hoPB, haSpI, haKIAll, hrecTop, hmI, hrP, hneed, hnl,
+                hvisR, hkindR, hRRead, hRecHeadD, husL, hneedLe, hMajRawD⟩ := hsrI
+        subst hrcidEq
+        have hprojI : ProjStackDenotes stI.arena stI.wm projBase rootArgBase stI.wm.projSp oAB ctx := by
+          have h0 := (hprojN.mono hextI).agree (by rw [hpSpI]; exact Nat.le_refl _)
+            (by rw [haSpI, haSpN]; exact hargs.1) (fun idx hidx => haKI idx hidx) hpKI
+          rw [hoAB]; rwa [← hpSpI] at h0
+        have hargsI : ArgStackDenotes stI.arena stI.wm oAB stI.wm.argSp args := by
+          have h0 := (hargsN.mono hextI).agree (by rw [haSpI]; exact Nat.le_refl _) haKIAll
+          rw [hoAB]; rwa [← haSpI] at h0
+        refine ⟨hext0I, hstI, hepI.trans hepN, htlI.trans htlN, htcI.trans htcN,
+                Nat.le_trans hmrN hmrI, haCI.trans haCN, hpCI.trans hpCN, haKI0, hpKI0,
+                hoPB, by rw [hoAB]; exact hrLo, by rw [hoAB, haSpI, haSpN]; exact hargs.1,
+                by rw [hpSpI, hpSpN]; exact hpLo, hrecTop,
+                by rw [← hextN.env_eq_get]; exact hmI,
+                by rw [← hextN.env_eq_get]; exact hrP,
+                hneed,
+                by rw [← hextN.env_eq_get]; exact hnl,
+                by rw [← hextN.env_eq_get, ← htlN]; exact hvisR,
+                by rw [← hextN.env_eq_get]; exact hkindR,
+                by rw [← hextN.env_eq_get]; exact hRRead,
+                us, args, ctx, hneedLe, husL,
+                by rw [← hextN.env_eq_get]; exact hRecHeadD, hMajRawD, hargsI, hprojI,
+                fun _ hTO => by rw [← hcidEq] at hTO; exact hTO,
+                fun _ _ _ _ _ _ => by rw [hcidEq]; exact KhmRedLE.refl _⟩
       | needIotaCert recTy ctorTy recArgBase majorIdx rulePrefix
           majArgBase ctorParams nfields majPrep rhsApp needParamsEq needIdxEq oAB oPB =>
         obtain ⟨hoAB, hoPB, hmajAB, haKIAll, hneedLe, hrecABNat, hoABleRec, hrecAdd,
@@ -1845,7 +2200,7 @@ private theorem wmRunLoop_step {envAt : UInt32 → Env .anon} {fuel : Nat}
           have hTakeMI : (args.take (majorIdx.toNat + 1)).take majorIdx.toNat = args.take majorIdx.toNat := by
             rw [List.take_take, Nat.min_eq_left (by omega)]
           rw [hTakeEq] at hP; rw [hTakeMI] at hIdx hC2
-          have hR := hIotaRed lim caps d hlim (htcN ▸ hcomp) (hextN.env_eq_get ▸ hcsLim) hC1 hP hIdx hC2
+          have hR := hIotaRed lim caps d trivial hlim (htcN ▸ hcomp) (hextN.env_eq_get ▸ hcsLim) hC1 hP hIdx hC2
           rw [hextN.env_eq_get, hcidEq] at hR
           exact hproj.congr_redLE hR
       | done rIota =>
@@ -1868,7 +2223,7 @@ private theorem wmRunLoop_step {envAt : UInt32 → Env .anon} {fuel : Nat}
               rw [← hextN.env_eq_get, ← hcidEq] at hIn
               exact hWrap _ (hIotaOrd S hIn))
             (fun lim caps d hlim hcomp hcsLim => by
-              have hR := hIotaRed lim caps d hlim (htcN ▸ hcomp) (hextN.env_eq_get ▸ hcsLim)
+              have hR := hIotaRed lim caps d trivial hlim (htcN ▸ hcomp) (hextN.env_eq_get ▸ hcsLim)
               rw [hextN.env_eq_get, hcidEq] at hR
               exact hproj.congr_redLE hR) hcall
         · have hrEq0' : rIota = nullHandle := by
@@ -1988,6 +2343,18 @@ theorem wmMutual_sound (envAt : UInt32 → Env .anon) : ∀ fuel : Nat, WmMutual
            fun _ _ _ _ _ _ _ _ _ h1 h2 h3 h4 => wmFinishStuck_step ih.2.2.2 ih.2.2.1 h1 h2 h3 h4,
            fun _ _ _ _ _ _ _ _ _ _ h1 h2 h3 h4 => wmRunLoop_step ih h1 h2 h3 h4⟩
 
+theorem wmFinishStuck_sound {envAt : UInt32 → Env .anon} {fuel : Nat}
+    {allowZeta : Bool} {st : WmState} {cur : ExprId}
+    {argBase projBase rootArgBase : UInt32}
+    {Cur : Expr .anon} {args : List (Expr .anon)} {ctx : Expr .anon → Expr .anon}
+    (hst : WmFullStateInv envAt st) (hcur : ExprDenotes st.arena cur Cur)
+    (hargs : ArgStackDenotes st.arena st.wm argBase st.wm.argSp args)
+    (hproj : ProjStackDenotes st.arena st.wm projBase rootArgBase st.wm.projSp argBase ctx) :
+    WmStepPost envAt st rootArgBase projBase (ctx (Expr.mkAppN Cur args))
+      (wmFinishStuck fuel allowZeta st cur argBase projBase) :=
+  (wmMutual_sound envAt fuel).2.2.1 allowZeta st cur argBase projBase rootArgBase Cur args ctx
+    hst hcur hargs hproj
+
 /-- **Main Krivine Head Machine Soundness (`wmRunLoop`):**
 Every non-fallback outcome (`.done`, `.needBeta`, `.needProjCert`, `.needIotaCert`)
 preserves `WmFullStateInv`, extends the arena monotonically, preserves LIFO stack slices
@@ -2053,7 +2420,7 @@ theorem wmRun_sound {envAt : UInt32 → Env .anon} {fuel : Nat}
     obtain ⟨haSp1, hpSp1, Out, hOutD, _, hRed⟩ := hsr
     exact ⟨hext1, hst1, hep1, htl1, htc1, hmr1, haSp1, hpSp1, haK1, hpK1,
            fun _ => ⟨Out, hOutD, hRed⟩⟩
-  | needBeta _ _ _ _ _ | needProjCert _ _ _ _ _ _ | needIotaCert _ _ _ _ _ _ _ _ _ _ _ _ _ _ | fallback =>
+  | needBeta _ _ _ _ _ | needProjCert _ _ _ _ _ _ | needIotaCert _ _ _ _ _ _ _ _ _ _ _ _ _ _ | needIotaMajorWhnf _ _ _ _ _ _ _ _ _ _ | fallback =>
     exact ⟨hext1, hst1.withWm hwmRWF, hep1, htl1, htc1, hmr1, rfl, rfl, haK1, hpK1,
            fun h => by rw [isSentinel32_fallback] at h; exact Bool.noConfusion h⟩
 
@@ -2123,6 +2490,10 @@ private theorem wmBetaPeelLoop_envPref (a : ConIxArena) (argBase : UInt32) :
       rw [Array.getD_eq_getD_getElem?, Array.getD_eq_getD_getElem?, Array.getElem?_setIfInBounds]
       have hne : wm.envSp.toNat ≠ idx.toNat := by omega
       simp [hne]
+    have hpeEq : wmAreaPopArgPushEnv wm (wm.argSp - 1) (wm.argAt (wm.argSp - 1)) =
+        (wm.setArgSp (wm.argSp - 1)).pushEnv (wm.argAt (wm.argSp - 1)) := by
+      cases wm; rfl
+    rw [hpeEq]
     rcases hp : (wm.setArgSp (wm.argSp - 1)).pushEnv (wm.argAt (wm.argSp - 1)) with ⟨wm1, ok⟩
     rw [hp] at h1; dsimp only at h1 ⊢
     refine ite_elim (fun _ => h1) (fun _ => ?_)
@@ -2348,6 +2719,7 @@ private theorem wmIotaCheckLvls_wm (cH rH : ExprId) (n off : Nat) :
 private theorem wmDeltaAfterNote_envKept (st1 : WmState) (e valId declReq : ExprId) (nLvls f : Nat) :
     WmEK st1.wm (wmDeltaAfterNote st1 e valId declReq nLvls f) := by
   unfold wmDeltaAfterNote
+  dsimp (config := { zeta := true, iota := false }) only
   refine ite_elim (fun _ => .refl _) (fun _ => ?_)
   have hp := pushConstLvlsLoop_envFields st1.arena e nLvls nLvls 0 st1.wm
   rcases hr : pushConstLvlsLoop st1.arena e nLvls nLvls 0 st1.wm with ⟨wm1, ok⟩
@@ -2396,6 +2768,7 @@ private theorem wmInstLevelsCached_envKept (st : WmState) (cE rE : ExprId) (n f 
     by_cases hhit : (st.instC.getSessionRaw (packPair30 cE rE) st.curEpoch != notFound32) = true
     · rw [prop_ite_true hhit]; exact .refl _
     · rw [prop_ite_false hhit]
+      dsimp (config := { zeta := true, iota := false }) only
       have hp := pushConstLvlsLoop_envFields st.arena cE n n 0 st.wm
       rcases hrp : pushConstLvlsLoop st.arena cE n n 0 st.wm with ⟨wm1, okL⟩
       rw [hrp] at hp
@@ -2443,55 +2816,60 @@ private theorem wmProjAfterNote_envKept (fLvl fBody : Nat) (st1 : WmState)
     (fieldIdx ctorCid numParams numLvls ctorArgBase cHead cArity ab pb : UInt32) :
     WmEK st1.wm (wmProjAfterNote fLvl fBody st1 cs pt ti fieldIdx ctorCid numParams numLvls
       ctorArgBase cHead cArity ab pb) := by
-  unfold wmProjAfterNote
-  have hp := pushConstLvlsLoop_envFields st1.arena cHead numLvls.toNat numLvls.toNat 0 st1.wm
-  rcases hrp : pushConstLvlsLoop st1.arena cHead numLvls.toNat numLvls.toNat 0 st1.wm with ⟨wm2, okL⟩
+  rcases st1 with ⟨ar0, wm0, rwc0, dc0, ic0, ll0, ep0, tl0, tc0, mrl0⟩
+  rw [wmProjAfterNote]
+  have hp := pushConstLvlsLoop_envFields ar0 cHead numLvls.toNat numLvls.toNat 0 wm0
+  rcases hrp : pushConstLvlsLoop ar0 cHead numLvls.toNat numLvls.toNat 0 wm0 with ⟨wm2, okL⟩
   rw [hrp] at hp
-  have he2 : WmEnvKept st1.wm wm2 := wmEnvKept_of_fields hp.1 hp.2.1 hp.2.2
+  have he2 : WmEnvKept wm0 wm2 := wmEnvKept_of_fields hp.1 hp.2.1 hp.2.2
   cases okL with
   | false => exact he2
   | true =>
     let fCont : ConIxArena × Bool → WmState × WmStepRes := fun (a1, fireOk) =>
       if !fireOk then
-        ({ st1 with arena := a1, wm := (wm2.setLvlSp st1.wm.lvlSp).setArgSp ctorArgBase }, .done nullHandle)
+        (⟨a1, (wm2.setLvlSp wm0.lvlSp).setArgSp ctorArgBase, rwc0, dc0, ic0, ll0, ep0, tl0, tc0, mrl0⟩, .done nullHandle)
       else
         let fieldPos := numParams + fieldIdx
         let fieldVal := wm2.argAt (wm2.argSp - (1 : UInt32) - fieldPos)
         let rawCtorTy := cs.typeIdAt ctorCid
         if telescopeSlotsAllNever a1 cArity.toNat rawCtorTy then
-          ({ st1 with arena := a1, wm := (wm2.setLvlSp st1.wm.lvlSp).setArgSp ctorArgBase }, .done fieldVal)
+          (⟨a1, (wm2.setLvlSp wm0.lvlSp).setArgSp ctorArgBase, rwc0, dc0, ic0, ll0, ep0, tl0, tc0, mrl0⟩, .done fieldVal)
         else
-          let (st2, ctorTyInst) := wmInstLevelsCached
-            { st1 with arena := a1, wm := wm2.setLvlSp st1.wm.lvlSp } cHead rawCtorTy numLvls.toNat fBody
+          let st2a : WmState := ⟨a1, wm2.setLvlSp wm0.lvlSp, rwc0, dc0, ic0, ll0, ep0, tl0, tc0, mrl0⟩
+          let (st2, ctorTyInst) := wmInstLevelsCached st2a cHead rawCtorTy numLvls.toNat fBody
           if isSentinel32 ctorTyInst then
             ({ st2 with wm := st2.wm.setArgSp ctorArgBase }, .fallback)
           else if telescopeSlotsAllNever st2.arena cArity.toNat ctorTyInst then
             ({ st2 with wm := st2.wm.setArgSp ctorArgBase }, .done fieldVal)
           else
             (st2, .needProjCert ctorTyInst ctorArgBase cArity fieldVal ab pb)
-    suffices hRest : ∀ fireRes : ConIxArena × Bool, WmEK st1.wm (fCont fireRes) by
+    suffices hRest : ∀ fireRes : ConIxArena × Bool, WmEK wm0 (fCont fireRes) by
       exact hRest _
     rintro ⟨a1, fireOk⟩
     cases fireOk with
     | false => exact he2
     | true =>
-      change WmEK st1.wm (if telescopeSlotsAllNever a1 cArity.toNat (cs.typeIdAt ctorCid) = true then _ else _)
+      change WmEK wm0 (if telescopeSlotsAllNever a1 cArity.toNat (cs.typeIdAt ctorCid) = true then _ else _)
       by_cases htn : telescopeSlotsAllNever a1 cArity.toNat (cs.typeIdAt ctorCid) = true
       · rw [prop_ite_true htn]; exact he2
       · rw [prop_ite_false htn]
-        have hi := wmInstLevelsCached_envKept { st1 with arena := a1, wm := wm2.setLvlSp st1.wm.lvlSp }
+        dsimp (config := { zeta := true, iota := false }) only
+        have hi := wmInstLevelsCached_envKept
+          ⟨a1, wm2.setLvlSp wm0.lvlSp, rwc0, dc0, ic0, ll0, ep0, tl0, tc0, mrl0⟩
           cHead (cs.typeIdAt ctorCid) numLvls.toNat fBody
-        rcases hri : wmInstLevelsCached { st1 with arena := a1, wm := wm2.setLvlSp st1.wm.lvlSp }
+        rcases hri : wmInstLevelsCached
+          ⟨a1, wm2.setLvlSp wm0.lvlSp, rwc0, dc0, ic0, ll0, ep0, tl0, tc0, mrl0⟩
           cHead (cs.typeIdAt ctorCid) numLvls.toNat fBody with ⟨st2, cti⟩
         rw [hri] at hi
-        have he3 : WmEnvKept st1.wm st2.wm := he2.trans hi
+        have he3 : WmEnvKept wm0 st2.wm := he2.trans hi
         dsimp only
-        refine ite_elim (P := WmEK st1.wm) (fun _ => he3) (fun _ => ?_)
-        refine ite_elim (P := WmEK st1.wm) (fun _ => he3) (fun _ => he3)
+        refine ite_elim (P := WmEK wm0) (fun _ => he3) (fun _ => ?_)
+        refine ite_elim (P := WmEK wm0) (fun _ => he3) (fun _ => he3)
 
 private theorem wmProj_envKept (st : WmState) (sCid fIdx scr ab pb : UInt32) :
     WmEK st.wm (wmProj st sCid fIdx scr ab pb) := by
   unfold wmProj wmProjCore
+  dsimp (config := { zeta := true, iota := false }) only
   refine ite_elim (fun _ => .refl _) (fun _ => ite_elim (fun _ => .refl _) (fun _ => ite_elim (fun _ => .refl _) (fun _ => ?_)))
   have hu := unwindAppToStackLoop_envFields st.arena 1024 st.wm scr
   rcases hru : unwindAppToStackLoop st.arena 1024 st.wm scr with ⟨wm1, cHead, okU⟩
@@ -2510,18 +2888,18 @@ private theorem wmProj_envKept (st : WmState) (sCid fIdx scr ab pb : UInt32) :
     st.wm.argSp cHead (wm1.argSp - st.wm.argSp) ab pb
   rwa [wmNoteReadLim_wm] at h
 
-private theorem wmIotaAfterCtorTy_envKept (st4 : WmState) (a3 : ConIxArena) (wm5 : WmArea)
+private theorem wmIotaAfterCtorTy_envKept (st4 : WmState)
     (rhsInst recTyInst ctorTyInst majPrep majorIdx rulePrefix needArgs
      recTop majArgBase majArity ctorParams nfields rFlags outerArgBase outerProjBase : UInt32) :
-    WmEK wm5 (wmIotaAfterCtorTy st4 a3 wm5 rhsInst recTyInst ctorTyInst majPrep majorIdx
+    WmEK st4.wm (wmIotaAfterCtorTy st4 rhsInst recTyInst ctorTyInst majPrep majorIdx
       rulePrefix needArgs recTop majArgBase majArity ctorParams nfields rFlags
       outerArgBase outerProjBase) := by
   unfold wmIotaAfterCtorTy
+  dsimp (config := { zeta := true, iota := false }) only
   split
   refine ite_elim (fun _ => .refl _) (fun _ => ?_)
   split
   refine ite_elim (fun _ => .refl _) (fun _ => ?_)
-  dsimp only
   refine ite_elim (fun _ => .refl _) (fun _ => .refl _)
 
 private theorem wmIotaAfterRec_envKept (fInst : Nat) (st5 : WmState) (cs : ConstSoA)
@@ -2536,7 +2914,7 @@ private theorem wmIotaAfterRec_envKept (fInst : Nat) (st5 : WmState) (cs : Const
   rw [hri] at hi
   dsimp only
   refine ite_elim (P := WmEK st5.wm) (fun _ => hi) (fun _ => ?_)
-  exact hi.trans (wmIotaAfterCtorTy_envKept st6 st6.arena st6.wm _ _ _ _ _ _ _ _ _ _ _ _ _ _ _)
+  exact hi.trans (wmIotaAfterCtorTy_envKept st6 _ _ _ _ _ _ _ _ _ _ _ _ _ _ _)
 
 private theorem wmEK_instEnv {wm : WmArea} {st : WmState} {wmX : WmArea} {ab1 ab2 : UInt32}
     (h : WmEnvKept wm wmX) (p : ConIxArena × ExprId) :
@@ -2584,7 +2962,7 @@ private theorem wmIotaAfterCtor_fuse_envKept {st3 st5 : WmState}
             if ok1 then pushClosedStackSliceLoop st5.arena majFieldTop nfields.toNat 0 wmP1
             else (wmP1, false)
           if ok2 then
-            if exprMaskClosed st5.arena innerBody then
+            if st5.arena.isClosedExact innerBody then
               ({ st5 with wm := (wmP2.setEnvSp envBase).setArgSp (majArgBase - needArgs) }, WmStepRes.done innerBody)
             else if st5.arena.exprTag innerBody == etagBVar && u32Lt (st5.arena.exprArg0 innerBody) (rulePrefix + nfields) then
               let rep := wmP2.envAt (envBase + (rulePrefix + nfields) - (1 : UInt32) - st5.arena.exprArg0 innerBody)
@@ -2631,7 +3009,7 @@ private theorem wmIotaAfterCtor_fuse_envKept {st3 st5 : WmState}
             if ok1 then pushClosedStackSliceLoop st5.arena (st5.wm.argSp - (1 : UInt32) - ctorParams) nfields.toNat 0 wmP1
             else (wmP1, false)
           if ok2 then
-            if exprMaskClosed st5.arena innerBody then
+            if st5.arena.isClosedExact innerBody then
               ({ st5 with wm := (wmP2.setEnvSp st5.wm.envSp).setArgSp (majArgBase - needArgs) }, WmStepRes.done innerBody)
             else if st5.arena.exprTag innerBody == etagBVar && u32Lt (st5.arena.exprArg0 innerBody) (rulePrefix + nfields) then
               let rep := wmP2.envAt (st5.wm.envSp + (rulePrefix + nfields) - (1 : UInt32) - st5.arena.exprArg0 innerBody)
@@ -2669,7 +3047,7 @@ private theorem wmIotaAfterCtor_fuse_envKept {st3 st5 : WmState}
         WmEK st3.wm (match p2 with
         | (wmP2, ok2) =>
           if ok2 then
-            if exprMaskClosed st5.arena innerBody then
+            if st5.arena.isClosedExact innerBody then
               ({ st5 with wm := (wmP2.setEnvSp st5.wm.envSp).setArgSp (majArgBase - needArgs) }, WmStepRes.done innerBody)
             else if st5.arena.exprTag innerBody == etagBVar && u32Lt (st5.arena.exprArg0 innerBody) (rulePrefix + nfields) then
               let rep := wmP2.envAt (st5.wm.envSp + (rulePrefix + nfields) - (1 : UInt32) - st5.arena.exprArg0 innerBody)
@@ -2698,8 +3076,8 @@ private theorem wmIotaAfterCtor_fuse_envKept {st3 st5 : WmState}
     have heP2 : WmEnvKept st3.wm (wmP2.setEnvSp st5.wm.envSp) := hiR.trans ⟨rfl, hp2'.2.1, hp2'.2.2⟩
     cases ok2 with
     | true =>
-      change WmEK st3.wm (if exprMaskClosed st5.arena innerBody = true then _ else _)
-      by_cases hcl : exprMaskClosed st5.arena innerBody = true
+      change WmEK st3.wm (if st5.arena.isClosedExact innerBody = true then _ else _)
+      by_cases hcl : st5.arena.isClosedExact innerBody = true
       · rw [prop_ite_true hcl]; exact heP2
       · rw [prop_ite_false hcl]
         by_cases hbv : (st5.arena.exprTag innerBody == etagBVar && u32Lt (st5.arena.exprArg0 innerBody) (rulePrefix + nfields)) = true
@@ -2723,216 +3101,84 @@ private theorem wmIotaAfterCtor_envKept (fInst : Nat) (st3 : WmState) (cs : Cons
       needArgs numLvls ctorNumLvls recTop majArgBase majArity ctorParams nfields rFlags rhsRaw
       outerArgBase outerProjBase lvlOff) := by
   unfold wmIotaAfterCtor
-  suffices h1 : ∀ (p1 : WmState × Bool), WmEq st3.wm p1 →
-      WmEK st3.wm (match p1 with
-      | (st4, lvlsOk) =>
-        if !lvlsOk then
-          ({ st4 with wm := st4.wm.setArgSp majArgBase }, WmStepRes.done nullHandle)
-        else
-          let (st5, rhsInst) := wmInstLevelsCached st4 recHead rhsRaw numLvls.toNat fInst
-          if isSentinel32 rhsInst then
-            ({ st5 with wm := st5.wm.setArgSp majArgBase }, WmStepRes.fallback)
-          else
-            let needParamsEq := (rFlags &&& rflagParamsBlind) == (0 : UInt32) && ctorParams != (0 : UInt32)
-            let needIdxEq := majorIdx != rulePrefix
-            if !needParamsEq && !needIdxEq &&
-                telescopeSlotsAllNever st5.arena needArgs.toNat (cs.typeIdAt recCid) &&
-                telescopeSlotsAllNever st5.arena majArity.toNat (cs.typeIdAt ctorCid) then
-              let totalArgs := rulePrefix + nfields
-              let (innerBody, canFuse) := peelNeverLamsLoop st5.arena totalArgs.toNat rhsInst
-              if canFuse && totalArgs != (0 : UInt32) then
-                let envBase := st5.wm.envSp
-                let majFieldTop := st5.wm.argSp - (1 : UInt32) - ctorParams
-                let (wmP1, ok1) := pushClosedStackSliceLoop st5.arena recTop rulePrefix.toNat 0 st5.wm
-                let (wmP2, ok2) :=
-                  if ok1 then pushClosedStackSliceLoop st5.arena majFieldTop nfields.toNat 0 wmP1
-                  else (wmP1, false)
-                if ok2 then
-                  if exprMaskClosed st5.arena innerBody then
-                    ({ st5 with wm := (wmP2.setEnvSp envBase).setArgSp (majArgBase - needArgs) }, WmStepRes.done innerBody)
-                  else if st5.arena.exprTag innerBody == etagBVar && u32Lt (st5.arena.exprArg0 innerBody) totalArgs then
-                    let rep := wmP2.envAt (envBase + totalArgs - (1 : UInt32) - st5.arena.exprArg0 innerBody)
-                    ({ st5 with wm := (wmP2.setEnvSp envBase).setArgSp (majArgBase - needArgs) }, WmStepRes.done rep)
-                  else
-                    let (aRed, red) := wmInstEnv wmP2 envBase totalArgs st5.curEpoch fInst st5.arena (0 : UInt32) innerBody
-                    if isSentinel32 red then
-                      ({ st5 with arena := aRed, wm := (wmP2.setEnvSp envBase).setArgSp majArgBase }, WmStepRes.fallback)
-                    else
-                      ({ st5 with arena := aRed, wm := (wmP2.setEnvSp envBase).setArgSp (majArgBase - needArgs) }, WmStepRes.done red)
-                else
-                  let wm3 := wmP2.setEnvSp envBase
-                  let (a4, rhsWithPrefix) :=
-                    applyStackSliceLoop wm3 recTop st5.curEpoch rulePrefix.toNat 0 st5.arena rhsInst
-                  if isSentinel32 rhsWithPrefix then
-                    ({ st5 with arena := a4, wm := wm3.setArgSp majArgBase }, WmStepRes.fallback)
-                  else
-                    let (a5, rhsApp) :=
-                      applyStackSliceLoop wm3 (wm3.argSp - (1 : UInt32) - ctorParams) st5.curEpoch nfields.toNat 0 a4 rhsWithPrefix
-                    if isSentinel32 rhsApp then
-                      ({ st5 with arena := a5, wm := wm3.setArgSp majArgBase }, WmStepRes.fallback)
-                    else
-                      ({ st5 with arena := a5, wm := wm3.setArgSp (majArgBase - needArgs) }, WmStepRes.done rhsApp)
-              else
-                let (a4, rhsWithPrefix) :=
-                  applyStackSliceLoop st5.wm recTop st5.curEpoch rulePrefix.toNat 0 st5.arena rhsInst
-                if isSentinel32 rhsWithPrefix then
-                  ({ st5 with arena := a4, wm := st5.wm.setArgSp majArgBase }, WmStepRes.fallback)
-                else
-                  let (a5, rhsApp) :=
-                    applyStackSliceLoop st5.wm (st5.wm.argSp - (1 : UInt32) - ctorParams) st5.curEpoch nfields.toNat 0 a4 rhsWithPrefix
-                  if isSentinel32 rhsApp then
-                    ({ st5 with arena := a5, wm := st5.wm.setArgSp majArgBase }, WmStepRes.fallback)
-                  else
-                    ({ st5 with arena := a5, wm := st5.wm.setArgSp (majArgBase - needArgs) }, WmStepRes.done rhsApp)
-            else
-              let (st6, recTyInst) := wmInstLevelsCached st5 recHead (cs.typeIdAt recCid) numLvls.toNat fInst
-              if isSentinel32 recTyInst then
-                ({ st6 with wm := st6.wm.setArgSp majArgBase }, WmStepRes.fallback)
-              else
-                wmIotaAfterRec fInst st6 cs cHead rhsInst recTyInst majPrep
-                  ctorCid majorIdx rulePrefix needArgs ctorNumLvls recTop majArgBase majArity
-                  ctorParams nfields rFlags outerArgBase outerProjBase) by
-    exact h1 _ (wmIotaCheckLvls_wm cHead recHead ctorNumLvls.toNat lvlOff ctorNumLvls.toNat 0 st3)
-  rintro ⟨st4, lvlsOk⟩ hcl
-  cases lvlsOk with
-  | false =>
-    change WmEnvKept st3.wm (st4.wm.setArgSp majArgBase)
-    dsimp only [WmArea.setArgSp]; rw [hcl]; exact .refl _
-  | true =>
-    suffices h2 : ∀ (p2 : WmState × ExprId), WmEK st3.wm p2 →
-        WmEK st3.wm (match p2 with
-        | (st5, rhsInst) =>
-          if isSentinel32 rhsInst then
-            ({ st5 with wm := st5.wm.setArgSp majArgBase }, WmStepRes.fallback)
-          else
-            let needParamsEq := (rFlags &&& rflagParamsBlind) == (0 : UInt32) && ctorParams != (0 : UInt32)
-            let needIdxEq := majorIdx != rulePrefix
-            if !needParamsEq && !needIdxEq &&
-                telescopeSlotsAllNever st5.arena needArgs.toNat (cs.typeIdAt recCid) &&
-                telescopeSlotsAllNever st5.arena majArity.toNat (cs.typeIdAt ctorCid) then
-              let totalArgs := rulePrefix + nfields
-              let (innerBody, canFuse) := peelNeverLamsLoop st5.arena totalArgs.toNat rhsInst
-              if canFuse && totalArgs != (0 : UInt32) then
-                let envBase := st5.wm.envSp
-                let majFieldTop := st5.wm.argSp - (1 : UInt32) - ctorParams
-                let (wmP1, ok1) := pushClosedStackSliceLoop st5.arena recTop rulePrefix.toNat 0 st5.wm
-                let (wmP2, ok2) :=
-                  if ok1 then pushClosedStackSliceLoop st5.arena majFieldTop nfields.toNat 0 wmP1
-                  else (wmP1, false)
-                if ok2 then
-                  if exprMaskClosed st5.arena innerBody then
-                    ({ st5 with wm := (wmP2.setEnvSp envBase).setArgSp (majArgBase - needArgs) }, WmStepRes.done innerBody)
-                  else if st5.arena.exprTag innerBody == etagBVar && u32Lt (st5.arena.exprArg0 innerBody) totalArgs then
-                    let rep := wmP2.envAt (envBase + totalArgs - (1 : UInt32) - st5.arena.exprArg0 innerBody)
-                    ({ st5 with wm := (wmP2.setEnvSp envBase).setArgSp (majArgBase - needArgs) }, WmStepRes.done rep)
-                  else
-                    let (aRed, red) := wmInstEnv wmP2 envBase totalArgs st5.curEpoch fInst st5.arena (0 : UInt32) innerBody
-                    if isSentinel32 red then
-                      ({ st5 with arena := aRed, wm := (wmP2.setEnvSp envBase).setArgSp majArgBase }, WmStepRes.fallback)
-                    else
-                      ({ st5 with arena := aRed, wm := (wmP2.setEnvSp envBase).setArgSp (majArgBase - needArgs) }, WmStepRes.done red)
-                else
-                  let wm3 := wmP2.setEnvSp envBase
-                  let (a4, rhsWithPrefix) :=
-                    applyStackSliceLoop wm3 recTop st5.curEpoch rulePrefix.toNat 0 st5.arena rhsInst
-                  if isSentinel32 rhsWithPrefix then
-                    ({ st5 with arena := a4, wm := wm3.setArgSp majArgBase }, WmStepRes.fallback)
-                  else
-                    let (a5, rhsApp) :=
-                      applyStackSliceLoop wm3 (wm3.argSp - (1 : UInt32) - ctorParams) st5.curEpoch nfields.toNat 0 a4 rhsWithPrefix
-                    if isSentinel32 rhsApp then
-                      ({ st5 with arena := a5, wm := wm3.setArgSp majArgBase }, WmStepRes.fallback)
-                    else
-                      ({ st5 with arena := a5, wm := wm3.setArgSp (majArgBase - needArgs) }, WmStepRes.done rhsApp)
-              else
-                let (a4, rhsWithPrefix) :=
-                  applyStackSliceLoop st5.wm recTop st5.curEpoch rulePrefix.toNat 0 st5.arena rhsInst
-                if isSentinel32 rhsWithPrefix then
-                  ({ st5 with arena := a4, wm := st5.wm.setArgSp majArgBase }, WmStepRes.fallback)
-                else
-                  let (a5, rhsApp) :=
-                    applyStackSliceLoop st5.wm (st5.wm.argSp - (1 : UInt32) - ctorParams) st5.curEpoch nfields.toNat 0 a4 rhsWithPrefix
-                  if isSentinel32 rhsApp then
-                    ({ st5 with arena := a5, wm := st5.wm.setArgSp majArgBase }, WmStepRes.fallback)
-                  else
-                    ({ st5 with arena := a5, wm := st5.wm.setArgSp (majArgBase - needArgs) }, WmStepRes.done rhsApp)
-            else
-              let (st6, recTyInst) := wmInstLevelsCached st5 recHead (cs.typeIdAt recCid) numLvls.toNat fInst
-              if isSentinel32 recTyInst then
-                ({ st6 with wm := st6.wm.setArgSp majArgBase }, WmStepRes.fallback)
-              else
-                wmIotaAfterRec fInst st6 cs cHead rhsInst recTyInst majPrep
-                  ctorCid majorIdx rulePrefix needArgs ctorNumLvls recTop majArgBase majArity
-                  ctorParams nfields rFlags outerArgBase outerProjBase) by
-      have hiR0 := wmInstLevelsCached_envKept st4 recHead rhsRaw numLvls.toNat fInst
-      exact h2 _ (by change WmEnvKept st3.wm _; rw [← hcl]; exact hiR0)
-    rintro ⟨st5, rhsInst⟩ hiR
-    by_cases hsR : isSentinel32 rhsInst = true
-    · change WmEK st3.wm (if isSentinel32 rhsInst = true then _ else _)
-      rw [prop_ite_true hsR]; exact hiR
-    · change WmEK st3.wm (if isSentinel32 rhsInst = true then _ else _)
-      rw [prop_ite_false hsR]
-      by_cases hFast :
-          (!((rFlags &&& rflagParamsBlind) == (0 : UInt32) && ctorParams != (0 : UInt32)) &&
-           !(majorIdx != rulePrefix) &&
-           telescopeSlotsAllNever st5.arena needArgs.toNat (cs.typeIdAt recCid) &&
-           telescopeSlotsAllNever st5.arena majArity.toNat (cs.typeIdAt ctorCid)) = true
-      · change WmEK st3.wm (if (!((rFlags &&& rflagParamsBlind) == (0 : UInt32) && ctorParams != (0 : UInt32)) &&
-           !(majorIdx != rulePrefix) &&
-           telescopeSlotsAllNever st5.arena needArgs.toNat (cs.typeIdAt recCid) &&
-           telescopeSlotsAllNever st5.arena majArity.toNat (cs.typeIdAt ctorCid)) = true then _ else _)
-        rw [prop_ite_true hFast]
-        exact wmIotaAfterCtor_fuse_envKept hiR (peelNeverLamsLoop st5.arena (rulePrefix + nfields).toNat rhsInst)
-      · change WmEK st3.wm (if (!((rFlags &&& rflagParamsBlind) == (0 : UInt32) && ctorParams != (0 : UInt32)) &&
-           !(majorIdx != rulePrefix) &&
-           telescopeSlotsAllNever st5.arena needArgs.toNat (cs.typeIdAt recCid) &&
-           telescopeSlotsAllNever st5.arena majArity.toNat (cs.typeIdAt ctorCid)) = true then _ else _)
-        rw [prop_ite_false hFast]
-        suffices h3 : ∀ (p3 : WmState × ExprId), WmEK st5.wm p3 →
-            WmEK st3.wm (match p3 with
-            | (st6, recTyInst) =>
-              if isSentinel32 recTyInst then
-                ({ st6 with wm := st6.wm.setArgSp majArgBase }, WmStepRes.fallback)
-              else
-                wmIotaAfterRec fInst st6 cs cHead rhsInst recTyInst majPrep
-                  ctorCid majorIdx rulePrefix needArgs ctorNumLvls recTop majArgBase majArity
-                  ctorParams nfields rFlags outerArgBase outerProjBase) by
-          exact h3 _ (wmInstLevelsCached_envKept st5 recHead (cs.typeIdAt recCid) numLvls.toNat fInst)
-        rintro ⟨st6, recTyInst⟩ hiRec
-        by_cases hsRec : isSentinel32 recTyInst = true
-        · change WmEK st3.wm (if isSentinel32 recTyInst = true then _ else _)
-          rw [prop_ite_true hsRec]; exact hiR.trans hiRec
-        · change WmEK st3.wm (if isSentinel32 recTyInst = true then _ else _)
-          rw [prop_ite_false hsRec]
-          exact (hiR.trans hiRec).trans (wmIotaAfterRec_envKept fInst st6 cs cHead rhsInst recTyInst majPrep ctorCid majorIdx
-            rulePrefix needArgs ctorNumLvls recTop majArgBase majArity ctorParams nfields rFlags outerArgBase outerProjBase)
+  have hcl := wmIotaCheckLvls_wm cHead recHead ctorNumLvls.toNat lvlOff ctorNumLvls.toNat 0 st3
+  rcases h1 : wmIotaCheckLvls cHead recHead ctorNumLvls.toNat lvlOff ctorNumLvls.toNat 0 st3 with ⟨st4, lvlsOk⟩
+  rw [h1] at hcl; dsimp only [WmEq] at hcl
+  refine ite_not_elim (P := WmEK st3.wm)
+    (fun _ => by change WmEnvKept st3.wm (st4.wm.setArgSp majArgBase); dsimp only [WmArea.setArgSp]; rw [hcl]; exact .refl _)
+    (fun _ => ?_)
+  have hiR0 := wmInstLevelsCached_envKept st4 recHead rhsRaw numLvls.toNat fInst
+  rcases h2 : wmInstLevelsCached st4 recHead rhsRaw numLvls.toNat fInst with ⟨st5, rhsInst⟩
+  rw [h2] at hiR0
+  have hiR : WmEnvKept st3.wm st5.wm := by change WmEnvKept st3.wm st5.wm; rw [← hcl]; exact hiR0
+  refine ite_elim (P := WmEK st3.wm) (fun _ => hiR) (fun _ => ?_)
+  refine ite_elim (P := WmEK st3.wm) (fun _ => ?_) (fun _ => ?_)
+  · dsimp (config := { zeta := true, iota := false }) only
+    exact wmIotaAfterCtor_fuse_envKept hiR (peelNeverLamsLoop st5.arena (rulePrefix + nfields).toNat rhsInst)
+  · have hiRec := wmInstLevelsCached_envKept st5 recHead (cs.typeIdAt recCid) numLvls.toNat fInst
+    rcases h3 : wmInstLevelsCached st5 recHead (cs.typeIdAt recCid) numLvls.toNat fInst with ⟨st6, recTyInst⟩
+    rw [h3] at hiRec
+    refine ite_elim (P := WmEK st3.wm) (fun _ => hiR.trans hiRec) (fun _ => ?_)
+    exact (hiR.trans hiRec).trans (wmIotaAfterRec_envKept fInst st6 cs cHead rhsInst recTyInst majPrep ctorCid majorIdx
+      rulePrefix needArgs ctorNumLvls recTop majArgBase majArity ctorParams nfields rFlags outerArgBase outerProjBase)
 
 private theorem wmNatLitToCtor_wm (st : WmState) (e : ExprId) :
     WmEq st.wm (wmNatLitToCtor st e) := by
   unfold wmNatLitToCtor
+  dsimp only [WmState.withMkConst0]
   refine ite_elim (P := WmEq st.wm) (fun _ => rfl) (fun _ => ?_)
-  let st1 := st.noteReadLim (st.arena.env.consts.declLimitAt cidNatSucc + 1)
-  have hw1 : st1.wm = st.wm := wmNoteReadLim_wm st _
-  cases st.arena.exprNatVal e with
-  | zero =>
-    dsimp only
-    rcases st1.arena.mkConst0 cidNatZero st1.curEpoch with ⟨a1, r⟩
-    exact hw1
-  | succ k =>
-    dsimp only
-    rcases st1.arena.mkConst0 cidNatSucc st1.curEpoch with ⟨a1, sHead⟩
-    dsimp only
-    refine ite_elim (P := WmEq st.wm) (fun _ => hw1) (fun _ => ?_)
-    rcases a1.mkNatLit k st1.curEpoch with ⟨a2, kLit⟩
-    dsimp only
-    refine ite_elim (P := WmEq st.wm) (fun _ => hw1) (fun _ => ?_)
-    rcases a2.mkApp sHead kLit st1.curEpoch with ⟨a3, r⟩
-    exact hw1
+  refine ite_elim (P := WmEq st.wm) (fun _ => ?_) (fun _ => ?_)
+  · let st1 := st.noteReadLim (st.arena.env.consts.declLimitAt cidNatSucc + 1)
+    have hw1 : st1.wm = st.wm := wmNoteReadLim_wm st _
+    cases st.arena.exprNatVal e with
+    | zero =>
+      dsimp only
+      rcases st1.arena.mkConst0 cidNatZero st1.curEpoch with ⟨a1, r⟩
+      exact hw1
+    | succ k =>
+      dsimp only
+      rcases st1.arena.mkConst0 cidNatSucc st1.curEpoch with ⟨a1, sHead⟩
+      dsimp only
+      refine ite_elim (P := WmEq st.wm) (fun _ => hw1) (fun _ => ?_)
+      rcases a1.mkNatLit k st1.curEpoch with ⟨a2, kLit⟩
+      dsimp only
+      refine ite_elim (P := WmEq st.wm) (fun _ => hw1) (fun _ => ?_)
+      rcases a2.mkApp sHead kLit st1.curEpoch with ⟨a3, r⟩
+      exact hw1
+  · refine ite_elim (P := WmEq st.wm) (fun _ => ?_) (fun _ => rfl)
+    refine ite_elim (P := WmEq st.wm) (fun _ => ?_) (fun _ => rfl)
+    have hw1 : (st.noteReadLim (u32Max (st.arena.env.consts.declLimitAt cidNatSucc + 1)
+      (st.arena.env.consts.declLimitAt cidNatAdd + 1))).wm = st.wm := wmNoteReadLim_wm st _
+    generalize hst1 : st.noteReadLim (u32Max (st.arena.env.consts.declLimitAt cidNatSucc + 1)
+      (st.arena.env.consts.declLimitAt cidNatAdd + 1)) = st1 at hw1 ⊢
+    dsimp only [WmEq]
+    cases wmRawNatLit? st1.arena (st.arena.exprArg1 e) with
+    | none => rfl
+    | some n =>
+      cases n with
+      | zero => exact hw1
+      | succ k =>
+        dsimp only
+        split
+        · split
+          · exact hw1
+          · split
+            · exact hw1
+            · split
+              · exact hw1
+              · split
+                · exact hw1
+                · split
+                  · exact hw1
+                  · split
+                    · exact hw1
+                    · exact hw1
+        · rfl
 
-private theorem wmIotaAfterMajor_envKept (fUnw fInst : Nat) (st1 : WmState) (cs : ConstSoA)
+theorem wmIotaAfterMajor_preserves_env (fUnw fInst : Nat) (st1 : WmState) (cs : ConstSoA)
     (recHead majW recCid majorIdx rulePrefix needArgs numLvls recTop outerArgBase outerProjBase : UInt32) :
-    WmEK st1.wm (wmIotaAfterMajor fUnw fInst st1 cs recHead majW recCid majorIdx rulePrefix
-      needArgs numLvls recTop outerArgBase outerProjBase) := by
+    WmEnvKept st1.wm (wmIotaAfterMajor fUnw fInst st1 cs recHead majW recCid majorIdx rulePrefix
+      needArgs numLvls recTop outerArgBase outerProjBase).1.wm := by
   unfold wmIotaAfterMajor
   have h2 := wmNatLitToCtor_wm st1 majW
   rcases hnc : wmNatLitToCtor st1 majW with ⟨st2, majPrep⟩
@@ -2976,74 +3222,78 @@ private theorem wmMutual_envKept : ∀ fuel : Nat,
     obtain ⟨ihNat, ihIota, ihFin, ihRun⟩ := wmMutual_envKept fuel
     refine ⟨?_, ?_, ?_, ?_⟩
     · intro st h n
+      have hArgEK : ∀ (st0 : WmState) (arg aSp0 pSp0 : UInt32),
+          WmEK st0.wm (wmNatArgEval fuel st0 arg aSp0 pSp0) := by
+        intro st0 arg aSp0 pSp0
+        unfold wmNatArgEval
+        cases wmRawNatLit? st0.arena arg with
+        | some _ => exact .refl _
+        | none =>
+          dsimp only
+          cases (st0.rawWhnfC.getHit arg st0.curEpoch st0.taskLimit st0.taskCaps).isHit with
+          | true => simp only [↓reduceIte]; change WmEnvKept st0.wm (st0.noteReadLim _).wm; rw [wmNoteReadLim_wm]; exact .refl _
+          | false =>
+            simp only [Bool.false_eq_true, ↓reduceIte]
+            rcases hr0 : wmRunLoop fuel true true { st0 with maxReadLim := (0 : UInt32) } arg aSp0 pSp0 with ⟨stR, r0⟩
+            have h1 : WmEnvKept st0.wm stR.wm := by have := ihRun true true { st0 with maxReadLim := (0 : UInt32) } arg aSp0 pSp0; rwa [hr0] at this
+            dsimp only [Prod.fst, Prod.snd, wmNatRunFinish]
+            cases r0 <;> exact h1
       rw [wmNatLit_succ]
       refine ite_elim (fun _ => .refl _) (fun _ => ?_)
       refine ite_elim (fun _ => ?_) (fun _ => ?_)
       · refine ite_elim (fun _ => .refl _) (fun _ => ?_)
-        rcases hr0 : wmRunLoop fuel true true st (st.wm.argAt (st.wm.argSp - 1)) st.wm.argSp st.wm.projSp with ⟨st1, r0⟩
-        have h1 : WmEnvKept st.wm st1.wm := by have := ihRun true true st (st.wm.argAt (st.wm.argSp - 1)) st.wm.argSp st.wm.projSp; rwa [hr0] at this
-        rw [prod_casesOn_mk]
-        cases r0 with
-        | done w0 =>
+        have h1 := hArgEK st (st.wm.argAt (st.wm.argSp - 1)) st.wm.argSp st.wm.projSp
+        rcases hr0 : wmNatArgEval fuel st (st.wm.argAt (st.wm.argSp - 1)) st.wm.argSp st.wm.projSp with ⟨st1, w0⟩
+        rw [hr0] at h1; dsimp only [Prod.fst, Prod.snd]
+        refine ite_elim (fun _ => h1) (fun _ => ?_)
+        cases wmRawNatLit? st1.arena w0 with
+        | none => exact h1
+        | some k =>
           dsimp only
+          rcases hmk : (st1.noteReadLim (st1.arena.env.consts.declLimitAt cidNatSucc + 1)).arena.mkNatLit (k + 1)
+              (st1.noteReadLim (st1.arena.env.consts.declLimitAt cidNatSucc + 1)).curEpoch with ⟨a1, res⟩
+          dsimp only [Prod.fst, Prod.snd]
+          refine ite_elim
+            (fun _ => by change WmEnvKept st.wm (st1.noteReadLim _).wm; rwa [wmNoteReadLim_wm])
+            (fun _ => by change WmEnvKept st.wm ((st1.noteReadLim _).wm.setArgSp _); dsimp only [WmArea.setArgSp]; rwa [wmNoteReadLim_wm])
+      · refine ite_elim (fun _ => .refl _) (fun _ => ite_elim (fun _ => .refl _) (fun _ => ?_))
+        refine ite_elim (fun _ => ?_) (fun _ => ite_elim (fun _ => ?_) (fun _ => .refl _))
+        · refine ite_elim (fun _ => .refl _) (fun _ => ?_)
+          have h1 := hArgEK st (st.wm.argAt (st.wm.argSp - 1)) st.wm.argSp st.wm.projSp
+          rcases hr0 : wmNatArgEval fuel st (st.wm.argAt (st.wm.argSp - 1)) st.wm.argSp st.wm.projSp with ⟨st1, w0⟩
+          rw [hr0] at h1; dsimp only [Prod.fst, Prod.snd]
+          refine ite_elim (fun _ => h1) (fun _ => ?_)
           cases wmRawNatLit? st1.arena w0 with
           | none => exact h1
           | some k =>
             dsimp only
-            rcases hmk : (st1.noteReadLim (st1.arena.env.consts.declLimitAt cidNatSucc + 1)).arena.mkNatLit (k + 1)
-                (st1.noteReadLim (st1.arena.env.consts.declLimitAt cidNatSucc + 1)).curEpoch with ⟨a1, res⟩
+            have hev := wmNatOpEval_envKept (st1.noteReadLim (st1.arena.env.consts.declLimitAt (st.arena.exprArg0 h) + 1)) (st.arena.exprArg0 h) k 0
+            rcases hrev : wmNatOpEval (st1.noteReadLim (st1.arena.env.consts.declLimitAt (st.arena.exprArg0 h) + 1)) (st.arena.exprArg0 h) k 0 with ⟨st3, res⟩
+            rw [hrev, wmNoteReadLim_wm] at hev
             dsimp only [Prod.fst, Prod.snd]
-            refine ite_elim
-              (fun _ => by change WmEnvKept st.wm (st1.noteReadLim _).wm; rwa [wmNoteReadLim_wm])
-              (fun _ => by change WmEnvKept st.wm ((st1.noteReadLim _).wm.setArgSp _); dsimp only [WmArea.setArgSp]; rwa [wmNoteReadLim_wm])
-        | _ => exact h1
-      · refine ite_elim (fun _ => .refl _) (fun _ => ite_elim (fun _ => .refl _) (fun _ => ?_))
-        refine ite_elim (fun _ => ?_) (fun _ => ite_elim (fun _ => ?_) (fun _ => .refl _))
+            refine ite_elim (fun _ => h1.trans hev) (fun _ => h1.trans hev)
         · refine ite_elim (fun _ => .refl _) (fun _ => ?_)
-          rcases hr0 : wmRunLoop fuel true true st (st.wm.argAt (st.wm.argSp - 1)) st.wm.argSp st.wm.projSp with ⟨st1, r0⟩
-          have h1 : WmEnvKept st.wm st1.wm := by have := ihRun true true st (st.wm.argAt (st.wm.argSp - 1)) st.wm.argSp st.wm.projSp; rwa [hr0] at this
-          rw [prod_casesOn_mk]
-          cases r0 with
-          | done w0 =>
+          have h1 := hArgEK st (st.wm.argAt (st.wm.argSp - 1)) st.wm.argSp st.wm.projSp
+          rcases hr0 : wmNatArgEval fuel st (st.wm.argAt (st.wm.argSp - 1)) st.wm.argSp st.wm.projSp with ⟨st1, w0⟩
+          rw [hr0] at h1; dsimp only [Prod.fst, Prod.snd]
+          refine ite_elim (fun _ => h1) (fun _ => ?_)
+          cases wmRawNatLit? st1.arena w0 with
+          | none => exact h1
+          | some k1 =>
             dsimp only
-            cases wmRawNatLit? st1.arena w0 with
-            | none => exact h1
-            | some k =>
+            have h2 := hArgEK st1 (st.wm.argAt (st.wm.argSp - 2)) st.wm.argSp st.wm.projSp
+            rcases hr1 : wmNatArgEval fuel st1 (st.wm.argAt (st.wm.argSp - 2)) st.wm.argSp st.wm.projSp with ⟨st2, w1⟩
+            rw [hr1] at h2; dsimp only [Prod.fst, Prod.snd]
+            refine ite_elim (fun _ => h1.trans h2) (fun _ => ?_)
+            cases wmRawNatLit? st2.arena w1 with
+            | none => exact h1.trans h2
+            | some k2 =>
               dsimp only
-              have hev := wmNatOpEval_envKept (st1.noteReadLim (st1.arena.env.consts.declLimitAt (st.arena.exprArg0 h) + 1)) (st.arena.exprArg0 h) k 0
-              rcases hrev : wmNatOpEval (st1.noteReadLim (st1.arena.env.consts.declLimitAt (st.arena.exprArg0 h) + 1)) (st.arena.exprArg0 h) k 0 with ⟨st3, res⟩
+              have hev := wmNatOpEval_envKept (st2.noteReadLim (st2.arena.env.consts.declLimitAt (st.arena.exprArg0 h) + 1)) (st.arena.exprArg0 h) k1 k2
+              rcases hrev : wmNatOpEval (st2.noteReadLim (st2.arena.env.consts.declLimitAt (st.arena.exprArg0 h) + 1)) (st.arena.exprArg0 h) k1 k2 with ⟨st4, res⟩
               rw [hrev, wmNoteReadLim_wm] at hev
               dsimp only [Prod.fst, Prod.snd]
-              refine ite_elim (fun _ => h1.trans hev) (fun _ => h1.trans hev)
-          | _ => exact h1
-        · refine ite_elim (fun _ => .refl _) (fun _ => ?_)
-          rcases hr0 : wmRunLoop fuel true true st (st.wm.argAt (st.wm.argSp - 1)) st.wm.argSp st.wm.projSp with ⟨st1, r0⟩
-          have h1 : WmEnvKept st.wm st1.wm := by have := ihRun true true st (st.wm.argAt (st.wm.argSp - 1)) st.wm.argSp st.wm.projSp; rwa [hr0] at this
-          rw [prod_casesOn_mk]
-          cases r0 with
-          | done w0 =>
-            dsimp only
-            cases wmRawNatLit? st1.arena w0 with
-            | none => exact h1
-            | some k1 =>
-              dsimp only
-              rcases hr1 : wmRunLoop fuel true true st1 (st.wm.argAt (st.wm.argSp - 2)) st1.wm.argSp st1.wm.projSp with ⟨st2, r1⟩
-              have h2 : WmEnvKept st1.wm st2.wm := by have := ihRun true true st1 (st.wm.argAt (st.wm.argSp - 2)) st1.wm.argSp st1.wm.projSp; rwa [hr1] at this
-              dsimp only [Prod.fst, Prod.snd]
-              cases r1 with
-              | done w1 =>
-                dsimp only
-                cases wmRawNatLit? st2.arena w1 with
-                | none => exact h1.trans h2
-                | some k2 =>
-                  dsimp only
-                  have hev := wmNatOpEval_envKept (st2.noteReadLim (st2.arena.env.consts.declLimitAt (st.arena.exprArg0 h) + 1)) (st.arena.exprArg0 h) k1 k2
-                  rcases hrev : wmNatOpEval (st2.noteReadLim (st2.arena.env.consts.declLimitAt (st.arena.exprArg0 h) + 1)) (st.arena.exprArg0 h) k1 k2 with ⟨st4, res⟩
-                  rw [hrev, wmNoteReadLim_wm] at hev
-                  dsimp only [Prod.fst, Prod.snd]
-                  refine ite_elim (fun _ => (h1.trans h2).trans hev) (fun _ => (h1.trans h2).trans hev)
-              | _ => exact h1.trans h2
-          | _ => exact h1
+              refine ite_elim (fun _ => (h1.trans h2).trans hev) (fun _ => (h1.trans h2).trans hev)
     · intro st h n ab pb
       rw [wmIota_succ]
       refine ite_elim (fun _ => .refl _) (fun _ => ite_elim (fun _ => .refl _) (fun _ => ite_elim (fun _ => .refl _) (fun _ => ?_)))
@@ -3052,7 +3302,7 @@ private theorem wmMutual_envKept : ∀ fuel : Nat,
       have hw0 : st0.wm = st.wm := wmNoteReadLim_wm st _
       have htr0 : WmEnvKept st.wm st0.wm := by rw [hw0]; exact .refl _
       refine ite_elim (P := WmEK st.wm) (fun _ => ?_) (fun _ => ?_)
-      · exact htr0.trans (wmIotaAfterMajor_envKept 1024 512 st0 st.arena.env.consts h
+      · exact htr0.trans (wmIotaAfterMajor_preserves_env 1024 512 st0 st.arena.env.consts h
           (st0.wm.argAt (st0.wm.argSp - 1 - hi16 (st.arena.env.consts.aux0At (st.arena.exprArg0 h))))
           (st.arena.exprArg0 h)
           (hi16 (st.arena.env.consts.aux0At (st.arena.exprArg0 h)))
@@ -3066,7 +3316,7 @@ private theorem wmMutual_envKept : ∀ fuel : Nat,
             st0.curEpoch st0.taskLimit st0.taskCaps
           have htr1 : WmEnvKept st.wm (st0.noteReadLim wHit.reqLim).wm := by
             rw [wmNoteReadLim_wm, hw0]; exact .refl _
-          exact htr1.trans (wmIotaAfterMajor_envKept 1024 512 (st0.noteReadLim wHit.reqLim) st.arena.env.consts h
+          exact htr1.trans (wmIotaAfterMajor_preserves_env 1024 512 (st0.noteReadLim wHit.reqLim) st.arena.env.consts h
             wHit.val (st.arena.exprArg0 h)
             (hi16 (st.arena.env.consts.aux0At (st.arena.exprArg0 h)))
             (lo16 (st.arena.env.consts.aux0At (st.arena.exprArg0 h)))
@@ -3084,10 +3334,11 @@ private theorem wmMutual_envKept : ∀ fuel : Nat,
           dsimp only [Prod.fst, Prod.snd]
           cases rMaj with
           | done majW =>
-            exact hrun.trans (wmIotaAfterMajor_envKept 1024 512
+            exact hrun.trans (wmIotaAfterMajor_preserves_env 1024 512
               { st1 with rawWhnfC := st1.rawWhnfC.insert _ majW st1.maxReadLim st1.taskCaps st1.curEpoch,
                          maxReadLim := u32Max st0.maxReadLim st1.maxReadLim }
               st.arena.env.consts h majW _ _ _ _ _ _ ab pb)
+          | fallback => exact hrun
           | _ => exact hrun
     · intro az st cur ab pb
       rw [wmFinishStuck_succ]
@@ -3170,6 +3421,12 @@ private theorem wmMutual_envKept : ∀ fuel : Nat,
           refine ite_elim (fun _ => ((h1.trans h2).trans h3).trans (ihRun dd az stD dRes ab pb))
             (fun _ => ((h1.trans h2).trans h3).trans (ihFin az stD cur ab pb))
         | _ => exact h1.trans h2
+
+/-- Unconditional LIFO preservation of `WmArea.envExprs`, `envSp`, and `envCap` across `wmFinishStuck`. -/
+theorem wmFinishStuck_preserves_env (fuel : Nat) (allowZeta : Bool) (st : WmState)
+    (cur argBase projBase : UInt32) :
+    WmEnvKept st.wm (wmFinishStuck fuel allowZeta st cur argBase projBase).1.wm :=
+  (wmMutual_envKept fuel).2.2.1 allowZeta st cur argBase projBase
 
 /-- Unconditional LIFO preservation of `WmArea.envExprs`, `envSp`, and `envCap` across `wmRunLoop`. -/
 theorem wmRunLoop_preserves_env (fuel : Nat) (doDelta allowZeta : Bool) (st : WmState)

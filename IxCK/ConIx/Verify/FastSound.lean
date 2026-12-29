@@ -30,6 +30,91 @@ private local instance (priority := high) : BEq UInt64 := ⟨beqU64⟩
 private local instance (priority := high) : BEq Nat := ⟨Nat.beq⟩
 private local instance (priority := high) : BEq Bool := ⟨beqBool⟩
 
+private theorem withUnwindApp_eq_fs2 (w : ConIxWorker) (fuel : Nat) (e : ExprId) :
+    w.withUnwindApp fuel e =
+      Prod.casesOn (unwindAppToStackLoop w.arena fuel w.wm e) fun wm1 p2 =>
+        Prod.casesOn p2 fun hd ok => ({ w with wm := wm1 }, hd, ok) := by
+  cases w; rfl
+
+private theorem withPushEnv_eq_fs2 (w : ConIxWorker) (arg : ExprId) :
+    w.withPushEnv arg =
+      Prod.casesOn (w.wm.pushEnv arg) fun wm1 ok => ({ w with wm := wm1 }, ok) := by
+  cases w; rfl
+
+private theorem withMkConst0_eq_fs2 (w : ConIxWorker) (cid : ConstId) :
+    w.withMkConst0 cid =
+      Prod.casesOn (w.arena.mkConst0 cid w.curEpoch) fun ar1 id => ({ w with arena := ar1 }, id) := by
+  cases w; rfl
+
+private theorem withMkNatLit_eq_fs2 (w : ConIxWorker) (n : Nat) :
+    w.withMkNatLit n =
+      Prod.casesOn (w.arena.mkNatLit n w.curEpoch) fun ar1 id => ({ w with arena := ar1 }, id) := by
+  cases w; rfl
+
+private theorem withMkLvlSuccSort_eq_fs2 (w : ConIxWorker) (u : LevelId) :
+    w.withMkLvlSuccSort u =
+      Prod.casesOn (w.arena.mkLvlSucc u w.curEpoch) fun ar1 su =>
+        if isSentinel32 su = true then ({ w with arena := ar1 }, fallbackSentinel32)
+        else Prod.casesOn (ar1.mkSort su w.curEpoch) fun ar2 res => ({ w with arena := ar2 }, res) := by
+  cases w; rfl
+
+private theorem withMkLvlIMaxSort_eq_fs2 (w : ConIxWorker) (u v : LevelId) :
+    w.withMkLvlIMaxSort u v =
+      Prod.casesOn (w.arena.mkLvlIMax u v w.curEpoch) fun ar1 im =>
+        if isSentinel32 im = true then ({ w with arena := ar1 }, fallbackSentinel32)
+        else Prod.casesOn (ar1.mkSort im w.curEpoch) fun ar2 res => ({ w with arena := ar2 }, res) := by
+  cases w; rfl
+
+private theorem withAbstractForallE_eq_fs2 (w : ConIxWorker) (fvId : UInt32) (wmFuel : Nat)
+    (dom body pw : ExprId) :
+    w.withAbstractForallE fvId wmFuel dom body pw =
+      Prod.casesOn (wmAbstract1 fvId w.curEpoch wmFuel w.arena (0 : UInt32) body) fun ar1 bAbs =>
+        if isSentinel32 bAbs = true then ({ w with arena := ar1 }, fallbackSentinel32)
+        else Prod.casesOn (ar1.mkForallE dom bAbs pw w.curEpoch) fun ar2 res => ({ w with arena := ar2 }, res) := by
+  cases w; rfl
+
+private theorem withWmInst1_eq_fs2 (w : ConIxWorker) (wmFuel : Nat) (body val : ExprId) :
+    w.withWmInst1 wmFuel body val =
+      Prod.casesOn (wmInst1 wmFuel w.arena w.wm body val w.curEpoch) fun ar1 p2 =>
+        Prod.casesOn p2 fun wm1 b => ({ w with arena := ar1, wm := wm1 }, b) := by
+  cases w; rfl
+
+private theorem withOpenBinderInst1_eq_fs2 (w : ConIxWorker) (wmFuel : Nat) (dom body : ExprId)
+    (domIsProp : Bool) :
+    w.withOpenBinderInst1 wmFuel dom body domIsProp =
+      Prod.casesOn (w.fvars.openBinder w.arena dom w.curEpoch domIsProp) fun fv1 openRes =>
+        if isSentinel32 openRes.fvarExpr = true then
+          ({ w with arena := openRes.arena, fvars := fv1 }, (0 : UInt32), fallbackSentinel32)
+        else
+          Prod.casesOn (wmInst1 wmFuel openRes.arena w.wm body openRes.fvarExpr w.curEpoch) fun ar2 p2 =>
+            Prod.casesOn p2 fun wm2 bodyOpen =>
+              if isSentinel32 bodyOpen = true then
+                ({ w with arena := ar2, wm := wm2, fvars := fv1.closeBinder }, (0 : UInt32), fallbackSentinel32)
+              else
+                ({ w with arena := ar2, wm := wm2, fvars := fv1 }, openRes.fvarId, bodyOpen) := by
+  cases w; rfl
+
+private theorem withOpenBinderInst2_eq_fs2 (w : ConIxWorker) (wmFuel : Nat) (dom bodyA bodyB : ExprId) :
+    w.withOpenBinderInst2 wmFuel dom bodyA bodyB =
+      Prod.casesOn (w.fvars.openBinder w.arena dom w.curEpoch false) fun fv1 openRes =>
+        if isSentinel32 openRes.fvarExpr = true then
+          ({ w with arena := openRes.arena, fvars := fv1 }, fallbackSentinel32, fallbackSentinel32)
+        else
+          Prod.casesOn (wmInst1 wmFuel openRes.arena w.wm bodyA openRes.fvarExpr w.curEpoch) fun ar1 p1 =>
+            Prod.casesOn p1 fun wm1 b1 =>
+              Prod.casesOn (if isSentinel32 b1 = true then (ar1, wm1, fallbackSentinel32)
+                            else wmInst1 wmFuel ar1 wm1 bodyB openRes.fvarExpr w.curEpoch) fun ar2 p2 =>
+                Prod.casesOn p2 fun wm2 b2 =>
+                  if isSentinel32 b2 = true then
+                    ({ w with arena := ar2, wm := wm2, fvars := fv1.closeBinder }, b1, fallbackSentinel32)
+                  else
+                    ({ w with arena := ar2, wm := wm2, fvars := fv1 }, b1, b2) := by
+  cases w; rfl
+
+private theorem runConstLvlsIsEquivSelf_eq_fs2 (w : ConIxWorker) (h1 h2 : ExprId) :
+    w.runConstLvlsIsEquivSelf h1 h2 = w.runConstLvlsIsEquiv w.wm h1 h2 := by
+  cases w; rfl
+
 /-! ### 5.4 Batch B3 Step Proofs (`defEqCoreKhm`, `defEqStuckKhm`, `inferKhm`, `inferSpineWalkKhm`, `inferCoreKhm`, `fastMutual_sound`) -/
 
 private theorem defEqCoreKhm_binder {envAt : UInt32 → Env .anon} {fuel : Nat}
@@ -52,27 +137,18 @@ private theorem defEqCoreKhm_binder {envAt : UInt32 → Env .anon} {fuel : Nat}
       (if (!pwCodeValid (w.arena.exprPwCode a) || w.arena.exprPwCode a != w.arena.exprPwCode b) = true then
         (w, fallbackVerdict32)
        else
-        whnfResumeLoop.match_1 (fun _ => ConIxWorker × UInt32) (defEqKhm fuel w dom1 dom2) fun w1 okDom =>
+        whnfResumeLoop.match_6 (fun _ => ConIxWorker × UInt32) (defEqKhm fuel w dom1 dom2) fun w1 okDom =>
           if (okDom != acceptVerdict32) = true then (w1, fallbackVerdict32)
           else
-            inferCoreKhm.match_3 (fun _ => ConIxWorker × UInt32)
-              (w1.fvars.openBinder w1.arena dom2 w1.curEpoch) fun fv1 openRes =>
-              if isSentinel32 openRes.fvarExpr = true then
-                ({ w1 with arena := openRes.arena, fvars := fv1 }, fallbackVerdict32)
+            let bodyA := w1.arena.exprArg1 a
+            let bodyB := w1.arena.exprArg1 b
+            tryFunEtaKhm.match_1 (fun _ => ConIxWorker × UInt32)
+              (w1.withOpenBinderInst2 1024 dom2 bodyA bodyB) fun w1o b1 b2 =>
+              if isSentinel32 b2 = true then (w1o, fallbackVerdict32)
               else
-                unfoldHeadOnce.match_1 (fun _ => ConIxWorker × UInt32)
-                  (wmInst1 1024 openRes.arena w1.wm (w1.arena.exprArg1 a) openRes.fvarExpr w1.curEpoch)
-                  fun ar1 wm1 b1 =>
-                  defEqCoreKhm.match_1 (fun _ => ConIxWorker × UInt32)
-                    (if isSentinel32 b1 = true then (ar1, wm1, fallbackSentinel32)
-                     else wmInst1 1024 ar1 wm1 (w1.arena.exprArg1 b) openRes.fvarExpr w1.curEpoch)
-                    fun ar2 wm2 b2 =>
-                    if isSentinel32 b2 = true then
-                      ({ w1 with arena := ar2, wm := wm2, fvars := fv1.closeBinder }, fallbackVerdict32)
-                    else
-                      whnfResumeLoop.match_1 (fun _ => ConIxWorker × UInt32)
-                        (defEqKhm fuel { w1 with arena := ar2, wm := wm2, fvars := fv1 } b1 b2)
-                        fun w2 okBody => ({ w2 with fvars := w2.fvars.closeBinder }, okBody)) := by
+                whnfResumeLoop.match_6 (fun _ => ConIxWorker × UInt32)
+                  (defEqKhm fuel w1o b1 b2)
+                  fun w2 okBody => ({ w2 with fvars := w2.fvars.closeBinder }, okBody)) := by
   let A := if isLam then Expr.lam Dom1 Body1 mb1 else .forallE Dom1 Body1 mb1
   let B := if isLam then Expr.lam Dom2 Body2 mb2 else .forallE Dom2 Body2 mb2
   have hAct1 : ActiveExpr w.fvars Dom1 ∧ ActiveExpr w.fvars Body1 := by
@@ -91,7 +167,7 @@ private theorem defEqCoreKhm_binder {envAt : UInt32 → Env .anon} {fuel : Nat}
   have hDom := ih.hDefEq w dom1 dom2 Dom1 Dom2 hw hD1 hD2 hAct1.1 hAct2.1
   rcases hrDom : defEqKhm fuel w dom1 dom2 with ⟨w1, okDom⟩
   rw [hrDom] at hDom
-  delta whnfResumeLoop.match_1; rw [prod_casesOn_mk_fs]
+  delta whnfResumeLoop.match_6; rw [prod_casesOn_mk_fs]
   obtain ⟨hpb1, hDomOk⟩ := hDom
   refine ite_elim_fs (P := DefEqKhmPost envAt w A B)
     (fun _ => ⟨hpb1, fun h => absurd h acceptVerdict_ne_fallback_fs⟩) (fun hokD => ?_)
@@ -101,35 +177,42 @@ private theorem defEqCoreKhm_binder {envAt : UInt32 → Env .anon} {fuel : Nat}
     | false =>
       have : (okDom != acceptVerdict32) = true := by show (!beqU32 _ _) = true; exact congrArg (!·) hb
       rw [this] at hokD; exact Bool.noConfusion hokD
+  extract_lets bodyA bodyB
+  rw [withOpenBinderInst2_eq_fs2]
   have hOpen := openBinder_spec (isPrf := false) hpb1.inv'.arenaInv hpb1.inv'.fvarValid
     hpb1.inv'.fvarChain hpb1.inv'.fvarEntries (hD2.mono hpb1.arenaExt) (fun h => Bool.noConfusion h)
   rcases hrOp : w1.fvars.openBinder w1.arena dom2 w1.curEpoch false with ⟨fv1, openRes⟩
   rw [hrOp] at hOpen
-  delta inferCoreKhm.match_3; rw [prod_casesOn_mk_fs]
+  rw [prod_casesOn_mk_fs]
   obtain ⟨hextOp, hiOp, hfvExtOp, hsvOp, hacOp, hentOp, hFailOp, hOkOp⟩ := hOpen
-  refine ite_elim_fs (P := DefEqKhmPost envAt w A B) (fun hSensOp => ?_) (fun hnsOp => ?_)
-  · have hfvEq := hFailOp hSensOp
+  cases hSensOp : isSentinel32 openRes.fvarExpr with
+  | true =>
+    rw [ite_true_fs]; delta tryFunEtaKhm.match_1
+    simp (config := { zeta := false, zetaDelta := false, iota := false, proj := false, decide := false }) only [prod_casesOn_mk_fs, isSentinel32_fallback_fs]
+    have hfvEq := hFailOp hSensOp
     have hpbOp : WorkerPostBase envAt w1 { w1 with arena := openRes.arena, fvars := fv1 } :=
       ⟨hextOp, (hpb1.inv'.withArena hextOp hiOp).withFVars hfvExtOp hsvOp hacOp hentOp,
        hfvEq ▸ FVarSameActive.refl _, rfl, rfl, rfl, Nat.le_refl _,
        rfl, rfl, fun _ _ => rfl, rfl, rfl, fun _ _ => ⟨rfl, rfl, rfl⟩, WmEnvKept.refl _⟩
     exact ⟨hpb1.trans hpbOp, fun h => absurd h acceptVerdict_ne_fallback_fs⟩
-  · obtain ⟨hadOp, hstkOldOp, hstkTopOp, _, _, hltOp, hcdOp, hfvExprD, hsaClose⟩ := hOkOp hnsOp
+  | false =>
+    rw [ite_false_fs]
+    obtain ⟨hadOp, hstkOldOp, hstkTopOp, _, _, hltOp, hcdOp, hfvExprD, hsaClose⟩ := hOkOp hSensOp
     have ha1Eq : w1.arena.exprArg1 a = w.arena.exprArg1 a := hpb1.arenaExt.exprArg1_eq hALive
     have hb1Eq : w1.arena.exprArg1 b = w.arena.exprArg1 b := hpb1.arenaExt.exprArg1_eq hBLive
-    have hB1Op : ExprDenotes openRes.arena (w1.arena.exprArg1 a) Body1 := by
-      rw [ha1Eq]; exact (hB1.mono hpb1.arenaExt).mono hextOp
-    have hB2Op : ExprDenotes openRes.arena (w1.arena.exprArg1 b) Body2 := by
-      rw [hb1Eq]; exact (hB2.mono hpb1.arenaExt).mono hextOp
-    have hi1 := wmInst1_sound 1024 openRes.arena w1.wm (w1.arena.exprArg1 a) openRes.fvarExpr w1.curEpoch
+    have hB1Op : ExprDenotes openRes.arena bodyA Body1 := by
+      dsimp only [bodyA]; rw [ha1Eq]; exact (hB1.mono hpb1.arenaExt).mono hextOp
+    have hB2Op : ExprDenotes openRes.arena bodyB Body2 := by
+      dsimp only [bodyB]; rw [hb1Eq]; exact (hB2.mono hpb1.arenaExt).mono hextOp
+    have hi1 := wmInst1_sound 1024 openRes.arena w1.wm bodyA openRes.fvarExpr w1.curEpoch
       hiOp hpb1.inv'.wmWF hB1Op hfvExprD (by decide)
-    rcases hri1 : wmInst1 1024 openRes.arena w1.wm (w1.arena.exprArg1 a) openRes.fvarExpr w1.curEpoch with ⟨ar1, wm1, b1⟩
+    rcases hri1 : wmInst1 1024 openRes.arena w1.wm bodyA openRes.fvarExpr w1.curEpoch with ⟨ar1, wm1, b1⟩
     rw [hri1] at hi1
-    delta unfoldHeadOnce.match_1; rw [prod_casesOn_mk_fs, prod_casesOn_mk_fs]
+    simp (config := { zeta := false, zetaDelta := false, iota := false, proj := false, decide := false }) only [prod_casesOn_mk_fs]
     obtain ⟨hext1, hiA1, hwm1, haS1, haSp1, haC1, heSp1, heC1, heK1, hpSt1, hpFd1, hpMk1, hpSp1, hpC1, _, _, _, hb1Ok⟩ := hi1
     have hPair2 : ∃ ar2 wm2 b2,
         (if isSentinel32 b1 = true then (ar1, wm1, fallbackSentinel32)
-         else wmInst1 1024 ar1 wm1 (w1.arena.exprArg1 b) openRes.fvarExpr w1.curEpoch) = (ar2, wm2, b2) ∧
+         else wmInst1 1024 ar1 wm1 bodyB openRes.fvarExpr w1.curEpoch) = (ar2, wm2, b2) ∧
         ArenaExt ar1 ar2 ∧ ArenaInv ar2 ∧ wm2.WellFormed ∧
         wm2.argStack = wm1.argStack ∧ wm2.argSp = wm1.argSp ∧ wm2.argCap = wm1.argCap ∧
         WmEnvKept wm1 wm2 ∧
@@ -146,21 +229,25 @@ private theorem defEqCoreKhm_binder {envAt : UInt32 → Env .anon} {fuel : Nat}
                fun h => by rw [isSentinel32_fallback_fs] at h; exact Bool.noConfusion h⟩
       | false =>
         rw [ite_false_fs]
-        have hi2 := wmInst1_sound 1024 ar1 wm1 (w1.arena.exprArg1 b) openRes.fvarExpr w1.curEpoch
+        have hi2 := wmInst1_sound 1024 ar1 wm1 bodyB openRes.fvarExpr w1.curEpoch
           hiA1 hwm1 (hB2Op.mono hext1) (hfvExprD.mono hext1) (by decide)
-        rcases hri2 : wmInst1 1024 ar1 wm1 (w1.arena.exprArg1 b) openRes.fvarExpr w1.curEpoch with ⟨ar2, wm2, b2⟩
+        rcases hri2 : wmInst1 1024 ar1 wm1 bodyB openRes.fvarExpr w1.curEpoch with ⟨ar2, wm2, b2⟩
         rw [hri2] at hi2
         obtain ⟨hext2, hiA2, hwm2, haS2, haSp2, haC2, heSp2, heC2, heK2, hpSt2, hpFd2, hpMk2, hpSp2, hpC2, _, _, _, hb2Ok⟩ := hi2
         exact ⟨ar2, wm2, b2, rfl, hext2, hiA2, hwm2, haS2, haSp2, haC2, ⟨heSp2, heC2, heK2⟩,
                hpSt2, hpFd2, hpMk2, hpSp2, hpC2, fun hns2 =>
                ⟨rfl, hb2Ok hns2, wmInst1_zeta_eq hiA1 (hB2Op.mono hext1) (hfvExprD.mono hext1) (by rw [hri2]; exact hns2)⟩⟩
     obtain ⟨ar2, wm2, b2, hr2, hext2, hiA2, hwm2, haS2, haSp2, haC2, hEnv2, hpSt2, hpFd2, hpMk2, hpSp2, hpC2, hb2Ok⟩ := hPair2
-    rw [hr2, prod_fst_mk_fs, prod_snd_mk_fs, prod_fst_mk_fs, prod_snd_mk_fs]
+    rw [hr2]
+    simp (config := { zeta := false, zetaDelta := false, iota := false, proj := false, decide := false }) only [prod_casesOn_mk_fs]
     have hext12 : ArenaExt w1.arena ar2 := (hextOp.trans hext1).trans hext2
     have hEnv12 : WmEnvKept w1.wm wm2 := WmEnvKept.trans ⟨heSp1, heC1, heK1⟩ hEnv2
     have ⟨hsvCl, hacCl, hentCl, hfvCl⟩ := closeBinder_spec hsvOp hacOp (hentOp.mono (hext1.trans hext2))
-    refine ite_elim_fs (P := DefEqKhmPost envAt w A B) (fun _ => ?_) (fun hns2 => ?_)
-    · have hwFail : WorkerInv envAt { w1 with arena := ar2, wm := wm2, fvars := fv1.closeBinder } :=
+    cases hsb2 : isSentinel32 b2 with
+    | true =>
+      rw [ite_true_fs]; delta tryFunEtaKhm.match_1
+      simp (config := { zeta := false, zetaDelta := false, iota := false, proj := false, decide := false }) only [prod_casesOn_mk_fs, isSentinel32_fallback_fs]
+      have hwFail : WorkerInv envAt { w1 with arena := ar2, wm := wm2, fvars := fv1.closeBinder } :=
         (hpb1.inv'.withArenaWm hext12 hiA2 hwm2).withFVars (hfvExtOp.trans hfvCl) hsvCl hacCl hentCl
       exact ⟨hpb1.trans ⟨hext12, hwFail, hsaClose, rfl, rfl, rfl, Nat.le_refl _,
                haSp2.trans haSp1, haC2.trans haC1,
@@ -169,7 +256,10 @@ private theorem defEqCoreKhm_binder {envAt : UInt32 → Env .anon} {fuel : Nat}
                fun _ _ => by rw [hpSt2, hpFd2, hpMk2, hpSt1, hpFd1, hpMk1]; exact ⟨rfl, rfl, rfl⟩,
                hEnv12⟩,
              fun h => absurd h acceptVerdict_ne_fallback_fs⟩
-    · obtain ⟨hns1, hB2D, hZeta2⟩ := hb2Ok hns2
+    | false =>
+      rw [ite_false_fs]; delta tryFunEtaKhm.match_1
+      simp (config := { zeta := false, zetaDelta := false, iota := false, proj := false, decide := false }) only [prod_casesOn_mk_fs, hsb2, ite_false_fs]
+      obtain ⟨hns1, hB2D, hZeta2⟩ := hb2Ok hsb2
       have hB1D := (hb1Ok hns1).mono hext2
       have hZeta1 : zeta (Body1.instantiate1 (.fvar openRes.fvarId.toNat Dom2) 0) =
           (zeta Body1).instantiate1 (.fvar openRes.fvarId.toNat (zeta Dom2)) 0 :=
@@ -189,7 +279,7 @@ private theorem defEqCoreKhm_binder {envAt : UInt32 → Env .anon} {fuel : Nat}
         hwOp hB1D hB2D hActB1Op hActB2Op
       rcases hrBody : defEqKhm fuel wOp b1 b2 with ⟨w2, okBody⟩
       rw [hrBody] at hBody
-      rw [prod_fst_mk_fs, prod_snd_mk_fs]
+      rw [prod_casesOn_mk_fs]
       obtain ⟨hpb2, hBodyOk⟩ := hBody
       have ⟨hsvCl2, hacCl2, hentCl2, hfvCl2⟩ := closeBinder_spec hpb2.inv'.fvarValid hpb2.inv'.fvarChain hpb2.inv'.fvarEntries
       have hsaClose2 : FVarSameActive w1.fvars w2.fvars.closeBinder := by
@@ -461,7 +551,7 @@ private theorem defEqCoreKhm_step {envAt : UInt32 → Env .anon} {fuel : Nat}
         rcases hrlvW : w.runLvlIsEquiv (w.arena.exprArg0 a) (w.arena.exprArg0 b) 64 with ⟨w1', ok⟩
         obtain ⟨st1, hrlv, rfl⟩ := runLvlIsEquiv_inv hrlvW
         rw [hrlv] at hlv hdcL
-        dsimp (config := { proj := false, zeta := false, zetaDelta := false, etaStruct := .none }) only [trySameConstSpineKhm.match_1]
+        dsimp (config := { proj := false, zeta := false, zetaDelta := false, etaStruct := .none }) only [trySameConstSpineKhm.match_3]
         obtain ⟨hext1, hexpr1, hwm1, hep1, htl1, htc1, hmr1, hlvl1, hlvOk⟩ := hlv
         dsimp only [WmCachesEq, ConIxWorker.toWmState] at hdcL
         have hpb1 := hw.ofWmLvlState_post hext1 hexpr1 hwm1
@@ -610,7 +700,7 @@ private theorem defEqCoreKhm_step {envAt : UInt32 → Env .anon} {fuel : Nat}
   · have hPF1a := checkProofFastVisible_sound hpb2.inv' hA1D2
     rcases hrPF1a : checkProofFastVisible w2 a1 with ⟨w2a, pf1a⟩
     rw [hrPF1a] at hPF1a
-    delta inferCoreKhm.match_5; dsimp (config := { zeta := false, zetaDelta := false, proj := false, etaStruct := .none }) only
+    delta inferSpineWalkKhm.match_3; dsimp (config := { zeta := false, zetaDelta := false, proj := false, etaStruct := .none }) only
     obtain ⟨hpb2a, ha2a, _, hfv2a, hpf1aOk⟩ := hPF1a
     have hPair1b : ∃ w2b pf1b,
         (if pf1a = true then checkProofFastVisible w2a b1 else (w2a, false)) = (w2b, pf1b) ∧
@@ -640,11 +730,11 @@ private theorem defEqCoreKhm_step {envAt : UInt32 → Env .anon} {fuel : Nat}
         ((hpb2ab.activeExpr_iff A1).mpr hActA12) ((hpb2ab.activeExpr_iff B1).mpr hActB1)
       rcases hrPrep : defEqNatOffsetPrep w2b a1 b1 with ⟨wN1, baExpr, bbExpr, offReady⟩
       rw [hrPrep] at hPrep
-      delta defEqCoreKhm.match_3; dsimp (config := { zeta := false, zetaDelta := false, proj := false, etaStruct := .none }) only
+      delta defEqCoreKhm.match_1; dsimp (config := { zeta := false, zetaDelta := false, proj := false, etaStruct := .none }) only
       obtain ⟨hpbN1, hPrepOk⟩ := hPrep
       have hPairOff : ∃ w2c offHit,
           (if offReady = true then
-             whnfResumeLoop.match_1 (fun _ => ConIxWorker × Bool)
+             whnfResumeLoop.match_6 (fun _ => ConIxWorker × Bool)
                (defEqKhm fuel wN1 baExpr bbExpr) fun wN2 okBase => (wN2, beqU32 okBase acceptVerdict32)
            else (wN1, false)) = (w2c, offHit) ∧
           WorkerPostBase envAt w2b w2c ∧
@@ -696,14 +786,60 @@ private theorem defEqCoreKhm_step {envAt : UInt32 → Env .anon} {fuel : Nat}
             ((Bool.and_eq_true _ _).mp hBA).2 hSupStr)
       -- Lazy delta loop (skipped when neither side unfolds!)
       refine ite_elim_fs (P := DefEqKhmPost envAt w A B) (fun _ => ?_) (fun _ => ?_)
-      · have hLazy := ih.hLazyDelta w2c a1 b1 A1 B1 hpb2c.inv'
-          (hA1D2.mono hpb2ac.arenaExt) (hB1D.mono hpb2ac.arenaExt)
-          ((hpb2ac.activeExpr_iff A1).mpr hActA12) ((hpb2ac.activeExpr_iff B1).mpr hActB1)
-        rcases hrLazy : defEqLazyDeltaKhm fuel w2c a1 b1 with ⟨w3, a2, b2, matched⟩
+      · -- Check `DefEq.proofIrrel` BEFORE lazy delta on potential proofs
+        have hPairPrf : ∃ w2p prfHit,
+            (if (isNeverProofFast w2c.arena a1 || isNeverProofFast w2c.arena b1) = true then (w2c, false)
+             else
+               inferSpineWalkKhm.match_3 (fun _ => ConIxWorker × Bool) (isProofSlowKhm fuel w2c a1) fun wP1 p1 =>
+                 if (!p1) = true then (wP1, false)
+                 else isProofSlowKhm fuel wP1 b1) = (w2p, prfHit) ∧
+            WorkerPostBase envAt w2c w2p ∧
+            (prfHit = true → ∀ lim caps, w2p.maxReadLim.toNat ≤ lim.toNat →
+              capsCompatible w2c.taskCaps caps = true → CapsSound w2c.arena.env envAt lim caps →
+              KhmDefEq (envAt lim) w2p.fvars.activeDepth.toNat (renCanon w2p.fvars A1) (renCanon w2p.fvars B1)) := by
+          cases (isNeverProofFast w2c.arena a1 || isNeverProofFast w2c.arena b1) with
+          | true =>
+            rw [ite_true_fs]
+            exact ⟨w2c, false, rfl, WorkerPostBase.refl hpb2c.inv', fun h => Bool.noConfusion h⟩
+          | false =>
+            rw [ite_false_fs]
+            have hP1 := ih.hIsProofSlow w2c a1 A1 hpb2c.inv' (hA1D2.mono hpb2ac.arenaExt) ((hpb2ac.activeExpr_iff A1).mpr hActA12)
+            rcases hrP1 : isProofSlowKhm fuel w2c a1 with ⟨wP1, p1⟩
+            rw [hrP1] at hP1; delta inferSpineWalkKhm.match_3; rw [prod_casesOn_mk_fs]
+            obtain ⟨hpbP1, hP1Ok⟩ := hP1
+            cases p1 with
+            | false =>
+              rw [Bool.not_false, ite_true_fs]
+              exact ⟨wP1, false, rfl, hpbP1, fun h => Bool.noConfusion h⟩
+            | true =>
+              rw [Bool.not_true, ite_false_fs]
+              have hP2 := ih.hIsProofSlow wP1 b1 B1 hpbP1.inv'
+                (hB1D.mono (hpb2ac.arenaExt.trans hpbP1.arenaExt))
+                ((hpbP1.activeExpr_iff B1).mpr ((hpb2ac.activeExpr_iff B1).mpr hActB1))
+              rcases hrP2 : isProofSlowKhm fuel wP1 b1 with ⟨wP2, p2⟩
+              rw [hrP2] at hP2
+              obtain ⟨hpbP2, hP2Ok⟩ := hP2
+              refine ⟨wP2, p2, rfl, hpbP1.trans hpbP2, fun hp2 lim caps hlim hcomp hcs => ?_⟩
+              obtain ⟨Ta, Tta, U, hIa, hITa, hRU, hU0⟩ := hP1Ok rfl lim caps (Nat.le_trans hpbP2.mrLe hlim) hcomp hcs
+              obtain ⟨Tb, Ttb, V, hIb, hITb, hRV, hV0⟩ := hP2Ok hp2 lim caps hlim (hpbP1.tcEq ▸ hcomp) (hpbP1.arenaExt.env_eq_get ▸ hcs)
+              rw [hpbP2.activeDepth_eq, hpbP2.renCanon_eq hpbP1.inv' ((hpbP1.activeExpr_iff A1).mpr ((hpb2ac.activeExpr_iff A1).mpr hActA12))]
+              rw [hpbP2.activeDepth_eq] at hIb hITb hRV
+              exact .proofIrrel hIa hITa hRU hU0 hIb hITb hRV hV0
+        obtain ⟨w2p, prfHit, hrPrf, hpb2p, hPrfOk⟩ := hPairPrf
+        rw [hrPrf]; dsimp (config := { zeta := false, zetaDelta := false, proj := false, etaStruct := .none }) only
+        have hpb2ap := hpb2ac.trans hpb2p
+        refine ite_elim_fs (P := DefEqKhmPost envAt w A B)
+          (fun hPrfT => ⟨hpb12.trans hpb2ap, fun _ => hLift12 w2p hpb2ap (fun lim caps hlim hcomp hcs =>
+            hPrfOk hPrfT lim caps hlim (hpb2ac.tcEq ▸ hcomp) (hpb2ac.arenaExt.env_eq_get ▸ hcs))⟩)
+          (fun _ => ?_)
+        have hLazy := ih.hLazyDelta w2p a1 b1 A1 B1 hpb2p.inv'
+          (hA1D2.mono hpb2ap.arenaExt) (hB1D.mono hpb2ap.arenaExt)
+          ((hpb2ap.activeExpr_iff A1).mpr hActA12) ((hpb2ap.activeExpr_iff B1).mpr hActB1)
+        rcases hrLazy : defEqLazyDeltaKhm fuel w2p a1 b1 with ⟨w3, a2, b2, matched⟩
         rw [hrLazy] at hLazy
         dsimp (config := { zeta := false, zetaDelta := false, etaStruct := .none }) only
         obtain ⟨hpb3, A2, B2, hA2D, hB2D, _, _, hActA2, _, _, hActB2, hReds3, hM3⟩ := hLazy
-        have hpb23 := hpb2ac.trans hpb3
+        have hpb23 := hpb2ap.trans hpb3
         have hLift23 : ∀ (wX : ConIxWorker) (hpbX : WorkerPostBase envAt w3 wX),
             (∀ lim caps, wX.maxReadLim.toNat ≤ lim.toNat →
               capsCompatible w3.taskCaps caps = true → CapsSound w3.arena.env envAt lim caps →
@@ -714,7 +850,7 @@ private theorem defEqCoreKhm_step {envAt : UInt32 → Env .anon} {fuel : Nat}
           intro wX hpbX hDE2
           refine hLift12 wX (hpb23.trans hpbX) (fun lim caps hlim hcomp hcs => ?_)
           have hDE := hDE2 lim caps hlim (hpb23.tcEq ▸ hcomp) (hpb23.arenaExt.env_eq_get ▸ hcs)
-          have ⟨hRA2, hRB2⟩ := hReds3 lim caps (Nat.le_trans hpbX.mrLe hlim) (hpb2ac.tcEq ▸ hcomp) (hpb2ac.arenaExt.env_eq_get ▸ hcs)
+          have ⟨hRA2, hRB2⟩ := hReds3 lim caps (Nat.le_trans hpbX.mrLe hlim) (hpb2ap.tcEq ▸ hcomp) (hpb2ap.arenaExt.env_eq_get ▸ hcs)
           rw [hpbX.activeDepth_eq, hpbX.renCanon_eq hpb3.inv' ((hpb23.activeExpr_iff A1).mpr hActA12),
               hpbX.renCanon_eq hpb3.inv' ((hpb23.activeExpr_iff B1).mpr hActB1)]
           rw [hpbX.activeDepth_eq, hpbX.renCanon_eq hpb3.inv' hActA2, hpbX.renCanon_eq hpb3.inv' hActB2] at hDE
@@ -724,11 +860,13 @@ private theorem defEqCoreKhm_step {envAt : UInt32 → Env .anon} {fuel : Nat}
         refine ite_elim_fs (P := DefEqKhmPost envAt w A B) (fun hmb => ?_) (fun _ => ?_)
         · rcases (Bool.or_eq_true _ _).mp hmb with hmT | heq2
           · refine ⟨hpb12.trans hpb23, fun _ => hLift12 w3 hpb23 (fun lim caps hlim hcomp hcs => ?_)⟩
-            exact hM3 hmT lim caps hlim (hpb2ac.tcEq ▸ hcomp) (hpb2ac.arenaExt.env_eq_get ▸ hcs)
+            exact hM3 hmT lim caps hlim (hpb2ap.tcEq ▸ hcomp) (hpb2ap.arenaExt.env_eq_get ▸ hcs)
           · obtain rfl := (beqU32_eq_true _ _).mp heq2
             obtain rfl := hA2D.det hB2D
             exact ⟨hpb12.trans hpb23, fun _ => hLift23 w3 (WorkerPostBase.refl hpb3.inv') (fun _ _ _ _ _ => .refl)⟩
-        · have hPF2a := checkProofFastVisible_sound hpb3.inv' hA2D
+        · refine ite_elim_fs (P := DefEqKhmPost envAt w A B)
+            (fun _ => ⟨hpb12.trans hpb23, fun h => absurd h acceptVerdict_ne_fallback_fs⟩) (fun _ => ?_)
+          have hPF2a := checkProofFastVisible_sound hpb3.inv' hA2D
           rcases hrPF2a : checkProofFastVisible w3 a2 with ⟨w3a, pf2a⟩
           rw [hrPF2a] at hPF2a
           dsimp (config := { zeta := false, zetaDelta := false, etaStruct := .none }) only
@@ -787,7 +925,7 @@ private theorem defEqStuckKhm_step {envAt : UInt32 → Env .anon} {fuel : Nat}
   refine whnfKhm_match3_elim_fs (M := FastBrecM) (P := DefEqKhmPost envAt w A B)
     m (fun n b' hm' hb' => ?_) (hm ▸ Nat.succ_ne_zero fuel)
   cases hm; cases hm'; cases hbm; cases hb'
-  simp (config := { iota := false, zeta := false, zetaDelta := false, decide := false }) only
+  simp (config := { iota := false, zeta := false, zetaDelta := false, decide := false }) only [setWorkerArgSp_eq]
   extract_lets ta tb na bArg nb aArg
   -- 1. Sort / Sort
   refine ite_elim_fs (P := DefEqKhmPost envAt w A B) (fun hSS => ?_) (fun _ => ?_)
@@ -804,7 +942,7 @@ private theorem defEqStuckKhm_step {envAt : UInt32 → Env .anon} {fuel : Nat}
         rcases hrlvW : w.runLvlIsEquiv (w.arena.exprArg0 a) (w.arena.exprArg0 b) 64 with ⟨w1', ok⟩
         obtain ⟨st1, hrlv, rfl⟩ := runLvlIsEquiv_inv hrlvW
         rw [hrlv] at hlv hdcL
-        dsimp (config := { proj := false, zeta := false, zetaDelta := false, etaStruct := .none }) only [trySameConstSpineKhm.match_1]
+        dsimp (config := { proj := false, zeta := false, zetaDelta := false, etaStruct := .none }) only [trySameConstSpineKhm.match_3]
         obtain ⟨hext1, hexpr1, hwm1, hep1, htl1, htc1, hmr1, hlvl1, hlvOk⟩ := hlv
         dsimp only [WmCachesEq, ConIxWorker.toWmState] at hdcL
         have hpb1 := hw.ofWmLvlState_post hext1 hexpr1 hwm1
@@ -857,13 +995,14 @@ private theorem defEqStuckKhm_step {envAt : UInt32 → Env .anon} {fuel : Nat}
       | false =>
         have : (w.arena.exprArg0 a != w.arena.exprArg0 b) = true := by show (!beqU32 _ _) = true; exact congrArg (!·) hb
         rw [this] at hcidF; exact Bool.noConfusion hcidF
+    rw [runConstLvlsIsEquivSelf_eq_fs2]
     have hcl := constLvlsIsEquiv_sound w.toWmState a b hw.toWmLvlState_inv
       (hAeq ▸ hA) (hBeq ▸ hB) hCa hCb
     have hdcCL := constLvlsIsEquiv_caches w.toWmState a b
     rcases hrCLW : w.runConstLvlsIsEquiv w.wm a b with ⟨w1', ok⟩
     obtain ⟨st1, hrCL, rfl⟩ := runConstLvlsIsEquiv_inv hrCLW
     rw [hrCL] at hcl hdcCL
-    dsimp (config := { proj := false, zeta := false, zetaDelta := false, etaStruct := .none }) only [trySameConstSpineKhm.match_1]
+    dsimp (config := { proj := false, zeta := false, zetaDelta := false, etaStruct := .none }) only [trySameConstSpineKhm.match_3]
     obtain ⟨hext1, hexpr1, hwm1, hep1, htl1, htc1, hmr1, hlvl1, hclOk⟩ := hcl
     dsimp only [WmCachesEq, ConIxWorker.toWmState] at hdcCL
     have hpb1 := hw.ofWmLvlState_post hext1 hexpr1 hwm1
@@ -950,10 +1089,12 @@ private theorem defEqStuckKhm_step {envAt : UInt32 → Env .anon} {fuel : Nat}
         (fun _ => ⟨WorkerPostBase.refl hw, fun h => absurd h acceptVerdict_ne_fallback_fs⟩) (fun hn0 => ?_)
       have hnpos : na ≠ 0 := fun h => by
         rw [h] at hn0; exact Bool.noConfusion ((by decide : Nat.beq 0 0 = true).symm.trans hn0)
+      rw [withMkNatLit_eq_fs2]
       have hmk := mkNatLit_spec w.arena (na - 1) w.curEpoch hw.arenaInv
       rcases hrmk : w.arena.mkNatLit (na - 1) w.curEpoch with ⟨ar1, litPrev⟩
       rw [hrmk] at hmk
-      delta inferProjFinish.match_5; rw [prod_casesOn_mk_fs]
+      delta whnfKhm.match_1
+      simp (config := { zeta := false, zetaDelta := false, iota := false, proj := false, decide := false }) only [prod_casesOn_mk_fs]
       obtain ⟨hext1, hi1, hLitOk⟩ := hmk
       have hpb1 : WorkerPostBase envAt w { w with arena := ar1 } :=
         ⟨hext1, hw.withArena hext1 hi1, FVarSameActive.refl _, rfl, rfl, rfl, Nat.le_refl _,
@@ -999,10 +1140,12 @@ private theorem defEqStuckKhm_step {envAt : UInt32 → Env .anon} {fuel : Nat}
         (fun _ => ⟨WorkerPostBase.refl hw, fun h => absurd h acceptVerdict_ne_fallback_fs⟩) (fun hn0 => ?_)
       have hnpos : nb ≠ 0 := fun h => by
         rw [h] at hn0; exact Bool.noConfusion ((by decide : Nat.beq 0 0 = true).symm.trans hn0)
+      rw [withMkNatLit_eq_fs2]
       have hmk := mkNatLit_spec w.arena (nb - 1) w.curEpoch hw.arenaInv
       rcases hrmk : w.arena.mkNatLit (nb - 1) w.curEpoch with ⟨ar1, litPrev⟩
       rw [hrmk] at hmk
-      delta inferProjFinish.match_5; rw [prod_casesOn_mk_fs]
+      delta whnfKhm.match_1
+      simp (config := { zeta := false, zetaDelta := false, iota := false, proj := false, decide := false }) only [prod_casesOn_mk_fs]
       obtain ⟨hext1, hi1, hLitOk⟩ := hmk
       have hpb1 : WorkerPostBase envAt w { w with arena := ar1 } :=
         ⟨hext1, hw.withArena hext1 hi1, FVarSameActive.refl _, rfl, rfl, rfl, Nat.le_refl _,
@@ -1038,7 +1181,7 @@ private theorem defEqStuckKhm_step {envAt : UInt32 → Env .anon} {fuel : Nat}
         have hSC := ih.hSameConst w a b (.app Fa Xa) (.app Fb Xb) hw hA0 hB0 hActA hActB
         rcases hrSC : trySameConstSpineKhm fuel w a b with ⟨w1, okConst⟩
         rw [hrSC] at hSC
-        delta whnfResumeLoop.match_1; rw [prod_casesOn_mk_fs]
+        delta whnfResumeLoop.match_6; rw [prod_casesOn_mk_fs]
         obtain ⟨hpb1, hSCOk⟩ := hSC
         refine ite_elim_fs (P := DefEqKhmPost envAt w (.app Fa Xa) (.app Fb Xb))
           (fun hAcc => ⟨hpb1, fun _ => hSCOk ((beqU32_eq_true _ _).mp hAcc)⟩) (fun _ => ?_)
@@ -1053,6 +1196,219 @@ private theorem defEqStuckKhm_step {envAt : UInt32 → Env .anon} {fuel : Nat}
             exact ⟨hpb1.trans hpb2, fun hacc lim caps hlim hcomp hcs =>
               hPUOk hacc lim caps hlim (hpb1.tcEq ▸ hcomp) (hpb1.arenaExt.env_eq_get ▸ hcs)⟩)
           (fun _ => ?_)
+        -- Applied `.proj` congruence (`projPairRes`)
+        refine ite_elim_fs (P := DefEqKhmPost envAt w (.app Fa Xa) (.app Fb Xb)) (fun _ => ?_) (fun _ => ?_)
+        · extract_lets base1
+          have hA1 : ExprDenotes w1.arena a (.app Fa Xa) := hA0.mono hpb1.arenaExt
+          have hB1 : ExprDenotes w1.arena b (.app Fb Xb) := hB0.mono hpb1.arenaExt
+          rw [withUnwindApp_eq_fs2]
+          have hu1 := unwindAppToStackLoop_spec w1.arena 1024 w1.wm a hpb1.inv'.wmWF hA1
+          rcases hru1 : unwindAppToStackLoop w1.arena 1024 w1.wm a with ⟨wm1, h1, ok1⟩
+          rw [hru1] at hu1
+          delta whnfResumeLoop.match_8
+          simp (config := { zeta := false, zetaDelta := false, iota := false, proj := false, decide := false }) only [prod_casesOn_mk_fs]
+          obtain ⟨hwm1, haC1, heE1, heS1, heC1, hpSt1, hpFd1, hpMk1, hpSp1, hpC1, _, _, _, haLe1, haK1, hok1⟩ := hu1
+          let ar1 := wm1.argSp - base1
+          let base2 := wm1.argSp
+          have hu2 : ∃ wm2 h2 ok2,
+              (if ok1 = true then ({ w1 with wm := wm1 }).withUnwindApp 1024 b else ({ w1 with wm := wm1 }, b, false)) = ({ w1 with wm := wm2 }, h2, ok2) ∧
+              wm2.WellFormed ∧ wm2.argCap = wm1.argCap ∧
+              wm2.envExprs = wm1.envExprs ∧ wm2.envSp = wm1.envSp ∧ wm2.envCap = wm1.envCap ∧
+              wm2.projStruct = wm1.projStruct ∧ wm2.projField = wm1.projField ∧ wm2.projArgMark = wm1.projArgMark ∧
+              wm2.projSp = wm1.projSp ∧ wm2.projCap = wm1.projCap ∧
+              wm1.argSp.toNat ≤ wm2.argSp.toNat ∧
+              (∀ idx : UInt32, idx.toNat < wm1.argSp.toNat → wm2.argAt idx = wm1.argAt idx) ∧
+              (ok2 = true → ok1 = true ∧ ExprDenotes w1.arena h2 (Expr.app Fb Xb).getAppFn ∧
+                ArgStackDenotes w1.arena wm2 base2 wm2.argSp (Expr.app Fb Xb).getAppArgs) := by
+            cases ok1 with
+            | false =>
+              exact ⟨wm1, b, false, rfl, hwm1, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl,
+                     Nat.le_refl _, fun _ _ => rfl, fun h => Bool.noConfusion h⟩
+            | true =>
+              rw [ite_true_fs, withUnwindApp_eq_fs2]
+              have hu2' := unwindAppToStackLoop_spec w1.arena 1024 wm1 b hwm1 hB1
+              rcases hru2 : unwindAppToStackLoop w1.arena 1024 wm1 b with ⟨wm2, h2, ok2⟩
+              rw [hru2] at hu2'
+              obtain ⟨hwm2, haC2, heE2, heS2, heC2, hpSt2, hpFd2, hpMk2, hpSp2, hpC2, _, _, _, haLe2, haK2, hok2⟩ := hu2'
+              exact ⟨wm2, h2, ok2, rfl, hwm2, haC2, heE2, heS2, heC2, hpSt2, hpFd2, hpMk2, hpSp2, hpC2,
+                     haLe2, haK2, fun h => ⟨rfl, hok2 h⟩⟩
+          obtain ⟨wm2, h2, ok2, hru2, hwm2, haC2, heE2, heS2, heC2, hpSt2, hpFd2, hpMk2, hpSp2, hpC2, haLe2, haK2, hok2⟩ := hu2
+          rw [hru2]
+          simp (config := { zeta := false, zetaDelta := false, iota := false, proj := false, decide := false }) only [prod_casesOn_mk_fs]
+          let ar2 := wm2.argSp - base2
+          have hPostReset : ∀ (wX : ConIxWorker), WorkerPostBase envAt { w1 with wm := wm2 } wX →
+              WorkerPostBase envAt w { wX with wm := wX.wm.setArgSp base1 } := by
+            intro wX hpbX
+            have hwmXR : (wX.wm.setArgSp base1).WellFormed :=
+              WmArea.setArgSp_wf hpbX.inv'.wmWF (by rw [hpbX.argCapEq]; change base1.toNat ≤ wm2.argCap.toNat; rw [haC2, haC1]; exact hpb1.inv'.wmWF.1)
+            have hpb1X : WorkerPostBase envAt w1 { wX with wm := wX.wm.setArgSp base1 } :=
+              ⟨hpbX.arenaExt, hpbX.inv'.withWm hwmXR, hpbX.fvarSame, hpbX.epEq, hpbX.tlEq, hpbX.tcEq, hpbX.mrLe,
+               rfl, hpbX.argCapEq.trans (haC2.trans haC1),
+               fun idx hidx => by
+                 change wX.wm.argAt idx = w1.wm.argAt idx
+                 rw [hpbX.argKept idx (by change idx.toNat < wm2.argSp.toNat; omega)]
+                 exact (haK2 idx (Nat.lt_of_lt_of_le hidx haLe1)).trans (haK1 idx hidx),
+               hpbX.projSpEq.trans (hpSp2.trans hpSp1), hpbX.projCapEq.trans (hpC2.trans hpC1),
+               fun idx hidx => by
+                 have ⟨p1, p2, p3⟩ := hpbX.projKept idx (by change idx < wm2.projSp.toNat; rw [hpSp2, hpSp1]; exact hidx)
+                 dsimp only [WmArea.setArgSp]; rw [p1, p2, p3, hpSt2, hpFd2, hpMk2, hpSt1, hpFd1, hpMk1]; exact ⟨rfl, rfl, rfl⟩,
+               ⟨hpbX.envKept.1.trans (heS2.trans heS1), hpbX.envKept.2.1.trans (heC2.trans heC1),
+                fun idx hidx => (hpbX.envKept.2.2 idx (by change idx.toNat < wm2.envSp.toNat; rw [heS2, heS1]; exact hidx)).trans
+                  (by unfold WmArea.envAt; rw [heE2, heE1])⟩⟩
+            exact hpb1.trans hpb1X
+          have hFallbackPU : ∀ (wX : ConIxWorker), WorkerPostBase envAt { w1 with wm := wm2 } wX →
+              DefEqKhmPost envAt w (.app Fa Xa) (.app Fb Xb)
+                (tryProofIrrelOrUnitKhm fuel { wX with wm := wX.wm.setArgSp base1 } a b) := by
+            intro wX hpbX
+            have hpbR := hPostReset wX hpbX
+            have hPU := ih.hProofOrUnit { wX with wm := wX.wm.setArgSp base1 } a b (.app Fa Xa) (.app Fb Xb)
+              hpbR.inv' (hA0.mono hpbR.arenaExt) (hB0.mono hpbR.arenaExt)
+              ((hpbR.activeExpr_iff _).mpr hActA) ((hpbR.activeExpr_iff _).mpr hActB)
+            rcases hrPU : tryProofIrrelOrUnitKhm fuel { wX with wm := wX.wm.setArgSp base1 } a b with ⟨wF, okF⟩
+            rw [hrPU] at hPU
+            obtain ⟨hpbF, hPUOk⟩ := hPU
+            exact ⟨hpbR.trans hpbF, fun hacc lim caps hlim hcomp hcs =>
+              hPUOk hacc lim caps hlim (hpbR.tcEq ▸ hcomp) (hpbR.arenaExt.env_eq_get ▸ hcs)⟩
+          refine ite_elim_fs (P := DefEqKhmPost envAt w (.app Fa Xa) (.app Fb Xb)) (fun hprojCond => ?_)
+            (fun _ => hFallbackPU { w1 with wm := wm2 } (WorkerPostBase.refl (hpb1.inv'.withWm hwm2)))
+          have ⟨hc123456, hFldEqB⟩ := (Bool.and_eq_true _ _).mp hprojCond
+          have ⟨hc12345, hStrEqB⟩ := (Bool.and_eq_true _ _).mp hc123456
+          have ⟨hc1234, ht2ProjB⟩ := (Bool.and_eq_true _ _).mp hc12345
+          have ⟨hc123, ht1ProjB⟩ := (Bool.and_eq_true _ _).mp hc1234
+          have ⟨hc12, harEqB⟩ := (Bool.and_eq_true _ _).mp hc123
+          have ⟨hok1T, hok2T⟩ := (Bool.and_eq_true _ _).mp hc12
+          have harEq : ar1 = ar2 := (beqU32_eq_true _ _).mp harEqB
+          have ht1Proj : w1.arena.exprTag h1 = etagProj := (beqU32_eq_true _ _).mp ht1ProjB
+          have ht2Proj : w1.arena.exprTag h2 = etagProj := (beqU32_eq_true _ _).mp ht2ProjB
+          have hStrEq : w1.arena.exprArg0 h1 = w1.arena.exprArg0 h2 := (beqU32_eq_true _ _).mp hStrEqB
+          have hFldEq : w1.arena.extra0At (w1.arena.exprArg1 h1) = w1.arena.extra0At (w1.arena.exprArg1 h2) := (beqU32_eq_true _ _).mp hFldEqB
+          obtain ⟨hh1D, hArgs1D⟩ := hok1 hok1T
+          obtain ⟨_, hh2D, hArgs2D⟩ := hok2 hok2T
+          have hActA1 : ActiveExpr w1.fvars (.app Fa Xa) := (hpb1.activeExpr_iff _).mpr hActA
+          have hActB1 : ActiveExpr w1.fvars (.app Fb Xb) := (hpb1.activeExpr_iff _).mpr hActB
+          have hActFn1 : ActiveExpr w1.fvars (Expr.app Fa Xa).getAppFn := by
+            have h0 : FVarsOrdered (ActiveSet w1.fvars) (Expr.app Fa Xa) := hActA1
+            rw [← mkAppN_getAppFn_getAppArgs (.app Fa Xa), fVarsOrdered_mkAppN_iff_fs] at h0; exact h0.1
+          have hActFn2 : ActiveExpr w1.fvars (Expr.app Fb Xb).getAppFn := by
+            have h0 : FVarsOrdered (ActiveSet w1.fvars) (Expr.app Fb Xb) := hActB1
+            rw [← mkAppN_getAppFn_getAppArgs (.app Fb Xb), fVarsOrdered_mkAppN_iff_fs] at h0; exact h0.1
+          have hActArgs1 : ∀ x ∈ (Expr.app Fa Xa).getAppArgs, ActiveExpr w1.fvars x :=
+            fun x hx => fVarsOrdered_getAppArgs hActA1 x hx
+          have hActArgs2 : ∀ x ∈ (Expr.app Fb Xb).getAppArgs, ActiveExpr w1.fvars x :=
+            fun x hx => fVarsOrdered_getAppArgs hActB1 x hx
+          generalize hFn1Eq : (Expr.app Fa Xa).getAppFn = Fn1 at hh1D hActFn1
+          generalize hFn2Eq : (Expr.app Fb Xb).getAppFn = Fn2 at hh2D hActFn2
+          cases hh1D with
+          | @proj _ sc1 _ fi1 sub1 Sub1 _ _ h1a0 h1a1 _ h1x0 h1x1 hSub1 =>
+            cases hh2D with
+            | @proj _ sc2 _ fi2 sub2 Sub2 _ _ h2a0 h2a1 _ h2x0 h2x1 hSub2 =>
+              have hscEq : sc1 = sc2 := h1a0.symm.trans (hStrEq.trans h2a0)
+              have hfiEq : fi1 = fi2 := h1x0.symm.trans ((congrArg w1.arena.extra0At h1a1.symm).trans (hFldEq.trans ((congrArg w1.arena.extra0At h2a1).trans h2x0)))
+              subst hscEq; subst hfiEq
+              have hSub := ih.hDefEq { w1 with wm := wm2 } (w1.arena.extra1At (w1.arena.exprArg1 h1))
+                (w1.arena.extra1At (w1.arena.exprArg1 h2)) Sub1 Sub2 (hpb1.inv'.withWm hwm2)
+                (by rw [h1a1, h1x1]; exact hSub1) (by rw [h2a1, h2x1]; exact hSub2) hActFn1 hActFn2
+              rcases hrSub : defEqKhm fuel { w1 with wm := wm2 } (w1.arena.extra1At (w1.arena.exprArg1 h1))
+                  (w1.arena.extra1At (w1.arena.exprArg1 h2)) with ⟨w2, okSub⟩
+              rw [hrSub] at hSub
+              dsimp (config := { zeta := false, zetaDelta := false, proj := false, etaStruct := .none }) only
+              obtain ⟨hpb2, hSubOk⟩ := hSub
+              refine ite_elim_fs (P := DefEqKhmPost envAt w (.app Fa Xa) (.app Fb Xb)) (fun hSubAcc => ?_)
+                (fun _ => hFallbackPU w2 hpb2)
+              extract_lets top1 top2
+              have hSubAccT : okSub = acceptVerdict32 := (beqU32_eq_true _ _).mp hSubAcc
+              have har1Nat : ar1.toNat = (Expr.app Fa Xa).getAppArgs.length := by
+                have h := hArgs1D.2.2.1; dsimp only [ar1]; rw [u32_sub_toNat_fs haLe1]; omega
+              have har2Nat : ar2.toNat = (Expr.app Fb Xb).getAppArgs.length := by
+                have h := hArgs2D.2.2.1; dsimp only [ar2, base2] at h ⊢; rw [u32_sub_toNat_fs haLe2]; omega
+              have hArgs1W2 : ArgStackDenotes w2.arena w2.wm base1 base2 (Expr.app Fa Xa).getAppArgs :=
+                (hArgs1D.mono hpb2.arenaExt).agree (by rw [hpb2.argSpEq]; exact haLe2)
+                  (fun idx hidx => by rw [hpb2.argKept idx (Nat.lt_of_lt_of_le hidx haLe2)]; exact haK2 idx hidx)
+              have hArgs2W2 : ArgStackDenotes w2.arena w2.wm base2 w2.wm.argSp (Expr.app Fb Xb).getAppArgs := by
+                have hspEq : w2.wm.argSp = wm2.argSp := hpb2.argSpEq
+                rw [hspEq]
+                exact (hArgs2D.mono hpb2.arenaExt).agree (by rw [hspEq]; exact Nat.le_refl _) hpb2.argKept
+              have hTop1Eq : top1 = base2 - (1 : UInt32) := by
+                have hlt32 := wm1.argSp.toNat_lt
+                have hba : base1 + ar1 = base2 := u32_eq_of_toNat_eq_fs (by
+                  dsimp only [base1, ar1, base2]
+                  rw [u32_add_toNat_fs (by rw [u32_sub_toNat_fs haLe1]; omega), u32_sub_toNat_fs haLe1]; omega)
+                dsimp only [top1]; rw [hba]
+              have hTop2Eq : top2 = w2.wm.argSp - (1 : UInt32) := by
+                have h1 : base2 + ar2 = wm2.argSp := u32_eq_of_toNat_eq_fs (by
+                  have hlt32 := wm2.argSp.toNat_lt
+                  dsimp only [ar2, base2]
+                  rw [u32_add_toNat_fs (by rw [u32_sub_toNat_fs haLe2]; omega), u32_sub_toNat_fs haLe2]; omega)
+                dsimp only [top2]; rw [h1, hpb2.argSpEq]
+              have hSlots : PairSlotsDenote w2.arena w2.wm w2.fvars top1 top2 ar1.toNat 0
+                  (Expr.app Fa Xa).getAppArgs (Expr.app Fb Xb).getAppArgs := by
+                refine ⟨har1Nat.symm, by rw [← har2Nat, harEq], Nat.zero_le _, fun j hj _ => ?_⟩
+                have h1n : (1 : UInt32).toNat = 1 := rfl
+                have hlt1 : (top1 - UInt32.ofNat j).toNat < w2.wm.argSp.toNat := by
+                  rw [hTop1Eq]
+                  have hb2Le : base2.toNat ≤ w2.wm.argSp.toNat := by rw [hpb2.argSpEq]; exact haLe2
+                  have h1' := hArgs1W2.1; have hlen1 := hArgs1W2.2.2.1; have hlt32 := base2.toNat_lt
+                  have hs1 : (base2 - (1 : UInt32)).toNat = base2.toNat - 1 := u32_sub_toNat_fs (by omega)
+                  rw [u32_sub_toNat_fs (by rw [hs1, u32_ofNat_toNat_fs (by omega)]; omega), hs1, u32_ofNat_toNat_fs (by omega)]
+                  omega
+                have hlenEq : (Expr.app Fa Xa).getAppArgs.length = (Expr.app Fb Xb).getAppArgs.length := by
+                  rw [← har1Nat, ← har2Nat, harEq]
+                have hlt2 : (top2 - UInt32.ofNat j).toNat < w2.wm.argSp.toNat := by
+                  rw [hTop2Eq]
+                  have h1' := hArgs2W2.1; have hlen2 := hArgs2W2.2.2.1; have hlt32 := w2.wm.argSp.toNat_lt
+                  have hs1 : (w2.wm.argSp - (1 : UInt32)).toNat = w2.wm.argSp.toNat - 1 := u32_sub_toNat_fs (by omega)
+                  rw [u32_sub_toNat_fs (by rw [hs1, u32_ofNat_toNat_fs (by omega)]; omega), hs1, u32_ofNat_toNat_fs (by omega)]
+                  omega
+                exact ⟨hlt1, hlt2, by rw [hTop1Eq]; exact hArgs1W2.2.2.2 j (by omega),
+                       (hpb2.activeExpr_iff _).mpr (hActArgs1 _ (List.getElem_mem (by omega))),
+                       by rw [hTop2Eq]; exact hArgs2W2.2.2.2 j (by omega),
+                       (hpb2.activeExpr_iff _).mpr (hActArgs2 _ (List.getElem_mem (by omega)))⟩
+              have hSl := ih.hSlices w2 top1 top2 ar1.toNat 0 (Expr.app Fa Xa).getAppArgs (Expr.app Fb Xb).getAppArgs hpb2.inv' hSlots
+              rcases hrSl : checkArgSlicesDefEq fuel w2 top1 top2 ar1.toNat 0 with ⟨w3, okArgs⟩
+              rw [hrSl] at hSl
+              dsimp (config := { zeta := false, zetaDelta := false, proj := false, etaStruct := .none }) only
+              obtain ⟨hpb3, hSlOk⟩ := hSl
+              have hpb23 := hpb2.trans hpb3
+              refine ite_elim_fs (P := DefEqKhmPost envAt w (.app Fa Xa) (.app Fb Xb)) (fun hArgsAcc => ?_)
+                (fun _ => hFallbackPU w3 hpb23)
+              have hArgsAccT : okArgs = acceptVerdict32 := (beqU32_eq_true _ _).mp hArgsAcc
+              refine ⟨hPostReset w3 hpb23, fun _ lim caps hlim hcomp hcs => ?_⟩
+              have hSubDE := hSubOk hSubAccT lim caps (Nat.le_trans hpb3.mrLe hlim) (hpb1.tcEq ▸ hcomp) (hpb1.arenaExt.env_eq_get ▸ hcs)
+              have hArgsDE := hSlOk hArgsAccT lim caps hlim ((hpb2.tcEq.trans hpb1.tcEq) ▸ hcomp) ((hpb2.arenaExt.env_eq_get.trans hpb1.arenaExt.env_eq_get) ▸ hcs)
+              rw [List.drop_zero, List.drop_zero] at hArgsDE
+              have hAeq : Expr.app Fa Xa = Expr.mkAppN (.proj (w1.arena.env.keyOfCid sc1) fi1.toNat Sub1) (Expr.app Fa Xa).getAppArgs := by
+                rw [← hFn1Eq]; exact (mkAppN_getAppFn_getAppArgs _).symm
+              have hBeq : Expr.app Fb Xb = Expr.mkAppN (.proj (w1.arena.env.keyOfCid sc1) fi1.toNat Sub2) (Expr.app Fb Xb).getAppArgs := by
+                rw [← hFn2Eq]; exact (mkAppN_getAppFn_getAppArgs _).symm
+              have hrcA : renCanon w3.fvars (.app Fa Xa) =
+                  Expr.mkAppN (.proj (w1.arena.env.keyOfCid sc1) fi1.toNat (renCanon w3.fvars Sub1))
+                    ((Expr.app Fa Xa).getAppArgs.map (renCanon w3.fvars)) := by
+                conv => lhs; rw [hAeq]
+                unfold renCanon; rw [zeta_mkAppN, renFVarExpr_eq_renFV, Expr.renFV_mkAppN, List.map_map]
+                congr 1; · simp [zeta, Expr.renFV, renFVarExpr_eq_renFV]
+                · apply List.map_congr_left; intro x _; exact (renFVarExpr_eq_renFV _ (zeta x)).symm
+              have hrcB : renCanon w3.fvars (.app Fb Xb) =
+                  Expr.mkAppN (.proj (w1.arena.env.keyOfCid sc1) fi1.toNat (renCanon w3.fvars Sub2))
+                    ((Expr.app Fb Xb).getAppArgs.map (renCanon w3.fvars)) := by
+                conv => lhs; rw [hBeq]
+                unfold renCanon; rw [zeta_mkAppN, renFVarExpr_eq_renFV, Expr.renFV_mkAppN, List.map_map]
+                congr 1; · simp [zeta, Expr.renFV, renFVarExpr_eq_renFV]
+                · apply List.map_congr_left; intro x _; exact (renFVarExpr_eq_renFV _ (zeta x)).symm
+              change KhmDefEq (envAt lim) w3.fvars.activeDepth.toNat (renCanon w3.fvars (.app Fa Xa)) (renCanon w3.fvars (.app Fb Xb))
+              rw [hrcA, hrcB]
+              have hSubDE3 : KhmDefEq (envAt lim) w3.fvars.activeDepth.toNat (renCanon w3.fvars Sub1) (renCanon w3.fvars Sub2) := by
+                rw [hpb3.activeDepth_eq, hpb3.renCanon_eq hpb2.inv' ((hpb2.activeExpr_iff Sub1).mpr hActFn1),
+                    hpb3.renCanon_eq hpb2.inv' ((hpb2.activeExpr_iff Sub2).mpr hActFn2)]
+                exact hSubDE
+              exact khmDefEq_mkAppN (.proj hSubDE3) hArgsDE
+            | bvar _ ht _ | fvar _ ht _ _ _ | sort _ ht _ _ | const0 _ ht _ | const1 _ ht _ _ _
+            | const _ ht _ _ _ _ _ | app _ ht _ _ _ _ | lam _ ht _ _ _ _ | forallE _ ht _ _ _ _
+            | letE _ ht _ _ _ _ _ _ _ _ | natImm _ ht _ _ | natBig _ ht _ _
+            | strLit _ ht _ _ _ => rw [ht2Proj] at ht; exact absurd ht (by decide)
+          | bvar _ ht _ | fvar _ ht _ _ _ | sort _ ht _ _ | const0 _ ht _ | const1 _ ht _ _ _
+          | const _ ht _ _ _ _ _ | app _ ht _ _ _ _ | lam _ ht _ _ _ _ | forallE _ ht _ _ _ _
+          | letE _ ht _ _ _ _ _ _ _ _ | natImm _ ht _ _ | natBig _ ht _ _
+          | strLit _ ht _ _ _ => rw [ht1Proj] at ht; exact absurd ht (by decide)
         have hFa1 : ExprDenotes w1.arena (w1.arena.exprArg0 a) Fa := by
           rw [hpb1.arenaExt.exprArg0_eq hA0.live, ha0]; exact hFa.mono hpb1.arenaExt
         have hFb1 : ExprDenotes w1.arena (w1.arena.exprArg0 b) Fb := by
@@ -1131,7 +1487,7 @@ private theorem defEqStuckKhm_step {envAt : UInt32 → Env .anon} {fuel : Nat}
           hw (by rw [ha1, hex1a]; exact hSa) (by rw [hb1, hex1b]; exact hSb) hActA hActB
         rcases hrSub : defEqKhm fuel w (w.arena.extra1At (w.arena.exprArg1 a)) (w.arena.extra1At (w.arena.exprArg1 b)) with ⟨w1, okSub⟩
         rw [hrSub] at hSub
-        delta whnfResumeLoop.match_1; rw [prod_casesOn_mk_fs]
+        delta whnfResumeLoop.match_6; rw [prod_casesOn_mk_fs]
         obtain ⟨hpb1, hSubOk⟩ := hSub
         refine ite_elim_fs (P := DefEqKhmPost envAt w _ _) (fun hAcc => ?_) (fun _ => ?_)
         · have hAccT : okSub = acceptVerdict32 := (beqU32_eq_true _ _).mp hAcc
@@ -1165,7 +1521,7 @@ private theorem defEqStuckKhm_step {envAt : UInt32 → Env .anon} {fuel : Nat}
       have hEta := ih.hFunEta w a b Ty1 Body1 B _ hw hA0 hB hActA hActB
       rcases hrEta : tryFunEtaKhm fuel w a b with ⟨w1, okEta⟩
       rw [hrEta] at hEta
-      delta whnfResumeLoop.match_1; rw [prod_casesOn_mk_fs]
+      delta whnfResumeLoop.match_6; rw [prod_casesOn_mk_fs]
       obtain ⟨hpb1, hEtaOk⟩ := hEta
       refine ite_elim_fs (P := DefEqKhmPost envAt w _ B)
         (fun hAcc => ⟨hpb1, fun _ => hEtaOk ((beqU32_eq_true _ _).mp hAcc)⟩) (fun _ => ?_)
@@ -1189,7 +1545,7 @@ private theorem defEqStuckKhm_step {envAt : UInt32 → Env .anon} {fuel : Nat}
       have hEta := ih.hFunEta w b a Ty2 Body2 A _ hw hB0 hA hActB hActA
       rcases hrEta : tryFunEtaKhm fuel w b a with ⟨w1, okEta⟩
       rw [hrEta] at hEta
-      delta whnfResumeLoop.match_1; rw [prod_casesOn_mk_fs]
+      delta whnfResumeLoop.match_6; rw [prod_casesOn_mk_fs]
       obtain ⟨hpb1, hEtaOk⟩ := hEta
       refine ite_elim_fs (P := DefEqKhmPost envAt w A _)
         (fun hAcc => ⟨hpb1, fun _ lim caps hlim hcomp hcs => .symm (hEtaOk ((beqU32_eq_true _ _).mp hAcc) lim caps hlim hcomp hcs)⟩)
@@ -1522,7 +1878,7 @@ private theorem inferSpineWalkKhm_step {envAt : UInt32 → Env .anon} {fuel : Na
     have hTargetEq : Target = CurHead := by dsimp only [Target]; rw [hDropNil]; rfl
     rcases hrIE : w.runWmInstEnv envBase envLen 1024 curTy with ⟨w1', resTy⟩
     obtain ⟨a1, hrB, rfl⟩ := runWmInstEnv_inv hrIE
-    dsimp (config := { proj := false, zeta := false, zetaDelta := false, etaStruct := .none }) only [unfoldHeadOnce.match_3]
+    dsimp (config := { proj := false, zeta := false, zetaDelta := false, etaStruct := .none }) only [inferSpineWalkKhm.match_1]
     have hResInv : ArenaExt w.arena a1 ∧ ArenaInv a1 ∧
         (isSentinel32 resTy = false → ExprDenotes a1 resTy (CurTy.instantiateList envVals 0)) := by
       dsimp only [BEq.beq] at hrB
@@ -1558,11 +1914,10 @@ private theorem inferSpineWalkKhm_step {envAt : UInt32 → Env .anon} {fuel : Na
     have hPairPi : ∃ w1 piTy curEnvLen,
         (if (w.arena.exprTag curTy == etagForallE) = true then (w, curTy, envLen)
          else
-          inferProjFinish.match_5 (fun _ => ConIxWorker × ExprId × UInt32)
-            (if (envLen == (0 : UInt32)) = true then (w.arena, curTy)
-             else wmInstEnv w.wm envBase envLen w.curEpoch 1024 w.arena 0 curTy)
-            fun aMat matTy =>
-              let wMat := { w with arena := aMat, wm := w.wm.setEnvSp envBase }
+          inferSpineWalkKhm.match_1 (fun _ => ConIxWorker × ExprId × UInt32)
+            (w.runWmInstEnv envBase envLen 1024 curTy)
+            fun wMat0 matTy =>
+              let wMat := { wMat0 with wm := wMat0.wm.setEnvSp envBase }
               if isSentinel32 matTy = true then (wMat, fallbackSentinel32, 0)
               else
                 whnfKhm.match_1 (fun _ => ConIxWorker × ExprId × UInt32) (whnfKhm fuel true wMat matTy)
@@ -1604,25 +1959,20 @@ private theorem inferSpineWalkKhm_step {envAt : UInt32 → Env .anon} {fuel : Na
                 fun lim caps hlim hcomp hcs => Or.inl (hInfHead lim caps hlim hcomp hcs)⟩⟩
       | false =>
         rw [ite_false_fs]
-        have hPairMat : ∃ aMat matTy,
-            (if (envLen == (0 : UInt32)) = true then (w.arena, curTy)
-             else wmInstEnv w.wm envBase envLen w.curEpoch 1024 w.arena 0 curTy) = (aMat, matTy) ∧
-            ArenaExt w.arena aMat ∧ ArenaInv aMat ∧
+        rcases hrM : w.runWmInstEnv envBase envLen 1024 curTy with ⟨wMat0, matTy⟩
+        obtain ⟨aMat, hrB, rfl⟩ := runWmInstEnv_inv hrM
+        dsimp (config := { proj := false, zeta := false, zetaDelta := false, etaStruct := .none }) only [inferSpineWalkKhm.match_1]
+        have hMatInv : ArenaExt w.arena aMat ∧ ArenaInv aMat ∧
             (isSentinel32 matTy = false → ExprDenotes aMat matTy (CurTy.instantiateList envVals 0)) := by
-          cases h0 : (envLen == (0 : UInt32)) with
-          | true =>
-            rw [ite_true_fs]
-            have hlen0 : envVals.length = 0 := by rw [hEnv.1]; exact congrArg UInt32.toNat ((beqU32_eq_true _ _).mp h0)
-            have hnil : envVals = [] := List.eq_nil_of_length_eq_zero hlen0
-            exact ⟨w.arena, curTy, rfl, ArenaExt.refl _, hw.arenaInv, fun _ => by rw [hnil, instantiateList_nil_fs]; exact hCurTy⟩
-          | false =>
-            rw [ite_false_fs]
-            have hiE := wmInstEnv_sound w.wm envBase envLen w.curEpoch 1024 w.arena 0 curTy hw.arenaInv hEnv hCurTy (by decide)
-            rcases hriE : wmInstEnv w.wm envBase envLen w.curEpoch 1024 w.arena 0 curTy with ⟨aMat, matTy⟩
-            rw [hriE] at hiE
-            exact ⟨aMat, matTy, rfl, hiE⟩
-        obtain ⟨aMat, matTy, hrM, hextM, hiM, hMatOk⟩ := hPairMat
-        rw [hrM]; delta inferProjFinish.match_5; rw [prod_casesOn_mk_fs]
+          dsimp only [BEq.beq] at hrB
+          split at hrB
+          · rename_i h0
+            cases hrB
+            have hlen0 : envVals.length = 0 := by rw [hEnv.1, of_decide_eq_true h0]; rfl
+            exact ⟨ArenaExt.refl _, hw.arenaInv, fun _ => by rw [List.eq_nil_of_length_eq_zero hlen0, instantiateList_nil_fs]; exact hCurTy⟩
+          · have hiE := wmInstEnv_sound w.wm envBase envLen w.curEpoch 1024 w.arena 0 curTy hw.arenaInv hEnv hCurTy (by decide)
+            rw [hrB] at hiE; exact hiE
+        obtain ⟨hextM, hiM, hMatOk⟩ := hMatInv
         have hwmM : (w.wm.setEnvSp envBase).WellFormed :=
           WmArea.setEnvSp_wf hw.wmWF (Nat.le_trans (by omega : envBase.toNat ≤ w.wm.envSp.toNat) hw.wmWF.2.2.1)
         let wMat := { w with arena := aMat, wm := w.wm.setEnvSp envBase }
@@ -1664,7 +2014,7 @@ private theorem inferSpineWalkKhm_step {envAt : UInt32 → Env .anon} {fuel : Na
             exact hRedWh lim caps hlim hcomp (hextM.env_eq_get ▸ hcs)
     obtain ⟨w1, piTy, curEnvLen, hrPi, hext1, hw1, hfv1, hep1, htl1, htc1, hmr1,
             haSp1, haC1, haK1, hpSp1, hpC1, hpK1, heSp1, heC1, heK1, hPiOk⟩ := hPairPi
-    rw [hrPi]; delta inferSpineWalkKhm.match_3; rw [prod_casesOn_mk_fs]
+    rw [hrPi]; delta inferSpineWalkKhm.match_5; rw [prod_casesOn_mk_fs]
     refine ite_elim_fs (P := InferSpinePost envAt isIO w argBase envBase Target)
       (fun _ => hFailAt w1 w1.arena w1.wm hext1 hw1 hfv1 hep1 htl1 htc1 hmr1 (ArenaExt.refl _) hw1.arenaInv hw1.wmWF
         haC1 (fun idx hidx => haK1 idx (by omega)) hpSp1 hpC1 hpK1 heC1 heK1)
@@ -1711,17 +2061,16 @@ private theorem inferSpineWalkKhm_step {envAt : UInt32 → Env .anon} {fuel : Na
         (fun _ => hFailAt w1 w1.arena w1.wm hext1 hw1 hfv1 hep1 htl1 htc1 hmr1 (ArenaExt.refl _) hw1.arenaInv hw1.wmWF
           haC1 (fun idx hidx => haK1 idx (by omega)) hpSp1 hpC1 hpK1 heC1 heK1)
         (fun hclArgN => ?_)
-      have hclArg : exprMaskClosed w1.arena arg = true := by
-        cases h : exprMaskClosed w1.arena arg <;> simp [h] at hclArgN ⊢
-      have hArgBv0 : Arg.bvarBound = 0 := bvarBound_zero_of_exprMaskClosed hw1.arenaInv hArgD hclArg
+      have hclArg : w1.arena.isClosedExact arg = true := by
+        cases h : w1.arena.isClosedExact arg <;> simp [h] at hclArgN ⊢
+      have hArgBv0 : Arg.bvarBound = 0 := bvarBound_zero_of_isClosedExact hw1.arenaInv hArgD hclArg
       have hPairArg : ∃ w2 okArg,
           (if (isIO && pw == pwCodeNever) = true then (w1, acceptVerdict32)
            else
             inferSpineWalkKhm.match_1 (fun _ => ConIxWorker × UInt32)
-              (if (curEnvLen == (0 : UInt32) || exprMaskClosed w1.arena domRaw) = true then (w1.arena, domRaw)
-               else wmInstEnv w1.wm envBase curEnvLen w1.curEpoch 1024 w1.arena 0 domRaw)
-              fun aDom domMat =>
-                let wDom := { w1 with arena := aDom }
+              (if (curEnvLen == (0 : UInt32) || w1.arena.isClosedExact domRaw) = true then ⟨w1, domRaw⟩
+               else w1.runWmInstEnv envBase curEnvLen 1024 domRaw)
+              fun wDom domMat =>
                 if isSentinel32 domMat = true then (wDom, fallbackVerdict32)
                 else
                   whnfKhm.match_1 (fun _ => ConIxWorker × UInt32) (inferKhm fuel isIO wDom arg) fun wA ta =>
@@ -1747,26 +2096,34 @@ private theorem inferSpineWalkKhm_step {envAt : UInt32 → Env .anon} {fuel : Na
         | false =>
           rw [ite_false_fs]
           have hPairDom : ∃ aDom domMat,
-              (if (curEnvLen == (0 : UInt32) || exprMaskClosed w1.arena domRaw) = true then (w1.arena, domRaw)
-               else wmInstEnv w1.wm envBase curEnvLen w1.curEpoch 1024 w1.arena 0 domRaw) = (aDom, domMat) ∧
+              (if (curEnvLen == (0 : UInt32) || w1.arena.isClosedExact domRaw) = true then ⟨w1, domRaw⟩
+               else w1.runWmInstEnv envBase curEnvLen 1024 domRaw) = ⟨{ w1 with arena := aDom }, domMat⟩ ∧
               ArenaExt w1.arena aDom ∧ ArenaInv aDom ∧
               (isSentinel32 domMat = false → ExprDenotes aDom domMat (DomRaw.instantiateList envVals1 0)) := by
-            cases hsd : (curEnvLen == (0 : UInt32) || exprMaskClosed w1.arena domRaw) with
+            cases hsd : (curEnvLen == (0 : UInt32) || w1.arena.isClosedExact domRaw) with
             | true =>
               rw [ite_true_fs]
               refine ⟨w1.arena, domRaw, rfl, ArenaExt.refl _, hw1.arenaInv, fun _ => ?_⟩
               rcases (Bool.or_eq_true _ _).mp hsd with h0 | hclD
               · have hlen0 : envVals1.length = 0 := by rw [hEnv1.1]; exact congrArg UInt32.toNat ((beqU32_eq_true _ _).mp h0)
                 rw [List.eq_nil_of_length_eq_zero hlen0, instantiateList_nil_fs]; exact hDomRawD'
-              · rw [maskIsClosed_instantiateList_eq_self (hw1.arenaInv.metaOk hDomRawD').mask hclD]; exact hDomRawD'
+              · rw [isClosedExact_instantiateList_eq_self hw1.arenaInv hDomRawD' hclD]; exact hDomRawD'
             | false =>
               rw [ite_false_fs]
-              have hiD := wmInstEnv_sound w1.wm envBase curEnvLen w1.curEpoch 1024 w1.arena 0 domRaw hw1.arenaInv hEnv1 hDomRawD' (by decide)
-              rcases hriD : wmInstEnv w1.wm envBase curEnvLen w1.curEpoch 1024 w1.arena 0 domRaw with ⟨aDom, domMat⟩
-              rw [hriD] at hiD
-              exact ⟨aDom, domMat, rfl, hiD⟩
+              rcases hriD : w1.runWmInstEnv envBase curEnvLen 1024 domRaw with ⟨wDom0, domMat⟩
+              obtain ⟨aDom, hrBD, rfl⟩ := runWmInstEnv_inv hriD
+              refine ⟨aDom, domMat, rfl, ?_⟩
+              dsimp only [BEq.beq] at hrBD
+              split at hrBD
+              · rename_i h0
+                cases hrBD
+                have hlen0 : envVals1.length = 0 := by rw [hEnv1.1, of_decide_eq_true h0]; rfl
+                exact ⟨ArenaExt.refl _, hw1.arenaInv, fun _ => by rw [List.eq_nil_of_length_eq_zero hlen0, instantiateList_nil_fs]; exact hDomRawD'⟩
+              · have hiD := wmInstEnv_sound w1.wm envBase curEnvLen w1.curEpoch 1024 w1.arena 0 domRaw hw1.arenaInv hEnv1 hDomRawD' (by decide)
+                rw [hrBD] at hiD; exact hiD
           obtain ⟨aDom, domMat, hrDom, hextD, hiD, hDomOk⟩ := hPairDom
-          rw [hrDom]; delta inferSpineWalkKhm.match_1; rw [prod_casesOn_mk_fs]
+          rw [hrDom]
+          dsimp (config := { proj := false, zeta := false, zetaDelta := false, etaStruct := .none }) only [inferSpineWalkKhm.match_1]
           let wDom := { w1 with arena := aDom }
           have hpbD : WorkerPostBase envAt w1 wDom :=
             ⟨hextD, hw1.withArena hextD hiD, FVarSameActive.refl _, rfl, rfl, rfl, Nat.le_refl _,
@@ -1805,7 +2162,7 @@ private theorem inferSpineWalkKhm_step {envAt : UInt32 → Env .anon} {fuel : Na
               rw [hpb2.activeDepth_eq, hpb2.renCanon_eq hpbA.inv' ((hpbA.activeExpr_iff Arg).mpr hActArg)]
               exact hInfKa
       obtain ⟨w2, okArg, hrArg, hpb2, hArgOk⟩ := hPairArg
-      rw [hrArg]; delta whnfResumeLoop.match_1; rw [prod_casesOn_mk_fs]
+      rw [hrArg]; delta whnfResumeLoop.match_6; rw [prod_casesOn_mk_fs]
       have hFailW2 : ∀ (wmX : WmArea), wmX.WellFormed → wmX.argCap = w2.wm.argCap →
           (∀ idx : UInt32, idx.toNat < argBase.toNat → wmX.argAt idx = w2.wm.argAt idx) →
           wmX.projSp = w2.wm.projSp → wmX.projCap = w2.wm.projCap →
@@ -1970,13 +2327,13 @@ private theorem inferSpineWalkKhm_step {envAt : UInt32 → Env .anon} {fuel : Na
         exact ⟨T, hTD, hSubT, hSelfT, hActT, fun lim caps hlim hcomp hcs =>
           hInfT lim caps hlim ((htc2N.trans (hpb2.tcEq.trans htc1)) ▸ hcomp)
             (((hext1.trans hpb2.arenaExt).trans hext2N).env_eq_get ▸ hcs)⟩
-      -- Branch A: `curEnvLen == 0 && exprMaskClosed w2.arena codBody`
+      -- Branch A: `curEnvLen == 0 && w2.arena.isClosedExact codBody`
       refine ite_elim_fs (P := InferSpinePost envAt isIO w argBase envBase Target) (fun hSkipEnv => ?_) (fun _ => ?_)
       · have ⟨hLen0, hClCod⟩ := (Bool.and_eq_true _ _).mp hSkipEnv
         have hce0 : curEnvLen.toNat = 0 := congrArg UInt32.toNat ((beqU32_eq_true _ _).mp hLen0)
         have hEnvNil : envVals1 = [] := List.eq_nil_of_length_eq_zero (by rw [hEnv1.1, hce0])
         have hCodClosed : CodBody.instantiateList (Arg :: envVals1) 0 = CodBody :=
-          maskIsClosed_instantiateList_eq_self (hpb2.inv'.arenaInv.metaOk (hCodBodyD'.mono hpb2.arenaExt)).mask hClCod (Arg :: envVals1) 0
+          isClosedExact_instantiateList_eq_self hpb2.inv'.arenaInv (hCodBodyD'.mono hpb2.arenaExt) hClCod (Arg :: envVals1) 0
         have hRec := ih.hInferSpine isIO w2 codBody argBase argCount (k + (1 : UInt32)) envBase 0
           CodBody (.app CurHead Arg) args [] hpb2.inv' (hCodBodyD'.mono hpb2.arenaExt)
           ⟨rfl, by rw [hpb2.envKept.1, heSp1, hce0]; simp, fun _ hi => by simp at hi⟩
@@ -1992,10 +2349,12 @@ private theorem inferSpineWalkKhm_step {envAt : UInt32 → Env .anon} {fuel : Na
         exact hLiftRec (ArenaExt.refl _) (FVarSameActive.refl _) rfl rfl rfl (Nat.le_refl _)
           rfl (fun _ _ => rfl) rfl rfl (fun _ _ => ⟨rfl, rfl, rfl⟩) rfl (fun _ _ => rfl) hRec
       -- Branch B: `pushEnv arg`
-      · have hpE := WmArea.pushEnv_spec hpb2.inv'.wmWF arg
+      · rw [withPushEnv_eq_fs2]
+        have hpE := WmArea.pushEnv_spec hpb2.inv'.wmWF arg
         rcases hrPE : w2.wm.pushEnv arg with ⟨wmPush, okP⟩
         rw [hrPE] at hpE
-        delta pushProjParamsLoop.match_1; rw [prod_casesOn_mk_fs]
+        delta inferSpineWalkKhm.match_3
+        simp (config := { zeta := false, zetaDelta := false, iota := false, proj := false, decide := false }) only [prod_casesOn_mk_fs]
         obtain ⟨hwmP, haSP, haSpP, haCP, heCP, hpStP, hpFdP, hpMkP, hpSpP, hpCP, _, _, _, hPushFail, hPushOk⟩ := hpE
         refine ite_elim_fs (P := InferSpinePost envAt isIO w argBase envBase Target)
           (fun _ => hFailW2 wmPush hwmP haCP (fun _ _ => by unfold WmArea.argAt; rw [haSP])
@@ -2092,36 +2451,21 @@ private theorem inferCoreKhm_forallE {envAt : UInt32 → Env .anon} {fuel : Nat}
               else
                 let domIsProp := isTypeSortPropArena w2.arena a0
                 inferCoreKhm.match_3 (fun _ => ConIxWorker × ExprId)
-                  (w2.fvars.openBinder w2.arena a0 w2.curEpoch domIsProp) fun fv1 openRes =>
-                  if isSentinel32 openRes.fvarExpr = true then
-                    ({ w2 with arena := openRes.arena, fvars := fv1 }, fallbackSentinel32)
+                  (w2.withOpenBinderInst1 1024 a0 a1 domIsProp) fun w2o _ bodyOpen =>
+                  if isSentinel32 bodyOpen = true then (w2o, fallbackSentinel32)
                   else
-                    unfoldHeadOnce.match_1 (fun _ => ConIxWorker × ExprId)
-                      (wmInst1 1024 openRes.arena w2.wm a1 openRes.fvarExpr w2.curEpoch) fun ar2 wm2 bodyOpen =>
-                      if isSentinel32 bodyOpen = true then
-                        ({ w2 with arena := ar2, wm := wm2, fvars := fv1.closeBinder }, fallbackSentinel32)
+                    whnfKhm.match_1 (fun _ => ConIxWorker × ExprId)
+                      (inferKhm fuel isIO w2o bodyOpen) fun w3 sb =>
+                      if isSentinel32 sb = true then
+                        ({ w3 with fvars := w3.fvars.closeBinder }, fallbackSentinel32)
                       else
-                        whnfKhm.match_1 (fun _ => ConIxWorker × ExprId)
-                          (inferKhm fuel isIO { w2 with arena := ar2, wm := wm2, fvars := fv1 } bodyOpen)
-                          fun w3 sb =>
-                          if isSentinel32 sb = true then
-                            ({ w3 with fvars := w3.fvars.closeBinder }, fallbackSentinel32)
+                        inferCoreKhm.match_1 (fun _ => ConIxWorker × ExprId) (ensureSortKhm fuel w3 sb) fun w4 vLvl =>
+                          let w5 := { w4 with fvars := w4.fvars.closeBinder }
+                          if isSentinel32 vLvl = true then (w5, fallbackSentinel32)
                           else
-                            inferCoreKhm.match_1 (fun _ => ConIxWorker × ExprId) (ensureSortKhm fuel w3 sb) fun w4 vLvl =>
-                              let w5 := { w4 with fvars := w4.fvars.closeBinder }
-                              if isSentinel32 vLvl = true then (w5, fallbackSentinel32)
-                              else
-                                let expectedPw := w5.arena.lvlZeronessPwCode vLvl
-                                if (pw != expectedPw) = true then (w5, fallbackSentinel32)
-                                else
-                                  inferProjFinish.match_1 (fun _ => ConIxWorker × ExprId)
-                                    (w5.arena.mkLvlIMax uLvl vLvl w5.curEpoch) fun ar3 im =>
-                                    if isSentinel32 im = true then
-                                      ({ w5 with arena := ar3 }, fallbackSentinel32)
-                                    else
-                                      inferProjFinish.match_5 (fun _ => ConIxWorker × ExprId)
-                                        (ar3.mkSort im w5.curEpoch) fun ar4 res =>
-                                        ({ w5 with arena := ar4 }, res)) := by
+                            let expectedPw := w5.arena.lvlZeronessPwCode vLvl
+                            if (pw != expectedPw) = true then (w5, fallbackSentinel32)
+                            else w5.withMkLvlIMaxSort uLvl vLvl) := by
   let E := Expr.forallE Dom Body { pw := decodePwCode8 (w.arena.exprPwCode e) }
   refine ite_elim_fs (P := InferKhmPost envAt isIO w E)
     (fun _ => ⟨WorkerPostBase.refl hw, fun h => by rw [isSentinel32_fallback_fs] at h; exact Bool.noConfusion h⟩)
@@ -2145,39 +2489,51 @@ private theorem inferCoreKhm_forallE {envAt : UInt32 → Env .anon} {fuel : Nat}
     (fun _ => ⟨hpb12, fun h => by rw [isSentinel32_fallback_fs] at h; exact Bool.noConfusion h⟩) (fun hns2 => ?_)
   obtain ⟨ULvl, hULvlD, hRedU⟩ := hESOk hns2
   extract_lets domIsProp
+  rw [withOpenBinderInst1_eq_fs2]
   have hDomD2 : ExprDenotes w2.arena a0 Dom := hDomD.mono hpb12.arenaExt
   have hOpen := openBinder_spec (isPrf := domIsProp) hpb2.inv'.arenaInv hpb2.inv'.fvarValid
     hpb2.inv'.fvarChain hpb2.inv'.fvarEntries hDomD2
     (fun h => isTypeSortPropArena_denotes_spec hDomD2 h)
   rcases hrOp : w2.fvars.openBinder w2.arena a0 w2.curEpoch domIsProp with ⟨fv1, openRes⟩
   rw [hrOp] at hOpen
-  delta inferCoreKhm.match_3; rw [prod_casesOn_mk_fs]
+  rw [prod_casesOn_mk_fs]
   obtain ⟨hextOp, hiOp, hfvExtOp, hsvOp, hacOp, hentOp, hFailOp, hOkOp⟩ := hOpen
-  refine ite_elim_fs (P := InferKhmPost envAt isIO w E) (fun hSensOp => ?_) (fun hnsOp => ?_)
-  · have hfvEq := hFailOp hSensOp
+  cases hSensOp : isSentinel32 openRes.fvarExpr with
+  | true =>
+    rw [ite_true_fs]; delta inferCoreKhm.match_3
+    simp (config := { zeta := false, zetaDelta := false, iota := false, proj := false, decide := false }) only [prod_casesOn_mk_fs, isSentinel32_fallback_fs]
+    have hfvEq := hFailOp hSensOp
     have hpbOp : WorkerPostBase envAt w2 { w2 with arena := openRes.arena, fvars := fv1 } :=
       ⟨hextOp, (hpb2.inv'.withArena hextOp hiOp).withFVars hfvExtOp hsvOp hacOp hentOp,
        hfvEq ▸ FVarSameActive.refl _, rfl, rfl, rfl, Nat.le_refl _,
        rfl, rfl, fun _ _ => rfl, rfl, rfl, fun _ _ => ⟨rfl, rfl, rfl⟩, WmEnvKept.refl _⟩
     exact ⟨hpb12.trans hpbOp, fun h => by rw [isSentinel32_fallback_fs] at h; exact Bool.noConfusion h⟩
-  · obtain ⟨hadOp, hstkOldOp, hstkTopOp, _, _, hltOp, hcdOp, hfvExprD, hsaClose⟩ := hOkOp hnsOp
+  | false =>
+    rw [ite_false_fs]
+    obtain ⟨hadOp, hstkOldOp, hstkTopOp, _, _, hltOp, hcdOp, hfvExprD, hsaClose⟩ := hOkOp hSensOp
     have hiB := wmInst1_sound 1024 openRes.arena w2.wm a1 openRes.fvarExpr w2.curEpoch
       hiOp hpb2.inv'.wmWF ((hBodyD.mono hpb12.arenaExt).mono hextOp) hfvExprD (by decide)
     rcases hriB : wmInst1 1024 openRes.arena w2.wm a1 openRes.fvarExpr w2.curEpoch with ⟨ar2, wm2, bodyOpen⟩
     rw [hriB] at hiB
-    delta unfoldHeadOnce.match_1; rw [prod_casesOn_mk_fs, prod_casesOn_mk_fs]
+    simp (config := { zeta := false, zetaDelta := false, iota := false, proj := false, decide := false }) only [prod_casesOn_mk_fs]
     obtain ⟨hextB, hiA2, hwm2, haS2, haSp2, haC2, heSp2, heC2, heK2, hpSt2, hpFd2, hpMk2, hpSp2, hpC2, _, _, _, hBOk⟩ := hiB
     have hext2Op : ArenaExt w2.arena ar2 := hextOp.trans hextB
     have ⟨hsvCl, hacCl, hentCl, hfvCl⟩ := closeBinder_spec hsvOp hacOp (hentOp.mono hextB)
-    refine ite_elim_fs (P := InferKhmPost envAt isIO w E) (fun _ => ?_) (fun hnsB => ?_)
-    · have hwFail : WorkerInv envAt { w2 with arena := ar2, wm := wm2, fvars := fv1.closeBinder } :=
+    cases hnsB : isSentinel32 bodyOpen with
+    | true =>
+      rw [ite_true_fs]; delta inferCoreKhm.match_3
+      simp (config := { zeta := false, zetaDelta := false, iota := false, proj := false, decide := false }) only [prod_casesOn_mk_fs, isSentinel32_fallback_fs]
+      have hwFail : WorkerInv envAt { w2 with arena := ar2, wm := wm2, fvars := fv1.closeBinder } :=
         (hpb2.inv'.withArenaWm hext2Op hiA2 hwm2).withFVars (hfvExtOp.trans hfvCl) hsvCl hacCl hentCl
       exact ⟨hpb12.trans ⟨hext2Op, hwFail, hsaClose, rfl, rfl, rfl, Nat.le_refl _,
                haSp2, haC2, fun _ _ => by unfold WmArea.argAt; rw [haS2],
                hpSp2, hpC2, fun _ _ => by rw [hpSt2, hpFd2, hpMk2]; exact ⟨rfl, rfl, rfl⟩,
                ⟨heSp2, heC2, heK2⟩⟩,
              fun h => by rw [isSentinel32_fallback_fs] at h; exact Bool.noConfusion h⟩
-    · have hBodyOpD := hBOk hnsB
+    | false =>
+      rw [ite_false_fs]; delta inferCoreKhm.match_3
+      simp (config := { zeta := false, zetaDelta := false, iota := false, proj := false, decide := false }) only [prod_casesOn_mk_fs, hnsB, ite_false_fs]
+      have hBodyOpD := hBOk hnsB
       have hZetaB : zeta (Body.instantiate1 (.fvar openRes.fvarId.toNat Dom) 0) =
           (zeta Body).instantiate1 (.fvar openRes.fvarId.toNat (zeta Dom)) 0 :=
         wmInst1_zeta_eq hiOp ((hBodyD.mono hpb12.arenaExt).mono hextOp) hfvExprD (by rw [hriB]; exact hnsB)
@@ -2236,7 +2592,7 @@ private theorem inferCoreKhm_forallE {envAt : UInt32 → Env .anon} {fuel : Nat}
       have hESB := ih.hEnsureSort w3 sb Sb hpb3.inv' hSbD hActSb
       rcases hrESB : ensureSortKhm fuel w3 sb with ⟨w4, vLvl⟩
       rw [hrESB] at hESB
-      rw [prod_fst_mk_fs, prod_snd_mk_fs]
+      rw [prod_casesOn_mk_fs]
       obtain ⟨hpb4, hESBOk⟩ := hESB
       have hpb34 := hpb3.trans hpb4
       let w5 := { w4 with fvars := w4.fvars.closeBinder }
@@ -2255,12 +2611,13 @@ private theorem inferCoreKhm_forallE {envAt : UInt32 → Env .anon} {fuel : Nat}
         | false =>
           have : (pw != w5.arena.lvlZeronessPwCode vLvl) = true := by show (!beqU32 _ _) = true; exact congrArg (!·) hb
           rw [this] at hpwNe; exact Bool.noConfusion hpwNe
+      rw [withMkLvlIMaxSort_eq_fs2]
       have hULvlD5 : LvlDenotes w5.arena uLvl ULvl := hULvlD.mono hpb25.arenaExt
       have hIMExt := mkLvlIMax_ext w5.arena uLvl vLvl w5.curEpoch hpb25.inv'.arenaInv.lvlInv hULvlD5 hVLvlD
       have hIMSp := mkLvlIMax_spec w5.arena uLvl vLvl w5.curEpoch hpb25.inv'.arenaInv.lvlInv hULvlD5 hVLvlD
       rcases hrIM : w5.arena.mkLvlIMax uLvl vLvl w5.curEpoch with ⟨ar3, im⟩
       rw [hrIM] at hIMExt hIMSp
-      delta inferProjFinish.match_1; rw [prod_casesOn_mk_fs]
+      rw [prod_casesOn_mk_fs]
       obtain ⟨hextIM, hexprIM, hiLvl3⟩ := hIMExt
       have hiA3 : ArenaInv ar3 := arenaInv_of_lvl_only hpb25.inv'.arenaInv hextIM hexprIM hiLvl3
       have hpb53 : WorkerPostBase envAt w5 { w5 with arena := ar3 } :=
@@ -2273,7 +2630,7 @@ private theorem inferCoreKhm_forallE {envAt : UInt32 → Env .anon} {fuel : Nat}
       have hMkS := mkSort_spec ar3 im w5.curEpoch hiA3 hLrD
       rcases hrMkS : ar3.mkSort im w5.curEpoch with ⟨ar4, res⟩
       rw [hrMkS] at hMkS
-      delta inferProjFinish.match_5; rw [prod_casesOn_mk_fs]
+      rw [prod_casesOn_mk_fs]
       obtain ⟨hextS, hiA4, hSortOk⟩ := hMkS
       have hpb54 : WorkerPostBase envAt w5 { w5 with arena := ar4 } :=
         ⟨hextIM.trans hextS, hpb25.inv'.withArena (hextIM.trans hextS) hiA4, FVarSameActive.refl _,
@@ -2338,7 +2695,7 @@ private theorem inferCoreKhm_const {envAt : UInt32 → Env .anon}
        else if ((rawTy == nullHandle) || !Nat.beq nLvls (cmetaNumLvls m0).toNat) = true then (w, fallbackSentinel32)
        else if (Nat.beq nLvls 0 || !w1c.arena.exprHasLP rawTy) = true then (w1c, rawTy)
        else
-         unfoldHeadOnce.match_3 (fun _ => ConIxWorker × ExprId)
+         inferSpineWalkKhm.match_1 (fun _ => ConIxWorker × ExprId)
            (w1c.runWmInstLevelsCached e rawTy nLvls 1024) fun w2 instTy => (w2, instTy)) := by
   subst ha0 hcs hm0 hnLvls hrawTy
   obtain ⟨us, hEeq, hUsLen, hUsD⟩ := hE.const_inv hC
@@ -2431,7 +2788,7 @@ private theorem inferCoreKhm_const {envAt : UInt32 → Env .anon}
     rcases hrInstW : w1c.runWmInstLevelsCached e (w.arena.env.consts.typeIdAt (w.arena.exprArg0 e)) (w.arena.exprConstLvlCount e) 1024 with ⟨w2', instTy⟩
     obtain ⟨st2, hrInst, rfl⟩ := runWmInstLevelsCached_inv hrInstW
     rw [hrInst] at hInst hInstEnv; dsimp only at hInst hInstEnv
-    dsimp (config := { proj := false, zeta := false, zetaDelta := false, etaStruct := .none }) only [unfoldHeadOnce.match_3]
+    dsimp (config := { proj := false, zeta := false, zetaDelta := false, etaStruct := .none }) only [inferSpineWalkKhm.match_1]
     have hextI := hInst.1; have hst2 := hInst.2.1; have hepI := hInst.2.2.1
     have htlI := hInst.2.2.2.1; have htcI := hInst.2.2.2.2.1; have hmrI := hInst.2.2.2.2.2.1
     have haSI := hInst.2.2.2.2.2.2.1; have haSpI := hInst.2.2.2.2.2.2.2.1; have haCI := hInst.2.2.2.2.2.2.2.2.1
@@ -2475,7 +2832,7 @@ private theorem inferCoreKhm_lam {envAt : UInt32 → Env .anon} {fuel : Nat}
     InferKhmPost envAt isIO w (.lam Dom Body { pw := decodePwCode8 (w.arena.exprPwCode e) })
       (if (!pwCodeValid pwF) = true then (w, fallbackSentinel32)
        else
-        inferCoreKhm.match_7 (fun _ => ConIxWorker × ExprId)
+        inferCoreKhm.match_5 (fun _ => ConIxWorker × ExprId)
           (if isIO = true then (w, true, false)
            else
             whnfKhm.match_1 (fun _ => ConIxWorker × Bool × Bool) (inferKhm fuel false w a0) fun wD st =>
@@ -2488,45 +2845,30 @@ private theorem inferCoreKhm_lam {envAt : UInt32 → Env .anon} {fuel : Nat}
           if (!domOk) = true then (w1, fallbackSentinel32)
           else
             inferCoreKhm.match_3 (fun _ => ConIxWorker × ExprId)
-              (w1.fvars.openBinder w1.arena a0 w1.curEpoch domIsProp) fun fv1 openRes =>
-              if isSentinel32 openRes.fvarExpr = true then
-                ({ w1 with arena := openRes.arena, fvars := fv1 }, fallbackSentinel32)
+              (w1.withOpenBinderInst1 1024 a0 a1 domIsProp) fun w1o fvId bodyOpen =>
+              if isSentinel32 bodyOpen = true then (w1o, fallbackSentinel32)
               else
-                unfoldHeadOnce.match_1 (fun _ => ConIxWorker × ExprId)
-                  (wmInst1 1024 openRes.arena w1.wm a1 openRes.fvarExpr w1.curEpoch) fun ar2 wm2 bodyOpen =>
-                  if isSentinel32 bodyOpen = true then
-                    ({ w1 with arena := ar2, wm := wm2, fvars := fv1.closeBinder }, fallbackSentinel32)
+                whnfKhm.match_1 (fun _ => ConIxWorker × ExprId)
+                  (inferKhm fuel isIO w1o bodyOpen) fun w2 bt =>
+                  if isSentinel32 bt = true then
+                    ({ w2 with fvars := w2.fvars.closeBinder }, fallbackSentinel32)
                   else
-                    whnfKhm.match_1 (fun _ => ConIxWorker × ExprId)
-                      (inferKhm fuel isIO { w1 with arena := ar2, wm := wm2, fvars := fv1 } bodyOpen)
-                      fun w2 bt =>
-                      if isSentinel32 bt = true then
-                        ({ w2 with fvars := w2.fvars.closeBinder }, fallbackSentinel32)
+                    inferSpineWalkKhm.match_3 (fun _ => ConIxWorker × ExprId)
+                      (if (@BEq.beq UInt32 instB (w2.arena.exprTag bodyOpen) etagLam) = true then
+                        (w2, @BEq.beq UInt32 instB pwF (w2.arena.exprPwCode bodyOpen))
                       else
-                        inferCoreKhm.match_5 (fun _ => ConIxWorker × ExprId)
-                          (if (@BEq.beq UInt32 instB (w2.arena.exprTag bodyOpen) etagLam) = true then
-                            (w2, @BEq.beq UInt32 instB pwF (w2.arena.exprPwCode bodyOpen))
+                        whnfKhm.match_1 (fun _ => ConIxWorker × Bool)
+                          (inferKhm fuel true w2 bt) fun wT btt =>
+                          if isSentinel32 btt = true then (wT, false)
                           else
-                            whnfKhm.match_1 (fun _ => ConIxWorker × Bool)
-                              (inferKhm fuel true w2 bt) fun wT btt =>
-                              if isSentinel32 btt = true then (wT, false)
-                              else
-                                inferCoreKhm.match_1 (fun _ => ConIxWorker × Bool)
-                                  (ensureSortKhm fuel wT btt) fun wV vLvl =>
-                                  if isSentinel32 vLvl = true then (wV, false)
-                                  else (wV, @BEq.beq UInt32 instB pwF (wV.arena.lvlZeronessPwCode vLvl)))
-                          fun w3 pwOk =>
-                          let w4 := { w3 with fvars := w3.fvars.closeBinder }
-                          if (!pwOk) = true then (w4, fallbackSentinel32)
-                          else
-                            inferProjFinish.match_5 (fun _ => ConIxWorker × ExprId)
-                              (wmAbstract1 openRes.fvarId w4.curEpoch 1024 w4.arena (0 : UInt32) bt)
-                              fun ar3 btAbs =>
-                              if isSentinel32 btAbs = true then ({ w4 with arena := ar3 }, fallbackSentinel32)
-                              else
-                                inferProjFinish.match_5 (fun _ => ConIxWorker × ExprId)
-                                  (ar3.mkForallE a0 btAbs pwF w4.curEpoch) fun ar4 piRes =>
-                                  ({ w4 with arena := ar4 }, piRes)) := by
+                            inferCoreKhm.match_1 (fun _ => ConIxWorker × Bool)
+                              (ensureSortKhm fuel wT btt) fun wV vLvl =>
+                              if isSentinel32 vLvl = true then (wV, false)
+                              else (wV, @BEq.beq UInt32 instB pwF (wV.arena.lvlZeronessPwCode vLvl)))
+                      fun w3 pwOk =>
+                      let w4 := { w3 with fvars := w3.fvars.closeBinder }
+                      if (!pwOk) = true then (w4, fallbackSentinel32)
+                      else w4.withAbstractForallE fvId 1024 a0 bt pwF) := by
   subst hinstB
   let ELam := Expr.lam Dom Body { pw := decodePwCode8 (w.arena.exprPwCode e) }
   refine ite_elim_fs (P := InferKhmPost envAt isIO w ELam)
@@ -2600,27 +2942,33 @@ private theorem inferCoreKhm_lam {envAt : UInt32 → Env .anon} {fuel : Nat}
             rw [hpbS.activeDepth_eq, hpbS.renCanon_eq hpbD.inv' ((hpbD.activeExpr_iff Dom).mpr hAct.1)]
             exact hInfS0
   obtain ⟨w1, domOk, domIsProp, hrDom, hpb1, hPrfSpec, hDomInf⟩ := hPairDom
-  rw [hrDom]; dsimp (config := { zeta := false, zetaDelta := false, proj := false, etaStruct := .none }) only [inferCoreKhm.match_7]
+  rw [hrDom]; dsimp (config := { zeta := false, zetaDelta := false, proj := false, etaStruct := .none }) only [inferCoreKhm.match_5]
   refine ite_elim_fs (P := InferKhmPost envAt isIO w ELam)
     (fun _ => ⟨hpb1, fun h => by rw [isSentinel32_fallback_fs] at h; exact Bool.noConfusion h⟩) (fun hdomNF => ?_)
   have hdomOkT : domOk = true := by cases domOk with | true => rfl | false => exact Bool.noConfusion hdomNF
   have hDomD1 : ExprDenotes w1.arena a0 Dom := hDomD'.mono hpb1.arenaExt
+  rw [withOpenBinderInst1_eq_fs2]
   have hOpen := openBinder_spec (isPrf := domIsProp) hpb1.inv'.arenaInv hpb1.inv'.fvarValid
     hpb1.inv'.fvarChain hpb1.inv'.fvarEntries hDomD1 (hPrfSpec hdomOkT)
   rcases hrOp : w1.fvars.openBinder w1.arena a0 w1.curEpoch domIsProp with ⟨fv1, openRes⟩
   rw [hrOp] at hOpen; dsimp only at hOpen
-  dsimp (config := { zeta := false, zetaDelta := false, proj := false, etaStruct := .none }) only [inferCoreKhm.match_3]
+  rw [prod_casesOn_mk_fs]
   have hextOp := hOpen.1; have hiOp := hOpen.2.1; have hfvExtOp := hOpen.2.2.1
   have hsvOp := hOpen.2.2.2.1; have hacOp := hOpen.2.2.2.2.1; have hentOp := hOpen.2.2.2.2.2.1
   have hFailOp := hOpen.2.2.2.2.2.2.1; have hOkOp := hOpen.2.2.2.2.2.2.2
-  refine ite_elim_fs (P := InferKhmPost envAt isIO w ELam) (fun hSensOp => ?_) (fun hnsOp => ?_)
-  · have hfvEq := hFailOp hSensOp
+  cases hSensOp : isSentinel32 openRes.fvarExpr with
+  | true =>
+    rw [ite_true_fs]; delta inferCoreKhm.match_3
+    simp (config := { zeta := false, zetaDelta := false, iota := false, proj := false, decide := false }) only [prod_casesOn_mk_fs, isSentinel32_fallback_fs]
+    have hfvEq := hFailOp hSensOp
     have hpbOp : WorkerPostBase envAt w1 { w1 with arena := openRes.arena, fvars := fv1 } :=
       ⟨hextOp, (hpb1.inv'.withArena hextOp hiOp).withFVars hfvExtOp hsvOp hacOp hentOp,
        hfvEq ▸ FVarSameActive.refl _, rfl, rfl, rfl, Nat.le_refl _,
        rfl, rfl, fun _ _ => rfl, rfl, rfl, fun _ _ => ⟨rfl, rfl, rfl⟩, WmEnvKept.refl _⟩
     exact ⟨hpb1.trans hpbOp, fun h => by rw [isSentinel32_fallback_fs] at h; exact Bool.noConfusion h⟩
-  · have hOkOp' := hOkOp hnsOp
+  | false =>
+    rw [ite_false_fs]
+    have hOkOp' := hOkOp hSensOp
     have hadOp := hOkOp'.1; have hstkOldOp := hOkOp'.2.1; have hstkTopOp := hOkOp'.2.2.1
     have hltOp := hOkOp'.2.2.2.2.2.1; have hcdOp := hOkOp'.2.2.2.2.2.2.1
     have hfvExprD := hOkOp'.2.2.2.2.2.2.2.1; have hsaClose := hOkOp'.2.2.2.2.2.2.2.2
@@ -2628,7 +2976,7 @@ private theorem inferCoreKhm_lam {envAt : UInt32 → Env .anon} {fuel : Nat}
       hiOp hpb1.inv'.wmWF ((hBodyD'.mono hpb1.arenaExt).mono hextOp) hfvExprD (by decide)
     rcases hriB : wmInst1 1024 openRes.arena w1.wm a1 openRes.fvarExpr w1.curEpoch with ⟨ar2, wm2, bodyOpen⟩
     rw [hriB] at hiB; dsimp only at hiB
-    dsimp (config := { zeta := false, zetaDelta := false, proj := false, etaStruct := .none }) only [unfoldHeadOnce.match_1]
+    simp (config := { zeta := false, zetaDelta := false, iota := false, proj := false, decide := false }) only [prod_casesOn_mk_fs]
     have hextB := hiB.1; have hiA2 := hiB.2.1; have hwm2 := hiB.2.2.1
     have haS2 := hiB.2.2.2.1; have haSp2 := hiB.2.2.2.2.1; have haC2 := hiB.2.2.2.2.2.1
     have heSp2 := hiB.2.2.2.2.2.2.1; have heC2 := hiB.2.2.2.2.2.2.2.1; have heK2 := hiB.2.2.2.2.2.2.2.2.1
@@ -2637,15 +2985,21 @@ private theorem inferCoreKhm_lam {envAt : UInt32 → Env .anon} {fuel : Nat}
     have hpC2 := hiB.2.2.2.2.2.2.2.2.2.2.2.2.2.1; have hBOk := hiB.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2
     have hext1Op : ArenaExt w1.arena ar2 := hextOp.trans hextB
     have ⟨hsvCl, hacCl, hentCl, hfvCl⟩ := closeBinder_spec hsvOp hacOp (hentOp.mono hextB)
-    refine ite_elim_fs (P := InferKhmPost envAt isIO w ELam) (fun _ => ?_) (fun hnsB => ?_)
-    · have hwFail : WorkerInv envAt { w1 with arena := ar2, wm := wm2, fvars := fv1.closeBinder } :=
+    cases hnsB : isSentinel32 bodyOpen with
+    | true =>
+      rw [ite_true_fs]; delta inferCoreKhm.match_3
+      simp (config := { zeta := false, zetaDelta := false, iota := false, proj := false, decide := false }) only [prod_casesOn_mk_fs, isSentinel32_fallback_fs]
+      have hwFail : WorkerInv envAt { w1 with arena := ar2, wm := wm2, fvars := fv1.closeBinder } :=
         (hpb1.inv'.withArenaWm hext1Op hiA2 hwm2).withFVars (hfvExtOp.trans hfvCl) hsvCl hacCl hentCl
       exact ⟨hpb1.trans ⟨hext1Op, hwFail, hsaClose, rfl, rfl, rfl, Nat.le_refl _,
                haSp2, haC2, fun _ _ => by unfold WmArea.argAt; rw [haS2],
                hpSp2, hpC2, fun _ _ => by rw [hpSt2, hpFd2, hpMk2]; exact ⟨rfl, rfl, rfl⟩,
                ⟨heSp2, heC2, heK2⟩⟩,
              fun h => by rw [isSentinel32_fallback_fs] at h; exact Bool.noConfusion h⟩
-    · have hBodyOpD := hBOk hnsB
+    | false =>
+      rw [ite_false_fs]; delta inferCoreKhm.match_3
+      simp (config := { zeta := false, zetaDelta := false, iota := false, proj := false, decide := false }) only [prod_casesOn_mk_fs, hnsB, ite_false_fs]
+      have hBodyOpD := hBOk hnsB
       have hZetaB : zeta (Body.instantiate1 (.fvar openRes.fvarId.toNat Dom) 0) =
           (zeta Body).instantiate1 (.fvar openRes.fvarId.toNat (zeta Dom)) 0 :=
         wmInst1_zeta_eq hiOp ((hBodyD'.mono hpb1.arenaExt).mono hextOp) hfvExprD (by rw [hriB]; exact hnsB)
@@ -2862,11 +3216,12 @@ private theorem inferCoreKhm_lam {envAt : UInt32 → Env .anon} {fuel : Nat}
           | const _ ht' _ _ _ _ _ | app _ ht' _ _ _ _ | forallE _ ht' _ _ _ _
           | letE _ ht' _ _ _ _ _ _ _ _ | natImm _ ht' _ _ | natBig _ ht' _ _
           | strLit _ ht' _ _ _ | proj _ ht' _ _ _ _ _ _ => rw [htL] at ht'; exact absurd ht' (by decide)
+        rw [withAbstractForallE_eq_fs2]
         have hAbs := wmAbstract1_sound openRes.fvarId w4.curEpoch 1024 w4.arena 0 bt
           hpb14.inv'.arenaInv hBtD (by decide)
         rcases hrAbs : wmAbstract1 openRes.fvarId w4.curEpoch 1024 w4.arena 0 bt with ⟨ar3, btAbs⟩
         rw [hrAbs] at hAbs
-        dsimp (config := { zeta := false, zetaDelta := false, proj := false, etaStruct := .none }) only [inferProjFinish.match_5]
+        rw [prod_casesOn_mk_fs]
         obtain ⟨hextA3, hiA3, hAbsOk⟩ := hAbs
         have hpb43 : WorkerPostBase envAt w4 { w4 with arena := ar3 } :=
           ⟨hextA3, hpb14.inv'.withArena hextA3 hiA3, FVarSameActive.refl _, rfl, rfl, rfl, Nat.le_refl _,
@@ -2879,7 +3234,7 @@ private theorem inferCoreKhm_lam {envAt : UInt32 → Env .anon} {fuel : Nat}
           ((hDomD1.mono hpb14.arenaExt).mono hextA3) hBtAbsD hpwLt
         rcases hrMkF : ar3.mkForallE a0 btAbs pwF w4.curEpoch with ⟨ar4, piRes⟩
         rw [hrMkF] at hMkF
-        dsimp (config := { zeta := false, zetaDelta := false, proj := false, etaStruct := .none }) only [inferProjFinish.match_5]
+        rw [prod_casesOn_mk_fs]
         obtain ⟨hextA4, hiA4, hPiResOk⟩ := hMkF
         exact hLamFinish w2 ar3 ar4 btAbs piRes (WorkerPostBase.refl hpb2.inv') hextA3 hiA3 hextA4 hiA4 hPiResOk (Or.inl hPwChain)
       · rename_i _
@@ -2919,11 +3274,12 @@ private theorem inferCoreKhm_lam {envAt : UInt32 → Env .anon} {fuel : Nat}
             have hpwOkT : beqU32 pwF (wV.arena.lvlZeronessPwCode vLvl) = true := by
               cases h : beqU32 pwF (wV.arena.lvlZeronessPwCode vLvl) <;> simp [h] at hpwOkNF ⊢
             have hpwMatch : pwF = wV.arena.lvlZeronessPwCode vLvl := (beqU32_eq_true _ _).mp hpwOkT
+            rw [withAbstractForallE_eq_fs2]
             have hAbs := wmAbstract1_sound openRes.fvarId w4.curEpoch 1024 w4.arena 0 bt
               hpb14.inv'.arenaInv (hBtD.mono hpbTV.arenaExt) (by decide)
             rcases hrAbs : wmAbstract1 openRes.fvarId w4.curEpoch 1024 w4.arena 0 bt with ⟨ar3, btAbs⟩
             rw [hrAbs] at hAbs
-            dsimp (config := { zeta := false, zetaDelta := false, proj := false, etaStruct := .none }) only [inferProjFinish.match_5]
+            rw [prod_casesOn_mk_fs]
             obtain ⟨hextA3, hiA3, hAbsOk⟩ := hAbs
             have hpb43 : WorkerPostBase envAt w4 { w4 with arena := ar3 } :=
               ⟨hextA3, hpb14.inv'.withArena hextA3 hiA3, FVarSameActive.refl _, rfl, rfl, rfl, Nat.le_refl _,
@@ -2936,7 +3292,7 @@ private theorem inferCoreKhm_lam {envAt : UInt32 → Env .anon} {fuel : Nat}
               ((hDomD1.mono hpb14.arenaExt).mono hextA3) hBtAbsD hpwLt
             rcases hrMkF : ar3.mkForallE a0 btAbs pwF w4.curEpoch with ⟨ar4, piRes⟩
             rw [hrMkF] at hMkF
-            dsimp (config := { zeta := false, zetaDelta := false, proj := false, etaStruct := .none }) only [inferProjFinish.match_5]
+            rw [prod_casesOn_mk_fs]
             obtain ⟨hextA4, hiA4, hPiResOk⟩ := hMkF
             refine hLamFinish wV ar3 ar4 btAbs piRes hpbTV hextA3 hiA3 hextA4 hiA4 hPiResOk (Or.inr fun lim caps hlim hcomp hcs => ?_)
             refine ⟨renCanon wV.fvars Btt, VLvl, ?_, hRedV lim caps hlim (hpbT.tcEq ▸ hcomp) (hpbT.arenaExt.env_eq_get ▸ hcs), ?_⟩
@@ -2968,12 +3324,13 @@ private theorem inferCoreKhm_step {envAt : UInt32 → Env .anon} {fuel : Nat}
   · have ht : w.arena.exprTag e = etagSort := (beqU32_eq_true _ _).mp hS
     cases hE with
     | @sort _ _ U _ _ ha0 hu =>
+      rw [withMkLvlSuccSort_eq_fs2]
       have hu' : LvlDenotes w.arena a0 U := by dsimp only [a0]; rw [ha0]; exact hu
       have hExt := mkLvlSucc_ext w.arena a0 w.curEpoch hw.arenaInv.lvlInv hu'
       have hSp := mkLvlSucc_spec w.arena a0 w.curEpoch hw.arenaInv.lvlInv hu'
       rcases hrSu : w.arena.mkLvlSucc a0 w.curEpoch with ⟨ar1, su⟩
       rw [hrSu] at hExt hSp
-      dsimp (config := { zeta := false, zetaDelta := false, proj := false, etaStruct := .none }) only [inferProjFinish.match_1]
+      rw [prod_casesOn_mk_fs]
       obtain ⟨hext1, hexpr1, hiLvl1⟩ := hExt
       have hiA1 : ArenaInv ar1 := arenaInv_of_lvl_only hw.arenaInv hext1 hexpr1 hiLvl1
       have hpb1 : WorkerPostBase envAt w { w with arena := ar1 } :=
@@ -2985,7 +3342,7 @@ private theorem inferCoreKhm_step {envAt : UInt32 → Env .anon} {fuel : Nat}
       have hMkS := mkSort_spec ar1 su w.curEpoch hiA1 hSuD
       rcases hrS : ar1.mkSort su w.curEpoch with ⟨ar2, res⟩
       rw [hrS] at hMkS
-      dsimp (config := { zeta := false, zetaDelta := false, proj := false, etaStruct := .none }) only [inferProjFinish.match_5]
+      rw [prod_casesOn_mk_fs]
       obtain ⟨hext2, hiA2, hSortOk⟩ := hMkS
       have hpb2 : WorkerPostBase envAt w { w with arena := ar2 } :=
         ⟨hext1.trans hext2, hw.withArena (hext1.trans hext2) hiA2, FVarSameActive.refl _,
@@ -3030,10 +3387,11 @@ private theorem inferCoreKhm_step {envAt : UInt32 → Env .anon} {fuel : Nat}
     have hvNat : w.arena.env.consts.isVisibleAt cidNat w.taskLimit = true := by
       cases h : w.arena.env.consts.isVisibleAt cidNat w.taskLimit <;> simp [h] at hvNF ⊢
     obtain ⟨hpbN, haN, _, _, _⟩ := noteReadLim_workerInv hw (declLimit_succ_le_of_visible hvNat).2
+    rw [withMkConst0_eq_fs2]
     have hmk := mkConst0_spec w1n.arena cidNat w1n.curEpoch hpbN.inv'.arenaInv
     rcases hrmk : w1n.arena.mkConst0 cidNat w1n.curEpoch with ⟨ar1, natTy⟩
     rw [hrmk] at hmk
-    dsimp (config := { zeta := false, zetaDelta := false, proj := false, etaStruct := .none }) only [inferProjFinish.match_5]
+    rw [prod_casesOn_mk_fs]
     obtain ⟨hext1, hi1, hNatOk⟩ := hmk
     refine ⟨hpbN.trans ⟨hext1, hpbN.inv'.withArena hext1 hi1, FVarSameActive.refl _, rfl, rfl, rfl, Nat.le_refl _,
               rfl, rfl, fun _ _ => rfl, rfl, rfl, fun _ _ => ⟨rfl, rfl, rfl⟩, WmEnvKept.refl _⟩, fun hnsN => ?_⟩
@@ -3055,10 +3413,11 @@ private theorem inferCoreKhm_step {envAt : UInt32 → Env .anon} {fuel : Nat}
       have hvStr : w.arena.env.consts.isVisibleAt cidString w.taskLimit = true := by
         cases h : w.arena.env.consts.isVisibleAt cidString w.taskLimit <;> simp [h] at hvSF ⊢
       obtain ⟨hpbN, haN, _, _, _⟩ := noteReadLim_workerInv hw (declLimit_succ_le_of_visible hvStr).2
+      rw [withMkConst0_eq_fs2]
       have hmk := mkConst0_spec w1s.arena cidString w1s.curEpoch hpbN.inv'.arenaInv
       rcases hrmk : w1s.arena.mkConst0 cidString w1s.curEpoch with ⟨ar1, strTy⟩
       rw [hrmk] at hmk
-      dsimp (config := { zeta := false, zetaDelta := false, proj := false, etaStruct := .none }) only [inferProjFinish.match_5]
+      rw [prod_casesOn_mk_fs]
       obtain ⟨hext1, hi1, hStrOk⟩ := hmk
       refine ⟨hpbN.trans ⟨hext1, hpbN.inv'.withArena hext1 hi1, FVarSameActive.refl _, rfl, rfl, rfl, Nat.le_refl _,
                 rfl, rfl, fun _ _ => rfl, rfl, rfl, fun _ _ => ⟨rfl, rfl, rfl⟩, WmEnvKept.refl _⟩, fun hnsS => ?_⟩
@@ -3102,7 +3461,51 @@ private theorem inferCoreKhm_step {envAt : UInt32 → Env .anon} {fuel : Nat}
     cases hE with
     | @letE _ _ _ _ _ Ty Val Body _ _ ha0 ha1 _ hex0 hex1 hTyD hValD hBodyD =>
       refine ite_elim_fs (P := InferKhmPost envAt isIO w _)
-        (fun _ => ⟨WorkerPostBase.refl hw, fun h => by rw [isSentinel32_fallback_fs] at h; exact Bool.noConfusion h⟩) (fun hioF => ?_)
+        (fun hioT => by
+          subst hioT
+          have hValD' : ExprDenotes w.arena val Val := by dsimp only [val, a1]; rw [ha1, hex0]; exact hValD
+          have hBodyD' : ExprDenotes w.arena body Body := by dsimp only [body, a1]; rw [ha1, hex1]; exact hBodyD
+          rw [withWmInst1_eq_fs2]
+          have hi1 := wmInst1_sound 1024 w.arena w.wm body val w.curEpoch hw.arenaInv hw.wmWF hBodyD' hValD' (by decide)
+          rcases hri1 : wmInst1 1024 w.arena w.wm body val w.curEpoch with ⟨ar1, wm1, bodySub⟩
+          rw [hri1] at hi1; dsimp only at hi1
+          delta whnfKhm.match_1
+          simp (config := { zeta := false, zetaDelta := false, iota := false, proj := false, decide := false }) only [prod_casesOn_mk_fs]
+          have hextI := hi1.1; have hiA1 := hi1.2.1; have hwm1 := hi1.2.2.1
+          have haS1 := hi1.2.2.2.1; have haSp1 := hi1.2.2.2.2.1; have haC1 := hi1.2.2.2.2.2.1
+          have heSp1 := hi1.2.2.2.2.2.2.1; have heC1 := hi1.2.2.2.2.2.2.2.1; have heK1 := hi1.2.2.2.2.2.2.2.2.1
+          have hpSt1 := hi1.2.2.2.2.2.2.2.2.2.1; have hpFd1 := hi1.2.2.2.2.2.2.2.2.2.2.1
+          have hpMk1 := hi1.2.2.2.2.2.2.2.2.2.2.2.1; have hpSp1 := hi1.2.2.2.2.2.2.2.2.2.2.2.2.1
+          have hpC1 := hi1.2.2.2.2.2.2.2.2.2.2.2.2.2.1; have hSubOk := hi1.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2
+          let wSub := { w with arena := ar1, wm := wm1 }
+          have hpbSub : WorkerPostBase envAt w wSub :=
+            ⟨hextI, hw.withArenaWm hextI hiA1 hwm1, FVarSameActive.refl _, rfl, rfl, rfl, Nat.le_refl _,
+             haSp1, haC1, fun _ _ => by unfold WmArea.argAt; rw [haS1], hpSp1, hpC1,
+             fun _ _ => by rw [hpSt1, hpFd1, hpMk1]; exact ⟨rfl, rfl, rfl⟩, ⟨heSp1, heC1, heK1⟩⟩
+          refine ite_elim_fs (P := InferKhmPost envAt true w _)
+            (fun _ => ⟨hpbSub, fun h => by rw [isSentinel32_fallback_fs] at h; exact Bool.noConfusion h⟩) (fun hnsSub => ?_)
+          have hBodySubD := hSubOk hnsSub
+          have hZetaSub : zeta (Body.instantiate1 Val 0) = (zeta Body).instantiate1Lift (zeta Val) 0 :=
+            wmInst1_zeta_let_eq hw.arenaInv hBodyD' hValD' (by rw [hri1]; exact hnsSub)
+          have hActBodySub : ActiveExpr wSub.fvars (Body.instantiate1 Val 0) :=
+            fVarsOrdered_instantiate1 hAct.2.1 0 hAct.2.2
+          have hIBod := ih.hInfer true wSub bodySub (Body.instantiate1 Val 0) hpbSub.inv' hBodySubD hActBodySub
+          rcases hrIBod : inferKhm fuel true wSub bodySub with ⟨w5, resTy⟩
+          rw [hrIBod] at hIBod
+          obtain ⟨hpb5, hIBodOk⟩ := hIBod
+          refine ⟨hpbSub.trans hpb5, fun hns5 => ?_⟩
+          obtain ⟨T, hTD, hSubT, hSelfT, hActT, hInfT⟩ := hIBodOk hns5
+          have hSubLet : FVarsSub T (.letE Ty Val Body { nonDep := false }) := fun v hv => by
+            rcases occFVarExpr_instantiate1_mp (hSubT v hv) with hB | hV
+            · exact Or.inr (Or.inr hB)
+            · exact Or.inr (Or.inl hV)
+          refine ⟨T, hTD, hSubLet, hSelfT, hActT, fun lim caps hlim hcomp hcs => ?_⟩
+          have hrcEq : renCanon w5.fvars (.letE Ty Val Body { nonDep := false }) =
+              renCanon w5.fvars (Body.instantiate1 Val 0) := by
+            unfold renCanon
+            rw [show zeta (.letE Ty Val Body { nonDep := false }) = (zeta Body).instantiate1Lift (zeta Val) 0 from rfl, hZetaSub]
+          rw [hrcEq]
+          exact hInfT lim caps hlim (hpbSub.tcEq ▸ hcomp) (hpbSub.arenaExt.env_eq_get ▸ hcs)) (fun hioF => ?_)
       subst hioF
       have hTyD' : ExprDenotes w.arena a0 Ty := by dsimp only [a0]; rw [ha0]; exact hTyD
       have hValD' : ExprDenotes w.arena val Val := by dsimp only [val, a1]; rw [ha1, hex0]; exact hValD
@@ -3136,16 +3539,18 @@ private theorem inferCoreKhm_step {envAt : UInt32 → Env .anon} {fuel : Nat}
         ((hpb13.activeExpr_iff Ty).mpr hAct.1)
       rcases hrDE : defEqKhm fuel w3 tv a0 with ⟨w4, okVal⟩
       rw [hrDE] at hDE
-      dsimp (config := { zeta := false, zetaDelta := false, proj := false, etaStruct := .none }) only [whnfKhm.match_1, whnfResumeLoop.match_1, inferCoreKhm.match_1]
+      dsimp (config := { zeta := false, zetaDelta := false, proj := false, etaStruct := .none }) only [whnfKhm.match_1, whnfResumeLoop.match_6, inferCoreKhm.match_1]
       obtain ⟨hpb4, _⟩ := hDE
       have hpb14 := hpb13.trans hpb4
       refine ite_elim_fs (P := InferKhmPost envAt false w _)
         (fun _ => ⟨hpb14, fun h => by rw [isSentinel32_fallback_fs] at h; exact Bool.noConfusion h⟩) (fun _ => ?_)
+      rw [withWmInst1_eq_fs2]
       have hi1 := wmInst1_sound 1024 w4.arena w4.wm body val w4.curEpoch hpb4.inv'.arenaInv hpb4.inv'.wmWF
         (hBodyD'.mono hpb14.arenaExt) (hValD'.mono hpb14.arenaExt) (by decide)
       rcases hri1 : wmInst1 1024 w4.arena w4.wm body val w4.curEpoch with ⟨ar1, wm1, bodySub⟩
       rw [hri1] at hi1; dsimp only at hi1
-      dsimp (config := { zeta := false, zetaDelta := false, proj := false, etaStruct := .none }) only [unfoldHeadOnce.match_1]
+      delta whnfKhm.match_1
+      simp (config := { zeta := false, zetaDelta := false, iota := false, proj := false, decide := false }) only [prod_casesOn_mk_fs]
       have hextI := hi1.1; have hiA1 := hi1.2.1; have hwm1 := hi1.2.2.1
       have haS1 := hi1.2.2.2.1; have haSp1 := hi1.2.2.2.2.1; have haC1 := hi1.2.2.2.2.2.1
       have heSp1 := hi1.2.2.2.2.2.2.1; have heC1 := hi1.2.2.2.2.2.2.2.1; have heK1 := hi1.2.2.2.2.2.2.2.2.1
@@ -3189,10 +3594,12 @@ private theorem inferCoreKhm_step {envAt : UInt32 → Env .anon} {fuel : Nat}
     | proj _ ht' _ _ _ _ _ _ => rw [ht] at ht'; exact absurd ht' (by decide)
   -- 9. App
   refine ite_elim_fs (P := InferKhmPost envAt isIO w E) (fun hApp => ?_) (fun _ => ?_)
-  · have hu := unwindAppToStackLoop_spec w.arena 1024 w.wm e hw.wmWF hE
+  · rw [withUnwindApp_eq_fs2]
+    have hu := unwindAppToStackLoop_spec w.arena 1024 w.wm e hw.wmWF hE
     rcases hru : unwindAppToStackLoop w.arena 1024 w.wm e with ⟨wm1, head, okUnw⟩
     rw [hru] at hu
-    dsimp (config := { zeta := false, zetaDelta := false, proj := false, etaStruct := .none }) only [unfoldHeadOnce.match_5]
+    delta whnfResumeLoop.match_8
+    simp (config := { zeta := false, zetaDelta := false, iota := false, proj := false, decide := false }) only [prod_casesOn_mk_fs]
     dsimp only at hu
     have hwm1 := hu.1; have haC1 := hu.2.1; have heE1 := hu.2.2.1; have heS1 := hu.2.2.2.1
     have heC1 := hu.2.2.2.2.1; have hpSt1 := hu.2.2.2.2.2.1; have hpFd1 := hu.2.2.2.2.2.2.1
@@ -3571,7 +3978,7 @@ theorem checkTypeFast_accept_sound {envAt : UInt32 → Env .anon}
   unfold checkTypeFast at hAcc ⊢
   dsimp only at hAcc ⊢
   generalize hw0Eq : w.beginTask declLimit capsSnap = w0 at hw0 henv0 had0 htl0 htc0 hTy0 hAcc ⊢
-  cases hguard : (!isValidHandle32 tyId || !exprMaskClosed w0.arena tyId || w0.arena.exprHasFVar tyId) with
+  cases hguard : (!isValidHandle32 tyId || !w0.arena.isClosedExact tyId || w0.arena.exprHasFVar tyId) with
   | true =>
     simp only [hguard, ↓reduceIte] at hAcc
     exact absurd hAcc acceptVerdict_ne_fallback_fs
@@ -3579,10 +3986,10 @@ theorem checkTypeFast_accept_sound {envAt : UInt32 → Env .anon}
     simp only [hguard, Bool.false_eq_true, ↓reduceIte] at hAcc ⊢
     have ⟨hguard1, hfvF⟩ := Bool.or_eq_false_iff.mp hguard
     have ⟨_, hclNeg⟩ := Bool.or_eq_false_iff.mp hguard1
-    have hcl : exprMaskClosed w0.arena tyId = true := by
-      cases h : exprMaskClosed w0.arena tyId <;> simp [h] at hclNeg ⊢
+    have hcl : w0.arena.isClosedExact tyId = true := by
+      cases h : w0.arena.isClosedExact tyId <;> simp [h] at hclNeg ⊢
     have hTyBnd : Ty.looseBVarsBounded 0 = true :=
-      maskIsClosed_looseBVarsBounded (hw0.arenaInv.metaOk hTy0).mask hcl
+      isClosedExact_looseBVarsBounded hw0.arenaInv hTy0 hcl
     have hTyNoFV : Ty.hasFvar = false := (hw0.arenaInv.metaOk hTy0).noFVar hfvF
     have hAnnTy : Annot 0 Ty (zeta Ty) := annot_zeta_closed (wscoped0_of_not_hasFvar hTyNoFV) hTyBnd
     have hActTy : ActiveExpr w0.fvars Ty := fVarsOrdered_of_not_hasFvar _ hTyNoFV
@@ -3670,8 +4077,8 @@ theorem conIxFast_accept_sound {envAt : UInt32 → Env .anon}
   dsimp only at hAcc ⊢
   generalize hw0Eq : w.beginTask declLimit capsSnap = w0 at hw0 henv0 had0 htl0 htc0 hTy0 hVal0 hAcc ⊢
   cases hguard : (!isValidHandle32 tyId || !isValidHandle32 valId ||
-      !exprMaskClosed w0.arena tyId || w0.arena.exprHasFVar tyId ||
-      !exprMaskClosed w0.arena valId || w0.arena.exprHasFVar valId) with
+      !w0.arena.isClosedExact tyId || w0.arena.exprHasFVar tyId ||
+      !w0.arena.isClosedExact valId || w0.arena.exprHasFVar valId) with
   | true =>
     simp only [hguard, ↓reduceIte] at hAcc
     exact absurd hAcc acceptVerdict_ne_fallback_fs
@@ -3681,14 +4088,14 @@ theorem conIxFast_accept_sound {envAt : UInt32 → Env .anon}
     have ⟨hg4, hclValNeg⟩ := Bool.or_eq_false_iff.mp hg5
     have ⟨hg3, hfvTyF⟩ := Bool.or_eq_false_iff.mp hg4
     have ⟨_, hclTyNeg⟩ := Bool.or_eq_false_iff.mp hg3
-    have hclTy : exprMaskClosed w0.arena tyId = true := by
-      cases h : exprMaskClosed w0.arena tyId <;> simp [h] at hclTyNeg ⊢
-    have hclVal : exprMaskClosed w0.arena valId = true := by
-      cases h : exprMaskClosed w0.arena valId <;> simp [h] at hclValNeg ⊢
+    have hclTy : w0.arena.isClosedExact tyId = true := by
+      cases h : w0.arena.isClosedExact tyId <;> simp [h] at hclTyNeg ⊢
+    have hclVal : w0.arena.isClosedExact valId = true := by
+      cases h : w0.arena.isClosedExact valId <;> simp [h] at hclValNeg ⊢
     have hTyBnd : Ty.looseBVarsBounded 0 = true :=
-      maskIsClosed_looseBVarsBounded (hw0.arenaInv.metaOk hTy0).mask hclTy
+      isClosedExact_looseBVarsBounded hw0.arenaInv hTy0 hclTy
     have hValBnd : Val.looseBVarsBounded 0 = true :=
-      maskIsClosed_looseBVarsBounded (hw0.arenaInv.metaOk hVal0).mask hclVal
+      isClosedExact_looseBVarsBounded hw0.arenaInv hVal0 hclVal
     have hTyNoFV : Ty.hasFvar = false := (hw0.arenaInv.metaOk hTy0).noFVar hfvTyF
     have hValNoFV : Val.hasFvar = false := (hw0.arenaInv.metaOk hVal0).noFVar hfvValF
     have hAnnTy : Annot 0 Ty (zeta Ty) := annot_zeta_closed (wscoped0_of_not_hasFvar hTyNoFV) hTyBnd

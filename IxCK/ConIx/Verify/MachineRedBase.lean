@@ -2593,6 +2593,25 @@ theorem wmInstEnv_sound (wm : WmArea) (envBase envLen epoch : UInt32) {vs : List
   have h := wmInstEnvCore_sound wm envBase envLen epoch true fuel a depth e hi hvs (fun hc => Bool.noConfusion hc) he hdBound
   exact ⟨h.1, h.2.1, h.2.2.2⟩
 
+theorem bvarBound_zero_of_isClosedExact {a : ConIxArena} {e : ExprId} {E : Expr .anon}
+    (hi : ArenaInv a) (hE : ExprDenotes a e E) (hcl : a.isClosedExact e = true) :
+    E.bvarBound = 0 := by
+  unfold ConIxArena.isClosedExact at hcl
+  rcases (Bool.or_eq_true _ _).mp hcl with hmask | hbvb
+  · exact Nat.eq_zero_of_le_zero ((looseBVarsBounded_iff_bvarBound_le E 0).mp
+      (maskIsClosed_looseBVarsBounded (hi.metaOk hE).mask hmask))
+  · have hbvb0 : a.exprBVarBound e = (0 : UInt32) := (beqU32_eq_true _ _).mp hbvb
+    have hne : a.exprBVarBound e ≠ bvarSat16 := by rw [hbvb0]; decide
+    have hle := (hi.metaOk hE).bvb hne
+    rw [hbvb0] at hle
+    exact Nat.eq_zero_of_le_zero hle
+
+theorem isClosedExact_instantiate1_eq_self {a : ConIxArena} {e : ExprId} {E arg : Expr .anon}
+    (hi : ArenaInv a) (hE : ExprDenotes a e E) (hcl : a.isClosedExact e = true) (k : Nat) :
+    E.instantiate1 arg k = E := by
+  have hb0 := bvarBound_zero_of_isClosedExact hi hE hcl
+  exact Expr.instantiate1_of_bvarBound_le E arg k (by omega)
+
 theorem wmInst1_sound (fuel : Nat) (a : ConIxArena) (wm : WmArea) (body arg epoch : UInt32)
     {Body Arg : Expr .anon} (hi : ArenaInv a) (hwm : wm.WellFormed)
     (hbody : ExprDenotes a body Body) (harg : ExprDenotes a arg Arg) (hfuel : fuel < 2 ^ 32) :
@@ -2606,12 +2625,12 @@ theorem wmInst1_sound (fuel : Nat) (a : ConIxArena) (wm : WmArea) (body arg epoc
     wm'.lvlBuf = wm.lvlBuf ∧ wm'.lvlSp = wm.lvlSp ∧ wm'.lvlCap = wm.lvlCap ∧
     (isSentinel32 res = false → ExprDenotes a' res (Body.instantiate1 Arg 0)) := by
   unfold wmInst1
-  cases hclB : exprMaskClosed a body with
+  cases hclB : a.isClosedExact body with
   | true =>
     simp only [↓reduceIte]
     refine ⟨ArenaExt.refl _, hi, hwm, trivial, trivial, trivial, trivial, trivial, fun _ _ => trivial,
             trivial, trivial, trivial, trivial, trivial, trivial, trivial, trivial, fun _ => ?_⟩
-    rw [maskIsClosed_instantiate1_eq_self (hi.metaOk hbody).mask hclB]; exact hbody
+    rw [isClosedExact_instantiate1_eq_self hi hbody hclB]; exact hbody
   | false =>
     simp only [Bool.false_eq_true, ↓reduceIte]
     cases hbv0 : (a.exprTag body == etagBVar && a.exprArg0 body == (0 : UInt32)) with
@@ -2632,16 +2651,14 @@ theorem wmInst1_sound (fuel : Nat) (a : ConIxArena) (wm : WmArea) (body arg epoc
         rw [htEq] at ht'; exact absurd ht' (by decide)
     | false =>
       simp only [Bool.false_eq_true, ↓reduceIte]
-      cases hclA : exprMaskClosed a arg with
+      cases hclA : a.isClosedExact arg with
       | false =>
         simp only [Bool.not_false, ↓reduceIte]
         exact ⟨ArenaExt.refl _, hi, hwm, trivial, trivial, trivial, trivial, trivial, fun _ _ => trivial,
                trivial, trivial, trivial, trivial, trivial, trivial, trivial, trivial, fun h => by rw [isSentinel32_fallback] at h; exact Bool.noConfusion h⟩
       | true =>
         simp only [Bool.not_true, Bool.false_eq_true, ↓reduceIte]
-        have hargCl : Arg.bvarBound = 0 :=
-          Nat.eq_zero_of_le_zero ((looseBVarsBounded_iff_bvarBound_le Arg 0).mp
-            (maskIsClosed_looseBVarsBounded (hi.metaOk harg).mask hclA))
+        have hargCl : Arg.bvarBound = 0 := bvarBound_zero_of_isClosedExact hi harg hclA
         have hp := WmArea.pushEnv_spec hwm arg
         rcases hrp : wm.pushEnv arg with ⟨wm1, ok⟩
         rw [hrp] at hp; dsimp only at hp ⊢
@@ -2649,8 +2666,10 @@ theorem wmInst1_sound (fuel : Nat) (a : ConIxArena) (wm : WmArea) (body arg epoc
         cases ok with
         | false =>
           simp only [Bool.not_false, ↓reduceIte]
-          exact ⟨ArenaExt.refl _, hi, hwm, trivial, trivial, trivial, trivial, trivial, fun _ _ => trivial,
-                 trivial, trivial, trivial, trivial, trivial, trivial, trivial, trivial, fun h => by rw [isSentinel32_fallback] at h; exact Bool.noConfusion h⟩
+          have hwmEq : wm1 = wm := hf rfl
+          subst hwmEq
+          exact ⟨ArenaExt.refl _, hi, hwm, rfl, rfl, rfl, rfl, rfl, fun _ _ => rfl,
+                 rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, fun h => by rw [isSentinel32_fallback] at h; exact Bool.noConfusion h⟩
         | true =>
           simp only [Bool.not_true, Bool.false_eq_true, ↓reduceIte]
           obtain ⟨heSp1, htop1, hkeep1⟩ := ht rfl
@@ -3721,6 +3740,74 @@ structure EnvSim (ce : ConIxEnv) (envAt : UInt32 → Env .anon) : Prop where
       dom.numArgs = (cmetaTypeArity (ce.consts.meta0At dcid)).toNat →
       dus.length = (cmetaNumLvls (ce.consts.meta0At dcid)).toNat →
       Ix.Kernel.typeSortPW (envAt lim).find? dom = some (.ifAllZero [])
+  indEta       : ∀ {structCid lim : UInt32},
+      ce.consts.isVisibleAt structCid lim = true →
+      cmetaKind (ce.consts.meta0At structCid) = ckindInd →
+      (ce.consts.aux0At structCid &&& indCapEta) ≠ (0 : UInt32) →
+      let tblIdx := ce.consts.aux1At structCid
+      tblIdx ≠ (0 : UInt32) → tblIdx.toNat < ce.projTbls.structCid.size →
+      let ti := tblIdx.toNat
+      let ctorCid := (ce.projTbls.ctorCid.getD ti 0) ||| 0
+      let numParams := (ce.projTbls.numParams.getD ti 0) ||| 0
+      let numFields := (ce.projTbls.numFields.getD ti 0) ||| 0
+      ce.consts.isVisibleAt ctorCid lim = true →
+      cmetaKind (ce.consts.meta0At ctorCid) = ckindCtor →
+      (hi16 (ce.consts.aux0At ctorCid)).toNat = numParams.toNat →
+      (lo16 (ce.consts.aux0At ctorCid)).toNat = numFields.toNat →
+      0 < numFields.toNat →
+      ∃ (cvT : ConstantVal .anon) (caps : Ix.Kernel.IndCaps .anon)
+        (cvc : ConstantVal .anon) (IndTyRaw : Expr .anon),
+        (envAt lim).find? (ce.keyOfCid structCid) = some (.indInfo cvT caps) ∧
+        cvT.levelParams.length = (cmetaNumLvls (ce.consts.meta0At structCid)).toNat ∧
+        caps.eta = true ∧
+        caps.etaCtor = some (ce.keyOfCid ctorCid) ∧
+        caps.etaParams = numParams.toNat ∧
+        caps.etaFields = numFields.toNat ∧
+        Ix.Kernel.reservedBasisNames.contains (ce.keyOfCid structCid) = false ∧
+        Ix.Kernel.reservedBasisNames.contains (ce.keyOfCid ctorCid) = false ∧
+        (envAt lim).find? (ce.keyOfCid ctorCid) = some (.ctorInfo cvc numParams.toNat numFields.toNat) ∧
+        cvc.levelParams = cvT.levelParams ∧
+        NoLetE IndTyRaw ∧
+        (∀ a : ConIxArena, a.env = ce → ArenaInv a → ExprDenotes a (ce.consts.typeIdAt structCid) IndTyRaw) ∧
+        (∀ us : List Level, us.length = cvT.levelParams.length →
+          IndTyRaw.instantiateLevelParams (List.range us.length) us =
+            cvT.type.instantiateLevelParams cvT.levelParams us)
+  indUnitLike  : ∀ {structCid lim : UInt32},
+      ce.consts.isVisibleAt structCid lim = true →
+      structCid ≠ cidPUnit →
+      cmetaKind (ce.consts.meta0At structCid) = ckindInd →
+      (ce.consts.aux0At structCid &&& indCapUnitLike) ≠ (0 : UInt32) →
+      ∃ (cvT : ConstantVal .anon) (caps : Ix.Kernel.IndCaps .anon) (IndTyRaw : Expr .anon),
+        (envAt lim).find? (ce.keyOfCid structCid) = some (.indInfo cvT caps) ∧
+        cvT.levelParams.length = (cmetaNumLvls (ce.consts.meta0At structCid)).toNat ∧
+        caps.unitlike = true ∧
+        Ix.Kernel.reservedBasisNames.contains (ce.keyOfCid structCid) = false ∧
+        (∀ (us : List Level) (args : List (Expr .anon)) (u : Level),
+          us.length = cvT.levelParams.length →
+          piResidual (cvT.type.instantiateLevelParams cvT.levelParams us) args = some (.sort u) →
+          args.length = caps.unitParams) ∧
+        NoLetE IndTyRaw ∧
+        (∀ a : ConIxArena, a.env = ce → ArenaInv a → ExprDenotes a (ce.consts.typeIdAt structCid) IndTyRaw) ∧
+        (∀ us : List Level, us.length = cvT.levelParams.length →
+          IndTyRaw.instantiateLevelParams (List.range us.length) us =
+            cvT.type.instantiateLevelParams cvT.levelParams us)
+
+theorem EnvSim.towerSlotsAll_of_projTable {ce : ConIxEnv} {envAt : UInt32 → Env .anon}
+    (hsim : EnvSim ce envAt) {structCid lim : UInt32}
+    (hvis : ce.consts.isVisibleAt structCid lim = true)
+    (htbl0 : ce.consts.aux1At structCid ≠ (0 : UInt32))
+    (htblLt : (ce.consts.aux1At structCid).toNat < ce.projTbls.structCid.size) :
+    Ix.Kernel.towerSlotsAll (envAt lim) (ce.keyOfCid structCid)
+      (((ce.projTbls.numFields.getD (ce.consts.aux1At structCid).toNat 0) ||| 0).toNat) = true := by
+  unfold Ix.Kernel.towerSlotsAll
+  rw [List.all_eq_true]
+  intro j hj
+  rw [List.mem_range] at hj
+  have hjLt32 : j < 2 ^ 32 := Nat.lt_trans hj (((ce.projTbls.numFields.getD (ce.consts.aux1At structCid).toNat 0) ||| 0).toNat_lt)
+  have hfEq : (UInt32.ofNat j).toNat = j := by rw [UInt32.toNat_ofNat', Nat.mod_eq_of_lt hjLt32]
+  obtain ⟨entry, _, hfp, _⟩ := hsim.projTable hvis htbl0 htblLt (fieldIdx := UInt32.ofNat j) (by rw [hfEq]; exact hj)
+  rw [hfEq] at hfp
+  rw [hfp]; rfl
 
 /-- Head reduction modulo `LevelEquivExpr` (on `zeta`-expanded terms):
 `KhmRedLE env d E₁ E₂` means `∃ K, KhmRed env d (zeta E₁) K ∧ LevelEquivExpr K (zeta E₂)`. -/
@@ -3885,6 +3972,20 @@ theorem noteReadLim_spec {envAt : UInt32 → Env .anon} {st : WmState} {lim : UI
            ⟨h.arenaInv, h.wmWF, h.rawWhnfCache, h.deltaCache, h.instCache, h.lvlCache,
             h.envSim, h.capsSound, hle⟩⟩
 
+private theorem wmInstLevelsCached_miss_eq (st : WmState) (constExpr rawExpr : ExprId) (nLvls instFuel : Nat)
+    (hskip : ¬(Nat.beq nLvls 0 || !st.arena.exprHasLP rawExpr) = true)
+    (hhit : ¬(st.instC.getSessionRaw (packPair30 constExpr rawExpr) st.curEpoch != notFound32) = true) :
+    wmInstLevelsCached st constExpr rawExpr nLvls instFuel =
+      (let (wm1, okL) := pushConstLvlsLoop st.arena constExpr nLvls nLvls 0 st.wm
+       if !okL then ({ st with wm := wm1.setLvlSp st.wm.lvlSp }, fallbackSentinel32)
+       else
+         let (a1, res) := exprInstLevels wm1 st.wm.lvlSp (UInt32.ofNat nLvls) st.curEpoch instFuel st.arena rawExpr
+         let wm2 := wm1.setLvlSp st.wm.lvlSp
+         if isSentinel32 res then ({ st with arena := a1, wm := wm2 }, res)
+         else ({ st with arena := a1, wm := wm2, instC := st.instC.insertSession (packPair30 constExpr rawExpr) res st.curEpoch }, res)) := by
+  unfold wmInstLevelsCached
+  rw [ite_eq_right hskip, ite_eq_right hhit]
+
 theorem wmInstLevelsCached_sound {envAt : UInt32 → Env .anon} {st : WmState}
     {constExpr rawExpr : ExprId} {nLvls instFuel : Nat}
     {kC : Key .anon} {us : List Level} {Raw : Expr .anon}
@@ -3906,9 +4007,8 @@ theorem wmInstLevelsCached_sound {envAt : UInt32 → Env .anon} {st : WmState}
       ∃ Out : Expr .anon,
         ExprDenotes st'.arena res Out ∧
         LevelEquivExpr (Raw.instantiateLevelParams (List.range us.length) us) Out) := by
-  unfold wmInstLevelsCached
   by_cases hskip : (Nat.beq nLvls 0 || !st.arena.exprHasLP rawExpr) = true
-  · rw [ite_eq_left hskip]; dsimp only
+  · unfold wmInstLevelsCached; rw [ite_eq_left hskip]; dsimp only
     refine ⟨ArenaExt.refl _, hst, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl,
             fun _ => ⟨Raw, hraw, ?_⟩⟩
     rcases (Bool.or_eq_true _ _).mp hskip with hz | hnlp
@@ -3945,9 +4045,8 @@ theorem wmInstLevelsCached_sound {envAt : UInt32 → Env .anon} {st : WmState}
     · have hno : st.arena.exprHasLP rawExpr = false := by
         cases hb : st.arena.exprHasLP rawExpr with | false => rfl | true => rw [hb] at hnlp; exact Bool.noConfusion hnlp
       exact exprNoLP_inst_levelEquiv hnl ((hst.arenaInv.metaOk hraw).noLP hno) us
-  · rw [ite_eq_right hskip]
-    by_cases hhit : (st.instC.getSessionRaw (packPair30 constExpr rawExpr) st.curEpoch != notFound32) = true
-    · rw [ite_eq_left hhit]; dsimp only
+  · by_cases hhit : (st.instC.getSessionRaw (packPair30 constExpr rawExpr) st.curEpoch != notFound32) = true
+    · unfold wmInstLevelsCached; rw [ite_eq_right hskip, ite_eq_left hhit]; dsimp only
       have hne : st.instC.getSessionRaw (packPair30 constExpr rawExpr) st.curEpoch ≠ notFound32 :=
         (bneU32_eq_true _ _).mp hhit
       obtain ⟨_, _, hns, cE, rE, kC', us', Raw', Out, hk, hC', hR', hO', hLE'⟩ :=
@@ -3960,7 +4059,7 @@ theorem wmInstLevelsCached_sound {envAt : UInt32 → Env .anon} {st : WmState}
       subst husEq; subst hREq
       exact ⟨ArenaExt.refl _, hst, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl,
              fun _ => ⟨Out, hO', hLE'⟩⟩
-    · rw [ite_eq_right hhit]
+    · rw [wmInstLevelsCached_miss_eq st constExpr rawExpr nLvls instFuel hskip hhit]
       have hpush := pushConstLvlsLoop_spec st.arena constExpr nLvls nLvls 0 st.wm (Nat.zero_add _) hst.wmWF
       rcases hrp : pushConstLvlsLoop st.arena constExpr nLvls nLvls 0 st.wm with ⟨wm1, okL⟩
       rw [hrp] at hpush; dsimp only at hpush

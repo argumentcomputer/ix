@@ -44,7 +44,7 @@ open Ix.Kernel (Env Expr Key Level LevelParam Literal BinderMeta ConstantInfo Co
   rawNatLit? isProofFast isUnitLikeTy typeSortPW proofPW headProofPW headTypePW
   residualPW piResidual recFireComparands natName stringName natZeroName natSuccName natPredName)
 open Ix.Kernel.Rules (Red Infer DefEq Certs DefEqList Grade Transport FireSem natBinOpNames
-  natAddTyOk natOffsetOf natOffsetAdd natOffsetStep)
+  natAddTyOk natAddLit natOffsetOf natOffsetAdd natOffsetStep)
 
 private local instance (priority := high) : BEq UInt8 := ⟨beqU8⟩
 private local instance (priority := high) : BEq UInt32 := ⟨beqU32⟩
@@ -193,6 +193,26 @@ theorem fVarsOrdered_of_not_hasFvar {md : Ix.Kernel.Mode} (S : Nat → Prop) {e 
     intro hf; simp only [Expr.hasFvar, Bool.or_eq_false_iff] at hf
     exact ⟨ih1 hf.1.1, ih2 hf.1.2, ih3 hf.2⟩
   | proj _ _ _ ih => intro hf; exact ih hf
+
+theorem hasFvar_instantiateLevelParams {md : Ix.Kernel.Mode}
+    (ks : List LevelParam) (us : List Level) {e : Expr md} :
+    e.hasFvar = false → (e.instantiateLevelParams ks us).hasFvar = false := by
+  induction e with
+  | bvar _ | sort _ | const _ _ | lit _ => intro _; rfl
+  | fvar _ _ _ => intro h; simp [Expr.hasFvar] at h
+  | app _ _ ih1 ih2 =>
+    intro h; simp only [Expr.hasFvar, Bool.or_eq_false_iff] at h
+    simp [Expr.instantiateLevelParams, Expr.hasFvar, ih1 h.1, ih2 h.2]
+  | lam _ _ _ ih1 ih2 =>
+    intro h; simp only [Expr.hasFvar, Bool.or_eq_false_iff] at h
+    simp [Expr.instantiateLevelParams, Expr.hasFvar, ih1 h.1, ih2 h.2]
+  | forallE _ _ _ ih1 ih2 =>
+    intro h; simp only [Expr.hasFvar, Bool.or_eq_false_iff] at h
+    simp [Expr.instantiateLevelParams, Expr.hasFvar, ih1 h.1, ih2 h.2]
+  | letE _ _ _ _ ih1 ih2 ih3 =>
+    intro h; simp only [Expr.hasFvar, Bool.or_eq_false_iff] at h
+    simp [Expr.instantiateLevelParams, Expr.hasFvar, ih1 h.1.1, ih2 h.1.2, ih3 h.2]
+  | proj _ _ _ ih => intro h; exact ih h
 
 theorem fVarsOrdered_instantiateLevelParams {md : Ix.Kernel.Mode}
     (ks : List LevelParam) (us : List Level) {e : Expr md} :
@@ -1263,6 +1283,14 @@ inductive KhmRed (env : Env .anon) : Nat → Expr .anon → Expr .anon → Prop 
       KhmRed env d b wb → rawNatLit? wb = some n₂ →
       natOpResult c n₁ n₂ = some r →
       KhmRed env d (.app (.app (.const c []) a) b) r
+  | natAddSucc {d : Nat} {us : List Level} {b : Expr .anon} {k : Nat} :
+      natLitSupported env = true → natAddTyOk (env.find? Ix.Kernel.natAddName) = true →
+      KhmRed env d (.app (.app (.const Ix.Kernel.natAddName us) b) (.lit (.natVal (k + 1))))
+        (.app (.const natSuccName []) (natAddLit b k))
+  | natAddZero {d : Nat} {us : List Level} {b a w : Expr .anon} :
+      natLitSupported env = true → natAddTyOk (env.find? Ix.Kernel.natAddName) = true →
+      KhmRed env d a w → rawNatLit? w = some 0 →
+      KhmRed env d (.app (.app (.const Ix.Kernel.natAddName us) b) a) b
   | proj {d : Nat} {sn : Key .anon} {i : Nat} {e : Expr .anon} {entry : ProjEntry .anon}
       {us : List Level} {cvC : ConstantVal .anon} {nP nF : Nat} :
       env.findProj? sn i = some entry →
@@ -1365,6 +1393,41 @@ inductive KhmDefEq (env : Env .anon) : Nat → Expr .anon → Expr .anon → Pro
       KhmInfer env .io d a ta → KhmRed env d ta wta → isUnitLikeTy env wta = true →
       KhmInfer env .io d b tb → KhmRed env d tb wtb → isUnitLikeTy env wtb = true →
       KhmDefEq env d a b
+  | structEta {d : Nat} {a b tb wtb : Expr .anon} {c : Key .anon} {us : List Level}
+      {cvc : ConstantVal .anon} {cnP cnF : Nat} {T : Key .anon} {us' : List Level}
+      {cvT : ConstantVal .anon} {caps : Ix.Kernel.IndCaps .anon} :
+      KhmInfer env .io d b tb → KhmRed env d tb wtb →
+      a.getAppFn = .const c us →
+      env.find? c = some (.ctorInfo cvc cnP cnF) →
+      a.getAppArgs.length = cnP + cnF →
+      wtb.getAppFn = .const T us' →
+      env.find? T = some (.indInfo cvT caps) →
+      caps.eta = true → caps.etaCtor = some c →
+      Ix.Kernel.reservedBasisNames.contains T = false →
+      Ix.Kernel.reservedBasisNames.contains c = false →
+      wtb.getAppArgs.length = caps.etaParams →
+      us'.length = cvT.levelParams.length →
+      cvc.levelParams = cvT.levelParams →
+      Ix.Kernel.towerSlotsAll env T caps.etaFields = true →
+      (∀ φ, Level.EvalEqList φ us us') →
+      KhmCerts env d false (cvT.type.instantiateLevelParams cvT.levelParams us') wtb.getAppArgs →
+      KhmDefEqList env d (a.getAppArgs.take caps.etaParams) wtb.getAppArgs →
+      KhmDefEqList env d (a.getAppArgs.drop caps.etaParams)
+        ((List.range caps.etaFields).map fun j => .proj T j b) →
+      KhmDefEq env d a b
+  | structUnit {d : Nat} {a ta wta b tb wtb : Expr .anon} {T : Key .anon}
+      {us' : List Level} {cvT : ConstantVal .anon} {caps : Ix.Kernel.IndCaps .anon} :
+      KhmInfer env .io d a ta → KhmRed env d ta wta →
+      wta.getAppFn = .const T us' →
+      env.find? T = some (.indInfo cvT caps) →
+      caps.unitlike = true →
+      Ix.Kernel.reservedBasisNames.contains T = false →
+      wta.getAppArgs.length = caps.unitParams →
+      us'.length = cvT.levelParams.length →
+      KhmInfer env .io d b tb → KhmRed env d tb wtb →
+      KhmDefEq env d wta wtb →
+      KhmCerts env d false (cvT.type.instantiateLevelParams cvT.levelParams us') wta.getAppArgs →
+      KhmDefEq env d a b
 
 /-- Checker-fragment type inference (`ConIx-KHM` subset of `Ix.Kernel.Rules.Infer`). -/
 inductive KhmInfer (env : Env .anon) : Grade → Nat → Expr .anon → Expr .anon → Prop where
@@ -1462,6 +1525,8 @@ theorem KhmRed.toRules {env : Env .anon} :
   | _, _, _, .natSucc h1 h2 h3 => .natSucc h1 h2.toRules h3
   | _, _, _, .natPred h1 h2 h3 => .natPred h1 h2.toRules h3
   | _, _, _, .natOp h1 h2 h3 h4 h5 h6 h7 => .natOp h1 h2 h3.toRules h4 h5.toRules h6 h7
+  | _, _, _, .natAddSucc h1 h2 => .natAddSucc h1 h2
+  | _, _, _, .natAddZero h1 h2 h3 h4 => .natAddZero h1 h2 h3.toRules h4
   | _, _, _, .proj h1 h2 h3 h4 h5 h6 h7 h8 => .proj h1 h2 h3 h4 h5 h6 h7 h8.toRules
   | _, _, _, .iota h1 h2 h3 h4 h5 h6 h7 h8 h9 h10 h11 h12 h13 h14 h15 h16 =>
     .iota h1 h2 h3 h4 h5.toRules h6 h7 h8 h9 h10 h11
@@ -1488,6 +1553,13 @@ theorem KhmDefEq.toRules {env : Env .anon} :
     .proofIrrel h1.toRules h2.toRules h3.toRules h4 h5.toRules h6.toRules h7.toRules h8
   | _, _, _, .unitLike h1 h2 h3 h4 h5 h6 =>
     .unitLike h1.toRules h2.toRules h3 h4.toRules h5.toRules h6
+  | _, _, _, .structEta h1 h2 h3 h4 h5 h6 h7 h8 h9 h10 h11 h12 h13 h14 h15 h16 h17 h18 h19 =>
+    .structEta h1.toRules h2.toRules h3 h4 h5 h6 h7 h8 h9 h10 h11 h12 h13 h14
+      (by simp [h15]) h16 h17.toRules
+      (fun h => by rw [h15] at h; exact Bool.noConfusion h)
+      h18.toRules (by unfold Ix.Kernel.etaProjs; simp [h15]; exact h19.toRules)
+  | _, _, _, .structUnit h1 h2 h3 h4 h5 h6 h7 h8 h9 h10 h11 h12 =>
+    .structUnit h1.toRules h2.toRules h3 h4 h5 h6 h7 h8 h9.toRules h10.toRules h11.toRules h12.toRules
 
 theorem KhmInfer.toRules {env : Env .anon} :
     ∀ {g : Grade} {d : Nat} {e t : Expr .anon}, KhmInfer env g d e t → Infer env g d e t
@@ -1747,6 +1819,11 @@ theorem khmRed_fVarsOrdered {env : Env .anon} (hsc : StoreClosed env) :
   | _, _, _, .natPred _ _ _, _, _, _ => trivial
   | _, _, _, .natOp _ _ _ _ _ _ hr, _, _, _ =>
     fVarsOrdered_of_not_hasFvar _ (hasFvar_false_of_renFV_succ (Expr.renFV_of_natOpResult hr))
+  | _, _, _, .natAddSucc (k := k) _ _, _, _, ⟨⟨_, hb⟩, _⟩ => by
+    cases k with
+    | zero => exact ⟨trivial, hb⟩
+    | succ k' => exact ⟨trivial, ⟨⟨trivial, hb⟩, trivial⟩⟩
+  | _, _, _, .natAddZero _ _ _ _, _, _, ⟨⟨_, hb⟩, _⟩ => hb
   | _, _, _, .proj (e := e) _ _ _ _ _ _ _ _, _, _, he =>
     fVarsOrdered_getAppArgs_getD (e := e) he _
   | _, _, _, .iota _ hrec _ _ hmaj _ _ hrule _ _ _ _ _ _ _ _, _, hS, he => by
@@ -1874,6 +1951,15 @@ theorem khmRed_renFV_shift {env env' : Env .anon} (hExt : EnvExt env env') (hsc 
     exact .natOp hc (hExt.natOpStored_mono hst)
       (khmRed_renFV_shift hExt hsc hwa hP ha) (by rw [Ix.Kernel.rawNatLit?_renFV]; exact hn1)
       (khmRed_renFV_shift hExt hsc hwb hP hb) (by rw [Ix.Kernel.rawNatLit?_renFV]; exact hn2) hr
+  | _, _, _, .natAddSucc (b := b) (k := k) hsup hty, _, σ, _, _, _ => by
+    have hnl : (natAddLit b k).renFV σ = natAddLit (b.renFV σ) k := by
+      cases k <;> rfl
+    show KhmRed _ _ _ (.app (.const natSuccName []) ((natAddLit b k).renFV σ))
+    rw [hnl]
+    exact .natAddSucc (hExt.natLitSupported_mono hsup) (hExt.opt_mono (p := natAddTyOk) hty rfl)
+  | _, _, _, .natAddZero hsup hty hw hn, _, _, _, hP, ⟨_, ha⟩ =>
+    .natAddZero (hExt.natLitSupported_mono hsup) (hExt.opt_mono (p := natAddTyOk) hty rfl)
+      (khmRed_renFV_shift hExt hsc hw hP ha) (by rw [Ix.Kernel.rawNatLit?_renFV]; exact hn)
   | _, _, _, .proj (e := e) (us := us) (cvC := cvC) hent hhead hi hlen hus hfire hctor hcerts, _, σ, _, hP, he => by
     have hc := khmCerts_renFV_shift hExt hsc hcerts hP
       (fVarsOrdered_instantiateLevelParams _ _ (fVarsOrdered_of_not_hasFvar _ (hsc.type hctor)))
@@ -2025,6 +2111,62 @@ theorem khmDefEq_renFV_shift {env env' : Env .anon} (hExt : EnvExt env env') (hs
       (khmInfer_renFV_shift hExt hsc htb hP hb)
       (khmRed_renFV_shift hExt hsc hwtb hP (khmInfer_fVarsOrdered hsc htb hP.domLt hb))
       (by rw [Ix.Kernel.isUnitLikeTy_renFV]; exact hExt.isUnitLikeTy_mono hub)
+  | _, _, _, .structEta (a := a) (b := b) (wtb := wtb) (T := T) (us' := us') (cvT := cvT) (caps := caps)
+      htb hwtb hfnA hctor hlenA hfnW hind heta hetaC hresT hresC hlenW hus' hlps htow hlv hcerts hparams hfields,
+      Dom, σ, d₂, hP, ha, hb => by
+    have htbO := khmInfer_fVarsOrdered hsc htb hP.domLt hb
+    have hwtbO := khmRed_fVarsOrdered hsc hwtb hP.domLt htbO
+    have htow' : Ix.Kernel.towerSlotsAll env' T caps.etaFields = true := by
+      unfold Ix.Kernel.towerSlotsAll at htow ⊢
+      rw [List.all_eq_true] at htow ⊢
+      intro j hj; have h1 := htow j hj
+      cases hf : env.findProj? T j with
+      | none => simp [hf] at h1
+      | some e => rw [hExt.findProj? hf]; rfl
+    have hc := khmCerts_renFV_shift hExt hsc hcerts hP
+      (fVarsOrdered_of_not_hasFvar _ (hasFvar_instantiateLevelParams _ _ (hsc.type hind)))
+      (fVarsOrdered_getAppArgs hwtbO)
+    have hfix : (cvT.type.instantiateLevelParams cvT.levelParams us').renFV σ =
+        cvT.type.instantiateLevelParams cvT.levelParams us' :=
+      fix_closed_renFV hsc (fun hs => hs.type hind) cvT.levelParams us'
+    rw [hfix, ← Expr.getAppArgs_renFV] at hc
+    have hp := khmDefEqList_renFV_shift hExt hsc hparams hP
+      (fun x hx => fVarsOrdered_getAppArgs ha x (List.mem_of_mem_take hx))
+      (fVarsOrdered_getAppArgs hwtbO)
+    rw [List.map_take, ← Expr.getAppArgs_renFV, ← Expr.getAppArgs_renFV] at hp
+    have hf := khmDefEqList_renFV_shift hExt hsc hfields hP
+      (fun x hx => fVarsOrdered_getAppArgs ha x (List.mem_of_mem_drop hx))
+      (fun x hx => by
+        rw [List.mem_map] at hx; obtain ⟨_, _, rfl⟩ := hx; exact hb)
+    rw [List.map_drop, ← Expr.getAppArgs_renFV, List.map_map] at hf
+    exact .structEta (khmInfer_renFV_shift hExt hsc htb hP hb)
+      (khmRed_renFV_shift hExt hsc hwtb hP htbO)
+      (Expr.getAppFn_renFV_const hfnA) (hExt.find hctor)
+      (by rw [Expr.getAppArgs_renFV, List.length_map]; exact hlenA)
+      (Expr.getAppFn_renFV_const hfnW) (hExt.find hind) heta hetaC hresT hresC
+      (by rw [Expr.getAppArgs_renFV, List.length_map]; exact hlenW)
+      hus' hlps htow' hlv hc hp hf
+  | _, _, _, .structUnit (wta := wta) (cvT := cvT) (us' := us')
+      hta hwta hfnW hind hun hresT hlenW hus' htb hwtb hde hcerts,
+      Dom, σ, d₂, hP, ha, hb => by
+    have htaO := khmInfer_fVarsOrdered hsc hta hP.domLt ha
+    have hwtaO := khmRed_fVarsOrdered hsc hwta hP.domLt htaO
+    have htbO := khmInfer_fVarsOrdered hsc htb hP.domLt hb
+    have hwtbO := khmRed_fVarsOrdered hsc hwtb hP.domLt htbO
+    have hc := khmCerts_renFV_shift hExt hsc hcerts hP
+      (fVarsOrdered_of_not_hasFvar _ (hasFvar_instantiateLevelParams _ _ (hsc.type hind)))
+      (fVarsOrdered_getAppArgs hwtaO)
+    have hfix : (cvT.type.instantiateLevelParams cvT.levelParams us').renFV σ =
+        cvT.type.instantiateLevelParams cvT.levelParams us' :=
+      fix_closed_renFV hsc (fun hs => hs.type hind) cvT.levelParams us'
+    rw [hfix, ← Expr.getAppArgs_renFV] at hc
+    exact .structUnit (khmInfer_renFV_shift hExt hsc hta hP ha)
+      (khmRed_renFV_shift hExt hsc hwta hP htaO)
+      (Expr.getAppFn_renFV_const hfnW) (hExt.find hind) hun hresT
+      (by rw [Expr.getAppArgs_renFV, List.length_map]; exact hlenW)
+      hus' (khmInfer_renFV_shift hExt hsc htb hP hb)
+      (khmRed_renFV_shift hExt hsc hwtb hP htbO)
+      (khmDefEq_renFV_shift hExt hsc hde hP hwtaO hwtbO) hc
 
 /-- Bidirectional `PartialShift` renaming invariance for `KhmInfer`. -/
 theorem khmInfer_renFV_shift {env env' : Env .anon} (hExt : EnvExt env env') (hsc : StoreClosed env) :
@@ -3119,6 +3261,28 @@ theorem khmRed_levelEquiv {env : Env .anon} (hnl : StoreNoLetE env) :
           exact ⟨_, noLetE_levelEquiv_refl (noLetE_of_natOpResult hr),
             .natOp hc hst hra (by rw [← LevelEquivExpr.rawNatLit?_eq hwaE]; exact hn1)
               hrb (by rw [← LevelEquivExpr.rawNatLit?_eq hwbE]; exact hn2) hr⟩
+  | _, _, _, .natAddSucc (k := k) hsup hty, _, he => by
+    cases he with
+    | app hf hlit =>
+      cases hf with
+      | app hfn hb =>
+        cases hfn with
+        | const _ =>
+          cases hlit with
+          | lit =>
+            refine ⟨.app (.const natSuccName []) (natAddLit _ k), ?_, .natAddSucc hsup hty⟩
+            cases k with
+            | zero => exact .app (.const (levelEquivList_refl [])) hb
+            | succ k' => exact .app (.const (levelEquivList_refl [])) (.app (.app (.const (levelEquivList_refl [])) hb) .lit)
+  | _, _, _, .natAddZero hsup hty hw hn, _, he => by
+    cases he with
+    | app hf ha =>
+      cases hf with
+      | app hfn hb =>
+        cases hfn with
+        | const _ =>
+          obtain ⟨w₂, hwE, hr⟩ := khmRed_levelEquiv hnl hw ha
+          exact ⟨_, hb, .natAddZero hsup hty hr (by rw [← LevelEquivExpr.rawNatLit?_eq hwE]; exact hn)⟩
   | _, _, _, .proj hent hhead hi hlen hus hfire hctor hcerts, _, hp => by
     cases hp with
     | proj he =>
@@ -3272,6 +3436,51 @@ theorem khmDefEq_levelEquiv {env : Env .anon} (hnl : StoreNoLetE env) :
     obtain ⟨wtb₂, hwtbE, hr4⟩ := khmRed_levelEquiv hnl h5 htbE
     exact .unitLike hi1 hr1 (by rw [← LevelEquivExpr.isUnitLikeTy_eq env hwtaE]; exact h3)
       hi4 hr4 (by rw [← LevelEquivExpr.isUnitLikeTy_eq env hwtbE]; exact h6)
+  | _, _, _, .structEta (b := b₁) (T := T) (cvT := cvT) (caps := caps)
+      htb hwtb hfnA hctor hlenA hfnW hind heta hetaC hresT hresC hlenW hus' hlps htow hlv hcerts hparams hfields,
+      a₂, b₂, ha, hb => by
+    obtain ⟨tb₂, htbE, hiB⟩ := khmInfer_levelEquiv hnl htb hb
+    obtain ⟨wtb₂, hwtbE, hrB⟩ := khmRed_levelEquiv hnl hwtb htbE
+    have hfnA' := LevelEquivExpr.getAppFn ha; rw [hfnA] at hfnA'
+    obtain ⟨us₂, hfnA₂, husE⟩ := levelEquivExpr_const_left hfnA'
+    have hargsA := LevelEquivExpr.getAppArgs ha
+    have hfnW' := LevelEquivExpr.getAppFn hwtbE; rw [hfnW] at hfnW'
+    obtain ⟨us'₂, hfnW₂, hus'E⟩ := levelEquivExpr_const_left hfnW'
+    have hargsW := LevelEquivExpr.getAppArgs hwtbE
+    have hlv₂ : ∀ φ, Level.EvalEqList φ us₂ us'₂ :=
+      levelEquivList_trans (levelEquivList_symm husE) (levelEquivList_trans hlv hus'E)
+    have hc₂ := khmCerts_levelEquiv hnl hcerts
+      (LevelEquivExpr.instantiateLevelParams_congr cvT.levelParams hus'E
+        (noLetE_levelEquiv_refl (hnl.type hind))) hargsW
+    have hp₂ := khmDefEqList_levelEquiv hnl hparams
+      (levelEquivExprList_take caps.etaParams hargsA) hargsW
+    have hprojsE : ∀ (l : List Nat),
+        LevelEquivExpr.LevelEquivExprList (l.map fun j => .proj T j b₁) (l.map fun j => .proj T j b₂) := by
+      intro l; induction l with
+      | nil => exact .nil
+      | cons _ _ ih => exact .cons (.proj hb) ih
+    have hf₂ := khmDefEqList_levelEquiv hnl hfields
+      (levelEquivExprList_drop caps.etaParams hargsA) (hprojsE (List.range caps.etaFields))
+    exact .structEta hiB hrB hfnA₂ hctor ((levelEquivExprList_length hargsA).symm.trans hlenA)
+      hfnW₂ hind heta hetaC hresT hresC ((levelEquivExprList_length hargsW).symm.trans hlenW)
+      ((levelEquivList_length hus'E).symm.trans hus') hlps htow hlv₂ hc₂ hp₂ hf₂
+  | _, _, _, .structUnit (cvT := cvT)
+      hta hwta hfnW hind hun hresT hlenW hus' htb hwtb hde hcerts,
+      a₂, b₂, ha, hb => by
+    obtain ⟨ta₂, htaE, hiA⟩ := khmInfer_levelEquiv hnl hta ha
+    obtain ⟨wta₂, hwtaE, hrA⟩ := khmRed_levelEquiv hnl hwta htaE
+    obtain ⟨tb₂, htbE, hiB⟩ := khmInfer_levelEquiv hnl htb hb
+    obtain ⟨wtb₂, hwtbE, hrB⟩ := khmRed_levelEquiv hnl hwtb htbE
+    have hfnW' := LevelEquivExpr.getAppFn hwtaE; rw [hfnW] at hfnW'
+    obtain ⟨us'₂, hfnW₂, hus'E⟩ := levelEquivExpr_const_left hfnW'
+    have hargsW := LevelEquivExpr.getAppArgs hwtaE
+    have hc₂ := khmCerts_levelEquiv hnl hcerts
+      (LevelEquivExpr.instantiateLevelParams_congr cvT.levelParams hus'E
+        (noLetE_levelEquiv_refl (hnl.type hind))) hargsW
+    exact .structUnit hiA hrA hfnW₂ hind hun hresT
+      ((levelEquivExprList_length hargsW).symm.trans hlenW)
+      ((levelEquivList_length hus'E).symm.trans hus')
+      hiB hrB (khmDefEq_levelEquiv hnl hde hwtaE hwtbE) hc₂
 
 theorem khmInfer_levelEquiv {env : Env .anon} (hnl : StoreNoLetE env) :
     ∀ {g : Grade} {d : Nat} {e₁ t₁ : Expr .anon}, KhmInfer env g d e₁ t₁ →
@@ -3464,6 +3673,10 @@ theorem khmRed_weaken {env env' : Env .anon} (hExt : EnvExt env env') :
   | _, _, _, .natPred h1 h2 h3 => .natPred (hExt.natOpStored_mono h1) (khmRed_weaken hExt h2) h3
   | _, _, _, .natOp h1 h2 h3 h4 h5 h6 h7 =>
     .natOp h1 (hExt.natOpStored_mono h2) (khmRed_weaken hExt h3) h4 (khmRed_weaken hExt h5) h6 h7
+  | _, _, _, .natAddSucc h1 h2 =>
+    .natAddSucc (hExt.natLitSupported_mono h1) (hExt.opt_mono (p := natAddTyOk) h2 rfl)
+  | _, _, _, .natAddZero h1 h2 h3 h4 =>
+    .natAddZero (hExt.natLitSupported_mono h1) (hExt.opt_mono (p := natAddTyOk) h2 rfl) (khmRed_weaken hExt h3) h4
   | _, _, _, .proj h1 h2 h3 h4 h5 h6 h7 h8 =>
     .proj (hExt.findProj? h1) h2 h3 h4 h5 h6 (hExt.find h7) (khmCerts_weaken hExt h8)
   | _, _, _, .iota h1 h2 h3 h4 h5 h6 h7 h8 h9 h10 h11 h12 h13 h14 h15 h16 =>
@@ -3500,6 +3713,21 @@ theorem khmDefEq_weaken {env env' : Env .anon} (hExt : EnvExt env env') :
   | _, _, _, .unitLike h1 h2 h3 h4 h5 h6 =>
     .unitLike (khmInfer_weaken hExt h1) (khmRed_weaken hExt h2) (isUnitLikeTy_weaken hExt h3)
       (khmInfer_weaken hExt h4) (khmRed_weaken hExt h5) (isUnitLikeTy_weaken hExt h6)
+  | _, _, _, .structEta h1 h2 h3 h4 h5 h6 h7 h8 h9 h10 h11 h12 h13 h14 h15 h16 h17 h18 h19 =>
+    .structEta (khmInfer_weaken hExt h1) (khmRed_weaken hExt h2) h3 (hExt.find h4) h5 h6
+      (hExt.find h7) h8 h9 h10 h11 h12 h13 h14
+      (by
+        unfold Ix.Kernel.towerSlotsAll at h15 ⊢
+        rw [List.all_eq_true] at h15 ⊢
+        intro j hj; have h := h15 j hj
+        cases hf : env.findProj? _ j with
+        | none => rw [hf] at h; exact Bool.noConfusion h
+        | some e => rw [hExt.findProj? hf]; rfl)
+      h16 (khmCerts_weaken hExt h17) (khmDefEqList_weaken hExt h18) (khmDefEqList_weaken hExt h19)
+  | _, _, _, .structUnit h1 h2 h3 h4 h5 h6 h7 h8 h9 h10 h11 h12 =>
+    .structUnit (khmInfer_weaken hExt h1) (khmRed_weaken hExt h2) h3 (hExt.find h4) h5 h6 h7 h8
+      (khmInfer_weaken hExt h9) (khmRed_weaken hExt h10) (khmDefEq_weaken hExt h11)
+      (khmCerts_weaken hExt h12)
 
 theorem khmInfer_weaken {env env' : Env .anon} (hExt : EnvExt env env') :
     ∀ {g : Grade} {d : Nat} {e t : Expr .anon}, KhmInfer env g d e t → KhmInfer env' g d e t

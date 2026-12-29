@@ -566,6 +566,7 @@ theorem khmRed_sort_inv {env : Env .anon} :
   | _, _, _, .betaGate _, _, h | _, _, _, .beta _ _, _, h
   | _, _, _, .natLit _, _, h | _, _, _, .strLit _, _, h | _, _, _, .natSucc _ _ _, _, h
   | _, _, _, .natPred _ _ _, _, h | _, _, _, .natOp _ _ _ _ _ _ _, _, h
+  | _, _, _, .natAddSucc _ _, _, h | _, _, _, .natAddZero _ _ _ _, _, h
   | _, _, _, .proj _ _ _ _ _ _ _ _, _, h => nomatch h
   | _, _, _, .delta hu, _, h => by subst h; simp [unfoldDefinition, Expr.getAppFn] at hu
   | _, _, _, .iota hfn _ _ _ _ _ _ _ _ _ _ _ _ _ _ _, _, h => by subst h; simp [Expr.getAppFn] at hfn
@@ -771,15 +772,26 @@ theorem renCanon_instantiateList_closed (t : ScopedFVarTable) {vs : List (Expr .
   apply List.map_congr_left
   intro w _; exact (renFVarExpr_eq_renFV (canonDepth t) (zeta w)).symm
 
+theorem isClosedExact_looseBVarsBounded {a : ConIxArena} (hi : ArenaInv a)
+    {e : ExprId} {E : Expr .anon} (hE : ExprDenotes a e E) (hcl : a.isClosedExact e = true) :
+    E.looseBVarsBounded 0 = true :=
+  (looseBVarsBounded_iff_bvarBound_le E 0).mpr (Nat.le_of_eq (bvarBound_zero_of_isClosedExact hi hE hcl))
+
+theorem isClosedExact_instantiateList_eq_self {a : ConIxArena} (hi : ArenaInv a)
+    {e : ExprId} {E : Expr .anon} (hE : ExprDenotes a e E) (hcl : a.isClosedExact e = true)
+    (vs : List (Expr .anon)) (k : Nat) :
+    E.instantiateList vs k = E :=
+  Expr.instantiateList_of_bvarBound_le E vs k (by have := bvarBound_zero_of_isClosedExact hi hE hcl; omega)
+
 theorem wmInst1_zeta_eq {fuel : Nat} {a : ConIxArena} {wm : WmArea} {body arg epoch : UInt32}
     {Body Arg : Expr .anon} (hi : ArenaInv a)
     (hbody : ExprDenotes a body Body) (harg : ExprDenotes a arg Arg)
     (hns : isSentinel32 (wmInst1 fuel a wm body arg epoch).2.2 = false) :
     zeta (Body.instantiate1 Arg 0) = (zeta Body).instantiate1 (zeta Arg) 0 := by
   unfold wmInst1 at hns
-  cases hclB : exprMaskClosed a body with
+  cases hclB : a.isClosedExact body with
   | true =>
-    have hb0 : Body.bvarBound = 0 := bvarBound_zero_of_exprMaskClosed hi hbody hclB
+    have hb0 : Body.bvarBound = 0 := bvarBound_zero_of_isClosedExact hi hbody hclB
     have hzb0 : (zeta Body).bvarBound = 0 := Nat.le_zero.mp (Nat.le_trans (bvarBound_zeta Body) (by omega))
     rw [Expr.instantiate1_of_bvarBound_le Body Arg 0 (by omega),
         Expr.instantiate1_of_bvarBound_le (zeta Body) (zeta Arg) 0 (by omega)]
@@ -799,12 +811,12 @@ theorem wmInst1_zeta_eq {fuel : Nat} {a : ConIxArena} {wm : WmArea} {body arg ep
         rw [htEq] at ht'; exact absurd ht' (by decide)
     | false =>
       simp only [hbv0, Bool.false_eq_true, ↓reduceIte] at hns
-      cases hclA : exprMaskClosed a arg with
+      cases hclA : a.isClosedExact arg with
       | false =>
         simp only [hclA, Bool.not_false, ↓reduceIte, isSentinel32_fallback_fs] at hns
         exact Bool.noConfusion hns
       | true =>
-        exact zeta_instantiate1 (bvarBound_zero_of_exprMaskClosed hi harg hclA) Body 0
+        exact zeta_instantiate1 (bvarBound_zero_of_isClosedExact hi harg hclA) Body 0
 
 theorem wmInst1_zeta_let_eq {fuel : Nat} {a : ConIxArena} {wm : WmArea} {body arg epoch : UInt32}
     {Body Arg : Expr .anon} (hi : ArenaInv a)
@@ -812,9 +824,9 @@ theorem wmInst1_zeta_let_eq {fuel : Nat} {a : ConIxArena} {wm : WmArea} {body ar
     (hns : isSentinel32 (wmInst1 fuel a wm body arg epoch).2.2 = false) :
     zeta (Body.instantiate1 Arg 0) = (zeta Body).instantiate1Lift (zeta Arg) 0 := by
   unfold wmInst1 at hns
-  cases hclB : exprMaskClosed a body with
+  cases hclB : a.isClosedExact body with
   | true =>
-    have hb0 : Body.bvarBound = 0 := bvarBound_zero_of_exprMaskClosed hi hbody hclB
+    have hb0 : Body.bvarBound = 0 := bvarBound_zero_of_isClosedExact hi hbody hclB
     have hzb0 : (zeta Body).bvarBound = 0 := Nat.le_zero.mp (Nat.le_trans (bvarBound_zeta Body) (by omega))
     rw [Expr.instantiate1_of_bvarBound_le Body Arg 0 (by omega),
         Expr.instantiate1Lift_of_bvarBound_le (zeta Body) (zeta Arg) 0 (by omega)]
@@ -845,12 +857,12 @@ theorem wmInst1_zeta_let_eq {fuel : Nat} {a : ConIxArena} {wm : WmArea} {body ar
         rw [htEq] at ht'; exact absurd ht' (by decide)
     | false =>
       simp only [hbv0, Bool.false_eq_true, ↓reduceIte] at hns
-      cases hclA : exprMaskClosed a arg with
+      cases hclA : a.isClosedExact arg with
       | false =>
         simp only [hclA, Bool.not_false, ↓reduceIte, isSentinel32_fallback_fs] at hns
         exact Bool.noConfusion hns
       | true =>
-        have ha0 : Arg.bvarBound = 0 := bvarBound_zero_of_exprMaskClosed hi harg hclA
+        have ha0 : Arg.bvarBound = 0 := bvarBound_zero_of_isClosedExact hi harg hclA
         have hza0 : (zeta Arg).bvarBound = 0 := Nat.le_zero.mp (Nat.le_trans (bvarBound_zeta Arg) (by omega))
         rw [zeta_instantiate1 ha0 Body 0, instantiate1Lift_eq_instantiate1 hza0 (zeta Body) 0]
 
@@ -2185,6 +2197,7 @@ theorem resetSession_workerInv {envAt : UInt32 → Env .anon} {w : ConIxWorker}
     (∀ e E, isScratchHandle e = false → ExprDenotes w.arena e E → ExprDenotes w'.arena e E) := by
   have hspec := nextEpoch_spec w.curEpoch
   unfold ConIxWorker.resetSession
+  dsimp (config := { zeta := true, iota := false }) only
   rcases hne : nextEpoch w.curEpoch with ⟨ep', wrapped⟩
   rw [hne] at hspec
   dsimp only at hspec ⊢
@@ -2623,14 +2636,16 @@ private theorem wmDeltaAfterNote_envKept_fs (st1 : WmState) (e valId declReq : E
     (nLvls f : Nat) (hwm : st1.wm.WellFormed) :
     WmEK_fs st1.wm (wmDeltaAfterNote st1 e valId declReq nLvls f) := by
   unfold wmDeltaAfterNote
+  dsimp (config := { zeta := true, iota := false }) only
   refine ite_elim_fs (P := WmEK_fs st1.wm) (fun _ => WmEnvKept.refl _) (fun _ => ?_)
   have hp := pushConstLvlsLoop_spec st1.arena e nLvls nLvls 0 st1.wm (Nat.zero_add _) hwm
   rcases hr : pushConstLvlsLoop st1.arena e nLvls nLvls 0 st1.wm with ⟨wm1, ok⟩
-  rw [hr] at hp; dsimp only at hp
+  rw [hr] at hp; dsimp only at hp ⊢
   obtain ⟨_, _, _, _, heS1, heSp1, heC1, _⟩ := hp
   have h1 : WmEnvKept st1.wm wm1 := ⟨heSp1, heC1, fun idx _ => by unfold WmArea.envAt; rw [heS1]⟩
   refine ite_elim_fs (P := WmEK_fs st1.wm) (fun _ => h1) (fun _ => ?_)
   rcases hri : exprInstLevels wm1 st1.wm.lvlSp (UInt32.ofNat nLvls) st1.curEpoch f st1.arena valId with ⟨a1, res⟩
+  dsimp only
   refine ite_elim_fs (P := WmEK_fs st1.wm) (fun _ => h1) (fun _ => h1)
 
 private theorem wmDeltaMiss_envKept_fs (st : WmState) (e : ExprId) (f : Nat) (hwm : st.wm.WellFormed) :
@@ -2684,10 +2699,43 @@ theorem runWmRunLoop_inv {w w1 : ConIxWorker} {fuel : Nat} {doDelta allowZeta : 
     ∃ st1 : WmState, wmRunLoop fuel doDelta allowZeta w.toWmState cur argBase projBase = (st1, r) ∧
       w1 = w.ofWmState st1 := by
   cases w
-  unfold ConIxWorker.runWmRunLoop at h
+  unfold ConIxWorker.runWmRunLoop ConIxWorker.runWmRunLoopGo at h
   dsimp only [ConIxWorker.toWmState, ConIxWorker.ofWmState] at h ⊢
   rcases hp : wmRunLoop fuel doDelta allowZeta _ cur argBase projBase with ⟨s, x⟩
   rw [hp] at h; cases h; exact ⟨s, rfl, rfl⟩
+
+theorem runWmIotaAfterMajor_inv {w w1 : ConIxWorker}
+    {recHead majW recCid majorIdx rulePrefix needArgs numLvls recTop outerArgBase outerProjBase : UInt32}
+    {r : WmStepRes}
+    (h : w.runWmIotaAfterMajor recHead majW recCid majorIdx rulePrefix needArgs numLvls recTop outerArgBase outerProjBase = ⟨w1, r⟩) :
+    ∃ st1 : WmState,
+      wmIotaAfterMajor 1024 512 w.toWmState w.arena.env.consts recHead majW recCid majorIdx rulePrefix
+        needArgs numLvls recTop outerArgBase outerProjBase = (st1, r) ∧
+      w1 = w.ofWmState st1 := by
+  cases w
+  unfold ConIxWorker.runWmIotaAfterMajor at h
+  dsimp only [ConIxWorker.toWmState, ConIxWorker.ofWmState] at h ⊢
+  rcases hp : wmIotaAfterMajor 1024 512 _ _ recHead majW recCid majorIdx rulePrefix needArgs numLvls recTop outerArgBase outerProjBase with ⟨s, x⟩
+  rw [hp] at h; cases h; exact ⟨s, rfl, rfl⟩
+
+theorem runWmFinishStuck_inv {w w1 : ConIxWorker} {fuel : Nat} {allowZeta : Bool}
+    {cur argBase projBase : UInt32} {r : WmStepRes}
+    (h : w.runWmFinishStuck fuel allowZeta cur argBase projBase = ⟨w1, r⟩) :
+    ∃ st1 : WmState, wmFinishStuck fuel allowZeta w.toWmState cur argBase projBase = (st1, r) ∧
+      w1 = w.ofWmState st1 := by
+  cases w
+  unfold ConIxWorker.runWmFinishStuck at h
+  dsimp only [ConIxWorker.toWmState, ConIxWorker.ofWmState] at h ⊢
+  rcases hp : wmFinishStuck fuel allowZeta _ cur argBase projBase with ⟨s, x⟩
+  rw [hp] at h; cases h; exact ⟨s, rfl, rfl⟩
+
+@[simp] theorem restoreWmStacks_eq (w : ConIxWorker) (ab pb : UInt32) :
+    restoreWmStacks w ab pb = { w with wm := (w.wm.setArgSp ab).setProjSp pb } := by
+  cases w; rfl
+
+@[simp] theorem setWorkerArgSp_eq (w : ConIxWorker) (wm : WmArea) (ab : UInt32) :
+    setWorkerArgSp w wm ab = { w with wm := wm.setArgSp ab } := by
+  cases w; rfl
 
 theorem runConstLvlsIsEquiv_inv {w w1 : ConIxWorker} {wm2 : WmArea} {h1 h2 : ExprId}
     {r : Bool} (h : w.runConstLvlsIsEquiv wm2 h1 h2 = ⟨w1, r⟩) :
@@ -2754,13 +2802,15 @@ theorem unfoldHeadOnce_sound {envAt : UInt32 → Env .anon} {w : ConIxWorker}
         FVarsSub Out E ∧ FVarsSelfOrdered Out ∧ ActiveExpr w'.fvars Out ∧
         ∀ lim : UInt32, w'.maxReadLim.toNat ≤ lim.toNat →
           KhmRedLE_C (envAt lim) w'.fvars.activeDepth.toNat (renCanon w'.fvars E) (renCanon w'.fvars Out)) := by
+  rcases w with ⟨ar0, wm0, fv0, wcc0, wc0, rwc0, dc0, ic0, inf0, iio0, deq0, dfc0, ll0, ep0, te0, tl0, tc0, mrl0⟩
+  let w : ConIxWorker := ⟨ar0, wm0, fv0, wcc0, wc0, rwc0, dc0, ic0, inf0, iio0, deq0, dfc0, ll0, ep0, te0, tl0, tc0, mrl0⟩
   change Prod2Post (UnfoldHeadPost envAt w E) (unfoldHeadOnce w e)
-  delta unfoldHeadOnce
-  extract_lets aBase
-  have hu := unwindAppToStackLoop_spec w.arena 1024 w.wm e hw.wmWF hE
-  rcases hru : unwindAppToStackLoop w.arena 1024 w.wm e with ⟨wm1, head, ok⟩
-  rw [hru] at hu; dsimp only at hu
-  delta unfoldHeadOnce.match_5
+  dsimp only [w] at hw hE hAct ⊢
+  rw [unfoldHeadOnce]
+  let aBase := wm0.argSp
+  have hu := unwindAppToStackLoop_spec ar0 1024 wm0 e hw.wmWF hE
+  rcases hru : unwindAppToStackLoop ar0 1024 wm0 e with ⟨wm1, head, ok⟩
+  rw [hru] at hu; dsimp only at hu ⊢
   obtain ⟨hwm1, haC1, heS1, heSp1, heC1, hpSt1, hpFd1, hpMk1, hpSp1, hpC1, hlB1, hlSp1, hlC1, hle1, haK1, hok1⟩ := hu
   have hwmReset : (wm1.setArgSp aBase).WellFormed :=
     WmArea.setArgSp_wf hwm1 (by rw [haC1]; exact hw.wmWF.1)
@@ -2770,57 +2820,62 @@ theorem unfoldHeadOnce_sound {envAt : UInt32 → Env .anon} {w : ConIxWorker}
      fun idx _ => by dsimp only [WmArea.setArgSp]; rw [hpSt1, hpFd1, hpMk1]; exact ⟨rfl, rfl, rfl⟩,
      ⟨heSp1, heC1, fun idx _ => by unfold WmArea.envAt; dsimp only [WmArea.setArgSp]; rw [heS1]⟩⟩
   refine ite_elim_fs (P := Prod2Post (UnfoldHeadPost envAt w E)) (fun _ => ⟨hfail0, fun h => absurd rfl h⟩) (fun hcond => ?_)
-  have ⟨hokT, hct⟩ : ok = true ∧ isConstTag (w.arena.exprTag head) = true := by
+  have ⟨hokT, hct⟩ : ok = true ∧ isConstTag (ar0.exprTag head) = true := by
     have ⟨h1, h2⟩ := Bool.or_eq_false_iff.mp hcond
-    exact ⟨by cases ok <;> simp at h1 ⊢, by cases h : isConstTag (w.arena.exprTag head) <;> simp [h] at h2 ⊢⟩
+    exact ⟨by cases ok <;> simp at h1 ⊢, by cases h : isConstTag (ar0.exprTag head) <;> simp [h] at h2 ⊢⟩
   obtain ⟨hheadD, hargsD⟩ := hok1 hokT
   obtain ⟨us, hfnEq, _, _⟩ := hheadD.const_inv hct
-  let st0 := ({ w with wm := wm1 }).toWmState
+  let st0 : WmState := ⟨ar0, wm1, rwc0, dc0, ic0, ll0, ep0, tl0, tc0, mrl0⟩
   have hst0Inv : WmFullStateInv envAt st0 := (hw.withWm hwm1).toWmState_inv
   have hdel := wmDelta_sound (instFuel := 1024) hst0Inv (hfnEq ▸ hheadD) hct
-  rcases hrdW : w.runWmDelta wm1 head 1024 with ⟨w1', body⟩
-  obtain ⟨st1, hrd, rfl⟩ := runWmDelta_inv hrdW
-  rw [hrd] at hdel
-  dsimp (config := { proj := false, zeta := false, zetaDelta := false, etaStruct := .none }) only [unfoldHeadOnce.match_3]
+  change Prod2Post (UnfoldHeadPost envAt w E)
+    (let p := wmDelta st0 head 1024
+     unfoldHeadAfterDelta p.1 fv0 wcc0 wc0 inf0 iio0 deq0 dfc0 te0 aBase p.2)
+  rcases hrd : wmDelta st0 head 1024 with ⟨st1, body⟩
+  rw [hrd] at hdel; dsimp only [Prod.fst, Prod.snd] at hdel ⊢
   obtain ⟨hext1, hst1, hep1, htl1, htc1, hmr1,
           haS1, haSp1, haC1', hpSt1', hpFd1', hpMk1', hpSp1', hpC1', hdelOk⟩ := hdel
-  dsimp only [st0, ConIxWorker.toWmState] at hext1 hep1 htl1 htc1 hmr1 haS1 haSp1 haC1' hpSt1' hpFd1' hpMk1' hpSp1' hpC1'
-  let w1 := w.ofWmState st1
-  have hw1Inv : WorkerInv envAt w1 := hw.ofWmState_inv hext1 hst1 hep1 htl1 htc1
+  dsimp only [st0] at hext1 hep1 htl1 htc1 hmr1 haS1 haSp1 haC1' hpSt1' hpFd1' hpMk1' hpSp1' hpC1'
   have hwmEnvD : WmEnvKept wm1 st1.wm := by
     have h := wmDelta_envKept_fs st0 head 1024 hwm1
     rw [hrd] at h; exact h
-  have hwmEnv01 : WmEnvKept w.wm st1.wm :=
+  rcases st1 with ⟨ar1, wmD, rwc1, dc1, ic1, ll1, ep1, tl1, tc1, mrl1⟩
+  dsimp only at hext1 hst1 hep1 htl1 htc1 hmr1 haS1 haSp1 haC1' hpSt1' hpFd1' hpMk1' hpSp1' hpC1' hdelOk hwmEnvD
+  subst ep1 tl1 tc1
+  let st1 : WmState := ⟨ar1, wmD, rwc1, dc1, ic1, ll1, ep0, tl0, tc0, mrl1⟩
+  let w1 := w.ofWmState st1
+  have hw1Inv : WorkerInv envAt w1 := hw.ofWmState_inv hext1 hst1 rfl rfl rfl
+  have hwmEnv01 : WmEnvKept w.wm wmD :=
     WmEnvKept.trans ⟨heSp1, heC1, fun idx _ => by unfold WmArea.envAt; rw [heS1]⟩ hwmEnvD
+  rw [unfoldHeadAfterDelta]
   refine ite_elim_fs (P := Prod2Post (UnfoldHeadPost envAt w E)) (fun hbad => ?_) (fun hbad => ?_)
-  · have hwm1R : (st1.wm.setArgSp aBase).WellFormed :=
+  · have hwm1R : (wmD.setArgSp aBase).WellFormed :=
       WmArea.setArgSp_wf hst1.wmWF (by rw [haC1', haC1]; exact hw.wmWF.1)
     refine ⟨⟨hext1, hw1Inv.withWm hwm1R, FVarSameActive.refl _, rfl, rfl, rfl, hmr1,
              rfl, haC1'.trans haC1,
-             fun idx hidx => (by unfold WmArea.argAt; dsimp only [WmArea.setArgSp]; rw [haS1] : (st1.wm.setArgSp aBase).argAt idx = wm1.argAt idx).trans (haK1 idx hidx),
+             fun idx hidx => (by unfold WmArea.argAt; dsimp only [WmArea.setArgSp]; rw [haS1] : (wmD.setArgSp aBase).argAt idx = wm1.argAt idx).trans (haK1 idx hidx),
              hpSp1'.trans hpSp1, hpC1'.trans hpC1,
-             fun idx _ => by dsimp only [WmArea.setArgSp, ConIxWorker.ofWmState]; rw [hpSt1', hpFd1', hpMk1', hpSt1, hpFd1, hpMk1]; exact ⟨rfl, rfl, rfl⟩,
+             fun idx _ => by dsimp only [WmArea.setArgSp]; rw [hpSt1', hpFd1', hpMk1', hpSt1, hpFd1, hpMk1]; exact ⟨rfl, rfl, rfl⟩,
              hwmEnv01⟩, fun hne hns => ?_⟩
     rcases (Bool.or_eq_true _ _).mp hbad with h1 | h2
     · exact absurd ((beqU32_eq_true _ _).mp h1) hne
     · exact absurd h2 (by rw [hns]; decide)
   · have ⟨_, hnsB⟩ := Bool.or_eq_false_iff.mp hbad
     obtain ⟨Body, hBodyD, hBodyOrd, hDelRed⟩ := hdelOk hnsB
-    have hargs1 : ArgStackDenotes st1.arena st1.wm w.wm.argSp st1.wm.argSp E.getAppArgs := by
+    have hargs1 : ArgStackDenotes ar1 wmD w.wm.argSp wmD.argSp E.getAppArgs := by
       have h0 := (hargsD.mono hext1).agree (by rw [haSp1]; exact Nat.le_refl _) (fun idx _ => by unfold WmArea.argAt; rw [haS1])
       rwa [← haSp1] at h0
-    have hrb := rebuildArgsLoop_spec aBase (w.ofWmState st1).curEpoch 1024 (w.ofWmState st1).arena (w.ofWmState st1).wm body
+    have hrb := rebuildArgsLoop_spec aBase ep0 1024 ar1 wmD body
       hst1.arenaInv hst1.wmWF hBodyD hargs1
-    rcases hrrb : rebuildArgsLoop aBase (w.ofWmState st1).curEpoch 1024 (w.ofWmState st1).arena (w.ofWmState st1).wm body with ⟨a1, wm2, rebuilt⟩
-    rw [hrrb] at hrb; dsimp only [ConIxWorker.ofWmState] at hrb
-    delta unfoldHeadOnce.match_1; rw [prod_casesOn_mk_fs]
+    rcases hrrb : rebuildArgsLoop aBase ep0 1024 ar1 wmD body with ⟨a1, wm2, rebuilt⟩
+    rw [hrrb] at hrb; dsimp only [Prod.fst, Prod.snd] at hrb ⊢
     obtain ⟨hext2, hi2, hwm2, haS2, haSp2, haC2, heS2, heSp2, heC2, hpSt2, hpFd2, hpMk2, hpSp2, hpC2, _, _, _, hrbOk⟩ := hrb
     have hwmEnv02 : WmEnvKept w.wm wm2 := hwmEnv01.trans ⟨heSp2, heC2, fun idx _ => by unfold WmArea.envAt; rw [heS2]⟩
     refine ⟨⟨hext1.trans hext2, hw1Inv.withArenaWm hext2 hi2 hwm2, FVarSameActive.refl _,
              rfl, rfl, rfl, hmr1, haSp2, haC2.trans (haC1'.trans haC1),
              fun idx hidx => by
-               have h1 : wm2.argAt idx = st1.wm.argAt idx := by unfold WmArea.argAt; rw [haS2]
-               have h2 : st1.wm.argAt idx = wm1.argAt idx := by unfold WmArea.argAt; rw [haS1]
+               have h1 : wm2.argAt idx = wmD.argAt idx := by unfold WmArea.argAt; rw [haS2]
+               have h2 : wmD.argAt idx = wm1.argAt idx := by unfold WmArea.argAt; rw [haS1]
                exact h1.trans (h2.trans (haK1 idx hidx)),
              hpSp2.trans (hpSp1'.trans hpSp1), hpC2.trans (hpC1'.trans hpC1),
              fun idx _ => by dsimp only; rw [hpSt2, hpFd2, hpMk2, hpSt1', hpFd1', hpMk1', hpSt1, hpFd1, hpMk1]; exact ⟨rfl, rfl, rfl⟩,
@@ -2993,6 +3048,492 @@ private def InferProjFinishPost (envAt : UInt32 → Env .anon) (w2 : ConIxWorker
           LevelEquivExpr (entry.typeAt us (renCanon w'.fvars Te).getAppArgs (renCanon w'.fvars Sub))
             (renCanon w'.fvars ResTy))
 
+private def WmEKFs (wm : WmArea) (p : WmState × ExprId) : Prop :=
+  WmEnvKept wm p.1.wm
+
+private theorem wmInstLevelsCached_envKept_fs (st : WmState) (hwm : st.wm.WellFormed)
+    (cE rE : ExprId) (n f : Nat) :
+    WmEnvKept st.wm (wmInstLevelsCached st cE rE n f).1.wm := by
+  change WmEKFs st.wm (wmInstLevelsCached st cE rE n f)
+  unfold wmInstLevelsCached
+  refine ite_elim_fs (P := WmEKFs st.wm) (fun _ => .refl _) (fun _ => ?_)
+  refine ite_elim_fs (P := WmEKFs st.wm) (fun _ => .refl _) (fun _ => ?_)
+  dsimp (config := { zeta := true, iota := false }) only
+  have hp := pushConstLvlsLoop_spec st.arena cE n n 0 st.wm (Nat.zero_add _) hwm
+  rcases hrp : pushConstLvlsLoop st.arena cE n n 0 st.wm with ⟨wmP, okP⟩
+  rw [hrp] at hp; dsimp only at hp
+  have heP : WmEnvKept st.wm wmP :=
+    ⟨hp.2.2.2.2.2.1, hp.2.2.2.2.2.2.1, fun idx _ => by unfold WmArea.envAt; rw [hp.2.2.2.2.1]⟩
+  cases okP with
+  | false => exact heP
+  | true =>
+    dsimp only
+    rw [ite_eq_right (show ¬ ((!true) = true) by decide)]
+    rcases hri : exprInstLevels wmP st.wm.lvlSp (UInt32.ofNat n) st.curEpoch f st.arena rE with ⟨a1, res⟩
+    dsimp only
+    exact ite_elim_fs (P := WmEKFs st.wm) (fun _ => heP) (fun _ => heP)
+
+private theorem inferProjAfterInst_sound {envAt : UInt32 → Env .anon}
+    {w2 : ConIxWorker} {st2b : WmState} {wm1 : WmArea}
+    {structCid fieldIdx sub numParams instBody : ExprId}
+    {ti fInst : Nat} {Sub Te : Expr .anon} {us : List Level}
+    {entry0 : ProjEntry .anon} {BodyRaw0 : Expr .anon} {gL0 : Level}
+    (hw2 : WorkerInv envAt w2)
+    (hext12 : ArenaExt w2.arena st2b.arena)
+    (hst2b : WmFullStateInv envAt st2b)
+    (hep2 : st2b.curEpoch = w2.curEpoch)
+    (htl2 : st2b.taskLimit = w2.taskLimit)
+    (htc2 : st2b.taskCaps = w2.taskCaps)
+    (hmr2 : st2b.maxReadLim = w2.maxReadLim)
+    (hSub : ExprDenotes w2.arena sub Sub)
+    (hTeBv0 : Te.bvarBound = 0) (hSubBv0 : Sub.bvarBound = 0)
+    (hActSub : ActiveExpr w2.fvars Sub) (hActTe : ActiveExpr w2.fvars Te)
+    (hvis : w2.arena.env.consts.isVisibleAt structCid w2.taskLimit = true)
+    (hlimRec : (w2.arena.env.consts.declLimitAt structCid + (1 : UInt32)).toNat ≤ w2.maxReadLim.toNat)
+    (htiEq : ti = (w2.arena.env.consts.aux1At structCid).toNat)
+    (htblNe0 : w2.arena.env.consts.aux1At structCid ≠ (0 : UInt32))
+    (htblLt : (w2.arena.env.consts.aux1At structCid).toNat < w2.arena.env.projTbls.structCid.size)
+    (hfLt : fieldIdx.toNat < ((w2.arena.env.projTbls.numFields.getD ti (0 : UInt32)) ||| (0 : UInt32)).toNat)
+    (hfInst : fInst < 2 ^ 32)
+    (hfnEq : Te.getAppFn = .const (w2.arena.env.keyOfCid structCid) us)
+    (hnpEq : numParams = ((w2.arena.env.projTbls.numParams.getD ti (0 : UInt32)) ||| (0 : UInt32)))
+    (hargsLen : Te.getAppArgs.length = numParams.toNat)
+    (hnlEq : us.length = ((w2.arena.env.projTbls.numLvls.getD ti (0 : UInt32)) ||| (0 : UInt32)).toNat)
+    (haS2b : st2b.wm.argStack = wm1.argStack)
+    (haSp2b : st2b.wm.argSp = wm1.argSp)
+    (haC2b : st2b.wm.argCap = wm1.argCap)
+    (haC1 : wm1.argCap = w2.wm.argCap)
+    (haK2b : ∀ idx : UInt32, idx.toNat < w2.wm.argSp.toNat → st2b.wm.argAt idx = w2.wm.argAt idx)
+    (hpSp2b : st2b.wm.projSp = w2.wm.projSp)
+    (hpC2b : st2b.wm.projCap = w2.wm.projCap)
+    (hpAt2b : ∀ idx : Nat, idx < w2.wm.projSp.toNat →
+      st2b.wm.projStruct.getD idx 0 = w2.wm.projStruct.getD idx 0 ∧
+      st2b.wm.projField.getD idx 0 = w2.wm.projField.getD idx 0 ∧
+      st2b.wm.projArgMark.getD idx 0 = w2.wm.projArgMark.getD idx 0)
+    (heKept2b : WmEnvKept w2.wm st2b.wm)
+    (hargsD : ArgStackDenotes st2b.arena wm1 w2.wm.argSp wm1.argSp Te.getAppArgs)
+    (hfindP0 : (envAt w2.taskLimit).findProj? (w2.arena.env.keyOfCid structCid) fieldIdx.toNat = some entry0)
+    (hgLD0 : LvlDenotes w2.arena ((w2.arena.env.projTbls.guards.getD (((w2.arena.env.projTbls.guardStart.getD ti (0 : UInt32)) ||| (0 : UInt32)).toNat + fieldIdx.toNat) (0 : UInt32)) ||| (0 : UInt32)) gL0)
+    (hBodyDen0 : ∀ a, a.env = w2.arena.env → ArenaInv a → ExprDenotes a ((w2.arena.env.projTbls.bodies.getD (((w2.arena.env.projTbls.bodyStart.getD ti (0 : UInt32)) ||| (0 : UInt32)).toNat + fieldIdx.toNat) nullHandle) ||| (0 : UInt32)) BodyRaw0)
+    (hBodyInst0 : ∀ ls, ls.length = ((w2.arena.env.projTbls.numLvls.getD ti (0 : UInt32)) ||| (0 : UInt32)).toNat → BodyRaw0.instantiateLevelParams (List.range ls.length) ls = entry0.body.instantiateLevelParams entry0.levelParams ls)
+    (hFireOk : w2.arena.lvlIsAlwaysZero ((w2.arena.env.projTbls.structSort.getD ti (0 : UInt32)) ||| (0 : UInt32)) = true → ∀ φ, Level.eval φ (Level.subst (List.range us.length) us gL0) = 0)
+    (hInstBOk : isSentinel32 instBody = false → ∃ InstBody : Expr .anon, ExprDenotes st2b.arena instBody InstBody ∧ LevelEquivExpr (BodyRaw0.instantiateLevelParams (List.range ((w2.arena.env.projTbls.numLvls.getD ti (0 : UInt32)) ||| (0 : UInt32)).toNat) us) InstBody) :
+    Prod2Post (InferProjFinishPost envAt w2 structCid fieldIdx Sub Te)
+      (inferProjAfterInst st2b w2.fvars w2.whnfCoreC w2.whnfC w2.inferC w2.inferIOC w2.defeqC w2.defeqFailC w2.taskEpoch w2.wm.argSp numParams sub instBody fInst) := by
+  rcases st2b with ⟨arB, wmB, rwcB, dcB, icB, llB, epB, tlB, tcB, mrlB⟩
+  dsimp only at hext12 hst2b hep2 htl2 htc2 hmr2 haS2b haSp2b haC2b haK2b hpSp2b hpC2b hpAt2b heKept2b hargsD hInstBOk
+  subst hep2 htl2 htc2
+  have hFail : ∀ w' : ConIxWorker, WorkerPostBase envAt w2 w' →
+      Prod2Post (InferProjFinishPost envAt w2 structCid fieldIdx Sub Te) (w', fallbackSentinel32) :=
+    fun w' hpb => ⟨hpb, fun h => by rw [isSentinel32_fallback_fs] at h; exact Bool.noConfusion h⟩
+  let stB : WmState := ⟨arB, wmB, rwcB, dcB, icB, llB, w2.curEpoch, w2.taskLimit, w2.taskCaps, mrlB⟩
+  let w2b : ConIxWorker := w2.ofWmState stB
+  have hw2b : WorkerInv envAt w2b := hw2.ofWmState_inv hext12 hst2b rfl rfl rfl
+  rw [inferProjAfterInst]
+  have hwmBR : (wmB.setArgSp w2.wm.argSp).WellFormed :=
+    WmArea.setArgSp_wf hw2b.wmWF (by change w2.wm.argSp.toNat ≤ wmB.argCap.toNat; rw [haC2b, haC1]; exact hw2.wmWF.1)
+  have hpbB : WorkerPostBase envAt w2 { w2b with wm := wmB.setArgSp w2.wm.argSp } :=
+    ⟨hext12, hw2b.withWm hwmBR, FVarSameActive.refl _,
+     rfl, rfl, rfl, by change w2.maxReadLim.toNat ≤ mrlB.toNat; rw [hmr2]; exact Nat.le_refl _,
+     rfl, haC2b.trans haC1,
+     fun idx hidx => by unfold WmArea.argAt; dsimp only [WmArea.setArgSp]; exact haK2b idx hidx,
+     hpSp2b, hpC2b, fun idx hidx => hpAt2b idx hidx, heKept2b⟩
+  refine ite_elim_fs (P := Prod2Post (InferProjFinishPost envAt w2 structCid fieldIdx Sub Te)) (fun _ => hFail _ hpbB) (fun hnsIB => ?_)
+  let envBase := wmB.envSp
+  let envLen := numParams + (1 : UInt32)
+  obtain ⟨InstBody, hInstBodyD, hInstBodyLE⟩ := hInstBOk hnsIB
+  have hpp := pushProjParamsLoop_spec arB wm1 w2.wm.argSp (bvarBound_getAppArgs_zero hTeBv0)
+    numParams.toNat 0 wmB [] (by omega) hw2b.wmWF haS2b haSp2b haC2b hargsD
+    ⟨rfl, by simp, fun _ hk => by simp at hk⟩ (Nat.zero_le _) rfl
+  rw [hargsLen] at hpp
+  rcases hrpp : pushProjParamsLoop numParams.toNat numParams.toNat 0 wmB with ⟨wm4, okP⟩
+  rw [hrpp] at hpp; dsimp only [Prod.fst, Prod.snd] at hpp ⊢
+  obtain ⟨hwm4, haS4, haSp4, haC4, heC4, hpSt4, hpFd4, hpMk4, hpSp4, hpC4, _, _, _, heLe4, heK4, hokP⟩ := hpp
+  have hsubZero : wmB.envSp - UInt32.ofNat 0 = wmB.envSp := by simp
+  rw [hsubZero] at heLe4 heK4 hokP
+  have heSpBEq : wmB.envSp = w2.wm.envSp := heKept2b.1
+  have heCBEq : wmB.envCap = w2.wm.envCap := heKept2b.2.1
+  have heAtBEq : ∀ idx : UInt32, idx.toNat < w2.wm.envSp.toNat → wmB.envAt idx = w2.wm.envAt idx := heKept2b.2.2
+  cases okP with
+  | false =>
+    rw [ite_false_fs]; dsimp only [Prod.fst, Prod.snd]; rw [Bool.not_false, ite_true_fs]
+    have hwm4R : ((wm4.setEnvSp envBase).setArgSp w2.wm.argSp).WellFormed :=
+      WmArea.setArgSp_wf (WmArea.setEnvSp_wf hwm4 (by rw [heC4, heCBEq]; change wmB.envSp.toNat ≤ w2.wm.envCap.toNat; rw [heSpBEq]; exact hw2.wmWF.2.2.1))
+        (by dsimp only [WmArea.setEnvSp]; rw [haC4, haC2b, haC1]; exact hw2.wmWF.1)
+    exact hFail _ (show WorkerPostBase envAt w2 { w2b with wm := (wm4.setEnvSp envBase).setArgSp w2.wm.argSp } from
+      ⟨hext12, hw2b.withWm hwm4R, FVarSameActive.refl _,
+      rfl, rfl, rfl, by change w2.maxReadLim.toNat ≤ mrlB.toNat; rw [hmr2]; exact Nat.le_refl _,
+      rfl, haC4.trans (haC2b.trans haC1),
+      fun idx hidx => by unfold WmArea.argAt; dsimp only [WmArea.setEnvSp, WmArea.setArgSp]; rw [haS4]; exact haK2b idx hidx,
+      hpSp4.trans hpSp2b, hpC4.trans hpC2b,
+      fun idx hidx => by dsimp only [WmArea.setEnvSp, WmArea.setArgSp]; rw [hpSt4, hpFd4, hpMk4]; exact hpAt2b idx hidx,
+      ⟨heSpBEq, heC4.trans heCBEq, fun idx hidx => (heK4 idx (by rw [heSpBEq]; exact hidx)).trans (heAtBEq idx hidx)⟩⟩)
+  | true =>
+    rw [ite_true_fs]
+    obtain ⟨heSp4, hSlice4⟩ := hokP rfl
+    have hps := WmArea.pushEnv_spec hwm4 sub
+    rcases hrps5 : wm4.pushEnv sub with ⟨wm5, okS⟩
+    rw [hrps5] at hps; dsimp only [Prod.fst, Prod.snd] at hps ⊢
+    obtain ⟨hwm5, haS5, haSp5, haC5, heC5, hpSt5, hpFd5, hpMk5, hpSp5, hpC5, _, _, _, hf5, ht5⟩ := hps
+    cases okS with
+    | false =>
+      rw [Bool.not_false, ite_true_fs]
+      have hwmEq : wm5 = wm4 := hf5 rfl
+      subst hwmEq
+      have hwm4R : ((wm5.setEnvSp envBase).setArgSp w2.wm.argSp).WellFormed :=
+        WmArea.setArgSp_wf (WmArea.setEnvSp_wf hwm4 (by rw [heC4, heCBEq]; change wmB.envSp.toNat ≤ w2.wm.envCap.toNat; rw [heSpBEq]; exact hw2.wmWF.2.2.1))
+          (by dsimp only [WmArea.setEnvSp]; rw [haC4, haC2b, haC1]; exact hw2.wmWF.1)
+      exact hFail _ (show WorkerPostBase envAt w2 { w2b with wm := (wm5.setEnvSp envBase).setArgSp w2.wm.argSp } from
+        ⟨hext12, hw2b.withWm hwm4R, FVarSameActive.refl _,
+        rfl, rfl, rfl, by change w2.maxReadLim.toNat ≤ mrlB.toNat; rw [hmr2]; exact Nat.le_refl _,
+        rfl, haC4.trans (haC2b.trans haC1),
+        fun idx hidx => by unfold WmArea.argAt; dsimp only [WmArea.setEnvSp, WmArea.setArgSp]; rw [haS4]; exact haK2b idx hidx,
+        hpSp4.trans hpSp2b, hpC4.trans hpC2b,
+        fun idx hidx => by dsimp only [WmArea.setEnvSp, WmArea.setArgSp]; rw [hpSt4, hpFd4, hpMk4]; exact hpAt2b idx hidx,
+        ⟨heSpBEq, heC4.trans heCBEq, fun idx hidx => (heK4 idx (by rw [heSpBEq]; exact hidx)).trans (heAtBEq idx hidx)⟩⟩)
+    | true =>
+      rw [Bool.not_true, ite_false_fs]
+      obtain ⟨heSp5, htop5, hkeep5⟩ := ht5 rfl
+      have hnpAdd : envLen.toNat = numParams.toNat + 1 :=
+        u32_add_toNat_fs (by have := wm5.envSp.toNat_lt; show numParams.toNat + 1 < 2 ^ 32; omega)
+      have heK5 : ∀ idx : UInt32, idx.toNat < wmB.envSp.toNat → wm5.envAt idx = wmB.envAt idx :=
+        fun idx hidx => (hkeep5 idx (by omega)).trans (heK4 idx hidx)
+      have hSlice5 : WmEnvSliceDenotes arB wm5 envBase envLen (Sub :: Te.getAppArgs.reverse) := by
+        refine ⟨by rw [List.length_cons, List.length_reverse, hargsLen, hnpAdd], by dsimp only [envBase]; have := wm5.envSp.toNat_lt; omega, fun k hk => ?_⟩
+        rw [List.length_cons] at hk
+        have hlt32 := wm5.envSp.toNat_lt
+        have hnp32 : numParams.toNat < 2 ^ 32 := numParams.toNat_lt
+        cases k with
+        | zero =>
+          simp only [List.getElem_cons_zero]
+          have hidxEq : wmB.envSp + envLen - (1 : UInt32) - UInt32.ofNat 0 = wm4.envSp := by
+            apply u32_eq_of_toNat_eq_fs
+            rw [u32_env_slice_idx_top _ _ (by rw [hnpAdd]; omega) (by rw [hnpAdd]; omega), hnpAdd]
+            omega
+          rw [hidxEq, htop5]
+          exact ⟨hSub.mono hext12, hSubBv0⟩
+        | succ k' =>
+          simp only [List.getElem_cons_succ]
+          have hk' : k' < Te.getAppArgs.reverse.length := by omega
+          have hlenR : Te.getAppArgs.reverse.length = numParams.toNat := by rw [List.length_reverse, hargsLen]
+          have hidxEq : wmB.envSp + envLen - (1 : UInt32) - UInt32.ofNat (k' + 1) =
+              wmB.envSp + UInt32.ofNat numParams.toNat - (1 : UInt32) - UInt32.ofNat k' := by
+            apply u32_eq_of_toNat_eq_fs
+            rw [u32_env_slice_idx_step _ _ (k' + 1) (by rw [hnpAdd]; omega) (by rw [hnpAdd]; omega),
+                u32_env_slice_idx_step _ _ k' (by rw [u32_ofNat_toNat_fs hnp32]; omega) (by rw [u32_ofNat_toNat_fs hnp32]; omega),
+                hnpAdd, u32_ofNat_toNat_fs hnp32]
+            omega
+          rw [hidxEq, hkeep5]
+          · exact hSlice4.2.2 k' hk'
+          · rw [u32_env_slice_idx_step _ _ k' (by rw [u32_ofNat_toNat_fs hnp32]; omega) (by rw [u32_ofNat_toNat_fs hnp32]; omega),
+                u32_ofNat_toNat_fs hnp32]
+            omega
+      have hwm5R : ((wm5.setEnvSp envBase).setArgSp w2.wm.argSp).WellFormed :=
+        WmArea.setArgSp_wf (WmArea.setEnvSp_wf hwm5 (by rw [heC5, heC4, heCBEq]; change wmB.envSp.toNat ≤ w2.wm.envCap.toNat; rw [heSpBEq]; exact hw2.wmWF.2.2.1))
+          (by dsimp only [WmArea.setEnvSp]; rw [haC5, haC4, haC2b, haC1]; exact hw2.wmWF.1)
+      have hEnvKept5 : WmEnvKept w2.wm ((wm5.setEnvSp envBase).setArgSp w2.wm.argSp) :=
+        ⟨heSpBEq, heC5.trans (heC4.trans heCBEq),
+         fun idx hidx => by
+           have h1 : ((wm5.setEnvSp envBase).setArgSp w2.wm.argSp).envAt idx = wm5.envAt idx := rfl
+           exact h1.trans ((heK5 idx (by rw [heSpBEq]; exact hidx)).trans (heAtBEq idx hidx))⟩
+      have hpb5R : ∀ a' : ConIxArena, ArenaExt arB a' → ArenaInv a' →
+          WorkerPostBase envAt w2 { w2b with arena := a', wm := (wm5.setEnvSp envBase).setArgSp w2.wm.argSp } :=
+        fun a' hextA hiA =>
+          ⟨hext12.trans hextA, hw2b.withArenaWm hextA hiA hwm5R, FVarSameActive.refl _,
+           rfl, rfl, rfl, by change w2.maxReadLim.toNat ≤ mrlB.toNat; rw [hmr2]; exact Nat.le_refl _,
+           rfl, haC5.trans (haC4.trans (haC2b.trans haC1)),
+           fun idx hidx => by unfold WmArea.argAt; dsimp only [WmArea.setEnvSp, WmArea.setArgSp]; rw [haS5, haS4]; exact haK2b idx hidx,
+           hpSp5.trans (hpSp4.trans hpSp2b), hpC5.trans (hpC4.trans hpC2b),
+           fun idx hidx => by dsimp only [WmArea.setEnvSp, WmArea.setArgSp]; rw [hpSt5, hpFd5, hpMk5, hpSt4, hpFd4, hpMk4]; exact hpAt2b idx hidx,
+           hEnvKept5⟩
+      have hInstE := wmInstEnv_sound wm5 envBase envLen w2.curEpoch fInst arB (0 : UInt32) instBody
+        hw2b.arenaInv hSlice5 hInstBodyD (by simpa using hfInst)
+      rcases hrIE : wmInstEnv wm5 envBase envLen w2.curEpoch fInst arB (0 : UInt32) instBody with ⟨ar3, resTy⟩
+      rw [hrIE] at hInstE; dsimp only [Prod.fst, Prod.snd] at hInstE ⊢
+      obtain ⟨hext3, hi3, hResOk⟩ := hInstE
+      refine ⟨hpb5R ar3 hext3 hi3, fun hnsR => ?_⟩
+      have hResD := hResOk hnsR
+      let vs := Sub :: Te.getAppArgs.reverse
+      have hvsBv0 : ∀ v ∈ vs, v.bvarBound = 0 := by
+        intro v hv
+        rcases List.mem_cons.mp hv with rfl | hmem
+        · exact hSubBv0
+        · exact bvarBound_getAppArgs_zero hTeBv0 v (List.mem_reverse.mp hmem)
+      have hvsOrd : ∀ v ∈ vs, FVarsOrdered (ActiveSet w2.fvars) v := by
+        intro v hv
+        rcases List.mem_cons.mp hv with rfl | hmem
+        · exact hActSub
+        · exact fVarsOrdered_getAppArgs hActTe v (List.mem_reverse.mp hmem)
+      have hBodyClosed : (BodyRaw0.instantiateLevelParams (List.range us.length) us).hasFvar = false := by
+        rw [hBodyInst0 us hnlEq]
+        have hcl0 := (hw2.envSim.storeClosed w2.taskLimit).proj hfindP0
+        have aux : ∀ (lps : List LevelParam) (ls : List Level) (e : Expr .anon),
+            e.hasFvar = false → (e.instantiateLevelParams lps ls).hasFvar = false := by
+          intro lps ls e; induction e with
+          | bvar _ | sort _ | const _ _ | lit _ => intro _; rfl
+          | fvar _ _ => intro h; exact Bool.noConfusion h
+          | app _ _ ih1 ih2 | lam _ _ _ ih1 ih2 | forallE _ _ _ ih1 ih2 =>
+            intro h; simp only [Expr.hasFvar, Bool.or_eq_false_iff] at h
+            simp [Expr.instantiateLevelParams, Expr.hasFvar, ih1 h.1, ih2 h.2]
+          | letE _ _ _ _ ih1 ih2 ih3 =>
+            intro h; simp only [Expr.hasFvar, Bool.or_eq_false_iff] at h
+            simp [Expr.instantiateLevelParams, Expr.hasFvar, ih1 h.1.1, ih2 h.1.2, ih3 h.2]
+          | proj _ _ _ ih => intro h; exact ih h
+        exact aux _ _ _ hcl0
+      have hInstBodyLE' : LevelEquivExpr (BodyRaw0.instantiateLevelParams (List.range us.length) us) InstBody := by
+        rwa [hnlEq]
+      have hInstBodyNoFV : FVarsOrdered (fun _ => False) InstBody :=
+        (fVarsOrdered_levelEquiv hInstBodyLE').mp (fVarsOrdered_of_not_hasFvar _ hBodyClosed)
+      have hInstBodyNL : NoLetE InstBody := by
+        have haux : ∀ {x y : Expr .anon}, LevelEquivExpr x y → NoLetE y := by
+          intro x y hle; induction hle with
+          | bvar | sort _ | const _ | lit => trivial
+          | fvar _ ih | proj _ ih => exact ih
+          | app _ _ ih1 ih2 | lam _ _ ih1 ih2 | forallE _ _ ih1 ih2 => exact ⟨ih1, ih2⟩
+        exact haux hInstBodyLE'
+      have hResOrd : ActiveExpr w2.fvars (InstBody.instantiateList vs 0) :=
+        fVarsOrdered_instantiateList hvsOrd 0 (fVarsOrdered_mono (fun _ h => False.elim h) hInstBodyNoFV)
+      have hResInApp : FVarsOrdered (OccFVarExpr (.app Te Sub)) (InstBody.instantiateList vs 0) := by
+        refine fVarsOrdered_instantiateList ?_ 0 (fVarsOrdered_mono (fun _ h => False.elim h) hInstBodyNoFV)
+        intro v hv
+        have hSelf : FVarsSelfOrdered v := (fVarsOrdered_iff_in_and_self.mp (hvsOrd v hv)).2
+        refine fVarsOrdered_iff_in_and_self.mpr ⟨fun u hu => ?_, hSelf⟩
+        rcases List.mem_cons.mp hv with rfl | hmem
+        · exact Or.inr hu
+        · left
+          have aux : ∀ (x : Expr .anon), ∀ a ∈ x.getAppArgs, OccFVarExpr a u → OccFVarExpr x u := by
+            intro x; induction x with
+            | app f a ih _ =>
+              intro b hb hu'
+              simp only [Expr.getAppArgs, List.mem_append, List.mem_singleton] at hb
+              rcases hb with h1 | rfl
+              · exact Or.inl (ih b h1 hu')
+              · exact Or.inr hu'
+            | bvar _ | fvar _ _ | sort _ | const _ _ | lam _ _ _ | forallE _ _ _ | letE _ _ _ _ | lit _ | proj _ _ _ =>
+              intro b hb _; simp [Expr.getAppArgs] at hb
+          exact aux Te v (List.mem_reverse.mp hmem) hu
+      have ⟨hResSub, hResSelf⟩ := fVarsSub_of_fVarsOrdered_in hResInApp
+      refine ⟨InstBody.instantiateList vs 0, hResD, hResSub, hResSelf, hResOrd, fun lim hlim => ?_⟩
+      have hvisLim := isVisibleAt_of_declLimit_succ_le hvis (Nat.le_trans hlimRec (by rw [hmr2] at hlim; exact hlim))
+      have hptL := hw2.envSim.projTable hvisLim htblNe0 htblLt (htiEq ▸ hfLt)
+      rw [← htiEq] at hptL
+      obtain ⟨entry, BodyRaw, hfindP, _, hnp, _, _, hlp, hguard, _, hBodyDen, hBodyInst⟩ := hptL
+      obtain ⟨gL, hgLD, hgSpec⟩ := hguard w2.arena rfl hw2.arenaInv
+      obtain rfl := hgLD.det hgLD0
+      obtain rfl := (hBodyDen w2.arena rfl hw2.arenaInv).det (hBodyDen0 w2.arena rfl hw2.arenaInv)
+      have hZetaArgs : (zeta Te).getAppArgs = Te.getAppArgs.map zeta := by
+        have aux : ∀ {x : Expr .anon} {k : Key .anon} {ls : List Level}, x.getAppFn = .const k ls →
+            (zeta x).getAppArgs = x.getAppArgs.map zeta := by
+          intro x; induction x with
+          | app f a ih _ => intro k ls hf; simp [zeta, Expr.getAppArgs, ih hf]
+          | const _ _ => intro _ _ _; rfl
+          | bvar _ | fvar _ _ | sort _ | lam _ _ _ | forallE _ _ _ | letE _ _ _ _ | lit _ | proj _ _ _ =>
+            intro _ _ h; exact nomatch h
+        exact aux hfnEq
+      have hRcFn : (renCanon w2.fvars Te).getAppFn = .const (w2.arena.env.keyOfCid structCid) us := by
+        unfold renCanon; rw [renFVarExpr_eq_renFV]; exact Expr.getAppFn_renFV_const (zeta_getAppFn_const Te hfnEq).1
+      have hRcArgs : (renCanon w2.fvars Te).getAppArgs = Te.getAppArgs.map (renCanon w2.fvars) := by
+        unfold renCanon; rw [renFVarExpr_eq_renFV, Expr.getAppArgs_renFV, hZetaArgs, List.map_map]
+        apply List.map_congr_left; intro x _; exact (renFVarExpr_eq_renFV (canonDepth w2.fvars) (zeta x)).symm
+      have hFireSem : FireSem entry us := by
+        intro hss0 φ
+        obtain ⟨haz, hgEq⟩ := hgSpec hss0
+        rw [← hgEq us hnlEq φ]
+        exact hFireOk haz φ
+      refine ⟨us, entry, hRcFn, hfindP, by rw [hRcArgs, List.length_map, hargsLen, hnpEq, hnp],
+              hnlEq.trans hlp.symm, hFireSem, ?_⟩
+      unfold ProjEntry.typeAt
+      rw [hRcArgs, ← hBodyInst us (by rw [hnlEq, ← hlp]),
+          renCanon_instantiateList_closed w2.fvars hvsBv0 InstBody 0]
+      have hInstBodyRC : renCanon w2.fvars InstBody = InstBody := by
+        unfold renCanon; rw [zeta_of_noLetE hInstBodyNL, renFVarExpr_eq_renFV]
+        conv => rhs; rw [← Expr.renFV_of_id (ρ := id) (fun _ => rfl) InstBody]
+        exact renFV_congr_occ (fun v hv => False.elim (fVarsOrdered_to_fVarsIn hInstBodyNoFV v hv))
+      rw [hInstBodyRC]
+      have hListEq : vs.map (renCanon w2.fvars) = renCanon w2.fvars Sub :: (Te.getAppArgs.map (renCanon w2.fvars)).reverse := by
+        simp only [vs, List.map_cons, List.map_reverse]
+      rw [hListEq]
+      have hReflList : LevelEquivExpr.LevelEquivExprList
+          (renCanon w2.fvars Sub :: (Te.getAppArgs.map (renCanon w2.fvars)).reverse)
+          (renCanon w2.fvars Sub :: (Te.getAppArgs.map (renCanon w2.fvars)).reverse) := by
+        refine .cons (noLetE_levelEquiv_refl (renCanon_noLetE _ _)) ?_
+        have aux : ∀ xs : List (Expr .anon), (∀ x ∈ xs, NoLetE x) → LevelEquivExpr.LevelEquivExprList xs xs := by
+          intro xs; induction xs with
+          | nil => intro _; exact .nil
+          | cons x xs ih => intro h; exact .cons (noLetE_levelEquiv_refl (h x (List.Mem.head _))) (ih (fun y hy => h y (List.Mem.tail _ hy)))
+        apply aux; intro x hx
+        rcases List.mem_map.mp (List.mem_reverse.mp hx) with ⟨y, _, rfl⟩
+        exact renCanon_noLetE _ _
+      exact levelEquivExpr_instantiateList hReflList 0 hInstBodyLE'
+
+private theorem inferProjGuardAndInst_sound {envAt : UInt32 → Env .anon}
+    {w2 : ConIxWorker} {wm1 wm2 : WmArea}
+    {structCid fieldIdx sub sHead numParams numLvls : ExprId}
+    {ti fLvl fBody fInst : Nat} {Sub Te : Expr .anon} {us : List Level}
+    (hw2 : WorkerInv envAt w2)
+    (hwm1 : wm1.WellFormed) (hwm2 : wm2.WellFormed)
+    (hSub : ExprDenotes w2.arena sub Sub)
+    (hTeBv0 : Te.bvarBound = 0) (hSubBv0 : Sub.bvarBound = 0)
+    (hActSub : ActiveExpr w2.fvars Sub) (hActTe : ActiveExpr w2.fvars Te)
+    (hvis : w2.arena.env.consts.isVisibleAt structCid w2.taskLimit = true)
+    (hlimRec : (w2.arena.env.consts.declLimitAt structCid + (1 : UInt32)).toNat ≤ w2.maxReadLim.toNat)
+    (htiEq : ti = (w2.arena.env.consts.aux1At structCid).toNat)
+    (htblNe0 : w2.arena.env.consts.aux1At structCid ≠ (0 : UInt32))
+    (htblLt : (w2.arena.env.consts.aux1At structCid).toNat < w2.arena.env.projTbls.structCid.size)
+    (hfLt : fieldIdx.toNat < ((w2.arena.env.projTbls.numFields.getD ti (0 : UInt32)) ||| (0 : UInt32)).toNat)
+    (hfInst : fInst < 2 ^ 32)
+    (hsHeadD : ExprDenotes w2.arena sHead (.const (w2.arena.env.keyOfCid structCid) us))
+    (hfnEq : Te.getAppFn = .const (w2.arena.env.keyOfCid structCid) us)
+    (hnpEq : numParams = ((w2.arena.env.projTbls.numParams.getD ti (0 : UInt32)) ||| (0 : UInt32)))
+    (hnlDef : numLvls = ((w2.arena.env.projTbls.numLvls.getD ti (0 : UInt32)) ||| (0 : UInt32)))
+    (hargsLen : Te.getAppArgs.length = numParams.toNat)
+    (husLenEq : us.length = numLvls.toNat)
+    (hargsD : ArgStackDenotes w2.arena wm1 w2.wm.argSp wm1.argSp Te.getAppArgs)
+    (husSlice : WmLvlSliceDenotes w2.arena wm2 wm1.lvlSp numLvls us)
+    (haS2 : wm2.argStack = wm1.argStack) (haSp2 : wm2.argSp = wm1.argSp) (haC2 : wm2.argCap = wm1.argCap)
+    (haC1 : wm1.argCap = w2.wm.argCap)
+    (haK1 : ∀ idx : UInt32, idx.toNat < w2.wm.argSp.toNat → wm1.argAt idx = w2.wm.argAt idx)
+    (heS1 : wm1.envExprs = w2.wm.envExprs) (heSp1 : wm1.envSp = w2.wm.envSp) (heC1 : wm1.envCap = w2.wm.envCap)
+    (heS2 : wm2.envExprs = wm1.envExprs) (heSp2 : wm2.envSp = wm1.envSp) (heC2 : wm2.envCap = wm1.envCap)
+    (hpSt1 : wm1.projStruct = w2.wm.projStruct) (hpFd1 : wm1.projField = w2.wm.projField) (hpMk1 : wm1.projArgMark = w2.wm.projArgMark)
+    (hpSp1 : wm1.projSp = w2.wm.projSp) (hpC1 : wm1.projCap = w2.wm.projCap)
+    (hpSt2 : wm2.projStruct = wm1.projStruct) (hpFd2 : wm2.projField = wm1.projField) (hpMk2 : wm2.projArgMark = wm1.projArgMark)
+    (hpSp2 : wm2.projSp = wm1.projSp) (hpC2 : wm2.projCap = wm1.projCap)
+    (hlC2 : wm2.lvlCap = wm1.lvlCap) :
+    Prod2Post (InferProjFinishPost envAt w2 structCid fieldIdx Sub Te)
+      (inferProjGuardAndInst w2.arena wm2 w2.fvars w2.whnfCoreC w2.whnfC w2.rawWhnfC w2.deltaC w2.instC
+        w2.inferC w2.inferIOC w2.defeqC w2.defeqFailC w2.lvlLeqC
+        w2.curEpoch w2.taskEpoch w2.taskLimit w2.taskCaps w2.maxReadLim
+        w2.wm.argSp wm1.lvlSp numParams numLvls sHead fieldIdx sub ti fLvl fBody fInst) := by
+  have hFail : ∀ w' : ConIxWorker, WorkerPostBase envAt w2 w' →
+      Prod2Post (InferProjFinishPost envAt w2 structCid fieldIdx Sub Te) (w', fallbackSentinel32) :=
+    fun w' hpb => ⟨hpb, fun h => by rw [isSentinel32_fallback_fs] at h; exact Bool.noConfusion h⟩
+  have hpt0 := hw2.envSim.projTable hvis htblNe0 htblLt (htiEq ▸ hfLt)
+  rw [← htiEq] at hpt0
+  obtain ⟨entry0, BodyRaw0, hfindP0, _, _, _, _, _, hguard0, hBodyNL0, hBodyDen0, hBodyInst0⟩ := hpt0
+  obtain ⟨gL0, hgLD0, _⟩ := hguard0 w2.arena rfl hw2.arenaInv
+  let pt := w2.arena.env.projTbls
+  let structSort := (pt.structSort.getD ti (0 : UInt32)) ||| (0 : UInt32)
+  let gIdx := ((pt.guardStart.getD ti (0 : UInt32)) ||| (0 : UInt32)).toNat + fieldIdx.toNat
+  let gLvl := (pt.guards.getD gIdx (0 : UInt32)) ||| (0 : UInt32)
+  let bIdx := ((pt.bodyStart.getD ti (0 : UInt32)) ||| (0 : UInt32)).toNat + fieldIdx.toNat
+  let rawBody := (pt.bodies.getD bIdx nullHandle) ||| (0 : UInt32)
+  rw [inferProjGuardAndInst]
+  have hFireSpec : ∃ ar1 fireOk,
+      (if (!w2.arena.lvlIsAlwaysZero structSort) = true then (w2.arena, true)
+       else
+         let pG := lvlInstFromBufGo wm2 wm1.lvlSp numLvls w2.curEpoch fLvl w2.arena gLvl
+         if isSentinel32 pG.2 = true then (pG.1, false) else (pG.1, pG.1.lvlIsAlwaysZero pG.2)) = (ar1, fireOk) ∧
+      ArenaExt w2.arena ar1 ∧ ArenaInv ar1 ∧
+      (fireOk = true → w2.arena.lvlIsAlwaysZero structSort = true →
+        ∀ φ, Level.eval φ (Level.subst (List.range us.length) us gL0) = 0) := by
+    cases haz : w2.arena.lvlIsAlwaysZero structSort with
+    | false =>
+      exact ⟨w2.arena, true, by rw [Bool.not_false, ite_true_fs], ArenaExt.refl _, hw2.arenaInv, fun _ h => Bool.noConfusion h⟩
+    | true =>
+      have hli := lvlInstFromBufGo_sound wm2 wm1.lvlSp numLvls w2.curEpoch fLvl w2.arena gLvl
+        hw2.arenaInv.lvlInv husSlice hgLD0
+      have hliE := lvlInstFromBufGo_ext wm2 wm1.lvlSp numLvls w2.curEpoch fLvl w2.arena gLvl
+        hw2.arenaInv.lvlInv husSlice hgLD0
+      rcases hrG : lvlInstFromBufGo wm2 wm1.lvlSp numLvls w2.curEpoch fLvl w2.arena gLvl with ⟨aG, instG⟩
+      rw [hrG] at hli hliE; dsimp only at hli hliE
+      obtain ⟨hextG, hexprG, hlvlInvG⟩ := hliE
+      have hiG : ArenaInv aG :=
+        arenaInv_of_same_exprCount hw2.arenaInv hextG hlvlInvG (by rw [hexprG]; exact hw2.arenaInv.sizesOk)
+          (congrArg ScratchExprSoA.exprCount hexprG)
+      cases hsentG : isSentinel32 instG with
+      | true =>
+        refine ⟨aG, false, ?_, hextG, hiG, fun h => Bool.noConfusion h⟩
+        rw [Bool.not_true, ite_false_fs]; dsimp only; rw [hsentG, ite_true_fs]
+      | false =>
+        obtain ⟨_, _, _, Lg, hLgD, hLgEq⟩ := hli hsentG
+        refine ⟨aG, aG.lvlIsAlwaysZero instG, ?_, hextG, hiG, fun hOk _ φ => ?_⟩
+        · rw [Bool.not_true, ite_false_fs]; dsimp only; rw [hsentG, ite_false_fs]
+        · rw [← hLgEq φ]; exact (hlvlInvG.flagsSound hLgD).1 hOk φ
+  obtain ⟨ar1, fireOk, hrF, hext1, hi1, hFireOk⟩ := hFireSpec
+  dsimp only [pt, structSort, gIdx, gLvl] at hrF ⊢
+  rw [hrF]; dsimp only
+  have hwm2R : ((wm2.setLvlSp wm1.lvlSp).setArgSp w2.wm.argSp).WellFormed :=
+    WmArea.setArgSp_wf (WmArea.setLvlSp_wf hwm2 (by rw [hlC2]; exact hwm1.2.2.2.2.2.2.2.2.1))
+      (by dsimp only [WmArea.setLvlSp]; rw [haC2, haC1]; exact hw2.wmWF.1)
+  have hpb1F : WorkerPostBase envAt w2
+      { w2 with arena := ar1, wm := (wm2.setLvlSp wm1.lvlSp).setArgSp w2.wm.argSp } :=
+    ⟨hext1, hw2.withArenaWm hext1 hi1 hwm2R, FVarSameActive.refl _, rfl, rfl, rfl, Nat.le_refl _,
+     rfl, haC2.trans haC1, fun idx hidx => by unfold WmArea.argAt; dsimp only [WmArea.setLvlSp, WmArea.setArgSp]; rw [haS2]; exact haK1 idx hidx,
+     hpSp2.trans hpSp1, hpC2.trans hpC1,
+     fun idx _ => by dsimp only [WmArea.setLvlSp, WmArea.setArgSp]; rw [hpSt2, hpFd2, hpMk2, hpSt1, hpFd1, hpMk1]; exact ⟨rfl, rfl, rfl⟩,
+     ⟨heSp2.trans heSp1, heC2.trans heC1, fun idx _ => by unfold WmArea.envAt; dsimp only [WmArea.setLvlSp, WmArea.setArgSp]; rw [heS2, heS1]⟩⟩
+  cases fireOk with
+  | false =>
+    rw [Bool.not_false, ite_true_fs]
+    exact hFail _ hpb1F
+  | true =>
+    rw [Bool.not_true, ite_false_fs]
+    have hRawBodyD : ExprDenotes ar1 rawBody BodyRaw0 := hBodyDen0 ar1 hext1.env_eq_get hi1
+    let wm3 := wm2.setLvlSp wm1.lvlSp
+    have hwm3WF : wm3.WellFormed :=
+      WmArea.setLvlSp_wf hwm2 (by rw [hlC2]; exact hwm1.2.2.2.2.2.2.2.2.1)
+    let w2a : ConIxWorker := { w2 with arena := ar1, wm := wm3 }
+    have hw2a : WorkerInv envAt w2a := hw2.withArenaWm hext1 hi1 hwm3WF
+    have hsHeadD1 : ExprDenotes w2a.arena sHead (.const (w2.arena.env.keyOfCid structCid) us) :=
+      hsHeadD.mono hext1
+    let st2a : WmState :=
+      ⟨ar1, wm3, w2.rawWhnfC, w2.deltaC, w2.instC, w2.lvlLeqC, w2.curEpoch, w2.taskLimit, w2.taskCaps, w2.maxReadLim⟩
+    have hst2aInv : WmFullStateInv envAt st2a := hw2a.toWmState_inv
+    have hInstB := wmInstLevelsCached_sound (envAt := envAt) (instFuel := fBody)
+      hst2aInv hsHeadD1 husLenEq hRawBodyD hBodyNL0
+    have hInstBEnv : WmEnvKept wm3 (wmInstLevelsCached st2a sHead rawBody numLvls.toNat fBody).1.wm :=
+      wmInstLevelsCached_envKept_fs st2a hwm3WF sHead rawBody numLvls.toNat fBody
+    have hrIB_ex : ∃ st2b instBody, wmInstLevelsCached st2a sHead rawBody numLvls.toNat fBody = (st2b, instBody) :=
+      ⟨_, _, rfl⟩
+    obtain ⟨st2b, instBody, hrIB⟩ := hrIB_ex
+    rw [hrIB] at hInstB hInstBEnv; dsimp only at hInstB hInstBEnv
+    have hrIB' : wmInstLevelsCached
+      ⟨ar1, wm2.setLvlSp wm1.lvlSp, w2.rawWhnfC, w2.deltaC, w2.instC, w2.lvlLeqC,
+       w2.curEpoch, w2.taskLimit, w2.taskCaps, w2.maxReadLim⟩
+      sHead ((w2.arena.env.projTbls.bodies.getD (((w2.arena.env.projTbls.bodyStart.getD ti (0 : UInt32)) ||| (0 : UInt32)).toNat + fieldIdx.toNat) nullHandle) ||| (0 : UInt32))
+      numLvls.toNat fBody = (st2b, instBody) := hrIB
+    rw [hrIB']; dsimp only [Prod.fst, Prod.snd]
+    have hext2 := hInstB.1
+    have hst2b := hInstB.2.1
+    have hep2 := hInstB.2.2.1
+    have htl2 := hInstB.2.2.2.1
+    have htc2 := hInstB.2.2.2.2.1
+    have hmr2 := hInstB.2.2.2.2.2.1
+    have haS2b := hInstB.2.2.2.2.2.2.1
+    have haSp2b := hInstB.2.2.2.2.2.2.2.1
+    have haC2b := hInstB.2.2.2.2.2.2.2.2.1
+    have hpSt2b := hInstB.2.2.2.2.2.2.2.2.2.1
+    have hpFd2b := hInstB.2.2.2.2.2.2.2.2.2.2.1
+    have hpMk2b := hInstB.2.2.2.2.2.2.2.2.2.2.2.1
+    have hpSp2b := hInstB.2.2.2.2.2.2.2.2.2.2.2.2.1
+    have hpC2b := hInstB.2.2.2.2.2.2.2.2.2.2.2.2.2.1
+    have hInstBOk := hInstB.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2
+    have hnlEq : us.length = ((w2.arena.env.projTbls.numLvls.getD ti (0 : UInt32)) ||| (0 : UInt32)).toNat := by
+      rw [husLenEq, hnlDef]
+    have hInstBOk' : isSentinel32 instBody = false →
+        ∃ InstBody : Expr .anon, ExprDenotes st2b.arena instBody InstBody ∧
+          LevelEquivExpr (BodyRaw0.instantiateLevelParams (List.range ((w2.arena.env.projTbls.numLvls.getD ti (0 : UInt32)) ||| (0 : UInt32)).toNat) us) InstBody := by
+      intro hns
+      obtain ⟨InstBody, hD, hLE⟩ := hInstBOk hns
+      exact ⟨InstBody, hD, by rwa [hnlEq] at hLE⟩
+    exact inferProjAfterInst_sound (w2 := w2) (st2b := st2b) (wm1 := wm1)
+      hw2 (hext1.trans hext2) hst2b hep2 htl2 htc2 hmr2 hSub hTeBv0 hSubBv0 hActSub hActTe
+      hvis hlimRec htiEq htblNe0 htblLt hfLt hfInst hfnEq hnpEq hargsLen hnlEq
+      (haS2b.trans haS2) (haSp2b.trans haSp2) (haC2b.trans haC2) haC1
+      (fun idx hidx => by unfold WmArea.argAt; rw [haS2b]; dsimp only [st2a, wm3, WmArea.setLvlSp]; rw [haS2]; exact haK1 idx hidx)
+      (hpSp2b.trans (hpSp2.trans hpSp1)) (hpC2b.trans (hpC2.trans hpC1))
+      (fun idx _ => by
+        rw [hpSt2b, hpFd2b, hpMk2b]; dsimp only [st2a, wm3, WmArea.setLvlSp]
+        rw [hpSt2, hpFd2, hpMk2, hpSt1, hpFd1, hpMk1]; exact ⟨rfl, rfl, rfl⟩)
+      ⟨hInstBEnv.1.trans (heSp2.trans heSp1), hInstBEnv.2.1.trans (heC2.trans heC1),
+       fun idx hidx => by
+         have h1 : st2b.wm.envAt idx = wm3.envAt idx := hInstBEnv.2.2 idx (by change idx.toNat < wm2.envSp.toNat; rw [heSp2, heSp1]; exact hidx)
+         have h2 : wm3.envAt idx = w2.wm.envAt idx := by unfold WmArea.envAt; dsimp only [wm3, WmArea.setLvlSp]; rw [heS2, heS1]
+         exact h1.trans h2⟩
+      (hargsD.mono (hext1.trans hext2))
+      hfindP0 hgLD0 hBodyDen0 hBodyInst0 (hFireOk rfl) hInstBOk'
+
 theorem inferProjFinish_sound {envAt : UInt32 → Env .anon} {w2 : ConIxWorker}
     {structCid fieldIdx sub te : ExprId} {ti fUnw fLvl fBody fInst : Nat}
     {Sub Te : Expr .anon}
@@ -3019,24 +3560,27 @@ theorem inferProjFinish_sound {envAt : UInt32 → Env .anon} {w2 : ConIxWorker}
             FireSem entry us ∧
             LevelEquivExpr (entry.typeAt us (renCanon w'.fvars Te).getAppArgs (renCanon w'.fvars Sub))
               (renCanon w'.fvars ResTy)) := by
+  rcases w2 with ⟨ar0, wm0, fv0, wcc0, wc0, rwc0, dc0, ic0, inf0, iio0, deq0, dfc0, ll0, ep0, te0, tl0, tc0, mrl0⟩
+  let w2 : ConIxWorker := ⟨ar0, wm0, fv0, wcc0, wc0, rwc0, dc0, ic0, inf0, iio0, deq0, dfc0, ll0, ep0, te0, tl0, tc0, mrl0⟩
   have hFail : ∀ w' : ConIxWorker, WorkerPostBase envAt w2 w' →
       Prod2Post (InferProjFinishPost envAt w2 structCid fieldIdx Sub Te) (w', fallbackSentinel32) :=
     fun w' hpb => ⟨hpb, fun h => by rw [isSentinel32_fallback_fs] at h; exact Bool.noConfusion h⟩
   change Prod2Post (InferProjFinishPost envAt w2 structCid fieldIdx Sub Te)
     (inferProjFinish w2 structCid fieldIdx sub te ti fUnw fLvl fBody fInst)
-  delta inferProjFinish
+  dsimp only [w2] at hw2 hSub hTe hActSub hActTe hvis htblNe0 htblLt htiEq hfLt ⊢
+  rw [inferProjFinish]
   refine ite_elim_fs (P := Prod2Post (InferProjFinishPost envAt w2 structCid fieldIdx Sub Te))
     (fun _ => hFail w2 (WorkerPostBase.refl hw2)) (fun hclBoth => ?_)
-  extract_lets pt argBase numParams numLvls structSort gIdx gLvl bIdx rawBody envLen
+  let pt := ar0.env.projTbls
+  let argBase := wm0.argSp
   have ⟨hclTeN, hclSubN⟩ := Bool.or_eq_false_iff.mp hclBoth
-  have hclTe : exprMaskClosed w2.arena te = true := by cases h : exprMaskClosed w2.arena te <;> simp [h] at hclTeN ⊢
-  have hclSub : exprMaskClosed w2.arena sub = true := by cases h : exprMaskClosed w2.arena sub <;> simp [h] at hclSubN ⊢
-  have hTeBv0 : Te.bvarBound = 0 := bvarBound_zero_of_exprMaskClosed hw2.arenaInv hTe hclTe
-  have hSubBv0 : Sub.bvarBound = 0 := bvarBound_zero_of_exprMaskClosed hw2.arenaInv hSub hclSub
-  have hu := unwindAppToStackLoop_spec w2.arena fUnw w2.wm te hw2.wmWF hTe
-  rcases hru : unwindAppToStackLoop w2.arena fUnw w2.wm te with ⟨wm1, sHead, okU⟩
-  rw [hru] at hu; dsimp only at hu
-  delta unfoldHeadOnce.match_5
+  have hclTe : ar0.isClosedExact te = true := by cases h : ar0.isClosedExact te <;> simp [h] at hclTeN ⊢
+  have hclSub : ar0.isClosedExact sub = true := by cases h : ar0.isClosedExact sub <;> simp [h] at hclSubN ⊢
+  have hTeBv0 : Te.bvarBound = 0 := bvarBound_zero_of_isClosedExact hw2.arenaInv hTe hclTe
+  have hSubBv0 : Sub.bvarBound = 0 := bvarBound_zero_of_isClosedExact hw2.arenaInv hSub hclSub
+  have hu := unwindAppToStackLoop_spec ar0 fUnw wm0 te hw2.wmWF hTe
+  rcases hru : unwindAppToStackLoop ar0 fUnw wm0 te with ⟨wm1, sHead, okU⟩
+  rw [hru] at hu; dsimp only at hu ⊢
   obtain ⟨hwm1, haC1, heS1, heSp1, heC1, hpSt1, hpFd1, hpMk1, hpSp1, hpC1, hlB1, hlSp1, hlC1, hle1, haK1, hokU⟩ := hu
   have hwm1R : (wm1.setArgSp argBase).WellFormed := WmArea.setArgSp_wf hwm1 (by rw [haC1]; exact hw2.wmWF.1)
   have hpb1R : WorkerPostBase envAt w2 { w2 with wm := wm1.setArgSp argBase } :=
@@ -3045,37 +3589,41 @@ theorem inferProjFinish_sound {envAt : UInt32 → Env .anon} {w2 : ConIxWorker}
      ⟨heSp1, heC1, fun idx _ => by unfold WmArea.envAt; dsimp only [WmArea.setArgSp]; rw [heS1]⟩⟩
   refine ite_not_elim_fs (P := Prod2Post (InferProjFinishPost envAt w2 structCid fieldIdx Sub Te)) (fun _ => hFail _ hpb1R) (fun hokUT => ?_)
   obtain ⟨hsHeadD, hargsD⟩ := hokU hokUT
-  extract_lets arity ht lvlBase
+  let numParams := (pt.numParams.getD ti (0 : UInt32)) ||| (0 : UInt32)
+  let numLvls := (pt.numLvls.getD ti (0 : UInt32)) ||| (0 : UInt32)
+  let arity := wm1.argSp - argBase
+  let ht := ar0.exprTag sHead
+  let lvlBase := wm1.lvlSp
   refine ite_elim_fs (P := Prod2Post (InferProjFinishPost envAt w2 structCid fieldIdx Sub Te)) (fun _ => hFail _ hpb1R) (fun hheadCond => ?_)
   have ⟨hc123, hnlEqB⟩ := Bool.or_eq_false_iff.mp hheadCond
   have ⟨hc12, harEqB⟩ := Bool.or_eq_false_iff.mp hc123
   have ⟨hctN, hcidEqB⟩ := Bool.or_eq_false_iff.mp hc12
-  have hct : isConstTag (w2.arena.exprTag sHead) = true := by
-    change isConstTag ht = true
-    cases h : isConstTag ht <;> simp [h] at hctN ⊢
-  have hcidEq : w2.arena.exprArg0 sHead = structCid := by
-    cases h : (w2.arena.exprArg0 sHead == structCid) with
+  have hct : isConstTag (ar0.exprTag sHead) = true := by
+    cases h : isConstTag (ar0.exprTag sHead) with
+    | true => rfl
+    | false => rw [h] at hctN; exact Bool.noConfusion hctN
+  have hcidEq : ar0.exprArg0 sHead = structCid := by
+    cases h : (ar0.exprArg0 sHead == structCid) with
     | true => exact (beqU32_eq_true _ _).mp h
     | false =>
-      have : (w2.arena.exprArg0 sHead != structCid) = true := by show (!beqU32 _ _) = true; exact congrArg (!·) h
+      have : (ar0.exprArg0 sHead != structCid) = true := by show (!beqU32 _ _) = true; exact congrArg (!·) h
       rw [this] at hcidEqB; exact Bool.noConfusion hcidEqB
-  have harEq : wm1.argSp - w2.wm.argSp = numParams := by
+  have harEq : wm1.argSp - wm0.argSp = numParams := by
     cases h : (arity == numParams) with
     | true => exact (beqU32_eq_true _ _).mp h
     | false =>
       have : (arity != numParams) = true := by
         show (!beqU32 _ _) = true; exact congrArg (!·) h
       rw [this] at harEqB; exact Bool.noConfusion harEqB
-  have hnlEq : w2.arena.exprConstLvlCount sHead = numLvls.toNat := by
-    cases h : Nat.beq (w2.arena.exprConstLvlCount sHead) numLvls.toNat with
+  have hnlEq : ar0.exprConstLvlCount sHead = numLvls.toNat := by
+    cases h : Nat.beq (ar0.exprConstLvlCount sHead) numLvls.toNat with
     | true => exact Nat.eq_of_beq_eq_true h
     | false => rw [h] at hnlEqB; exact Bool.noConfusion hnlEqB
   obtain ⟨us, hfnEq, hlenUs, husD⟩ := hsHeadD.const_inv hct
   rw [hcidEq] at hfnEq
-  have hpl := pushConstLvlsLoop_spec w2.arena sHead numLvls.toNat numLvls.toNat 0 wm1 (Nat.zero_add _) hwm1
-  rcases hrpl : pushConstLvlsLoop w2.arena sHead numLvls.toNat numLvls.toNat 0 wm1 with ⟨wm2, okL⟩
-  rw [hrpl] at hpl; dsimp only at hpl
-  delta pushProjParamsLoop.match_1; rw [prod_casesOn_mk_fs]
+  have hpl := pushConstLvlsLoop_spec ar0 sHead numLvls.toNat numLvls.toNat 0 wm1 (Nat.zero_add _) hwm1
+  rcases hrpl : pushConstLvlsLoop ar0 sHead numLvls.toNat numLvls.toNat 0 wm1 with ⟨wm2, okL⟩
+  rw [hrpl] at hpl; dsimp only at hpl ⊢
   obtain ⟨hwm2, haS2, haSp2, haC2, heS2, heSp2, heC2, hpSt2, hpFd2, hpMk2, hpSp2, hpC2, hlC2, hlLe2, hlK2, hokL⟩ := hpl
   have hwm2R : ((wm2.setLvlSp lvlBase).setArgSp argBase).WellFormed :=
     WmArea.setArgSp_wf (WmArea.setLvlSp_wf hwm2 (by rw [hlC2]; exact hwm1.2.2.2.2.2.2.2.2.1))
@@ -3088,366 +3636,419 @@ theorem inferProjFinish_sound {envAt : UInt32 → Env .anon} {w2 : ConIxWorker}
      ⟨heSp2.trans heSp1, heC2.trans heC1, fun idx _ => by unfold WmArea.envAt; dsimp only [WmArea.setLvlSp, WmArea.setArgSp]; rw [heS2, heS1]⟩⟩
   refine ite_not_elim_fs (P := Prod2Post (InferProjFinishPost envAt w2 structCid fieldIdx Sub Te)) (fun _ => hFail _ hpb2R) (fun hokLT => ?_)
   obtain ⟨hlSp2, hlAt2⟩ := hokL hokLT
-  have husSlice : WmLvlSliceDenotes w2.arena wm2 lvlBase numLvls us :=
+  have husSlice : WmLvlSliceDenotes ar0 wm2 lvlBase numLvls us :=
     ⟨hlenUs.trans hnlEq, by have := wm2.lvlSp.toNat_lt; change wm1.lvlSp.toNat + numLvls.toNat < 2 ^ 32; omega, fun j hj => by
       have hj' : j < numLvls.toNat := by rw [← hnlEq, ← hlenUs]; exact hj
-      change LvlDenotes w2.arena (wm2.lvlAt (wm1.lvlSp + UInt32.ofNat j)) us[j]; rw [hlAt2 j hj', Nat.zero_add]; exact husD j hj⟩
-  -- Retrieve `ProjTable` spec at `w2.taskLimit` (we will also instantiate at arbitrary `lim`)
-  have hpt0 := hw2.envSim.projTable hvis htblNe0 htblLt (htiEq ▸ hfLt)
-  rw [← htiEq] at hpt0
-  obtain ⟨entry0, BodyRaw0, hfindP0, _, hnp0, _, _, hlp0, hguard0, hBodyNL0, hBodyDen0, hBodyInst0⟩ := hpt0
-  obtain ⟨gL0, hgLD0, hgSpec0⟩ := hguard0 w2.arena rfl hw2.arenaInv
-  -- Guard check (`fireOk`)
-  have hFireSpec : ∃ ar1 fireOk,
-      (if (!w2.arena.lvlIsAlwaysZero structSort) = true then (w2.arena, true)
-       else
-         inferProjFinish.match_1 (fun _ => ConIxArena × Bool)
-           (lvlInstFromBufGo wm2 lvlBase numLvls w2.curEpoch fLvl w2.arena gLvl)
-           fun aG instG => if isSentinel32 instG = true then (aG, false) else (aG, aG.lvlIsAlwaysZero instG)) = (ar1, fireOk) ∧
-      ArenaExt w2.arena ar1 ∧ ArenaInv ar1 ∧
-      (fireOk = true → w2.arena.lvlIsAlwaysZero structSort = true →
-        ∀ φ, Level.eval φ (Level.subst (List.range us.length) us gL0) = 0) := by
-    cases haz : w2.arena.lvlIsAlwaysZero structSort with
-    | false =>
-      exact ⟨w2.arena, true, by rw [Bool.not_false, ite_true_fs], ArenaExt.refl _, hw2.arenaInv, fun _ h => Bool.noConfusion h⟩
-    | true =>
-      have hli := lvlInstFromBufGo_sound wm2 lvlBase numLvls w2.curEpoch fLvl w2.arena gLvl
-        hw2.arenaInv.lvlInv husSlice hgLD0
-      have hliE := lvlInstFromBufGo_ext wm2 lvlBase numLvls w2.curEpoch fLvl w2.arena gLvl
-        hw2.arenaInv.lvlInv husSlice hgLD0
-      rcases hrG : lvlInstFromBufGo wm2 lvlBase numLvls w2.curEpoch fLvl w2.arena gLvl with ⟨aG, instG⟩
-      rw [hrG] at hli hliE; dsimp only at hli hliE
-      obtain ⟨hextG, hexprG, hlvlInvG⟩ := hliE
-      have hiG : ArenaInv aG :=
-        arenaInv_of_same_exprCount hw2.arenaInv hextG hlvlInvG (by rw [hexprG]; exact hw2.arenaInv.sizesOk)
-          (congrArg ScratchExprSoA.exprCount hexprG)
-      cases hsentG : isSentinel32 instG with
-      | true =>
-        refine ⟨aG, false, ?_, hextG, hiG, fun h => Bool.noConfusion h⟩
-        rw [Bool.not_true, ite_false_fs]; delta inferProjFinish.match_1; rw [prod_casesOn_mk_fs, hsentG, ite_true_fs]
-      | false =>
-        obtain ⟨_, _, _, Lg, hLgD, hLgEq⟩ := hli hsentG
-        refine ⟨aG, aG.lvlIsAlwaysZero instG, ?_, hextG, hiG, fun hOk _ φ => ?_⟩
-        · rw [Bool.not_true, ite_false_fs]; delta inferProjFinish.match_1; rw [prod_casesOn_mk_fs, hsentG, ite_false_fs]
-        · rw [← hLgEq φ]; exact (hlvlInvG.flagsSound hLgD).1 hOk φ
-  obtain ⟨ar1, fireOk, hrF, hext1, hi1, hFireOk⟩ := hFireSpec
-  rw [hrF]
-  have hpb1F : WorkerPostBase envAt w2
-      { w2 with arena := ar1, wm := (wm2.setLvlSp lvlBase).setArgSp argBase } :=
-    ⟨hext1, hw2.withArenaWm hext1 hi1 hwm2R, FVarSameActive.refl _, rfl, rfl, rfl, Nat.le_refl _,
-     rfl, haC2.trans haC1, fun idx hidx => by unfold WmArea.argAt; dsimp only [WmArea.setLvlSp, WmArea.setArgSp]; rw [haS2]; exact haK1 idx hidx,
-     hpSp2.trans hpSp1, hpC2.trans hpC1,
-     fun idx _ => by dsimp only [WmArea.setLvlSp, WmArea.setArgSp]; rw [hpSt2, hpFd2, hpMk2, hpSt1, hpFd1, hpMk1]; exact ⟨rfl, rfl, rfl⟩,
-     ⟨heSp2.trans heSp1, heC2.trans heC1, fun idx _ => by unfold WmArea.envAt; dsimp only [WmArea.setLvlSp, WmArea.setArgSp]; rw [heS2, heS1]⟩⟩
-  cases fireOk with
-  | false => exact hFail _ hpb1F
-  | true =>
-  have hFireT : true = true := rfl
-  change Prod2Post (InferProjFinishPost envAt w2 structCid fieldIdx Sub Te)
-    (if (!true) = true then _ else _)
-  rw [ite_eq_right (show ¬ ((!true) = true) by decide)]
-  have hRawBodyD : ExprDenotes ar1 rawBody BodyRaw0 := hBodyDen0 ar1 hext1.env_eq_get hi1
-  let wm3 := wm2.setLvlSp lvlBase
-  have hwm3WF : wm3.WellFormed :=
-    WmArea.setLvlSp_wf hwm2 (by rw [hlC2]; exact hwm1.2.2.2.2.2.2.2.2.1)
-  let w2a : ConIxWorker := { w2 with arena := ar1, wm := wm3 }
-  have hw2a : WorkerInv envAt w2a := hw2.withArenaWm hext1 hi1 hwm3WF
-  have hsHeadD1 : ExprDenotes w2a.arena sHead (.const (w2.arena.env.keyOfCid structCid) us) :=
-    hfnEq ▸ hsHeadD.mono hext1
-  have hInstB := wmInstLevelsCached_sound (envAt := envAt) (instFuel := fBody)
-    hw2a.toWmState_inv hsHeadD1 (hlenUs.trans hnlEq) hRawBodyD hBodyNL0
-  have hInstBEnv : WmEnvKept w2a.toWmState.wm (wmInstLevelsCached w2a.toWmState sHead rawBody numLvls.toNat fBody).1.wm := by
-    let P : WmState × ExprId → Prop := fun p => WmEnvKept w2a.toWmState.wm p.1.wm
-    change P (wmInstLevelsCached w2a.toWmState sHead rawBody numLvls.toNat fBody)
-    unfold wmInstLevelsCached
-    by_cases hn : (Nat.beq numLvls.toNat 0 || !w2a.toWmState.arena.exprHasLP rawBody) = true
-    · rw [ite_eq_left hn]; exact .refl _
-    · rw [ite_eq_right hn]
-      change P (if (w2a.toWmState.instC.getSessionRaw (packPair30 sHead rawBody) w2a.toWmState.curEpoch != notFound32) = true then _ else _)
-      by_cases hhit : (w2a.toWmState.instC.getSessionRaw (packPair30 sHead rawBody) w2a.toWmState.curEpoch != notFound32) = true
-      · rw [ite_eq_left hhit]; exact .refl _
-      · rw [ite_eq_right hhit]
-        have hp := pushConstLvlsLoop_spec w2a.toWmState.arena sHead numLvls.toNat numLvls.toNat 0 w2a.toWmState.wm (Nat.zero_add _) hw2a.wmWF
-        rcases hrp : pushConstLvlsLoop w2a.toWmState.arena sHead numLvls.toNat numLvls.toNat 0 w2a.toWmState.wm with ⟨wmP, okP⟩
-        rw [hrp] at hp; dsimp only at hp
-        have heP : WmEnvKept w2a.toWmState.wm wmP := ⟨hp.2.2.2.2.2.1, hp.2.2.2.2.2.2.1, fun idx _ => by unfold WmArea.envAt; rw [hp.2.2.2.2.1]⟩
-        cases okP with
-        | false => exact heP
-        | true =>
-          dsimp only
-          rw [ite_eq_right (show ¬ ((!true) = true) by decide)]
-          rcases hri : exprInstLevels wmP w2a.toWmState.wm.lvlSp (UInt32.ofNat numLvls.toNat) w2a.toWmState.curEpoch fBody w2a.toWmState.arena rawBody with ⟨a1, res⟩
-          dsimp only
-          by_cases hs : isSentinel32 res = true
-          · rw [ite_eq_left hs]; exact heP
-          · rw [ite_eq_right hs]; exact heP
-  rcases hrIBW : w2a.runWmInstLevelsCached sHead rawBody numLvls.toNat fBody with ⟨w2b', instBody⟩
-  obtain ⟨st2b, hrIB, rfl⟩ := runWmInstLevelsCached_inv hrIBW
-  rw [hrIB] at hInstB hInstBEnv; dsimp only at hInstB hInstBEnv
-  obtain ⟨hext2, hst2b, hep2, htl2, htc2, hmr2, haS2b, haSp2b, haC2b,
-          hpSt2b, hpFd2b, hpMk2b, hpSp2b, hpC2b, _, _, hInstBOk⟩ := hInstB
-  let w2b := w2a.ofWmState st2b
-  have hw2b : WorkerInv envAt w2b := hw2a.ofWmState_inv hext2 hst2b hep2 htl2 htc2
-  change w2b.wm.argStack = wm2.argStack at haS2b
-  change w2b.wm.argCap = wm2.argCap at haC2b
-  change w2b.wm.projStruct = wm2.projStruct at hpSt2b
-  change w2b.wm.projField = wm2.projField at hpFd2b
-  change w2b.wm.projArgMark = wm2.projArgMark at hpMk2b
-  have hwm2bR : (w2b.wm.setArgSp argBase).WellFormed :=
-    WmArea.setArgSp_wf hw2b.wmWF (by change argBase.toNat ≤ w2b.wm.argCap.toNat; rw [haC2b, haC2, haC1]; exact hw2.wmWF.1)
-  have hpb2B : WorkerPostBase envAt w2 { w2b with wm := w2b.wm.setArgSp argBase } :=
-    ⟨hext1.trans hext2, hw2b.withWm hwm2bR, FVarSameActive.refl _,
-     rfl, rfl, rfl, by change w2.maxReadLim.toNat ≤ st2b.maxReadLim.toNat; rw [hmr2]; exact Nat.le_refl _,
-     rfl, haC2b.trans (haC2.trans haC1),
-     fun idx hidx => by unfold WmArea.argAt; dsimp only [WmArea.setArgSp]; rw [haS2b, haS2]; exact haK1 idx hidx,
-     hpSp2b.trans (hpSp2.trans hpSp1), hpC2b.trans (hpC2.trans hpC1),
-     fun idx _ => by dsimp only [WmArea.setArgSp]; rw [hpSt2b, hpFd2b, hpMk2b, hpSt2, hpFd2, hpMk2, hpSt1, hpFd1, hpMk1]; exact ⟨rfl, rfl, rfl⟩,
-     ⟨hInstBEnv.1.trans (heSp2.trans heSp1), hInstBEnv.2.1.trans (heC2.trans heC1),
-      fun idx hidx => by
-        have h1 : st2b.wm.envAt idx = wm3.envAt idx := hInstBEnv.2.2 idx (by change idx.toNat < wm2.envSp.toNat; rw [heSp2, heSp1]; exact hidx)
-        have h2 : wm3.envAt idx = w2.wm.envAt idx := by unfold WmArea.envAt; dsimp only [wm3, WmArea.setLvlSp]; rw [heS2, heS1]
-        exact h1.trans h2⟩⟩
-  change Prod2Post (InferProjFinishPost envAt w2 structCid fieldIdx Sub Te)
-    (if isSentinel32 instBody = true then _ else _)
-  refine ite_elim_fs (P := Prod2Post (InferProjFinishPost envAt w2 structCid fieldIdx Sub Te)) (fun _ => hFail _ hpb2B) (fun hnsIB => ?_)
-  extract_lets envBase
-  obtain ⟨InstBody, hInstBodyD, hInstBodyLE⟩ := hInstBOk hnsIB
-  -- Push `numParams` params + `sub` onto `w2b.wm.envExprs`
+      change LvlDenotes ar0 (wm2.lvlAt (wm1.lvlSp + UInt32.ofNat j)) us[j]; rw [hlAt2 j hj', Nat.zero_add]; exact husD j hj⟩
   have hargsLen : Te.getAppArgs.length = numParams.toNat := by
     rw [hargsD.2.2.1, ← u32_sub_toNat_fs hle1, harEq]
-  have hpp := pushProjParamsLoop_spec w2b.arena wm1 w2.wm.argSp (bvarBound_getAppArgs_zero hTeBv0)
-    numParams.toNat 0 w2b.wm [] (by omega) hw2b.wmWF (haS2b.trans haS2) (haSp2b.trans haSp2) (haC2b.trans haC2)
-    (hargsD.mono (hext1.trans hext2))
-    ⟨rfl, by simp, fun _ hk => by simp at hk⟩ (Nat.zero_le _) rfl
-  rw [hargsLen] at hpp
-  rcases hrpp : pushProjParamsLoop numParams.toNat numParams.toNat 0 w2b.wm with ⟨wm4, okP⟩
-  rw [hrpp] at hpp; dsimp only at hpp
-  rw [prod_casesOn_mk_fs]
-  obtain ⟨hwm4, haS4, haSp4, haC4, heC4, hpSt4, hpFd4, hpMk4, hpSp4, hpC4, _, _, _, heLe4, heK4, hokP⟩ := hpp
-  have hsubZero : w2b.wm.envSp - UInt32.ofNat 0 = w2b.wm.envSp := by simp
-  rw [hsubZero] at heLe4 heK4 hokP
-  have henvBaseEq : envBase = w2b.wm.envSp := rfl
-  have heSp2bEq : w2b.wm.envSp = wm2.envSp := hInstBEnv.1
-  have heC2bEq : w2b.wm.envCap = wm2.envCap := hInstBEnv.2.1
-  have heAt2bEq : ∀ idx : UInt32, idx.toNat < w2.wm.envSp.toNat → w2b.wm.envAt idx = w2.wm.envAt idx := by
-    intro idx hidx
-    have h1 : st2b.wm.envAt idx = wm3.envAt idx := hInstBEnv.2.2 idx (by change idx.toNat < wm2.envSp.toNat; rw [heSp2, heSp1]; exact hidx)
-    have h2 : wm3.envAt idx = w2.wm.envAt idx := by unfold WmArea.envAt; dsimp only [wm3, WmArea.setLvlSp]; rw [heS2, heS1]
-    exact h1.trans h2
-  cases okP with
-  | false =>
-    rw [ite_false_fs]; dsimp only [Prod.fst, Prod.snd]; rw [Bool.not_false, ite_true_fs]
-    have hwm4R : ((wm4.setEnvSp envBase).setArgSp argBase).WellFormed :=
-      WmArea.setArgSp_wf (WmArea.setEnvSp_wf hwm4 (by rw [heC4, heC2bEq, heC2, heC1]; change w2b.wm.envSp.toNat ≤ w2.wm.envCap.toNat; rw [heSp2bEq, heSp2, heSp1]; exact hw2.wmWF.2.2.1))
-        (by dsimp only [WmArea.setEnvSp]; rw [haC4, haC2b, haC2, haC1]; exact hw2.wmWF.1)
-    exact hFail _ ⟨hext1.trans hext2, hw2b.withWm hwm4R, FVarSameActive.refl _,
-      rfl, rfl, rfl, by change w2.maxReadLim.toNat ≤ st2b.maxReadLim.toNat; rw [hmr2]; exact Nat.le_refl _,
-      rfl, haC4.trans (haC2b.trans (haC2.trans haC1)),
-      fun idx hidx => by unfold WmArea.argAt; dsimp only [WmArea.setEnvSp, WmArea.setArgSp]; rw [haS4, haS2b, haS2]; exact haK1 idx hidx,
-      hpSp4.trans (hpSp2b.trans (hpSp2.trans hpSp1)), hpC4.trans (hpC2b.trans (hpC2.trans hpC1)),
-      fun idx _ => by dsimp only [WmArea.setEnvSp, WmArea.setArgSp]; rw [hpSt4, hpFd4, hpMk4, hpSt2b, hpFd2b, hpMk2b, hpSt2, hpFd2, hpMk2, hpSt1, hpFd1, hpMk1]; exact ⟨rfl, rfl, rfl⟩,
-      ⟨heSp2bEq.trans (heSp2.trans heSp1), heC4.trans (heC2bEq.trans (heC2.trans heC1)),
-       fun idx hidx => (heK4 idx (by rw [heSp2bEq, heSp2, heSp1]; exact hidx)).trans (heAt2bEq idx hidx)⟩⟩
+  exact inferProjGuardAndInst_sound (w2 := w2) (wm1 := wm1) (wm2 := wm2)
+    hw2 hwm1 hwm2 hSub hTeBv0 hSubBv0 hActSub hActTe hvis hlimRec htiEq htblNe0 htblLt hfLt hfInst
+    (hfnEq ▸ hsHeadD) hfnEq rfl rfl hargsLen (hlenUs.trans hnlEq) hargsD husSlice
+    haS2 haSp2 haC2 haC1 haK1 heS1 heSp1 heC1 heS2 heSp2 heC2
+    hpSt1 hpFd1 hpMk1 hpSp1 hpC1 hpSt2 hpFd2 hpMk2 hpSp2 hpC2 hlC2
+
+/-! ## Helpers for `DefEq.structEta` & `DefEq.structUnit` (`pushEtaProjsLoop_sound`, `instIndType_sound_fs`) -/
+
+theorem pushEtaProjsLoop_sound (structCid : ConstId) (b : ExprId) (epoch : UInt32) {B : Expr .anon} :
+    ∀ (rem : Nat) (a : ConIxArena) (wm : WmArea),
+      rem < 2 ^ 32 → ArenaInv a → wm.WellFormed → ExprDenotes a b B →
+      let (a1, wm1, ok) := pushEtaProjsLoop structCid b epoch rem a wm
+      ArenaExt a a1 ∧ ArenaInv a1 ∧ wm1.WellFormed ∧
+      wm1.argCap = wm.argCap ∧
+      wm1.envExprs = wm.envExprs ∧ wm1.envSp = wm.envSp ∧ wm1.envCap = wm.envCap ∧
+      wm1.projStruct = wm.projStruct ∧ wm1.projField = wm.projField ∧ wm1.projArgMark = wm.projArgMark ∧
+      wm1.projSp = wm.projSp ∧ wm1.projCap = wm.projCap ∧
+      wm1.lvlBuf = wm.lvlBuf ∧ wm1.lvlSp = wm.lvlSp ∧ wm1.lvlCap = wm.lvlCap ∧
+      wm.argSp.toNat ≤ wm1.argSp.toNat ∧
+      (∀ i : UInt32, i.toNat < wm.argSp.toNat → wm1.argAt i = wm.argAt i) ∧
+      (ok = true →
+        wm1.argSp.toNat = wm.argSp.toNat + rem ∧
+        ∀ (j : Nat), j < rem →
+          (wm.argSp + UInt32.ofNat (rem - 1 - j)).toNat < wm1.argSp.toNat ∧
+          ExprDenotes a1 (wm1.argAt (wm.argSp + UInt32.ofNat (rem - 1 - j)))
+            (.proj (a.env.keyOfCid structCid) j B))
+  | 0, a, wm, _, hi, hwm, _ =>
+    ⟨ArenaExt.refl a, hi, hwm, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl,
+     Nat.le_refl _, fun _ _ => rfl, fun _ => ⟨by omega, fun _ hj => absurd hj (Nat.not_lt_zero _)⟩⟩
+  | rem + 1, a, wm, hrem, hi, hwm, hB => by
+    unfold pushEtaProjsLoop
+    have hmp := mkProj_spec a structCid (UInt32.ofNat rem) b epoch hi hB
+    rcases hrP : a.mkProj structCid (UInt32.ofNat rem) b epoch with ⟨a1, pj⟩
+    rw [hrP] at hmp; dsimp only at hmp ⊢
+    obtain ⟨hext1, hi1, hPjOk⟩ := hmp
+    cases hns : isSentinel32 pj with
+    | true =>
+      rw [ite_true_fs]
+      exact ⟨hext1, hi1, hwm, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl,
+             Nat.le_refl _, fun _ _ => rfl, fun h => Bool.noConfusion h⟩
+    | false =>
+      rw [ite_false_fs]
+      have hPjD := hPjOk hns
+      rw [u32_ofNat_toNat_fs (by omega)] at hPjD
+      have hpa := WmArea.pushArg_spec hwm pj
+      rcases hrA : wm.pushArg pj with ⟨wm1, okP⟩
+      rw [hrA] at hpa; dsimp only at hpa ⊢
+      obtain ⟨hwm1, haC1, heE1, heS1, heC1, hpSt1, hpFd1, hpMk1, hpSp1, hpC1, hlB1, hlS1, hlC1, hpaF, hpaT⟩ := hpa
+      cases okP with
+      | false =>
+        rw [ite_eq_left (show (!false) = true by decide)]
+        have hwmEq := hpaF rfl
+        rw [hwmEq]
+        exact ⟨hext1, hi1, hwm, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl,
+               Nat.le_refl _, fun _ _ => rfl, fun h => Bool.noConfusion h⟩
+      | true =>
+        rw [ite_eq_right (show ¬ ((!true) = true) by decide)]
+        obtain ⟨hsp1, htop1, hkept1⟩ := hpaT rfl
+        have hrec := pushEtaProjsLoop_sound structCid b epoch rem a1 wm1 (by omega) hi1 hwm1 (hB.mono hext1)
+        rcases hrR : pushEtaProjsLoop structCid b epoch rem a1 wm1 with ⟨a2, wm2, ok2⟩
+        rw [hrR] at hrec; dsimp only at hrec ⊢
+        obtain ⟨hext2, hi2, hwm2, haC2, heE2, heS2, heC2, hpSt2, hpFd2, hpMk2, hpSp2, hpC2, hlB2, hlS2, hlC2,
+                hle2, hkept2, hok2⟩ := hrec
+        refine ⟨hext1.trans hext2, hi2, hwm2, haC2.trans haC1,
+                heE2.trans heE1, heS2.trans heS1, heC2.trans heC1,
+                hpSt2.trans hpSt1, hpFd2.trans hpFd1, hpMk2.trans hpMk1, hpSp2.trans hpSp1, hpC2.trans hpC1,
+                hlB2.trans hlB1, hlS2.trans hlS1, hlC2.trans hlC1,
+                by omega,
+                fun i hiLt => (hkept2 i (by omega)).trans (hkept1 i hiLt),
+                fun hok => ?_⟩
+        obtain ⟨hsp2, hj2⟩ := hok2 hok
+        refine ⟨by omega, fun j hj => ?_⟩
+        have hSpBound : wm.argSp.toNat + (rem + 1) < 2 ^ 32 := by
+          have := wm2.argSp.toNat_lt; omega
+        by_cases hjEq : j = rem
+        · rw [hjEq]
+          have hsub0 : rem + 1 - 1 - rem = 0 := by omega
+          have h0 : (UInt32.ofNat 0).toNat = 0 := rfl
+          rw [hsub0, show wm.argSp + UInt32.ofNat 0 = wm.argSp from u32_eq_of_toNat_eq_fs (by
+            rw [u32_add_toNat_fs (by omega)]; omega)]
+          refine ⟨by omega, ?_⟩
+          rw [hkept2 wm.argSp (by omega), htop1]
+          exact hPjD.mono hext2
+        · have hjLt : j < rem := by omega
+          obtain ⟨hltJ, hdJ⟩ := hj2 j hjLt
+          have hidxEq : wm1.argSp + UInt32.ofNat (rem - 1 - j) = wm.argSp + UInt32.ofNat (rem + 1 - 1 - j) :=
+            u32_eq_of_toNat_eq_fs (by
+              rw [u32_add_toNat_fs (by rw [u32_ofNat_toNat_fs (by omega)]; omega),
+                  u32_add_toNat_fs (by rw [u32_ofNat_toNat_fs (by omega)]; omega),
+                  u32_ofNat_toNat_fs (by omega), u32_ofNat_toNat_fs (by omega)]; omega)
+          rw [← hidxEq]
+          rw [hext1.env_eq_get] at hdJ
+          exact ⟨hltJ, hdJ⟩
+
+theorem instIndType_sound_fs {envAt : UInt32 → Env .anon}
+    {w : ConIxWorker} {hT rawIndTy : ExprId} {nLvls : Nat}
+    {T : Key .anon} {us' : List Level} {IndTyRaw : Expr .anon}
+    (hw : WorkerInv envAt w)
+    (hhT : ExprDenotes w.arena hT (.const T us'))
+    (hUsLen : us'.length = nLvls)
+    (hRawD : ExprDenotes w.arena rawIndTy IndTyRaw)
+    (hRawNL : NoLetE IndTyRaw) :
+    let res :=
+      if (Nat.beq nLvls 0 || !w.arena.exprHasLP rawIndTy) = true then (w, rawIndTy)
+      else
+        let ⟨wI, tyI⟩ := w.runWmInstLevelsCached hT rawIndTy nLvls 1024
+        (wI, tyI)
+    WorkerPostBase envAt w res.1 ∧
+    (isSentinel32 res.2 = false →
+      ∃ InstTy : Expr .anon,
+        ExprDenotes res.1.arena res.2 InstTy ∧
+        NoLetE InstTy ∧
+        LevelEquivExpr (IndTyRaw.instantiateLevelParams (List.range nLvls) us') InstTy) := by
+  dsimp only
+  cases hfast : (Nat.beq nLvls 0 || !w.arena.exprHasLP rawIndTy) with
   | true =>
     rw [ite_true_fs]
-    obtain ⟨heSp4, hSlice4⟩ := hokP rfl
-    have hps := WmArea.pushEnv_spec hwm4 sub
-    rcases hrps5 : wm4.pushEnv sub with ⟨wm5, okS⟩
-    rw [hrps5] at hps; dsimp only at hps
-    dsimp only [Prod.fst, Prod.snd]
-    obtain ⟨hwm5, haS5, haSp5, haC5, heC5, hpSt5, hpFd5, hpMk5, hpSp5, hpC5, _, _, _, hf5, ht5⟩ := hps
-    cases okS with
-    | false =>
-      rw [Bool.not_false, ite_true_fs]
-      have hwmEq : wm5 = wm4 := hf5 rfl
-      subst hwmEq
-      have hwm4R : ((wm5.setEnvSp envBase).setArgSp argBase).WellFormed :=
-        WmArea.setArgSp_wf (WmArea.setEnvSp_wf hwm4 (by rw [heC4, heC2bEq, heC2, heC1]; change w2b.wm.envSp.toNat ≤ w2.wm.envCap.toNat; rw [heSp2bEq, heSp2, heSp1]; exact hw2.wmWF.2.2.1))
-          (by dsimp only [WmArea.setEnvSp]; rw [haC4, haC2b, haC2, haC1]; exact hw2.wmWF.1)
-      exact hFail _ ⟨hext1.trans hext2, hw2b.withWm hwm4R, FVarSameActive.refl _,
-        rfl, rfl, rfl, by change w2.maxReadLim.toNat ≤ st2b.maxReadLim.toNat; rw [hmr2]; exact Nat.le_refl _,
-        rfl, haC4.trans (haC2b.trans (haC2.trans haC1)),
-        fun idx hidx => by unfold WmArea.argAt; dsimp only [WmArea.setEnvSp, WmArea.setArgSp]; rw [haS4, haS2b, haS2]; exact haK1 idx hidx,
-        hpSp4.trans (hpSp2b.trans (hpSp2.trans hpSp1)), hpC4.trans (hpC2b.trans (hpC2.trans hpC1)),
-        fun idx _ => by dsimp only [WmArea.setEnvSp, WmArea.setArgSp]; rw [hpSt4, hpFd4, hpMk4, hpSt2b, hpFd2b, hpMk2b, hpSt2, hpFd2, hpMk2, hpSt1, hpFd1, hpMk1]; exact ⟨rfl, rfl, rfl⟩,
-        ⟨heSp2bEq.trans (heSp2.trans heSp1), heC4.trans (heC2bEq.trans (heC2.trans heC1)),
-         fun idx hidx => (heK4 idx (by rw [heSp2bEq, heSp2, heSp1]; exact hidx)).trans (heAt2bEq idx hidx)⟩⟩
-    | true =>
-      rw [Bool.not_true, ite_false_fs]
-      obtain ⟨heSp5, htop5, hkeep5⟩ := ht5 rfl
-      have hnpAdd : envLen.toNat = numParams.toNat + 1 :=
-        u32_add_toNat_fs (by have := wm5.envSp.toNat_lt; show numParams.toNat + 1 < 2 ^ 32; omega)
-      have heK5 : ∀ idx : UInt32, idx.toNat < w2b.wm.envSp.toNat → wm5.envAt idx = w2b.wm.envAt idx :=
-        fun idx hidx => (hkeep5 idx (by omega)).trans (heK4 idx hidx)
-      have hSlice5 : WmEnvSliceDenotes w2b.arena wm5 envBase envLen (Sub :: Te.getAppArgs.reverse) := by
-        rw [henvBaseEq]
-        refine ⟨by rw [List.length_cons, List.length_reverse, hargsLen, hnpAdd], by have := wm5.envSp.toNat_lt; omega, fun k hk => ?_⟩
-        rw [List.length_cons] at hk
-        have hlt32 := wm5.envSp.toNat_lt
-        have hnp32 : numParams.toNat < 2 ^ 32 := numParams.toNat_lt
-        cases k with
-        | zero =>
-          simp only [List.getElem_cons_zero]
-          have hidxEq : w2b.wm.envSp + envLen - (1 : UInt32) - UInt32.ofNat 0 = wm4.envSp := by
-            apply u32_eq_of_toNat_eq_fs
-            rw [u32_env_slice_idx_top _ _ (by rw [hnpAdd]; omega) (by rw [hnpAdd]; omega), hnpAdd]
-            omega
-          rw [hidxEq, htop5]
-          exact ⟨hSub.mono (hext1.trans hext2), hSubBv0⟩
-        | succ k' =>
-          simp only [List.getElem_cons_succ]
-          have hk' : k' < Te.getAppArgs.reverse.length := by omega
-          have hlenR : Te.getAppArgs.reverse.length = numParams.toNat := by rw [List.length_reverse, hargsLen]
-          have hidxEq : w2b.wm.envSp + envLen - (1 : UInt32) - UInt32.ofNat (k' + 1) =
-              w2b.wm.envSp + UInt32.ofNat numParams.toNat - (1 : UInt32) - UInt32.ofNat k' := by
-            apply u32_eq_of_toNat_eq_fs
-            rw [u32_env_slice_idx_step _ _ (k' + 1) (by rw [hnpAdd]; omega) (by rw [hnpAdd]; omega),
-                u32_env_slice_idx_step _ _ k' (by rw [u32_ofNat_toNat_fs hnp32]; omega) (by rw [u32_ofNat_toNat_fs hnp32]; omega),
-                hnpAdd, u32_ofNat_toNat_fs hnp32]
-            omega
-          rw [hidxEq, hkeep5]
-          · exact hSlice4.2.2 k' hk'
-          · rw [u32_env_slice_idx_step _ _ k' (by rw [u32_ofNat_toNat_fs hnp32]; omega) (by rw [u32_ofNat_toNat_fs hnp32]; omega),
-                u32_ofNat_toNat_fs hnp32]
-            omega
-      have hwm5R : ((wm5.setEnvSp envBase).setArgSp argBase).WellFormed :=
-        WmArea.setArgSp_wf (WmArea.setEnvSp_wf hwm5 (by rw [heC5, heC4, heC2bEq, heC2, heC1]; change w2b.wm.envSp.toNat ≤ w2.wm.envCap.toNat; rw [heSp2bEq, heSp2, heSp1]; exact hw2.wmWF.2.2.1))
-          (by dsimp only [WmArea.setEnvSp]; rw [haC5, haC4, haC2b, haC2, haC1]; exact hw2.wmWF.1)
-      have hEnvKept5 : WmEnvKept w2.wm ((wm5.setEnvSp envBase).setArgSp argBase) :=
-        ⟨heSp2bEq.trans (heSp2.trans heSp1),
-         heC5.trans (heC4.trans (heC2bEq.trans (heC2.trans heC1))),
-         fun idx hidx => by
-           have h1 : ((wm5.setEnvSp envBase).setArgSp argBase).envAt idx = wm5.envAt idx := rfl
-           exact h1.trans ((heK5 idx (by rw [heSp2bEq, heSp2, heSp1]; exact hidx)).trans (heAt2bEq idx hidx))⟩
-      have hpb5R : ∀ a' : ConIxArena, ArenaExt w2b.arena a' → ArenaInv a' →
-          WorkerPostBase envAt w2 { w2b with arena := a', wm := (wm5.setEnvSp envBase).setArgSp argBase } :=
-        fun a' hextA hiA =>
-          ⟨(hext1.trans hext2).trans hextA, hw2b.withArenaWm hextA hiA hwm5R, FVarSameActive.refl _,
-           rfl, rfl, rfl, by change w2.maxReadLim.toNat ≤ st2b.maxReadLim.toNat; rw [hmr2]; exact Nat.le_refl _,
-           rfl, haC5.trans (haC4.trans (haC2b.trans (haC2.trans haC1))),
-           fun idx hidx => by unfold WmArea.argAt; dsimp only [WmArea.setEnvSp, WmArea.setArgSp]; rw [haS5, haS4, haS2b, haS2]; exact haK1 idx hidx,
-           hpSp5.trans (hpSp4.trans (hpSp2b.trans (hpSp2.trans hpSp1))),
-           hpC5.trans (hpC4.trans (hpC2b.trans (hpC2.trans hpC1))),
-           fun idx _ => by dsimp only [WmArea.setEnvSp, WmArea.setArgSp]; rw [hpSt5, hpFd5, hpMk5, hpSt4, hpFd4, hpMk4, hpSt2b, hpFd2b, hpMk2b, hpSt2, hpFd2, hpMk2, hpSt1, hpFd1, hpMk1]; exact ⟨rfl, rfl, rfl⟩,
-           hEnvKept5⟩
-      have hInstE := wmInstEnv_sound wm5 envBase envLen w2b.curEpoch fInst w2b.arena (0 : UInt32) instBody
-        hw2b.arenaInv hSlice5 hInstBodyD (by simpa using hfInst)
-      rcases hrIE : wmInstEnv wm5 envBase envLen w2b.curEpoch fInst w2b.arena (0 : UInt32) instBody with ⟨ar3, resTy⟩
-      rw [hrIE] at hInstE; dsimp only at hInstE
-      obtain ⟨hext3, hi3, hResOk⟩ := hInstE
-      refine ⟨hpb5R ar3 hext3 hi3, fun hnsR => ?_⟩
-      have hResD := hResOk hnsR
-      let vs := Sub :: Te.getAppArgs.reverse
-      have hvsBv0 : ∀ v ∈ vs, v.bvarBound = 0 := by
-        intro v hv
-        rcases List.mem_cons.mp hv with rfl | hmem
-        · exact hSubBv0
-        · exact bvarBound_getAppArgs_zero hTeBv0 v (List.mem_reverse.mp hmem)
-      have hvsOrd : ∀ v ∈ vs, FVarsOrdered (ActiveSet w2.fvars) v := by
-        intro v hv
-        rcases List.mem_cons.mp hv with rfl | hmem
-        · exact hActSub
-        · exact fVarsOrdered_getAppArgs hActTe v (List.mem_reverse.mp hmem)
-      have hBodyClosed : (BodyRaw0.instantiateLevelParams (List.range us.length) us).hasFvar = false := by
-        rw [hBodyInst0 us (by rw [hlenUs, hnlEq, ← hlp0])]
-        have hcl0 := (hw2.envSim.storeClosed w2.taskLimit).proj hfindP0
-        have aux : ∀ (lps : List LevelParam) (ls : List Level) (e : Expr .anon),
-            e.hasFvar = false → (e.instantiateLevelParams lps ls).hasFvar = false := by
-          intro lps ls e; induction e with
-          | bvar _ | sort _ | const _ _ | lit _ => intro _; rfl
-          | fvar _ _ => intro h; exact Bool.noConfusion h
-          | app _ _ ih1 ih2 | lam _ _ _ ih1 ih2 | forallE _ _ _ ih1 ih2 =>
-            intro h; simp only [Expr.hasFvar, Bool.or_eq_false_iff] at h
-            simp [Expr.instantiateLevelParams, Expr.hasFvar, ih1 h.1, ih2 h.2]
-          | letE _ _ _ _ ih1 ih2 ih3 =>
-            intro h; simp only [Expr.hasFvar, Bool.or_eq_false_iff] at h
-            simp [Expr.instantiateLevelParams, Expr.hasFvar, ih1 h.1.1, ih2 h.1.2, ih3 h.2]
-          | proj _ _ _ ih => intro h; exact ih h
-        exact aux _ _ _ hcl0
-      have hInstBodyNoFV : FVarsOrdered (fun _ => False) InstBody :=
-        (fVarsOrdered_levelEquiv hInstBodyLE).mp (fVarsOrdered_of_not_hasFvar _ hBodyClosed)
-      have hInstBodyNL : NoLetE InstBody := by
-        have haux : ∀ {x y : Expr .anon}, LevelEquivExpr x y → NoLetE y := by
-          intro x y hle; induction hle with
-          | bvar | sort _ | const _ | lit => trivial
-          | fvar _ ih | proj _ ih => exact ih
-          | app _ _ ih1 ih2 | lam _ _ ih1 ih2 | forallE _ _ ih1 ih2 => exact ⟨ih1, ih2⟩
-        exact haux hInstBodyLE
-      have hResOrd : ActiveExpr w2.fvars (InstBody.instantiateList vs 0) :=
-        fVarsOrdered_instantiateList hvsOrd 0 (fVarsOrdered_mono (fun _ h => False.elim h) hInstBodyNoFV)
-      have hResInApp : FVarsOrdered (OccFVarExpr (.app Te Sub)) (InstBody.instantiateList vs 0) := by
-        refine fVarsOrdered_instantiateList ?_ 0 (fVarsOrdered_mono (fun _ h => False.elim h) hInstBodyNoFV)
-        intro v hv
-        have hSelf : FVarsSelfOrdered v := (fVarsOrdered_iff_in_and_self.mp (hvsOrd v hv)).2
-        refine fVarsOrdered_iff_in_and_self.mpr ⟨fun u hu => ?_, hSelf⟩
-        rcases List.mem_cons.mp hv with rfl | hmem
-        · exact Or.inr hu
-        · left
-          have aux : ∀ (x : Expr .anon), ∀ a ∈ x.getAppArgs, OccFVarExpr a u → OccFVarExpr x u := by
-            intro x; induction x with
-            | app f a ih _ =>
-              intro b hb hu'
-              simp only [Expr.getAppArgs, List.mem_append, List.mem_singleton] at hb
-              rcases hb with h1 | rfl
-              · exact Or.inl (ih b h1 hu')
-              · exact Or.inr hu'
-            | bvar _ | fvar _ _ | sort _ | const _ _ | lam _ _ _ | forallE _ _ _ | letE _ _ _ _ | lit _ | proj _ _ _ =>
-              intro b hb _; simp [Expr.getAppArgs] at hb
-          exact aux Te v (List.mem_reverse.mp hmem) hu
-      have ⟨hResSub, hResSelf⟩ := fVarsSub_of_fVarsOrdered_in hResInApp
-      refine ⟨InstBody.instantiateList vs 0, hResD, hResSub, hResSelf, hResOrd, fun lim hlim => ?_⟩
-      have hvisLim := isVisibleAt_of_declLimit_succ_le hvis (Nat.le_trans hlimRec (by change st2b.maxReadLim.toNat ≤ lim.toNat at hlim; rw [hmr2] at hlim; exact hlim))
-      have hptL := hw2.envSim.projTable hvisLim htblNe0 htblLt (htiEq ▸ hfLt)
-      rw [← htiEq] at hptL
-      obtain ⟨entry, BodyRaw, hfindP, _, hnp, _, _, hlp, hguard, _, hBodyDen, hBodyInst⟩ := hptL
-      obtain ⟨gL, hgLD, hgSpec⟩ := hguard w2.arena rfl hw2.arenaInv
-      obtain rfl := hgLD.det hgLD0
-      obtain rfl := (hBodyDen w2.arena rfl hw2.arenaInv).det (hBodyDen0 w2.arena rfl hw2.arenaInv)
-      have hZetaArgs : (zeta Te).getAppArgs = Te.getAppArgs.map zeta := by
-        have aux : ∀ {x : Expr .anon} {k : Key .anon} {ls : List Level}, x.getAppFn = .const k ls →
-            (zeta x).getAppArgs = x.getAppArgs.map zeta := by
-          intro x; induction x with
-          | app f a ih _ => intro k ls hf; simp [zeta, Expr.getAppArgs, ih hf]
-          | const _ _ => intro _ _ _; rfl
-          | bvar _ | fvar _ _ | sort _ | lam _ _ _ | forallE _ _ _ | letE _ _ _ _ | lit _ | proj _ _ _ =>
-            intro _ _ h; exact nomatch h
-        exact aux hfnEq
-      have hRcFn : (renCanon w2.fvars Te).getAppFn = .const (w2.arena.env.keyOfCid structCid) us := by
-        unfold renCanon; rw [renFVarExpr_eq_renFV]; exact Expr.getAppFn_renFV_const (zeta_getAppFn_const Te hfnEq).1
-      have hRcArgs : (renCanon w2.fvars Te).getAppArgs = Te.getAppArgs.map (renCanon w2.fvars) := by
-        unfold renCanon; rw [renFVarExpr_eq_renFV, Expr.getAppArgs_renFV, hZetaArgs, List.map_map]
-        apply List.map_congr_left; intro x _; exact (renFVarExpr_eq_renFV (canonDepth w2.fvars) (zeta x)).symm
-      have hFireSem : FireSem entry us := by
-        intro hss0 φ
-        obtain ⟨haz, hgEq⟩ := hgSpec hss0
-        rw [← hgEq us (hlenUs.trans hnlEq) φ]
-        exact hFireOk hFireT haz φ
-      dsimp only [Prod.fst, ConIxWorker.ofWmState, w2a]
-      refine ⟨us, entry, hRcFn, hfindP, by rw [hRcArgs, List.length_map, hargsLen, hnp],
-              by rw [hlenUs, hnlEq, hlp], hFireSem, ?_⟩
-      unfold ProjEntry.typeAt
-      rw [hRcArgs, ← hBodyInst us (by rw [hlenUs, hnlEq, ← hlp]),
-          renCanon_instantiateList_closed w2.fvars hvsBv0 InstBody 0]
-      have hInstBodyRC : renCanon w2.fvars InstBody = InstBody := by
-        unfold renCanon; rw [zeta_of_noLetE hInstBodyNL, renFVarExpr_eq_renFV]
-        conv => rhs; rw [← Expr.renFV_of_id (ρ := id) (fun _ => rfl) InstBody]
-        exact renFV_congr_occ (fun v hv => False.elim (fVarsOrdered_to_fVarsIn hInstBodyNoFV v hv))
-      rw [hInstBodyRC]
-      have hListEq : vs.map (renCanon w2.fvars) = renCanon w2.fvars Sub :: (Te.getAppArgs.map (renCanon w2.fvars)).reverse := by
-        simp only [vs, List.map_cons, List.map_reverse]
-      rw [hListEq]
-      have hReflList : LevelEquivExpr.LevelEquivExprList
-          (renCanon w2.fvars Sub :: (Te.getAppArgs.map (renCanon w2.fvars)).reverse)
-          (renCanon w2.fvars Sub :: (Te.getAppArgs.map (renCanon w2.fvars)).reverse) := by
-        refine .cons (noLetE_levelEquiv_refl (renCanon_noLetE _ _)) ?_
-        have aux : ∀ xs : List (Expr .anon), (∀ x ∈ xs, NoLetE x) → LevelEquivExpr.LevelEquivExprList xs xs := by
-          intro xs; induction xs with
-          | nil => intro _; exact .nil
-          | cons x xs ih => intro h; exact .cons (noLetE_levelEquiv_refl (h x (List.Mem.head _))) (ih (fun y hy => h y (List.Mem.tail _ hy)))
-        apply aux; intro x hx
-        rcases List.mem_map.mp (List.mem_reverse.mp hx) with ⟨y, _, rfl⟩
-        exact renCanon_noLetE _ _
-      exact levelEquivExpr_instantiateList hReflList 0 hInstBodyLE
+    refine ⟨WorkerPostBase.refl hw, fun _ => ⟨IndTyRaw, hRawD, hRawNL, ?_⟩⟩
+    rcases Bool.or_eq_true_iff.mp hfast with h0 | hnlp
+    · have hn0 : nLvls = 0 := Nat.eq_of_beq_eq_true h0
+      have hus0 : us' = [] := List.eq_nil_of_length_eq_zero (hUsLen.trans hn0)
+      subst hn0 hus0
+      have hLvlNil : ∀ u : Level, Level.subst [] [] u = u := by
+        intro u; induction u with
+        | zero => rfl
+        | succ _ ih => simp [Level.subst, ih]
+        | max _ _ ih1 ih2 => simp [Level.subst, ih1, ih2]
+        | imax _ _ ih1 ih2 => simp [Level.subst, ih1, ih2]
+        | param _ => rfl
+      have hMapNil : ∀ ls : List Level, ls.map (Level.subst [] []) = ls := by
+        intro ls; induction ls with | nil => rfl | cons l ls ih => simp [hLvlNil, ih]
+      have h0eq : ∀ (E : Expr .anon), NoLetE E → E.instantiateLevelParams [] [] = E := by
+        intro E; induction E with
+        | bvar _ | lit _ => intro _; rfl
+        | fvar _ _ ih => intro h; simp [Expr.instantiateLevelParams, ih h]
+        | sort u => intro _; simp [Expr.instantiateLevelParams, hLvlNil]
+        | const n ls => intro _; simp [Expr.instantiateLevelParams, hMapNil]
+        | app _ _ ih1 ih2 => intro ⟨h1, h2⟩; simp [Expr.instantiateLevelParams, ih1 h1, ih2 h2]
+        | lam _ _ mb ih1 ih2 | forallE _ _ mb ih1 ih2 =>
+          intro ⟨h1, h2⟩
+          have hpw : Level.substPW [] [] mb.pw = mb.pw := by
+            rw [Ix.Kernel.PropWhen.eq_iff_holds]; intro φ; rw [Level.holds_substPW]; rfl
+          simp [Expr.instantiateLevelParams, ih1 h1, ih2 h2, hpw]
+        | letE _ _ _ _ => intro h; exact False.elim h
+        | proj _ _ _ ih => intro h; simp [Expr.instantiateLevelParams, ih h]
+      rw [show List.range 0 = [] from rfl, h0eq IndTyRaw hRawNL]
+      exact noLetE_levelEquiv_refl hRawNL
+    · have hlpF : w.arena.exprHasLP rawIndTy = false := by
+        cases h : w.arena.exprHasLP rawIndTy <;> simp [h] at hnlp ⊢
+      rw [← hUsLen]
+      exact exprNoLP_inst_levelEquiv hRawNL ((hw.arenaInv.metaOk hRawD).noLP hlpF) us'
+  | false =>
+    rw [ite_false_fs]
+    have hInst := wmInstLevelsCached_sound (envAt := envAt) (instFuel := 1024)
+      hw.toWmState_inv hhT hUsLen hRawD hRawNL
+    have hInstEnv := wmInstLevelsCached_envKept_fs w.toWmState hw.wmWF hT rawIndTy nLvls 1024
+    rcases hrI : w.runWmInstLevelsCached hT rawIndTy nLvls 1024 with ⟨wI', tyI⟩
+    obtain ⟨stI, hrSt, rfl⟩ := runWmInstLevelsCached_inv hrI
+    rw [hrSt] at hInst hInstEnv; dsimp only at hInst hInstEnv ⊢
+    obtain ⟨hextI, hstI, hepI, htlI, htcI, hmrI, haSI, haSpI, haCI,
+            hpStI, hpFdI, hpMkI, hpSpI, hpCI, _, _, hInstOk⟩ := hInst
+    have hwI : WorkerInv envAt (w.ofWmState stI) := hw.ofWmState_inv hextI hstI hepI htlI htcI
+    have hpbI : WorkerPostBase envAt w (w.ofWmState stI) := by
+      dsimp only [ConIxWorker.toWmState] at hepI htlI htcI hmrI haSI haSpI haCI hpStI hpFdI hpMkI hpSpI hpCI hInstEnv
+      refine ⟨hextI, hwI, FVarSameActive.refl _, rfl, rfl, rfl, ?_, haSpI, haCI, ?_, hpSpI, hpCI, ?_, hInstEnv⟩
+      · dsimp only [ConIxWorker.ofWmState]; rw [hmrI]; exact Nat.le_refl _
+      · intro idx _; dsimp only [ConIxWorker.ofWmState, WmArea.argAt]
+        change stI.wm.argStack.getD idx.toNat nullHandle ||| (0 : UInt32) =
+          w.wm.argStack.getD idx.toNat nullHandle ||| (0 : UInt32)
+        rw [haSI]
+      · intro idx _; dsimp only [ConIxWorker.ofWmState]; rw [hpStI, hpFdI, hpMkI]; exact ⟨rfl, rfl, rfl⟩
+    refine ⟨hpbI, fun hns => ?_⟩
+    obtain ⟨InstTy, hInstD, hInstLE⟩ := hInstOk hns
+    have hInstNL : NoLetE InstTy := by
+      have aux : ∀ {e₁ e₂ : Expr .anon}, LevelEquivExpr e₁ e₂ → NoLetE e₂ := by
+        intro e₁ e₂ h; induction h with
+        | bvar | fvar _ | sort _ | const _ | lit => trivial
+        | app _ _ ih1 ih2 => exact ⟨ih1, ih2⟩
+        | lam _ _ ih1 ih2 => exact ⟨ih1, ih2⟩
+        | forallE _ _ ih1 ih2 => exact ⟨ih1, ih2⟩
+        | proj _ ih => exact ih
+      exact aux hInstLE
+    rw [← hUsLen]
+    exact ⟨InstTy, hInstD, hInstNL, hInstLE⟩
+
+theorem levelEquivExpr_hasFvar_eq : ∀ {e₁ e₂ : Expr .anon},
+    LevelEquivExpr e₁ e₂ → e₁.hasFvar = e₂.hasFvar
+  | _, _, .bvar | _, _, .sort _ | _, _, .const _ | _, _, .lit => rfl
+  | _, _, .fvar _ => rfl
+  | _, _, .app hf ha => by simp [Expr.hasFvar, levelEquivExpr_hasFvar_eq hf, levelEquivExpr_hasFvar_eq ha]
+  | _, _, .lam ht hb => by simp [Expr.hasFvar, levelEquivExpr_hasFvar_eq ht, levelEquivExpr_hasFvar_eq hb]
+  | _, _, .forallE ht hb => by simp [Expr.hasFvar, levelEquivExpr_hasFvar_eq ht, levelEquivExpr_hasFvar_eq hb]
+  | _, _, .proj h => by simp [Expr.hasFvar]; exact levelEquivExpr_hasFvar_eq h
+
+theorem renCanon_of_noLetE_noFVar (fvs : ScopedFVarTable) {E : Expr .anon}
+    (hnl : NoLetE E) (hnfv : E.hasFvar = false) :
+    renCanon fvs E = E := by
+  unfold renCanon; rw [zeta_of_noLetE hnl, renFVarExpr_eq_renFV]
+  conv => rhs; rw [← Expr.renFV_of_id (ρ := id) (fun _ => rfl) E]
+  exact renFV_congr_occ (fun v hv => False.elim (fVarsIn_of_not_hasFvar (fun _ => False) hnfv v hv))
+
+theorem renCanon_getAppFn_const (fvs : ScopedFVarTable) {E : Expr .anon} {k : Key .anon} {us : List Level}
+    (hfn : E.getAppFn = .const k us) :
+    (renCanon fvs E).getAppFn = .const k us ∧
+    (renCanon fvs E).getAppArgs = E.getAppArgs.map (renCanon fvs) := by
+  have hZetaArgs : ∀ {x : Expr .anon}, x.getAppFn = .const k us → (zeta x).getAppArgs = x.getAppArgs.map zeta := by
+    intro x; induction x with
+    | app f a ih _ => intro hf; simp [zeta, Expr.getAppArgs, ih hf]
+    | const _ _ => intro _; rfl
+    | bvar _ | fvar _ _ | sort _ | lam _ _ _ | forallE _ _ _ | letE _ _ _ _ | lit _ | proj _ _ _ =>
+      intro h; exact nomatch h
+  refine ⟨?_, ?_⟩
+  · unfold renCanon; rw [renFVarExpr_eq_renFV]; exact Expr.getAppFn_renFV_const (zeta_getAppFn_const E hfn).1
+  · unfold renCanon; rw [renFVarExpr_eq_renFV, Expr.getAppArgs_renFV, hZetaArgs hfn, List.map_map]
+    apply List.map_congr_left; intro x _; exact (renFVarExpr_eq_renFV (canonDepth fvs) (zeta x)).symm
+
+theorem structEta_conclude_fs {ce : ConIxEnv} {envAt : UInt32 → Env .anon}
+    (hsim : EnvSim ce envAt) {lim structCid ctorCid : UInt32} {d : Nat}
+    {fvs : ScopedFVarTable} {X Y Tb Wtb InstTy : Expr .anon}
+    {usX usT : List Level} {cnP cnF : UInt32}
+    (hvisS : ce.consts.isVisibleAt structCid lim = true)
+    (hvisC : ce.consts.isVisibleAt ctorCid lim = true)
+    (hkS : cmetaKind (ce.consts.meta0At structCid) = ckindInd)
+    (hkC : cmetaKind (ce.consts.meta0At ctorCid) = ckindCtor)
+    (hEtaBit : (ce.consts.aux0At structCid &&& indCapEta) ≠ (0 : UInt32))
+    (htbl0 : ce.consts.aux1At structCid ≠ (0 : UInt32))
+    (htblLt : (ce.consts.aux1At structCid).toNat < ce.projTbls.structCid.size)
+    (hptCtor : ((ce.projTbls.ctorCid.getD (ce.consts.aux1At structCid).toNat 0) ||| 0) = ctorCid)
+    (hptP : ((ce.projTbls.numParams.getD (ce.consts.aux1At structCid).toNat 0) ||| 0) = cnP)
+    (hptF : ((ce.projTbls.numFields.getD (ce.consts.aux1At structCid).toNat 0) ||| 0) = cnF)
+    (hhiC : (hi16 (ce.consts.aux0At ctorCid)).toNat = cnP.toNat)
+    (hloC : (lo16 (ce.consts.aux0At ctorCid)).toNat = cnF.toNat)
+    (hFpos : 0 < cnF.toNat)
+    (hFnX : X.getAppFn = .const (ce.keyOfCid ctorCid) usX)
+    (hLenX : X.getAppArgs.length = cnP.toNat + cnF.toNat)
+    (hFnW : Wtb.getAppFn = .const (ce.keyOfCid structCid) usT)
+    (hLenW : Wtb.getAppArgs.length = cnP.toNat)
+    (hUsTLen : usT.length = (cmetaNumLvls (ce.consts.meta0At structCid)).toNat)
+    (hLvlsEq : ∀ φ, Level.EvalEqList φ usX usT)
+    (hInfY : KhmInferLE_C (envAt lim) .io d (renCanon fvs Y) (renCanon fvs Tb))
+    (hRedTb : KhmRedLE_C (envAt lim) d (renCanon fvs Tb) (renCanon fvs Wtb))
+    {IndTyRaw : Expr .anon}
+    (hIndEq : ∀ (cvT : ConstantVal .anon) (caps : Ix.Kernel.IndCaps .anon),
+      (envAt lim).find? (ce.keyOfCid structCid) = some (.indInfo cvT caps) →
+      IndTyRaw.instantiateLevelParams (List.range usT.length) usT =
+        cvT.type.instantiateLevelParams cvT.levelParams usT)
+    (hInstNL : NoLetE InstTy)
+    (hInstLE : LevelEquivExpr (IndTyRaw.instantiateLevelParams (List.range usT.length) usT) InstTy)
+    (hCerts : KhmCerts (envAt lim) d false (renCanon fvs InstTy) (Wtb.getAppArgs.map (renCanon fvs)))
+    (hParams : KhmDefEqList (envAt lim) d ((X.getAppArgs.take cnP.toNat).map (renCanon fvs))
+      (Wtb.getAppArgs.map (renCanon fvs)))
+    (hFields : KhmDefEqList (envAt lim) d ((X.getAppArgs.drop cnP.toNat).map (renCanon fvs))
+      (((List.range cnF.toNat).map fun j => Expr.proj (ce.keyOfCid structCid) j Y).map (renCanon fvs))) :
+    KhmDefEq (envAt lim) d (renCanon fvs X) (renCanon fvs Y) := by
+  have hnl := hsim.storeNoLetE lim
+  have hsc := hsim.storeClosed lim
+  obtain ⟨cvT, caps, cvc, IndTyRaw', hIndF, hLpsS, hEtaT, hEtaCtor, hEtaP, hEtaF, hResS, hResC,
+          hCtorF, hLpsEq, _, _, _⟩ :=
+    hsim.indEta hvisS hkS hEtaBit htbl0 htblLt
+      (by rw [hptCtor]; exact hvisC) (by rw [hptCtor]; exact hkC)
+      (by rw [hptCtor, hptP]; exact hhiC) (by rw [hptCtor, hptF]; exact hloC)
+      (by rw [hptF]; exact hFpos)
+  rw [hptCtor] at hEtaCtor hResC hCtorF
+  rw [hptP] at hEtaP hCtorF
+  rw [hptF] at hEtaF hCtorF
+  have hTow : Ix.Kernel.towerSlotsAll (envAt lim) (ce.keyOfCid structCid) caps.etaFields = true := by
+    rw [hEtaF, ← hptF]; exact hsim.towerSlotsAll_of_projTable hvisS htbl0 htblLt
+  obtain ⟨Kb, hInfKb, hKbLE⟩ := hInfY
+  obtain ⟨Wb0, hRedWb0, hWb0LE⟩ := hRedTb
+  obtain ⟨Wb, hWbLE2, hRedWb⟩ := khmRed_levelEquiv hnl hRedWb0 hKbLE.symm
+  have hWbLE : LevelEquivExpr Wb (renCanon fvs Wtb) := hWbLE2.symm.trans hWb0LE
+  have ⟨hRcFnX, hRcArgsX⟩ := renCanon_getAppFn_const fvs hFnX
+  have ⟨hRcFnW, hRcArgsW⟩ := renCanon_getAppFn_const fvs hFnW
+  have hWbFn' := LevelEquivExpr.getAppFn hWbLE.symm
+  rw [hRcFnW] at hWbFn'
+  have hWbFnEx : ∀ G, Wb.getAppFn = G → LevelEquivExpr (.const (ce.keyOfCid structCid) usT) G →
+      ∃ usW, Wb.getAppFn = .const (ce.keyOfCid structCid) usW ∧ LevelEquivList usT usW := by
+    intro G hG hE; cases hE with | const hus => exact ⟨_, hG, hus⟩
+  obtain ⟨usW, hWbFn, hUsWE⟩ := hWbFnEx _ rfl hWbFn'
+  have hWbArgsE := LevelEquivExpr.getAppArgs hWbLE.symm
+  rw [hRcArgsW] at hWbArgsE
+  have hInstEq := hIndEq cvT caps hIndF
+  rw [hInstEq] at hInstLE
+  have hNoFV : (cvT.type.instantiateLevelParams cvT.levelParams usT).hasFvar = false :=
+    hasFvar_instantiateLevelParams _ _ (hsc.type hIndF)
+  have hInstNoFV : InstTy.hasFvar = false := by
+    rw [← levelEquivExpr_hasFvar_eq hInstLE]; exact hNoFV
+  rw [renCanon_of_noLetE_noFVar fvs hInstNL hInstNoFV] at hCerts
+  have hTyLE : LevelEquivExpr InstTy (cvT.type.instantiateLevelParams cvT.levelParams usW) :=
+    hInstLE.symm.trans (LevelEquivExpr.instantiateLevelParams_congr cvT.levelParams hUsWE
+      (noLetE_levelEquiv_refl (hnl.type hIndF)))
+  have hCertsW := khmCerts_levelEquiv hnl hCerts hTyLE hWbArgsE
+  have hReflX : LevelEquivExpr.LevelEquivExprList ((X.getAppArgs.take cnP.toNat).map (renCanon fvs))
+      ((X.getAppArgs.take cnP.toNat).map (renCanon fvs)) := by
+    have aux : ∀ xs : List (Expr .anon), (∀ x ∈ xs, NoLetE x) → LevelEquivExpr.LevelEquivExprList xs xs := by
+      intro xs; induction xs with
+      | nil => intro _; exact .nil
+      | cons x xs ih => intro h; exact .cons (noLetE_levelEquiv_refl (h x (List.Mem.head _))) (ih (fun y hy => h y (List.Mem.tail _ hy)))
+    exact aux _ (fun z hz => by rcases List.mem_map.mp hz with ⟨_, _, rfl⟩; exact renCanon_noLetE _ _)
+  have hParamsW := khmDefEqList_levelEquiv hnl hParams hReflX hWbArgsE
+  have hFields' : KhmDefEqList (envAt lim) d ((renCanon fvs X).getAppArgs.drop caps.etaParams)
+      ((List.range caps.etaFields).map fun j => .proj (ce.keyOfCid structCid) j (renCanon fvs Y)) := by
+    rw [hEtaP, hEtaF, hRcArgsX, ← List.map_drop]
+    have hMapP : (((List.range cnF.toNat).map fun j => Expr.proj (ce.keyOfCid structCid) j Y).map (renCanon fvs)) =
+        ((List.range cnF.toNat).map fun j => Expr.proj (ce.keyOfCid structCid) j (renCanon fvs Y)) := by
+      rw [List.map_map]; apply List.map_congr_left; intro j _; rfl
+    rwa [← hMapP]
+  have hParams' : KhmDefEqList (envAt lim) d ((renCanon fvs X).getAppArgs.take caps.etaParams) Wb.getAppArgs := by
+    rw [hEtaP, hRcArgsX, ← List.map_take]; exact hParamsW
+  exact .structEta hInfKb hRedWb hRcFnX hCtorF (by rw [hRcArgsX, List.length_map]; exact hLenX)
+    hWbFn hIndF hEtaT hEtaCtor hResS hResC
+    (by rw [← levelEquivExprList_length hWbArgsE, List.length_map, hLenW, hEtaP])
+    ((levelEquivList_length hUsWE).symm.trans (hUsTLen.trans hLpsS.symm))
+    hLpsEq hTow (levelEquivList_trans hLvlsEq hUsWE) hCertsW hParams' hFields'
+
+theorem structUnit_conclude_fs {ce : ConIxEnv} {envAt : UInt32 → Env .anon}
+    (hsim : EnvSim ce envAt) {lim structCid : UInt32} {d : Nat}
+    {fvs : ScopedFVarTable} {A B Ta Wta Tb Wtb InstTy : Expr .anon}
+    {usT : List Level} {uRes : Level}
+    (hvisS : ce.consts.isVisibleAt structCid lim = true)
+    (hneP : structCid ≠ cidPUnit)
+    (hkS : cmetaKind (ce.consts.meta0At structCid) = ckindInd)
+    (hUnBit : (ce.consts.aux0At structCid &&& indCapUnitLike) ≠ (0 : UInt32))
+    (hFnW : Wta.getAppFn = .const (ce.keyOfCid structCid) usT)
+    (hUsTLen : usT.length = (cmetaNumLvls (ce.consts.meta0At structCid)).toNat)
+    (hInfA : KhmInferLE_C (envAt lim) .io d (renCanon fvs A) (renCanon fvs Ta))
+    (hRedTa : KhmRedLE_C (envAt lim) d (renCanon fvs Ta) (renCanon fvs Wta))
+    (hInfB : KhmInferLE_C (envAt lim) .io d (renCanon fvs B) (renCanon fvs Tb))
+    (hRedTb : KhmRedLE_C (envAt lim) d (renCanon fvs Tb) (renCanon fvs Wtb))
+    (hDEw : KhmDefEq (envAt lim) d (renCanon fvs Wta) (renCanon fvs Wtb))
+    {IndTyRaw : Expr .anon}
+    (hIndEq : ∀ (cvT : ConstantVal .anon) (caps : Ix.Kernel.IndCaps .anon),
+      (envAt lim).find? (ce.keyOfCid structCid) = some (.indInfo cvT caps) →
+      IndTyRaw.instantiateLevelParams (List.range usT.length) usT =
+        cvT.type.instantiateLevelParams cvT.levelParams usT)
+    (hInstNL : NoLetE InstTy)
+    (hInstLE : LevelEquivExpr (IndTyRaw.instantiateLevelParams (List.range usT.length) usT) InstTy)
+    (hPiRes : piResidual (zeta InstTy) (Wta.getAppArgs.map zeta) = some (.sort uRes))
+    (hCerts : KhmCerts (envAt lim) d false (renCanon fvs InstTy) (Wta.getAppArgs.map (renCanon fvs))) :
+    KhmDefEq (envAt lim) d (renCanon fvs A) (renCanon fvs B) := by
+  have hnl := hsim.storeNoLetE lim
+  have hsc := hsim.storeClosed lim
+  obtain ⟨cvT, caps, _, hIndF, hLpsS, hUnT, hResS, hUnitArgsLen, _, _, _⟩ :=
+    hsim.indUnitLike hvisS hneP hkS hUnBit
+  obtain ⟨Ka, hInfKa, hKaLE⟩ := hInfA
+  obtain ⟨Wa0, hRedWa0, hWa0LE⟩ := hRedTa
+  obtain ⟨Wa, hWaLE2, hRedWa⟩ := khmRed_levelEquiv hnl hRedWa0 hKaLE.symm
+  have hWaLE : LevelEquivExpr Wa (renCanon fvs Wta) := hWaLE2.symm.trans hWa0LE
+  obtain ⟨Kb, hInfKb, hKbLE⟩ := hInfB
+  obtain ⟨Wb0, hRedWb0, hWb0LE⟩ := hRedTb
+  obtain ⟨Wb, hWbLE2, hRedWb⟩ := khmRed_levelEquiv hnl hRedWb0 hKbLE.symm
+  have hWbLE : LevelEquivExpr Wb (renCanon fvs Wtb) := hWbLE2.symm.trans hWb0LE
+  have ⟨hRcFnW, hRcArgsW⟩ := renCanon_getAppFn_const fvs hFnW
+  have hWaFn' := LevelEquivExpr.getAppFn hWaLE.symm
+  rw [hRcFnW] at hWaFn'
+  have hWaFnEx : ∀ G, Wa.getAppFn = G → LevelEquivExpr (.const (ce.keyOfCid structCid) usT) G →
+      ∃ usW, Wa.getAppFn = .const (ce.keyOfCid structCid) usW ∧ LevelEquivList usT usW := by
+    intro G hG hE; cases hE with | const hus => exact ⟨_, hG, hus⟩
+  obtain ⟨usW, hWaFn, hUsWE⟩ := hWaFnEx _ rfl hWaFn'
+  have hWaArgsE := LevelEquivExpr.getAppArgs hWaLE.symm
+  rw [hRcArgsW] at hWaArgsE
+  have hInstEq := hIndEq cvT caps hIndF
+  rw [hInstEq] at hInstLE
+  have hNoFV : (cvT.type.instantiateLevelParams cvT.levelParams usT).hasFvar = false :=
+    hasFvar_instantiateLevelParams _ _ (hsc.type hIndF)
+  have hInstNoFV : InstTy.hasFvar = false := by
+    rw [← levelEquivExpr_hasFvar_eq hInstLE]; exact hNoFV
+  rw [renCanon_of_noLetE_noFVar fvs hInstNL hInstNoFV] at hCerts
+  have hTyLE : LevelEquivExpr InstTy (cvT.type.instantiateLevelParams cvT.levelParams usW) :=
+    hInstLE.symm.trans (LevelEquivExpr.instantiateLevelParams_congr cvT.levelParams hUsWE
+      (noLetE_levelEquiv_refl (hnl.type hIndF)))
+  have hCertsW := khmCerts_levelEquiv hnl hCerts hTyLE hWaArgsE
+  have hDEwW := khmDefEq_levelEquiv hnl hDEw hWaLE.symm hWbLE.symm
+  -- Prove `Wa.getAppArgs.length = caps.unitParams` via `levelEquiv_piResidual` + `hUnitArgsLen`!
+  rw [zeta_of_noLetE hInstNL] at hPiRes
+  have hReflZeta : LevelEquivExpr.LevelEquivExprList (Wta.getAppArgs.map zeta) (Wta.getAppArgs.map zeta) := by
+    have aux : ∀ xs : List (Expr .anon), (∀ x ∈ xs, NoLetE x) → LevelEquivExpr.LevelEquivExprList xs xs := by
+      intro xs; induction xs with
+      | nil => intro _; exact .nil
+      | cons x xs ih => intro h; exact .cons (noLetE_levelEquiv_refl (h x (List.Mem.head _))) (ih (fun y hy => h y (List.Mem.tail _ hy)))
+    exact aux _ (fun z hz => by rcases List.mem_map.mp hz with ⟨_, _, rfl⟩; exact noLetE_zeta _)
+  have hPiLE : ∀ {T₁ T₂ : Expr .anon} {as bs : List (Expr .anon)} {r₁ : Expr .anon},
+      LevelEquivExpr T₁ T₂ → LevelEquivExpr.LevelEquivExprList as bs →
+      piResidual T₁ as = some r₁ → ∃ r₂, piResidual T₂ bs = some r₂ ∧ LevelEquivExpr r₁ r₂ := by
+    intro T₁ T₂ as bs r₁ hT hL
+    induction hL generalizing T₁ T₂ r₁ with
+    | nil =>
+      intro hr; simp only [piResidual, Option.some.injEq] at hr; subst hr; exact ⟨_, rfl, hT⟩
+    | cons ha _ ih =>
+      intro hr
+      cases hT with
+      | forallE _ hb =>
+        simp only [piResidual] at hr ⊢
+        exact ih (LevelEquivExpr.instantiate1 hb ha 0) hr
+      | bvar | fvar _ | sort _ | const _ | lit | app _ _ | lam _ _ | proj _ =>
+        simp [piResidual] at hr
+  obtain ⟨resSort, hPiOrig, hResSortLE⟩ := hPiLE hInstLE.symm hReflZeta hPiRes
+  generalize hRS : resSort = RS at hPiOrig hResSortLE
+  cases hResSortLE with
+  | @sort _ uOrig _ =>
+    have hLenZ := hUnitArgsLen usT (Wta.getAppArgs.map zeta) uOrig (hUsTLen.trans hLpsS.symm) hPiOrig
+    rw [List.length_map] at hLenZ
+    have hLenWa : Wa.getAppArgs.length = caps.unitParams := by
+      rw [← levelEquivExprList_length hWaArgsE, List.length_map]; exact hLenZ
+    exact .structUnit hInfKa hRedWa hWaFn hIndF hUnT hResS hLenWa
+      ((levelEquivList_length hUsWE).symm.trans (hUsTLen.trans hLpsS.symm))
+      hInfKb hRedWb hDEwW hCertsW
 
 
 end Ix.ConIx.Verify
