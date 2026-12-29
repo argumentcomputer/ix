@@ -67,7 +67,7 @@ def compileLirCached (store? : Option CacheConfig) (p : Lir.Program) (bcfg : Bac
       let tEmit0 ← IO.monoMsNow
       let bcfg' : Backend.Config :=
         { bcfg with layouts := bcfg.layouts.orElse fun _ => some be.frames }
-      match Backend.emit be.lprogram bcfg' with
+      match Backend.emitPar workers be.lprogram bcfg' with
       | .error e => return .error e
       | .ok art =>
           let tNow ← IO.monoMsNow
@@ -113,10 +113,10 @@ def finishLoweredCached (store? : Option CacheConfig) (flags : CompileFlags) (wo
           layouts := some be.frames
           reps := Lir.Gc.remapReps gcMap reps
           env }
-      match Backend.lay be.lprogram bcfg with
+      match Backend.layPar workers be.lprogram bcfg with
       | .error e => return .error (Recheck.Err.ofBackend e)
       | .ok (stacked, program, exports) =>
-          match Backend.finish be.lprogram.main stacked program exports provenance with
+          match Backend.finishPar workers be.lprogram.main stacked program exports provenance with
           | .error e => return .error (Recheck.Err.ofBackend e)
           | .ok backend =>
               let tNow ← IO.monoMsNow

@@ -289,83 +289,273 @@ private def tailLoopAtTrackPure (p : Lir.Program) (sums : Array (Option Lir.Opt.
             (r, sums3, pure2 && pure3)
           else (p, sums, (Lir.Opt.oddDispatchIdxs F).isNone)
 
-/-- Cached `slowExitPassWithSums`, 100% bit-identical to `Lir.Opt.slowExitPassWithSums`. -/
-def slowExitPassCached (cfg : CacheConfig) (flags : CompileFlags)
+/-- Cached speculative parallel `slowExitPassWithSums`, 100% bit-identical to
+`Lir.Opt.slowExitPassParWithSums` / `Lir.Opt.slowExitPassWithSums`. -/
+def slowExitPassCached (cfg : CacheConfig) (flags : CompileFlags) (workers : Nat)
     (fis : List FunId) (p : Lir.Program) (sums : Array (Option Lir.Opt.CallSummary)) :
     IO (Lir.Program × Array (Option Lir.Opt.CallSummary) × StageStats) := do
-  let mut curP := p
-  let mut curSums := sums
-  let mut st : StageStats := {}
-  for fi in fis do
-    match curP.funcs[fi]? with
-    | none => pure ()
+  let candFis : Array FunId := (fis.filter fun fi =>
+    match p.funcs[fi]? with
     | some F =>
-        if Lir.Opt.isTrivialStub F || F.blocks.size > Lir.Opt.maxLocalOptBlocks ||
-            (Lir.Opt.slowExitFunc F).isNone then
-          pure ()
-        else if (Lir.Opt.oddDispatchIdxs F).isSome then
-          let (p', s') := Lir.Opt.slowExitStepWithSums curP curSums fi
-          curP := p'
-          curSums := s'
-        else
-          let key := lirSlowExitKey flags curP F curSums
-          match ← readEntry cfg .lirSlowExit key decodeLirFunc with
-          | .hit G =>
-              let p' : Lir.Program := { curP with funcs := curP.funcs.set! fi G }
-              curSums := Lir.Opt.refreshSums curP p' curSums fi
-              curP := p'
-              st := st.add { hits := 1 }
-          | outcome =>
-              let corr := match outcome with | .corrupt => 1 | _ => 0
-              let (p', s', isPure) := slowExitStepTrackPure curP curSums fi
-              let wrote ← match p'.funcs[fi]? with
-                | some G =>
-                    if isPure then writeEntry cfg .lirSlowExit key (encodeLirFunc G) 0
-                    else pure false
-                | none => pure false
+        !Lir.Opt.isTrivialStub F && F.blocks.size ≤ Lir.Opt.maxLocalOptBlocks &&
+          (Lir.Opt.slowExitFunc F).isSome
+    | none => false).toArray
+  if candFis.isEmpty then
+    return (p, sums, {})
+  if workers ≤ 1 || candFis.size ≤ 1 then
+    let mut curP := p
+    let mut curSums := sums
+    let mut st : StageStats := {}
+    for fi in fis do
+      match curP.funcs[fi]? with
+      | none => pure ()
+      | some F =>
+          if Lir.Opt.isTrivialStub F || F.blocks.size > Lir.Opt.maxLocalOptBlocks ||
+              (Lir.Opt.slowExitFunc F).isNone then
+            pure ()
+          else if (Lir.Opt.oddDispatchIdxs F).isSome then
+            let (p', s') := Lir.Opt.slowExitStepWithSums curP curSums fi
+            curP := p'
+            curSums := s'
+          else
+            let key := lirSlowExitKey flags curP F curSums
+            match ← readEntry cfg .lirSlowExit key decodeLirFunc with
+            | .hit G =>
+                let p' : Lir.Program := if G == F then curP else { curP with funcs := curP.funcs.set! fi G }
+                curSums := Lir.Opt.refreshSums curP p' curSums fi
+                curP := p'
+                st := st.add { hits := 1 }
+            | outcome =>
+                let corr := match outcome with | .corrupt => 1 | _ => 0
+                let (p', s', isPure) := slowExitStepTrackPure curP curSums fi
+                let wrote ← match p'.funcs[fi]? with
+                  | some G =>
+                      if isPure then writeEntry cfg .lirSlowExit key (encodeLirFunc G) 0
+                      else pure false
+                  | none => pure false
+                curP := p'
+                curSums := s'
+                st := st.add { misses := 1, corrupt := corr, writes := if wrote then 1 else 0 }
+    return (curP, curSums, st)
+  else
+    let (computed, stPre) ← parMapIdxIO workers
+        (fun k => Lir.Opt.funcWeight p (candFis[k]?.getD 0)) candFis.size fun wTag k => do
+      let fi := candFis[k]!
+      match p.funcs[fi]? with
+      | none => return ((fi, (none : Option Lir.Func)), ({} : StageStats))
+      | some F =>
+          if (Lir.Opt.oddDispatchIdxs F).isSome then
+            let (q, _) := Lir.Opt.slowExitStepWithSums p sums fi
+            return ((fi, q.funcs[fi]?), {})
+          else
+            let key := lirSlowExitKey flags p F sums
+            match ← readEntry cfg .lirSlowExit key decodeLirFunc with
+            | .hit G => return ((fi, some G), { hits := 1 })
+            | outcome =>
+                let corr := match outcome with | .corrupt => 1 | _ => 0
+                let (q, _, isPure) := slowExitStepTrackPure p sums fi
+                let g? := q.funcs[fi]?
+                let wrote ← match g? with
+                  | some G =>
+                      if isPure then writeEntry cfg .lirSlowExit key (encodeLirFunc G) wTag
+                      else pure false
+                  | none => pure false
+                return ((fi, g?), { misses := 1, corrupt := corr, writes := if wrote then 1 else 0 })
+    let spec : Array (Option Lir.Func) :=
+      computed.foldl (init := Array.replicate p.funcs.size none) fun acc (fi, g?) =>
+        match g? with
+        | some G => acc.set! fi (some G)
+        | none => acc
+    let mut curP := p
+    let mut curSums := sums
+    let mut sumsClean := true
+    let mut ifaceClean := true
+    let mut st := stPre
+    for fi in fis do
+      match curP.funcs[fi]? with
+      | none => pure ()
+      | some F =>
+          if Lir.Opt.isTrivialStub F || F.blocks.size > Lir.Opt.maxLocalOptBlocks ||
+              (Lir.Opt.slowExitFunc F).isNone then
+            pure ()
+          else if sumsClean && ifaceClean && fi < p.funcs.size && curP.funcs[fi]? == p.funcs[fi]? then
+            match spec[fi]? with
+            | some (some G) =>
+                let p' : Lir.Program := if G == F then curP else { curP with funcs := curP.funcs.set! fi G }
+                let ifOk := Lir.Opt.funcIfaceEqB F G
+                let sumOk := (G == F) ||
+                  ((Lir.Opt.oddDispatchIdxs F).isNone && (Lir.Opt.oddDispatchIdxs G).isNone)
+                curSums := if sumOk then curSums else Lir.Opt.localSums p'
+                curP := p'
+                sumsClean := sumOk
+                ifaceClean := ifOk
+            | _ =>
+                let (p', s') := Lir.Opt.slowExitStepWithSums curP curSums fi
+                curP := p'
+                curSums := s'
+                sumsClean := false
+                ifaceClean := false
+          else
+            if (Lir.Opt.oddDispatchIdxs F).isSome then
+              let (p', s') := Lir.Opt.slowExitStepWithSums curP curSums fi
               curP := p'
               curSums := s'
-              st := st.add { misses := 1, corrupt := corr, writes := if wrote then 1 else 0 }
-  return (curP, curSums, st)
+            else
+              let key := lirSlowExitKey flags curP F curSums
+              match ← readEntry cfg .lirSlowExit key decodeLirFunc with
+              | .hit G =>
+                  let p' : Lir.Program := if G == F then curP else { curP with funcs := curP.funcs.set! fi G }
+                  curSums := Lir.Opt.refreshSums curP p' curSums fi
+                  curP := p'
+                  st := st.add { hits := 1 }
+              | outcome =>
+                  let corr := match outcome with | .corrupt => 1 | _ => 0
+                  let (p', s', isPure) := slowExitStepTrackPure curP curSums fi
+                  let wrote ← match p'.funcs[fi]? with
+                    | some G =>
+                        if isPure then writeEntry cfg .lirSlowExit key (encodeLirFunc G) 0
+                        else pure false
+                    | none => pure false
+                  curP := p'
+                  curSums := s'
+                  st := st.add { misses := 1, corrupt := corr, writes := if wrote then 1 else 0 }
+            sumsClean := false
+            ifaceClean := false
+    return (curP, curSums, st)
 
-/-- Cached `tailLoopPassWithSums`, 100% bit-identical to `Lir.Opt.tailLoopPassWithSums`. -/
-def tailLoopPassCached (cfg : CacheConfig) (flags : CompileFlags)
+/-- Cached speculative parallel `tailLoopPassWithSums`, 100% bit-identical to
+`Lir.Opt.tailLoopPassParWithSums` / `Lir.Opt.tailLoopPassWithSums`. -/
+def tailLoopPassCached (cfg : CacheConfig) (flags : CompileFlags) (workers : Nat)
     (fis : List FunId) (p : Lir.Program) (sums : Array (Option Lir.Opt.CallSummary)) :
     IO (Lir.Program × Array (Option Lir.Opt.CallSummary) × StageStats) := do
-  let mut curP := p
-  let mut curSums := sums
-  let mut st : StageStats := {}
-  for fi in fis do
-    match curP.funcs[fi]? with
-    | none => pure ()
+  let candFis : Array FunId := (fis.filter fun fi =>
+    match p.funcs[fi]? with
     | some F =>
-        if Lir.Opt.isTrivialStub F || 2 * F.blocks.size > Lir.Opt.maxLocalOptBlocks ||
-            (Lir.Opt.tailLoopFunc F fi).isNone then
-          pure ()
-        else if (Lir.Opt.oddDispatchIdxs F).isSome then
-          let (p', s') := Lir.Opt.tailLoopAtWithSums curP curSums fi
-          curP := p'
-          curSums := s'
-        else
-          let key := lirTailLoopKey flags curP fi F curSums
-          match ← readEntry cfg .lirTailLoop key decodeLirFunc with
-          | .hit G =>
-              let p' : Lir.Program := { curP with funcs := curP.funcs.set! fi G }
-              curSums := Lir.Opt.refreshSums curP p' curSums fi
-              curP := p'
-              st := st.add { hits := 1 }
-          | outcome =>
-              let corr := match outcome with | .corrupt => 1 | _ => 0
-              let (p', s', isPure) := tailLoopAtTrackPure curP curSums fi
-              let wrote ← match p'.funcs[fi]? with
-                | some G =>
-                    if isPure then writeEntry cfg .lirTailLoop key (encodeLirFunc G) 0
-                    else pure false
-                | none => pure false
+        !Lir.Opt.isTrivialStub F && 2 * F.blocks.size ≤ Lir.Opt.maxLocalOptBlocks &&
+          (Lir.Opt.tailLoopFunc F fi).isSome
+    | none => false).toArray
+  if candFis.isEmpty then
+    return (p, sums, {})
+  if workers ≤ 1 || candFis.size ≤ 1 then
+    let mut curP := p
+    let mut curSums := sums
+    let mut st : StageStats := {}
+    for fi in fis do
+      match curP.funcs[fi]? with
+      | none => pure ()
+      | some F =>
+          if Lir.Opt.isTrivialStub F || 2 * F.blocks.size > Lir.Opt.maxLocalOptBlocks ||
+              (Lir.Opt.tailLoopFunc F fi).isNone then
+            pure ()
+          else if (Lir.Opt.oddDispatchIdxs F).isSome then
+            let (p', s') := Lir.Opt.tailLoopAtWithSums curP curSums fi
+            curP := p'
+            curSums := s'
+          else
+            let key := lirTailLoopKey flags curP fi F curSums
+            match ← readEntry cfg .lirTailLoop key decodeLirFunc with
+            | .hit G =>
+                let p' : Lir.Program := if G == F then curP else { curP with funcs := curP.funcs.set! fi G }
+                curSums := Lir.Opt.refreshSums curP p' curSums fi
+                curP := p'
+                st := st.add { hits := 1 }
+            | outcome =>
+                let corr := match outcome with | .corrupt => 1 | _ => 0
+                let (p', s', isPure) := tailLoopAtTrackPure curP curSums fi
+                let wrote ← match p'.funcs[fi]? with
+                  | some G =>
+                      if isPure then writeEntry cfg .lirTailLoop key (encodeLirFunc G) 0
+                      else pure false
+                  | none => pure false
+                curP := p'
+                curSums := s'
+                st := st.add { misses := 1, corrupt := corr, writes := if wrote then 1 else 0 }
+    return (curP, curSums, st)
+  else
+    let (computed, stPre) ← parMapIdxIO workers
+        (fun k => Lir.Opt.funcWeight p (candFis[k]?.getD 0)) candFis.size fun wTag k => do
+      let fi := candFis[k]!
+      match p.funcs[fi]? with
+      | none => return ((fi, (none : Option Lir.Func)), ({} : StageStats))
+      | some F =>
+          if (Lir.Opt.oddDispatchIdxs F).isSome then
+            let (q, _) := Lir.Opt.tailLoopAtWithSums p sums fi
+            return ((fi, q.funcs[fi]?), {})
+          else
+            let key := lirTailLoopKey flags p fi F sums
+            match ← readEntry cfg .lirTailLoop key decodeLirFunc with
+            | .hit G => return ((fi, some G), { hits := 1 })
+            | outcome =>
+                let corr := match outcome with | .corrupt => 1 | _ => 0
+                let (q, _, isPure) := tailLoopAtTrackPure p sums fi
+                let g? := q.funcs[fi]?
+                let wrote ← match g? with
+                  | some G =>
+                      if isPure then writeEntry cfg .lirTailLoop key (encodeLirFunc G) wTag
+                      else pure false
+                  | none => pure false
+                return ((fi, g?), { misses := 1, corrupt := corr, writes := if wrote then 1 else 0 })
+    let spec : Array (Option Lir.Func) :=
+      computed.foldl (init := Array.replicate p.funcs.size none) fun acc (fi, g?) =>
+        match g? with
+        | some G => acc.set! fi (some G)
+        | none => acc
+    let mut curP := p
+    let mut curSums := sums
+    let mut sumsClean := true
+    let mut ifaceClean := true
+    let mut st := stPre
+    for fi in fis do
+      match curP.funcs[fi]? with
+      | none => pure ()
+      | some F =>
+          if Lir.Opt.isTrivialStub F || 2 * F.blocks.size > Lir.Opt.maxLocalOptBlocks ||
+              (Lir.Opt.tailLoopFunc F fi).isNone then
+            pure ()
+          else if sumsClean && ifaceClean && fi < p.funcs.size && curP.funcs[fi]? == p.funcs[fi]? then
+            match spec[fi]? with
+            | some (some G) =>
+                let p' : Lir.Program := if G == F then curP else { curP with funcs := curP.funcs.set! fi G }
+                let ifOk := Lir.Opt.funcIfaceEqB F G
+                let sumOk := (G == F) ||
+                  ((Lir.Opt.oddDispatchIdxs F).isNone && (Lir.Opt.oddDispatchIdxs G).isNone)
+                curSums := if sumOk then curSums else Lir.Opt.localSums p'
+                curP := p'
+                sumsClean := sumOk
+                ifaceClean := ifOk
+            | _ =>
+                let (p', s') := Lir.Opt.tailLoopAtWithSums curP curSums fi
+                curP := p'
+                curSums := s'
+                sumsClean := false
+                ifaceClean := false
+          else
+            if (Lir.Opt.oddDispatchIdxs F).isSome then
+              let (p', s') := Lir.Opt.tailLoopAtWithSums curP curSums fi
               curP := p'
               curSums := s'
-              st := st.add { misses := 1, corrupt := corr, writes := if wrote then 1 else 0 }
-  return (curP, curSums, st)
+            else
+              let key := lirTailLoopKey flags curP fi F curSums
+              match ← readEntry cfg .lirTailLoop key decodeLirFunc with
+              | .hit G =>
+                  let p' : Lir.Program := if G == F then curP else { curP with funcs := curP.funcs.set! fi G }
+                  curSums := Lir.Opt.refreshSums curP p' curSums fi
+                  curP := p'
+                  st := st.add { hits := 1 }
+              | outcome =>
+                  let corr := match outcome with | .corrupt => 1 | _ => 0
+                  let (p', s', isPure) := tailLoopAtTrackPure curP curSums fi
+                  let wrote ← match p'.funcs[fi]? with
+                    | some G =>
+                        if isPure then writeEntry cfg .lirTailLoop key (encodeLirFunc G) 0
+                        else pure false
+                    | none => pure false
+                  curP := p'
+                  curSums := s'
+                  st := st.add { misses := 1, corrupt := corr, writes := if wrote then 1 else 0 }
+            sumsClean := false
+            ifaceClean := false
+    return (curP, curSums, st)
 
 /-- Cached speculative parallel `mergeJumpPassLoopParWithSums`, 100% bit-identical to
 `Lir.Opt.mergeJumpPassLoopParWithSums`. -/
@@ -502,7 +692,9 @@ def runStripMineCached (cfg : CacheConfig) (flags : CompileFlags) (workers : Nat
 
 /-- Full incremental per-function `Lir.Opt` pipeline (`runLirOptCached`), 100% bit-identical to
 `Lir.Opt.runPar workers p deny` (and therefore `Lir.Opt.run p deny`). When `store? = none`,
-delegates directly to `Lir.Opt.runPar` with zero serialization overhead. -/
+delegates directly to `Lir.Opt.runPar` with zero serialization overhead; when `store? = some cfg`,
+combines content-addressed per-function caching with every Pillar-3 parallel `Lir.Opt` pass across
+`workers`. -/
 def runLirOptCached (store? : Option CacheConfig) (flags : CompileFlags) (workers : Nat)
     (p : Lir.Program) (deny : Lir.Opt.CopyDeny := .leaf) : IO (Lir.Program × StageStats) := do
   let t0 ← IO.monoMsNow
@@ -513,34 +705,34 @@ def runLirOptCached (store? : Option CacheConfig) (flags : CompileFlags) (worker
   | some cfg =>
       let (p1, st1) ← runLocalCached (some cfg) flags workers p
       let sums1 := Lir.Opt.localSums p1
-      let (p1s, sums1s, st1s) ← slowExitPassCached cfg flags (List.range p.funcs.size) p1 sums1
+      let (p1s, sums1s, st1s) ← slowExitPassCached cfg flags workers (List.range p.funcs.size) p1 sums1
       let (p1m, sums1m, st1m) ← mergeJumpPassCached cfg flags workers Lir.Opt.mergeJumpPassFuel
         .leaf p1s sums1s
-      let (p1v, sums1v) := Lir.Opt.versionOddFuncOrderLoopWithSums Lir.Opt.versionOddFuncFuel
-        .leaf (Lir.Opt.hotFuncOrder p1m.funcs) p1m sums1m
+      let (p1v, sums1v) := Lir.Opt.versionOddFuncLoopParWithSums workers Lir.Opt.versionOddFuncFuel
+        .leaf p1m sums1m
       let (p2, sums2) := Lir.Opt.inlineTailOrderLoopWithSums deny Lir.Opt.tailInlineFuel
         .leaf (Lir.Opt.hotFuncOrder p1v.funcs) p1v sums1v
       let (p3, sums3) := Lir.Opt.inlineHelpersOrderLoopWithSums deny Lir.Opt.helperInlineFuel
         .leaf (Lir.Opt.hotFuncOrder p2.funcs) p2 sums2
-      let (p3t, sums3t, st3t) ← tailLoopPassCached cfg flags (List.range p.funcs.size) p3 sums3
-      let (p4, sums4) := Lir.Opt.versionOddOrderLoopWithSums Lir.Opt.versionOddFuel
-        .leaf (Lir.Opt.hotFuncOrder p3t.funcs) p3t sums3t
-      let (p5, sums5) := Lir.Opt.ifConvOrderLoopWithSums Lir.Opt.ifConvFuel
-        .leaf (Lir.Opt.hotFuncOrder p4.funcs) p4 sums4
-      let (p6, sums6) := Lir.Opt.inlineSelfOrderLoopWithSums Lir.Opt.selfInlineFuel
-        .leaf .leaf (Lir.Opt.hotFuncOrder p5.funcs) p5 sums5
-      let (p7, sums7) := Lir.Opt.unrollOrderLoopWithSums Lir.Opt.unrollFuel
-        .leaf (Lir.Opt.hotFuncOrder p6.funcs) p6 sums6
-      let (p8, _) := Lir.Opt.sinkLoadOrderLoopWithSums Lir.Opt.sinkLoadPassFuel
-        .leaf (Lir.Opt.hotFuncOrder p7.funcs) p7 sums7
+      let (p3t, sums3t, st3t) ← tailLoopPassCached cfg flags workers (List.range p.funcs.size) p3 sums3
+      let (p4, sums4) := Lir.Opt.versionOddLoopParWithSums workers Lir.Opt.versionOddFuel
+        .leaf p3t sums3t
+      let (p5, sums5) := Lir.Opt.ifConvLoopParWithSums workers Lir.Opt.ifConvFuel
+        .leaf p4 sums4
+      let (p6, sums6) := Lir.Opt.inlineSelfLoopParWithSums workers Lir.Opt.selfInlineFuel
+        .leaf .leaf p5 sums5
+      let (p7, sums7) := Lir.Opt.unrollLoopParWithSums workers Lir.Opt.unrollFuel
+        .leaf p6 sums6
+      let (p8, _) := Lir.Opt.sinkLoadPassLoopParWithSums workers Lir.Opt.sinkLoadPassFuel
+        .leaf p7 sums7
       let (p9v, stLv) ← runLoopVersionCached cfg flags workers p8
       let (p9, _, st9m) ← mergeJumpPassCached cfg flags workers Lir.Opt.mergeJumpPassFuel
         (Lir.Opt.sameFuncs p8 p9v) p9v (Lir.Opt.localSums p9v)
       let unchanged := Lir.Opt.sameFuncs p8 p9
-      let q0 := Lir.Opt.stripMine4Program p9
-      let (q1, _) := Lir.Opt.unrollOrderLoopWithSums Lir.Opt.postUnrollFuel
+      let q0 := Lir.Opt.runStripMine4Par workers p9
+      let (q1, _) := Lir.Opt.unrollLoopParWithSums workers Lir.Opt.postUnrollFuel
         (Lir.Opt.unionNatSets unchanged (Lir.Opt.diffFuncs p9 q0))
-        (Lir.Opt.hotFuncOrder q0.funcs) q0 (Lir.Opt.localSums q0)
+        q0 (Lir.Opt.localSums q0)
       let (q2, stSm) ← runStripMineCached cfg flags workers q1
       let (q3, _, stQm) ← mergeJumpPassCached cfg flags workers Lir.Opt.mergeJumpPassFuel
         (Lir.Opt.sameFuncs p9 q2) q2 (Lir.Opt.localSums q2)
@@ -613,90 +805,129 @@ def runBackendPerFuncCached (store? : Option CacheConfig) (flags : CompileFlags)
   let hasExterns := match externCtx? with
     | some ctx => !ctx.externTable.isEmpty
     | none => false
-  let effFlags : CompileFlags :=
-    { flags with isa := isa?, allowRbp := env.allowRbp, externsEnabled := hasExterns }
-  if !hasExterns then
-    let t0 ← IO.monoMsNow
-    let weight := fun fi => lirFuncWeight (compactLir.funcs[fi]?.getD default)
-    let res ← parMapIdxIOE (ε := BackendFuncError) workers weight compactLir.funcs.size
-      fun wTag fi => do
-        let f := compactLir.funcs[fi]!
-        let compute : Unit → Except BackendFuncError BackendFuncArtifact := fun _ => do
-          let xvFunc ← (selectFuncFor isa? fi f).mapError .select
-          let (alloc, _) ← (Xv.Alloc.allocFunc env fi xvFunc {} #[]).mapError .alloc
-          let xl ← (Xv.Alloc.apply xvFunc alloc).mapError .alloc
-          let frame := Xv.Stacking.FrameLayout.produce xl.facts
-          pure { xvFunc, alloc, frame }
-        let key := backendFuncKey effFlags env f
-        match ← getOrComputeE store? .backendFunc key
-            encodeBackendFunc decodeBackendFunc compute wTag with
-        | .error e => return .error e
-        | .ok (art, st) =>
-            match Xv.Alloc.apply art.xvFunc art.alloc with
-            | .error msg => return .error (.alloc msg)
-            | .ok xl => return .ok ((xl, art.alloc, art.frame), st)
-    let dt := (← IO.monoMsNow) - t0
-    match res with
-    | .error e => return .error e
-    | .ok (triples, st) =>
-        let xlFuncs := triples.map (·.1)
-        let allocOuts := (triples.map (·.2.1)).toList
-        let frames := (triples.map (·.2.2)).toList
-        let lprogram : Xv.LProgram := { funcs := xlFuncs, main := compactLir.main, externs := #[] }
-        return .ok {
-          lprogram, allocOuts, frames,
-          combinedStats := { st with wallMs := dt }
-        }
-  else
-    -- Split path with external FFI blobs: `.xvSelect` → `ExternLower.run` → `.xvAllocStack`
-    let tSel0 ← IO.monoMsNow
-    let selWeight := fun fi => lirFuncWeight (compactLir.funcs[fi]?.getD default)
-    let selRes ← parMapIdxIOE (ε := BackendFuncError) workers selWeight compactLir.funcs.size
-      fun wTag fi => do
-        let f := compactLir.funcs[fi]!
-        let key := xvSelectKey effFlags f
-        getOrComputeE store? .xvSelect key encodeXvFunc decodeXvFunc
-          (fun _ => (selectFuncFor isa? fi f).mapError .select) wTag
-    let dtSel := (← IO.monoMsNow) - tSel0
-    match selRes with
-    | .error e => return .error e
-    | .ok (xvFuncs, selSt) =>
-        let xv0 : Xv.VProgram := { funcs := xvFuncs, main := compactLir.main, externs := #[] }
-        let xv := match externCtx? with
-          | some ctx =>
-              Xv.ExternLower.run isa? ctx.externTable ctx.src ctx.fir ctx.gcMap ctx.addrNames xv0
-          | none => xv0
-        let tAlloc0 ← IO.monoMsNow
-        let allocWeight := fun fi => xvFuncWeight (xv.funcs[fi]?.getD default)
-        let allocRes ← parMapIdxIOE (ε := BackendFuncError) workers allocWeight xv.funcs.size
+  -- Fast uncached path: delegate directly to kernel-proved parallel Select + Alloc + Stacking
+  -- with zero B2M16 key-hashing or serialization overhead.
+  match store? with
+  | none =>
+      let t0 ← IO.monoMsNow
+      match Xv.Select.selectForPar workers isa? compactLir with
+      | .error e => return .error (.select e)
+      | .ok xv0 =>
+          let xv := match externCtx? with
+            | some ctx =>
+                if ctx.externTable.isEmpty then xv0
+                else Xv.ExternLower.run isa? ctx.externTable ctx.src ctx.fir ctx.gcMap ctx.addrNames xv0
+            | none => xv0
+          match Xv.Alloc.runProducerPar workers env xv with
+          | .error msg => return .error (.alloc msg)
+          | .ok allocated =>
+              let frames := Xv.Stacking.producePar workers allocated.program
+              let dt := (← IO.monoMsNow) - t0
+              return .ok {
+                lprogram := allocated.program
+                allocOuts := allocated.outs
+                frames
+                combinedStats := { misses := compactLir.funcs.size, wallMs := dt }
+              }
+  | some cfg =>
+      let effFlags : CompileFlags :=
+        { flags with isa := isa?, allowRbp := env.allowRbp, externsEnabled := hasExterns }
+      if !hasExterns then
+        let t0 ← IO.monoMsNow
+        let weight := fun fi => lirFuncWeight (compactLir.funcs[fi]?.getD default)
+        let res ← parMapIdxIOE (ε := BackendFuncError) workers weight compactLir.funcs.size
           fun wTag fi => do
-            let xf := xv.funcs[fi]!
-            let compute : Unit → Except BackendFuncError AllocStackArtifact := fun _ => do
-              let (alloc, _) ← (Xv.Alloc.allocFunc env fi xf {} xv.externs).mapError .alloc
-              let xl ← (Xv.Alloc.apply xf alloc).mapError .alloc
-              let frame := Xv.Stacking.FrameLayout.produce xl.facts
-              pure { alloc, frame }
-            let key := xvAllocStackKey effFlags env xv.externs xf
-            match ← getOrComputeE store? .xvAllocStack key
-                encodeAllocStack decodeAllocStack compute wTag with
-            | .error e => return .error e
-            | .ok (art, st) =>
-                match Xv.Alloc.apply xf art.alloc with
+            let f := compactLir.funcs[fi]!
+            let key := backendFuncKey effFlags env f
+            match ← readEntry cfg .backendFunc key decodeBackendFunc with
+            | .hit art =>
+                match Xv.Alloc.apply art.xvFunc art.alloc with
                 | .error msg => return .error (.alloc msg)
-                | .ok xl => return .ok ((xl, art.alloc, art.frame), st)
-        let dtAlloc := (← IO.monoMsNow) - tAlloc0
-        match allocRes with
+                | .ok xl => return .ok ((xl, art.alloc, art.frame), { hits := 1 })
+            | outcome =>
+                let corr := match outcome with | .corrupt => 1 | _ => 0
+                match selectFuncFor isa? fi f with
+                | .error e => return .error (.select e)
+                | .ok xvFunc =>
+                    match Xv.Alloc.allocFunc env fi xvFunc {} #[] with
+                    | .error msg => return .error (.alloc msg)
+                    | .ok (alloc, _) =>
+                        match Xv.Alloc.apply xvFunc alloc with
+                        | .error msg => return .error (.alloc msg)
+                        | .ok xl =>
+                            let frame := Xv.Stacking.FrameLayout.produce xl.facts
+                            let art : BackendFuncArtifact := { xvFunc, alloc, frame }
+                            let wrote ← writeEntry cfg .backendFunc key (encodeBackendFunc art) wTag
+                            return .ok ((xl, alloc, frame),
+                              { misses := 1, corrupt := corr, writes := if wrote then 1 else 0 })
+        let dt := (← IO.monoMsNow) - t0
+        match res with
         | .error e => return .error e
-        | .ok (triples, allocSt) =>
+        | .ok (triples, st) =>
             let xlFuncs := triples.map (·.1)
             let allocOuts := (triples.map (·.2.1)).toList
             let frames := (triples.map (·.2.2)).toList
-            let lprogram : Xv.LProgram :=
-              { funcs := xlFuncs, main := xv.main, externs := xv.externs }
+            let lprogram : Xv.LProgram := { funcs := xlFuncs, main := compactLir.main, externs := #[] }
             return .ok {
               lprogram, allocOuts, frames,
-              selectStats := { selSt with wallMs := dtSel },
-              allocStackStats := { allocSt with wallMs := dtAlloc }
+              combinedStats := { st with wallMs := dt }
             }
+      else
+        -- Split path with external FFI blobs: `.xvSelect` → `ExternLower.run` → `.xvAllocStack`
+        let tSel0 ← IO.monoMsNow
+        let selWeight := fun fi => lirFuncWeight (compactLir.funcs[fi]?.getD default)
+        let selRes ← parMapIdxIOE (ε := BackendFuncError) workers selWeight compactLir.funcs.size
+          fun wTag fi => do
+            let f := compactLir.funcs[fi]!
+            let key := xvSelectKey effFlags f
+            getOrComputeE (some cfg) .xvSelect key encodeXvFunc decodeXvFunc
+              (fun _ => (selectFuncFor isa? fi f).mapError .select) wTag
+        let dtSel := (← IO.monoMsNow) - tSel0
+        match selRes with
+        | .error e => return .error e
+        | .ok (xvFuncs, selSt) =>
+            let xv0 : Xv.VProgram := { funcs := xvFuncs, main := compactLir.main, externs := #[] }
+            let xv := match externCtx? with
+              | some ctx =>
+                  Xv.ExternLower.run isa? ctx.externTable ctx.src ctx.fir ctx.gcMap ctx.addrNames xv0
+              | none => xv0
+            let tAlloc0 ← IO.monoMsNow
+            let allocWeight := fun fi => xvFuncWeight (xv.funcs[fi]?.getD default)
+            let allocRes ← parMapIdxIOE (ε := BackendFuncError) workers allocWeight xv.funcs.size
+              fun wTag fi => do
+                let xf := xv.funcs[fi]!
+                let key := xvAllocStackKey effFlags env xv.externs xf
+                match ← readEntry cfg .xvAllocStack key decodeAllocStack with
+                | .hit art =>
+                    match Xv.Alloc.apply xf art.alloc with
+                    | .error msg => return .error (.alloc msg)
+                    | .ok xl => return .ok ((xl, art.alloc, art.frame), { hits := 1 })
+                | outcome =>
+                    let corr := match outcome with | .corrupt => 1 | _ => 0
+                    match Xv.Alloc.allocFunc env fi xf {} xv.externs with
+                    | .error msg => return .error (.alloc msg)
+                    | .ok (alloc, _) =>
+                        match Xv.Alloc.apply xf alloc with
+                        | .error msg => return .error (.alloc msg)
+                        | .ok xl =>
+                            let frame := Xv.Stacking.FrameLayout.produce xl.facts
+                            let art : AllocStackArtifact := { alloc, frame }
+                            let wrote ← writeEntry cfg .xvAllocStack key (encodeAllocStack art) wTag
+                            return .ok ((xl, alloc, frame),
+                              { misses := 1, corrupt := corr, writes := if wrote then 1 else 0 })
+            let dtAlloc := (← IO.monoMsNow) - tAlloc0
+            match allocRes with
+            | .error e => return .error e
+            | .ok (triples, allocSt) =>
+                let xlFuncs := triples.map (·.1)
+                let allocOuts := (triples.map (·.2.1)).toList
+                let frames := (triples.map (·.2.2)).toList
+                let lprogram : Xv.LProgram :=
+                  { funcs := xlFuncs, main := xv.main, externs := xv.externs }
+                return .ok {
+                  lprogram, allocOuts, frames,
+                  selectStats := { selSt with wallMs := dtSel },
+                  allocStackStats := { allocSt with wallMs := dtAlloc }
+                }
 
 end IxCC.Incremental.PerFunc

@@ -1223,18 +1223,118 @@ def verifyPlan (o : Options) (limits : Ix.Kernel.Admission.Limits) : ExceptT Fai
     out := out.push s!"time: read {tRead} ms, ingress {tIngress} ms, verify {tVerify} ms"
   return { stdout := out }
 
-/-- Untrusted producer-side incremental certificate builder for certified `compile --cache-dir`:
-accelerates per-function `Select` + `Alloc` + `Stacking` via `Incremental.PerFunc.runBackendPerFuncCached`,
+/-- Deterministic `workers`-way parallel `RcReplay.produceCellsLowered`: runs
+`Own.Plain.plainLowerFirPar`, `Certificate.checkParamTotalPar`,
+`Live.liveMapCellsFullPar`, `Live.liveMapArrCellsPar`, `Live.liveMapWithArrCellsPar`,
+`Live.liveMapPar`, `Certificate.proposalNatCellsPar`, and `Certificate.admitNatCellsPar`
+across `workers`. Provably identical to `RcReplay.produceCellsLowered`
+(`produceCellsLoweredPar_eq`). -/
+def produceCellsLoweredPar (workers : Nat) (cfg : Config) (front : RcReplay.ProducedFir)
+    (natLibEntries : List NatLib.Entry) (nUser : Nat)
+    (diags : List (Option Lam.Prim × String)) (ll : Rt.Rc.Array.ListLayout) :
+    Except Err RcReplay.ProducedCellsLowered := do
+  let boxed := Cfg.Rc.NatCells.Box.run front.firRawOpt
+  let fir := Own.Plain.plainLowerFirPar workers boxed
+  (Own.Plain.Certificate.checkParamTotalPar workers Anf.maxParamTotal fir).mapError fun message =>
+    { stage := .cert, code := "own.plain", message }
+  let enriched := Own.Plain.enrichFirContracts front.src boxed
+  let writtenFir := Own.Plain.enrichWrittenContractsFrom front.src front.anf fir
+  let slow ← NatLib.slowChecked fir natLibEntries nUser diags
+  let tryCellsOwn (bodies : Src.NatMap Own.Plain.Code) (borrows : Own.Plain.BorrowSigs)
+      (uniqs : Own.Plain.UniqSigs) : Except Err RcReplay.ProducedCellsLowered := do
+    let ownP := Own.Plain.Certificate.proposalNatCellsPar workers fir bodies borrows uniqs
+    RcReplay.checkProposalFits ownP
+    let admittedOwn ← (Own.Plain.Certificate.admitNatCellsPar workers fir ownP).mapError fun message =>
+      { stage := .cert, code := "own.plain", message }
+    (Own.Plain.writtenHonouredE writtenFir admittedOwn.borrows admittedOwn.uniqs).mapError
+      fun message => { stage := .cert, code := "assert.contract.written", message }
+    let some candidate := Cfg.Rc.generate fir admittedOwn.bodies |
+      throw { stage := .rt, code := "rc.cfg", message := "ownership candidate lowering declined" }
+    unless Cfg.Rc.checkScopedProgramN true fir admittedOwn.bodies candidate
+        admittedOwn.borrows admittedOwn.uniqs do
+      throw { stage := .rt, code := "rc.scope", message := "scoped dense-source RC gate refused" }
+    let lowered ← (Cfg.Rc.ArrayInline.lowerPublic { names := cfg.names } fir admittedOwn.bodies
+        candidate admittedOwn.borrows admittedOwn.uniqs ll (natCells := true)
+        (slow := slow)).mapError fun message =>
+      { stage := .rt, code := "rc.lower", message }
+    pure { fir, ownP, admittedOwn, cfg := candidate, slow, lowered }
+  let isFallbackRefusal (e : Err) : Bool :=
+    e.code == "cert.parse" || e.code == "own.plain" ||
+    e.code == "rc.cfg" || e.code == "rc.scope"
+  let arrL := Cfg.Rc.ArrayNative.verifiedArrLayoutCells fir
+  let noReset : Src.NatMap Own.Plain.Live.VSet :=
+    arrL.vars.map fun m => m.map fun _ => ()
+  let (fbipBodies, fbipBorrows, fbipUniqs) := Own.Plain.Live.liveMapCellsFullPar workers enriched noReset
+  match tryCellsOwn fbipBodies fbipBorrows fbipUniqs with
+  | .ok pl => pure pl
+  | .error e =>
+    let tryArr (onWrittenOnly : Bool) : Except Err RcReplay.ProducedCellsLowered := do
+      let (arrBodies, arrBorrows, arrUniqs) := Own.Plain.Live.liveMapArrCellsPar workers enriched
+      if onWrittenOnly && !Own.Plain.writtenHonoured writtenFir arrBorrows arrUniqs then
+        throw e
+      match tryCellsOwn arrBodies arrBorrows arrUniqs with
+      | .ok pl => pure pl
+      | .error e' =>
+        if !isFallbackRefusal e' then throw e'
+        else
+          let (bBodies, bBorrows) := Own.Plain.Live.liveMapWithArrCellsPar workers enriched
+          match tryCellsOwn bBodies bBorrows .leaf with
+          | .ok pl => pure pl
+          | .error e'' =>
+            if !isFallbackRefusal e'' then throw e''
+            else
+              let bodies := Own.Plain.Live.liveMapPar workers enriched true
+              tryCellsOwn bodies .leaf .leaf
+    if isFallbackRefusal e then tryArr false
+    else if e.code == "assert.contract.written" then tryArr true
+    else throw e
+
+/-- **Kernel-proved equality (`produceCellsLoweredPar_eq`)**: parallel counted-cells
+ownership + lowering returns the exact same `Except Err ProducedCellsLowered` as
+sequential `RcReplay.produceCellsLowered` for every `workers`. -/
+theorem produceCellsLoweredPar_eq (workers : Nat) (cfg : Config) (front : RcReplay.ProducedFir)
+    (natLibEntries : List NatLib.Entry) (nUser : Nat)
+    (diags : List (Option Lam.Prim × String)) (ll : Rt.Rc.Array.ListLayout) :
+    produceCellsLoweredPar workers cfg front natLibEntries nUser diags ll =
+      RcReplay.produceCellsLowered cfg front natLibEntries nUser diags ll := by
+  have hPlain : Own.Plain.plainLowerFirPar workers = Own.Plain.plainLowerFir :=
+    funext (Own.Plain.plainLowerFir_par_eq workers)
+  have hParams : Own.Plain.Certificate.checkParamTotalPar workers =
+      Own.Plain.Certificate.checkParamTotal :=
+    funext fun lim => funext fun F => Own.Plain.Certificate.checkParamTotal_par_eq workers lim F
+  have hProp : Own.Plain.Certificate.proposalNatCellsPar workers =
+      Own.Plain.Certificate.proposalNatCells :=
+    funext fun F => funext fun b => funext fun br => funext fun u =>
+      Own.Plain.Certificate.proposalNatCells_par_eq workers F b br u
+  have hBud : Own.Plain.Certificate.capturedBudgetPar workers =
+      Own.Plain.Certificate.capturedBudget :=
+    funext (Own.Plain.Certificate.capturedBudget_par_eq workers)
+  have hArr : Own.Plain.Live.liveMapArrCellsPar workers = Own.Plain.Live.liveMapArrCells :=
+    funext (Own.Plain.Live.liveMapArrCells_par_eq workers)
+  have hWithArr : Own.Plain.Live.liveMapWithArrCellsPar workers =
+      Own.Plain.Live.liveMapWithArrCells :=
+    funext (Own.Plain.Live.liveMapWithArrCells_par_eq workers)
+  unfold produceCellsLoweredPar RcReplay.produceCellsLowered
+  simp (config := { zeta := false, zetaHave := false }) only [hPlain, hParams, hProp, hBud, hArr,
+    hWithArr, Own.Plain.Certificate.admitNatCells_par_eq, Own.Plain.Live.liveMapCellsFull_par_eq,
+    Own.Plain.Live.liveMap_par_eq]
+  generalize Cfg.Rc.NatCells.Box.run front.firRawOpt = boxed
+  rfl
+
+/-- Untrusted producer-side parallel & incremental certificate builder for certified `compile`:
+accelerates front-end `Own.Plain` (`cellsFrontPar` + `produceCellsLoweredPar`), per-function
+`Select` + `Alloc` + `Stacking` (`Incremental.PerFunc.runBackendPerFuncCached` with optional
+`cacheCfg?`), and parallel `Stacking.runPar` + `Backend.Par.tunnelPar` + `Backend.Par.orderProducePar`,
 encodes the candidate `CellsCert`/`CellsOptCert`, and hands it off to the 100% uncached trusted
 replay checker (`compileCellsCertifiedCore` → `RcReplay.run*CellsWithExterns`). Zero TCB expansion. -/
 private def produceCellsCertBytesCached (o : Options) (cfgStart : Config) (inp : Input)
-    (cacheCfg : Incremental.Store.CacheConfig) (workers : Nat)
+    (cacheCfg? : Option Incremental.Store.CacheConfig) (workers : Nat)
     (externTable : X86.ExternTable) (addrNames : Std.HashMap Ixon.Address (List String)) :
     ExceptT Err IO (ByteArray × Incremental.Store.CacheStats) := do
   let tFront0 ← IO.monoMsNow
   let (_, cfg', front, pl) ← ExceptT.mk (IO.lazyPure fun _ => do
-    let (lib, cfg', front) ← Recheck.NatCells.cellsFront cfgStart inp
-    let pl ← RcReplay.produceCellsLowered cfg' front lib.entries lib.nUser lib.diags {}
+    let (lib, cfg', front) ← Recheck.NatCells.cellsFrontPar workers cfgStart inp
+    let pl ← produceCellsLoweredPar workers cfg' front lib.entries lib.nUser lib.diags {}
     pure (lib, cfg', front, pl))
   let frontMs := (← IO.monoMsNow) - tFront0
   let layout : Cfg.Rc.Native.Layout :=
@@ -1260,14 +1360,14 @@ private def produceCellsCertBytesCached (o : Options) (cfgStart : Config) (inp :
       if externTable.isEmpty then none
       else some { externTable, src := front.src, fir := pl.fir, gcMap, addrNames }
     let be ← ExceptT.mk <| do
-      match ← Incremental.PerFunc.runBackendPerFuncCached (some cacheCfg) flags workers cfg'.isa
+      match ← Incremental.PerFunc.runBackendPerFuncCached cacheCfg? flags workers cfg'.isa
           rcEnv compactLir extCtx? with
       | .ok r => pure (.ok r)
       | .error e => pure (.error (Incremental.Driver.recheckErrOfFunc e))
     let tLay0 ← IO.monoMsNow
     let stacked ← lift fun _ =>
-      (Xv.Stacking.run be.lprogram be.frames reps rcEnv).mapError (Err.ofBackend ∘ .stacking)
-    let order := X86.Layout.Order.produce (X86.Layout.tunnel stacked.program) stacked.shape
+      (Xv.Stacking.runPar workers be.lprogram be.frames reps rcEnv).mapError (Err.ofBackend ∘ .stacking)
+    let order := Backend.Par.orderProducePar workers (Backend.Par.tunnelPar workers stacked.program) stacked.shape
     let base : Recheck.Cert :=
       { table := front.tableCert, relevance := front.relevance, mid := front.mid,
         alloc := be.allocOuts, frames := be.frames, order, allowRbp := cfg'.env.allowRbp }
@@ -1289,14 +1389,14 @@ private def produceCellsCertBytesCached (o : Options) (cfgStart : Config) (inp :
       if externTable.isEmpty then none
       else some { externTable, src := front.src, fir := pl.fir, gcMap, addrNames }
     let be ← ExceptT.mk <| do
-      match ← Incremental.PerFunc.runBackendPerFuncCached (some cacheCfg) flags workers cfg'.isa
+      match ← Incremental.PerFunc.runBackendPerFuncCached cacheCfg? flags workers cfg'.isa
           rcEnv pl.lowered.runtime.program extCtx? with
       | .ok r => pure (.ok r)
       | .error e => pure (.error (Incremental.Driver.recheckErrOfFunc e))
     let tLay0 ← IO.monoMsNow
     let stacked ← lift fun _ =>
-      (Xv.Stacking.run be.lprogram be.frames reps rcEnv).mapError (Err.ofBackend ∘ .stacking)
-    let order := X86.Layout.Order.produce (X86.Layout.tunnel stacked.program) stacked.shape
+      (Xv.Stacking.runPar workers be.lprogram be.frames reps rcEnv).mapError (Err.ofBackend ∘ .stacking)
+    let order := Backend.Par.orderProducePar workers (Backend.Par.tunnelPar workers stacked.program) stacked.shape
     let base : Recheck.Cert :=
       { table := front.tableCert, relevance := front.relevance, mid := front.mid,
         alloc := be.allocOuts, frames := be.frames, order, allowRbp := cfg'.env.allowRbp }
@@ -1462,23 +1562,23 @@ def compilePlan (o : Options) (limits : Ix.Kernel.Admission.Limits) : ExceptT Fa
     | some f => some <$> phase .usage (readBin f)
     | none => pure none
   let failKind := if o.cert.isSome then Outcome.rejected else Outcome.declined
-  let (certBytesForCore?, certCacheStats?) ← match certBytes?, cacheCfg? with
-    | none, some cacheCfg =>
-        if !o.stdin then
-          let groundedExe :=
-            o.command == "compile" && o.effectiveCertLevel == .grounded && o.embedCert && o.exe.isSome
-          let cfgStart :=
-            if groundedExe then
-              { Config.forInput { names := certRoots } inp with
-                isa := some (o.isa.getD .base), requireIsa := o.isa }
-            else cfg
-          let (cb, st) ← phase .declined (withRetry cfgStart fun cfgAttempt =>
-            produceCellsCertBytesCached o cfgAttempt inp cacheCfg (limits.workers.getD 1)
-              externTable addrNames)
-          pure (some cb, some st)
-        else
-          pure (none, none)
-    | _, _ => pure (certBytes?, none)
+  let workers := limits.workers.getD 1
+  let (certBytesForCore?, certCacheStats?) ←
+    if certBytes?.isNone && o.command == "compile" && !o.stdin &&
+        (cacheCfg?.isSome || workers > 1) then
+      let groundedExe :=
+        o.command == "compile" && o.effectiveCertLevel == .grounded && o.embedCert && o.exe.isSome
+      let cfgStart :=
+        if groundedExe then
+          { Config.forInput { names := certRoots } inp with
+            isa := some (o.isa.getD .base), requireIsa := o.isa }
+        else cfg
+      let (cb, st) ← phase .declined (withRetry cfgStart fun cfgAttempt =>
+        produceCellsCertBytesCached o cfgAttempt inp cacheCfg? workers
+          externTable addrNames)
+      pure (some cb, if cacheCfg?.isSome || o.stats then some st else none)
+    else
+      pure (certBytes?, none)
   let (certBytes, art, exeBytes?, isOpt, claim?, abi?, directStatus?) ← phase failKind (lift fun _ =>
     compileCellsCertifiedCore o cfg inp certBytesForCore? bytes eqBytes certRoots limits externTable)
   let mut outputs : Array Output := #[]

@@ -449,4 +449,18 @@ theorem compilePar_eq_compile (workers : Nat) (p : Lir.Program) (cfg : Config) :
           dsimp only
           exact emitPar_eq_emit workers r.program cfg
 
+/-- Parallel end-to-end optimized back-end (`Lir.Opt.runPar` + `compilePar`),
+provably bit-exact with `Backend.compileOpt` (`compileOptPar_eq_compileOpt`). -/
+def compileOptPar (workers : Nat) (p : Lir.Program) (cfg : Config) : Except Error Artifact :=
+  compilePar workers (Lir.Opt.runPar workers p) cfg
+
+/-- **Kernel-proved end-to-end propositional equality (`compileOptPar_eq_compileOpt`)**:
+for every worker count `workers`, LIR program `p`, and `Config` `cfg`, full
+parallel optimized compilation returns the exact same `Except Error Artifact`
+(including bit-exact ELF bytes) as sequential `Backend.compileOpt`. -/
+theorem compileOptPar_eq_compileOpt (workers : Nat) (p : Lir.Program) (cfg : Config) :
+    compileOptPar workers p cfg = compileOpt p cfg := by
+  unfold compileOptPar compileOpt
+  rw [Lir.Opt.runPar_eq_run, compilePar_eq_compile]
+
 end IxCC.Backend
