@@ -22,6 +22,7 @@ members = [
   "crates/ixon",
   "crates/blackquartz",
   "crates/olean-reader",
+  "crates/ix-zkml-bisect",
 ]
 default-members = [
   "crates/aggregate-controller",
@@ -43,6 +44,7 @@ default-members = [
   "crates/ixon",
   "crates/blackquartz",
   "crates/olean-reader",
+  "crates/ix-zkml-bisect",
 ]
 resolver = "2"
 

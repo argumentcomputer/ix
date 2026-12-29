@@ -22,11 +22,23 @@ roots = [
   "IxCCAiurZkml.Float.Fp8Quire",
   "IxCCAiurZkml.Float.Fp32Spec",
   "IxCCAiurZkml.Float.Fp32Hinted",
+  "IxCCAiurZkml.Float.Fp32TypedHints",
   "IxCCAiurZkml.Matmul.FreivaldsProof",
   "IxCCAiurZkml.Matmul.Blake2bPacked",
   "IxCCAiurZkml.Matmul.Freivalds",
+  "IxCCAiurZkml.Matmul.FreivaldsStage2",
   "IxCCAiurZkml.Transformer.TransformerSpec",
-  "IxCCAiurZkml.Transformer.TransformerBlock"
+  "IxCCAiurZkml.Transformer.TransformerBlock",
+  "IxCCAiurZkml.Quant.Int4W4A8",
+  "IxCCAiurZkml.Quant.MxFp4NvFp4",
+  "IxCCAiurZkml.Quant.BitNet158",
+  "IxCCAiurZkml.Quant.MoeRouter",
+  "IxCCAiurZkml.Guardrail.PolicySpec",
+  "IxCCAiurZkml.Guardrail.GuardrailGate",
+  "IxCCAiurZkml.KvCache.KvCacheSpec",
+  "IxCCAiurZkml.KvCache.KvBlock64Air",
+  "IxCCAiurZkml.Eval.ZkLlmPotEval",
+  "IxCCAiurZkml.Eval.VeriLoRaDelta"
 ]
 leanOptions = { warningAsError = true }
 
@@ -40,4 +52,40 @@ leanOptions = { warningAsError = true }
 name = "zkml-export"
 srcDir = ".."
 root = "IxCCAiurZkml.Export"
+leanOptions = { warningAsError = true }
+
+[[lean_exe]]
+name = "zkml-stage2-tests"
+srcDir = ".."
+root = "IxCCAiurZkml.Matmul.FreivaldsStage2Tests"
+leanOptions = { warningAsError = true }
+
+[[lean_exe]]
+name = "zkml-quant-tests"
+srcDir = ".."
+root = "IxCCAiurZkml.Quant.Tests"
+leanOptions = { warningAsError = true }
+
+[[lean_exe]]
+name = "zkml-guardrail-tests"
+srcDir = ".."
+root = "IxCCAiurZkml.Guardrail.Tests"
+leanOptions = { warningAsError = true }
+
+[[lean_exe]]
+name = "zkml-kv-tests"
+srcDir = ".."
+root = "IxCCAiurZkml.KvCache.Tests"
+leanOptions = { warningAsError = true }
+
+[[lean_exe]]
+name = "zkml-eval-tests"
+srcDir = ".."
+root = "IxCCAiurZkml.Eval.Tests"
+leanOptions = { warningAsError = true }
+
+[[lean_exe]]
+name = "zkml-eval-export"
+srcDir = ".."
+root = "IxCCAiurZkml.Eval.ExportAll"
 leanOptions = { warningAsError = true }

@@ -12,6 +12,14 @@
 //!   randomizer columns, telescoping half-stride quotient blinding, and
 //!   standalone non-segmented ROM).
 use super::*;
+#[path = "stage2_freivalds.rs"]
+pub mod stage2_freivalds;
+pub use stage2_freivalds::{
+  Stage1MatrixCommitment, Stage1StreamBinding, Stage1StreamSpec,
+  Stage2FreivaldsBinding, V7Stage2Challenges, canonical_prefix1_poly,
+  canonical_stride_poly, commitment64_to_bytes, derive_stage2_challenge_fp5,
+  ext5_to_u64s, ext5_to_vals, extract_v7_stage2_challenges, vals_to_ext5,
+};
 use multi_stark::{
   batch::{BatchMessage, BatchPreamble, Retention, ShardInput},
   config::{Com, ProofConfig},
