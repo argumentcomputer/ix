@@ -88,3 +88,8 @@ import IxOS.CapProof
 import IxOS.FormatProof
 import IxOS.RtMBridge
 import IxOS.NativeMonitor
+import IxOS.DevCompiler.Abi
+import IxOS.DevCompiler.X86Emit
+import IxOS.DevCompiler.IxonDecode
+import IxOS.DevCompiler.UnitCompile
+import IxOS.DevCompiler.Proof
