@@ -261,14 +261,31 @@ def stripGitTagHeader (expected : Ix.TagRegistry.ObjectTag) (bytes : ByteArray) 
 
 /-! ## 3. Production Cryptographic Header Predicates (`F9 00/02/04/05/20..22`) -/
 
-/-- True iff `bytes` begins with a production-versioned PQ signature header
-    (`F9 20` `SLH-DSA-BLAKE2b-256s`, `F9 21` `SLH-DSA-SHAKE-256s`, or `F9 22` `ML-DSA-87`).
-    Matches `crates/ixde-git/src/wire.rs::is_pq_signature_tag` and rejects `F9 11` / `0xFF.*`. -/
+/-- Exact canonical PQ signature payload byte length (excluding the 4-byte `F9 xx 00 06` header),
+    matching `Cryptix.BlackQuartz.sigBytes` (`29792` B for FIPS 205 SLH-DSA-256s) and
+    `Cryptix.CertiMLDSA.Params.mlDsa87.sigSize` (`4627` B for FIPS 204 ML-DSA-87) (`P2-9`). -/
+def minPqSigPayloadBytes : UInt8 → Option Nat
+  | 0x20 => some 29792  -- F9 20: SLH-DSA-BLAKE2b-256s (BlackQuartz)
+  | 0x21 => some 29792  -- F9 21: SLH-DSA-SHAKE-256s (FIPS 205)
+  | 0x22 => some 4627   -- F9 22: ML-DSA-87 (FIPS 204)
+  | _    => none
+
+/-- Minimum total wire bytes (`4-byte header + canonical signature payload`) per PQ algorithm (`P2-9`). -/
+def minPqSigWireBytes (subByte : UInt8) : Option Nat :=
+  (minPqSigPayloadBytes subByte).map (· + 4)
+
+/-- True iff `bytes` carries a production-versioned PQ signature header
+    (`F9 20` `SLH-DSA-BLAKE2b-256s`, `F9 21` `SLH-DSA-SHAKE-256s`, or `F9 22` `ML-DSA-87`)
+    AND satisfies the minimum canonical signature byte length (`29796` B for `F9 20`/`F9 21`,
+    `4631` B for `F9 22`) (`P2-9`). Rejects 4-byte header-only payloads, `F9 11`, and `0xFF.*`. -/
 def isPqSignatureHeader (bytes : ByteArray) : Bool :=
   match bytes.data.toList with
   | 0xF9 :: b1 :: maj :: min :: _ =>
-    (b1 == 0x20 || b1 == 0x21 || b1 == 0x22) &&
-    (Ix.IxVersion.validateProduction ⟨maj, min⟩).isOk
+    match minPqSigWireBytes b1 with
+    | some minLen =>
+      bytes.size ≥ minLen &&
+      (Ix.IxVersion.validateProduction ⟨maj, min⟩).isOk
+    | none => false
   | _ => false
 
 /-- True iff `bytes` begins with a production-versioned `CertiWHIR` proof header
@@ -292,6 +309,14 @@ def isCertiFriHeader (bytes : ByteArray) : Bool :=
 theorem isPqSignatureHeader_rejects_legacyAkita (payload : List UInt8) :
     isPqSignatureHeader (ByteArray.mk ([0xF9, 0x11, 0x00, 0x06] ++ payload).toArray) = false := by
   rfl
+
+theorem isPqSignatureHeader_rejects_headerOnly_slh :
+    isPqSignatureHeader (ByteArray.mk #[0xF9, 0x20, 0x00, 0x06]) = false := by
+  decide
+
+theorem isPqSignatureHeader_rejects_headerOnly_mldsa :
+    isPqSignatureHeader (ByteArray.mk #[0xF9, 0x22, 0x00, 0x06]) = false := by
+  decide
 
 /-! ## 4. Strict `128`-Lowercase-Hex (`64 B` `B2M16`) Decoder -/
 

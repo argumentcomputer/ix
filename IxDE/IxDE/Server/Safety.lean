@@ -107,9 +107,18 @@ private def checkSegments (fullPath : String) : List String → Except SafetyErr
     else
       checkSegments fullPath rest
 
+private def listContainsChars (haystack needle : List Char) : Bool :=
+  match haystack with
+  | [] => needle.isEmpty
+  | _ :: rest => listHasPrefixChars haystack needle || listContainsChars rest needle
+
+private def containsSubstrChars (s sub : String) : Bool :=
+  listContainsChars s.toList sub.toList
+
 /-- Pure fail-closed validation of a repository-relative path.
     Refuses empty paths, leading `/`, NUL/control bytes, `\`, `.`/`..`/empty segments,
-    reserved directories (`.git`, `.lake`, `.lane`, `.ixde`), and temp suffixes. -/
+    reserved directories (`.git`, `.lake`, `.lane`, `.ixde`), and temp suffixes (including
+    PID/nonce-suffixed `.ixde-tmp.*` / `.lane-tmp.*`). -/
 def validateRepoRelPath (path : String) : Except SafetyError String := do
   if path.isEmpty then
     throw .emptyPath
@@ -119,11 +128,28 @@ def validateRepoRelPath (path : String) : Except SafetyError String := do
     throw (.backslashForbidden path)
   if startsWithSlash path then
     throw (.absolutePath path)
-  if tempSuffixes.any (fun suf => endsWithStrChars path suf) then
+  if tempSuffixes.any (fun suf => endsWithStrChars path suf || containsSubstrChars path (suf ++ ".")) then
     throw (.tempSuffixForbidden path)
   let segs := splitOnSlash path
   checkSegments path segs
   pure path
+
+/-- Pure boundary-safe prefix stripper handling both regular roots (`/repo`) AND filesystem
+    root `"/"` without producing `"//"`. Returns `some relPath` iff `realTarget` is strictly
+    inside `realRoot` (pure `List Char` implementation for kernel reducibility). -/
+def stripRootPrefix (realRootStr realTarget : String) : Option String :=
+  if realRootStr.isEmpty || realTarget.isEmpty then none
+  else if realRootStr == "/" then
+    match realTarget.toList with
+    | '/' :: c :: rest => some (String.ofList (c :: rest))
+    | _ => none
+  else
+    let rootCs := if endsWithSlash realRootStr then realRootStr.toList.dropLast else realRootStr.toList
+    let pfxCs := rootCs ++ ['/']
+    let tgtCs := realTarget.toList
+    if listHasPrefixChars tgtCs pfxCs then
+      some (String.ofList (tgtCs.drop pfxCs.length))
+    else none
 
 /-- Pure boundary-safe containment check on normalized absolute POSIX paths:
     returns `true` iff `realTarget == realRoot` or `realTarget` is strictly inside `realRoot/`
@@ -181,14 +207,12 @@ private def checkPrefixSymlinks (realRootStr : String) (base : System.FilePath)
         if !isPathWithinRoot realRootStr rp.toString then
           return .error (.symlinkEscape relPath s!"symlink '{next}' targets '{rp}' outside root")
         -- Also verify symlink target does not point inside a reserved directory (`.git`, etc.)!
-        let relSuffix :=
-          if rp.toString.startsWith (realRootStr ++ "/") then
-            (rp.toString.drop (realRootStr.length + 1)).toString
-          else ""
-        if !relSuffix.isEmpty then
-          match validateRepoRelPath relSuffix with
-          | .error e => return .error (.symlinkEscape relPath s!"symlink targets forbidden path: {e}")
-          | .ok _ => pure ()
+        -- Handles `realRootStr == "/"` cleanly via `stripRootPrefix` without forming `"//"`.
+        if let some relSuffix := stripRootPrefix realRootStr rp.toString then
+          if !relSuffix.isEmpty then
+            match validateRepoRelPath relSuffix with
+            | .error e => return .error (.symlinkEscape relPath s!"symlink targets forbidden path: {e}")
+            | .ok _ => pure ()
     checkPrefixSymlinks realRootStr base relPath rest next
 
 /-- Resolve and confine `relPath` strictly inside `repoRoot`:
@@ -266,5 +290,14 @@ theorem isPathWithinRoot_rejects_sibling_prefix :
 
 theorem isPathWithinRoot_accepts_child :
     isPathWithinRoot "/tmp/repo" "/tmp/repo/Foo/Bar.lean" = true := by decide
+
+theorem stripRootPrefix_root_slash :
+    stripRootPrefix "/" "/.git/config" = some ".git/config" := by decide
+
+theorem stripRootPrefix_normal_root :
+    stripRootPrefix "/tmp/repo" "/tmp/repo/.git/config" = some ".git/config" := by decide
+
+theorem stripRootPrefix_trailing_slash_root :
+    stripRootPrefix "/tmp/repo/" "/tmp/repo/.git/config" = some ".git/config" := by decide
 
 end IxDE.Server.Safety

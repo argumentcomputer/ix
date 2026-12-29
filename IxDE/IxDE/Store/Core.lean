@@ -247,6 +247,29 @@ def computeOpId (seq : UInt64) (desc : String) (ws : List Workspace) (bms : List
       encU64LE seq ++ encString desc ++ encList encWorkspace ws ++ encList encBookmark bms
   Address.b2m16Pure (ByteArray.mk payload.toArray)
 
+/-- Strict `64 B` `B2M16` address width validator (`P2-5`: refuses malformed padded/truncated addresses). -/
+def requireAddr64 (label : String) (a : Address) : Except StoreError Address :=
+  if a.hash.size == 64 then .ok a
+  else .error (.invalidArg s!"{label}: expected 64-byte B2M16 address, got {a.hash.size} bytes")
+
+/-- Checked canonical binary commit record encoder enforcing exact `64 B` `B2M16` address width
+    on `commitId`, `changeId`, `treeHash`, every parent, and every predecessor (`P2-5`). -/
+def encodeCommitRecordChecked (c : Commit) (ver : Ix.IxVersion := Ix.IxVersion.current) :
+    Except StoreError ByteArray := do
+  let _ ← requireAddr64 "commit.commitId" c.commitId
+  let _ ← requireAddr64 "commit.changeId" c.changeId
+  let _ ← requireAddr64 "commit.treeHash" c.treeHash
+  for p in c.parents do
+    let _ ← requireAddr64 "commit.parent" p
+  for pr in c.predecessors do
+    let _ ← requireAddr64 "commit.predecessor" pr
+  let bs :=
+    workspaceRevHeaderBytes ver ++ [VCS_SUBKIND_COMMIT] ++
+      encAddr64 c.commitId ++ encAddr64 c.changeId ++ encList encAddr64 c.parents ++
+      encAddr64 c.treeHash ++ encString c.description ++ encString c.author ++
+      encU64LE c.seq ++ encList encAddr64 c.predecessors
+  pure (ByteArray.mk bs.toArray)
+
 /-- Canonical binary commit record (`E9 0A 00 06 11`). -/
 def encodeCommitRecord (c : Commit) (ver : Ix.IxVersion := Ix.IxVersion.current) : ByteArray :=
   let bs :=
@@ -298,6 +321,20 @@ def decodeCommitRecord (bytes : ByteArray) : Option Commit :=
                           else none
                         | _ => none
       | [] => none
+
+/-- Checked canonical binary `OpEntry` encoder enforcing exact `64 B` address widths (`P2-5`). -/
+def encodeOpEntryChecked (op : OpEntry) (ver : Ix.IxVersion := Ix.IxVersion.current) :
+    Except StoreError ByteArray := do
+  let _ ← requireAddr64 "opEntry.opId" op.opId
+  for w in op.workspaces do
+    let _ ← requireAddr64 s!"opEntry.workspace({w.name})" w.wcCommitId
+  for b in op.bookmarks do
+    let _ ← requireAddr64 s!"opEntry.bookmark({b.name})" b.commitId
+  let bs :=
+    eventsLogHeaderBytes ver ++ [VCS_SUBKIND_OPENTRY] ++
+      encAddr64 op.opId ++ encU64LE op.seq ++ encString op.description ++
+      encList encWorkspace op.workspaces ++ encList encBookmark op.bookmarks
+  pure (ByteArray.mk bs.toArray)
 
 /-- Canonical binary `OpEntry` record (`E9 0B 00 06 13`). -/
 def encodeOpEntry (op : OpEntry) (ver : Ix.IxVersion := Ix.IxVersion.current) : ByteArray :=
@@ -681,25 +718,36 @@ def findFirstCommonAncGo (repo : IxStoreRepo) (ancs1 : Std.HashMap Address Unit)
         | none => []
       findFirstCommonAncGo repo ancs1 fuel (rest ++ ps) (seen.insert cid ())
 
-/-- Compute the Lowest Common Ancestor `SemTree` of two commits `p1` and `p2`. -/
-def lcaTreeOf (repo : IxStoreRepo) (p1 p2 : Address) : List SemTreeEntry :=
+/-- Compute the Lowest Common Ancestor `SemTree` between a set of already-merged parent commits
+    and an additional parent `px` (used for pairwise LCA octopus merges, `P2-5`). -/
+def lcaTreeOfSet (repo : IxStoreRepo) (mergedParents : List Address) (px : Address) :
+    List SemTreeEntry :=
   let fuel := repo.commitOrder.size + 16
-  let ancs1 := collectAncestorsGo repo fuel [p1] {}
-  match findFirstCommonAncGo repo ancs1 fuel [p2] {} with
+  let ancsMerged := collectAncestorsGo repo fuel mergedParents {}
+  match findFirstCommonAncGo repo ancsMerged fuel [px] {} with
   | some lcaCid => treeOfCommitId repo lcaCid
   | none => []
 
-/-- Compute combined parent tree for 0, 1, or multi-parent semantic merges via LCA 3-way merge. -/
+/-- Compute the Lowest Common Ancestor `SemTree` of two commits `p1` and `p2`. -/
+def lcaTreeOf (repo : IxStoreRepo) (p1 p2 : Address) : List SemTreeEntry :=
+  lcaTreeOfSet repo [p1] p2
+
+/-- Compute combined parent tree for 0, 1, or multi-parent (octopus) semantic merges using
+    exact pairwise LCA against the accumulated parent frontier at every step (`P2-5`). -/
 def combinedParentsTree (repo : IxStoreRepo) : List Address → List SemTreeEntry
   | [] => []
   | [p] => treeOfCommitId repo p
   | p1 :: p2 :: rest =>
-    let base := lcaTreeOf repo p1 p2
-    let m12 := mergeSemTrees base (treeOfCommitId repo p1) (treeOfCommitId repo p2)
-    let rec foldRest (acc : List SemTreeEntry) : List Address → List SemTreeEntry
+    let base12 := lcaTreeOf repo p1 p2
+    let m12 := mergeSemTrees base12 (treeOfCommitId repo p1) (treeOfCommitId repo p2)
+    let rec foldRest (acc : List SemTreeEntry) (mergedParents : List Address) :
+        List Address → List SemTreeEntry
       | [] => acc
-      | px :: r => foldRest (mergeSemTrees base acc (treeOfCommitId repo px)) r
-    foldRest m12 rest
+      | px :: r =>
+        let pairBase := lcaTreeOfSet repo mergedParents px
+        let nextAcc := mergeSemTrees pairBase acc (treeOfCommitId repo px)
+        foldRest nextAcc (px :: mergedParents) r
+    foldRest m12 [p1, p2] rest
 
 def remapWorkspaceList (rewrites : Std.HashMap Address Address) : List Workspace → List Workspace
   | [] => []
@@ -933,9 +981,13 @@ def allParentsExist (repo : IxStoreRepo) : List Address → Bool
   | p :: rest => (findCommit repo p).isSome && allParentsExist repo rest
 
 /-- Create a new JJ change (`jj new`) on top of `parents` (1 parent for normal/branching,
-    2+ parents for a 3-way semantic merge commit!), pointing workspace `wsName` at it. -/
+    2+ parents for a 3-way semantic merge commit!), pointing workspace `wsName` at it.
+    Enforces exact `64 B` `B2M16` address width on every explicit parent (`P2-5`). -/
 def newCommitOp (repo : IxStoreRepo) (wsName : String) (parents : List Address)
     (description : String) : Except StoreError (IxStoreRepo × Commit) :=
+  if !(parents.all (fun p => p.hash.size == 64)) then
+    .error (.invalidArg "newCommitOp: malformed parent address (expected 64-byte B2M16 digest)")
+  else
   let resolvedParents : List Address :=
     match parents with
     | [] =>
@@ -962,6 +1014,9 @@ def newCommitOp (repo : IxStoreRepo) (wsName : String) (parents : List Address)
 /-- Checkout commit `targetCommitId` into workspace `wsName` (`jj edit`). -/
 def editCommitOp (repo : IxStoreRepo) (wsName : String) (targetCommitId : Address) :
     Except StoreError (IxStoreRepo × Commit) :=
+  if targetCommitId.hash.size != 64 then
+    .error (.invalidArg "editCommitOp: malformed commit address (expected 64-byte B2M16 digest)")
+  else
   match findCommit repo targetCommitId with
   | none => .error (.notFound "target commit not found")
   | some c =>
@@ -1035,6 +1090,8 @@ def squashOp (repo : IxStoreRepo) (wsName : String) :
 def setBookmarkOp (repo : IxStoreRepo) (bmName : String) (targetCid : Address) :
     Except StoreError IxStoreRepo :=
   if bmName.isEmpty then .error (.invalidArg "empty bookmark name")
+  else if targetCid.hash.size != 64 then
+    .error (.invalidArg "setBookmarkOp: malformed commit address (expected 64-byte B2M16 digest)")
   else
     match findCommit repo targetCid with
     | none => .error (.notFound "target commit not found")

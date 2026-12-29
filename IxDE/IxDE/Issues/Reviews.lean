@@ -182,27 +182,34 @@ def signingDigest (r : ReviewRecord) : Address :=
     encOpt encAddr64 r.milestoneProofAddr
   Address.b2m16Pure (ByteArray.mk payload.toArray)
 
-/-- Extract production `PqSigAlg` from a `pqSignature` wire payload (`F9 20/21/22`). -/
-def extractPqSigAlg? (sigBytes : ByteArray) : Option PqSigAlg :=
+/-- Extract production `PqSigAlg`, wire `payloadOffset`, and canonical minimum payload byte length
+    via `Ix.TagRegistry.peekHeader` (`P1-19` & `P2-9`). -/
+def extractPqSigHeaderInfo? (sigBytes : ByteArray) : Option (PqSigAlg × Nat × Nat) :=
   match Ix.TagRegistry.peekHeader sigBytes (allowTestOnly := false) with
   | .ok h =>
     match h.tag with
-    | .slhDsaBlake2b256s => some .slhDsaBlake2b256s
-    | .slhDsaShake256s   => some .slhDsaShake256s
-    | .mlDsa87CoSig      => some .mlDsa87CoSig
+    | .slhDsaBlake2b256s => some (.slhDsaBlake2b256s, h.payloadOffset, 29792)
+    | .slhDsaShake256s   => some (.slhDsaShake256s, h.payloadOffset, 29792)
+    | .mlDsa87CoSig      => some (.mlDsa87CoSig, h.payloadOffset, 4627)
     | _                  => none
   | .error _ => none
 
-/-- Verify a `ReviewRecord`'s PQ signature fail-closed using `verifyPq` against `reviewerKeyAddr`. -/
+/-- Extract production `PqSigAlg` from a `pqSignature` wire payload (`F9 20/21/22`). -/
+def extractPqSigAlg? (sigBytes : ByteArray) : Option PqSigAlg :=
+  (extractPqSigHeaderInfo? sigBytes).map Prod.fst
+
+/-- Verify a `ReviewRecord`'s PQ signature fail-closed using `verifyPq` against `reviewerKeyAddr`:
+    uses `TagRegistry.peekHeader`'s `payloadOffset` and enforces minimum canonical PQ signature
+    byte lengths (`29792` B for `F9 20`/`F9 21`, `4627` B for `F9 22`) (`P1-19`). -/
 def verifyPqSignature (verifyPq : PqVerifier) (reviewerKeyAddr : Address)
     (r : ReviewRecord) : Except String Unit := do
   let some sig := r.pqSignature
     | throw "reviewRecord: missing PQ signature"
-  let some alg := extractPqSigAlg? sig
+  let some (alg, payloadOffset, minPayloadLen) := extractPqSigHeaderInfo? sig
     | throw "reviewRecord: pqSignature does not carry production F9 20/21/22 header"
-  if sig.size ≤ 4 then
-    throw "reviewRecord: empty PQ signature payload"
-  let rawSig := sig.extract 4 sig.size
+  if sig.size < payloadOffset + minPayloadLen then
+    throw s!"reviewRecord: PQ signature payload truncated ({sig.size - payloadOffset} < {minPayloadLen} bytes)"
+  let rawSig := sig.extract payloadOffset sig.size
   if !verifyPq alg reviewerKeyAddr r.signingDigest rawSig then
     throw "reviewRecord: PQ signature verification failed"
   return ()
@@ -309,14 +316,33 @@ def classifySemanticMerge (base left right : List SemTreeEntry) : SemanticMergeC
     else
       .disjoint
 
-/-- Erase a `PreDecl`'s top-level symbol name to compute its pure α-invariant body digest
-    for detecting `cascadeRenameOp` pure renames across `IxStoreRepo` trees. -/
+/-- Canonicalize a list of mutual declarations by replacing every internal mutual declaration name
+    consistently with positional placeholders `_mut_0`, `_mut_1`, ... across all bodies AND erasing
+    top-level declaration names (`P1-19`: α/rename-invariant hashing for `.mutual` blocks!). -/
+private def canonicalizeMutualDecls (ds : List IxDE.PreIxon.PreDecl) : List IxDE.PreIxon.PreDecl :=
+  let indexed := ds.zipIdx
+  let renames : List (String × String) := indexed.filterMap fun (d, i) =>
+    let nm := IxDE.PreIxon.preDeclName d
+    if nm.isEmpty then none else some (nm, s!"_mut_{i}")
+  let applyRenames (d : IxDE.PreIxon.PreDecl) : IxDE.PreIxon.PreDecl :=
+    renames.foldl (fun acc (oldNm, canonNm) =>
+      IxDE.PreIxon.renamePreDecl oldNm canonNm true acc) d
+  ds.map fun d =>
+    match applyRenames d with
+    | .defn k _ us bs rt bd attrs => .defn k "" us bs rt bd attrs
+    | .axio _ us bs rt attrs => .axio "" us bs rt attrs
+    | .induct k _ us ps rt cs attrs => .induct k "" us ps rt cs attrs
+    | .mutual inner => .mutual inner
+
+/-- Erase a `PreDecl`'s top-level symbol name (and canonicalize internal names inside `.mutual`
+    blocks, `P1-19`) to compute its pure α-invariant body digest for detecting `cascadeRenameOp`
+    pure renames across `IxStoreRepo` trees. -/
 def bodyHashPreDecl (d : IxDE.PreIxon.PreDecl) : Address :=
   let erased : IxDE.PreIxon.PreDecl := match d with
     | .defn k _ us bs rt bd attrs => .defn k "" us bs rt bd attrs
     | .axio _ us bs rt attrs => .axio "" us bs rt attrs
     | .induct k _ us ps rt cs attrs => .induct k "" us ps rt cs attrs
-    | .mutual ds => .mutual ds
+    | .mutual ds => .mutual (canonicalizeMutualDecls ds)
   IxDE.PreIxon.hashPreDecl erased
 
 /-- Project a `SemTree` into a name-erased body-hash `SemTree` using `repo.decls` when available
@@ -434,12 +460,12 @@ namespace ReviewMergeState
 def init (authority : Grant) : ReviewMergeState :=
   { authority, reviews := [], candidates := [] }
 
-/-- Submit a `ReviewRecord` (`E9 1A`), verifying its PQ signature when `requirePqSig = true`
-    or when `pqSignature` is present, and updating `candidates` strictly as a **candidate-only**
+/-- Submit a `ReviewRecord` (`E9 1A`), verifying its PQ signature fail-closed by default
+    (`requirePqSig := true`, `P1-19`), and updating `candidates` strictly as a **candidate-only**
     proposal while leaving `st.authority` 100% untouched! -/
 def submitReviewDecision (st : ReviewMergeState) (reviewId : Address) (rec_ : ReviewRecord)
     (verifyPq : PqVerifier) (reviewerKeyAddr : Address)
-    (requirePqSig : Bool := false) : Except String ReviewMergeState := do
+    (requirePqSig : Bool := true) : Except String ReviewMergeState := do
   let recHash ← rec_.recordHash
   if requirePqSig || rec_.pqSignature.isSome then
     rec_.verifyPqSignature verifyPq reviewerKeyAddr

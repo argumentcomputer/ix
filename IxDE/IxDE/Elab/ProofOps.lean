@@ -494,14 +494,16 @@ structure SorryOrigin where
   constAddr?   : Option Address := none
   deriving BEq, Repr, Inhabited
 
-/-- Exact `B2M16`-tagged `nearestSorryConstants` traversal over `IxElabEnv`:
+def fuelExhaustedAxiomName : Ix.Name := Name.mkStr2 "_ixde" "fuelExhausted"
+
+/-- Checked `B2M16`-tagged `nearestSorryConstants` traversal over `IxElabEnv` (`P2-6`):
     stops at the nearest declarations on each dependency path whose own type or value directly
-    mentions `sorryAx` (never looking behind one already found!). -/
-def nearestSorryConstants (env : IxElabEnv) (lite? : Option IxonLiteV6Env := none)
-    (root : Ix.Name) (fuel : Nat := 4096) : Array SorryOrigin :=
-  let rec go : Nat → List Ix.Name → NameSet → List SorryOrigin → Array SorryOrigin
-    | 0, _, _, revFound => Array.mk revFound.reverse
-    | _, [], _, revFound => Array.mk revFound.reverse
+    mentions `sorryAx`, and **fails closed** on fuel exhaustion instead of silently truncating! -/
+def nearestSorryConstantsChecked (env : IxElabEnv) (lite? : Option IxonLiteV6Env := none)
+    (root : Ix.Name) (fuel : Nat := 4096) : Except String (Array SorryOrigin) :=
+  let rec go : Nat → List Ix.Name → NameSet → List SorryOrigin → Except String (Array SorryOrigin)
+    | 0, _ :: _, _, _ => .error "nearestSorryConstants: traversal fuel exhausted (fail-closed)"
+    | _, [], _, revFound => .ok (Array.mk revFound.reverse)
     | f + 1, curr :: stack, visited, revFound =>
       match env.find? curr with
       | none => go f stack visited revFound
@@ -526,11 +528,20 @@ def nearestSorryConstants (env : IxElabEnv) (lite? : Option IxonLiteV6Env := non
           go f stack' visited' revFound
   go fuel [root] (NameSet.empty.insert root) []
 
-/-- Pure transitive axiom collector over `IxElabEnv` (collects all `.axiomInfo` reachable from `root`). -/
-def collectAxiomsPure (env : IxElabEnv) (root : Ix.Name) (fuel : Nat := 4096) : Array Ix.Name :=
-  let rec go : Nat → List Ix.Name → NameSet → List Ix.Name → Array Ix.Name
-    | 0, _, _, revAx => Array.mk revAx.reverse
-    | _, [], _, revAx => Array.mk revAx.reverse
+/-- Exact `B2M16`-tagged `nearestSorryConstants` traversal over `IxElabEnv` (fail-closed sentinel
+    on fuel exhaustion, `P2-6`). -/
+def nearestSorryConstants (env : IxElabEnv) (lite? : Option IxonLiteV6Env := none)
+    (root : Ix.Name) (fuel : Nat := 4096) : Array SorryOrigin :=
+  match nearestSorryConstantsChecked env lite? root fuel with
+  | .ok arr => arr
+  | .error _ => #[{ declName := "<fuel-exhausted>", rawConstName := "<fuel-exhausted>", constAddr? := none }]
+
+/-- Checked transitive axiom collector over `IxElabEnv` failing closed on fuel exhaustion (`P2-6`). -/
+def collectAxiomsChecked (env : IxElabEnv) (root : Ix.Name) (fuel : Nat := 4096) :
+    Except String (Array Ix.Name) :=
+  let rec go : Nat → List Ix.Name → NameSet → List Ix.Name → Except String (Array Ix.Name)
+    | 0, _ :: _, _, _ => .error "collectAxioms: traversal fuel exhausted (fail-closed)"
+    | _, [], _, revAx => .ok (Array.mk revAx.reverse)
     | f + 1, curr :: stack, visited, revAx =>
       match env.find? curr with
       | none =>
@@ -550,10 +561,18 @@ def collectAxiomsPure (env : IxElabEnv) (root : Ix.Name) (fuel : Nat := 4096) : 
         go f stack' visited' revAx'
   go fuel [root] (NameSet.empty.insert root) []
 
-/-- Check whether `root` or any transitive dependency is `unsafe` or `partial`. -/
+/-- Pure transitive axiom collector over `IxElabEnv` (emits non-standard `fuelExhaustedAxiomName`
+    and `sorryAxName` fail-closed on fuel exhaustion, `P2-6`). -/
+def collectAxiomsPure (env : IxElabEnv) (root : Ix.Name) (fuel : Nat := 4096) : Array Ix.Name :=
+  match collectAxiomsChecked env root fuel with
+  | .ok arr => arr
+  | .error _ => #[fuelExhaustedAxiomName, sorryAxName]
+
+/-- Check whether `root` or any transitive dependency is `unsafe` or `partial`.
+    **P2-6:** Fails closed (`true`) on fuel exhaustion instead of returning `false`! -/
 def usesUnsafeOrPartial (env : IxElabEnv) (root : Ix.Name) (fuel : Nat := 4096) : Bool :=
   let rec go : Nat → List Ix.Name → NameSet → Bool
-    | 0, _, _ => false
+    | 0, _ :: _, _ => true
     | _, [], _ => false
     | f + 1, curr :: stack, visited =>
       match env.find? curr with
@@ -877,9 +896,16 @@ def verifyDecl
 
   let lite? := (compileClosedEnvV6 elabEnv none []).toOption
   let typePretty := ppIxExpr (Expr.ConstantInfo.getCnstPure ci).type
-  let axiomsArr := collectAxiomsPure elabEnv targetNm
+  let (axiomsArr, fuelFailedAx) := match collectAxiomsChecked elabEnv targetNm with
+    | .ok arr => (arr, false)
+    | .error _ => (#[fuelExhaustedAxiomName, sorryAxName], true)
   let hasSorryAx := axiomsArr.contains sorryAxName
-  let sorryOrigins := if hasSorryAx then nearestSorryConstants elabEnv lite? targetNm else #[]
+  let (sorryOrigins, fuelFailedSorry) :=
+    if hasSorryAx then
+      match nearestSorryConstantsChecked elabEnv lite? targetNm with
+      | .ok arr => (arr, false)
+      | .error _ => (#[{ declName := "<fuel-exhausted>", rawConstName := "<fuel-exhausted>" }], true)
+    else (#[], false)
   let sorryStatus : SorryStatus :=
     if target.hasSorry || sorryOrigins.any (·.declName == target.name) then .direct
     else if hasSorryAx then .transitive
@@ -904,23 +930,39 @@ def verifyDecl
             match elabModuleInteractive bStx canonicalBaselineLoaded? opts.seedPrelude true with
             | .error _ => standardAxiomNames
             | .ok bEnv =>
-              if bEnv.contains targetNm then collectAxiomsPure bEnv targetNm
+              if bEnv.contains targetNm then
+                match collectAxiomsChecked bEnv targetNm with
+                | .ok arr => arr
+                | .error _ => standardAxiomNames
               else standardAxiomNames
     else standardAxiomNames
 
   let newAxiomsArr := axiomsArr.filter fun ax => !baselineAxiomsArr.contains ax
 
-  -- Optional `--expected-type` check via elaboration against `elabEnv`
+  -- P2-6: `--expected-type` parsed strictly as a term AST via `Ix.Frontend.Parser.parseTerm`
+  -- (ZERO raw string interpolation into a module harness!) and checked with `allowSorry := false`!
   let (expTypeOk, expDiag) := match opts.expectedType? with
     | none => (true, "")
     | some expTy =>
-      let harness := s!"def _ixde_expected_check : ({expTy}) := {target.name}"
-      match parseModuleBytesStrict (Sym.ofString harness) pEnv with
+      match Ix.Frontend.Parser.parseTerm expTy pEnv with
       | .error e => (false, s!"expected-type parse error: {e}")
-      | .ok (hStx, _) =>
-        match elabModuleInteractive hStx (some { elabEnv, parserEnv := pEnv }) opts.seedPrelude true with
-        | .ok _ => (true, "")
-        | .error e => (false, s!"expected-type mismatch: {e}")
+      | .ok expTyStx =>
+        if stxContainsSorry (Stx.totalNodes expTyStx + 8) expTyStx then
+          (false, "expected-type rejected: contains sorry/admit")
+        else
+          let mkAtomS (s : String) : Stx := Syntax.mkSimpleAtom s
+          let mkIdentS (s : String) : Stx := Syntax.mkSimpleIdent (ixNameOfString s)
+          let emptyNull : Stx := Syntax.mkNullNode #[]
+          let emptyMods : Stx := Syntax.mkNode SyntaxKind.modifiersKind #[]
+          let emptyUniv : Stx := Syntax.mkNode SyntaxKind.univParamsKind #[]
+          let emptyValPref : Stx := Syntax.mkNode SyntaxKind.valuePrefix #[]
+          let checkDefStx : Stx := Syntax.mkNode SyntaxKind.defDecl
+            #[emptyMods, mkAtomS "def", mkIdentS "_ixde_expected_check", emptyUniv,
+              emptyNull, emptyValPref, expTyStx, mkAtomS ":=", mkIdentS target.name]
+          let hStx : Stx := Syntax.mkNode SyntaxKind.moduleKind #[checkDefStx]
+          match elabModuleInteractive hStx (some { elabEnv, parserEnv := pEnv }) opts.seedPrelude false with
+          | .ok _ => (true, "")
+          | .error e => (false, s!"expected-type mismatch: {e}")
 
   -- Optional `--affected` check over dependent module sources
   let mut affOk := true
@@ -946,6 +988,7 @@ def verifyDecl
             affDiag := affDiag ++ s!"[{mName}] {e}\n"
 
   let mut failures : Array String := #[]
+  if fuelFailedAx || fuelFailedSorry then failures := failures.push "fuel_exhausted"
   if opts.noSorry && sorryStatus != .none then failures := failures.push "no_sorry"
   if opts.noNewAxioms && !newAxiomsArr.isEmpty then failures := failures.push "no_new_axioms"
   if opts.noUnsafe && unsafeUsed then failures := failures.push "no_unsafe"
@@ -1401,9 +1444,35 @@ private def mkHelperTheorem (helperName : String) (hyps : List GoalHyp) (targetT
   let bStr := if binders.isEmpty then "" else " " ++ " ".intercalate binders
   s!"theorem {helperName}{bStr} : {targetTy} :=\n  {body}"
 
+/-- Locate the exact UTF-8 byte span `(startByte, stopByte)` of the first `sorry`/`admit` AST
+    node (`SyntaxKind.tacticSorry` or `SyntaxKind.sorryTerm`) inside `stx`, completely ignoring
+    comments and string literals (`P2-6`). -/
+private def findFirstSorryAstSpanAux : Nat → Stx → Option (Nat × Nat)
+  | 0, _ => none
+  | fuel + 1, stx =>
+    match stx with
+    | .node _ kF args =>
+      let k := FName.toIxName kF
+      if k == SyntaxKind.tacticSorry || k == SyntaxKind.sorryTerm then
+        match Syntax.getPos? stx with
+        | some pos =>
+          let atomLen :=
+            match Syntax.getArgs stx |>.toList with
+            | (.atom _ sym) :: _ => (Sym.toString sym).toUTF8.size
+            | _ => 5 -- "sorry" / "admit"
+          some (pos, pos + atomLen)
+        | none => none
+      else
+        findFirstSorryAstSpanAux fuel args
+    | .scons h t =>
+      match findFirstSorryAstSpanAux fuel h with
+      | some sp => some sp
+      | none => findFirstSorryAstSpanAux fuel t
+    | _ => none
+
 /-- `extract-sorry`: lifts a `sorry` inside `declQuery` into a standalone helper theorem
-    `helperName` derived from `inspectGoals`, rewrites the `sorry` to `exact <helper> ...`,
-    and validates that the updated module parses cleanly. -/
+    `helperName` derived from `inspectGoals`, rewrites the `sorry` by exact AST byte span
+    (never hitting comments or string literals, `P2-6`), and validates clean structure. -/
 def extractSorry (src : String) (declQuery : String) (helperName : String)
     (loaded? : Option LoadedImportEnv := none) : Except String ExtractionResult := do
   unless validHelperIdent helperName do
@@ -1415,10 +1484,13 @@ def extractSorry (src : String) (declQuery : String) (helperName : String)
   let helperSrc := mkHelperTheorem helperName g.hyps g.target "by\n  sorry"
   let callExpr := mkHelperCall helperName g.hyps
   let recon := s!"exact {callExpr}"
-  let some updatedDecl :=
-      (replaceFirstSubstr declSlice "sorry" recon) |>.orElse fun _ =>
-        replaceFirstSubstr declSlice "admit" recon
-    | throw s!"SORRY_NOT_FOUND: no `sorry` token in '{target.name}'"
+  -- P2-6: Parse `declSlice` and locate the exact AST byte span of `tacticSorry` / `sorryTerm`
+  -- so comments (`-- sorry`) and string literals (`"sorry"`) are NEVER rewritten!
+  let pEnv := match loaded? with | some l => l.parserEnv | none => defaultParserEnv
+  let (declModStx, _) ← parseModuleBytesStrict (Sym.ofString declSlice) pEnv
+  let some (sStart, sStop) := findFirstSorryAstSpanAux (Stx.totalNodes declModStx + 16) declModStx
+    | throw s!"SORRY_NOT_FOUND: no `sorry`/`admit` AST node in '{target.name}'"
+  let updatedDecl := byteSlice declSlice 0 sStart ++ recon ++ byteSlice declSlice sStop declSlice.toUTF8.size
   let before := byteSlice src 0 target.byteStart
   let after := byteSlice src target.byteStop src.toUTF8.size
   let updated := before ++ helperSrc ++ "\n\n" ++ updatedDecl ++ after

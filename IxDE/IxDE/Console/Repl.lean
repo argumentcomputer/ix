@@ -426,20 +426,40 @@ def dispatchPure (ctx : ConsoleContext) (cmdName : String) (args : List String :
                     body := rendered.text, digest? := some rendered.objectAddr })
       | _ => (ctx, { command := cmdName, ok := false, summary := "usage: ixsy.view <object-key>" })
     | .webPreview =>
-      let html := match args with
-        | ["fleet"] => renderFleetStatusHtml ctx.fleets ctx.budgetAccount.remainingCloudCents true
+      -- P2-10: Never silently fall back to fleet status HTML on wiki lookup/render errors or bad args!
+      let previewRes : Except (Nat × String × String) String := match args with
+        | ["fleet"] =>
+          .ok (renderFleetStatusHtml ctx.fleets ctx.budgetAccount.remainingCloudCents true)
         | ["wiki", pageId] =>
           match ctx.wikiRepo.materializeAllPages, ctx.wikiRepo.materializePage pageId with
-          | .ok pages, .ok page => renderWikiPageHtml page ctx.pinnedEnvRoot (buildBacklinkGraph pages)
-          | _, _ => renderFleetStatusHtml ctx.fleets ctx.budgetAccount.remainingCloudCents true
-        | _ => renderFleetStatusHtml ctx.fleets ctx.budgetAccount.remainingCloudCents true
-      match renderHttpProjection LOOPBACK_BIND_HOST .get html with
-      | .error e => (ctx, { command := cmdName, ok := false, summary := e })
-      | .ok httpResp =>
-        (ctx, { command := cmdName, ok := true, summary := s!"HTTP {httpResp.statusCode} ({STRICT_CSP_HEADER})",
-                fields := [{ key := "bindHost", val := httpResp.bindHost },
-                           { key := "csp", val := STRICT_CSP_HEADER }],
-                body := httpResp.body })
+          | .ok pages, .ok page =>
+            match buildBacklinkGraphChecked pages with
+            | .ok graph => .ok (renderWikiPageHtml page ctx.pinnedEnvRoot graph)
+            | .error err => .error (500, "Wiki Backlink Error", err)
+          | .error err, _ => .error (500, "Wiki Materialization Error", err)
+          | _, .error err => .error (404, "Wiki Page Not Found", err)
+        | _ =>
+          .error (400, "Invalid Preview Target", "usage: web.preview fleet | web.preview wiki <page-id>")
+      match previewRes with
+      | .ok html =>
+        match renderHttpProjection LOOPBACK_BIND_HOST .get html with
+        | .error e => (ctx, { command := cmdName, ok := false, summary := e })
+        | .ok httpResp =>
+          (ctx, { command := cmdName, ok := true, summary := s!"HTTP {httpResp.statusCode} ({STRICT_CSP_HEADER})",
+                  fields := [{ key := "bindHost", val := httpResp.bindHost },
+                             { key := "csp", val := STRICT_CSP_HEADER }],
+                  body := httpResp.body })
+      | .error (statusCode, title, detail) =>
+        let errHtml := renderErrorHtml statusCode title detail
+        match renderHttpProjectionWithStatus LOOPBACK_BIND_HOST .get statusCode errHtml with
+        | .error e => (ctx, { command := cmdName, ok := false, summary := e })
+        | .ok httpResp =>
+          (ctx, { command := cmdName, ok := false,
+                  summary := s!"HTTP {httpResp.statusCode} {title}: {detail}",
+                  fields := [{ key := "bindHost", val := httpResp.bindHost },
+                             { key := "statusCode", val := toString httpResp.statusCode },
+                             { key := "csp", val := STRICT_CSP_HEADER }],
+                  body := httpResp.body })
 
 /-- Full closed-registry dispatcher combining live `IxDE.Server.Dispatcher.ServerHandle`
     (`server.*`) with `dispatchPure` for all Wiki/Issues/AgentM/Infra/Ixsy/Web commands! -/

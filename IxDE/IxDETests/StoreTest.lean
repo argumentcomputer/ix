@@ -62,13 +62,19 @@ private def testPreIxon : IO Unit := do
     (bin.size ≥ 5 && bin[0]! == 0xE9 && bin[1]! == 0x1D && bin[2]! == 0x00 && bin[3]! == 0x06 && bin[4]! == 0x00)
   check "PreModule E9 1D binary roundtrip" (decodePreModule bin == some mod)
 
-  -- Negative controls on E9 1D codec
+  -- Negative controls on E9 1D codec & P2-4 canonical LEB128
   let trailing := bin.push 0x00
   check "PreModule rejects trailing byte" (decodePreModule trailing == none)
   let legacy := ByteArray.mk #[0x49, 0x58, 0x50, 0x52, 0x01, 0x00, 0x00]
   check "PreModule rejects legacy IXPR magic" (decodePreModule legacy == none)
   let devVer := ByteArray.mk #[0xE9, 0x1D, 0xFF, 0x00, 0x00, 0x00, 0x00]
   check "PreModule rejects 0xFF.* dev version" (decodePreModule devVer == none)
+  check "P2-4: decNat rejects overlong LEB128 [0x80, 0x00] and [0x85, 0x00]"
+    (decNat [0x80, 0x00] == none && decNat [0x85, 0x00] == none && decNat [0x00] == some (0, []))
+  check "P2-4: encNatChecked rejects Nat > MAX_CANONICAL_LEB128"
+    (!(encNatChecked (MAX_CANONICAL_LEB128 + 1)).isOk && (encNatChecked 42).isOk)
+  check "P2-5: encAddr64Checked rejects malformed short/long Address"
+    (!(encAddr64Checked ⟨ByteArray.mk #[1, 2, 3]⟩).isOk && (encAddr64Checked h1).isOk)
 
   -- Single PreDecl envelope roundtrip
   let declBin := encodePreDeclEnvelope d1
@@ -172,6 +178,35 @@ private def testJjStoreWorkflow : IO Unit := do
   let .ok exported := exportCommitModule r15 leftCommit.commitId
     | throw (IO.userError "exportCommitModule failed")
   check "exportCommitModule returns all 4 resolved declarations" (exported.decls.length == 4)
+
+  -- P2-5: Enforce 64-byte Address width & pairwise LCA octopus 3-parent merge!
+  let badShortAddr : Address := ⟨ByteArray.mk #[0x01, 0x02]⟩
+  check "P2-5: newCommitOp / editCommitOp / setBookmarkOp reject non-64-byte addresses"
+    (!(newCommitOp r15 "default" [badShortAddr] "bad").isOk &&
+     !(editCommitOp r15 "default" badShortAddr).isOk &&
+     !(setBookmarkOp r15 "badbm" badShortAddr).isOk &&
+     !(encodeCommitRecordChecked { cRen with treeHash := badShortAddr }).isOk)
+
+  -- Octopus 3-parent merge test: root -> mid (adds `midFn`) -> p1 (adds `p1Fn`), p2 (adds `p2Fn`),
+  -- and root -> p3 (adds `p3Fn`). Pairwise LCA between {p1, p2} and p3 MUST be `root` (NOT `mid`),
+  -- so `midFn` MUST survive in the 3-parent merge [p1, p2, p3]!
+  let ro0 := initRepo
+  let some rootWs := findWorkspace ro0 "default" | throw (IO.userError "missing ws")
+  let .ok (ro1, cMid, _, _) := putDeclOp ro0 "default" (mkNatDef "midFn" 1) | throw (IO.userError "mid")
+  let .ok (ro2, _) := newCommitOp ro1 "p1" [cMid.commitId] "p1" | throw (IO.userError "p1")
+  let .ok (ro3, cP1, _, _) := putDeclOp ro2 "p1" (mkNatDef "p1Fn" 2) | throw (IO.userError "p1Fn")
+  let .ok (ro4, _) := newCommitOp ro3 "p2" [cMid.commitId] "p2" | throw (IO.userError "p2")
+  let .ok (ro5, cP2, _, _) := putDeclOp ro4 "p2" (mkNatDef "p2Fn" 3) | throw (IO.userError "p2Fn")
+  let .ok (ro6, _) := newCommitOp ro5 "p3" [rootWs] "p3" | throw (IO.userError "p3")
+  let .ok (ro7, cP3, _, _) := putDeclOp ro6 "p3" (mkNatDef "p3Fn" 4) | throw (IO.userError "p3Fn")
+  let .ok (ro8, cOct) := newCommitOp ro7 "oct" [cP1.commitId, cP2.commitId, cP3.commitId] "octopus"
+    | throw (IO.userError "octopus")
+  check "P2-5: 3-parent octopus merge uses pairwise LCA (preserves midFn, p1Fn, p2Fn, p3Fn with 0 conflicts!)"
+    ((treeLookupAtCommit ro8 cOct.commitId "midFn").isSome &&
+     (treeLookupAtCommit ro8 cOct.commitId "p1Fn").isSome &&
+     (treeLookupAtCommit ro8 cOct.commitId "p2Fn").isSome &&
+     (treeLookupAtCommit ro8 cOct.commitId "p3Fn").isSome &&
+     (treeConflicts (treeOfCommitId ro8 cOct.commitId)).isEmpty)
 
 private def testScalability : IO Unit := do
   IO.println "3. Indexed Scalability (300 decls, O(1) lookups, merge spec parity)..."

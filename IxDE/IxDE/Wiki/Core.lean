@@ -476,9 +476,11 @@ structure BacklinkEdge where
 
 structure BacklinkGraph where
   /-- Deterministic `(targetSlug, incomingEdges)` adjacency list sorted by `targetSlug`. -/
-  byTargetSlug : List (String × List BacklinkEdge)
+  byTargetSlug   : List (String × List BacklinkEdge)
   /-- Deterministic `(citationAddr, citingSlugs)` reverse citation index. -/
-  byCitation   : List (Address × List String)
+  byCitation     : List (Address × List String)
+  /-- Citation parse errors surfaced instead of silently swallowed (`P2-8`). -/
+  citationErrors : List (String × String) := []
   deriving BEq, DecidableEq, Repr, Inhabited
 
 /-- Extract `[[slug]]` wiki links from Markdown/Verso source text (total). -/
@@ -530,10 +532,12 @@ private def addCitationIndex (addr : Address) (slug : String) :
     else if IxDE.Wiki.Wire.addrLt addr k then (addr, [slug]) :: (k, ss) :: rest
     else (k, ss) :: addCitationIndex addr slug rest
 
-/-- Build a deterministic `BacklinkGraph` over all materialized wiki pages. -/
+/-- Build a deterministic `BacklinkGraph` over all materialized wiki pages, surfacing any
+    citation parse errors in `citationErrors` (`P2-8`). -/
 def buildBacklinkGraph (pages : List MaterializedWikiPage) : BacklinkGraph := Id.run do
   let mut byTarget : List (String × List BacklinkEdge) := []
   let mut byCit : List (Address × List String) := []
+  let mut citErrs : List (String × String) := []
 
   for p in pages do
     -- 1. Explicit `WikiOpAction.link` edges
@@ -549,12 +553,13 @@ def buildBacklinkGraph (pages : List MaterializedWikiPage) : BacklinkGraph := Id
           fromPageId := p.pageId, fromSlug := p.slug,
           targetSlug, kind := .wikiBracketRef
         } byTarget
-    -- 3. Citation reverse index (explicit + inline `ixon://`)
+    -- 3. Citation reverse index (explicit + inline `ixon://`), surfacing parse errors (`P2-8`)!
     let mut allCits := p.citations
     match extractCitations p.versoSource with
     | .ok inlineCits =>
       for c in inlineCits do allCits := insertUniqueSortedAddr c.targetAddr allCits
-    | .error _ => pure ()
+    | .error e =>
+      citErrs := citErrs ++ [(p.pageId, e)]
     for addr in allCits do
       byCit := addCitationIndex addr p.slug byCit
 
@@ -569,7 +574,15 @@ def buildBacklinkGraph (pages : List MaterializedWikiPage) : BacklinkGraph := Id
             targetSlug := dstSlug, kind := .sharedCitation, viaAddr? := some addr
           } byTarget
 
-  return { byTargetSlug := byTarget, byCitation := byCit }
+  return { byTargetSlug := byTarget, byCitation := byCit, citationErrors := citErrs }
+
+/-- Fail-closed backlink graph builder returning `.error` if ANY page has malformed citations (`P2-8`). -/
+def buildBacklinkGraphChecked (pages : List MaterializedWikiPage) : Except String BacklinkGraph :=
+  let g := buildBacklinkGraph pages
+  if g.citationErrors.isEmpty then .ok g
+  else
+    let rendered := g.citationErrors.map fun (pid, err) => s!"{pid}: {err}"
+    .error ("wiki backlink citation parse error(s): " ++ "; ".intercalate rendered)
 
 def BacklinkGraph.backlinksFor (g : BacklinkGraph) (slug : String) : List BacklinkEdge :=
   (g.byTargetSlug.find? (fun p => p.1 == slug)).map Prod.snd |>.getD []
@@ -719,13 +732,31 @@ private def upsertPromotedDoc (doc : PromotedDoc) :
     else if doc.path < k then (doc.path, doc) :: (k, v) :: rest
     else (k, v) :: upsertPromotedDoc doc rest
 
+/-- Sanitize arbitrary text before embedding inside an HTML `<!-- ... -->` comment (`P2-8`):
+    eliminates every `--` sequence, `>` and `<`, and any trailing `-` so comment breakout is impossible. -/
+def sanitizeHtmlCommentChars : List Char → List Char
+  | [] => []
+  | '-' :: '-' :: rest => '-' :: ' ' :: sanitizeHtmlCommentChars ('-' :: rest)
+  | '>' :: rest => ' ' :: sanitizeHtmlCommentChars rest
+  | '<' :: rest => ' ' :: sanitizeHtmlCommentChars rest
+  | c :: rest => c :: sanitizeHtmlCommentChars rest
+
+def sanitizeHtmlComment (s : String) : String :=
+  let step1 := sanitizeHtmlCommentChars s.toList
+  let clean := match step1.reverse with
+    | '-' :: r => ('_' :: r).reverse
+    | _ => step1
+  String.ofList clean
+
 def renderPromotedMarkdown (page : MaterializedWikiPage) (pinnedEnvRoot : Address)
     (verifiedCits : List IxonCitation) : String :=
+  let safePageId := sanitizeHtmlComment page.pageId
+  let safeSlug := sanitizeHtmlComment page.slug
   let citLines := verifiedCits.map fun c => s!"- `{c.rawUri}`"
   let citSection :=
     if citLines.isEmpty then ""
     else "\n## Verified Citations\n\n" ++ "\n".intercalate citLines ++ "\n"
-  s!"<!-- promoted-from: wiki/{page.pageId} ({page.slug}) -->\n" ++
+  s!"<!-- promoted-from: wiki/{safePageId} ({safeSlug}) -->\n" ++
   s!"<!-- env-root: ixon://{hex128OfAddr pinnedEnvRoot} -->\n\n" ++
   s!"# {page.title}\n\n" ++
   page.versoSource ++ "\n" ++ citSection

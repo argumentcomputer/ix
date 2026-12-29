@@ -129,6 +129,18 @@ theorem decNat_encNat_small (n : Nat) (hn : n < 128) (rest : List UInt8) :
     simp [Nat.mod_eq_of_lt (by omega : n < 256)]
   simp [h1, hn]
 
+theorem decNat_rejects_overlong_zero :
+    decNat [0x80, 0x00] = none := by
+  decide
+
+theorem decNat_rejects_overlong_nonzero :
+    decNat [0x85, 0x00] = none := by
+  decide
+
+theorem encNatChecked_rejects_overflow :
+    (encNatChecked (MAX_CANONICAL_LEB128 + 1)).isOk = false := by
+  decide
+
 private theorem bit255_lt8 : ∀ k : Nat, k < 8 → (255#32).getLsbD k = true := by
   intro k hk
   match k with

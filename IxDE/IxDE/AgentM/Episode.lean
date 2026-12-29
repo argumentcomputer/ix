@@ -163,6 +163,11 @@ namespace EventsLogEnvelope
 
 open Wire
 
+/-- Unique sub-kind discriminant byte under `E9 0B 00 06` (`eventsLog`) for `EventsLogEnvelope`,
+    disjoint from `0x01`/`0x02` (`agents`), `0x13` (`Store.Core.OpEntry`), `0x40..0x42` (`Server.Journal`),
+    and `0x4E` (`IxNS.Notary`). -/
+def SUBKIND_EPISODE : UInt8 := 0x20
+
 /-- Build a canonical `EventsLogEnvelope` with order-sensitive `B2M16` `chainDigest` (R8). -/
 def build (header : EpisodeHeader) (entries : List WireEventEntry) (meterTotal : Meter) :
     EventsLogEnvelope :=
@@ -174,6 +179,7 @@ def build (header : EpisodeHeader) (entries : List WireEventEntry) (meterTotal :
 def encodeBytes (env : EventsLogEnvelope) (ver : Ix.IxVersion := Ix.IxVersion.current) :
     List UInt8 :=
   e9Header TAG_E9_EVENTS_LOG ver ++
+    [SUBKIND_EPISODE] ++
     encString env.header.signatureName ++
     encAddr64 env.header.planAddr ++
     encAddr64 env.header.grantAddr ++
@@ -187,24 +193,54 @@ def encode (env : EventsLogEnvelope) (ver : Ix.IxVersion := Ix.IxVersion.current
   ByteArray.mk (env.encodeBytes ver).toArray
 
 /-- Fail-closed decode of `E9 0B` `eventsLog`: validates `Ix.TagRegistry.peekHeader`,
+    strict `SUBKIND_EPISODE = 0x20` framing (failing closed on unknown sub-kinds),
     zero trailing bytes, AND recomputes the exact ordered `B2M16` `chainDigest`! -/
-def decode (bytes : ByteArray) : Except String EventsLogEnvelope := do
-  let body ← stripTagRegistryHeader .eventsLog bytes
-  let env ← requireNoTrailing "eventsLog" (do
-    let (signatureName, r1) ← decString body
-    let (planAddr, r2) ← decAddr64 r1
-    let (grantAddr, r3) ← decAddr64 r2
-    let (envRoot, r4) ← decAddr64 r3
-    let (budget, r5) ← decU64LE r4
-    let (entries, r6) ← decList WireEventEntry.decodeBytes r5
-    let (chainDigest, r7) ← decAddr64 r6
-    let (meterTotal, r8) ← Meter.decodeBytes r7
-    return ({ header := { signatureName, planAddr, grantAddr, envRoot, budget },
-              entries, chainDigest, meterTotal }, r8))
-  let expected := chainHashList "ixde.events.log" (env.entries.map WireEventEntry.address)
-  if env.chainDigest != expected then
-    throw "eventsLog: ordered B2M16 chainDigest mismatch (tampered or reordered log)"
-  return env
+def decode (bytes : ByteArray) : Except String EventsLogEnvelope :=
+  match stripTagRegistryHeader .eventsLog bytes with
+  | .error e => .error e
+  | .ok bodyWithSk =>
+    match bodyWithSk with
+    | [] => .error "eventsLog: missing sub-kind byte"
+    | sk :: rest =>
+      if sk != SUBKIND_EPISODE then
+        .error s!"eventsLog: unexpected sub-kind {sk} (expected {SUBKIND_EPISODE})"
+      else
+        match requireNoTrailing "eventsLog" (do
+          let (signatureName, r1) ← decString rest
+          let (planAddr, r2) ← decAddr64 r1
+          let (grantAddr, r3) ← decAddr64 r2
+          let (envRoot, r4) ← decAddr64 r3
+          let (budget, r5) ← decU64LE r4
+          let (entries, r6) ← decList WireEventEntry.decodeBytes r5
+          let (chainDigest, r7) ← decAddr64 r6
+          let (meterTotal, r8) ← Meter.decodeBytes r7
+          return ({ header := { signatureName, planAddr, grantAddr, envRoot, budget },
+                    entries, chainDigest, meterTotal }, r8)) with
+        | .error e => .error e
+        | .ok env =>
+          let expected := chainHashList "ixde.events.log" (env.entries.map WireEventEntry.address)
+          if env.chainDigest != expected then
+            .error "eventsLog: ordered B2M16 chainDigest mismatch (tampered or reordered log)"
+          else
+            .ok env
+
+theorem decode_rejects_unknown_subkind (bytes : ByteArray) (sk : UInt8) (rest : List UInt8)
+    (hstrip : stripTagRegistryHeader .eventsLog bytes = .ok (sk :: rest))
+    (hne : sk ≠ SUBKIND_EPISODE) :
+    (decode bytes).isOk = false := by
+  have hneB : (sk != SUBKIND_EPISODE) = true := by simp [bne_iff_ne, hne]
+  unfold decode
+  rw [hstrip]
+  simp [hneB, Except.isOk, Except.toBool]
+
+theorem decode_rejects_subkind_0x01 :
+    (decode (ByteArray.mk #[0xE9, 0x0B, 0x00, 0x06, 0x01])).isOk = false := by decide
+
+theorem decode_rejects_subkind_0x13 :
+    (decode (ByteArray.mk #[0xE9, 0x0B, 0x00, 0x06, 0x13])).isOk = false := by decide
+
+theorem decode_rejects_subkind_0x40 :
+    (decode (ByteArray.mk #[0xE9, 0x0B, 0x00, 0x06, 0x40])).isOk = false := by decide
 
 def address (env : EventsLogEnvelope) : Address :=
   Address.b2m16Pure env.encode

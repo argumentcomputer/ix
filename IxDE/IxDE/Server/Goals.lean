@@ -1,6 +1,8 @@
 import Ix.Address
 import IxDE.Elab.ProofOps
 import IxDE.Server.Proto
+import IxDE.Server.Safety
+import IxDE.Server.Unix
 
 /-!
 # `IxDE.Server.Goals` — Hierarchical Proof-Gated Goals, Lane-Subtree Delegation (`LANE_CLOSED`) & Typed Cursor/Dedup Inbox
@@ -55,6 +57,8 @@ structure LaneRecord where
   laneId       : String
   parentLane?  : Option String := none
   state        : LaneState := .active
+  /-- Monotonic lane version bumped on every write/state change for `submitLane` CAS checks (`P1-7`). -/
+  version      : Nat := 0
   /-- Lane-local modified file contents (relPath → text). -/
   files        : Std.HashMap String String := {}
   /-- Recorded canonical base contents when lane first diverged on relPath. -/
@@ -123,15 +127,50 @@ def isInLaneSubtree (lanes : Std.HashMap String LaneRecord)
         | none => false
         | some parent => isInLaneSubtree lanes rootLane parent f
 
-/-- Mint a deterministic `64`-hex capability token bound to `boundLane`. -/
-def TokenStore.mintToken (ts : TokenStore) (boundLane participant agent : String) :
-    TokenStore × SessionToken :=
-  let dig := Address.b2m16Pure s!"ixde/token/{ts.nextTokenSeq}/{boundLane}/{participant}/{agent}".toUTF8
-  let tokStr := (toString dig).take 64 |>.toString
-  let st : SessionToken := { token := tokStr, boundLane, participant, agent }
-  ({ ts with
-     activeTokens := ts.activeTokens.insert tokStr st
-     nextTokenSeq := ts.nextTokenSeq + 1 }, st)
+/-- Constant-time byte-array equality fold (no early exit on mismatching bytes, `P0-1`).
+    Iterates over `max a.size b.size`, accumulating `(a.size != b.size)` and XOR of every byte
+    index into a single `UInt8` difference mask before deciding equality at the end. -/
+def constantTimeBytesEq (a b : ByteArray) : Bool :=
+  let maxLen := max a.size b.size
+  let rec go (idx : Nat) (diff : UInt8) : Nat → UInt8
+    | 0 => diff
+    | rem + 1 =>
+      let ba : UInt8 := if h : idx < a.size then a[idx]'h else 0
+      let bb : UInt8 := if h : idx < b.size then b[idx]'h else 0
+      go (idx + 1) (diff ||| (ba ^^^ bb)) rem
+  let lenDiff : UInt8 := if a.size == b.size then 0 else 1
+  (go 0 lenDiff maxLen) == 0
+
+/-- Constant-time UTF-8 string comparison for secret capability tokens (`P0-1`). -/
+def constantTimeStringEq (a b : String) : Bool :=
+  constantTimeBytesEq a.toUTF8 b.toUTF8
+
+/-- Constant-time scan over a token list/map returning the matching entry without short-circuiting. -/
+private def constantTimeFindEntry {α : Type} (entries : List (String × α)) (tok : String) :
+    Option α :=
+  entries.foldl (init := none) fun acc (k, v) =>
+    if constantTimeStringEq tok k then some v else acc
+
+/-- Generate a fresh 256-bit (64 lowercase hex chars) secret token strictly from OS CSPRNG
+    (`/dev/urandom`, zero public-string/counter derivation, `P0-1`). -/
+def generateCsprngToken : IO String :=
+  IxDE.Server.Unix.csprngHex 32
+
+/-- Register an externally generated CSPRNG capability token (`≥ 256-bit` 64-hex) bound to `boundLane`.
+    Rejects invalid token syntax or duplicate collisions fail-closed (`P0-1`). -/
+def TokenStore.mintTokenWithSecret (ts : TokenStore) (secretToken boundLane participant agent : String) :
+    Except (RpcErrorCode × String) (TokenStore × SessionToken) :=
+  if !IxDE.Server.Safety.validToken secretToken then
+    .error (.internalError, "session token must be a 64-char lowercase hex CSPRNG secret (256-bit)")
+  else if constantTimeStringEq secretToken ts.adminToken ||
+          ts.activeTokens.contains secretToken ||
+          ts.retiredTokens.contains secretToken then
+    .error (.internalError, "session token collision detected")
+  else
+    let st : SessionToken := { token := secretToken, boundLane, participant, agent }
+    .ok ({ ts with
+           activeTokens := ts.activeTokens.insert secretToken st
+           nextTokenSeq := ts.nextTokenSeq + 1 }, st)
 
 /-- Move all active tokens whose `boundLane` is `laneId` (or inside `laneId`'s subtree)
     into `retiredTokens` so they retire cleanly to `status`-only (`LANE_CLOSED`). -/
@@ -148,24 +187,33 @@ def TokenStore.retireLaneTokens (ts : TokenStore) (lanes : Std.HashMap String La
       }
   { ts with activeTokens := active, retiredTokens := retired }
 
-/-- Authenticate & authorize a caller token against an optional `targetLane?` and operation class:
-    - Admin token (or `none` in local owner mode): full owner authority.
-    - **Retired token:**
+/-- Authenticate & authorize a caller token against an optional `targetLane?` and operation class (`P0-1`):
+    - **`authToken? = none`**: REJECTED fail-closed (`RpcErrorCode.unauthorized`) unless the caller
+      explicitly passed `allowImplicitOwner := true` (reserved strictly for trusted in-process
+      callers, NEVER set on decoded Unix-socket wire frames!).
+    - **Admin token**: verified via constant-time `constantTimeStringEq` (full owner authority).
+    - **Retired token** (constant-time lookup):
       - `isStatusOp = true`: allowed ONLY on its bound lane (or subtree) so the worker can read terminal status!
       - `isStatusOp = false`: **REJECTED fail-closed with `RpcErrorCode.laneClosed` (`LANE_CLOSED`)!**
-    - **Active delegated token:**
+    - **Active delegated token** (constant-time lookup):
       - If bound lane is no longer `.active`, fails closed with `LANE_CLOSED` (except `status`!).
       - Enforces `isInLaneSubtree lanes st.boundLane targetLane` so a worker can act on its lane
         and children it forks, NEVER on siblings or parent lanes! -/
 def authorizeToken (ts : TokenStore) (lanes : Std.HashMap String LaneRecord)
-    (authToken? : Option String) (targetLane? : Option String) (isStatusOp : Bool) :
+    (authToken? : Option String) (targetLane? : Option String) (isStatusOp : Bool)
+    (allowImplicitOwner : Bool := false) :
     Except (RpcErrorCode × String) Principal :=
   match authToken? with
-  | none => .ok Principal.owner
+  | none =>
+    if allowImplicitOwner then .ok Principal.owner
+    else .error (.unauthorized, "UNAUTHORIZED: missing authentication token (fail-closed)")
   | some tok =>
-    if tok == ts.adminToken then
+    if constantTimeStringEq tok ts.adminToken then
       .ok Principal.owner
-    else match ts.retiredTokens[tok]? with
+    else
+      let retired? := constantTimeFindEntry ts.retiredTokens.toList tok
+      let active?  := constantTimeFindEntry ts.activeTokens.toList tok
+      match retired? with
       | some rt =>
         if isStatusOp then
           match targetLane? with
@@ -178,7 +226,7 @@ def authorizeToken (ts : TokenStore) (lanes : Std.HashMap String LaneRecord)
         else
           .error (.laneClosed, s!"LANE_CLOSED: token for lane '{rt.boundLane}' is retired ({rt.reason}); only `status` is permitted")
       | none =>
-        match ts.activeTokens[tok]? with
+        match active? with
         | none => .error (.unauthorized, "unknown or invalid session token")
         | some st =>
           let boundActive := match lanes[st.boundLane]? with
@@ -536,11 +584,17 @@ end InboxStore
 
 /-! ## Section 4: Machine-Checked Governance & Inbox Soundness Theorems -/
 
+/-- Missing authentication token (`authToken? = none`) ALWAYS fails closed by default (`P0-1`). -/
+theorem authorizeToken_rejects_none_by_default (ts : TokenStore) (lanes : Std.HashMap String LaneRecord)
+    (targetLane? : Option String) (isStatusOp : Bool) :
+    authorizeToken ts lanes none targetLane? isStatusOp =
+      .error (.unauthorized, "UNAUTHORIZED: missing authentication token (fail-closed)") := rfl
+
 /-- A retired token attempting any non-status operation ALWAYS fails with `RpcErrorCode.laneClosed`. -/
 theorem retiredToken_rejects_nonStatus (ts : TokenStore) (lanes : Std.HashMap String LaneRecord)
     (tok : String) (rt : RetiredToken) (targetLane? : Option String)
-    (hNotAdmin : (tok == ts.adminToken) = false)
-    (hRet : ts.retiredTokens[tok]? = some rt) :
+    (hNotAdmin : constantTimeStringEq tok ts.adminToken = false)
+    (hRet : constantTimeFindEntry ts.retiredTokens.toList tok = some rt) :
     authorizeToken ts lanes (some tok) targetLane? false =
       .error (.laneClosed, s!"LANE_CLOSED: token for lane '{rt.boundLane}' is retired ({rt.reason}); only `status` is permitted") := by
   unfold authorizeToken
@@ -549,8 +603,8 @@ theorem retiredToken_rejects_nonStatus (ts : TokenStore) (lanes : Std.HashMap St
 /-- A retired token querying `status` on its own bound lane ALWAYS succeeds. -/
 theorem retiredToken_allows_status_on_boundLane (ts : TokenStore) (lanes : Std.HashMap String LaneRecord)
     (tok : String) (rt : RetiredToken)
-    (hNotAdmin : (tok == ts.adminToken) = false)
-    (hRet : ts.retiredTokens[tok]? = some rt) :
+    (hNotAdmin : constantTimeStringEq tok ts.adminToken = false)
+    (hRet : constantTimeFindEntry ts.retiredTokens.toList tok = some rt) :
     authorizeToken ts lanes (some tok) (some rt.boundLane) true =
       .ok { participant := rt.participant, agent? := some rt.agent, boundLane? := some rt.boundLane } := by
   unfold authorizeToken

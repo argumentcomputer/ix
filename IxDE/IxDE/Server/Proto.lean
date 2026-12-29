@@ -438,6 +438,8 @@ def RpcRequest.decode (bytes : ByteArray) : Except String RpcRequest := do
     unless sk == RPC_SUBKIND_REQUEST do
       throw s!"rpcRequest: expected sub-kind {RPC_SUBKIND_REQUEST}, got {sk}"
     let some (apiVersion, r1) := decNat rest | throw "rpcRequest: truncated apiVersion"
+    unless apiVersion == RPC_API_VERSION do
+      throw s!"rpcRequest: unsupported apiVersion {apiVersion} (expected {RPC_API_VERSION})"
     let some (requestId, r2) := decNat r1 | throw "rpcRequest: truncated requestId"
     let some (authToken?, r3) := decOpt decString r2 | throw "rpcRequest: truncated authToken?"
     let some (op, r4) := decRpcOp r3 | throw "rpcRequest: malformed or unknown RpcOp"
@@ -467,6 +469,8 @@ def RpcResponse.decode (bytes : ByteArray) : Except String RpcResponse := do
     unless sk == RPC_SUBKIND_RESPONSE do
       throw s!"rpcResponse: expected sub-kind {RPC_SUBKIND_RESPONSE}, got {sk}"
     let some (apiVersion, r1) := decNat rest | throw "rpcResponse: truncated apiVersion"
+    unless apiVersion == RPC_API_VERSION do
+      throw s!"rpcResponse: unsupported apiVersion {apiVersion} (expected {RPC_API_VERSION})"
     let some (requestId, r2) := decNat r1 | throw "rpcResponse: truncated requestId"
     let some (ok, r3) := decBoolP r2 | throw "rpcResponse: truncated ok"
     let some (persisted, r4) := decBoolP r3 | throw "rpcResponse: truncated persisted"
@@ -476,13 +480,16 @@ def RpcResponse.decode (bytes : ByteArray) : Except String RpcResponse := do
     pure { apiVersion, requestId, ok, persisted, payload, error? }
   | [] => throw "rpcResponse: missing sub-kind byte"
 
-/-- Wrap a binary `IxON v6` frame with its 4-byte little-endian length prefix. -/
-def frameWithLength (payload : ByteArray) : ByteArray :=
+/-- Wrap a binary `IxON v6` frame with its 4-byte little-endian length prefix, failing closed
+    if `payload.size > 0xFFFFFFFF` instead of truncating `UInt32`. -/
+def frameWithLength (payload : ByteArray) : Except String ByteArray := do
+  if payload.size > 0xFFFFFFFF then
+    throw s!"rpcFrame: payload size {payload.size} exceeds 32-bit length header limit (0xFFFFFFFF)"
   let lenHdr := ByteArray.mk (encU32LE payload.size.toUInt32).toArray
-  lenHdr ++ payload
+  pure (lenHdr ++ payload)
 
 /-- Unframe a single length-prefixed binary `IxON v6` frame (enforcing exact length). -/
-def unframeWithLength (framed : ByteArray) (maxBytes : Nat := 64 * 1024 * 1024) :
+def unframeWithLength (framed : ByteArray) (maxBytes : Nat := 16 * 1024 * 1024) :
     Except String ByteArray := do
   if framed.size < 4 then
     throw "rpcFrame: truncated 4-byte length header"
@@ -694,6 +701,14 @@ theorem rpcRequest_rejects_dev_version :
 
 theorem rpcResponse_rejects_wrong_tag :
     (RpcResponse.decode (ByteArray.mk #[0xE9, 0x1D, 0x00, 0x06, 0x02])).isOk = false := by
+  decide
+
+theorem rpcRequest_rejects_wrong_apiVersion :
+    (RpcRequest.decode (ByteArray.mk #[0xEA, 0x13, 0x00, 0x06, 0x01, 0x02, 0x01, 0x00, 0x00])).isOk = false := by
+  decide
+
+theorem rpcResponse_rejects_wrong_apiVersion :
+    (RpcResponse.decode (ByteArray.mk #[0xEA, 0x13, 0x00, 0x06, 0x02, 0x02, 0x01, 0x01, 0x00])).isOk = false := by
   decide
 
 end IxDE.Server.Proto

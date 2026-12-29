@@ -372,9 +372,29 @@ end
 
 /-! ## 5. Canonical Binary Wire Primitives & `E9 1D` Codec -/
 
-/-- Little-endian unsigned LEB128 varint encoder for `Nat`. -/
+/-- Maximum `Nat` encodable by the 17-byte canonical LEB128 codec (`128^17 - 1`). -/
+def MAX_CANONICAL_LEB128 : Nat := 128 ^ 17 - 1
+
+/-- Checked little-endian unsigned LEB128 varint encoder returning `none` on overflow (`> 128^17 - 1`). -/
+def encNatAuxOpt : Nat → Nat → Option (List UInt8)
+  | 0, n => if n < 128 then some [UInt8.ofNat n] else none
+  | fuel + 1, n =>
+    if n < 128 then some [UInt8.ofNat n]
+    else (encNatAuxOpt fuel (n / 128)).map (UInt8.ofNat (128 + n % 128) :: ·)
+
+/-- Checked LEB128 encoder failing closed with `.error` when `n > MAX_CANONICAL_LEB128`. -/
+def encNatChecked (n : Nat) : Except String (List UInt8) :=
+  match encNatAuxOpt 16 n with
+  | some bs => .ok bs
+  | none => .error s!"preixon: LEB128 Nat overflow ({n} > {MAX_CANONICAL_LEB128})"
+
+/-- Exact little-endian unsigned LEB128 varint encoder for arbitrary `Nat` (never silently
+    truncates high bits; values `> MAX_CANONICAL_LEB128` emit >17 bytes and are rejected
+    fail-closed by `decNat`). -/
 def encNatAux : Nat → Nat → List UInt8
-  | 0, n => [UInt8.ofNat (n % 128)]
+  | 0, n =>
+    if n < 128 then [UInt8.ofNat n]
+    else [UInt8.ofNat (128 + n % 128), UInt8.ofNat ((n / 128) % 128)]
   | fuel + 1, n =>
     if n < 128 then [UInt8.ofNat n]
     else UInt8.ofNat (128 + n % 128) :: encNatAux fuel (n / 128)
@@ -382,18 +402,23 @@ def encNatAux : Nat → Nat → List UInt8
 def encNat (n : Nat) : List UInt8 :=
   encNatAux 16 n
 
+/-- Canonical LEB128 varint decoder failing closed on:
+    - fuel exhaustion (> 17 bytes / overflow),
+    - truncation, AND
+    - overlong non-canonical encodings (continuation byte followed by final `0` byte, e.g. `[0x80, 0x00]`). -/
 def decNatAux : Nat → List UInt8 → Nat → Nat → Option (Nat × List UInt8)
   | 0, _, _, _ => none
   | _, [], _, _ => none
   | fuel + 1, b :: rest, acc, mult =>
     let v := b.toNat
     if v < 128 then
-      some (acc + v * mult, rest)
+      if mult > 1 && v == 0 then none
+      else some (acc + v * mult, rest)
     else
       decNatAux fuel rest (acc + (v - 128) * mult) (mult * 128)
 
 def decNat (bs : List UInt8) : Option (Nat × List UInt8) :=
-  decNatAux 16 bs 0 1
+  decNatAux 17 bs 0 1
 
 def encU32LE (w : UInt32) : List UInt8 :=
   [ (w &&& 0xFF).toUInt8,
@@ -445,6 +470,15 @@ def decString (bs : List UInt8) : Option (String × List UInt8) :=
       match String.fromUTF8? (ByteArray.mk raw.toArray) with
       | some s => some (s, rest)
       | none => none
+
+/-- True iff `a` carries an exact 64-byte `B2M16` digest. -/
+def isValidAddr64 (a : Address) : Bool :=
+  a.hash.size == 64
+
+/-- Fail-closed `64 B` `B2M16` `Address` encoder rejecting malformed widths (`hash.size ≠ 64`). -/
+def encAddr64Checked (a : Address) : Except String (List UInt8) :=
+  if a.hash.size == 64 then .ok a.hash.data.toList
+  else .error s!"address: expected 64-byte B2M16 digest, got {a.hash.size} bytes"
 
 /-- Encode a `64 B` `B2M16` `Address` as exact 64 canonical bytes. -/
 def encAddr64 (a : Address) : List UInt8 :=

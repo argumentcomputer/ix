@@ -618,12 +618,18 @@ private def testTurnEpisodeCommandLedger : IO Unit := do
   let tamperedOutcome := { ep with outcome := some false }
   check "D02: Episode.check rejects tampered outcome" (!tamperedOutcome.check plan demoCost)
 
-  -- E9 0B EventsLogEnvelope roundtrip & order-tamper detection (R8!)
+  -- E9 0B EventsLogEnvelope roundtrip, unique sub-kind 0x20 (P1-4), & order-tamper detection (R8!)
   let e0 : WireEventEntry := { ordinal := 0, opAddr := mkAddr "op0", responseAddr := mkAddr "res0", meterDelta := { localOps := 1 } }
   let e1 : WireEventEntry := { ordinal := 1, opAddr := mkAddr "op1", responseAddr := mkAddr "res1", meterDelta := { kernelTicks := 50 } }
   let logEnv := EventsLogEnvelope.build hdr [e0, e1] { localOps := 1, kernelTicks := 50 }
   let logBytes := logEnv.encode
+  check "P1-4: E9 0B EventsLogEnvelope encodes unique sub-kind byte 0x20 at offset 4"
+    (logBytes.size ≥ 5 && logBytes[0]! == 0xE9 && logBytes[1]! == 0x0B &&
+     logBytes[2]! == 0x00 && logBytes[3]! == 0x06 && logBytes[4]! == EventsLogEnvelope.SUBKIND_EPISODE)
   check "E9 0B EventsLogEnvelope binary roundtrip" (EventsLogEnvelope.decode logBytes == .ok logEnv)
+  check "P1-4: E9 0B EventsLogEnvelope fails closed on colliding/unknown sub-kinds (0x01, 0x02, 0x13, 0x40, 0xFF)"
+    ([0x01, 0x02, 0x13, 0x40, 0x42, 0xFF].all fun badSk =>
+      !(EventsLogEnvelope.decode (logBytes.set! 4 badSk)).isOk)
   let swapped := { logEnv with entries := [e1, e0] }
   check "D02/R8: E9 0B rejects reordered events against ordered B2M16 chainDigest"
     ((EventsLogEnvelope.decode swapped.encode).isOk == false)

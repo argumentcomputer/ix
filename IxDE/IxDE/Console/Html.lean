@@ -231,6 +231,29 @@ def renderFleetStatusHtml (fleets : List InfraFleetSpec) (remainingBudgetCents :
     "".intercalate rows ++ "</tbody></table>"
   wrapHtmlDocument "Infra Fleet Status" body
 
+/-- Render a read-only strict-CSP HTML error page (escaped, zero inline scripts, `P2-10`). -/
+def renderErrorHtml (statusCode : Nat) (title detail : String) : String :=
+  let body :=
+    s!"<h1>Error {statusCode}: {htmlEscape title}</h1>\n" ++
+    s!"<p class=\"error\">{htmlEscape detail}</p>"
+  wrapHtmlDocument s!"Error {statusCode}" body
+
+/-- Wrap an HTML document in a strict-CSP `127.0.0.1` read-only `HttpResponse` with explicit status code.
+    Fails closed if `bindHost ≠ "127.0.0.1"` OR if `method` is mutating! -/
+def renderHttpProjectionWithStatus (bindHost : String) (method : HttpMethod)
+    (statusCode : Nat) (htmlBody : String) : Except String HttpResponse :=
+  if bindHost != LOOPBACK_BIND_HOST then
+    .error s!"web projection: non-loopback bindHost '{bindHost}' refused (must be 127.0.0.1)"
+  else if !method.isReadOnly then
+    .error s!"web projection: mutating HTTP method {repr method} refused (read-only projection)"
+  else
+    .ok {
+      bindHost := LOOPBACK_BIND_HOST
+      statusCode
+      headers := strictReadOnlyHeaders
+      body := if method == .head then "" else htmlBody
+    }
+
 /-! ## 4. Machine-Checked Strict-CSP & Read-Only Loopback Theorems (Standard Axioms Only) -/
 
 /-- Every successful `renderHttpProjection` binds strictly to `127.0.0.1` and emits the exact

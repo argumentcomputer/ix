@@ -29,9 +29,14 @@ private def parseFlag? (flag : String) : List String → Option String
 
 private def emitResponse (resp : RpcResponse) (wireFormat : Bool) : IO UInt32 := do
   if wireFormat then
-    let stdout ← IO.getStdout
-    stdout.write (frameWithLength resp.encode)
-    stdout.flush
+    match frameWithLength resp.encode with
+    | .ok framed =>
+      let stdout ← IO.getStdout
+      stdout.write framed
+      stdout.flush
+    | .error e =>
+      IO.eprintln s!"ixde-server: frame encoding error: {e}"
+      return 2
   else
     IO.println (resp.renderIxon true)
   pure resp.cliExitCode.toUInt32
@@ -78,7 +83,8 @@ def runCli (args : List String) : IO UInt32 := do
     let some sockStr := parseFlag? "--socket" rest
       | let r := RpcResponse.failure 1 .usageError "ping requires --socket <path>"
         emitResponse r wireFormat
-    let req : RpcRequest := { requestId := 1, op := .ping }
+    let tok? := parseFlag? "--token" rest
+    let req : RpcRequest := { requestId := 1, authToken? := tok?, op := .ping }
     match ← ServerHandle.callUnixRpc (System.FilePath.mk sockStr) req with
     | .error e =>
       let r := RpcResponse.failure 1 .internalError e

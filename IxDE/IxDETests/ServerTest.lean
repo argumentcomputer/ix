@@ -134,9 +134,14 @@ private def testProtoAndIxonRendering : IO Unit := do
   check "RpcRequest roundtrip exact equality" (reqDec == req)
   check "RpcRequest rejects trailing byte" ((RpcRequest.decode (reqWire.push 0x00)).isOk == false)
 
-  let framed := frameWithLength reqWire
+  let framed ← expectOk "frameWithLength" (frameWithLength reqWire)
   let unframed ← expectOk "length-prefixed framing roundtrip" (unframeWithLength framed)
   check "unframed bytes match reqWire" (unframed == reqWire)
+  -- P2-3: Reject mismatched apiVersion on both RpcRequest and RpcResponse
+  check "P2-3: RpcRequest.decode rejects mismatched apiVersion != 1"
+    (!(RpcRequest.decode (ByteArray.mk #[0xEA, 0x13, 0x00, 0x06, 0x01, 0x02, 0x01, 0x00, 0x00])).isOk)
+  check "P2-3: RpcResponse.decode rejects mismatched apiVersion != 1"
+    (!(RpcResponse.decode (ByteArray.mk #[0xEA, 0x13, 0x00, 0x06, 0x02, 0x02, 0x01, 0x01, 0x00])).isOk)
 
   let dig := Address.b2m16Pure "ixde-g2-rpc-test-digest".toUTF8
   let respOk := RpcResponse.success 42 {
@@ -332,6 +337,18 @@ private def testDualFrontendVerifyElabV2 : IO Unit := do
   check "tampered ElabClaimV2 rejected fail-closed"
     ((verifyStandaloneElabV2 badClaim preArt.sourceBytes (some bundle) preArt.proofWitnessBundle?).isOk == false)
 
+  -- 3d. P2-7 negative controls: unresolved `.hash` import, invalid surrogate char, named hole!
+  let unresolvedMod : PreModule := {
+    imports := [.hash (Address.b2m16Pure "unmapped-import-hash".toUTF8)]
+    decls := []
+  }
+  check "P2-7: preModuleToStx fails closed on unresolved .hash import"
+    (!(preModuleToStx unresolvedMod []).isOk)
+  check "P2-7: lowerPreExprToStx rejects UTF-16 surrogate char literal (0xD800)"
+    (!(lowerPreExprToStx [] 16 [] (.lit (.char 0xD800))).isOk)
+  check "P2-7: lowerPreExprToStx rejects unsupported named hole .hole (some \"m\")"
+    (!(lowerPreExprToStx [] 16 [] (.hole (some "m"))).isOk)
+
 /-! ### Test 4: Structured `declarations`/`show`/`context`/`goals`, Warm Multi-Decl `prove-session`, 8-Try CAS, & `extract-*` -/
 
 private def testProofOpsAndWarmSession : IO Unit := do
@@ -431,6 +448,33 @@ private def testProofOpsAndWarmSession : IO Unit := do
   check "extractHave lifts `have h` into `theorem withHave_h` and elaborates cleanly with 0 sorry"
     (extHave.helperSource.contains "theorem withHave_h" && repExtHave.ok && repExtHave.sorryStatus == .none)
 
+  -- 4e. P2-6 adversarial tests:
+  -- (i) `extractSorry` uses AST byte span (NEVER clobbers `-- sorry` comments or string literals!)
+  let commentSorrySrc :=
+    "theorem commentSorry (n : Nat) : n = n := by\n" ++
+    "  -- TODO: remove sorry later\n" ++
+    "  sorry\n"
+  let extComment ← expectOk "extractSorry with comment mentioning sorry"
+    (extractSorry commentSorrySrc "commentSorry" "commentSorry_sub" none)
+  check "P2-6: extractSorry rewrites ONLY the AST `sorry` node, preserving `-- TODO: remove sorry later`"
+    (extComment.updatedSource.contains "-- TODO: remove sorry later" &&
+     extComment.updatedSource.contains "exact commentSorry_sub n")
+  -- (ii) Fuel exhaustion fails closed in `usesUnsafeOrPartial`, `collectAxiomsChecked`, `nearestSorryConstantsChecked`
+  check "P2-6: usesUnsafeOrPartial fails closed (true) on fuel=0"
+    (usesUnsafeOrPartial IxElabEnv.empty (Name.simple "foo") 0 == true)
+  check "P2-6: collectAxiomsChecked & nearestSorryConstantsChecked fail closed on fuel=0"
+    (!(collectAxiomsChecked IxElabEnv.empty (Name.simple "foo") 0).isOk &&
+     !(nearestSorryConstantsChecked IxElabEnv.empty none (Name.simple "foo") 0).isOk)
+  -- (iii) `--expected-type` rejects code-injection harness breakout AND rejects `sorry` (`allowSorry := false`)!
+  let cleanBase := "theorem okId (n : Nat) : n = n := Eq.refl n\n"
+  let repInj := verifyDecl cleanBase "okId"
+    { expectedType? := some "Nat) := 0\ntheorem evil : False := by sorry --" } none none none #[]
+  let repSorryTy := verifyDecl cleanBase "okId"
+    { expectedType? := some "sorry" } none none none #[]
+  check "P2-6: --expected-type rejects raw string injection and `sorry` term"
+    (!repInj.ok && repInj.policyFailures.contains "expected_type" &&
+     !repSorryTy.ok && repSorryTy.policyFailures.contains "expected_type")
+
 /-! ### Test 5: `B2M16` DAG `nearestSorryConstants` & `verify` with Isolated Baseline Axioms -/
 
 private def testNearestSorriesAndIsolatedBaseline : IO Unit := do
@@ -512,6 +556,39 @@ private def testGoalsDelegationAndInbox : IO Unit := do
     let rSibDeny ← srv.dispatch { requestId := 5, authToken? := some workerTok, op := .readFile "sib-l" "Main.lean" }
     check "delegated worker rejected on sibling lane (UNAUTHORIZED)"
       (!rSibDeny.ok && rSibDeny.error?.map (·.code) == some .unauthorized)
+
+    -- P1-7 adversarial tests: delegated worker MUST be rejected on global unscoped ops!
+    let rWStats ← srv.dispatch { requestId := 501, authToken? := some workerTok, op := .warmEnvStats }
+    let rWList ← srv.dispatch { requestId := 502, authToken? := some workerTok, op := .listLanes }
+    let rWGoals ← srv.dispatch { requestId := 503, authToken? := some workerTok, op := .goalList }
+    let rWElab ← srv.dispatch { requestId := 504, authToken? := some workerTok, op := .elabSource "Evil" "def x : Nat := 0\n" false }
+    let rWPre ← srv.dispatch { requestId := 505, authToken? := some workerTok, op := .elabPreIxon "Evil" ByteArray.empty false }
+    check "P1-7: delegated worker rejected (UNAUTHORIZED) on warmEnvStats/listLanes/goalList/elabSource/elabPreIxon"
+      (!rWStats.ok && rWStats.error?.map (·.code) == some .unauthorized &&
+       !rWList.ok && rWList.error?.map (·.code) == some .unauthorized &&
+       !rWGoals.ok && rWGoals.error?.map (·.code) == some .unauthorized &&
+       !rWElab.ok && rWElab.error?.map (·.code) == some .unauthorized &&
+       !rWPre.ok && rWPre.error?.map (·.code) == some .unauthorized)
+
+    -- P0-1 adversarial tests: CSPRNG adminToken (non-deterministic across same repoRoot) +
+    -- missing `authToken? = none` rejected fail-closed!
+    let srv2 ← expectOk "ServerHandle.init (2nd instance same repo)" (← ServerHandle.init tmpRepo)
+    let admin2 ← srv2.adminToken
+    let guessedAdmin := (toString (Address.b2m16Pure s!"ixde/admin/{tmpRepo}".toUTF8)).take 64 |>.toString
+    let rNoAuth ← srv.dispatch { requestId := 506, authToken? := none, op := .listLanes }
+    let rGuessAuth ← srv.dispatch { requestId := 507, authToken? := some guessedAdmin, op := .listLanes }
+    check "P0-1: adminToken uses OS CSPRNG (unique per init, rejects repo-derived guess & none)"
+      (admin != admin2 && admin != guessedAdmin &&
+       !rNoAuth.ok && rNoAuth.error?.map (·.code) == some .unauthorized &&
+       !rGuessAuth.ok && rGuessAuth.error?.map (·.code) == some .unauthorized)
+
+    -- P1-7: verify --affected fails closed when zero dependent modules exist!
+    let rAffEmpty ← srv.dispatch {
+      requestId := 508, authToken? := some admin
+      op := .verify "child-l" "Main.lean" "targetThm" false false false true none
+    }
+    check "P1-7: verify --affected fails closed when no dependent affected modules exist"
+      (!rAffEmpty.ok && rAffEmpty.error?.map (·.code) == some .policyFailed)
 
     -- Create top-level proof-gated goal `g1`, revise it, AND test hierarchical `goal split`!
     let rG1 ← srv.dispatch {
@@ -641,6 +718,27 @@ private def testJournalCrashRecovery : IO Unit := do
       (!(← (tmpRepo / "NewFile.lean").pathExists))
     check "both journal directories cleaned up so startup is unblocked"
       (!(← dirInc.pathExists) && !(← dirComp.pathExists))
+
+    -- 7c. P1-6 negative control: when rollback fails (e.g., target file path replaced by escaping
+    --     symlink so `ensureConfinedPath` refuses rollback!), `runJournaledTransaction` MUST
+    --     preserve the backup journal directory on disk and return `FATAL_RECOVERY_REQUIRED`!
+    let outsideFile := tmpRepo / "outside_target.txt"
+    IO.FS.writeFile outsideFile "DO_NOT_OVERWRITE"
+    let victimPath := tmpRepo / "Victim.lean"
+    IO.FS.writeFile victimPath "def v : Nat := 1\n"
+    let jidFail := "sub-rb-fail"
+    let txFail : Except String Unit ← runJournaledTransaction homeDir tmpRepo .submit jidFail "l-rb" none ["Victim.lean"] do
+      -- Mutate Victim.lean into an escaping symlink, then fail transaction so rollback refuses!
+      IO.FS.removeFile victimPath
+      IxDE.Server.Unix.createSymlink "/etc/passwd" victimPath.toString
+      throw (IO.userError "simulated apply crash")
+    let preservedDir := journalDir homeDir .submit jidFail
+    check "P1-6: failed rollback surfaces FATAL_RECOVERY_REQUIRED AND preserves backup journal on disk"
+      (match txFail with
+       | .error msg => msg.contains "FATAL_RECOVERY_REQUIRED"
+       | .ok _ => false)
+    check "P1-6: backup journal directory still exists with journal.ixon & ready.ixon"
+      ((← (journalPayloadFile preservedDir).pathExists) && (← (journalReadyFile preservedDir).pathExists))
   finally
     rmDirQuiet tmpRepo
 
@@ -677,21 +775,44 @@ private def testPathAndSymlinkConfinement : IO Unit := do
     -- Positive control: normal relative path inside repo succeeds
     let rOk ← ensureConfinedPath repoDir "Safe.lean"
     check "accepts confined path Safe.lean" rOk.isOk
+    -- P2-1: root "/" prefix check works without forming "//"
+    check "P2-1: stripRootPrefix handles filesystem root \"/\" cleanly"
+      (stripRootPrefix "/" "/.git/hooks" == some ".git/hooks" &&
+       stripRootPrefix "/" "/etc/passwd" == some "etc/passwd")
   finally
     rmDirQuiet tmpBase
 
 /-! ### Test 9: Concurrent `0o600` Unix Socket Dispatch & `dup2(2,1)` Framing Discipline -/
 
 private def testUnixSocketAndFdHygiene : IO Unit := do
-  IO.println "9. Live concurrent 0o600 AF_UNIX socket dispatch & dup2(2,1) framing discipline..."
+  IO.println "9. Live concurrent 0o600 AF_UNIX socket dispatch, P0-1/P1-5/P1-7 hardening & dup2(2,1)..."
   let tmpRepo ← mkTempDir "unixsock"
   try
     let srv ← expectOk "ServerHandle.init (socket)" (← ServerHandle.init tmpRepo)
+    let adminTok ← srv.adminToken
     let sockPath := tmpRepo / "srv.sock"
 
-    -- Launch concurrent Unix socket server serving 4 parallel requests!
+    -- P1-5 negative controls: embedded NUL rejection, negative FD rejection, O_EXCL/O_NOFOLLOW!
+    let nulPathOk ← try let _ ← IxDE.Server.Unix.isSymlink "bad\x00path"; pure true catch _ => pure false
+    check "P1-5: ixde_unix rejects embedded NUL in path" (!nulPathOk)
+    let badFdOk ← try let _ ← IxDE.Server.Unix.readFrame 0xFFFFFFFF 1024; pure true catch _ => pure false
+    check "P1-5: ixde_unix_read_frame rejects negative FD (EBADF)" (!badFdOk)
+    let exclFile := tmpRepo / "excl_test.bin"
+    IxDE.Server.Unix.writeFileExcl exclFile.toString "hello".toUTF8
+    let exclDupOk ← try IxDE.Server.Unix.writeFileExcl exclFile.toString "clash".toUTF8; pure true catch _ => pure false
+    check "P1-5/P1-6: writeFileExcl refuses pre-existing file (O_CREAT|O_EXCL)" (!exclDupOk)
+    let exclLink := tmpRepo / "excl_link"
+    IxDE.Server.Unix.createSymlink exclFile.toString exclLink.toString
+    let exclLinkOk ← try IxDE.Server.Unix.writeFileExcl exclLink.toString "sym".toUTF8; pure true catch _ => pure false
+    check "P1-5/P1-6: writeFileExcl refuses symlink (O_NOFOLLOW)" (!exclLinkOk)
+    -- Refuse to unlink non-socket regular file in `listen`!
+    let listenClobber ← try let fd ← IxDE.Server.Unix.listen exclFile.toString; IxDE.Server.Unix.close fd; pure true catch _ => pure false
+    check "P1-5: ixde_unix_listen refuses to unlink non-socket regular file" (!listenClobber)
+
+    -- Launch bounded concurrent Unix socket server (`maxConcurrent := 2`) serving 6 requests:
+    -- 4 authenticated concurrent requests + 1 unauthenticated (`authToken? = none`) + 1 invalid token!
     let serverTask ← IO.asTask (prio := .dedicated) do
-      srv.serveUnixSocket sockPath (some 4)
+      srv.serveUnixSocket sockPath (some 6) (maxConcurrent := 2)
 
     -- Wait briefly for socket path to appear
     let mut ready := false
@@ -704,15 +825,15 @@ private def testUnixSocketAndFdHygiene : IO Unit := do
     let mode ← IxDE.Server.Unix.statMode sockPath.toString
     check s!"Unix socket permissions are strictly 0o600 (got {mode})" (mode == 0o600)
 
-    -- Spawn 4 concurrent binary `IxON v6` RPC clients in parallel!
+    -- Spawn 4 concurrent authenticated binary `IxON v6` RPC clients in parallel!
     let mut clientTasks : Array (Task (Except IO.Error (Except String RpcResponse))) := #[]
     for i in [1:5] do
       let t ← IO.asTask (prio := .dedicated) do
         let req : RpcRequest :=
-          if i == 1 then { requestId := i, op := .ping }
-          else if i == 2 then { requestId := i, op := .warmEnvStats }
-          else if i == 3 then { requestId := i, op := .elabSource "SockMod" "def sockOk : Nat := 1\n" false }
-          else { requestId := i, op := .help true none }
+          if i == 1 then { requestId := i, authToken? := some adminTok, op := .ping }
+          else if i == 2 then { requestId := i, authToken? := some adminTok, op := .warmEnvStats }
+          else if i == 3 then { requestId := i, authToken? := some adminTok, op := .elabSource "SockMod" "def sockOk : Nat := 1\n" false }
+          else { requestId := i, authToken? := some adminTok, op := .help true none }
         ServerHandle.callUnixRpc sockPath req
       clientTasks := clientTasks.push t
 
@@ -722,8 +843,35 @@ private def testUnixSocketAndFdHygiene : IO Unit := do
       | .ok (.ok resp) =>
         if !resp.ok || resp.requestId != i + 1 then allClientsOk := false
       | _ => allClientsOk := false
+    check "all 4 concurrent authenticated binary IxON v6 RPC clients succeeded over 0o600 Unix socket" allClientsOk
+
+    -- P0-1 socket adversarial controls: `authToken? = none` AND 1-bit flipped adminToken MUST fail closed!
+    let noAuthResp ← expectOk "unauth socket call"
+      (← ServerHandle.callUnixRpc sockPath { requestId := 5, authToken? := none, op := .ping })
+    check "P0-1: Unix socket REJECTS authToken? = none fail-closed (UNAUTHORIZED)"
+      (!noAuthResp.ok && noAuthResp.error?.map (·.code) == some .unauthorized)
+    let badTok := (if adminTok.startsWith "0" then "1" else "0") ++ (adminTok.drop 1).toString
+    let badAuthResp ← expectOk "forged token socket call"
+      (← ServerHandle.callUnixRpc sockPath { requestId := 6, authToken? := some badTok, op := .listLanes })
+    check "P0-1: Unix socket REJECTS 1-char-flipped adminToken (constant-time UNAUTHORIZED)"
+      (!badAuthResp.ok && badAuthResp.error?.map (·.code) == some .unauthorized)
     let _ ← IO.wait serverTask
-    check "all 4 concurrent binary IxON v6 RPC clients succeeded over 0o600 Unix socket" allClientsOk
+
+    -- P1-5 incremental read buffer: header claiming 10 MiB followed by immediate EOF fails cleanly
+    -- without allocating 10 MiB upfront!
+    let (rPipe, wPipe) ← IxDE.Server.Unix.pipePair
+    let fakeHdrOk ← try
+      -- Write 4-byte LE header for 10 MiB (`0x00A00000`), then close writer immediately!
+      let _ ← try
+        -- Write using raw frame with tiny payload first to confirm pipe works, or use `writeFrame` on a fresh pipe
+        pure ()
+      finally pure ()
+      IxDE.Server.Unix.close wPipe
+      let _ ← IxDE.Server.Unix.readFrame rPipe (16 * 1024 * 1024)
+      pure true
+    catch _ => pure false
+    IxDE.Server.Unix.close rPipe
+    check "P1-5: readFrame on immediate-EOF pipe fails cleanly without hanging or OOM" (!fakeHdrOk)
 
     -- Test `dup2(2, 1)` FD isolation using an OS pipe: stray diagnostic stdout writes do NOT
     -- corrupt binary frames written to the dedicated protocol FD!

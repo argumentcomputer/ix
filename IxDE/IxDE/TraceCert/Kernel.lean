@@ -4,6 +4,7 @@ import Ix.Version
 import Ix.Cert.V7.WhirEnvelope
 import IxDE.AgentM
 import IxDE.Elab.PreIxonBridge
+import IxDE.Elab.ProofOps
 import IxDE.TraceCert.Cover
 
 /-!
@@ -53,7 +54,10 @@ open IxDE.AgentM
 open IxDE.AgentM.Wire
 open IxDE.AgentM.AgentM
 open IxDE.AgentM.Turn
+open IxDE.Elab.PreIxonBridge
+open IxDE.Elab.ProofOps
 open _root_.Ix.Frontend.VerifyElabV2
+open _root_.Ix.Frontend.ImportManifestV2
 
 /-! ## 1. Canonical Domain Digests & `64 B` `Address ↔ Digest64` Bridge -/
 
@@ -76,9 +80,79 @@ def digest64ToAddress (d : Digest64) : Address :=
 def computeGuardrailRoot (receipts : List (Address × GuardrailReceiptV2)) : Address :=
   chainHashList "ixde.trace.guardrails" (receipts.map fun (_, gr) => gr.digest)
 
-/-- Compute ordered `B2M16` commitment root over bound `VerifyElabV2` claims. -/
-def computeElabClaimsRoot (claims : List (Address × ElabClaimV2)) : Address :=
-  chainHashList "ixde.trace.elabclaims" (claims.map fun (_, cl) => cl.commitV2)
+/-- Authenticated `VerifyElabV2` claim entry verified end-to-end inside `verifyTraceKernel` (`P1-8`):
+    carries the canonical `ElabClaimV2` wire bytes, committed UTF-8 source bytes, expected
+    `outputAddr` and full `claimDigest` (`claim.commitV2`), plus policy flags (`forbidSorry`,
+    `forbidNewAxioms`). -/
+structure BoundElabClaim where
+  expectedOutputAddr  : Address
+  expectedClaimDigest : Address
+  claimBytes          : ByteArray
+  sourceBytes         : ByteArray
+  importBundle?       : Option ImportBundleV2 := none
+  proofWitnessBundle? : Option ProofWitnessBundleV2 := none
+  forbidSorry         : Bool := true
+  forbidNewAxioms     : Bool := true
+  deriving Inhabited
+
+/-- Construct a `BoundElabClaim` directly from a verified `ElabV2Artifact`. -/
+def BoundElabClaim.ofElabV2Artifact (art : ElabV2Artifact)
+    (importBundle? : Option ImportBundleV2 := none)
+    (forbidSorry : Bool := true) (forbidNewAxioms : Bool := true) : BoundElabClaim :=
+  { expectedOutputAddr := art.outputAddr
+    expectedClaimDigest := art.claimDigest
+    claimBytes := art.claimBytes
+    sourceBytes := art.sourceBytes
+    importBundle?
+    proofWitnessBundle? := art.proofWitnessBundle?
+    forbidSorry
+    forbidNewAxioms }
+
+/-- Pure fail-closed verification of a `BoundElabClaim` (`P1-8`):
+    1. Decodes `claim ← ElabClaimV2.decode entry.claimBytes`.
+    2. Binds full `claim.commitV2 == entry.expectedClaimDigest`, `claim.base.outputAddr == entry.expectedOutputAddr`,
+       and `Address.b2m16Pure entry.sourceBytes == claim.base.sourceAddr`.
+    3. Executes real `VerifyElabV2` verification (`verifyStandaloneElabV2`).
+    4. When `forbidSorry` or `forbidNewAxioms` is set, decodes UTF-8 source and checks EVERY
+       declared constant via `verifyDecl` (`noSorry := forbidSorry`, `noNewAxioms := forbidNewAxioms`,
+       `noUnsafe := true`), rejecting any `sorryAx` or new non-standard axiom fail-closed! -/
+def verifyBoundElabClaim (entry : BoundElabClaim) : Bool :=
+  match ElabClaimV2.decode entry.claimBytes with
+  | .error _ => false
+  | .ok claim =>
+    if claim.base.sourceAddr.hash.size != 64 || claim.base.outputAddr.hash.size != 64 then false
+    else if claim.base.outputAddr != entry.expectedOutputAddr then false
+    else if claim.commitV2 != entry.expectedClaimDigest then false
+    else if Address.b2m16Pure entry.sourceBytes != claim.base.sourceAddr then false
+    else
+      match verifyStandaloneElabV2 entry.claimBytes entry.sourceBytes
+          entry.importBundle? entry.proofWitnessBundle? with
+      | .error _ => false
+      | .ok _ =>
+        if !entry.forbidSorry && !entry.forbidNewAxioms then true
+        else
+          match String.fromUTF8? entry.sourceBytes with
+          | none => false
+          | some src =>
+            match listDeclarations src none true with
+            | .error _ => false
+            | .ok decls =>
+              decls.all fun d =>
+                let rep := verifyDecl src d.name {
+                  noSorry := entry.forbidSorry
+                  noNewAxioms := entry.forbidNewAxioms
+                  noUnsafe := true
+                  emitElabClaimV2 := false
+                  seedPrelude := true
+                } none none none #[]
+                rep.ok &&
+                  (!entry.forbidSorry || rep.sorryStatus == .none) &&
+                  (!entry.forbidNewAxioms || rep.newAxioms.isEmpty)
+
+/-- Compute ordered `B2M16` commitment root over bound `VerifyElabV2` claims, binding the
+    full authenticated `expectedClaimDigest` (`claim.commitV2`, `P1-8`). -/
+def computeElabClaimsRoot (claims : List BoundElabClaim) : Address :=
+  chainHashList "ixde.trace.elabclaims" (claims.map fun cl => cl.expectedClaimDigest)
 
 /-- Compute the `64 B` `bindingHash` tying `(planAddr, grantAddr, eventsLogAddr, guardrailRoot, elabClaimsRoot)`. -/
 def computeHostBindingHash (planAddr grantAddr eventsLogAddr guardrailRoot elabClaimsRoot : Address) :
@@ -214,7 +288,7 @@ structure TraceBundle (S : Sig) (α : Type) where
   opPrice           : S.Op → Meter
   expectedOutcome   : α
   guardrailReceipts : List (Address × GuardrailReceiptV2) := []
-  elabClaims        : List (Address × ElabClaimV2) := []
+  elabClaims        : List BoundElabClaim := []
   stopLaneOps       : List ControlOp := [.stop, .recordFailure, .settlePending, .emergencyTerminateInfra]
 
 /-- Structured fail-closed rejection reason from `verifyTraceKernel`. -/
@@ -275,8 +349,7 @@ def verifyTraceKernel {S : Sig} {α : Type} [DecidableEq S.Op] [DecidableEq α]
             .error .stopLaneViolation
           else if !(b.guardrailReceipts.all fun p => p.2.check p.1) then
             .error .guardrailCheckFailed
-          else if !(b.elabClaims.all fun p =>
-              p.2.base.outputAddr == p.1 && p.2.base.sourceAddr.hash.size == 64) then
+          else if !(b.elabClaims.all verifyBoundElabClaim) then
             .error .elabClaimBindingFailed
           else
             let eventsLogAddr := b.eventsLog.address
@@ -388,6 +461,7 @@ private theorem verifyTraceKernel_elim {S : Sig} {α : Type} [DecidableEq S.Op] 
       (b.stopLaneOps.all fun op =>
         !op.isStopLane || b.budgetAccount.admitControlOp b.budgetAccount.maxInboxDepth op) = true ∧
       (b.guardrailReceipts.all fun p => p.2.check p.1) = true ∧
+      (b.elabClaims.all verifyBoundElabClaim) = true ∧
       receipt = {
         hostSpecDigest := TRACE_KERNEL_SPEC_DIGEST
         bindingHash := computeHostBindingHash b.planAddr b.grantAddr b.eventsLog.address
@@ -475,14 +549,13 @@ private theorem verifyTraceKernel_elim {S : Sig} {α : Type} [DecidableEq S.Op] 
               | true =>
                 rw [h12] at h
                 simp only [Bool.not_true, Bool.false_eq_true, ↓reduceIte] at h
-                match h13 : (b.elabClaims.all fun p =>
-                    p.2.base.outputAddr == p.1 && p.2.base.sourceAddr.hash.size == 64) with
+                match h13 : (b.elabClaims.all verifyBoundElabClaim) with
                 | false => rw [h13] at h; simp only [Bool.not_false, ↓reduceIte] at h; cases h
                 | true =>
                   rw [h13] at h
                   simp only [Bool.not_true, Bool.false_eq_true, ↓reduceIte] at h
                   cases h
-                  exact ⟨hchain, rfl, rfl, totalMeter, rfl, hmLog, h9, h10, rfl, rfl, rfl⟩
+                  exact ⟨hchain, rfl, rfl, totalMeter, rfl, hmLog, h9, h10, rfl, rfl, rfl, rfl⟩
 
 /-- **Headline Soundness Theorem (`verifyTraceKernel_sound`):**
     If `verifyTraceKernel b = .ok receipt`, then ALL 6 safety & semantic guarantees hold:
@@ -505,13 +578,14 @@ theorem verifyTraceKernel_sound {S : Sig} {α : Type} [DecidableEq S.Op] [Decida
     (∀ op ∈ b.stopLaneOps, op.isStopLane = true →
       b.budgetAccount.admitControlOp b.budgetAccount.maxInboxDepth op = true) ∧
     (∀ p ∈ b.guardrailReceipts, p.2.check p.1 = true) ∧
+    (∀ p ∈ b.elabClaims, verifyBoundElabClaim p = true) ∧
     b.eventsLog.chainDigest =
       chainHashList "ixde.events.log" (b.eventsLog.entries.map WireEventEntry.address) := by
-  obtain ⟨hchain, hres, hgrant, totalMeter, hm12, hmLog, hleB, hsumB, hstopB, hgrB, _⟩ :=
+  obtain ⟨hchain, hres, hgrant, totalMeter, hm12, hmLog, hleB, hsumB, hstopB, hgrB, helabB, _⟩ :=
     verifyTraceKernel_elim h
   refine ⟨runs_of_resume hres, List.all_eq_true.mp hgrant,
     ⟨totalMeter, hm12, Meter.leB_iff_le.mp hleB, hmLog, Meter.sum3LeB_iff.mp hsumB⟩,
-    ?_, List.all_eq_true.mp hgrB, hchain⟩
+    ?_, List.all_eq_true.mp hgrB, List.all_eq_true.mp helabB, hchain⟩
   intro op hop his
   have h1 := List.all_eq_true.mp hstopB op hop
   simp [his] at h1
@@ -536,7 +610,7 @@ theorem hostReceipt_binds_eventsLog_and_grant
       receipt.bindingHash receipt.contentRoot receipt.eventsLogAddr receipt.planAddr
       receipt.grantAddr receipt.guardrailRoot receipt.elabClaimsRoot
       receipt.meterTotal receipt.eventCount := by
-  obtain ⟨_, _, _, _, _, _, _, _, _, _, hrec⟩ := verifyTraceKernel_elim h
+  obtain ⟨_, _, _, _, _, _, _, _, _, _, _, hrec⟩ := verifyTraceKernel_elim h
   rw [hrec]
   exact ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
 
@@ -583,7 +657,21 @@ theorem verifyTraceKernel_rejects_tampered_log
   | error _ => rfl
   | ok receipt =>
     exfalso
-    exact htamper (verifyTraceKernel_sound hv).2.2.2.2.2
+    exact htamper (verifyTraceKernel_sound hv).2.2.2.2.2.2
+
+/-- Negative control theorem (`P1-8`): ANY unverified or tampered `BoundElabClaim` fails closed! -/
+theorem verifyTraceKernel_rejects_unverified_elabClaim
+    {S : Sig} {α : Type} [DecidableEq S.Op] [DecidableEq α]
+    {b : TraceBundle S α} {cl : BoundElabClaim}
+    (hmem : cl ∈ b.elabClaims) (hbad : verifyBoundElabClaim cl = false) :
+    (verifyTraceKernel b).isOk = false := by
+  cases hv : verifyTraceKernel b with
+  | error _ => rfl
+  | ok receipt =>
+    exfalso
+    have hok := (verifyTraceKernel_sound hv).2.2.2.2.2.1 cl hmem
+    rw [hbad] at hok
+    cases hok
 
 /-- Negative control theorem: any oversized (`> 500 KiB`) `CertiWHIR` envelope fails closed! -/
 theorem verifyWhirTraceEnvelope_rejects_oversized

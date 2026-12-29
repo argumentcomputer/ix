@@ -452,9 +452,19 @@ def lowerPreExprToStx (addrMap : List (Address × String) := []) :
     | .lit (.str s) =>
       .ok (Syntax.mkNode SyntaxKind.strLit #[mkAtom s])
     | .lit (.char c) =>
-      .ok (Syntax.mkNode SyntaxKind.charLit #[mkAtom (String.ofList [Char.ofNat c.toNat])])
-    | .hole _ =>
+      -- P2-7: Validate Unicode scalar range (reject surrogates 0xD800..0xDFFF and > 0x10FFFF) fail-closed!
+      if c.toNat < 0xD800 || (0xE000 ≤ c.toNat && c.toNat ≤ 0x10FFFF) then
+        .ok (Syntax.mkNode SyntaxKind.charLit #[mkAtom (String.ofList [Char.ofNat c.toNat])])
+      else
+        .error s!"preixon-bridge: invalid Unicode scalar value {c.toNat} in char literal"
+    | .hole none =>
       .ok (Syntax.mkNode SyntaxKind.holeTerm #[mkAtom "_"])
+    | .hole (some holeNm) =>
+      -- P2-7: Preserve non-empty named holes (`?name`) or fail closed on malformed hole name
+      if holeNm.isEmpty || holeNm == "_" then
+        .ok (Syntax.mkNode SyntaxKind.holeTerm #[mkAtom "_"])
+      else
+        .error s!"preixon-bridge: named hole '?{holeNm}' is not supported by SyntaxKind.holeTerm (fail-closed)"
     | .app explicitAt fn args => do
       let headStx ←
         if explicitAt then
@@ -637,8 +647,8 @@ def lowerPreDeclToStx (addrMap : List (Address × String) := []) :
         #[mkAtom "mutual", Syntax.mkNullNode dStxs, mkAtom "end"])
 
 private def lowerImportsToStx (addrMap : List (Address × String)) :
-    List PreRef → List Stx → List Stx
-  | [], rev => rev.reverse
+    List PreRef → List Stx → Except String (List Stx)
+  | [], rev => .ok rev.reverse
   | .name s :: rest, rev =>
     match stripPrefix? "#" s with
     | some hex =>
@@ -649,18 +659,21 @@ private def lowerImportsToStx (addrMap : List (Address × String)) :
       let node := Syntax.mkNode SyntaxKind.importDecl #[mkAtom "import", mkIdent s, mkEmptyNull]
       lowerImportsToStx addrMap rest (node :: rev)
   | .hash a :: rest, rev =>
-    match lookupAddrName? addrMap a with
-    | some modName =>
-      let node := Syntax.mkNode SyntaxKind.importDecl #[mkAtom "import", mkIdent modName, mkEmptyNull]
-      lowerImportsToStx addrMap rest (node :: rev)
-    | none =>
-      -- Content-addressed PreIxon imports without symbolic alias resolve via `LoadedImportEnv`.
-      lowerImportsToStx addrMap rest rev
+    -- P2-7: Fail closed on unresolved `.hash` imports instead of silently dropping them!
+    if a.hash.size != 64 then
+      .error s!"preixon-bridge: malformed .hash import width ({a.hash.size} bytes, expected 64)"
+    else
+      match lookupAddrName? addrMap a with
+      | some modName =>
+        let node := Syntax.mkNode SyntaxKind.importDecl #[mkAtom "import", mkIdent modName, mkEmptyNull]
+        lowerImportsToStx addrMap rest (node :: rev)
+      | none =>
+        .error s!"preixon-bridge: unresolved .hash import #{hexOfBytes a.hash} (missing from addrMap)"
 
 /-- Lower an `IxDE.PreIxon.PreModule` (`64 B` `B2M16`) into a resolved `moduleKind` `Stx`
     ready for `ImportBridge.elabStxWithLoadedImports` and `VerifyElabV2`. -/
 def preModuleToStx (m : PreModule) (addrMap : List (Address × String) := []) : Except String Stx := do
-  let impStxs := lowerImportsToStx addrMap m.imports []
+  let impStxs ← lowerImportsToStx addrMap m.imports []
   let declStxs ← lowerPreDeclsLoop (lowerPreDeclToStx addrMap 32) m.decls []
   pure (Syntax.mkNode SyntaxKind.moduleKind (Array.mk impStxs ++ declStxs))
 

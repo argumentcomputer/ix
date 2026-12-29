@@ -38,11 +38,12 @@ open IxDE.Server.Goals
 /-! ## Section 1: Server State & Initialization -/
 
 structure ServerInner where
-  lanes       : Std.HashMap String LaneRecord := {}
-  tokens      : TokenStore
-  goals       : GoalStore := GoalStore.empty
-  inbox       : InboxStore := InboxStore.empty
-  defaultEnv? : Option FrozenImportBase := none
+  lanes           : Std.HashMap String LaneRecord := {}
+  submittingLanes : Std.HashSet String := {}
+  tokens          : TokenStore
+  goals           : GoalStore := GoalStore.empty
+  inbox           : InboxStore := InboxStore.empty
+  defaultEnv?     : Option FrozenImportBase := none
 
 structure ServerHandle where
   repoRoot        : System.FilePath
@@ -66,13 +67,17 @@ def init (repoRoot : System.FilePath) (homeDir? : Option System.FilePath := none
   let recovery ← match ← recoverPendingJournals homeDir realRepo with
     | .ok acts => pure acts
     | .error e => return .error e
-  let adminTok := match adminToken? with
-    | some t => t
+  let adminTok ← match adminToken? with
+    | some t =>
+      unless validToken t do
+        return .error "ixde-server: explicit adminToken must be a 64-char lowercase hex secret (256-bit)"
+      pure t
     | none =>
-      let dig := Address.b2m16Pure s!"ixde/admin/{realRepo}".toUTF8
-      (toString dig).take 64 |>.toString
+      -- P0-1: Generate >=256-bit adminToken strictly from OS CSPRNG (`/dev/urandom`).
+      generateCsprngToken
   let stMutex ← Std.Mutex.new {
     lanes := {}
+    submittingLanes := {}
     tokens := { adminToken := adminTok }
     goals := GoalStore.empty
     inbox := InboxStore.empty
@@ -148,6 +153,8 @@ def writeLaneFileCas (srv : ServerHandle) (laneId relPath contents : String)
       else pure none
     srv.state.atomically do
       let st ← get
+      if st.submittingLanes.contains laneId then
+        return .error (.staleSource, s!"lane '{laneId}' is currently being submitted")
       let some lrec := st.lanes[laneId]?
         | return .error (.laneNotFound, s!"unknown lane '{laneId}'")
       unless lrec.state == .active do
@@ -167,12 +174,72 @@ def writeLaneFileCas (srv : ServerHandle) (laneId relPath contents : String)
           | none => lrec.baseFiles
       let lrec' : LaneRecord := {
         lrec with
+        version := lrec.version + 1
         files := lrec.files.insert relPath contents
         baseFiles := baseFiles'
         deleted := lrec.deleted.erase relPath
       }
       set { st with lanes := st.lanes.insert laneId lrec' }
       return .ok .written
+
+private def moduleNameOfRelPath (relPath : String) : String :=
+  let noExt := if relPath.endsWith ".lean" then (relPath.dropEnd 5).toString else relPath
+  noExt.replace "/" "."
+
+private def sourceImportsModule (src targetMod targetShort : String) : Bool :=
+  (src.splitOn "\n").any fun ln =>
+    let t := ln.trimAscii.toString
+    if !t.startsWith "import " then false
+    else
+      let rest := (t.drop 7).trimAscii.toString
+      let modTok :=
+        if rest.startsWith "all " then ((rest.drop 4).trimAscii.toString.splitOn " ").headD ""
+        else (rest.splitOn " ").headD ""
+      modTok == targetMod || modTok == targetShort
+
+/-- Discover real dependent `.lean` module sources in `laneId` (overlay + confined canonical repo)
+    that `import` `targetRelPath` (`P1-7`: replaces hardcoded `#[]` in `verify` and `goalAccept`). -/
+def collectAffectedModuleSources (srv : ServerHandle) (laneId targetRelPath : String) :
+    IO (Array (String × String)) := do
+  let targetMod := moduleNameOfRelPath targetRelPath
+  let targetShort := (targetMod.splitOn ".").getLastD targetMod
+  let (overlayFiles, deletedSet) ← srv.state.atomically do
+    match (← get).lanes[laneId]? with
+    | some lrec => pure (lrec.files, lrec.deleted)
+    | none => pure (({} : Std.HashMap String String), ({} : Std.HashSet String))
+  let mut candidates : Std.HashMap String String := {}
+  -- 1. Include lane-overlay `.lean` files
+  for (rel, txt) in overlayFiles.toList do
+    if rel != targetRelPath && rel.endsWith ".lean" && !deletedSet.contains rel then
+      candidates := candidates.insert rel txt
+  -- 2. Walk confined top-level & nested `.lean` files under `repoRoot` (bounded depth = 8)
+  let rec scanDir : Nat → System.FilePath → String → Std.HashMap String String → IO (Std.HashMap String String)
+    | 0, _, _, acc => pure acc
+    | fuel + 1, dir, relPrefix, acc => do
+      let entries ← try dir.readDir catch _ => pure #[]
+      let mut m := acc
+      for entry in entries do
+        let name := entry.fileName
+        if reservedDirNames.contains name then continue
+        let rel := if relPrefix.isEmpty then name else s!"{relPrefix}/{name}"
+        let isLink ← Unix.isSymlink entry.path.toString
+        if isLink then continue
+        if ← entry.path.isDir then
+          m ← scanDir fuel entry.path rel m
+        else if rel != targetRelPath && rel.endsWith ".lean" && !deletedSet.contains rel && !m.contains rel then
+          match ← ensureConfinedPath srv.repoRoot rel with
+          | .ok absP =>
+            let txt? ← try some <$> IO.FS.readFile absP catch _ => pure none
+            if let some txt := txt? then
+              m := m.insert rel txt
+          | .error _ => pure ()
+      pure m
+  candidates ← scanDir 8 srv.repoRoot "" candidates
+  let mut affected : Array (String × String) := #[]
+  for (rel, txt) in candidates.toList do
+    if sourceImportsModule txt targetMod targetShort then
+      affected := affected.push (moduleNameOfRelPath rel, txt)
+  pure affected
 
 /-! ## Section 3: Main RPC Request Dispatcher -/
 
@@ -206,9 +273,13 @@ private def isStatusOnlyOp : RpcOp → Bool
   | .help _ _ => true
   | _ => false
 
-/-- Dispatch one typed `RpcRequest` against `srv` (thread-safe across concurrent callers). -/
+/-- Dispatch one typed `RpcRequest` against `srv` (thread-safe across concurrent callers).
+    - `trustedInProcessOwner` MUST remain `false` for all decoded Unix-socket wire frames (`P0-1`);
+      `authToken? = none` fails closed with `.unauthorized` unless explicitly called in-process with
+      `trustedInProcessOwner := true`. -/
 def dispatch (srv : ServerHandle) (req : RpcRequest)
-    (cancel? : Option CancelToken := none) : IO RpcResponse := do
+    (cancel? : Option CancelToken := none)
+    (trustedInProcessOwner : Bool := false) : IO RpcResponse := do
   let reqId := req.requestId
   let targetLane? := targetLaneOfOp req.op
   let statusOp := isStatusOnlyOp req.op
@@ -216,7 +287,7 @@ def dispatch (srv : ServerHandle) (req : RpcRequest)
   -- Authenticate & enforce lane-subtree + retired-token (`LANE_CLOSED`) authority!
   let authRes ← srv.state.atomically do
     let st ← get
-    pure (authorizeToken st.tokens st.lanes req.authToken? targetLane? statusOp)
+    pure (authorizeToken st.tokens st.lanes req.authToken? targetLane? statusOp trustedInProcessOwner)
   let actor ← match authRes with
     | .ok p => pure p
     | .error (code, msg) => return RpcResponse.failure reqId code msg
@@ -238,6 +309,8 @@ def dispatch (srv : ServerHandle) (req : RpcRequest)
       | none => return RpcResponse.failure reqId .usageError s!"unknown or unauthorized help command '{cmdName}'"
 
   | .warmEnvStats =>
+    unless actor.isOwner do
+      return RpcResponse.failure reqId .unauthorized "only owner may inspect global warmEnvStats"
     let st ← srv.warmCache.stats
     return RpcResponse.success reqId {
       summary := s!"entries={st.entries} hits={st.hits} misses={st.misses} evictions={st.evictions}"
@@ -338,6 +411,8 @@ def dispatch (srv : ServerHandle) (req : RpcRequest)
       } (persisted := true)
 
   | .listLanes =>
+    unless actor.isOwner do
+      return RpcResponse.failure reqId .unauthorized "only owner may enumerate all lanes"
     srv.state.atomically do
       let st ← get
       let items := st.lanes.toList.map fun (id, r) => s!"{id}:{r.state.render}"
@@ -348,22 +423,26 @@ def dispatch (srv : ServerHandle) (req : RpcRequest)
       return RpcResponse.failure reqId .unauthorized "only owner may mint delegated lane tokens"
     unless validPrincipalName participant && validPrincipalName agent do
       return RpcResponse.failure reqId .usageError "invalid participant or agent name"
+    -- P0-1: Generate >=256-bit random session token strictly from OS CSPRNG (`/dev/urandom`).
+    let secretTok ← generateCsprngToken
     srv.state.atomically do
       let st ← get
       let some lrec := st.lanes[laneId]?
         | return RpcResponse.failure reqId .laneNotFound s!"unknown lane '{laneId}'"
       unless lrec.state == .active do
         return RpcResponse.failure reqId .laneClosed s!"LANE_CLOSED: cannot delegate closed lane '{laneId}'"
-      let (tokens', tok) := st.tokens.mintToken laneId participant agent
-      set { st with tokens := tokens' }
-      return RpcResponse.success reqId {
-        summary := s!"delegated lane '{laneId}' to {participant}/{agent}"
-        fields := [
-          { key := "token", val := tok.token },
-          { key := "lane", val := laneId },
-          { key := "principal", val := s!"{participant}/{agent}" }
-        ]
-      } (persisted := true)
+      match st.tokens.mintTokenWithSecret secretTok laneId participant agent with
+      | .error (c, m) => return RpcResponse.failure reqId c m
+      | .ok (tokens', tok) =>
+        set { st with tokens := tokens' }
+        return RpcResponse.success reqId {
+          summary := s!"delegated lane '{laneId}' to {participant}/{agent}"
+          fields := [
+            { key := "token", val := tok.token },
+            { key := "lane", val := laneId },
+            { key := "principal", val := s!"{participant}/{agent}" }
+          ]
+        } (persisted := true)
 
   | .revoke laneId =>
     unless actor.isOwner do
@@ -397,6 +476,8 @@ def dispatch (srv : ServerHandle) (req : RpcRequest)
       return RpcResponse.failure reqId .staleSource s!"file '{relPath}' changed concurrently"
 
   | .elabSource modName src emitTier1 =>
+    unless actor.isOwner do
+      return RpcResponse.failure reqId .unauthorized "only owner may invoke unscoped elabSource"
     match ← CancelToken.check cancel? "rpc-elabSource" with
     | .error msg => return RpcResponse.failure reqId .cancelled msg
     | .ok () => pure ()
@@ -416,6 +497,8 @@ def dispatch (srv : ServerHandle) (req : RpcRequest)
       }
 
   | .elabPreIxon modName wire emitTier1 =>
+    unless actor.isOwner do
+      return RpcResponse.failure reqId .unauthorized "only owner may invoke unscoped elabPreIxon"
     match ← CancelToken.check cancel? "rpc-elabPreIxon" with
     | .error msg => return RpcResponse.failure reqId .cancelled msg
     | .ok () => pure ()
@@ -617,12 +700,17 @@ def dispatch (srv : ServerHandle) (req : RpcRequest)
     | .error (c, m) => return RpcResponse.failure reqId c m
     | .ok laneSrc =>
       let baseSrc? ← srv.readCanonicalFile? relPath
+      let affSources ← if affected then srv.collectAffectedModuleSources laneId relPath else pure #[]
+      if affected && affSources.isEmpty then
+        return RpcResponse.failure reqId .policyFailed
+          s!"verify --affected failed closed for '{relPath}': no dependent affected modules discovered"
+          { items := #["affected_missing"].toList }
       let opts : VerifyOptions := {
         noSorry, noNewAxioms, noUnsafe, expectedType?, affected,
         emitElabClaimV2 := true, seedPrelude := true
       }
       -- Note: baseline runs WITHOUT lane overlay imports (`canonicalBaselineLoaded? := none`)!
-      let rep := verifyDecl laneSrc query opts loaded? baseSrc? none #[]
+      let rep := verifyDecl laneSrc query opts loaded? baseSrc? none affSources
       if rep.ok then
         return RpcResponse.success reqId {
           summary := s!"verified {rep.declaration}"
@@ -693,9 +781,10 @@ def dispatch (srv : ServerHandle) (req : RpcRequest)
     | .error (c, m) => return RpcResponse.failure reqId c m
     | .ok laneSrc =>
       let baseSrc? ← srv.readCanonicalFile? sp.file
+      let affSources ← srv.collectAffectedModuleSources laneId sp.file
       srv.state.atomically do
         let st ← get
-        match st.goals.acceptGoal actor goalId laneId laneSrc loaded? baseSrc? none #[] with
+        match st.goals.acceptGoal actor goalId laneId laneSrc loaded? baseSrc? none affSources with
         | .error (c, m) => return RpcResponse.failure reqId c m
         | .ok (gs', g', rep) =>
           set { st with goals := gs' }
@@ -710,6 +799,8 @@ def dispatch (srv : ServerHandle) (req : RpcRequest)
           } (persisted := true)
 
   | .goalList =>
+    unless actor.isOwner do
+      return RpcResponse.failure reqId .unauthorized "only owner may list all goals"
     srv.state.atomically do
       let st ← get
       let items := st.goals.listAll.map fun g => s!"{g.id}[rev={g.rev},{g.status.render}]: {g.description}"
@@ -766,42 +857,62 @@ def dispatch (srv : ServerHandle) (req : RpcRequest)
   | .submitLane laneId =>
     unless actor.isOwner do
       return RpcResponse.failure reqId .unauthorized "only owner may submit lanes to repository"
+    -- P1-7: Acquire per-lane submit lock + snapshot version atomically so concurrent writes or
+    -- concurrent submissions cannot race against the journaled transaction!
     let laneSnap? ← srv.state.atomically do
       let st ← get
-      match st.lanes[laneId]? with
-      | none => pure (Except.error (.laneNotFound, s!"unknown lane '{laneId}'"))
-      | some lrec =>
-        if lrec.state == .submitted || lrec.state == .discarded then
-          pure (Except.error (.laneClosed, s!"LANE_CLOSED: lane '{laneId}' is '{lrec.state.render}'"))
-        else
-          pure (Except.ok (lrec.files.toList, lrec.deleted.toList))
-    let (filePairs, delPaths) ← match laneSnap? with
+      if st.submittingLanes.contains laneId then
+        pure (Except.error (.staleSource, s!"lane '{laneId}' is already being submitted"))
+      else
+        match st.lanes[laneId]? with
+        | none => pure (Except.error (.laneNotFound, s!"unknown lane '{laneId}'"))
+        | some lrec =>
+          if lrec.state == .submitted || lrec.state == .discarded then
+            pure (Except.error (.laneClosed, s!"LANE_CLOSED: lane '{laneId}' is '{lrec.state.render}'"))
+          else
+            set { st with submittingLanes := st.submittingLanes.insert laneId }
+            pure (Except.ok (lrec.version, lrec.files.toList, lrec.deleted.toList))
+    let (snapVersion, filePairs, delPaths) ← match laneSnap? with
       | .ok p => pure p
       | .error (c, m) => return RpcResponse.failure reqId c m
     let allPaths := (filePairs.map Prod.fst) ++ delPaths
-    let txRes ← runJournaledTransaction srv.homeDir srv.repoRoot .submit laneId laneId none allPaths do
-      for (rel, txt) in filePairs do
-        match ← ensureConfinedPath srv.repoRoot rel with
-        | .error se => throw (IO.userError (toString se))
-        | .ok absP => atomicWriteBytesDurable absP txt.toUTF8
-      for rel in delPaths do
-        match ← ensureConfinedPath srv.repoRoot rel with
-        | .error se => throw (IO.userError (toString se))
-        | .ok absP =>
-          if ← absP.pathExists then IO.FS.removeFile absP
-    match txRes with
-    | .error e => return RpcResponse.failure reqId .journalError e
-    | .ok () =>
+    try
+      let txRes ← runJournaledTransaction srv.homeDir srv.repoRoot .submit laneId laneId none allPaths do
+        for (rel, txt) in filePairs do
+          match ← ensureConfinedPath srv.repoRoot rel with
+          | .error se => throw (IO.userError (toString se))
+          | .ok absP => atomicWriteBytesDurable absP txt.toUTF8
+        for rel in delPaths do
+          match ← ensureConfinedPath srv.repoRoot rel with
+          | .error se => throw (IO.userError (toString se))
+          | .ok absP =>
+            if ← absP.pathExists then IO.FS.removeFile absP
+      match txRes with
+      | .error e => return RpcResponse.failure reqId .journalError e
+      | .ok () =>
+        let commitRes ← srv.state.atomically do
+          let st ← get
+          match st.lanes[laneId]? with
+          | none => pure (Except.error (.laneNotFound, s!"lane '{laneId}' vanished during submit"))
+          | some lrec =>
+            if lrec.version != snapVersion || lrec.state == .submitted || lrec.state == .discarded then
+              pure (Except.error (.staleSource, s!"lane '{laneId}' state/version changed concurrently during submit"))
+            else
+              let lanes' := st.lanes.insert laneId { lrec with state := .submitted, version := lrec.version + 1 }
+              let tokens' := st.tokens.retireLaneTokens lanes' laneId "submitted"
+              set { st with lanes := lanes', tokens := tokens' }
+              pure (Except.ok ())
+        match commitRes with
+        | .error (c, m) => return RpcResponse.failure reqId c m
+        | .ok () =>
+          return RpcResponse.success reqId {
+            summary := s!"submitted lane '{laneId}' ({allPaths.length} path(s))"
+            items := allPaths
+          } (persisted := true)
+    finally
       srv.state.atomically do
         let st ← get
-        if let some lrec := st.lanes[laneId]? then
-          let lanes' := st.lanes.insert laneId { lrec with state := .submitted }
-          let tokens' := st.tokens.retireLaneTokens lanes' laneId "submitted"
-          set { st with lanes := lanes', tokens := tokens' }
-      return RpcResponse.success reqId {
-        summary := s!"submitted lane '{laneId}' ({allPaths.length} path(s))"
-        items := allPaths
-      } (persisted := true)
+        set { st with submittingLanes := st.submittingLanes.erase laneId }
 
   | .recoverJournals =>
     unless actor.isOwner do
@@ -814,31 +925,48 @@ def dispatch (srv : ServerHandle) (req : RpcRequest)
         | .rolledBackComplete k jid n => s!"rolled_back:{k.dirName}/{jid}:{n}"
       return RpcResponse.success reqId { summary := s!"recovered {acts.size} journal(s)", items }
 
-/-- In-process binary `IxON v6` frame dispatcher (`ByteArray → IO ByteArray`). -/
+/-- In-process binary `IxON v6` frame dispatcher (`ByteArray → IO ByteArray`).
+    **P0-1 Security Invariant:** ALWAYS dispatches with `trustedInProcessOwner := false` so
+    decoded wire frames lacking `authToken?` fail closed with `.unauthorized`! -/
 def dispatchFrame (srv : ServerHandle) (reqBytes : ByteArray)
     (cancel? : Option CancelToken := none) : IO ByteArray := do
   match RpcRequest.decode reqBytes with
   | .error e =>
     return (RpcResponse.failure 0 .usageError s!"malformed IxON v6 RPC frame: {e}").encode
   | .ok req =>
-    let resp ← srv.dispatch req cancel?
+    let resp ← srv.dispatch req cancel? (trustedInProcessOwner := false)
     return resp.encode
 
-/-! ## Section 4: Concurrent `0o600` Unix-Socket Transport Loop & Client Helper -/
+/-! ## Section 4: Bounded Concurrent `0o600` Unix-Socket Transport Loop & Client Helper -/
 
-/-- Serve concurrent binary length-framed `IxON v6` RPC requests on a `0o600` `AF_UNIX` socket.
-    Each accepted connection is handled concurrently on its own `IO.asTask` worker.
-    When `maxRequests? = some n`, exits cleanly after serving `n` client connections (deterministic
-    for bounded tests and clean shutdown). -/
+private def pruneFinishedTasks (tasks : Array (Task (Except IO.Error Unit))) :
+    IO (Array (Task (Except IO.Error Unit))) := do
+  let mut live : Array (Task (Except IO.Error Unit)) := #[]
+  for t in tasks do
+    if !(← IO.hasFinished t) then
+      live := live.push t
+  pure live
+
+/-- Serve bounded concurrent binary length-framed `IxON v6` RPC requests on a `0o600` `AF_UNIX`
+    socket (`P1-7`). Caps live concurrent handler tasks to `maxConcurrent` (default 16) and
+    continuously prunes completed `Task` handles to eliminate unbounded thread/memory leaks.
+    When `maxRequests? = some n`, exits cleanly after serving `n` client connections. -/
 def serveUnixSocket (srv : ServerHandle) (socketPath : System.FilePath)
-    (maxRequests? : Option Nat := none) : IO Unit := do
+    (maxRequests? : Option Nat := none) (maxConcurrent : Nat := 16) : IO Unit := do
   if let some parent := socketPath.parent then
     IO.FS.createDirAll parent
+  let cap := max 1 maxConcurrent
   let listenFd ← Unix.listen socketPath.toString
-  let mut tasks : Array (Task (Except IO.Error Unit)) := #[]
+  let mut activeTasks : Array (Task (Except IO.Error Unit)) := #[]
   let limit := maxRequests?.getD 1000000000
   try
     for _ in [:limit] do
+      -- P1-7: Prune completed tasks and enforce bounded concurrency before accepting next client!
+      activeTasks ← pruneFinishedTasks activeTasks
+      if activeTasks.size ≥ cap then
+        if h : 0 < activeTasks.size then
+          let _ ← IO.wait activeTasks[0]
+          activeTasks ← pruneFinishedTasks (activeTasks.extract 1 activeTasks.size)
       let clientFd ← Unix.accept listenFd
       let t ← IO.asTask (prio := .dedicated) do
         try
@@ -847,8 +975,8 @@ def serveUnixSocket (srv : ServerHandle) (socketPath : System.FilePath)
           Unix.writeFrame clientFd respBytes
         finally
           Unix.close clientFd
-      tasks := tasks.push t
-    for t in tasks do
+      activeTasks := activeTasks.push t
+    for t in activeTasks do
       let _ ← IO.wait t
   finally
     Unix.close listenFd

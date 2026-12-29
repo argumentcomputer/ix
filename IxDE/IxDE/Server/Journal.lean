@@ -176,15 +176,21 @@ end ReadyMarker
 
 /-! ## Section 2: Crash-Safe Durable IO Helpers & Journal Lifecycle -/
 
-/-- Atomic crash-safe write: write `.ixde-tmp`, `fsync` temp file, `rename` into place,
-    and `fsync` parent directory. -/
+/-- Atomic crash-safe write using a unique CSPRNG+PID temp file created exclusively with
+    `O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC` (mode `0600`) + `fsync`, followed by
+    atomic `rename` and parent-directory `fsync`. -/
 def atomicWriteBytesDurable (path : System.FilePath) (contents : ByteArray) : IO Unit := do
   if let some parent := path.parent then
     IO.FS.createDirAll parent
-  let tmp := System.FilePath.mk (path.toString ++ ".ixde-tmp")
-  IO.FS.writeBinFile tmp contents
-  Unix.syncPath tmp.toString
-  IO.FS.rename tmp path
+  let pid ← IO.Process.getPID
+  let nonce ← Unix.csprngHex 16
+  let tmp := System.FilePath.mk s!"{path}.ixde-tmp.{pid}.{nonce}"
+  Unix.writeFileExcl tmp.toString contents
+  try
+    IO.FS.rename tmp path
+  catch e =>
+    try IO.FS.removeFile tmp catch _ => pure ()
+    throw e
   if let some parent := path.parent then
     Unix.syncPath parent.toString
 
@@ -274,9 +280,18 @@ def runJournaledTransaction {α : Type}
       clearJournalDir dir
       pure (.ok res)
     catch e =>
-      let _ ← restoreFromJournalRecord targetRoot recObj
-      clearJournalDir dir
-      pure (.error s!"transaction failed and rolled back cleanly: {e}")
+      let rbRes ← try
+          restoreFromJournalRecord targetRoot recObj
+        catch rbEx =>
+          pure (.error s!"rollback IO error: {rbEx}")
+      match rbRes with
+      | .ok _ =>
+        clearJournalDir dir
+        pure (.error s!"transaction failed and rolled back cleanly: {e}")
+      | .error rbErr =>
+        -- CRITICAL (P1-6): NEVER delete backup journal when rollback failed!
+        -- Preserve `dir` on disk so startup/operator recovery can still restore pre-mutation state.
+        pure (.error s!"FATAL_RECOVERY_REQUIRED: transaction failed ({e}) AND rollback failed ({rbErr}); backup journal preserved at '{dir}'")
 
 /-! ## Section 3: Startup Crash Recovery (`recoverPendingJournals`) -/
 
@@ -331,9 +346,19 @@ def recoverPendingJournals (homeDir targetRoot : System.FilePath) :
           actions := actions.push (.rolledBackComplete kind jid n)
   pure (.ok actions)
 
-/-! ## Section 4: Pure Pre-Mutation State-Machine Soundness Theorems -/
+/-! ## Section 4: Abstract Pre-Mutation State-Machine Specification & Trace-Step Simulation
 
-/-- Pure abstract phase model proving why discarding incomplete journals is always safe. -/
+**Scope note (`P2-2`):** `TxPhase` and `TxStep` model the abstract 4-phase pre-mutation journal
+protocol (`writeBackupJournal` → `markJournalReady` → `applyMutations` → `clearJournalDir` /
+`restoreFromJournalRecord`). They prove the protocol-level safety invariant that along any valid
+`TxStep` execution trace starting from `.backingUp`, target repository files remain unmutated
+until `markJournalReady` transitions to `.readyMarked` (and thus discarding an incomplete journal
+lacking `ready.ixon` during `recoverPendingJournals` is always safe). Runtime filesystem crash
+semantics (`O_CREAT | O_EXCL | O_NOFOLLOW`, `fsync`, rollback-failure preservation) are enforced
+by `atomicWriteBytesDurable`, `runJournaledTransaction`, and `recoverPendingJournals` above and
+verified end-to-end in `IxDETests.ServerTest`. -/
+
+/-- Abstract protocol phase corresponding to the 4 stages of `runJournaledTransaction`. -/
 inductive TxPhase where
   | backingUp
   | readyMarked
@@ -354,6 +379,30 @@ def readyMarkerExists : TxPhase → Bool
   | .mutating    => true
   | .committed   => false
 
+/-- Explicit single-step transition relation modeling the IO lifecycle in `runJournaledTransaction`:
+    1. `markReady`: `markJournalReady` persists `ready.ixon` (`backingUp → readyMarked`)
+    2. `beginMutate`: `applyMutations` begins writing targets (`readyMarked → mutating`)
+    3. `commitClear`: `clearJournalDir` completes transaction (`mutating → committed`)
+    4. `rollbackAbort`: `restoreFromJournalRecord` + `clearJournalDir` aborts cleanly (`mutating → backingUp`). -/
+inductive TxStep : TxPhase → TxPhase → Prop where
+  | markReady     : TxStep .backingUp .readyMarked
+  | beginMutate   : TxStep .readyMarked .mutating
+  | commitClear   : TxStep .mutating .committed
+  | rollbackAbort : TxStep .mutating .backingUp
+
+/-- Reflexive-transitive closure of `TxStep` traces. -/
+inductive TxTrace : TxPhase → TxPhase → Prop where
+  | refl (ph : TxPhase) : TxTrace ph ph
+  | step {a b c : TxPhase} : TxStep a b → TxTrace b c → TxTrace a c
+
+/-- Any `TxStep` reaching a state where target files are mutated MUST pass through a state
+    where `readyMarkerExists = true`. -/
+theorem txStep_mutation_requires_ready {a b : TxPhase} (hstep : TxStep a b)
+    (hmut : targetFilesMutated b = true) :
+    readyMarkerExists a = true := by
+  cases hstep <;> simp_all [targetFilesMutated, readyMarkerExists]
+
+/-- Abstract protocol invariant: any non-committed phase lacking `ready.ixon` has not mutated targets. -/
 theorem incomplete_journal_implies_unmutated (ph : TxPhase)
     (hNoReady : readyMarkerExists ph = false) (hNotDone : ph ≠ .committed) :
     targetFilesMutated ph = false := by

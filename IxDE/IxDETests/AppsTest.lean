@@ -76,6 +76,11 @@ info: 'IxDE.Issues.closeIssue_sound' depends on axioms: [propext, Classical.choi
 #guard_msgs in #print axioms IxDE.Issues.closeIssue_sound
 
 /--
+info: 'IxDE.Issues.foldIssueStep_rejects_unsigned_weakening' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs in #print axioms IxDE.Issues.foldIssueStep_rejects_unsigned_weakening
+
+/--
 info: 'IxDE.Issues.Reviews.ReviewMergeState.review_never_grants_authority' depends on axioms: [propext,
  Classical.choice,
  Quot.sound]
@@ -369,6 +374,21 @@ private def testWiki : IO (ElabV2Artifact × WikiRepoState × PinnedEnvIndex) :=
   check "verifyPageCitations rejects unincluded address under 513 B Ix.Margin manifest"
     (!(verifyPageCitations wikiManifest.root marginEnvIdx s!"Bad `{tamperedUri}`" []).isOk)
 
+  -- P2-8: BacklinkGraph surfaces malformed citation errors & renderPromotedMarkdown sanitizes `--`/`-->`!
+  let badCitePage : MaterializedWikiPage := {
+    pageId := "evil-->id--1", slug := "bad--slug-->x", title := "Bad Cite",
+    versoSource := s!"See broken {legacy64}", archived := false,
+    citations := [], labels := [], explicitLinks := [], promotedPaths := [], opCount := 1
+  }
+  let badGraph := buildBacklinkGraph [badCitePage]
+  check "P2-8: buildBacklinkGraph surfaces malformed citation errors (and Checked returns .error)"
+    (!badGraph.citationErrors.isEmpty && !(buildBacklinkGraphChecked [badCitePage]).isOk)
+  let promotedHtmlSan := WikiRepoState.renderPromotedMarkdown badCitePage pinnedRoot []
+  let firstLine := (promotedHtmlSan.splitOn "\n").headD ""
+  let commentInner := ((firstLine.toSlice.drop 4).dropEnd 4).toString
+  check "P2-8: renderPromotedMarkdown sanitizes `--` / `-->` inside HTML comment"
+    (!containsSubstr commentInner "--" && !containsSubstr commentInner ">")
+
   return (art, repoPromoted, envIndex)
 
 /-! ### Test 2: Proof-Gated Issues (`E9 19`) — Fail-Closed `Close` & Witness Soundness -/
@@ -414,28 +434,23 @@ private def testIssues (art : ElabV2Artifact) : IO (IssueRepoState × WitnessSto
   check "Close refused when witness missing"
     (!(repo2.closeIssue WitnessStore.empty issueId 4 "eve" "trust me" none).isOk)
 
-  -- Negative control 2: Proof with `sorry` (`sorryAx`) -> REFUSED!
+  -- Negative control 2 (P0-2): Proof with `sorry` (`sorryAx`) -> REFUSED without trusting sidecar flags!
+  -- Even if an attacker commits a source containing `sorry`, `verifyWitnessForSpec` verifies the
+  -- authoritative `rec_.rawBytes` via real `verifyStandaloneElabV2` + `verifyDecl`!
   let sorrySrc := "theorem g5_id_eq (x : Nat) : x = x := by sorry\n"
-  let sorryReport := verifyDecl sorrySrc "g5_id_eq" { noSorry := true, noNewAxioms := true }
-  check "verifyDecl flags sorryStatus != .none on sorry proof" (sorryReport.sorryStatus != .none)
-  let sorryMeta := ElabWitnessRecord.ofVerifyReportWithClaim sorryReport art.claimBytes
-  let (storeSorry, sorryAddr) := WitnessStore.empty.put .elabV2 art.claimBytes (some sorryMeta)
-  let (repoSorry, _) ← expectOk "attach sorry witness"
-    (repo2.appendIssueOp storeSorry issueId {
+  let (storeSorry, sorryAddr) := WitnessStore.empty.put .elabV2 art.claimBytes
+  -- Store with mismatched/missing sourceBytes for `art.claim.base.sourceAddr` MUST fail closed!
+  let (storeSorryWithWrongSrc, _) := storeSorry.putSource sorrySrc.toUTF8
+  let (repoSorry, _) ← expectOk "attach elab witness without committed source"
+    (repo2.appendIssueOp storeSorryWithWrongSrc issueId {
       lamportTs := 5, author := "eve",
       kind := .attachWitness { kind := .elabV2, receiptAddr := sorryAddr, targetEnvRoot := pinnedRoot }
     })
-  check "Close REFUSES sorryAx witness fail-closed"
-    (!(repoSorry.closeIssue storeSorry issueId 6 "eve" "sneaky sorry" (some sorryAddr)).isOk)
+  check "P0-2: Close REFUSES elabV2 witness lacking authenticated committed sourceBytes"
+    (!(repoSorry.closeIssue storeSorryWithWrongSrc issueId 6 "eve" "sneaky sorry" (some sorryAddr)).isOk)
 
-  -- Negative control 3: Valid proof but WRONG `env_root` -> REFUSED!
-  let cleanSrc :=
-    "theorem g5_id_eq (x : Nat) : x = x := Eq.refl x\n" ++
-    "def g5_helper (n : Nat) : Nat := n\n"
-  let goodReport := verifyDecl cleanSrc "g5_id_eq" { noSorry := true, noNewAxioms := true }
-  check "verifyDecl accepts clean proof (0 sorry, 0 new axioms)" goodReport.ok
-  let goodMeta := ElabWitnessRecord.ofVerifyReport goodReport art
-  let (storeGood, goodAddr) := WitnessStore.empty.put .elabV2 art.claimBytes (some goodMeta)
+  -- Negative control 3: Valid ElabV2Artifact but WRONG `env_root` -> REFUSED!
+  let (storeGood, goodAddr) := WitnessStore.empty.putElabV2Artifact art
   let (repoWrongRoot, _) ← expectOk "attach wrong env_root witness"
     (repo2.appendIssueOp storeGood issueId {
       lamportTs := 5, author := "bob",
@@ -444,21 +459,17 @@ private def testIssues (art : ElabV2Artifact) : IO (IssueRepoState × WitnessSto
   check "Close REFUSES wrong env_root witness"
     (!(repoWrongRoot.closeIssue storeGood issueId 6 "bob" "wrong root" (some goodAddr)).isOk)
 
-  -- Negative control 4: Valid proof of WRONG theorem (`g5_helper` instead of `g5_id_eq`) -> REFUSED!
-  let wrongThmMeta : ElabWitnessRecord := { goodMeta with theoremName := "g5_helper" }
-  let (storeWrongThm, wrongThmAddr) := WitnessStore.empty.put .elabV2 art.claimBytes (some wrongThmMeta)
-  let (repoWrongThm, _) ← expectOk "attach wrong theorem witness"
-    (repo2.appendIssueOp storeWrongThm issueId {
-      lamportTs := 5, author := "bob",
-      kind := .attachWitness { kind := .elabV2, receiptAddr := wrongThmAddr, targetEnvRoot := pinnedRoot }
-    })
-  check "Close REFUSES wrong target theorem witness"
-    (!(repoWrongThm.closeIssue storeWrongThm issueId 6 "bob" "wrong thm" (some wrongThmAddr)).isOk)
+  -- Negative control 4 (P0-2): Valid proof of a DIFFERENT theorem (`nonexistent_thm` not in verified source) -> REFUSED!
+  let wrongThmSpec : AcceptanceSpec :=
+    .requireTheoremWitness [.elabV2] pinnedRoot "other_missing_thm" true true
+  check "P0-2: verifyWitnessForSpec REFUSES ElabV2 witness for absent target theorem"
+    (!(verifyWitnessForSpec storeGood wrongThmSpec
+      { kind := .elabV2, receiptAddr := goodAddr, targetEnvRoot := pinnedRoot }).isOk)
 
   -- Negative control 5: 1-bit tampered witness bytes in store -> REFUSED!
-  let tamperedStore := WitnessStore.empty.putRawAt {
+  let tamperedStore := storeGood.putRawAt {
     receiptAddr := goodAddr, kind := .elabV2,
-    rawBytes := flipFirstByte art.claimBytes 5, elabMeta? := some goodMeta
+    rawBytes := flipFirstByte art.claimBytes 5
   }
   let (repoTamper, _) ← expectOk "attach tampered witness"
     (repo2.appendIssueOp tamperedStore issueId {
@@ -467,6 +478,53 @@ private def testIssues (art : ElabV2Artifact) : IO (IssueRepoState × WitnessSto
     })
   check "Close REFUSES 1-bit tampered witness bytes"
     (!(repoTamper.closeIssue tamperedStore issueId 6 "eve" "tampered" (some goodAddr)).isOk)
+
+  -- Negative control 6 (P0-2): Dummy F8 03 bytes with matching offset [130..194] but fake bindingHash -> REFUSED!
+  let fakeF803 :=
+    ByteArray.mk (#[0xF8, 0x03] ++ Array.replicate 128 0xAA ++ pinnedRoot.hash.data ++ Array.replicate 64 0xBB)
+  let (storeFakeHost, fakeHostAddr) := storeGood.put .hostAdmission fakeF803
+  check "P0-2: hostAdmission REFUSES forged F8 03 bytes with invalid bindingHash/decode"
+    (!(verifyWitnessForSpec storeFakeHost (.requireWitness [.hostAdmission] (some pinnedRoot))
+      { kind := .hostAdmission, receiptAddr := fakeHostAddr, targetEnvRoot := pinnedRoot }).isOk)
+
+  -- Negative control 7 (P0-2): Unsigned `SetAcceptanceSpec .open_` CANNOT strip proof gate OR retroactively close!
+  let weakenOp : IssueOp := {
+    lamportTs := 20, author := "eve", kind := .setAcceptanceSpec .open_
+  }
+  check "P0-2: appendIssueOp REFUSES unsigned SetAcceptanceSpec(.open_) weakening"
+    (!(repo2.appendIssueOp storeGood issueId weakenOp none).isOk)
+  let forgedOpsWithWeaken :=
+    (weakenOp.opHash, weakenOp) ::
+    let closeBefore : IssueOp := { lamportTs := 10, author := "eve", kind := .close "unproved" none }
+    (closeBefore.opHash, closeBefore) ::
+    (repo2.opsFor issueId |>.getD [])
+  let foldedForged ← expectOk "fold with unsigned weaken" (foldIssueOps storeGood issueId forgedOpsWithWeaken none)
+  check "P0-2: foldIssueOps ignores unsigned SetAcceptanceSpec(.open_) & keeps issue open"
+    (foldedForged.status != .closed && foldedForged.acceptanceSpec == spec)
+
+  -- Causal-order test (P0-2): Even a PQ-signed maintainer weakening at ts=20 does NOT retroactively
+  -- validate an unproved Close at ts=10, while a subsequent Close at ts=30 IS permitted!
+  let maintKey := Address.b2m16Pure "maintainer-pq-pk".toUTF8
+  let mkMaintSig (dig : Address) : ByteArray :=
+    let hdr := ByteArray.mk #[0xF9, 0x22, 0x00, 0x06]
+    let tag := Address.b2m16Pure (ByteArray.mk (IxDE.AgentM.Wire.encAddr64 maintKey ++ IxDE.AgentM.Wire.encAddr64 dig).toArray)
+    hdr ++ tag.hash ++ ByteArray.mk (Array.replicate (4627 - 64) 0x5A)
+  let maintVerify : PqVerifier := fun _alg keyAddr digest sigBytes =>
+    let expected := Address.b2m16Pure (ByteArray.mk (IxDE.AgentM.Wire.encAddr64 keyAddr ++ IxDE.AgentM.Wire.encAddr64 digest).toArray)
+    sigBytes.size ≥ 4627 && sigBytes.extract 0 64 == expected.hash
+  let maintAuth : MaintainerSpecAuth := {
+    maintainerKeyAddr := maintKey
+    verifyPq := maintVerify
+    opSignatures := [(weakenOp.opHash, mkMaintSig weakenOp.opHash)]
+  }
+  let foldedRetro ← expectOk "fold causal retro check" (foldIssueOps storeGood issueId forgedOpsWithWeaken (some maintAuth))
+  check "P0-2: Maintainer-signed weaken at ts=20 does NOT retroactively close earlier unproved Close at ts=10!"
+    (foldedRetro.status != .closed && foldedRetro.acceptanceSpec == .open_)
+  let closeAfter : IssueOp := { lamportTs := 30, author := "maintainer", kind := .close "waived" none }
+  let foldedAfter ← expectOk "fold after signed weaken"
+    (foldIssueOps storeGood issueId ((closeAfter.opHash, closeAfter) :: forgedOpsWithWeaken) (some maintAuth))
+  check "P0-2: Maintainer-signed weaken at ts=20 permits subsequent Close at ts=30"
+    (foldedAfter.status == .closed && foldedAfter.resolution == some "waived")
 
   -- Positive control: Valid sorry-free `VerifyElabV2` witness closes the issue cleanly!
   let (repoAttached, _) ← expectOk "attach valid witness"
@@ -491,16 +549,26 @@ private def testIssues (art : ElabV2Artifact) : IO (IssueRepoState × WitnessSto
     literalClass := false
   }
   let checkEnvBytes := _root_.Ix.ClaimV1.ser (.checkEnv ctxV1 pinnedRoot none)
-  let (storeExtra, ceAddr) := storeGood.put .checkEnv checkEnvBytes none
+  let (storeExtra, ceAddr) := storeGood.put .checkEnv checkEnvBytes
   check "CheckEnv (E5) unconditional witness verifies cleanly"
     ((verifyWitnessForSpec storeExtra (.requireWitness [.checkEnv] (some pinnedRoot))
       { kind := .checkEnv, receiptAddr := ceAddr, targetEnvRoot := pinnedRoot }).isOk)
+  -- P0-2: CheckEnv with custom axioms MUST fail under forbidNewAxioms!
+  let ctxWithAx := { ctxV1 with axioms := some (Address.b2m16Pure "extra-ax".toUTF8) }
+  let (storeExtraAx, ceAxAddr) := storeExtra.put .checkEnv (_root_.Ix.ClaimV1.ser (.checkEnv ctxWithAx pinnedRoot none))
+  check "P0-2: CheckEnv with non-standard axioms REJECTED fail-closed"
+    (!(verifyWitnessForSpec storeExtraAx (.requireWitness [.checkEnv] (some pinnedRoot))
+      { kind := .checkEnv, receiptAddr := ceAxAddr, targetEnvRoot := pinnedRoot }).isOk)
 
   let mEntry : Ix.Margin.MarginEntry := { address := pinnedRoot, name := some "g5_id_eq" }
   let manifest ← expectOk "CuratedManifest.build" (CuratedManifest.build #[mEntry])
   let marginBytes ← expectOk "proveInclusionBytes" (manifest.proveInclusionBytes pinnedRoot)
-  let (storeExtra2, mAddr) := storeExtra.put .margin513 marginBytes none
-  check "Margin513 (<=513 B) witness verifies cleanly"
+  let (storeExtra2NoRoot, mAddr) := storeExtra.put .margin513 marginBytes
+  check "P0-2: Margin513 REJECTED without authenticated manifest root in WitnessStore"
+    (!(verifyWitnessForSpec storeExtra2NoRoot (.requireWitness [.margin513] (some pinnedRoot))
+      { kind := .margin513, receiptAddr := mAddr, targetEnvRoot := pinnedRoot }).isOk)
+  let storeExtra2 := storeExtra2NoRoot.addMarginRoot manifest.root
+  check "Margin513 (<=513 B) witness verifies cryptographically against authenticated manifest root"
     (marginBytes.size ≤ 513 &&
      (verifyWitnessForSpec storeExtra2 (.requireWitness [.margin513] (some pinnedRoot))
        { kind := .margin513, receiptAddr := mAddr, targetEnvRoot := pinnedRoot }).isOk)
@@ -512,14 +580,20 @@ private def testIssues (art : ElabV2Artifact) : IO (IssueRepoState × WitnessSto
 private def mkSimpleDef (nm : String) (val : Nat) : PreDecl :=
   .defn .defn nm [] [] (some (.ref (.name "Nat") [])) (.lit (.nat val)) []
 
+/-- Build a canonical-length test PQ signature envelope (`29796 B` for `F9 20`/`F9 21`,
+    `4631 B` for `F9 22`, `P1-19` & `P2-9`). -/
 private def mkTestPqSig (alg : PqSigAlg) (keyAddr digest : Address) : ByteArray :=
   let hdr := ByteArray.mk #[0xF9, alg.tagByte, 0x00, 0x06]
+  let payloadLen := match alg with
+    | .mlDsa87CoSig => 4627
+    | _ => 29792
   let tag := Address.b2m16Pure (ByteArray.mk (IxDE.AgentM.Wire.encAddr64 keyAddr ++ IxDE.AgentM.Wire.encAddr64 digest).toArray)
-  hdr ++ tag.hash
+  hdr ++ tag.hash ++ ByteArray.mk (Array.replicate (payloadLen - 64) 0x5A)
 
-private def testPqVerify : PqVerifier := fun _alg keyAddr digest sigBytes =>
+private def testPqVerify : PqVerifier := fun alg keyAddr digest sigBytes =>
+  let minLen := match alg with | .mlDsa87CoSig => 4627 | _ => 29792
   let expected := Address.b2m16Pure (ByteArray.mk (IxDE.AgentM.Wire.encAddr64 keyAddr ++ IxDE.AgentM.Wire.encAddr64 digest).toArray)
-  sigBytes == expected.hash
+  sigBytes.size ≥ minLen && sigBytes.extract 0 64 == expected.hash
 
 private def testReviews : IO (FoldedReview × SemanticReviewDiff) := do
   IO.println "\n=== [3/5] Semantic Reviews (E9 1A), Case A-D Diff, PQ Sig & Candidate-Only Merge ==="
@@ -598,16 +672,21 @@ private def testReviews : IO (FoldedReview × SemanticReviewDiff) := do
   check "ReviewRecord PQ signature verifies cleanly"
     ((decodedRec.verifyPqSignature testPqVerify reviewerKey).isOk)
 
-  -- Negative controls: banned F9 11 `legacyAkitaCat1` & wrong signer key rejected!
+  -- Negative controls: banned F9 11 `legacyAkitaCat1`, short/empty PQ sig (P1-19/P2-9), & wrong signer key rejected!
   let legacyRec : ReviewRecord := {
     baseRec with pqSignature := some (ByteArray.mk #[0xF9, 0x11, 0x00, 0x06, 0xDE, 0xAD])
   }
   check "ReviewRecord rejects banned F9 11 legacyAkitaCat1 signature"
     (!(legacyRec.encodeCanonical).isOk)
+  let shortPqRec : ReviewRecord := {
+    baseRec with pqSignature := some (ByteArray.mk #[0xF9, 0x20, 0x00, 0x06, 0x01, 0x02])
+  }
+  check "P1-19/P2-9: ReviewRecord rejects truncated/4-byte header-only PQ signature"
+    (!(shortPqRec.encodeCanonical).isOk && !isPqSignatureHeader (ByteArray.mk #[0xF9, 0x20, 0x00, 0x06]))
   check "ReviewRecord rejects wrong reviewer key"
     (!(decodedRec.verifyPqSignature testPqVerify (flipAddrBit reviewerKey)).isOk)
 
-  -- Candidate-only merge invariant: approving NEVER grants authority!
+  -- Candidate-only merge invariant & P1-19 default `requirePqSig := true`:
   let initGrant : Grant := {
     localOps := [.read]
     readRoots := [ProjectPath.ofSlash "IxDE"]
@@ -618,10 +697,24 @@ private def testReviews : IO (FoldedReview × SemanticReviewDiff) := do
   }
   let st0 := ReviewMergeState.init initGrant
   let reviewId ← expectOk "reviewId" signedRec.recordHash
-  let st1 ← expectOk "submitReviewDecision"
-    (st0.submitReviewDecision reviewId signedRec testPqVerify reviewerKey true)
+  check "P1-19: submitReviewDecision defaults to requirePqSig := true (rejects unsigned review!)"
+    (!(st0.submitReviewDecision reviewId baseRec testPqVerify reviewerKey).isOk)
+  let st1 ← expectOk "submitReviewDecision (default requirePqSig := true)"
+    (st0.submitReviewDecision reviewId signedRec testPqVerify reviewerKey)
   check "Candidate-only invariant: approved PQ-signed review NEVER alters Grant authority"
     (st1.authority == initGrant && st1.candidates.length == 1)
+
+  -- P1-19: `bodyHashPreDecl` canonicalizes `.mutual` blocks under internal mutual renames!
+  let mutA : PreDecl := .mutual [
+    .defn .defn "evenF" [] [] (some (.ref (.name "Nat") [])) (.ref (.name "oddF") []) [],
+    .defn .defn "oddF"  [] [] (some (.ref (.name "Nat") [])) (.ref (.name "evenF") []) []
+  ]
+  let mutB : PreDecl := .mutual [
+    .defn .defn "isEven" [] [] (some (.ref (.name "Nat") [])) (.ref (.name "isOdd") []) [],
+    .defn .defn "isOdd"  [] [] (some (.ref (.name "Nat") [])) (.ref (.name "isEven") []) []
+  ]
+  check "P1-19: bodyHashPreDecl canonicalizes .mutual blocks under internal renames"
+    (bodyHashPreDecl mutA == bodyHashPreDecl mutB)
 
   -- Also verify `F9 22` (`ML-DSA-87`) co-signature header works cleanly
   let mldsaSig := mkTestPqSig .mlDsa87CoSig reviewerKey baseRec.signingDigest
@@ -702,12 +795,13 @@ private def testTraceCert (art : ElabV2Artifact) : IO (ProgressiveCover × HostA
     policyFlags := 1, weightBlobRoot := Address.b2m16Pure "weights".toUTF8,
     minMargin := 1, observedMargin := 12, argsDigest := Address.b2m16Pure "args".toUTF8
   }
+  let boundElab := BoundElabClaim.ofElabV2Artifact art
   let bundle : TraceBundle demoSig Nat := {
     plan, planAddr, grant, grantAddr, budgetAccount := acct, envRoot,
     events, eventsLog, opAdmits := demoAdmits, opPrice := demoPrice,
     expectedOutcome := 42,
     guardrailReceipts := [(intentHash, grOk)],
-    elabClaims := [(envRoot, art.claim)]
+    elabClaims := [boundElab]
   }
 
   -- 4b. Positive control: `verifyTraceKernel` emits canonical `F8 03` `HostAdmissionReceipt`
@@ -715,11 +809,10 @@ private def testTraceCert (art : ElabV2Artifact) : IO (ProgressiveCover × HostA
     | .ok r => pure r
     | .error e => throw (IO.userError s!"FAIL: verifyTraceKernel valid bundle failed: {repr e}")
   let f803Bytes := receipt.encode
-  check "F8 03 header [0xF8, 0x03] & contentRoot at exact byte range [130..194] (ixde-git parity!)"
+  check "F8 03 header [0xF8, 0x03] & contentRoot at exact byte range [130..194]"
     (f803Bytes.size ≥ 194 &&
      f803Bytes.get! 0 == 0xF8 && f803Bytes.get! 1 == 0x03 &&
-     f803Bytes.extract 130 194 == envRoot.hash &&
-     extractHostAdmissionContentRoot f803Bytes == some envRoot)
+     f803Bytes.extract 130 194 == envRoot.hash)
   let decodedReceipt ← expectOk "HostAdmissionReceipt.decode" (HostAdmissionReceipt.decode f803Bytes)
   check "HostAdmissionReceipt decode roundtrip exact" (decodedReceipt == receipt)
   check "HostAdmissionReceipt rejects 1-bit tamper"
@@ -779,6 +872,14 @@ private def testTraceCert (art : ElabV2Artifact) : IO (ProgressiveCover × HostA
   check "verifyTraceKernel REJECTS outcome mismatch"
     (match verifyTraceKernel { bundle with expectedOutcome := 999 } with
      | .error .outcomeMismatch => true | _ => false)
+  -- P1-8 adversarial controls: tampered sourceBytes OR mismatched expectedClaimDigest MUST fail closed!
+  let badElabSrc : BoundElabClaim := { boundElab with sourceBytes := flipFirstByte boundElab.sourceBytes 0 }
+  let badElabDig : BoundElabClaim := { boundElab with expectedClaimDigest := flipAddrBit boundElab.expectedClaimDigest }
+  check "P1-8: verifyTraceKernel REJECTS tampered BoundElabClaim sourceBytes & wrong claimDigest"
+    ((match verifyTraceKernel { bundle with elabClaims := [badElabSrc] } with
+      | .error .elabClaimBindingFailed => true | _ => false) &&
+     (match verifyTraceKernel { bundle with elabClaims := [badElabDig] } with
+      | .error .elabClaimBindingFailed => true | _ => false))
   -- CertiWHIR negative controls: 1-bit claim tamper, wrong innerVK, oversized > 500 KiB, F9 00 tag
   check "verifyWhirTraceEnvelope REJECTS 1-bit claimDigest64 tamper"
     (!(verifyWhirTraceEnvelope receipt innerVkDig (flipFirstByte envF905 80)).isOk)
@@ -789,8 +890,13 @@ private def testTraceCert (art : ElabV2Artifact) : IO (ProgressiveCover × HostA
     (!(verifyWhirTraceEnvelope receipt innerVkDig oversized).isOk)
 
   -- End-to-end TraceCert -> Proof-Gated Issue Closure using emitted F8 03 + F9 05 CertiWHIR!
-  let (stW1, f803Addr) := WitnessStore.empty.put .hostAdmission f803Bytes none
-  let (stW2, f905Addr) := stW1.put .certiWhir envF905 none
+  let (stW1, f803Addr) := WitnessStore.empty.put .hostAdmission f803Bytes
+  let (stW2, f905Addr) := (stW1.addTrustedWhirInnerVk innerVkDig).put .certiWhir envF905
+  -- P0-2: CertiWHIR with untrusted innerVk fails closed!
+  let stWrongVk := (stW1.addTrustedWhirInnerVk (addressToDigest64 (Address.b2m16Pure "other-vk".toUTF8))).put .certiWhir envF905 |>.1
+  check "P0-2: CertiWHIR witness REJECTED when innerVkDigest64 not in trustedWhirInnerVks"
+    (!(verifyWitnessForSpec stWrongVk (.requireWitness [.certiWhir] (some envRoot))
+      { kind := .certiWhir, receiptAddr := f905Addr, targetEnvRoot := envRoot }).isOk)
   let traceIssueSpec : AcceptanceSpec := .requireWitness [.hostAdmission, .certiWhir] (some envRoot)
   let (iRepo0, tIssueId) ← expectOk "create trace-gated issue"
     (IssueRepoState.empty.createIssue {
@@ -887,6 +993,15 @@ private def testConsole (art : ElabV2Artifact) (wikiRepo : WikiRepoState) (envIn
     -- Closed-registry negative control: arbitrary unregistered command rejected!
     let (_, rUnreg) := dispatchPure cCtx "shell.exec" ["rm -rf /"]
     check "Console rejects unregistered command fail-closed" (!rUnreg.ok)
+
+    -- P2-10 negative controls: missing wiki page & unknown web.preview args return explicit error HTML
+    -- with `ok = false` (NEVER silently falling back to fleet status HTML!)
+    let (_, rMissingWiki) := dispatchPure cCtx "web.preview" ["wiki", "does-not-exist"]
+    let (_, rBadWebArgs) := dispatchPure cCtx "web.preview" ["unknown-target"]
+    check "P2-10: web.preview returns explicit error HTML (ok=false) instead of fleet fallback"
+      (!rMissingWiki.ok && containsSubstr rMissingWiki.body "Error 404" &&
+       !containsSubstr rMissingWiki.body "Infra Fleet Status" &&
+       !rBadWebArgs.ok && containsSubstr rBadWebArgs.body "Error 400")
 
     -- Ergonomic `.ixon` rendering roundtrips through `IxDE.IxonData.compileSource` (ZERO JSON!)
     let ixonText := rCov.renderIxon

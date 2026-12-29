@@ -16,8 +16,8 @@ set_option autoImplicit false
 
 namespace IxDE.Server.Unix
 
-/-- Default maximum binary RPC frame size: 64 MiB. -/
-def defaultMaxFrameBytes : UInt32 := 64 * 1024 * 1024
+/-- Default maximum binary RPC frame size: 16 MiB (read incrementally from <= 64 KiB). -/
+def defaultMaxFrameBytes : UInt32 := 16 * 1024 * 1024
 
 /-- Bind and listen on an `AF_UNIX` socket path with strict `0o600` owner-only permissions. -/
 @[extern "ixde_unix_listen"]
@@ -73,7 +73,31 @@ opaque createSymlink (target linkPath : @& String) : IO Unit
 @[extern "ixde_unix_time_sec"]
 opaque timeSec : IO Nat
 
-/-- Create an anonymous OS pipe `(readFd, writeFd)` for in-process FD-isolation tests. -/
+/-- Configure `SO_RCVTIMEO` and `SO_SNDTIMEO` (in milliseconds) on an open socket FD. -/
+@[extern "ixde_unix_set_timeout"]
+opaque setSocketTimeout (fd : UInt32) (timeoutMs : UInt32) : IO Unit
+
+/-- Create and durably write a brand-new file exclusively (`O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC`,
+    mode `0600`, followed by `fsync`), refusing symlinks and pre-existing files fail-closed. -/
+@[extern "ixde_unix_write_file_excl"]
+opaque writeFileExcl (path : @& String) (bytes : @& ByteArray) : IO Unit
+
+/-- Read exact `count` cryptographically secure random bytes from OS CSPRNG (`/dev/urandom`). -/
+@[extern "ixde_unix_csprng_bytes"]
+opaque csprngBytes (count : UInt32) : IO ByteArray
+
+/-- Generate a lowercase hex string of `2 * numBytes` chars from OS CSPRNG (`/dev/urandom`). -/
+def csprngHex (numBytes : UInt32 := 32) : IO String := do
+  let bs ← csprngBytes numBytes
+  let hexNib (n : UInt8) : Char :=
+    let v := n.toNat % 16
+    if v < 10 then Char.ofNat (48 + v) else Char.ofNat (87 + v)
+  let mut cs : List Char := []
+  for b in bs.data do
+    cs := hexNib (b &&& 0x0F) :: hexNib (b >>> 4) :: cs
+  pure (String.ofList cs.reverse)
+
+/-- Create an anonymous OS pipe `(readFd, writeFd)` (`O_CLOEXEC`) for in-process FD-isolation tests. -/
 @[extern "ixde_unix_pipe_pair"]
 opaque pipePair : IO (UInt32 × UInt32)
 
