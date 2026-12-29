@@ -32,7 +32,7 @@ def finishExpression (body : FlowEvaluation F (SourceValue F)) : Evaluation F (S
 
 /-- Direct source execution. Neither exit propagation nor catching a block
 invokes a source rewriting or circuit preparation pass. -/
-def evalOutcomeWith [Field F] [DecidableEq F] (world : World F) (hints : HintProvider world)
+@[nospecialize] def evalOutcomeWith [Field F] [DecidableEq F] (world : World F) (hints : HintProvider world)
     (types : Types) (locals : Environment F Nat) : Nat → Expr F → FlowEvaluation F (SourceValue F)
   | 0, _ => flowError .outOfFuel
   | fuel + 1, expr => do

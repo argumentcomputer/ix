@@ -121,7 +121,7 @@ namespace Aiur.Modules
 
 /-- Export execution bytecode and public IO interfaces from an already-inlined
 program, avoiding a duplicate `Generic.specialize` + `Inlining.prepare` + `typecheck` pass. -/
-def Prepared.exportExecutionFromInlined [NatCast F] [Zero F] [DecidableEq F]
+@[nospecialize] def Prepared.exportExecutionFromInlined [NatCast F] [Zero F] [DecidableEq F]
     (prepared : Prepared (program : Program F)) (inlined : Aiur.Program F)
     (htc : typecheck inlined = .ok ()) :
     Except String (Execution.Export F) := do
@@ -139,7 +139,7 @@ def Prepared.exportExecutionFromInlined [NatCast F] [Zero F] [DecidableEq F]
     return { name := entry.external, inputs, output : Execution.Interface }
   return ⟨code, interfaces, Execution.DataTypes.ofSource source opaqueNames⟩
 
-def Prepared.exportExecution [NatCast F] [Zero F] [DecidableEq F]
+@[nospecialize] def Prepared.exportExecution [NatCast F] [Zero F] [DecidableEq F]
     (prepared : Prepared (program : Program F)) : Except String (Execution.Export F) := do
   let code ← prepared.compileExecution
   let (world, _) ← collect program (prepared.selections.map (·.external))

@@ -363,7 +363,7 @@ structure SystemBudgetReport where
 
 /-- Compute exact per-chip and aggregate Multi-STARK column + quotient budgets
 for a compiled `Circuit.System F`. -/
-def budgetAnalysis {F : Type} [Field F] [DecidableEq F] (system : Circuit.System F)
+@[nospecialize] def budgetAnalysis {F : Type} [Field F] [DecidableEq F] (system : Circuit.System F)
     (maxDegree logBlowup : Nat) (extDegree : Nat := v6ExtDegree) : SystemBudgetReport :=
   let chipReports := system.chips.map (analyzeChip · logBlowup extDegree)
   let totalRaw := chipReports.foldl (fun acc r => acc + r.rawCols) 0
@@ -467,7 +467,7 @@ private def mergeBest {F : Type} [Field F] [DecidableEq F]
 budgets for `logBlowup` (e.g. `[3, 5]` at `logBlowup = 2`, `[3, 5, 9]` at
 `logBlowup = 3`), returning the certified artifact that minimizes exact
 Multi-STARK Stage-1 + Stage-2 + quotient column cost. -/
-def compileQuotientAware {F : Type} [Field F] [DecidableEq F]
+@[nospecialize] def compileQuotientAware {F : Type} [Field F] [DecidableEq F]
     {prog : Modules.Program F} (prepared : Modules.Prepared prog)
     (logBlowup : Nat := 2) (base : Config := {})
     (extDegree : Nat := v6ExtDegree) (isZk : Bool := false) :
