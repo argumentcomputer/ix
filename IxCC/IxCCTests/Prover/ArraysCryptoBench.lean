@@ -7,7 +7,7 @@ import IxCCTests.Prover.BenchAndCt
 (`IxCCTests.Prover.ArraysCryptoBench`)
 
 Measures real pure-Lean `IxMP.Crypto.Blake2b512` (128-byte single-block Merkle compression +
-64-byte keyed CSPRNG salt derivation + witness masking) on `john@44.223.49.240` and emits a
+64-byte keyed CSPRNG salt derivation + witness masking) on x86-64 Xeon and emits a
 canonical 102-byte **`E9 10 [0x00, 0x06]`** binary `.ixon` report (`BenchReport`, zero JSON).
 -/
 
