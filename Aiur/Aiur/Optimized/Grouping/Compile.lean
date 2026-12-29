@@ -768,19 +768,22 @@ private def tryAlignWordGroup (sharedBoolPoolSize genPoolSize argWriteBase : Nat
   let mut plans : Array (AlignedWordPlan F) := Array.emptyWithCapacity maxW
   let mut addedWrites : Nat := 0
   let mut extraCols := curExtraCols
+  let partsArr := parts.toArray
   for w in List.range maxW do
-    -- Inspect raw expression at word `w` for every participating member.
+    -- Precompute and simplify raw expressions at word `w` ONCE per participating member.
+    let mut words : Array (Polynomial F) := Array.emptyWithCapacity partsArr.size
     let mut allConst := true
     let mut firstConst : Option F := none
     let mut sameConst := true
     let mut allTrivial := true
     let mut allDegLe1 := true
-    for mIdx in parts do
+    for mIdx in partsArr do
       let st := cur[mIdx]!
       let p := (getWord st w).simplify
       if p.degree > 1 then
         allDegLe1 := false
         break
+      words := words.push p
       match p with
       | .const c =>
           match firstConst with
@@ -797,13 +800,13 @@ private def tryAlignWordGroup (sharedBoolPoolSize genPoolSize argWriteBase : Nat
     else if allTrivial then
       plans := plans.push .trivial
     else
-      -- Non-trivial degree-1 word across `parts`: first check if every member
+      -- Non-trivial word (degree ≤ 2) across `parts`: first check if every member
       -- already agrees on a single mapped column `c0` (either in shared pool or extra pool).
       let mut alreadyCol : Option Nat := none
       let mut sameMapped := true
-      for mIdx in parts do
-        let st := cur[mIdx]!
-        match (getWord st w).simplify with
+      for pi in List.range partsArr.size do
+        let st := cur[partsArr[pi]!]!
+        match words[pi]?.getD (.const 0) with
         | .var v =>
             match st.colMap[v]?.join with
             | some c =>
@@ -824,22 +827,29 @@ private def tryAlignWordGroup (sharedBoolPoolSize genPoolSize argWriteBase : Nat
       -- Next try columns in `genPool` (`[sharedBoolPoolSize .. shared)`), preferring
       -- already-bound columns and minimizing new `sharedWrites` across `parts`.
       let mut candJs : List Nat := []
-      for mIdx in parts do
-        let st := cur[mIdx]!
-        match (getWord st w).simplify with
+      let mut nonDirectWrites : Nat := 0
+      for pi in List.range partsArr.size do
+        let st := cur[partsArr[pi]!]!
+        match words[pi]?.getD (.const 0) with
         | .var v =>
-            if let some c := st.colMap[v]?.join then
-              if c ≥ sharedBoolPoolSize && c < sharedBoolPoolSize + genPoolSize then
-                let j := c - sharedBoolPoolSize
-                if !candJs.contains j then candJs := j :: candJs
-        | _ => pure ()
+            if v < st.origin.numVars then
+              match st.colMap[v]?.join with
+              | some c =>
+                  nonDirectWrites := nonDirectWrites + 1
+                  if c ≥ sharedBoolPoolSize && c < sharedBoolPoolSize + genPoolSize then
+                    let j := c - sharedBoolPoolSize
+                    if !candJs.contains j then candJs := j :: candJs
+              | none => pure ()
+            else
+              nonDirectWrites := nonDirectWrites + 1
+        | _ =>
+            nonDirectWrites := nonDirectWrites + 1
       let evalCand (j : Nat) : Option Nat := Id.run do
         let col := sharedBoolPoolSize + j
         let mut writesNeeded : Nat := 0
-        for mIdx in parts do
-          let st := cur[mIdx]!
-          let p := (getWord st w).simplify
-          match p with
+        for pi in List.range partsArr.size do
+          let st := cur[partsArr[pi]!]!
+          match words[pi]?.getD (.const 0) with
           | .var v =>
               if v < st.origin.numVars then
                 match st.colMap[v]?.join with
@@ -865,22 +875,24 @@ private def tryAlignWordGroup (sharedBoolPoolSize genPoolSize argWriteBase : Nat
           | none => bestJ := some j; bestWrites := wn
           | some _ => if wn < bestWrites then bestJ := some j; bestWrites := wn
           if bestWrites == 0 then break
-      if bestJ.isNone || bestWrites > 0 then
+      -- Every `j ∉ candJs` that succeeds has the exact same write count `nonDirectWrites`,
+      -- so only search `j ∉ candJs` if it can improve on `bestJ`, and break on the first hit.
+      if bestJ.isNone || bestWrites > nonDirectWrites then
         for j in List.range genPoolSize do
           if !candJs.contains j then
             if let some wn := evalCand j then
-              match bestJ with
-              | none => bestJ := some j; bestWrites := wn
-              | some _ => if wn < bestWrites then bestJ := some j; bestWrites := wn
-              if bestWrites == 0 then break
+              bestJ := some j
+              bestWrites := wn
+              break
       match bestJ with
       | some j =>
           if addedWrites + bestWrites > maxAlignWrites then return none
           addedWrites := addedWrites + bestWrites
           let col := sharedBoolPoolSize + j
-          for mIdx in parts do
+          for pi in List.range partsArr.size do
+            let mIdx := partsArr[pi]!
             let st := cur[mIdx]!
-            let p := (getWord st w).simplify
+            let p := words[pi]?.getD (.const 0)
             match p with
             | .var v =>
                 if v < st.origin.numVars then
@@ -916,25 +928,15 @@ private def tryAlignWordGroup (sharedBoolPoolSize genPoolSize argWriteBase : Nat
       | none =>
           -- Spill to one fresh shared alignment column `argWriteBase + extraCols` if permitted.
           if extraCols ≥ maxExtraCols then return none
-          let mut extraWrites : Nat := 0
-          for mIdx in parts do
-            let st := cur[mIdx]!
-            let p := (getWord st w).simplify
-            match p with
-            | .var v =>
-                if v < st.origin.numVars && (st.colMap[v]?.join).isNone then
-                  pure ()
-                else
-                  extraWrites := extraWrites + 1
-            | _ =>
-                extraWrites := extraWrites + 1
+          let extraWrites := nonDirectWrites
           if addedWrites + extraWrites > maxAlignWrites then return none
           addedWrites := addedWrites + extraWrites
           let col := argWriteBase + extraCols
           extraCols := extraCols + 1
-          for mIdx in parts do
+          for pi in List.range partsArr.size do
+            let mIdx := partsArr[pi]!
             let st := cur[mIdx]!
-            let p := (getWord st w).simplify
+            let p := words[pi]?.getD (.const 0)
             match p with
             | .var v =>
                 if v < st.origin.numVars && (st.colMap[v]?.join).isNone then
@@ -954,26 +956,99 @@ private def tryAlignWordGroup (sharedBoolPoolSize genPoolSize argWriteBase : Nat
           plans := plans.push (.sharedCol col)
   return some (cur, plans, addedWrites, extraCols)
 
-/-- Conservative AST node-count estimate for a polynomial (used to avoid
-generating aligned layouts that approach Protocol v6/v7's `u16` (`65535`) node cap). -/
+/-- Hash-consing key for exact bottom-up `Polynomial` DAG interning (matches
+`multi_stark::graph::Interner` without assuming `[Hashable F]`). -/
+private inductive PolyDagKey where
+  | zero
+  | one
+  | negOne
+  | const (idx : Nat)
+  | var (col : Nat)
+  | add (a b : Nat)
+  | sub (a b : Nat)
+  | mul (a b : Nat)
+  deriving BEq, Hashable
+
+private structure PolyDagState (F : Type) where
+  consts : Array F := #[]
+  intern : Std.HashMap PolyDagKey Nat := {}
+  nextId : Nat := 0
+
+private def internPolyDagKey (k : PolyDagKey) : StateM (PolyDagState F) Nat := do
+  let st ← get
+  match st.intern.get? k with
+  | some id => pure id
+  | none =>
+      let id := st.nextId
+      set { st with intern := st.intern.insert k id, nextId := id + 1 }
+      pure id
+
+private def internPolyDag : Polynomial F → StateM (PolyDagState F) Nat
+  | .const c => do
+      if c == 0 then internPolyDagKey .zero
+      else if c == 1 then internPolyDagKey .one
+      else if c == (-1 : F) then internPolyDagKey .negOne
+      else
+        let st ← get
+        let cIdx ←
+          match st.consts.findIdx? fun x => decide (x = c) with
+          | some i => pure i
+          | none =>
+              let i := st.consts.size
+              set { st with consts := st.consts.push c }
+              pure i
+        internPolyDagKey (.const cIdx)
+  | .var i => internPolyDagKey (.var i)
+  | .add a b => do
+      let ia ← internPolyDag a
+      let ib ← internPolyDag b
+      internPolyDagKey (.add ia ib)
+  | .sub a b => do
+      let ia ← internPolyDag a
+      let ib ← internPolyDag b
+      internPolyDagKey (.sub ia ib)
+  | .mul a b => do
+      let ia ← internPolyDag a
+      let ib ← internPolyDag b
+      internPolyDagKey (.mul ia ib)
+
+/-- Fast uninterned AST node-count upper bound (O(N), zero HashMap allocation). -/
 private def polyNodesEst : Polynomial F → Nat
   | .const _ | .var _ => 1
   | .add a b | .sub a b | .mul a b => 1 + polyNodesEst a + polyNodesEst b
 
+/-- Exact interned DAG node count of a grouped `Layout` with O(N) fast-path: if the
+uninterned tree-size upper bound is already `≤ 52000`, skip HashMap interning completely;
+otherwise run exact bottom-up DAG interning so large groups with shared subexpressions are
+not falsely blocked from alignment while staying strictly below Protocol v6/v7's `u16` cap. -/
 private def layoutNodesEst (layout : Layout F) : Nat :=
   let cNodes := layout.constraints.foldl (fun acc p => acc + polyNodesEst p) 0
   let rNodes := layout.receive.foldl (fun acc p => acc + polyNodesEst p) 0
   let sNodes := layout.sends.foldl (fun acc s =>
     acc + polyNodesEst s.enable + s.args.foldl (fun a p => a + polyNodesEst p) 0) 0
-  cNodes + rNodes + sNodes
+  let rawEst := cNodes + rNodes + sNodes
+  if rawEst ≤ 52000 then
+    rawEst
+  else
+    let go : StateM (PolyDagState F) Unit := do
+      for p in layout.receive do
+        let _ ← internPolyDag p
+      for s in layout.sends do
+        let _ ← internPolyDag s.enable
+        for p in s.args do
+          let _ ← internPolyDag p
+      for p in layout.constraints do
+        let _ ← internPolyDag p
+    (go.run {}).2.nextId
 
 /-- Build one multi-member candidate layout from prepared per-member states under
 alignment mode `(doAlign, maxExtraCols, maxAlignedMultiSlots)`:
 - `doAlign = false`: baseline unaligned multi-member layout (with unified shared-bool
   pool + `C2` compaction fix, plus free single-member degree-1 slots via `B=[]`).
-- `doAlign = true`: greedily aligns multi-member degree-1 send slots (narrowest first,
-  capped at `maxAlignedMultiSlots`) and `receive` (last, so inputs do not block sends),
-  spilling to at most `maxExtraCols` shared alignment columns when `genPool` is tight. -/
+- `doAlign = true`: greedily aligns multi-member degree-≤2 send slots (cheapest
+  `parts * varWords` first, capped at `maxAlignedMultiSlots`) and `receive` (last,
+  so inputs do not block sends), spilling to at most `maxExtraCols` shared alignment
+  columns when `genPool` is tight. -/
 private def buildMultiMemberLayout (name : String) (constraintCap : Nat) (optimizeLookups : Bool)
     (sharedBoolPoolSize genPoolSize argWriteBase : Nat) (sharedBoolCols : List Nat)
     (initStates : Array (MemberAlignState F))
@@ -982,7 +1057,7 @@ private def buildMultiMemberLayout (name : String) (constraintCap : Nat) (optimi
     Except String (Layout F) := do
   let emptyLk : Lookup F := ⟨.const 0, []⟩
   let maxSlots := initStates.foldl (fun acc st => max acc st.buckets.size) 0
-  let maxGroupAlignWrites : Nat := 2800
+  let maxGroupAlignWrites : Nat := 3000
   let mut prepStates := initStates
   let mut usedAlignWrites : Nat := 0
   let mut extraAlignCols : Nat := 0
@@ -991,8 +1066,10 @@ private def buildMultiMemberLayout (name : String) (constraintCap : Nat) (optimi
   let mut singleAlignedSlots : Array Bool := Array.replicate maxSlots false
   let mut alignedMultiCount : Nat := 0
   if optimizeLookups then
-    -- Pass 1: align send slots FIRST (narrowest `varWords` first) so input vars
-    -- are free to bind directly to hot send slots, and mark single-member deg-1 slots.
+    -- Pass 1: mark single-member slots (deg ≤ 2, materializing deg-2 words via `sharedWrites`)
+    -- and collect multi-member slots sorted by alignment cost (`parts * maxVarWords`) ascending
+    -- so narrow / few-member slots align first under `needForG3` and `maxExtraCols`.
+    let mut multiCandsRev : List (Nat × List Nat × Nat) := []
     for s in List.range maxSlots do
       let mut partsRev : List Nat := []
       for mIdx in List.range prepStates.size do
@@ -1002,22 +1079,28 @@ private def buildMultiMemberLayout (name : String) (constraintCap : Nat) (optimi
       match parts with
       | [] => pure ()
       | [mIdx] =>
-          if allowSingleDeg1 && prepStates[mIdx]!.buckets[s]!.rawMaxArgDeg ≤ 1 then
+          if allowSingleDeg1 && prepStates[mIdx]!.buckets[s]!.rawMaxArgDeg ≤ 2 then
             singleAlignedSlots := singleAlignedSlots.set! s true
       | _ =>
-          if doAlign && alignedMultiCount < maxAlignedMultiSlots &&
-              usedAlignWrites < maxGroupAlignWrites then
-            let slotMaxW := parts.foldl (fun acc mIdx => max acc prepStates[mIdx]!.buckets[s]!.origWords.size) 0
-            if slotMaxW > 0 then
-              if let some (nextSts, sPlans, nw, nextExtra) := tryAlignWordGroup
-                  sharedBoolPoolSize genPoolSize argWriteBase prepStates
-                  parts (fun st w => st.buckets[s]!.origWords[w]?.getD (.const 0)) slotMaxW
-                  (maxGroupAlignWrites - usedAlignWrites) extraAlignCols maxExtraCols then
-                prepStates := nextSts
-                alignedSlotPlans := alignedSlotPlans.set! s (some sPlans)
-                usedAlignWrites := usedAlignWrites + nw
-                extraAlignCols := nextExtra
-                alignedMultiCount := alignedMultiCount + 1
+          if doAlign then
+            let maxVW := parts.foldl (fun acc mIdx => max acc prepStates[mIdx]!.buckets[s]!.varWords) 0
+            multiCandsRev := (s, parts, parts.length * max 1 maxVW) :: multiCandsRev
+    let multiCands := multiCandsRev.reverse.mergeSort fun a b =>
+      if a.2.2 != b.2.2 then a.2.2 < b.2.2 else a.1 ≤ b.1
+    for (s, parts, _) in multiCands do
+      if doAlign && alignedMultiCount < maxAlignedMultiSlots &&
+          usedAlignWrites < maxGroupAlignWrites then
+        let slotMaxW := parts.foldl (fun acc mIdx => max acc prepStates[mIdx]!.buckets[s]!.origWords.size) 0
+        if slotMaxW > 0 then
+          if let some (nextSts, sPlans, nw, nextExtra) := tryAlignWordGroup
+              sharedBoolPoolSize genPoolSize argWriteBase prepStates
+              parts (fun st w => st.buckets[s]!.origWords[w]?.getD (.const 0)) slotMaxW
+              (maxGroupAlignWrites - usedAlignWrites) extraAlignCols maxExtraCols then
+            prepStates := nextSts
+            alignedSlotPlans := alignedSlotPlans.set! s (some sPlans)
+            usedAlignWrites := usedAlignWrites + nw
+            extraAlignCols := nextExtra
+            alignedMultiCount := alignedMultiCount + 1
     -- Pass 2: align `receive` LAST (only when `doAlign` is active, so it completes `g=4`/`g=2`
     -- without pinning input variables before send slots).
     if doAlign && usedAlignWrites < maxGroupAlignWrites then
@@ -1127,6 +1210,25 @@ private def buildMultiMemberLayout (name : String) (constraintCap : Nat) (optimi
               (Polynomial.simplify (.mul (.var root) (.var c)),
                 (c, rp) :: sharedWritesRev, [], argWriteIdx + 1,
                 argWritesMap.insert rk ((c, rp) :: bucket))
+    let allocRawArgWriteCol (rp : Polynomial F) (sharedWritesRev : List (Nat × Polynomial F))
+        (leftoverGen : List Nat) (argWriteIdx : Nat)
+        (argWritesMap : Std.HashMap UInt64 (List (Nat × Polynomial F))) :
+        Polynomial F × List (Nat × Polynomial F) × List Nat × Nat ×
+          Std.HashMap UInt64 (List (Nat × Polynomial F)) :=
+      let rk := equationKey rp
+      let bucket := argWritesMap.getD rk []
+      match bucket.find? (fun (_, value) => value == rp) with
+      | some (column, _) =>
+          (.var column, sharedWritesRev, leftoverGen, argWriteIdx, argWritesMap)
+      | none =>
+          match leftoverGen with
+          | c :: rest =>
+              (.var c, (c, rp) :: sharedWritesRev, rest, argWriteIdx,
+                argWritesMap.insert rk ((c, rp) :: bucket))
+          | [] =>
+              let c := argWriteBase + argWriteIdx
+              (.var c, (c, rp) :: sharedWritesRev, [], argWriteIdx + 1,
+                argWritesMap.insert rk ((c, rp) :: bucket))
     match alignedRecvPlan with
     | some rPlans =>
         for w in List.range rPlans.size do
@@ -1183,8 +1285,17 @@ private def buildMultiMemberLayout (name : String) (constraintCap : Nat) (optimi
       if en != .const 0 then
         slotEnablesRev := slotEnablesRev.modify s (en :: ·)
       if singleAlignedSlots[s]! then
-        let out := bkt.origWords.toList.map fun p => (ren p).simplify
-        slotArgs := slotArgs.set! s out
+        let mut outRev : List (Polynomial F) := []
+        for p in bkt.origWords do
+          let rp := (ren p).simplify
+          if rp.degree ≤ 1 then
+            outRev := rp :: outRev
+          else
+            let (v, sw', lg', wi', am') :=
+              allocRawArgWriteCol rp sharedWritesRev leftoverGen argWriteIdx argWritesMap
+            sharedWritesRev := sw'; leftoverGen := lg'; argWriteIdx := wi'; argWritesMap := am'
+            outRev := v :: outRev
+        slotArgs := slotArgs.set! s outRev.reverse
       else
         match alignedSlotPlans[s]! with
         | some sPlans =>
@@ -1634,9 +1745,8 @@ def candidateWithCap (name : String) (id : String → Except String Nat)
   if !optimizeLookups || maxSlots == 0 then
     return baseLayout
   let baseNodes := layoutNodesEst baseLayout
-  -- Guard VK `u16` (`65535`) node ceiling: only accept an aligned candidate when its
-  -- conservative AST node estimate stays safely below `52000` (or does not exceed baseline).
-  let nodeCap := max baseNodes 52000
+  -- Guard VK `u16` (`65535`) interned DAG node ceiling with generous headroom.
+  let nodeCap := max baseNodes 58000
   let bestLayout := baseLayout
   let bestKey := layoutV7CostKey baseLayout
   -- Count multi-member slots to target both `g = 3` (`~2/3` aligned) and `g = 4` / `g = 2` (`100%` aligned).
@@ -1707,10 +1817,14 @@ def candidate (name : String) (id : String → Except String Nat)
           throw s!"group {name} exceeds degree or column budget"
       else
         let base ← candidateWithCap name id sources optimizeLookups compactRaw 3
-        if optimizeLookups && layoutUsesQuotientFour base then
+        if optimizeLookups && layoutUsesQuotientFour base 4 5 then
           match candidateWithCap name id sources optimizeLookups compactRaw 5 with
           | .ok relaxed =>
-              if relaxed.width < base.width then return relaxed else return base
+              if layoutKeyLt (layoutV7CostKey relaxed) (layoutV7CostKey base) &&
+                  layoutNodesEst relaxed ≤ max (layoutNodesEst base) 58000 then
+                return relaxed
+              else
+                return base
           | .error _ => return base
         else
           return base

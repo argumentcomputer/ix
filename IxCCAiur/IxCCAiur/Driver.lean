@@ -3696,13 +3696,14 @@ def remapGroupMembers (groups : List (String × List String)) (repOf : String �
 
 /-- Dense limits for uninvoked (`rows == 0`) chips under profile-guided grouping.
 Isolated from active circuits so dead columns and DAG nodes incur zero runtime FRI/OOD cost,
-packed compactly below Protocol v6's `u16` (`65,535`) node ceiling and CUDA `MAX_SLOTS = 900`. -/
+packed compactly below Protocol v6's `u16` (`65,535`) node ceiling and keeping high-lookup
+uninvoked chips out of low-lookup buckets so any unexpected activation stays narrow. -/
 def uninvokedPeerLimits (maxMembers : Nat) : AutoGroupLimits :=
-  { smallCap := min (max maxMembers 36) 44, mediumCap := min (max maxMembers 28) 36, wideCap := 24
-    spanPct := 900, spanPad := 128, w1Pct := 350, w1Pad := 64, maxGroupEstW1 := 768
-    lkMul := 32, lkPad := 64
+  { smallCap := min (max maxMembers 36) 44, mediumCap := min (max maxMembers 28) 36, wideCap := 20
+    spanPct := 600, spanPad := 96, w1Pct := 300, w1Pad := 64, maxGroupEstW1 := 576
+    lkMul := 4, lkPad := 16
     separateZeroLookups := false
-    maxGroupNodes := 28000, maxGroupZeros := 10000, maxGroupLookups := 2048
+    maxGroupNodes := 24000, maxGroupZeros := 6000, maxGroupLookups := 512
     checkW1Ratio := false, maxRowRatio := 0 }
 
 /-- Width-tight limits for warm moderate-row (`coldRowThreshold ≤ rows < hotRowThreshold`)
@@ -3963,11 +3964,13 @@ private inductive PackCostMode where
   deriving BEq, Inhabited
 
 private def bucketModeCost (mode : PackCostMode) (w1 w2 q nodes lk totalRows : Nat)
-    (shardRows : Array Nat) (numShardsEst : Nat) : Nat :=
+    (shardRows : Array Nat) (numShardsEst : Nat) (aggrColOps : Nat := 6000000) : Nat :=
   match mode with
   | .fft => bucketFftCost w1 w2 q totalRows shardRows
   | .gpu => bucketGpuCost w1 w2 q nodes lk totalRows shardRows numShardsEst
-  | .aggrGpu => bucketAggrGpuCost w1 w2 q nodes lk totalRows shardRows numShardsEst
+  | .aggrGpu =>
+      bucketAggrGpuCost w1 w2 q nodes lk totalRows shardRows numShardsEst
+        (aggrCircOps := aggrColOps * 8) (aggrColOps := aggrColOps)
 
 private def fallbackShardCount (profile : AutoGroupProfile) : Nat :=
   if profile.numShards > 0 then profile.numShards
@@ -3978,14 +3981,15 @@ private def fallbackShardCount (profile : AutoGroupProfile) : Nat :=
       if vc > 1 then vc else 8
     | none => 8
 
-/-- Mean rows per shard across the profiled corpus (directly from `shardRows` when present,
-else `totalRows / shards`), avoiding a single outlier shard (such as a large `Claim::Binding`
-or heavy `InitStd` shard) falsely classifying a cold/warm chip as hot while staying consistent
+/-- Mean rows per active shard across the profiled corpus (directly from non-zero entries
+of `shardRows` when present, else `totalRows / shards`), avoiding sparse high-row chips
+(active on 1–2 shards at 65k rows) masquerading as cold chips while staying consistent
 with per-shard `bucketLeafGpuCost`. -/
 private def avgShardRowOf (totalRows : Nat) (shardRows : Array Nat) (numShardsEst : Nat) : Nat :=
   if shardRows.size > 0 then
-    let s := shardRows.foldl (init := 0) (· + ·)
-    if s == 0 then 0 else max 1 (s / shardRows.size)
+    let (s, act) := shardRows.foldl (init := (0, 0)) fun (acc, n) r =>
+      if r > 0 then (acc + r, n + 1) else (acc, n)
+    if s == 0 then 0 else max 1 (s / max 1 act)
   else if totalRows == 0 then 0
   else
     let denom := max 1 numShardsEst
@@ -4005,6 +4009,7 @@ private structure AgglomBucket where
   nonBool : Nat := 0
   boolPool5 : Nat := 0
   nonBool5 : Nat := 0
+  minLk : Nat := 0
   maxLk : Nat
   sumLk : Nat
   estW2 : Nat
@@ -4068,15 +4073,20 @@ private def agglomHeapPop? (h : Array AgglomEdge) : Option (AgglomEdge × Array 
 private def agglomMergeScore? (b1 b2 : AgglomBucket)
     (maxMembers maxW1 maxNodes maxZeros maxLk : Nat)
     (circuitWeight : Nat := 0) (costMode : PackCostMode := .fft)
-    (numShardsEst : Nat := 8) (hotPerShardCutoff : Nat := 40960) : Option (Nat × Nat × Nat) :=
+    (numShardsEst : Nat := 8) (hotPerShardCutoff : Nat := 40960)
+    (aggrColOps : Nat := 6000000) : Option (Nat × Nat × Nat) :=
   let mergedMembers := b1.members.size + b2.members.size
   let mergedNodes := b1.nodes + b2.nodes
   let mergedZeros := b1.zeros + b2.zeros
   let nmaxLk := max b1.maxLk b2.maxLk
+  let nminLk := min b1.minLk b2.minLk
   let mergedLk := b1.sumLk + b2.sumLk
   -- Multi-member groups multiplex mutually-exclusive member lookups into shared lookup slots
-  -- (`max` across members rather than `sum`), so under `.aggrGpu` we bound shared `nmaxLk`.
+  -- (`max` across members rather than `sum`), so under `.aggrGpu` we bound shared `nmaxLk`,
+  -- and isolate ultra-high-lookup chips (`lk ≥ 96`) from low-lookup chips (`lk < 48`) so they
+  -- cannot inflate cold groups to `S2 = 300+`.
   let lkExceeded := if costMode == .aggrGpu then nmaxLk > maxLk else mergedLk > maxLk
+  let highLkMismatch := costMode == .aggrGpu && nmaxLk ≥ 96 && nminLk < 48
   -- Under `.aggrGpu`, allow merging non-hot `deg = 0` (`maxDeg ≤ 3`) and `deg = 1` (`maxDeg > 3`)
   -- buckets: `Grouping.candidate` automatically compiles any mixed group at `constraintCap = 5`,
   -- collapsing `privLifted3 → privLifted5` and doubling `lookup_group_size` (`k = 1 → 2`) for
@@ -4092,6 +4102,7 @@ private def agglomMergeScore? (b1 b2 : AgglomBucket)
       mergedNodes > maxNodes ||
       mergedZeros > maxZeros ||
       lkExceeded ||
+      highLkMismatch ||
       vkNodesExceeded then
     none
   else
@@ -4130,7 +4141,7 @@ private def agglomMergeScore? (b1 b2 : AgglomBucket)
       let nw1 := 1 + nsh + npr
       let effMaxW1 :=
         if isHotPair then max maxW1 ((newMaxCols * 13) / 10)
-        else if costMode == .aggrGpu && peakRows < 4096 then max maxW1 (min 896 (newMaxCols + 256))
+        else if costMode == .aggrGpu && peakRows < 4096 then max maxW1 (min 832 (newMaxCols + 256))
         else if costMode == .aggrGpu && peakRows < 16384 then max maxW1 (min 640 (newMaxCols + 160))
         else maxW1
       if nw1 > effMaxW1 then none
@@ -4139,7 +4150,7 @@ private def agglomMergeScore? (b1 b2 : AgglomBucket)
         let totRows := b1.sumRows + b2.sumRows
         let mergedShards := mergeBucketShardRows b1.sumRows b1.shardRows b2.sumRows b2.shardRows
         let lkForCost := if costMode == .aggrGpu then nmaxLk else mergedLk
-        let newCost := bucketModeCost costMode nw1 nw2 newQd mergedNodes lkForCost totRows mergedShards numShardsEst
+        let newCost := bucketModeCost costMode nw1 nw2 newQd mergedNodes lkForCost totRows mergedShards numShardsEst aggrColOps
         let oldCost := b1.fftCost + b2.fftCost
         if costMode == .aggrGpu then
           let newLeaf := bucketLeafGpuCost nw1 nw2 newQd mergedNodes nmaxLk totRows mergedShards numShardsEst
@@ -4195,7 +4206,8 @@ unifying non-hot `deg ≤ 3` and `deg > 3` buckets under `constraintCap = 5` whe
 private def packTierAgglomerative (items : Array AgglomBucket)
     (maxMembers maxW1 maxNodes maxZeros maxLk budget : Nat)
     (circuitWeight : Nat := 0) (costMode : PackCostMode := .fft)
-    (numShardsEst : Nat := 8) (hotPerShardCutoff : Nat := 40960) : Array (Array String) := Id.run do
+    (numShardsEst : Nat := 8) (hotPerShardCutoff : Nat := 40960)
+    (aggrColOps : Nat := 6000000) : Array (Array String) := Id.run do
   let n0 := items.size
   if n0 < 2 then
     return items.map (·.members)
@@ -4215,7 +4227,7 @@ private def packTierAgglomerative (items : Array AgglomBucket)
       for biIdx in [ai + 1:m] do
         let j := grp[biIdx]!
         let bj := items[j]!
-        if let some (sc, sav, dlt) := agglomMergeScore? bi bj maxMembers maxW1 maxNodes maxZeros maxLk circuitWeight costMode numShardsEst hotPerShardCutoff then
+        if let some (sc, sav, dlt) := agglomMergeScore? bi bj maxMembers maxW1 maxNodes maxZeros maxLk circuitWeight costMode numShardsEst hotPerShardCutoff aggrColOps then
           if dlt ≤ budget then
             let h0 := heap
             heap := #[]
@@ -4264,13 +4276,14 @@ private def packTierAgglomerative (items : Array AgglomBucket)
       nonBool := nnb
       boolPool5 := nbp5
       nonBool5 := nnb5
+      minLk := min bi.minLk bj.minLk
       maxLk := nmaxLk
       sumLk := mergedLk
       estW2 := nw2
       sumRows := totRows
       shardRows := mergedShards
       maxShardRows := avgShardRowOf totRows mergedShards numShardsEst
-      fftCost := bucketModeCost costMode nw1 nw2 newQd mergedNodes lkForCost totRows mergedShards numShardsEst
+      fftCost := bucketModeCost costMode nw1 nw2 newQd mergedNodes lkForCost totRows mergedShards numShardsEst aggrColOps
       leafCost := if costMode == .aggrGpu then bucketLeafGpuCost nw1 nw2 newQd mergedNodes nmaxLk totRows mergedShards numShardsEst else 0
       nodes := mergedNodes
       zeros := bi.zeros + bj.zeros
@@ -4284,7 +4297,7 @@ private def packTierAgglomerative (items : Array AgglomBucket)
     let livePeers := activeByDeg[d]!.filter fun k => k != top.a && k != top.b
     for k in livePeers do
       if let some bk := slots[k]! then
-        if let some (sc, sav, dlt) := agglomMergeScore? nb bk maxMembers maxW1 maxNodes maxZeros maxLk circuitWeight costMode numShardsEst hotPerShardCutoff then
+        if let some (sc, sav, dlt) := agglomMergeScore? nb bk maxMembers maxW1 maxNodes maxZeros maxLk circuitWeight costMode numShardsEst hotPerShardCutoff aggrColOps then
           if cumDelta + dlt ≤ budget then
             let h1 := heap
             heap := #[]
@@ -4325,7 +4338,9 @@ def buildAutoGroupsWithPolicy (policy : AutoGroupPolicy) (entries : List String)
     (profile : AutoGroupProfile := {})
     (hotSlackMinWidth : Nat := 48)
     (vecSkipC2MaxWidth : Nat := 0)
-    (vecSkipC2MinRows : Nat := 65536) : List (String × List String) :=
+    (vecSkipC2MinRows : Nat := 65536)
+    (vecProtectedSet : Option (Std.HashSet String) := none)
+    (grpAggrColOps : Nat := 6000000) : List (String × List String) :=
   let _ := hotSlackMinWidth
   match policy with
   | .conservative =>
@@ -4422,23 +4437,30 @@ def buildAutoGroupsWithPolicy (policy : AutoGroupPolicy) (entries : List String)
             shared5 := cm.sharedFor5, priv5 := cm.privFor5
             boolPool := cm.boolPool, nonBool := cm.nonBool
             boolPool5 := cm.boolPoolFor5, nonBool5 := cm.nonBoolFor5
-            maxLk := lk, sumLk := lk, estW2 := sw2
+            minLk := lk, maxLk := lk, sumLk := lk, estW2 := sw2
             sumRows := r, shardRows := sRows
             maxShardRows := avgShardRowOf r sRows numShardsEst
             fftCost := bucketAggrGpuCost cols sw2 qd cm.nodes lk r sRows numShardsEst
+              (aggrCircOps := grpAggrColOps * 8) (aggrColOps := grpAggrColOps)
             leafCost := bucketLeafGpuCost cols sw2 qd cm.nodes lk r sRows numShardsEst
             nodes := cm.nodes, zeros := cm.zeros
             vecProtected :=
-              vecSkipC2MaxWidth > 0 && cols + 2 ≤ vecSkipC2MaxWidth &&
-                (if sRows.size > 0 then sRows.foldl max 0 ≥ vecSkipC2MinRows
-                 else r ≥ vecSkipC2MinRows * numShardsEst)
+              match vecProtectedSet with
+              | some s => s.contains nm
+              | none =>
+                vecSkipC2MaxWidth > 0 && cols + 2 ≤ vecSkipC2MaxWidth &&
+                  (if sRows.size > 0 then sRows.foldl max 0 ≥ vecSkipC2MinRows
+                   else r ≥ vecSkipC2MinRows * numShardsEst)
           }
-      -- Sort uninvoked candidates with `deg = 1` first so `deg = 0` uninvoked chips share
-      -- `constraintCap = 5` buckets (`privLifted5`) instead of fragmenting at `constraintCap = 3`.
+      -- Sort uninvoked candidates with `deg = 1` first, then lookup band, then width so
+      -- `deg = 0` chips share `cap = 5` without mixing low-lookup and high-lookup dead chips.
       let uninvSorted := uninvCands.qsort fun a b =>
         let da := degClass (metricsOf chipMetrics a.1 a.2.1).maxDeg
         let db := degClass (metricsOf chipMetrics b.1 b.2.1).maxDeg
+        let lka := (a.2.2.1 + a.2.2.2) / 32
+        let lkb := (b.2.2.1 + b.2.2.2) / 32
         if da != db then da > db
+        else if lka != lkb then lka > lkb
         else if a.2.1 != b.2.1 then a.2.1 > b.2.1
         else a.1 < b.1
       let mut uninvBuckets : Array AutoGroupBucket := #[]
@@ -4463,12 +4485,13 @@ def buildAutoGroupsWithPolicy (policy : AutoGroupPolicy) (entries : List String)
           uninvBuckets := uninvBuckets.push (AutoGroupBucket.single nm .uninvoked cols lk dc 0 m)
       let leafBudget :=
         (if isGpuPol then (totLeafCost * min profile.gpuBudgetBps 200) / 10000 + activeItems.size * 1000000
-         else (totLeafCost * 120) / 1000 + activeItems.size * 500000)
-      let hotCut := if isGpuPol then 16384 else 45056
+         else (totLeafCost * 12) / 100 + activeItems.size * 1000000)
+      let hotCut := if isGpuPol then 16384 else 24576
       let activeGroups :=
         packTierAgglomerative activeItems activeCap activeMaxW1 activeMaxNodes activeMaxZeros
           activeMaxLk leafBudget (circuitWeight := 12) (costMode := .aggrGpu)
           (numShardsEst := numShardsEst) (hotPerShardCutoff := hotCut)
+          (aggrColOps := grpAggrColOps)
       let mut groups := keptExisting
       let mut grpIdx := 0
       for b in uninvBuckets do
@@ -4490,8 +4513,11 @@ def buildAutoGroupsWithPolicy (policy : AutoGroupPolicy) (entries : List String)
         let lk := calls + mem
         let (_, r) := chipAutoGroupTier profile hotChips nm
         let skipForVec :=
-          vecSkipC2MaxWidth > 0 && cols + 2 ≤ vecSkipC2MaxWidth &&
-            r ≥ vecSkipC2MinRows * numShardsEst
+          match vecProtectedSet with
+          | some s => s.contains nm
+          | none =>
+            vecSkipC2MaxWidth > 0 && cols + 2 ≤ vecSkipC2MaxWidth &&
+              r ≥ vecSkipC2MinRows * numShardsEst
         if !used.contains nm && !covered.contains nm && !skipForVec && lk ≥ 2 &&
             !nm.startsWith "Prog::_ixvm_read_" &&
             (nm.startsWith "Prog::" || autoGroupLibraryEligible nm) &&
@@ -7044,6 +7070,37 @@ def checkIxvmProfile (names : List String) (rows : Std.HashMap String Nat) :
   unless stale.isEmpty do
     throw s!"IxVM-C profile has {stale.length} stale names out of {rows.size}, including {stale.head?.map Prod.fst}. Refresh --profile-rows."
 
+/-- Pre-evaluate `Aiur.Optimized.Vectorize.selectChipLanes` in parallel on candidate narrow
+chips so `buildAutoGroupsWithPolicy` only shields chips that will actually be vectorized
+(`chosenLanes ≥ 2`), letting rejected medium-hot chips stay grouped instead of fragmenting. -/
+private def preSelectVectorizedChipsIO (entries : List String)
+    (physChipList : List (Aiur.Circuit.Chip F))
+    (vectorize : VectorizeOptions) (physProfile : AutoGroupProfile)
+    (logBlowup : Nat := 2) : IO (Option (Std.HashSet String)) := do
+  if !vectorize.auto || !vectorize.explicit.isEmpty then
+    return none
+  let vecWithShards : VectorizeOptions :=
+    if vectorize.shardRows.isEmpty then
+      { vectorize with shardRows := (physProfile.shardRows?.map (·.toList)).getD [] }
+    else vectorize
+  let vcfg := vecWithShards.toConfig logBlowup
+  let entrySet : Std.HashSet String := entries.foldl (init := {}) fun s e => s.insert e
+  let shardMap : Std.HashMap String (Array Nat) :=
+    vcfg.shardRows.foldl (init := {}) fun m (nm, rs) => m.insert nm rs
+  let rowFn := vectorize.rowCountFn
+  let cands := physChipList.filter fun c =>
+    !entrySet.contains c.name && c.numVars + 2 ≤ vcfg.maxNarrowMainWidth
+  let tasks := cands.map fun c => Task.spawn fun _ =>
+    let dec := Aiur.Optimized.Vectorize.selectChipLanes vcfg (fun _ => 1) c false
+      (rowFn c.name) true shardMap[c.name]?
+    (c.name, dec.chosenLanes)
+  let mut selected : Std.HashSet String := {}
+  for t in tasks do
+    let (nm, k) := t.get
+    if k ≥ 2 then
+      selected := selected.insert nm
+  return some selected
+
 /-- Shared deterministic chip-grouping resolver for certified per-chip builds
 (`compileTypedPackageCertifiedIO` and `--verify-pin`). Produces the exact `groups` list passed to
 `Aiur.Trace.exportPreparedPlanWithEncoding` and `Ix.Cert.ProgramBridge.buildFromExportPerChip`. -/
@@ -7055,7 +7112,7 @@ def resolveCertifiedGroupsIO (l : TypedLinked) (sched : Schedule.CircuitSchedule
     (autoGroupDense : Bool := false) (autoGroupColdRows : Nat := 64)
     (autoGroupPolicy : AutoGroupPolicy := .conservative)
     (autoGroupProfile : AutoGroupProfile := {})
-    (quiet : Bool := false) :
+    (quiet : Bool := false) (logBlowup : Nat := 2) :
     IO (List (String × List String) × Option (Std.HashMap String ChipGroupMetrics)) := do
   let chips := artifact.system.chips.map fun c =>
     (c.name, c.numVars, c.sends.length, c.memory.length)
@@ -7131,6 +7188,13 @@ def resolveCertifiedGroupsIO (l : TypedLinked) (sched : Schedule.CircuitSchedule
       let hotChips := if autoGroup && autoGroupPolicy != .conservative && physProfile.rows?.isNone then
           staticHotChipsOf physChipList
         else {}
+      let preVecSet ←
+        if autoGroup then preSelectVectorizedChipsIO artifact.entries physChipList vectorize physProfile logBlowup
+        else pure none
+      let grpAggrColOps :=
+        if vectorize.isActive && vectorize.aggrColOps > 0 then
+          max 2500000 ((vectorize.aggrColOps * 3) / 2)
+        else 6000000
       let groups := if autoGroup then buildAutoGroupsWithPolicy autoGroupPolicy artifact.entries physChips
           boundedGroups autoGroupMaxMembers (chipMetrics := chipMetrics)
           (pinnedSingletons := pinnedSingles) (maxMemberConstraintDeg := maxPlanDeg)
@@ -7138,6 +7202,7 @@ def resolveCertifiedGroupsIO (l : TypedLinked) (sched : Schedule.CircuitSchedule
           (hotSlackMinWidth := if vectorize.isActive then vectorize.maxNarrowMainWidth else 48)
           (vecSkipC2MaxWidth := if vectorize.isActive then vectorize.maxNarrowMainWidth else 0)
           (vecSkipC2MinRows := vectorize.minLogicalRows)
+          (vecProtectedSet := preVecSet) (grpAggrColOps := grpAggrColOps)
         else boundedGroups
       if autoGroup && !quiet then
         let tierTag :=
@@ -7218,7 +7283,7 @@ def compileTypedPackageCertifiedIO (l : TypedLinked)
     let physChipList := physical.system.chips
     let (finalGroups, chipMetrics?) ← resolveCertifiedGroupsIO l sched artifact physical
       autoGroup autoGroupMaxMembers groupPlan? vectorize autoGroupDense autoGroupColdRows
-      autoGroupPolicy autoGroupProfile
+      autoGroupPolicy autoGroupProfile (logBlowup := logBlowup)
     IO.ofExcept (checkStarkKeyV6WireLimits ZMod.val physChipList
       (remapGroupMembers finalGroups physical.representative) chipMetrics?)
     let t3 ← IO.monoMsNow
@@ -7364,6 +7429,13 @@ def compileTypedPackageCertifiedIO (l : TypedLinked)
           let hotChips := if autoGroup && autoGroupPolicy != .conservative && physProfile.rows?.isNone then
               staticHotChipsOf physChipList
             else {}
+          let preVecSet ←
+            if autoGroup then preSelectVectorizedChipsIO artifact.entries physChipList vectorize physProfile logBlowup
+            else pure none
+          let grpAggrColOps :=
+            if vectorize.isActive && vectorize.aggrColOps > 0 then
+              max 2500000 ((vectorize.aggrColOps * 3) / 2)
+            else 6000000
           let groups := if autoGroup then buildAutoGroupsWithPolicy autoGroupPolicy artifact.entries physChips
               boundedGroups autoGroupMaxMembers (chipMetrics := chipMetrics)
               (pinnedSingletons := pinnedSingles) (maxMemberConstraintDeg := maxPlanDeg)
@@ -7371,6 +7443,7 @@ def compileTypedPackageCertifiedIO (l : TypedLinked)
               (hotSlackMinWidth := if vectorize.isActive then vectorize.maxNarrowMainWidth else 48)
               (vecSkipC2MaxWidth := if vectorize.isActive then vectorize.maxNarrowMainWidth else 0)
               (vecSkipC2MinRows := vectorize.minLogicalRows)
+              (vecProtectedSet := preVecSet) (grpAggrColOps := grpAggrColOps)
             else boundedGroups
           if autoGroup then
             let tierTag :=
