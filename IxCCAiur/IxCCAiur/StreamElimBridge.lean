@@ -1,3 +1,4 @@
+import IxCCAiur.WitnessIOProofs
 import IxCCAiur.StreamElimPeel
 import IxCCAiur.StreamElimRewrite
 import Batteries.Tactic.OpenPrivate

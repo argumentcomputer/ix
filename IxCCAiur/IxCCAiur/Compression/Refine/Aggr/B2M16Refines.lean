@@ -55,7 +55,7 @@ open StarkWire AggregatePure
 open WireBridge (ofBytes)
 
 local macro "find_loc" : tactic =>
-  `(tactic| repeat (first | exact obs_find_head | apply obs_find_tail (by decide)))
+  `(tactic| first | rfl | repeat (first | exact obs_find_head | apply obs_find_tail (by decide)))
 
 /-! ## `B2M16::pack7`, `B2M16::address64_eq_tail`, and `B2M16::address64_eq` -/
 

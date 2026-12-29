@@ -1,5 +1,6 @@
 import IxCCAiur.CompressionIntrinsicsDefs
 import IxCCAiur.WitnessIO
+import IxCCAiur.WitnessIOProofs
 import IxCCAiur.Blake3Core
 import IxCCAiur.WorldTransform
 

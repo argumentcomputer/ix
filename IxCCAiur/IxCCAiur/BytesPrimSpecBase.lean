@@ -1,3 +1,4 @@
+import IxCCAiur.WitnessIOProofs
 import IxCCAiur.BytesPrimCore
 import Batteries.Tactic.OpenPrivate
 import IxCCAiur.BlakeU8Spec
@@ -1085,8 +1086,9 @@ theorem find?_tail {α : Type} {k k' : String} {v : α} {rest : List (String × 
 local macro "solve_find" : tactic =>
   `(tactic| (
     try simp only [List.zip_cons_cons, List.zip_nil_right, List.cons_append, List.nil_append]
-    (repeat (rw [find?_tail]; swap; decide))
-    exact find?_head))
+    first
+    | rfl
+    | ((repeat (rw [find?_tail]; swap; decide)); exact find?_head)))
 
 def wordPV {F : Type} [Field F] (w : UInt64) : SourceValue F :=
   .tuple [.field ((w.toUInt32.toNat : Nat) : F),

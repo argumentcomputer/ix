@@ -27,8 +27,7 @@ open IxCC.AiurBackend.Gadgets (WorldHasFn)
 open IxCC.AiurBackend.World (worldHasFn_of_check)
 open IxCC.AiurBackend.WitnessIO
   (ByteStreamRel DataByteListDesc DataByteListRel IxVMIOWorld
-   streamToDataByteListName streamToDataByteListBody
-   ixvmIo_read_byte_stream_sound ixvmIo_read_tag_sound ixvmIo_read_tag64_sound streamToDataByteList_sound)
+   streamToDataByteListName streamToDataByteListBody)
 open IxCCAiur.IxVM.Wire (DigestWords)
 
 /-! ## Section 1: Pure `VerifyParams` & `DigestWords` Data Model -/

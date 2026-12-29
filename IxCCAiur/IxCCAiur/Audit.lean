@@ -8,6 +8,7 @@ import IxCCAiur.Roots
 import IxCCAiur.TypedClaim
 import IxCCAiur.GuessLowerProof
 import IxCCAiur.WitnessIO
+import IxCCAiur.WitnessIOProofs
 import IxCCAiur.CompressionIntrinsics
 import IxCCAiur.Blake3KeyedSpec
 import IxCCAiur.CompressionIntrinsicsProof

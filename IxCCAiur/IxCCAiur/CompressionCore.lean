@@ -1,4 +1,5 @@
 import IxCCAiur.CompressionIntrinsicsDefs
+import IxCCAiur.WitnessIOProofs
 import IxCCAiur.FieldLowerProof
 import Aiur.Optimized.Depth.Soundness
 

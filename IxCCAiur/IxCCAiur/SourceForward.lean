@@ -7,6 +7,7 @@ import IxCCAiur.Blake3Spec
 import IxCCAiur.BytesPrimSpec
 import IxCCAiur.KernelPrimCore
 import IxCCAiur.WitnessIO
+import IxCCAiur.WitnessIOProofs
 
 /-! # Square 5 Constructive Forward Simulation & End-to-End Sq1 → Sq5 Composition (`IxCCAiur.SourceForward`)
 
