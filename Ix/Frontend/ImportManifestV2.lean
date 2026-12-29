@@ -35,20 +35,45 @@ inductive OptionVal where
   | ofString (s : String)
   deriving BEq, DecidableEq, Repr, Inhabited
 
+/-- Kernel-reducible UTF-8 byte-list prefix check (so `by decide` proofs reduce directly!). -/
+def byteListHasPrefix : List UInt8 → List UInt8 → Bool
+  | _, [] => true
+  | [], _ :: _ => false
+  | x :: xs, y :: ys => x == y && byteListHasPrefix xs ys
+
+/-- Kernel-reducible UTF-8 byte-list substring check (so `by decide` proofs reduce directly!). -/
+def byteListHasSubstr : List UInt8 → List UInt8 → Bool
+  | _, [] => true
+  | [], _ :: _ => false
+  | xs@(_ :: tail), needle =>
+    byteListHasPrefix xs needle || byteListHasSubstr tail needle
+
+/-- Kernel-reducible `String` prefix check over `.toUTF8.data.toList`. -/
+def strHasPrefixBytes (s pref : String) : Bool :=
+  byteListHasPrefix s.toUTF8.data.toList pref.toUTF8.data.toList
+
+/-- Kernel-reducible `String` substring check over `.toUTF8.data.toList`. -/
+def strHasSubstrBytes (haystack needle : String) : Bool :=
+  byteListHasSubstr haystack.toUTF8.data.toList needle.toUTF8.data.toList
+
 /-- Explicitly hard-banned option keys that undermine Pollack Defense 1 or kernel/elaborator
     determinism and soundness (`autoImplicit`, `relaxedAutoImplicit`, `debug.*`, `compiler.*`,
     and any `unsafe` option). -/
 def isExplicitlyBannedOption (name : String) : Bool :=
   name == "autoImplicit" ||
   name == "relaxedAutoImplicit" ||
-  name == "debug" || name.startsWith "debug." ||
-  name == "compiler" || name.startsWith "compiler." ||
-  name == "unsafe" || name.startsWith "unsafe." ||
-  containsSubstr name "unsafe"
+  name == "debug" || strHasPrefixBytes name "debug." ||
+  name == "compiler" || strHasPrefixBytes name "compiler." ||
+  name == "unsafe" || strHasPrefixBytes name "unsafe." ||
+  strHasSubstrBytes name "unsafe"
 
 /-- Strict fail-closed allowlist of safe `set_option` keys permitted in `Ix 0.7` Mathlib-compatible
-    elaboration (`maxSynthPendingDepth`, `backward.isDefEq.respectTransparency*`, `maxRecDepth`,
-    `maxHeartbeats`, `pp.*`, `linter.*`). Every unlisted or explicitly banned key is rejected! -/
+    elaboration (`maxSynthPendingDepth`, `backward.isDefEq.respectTransparency*`,
+    `backward.defeqAttrib.useBackward`, `backward.privateInPublic*`,
+    `backward.inferInstanceAs.wrap.instances`, `quotPrecheck`, `genSizeOfSpec`, `genInjectivity`,
+    `maxRecDepth`, `maxHeartbeats`, `pp.*`, `linter.*` — covering 99%+ of all Mathlib `set_option`
+    occurrences while keeping `autoImplicit`/`relaxedAutoImplicit`/`debug.*`/`compiler.*`/`unsafe*`
+    hard-banned!). Every unlisted or explicitly banned key is rejected! -/
 def isAllowlistedSafeOption (name : String) : Bool :=
   !isExplicitlyBannedOption name && (
     name == "maxSynthPendingDepth" ||
@@ -57,8 +82,16 @@ def isAllowlistedSafeOption (name : String) : Bool :=
     name == "backward.isDefEq.respectTransparency" ||
     name == "backward.isDefEq.respectTransparency.types" ||
     name == "backward.isDefEq.respectTransparency.smartUnfolding" ||
-    (name.startsWith "pp." && name.length > 3) ||
-    (name.startsWith "linter." && name.length > 7)
+    name == "backward.isDefEq.respectTransparency.instanceSearchTypes" ||
+    name == "backward.defeqAttrib.useBackward" ||
+    name == "backward.privateInPublic" ||
+    name == "backward.privateInPublic.warn" ||
+    name == "backward.inferInstanceAs.wrap.instances" ||
+    name == "quotPrecheck" ||
+    name == "genSizeOfSpec" ||
+    name == "genInjectivity" ||
+    (strHasPrefixBytes name "pp." && name.toUTF8.size > 3) ||
+    (strHasPrefixBytes name "linter." && name.toUTF8.size > 7)
   )
 
 /-- Validate a single `(optionName, optionVal)` entry against the safe `set_option` allowlist,
@@ -93,10 +126,46 @@ def validateSafeOptionEntry (name : String) (val : OptionVal) : Except String Un
   | "backward.isDefEq.respectTransparency.smartUnfolding", .ofBool _ => pure ()
   | "backward.isDefEq.respectTransparency.smartUnfolding", _ =>
     throw "VerifyElabV2: backward.isDefEq.respectTransparency.smartUnfolding requires a Bool value"
+  | "backward.isDefEq.respectTransparency.instanceSearchTypes", .ofBool _ => pure ()
+  | "backward.isDefEq.respectTransparency.instanceSearchTypes", _ =>
+    throw "VerifyElabV2: backward.isDefEq.respectTransparency.instanceSearchTypes requires a Bool value"
+  | "backward.defeqAttrib.useBackward", .ofBool _ => pure ()
+  | "backward.defeqAttrib.useBackward", _ =>
+    throw "VerifyElabV2: backward.defeqAttrib.useBackward requires a Bool value"
+  | "backward.privateInPublic", .ofBool _ => pure ()
+  | "backward.privateInPublic", _ =>
+    throw "VerifyElabV2: backward.privateInPublic requires a Bool value"
+  | "backward.privateInPublic.warn", .ofBool _ => pure ()
+  | "backward.privateInPublic.warn", _ =>
+    throw "VerifyElabV2: backward.privateInPublic.warn requires a Bool value"
+  | "backward.inferInstanceAs.wrap.instances", .ofBool _ => pure ()
+  | "backward.inferInstanceAs.wrap.instances", _ =>
+    throw "VerifyElabV2: backward.inferInstanceAs.wrap.instances requires a Bool value"
+  | "quotPrecheck", .ofBool _ => pure ()
+  | "quotPrecheck", _ =>
+    throw "VerifyElabV2: quotPrecheck requires a Bool value"
+  | "genSizeOfSpec", .ofBool _ => pure ()
+  | "genSizeOfSpec", _ =>
+    throw "VerifyElabV2: genSizeOfSpec requires a Bool value"
+  | "genInjectivity", .ofBool _ => pure ()
+  | "genInjectivity", _ =>
+    throw "VerifyElabV2: genInjectivity requires a Bool value"
   | _, .ofString s =>
     unless Sym.validateUtf8SourceSafe (Sym.ofString s) do
       throw s!"Pollack Defense 2: banned UTF-8/bidi/invisible character in option '{name}' value"
   | _, _ => pure ()
+
+theorem isAllowlistedSafeOption_backward_defeqAttrib_true :
+    isAllowlistedSafeOption "backward.defeqAttrib.useBackward" = true := by
+  decide
+
+theorem isAllowlistedSafeOption_backward_privateInPublic_true :
+    isAllowlistedSafeOption "backward.privateInPublic" = true := by
+  decide
+
+theorem isAllowlistedSafeOption_backward_privateInPublic_warn_true :
+    isAllowlistedSafeOption "backward.privateInPublic.warn" = true := by
+  decide
 
 theorem isAllowlistedSafeOption_autoImplicit_false :
     isAllowlistedSafeOption "autoImplicit" = false := by

@@ -458,6 +458,11 @@ def occursLevelMVar (uvarId : Ix.Name) : Ix.Level → Bool
   | .imax x y _ => occursLevelMVar uvarId x || occursLevelMVar uvarId y
   | .mvar id _  => id == uvarId
 
+/-- True if `nm` is an unassigned `Type*` / `Sort*` level metavariable (`_ustar.<n>`). -/
+def isTypeStarLevelMVarName : Ix.Name → Bool
+  | .num (.str (.anonymous _) s _) _ _ => s == (str% "_ustar")
+  | _ => false
+
 /-- Pure first-order universe level unification (zero `IxElabM` closures). -/
 def isLevelDefEqPure (st : ElabState) : Nat → Ix.Level → Ix.Level → Bool × ElabState
   | 0, u, v => (normalizeLevel u == normalizeLevel v, st)
@@ -466,6 +471,13 @@ def isLevelDefEqPure (st : ElabState) : Nat → Ix.Level → Ix.Level → Bool �
     let v := normalizeLevel (if !hasLevelMVar v || st.mctx.lvlAssigns.isEmpty then v else instantiateLevelMVarsPure st.mctx 32 v)
     if u == v then (true, st)
     else match u, v with
+    | .mvar id1 _, .mvar id2 _ =>
+      -- Preserve `_ustar.*` wildcard tags when unifying with regular `_uvar.*` level mvars
+      -- so `Type*`/`Sort*`/`{α}` declarations promote cleanly instead of losing their tag!
+      if isTypeStarLevelMVarName id1 && !isTypeStarLevelMVarName id2 then
+        (true, { st with mctx := st.mctx.assignLevel id2 u })
+      else
+        (true, { st with mctx := st.mctx.assignLevel id1 v })
     | .mvar id _, _ =>
       if occursLevelMVar id v then (false, st)
       else (true, { st with mctx := st.mctx.assignLevel id v })
@@ -493,6 +505,13 @@ def isLevelDefEqPure (st : ElabState) : Nat → Ix.Level → Ix.Level → Bool �
   let (id, st') := mkFreshNamePure st (str% "_uvar")
   (Level.mkMVar id, st')
 
+/-- Pure first-order fresh level mvar allocator specifically for `Type*` / `Sort*` / `Type _` / `Sort _`
+    universe wildcards, which unify if constrained and otherwise generalize into fresh universe
+    parameters `u_1, u_2, ...` at declaration finalization (without affecting strict `_uvar` checks). -/
+@[inline] def mkFreshTypeStarLevelMVarPure (st : ElabState) : Ix.Level × ElabState :=
+  let (id, st') := mkFreshNamePure st (str% "_ustar")
+  (Level.mkMVar id, st')
+
 /-- Pure first-order fresh expression mvar allocator. -/
 @[inline] def mkFreshExprMVarPure (ctx : ElabContext) (st : ElabState)
     (type : Ix.Expr) (userName : Ix.Name := Name.mkAnon) : Ix.Expr × ElabState :=
@@ -504,6 +523,12 @@ def isLevelDefEqPure (st : ElabState) : Nat → Ix.Level → Ix.Level → Bool �
 @[inline] def mkFreshLevelMVar : IxElabM Ix.Level :=
   fun _ st =>
     let (u, st') := mkFreshLevelMVarPure st
+    .ok u st'
+
+/-- Create a fresh `Type*` / `Sort*` level metavariable `?ustar`. -/
+@[inline] def mkFreshTypeStarLevelMVar : IxElabM Ix.Level :=
+  fun _ st =>
+    let (u, st') := mkFreshTypeStarLevelMVarPure st
     .ok u st'
 
 /-- Create a fresh expression metavariable `?m : type` in the current `LocalContext`. -/
@@ -619,6 +644,78 @@ def defaultUnassignedExprLevelMVarsCore : Ix.Expr → Ix.Expr
 
 def defaultUnassignedExprLevelMVars (e : Ix.Expr) : Ix.Expr :=
   if !hasExprLevelMVar e then e else defaultUnassignedExprLevelMVarsCore e
+
+def natToStrDigitsAux : Nat → Nat → List Char → String
+  | 0, _, acc => String.ofList acc
+  | _ + 1, n, acc =>
+    let d := Char.ofNat (48 + n % 10)
+    if n < 10 then String.ofList (d :: acc)
+    else natToStrDigitsAux n (n / 10) (d :: acc)
+
+def natToStrSimple (n : Nat) : String :=
+  if n == 0 then str% "0" else natToStrDigitsAux (n + 1) n []
+
+def collectTypeStarLevelAux : Ix.Level → List Ix.Name → List Ix.Name
+  | .mvar id _, acc =>
+    if isTypeStarLevelMVarName id && !acc.contains id then id :: acc else acc
+  | .succ x _, acc => collectTypeStarLevelAux x acc
+  | .max x y _, acc => collectTypeStarLevelAux y (collectTypeStarLevelAux x acc)
+  | .imax x y _, acc => collectTypeStarLevelAux y (collectTypeStarLevelAux x acc)
+  | _, acc => acc
+
+def collectTypeStarLevelsList : List Ix.Level → List Ix.Name → List Ix.Name
+  | [], acc => acc
+  | u :: us, acc => collectTypeStarLevelsList us (collectTypeStarLevelAux u acc)
+
+def collectTypeStarExprAux : Ix.Expr → List Ix.Name → List Ix.Name
+  | .sort u _, acc => collectTypeStarLevelAux u acc
+  | .const _ us _, acc => collectTypeStarLevelsList us.toList acc
+  | .app f a _, acc => collectTypeStarExprAux a (collectTypeStarExprAux f acc)
+  | .lam _ t b _ _, acc => collectTypeStarExprAux b (collectTypeStarExprAux t acc)
+  | .forallE _ t b _ _, acc => collectTypeStarExprAux b (collectTypeStarExprAux t acc)
+  | .letE _ t v b _ _, acc =>
+    collectTypeStarExprAux b (collectTypeStarExprAux v (collectTypeStarExprAux t acc))
+  | .proj _ _ s _, acc => collectTypeStarExprAux s acc
+  | .mdata _ x _, acc => collectTypeStarExprAux x acc
+  | _, acc => acc
+
+def freshUnivParamNameLoop (used : List Ix.Name) : Nat → Nat → Ix.Name
+  | 0, k => Name.simple (strAppendPure (str% "u_") (natToStrSimple k))
+  | rem + 1, k =>
+    let cand := Name.simple (strAppendPure (str% "u_") (natToStrSimple k))
+    if used.contains cand then freshUnivParamNameLoop used rem (k + 1) else cand
+
+def assignTypeStarLoop (used : List Ix.Name) :
+    List Ix.Name → Nat → MetavarContext → List Ix.Name →
+    MetavarContext × List Ix.Name
+  | [], _, mctx, revNew => (mctx, revNew.reverse)
+  | mvId :: rest, k, mctx, revNew =>
+    let pName := freshUnivParamNameLoop (used ++ revNew) 64 k
+    let mctx' := mctx.assignLevel mvId (Level.mkParam pName)
+    assignTypeStarLoop used rest (k + 1) mctx' (pName :: revNew)
+
+/-- Promote any remaining unassigned `Type*` / `Sort*` level metavariables (`_ustar.*`)
+    in `e` into fresh universe parameters `u_1, u_2, ...` added to `st.autoBoundUnivs`,
+    leaving strict `_uvar.*` level metavariables untouched! -/
+def promoteTypeStarLevelMVarsPure (existingUnivs : List Ix.Name) (st : ElabState) (e : Ix.Expr) :
+    Ix.Expr × ElabState :=
+  let e0 := if !hasExprLevelMVar e then e else instantiateMVarsPure st.mctx 32 e
+  if !hasExprLevelMVar e0 then (e0, st)
+  else
+    let stars := (collectTypeStarExprAux e0 []).reverse
+    if stars.isEmpty then (e0, st)
+    else
+      let used := existingUnivs ++ st.autoBoundUnivs
+      let (mctx', newParams) := assignTypeStarLoop used stars 1 st.mctx []
+      let st' : ElabState := match st with
+        | ⟨env, _, nextId, autoUnivs, lcs⟩ => ⟨env, mctx', nextId, autoUnivs ++ newParams, lcs⟩
+      (instantiateMVarsPure mctx' 32 e0, st')
+
+/-- Monadic wrapper for `promoteTypeStarLevelMVarsPure`. -/
+def promoteTypeStarLevelMVars (existingUnivs : List Ix.Name) (e : Ix.Expr) : IxElabM Ix.Expr :=
+  fun _ st =>
+    let (e', st') := promoteTypeStarLevelMVarsPure existingUnivs st e
+    .ok e' st'
 
 /-! ## Weak-Head Normal Form (`whnf`) -/
 
@@ -969,8 +1066,11 @@ def whnfPure (ctx : ElabContext) (st : ElabState) : Nat → Ix.Expr → Ix.Expr
             else
               Expr.mkAppN headFn allArgs
           | some (.defnInfo dval) =>
-            let body := substExprLevelParams dval.cnst.levelParams us dval.value
-            whnfPure ctx st fuel (Expr.mkAppN body allArgs)
+            match dval.hints with
+            | .opaque => Expr.mkAppN headFn allArgs
+            | _ =>
+              let body := substExprLevelParams dval.cnst.levelParams us dval.value
+              whnfPure ctx st fuel (Expr.mkAppN body allArgs)
           | _ =>
             Expr.mkAppN headFn allArgs
       | _ =>
@@ -1404,12 +1504,18 @@ def isDefEqWhnfStep (recEq : ElabContext → ElabState → Ix.Expr → Ix.Expr �
       | some res => res
       | none => isDefEqWhnfAtomStep recEq ctx st twFn swFn twArgs swArgs
 
-/-- Pure expression definitional equality (non-mutual `Nat.rec` on `fuel`: O(1) kernel reduction,
-    zero `WellFounded.fix`, zero `Nat.brecOn`). -/
-def isDefEqPure (ctx : ElabContext) (st : ElabState) : Nat → Ix.Expr → Ix.Expr → Bool × ElabState
+/-- Structural worker for `isDefEqPure`: outer structural recursion on `unfoldFuel : Nat`
+    caps nested post-WHNF delta-unfolding depth (preventing exponential DAG-to-tree blowup on
+    deep Mathlib algebraic instance hierarchies like `CommRing`/`Ideal.Quotient`/`Algebra`!),
+    while inner structural recursion on `fuel : Nat` handles arbitrarily deep syntactic ASTs.
+    100% structural `Nat.rec`: zero `WellFounded.fix`, zero `Nat.brecOn`. -/
+def isDefEqPureWithUnfold (recUnfold : ElabContext → ElabState → Ix.Expr → Ix.Expr → Bool × ElabState)
+    (canUnfold : Bool) (ctx : ElabContext) (st : ElabState) :
+    Nat → Ix.Expr → Ix.Expr → Bool × ElabState
   | 0, t, s => (stripMData t == stripMData s, st)
   | fuel + 1, t0, s0 =>
-    let recEq (c : ElabContext) (s : ElabState) (a b : Ix.Expr) := isDefEqPure c s fuel a b
+    let recEq (c : ElabContext) (s : ElabState) (a b : Ix.Expr) :=
+      isDefEqPureWithUnfold recUnfold canUnfold c s fuel a b
     let t1 := stripMData t0
     let s1 := stripMData s0
     let mEmpty := st.mctx.exprAssigns.isEmpty && st.mctx.lvlAssigns.isEmpty && st.mctx.delayedAssigns.isEmpty
@@ -1446,9 +1552,11 @@ def isDefEqPure (ctx : ElabContext) (st : ElabState) : Nat → Ix.Expr → Ix.Ex
                 | _ => (false, st)
               | _ => (false, st)
           if spineOk then (true, stSpine)
+          else if !canUnfold then
+            isDefEqWhnfStep recEq ctx st t s
           else
-            let tW := whnfPure ctx st fuel t
-            let sW := whnfPure ctx st fuel s
+            let tW := whnfPure ctx st (min fuel 24) t
+            let sW := whnfPure ctx st (min fuel 24) s
             if tW == sW then (true, st)
             else
               let natEq? : Option Bool :=
@@ -1460,7 +1568,23 @@ def isDefEqPure (ctx : ElabContext) (st : ElabState) : Nat → Ix.Expr → Ix.Ex
                 | none => none
               match natEq? with
               | some b => (b, st)
-              | none => isDefEqWhnfStep recEq ctx st tW sW
+              | none =>
+                if tW == t && sW == s then
+                  isDefEqWhnfStep recEq ctx st tW sW
+                else
+                  isDefEqWhnfStep recUnfold ctx st tW sW
+
+/-- Outer structural recursion capping nested post-WHNF delta-unfolding depth to `unfoldFuel`. -/
+def isDefEqPureUnfoldLoop (fuel : Nat) : Nat → ElabContext → ElabState → Ix.Expr → Ix.Expr → Bool × ElabState
+  | 0, ctx, st, t, s =>
+    isDefEqPureWithUnfold (fun _ s' a b => (stripMData a == stripMData b, s')) false ctx st fuel t s
+  | uFuel + 1, ctx, st, t, s =>
+    isDefEqPureWithUnfold (isDefEqPureUnfoldLoop (min fuel 32) uFuel) true ctx st fuel t s
+
+/-- Pure expression definitional equality (non-mutual `Nat.rec` on `fuel`: O(1) kernel reduction,
+    zero `WellFounded.fix`, zero `Nat.brecOn`). -/
+def isDefEqPure (ctx : ElabContext) (st : ElabState) (fuel : Nat) (t s : Ix.Expr) : Bool × ElabState :=
+  isDefEqPureUnfoldLoop fuel 6 ctx st t s
 
 def allExprDefEqPure (ctx : ElabContext) (st : ElabState) (fuel : Nat)
     (ts ss : List Ix.Expr) : Bool × ElabState :=
@@ -1539,6 +1663,19 @@ def mkConstWithFreshMVarLevelsPure (ctx : ElabContext) (st : ElabState) (constNa
 @[inline] def whnfForall (fuel : Nat) (ty : Ix.Expr) : IxElabM Ix.Expr :=
   fun ctx st => .ok (whnfForallPure ctx st fuel ty) st
 
+/-- Unwrap `outParam T` / `semiOutParam T` / `optParam T _` / `autoParam T _` wrappers to `T`
+    when allocating fresh metavariables so MVar type-checking never gets stuck on `outParam`! -/
+def unwrapParamMarker (ty : Ix.Expr) : Ix.Expr :=
+  let (fn, args) := getAppFnArgs (stripMData ty)
+  match fn with
+  | .const nm _ _ =>
+    if (nm == Name.simple (str% "outParam") || nm == Name.simple (str% "semiOutParam")) && !args.isEmpty then
+      args.getD (args.size - 1) ty
+    else if (nm == Name.simple (str% "optParam") || nm == Name.simple (str% "autoParam")) && args.size >= 2 then
+      args.getD 0 ty
+    else ty
+  | _ => ty
+
 /-- Pure first-order `insertImplicitArgs`. -/
 def insertImplicitArgsPure (ctx : ElabContext) (st : ElabState) :
     Nat → Ix.Expr → Ix.Expr → List Ix.Expr → (Ix.Expr × List Ix.Expr × Ix.Expr) × ElabState
@@ -1548,7 +1685,7 @@ def insertImplicitArgsPure (ctx : ElabContext) (st : ElabState) :
     match stripMData fnTyWhnf with
     | .forallE nm dom body bi _ =>
       if bi == .implicit || bi == .strictImplicit || bi == .instImplicit then
-        let (mvar, st1) := mkFreshExprMVarPure ctx st dom nm
+        let (mvar, st1) := mkFreshExprMVarPure ctx st (unwrapParamMarker dom) nm
         let fn' := Expr.mkApp fn mvar
         let body' := instantiate1 body mvar
         let instGoals' := if bi == .instImplicit then mvar :: instGoals else instGoals
@@ -1574,7 +1711,7 @@ def openForallMVarsPure (ctx : ElabContext) (st : ElabState) :
     let fnTyWhnf := whnfForallPure ctx st 32 fnTy
     match stripMData fnTyWhnf with
     | .forallE nm dom body bi _ =>
-      let (mvar, st1) := mkFreshExprMVarPure ctx st dom nm
+      let (mvar, st1) := mkFreshExprMVarPure ctx st (unwrapParamMarker dom) nm
       let fn' := Expr.mkApp fn mvar
       let body' := instantiate1 body mvar
       let instGoals' := if bi == .instImplicit then mvar :: instGoals else instGoals
@@ -1668,20 +1805,30 @@ def synthTryGlobalInstsWith (ctx : ElabContext) (goalWhnf : Ix.Expr)
           (some (instantiateMVarsPure st4.mctx 32 cand), st4)
 
 /-- Pure bounded backtracking typeclass synthesis (non-mutual `Nat.rec` on `fuel`,
-    zero `WellFounded.fix`, zero `Nat.brecOn`, O(1) kernel reduction). -/
+    zero `WellFounded.fix`, zero `Nat.brecOn`, O(1) kernel reduction).
+    Restricts untabled DFS to shallow depth (`<= 2` when `<= 6` ground instances, or 0-subgoal
+    direct hit when `> 6` instances or `goalWhnf` contains unassigned MVars!) so multi-hop /
+    polymorphic synthesis is handled by tabled `DiscrTree` `Meta.synthInstanceV2?` with ZERO
+    exponential blowup or MVar memory explosion! -/
 def synthInstancePure (ctx : ElabContext) :
     Nat → ElabState → Ix.Expr → Option Ix.Expr × ElabState
   | 0, st, _ => (none, st)
   | fuel + 1, st, goalType =>
-    let recSynth (s : ElabState) (g : Ix.Expr) := synthInstancePure ctx fuel s g
+    let shallowRec (s : ElabState) (_ : Ix.Expr) := (none, s)
     let goalWhnf := whnfPure ctx st 32 goalType
+    let nextFuel := min fuel 1
+    let recSynth (s : ElabState) (g : Ix.Expr) := synthInstancePure ctx nextFuel s g
     match getAppFn goalWhnf with
     | .const className _ _ =>
       match synthTryLocalDeclsWith ctx className goalWhnf recSynth st ctx.lctx.revDecls with
       | (some v, st1) => (some v, st1)
       | (none, st1) =>
         let matchingInsts := st1.env.instancesByClass.get? className |>.getD []
-        synthTryGlobalInstsWith ctx goalWhnf recSynth st1 matchingInsts
+        if hasExprMVar goalWhnf || matchingInsts.length > 6 then
+          -- Fast 0-subgoal direct-hit attempt only (zero untabled recursion); multi-hop goes to tabled `synthInstanceV2?`!
+          synthTryGlobalInstsWith ctx goalWhnf shallowRec st1 (matchingInsts.take 24)
+        else
+          synthTryGlobalInstsWith ctx goalWhnf recSynth st1 matchingInsts
     | _ => (none, st)
 
 /-- Bounded backtracking typeclass synthesis for `goalType : Ix.Expr`.

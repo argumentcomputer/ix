@@ -16,6 +16,9 @@ module
 
 public import Ix.Frontend.AuxDecls
 public import Ix.Frontend.Elab.Tactic
+public import Ix.Frontend.Elab.V2.DotNotation
+public import Ix.Frontend.Elab.V2.Predef
+public import Ix.Frontend.Parser.NotationTable
 
 @[expose] public section
 
@@ -136,27 +139,347 @@ def decodeBinderNode (bStx : Stx) : ParsedBinderGroup :=
     let id := if Syntax.getAtomVal bStx == (str% "_") then Name.mkAnon else Syntax.getId bStx
     { names := #[id], typeStx? := none, binderInfo := .default, contract := default }
 
+/-- Collect all identifier names (and their root components for dotted `x.f`) referenced in `stx`. -/
+def collectStxIdentNames (fuel : Nat) (s : Stx) (acc : NameSet) : NameSet :=
+  match fuel with
+  | 0 => acc
+  | f + 1 =>
+    match s with
+    | .ident _ _ idF =>
+      let nm := FName.toIxName idF
+      let acc1 := acc.insert nm
+      match Name.components nm with
+      | root :: _ :: _ => acc1.insert (Name.simple root)
+      | _ => acc1
+    | .node _ _ args =>
+      let rec goArgs : List Stx → NameSet → NameSet
+        | [], a => a
+        | c :: cs, a => goArgs cs (collectStxIdentNames f c a)
+      goArgs args.toList acc
+    | _ => acc
+
+/-- Resolve bare `variable (P Q a b)` re-binder groups (which omit `: T` to update binder info
+    of an earlier `variable {P Q : Prop}`) **in-place** at their original declaration position
+    so dependent section variables like `{A : P → α}` and `[Decidable P]` stay in valid dependency order! -/
+def resolveBareVarGroupTypes (rawGroups : List ParsedBinderGroup) : List ParsedBinderGroup :=
+  -- Pass 1 (left-to-right): record binderInfo overrides from bare (typeStx? = none) re-binder groups
+  let rec collectOverrides : List ParsedBinderGroup → NameMap Lean.BinderInfo → NameMap Lean.BinderInfo
+    | [], m => m
+    | g :: rest, m =>
+      let m' :=
+        if g.typeStx?.isNone && g.binderInfo != .instImplicit then
+          g.names.foldl (fun acc nm => if Name.isAnonymous nm then acc else acc.insert nm g.binderInfo) m
+        else m
+      collectOverrides rest m'
+  let overrides := collectOverrides rawGroups NameMap.empty
+  -- Pass 2 (left-to-right): keep typed / instance groups in original order, updating binderInfo
+  -- in-place for overridden names, and drop bare re-binder groups (already applied in-place!).
+  let rec applyInPlace : List ParsedBinderGroup → List ParsedBinderGroup → List ParsedBinderGroup
+    | [], revAcc => revAcc.reverse
+    | g :: rest, revAcc =>
+      if g.binderInfo == .instImplicit then
+        applyInPlace rest (g :: revAcc)
+      else if g.typeStx?.isNone then
+        applyInPlace rest revAcc
+      else
+        -- Split if some names in `g.names` have overridden binderInfo differing from `g.binderInfo`
+        let hasOverride := g.names.any fun nm =>
+          match overrides.get? nm with
+          | some bi => bi != g.binderInfo
+          | none => false
+        if !hasOverride then
+          applyInPlace rest (g :: revAcc)
+        else
+          let splitRev := g.names.foldl (fun acc nm =>
+            let bi := (overrides.get? nm).getD g.binderInfo
+            { g with names := #[nm], binderInfo := bi } :: acc) revAcc
+          applyInPlace rest splitRev
+  applyInPlace rawGroups []
+
+/-- Filter `decl.scope.varBinders` down to ONLY section variables actually used & unshadowed by
+    the declaration (matching Lean 4 section `variable` inclusion semantics!):
+    1. Resolves bare `variable (a b)` binder-info overrides against earlier typed `variable`s.
+    2. Excludes any section variable shadowed by the declaration's own `paramGroups`.
+    3. Keeps only section variables referenced in `paramGroups` binder types or `bodyStxs`,
+       plus transitive dependencies of kept variable types and `[instImplicit]` binders whose
+       section-variable dependencies are all used! -/
+def filterUsedVarGroups (rawVarGroups : List ParsedBinderGroup)
+    (paramGroups : List ParsedBinderGroup) (bodyStxs : List Stx) : List ParsedBinderGroup :=
+  if rawVarGroups.isEmpty then []
+  else
+    let varGroups := resolveBareVarGroupTypes rawVarGroups
+    let allVarNames : NameSet := varGroups.foldl (fun s g =>
+      g.names.foldl (fun s2 nm => if Name.isAnonymous nm then s2 else s2.insert nm) s) NameSet.empty
+    -- Collect identifiers used by `paramGroups` (respecting left-to-right shadowing) & `bodyStxs`
+    let rec scanParams : List ParsedBinderGroup → NameSet → NameSet → NameSet × NameSet
+      | [], bound, used => (bound, used)
+      | pg :: rest, bound, used =>
+        let used1 := match pg.typeStx? with
+          | some ty =>
+            let ids := collectStxIdentNames 128 ty NameSet.empty
+            ids.foldl (fun u nm => if bound.contains nm then u else u.insert nm) used
+          | none => used
+        let bound1 := pg.names.foldl (fun b nm => if Name.isAnonymous nm then b else b.insert nm) bound
+        scanParams rest bound1 used1
+    let (shadowed, used0) := scanParams paramGroups NameSet.empty NameSet.empty
+    let usedInit := bodyStxs.foldl (fun u stx =>
+      let ids := collectStxIdentNames 256 stx NameSet.empty
+      ids.foldl (fun acc nm => if shadowed.contains nm then acc else acc.insert nm) u) used0
+    -- Multi-pass backward fixpoint to close over transitive variable types & `[instImplicit]` deps
+    let rec oneSweepRev : List ParsedBinderGroup → NameSet → Bool → NameSet × Bool
+      | [], used, changed => (used, changed)
+      | g :: rest, used, changed =>
+        let addTyDeps (u : NameSet) : NameSet × Bool :=
+          match g.typeStx? with
+          | none => (u, false)
+          | some ty =>
+            let ids := collectStxIdentNames 128 ty NameSet.empty
+            ids.foldl (fun (acc, ch) nm =>
+              if shadowed.contains nm || acc.contains nm then (acc, ch)
+              else (acc.insert nm, true)) (u, false)
+        if g.binderInfo == .instImplicit then
+          let nameHit := g.names.any fun nm => !Name.isAnonymous nm && !shadowed.contains nm && used.contains nm
+          let depsMatch := match g.typeStx? with
+            | none => false
+            | some ty =>
+              let ids := collectStxIdentNames 128 ty NameSet.empty
+              let depVars := ids.toList.filter fun nm => allVarNames.contains nm
+              !depVars.isEmpty && depVars.all (fun nm => !shadowed.contains nm && used.contains nm)
+          if nameHit || depsMatch then
+            let (u1, ch1) := addTyDeps used
+            oneSweepRev rest u1 (changed || ch1)
+          else
+            oneSweepRev rest used changed
+        else
+          let anyKept := g.names.any fun nm => !Name.isAnonymous nm && !shadowed.contains nm && used.contains nm
+          if anyKept then
+            let (u1, ch1) := addTyDeps used
+            oneSweepRev rest u1 (changed || ch1)
+          else
+            oneSweepRev rest used changed
+    let rec fixpoint : Nat → NameSet → NameSet
+      | 0, used => used
+      | k + 1, used =>
+        let (used', ch) := oneSweepRev varGroups.reverse used false
+        if ch then fixpoint k used' else used'
+    let usedFinal := fixpoint 8 usedInit
+    -- Emit kept groups in original left-to-right order
+    let rec emitKept : List ParsedBinderGroup → List ParsedBinderGroup → List ParsedBinderGroup
+      | [], revAcc => revAcc.reverse
+      | g :: rest, revAcc =>
+        if g.binderInfo == .instImplicit then
+          let nameHit := g.names.any fun nm => !Name.isAnonymous nm && !shadowed.contains nm && usedFinal.contains nm
+          let depsMatch := match g.typeStx? with
+            | none => false
+            | some ty =>
+              let ids := collectStxIdentNames 128 ty NameSet.empty
+              let depVars := ids.toList.filter fun nm => allVarNames.contains nm
+              !depVars.isEmpty && depVars.all (fun nm => !shadowed.contains nm && usedFinal.contains nm)
+          if nameHit || depsMatch then emitKept rest (g :: revAcc)
+          else emitKept rest revAcc
+        else
+          let keptNames := g.names.filter fun nm => !Name.isAnonymous nm && !shadowed.contains nm && usedFinal.contains nm
+          if keptNames.isEmpty then emitKept rest revAcc
+          else emitKept rest ({ g with names := keptNames } :: revAcc)
+    emitKept varGroups []
+
 /-! ## Structure Projection & Dot-Notation Resolution -/
 
-/-- Solve a list of pending typeclass instance metavariables in order (zero `ForIn` overhead). -/
-def solveInstGoals (fuel : Nat) : List Ix.Expr → IxElabM Unit
-  | [] => pure ()
-  | g :: rest => do
-    let gTy ← inferType fuel g
-    if let some instVal ← synthInstance? 8 gTy then
-      let _ ← isDefEq fuel g instVal
-    solveInstGoals fuel rest
+/-- Lightweight `V2.PostponeState` (O(1), empty `InstanceDiscrTree`) for operations that
+    only need `MetaV2State` (such as `DotNotation` and `LeadingDot` resolution). -/
+def toPostponeStateLight (st : ElabState) : Ix.Frontend.Elab.V2.PostponeState :=
+  { metaState := Ix.Frontend.Elab.Meta.MetaV2State.ofElabState st }
+
+/-- Collect class names referenced in `[instImplicit]` binder domains of an instance type. -/
+def collectInstBinderClasses : Nat → Ix.Expr → List Ix.Name → List Ix.Name
+  | 0, _, acc => acc
+  | f + 1, ty, acc =>
+    match stripMData ty with
+    | .forallE _ dom b bi _ =>
+      let acc1 :=
+        if bi == .instImplicit then
+          match getAppFn (stripMData dom) with
+          | .const clsNm _ _ => clsNm :: acc
+          | _ => acc
+        else acc
+      collectInstBinderClasses f b acc1
+    | _ => acc
+
+def toPostponeStateForClassesCap (st : ElabState) (seedClasses : List Ix.Name)
+    (maxClasses : Nat) (maxInsts : Nat) :
+    Ix.Frontend.Elab.V2.PostponeState :=
+  let rec bfs : Nat → Nat → List Ix.Name → NameSet →
+      Ix.Frontend.Elab.Meta.ClassRegistry → Ix.Frontend.Elab.Meta.InstanceDiscrTree →
+      Ix.Frontend.Elab.Meta.ClassRegistry × Ix.Frontend.Elab.Meta.InstanceDiscrTree
+    | 0, _, _, _, reg, idt => (reg, idt)
+    | _, _, [], _, reg, idt => (reg, idt)
+    | fuel + 1, instRem, cls :: work, seen, reg, idt =>
+      if seen.contains cls || instRem == 0 then
+        bfs fuel instRem work seen reg idt
+      else
+        let seen1 := seen.insert cls
+        let (reg1, outs) :=
+          match st.env.find? cls with
+          | some ci =>
+            let cnst := Expr.ConstantInfo.getCnstPure ci
+            let info := Ix.Frontend.Elab.Meta.ClassRegistry.detectFromType cls cnst.type
+            (reg.register info, info.outParams)
+          | none => (reg, #[])
+        let entries := (st.env.instancesByClass.get? cls).getD []
+        let rec addEntries : List InstanceEntry → Nat → Ix.Frontend.Elab.Meta.InstanceDiscrTree →
+            List Ix.Name → Nat × Ix.Frontend.Elab.Meta.InstanceDiscrTree × List Ix.Name
+          | [], rem, t, w => (rem, t, w)
+          | _, 0, t, w => (0, t, w)
+          | ie :: rest, rem + 1, t, w =>
+            match st.env.find? ie.instName with
+            | some ci =>
+              let cnst := Expr.ConstantInfo.getCnstPure ci
+              let t1 := t.insertInstance ie.instName ie.className cnst.type ie.prio none false false outs
+              let w1 := collectInstBinderClasses 16 cnst.type w
+              addEntries rest rem t1 w1
+            | none => addEntries rest (rem + 1) t w
+        let (instRem1, idt1, work1) := addEntries entries.reverse instRem idt work
+        bfs fuel instRem1 work1 seen1 reg1 idt1
+  let (reg, idt) := bfs maxClasses maxInsts seedClasses NameSet.empty
+    Ix.Frontend.Elab.Meta.ClassRegistry.empty Ix.Frontend.Elab.Meta.InstanceDiscrTree.empty
+  { metaState := Ix.Frontend.Elab.Meta.MetaV2State.ofElabState st
+    idt, reg }
+
+/-- Build a scoped `V2.PostponeState` indexing ONLY the classes reachable from `seedClasses`
+    so V2 synthesis stays fast even when hundreds of Mathlib instances are loaded! -/
+def toPostponeStateForClasses (st : ElabState) (seedClasses : List Ix.Name) :
+    Ix.Frontend.Elab.V2.PostponeState :=
+  toPostponeStateForClassesCap st seedClasses 24 256
+
+/-- Build a `V2.PostponeState` synchronized with the current `IxElabM` `ElabState`. -/
+def toPostponeStateV2 (st : ElabState) : Ix.Frontend.Elab.V2.PostponeState :=
+  Ix.Frontend.Elab.V2.PostponeState.ofElabState st
+
+/-- Standard coercion class names for scoped `V2.Coe` lookups. -/
+def coeClassSeeds : List Ix.Name :=
+  [Name.simple (str% "Coe"), Name.simple (str% "CoeT"), Name.simple (str% "CoeTC"),
+   Name.simple (str% "CoeHTCT"), Name.simple (str% "CoeOut"), Name.simple (str% "CoeHead"),
+   Name.simple (str% "CoeTail"), Name.simple (str% "CoeDep"), Name.simple (str% "CoeFun"),
+   Name.simple (str% "CoeSort")]
+
+/-- Tabled typeclass synthesis backed by `Ix.Frontend.Elab.Meta.TabledSynth` (`DiscrTree` +
+    `ClassRegistry` + `TransparencyMode` + diamond tabling), with fast path via `synthInstance?`. -/
+def synthInstanceWithV2 (fuel : Nat) (goalType : Ix.Expr) : IxElabM (Option Ix.Expr) := do
+  -- Fast path: direct local/bucket synthesis for simple monomorphic goals
+  if let some direct ← synthInstance? fuel goalType then
+    return some direct
+  -- Full V2 tabled synthesis (`DiscrTree` + `outParam` + `TransparencyMode` + diamond tabling!)
+  let ctx ← read
+  let st ← get
+  let goalInst := instantiateMVarsPure st.mctx 32 goalType
+  let ps := match getAppFn (stripMData goalInst) with
+    | .const clsName _ _ => toPostponeStateForClasses st [clsName]
+    | _ => if st.env.instances.length <= 256 then toPostponeStateV2 st else toPostponeStateLight st
+  let (res?, ms1, _, _) :=
+    Ix.Frontend.Elab.Meta.synthInstanceV2? ctx ps.cfg ps.idt ps.reg ps.filter ps.xcache ps.metaState goalInst none false 128
+  match res? with
+  | some instVal =>
+    set ms1.elabState
+    return some instVal
+  | none =>
+    return none
+
+/-- Solve a list of pending typeclass instance metavariables in order using `synthInstanceWithV2`,
+    running a `Postpone` fixpoint pass on any goals initially blocked on unassigned MVars! -/
+def solveInstGoals (fuel : Nat) (goals : List Ix.Expr) : IxElabM Unit := do
+  let rec passDirect : List Ix.Expr → List Ix.Expr → IxElabM (List Ix.Expr)
+    | [], revRem => pure revRem.reverse
+    | g :: rest, revRem => do
+      let gTy ← inferType fuel g
+      match ← synthInstanceWithV2 8 gTy with
+      | some instVal =>
+        let _ ← isDefEq fuel g instVal
+        passDirect rest revRem
+      | none =>
+        passDirect rest (g :: revRem)
+  let rem ← passDirect goals []
+  if !rem.isEmpty then
+    -- Postponement fixpoint via `Ix.Frontend.Elab.V2.Postpone` (`synthesizeSyntheticMVarsUsingDefault`)!
+    let ctx ← read
+    let st ← get
+    let mut clsSeeds : List Ix.Name := []
+    let mut hasUnknownHead := false
+    for g in rem do
+      match stripMData g with
+      | .mvar mvId _ =>
+        match st.mctx.findDecl? mvId with
+        | some d =>
+          let dTy := instantiateMVarsPure st.mctx 16 d.type
+          match getAppFn (stripMData dTy) with
+          | .const clsNm _ _ => clsSeeds := clsNm :: clsSeeds
+          | _ => hasUnknownHead := true
+        | none => pure ()
+      | _ => pure ()
+    let mut ps :=
+      if !hasUnknownHead && !clsSeeds.isEmpty then toPostponeStateForClasses st clsSeeds
+      else if st.env.instances.length <= 256 then toPostponeStateV2 st
+      else toPostponeStateForClasses st clsSeeds
+    for g in rem do
+      match stripMData g with
+      | .mvar mvId _ =>
+        if !ps.isAssigned mvId then
+          ps := ps.enqueueSynthetic mvId .typeClass ctx.lctx 1000
+      | _ => pure ()
+    if !ps.queue.isEmpty then
+      let res := Ix.Frontend.Elab.V2.synthesizeSyntheticMVarsUsingDefault ctx ps
+        (Ix.Frontend.Elab.V2.mkV2SyntheticHandlers {}) 6
+      set res.state.metaState.elabState
 
 /-- Solve all pending coercion instance goals, returning `false` if any fails to synthesize. -/
 def solveAllInstGoals (fuel : Nat) : List Ix.Expr → IxElabM Bool
   | [] => pure true
   | g :: rest => do
     let gTy ← inferType fuel g
-    match ← synthInstance? 8 gTy with
+    match ← synthInstanceWithV2 8 gTy with
     | some instVal =>
       let _ ← isDefEq fuel g instVal
       solveAllInstGoals fuel rest
     | none => pure false
+
+/-- True if `ty` starts with at least one implicit/instance binder and has NO explicit (`.default`)
+    binders remaining before its return type (e.g. `CompleteSpace F : [UniformSpace F] → Prop`,
+    `NormedSpace ℂ E : [NormedField ℂ] → [SeminormedAddCommGroup E] → Type _`, `LawfulFunctor Set`). -/
+def hasOnlyTrailingImplicitBinders (fuel : Nat) (ty : Ix.Expr) : IxElabM Bool := do
+  let rec go : Nat → Bool → Ix.Expr → IxElabM Bool
+    | 0, seenImp, _ => pure seenImp
+    | k + 1, seenImp, cur => do
+      let curW ← whnfForall fuel cur
+      match stripMData curW with
+      | .forallE _ _ b bi _ =>
+        if bi == .default then pure false
+        else go k true b
+      | _ => pure seenImp
+  go 16 false ty
+
+/-- Ensure `ty` is a valid type (`Sort ?u`), inserting any trailing implicit/instance arguments
+    (e.g. `[UniformSpace F]` on `CompleteSpace F`) or `CoeSort` coercion via `Elab.V2.Coe`! -/
+def ensureSortWithCoe (fuel : Nat) (ty : Ix.Expr) : IxElabM (Ix.Expr × Ix.Level) := do
+  match ← observing? (ensureSort fuel ty) with
+  | some u => return (ty, u)
+  | none =>
+    let tyOfTy ← inferType fuel ty
+    if ← hasOnlyTrailingImplicitBinders fuel tyOfTy then
+      let (tyImp, instGoals, _) ← insertImplicitArgs 16 ty tyOfTy []
+      solveInstGoals fuel instGoals.reverse
+      let tyInst ← instantiateMVars 16 tyImp
+      if let some u ← observing? (ensureSort fuel tyInst) then
+        return (tyInst, u)
+    let ctx ← read
+    let st ← get
+    let ps := toPostponeStateForClasses st [Name.simple (str% "CoeSort")]
+    match Ix.Frontend.Elab.V2.coerceToSortV2 ctx ps ty tyOfTy with
+    | (some cRes, ps1) =>
+      set ps1.metaState.elabState
+      let u ← ensureSort fuel cRes.expr
+      return (cRes.expr, u)
+    | (none, _) =>
+      let u ← ensureSort fuel ty
+      return (ty, u)
 
 /-- Unify corresponding pairs of expressions via `isDefEq`. -/
 def unifyExprPairs (fuel : Nat) : List (Ix.Expr × Ix.Expr) → IxElabM Unit
@@ -235,7 +558,15 @@ def elabProjOnExpr (fuel : Nat) (baseExpr : Ix.Expr) (fieldStx : Stx) : IxElabM 
               solveInstGoals fuel instGoals.reverse
               return Expr.mkApp applied coercedBase
             | none =>
-              throwElabError (str% "unknown field or method on structure") (some fieldStx)
+              -- Fallback to `Elab.V2.DotNotation` (transitive parent fields, parent methods & smart param insertion!)
+              let ctxNow ← read
+              let ps := toPostponeStateLight st
+              match Ix.Frontend.Elab.V2.elabDotNotationV2 ctxNow ps baseExpr fieldId [] none false with
+              | (some dotRes, ps1) =>
+                set ps1.metaState.elabState
+                return dotRes.expr
+              | (none, _) =>
+                throwElabError (str% "unknown field or method on structure") (some fieldStx)
       | none =>
         -- Check if `<typeName>.<fieldId>` is a function/constructor
         let methodName :=
@@ -257,7 +588,25 @@ def elabProjOnExpr (fuel : Nat) (baseExpr : Ix.Expr) (fieldStx : Stx) : IxElabM 
           solveInstGoals fuel instGoals.reverse
           return Expr.mkApp applied baseExpr
         else
-          throwElabError (str% "unknown field on type") (some fieldStx)
+          -- Fallback to `Elab.V2.DotNotation` generalized method / parent projection
+          let ctxNow ← read
+          let ps := toPostponeStateLight st
+          match Ix.Frontend.Elab.V2.elabDotNotationV2 ctxNow ps baseExpr fieldId [] none false with
+          | (some dotRes, ps1) =>
+            set ps1.metaState.elabState
+            return dotRes.expr
+          | (none, _) =>
+            throwElabError (str% "unknown field on type") (some fieldStx)
+    | .forallE .. =>
+      -- Lean 4 function dot-notation: `f.Injective` → `Function.Injective f`, `f.Surjective`, etc.!
+      let fnMethod := Name.append (Name.simple (str% "Function")) fieldId
+      if st.env.contains fnMethod then
+        let (mConst, mTy) ← mkConstWithFreshMVarLevels fnMethod
+        let (applied, instGoals, _) ← insertImplicitArgs 16 mConst mTy []
+        solveInstGoals fuel instGoals.reverse
+        return Expr.mkApp applied baseExpr
+      else
+        throwElabError (str% "cannot project field from expression of unknown structure type") (some fieldStx)
     | _ =>
       throwElabError (str% "cannot project field from expression of unknown structure type") (some fieldStx)
 
@@ -272,6 +621,29 @@ def applyFieldProjChain (fuel : Nat) : List String → Ix.Expr → IxElabM Ix.Ex
 def splitRootAndFields (n : Ix.Name) : Option (Ix.Name × List String) :=
   match Name.components n with
   | root :: rest@(_ :: _) => some (Name.simple root, rest)
+  | _ => none
+
+/-- Canonical Mathlib Unicode blackboard-bold & lattice notation aliases used when an
+    identifier is not shadowed locally or bound directly in `env`. -/
+def mathlibUnicodeIdentAlias? (env : IxElabEnv) (rawId : Ix.Name) : Option Ix.Name :=
+  match rawId with
+  | .str (.anonymous _) s _ =>
+    let tryNames (cands : List Ix.Name) : Option Ix.Name :=
+      cands.find? fun nm => env.contains nm
+    if s == (str% "ℕ") then tryNames [Name.simple (str% "Nat")]
+    else if s == (str% "ℤ") then tryNames [Name.simple (str% "Int")]
+    else if s == (str% "ℚ") then tryNames [Name.simple (str% "Rat")]
+    else if s == (str% "ℝ") then tryNames [Name.simple (str% "Real")]
+    else if s == (str% "ℂ") then tryNames [Name.simple (str% "Complex")]
+    else if s == (str% "ℝ≥0") then tryNames [Name.simple (str% "NNReal")]
+    else if s == (str% "ℝ≥0∞") then tryNames [Name.simple (str% "ENNReal")]
+    else if s == (str% "⊤") then tryNames [Name.mkStr2 (str% "Top") (str% "top"), Name.simple (str% "True")]
+    else if s == (str% "⊥") then tryNames [Name.mkStr2 (str% "Bot") (str% "bot"), Name.simple (str% "False")]
+    else if s == (str% "∅") then tryNames [Name.mkStr2 (str% "EmptyCollection") (str% "emptyCollection")]
+    else if s == (str% "∞") then tryNames [Name.mkStr2 (str% "Top") (str% "top")]
+    else if s == (str% "𝓝") then tryNames [Name.simple (str% "nhds")]
+    else if s == (str% "π") then tryNames [Name.mkStr2 (str% "Real") (str% "pi")]
+    else none
   | _ => none
 
 /-- Resolve and elaborate an identifier (with optional explicit `.{u, v}` levels),
@@ -323,7 +695,7 @@ def elabIdentWithLevelsAndType (fuel : Nat) (idStx : Stx)
           | some addr =>
             (st.env.constOrder.find? fun nm =>
               Name.computeHash nm == addr || st.env.importMap.lookupName? nm == some addr).getD resolved
-          | none => resolved
+          | none => (mathlibUnicodeIdentAlias? st.env rawId).getD resolved
       if st.env.contains mappedResolved then
         match explicitLvls? with
         | some lvls =>
@@ -500,7 +872,32 @@ def ensureHasKnownType (fuel : Nat) (stx : Stx) (expr : Ix.Expr)
           solveInstGoals fuel instGoals.reverse
           return (← instantiateMVars 16 coerced)
         | none =>
-          throwElabError (str% "type mismatch") (some stx)
+          -- 2b. Lean 4 `Bool → Prop` (`b ↦ Eq b Bool.true`) canonical coercion!
+          let boolConst := Expr.mkConst (Name.simple (str% "Bool")) #[]
+          if actWhnf == boolConst && expWhnf == Expr.mkProp &&
+             st.env.contains (Name.simple (str% "Eq")) &&
+             st.env.contains (Name.mkStr2 (str% "Bool") (str% "true")) then
+            solveInstGoals fuel instGoals.reverse
+            let eqTrue := Expr.mkAppN (Expr.mkConst (Name.simple (str% "Eq")) #[Level.mkSucc Level.mkZero])
+              #[boolConst, expr', Expr.mkConst (Name.mkStr2 (str% "Bool") (str% "true")) #[]]
+            return (← instantiateMVars 16 eqTrue)
+          -- 3. Full Lean 4.37 coercion hierarchy (`CoeT`/`CoeHTCT`/`CoeTC`/`CoeOut`/`CoeHead`/`CoeTail`/`CoeFun`/`CoeSort` + BFS chains!)
+          --    Skip BFS coercion search when either type is still an unassigned MVar or has a `.forallE`/`.sort` mismatch without coercions.
+          let ctxNow ← read
+          let stNow ← get
+          let hasAnyCoeInst := coeClassSeeds.any fun c => !(stNow.env.instancesByClass.get? c |>.getD []).isEmpty
+          let actIsArrow := match stripMData actWhnf with | .forallE .. => true | _ => false
+          if !hasAnyCoeInst || hasExprMVar actWhnf || hasExprMVar expWhnf || actIsArrow then
+            throwElabError (str% "type mismatch") (some stx)
+          else
+            let ps := toPostponeStateForClassesCap stNow coeClassSeeds 8 48
+            match Ix.Frontend.Elab.V2.coerceTermV2 ctxNow ps expr' actNorm expNorm false with
+            | (some cRes, ps1) =>
+              set ps1.metaState.elabState
+              solveInstGoals fuel instGoals.reverse
+              return (← instantiateMVars 16 cRes.expr)
+            | (none, _) =>
+              throwElabError (str% "type mismatch") (some stx)
     solveInstGoals fuel instGoals.reverse
     instantiateMVars 16 expr'
 
@@ -516,12 +913,20 @@ def ensureHasType (fuel : Nat) (stx : Stx) (expr : Ix.Expr)
 
 /-! ## Core Bidirectional Term Elaborator (`elabTerm`) -/
 
-/-- Flatten nested `SyntaxKind.appTerm` nodes into `(headStx, #[arg₁, ..., argₙ])`. -/
+/-- Flatten nested `SyntaxKind.appTerm` nodes into `(headStx, #[arg₁, ..., argₙ])`,
+    unpacking multi-arg `nullKind` nodes produced by Mathlib bracket delimiters (`⁅x, y⁆`, `‖x‖`, `⟪x, y⟫`). -/
 def flattenAppSyntax : Nat → Stx → List Stx → Stx × Array Stx
   | 0, stx, acc => (stx, Array.mk acc)
   | fuel + 1, stx@(.node _ k args), acc =>
     if k == SyntaxKindF.appTerm && args.size == 2 then
-      flattenAppSyntax fuel (Syntax.listGetD args.toList 0 .missing) (Syntax.listGetD args.toList 1 .missing :: acc)
+      let fnS := Syntax.listGetD args.toList 0 .missing
+      let argS := Syntax.listGetD args.toList 1 .missing
+      let acc' :=
+        if Syntax.isOfKindF argS SyntaxKindF.nullKind then
+          (Syntax.getArgs argS).toList ++ acc
+        else
+          argS :: acc
+      flattenAppSyntax fuel fnS acc'
     else
       (stx, Array.mk acc)
   | _, stx, acc => (stx, Array.mk acc)
@@ -559,10 +964,13 @@ def elabFlatBinderItemsDirect (elabTermRec : Stx → Option Ix.Expr → IxElabM 
         | .error e => .error e
         | .ok ty st1 =>
           match ensureSortPure ctx st1 32 ty with
-          | .error e => .error e
           | .ok _ st2 => .ok ty st2
+          | .error e =>
+            match ensureSortWithCoe 32 ty ctx st1 with
+            | .ok (coercedTy, _) st2 => .ok coercedTy st2
+            | .error _ => .error e
       | none =>
-        let (u, st1) := mkFreshLevelMVarPure st
+        let (u, st1) := mkFreshTypeStarLevelMVarPure st
         let (mv, st2) := mkFreshExprMVarPure ctx st1 (Expr.mkSort u) item.name
         .ok mv st2
     match domRes with
@@ -961,16 +1369,36 @@ def elabTermLetRec (fuel : Nat) (elabRec : Stx → Option Ix.Expr → IxElabM Ix
     let letExpr := Expr.mkLetContract letName letTyInst letVal absBody nonDep binderContract .value
     ensureHasType fuel stx letExpr expectedType?
 
-/-- Helper: elaborate binary infix operators. -/
+/-- Helper: elaborate binary infix operators (including `<|` / `|>` pipeline desugaring via
+    `Elab.V2.DotNotation.desugarPipelineStx` and Mathlib Unicode operator lookup!). -/
 def elabTermBinOp (fuel : Nat) (elabRec : Stx → Option Ix.Expr → IxElabM Ix.Expr)
     (stx : Stx) (args : Stx) (expectedType? : Option Ix.Expr) : IxElabM Ix.Expr := do
   let lhsStx := args.getD 0 .missing
   let opAtom := args.getD 1 .missing
   let rhsStx := args.getD 2 .missing
   let symS := Syntax.getAtomSym opAtom
+  -- Bug #8: `<|` and `|>` pipeline operators desugared via `Elab.V2.DotNotation.desugarPipelineStx`!
+  if Sym.beq symS (s% "<|") || Sym.beq symS (s% "|>") then
+    let desugared := Ix.Frontend.Elab.V2.desugarPipelineStx 2 stx
+    return ← elabRec desugared expectedType?
   let sym := Sym.toString symS
+  -- Precedence recovery for `¬a ≠ b`, `¬a = b`, `¬a ≤ b`, `¬x ∈ s`, `¬s ⊆ t` (in Lean 4,
+  -- `¬` has prec 40 < relation prec 50 so `¬a op b` means `¬(a op b)` when `a` is non-Prop!).
+  let isRelOp : Bool :=
+    sym == (str% "=") || sym == (str% "≠") || sym == (str% "≤") || sym == (str% "<=") ||
+    sym == (str% "≥") || sym == (str% ">=") || sym == (str% "<") || sym == (str% ">") ||
+    sym == (str% "∈") || sym == (str% "∉") || sym == (str% "⊆") || sym == (str% "⊂") ||
+    sym == (str% "≈") || sym == (str% "∣") || sym == (str% "≍")
+  if isRelOp && Syntax.isOfKind lhsStx SyntaxKind.unaryOpTerm &&
+     Syntax.getAtomVal (Syntax.getArg lhsStx 0) == (str% "¬") then
+    let innerLhs := Syntax.getArg lhsStx 1
+    let reassocRel := Syntax.mkNode SyntaxKind.binOpTerm #[innerLhs, opAtom, rhsStx]
+    let reassocNot := Syntax.mkNode SyntaxKind.unaryOpTerm #[Syntax.getArg lhsStx 0, reassocRel]
+    if let some okRes ← observing? (elabRec reassocNot expectedType?) then
+      return okRes
   let targetName? := (findBuiltinOpTarget? sym).orElse fun _ =>
-    ((defaultOperators.find? (fun op => op.symbol == symS)).bind (·.targetFn)).map FName.toIxName
+    (((defaultOperators.find? (fun op => op.symbol == symS)).bind (·.targetFn)).orElse fun _ =>
+      ((lookupMathlibInfixOp? symS 0).bind (·.targetFn))).map FName.toIxName
   let st ← get
   match targetName? with
   | some targetName =>
@@ -1008,9 +1436,8 @@ def elabTermBinOp (fuel : Nat) (elabRec : Stx → Option Ix.Expr → IxElabM Ix.
       let lhs ← elabRec lhsStx (if sym == (str% "+") || sym == (str% "^") then expectedType? else none)
       let lhsTyRaw ← inferType fuel lhs
       let lhsTy ← instantiateMVars 16 lhsTyRaw
-      let rhs ← elabRec rhsStx (some lhsTy)
-      let lhsTyFinal ← instantiateMVars 16 lhsTy
-      if lhsTyFinal == natConst then
+      if lhsTy == natConst then
+        let rhs ← elabRec rhsStx (some natConst)
         if sym == (str% "+") then
           let instAdd := Expr.mkConst (Name.simple (str% "instAddNat")) #[]
           let instHAdd := Expr.mkAppN (Expr.mkConst (Name.simple (str% "instHAdd")) #[zLvl]) #[natConst, instAdd]
@@ -1220,7 +1647,7 @@ def elabTermIf (fuel : Nat) (elabRec : Stx → Option Ix.Expr → IxElabM Ix.Exp
       mkLambdaFVars #[hFv] eVal
     let branchSort ← ensureSort 32 branchTy
     let decTy := Expr.mkApp (Expr.mkConst (Name.simple (str% "Decidable")) #[]) condProp
-    let decInst ← match ← synthInstance? 8 decTy with
+    let decInst ← match ← synthInstanceWithV2 8 decTy with
       | some inst => pure inst
       | none      => mkFreshExprMVar decTy
     let diteConst := Expr.mkConst (Name.simple (str% "dite")) #[branchSort]
@@ -1397,13 +1824,60 @@ def elabTermMatch (fuel : Nat) (elabRec : Stx → Option Ix.Expr → IxElabM Ix.
   | _ =>
     throwElabError (str% "match discriminant must have an inductive type") (some discrStx)
 
-/-- Helper: elaborate function application `f a₁ ... aₙ`. -/
+/-- Helper: elaborate function application `f a₁ ... aₙ`, supporting leading-dot
+    constructors (`.cons h t`), generalized dot-notation method insertion (`x.f a₁ ...`),
+    and `CoeFun` coercion on functional structures (`FunLike`, `MonoidHom`, `Equiv`)! -/
 def elabTermApp (fuel : Nat) (elabRec : Stx → Option Ix.Expr → IxElabM Ix.Expr)
     (stx : Stx) (expectedType? : Option Ix.Expr) : IxElabM Ix.Expr := do
   let (fnStx, argStxs) := flattenAppSyntax 256 stx []
+  -- 1. Leading-dot constructor / method application: `.cons h t`, `.mk a b`, `.inl x`
+  if Syntax.isOfKind fnStx SyntaxKind.projTerm &&
+     Syntax.isOfKind (Syntax.getArg fnStx 0) SyntaxKind.holeTerm then
+    let fieldId := Syntax.getId (Syntax.getArg fnStx 2)
+    let ctxNow ← read
+    let stNow ← get
+    let ps0 := toPostponeStateV2 stNow
+    let resolvedHead? : Option Ix.Name := match expectedType? with
+      | some expTy =>
+        let (hInfo?, _, _) := Ix.Frontend.Elab.V2.extractExpectedTypeHead ctxNow ps0 expTy
+        match hInfo? with
+        | some (tyNm, _) =>
+          let cand := Name.append tyNm fieldId
+          if stNow.env.contains cand then some cand else none
+        | none => none
+      | none => none
+    if let some ctorNm := resolvedHead? then
+      let newApp := argStxs.foldl
+        (fun acc a => Syntax.mkNode SyntaxKind.appTerm #[acc, a])
+        (Syntax.mkSimpleIdent ctorNm)
+      return ← elabRec newApp expectedType?
   let isExplicitAt :=
     Syntax.isOfKind fnStx SyntaxKind.explicitTerm &&
     Syntax.getAtomVal (Syntax.getArg fnStx 0) == (str% "@")
+  -- 2. Generalized dot-notation application `base.method a₁ ... aₙ` where `base` may go into a non-first explicit parameter!
+  if !isExplicitAt && Syntax.isOfKind fnStx SyntaxKind.projTerm && !argStxs.isEmpty then
+    let baseStx := Syntax.getArg fnStx 0
+    let fieldStx := Syntax.getArg fnStx 2
+    if !Syntax.isOfKind baseStx SyntaxKind.holeTerm && !Syntax.isOfKind fieldStx SyntaxKind.numLit then
+      let dotAttempt? ← observing? do
+        let baseExpr ← elabRec baseStx none
+        let fieldId := Syntax.getId fieldStx
+        let mut extraPairs : List (Ix.Expr × Ix.Expr) := []
+        for aStx in argStxs do
+          let aE ← elabRec aStx none
+          let aT ← inferType fuel aE
+          extraPairs := extraPairs ++ [(aE, aT)]
+        let ctxNow ← read
+        let stNow ← get
+        let ps := toPostponeStateLight stNow
+        match Ix.Frontend.Elab.V2.elabDotNotationV2 ctxNow ps baseExpr fieldId extraPairs expectedType? false with
+        | (some dotRes, ps1) =>
+          set ps1.metaState.elabState
+          ensureHasKnownType fuel stx dotRes.expr dotRes.resultType expectedType?
+        | (none, _) =>
+          throwElabError (str% "generalized dot notation fallback") (some stx)
+      if let some res := dotAttempt? then
+        return res
   let (fnExpr, fnTy) ← match fnStx with
     | .ident .. => elabIdentWithLevelsAndType fuel fnStx none
     | _ => do
@@ -1422,17 +1896,57 @@ def elabTermApp (fuel : Nat) (elabRec : Stx → Option Ix.Expr → IxElabM Ix.Ex
         let argExpr ← elabRec argStx (some dom)
         applyAppArgs rest (Expr.mkApp curFn argExpr) (instantiate1 body argExpr) pending
       | _ =>
-        let u1 ← mkFreshLevelMVar
-        let u2 ← mkFreshLevelMVar
-        let domMVar ← mkFreshExprMVar (Expr.mkSort u1)
-        let codMVar ← mkFreshExprMVar (Expr.mkSort u2)
-        let arrowTy := Expr.mkArrow domMVar (liftLooseBVars codMVar 1)
-        let eqOk ← isDefEq fuel curTyWhnf arrowTy
-        unless eqOk do
-          throwElabError (str% "application function expected") (some argStx)
-        let argExpr ← elabRec argStx (some domMVar)
-        applyAppArgs rest (Expr.mkApp curFn argExpr) codMVar pending
+        -- Try `CoeFun` coercion via `Elab.V2.Coe.coerceToFunctionV2` (for `FunLike`, `Equiv`, `MonoidHom`, etc.),
+        -- skipping `Prop`-headed types (e.g. `Membership.mem`, `Eq`, `LE.le`) which are never `CoeFun` carriers!
+        let ctxNow ← read
+        let stNow ← get
+        let skipCoeFun : Bool := match getAppFn (stripMData curTyWhnf) with
+          | .const nm _ _ =>
+            nm == Name.simple (str% "Eq") || nm == Name.simple (str% "Ne") ||
+            nm == Name.simple (str% "And") || nm == Name.simple (str% "Or") ||
+            nm == Name.simple (str% "Iff") || nm == Name.simple (str% "Not") ||
+            nm == Name.mkStr2 (str% "Membership") (str% "mem") ||
+            nm == Name.mkStr2 (str% "LE") (str% "le") || nm == Name.mkStr2 (str% "LT") (str% "lt")
+          | .mvar _ _ => true
+          | _ => false
+        let coeFunAttempt? :=
+          if skipCoeFun then (none, toPostponeStateLight stNow)
+          else
+            let ps := toPostponeStateForClassesCap stNow [Name.simple (str% "CoeFun"), Name.simple (str% "DFunLike")] 8 48
+            Ix.Frontend.Elab.V2.coerceToFunctionV2 ctxNow ps curFn curTyWhnf
+        match coeFunAttempt? with
+        | (some coeFunRes, ps1) =>
+          set ps1.metaState.elabState
+          let coercedTyW ← whnfForall fuel coeFunRes.resultType
+          match stripMData coercedTyW with
+          | .forallE _ dom body _ _ =>
+            let argExpr ← elabRec argStx (some dom)
+            applyAppArgs rest (Expr.mkApp coeFunRes.expr argExpr) (instantiate1 body argExpr) pending
+          | _ =>
+            throwElabError (str% "application function expected") (some argStx)
+        | (none, _) =>
+          let u1 ← mkFreshLevelMVar
+          let u2 ← mkFreshLevelMVar
+          let domMVar ← mkFreshExprMVar (Expr.mkSort u1)
+          let codMVar ← mkFreshExprMVar (Expr.mkSort u2)
+          let arrowTy := Expr.mkArrow domMVar (liftLooseBVars codMVar 1)
+          let eqOk ← isDefEq fuel curTyWhnf arrowTy
+          unless eqOk do
+            throwElabError (str% "application function expected") (some argStx)
+          let argExpr ← elabRec argStx (some domMVar)
+          applyAppArgs rest (Expr.mkApp curFn argExpr) codMVar pending
   let (curFn, curTy, pendingInstGoals) ← applyAppArgs argStxs.toList fnExpr fnTy []
+  -- When `expectedType?` is `none` (e.g. binder types `[NormedSpace ℂ E]`, `[CompleteSpace F]`,
+  -- `instance : LawfulFunctor Set`, predicates `BddAbove s`), insert trailing implicit/instance
+  -- arguments if ALL remaining binders are non-explicit!
+  let (curFn, pendingInstGoals, curTy) ←
+    if !isExplicitAt && expectedType?.isNone then
+      if ← hasOnlyTrailingImplicitBinders fuel curTy then
+        insertImplicitArgs 16 curFn curTy pendingInstGoals
+      else
+        pure (curFn, pendingInstGoals, curTy)
+    else
+      pure (curFn, pendingInstGoals, curTy)
   solveInstGoals fuel pendingInstGoals.reverse
   ensureHasKnownType fuel stx curFn curTy expectedType?
 
@@ -1478,7 +1992,7 @@ def elabTermWith
       -- 3.2. `Prop` (`Sort 0`)
       else if kind == SyntaxKind.propTerm then
         ensureHasType fuel stx Expr.mkProp expectedType?
-      -- 3.3. `Type [u]` (`Sort (u + 1)`)
+      -- 3.3. `Type [u]` / `Type*` / `Type _` (`Sort (u + 1)`)
       else if kind == SyntaxKind.typeTerm then
         let argNode := args.getD 1 .missing
         let lvl ←
@@ -1486,21 +2000,27 @@ def elabTermWith
             pure Level.mkZero
           else if Syntax.isOfKind argNode SyntaxKind.nullKind then
             match Syntax.getOptional? argNode with
-            | some lStx => elabLevel fuel lStx
+            | some lStx =>
+              if Syntax.getId lStx == Name.simple (str% "_") then mkFreshTypeStarLevelMVar
+              else elabLevel fuel lStx
             | none      => pure Level.mkZero
+          else if Syntax.getId argNode == Name.simple (str% "_") then
+            mkFreshTypeStarLevelMVar
           else
             elabLevel fuel argNode
         let res := Expr.mkSort (Level.mkSucc lvl)
         ensureHasType fuel stx res expectedType?
-      -- 3.4. `Sort [u]`
+      -- 3.4. `Sort [u]` / `Sort*` / `Sort _`
       else if kind == SyntaxKind.sortTerm then
         let optNode := args.getD 1 .missing
         let lvl ← match Syntax.getOptional? optNode with
-          | some lStx => elabLevel fuel lStx
+          | some lStx =>
+            if Syntax.getId lStx == Name.simple (str% "_") then mkFreshTypeStarLevelMVar
+            else elabLevel fuel lStx
           | none      => pure Level.mkZero
         let res := Expr.mkSort lvl
         ensureHasType fuel stx res expectedType?
-      -- 3.5. Numeric literal
+      -- 3.5. Numeric literal (with `Elab.V2.Coe.elabNatLitCoeV2` for non-`Nat` `OfNat` expected types!)
       else if kind == SyntaxKind.numLit then
         let numStr := Syntax.getAtomVal (args.getD 0 .missing)
         let n := (parseNatLiteral numStr).getD 0
@@ -1509,13 +2029,45 @@ def elabTermWith
         let ofNatName := Name.mkStr2 (str% "OfNat") (str% "ofNat")
         let instOfNatNatName := Name.simple (str% "instOfNatNat")
         let natConst := Expr.mkConst (Name.simple (str% "Nat")) #[]
-        let litExpr :=
-          if st.env.contains ofNatName && st.env.contains instOfNatNatName then
-            let instExpr := Expr.mkApp (Expr.mkConst instOfNatNatName #[]) rawLit
-            Expr.mkAppN (Expr.mkConst ofNatName #[Level.mkZero]) #[natConst, rawLit, instExpr]
-          else
-            rawLit
-        ensureHasKnownType fuel stx litExpr natConst expectedType?
+        -- If expected type is known and NOT `Nat`, try `Elab.V2.Coe.elabNatLitCoeV2` (`OfNat α n`)
+        -- and algebraic `Zero.zero` (`0`) / `One.one` (`1`) fallback for Mathlib monoids/rings!
+        let v2Lit? : Option Ix.Expr ← match expectedType? with
+          | some expTy =>
+            let expW ← whnf fuel (← instantiateMVars 16 expTy)
+            if expW != natConst && !hasExprMVar expW && st.env.contains (Name.simple (str% "OfNat")) then
+              let ctxNow ← read
+              let ps := toPostponeStateForClasses st [Name.simple (str% "OfNat"), Name.simple (str% "Zero"), Name.simple (str% "One")]
+              match Ix.Frontend.Elab.V2.elabNatLitCoeV2 ctxNow ps n (some expW) with
+              | (some cRes, ps1) =>
+                set ps1.metaState.elabState
+                pure (some cRes.expr)
+              | (none, _) =>
+                -- Direct algebraic `0 : α` via `Zero.zero` / `1 : α` via `One.one` when `[Zero α]`/`[One α]` is reachable!
+                let tryAlgLit (clsNm fnNm : Ix.Name) : IxElabM (Option Ix.Expr) := do
+                  if !st.env.contains clsNm || !st.env.contains fnNm then return none
+                  let (_, uExp) ← ensureSortWithCoe 32 expW
+                  let uParam := match normalizeLevel uExp with | .succ p _ => p | other => other
+                  let clsGoal := Expr.mkApp (Expr.mkConst clsNm #[uParam]) expW
+                  match ← synthInstanceWithV2 8 clsGoal with
+                  | some instVal =>
+                    pure (some (Expr.mkAppN (Expr.mkConst fnNm #[uParam]) #[expW, instVal]))
+                  | none => pure none
+                if n == 0 then tryAlgLit (Name.simple (str% "Zero")) (Name.mkStr2 (str% "Zero") (str% "zero"))
+                else if n == 1 then tryAlgLit (Name.simple (str% "One")) (Name.mkStr2 (str% "One") (str% "one"))
+                else pure none
+            else pure none
+          | none => pure none
+        match v2Lit? with
+        | some litV2 =>
+          ensureHasType fuel stx litV2 expectedType?
+        | none =>
+          let litExpr :=
+            if st.env.contains ofNatName && st.env.contains instOfNatNatName then
+              let instExpr := Expr.mkApp (Expr.mkConst instOfNatNatName #[]) rawLit
+              Expr.mkAppN (Expr.mkConst ofNatName #[Level.mkZero]) #[natConst, rawLit, instExpr]
+            else
+              rawLit
+          ensureHasKnownType fuel stx litExpr natConst expectedType?
       -- 3.6. String literal
       else if kind == SyntaxKind.strLit then
         let strVal := Syntax.getAtomVal (args.getD 0 .missing)
@@ -1659,26 +2211,54 @@ def elabTermWith
           modify fun st => { st with localLetContracts := st.localLetContracts.push lc }
           let res := Expr.mkLetE hName vTy vExpr absBody true
           ensureHasType fuel stx res expectedType?
-      -- 3.16. Projection `base.field` or `base.0`
+      -- 3.16. Projection `base.field`, `base.0`, or expected-type leading-dot `.ctor` (`Elab.V2.DotNotation`!)
       else if kind == SyntaxKind.projTerm then
         let baseStx  := args.getD 0 .missing
         let fieldStx := args.getD 2 .missing
-        let baseExpr ← elabRec baseStx none
-        let projExpr ← elabProjOnExpr fuel baseExpr fieldStx
-        ensureHasType fuel stx projExpr expectedType?
+        if Syntax.isOfKind baseStx SyntaxKind.holeTerm then
+          let fieldId := Syntax.getId fieldStx
+          let ctxNow ← read
+          let stNow ← get
+          let ps := toPostponeStateLight stNow
+          match Ix.Frontend.Elab.V2.elabLeadingDotV2 ctxNow ps fieldId [] expectedType? false with
+          | (some dotRes, ps1) =>
+            set ps1.metaState.elabState
+            ensureHasKnownType fuel stx dotRes.expr dotRes.resultType expectedType?
+          | (none, _) =>
+            throwElabError (str% "cannot resolve leading-dot notation without known expected type") (some stx)
+        else
+          let baseExpr ← elabRec baseStx none
+          let projExpr ← elabProjOnExpr fuel baseExpr fieldStx
+          ensureHasType fuel stx projExpr expectedType?
       -- 3.17. Binary infix operator `lhs op rhs`
       else if kind == SyntaxKind.binOpTerm then
         elabTermBinOp fuel elabRec stx args expectedType?
-      -- 3.18. Unary operator (`¬`, `!`, `-`)
+      -- 3.18. Unary operator (`¬`, `!`, `-`, plus Mathlib prefix ops `↑`, `⇑`, `↥`, `~`, `√`, ...)
       else if kind == SyntaxKind.unaryOpTerm then
-        let opSym := Syntax.getAtomVal (args.getD 0 .missing)
+        let opAtom := args.getD 0 .missing
+        let opSymS := Syntax.getAtomSym opAtom
+        let opSym := Sym.toString opSymS
         let argStx := args.getD 1 .missing
-        let fnName :=
-          if opSym == (str% "¬") then Name.simple (str% "Not")
-          else if opSym == (str% "!") then Name.mkStr2 (str% "Bool") (str% "not")
-          else Name.mkStr2 (str% "Neg") (str% "neg")
-        let appStx := Syntax.mkNode SyntaxKind.appTerm #[Syntax.mkSimpleIdent fnName, argStx]
-        elabRec appStx expectedType?
+        if opSym == (str% "↑") then
+          -- Explicit coercion `↑x`: try `V2.Coe.coerceTermV2` when expected type is known, else `Coe.coe`
+          match expectedType? with
+          | some expTy =>
+            let argE ← elabRec argStx none
+            ensureHasType fuel stx argE (some expTy)
+          | none =>
+            let appStx := Syntax.mkNode SyntaxKind.appTerm
+              #[Syntax.mkSimpleIdent (Name.mkStr2 (str% "Coe") (str% "coe")), argStx]
+            elabRec appStx expectedType?
+        else
+          let fnName :=
+            if opSym == (str% "¬") then Name.simple (str% "Not")
+            else if opSym == (str% "!") then Name.mkStr2 (str% "Bool") (str% "not")
+            else if opSym == (str% "-") then Name.mkStr2 (str% "Neg") (str% "neg")
+            else match (lookupMathlibPrefixOp? opSymS).bind (·.targetFn) with
+              | some f => FName.toIxName f
+              | none   => Name.mkStr2 (str% "Neg") (str% "neg")
+          let appStx := Syntax.mkNode SyntaxKind.appTerm #[Syntax.mkSimpleIdent fnName, argStx]
+          elabRec appStx expectedType?
       -- 3.19. Anonymous constructor `⟨a₁, ..., aₙ⟩`
       else if kind == SyntaxKind.anonCtor then
         elabTermAnonCtor fuel elabRec stx args expectedType?

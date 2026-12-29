@@ -602,7 +602,7 @@ def elabFunItemsGo (elabRec : ElabTermRec) (fuel : Nat) (c0 : ElabContext) (s0 :
         match expDom? with
         | some expD => .ok expD s0
         | none =>
-          let (u, s1) := mkFreshLevelMVarPure s0
+          let (u, s1) := mkFreshTypeStarLevelMVarPure s0
           let (mv, s2) := mkFreshExprMVarPure c0 s1 (Expr.mkSort u) item.name
           .ok mv s2
     match domRes with
@@ -1117,6 +1117,9 @@ def elabTermBinOpGo (elabRec : ElabTermRec) (fuel : Nat) (ctx : ElabContext) (st
   let opAtom := args.getD 1 .missing
   let rhsStx := args.getD 2 .missing
   let symS := Syntax.getAtomSym opAtom
+  if Sym.beq symS (s% "<|") || Sym.beq symS (s% "|>") then
+    elabRec ctx st (Ix.Frontend.Elab.V2.desugarPipelineStx 2 stx) expectedType?
+  else
   let sym := Sym.toString symS
   let targetName? := match findBuiltinOpTarget? sym with
     | some n => some n
@@ -1450,8 +1453,15 @@ def elabTermSortOrLitPure (fuel : Nat) (ctx : ElabContext) (st : ElabState)
       if Syntax.isNone argNode || Syntax.isMissing argNode then .ok Level.mkZero st
       else if Syntax.isOfKind argNode SyntaxKind.nullKind then
         match Syntax.getOptional? argNode with
-        | some lStx => elabLevelPure ctx fuel st lStx
+        | some lStx =>
+          if Syntax.getId lStx == Name.simple (str% "_") then
+            let (u, st1) := mkFreshTypeStarLevelMVarPure st
+            .ok u st1
+          else elabLevelPure ctx fuel st lStx
         | none      => .ok Level.mkZero st
+      else if Syntax.getId argNode == Name.simple (str% "_") then
+        let (u, st1) := mkFreshTypeStarLevelMVarPure st
+        .ok u st1
       else elabLevelPure ctx fuel st argNode
     match lvlRes with
     | .error e => .error e
@@ -1459,7 +1469,11 @@ def elabTermSortOrLitPure (fuel : Nat) (ctx : ElabContext) (st : ElabState)
   else if kind == SyntaxKind.sortTerm then
     let optNode := args.getD 1 .missing
     let lvlRes : ElabRes Ix.Level := match Syntax.getOptional? optNode with
-      | some lStx => elabLevelPure ctx fuel st lStx
+      | some lStx =>
+        if Syntax.getId lStx == Name.simple (str% "_") then
+          let (u, st1) := mkFreshTypeStarLevelMVarPure st
+          .ok u st1
+        else elabLevelPure ctx fuel st lStx
       | none      => .ok Level.mkZero st
     match lvlRes with
     | .error e => .error e
@@ -1745,7 +1759,7 @@ def elabBinderGroupsCorePure (ctx : ElabContext) (st : ElabState) (fuel : Nat)
             | .error e => .error e
             | .ok _ s2 => .ok ty s2
         | none =>
-          let (u, s1) := mkFreshLevelMVarPure s0
+          let (u, s1) := mkFreshTypeStarLevelMVarPure s0
           let (mv, s2) := mkFreshExprMVarPure c0 s1 (Expr.mkSort u) item.name
           .ok mv s2
       match domRes with
@@ -1765,8 +1779,12 @@ def elabInductiveHeaderCorePure (ctx : ElabContext) (st : ElabState) (decl : Mod
   let optTypeNode :=
     if k == SyntaxKind.inductiveDecl then Syntax.getArg cmd 6
     else Syntax.getArg cmd 7
-  let varGroups := decodeBinderNodesLoop decl.scope.varBinders.toList []
+  let rawVarGroups := decodeBinderNodesLoop decl.scope.varBinders.toList []
   let paramGroups := decodeBinderNodesLoop (Syntax.getArgs bindersNode).toList []
+  let bodyStxs : List Stx :=
+    if k == SyntaxKind.inductiveDecl then [optTypeNode, Syntax.getArg cmd 7]
+    else [Syntax.getArg cmd 5, optTypeNode, Syntax.getArg cmd 9]
+  let varGroups := filterUsedVarGroups rawVarGroups paramGroups bodyStxs
   let autoGroups := collectAutoImplicitGroups decl.scope ctx.modIdx st0.env varGroups paramGroups optTypeNode
   let allGroups := varGroups ++ autoGroups ++ paramGroups
   let ctx1 : ElabContext := { ctx with
@@ -1791,12 +1809,13 @@ def elabInductiveHeaderCorePure (ctx : ElabContext) (st : ElabState) (decl : Mod
     | .error e => .error e
     | .ok resultTy st2 =>
       let nIndices := countForalls 64 resultTy
-      let fullType := instantiateMVarsPure st2.mctx 32 (mkForallFVarsPure ctx2 paramFVars resultTy)
+      let fullType0 := instantiateMVarsPure st2.mctx 32 (mkForallFVarsPure ctx2 paramFVars resultTy)
+      let (fullType, st2') := promoteTypeStarLevelMVarsPure (decl.univParams ++ decl.scope.levelNames) st2 fullType0
       if hasExprLevelMVar fullType then
         errPure ctx2 (leftoverLevelMVarMsg (str% "type of the inductive declaration")) (some decl.stx)
       else
-      let lvlParams := Array.mk (dedupNamesAcc [] (decl.univParams ++ decl.scope.levelNames ++ st2.autoBoundUnivs))
-      .ok (paramFVars.size, nIndices, lvlParams, fullType) st2
+      let lvlParams := Array.mk (dedupNamesAcc [] (decl.univParams ++ decl.scope.levelNames ++ st2'.autoBoundUnivs))
+      .ok (paramFVars.size, nIndices, lvlParams, fullType) st2'
 
 def elabOneConstructorCorePure (ctx : ElabContext) (st : ElabState) (decl : ModuleDecl)
     (lvlParams : Array Ix.Name) (paramGroups : List ParsedBinderGroup)
@@ -2019,7 +2038,8 @@ def elabStructureFieldsCorePure (ctx : ElabContext) (st : ElabState) (decl : Mod
         let paramExprs := mkFVarExprsLoop paramFVars.toList []
         let retTy := Expr.mkAppN (Expr.mkConst decl.fullName indUnivs) paramExprs
         let allFVars := paramFVars ++ fieldFVars
-        let ctorTy := instantiateMVarsPure st3.mctx 32 (mkForallFVarsPure ctxAfterFields allFVars retTy)
+        let ctorTy0 := instantiateMVarsPure st3.mctx 32 (mkForallFVarsPure ctxAfterFields allFVars retTy)
+        let (ctorTy, st3) := promoteTypeStarLevelMVarsPure lvlParams.toList st3 ctorTy0
         if hasExprLevelMVar ctorTy then
           errPure ctxAfterFields (leftoverLevelMVarMsg (str% "structure constructor type")) (some decl.stx)
         else if hasExprMVar ctorTy then
@@ -2337,8 +2357,12 @@ def elabInductiveSCCCorePure (ctx : ElabContext) (st : ElabState)
       let optTypeNode :=
         if k == SyntaxKind.inductiveDecl then Syntax.getArg cmd 6
         else Syntax.getArg cmd 7
-      let varGroups := decodeBinderNodesLoop decl.scope.varBinders.toList []
+      let rawVarGroups := decodeBinderNodesLoop decl.scope.varBinders.toList []
       let rawParamGroups := decodeBinderNodesLoop (Syntax.getArgs (Syntax.getArg cmd 4)).toList []
+      let bodyStxs : List Stx :=
+        if k == SyntaxKind.inductiveDecl then [optTypeNode, Syntax.getArg cmd 7]
+        else [Syntax.getArg cmd 5, optTypeNode, Syntax.getArg cmd 9]
+      let varGroups := filterUsedVarGroups rawVarGroups rawParamGroups bodyStxs
       let autoGroups := collectAutoImplicitGroups decl.scope ctx.modIdx s0.env varGroups rawParamGroups optTypeNode
       let paramGroups := varGroups ++ autoGroups ++ rawParamGroups
       if k == SyntaxKind.inductiveDecl then
@@ -2454,7 +2478,8 @@ def allDeclsAreIndLoop : List ModuleDecl → Bool
 def elabValueBodyDispatchPure (ctx2 : ElabContext) (s3 : ElabState) (fuel : Nat)
     (k : Ix.Name) (cmd : Stx) (paramFVars : Array Ix.Name) (expRetTy? : Option Ix.Expr) :
     ElabRes (Ix.Expr × Ix.Expr × Array Ix.Name) :=
-  if k == SyntaxKind.instanceDecl && Syntax.getAtomVal (Syntax.getArg cmd 7) == (str% "where") then
+  if (k == SyntaxKind.instanceDecl || k == SyntaxKind.defDecl || k == SyntaxKind.abbrevDecl) &&
+     Syntax.getAtomVal (Syntax.getArg cmd 7) == (str% "where") then
     let fieldAssigns := Syntax.getArgs (Syntax.getArg cmd 8)
     let normAssigns := normInstanceAssignsLoop fieldAssigns.toList []
     let structLit := Syntax.mkNode SyntaxKind.structInst
@@ -2521,8 +2546,10 @@ def finalizeValueDefPure (ctx2 : ElabContext) (s4 : ElabState) (decl : ModuleDec
     (cmd : Stx) (attrs : Array Ix.Name) (sccNames : List Ix.Name)
     (isRecursive : Bool) (isSingleDecl : Bool) (retContract : Ixon.ValueContract)
     (allParamFVars : Array Ix.Name) (bodyExpr bodyRetTy : Ix.Expr) : ElabRes Ix.Def :=
-  let finalType := instantiateMVarsPure s4.mctx 32 (mkForallFVarsPure ctx2 allParamFVars bodyRetTy retContract)
-  let finalVal0 := instantiateMVarsPure s4.mctx 32 (mkLambdaFVarsPure ctx2 allParamFVars bodyExpr)
+  let finalType0 := instantiateMVarsPure s4.mctx 32 (mkForallFVarsPure ctx2 allParamFVars bodyRetTy retContract)
+  let finalVal00 := instantiateMVarsPure s4.mctx 32 (mkLambdaFVarsPure ctx2 allParamFVars bodyExpr)
+  let (finalType, s4a) := promoteTypeStarLevelMVarsPure (decl.univParams ++ decl.scope.levelNames) s4 finalType0
+  let (finalVal0, s4) := promoteTypeStarLevelMVarsPure (decl.univParams ++ decl.scope.levelNames) s4a finalVal00
   if hasExprLevelMVar finalType then
     errPure ctx2 (leftoverLevelMVarMsg (str% "type of the declaration")) (some cmd)
   else if hasExprLevelMVar finalVal0 then
@@ -2585,12 +2612,18 @@ def elabValueSCCCorePure (ctx : ElabContext) (st : ElabState)
       else if (k == SyntaxKind.axiomDecl || k == SyntaxKind.opaqueDecl) && isPartial then
         errPure ctx (str% "declaration cannot be 'partial'") (some cmd)
       else
-      let varGroups := decodeBinderNodesLoop decl.scope.varBinders.toList []
+      let rawVarGroups := decodeBinderNodesLoop decl.scope.varBinders.toList []
       let rawParamGroups := decodeBinderNodesLoop (Syntax.getArgs (Syntax.getArg cmd 4)).toList []
       let vPrefNode := Syntax.getArg cmd 5
       let optTypeNode := Syntax.getArg cmd 6
       let retContract := (decodeContractPrefix vPrefNode).toValueContract
       let optTypeExpanded := expandMacroPureSt s1 8 optTypeNode
+      let sigBodyStxs : List Stx :=
+        if k == SyntaxKind.axiomDecl then [optTypeExpanded]
+        else if Syntax.getNumArgs cmd >= 9 then [optTypeExpanded, Syntax.getArg cmd 8]
+        else if Syntax.getNumArgs cmd == 8 then [optTypeExpanded, Syntax.getArg cmd 7]
+        else [optTypeExpanded]
+      let varGroups := filterUsedVarGroups rawVarGroups rawParamGroups sigBodyStxs
       let autoGroups := collectAutoImplicitGroups decl.scope ctx.modIdx s1.env varGroups rawParamGroups optTypeExpanded
       let paramGroups := varGroups ++ autoGroups ++ rawParamGroups
       let ctx1 : ElabContext := { ctx with
@@ -2614,7 +2647,11 @@ def elabValueSCCCorePure (ctx : ElabContext) (st : ElabState)
         match retTyRes with
         | .error e => .error e
         | .ok retTy s3 =>
-          let fullType := instantiateMVarsPure s3.mctx 32 (mkForallFVarsPure ctx2 paramFVars retTy retContract)
+          let fullType0 := instantiateMVarsPure s3.mctx 32 (mkForallFVarsPure ctx2 paramFVars retTy retContract)
+          let (fullType, s3) :=
+            if k == SyntaxKind.axiomDecl then
+              promoteTypeStarLevelMVarsPure (decl.univParams ++ decl.scope.levelNames) s3 fullType0
+            else (fullType0, s3)
           -- For an `axiom` this header is the finished declaration: a leftover universe level
           -- metavariable is an error. For the other kinds it is temporary (the finished declaration
           -- replaces it and is checked in `finalizeValueDefPure`); a level that the body has yet to
@@ -2655,10 +2692,15 @@ def elabValueSCCCorePure (ctx : ElabContext) (st : ElabState)
           elabValueBodiesLoop s0' rest revDefs
       else
         let s1 : ElabState := match s0' with | ⟨env, _, nextIdx, _, _⟩ => ⟨env, {}, nextIdx, initLvlParams.toList, #[]⟩
-        let varGroups := decodeBinderNodesLoop decl.scope.varBinders.toList []
+        let rawVarGroups := decodeBinderNodesLoop decl.scope.varBinders.toList []
         let rawParamBinders := decodeBinderNodesLoop (Syntax.getArgs (Syntax.getArg cmd 4)).toList []
         let optTypeNode := Syntax.getArg cmd 6
         let optTypeExpanded := expandMacroPureSt s1 8 optTypeNode
+        let bodyStxs : List Stx :=
+          if Syntax.getNumArgs cmd >= 9 then [optTypeExpanded, Syntax.getArg cmd 8]
+          else if Syntax.getNumArgs cmd == 8 then [optTypeExpanded, Syntax.getArg cmd 7]
+          else [optTypeExpanded]
+        let varGroups := filterUsedVarGroups rawVarGroups rawParamBinders bodyStxs
         let autoGroups := collectAutoImplicitGroups decl.scope ctx.modIdx s1.env varGroups rawParamBinders optTypeExpanded
         let paramGroups := varGroups ++ autoGroups ++ rawParamBinders
         let ctx1 : ElabContext := { ctx with

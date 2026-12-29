@@ -35,6 +35,8 @@ import Ix.Frontend.ImportManifestV2
 import Ix.Frontend.Circuit.IxonLiteV6
 import Ix.Frontend.VerifyElabV1
 import Ix.Frontend.VerifyElabV2
+import Ix.Frontend.Elab.MetaIrBridge
+import Ix.Frontend.Elab.ImportBridge
 import Ix.Cert.Frontend.VerifyElabV2Sound
 
 set_option autoImplicit false
@@ -53,6 +55,9 @@ open _root_.Ix.Frontend.ImportManifestV2
 open _root_.Ix.Frontend.Circuit.IxonLiteV6
 open _root_.Ix.Frontend.VerifyElabV1
 open _root_.Ix.Frontend.VerifyElabV2
+open _root_.Ix.Frontend.Elab.MetaIrBridge
+open _root_.Ix.Frontend.Elab.ImportBridge
+open _root_.Ix.Frontend.MetaIr
 open _root_.Ix.IxonV6.RoleTableV6
 
 private def assertTrue (label : String) (cond : Bool) : IO Unit := do
@@ -415,6 +420,28 @@ private def testSafeSetOptionAllowlistAndBans : IO Unit := do
   }
   assertErr "verifyStandaloneElabV2 rejects source set_option conflicting with pinnedOptions"
     (verifyStandaloneElabV2 conflictEc.encode conflictSrc.toUTF8 (some bundle))
+
+  -- Mathlib 99%+ safe set_option additions (`backward.defeqAttrib.useBackward`, `backward.privateInPublic*`, etc.)
+  let mathlibSafeSrc :=
+    "set_option backward.defeqAttrib.useBackward true\n" ++
+    "set_option backward.privateInPublic true\n" ++
+    "set_option backward.privateInPublic.warn false\n" ++
+    "set_option backward.isDefEq.respectTransparency.instanceSearchTypes true\n" ++
+    "set_option backward.inferInstanceAs.wrap.instances false\n" ++
+    "set_option quotPrecheck false\n" ++
+    "set_option genSizeOfSpec false\n" ++
+    "set_option genInjectivity false\n" ++
+    "def mathlibSafeOptDef : Nat := 0"
+  let mlOpts ← assertOk "validateSourceOptionsV2 accepts 99%+ Mathlib backward/core safe options"
+    (validateSourceOptionsV2 mathlibSafeSrc)
+  assertTrue "8 Mathlib safe options parsed" (mlOpts.length == 8)
+  -- Wrong value type for newly added Bool options MUST be rejected!
+  assertErr "backward.defeqAttrib.useBackward rejects Nat value"
+    (validateSourceOptionsV2 "set_option backward.defeqAttrib.useBackward 1\ndef x : Nat := 0")
+  assertErr "backward.privateInPublic rejects Nat value"
+    (validateSourceOptionsV2 "set_option backward.privateInPublic 1\ndef x : Nat := 0")
+  assertErr "backward.privateInPublic.warn rejects Nat value"
+    (validateSourceOptionsV2 "set_option backward.privateInPublic.warn 1\ndef x : Nat := 0")
 
 /-! ## Test 4: Tier-1 Proof-Irrelevant Statement Certification + `def` / Defense-5 Negative Controls -/
 
@@ -846,13 +873,199 @@ private def testVisibilityImportAllEndToEnd : IO Unit := do
   assertErr "Visibility REJECTS hidden target in symInclusions"
     (verifyStandaloneElabV2 okAllEc.encode okAllSrc.toUTF8 (some hiddenBundle))
 
+/-! ## Test 6: P2-C Live Elaborator Bug Regressions (P0 `ite_and` Cycle-Free `simp`, Bug #7 `LE`/`LT`, Bug #8 `<|`/`|>`, Section `variable` Filtering) -/
+
+private def testP2CElaboratorBugFixes : IO Unit := do
+  -- 6a. P0 Bug #1: `ite_and` with accumulated `@[simp]` lemmas MUST terminate cleanly (zero hang!)
+  let simpSpam :=
+    "@[simp] theorem s1 (P : Prop) : (P ∧ True) ↔ P := Iff.intro And.left (fun h => And.intro h True.intro)\n" ++
+    "@[simp] theorem s2 (P : Prop) : (True ∧ P) ↔ P := Iff.intro And.right (fun h => And.intro True.intro h)\n" ++
+    "@[simp] theorem s3 (P : Prop) : (P ∨ False) ↔ P := Iff.intro (fun h => Or.elim h (fun x => x) False.elim) Or.inl\n" ++
+    "@[simp] theorem s4 (P : Prop) : (P ∧ P) ↔ P := Iff.intro And.left (fun h => And.intro h h)\n" ++
+    "theorem ite_and_no_hang {α : Type} {P Q : Prop} [Decidable P] [Decidable Q] [Decidable (P ∧ Q)] (a b : α) :\n" ++
+    "    ite (P ∧ Q) a b = ite P (ite Q a b) b := by\n" ++
+    "  by_cases hp : P <;> by_cases hq : Q <;> simp [hp, hq]\n"
+  let (stxIte, _) ← assertOk "parse ite_and_no_hang" (parseModuleWithEnv simpSpam "<ite_and>" defaultParserEnv)
+  -- Must terminate deterministically (either .ok or clean .error without hanging!)
+  match elabModuleSyntax stxIte IxElabEnv.empty true with
+  | .ok _ | .error _ => pure ()
+
+  -- 6b. Bug #7 (`LE`/`LT` seeded as proper `class` structures with `.le`/`.lt` projections) & Bug #8 (`<|` / `|>`)
+  let bugs78Src :=
+    "structure MyBox where\n" ++
+    "  val : Nat\n" ++
+    "instance instLEMyBox : LE MyBox := ⟨fun a b => LE.le a.val b.val⟩\n" ++
+    "instance instLTMyBox : LT MyBox := ⟨fun a b => LT.lt a.val b.val⟩\n" ++
+    "def pipeLeft : Nat := Nat.succ <| 41\n" ++
+    "def pipeRight : Nat := 41 |> Nat.succ\n" ++
+    "def pipeChain : Nat := 1 |> Nat.succ |> Nat.succ\n" ++
+    "theorem pipe_eq : pipeLeft = pipeRight := Eq.refl 42\n" ++
+    "theorem pipe_chain_eq : pipeChain = 3 := Eq.refl 3\n"
+  let (stx78, _) ← assertOk "parse bugs78Src" (parseModuleWithEnv bugs78Src "<bugs78>" defaultParserEnv)
+  let env78 ← assertOk "elab bugs78Src (LE/LT structure + <| / |>)" (elabModuleSyntax stx78 IxElabEnv.empty true)
+  assertTrue "LE registered in structTable" (env78.structTable.contains (Name.simple "LE"))
+  assertTrue "LT registered in structTable" (env78.structTable.contains (Name.simple "LT"))
+  assertTrue "LE.le projection exists" (env78.contains (Name.mkStr2 "LE" "le"))
+  assertTrue "LT.lt projection exists" (env78.contains (Name.mkStr2 "LT" "lt"))
+  assertTrue "LE isClass = true" ((env78.structTable.get? (Name.simple "LE")).map (·.isClass) == some true)
+  assertTrue "pipeLeft elaborated" (env78.contains (Name.simple "pipeLeft"))
+  assertTrue "pipeRight elaborated" (env78.contains (Name.simple "pipeRight"))
+
+  -- 6c. Section `variable` filtering (shadowed vars + unused `Sort*` + bare re-binders) & `¬a ≠ b` precedence
+  let secVarSrc :=
+    "section Miscellany\n" ++
+    "variable {α : Sort*}\n" ++
+    "class MyFact (p : Prop) : Prop where\n" ++
+    "  out : p\n" ++
+    "end Miscellany\n" ++
+    "section Propositional\n" ++
+    "variable {a b : Prop}\n" ++
+    "def MyXor (a b : Prop) := (a ∧ ¬b) ∨ (b ∧ ¬a)\n" ++
+    "theorem myXor_def {a b : Prop} : MyXor a b ↔ (a ∧ ¬b) ∨ (b ∧ ¬a) := Iff.intro (fun h => h) (fun h => h)\n" ++
+    "axiom not_ne_test {α : Sort*} {x y : α} : ¬x ≠ y ↔ x = y\n" ++
+    "end Propositional\n"
+  let (stxSec, _) ← assertOk "parse secVarSrc" (parseModuleWithEnv secVarSrc "<secvar>" defaultParserEnv)
+  let envSec ← assertOk "elab secVarSrc (filtered section vars + Sort* + ¬x ≠ y)"
+    (elabModuleSyntax stxSec IxElabEnv.empty true)
+  assertTrue "MyFact elaborated cleanly under variable {α : Sort*}" (envSec.contains (Name.simple "MyFact"))
+  assertTrue "myXor_def elaborated without shadowed var mvars" (envSec.contains (Name.simple "myXor_def"))
+  assertTrue "not_ne_test elaborated cleanly" (envSec.contains (Name.simple "not_ne_test"))
+
+/-! ## Test 7: Live `MetaIrBridge` (`MetaHost` Implementation over `IxElabEnv` / `MetaCore` v2) -/
+
+private def testMetaIrBridgeLiveHost : IO Unit := do
+  let baseSrc :=
+    "class TagBox (α : Type) where\n" ++
+    "  tag : Nat\n" ++
+    "instance instTagBoxNat : TagBox Nat where\n" ++
+    "  tag := 7\n" ++
+    "def doubleOne : Nat := Nat.add 1 1\n"
+  let (stx, _) ← assertOk "parse baseSrc for MetaIrBridge" (parseModuleWithEnv baseSrc "<metair>" defaultParserEnv)
+  let env ← assertOk "elab baseSrc for MetaIrBridge" (elabModuleSyntax stx IxElabEnv.empty true)
+  let host0 := IxElabMetaHost.ofElabState {} { env }
+  let natExpr := _root_.Ix.Frontend.Expr.mkConst (Name.simple "Nat") #[]
+  let dblExpr := _root_.Ix.Frontend.Expr.mkConst (Name.simple "doubleOne") #[]
+  let twoExpr := _root_.Ix.Frontend.Expr.mkNatLit 2
+  let goalTag := _root_.Ix.Frontend.Expr.mkApp (_root_.Ix.Frontend.Expr.mkConst (Name.simple "TagBox") #[]) natExpr
+  let (vDbl, host1) := host0.internExpr dblExpr
+  let (vTwo, host2) := host1.internExpr twoExpr
+  let (vGoal, host3) := host2.internExpr goalTag
+  -- Build a real Lean 4.37 `IrProg` calling `lean_infer_type`, `lean_is_expr_def_eq`, and `Lean.Meta.synthInstance?`!
+  let entryNm : IrName := IrName.str .anonymous "test_bridge"
+  let fnInfer : IrDecl := .fdecl entryNm
+    #[{ x := 0 }, { x := 1 }, { x := 2 }] .object
+    (.vdecl 3 .object (.fap (IrName.str .anonymous "lean_infer_type") #[.var 0])
+    (.vdecl 4 .object (.fap (IrName.str .anonymous "lean_is_expr_def_eq") #[.var 0, .var 1])
+    (.vdecl 5 .object (.fap (IrName.str (IrName.str (IrName.str .anonymous "Lean") "Meta") "synthInstance?") #[.var 2])
+    (.vdecl 6 .object (.ctor { cidx := 0, size := 3 } #[.var 3, .var 4, .var 5])
+    (.ret (.var 6))))))
+  let prog : IrProg := compileDecls #[fnInfer]
+  let (resVal, _stAfter, hostAfter) ←
+    match runMetaIrWithElabHost prog entryNm #[vDbl, vTwo, vGoal] IrState.init host3 with
+    | .ok r => pure r
+    | .error e => throw <| IO.userError s!"FAIL (MetaIrBridge run): {repr e}"
+  assertTrue "MetaIrBridge executed 3 host callbacks" (hostAfter.callbacksRun == 3)
+  match resVal with
+  | .ctor 0 #[tyOpt, eqVal, instOpt] _ =>
+    -- 1. `inferType(doubleOne) = some Nat`
+    match tyOpt with
+    | .ctor 1 #[.exprHandle hid] _ =>
+      assertTrue "MetaIrBridge inferType(doubleOne) = Nat" (hostAfter.exprHandles[hid]? == some natExpr)
+    | _ => throw <| IO.userError "FAIL: MetaIrBridge inferType did not return some exprHandle"
+    -- 2. `isDefEq(doubleOne, 2) = true`
+    assertTrue "MetaIrBridge isExprDefEq(doubleOne, 2) = true" (eqVal == Val.ofBool true)
+    -- 3. `synthInstance(TagBox Nat) = some instTagBoxNat`
+    match instOpt with
+    | .ctor 1 #[.exprHandle iid] _ =>
+      assertTrue "MetaIrBridge synthInstance(TagBox Nat) = instTagBoxNat"
+        (hostAfter.exprHandles[iid]? == some (_root_.Ix.Frontend.Expr.mkConst (Name.simple "instTagBoxNat") #[]))
+    | _ => throw <| IO.userError "FAIL: MetaIrBridge synthInstance did not return some inst"
+  | _ => throw <| IO.userError "FAIL: unexpected MetaIrBridge tuple result"
+
+  -- Negative control: `elabAddDecl` MUST reject type-mismatched definition value!
+  let (vNatTy, host4) := hostAfter.internExpr natExpr
+  let (vPropVal, host5) := host4.internExpr _root_.Ix.Frontend.Expr.mkProp
+  let badDeclVal : Val :=
+    .ctor 1 #[.str "badMetaIrDef", .array #[], vNatTy, vPropVal, .nat 0] ByteArray.empty
+  let badEntry : IrName := IrName.str .anonymous "bad_add"
+  let badFn : IrDecl := .fdecl badEntry #[{ x := 0 }] .object
+    (.vdecl 1 .object (.fap (IrName.str .anonymous "lean_elab_add_decl") #[.var 0])
+    (.ret (.var 1)))
+  match runMetaIrWithElabHost (compileDecls #[badFn]) badEntry #[badDeclVal] IrState.init host5 with
+  | .ok _ => throw <| IO.userError "FAIL: MetaIrBridge elabAddDecl accepted type-mismatched defn!"
+  | .error _ => pure ()
+
+/-! ## Test 8: Authenticated Transitive Import Loader (`ImportBridge`) -/
+
+private def testImportBridgeEndToEnd : IO Unit := do
+  -- 8a. Lean 4.37 header edge extraction (`module`, `public import`, `private import`, `import all`, `meta import`)
+  let hdrSrc :=
+    "/- comment -/\n" ++
+    "module\n" ++
+    "public import Dep.A\n" ++
+    "private import Dep.B\n" ++
+    "import all Dep.C\n" ++
+    "meta import Dep.D\n" ++
+    "def client : Nat := 0\n"
+  let (isMod, edges) := extractFileImportEdges hdrSrc
+  assertTrue "extractFileImportEdges detects module" isMod
+  assertTrue "extractFileImportEdges extracts 4 edges" (edges.length == 4)
+  assertTrue "edge 0 public import Dep.A" (edges[0]? == some { target := "Dep.A", isExported := true, importAll := false, isMeta := false })
+  assertTrue "edge 1 private import Dep.B" (edges[1]? == some { target := "Dep.B", isExported := false, importAll := false, isMeta := false })
+  assertTrue "edge 2 import all Dep.C" (edges[2]? == some { target := "Dep.C", isExported := false, importAll := true, isMeta := false })
+  assertTrue "edge 3 meta import Dep.D" (edges[3]? == some { target := "Dep.D", isExported := false, importAll := false, isMeta := true })
+  assertTrue "moduleNameOfRelPath converts path" (moduleNameOfRelPath "Mathlib/Algebra/Group/Basic.lean" == "Mathlib.Algebra.Group.Basic")
+
+  -- 8b. `buildAuthenticatedImportBundleV2` → `loadFromImportBundleV2` round-trip + visibility masking!
+  let (_, rtBytes, _) ← assertOk "mkCoreRoleTableV6 for ImportBridge" mkCoreRoleTableV6
+  let natTy := _root_.Ix.Frontend.Expr.mkConst (Name.simple "Nat") #[]
+  let zeroExpr := _root_.Ix.Frontend.Expr.mkConst (Name.mkStr2 "Nat" "zero") #[]
+  let exposedDef : Ix.ConstantInfo := .defnInfo {
+    cnst := { name := Name.mkStr2 "Lib" "exposedVal", levelParams := #[], type := natTy }
+    value := zeroExpr, hints := .abbrev, safety := .safe, all := #[Name.mkStr2 "Lib" "exposedVal"]
+  }
+  let unexposedDef : Ix.ConstantInfo := .defnInfo {
+    cnst := { name := Name.mkStr2 "Lib" "opaqueVal", levelParams := #[], type := natTy }
+    value := zeroExpr, hints := .regular 1, safety := .safe, all := #[Name.mkStr2 "Lib" "opaqueVal"]
+  }
+  let entries : Array (Ix.ConstantInfo × VisibilityEntry) := #[
+    (exposedDef, { constName := "Lib.exposedVal", ownerModule := "Lib", visibility := .exported, exportForm := .asIs }),
+    (unexposedDef, { constName := "Lib.opaqueVal", ownerModule := "Lib", visibility := .exported, exportForm := .asAxiom })
+  ]
+  let pspec : AuthParserSpecV1 := { entries := [] }
+  let modGraph : List (String × List ImportEdge) := [
+    ("Client", [{ target := "Lib", isExported := true, importAll := false }]),
+    ("Lib", [])
+  ]
+  let (bundle, impAddr) ← assertOk "buildAuthenticatedImportBundleV2"
+    (buildAuthenticatedImportBundleV2 entries pspec rtBytes modGraph [])
+  let loaded ← assertOk "loadFromImportBundleV2 (public scope masks unexposed body!)"
+    (loadFromImportBundleV2 bundle impAddr "Client" true [{ target := "Lib", isExported := true, importAll := false }] {} true)
+  assertTrue "ImportBridge loaded 2 constants" (loaded.importedCount == 2)
+  assertTrue "ImportBridge masked 1 unexposed (.asAxiom) def to opaque in public scope" (loaded.opaqueMasked == 1)
+  match loaded.elabEnv.find? (Name.mkStr2 "Lib" "opaqueVal") with
+  | some (.defnInfo dv) => assertTrue "unexposed def masked to hints=.opaque" (dv.hints == .opaque)
+  | _ => throw <| IO.userError "FAIL: Lib.opaqueVal missing from LoadedImportEnv"
+  -- Tampered importsAddr MUST fail closed!
+  assertErr "loadFromImportBundleV2 rejects tampered importsAddr"
+    (loadFromImportBundleV2 bundle (a64 "tampered/import/bridge") "Client" true [{ target := "Lib", isExported := true, importAll := false }])
+  -- Elaborate client source referencing imported `Lib.exposedVal` via `elabStxWithLoadedImports`!
+  let clientSrc := "def useLib : Nat := Lib.exposedVal"
+  let (cStx, _) ← assertOk "parse useLib" (parseModuleWithEnv clientSrc "<client>" loaded.parserEnv)
+  match elabStxWithLoadedImports cStx loaded true false with
+  | .ok cEnv => assertTrue "useLib elaborated against LoadedImportEnv" (cEnv.contains (Name.simple "useLib"))
+  | .error e => throw <| IO.userError s!"FAIL (elabStxWithLoadedImports): {e.msg}"
+
 def runAll : IO Unit := do
   testVisibilityModelAndRealizeConst
   testImportManifestV2RoundTripAndValidation
   testSafeSetOptionAllowlistAndBans
   testTier1ProofIrrelevantStatementCertification
   testVisibilityImportAllEndToEnd
-  IO.println "OK Tests.Ix.ElabV2Tests: all positive & adversarial Tier-1, Visibility, ImportManifestV2, safe set_option, and Defense 1-5 tests passed"
+  testP2CElaboratorBugFixes
+  testMetaIrBridgeLiveHost
+  testImportBridgeEndToEnd
+  IO.println "OK Tests.Ix.ElabV2Tests: all positive & adversarial Tier-1, Visibility, ImportManifestV2, safe set_option, P2-C fixes, MetaIrBridge, ImportBridge, and Defense 1-5 tests passed"
 
 end Tests.Ix.ElabV2Tests
 

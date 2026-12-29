@@ -6,6 +6,7 @@
     `lake build Ix.Frontend.MathlibAudit.Harness --wfail`
     `lake env lean --run Ix/Frontend/MathlibAudit/Harness.lean -- \
        --root <corpus-root> --slice check|build-math|stratified|init|batteries \
+       [--with-imports] [--olean-path <dir1:dir2>] [--ixck-check] [--no-manifest-check] \
        [--file-list <path>] [--offset N] [--limit N] [--json <out.json>] [--skip-elab] [--verbose]`
 
   Measures and reports:
@@ -14,14 +15,22 @@
   3. Per-declaration resilient parsing (`% commands parsed`, `% declarations parsed`,
      `% theorem statements parsed`)
   4. Per-declaration elaboration (`% statements elaborated`, `% defs/types elaborated`,
-     `% full declarations elaborated`, both raw and excluding external missing-import errors)
-  5. Exact ranked histograms of the top-15 parser failure buckets and top-15 elaborator
-     failure buckets, with concrete file:line code snippets and raw error messages!
+     `% full declarations elaborated`, both standalone AND `--with-imports` transitive closure
+     backed by `Ix.Frontend.Elab.ImportBridge` + authenticated `ImportManifestV2` snapshots!)
+  5. Optional `IxCK` kernel type-check sanity check (`--ixck-check`: `Ix.Kernel.ensureSortCore` /
+     `inferTypeCore` / `isDefEqCore` on elaborated declarations!)
+  6. Exact ranked histograms of the top-15 parser failure buckets and top-15 elaborator
+     failure buckets, with concrete file:line code snippets and raw error messages, plus
+     Peak RSS (`VmHWM`) telemetry (`< 8 GiB` budget).
 -/
+import Lean
 import Ix.Frontend.Elab.Command
+import Ix.Frontend.Elab.ImportBridge
 import Ix.Frontend.MathlibAudit.Slices
 import Ix.Frontend.MathlibAudit.Chunker
 import Ix.Frontend.MathlibAudit.Classify
+import IxCK.Kernel.TypeChecker
+import IxCK.Kernel.Inductives.StructParts
 import Lean.Data.Json
 
 set_option autoImplicit false
@@ -31,6 +40,13 @@ namespace Ix.Frontend.MathlibAudit
 open Ix.Frontend
 open Ix.Frontend.Parser
 open Ix.Frontend.Elab
+open Ix.Frontend.Elab.ImportBridge
+open Ix.Frontend.Visibility
+open Ix.Frontend.ImportManifest
+open Ix.Frontend.ImportManifestV2
+open Ix.IxonV6.RoleTableV6
+
+/-! ## Section 1: Audit Data Structures -/
 
 /-- A concrete example attached to a failure bucket for diagnostic inspection. -/
 structure FailureExample where
@@ -52,6 +68,9 @@ structure BucketStats where
 /-- Per-file audit record. -/
 structure FileAuditResult where
   relPath            : String
+  importedConsts     : Nat := 0
+  importedInsts      : Nat := 0
+  manifestVerified   : Bool := false
   rawFileParsed      : Bool := false
   rawFileElabbed     : Bool := false
   rawFileError       : String := ""
@@ -72,11 +91,17 @@ structure FileAuditResult where
   declsElabbedFull   : Nat := 0
   declsElabMissImp   : Nat := 0
   declsElabIntFail   : Nat := 0
+  ixckStmtAttempted  : Nat := 0
+  ixckStmtPassed     : Nat := 0
+  ixckDeclAttempted  : Nat := 0
+  ixckDeclPassed     : Nat := 0
   deriving Repr, Inhabited
 
 /-- Aggregate audit summary across a slice. -/
 structure SliceAuditSummary where
   sliceName          : String
+  withImports        : Bool := false
+  ixckEnabled        : Bool := false
   filesTotal         : Nat := 0
   filesRawParsed     : Nat := 0
   filesRawElabbed    : Nat := 0
@@ -100,6 +125,15 @@ structure SliceAuditSummary where
   declsElabbedFull   : Nat := 0
   declsElabMissImp   : Nat := 0
   declsElabIntFail   : Nat := 0
+  totalImportedConsts : Nat := 0
+  totalImportedInsts  : Nat := 0
+  manifestsAttempted : Nat := 0
+  manifestsVerified  : Nat := 0
+  ixckStmtAttempted  : Nat := 0
+  ixckStmtPassed     : Nat := 0
+  ixckDeclAttempted  : Nat := 0
+  ixckDeclPassed     : Nat := 0
+  ixckSamples        : Array String := #[]
   parserBuckets      : Std.HashMap String BucketStats := {}
   elabBuckets        : Std.HashMap String BucketStats := {}
   stmtElabBuckets    : Std.HashMap String BucketStats := {}
@@ -114,9 +148,1025 @@ private def recordBucket (m : Std.HashMap String BucketStats) (fc : FailureClass
   let examples := if prev.examples.size < 3 then prev.examples.push ex else prev.examples
   m.insert fc.bucket { prev with count := prev.count + 1, examples }
 
+/-! ## Section 2: Off-Circuit `.olean` Transitive Import Loader (`Lean.importModules` → `ImportBridge`) -/
+
+/-- Cached pre-indexed view of a loaded `Lean.Environment` (`loadExts := false`, zero `unsafe`!).
+    Keeping a 1-slot cache keeps Peak RSS cleanly below 8 GiB across large slices. -/
+structure CachedLeanEnv where
+  importKey    : List (Lean.Name × Bool)
+  leanEnv      : Lean.Environment
+  classSet     : Std.HashSet Lean.Name
+  instsByClass : Std.HashMap Lean.Name (Array Lean.Name)
+
+/-- Parse a dotted Lean module/constant name string into `Lean.Name`. -/
+private def parseLeanName (s : String) : Lean.Name :=
+  let parts := s.splitOn "." |>.filter (!·.isEmpty)
+  parts.foldl (fun acc seg => Lean.Name.str acc seg) Lean.Name.anonymous
+
+/-- Last string component of a `Lean.Name`, or `""`. -/
+private def leanNameLastStr : Lean.Name → String
+  | .str _ s => s
+  | _ => ""
+
+/-- Scan `.forallE` binders of `ty` (fuel-bounded) to record `[instImplicit]` head classes
+    and check whether all binders are non-explicit (`implicit`/`strictImplicit`/`instImplicit`). -/
+private def analyzeLeanType (fuel : Nat) (ty : Lean.Expr) :
+    List Lean.Name × Bool × Option Lean.Name :=
+  let rec go : Nat → Lean.Expr → List Lean.Name → Bool → List Lean.Name × Bool × Option Lean.Name
+    | 0, _, clsAcc, allImp => (clsAcc, allImp, none)
+    | f + 1, e, clsAcc, allImp =>
+      match e with
+      | .mdata _ inner => go f inner clsAcc allImp
+      | .forallE _ dom body bi =>
+        let clsAcc1 :=
+          if bi == .instImplicit then
+            match dom.getAppFn with
+            | .const c _ => c :: clsAcc
+            | _ => clsAcc
+          else clsAcc
+        let allImp1 := allImp && (bi != .default)
+        go f body clsAcc1 allImp1
+      | ret =>
+        let retHead? := match ret.getAppFn with
+          | .const c _ => some c
+          | _ => none
+        (clsAcc, allImp, retHead?)
+  go fuel ty [] true
+
+/-- True if `nm` looks like a compiler/aux/recursor/equational name that should not be
+    registered as a typeclass instance. -/
+private def isSkippedInstName (nm : Lean.Name) : Bool :=
+  if Lean.isPrivateName nm then true
+  else
+    let last := leanNameLastStr nm
+    last.isEmpty ||
+    last.startsWith "_" ||
+    last == "mk" || last == "rec" || last == "recOn" || last == "casesOn" ||
+    last == "noConfusion" || last == "noConfusionType" || last == "below" ||
+    last == "brecOn" || last == "binductionOn" || last == "sizeOf_spec" ||
+    last.startsWith "eq_" || last.endsWith ".inj" || last.endsWith "_inj" ||
+    last.endsWith ".injEq" || last.startsWith "match_"
+
+/-- True if `nm`'s short name strongly indicates a Lean/Mathlib typeclass instance
+    (including `Decidable*` instances that accept explicit arguments, and parent subobject
+    projections `to<Parent>`). -/
+private def hasInstanceLikeShortName (nm : Lean.Name) : Bool :=
+  let last := leanNameLastStr nm
+  last.startsWith "inst" || last.startsWith "inferInstance" ||
+  last.startsWith "decEq" || last.startsWith "decLe" || last.startsWith "decLt" ||
+  last.startsWith "decidable" || last.startsWith "Decidable" ||
+  (last.startsWith "to" && last.length > 2)
+
+/-- Build the class & instance index for a freshly loaded `Lean.Environment` in a single pass
+    (zero `unsafe`, zero `loadExts`). -/
+private def indexLeanEnv (leanEnv : Lean.Environment) :
+    Std.HashSet Lean.Name × Std.HashMap Lean.Name (Array Lean.Name) := Id.run do
+  -- Pass 1: discover all classes (every constant appearing in an `[instImplicit]` binder)
+  let mut classSet : Std.HashSet Lean.Name := {}
+  let seedClasses : List Lean.Name := [
+    `Coe, `CoeT, `CoeTC, `CoeHTCT, `CoeOut, `CoeHead, `CoeTail, `CoeDep, `CoeFun, `CoeSort,
+    `OfNat, `Decidable, `DecidableEq, `DecidablePred, `DecidableRel, `Inhabited, `Nonempty,
+    `Subsingleton, `BEq, `Hashable, `Repr, `ToString, `LE, `LT, `GE, `GT,
+    `Add, `Sub, `Mul, `Div, `Mod, `Pow, `Neg, `Inv, `Zero, `One,
+    `HAdd, `HSub, `HMul, `HDiv, `HMod, `HPow, `HAppend, `HSMul, `HVAdd, `HVSub,
+    `HAnd, `HOr, `HXor, `HShiftLeft, `HShiftRight, `Complement, `SDiff,
+    `Membership, `HasSubset, `HasSSubset, `Union, `Inter, `EmptyCollection, `Singleton, `Insert,
+    `Bot, `Top, `Min, `Max, `Dvd, `HasEquiv, `DFunLike, `FunLike, `Fact
+  ]
+  for sc in seedClasses do
+    if (leanEnv.find? sc).isSome then
+      classSet := classSet.insert sc
+  for (_, ci) in leanEnv.constants.map₁ do
+    let (clsList, _, _) := analyzeLeanType 64 ci.type
+    for c in clsList do
+      classSet := classSet.insert c
+  -- Pass 2: index candidate instances by target class
+  let mut instsByClass : Std.HashMap Lean.Name (Array Lean.Name) := {}
+  for (nm, ci) in leanEnv.constants.map₁ do
+    if !isSkippedInstName nm then
+      let eligibleKind := match ci with
+        | .defnInfo _ | .thmInfo _ | .axiomInfo _ => true
+        | _ => false
+      if eligibleKind then
+        let (_, allImp, retHead?) := analyzeLeanType 64 ci.type
+        match retHead? with
+        | some clsNm =>
+          if classSet.contains clsNm && (allImp || hasInstanceLikeShortName nm) then
+            let prev := instsByClass.getD clsNm #[]
+            instsByClass := instsByClass.insert clsNm (prev.push nm)
+        | none => pure ()
+  return (classSet, instsByClass)
+
+/-- Split a line into non-empty whitespace-delimited tokens. -/
+private def splitWs (s : String) : List String :=
+  (s.splitOn " ").flatMap (fun p => p.splitOn "\t") |>.map trimStr |>.filter (!·.isEmpty)
+
+/-- True if character `c` can occur inside a Lean identifier component (including Unicode math letters). -/
+private def isIdentChar (c : Char) : Bool :=
+  c.isAlphanum || c == '_' || c == '\'' || c == '!' || c == '?' ||
+  (c.toNat >= 128 &&
+   c != '→' && c != '←' && c != '↔' && c != '↦' && c != '·' && c != '∀' && c != '∃' &&
+   c != 'λ' && c != '≤' && c != '≥' && c != '≠' && c != '∧' && c != '∨' && c != '¬' &&
+   c != '⟨' && c != '⟩' && c != '⦃' && c != '⦄' && c != '«' && c != '»' &&
+   c != '∈' && c != '∉' && c != '⊆' && c != '⊂' && c != '∪' && c != '∩' &&
+   c != '×' && c != '∘' && c != '•' && c != '∣' && c != '⊥' && c != '⊤' &&
+   c != '⊔' && c != '⊓' && c != '↑' && c != '⇑' && c != '↥' && c != '⁻' && c != '¹')
+
+/-- Extract identifier tokens (both full dotted `A.B.c` and trailing components) plus
+    all `open` / `namespace` prefixes declared in `src`. -/
+private def extractFileSeeds (src : String) : Array String × Array Lean.Name := Id.run do
+  let stripped := stripLeanComments src
+  let mut idSet : Std.HashSet String := {}
+  let mut ids : Array String := #[]
+  let mut cur : List Char := []
+  let flush := fun (cList : List Char) (s : Std.HashSet String) (a : Array String) =>
+    if cList.isEmpty then (s, a)
+    else
+      let tok := String.ofList cList.reverse
+      let tok := if tok.startsWith "." then (tok.drop 1).toString else tok
+      let tok := if tok.endsWith "." then (tok.dropEnd 1).toString else tok
+      if tok.isEmpty || s.contains tok then (s, a)
+      else (s.insert tok, a.push tok)
+  for ch in stripped.toList do
+    if isIdentChar ch || ch == '.' then
+      cur := ch :: cur
+    else
+      let (s', a') := flush cur idSet ids
+      idSet := s'
+      ids := a'
+      cur := []
+  let (s', a') := flush cur idSet ids
+  idSet := s'
+  ids := a'
+  -- Also push trailing segments of dotted tokens (for field/method names)
+  let baseCount := ids.size
+  for i in [0 : baseCount] do
+    let tok := ids[i]!
+    if (tok.splitOn ".").length > 1 then
+      for seg in tok.splitOn "." do
+        if !seg.isEmpty && !idSet.contains seg then
+          idSet := idSet.insert seg
+          ids := ids.push seg
+  -- Also map Mathlib Unicode blackboard-bold / lattice / delimiter tokens in `stripped`
+  let unicodeAliasChecks : List (String × List String) := [
+    ("ℂ", ["Complex"]), ("ℝ≥0∞", ["ENNReal"]), ("ℝ≥0", ["NNReal"]), ("ℝ", ["Real"]),
+    ("ℕ", ["Nat"]), ("ℤ", ["Int"]), ("ℚ", ["Rat"]),
+    ("⊤", ["Top.top", "True"]), ("⊥", ["Bot.bot", "False"]),
+    ("∅", ["EmptyCollection.emptyCollection"]),
+    ("‖", ["Norm.norm"]), ("⁅", ["Bracket.bracket"]), ("⟪", ["Inner.inner"]),
+    ("⟦", ["Quotient.mk''", "Quotient.mk"]),
+    ("∑", ["Finset.sum"]), ("∏", ["Finset.prod"]),
+    ("⨆", ["iSup"]), ("⨅", ["iInf"]), ("⋃", ["Set.iUnion"]), ("⋂", ["Set.iInter"]),
+    ("•", ["HSMul.hSMul", "SMul.smul"]), ("∘", ["Function.comp"]),
+    ("𝓝", ["nhds"]), ("π", ["Real.pi"])
+  ]
+  for (sym, targets) in unicodeAliasChecks do
+    if (stripped.splitOn sym).length > 1 then
+      for t in targets do
+        if !idSet.contains t then
+          idSet := idSet.insert t
+          ids := ids.push t
+  -- Extract `namespace` and `open` prefixes from lines
+  let mut nsSet : Std.HashSet Lean.Name := {}
+  let mut nsArr : Array Lean.Name := #[Lean.Name.anonymous]
+  nsSet := nsSet.insert Lean.Name.anonymous
+  let addNs := fun (nm : Lean.Name) (st : Std.HashSet Lean.Name) (arr : Array Lean.Name) =>
+    let rec pushPrefixes : Lean.Name → Std.HashSet Lean.Name → Array Lean.Name →
+        Std.HashSet Lean.Name × Array Lean.Name
+      | .anonymous, s, a => (s, a)
+      | n@(.str p _), s, a =>
+        let (s1, a1) := if s.contains n then (s, a) else (s.insert n, a.push n)
+        pushPrefixes p s1 a1
+      | .num p _, s, a => pushPrefixes p s a
+    pushPrefixes nm st arr
+  let mut nsStack : List Lean.Name := []
+  for rawLine in stripped.splitOn "\n" do
+    let toks := splitWs rawLine
+    match toks with
+    | "namespace" :: nmStr :: _ =>
+      let nm := parseLeanName nmStr
+      let full := match nsStack with
+        | top :: _ => top ++ nm
+        | [] => nm
+      nsStack := full :: nsStack
+      let (s1, a1) := addNs full nsSet nsArr
+      nsSet := s1; nsArr := a1
+      let (s2, a2) := addNs nm nsSet nsArr
+      nsSet := s2; nsArr := a2
+    | "end" :: _ =>
+      nsStack := nsStack.tailD []
+    | "open" :: rest =>
+      let rest1 := match rest with
+        | "scoped" :: r => r
+        | "classical" :: r => "Classical" :: r
+        | r => r
+      let mut stopOpen := false
+      for t in rest1 do
+        if t == "in" || t == "hiding" || t == "renaming" || t.startsWith "(" then
+          stopOpen := true
+        if !stopOpen then
+          let clean := t.replace "(" "" |>.replace ")" "" |>.replace "," ""
+          if !clean.isEmpty && clean != "scoped" then
+            let nm := parseLeanName clean
+            let (s1, a1) := addNs nm nsSet nsArr
+            nsSet := s1; nsArr := a1
+            if let top :: _ := nsStack then
+              let (s2, a2) := addNs (top ++ nm) nsSet nsArr
+              nsSet := s2; nsArr := a2
+    | _ => pure ()
+  return (ids, nsArr)
+
+/-- Core Lean / Mathlib operator & type symbols always seeded when present in `leanEnv`. -/
+private def coreImportedSeedNames : Array Lean.Name := #[
+  `Prop, `Sort, `Type, `True, `True.intro, `False, `False.elim, `Empty, `PEmpty,
+  `Not, `And, `And.intro, `And.left, `And.right, `Or, `Or.inl, `Or.inr, `Or.elim,
+  `Iff, `Iff.intro, `Iff.mp, `Iff.mpr, `Iff.rfl, `Iff.symm, `Iff.trans,
+  `Eq, `Eq.refl, `Eq.symm, `Eq.trans, `Eq.subst, `Eq.ndrec, `Eq.mp, `Eq.mpr, `rfl, `Ne, `HEq,
+  `Exists, `Exists.intro, `Exists.elim, `Subtype, `Subtype.mk, `Subtype.val, `Subtype.property,
+  `Sigma, `PSigma, `Prod, `Prod.mk, `Prod.fst, `Prod.snd, `PProd, `PProd.mk, `PProd.fst, `PProd.snd,
+  `Sum, `Sum.inl, `Sum.inr, `PSum, `Unit, `Unit.unit, `PUnit, `PUnit.unit,
+  `Bool, `Bool.true, `Bool.false, `Bool.not, `Bool.and, `Bool.or,
+  `Nat, `Nat.zero, `Nat.succ, `Nat.add, `Nat.sub, `Nat.mul, `Nat.div, `Nat.mod, `Nat.pow,
+  `Nat.le, `Nat.lt, `Nat.beq, `Nat.ble, `Nat.decEq, `Nat.decLe, `Nat.decLt,
+  `Int, `Int.ofNat, `Int.negSucc, `Char, `Char.ofNat, `String, `String.mk, `String.ofList,
+  `Option, `Option.none, `Option.some, `List, `List.nil, `List.cons, `List.append, `Array,
+  `Decidable, `Decidable.isTrue, `Decidable.isFalse, `Decidable.decide, `decide,
+  `DecidableEq, `DecidablePred, `DecidableRel, `ite, `dite, `cond,
+  `Nonempty, `Nonempty.intro, `Inhabited, `Inhabited.default, `default, `Subsingleton,
+  `Coe, `Coe.coe, `CoeT, `CoeT.coe, `CoeTC, `CoeTC.coe, `CoeHTCT, `CoeHTCT.coe,
+  `CoeOut, `CoeOut.coe, `CoeHead, `CoeTail, `CoeDep, `CoeFun, `CoeFun.coe, `CoeSort, `CoeSort.coe,
+  `DFunLike, `DFunLike.coe, `FunLike, `FunLike.coe,
+  `outParam, `semiOutParam, `optParam, `autoParam, `id, `Function.comp, `Function.const,
+  `OfNat, `OfNat.ofNat, `instOfNatNat, `Zero.toOfNat0, `One.toOfNat1,
+  `instHAdd, `instHSub, `instHMul, `instHDiv, `instHMod, `instHPow, `instHSMul, `instPowNat,
+  `instAddNat, `instSubNat, `instMulNat, `instDivNat, `instModNat, `instLENat, `instLTNat,
+  `instDecidableEqNat, `instDecidableLeNat, `instDecidableLtNat,
+  `instDecidableAnd, `instDecidableOr, `instDecidableNot, `instDecidableIff,
+  `instDecidableTrue, `instDecidableFalse, `instDecidableEqBool,
+  `HAdd, `HAdd.hAdd, `HSub, `HSub.hSub,
+  `HMul, `HMul.hMul, `HDiv, `HDiv.hDiv, `HMod, `HMod.hMod, `HPow, `HPow.hPow,
+  `HAppend, `HAppend.hAppend, `HAnd, `HAnd.hAnd, `HOr, `HOr.hOr, `HXor, `HXor.hXor,
+  `HShiftLeft, `HShiftLeft.hShiftLeft, `HShiftRight, `HShiftRight.hShiftRight,
+  `HSMul, `HSMul.hSMul, `HVAdd, `HVAdd.hVAdd, `HVSub, `HVSub.hVSub,
+  `Add, `Add.add, `Sub, `Sub.sub, `Mul, `Mul.mul, `Div, `Div.div, `Mod, `Mod.mod,
+  `Pow, `Pow.pow, `Neg, `Neg.neg, `Inv, `Inv.inv, `Zero, `Zero.zero, `One, `One.one,
+  `LE, `LE.le, `LT, `LT.lt, `GE, `GE.ge, `GT, `GT.gt, `BEq, `BEq.beq,
+  `Membership, `Membership.mem, `HasSubset, `HasSubset.Subset, `HasSSubset, `HasSSubset.SSubset,
+  `Union, `Union.union, `Inter, `Inter.inter, `SDiff, `SDiff.sdiff,
+  `EmptyCollection, `EmptyCollection.emptyCollection, `Singleton, `Singleton.singleton,
+  `Insert, `Insert.insert, `Bot, `Bot.bot, `Top, `Top.top, `Min, `Min.min, `Max, `Max.max,
+  `Dvd, `Dvd.dvd, `Complement, `Complement.complement, `HasEquiv, `HasEquiv.Equiv,
+  `Set, `Set.image, `Set.preimage, `Equiv, `Function.Embedding, `Classical.propDecidable,
+  `Classical.choice, `propext, `Quot, `Quot.mk, `Quot.lift, `Quot.ind, `Quot.sound,
+  `funext, `congrArg, `congrFun, `congr, `absurd, `mt, `not_not, `of_eq_true, `eq_true, `eq_false,
+  `if_pos, `if_neg, `ite_true, `ite_false, `and_true, `true_and, `and_false, `false_and,
+  `and_self, `or_true, `true_or, `or_false, `false_or, `or_self, `not_true, `not_true_eq_false,
+  `not_false_eq_true, `eq_self, `iff_self, `true_iff, `iff_true, `false_iff, `iff_false,
+  `imp_self, `true_imp_iff, `false_imp_iff, `Nat.add_zero, `Nat.zero_add, `Nat.mul_zero,
+  `Nat.zero_mul, `Nat.mul_one, `Nat.one_mul, `Bool.not_true, `Bool.not_false,
+  `Bool.and_true, `Bool.true_and, `Bool.or_false, `Bool.false_or, `List.append_nil, `List.nil_append
+]
+
+/-- Curated canonical simp theorems seeded when present in the loaded transitive closure. -/
+private def canonicalSimpSeeds : List Lean.Name := [
+  `if_pos, `if_neg, `ite_true, `ite_false,
+  `and_true, `true_and, `and_false, `false_and, `and_self,
+  `or_true, `true_or, `or_false, `false_or, `or_self,
+  `not_true, `not_true_eq_false, `not_false_eq_true, `not_not,
+  `eq_self, `iff_self, `true_iff, `iff_true, `false_iff, `iff_false,
+  `imp_self, `true_imp_iff, `false_imp_iff,
+  `Nat.add_zero, `Nat.zero_add, `Nat.mul_zero, `Nat.zero_mul, `Nat.mul_one, `Nat.one_mul,
+  `Bool.not_true, `Bool.not_false, `Bool.and_true, `Bool.true_and, `Bool.or_false, `Bool.false_or,
+  `List.append_nil, `List.nil_append
+]
+
+/-- Fast zero-hash conversion `Lean.Name → Ix.Name` using `Ix.Frontend.Name.mk*` (`dummyAddr`)
+    so loading thousands of `.olean` constants never invokes per-node BLAKE3 hashing! -/
+private def fastNameS : Lean.Name → Ix.Name
+  | .anonymous => Name.mkAnon
+  | .str p s => Name.mkStr (fastNameS p) s
+  | .num p n => Name.mkNat (fastNameS p) n
+
+/-- Fast zero-hash conversion `Lean.Level → Ix.Level` (`dummyAddr`). -/
+private def fastLevelS : Lean.Level → Ix.Level
+  | .zero => Level.mkZero
+  | .succ u => Level.mkSucc (fastLevelS u)
+  | .max u v => Level.mkMax (fastLevelS u) (fastLevelS v)
+  | .imax u v => Level.mkIMax (fastLevelS u) (fastLevelS v)
+  | .param n => Level.mkParam (fastNameS n)
+  | .mvar m => Level.mkMVar (fastNameS m.name)
+
+/-- Fast zero-hash conversion `Lean.Expr → Ix.Expr` (`dummyAddr`, dropping `.mdata` wrappers). -/
+private def fastExprS : Lean.Expr → Ix.Expr
+  | .bvar i => Expr.mkBVar i
+  | .fvar x => Expr.mkFVar (fastNameS x.name)
+  | .mvar x => Expr.mkMVar (fastNameS x.name)
+  | .sort u => Expr.mkSort (fastLevelS u)
+  | .const n us => Expr.mkConst (fastNameS n) (us.map fastLevelS).toArray
+  | .app f a => Expr.mkApp (fastExprS f) (fastExprS a)
+  | .lam n t b bi => Expr.mkLam (fastNameS n) (fastExprS t) (fastExprS b) bi
+  | .forallE n t b bi => Expr.mkForallE (fastNameS n) (fastExprS t) (fastExprS b) bi
+  | .letE n t v b nd => Expr.mkLetE (fastNameS n) (fastExprS t) (fastExprS v) (fastExprS b) nd
+  | .lit l => Expr.mkLit l
+  | .mdata _ e => fastExprS e
+  | .proj s i e => Expr.mkProj (fastNameS s) i (fastExprS e)
+
+private def fastConstValS (cv : Lean.ConstantVal) : Ix.ConstantVal :=
+  { name := fastNameS cv.name, levelParams := (cv.levelParams.map fastNameS).toArray, type := fastExprS cv.type }
+
+/-- Convert a `Lean.ConstantInfo` into an `Ix.ConstantInfo` cheaply (zero per-node BLAKE3):
+    for proof-irrelevant imported `.thmInfo` and `.opaqueInfo`, preserve the exact kernel `type`
+    while substituting a tiny closed placeholder for the body! -/
+private def canonImportedConst (ci : Lean.ConstantInfo) : Ix.ConstantInfo :=
+  match ci with
+  | .axiomInfo v =>
+    .axiomInfo { cnst := fastConstValS v.toConstantVal, isUnsafe := v.isUnsafe }
+  | .defnInfo v =>
+    .defnInfo {
+      cnst := fastConstValS v.toConstantVal
+      value := fastExprS v.value
+      hints := v.hints
+      safety := v.safety
+      all := (v.all.map fastNameS).toArray
+    }
+  | .thmInfo v =>
+    .thmInfo {
+      cnst := fastConstValS v.toConstantVal
+      value := Expr.mkConst (Name.mkStr2 (str% "_Ix") (str% "importedProof")) #[]
+      all := (v.all.map fastNameS).toArray
+    }
+  | .opaqueInfo v =>
+    .opaqueInfo {
+      cnst := fastConstValS v.toConstantVal
+      value := Expr.mkConst (Name.mkStr2 (str% "_Ix") (str% "importedOpaque")) #[]
+      isUnsafe := v.isUnsafe
+      all := (v.all.map fastNameS).toArray
+    }
+  | .quotInfo v =>
+    .quotInfo { cnst := fastConstValS v.toConstantVal, kind := v.kind }
+  | .inductInfo v =>
+    .inductInfo {
+      cnst := fastConstValS v.toConstantVal
+      numParams := v.numParams, numIndices := v.numIndices
+      all := (v.all.map fastNameS).toArray, ctors := (v.ctors.map fastNameS).toArray
+      numNested := v.numNested, isRec := v.isRec, isUnsafe := v.isUnsafe
+      isReflexive := v.isReflexive
+    }
+  | .ctorInfo v =>
+    .ctorInfo {
+      cnst := fastConstValS v.toConstantVal
+      induct := fastNameS v.induct, cidx := v.cidx
+      numParams := v.numParams, numFields := v.numFields, isUnsafe := v.isUnsafe
+    }
+  | .recInfo v =>
+    .recInfo {
+      cnst := fastConstValS v.toConstantVal
+      all := (v.all.map fastNameS).toArray
+      numParams := v.numParams, numIndices := v.numIndices
+      numMotives := v.numMotives, numMinors := v.numMinors
+      rules := (v.rules.map fun r => { ctor := fastNameS r.ctor, nfields := r.nfields, rhs := fastExprS r.rhs }).toArray
+      k := v.k, isUnsafe := v.isUnsafe
+    }
+
+/-- Compute the owner module string of `nm` in `leanEnv`. -/
+private def ownerModuleOf (leanEnv : Lean.Environment) (nm : Lean.Name) : String :=
+  match leanEnv.getModuleIdxFor? nm with
+  | some modIdx =>
+    if h : modIdx.toNat < leanEnv.header.moduleNames.size then
+      (leanEnv.header.moduleNames[modIdx.toNat]'h).toString
+    else ""
+  | none => ""
+
+/-- Construct a `VisibilityEntry` for an imported `Lean.ConstantInfo`. -/
+private def mkVisEntryForImported (leanEnv : Lean.Environment) (nm : Lean.Name)
+    (ci : Lean.ConstantInfo) : VisibilityEntry :=
+  let owner := ownerModuleOf leanEnv nm
+  let isPriv := Lean.isPrivateName nm
+  let vis : ExportVisibility := if isPriv then .privateOnly else .exported
+  let form : ExportForm :=
+    if isPriv then .absent
+    else match ci with
+      | .thmInfo _ | .axiomInfo _ | .opaqueInfo _ => .asAxiom
+      | .defnInfo dv =>
+        match dv.hints with
+        | .opaque => .asAxiom
+        | _ => .asIs
+      | _ => .asIs
+  { constName := nm.toString, ownerModule := owner, visibility := vis, exportForm := form }
+
+/-- True if every constant mentioned in `ty`'s return type (after peeling `.forallE`s) is
+    either in `visited` or is a class/core constant (so we pull relevant instances without
+    importing thousands of unrelated Mathlib instances!). -/
+private def instanceReturnRelevant (visited : Std.HashSet Lean.Name) (ty : Lean.Expr) : Bool := Id.run do
+  let rec peel : Nat → Lean.Expr → Lean.Expr
+    | 0, e => e
+    | f + 1, .mdata _ inner => peel f inner
+    | f + 1, .forallE _ _ b _ => peel f b
+    | _, e => e
+  let ret := peel 64 ty
+  let args := ret.getAppArgs
+  -- Blanket / polymorphic instances (whose arguments are only bvars/sorts) are always relevant!
+  let mut hasAnyConst := false
+  let mut allKnown := true
+  for a in args do
+    let consts := a.getUsedConstants
+    for c in consts do
+      hasAnyConst := true
+      if !visited.contains c then
+        allKnown := false
+  return (!hasAnyConst) || allKnown
+
+/-- Build a minimal deterministic `RoleTableV6` byte buffer for self-authenticating
+    `ImportManifestV2` snapshot verification in `--with-imports` mode. -/
+private def mkHarnessRoleTableBytes : Except String ByteArray := do
+  let bound : Array (Nat × Ixon.V6.Addr64) :=
+    (List.range tier0Count).toArray.map fun i =>
+      (i, ⟨(AddressV1.b2m16Pure s!"ix/audit/role/{i}".toUTF8).hash⟩)
+  let rt : RoleTableV6 := { version := IxVersion.current, bound, evidence := #[] }
+  rt.encode
+
+/-- Load transitive imports for `relPath` from `.olean` files via `Lean.importModules`,
+    compute the demand-driven transitive closure, feed it through `ImportBridge.loadFromIxEnvironment`,
+    and optionally self-verify a real `ImportManifestV2` / `ImportBundleV2` snapshot! -/
+private def loadImportsForFile (cacheRef : IO.Ref (Option CachedLeanEnv))
+    (relPath src : String) (verifyManifest : Bool) (maxConsts : Nat := 4500) :
+    IO (LoadedImportEnv × Nat × Bool × Bool) := do
+  let (isModFile, edges0) := extractFileImportEdges src
+  let hasPreludeCmd :=
+    (stripLeanComments src).splitOn "\n" |>.take 15 |>.any fun ln =>
+      (splitWs ln) == ["prelude"]
+  let edges : List ImportEdge :=
+    if edges0.isEmpty && !hasPreludeCmd then
+      [{ target := "Init", isExported := true, importAll := false }]
+    else
+      edges0
+  let importsRaw : List (Lean.Name × Bool) :=
+    edges.map (fun e => (parseLeanName e.target, e.importAll))
+  if importsRaw.isEmpty then
+    return ({ elabEnv := IxElabEnv.empty, parserEnv := defaultParserEnv }, 0, false, false)
+  let importKey := importsRaw.toArray.qsort (fun a b => a.1.toString < b.1.toString) |>.toList
+  -- 1. Check 1-slot cache (keeps Peak RSS bounded cleanly!)
+  let cached? ← cacheRef.get
+  let entry? : Option CachedLeanEnv ← match cached? with
+    | some c =>
+      if c.importKey == importKey then pure (some c)
+      else pure none
+    | none => pure none
+  let cached ← match entry? with
+    | some c => pure c
+    | none => do
+      -- Clear previous cache slot first so refcount frees old `Lean.Environment` immediately!
+      cacheRef.set none
+      -- Fast on-disk `.olean` filter via `Lean.findOLean` (0.01ms, 0 bytes RAM!) so missing/renamed
+      -- modules NEVER trigger repeated `Lean.importModules` calls that leak mmap regions!
+      let mut validImports : Array Lean.Import := #[]
+      for (modNm, impAll) in importKey do
+        let existsOnDisk ← try
+          let _ ← Lean.findOLean modNm
+          pure true
+        catch _ => pure false
+        if existsOnDisk then
+          validImports := validImports.push { module := modNm, importAll := impAll, isExported := true, isMeta := false }
+      let leanImports : Array Lean.Import :=
+        if validImports.isEmpty then #[{ module := `Init, importAll := false, isExported := true, isMeta := false }]
+        else validImports
+      let leanEnv ←
+        try
+          Lean.importModules leanImports {} 0 #[] false
+        catch _ =>
+          Lean.importModules #[{ module := `Init }] {} 0 #[] false
+      let (classSet, instsByClass) := indexLeanEnv leanEnv
+      let fresh : CachedLeanEnv := { importKey, leanEnv, classSet, instsByClass }
+      cacheRef.set (some fresh)
+      pure fresh
+  let leanEnv := cached.leanEnv
+  let (fileTokens, nsPrefixes) := extractFileSeeds src
+  -- 2. Seed worklist with core symbols + all file tokens resolved across active namespaces
+  let mut visited : Std.HashSet Lean.Name := {}
+  let mut work : Array Lean.Name := #[]
+  let mut directSeeds : Array Lean.Name := #[]
+  let pushConst (nm : Lean.Name) (isDirect : Bool) (v : Std.HashSet Lean.Name)
+      (w : Array Lean.Name) (d : Array Lean.Name) :
+      Std.HashSet Lean.Name × Array Lean.Name × Array Lean.Name :=
+    if v.contains nm then (v, w, d)
+    else match leanEnv.find? nm with
+      | some _ => (v.insert nm, w.push nm, if isDirect && d.size < 48 then d.push nm else d)
+      | none => (v, w, d)
+  for c in coreImportedSeedNames do
+    let (v1, w1, d1) := pushConst c false visited work directSeeds
+    visited := v1; work := w1; directSeeds := d1
+  for tok in fileTokens do
+    let relNm := parseLeanName tok
+    for ns in nsPrefixes do
+      let cand := if ns.isAnonymous then relNm else ns ++ relNm
+      let (v1, w1, d1) := pushConst cand true visited work directSeeds
+      visited := v1; work := w1; directSeeds := d1
+  -- 3. Demand-driven BFS transitive closure over types, structures, inductives & reducible defs
+  let mut headIdx : Nat := 0
+  let maxIters := maxConsts * 2
+  let mut iter : Nat := 0
+  while headIdx < work.size && visited.size < maxConsts && iter < maxIters do
+    let nm := work[headIdx]!
+    headIdx := headIdx + 1
+    iter := iter + 1
+    if let some ci := leanEnv.find? nm then
+      -- Dependencies of `ci.type`
+      for dep in ci.type.getUsedConstants do
+        if visited.size < maxConsts then
+          let (v1, w1, d1) := pushConst dep false visited work directSeeds
+          visited := v1; work := w1; directSeeds := d1
+      -- Dependencies of bodies (for abbrevs / projections / instances / small defs)
+      match ci with
+      | .defnInfo dv =>
+        let expandVal :=
+          dv.hints == .abbrev || hasInstanceLikeShortName nm ||
+          (leanNameLastStr nm).startsWith "to" || dv.value.getUsedConstants.size <= 24
+        if expandVal then
+          for dep in dv.value.getUsedConstants do
+            if visited.size < maxConsts then
+              let (v1, w1, d1) := pushConst dep false visited work directSeeds
+              visited := v1; work := w1; directSeeds := d1
+      | .inductInfo iv =>
+        for a in iv.all do
+          let (v1, w1, d1) := pushConst a false visited work directSeeds
+          visited := v1; work := w1; directSeeds := d1
+        for c in iv.ctors do
+          let (v1, w1, d1) := pushConst c false visited work directSeeds
+          visited := v1; work := w1; directSeeds := d1
+        for suf in ["rec", "casesOn", "recOn"] do
+          let (v1, w1, d1) := pushConst (nm.str suf) false visited work directSeeds
+          visited := v1; work := w1; directSeeds := d1
+        if let some si := Lean.getStructureInfo? leanEnv nm then
+          for fi in si.fieldInfo do
+            let (v1, w1, d1) := pushConst fi.projFn false visited work directSeeds
+            visited := v1; work := w1; directSeeds := d1
+          for pi in si.parentInfo do
+            let (v1, w1, d1) := pushConst pi.structName false visited work directSeeds
+            visited := v1; work := w1; directSeeds := d1
+            let (v2, w2, d2) := pushConst pi.projFn false visited work directSeeds
+            visited := v2; work := w2; directSeeds := d2
+      | .ctorInfo cv =>
+        let (v1, w1, d1) := pushConst cv.induct false visited work directSeeds
+        visited := v1; work := w1; directSeeds := d1
+      | _ => pure ()
+  -- 3b. Dot-notation method discovery: for every type/namespace already in `visited` plus
+  --     core Lean/Mathlib namespaces (`Function`, `Set`, `Nat`, ...), check short identifier
+  --     tokens from `src` (`f.Surjective` → `Function.Surjective`, `n.factorial` → `Nat.factorial`)!
+  let dotBaseWorkSize := work.size
+  let shortFieldToks : Array String :=
+    fileTokens.filter fun t => !t.isEmpty && (t.splitOn ".").length == 1 && t.length <= 40
+  let mut dotAdded : Nat := 0
+  let coreDotNamespaces : Array Lean.Name := #[
+    `Function, `Set, `Nat, `Int, `List, `Option, `Bool, `Eq, `Iff, `And, `Or,
+    `Subtype, `Prod, `Sum, `Finset, `Filter, `Metric, `Real, `Complex
+  ]
+  for nsNm in coreDotNamespaces do
+    for fld in shortFieldToks do
+      if dotAdded < 300 && visited.size < maxConsts + 450 then
+        let cand := nsNm.str fld
+        if !visited.contains cand then
+          if (leanEnv.find? cand).isSome then
+            let (v1, w1, d1) := pushConst cand false visited work directSeeds
+            visited := v1; work := w1; directSeeds := d1
+            dotAdded := dotAdded + 1
+  for i in [0 : dotBaseWorkSize] do
+    if dotAdded < 300 && visited.size < maxConsts + 450 then
+      let typeNm := work[i]!
+      let isDotBase : Bool := match leanEnv.find? typeNm with
+        | some (.inductInfo _) => true
+        | some (.defnInfo dv) =>
+          (match dv.hints with | .abbrev => true | _ => false) ||
+          typeNm == `Set || typeNm == `Function
+        | _ => false
+      if isDotBase then
+        for fld in shortFieldToks do
+          if dotAdded < 300 && visited.size < maxConsts + 450 then
+            let cand := typeNm.str fld
+            if !visited.contains cand then
+              if (leanEnv.find? cand).isSome then
+                let (v1, w1, d1) := pushConst cand false visited work directSeeds
+                visited := v1; work := w1; directSeeds := d1
+                dotAdded := dotAdded + 1
+  -- Expand dependencies of newly discovered dot-notation methods (bounded)
+  let mut dotHead := dotBaseWorkSize
+  let mut dotIter : Nat := 0
+  while dotHead < work.size && visited.size < maxConsts + 650 && dotIter < 650 do
+    let nm := work[dotHead]!
+    dotHead := dotHead + 1
+    dotIter := dotIter + 1
+    if let some ci := leanEnv.find? nm then
+      for dep in ci.type.getUsedConstants do
+        if visited.size < maxConsts + 650 then
+          let (v1, w1, d1) := pushConst dep false visited work directSeeds
+          visited := v1; work := w1; directSeeds := d1
+  -- 4. Pull relevant typeclass instances for every reachable class in `visited`!
+  --    Prioritize core bridge instances (`instHMul`, `instHAdd`, `instHPow`, `One.toOfNat1`,
+  --    `Zero.toOfNat0`, `to<Parent>` subobject projections) FIRST so they are never truncated!
+  let mut importedInstEntries : Array InstanceEntry := #[]
+  let mut addedInstNames : Std.HashSet Lean.Name := {}
+  let mut instAdded : Nat := 0
+  let maxInstsTotal : Nat := 900
+  let visitedSnapshot := visited
+  -- 4a. Core algebraic/heterogeneous bridge instances & parent subobject projections already in `visited`
+  let priorityBridgeInsts : Array (Lean.Name × Lean.Name) := #[
+    (`instHAdd, `HAdd), (`instHSub, `HSub), (`instHMul, `HMul), (`instHDiv, `HDiv),
+    (`instHMod, `HMod), (`instHPow, `HPow), (`instHSMul, `HSMul), (`instPowNat, `Pow),
+    (`instOfNatNat, `OfNat), (`Zero.toOfNat0, `OfNat), (`One.toOfNat1, `OfNat),
+    (`instAddNat, `Add), (`instSubNat, `Sub), (`instMulNat, `Mul), (`instDivNat, `Div),
+    (`instModNat, `Mod), (`instLENat, `LE), (`instLTNat, `LT),
+    (`Classical.propDecidable, `Decidable), (`instDecidableAnd, `Decidable),
+    (`instDecidableOr, `Decidable), (`instDecidableNot, `Decidable),
+    (`instDecidableIff, `Decidable), (`instDecidableTrue, `Decidable),
+    (`instDecidableFalse, `Decidable), (`instDecidableEqNat, `DecidableEq),
+    (`instDecidableLeNat, `Decidable), (`instDecidableLtNat, `Decidable)
+  ]
+  for (instNm, clsNm) in priorityBridgeInsts do
+    if !addedInstNames.contains instNm then
+      if let some ici := leanEnv.find? instNm then
+        let (v1, w1, d1) := pushConst instNm false visited work directSeeds
+        visited := v1; work := w1; directSeeds := d1
+        for dep in ici.type.getUsedConstants do
+          if visited.size < maxConsts + 1000 then
+            let (v2, w2, d2) := pushConst dep false visited work directSeeds
+            visited := v2; work := w2; directSeeds := d2
+        importedInstEntries := importedInstEntries.push {
+          instName := fastNameS instNm
+          className := fastNameS clsNm
+          prio := 1000
+        }
+        addedInstNames := addedInstNames.insert instNm
+        instAdded := instAdded + 1
+  -- 4b. Parent subobject projections (`to<Parent>`) for every reachable class in `visitedSnapshot`
+  for nm in work do
+    if cached.classSet.contains nm && instAdded < maxInstsTotal then
+      if let some si := Lean.getStructureInfo? leanEnv nm then
+        for pi in si.parentInfo do
+          if cached.classSet.contains pi.structName && !addedInstNames.contains pi.projFn && instAdded < maxInstsTotal then
+            if let some ici := leanEnv.find? pi.projFn then
+              let (v1, w1, d1) := pushConst pi.projFn false visited work directSeeds
+              visited := v1; work := w1; directSeeds := d1
+              for dep in ici.type.getUsedConstants do
+                if visited.size < maxConsts + 1000 then
+                  let (v2, w2, d2) := pushConst dep false visited work directSeeds
+                  visited := v2; work := w2; directSeeds := d2
+              importedInstEntries := importedInstEntries.push {
+                instName := fastNameS pi.projFn
+                className := fastNameS pi.structName
+                prio := 1000
+              }
+              addedInstNames := addedInstNames.insert pi.projFn
+              instAdded := instAdded + 1
+  -- 4c. Remaining relevant class instances up to `maxInstsTotal`
+  for nm in work do
+    if cached.classSet.contains nm && instAdded < maxInstsTotal then
+      let cands := cached.instsByClass.getD nm #[]
+      let mut perClass : Nat := 0
+      for instNm in cands do
+        if perClass < 48 && instAdded < maxInstsTotal && !addedInstNames.contains instNm then
+          if let some ici := leanEnv.find? instNm then
+            if visitedSnapshot.contains instNm || instanceReturnRelevant visitedSnapshot ici.type then
+              let (v1, w1, d1) := pushConst instNm false visited work directSeeds
+              visited := v1; work := w1; directSeeds := d1
+              for dep in ici.type.getUsedConstants do
+                if visited.size < maxConsts + 1000 then
+                  let (v2, w2, d2) := pushConst dep false visited work directSeeds
+                  visited := v2; work := w2; directSeeds := d2
+              importedInstEntries := importedInstEntries.push {
+                instName := fastNameS instNm
+                className := fastNameS nm
+                prio := 1000
+              }
+              addedInstNames := addedInstNames.insert instNm
+              perClass := perClass + 1
+              instAdded := instAdded + 1
+  -- 5. Convert collected closure into `Array Ix.ConstantInfo`, `VisibilityEnv`, and `ImportedMetadata`
+  let mut ixConstArr : Array Ix.ConstantInfo := #[]
+  let mut visEntries : List VisibilityEntry := []
+  let mut classNamesIx : List Ix.Name := []
+  let mut structInfosIx : List StructInfo := []
+  let mut manifestSample : Array (Ix.ConstantInfo × VisibilityEntry) := #[]
+  let directSet : Std.HashSet Lean.Name :=
+    directSeeds.foldl (fun acc n => acc.insert n) {}
+  for nm in work do
+    if let some ci := leanEnv.find? nm then
+      let ixCi := canonImportedConst ci
+      let ixNm := (Expr.ConstantInfo.getCnstPure ixCi).name
+      ixConstArr := ixConstArr.push ixCi
+      let ve := mkVisEntryForImported leanEnv nm ci
+      visEntries := ve :: visEntries
+      if directSet.contains nm && manifestSample.size < 24 && ve.visibility == .exported then
+        manifestSample := manifestSample.push (ixCi, ve)
+      if cached.classSet.contains nm then
+        classNamesIx := ixNm :: classNamesIx
+      if let some si := Lean.getStructureInfo? leanEnv nm then
+        if let .inductInfo iv := ci then
+          let ctorNm := match iv.ctors with | c :: _ => fastNameS c | [] => Name.mkAnon
+          let mut fArr : Array StructFieldInfo := #[]
+          for idx in [0 : si.fieldInfo.size] do
+            let fi := si.fieldInfo[idx]!
+            fArr := fArr.push {
+              fieldName := fastNameS fi.fieldName
+              projFnName := fastNameS fi.projFn
+              fieldIdx := idx
+              binderInfo := fi.binderInfo
+              isSubobject := fi.subobject?.isSome
+            }
+          let pArr := si.parentInfo.map fun pi => fastNameS pi.structName
+          structInfosIx := {
+            structName := ixNm
+            ctorName := ctorNm
+            numParams := iv.numParams
+            fields := fArr
+            parents := pArr
+            isClass := cached.classSet.contains nm
+          } :: structInfosIx
+  -- Build VisibilityEnv respecting `import` vs `import all` + module graph
+  let currMod := moduleNameOfRelPath relPath
+  let mut modAccesses : List ModuleAccess := []
+  for modNm in leanEnv.header.moduleNames do
+    let mStr := modNm.toString
+    let directAll := edges.any fun e => e.target == mStr && e.importAll
+    modAccesses := {
+      moduleName := mStr
+      seesPublic := true
+      seesPrivate := directAll
+      isPubliclyExported := true
+    } :: modAccesses
+  let visEnv : VisibilityEnv := {
+    currModule := currMod
+    isModuleFile := isModFile
+    moduleAccesses := modAccesses
+    entries := visEntries
+    hiddenTargets := []
+  }
+  let simpNamesIx : List Ix.Name := canonicalSimpSeeds.filterMap fun sNm =>
+    if visited.contains sNm then some (fastNameS sNm) else none
+  let metaInfo : ImportedMetadata := {
+    classNames := classNamesIx
+    instances := importedInstEntries.toList
+    simpLemmas := simpNamesIx
+    structInfos := structInfosIx
+  }
+  let loaded := loadFromConstArray ixConstArr visEnv metaInfo defaultParserEnv false
+  -- 6. Self-verify a real authenticated `ImportManifestV2` / `ImportBundleV2` snapshot on direct imports!
+  let mut manAttempt := false
+  let mut manOk := false
+  if verifyManifest && !manifestSample.isEmpty then
+    match mkHarnessRoleTableBytes with
+    | .ok rtBytes =>
+      let mut modGraph : List (String × List ImportEdge) := [(currMod, edges)]
+      for i in [0 : leanEnv.header.moduleNames.size] do
+        let mStr := leanEnv.header.moduleNames[i]!.toString
+        let mEdges : List ImportEdge :=
+          if h : i < leanEnv.header.moduleData.size then
+            (leanEnv.header.moduleData[i]'h).imports.toList.map fun imp =>
+              { target := imp.module.toString, isExported := imp.isExported, importAll := imp.importAll, isMeta := imp.isMeta }
+          else []
+        modGraph := (mStr, mEdges) :: modGraph
+      -- Filter sample to symbols whose owner module is within the 64-hop circuit visibility bound
+      let circuitAcc := computeModuleAccesses modGraph currMod isModFile 64
+      let reachSet : Std.HashSet String :=
+        circuitAcc.foldl (fun s a => if a.seesPublic then s.insert a.moduleName else s) {}
+      let checkedSample := manifestSample.filter fun (_, ve) => reachSet.contains ve.ownerModule
+      if !checkedSample.isEmpty then
+        manAttempt := true
+        let pspec : AuthParserSpecV1 := { entries := [] }
+        match buildAuthenticatedImportBundleV2 checkedSample pspec rtBytes modGraph [] with
+        | .ok (bundle, impAddr) =>
+          match loadFromImportBundleV2 bundle impAddr currMod isModFile edges with
+          | .ok _ => manOk := true
+          | .error e =>
+            IO.eprintln s!"    [manifest-diag] loadFromImportBundleV2 err: {e}"
+            manOk := false
+        | .error e =>
+          IO.eprintln s!"    [manifest-diag] buildBundle err: {e}"
+          manOk := false
+    | .error _ => manOk := false
+  return (loaded, importedInstEntries.size, manAttempt, manOk)
+
+/-! ## Section 3: Real `IxCK` Kernel Sanity Checker (`Ix.Kernel.ensureSortCore` / `inferTypeCore` / `isDefEqCore`) -/
+
+/-- Convert `Ix.Name` to `Ix.Kernel.Name`. -/
+private def ixNameToKernel : Ix.Name → Ix.Kernel.Name
+  | .anonymous _ => .anonymous
+  | .str p s _ => .str (ixNameToKernel p) s
+  | .num p n _ => .num (ixNameToKernel p) n
+
+/-- Map `Ix.Name` to `Ix.Kernel.Key .source` (binding standard roles via `Role.ofLeanName?`). -/
+private def ixNameToKernelKey (nm : Ix.Name) : Ix.Kernel.Key .source :=
+  let kn := ixNameToKernel nm
+  match Ix.Kernel.Role.ofLeanName? kn with
+  | some r => .role r
+  | none => .id kn
+
+/-- Resolve a universe parameter name to its positional `LevelParam` index. -/
+private def resolveLevelParamIdx (lps : Array Ix.Name) (n : Ix.Name) : Ix.Kernel.LevelParam :=
+  match lps.findIdx? (fun p => Name.beqStruct p n) with
+  | some idx => idx
+  | none => 0
+
+/-- Convert `Ix.Level` to `Ix.Kernel.Level` using positional `LevelParam` indices from `lps`. -/
+private def ixLevelToKernel (lps : Array Ix.Name) : Ix.Level → Ix.Kernel.Level
+  | .zero _ => .zero
+  | .succ u _ => .succ (ixLevelToKernel lps u)
+  | .max u v _ => .max (ixLevelToKernel lps u) (ixLevelToKernel lps v)
+  | .imax u v _ => .imax (ixLevelToKernel lps u) (ixLevelToKernel lps v)
+  | .param n _ => .param (resolveLevelParamIdx lps n)
+  | .mvar n _ => .param (resolveLevelParamIdx lps n)
+
+/-- Convert `Ix.Expr` to `Ix.Kernel.Expr .source` (stripping `.mdata`). -/
+private def ixExprToKernel (lps : Array Ix.Name) (fuel : Nat) (e : Ix.Expr) : Option (Ix.Kernel.Expr .source) :=
+  match fuel with
+  | 0 => none
+  | f + 1 =>
+    match e with
+    | .bvar i _ => some (.bvar i)
+    | .fvar _ _ => none
+    | .mvar _ _ => none
+    | .sort u _ => some (.sort (ixLevelToKernel lps u))
+    | .const nm us _ => some (.const (ixNameToKernelKey nm) (us.toList.map (ixLevelToKernel lps)))
+    | .app fn a _ => do
+      let kf ← ixExprToKernel lps f fn
+      let ka ← ixExprToKernel lps f a
+      pure (.app kf ka)
+    | .lam _ ty b _ _ => do
+      let kt ← ixExprToKernel lps f ty
+      let kb ← ixExprToKernel lps f b
+      pure (.lam kt kb Ix.Kernel.BinderMeta.leanNever)
+    | .forallE _ ty b _ _ => do
+      let kt ← ixExprToKernel lps f ty
+      let kb ← ixExprToKernel lps f b
+      pure (.forallE kt kb Ix.Kernel.BinderMeta.leanNever)
+    | .letE _ ty v b nd _ => do
+      let kt ← ixExprToKernel lps f ty
+      let kv ← ixExprToKernel lps f v
+      let kb ← ixExprToKernel lps f b
+      pure (.letE kt kv kb { nonDep := nd })
+    | .lit (.natVal n) _ => some (.lit (.natVal n))
+    | .lit (.strVal s) _ => some (.lit (.strVal s))
+    | .mdata _ inner _ => ixExprToKernel lps f inner
+    | .proj sNm idx s _ => do
+      let ks ← ixExprToKernel lps f s
+      pure (.proj (ixNameToKernelKey sNm) idx ks)
+
+/-- Convert `Ix.ConstantInfo` into `List (Ix.Kernel.ConstantInfo .source)` (emitting a
+    `ProjTable` alongside single-constructor structures so `.proj` expressions check cleanly!). -/
+private def ixConstToKernel (env : IxElabEnv) (ci : Ix.ConstantInfo) :
+    Option (List (Ix.Kernel.ConstantInfo .source)) := do
+  let cnst := Expr.ConstantInfo.getCnstPure ci
+  let lps := cnst.levelParams
+  let kType ← ixExprToKernel lps 512 cnst.type
+  let kVal : Ix.Kernel.ConstantVal .source := {
+    name := ixNameToKernelKey cnst.name
+    levelParams := List.range lps.size
+    type := kType
+  }
+  match ci with
+  | .axiomInfo _ => pure [.axiomInfo kVal]
+  | .defnInfo dv =>
+    let kv ← ixExprToKernel lps 512 dv.value
+    let kh : Ix.Kernel.ReducibilityHint := match dv.hints with
+      | .opaque => .opaque
+      | .abbrev => .abbrev
+      | .regular h => .regular h.toNat
+    pure [.defnInfo kVal kv kh]
+  | .thmInfo tv =>
+    let kv := (ixExprToKernel lps 512 tv.value).getD (.sort .zero)
+    pure [.thmInfo kVal kv]
+  | .opaqueInfo _ => pure [.axiomInfo kVal]
+  | .quotInfo _ => pure [.axiomInfo kVal]
+  | .inductInfo iv =>
+    let isSingle := iv.all.size == 1 && !iv.isRec && iv.numIndices == 0 && iv.ctors.size == 1
+    let mut out : List (Ix.Kernel.ConstantInfo .source) := [.indInfo kVal {}]
+    if isSingle then
+      if let some ctorNm := iv.ctors[0]? then
+        if let some (.ctorInfo cv) := env.find? ctorNm then
+          if let some kCty := ixExprToKernel cv.cnst.levelParams 512 cv.cnst.type then
+            if let some bodies := Ix.Kernel.structProjBodies kVal.name cv.numParams cv.numFields kCty then
+              let tbl : Ix.Kernel.ProjTable .source := {
+                structName := kVal.name
+                levelParams := kVal.levelParams
+                numParams := cv.numParams
+                ctor := ixNameToKernelKey ctorNm
+                numFields := cv.numFields
+                structSort := .succ .zero
+                bodies
+                guards := List.replicate cv.numFields (.succ .zero)
+                off := 0
+              }
+              out := .projInfo tbl :: out
+    pure out
+  | .ctorInfo cv => pure [.ctorInfo kVal cv.numParams cv.numFields]
+  | .recInfo rv =>
+    let majorIdx := rv.numParams + rv.numMotives + rv.numMinors + rv.numIndices
+    let rulePrefix := rv.numParams + rv.numMotives + rv.numMinors
+    let mut kRules : List (Ix.Kernel.RecRule .source) := []
+    for r in rv.rules do
+      if let some krhs := ixExprToKernel lps 512 r.rhs then
+        let cParams := match env.find? r.ctor with
+          | some (.ctorInfo cv) => cv.numParams
+          | _ => rv.numParams
+        kRules := {
+          ctor := ixNameToKernelKey r.ctor
+          nfields := r.nfields
+          ctorParams := cParams
+          fire := .plain
+          rhs := krhs
+          k := rv.k
+        } :: kRules
+    pure [.recInfo kVal majorIdx rulePrefix kRules.reverse]
+
+/-- Collect constant names referenced in an `Ix.Expr` (fuel-bounded, zero `partial`). -/
+private def collectIxExprConsts (fuel : Nat) (e : Ix.Expr) (acc : NameSet) : NameSet :=
+  match fuel with
+  | 0 => acc
+  | f + 1 =>
+    match e with
+    | .const nm _ _ => acc.insert nm
+    | .app fn a _ => collectIxExprConsts f a (collectIxExprConsts f fn acc)
+    | .lam _ ty b _ _ => collectIxExprConsts f b (collectIxExprConsts f ty acc)
+    | .forallE _ ty b _ _ => collectIxExprConsts f b (collectIxExprConsts f ty acc)
+    | .letE _ ty v b _ _ => collectIxExprConsts f b (collectIxExprConsts f v (collectIxExprConsts f ty acc))
+    | .proj sNm _ s _ => collectIxExprConsts f s (acc.insert sNm)
+    | .mdata _ x _ => collectIxExprConsts f x acc
+    | _ => acc
+
+/-- Build a compact transitive `Ix.Kernel.Env .source` containing ONLY the dependencies of
+    `rootConsts` inside `env`, then type-check `targetCi` with `IxCK` (`ensureSortCore`, and
+    for `defnInfo`/`thmInfo` with `checkValue = true`, `inferTypeCore` + `isDefEqCore`)! -/
+private def ixckCheckConstant (env : IxElabEnv) (targetCi : Ix.ConstantInfo)
+    (checkValue : Bool) : Except String Unit := Id.run do
+  let cnst := Expr.ConstantInfo.getCnstPure targetCi
+  let mut depSet := collectIxExprConsts 256 cnst.type NameSet.empty
+  if checkValue then
+    match targetCi with
+    | .defnInfo dv => depSet := collectIxExprConsts 256 dv.value depSet
+    | .thmInfo tv => depSet := collectIxExprConsts 256 tv.value depSet
+    | _ => pure ()
+  -- BFS transitive closure up to 400 constants for fast, bounded `IxCK` checking
+  let mut visited : NameSet := NameSet.empty
+  let mut queue : List Ix.Name := depSet.toList
+  let mut ordered : List Ix.Name := []
+  let mut steps : Nat := 0
+  while !queue.isEmpty && steps < 400 do
+    match queue with
+    | [] => break
+    | nm :: rest =>
+      queue := rest
+      if !visited.contains nm && nm != cnst.name then
+        visited := visited.insert nm
+        ordered := nm :: ordered
+        steps := steps + 1
+        if let some ci := env.find? nm then
+          let c := Expr.ConstantInfo.getCnstPure ci
+          let mut nextDeps := collectIxExprConsts 128 c.type NameSet.empty
+          match ci with
+          | .defnInfo dv => nextDeps := collectIxExprConsts 128 dv.value nextDeps
+          | .inductInfo iv =>
+            for ct in iv.ctors do nextDeps := nextDeps.insert ct
+          | .ctorInfo cv => nextDeps := nextDeps.insert cv.induct
+          | _ => pure ()
+          for d in nextDeps.toList do
+            if !visited.contains d then
+              queue := d :: queue
+  -- Convert collected dependencies to `Ix.Kernel.Env .source`
+  let mut kConsts : List (Ix.Kernel.ConstantInfo .source) := []
+  for nm in ordered do
+    if let some ci := env.find? nm then
+      if let some kCis := ixConstToKernel env ci then
+        kConsts := kCis ++ kConsts
+  let kEnv : Ix.Kernel.Env .source := ⟨kConsts⟩
+  let some kType := ixExprToKernel cnst.levelParams 512 cnst.type
+    | return .error "ixExprToKernel failed on type (free/meta var or depth)"
+  -- 1. Check that the declaration's type is well-typed and its inferred type is a valid `Sort` in `IxCK`!
+  match Ix.Kernel.inferTypeCore .trusted kEnv 8192 0 kType with
+  | .error e => return .error s!"IxCK inferTypeCore(type) failed: {repr e}"
+  | .ok tySort =>
+    match Ix.Kernel.ensureSortCore .trusted kEnv 8192 0 tySort with
+    | .error e => return .error s!"IxCK ensureSortCore(tySort) failed: {repr e}"
+    | .ok _ => pure ()
+  -- 2. If `checkValue` is requested on a `defnInfo` or `thmInfo`, infer value type & check `isDefEqCore`!
+  if checkValue then
+    let valOpt : Option Ix.Expr := match targetCi with
+      | .defnInfo dv => some dv.value
+      | .thmInfo tv => some tv.value
+      | _ => none
+    if let some valExpr := valOpt then
+      let some kVal := ixExprToKernel cnst.levelParams 512 valExpr
+        | return .error "ixExprToKernel failed on value (free/meta var or depth)"
+      match Ix.Kernel.inferTypeCore .trusted kEnv 8192 0 kVal with
+      | .error e => return .error s!"IxCK inferTypeCore failed: {repr e}"
+      | .ok infTy =>
+        match Ix.Kernel.isDefEqCore .trusted kEnv 8192 0 infTy kType with
+        | .error e => return .error s!"IxCK isDefEqCore failed: {repr e}"
+        | .ok false => return .error "IxCK isDefEqCore returned false (type mismatch)"
+        | .ok true => pure ()
+  return .ok ()
+
+/-! ## Section 4: Elaboration & Per-File Audit Logic -/
+
 /-- Elaborate a parsed `Stx` module against `baseEnv`, preserving `ElabError.pos?` for precise
-    failure attribution. When `coreOnly = true`, uses `elabTermCore` (disabling the tactic
-    engine, useful for auditing statement/def elaboration cleanly when `simp` diverges). -/
+    failure attribution. When `coreOnly = true`, uses `elabTermCore`. -/
 private def elabStxWithPos (moduleStx : Stx) (baseEnv : IxElabEnv) (seedPrelude : Bool)
     (coreOnly : Bool := false) : Except ElabError IxElabEnv := do
   match buildModuleIndex moduleStx with
@@ -131,10 +1181,7 @@ private def elabStxWithPos (moduleStx : Stx) (baseEnv : IxElabEnv) (seedPrelude 
       else
         elabModuleSchedule sched env0 false
 
-/-- Base prelude environment seeded once per file: runs `seedCorePreludeIfMissing` FIRST
-    so `Bool`, `Nat`, `Eq`, `List`, `Option`, `Prod`, `Decidable`, `Subtype`, `Sigma`, `Coe`
-    are registered as real inductives/structures, then supplements with `seedLeanInitArith`
-    for `OfNat`/`HAdd`/`HPow` arithmetic classes without overwriting inductives. -/
+/-- Base prelude environment seeded once per file in standalone mode (`!withImports`). -/
 private def mkAuditBaseEnv : IxElabEnv :=
   let emptyModIdx : ModuleIndex := {}
   let coreEnv := seedCorePreludeIfMissing IxElabEnv.empty emptyModIdx
@@ -152,8 +1199,10 @@ private def wrapWithScope (scopeLines : Array String) (openNsDepth : Nat) (chunk
     let full := if openNsDepth == 0 then pre ++ chunkSrc else pre ++ chunkSrc ++ "\n" ++ ends
     (full, preLineCount)
 
-/-- Audit a single file with `Ix.Frontend.Parser` and `Ix.Frontend.Elab`. -/
-def auditFile (rootDir relPath : String) (skipElab coreOnly : Bool) (acc : SliceAuditSummary) :
+/-- Audit a single file with `Ix.Frontend.Parser`, `Ix.Frontend.Elab`, optional
+    `--with-imports` (`ImportBridge`), and optional `--ixck-check` (`IxCK`). -/
+def auditFile (cacheRef : IO.Ref (Option CachedLeanEnv)) (rootDir relPath : String)
+    (skipElab coreOnly withImports ixckCheck verifyManifest verbose : Bool) (acc : SliceAuditSummary) :
     IO SliceAuditSummary := do
   let fullPath : System.FilePath := System.FilePath.mk rootDir / relPath
   let src ← IO.FS.readFile fullPath
@@ -161,13 +1210,34 @@ def auditFile (rootDir relPath : String) (skipElab coreOnly : Bool) (acc : Slice
   s := { s with filesTotal := s.filesTotal + 1 }
   let mut fres : FileAuditResult := { relPath }
 
+  -- 0. Load transitive imports via `ImportBridge` when `--with-imports` is enabled!
+  let tStart ← IO.monoMsNow
+  let (baseElabEnv, baseParserEnv, seedPreludeFlag) ←
+    if withImports && !skipElab then do
+      let (loaded, instCnt, manAtt, manOk) ← loadImportsForFile cacheRef relPath src verifyManifest
+      let tImp ← IO.monoMsNow
+      if verbose then
+        IO.eprintln s!"    imports loaded in {tImp - tStart}ms: {loaded.importedCount} consts, {instCnt} insts, manifest={manOk}"
+      fres := { fres with
+        importedConsts := loaded.importedCount
+        importedInsts := instCnt
+        manifestVerified := manOk }
+      s := { s with
+        totalImportedConsts := s.totalImportedConsts + loaded.importedCount
+        totalImportedInsts := s.totalImportedInsts + instCnt
+        manifestsAttempted := s.manifestsAttempted + (if manAtt then 1 else 0)
+        manifestsVerified := s.manifestsVerified + (if manOk then 1 else 0) }
+      pure (loaded.elabEnv, loaded.parserEnv, loaded.importedCount == 0)
+    else
+      pure (mkAuditBaseEnv, defaultParserEnv, true)
+
   -- 1. Raw whole-file strict parse & elab
-  match parseModuleWithEnv src relPath defaultParserEnv with
+  match parseModuleWithEnv src relPath baseParserEnv with
   | .ok (stx, _) =>
     fres := { fres with rawFileParsed := true }
     s := { s with filesRawParsed := s.filesRawParsed + 1 }
     if !skipElab then
-      match elabStxWithPos stx mkAuditBaseEnv true coreOnly with
+      match elabStxWithPos stx baseElabEnv seedPreludeFlag coreOnly with
       | .ok _ =>
         fres := { fres with rawFileElabbed := true }
         s := { s with filesRawElabbed := s.filesRawElabbed + 1 }
@@ -183,14 +1253,14 @@ def auditFile (rootDir relPath : String) (skipElab coreOnly : Bool) (acc : Slice
     s := { s with rawFileBuckets := (recordBucket s.rawFileBuckets fc
       { file := relPath, line := ln, token := tok, errorMsg := msg, snippet := snip }) }
 
-  -- 2. Header-stripped whole-file parse & elab (beyond Lean 4.22+ module boilerplate)
+  -- 2. Header-stripped whole-file parse & elab
   let noHdr := stripModuleHeader src
-  match parseModuleWithEnv noHdr relPath defaultParserEnv with
+  match parseModuleWithEnv noHdr relPath baseParserEnv with
   | .ok (stx, _) =>
     fres := { fres with noHdrFileParsed := true }
     s := { s with filesNoHdrParsed := s.filesNoHdrParsed + 1 }
     if !skipElab then
-      match elabStxWithPos stx mkAuditBaseEnv true coreOnly with
+      match elabStxWithPos stx baseElabEnv seedPreludeFlag coreOnly with
       | .ok _ =>
         fres := { fres with noHdrFileElabbed := true }
         s := { s with filesNoHdrElabbed := s.filesNoHdrElabbed + 1 }
@@ -208,8 +1278,8 @@ def auditFile (rootDir relPath : String) (skipElab coreOnly : Bool) (acc : Slice
 
   -- 3. Resilient per-chunk / per-declaration parse & elaboration
   let chunks := splitTopLevelChunks src
-  let mut pEnv : IxParserEnv := defaultParserEnv
-  let mut eEnv : IxElabEnv := mkAuditBaseEnv
+  let mut pEnv : IxParserEnv := baseParserEnv
+  let mut eEnv : IxElabEnv := baseElabEnv
   let mut scopeLines : Array String := #[]
   let mut openNsDepth : Nat := 0
 
@@ -226,14 +1296,13 @@ def auditFile (rootDir relPath : String) (skipElab coreOnly : Bool) (acc : Slice
         fres := { fres with totalDefs := fres.totalDefs + 1 }
         s := { s with defsTotal := s.defsTotal + 1 }
 
-    -- Try parsing this chunk with dynamic `pEnv`
+    let mut fullDeclSucceeded := false
     let parseRes := parseModuleWithEnv ch.rawText relPath pEnv
     match parseRes with
     | .ok (stx, pEnv') =>
       pEnv := pEnv'
       fres := { fres with parsedChunks := fres.parsedChunks + 1 }
       s := { s with chunksParsed := s.chunksParsed + 1 }
-      -- Track successfully parsed scope commands for subsequent declarations
       if ch.isScope then
         if ch.declKw == "namespace" || ch.declKw == "section" then
           scopeLines := scopeLines.push ch.rawText
@@ -254,7 +1323,6 @@ def auditFile (rootDir relPath : String) (skipElab coreOnly : Bool) (acc : Slice
           fres := { fres with parsedDefs := fres.parsedDefs + 1 }
           s := { s with defsParsed := s.defsParsed + 1 }
 
-        -- Elaborate this parsed declaration in accumulated file scope + `eEnv`
         if !skipElab then
           let (wrapped, preLines) := wrapWithScope scopeLines openNsDepth ch.rawText
           let elabTargetStx : Stx :=
@@ -262,14 +1330,29 @@ def auditFile (rootDir relPath : String) (skipElab coreOnly : Bool) (acc : Slice
             | .ok (wStx, _) => wStx
             | .error _      => stx
           let elabSrc := if preLines > 0 then wrapped else ch.rawText
-          match elabStxWithPos elabTargetStx eEnv true coreOnly with
+          let prevOrderLen := eEnv.constOrder.length
+          match elabStxWithPos elabTargetStx eEnv seedPreludeFlag coreOnly with
           | .ok eEnv' =>
+            fullDeclSucceeded := true
             eEnv := eEnv'
             fres := { fres with declsElabbedFull := fres.declsElabbedFull + 1 }
             s := { s with declsElabbedFull := s.declsElabbedFull + 1 }
             if !ch.isTheorem then
               fres := { fres with defsElabbed := fres.defsElabbed + 1 }
               s := { s with defsElabbed := s.defsElabbed + 1 }
+            -- Optional `IxCK` kernel type-check sanity check on newly elaborated declaration!
+            if ixckCheck && eEnv'.constOrder.length > prevOrderLen then
+              if let some newestNm := eEnv'.constOrder.head? then
+                if let some newestCi := eEnv'.find? newestNm then
+                  fres := { fres with ixckDeclAttempted := fres.ixckDeclAttempted + 1 }
+                  s := { s with ixckDeclAttempted := s.ixckDeclAttempted + 1 }
+                  match ixckCheckConstant eEnv' newestCi true with
+                  | .ok () =>
+                    fres := { fres with ixckDeclPassed := fres.ixckDeclPassed + 1 }
+                    s := { s with ixckDeclPassed := s.ixckDeclPassed + 1 }
+                  | .error kErr =>
+                    if s.ixckSamples.size < 5 then
+                      s := { s with ixckSamples := s.ixckSamples.push s!"[decl] {relPath}:{ch.startLine} {Name.toStringTotal newestNm}: {kErr}" }
           | .error err =>
             let (relLn, tok) := match err.pos? with
               | some bp => extractTokenAtBytePos elabSrc bp
@@ -299,7 +1382,6 @@ def auditFile (rootDir relPath : String) (skipElab coreOnly : Bool) (acc : Slice
         { file := relPath, line := fileLn, token := tok, errorMsg := msg, snippet := snip }) }
 
     -- 4. Independent Tier-1 Statement-Only Parse & Elab for ALL `theorem` / `lemma` chunks
-    --    (even when the proof body `:= by ...` failed to parse!)
     if ch.isTheorem then
       if let some stub := toTheoremAxiomStub ch.rawText then
         match parseModuleWithEnv stub relPath pEnv with
@@ -313,10 +1395,27 @@ def auditFile (rootDir relPath : String) (skipElab coreOnly : Bool) (acc : Slice
               | .ok (wStx, _) => wStx
               | .error _      => stubStx
             let elabSrc := if preLines > 0 then wrapped else stub
-            match elabStxWithPos targetStx eEnv true coreOnly with
-            | .ok _ =>
+            let prevOrderLen := eEnv.constOrder.length
+            match elabStxWithPos targetStx eEnv seedPreludeFlag coreOnly with
+            | .ok eEnvStmt =>
               fres := { fres with thmStmtsElabbed := fres.thmStmtsElabbed + 1 }
               s := { s with thmStmtsElabbed := s.thmStmtsElabbed + 1 }
+              -- Propagate elaborated theorem statement into `eEnv` if full proof failed so
+              -- later declarations in the same file can cite this theorem's statement!
+              if !fullDeclSucceeded then
+                eEnv := eEnvStmt
+              if ixckCheck && eEnvStmt.constOrder.length > prevOrderLen then
+                if let some newestNm := eEnvStmt.constOrder.head? then
+                  if let some newestCi := eEnvStmt.find? newestNm then
+                    fres := { fres with ixckStmtAttempted := fres.ixckStmtAttempted + 1 }
+                    s := { s with ixckStmtAttempted := s.ixckStmtAttempted + 1 }
+                    match ixckCheckConstant eEnvStmt newestCi false with
+                    | .ok () =>
+                      fres := { fres with ixckStmtPassed := fres.ixckStmtPassed + 1 }
+                      s := { s with ixckStmtPassed := s.ixckStmtPassed + 1 }
+                    | .error kErr =>
+                      if s.ixckSamples.size < 5 then
+                        s := { s with ixckSamples := s.ixckSamples.push s!"[stmt] {relPath}:{ch.startLine} {Name.toStringTotal newestNm}: {kErr}" }
             | .error err =>
               let (relLn, tok) := match err.pos? with
                 | some bp => extractTokenAtBytePos elabSrc bp
@@ -335,6 +1434,22 @@ def auditFile (rootDir relPath : String) (skipElab coreOnly : Bool) (acc : Slice
 
   s := { s with fileResults := s.fileResults.push fres }
   return s
+
+/-! ## Section 5: Reporting, Peak RSS Telemetry, JSON Output & CLI -/
+
+/-- Read Linux peak RSS (`VmHWM`) in KiB from `/proc/self/status`, if available. -/
+private def readPeakRssKiB : IO Nat := do
+  try
+    let txt ← IO.FS.readFile (System.FilePath.mk "/proc/self/status")
+    for line in txt.splitOn "\n" do
+      if line.startsWith "VmHWM:" then
+        let toks := splitWs line
+        if let some numStr := toks[1]? then
+          if let some n := numStr.toNat? then
+            return n
+    return 0
+  catch _ =>
+    return 0
 
 /-- Format percentage with 2 decimal places (`xx.xx%`). -/
 private def pctStr (num den : Nat) : String :=
@@ -365,11 +1480,17 @@ private def printHistogram (title : String) (m : Std.HashMap String BucketStats)
       IO.println s!"           src: {ex.snippet}"
 
 /-- Print full human-readable hill-climbing scorecard. -/
-def printSummary (s : SliceAuditSummary) : IO Unit := do
+def printSummary (s : SliceAuditSummary) (peakRssKiB : Nat := 0) : IO Unit := do
+  let modeStr := if s.withImports then "with-imports (ImportBridge)" else "standalone"
   IO.println s!"=================================================================="
-  IO.println s!"Ix.Frontend Mathlib Coverage Audit — Slice: {s.sliceName}"
+  IO.println s!"Ix.Frontend Mathlib Coverage Audit — Slice: {s.sliceName} [{modeStr}]"
   IO.println s!"=================================================================="
   IO.println s!"Files audited                 : {s.filesTotal}"
+  if s.withImports then
+    let avgImp := if s.filesTotal == 0 then 0 else s.totalImportedConsts / s.filesTotal
+    let avgInst := if s.filesTotal == 0 then 0 else s.totalImportedInsts / s.filesTotal
+    IO.println s!"Imports loaded (avg/file)     : {avgImp} consts, {avgInst} instances"
+    IO.println s!"ImportManifestV2 self-checked : {s.manifestsVerified} / {s.manifestsAttempted} ({pctStr s.manifestsVerified s.manifestsAttempted})"
   IO.println s!"Whole-file parse (raw)        : {s.filesRawParsed} / {s.filesTotal} ({pctStr s.filesRawParsed s.filesTotal})"
   IO.println s!"Whole-file parse (no-header)  : {s.filesNoHdrParsed} / {s.filesTotal} ({pctStr s.filesNoHdrParsed s.filesTotal})"
   IO.println s!"Whole-file elab  (raw)        : {s.filesRawElabbed} / {s.filesTotal} ({pctStr s.filesRawElabbed s.filesTotal})"
@@ -385,6 +1506,15 @@ def printSummary (s : SliceAuditSummary) : IO Unit := do
   IO.println s!"  def fail:  ext-import={s.defsMissImp}, internal-elab={s.defsIntFail}"
   IO.println s!"Full decls elaborated         : {s.declsElabbedFull} / {s.declsParsed} parsed ({pctStr s.declsElabbedFull s.declsParsed}); {s.declsElabbedFull} / {s.declsTotal} total ({pctStr s.declsElabbedFull s.declsTotal})"
   IO.println s!"  full fail: ext-import={s.declsElabMissImp}, internal-elab={s.declsElabIntFail}"
+  if s.ixckEnabled then
+    IO.println s!"IxCK kernel stmt check        : {s.ixckStmtPassed} / {s.ixckStmtAttempted} ({pctStr s.ixckStmtPassed s.ixckStmtAttempted})"
+    IO.println s!"IxCK kernel decl check        : {s.ixckDeclPassed} / {s.ixckDeclAttempted} ({pctStr s.ixckDeclPassed s.ixckDeclAttempted})"
+    if !s.ixckSamples.isEmpty then
+      IO.println "  IxCK sample diagnostics:"
+      for sm in s.ixckSamples do
+        IO.println s!"    - {sm}"
+  if peakRssKiB > 0 then
+    IO.println s!"Peak RSS (VmHWM)              : {peakRssKiB / 1024} MiB (budget < 8192 MiB)"
   printHistogram "TOP 15 PARSER FAILURE MODES (PER-CHUNK)" s.parserBuckets 15
   printHistogram "TOP 15 WHOLE-FILE PARSER FAILURES (HEADER-STRIPPED)" s.noHdrFileBuckets 15
   printHistogram "TOP 15 ELABORATOR FAILURE MODES (FULL DECLS)" s.elabBuckets 15
@@ -410,10 +1540,13 @@ private def bucketsToJson (m : Std.HashMap String BucketStats) : Lean.Json :=
   Lean.Json.arr arr
 
 /-- Serialize `SliceAuditSummary` to machine-readable JSON for regression tracking. -/
-def summaryToJson (s : SliceAuditSummary) : Lean.Json :=
+def summaryToJson (s : SliceAuditSummary) (peakRssKiB : Nat := 0) : Lean.Json :=
   let filesJson := s.fileResults.map fun f =>
     Lean.Json.mkObj [
       ("file", Lean.toJson f.relPath),
+      ("imported_consts", Lean.toJson f.importedConsts),
+      ("imported_insts", Lean.toJson f.importedInsts),
+      ("manifest_verified", Lean.toJson f.manifestVerified),
       ("raw_parsed", Lean.toJson f.rawFileParsed),
       ("raw_elabbed", Lean.toJson f.rawFileElabbed),
       ("no_hdr_parsed", Lean.toJson f.noHdrFileParsed),
@@ -429,10 +1562,17 @@ def summaryToJson (s : SliceAuditSummary) : Lean.Json :=
       ("defs_total", Lean.toJson f.totalDefs),
       ("defs_parsed", Lean.toJson f.parsedDefs),
       ("defs_elabbed", Lean.toJson f.defsElabbed),
-      ("decls_elabbed_full", Lean.toJson f.declsElabbedFull)
+      ("decls_elabbed_full", Lean.toJson f.declsElabbedFull),
+      ("ixck_stmt_attempted", Lean.toJson f.ixckStmtAttempted),
+      ("ixck_stmt_passed", Lean.toJson f.ixckStmtPassed),
+      ("ixck_decl_attempted", Lean.toJson f.ixckDeclAttempted),
+      ("ixck_decl_passed", Lean.toJson f.ixckDeclPassed)
     ]
   Lean.Json.mkObj [
     ("slice", Lean.toJson s.sliceName),
+    ("with_imports", Lean.toJson s.withImports),
+    ("ixck_enabled", Lean.toJson s.ixckEnabled),
+    ("peak_rss_mib", Lean.toJson (peakRssKiB / 1024)),
     ("files_total", Lean.toJson s.filesTotal),
     ("files_raw_parsed", Lean.toJson s.filesRawParsed),
     ("files_raw_elabbed", Lean.toJson s.filesRawElabbed),
@@ -456,6 +1596,15 @@ def summaryToJson (s : SliceAuditSummary) : Lean.Json :=
     ("decls_elabbed_full", Lean.toJson s.declsElabbedFull),
     ("decls_elab_miss_imp", Lean.toJson s.declsElabMissImp),
     ("decls_elab_int_fail", Lean.toJson s.declsElabIntFail),
+    ("total_imported_consts", Lean.toJson s.totalImportedConsts),
+    ("total_imported_insts", Lean.toJson s.totalImportedInsts),
+    ("manifests_attempted", Lean.toJson s.manifestsAttempted),
+    ("manifests_verified", Lean.toJson s.manifestsVerified),
+    ("ixck_stmt_attempted", Lean.toJson s.ixckStmtAttempted),
+    ("ixck_stmt_passed", Lean.toJson s.ixckStmtPassed),
+    ("ixck_decl_attempted", Lean.toJson s.ixckDeclAttempted),
+    ("ixck_decl_passed", Lean.toJson s.ixckDeclPassed),
+    ("ixck_samples", Lean.toJson s.ixckSamples),
     ("parser_buckets", bucketsToJson s.parserBuckets),
     ("raw_file_buckets", bucketsToJson s.rawFileBuckets),
     ("no_hdr_file_buckets", bucketsToJson s.noHdrFileBuckets),
@@ -464,17 +1613,134 @@ def summaryToJson (s : SliceAuditSummary) : Lean.Json :=
     ("files", Lean.Json.arr filesJson)
   ]
 
+/-- Merge a JSON bucket array into an accumulated `Std.HashMap String BucketStats`. -/
+private def mergeJsonBuckets (m : Std.HashMap String BucketStats) (j : Lean.Json) :
+    Std.HashMap String BucketStats := Id.run do
+  let mut acc := m
+  match j with
+  | .arr items =>
+    for item in items do
+      let bName := (item.getObjValAs? String "bucket").toOption.getD ""
+      let cnt := (item.getObjValAs? Nat "count").toOption.getD 0
+      let isExt := (item.getObjValAs? Bool "is_external_import").toOption.getD false
+      if !bName.isEmpty then
+        let prev := acc.getD bName { bucket := bName, isExternalImport := isExt }
+        let mut exs := prev.examples
+        if let .ok (.arr exArr) := item.getObjVal? "examples" then
+          for exJ in exArr do
+            if exs.size < 3 then
+              exs := exs.push {
+                file := (exJ.getObjValAs? String "file").toOption.getD ""
+                line := (exJ.getObjValAs? Nat "line").toOption.getD 0
+                token := (exJ.getObjValAs? String "token").toOption.getD ""
+                errorMsg := (exJ.getObjValAs? String "error").toOption.getD ""
+                snippet := (exJ.getObjValAs? String "snippet").toOption.getD ""
+              }
+        acc := acc.insert bName { prev with count := prev.count + cnt, examples := exs }
+  | _ => pure ()
+  return acc
+
+/-- Merge a child-batch `summaryToJson` object into `SliceAuditSummary`, returning `(summary', childPeakRssKiB)`. -/
+private def mergeSummaryJson (s : SliceAuditSummary) (j : Lean.Json) :
+    SliceAuditSummary × Nat := Id.run do
+  let getN (k : String) : Nat := (j.getObjValAs? Nat k).toOption.getD 0
+  let getArr (k : String) : Lean.Json := (j.getObjVal? k).toOption.getD (Lean.Json.arr #[])
+  let childRssKiB := (getN "peak_rss_mib") * 1024
+  let mut samples := s.ixckSamples
+  if let .ok (.arr sArr) := j.getObjVal? "ixck_samples" then
+    for sx in sArr do
+      if samples.size < 12 then
+        if let .ok str := sx.getStr? then
+          samples := samples.push str
+  let mut fileRes := s.fileResults
+  if let .ok (.arr fArr) := j.getObjVal? "files" then
+    for fj in fArr do
+      let fN (k : String) : Nat := (fj.getObjValAs? Nat k).toOption.getD 0
+      let fB (k : String) : Bool := (fj.getObjValAs? Bool k).toOption.getD false
+      fileRes := fileRes.push {
+        relPath := (fj.getObjValAs? String "file").toOption.getD ""
+        importedConsts := fN "imported_consts"
+        importedInsts := fN "imported_insts"
+        manifestVerified := fB "manifest_verified"
+        rawFileParsed := fB "raw_parsed"
+        rawFileElabbed := fB "raw_elabbed"
+        noHdrFileParsed := fB "no_hdr_parsed"
+        noHdrFileElabbed := fB "no_hdr_elabbed"
+        totalChunks := fN "chunks_total"
+        parsedChunks := fN "chunks_parsed"
+        totalDecls := fN "decls_total"
+        parsedDecls := fN "decls_parsed"
+        totalTheorems := fN "theorems_total"
+        parsedTheorems := fN "theorems_parsed"
+        thmStmtsParsed := fN "thm_stmts_parsed"
+        thmStmtsElabbed := fN "thm_stmts_elabbed"
+        totalDefs := fN "defs_total"
+        parsedDefs := fN "defs_parsed"
+        defsElabbed := fN "defs_elabbed"
+        declsElabbedFull := fN "decls_elabbed_full"
+        ixckStmtAttempted := fN "ixck_stmt_attempted"
+        ixckStmtPassed := fN "ixck_stmt_passed"
+        ixckDeclAttempted := fN "ixck_decl_attempted"
+        ixckDeclPassed := fN "ixck_decl_passed"
+      }
+  let merged : SliceAuditSummary := { s with
+    filesTotal          := s.filesTotal + getN "files_total"
+    filesRawParsed      := s.filesRawParsed + getN "files_raw_parsed"
+    filesRawElabbed     := s.filesRawElabbed + getN "files_raw_elabbed"
+    filesNoHdrParsed    := s.filesNoHdrParsed + getN "files_no_hdr_parsed"
+    filesNoHdrElabbed   := s.filesNoHdrElabbed + getN "files_no_hdr_elabbed"
+    chunksTotal         := s.chunksTotal + getN "chunks_total"
+    chunksParsed        := s.chunksParsed + getN "chunks_parsed"
+    declsTotal          := s.declsTotal + getN "decls_total"
+    declsParsed         := s.declsParsed + getN "decls_parsed"
+    theoremsTotal       := s.theoremsTotal + getN "theorems_total"
+    theoremsParsed      := s.theoremsParsed + getN "theorems_parsed"
+    thmStmtsParsed      := s.thmStmtsParsed + getN "thm_stmts_parsed"
+    thmStmtsElabbed     := s.thmStmtsElabbed + getN "thm_stmts_elabbed"
+    thmStmtsMissImp     := s.thmStmtsMissImp + getN "thm_stmts_miss_imp"
+    thmStmtsIntFail     := s.thmStmtsIntFail + getN "thm_stmts_int_fail"
+    defsTotal           := s.defsTotal + getN "defs_total"
+    defsParsed          := s.defsParsed + getN "defs_parsed"
+    defsElabbed         := s.defsElabbed + getN "defs_elabbed"
+    defsMissImp         := s.defsMissImp + getN "defs_miss_imp"
+    defsIntFail         := s.defsIntFail + getN "defs_int_fail"
+    declsElabbedFull    := s.declsElabbedFull + getN "decls_elabbed_full"
+    declsElabMissImp    := s.declsElabMissImp + getN "decls_elab_miss_imp"
+    declsElabIntFail    := s.declsElabIntFail + getN "decls_elab_int_fail"
+    totalImportedConsts := s.totalImportedConsts + getN "total_imported_consts"
+    totalImportedInsts  := s.totalImportedInsts + getN "total_imported_insts"
+    manifestsAttempted  := s.manifestsAttempted + getN "manifests_attempted"
+    manifestsVerified   := s.manifestsVerified + getN "manifests_verified"
+    ixckStmtAttempted   := s.ixckStmtAttempted + getN "ixck_stmt_attempted"
+    ixckStmtPassed      := s.ixckStmtPassed + getN "ixck_stmt_passed"
+    ixckDeclAttempted   := s.ixckDeclAttempted + getN "ixck_decl_attempted"
+    ixckDeclPassed      := s.ixckDeclPassed + getN "ixck_decl_passed"
+    ixckSamples         := samples
+    parserBuckets       := mergeJsonBuckets s.parserBuckets (getArr "parser_buckets")
+    rawFileBuckets      := mergeJsonBuckets s.rawFileBuckets (getArr "raw_file_buckets")
+    noHdrFileBuckets    := mergeJsonBuckets s.noHdrFileBuckets (getArr "no_hdr_file_buckets")
+    elabBuckets         := mergeJsonBuckets s.elabBuckets (getArr "elab_buckets")
+    stmtElabBuckets     := mergeJsonBuckets s.stmtElabBuckets (getArr "stmt_elab_buckets")
+    fileResults         := fileRes
+  }
+  return (merged, childRssKiB)
+
 /-- CLI configuration parsed from command-line arguments. -/
 structure CliConfig where
-  rootDir  : String := "."
-  slice    : String := "check"
-  fileList : Option String := none
-  jsonOut  : Option String := none
-  offset   : Nat := 0
-  limit    : Option Nat := none
-  skipElab : Bool := false
-  coreOnly : Bool := false
-  verbose  : Bool := false
+  rootDir        : String := "."
+  slice          : String := "check"
+  fileList       : Option String := none
+  jsonOut        : Option String := none
+  offset         : Nat := 0
+  limit          : Option Nat := none
+  batchSize      : Option Nat := none
+  skipElab       : Bool := false
+  coreOnly       : Bool := false
+  withImports    : Bool := false
+  oleanPaths     : List String := []
+  ixckCheck      : Bool := false
+  verifyManifest : Bool := true
+  verbose        : Bool := false
   deriving Repr, Inhabited
 
 def parseCliArgs : List String → CliConfig → Except String CliConfig
@@ -492,8 +1758,19 @@ def parseCliArgs : List String → CliConfig → Except String CliConfig
     match n.toNat? with
     | some k => parseCliArgs rest { cfg with limit := some k }
     | none => .error s!"invalid --limit value: {n}"
+  | "--batch-size" :: n :: rest, cfg =>
+    match n.toNat? with
+    | some k => parseCliArgs rest { cfg with batchSize := some k }
+    | none => .error s!"invalid --batch-size value: {n}"
+  | "--in-process" :: rest, cfg => parseCliArgs rest { cfg with batchSize := some 0 }
   | "--skip-elab" :: rest, cfg => parseCliArgs rest { cfg with skipElab := true }
   | "--core-elab" :: rest, cfg => parseCliArgs rest { cfg with coreOnly := true }
+  | "--with-imports" :: rest, cfg => parseCliArgs rest { cfg with withImports := true }
+  | "--olean-path" :: p :: rest, cfg =>
+    let extra := p.splitOn ":" |>.filter (!·.isEmpty)
+    parseCliArgs rest { cfg with oleanPaths := cfg.oleanPaths ++ extra }
+  | "--ixck-check" :: rest, cfg => parseCliArgs rest { cfg with ixckCheck := true }
+  | "--no-manifest-check" :: rest, cfg => parseCliArgs rest { cfg with verifyManifest := false }
   | "--verbose" :: rest, cfg => parseCliArgs rest { cfg with verbose := true }
   | "--" :: rest, cfg => parseCliArgs rest cfg
   | arg :: _, _ => .error s!"unknown argument: {arg}"
@@ -518,7 +1795,7 @@ def main (args : List String) : IO UInt32 := do
   match parseCliArgs args {} with
   | .error e =>
     IO.eprintln s!"error: {e}"
-    IO.eprintln "usage: Harness --root <dir> --slice check|build-math|stratified|init|batteries [--file-list <path>] [--offset N] [--limit N] [--json <out.json>] [--skip-elab] [--verbose]"
+    IO.eprintln "usage: Harness --root <dir> --slice check|build-math|stratified|init|batteries [--with-imports] [--olean-path <dirs>] [--ixck-check] [--no-manifest-check] [--batch-size N | --in-process] [--file-list <path>] [--offset N] [--limit N] [--json <out.json>] [--skip-elab] [--verbose]"
     return 1
   | .ok cfg =>
     let allFiles ← resolveSliceFiles cfg
@@ -527,14 +1804,87 @@ def main (args : List String) : IO UInt32 := do
       | some lim => min (startIdx + lim) allFiles.size
       | none     => allFiles.size
     let files := allFiles.extract startIdx endIdx
-    let mut summary : SliceAuditSummary := { sliceName := cfg.slice }
+    -- In compiled native `--with-imports` runs over multiple files, isolate each file (or small batch)
+    -- in a fresh child process so Lean's `importModules` mmap'd `.olean` regions are cleanly reclaimed
+    -- by the OS after each batch, keeping Peak RSS strictly `< 4 GiB` (`< 8 GiB` budget) even across 200+ files!
+    let effBatchSize : Nat := match cfg.batchSize with
+      | some n => n
+      | none => if cfg.withImports && !cfg.skipElab && files.size > 1 then 1 else 0
+    let selfExe ← IO.appPath
+    let isNativeSelf := !(selfExe.fileName == some "lean")
+    if effBatchSize > 0 && isNativeSelf && cfg.withImports && !cfg.skipElab && files.size > effBatchSize then
+      let mut summary : SliceAuditSummary := {
+        sliceName := cfg.slice
+        withImports := cfg.withImports
+        ixckEnabled := cfg.ixckCheck
+      }
+      let mut maxPeakRssKiB : Nat := 0
+      let pid ← IO.Process.getPID
+      let mut bIdx : Nat := 0
+      while bIdx < files.size do
+        let bLen := min effBatchSize (files.size - bIdx)
+        let tmpJson := s!"/tmp/ix_audit_batch_{pid}_{bIdx}.json"
+        let mut childArgs : Array String := #[
+          "--root", cfg.rootDir,
+          "--slice", cfg.slice,
+          "--offset", toString (startIdx + bIdx),
+          "--limit", toString bLen,
+          "--batch-size", "0",
+          "--with-imports",
+          "--json", tmpJson
+        ]
+        if let some fl := cfg.fileList then
+          childArgs := childArgs.push "--file-list" |>.push fl
+        if cfg.coreOnly then childArgs := childArgs.push "--core-elab"
+        if cfg.ixckCheck then childArgs := childArgs.push "--ixck-check"
+        if !cfg.verifyManifest then childArgs := childArgs.push "--no-manifest-check"
+        if !cfg.oleanPaths.isEmpty then
+          childArgs := childArgs.push "--olean-path" |>.push (String.intercalate ":" cfg.oleanPaths)
+        if cfg.verbose then
+          IO.eprintln s!"[{bIdx + 1}/{files.size}] child batch ({bLen} file(s)): {files[bIdx]!}"
+        let out ← IO.Process.output { cmd := selfExe.toString, args := childArgs }
+        if out.exitCode != 0 then
+          IO.eprintln s!"warning: batch {bIdx} ({files[bIdx]!}) exited {out.exitCode}: {out.stderr}"
+        else
+          let txt ← IO.FS.readFile (System.FilePath.mk tmpJson)
+          let _ ← try IO.FS.removeFile (System.FilePath.mk tmpJson) catch _ => pure ()
+          match Lean.Json.parse txt with
+          | .ok j =>
+            let (s', cRss) := mergeSummaryJson summary j
+            summary := s'
+            if cRss > maxPeakRssKiB then maxPeakRssKiB := cRss
+          | .error pe =>
+            IO.eprintln s!"warning: failed to parse batch JSON {tmpJson}: {pe}"
+        bIdx := bIdx + bLen
+      let ownRss ← readPeakRssKiB
+      let finalPeakRss := max maxPeakRssKiB ownRss
+      printSummary summary finalPeakRss
+      if let some outPath := cfg.jsonOut then
+        IO.FS.writeFile (System.FilePath.mk outPath) ((summaryToJson summary finalPeakRss).pretty ++ "\n")
+        IO.eprintln s!"Wrote JSON report to {outPath}"
+      return 0
+    if cfg.withImports && !cfg.skipElab then
+      let sysroot ← Lean.findSysroot
+      let envPath ← match ← IO.getEnv "LEAN_PATH" with
+        | some lp => pure (System.SearchPath.parse lp)
+        | none => pure []
+      let cliPaths := cfg.oleanPaths.map System.FilePath.mk
+      Lean.initSearchPath sysroot (cliPaths ++ envPath)
+    let cacheRef ← IO.mkRef (none : Option CachedLeanEnv)
+    let mut summary : SliceAuditSummary := {
+      sliceName := cfg.slice
+      withImports := cfg.withImports
+      ixckEnabled := cfg.ixckCheck
+    }
     for idx in [0 : files.size] do
       let rel := files[idx]!
       if cfg.verbose then
         IO.eprintln s!"[{idx + 1}/{files.size}] auditing {rel} ..."
-      summary ← auditFile cfg.rootDir rel cfg.skipElab cfg.coreOnly summary
-    printSummary summary
+      summary ← auditFile cacheRef cfg.rootDir rel cfg.skipElab cfg.coreOnly
+        cfg.withImports cfg.ixckCheck cfg.verifyManifest cfg.verbose summary
+    let peakRss ← readPeakRssKiB
+    printSummary summary peakRss
     if let some outPath := cfg.jsonOut then
-      IO.FS.writeFile (System.FilePath.mk outPath) ((summaryToJson summary).pretty ++ "\n")
+      IO.FS.writeFile (System.FilePath.mk outPath) ((summaryToJson summary peakRss).pretty ++ "\n")
       IO.eprintln s!"Wrote JSON report to {outPath}"
     return 0

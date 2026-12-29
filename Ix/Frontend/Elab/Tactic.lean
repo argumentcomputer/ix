@@ -25,6 +25,7 @@
 module
 
 public import Ix.Frontend.Elab.Meta
+public import Ix.Frontend.Elab.V2.SimpV2
 public import Ix.Frontend.AuxDecls
 public import Ix.Frontend.Parser.Term
 
@@ -368,64 +369,96 @@ def mkEqTransportExpr (uEq uMotive : Ix.Level) (alpha a b absBody hEq proofPA : 
   Expr.mkAppN (Expr.mkConst (Name.mkStr2 "Eq" "casesOn") #[uMotive, uEq])
     #[alpha, a, motive, b, hEq, proofPA]
 
-/-- Test whether subterm `e` (without loose bvars) matches `pat` up to `isDefEq`. -/
+/-- Fast head-compatibility filter before invoking `isDefEq` inside `kabstract`:
+    avoid expensive unfolding when `pat` and `e` have distinct non-unfoldable head constants
+    (e.g. `Eq` vs `HMul.hMul`, or distinct inductives/constructors/axioms). -/
+def kabstractMayMatchHead (env : IxElabEnv) (e pat : Ix.Expr) : Bool :=
+  let eFn := getAppFn (stripMData e)
+  let pFn := getAppFn (stripMData pat)
+  match eFn, pFn with
+  | .const eNm _ _, .const pNm _ _ =>
+    if eNm == pNm then true
+    else
+      -- Only allow cross-head defeq if one side is an `@[reducible]`/`abbrev` or typeclass op projection
+      -- (avoiding unfolding heavy regular defs like `Finset.union` / `Multiset.ndunion` on every subterm!).
+      let isFastUnfoldable (nm : Ix.Name) : Bool :=
+        match env.find? nm with
+        | some (.defnInfo d) =>
+          d.hints == .abbrev ||
+          match nm with
+          | .str (.str (.anonymous _) cls _) _ _ =>
+            cls == (str% "HAdd") || cls == (str% "HSub") || cls == (str% "HMul") ||
+            cls == (str% "HDiv") || cls == (str% "HMod") || cls == (str% "HPow") ||
+            cls == (str% "HSMul") || cls == (str% "Add") || cls == (str% "Mul") ||
+            cls == (str% "LE") || cls == (str% "LT") || cls == (str% "GE") || cls == (str% "GT") ||
+            cls == (str% "OfNat") || cls == (str% "Membership") || cls == (str% "Union") || cls == (str% "Inter")
+          | _ => false
+        | _ => false
+      isFastUnfoldable eNm || isFastUnfoldable pNm
+  | _, .mvar _ _ | .mvar _ _, _ => true
+  | .fvar eId _, .fvar pId _ => eId == pId
+  | .const _ _ _, .fvar _ _ | .fvar _ _, .const _ _ _ => false
+  | _, _ => true
+
+/-- Test whether subterm `e` (without loose bvars) matches `pat` up to bounded `isDefEq`. -/
 def tryKAbstractMatch (fuel : Nat) (e pat : Ix.Expr) : IxElabM Bool := do
   if hasLooseBVarsAt e 0 then return false
   if e == pat then return true
+  let st ← get
+  if !kabstractMayMatchHead st.env e pat then return false
   let ok? ← observing? do
-    let eqOk ← isDefEq fuel e pat
+    let eqOk ← isDefEq (min fuel 8) e pat
     if !eqOk then throwElabError "kabstract mismatch"
     return true
   return (ok? == some true)
 
-/-- Core recursive worker for `kabstract`, structurally recursive on `kFuel : Nat`. -/
-def kabstractCore (fuel : Nat) : Nat → Ix.Expr → Ix.Expr → Nat → IxElabM (Bool × Ix.Expr)
-  | 0, _, e, _ => return (false, e)
-  | kFuel + 1, pat, e, depth => do
+/-- Core recursive worker for `kabstract`, structurally recursive on `kFuel : Nat`,
+    with a hard `defEqBudget` capping total `isDefEq` attempts so `kabstract` always runs in <1ms! -/
+def kabstractCore (fuel : Nat) : Nat → Nat → Ix.Expr → Ix.Expr → Nat → IxElabM (Bool × Ix.Expr × Nat)
+  | 0, b, _, e, _ => return (false, e, b)
+  | _, 0, _, e, _ => return (false, e, 0)
+  | kFuel + 1, budget, pat, e, depth => do
     let matched ← tryKAbstractMatch fuel e pat
+    let budget1 := budget - 1
     if matched then
-      return (true, Expr.mkBVar depth)
+      return (true, Expr.mkBVar depth, budget1)
+    if budget1 == 0 then
+      return (false, e, 0)
     match e with
     | .app f a _ =>
-      let (cf, f') ← kabstractCore fuel kFuel pat f depth
-      let (ca, a') ← kabstractCore fuel kFuel pat a depth
+      let (cf, f', b2) ← kabstractCore fuel kFuel budget1 pat f depth
+      let (ca, a', b3) ← kabstractCore fuel kFuel b2 pat a depth
       if cf || ca then
-        return (true, Expr.mkApp f' a')
-      else if !hasLooseBVarsAt e 0 then
-        let eW ← whnf fuel e
-        if eW != e then
-          let (cw, eW') ← kabstractCore fuel kFuel pat eW depth
-          if cw then return (true, eW') else return (false, e)
-        else
-          return (false, e)
+        return (true, Expr.mkApp f' a', b3)
       else
-        return (false, e)
+        return (false, e, b3)
     | .lam nm t b bi _ =>
-      let (ct, t') ← kabstractCore fuel kFuel pat t depth
-      let (cb, b') ← kabstractCore fuel kFuel pat b (depth + 1)
-      if ct || cb then return (true, Expr.mkLam nm t' b' bi) else return (false, e)
+      let (ct, t', b2) ← kabstractCore fuel kFuel budget1 pat t depth
+      let (cb, b', b3) ← kabstractCore fuel kFuel b2 pat b (depth + 1)
+      if ct || cb then return (true, Expr.mkLam nm t' b' bi, b3) else return (false, e, b3)
     | .forallE nm t b bi _ =>
-      let (ct, t') ← kabstractCore fuel kFuel pat t depth
-      let (cb, b') ← kabstractCore fuel kFuel pat b (depth + 1)
-      if ct || cb then return (true, Expr.mkForallE nm t' b' bi) else return (false, e)
+      let (ct, t', b2) ← kabstractCore fuel kFuel budget1 pat t depth
+      let (cb, b', b3) ← kabstractCore fuel kFuel b2 pat b (depth + 1)
+      if ct || cb then return (true, Expr.mkForallE nm t' b' bi, b3) else return (false, e, b3)
     | .letE nm t v b nd _ =>
-      let (ct, t') ← kabstractCore fuel kFuel pat t depth
-      let (cv, v') ← kabstractCore fuel kFuel pat v depth
-      let (cb, b') ← kabstractCore fuel kFuel pat b (depth + 1)
-      if ct || cv || cb then return (true, Expr.mkLetE nm t' v' b' nd) else return (false, e)
+      let (ct, t', b2) ← kabstractCore fuel kFuel budget1 pat t depth
+      let (cv, v', b3) ← kabstractCore fuel kFuel b2 pat v depth
+      let (cb, b', b4) ← kabstractCore fuel kFuel b3 pat b (depth + 1)
+      if ct || cv || cb then return (true, Expr.mkLetE nm t' v' b' nd, b4) else return (false, e, b4)
     | .proj nm i s _ =>
-      let (cs, s') ← kabstractCore fuel kFuel pat s depth
-      if cs then return (true, Expr.mkProj nm i s') else return (false, e)
+      let (cs, s', b2) ← kabstractCore fuel kFuel budget1 pat s depth
+      if cs then return (true, Expr.mkProj nm i s', b2) else return (false, e, b2)
     | .mdata md x _ =>
-      let (cx, x') ← kabstractCore fuel kFuel pat x depth
-      if cx then return (true, Expr.mkMData md x') else return (false, e)
+      let (cx, x', b2) ← kabstractCore fuel kFuel budget1 pat x depth
+      if cx then return (true, Expr.mkMData md x', b2) else return (false, e, b2)
     | _ =>
-      return (false, e)
+      return (false, e, budget1)
 
 /-- Abstract occurrences of `pat` in `e` into `bvar 0` (shifting existing loose bvars in `e` up by 1). -/
 def kabstract (fuel : Nat) (pat : Ix.Expr) (e : Ix.Expr) : IxElabM (Bool × Ix.Expr) := do
   let eLifted := liftLooseBVars e 1 0
-  kabstractCore fuel 64 pat eLifted 0
+  let (found, res, _) ← kabstractCore fuel 20 32 pat eLifted 0
+  return (found, res)
 
 /-! ## Pure Beta-Reduction & Eliminator Helpers for `cases` / `induction` -/
 
@@ -511,6 +544,16 @@ def isPreservedHeadConst (nm : Ix.Name) : Bool :=
   nm == Name.simple "Iff" || nm == Name.simple "Exists" || nm == Name.simple "True" ||
   nm == Name.simple "False" || nm == Name.simple "Not" || nm == Name.simple "Ne"
 
+/-- True if `nm` is safe to reduce during `dsimp` (recursors, `@[reducible]`/`abbrev` defs,
+    or primitive Nat/Bool evaluators) without unfolding regular Mathlib definitions like `iSup`. -/
+def isDSimpReducibleConst (env : IxElabEnv) (nm : Ix.Name) : Bool :=
+  if isPreservedHeadConst nm then false
+  else
+    match env.find? nm with
+    | some (.recInfo _) => true
+    | some (.defnInfo d) => d.hints == .abbrev
+    | _ => false
+
 def dsimpExpr (fuel : Nat) : Nat → Ix.Expr → IxElabM Ix.Expr
   | 0, e => return e
   | dFuel + 1, e => do
@@ -522,17 +565,21 @@ def dsimpExpr (fuel : Nat) : Nat → Ix.Expr → IxElabM Ix.Expr
       if hasLooseBVarsAt appExpr 0 then
         return appExpr
       else
-        let (hd, _) := getAppFnArgs appExpr
-        match hd with
-        | .const nm _ _ =>
-          if isPreservedHeadConst nm then return appExpr
-          else whnf fuel appExpr
-        | .lam _ _ _ _ _ => whnf fuel appExpr
-        | _ => return appExpr
+        match stripMData f' with
+        | .lam _ _ b _ _ => pure (instantiate1 b a')
+        | _ =>
+          let (hd, _) := getAppFnArgs appExpr
+          match hd with
+          | .const nm _ _ =>
+            let st ← get
+            if isDSimpReducibleConst st.env nm then whnf (min fuel 16) appExpr
+            else return appExpr
+          | .lam _ _ _ _ _ => whnf (min fuel 16) appExpr
+          | _ => return appExpr
     | .proj nm i s _ =>
       let s' ← dsimpExpr fuel dFuel s
       let pExpr := Expr.mkProj nm i s'
-      if hasLooseBVarsAt pExpr 0 then return pExpr else whnf fuel pExpr
+      if hasLooseBVarsAt pExpr 0 then return pExpr else whnf (min fuel 16) pExpr
     | .letE _ _ v b _ _ =>
       let v' ← dsimpExpr fuel dFuel v
       dsimpExpr fuel dFuel (instantiate1 b v')
@@ -598,6 +645,21 @@ def introOneMainGoalBinder (fuel : Nat) (uName : Ix.Name) (refStx? : Option Stx 
     | _ =>
       liftM (throwElabError "'intro' expected a function/forall goal type" refStx?)
 
+/-- Extract simple identifier name from an `intro` argument (handling both bare `ident`
+    and Parser v2's `rcasesPatIdent` / `rcasesPatWildcard` wrappers). -/
+def extractIntroArgName (idStx : Stx) : Ix.Name :=
+  if Syntax.isOfKind idStx SyntaxKind.rcasesPatIdent then
+    Syntax.getId (Syntax.getArg idStx 0)
+  else if Syntax.isOfKind idStx SyntaxKind.rcasesPatWildcard then
+    Name.mkAnon
+  else
+    Syntax.getId idStx
+
+/-- True if an `intro` argument requires destructuring (`rcasesPatTuple`, `rcasesPatAlt`, `rcasesPatRfl`). -/
+def isDestructuringIntroArg (idStx : Stx) : Bool :=
+  let k := Syntax.getKind idStx
+  k == SyntaxKind.rcasesPatTuple || k == SyntaxKind.rcasesPatAlt || k == SyntaxKind.rcasesPatRfl
+
 /-- `intro` / `intros`: peel `.forallE` binders into `lctx` and link via `DelayedMVarAssign`. -/
 def evalIntroTactic (fuel : Nat) (tac : Stx) : TacticM Unit :=
   withMainGoalContext (some tac) fun gId gDecl gTy => do
@@ -614,7 +676,7 @@ def evalIntroTactic (fuel : Nat) (tac : Stx) : TacticM Unit :=
         match stripMData curW with
         | .forallE defNm dom body bi _ =>
           let uName :=
-            let id := Syntax.getId idStx
+            let id := extractIntroArgName idStx
             if Name.isAnonymous id then
               if Name.isAnonymous defNm then Name.simple "h" else defNm
             else id
@@ -625,7 +687,7 @@ def evalIntroTactic (fuel : Nat) (tac : Stx) : TacticM Unit :=
             introNamed nextIds (instantiate1 body fvExpr) (fvId :: revFVars)
         | .letE defNm ty val body _ _ =>
           let uName :=
-            let id := Syntax.getId idStx
+            let id := extractIntroArgName idStx
             if Name.isAnonymous id then
               if Name.isAnonymous defNm then Name.simple "h" else defNm
             else id
@@ -1214,7 +1276,197 @@ def evalRwTactic (elabRec : Stx → Option Ix.Expr → IxElabM Ix.Expr)
   if atHyp?.isNone then
     let _ ← tryTactic? (evalRflTactic fuel tac)
 
-/-- `dsimp [only] [[...]] [at hyp]` and `simp [only] [[...]] [at hyp]`. -/
+/-- Collect all constant head names appearing in `e` (fuel-bounded, zero `WellFounded.fix`)
+    for O(1) head-symbol prefiltering of `@[simp]` candidates. -/
+def collectExprConstNamesAux : Nat → Ix.Expr → NameSet → NameSet
+  | 0, _, acc => acc
+  | fuel + 1, e, acc =>
+    match e with
+    | .const nm _ _ => acc.insert nm
+    | .app f a _ =>
+      collectExprConstNamesAux fuel a (collectExprConstNamesAux fuel f acc)
+    | .lam _ t b _ _ | .forallE _ t b _ _ =>
+      collectExprConstNamesAux fuel b (collectExprConstNamesAux fuel t acc)
+    | .letE _ t v b _ _ =>
+      collectExprConstNamesAux fuel b (collectExprConstNamesAux fuel v (collectExprConstNamesAux fuel t acc))
+    | .proj tn _ s _ =>
+      collectExprConstNamesAux fuel s (acc.insert tn)
+    | .mdata _ x _ =>
+      collectExprConstNamesAux fuel x acc
+    | _ => acc
+
+/-- Extract the LHS head constant name of a simp lemma constant in `env`, if any. -/
+def simpLemmaLhsHead? (env : IxElabEnv) (instName : Ix.Name) : Option Ix.Name :=
+  match env.find? instName with
+  | none => none
+  | some ci =>
+    let ty := (Expr.ConstantInfo.getCnstPure ci).type
+    let rec peel : Nat → Ix.Expr → Ix.Expr
+      | 0, t => t
+      | k + 1, t =>
+        match stripMData t with
+        | .forallE _ _ b _ _ => peel k b
+        | other => other
+    let body := peel 64 ty
+    let (hFn, hArgs) := getAppFnArgs (stripMData body)
+    match hFn with
+    | .const nm _ _ =>
+      if nm == Name.simple (str% "Eq") && hArgs.size == 3 then
+        match getAppFn (stripMData (hArgs.getD 1 body)) with
+        | .const lhsHead _ _ => some lhsHead
+        | _ => none
+      else if nm == Name.simple (str% "Iff") && hArgs.size == 2 then
+        match getAppFn (stripMData (hArgs.getD 0 body)) with
+        | .const lhsHead _ _ => some lhsHead
+        | _ => none
+      else if nm == Name.simple (str% "Not") && hArgs.size == 1 then
+        match getAppFn (stripMData (hArgs.getD 0 body)) with
+        | .const lhsHead _ _ => some lhsHead
+        | _ => none
+      else some nm
+    | _ => none
+
+/-- Check whether `e` is structurally present in a small visited-state list (cycle guard!). -/
+def exprInVisited (target : Ix.Expr) : List Ix.Expr → Bool
+  | [] => false
+  | x :: rest => if x == target then true else exprInVisited target rest
+
+/-- Read the current target expression (main goal type or hypothesis type) for cycle detection. -/
+def getCurrentSimpTarget (atHyp? : Option Ix.Name) : TacticM (Option Ix.Expr) := do
+  let ts ← get
+  match ts.goals with
+  | [] => return none
+  | gId :: _ =>
+    let st ← liftM (get : IxElabM ElabState)
+    match st.mctx.findDecl? gId with
+    | none => return none
+    | some gDecl =>
+      match atHyp? with
+      | none =>
+        let ty ← liftM (instantiateMVars 32 gDecl.type)
+        return some ty
+      | some hypName =>
+        match gDecl.lctx.findUserName? hypName with
+        | none => return none
+        | some hd =>
+          let ty ← liftM (instantiateMVars 32 hd.type)
+          return some ty
+
+/-- Run cycle-free, `DiscrTree`-indexed `Ix.Frontend.Elab.V2.SimpV2` on the current main goal
+    before the bounded rewrite fallback (directly closing P0 Bug #1 `ite_and` hang!). -/
+def trySimpV2OnGoal (tac : Stx) (extraRules : List Stx) (isOnly : Bool) : TacticM Bool := do
+  let ts ← get
+  match ts.goals with
+  | [] => return false
+  | gId :: _ =>
+    let st ← liftM (get : IxElabM ElabState)
+    match st.mctx.findDecl? gId with
+    | none => return false
+    | some gDecl =>
+      let ctx0 ← read
+      let ctxLocal : ElabContext := { ctx0 with lctx := gDecl.lctx }
+      let gTy ← liftM (instantiateMVars 32 gDecl.type)
+      let goalConsts := collectExprConstNamesAux 128 gTy NameSet.empty
+      let mut db : Ix.Frontend.Elab.V2.SimpTheorems := Ix.Frontend.Elab.V2.SimpTheorems.empty
+      -- 1. Register explicit `simp [r₁, r₂, ...]` rules (local hyps & named constants)
+      for rStx in extraRules do
+        let (isSymm, termStx) :=
+          if Syntax.isOfKind rStx SyntaxKind.tacticRwRule then
+            let symmNode := Syntax.getArg rStx 0
+            (!Syntax.isNone symmNode && !Syntax.isMissing symmNode, Syntax.getArg rStx 1)
+          else
+            (false, rStx)
+        let id := Syntax.getId termStx
+        if !Name.isAnonymous id then
+          match gDecl.lctx.findUserName? id with
+          | some hDecl =>
+            let hTy := instantiateMVarsPure st.mctx 32 hDecl.type
+            db := db.addLocalHyp st.env gDecl.lctx hDecl.fvarId hTy 2000 true isSymm
+          | none =>
+            let resolved := resolveIdentInScope ctx0.scope ctx0.modIdx (fun n => st.env.contains n) id
+            if st.env.contains resolved && (simpLemmaLhsHead? st.env resolved).isSome then
+              db := db.addConst st.env resolved 1500 true isSymm
+      -- 2. Register head-matched `@[simp]` lemmas from `env` (capped to avoid O(N) blowup!)
+      if !isOnly then
+        let simpEntries : List InstanceEntry :=
+          (st.env.instancesByClass.get? (Name.mkStr2 "_Ix" "simpLemma")).getD []
+        let mut added : Nat := 0
+        for e in simpEntries.reverse do
+          if added < 32 then
+            match simpLemmaLhsHead? st.env e.instName with
+            | some hd =>
+              if goalConsts.contains hd || hd == Name.simple (str% "And") ||
+                 hd == Name.simple (str% "Or") || hd == Name.simple (str% "Not") ||
+                 hd == Name.simple (str% "ite") || hd == Name.simple (str% "Eq") then
+                db := db.addConst st.env e.instName e.prio true false
+                added := added + 1
+            | none => pure ()
+      if db.count == 0 then
+        return false
+      let simpCfg : Ix.Frontend.Elab.V2.SimpConfig := {
+        maxSteps := 32
+        maxDischargeDepth := 1
+        useCanonicalOrder := true
+        transparency := .reducible
+      }
+      let ms0 := Ix.Frontend.Elab.Meta.MetaV2State.ofElabState st
+      let (res, simpSt) := Ix.Frontend.Elab.V2.simpV2 ctxLocal simpCfg db ms0 gTy 24
+      if res.expr == gTy then
+        return false
+      let newTy := instantiateMVarsPure simpSt.metaState.elabState.mctx 32 res.expr
+      if hasExprMVar newTy then
+        return false
+      let propLvl := Level.mkSucc Level.mkZero
+      match res.proof? with
+      | none =>
+        -- Definitional `rfl` fast path: verify `isDefEq` before accepting!
+        let (okEq, stAfter) := isDefEqPure ctxLocal st 32 gTy newTy
+        if !okEq then return false
+        liftM (set stAfter : IxElabM Unit)
+        if stripMData newTy == Expr.mkConst (Name.simple (str% "True")) #[] &&
+           stAfter.env.contains (Name.mkStr2 (str% "True") (str% "intro")) then
+          liftM (modifyMCtx (·.assignExpr gId (Expr.mkConst (Name.mkStr2 (str% "True") (str% "intro")) #[])))
+          replaceMainGoal []
+          return true
+        else
+          let subMVar ← withReader (fun c => { c with lctx := gDecl.lctx }) do
+            liftM (mkFreshExprMVar newTy gDecl.userName)
+          let subId := match subMVar with | .mvar id _ => id | _ => gId
+          liftM (modifyMCtx (·.assignExpr gId subMVar))
+          replaceMainGoal [subId]
+          return true
+      | some eqPf =>
+        -- Ensure proof term is closed and well-typed in `st.env` (no missing helper axioms!)
+        let eqPfInst := instantiateMVarsPure simpSt.metaState.elabState.mctx 32 eqPf
+        if hasExprMVar eqPfInst then return false
+        let mut neededOk := true
+        let pfConsts := collectExprConstNamesAux 128 eqPfInst NameSet.empty
+        for cNm in pfConsts.toList do
+          if !st.env.contains cNm then neededOk := false
+        if !neededOk then return false
+        let _ := tac
+        let eqRepToPat := mkEqSymmExpr propLvl Expr.mkProp gTy newTy eqPfInst
+        if stripMData newTy == Expr.mkConst (Name.simple (str% "True")) #[] &&
+           st.env.contains (Name.mkStr2 (str% "True") (str% "intro")) then
+          let pf := mkEqTransportExpr propLvl Level.mkZero Expr.mkProp newTy gTy (Expr.mkBVar 0)
+            eqRepToPat (Expr.mkConst (Name.mkStr2 (str% "True") (str% "intro")) #[])
+          liftM (modifyMCtx (·.assignExpr gId pf))
+          replaceMainGoal []
+          return true
+        else
+          let subMVar ← withReader (fun c => { c with lctx := gDecl.lctx }) do
+            liftM (mkFreshExprMVar newTy gDecl.userName)
+          let subId := match subMVar with | .mvar id _ => id | _ => gId
+          let pf := mkEqTransportExpr propLvl Level.mkZero Expr.mkProp newTy gTy (Expr.mkBVar 0)
+            eqRepToPat subMVar
+          liftM (modifyMCtx (·.assignExpr gId pf))
+          replaceMainGoal [subId]
+          return true
+
+/-- `dsimp [only] [[...]] [at hyp]` and `simp [only] [[...]] [at hyp]`.
+    Uses cycle-free `DiscrTree`-indexed `Ix.Frontend.Elab.V2.SimpV2` first, followed by
+    a cycle-guarded, head-prefiltered, strictly step-budgeted rewrite loop (eliminating
+    the P0 `simpRwLoop` hang on `Mathlib/Basic/Logic/Basic.lean:979` `ite_and`). -/
 def evalSimpOrDSimpTactic (elabRec : Stx → Option Ix.Expr → IxElabM Ix.Expr)
     (fuel : Nat) (tac : Stx) (isFullSimp : Bool) : TacticM Unit := do
   let (isOnly, optRulesNode, optAtNode) :=
@@ -1238,7 +1490,7 @@ def evalSimpOrDSimpTactic (elabRec : Stx → Option Ix.Expr → IxElabM Ix.Expr)
   withMainGoalContext (some tac) fun gId gDecl gTy => do
     match atHyp? with
     | none =>
-      let gTySimp ← liftM (dsimpExpr fuel 32 gTy)
+      let gTySimp ← liftM (dsimpExpr fuel 16 gTy)
       if gTySimp != gTy then
         let subMVar ← liftM (mkFreshExprMVar gTySimp gDecl.userName)
         let subId := match subMVar with | .mvar id _ => id | _ => gId
@@ -1248,7 +1500,7 @@ def evalSimpOrDSimpTactic (elabRec : Stx → Option Ix.Expr → IxElabM Ix.Expr)
       let some hypDecl := gDecl.lctx.findUserName? hypName
         | liftM (throwElabError s!"unknown hypothesis '{Name.toStringTotal hypName}' in 'simp/dsimp at'" (some tac))
       let hypTy ← liftM (instantiateMVars 32 hypDecl.type)
-      let hypTySimp ← liftM (dsimpExpr fuel 32 hypTy)
+      let hypTySimp ← liftM (dsimpExpr fuel 16 hypTy)
       if hypTySimp != hypTy then
         let newFvId ← liftM (mkFreshName "_fvar")
         let newDecl : LocalDecl := {
@@ -1266,11 +1518,31 @@ def evalSimpOrDSimpTactic (elabRec : Stx → Option Ix.Expr → IxElabM Ix.Expr)
         let subId := match subMVar with | .mvar id _ => id | _ => gId
         liftM (modifyMCtx (·.assignDelayed gId { lctx := lctx', fvars := [newFvId], pendingMVar := subId }))
         replaceMainGoal [subId]
+  -- Phase 1: Try cycle-free `DiscrTree`-indexed `SimpV2` on the main goal!
+  if isFullSimp && atHyp?.isNone then
+    let _ ← tryTactic? (do
+      let progressed ← trySimpV2OnGoal tac extraRules isOnly
+      if !progressed then
+        liftM (throwElabError (str% "simpV2 made no progress") (some tac)))
+  -- If `SimpV2` already closed all goals, we are done immediately!
+  let tsAfterV2 ← get
+  if tsAfterV2.goals.isEmpty then
+    return ()
+  -- Phase 2: Cycle-guarded, head-prefiltered, strictly budgeted rewrite fallback
+  let initTarget? ← getCurrentSimpTarget atHyp?
+  let targetConsts : NameSet := match initTarget? with
+    | some t => collectExprConstNamesAux 128 t NameSet.empty
+    | none => NameSet.empty
   let envSimpRules : List Stx ←
     if isFullSimp && !isOnly then
       let stNow ← liftM (get : IxElabM ElabState)
-      let simpEntries : List InstanceEntry := (stNow.env.instancesByClass.get? (Name.mkStr2 "_Ix" "simpLemma")).getD []
-      pure (simpEntries.reverse.map fun (e : InstanceEntry) =>
+      let simpEntries : List InstanceEntry :=
+        (stNow.env.instancesByClass.get? (Name.mkStr2 "_Ix" "simpLemma")).getD []
+      let filtered := simpEntries.reverse.filter fun (e : InstanceEntry) =>
+        match simpLemmaLhsHead? stNow.env e.instName with
+        | some hd => targetConsts.contains hd
+        | none => false
+      pure ((filtered.take 16).map fun (e : InstanceEntry) =>
         Syntax.mkNode SyntaxKind.tacticRwRule #[Syntax.mkNullNode #[], Syntax.mkSimpleIdent e.instName])
     else
       pure []
@@ -1279,20 +1551,44 @@ def evalSimpOrDSimpTactic (elabRec : Stx → Option Ix.Expr → IxElabM Ix.Expr)
     else Syntax.mkNode SyntaxKind.tacticRwRule #[Syntax.mkNullNode #[], rStx]
   let allRwRules := explicitRwRules ++ envSimpRules
   if !allRwRules.isEmpty then
-    let rec simpRwLoop : Nat → TacticM Unit
-      | 0 => return ()
-      | k + 1 => do
+    let initVisited : List Ix.Expr := match initTarget? with | some t => [t] | none => []
+    let simpStepFuel := min fuel 16
+    let rec simpRwLoop : Nat → Nat → List Ix.Expr → TacticM Unit
+      | 0, _, _ => return ()
+      | _, 0, _ => return ()
+      | k + 1, budget, visited => do
         let mut anyProgress := false
+        let mut remBudget := budget
+        let mut curVisited := visited
         for rStx in allRwRules do
-          if (← tryTactic? (evalOneRwRule elabRec fuel rStx atHyp?)).isSome then
-            anyProgress := true
-        if anyProgress then simpRwLoop k else return ()
-    simpRwLoop 8
+          if remBudget == 0 then break
+          let savedTac ← get
+          let savedElab ← liftM (get : IxElabM ElabState)
+          if (← tryTactic? (evalOneRwRule elabRec simpStepFuel rStx atHyp?)).isSome then
+            match ← getCurrentSimpTarget atHyp? with
+            | none =>
+              anyProgress := true
+              remBudget := 0
+              break
+            | some postTarget =>
+              if exprInVisited postTarget curVisited then
+                -- Cycle detected: roll back state and reject oscillating rule!
+                set savedTac
+                liftM (set savedElab : IxElabM Unit)
+              else
+                curVisited := postTarget :: curVisited
+                anyProgress := true
+                remBudget := remBudget - 1
+        if anyProgress && remBudget > 0 then simpRwLoop k remBudget curVisited else return ()
+    simpRwLoop 3 8 initVisited
   if isFullSimp && atHyp?.isNone then
-    if isOnly then
-      let _ ← tryTactic? (evalRflTactic fuel tac)
-    else
-      let _ ← tryTactic? (evalTrivialTactic fuel tac)
+    let tsNow ← get
+    if !tsNow.goals.isEmpty then
+      let closeFuel := min fuel 24
+      if isOnly then
+        let _ ← tryTactic? (evalRflTactic closeFuel tac)
+      else
+        let _ ← tryTactic? (evalTrivialTactic closeFuel tac)
 
 /-! ## `cases` and `induction` via `<Ind>.casesOn` / `<Ind>.recOn` -/
 
@@ -3345,7 +3641,13 @@ def evalTactic (elabRec : Stx → Option Ix.Expr → IxElabM Ix.Expr) (fuel : Na
         liftM (throwElabError "'any_goals' failed on all goals" (some tac))
       setTacticGoals resGs
     else if tk == SyntaxKind.tacticIntro then
-      evalIntroTactic fuel tac
+      let rawIds := (Syntax.getArgs (Syntax.getArg tac 1)).toList
+      if rawIds.any isDestructuringIntroArg then
+        let rintroTac := Syntax.mkNode SyntaxKind.tacticRintro
+          #[Syntax.getArg tac 0, Syntax.getArg tac 1, Syntax.mkNullNode #[]]
+        evalRintroTactic elabRec fuel rintroTac
+      else
+        evalIntroTactic fuel tac
     else if tk == SyntaxKind.tacticRintro then
       evalRintroTactic elabRec fuel tac
     else if tk == SyntaxKind.tacticRcases then

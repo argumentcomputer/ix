@@ -747,8 +747,9 @@ def elabTier1WitnessedDecl (ctx : ElabContext) (st : ElabState) (decl : ModuleDe
   else
     throw s!"VerifyElabV2 (Tier 1): witnessed theorem '{decl.fullName}' missing `:=` body"
   let s1 : ElabState := match st with | ⟨env, _, nextIdx, _, _⟩ => ⟨env, {}, nextIdx, [], #[]⟩
-  let varGroups := decodeBinderNodesLoop decl.scope.varBinders.toList []
+  let rawVarGroups := decodeBinderNodesLoop decl.scope.varBinders.toList []
   let rawParamGroups := decodeBinderNodesLoop (Syntax.getArgs (Syntax.getArg cmd 4)).toList []
+  let varGroups := filterUsedVarGroups rawVarGroups rawParamGroups [optTypeNode]
   -- Defense 1: ZERO auto-implicit insertion!
   let paramGroups := varGroups ++ rawParamGroups
   let ctx1 : ElabContext := { ctx with
@@ -765,7 +766,8 @@ def elabTier1WitnessedDecl (ctx : ElabContext) (st : ElabState) (decl : ModuleDe
       match ensureSortIfNotForallPure ctx2 sa 32 t with
       | .error e => .error s!"VerifyElabV2 (Tier 1): statement type is not a Sort for '{decl.fullName}': {e.msg}"
       | .ok _ sb => .ok (instantiateMVarsPure sb.mctx 32 t, sb)
-  let finalType := instantiateMVarsPure s3.mctx 32 (mkForallFVarsPure ctx2 paramFVars retTy .shared)
+  let finalType0 := instantiateMVarsPure s3.mctx 32 (mkForallFVarsPure ctx2 paramFVars retTy .shared)
+  let (finalType, s3) := promoteTypeStarLevelMVarsPure (decl.univParams ++ decl.scope.levelNames) s3 finalType0
   if hasExprLevelMVar finalType || hasExprMVar finalType || hasLooseBVars finalType then
     throw s!"VerifyElabV2 (Tier 1): statement type of '{decl.fullName}' has unresolved metavariables or loose BVars"
   -- CRITICAL FAIL-CLOSED INVARIANT 1: verify `finalType : Prop` (`Sort 0`)!

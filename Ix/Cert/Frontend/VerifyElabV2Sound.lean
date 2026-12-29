@@ -1302,6 +1302,17 @@ theorem verifyPairedElabV2_rejects_bindingAssumed
       rw [← hctx, hba] at hfalse
       cases hfalse
 
+/-- **Allowlist Coverage Lemma:** The top Mathlib `backward.*` compatibility options
+    (`backward.defeqAttrib.useBackward`, `backward.privateInPublic`, `backward.privateInPublic.warn`)
+    are all allowlisted as safe and NOT banned, while `autoImplicit`/`relaxedAutoImplicit` remain banned. -/
+theorem allowlisted_mathlib_backward_options_ok :
+    isAllowlistedSafeOption "backward.defeqAttrib.useBackward" = true ∧
+    isAllowlistedSafeOption "backward.privateInPublic" = true ∧
+    isAllowlistedSafeOption "backward.privateInPublic.warn" = true ∧
+    isExplicitlyBannedOption "autoImplicit" = true ∧
+    isExplicitlyBannedOption "relaxedAutoImplicit" = true := by
+  decide
+
 /-! ## Section 6: Strict `#print axioms` Fences (`⊆ [propext, Classical.choice, Quot.sound]`) -/
 
 /-- info: 'Ix.Frontend.Visibility.VisibilityEnv.private_never_leaks_across_non_import_all' depends on axioms: [propext, Classical.choice, Quot.sound] -/
