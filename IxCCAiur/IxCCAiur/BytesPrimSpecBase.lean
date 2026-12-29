@@ -50,7 +50,7 @@ open IxCC.AiurBackend.WitnessIO
   (u8Ty byteStreamTy ByteStreamRel IxVMIOWorld checkIxvmIOFunctions
    ixvmIOWorld_of_blake3 ixvmIo_address_to_stream_sound)
 
-open private mulE divE constrainEqE pack4U8Vars listNilE listConsE listNilP listConsP u8Idx pack7Expr pack3Expr pack4WordExpr wordToU8sBody cons4U8Body addrEqTailBody addrEqBody digestWordsEqAux digestWordsEqBody byteCrumbs4Body wVar rwVar bVar sVar letUnpackDigest digestToAddrBody addrToDigestBody prependDigestBody digestToStreamBody addrToStreamBody packRevAux packRevExpr take7Aux take7Body bytesEq8Body u64ToLeBody u64FromLeBody u64ToStreamBody u64FromStreamBody u32Of4 z8Expr blake3HashLeaf33Body blake3HashNode65B0Body blake3HashNode65Body blake3HashProj38Body blake3HashProj39Body blake3HashProjBody words8ToU64x4Body words8ToWordP4Body b2pAdd3XorRotrBody b2pAdd3XorRotr32Body b2pAdd3XorRotr16Body b2pAdd2XorRotr24Body b2pAdd2XorRotr63Body b2pGFnBody b2pRoundBody blake2bRound3Body blake2bRound4Body b2pXorWordPU64Body b2pPermM b2pConstU64 b2pXorConstU64 b2m16Compress64Body pack16BytesModBody toFieldExpr isPlainExpr_toFieldExpr checkFnBody from IxCCAiur.BytesPrimCore
+open private mulE divE constrainEqE pack4U8Vars pack7U8Vars listNilE listConsE listNilP listConsP u8Idx pack7Expr pack3Expr pack4WordExpr wordToU8sBody cons4U8Body addrEqTailBody addrEqBody digestWordsEqAux digestWordsEqBody byteCrumbs4Body wVar rwVar bVar sVar letUnpackDigest digestToAddrBody addrToDigestBody prependDigestBody digestToStreamBody addrToStreamBody packRevAux packRevExpr take7Aux take7Body bytesEq8Body u64ToLeBody u64FromLeBody u64ToStreamBody u64FromStreamBody u32Of4 z8Expr blake3HashLeaf33Body blake3HashNode65B0Body blake3HashNode65Body blake3HashProj38Body blake3HashProj39Body blake3HashProjBody words8ToU64x4Body words8ToWordP4Body b2pAdd3XorRotrBody b2pAdd3XorRotr32Body b2pAdd3XorRotr16Body b2pAdd3SelXorRotrBody b2pAdd3SelXorRotr32Body b2pAdd3SelXorRotr16Body b2pAdd2XorRotr24Body b2pAdd2XorRotr63Body b2pGFnBody b2pRoundBody b2pGSelFnBody b2pRoundSelBody blake2bRound3Body blake2bRound4Body b2pXorWordPU64Body b2pPermM b2pConstU64 b2pMuxByte b2pMuxIv6Body b2pXorIvField7Body b2pXorConstU64 b2m16Compress64Body pack16BytesModBody toFieldExpr isPlainExpr_toFieldExpr checkFnBody from IxCCAiur.BytesPrimCore
 
 /-! ## Section 1: Pure Types, Representations & Algebraic Lemmas -/
 
@@ -1222,6 +1222,134 @@ theorem evalExpr_call8_inv {world : World F} {locals : Environment F Nat}
   cases t8
   exact ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, ev0, ev1, ev2, ev3, ev4, ev5, ev6, ev7, hcal⟩
 
+theorem evalExpr_call9_inv {world : World F} {locals : Environment F Nat}
+    {nm : String} {e0 e1 e2 e3 e4 e5 e6 e7 e8 : Aiur.Generic.Expr F} {h h' : Heap F} {r : SourceValue F}
+    (ev : EvalExpr world [] locals (.call nm (some []) [e0, e1, e2, e3, e4, e5, e6, e7, e8]) h r h') :
+    ∃ v0 v1 v2 v3 v4 v5 v6 v7 v8 h1 h2 h3 h4 h5 h6 h7 h8 h9,
+      EvalExpr world [] locals e0 h v0 h1 ∧
+      EvalExpr world [] locals e1 h1 v1 h2 ∧
+      EvalExpr world [] locals e2 h2 v2 h3 ∧
+      EvalExpr world [] locals e3 h3 v3 h4 ∧
+      EvalExpr world [] locals e4 h4 v4 h5 ∧
+      EvalExpr world [] locals e5 h5 v5 h6 ∧
+      EvalExpr world [] locals e6 h6 v6 h7 ∧
+      EvalExpr world [] locals e7 h7 v7 h8 ∧
+      EvalExpr world [] locals e8 h8 v8 h9 ∧
+      EvalFn world nm [v0, v1, v2, v3, v4, v5, v6, v7, v8] h9 r h' := by
+  obtain ⟨vs, hm, hargs, hcal⟩ := evalExpr_call_inv ev
+  cases hargs with | cons ev0 t1 =>
+  cases t1 with | cons ev1 t2 =>
+  cases t2 with | cons ev2 t3 =>
+  cases t3 with | cons ev3 t4 =>
+  cases t4 with | cons ev4 t5 =>
+  cases t5 with | cons ev5 t6 =>
+  cases t6 with | cons ev6 t7 =>
+  cases t7 with | cons ev7 t8 =>
+  cases t8 with | cons ev8 t9 =>
+  cases t9
+  exact ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _,
+    ev0, ev1, ev2, ev3, ev4, ev5, ev6, ev7, ev8, hcal⟩
+
+theorem evalExpr_call12_inv {world : World F} {locals : Environment F Nat}
+    {nm : String} {e0 e1 e2 e3 e4 e5 e6 e7 e8 e9 e10 e11 : Aiur.Generic.Expr F}
+    {h h' : Heap F} {r : SourceValue F}
+    (ev : EvalExpr world [] locals
+      (.call nm (some []) [e0, e1, e2, e3, e4, e5, e6, e7, e8, e9, e10, e11]) h r h') :
+    ∃ v0 v1 v2 v3 v4 v5 v6 v7 v8 v9 v10 v11
+      h1 h2 h3 h4 h5 h6 h7 h8 h9 h10 h11 h12,
+      EvalExpr world [] locals e0 h v0 h1 ∧
+      EvalExpr world [] locals e1 h1 v1 h2 ∧
+      EvalExpr world [] locals e2 h2 v2 h3 ∧
+      EvalExpr world [] locals e3 h3 v3 h4 ∧
+      EvalExpr world [] locals e4 h4 v4 h5 ∧
+      EvalExpr world [] locals e5 h5 v5 h6 ∧
+      EvalExpr world [] locals e6 h6 v6 h7 ∧
+      EvalExpr world [] locals e7 h7 v7 h8 ∧
+      EvalExpr world [] locals e8 h8 v8 h9 ∧
+      EvalExpr world [] locals e9 h9 v9 h10 ∧
+      EvalExpr world [] locals e10 h10 v10 h11 ∧
+      EvalExpr world [] locals e11 h11 v11 h12 ∧
+      EvalFn world nm [v0, v1, v2, v3, v4, v5, v6, v7, v8, v9, v10, v11] h12 r h' := by
+  obtain ⟨vs, hm, hargs, hcal⟩ := evalExpr_call_inv ev
+  cases hargs with | cons ev0 t1 =>
+  cases t1 with | cons ev1 t2 =>
+  cases t2 with | cons ev2 t3 =>
+  cases t3 with | cons ev3 t4 =>
+  cases t4 with | cons ev4 t5 =>
+  cases t5 with | cons ev5 t6 =>
+  cases t6 with | cons ev6 t7 =>
+  cases t7 with | cons ev7 t8 =>
+  cases t8 with | cons ev8 t9 =>
+  cases t9 with | cons ev9 t10 =>
+  cases t10 with | cons ev10 t11 =>
+  cases t11 with | cons ev11 t12 =>
+  cases t12
+  exact ⟨_, _, _, _, _, _, _, _, _, _, _, _,
+    _, _, _, _, _, _, _, _, _, _, _, _,
+    ev0, ev1, ev2, ev3, ev4, ev5, ev6, ev7, ev8, ev9, ev10, ev11, hcal⟩
+
+theorem eval_b2p_permM_base {world : World F} {locals : Environment F Nat}
+    {m : Cryptix.CertiBlake2b.Block} {i0 i1 i2 i3 i4 i5 i6 i7 i8 i9 i10 i11 i12 i13 i14 i15 : Nat}
+    {w0 w1 w2 w3 w4 w5 w6 w7 w8 w9 w10 w11 w12 w13 w14 w15 : UInt64}
+    {h h' : Heap F} {r : SourceValue F}
+    (hm : locals.find? (·.1 == "m") = some ("m", block128PV m))
+    (g0 : ([wordPV m.m0, wordPV m.m1, wordPV m.m2, wordPV m.m3, wordPV m.m4, wordPV m.m5, wordPV m.m6, wordPV m.m7,
+            wordPV m.m8, wordPV m.m9, wordPV m.m10, wordPV m.m11, wordPV m.m12, wordPV m.m13, wordPV m.m14, wordPV m.m15] : List (SourceValue F))[i0]? = some (wordPV w0))
+    (g1 : ([wordPV m.m0, wordPV m.m1, wordPV m.m2, wordPV m.m3, wordPV m.m4, wordPV m.m5, wordPV m.m6, wordPV m.m7,
+            wordPV m.m8, wordPV m.m9, wordPV m.m10, wordPV m.m11, wordPV m.m12, wordPV m.m13, wordPV m.m14, wordPV m.m15] : List (SourceValue F))[i1]? = some (wordPV w1))
+    (g2 : ([wordPV m.m0, wordPV m.m1, wordPV m.m2, wordPV m.m3, wordPV m.m4, wordPV m.m5, wordPV m.m6, wordPV m.m7,
+            wordPV m.m8, wordPV m.m9, wordPV m.m10, wordPV m.m11, wordPV m.m12, wordPV m.m13, wordPV m.m14, wordPV m.m15] : List (SourceValue F))[i2]? = some (wordPV w2))
+    (g3 : ([wordPV m.m0, wordPV m.m1, wordPV m.m2, wordPV m.m3, wordPV m.m4, wordPV m.m5, wordPV m.m6, wordPV m.m7,
+            wordPV m.m8, wordPV m.m9, wordPV m.m10, wordPV m.m11, wordPV m.m12, wordPV m.m13, wordPV m.m14, wordPV m.m15] : List (SourceValue F))[i3]? = some (wordPV w3))
+    (g4 : ([wordPV m.m0, wordPV m.m1, wordPV m.m2, wordPV m.m3, wordPV m.m4, wordPV m.m5, wordPV m.m6, wordPV m.m7,
+            wordPV m.m8, wordPV m.m9, wordPV m.m10, wordPV m.m11, wordPV m.m12, wordPV m.m13, wordPV m.m14, wordPV m.m15] : List (SourceValue F))[i4]? = some (wordPV w4))
+    (g5 : ([wordPV m.m0, wordPV m.m1, wordPV m.m2, wordPV m.m3, wordPV m.m4, wordPV m.m5, wordPV m.m6, wordPV m.m7,
+            wordPV m.m8, wordPV m.m9, wordPV m.m10, wordPV m.m11, wordPV m.m12, wordPV m.m13, wordPV m.m14, wordPV m.m15] : List (SourceValue F))[i5]? = some (wordPV w5))
+    (g6 : ([wordPV m.m0, wordPV m.m1, wordPV m.m2, wordPV m.m3, wordPV m.m4, wordPV m.m5, wordPV m.m6, wordPV m.m7,
+            wordPV m.m8, wordPV m.m9, wordPV m.m10, wordPV m.m11, wordPV m.m12, wordPV m.m13, wordPV m.m14, wordPV m.m15] : List (SourceValue F))[i6]? = some (wordPV w6))
+    (g7 : ([wordPV m.m0, wordPV m.m1, wordPV m.m2, wordPV m.m3, wordPV m.m4, wordPV m.m5, wordPV m.m6, wordPV m.m7,
+            wordPV m.m8, wordPV m.m9, wordPV m.m10, wordPV m.m11, wordPV m.m12, wordPV m.m13, wordPV m.m14, wordPV m.m15] : List (SourceValue F))[i7]? = some (wordPV w7))
+    (g8 : ([wordPV m.m0, wordPV m.m1, wordPV m.m2, wordPV m.m3, wordPV m.m4, wordPV m.m5, wordPV m.m6, wordPV m.m7,
+            wordPV m.m8, wordPV m.m9, wordPV m.m10, wordPV m.m11, wordPV m.m12, wordPV m.m13, wordPV m.m14, wordPV m.m15] : List (SourceValue F))[i8]? = some (wordPV w8))
+    (g9 : ([wordPV m.m0, wordPV m.m1, wordPV m.m2, wordPV m.m3, wordPV m.m4, wordPV m.m5, wordPV m.m6, wordPV m.m7,
+            wordPV m.m8, wordPV m.m9, wordPV m.m10, wordPV m.m11, wordPV m.m12, wordPV m.m13, wordPV m.m14, wordPV m.m15] : List (SourceValue F))[i9]? = some (wordPV w9))
+    (g10 : ([wordPV m.m0, wordPV m.m1, wordPV m.m2, wordPV m.m3, wordPV m.m4, wordPV m.m5, wordPV m.m6, wordPV m.m7,
+            wordPV m.m8, wordPV m.m9, wordPV m.m10, wordPV m.m11, wordPV m.m12, wordPV m.m13, wordPV m.m14, wordPV m.m15] : List (SourceValue F))[i10]? = some (wordPV w10))
+    (g11 : ([wordPV m.m0, wordPV m.m1, wordPV m.m2, wordPV m.m3, wordPV m.m4, wordPV m.m5, wordPV m.m6, wordPV m.m7,
+            wordPV m.m8, wordPV m.m9, wordPV m.m10, wordPV m.m11, wordPV m.m12, wordPV m.m13, wordPV m.m14, wordPV m.m15] : List (SourceValue F))[i11]? = some (wordPV w11))
+    (g12 : ([wordPV m.m0, wordPV m.m1, wordPV m.m2, wordPV m.m3, wordPV m.m4, wordPV m.m5, wordPV m.m6, wordPV m.m7,
+            wordPV m.m8, wordPV m.m9, wordPV m.m10, wordPV m.m11, wordPV m.m12, wordPV m.m13, wordPV m.m14, wordPV m.m15] : List (SourceValue F))[i12]? = some (wordPV w12))
+    (g13 : ([wordPV m.m0, wordPV m.m1, wordPV m.m2, wordPV m.m3, wordPV m.m4, wordPV m.m5, wordPV m.m6, wordPV m.m7,
+            wordPV m.m8, wordPV m.m9, wordPV m.m10, wordPV m.m11, wordPV m.m12, wordPV m.m13, wordPV m.m14, wordPV m.m15] : List (SourceValue F))[i13]? = some (wordPV w13))
+    (g14 : ([wordPV m.m0, wordPV m.m1, wordPV m.m2, wordPV m.m3, wordPV m.m4, wordPV m.m5, wordPV m.m6, wordPV m.m7,
+            wordPV m.m8, wordPV m.m9, wordPV m.m10, wordPV m.m11, wordPV m.m12, wordPV m.m13, wordPV m.m14, wordPV m.m15] : List (SourceValue F))[i14]? = some (wordPV w14))
+    (g15 : ([wordPV m.m0, wordPV m.m1, wordPV m.m2, wordPV m.m3, wordPV m.m4, wordPV m.m5, wordPV m.m6, wordPV m.m7,
+            wordPV m.m8, wordPV m.m9, wordPV m.m10, wordPV m.m11, wordPV m.m12, wordPV m.m13, wordPV m.m14, wordPV m.m15] : List (SourceValue F))[i15]? = some (wordPV w15))
+    (ev : EvalExpr world [] locals
+      (toFieldExpr (b2pPermM [i0, i1, i2, i3, i4, i5, i6, i7, i8, i9, i10, i11, i12, i13, i14, i15])) h r h') :
+    r = block128PV ⟨w0, w1, w2, w3, w4, w5, w6, w7, w8, w9, w10, w11, w12, w13, w14, w15⟩ ∧ h' = h := by
+  simp only [b2pPermM, toFieldExpr, vE, Aiur.Generic.Expr.map, List.map] at ev
+  obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _,
+    _, _, _, _, _, _, _, _, _, _, _, _, _, _, _,
+    d0, d1, d2, d3, d4, d5, d6, d7, d8, d9, d10, d11, d12, d13, d14, d15, rfl⟩ := evalExpr_array16_inv ev
+  obtain ⟨rfl, rfl⟩ := eval_idx_var hm g0 d0
+  obtain ⟨rfl, rfl⟩ := eval_idx_var hm g1 d1
+  obtain ⟨rfl, rfl⟩ := eval_idx_var hm g2 d2
+  obtain ⟨rfl, rfl⟩ := eval_idx_var hm g3 d3
+  obtain ⟨rfl, rfl⟩ := eval_idx_var hm g4 d4
+  obtain ⟨rfl, rfl⟩ := eval_idx_var hm g5 d5
+  obtain ⟨rfl, rfl⟩ := eval_idx_var hm g6 d6
+  obtain ⟨rfl, rfl⟩ := eval_idx_var hm g7 d7
+  obtain ⟨rfl, rfl⟩ := eval_idx_var hm g8 d8
+  obtain ⟨rfl, rfl⟩ := eval_idx_var hm g9 d9
+  obtain ⟨rfl, rfl⟩ := eval_idx_var hm g10 d10
+  obtain ⟨rfl, rfl⟩ := eval_idx_var hm g11 d11
+  obtain ⟨rfl, rfl⟩ := eval_idx_var hm g12 d12
+  obtain ⟨rfl, rfl⟩ := eval_idx_var hm g13 d13
+  obtain ⟨rfl, rfl⟩ := eval_idx_var hm g14 d14
+  obtain ⟨rfl, rfl⟩ := eval_idx_var hm g15 d15
+  exact ⟨rfl, rfl⟩
+
 theorem evalExpr_array2_inv {world : World F} {locals : Environment F Nat}
     {e0 e1 : Aiur.Generic.Expr F} {h h' : Heap F} {r : SourceValue F}
     (ev : EvalExpr world [] locals (.array [e0, e1]) h r h') :
@@ -1347,23 +1475,35 @@ def B2Round3Contract (world : World F) : Prop :=
     let s3 := Cryptix.CertiBlake2b.roundDiag (Cryptix.CertiBlake2b.roundCol s2 m2) m2
     r = state4PV s3 ∧ h' = h
 
-/-- Contract of `BytesPrim::blake2b_round4` (4 unrolled packed BLAKE2b rounds, 3 calls per
-12-round compression), enabling `BytesPrimSpecB2Round` and `BytesPrimSpecB2` to compile
-in parallel. -/
+/-- Contract of `BytesPrim::blake2b_round4` (4 unrolled packed BLAKE2b rounds with 3-way
+one-hot phase selector `(s0, s1) ∈ {(1,0), (0,1), (0,0)}` indexing rounds `0..3`, `4..7`,
+`8..11` over a single unpermuted message block `m`), enabling `BytesPrimSpecB2Round` and
+`BytesPrimSpecB2` to compile in parallel. -/
 def B2Round4Contract (world : World F) : Prop :=
-  ∀ {s : Cryptix.CertiBlake2b.State} {m0 m1 m2 m3 : Cryptix.CertiBlake2b.Block}
-    {h h' : Heap F} {r : SourceValue F},
+  ∀ {s : Cryptix.CertiBlake2b.State} {m : Cryptix.CertiBlake2b.Block}
+    {s0F s1F : F} {h h' : Heap F} {r : SourceValue F},
     EvalFn world "BytesPrim::blake2b_round4"
       [ .tuple [wordPV s.v0, wordPV s.v1, wordPV s.v2, wordPV s.v3]
       , .tuple [u64v s.v4, u64v s.v5, u64v s.v6, u64v s.v7]
       , .tuple [wordPV s.v8, wordPV s.v9, wordPV s.v10, wordPV s.v11]
       , .tuple [u64v s.v12, u64v s.v13, u64v s.v14, u64v s.v15]
-      , block128PV m0, block128PV m1, block128PV m2, block128PV m3 ] h r h' →
-    let s1 := Cryptix.CertiBlake2b.roundDiag (Cryptix.CertiBlake2b.roundCol s m0) m0
-    let s2 := Cryptix.CertiBlake2b.roundDiag (Cryptix.CertiBlake2b.roundCol s1 m1) m1
-    let s3 := Cryptix.CertiBlake2b.roundDiag (Cryptix.CertiBlake2b.roundCol s2 m2) m2
-    let s4 := Cryptix.CertiBlake2b.roundDiag (Cryptix.CertiBlake2b.roundCol s3 m3) m3
-    r = state4PV s4 ∧ h' = h
+      , block128PV m, .field s0F, .field s1F ] h r h' →
+    h' = h ∧
+    ((s0F = 1 ∧ s1F = 0 ∧
+      r = state4PV (Cryptix.CertiBlake2b.round 3
+        (Cryptix.CertiBlake2b.round 2
+          (Cryptix.CertiBlake2b.round 1
+            (Cryptix.CertiBlake2b.round 0 s m) m) m) m)) ∨
+     (s0F = 0 ∧ s1F = 1 ∧
+      r = state4PV (Cryptix.CertiBlake2b.round 7
+        (Cryptix.CertiBlake2b.round 6
+          (Cryptix.CertiBlake2b.round 5
+            (Cryptix.CertiBlake2b.round 4 s m) m) m) m)) ∨
+     (s0F = 0 ∧ s1F = 0 ∧
+      r = state4PV (Cryptix.CertiBlake2b.round 11
+        (Cryptix.CertiBlake2b.round 10
+          (Cryptix.CertiBlake2b.round 9
+            (Cryptix.CertiBlake2b.round 8 s m) m) m) m)))
 
 /-- Contract of `BytesPrim::words8_to_u64x4`, allowing `BytesPrimSpecCore` and
 `BytesPrimSpecB2` to compile in parallel. -/
