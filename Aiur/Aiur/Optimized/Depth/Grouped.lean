@@ -1,5 +1,6 @@
 import Aiur.Optimized.Depth.EndToEnd
 import Aiur.Optimized.Depth.StructuralEndToEnd
+import Aiur.Optimized.Depth.StructuralEndToEndProofs
 import Aiur.Optimized.Grouping.Memo
 import Aiur.Library.U32.Goldilocks
 

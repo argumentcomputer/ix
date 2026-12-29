@@ -1,5 +1,6 @@
 import Aiur.Tiling.Refinement
 import Aiur.Tiling.Enables
+import Aiur.Tiling.EnablesProofs
 import Aiur.Tiling.EnablesFast
 import Aiur.Tiling.Export
 import Aiur.Tiling.Compose

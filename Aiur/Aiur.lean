@@ -15,6 +15,7 @@ import Aiur.Generic
 import Aiur.Modules
 import Aiur.Optimized
 import Aiur.Optimized.Vectorize.Plan
+import Aiur.Optimized.Vectorize.DepthSound
 import Aiur.HeapMono
 import Aiur.StepLemmas
 import Aiur.Library.List.Correctness

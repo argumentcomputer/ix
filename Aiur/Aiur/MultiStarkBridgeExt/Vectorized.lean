@@ -1,5 +1,6 @@
 import Aiur.MultiStarkBridgeExt.FixedTables
 import Aiur.Optimized.Vectorize.Plan
+import Aiur.Optimized.Vectorize.DepthSound
 
 set_option autoImplicit false
 

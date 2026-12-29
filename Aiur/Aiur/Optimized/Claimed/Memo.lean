@@ -1,4 +1,5 @@
 import Aiur.Optimized.Depth.StructuralEndToEnd
+import Aiur.Optimized.Depth.StructuralEndToEndProofs
 import Aiur.Generic.CallsClaimed
 
 set_option autoImplicit false

@@ -8,7 +8,6 @@ import Aiur.Optimized.EndToEnd
 import Aiur.Optimized.DegreeBudget
 import Aiur.Optimized.Depth.Basic
 import Aiur.Optimized.Depth.Classify
-import Aiur.Optimized.Depth.Grouped
 import Aiur.Optimized.Depth.Structural
 import Aiur.Optimized.Depth.StructuralEndToEnd
 import Aiur.Artifact

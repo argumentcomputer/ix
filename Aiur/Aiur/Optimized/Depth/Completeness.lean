@@ -1,4 +1,5 @@
 import Aiur.Optimized.Depth.Soundness
+import Aiur.Optimized.Depth.StructuralGraph
 import Aiur.Optimized.Depth.StructuralEndToEnd
 import Aiur.Memory.WidthBridge
 import Aiur.Circuit.CheckerContext

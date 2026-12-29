@@ -77,6 +77,7 @@ runs:
       shell: bash
       env:
         OUT_DIR: ${{ steps.resolve.outputs.out_dir }}
+        IX_CARGO_PROFILE: release-fast
       run: |
         set -euo pipefail
         lake build --wfail ix-compile
