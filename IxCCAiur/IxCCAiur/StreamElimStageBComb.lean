@@ -1071,6 +1071,7 @@ when `checkCodecPrimWorld s = true`. -/
 structure CodecHelperHeapFree (w1 w2 : World F) : Prop where
   u8 : ∀ nm, isCodecU8Helper nm = true → HeapFreeCall w1 w2 nm
   split56 : HeapFreeCall w1 w2 "IxCodec::split_56_8_to_32_32"
+  typed_eq : w1.typed = w2.typed
 
 /-- Decidable check that `skip` never skips any `UInt8::*`, `BytesPrim::*`, or `IxCodec::*` symbol. -/
 def checkSkipNoStageBLib (skip : List String) : Bool :=
@@ -1303,7 +1304,7 @@ theorem codecHelperHeapFree_of_check {s : Generic.Source F} {w1 w2 : World F}
       (fun _ hm => (beq_iff_eq.mp hm) ▸ hFFsCall) hSplitPlain hSplitHF
       (fun a => (hprep1 _ a (Or.inr (by decide))).trans (hprep2 _ a (Or.inr (by decide))).symm)
       (hW1 _ _ _ hSplitFn (Or.inr (by decide)))
-  refine ⟨fun nm hnm => ?_, hSplitCall⟩
+  refine ⟨fun nm hnm => ?_, hSplitCall, haux.typed_eq⟩
   simp only [isCodecU8Helper, Bool.or_eq_true, beq_iff_eq] at hnm
   rcases hnm with (((((rfl | rfl) | rfl) | rfl) | rfl) | rfl)
   · exact hToFCall

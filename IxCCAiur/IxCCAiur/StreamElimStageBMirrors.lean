@@ -196,23 +196,29 @@ def vCodecReadTag2BodyF (d : DataByteListDesc) : Aiur.Generic.Expr F :=
          [ (.literal 1, .tuple [.literal 1, .var "flag", .var "lo", .var "hi", .var "r"])
          , (.wildcard, fail) ]) ]
 
-/-- 7. Virtual `DataByteList` mirror of `IxCodec::read_tag4`. -/
+/-- 7. Virtual `DataByteList` mirror of `IxCodec::read_tag4` (Variant B: narrow `ixcc.divmod`
+bit-split, using `UInt8::from_field` on `b` so popped bytes are range-checked `< 256` on
+arbitrary `List Nat` tails). -/
 def vCodecReadTag4BodyF (d : DataByteListDesc) : Aiur.Generic.Expr F :=
   let fail : Aiur.Generic.Expr F :=
     .tuple [.literal 0, .literal 0, .literal 0, .literal 0, .var "s"]
   popDOneF d (.var "s") "b" "rest" fail <|
-  .letValue (.array [.bind "k0", .bind "k1", .bind "k2", .bind "k3",
-                     .bind "k4", .bind "k5", .bind "k6", .bind "k7"])
-    (.call "UInt8::bit_decomposition" (some []) [.var "b"]) <|
-  .letValue (.bind "flag")
-    (.binary .add (.binary .add (.binary .add (.var "k4")
-      (.binary .mul (.literal ((2 : Nat) : F)) (.var "k5")))
-      (.binary .mul (.literal ((4 : Nat) : F)) (.var "k6")))
-      (.binary .mul (.literal ((8 : Nat) : F)) (.var "k7"))) <|
+  .letValue (.bind "bf") (u8FromFF (.var "b")) <|
+  .letValue (.tuple [.bind "flag", .bind "rem16"])
+    (.hint (.tuple [.field, .field]) (.tuple [.var "bf", .literal ((16 : Nat) : F)]) "ixcc.divmod") <|
+  .letValue (.tuple [.bind "k3", .bind "_low"])
+    (.hint (.tuple [.field, .field]) (.tuple [.var "rem16", .literal ((8 : Nat) : F)]) "ixcc.divmod") <|
   .letValue (.bind "low")
-    (.binary .add (.binary .add (.var "k0")
-      (.binary .mul (.literal ((2 : Nat) : F)) (.var "k1")))
-      (.binary .mul (.literal ((4 : Nat) : F)) (.var "k2"))) <|
+    (.binary .sub
+      (.binary .sub (.var "bf") (.binary .mul (.literal ((16 : Nat) : F)) (.var "flag")))
+      (.binary .mul (.literal ((8 : Nat) : F)) (.var "k3"))) <|
+  .letValue (.tuple [.wildcard, .wildcard])
+    (.call "UInt8::from_fields" (some [])
+      [.binary .mul (.literal ((32 : Nat) : F)) (.var "low"), .var "flag"]) <|
+  .letValue .wildcard
+    (.builtin (.assertEq (Lower.assertion "codec.read_tag4: k3 bool"))
+      [.binary .mul (.var "k3") (.binary .sub (.var "k3") (.literal ((1 : Nat) : F))),
+       .literal ((0 : Nat) : F)]) <|
   .matchValue (.var "k3")
     [ (.literal 0, .tuple [.literal 1, .var "flag", .var "low", .literal 0, .var "rest"])
     , (.wildcard,

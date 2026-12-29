@@ -106,10 +106,11 @@ structure CompressionOptions where
   fastGoldilocksLimbs : Bool := false
   fastGoldilocksAdd : Bool := false
   bigNatProofFragment : Bool := false
+  blake2bRounds : Nat := 4
   deriving BEq, DecidableEq, Repr, Inhabited
 
 def CompressionOptions.hasNonDefault (c : CompressionOptions) : Bool :=
-  c.entryName.isSome || c.assertOk || c.emulateGoldilocks || c.linkBlake3 || c.witnessIO || c.fastGoldilocksLimbs || c.fastGoldilocksAdd || c.bigNatProofFragment
+  c.entryName.isSome || c.assertOk || c.emulateGoldilocks || c.linkBlake3 || c.witnessIO || c.fastGoldilocksLimbs || c.fastGoldilocksAdd || c.bigNatProofFragment || c.blake2bRounds != 4
 
 def CompressionOptions.toLinkConfig (c : CompressionOptions)
     (aliasSpec? : Option CompressionIntrinsics.AliasSpec := none) :
@@ -5607,7 +5608,7 @@ verified primitive modules (`U8Byte`, `UInt8`, `UInt32`, `UInt64`, `Options`, `L
 `BytesPrim`, `IxCodec`, `ContainerPrim`) in topological dependency order, followed by
 `Prog` and any custom `aliasSpec?.extraModule?`. -/
 def linkedProgramWithAllPrimsNat (cfg : CompressionIntrinsics.LinkConfig)
-    (lp : TypedLower.LoweredProgram) : Aiur.Modules.Program Nat :=
+    (lp : TypedLower.LoweredProgram) (blake2bRounds : Nat := 4) : Aiur.Modules.Program Nat :=
   let prog := match cfg.aliasSpec? with
     | some spec => spec.prog
     | none => lp.program
@@ -5663,7 +5664,7 @@ def linkedProgramWithAllPrimsNat (cfg : CompressionIntrinsics.LinkConfig)
   let acc := if needKzgIO then acc.append WitnessIO.kzgIOModule else acc
   let acc := if needIxvmIO then acc.append WitnessIO.ixvmIOModule else acc
   let acc := if needKernelPrim then acc.append KernelPrimSpec.kernelPrimModule else acc
-  let acc := if needBytesPrim then acc.append BytesPrimSpec.bytesPrimModule else acc
+  let acc := if needBytesPrim then acc.append (BytesPrimSpec.bytesPrimModuleWith blake2bRounds) else acc
   let acc := if needCodecPrim then acc.append CodecPrimSpec.codecPrimModule else acc
   let acc := if needContainerPrim then acc.append ContainerPrimSpec.containerPrimModule else acc
   let progMod : Aiur.Modules.Program Nat :=
@@ -5675,8 +5676,8 @@ def linkedProgramWithAllPrimsNat (cfg : CompressionIntrinsics.LinkConfig)
 
 /-- Specialize `linkedProgramWithAllPrimsNat` over any prime field `F`. -/
 def linkedProgramWithAllPrims (F : Type) [NatCast F] (cfg : CompressionIntrinsics.LinkConfig)
-    (lp : TypedLower.LoweredProgram) : Aiur.Modules.Program F :=
-  (linkedProgramWithAllPrimsNat cfg lp).toField F
+    (lp : TypedLower.LoweredProgram) (blake2bRounds : Nat := 4) : Aiur.Modules.Program F :=
+  (linkedProgramWithAllPrimsNat cfg lp blake2bRounds).toField F
 
 /-- Computable world check composing `KernelPrimLink.checkKernelPrimLinkedWorld` with
 demand-gated `BytesPrimSpec.checkBytesPrimWorld`, `CodecPrimSpec.checkCodecPrimWorld`, and
@@ -6335,7 +6336,7 @@ def linkTyped (src : Src.Program) (P : Fir.Program) (i : Nat)
     fuelErase fuelEraseMin deadFieldErase constFold partialEvalTargeted certifiedLink paramsEntry
     paramsNames? recursiveNames? rangeNames? aggrEntry profileRows
   let program := linkedProgramWithAllPrims F
-    (compression.toLinkConfig res.aliasSpec?) res.lowered
+    (compression.toLinkConfig res.aliasSpec?) res.lowered compression.blake2bRounds
   let prepared ← Aiur.Modules.prepare program [res.entry]
   if let some (desc, root) := res.paramsEntry? then
     unless ParamsEntry.checkParamsReadersWorld prepared.environment.source desc &&
@@ -9014,7 +9015,7 @@ def linkTypedWithEnv (env? : Option Ixon.V3.Env) (src : Src.Program) (P : Fir.Pr
   let res ← lowerTypedWithEnv env? src P i sched inlineFuse partialEval fieldLower .goldilocks compression
     fuelErase fuelEraseMin deadFieldErase constFold partialEvalTargeted certifiedLink paramsEntry streamElim profileRows
   let program := linkedProgramWithAllPrims F
-    (compression.toLinkConfig res.aliasSpec?) res.lowered
+    (compression.toLinkConfig res.aliasSpec?) res.lowered compression.blake2bRounds
   let prepared ← Aiur.Modules.prepare program [res.entry]
   return {
     lowered := res.lowered

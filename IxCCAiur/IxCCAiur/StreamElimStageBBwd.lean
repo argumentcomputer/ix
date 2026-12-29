@@ -1864,7 +1864,48 @@ theorem vCodec_read_tag2_bwd_tvr (fc : FieldCompatible F) {P : Program} {cert : 
                   exact ⟨rfl, by omega, hvLt, vRest, wRest, hRNL, hRTVR, rfl⟩
                 · exact False.elim (hne1 rfl)
 
-/-- 7. Backward `TVR` soundness of `vCodecQual d "read_tag4"`. -/
+private theorem evalExprN_let_hint_tuple2_inv_bwd {w : World F} {d : Nat}
+    {loc : Environment F Nat} {x y ch : String} {t : Generic.Ty}
+    {key body : Aiur.Generic.Expr F} {h h' : Heap F} {r : SourceValue F}
+    (ev : EvalExprN w d [] loc
+      (.letValue (.tuple [.bind x, .bind y]) (.hint t key ch) body) h r h') :
+    ∃ (kw : SourceValue F) (hm : Heap F) (vx vy : SourceValue F),
+      EvalExprN w d [] loc key h kw hm ∧
+      EvalExprN w d [] ((x, vx) :: (y, vy) :: loc) body hm r h' := by
+  cases ev with
+  | letValue evH hmH evB =>
+    cases evH with
+    | hint evK _hty =>
+      rename_i cw
+      cases hcw : cw.toValue with
+      | field _ | ptr _ _ | construct _ _ _ =>
+        rw [hcw] at hmH; simp [World.matchPattern, matchPatternWith] at hmH
+      | tuple vs =>
+        rw [hcw] at hmH
+        rcases vs with _ | ⟨vx, _ | ⟨vy, _ | _⟩⟩ <;>
+          simp [World.matchPattern, matchPatternWith, matchListWith, bind, Except.bind, pure, Except.pure] at hmH
+        subst hmH
+        exact ⟨_, _, vx, vy, evK, evB⟩
+
+private theorem evalExprN_let_tuple2_wild2_inv_bwd {w : World F} {d : Nat}
+    {loc : Environment F Nat} {e body : Aiur.Generic.Expr F} {h h' : Heap F} {r : SourceValue F}
+    (ev : EvalExprN w d [] loc (.letValue (.tuple [.wildcard, .wildcard]) e body) h r h') :
+    ∃ (v0 v1 : SourceValue F) (hm : Heap F),
+      EvalExprN w d [] loc e h (.tuple [v0, v1]) hm ∧
+      EvalExprN w d [] loc body hm r h' := by
+  cases ev with
+  | letValue evE hmE evB =>
+    rename_i inp _ _
+    cases inp with
+    | field _ | ptr _ _ | construct _ _ _ =>
+      simp [World.matchPattern, matchPatternWith] at hmE
+    | tuple vs =>
+      rcases vs with _ | ⟨v0, _ | ⟨v1, _ | _⟩⟩ <;>
+        simp [World.matchPattern, matchPatternWith, matchListWith, bind, Except.bind, pure, Except.pure] at hmE
+      subst hmE
+      exact ⟨v0, v1, _, evE, evB⟩
+
+/-- 7. Backward `TVR` soundness of `vCodecQual d "read_tag4"` (Variant B). -/
 theorem vCodec_read_tag4_bwd_tvr (fc : FieldCompatible F) {P : Program} {cert : ShapeCert}
     {wD wS : World F} {d : DataByteListDesc}
     {dByte idxNil idxCons : Nat} {cNil cCons : CtorInfo} {eNil eCons : IxCC.Lam.CtorInfo}
@@ -1901,135 +1942,154 @@ theorem vCodec_read_tag4_bwd_tvr (fc : FieldCompatible F) {P : Program} {cert : 
       exact ⟨trivial, rfl, rfl⟩
   · cases hNL with
     | cons _ htlNL =>
-      cases evC with
-      | letValue evBD hmBD ev1 =>
-        obtain ⟨_, vb', _, _, evB, calBD⟩ := KernelPrimSpec.evalExprN_call1_inv evBD
-        obtain ⟨rfl, rfl⟩ := evalExprN_var_inv_sb evB (by simp; rfl)
-        obtain ⟨rfl, bNat, hbLt, hvb, rfl⟩ := hBaseD.u8_bit_decomposition _ _ _ _ calBD.toEvalFn
-        have hbE : n = bNat := fc.natCast_inj56 hnLt (by unfold natLimit; omega) (Value.field.inj hvb)
-        subst hbE
-        simp [List.range_succ, List.range_zero, World.matchPattern, matchPatternWith,
-          matchListWith, bind, Except.bind, pure, Except.pure] at hmBD
-        subst hmBD
-        obtain ⟨vFl, _, evFl, ev2⟩ := Backward.evalExprN_let_bind_inv (by simpa using ev1)
-        obtain ⟨_, _, _, eF2, e8, hopF3⟩ := Backward.evalExprN_binary_inv evFl
-        obtain ⟨_, _, _, eF1, e4, hopF2⟩ := Backward.evalExprN_binary_inv eF2
-        obtain ⟨_, _, _, eK4, e2, hopF1⟩ := Backward.evalExprN_binary_inv eF1
-        obtain ⟨rfl, rfl⟩ := evalExprN_var_inv_sb eK4 (by simp; rfl)
-        obtain ⟨_, _, _, ec1, ek5, hm1⟩ := Backward.evalExprN_binary_inv e2
-        obtain ⟨rfl, rfl⟩ := Backward.evalExprN_literal_inv ec1
-        obtain ⟨rfl, rfl⟩ := evalExprN_var_inv_sb ek5 (by simp; rfl)
-        obtain ⟨_, _, _, ec2, ek6, hm2⟩ := Backward.evalExprN_binary_inv e4
-        obtain ⟨rfl, rfl⟩ := Backward.evalExprN_literal_inv ec2
-        obtain ⟨rfl, rfl⟩ := evalExprN_var_inv_sb ek6 (by simp; rfl)
-        obtain ⟨_, _, _, ec3, ek7, hm3⟩ := Backward.evalExprN_binary_inv e8
-        obtain ⟨rfl, rfl⟩ := Backward.evalExprN_literal_inv ec3
-        obtain ⟨rfl, rfl⟩ := evalExprN_var_inv_sb ek7 (by simp; rfl)
-        simp only [evalBinOp, Except.ok.injEq] at hm1; subst hm1
-        simp only [evalBinOp, Except.ok.injEq] at hopF1; subst hopF1
-        simp only [evalBinOp, Except.ok.injEq] at hm2; subst hm2
-        simp only [evalBinOp, Except.ok.injEq] at hopF2; subst hopF2
-        simp only [evalBinOp, Except.ok.injEq] at hm3; subst hm3
-        simp only [evalBinOp, Except.ok.injEq] at hopF3; subst hopF3
-        have hFlagEq : ((((n / 16) % 2 : Nat) : F) + 2 * (((n / 32) % 2 : Nat) : F)) +
-            4 * (((n / 64) % 2 : Nat) : F) +
-            8 * (((n / 128) % 2 : Nat) : F) = ((n / 16 : Nat) : F) := by
-          have h : (n / 16) % 2 + 2 * ((n / 32) % 2) + 4 * ((n / 64) % 2) + 8 * ((n / 128) % 2) = n / 16 := by omega
-          calc ((((n / 16) % 2 : Nat) : F) + 2 * (((n / 32) % 2 : Nat) : F)) +
-                4 * (((n / 64) % 2 : Nat) : F) +
-                8 * (((n / 128) % 2 : Nat) : F)
-              = (((n / 16) % 2 + 2 * ((n / 32) % 2) + 4 * ((n / 64) % 2) + 8 * ((n / 128) % 2) : Nat) : F) := by push_cast; rfl
-            _ = ((n / 16 : Nat) : F) := by rw [h]
-        rw [hFlagEq] at ev2
-        obtain ⟨vLo, _, evLo, evM⟩ := Backward.evalExprN_let_bind_inv ev2
-        obtain ⟨_, _, _, eL1, e4', hopL2⟩ := Backward.evalExprN_binary_inv evLo
-        obtain ⟨_, _, _, eK0, e2', hopL1⟩ := Backward.evalExprN_binary_inv eL1
-        obtain ⟨rfl, rfl⟩ := evalExprN_var_inv_sb eK0 (by simp; rfl)
-        obtain ⟨_, _, _, ec1', ek1, hm1'⟩ := Backward.evalExprN_binary_inv e2'
-        obtain ⟨rfl, rfl⟩ := Backward.evalExprN_literal_inv ec1'
-        obtain ⟨rfl, rfl⟩ := evalExprN_var_inv_sb ek1 (by simp; rfl)
-        obtain ⟨_, _, _, ec2', ek2, hm2'⟩ := Backward.evalExprN_binary_inv e4'
-        obtain ⟨rfl, rfl⟩ := Backward.evalExprN_literal_inv ec2'
-        obtain ⟨rfl, rfl⟩ := evalExprN_var_inv_sb ek2 (by simp; rfl)
-        simp only [evalBinOp, Except.ok.injEq] at hm1'; subst hm1'
-        simp only [evalBinOp, Except.ok.injEq] at hopL1; subst hopL1
-        simp only [evalBinOp, Except.ok.injEq] at hm2'; subst hm2'
-        simp only [evalBinOp, Except.ok.injEq] at hopL2; subst hopL2
-        have hLowEq : (((n % 2 : Nat) : F) + 2 * (((n / 2) % 2 : Nat) : F)) +
-            4 * (((n / 4) % 2 : Nat) : F) = ((n % 8 : Nat) : F) := by
-          have h : n % 2 + 2 * ((n / 2) % 2) + 4 * ((n / 4) % 2) = n % 8 := by omega
-          calc (((n % 2 : Nat) : F) + 2 * (((n / 2) % 2 : Nat) : F)) +
-                4 * (((n / 4) % 2 : Nat) : F)
-              = ((n % 2 + 2 * ((n / 2) % 2) + 4 * ((n / 4) % 2) : Nat) : F) := by push_cast; rfl
-            _ = ((n % 8 : Nat) : F) := by rw [h]
-        rw [hLowEq] at evM
-        obtain ⟨vk3, _, _, _, evK3, hsel, evArm⟩ := KernelPrimSpec.evalExprN_match_inv evM
-        obtain ⟨rfl, rfl⟩ := evalExprN_var_inv_sb evK3 (by simp; rfl)
-        by_cases hlt8 : n % 16 < 8
-        · have hk3Z : (n / 8) % 2 = 0 := by omega
-          rw [hk3Z] at hsel
-          rcases selectArm_lit_step_sb hsel with ⟨_, rfl, rfl⟩ | ⟨hne0, _⟩
-          · rw [List.nil_append] at evArm
-            obtain ⟨_, _, _, _, _, _, _, _, _, rfl, e1, eF, eL, eZ, eR⟩ := evalExprN_tuple5_inv_sb evArm
-            obtain ⟨rfl, rfl⟩ := Backward.evalExprN_literal_inv e1
-            obtain ⟨rfl, rfl⟩ := evalExprN_var_inv_sb eF (by simp; rfl)
-            obtain ⟨rfl, rfl⟩ := evalExprN_var_inv_sb eL (by simp; rfl)
-            obtain ⟨rfl, rfl⟩ := Backward.evalExprN_literal_inv eZ
-            obtain ⟨rfl, rfl⟩ := evalExprN_var_inv_sb eR (by simp; rfl)
-            have hpay : n % 16 = n % 8 := by omega
-            have hvLt : n % 16 < natLimit := by unfold natLimit; omega
-            have hvU64 : n % 16 < CodecPrimSpec.u64Limit := by unfold CodecPrimSpec.u64Limit; omega
-            refine ⟨⟨by omega, fun h => (h hlt8).elim⟩, rfl, ?_⟩
-            simp only [decodeTagN4Nat, hlt8, ↓reduceIte, CodecPrimSpec.split56_of_lt hvLt]
-            rw [hpay]
-            exact ⟨by omega, by omega, vTl, wTl, htlNL, htlTVR, by simp⟩
-          · exact False.elim (hne0 (by simp))
-        · have hk3O : (n / 8) % 2 = 1 := by omega
-          rw [hk3O] at hsel
-          rcases selectArm_lit_step_sb hsel with ⟨h10, _, _⟩ | ⟨_, hselW⟩
-          · rw [Nat.cast_one] at h10; exact False.elim (zero_ne_one_sb fc h10.symm)
-          · obtain ⟨rfl, rfl⟩ := selectArm_wild_only_sb hselW
-            rw [List.nil_append] at evArm
-            cases evArm with
-            | letValue evTail hmTup evM2 =>
-              obtain ⟨_, _, _, _, _, _, _, _, eLow2, e4'', eR, calTail⟩ := evalExprN_call3_inv_sb evTail
-              obtain ⟨rfl, rfl⟩ := evalExprN_var_inv_sb eLow2 (by simp; rfl)
-              obtain ⟨rfl, rfl⟩ := Backward.evalExprN_literal_inv e4''
-              obtain ⟨rfl, rfl⟩ := evalExprN_var_inv_sb eR (by simp; rfl)
-              have hpaySub : n % 16 - 8 = n % 8 := by omega
-              obtain ⟨hBounds, rfl, hTailRes⟩ := vCodec_read_tag_tail_bwd_tvr fc L hqD hnilD hconsD hCodecS
-                hBaseD hHFBwd hPrepAddS hu8 hVC (qVal := n % 8) (hVal := 4) (by omega) (by omega) htlNL htlTVR
-                (by simpa using calTail)
-              refine ⟨⟨by omega, fun _ => by rw [hpaySub]; exact hBounds⟩, ?_⟩
-              simp only [decodeTagN4Nat, hlt8, ↓reduceIte, hpaySub]
-              cases hdec : decodeTagNTailNat (n % 8) 4 _ with
-              | none =>
-                rw [hdec] at hTailRes; subst hTailRes
-                have hB := matchPattern_tuple4_inv_sb hmTup; subst hB
-                obtain ⟨_, _, _, _, evOk, hsel2, evArm2⟩ := KernelPrimSpec.evalExprN_match_inv (by simpa only [List.cons_append, List.nil_append] using evM2)
-                obtain ⟨rfl, rfl⟩ := evalExprN_var_inv_sb evOk (by simp; rfl)
-                rcases selectArm_lit_step_sb hsel2 with ⟨h01, _, _⟩ | ⟨_, hsel2W⟩
-                · exact False.elim (zero_ne_one_sb fc h01)
-                · obtain ⟨rfl, rfl⟩ := selectArm_wild_only_sb hsel2W
-                  rw [List.nil_append] at evArm2
-                  exact fail5_bwd_sb (by simp) evArm2
-              | some p =>
-                rcases p with ⟨v, restNs⟩
-                rw [hdec] at hTailRes
-                obtain ⟨hvLt, vRest, wRest, hRNL, hRTVR, rfl⟩ := hTailRes
-                have hB := matchPattern_tuple4_inv_sb hmTup; subst hB
-                obtain ⟨_, _, _, _, evOk, hsel2, evArm2⟩ := KernelPrimSpec.evalExprN_match_inv (by simpa only [List.cons_append, List.nil_append] using evM2)
-                obtain ⟨rfl, rfl⟩ := evalExprN_var_inv_sb evOk (by simp; rfl)
-                rcases selectArm_lit_step_sb hsel2 with ⟨_, rfl, rfl⟩ | ⟨hne1, _⟩
-                · rw [List.nil_append] at evArm2
-                  obtain ⟨_, _, _, _, _, _, _, _, _, rfl, e1, eFl2, eLo2, eHi2, eR2⟩ := evalExprN_tuple5_inv_sb evArm2
-                  obtain ⟨rfl, rfl⟩ := Backward.evalExprN_literal_inv e1
-                  obtain ⟨rfl, rfl⟩ := evalExprN_var_inv_sb eFl2 (by simp; rfl)
-                  obtain ⟨rfl, rfl⟩ := evalExprN_var_inv_sb eLo2 (by simp; rfl)
-                  obtain ⟨rfl, rfl⟩ := evalExprN_var_inv_sb eHi2 (by simp; rfl)
-                  obtain ⟨rfl, rfl⟩ := evalExprN_var_inv_sb eR2 (by simp; rfl)
-                  exact ⟨rfl, by omega, hvLt, vRest, wRest, hRNL, hRTVR, rfl⟩
-                · exact False.elim (hne1 rfl)
+      -- 1. bf = UInt8::from_field(b) ⇒ n < 256
+      obtain ⟨vBf, _, evBf, ev1⟩ := Backward.evalExprN_let_bind_inv evC
+      obtain ⟨rfl, hn256, rfl⟩ := evalExprN_u8FromFF_inv_nat fc hu8 hnLt (by simp) evBf
+      -- 2. (flag, rem16) = hint(bf, 16)
+      obtain ⟨_, _, vFlag, vRem16, evK1, ev2⟩ := evalExprN_let_hint_tuple2_inv_bwd ev1
+      obtain ⟨_, _, _, rfl, eBf1, e16⟩ := evalExprN_tuple2_inv_sb evK1
+      obtain ⟨rfl, rfl⟩ := evalExprN_var_inv_sb eBf1 (by simp; rfl)
+      obtain ⟨rfl, rfl⟩ := Backward.evalExprN_literal_inv e16
+      -- 3. (k3, _low) = hint(rem16, 8)
+      obtain ⟨_, _, vK3, vLowH, evK2, ev3⟩ := evalExprN_let_hint_tuple2_inv_bwd ev2
+      obtain ⟨_, _, _, rfl, eRem, e8⟩ := evalExprN_tuple2_inv_sb evK2
+      obtain ⟨rfl, rfl⟩ := evalExprN_var_inv_sb eRem (by simp; rfl)
+      obtain ⟨rfl, rfl⟩ := Backward.evalExprN_literal_inv e8
+      -- 4. low = (bf - 16 * flag) - 8 * k3
+      obtain ⟨vLo, _, evLo, ev4⟩ := Backward.evalExprN_let_bind_inv ev3
+      obtain ⟨_, _, _, eSub1, eMul8, opSub2⟩ := Backward.evalExprN_binary_inv evLo
+      obtain ⟨_, _, _, eBf2, eMul16, opSub1⟩ := Backward.evalExprN_binary_inv eSub1
+      obtain ⟨rfl, rfl⟩ := evalExprN_var_inv_sb eBf2 (by simp; rfl)
+      obtain ⟨_, vFlag', _, e16', eFl, opMul16⟩ := Backward.evalExprN_binary_inv eMul16
+      obtain ⟨rfl, rfl⟩ := Backward.evalExprN_literal_inv e16'
+      obtain ⟨rfl, rfl⟩ := evalExprN_var_inv_sb eFl (by simp; rfl)
+      cases vFlag with
+      | ptr _ _ | tuple _ | construct _ _ _ => simp [evalBinOp] at opMul16
+      | field flF =>
+        simp only [evalBinOp, Except.ok.injEq] at opMul16; subst opMul16
+        simp only [evalBinOp, Except.ok.injEq] at opSub1; subst opSub1
+        obtain ⟨_, vK3', _, e8', eK3, opMul8⟩ := Backward.evalExprN_binary_inv eMul8
+        obtain ⟨rfl, rfl⟩ := Backward.evalExprN_literal_inv e8'
+        obtain ⟨rfl, rfl⟩ := evalExprN_var_inv_sb eK3 (by simp; rfl)
+        cases vK3 with
+        | ptr _ _ | tuple _ | construct _ _ _ => simp [evalBinOp] at opMul8
+        | field k3F =>
+          simp only [evalBinOp, Except.ok.injEq] at opMul8; subst opMul8
+          simp only [evalBinOp, Except.ok.injEq] at opSub2; subst opSub2
+          -- 5. (_, _) = UInt8::from_fields(32 * low, flag)
+          obtain ⟨_, _, _, evFF, ev5⟩ := evalExprN_let_tuple2_wild2_inv_bwd ev4
+          cases evFF with
+          | call _ haFF calFF =>
+            cases haFF with | cons eA1 t1 =>
+            cases t1 with | cons eA2 t2 =>
+            cases t2
+            obtain ⟨_, _, _, e32, eLow1, op32⟩ := Backward.evalExprN_binary_inv eA1
+            obtain ⟨rfl, rfl⟩ := Backward.evalExprN_literal_inv e32
+            obtain ⟨rfl, rfl⟩ := evalExprN_var_inv_sb eLow1 (by simp; rfl)
+            simp only [evalBinOp, Except.ok.injEq] at op32; subst op32
+            obtain ⟨rfl, rfl⟩ := evalExprN_var_inv_sb eA2 (by simp; rfl)
+            simp only [instanceName, Option.getD_some, List.map_nil, Instance.symbol,
+              List.isEmpty_nil, ↓reduceIte] at calFF
+            obtain ⟨_, rfl, rNat, fNat, hrLt, hfLt, hrEqV, hfEqV⟩ :=
+              hBaseD.u8_from_fields _ _ _ _ _ calFF.toEvalFn
+            have hrEq : ((32 : Nat) : F) *
+                ((n : F) - ((16 : Nat) : F) * flF - ((8 : Nat) : F) * k3F) = (rNat : F) :=
+              Value.field.inj hrEqV
+            have hfEq : flF = (fNat : F) := Value.field.inj hfEqV
+            subst hfEq
+            -- 6. assertEq(k3 * (k3 - 1), 0)
+            obtain ⟨vAss, _, evAss, evM⟩ := Backward.evalExprN_let_wildcard_inv ev5
+            cases evAss with
+            | builtin haAss happ =>
+              cases haAss with | cons eAssL t1 =>
+              cases t1 with | cons eAssR t2 =>
+              cases t2
+              obtain ⟨_, _, _, eK3a, eSubK, opMulK⟩ := Backward.evalExprN_binary_inv eAssL
+              obtain ⟨rfl, rfl⟩ := evalExprN_var_inv_sb eK3a (by simp; rfl)
+              obtain ⟨_, _, _, eK3b, eOne, opSubK⟩ := Backward.evalExprN_binary_inv eSubK
+              obtain ⟨rfl, rfl⟩ := evalExprN_var_inv_sb eK3b (by simp; rfl)
+              obtain ⟨rfl, rfl⟩ := Backward.evalExprN_literal_inv eOne
+              simp only [evalBinOp, Except.ok.injEq] at opSubK; subst opSubK
+              simp only [evalBinOp, Except.ok.injEq] at opMulK; subst opMulK
+              obtain ⟨rfl, rfl⟩ := Backward.evalExprN_literal_inv eAssR
+              simp only [Aiur.Generic.Builtin.apply, Aiur.evalAssertEq] at happ
+              split at happ
+              · split at happ
+                · next hEqAss =>
+                  have hbool : k3F * (k3F - (1 : F)) = (0 : F) := by
+                    simpa [Nat.cast_one, Nat.cast_zero] using Value.field.inj hEqAss
+                  obtain ⟨rfl, hk3Eq, hloEq⟩ :=
+                    CodecPrimSpec.read_tag4_divmod_split_sound fc hn256 hrLt hfLt rfl hrEq hbool
+                  rw [hloEq, hk3Eq] at evM
+                  obtain ⟨vk3, _, _, _, evK3, hsel, evArm⟩ := KernelPrimSpec.evalExprN_match_inv evM
+                  obtain ⟨rfl, rfl⟩ := evalExprN_var_inv_sb evK3 (by simp; rfl)
+                  by_cases hlt8 : n % 16 < 8
+                  · have hk3Z : (n / 8) % 2 = 0 := by omega
+                    rw [hk3Z] at hsel
+                    rcases selectArm_lit_step_sb hsel with ⟨_, rfl, rfl⟩ | ⟨hne0, _⟩
+                    · rw [List.nil_append] at evArm
+                      obtain ⟨_, _, _, _, _, _, _, _, _, rfl, e1, eF, eL, eZ, eR⟩ := evalExprN_tuple5_inv_sb evArm
+                      obtain ⟨rfl, rfl⟩ := Backward.evalExprN_literal_inv e1
+                      obtain ⟨rfl, rfl⟩ := evalExprN_var_inv_sb eF (by simp; rfl)
+                      obtain ⟨rfl, rfl⟩ := evalExprN_var_inv_sb eL (by simp; rfl)
+                      obtain ⟨rfl, rfl⟩ := Backward.evalExprN_literal_inv eZ
+                      obtain ⟨rfl, rfl⟩ := evalExprN_var_inv_sb eR (by simp; rfl)
+                      have hpay : n % 16 = n % 8 := by omega
+                      have hvLt : n % 16 < natLimit := by unfold natLimit; omega
+                      have hvU64 : n % 16 < CodecPrimSpec.u64Limit := by unfold CodecPrimSpec.u64Limit; omega
+                      refine ⟨⟨by omega, fun h => (h hlt8).elim⟩, rfl, ?_⟩
+                      simp only [decodeTagN4Nat, hlt8, ↓reduceIte, CodecPrimSpec.split56_of_lt hvLt]
+                      rw [hpay]
+                      exact ⟨by omega, by omega, vTl, wTl, htlNL, htlTVR, by simp⟩
+                    · exact False.elim (hne0 (by simp))
+                  · have hk3O : (n / 8) % 2 = 1 := by omega
+                    rw [hk3O] at hsel
+                    rcases selectArm_lit_step_sb hsel with ⟨h10, _, _⟩ | ⟨_, hselW⟩
+                    · rw [Nat.cast_one] at h10; exact False.elim (zero_ne_one_sb fc h10.symm)
+                    · obtain ⟨rfl, rfl⟩ := selectArm_wild_only_sb hselW
+                      rw [List.nil_append] at evArm
+                      cases evArm with
+                      | letValue evTail hmTup evM2 =>
+                        obtain ⟨_, _, _, _, _, _, _, _, eLow2, e4'', eR, calTail⟩ := evalExprN_call3_inv_sb evTail
+                        obtain ⟨rfl, rfl⟩ := evalExprN_var_inv_sb eLow2 (by simp; rfl)
+                        obtain ⟨rfl, rfl⟩ := Backward.evalExprN_literal_inv e4''
+                        obtain ⟨rfl, rfl⟩ := evalExprN_var_inv_sb eR (by simp; rfl)
+                        have hpaySub : n % 16 - 8 = n % 8 := by omega
+                        obtain ⟨hBounds, rfl, hTailRes⟩ := vCodec_read_tag_tail_bwd_tvr fc L hqD hnilD hconsD hCodecS
+                          hBaseD hHFBwd hPrepAddS hu8 hVC (qVal := n % 8) (hVal := 4) (by omega) (by omega) htlNL htlTVR
+                          (by simpa using calTail)
+                        refine ⟨⟨by omega, fun _ => by rw [hpaySub]; exact hBounds⟩, ?_⟩
+                        simp only [decodeTagN4Nat, hlt8, ↓reduceIte, hpaySub]
+                        cases hdec : decodeTagNTailNat (n % 8) 4 _ with
+                        | none =>
+                          rw [hdec] at hTailRes; subst hTailRes
+                          have hB := matchPattern_tuple4_inv_sb hmTup; subst hB
+                          obtain ⟨_, _, _, _, evOk, hsel2, evArm2⟩ := KernelPrimSpec.evalExprN_match_inv (by simpa only [List.cons_append, List.nil_append] using evM2)
+                          obtain ⟨rfl, rfl⟩ := evalExprN_var_inv_sb evOk (by simp; rfl)
+                          rcases selectArm_lit_step_sb hsel2 with ⟨h01, _, _⟩ | ⟨_, hsel2W⟩
+                          · exact False.elim (zero_ne_one_sb fc h01)
+                          · obtain ⟨rfl, rfl⟩ := selectArm_wild_only_sb hsel2W
+                            rw [List.nil_append] at evArm2
+                            exact fail5_bwd_sb (by simp) evArm2
+                        | some p =>
+                          rcases p with ⟨v, restNs⟩
+                          rw [hdec] at hTailRes
+                          obtain ⟨hvLt, vRest, wRest, hRNL, hRTVR, rfl⟩ := hTailRes
+                          have hB := matchPattern_tuple4_inv_sb hmTup; subst hB
+                          obtain ⟨_, _, _, _, evOk, hsel2, evArm2⟩ := KernelPrimSpec.evalExprN_match_inv (by simpa only [List.cons_append, List.nil_append] using evM2)
+                          obtain ⟨rfl, rfl⟩ := evalExprN_var_inv_sb evOk (by simp; rfl)
+                          rcases selectArm_lit_step_sb hsel2 with ⟨_, rfl, rfl⟩ | ⟨hne1, _⟩
+                          · rw [List.nil_append] at evArm2
+                            obtain ⟨_, _, _, _, _, _, _, _, _, rfl, e1, eFl2, eLo2, eHi2, eR2⟩ := evalExprN_tuple5_inv_sb evArm2
+                            obtain ⟨rfl, rfl⟩ := Backward.evalExprN_literal_inv e1
+                            obtain ⟨rfl, rfl⟩ := evalExprN_var_inv_sb eFl2 (by simp; rfl)
+                            obtain ⟨rfl, rfl⟩ := evalExprN_var_inv_sb eLo2 (by simp; rfl)
+                            obtain ⟨rfl, rfl⟩ := evalExprN_var_inv_sb eHi2 (by simp; rfl)
+                            obtain ⟨rfl, rfl⟩ := evalExprN_var_inv_sb eR2 (by simp; rfl)
+                            exact ⟨rfl, by omega, hvLt, vRest, wRest, hRNL, hRTVR, rfl⟩
+                          · exact False.elim (hne1 rfl)
+                · cases happ
+              · cases happ
 
 private theorem failAddr32_bwd_sb {wD : World F} {depth : Nat} {locD : Environment F Nat}
     {hD hD' : Heap F} {w0 r : SourceValue F}

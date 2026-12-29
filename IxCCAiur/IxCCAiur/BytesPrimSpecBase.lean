@@ -1350,6 +1350,22 @@ theorem eval_b2p_permM_base {world : World F} {locals : Environment F Nat}
   obtain ⟨rfl, rfl⟩ := eval_idx_var hm g15 d15
   exact ⟨rfl, rfl⟩
 
+theorem evalExpr_array3_inv {world : World F} {locals : Environment F Nat}
+    {e0 e1 e2 : Aiur.Generic.Expr F} {h h' : Heap F} {v : SourceValue F}
+    (ev : EvalExpr world [] locals (.array [e0, e1, e2]) h v h') :
+    ∃ v0 v1 v2 h1 h2,
+      EvalExpr world [] locals e0 h v0 h1 ∧
+      EvalExpr world [] locals e1 h1 v1 h2 ∧
+      EvalExpr world [] locals e2 h2 v2 h' ∧
+      v = .tuple [v0, v1, v2] := by
+  cases ev with
+  | array ea =>
+    cases ea with
+    | cons d0 t1 => cases t1 with
+      | cons d1 t2 => cases t2 with
+        | cons d2 t3 => cases t3 with
+          | nil => exact ⟨_, _, _, _, _, d0, d1, d2, rfl⟩
+
 theorem evalExpr_array2_inv {world : World F} {locals : Environment F Nat}
     {e0 e1 : Aiur.Generic.Expr F} {h h' : Heap F} {r : SourceValue F}
     (ev : EvalExpr world [] locals (.array [e0, e1]) h r h') :
@@ -1458,6 +1474,72 @@ theorem eval_b2p_xorStepVar {world : World F} (fc : FieldCompatible F) (w : Byte
   simp only [Value.tuple.injEq, List.cons.injEq, and_true] at hr
   rcases hr with ⟨rfl, rfl⟩
   exact ⟨b, db⟩
+
+/-- Contract of `BytesPrim::b2p_round` (single packed BLAKE2b round over permuted block `m`). -/
+def B2Round1Contract (world : World F) : Prop :=
+  ∀ {s : Cryptix.CertiBlake2b.State} {m : Cryptix.CertiBlake2b.Block}
+    {h h' : Heap F} {r : SourceValue F},
+    EvalFn world "BytesPrim::b2p_round"
+      [ .tuple [wordPV s.v0, wordPV s.v1, wordPV s.v2, wordPV s.v3]
+      , .tuple [u64v s.v4, u64v s.v5, u64v s.v6, u64v s.v7]
+      , .tuple [wordPV s.v8, wordPV s.v9, wordPV s.v10, wordPV s.v11]
+      , .tuple [u64v s.v12, u64v s.v13, u64v s.v14, u64v s.v15]
+      , block128PV m ] h r h' →
+    r = state4PV (Cryptix.CertiBlake2b.roundDiag (Cryptix.CertiBlake2b.roundCol s m) m) ∧ h' = h
+
+/-- Contract of `BytesPrim::blake2b_round3_sel` (3 unrolled packed BLAKE2b rounds with 4-way
+one-hot phase selector `(s0, s1, s2) ∈ {(1,0,0), (0,1,0), (0,0,1), (0,0,0)}` indexing rounds
+`0..2`, `3..5`, `6..8`, `9..11` over a single unpermuted message block `m`). -/
+def B2Round3SelContract (world : World F) : Prop :=
+  ∀ {s : Cryptix.CertiBlake2b.State} {m : Cryptix.CertiBlake2b.Block}
+    {s0F s1F s2F : F} {h h' : Heap F} {r : SourceValue F},
+    EvalFn world "BytesPrim::blake2b_round3_sel"
+      [ .tuple [wordPV s.v0, wordPV s.v1, wordPV s.v2, wordPV s.v3]
+      , .tuple [u64v s.v4, u64v s.v5, u64v s.v6, u64v s.v7]
+      , .tuple [wordPV s.v8, wordPV s.v9, wordPV s.v10, wordPV s.v11]
+      , .tuple [u64v s.v12, u64v s.v13, u64v s.v14, u64v s.v15]
+      , block128PV m, .field s0F, .field s1F, .field s2F ] h r h' →
+    h' = h ∧
+    ((s0F = 1 ∧ s1F = 0 ∧ s2F = 0 ∧
+      r = state4PV (Cryptix.CertiBlake2b.round 2
+        (Cryptix.CertiBlake2b.round 1 (Cryptix.CertiBlake2b.round 0 s m) m) m)) ∨
+     (s0F = 0 ∧ s1F = 1 ∧ s2F = 0 ∧
+      r = state4PV (Cryptix.CertiBlake2b.round 5
+        (Cryptix.CertiBlake2b.round 4 (Cryptix.CertiBlake2b.round 3 s m) m) m)) ∨
+     (s0F = 0 ∧ s1F = 0 ∧ s2F = 1 ∧
+      r = state4PV (Cryptix.CertiBlake2b.round 8
+        (Cryptix.CertiBlake2b.round 7 (Cryptix.CertiBlake2b.round 6 s m) m) m)) ∨
+     (s0F = 0 ∧ s1F = 0 ∧ s2F = 0 ∧
+      r = state4PV (Cryptix.CertiBlake2b.round 11
+        (Cryptix.CertiBlake2b.round 10 (Cryptix.CertiBlake2b.round 9 s m) m) m)))
+
+/-- Contract of `BytesPrim::blake2b_round6_sel` (6 unrolled packed BLAKE2b rounds with 2-way
+boolean phase selector `s0 ∈ {1, 0}` indexing rounds `0..5` and `6..11` over a single
+unpermuted message block `m`). -/
+def B2Round6SelContract (world : World F) : Prop :=
+  ∀ {s : Cryptix.CertiBlake2b.State} {m : Cryptix.CertiBlake2b.Block}
+    {s0F : F} {h h' : Heap F} {r : SourceValue F},
+    EvalFn world "BytesPrim::blake2b_round6_sel"
+      [ .tuple [wordPV s.v0, wordPV s.v1, wordPV s.v2, wordPV s.v3]
+      , .tuple [u64v s.v4, u64v s.v5, u64v s.v6, u64v s.v7]
+      , .tuple [wordPV s.v8, wordPV s.v9, wordPV s.v10, wordPV s.v11]
+      , .tuple [u64v s.v12, u64v s.v13, u64v s.v14, u64v s.v15]
+      , block128PV m, .field s0F ] h r h' →
+    h' = h ∧
+    ((s0F = 1 ∧
+      r = state4PV (Cryptix.CertiBlake2b.round 5
+        (Cryptix.CertiBlake2b.round 4
+          (Cryptix.CertiBlake2b.round 3
+            (Cryptix.CertiBlake2b.round 2
+              (Cryptix.CertiBlake2b.round 1
+                (Cryptix.CertiBlake2b.round 0 s m) m) m) m) m) m)) ∨
+     (s0F = 0 ∧
+      r = state4PV (Cryptix.CertiBlake2b.round 11
+        (Cryptix.CertiBlake2b.round 10
+          (Cryptix.CertiBlake2b.round 9
+            (Cryptix.CertiBlake2b.round 8
+              (Cryptix.CertiBlake2b.round 7
+                (Cryptix.CertiBlake2b.round 6 s m) m) m) m) m) m)))
 
 /-- Contract of `BytesPrim::blake2b_round3`, enabling `BytesPrimSpecB2Round` and
 `BytesPrimSpecB2` to compile in parallel. -/

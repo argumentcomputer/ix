@@ -1196,7 +1196,50 @@ theorem vCodec_read_tag2_fwd (fc : FieldCompatible F) {wS wD : World F}
     body
   exact ⟨rfl, rD, hrD, EvalFnN.intro hprepD evD⟩
 
-/-- 7. Forward lockstep: `IxCodec::read_tag4` → `vCodecQual d "read_tag4"` (0 `.store`s). -/
+private theorem evalExprN_let_hint_tuple2_inv_fwd {w : World F} {d : Nat}
+    {loc : Environment F Nat} {x y ch : String} {t : Generic.Ty}
+    {key body : Aiur.Generic.Expr F} {h h' : Heap F} {r : SourceValue F}
+    (ev : EvalExprN w d [] loc
+      (.letValue (.tuple [.bind x, .bind y]) (.hint t key ch) body) h r h') :
+    ∃ (kw : SourceValue F) (hm : Heap F) (cw : Constant F) (vx vy : SourceValue F),
+      EvalExprN w d [] loc key h kw hm ∧
+      w.typed (t.subst []).toCore cw = true ∧
+      cw.toValue = .tuple [vx, vy] ∧
+      EvalExprN w d [] ((x, vx) :: (y, vy) :: loc) body hm r h' := by
+  cases ev with
+  | letValue evH hmH evB =>
+    cases evH with
+    | hint evK hty =>
+      rename_i cw
+      cases hcw : cw.toValue with
+      | field _ | ptr _ _ | construct _ _ _ =>
+        rw [hcw] at hmH; simp [World.matchPattern, matchPatternWith] at hmH
+      | tuple vs =>
+        rw [hcw] at hmH
+        rcases vs with _ | ⟨vx, _ | ⟨vy, _ | _⟩⟩ <;>
+          simp [World.matchPattern, matchPatternWith, matchListWith, bind, Except.bind, pure, Except.pure] at hmH
+        subst hmH
+        exact ⟨_, _, cw, vx, vy, evK, hty, hcw, evB⟩
+
+private theorem evalExprN_let_tuple2_wild2_inv_fwd {w : World F} {d : Nat}
+    {loc : Environment F Nat} {e body : Aiur.Generic.Expr F} {h h' : Heap F} {r : SourceValue F}
+    (ev : EvalExprN w d [] loc (.letValue (.tuple [.wildcard, .wildcard]) e body) h r h') :
+    ∃ (v0 v1 : SourceValue F) (hm : Heap F),
+      EvalExprN w d [] loc e h (.tuple [v0, v1]) hm ∧
+      EvalExprN w d [] loc body hm r h' := by
+  cases ev with
+  | letValue evE hmE evB =>
+    rename_i inp _ _
+    cases inp with
+    | field _ | ptr _ _ | construct _ _ _ =>
+      simp [World.matchPattern, matchPatternWith] at hmE
+    | tuple vs =>
+      rcases vs with _ | ⟨v0, _ | ⟨v1, _ | _⟩⟩ <;>
+        simp [World.matchPattern, matchPatternWith, matchListWith, bind, Except.bind, pure, Except.pure] at hmE
+      subst hmE
+      exact ⟨v0, v1, _, evE, evB⟩
+
+/-- 7. Forward lockstep: `IxCodec::read_tag4` → `vCodecQual d "read_tag4"` (Variant B, 0 `.store`s). -/
 theorem vCodec_read_tag4_fwd (fc : FieldCompatible F) {wS wD : World F}
     {d : DataByteListDesc} (hneCtor : d.nilCtor ≠ d.consCtor)
     (hCodecS : CodecPrimSpec.CodecPrimWorld wS)
@@ -1222,139 +1265,394 @@ theorem vCodec_read_tag4_fwd (fc : FieldCompatible F) {wS wD : World F}
         simpa [Nat.cast_zero] using eFD
       exact ⟨rD, hD, ⟨rfl, rfl, hr⟩, eFD'⟩)
     (fun lS lD popped restBs sR vR _ he hBinds _ hRS hRD hsR hdR evC => by
-      rcases hBinds with _ | ⟨⟨hSB, hDB⟩, _⟩
-      simp only [letE, callE, vE, litE, addE, CodecPrimSpec.mulE, matchE, elabNatExpr, Aiur.Generic.Expr.map,
-        Aiur.Generic.Pattern.map, List.map] at evC
-      cases evC with
-      | letValue evBD hmBD ev1 =>
-        obtain ⟨dBD, vb', _, hltBD, evB, calBD⟩ := KernelPrimSpec.evalExprN_call1_inv evBD
-        obtain ⟨rfl, rfl⟩ := KernelPrimSpec.evalExprN_var_eq hSB evB
-        obtain ⟨rfl, bNat, _, _, rfl⟩ := hCodecS.base.u8_bit_decomposition _ _ _ _ calBD.toEvalFn
-        have calBDD := (hHF.u8 "UInt8::bit_decomposition" (by decide) (h2 := hD) calBD).2
-        have evBDD : EvalExprN wD dSub [] lD (.call "UInt8::bit_decomposition" (some []) [.var "b"])
-            hD (.tuple ((List.range 8).map fun i => .field (((bNat / 2 ^ i) % 2 : Nat) : F))) hD :=
-          .call hltBD (.cons (.var hDB) .nil) calBDD
-        rw [show List.range 8 = [0, 1, 2, 3, 4, 5, 6, 7] by rfl] at hmBD
-        simp [List.map_cons, List.map_nil, World.matchPattern, matchPatternWith, matchListWith, bind, Except.bind, pure, Except.pure] at hmBD
-        subst hmBD
-        let kBinds : Environment F Nat :=
-          [("k0", .field ((bNat % 2 : Nat) : F)),
-           ("k1", .field (((bNat / 2) % 2 : Nat) : F)),
-           ("k2", .field (((bNat / 4) % 2 : Nat) : F)),
-           ("k3", .field (((bNat / 8) % 2 : Nat) : F)),
-           ("k4", .field (((bNat / 16) % 2 : Nat) : F)),
-           ("k5", .field (((bNat / 32) % 2 : Nat) : F)),
-           ("k6", .field (((bNat / 64) % 2 : Nat) : F)),
-           ("k7", .field (((bNat / 128) % 2 : Nat) : F))]
-        have hmBDD : wD.matchPattern [] hD
-            (.array [.bind "k0", .bind "k1", .bind "k2", .bind "k3",
-                     .bind "k4", .bind "k5", .bind "k6", .bind "k7"])
-            (.tuple ((List.range 8).map fun i => .field (((bNat / 2 ^ i) % 2 : Nat) : F))) =
-            .ok (some kBinds) := by
-          rw [show List.range 8 = [0, 1, 2, 3, 4, 5, 6, 7] by rfl]
-          simp [kBinds, World.matchPattern, matchPatternWith, matchListWith, bind, Except.bind, pure, Except.pure]
-        have heBD : CodecEnvRel d _ hD (kBinds ++ lS) (kBinds ++ lD) :=
-          (((((((he.cons (.field _)).cons (.field _)).cons (.field _)).cons (.field _)).cons (.field _)).cons (.field _)).cons (.field _)).cons (.field _)
-        obtain ⟨vFl, _, evFl, ev2⟩ := Backward.evalExprN_let_bind_inv (by simpa using ev1)
-        obtain ⟨flF, rfl⟩ := evalExprN_pack_val_field_sb evFl
-        have hFlFE : isFieldExpr ["k0", "k1", "k2", "k3", "k4", "k5", "k6", "k7"]
-            (.binary .add (.binary .add (.binary .add (.var "k4")
-              (.binary .mul (.literal ((2 : Nat) : F)) (.var "k5")))
-              (.binary .mul (.literal ((4 : Nat) : F)) (.var "k6")))
-              (.binary .mul (.literal ((8 : Nat) : F)) (.var "k7"))) = true := rfl
-        have hfvK : FieldVarsAgree ["k0", "k1", "k2", "k3", "k4", "k5", "k6", "k7"]
-            (kBinds ++ lS) (kBinds ++ lD) := by
-          intro x hx _ v hf
-          simp only [List.mem_cons, List.not_mem_nil, or_false] at hx
-          rcases hx with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl <;>
-            (simp only [kBinds, List.cons_append, List.find?_cons] at hf;
-             obtain ⟨_, rfl⟩ := hf; exact ⟨by simp [kBinds], by simp [valIsFieldOnly]⟩)
-        obtain ⟨rfl, _, evFlD⟩ := evalExprN_isFieldExpr hHF.u8
-          (codecHelperFieldOnly_of_base hCodecS.base) hFlFE hfvK evFl
-        have hmFlD : wD.matchPattern [] hD (.bind "flag") (.field flF) = .ok (some [("flag", .field flF)]) := by
-          simp [World.matchPattern, matchPatternWith, pure, Except.pure]
-        have heFl : CodecEnvRel d _ hD (("flag", .field flF) :: (kBinds ++ lS))
-            (("flag", .field flF) :: (kBinds ++ lD)) := heBD.cons (.field flF)
-        obtain ⟨vLo, _, evLo, evM⟩ := Backward.evalExprN_let_bind_inv ev2
-        obtain ⟨loF, rfl⟩ := evalExprN_pack_val_field_sb evLo
-        have hLoFE : isFieldExpr ["k0", "k1", "k2", "k3", "k4", "k5", "k6", "k7"]
-            (.binary .add (.binary .add (.var "k0")
-              (.binary .mul (.literal ((2 : Nat) : F)) (.var "k1")))
-              (.binary .mul (.literal ((4 : Nat) : F)) (.var "k2"))) = true := rfl
-        have hfvK2 : FieldVarsAgree ["k0", "k1", "k2", "k3", "k4", "k5", "k6", "k7"]
-            (("flag", .field flF) :: (kBinds ++ lS)) (("flag", .field flF) :: (kBinds ++ lD)) := by
-          intro x hx _ v hf
-          simp only [List.mem_cons, List.not_mem_nil, or_false] at hx
-          rcases hx with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl <;>
-            (simp only [kBinds, List.cons_append, List.find?_cons] at hf;
-             obtain ⟨_, rfl⟩ := hf; exact ⟨by simp [kBinds], by simp [valIsFieldOnly]⟩)
-        obtain ⟨rfl, _, evLoD⟩ := evalExprN_isFieldExpr hHF.u8
-          (codecHelperFieldOnly_of_base hCodecS.base) hLoFE hfvK2 evLo
-        have hmLoD : wD.matchPattern [] hD (.bind "low") (.field loF) = .ok (some [("low", .field loF)]) := by
-          simp [World.matchPattern, matchPatternWith, pure, Except.pure]
-        have heLo : CodecEnvRel d _ hD
-            (("low", .field loF) :: ("flag", .field flF) :: (kBinds ++ lS))
-            (("low", .field loF) :: ("flag", .field flF) :: (kBinds ++ lD)) := heFl.cons (.field loF)
-        obtain ⟨vk3, _, _, _, evK3, hsel, evArm⟩ := KernelPrimSpec.evalExprN_match_inv evM
-        obtain ⟨rfl, rfl⟩ := evalExprN_var_inv_sb evK3 (by simp; rfl)
-        rcases Blake3Spec.selectArm_cons_inv hsel with ⟨hm0, rfl⟩ | ⟨hno0, hselW⟩
-        · simp only [World.matchPattern, matchPatternWith, Aiur.Pattern.bindings, pure, Except.pure] at hm0
-          split at hm0; swap; · cases hm0
-          next hk0 =>
-          simp only [Except.ok.injEq, Option.some.injEq] at hm0; subst hm0
-          rw [List.nil_append] at evArm
-          have hPureFast : isCodecPure []
-              (.tuple [.literal (1 : F), .var "flag", .var "low", .literal (0 : F), .var "rest"]) = true := rfl
-          obtain ⟨rfl, rD, hrD, evArmD⟩ := evalExprN_isCodecPure (pureValRelSpec_fwd d _ hD) hHF.u8
-            (codecHelperFieldOnly_of_base hCodecS.base) hPureFast heLo.toLookup_fwd
-            (fun _ hx => by cases hx) (by simpa [kBinds, Nat.cast_zero, Nat.cast_one] using evArm)
-          have hselD : SourceSemantics.selectArm wD [] hD (.field (((bNat / 8) % 2 : Nat) : F))
-              [ (.literal 0, .tuple [.literal 1, .var "flag", .var "low", .literal 0, .var "rest"])
-              , (.wildcard,
-                  .letValue (.tuple [.bind "ok", .bind "lo", .bind "hi", .bind "r"])
-                    (.call (vCodecQual d "read_tag_tail") (some [])
-                      [.var "low", .literal ((4 : Nat) : F), .var "rest"])
-                    (.matchValue (.var "ok")
-                      [ (.literal 1, .tuple [.literal 1, .var "flag", .var "lo", .var "hi", .var "r"])
-                      , (.wildcard, .tuple [.literal 0, .literal 0, .literal 0, .literal 0, .var "s"]) ])) ] =
-              .ok (some ([], .tuple [.literal 1, .var "flag", .var "low", .literal 0, .var "rest"])) := by
-            simp only [SourceSemantics.selectArm, World.matchPattern, matchPatternWith, Aiur.Pattern.bindings, hk0.symm, bind, Except.bind, pure, Except.pure, eq_self, ↓reduceIte]
-          exact ⟨rD, hD, ⟨rfl, rfl, hrD⟩,
-            .letValue evBDD hmBDD (by simpa only [List.nil_append, List.cons_append, Nat.cast_zero, Nat.cast_one] using
-              (EvalExprN.letValue evFlD hmFlD (.letValue evLoD hmLoD
-                (.matchValue (.var (by simp [kBinds]) : EvalExprN wD dSub [] _ (.var "k3") hD (.field (((bNat / 8) % 2 : Nat) : F)) hD) hselD (by simpa only [List.nil_append, List.cons_append] using evArmD)))))⟩
-        · rcases Blake3Spec.selectArm_cons_inv hselW with ⟨hmW, rfl⟩ | ⟨_, hselE⟩
-          · simp only [World.matchPattern, matchPatternWith, pure, Except.pure,
-              Except.ok.injEq, Option.some.injEq] at hmW; subst hmW
-            rw [List.nil_append] at evArm
-            obtain ⟨rfl, rD, hrD, evSlowD⟩ := readTag24_slow_fwd fc hneCtor hCodecS hHF hu8 hVC
-              (hLit := 4) (lowF := loF) heLo (by simp) (by simp) (by simp [kBinds, hRS]) (by simp [kBinds, hRD]) hsR hdR evArm
-            have hne0 : (((bNat / 8) % 2 : Nat) : F) ≠ (0 : F) := by
-              simp only [World.matchPattern, matchPatternWith, Aiur.Pattern.bindings, pure, Except.pure] at hno0
-              split at hno0 <;> [simp_all; exact Ne.symm ‹_›]
-            have hselD : SourceSemantics.selectArm wD [] hD (.field (((bNat / 8) % 2 : Nat) : F))
-                [ (.literal 0, .tuple [.literal 1, .var "flag", .var "low", .literal 0, .var "rest"])
-                , (.wildcard,
-                    .letValue (.tuple [.bind "ok", .bind "lo", .bind "hi", .bind "r"])
-                      (.call (vCodecQual d "read_tag_tail") (some [])
-                        [.var "low", .literal ((4 : Nat) : F), .var "rest"])
-                      (.matchValue (.var "ok")
-                        [ (.literal 1, .tuple [.literal 1, .var "flag", .var "lo", .var "hi", .var "r"])
-                        , (.wildcard, .tuple [.literal 0, .literal 0, .literal 0, .literal 0, .var "s"]) ])) ] =
-                .ok (some ([],
-                  .letValue (.tuple [.bind "ok", .bind "lo", .bind "hi", .bind "r"])
-                    (.call (vCodecQual d "read_tag_tail") (some [])
-                      [.var "low", .literal ((4 : Nat) : F), .var "rest"])
-                    (.matchValue (.var "ok")
-                      [ (.literal 1, .tuple [.literal 1, .var "flag", .var "lo", .var "hi", .var "r"])
-                      , (.wildcard, .tuple [.literal 0, .literal 0, .literal 0, .literal 0, .var "s"]) ]))) := by
-              simp only [SourceSemantics.selectArm, World.matchPattern, matchPatternWith, Aiur.Pattern.bindings,
-                hne0.symm, bind, Except.bind, pure, Except.pure, ↓reduceIte]
-            exact ⟨rD, hD, ⟨rfl, rfl, hrD⟩,
-              .letValue evBDD hmBDD (by simpa only [List.nil_append, List.cons_append, Nat.cast_zero, Nat.cast_one] using
-                (EvalExprN.letValue evFlD hmFlD (.letValue evLoD hmLoD
-                  (.matchValue (.var (by simp [kBinds]) : EvalExprN wD dSub [] _ (.var "k3") hD (.field (((bNat / 8) % 2 : Nat) : F)) hD) hselD (by simpa only [List.nil_append, List.cons_append] using evSlowD)))))⟩
-          · exact False.elim (Blake3Spec.selectArm_nil_inv hselE))
+      rcases popped with _ | ⟨bHd, _ | _⟩
+      · cases hBinds
+      case cons.cons => cases hBinds with | cons _ hrest => cases hrest
+      cases hBinds with | cons hB0 _ =>
+      rcases hB0 with ⟨hSB, hDB⟩
+      simp only [letE, seqE, callE, vE, litE, subE, CodecPrimSpec.u8ToF, CodecPrimSpec.mulE, matchE,
+        elabNatExpr, Aiur.Generic.Expr.map, Aiur.Generic.Pattern.map, List.map] at evC
+      -- 1. bf = UInt8::to_field(b) ↔ UInt8::from_field(b)
+      obtain ⟨vBf, _, evBfS, ev1⟩ := Backward.evalExprN_let_bind_inv evC
+      obtain ⟨rfl, rfl, evBfD⟩ := evalExprN_u8ToF_to_fromF_fwd (hD := hD) hCodecS.base hu8 hSB hDB evBfS
+      have hmBfD : wD.matchPattern [] hD (.bind "bf") (.field (bHd.toNat : F)) =
+          .ok (some [("bf", .field (bHd.toNat : F))]) := by
+        simp [World.matchPattern, matchPatternWith, pure, Except.pure]
+      -- 2. (flag, rem16) = hint(bf, 16)
+      obtain ⟨_, _, w1, vFlag, vRem16, evK1, hty1, hw1, ev2⟩ := evalExprN_let_hint_tuple2_inv_fwd ev1
+      obtain ⟨_, _, _, rfl, eBf1, e16⟩ := evalExprN_tuple2_inv_sb evK1
+      obtain ⟨rfl, rfl⟩ := evalExprN_var_inv_sb eBf1 (by simp; rfl)
+      obtain ⟨rfl, rfl⟩ := Backward.evalExprN_literal_inv e16
+      have evH1D : EvalExprN wD dSub [] (("bf", .field (bHd.toNat : F)) :: lD)
+          (.hint (.tuple [.field, .field]) (.tuple [.var "bf", .literal ((16 : Nat) : F)]) "ixcc.divmod")
+          hD w1.toValue hD :=
+        .hint (.tuple (.cons (.var (value := .field (bHd.toNat : F)) (by simp)) (.cons .literal .nil)))
+          (hHF.typed_eq ▸ hty1)
+      have hmH1D : wD.matchPattern [] hD (.tuple [.bind "flag", .bind "rem16"]) w1.toValue =
+          .ok (some [("flag", vFlag), ("rem16", vRem16)]) := by
+        rw [hw1]
+        simp [World.matchPattern, matchPatternWith, matchListWith, bind, Except.bind, pure, Except.pure]
+      -- 3. (k3, _low) = hint(rem16, 8)
+      obtain ⟨_, _, w2, vK3, vLowH, evK2, hty2, hw2, ev3⟩ := evalExprN_let_hint_tuple2_inv_fwd ev2
+      obtain ⟨_, _, _, rfl, eRem, e8⟩ := evalExprN_tuple2_inv_sb evK2
+      obtain ⟨rfl, rfl⟩ := evalExprN_var_inv_sb eRem (by simp; rfl)
+      obtain ⟨rfl, rfl⟩ := Backward.evalExprN_literal_inv e8
+      have evH2D : EvalExprN wD dSub []
+          (("flag", vFlag) :: ("rem16", vRem16) :: ("bf", .field (bHd.toNat : F)) :: lD)
+          (.hint (.tuple [.field, .field]) (.tuple [.var "rem16", .literal ((8 : Nat) : F)]) "ixcc.divmod")
+          hD w2.toValue hD :=
+        .hint (.tuple (.cons (.var (value := vRem16) (by simp)) (.cons .literal .nil)))
+          (hHF.typed_eq ▸ hty2)
+      have hmH2D : wD.matchPattern [] hD (.tuple [.bind "k3", .bind "_low"]) w2.toValue =
+          .ok (some [("k3", vK3), ("_low", vLowH)]) := by
+        rw [hw2]
+        simp [World.matchPattern, matchPatternWith, matchListWith, bind, Except.bind, pure, Except.pure]
+      -- 4. low = (bf - 16 * flag) - 8 * k3
+      obtain ⟨vLo, _, evLo, ev4⟩ := Backward.evalExprN_let_bind_inv ev3
+      obtain ⟨_, _, _, eSub1, eMul8, opSub2⟩ := Backward.evalExprN_binary_inv evLo
+      obtain ⟨_, _, _, eBf2, eMul16, opSub1⟩ := Backward.evalExprN_binary_inv eSub1
+      obtain ⟨rfl, rfl⟩ := evalExprN_var_inv_sb eBf2 (by simp; rfl)
+      obtain ⟨_, vFlag', _, e16', eFl, opMul16⟩ := Backward.evalExprN_binary_inv eMul16
+      obtain ⟨rfl, rfl⟩ := Backward.evalExprN_literal_inv e16'
+      obtain ⟨rfl, rfl⟩ := evalExprN_var_inv_sb eFl (by simp; rfl)
+      cases vFlag with
+      | ptr _ _ | tuple _ | construct _ _ _ => simp [evalBinOp] at opMul16
+      | field flF =>
+        simp only [evalBinOp, Except.ok.injEq] at opMul16; subst opMul16
+        simp only [evalBinOp, Except.ok.injEq] at opSub1; subst opSub1
+        obtain ⟨_, vK3', _, e8', eK3, opMul8⟩ := Backward.evalExprN_binary_inv eMul8
+        obtain ⟨rfl, rfl⟩ := Backward.evalExprN_literal_inv e8'
+        obtain ⟨rfl, rfl⟩ := evalExprN_var_inv_sb eK3 (by simp; rfl)
+        cases vK3 with
+        | ptr _ _ | tuple _ | construct _ _ _ => simp [evalBinOp] at opMul8
+        | field k3F =>
+          simp only [evalBinOp, Except.ok.injEq] at opMul8; subst opMul8
+          simp only [evalBinOp, Except.ok.injEq] at opSub2; subst opSub2
+          set loF : F := (bHd.toNat : F) - ((16 : Nat) : F) * flF - ((8 : Nat) : F) * k3F
+          have evLoD : EvalExprN wD dSub []
+              (("k3", .field k3F) :: ("_low", vLowH) :: ("flag", .field flF) :: ("rem16", vRem16) ::
+               ("bf", .field (bHd.toNat : F)) :: lD)
+              (.binary .sub
+                (.binary .sub (.var "bf") (.binary .mul (.literal ((16 : Nat) : F)) (.var "flag")))
+                (.binary .mul (.literal ((8 : Nat) : F)) (.var "k3")))
+              hD (.field loF) hD :=
+            .binary
+              (.binary (.var (value := .field (bHd.toNat : F)) (by simp))
+                (.binary .literal (.var (value := .field flF) (by simp)) rfl) rfl)
+              (.binary .literal (.var (value := .field k3F) (by simp)) rfl) rfl
+          have hmLoD : wD.matchPattern [] hD (.bind "low") (.field loF) =
+              .ok (some [("low", .field loF)]) := by
+            simp [World.matchPattern, matchPatternWith, pure, Except.pure]
+          -- 5. (_, _) = UInt8::from_fields(32 * low, flag)
+          obtain ⟨vFF0, vFF1, _, evFF, ev5⟩ := evalExprN_let_tuple2_wild2_inv_fwd ev4
+          cases evFF with
+          | call hltFF haFF calFF =>
+            cases haFF with | cons eA1 t1 =>
+            cases t1 with | cons eA2 t2 =>
+            cases t2
+            obtain ⟨_, _, _, e32, eLow1, op32⟩ := Backward.evalExprN_binary_inv eA1
+            obtain ⟨rfl, rfl⟩ := Backward.evalExprN_literal_inv e32
+            obtain ⟨rfl, rfl⟩ := evalExprN_var_inv_sb eLow1 (by simp; rfl)
+            simp only [evalBinOp, Except.ok.injEq] at op32; subst op32
+            obtain ⟨rfl, rfl⟩ := evalExprN_var_inv_sb eA2 (by simp; rfl)
+            simp only [instanceName, Option.getD_some, List.map_nil, Instance.symbol,
+              List.isEmpty_nil, ↓reduceIte] at calFF
+            obtain ⟨rfl, calFFD⟩ := hHF.u8 "UInt8::from_fields" (by decide) (h2 := hD) calFF
+            have evFFD : EvalExprN wD dSub []
+                (("low", .field loF) :: ("k3", .field k3F) :: ("_low", vLowH) ::
+                 ("flag", .field flF) :: ("rem16", vRem16) :: ("bf", .field (bHd.toNat : F)) :: lD)
+                (.call "UInt8::from_fields" (some [])
+                  [.binary .mul (.literal ((32 : Nat) : F)) (.var "low"), .var "flag"])
+                hD (.tuple [vFF0, vFF1]) hD :=
+              .call hltFF
+                (.cons (.binary .literal (.var (value := .field loF) (by simp)) rfl)
+                  (.cons (.var (value := .field flF) (by simp)) .nil)) calFFD
+            have hmFFD : wD.matchPattern [] hD (.tuple [.wildcard, .wildcard]) (.tuple [vFF0, vFF1]) =
+                .ok (some []) := by
+              simp [World.matchPattern, matchPatternWith, matchListWith, bind, Except.bind, pure, Except.pure]
+            -- 6. assertEq(k3 * (k3 - 1), 0)
+            obtain ⟨vAss, _, evAss, evM⟩ := Backward.evalExprN_let_wildcard_inv ev5
+            cases evAss with
+            | builtin haAss happ =>
+              cases haAss with | cons eAssL t1 =>
+              cases t1 with | cons eAssR t2 =>
+              cases t2
+              obtain ⟨_, _, _, eK3a, eSubK, opMulK⟩ := Backward.evalExprN_binary_inv eAssL
+              obtain ⟨rfl, rfl⟩ := evalExprN_var_inv_sb eK3a (by simp; rfl)
+              obtain ⟨_, _, _, eK3b, eOne, opSubK⟩ := Backward.evalExprN_binary_inv eSubK
+              obtain ⟨rfl, rfl⟩ := evalExprN_var_inv_sb eK3b (by simp; rfl)
+              obtain ⟨rfl, rfl⟩ := Backward.evalExprN_literal_inv eOne
+              simp only [evalBinOp, Except.ok.injEq] at opSubK; subst opSubK
+              simp only [evalBinOp, Except.ok.injEq] at opMulK; subst opMulK
+              obtain ⟨rfl, rfl⟩ := Backward.evalExprN_literal_inv eAssR
+              have evAssD : EvalExprN wD dSub []
+                  (("low", .field loF) :: ("k3", .field k3F) :: ("_low", vLowH) ::
+                   ("flag", .field flF) :: ("rem16", vRem16) :: ("bf", .field (bHd.toNat : F)) :: lD)
+                  (.builtin (.assertEq (Lower.assertion "codec.read_tag4: k3 bool"))
+                    [.binary .mul (.var "k3") (.binary .sub (.var "k3") (.literal ((1 : Nat) : F))),
+                     .literal ((0 : Nat) : F)])
+                  hD vAss hD :=
+                .builtin
+                  (.cons (.binary (.var (value := .field k3F) (by simp))
+                    (.binary (.var (value := .field k3F) (by simp)) .literal rfl) rfl)
+                    (.cons .literal .nil)) happ
+              have hmAssD : wD.matchPattern [] hD .wildcard vAss = .ok (some []) := by
+                simp [World.matchPattern, matchPatternWith, pure, Except.pure]
+              -- 7. match k3
+              obtain ⟨vk3', _, _, _, evK3m, hsel, evArm⟩ := KernelPrimSpec.evalExprN_match_inv evM
+              obtain ⟨rfl, rfl⟩ := evalExprN_var_inv_sb evK3m (by simp; rfl)
+              have wrapD : ∀ {rD' : SourceValue F},
+                  EvalExprN wD dSub []
+                    (("low", .field loF) :: ("k3", .field k3F) :: ("_low", vLowH) ::
+                     ("flag", .field flF) :: ("rem16", vRem16) :: ("bf", .field (bHd.toNat : F)) :: lD)
+                    (.matchValue (.var "k3")
+                      [ (.literal 0, .tuple [.literal 1, .var "flag", .var "low", .literal 0, .var "rest"])
+                      , (.wildcard,
+                         .letValue (.tuple [.bind "ok", .bind "lo", .bind "hi", .bind "r"])
+                           (.call (vCodecQual d "read_tag_tail") (some [])
+                             [.var "low", .literal ((4 : Nat) : F), .var "rest"])
+                           (.matchValue (.var "ok")
+                             [ (.literal 1, .tuple [.literal 1, .var "flag", .var "lo", .var "hi", .var "r"])
+                             , (.wildcard, .tuple [.literal 0, .literal 0, .literal 0, .literal 0, .var "s"]) ])) ])
+                    hD rD' hD →
+                  EvalExprN wD dSub [] lD
+                    (.letValue (.bind "bf") (u8FromFF (.var "b")) <|
+                     .letValue (.tuple [.bind "flag", .bind "rem16"])
+                       (.hint (.tuple [.field, .field]) (.tuple [.var "bf", .literal ((16 : Nat) : F)]) "ixcc.divmod") <|
+                     .letValue (.tuple [.bind "k3", .bind "_low"])
+                       (.hint (.tuple [.field, .field]) (.tuple [.var "rem16", .literal ((8 : Nat) : F)]) "ixcc.divmod") <|
+                     .letValue (.bind "low")
+                       (.binary .sub
+                         (.binary .sub (.var "bf") (.binary .mul (.literal ((16 : Nat) : F)) (.var "flag")))
+                         (.binary .mul (.literal ((8 : Nat) : F)) (.var "k3"))) <|
+                     .letValue (.tuple [.wildcard, .wildcard])
+                       (.call "UInt8::from_fields" (some [])
+                         [.binary .mul (.literal ((32 : Nat) : F)) (.var "low"), .var "flag"]) <|
+                     .letValue .wildcard
+                       (.builtin (.assertEq (Lower.assertion "codec.read_tag4: k3 bool"))
+                         [.binary .mul (.var "k3") (.binary .sub (.var "k3") (.literal ((1 : Nat) : F))),
+                          .literal ((0 : Nat) : F)]) <|
+                     .matchValue (.var "k3")
+                       [ (.literal 0, .tuple [.literal 1, .var "flag", .var "low", .literal 0, .var "rest"])
+                       , (.wildcard,
+                          .letValue (.tuple [.bind "ok", .bind "lo", .bind "hi", .bind "r"])
+                            (.call (vCodecQual d "read_tag_tail") (some [])
+                              [.var "low", .literal ((4 : Nat) : F), .var "rest"])
+                            (.matchValue (.var "ok")
+                              [ (.literal 1, .tuple [.literal 1, .var "flag", .var "lo", .var "hi", .var "r"])
+                              , (.wildcard, .tuple [.literal 0, .literal 0, .literal 0, .literal 0, .var "s"]) ])) ])
+                    hD rD' hD := fun hM =>
+                .letValue evBfD hmBfD
+                  (.letValue evH1D hmH1D
+                    (.letValue evH2D hmH2D
+                      (.letValue evLoD hmLoD
+                        (.letValue evFFD hmFFD
+                          (.letValue evAssD hmAssD
+                            (by simpa only [List.nil_append, List.cons_append] using hM))))))
+              rcases Blake3Spec.selectArm_cons_inv hsel with ⟨hm0, rfl⟩ | ⟨hno0, hselW⟩
+              · simp only [World.matchPattern, matchPatternWith, Aiur.Pattern.bindings, pure, Except.pure] at hm0
+                split at hm0; swap; · cases hm0
+                next hk0 =>
+                simp only [Except.ok.injEq, Option.some.injEq] at hm0; subst hm0
+                rw [List.nil_append] at evArm
+                obtain ⟨_, _, _, _, _, _, _, _, _, rfl, e0, e1, e2, e3, e4⟩ :=
+                  evalExprN_tuple5_inv_sb evArm
+                obtain ⟨rfl, rfl⟩ := Backward.evalExprN_literal_inv e0
+                obtain ⟨rfl, rfl⟩ := evalExprN_var_inv_sb e1 (by simp; rfl)
+                obtain ⟨rfl, rfl⟩ := evalExprN_var_inv_sb e2 (by simp; rfl)
+                obtain ⟨rfl, rfl⟩ := Backward.evalExprN_literal_inv e3
+                obtain ⟨rfl, rfl⟩ := evalExprN_var_inv_sb e4 (by simp [hRS]; rfl)
+                have hk0' : k3F = 0 := by simpa [Nat.cast_zero] using hk0.symm
+                have hselD : SourceSemantics.selectArm wD [] hD (.field k3F)
+                    [ (.literal 0, .tuple [.literal 1, .var "flag", .var "low", .literal 0, .var "rest"])
+                    , (.wildcard,
+                       .letValue (.tuple [.bind "ok", .bind "lo", .bind "hi", .bind "r"])
+                         (.call (vCodecQual d "read_tag_tail") (some [])
+                           [.var "low", .literal ((4 : Nat) : F), .var "rest"])
+                         (.matchValue (.var "ok")
+                           [ (.literal 1, .tuple [.literal 1, .var "flag", .var "lo", .var "hi", .var "r"])
+                           , (.wildcard, .tuple [.literal 0, .literal 0, .literal 0, .literal 0, .var "s"]) ])) ] =
+                    .ok (some ([], .tuple [.literal 1, .var "flag", .var "low", .literal 0, .var "rest"])) := by
+                  simp only [SourceSemantics.selectArm, World.matchPattern, matchPatternWith,
+                    Aiur.Pattern.bindings, hk0', bind, Except.bind, pure, Except.pure, eq_self, ↓reduceIte]
+                have evArmD : EvalExprN wD dSub []
+                    (("low", .field loF) :: ("k3", .field k3F) :: ("_low", vLowH) ::
+                     ("flag", .field flF) :: ("rem16", vRem16) :: ("bf", .field (bHd.toNat : F)) :: lD)
+                    (.tuple [.literal 1, .var "flag", .var "low", .literal 0, .var "rest"])
+                    hD (.tuple [.field 1, .field flF, .field loF, .field 0, vR]) hD :=
+                  .tuple (.cons .literal (.cons (.var (by simp)) (.cons (.var (by simp))
+                    (.cons .literal (.cons (.var (by simp [hRD])) .nil)))))
+                exact ⟨_, hD, ⟨rfl, rfl, by
+                    simpa [Nat.cast_zero, Nat.cast_one] using
+                      (CodecValRel.tuple (.cons (.field _) (.cons (.field _) (.cons (.field _)
+                        (.cons (.field _) (.cons (.stream hsR hdR) .nil))))))⟩,
+                  wrapD (.matchValue (.var (by simp)) hselD (by simpa only [List.nil_append] using evArmD))⟩
+              · rcases Blake3Spec.selectArm_cons_inv hselW with ⟨hmW, rfl⟩ | ⟨_, hselE⟩
+                · simp only [World.matchPattern, matchPatternWith, pure, Except.pure,
+                    Except.ok.injEq, Option.some.injEq] at hmW; subst hmW
+                  rw [List.nil_append] at evArm
+                  have hne0 : k3F ≠ (0 : F) := by
+                    simp only [World.matchPattern, matchPatternWith, Aiur.Pattern.bindings,
+                      pure, Except.pure] at hno0
+                    split at hno0
+                    · cases hno0
+                    · next h => exact by simpa [Nat.cast_zero] using Ne.symm h
+                  cases evArm with
+                  | letValue evTail hmTup evM2 =>
+                    cases evTail with
+                    | call hltTail haTail calTail =>
+                      cases haTail with | cons eLowT t1 =>
+                      cases t1 with | cons e4T t2 =>
+                      cases t2 with | cons eRestT t3 =>
+                      cases t3
+                      obtain ⟨rfl, rfl⟩ := evalExprN_var_inv_sb eLowT (by simp; rfl)
+                      obtain ⟨rfl, rfl⟩ := Backward.evalExprN_literal_inv e4T
+                      obtain ⟨rfl, rfl⟩ := evalExprN_var_inv_sb eRestT (by simp [hRS]; rfl)
+                      simp only [instanceName, Option.getD_some, List.map_nil, Instance.symbol,
+                        List.isEmpty_nil, ↓reduceIte] at calTail
+                      obtain ⟨rfl, vTailD, hrTail, calTailD⟩ :=
+                        vCodec_read_tag_tail_fwd fc hneCtor hCodecS hHF hu8 hVC hsR hdR calTail
+                      cases hrTail with
+                      | field _ => simp [World.matchPattern, matchPatternWith] at hmTup
+                      | stream hsT _ => cases hsT <;> simp [World.matchPattern, matchPatternWith] at hmTup
+                      | tuple items =>
+                        rcases items with _ | ⟨hrOk, _ | ⟨hrLo, _ | ⟨hrHi, _ | ⟨hrR, _ | _⟩⟩⟩⟩
+                        all_goals try (simp [World.matchPattern, matchPatternWith] at hmTup)
+                        rename_i vOkS vOkD vLoS vLoD vHiS vHiD vRS vRD
+                        simp [matchPatternWith, matchListWith,
+                          bind, Except.bind, pure, Except.pure] at hmTup
+                        subst hmTup
+                        have hmTupD : wD.matchPattern [] hD
+                            (.tuple [.bind "ok", .bind "lo", .bind "hi", .bind "r"])
+                            (.tuple [vOkD, vLoD, vHiD, vRD]) =
+                            .ok (some [("ok", vOkD), ("lo", vLoD), ("hi", vHiD), ("r", vRD)]) := by
+                          simp [World.matchPattern, matchPatternWith, matchListWith,
+                            bind, Except.bind, pure, Except.pure]
+                        have evTailD : EvalExprN wD dSub []
+                            (("low", .field loF) :: ("k3", .field k3F) :: ("_low", vLowH) ::
+                             ("flag", .field flF) :: ("rem16", vRem16) :: ("bf", .field (bHd.toNat : F)) :: lD)
+                            (.call (vCodecQual d "read_tag_tail") (some [])
+                              [.var "low", .literal ((4 : Nat) : F), .var "rest"])
+                            hD (.tuple [vOkD, vLoD, vHiD, vRD]) hD :=
+                          .call hltTail
+                            (.cons (.var (by simp)) (.cons .literal (.cons (.var (by simp [hRD])) .nil)))
+                            calTailD
+                        obtain ⟨vOk', _, _, _, evOk', hsel2, evArm2⟩ :=
+                          KernelPrimSpec.evalExprN_match_inv (by simpa only [List.cons_append] using evM2)
+                        obtain ⟨rfl, rfl⟩ := evalExprN_var_inv_sb evOk' (by simp; rfl)
+                        have hselD : SourceSemantics.selectArm wD [] hD (.field k3F)
+                            [ (.literal 0, .tuple [.literal 1, .var "flag", .var "low", .literal 0, .var "rest"])
+                            , (.wildcard,
+                               .letValue (.tuple [.bind "ok", .bind "lo", .bind "hi", .bind "r"])
+                                 (.call (vCodecQual d "read_tag_tail") (some [])
+                                   [.var "low", .literal ((4 : Nat) : F), .var "rest"])
+                                 (.matchValue (.var "ok")
+                                   [ (.literal 1, .tuple [.literal 1, .var "flag", .var "lo", .var "hi", .var "r"])
+                                   , (.wildcard, .tuple [.literal 0, .literal 0, .literal 0, .literal 0, .var "s"]) ])) ] =
+                            .ok (some ([],
+                              .letValue (.tuple [.bind "ok", .bind "lo", .bind "hi", .bind "r"])
+                                (.call (vCodecQual d "read_tag_tail") (some [])
+                                  [.var "low", .literal ((4 : Nat) : F), .var "rest"])
+                                (.matchValue (.var "ok")
+                                  [ (.literal 1, .tuple [.literal 1, .var "flag", .var "lo", .var "hi", .var "r"])
+                                  , (.wildcard, .tuple [.literal 0, .literal 0, .literal 0, .literal 0, .var "s"]) ]))) := by
+                          simp only [SourceSemantics.selectArm, World.matchPattern, matchPatternWith,
+                            Aiur.Pattern.bindings, hne0.symm, bind, Except.bind, pure, Except.pure, ↓reduceIte]
+                        rcases Blake3Spec.selectArm_cons_inv hsel2 with ⟨hm1, rfl⟩ | ⟨hno1, hsel2W⟩
+                        · cases vOkS with
+                          | ptr _ _ | tuple _ | construct _ _ _ =>
+                            simp [World.matchPattern, matchPatternWith, Aiur.Pattern.bindings] at hm1
+                          | field okF =>
+                            have hOkDEq := hrOk.field_inv_fwd; subst hOkDEq
+                            simp only [World.matchPattern, matchPatternWith, Aiur.Pattern.bindings,
+                              pure, Except.pure] at hm1
+                            split at hm1; swap; · cases hm1
+                            next hok1 =>
+                            simp only [Except.ok.injEq, Option.some.injEq] at hm1; subst hm1
+                            rw [List.nil_append] at evArm2
+                            obtain ⟨_, _, _, _, _, _, _, _, _, rfl, e0, e1, e2, e3, e4⟩ :=
+                              evalExprN_tuple5_inv_sb evArm2
+                            obtain ⟨rfl, rfl⟩ := Backward.evalExprN_literal_inv e0
+                            obtain ⟨rfl, rfl⟩ := evalExprN_var_inv_sb e1 (by simp; rfl)
+                            obtain ⟨rfl, rfl⟩ := evalExprN_var_inv_sb e2 (by simp; rfl)
+                            obtain ⟨rfl, rfl⟩ := evalExprN_var_inv_sb e3 (by simp; rfl)
+                            obtain ⟨rfl, rfl⟩ := evalExprN_var_inv_sb e4 (by simp; rfl)
+                            have hok1' : okF = 1 := by simpa [Nat.cast_one] using hok1.symm
+                            have hsel2D : SourceSemantics.selectArm wD [] hD (.field okF)
+                                [ (.literal 1, .tuple [.literal 1, .var "flag", .var "lo", .var "hi", .var "r"])
+                                , (.wildcard, .tuple [.literal 0, .literal 0, .literal 0, .literal 0, .var "s"]) ] =
+                                .ok (some ([], .tuple [.literal 1, .var "flag", .var "lo", .var "hi", .var "r"])) := by
+                              simp only [SourceSemantics.selectArm, World.matchPattern, matchPatternWith,
+                                Aiur.Pattern.bindings, hok1', bind, Except.bind, pure, Except.pure, eq_self, ↓reduceIte]
+                            have evArm2D : EvalExprN wD dSub []
+                                (("ok", .field okF) :: ("lo", vLoD) :: ("hi", vHiD) :: ("r", vRD) ::
+                                 ("low", .field loF) :: ("k3", .field k3F) :: ("_low", vLowH) ::
+                                 ("flag", .field flF) :: ("rem16", vRem16) :: ("bf", .field (bHd.toNat : F)) :: lD)
+                                (.tuple [.literal 1, .var "flag", .var "lo", .var "hi", .var "r"])
+                                hD (.tuple [.field 1, .field flF, vLoD, vHiD, vRD]) hD :=
+                              .tuple (.cons .literal (.cons (.var (by simp)) (.cons (.var (by simp))
+                                (.cons (.var (by simp)) (.cons (.var (by simp)) .nil)))))
+                            exact ⟨_, hD, ⟨rfl, rfl, by
+                                simpa [Nat.cast_one] using
+                                  (CodecValRel.tuple (.cons (.field _) (.cons (.field _) (.cons hrLo
+                                    (.cons hrHi (.cons hrR .nil))))))⟩,
+                              wrapD (.matchValue (.var (by simp)) hselD
+                                (.letValue evTailD hmTupD
+                                  (.matchValue (.var (by simp)) hsel2D
+                                    (by simpa only [List.nil_append, List.cons_append] using evArm2D))))⟩
+                        · rcases Blake3Spec.selectArm_cons_inv hsel2W with ⟨hm2W, rfl⟩ | ⟨_, hsel2E⟩
+                          · simp only [World.matchPattern, matchPatternWith, pure, Except.pure,
+                              Except.ok.injEq, Option.some.injEq] at hm2W; subst hm2W
+                            rw [List.nil_append] at evArm2
+                            obtain ⟨_, _, _, _, vSS, _, _, _, _, rfl, e0, e1, e2, e3, eS⟩ :=
+                              evalExprN_tuple5_inv_sb evArm2
+                            obtain ⟨rfl, rfl⟩ := Backward.evalExprN_literal_inv e0
+                            obtain ⟨rfl, rfl⟩ := Backward.evalExprN_literal_inv e1
+                            obtain ⟨rfl, rfl⟩ := Backward.evalExprN_literal_inv e2
+                            obtain ⟨rfl, rfl⟩ := Backward.evalExprN_literal_inv e3
+                            obtain ⟨hfS, rfl⟩ := Backward.evalExprN_var_inv eS
+                            have hfS0 : lS.find? (·.1 == "s") = some ("s", vSS) := by
+                              simpa using hfS
+                            obtain ⟨vSD, hfD0, hrS⟩ := he.find?_fwd (by decide) hfS0
+                            have hsel2D : SourceSemantics.selectArm wD [] hD vOkD
+                                [ (.literal 1, .tuple [.literal 1, .var "flag", .var "lo", .var "hi", .var "r"])
+                                , (.wildcard, .tuple [.literal 0, .literal 0, .literal 0, .literal 0, .var "s"]) ] =
+                                .ok (some ([], .tuple [.literal 0, .literal 0, .literal 0, .literal 0, .var "s"])) := by
+                              cases hrOk with
+                              | field okF =>
+                                have hne1 : okF ≠ (1 : F) := by
+                                  simp only [World.matchPattern, matchPatternWith, Aiur.Pattern.bindings,
+                                    pure, Except.pure] at hno1
+                                  split at hno1
+                                  · cases hno1
+                                  · next h => exact by simpa [Nat.cast_one] using Ne.symm h
+                                simp only [SourceSemantics.selectArm, World.matchPattern, matchPatternWith,
+                                  Aiur.Pattern.bindings, hne1.symm, bind, Except.bind, pure, Except.pure, ↓reduceIte]
+                              | tuple _ =>
+                                simp [SourceSemantics.selectArm, World.matchPattern, matchPatternWith,
+                                  Aiur.Pattern.bindings, bind, Except.bind, pure, Except.pure]
+                              | stream _ hdOk =>
+                                cases hdOk <;>
+                                  simp [SourceSemantics.selectArm, World.matchPattern, matchPatternWith,
+                                    Aiur.Pattern.bindings, bind, Except.bind, pure, Except.pure]
+                            have evArm2D : EvalExprN wD dSub []
+                                (("ok", vOkD) :: ("lo", vLoD) :: ("hi", vHiD) :: ("r", vRD) ::
+                                 ("low", .field loF) :: ("k3", .field k3F) :: ("_low", vLowH) ::
+                                 ("flag", .field flF) :: ("rem16", vRem16) :: ("bf", .field (bHd.toNat : F)) :: lD)
+                                (.tuple [.literal 0, .literal 0, .literal 0, .literal 0, .var "s"])
+                                hD (.tuple [.field 0, .field 0, .field 0, .field 0, vSD]) hD :=
+                              .tuple (.cons .literal (.cons .literal (.cons .literal
+                                (.cons .literal (.cons (.var (by simp [hfD0])) .nil)))))
+                            exact ⟨_, hD, ⟨rfl, rfl, by
+                                simpa [Nat.cast_zero] using
+                                  (CodecValRel.tuple (.cons (.field _) (.cons (.field _) (.cons (.field _)
+                                    (.cons (.field _) (.cons hrS .nil))))))⟩,
+                              wrapD (.matchValue (.var (by simp)) hselD
+                                (.letValue evTailD hmTupD
+                                  (.matchValue (.var (by simp)) hsel2D
+                                    (by simpa only [List.nil_append, List.cons_append] using evArm2D))))⟩
+                          · exact False.elim (Blake3Spec.selectArm_nil_inv hsel2E)
+                · exact False.elim (Blake3Spec.selectArm_nil_inv hselE))
     body
   exact ⟨rfl, rD, hrD, EvalFnN.intro hprepD evD⟩
 

@@ -550,6 +550,88 @@ private def b2pAdd3SelXorRotr16Body : Expr :=
   b2pAdd3SelXorRotrBody "b2p add3sb c_lo" "b2p add3sb c_hi"
     "x2" "x3" "x4" "x5" "x6" "x7" "x0" "x1"
 
+private def b2pAdd3Sel4XorRotrBody (msgLo msgHi : String)
+    (o0 o1 o2 o3 o4 o5 o6 o7 : String) : Expr :=
+  letE "s0" (.index (vE "sel") 0) <|
+  letE "s1" (.index (vE "sel") 1) <|
+  letE "s2" (.index (vE "sel") 2) <|
+  letE "s3" (subE (subE (subE (litE 1) (vE "s0")) (vE "s1")) (vE "s2")) <|
+  letE "m0" (.index (vE "ms") 0) <|
+  letE "m1" (.index (vE "ms") 1) <|
+  letE "m2" (.index (vE "ms") 2) <|
+  letE "m3" (.index (vE "ms") 3) <|
+  letE "ab_lo" (addE (.index (vE "a") 0) (callE "Blake2b512::lo32" [vE "b"])) <|
+  letE "sum_lo0" (addE (vE "ab_lo") (.index (vE "m0") 0)) <|
+  letE "sum_lo1" (addE (vE "ab_lo") (.index (vE "m1") 0)) <|
+  letE "sum_lo2" (addE (vE "ab_lo") (.index (vE "m2") 0)) <|
+  letE "sum_lo3" (addE (vE "ab_lo") (.index (vE "m3") 0)) <|
+  letE "raw_lo" (.hint (.array .field 4)
+    (addE (addE (addE (mulE (vE "s0") (vE "sum_lo0")) (mulE (vE "s1") (vE "sum_lo1")))
+                (mulE (vE "s2") (vE "sum_lo2")))
+          (mulE (vE "s3") (vE "sum_lo3")))
+    "u32.bytes") <|
+  .letValue (.tuple [.bind "x0", .bind "r0"])
+    (callE "UInt8::xor_check_right" [.index (vE "d") 0, .index (vE "raw_lo") 0]) <|
+  .letValue (.tuple [.bind "x1", .bind "r1"])
+    (callE "UInt8::xor_check_right" [.index (vE "d") 1, .index (vE "raw_lo") 1]) <|
+  .letValue (.tuple [.bind "x2", .bind "r2"])
+    (callE "UInt8::xor_check_right" [.index (vE "d") 2, .index (vE "raw_lo") 2]) <|
+  .letValue (.tuple [.bind "x3", .bind "r3"])
+    (callE "UInt8::xor_check_right" [.index (vE "d") 3, .index (vE "raw_lo") 3]) <|
+  letE "res_lo" (pack4U8Vars "r0" "r1" "r2" "r3") <|
+  letE "c_lo0" (divE (subE (vE "sum_lo0") (vE "res_lo")) (litE 4294967296)) <|
+  letE "c_lo1" (divE (subE (vE "sum_lo1") (vE "res_lo")) (litE 4294967296)) <|
+  letE "c_lo2" (divE (subE (vE "sum_lo2") (vE "res_lo")) (litE 4294967296)) <|
+  letE "c_lo3" (divE (subE (vE "sum_lo3") (vE "res_lo")) (litE 4294967296)) <|
+  seqE (constrainEqE msgLo
+    (addE (addE (addE
+      (mulE (vE "s0") (mulE (mulE (vE "c_lo0") (subE (vE "c_lo0") (litE 1))) (subE (vE "c_lo0") (litE 2))))
+      (mulE (vE "s1") (mulE (mulE (vE "c_lo1") (subE (vE "c_lo1") (litE 1))) (subE (vE "c_lo1") (litE 2)))))
+      (mulE (vE "s2") (mulE (mulE (vE "c_lo2") (subE (vE "c_lo2") (litE 1))) (subE (vE "c_lo2") (litE 2)))))
+      (mulE (vE "s3") (mulE (mulE (vE "c_lo3") (subE (vE "c_lo3") (litE 1))) (subE (vE "c_lo3") (litE 2)))))
+    (litE 0)) <|
+  letE "ab_hi" (addE (.index (vE "a") 1) (callE "Blake2b512::hi32" [vE "b"])) <|
+  letE "sum_hi0" (addE (addE (vE "ab_hi") (.index (vE "m0") 1)) (vE "c_lo0")) <|
+  letE "sum_hi1" (addE (addE (vE "ab_hi") (.index (vE "m1") 1)) (vE "c_lo1")) <|
+  letE "sum_hi2" (addE (addE (vE "ab_hi") (.index (vE "m2") 1)) (vE "c_lo2")) <|
+  letE "sum_hi3" (addE (addE (vE "ab_hi") (.index (vE "m3") 1)) (vE "c_lo3")) <|
+  letE "raw_hi" (.hint (.array .field 4)
+    (addE (addE (addE (mulE (vE "s0") (vE "sum_hi0")) (mulE (vE "s1") (vE "sum_hi1")))
+                (mulE (vE "s2") (vE "sum_hi2")))
+          (mulE (vE "s3") (vE "sum_hi3")))
+    "u32.bytes") <|
+  .letValue (.tuple [.bind "x4", .bind "r4"])
+    (callE "UInt8::xor_check_right" [.index (vE "d") 4, .index (vE "raw_hi") 0]) <|
+  .letValue (.tuple [.bind "x5", .bind "r5"])
+    (callE "UInt8::xor_check_right" [.index (vE "d") 5, .index (vE "raw_hi") 1]) <|
+  .letValue (.tuple [.bind "x6", .bind "r6"])
+    (callE "UInt8::xor_check_right" [.index (vE "d") 6, .index (vE "raw_hi") 2]) <|
+  .letValue (.tuple [.bind "x7", .bind "r7"])
+    (callE "UInt8::xor_check_right" [.index (vE "d") 7, .index (vE "raw_hi") 3]) <|
+  letE "res_hi" (pack4U8Vars "r4" "r5" "r6" "r7") <|
+  letE "c_hi0" (divE (subE (vE "sum_hi0") (vE "res_hi")) (litE 4294967296)) <|
+  letE "c_hi1" (divE (subE (vE "sum_hi1") (vE "res_hi")) (litE 4294967296)) <|
+  letE "c_hi2" (divE (subE (vE "sum_hi2") (vE "res_hi")) (litE 4294967296)) <|
+  letE "c_hi3" (divE (subE (vE "sum_hi3") (vE "res_hi")) (litE 4294967296)) <|
+  seqE (constrainEqE msgHi
+    (addE (addE (addE
+      (mulE (vE "s0") (mulE (mulE (vE "c_hi0") (subE (vE "c_hi0") (litE 1))) (subE (vE "c_hi0") (litE 2))))
+      (mulE (vE "s1") (mulE (mulE (vE "c_hi1") (subE (vE "c_hi1") (litE 1))) (subE (vE "c_hi1") (litE 2)))))
+      (mulE (vE "s2") (mulE (mulE (vE "c_hi2") (subE (vE "c_hi2") (litE 1))) (subE (vE "c_hi2") (litE 2)))))
+      (mulE (vE "s3") (mulE (mulE (vE "c_hi3") (subE (vE "c_hi3") (litE 1))) (subE (vE "c_hi3") (litE 2)))))
+    (litE 0)) <|
+  .tuple
+    [ .array [vE "res_lo", vE "res_hi"]
+    , .array [vE o0, vE o1, vE o2, vE o3, vE o4, vE o5, vE o6, vE o7] ]
+
+private def b2pAdd3Sel4XorRotr32Body : Expr :=
+  b2pAdd3Sel4XorRotrBody "b2p add3s4 c_lo" "b2p add3s4 c_hi"
+    "x4" "x5" "x6" "x7" "x0" "x1" "x2" "x3"
+
+private def b2pAdd3Sel4XorRotr16Body : Expr :=
+  b2pAdd3Sel4XorRotrBody "b2p add3s4b c_lo" "b2p add3s4b c_hi"
+    "x2" "x3" "x4" "x5" "x6" "x7" "x0" "x1"
+
 private def b2pAdd2XorRotr24Body : Expr :=
   letE "sum_lo" (addE (.index (vE "c") 0) (callE "Blake2b512::lo32" [vE "d"])) <|
   letE "raw_lo" (.hint (.array .field 4) (vE "sum_lo") "u32.bytes") <|
@@ -787,6 +869,124 @@ private def blake2bRound6Body (pfx : String) : Expr :=
   callE (pfx ++ "blake2b_round3")
     [vE "va", vE "vb", vE "vc", vE "vd", vE "m3", vE "m4", vE "m5"]
 
+private def b2pGSel4FnBody (pfx : String) : Expr :=
+  .letValue (.tuple [.bind "a", .bind "d"])
+    (callE (pfx ++ "b2p_add3_sel4_rotr32") [vE "a", vE "b", vE "xs", vE "sel", vE "d"]) <|
+  .letValue (.tuple [.bind "c", .bind "b"])
+    (callE (pfx ++ "b2p_add2_rotr24") [vE "c", vE "d", vE "b"]) <|
+  .letValue (.tuple [.bind "a", .bind "d"])
+    (callE (pfx ++ "b2p_add3_sel4_rotr16") [vE "a", vE "b", vE "ys", vE "sel", vE "d"]) <|
+  .letValue (.tuple [.bind "c", .bind "b"])
+    (callE (pfx ++ "b2p_add2_rotr63") [vE "c", vE "d", vE "b"]) <|
+  .tuple [vE "a", vE "b", vE "c", vE "d"]
+
+private def b2pRoundSel4Body (pfx : String) : Expr :=
+  let mkArr (j : Nat) : Expr :=
+    .array [.index (vE "m0") j, .index (vE "m1") j, .index (vE "m2") j, .index (vE "m3") j]
+  .letValue (.tuple [.bind "v0", .bind "v4", .bind "v8", .bind "v12"])
+    (callE (pfx ++ "b2p_g_sel4_fn")
+      [.index (vE "va") 0, .index (vE "vb") 0, .index (vE "vc") 0, .index (vE "vd") 0,
+       mkArr 0, mkArr 1, vE "sel"]) <|
+  .letValue (.tuple [.bind "v1", .bind "v5", .bind "v9", .bind "v13"])
+    (callE (pfx ++ "b2p_g_sel4_fn")
+      [.index (vE "va") 1, .index (vE "vb") 1, .index (vE "vc") 1, .index (vE "vd") 1,
+       mkArr 2, mkArr 3, vE "sel"]) <|
+  .letValue (.tuple [.bind "v2", .bind "v6", .bind "v10", .bind "v14"])
+    (callE (pfx ++ "b2p_g_sel4_fn")
+      [.index (vE "va") 2, .index (vE "vb") 2, .index (vE "vc") 2, .index (vE "vd") 2,
+       mkArr 4, mkArr 5, vE "sel"]) <|
+  .letValue (.tuple [.bind "v3", .bind "v7", .bind "v11", .bind "v15"])
+    (callE (pfx ++ "b2p_g_sel4_fn")
+      [.index (vE "va") 3, .index (vE "vb") 3, .index (vE "vc") 3, .index (vE "vd") 3,
+       mkArr 6, mkArr 7, vE "sel"]) <|
+  .letValue (.tuple [.bind "v0", .bind "v5", .bind "v10", .bind "v15"])
+    (callE (pfx ++ "b2p_g_sel4_fn")
+      [vE "v0", vE "v5", vE "v10", vE "v15", mkArr 8, mkArr 9, vE "sel"]) <|
+  .letValue (.tuple [.bind "v1", .bind "v6", .bind "v11", .bind "v12"])
+    (callE (pfx ++ "b2p_g_sel4_fn")
+      [vE "v1", vE "v6", vE "v11", vE "v12", mkArr 10, mkArr 11, vE "sel"]) <|
+  .letValue (.tuple [.bind "v2", .bind "v7", .bind "v8", .bind "v13"])
+    (callE (pfx ++ "b2p_g_sel4_fn")
+      [vE "v2", vE "v7", vE "v8", vE "v13", mkArr 12, mkArr 13, vE "sel"]) <|
+  .letValue (.tuple [.bind "v3", .bind "v4", .bind "v9", .bind "v14"])
+    (callE (pfx ++ "b2p_g_sel4_fn")
+      [vE "v3", vE "v4", vE "v9", vE "v14", mkArr 14, mkArr 15, vE "sel"]) <|
+  .tuple
+    [ .array [vE "v0", vE "v1", vE "v2", vE "v3"]
+    , .array [vE "v4", vE "v5", vE "v6", vE "v7"]
+    , .array [vE "v8", vE "v9", vE "v10", vE "v11"]
+    , .array [vE "v12", vE "v13", vE "v14", vE "v15"] ]
+
+private def blake2bRound3SelBody (pfx : String) : Expr :=
+  seqE (constrainEqE "b2p sel4 s0 bool" (mulE (vE "s0") (subE (vE "s0") (litE 1))) (litE 0)) <|
+  seqE (constrainEqE "b2p sel4 s1 bool" (mulE (vE "s1") (subE (vE "s1") (litE 1))) (litE 0)) <|
+  seqE (constrainEqE "b2p sel4 s2 bool" (mulE (vE "s2") (subE (vE "s2") (litE 1))) (litE 0)) <|
+  seqE (constrainEqE "b2p sel4 s0s1" (mulE (vE "s0") (vE "s1")) (litE 0)) <|
+  seqE (constrainEqE "b2p sel4 s0s2" (mulE (vE "s0") (vE "s2")) (litE 0)) <|
+  seqE (constrainEqE "b2p sel4 s1s2" (mulE (vE "s1") (vE "s2")) (litE 0)) <|
+  letE "sel" (.array [vE "s0", vE "s1", vE "s2"]) <|
+  .letValue (.tuple [.bind "va", .bind "vb", .bind "vc", .bind "vd"])
+    (callE (pfx ++ "b2p_round_sel4")
+      [ vE "va", vE "vb", vE "vc", vE "vd"
+      , vE "m"
+      , b2pPermM [7, 9, 3, 1, 13, 12, 11, 14, 2, 6, 5, 10, 4, 0, 15, 8]
+      , b2pPermM [12, 5, 1, 15, 14, 13, 4, 10, 0, 7, 6, 3, 9, 2, 8, 11]
+      , b2pPermM [10, 2, 8, 4, 7, 6, 1, 5, 15, 11, 9, 14, 3, 12, 13, 0]
+      , vE "sel" ]) <|
+  .letValue (.tuple [.bind "va", .bind "vb", .bind "vc", .bind "vd"])
+    (callE (pfx ++ "b2p_round_sel4")
+      [ vE "va", vE "vb", vE "vc", vE "vd"
+      , b2pPermM [14, 10, 4, 8, 9, 15, 13, 6, 1, 12, 0, 2, 11, 7, 5, 3]
+      , b2pPermM [9, 0, 5, 7, 2, 4, 10, 15, 14, 1, 11, 12, 6, 8, 3, 13]
+      , b2pPermM [13, 11, 7, 14, 12, 1, 3, 9, 5, 0, 15, 4, 8, 6, 2, 10]
+      , vE "m"
+      , vE "sel" ]) <|
+  callE (pfx ++ "b2p_round_sel4")
+    [ vE "va", vE "vb", vE "vc", vE "vd"
+    , b2pPermM [11, 8, 12, 0, 5, 2, 15, 13, 10, 14, 3, 6, 7, 1, 9, 4]
+    , b2pPermM [2, 12, 6, 10, 0, 11, 8, 3, 4, 13, 7, 5, 15, 14, 1, 9]
+    , b2pPermM [6, 15, 14, 9, 11, 3, 0, 8, 12, 2, 13, 7, 1, 4, 10, 5]
+    , b2pPermM [14, 10, 4, 8, 9, 15, 13, 6, 1, 12, 0, 2, 11, 7, 5, 3]
+    , vE "sel" ]
+
+private def blake2bRound6SelBody (pfx : String) : Expr :=
+  seqE (constrainEqE "b2p sel6 s0 bool" (mulE (vE "s0") (subE (vE "s0") (litE 1))) (litE 0)) <|
+  .letValue (.tuple [.bind "va", .bind "vb", .bind "vc", .bind "vd"])
+    (callE (pfx ++ "b2p_round_sel")
+      [ vE "va", vE "vb", vE "vc", vE "vd"
+      , vE "m", vE "m"
+      , b2pPermM [12, 5, 1, 15, 14, 13, 4, 10, 0, 7, 6, 3, 9, 2, 8, 11]
+      , vE "s0", litE 0 ]) <|
+  .letValue (.tuple [.bind "va", .bind "vb", .bind "vc", .bind "vd"])
+    (callE (pfx ++ "b2p_round_sel")
+      [ vE "va", vE "vb", vE "vc", vE "vd"
+      , b2pPermM [14, 10, 4, 8, 9, 15, 13, 6, 1, 12, 0, 2, 11, 7, 5, 3], vE "m"
+      , b2pPermM [13, 11, 7, 14, 12, 1, 3, 9, 5, 0, 15, 4, 8, 6, 2, 10]
+      , vE "s0", litE 0 ]) <|
+  .letValue (.tuple [.bind "va", .bind "vb", .bind "vc", .bind "vd"])
+    (callE (pfx ++ "b2p_round_sel")
+      [ vE "va", vE "vb", vE "vc", vE "vd"
+      , b2pPermM [11, 8, 12, 0, 5, 2, 15, 13, 10, 14, 3, 6, 7, 1, 9, 4], vE "m"
+      , b2pPermM [6, 15, 14, 9, 11, 3, 0, 8, 12, 2, 13, 7, 1, 4, 10, 5]
+      , vE "s0", litE 0 ]) <|
+  .letValue (.tuple [.bind "va", .bind "vb", .bind "vc", .bind "vd"])
+    (callE (pfx ++ "b2p_round_sel")
+      [ vE "va", vE "vb", vE "vc", vE "vd"
+      , b2pPermM [7, 9, 3, 1, 13, 12, 11, 14, 2, 6, 5, 10, 4, 0, 15, 8], vE "m"
+      , b2pPermM [10, 2, 8, 4, 7, 6, 1, 5, 15, 11, 9, 14, 3, 12, 13, 0]
+      , vE "s0", litE 0 ]) <|
+  .letValue (.tuple [.bind "va", .bind "vb", .bind "vc", .bind "vd"])
+    (callE (pfx ++ "b2p_round_sel")
+      [ vE "va", vE "vb", vE "vc", vE "vd"
+      , b2pPermM [9, 0, 5, 7, 2, 4, 10, 15, 14, 1, 11, 12, 6, 8, 3, 13], vE "m"
+      , vE "m"
+      , vE "s0", litE 0 ]) <|
+  callE (pfx ++ "b2p_round_sel")
+    [ vE "va", vE "vb", vE "vc", vE "vd"
+    , b2pPermM [2, 12, 6, 10, 0, 11, 8, 3, 4, 13, 7, 5, 15, 14, 1, 9], vE "m"
+    , b2pPermM [14, 10, 4, 8, 9, 15, 13, 6, 1, 12, 0, 2, 11, 7, 5, 3]
+    , vE "s0", litE 0 ]
+
 private def b2pXorWordPU64Body : Expr :=
   letE "alo" (.hint (.array .field 4) (.index (vE "a") 0) "u32.bytes") <|
   .letValue (.tuple [.bind "x0", .bind "r0"])
@@ -882,7 +1082,81 @@ private def b2pXorConstU64 (vNm : String) (b0 b1 b2 b3 b4 b5 b6 b7 : Nat) : Expr
   .letValue (.tuple [.bind "xc7", .bind "xr7"]) (callE "UInt8::xor_check_right" [.index (vE vNm) 7, litE b7]) <|
   .array [vE "xc0", vE "xc1", vE "xc2", vE "xc3", vE "xc4", vE "xc5", vE "xc6", vE "xc7"]
 
-private def b2m16Compress64Body (pfx : String) : Expr :=
+private def b2m16FinalizeExpr (pfx : String) : Expr :=
+  letE "o0" (callE (pfx ++ "b2p_xor_wordp_u64") [.index (vE "hl") 0, .index (vE "va") 0, .index (vE "vc") 0]) <|
+  letE "o1" (callE (pfx ++ "b2p_xor_wordp_u64") [.index (vE "hl") 1, .index (vE "va") 1, .index (vE "vc") 1]) <|
+  letE "o2" (callE (pfx ++ "b2p_xor_wordp_u64") [.index (vE "hl") 2, .index (vE "va") 2, .index (vE "vc") 2]) <|
+  letE "o3" (callE (pfx ++ "b2p_xor_wordp_u64") [.index (vE "hl") 3, .index (vE "va") 3, .index (vE "vc") 3]) <|
+  letE "o4" (callE "Blake2b512::u64_xor" [callE "Blake2b512::u64_xor" [.index (vE "hh") 0, .index (vE "vb") 0], .index (vE "vd") 0]) <|
+  letE "o5" (callE "Blake2b512::u64_xor" [callE "Blake2b512::u64_xor" [.index (vE "hh") 1, .index (vE "vb") 1], .index (vE "vd") 1]) <|
+  letE "o6" (callE "Blake2b512::u64_xor" [callE "Blake2b512::u64_xor" [.index (vE "hh") 2, .index (vE "vb") 2], .index (vE "vd") 2]) <|
+  letE "o7" (callE "Blake2b512::u64_xor" [callE "Blake2b512::u64_xor" [.index (vE "hh") 3, .index (vE "vb") 3], .index (vE "vd") 3]) <|
+  .tuple
+    [ .array
+        [ callE "Blake2b512::lo32" [vE "o0"], callE "Blake2b512::hi32" [vE "o0"]
+        , callE "Blake2b512::lo32" [vE "o1"], callE "Blake2b512::hi32" [vE "o1"]
+        , callE "Blake2b512::lo32" [vE "o2"], callE "Blake2b512::hi32" [vE "o2"]
+        , callE "Blake2b512::lo32" [vE "o3"], callE "Blake2b512::hi32" [vE "o3"] ]
+    , .array
+        [ callE "Blake2b512::lo32" [vE "o4"], callE "Blake2b512::hi32" [vE "o4"]
+        , callE "Blake2b512::lo32" [vE "o5"], callE "Blake2b512::hi32" [vE "o5"]
+        , callE "Blake2b512::lo32" [vE "o6"], callE "Blake2b512::hi32" [vE "o6"]
+        , callE "Blake2b512::lo32" [vE "o7"], callE "Blake2b512::hi32" [vE "o7"] ] ]
+
+private def b2m16RoundsExpr (b2Rounds : Nat) (pfx : String) (tail : Expr) : Expr :=
+  match b2Rounds with
+  | 3 =>
+    .letValue (.tuple [.bind "va", .bind "vb", .bind "vc", .bind "vd"])
+      (callE (pfx ++ "blake2b_round3_sel")
+        [vE "va", vE "vb", vE "vc", vE "vd", vE "m", litE 1, litE 0, litE 0]) <|
+    .letValue (.tuple [.bind "va", .bind "vb", .bind "vc", .bind "vd"])
+      (callE (pfx ++ "blake2b_round3_sel")
+        [vE "va", vE "vb", vE "vc", vE "vd", vE "m", litE 0, litE 1, litE 0]) <|
+    .letValue (.tuple [.bind "va", .bind "vb", .bind "vc", .bind "vd"])
+      (callE (pfx ++ "blake2b_round3_sel")
+        [vE "va", vE "vb", vE "vc", vE "vd", vE "m", litE 0, litE 0, litE 1]) <|
+    .letValue (.tuple [.bind "va", .bind "vb", .bind "vc", .bind "vd"])
+      (callE (pfx ++ "blake2b_round3_sel")
+        [vE "va", vE "vb", vE "vc", vE "vd", vE "m", litE 0, litE 0, litE 0]) <|
+    tail
+  | 6 =>
+    .letValue (.tuple [.bind "va", .bind "vb", .bind "vc", .bind "vd"])
+      (callE (pfx ++ "blake2b_round6_sel")
+        [vE "va", vE "vb", vE "vc", vE "vd", vE "m", litE 1]) <|
+    .letValue (.tuple [.bind "va", .bind "vb", .bind "vc", .bind "vd"])
+      (callE (pfx ++ "blake2b_round6_sel")
+        [vE "va", vE "vb", vE "vc", vE "vd", vE "m", litE 0]) <|
+    tail
+  | 12 =>
+    let step (mExpr : Expr) (k : Expr) : Expr :=
+      .letValue (.tuple [.bind "va", .bind "vb", .bind "vc", .bind "vd"])
+        (callE (pfx ++ "b2p_round") [vE "va", vE "vb", vE "vc", vE "vd", mExpr]) k
+    step (vE "m") <|
+    step (b2pPermM [14, 10, 4, 8, 9, 15, 13, 6, 1, 12, 0, 2, 11, 7, 5, 3]) <|
+    step (b2pPermM [11, 8, 12, 0, 5, 2, 15, 13, 10, 14, 3, 6, 7, 1, 9, 4]) <|
+    step (b2pPermM [7, 9, 3, 1, 13, 12, 11, 14, 2, 6, 5, 10, 4, 0, 15, 8]) <|
+    step (b2pPermM [9, 0, 5, 7, 2, 4, 10, 15, 14, 1, 11, 12, 6, 8, 3, 13]) <|
+    step (b2pPermM [2, 12, 6, 10, 0, 11, 8, 3, 4, 13, 7, 5, 15, 14, 1, 9]) <|
+    step (b2pPermM [12, 5, 1, 15, 14, 13, 4, 10, 0, 7, 6, 3, 9, 2, 8, 11]) <|
+    step (b2pPermM [13, 11, 7, 14, 12, 1, 3, 9, 5, 0, 15, 4, 8, 6, 2, 10]) <|
+    step (b2pPermM [6, 15, 14, 9, 11, 3, 0, 8, 12, 2, 13, 7, 1, 4, 10, 5]) <|
+    step (b2pPermM [10, 2, 8, 4, 7, 6, 1, 5, 15, 11, 9, 14, 3, 12, 13, 0]) <|
+    step (vE "m") <|
+    step (b2pPermM [14, 10, 4, 8, 9, 15, 13, 6, 1, 12, 0, 2, 11, 7, 5, 3]) <|
+    tail
+  | _ =>
+    .letValue (.tuple [.bind "va", .bind "vb", .bind "vc", .bind "vd"])
+      (callE (pfx ++ "blake2b_round4")
+        [vE "va", vE "vb", vE "vc", vE "vd", vE "m", litE 1, litE 0]) <|
+    .letValue (.tuple [.bind "va", .bind "vb", .bind "vc", .bind "vd"])
+      (callE (pfx ++ "blake2b_round4")
+        [vE "va", vE "vb", vE "vc", vE "vd", vE "m", litE 0, litE 1]) <|
+    .letValue (.tuple [.bind "va", .bind "vb", .bind "vc", .bind "vd"])
+      (callE (pfx ++ "blake2b_round4")
+        [vE "va", vE "vb", vE "vc", vE "vd", vE "m", litE 0, litE 0]) <|
+    tail
+
+private def b2m16Compress64With (pfx : String) (roundsTail : Expr) : Expr :=
   letE "hl" (callE (pfx ++ "words8_to_u64x4") [vE "h_lo"]) <|
   letE "hh" (callE (pfx ++ "words8_to_u64x4") [vE "h_hi"]) <|
   letE "p0" (callE (pfx ++ "words8_to_wordp4") [vE "m0"]) <|
@@ -916,34 +1190,10 @@ private def b2m16Compress64Body (pfx : String) : Expr :=
       , .array [litE 0xfe94f82b, litE 0x3c6ef372]
       , .array [litE 0x5f1d36f1, litE 0xa54ff53a] ]) <|
   letE "vd" (.array [vE "v12", vE "v13", vE "v14", vE "v15"]) <|
-  .letValue (.tuple [.bind "va", .bind "vb", .bind "vc", .bind "vd"])
-    (callE (pfx ++ "blake2b_round4")
-      [vE "va", vE "vb", vE "vc", vE "vd", vE "m", litE 1, litE 0]) <|
-  .letValue (.tuple [.bind "va", .bind "vb", .bind "vc", .bind "vd"])
-    (callE (pfx ++ "blake2b_round4")
-      [vE "va", vE "vb", vE "vc", vE "vd", vE "m", litE 0, litE 1]) <|
-  .letValue (.tuple [.bind "va", .bind "vb", .bind "vc", .bind "vd"])
-    (callE (pfx ++ "blake2b_round4")
-      [vE "va", vE "vb", vE "vc", vE "vd", vE "m", litE 0, litE 0]) <|
-  letE "o0" (callE (pfx ++ "b2p_xor_wordp_u64") [.index (vE "hl") 0, .index (vE "va") 0, .index (vE "vc") 0]) <|
-  letE "o1" (callE (pfx ++ "b2p_xor_wordp_u64") [.index (vE "hl") 1, .index (vE "va") 1, .index (vE "vc") 1]) <|
-  letE "o2" (callE (pfx ++ "b2p_xor_wordp_u64") [.index (vE "hl") 2, .index (vE "va") 2, .index (vE "vc") 2]) <|
-  letE "o3" (callE (pfx ++ "b2p_xor_wordp_u64") [.index (vE "hl") 3, .index (vE "va") 3, .index (vE "vc") 3]) <|
-  letE "o4" (callE "Blake2b512::u64_xor" [callE "Blake2b512::u64_xor" [.index (vE "hh") 0, .index (vE "vb") 0], .index (vE "vd") 0]) <|
-  letE "o5" (callE "Blake2b512::u64_xor" [callE "Blake2b512::u64_xor" [.index (vE "hh") 1, .index (vE "vb") 1], .index (vE "vd") 1]) <|
-  letE "o6" (callE "Blake2b512::u64_xor" [callE "Blake2b512::u64_xor" [.index (vE "hh") 2, .index (vE "vb") 2], .index (vE "vd") 2]) <|
-  letE "o7" (callE "Blake2b512::u64_xor" [callE "Blake2b512::u64_xor" [.index (vE "hh") 3, .index (vE "vb") 3], .index (vE "vd") 3]) <|
-  .tuple
-    [ .array
-        [ callE "Blake2b512::lo32" [vE "o0"], callE "Blake2b512::hi32" [vE "o0"]
-        , callE "Blake2b512::lo32" [vE "o1"], callE "Blake2b512::hi32" [vE "o1"]
-        , callE "Blake2b512::lo32" [vE "o2"], callE "Blake2b512::hi32" [vE "o2"]
-        , callE "Blake2b512::lo32" [vE "o3"], callE "Blake2b512::hi32" [vE "o3"] ]
-    , .array
-        [ callE "Blake2b512::lo32" [vE "o4"], callE "Blake2b512::hi32" [vE "o4"]
-        , callE "Blake2b512::lo32" [vE "o5"], callE "Blake2b512::hi32" [vE "o5"]
-        , callE "Blake2b512::lo32" [vE "o6"], callE "Blake2b512::hi32" [vE "o6"]
-        , callE "Blake2b512::lo32" [vE "o7"], callE "Blake2b512::hi32" [vE "o7"] ] ]
+  roundsTail
+
+private def b2m16Compress64Body (pfx : String) (b2Rounds : Nat := 4) : Expr :=
+  b2m16Compress64With pfx (b2m16RoundsExpr b2Rounds pfx (b2m16FinalizeExpr pfx))
 
 private def pack16BytesModBody : Expr :=
   seqE (callE "UInt8::from_fields" [vE "b0", vE "b1"]) <|
@@ -963,8 +1213,9 @@ private def pack16BytesModBody : Expr :=
     , pack4 "b8" "b9" "b10" "b11"
     , pack4 "b12" "b13" "b14" "b15" ]
 
-/-- All 23 `BytesPrim` function definitions. -/
-def bytesPrimFunctions : List Fn :=
+/-- All `BytesPrim` function definitions parameterized by BLAKE2b round unroll factor
+`b2Rounds ∈ {3, 4, 6, 12}` (default `4`). -/
+def bytesPrimFunctionsWith (b2Rounds : Nat := 4) : List Fn :=
   [ { name := "word_to_u8s", params := [("w", .field)], result := .array u8Ty 4
       isInline := false, body := wordToU8sBody }
   , { name := "cons4_u8"
@@ -1085,6 +1336,35 @@ def bytesPrimFunctions : List Fn :=
                  ("m3", block128PTy), ("m4", block128PTy), ("m5", block128PTy)]
       result := .tuple [wordP4Ty, u64x4Ty, wordP4Ty, u64x4Ty], isInline := false
       body := blake2bRound6Body "" }
+  , { name := "b2p_add3_sel4_rotr32"
+      params := [("a", wordPTy), ("b", u64Ty), ("ms", wordP4Ty),
+                 ("sel", .array .field 3), ("d", u64Ty)]
+      result := .tuple [wordPTy, u64Ty], isInline := true, body := b2pAdd3Sel4XorRotr32Body }
+  , { name := "b2p_add3_sel4_rotr16"
+      params := [("a", wordPTy), ("b", u64Ty), ("ms", wordP4Ty),
+                 ("sel", .array .field 3), ("d", u64Ty)]
+      result := .tuple [wordPTy, u64Ty], isInline := true, body := b2pAdd3Sel4XorRotr16Body }
+  , { name := "b2p_g_sel4_fn"
+      params := [("a", wordPTy), ("b", u64Ty), ("c", wordPTy), ("d", u64Ty),
+                 ("xs", wordP4Ty), ("ys", wordP4Ty), ("sel", .array .field 3)]
+      result := .tuple [wordPTy, u64Ty, wordPTy, u64Ty], isInline := true
+      body := b2pGSel4FnBody "" }
+  , { name := "b2p_round_sel4"
+      params := [("va", wordP4Ty), ("vb", u64x4Ty), ("vc", wordP4Ty), ("vd", u64x4Ty),
+                 ("m0", block128PTy), ("m1", block128PTy), ("m2", block128PTy), ("m3", block128PTy),
+                 ("sel", .array .field 3)]
+      result := .tuple [wordP4Ty, u64x4Ty, wordP4Ty, u64x4Ty], isInline := true
+      body := b2pRoundSel4Body "" }
+  , { name := "blake2b_round3_sel"
+      params := [("va", wordP4Ty), ("vb", u64x4Ty), ("vc", wordP4Ty), ("vd", u64x4Ty),
+                 ("m", block128PTy), ("s0", .field), ("s1", .field), ("s2", .field)]
+      result := .tuple [wordP4Ty, u64x4Ty, wordP4Ty, u64x4Ty], isInline := false
+      body := blake2bRound3SelBody "" }
+  , { name := "blake2b_round6_sel"
+      params := [("va", wordP4Ty), ("vb", u64x4Ty), ("vc", wordP4Ty), ("vd", u64x4Ty),
+                 ("m", block128PTy), ("s0", .field)]
+      result := .tuple [wordP4Ty, u64x4Ty, wordP4Ty, u64x4Ty], isInline := false
+      body := blake2bRound6SelBody "" }
   , { name := "b2p_xor_iv_field7"
       params := [("ivw", u64Ty), ("t", .field)]
       result := u64Ty, isInline := true, body := b2pXorIvField7Body }
@@ -1097,7 +1377,7 @@ def bytesPrimFunctions : List Fn :=
                  ("m2", digestWordsTy), ("m3", digestWordsTy),
                  ("t_lo", .field), ("t_hi", .field), ("is_last", .field)]
       result := .tuple [digestWordsTy, digestWordsTy], isInline := false
-      body := b2m16Compress64Body "" }
+      body := b2m16Compress64Body "" b2Rounds }
   , { name := "pack_16bytes_mod"
       params := [("b0", .field), ("b1", .field), ("b2", .field), ("b3", .field),
                  ("b4", .field), ("b5", .field), ("b6", .field), ("b7", .field),
@@ -1106,12 +1386,17 @@ def bytesPrimFunctions : List Fn :=
       result := .tuple [.field, .field, .field, .field], isInline := false
       body := pack16BytesModBody } ]
 
-/-- Formal Aiur module `BytesPrim` exporting all 23 verified bulk-bytes, address, and
-fixed-width BLAKE3 chips. -/
-def bytesPrimModule : Aiur.Modules.Program Nat :=
+def bytesPrimFunctions : List Fn := bytesPrimFunctionsWith 4
+
+/-- Formal Aiur module `BytesPrim` parameterized by BLAKE2b round unroll factor (`3|4|6|12`). -/
+def bytesPrimModuleWith (b2Rounds : Nat := 4) : Aiur.Modules.Program Nat :=
   { modules := [{
       name := "BytesPrim"
-      body := .definitions { program := { functions := bytesPrimFunctions } } }] }
+      body := .definitions { program := { functions := bytesPrimFunctionsWith b2Rounds } } }] }
+
+/-- Formal Aiur module `BytesPrim` exporting all verified bulk-bytes, address, BLAKE3, and
+BLAKE2b chips (default `b2Rounds = 4`). -/
+def bytesPrimModule : Aiur.Modules.Program Nat := bytesPrimModuleWith 4
 
 /-- Every `BytesPrim` function body is strictly plain (`Lower.isPlainExpr = true`). -/
 theorem bytesPrimFunctions_plain :
@@ -1181,11 +1466,20 @@ def expectedBytesPrimFns {F : Type} [Field F] :
       toFieldExpr (blake2bRound4Body "BytesPrim::"))
   , ("BytesPrim::blake2b_round6", ["va", "vb", "vc", "vd", "m0", "m1", "m2", "m3", "m4", "m5"],
       toFieldExpr (blake2bRound6Body "BytesPrim::"))
+  , ("BytesPrim::b2p_add3_sel4_rotr32", ["a", "b", "ms", "sel", "d"],
+      toFieldExpr b2pAdd3Sel4XorRotr32Body)
+  , ("BytesPrim::b2p_add3_sel4_rotr16", ["a", "b", "ms", "sel", "d"],
+      toFieldExpr b2pAdd3Sel4XorRotr16Body)
+  , ("BytesPrim::b2p_g_sel4_fn", ["a", "b", "c", "d", "xs", "ys", "sel"],
+      toFieldExpr (b2pGSel4FnBody "BytesPrim::"))
+  , ("BytesPrim::b2p_round_sel4", ["va", "vb", "vc", "vd", "m0", "m1", "m2", "m3", "sel"],
+      toFieldExpr (b2pRoundSel4Body "BytesPrim::"))
+  , ("BytesPrim::blake2b_round3_sel", ["va", "vb", "vc", "vd", "m", "s0", "s1", "s2"],
+      toFieldExpr (blake2bRound3SelBody "BytesPrim::"))
+  , ("BytesPrim::blake2b_round6_sel", ["va", "vb", "vc", "vd", "m", "s0"],
+      toFieldExpr (blake2bRound6SelBody "BytesPrim::"))
   , ("BytesPrim::b2p_xor_iv_field7", ["ivw", "t"], toFieldExpr b2pXorIvField7Body)
   , ("BytesPrim::b2p_xor_wordp_u64", ["h", "a", "c"], toFieldExpr b2pXorWordPU64Body)
-  , ("BytesPrim::b2m16_compress64",
-      ["h_lo", "h_hi", "m0", "m1", "m2", "m3", "t_lo", "t_hi", "is_last"],
-      toFieldExpr (b2m16Compress64Body "BytesPrim::"))
   , ("BytesPrim::pack_16bytes_mod",
       ["b0", "b1", "b2", "b3", "b4", "b5", "b6", "b7",
        "b8", "b9", "b10", "b11", "b12", "b13", "b14", "b15"],
@@ -1197,6 +1491,15 @@ private def checkFnBody {F : Type} [Field F] [DecidableEq F] (s : Generic.Source
   | some f => f.typeParams.isEmpty && (f.params.map Prod.fst == ps) && (f.body == body)
   | none => false
 
+/-- Check `BytesPrim::b2m16_compress64` matches one of the four certified round-unroll bodies
+(`b2Rounds ∈ {4, 3, 6, 12}`). -/
+def checkB2m16Compress64 {F : Type} [Field F] [DecidableEq F] (s : Generic.Source F) : Bool :=
+  let ps := ["h_lo", "h_hi", "m0", "m1", "m2", "m3", "t_lo", "t_hi", "is_last"]
+  checkFnBody s "BytesPrim::b2m16_compress64" ps (toFieldExpr (b2m16Compress64Body "BytesPrim::" 4)) ||
+  checkFnBody s "BytesPrim::b2m16_compress64" ps (toFieldExpr (b2m16Compress64Body "BytesPrim::" 3)) ||
+  checkFnBody s "BytesPrim::b2m16_compress64" ps (toFieldExpr (b2m16Compress64Body "BytesPrim::" 6)) ||
+  checkFnBody s "BytesPrim::b2m16_compress64" ps (toFieldExpr (b2m16Compress64Body "BytesPrim::" 12))
+
 /-- Computable table check for `UInt8::raw_bit_decomposition` (`byte_inputs => byte_bits`). -/
 def checkU8BitDecompTable {F : Type} [Field F] [DecidableEq F] (s : Generic.Source F) : Bool :=
   checkNoFunction s "UInt8::raw_bit_decomposition" &&
@@ -1207,11 +1510,13 @@ def checkU8BitDecompTable {F : Type} [Field F] [DecidableEq F] (s : Generic.Sour
     ((List.range 256).map fun (x : Nat) =>
       .tuple ((List.range 8).map fun i => .field (((x / 2 ^ i) % 2 : Nat) : F)))
 
-/-- Computable check that all 23 `BytesPrim::*` elaborated functions are bound in `s`. -/
+/-- Computable check that all `BytesPrim::*` elaborated functions (including one of the
+certified `b2m16_compress64` round-unroll variants) are bound in `s`. -/
 def checkBytesPrimFunctions {F : Type} [Field F] [DecidableEq F] (s : Generic.Source F) : Bool :=
-  (expectedBytesPrimFns (F := F)).all fun entry =>
+  ((expectedBytesPrimFns (F := F)).all fun entry =>
     decide (entry.1.toList.head? ≠ some '$') &&
-    checkFnBody s entry.1 entry.2.1 entry.2.2
+    checkFnBody s entry.1 entry.2.1 entry.2.2) &&
+  checkB2m16Compress64 s
 
 /-- Complete computable world check for `BytesPrim`: verifies `UInt8` tables (including
 `raw_bit_decomposition`), `UInt32`, `UInt64`, `Blake3`, `IxVMIO`, and all 23 `BytesPrim::*`

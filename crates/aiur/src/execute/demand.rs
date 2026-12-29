@@ -2279,7 +2279,8 @@ fn detect_b2m16_linear_intercepts<B: FieldBackend>(
 fn is_streaming_no_memo_name(name: &str) -> bool {
   matches!(
     name,
-    "IxVMIO::read_chunks16"
+    "IxVMIO::read_chunks32"
+      | "IxVMIO::read_chunks16"
       | "IxVMIO::read_chunks4"
       | "IxVMIO::read_tail4"
       | "Blake3::take_block"
