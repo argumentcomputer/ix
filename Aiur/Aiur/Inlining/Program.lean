@@ -656,7 +656,7 @@ private theorem checkBodyOne_sound [DecidableEq F] {p q : Aiur.Program F} {names
 
 /-- Certified inlining reusing an already-proved `typecheck p = .ok ()` without
 re-checking tables or re-typechecking unchanged declarations. -/
-def prepareChecked [DecidableEq F] (p : Aiur.Program F) (checked : typecheck p = .ok ())
+@[nospecialize] def prepareChecked [DecidableEq F] (p : Aiur.Program F) (checked : typecheck p = .ok ())
     (names entries : List String) : Except String (Prepared p names entries) := do
   let inlineSet := strSet names
   for n in entries do
@@ -715,7 +715,7 @@ def prepareChecked [DecidableEq F] (p : Aiur.Program F) (checked : typecheck p =
             else throw "inlining failed its structural certificate check"
           else throw "inlining failed its structural certificate check"
 
-def prepare [DecidableEq F] (p : Aiur.Program F) (names entries : List String) :
+@[nospecialize] def prepare [DecidableEq F] (p : Aiur.Program F) (names entries : List String) :
     Except String (Prepared p names entries) := do
   if checked : typecheck p = .ok () then
     prepareChecked p checked names entries

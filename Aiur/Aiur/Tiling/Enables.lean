@@ -7936,7 +7936,7 @@ chip `c`. Checks every unique send and memory enable of `c` against `c.constrain
 (discharging `Boolean c w` for `Activation.compile c` via `boolean_of_checkChipEnables`).
 Builds `buildBoolZeroIndex` lazily only when an enable is not resolved by Phase-1
 structural, `directBool`, `SignedCert`, or virtual-composite checks. -/
-def checkChipEnables (c : Chip F) : Bool :=
+@[nospecialize] def checkChipEnables (c : Chip F) : Bool :=
   let enables := fastDedupExpr (c.sends.map (·.enable) ++ c.memory.map (·.enable))
   if enables.isEmpty then true
   else
@@ -7992,7 +7992,7 @@ private def fmtExpr (encode : F → Nat) : ArithExpr F → String
 
 /-- Diagnostic summary of any enable expressions in `c` rejected by `checkChipEnables`
 (purely informative; only called on error paths in `Export.lean`). -/
-def diagnoseChipEnables (encode : F → Nat) (c : Chip F) : String := Id.run do
+@[nospecialize] def diagnoseChipEnables (encode : F → Nat) (c : Chip F) : String := Id.run do
   let enables := fastDedupExpr (c.sends.map (·.enable) ++ c.memory.map (·.enable))
   let cs := c.constraints
   let pre0 := collectBoolAndPre cs

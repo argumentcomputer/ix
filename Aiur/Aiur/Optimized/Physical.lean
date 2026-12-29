@@ -173,7 +173,7 @@ structure Prepared (artifact : Artifact F) where
       (Chip.rename (Dedup.rename merged.representatives)) = some chip
   mapShaped : MapShaped artifact.system
 
-def prepare (artifact : Artifact F) : Except String (Prepared artifact) := do
+@[nospecialize] def prepare (artifact : Artifact F) : Except String (Prepared artifact) := do
   if compatible : Erasure.Compatible artifact.system then
     let source := Erasure.system artifact.system
     let merged ← if artifact.config.deduplicate then Dedup.run source artifact.entries

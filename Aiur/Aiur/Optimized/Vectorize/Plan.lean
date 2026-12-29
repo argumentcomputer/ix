@@ -841,7 +841,7 @@ theorem VectorizedPlan.checkValid_rejects_gt_max (vplan : VectorizedPlan source 
 /-- Build and certify a `VectorizedPlan` from an untrusted list of `(chipName, lanes)`
 specifications, failing closed on any unknown, grouped, duplicate, ill-formed, `lanes < 2`, or
 `lanes > maxVectorizeLanes` (`16`) specification. -/
-def VectorizedPlan.build (base : Grouping.Plan source id)
+@[nospecialize] def VectorizedPlan.build (base : Grouping.Plan source id)
     (specs : List (String × Nat)) : Except String (VectorizedPlan source id) := do
   let mut seen : List String := []
   let mut entriesRev : List (VectorizedSingle F) := []
@@ -2001,7 +2001,7 @@ GPU quotient slot ceiling, quotient-degree preservation, VK `u16` width cap, boo
 enables, `checkVectorize`, and strict FFT reduction.
 When `enablesAlreadyChecked = true`, skips the redundant `Tiling.Bridge.checkChipEnables src`
 call (used when the caller has already verified `checkChipEnables` across all chips). -/
-def selectChipLanes (cfg : VectorizeConfig) (callableId : String → Nat)
+@[nospecialize] def selectChipLanes (cfg : VectorizeConfig) (callableId : String → Nat)
     (src : Circuit.Chip F) (isEntry : Bool) (rowCount? : Option Nat := none)
     (enablesAlreadyChecked : Bool := false)
     (shardRows? : Option (Array Nat) := none) :

@@ -228,7 +228,7 @@ def Replay.matPlan [Field F] [DecidableEq F] (replay : Replay F) :
       extraWritesRev := (wProp + j, matRole, .const 1) :: extraWritesRev
     (extraSteps, extraWritesRev.reverse, nextRole)
 
-def replayFunctionFromSource [Field F] [DecidableEq F] (config : Config)
+@[nospecialize] def replayFunctionFromSource [Field F] [DecidableEq F] (config : Config)
     (source : Compiler.Result F) : Except String (Replay F) := do
   let aliases ← resolveAliases source.chip
   let propagatedScopes ← if config.propagateScopes then (ScopedPropagation.run aliases).map (·.chip) else pure aliases
@@ -253,7 +253,7 @@ def replayFunctionFromSource [Field F] [DecidableEq F] (config : Config)
   else
     return ⟨source, degree, layout, propChip, columns, []⟩
 
-def replayFunction [Field F] [DecidableEq F] (program : Program F) (config : Config)
+@[nospecialize] def replayFunction [Field F] [DecidableEq F] (program : Program F) (config : Config)
     (func : Function F) (validateInputs : Bool := true) : Except String (Replay F) := do
   let source ← Compiler.function program config func validateInputs
   replayFunctionFromSource config source
@@ -340,7 +340,7 @@ structure of an argument, or count a field argument down, carry no depth word. I
 untrusted planners' output (`Depth.planPrepared`, then `Depth.Structural.plan`), refused unless
 both halves of the depth certificate check (`Physical.Prepared.DepthCertified`). A plan without
 a gap slot needs no limbs, so it adds no range maps or tables. -/
-def depthConfig [Field F] [DecidableEq F] (modulus : Nat) (program : Program F)
+@[nospecialize] def depthConfig [Field F] [DecidableEq F] (modulus : Nat) (program : Program F)
     {artifact : Optimized.Artifact F} (physical : Physical.Prepared artifact) :
     Except String (Depth.Config × Depth.Structural.Plan) := do
   let base := Depth.planPrepared physical (depthLimbs modulus)
@@ -393,7 +393,7 @@ def putDepth (cfg : Depth.Config) (source : Circuit.Chip F) : PutM Unit := do
 carries: `exported`'s with the depth pass's range maps (`depthBytecode`).
 Every map of `program` must be an exported map, so that the package's map
 names cover the map claims of the circuits. -/
-def exportBytecode [Field F] [DecidableEq F] (modulus : Nat)
+@[nospecialize] def exportBytecode [Field F] [DecidableEq F] (modulus : Nat)
     (program : Program F) (artifact : Optimized.Artifact F) (physical : Physical.Prepared artifact)
     (exported : Execution.Export F) (replays : Option (List (Except String (Replay F))) := none) :
     Except String (Depth.Config × Depth.Structural.Plan × Execution.Bytecode F) := do
@@ -577,7 +577,7 @@ private def singletonC2Profitable [Field F] [DecidableEq F]
 
 /-- Serialize the supplied depth and grouping plan with the population replay and all
 exporter safety checks. The untrusted group selection has already finished at this point. -/
-def exportSelectedTrace [Field F] [DecidableEq F] (encoding : FieldEncoding)
+@[nospecialize] def exportSelectedTrace [Field F] [DecidableEq F] (encoding : FieldEncoding)
     (modulus : Nat) (encode : F → Nat) (program : Program F) (artifact : Optimized.Artifact F)
     (physical : Physical.Prepared artifact) (original : Execution.Bytecode F)
     (cfg : Depth.Config) (measures : Depth.Structural.Plan) (bytecode : Execution.Bytecode F)
@@ -619,7 +619,7 @@ plans for every function of `original`, the activated depth circuits
 (`Depth.system` of the physical circuits), and the checked function groups over
 them. Supports both multi-member groups and profitable singleton `C2` lookup
 compaction groups (`chips.length == 1` with `singletonC2Profitable`). -/
-def exportTraceSection [Field F] [DecidableEq F] (encoding : FieldEncoding)
+@[nospecialize] def exportTraceSection [Field F] [DecidableEq F] (encoding : FieldEncoding)
     (modulus : Nat) (encode : F → Nat)
     (program : Program F) (artifact : Optimized.Artifact F) (physical : Physical.Prepared artifact)
     (original : Execution.Bytecode F) (cfg : Depth.Config) (measures : Depth.Structural.Plan)
@@ -726,7 +726,7 @@ same pure helpers (`exportBytecode`, `buildCallableLookup`, `selectGroupingCandi
 `serializeTraceSection`), emits byte-identical output, and reports per-substep
 millisecond timings (`depth`, `depthSys`, `group`, `preparePlan`, `planCert`,
 `enables`, `depthPlan`, `serialize`). -/
-def exportPreparedPlanTimedIO [Field F] [DecidableEq F] (encoding : FieldEncoding)
+@[nospecialize] def exportPreparedPlanTimedIO [Field F] [DecidableEq F] (encoding : FieldEncoding)
     (modulus : Nat) (encode : F → Nat)
     (program : Program F) (artifact : Optimized.Artifact F) (physical : Physical.Prepared artifact)
     (exported : Execution.Export F) (groups : List (String × List String) := [])
@@ -831,7 +831,7 @@ def exportPreparedPlanTimedIO [Field F] [DecidableEq F] (encoding : FieldEncodin
 
 /-- The trace section of an artifact (`exportTraceSection`), with `exported`
 carrying the range maps (`exportBytecode`), which the package must carry. -/
-def exportPreparedPlanWithEncoding [Field F] [DecidableEq F] (encoding : FieldEncoding)
+@[nospecialize] def exportPreparedPlanWithEncoding [Field F] [DecidableEq F] (encoding : FieldEncoding)
     (modulus : Nat) (encode : F → Nat)
     (program : Program F) (artifact : Optimized.Artifact F) (physical : Physical.Prepared artifact)
     (exported : Execution.Export F) (groups : List (String × List String) := [])
@@ -1193,7 +1193,7 @@ private theorem forall₂_imp_mem {α β : Type} {R S : α → β → Prop}
 already-typechecked `Program F`, with optional per-chip quotient-aware degree
 budgeting (`DegreeBudget.layOutQuotientAwareWithReplay`). Certified by
 `compileAndReplayParProgram_valid`. -/
-def compileAndReplayParProgram [Field F] [DecidableEq F]
+@[nospecialize] def compileAndReplayParProgram [Field F] [DecidableEq F]
     (program : Program F) (htc : typecheck program = .ok ()) (entries : List String)
     (config : Config := {})
     (perChipDegreeBudget : Bool := false)
@@ -1347,7 +1347,7 @@ Runs `Trace.Compiler.functionFast` once per function (LPT-ordered by AST weight)
 lays out each chip via either fixed `config` or per-chip
 `DegreeBudget.layOutQuotientAwareWithReplay`, and constructs both the certified
 `Optimized.Artifact F` and the matching `Replay F` list in one parallel pass. -/
-def compileAndReplayPar [Field F] [DecidableEq F]
+@[nospecialize] def compileAndReplayPar [Field F] [DecidableEq F]
     (source : Generic.Source F) (entries : List String)
     (config : Config := {})
     (perChipDegreeBudget : Bool := false)
@@ -1386,7 +1386,7 @@ theorem compileAndReplayPar_valid [Field F] [DecidableEq F]
 (backed by `compileAndReplayParProgram_valid`, ready for
 `Modules.Prepared.depth_grouped_activated_heap_sound`) together with the matching
 `Replay` list and `maxChosenDegree`. -/
-def compileAndReplayParCertified [Field F] [DecidableEq F]
+@[nospecialize] def compileAndReplayParCertified [Field F] [DecidableEq F]
     {prog : Modules.Program F} (prepared : Modules.Prepared prog)
     (config : Config := {})
     (perChipDegreeBudget : Bool := true)
@@ -1409,7 +1409,7 @@ def compileAndReplayParCertified [Field F] [DecidableEq F]
 /-- Timed IO wrapper around `compileAndReplayPar` reporting exact per-stage
 milliseconds (`specialize`, `inline`, `parLayoutReplay` + slowest chip, `dedup`,
 `checkChips`). -/
-def compileAndReplayParTimedIO [Field F] [DecidableEq F]
+@[nospecialize] def compileAndReplayParTimedIO [Field F] [DecidableEq F]
     (source : Generic.Source F) (entries : List String)
     (config : Config := {})
     (perChipDegreeBudget : Bool := false)
@@ -1815,7 +1815,7 @@ def exportTraceSectionWithVectorize [Field F] [DecidableEq F] (encoding : FieldE
     return (trace, decisions)
 
 /-- Prepared plan exporter with opt-in certified horizontal chip vectorization. -/
-def exportPreparedPlanWithVectorize [Field F] [DecidableEq F] (encoding : FieldEncoding)
+@[nospecialize] def exportPreparedPlanWithVectorize [Field F] [DecidableEq F] (encoding : FieldEncoding)
     (modulus : Nat) (encode : F → Nat)
     (program : Program F) (artifact : Optimized.Artifact F) (physical : Physical.Prepared artifact)
     (exported : Execution.Export F)
@@ -1836,7 +1836,7 @@ def exportPreparedPlanWithVectorize [Field F] [DecidableEq F] (encoding : FieldE
 passes across all `system.chips`). Emits exact `planVersion = 3` when no chip is vectorized,
 and `planVersionVectorized = 4` after `VectorizedPlan.checkValid` + Protocol v6 `u16` width
 checks otherwise. Returns `(exported, traceBytes, decisions, appliedSpecs)`. -/
-def exportPreparedPlanTimedWithVectorizeIO [Field F] [DecidableEq F] (encoding : FieldEncoding)
+@[nospecialize] def exportPreparedPlanTimedWithVectorizeIO [Field F] [DecidableEq F] (encoding : FieldEncoding)
     (modulus : Nat) (encode : F → Nat)
     (program : Program F) (artifact : Optimized.Artifact F) (physical : Physical.Prepared artifact)
     (exported : Execution.Export F)

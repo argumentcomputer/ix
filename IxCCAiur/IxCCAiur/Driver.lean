@@ -6443,7 +6443,7 @@ def typedWorldReport (l : TypedLinked) : WorldReport :=
   typedWorldReportOfSource l.prepared.environment.source l.lowered l.aliasSpec?
 
 /-- Prepare `lp` over `ZMod p` and evaluate the tier-aware world check. -/
-def typedWorldReportForPrime (p : Nat) [Fact (Nat.Prime p)]
+@[nospecialize] def typedWorldReportForPrime (p : Nat) [Fact (Nat.Prime p)]
     (lp : TypedLower.LoweredProgram) (entryIdx : Nat := 0)
     (compression : CompressionOptions := {})
     (aliasSpec? : Option CompressionIntrinsics.AliasSpec := none) : Except String WorldReport := do
@@ -6547,7 +6547,7 @@ def typedAiurRun (P : Fir.Program) (l : TypedLinked) (args : List Nat) (fuel : N
 
 /-- Evaluate a typed `LoweredProgram` over an arbitrary prime field `ZMod p` via
 Formal Aiur's fuelled evaluator, returning `(reprStr value, observation)`. -/
-def typedAiurRunForPrime (p : Nat) [Fact (Nat.Prime p)]
+@[nospecialize] def typedAiurRunForPrime (p : Nat) [Fact (Nat.Prime p)]
     (P : Fir.Program) (lp : TypedLower.LoweredProgram) (exportRep : TypedRep.Rep)
     (args : List Nat) (entryIdx : Nat := 0) (fuel : Nat := 100000000)
     (compression : CompressionOptions := {})
@@ -7547,7 +7547,7 @@ def compileTypedPackageCertifiedIO (l : TypedLinked)
 explicit `--group-plan`, export trace plan (wide v3 for 256-bit primes, narrow v2 for
 64-bit), and serialize both the full `.ixa` artifact and program-only package over
 **any** prime field `ZMod p` (`Goldilocks`, `BN254` `Fr`, `BLS12-381` `Fr`). -/
-def compileTypedForPrime (p : Nat) [Fact (Nat.Prime p)]
+@[nospecialize] def compileTypedForPrime (p : Nat) [Fact (Nat.Prime p)]
     (lp : TypedLower.LoweredProgram)
     (entryIdx : Nat := 0)
     (sched : Schedule.CircuitSchedule := {})
@@ -7689,7 +7689,7 @@ def typedChipStats (l : TypedLinked) (sched : Schedule.CircuitSchedule := {})
     (c.name, c.numVars, c.sends.length, c.memory.length)
 
 /-- Per-chip stats (and chosen `maxDegree`) for a typed `LoweredProgram` over `ZMod p`. -/
-def typedChipStatsForPrime (p : Nat) [Fact (Nat.Prime p)]
+@[nospecialize] def typedChipStatsForPrime (p : Nat) [Fact (Nat.Prime p)]
     (lp : TypedLower.LoweredProgram) (entryIdx : Nat := 0)
     (sched : Schedule.CircuitSchedule := {})
     (degreeBudget : Bool := false) (logBlowup : Nat := 2)
@@ -7867,7 +7867,7 @@ def compileAdvicePackage (adv : AdviceLinked) : Except String ByteArray := do
 
 /-- Serialize a bytecode-only advice package over any prime field `ZMod p` (Goldilocks,
 BN254 `Fr`, or BLS12-381 `Fr`) for zero-hardcoding host advice execution. -/
-def compileAdvicePackageForPrime (p : Nat) [Fact (Nat.Prime p)] (adv : AdviceLinked) :
+@[nospecialize] def compileAdvicePackageForPrime (p : Nat) [Fact (Nat.Prime p)] (adv : AdviceLinked) :
     Except String ByteArray := do
   let prog := linkedProgramWithAllPrims (ZMod p) {} adv.lowered
   let prepared ← Aiur.Modules.prepare prog adv.entries

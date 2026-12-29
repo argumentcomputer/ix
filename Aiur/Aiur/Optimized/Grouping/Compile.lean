@@ -131,7 +131,7 @@ private def dedupPolys (ps : List (Polynomial F)) : List (Polynomial F) := Id.ru
 order. In particular `(1 - branch) * x` can become `(member - branch) * x`
 when `branch` is private, avoiding a cubic lookup and its lifted column.
 The row and packet certificates check the resulting expressions. -/
-def selectArgument (selector : Nat) (privateCols : List Nat) (p : Polynomial F) : Polynomial F :=
+@[nospecialize] def selectArgument (selector : Nat) (privateCols : List Nat) (p : Polynomial F) : Polynomial F :=
   selectArgumentSet selector (Std.HashSet.ofList privateCols) p
 
 /-- True when `p` is a non-negative unit-coefficient sum of proven-boolean
@@ -635,7 +635,7 @@ enables into the group's shared boolean column pool (direct source vars for
 complements such as `1 - v₁ - … - vₖ`) instead of member-private columns.
 Accepts an optional precomputed `ExclCtx` so callers evaluating both `cap = 3`
 and `cap = 5` compute `ExclCtx.ofConstraints` once per chip. -/
-def groupMemberColumnSplit (origin chip : Chip F)
+@[nospecialize] def groupMemberColumnSplit (origin chip : Chip F)
     (lookupArgs : List (Polynomial F)) (constraintCap : Nat := 3)
     (useSharedBoolPool : Bool := true)
     (ctxOpt : Option (ExclCtx F) := none) :
@@ -1802,7 +1802,7 @@ When `maxConstraintDegree` is `none`:
   and `C7b` detects the group already runs at quotient degree `q = 4`, relax the
   constraint degree budget from `3` to `5` whenever that strictly reduces width.
 All emitted layouts are certified downstream by `Grouping.certify`. -/
-def candidate (name : String) (id : String → Except String Nat)
+@[nospecialize] def candidate (name : String) (id : String → Except String Nat)
     (sources : List (Chip F)) (optimizeLookups : Bool := true)
     (compactRaw : Bool := true) (maxConstraintDegree : Option Nat := none)
     (maxDegree : Nat := 5) :
@@ -1835,7 +1835,7 @@ def candidate (name : String) (id : String → Except String Nat)
 
 /-- The compiler returns a proof-bearing result; uncertified layouts cannot
 reach the exporter. Column selection remains an untrusted heuristic. -/
-def compile (name : String) (id : String → Except String Nat) (sources : List (Chip F))
+@[nospecialize] def compile (name : String) (id : String → Except String Nat) (sources : List (Chip F))
     (optimizeLookups : Bool := true) (compactRaw : Bool := true)
     (maxConstraintDegree : Option Nat := none) (maxDegree : Nat := 5) :
     Except String (Checked sources id) := do

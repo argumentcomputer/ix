@@ -596,12 +596,12 @@ private def specializeWithTypecheck [DecidableEq F]
         else throw "specialization failed its structural certificate check"
       else throw "specialization failed its structural certificate check"
 
-def specialize [DecidableEq F] (s : Source F) (entries : List String) (limits : Limits := {}) :
+@[nospecialize] def specialize [DecidableEq F] (s : Source F) (entries : List String) (limits : Limits := {}) :
     Except String (Specialized s entries) :=
   specializeWithTypecheck typecheck (fun _ => rfl) s entries limits
 
 /-- `specialize` using an `O(N)` keyed table-row uniqueness check (`typecheckWithKey key`). -/
-def specializeWithKey [DecidableEq F] (key : F → Nat) (s : Source F) (entries : List String)
+@[nospecialize] def specializeWithKey [DecidableEq F] (key : F → Nat) (s : Source F) (entries : List String)
     (limits : Limits := {}) : Except String (Specialized s entries) :=
   specializeWithTypecheck (typecheckWithKey key) (typecheckWithKey_eq key) s entries limits
 

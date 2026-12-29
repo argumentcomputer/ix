@@ -52,20 +52,20 @@ def putPackage (exported : Export F) (modulus : Nat) (encode : F → Nat)
   putPackageWithEncoding .narrow exported modulus encode trace
 
 /-- A compiled package. `trace` is a trace section from `Trace.exportPlan`. -/
-def package (exported : Export F) (modulus : Nat) (encode : F → Nat)
+@[nospecialize] def package (exported : Export F) (modulus : Nat) (encode : F → Nat)
     (trace : Option ByteArray := none) : Except String ByteArray :=
   Ixon.run (putPackage exported modulus encode trace)
 
 /-- A wide-field transport package. `trace`, when present, must come from
 `Trace.exportPlanWide` or `Trace.exportPlanParallelWide`. This format does not
 provide wide invocation, hint or interpreter support. -/
-def packageWide (exported : Export F) (modulus : Nat) (encode : F → Nat)
+@[nospecialize] def packageWide (exported : Export F) (modulus : Nat) (encode : F → Nat)
     (trace : Option ByteArray := none) : Except String ByteArray :=
   Ixon.run (putPackageWithEncoding .wide exported modulus encode trace)
 
 /-- A package with one invocation: its arguments, an input the program must
 reject (or none), and prepared data hints. -/
-def execution (exported : Export F) (modulus : Nat) (encode : F → Nat)
+@[nospecialize] def execution (exported : Export F) (modulus : Nat) (encode : F → Nat)
     (trace : Option ByteArray) (args invalidArgs : List Nat)
     (hints : Array (FlatHintEntry F)) : Except String ByteArray :=
   Ixon.run do
