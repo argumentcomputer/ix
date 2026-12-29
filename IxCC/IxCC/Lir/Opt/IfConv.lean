@@ -536,8 +536,7 @@ def findIfConvDiamondSite (F : Func) : Option Label :=
           if backSrcs.isEmpty then acc
           else
             let ns := naturalLoopNodes n preds h backSrcs
-            (List.range n).foldl (init := acc) fun s x =>
-              if ns.contains x then Src.NatSet.insert s x else s
+            ns.toList.foldl (init := acc) fun s (x, _) => Src.NatSet.insert s x
       let loopCands := cands.filter fun (b, _, _) => inLoop.contains b
       if loopCands.isEmpty then none
       else

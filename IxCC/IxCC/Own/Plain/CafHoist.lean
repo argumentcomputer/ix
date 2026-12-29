@@ -1,4 +1,5 @@
 import IxCC.Fir.Semantics
+import IxCC.Own.Plain.Par
 
 /-! # Certified Zero-Arity Pure CAF Hoisting (`IxCC.Own.Plain.CafHoist`)
 
@@ -539,5 +540,36 @@ def run (P : Program) : Program :=
   match buildPlan P with
   | some plan => applyPlan P plan
   | none => P
+
+private theorem mapWithKeyAux_eq_par {α β : Type} (f : Nat → α → β) :
+    ∀ (k w : Nat) (m : Src.NatMap α),
+      mapWithKeyAux f k w m = Par.mapWithKeyAux f k w m
+  | _, _, .leaf => rfl
+  | k, w, .node v z o => by
+    simp only [mapWithKeyAux, Par.mapWithKeyAux, mapWithKeyAux_eq_par f k (2 * w) z,
+      mapWithKeyAux_eq_par f (k + w) (2 * w) o]
+
+/-- Deterministic `workers`-way parallel `applyPlan`. -/
+def applyPlanPar (workers : Nat) (P : Program) (plan : Plan) : Program :=
+  let funs' := Par.parMapWithKeyNatMap workers (fun _ fd => fd.vars + 1)
+    (transformFun P plan) P.funs
+  { P with funs := funs' }
+
+theorem applyPlan_par_eq (workers : Nat) (P : Program) (plan : Plan) :
+    applyPlanPar workers P plan = applyPlan P plan := by
+  unfold applyPlanPar applyPlan
+  rw [Par.parMapWithKeyNatMap_eq, ← mapWithKeyAux_eq_par]
+
+/-- Deterministic `workers`-way parallel `CafHoist.run`. -/
+def runPar (workers : Nat) (P : Program) : Program :=
+  match buildPlan P with
+  | some plan => applyPlanPar workers P plan
+  | none => P
+
+theorem run_par_eq (workers : Nat) (P : Program) : runPar workers P = run P := by
+  unfold runPar run
+  cases buildPlan P with
+  | none => rfl
+  | some plan => exact applyPlan_par_eq workers P plan
 
 end IxCC.Own.Plain.CafHoist

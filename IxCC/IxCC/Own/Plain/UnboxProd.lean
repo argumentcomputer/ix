@@ -1,6 +1,7 @@
 import IxCC.Fir.Semantics
 import IxCC.Own.Plain.Sink
 import IxCC.Own.Plain.CafHoist
+import IxCC.Own.Plain.Par
 
 /-! # Certified Loop-Carried Product Unboxing (`IxCC.Own.Plain.UnboxProd`)
 
@@ -1211,5 +1212,45 @@ and cross-function constant empty-array parameters, `splitEmptyProg`). Preserves
 (`Own.Plain.Proof.UnboxProd`). -/
 def run (P : Program) : Program :=
   splitEmptyProg (retStep (step (step P)))
+
+private theorem cafMapWithKeyAux_eq_par {α β : Type} (f : Nat → α → β) :
+    ∀ (k w : Nat) (m : Src.NatMap α),
+      mapWithKeyAux f k w m = Par.mapWithKeyAux f k w m
+  | _, _, .leaf => rfl
+  | k, w, .node v z o => by
+    simp only [mapWithKeyAux, Par.mapWithKeyAux, cafMapWithKeyAux_eq_par f k (2 * w) z,
+      cafMapWithKeyAux_eq_par f (k + w) (2 * w) o]
+
+/-- Deterministic `workers`-way parallel `splitEmptyProgWith`. -/
+def splitEmptyProgWithPar (workers : Nat) (ep : Src.NatMap (List (Nat × Nat))) (P : Program) :
+    Program :=
+  let funs' := Par.parMapWithKeyNatMap workers (fun _ fd => fd.vars + 1)
+    (splitEmptyFunWith ep) P.funs
+  { P with funs := funs' }
+
+theorem splitEmptyProgWith_par_eq (workers : Nat) (ep : Src.NatMap (List (Nat × Nat)))
+    (P : Program) :
+    splitEmptyProgWithPar workers ep P = splitEmptyProgWith ep P := by
+  unfold splitEmptyProgWithPar splitEmptyProgWith
+  rw [Par.parMapWithKeyNatMap_eq, ← cafMapWithKeyAux_eq_par]
+
+/-- Deterministic `workers`-way parallel `splitEmptyProg`. -/
+def splitEmptyProgPar (workers : Nat) (P : Program) : Program :=
+  let ep := inferEmptyParams P
+  let ep' := if emptyParamsValid P ep then ep else .leaf
+  splitEmptyProgWithPar workers ep' P
+
+theorem splitEmptyProg_par_eq (workers : Nat) (P : Program) :
+    splitEmptyProgPar workers P = splitEmptyProg P := by
+  unfold splitEmptyProgPar splitEmptyProg
+  exact splitEmptyProgWith_par_eq workers _ P
+
+/-- Deterministic `workers`-way parallel `UnboxProd.run`. -/
+def runPar (workers : Nat) (P : Program) : Program :=
+  splitEmptyProgPar workers (retStep (step (step P)))
+
+theorem run_par_eq (workers : Nat) (P : Program) : runPar workers P = run P := by
+  unfold runPar run
+  exact splitEmptyProg_par_eq workers _
 
 end IxCC.Own.Plain.UnboxProd

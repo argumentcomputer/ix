@@ -367,14 +367,15 @@ def buildUnrolledFunc (F : Func) (h : Label) (nodes leafExits nonLeafExits : Lis
           (blk.term.edges.map fun e => { e with target := remapOrig e.target }) }
   { F with blocks := (prefixBlks ++ copy0Tramps ++ copiesBlks ++ suffixBlks).toArray }
 
-/-- Collect `(nodes, leafExits, nonLeafExits)` for natural loop header `h` in `F`. -/
-def classifyLoopExits (F : Func) (h : Label) :
+/-- Collect `(nodes, leafExits, nonLeafExits)` for natural loop header `h` in `F` using
+precomputed `doms = F.dominators` and `preds = F.preds` (avoiding `O(B^3)` repeated
+dominator recomputation across candidate headers). -/
+def classifyLoopExitsWith (doms : Array Nat) (preds : Array (List Label))
+    (F : Func) (h : Label) :
     Option (List Label × List Label × List Label) :=
   let n := F.blocks.size
   if h == 0 || h ≥ n then none
   else
-    let doms := F.dominators
-    let preds := F.preds
     let backSrcs := (preds[h]!).filter fun b => Lir.Func.dominates doms h b
     if backSrcs.isEmpty then none
     else
@@ -443,6 +444,13 @@ def classifyLoopExits (F : Func) (h : Label) :
                 | none => true)
         | none => false
       some (nodes, leafExits, nonLeafExits)
+
+/-- Collect `(nodes, leafExits, nonLeafExits)` for natural loop header `h` in `F`. -/
+def classifyLoopExits (F : Func) (h : Label) :
+    Option (List Label × List Label × List Label) :=
+  let n := F.blocks.size
+  if h == 0 || h ≥ n then none
+  else classifyLoopExitsWith F.dominators F.preds F h
 
 /-- Unroll the natural loop at `(fi, h)` by factor `U ≥ 2` if all soundness preconditions hold. -/
 def unrollLoopSite (p : Program) (fi : FunId) (h : Label) (U : Nat) : Option Program :=
@@ -1283,6 +1291,66 @@ private def loopTestsTagOnParam (F : Func) (nodes : List Label) (p : VReg) : Boo
               andOfP.contains r
           | _ => false
 
+/-- All `(callee, argIdx)` pairs where `G` passes an even immediate argument in a call or tail call. -/
+def funcEvenImmCalls (G : Func) : List (FunId × Nat) :=
+  let argPairs (f : FunId) (as : List Arg) : List (FunId × Nat) :=
+    as.zipIdx.filterMap fun (a, idx) =>
+      match a with
+      | .imm w => if w % 2 == 0 then some (f, idx) else none
+      | .v _ => none
+  G.blocks.foldl (init := []) fun acc blk =>
+    let acc1 := blk.body.foldl (init := acc) fun a st =>
+      match st with
+      | .call _ f as => argPairs f as ++ a
+      | _ => a
+    match blk.term with
+    | .tail f as => argPairs f as ++ acc1
+    | _ => acc1
+
+/-- Whether `G` contains a call or tail call passing an even immediate as argument `idx` of `fi`. -/
+def funcPassesEvenImm (G : Func) (fi : FunId) (idx : Nat) : Bool :=
+  let evenAt (as : List Arg) : Bool :=
+    match as[idx]? with
+    | some (.imm w) => w % 2 == 0
+    | _ => false
+  G.blocks.any fun blk =>
+    blk.body.any (fun st =>
+      match st with
+      | .call _ f as => f == fi && evenAt as
+      | _ => false) ||
+    match blk.term with
+    | .tail f as => f == fi && evenAt as
+    | _ => false
+
+/-- Precomputed table mapping each `fi` to the set of argument indices passed an even immediate
+somewhere in `funcs`, eliminating `O(F^2 * B * S)` scans in `versionOddFuncLoop`. -/
+def evenImmArgsMap (funcs : Array Func) : Src.NatMap Src.NatSet :=
+  funcs.foldl (init := .leaf) fun m G =>
+    (funcEvenImmCalls G).foldl (init := m) fun acc (f, idx) =>
+      acc.insert f ((acc.getD f .leaf).insert idx)
+
+/-- Lookup in `evenImmArgsMap`. -/
+def evenImmMapHas (m : Src.NatMap Src.NatSet) (fi : FunId) (idx : Nat) : Bool :=
+  match m.get? fi with
+  | some s => s.contains idx
+  | none => false
+
+/-- `findVersionOddFuncSiteIn` using precomputed `evenMap = evenImmArgsMap p.funcs` (`O(log F)`
+per parameter instead of scanning the whole program). -/
+def findVersionOddFuncSiteWithMap (evenMap : Src.NatMap Src.NatSet) (fi : FunId) (F : Func) :
+    Option (List VReg) :=
+  match findVersionOddFuncSite F with
+  | none => none
+  | some ps =>
+      let ps' := ps.filter fun r =>
+        match (F.params.zipIdx.find? (·.1 == r)).map (·.2) with
+        | some i => !evenImmMapHas evenMap fi i
+        | none => true
+      if ps'.length == ps.length then some ps
+      else if ps'.isEmpty then none
+      else if versionOddFuncOk F ps' (nextFreshVReg F) then some ps'
+      else none
+
 /-- Find an eligible natural loop `(h, testParamIdxs, outerTestRegs)` in `F` for odd versioning.
 Tests ALL header parameters and function parameters involved in scalar tag checks
 inside the loop! -/
@@ -1290,9 +1358,11 @@ def findVersionOddLoopSite (F : Func) : Option (Label × List Nat × List VReg) 
   let n := F.blocks.size
   if n ≤ 1 || funcHotBlockCount F > 180 || n > 2000 then none
   else
+    let doms := F.dominators
+    let preds := F.preds
     -- Prefer innermost hot loops first (including tight array/limb loops with stores)
     (List.range n).reverse.findSome? fun h =>
-      match classifyLoopExits F h with
+      match classifyLoopExitsWith doms preds F h with
       | none => none
       | some (nodes, leafExits, nonLeafExits) =>
           let hotNodes :=
@@ -1331,9 +1401,11 @@ def findUnrollLoopSite (F : Func) : Option (Label × Nat) :=
   let w := funcWeightedBlockCount F
   if n ≤ 1 || n > 1200 || w > 400 then none
   else
+    let doms := F.dominators
+    let preds := F.preds
     -- Prefer innermost hot loops (descending header index)
     (List.range n).reverse.findSome? fun h =>
-      match classifyLoopExits F h with
+      match classifyLoopExitsWith doms preds F h with
       | none => none
       | some (nodes, leafExits, nonLeafExits) =>
           match F.blocks[h]? with

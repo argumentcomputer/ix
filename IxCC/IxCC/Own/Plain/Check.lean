@@ -1,5 +1,6 @@
 import IxCC.Own.Plain.Program
 import IxCC.Own.Plain.ScopeSet
+import IxCC.Own.Plain.Par
 
 /-! Structural checking of the staged canonical plain-RC code. The check
 binds the proposed code to a source body, validates lexical ownership scopes,
@@ -1152,5 +1153,66 @@ theorem admitModeContract_ok_modeFunDomain {P : Fir.Program} {f : Fir.Fun}
     cases hd : modeFunDomain f with
     | false => simp [hd] at h
     | true => rfl
+
+/-! ## Deterministic parallel domain checks and contract normalization -/
+
+/-- Parallel `programDomain` across `workers` LPT-balanced tasks. -/
+def programDomainPar (workers : Nat) (P : Fir.Program) : Bool :=
+  Par.parAllRange workers (fun f => ((P.fun? f).map (·.vars)).getD 1) P.size fun f =>
+    match P.fun? f with
+    | none => false
+    | some fd => funDomain fd && freshSet .leaf (fd.params.map (·.1)) &&
+        scopeOkSet P (insertVars .leaf (fd.params.map (·.1))) [] fd.body
+
+theorem programDomain_par_eq (workers : Nat) (P : Fir.Program) :
+    programDomainPar workers P = programDomain P := by
+  unfold programDomainPar programDomain
+  exact Par.parAllRange_eq ..
+
+/-- Parallel `contractProgramDomain` across `workers` LPT-balanced tasks. -/
+def contractProgramDomainPar (workers : Nat) (P : Fir.Program) : Bool :=
+  Par.parAllRange workers (fun f => ((P.fun? f).map (·.vars)).getD 1) P.size fun f =>
+    match P.fun? f with
+    | none => false
+    | some fd => contractFunDomain fd && freshSet .leaf (fd.params.map (·.1)) &&
+        scopeOkSet P (insertVars .leaf (fd.params.map (·.1))) [] fd.body
+
+theorem contractProgramDomain_par_eq (workers : Nat) (P : Fir.Program) :
+    contractProgramDomainPar workers P = contractProgramDomain P := by
+  unfold contractProgramDomainPar contractProgramDomain
+  exact Par.parAllRange_eq ..
+
+/-- Parallel `modeProgramDomain` across `workers` LPT-balanced tasks. -/
+def modeProgramDomainPar (workers : Nat) (P : Fir.Program) : Bool :=
+  Par.parAllRange workers (fun f => ((P.fun? f).map (·.vars)).getD 1) P.size fun f =>
+    match P.fun? f with
+    | none => false
+    | some fd => modeFunDomain fd && freshSet .leaf (fd.params.map (·.1)) &&
+        modeScopeOkSet P (insertVars .leaf (fd.params.map (·.1))) [] fd.body
+
+theorem modeProgramDomain_par_eq (workers : Nat) (P : Fir.Program) :
+    modeProgramDomainPar workers P = modeProgramDomain P := by
+  unfold modeProgramDomainPar modeProgramDomain
+  exact Par.parAllRange_eq ..
+
+/-- Parallel `normalizeProgramContracts` across `workers` LPT-balanced tasks. -/
+def normalizeProgramContractsPar (workers : Nat) (P : Fir.Program) : Fir.Program :=
+  { P with funs := Par.parMapNatMap workers (fun fd => fd.vars + 1) normalizeFunContracts P.funs }
+
+theorem normalizeProgramContracts_par_eq (workers : Nat) (P : Fir.Program) :
+    normalizeProgramContractsPar workers P = normalizeProgramContracts P := by
+  unfold normalizeProgramContractsPar normalizeProgramContracts
+  rw [Par.parMapNatMap_eq]
+
+/-- Parallel `plainLowerFir` across `workers` LPT-balanced tasks. -/
+def plainLowerFirPar (workers : Nat) (P : Fir.Program) : Fir.Program :=
+  { P with
+    funs := if programDomainPar workers P then P.funs
+      else Par.parMapNatMap workers (fun fd => fd.vars + 1) normalizeFunContracts P.funs }
+
+theorem plainLowerFir_par_eq (workers : Nat) (P : Fir.Program) :
+    plainLowerFirPar workers P = plainLowerFir P := by
+  unfold plainLowerFirPar plainLowerFir
+  rw [programDomain_par_eq, Par.parMapNatMap_eq]
 
 end IxCC.Own.Plain

@@ -1,4 +1,5 @@
 import IxCC.Own.Plain.SpecInline
+import IxCC.Own.Plain.Par
 
 /-! # Certified Join-Point Known-Ctor Folding & Projection CSE / Pre-Call Hoisting (`IxCC.Own.Plain.ProjHoist`)
 
@@ -685,5 +686,78 @@ def projHoistProg (P : Program) : Program :=
 pre-call canonical-constructor projection hoisting. -/
 def run (P : Program) : Program :=
   projHoistProg (jpFoldProg P)
+
+def hoistJpProgPar (workers : Nat) (P : Program) : Program :=
+  { P with funs := Par.parMapNatMap workers (fun fd => fd.vars + 1) hoistJpFun P.funs }
+
+theorem hoistJpProg_par_eq (workers : Nat) (P : Program) :
+    hoistJpProgPar workers P = hoistJpProg P := by
+  unfold hoistJpProgPar hoistJpProg
+  rw [Par.parMapNatMap_eq]
+
+def foldCaseJpProgPar (workers : Nat) (P : Program) : Program :=
+  { P with funs := Par.parMapNatMap workers (fun fd => fd.vars + 1) (foldCaseJpFun P.known) P.funs }
+
+theorem foldCaseJpProg_par_eq (workers : Nat) (P : Program) :
+    foldCaseJpProgPar workers P = foldCaseJpProg P := by
+  unfold foldCaseJpProgPar foldCaseJpProg
+  rw [Par.parMapNatMap_eq]
+
+def unpackTopJpProgPar (workers : Nat) (P : Program) : Program :=
+  { P with funs := Par.parMapNatMap workers (fun fd => fd.vars + 1) (unpackTopJpFun P.known) P.funs }
+
+theorem unpackTopJpProg_par_eq (workers : Nat) (P : Program) :
+    unpackTopJpProgPar workers P = unpackTopJpProg P := by
+  unfold unpackTopJpProgPar unpackTopJpProg
+  rw [Par.parMapNatMap_eq]
+
+def jpFoldRoundPar (workers : Nat) (P : Program) : Program :=
+  SpecInline.dropDeadCtorProgPar workers (foldCaseJpProgPar workers (hoistJpProgPar workers P))
+
+theorem jpFoldRound_par_eq (workers : Nat) (P : Program) :
+    jpFoldRoundPar workers P = jpFoldRound P := by
+  unfold jpFoldRoundPar jpFoldRound
+  simp only [SpecInline.dropDeadCtorProg_par_eq, foldCaseJpProg_par_eq, hoistJpProg_par_eq]
+
+/-- Single-function fused pipeline for `jpFoldProg` (all 8 stages in one pass). -/
+def jpFoldFun (known : Lam.Known) (fd : Fun) : Fun :=
+  let r1 := SpecInline.dropDeadCtorFun (foldCaseJpFun known (hoistJpFun fd))
+  let r2 := SpecInline.dropDeadCtorFun (foldCaseJpFun known (hoistJpFun r1))
+  SpecInline.dropDeadCtorFun (unpackTopJpFun known r2)
+
+theorem jpFoldProg_eq_map (P : Program) :
+    jpFoldProg P = { P with funs := P.funs.map (jpFoldFun P.known) } := by
+  unfold jpFoldProg jpFoldRound SpecInline.dropDeadCtorProg unpackTopJpProg
+    foldCaseJpProg hoistJpProg jpFoldFun
+  simp only [Par.natMap_map_map]
+
+def jpFoldProgPar (workers : Nat) (P : Program) : Program :=
+  { P with funs := Par.parMapNatMap workers (fun fd => fd.vars + 1) (jpFoldFun P.known) P.funs }
+
+theorem jpFoldProg_par_eq (workers : Nat) (P : Program) :
+    jpFoldProgPar workers P = jpFoldProg P := by
+  rw [jpFoldProg_eq_map]
+  unfold jpFoldProgPar
+  rw [Par.parMapNatMap_eq]
+
+def projHoistProgPar (workers : Nat) (P : Program) : Program :=
+  if allCtorsCanonical P then
+    { P with funs := Par.parMapNatMap workers (fun fd => fd.vars + 1) (projHoistFun P) P.funs }
+  else P
+
+theorem projHoistProg_par_eq (workers : Nat) (P : Program) :
+    projHoistProgPar workers P = projHoistProg P := by
+  unfold projHoistProgPar projHoistProg
+  split
+  · rw [Par.parMapNatMap_eq]
+  · rfl
+
+/-- Deterministic `workers`-way parallel `ProjHoist.run`. -/
+def runPar (workers : Nat) (P : Program) : Program :=
+  projHoistProgPar workers (jpFoldProgPar workers P)
+
+theorem run_par_eq (workers : Nat) (P : Program) : runPar workers P = run P := by
+  unfold runPar run
+  rw [projHoistProg_par_eq, jpFoldProg_par_eq]
 
 end IxCC.Own.Plain.ProjHoist

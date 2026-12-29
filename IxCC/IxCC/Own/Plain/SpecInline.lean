@@ -1,4 +1,5 @@
 import IxCC.Fir.Syntax
+import IxCC.Own.Plain.Par
 
 /-! # FIR-Level Join-Point Constructor Parameter Unpacking & Dead-Ctor Cleanup (`Fir → Fir`)
 
@@ -548,5 +549,41 @@ def unpackJpProg (P : Program) : Program :=
 over all functions of `P`. -/
 def run (P : Program) : Program :=
   unpackJpProg P
+
+/-- Deterministic `workers`-way parallel `unpackJpStep`. -/
+def unpackJpStepPar (workers : Nat) (P : Program) : Program :=
+  { P with funs := Par.parMapNatMap workers (fun fd => fd.vars + 1) (unpackJpFun P.known) P.funs }
+
+theorem unpackJpStep_par_eq (workers : Nat) (P : Program) :
+    unpackJpStepPar workers P = unpackJpStep P := by
+  unfold unpackJpStepPar unpackJpStep
+  rw [Par.parMapNatMap_eq]
+
+/-- Deterministic `workers`-way parallel `dropDeadCtorProg`. -/
+def dropDeadCtorProgPar (workers : Nat) (P : Program) : Program :=
+  { P with funs := Par.parMapNatMap workers (fun fd => fd.vars + 1) dropDeadCtorFun P.funs }
+
+theorem dropDeadCtorProg_par_eq (workers : Nat) (P : Program) :
+    dropDeadCtorProgPar workers P = dropDeadCtorProg P := by
+  unfold dropDeadCtorProgPar dropDeadCtorProg
+  rw [Par.parMapNatMap_eq]
+
+/-- Single-function fused pipeline for `SpecInline.run` (all 4 stages in one pass). -/
+def runFun (known : Lam.Known) (fd : Fun) : Fun :=
+  dropDeadCtorFun (unpackJpFun known (unpackJpFun known (unpackJpFun known fd)))
+
+theorem run_eq_map (P : Program) :
+    run P = { P with funs := P.funs.map (runFun P.known) } := by
+  unfold run unpackJpProg dropDeadCtorProg unpackJpStep runFun
+  simp only [Par.natMap_map_map]
+
+/-- Deterministic `workers`-way fused parallel `SpecInline.run` (1 task barrier instead of 4). -/
+def runPar (workers : Nat) (P : Program) : Program :=
+  { P with funs := Par.parMapNatMap workers (fun fd => fd.vars + 1) (runFun P.known) P.funs }
+
+theorem run_par_eq (workers : Nat) (P : Program) : runPar workers P = run P := by
+  rw [run_eq_map]
+  unfold runPar
+  rw [Par.parMapNatMap_eq]
 
 end IxCC.Own.Plain.SpecInline

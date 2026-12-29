@@ -1,6 +1,7 @@
 import IxCC.Own.Plain.Owned
 import IxCC.Own.Plain.PreLoopAlias
 import IxCC.Fir.ShapeInfer
+import IxCC.Own.Plain.Par
 
 /-! # Liveness-based plain-RC ownership producer (untrusted)
 
@@ -3014,5 +3015,1974 @@ def liveMapDeep (F : Fir.Program) :
     liveBodyDeep F.ctors F.known borrows uniqs duns (jUniqsMap.getD f .leaf) (jDunsMap.getD f .leaf)
       bs us ds (fd.params.map (·.1)) ab lb) 0 1 F.funs
   (bodies, borrows, uniqs, duns, jUniqsMap, jDunsMap)
+
+/-! ## Deterministic `workers`-way parallel ownership placement (`liveMapPar`, `liveMapCellsFullPar`, etc.) -/
+
+private theorem live_mapWithKeyAux_eq_par {α β : Type} (f : Nat → α → β) :
+    ∀ (k w : Nat) (m : Src.NatMap α),
+      mapWithKeyAux f k w m = Par.mapWithKeyAux f k w m
+  | _, _, .leaf => rfl
+  | k, w, .node v z o => by
+    simp only [mapWithKeyAux, Par.mapWithKeyAux,
+      live_mapWithKeyAux_eq_par f k (2 * w) z, live_mapWithKeyAux_eq_par f (k + w) (2 * w) o]
+
+private theorem foldl_congr_mem {α β : Type} {l : List α} {f g : β → α → β} (init : β)
+    (h : ∀ acc x, x ∈ l → f acc x = g acc x) :
+    l.foldl f init = l.foldl g init := by
+  induction l generalizing init with
+  | nil => rfl
+  | cons a rest ih =>
+    simp only [List.foldl_cons]
+    rw [h init a (List.mem_cons_self ..)]
+    exact ih _ fun acc x hx => h acc x (List.mem_cons_of_mem _ hx)
+
+/-- Deterministic `workers`-way parallel `liveMap` using LPT load balancing over `F.funs`.
+Provably identical to `liveMap F natCells` (`liveMap_par_eq`). -/
+def liveMapPar (workers : Nat) (F : Fir.Program) (natCells : Bool := false) : Src.NatMap Code :=
+  Par.parMapNatMap workers (fun fd => fd.vars + 1)
+    (fun fd => liveBody (fd.params.map (·.1)) fd.body natCells F.known.natSucc) F.funs
+
+theorem liveMap_par_eq (workers : Nat) (F : Fir.Program) (natCells : Bool := false) :
+    liveMapPar workers F natCells = liveMap F natCells := by
+  unfold liveMapPar liveMap
+  exact Par.parMapNatMap_eq ..
+
+/-- Parallel `inferMovedParams`: computes the per-function `annotate .leaf fd.body` pass across
+`workers` LPT-balanced tasks while preserving exact fold order. -/
+def inferMovedParamsPar (workers : Nat) (F : Fir.Program) : BorrowSigs :=
+  let expSet := VSet.ofVars F.exports
+  let initMoved : BorrowSigs := (List.range F.size).foldl (fun m f =>
+    match F.fun? f with
+    | none => m
+    | some fd =>
+      let b := expSet.contains f
+      m.insert f (List.replicate fd.params.length b)) .leaf
+  let initKept : BorrowSigs := (List.range F.size).foldl (fun m f =>
+    match F.fun? f with
+    | none => m
+    | some fd => m.insert f (List.replicate fd.params.length false)) .leaf
+  let annArr : Array (Option ACode) :=
+    Par.parMapRangeWeighted workers (fun f => ((F.fun? f).map (·.vars)).getD 1) F.size fun f =>
+      (F.fun? f).map fun fd => (annotate .leaf fd.body).1
+  let (directMoved, directKept) := (List.range F.size).foldl (fun st f =>
+    match annArr[f]? with
+    | some (some ab) => collectDirectMovedKept f st ab
+    | _ => st) (initMoved, initKept)
+  let (moved', kept') := propTailMovedLoop F 16 directMoved directKept
+  (List.range F.size).foldl (fun m f =>
+    match F.fun? f with
+    | none => m
+    | some fd =>
+      if expSet.contains f then m.insert f (List.replicate fd.params.length true)
+      else
+        let fm := moved'.getD f []
+        let fk := kept'.getD f []
+        let res := (List.range fd.params.length).map fun i =>
+          let c := fd.contracts.getD i .many
+          if c.isBorrowed then false
+          else fm.getD i false && !fk.getD i false
+        m.insert f res) .leaf
+
+theorem inferMovedParams_par_eq (workers : Nat) (F : Fir.Program) :
+    inferMovedParamsPar workers F = inferMovedParams F := by
+  unfold inferMovedParamsPar inferMovedParams
+  dsimp only
+  rw [Par.parMapRangeWeighted_eq]
+  have hfold :
+      (List.range F.size).foldl (fun st f =>
+        match ((List.range F.size).toArray.map fun f =>
+            (F.fun? f).map fun fd => (annotate .leaf fd.body).1)[f]? with
+        | some (some ab) => collectDirectMovedKept f st ab
+        | _ => st)
+        ((List.range F.size).foldl (fun m f =>
+          match F.fun? f with
+          | none => m
+          | some fd => m.insert f (List.replicate fd.params.length ((VSet.ofVars F.exports).contains f))) .leaf,
+         (List.range F.size).foldl (fun m f =>
+          match F.fun? f with
+          | none => m
+          | some fd => m.insert f (List.replicate fd.params.length false)) .leaf) =
+      (List.range F.size).foldl (fun st f =>
+        match F.fun? f with
+        | none => st
+        | some fd => collectDirectMovedKept f st (annotate .leaf fd.body).1)
+        ((List.range F.size).foldl (fun m f =>
+          match F.fun? f with
+          | none => m
+          | some fd => m.insert f (List.replicate fd.params.length ((VSet.ofVars F.exports).contains f))) .leaf,
+         (List.range F.size).foldl (fun m f =>
+          match F.fun? f with
+          | none => m
+          | some fd => m.insert f (List.replicate fd.params.length false)) .leaf) := by
+    apply foldl_congr_mem
+    intro acc f hf
+    have hlt : f < F.size := List.mem_range.mp hf
+    have hget : ((List.range F.size).toArray.map fun f =>
+        (F.fun? f).map fun fd => (annotate .leaf fd.body).1)[f]? =
+        some ((F.fun? f).map fun fd => (annotate .leaf fd.body).1) := by
+      simp [hlt]
+    rw [hget]
+    cases F.fun? f <;> rfl
+  rw [hfold]
+
+/-- Deterministic `workers`-way parallel `inferBorrowsWith`. -/
+def inferBorrowsWithPar (workers : Nat) (F : Fir.Program) (allowReuse : Bool)
+    (natCells : Bool := false) : BorrowSigs :=
+  let expSet := VSet.ofVars F.exports
+  let init : BorrowSigs := (List.range F.size).foldl (fun m f =>
+    match F.fun? f with
+    | none => m
+    | some fd =>
+      let isExp := expSet.contains f
+      let bs := (List.range fd.params.length).map fun i =>
+        let c := fd.contracts.getD i .many
+        !isExp && !(c.isUnique && !c.isBorrowed)
+      m.insert f bs) .leaf
+  let moved := inferMovedParamsPar workers F
+  borrowFixLoop F allowReuse moved false natCells 64 init
+
+theorem inferBorrowsWith_par_eq (workers : Nat) (F : Fir.Program) (allowReuse : Bool)
+    (natCells : Bool := false) :
+    inferBorrowsWithPar workers F allowReuse natCells = inferBorrowsWith F allowReuse natCells := by
+  unfold inferBorrowsWithPar inferBorrowsWith
+  rw [inferMovedParams_par_eq]
+
+/-- Deterministic `workers`-way parallel `collectEnsureVars`. -/
+def collectEnsureVarsPar (workers : Nat) (F : Fir.Program) (natCells : Bool := false) :
+    Src.NatMap VSet :=
+  if !ctor0Valid F.ctors (Fir.arrInfo 0) then .leaf
+  else
+    let (cert, _) := if natCells then Fir.ShapeInfer.runCells F else Fir.ShapeInfer.run F
+    let selfMut := PreLoopAlias.programMutMasks F
+    Par.parMapWithKeyNatMap workers (fun _ fd => fd.vars + 1) (fun f fd =>
+      let mutArgs := collectMutEntryArgs f selfMut .leaf .leaf .leaf .leaf .leaf fd.body
+      collectAliasEnsure (cert.fn f) mutArgs .leaf fd.body) F.funs
+
+theorem collectEnsureVars_par_eq (workers : Nat) (F : Fir.Program) (natCells : Bool := false) :
+    collectEnsureVarsPar workers F natCells = collectEnsureVars F natCells := by
+  unfold collectEnsureVarsPar collectEnsureVars
+  split
+  · rfl
+  · dsimp only
+    rw [Par.parMapWithKeyNatMap_eq, ← live_mapWithKeyAux_eq_par]
+
+/-- Deterministic `workers`-way parallel `pruneEnsureMap`. -/
+def pruneEnsureMapPar (workers : Nat) (F : Fir.Program) (borrows : BorrowSigs)
+    (annotated : Src.NatMap ACode) (uniqs : UniqSigs) (jMaps : Src.NatMap JUniq)
+    (ensureMap : Src.NatMap VSet) (natCells : Bool := false) : Src.NatMap VSet :=
+  let arrUniqueOk := ctor0Valid F.ctors (Fir.arrInfo 0)
+  Par.parMapWithKeyNatMap workers (fun _ fd => fd.vars + 1) (fun f fd =>
+    let ev := ensureMap.getD f .leaf
+    if VSet.isEmpty ev then .leaf
+    else match annotated.get? f with
+    | none => .leaf
+    | some ab =>
+      let bs := borrows.getD f []
+      let us := (uniqs.getD f ([], false)).1
+      let initUniq := VSet.ofVars (Ctx.entryUnique (fd.params.map (·.1)) bs us)
+      let ju := jMaps.getD f .leaf
+      pruneEnsureCode arrUniqueOk uniqs ju ev .leaf initUniq .leaf natCells F.known.natSucc ab)
+    F.funs
+
+theorem pruneEnsureMap_par_eq (workers : Nat) (F : Fir.Program) (borrows : BorrowSigs)
+    (annotated : Src.NatMap ACode) (uniqs : UniqSigs) (jMaps : Src.NatMap JUniq)
+    (ensureMap : Src.NatMap VSet) (natCells : Bool := false) :
+    pruneEnsureMapPar workers F borrows annotated uniqs jMaps ensureMap natCells =
+      pruneEnsureMap F borrows annotated uniqs jMaps ensureMap natCells := by
+  unfold pruneEnsureMapPar pruneEnsureMap
+  dsimp only
+  rw [Par.parMapWithKeyNatMap_eq, ← live_mapWithKeyAux_eq_par]
+
+/-! ### Parallel `@[unique]` Fixed-Point Inference (`inferUniqsWithJPar`, `inferUniqsPar`)
+
+Speculatively runs `refineUniqCodeJ` across all functions in parallel via LPT-balanced
+`Task.spawn` each iteration and replays in exact `0 .. F.size - 1` order while tracking a
+fine-grained `dirty` set of modified callee IDs: any function whose speculative run did not
+flip a bit (`ch' = false`) and whose `{f} ∪ callees(f)` is disjoint from `dirty` skips in O(1)
+with zero recomputation, preserving exact propositional equality (`inferUniqsWithJ_par_eq`). -/
+
+private theorem live_natMap_get?_insert_ne {α : Type} (m : Src.NatMap α) (k j : Nat) (v : α)
+    (hjk : j ≠ k) : (m.insert k v).get? j = m.get? j := by
+  unfold Src.NatMap.insert
+  have hne : ∀ (fuel : Nat) (t : Src.NatMap α) (k' j' : Nat) (x : Option α),
+      k' < fuel → j' ≠ k' → (Src.NatMap.setF fuel t k' x).get? j' = t.get? j' := by
+    intro fuel
+    induction fuel with
+    | zero => intro _ _ _ _ hk _; omega
+    | succ fuel ih =>
+        intro t k' j' x hk' hne'
+        rw [Src.NatMap.setF_succ_eq]
+        cases t with
+        | leaf =>
+            by_cases hk0 : k' = 0
+            · subst hk0
+              have hj0 : (j' == 0) = false := beq_false_of_ne hne'
+              simp only [beq_self_eq_true, ↓reduceIte, Src.NatMap.get?_node_eq, Src.NatMap.parts, hj0,
+                Bool.false_eq_true]
+              split <;> rfl
+            · have hk0b : (k' == 0) = false := beq_false_of_ne hk0
+              simp only [hk0b, Bool.false_eq_true, ↓reduceIte, Src.NatMap.parts]
+              by_cases hk2 : k' % 2 = 0
+              · simp only [hk2, beq_self_eq_true, ↓reduceIte, Src.NatMap.get?_node_eq]
+                by_cases hj0 : j' = 0
+                · simp [hj0]; rfl
+                · have hj0b : (j' == 0) = false := beq_false_of_ne hj0
+                  simp only [hj0b, Bool.false_eq_true, ↓reduceIte]
+                  by_cases hj2 : j' % 2 = 0
+                  · simp only [hj2, beq_self_eq_true, ↓reduceIte]
+                    exact ih .leaf (k' / 2) (j' / 2) x (by omega) (by omega)
+                  · have hj2b : (j' % 2 == 0) = false := beq_false_of_ne hj2
+                    simp only [hj2b, Bool.false_eq_true, ↓reduceIte]; rfl
+              · have hk2b : (k' % 2 == 0) = false := beq_false_of_ne hk2
+                simp only [hk2b, Bool.false_eq_true, ↓reduceIte, Src.NatMap.get?_node_eq]
+                by_cases hj0 : j' = 0
+                · simp [hj0]; rfl
+                · have hj0b : (j' == 0) = false := beq_false_of_ne hj0
+                  simp only [hj0b, Bool.false_eq_true, ↓reduceIte]
+                  by_cases hj2 : j' % 2 = 0
+                  · simp only [hj2, beq_self_eq_true, ↓reduceIte]; rfl
+                  · have hj2b : (j' % 2 == 0) = false := beq_false_of_ne hj2
+                    simp only [hj2b, Bool.false_eq_true, ↓reduceIte]
+                    exact ih .leaf (k' / 2) (j' / 2) x (by omega) (by omega)
+        | node v0 z o =>
+            by_cases hk0 : k' = 0
+            · subst hk0
+              have hj0 : (j' == 0) = false := beq_false_of_ne hne'
+              simp only [beq_self_eq_true, ↓reduceIte, Src.NatMap.get?_node_eq, Src.NatMap.parts, hj0,
+                Bool.false_eq_true]
+            · have hk0b : (k' == 0) = false := beq_false_of_ne hk0
+              simp only [hk0b, Bool.false_eq_true, ↓reduceIte, Src.NatMap.parts]
+              by_cases hk2 : k' % 2 = 0
+              · simp only [hk2, beq_self_eq_true, ↓reduceIte, Src.NatMap.get?_node_eq]
+                by_cases hj0 : j' = 0
+                · simp [hj0]
+                · have hj0b : (j' == 0) = false := beq_false_of_ne hj0
+                  simp only [hj0b, Bool.false_eq_true, ↓reduceIte]
+                  by_cases hj2 : j' % 2 = 0
+                  · simp only [hj2, beq_self_eq_true, ↓reduceIte]
+                    exact ih z (k' / 2) (j' / 2) x (by omega) (by omega)
+                  · have hj2b : (j' % 2 == 0) = false := beq_false_of_ne hj2
+                    simp only [hj2b, Bool.false_eq_true, ↓reduceIte]
+              · have hk2b : (k' % 2 == 0) = false := beq_false_of_ne hk2
+                simp only [hk2b, Bool.false_eq_true, ↓reduceIte, Src.NatMap.get?_node_eq]
+                by_cases hj0 : j' = 0
+                · simp [hj0]
+                · have hj0b : (j' == 0) = false := beq_false_of_ne hj0
+                  simp only [hj0b, Bool.false_eq_true, ↓reduceIte]
+                  by_cases hj2 : j' % 2 = 0
+                  · simp only [hj2, beq_self_eq_true, ↓reduceIte]
+                  · have hj2b : (j' % 2 == 0) = false := beq_false_of_ne hj2
+                    simp only [hj2b, Bool.false_eq_true, ↓reduceIte]
+                    exact ih o (k' / 2) (j' / 2) x (by omega) (by omega)
+  exact hne (k + 1) m k j (some v) (Nat.lt_succ_self _) hjk
+
+private theorem live_natMap_get?_insert_eq {α : Type} (m : Src.NatMap α) (k : Nat) (v : α) :
+    (m.insert k v).get? k = some v := by
+  unfold Src.NatMap.insert
+  have hset : ∀ (fuel : Nat) (t : Src.NatMap α) (j : Nat),
+      j < fuel → (Src.NatMap.setF fuel t j (some v)).get? j = some v := by
+    intro fuel
+    induction fuel with
+    | zero => intro _ _ hj; omega
+    | succ fuel ih =>
+        intro t j hj
+        rw [Src.NatMap.setF_succ_eq]
+        by_cases hj0 : j = 0
+        · subst hj0; simp [Src.NatMap.get?_node_eq]
+        · have hj0b : (j == 0) = false := beq_false_of_ne hj0
+          simp only [hj0b, Bool.false_eq_true, ↓reduceIte]
+          by_cases hj2 : j % 2 = 0
+          · simp only [hj2, beq_self_eq_true, ↓reduceIte, Src.NatMap.get?_node_eq, hj0b]
+            exact ih t.parts.2.1 (j / 2) (by omega)
+          · have hj2b : (j % 2 == 0) = false := beq_false_of_ne hj2
+            simp only [hj2b, Bool.false_eq_true, ↓reduceIte, Src.NatMap.get?_node_eq, hj0b]
+            exact ih t.parts.2.2 (j / 2) (by omega)
+  exact hset (k + 1) m k (Nat.lt_succ_self _)
+
+private theorem live_natSet_contains_insert_self (s : Src.NatSet) (k : Nat) :
+    (s.insert k).contains k = true := by
+  unfold Src.NatSet.insert Src.NatMap.contains
+  rw [live_natMap_get?_insert_eq]; rfl
+
+private theorem live_natSet_contains_insert_of_contains (s : Src.NatSet) (k j : Nat)
+    (h : s.contains j = true) : (Src.NatSet.insert s k).contains j = true := by
+  by_cases hjk : j = k
+  · subst hjk; exact live_natSet_contains_insert_self s j
+  · unfold Src.NatSet.insert
+    unfold Src.NatMap.contains at h ⊢
+    rw [live_natMap_get?_insert_ne s k j () hjk]; exact h
+
+mutual
+/-- Collect every function ID called (via `.call` or `.tcall`) inside an annotated `ACode`. -/
+def acodeCallees : ACode → List FunId
+  | .bind _ (.call g _) k _ => g :: acodeCallees k
+  | .bind _ _ k _ => acodeCallees k
+  | .jp _ _ _ body k _ _ _ => acodeCallees body ++ acodeCallees k
+  | .case _ alts d => acodeCalleesAlts alts ++ acodeCalleesOpt d
+  | .tcall g _ => [g]
+  | .jmp .. | .ret .. | .trap => []
+
+def acodeCalleesAlts : List AAlt → List FunId
+  | [] => []
+  | .mk _ ab _ :: rest => acodeCallees ab ++ acodeCalleesAlts rest
+
+def acodeCalleesOpt : Option (ACode × VSet) → List FunId
+  | none => []
+  | some (ac, _) => acodeCallees ac
+end
+
+private theorem clearParamUniq_get?_ne (u : UniqSigs) (g idx h : Nat) (hng : h ≠ g) :
+    (clearParamUniq u g idx).1.get? h = u.get? h := by
+  unfold clearParamUniq
+  cases u.get? g with
+  | none => rfl
+  | some p =>
+      dsimp only
+      split
+      · exact live_natMap_get?_insert_ne u g h _ hng
+      · rfl
+
+private theorem clearRetUniq_get?_ne (u : UniqSigs) (f h : Nat) (hnf : h ≠ f) :
+    (clearRetUniq u f).1.get? h = u.get? h := by
+  unfold clearRetUniq
+  cases u.get? f with
+  | none => rfl
+  | some p =>
+      dsimp only
+      split
+      · exact live_natMap_get?_insert_ne u f h _ hnf
+      · rfl
+
+private theorem clearJoinParamUniq_ch_false (ju : JUniq) (j idx : Nat)
+    (h : (clearJoinParamUniq ju j idx).2 = false) : (clearJoinParamUniq ju j idx).1 = ju := by
+  unfold clearJoinParamUniq at h ⊢
+  dsimp only at h ⊢
+  split at h
+  · cases h
+  · rename_i hne
+    split
+    · exact absurd ‹_› hne
+    · rfl
+
+private theorem checkJmpArgsUniq_ch_false (imm uniq : VSet) (captured : List Var)
+    (j : JoinId) (args : List Arg) (ju : JUniq)
+    (h : (checkJmpArgsUniq imm uniq captured j args ju).2 = false) :
+    (checkJmpArgsUniq imm uniq captured j args ju).1 = ju := by
+  unfold checkJmpArgsUniq at h ⊢
+  dsimp only at h ⊢
+  split at h
+  · rename_i he; simp [he]
+  · rename_i hne; simp only [hne]
+    have hfold : ∀ (ps : List (Arg × Nat)) (acc : JUniq × Bool),
+        (ps.foldl (fun (acc : JUniq × Bool) (a, idx) =>
+          match a with
+          | .var v =>
+            if imm.contains v then acc
+            else
+              let ok := uniq.contains v && (countNonImmArgs imm args).getD v 0 == 1 && !(VSet.ofVars captured).contains v
+              if !ok then
+                let (ju', ch) := clearJoinParamUniq acc.1 j idx
+                (ju', acc.2 || ch)
+              else acc
+          | _ => acc) acc).2 = false →
+        (ps.foldl (fun (acc : JUniq × Bool) (a, idx) =>
+          match a with
+          | .var v =>
+            if imm.contains v then acc
+            else
+              let ok := uniq.contains v && (countNonImmArgs imm args).getD v 0 == 1 && !(VSet.ofVars captured).contains v
+              if !ok then
+                let (ju', ch) := clearJoinParamUniq acc.1 j idx
+                (ju', acc.2 || ch)
+              else acc
+          | _ => acc) acc).1 = acc.1 ∧ acc.2 = false := by
+      intro ps
+      induction ps with
+      | nil => intro acc hf; exact ⟨rfl, hf⟩
+      | cons x rest ih =>
+          intro acc hf
+          simp only [List.foldl_cons] at hf ⊢
+          obtain ⟨hrest, hstep⟩ := ih _ hf
+          rw [hrest]
+          rcases x with ⟨a, idx⟩
+          cases a with
+          | var v =>
+              dsimp only at hstep ⊢
+              cases hi : imm.contains v with
+              | true =>
+                  simp only [hi, ↓reduceIte] at hstep ⊢
+                  exact ⟨trivial, hstep⟩
+              | false =>
+                  simp only [hi, Bool.false_eq_true, ↓reduceIte] at hstep ⊢
+                  cases hok : (!(uniq.contains v && (countNonImmArgs imm args).getD v 0 == 1 && !(VSet.ofVars captured).contains v)) with
+                  | true =>
+                      simp only [hok, ↓reduceIte, Bool.or_eq_false_iff] at hstep ⊢
+                      exact ⟨clearJoinParamUniq_ch_false acc.1 j idx hstep.2, hstep.1⟩
+                  | false =>
+                      simp only [hok, Bool.false_eq_true, ↓reduceIte] at hstep ⊢
+                      exact ⟨trivial, hstep⟩
+          | _ => exact ⟨rfl, hstep⟩
+    exact (hfold args.zipIdx (ju, false) h).1
+
+private theorem checkCallArgsUniq_props (borrows : BorrowSigs) (g : FunId)
+    (imm uniq keepAlive : VSet) (args : List Arg) :
+    (∀ u ch h, h ≠ g → (checkCallArgsUniq borrows g imm uniq keepAlive args (u, ch)).1.get? h = u.get? h) ∧
+    (∀ u ch, ch = true → (checkCallArgsUniq borrows g imm uniq keepAlive args (u, ch)).2.1 = true) ∧
+    (∀ u1 u2 ch, u1.get? g = u2.get? g →
+      (checkCallArgsUniq borrows g imm uniq keepAlive args (u1, false)).2.1 = false →
+      checkCallArgsUniq borrows g imm uniq keepAlive args (u2, ch) =
+        (u2, ch, (checkCallArgsUniq borrows g imm uniq keepAlive args (u1, false)).2.2)) := by
+  let bs := borrows.getD g []
+  let ownedArgs := selectOwnedArgs bs args
+  let counts := countNonImmArgs imm ownedArgs
+  let stepFn := fun (acc : UniqSigs × Bool) (u : VSet) (p : Arg × Nat) =>
+    let (a, idx) := p
+    let isBrw := bs.getD idx false
+    let isCalleeUniq := (acc.1.getD g ([], false)).1.getD idx false
+    match a with
+    | .var v =>
+      if isBrw then (acc, VSet.eraseP u v)
+      else
+        let ok := imm.contains v || (u.contains v && !keepAlive.contains v && counts.getD v 0 == 1)
+        let acc' :=
+          if isCalleeUniq && !ok then
+            let (m', ch) := clearParamUniq acc.1 g idx
+            (m', acc.2 || ch)
+          else acc
+        (acc', VSet.eraseP u v)
+    | _ => (acc, u)
+  have h1 : ∀ (ps : List (Arg × Nat)) (u : UniqSigs) (ch : Bool) (vs : VSet) (h : Nat),
+      h ≠ g → (ps.foldl (fun (acc, v) p => stepFn acc v p) ((u, ch), vs)).1.1.get? h = u.get? h := by
+    intro ps
+    induction ps with
+    | nil => intro _ _ _ _ _; rfl
+    | cons x rest ih =>
+        intro u ch vs h hng
+        simp only [List.foldl_cons]
+        rcases x with ⟨a, idx⟩
+        dsimp only [stepFn]
+        cases a with
+        | var v =>
+            dsimp only
+            split
+            · exact ih u ch _ h hng
+            · split
+              · rw [ih _ _ _ h hng]; exact clearParamUniq_get?_ne u g idx h hng
+              · exact ih u ch _ h hng
+        | _ => exact ih u ch vs h hng
+  have h2 : ∀ (ps : List (Arg × Nat)) (u : UniqSigs) (ch : Bool) (vs : VSet),
+      ch = true → (ps.foldl (fun (acc, v) p => stepFn acc v p) ((u, ch), vs)).1.2 = true := by
+    intro ps
+    induction ps with
+    | nil => intro _ _ _ h; exact h
+    | cons x rest ih =>
+        intro u ch vs hch
+        subst hch
+        simp only [List.foldl_cons]
+        rcases x with ⟨a, idx⟩
+        dsimp only [stepFn]
+        cases a with
+        | var v =>
+            dsimp only
+            split
+            · exact ih u true _ rfl
+            · split
+              · exact ih _ (true || _) _ (by simp)
+              · exact ih u true _ rfl
+        | _ => exact ih u true vs rfl
+  have h3 : ∀ (ps : List (Arg × Nat)) (u1 u2 : UniqSigs) (ch : Bool) (vs : VSet),
+      u1.get? g = u2.get? g →
+      (ps.foldl (fun (acc, v) p => stepFn acc v p) ((u1, false), vs)).1.2 = false →
+      ps.foldl (fun (acc, v) p => stepFn acc v p) ((u2, ch), vs) =
+        ((u2, ch), (ps.foldl (fun (acc, v) p => stepFn acc v p) ((u1, false), vs)).2) := by
+    intro ps
+    induction ps with
+    | nil => intro _ _ _ _ _ _; rfl
+    | cons x rest ih =>
+        intro u1 u2 ch vs hg hf
+        simp only [List.foldl_cons] at hf ⊢
+        rcases x with ⟨a, idx⟩
+        dsimp only [stepFn] at hf ⊢
+        have hgD : u1.getD g ([], false) = u2.getD g ([], false) := by
+          unfold Src.NatMap.getD; rw [hg]
+        rw [← hgD]
+        cases a with
+        | var v =>
+            dsimp only at hf ⊢
+            split at hf
+            · rename_i hb; simp only [hb, ↓reduceIte]
+              exact ih u1 u2 ch (VSet.eraseP vs v) hg hf
+            · rename_i hb; simp only [hb]
+              split at hf
+              · rename_i hcu
+                have hclearF : (clearParamUniq u1 g idx).2 = false := by
+                  cases hc : (clearParamUniq u1 g idx).2 with
+                  | false => rfl
+                  | true =>
+                      have htrue := h2 rest (clearParamUniq u1 g idx).1 (false || true) (VSet.eraseP vs v) (by simp)
+                      rw [hc] at hf; rw [htrue] at hf; cases hf
+                have hclearEq : (clearParamUniq u1 g idx).1 = u1 := by
+                  unfold clearParamUniq at hclearF ⊢
+                  cases hgu : u1.get? g with
+                  | none => rfl
+                  | some pr =>
+                      rw [hgu] at hclearF
+                      dsimp only at hclearF ⊢
+                      split at hclearF
+                      · cases hclearF
+                      · rename_i hne
+                        split
+                        · exact absurd ‹_› hne
+                        · rfl
+                have hclearU2 : clearParamUniq u2 g idx = (u2, false) := by
+                  unfold clearParamUniq at hclearF ⊢
+                  rw [← hg]
+                  cases hgu : u1.get? g with
+                  | none => rfl
+                  | some pr =>
+                      rw [hgu] at hclearF
+                      dsimp only at hclearF ⊢
+                      split at hclearF
+                      · cases hclearF
+                      · rename_i hne
+                        split
+                        · exact absurd ‹_› hne
+                        · rfl
+                simp only [hcu, ↓reduceIte, hclearU2, Bool.or_false]
+                rw [hclearEq, hclearF] at hf ⊢
+                exact ih u1 u2 ch (VSet.eraseP vs v) hg hf
+              · rename_i hcu; simp only [hcu]
+                exact ih u1 u2 ch (VSet.eraseP vs v) hg hf
+        | _ => exact ih u1 u2 ch vs hg hf
+  refine ⟨fun u ch h hng => h1 args.zipIdx u ch uniq h hng,
+          fun u ch hch => h2 args.zipIdx u ch uniq hch,
+          fun u1 u2 ch hg hf => ?_⟩
+  unfold checkCallArgsUniq at hf ⊢
+  dsimp only at hf ⊢
+  have heq := h3 args.zipIdx u1 u2 ch uniq hg hf
+  rw [heq]
+
+mutual
+private theorem refineUniqCodeJ_only_touches (borrows : BorrowSigs) (arrUniqueOk : Bool)
+    (f : FunId) (jCaps : Src.NatMap (List Var)) (ensureVars imm uniq : VSet)
+    (st : UniqSigs × JUniq × Bool) (natCells : Bool) (succ : Option Key.CtorKey) (ab : ACode)
+    (h : FunId) (hnf : h ≠ f) (hnc : h ∉ acodeCallees ab) :
+    (refineUniqCodeJ borrows arrUniqueOk f jCaps ensureVars imm uniq st natCells succ ab).1.get? h =
+      st.1.get? h := by
+  cases ab with
+  | bind x r k liveK =>
+      unfold refineUniqCodeJ
+      cases r with
+      | call g args =>
+          dsimp only at hnc ⊢
+          have hng : h ≠ g := fun heq => hnc (heq ▸ List.mem_cons_self ..)
+          have hnk : h ∉ acodeCallees k := fun hm => hnc (List.mem_cons_of_mem _ hm)
+          rw [refineUniqCodeJ_only_touches borrows arrUniqueOk f jCaps ensureVars _ _ _ natCells succ k h hnf hnk]
+          exact (checkCallArgsUniq_props borrows g imm uniq _ args).1 st.1 st.2.2 h hng
+      | proj y key idx =>
+          dsimp only [acodeCallees] at hnc
+          dsimp only; split
+          · exact refineUniqCodeJ_only_touches borrows arrUniqueOk f jCaps ensureVars _ _ st natCells succ k h hnf hnc
+          · split <;> exact refineUniqCodeJ_only_touches borrows arrUniqueOk f jCaps ensureVars _ _ st natCells succ k h hnf hnc
+      | prim op args =>
+          dsimp only [acodeCallees] at hnc
+          cases op with
+          | arr _ => exact refineUniqCodeJ_only_touches borrows arrUniqueOk f jCaps ensureVars _ _ st natCells succ k h hnf hnc
+          | _ => exact refineUniqCodeJ_only_touches borrows arrUniqueOk f jCaps ensureVars _ _ st natCells succ k h hnf hnc
+      | arg a =>
+          dsimp only [acodeCallees] at hnc
+          cases a with
+          | var _ =>
+              dsimp only
+              split
+              · exact refineUniqCodeJ_only_touches borrows arrUniqueOk f jCaps ensureVars _ _ st natCells succ k h hnf hnc
+              · split
+                · exact refineUniqCodeJ_only_touches borrows arrUniqueOk f jCaps ensureVars _ _ st natCells succ k h hnf hnc
+                · split <;> exact refineUniqCodeJ_only_touches borrows arrUniqueOk f jCaps ensureVars _ _ st natCells succ k h hnf hnc
+          | _ => exact refineUniqCodeJ_only_touches borrows arrUniqueOk f jCaps ensureVars _ _ st natCells succ k h hnf hnc
+      | ctor c args =>
+          dsimp only [acodeCallees] at hnc
+          dsimp only; split <;> exact refineUniqCodeJ_only_touches borrows arrUniqueOk f jCaps ensureVars _ _ st natCells succ k h hnf hnc
+  | jp j ps rec body k captured lv1 lv2 =>
+      unfold refineUniqCodeJ
+      dsimp only [acodeCallees] at hnc
+      have hnb : h ∉ acodeCallees body := fun hm => hnc (List.mem_append_left _ hm)
+      have hnk : h ∉ acodeCallees k := fun hm => hnc (List.mem_append_right _ hm)
+      rw [refineUniqCodeJ_only_touches borrows arrUniqueOk f _ ensureVars _ _ _ natCells succ k h hnf hnk]
+      exact refineUniqCodeJ_only_touches borrows arrUniqueOk f _ ensureVars _ _ st natCells succ body h hnf hnb
+  | jmp j args => rfl
+  | case x alts d =>
+      unfold refineUniqCodeJ
+      dsimp only [acodeCallees] at hnc
+      have hna : h ∉ acodeCalleesAlts alts := fun hm => hnc (List.mem_append_left _ hm)
+      have hnd : h ∉ acodeCalleesOpt d := fun hm => hnc (List.mem_append_right _ hm)
+      rw [refineUniqOptJ_only_touches borrows arrUniqueOk f jCaps ensureVars imm uniq _ natCells succ d h hnf hnd]
+      exact refineUniqAltsJ_only_touches borrows arrUniqueOk f jCaps ensureVars imm uniq st natCells succ alts h hnf hna
+  | ret a =>
+      unfold refineUniqCodeJ
+      dsimp only
+      split
+      · cases a with
+        | var y =>
+            dsimp only
+            split
+            · rfl
+            · exact clearRetUniq_get?_ne st.1 f h hnf
+        | _ => rfl
+      · rfl
+  | tcall g args =>
+      unfold refineUniqCodeJ
+      dsimp only [acodeCallees] at hnc
+      have hng : h ≠ g := fun heq => hnc (heq ▸ List.mem_cons_self ..)
+      dsimp only
+      split
+      · rw [clearRetUniq_get?_ne _ f h hnf]
+        exact (checkCallArgsUniq_props borrows g imm uniq .leaf args).1 st.1 st.2.2 h hng
+      · exact (checkCallArgsUniq_props borrows g imm uniq .leaf args).1 st.1 st.2.2 h hng
+  | trap => rfl
+
+private theorem refineUniqAltsJ_only_touches (borrows : BorrowSigs) (arrUniqueOk : Bool)
+    (f : FunId) (jCaps : Src.NatMap (List Var)) (ensureVars imm uniq : VSet)
+    (st : UniqSigs × JUniq × Bool) (natCells : Bool) (succ : Option Key.CtorKey) (alts : List AAlt)
+    (h : FunId) (hnf : h ≠ f) (hnc : h ∉ acodeCalleesAlts alts) :
+    (refineUniqAltsJ borrows arrUniqueOk f jCaps ensureVars imm uniq st natCells succ alts).1.get? h =
+      st.1.get? h := by
+  cases alts with
+  | nil => rfl
+  | cons a rest =>
+      cases a with
+      | mk k ab lv =>
+          unfold refineUniqAltsJ
+          dsimp only [acodeCalleesAlts] at hnc
+          have hna : h ∉ acodeCallees ab := fun hm => hnc (List.mem_append_left _ hm)
+          have hnr : h ∉ acodeCalleesAlts rest := fun hm => hnc (List.mem_append_right _ hm)
+          rw [refineUniqAltsJ_only_touches borrows arrUniqueOk f jCaps ensureVars imm uniq _ natCells succ rest h hnf hnr]
+          exact refineUniqCodeJ_only_touches borrows arrUniqueOk f jCaps ensureVars imm uniq st natCells succ ab h hnf hna
+
+private theorem refineUniqOptJ_only_touches (borrows : BorrowSigs) (arrUniqueOk : Bool)
+    (f : FunId) (jCaps : Src.NatMap (List Var)) (ensureVars imm uniq : VSet)
+    (st : UniqSigs × JUniq × Bool) (natCells : Bool) (succ : Option Key.CtorKey) (d : Option (ACode × VSet))
+    (h : FunId) (hnf : h ≠ f) (hnc : h ∉ acodeCalleesOpt d) :
+    (refineUniqOptJ borrows arrUniqueOk f jCaps ensureVars imm uniq st natCells succ d).1.get? h =
+      st.1.get? h := by
+  cases d with
+  | none => rfl
+  | some p =>
+      cases p with
+      | mk ac lv =>
+          exact refineUniqCodeJ_only_touches borrows arrUniqueOk f jCaps ensureVars imm uniq st natCells succ ac h hnf hnc
+end
+
+private theorem live_natMap_insert_self_of_get? {α : Type} (m : Src.NatMap α) (k : Nat) (v : α)
+    (hget : m.get? k = some v) : m.insert k v = m := by
+  unfold Src.NatMap.insert
+  have hset : ∀ (fuel : Nat) (t : Src.NatMap α) (j : Nat),
+      j < fuel → t.get? j = some v → Src.NatMap.setF fuel t j (some v) = t := by
+    intro fuel
+    induction fuel with
+    | zero => intro _ _ hj; omega
+    | succ fuel ih =>
+        intro t j hj hg
+        rw [Src.NatMap.setF_succ_eq]
+        cases t with
+        | leaf => simp [Src.NatMap.get?] at hg
+        | node v0 z o =>
+            by_cases hj0 : j = 0
+            · subst hj0
+              rw [Src.NatMap.get?_node_eq] at hg
+              simp only [beq_self_eq_true, ↓reduceIte] at hg ⊢
+              simp [Src.NatMap.parts, hg]
+            · have hj0b : (j == 0) = false := beq_false_of_ne hj0
+              rw [Src.NatMap.get?_node_eq] at hg
+              simp only [hj0b, Bool.false_eq_true, ↓reduceIte] at hg ⊢
+              by_cases hj2 : j % 2 = 0
+              · simp only [hj2, beq_self_eq_true, ↓reduceIte, Src.NatMap.parts] at hg ⊢
+                rw [ih z (j / 2) (by omega) hg]
+              · have hj2b : (j % 2 == 0) = false := beq_false_of_ne hj2
+                simp only [hj2b, Bool.false_eq_true, ↓reduceIte, Src.NatMap.parts] at hg ⊢
+                rw [ih o (j / 2) (by omega) hg]
+  exact hset (k + 1) m k (Nat.lt_succ_self _) hget
+
+private theorem live_natMap_insert_insert_self {α : Type} (m : Src.NatMap α) (k : Nat) (v1 v2 : α) :
+    (m.insert k v1).insert k v2 = m.insert k v2 := by
+  unfold Src.NatMap.insert
+  have hset : ∀ (fuel : Nat) (t : Src.NatMap α) (j : Nat),
+      j < fuel → Src.NatMap.setF fuel (Src.NatMap.setF fuel t j (some v1)) j (some v2) =
+        Src.NatMap.setF fuel t j (some v2) := by
+    intro fuel
+    induction fuel with
+    | zero => intro _ _ hj; omega
+    | succ fuel ih =>
+        intro t j hj
+        rw [Src.NatMap.setF_succ_eq, Src.NatMap.setF_succ_eq, Src.NatMap.setF_succ_eq (m := t) (x := some v2)]
+        cases t with
+        | leaf =>
+            by_cases hj0 : j = 0
+            · subst hj0; simp [Src.NatMap.parts]
+            · have hj0b : (j == 0) = false := beq_false_of_ne hj0
+              simp only [hj0b, Bool.false_eq_true, ↓reduceIte]
+              by_cases hj2 : j % 2 = 0
+              · simp only [hj2, beq_self_eq_true, ↓reduceIte, Src.NatMap.parts]
+                congr 1; exact ih .leaf (j / 2) (by omega)
+              · have hj2b : (j % 2 == 0) = false := beq_false_of_ne hj2
+                simp only [hj2b, Bool.false_eq_true, ↓reduceIte, Src.NatMap.parts]
+                congr 1; exact ih .leaf (j / 2) (by omega)
+        | node v0 z o =>
+            by_cases hj0 : j = 0
+            · subst hj0; simp [Src.NatMap.parts]
+            · have hj0b : (j == 0) = false := beq_false_of_ne hj0
+              simp only [hj0b, Bool.false_eq_true, ↓reduceIte]
+              by_cases hj2 : j % 2 = 0
+              · simp only [hj2, beq_self_eq_true, ↓reduceIte, Src.NatMap.parts]
+                congr 1; exact ih z (j / 2) (by omega)
+              · have hj2b : (j % 2 == 0) = false := beq_false_of_ne hj2
+                simp only [hj2b, Bool.false_eq_true, ↓reduceIte, Src.NatMap.parts]
+                congr 1; exact ih o (j / 2) (by omega)
+  exact hset (k + 1) m k (Nat.lt_succ_self _)
+
+private theorem live_natMap_insert_comm {α : Type} (m : Src.NatMap α) (k1 k2 : Nat) (v1 v2 : α)
+    (hne : k1 ≠ k2) : (m.insert k1 v1).insert k2 v2 = (m.insert k2 v2).insert k1 v1 := by
+  unfold Src.NatMap.insert
+  have hset : ∀ (f1 f2 : Nat) (t : Src.NatMap α) (a b : Nat),
+      a < f1 → b < f2 → a ≠ b →
+      Src.NatMap.setF f2 (Src.NatMap.setF f1 t a (some v1)) b (some v2) =
+        Src.NatMap.setF f1 (Src.NatMap.setF f2 t b (some v2)) a (some v1) := by
+    intro f1
+    induction f1 with
+    | zero => intro _ _ _ _ ha; omega
+    | succ f1 ih =>
+        intro f2
+        cases f2 with
+        | zero => intro _ _ _ _ hb; omega
+        | succ f2 =>
+            intro t a b ha hb hab
+            rw [Src.NatMap.setF_succ_eq (fuel := f1), Src.NatMap.setF_succ_eq (fuel := f2),
+                Src.NatMap.setF_succ_eq (fuel := f2) (m := t), Src.NatMap.setF_succ_eq (fuel := f1)]
+            by_cases ha0 : a = 0
+            · subst ha0
+              have hb0b : (b == 0) = false := beq_false_of_ne (Ne.symm hab)
+              simp only [beq_self_eq_true, ↓reduceIte, hb0b, Bool.false_eq_true]
+              by_cases hb2 : b % 2 = 0 <;> cases t <;>
+                simp [hb2, beq_false_of_ne, Src.NatMap.parts]
+            · by_cases hb0 : b = 0
+              · subst hb0
+                have ha0b : (a == 0) = false := beq_false_of_ne ha0
+                simp only [beq_self_eq_true, ↓reduceIte, ha0b, Bool.false_eq_true]
+                by_cases ha2 : a % 2 = 0 <;> cases t <;>
+                  simp [ha2, beq_false_of_ne, Src.NatMap.parts]
+              · have ha0b : (a == 0) = false := beq_false_of_ne ha0
+                have hb0b : (b == 0) = false := beq_false_of_ne hb0
+                simp only [ha0b, hb0b, Bool.false_eq_true, ↓reduceIte]
+                by_cases ha2 : a % 2 = 0
+                · by_cases hb2 : b % 2 = 0
+                  · simp only [ha2, hb2, beq_self_eq_true, ↓reduceIte]
+                    cases t <;> simp only [Src.NatMap.parts] <;>
+                      congr 1 <;> exact ih f2 _ (a / 2) (b / 2) (by omega) (by omega) (by omega)
+                  · have hb2b : (b % 2 == 0) = false := beq_false_of_ne hb2
+                    simp only [ha2, beq_self_eq_true, hb2b, Bool.false_eq_true, ↓reduceIte]
+                    cases t <;> simp [Src.NatMap.parts]
+                · have ha2b : (a % 2 == 0) = false := beq_false_of_ne ha2
+                  by_cases hb2 : b % 2 = 0
+                  · simp only [ha2b, hb2, beq_self_eq_true, Bool.false_eq_true, ↓reduceIte]
+                    cases t <;> simp [Src.NatMap.parts]
+                  · have hb2b : (b % 2 == 0) = false := beq_false_of_ne hb2
+                    simp only [ha2b, hb2b, Bool.false_eq_true, ↓reduceIte]
+                    cases t <;> simp only [Src.NatMap.parts] <;>
+                      congr 1 <;> exact ih f2 _ (a / 2) (b / 2) (by omega) (by omega) (by omega)
+  exact hset (k1 + 1) (k2 + 1) m k1 k2 (Nat.lt_succ_self _) (Nat.lt_succ_self _) hne
+
+/-- Apply a list of `(key, val)` updates onto a `Src.NatMap`. -/
+def applyUniqOps {α : Type} (ops : List (Nat × α)) (u : Src.NatMap α) : Src.NatMap α :=
+  ops.foldl (fun m (g, v) => m.insert g v) u
+
+/-- Extract minimal diff updates on `ks` from `u0` to `u1`. -/
+def extractUniqDiff (ks : List FunId) (u0 u1 : UniqSigs) : List (FunId × (List Bool × Bool)) :=
+  ks.filterMap fun g =>
+    match u1.get? g with
+    | some v => if u1.get? g == u0.get? g then none else some (g, v)
+    | none => none
+
+private theorem applyUniqOps_cons {α : Type} (p : Nat × α) (rest : List (Nat × α)) (u : Src.NatMap α) :
+    applyUniqOps (p :: rest) u = applyUniqOps rest (u.insert p.1 p.2) := rfl
+
+private theorem applyUniqOps_append {α : Type} (ops1 ops2 : List (Nat × α)) (u : Src.NatMap α) :
+    applyUniqOps (ops1 ++ ops2) u = applyUniqOps ops2 (applyUniqOps ops1 u) :=
+  List.foldl_append
+
+private theorem applyUniqOps_get?_of_not_mem {α : Type} (ops : List (Nat × α)) (k : Nat)
+    (hnot : ∀ p ∈ ops, p.1 ≠ k) (u : Src.NatMap α) :
+    (applyUniqOps ops u).get? k = u.get? k := by
+  induction ops generalizing u with
+  | nil => rfl
+  | cons p rest ih =>
+      rw [applyUniqOps_cons, ih (fun q hq => hnot q (List.mem_cons_of_mem _ hq))]
+      exact live_natMap_get?_insert_ne u p.1 k p.2 (Ne.symm (hnot p (List.mem_cons_self ..)))
+
+private theorem applyUniqOps_get?_eq_of_eq {α : Type} (ops : List (Nat × α))
+    {u1 u2 : Src.NatMap α} {k : Nat} (heq : u1.get? k = u2.get? k) :
+    (applyUniqOps ops u1).get? k = (applyUniqOps ops u2).get? k := by
+  induction ops generalizing u1 u2 with
+  | nil => exact heq
+  | cons p rest ih =>
+      rw [applyUniqOps_cons, applyUniqOps_cons]
+      apply ih
+      by_cases hk : k = p.1
+      · subst hk; rw [live_natMap_get?_insert_eq, live_natMap_get?_insert_eq]
+      · rw [live_natMap_get?_insert_ne _ _ _ _ hk, live_natMap_get?_insert_ne _ _ _ _ hk, heq]
+
+private theorem applyUniqOps_isSome {α : Type} (ops : List (Nat × α)) (u : Src.NatMap α)
+    (hsome : ∀ p ∈ ops, (u.get? p.1).isSome = true) (k : Nat) :
+    ((applyUniqOps ops u).get? k).isSome = (u.get? k).isSome := by
+  induction ops generalizing u with
+  | nil => rfl
+  | cons p rest ih =>
+      rw [applyUniqOps_cons]
+      have hp : (u.get? p.1).isSome = true := hsome p (List.mem_cons_self ..)
+      have hsame : ∀ j, ((u.insert p.1 p.2).get? j).isSome = (u.get? j).isSome := by
+        intro j
+        by_cases hj : j = p.1
+        · subst hj; rw [live_natMap_get?_insert_eq, hp]; rfl
+        · rw [live_natMap_get?_insert_ne _ _ _ _ hj]
+      rw [ih (u.insert p.1 p.2) (fun q hq => by rw [hsame]; exact hsome q (List.mem_cons_of_mem _ hq)), hsame]
+
+private theorem applyUniqOps_insert_comm {α : Type} (ops : List (Nat × α)) (k : Nat) (v : α)
+    (hnot : ∀ p ∈ ops, p.1 ≠ k) (u : Src.NatMap α) :
+    applyUniqOps ops (u.insert k v) = (applyUniqOps ops u).insert k v := by
+  induction ops generalizing u with
+  | nil => rfl
+  | cons p rest ih =>
+      rw [applyUniqOps_cons, applyUniqOps_cons,
+          live_natMap_insert_comm u k p.1 v p.2 (Ne.symm (hnot p (List.mem_cons_self ..)))]
+      exact ih (fun q hq => hnot q (List.mem_cons_of_mem _ hq)) (u.insert p.1 p.2)
+
+private theorem applyUniqOps_absorb {α : Type} (ops : List (Nat × α)) (k : Nat) (v : α)
+    (hmem : ∃ w, (k, w) ∈ ops) (u : Src.NatMap α) :
+    applyUniqOps ops (u.insert k v) = applyUniqOps ops u := by
+  induction ops generalizing u with
+  | nil => rcases hmem with ⟨_, h⟩; cases h
+  | cons p rest ih =>
+      rw [applyUniqOps_cons, applyUniqOps_cons]
+      by_cases hpk : p.1 = k
+      · subst hpk; rw [live_natMap_insert_insert_self]
+      · rw [live_natMap_insert_comm u k p.1 v p.2 (Ne.symm hpk)]
+        apply ih
+        rcases hmem with ⟨w, hw⟩
+        rcases List.mem_cons.mp hw with heq | hrest
+        · exfalso; exact hpk (congrArg Prod.fst heq).symm
+        · exact ⟨w, hrest⟩
+
+private theorem applyUniqOps_nil_ext {α : Type} (ops : List (Nat × α)) (u : Src.NatMap α)
+    (heq : ∀ k, (applyUniqOps ops u).get? k = u.get? k) :
+    applyUniqOps ops u = u := by
+  induction ops generalizing u with
+  | nil => rfl
+  | cons p rest ih =>
+      rcases p with ⟨k, v⟩
+      by_cases hmem : ∃ w, (k, w) ∈ rest
+      · have habs : applyUniqOps ((k, v) :: rest) u = applyUniqOps rest u :=
+          applyUniqOps_absorb rest k v hmem u
+        rw [habs] at heq ⊢
+        exact ih u heq
+      · have hnot : ∀ q ∈ rest, q.1 ≠ k := fun q hq hqk => hmem ⟨q.2, hqk ▸ hq⟩
+        have hgetK : (applyUniqOps ((k, v) :: rest) u).get? k = some v := by
+          rw [applyUniqOps_cons, applyUniqOps_get?_of_not_mem rest k hnot, live_natMap_get?_insert_eq]
+        have huK : u.get? k = some v := (heq k).symm.trans hgetK
+        have hins : u.insert k v = u := live_natMap_insert_self_of_get? u k v huK
+        have hstep : applyUniqOps ((k, v) :: rest) u = applyUniqOps rest u := by
+          rw [applyUniqOps_cons, hins]
+        rw [hstep] at heq ⊢
+        exact ih u heq
+
+private theorem applyUniqOps_ext {α : Type} (ops1 ops2 : List (Nat × α)) (u : Src.NatMap α)
+    (hs1 : ∀ p ∈ ops1, (u.get? p.1).isSome = true)
+    (heq : ∀ k, (applyUniqOps ops1 u).get? k = (applyUniqOps ops2 u).get? k) :
+    applyUniqOps ops1 u = applyUniqOps ops2 u := by
+  induction ops1 generalizing ops2 with
+  | nil => exact (applyUniqOps_nil_ext ops2 u (fun k => (heq k).symm)).symm
+  | cons p rest ih =>
+      rcases p with ⟨k, v⟩
+      by_cases hmem : ∃ w, (k, w) ∈ rest
+      · have habs : applyUniqOps ((k, v) :: rest) u = applyUniqOps rest u :=
+          applyUniqOps_absorb rest k v hmem u
+        rw [habs] at heq ⊢
+        exact ih ops2 (fun q hq => hs1 q (List.mem_cons_of_mem _ hq)) heq
+      · have hnot : ∀ q ∈ rest, q.1 ≠ k := fun q hq hqk => hmem ⟨q.2, hqk ▸ hq⟩
+        have hcomm : applyUniqOps ((k, v) :: rest) u = (applyUniqOps rest u).insert k v :=
+          applyUniqOps_insert_comm rest k v hnot u
+        have hget2K : (applyUniqOps ops2 u).get? k = some v := by
+          rw [← heq k, hcomm, live_natMap_get?_insert_eq]
+        have hsomeK : (u.get? k).isSome = true := hs1 (k, v) (List.mem_cons_self ..)
+        cases huK : u.get? k with
+        | none => rw [huK] at hsomeK; cases hsomeK
+        | some v0 =>
+            have hrestEq : applyUniqOps rest u = applyUniqOps (ops2 ++ [(k, v0)]) u := by
+              apply ih (ops2 ++ [(k, v0)]) (fun q hq => hs1 q (List.mem_cons_of_mem _ hq))
+              intro j
+              rw [applyUniqOps_append, applyUniqOps_cons]
+              show (applyUniqOps rest u).get? j = ((applyUniqOps ops2 u).insert k v0).get? j
+              by_cases hjk : j = k
+              · subst hjk
+                rw [live_natMap_get?_insert_eq, applyUniqOps_get?_of_not_mem rest j hnot, huK]
+              · rw [live_natMap_get?_insert_ne _ _ _ _ hjk, ← heq j, hcomm,
+                    live_natMap_get?_insert_ne _ _ _ _ hjk]
+            rw [hcomm, hrestEq, applyUniqOps_append, applyUniqOps_cons]
+            change ((applyUniqOps ops2 u).insert k v0).insert k v = applyUniqOps ops2 u
+            rw [live_natMap_insert_insert_self]
+            exact live_natMap_insert_self_of_get? (applyUniqOps ops2 u) k v hget2K
+
+private theorem checkCallArgsUniq_local (borrows : BorrowSigs) (g : FunId)
+    (imm uniq keepAlive : VSet) (args : List Arg) (u1 u2 : UniqSigs) (ch : Bool)
+    (hg : u1.get? g = u2.get? g) :
+    let r1 := checkCallArgsUniq borrows g imm uniq keepAlive args (u1, false)
+    let r2 := checkCallArgsUniq borrows g imm uniq keepAlive args (u2, ch)
+    ∃ ops : List (FunId × (List Bool × Bool)),
+      (∀ p ∈ ops, p.1 = g ∧ (u1.get? p.1).isSome = true) ∧
+      r1.1 = applyUniqOps ops u1 ∧
+      r2 = (applyUniqOps ops u2, ch || r1.2.1, r1.2.2) := by
+  let bs := borrows.getD g []
+  let ownedArgs := selectOwnedArgs bs args
+  let counts := countNonImmArgs imm ownedArgs
+  let stepFn := fun (acc : UniqSigs × Bool) (u : VSet) (p : Arg × Nat) =>
+    let (a, idx) := p
+    let isBrw := bs.getD idx false
+    let isCalleeUniq := (acc.1.getD g ([], false)).1.getD idx false
+    match a with
+    | .var v =>
+      if isBrw then (acc, VSet.eraseP u v)
+      else
+        let ok := imm.contains v || (u.contains v && !keepAlive.contains v && counts.getD v 0 == 1)
+        let acc' :=
+          if isCalleeUniq && !ok then
+            let (m', ch) := clearParamUniq acc.1 g idx
+            (m', acc.2 || ch)
+          else acc
+        (acc', VSet.eraseP u v)
+    | _ => (acc, u)
+  have hfold : ∀ (ps : List (Arg × Nat)) (m1 m2 : UniqSigs) (ch1 ch2 : Bool) (vs : VSet),
+      m1.get? g = m2.get? g →
+      ∃ ops : List (FunId × (List Bool × Bool)),
+        (∀ p ∈ ops, p.1 = g ∧ (m1.get? p.1).isSome = true) ∧
+        (ps.foldl (fun (acc, v) p => stepFn acc v p) ((m1, ch1), vs)).1.1 = applyUniqOps ops m1 ∧
+        (ps.foldl (fun (acc, v) p => stepFn acc v p) ((m2, ch2 || ch1), vs)) =
+          ((applyUniqOps ops m2, ch2 || (ps.foldl (fun (acc, v) p => stepFn acc v p) ((m1, ch1), vs)).1.2),
+           (ps.foldl (fun (acc, v) p => stepFn acc v p) ((m1, ch1), vs)).2) := by
+    intro ps
+    induction ps with
+    | nil =>
+        intro m1 m2 ch1 ch2 vs _
+        exact ⟨[], (fun _ h => nomatch h), rfl, rfl⟩
+    | cons x rest ih =>
+        intro m1 m2 ch1 ch2 vs hgm
+        simp only [List.foldl_cons]
+        rcases x with ⟨a, idx⟩
+        dsimp only [stepFn]
+        have hgD : m1.getD g ([], false) = m2.getD g ([], false) := by
+          unfold Src.NatMap.getD; rw [hgm]
+        rw [← hgD]
+        cases a with
+        | var v =>
+            dsimp only
+            split
+            · exact ih m1 m2 ch1 ch2 (VSet.eraseP vs v) hgm
+            · split
+              · have hcl : ∃ op1 : List (FunId × (List Bool × Bool)),
+                    (∀ p ∈ op1, p.1 = g ∧ (m1.get? p.1).isSome = true) ∧
+                    (clearParamUniq m1 g idx).1 = applyUniqOps op1 m1 ∧
+                    clearParamUniq m2 g idx = (applyUniqOps op1 m2, (clearParamUniq m1 g idx).2) := by
+                  unfold clearParamUniq
+                  rw [← hgm]
+                  cases hm1 : m1.get? g with
+                  | none => exact ⟨[], (fun _ h => nomatch h), rfl, rfl⟩
+                  | some pr =>
+                      dsimp only
+                      split
+                      · refine ⟨[(g, (pr.1.set idx false, pr.2))], fun p hp => ?_, rfl, rfl⟩
+                        rw [List.mem_singleton] at hp; subst hp
+                        exact ⟨rfl, by simp [hm1]⟩
+                      · exact ⟨[], (fun _ h => nomatch h), rfl, rfl⟩
+                obtain ⟨op1, hop1, hm1', hcl2⟩ := hcl
+                rw [hcl2]
+                dsimp only
+                rw [Bool.or_assoc]
+                have hgm' : (clearParamUniq m1 g idx).1.get? g = (applyUniqOps op1 m2).get? g := by
+                  rw [hm1']; exact applyUniqOps_get?_eq_of_eq op1 hgm
+                obtain ⟨op2, hop2, hrest1, hrest2⟩ :=
+                  ih (clearParamUniq m1 g idx).1 (applyUniqOps op1 m2) (ch1 || (clearParamUniq m1 g idx).2) ch2
+                    (VSet.eraseP vs v) hgm'
+                refine ⟨op1 ++ op2, ?_, ?_, ?_⟩
+                · intro p hp
+                  rcases List.mem_append.mp hp with h1 | h2
+                  · exact hop1 p h1
+                  · obtain ⟨hg2, hs2⟩ := hop2 p h2
+                    rw [hm1', applyUniqOps_isSome op1 m1 (fun q hq => (hop1 q hq).2)] at hs2
+                    exact ⟨hg2, hs2⟩
+                · rw [applyUniqOps_append, ← hm1']; exact hrest1
+                · rw [applyUniqOps_append]; exact hrest2
+              · exact ih m1 m2 ch1 ch2 (VSet.eraseP vs v) hgm
+        | _ => exact ih m1 m2 ch1 ch2 vs hgm
+  unfold checkCallArgsUniq
+  dsimp only
+  obtain ⟨ops, hops, h1, h2⟩ := hfold args.zipIdx u1 u2 false ch uniq hg
+  simp only [Bool.or_false] at h2
+  refine ⟨ops, hops, h1, ?_⟩
+  rw [h2]
+
+mutual
+private theorem refineUniqCodeJ_local (borrows : BorrowSigs) (arrUniqueOk : Bool)
+    (f : FunId) (jCaps : Src.NatMap (List Var)) (ensureVars imm uniq : VSet)
+    (u1 u2 : UniqSigs) (ju : JUniq) (ch : Bool) (natCells : Bool) (succ : Option Key.CtorKey)
+    (ab : ACode)
+    (hf : u1.get? f = u2.get? f)
+    (hcalls : ∀ g ∈ acodeCallees ab, u1.get? g = u2.get? g) :
+    let r1 := refineUniqCodeJ borrows arrUniqueOk f jCaps ensureVars imm uniq (u1, ju, false) natCells succ ab
+    let r2 := refineUniqCodeJ borrows arrUniqueOk f jCaps ensureVars imm uniq (u2, ju, ch) natCells succ ab
+    ∃ ops : List (FunId × (List Bool × Bool)),
+      (∀ p ∈ ops, (p.1 = f ∨ p.1 ∈ acodeCallees ab) ∧ (u1.get? p.1).isSome = true) ∧
+      r1.1 = applyUniqOps ops u1 ∧
+      r2 = (applyUniqOps ops u2, r1.2.1, ch || r1.2.2) := by
+  cases ab with
+  | bind x r k liveK =>
+      unfold refineUniqCodeJ
+      cases r with
+      | call g args =>
+          dsimp only at hcalls ⊢
+          have hg : u1.get? g = u2.get? g := hcalls g (List.mem_cons_self ..)
+          obtain ⟨op1, hop1, hm1, hc2⟩ := checkCallArgsUniq_local borrows g imm uniq
+            (VSet.union liveK (VSet.ofVars (argVars (selectBorrowedArgs (borrows.getD g []) args))))
+            args u1 u2 ch hg
+          rw [hc2]
+          dsimp only
+          have hgm : (checkCallArgsUniq borrows g imm uniq
+              (VSet.union liveK (VSet.ofVars (argVars (selectBorrowedArgs (borrows.getD g []) args))))
+              args (u1, false)).1.get? g = (applyUniqOps op1 u2).get? g := by
+            rw [hm1]; exact applyUniqOps_get?_eq_of_eq op1 hg
+          have hgD : (checkCallArgsUniq borrows g imm uniq
+              (VSet.union liveK (VSet.ofVars (argVars (selectBorrowedArgs (borrows.getD g []) args))))
+              args (u1, false)).1.getD g ([], false) = (applyUniqOps op1 u2).getD g ([], false) :=
+            congrArg (·.getD ([], false)) hgm
+          rw [← hgD]
+          let c1 := checkCallArgsUniq borrows g imm uniq
+            (VSet.union liveK (VSet.ofVars (argVars (selectBorrowedArgs (borrows.getD g []) args))))
+            args (u1, false)
+          have hfm : c1.1.get? f = (applyUniqOps op1 u2).get? f := by
+            rw [hm1]; exact applyUniqOps_get?_eq_of_eq op1 hf
+          have hcm : ∀ g' ∈ acodeCallees k, c1.1.get? g' = (applyUniqOps op1 u2).get? g' := fun g' hg' => by
+            rw [hm1]; exact applyUniqOps_get?_eq_of_eq op1 (hcalls g' (List.mem_cons_of_mem _ hg'))
+          have hlo1 := refineUniqCodeJ_local borrows arrUniqueOk f jCaps ensureVars imm
+            (if (c1.1.getD g ([], false)).2 then Src.NatSet.insert c1.2.2 x else c1.2.2)
+            c1.1 c1.1 ju c1.2.1 natCells succ k rfl (fun _ _ => rfl)
+          have hlo2 := refineUniqCodeJ_local borrows arrUniqueOk f jCaps ensureVars imm
+            (if (c1.1.getD g ([], false)).2 then Src.NatSet.insert c1.2.2 x else c1.2.2)
+            c1.1 (applyUniqOps op1 u2) ju (ch || c1.2.1) natCells succ k hfm hcm
+          obtain ⟨op2, hop2, hk1, hk2⟩ := hlo2
+          obtain ⟨op2a, _, hk1a, hk2a⟩ := hlo1
+          have hk1Eq : (refineUniqCodeJ borrows arrUniqueOk f jCaps ensureVars imm
+              (if (c1.1.getD g ([], false)).2 then Src.NatSet.insert c1.2.2 x else c1.2.2)
+              (c1.1, ju, c1.2.1) natCells succ k) =
+              (applyUniqOps op2 c1.1,
+               (refineUniqCodeJ borrows arrUniqueOk f jCaps ensureVars imm
+                 (if (c1.1.getD g ([], false)).2 then Src.NatSet.insert c1.2.2 x else c1.2.2)
+                 (c1.1, ju, false) natCells succ k).2.1,
+               c1.2.1 || (refineUniqCodeJ borrows arrUniqueOk f jCaps ensureVars imm
+                 (if (c1.1.getD g ([], false)).2 then Src.NatSet.insert c1.2.2 x else c1.2.2)
+                 (c1.1, ju, false) natCells succ k).2.2) := by
+            rw [hk2a, ← hk1a, hk1]
+          refine ⟨op1 ++ op2, ?_, ?_, ?_⟩
+          · intro p hp
+            rcases List.mem_append.mp hp with h1 | h2
+            · obtain ⟨heq, hs⟩ := hop1 p h1
+              exact ⟨Or.inr (heq ▸ List.mem_cons_self ..), hs⟩
+            · obtain ⟨hm, hs⟩ := hop2 p h2
+              rw [hm1, applyUniqOps_isSome op1 u1 (fun q hq => (hop1 q hq).2)] at hs
+              exact ⟨hm.imp id (fun h => List.mem_cons_of_mem _ h), hs⟩
+          · change (refineUniqCodeJ borrows arrUniqueOk f jCaps ensureVars imm
+              (if (c1.1.getD g ([], false)).2 then Src.NatSet.insert c1.2.2 x else c1.2.2)
+              (c1.1, ju, c1.2.1) natCells succ k).1 = applyUniqOps (op1 ++ op2) u1
+            rw [hk1Eq, applyUniqOps_append, ← hm1]
+          · change refineUniqCodeJ borrows arrUniqueOk f jCaps ensureVars imm
+              (if (c1.1.getD g ([], false)).2 then Src.NatSet.insert c1.2.2 x else c1.2.2)
+              (applyUniqOps op1 u2, ju, ch || c1.2.1) natCells succ k =
+              (applyUniqOps (op1 ++ op2) u2,
+               (refineUniqCodeJ borrows arrUniqueOk f jCaps ensureVars imm
+                 (if (c1.1.getD g ([], false)).2 then Src.NatSet.insert c1.2.2 x else c1.2.2)
+                 (c1.1, ju, c1.2.1) natCells succ k).2.1,
+               ch || (refineUniqCodeJ borrows arrUniqueOk f jCaps ensureVars imm
+                 (if (c1.1.getD g ([], false)).2 then Src.NatSet.insert c1.2.2 x else c1.2.2)
+                 (c1.1, ju, c1.2.1) natCells succ k).2.2)
+            rw [hk2, hk1Eq, applyUniqOps_append, Bool.or_assoc]
+      | proj y key idx =>
+          dsimp only [acodeCallees] at hcalls ⊢
+          split
+          · exact refineUniqCodeJ_local borrows arrUniqueOk f jCaps ensureVars imm uniq u1 u2 ju ch natCells succ k hf hcalls
+          · split <;> exact refineUniqCodeJ_local borrows arrUniqueOk f jCaps ensureVars _ _ u1 u2 ju ch natCells succ k hf hcalls
+      | prim op args =>
+          dsimp only [acodeCallees] at hcalls ⊢
+          cases op with
+          | arr _ => exact refineUniqCodeJ_local borrows arrUniqueOk f jCaps ensureVars _ _ u1 u2 ju ch natCells succ k hf hcalls
+          | _ => exact refineUniqCodeJ_local borrows arrUniqueOk f jCaps ensureVars _ _ u1 u2 ju ch natCells succ k hf hcalls
+      | arg a =>
+          dsimp only [acodeCallees] at hcalls ⊢
+          cases a with
+          | var y =>
+              dsimp only
+              cases h1 : imm.contains y with
+              | true =>
+                  simp only [↓reduceIte]
+                  exact refineUniqCodeJ_local borrows arrUniqueOk f jCaps ensureVars _ _ u1 u2 ju ch natCells succ k hf hcalls
+              | false =>
+                  simp only [Bool.false_eq_true, ↓reduceIte]
+                  cases h2 : (ensureVars.contains x && liveK.contains x) with
+                  | true =>
+                      simp only [↓reduceIte]
+                      exact refineUniqCodeJ_local borrows arrUniqueOk f jCaps ensureVars _ _ u1 u2 ju ch natCells succ k hf hcalls
+                  | false =>
+                      simp only [Bool.false_eq_true, ↓reduceIte]
+                      cases h3 : (uniq.contains y && !liveK.contains y) with
+                      | true =>
+                          simp only [↓reduceIte]
+                          exact refineUniqCodeJ_local borrows arrUniqueOk f jCaps ensureVars _ _ u1 u2 ju ch natCells succ k hf hcalls
+                      | false =>
+                          simp only [Bool.false_eq_true, ↓reduceIte]
+                          exact refineUniqCodeJ_local borrows arrUniqueOk f jCaps ensureVars _ _ u1 u2 ju ch natCells succ k hf hcalls
+          | _ => exact refineUniqCodeJ_local borrows arrUniqueOk f jCaps ensureVars _ _ u1 u2 ju ch natCells succ k hf hcalls
+      | ctor c args =>
+          dsimp only [acodeCallees] at hcalls ⊢
+          split <;> exact refineUniqCodeJ_local borrows arrUniqueOk f jCaps ensureVars _ _ u1 u2 ju ch natCells succ k hf hcalls
+  | jp j ps rec body k captured lv1 lv2 =>
+      unfold refineUniqCodeJ
+      dsimp only [acodeCallees] at hcalls ⊢
+      have hcb : ∀ g ∈ acodeCallees body, u1.get? g = u2.get? g := fun g hm => hcalls g (List.mem_append_left _ hm)
+      have hck : ∀ g ∈ acodeCallees k, u1.get? g = u2.get? g := fun g hm => hcalls g (List.mem_append_right _ hm)
+      let jCaps' := jCaps.insert j captured
+      let bUniq := VSet.union imm (VSet.ofVars (Ctx.entryUniqueParams ps (ju.getD j [])))
+      obtain ⟨op1, hop1, hb1, hb2⟩ := refineUniqCodeJ_local borrows arrUniqueOk f jCaps' ensureVars imm bUniq
+        u1 u2 ju ch natCells succ body hf hcb
+      let st1 := refineUniqCodeJ borrows arrUniqueOk f jCaps' ensureVars imm bUniq (u1, ju, false) natCells succ body
+      have hfm : st1.1.get? f = (applyUniqOps op1 u2).get? f := by
+        rw [hb1]; exact applyUniqOps_get?_eq_of_eq op1 hf
+      have hcm : ∀ g ∈ acodeCallees k, st1.1.get? g = (applyUniqOps op1 u2).get? g := fun g hg => by
+        rw [hb1]; exact applyUniqOps_get?_eq_of_eq op1 (hck g hg)
+      obtain ⟨op2, hop2, hk1, hk2⟩ := refineUniqCodeJ_local borrows arrUniqueOk f jCaps' ensureVars imm uniq
+        st1.1 (applyUniqOps op1 u2) st1.2.1 (ch || st1.2.2) natCells succ k hfm hcm
+      obtain ⟨op2a, _, hk1a, hk2a⟩ := refineUniqCodeJ_local borrows arrUniqueOk f jCaps' ensureVars imm uniq
+        st1.1 st1.1 st1.2.1 st1.2.2 natCells succ k rfl (fun _ _ => rfl)
+      have hk1Eq : refineUniqCodeJ borrows arrUniqueOk f jCaps' ensureVars imm uniq st1 natCells succ k =
+          (applyUniqOps op2 st1.1,
+           (refineUniqCodeJ borrows arrUniqueOk f jCaps' ensureVars imm uniq (st1.1, st1.2.1, false) natCells succ k).2.1,
+           st1.2.2 || (refineUniqCodeJ borrows arrUniqueOk f jCaps' ensureVars imm uniq (st1.1, st1.2.1, false) natCells succ k).2.2) := by
+        rw [show st1 = (st1.1, st1.2.1, st1.2.2) from rfl, hk2a, ← hk1a, hk1]
+      refine ⟨op1 ++ op2, ?_, ?_, ?_⟩
+      · intro p hp
+        rcases List.mem_append.mp hp with h1 | h2
+        · obtain ⟨hm, hs⟩ := hop1 p h1
+          exact ⟨hm.imp id (fun h => List.mem_append_left _ h), hs⟩
+        · obtain ⟨hm, hs⟩ := hop2 p h2
+          rw [hb1, applyUniqOps_isSome op1 u1 (fun q hq => (hop1 q hq).2)] at hs
+          exact ⟨hm.imp id (fun h => List.mem_append_right _ h), hs⟩
+      · change (refineUniqCodeJ borrows arrUniqueOk f jCaps' ensureVars imm uniq st1 natCells succ k).1 =
+          applyUniqOps (op1 ++ op2) u1
+        rw [hk1Eq, applyUniqOps_append, ← hb1]
+      · change refineUniqCodeJ borrows arrUniqueOk f jCaps' ensureVars imm uniq
+          (refineUniqCodeJ borrows arrUniqueOk f jCaps' ensureVars imm bUniq (u2, ju, ch) natCells succ body)
+          natCells succ k =
+          (applyUniqOps (op1 ++ op2) u2,
+           (refineUniqCodeJ borrows arrUniqueOk f jCaps' ensureVars imm uniq st1 natCells succ k).2.1,
+           ch || (refineUniqCodeJ borrows arrUniqueOk f jCaps' ensureVars imm uniq st1 natCells succ k).2.2)
+        rw [hb2, hk2, hk1Eq, applyUniqOps_append, Bool.or_assoc]
+  | jmp j args =>
+      unfold refineUniqCodeJ
+      exact ⟨[], (fun _ h => nomatch h), rfl, by simp [applyUniqOps]⟩
+  | case x alts d =>
+      unfold refineUniqCodeJ
+      dsimp only [acodeCallees] at hcalls ⊢
+      have hca : ∀ g ∈ acodeCalleesAlts alts, u1.get? g = u2.get? g := fun g hm => hcalls g (List.mem_append_left _ hm)
+      have hcd : ∀ g ∈ acodeCalleesOpt d, u1.get? g = u2.get? g := fun g hm => hcalls g (List.mem_append_right _ hm)
+      obtain ⟨op1, hop1, ha1, ha2⟩ := refineUniqAltsJ_local borrows arrUniqueOk f jCaps ensureVars imm uniq
+        u1 u2 ju ch natCells succ alts hf hca
+      let st1 := refineUniqAltsJ borrows arrUniqueOk f jCaps ensureVars imm uniq (u1, ju, false) natCells succ alts
+      have hfm : st1.1.get? f = (applyUniqOps op1 u2).get? f := by
+        rw [ha1]; exact applyUniqOps_get?_eq_of_eq op1 hf
+      have hcm : ∀ g ∈ acodeCalleesOpt d, st1.1.get? g = (applyUniqOps op1 u2).get? g := fun g hg => by
+        rw [ha1]; exact applyUniqOps_get?_eq_of_eq op1 (hcd g hg)
+      obtain ⟨op2, hop2, hd1, hd2⟩ := refineUniqOptJ_local borrows arrUniqueOk f jCaps ensureVars imm uniq
+        st1.1 (applyUniqOps op1 u2) st1.2.1 (ch || st1.2.2) natCells succ d hfm hcm
+      obtain ⟨op2a, _, hd1a, hd2a⟩ := refineUniqOptJ_local borrows arrUniqueOk f jCaps ensureVars imm uniq
+        st1.1 st1.1 st1.2.1 st1.2.2 natCells succ d rfl (fun _ _ => rfl)
+      have hd1Eq : refineUniqOptJ borrows arrUniqueOk f jCaps ensureVars imm uniq st1 natCells succ d =
+          (applyUniqOps op2 st1.1,
+           (refineUniqOptJ borrows arrUniqueOk f jCaps ensureVars imm uniq (st1.1, st1.2.1, false) natCells succ d).2.1,
+           st1.2.2 || (refineUniqOptJ borrows arrUniqueOk f jCaps ensureVars imm uniq (st1.1, st1.2.1, false) natCells succ d).2.2) := by
+        rw [show st1 = (st1.1, st1.2.1, st1.2.2) from rfl, hd2a, ← hd1a, hd1]
+      refine ⟨op1 ++ op2, ?_, ?_, ?_⟩
+      · intro p hp
+        rcases List.mem_append.mp hp with h1 | h2
+        · obtain ⟨hm, hs⟩ := hop1 p h1
+          exact ⟨hm.imp id (fun h => List.mem_append_left _ h), hs⟩
+        · obtain ⟨hm, hs⟩ := hop2 p h2
+          rw [ha1, applyUniqOps_isSome op1 u1 (fun q hq => (hop1 q hq).2)] at hs
+          exact ⟨hm.imp id (fun h => List.mem_append_right _ h), hs⟩
+      · change (refineUniqOptJ borrows arrUniqueOk f jCaps ensureVars imm uniq st1 natCells succ d).1 =
+          applyUniqOps (op1 ++ op2) u1
+        rw [hd1Eq, applyUniqOps_append, ← ha1]
+      · change refineUniqOptJ borrows arrUniqueOk f jCaps ensureVars imm uniq
+          (refineUniqAltsJ borrows arrUniqueOk f jCaps ensureVars imm uniq (u2, ju, ch) natCells succ alts)
+          natCells succ d =
+          (applyUniqOps (op1 ++ op2) u2,
+           (refineUniqOptJ borrows arrUniqueOk f jCaps ensureVars imm uniq st1 natCells succ d).2.1,
+           ch || (refineUniqOptJ borrows arrUniqueOk f jCaps ensureVars imm uniq st1 natCells succ d).2.2)
+        rw [ha2, hd2, hd1Eq, applyUniqOps_append, Bool.or_assoc]
+  | ret a =>
+      unfold refineUniqCodeJ
+      have hfD : u1.getD f ([], false) = u2.getD f ([], false) := by unfold Src.NatMap.getD; rw [hf]
+      dsimp only
+      rw [← hfD]
+      split
+      · cases a with
+        | var y =>
+            dsimp only
+            split
+            · exact ⟨[], (fun _ h => nomatch h), rfl, by simp [applyUniqOps]⟩
+            · unfold clearRetUniq
+              rw [← hf]
+              cases huf : u1.get? f with
+              | none => exact ⟨[], (fun _ h => nomatch h), rfl, by simp [applyUniqOps]⟩
+              | some pr =>
+                  dsimp only
+                  split
+                  · refine ⟨[(f, (pr.1, false))], fun p hp => ?_, rfl, by simp [applyUniqOps]⟩
+                    rw [List.mem_singleton] at hp; subst hp
+                    exact ⟨Or.inl rfl, by simp [huf]⟩
+                  · exact ⟨[], (fun _ h => nomatch h), rfl, by simp [applyUniqOps]⟩
+        | _ => exact ⟨[], (fun _ h => nomatch h), rfl, by simp [applyUniqOps]⟩
+      · exact ⟨[], (fun _ h => nomatch h), rfl, by simp [applyUniqOps]⟩
+  | tcall g args =>
+      unfold refineUniqCodeJ
+      dsimp only [acodeCallees] at hcalls ⊢
+      have hg : u1.get? g = u2.get? g := hcalls g (List.mem_cons_self ..)
+      obtain ⟨op1, hop1, hm1, hc2⟩ := checkCallArgsUniq_local borrows g imm uniq .leaf args u1 u2 ch hg
+      rw [hc2]
+      let c1 := checkCallArgsUniq borrows g imm uniq .leaf args (u1, false)
+      have hfm : c1.1.get? f = (applyUniqOps op1 u2).get? f := by
+        rw [hm1]; exact applyUniqOps_get?_eq_of_eq op1 hf
+      have hgm : c1.1.get? g = (applyUniqOps op1 u2).get? g := by
+        rw [hm1]; exact applyUniqOps_get?_eq_of_eq op1 hg
+      have hfD : c1.1.getD f ([], false) = (applyUniqOps op1 u2).getD f ([], false) := by
+        unfold Src.NatMap.getD; rw [hfm]
+      have hgD : c1.1.getD g ([], false) = (applyUniqOps op1 u2).getD g ([], false) := by
+        unfold Src.NatMap.getD; rw [hgm]
+      rw [← hfD, ← hgD]
+      split
+      · unfold clearRetUniq
+        rw [← hfm]
+        cases huf : c1.1.get? f with
+        | none =>
+            refine ⟨op1, fun p hp => ?_, hm1, by simp⟩
+            obtain ⟨heq, hs⟩ := hop1 p hp
+            exact ⟨Or.inr (heq ▸ List.mem_cons_self ..), hs⟩
+        | some pr =>
+            dsimp only
+            split
+            · refine ⟨op1 ++ [(f, (pr.1, false))], ?_, ?_, ?_⟩
+              · intro p hp
+                rcases List.mem_append.mp hp with h1 | h2
+                · obtain ⟨heq, hs⟩ := hop1 p h1
+                  exact ⟨Or.inr (heq ▸ List.mem_cons_self ..), hs⟩
+                · rw [List.mem_singleton] at h2; subst h2
+                  have hs1 : (c1.1.get? f).isSome = true := by simp [huf]
+                  rw [hm1, applyUniqOps_isSome op1 u1 (fun q hq => (hop1 q hq).2)] at hs1
+                  exact ⟨Or.inl rfl, hs1⟩
+              · rw [applyUniqOps_append, ← hm1]; rfl
+              · rw [applyUniqOps_append]; simp [applyUniqOps]
+            · refine ⟨op1, fun p hp => ?_, hm1, by simp⟩
+              obtain ⟨heq, hs⟩ := hop1 p hp
+              exact ⟨Or.inr (heq ▸ List.mem_cons_self ..), hs⟩
+      · refine ⟨op1, fun p hp => ?_, hm1, rfl⟩
+        obtain ⟨heq, hs⟩ := hop1 p hp
+        exact ⟨Or.inr (heq ▸ List.mem_cons_self ..), hs⟩
+  | trap =>
+      unfold refineUniqCodeJ
+      exact ⟨[], (fun _ h => nomatch h), rfl, by simp [applyUniqOps]⟩
+
+private theorem refineUniqAltsJ_local (borrows : BorrowSigs) (arrUniqueOk : Bool)
+    (f : FunId) (jCaps : Src.NatMap (List Var)) (ensureVars imm uniq : VSet)
+    (u1 u2 : UniqSigs) (ju : JUniq) (ch : Bool) (natCells : Bool) (succ : Option Key.CtorKey)
+    (alts : List AAlt)
+    (hf : u1.get? f = u2.get? f)
+    (hcalls : ∀ g ∈ acodeCalleesAlts alts, u1.get? g = u2.get? g) :
+    let r1 := refineUniqAltsJ borrows arrUniqueOk f jCaps ensureVars imm uniq (u1, ju, false) natCells succ alts
+    let r2 := refineUniqAltsJ borrows arrUniqueOk f jCaps ensureVars imm uniq (u2, ju, ch) natCells succ alts
+    ∃ ops : List (FunId × (List Bool × Bool)),
+      (∀ p ∈ ops, (p.1 = f ∨ p.1 ∈ acodeCalleesAlts alts) ∧ (u1.get? p.1).isSome = true) ∧
+      r1.1 = applyUniqOps ops u1 ∧
+      r2 = (applyUniqOps ops u2, r1.2.1, ch || r1.2.2) := by
+  cases alts with
+  | nil =>
+      unfold refineUniqAltsJ
+      exact ⟨[], (fun _ h => nomatch h), rfl, by simp [applyUniqOps]⟩
+  | cons a rest =>
+      cases a with
+      | mk k ab lv =>
+          unfold refineUniqAltsJ
+          dsimp only [acodeCalleesAlts] at hcalls ⊢
+          have hca : ∀ g ∈ acodeCallees ab, u1.get? g = u2.get? g := fun g hm => hcalls g (List.mem_append_left _ hm)
+          have hcr : ∀ g ∈ acodeCalleesAlts rest, u1.get? g = u2.get? g := fun g hm => hcalls g (List.mem_append_right _ hm)
+          obtain ⟨op1, hop1, ha1, ha2⟩ := refineUniqCodeJ_local borrows arrUniqueOk f jCaps ensureVars imm uniq
+            u1 u2 ju ch natCells succ ab hf hca
+          let st1 := refineUniqCodeJ borrows arrUniqueOk f jCaps ensureVars imm uniq (u1, ju, false) natCells succ ab
+          have hfm : st1.1.get? f = (applyUniqOps op1 u2).get? f := by
+            rw [ha1]; exact applyUniqOps_get?_eq_of_eq op1 hf
+          have hcm : ∀ g ∈ acodeCalleesAlts rest, st1.1.get? g = (applyUniqOps op1 u2).get? g := fun g hg => by
+            rw [ha1]; exact applyUniqOps_get?_eq_of_eq op1 (hcr g hg)
+          obtain ⟨op2, hop2, hr1, hr2⟩ := refineUniqAltsJ_local borrows arrUniqueOk f jCaps ensureVars imm uniq
+            st1.1 (applyUniqOps op1 u2) st1.2.1 (ch || st1.2.2) natCells succ rest hfm hcm
+          obtain ⟨op2a, _, hr1a, hr2a⟩ := refineUniqAltsJ_local borrows arrUniqueOk f jCaps ensureVars imm uniq
+            st1.1 st1.1 st1.2.1 st1.2.2 natCells succ rest rfl (fun _ _ => rfl)
+          have hr1Eq : refineUniqAltsJ borrows arrUniqueOk f jCaps ensureVars imm uniq st1 natCells succ rest =
+              (applyUniqOps op2 st1.1,
+               (refineUniqAltsJ borrows arrUniqueOk f jCaps ensureVars imm uniq (st1.1, st1.2.1, false) natCells succ rest).2.1,
+               st1.2.2 || (refineUniqAltsJ borrows arrUniqueOk f jCaps ensureVars imm uniq (st1.1, st1.2.1, false) natCells succ rest).2.2) := by
+            rw [show st1 = (st1.1, st1.2.1, st1.2.2) from rfl, hr2a, ← hr1a, hr1]
+          refine ⟨op1 ++ op2, ?_, ?_, ?_⟩
+          · intro p hp
+            rcases List.mem_append.mp hp with h1 | h2
+            · obtain ⟨hm, hs⟩ := hop1 p h1
+              exact ⟨hm.imp id (fun h => List.mem_append_left _ h), hs⟩
+            · obtain ⟨hm, hs⟩ := hop2 p h2
+              rw [ha1, applyUniqOps_isSome op1 u1 (fun q hq => (hop1 q hq).2)] at hs
+              exact ⟨hm.imp id (fun h => List.mem_append_right _ h), hs⟩
+          · change (refineUniqAltsJ borrows arrUniqueOk f jCaps ensureVars imm uniq st1 natCells succ rest).1 =
+              applyUniqOps (op1 ++ op2) u1
+            rw [hr1Eq, applyUniqOps_append, ← ha1]
+          · change refineUniqAltsJ borrows arrUniqueOk f jCaps ensureVars imm uniq
+              (refineUniqCodeJ borrows arrUniqueOk f jCaps ensureVars imm uniq (u2, ju, ch) natCells succ ab)
+              natCells succ rest =
+              (applyUniqOps (op1 ++ op2) u2,
+               (refineUniqAltsJ borrows arrUniqueOk f jCaps ensureVars imm uniq st1 natCells succ rest).2.1,
+               ch || (refineUniqAltsJ borrows arrUniqueOk f jCaps ensureVars imm uniq st1 natCells succ rest).2.2)
+            rw [ha2, hr2, hr1Eq, applyUniqOps_append, Bool.or_assoc]
+
+private theorem refineUniqOptJ_local (borrows : BorrowSigs) (arrUniqueOk : Bool)
+    (f : FunId) (jCaps : Src.NatMap (List Var)) (ensureVars imm uniq : VSet)
+    (u1 u2 : UniqSigs) (ju : JUniq) (ch : Bool) (natCells : Bool) (succ : Option Key.CtorKey)
+    (d : Option (ACode × VSet))
+    (hf : u1.get? f = u2.get? f)
+    (hcalls : ∀ g ∈ acodeCalleesOpt d, u1.get? g = u2.get? g) :
+    let r1 := refineUniqOptJ borrows arrUniqueOk f jCaps ensureVars imm uniq (u1, ju, false) natCells succ d
+    let r2 := refineUniqOptJ borrows arrUniqueOk f jCaps ensureVars imm uniq (u2, ju, ch) natCells succ d
+    ∃ ops : List (FunId × (List Bool × Bool)),
+      (∀ p ∈ ops, (p.1 = f ∨ p.1 ∈ acodeCalleesOpt d) ∧ (u1.get? p.1).isSome = true) ∧
+      r1.1 = applyUniqOps ops u1 ∧
+      r2 = (applyUniqOps ops u2, r1.2.1, ch || r1.2.2) := by
+  cases d with
+  | none =>
+      unfold refineUniqOptJ
+      exact ⟨[], (fun _ h => nomatch h), rfl, by simp [applyUniqOps]⟩
+  | some p =>
+      cases p with
+      | mk ac lv =>
+          exact refineUniqCodeJ_local borrows arrUniqueOk f jCaps ensureVars imm uniq u1 u2 ju ch natCells succ ac hf hcalls
+end
+
+private theorem extractUniqDiff_mem (ks : List FunId) (u0 u1 : UniqSigs) (g : FunId)
+    (v : List Bool × Bool) (hmem : (g, v) ∈ extractUniqDiff ks u0 u1) :
+    g ∈ ks ∧ u1.get? g = some v ∧ u1.get? g ≠ u0.get? g := by
+  unfold extractUniqDiff at hmem
+  obtain ⟨g', hg', hmap⟩ := List.mem_filterMap.mp hmem
+  cases hget : u1.get? g' with
+  | none => simp [hget] at hmap
+  | some v' =>
+      simp only [hget] at hmap
+      split at hmap
+      · cases hmap
+      · rename_i hne
+        simp only [Option.some.injEq, Prod.mk.injEq] at hmap
+        rcases hmap with ⟨rfl, rfl⟩
+        exact ⟨hg', hget, fun heq => hne (by rw [← hget, heq]; exact beq_self_eq_true _)⟩
+
+private theorem applyUniqOps_extractDiff_eq (ks : List FunId)
+    (ops : List (FunId × (List Bool × Bool))) (u0 u2 : UniqSigs)
+    (hsub : ∀ p ∈ ops, p.1 ∈ ks ∧ (u0.get? p.1).isSome = true)
+    (hagree : ∀ g ∈ ks, u0.get? g = u2.get? g) :
+    applyUniqOps (extractUniqDiff ks u0 (applyUniqOps ops u0)) u2 = applyUniqOps ops u2 := by
+  let u1 := applyUniqOps ops u0
+  let diff := extractUniqDiff ks u0 u1
+  apply applyUniqOps_ext diff ops u2
+  · intro p hp
+    obtain ⟨hgk, hv, hne⟩ := extractUniqDiff_mem ks u0 u1 p.1 p.2 hp
+    rw [← hagree p.1 hgk]
+    cases hu0 : u0.get? p.1 with
+    | some _ => rfl
+    | none =>
+        exfalso
+        have hnot : ∀ q ∈ ops, q.1 ≠ p.1 := fun q hq hqp => by
+          have hs := (hsub q hq).2; rw [hqp, hu0] at hs; cases hs
+        have h1 : u1.get? p.1 = u0.get? p.1 := applyUniqOps_get?_of_not_mem ops p.1 hnot u0
+        exact hne h1
+  · intro j
+    by_cases hjm : ∃ w, (j, w) ∈ diff
+    · rcases hjm with ⟨w, hw⟩
+      obtain ⟨hjk, hget1, _⟩ := extractUniqDiff_mem ks u0 u1 j w hw
+      have hallSame : ∀ (ds : List (FunId × (List Bool × Bool))) (m : UniqSigs),
+          (∀ p ∈ ds, p.1 = j → p.2 = w) → (∃ v, (j, v) ∈ ds) →
+          (applyUniqOps ds m).get? j = some w := by
+        intro ds
+        induction ds with
+        | nil => intro _ _ ⟨_, h⟩; cases h
+        | cons d rest ih =>
+            intro m hs hm
+            rw [applyUniqOps_cons]
+            by_cases hrest : ∃ v, (j, v) ∈ rest
+            · exact ih _ (fun p hp => hs p (List.mem_cons_of_mem _ hp)) hrest
+            · have hnot : ∀ p ∈ rest, p.1 ≠ j := fun p hp hpj => hrest ⟨p.2, hpj ▸ hp⟩
+              rw [applyUniqOps_get?_of_not_mem rest j hnot]
+              rcases hm with ⟨v, hv⟩
+              rcases List.mem_cons.mp hv with rfl | hmr
+              · have hvw : v = w := hs (j, v) (List.mem_cons_self ..) rfl
+                rw [hvw, live_natMap_get?_insert_eq]
+              · exact absurd ⟨v, hmr⟩ hrest
+      have hdiffJ : (applyUniqOps diff u2).get? j = some w :=
+        hallSame diff u2 (fun p hp hpj => by
+          obtain ⟨_, hg1, _⟩ := extractUniqDiff_mem ks u0 u1 p.1 p.2 hp
+          rw [hpj, hget1] at hg1; exact (Option.some.inj hg1).symm) ⟨w, hw⟩
+      rw [hdiffJ, ← hget1]
+      exact applyUniqOps_get?_eq_of_eq ops (hagree j hjk)
+    · have hnotD : ∀ p ∈ diff, p.1 ≠ j := fun p hp hpj => hjm ⟨p.2, hpj ▸ hp⟩
+      rw [applyUniqOps_get?_of_not_mem diff j hnotD]
+      by_cases hjk : j ∈ ks
+      · have heq01 : u1.get? j = u0.get? j := by
+          cases h1 : u1.get? j with
+          | none =>
+              have hs := applyUniqOps_isSome ops u0 (fun p hp => (hsub p hp).2) j
+              rw [show applyUniqOps ops u0 = u1 from rfl, h1] at hs
+              cases h0 : u0.get? j with
+              | none => rfl
+              | some _ => rw [h0] at hs; cases hs
+          | some w =>
+              cases heqb : (some w == u0.get? j) with
+              | true => exact beq_iff_eq.mp heqb
+              | false =>
+                  exfalso
+                  have hmem : (j, w) ∈ diff := by
+                    unfold diff extractUniqDiff
+                    rw [List.mem_filterMap]
+                    refine ⟨j, hjk, ?_⟩
+                    simp only [h1, heqb, Bool.false_eq_true, ↓reduceIte]
+                  exact hjm ⟨w, hmem⟩
+        have h12 : (applyUniqOps ops u0).get? j = (applyUniqOps ops u2).get? j :=
+          applyUniqOps_get?_eq_of_eq ops (hagree j hjk)
+        rw [← h12]
+        exact (hagree j hjk).symm.trans heq01.symm
+      · have hnotO : ∀ p ∈ ops, p.1 ≠ j := fun p hp hpj => hjk (hpj ▸ (hsub p hp).1)
+        exact (applyUniqOps_get?_of_not_mem ops j hnotO u2).symm
+
+private theorem dirty_fold_diff_preserves (diff : List (FunId × (List Bool × Bool)))
+    (uAcc uniqs : UniqSigs) (dirty : Src.NatSet)
+    (hinv : ∀ g, dirty.contains g = false → uAcc.get? g = uniqs.get? g) :
+    ∀ g, (diff.foldl (fun d p => Src.NatSet.insert d p.1) dirty).contains g = false →
+      (applyUniqOps diff uAcc).get? g = uniqs.get? g := by
+  have hmono : ∀ (ds : List (FunId × (List Bool × Bool))) (d : Src.NatSet) (g : FunId),
+      (ds.foldl (fun d0 p => Src.NatSet.insert d0 p.1) d).contains g = false →
+      d.contains g = false ∧ ∀ p ∈ ds, p.1 ≠ g := by
+    intro ds
+    induction ds with
+    | nil => intro d g hg; exact ⟨hg, fun _ h => by cases h⟩
+    | cons p rest ih =>
+        intro d g hg
+        simp only [List.foldl_cons] at hg
+        obtain ⟨hd1, hrest⟩ := ih _ g hg
+        have hgp : p.1 ≠ g := fun h => by subst h; rw [live_natSet_contains_insert_self] at hd1; cases hd1
+        have hd0 : d.contains g = false := by
+          cases hc : d.contains g with
+          | false => rfl
+          | true => rw [live_natSet_contains_insert_of_contains d p.1 g hc] at hd1; cases hd1
+        refine ⟨hd0, fun q hq => ?_⟩
+        rcases List.mem_cons.mp hq with rfl | hr
+        · exact hgp
+        · exact hrest q hr
+  intro g hg
+  obtain ⟨hd0, hnot⟩ := hmono diff dirty g hg
+  rw [applyUniqOps_get?_of_not_mem diff g hnot]
+  exact hinv g hd0
+
+/-- Speculative parallel `refineUniqPassJ`: runs `refineUniqCodeJ` across all functions in parallel
+producing per-function `(ju', ch', diff)` deltas, and replays in exact `0 .. F.size - 1` order
+with O(|diff|) zero-recompute commits for every function whose dependencies are clean (even on
+Iteration 1 when `ch' = true`). -/
+def refineUniqPassJPar (workers : Nat) (F : Fir.Program) (borrows : BorrowSigs)
+    (annotated : Src.NatMap ACode) (depsArr : Array (List FunId)) (ensureMap : Src.NatMap VSet)
+    (uniqs : UniqSigs) (jMaps : Src.NatMap JUniq) (natCells : Bool := false) :
+    UniqSigs × Src.NatMap JUniq × Bool :=
+  if workers ≤ 1 || F.size ≤ 1 then
+    refineUniqPassJ F borrows annotated ensureMap uniqs jMaps natCells
+  else
+    let arrUniqueOk := ctor0Valid F.ctors (Fir.arrInfo 0)
+    let specArr : Array (Option (JUniq × Bool × List (FunId × (List Bool × Bool)))) :=
+      Par.parMapRangeWeighted workers (fun f => ((F.fun? f).map (·.vars + 1)).getD 1) F.size fun f =>
+        match F.fun? f, annotated.get? f with
+        | some fd, some ab =>
+          let bs := borrows.getD f []
+          let us := (uniqs.getD f ([], false)).1
+          let initUniq := VSet.ofVars (Ctx.entryUnique (fd.params.map (·.1)) bs us)
+          let ju0 := jMaps.getD f .leaf
+          let ev := ensureMap.getD f .leaf
+          let (u1', ju1', ch1') :=
+            refineUniqCodeJ borrows arrUniqueOk f .leaf ev .leaf initUniq (uniqs, ju0, false) natCells F.known.natSucc ab
+          let deps := depsArr.getD f (f :: acodeCallees ab)
+          let diff := extractUniqDiff (f :: deps) uniqs u1'
+          some (ju1', ch1', diff)
+        | _, _ => none
+    let (uRes, jmRes, chRes, _) :=
+      (List.range F.size).foldl (fun (uAcc, jmAcc, chAcc, dirty) f =>
+        match F.fun? f, annotated.get? f with
+        | some fd, some ab =>
+          let ju0 := jmAcc.getD f .leaf
+          let deps := depsArr.getD f (f :: acodeCallees ab)
+          let clean := !dirty.contains f && deps.all fun g => !dirty.contains g
+          if clean then
+            match specArr[f]? with
+            | some (some (ju1', ch1', diff)) =>
+                let u' := applyUniqOps diff uAcc
+                let dirty' := diff.foldl (fun d p => Src.NatSet.insert d p.1) dirty
+                (u', jmAcc.insert f ju1', chAcc || ch1', dirty')
+            | _ =>
+                let bs := borrows.getD f []
+                let us := (uAcc.getD f ([], false)).1
+                let initUniq := VSet.ofVars (Ctx.entryUnique (fd.params.map (·.1)) bs us)
+                let ev := ensureMap.getD f .leaf
+                let (u', ju', ch') := refineUniqCodeJ borrows arrUniqueOk f .leaf ev .leaf initUniq (uAcc, ju0, chAcc) natCells F.known.natSucc ab
+                let dirty' := (f :: deps).foldl (fun d g => if u'.get? g == uAcc.get? g then d else Src.NatSet.insert d g) dirty
+                (u', jmAcc.insert f ju', ch', dirty')
+          else
+            let bs := borrows.getD f []
+            let us := (uAcc.getD f ([], false)).1
+            let initUniq := VSet.ofVars (Ctx.entryUnique (fd.params.map (·.1)) bs us)
+            let ev := ensureMap.getD f .leaf
+            let (u', ju', ch') := refineUniqCodeJ borrows arrUniqueOk f .leaf ev .leaf initUniq (uAcc, ju0, chAcc) natCells F.known.natSucc ab
+            let dirty' := (f :: deps).foldl (fun d g => if u'.get? g == uAcc.get? g then d else Src.NatSet.insert d g) dirty
+            (u', jmAcc.insert f ju', ch', dirty')
+        | _, _ => (uAcc, jmAcc, chAcc, dirty)) (uniqs, jMaps, false, (.leaf : Src.NatSet))
+    (uRes, jmRes, chRes)
+
+private theorem dirty_fold_preserves (u' uAcc uniqs : UniqSigs) (f : FunId) (ab : ACode)
+    (honly : ∀ h, h ≠ f → h ∉ acodeCallees ab → u'.get? h = uAcc.get? h)
+    (deps : List FunId) (hsub : ∀ g ∈ acodeCallees ab, g ∈ deps)
+    (dirty : Src.NatSet) (hinv : ∀ g, dirty.contains g = false → uAcc.get? g = uniqs.get? g) :
+    ∀ g, ((f :: deps).foldl (fun d k => if u'.get? k == uAcc.get? k then d else Src.NatSet.insert d k) dirty).contains g = false →
+      u'.get? g = uniqs.get? g := by
+  have hmono : ∀ (ks : List FunId) (d : Src.NatSet) (g : FunId),
+      (ks.foldl (fun d0 k => if u'.get? k == uAcc.get? k then d0 else Src.NatSet.insert d0 k) d).contains g = false →
+      d.contains g = false ∧ (g ∈ ks → u'.get? g = uAcc.get? g) := by
+    intro ks
+    induction ks with
+    | nil => intro d g hg; exact ⟨hg, fun hm => by cases hm⟩
+    | cons k rest ih =>
+        intro d g hg
+        simp only [List.foldl_cons] at hg
+        obtain ⟨hd1, hrest⟩ := ih _ g hg
+        by_cases heq : u'.get? k = uAcc.get? k
+        · have heqb : (u'.get? k == uAcc.get? k) = true := beq_iff_eq.mpr heq
+          simp only [heqb, ↓reduceIte] at hd1
+          refine ⟨hd1, fun hm => ?_⟩
+          rcases List.mem_cons.mp hm with rfl | hr
+          · exact heq
+          · exact hrest hr
+        · have heqb : (u'.get? k == uAcc.get? k) = false := beq_false_of_ne heq
+          simp only [heqb, Bool.false_eq_true, ↓reduceIte] at hd1
+          have hgk : g ≠ k := fun h => by subst h; rw [live_natSet_contains_insert_self] at hd1; cases hd1
+          have hd0 : d.contains g = false := by
+            cases hc : d.contains g with
+            | false => rfl
+            | true => rw [live_natSet_contains_insert_of_contains d k g hc] at hd1; cases hd1
+          refine ⟨hd0, fun hm => ?_⟩
+          rcases List.mem_cons.mp hm with rfl | hr
+          · exact absurd rfl hgk
+          · exact hrest hr
+  intro g hg
+  obtain ⟨hd0, hmem⟩ := hmono (f :: deps) dirty g hg
+  have hacc := hinv g hd0
+  by_cases hgf : g = f
+  · exact (hmem (hgf ▸ List.mem_cons_self ..)).trans hacc
+  · by_cases hgc : g ∈ acodeCallees ab
+    · exact (hmem (List.mem_cons_of_mem _ (hsub g hgc))).trans hacc
+    · exact (honly g hgf hgc).trans hacc
+
+private theorem refineUniqPassJPar_eq (workers : Nat) (F : Fir.Program) (borrows : BorrowSigs)
+    (annotated : Src.NatMap ACode) (depsArr : Array (List FunId))
+    (hdeps : ∀ f ab, f < F.size → annotated.get? f = some ab → depsArr[f]? = some (f :: acodeCallees ab))
+    (ensureMap : Src.NatMap VSet) (uniqs : UniqSigs) (jMaps : Src.NatMap JUniq) (natCells : Bool) :
+    refineUniqPassJPar workers F borrows annotated depsArr ensureMap uniqs jMaps natCells =
+      refineUniqPassJ F borrows annotated ensureMap uniqs jMaps natCells := by
+  unfold refineUniqPassJPar refineUniqPassJ
+  split
+  · rfl
+  · dsimp only
+    let arrUniqueOk := ctor0Valid F.ctors (Fir.arrInfo 0)
+    let specFn : Nat → Option (JUniq × Bool × List (FunId × (List Bool × Bool))) := fun f =>
+      match F.fun? f, annotated.get? f with
+      | some fd, some ab =>
+        let bs := borrows.getD f []
+        let us := (uniqs.getD f ([], false)).1
+        let initUniq := VSet.ofVars (Ctx.entryUnique (fd.params.map (·.1)) bs us)
+        let ju0 := jMaps.getD f .leaf
+        let ev := ensureMap.getD f .leaf
+        let (u1', ju1', ch1') :=
+          refineUniqCodeJ borrows arrUniqueOk f .leaf ev .leaf initUniq (uniqs, ju0, false) natCells F.known.natSucc ab
+        let deps := depsArr.getD f (f :: acodeCallees ab)
+        let diff := extractUniqDiff (f :: deps) uniqs u1'
+        some (ju1', ch1', diff)
+      | _, _ => none
+    let specArr : Array (Option (JUniq × Bool × List (FunId × (List Bool × Bool)))) :=
+      Par.parMapRangeWeighted workers (fun f => ((F.fun? f).map (·.vars + 1)).getD 1) F.size specFn
+    have hspecEq : specArr = (List.range F.size).toArray.map specFn :=
+      Par.parMapRangeWeighted_eq workers _ F.size specFn
+    have hloop : ∀ (rem lo : Nat) (uAcc : UniqSigs) (jmAcc : Src.NatMap JUniq) (chAcc : Bool) (dirty : Src.NatSet),
+        lo + rem ≤ F.size →
+        (∀ g, dirty.contains g = false → uAcc.get? g = uniqs.get? g) →
+        (∀ k, lo ≤ k → jmAcc.get? k = jMaps.get? k) →
+        let r := (List.range' lo rem).foldl (fun (uAcc, jmAcc, chAcc, dirty) f =>
+          match F.fun? f, annotated.get? f with
+          | some fd, some ab =>
+            let ju0 := jmAcc.getD f .leaf
+            let deps := depsArr.getD f (f :: acodeCallees ab)
+            let clean := !dirty.contains f && deps.all fun g => !dirty.contains g
+            if clean then
+              match specArr[f]? with
+              | some (some (ju1', ch1', diff)) =>
+                  let u' := applyUniqOps diff uAcc
+                  let dirty' := diff.foldl (fun d p => Src.NatSet.insert d p.1) dirty
+                  (u', jmAcc.insert f ju1', chAcc || ch1', dirty')
+              | _ =>
+                  let bs := borrows.getD f []
+                  let us := (uAcc.getD f ([], false)).1
+                  let initUniq := VSet.ofVars (Ctx.entryUnique (fd.params.map (·.1)) bs us)
+                  let ev := ensureMap.getD f .leaf
+                  let (u', ju', ch') := refineUniqCodeJ borrows arrUniqueOk f .leaf ev .leaf initUniq (uAcc, ju0, chAcc) natCells F.known.natSucc ab
+                  let dirty' := (f :: deps).foldl (fun d g => if u'.get? g == uAcc.get? g then d else Src.NatSet.insert d g) dirty
+                  (u', jmAcc.insert f ju', ch', dirty')
+            else
+              let bs := borrows.getD f []
+              let us := (uAcc.getD f ([], false)).1
+              let initUniq := VSet.ofVars (Ctx.entryUnique (fd.params.map (·.1)) bs us)
+              let ev := ensureMap.getD f .leaf
+              let (u', ju', ch') := refineUniqCodeJ borrows arrUniqueOk f .leaf ev .leaf initUniq (uAcc, ju0, chAcc) natCells F.known.natSucc ab
+              let dirty' := (f :: deps).foldl (fun d g => if u'.get? g == uAcc.get? g then d else Src.NatSet.insert d g) dirty
+              (u', jmAcc.insert f ju', ch', dirty')
+          | _, _ => (uAcc, jmAcc, chAcc, dirty)) (uAcc, jmAcc, chAcc, dirty)
+        (r.1, r.2.1, r.2.2.1) =
+          (List.range' lo rem).foldl (fun (uAcc, jmAcc, chAcc) f =>
+            match F.fun? f, annotated.get? f with
+            | some fd, some ab =>
+              let bs := borrows.getD f []
+              let us := (uAcc.getD f ([], false)).1
+              let initUniq := VSet.ofVars (Ctx.entryUnique (fd.params.map (·.1)) bs us)
+              let ju0 := jmAcc.getD f .leaf
+              let ev := ensureMap.getD f .leaf
+              let (u', ju', ch') := refineUniqCodeJ borrows arrUniqueOk f .leaf ev .leaf initUniq (uAcc, ju0, chAcc) natCells F.known.natSucc ab
+              (u', jmAcc.insert f ju', ch')
+            | _, _ => (uAcc, jmAcc, chAcc)) (uAcc, jmAcc, chAcc) := by
+      intro rem
+      induction rem with
+      | zero => intro _ _ _ _ _ _ _ _; rfl
+      | succ rem ih =>
+          intro lo uAcc jmAcc chAcc dirty hle hdirty hjm
+          have hlt : lo < F.size := by omega
+          simp only [List.range'_succ, List.foldl_cons]
+          cases hfd : F.fun? lo with
+          | none =>
+              exact ih (lo + 1) uAcc jmAcc chAcc dirty (by omega) hdirty (fun k hk => hjm k (by omega))
+          | some fd =>
+              cases hab : annotated.get? lo with
+              | none =>
+                  exact ih (lo + 1) uAcc jmAcc chAcc dirty (by omega) hdirty (fun k hk => hjm k (by omega))
+              | some ab =>
+                  dsimp only
+                  have hdepsLo : depsArr.getD lo (lo :: acodeCallees ab) = lo :: acodeCallees ab := by
+                    have hd := hdeps lo ab hlt hab
+                    have hltD : lo < depsArr.size := (Array.getElem?_eq_some_iff.mp hd).1
+                    simp only [Array.getD, hltD, ↓reduceDIte]
+                    rw [Array.getElem?_eq_getElem hltD] at hd
+                    exact Option.some.inj hd
+                  have hjmLo : jmAcc.getD lo .leaf = jMaps.getD lo .leaf := by
+                    unfold Src.NatMap.getD; rw [hjm lo (Nat.le_refl _)]
+                  have hjmNext : ∀ (ju' : JUniq) (k : Nat), lo + 1 ≤ k → (jmAcc.insert lo ju').get? k = jMaps.get? k := by
+                    intro ju' k hk
+                    rw [live_natMap_get?_insert_ne jmAcc lo k ju' (by omega)]
+                    exact hjm k (by omega)
+                  have hdirtyFallback : ∀ g,
+                      ((lo :: depsArr.getD lo (lo :: acodeCallees ab)).foldl (fun d k =>
+                        if (refineUniqCodeJ borrows arrUniqueOk lo .leaf (ensureMap.getD lo .leaf) .leaf
+                            (VSet.ofVars (Ctx.entryUnique (fd.params.map (·.1)) (borrows.getD lo []) (uAcc.getD lo ([], false)).1))
+                            (uAcc, jmAcc.getD lo .leaf, chAcc) natCells F.known.natSucc ab).1.get? k == uAcc.get? k
+                        then d else Src.NatSet.insert d k) dirty).contains g = false →
+                      (refineUniqCodeJ borrows arrUniqueOk lo .leaf (ensureMap.getD lo .leaf) .leaf
+                        (VSet.ofVars (Ctx.entryUnique (fd.params.map (·.1)) (borrows.getD lo []) (uAcc.getD lo ([], false)).1))
+                        (uAcc, jmAcc.getD lo .leaf, chAcc) natCells F.known.natSucc ab).1.get? g = uniqs.get? g := by
+                    rw [hdepsLo]
+                    exact dirty_fold_preserves _ uAcc uniqs lo ab
+                      (fun h hnf hnc => refineUniqCodeJ_only_touches borrows arrUniqueOk lo .leaf
+                        (ensureMap.getD lo .leaf) .leaf _ (uAcc, jmAcc.getD lo .leaf, chAcc)
+                        natCells F.known.natSucc ab h hnf hnc)
+                      (lo :: acodeCallees ab) (fun g hm => List.mem_cons_of_mem _ hm) dirty hdirty
+                  split
+                  · rename_i hcl
+                    simp only [Bool.and_eq_true, Bool.not_eq_true', List.all_eq_true] at hcl
+                    obtain ⟨hndLo, hallNd⟩ := hcl
+                    rw [hdepsLo] at hallNd
+                    have hloEq : uniqs.get? lo = uAcc.get? lo := (hdirty lo hndLo).symm
+                    have hcallsEq : ∀ g ∈ acodeCallees ab, uniqs.get? g = uAcc.get? g := fun g hm =>
+                      (hdirty g (hallNd g (List.mem_cons_of_mem _ hm))).symm
+                    have hspecGet : specArr[lo]? = some (specFn lo) := by
+                      rw [hspecEq]; simp [hlt]
+                    rw [hspecGet]
+                    dsimp only [specFn]
+                    rw [hfd, hab]
+                    let initU := VSet.ofVars (Ctx.entryUnique (fd.params.map (·.1)) (borrows.getD lo []) (uniqs.getD lo ([], false)).1)
+                    let r1 := refineUniqCodeJ borrows arrUniqueOk lo .leaf (ensureMap.getD lo .leaf) .leaf initU
+                      (uniqs, jMaps.getD lo .leaf, false) natCells F.known.natSucc ab
+                    have husEq : (uAcc.getD lo ([], false)).1 = (uniqs.getD lo ([], false)).1 := by
+                      unfold Src.NatMap.getD; rw [hloEq]
+                    obtain ⟨ops, hops, hr1u, hr2⟩ := refineUniqCodeJ_local borrows arrUniqueOk lo .leaf
+                      (ensureMap.getD lo .leaf) .leaf initU uniqs uAcc (jMaps.getD lo .leaf) chAcc
+                      natCells F.known.natSucc ab hloEq hcallsEq
+                    have hdiffEq : applyUniqOps (extractUniqDiff (lo :: depsArr.getD lo (lo :: acodeCallees ab)) uniqs r1.1) uAcc =
+                        applyUniqOps ops uAcc := by
+                      rw [hdepsLo, hr1u]
+                      apply applyUniqOps_extractDiff_eq (lo :: lo :: acodeCallees ab) ops uniqs uAcc
+                      · intro p hp
+                        obtain ⟨hm, hs⟩ := hops p hp
+                        exact ⟨hm.elim (fun h => h ▸ List.mem_cons_self ..) (fun h => List.mem_cons_of_mem _ (List.mem_cons_of_mem _ h)), hs⟩
+                      · intro g hg
+                        rcases List.mem_cons.mp hg with rfl | hg1
+                        · exact hloEq
+                        · rcases List.mem_cons.mp hg1 with rfl | hg2
+                          · exact hloEq
+                          · exact hcallsEq g hg2
+                    rw [husEq, hjmLo, hr2, ← hdiffEq]
+                    exact ih (lo + 1) _ (jmAcc.insert lo r1.2.1) (chAcc || r1.2.2) _ (by omega)
+                      (dirty_fold_diff_preserves _ uAcc uniqs dirty hdirty) (hjmNext _)
+                  · exact ih (lo + 1) _ _ _ _ (by omega) hdirtyFallback (hjmNext _)
+    have hrg := hloop F.size 0 uniqs jMaps false .leaf (by omega) (fun _ _ => rfl) (fun _ _ => rfl)
+    rw [← List.range_eq_range'] at hrg
+    simpa only [] using hrg
+
+def uniqFixLoopJFullPar (workers : Nat) (F : Fir.Program) (borrows : BorrowSigs)
+    (annotated : Src.NatMap ACode) (depsArr : Array (List FunId)) (ensureMap : Src.NatMap VSet)
+    (natCells : Bool := false) :
+    Nat → UniqSigs → Src.NatMap JUniq → UniqSigs × Src.NatMap JUniq
+  | 0, uniqs, jMaps => (uniqs, jMaps)
+  | fuel + 1, uniqs, jMaps =>
+    let (uniqs', jMaps', changed) :=
+      refineUniqPassJPar workers F borrows annotated depsArr ensureMap uniqs jMaps natCells
+    if changed then
+      uniqFixLoopJFullPar workers F borrows annotated depsArr ensureMap natCells fuel uniqs' jMaps'
+    else (uniqs', jMaps')
+
+private theorem uniqFixLoopJFullPar_eq (workers : Nat) (F : Fir.Program) (borrows : BorrowSigs)
+    (annotated : Src.NatMap ACode) (depsArr : Array (List FunId))
+    (hdeps : ∀ f ab, f < F.size → annotated.get? f = some ab → depsArr[f]? = some (f :: acodeCallees ab))
+    (ensureMap : Src.NatMap VSet) (natCells : Bool) :
+    ∀ fuel uniqs jMaps,
+      uniqFixLoopJFullPar workers F borrows annotated depsArr ensureMap natCells fuel uniqs jMaps =
+        uniqFixLoopJFull F borrows annotated ensureMap natCells fuel uniqs jMaps
+  | 0, _, _ => rfl
+  | fuel + 1, uniqs, jMaps => by
+      unfold uniqFixLoopJFullPar uniqFixLoopJFull
+      rw [refineUniqPassJPar_eq workers F borrows annotated depsArr hdeps ensureMap uniqs jMaps natCells]
+      dsimp only
+      split
+      · exact uniqFixLoopJFullPar_eq workers F borrows annotated depsArr hdeps ensureMap natCells fuel _ _
+      · rfl
+
+/-- Deterministic `workers`-way parallel `inferUniqsWithJ`. -/
+def inferUniqsWithJPar (workers : Nat) (F : Fir.Program) (borrows : BorrowSigs)
+    (annotated : Src.NatMap ACode) (useJoinUniq : Bool := true)
+    (ensureMap : Src.NatMap VSet := .leaf) (natCells : Bool := false) :
+    UniqSigs × Src.NatMap JUniq :=
+  let expSet := VSet.ofVars F.exports
+  let init : UniqSigs := (List.range F.size).foldl (fun m f =>
+    match F.fun? f with
+    | none => m
+    | some fd =>
+      let isExp := expSet.contains f
+      let bs := borrows.getD f []
+      let us := (List.range fd.params.length).map fun i =>
+        if isExp then false else !(bs.getD i false)
+      m.insert f (us, true)) .leaf
+  let initJ : Src.NatMap JUniq :=
+    if useJoinUniq then
+      Par.parMapNatMap workers (fun ab => ab.sz + 1) (fun ab => seedACodeJUniq .leaf ab) annotated
+    else .leaf
+  let depsArr : Array (List FunId) :=
+    if workers ≤ 1 || F.size ≤ 1 then #[]
+    else Par.parMapRangeWeighted workers (fun f => ((F.fun? f).map (·.vars + 1)).getD 1) F.size fun f =>
+      match annotated.get? f with
+      | some ab => f :: acodeCallees ab
+      | none => []
+  uniqFixLoopJFullPar workers F borrows annotated depsArr ensureMap natCells 64 init initJ
+
+theorem inferUniqsWithJ_par_eq (workers : Nat) (F : Fir.Program) (borrows : BorrowSigs)
+    (annotated : Src.NatMap ACode) (useJoinUniq : Bool) (ensureMap : Src.NatMap VSet)
+    (natCells : Bool) :
+    inferUniqsWithJPar workers F borrows annotated useJoinUniq ensureMap natCells =
+      inferUniqsWithJ F borrows annotated useJoinUniq ensureMap natCells := by
+  unfold inferUniqsWithJPar inferUniqsWithJ
+  dsimp only
+  simp only [Par.parMapNatMap_eq]
+  by_cases hpar : (decide (workers ≤ 1) || decide (F.size ≤ 1)) = true
+  · simp only [hpar, ↓reduceIte]
+    have hloop : ∀ fuel u j,
+        uniqFixLoopJFullPar workers F borrows annotated #[] ensureMap natCells fuel u j =
+          uniqFixLoopJFull F borrows annotated ensureMap natCells fuel u j := by
+      intro fuel
+      induction fuel with
+      | zero => intro _ _; rfl
+      | succ fuel ih =>
+          intro u j
+          unfold uniqFixLoopJFullPar uniqFixLoopJFull refineUniqPassJPar
+          simp only [hpar, ↓reduceIte]
+          split
+          · exact ih _ _
+          · rfl
+    exact hloop 64 _ _
+  · simp only [hpar, Bool.false_eq_true, ↓reduceIte]
+    apply uniqFixLoopJFullPar_eq workers F borrows annotated _ _ ensureMap natCells 64 _ _
+    intro f ab hlt hab
+    rw [Par.parMapRangeWeighted_eq]
+    simp [hlt, hab]
+
+/-- Deterministic `workers`-way parallel `inferUniqs`. -/
+def inferUniqsPar (workers : Nat) (F : Fir.Program) (borrows : BorrowSigs)
+    (annotated : Src.NatMap ACode) (useJoinUniq : Bool := true)
+    (ensureMap : Src.NatMap VSet := .leaf) (natCells : Bool := false) : UniqSigs :=
+  (inferUniqsWithJPar workers F borrows annotated useJoinUniq ensureMap natCells).1
+
+theorem inferUniqs_par_eq (workers : Nat) (F : Fir.Program) (borrows : BorrowSigs)
+    (annotated : Src.NatMap ACode) (useJoinUniq : Bool) (ensureMap : Src.NatMap VSet)
+    (natCells : Bool) :
+    inferUniqsPar workers F borrows annotated useJoinUniq ensureMap natCells =
+      inferUniqs F borrows annotated useJoinUniq ensureMap natCells := by
+  unfold inferUniqsPar inferUniqs
+  rw [inferUniqsWithJ_par_eq]
+
+/-- Deterministic `workers`-way parallel `liveMapFull`. -/
+def liveMapFullPar (workers : Nat) (F : Fir.Program) (noResetMap : Src.NatMap VSet := .leaf) :
+    Src.NatMap Code × BorrowSigs × UniqSigs :=
+  let borrows := inferBorrowsWithPar workers F true
+  let annotatedPairs : Src.NatMap (ACode × VSet) :=
+    Par.parMapNatMap workers (fun fd => fd.vars + 1) (fun fd => annotate .leaf fd.body) F.funs
+  let annotatedBodies : Src.NatMap ACode := annotatedPairs.map (·.1)
+  let uniqs := inferUniqsPar workers F borrows annotatedBodies
+  let bodies := Par.parMapWithKeyNatMap workers (fun _ fd => fd.vars + 1) (fun f fd =>
+    let (ab, lb) := (annotatedPairs.get? f).getD (annotate .leaf fd.body)
+    let bs := borrows.getD f []
+    let us := (uniqs.getD f ([], false)).1
+    liveBodyFull F.ctors F.known borrows uniqs bs us (fd.params.map (·.1)) ab lb
+      (noReset := noResetMap.getD f .leaf)) F.funs
+  (bodies, borrows, uniqs)
+
+theorem liveMapFull_par_eq (workers : Nat) (F : Fir.Program)
+    (noResetMap : Src.NatMap VSet := .leaf) :
+    liveMapFullPar workers F noResetMap = liveMapFull F noResetMap := by
+  unfold liveMapFullPar liveMapFull inferBorrows
+  simp only [inferBorrowsWith_par_eq, inferUniqs_par_eq, Par.parMapNatMap_eq, Par.parMapWithKeyNatMap_eq,
+    ← live_mapWithKeyAux_eq_par]
+
+/-- Deterministic `workers`-way parallel `liveMapCellsFull`. -/
+def liveMapCellsFullPar (workers : Nat) (F : Fir.Program)
+    (noResetMap : Src.NatMap VSet := .leaf) :
+    Src.NatMap Code × BorrowSigs × UniqSigs :=
+  let borrows := inferBorrowsWithPar workers F true (natCells := true)
+  let annotatedPairs : Src.NatMap (ACode × VSet) :=
+    Par.parMapNatMap workers (fun fd => fd.vars + 1) (fun fd => annotate .leaf fd.body) F.funs
+  let annotatedBodies : Src.NatMap ACode := annotatedPairs.map (·.1)
+  let uniqs := inferUniqsPar workers F borrows annotatedBodies (useJoinUniq := true) (ensureMap := .leaf)
+    (natCells := true)
+  let bodies := Par.parMapWithKeyNatMap workers (fun _ fd => fd.vars + 1) (fun f fd =>
+    let (ab, lb) := (annotatedPairs.get? f).getD (annotate .leaf fd.body)
+    let bs := borrows.getD f []
+    let us := (uniqs.getD f ([], false)).1
+    liveBodyFull F.ctors F.known borrows uniqs bs us (fd.params.map (·.1)) ab lb
+      (natCells := true) (noReset := noResetMap.getD f .leaf)) F.funs
+  (bodies, borrows, uniqs)
+
+theorem liveMapCellsFull_par_eq (workers : Nat) (F : Fir.Program)
+    (noResetMap : Src.NatMap VSet := .leaf) :
+    liveMapCellsFullPar workers F noResetMap = liveMapCellsFull F noResetMap := by
+  unfold liveMapCellsFullPar liveMapCellsFull
+  simp only [inferBorrowsWith_par_eq, inferUniqs_par_eq, Par.parMapNatMap_eq, Par.parMapWithKeyNatMap_eq,
+    ← live_mapWithKeyAux_eq_par]
+
+/-- Deterministic `workers`-way parallel `liveMapArrCells`. -/
+def liveMapArrCellsPar (workers : Nat) (F : Fir.Program) :
+    Src.NatMap Code × BorrowSigs × UniqSigs :=
+  let borrows := inferBorrowsWithPar workers F false (natCells := true)
+  let annotatedPairs : Src.NatMap (ACode × VSet) :=
+    Par.parMapNatMap workers (fun fd => fd.vars + 1) (fun fd => annotate .leaf fd.body) F.funs
+  let annotatedBodies : Src.NatMap ACode := annotatedPairs.map (·.1)
+  let ensureMap0 := collectEnsureVarsPar workers F (natCells := true)
+  let (uniqs0, jMaps0) := inferUniqsWithJPar workers F borrows annotatedBodies true ensureMap0 (natCells := true)
+  let ensureMap := pruneEnsureMapPar workers F borrows annotatedBodies uniqs0 jMaps0 ensureMap0
+    (natCells := true)
+  let uniqs := inferUniqsPar workers F borrows annotatedBodies true ensureMap (natCells := true)
+  let bodies := Par.parMapWithKeyNatMap workers (fun _ fd => fd.vars + 1) (fun f fd =>
+    let (ab, lb) := (annotatedPairs.get? f).getD (annotate .leaf fd.body)
+    let bs := borrows.getD f []
+    liveBodyWithAnnotated borrows bs (fd.params.map (·.1)) ab lb (ensureMap.getD f .leaf)
+      (natCells := true) (succ := F.known.natSucc)) F.funs
+  (bodies, borrows, uniqs)
+
+theorem liveMapArrCells_par_eq (workers : Nat) (F : Fir.Program) :
+    liveMapArrCellsPar workers F = liveMapArrCells F := by
+  unfold liveMapArrCellsPar liveMapArrCells
+  simp only [inferBorrowsWith_par_eq, inferUniqsWithJ_par_eq, inferUniqs_par_eq, Par.parMapNatMap_eq,
+    collectEnsureVars_par_eq, pruneEnsureMap_par_eq, Par.parMapWithKeyNatMap_eq, ← live_mapWithKeyAux_eq_par]
+
+/-- Deterministic `workers`-way parallel `liveMapWithArrCells`. -/
+def liveMapWithArrCellsPar (workers : Nat) (F : Fir.Program) : Src.NatMap Code × BorrowSigs :=
+  let borrows := inferBorrowsWithPar workers F false (natCells := true)
+  let bodies := Par.parMapWithKeyNatMap workers (fun _ fd => fd.vars + 1) (fun f fd =>
+    liveBodyWith borrows (borrows.getD f []) (fd.params.map (·.1)) fd.body
+      (natCells := true) (succ := F.known.natSucc)) F.funs
+  (bodies, borrows)
+
+theorem liveMapWithArrCells_par_eq (workers : Nat) (F : Fir.Program) :
+    liveMapWithArrCellsPar workers F = liveMapWithArrCells F := by
+  unfold liveMapWithArrCellsPar liveMapWithArrCells
+  simp only [inferBorrowsWith_par_eq, Par.parMapWithKeyNatMap_eq, ← live_mapWithKeyAux_eq_par]
+
+/-- Deterministic `workers`-way parallel `liveMapArr`. -/
+def liveMapArrPar (workers : Nat) (F : Fir.Program) : Src.NatMap Code × BorrowSigs × UniqSigs :=
+  let borrows := inferBorrowsWithPar workers F false
+  let annotatedPairs : Src.NatMap (ACode × VSet) :=
+    Par.parMapNatMap workers (fun fd => fd.vars + 1) (fun fd => annotate .leaf fd.body) F.funs
+  let annotatedBodies : Src.NatMap ACode := annotatedPairs.map (·.1)
+  let ensureMap0 := collectEnsureVarsPar workers F
+  let (uniqs0, jMaps0) := inferUniqsWithJPar workers F borrows annotatedBodies (useJoinUniq := true)
+    (ensureMap := ensureMap0)
+  let ensureMap := pruneEnsureMapPar workers F borrows annotatedBodies uniqs0 jMaps0 ensureMap0
+  let uniqs := inferUniqsPar workers F borrows annotatedBodies (useJoinUniq := true) (ensureMap := ensureMap)
+  let bodies := Par.parMapWithKeyNatMap workers (fun _ fd => fd.vars + 1) (fun f fd =>
+    let (ab, lb) := (annotatedPairs.get? f).getD (annotate .leaf fd.body)
+    let bs := borrows.getD f []
+    liveBodyWithAnnotated borrows bs (fd.params.map (·.1)) ab lb (ensureMap.getD f .leaf)) F.funs
+  (bodies, borrows, uniqs)
+
+theorem liveMapArr_par_eq (workers : Nat) (F : Fir.Program) :
+    liveMapArrPar workers F = liveMapArr F := by
+  unfold liveMapArrPar liveMapArr
+  simp only [inferBorrowsWith_par_eq, inferUniqsWithJ_par_eq, inferUniqs_par_eq, Par.parMapNatMap_eq,
+    collectEnsureVars_par_eq, pruneEnsureMap_par_eq, Par.parMapWithKeyNatMap_eq, ← live_mapWithKeyAux_eq_par]
+
+/-- Deterministic `workers`-way parallel `liveMapWith`. -/
+def liveMapWithPar (workers : Nat) (F : Fir.Program) : Src.NatMap Code × BorrowSigs :=
+  let borrows := inferBorrowsWithPar workers F true
+  let bodies := Par.parMapWithKeyNatMap workers (fun _ fd => fd.vars + 1) (fun f fd =>
+    liveBodyWith borrows (borrows.getD f []) (fd.params.map (·.1)) fd.body) F.funs
+  (bodies, borrows)
+
+theorem liveMapWith_par_eq (workers : Nat) (F : Fir.Program) :
+    liveMapWithPar workers F = liveMapWith F := by
+  unfold liveMapWithPar liveMapWith inferBorrows
+  simp only [inferBorrowsWith_par_eq, Par.parMapWithKeyNatMap_eq, ← live_mapWithKeyAux_eq_par]
 
 end IxCC.Own.Plain.Live

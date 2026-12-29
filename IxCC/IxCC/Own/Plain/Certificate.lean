@@ -1,6 +1,7 @@
 import IxCC.Own.Plain.Check
 import IxCC.Own.Plain.Owned
 import IxCC.Own.Plain.Auto
+import IxCC.Own.Plain.Par
 import IxCC.Src.Hints
 import IxCC.Anf.Budget
 
@@ -489,5 +490,894 @@ def admitContractHonoured (F : Fir.Program) (p : Proposal) (budget : Nat := capt
     return { source := F, bodies, borrows, uniqs }
   else
     throw (checkContractHonouredRefusal F bodies borrows uniqs)
+
+/-! ## Deterministic `workers`-way parallel `Certificate` encoding & admission -/
+
+private def funWeight (F : Fir.Program) (f : Nat) : Nat :=
+  ((F.fun? f).map (·.vars)).getD 1
+
+/-! ### Parallel `skelMapOf` and `proposalNatCellsPar` -/
+
+private def rebuildSkelMapAux (ctors : List Lam.CtorInfo) (res : Array (Option Skel)) :
+    Src.NatMap Code → Nat → SkelMap × Nat
+  | .leaf, pos => (.leaf, pos)
+  | .node v z o, pos =>
+    match v with
+    | none =>
+      let (z', p1) := rebuildSkelMapAux ctors res z pos
+      let (o', p2) := rebuildSkelMapAux ctors res o p1
+      (.node none z' o', p2)
+    | some c =>
+      let sk := match res[pos]? with | some (some s) => s | _ => skelOf ctors c
+      let (z', p1) := rebuildSkelMapAux ctors res z (pos + 1)
+      let (o', p2) := rebuildSkelMapAux ctors res o p1
+      (.node (some sk) z' o', p2)
+
+private theorem rebuildSkelMapAux_eq (ctors : List Lam.CtorInfo)
+    (full : Array (Nat × Code)) (res : Array (Option Skel))
+    (hres : ∀ (i : Nat) k c, full[i]? = some (k, c) → res[i]? = some (some (skelOf ctors c))) :
+    ∀ (k w : Nat) (m : Src.NatMap Code) (acc : Array (Nat × Code)),
+      Par.ArrayExtends (Par.collectKeyEntriesAux k w m acc) full →
+      rebuildSkelMapAux ctors res m acc.size =
+        (skelMapOf ctors m, (Par.collectKeyEntriesAux k w m acc).size)
+  | _, _, .leaf, _, _ => rfl
+  | k, w, .node v z o, acc, hext => by
+    cases v with
+    | none =>
+      simp only [Par.collectKeyEntriesAux] at hext ⊢
+      have hzo := Par.collectKeyEntriesAux_extends (k + w) (2 * w) o
+        (Par.collectKeyEntriesAux k (2 * w) z acc)
+      have hz := rebuildSkelMapAux_eq ctors full res hres k (2 * w) z acc
+        (Par.arrayExtends_trans hzo hext)
+      have ho := rebuildSkelMapAux_eq ctors full res hres (k + w) (2 * w) o
+        (Par.collectKeyEntriesAux k (2 * w) z acc) hext
+      simp only [rebuildSkelMapAux, skelMapOf, Option.map_none, hz, ho]
+    | some c =>
+      simp only [Par.collectKeyEntriesAux] at hext ⊢
+      let acc1 := acc.push (k, c)
+      have h1z := Par.collectKeyEntriesAux_extends k (2 * w) z acc1
+      have hzo := Par.collectKeyEntriesAux_extends (k + w) (2 * w) o
+        (Par.collectKeyEntriesAux k (2 * w) z acc1)
+      have h1full := Par.arrayExtends_trans h1z (Par.arrayExtends_trans hzo hext)
+      have hposLt : acc.size < acc1.size := by simp [acc1]
+      have hfullAt : full[acc.size]? = some (k, c) := by
+        rw [h1full.2 acc.size hposLt]
+        exact Par.getElem?_push_size acc (k, c)
+      have hresAt : res[acc.size]? = some (some (skelOf ctors c)) := hres acc.size k c hfullAt
+      have hz := rebuildSkelMapAux_eq ctors full res hres k (2 * w) z acc1
+        (Par.arrayExtends_trans hzo hext)
+      have ho := rebuildSkelMapAux_eq ctors full res hres (k + w) (2 * w) o
+        (Par.collectKeyEntriesAux k (2 * w) z acc1) hext
+      have hsz1 : acc1.size = acc.size + 1 := by simp [acc1]
+      rw [hsz1] at hz
+      simp only [rebuildSkelMapAux, skelMapOf, Option.map_some, hresAt, hz, ho, acc1]
+
+/-- Deterministic `workers`-way LPT-balanced parallel `skelMapOf`. -/
+def skelMapOfPar (workers : Nat) (weight : Nat → Code → Nat) (ctors : List Lam.CtorInfo)
+    (bodies : Src.NatMap Code) : SkelMap :=
+  if workers ≤ 1 then skelMapOf ctors bodies
+  else
+    let entries := Par.collectKeyEntriesAux 0 1 bodies #[]
+    if entries.size ≤ 1 then skelMapOf ctors bodies
+    else
+      let results := Par.parMapRangeWeighted workers
+        (fun i => match entries[i]? with | some (k, c) => weight k c | none => 0)
+        entries.size
+        (fun i => match entries[i]? with | some (_, c) => some (skelOf ctors c) | none => none)
+      (rebuildSkelMapAux ctors results bodies 0).1
+
+theorem skelMapOf_par_eq (workers : Nat) (weight : Nat → Code → Nat) (ctors : List Lam.CtorInfo)
+    (bodies : Src.NatMap Code) :
+    skelMapOfPar workers weight ctors bodies = skelMapOf ctors bodies := by
+  unfold skelMapOfPar
+  split
+  · rfl
+  · dsimp only
+    split
+    · rfl
+    · let entries := Par.collectKeyEntriesAux 0 1 bodies #[]
+      rw [Par.parMapRangeWeighted_eq]
+      let results := (List.range entries.size).toArray.map fun i =>
+        match entries[i]? with | some (_, c) => some (skelOf ctors c) | none => none
+      have hres : ∀ (i : Nat) k c, entries[i]? = some (k, c) → results[i]? = some (some (skelOf ctors c)) := by
+        intro i k c hi
+        have hlt : i < entries.size := (Array.getElem?_eq_some_iff.mp hi).1
+        have hidx : results[i]? = some (match entries[i]? with | some (_, c) => some (skelOf ctors c) | none => none) := by
+          simp [results, hlt]
+        rw [hidx, hi]
+      have hrb := rebuildSkelMapAux_eq ctors entries results hres 0 1 bodies #[]
+        (Par.arrayExtends_refl entries)
+      change (rebuildSkelMapAux ctors results bodies (#[] : Array (Nat × Code)).size).1 =
+        skelMapOf ctors bodies
+      rw [hrb]
+
+/-- Deterministic `workers`-way parallel `proposalNatCells`. -/
+def proposalNatCellsPar (workers : Nat) (F : Fir.Program) (bodies : Src.NatMap Code)
+    (borrows : BorrowSigs) (uniqs : UniqSigs) : Proposal :=
+  { format := .natCells
+    bodies := skelMapOfPar workers (fun k _ => funWeight F k) F.ctors bodies
+    borrows := keptBorrows borrows
+    uniqs := keptUniqs uniqs }
+
+theorem proposalNatCells_par_eq (workers : Nat) (F : Fir.Program) (bodies : Src.NatMap Code)
+    (borrows : BorrowSigs) (uniqs : UniqSigs) :
+    proposalNatCellsPar workers F bodies borrows uniqs =
+      proposalNatCells F bodies borrows uniqs := by
+  unfold proposalNatCellsPar proposalNatCells
+  rw [skelMapOf_par_eq]
+
+/-- Deterministic `workers`-way parallel `proposal`. -/
+def proposalPar (workers : Nat) (bodies : Src.NatMap Code) : Proposal :=
+  { format := .v1, bodies := skelMapOfPar workers (fun _ _ => 1) [] bodies }
+
+theorem proposal_par_eq (workers : Nat) (bodies : Src.NatMap Code) :
+    proposalPar workers bodies = proposal bodies := by
+  unfold proposalPar proposal
+  rw [skelMapOf_par_eq]
+
+/-- Deterministic `workers`-way parallel `proposalWith`. -/
+def proposalWithPar (workers : Nat) (bodies : Src.NatMap Code) (borrows : BorrowSigs) : Proposal :=
+  if borrows.toList.any (fun p => p.2.any id) then
+    { format := .v2, bodies := skelMapOfPar workers (fun _ _ => 1) [] bodies,
+      borrows := keptBorrows borrows }
+  else
+    proposalPar workers bodies
+
+theorem proposalWith_par_eq (workers : Nat) (bodies : Src.NatMap Code) (borrows : BorrowSigs) :
+    proposalWithPar workers bodies borrows = proposalWith bodies borrows := by
+  unfold proposalWithPar proposalWith
+  split
+  · rw [skelMapOf_par_eq]
+  · exact proposal_par_eq workers bodies
+
+/-- Deterministic `workers`-way parallel `proposalFull`. -/
+def proposalFullPar (workers : Nat) (F : Fir.Program) (bodies : Src.NatMap Code)
+    (borrows : BorrowSigs) (uniqs : UniqSigs) : Proposal :=
+  if hasReuseMap bodies || uniqs.toList.any (fun p => p.2.1.any id || p.2.2) then
+    { format := .v3
+      bodies := skelMapOfPar workers (fun k _ => funWeight F k) F.ctors bodies
+      borrows := keptBorrows borrows
+      uniqs := keptUniqs uniqs }
+  else
+    proposalWithPar workers bodies borrows
+
+theorem proposalFull_par_eq (workers : Nat) (F : Fir.Program) (bodies : Src.NatMap Code)
+    (borrows : BorrowSigs) (uniqs : UniqSigs) :
+    proposalFullPar workers F bodies borrows uniqs =
+      proposalFull F bodies borrows uniqs := by
+  unfold proposalFullPar proposalFull
+  split
+  · rw [skelMapOf_par_eq]
+  · exact proposalWith_par_eq workers bodies borrows
+
+/-! ### Parallel `bodyMap?` and decoders -/
+
+private structure ZipNode where
+  fuel : Nat
+  sk? : Option Skel
+  fd? : Option Fir.Fun
+  deriving Inhabited
+
+private def collectBodyZipAux :
+    Nat → SkelMap → Src.NatMap Fir.Fun → Array ZipNode → Array ZipNode
+  | 0, _, _, acc => acc
+  | _ + 1, .leaf, .leaf, acc => acc
+  | fuel + 1, .node val z o, .node fd zs os, acc =>
+    let acc1 := acc.push { fuel, sk? := val, fd? := fd }
+    let acc2 := collectBodyZipAux fuel z zs acc1
+    collectBodyZipAux fuel o os acc2
+  | _ + 1, _, _, acc => acc
+
+private theorem collectBodyZipAux_extends :
+    ∀ (fuel : Nat) (m : SkelMap) (source : Src.NatMap Fir.Fun) (acc : Array ZipNode),
+      Par.ArrayExtends acc (collectBodyZipAux fuel m source acc)
+  | 0, _, _, acc => Par.arrayExtends_refl acc
+  | _ + 1, .leaf, .leaf, acc => Par.arrayExtends_refl acc
+  | fuel + 1, .node val z o, .node fd zs os, acc => by
+    simp only [collectBodyZipAux]
+    exact Par.arrayExtends_trans (Par.arrayExtends_push acc _)
+      (Par.arrayExtends_trans (collectBodyZipAux_extends fuel z zs _)
+        (collectBodyZipAux_extends fuel o os _))
+  | _ + 1, .leaf, .node .., acc => Par.arrayExtends_refl acc
+  | _ + 1, .node .., .leaf, acc => Par.arrayExtends_refl acc
+
+private def rebuildBodyZipAux (ctors : List Lam.CtorInfo)
+    (res : Array (Except String (Option Code))) :
+    Nat → SkelMap → Src.NatMap Fir.Fun → Nat → Except String (Src.NatMap Code × Nat)
+  | 0, _, _, _ => throw "own.cert.depth: function-map decoding depth exhausted"
+  | _ + 1, .leaf, .leaf, pos => return (.leaf, pos)
+  | fuel + 1, .node val z o, .node fd zs os, pos => do
+    let body ← match res[pos]? with
+      | some r => r
+      | none => optional? ctors fuel val (fd.map (·.body))
+    let (z', p1) ← rebuildBodyZipAux ctors res fuel z zs (pos + 1)
+    let (o', p2) ← rebuildBodyZipAux ctors res fuel o os p1
+    return (.node body z' o', p2)
+  | _ + 1, _, _, _ =>
+    throw "own.cert.functions: complete source and candidate map shapes differ"
+
+private theorem rebuildBodyZipAux_eq (ctors : List Lam.CtorInfo)
+    (full : Array ZipNode) (res : Array (Except String (Option Code)))
+    (hres : ∀ (i : Nat) (zn : ZipNode), full[i]? = some zn →
+      res[i]? = some (optional? ctors zn.fuel zn.sk? (zn.fd?.map Fir.Fun.body))) :
+    ∀ (fuel : Nat) (m : SkelMap) (source : Src.NatMap Fir.Fun) (acc : Array ZipNode),
+      Par.ArrayExtends (collectBodyZipAux fuel m source acc) full →
+      rebuildBodyZipAux ctors res fuel m source acc.size =
+        (bodyMap? ctors fuel m source).map (·, (collectBodyZipAux fuel m source acc).size)
+  | 0, _, _, _, _ => rfl
+  | _ + 1, .leaf, .leaf, _, _ => rfl
+  | _ + 1, .leaf, .node .., _, _ => rfl
+  | _ + 1, .node .., .leaf, _, _ => rfl
+  | fuel + 1, .node val z o, .node fd zs os, acc, hext => by
+    simp only [collectBodyZipAux] at hext ⊢
+    let zn : ZipNode := { fuel, sk? := val, fd? := fd }
+    let acc1 := acc.push zn
+    have h1z := collectBodyZipAux_extends fuel z zs acc1
+    have hzo := collectBodyZipAux_extends fuel o os (collectBodyZipAux fuel z zs acc1)
+    have h1full := Par.arrayExtends_trans h1z (Par.arrayExtends_trans hzo hext)
+    have hposLt : acc.size < acc1.size := by simp [acc1]
+    have hfullAt : full[acc.size]? = some zn := by
+      rw [h1full.2 acc.size hposLt]
+      exact Par.getElem?_push_size acc zn
+    have hresAt : res[acc.size]? = some (optional? ctors fuel val (fd.map (·.body))) :=
+      hres acc.size zn hfullAt
+    have hz := rebuildBodyZipAux_eq ctors full res hres fuel z zs acc1
+      (Par.arrayExtends_trans hzo hext)
+    have ho := rebuildBodyZipAux_eq ctors full res hres fuel o os
+      (collectBodyZipAux fuel z zs acc1) hext
+    have hsz1 : acc1.size = acc.size + 1 := by simp [acc1]
+    rw [hsz1] at hz
+    unfold rebuildBodyZipAux bodyMap?
+    simp only [hresAt, bind, Except.bind, pure, Except.pure]
+    cases optional? ctors fuel val (fd.map (·.body)) with
+    | error e => rfl
+    | ok body =>
+      dsimp only
+      rw [hz]
+      cases bodyMap? ctors fuel z zs with
+      | error e => rfl
+      | ok z' =>
+        dsimp only [Except.map]
+        rw [ho]
+        cases bodyMap? ctors fuel o os with
+        | error e => rfl
+        | ok o' => rfl
+
+/-- Deterministic `workers`-way parallel `bodyMap?` preserving exact error-first order. -/
+def bodyMapPar? (workers : Nat) (ctors : List Lam.CtorInfo := []) (fuel : Nat)
+    (m : SkelMap) (source : Src.NatMap Fir.Fun) : Except String (Src.NatMap Code) :=
+  if workers ≤ 1 then bodyMap? ctors fuel m source
+  else
+    let work := collectBodyZipAux fuel m source #[]
+    if work.size ≤ 1 then bodyMap? ctors fuel m source
+    else
+      let results := Par.parMapRangeWeighted workers
+        (fun i => match work[i]? with
+          | some zn => (zn.fd?.map (·.vars)).getD 1
+          | none => 0)
+        work.size
+        (fun i => match work[i]? with
+          | some zn => optional? ctors zn.fuel zn.sk? (zn.fd?.map (·.body))
+          | none => .ok none)
+      (rebuildBodyZipAux ctors results fuel m source 0).map Prod.fst
+
+theorem bodyMap_par_eq (workers : Nat) (ctors : List Lam.CtorInfo) (fuel : Nat)
+    (m : SkelMap) (source : Src.NatMap Fir.Fun) :
+    bodyMapPar? workers ctors fuel m source = bodyMap? ctors fuel m source := by
+  unfold bodyMapPar?
+  split
+  · rfl
+  · dsimp only
+    split
+    · rfl
+    · let work := collectBodyZipAux fuel m source #[]
+      rw [Par.parMapRangeWeighted_eq]
+      let results := (List.range work.size).toArray.map fun i =>
+        match work[i]? with
+        | some zn => optional? ctors zn.fuel zn.sk? (zn.fd?.map Fir.Fun.body)
+        | none => .ok none
+      have hres : ∀ (i : Nat) (zn : ZipNode), work[i]? = some zn →
+          results[i]? = some (optional? ctors zn.fuel zn.sk? (zn.fd?.map Fir.Fun.body)) := by
+        intro i zn hi
+        have hlt : i < work.size := (Array.getElem?_eq_some_iff.mp hi).1
+        have hidx : results[i]? = some (match work[i]? with
+            | some zn => optional? ctors zn.fuel zn.sk? (zn.fd?.map Fir.Fun.body)
+            | none => .ok none) := by
+          simp [results, hlt]
+        rw [hidx, hi]
+      have hrb := rebuildBodyZipAux_eq ctors work results hres fuel m source #[]
+        (Par.arrayExtends_refl work)
+      change (rebuildBodyZipAux ctors results fuel m source (#[] : Array ZipNode).size).map Prod.fst =
+        bodyMap? ctors fuel m source
+      rw [hrb]
+      cases bodyMap? ctors fuel m source <;> rfl
+
+/-- Deterministic `workers`-way parallel `decodeNatCells`. -/
+def decodeNatCellsPar (workers : Nat) (F : Fir.Program) (p : Proposal) :
+    Except String (Src.NatMap Code × BorrowSigs × UniqSigs) :=
+  match p.format with
+  | .natCells => return (← bodyMapPar? workers F.ctors maxDepth p.bodies F.funs, p.borrows, p.uniqs)
+  | _ => throw "own.cert.version: not the big-Nat mode's wire format"
+
+theorem decodeNatCells_par_eq (workers : Nat) (F : Fir.Program) (p : Proposal) :
+    decodeNatCellsPar workers F p = decodeNatCells F p := by
+  unfold decodeNatCellsPar decodeNatCells
+  cases p.format <;> simp only [bodyMap_par_eq]
+
+/-- Deterministic `workers`-way parallel `decodeFull`. -/
+def decodeFullPar (workers : Nat) (F : Fir.Program) (p : Proposal) :
+    Except String (Src.NatMap Code × BorrowSigs × UniqSigs) :=
+  match p.format with
+  | .v1 => return (← bodyMapPar? workers F.ctors maxDepth p.bodies F.funs, .leaf, .leaf)
+  | .v2 => return (← bodyMapPar? workers F.ctors maxDepth p.bodies F.funs, p.borrows, .leaf)
+  | .v3 => return (← bodyMapPar? workers F.ctors maxDepth p.bodies F.funs, p.borrows, p.uniqs)
+  | .natCells => throw "own.cert.version: unsupported wire format"
+
+theorem decodeFull_par_eq (workers : Nat) (F : Fir.Program) (p : Proposal) :
+    decodeFullPar workers F p = decodeFull F p := by
+  unfold decodeFullPar decodeFull
+  cases p.format <;> simp only [bodyMap_par_eq]
+
+/-! ### Parallel `paramTotal`, `capturedWork`, `sourceNodes` -/
+
+mutual
+private theorem capturedCode_add (Δ : Src.NatMap Nat) :
+    ∀ (acc : Nat) (c : Code), capturedCode Δ acc c = acc + capturedCode Δ 0 c
+  | acc, .act _ k | acc, .bind _ _ k | acc, .reset _ _ _ _ _ k
+  | acc, .reuse _ _ _ _ _ k | acc, .dropSlot _ k | acc, .ensureUnique _ _ k => by
+    simp only [capturedCode]
+    exact capturedCode_add Δ acc k
+  | acc, .jp j _ captured rec body k => by
+    simp only [capturedCode]
+    rw [capturedCode_add _ (acc + captured.length) body,
+        capturedCode_add _ (0 + captured.length) body,
+        capturedCode_add _ (acc + captured.length + _) k,
+        capturedCode_add _ (0 + captured.length + _) k]
+    omega
+  | acc, .jmp j _ => by simp [capturedCode]
+  | acc, .case _ alts dflt => by
+    simp only [capturedCode]
+    rw [capturedAlts_add Δ acc alts, capturedAlts_add Δ 0 alts,
+        capturedOpt_add Δ (acc + _) dflt, capturedOpt_add Δ (0 + _) dflt]
+    omega
+  | acc, .ret _ | acc, .tcall .. | acc, .trap => by simp [capturedCode]
+
+private theorem capturedAlts_add (Δ : Src.NatMap Nat) :
+    ∀ (acc : Nat) (alts : List Alt), capturedAlts Δ acc alts = acc + capturedAlts Δ 0 alts
+  | acc, [] => by simp [capturedAlts]
+  | acc, .mk _ body :: rest => by
+    simp only [capturedAlts]
+    rw [capturedCode_add Δ acc body, capturedCode_add Δ 0 body,
+        capturedAlts_add Δ (acc + _) rest, capturedAlts_add Δ (0 + _) rest]
+    omega
+
+private theorem capturedOpt_add (Δ : Src.NatMap Nat) :
+    ∀ (acc : Nat) (dflt : Option Code), capturedOpt Δ acc dflt = acc + capturedOpt Δ 0 dflt
+  | acc, none => by simp [capturedOpt]
+  | acc, some c => by simp only [capturedOpt]; exact capturedCode_add Δ acc c
+end
+
+mutual
+private theorem joinParamsCode_add :
+    ∀ (acc : Nat) (c : Fir.Code), joinParamsCode acc c = acc + joinParamsCode 0 c
+  | acc, .bind _ _ k => by simp only [joinParamsCode]; exact joinParamsCode_add acc k
+  | acc, .jp _ ps _ b k => by
+    simp only [joinParamsCode]
+    rw [joinParamsCode_add (acc + ps.length) b, joinParamsCode_add (0 + ps.length) b,
+        joinParamsCode_add (acc + ps.length + _) k, joinParamsCode_add (0 + ps.length + _) k]
+    omega
+  | acc, .jmp .. | acc, .ret _ | acc, .tcall .. | acc, .trap => by simp [joinParamsCode]
+  | acc, .case _ alts dflt => by
+    simp only [joinParamsCode]
+    rw [joinParamsAlts_add acc alts, joinParamsAlts_add 0 alts,
+        joinParamsOpt_add (acc + _) dflt, joinParamsOpt_add (0 + _) dflt]
+    omega
+
+private theorem joinParamsAlts_add :
+    ∀ (acc : Nat) (alts : List Fir.Alt), joinParamsAlts acc alts = acc + joinParamsAlts 0 alts
+  | acc, [] => by simp [joinParamsAlts]
+  | acc, .mk _ body :: rest => by
+    simp only [joinParamsAlts]
+    rw [joinParamsCode_add acc body, joinParamsCode_add 0 body,
+        joinParamsAlts_add (acc + _) rest, joinParamsAlts_add (0 + _) rest]
+    omega
+
+private theorem joinParamsOpt_add :
+    ∀ (acc : Nat) (dflt : Option Fir.Code), joinParamsOpt acc dflt = acc + joinParamsOpt 0 dflt
+  | acc, none => by simp [joinParamsOpt]
+  | acc, some c => by simp only [joinParamsOpt]; exact joinParamsCode_add acc c
+end
+
+/-- Deterministic `workers`-way parallel `paramTotal`. -/
+def paramTotalPar (workers : Nat) (F : Fir.Program) : Nat :=
+  Par.parSumRange workers (funWeight F) F.size fun f =>
+    match F.fun? f with
+    | none => 0
+    | some fd => fd.params.length + joinParamsCode 0 fd.body
+
+theorem paramTotal_par_eq (workers : Nat) (F : Fir.Program) :
+    paramTotalPar workers F = paramTotal F := by
+  unfold paramTotalPar paramTotal
+  rw [Par.parSumRange_eq]
+  have hfn : (fun acc f => acc + match F.fun? f with
+        | none => 0
+        | some fd => fd.params.length + joinParamsCode 0 fd.body) =
+      (fun acc f => match F.fun? f with
+        | none => acc
+        | some fd => joinParamsCode (acc + fd.params.length) fd.body) := by
+    funext acc f
+    cases F.fun? f with
+    | none => simp
+    | some fd =>
+      dsimp only
+      rw [joinParamsCode_add (acc + fd.params.length) fd.body]
+      exact (Nat.add_assoc acc fd.params.length (joinParamsCode 0 fd.body)).symm
+  rw [hfn]
+
+/-- Deterministic `workers`-way parallel `checkParamTotal`. -/
+def checkParamTotalPar (workers limit : Nat) (F : Fir.Program) : Except String Unit :=
+  let total := paramTotalPar workers F
+  if total ≤ limit then .ok ()
+  else .error s!"own.cert.params: the program has {total} parameters (of its functions and join points together), past the limit {limit} (Anf.maxParamTotal)"
+
+theorem checkParamTotal_par_eq (workers limit : Nat) (F : Fir.Program) :
+    checkParamTotalPar workers limit F = checkParamTotal limit F := by
+  unfold checkParamTotalPar checkParamTotal
+  rw [paramTotal_par_eq]
+
+private theorem foldl_range_getElem?_eq {α : Type} (xs : Array α) (f : α → Nat) (g : Nat → Nat)
+    (hg : ∀ i, g i = match xs[i]? with | some x => f x | none => 0) :
+    (List.range xs.size).foldl (fun acc i => acc + g i) 0 =
+      xs.toList.foldl (fun acc x => acc + f x) 0 := by
+  have hsub : ∀ (l : List α) (base : Nat),
+      (List.range l.length).foldl (fun acc i => acc + match l[i]? with | some x => f x | none => 0) base =
+        l.foldl (fun acc x => acc + f x) base := by
+    intro l
+    induction l with
+    | nil => intro base; rfl
+    | cons a rest ih =>
+      intro base
+      rw [List.length_cons, List.range_succ_eq_map, List.foldl_cons, List.foldl_map]
+      simp only [List.getElem?_cons_zero, List.getElem?_cons_succ]
+      exact ih (base + f a)
+  have hlen : xs.size = xs.toList.length := by simp
+  have hcongr : (List.range xs.size).foldl (fun acc i => acc + g i) 0 =
+      (List.range xs.toList.length).foldl
+      (fun acc i => acc + match xs.toList[i]? with | some x => f x | none => 0) 0 := by
+    rw [hlen]
+    congr 1
+    funext acc i
+    rw [hg i, ← Array.getElem?_toList]
+  rw [hcongr]
+  exact hsub xs.toList 0
+
+/-- Deterministic `workers`-way parallel `capturedWork`. -/
+def capturedWorkPar (workers : Nat) (F : Fir.Program) (bodies : Src.NatMap Code) : Nat :=
+  let entries := bodies.toList.toArray
+  Par.parSumRange workers
+    (fun i => match entries[i]? with | some p => funWeight F p.1 | none => 0)
+    entries.size
+    (fun i => match entries[i]? with | some p => capturedCode .leaf 0 p.2 | none => 0)
+
+theorem capturedWork_par_eq (workers : Nat) (F : Fir.Program) (bodies : Src.NatMap Code) :
+    capturedWorkPar workers F bodies = capturedWork bodies := by
+  unfold capturedWorkPar capturedWork
+  dsimp only
+  rw [Par.parSumRange_eq]
+  rw [foldl_range_getElem?_eq (bodies.toList.toArray) (fun p => capturedCode .leaf 0 p.2)
+    (fun i => match bodies.toList.toArray[i]? with | some p => capturedCode .leaf 0 p.2 | none => 0)
+    (fun i => by cases bodies.toList.toArray[i]? <;> rfl)]
+  have hfn : (fun acc (p : Nat × Code) => acc + capturedCode .leaf 0 p.2) =
+      (fun acc (_, body) => capturedCode .leaf acc body) := by
+    funext acc p
+    exact (capturedCode_add .leaf acc p.2).symm
+  rw [hfn]
+
+/-- Deterministic `workers`-way parallel `checkBudget`. -/
+def checkBudgetPar (workers budget : Nat) (F : Fir.Program) (bodies : Src.NatMap Code) :
+    Except String Unit :=
+  let work := capturedWorkPar workers F bodies
+  if work ≤ budget then .ok ()
+  else .error s!"own.cert.budget: the ownership certificate makes the checker take {work} captured tokens (jumps and join declarations), past the limit {budget} (capturedBudget)"
+
+theorem checkBudget_par_eq (workers budget : Nat) (F : Fir.Program) (bodies : Src.NatMap Code) :
+    checkBudgetPar workers budget F bodies = checkBudget budget bodies := by
+  unfold checkBudgetPar checkBudget
+  rw [capturedWork_par_eq]
+
+/-- Deterministic `workers`-way parallel `sourceNodes`. -/
+def sourceNodesPar (workers : Nat) (F : Fir.Program) : Nat :=
+  let entries := F.funs.toList.toArray
+  Par.parSumRange workers
+    (fun i => match entries[i]? with | some p => p.2.vars + 1 | none => 0)
+    entries.size
+    (fun i => match entries[i]? with | some p => p.2.body.size | none => 0)
+
+theorem sourceNodes_par_eq (workers : Nat) (F : Fir.Program) :
+    sourceNodesPar workers F = sourceNodes F := by
+  unfold sourceNodesPar sourceNodes
+  dsimp only
+  rw [Par.parSumRange_eq]
+  rw [foldl_range_getElem?_eq (F.funs.toList.toArray) (fun p => p.2.body.size)
+    (fun i => match F.funs.toList.toArray[i]? with | some p => p.2.body.size | none => 0)
+    (fun i => by cases F.funs.toList.toArray[i]? <;> rfl)]
+
+/-- Deterministic `workers`-way parallel `capturedBudget`. -/
+def capturedBudgetPar (workers : Nat) (F : Fir.Program) : Nat :=
+  Anf.maxCapturedWork + Anf.capturedWorkPerNode * sourceNodesPar workers F
+
+theorem capturedBudget_par_eq (workers : Nat) (F : Fir.Program) :
+    capturedBudgetPar workers F = capturedBudget F := by
+  unfold capturedBudgetPar capturedBudget
+  rw [sourceNodes_par_eq]
+
+/-! ### Parallel `inferJUniqMap`, `checkMapEJ`, `ownSigs`, `checkOwnedAuto`, `admitNatCellsPar` -/
+
+private theorem foldl_congr_mem_cert {α β : Type} {l : List α} {f g : β → α → β} (init : β)
+    (h : ∀ acc x, x ∈ l → f acc x = g acc x) :
+    l.foldl f init = l.foldl g init := by
+  induction l generalizing init with
+  | nil => rfl
+  | cons a rest ih =>
+    simp only [List.foldl_cons]
+    rw [h init a (List.mem_cons_self ..)]
+    exact ih _ fun acc x hx => h acc x (List.mem_cons_of_mem _ hx)
+
+private def inferJUniqAt (F : Fir.Program) (candidate : Src.NatMap Code)
+    (borrows : BorrowSigs) (uniqs : UniqSigs) (natCells : Bool) (f : Fir.FunId) : Option JUniq :=
+  match F.fun? f, candidate.get? f with
+  | some fd, some body =>
+    let Γ0 := Ctx.entryWith (fd.params.map (·.1)) (borrows.getD f [])
+      (uniqs.getD f ([], false)).1
+    let ju := inferJUniq Γ0 body borrows uniqs F.ctors F.known natCells
+    match ju with
+    | .leaf => none
+    | _ => some ju
+  | _, _ => none
+
+/-- Deterministic `workers`-way parallel `inferJUniqMap`. -/
+def inferJUniqMapPar (workers : Nat) (F : Fir.Program) (candidate : Src.NatMap Code)
+    (borrows : BorrowSigs := .leaf) (uniqs : UniqSigs := .leaf) (natCells : Bool := false) :
+    Src.NatMap JUniq :=
+  let arr : Array (Option JUniq) :=
+    Par.parMapRangeWeighted workers (funWeight F) F.size
+      (inferJUniqAt F candidate borrows uniqs natCells)
+  (List.range F.size).foldl (init := .leaf) fun acc f =>
+    match arr[f]? with
+    | some (some ju) => acc.insert f ju
+    | _ => acc
+
+theorem inferJUniqMap_par_eq (workers : Nat) (F : Fir.Program) (candidate : Src.NatMap Code)
+    (borrows : BorrowSigs) (uniqs : UniqSigs) (natCells : Bool) :
+    inferJUniqMapPar workers F candidate borrows uniqs natCells =
+      inferJUniqMap F candidate borrows uniqs natCells := by
+  unfold inferJUniqMapPar inferJUniqMap
+  dsimp only
+  rw [Par.parMapRangeWeighted_eq]
+  apply foldl_congr_mem_cert
+  intro acc f hf
+  have hlt : f < F.size := List.mem_range.mp hf
+  have hget : ((List.range F.size).toArray.map (inferJUniqAt F candidate borrows uniqs natCells))[f]? =
+      some (inferJUniqAt F candidate borrows uniqs natCells f) := by simp [hlt]
+  rw [hget]
+  unfold inferJUniqAt
+  cases F.fun? f with
+  | none => rfl
+  | some fd =>
+    cases candidate.get? f with
+    | none => rfl
+    | some body =>
+      dsimp only
+      cases inferJUniq (Ctx.entryWith (fd.params.map (·.1)) (borrows.getD f [])
+          (uniqs.getD f ([], false)).1) body borrows uniqs F.ctors F.known natCells <;> rfl
+
+/-- Single-function check helper for `checkMapEJPar`. -/
+def checkFunJAt (F : Fir.Program) (candidate : Src.NatMap Code)
+    (borrows : BorrowSigs) (uniqs : UniqSigs) (allowUniqReset natCells : Bool)
+    (sigs : OwnSigs) (f : Fir.FunId) : Except String Unit :=
+  match F.fun? f, candidate.get? f with
+  | some fd, some body =>
+    match checkBodyEJ fd body borrows (borrows.getD f []) uniqs (uniqs.getD f ([], false))
+        F.ctors F.known allowUniqReset natCells sigs.duns (sigs.duns.getD f ([], false))
+        (sigs.jUniqs.getD f .leaf) (sigs.jDuns.getD f .leaf) with
+    | .ok () => .ok ()
+    | .error e => .error s!"f{f}: {e}"
+  | _, _ => .error s!"f{f}: missing"
+
+private theorem firstError_checkFunJAt (F : Fir.Program) (candidate : Src.NatMap Code)
+    (borrows : BorrowSigs) (uniqs : UniqSigs) (allowUniqReset natCells : Bool) (sigs : OwnSigs) :
+    ∀ (fs : List Fir.FunId),
+      Par.firstError (fs.map (checkFunJAt F candidate borrows uniqs allowUniqReset natCells sigs)) =
+        checkFunsJ F candidate fs borrows uniqs allowUniqReset natCells sigs
+  | [] => rfl
+  | f :: fs => by
+    simp only [List.map_cons, checkFunJAt, checkFunsJ]
+    cases F.fun? f with
+    | none => rfl
+    | some fd =>
+      cases candidate.get? f with
+      | none => rfl
+      | some body =>
+        dsimp only
+        cases checkBodyEJ fd body borrows (borrows.getD f []) uniqs (uniqs.getD f ([], false))
+            F.ctors F.known allowUniqReset natCells sigs.duns (sigs.duns.getD f ([], false))
+            (sigs.jUniqs.getD f .leaf) (sigs.jDuns.getD f .leaf) with
+        | error e => rfl
+        | ok u => cases u; exact firstError_checkFunJAt F candidate borrows uniqs allowUniqReset natCells sigs fs
+
+/-- Deterministic `workers`-way parallel `checkMapEJ`. -/
+def checkMapEJPar (workers : Nat) (F : Fir.Program) (candidate : Src.NatMap Code)
+    (borrows : BorrowSigs := .leaf) (uniqs : UniqSigs := .leaf) (natCells : Bool := false)
+    (sigs : OwnSigs) : Except String Unit := do
+  unless sameShape F.funs candidate do throw "candidate and source function maps differ in shape"
+  Par.parExceptRange workers (funWeight F) F.size
+    (checkFunJAt F candidate borrows uniqs (!mapHasEnsureUnique candidate) natCells sigs)
+
+theorem checkMapEJ_par_eq (workers : Nat) (F : Fir.Program) (candidate : Src.NatMap Code)
+    (borrows : BorrowSigs) (uniqs : UniqSigs) (natCells : Bool)
+    (sigs : OwnSigs) :
+    checkMapEJPar workers F candidate borrows uniqs natCells sigs =
+      checkMapEJ F candidate borrows uniqs natCells sigs := by
+  unfold checkMapEJPar checkMapEJ
+  rw [Par.parExceptRange_eq, firstError_checkFunJAt]
+
+/-- Single-function check helper for `checkMapEPar`. -/
+def checkFunAt (F : Fir.Program) (candidate : Src.NatMap Code)
+    (borrows : BorrowSigs) (uniqs : UniqSigs) (allowUniqReset natCells : Bool)
+    (f : Fir.FunId) : Except String Unit :=
+  match F.fun? f, candidate.get? f with
+  | some fd, some body =>
+    match checkBodyE fd body borrows (borrows.getD f []) uniqs (uniqs.getD f ([], false))
+        F.ctors F.known allowUniqReset natCells with
+    | .ok () => .ok ()
+    | .error e => .error s!"f{f}: {e}"
+  | _, _ => .error s!"f{f}: missing"
+
+private theorem firstError_checkFunAt (F : Fir.Program) (candidate : Src.NatMap Code)
+    (borrows : BorrowSigs) (uniqs : UniqSigs) (allowUniqReset natCells : Bool) :
+    ∀ (fs : List Fir.FunId),
+      Par.firstError (fs.map (checkFunAt F candidate borrows uniqs allowUniqReset natCells)) =
+        checkFuns F candidate fs borrows uniqs allowUniqReset natCells
+  | [] => rfl
+  | f :: fs => by
+    simp only [List.map_cons, checkFunAt, checkFuns]
+    cases F.fun? f with
+    | none => rfl
+    | some fd =>
+      cases candidate.get? f with
+      | none => rfl
+      | some body =>
+        dsimp only
+        cases checkBodyE fd body borrows (borrows.getD f []) uniqs (uniqs.getD f ([], false))
+            F.ctors F.known allowUniqReset natCells with
+        | error e => rfl
+        | ok u => cases u; exact firstError_checkFunAt F candidate borrows uniqs allowUniqReset natCells fs
+
+/-- Deterministic `workers`-way parallel `checkMapE`. -/
+def checkMapEPar (workers : Nat) (F : Fir.Program) (candidate : Src.NatMap Code)
+    (borrows : BorrowSigs := .leaf) (uniqs : UniqSigs := .leaf) (natCells : Bool := false) :
+    Except String Unit := do
+  unless sameShape F.funs candidate do throw "candidate and source function maps differ in shape"
+  Par.parExceptRange workers (funWeight F) F.size
+    (checkFunAt F candidate borrows uniqs (!mapHasEnsureUnique candidate) natCells)
+
+theorem checkMapE_par_eq (workers : Nat) (F : Fir.Program) (candidate : Src.NatMap Code)
+    (borrows : BorrowSigs) (uniqs : UniqSigs) (natCells : Bool) :
+    checkMapEPar workers F candidate borrows uniqs natCells =
+      checkMapE F candidate borrows uniqs natCells := by
+  unfold checkMapEPar checkMapE
+  rw [Par.parExceptRange_eq, firstError_checkFunAt]
+
+/-- Deterministic `workers`-way parallel `ownSigsC`. -/
+def ownSigsCPar (workers : Nat) (F : Fir.Program) (candidate : Src.NatMap Code)
+    (borrows : BorrowSigs := .leaf) (uniqs : UniqSigs := .leaf) (natCells : Bool := false) :
+    OwnSigs :=
+  let allowReset := !mapHasEnsureUnique candidate
+  let arr : Array (Option JUniq) :=
+    Par.parMapRangeWeighted workers (funWeight F) F.size fun f =>
+      match F.fun? f, candidate.get? f with
+      | some fd, some body =>
+        some (effectiveJUniq fd body borrows (borrows.getD f []) uniqs
+          (uniqs.getD f ([], false)) F.ctors F.known allowReset natCells)
+      | _, _ => none
+  { jUniqs := (List.range F.size).foldl (init := .leaf) fun acc f =>
+      match arr[f]? with
+      | some (some ju) => acc.insert f ju
+      | _ => acc }
+
+theorem ownSigsC_par_eq (workers : Nat) (F : Fir.Program) (candidate : Src.NatMap Code)
+    (borrows : BorrowSigs) (uniqs : UniqSigs) (natCells : Bool) :
+    ownSigsCPar workers F candidate borrows uniqs natCells =
+      ownSigsC F candidate borrows uniqs natCells := by
+  unfold ownSigsCPar ownSigsC
+  dsimp only
+  rw [Par.parMapRangeWeighted_eq]
+  congr 1
+  apply foldl_congr_mem_cert
+  intro acc f hf
+  have hlt : f < F.size := List.mem_range.mp hf
+  have hget : ((List.range F.size).toArray.map fun (f : Nat) =>
+      match F.fun? f, candidate.get? f with
+      | some fd, some body =>
+        some (effectiveJUniq fd body borrows (borrows.getD f []) uniqs
+          (uniqs.getD f ([], false)) F.ctors F.known (!mapHasEnsureUnique candidate) natCells)
+      | _, _ => none)[f]? =
+      some (match F.fun? f, candidate.get? f with
+        | some fd, some body =>
+          some (effectiveJUniq fd body borrows (borrows.getD f []) uniqs
+            (uniqs.getD f ([], false)) F.ctors F.known (!mapHasEnsureUnique candidate) natCells)
+        | _, _ => none) := by
+    simp [hlt]
+  rw [hget]
+  cases F.fun? f <;> cases candidate.get? f <;> rfl
+
+/-- Deterministic `workers`-way parallel `ownSigsA`. -/
+def ownSigsAPar (workers : Nat) (F : Fir.Program) (candidate : Src.NatMap Code)
+    (borrows : BorrowSigs := .leaf) (uniqs : UniqSigs := .leaf) (natCells : Bool := false) :
+    OwnSigs :=
+  let jUniqs := inferJUniqMapPar workers F candidate borrows uniqs natCells
+  let (duns, jDuns) := inferDun F candidate borrows uniqs jUniqs natCells
+  { duns, jUniqs, jDuns }
+
+theorem ownSigsA_par_eq (workers : Nat) (F : Fir.Program) (candidate : Src.NatMap Code)
+    (borrows : BorrowSigs) (uniqs : UniqSigs) (natCells : Bool) :
+    ownSigsAPar workers F candidate borrows uniqs natCells =
+      ownSigsA F candidate borrows uniqs natCells := by
+  unfold ownSigsAPar ownSigsA
+  rw [inferJUniqMap_par_eq]
+
+/-- Deterministic `workers`-way parallel `sigsAccepted`. -/
+def sigsAcceptedPar (workers : Nat) (F : Fir.Program) (candidate : Src.NatMap Code)
+    (borrows : BorrowSigs := .leaf) (uniqs : UniqSigs := .leaf) (natCells : Bool := false)
+    (sigs : OwnSigs) : Bool :=
+  dunsValid F borrows uniqs sigs.duns &&
+    (checkMapEJPar workers F candidate borrows uniqs natCells sigs).isOk
+
+theorem sigsAccepted_par_eq (workers : Nat) (F : Fir.Program) (candidate : Src.NatMap Code)
+    (borrows : BorrowSigs) (uniqs : UniqSigs) (natCells : Bool)
+    (sigs : OwnSigs) :
+    sigsAcceptedPar workers F candidate borrows uniqs natCells sigs =
+      sigsAccepted F candidate borrows uniqs natCells sigs := by
+  unfold sigsAcceptedPar sigsAccepted
+  rw [checkMapEJ_par_eq]
+
+/-- Deterministic `workers`-way parallel `ownSigs`. -/
+def ownSigsPar (workers : Nat) (F : Fir.Program) (candidate : Src.NatMap Code)
+    (borrows : BorrowSigs := .leaf) (uniqs : UniqSigs := .leaf) (natCells : Bool := false) :
+    OwnSigs :=
+  let sa := ownSigsAPar workers F candidate borrows uniqs natCells
+  if sigsAcceptedPar workers F candidate borrows uniqs natCells sa then sa
+  else ownSigsCPar workers F candidate borrows uniqs natCells
+
+theorem ownSigs_par_eq (workers : Nat) (F : Fir.Program) (candidate : Src.NatMap Code)
+    (borrows : BorrowSigs) (uniqs : UniqSigs) (natCells : Bool) :
+    ownSigsPar workers F candidate borrows uniqs natCells =
+      ownSigs F candidate borrows uniqs natCells := by
+  unfold ownSigsPar ownSigs
+  simp only [ownSigsA_par_eq, sigsAccepted_par_eq, ownSigsC_par_eq]
+
+/-- Deterministic `workers`-way parallel `checkOwnedAuto`, avoiding redundant `checkMapEJ`
+re-verification when `ownSigsA` already passed `sigsAcceptedPar`. -/
+def checkOwnedAutoPar (workers : Nat) (F : Fir.Program) (candidate : Src.NatMap Code)
+    (borrows : BorrowSigs := .leaf) (uniqs : UniqSigs := .leaf) (natCells : Bool := false) : Bool :=
+  if programDomainPar workers F && checkBoolPins F && borrowsValid F borrows &&
+      uniqsValid F borrows uniqs then
+    let sa := ownSigsAPar workers F candidate borrows uniqs natCells
+    if sigsAcceptedPar workers F candidate borrows uniqs natCells sa then true
+    else
+      let sc := ownSigsCPar workers F candidate borrows uniqs natCells
+      sigsAcceptedPar workers F candidate borrows uniqs natCells sc
+  else false
+
+theorem checkOwnedAuto_par_eq (workers : Nat) (F : Fir.Program) (candidate : Src.NatMap Code)
+    (borrows : BorrowSigs) (uniqs : UniqSigs) (natCells : Bool) :
+    checkOwnedAutoPar workers F candidate borrows uniqs natCells =
+      checkOwnedAuto F candidate borrows uniqs natCells := by
+  unfold checkOwnedAutoPar checkOwnedAuto checkOwnedJ ownSigs
+  simp only [programDomain_par_eq, ownSigsA_par_eq, sigsAccepted_par_eq, ownSigsC_par_eq]
+  cases hpre : (programDomain F && checkBoolPins F && borrowsValid F borrows && uniqsValid F borrows uniqs) with
+  | false => simp
+  | true =>
+    simp only [↓reduceIte, Bool.true_and]
+    cases hsa : sigsAccepted F candidate borrows uniqs natCells
+        (ownSigsA F candidate borrows uniqs natCells) with
+    | true =>
+      simp only [↓reduceIte]
+      unfold sigsAccepted at hsa
+      exact hsa.symm
+    | false =>
+      simp only [Bool.false_eq_true, ↓reduceIte]
+      rfl
+
+/-- Deterministic `workers`-way parallel `checkContractOwnedAuto`. -/
+def checkContractOwnedAutoPar (workers : Nat) (F : Fir.Program) (candidate : Src.NatMap Code)
+    (borrows : BorrowSigs := .leaf) (uniqs : UniqSigs := .leaf) (natCells : Bool := false) : Bool :=
+  if contractProgramDomainPar workers F && checkBoolPins F && borrowsValid F borrows &&
+      uniqsValid F borrows uniqs then
+    let sa := ownSigsAPar workers F candidate borrows uniqs natCells
+    if sigsAcceptedPar workers F candidate borrows uniqs natCells sa then true
+    else
+      let sc := ownSigsCPar workers F candidate borrows uniqs natCells
+      sigsAcceptedPar workers F candidate borrows uniqs natCells sc
+  else false
+
+theorem checkContractOwnedAuto_par_eq (workers : Nat) (F : Fir.Program) (candidate : Src.NatMap Code)
+    (borrows : BorrowSigs) (uniqs : UniqSigs) (natCells : Bool) :
+    checkContractOwnedAutoPar workers F candidate borrows uniqs natCells =
+      checkContractOwnedAuto F candidate borrows uniqs natCells := by
+  unfold checkContractOwnedAutoPar checkContractOwnedAuto checkContractOwnedJ ownSigs
+  simp only [contractProgramDomain_par_eq, ownSigsA_par_eq, sigsAccepted_par_eq, ownSigsC_par_eq]
+  cases hpre : (contractProgramDomain F && checkBoolPins F && borrowsValid F borrows && uniqsValid F borrows uniqs) with
+  | false => simp
+  | true =>
+    simp only [↓reduceIte, Bool.true_and]
+    cases hsa : sigsAccepted F candidate borrows uniqs natCells
+        (ownSigsA F candidate borrows uniqs natCells) with
+    | true =>
+      simp only [↓reduceIte]
+      unfold sigsAccepted at hsa
+      exact hsa.symm
+    | false =>
+      simp only [Bool.false_eq_true, ↓reduceIte]
+      rfl
+
+/-- Deterministic `workers`-way parallel `admitNatCells`: parallelizes `checkParamTotal`,
+`decodeNatCells` (`bodyMap?`), `checkBudget` (`capturedWork`), `programDomain`, `inferJUniqMap`,
+`checkMapEJ`, `ownSigsC`, and refusal `checkMapE`, with kernel-proved equality to `admitNatCells`. -/
+def admitNatCellsPar (workers : Nat) (F : Fir.Program) (p : Proposal)
+    (budget : Nat := capturedBudgetPar workers F) (params : Nat := Anf.maxParamTotal) :
+    Except String Program := do
+  checkParamTotalPar workers params F
+  let (bodies, borrows, uniqs) ← decodeNatCellsPar workers F p
+  checkBudgetPar workers budget F bodies
+  if checkOwnedAutoPar workers F bodies borrows uniqs true then
+    return { source := F, bodies, borrows, uniqs }
+  else
+    match checkMapEPar workers F bodies borrows uniqs true with
+    | .error e => throw s!"own.cert.check: big-Nat ownership proposal refused: {e}"
+    | .ok () => throw "own.cert.check: big-Nat ownership proposal or source domain refused"
+
+theorem admitNatCells_par_eq (workers : Nat) (F : Fir.Program) (p : Proposal)
+    (budget : Nat := capturedBudget F) (params : Nat := Anf.maxParamTotal) :
+    admitNatCellsPar workers F p budget params = admitNatCells F p budget params := by
+  unfold admitNatCellsPar admitNatCells
+  simp only [checkParamTotal_par_eq, decodeNatCells_par_eq, checkBudget_par_eq,
+    checkOwnedAuto_par_eq, checkMapE_par_eq]
+
+/-- Deterministic `workers`-way parallel `admit`. -/
+def admitPar (workers : Nat) (F : Fir.Program) (p : Proposal)
+    (budget : Nat := capturedBudgetPar workers F) (params : Nat := Anf.maxParamTotal) :
+    Except String Program := do
+  checkParamTotalPar workers params F
+  let (bodies, borrows, uniqs) ← decodeFullPar workers F p
+  checkBudgetPar workers budget F bodies
+  if checkOwnedAutoPar workers F bodies borrows uniqs then
+    return { source := F, bodies, borrows, uniqs }
+  else throw (checkRefusal (programDomainPar workers F) F bodies borrows uniqs)
+
+theorem admit_par_eq (workers : Nat) (F : Fir.Program) (p : Proposal)
+    (budget : Nat := capturedBudget F) (params : Nat := Anf.maxParamTotal) :
+    admitPar workers F p budget params = admit F p budget params := by
+  unfold admitPar admit
+  simp only [checkParamTotal_par_eq, decodeFull_par_eq, checkBudget_par_eq,
+    checkOwnedAuto_par_eq, programDomain_par_eq]
+
+/-- Deterministic `workers`-way parallel `admitContract`. -/
+def admitContractPar (workers : Nat) (F : Fir.Program) (p : Proposal)
+    (budget : Nat := capturedBudgetPar workers F) (params : Nat := Anf.maxParamTotal) :
+    Except String Program := do
+  checkParamTotalPar workers params F
+  let (bodies, borrows, uniqs) ← decodeFullPar workers F p
+  checkBudgetPar workers budget F bodies
+  if checkContractOwnedAutoPar workers F bodies borrows uniqs then
+    return { source := F, bodies, borrows, uniqs }
+  else throw (checkRefusal (contractProgramDomainPar workers F) F bodies borrows uniqs)
+
+theorem admitContract_par_eq (workers : Nat) (F : Fir.Program) (p : Proposal)
+    (budget : Nat := capturedBudget F) (params : Nat := Anf.maxParamTotal) :
+    admitContractPar workers F p budget params = admitContract F p budget params := by
+  unfold admitContractPar admitContract
+  simp only [checkParamTotal_par_eq, decodeFull_par_eq, checkBudget_par_eq,
+    checkContractOwnedAuto_par_eq, contractProgramDomain_par_eq]
 
 end IxCC.Own.Plain.Certificate

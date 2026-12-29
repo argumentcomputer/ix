@@ -1,4 +1,5 @@
 import IxCC.Fir.Syntax
+import IxCC.Own.Plain.Par
 
 /-! # Certified Guard-Hoisted Constant-Bound Counted-Loop Specialization (`Fir → Fir`)
 
@@ -717,5 +718,21 @@ def mapFunsIdx (f : FunId → Fun → Fun) : Nat → Nat → Src.NatMap Fun → 
 /-- Run guard-hoisted constant-bound counted-loop specialization across all functions of `P`. -/
 def run (P : Program) : Program :=
   { P with funs := mapFunsIdx (unrollFun P) 0 1 P.funs }
+
+private theorem mapFunsIdx_eq_par (f : FunId → Fun → Fun) :
+    ∀ (base w : Nat) (m : Src.NatMap Fun),
+      mapFunsIdx f base w m = Par.mapWithKeyAux f base w m
+  | _, _, .leaf => rfl
+  | base, w, .node v z o => by
+    simp only [mapFunsIdx, Par.mapWithKeyAux, mapFunsIdx_eq_par f base (2 * w) z,
+      mapFunsIdx_eq_par f (base + w) (2 * w) o]
+
+/-- Deterministic `workers`-way parallel `LoopUnroll.run`. -/
+def runPar (workers : Nat) (P : Program) : Program :=
+  { P with funs := Par.parMapWithKeyNatMap workers (fun _ fd => fd.vars + 1) (unrollFun P) P.funs }
+
+theorem run_par_eq (workers : Nat) (P : Program) : runPar workers P = run P := by
+  unfold runPar run
+  rw [Par.parMapWithKeyNatMap_eq, ← mapFunsIdx_eq_par]
 
 end IxCC.Own.Plain.LoopUnroll

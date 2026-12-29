@@ -1,4 +1,5 @@
 import IxCC.Fir.Syntax
+import IxCC.Own.Plain.Par
 
 /-! # Dead-arm constructor allocation sinking (`Own.Plain.Sink`)
 
@@ -167,5 +168,13 @@ def sinkFun (fd : Fun) : Fun :=
 /-- Sink dead-arm constructor allocations across every function of `F`. -/
 def run (F : Program) : Program :=
   { F with funs := F.funs.map sinkFun }
+
+/-- Deterministic `workers`-way parallel `Sink.run`. -/
+def runPar (workers : Nat) (F : Program) : Program :=
+  { F with funs := Par.parMapNatMap workers (fun fd => fd.vars + 1) sinkFun F.funs }
+
+theorem run_par_eq (workers : Nat) (F : Program) : runPar workers F = run F := by
+  unfold runPar run
+  rw [Par.parMapNatMap_eq]
 
 end IxCC.Own.Plain.Sink

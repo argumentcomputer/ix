@@ -1,4 +1,5 @@
 import IxCC.Fir.Syntax
+import IxCC.Own.Plain.Par
 
 /-! # Static Nat-demand immediate narrowing (`Fir → Fir`)
 
@@ -230,5 +231,13 @@ def transformFun (fd : Fun) : Fun :=
 all function signatures. -/
 def run (P : Program) : Program :=
   { P with funs := P.funs.map transformFun }
+
+/-- Deterministic `workers`-way parallel `NatDemand.run`. -/
+def runPar (workers : Nat) (P : Program) : Program :=
+  { P with funs := Par.parMapNatMap workers (fun fd => fd.vars + 1) transformFun P.funs }
+
+theorem run_par_eq (workers : Nat) (P : Program) : runPar workers P = run P := by
+  unfold runPar run
+  rw [Par.parMapNatMap_eq]
 
 end IxCC.Own.Plain.NatDemand

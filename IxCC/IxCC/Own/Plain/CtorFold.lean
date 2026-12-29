@@ -1,6 +1,7 @@
 import IxCC.Own.Plain.SpecInline
 import IxCC.Own.Plain.Sink
 import IxCC.Own.Plain.UnpackProjJp
+import IxCC.Own.Plain.Par
 
 /-! # Certified Local Copy Propagation, Known-Ctor Folding & Dead-Pure Cleanup (`IxCC.Own.Plain.CtorFold`)
 
@@ -294,5 +295,60 @@ non-recursive tail-call join collapse, strict-projection join unpacking (`Unpack
 post-unpack copy propagation, and dead pure-binding (`.ctor`/`.arg`/`.proj`) cleanup. -/
 def run (P : Program) : Program :=
   dropDeadProg (foldProg (UnpackProjJp.run (foldTailJpProg (foldProg P))))
+
+def foldProgPar (workers : Nat) (P : Program) : Program :=
+  { P with funs := Par.parMapNatMap workers (fun fd => fd.vars + 1) foldFun P.funs }
+
+theorem foldProg_par_eq (workers : Nat) (P : Program) :
+    foldProgPar workers P = foldProg P := by
+  unfold foldProgPar foldProg
+  rw [Par.parMapNatMap_eq]
+
+def foldTailJpProgPar (workers : Nat) (P : Program) : Program :=
+  { P with funs := Par.parMapNatMap workers (fun fd => fd.vars + 1) foldTailJpFun P.funs }
+
+theorem foldTailJpProg_par_eq (workers : Nat) (P : Program) :
+    foldTailJpProgPar workers P = foldTailJpProg P := by
+  unfold foldTailJpProgPar foldTailJpProg
+  rw [Par.parMapNatMap_eq]
+
+def unpackProjJpPar (workers : Nat) (P : Program) : Program :=
+  let f1 := Par.parMapNatMap workers (fun fd => fd.vars + 1) (UnpackProjJp.unpackFun P.known) P.funs
+  let P1 : Program := { P with funs := f1 }
+  let f2 := Par.parMapNatMap workers (fun fd => fd.vars + 1) (UnpackProjJp.hoistFun P1.ctors P1.known) P1.funs
+  { P1 with funs := f2 }
+
+theorem unpackProjJp_par_eq (workers : Nat) (P : Program) :
+    unpackProjJpPar workers P = UnpackProjJp.run P := by
+  unfold unpackProjJpPar UnpackProjJp.run UnpackProjJp.hoistProg UnpackProjJp.unpackProg
+  simp only [Par.parMapNatMap_eq]
+
+def dropDeadProgPar (workers : Nat) (P : Program) : Program :=
+  { P with funs := Par.parMapNatMap workers (fun fd => fd.vars + 1) dropDeadFun P.funs }
+
+theorem dropDeadProg_par_eq (workers : Nat) (P : Program) :
+    dropDeadProgPar workers P = dropDeadProg P := by
+  unfold dropDeadProgPar dropDeadProg
+  rw [Par.parMapNatMap_eq]
+
+/-- Single-function fused pipeline for `CtorFold.run` (all 6 stages in one pass). -/
+def runFun (ctors : List Lam.CtorInfo) (known : Lam.Known) (fd : Fun) : Fun :=
+  dropDeadFun (foldFun (UnpackProjJp.hoistFun ctors known
+    (UnpackProjJp.unpackFun known (foldTailJpFun (foldFun fd)))))
+
+theorem run_eq_map (P : Program) :
+    run P = { P with funs := P.funs.map (runFun P.ctors P.known) } := by
+  unfold run dropDeadProg foldProg UnpackProjJp.run UnpackProjJp.hoistProg
+    UnpackProjJp.unpackProg foldTailJpProg runFun
+  simp only [Par.natMap_map_map]
+
+/-- Deterministic `workers`-way fused parallel `CtorFold.run` (1 task barrier instead of 6). -/
+def runPar (workers : Nat) (P : Program) : Program :=
+  { P with funs := Par.parMapNatMap workers (fun fd => fd.vars + 1) (runFun P.ctors P.known) P.funs }
+
+theorem run_par_eq (workers : Nat) (P : Program) : runPar workers P = run P := by
+  rw [run_eq_map]
+  unfold runPar
+  rw [Par.parMapNatMap_eq]
 
 end IxCC.Own.Plain.CtorFold

@@ -1,4 +1,5 @@
 import IxCC.Fir.Semantics
+import IxCC.Own.Plain.Par
 
 /-! # Certified Literal `arrOfList` Cons-List Fusion (`IxCC.Own.Plain.ArrLitFuse`)
 
@@ -289,5 +290,21 @@ def run (P : Program) : Program :=
   match Fir.listCtors P.ctors P.known with
   | some (nilC, consC) => { P with funs := P.funs.map (fuseFun nilC consC) }
   | none => P
+
+/-- Deterministic `workers`-way parallel `ArrLitFuse.run`. -/
+def runPar (workers : Nat) (P : Program) : Program :=
+  match Fir.listCtors P.ctors P.known with
+  | some (nilC, consC) =>
+    { P with funs := Par.parMapNatMap workers (fun fd => fd.vars + 1) (fuseFun nilC consC) P.funs }
+  | none => P
+
+theorem run_par_eq (workers : Nat) (P : Program) : runPar workers P = run P := by
+  unfold runPar run
+  cases Fir.listCtors P.ctors P.known with
+  | none => rfl
+  | some p =>
+    rcases p with ⟨nilC, consC⟩
+    dsimp only
+    rw [Par.parMapNatMap_eq]
 
 end IxCC.Own.Plain.ArrLitFuse
