@@ -1,3 +1,4 @@
+import IxCCAiur.WitnessIOProofs
 import IxCCAiur.Compression.AggrWrapEntry
 import IxCCAiur.Compression.AggregateSpec
 import IxCCAiur.AggrEnvelopeEntrySound

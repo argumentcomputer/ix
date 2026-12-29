@@ -14,28 +14,9 @@ open Aiur Aiur.Generic Aiur.Generic.SourceSemantics Aiur.Library
 open IxCC.AiurBackend.Lower
   (Expr Pat Fn natLimit vE litE letE seqE matchE callE addE subE assertion
    isPlainExpr isPlainList isPlainArms isPlainExpr_map)
-open IxCC.AiurBackend.Gadgets
-  (FieldCompatible goldilocks_fieldCompatible WorldHasFn
-   no_evalExit_of_plain evalFn_plain_inv
-   evalExpr_literal_inv evalExpr_var_inv evalExpr_binary_inv
-   evalExpr_call_inv evalExpr_call1_inv evalExpr_call2_inv
-   evalExpr_tuple2_inv evalExpr_array8_inv evalExpr_let_wildcard_inv
-   evalExpr_let_bind_inv evalExpr_let_tuple2_inv evalExpr_let_array8_inv
-   evalExpr_let_tuple4_inv evalExpr_assertEq_inv evalExpr_hint_inv)
-open IxCC.AiurBackend.TypedGadgets (evalExpr_call3_inv)
-open IxCC.AiurBackend.World
-  (checkNoFunction checkMap checkTable
-   checkNoFunction_sound checkMap_sound checkTable_sound worldHasFn_of_check)
-open IxCC.AiurBackend.Backward
-  (EvalExprN EvalArgsN EvalFnN evalFnN_plain_inv
-   evalExprN_literal_inv evalExprN_var_inv evalExprN_let_bind_inv
-   evalExprN_let_wildcard_inv evalExprN_call_inv evalExprN_store_inv
-   evalExprN_load_inv evalExprN_binary_inv)
-open IxCC.AiurBackend.Blake3Spec
-  (byteStreamEnum byteStreamEnum_ctor bv bv_ofNat byte_lt toNat_ofNat_lt
-   evalExpr_var_eq evalExpr_load_inv evalExpr_store_inv evalExpr_match_inv
-   selectArm_nil_inv selectArm_cons_inv evalExpr_match_lit_wild_inv
-   binop_add binop_sub binop_mul)
+open IxCC.AiurBackend.Gadgets (WorldHasFn)
+open IxCC.AiurBackend.World (checkNoFunction checkMap checkTable)
+open IxCC.AiurBackend.Blake3Spec (byteStreamEnum bv)
 open IxCC.AiurBackend.WitnessIO
   (u8Ty byteStreamTy ByteStreamRel)
 

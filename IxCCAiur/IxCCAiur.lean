@@ -46,6 +46,7 @@ import IxCCAiur.PartialEvalProof
 import IxCCAiur.FieldLower
 import IxCCAiur.FieldLowerProof
 import IxCCAiur.WitnessIO
+import IxCCAiur.WitnessIOProofs
 import IxCCAiur.CompressionIntrinsics
 import IxCCAiur.CompressionIntrinsicsProof
 import IxCCAiur.KernelPrimSpec

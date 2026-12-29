@@ -38,7 +38,7 @@ open IxVM.Refinement.Ingress (bv u64v u64v_eq u64b u64b_0 u64b_1 u64b_2 u64b_3 u
 open Refine.Aggr.B2M16
 
 local macro "find_loc" : tactic =>
-  `(tactic| repeat (first | exact obs_find_head | apply obs_find_tail (by decide)))
+  `(tactic| first | rfl | repeat (first | exact obs_find_head | apply obs_find_tail (by decide)))
 
 /-! ## `UInt8` library lemmas transferred to `MultiStarkSource.Aggregate.W` -/
 

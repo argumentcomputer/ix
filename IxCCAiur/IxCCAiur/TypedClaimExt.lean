@@ -1,6 +1,7 @@
 import IxCCAiur.TypedClaim
 import IxCCAiur.PolySpec
 import IxCCAiur.WitnessIO
+import IxCCAiur.WitnessIOProofs
 
 /-! # Structured, Fixed-Width `Word`, Tuple, `Option`, and `ByteArray` Typed Claims (`IxCCAiur.TypedClaimExt`)
 

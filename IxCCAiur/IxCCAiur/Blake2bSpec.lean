@@ -517,7 +517,36 @@ private theorem find_tail {k k' : String} {v r : SourceValue F} {rest : Environm
   simp [hne, h]
 
 local macro "find_loc" : tactic =>
-  `(tactic| repeat (first | exact find_head | apply find_tail (by decide)))
+  `(tactic| first | rfl | repeat (first | exact find_head | apply find_tail (by decide)))
+
+private theorem evalExpr_let_bind_step {world : World F} {locals : Environment F Nat}
+    {nm : String} {rhs body : Aiur.Generic.Expr F} {h h' : Heap F} {r v : SourceValue F}
+    (ev : EvalExpr world [] locals (.letValue (.bind nm) rhs body) h r h')
+    (hrhs : ∀ {v' h1}, EvalExpr world [] locals rhs h v' h1 → v' = v ∧ h1 = h) :
+    EvalExpr world [] ((nm, v) :: locals) body h r h' := by
+  obtain ⟨v', h1, d1, d2⟩ := evalExpr_let_bind_inv ev
+  obtain ⟨rfl, rfl⟩ := hrhs d1
+  exact d2
+
+private theorem evalExpr_let_wildcard_step {world : World F} {locals : Environment F Nat}
+    {rhs body : Aiur.Generic.Expr F} {h h' : Heap F} {r : SourceValue F} {P : Prop}
+    (ev : EvalExpr world [] locals (.letValue .wildcard rhs body) h r h')
+    (hrhs : ∀ {v' h1}, EvalExpr world [] locals rhs h v' h1 → P ∧ h1 = h) :
+    P ∧ EvalExpr world [] locals body h r h' := by
+  obtain ⟨v', h1, d1, d2⟩ := evalExpr_let_wildcard_inv ev
+  obtain ⟨hp, rfl⟩ := hrhs d1
+  exact ⟨hp, d2⟩
+
+private theorem evalExpr_let_hint_step {world : World F} {locals : Environment F Nat}
+    {nm hint : String} {ty : Aiur.Generic.Ty} {arg body : Aiur.Generic.Expr F}
+    {h h' : Heap F} {r : SourceValue F}
+    (ev : EvalExpr world [] locals (.letValue (.bind nm) (.hint ty arg hint) body) h r h')
+    (harg : ∀ {v' h1}, EvalExpr world [] locals arg h v' h1 → h1 = h) :
+    ∃ rawV : SourceValue F, EvalExpr world [] ((nm, rawV) :: locals) body h r h' := by
+  obtain ⟨rawV, h1, eh, kb⟩ := evalExpr_let_bind_inv ev
+  obtain ⟨_, ea⟩ := evalExpr_hint_inv eh
+  obtain rfl := harg ea
+  exact ⟨rawV, kb⟩
 
 private theorem evalExpr_idx_var_inv {locals : Environment F Nat} {name : String}
     {v r : SourceValue F} {i : Nat} {h h' : Heap F}
@@ -1038,17 +1067,17 @@ private theorem evalAdd3XorRotr_inv {a b x d : UInt64}
       Environment F Nat).find? (·.1 == "d") = some ("d", u64v d) :=
     find_tail (by decide) (find_tail (by decide) (find_tail hx_ne_d find_head))
   unfold b2Add3XorRotrBody at d0
-  obtain ⟨rawV, _, dhint, d1⟩ := evalExpr_let_bind_inv d0
-  obtain ⟨_, dkey⟩ := evalExpr_hint_inv dhint
-  cases dkey with | tuple dtargs =>
-  cases dtargs with | cons dwfa dt1 =>
-  cases dt1 with | cons dwfb dt2 =>
-  cases dt2 with | cons dwfx dt3 =>
-  cases dt3
-  have h1a := evalU64WordFields_heap lib (by find_loc) dwfa
-  have h1b := evalU64WordFields_heap lib (by find_loc) dwfb
-  have h1x := evalU64WordFields_heap lib hx0 dwfx
-  subst h1a; subst h1b; subst h1x
+  obtain ⟨rawV, d1⟩ := evalExpr_let_hint_step d0 (fun dkey => by
+    cases dkey with | tuple dtargs =>
+    cases dtargs with | cons dwfa dt1 =>
+    cases dt1 with | cons dwfb dt2 =>
+    cases dt2 with | cons dwfx dt3 =>
+    cases dt3
+    have h1a := evalU64WordFields_heap lib (by find_loc) dwfa
+    have h1b := evalU64WordFields_heap lib (by find_loc) dwfb
+    have h1x := evalU64WordFields_heap lib hx0 dwfx
+    subst h1a; subst h1b; exact h1x)
+  clear d0
   have hdx : ∀ (l : Environment F Nat),
       (∀ p ∈ l, (p.1 == "d") = false) →
       (l ++ [("a", u64v a), ("b", u64v b), (xName, u64v x), ("d", u64v d)]).find? (·.1 == "d") =
@@ -1060,24 +1089,24 @@ private theorem evalAdd3XorRotr_inv {a b x d : UInt64}
       exact find_tail (hl p (List.mem_cons_self ..))
         (ih (fun q hq => hl q (List.mem_cons_of_mem _ hq)))
   obtain ⟨r0, d2⟩ := evalXorCheckStep_inv hc lib (by decide)
-    (hdx [("raw", rawV)] (by simp)) find_head d1
+    (hdx [("raw", rawV)] (by simp)) find_head d1; clear d1
   obtain ⟨r1, d3⟩ := evalXorCheckStep_inv hc lib (by decide)
-    (hdx [_, _, ("raw", rawV)] (by simp)) (by find_loc) d2
+    (hdx [_, _, ("raw", rawV)] (by simp)) (by find_loc) d2; clear d2
   obtain ⟨r2, d4⟩ := evalXorCheckStep_inv hc lib (by decide)
-    (hdx [_, _, _, _, ("raw", rawV)] (by simp)) (by find_loc) d3
+    (hdx [_, _, _, _, ("raw", rawV)] (by simp)) (by find_loc) d3; clear d3
   obtain ⟨r3, d5⟩ := evalXorCheckStep_inv hc lib (by decide)
-    (hdx [_, _, _, _, _, _, ("raw", rawV)] (by simp)) (by find_loc) d4
+    (hdx [_, _, _, _, _, _, ("raw", rawV)] (by simp)) (by find_loc) d4; clear d4
   obtain ⟨r4, d6⟩ := evalXorCheckStep_inv hc lib (by decide)
-    (hdx [_, _, _, _, _, _, _, _, ("raw", rawV)] (by simp)) (by find_loc) d5
+    (hdx [_, _, _, _, _, _, _, _, ("raw", rawV)] (by simp)) (by find_loc) d5; clear d5
   obtain ⟨r5, d7⟩ := evalXorCheckStep_inv hc lib (by decide)
-    (hdx [_, _, _, _, _, _, _, _, _, _, ("raw", rawV)] (by simp)) (by find_loc) d6
+    (hdx [_, _, _, _, _, _, _, _, _, _, ("raw", rawV)] (by simp)) (by find_loc) d6; clear d6
   obtain ⟨r6, d8⟩ := evalXorCheckStep_inv hc lib (by decide)
-    (hdx [_, _, _, _, _, _, _, _, _, _, _, _, ("raw", rawV)] (by simp)) (by find_loc) d7
+    (hdx [_, _, _, _, _, _, _, _, _, _, _, _, ("raw", rawV)] (by simp)) (by find_loc) d7; clear d7
   obtain ⟨r7, d9⟩ := evalXorCheckStep_inv hc lib (by decide)
-    (hdx [_, _, _, _, _, _, _, _, _, _, _, _, _, _, ("raw", rawV)] (by simp)) (by find_loc) d8
-  obtain ⟨resV, _, dres, d10⟩ := evalExpr_let_bind_inv d9
-  obtain ⟨rfl, rfl⟩ := evalArray8_vars_inv (by find_loc) (by find_loc) (by find_loc) (by find_loc)
-    (by find_loc) (by find_loc) (by find_loc) (by find_loc) dres
+    (hdx [_, _, _, _, _, _, _, _, _, _, _, _, _, _, ("raw", rawV)] (by simp)) (by find_loc) d8; clear d8
+  have d10 := evalExpr_let_bind_step d9 (evalArray8_vars_inv (by find_loc) (by find_loc) (by find_loc)
+    (by find_loc) (by find_loc) (by find_loc) (by find_loc) (by find_loc))
+  clear d9
   let resW : UInt64 := u64OfBytes r0 r1 r2 r3 r4 r5 r6 r7
   have hresW : (.tuple [bv r0, bv r1, bv r2, bv r3, bv r4, bv r5, bv r6, bv r7] : SourceValue F) =
       u64v resW := (u64v_ofBytes r0 r1 r2 r3 r4 r5 r6 r7).symm
@@ -1104,28 +1133,6 @@ private theorem evalAdd3XorRotr_inv {a b x d : UInt64}
     find_tail (hx_ne_x "x1" (by simp)) <| find_tail (hx_ne_x "r1" (by simp)) <|
     find_tail (hx_ne_x "x0" (by simp)) <| find_tail (hx_ne_x "r0" (by simp)) <|
     find_tail hx_ne_raw hx0
-  -- c_lo
-  obtain ⟨cloV, _, dclo, d11⟩ := evalExpr_let_bind_inv d10
-  obtain ⟨_, _, _, dsub_lo, dbase_lo, opdiv_lo⟩ := evalExpr_binary_inv dclo
-  obtain ⟨_, _, _, dadd_abx, dlo_res, opsub_lo⟩ := evalExpr_binary_inv dsub_lo
-  obtain ⟨_, _, _, dadd_ab, dlo_x, opadd2_lo⟩ := evalExpr_binary_inv dadd_abx
-  obtain ⟨_, _, _, dlo_a, dlo_b, opadd1_lo⟩ := evalExpr_binary_inv dadd_ab
-  obtain ⟨_, _, dva, eva⟩ := evalExpr_call1_inv dlo_a
-  obtain ⟨rfl, rfl⟩ := evalExpr_var_eq (by find_loc) dva
-  obtain ⟨rfl, rfl⟩ := eval_lo32 lib eva
-  obtain ⟨_, _, dvb, evb⟩ := evalExpr_call1_inv dlo_b
-  obtain ⟨rfl, rfl⟩ := evalExpr_var_eq (by find_loc) dvb
-  obtain ⟨rfl, rfl⟩ := eval_lo32 lib evb
-  obtain rfl := binop_add opadd1_lo
-  obtain ⟨_, _, dvx, evx⟩ := evalExpr_call1_inv dlo_x
-  obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hx_at_10 dvx
-  obtain ⟨rfl, rfl⟩ := eval_lo32 lib evx
-  obtain rfl := binop_add opadd2_lo
-  obtain ⟨_, _, dvres, evres⟩ := evalExpr_call1_inv dlo_res
-  obtain ⟨rfl, rfl⟩ := evalExpr_var_eq find_head dvres
-  obtain ⟨rfl, rfl⟩ := eval_lo32 lib evres
-  obtain rfl := binop_sub opsub_lo
-  obtain ⟨rfl, rfl⟩ := evalExpr_literal_inv dbase_lo
   have hbase_ne : (4294967296 : F) ≠ 0 := by
     intro h0
     have heq : (4294967296 : Nat) = 0 :=
@@ -1133,82 +1140,108 @@ private theorem evalAdd3XorRotr_inv {a b x d : UInt64}
          (show (0 : Nat) < 3 * U32.base by unfold U32.base; omega)
          (by simpa using h0)
     omega
-  obtain rfl := binop_div hbase_ne opdiv_lo
+  -- c_lo
   set cloF : F :=
     (((a.toUInt32.toNat : F) + (b.toUInt32.toNat : F) + (x.toUInt32.toNat : F)) -
       (resW.toUInt32.toNat : F)) / (4294967296 : F)
+  have d11 := evalExpr_let_bind_step d10 (v := .field cloF) (fun dclo => by
+    obtain ⟨_, _, _, dsub_lo, dbase_lo, opdiv_lo⟩ := evalExpr_binary_inv dclo
+    obtain ⟨_, _, _, dadd_abx, dlo_res, opsub_lo⟩ := evalExpr_binary_inv dsub_lo
+    obtain ⟨_, _, _, dadd_ab, dlo_x, opadd2_lo⟩ := evalExpr_binary_inv dadd_abx
+    obtain ⟨_, _, _, dlo_a, dlo_b, opadd1_lo⟩ := evalExpr_binary_inv dadd_ab
+    obtain ⟨_, _, dva, eva⟩ := evalExpr_call1_inv dlo_a
+    obtain ⟨rfl, rfl⟩ := evalExpr_var_eq (by find_loc) dva
+    obtain ⟨rfl, rfl⟩ := eval_lo32 lib eva
+    obtain ⟨_, _, dvb, evb⟩ := evalExpr_call1_inv dlo_b
+    obtain ⟨rfl, rfl⟩ := evalExpr_var_eq (by find_loc) dvb
+    obtain ⟨rfl, rfl⟩ := eval_lo32 lib evb
+    obtain rfl := binop_add opadd1_lo
+    obtain ⟨_, _, dvx, evx⟩ := evalExpr_call1_inv dlo_x
+    obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hx_at_10 dvx
+    obtain ⟨rfl, rfl⟩ := eval_lo32 lib evx
+    obtain rfl := binop_add opadd2_lo
+    obtain ⟨_, _, dvres, evres⟩ := evalExpr_call1_inv dlo_res
+    obtain ⟨rfl, rfl⟩ := evalExpr_var_eq find_head dvres
+    obtain ⟨rfl, rfl⟩ := eval_lo32 lib evres
+    obtain rfl := binop_sub opsub_lo
+    obtain ⟨rfl, rfl⟩ := evalExpr_literal_inv dbase_lo
+    obtain rfl := binop_div hbase_ne opdiv_lo
+    exact ⟨rfl, rfl⟩)
+  clear d10
   -- assertEq c_lo * (c_lo - 1) * (c_lo - 2) = 0
-  obtain ⟨_, _, dass_lo, d12⟩ := evalExpr_let_wildcard_inv d11
-  obtain ⟨_, _, _, dpoly_lo, dzero_lo, hlo_eq, _⟩ := evalExpr_assertEq_inv dass_lo
-  obtain ⟨_, _, _, dmul1_lo, dsub2_lo, opm2_lo⟩ := evalExpr_binary_inv dpoly_lo
-  obtain ⟨_, _, _, dc1_lo, dsub1_lo, opm1_lo⟩ := evalExpr_binary_inv dmul1_lo
-  obtain ⟨rfl, rfl⟩ := evalExpr_var_eq find_head dc1_lo
-  obtain ⟨_, _, _, dc2_lo, dlit1_lo, ops1_lo⟩ := evalExpr_binary_inv dsub1_lo
-  obtain ⟨rfl, rfl⟩ := evalExpr_var_eq find_head dc2_lo
-  obtain ⟨rfl, rfl⟩ := evalExpr_literal_inv dlit1_lo
-  obtain rfl := binop_sub ops1_lo
-  obtain rfl := binop_mul opm1_lo
-  obtain ⟨_, _, _, dc3_lo, dlit2_lo, ops2_lo⟩ := evalExpr_binary_inv dsub2_lo
-  obtain ⟨rfl, rfl⟩ := evalExpr_var_eq find_head dc3_lo
-  obtain ⟨rfl, rfl⟩ := evalExpr_literal_inv dlit2_lo
-  obtain rfl := binop_sub ops2_lo
-  obtain rfl := binop_mul opm2_lo
-  obtain ⟨rfl, rfl⟩ := evalExpr_literal_inv dzero_lo
-  have hlo_poly : cloF * (cloF - 1) * (cloF - 2) = 0 := by
-    have := Value.field.inj hlo_eq; simpa using this
+  obtain ⟨hlo_poly, d12⟩ := evalExpr_let_wildcard_step d11 (P := cloF * (cloF - 1) * (cloF - 2) = 0) (fun dass_lo => by
+    obtain ⟨_, _, _, dpoly_lo, dzero_lo, hlo_eq, _⟩ := evalExpr_assertEq_inv dass_lo
+    obtain ⟨_, _, _, dmul1_lo, dsub2_lo, opm2_lo⟩ := evalExpr_binary_inv dpoly_lo
+    obtain ⟨_, _, _, dc1_lo, dsub1_lo, opm1_lo⟩ := evalExpr_binary_inv dmul1_lo
+    obtain ⟨rfl, rfl⟩ := evalExpr_var_eq find_head dc1_lo
+    obtain ⟨_, _, _, dc2_lo, dlit1_lo, ops1_lo⟩ := evalExpr_binary_inv dsub1_lo
+    obtain ⟨rfl, rfl⟩ := evalExpr_var_eq find_head dc2_lo
+    obtain ⟨rfl, rfl⟩ := evalExpr_literal_inv dlit1_lo
+    obtain rfl := binop_sub ops1_lo
+    obtain rfl := binop_mul opm1_lo
+    obtain ⟨_, _, _, dc3_lo, dlit2_lo, ops2_lo⟩ := evalExpr_binary_inv dsub2_lo
+    obtain ⟨rfl, rfl⟩ := evalExpr_var_eq find_head dc3_lo
+    obtain ⟨rfl, rfl⟩ := evalExpr_literal_inv dlit2_lo
+    obtain rfl := binop_sub ops2_lo
+    obtain rfl := binop_mul opm2_lo
+    obtain ⟨rfl, rfl⟩ := evalExpr_literal_inv dzero_lo
+    exact ⟨by have := Value.field.inj hlo_eq; simpa using this, rfl⟩)
+  clear d11
   -- c_hi
   have hx_at_12 := find_tail (v := .field cloF) hx_ne_clo hx_at_10
-  obtain ⟨chiV, _, dchi, d13⟩ := evalExpr_let_bind_inv d12
-  obtain ⟨_, _, _, dsub_hi, dbase_hi, opdiv_hi⟩ := evalExpr_binary_inv dchi
-  obtain ⟨_, _, _, dadd_abxc, dhi_res, opsub_hi⟩ := evalExpr_binary_inv dsub_hi
-  obtain ⟨_, _, _, dadd_abx_hi, dclo_var, opadd3_hi⟩ := evalExpr_binary_inv dadd_abxc
-  obtain ⟨_, _, _, dadd_ab_hi, dhi_x, opadd2_hi⟩ := evalExpr_binary_inv dadd_abx_hi
-  obtain ⟨_, _, _, dhi_a, dhi_b, opadd1_hi⟩ := evalExpr_binary_inv dadd_ab_hi
-  obtain ⟨_, _, dva', eva'⟩ := evalExpr_call1_inv dhi_a
-  obtain ⟨rfl, rfl⟩ := evalExpr_var_eq (by find_loc) dva'
-  obtain ⟨rfl, rfl⟩ := eval_hi32 lib eva'
-  obtain ⟨_, _, dvb', evb'⟩ := evalExpr_call1_inv dhi_b
-  obtain ⟨rfl, rfl⟩ := evalExpr_var_eq (by find_loc) dvb'
-  obtain ⟨rfl, rfl⟩ := eval_hi32 lib evb'
-  obtain rfl := binop_add opadd1_hi
-  obtain ⟨_, _, dvx', evx'⟩ := evalExpr_call1_inv dhi_x
-  obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hx_at_12 dvx'
-  obtain ⟨rfl, rfl⟩ := eval_hi32 lib evx'
-  obtain rfl := binop_add opadd2_hi
-  obtain ⟨rfl, rfl⟩ := evalExpr_var_eq find_head dclo_var
-  obtain rfl := binop_add opadd3_hi
-  obtain ⟨_, _, dvres', evres'⟩ := evalExpr_call1_inv dhi_res
-  obtain ⟨rfl, rfl⟩ := evalExpr_var_eq (by find_loc) dvres'
-  obtain ⟨rfl, rfl⟩ := eval_hi32 lib evres'
-  obtain rfl := binop_sub opsub_hi
-  obtain ⟨rfl, rfl⟩ := evalExpr_literal_inv dbase_hi
-  obtain rfl := binop_div hbase_ne opdiv_hi
   set chiF : F :=
     ((((a >>> 32).toUInt32.toNat : F) + ((b >>> 32).toUInt32.toNat : F) +
       ((x >>> 32).toUInt32.toNat : F) + cloF) -
       ((resW >>> 32).toUInt32.toNat : F)) / (4294967296 : F)
+  have d13 := evalExpr_let_bind_step d12 (v := .field chiF) (fun dchi => by
+    obtain ⟨_, _, _, dsub_hi, dbase_hi, opdiv_hi⟩ := evalExpr_binary_inv dchi
+    obtain ⟨_, _, _, dadd_abxc, dhi_res, opsub_hi⟩ := evalExpr_binary_inv dsub_hi
+    obtain ⟨_, _, _, dadd_abx_hi, dclo_var, opadd3_hi⟩ := evalExpr_binary_inv dadd_abxc
+    obtain ⟨_, _, _, dadd_ab_hi, dhi_x, opadd2_hi⟩ := evalExpr_binary_inv dadd_abx_hi
+    obtain ⟨_, _, _, dhi_a, dhi_b, opadd1_hi⟩ := evalExpr_binary_inv dadd_ab_hi
+    obtain ⟨_, _, dva', eva'⟩ := evalExpr_call1_inv dhi_a
+    obtain ⟨rfl, rfl⟩ := evalExpr_var_eq (by find_loc) dva'
+    obtain ⟨rfl, rfl⟩ := eval_hi32 lib eva'
+    obtain ⟨_, _, dvb', evb'⟩ := evalExpr_call1_inv dhi_b
+    obtain ⟨rfl, rfl⟩ := evalExpr_var_eq (by find_loc) dvb'
+    obtain ⟨rfl, rfl⟩ := eval_hi32 lib evb'
+    obtain rfl := binop_add opadd1_hi
+    obtain ⟨_, _, dvx', evx'⟩ := evalExpr_call1_inv dhi_x
+    obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hx_at_12 dvx'
+    obtain ⟨rfl, rfl⟩ := eval_hi32 lib evx'
+    obtain rfl := binop_add opadd2_hi
+    obtain ⟨rfl, rfl⟩ := evalExpr_var_eq find_head dclo_var
+    obtain rfl := binop_add opadd3_hi
+    obtain ⟨_, _, dvres', evres'⟩ := evalExpr_call1_inv dhi_res
+    obtain ⟨rfl, rfl⟩ := evalExpr_var_eq (by find_loc) dvres'
+    obtain ⟨rfl, rfl⟩ := eval_hi32 lib evres'
+    obtain rfl := binop_sub opsub_hi
+    obtain ⟨rfl, rfl⟩ := evalExpr_literal_inv dbase_hi
+    obtain rfl := binop_div hbase_ne opdiv_hi
+    exact ⟨rfl, rfl⟩)
+  clear d12
   -- assertEq c_hi * (c_hi - 1) * (c_hi - 2) = 0
-  obtain ⟨_, _, dass_hi, d14⟩ := evalExpr_let_wildcard_inv d13
-  obtain ⟨_, _, _, dpoly_hi, dzero_hi, hhi_eq, _⟩ := evalExpr_assertEq_inv dass_hi
-  obtain ⟨_, _, _, dmul1_hi, dsub2_hi, opm2_hi⟩ := evalExpr_binary_inv dpoly_hi
-  obtain ⟨_, _, _, dc1_hi, dsub1_hi, opm1_hi⟩ := evalExpr_binary_inv dmul1_hi
-  obtain ⟨rfl, rfl⟩ := evalExpr_var_eq find_head dc1_hi
-  obtain ⟨_, _, _, dc2_hi, dlit1_hi, ops1_hi⟩ := evalExpr_binary_inv dsub1_hi
-  obtain ⟨rfl, rfl⟩ := evalExpr_var_eq find_head dc2_hi
-  obtain ⟨rfl, rfl⟩ := evalExpr_literal_inv dlit1_hi
-  obtain rfl := binop_sub ops1_hi
-  obtain rfl := binop_mul opm1_hi
-  obtain ⟨_, _, _, dc3_hi, dlit2_hi, ops2_hi⟩ := evalExpr_binary_inv dsub2_hi
-  obtain ⟨rfl, rfl⟩ := evalExpr_var_eq find_head dc3_hi
-  obtain ⟨rfl, rfl⟩ := evalExpr_literal_inv dlit2_hi
-  obtain rfl := binop_sub ops2_hi
-  obtain rfl := binop_mul opm2_hi
-  obtain ⟨rfl, rfl⟩ := evalExpr_literal_inv dzero_hi
-  have hhi_poly : chiF * (chiF - 1) * (chiF - 2) = 0 := by
-    have := Value.field.inj hhi_eq; simpa using this
+  obtain ⟨hhi_poly, d14⟩ := evalExpr_let_wildcard_step d13 (P := chiF * (chiF - 1) * (chiF - 2) = 0) (fun dass_hi => by
+    obtain ⟨_, _, _, dpoly_hi, dzero_hi, hhi_eq, _⟩ := evalExpr_assertEq_inv dass_hi
+    obtain ⟨_, _, _, dmul1_hi, dsub2_hi, opm2_hi⟩ := evalExpr_binary_inv dpoly_hi
+    obtain ⟨_, _, _, dc1_hi, dsub1_hi, opm1_hi⟩ := evalExpr_binary_inv dmul1_hi
+    obtain ⟨rfl, rfl⟩ := evalExpr_var_eq find_head dc1_hi
+    obtain ⟨_, _, _, dc2_hi, dlit1_hi, ops1_hi⟩ := evalExpr_binary_inv dsub1_hi
+    obtain ⟨rfl, rfl⟩ := evalExpr_var_eq find_head dc2_hi
+    obtain ⟨rfl, rfl⟩ := evalExpr_literal_inv dlit1_hi
+    obtain rfl := binop_sub ops1_hi
+    obtain rfl := binop_mul opm1_hi
+    obtain ⟨_, _, _, dc3_hi, dlit2_hi, ops2_hi⟩ := evalExpr_binary_inv dsub2_hi
+    obtain ⟨rfl, rfl⟩ := evalExpr_var_eq find_head dc3_hi
+    obtain ⟨rfl, rfl⟩ := evalExpr_literal_inv dlit2_hi
+    obtain rfl := binop_sub ops2_hi
+    obtain rfl := binop_mul opm2_hi
+    obtain ⟨rfl, rfl⟩ := evalExpr_literal_inv dzero_hi
+    exact ⟨by have := Value.field.inj hhi_eq; simpa using this, rfl⟩)
+  clear d13
   have hsum : resW = a + b + x :=
     u64_add3_sound hc a b x resW cloF chiF rfl hlo_poly rfl hhi_poly
-  obtain ⟨v1, v2, _, dv1, dv2, rfl⟩ := evalExpr_tuple2_inv d14
+  obtain ⟨v1, v2, _, dv1, dv2, rfl⟩ := evalExpr_tuple2_inv d14; clear d14
   obtain ⟨rfl, rfl⟩ := evalExpr_var_eq (by find_loc) dv1
   rw [hsum] at dv2 ⊢
   exact ⟨r0, r1, r2, r3, r4, r5, r6, r7, v2, rawV, cloF, chiF, hsum, rfl, dv2⟩
@@ -1259,44 +1292,27 @@ theorem eval_add2_xor_rotr24 {c d b : UInt64} {r : SourceValue F} {h h' : Heap F
     r = .tuple [u64v (c + d), u64v (rotR64 (b ^^^ (c + d)) 24)] ∧ h' = h := by
   obtain ⟨_, d0⟩ := evalFn_noControl_inv lib.add2_xor_rotr24 rfl ev
   unfold b2Add2XorRotr24Body at d0
-  obtain ⟨rawV, _, dhint, d1⟩ := evalExpr_let_bind_inv d0
-  obtain ⟨_, dkey⟩ := evalExpr_hint_inv dhint
-  obtain ⟨_, _, _, dwfc, dwfd, _⟩ := evalExpr_tuple2_inv dkey
-  have h1c := evalU64WordFields_heap lib find_head dwfc
-  have h1d := evalU64WordFields_heap lib (by find_loc) dwfd
-  subst h1c; subst h1d
-  obtain ⟨r0, d2⟩ := evalXorCheckStep_inv hc lib (by decide) (by find_loc) find_head d1
-  obtain ⟨r1, d3⟩ := evalXorCheckStep_inv hc lib (by decide) (by find_loc) (by find_loc) d2
-  obtain ⟨r2, d4⟩ := evalXorCheckStep_inv hc lib (by decide) (by find_loc) (by find_loc) d3
-  obtain ⟨r3, d5⟩ := evalXorCheckStep_inv hc lib (by decide) (by find_loc) (by find_loc) d4
-  obtain ⟨r4, d6⟩ := evalXorCheckStep_inv hc lib (by decide) (by find_loc) (by find_loc) d5
-  obtain ⟨r5, d7⟩ := evalXorCheckStep_inv hc lib (by decide) (by find_loc) (by find_loc) d6
-  obtain ⟨r6, d8⟩ := evalXorCheckStep_inv hc lib (by decide) (by find_loc) (by find_loc) d7
-  obtain ⟨r7, d9⟩ := evalXorCheckStep_inv hc lib (by decide) (by find_loc) (by find_loc) d8
-  obtain ⟨resV, _, dres, d10⟩ := evalExpr_let_bind_inv d9
-  obtain ⟨rfl, rfl⟩ := evalArray8_vars_inv (by find_loc) (by find_loc) (by find_loc) (by find_loc)
-    (by find_loc) (by find_loc) (by find_loc) (by find_loc) dres
+  obtain ⟨rawV, d1⟩ := evalExpr_let_hint_step d0 (fun dkey => by
+    obtain ⟨_, _, _, dwfc, dwfd, _⟩ := evalExpr_tuple2_inv dkey
+    have h1c := evalU64WordFields_heap lib find_head dwfc
+    have h1d := evalU64WordFields_heap lib (by find_loc) dwfd
+    subst h1c; exact h1d)
+  clear d0
+  obtain ⟨r0, d2⟩ := evalXorCheckStep_inv hc lib (by decide) (by find_loc) find_head d1; clear d1
+  obtain ⟨r1, d3⟩ := evalXorCheckStep_inv hc lib (by decide) (by find_loc) (by find_loc) d2; clear d2
+  obtain ⟨r2, d4⟩ := evalXorCheckStep_inv hc lib (by decide) (by find_loc) (by find_loc) d3; clear d3
+  obtain ⟨r3, d5⟩ := evalXorCheckStep_inv hc lib (by decide) (by find_loc) (by find_loc) d4; clear d4
+  obtain ⟨r4, d6⟩ := evalXorCheckStep_inv hc lib (by decide) (by find_loc) (by find_loc) d5; clear d5
+  obtain ⟨r5, d7⟩ := evalXorCheckStep_inv hc lib (by decide) (by find_loc) (by find_loc) d6; clear d6
+  obtain ⟨r6, d8⟩ := evalXorCheckStep_inv hc lib (by decide) (by find_loc) (by find_loc) d7; clear d7
+  obtain ⟨r7, d9⟩ := evalXorCheckStep_inv hc lib (by decide) (by find_loc) (by find_loc) d8; clear d8
+  have d10 := evalExpr_let_bind_step d9 (evalArray8_vars_inv (by find_loc) (by find_loc) (by find_loc)
+    (by find_loc) (by find_loc) (by find_loc) (by find_loc) (by find_loc))
+  clear d9
   let resW : UInt64 := u64OfBytes r0 r1 r2 r3 r4 r5 r6 r7
   have hresW : (.tuple [bv r0, bv r1, bv r2, bv r3, bv r4, bv r5, bv r6, bv r7] : SourceValue F) =
       u64v resW := (u64v_ofBytes r0 r1 r2 r3 r4 r5 r6 r7).symm
   rw [hresW] at d10
-  -- c_lo
-  obtain ⟨cloV, _, dclo, d11⟩ := evalExpr_let_bind_inv d10
-  obtain ⟨_, _, _, dsub_lo, dbase_lo, opdiv_lo⟩ := evalExpr_binary_inv dclo
-  obtain ⟨_, _, _, dadd_cd, dlo_res, opsub_lo⟩ := evalExpr_binary_inv dsub_lo
-  obtain ⟨_, _, _, dlo_c, dlo_d, opadd_lo⟩ := evalExpr_binary_inv dadd_cd
-  obtain ⟨_, _, dvc, evc⟩ := evalExpr_call1_inv dlo_c
-  obtain ⟨rfl, rfl⟩ := evalExpr_var_eq (by find_loc) dvc
-  obtain ⟨rfl, rfl⟩ := eval_lo32 lib evc
-  obtain ⟨_, _, dvd, evd⟩ := evalExpr_call1_inv dlo_d
-  obtain ⟨rfl, rfl⟩ := evalExpr_var_eq (by find_loc) dvd
-  obtain ⟨rfl, rfl⟩ := eval_lo32 lib evd
-  obtain rfl := binop_add opadd_lo
-  obtain ⟨_, _, dvres, evres⟩ := evalExpr_call1_inv dlo_res
-  obtain ⟨rfl, rfl⟩ := evalExpr_var_eq find_head dvres
-  obtain ⟨rfl, rfl⟩ := eval_lo32 lib evres
-  obtain rfl := binop_sub opsub_lo
-  obtain ⟨rfl, rfl⟩ := evalExpr_literal_inv dbase_lo
   have hbase_ne : (4294967296 : F) ≠ 0 := by
     intro h0
     have heq : (4294967296 : Nat) = 0 :=
@@ -1304,61 +1320,82 @@ theorem eval_add2_xor_rotr24 {c d b : UInt64} {r : SourceValue F} {h h' : Heap F
          (show (0 : Nat) < 3 * U32.base by unfold U32.base; omega)
          (by simpa using h0)
     omega
-  obtain rfl := binop_div hbase_ne opdiv_lo
+  -- c_lo
   set cloF : F :=
     (((c.toUInt32.toNat : F) + (d.toUInt32.toNat : F)) -
       (resW.toUInt32.toNat : F)) / (4294967296 : F)
-  obtain ⟨_, _, dass_lo, d12⟩ := evalExpr_let_wildcard_inv d11
-  obtain ⟨_, _, _, dpoly_lo, dzero_lo, hlo_eq, _⟩ := evalExpr_assertEq_inv dass_lo
-  obtain ⟨_, _, _, dc1_lo, dsub1_lo, opm_lo⟩ := evalExpr_binary_inv dpoly_lo
-  obtain ⟨rfl, rfl⟩ := evalExpr_var_eq find_head dc1_lo
-  obtain ⟨_, _, _, dc2_lo, dlit1_lo, ops1_lo⟩ := evalExpr_binary_inv dsub1_lo
-  obtain ⟨rfl, rfl⟩ := evalExpr_var_eq find_head dc2_lo
-  obtain ⟨rfl, rfl⟩ := evalExpr_literal_inv dlit1_lo
-  obtain rfl := binop_sub ops1_lo
-  obtain rfl := binop_mul opm_lo
-  obtain ⟨rfl, rfl⟩ := evalExpr_literal_inv dzero_lo
-  have hlo_poly : cloF * (cloF - 1) = 0 := by
-    have := Value.field.inj hlo_eq; simpa using this
+  have d11 := evalExpr_let_bind_step d10 (v := .field cloF) (fun dclo => by
+    obtain ⟨_, _, _, dsub_lo, dbase_lo, opdiv_lo⟩ := evalExpr_binary_inv dclo
+    obtain ⟨_, _, _, dadd_cd, dlo_res, opsub_lo⟩ := evalExpr_binary_inv dsub_lo
+    obtain ⟨_, _, _, dlo_c, dlo_d, opadd_lo⟩ := evalExpr_binary_inv dadd_cd
+    obtain ⟨_, _, dvc, evc⟩ := evalExpr_call1_inv dlo_c
+    obtain ⟨rfl, rfl⟩ := evalExpr_var_eq (by find_loc) dvc
+    obtain ⟨rfl, rfl⟩ := eval_lo32 lib evc
+    obtain ⟨_, _, dvd, evd⟩ := evalExpr_call1_inv dlo_d
+    obtain ⟨rfl, rfl⟩ := evalExpr_var_eq (by find_loc) dvd
+    obtain ⟨rfl, rfl⟩ := eval_lo32 lib evd
+    obtain rfl := binop_add opadd_lo
+    obtain ⟨_, _, dvres, evres⟩ := evalExpr_call1_inv dlo_res
+    obtain ⟨rfl, rfl⟩ := evalExpr_var_eq find_head dvres
+    obtain ⟨rfl, rfl⟩ := eval_lo32 lib evres
+    obtain rfl := binop_sub opsub_lo
+    obtain ⟨rfl, rfl⟩ := evalExpr_literal_inv dbase_lo
+    obtain rfl := binop_div hbase_ne opdiv_lo
+    exact ⟨rfl, rfl⟩)
+  clear d10
+  obtain ⟨hlo_poly, d12⟩ := evalExpr_let_wildcard_step d11 (P := cloF * (cloF - 1) = 0) (fun dass_lo => by
+    obtain ⟨_, _, _, dpoly_lo, dzero_lo, hlo_eq, _⟩ := evalExpr_assertEq_inv dass_lo
+    obtain ⟨_, _, _, dc1_lo, dsub1_lo, opm_lo⟩ := evalExpr_binary_inv dpoly_lo
+    obtain ⟨rfl, rfl⟩ := evalExpr_var_eq find_head dc1_lo
+    obtain ⟨_, _, _, dc2_lo, dlit1_lo, ops1_lo⟩ := evalExpr_binary_inv dsub1_lo
+    obtain ⟨rfl, rfl⟩ := evalExpr_var_eq find_head dc2_lo
+    obtain ⟨rfl, rfl⟩ := evalExpr_literal_inv dlit1_lo
+    obtain rfl := binop_sub ops1_lo
+    obtain rfl := binop_mul opm_lo
+    obtain ⟨rfl, rfl⟩ := evalExpr_literal_inv dzero_lo
+    exact ⟨by have := Value.field.inj hlo_eq; simpa using this, rfl⟩)
+  clear d11
   -- c_hi
-  obtain ⟨chiV, _, dchi, d13⟩ := evalExpr_let_bind_inv d12
-  obtain ⟨_, _, _, dsub_hi, dbase_hi, opdiv_hi⟩ := evalExpr_binary_inv dchi
-  obtain ⟨_, _, _, dadd_cdc, dhi_res, opsub_hi⟩ := evalExpr_binary_inv dsub_hi
-  obtain ⟨_, _, _, dadd_cd_hi, dclo_var, opadd2_hi⟩ := evalExpr_binary_inv dadd_cdc
-  obtain ⟨_, _, _, dhi_c, dhi_d, opadd1_hi⟩ := evalExpr_binary_inv dadd_cd_hi
-  obtain ⟨_, _, dvc', evc'⟩ := evalExpr_call1_inv dhi_c
-  obtain ⟨rfl, rfl⟩ := evalExpr_var_eq (by find_loc) dvc'
-  obtain ⟨rfl, rfl⟩ := eval_hi32 lib evc'
-  obtain ⟨_, _, dvd', evd'⟩ := evalExpr_call1_inv dhi_d
-  obtain ⟨rfl, rfl⟩ := evalExpr_var_eq (by find_loc) dvd'
-  obtain ⟨rfl, rfl⟩ := eval_hi32 lib evd'
-  obtain rfl := binop_add opadd1_hi
-  obtain ⟨rfl, rfl⟩ := evalExpr_var_eq find_head dclo_var
-  obtain rfl := binop_add opadd2_hi
-  obtain ⟨_, _, dvres', evres'⟩ := evalExpr_call1_inv dhi_res
-  obtain ⟨rfl, rfl⟩ := evalExpr_var_eq (by find_loc) dvres'
-  obtain ⟨rfl, rfl⟩ := eval_hi32 lib evres'
-  obtain rfl := binop_sub opsub_hi
-  obtain ⟨rfl, rfl⟩ := evalExpr_literal_inv dbase_hi
-  obtain rfl := binop_div hbase_ne opdiv_hi
   set chiF : F :=
     ((((c >>> 32).toUInt32.toNat : F) + ((d >>> 32).toUInt32.toNat : F) + cloF) -
       ((resW >>> 32).toUInt32.toNat : F)) / (4294967296 : F)
-  obtain ⟨_, _, dass_hi, d14⟩ := evalExpr_let_wildcard_inv d13
-  obtain ⟨_, _, _, dpoly_hi, dzero_hi, hhi_eq, _⟩ := evalExpr_assertEq_inv dass_hi
-  obtain ⟨_, _, _, dc1_hi, dsub1_hi, opm_hi⟩ := evalExpr_binary_inv dpoly_hi
-  obtain ⟨rfl, rfl⟩ := evalExpr_var_eq find_head dc1_hi
-  obtain ⟨_, _, _, dc2_hi, dlit1_hi, ops1_hi⟩ := evalExpr_binary_inv dsub1_hi
-  obtain ⟨rfl, rfl⟩ := evalExpr_var_eq find_head dc2_hi
-  obtain ⟨rfl, rfl⟩ := evalExpr_literal_inv dlit1_hi
-  obtain rfl := binop_sub ops1_hi
-  obtain rfl := binop_mul opm_hi
-  obtain ⟨rfl, rfl⟩ := evalExpr_literal_inv dzero_hi
-  have hhi_poly : chiF * (chiF - 1) = 0 := by
-    have := Value.field.inj hhi_eq; simpa using this
+  have d13 := evalExpr_let_bind_step d12 (v := .field chiF) (fun dchi => by
+    obtain ⟨_, _, _, dsub_hi, dbase_hi, opdiv_hi⟩ := evalExpr_binary_inv dchi
+    obtain ⟨_, _, _, dadd_cdc, dhi_res, opsub_hi⟩ := evalExpr_binary_inv dsub_hi
+    obtain ⟨_, _, _, dadd_cd_hi, dclo_var, opadd2_hi⟩ := evalExpr_binary_inv dadd_cdc
+    obtain ⟨_, _, _, dhi_c, dhi_d, opadd1_hi⟩ := evalExpr_binary_inv dadd_cd_hi
+    obtain ⟨_, _, dvc', evc'⟩ := evalExpr_call1_inv dhi_c
+    obtain ⟨rfl, rfl⟩ := evalExpr_var_eq (by find_loc) dvc'
+    obtain ⟨rfl, rfl⟩ := eval_hi32 lib evc'
+    obtain ⟨_, _, dvd', evd'⟩ := evalExpr_call1_inv dhi_d
+    obtain ⟨rfl, rfl⟩ := evalExpr_var_eq (by find_loc) dvd'
+    obtain ⟨rfl, rfl⟩ := eval_hi32 lib evd'
+    obtain rfl := binop_add opadd1_hi
+    obtain ⟨rfl, rfl⟩ := evalExpr_var_eq find_head dclo_var
+    obtain rfl := binop_add opadd2_hi
+    obtain ⟨_, _, dvres', evres'⟩ := evalExpr_call1_inv dhi_res
+    obtain ⟨rfl, rfl⟩ := evalExpr_var_eq (by find_loc) dvres'
+    obtain ⟨rfl, rfl⟩ := eval_hi32 lib evres'
+    obtain rfl := binop_sub opsub_hi
+    obtain ⟨rfl, rfl⟩ := evalExpr_literal_inv dbase_hi
+    obtain rfl := binop_div hbase_ne opdiv_hi
+    exact ⟨rfl, rfl⟩)
+  clear d12
+  obtain ⟨hhi_poly, d14⟩ := evalExpr_let_wildcard_step d13 (P := chiF * (chiF - 1) = 0) (fun dass_hi => by
+    obtain ⟨_, _, _, dpoly_hi, dzero_hi, hhi_eq, _⟩ := evalExpr_assertEq_inv dass_hi
+    obtain ⟨_, _, _, dc1_hi, dsub1_hi, opm_hi⟩ := evalExpr_binary_inv dpoly_hi
+    obtain ⟨rfl, rfl⟩ := evalExpr_var_eq find_head dc1_hi
+    obtain ⟨_, _, _, dc2_hi, dlit1_hi, ops1_hi⟩ := evalExpr_binary_inv dsub1_hi
+    obtain ⟨rfl, rfl⟩ := evalExpr_var_eq find_head dc2_hi
+    obtain ⟨rfl, rfl⟩ := evalExpr_literal_inv dlit1_hi
+    obtain rfl := binop_sub ops1_hi
+    obtain rfl := binop_mul opm_hi
+    obtain ⟨rfl, rfl⟩ := evalExpr_literal_inv dzero_hi
+    exact ⟨by have := Value.field.inj hhi_eq; simpa using this, rfl⟩)
+  clear d13
   have hsum : resW = c + d :=
     u64_add2_sound hc c d resW cloF chiF rfl hlo_poly rfl hhi_poly
-  obtain ⟨v1, v2, _, dv1, dv2, rfl⟩ := evalExpr_tuple2_inv d14
+  obtain ⟨v1, v2, _, dv1, dv2, rfl⟩ := evalExpr_tuple2_inv d14; clear d14
   obtain ⟨rfl, rfl⟩ := evalExpr_var_eq (by find_loc) dv1
   obtain ⟨rfl, rfl⟩ := evalArray8_vars_inv (by find_loc) (by find_loc) (by find_loc) (by find_loc)
     (by find_loc) (by find_loc) (by find_loc) (by find_loc) dv2
@@ -1376,44 +1413,27 @@ theorem eval_add2_xor_rotr63 {c d b : UInt64} {r : SourceValue F} {h h' : Heap F
     r = .tuple [u64v (c + d), u64v (rotR64 (b ^^^ (c + d)) 63)] ∧ h' = h := by
   obtain ⟨_, d0⟩ := evalFn_noControl_inv lib.add2_xor_rotr63 rfl ev
   unfold b2Add2XorRotr63Body at d0
-  obtain ⟨rawV, _, dhint, d1⟩ := evalExpr_let_bind_inv d0
-  obtain ⟨_, dkey⟩ := evalExpr_hint_inv dhint
-  obtain ⟨_, _, _, dwfc, dwfd, _⟩ := evalExpr_tuple2_inv dkey
-  have h1c := evalU64WordFields_heap lib find_head dwfc
-  have h1d := evalU64WordFields_heap lib (by find_loc) dwfd
-  subst h1c; subst h1d
-  obtain ⟨r0, d2⟩ := evalXorSplit7CheckStep_inv hc lib (by decide) (by find_loc) find_head d1
-  obtain ⟨r1, d3⟩ := evalXorSplit7CheckStep_inv hc lib (by decide) (by find_loc) (by find_loc) d2
-  obtain ⟨r2, d4⟩ := evalXorSplit7CheckStep_inv hc lib (by decide) (by find_loc) (by find_loc) d3
-  obtain ⟨r3, d5⟩ := evalXorSplit7CheckStep_inv hc lib (by decide) (by find_loc) (by find_loc) d4
-  obtain ⟨r4, d6⟩ := evalXorSplit7CheckStep_inv hc lib (by decide) (by find_loc) (by find_loc) d5
-  obtain ⟨r5, d7⟩ := evalXorSplit7CheckStep_inv hc lib (by decide) (by find_loc) (by find_loc) d6
-  obtain ⟨r6, d8⟩ := evalXorSplit7CheckStep_inv hc lib (by decide) (by find_loc) (by find_loc) d7
-  obtain ⟨r7, d9⟩ := evalXorSplit7CheckStep_inv hc lib (by decide) (by find_loc) (by find_loc) d8
-  obtain ⟨resV, _, dres, d10⟩ := evalExpr_let_bind_inv d9
-  obtain ⟨rfl, rfl⟩ := evalArray8_vars_inv (by find_loc) (by find_loc) (by find_loc) (by find_loc)
-    (by find_loc) (by find_loc) (by find_loc) (by find_loc) dres
+  obtain ⟨rawV, d1⟩ := evalExpr_let_hint_step d0 (fun dkey => by
+    obtain ⟨_, _, _, dwfc, dwfd, _⟩ := evalExpr_tuple2_inv dkey
+    have h1c := evalU64WordFields_heap lib find_head dwfc
+    have h1d := evalU64WordFields_heap lib (by find_loc) dwfd
+    subst h1c; exact h1d)
+  clear d0
+  obtain ⟨r0, d2⟩ := evalXorSplit7CheckStep_inv hc lib (by decide) (by find_loc) find_head d1; clear d1
+  obtain ⟨r1, d3⟩ := evalXorSplit7CheckStep_inv hc lib (by decide) (by find_loc) (by find_loc) d2; clear d2
+  obtain ⟨r2, d4⟩ := evalXorSplit7CheckStep_inv hc lib (by decide) (by find_loc) (by find_loc) d3; clear d3
+  obtain ⟨r3, d5⟩ := evalXorSplit7CheckStep_inv hc lib (by decide) (by find_loc) (by find_loc) d4; clear d4
+  obtain ⟨r4, d6⟩ := evalXorSplit7CheckStep_inv hc lib (by decide) (by find_loc) (by find_loc) d5; clear d5
+  obtain ⟨r5, d7⟩ := evalXorSplit7CheckStep_inv hc lib (by decide) (by find_loc) (by find_loc) d6; clear d6
+  obtain ⟨r6, d8⟩ := evalXorSplit7CheckStep_inv hc lib (by decide) (by find_loc) (by find_loc) d7; clear d7
+  obtain ⟨r7, d9⟩ := evalXorSplit7CheckStep_inv hc lib (by decide) (by find_loc) (by find_loc) d8; clear d8
+  have d10 := evalExpr_let_bind_step d9 (evalArray8_vars_inv (by find_loc) (by find_loc) (by find_loc)
+    (by find_loc) (by find_loc) (by find_loc) (by find_loc) (by find_loc))
+  clear d9
   let resW : UInt64 := u64OfBytes r0 r1 r2 r3 r4 r5 r6 r7
   have hresW : (.tuple [bv r0, bv r1, bv r2, bv r3, bv r4, bv r5, bv r6, bv r7] : SourceValue F) =
       u64v resW := (u64v_ofBytes r0 r1 r2 r3 r4 r5 r6 r7).symm
   rw [hresW] at d10
-  -- c_lo
-  obtain ⟨cloV, _, dclo, d11⟩ := evalExpr_let_bind_inv d10
-  obtain ⟨_, _, _, dsub_lo, dbase_lo, opdiv_lo⟩ := evalExpr_binary_inv dclo
-  obtain ⟨_, _, _, dadd_cd, dlo_res, opsub_lo⟩ := evalExpr_binary_inv dsub_lo
-  obtain ⟨_, _, _, dlo_c, dlo_d, opadd_lo⟩ := evalExpr_binary_inv dadd_cd
-  obtain ⟨_, _, dvc, evc⟩ := evalExpr_call1_inv dlo_c
-  obtain ⟨rfl, rfl⟩ := evalExpr_var_eq (by find_loc) dvc
-  obtain ⟨rfl, rfl⟩ := eval_lo32 lib evc
-  obtain ⟨_, _, dvd, evd⟩ := evalExpr_call1_inv dlo_d
-  obtain ⟨rfl, rfl⟩ := evalExpr_var_eq (by find_loc) dvd
-  obtain ⟨rfl, rfl⟩ := eval_lo32 lib evd
-  obtain rfl := binop_add opadd_lo
-  obtain ⟨_, _, dvres, evres⟩ := evalExpr_call1_inv dlo_res
-  obtain ⟨rfl, rfl⟩ := evalExpr_var_eq find_head dvres
-  obtain ⟨rfl, rfl⟩ := eval_lo32 lib evres
-  obtain rfl := binop_sub opsub_lo
-  obtain ⟨rfl, rfl⟩ := evalExpr_literal_inv dbase_lo
   have hbase_ne : (4294967296 : F) ≠ 0 := by
     intro h0
     have heq : (4294967296 : Nat) = 0 :=
@@ -1421,81 +1441,104 @@ theorem eval_add2_xor_rotr63 {c d b : UInt64} {r : SourceValue F} {h h' : Heap F
          (show (0 : Nat) < 3 * U32.base by unfold U32.base; omega)
          (by simpa using h0)
     omega
-  obtain rfl := binop_div hbase_ne opdiv_lo
+  -- c_lo
   set cloF : F :=
     (((c.toUInt32.toNat : F) + (d.toUInt32.toNat : F)) -
       (resW.toUInt32.toNat : F)) / (4294967296 : F)
-  obtain ⟨_, _, dass_lo, d12⟩ := evalExpr_let_wildcard_inv d11
-  obtain ⟨_, _, _, dpoly_lo, dzero_lo, hlo_eq, _⟩ := evalExpr_assertEq_inv dass_lo
-  obtain ⟨_, _, _, dc1_lo, dsub1_lo, opm_lo⟩ := evalExpr_binary_inv dpoly_lo
-  obtain ⟨rfl, rfl⟩ := evalExpr_var_eq find_head dc1_lo
-  obtain ⟨_, _, _, dc2_lo, dlit1_lo, ops1_lo⟩ := evalExpr_binary_inv dsub1_lo
-  obtain ⟨rfl, rfl⟩ := evalExpr_var_eq find_head dc2_lo
-  obtain ⟨rfl, rfl⟩ := evalExpr_literal_inv dlit1_lo
-  obtain rfl := binop_sub ops1_lo
-  obtain rfl := binop_mul opm_lo
-  obtain ⟨rfl, rfl⟩ := evalExpr_literal_inv dzero_lo
-  have hlo_poly : cloF * (cloF - 1) = 0 := by
-    have := Value.field.inj hlo_eq; simpa using this
+  have d11 := evalExpr_let_bind_step d10 (v := .field cloF) (fun dclo => by
+    obtain ⟨_, _, _, dsub_lo, dbase_lo, opdiv_lo⟩ := evalExpr_binary_inv dclo
+    obtain ⟨_, _, _, dadd_cd, dlo_res, opsub_lo⟩ := evalExpr_binary_inv dsub_lo
+    obtain ⟨_, _, _, dlo_c, dlo_d, opadd_lo⟩ := evalExpr_binary_inv dadd_cd
+    obtain ⟨_, _, dvc, evc⟩ := evalExpr_call1_inv dlo_c
+    obtain ⟨rfl, rfl⟩ := evalExpr_var_eq (by find_loc) dvc
+    obtain ⟨rfl, rfl⟩ := eval_lo32 lib evc
+    obtain ⟨_, _, dvd, evd⟩ := evalExpr_call1_inv dlo_d
+    obtain ⟨rfl, rfl⟩ := evalExpr_var_eq (by find_loc) dvd
+    obtain ⟨rfl, rfl⟩ := eval_lo32 lib evd
+    obtain rfl := binop_add opadd_lo
+    obtain ⟨_, _, dvres, evres⟩ := evalExpr_call1_inv dlo_res
+    obtain ⟨rfl, rfl⟩ := evalExpr_var_eq find_head dvres
+    obtain ⟨rfl, rfl⟩ := eval_lo32 lib evres
+    obtain rfl := binop_sub opsub_lo
+    obtain ⟨rfl, rfl⟩ := evalExpr_literal_inv dbase_lo
+    obtain rfl := binop_div hbase_ne opdiv_lo
+    exact ⟨rfl, rfl⟩)
+  clear d10
+  obtain ⟨hlo_poly, d12⟩ := evalExpr_let_wildcard_step d11 (P := cloF * (cloF - 1) = 0) (fun dass_lo => by
+    obtain ⟨_, _, _, dpoly_lo, dzero_lo, hlo_eq, _⟩ := evalExpr_assertEq_inv dass_lo
+    obtain ⟨_, _, _, dc1_lo, dsub1_lo, opm_lo⟩ := evalExpr_binary_inv dpoly_lo
+    obtain ⟨rfl, rfl⟩ := evalExpr_var_eq find_head dc1_lo
+    obtain ⟨_, _, _, dc2_lo, dlit1_lo, ops1_lo⟩ := evalExpr_binary_inv dsub1_lo
+    obtain ⟨rfl, rfl⟩ := evalExpr_var_eq find_head dc2_lo
+    obtain ⟨rfl, rfl⟩ := evalExpr_literal_inv dlit1_lo
+    obtain rfl := binop_sub ops1_lo
+    obtain rfl := binop_mul opm_lo
+    obtain ⟨rfl, rfl⟩ := evalExpr_literal_inv dzero_lo
+    exact ⟨by have := Value.field.inj hlo_eq; simpa using this, rfl⟩)
+  clear d11
   -- c_hi
-  obtain ⟨chiV, _, dchi, d13⟩ := evalExpr_let_bind_inv d12
-  obtain ⟨_, _, _, dsub_hi, dbase_hi, opdiv_hi⟩ := evalExpr_binary_inv dchi
-  obtain ⟨_, _, _, dadd_cdc, dhi_res, opsub_hi⟩ := evalExpr_binary_inv dsub_hi
-  obtain ⟨_, _, _, dadd_cd_hi, dclo_var, opadd2_hi⟩ := evalExpr_binary_inv dadd_cdc
-  obtain ⟨_, _, _, dhi_c, dhi_d, opadd1_hi⟩ := evalExpr_binary_inv dadd_cd_hi
-  obtain ⟨_, _, dvc', evc'⟩ := evalExpr_call1_inv dhi_c
-  obtain ⟨rfl, rfl⟩ := evalExpr_var_eq (by find_loc) dvc'
-  obtain ⟨rfl, rfl⟩ := eval_hi32 lib evc'
-  obtain ⟨_, _, dvd', evd'⟩ := evalExpr_call1_inv dhi_d
-  obtain ⟨rfl, rfl⟩ := evalExpr_var_eq (by find_loc) dvd'
-  obtain ⟨rfl, rfl⟩ := eval_hi32 lib evd'
-  obtain rfl := binop_add opadd1_hi
-  obtain ⟨rfl, rfl⟩ := evalExpr_var_eq find_head dclo_var
-  obtain rfl := binop_add opadd2_hi
-  obtain ⟨_, _, dvres', evres'⟩ := evalExpr_call1_inv dhi_res
-  obtain ⟨rfl, rfl⟩ := evalExpr_var_eq (by find_loc) dvres'
-  obtain ⟨rfl, rfl⟩ := eval_hi32 lib evres'
-  obtain rfl := binop_sub opsub_hi
-  obtain ⟨rfl, rfl⟩ := evalExpr_literal_inv dbase_hi
-  obtain rfl := binop_div hbase_ne opdiv_hi
   set chiF : F :=
     ((((c >>> 32).toUInt32.toNat : F) + ((d >>> 32).toUInt32.toNat : F) + cloF) -
       ((resW >>> 32).toUInt32.toNat : F)) / (4294967296 : F)
-  obtain ⟨_, _, dass_hi, d14⟩ := evalExpr_let_wildcard_inv d13
-  obtain ⟨_, _, _, dpoly_hi, dzero_hi, hhi_eq, _⟩ := evalExpr_assertEq_inv dass_hi
-  obtain ⟨_, _, _, dc1_hi, dsub1_hi, opm_hi⟩ := evalExpr_binary_inv dpoly_hi
-  obtain ⟨rfl, rfl⟩ := evalExpr_var_eq find_head dc1_hi
-  obtain ⟨_, _, _, dc2_hi, dlit1_hi, ops1_hi⟩ := evalExpr_binary_inv dsub1_hi
-  obtain ⟨rfl, rfl⟩ := evalExpr_var_eq find_head dc2_hi
-  obtain ⟨rfl, rfl⟩ := evalExpr_literal_inv dlit1_hi
-  obtain rfl := binop_sub ops1_hi
-  obtain rfl := binop_mul opm_hi
-  obtain ⟨rfl, rfl⟩ := evalExpr_literal_inv dzero_hi
-  have hhi_poly : chiF * (chiF - 1) = 0 := by
-    have := Value.field.inj hhi_eq; simpa using this
+  have d13 := evalExpr_let_bind_step d12 (v := .field chiF) (fun dchi => by
+    obtain ⟨_, _, _, dsub_hi, dbase_hi, opdiv_hi⟩ := evalExpr_binary_inv dchi
+    obtain ⟨_, _, _, dadd_cdc, dhi_res, opsub_hi⟩ := evalExpr_binary_inv dsub_hi
+    obtain ⟨_, _, _, dadd_cd_hi, dclo_var, opadd2_hi⟩ := evalExpr_binary_inv dadd_cdc
+    obtain ⟨_, _, _, dhi_c, dhi_d, opadd1_hi⟩ := evalExpr_binary_inv dadd_cd_hi
+    obtain ⟨_, _, dvc', evc'⟩ := evalExpr_call1_inv dhi_c
+    obtain ⟨rfl, rfl⟩ := evalExpr_var_eq (by find_loc) dvc'
+    obtain ⟨rfl, rfl⟩ := eval_hi32 lib evc'
+    obtain ⟨_, _, dvd', evd'⟩ := evalExpr_call1_inv dhi_d
+    obtain ⟨rfl, rfl⟩ := evalExpr_var_eq (by find_loc) dvd'
+    obtain ⟨rfl, rfl⟩ := eval_hi32 lib evd'
+    obtain rfl := binop_add opadd1_hi
+    obtain ⟨rfl, rfl⟩ := evalExpr_var_eq find_head dclo_var
+    obtain rfl := binop_add opadd2_hi
+    obtain ⟨_, _, dvres', evres'⟩ := evalExpr_call1_inv dhi_res
+    obtain ⟨rfl, rfl⟩ := evalExpr_var_eq (by find_loc) dvres'
+    obtain ⟨rfl, rfl⟩ := eval_hi32 lib evres'
+    obtain rfl := binop_sub opsub_hi
+    obtain ⟨rfl, rfl⟩ := evalExpr_literal_inv dbase_hi
+    obtain rfl := binop_div hbase_ne opdiv_hi
+    exact ⟨rfl, rfl⟩)
+  clear d12
+  obtain ⟨hhi_poly, d14⟩ := evalExpr_let_wildcard_step d13 (P := chiF * (chiF - 1) = 0) (fun dass_hi => by
+    obtain ⟨_, _, _, dpoly_hi, dzero_hi, hhi_eq, _⟩ := evalExpr_assertEq_inv dass_hi
+    obtain ⟨_, _, _, dc1_hi, dsub1_hi, opm_hi⟩ := evalExpr_binary_inv dpoly_hi
+    obtain ⟨rfl, rfl⟩ := evalExpr_var_eq find_head dc1_hi
+    obtain ⟨_, _, _, dc2_hi, dlit1_hi, ops1_hi⟩ := evalExpr_binary_inv dsub1_hi
+    obtain ⟨rfl, rfl⟩ := evalExpr_var_eq find_head dc2_hi
+    obtain ⟨rfl, rfl⟩ := evalExpr_literal_inv dlit1_hi
+    obtain rfl := binop_sub ops1_hi
+    obtain rfl := binop_mul opm_hi
+    obtain ⟨rfl, rfl⟩ := evalExpr_literal_inv dzero_hi
+    exact ⟨by have := Value.field.inj hhi_eq; simpa using this, rfl⟩)
+  clear d13
   have hsum : resW = c + d :=
     u64_add2_sound hc c d resW cloF chiF rfl hlo_poly rfl hhi_poly
   -- rot
-  obtain ⟨rotV, _, drot, d15⟩ := evalExpr_let_bind_inv d14
-  cases drot with | array rargs =>
-  cases rargs with | cons dj0 a1 =>
-  cases a1 with | cons dj1 a2 =>
-  cases a2 with | cons dj2 a3 =>
-  cases a3 with | cons dj3 a4 =>
-  cases a4 with | cons dj4 a5 =>
-  cases a5 with | cons dj5 a6 =>
-  cases a6 with | cons dj6 a7 =>
-  cases a7 with | cons dj7 a8 =>
-  cases a8
-  obtain ⟨rfl, rfl⟩ := evalJoin7_inv lib (by find_loc) (by find_loc) dj0
-  obtain ⟨rfl, rfl⟩ := evalJoin7_inv lib (by find_loc) (by find_loc) dj1
-  obtain ⟨rfl, rfl⟩ := evalJoin7_inv lib (by find_loc) (by find_loc) dj2
-  obtain ⟨rfl, rfl⟩ := evalJoin7_inv lib (by find_loc) (by find_loc) dj3
-  obtain ⟨rfl, rfl⟩ := evalJoin7_inv lib (by find_loc) (by find_loc) dj4
-  obtain ⟨rfl, rfl⟩ := evalJoin7_inv lib (by find_loc) (by find_loc) dj5
-  obtain ⟨rfl, rfl⟩ := evalJoin7_inv lib (by find_loc) (by find_loc) dj6
-  obtain ⟨rfl, rfl⟩ := evalJoin7_inv lib (by find_loc) (by find_loc) dj7
-  obtain ⟨v1, v2, _, dv1, dv2, rfl⟩ := evalExpr_tuple2_inv d15
+  have d15 := evalExpr_let_bind_step d14 (fun drot => by
+    cases drot with | array rargs =>
+    cases rargs with | cons dj0 a1 =>
+    cases a1 with | cons dj1 a2 =>
+    cases a2 with | cons dj2 a3 =>
+    cases a3 with | cons dj3 a4 =>
+    cases a4 with | cons dj4 a5 =>
+    cases a5 with | cons dj5 a6 =>
+    cases a6 with | cons dj6 a7 =>
+    cases a7 with | cons dj7 a8 =>
+    cases a8
+    obtain ⟨rfl, rfl⟩ := evalJoin7_inv lib (by find_loc) (by find_loc) dj0
+    obtain ⟨rfl, rfl⟩ := evalJoin7_inv lib (by find_loc) (by find_loc) dj1
+    obtain ⟨rfl, rfl⟩ := evalJoin7_inv lib (by find_loc) (by find_loc) dj2
+    obtain ⟨rfl, rfl⟩ := evalJoin7_inv lib (by find_loc) (by find_loc) dj3
+    obtain ⟨rfl, rfl⟩ := evalJoin7_inv lib (by find_loc) (by find_loc) dj4
+    obtain ⟨rfl, rfl⟩ := evalJoin7_inv lib (by find_loc) (by find_loc) dj5
+    obtain ⟨rfl, rfl⟩ := evalJoin7_inv lib (by find_loc) (by find_loc) dj6
+    obtain ⟨rfl, rfl⟩ := evalJoin7_inv lib (by find_loc) (by find_loc) dj7
+    exact ⟨rfl, rfl⟩)
+  clear d14
+  obtain ⟨v1, v2, _, dv1, dv2, rfl⟩ := evalExpr_tuple2_inv d15; clear d15
   obtain ⟨rfl, rfl⟩ := evalExpr_var_eq (by find_loc) dv1
   obtain ⟨rfl, rfl⟩ := evalExpr_var_eq find_head dv2
   have hbx : ∀ k (hk : k < 8), u64b (b ^^^ (c + d)) k =
@@ -1641,21 +1684,21 @@ theorem eval_blake2b_round {s : State} {pm : Block} {r : SourceValue F} {h h' : 
     rcases hg with ⟨rfl, rfl, rfl, rfl⟩
     exact db
   have d1 := colStep (by decide) (by decide) (by decide) (by decide) (by decide) (by decide)
-    (by find_loc) (by find_loc) d0
+    (by find_loc) (by find_loc) d0; clear d0
   have d2 := colStep (by decide) (by decide) (by decide) (by decide) (by decide) (by decide)
-    (by find_loc) (by find_loc) d1
+    (by find_loc) (by find_loc) d1; clear d1
   have d3 := colStep (by decide) (by decide) (by decide) (by decide) (by decide) (by decide)
-    (by find_loc) (by find_loc) d2
+    (by find_loc) (by find_loc) d2; clear d2
   have d4 := colStep (by decide) (by decide) (by decide) (by decide) (by decide) (by decide)
-    (by find_loc) (by find_loc) d3
+    (by find_loc) (by find_loc) d3; clear d3
   have d5 := diagStep (by decide) (by decide) (by find_loc) (by find_loc) (by find_loc)
-    (by find_loc) (by find_loc) d4
+    (by find_loc) (by find_loc) d4; clear d4
   have d6 := diagStep (by decide) (by decide) (by find_loc) (by find_loc) (by find_loc)
-    (by find_loc) (by find_loc) d5
+    (by find_loc) (by find_loc) d5; clear d5
   have d7 := diagStep (by decide) (by decide) (by find_loc) (by find_loc) (by find_loc)
-    (by find_loc) (by find_loc) d6
+    (by find_loc) (by find_loc) d6; clear d6
   have d8 := diagStep (by decide) (by decide) (by find_loc) (by find_loc) (by find_loc)
-    (by find_loc) (by find_loc) d7
+    (by find_loc) (by find_loc) d7; clear d7 ev colStep diagStep
   cases d8 with | array args =>
   cases args with | cons dv0 a1 =>
   cases a1 with | cons dv1 a2 =>
@@ -1855,53 +1898,56 @@ theorem eval_compress {hd : Digest64} {m : Block} {tLo tHi : UInt64} {isLastF : 
   rcases hf0_eq with ⟨rfl, rfl⟩
   subst hhsc
   -- v14
-  obtain ⟨_, _, dv14, d5⟩ := evalExpr_let_bind_inv d4
-  obtain ⟨_, _, _, _, da14, db14, ev14⟩ := evalExpr_call2_inv dv14
-  obtain ⟨p14, rfl⟩ := evalExpr_idx_var_inv (by find_loc) da14
-  obtain rfl := ok_inj ((proj_digest64V iv 6 (by decide)).symm.trans p14)
-  obtain ⟨rfl, rfl⟩ := evalExpr_var_eq find_head db14
-  obtain ⟨rfl, rfl⟩ := eval_u64_xor hc lib ev14
+  have d5 := evalExpr_let_bind_step d4 (fun dv14 => by
+    obtain ⟨_, _, _, _, da14, db14, ev14⟩ := evalExpr_call2_inv dv14
+    obtain ⟨p14, rfl⟩ := evalExpr_idx_var_inv (by find_loc) da14
+    obtain rfl := ok_inj ((proj_digest64V iv 6 (by decide)).symm.trans p14)
+    obtain ⟨rfl, rfl⟩ := evalExpr_var_eq find_head db14
+    exact eval_u64_xor hc lib ev14)
+  clear d4 d3 d2 d1 d0 ev
   -- initial v : [U64; 16]
-  obtain ⟨vInit, _, dvInit, d6⟩ := evalExpr_let_bind_inv d5
-  cases dvInit with | builtin dbi hap =>
-  cases dbi with | cons darr daend =>
-  cases daend
-  simp [Builtin.apply] at hap
-  subst hap
-  cases darr with | array args =>
-  cases args with | cons di0 b1 =>
-  cases b1 with | cons di1 b2 =>
-  cases b2 with | cons di2 b3 =>
-  cases b3 with | cons di3 b4 =>
-  cases b4 with | cons di4 b5 =>
-  cases b5 with | cons di5 b6 =>
-  cases b6 with | cons di6 b7 =>
-  cases b7 with | cons di7 b8 =>
-  cases b8 with | cons di8 b9 =>
-  cases b9 with | cons di9 b10 =>
-  cases b10 with | cons di10 b11 =>
-  cases b11 with | cons di11 b12 =>
-  cases b12 with | cons di12 b13 =>
-  cases b13 with | cons di13 b14 =>
-  cases b14 with | cons di14 b15 =>
-  cases b15 with | cons di15 b16 =>
-  cases b16
-  obtain ⟨q0, rfl⟩ := evalExpr_idx_var_inv (by find_loc) di0; obtain rfl := ok_inj ((proj_digest64V hd 0 (by decide)).symm.trans q0)
-  obtain ⟨q1, rfl⟩ := evalExpr_idx_var_inv (by find_loc) di1; obtain rfl := ok_inj ((proj_digest64V hd 1 (by decide)).symm.trans q1)
-  obtain ⟨q2, rfl⟩ := evalExpr_idx_var_inv (by find_loc) di2; obtain rfl := ok_inj ((proj_digest64V hd 2 (by decide)).symm.trans q2)
-  obtain ⟨q3, rfl⟩ := evalExpr_idx_var_inv (by find_loc) di3; obtain rfl := ok_inj ((proj_digest64V hd 3 (by decide)).symm.trans q3)
-  obtain ⟨q4, rfl⟩ := evalExpr_idx_var_inv (by find_loc) di4; obtain rfl := ok_inj ((proj_digest64V hd 4 (by decide)).symm.trans q4)
-  obtain ⟨q5, rfl⟩ := evalExpr_idx_var_inv (by find_loc) di5; obtain rfl := ok_inj ((proj_digest64V hd 5 (by decide)).symm.trans q5)
-  obtain ⟨q6, rfl⟩ := evalExpr_idx_var_inv (by find_loc) di6; obtain rfl := ok_inj ((proj_digest64V hd 6 (by decide)).symm.trans q6)
-  obtain ⟨q7, rfl⟩ := evalExpr_idx_var_inv (by find_loc) di7; obtain rfl := ok_inj ((proj_digest64V hd 7 (by decide)).symm.trans q7)
-  obtain ⟨q8, rfl⟩ := evalExpr_idx_var_inv (by find_loc) di8; obtain rfl := ok_inj ((proj_digest64V iv 0 (by decide)).symm.trans q8)
-  obtain ⟨q9, rfl⟩ := evalExpr_idx_var_inv (by find_loc) di9; obtain rfl := ok_inj ((proj_digest64V iv 1 (by decide)).symm.trans q9)
-  obtain ⟨q10, rfl⟩ := evalExpr_idx_var_inv (by find_loc) di10; obtain rfl := ok_inj ((proj_digest64V iv 2 (by decide)).symm.trans q10)
-  obtain ⟨q11, rfl⟩ := evalExpr_idx_var_inv (by find_loc) di11; obtain rfl := ok_inj ((proj_digest64V iv 3 (by decide)).symm.trans q11)
-  obtain ⟨rfl, rfl⟩ := evalExpr_var_eq (by find_loc) di12
-  obtain ⟨rfl, rfl⟩ := evalExpr_var_eq (by find_loc) di13
-  obtain ⟨rfl, rfl⟩ := evalExpr_var_eq (by find_loc) di14
-  obtain ⟨q15, rfl⟩ := evalExpr_idx_var_inv (by find_loc) di15; obtain rfl := ok_inj ((proj_digest64V iv 7 (by decide)).symm.trans q15)
+  have d6 := evalExpr_let_bind_step d5 (fun dvInit => by
+    cases dvInit with | builtin dbi hap =>
+    cases dbi with | cons darr daend =>
+    cases daend
+    simp [Builtin.apply] at hap
+    subst hap
+    cases darr with | array args =>
+    cases args with | cons di0 b1 =>
+    cases b1 with | cons di1 b2 =>
+    cases b2 with | cons di2 b3 =>
+    cases b3 with | cons di3 b4 =>
+    cases b4 with | cons di4 b5 =>
+    cases b5 with | cons di5 b6 =>
+    cases b6 with | cons di6 b7 =>
+    cases b7 with | cons di7 b8 =>
+    cases b8 with | cons di8 b9 =>
+    cases b9 with | cons di9 b10 =>
+    cases b10 with | cons di10 b11 =>
+    cases b11 with | cons di11 b12 =>
+    cases b12 with | cons di12 b13 =>
+    cases b13 with | cons di13 b14 =>
+    cases b14 with | cons di14 b15 =>
+    cases b15 with | cons di15 b16 =>
+    cases b16
+    obtain ⟨q0, rfl⟩ := evalExpr_idx_var_inv (by find_loc) di0; obtain rfl := ok_inj ((proj_digest64V hd 0 (by decide)).symm.trans q0)
+    obtain ⟨q1, rfl⟩ := evalExpr_idx_var_inv (by find_loc) di1; obtain rfl := ok_inj ((proj_digest64V hd 1 (by decide)).symm.trans q1)
+    obtain ⟨q2, rfl⟩ := evalExpr_idx_var_inv (by find_loc) di2; obtain rfl := ok_inj ((proj_digest64V hd 2 (by decide)).symm.trans q2)
+    obtain ⟨q3, rfl⟩ := evalExpr_idx_var_inv (by find_loc) di3; obtain rfl := ok_inj ((proj_digest64V hd 3 (by decide)).symm.trans q3)
+    obtain ⟨q4, rfl⟩ := evalExpr_idx_var_inv (by find_loc) di4; obtain rfl := ok_inj ((proj_digest64V hd 4 (by decide)).symm.trans q4)
+    obtain ⟨q5, rfl⟩ := evalExpr_idx_var_inv (by find_loc) di5; obtain rfl := ok_inj ((proj_digest64V hd 5 (by decide)).symm.trans q5)
+    obtain ⟨q6, rfl⟩ := evalExpr_idx_var_inv (by find_loc) di6; obtain rfl := ok_inj ((proj_digest64V hd 6 (by decide)).symm.trans q6)
+    obtain ⟨q7, rfl⟩ := evalExpr_idx_var_inv (by find_loc) di7; obtain rfl := ok_inj ((proj_digest64V hd 7 (by decide)).symm.trans q7)
+    obtain ⟨q8, rfl⟩ := evalExpr_idx_var_inv (by find_loc) di8; obtain rfl := ok_inj ((proj_digest64V iv 0 (by decide)).symm.trans q8)
+    obtain ⟨q9, rfl⟩ := evalExpr_idx_var_inv (by find_loc) di9; obtain rfl := ok_inj ((proj_digest64V iv 1 (by decide)).symm.trans q9)
+    obtain ⟨q10, rfl⟩ := evalExpr_idx_var_inv (by find_loc) di10; obtain rfl := ok_inj ((proj_digest64V iv 2 (by decide)).symm.trans q10)
+    obtain ⟨q11, rfl⟩ := evalExpr_idx_var_inv (by find_loc) di11; obtain rfl := ok_inj ((proj_digest64V iv 3 (by decide)).symm.trans q11)
+    obtain ⟨rfl, rfl⟩ := evalExpr_var_eq (by find_loc) di12
+    obtain ⟨rfl, rfl⟩ := evalExpr_var_eq (by find_loc) di13
+    obtain ⟨rfl, rfl⟩ := evalExpr_var_eq (by find_loc) di14
+    obtain ⟨q15, rfl⟩ := evalExpr_idx_var_inv (by find_loc) di15; obtain rfl := ok_inj ((proj_digest64V iv 7 (by decide)).symm.trans q15)
+    exact ⟨rfl, rfl⟩)
+  clear d5
   -- Keep rounds opaque via `let` bindings so kernel never unfolds 12 rounds of `mix`
   let s0 := initCompressState hd tLo tHi isLast
   let s1 := round 0 s0 m; let s2 := round 1 s1 m; let s3 := round 2 s2 m
@@ -1909,49 +1955,49 @@ theorem eval_compress {hd : Digest64} {m : Block} {tLo tHi : UInt64} {isLastF : 
   let s7 := round 6 s6 m; let s8 := round 7 s7 m; let s9 := round 8 s8 m
   let s10 := round 9 s9 m; let s11 := round 10 s10 m; let s12 := round 11 s11 m
   change EvalExpr world [] (("v", state16V s0) :: _) _ _ _ _ at d6
-  have dr0 := evalRoundDirect_inv hc lib find_head (by find_loc) d6
+  have dr0 := evalRoundDirect_inv hc lib find_head (by find_loc) d6; clear d6
   change EvalExpr world [] (("v", state16V s1) :: _) _ _ _ _ at dr0
   have dr1 := evalRoundPerm_inv hc lib (by decide) (by decide) (by decide) (by decide)
     (by decide) (by decide) (by decide) (by decide) (by decide) (by decide) (by decide)
-    (by decide) (by decide) (by decide) (by decide) (by decide) find_head (by find_loc) dr0
+    (by decide) (by decide) (by decide) (by decide) (by decide) find_head (by find_loc) dr0; clear dr0
   change EvalExpr world [] (("v", state16V s2) :: _) _ _ _ _ at dr1
   have dr2 := evalRoundPerm_inv hc lib (by decide) (by decide) (by decide) (by decide)
     (by decide) (by decide) (by decide) (by decide) (by decide) (by decide) (by decide)
-    (by decide) (by decide) (by decide) (by decide) (by decide) find_head (by find_loc) dr1
+    (by decide) (by decide) (by decide) (by decide) (by decide) find_head (by find_loc) dr1; clear dr1
   change EvalExpr world [] (("v", state16V s3) :: _) _ _ _ _ at dr2
   have dr3 := evalRoundPerm_inv hc lib (by decide) (by decide) (by decide) (by decide)
     (by decide) (by decide) (by decide) (by decide) (by decide) (by decide) (by decide)
-    (by decide) (by decide) (by decide) (by decide) (by decide) find_head (by find_loc) dr2
+    (by decide) (by decide) (by decide) (by decide) (by decide) find_head (by find_loc) dr2; clear dr2
   change EvalExpr world [] (("v", state16V s4) :: _) _ _ _ _ at dr3
   have dr4 := evalRoundPerm_inv hc lib (by decide) (by decide) (by decide) (by decide)
     (by decide) (by decide) (by decide) (by decide) (by decide) (by decide) (by decide)
-    (by decide) (by decide) (by decide) (by decide) (by decide) find_head (by find_loc) dr3
+    (by decide) (by decide) (by decide) (by decide) (by decide) find_head (by find_loc) dr3; clear dr3
   change EvalExpr world [] (("v", state16V s5) :: _) _ _ _ _ at dr4
   have dr5 := evalRoundPerm_inv hc lib (by decide) (by decide) (by decide) (by decide)
     (by decide) (by decide) (by decide) (by decide) (by decide) (by decide) (by decide)
-    (by decide) (by decide) (by decide) (by decide) (by decide) find_head (by find_loc) dr4
+    (by decide) (by decide) (by decide) (by decide) (by decide) find_head (by find_loc) dr4; clear dr4
   change EvalExpr world [] (("v", state16V s6) :: _) _ _ _ _ at dr5
   have dr6 := evalRoundPerm_inv hc lib (by decide) (by decide) (by decide) (by decide)
     (by decide) (by decide) (by decide) (by decide) (by decide) (by decide) (by decide)
-    (by decide) (by decide) (by decide) (by decide) (by decide) find_head (by find_loc) dr5
+    (by decide) (by decide) (by decide) (by decide) (by decide) find_head (by find_loc) dr5; clear dr5
   change EvalExpr world [] (("v", state16V s7) :: _) _ _ _ _ at dr6
   have dr7 := evalRoundPerm_inv hc lib (by decide) (by decide) (by decide) (by decide)
     (by decide) (by decide) (by decide) (by decide) (by decide) (by decide) (by decide)
-    (by decide) (by decide) (by decide) (by decide) (by decide) find_head (by find_loc) dr6
+    (by decide) (by decide) (by decide) (by decide) (by decide) find_head (by find_loc) dr6; clear dr6
   change EvalExpr world [] (("v", state16V s8) :: _) _ _ _ _ at dr7
   have dr8 := evalRoundPerm_inv hc lib (by decide) (by decide) (by decide) (by decide)
     (by decide) (by decide) (by decide) (by decide) (by decide) (by decide) (by decide)
-    (by decide) (by decide) (by decide) (by decide) (by decide) find_head (by find_loc) dr7
+    (by decide) (by decide) (by decide) (by decide) (by decide) find_head (by find_loc) dr7; clear dr7
   change EvalExpr world [] (("v", state16V s9) :: _) _ _ _ _ at dr8
   have dr9 := evalRoundPerm_inv hc lib (by decide) (by decide) (by decide) (by decide)
     (by decide) (by decide) (by decide) (by decide) (by decide) (by decide) (by decide)
-    (by decide) (by decide) (by decide) (by decide) (by decide) find_head (by find_loc) dr8
+    (by decide) (by decide) (by decide) (by decide) (by decide) find_head (by find_loc) dr8; clear dr8
   change EvalExpr world [] (("v", state16V s10) :: _) _ _ _ _ at dr9
-  have dr10 := evalRoundDirect_inv hc lib find_head (by find_loc) dr9
+  have dr10 := evalRoundDirect_inv hc lib find_head (by find_loc) dr9; clear dr9
   change EvalExpr world [] (("v", state16V s11) :: _) _ _ _ _ at dr10
   have dr11 := evalRoundPerm_inv hc lib (by decide) (by decide) (by decide) (by decide)
     (by decide) (by decide) (by decide) (by decide) (by decide) (by decide) (by decide)
-    (by decide) (by decide) (by decide) (by decide) (by decide) find_head (by find_loc) dr10
+    (by decide) (by decide) (by decide) (by decide) (by decide) find_head (by find_loc) dr10; clear dr10
   change EvalExpr world [] (("v", state16V s12) :: _) _ _ _ _ at dr11
   -- Finalize XOR array
   cases dr11 with | array fargs =>

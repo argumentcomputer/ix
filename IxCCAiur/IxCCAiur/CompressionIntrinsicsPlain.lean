@@ -1,4 +1,5 @@
 import IxCCAiur.CompressionIntrinsicsDefs
+import IxCCAiur.WitnessIOProofs
 import Batteries.Tactic.OpenPrivate
 
 /-! # Plainness Preservation, Alias Soundness & AliasedTypedCert (`IxCCAiur.CompressionIntrinsics`) -/

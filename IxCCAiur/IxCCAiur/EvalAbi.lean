@@ -1,4 +1,5 @@
 import IxCCAiur.WitnessIO
+import IxCCAiur.WitnessIOProofs
 import IxCCAiur.Blake3Spec
 import IxCCAiur.TypedClaim
 import IxCCAiur.CompiledCert

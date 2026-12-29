@@ -3,6 +3,7 @@ import IxCCAiur.StructuredEntryExports
 import IxCCAiur.FirPassComposeDefs
 import IxCCAiur.TypedBackward
 import IxCCAiur.WitnessIO
+import IxCCAiur.WitnessIOProofs
 
 /-! # Backward simulation for structured compiler inputs -/
 

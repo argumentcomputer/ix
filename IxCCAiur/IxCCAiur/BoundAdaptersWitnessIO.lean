@@ -1,6 +1,7 @@
 import IxCCAiur.BoundSound
 import IxCCAiur.CodecBytesBoundSound
 import IxCCAiur.WitnessIO
+import IxCCAiur.WitnessIOProofs
 import IxCCAiur.BigNatChainBridgeCore
 
 set_option autoImplicit false
