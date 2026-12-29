@@ -27,14 +27,16 @@ Lean `def` **without removing, replacing, or mutating its pure Lean body**!
 ```lean
 @[extern_certified "ixmp_add_n" modern]
 @[extern_certified "ixmp_add_n" modern 4 0 1 0]
-@[extern_certified "ixmp_add_n" modern 4 0 1 0 IxCC.X86.IxMP.KernelBridge.ixmpKernel_add_n_safeSteps]
+@[extern_certified "ixmp_add_n" modern 4 0 1 0 ct]
+@[extern_certified "ixmp_add_n" modern 4 0 1 0 ct IxCC.X86.IxMP.KernelBridge.ixmpKernel_add_n_safeSteps]
 ```
 
 Fields:
 1. `symbolName : String` (non-empty NUL-free UTF-8 ELF symbol name)
 2. `requiredIsa : base | modern | avx512`
 3. Optional ABI tuple: `regArity stackParamWords retRegs maxStackBytes`
-4. Optional `refTheoremName : Name` (must resolve to a theorem when supplied)
+4. Optional `ct` flag (marks `abi.ctRequired := true`)
+5. Optional `refTheoremName : Name` (must resolve to a theorem when supplied)
 -/
 
 set_option autoImplicit false
@@ -110,16 +112,20 @@ open Lean.Parser
 def isaTierToken := leading_parser
   nonReservedSymbol "base" <|> nonReservedSymbol "modern" <|> nonReservedSymbol "avx512"
 
+def ctFlagToken := leading_parser
+  nonReservedSymbol "ct"
+
 /-- Optional explicit ABI tuple: `regArity stackParamWords retRegs maxStackBytes`. -/
 def abiTuple := leading_parser
   ppSpace >> numLit >> ppSpace >> numLit >> ppSpace >> numLit >> ppSpace >> numLit
 
-/-- `@[extern_certified "symbol" (base|modern|avx512) [regArity stackWords retRegs maxStack] [refTheorem]]`. -/
+/-- `@[extern_certified "symbol" (base|modern|avx512) [regArity stackWords retRegs maxStack] [ct] [refTheorem]]`. -/
 def extern_certified := leading_parser
   nonReservedSymbol "extern_certified" >>
   ppSpace >> strLit >>
   ppSpace >> isaTierToken >>
   optional abiTuple >>
+  optional (ppSpace >> ctFlagToken) >>
   optional (ppSpace >> ident)
 
 attribute [attr_parser] extern_certified
@@ -138,7 +144,8 @@ private def parseIsaTier (stx : Syntax) : AttrM RequiredIsaTier := do
       throwErrorAt stx
         "invalid @[extern_certified] ISA tier '{other}' (expected 'base', 'modern', or 'avx512')"
 
-private def parseAbiTuple (isa : RequiredIsaTier) (stx : Syntax) : AttrM X86.ExternAbi := do
+private def parseAbiTuple (isa : RequiredIsaTier) (stx : Syntax) (ctRequired : Bool) :
+    AttrM X86.ExternAbi := do
   if stx.isNone then
     return {
       regArity := 0
@@ -147,7 +154,7 @@ private def parseAbiTuple (isa : RequiredIsaTier) (stx : Syntax) : AttrM X86.Ext
       retRegs := 1
       maxStackBytes := 0
       isaFeatureMask := isa.defaultFeatureMask
-      ctRequired := false
+      ctRequired
     }
   let tup := stx[0]
   let some regArity := tup[0].isNatLit?
@@ -164,6 +171,8 @@ private def parseAbiTuple (isa : RequiredIsaTier) (stx : Syntax) : AttrM X86.Ext
     throwErrorAt tup "invalid @[extern_certified] stackParamWords {stackWords} (must be <= {X86.ExternAbi.maxStackParamWords})"
   if retRegs > 2 then
     throwErrorAt tup "invalid @[extern_certified] retRegs {retRegs} (must be <= 2)"
+  if maxStack ≥ 2 ^ 64 then
+    throwErrorAt tup "invalid @[extern_certified] maxStackBytes {maxStack} (must be < 2^64)"
   if maxStack % 8 != 0 then
     throwErrorAt tup "invalid @[extern_certified] maxStackBytes {maxStack} (must be a multiple of 8)"
   let regU8 := UInt8.ofNat regArity
@@ -174,7 +183,7 @@ private def parseAbiTuple (isa : RequiredIsaTier) (stx : Syntax) : AttrM X86.Ext
     retRegs := UInt8.ofNat retRegs
     maxStackBytes := UInt64.ofNat maxStack
     isaFeatureMask := isa.defaultFeatureMask
-    ctRequired := false
+    ctRequired
   }
 
 initialize registerBuiltinAttribute {
@@ -198,12 +207,13 @@ initialize registerBuiltinAttribute {
     unless X86.validExternSymbolName symbolName do
       throwErrorAt stx "invalid @[extern_certified] symbolName '{symbolName}' (must be non-empty NUL-free UTF-8)"
     let requiredIsa ← parseIsaTier stx[2]
-    let abi ← parseAbiTuple requiredIsa stx[3]
+    let ctRequired := !stx[4].isNone
+    let abi ← parseAbiTuple requiredIsa stx[3] ctRequired
     let refTheoremName? ←
-      if stx[4].isNone then
+      if stx[5].isNone then
         pure none
       else
-        let thmId : Ident := ⟨stx[4][0]⟩
+        let thmId : Ident := ⟨stx[5][0]⟩
         let fullThm ← Lean.resolveGlobalConstNoOverload thmId
         match lookupEnv.find? fullThm with
         | some (.thmInfo _) => pure (some fullThm)
@@ -249,26 +259,32 @@ def lookupEntry (env : Environment) (declName : Name) (allowedMask : UInt64) : O
     | some prev => if e.requiredIsa.rank > prev.requiredIsa.rank then some e else some prev
 
 /-- Match an `@[extern_certified]` entry in `env` against a verified `X86.ExternTable`
-for `declName` under `allowedMask`. -/
+for `declName` under `allowedMask` (matching `declName.toString` in `table` and verifying
+exact `symbolName` agreement). -/
 def lookupInExternTable (env : Environment) (table : X86.ExternTable)
     (declName : Name) (allowedMask : UInt64) : Option (Nat × X86.ExternEntry) := do
   let e ← lookupEntry env declName allowedMask
-  table.lookup? allowedMask none (some e.symbolName)
+  let (idx, found) ← table.lookup? allowedMask none (some declName.toString)
+  if found.blob.symbolName == e.symbolName then some (idx, found) else none
 
-/-- Build an `X86.ExternTable` by pairing decoded & validated `.ixffi` artifacts with
-`@[extern_certified]` metadata from `env` (attaching all matching Lean `declNames`).
-Fails closed on any artifact whose `codeHash64`, Pure-`v7` STARK envelope, or ABI is invalid. -/
-def buildExternTableFromArtifacts (env : Environment)
+/-- Build an `X86.ExternTable` from decoded & structurally validated `.ixffi` artifacts.
+Fails closed on any artifact whose `codeHash64`, Pure-`v7` STARK envelope, or ABI is invalid,
+and rejects duplicate keys via `ExternTable.insert`.
+
+**SECURITY (`P2-11`):** Strips unverified `declNames` (`declNames := []`) rather than
+attaching `@[extern_certified]` declaration names by unauthenticated `symbolName`; entries
+bind ONLY by content-addressed 64-byte `specConstAddr`. Callers admitting grounded externs
+MUST verify the Pure-`v7` STARK proof and pinned VK via
+`IxCCArgument.AccFfi.verifyAccFfiProduction`. -/
+def buildExternTableFromArtifacts (_env : Environment)
     (artifacts : Array X86.AccFfiArtifact) : Except String X86.ExternTable := do
-  let allMeta := getAllEntries env
   let mut tbl : X86.ExternTable := .empty
   for art in artifacts do
     let blob ← art.toExternBlob
-    let decls := (allMeta.filter (·.symbolName == blob.symbolName)).map (·.declName.toString)
-    tbl := tbl.push {
+    tbl ← tbl.insert {
       blob
       specConstAddr := some art.claim.specConstAddr
-      declNames := decls
+      declNames := []
       adapterTag := "direct"
     }
   return tbl

@@ -74,6 +74,52 @@ pure fall-through no-ops under `ByteEval.execute`. -/
 def isCanonicalNop (o : Op) : Bool :=
   o == Op.nop2 || o == Op.nopM32 || o == Op.nopM16
 
+/-- True iff `r` is one of the six System V AMD64 callee-saved GPRs (`rbx`, `rbp`, `r12`..`r15`). -/
+def isCalleeSaved (r : GPR) : Bool :=
+  match r with
+  | .rbx | .rbp | .r12 | .r13 | .r14 | .r15 => true
+  | _ => false
+
+/-- True iff memory address `addr` references `.rsp` as base or index register (`P1-4`). -/
+def memUsesRsp (addr : MemAddr) : Bool :=
+  addr.base == some .rsp ||
+  match addr.index with
+  | some idx => idx.gpr == .rsp
+  | none => false
+
+/-- True iff argument `a` references `.rsp` directly or via a memory address (`P1-4`). -/
+def argUsesRsp : Arg → Bool
+  | .reg .rsp => true
+  | .mem addr => memUsesRsp addr
+  | _ => false
+
+/-- True iff instruction `(o, args)` touches `.rsp` or `[rsp + disp]` (including `lea` from
+`.rsp`, memory operands with base/index `.rsp`, `mov rax, rsp`, `sub/add rsp`, `leave`, etc.)
+outside balanced `push r`/`pop r` (`r ≠ rsp`) (`P1-4`, mirroring `ExternStep.opUsesRspOutsidePushPop`). -/
+def opUsesRspOutsidePushPop (o : Op) (args : List Arg) : Bool :=
+  match o.mn, args with
+  | .push, [.reg r] => r == .rsp
+  | .pop, [.reg r] => r == .rsp
+  | _, _ =>
+      args.any argUsesRsp ||
+      (desc o).implicit.any (fun imp => imp.reg == .rsp) ||
+      (desc o).stack != .none
+
+/-- GPRs written via explicit `.write`/`.readWrite` slots. -/
+def slotWrittenGprs : List Slot → List Arg → List GPR
+  | [], _ => []
+  | _, [] => []
+  | s :: ss, a :: rest =>
+      let here := match s.role, a with
+        | .write, .reg r | .readWrite, .reg r => [r]
+        | _, _ => []
+      here ++ slotWrittenGprs ss rest
+
+/-- All GPRs written (explicitly or implicitly) by instruction `(o, args)`. -/
+def opWrittenGprs (o : Op) (args : List Arg) : List GPR :=
+  slotWrittenGprs (desc o).slots args ++
+  ((desc o).implicit.filter (·.role.writes)).map (·.reg)
+
 /-- True iff slot-arg pair writes to `.rsp`. -/
 def slotWritesRsp : List Slot → List Arg → Bool
   | [], _ => false
@@ -85,36 +131,21 @@ def slotWritesRsp : List Slot → List Arg → Bool
 def implicitWritesRsp (o : Op) : Bool :=
   (desc o).implicit.any fun imp => imp.role.writes && imp.reg == .rsp
 
-/-- Exact signed change in stack depth (`depth = rsp₀ - rsp`, so `push` is `+8`, `pop r` for
-`r ≠ rsp` is `-8`).
-Returns `none` if `o` pivots or mutates `rsp` in an unmodeled or unaligned way:
-- **Rejects `pop rsp` (`0x5C`)** (stack pivot / ROP escape!),
-- **Rejects unaligned `sub`/`add rsp, imm` or `lea rsp, [rsp + disp]`** (`delta % 8 ≠ 0`),
-- **Rejects `mov rsp, ...`, `sub/add rsp, reg`, `lea rsp, [non-rsp]`, `setcc spl`, etc.** -/
+/-- Exact signed change in stack depth (`depth = rsp₀ - rsp`, so `push r` is `+8`, `pop r` is `-8`
+for callee-saved `r ∈ {rbx, rbp, r12..r15}`).
+Returns `none` if `o` accesses, aliases, or mutates `.rsp` outside balanced callee-saved
+`push`/`pop` (`P0-1` + `P1-4`, mirroring `ExternStep`):
+- **Rejects `pop rsp` (`0x5C`)** and `push`/`pop` of non-callee-saved registers,
+- **Rejects `mov [rsp], ...`, `[rsp + disp]`, `[base + rsp]`, `lea r, [rsp]`**,
+- **Rejects `mov rsp, ...`, `sub/add rsp, ...`, `xchg rsp`, `leave`, etc.** -/
 def rspDepthDelta (o : Op) (args : List Arg) : Option Int :=
   match o.mn, args with
-  | .push, [.reg _] => some 8
+  | .push, [.reg r] => if isCalleeSaved r then some 8 else none
   | .push, _ => none
-  | .pop, [.reg r] => if r == .rsp then none else some (-8)
+  | .pop, [.reg r] => if isCalleeSaved r then some (-8) else none
   | .pop, _ => none
-  | .sub, [.reg .rsp, .imm v] =>
-      if o.w == .w64 && v.toNat < 2 ^ 31 && v.toNat % 8 == 0 then
-        some (Int.ofNat v.toNat)
-      else none
-  | .add, [.reg .rsp, .imm v] =>
-      if o.w == .w64 && v.toNat < 2 ^ 31 && v.toNat % 8 == 0 then
-        some (-(Int.ofNat v.toNat))
-      else none
-  | .lea, [.reg .rsp, .mem addr] =>
-      let d := imm32ToSignedInt addr.displacement
-      if o.w == .w64 && addr.base == some .rsp && addr.index.isNone && d % 8 == 0 then
-        some (-d)
-      else none
   | _, _ =>
-      if (desc o).stack != .none || slotWritesRsp (desc o).slots args || implicitWritesRsp o then
-        none
-      else
-        some 0
+      if opUsesRspOutsidePushPop o args then none else some 0
 
 /-- Formal guarantee: `pop rsp` is ALWAYS rejected by `rspDepthDelta`. -/
 theorem rspDepthDelta_pop_rsp_none (o : Op) (hmn : o.mn = .pop) :
@@ -283,11 +314,82 @@ def verifyStackCfg (insns : Array CheckedInsn) (retOffset maxStack : Nat) : Bool
   -- so `nNodes + 1` steps always suffice to drain the worklist completely.
   verifyStackCfgAux insns retOffset maxStack (nNodes + 1) initDepths [(0, 0)]
 
+/-! ## Pass 2b: Strict LIFO Callee-Saved Preservation CFG Verification (`P1-4`) -/
+
+private def propagateSavedEdge (states : Array (Option (List GPR))) (wl : List (Nat × List GPR))
+    (succIdx : Nat) (stk : List GPR) : Option (Array (Option (List GPR)) × List (Nat × List GPR)) :=
+  match states[succIdx]? with
+  | none => none
+  | some none => some (states.set! succIdx (some stk), (succIdx, stk) :: wl)
+  | some (some prev) => if prev == stk then some (states, wl) else none
+
+private def propagateSavedEdges (states : Array (Option (List GPR))) (wl : List (Nat × List GPR))
+    (stk : List GPR) : List Nat → Option (Array (Option (List GPR)) × List (Nat × List GPR))
+  | [] => some (states, wl)
+  | s :: rest => do
+      let (states', wl') ← propagateSavedEdge states wl s stk
+      propagateSavedEdges states' wl' stk rest
+
+/-- Exact CFG worklist mirroring `ExternStep.checkCalleeSavedCfg`:
+1. Entry node `0` starts with empty saved-register stack `[]`.
+2. Every `push r` saves a distinct callee-saved register (`isCalleeSaved r && !stk.contains r`).
+3. Every `pop r` restores the EXACT top of the saved stack (`stk == r :: rest`, strict LIFO!).
+4. Every non-push/pop instruction may write ONLY caller-saved registers or callee-saved registers
+   currently saved on `stk` (blocking `mov rbx, 0xdeadbeef; ret`, `mov r15, rdi; ret`, etc.).
+5. Every CFG merge / loop back-edge agrees on the exact saved stack.
+6. `retOffset` (node `insns.size`) is reached with exact empty saved stack `[]`.
+7. Unreachable nodes are forbidden from pushing/popping or writing callee-saved registers. -/
+private def checkCalleeSavedCfgAux (insns : Array CheckedInsn) (retOffset : Nat) :
+    Nat → Array (Option (List GPR)) → List (Nat × List GPR) → Bool
+  | 0, _, _ => false
+  | _ + 1, states, [] =>
+      states[insns.size]? == some (some []) &&
+      (List.range insns.size).all fun i =>
+        match states[i]?, insns[i]? with
+        | some (some _), _ => true
+        | some none, some ins =>
+            ins.op.mn != .push && ins.op.mn != .pop &&
+            (opWrittenGprs ins.op ins.args).all fun r => !isCalleeSaved r
+        | _, _ => false
+  | fuel + 1, states, (idx, stk) :: wl =>
+      if idx == insns.size then
+        if stk.isEmpty then checkCalleeSavedCfgAux insns retOffset fuel states wl else false
+      else
+        match insns[idx]? with
+        | none => false
+        | some ins =>
+            let nextStk? : Option (List GPR) :=
+              match ins.op.mn, ins.args with
+              | .push, [.reg r] =>
+                  if isCalleeSaved r && !stk.contains r then some (r :: stk) else none
+              | .pop, [.reg r] =>
+                  match stk with
+                  | top :: rest => if top == r then some rest else none
+                  | [] => none
+              | _, _ =>
+                  if (opWrittenGprs ins.op ins.args).all fun r => !isCalleeSaved r || stk.contains r then
+                    some stk
+                  else
+                    none
+            match nextStk?, succNodes insns retOffset idx ins with
+            | some stk', some succs =>
+                match propagateSavedEdges states wl stk' succs with
+                | none => false
+                | some (states', wl') =>
+                    checkCalleeSavedCfgAux insns retOffset fuel states' wl'
+            | _, _ => false
+
+def checkCalleeSavedCfg (insns : Array CheckedInsn) (retOffset : Nat) : Bool :=
+  let nNodes := insns.size + 1
+  let initStates : Array (Option (List GPR)) := (Array.replicate nNodes none).set! 0 (some [])
+  checkCalleeSavedCfgAux insns retOffset (nNodes + 1) initStates [(0, [])]
+
 /-! ## Pass 3: Static Constant-Time Information-Flow Verifier (`checkCodeCt`) -/
 
 /-- Lightweight flat abstract taint state over `IxCC.X86.Ct.{Sec, RegMap, FlagMap}` for
 kernel-decidable (`decide +kernel`) constant-time verification of leaf external blobs.
-Memory loads and initial CPU flags are treated conservatively as `.secret`. -/
+Entry GPRs specified by `secretArgRegMask` (`bit 0 = rdi .. bit 5 = r9`), XMMs, initial CPU
+flags, and all memory loads / stack pops are treated conservatively as `.secret` (`P1-3`). -/
 structure CtLocalState where
   gpr : Ct.RegMap Ct.Sec
   xmm : Ct.RegMap Ct.Sec
@@ -296,10 +398,20 @@ structure CtLocalState where
 
 namespace CtLocalState
 
-/-- Entry abstract state: entry ABI pointers/lengths in GPRs start `.pub`, while XMMs,
-CPU flags, and all data loaded from memory are `.secret`. -/
-def init : CtLocalState :=
-  { gpr := Ct.RegMap.const .pub
+/-- Entry abstract state parameterized by `secretArgRegMask : UInt8` (`bit 0 = rdi .. bit 5 = r9`,
+defaulting to `0x3F` so all 6 SysV entry argument GPRs start `.secret`). `rsp` starts `.pub`;
+XMMs, CPU flags, and all data loaded from memory start `.secret` (`P1-3`). -/
+def init (secretArgRegMask : UInt8 := 0x3F) : CtLocalState :=
+  let gpr0 := Ct.RegMap.const .pub
+  let setIf (m : Ct.RegMap Ct.Sec) (bit : UInt8) (r : GPR) : Ct.RegMap Ct.Sec :=
+    if (secretArgRegMask &&& bit) != 0 then m.setGpr r .secret else m
+  let gpr1 := setIf gpr0 0x01 .rdi
+  let gpr2 := setIf gpr1 0x02 .rsi
+  let gpr3 := setIf gpr2 0x04 .rdx
+  let gpr4 := setIf gpr3 0x08 .rcx
+  let gpr5 := setIf gpr4 0x10 .r8
+  let gpr6 := setIf gpr5 0x20 .r9
+  { gpr := gpr6
     xmm := Ct.RegMap.const .secret
     flag := Ct.FlagMap.ofFlag (fun _ => .secret) }
 
@@ -525,11 +637,68 @@ def checkCodeCtAux (insns : Array CheckedInsn) (retOffset : Nat) :
             | _, _ => false
         | _, _ => false
 
-/-- Decidable static constant-time check over decoded CFG `insns`. -/
-def checkCodeCt (insns : Array CheckedInsn) (retOffset : Nat) : Bool :=
+private def sysvArgRegBit? : GPR → UInt8
+  | .rdi => 0x01
+  | .rsi => 0x02
+  | .rdx => 0x04
+  | .rcx => 0x08
+  | .r8  => 0x10
+  | .r9  => 0x20
+  | _    => 0x00
+
+private def memBaseArgBit (addr : MemAddr) : UInt8 :=
+  match addr.base, addr.index with
+  | some r, none => sysvArgRegBit? r
+  | _, _ => 0
+
+private def slotBasePtrMask : List Slot → List Arg → UInt8
+  | slot :: slots, arg :: args =>
+      let here := match slot.role, arg with
+        | .read, .mem addr | .write, .mem addr | .readWrite, .mem addr => memBaseArgBit addr
+        | _, _ => 0
+      here ||| slotBasePtrMask slots args
+  | _, _ => 0
+
+private def collectBasePtrMask (insns : Array CheckedInsn) : UInt8 :=
+  insns.foldl (init := 0) fun acc ins =>
+    acc ||| slotBasePtrMask (desc ins.op).slots ins.args
+
+private def ptrPrefixLen (mask : UInt8) : Nat :=
+  if (mask &&& 0x01) == 0 then 0
+  else if (mask &&& 0x02) == 0 then 1
+  else if (mask &&& 0x04) == 0 then 2
+  else if (mask &&& 0x08) == 0 then 3
+  else if (mask &&& 0x10) == 0 then 4
+  else if (mask &&& 0x20) == 0 then 5
+  else 6
+
+/-- Default secret entry-GPR bitmask (`bit 0 = rdi .. bit 5 = r9`) when `abi.ctRequired = true`
+and no explicit `secretArgRegMask` is supplied (`P1-3`, mirroring `ExternStep`):
+- If the blob dereferences a contiguous prefix of `k ≥ 1` entry base-pointer GPRs (`rdi..`),
+  those `k` base pointers plus at most one immediately following buffer-length GPR (bit `k`)
+  start `.pub`; every remaining non-pointer scalar argument GPR (e.g., secret multipliers `m`
+  in `rcx` / `m0, m1` in `rcx, r8`) and every unused entry GPR starts `.secret`.
+- If no entry GPR is used as a base pointer (`k = 0`), ALL 6 entry argument GPRs start `.secret`,
+  so scalar-secret branches (`test rdi, rdi; jz ...`), secret indices, and secret shifts are
+  rejected fail-closed! -/
+def defaultSecretArgRegMask (abi : ExternAbi) (insns : Array CheckedInsn) : UInt8 :=
+  let ptrMask := collectBasePtrMask insns &&& abi.argRegMask
+  let k := ptrPrefixLen ptrMask
+  let pubMask : UInt8 :=
+    if k == 0 then 0
+    else
+      let ptrBits : UInt8 := UInt8.ofNat ((1 <<< k) - 1)
+      let lenBit : UInt8 := if k < 6 then UInt8.ofNat (1 <<< k) else 0
+      (ptrBits ||| lenBit) &&& abi.argRegMask
+  0x3F &&& (~~~pubMask)
+
+/-- Decidable static constant-time check over decoded CFG `insns` with explicit entry
+secret-GPR bitmask `secretArgRegMask` (defaults to `0x3F`, all 6 SysV entry GPRs `.secret`). -/
+def checkCodeCt (insns : Array CheckedInsn) (retOffset : Nat)
+    (secretArgRegMask : UInt8 := 0x3F) : Bool :=
   let nNodes := insns.size + 1
   let initStates : Array (Option CtLocalState) :=
-    (Array.replicate nNodes none).set! 0 (some CtLocalState.init)
+    (Array.replicate nNodes none).set! 0 (some (CtLocalState.init secretArgRegMask))
   checkCodeCtAux insns retOffset (nNodes * 38 + 1) initStates [0]
 
 /-! ## Top-Level Decidable Safety & Constant-Time Validator (`checkCodeSafe`) -/
@@ -544,11 +713,15 @@ Verifies:
    and satisfies `abi.isaFeatureMask` (while permitting canonical multi-byte NOPs);
 4. Every intra-kernel branch lands on an exact decoded instruction boundary (or `retOffset`);
 5. Exact `rsp` stack depth stays 8-byte aligned within `[0, abi.maxStackBytes]` on all paths,
-   rejects `pop rsp` and arbitrary `rsp` writes, and returns to `0` at `retOffset`;
-6. When `abi.ctRequired = true`, runs full static constant-time analysis (`checkCodeCt`),
+   rejects `pop rsp`, memory operands with base/index `.rsp` outside `push`/`pop`, `lea` from
+   `.rsp`, and arbitrary `.rsp` writes, and enforces strict LIFO save/restore of callee-saved
+   GPRs `{rbx, rbp, r12..r15}` (`P1-4`);
+6. When `abi.ctRequired = true`, runs full static constant-time analysis (`checkCodeCt`) with
+   `secretArgRegMask` (defaulting non-pointer scalar entry GPRs to `.secret`, `P1-3`),
    rejecting `.div`/`.idiv`/`.bsr`, secret-dependent branches, secret-dependent memory
    addresses, and secret-dependent variable shifts. -/
-def checkCodeSafe (abi : ExternAbi) (retOffset : Nat) (codeBytes : ByteArray) : Bool :=
+def checkCodeSafe (abi : ExternAbi) (retOffset : Nat) (codeBytes : ByteArray)
+    (secretArgRegMask? : Option UInt8 := none) : Bool :=
   if !abi.wfBool then false
   else if !(0 < codeBytes.size && retOffset < codeBytes.size) then false
   else if codeBytes[retOffset]? != some 0xC3 then false
@@ -558,9 +731,11 @@ def checkCodeSafe (abi : ExternAbi) (retOffset : Nat) (codeBytes : ByteArray) : 
     | none => false
     | some insnList =>
         let insns := insnList.toArray
+        let secretMask := secretArgRegMask?.getD (defaultSecretArgRegMask abi insns)
         checkAllBranchesAndDeltas insns retOffset &&
         verifyStackCfg insns retOffset abi.maxStackBytes.toNat &&
-        (!abi.ctRequired || checkCodeCt insns retOffset)
+        checkCalleeSavedCfg insns retOffset &&
+        (!abi.ctRequired || checkCodeCt insns retOffset secretMask)
 
 /-! ## Structural Soundness & Negative Control Theorems for `checkCodeSafe` -/
 
@@ -568,7 +743,8 @@ def checkCodeSafe (abi : ExternAbi) (retOffset : Nat) (codeBytes : ByteArray) : 
 `retOffset < codeBytes.size`, has `0xC3` (`ret`) at `retOffset`, and has strictly `0xCC`
 tail padding. -/
 theorem checkCodeSafe_ok_bounds {abi : ExternAbi} {retOffset : Nat} {codeBytes : ByteArray}
-    (hok : checkCodeSafe abi retOffset codeBytes = true) :
+    {secretArgRegMask? : Option UInt8}
+    (hok : checkCodeSafe abi retOffset codeBytes secretArgRegMask? = true) :
     0 < codeBytes.size ∧ retOffset < codeBytes.size ∧
     codeBytes[retOffset]? = some 0xC3 ∧
     checkTailPadding codeBytes (retOffset + 1) = true := by
@@ -592,14 +768,19 @@ theorem checkCodeSafe_ok_bounds {abi : ExternAbi} {retOffset : Nat} {codeBytes :
   · simp [h0] at hok
 
 /-- Any blob accepted by `checkCodeSafe` satisfies `abi.wfBool = true` (hence `abi.wf`),
-and whenever `abi.ctRequired = true`, the decoded instruction stream passes `checkCodeCt`. -/
+strict LIFO callee-saved preservation (`checkCalleeSavedCfg`), and whenever `abi.ctRequired = true`,
+the decoded instruction stream passes `checkCodeCt` with `secretArgRegMask`. -/
 theorem checkCodeSafe_ok_abi_and_ct {abi : ExternAbi} {retOffset : Nat} {codeBytes : ByteArray}
-    (hok : checkCodeSafe abi retOffset codeBytes = true) :
+    {secretArgRegMask? : Option UInt8}
+    (hok : checkCodeSafe abi retOffset codeBytes secretArgRegMask? = true) :
     abi.wfBool = true ∧
     ∃ insnList, scanInstructions abi retOffset codeBytes = some insnList ∧
       checkAllBranchesAndDeltas insnList.toArray retOffset = true ∧
       verifyStackCfg insnList.toArray retOffset abi.maxStackBytes.toNat = true ∧
-      (abi.ctRequired = true → checkCodeCt insnList.toArray retOffset = true) := by
+      checkCalleeSavedCfg insnList.toArray retOffset = true ∧
+      (abi.ctRequired = true →
+        checkCodeCt insnList.toArray retOffset
+          (secretArgRegMask?.getD (defaultSecretArgRegMask abi insnList.toArray)) = true) := by
   unfold checkCodeSafe at hok
   by_cases h0 : abi.wfBool = true
   · simp only [h0, Bool.not_true, Bool.false_eq_true, ↓reduceIte] at hok
@@ -614,7 +795,7 @@ theorem checkCodeSafe_ok_abi_and_ct {abi : ExternAbi} {retOffset : Nat} {codeByt
           | none => simp [hsc] at hok
           | some insnList =>
               simp only [hsc, Bool.and_eq_true, Bool.or_eq_true, Bool.not_eq_true'] at hok
-              refine ⟨h0, insnList, rfl, hok.1.1, hok.1.2, ?_⟩
+              refine ⟨h0, insnList, rfl, hok.1.1.1, hok.1.1.2, hok.1.2, ?_⟩
               intro hct
               rcases hok.2 with hf | ht
               · simp [hct] at hf
@@ -746,6 +927,43 @@ theorem checkCodeSafe_accepts_multibyte_nop_sample :
 theorem checkCodeSafe_tail_padding_cc_only_sample :
     checkCodeSafe ncBaseAbi 0 (ByteArray.mk #[0xC3, 0xCC]) = true ∧
     checkCodeSafe ncBaseAbi 0 (ByteArray.mk #[0xC3, 0x90]) = false := by
+  decide +kernel
+
+-- 17. P1-3 (entry GPR scalar-secret taint): on a `ctRequired = true` scalar-secret blob,
+--     `test rdi, rdi; jz +0; ret`, `mov rax, [rsi + rdi]; ret`, and `shl rax, cl; ret` MUST be
+--     rejected, while constant-time `mov rax, rdi; add rax, rsi; ret` is accepted!
+theorem checkCodeSafe_rejects_secret_entry_gpr_leaks_sample :
+    -- `test rdi, rdi; jz +0; ret` (`48 85 FF 74 00 C3`)
+    checkCodeSafe ncCtAbi 5 (ByteArray.mk #[0x48, 0x85, 0xFF, 0x74, 0x00, 0xC3]) = false ∧
+    -- `mov rax, [rsi + rdi]; ret` (`48 8B 04 3E C3`)
+    checkCodeSafe ncCtAbi 4 (ByteArray.mk #[0x48, 0x8B, 0x04, 0x3E, 0xC3]) = false ∧
+    -- `mov rax, rdi; shl rax, cl; ret` (`48 89 F8 48 D3 E0 C3`) with 4 scalar args
+    checkCodeSafe { ncCtAbi with regArity := 4, argRegMask := 0x0F } 6
+      (ByteArray.mk #[0x48, 0x89, 0xF8, 0x48, 0xD3, 0xE0, 0xC3]) = false ∧
+    -- Explicit `secretArgRegMask? := some 0x01` rejects dereferencing secret `rdi` (`mov rax, [rdi]; ret`)
+    checkCodeSafe ncCtAbi 3 (ByteArray.mk #[0x48, 0x8B, 0x07, 0xC3]) (some 0x01) = false ∧
+    -- Positive: branch-free scalar-secret arithmetic `mov rax, rdi; add rax, rsi; ret` accepted!
+    checkCodeSafe ncCtAbi 6 (ByteArray.mk #[0x48, 0x89, 0xF8, 0x48, 0x01, 0xF0, 0xC3]) = true := by
+  decide +kernel
+
+-- 18. P1-4 (`[rsp]` aliasing & callee-saved preservation): reject `mov [rsp], rax; ret`,
+--     `lea rax, [rsp]; mov [rax], rdi; ret`, `mov rbx, 0xdeadbeef; ret`, mismatched
+--     `push rbx; pop r12; ret`, and swapped `push rbx; push rbp; pop rbx; pop rbp; ret`!
+theorem checkCodeSafe_rejects_rsp_alias_and_callee_saved_sample :
+    -- `mov [rsp], rax; ret` (`48 89 04 24 C3`)
+    checkCodeSafe ncBaseAbi 4 (ByteArray.mk #[0x48, 0x89, 0x04, 0x24, 0xC3]) = false ∧
+    -- `lea rax, [rsp]; mov [rax], rdi; ret` (`48 8D 04 24 48 89 38 C3`)
+    checkCodeSafe ncBaseAbi 7 (ByteArray.mk #[0x48, 0x8D, 0x04, 0x24, 0x48, 0x89, 0x38, 0xC3]) = false ∧
+    -- `mov ebx, 0xdeadbeef; ret` (`BB EF BE AD DE C3`)
+    checkCodeSafe ncBaseAbi 5 (ByteArray.mk #[0xBB, 0xEF, 0xBE, 0xAD, 0xDE, 0xC3]) = false ∧
+    -- `movabs rbx, 0xdeadbeef; ret` (`48 BB EF BE AD DE 00 00 00 00 C3`)
+    checkCodeSafe ncBaseAbi 10
+      (ByteArray.mk #[0x48, 0xBB, 0xEF, 0xBE, 0xAD, 0xDE, 0x00, 0x00, 0x00, 0x00, 0xC3]) = false ∧
+    -- `push rbx; pop r12; ret` (`53 41 5C C3`)
+    checkCodeSafe ncStack8Abi 3 (ByteArray.mk #[0x53, 0x41, 0x5C, 0xC3]) = false ∧
+    -- `push rbx; push rbp; pop rbx; pop rbp; ret` (`53 55 5B 5D C3`)
+    checkCodeSafe { ncStack8Abi with maxStackBytes := 16 } 4
+      (ByteArray.mk #[0x53, 0x55, 0x5B, 0x5D, 0xC3]) = false := by
   decide +kernel
 
 end IxCC.Argument.AccFfi

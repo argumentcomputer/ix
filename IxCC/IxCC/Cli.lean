@@ -166,7 +166,7 @@ def usage : String :=
     "      (RC=3, extern.ffi.unverified_stark) — verify arbitrary external .ixffi STARK proofs",
     "      via IxCCArgument.AccFfi.verifyAccFfiProduction (dev-only non-grounded opt-in:",
     "      --unsafe-unverified-extern-ffi with --replay-only and --no-embed-cert; refused by",
-    "      --grounded and verify-exe).",
+    "      --grounded, --emit-cert, --cert, --stream, and verify-exe).",
     "  ixcc thread-exe --obj WORKER.o -o OUT.elf [--root NAME] [--arity 2..5] [--reduce sum|xor]",
     "      [--threads 1..64] [--stack BYTES] [--region BYTES] [--shared-input FILE]",
     "  ixcc thread-exe verify OUT.elf [--stats]",
@@ -349,9 +349,13 @@ def validateClosureOptions (cmd : Command) (o : Options) : Except String Options
       throw "cannot combine --packed-exports with --cert or --emit-cert"
     if o.exe.isSome && !o.noEmbedCert then
       throw "--packed-exports with --exe requires --no-embed-cert"
+  if o.stream && !o.externFfi.isEmpty then
+    throw "--extern-ffi is not supported with --stream"
   if o.unsafeUnverifiedExternFfi then
     if cmd != .compile then
       throw "--unsafe-unverified-extern-ffi applies only to uncertified compile"
+    if o.stream then
+      throw "--unsafe-unverified-extern-ffi is not supported with --stream"
     if lvl == .grounded then
       throw "--unsafe-unverified-extern-ffi is refused under --grounded/--certified \
         (pass --replay-only/--uncertified and --no-embed-cert if using --exe); verify arbitrary \
@@ -359,6 +363,11 @@ def validateClosureOptions (cmd : Command) (o : Options) : Except String Options
     if o.exe.isSome && o.embedCert then
       throw "--unsafe-unverified-extern-ffi cannot emit an embedded .ix.cert trailer \
         (pass --no-embed-cert)"
+    if o.emitCert.isSome then
+      throw "--unsafe-unverified-extern-ffi cannot be combined with --emit-cert \
+        (certificates do not record unverified extern tables)"
+    if o.cert.isSome then
+      throw "--unsafe-unverified-extern-ffi cannot be combined with --cert"
   if o.expectTarget.isSome || o.expectEnv.isSome then
     throw "--expect-target and --expect-env apply to verify-exe"
   if (o.ixosFuel || o.ixosSlab) && (cmd != .compile || o.out.isNone) then
@@ -381,6 +390,9 @@ def validateVerifyExeOptions (o : Options) : Except String Options := do
   if o.unsafeUnverifiedExternFfi then
     throw "--unsafe-unverified-extern-ffi is refused by verify-exe; verify arbitrary external \
       .ixffi STARK proofs via IxCCArgument.AccFfi.verifyAccFfiProduction"
+  if !o.externFfi.isEmpty && (o.effectiveCertLevel == .replayOnly || o.cert.isSome) then
+    throw "--extern-ffi is not supported on verify-exe --replay-only or --cert \
+      (replay-only verification checks the zero-extern core)"
   if o.out.isSome || o.exe.isSome || o.emitCert.isSome || o.signatures.isSome ||
       !o.dumps.isEmpty || o.rcExplicit || o.optExplicit || o.ixosFuel || o.ixosSlab ||
       o.stdin || o.stream || o.packedExports || o.maxInput.isSome || o.embedCert || o.noEmbedCert then
@@ -709,6 +721,10 @@ def loadExternFfiFile (path : FilePath) (allowedMask : UInt64)
         exceeding allowed mask 0x{String.ofList (Nat.toDigits 16 allowedMask.toNat)}")
   match X86.IxMP.CertBlobs.findCertifiedBuiltInEntry? blob with
   | some builtInEntry =>
+      unless art.claim.symbolName == builtInEntry.blob.symbolName do
+        failure .rejected (cliErr "extern.ffi.symbol"
+          s!"{path}: built-in blob symbolName '{art.claim.symbolName}' disagrees with certified \
+            symbol '{builtInEntry.blob.symbolName}'")
       pure builtInEntry
   | none =>
       if allowUnsafeUnverified then
@@ -727,15 +743,18 @@ def loadExternFfiFile (path : FilePath) (allowedMask : UInt64)
             STARK proofs — verify arbitrary external .ixffi STARK proofs + pinned VKs + ELFLink \
             via IxCCArgument.AccFfi.verifyAccFfiProduction")
 
-/-- Load all `--extern-ffi` `.ixffi` files fail-closed under `allowedMask`. -/
+/-- Load all `--extern-ffi` `.ixffi` files fail-closed under `allowedMask`, rejecting
+duplicate keys via `ExternTable.insert`. -/
 def loadExternFfiTable (paths : List FilePath) (allowedMask : UInt64)
     (allowUnsafeUnverified : Bool := false) :
     ExceptT Failure IO X86.ExternTable := do
-  let mut entries : Array X86.ExternEntry := Array.mkEmpty paths.length
+  let mut tbl : X86.ExternTable := .empty
   for p in paths do
     let e ← loadExternFfiFile p allowedMask allowUnsafeUnverified
-    entries := entries.push e
-  pure ⟨entries⟩
+    match tbl.insert e with
+    | .ok tbl' => tbl := tbl'
+    | .error msg => failure .rejected (cliErr "extern.ffi.dup" s!"{p}: {msg}")
+  pure tbl
 
 /-- Effective certified `ExternTable` for target `isa?`: `.base` uses user `--extern-ffi`
 entries only (zero built-in `IxMP` externs, 100% pure Lean portable); `.modern` and `.avx512`
@@ -761,14 +780,17 @@ def compileCellsCertifiedCore (o : Options) (cfg : Config) (inp : Input)
     (externTable : X86.ExternTable := .empty) :
     Except Err (ByteArray × RcReplay.CellsArtifact × Option ByteArray × Bool ×
       Option CompileClaim × Option IxCC.Correct.Abi × Option String) := do
-  let addrNames := extractAddrNamesOfEnv inp.env
-  let groundedExe :=
-    o.command == "compile" && o.effectiveCertLevel == .grounded && o.embedCert && o.exe.isSome
-  if o.command == "compile" && o.effectiveCertLevel == .grounded &&
-      !X86.IxMP.CertBlobs.isCertifiedBuiltInTable externTable then
+  let isGrounded := o.command == "compile" && o.effectiveCertLevel == .grounded
+  let groundedExe := isGrounded && o.embedCert && o.exe.isSome
+  if isGrounded && !X86.IxMP.CertBlobs.isCertifiedBuiltInTable externTable then
     throw { stage := .cert, code := "extern.ffi.unverified_stark",
             message := "grounded compilation rejects unverified external .ixffi blobs; verify \
               arbitrary external .ixffi STARK proofs via IxCCArgument.AccFfi.verifyAccFfiProduction" }
+  -- P0-1: On ALL grounded routes, NEVER consult unauthenticated `env.metadata` (`addrNames := {}`)
+  -- and strip all `declNames` via `ExternTable.groundedOnly` (`specConstAddr` content-address only!).
+  let effExternTable := if isGrounded then externTable.groundedOnly else externTable
+  let addrNames : Std.HashMap Ixon.Address (List String) :=
+    if isGrounded then {} else extractAddrNamesOfEnv inp.env
   let cfgStart :=
     if groundedExe then
       { Config.forInput { names := certRoots } inp with
@@ -783,12 +805,12 @@ def compileCellsCertifiedCore (o : Options) (cfg : Config) (inp : Input)
         let cert ← RcReplay.decodeCells certBytes
         let art ←
           if o.stdin then do
-            let a ← RcReplay.runCellsBytesWithExterns externTable addrNames cfg'
+            let a ← RcReplay.runCellsBytesWithExterns effExternTable addrNames cfg'
               lib.input.program cert lib.entries lib.nUser lib.diags
             Recheck.DefAsserts.checkCellsWithReading lib.input.kernel.rd a cert
             pure a
           else do
-            let a ← RcReplay.runCellsWithExterns externTable addrNames cfg'
+            let a ← RcReplay.runCellsWithExterns effExternTable addrNames cfg'
               lib.input.program cert lib.entries lib.nUser lib.diags
             Recheck.DefAsserts.checkCellsWithReading lib.input.kernel.rd a cert
             pure a
@@ -797,12 +819,12 @@ def compileCellsCertifiedCore (o : Options) (cfg : Config) (inp : Input)
         let cert ← RcReplay.decodeCellsOpt certBytes
         let art ←
           if o.stdin then do
-            let a ← RcReplay.runOptCellsBytesWithExterns externTable addrNames cfg'
+            let a ← RcReplay.runOptCellsBytesWithExterns effExternTable addrNames cfg'
               lib.input.program cert lib.entries lib.nUser lib.diags
             Recheck.DefAsserts.checkOptCellsWithReading lib.input.kernel.rd a cert
             pure a
           else do
-            let a ← RcReplay.runOptCellsWithExterns externTable addrNames cfg'
+            let a ← RcReplay.runOptCellsWithExterns effExternTable addrNames cfg'
               lib.input.program cert lib.entries lib.nUser lib.diags
             Recheck.DefAsserts.checkOptCellsWithReading lib.input.kernel.rd a cert
             pure a
@@ -815,9 +837,9 @@ def compileCellsCertifiedCore (o : Options) (cfg : Config) (inp : Input)
         withRetry cfgStart fun cfgAttempt => do
           let (lib, cert, art) ←
             if o.stdin then
-              RcReplay.produceOptCellsBytesPrepared cfgAttempt inp {} externTable addrNames
+              RcReplay.produceOptCellsBytesPrepared cfgAttempt inp {} effExternTable addrNames
             else
-              RcReplay.produceOptCellsPrepared cfgAttempt inp {} externTable addrNames
+              RcReplay.produceOptCellsPrepared cfgAttempt inp {} effExternTable addrNames
           Recheck.DefAsserts.checkOptCellsWithReading lib.input.kernel.rd art cert
           pure (cfgAttempt.forInput lib.input, lib, RcReplay.encodeCellsOpt cert,
             Exe.Cert.CellsGroundedCert.opt cert, art, true)
@@ -825,9 +847,9 @@ def compileCellsCertifiedCore (o : Options) (cfg : Config) (inp : Input)
         withRetry cfgStart fun cfgAttempt => do
           let (lib, cert, art) ←
             if o.stdin then
-              RcReplay.produceCellsBytesPrepared cfgAttempt inp {} externTable addrNames
+              RcReplay.produceCellsBytesPrepared cfgAttempt inp {} effExternTable addrNames
             else
-              RcReplay.produceCellsPrepared cfgAttempt inp {} externTable addrNames
+              RcReplay.produceCellsPrepared cfgAttempt inp {} effExternTable addrNames
           Recheck.DefAsserts.checkCellsWithReading lib.input.kernel.rd art cert
           pure (cfgAttempt.forInput lib.input, lib, RcReplay.encodeCells cert,
             Exe.Cert.CellsGroundedCert.unopt cert, art, false)
@@ -1176,7 +1198,8 @@ def verifyPlan (o : Options) (limits : Ix.Kernel.Admission.Limits) : ExceptT Fai
     failure .usage (cliErr "cli.args"
       "--expect-target and --expect-env apply only to grounded Mode 0x03 .ix.cert executables")
   if !o.externFfi.isEmpty then
-    let _ ← loadExternFfiTable o.externFfi (Xv.ExternLower.allowedIsaMask o.isa) false
+    failure .usage (cliErr "cli.args"
+      "--extern-ffi is not supported on verify-exe --replay-only")
   let (inp, tIngress) ← phase .declined do
     let some closure := o.closure | throw (cliErr "cli.args" "no closure")
     let (bytes, _) ← timed (readBin closure)
@@ -1232,6 +1255,9 @@ def compilePlan (o : Options) (limits : Ix.Kernel.Admission.Limits) : ExceptT Fa
   if o.dumps.contains "natcells" then
     IO.println (← phase .declined (lift fun _ => Recheck.NatCells.dumpCells cfg inp o.packedExports))
   if o.stream then
+    if !o.externFfi.isEmpty || o.unsafeUnverifiedExternFfi then
+      failure .usage (cliErr "cli.args"
+        "--extern-ffi and --unsafe-unverified-extern-ffi are not supported with --stream")
     let defaultStream : X86.Exe.StreamShell.StreamLayout := {}
     let streamLayout : X86.Exe.StreamShell.StreamLayout :=
       { stack := o.layout.stack
@@ -1303,6 +1329,9 @@ def compilePlan (o : Options) (limits : Ix.Kernel.Admission.Limits) : ExceptT Fa
       else
         s!"certification: replay-only (counted-cells {routeName} stream replay verified)"
     return { outputs, stdout := unsafeBanner ++ #[certLine, requiresLine art.backend.program] }
+  if hasUnverifiedExtern && (o.emitCert.isSome || o.cert.isSome) then
+    failure .usage (cliErr "cli.args"
+      "--unsafe-unverified-extern-ffi cannot be combined with --emit-cert or --cert")
   let isFastUncert := o.command == "compile" && o.effectiveCertLevel == .replayOnly &&
     o.opt && !o.stdin && o.cert.isNone && o.emitCert.isNone && (o.exe.isNone || !o.embedCert)
   if isFastUncert then
@@ -1373,7 +1402,9 @@ def compilePlan (o : Options) (limits : Ix.Kernel.Admission.Limits) : ExceptT Fa
   if let some cl := claim? then stdout := stdout.push (claimLine cl)
   if let some abi := abi? then stdout := stdout ++ abiLines abi
   let certLine :=
-    if o.command == "check-cert" then
+    if hasUnverifiedExtern then
+      s!"certification: none (unverified extern-ffi — NOT grounded, NOT certified)"
+    else if o.command == "check-cert" then
       s!"certification: replay-only (counted-cells {routeName}{kindTag} certificate verified)"
     else if o.exe.isSome && o.embedCert && o.effectiveCertLevel == .grounded then
       let modeTag := if o.isa == some .avx512 then "mode 0x04" else "mode 0x03"

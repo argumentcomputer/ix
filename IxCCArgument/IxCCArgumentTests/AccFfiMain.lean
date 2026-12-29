@@ -43,7 +43,9 @@ open Ix.Cert.V7
 open IxCC.Argument.V10
 open IxCC.Argument.AccFfi
 open IxCC.Argument.AccFfi.IxmpWitness
-open IxCC.X86
+open IxCC.X86 hiding ExternAbi AccFfiClaim encodeAccFfiClaim decodeAccFfiClaim
+  AccFfiArtifact encodeAccFfiArtifact decodeAccFfiArtifact validExternSymbolName
+  isaMaskBase isaMaskAdxBmi2
 open IxCC.X86.IxMP.LimbKernels
 open IxCC.X86.IxMP.AddMulKernels
 open Cryptix.CertiFRI
@@ -956,6 +958,18 @@ def runAll (args : List String := []) : IO Unit := do
     (!checkCodeSafe ctAbi 8 (ByteArray.mk #[0x48, 0x8B, 0x07, 0x48, 0x85, 0xC0, 0x74, 0x00, 0xC3]))
   assertTrue "negative (P1-3): CT secret S-box load rejected"
     (!checkCodeSafe ctAbi 7 (ByteArray.mk #[0x48, 0x8B, 0x07, 0x48, 0x8B, 0x04, 0x06, 0xC3]))
+  assertTrue "negative (P1-3): CT scalar-secret entry GPR branch `test rdi, rdi; jz +0; ret` rejected"
+    (!checkCodeSafe ctAbi 5 (ByteArray.mk #[0x48, 0x85, 0xFF, 0x74, 0x00, 0xC3]))
+  assertTrue "negative (P1-3): CT scalar-secret entry GPR index `mov rax, [rsi + rdi]; ret` rejected"
+    (!checkCodeSafe ctAbi 4 (ByteArray.mk #[0x48, 0x8B, 0x04, 0x3E, 0xC3]))
+  assertTrue "negative (P1-4): return-address overwrite `mov [rsp], rax; ret` rejected"
+    (!checkCodeSafe { stk8Abi with maxStackBytes := 0 } 4 (ByteArray.mk #[0x48, 0x89, 0x04, 0x24, 0xC3]))
+  assertTrue "negative (P1-4): `.rsp` aliasing `lea rax, [rsp]; mov [rax], rdi; ret` rejected"
+    (!checkCodeSafe { stk8Abi with maxStackBytes := 0 } 7 (ByteArray.mk #[0x48, 0x8D, 0x04, 0x24, 0x48, 0x89, 0x38, 0xC3]))
+  assertTrue "negative (P1-4): unsaved callee-saved clobber `mov ebx, 0xdeadbeef; ret` rejected"
+    (!checkCodeSafe { stk8Abi with maxStackBytes := 0 } 5 (ByteArray.mk #[0xBB, 0xEF, 0xBE, 0xAD, 0xDE, 0xC3]))
+  assertTrue "negative (P1-4): mismatched `push rbx; pop r12; ret` rejected"
+    (!checkCodeSafe stk8Abi 3 (ByteArray.mk #[0x53, 0x41, 0x5C, 0xC3]))
   assertTrue "positive (P2-1): canonical multi-byte NOPs (`66 90`, `0F 1F 00`) accepted"
     (checkCodeSafe { stk8Abi with maxStackBytes := 0 } 2 (ByteArray.mk #[0x66, 0x90, 0xC3]) &&
      checkCodeSafe { stk8Abi with maxStackBytes := 0 } 3 (ByteArray.mk #[0x0F, 0x1F, 0x00, 0xC3]))
@@ -1136,8 +1150,26 @@ def runAll (args : List String := []) : IO Unit := do
     (encodeAccFfiArtifact { artAddZk with starkEnvelope := envVacHdr })
   let r10b := verifyAccFfiArtifact zeroDigVkDig.toBytes zeroDigVk polZk48
     (encodeAccFfiArtifact { artAddZk with starkEnvelope := envZeroHdr })
-  assertTrue s!"[10] vacuous empty-constraint VK & zero-digest VK rejected (empty_zeros={fmtAccRes r10a}, zero_digest={fmtAccRes r10b})"
-    (expectAccErr r10a .invalidShrinkerVk && expectAccErr r10b .invalidShrinkerVk)
+  -- Multi-circuit VK with 1 valid circuit + 1 empty-constraint circuit MUST be rejected (`kcs.all`, P2-13)!
+  let mixedCircuits := #[testTransportCircuit, vacuousEchoCircuitNegVector]
+  let mixedUserMax := #[2, 0]
+  let mixedVkDig := computeAccFfiV7VkDigest true mixedCircuits mixedUserMax
+  let kpMixed : KeyParams :=
+    { logBlowup := params.logBlowup, capHeight := params.capHeight,
+      logFinalPolyLen := params.logFinalPolyLen, maxLogArity := params.maxLogArity,
+      numQueries := params.numQueries, commitPowBits := params.commitPowBits,
+      queryPowBits := params.queryPowBits, stage1Pinning := true }
+  let minLogDegMixed := minZkLogDegree params.numQueries 5 params.maxLogArity
+  let mixedVkBytes : ByteArray := ByteArray.mk <| (
+    Wire.encU16 9 ++ Wire.encU16 5 ++ Wire.encU16 1 ++
+    mixedVkDig.toBytes.data.toList ++
+    encKeyParams kpMixed ++
+    Wire.encU16 1 ++ Wire.encU16 8 ++ Wire.encU16 minLogDegMixed ++
+    Wire.encU16 2 ++ encKeyCircuit testTransportCircuit ++ encKeyCircuit vacuousEchoCircuitNegVector ++
+    Wire.encU8 0 ++ Wire.encU16 0xFFFF ++ Wire.encU16 0xFFFF).toArray
+  let mixedVkRejected := (Decoder.run (accFfiV7SystemDec true params) mixedVkBytes).isNone
+  assertTrue s!"[10] vacuous empty-constraint VK, multi-circuit partial-empty VK, & zero-digest VK rejected (empty_zeros={fmtAccRes r10a}, mixed_empty={mixedVkRejected}, zero_digest={fmtAccRes r10b})"
+    (expectAccErr r10a .invalidShrinkerVk && mixedVkRejected && expectAccErr r10b .invalidShrinkerVk)
 
   -- [11] P0-2: Production entrypoint `verifyAccFfiProduction` resolves ALL 10 committed Pure-v7 pins
   -- and REJECTS synthetic `--test-vk` fail-closed!

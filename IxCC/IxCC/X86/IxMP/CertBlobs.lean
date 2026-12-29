@@ -930,7 +930,15 @@ def allCertBlobs : List ExternBlob := [
   blobDitR4Avx512
 ]
 
-/-- Built-in certified `IxMP` `ExternTable` (10 modern/scalar+ADX + 6 AVX-512 blobs). -/
+/-- Built-in certified `IxMP` `ExternTable` (10 modern/scalar+ADX + 6 AVX-512 blobs).
+
+**SECURITY (`P0-1`):** None of these 16 built-in entries currently pin an authenticated
+64-byte `B2M16` `specConstAddr` (`specConstAddr := none`). Their `declNames` are retained
+STRICTLY for explicit opt-in ungrounded/dev mode (`allowNameMatch := true`) and metadata
+inspection; on ALL grounded Mode `0x03`/`0x04` compilation and verification routes,
+`ExternTable.groundedOnly` and `Xv.ExternLower.run (allowNameMatch := false)` ignore
+`declNames` completely so unauthenticated `env.metadata` can NEVER trigger an extern
+replacement. -/
 def ixmpBuiltInExternTable : ExternTable := ⟨#[
   { blob := blobAddN, declNames := ["IxMP.Mpn.addNLoop", "IxMP.Mpn.addN", "IxMP.Mpn.addWFastFuel"], adapterTag := "add_n" },
   { blob := blobSubN, declNames := ["IxMP.Mpn.subNLoop", "IxMP.Mpn.subN", "IxMP.Mpn.subWFastFuel"], adapterTag := "sub_n" },
@@ -950,6 +958,21 @@ def ixmpBuiltInExternTable : ExternTable := ⟨#[
   { blob := blobDitR4Avx512, declNames := ["IxMP.Mpn.NttFast.ditInvR4InnerU32", "IxMP.Mpn.NttFast.ditInvR4Inner"], adapterTag := "dit_r4" }
 ]⟩
 
+/-- Kernel-checked guarantee that `ixmpBuiltInExternTable` has zero duplicate/conflicting keys. -/
+theorem ixmpBuiltInExternTable_noDuplicateKeys :
+    ixmpBuiltInExternTable.noDuplicateKeys = true := by decide +kernel
+
+/-- Kernel-checked guarantee that every entry of `ixmpBuiltInExternTable` has
+`specConstAddr = none`, so `ixmpBuiltInExternTable.groundedOnly` is empty until exact
+64-byte `B2M16` `specConstAddr` digests are pinned. -/
+theorem ixmpBuiltInExternTable_all_no_specConstAddr :
+    ixmpBuiltInExternTable.entries.all (fun e => e.specConstAddr.isNone) = true := by
+  decide +kernel
+
+theorem ixmpBuiltInExternTable_groundedOnly_empty :
+    ixmpBuiltInExternTable.groundedOnly.isEmpty = true := by
+  decide +kernel
+
 /-- Find the Lean-proved built-in `IxMP` `ExternEntry` whose `(codeBytes, retOffset, abi, codeHash64)`
 matches `blob` byte-for-byte. -/
 def findCertifiedBuiltInEntry? (blob : ExternBlob) : Option ExternEntry :=
@@ -963,10 +986,42 @@ def isCertifiedBuiltInBlob (blob : ExternBlob) : Bool :=
 /-- True iff `e` is an exact entry of `ixmpBuiltInExternTable` (one of the 16 Lean-proved
 built-in `CertBlobs` with its verified adapter and declaration bindings). -/
 def isCertifiedBuiltInEntry (e : ExternEntry) : Bool :=
-  ixmpBuiltInExternTable.entries.contains e
+  ixmpBuiltInExternTable.entries.any fun x => decide (x = e)
 
 /-- True iff every entry in `tbl` is one of the 16 Lean-proved built-in `CertBlobs` entries. -/
 def isCertifiedBuiltInTable (tbl : ExternTable) : Bool :=
   tbl.entries.all isCertifiedBuiltInEntry
+
+/-- Soundness lemma (`P0-1`): any `ExternTable` admitted by `isCertifiedBuiltInTable` has
+no `specConstAddr`-pinned entries yet, hence `tbl.groundedOnly.isEmpty = true`. -/
+theorem isCertifiedBuiltInTable_groundedOnly_empty {tbl : ExternTable}
+    (h : isCertifiedBuiltInTable tbl = true) :
+    tbl.groundedOnly.isEmpty = true := by
+  have hNone : ∀ e ∈ tbl.entries.toList, e.specConstAddr = none := by
+    intro e he
+    have hall : ∀ x ∈ tbl.entries.toList, isCertifiedBuiltInEntry x = true := by
+      have h' : tbl.entries.toList.all isCertifiedBuiltInEntry = true := by
+        simpa [isCertifiedBuiltInTable, Array.all_eq_true] using h
+      exact fun x hx => List.all_eq_true.mp h' x hx
+    have hmem : ixmpBuiltInExternTable.entries.any (fun x => decide (x = e)) = true := hall e he
+    have ⟨i, hi, heq⟩ := Array.any_eq_true.mp hmem
+    have hxe : ixmpBuiltInExternTable.entries[i] = e := of_decide_eq_true heq
+    have hbuilt : (ixmpBuiltInExternTable.entries[i]).specConstAddr.isNone = true :=
+      Array.all_eq_true.mp ixmpBuiltInExternTable_all_no_specConstAddr i hi
+    rw [hxe] at hbuilt
+    cases hs : e.specConstAddr with
+    | none => rfl
+    | some _ => simp [hs] at hbuilt
+  unfold ExternTable.groundedOnly ExternTable.isEmpty
+  simp only [Array.isEmpty_iff, Array.map_eq_empty_iff]
+  have hfilt : (tbl.entries.filter fun e =>
+      match e.specConstAddr with
+      | some a => a.size == 64
+      | none => false).toList = [] := by
+    rw [Array.toList_filter]
+    rw [List.filter_eq_nil_iff]
+    intro e he
+    simp [hNone e he]
+  exact Array.toList_inj.mp hfilt
 
 end IxCC.X86.IxMP.CertBlobs

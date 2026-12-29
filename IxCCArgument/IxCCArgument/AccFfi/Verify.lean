@@ -208,8 +208,8 @@ structure DecodedAccFfiV7Key where
 3. On layout `9` (`zk = true`), reads `fixedOuterShape = 1`, `randomizerWidth ≥ 8`, and
    `minZkLogDegree ≤ minLogDegree ≤ twoAdicity - logBlowup - 1` directly from the VK header;
 4. Validates EVERY circuit via `validateAccFfiV7Circuit` (`KeyCircuit.validate` + `quotientFits`),
-   enforces **non-empty algebraic constraints** (`circuits.any (fun c => 0 < c.graph.zeros.size)` —
-   rejecting vacuous `zeros := #[]` echo circuits fail-closed!), verifies `accFfiTrailer64Ok`,
+   enforces **non-empty algebraic constraints** (`circuits.all (fun c => 0 < c.graph.zeros.size)` —
+   rejecting any degenerate `zeros := #[]` echo circuit fail-closed!), verifies `accFfiTrailer64Ok`,
    and enforces embedded `vkDigest64` is non-zero and equals `computeAccFfiV7VkDigest zk circuits userMax`! -/
 def accFfiV7SystemDec (zk : Bool) (params : V7Params) : Decoder DecodedAccFfiV7Key := do
   let version ← u16
@@ -249,8 +249,8 @@ def accFfiV7SystemDec (zk : Bool) (params : V7Params) : Decoder DecodedAccFfiV7K
   let n ← u16
   Decoder.ensure (n > 0)
   let kcs ← many keyCircuit n
-  -- Reject degenerate empty-constraint circuits (`zeros.isEmpty` across all circuits)!
-  Decoder.ensure (kcs.any fun c => 0 < c.graph.zeros.size)
+  -- Reject degenerate empty-constraint circuits (`zeros.isEmpty` on any circuit)!
+  Decoder.ensure (kcs.all fun c => 0 < c.graph.zeros.size)
   let prepTag ← u8
   let preprocessedCommit ←
     if prepTag == 0 then pure none

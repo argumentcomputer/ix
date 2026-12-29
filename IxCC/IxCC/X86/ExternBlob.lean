@@ -1102,37 +1102,107 @@ def empty : ExternTable := ⟨#[]⟩
 
 def isEmpty (t : ExternTable) : Bool := t.entries.isEmpty
 
-def push (t : ExternTable) (e : ExternEntry) : ExternTable :=
-  ⟨t.entries.push e⟩
+/-- True iff `hi` strictly dominates `lo` as an ISA feature bitmask (`lo ⊂ hi`:
+every feature bit in `lo` is present in `hi`, and `lo ≠ hi`). -/
+def isaMaskStrictlyDominates (hi lo : UInt64) : Bool :=
+  (lo &&& hi) == lo && lo != hi
 
-def append (t1 t2 : ExternTable) : ExternTable :=
-  ⟨t1.entries ++ t2.entries⟩
+/-- True iff two `ExternEntry` bindings conflict on the same `isaFeatureMask`
+(duplicate `specConstAddr`, overlapping `declNames`, or identical keyless `symbolName`). -/
+def keysConflict (a b : ExternEntry) : Bool :=
+  if a.blob.abi.isaFeatureMask != b.blob.abi.isaFeatureMask then false
+  else
+    let sameAddr := match a.specConstAddr, b.specConstAddr with
+      | some x, some y => x == y
+      | _, _ => false
+    let sharedDecl := a.declNames.any fun nm => b.declNames.contains nm
+    let sameKeyless := a.specConstAddr.isNone && b.specConstAddr.isNone &&
+      a.declNames.isEmpty && b.declNames.isEmpty &&
+      a.blob.symbolName == b.blob.symbolName
+    sameAddr || sharedDecl || sameKeyless
+
+private def noConflictWith (e : ExternEntry) : List ExternEntry → Bool
+  | [] => true
+  | x :: xs => !keysConflict e x && noConflictWith e xs
+
+private def noDuplicateKeysList : List ExternEntry → Bool
+  | [] => true
+  | x :: xs => noConflictWith x xs && noDuplicateKeysList xs
+
+/-- True iff no two distinct entries in `t` share a conflicting lookup key on the same
+ISA feature mask. -/
+def noDuplicateKeys (t : ExternTable) : Bool :=
+  noDuplicateKeysList t.entries.toList
+
+/-- Insert `e` into `t`, rejecting duplicate keys fail-closed (`P2-10`). -/
+def insert (t : ExternTable) (e : ExternEntry) : Except String ExternTable :=
+  if t.entries.any (keysConflict · e) then
+    .error s!"acc-ffi: duplicate ExternTable key for '{e.blob.symbolName}'"
+  else
+    .ok ⟨t.entries.push e⟩
+
+/-- Fail-closed checked insertion alias (`rejects duplicate keys`). -/
+def push (t : ExternTable) (e : ExternEntry) : Except String ExternTable :=
+  t.insert e
+
+/-- Append `t2` onto `t1`, skipping exact identical entries already present in `t1`
+and rejecting conflicting duplicate keys fail-closed. -/
+def appendChecked (t1 t2 : ExternTable) : Except String ExternTable := do
+  let mut acc := t1
+  for e in t2.entries do
+    if !acc.entries.contains e then
+      acc ← acc.insert e
+  pure acc
+
+/-- Pure non-failing append that drops any conflicting duplicate key from `t2`
+(keeping `t1`'s binding so duplicate keys cannot enter an `ExternTable`). -/
+def append (t1 t2 : ExternTable) : ExternTable := Id.run do
+  let mut acc := t1
+  for e in t2.entries do
+    if !acc.entries.any (keysConflict · e) then
+      acc := ⟨acc.entries.push e⟩
+  return acc
+
+/-- Filter `t` strictly to entries pinned by a 64-byte `B2M16` `specConstAddr` and strip
+unauthenticated `declNames`, ensuring grounded Mode `0x03`/`0x04` routes can NEVER match
+on unauthenticated `env.metadata` names (`P0-1`). -/
+def groundedOnly (t : ExternTable) : ExternTable :=
+  ⟨(t.entries.filter fun e =>
+    match e.specConstAddr with
+    | some a => a.size == 64
+    | none => false).map fun e => { e with declNames := [] }⟩
 
 /-- Extract the underlying `Array ExternBlob` indexed by `Xv.Inst.externCall id`. -/
 def blobs (t : ExternTable) : Array ExternBlob :=
   t.entries.map (·.blob)
 
-/-- Look up the highest-specificity entry matching `addr?` or `declName?` whose
-`isaFeatureMask` is admitted by `allowedMask`. Prefers higher ISA masks (e.g. AVX-512
-over scalar BMI2 when both are admitted). -/
+/-- Look up the highest-specificity entry matching `addr?` (64-byte `specConstAddr`) or
+`declName?` (explicit `e.declNames` ONLY — NEVER unauthenticated `e.blob.symbolName`) whose
+`isaFeatureMask` is admitted by `allowedMask`. Uses strict bitmask subset dominance
+`(prev &&& cur) == prev && prev != cur` and fails closed (`none`) if `t` contains
+duplicate keys (`P2-10`). -/
 def lookup? (t : ExternTable) (allowedMask : UInt64)
     (addr? : Option ByteArray) (declName? : Option String) : Option (Nat × ExternEntry) := Id.run do
+  if !t.noDuplicateKeys then
+    return none
   let mut best : Option (Nat × ExternEntry) := none
   for i in [0:t.entries.size] do
     let e := t.entries[i]!
     let isaOk := (e.blob.abi.isaFeatureMask &&& (~~~allowedMask)) == 0
     if isaOk && e.blob.wellFormed then
       let addrMatch := match addr?, e.specConstAddr with
-        | some a, some b => a == b
+        | some a, some b => a.size == 64 && b.size == 64 && a == b
         | _, _ => false
       let nameMatch := match declName? with
-        | some nm => e.declNames.contains nm || e.blob.symbolName == nm
+        | some nm => e.declNames.contains nm
         | none => false
       if addrMatch || nameMatch then
         match best with
         | none => best := some (i, e)
         | some (_, prev) =>
-            if e.blob.abi.isaFeatureMask > prev.blob.abi.isaFeatureMask then
+            let prevMask := prev.blob.abi.isaFeatureMask
+            let curMask := e.blob.abi.isaFeatureMask
+            if (prevMask &&& curMask) == prevMask && prevMask != curMask then
               best := some (i, e)
   return best
 

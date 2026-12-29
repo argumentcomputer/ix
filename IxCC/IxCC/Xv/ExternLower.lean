@@ -105,10 +105,12 @@ private def opMovRM64 : X86.Op := row .mov .w64 .RM
 private def opMovMR64 : X86.Op := row .mov .w64 .MR
 private def opLea64 : X86.Op := row .lea .w64 .RM
 private def opImul64 : X86.Op := row .imul .w64 .RM
+private def opAnd64MI : X86.Op := row .and .w64 .MI
 private def opShr64MI : X86.Op := row .shr .w64 .MI
 private def opTest64MR : X86.Op := row .test .w64 .MR
 private def opTest8MI : X86.Op := row .test .w8 .MI
 private def opCmp64MR : X86.Op := row .cmp .w64 .MR
+private def opCmp64MI : X86.Op := row .cmp .w64 .MI
 private def opCmp64MI8 : X86.Op := row .cmp .w64 .MI8
 
 private structure LowSt where
@@ -182,6 +184,11 @@ private def emitShr64 (x : VReg) (k : UInt8) : LowM VReg := do
   emit (.op opShr64MI [r] [.r x, .i (X86.ImmKind.imm8.norm k.toUInt64)])
   return r
 
+private def emitAndImm32 (x : VReg) (mask : Word) : LowM VReg := do
+  let r ← freshReg
+  emit (.op opAnd64MI [r] [.r x, .i (X86.ImmKind.imm32.norm mask)])
+  return r
+
 private def emitElemPtr (arr off : VReg) : LowM VReg :=
   emitLea { base := some (.r arr), index := some (off, .eight), disp := 24 }
 
@@ -234,26 +241,48 @@ private def guardGeImm8 (a : VReg) (k : UInt8) : LowM Unit :=
 private def guardEqImm8 (a : VReg) (k : UInt8) : LowM Unit :=
   failIf opCmp64MI8 [.r a, .i (X86.ImmKind.imm8.norm k.toUInt64)] .ne
 
+private def guardEqImm32 (a : VReg) (k : Word) : LowM Unit :=
+  failIf opCmp64MI [.r a, .i (X86.ImmKind.imm32.norm k)] .ne
+
 private def guardLtPow2 (a : VReg) (bits : UInt8) : LowM Unit := do
   let hi ← emitShr64 a bits
   guardZero hi
+
+/-- Object-kind tag for unboxed `Array UInt64` (`LimbArray`, `scan = 0`, `tag = 0x7F03`),
+matching `Rt.Rc.Array.ArrayKind.limbs` / `X86.ELFRodata.tagLimbArray`. -/
+private def limbArrayTagWord : Word := 0x7F03
 
 /-- Guard `(p &&& 1) == 0 && p != 0` (non-empty heap array cell pointer). -/
 private def guardArrayPtr (p : VReg) : LowM Unit := do
   failIf opTest8MI [.r p, .i (X86.ImmKind.imm8.norm 1)] .ne
   guardNonZero p
 
-/-- Guard `p` is a uniquely-owned (`rc == 0`, non-immortal) heap array and return `p.size`. -/
+/-- Guard `p` is a uniquely-owned (`rc == 0`, `cls ≠ 0`, non-immortal) unboxed `Array UInt64`
+(`LimbArray`: `scan == 0`, `tag == 0x7F03`) heap array cell and return `p.size` (`P0-1`).
+Rejects boxed `Array Nat` (`scan = 0xFF`, `tag = 0x7F01`), `ByteArray` (`tag = 0x7F02`),
+`Array UInt32/UInt16`, closures, constructors (`tag ≤ 0x7EFF`), and shared/immortal cells. -/
 private def guardUniqueArray (p : VReg) : LowM VReg := do
   guardArrayPtr p
   let hdr ← emitLoad64 p 0
-  let rc ← emitShr64 hdr 32
-  guardZero rc
+  let scan ← emitAndImm32 hdr 0xFF
+  guardZero scan
+  let clsShifted ← emitShr64 hdr 8
+  let cls ← emitAndImm32 clsShifted 0xFF
+  guardNonZero cls
+  let tagAndRc ← emitShr64 hdr 16
+  guardEqImm32 tagAndRc limbArrayTagWord
   emitLoad64 p 8
 
-/-- Guard `p` is a non-empty heap array and return `p.size`. -/
+/-- Guard `p` is a non-empty unboxed `Array UInt64` (`LimbArray`: `scan == 0`, `tag == 0x7F03`)
+array cell (mutable or immortal `.rodata`) and return `p.size` (`P0-1`). -/
 private def guardReadArray (p : VReg) : LowM VReg := do
   guardArrayPtr p
+  let hdr ← emitLoad64 p 0
+  let scan ← emitAndImm32 hdr 0xFF
+  guardZero scan
+  let tagAndRc ← emitShr64 hdr 16
+  let tag ← emitAndImm32 tagAndRc 0xFFFF
+  guardEqImm32 tag limbArrayTagWord
   emitLoad64 p 8
 
 /-- Guard `(dst ≠ src) ∨ (dOff + dLen ≤ sOff) ∨ (sOff + sLen ≤ dOff)` using 1-edge trampolines
@@ -883,6 +912,7 @@ private def lowerDitR4 (fn : Func VReg) (extId : Nat) (args : List ParamVal) :
           guardNonZero rem
           guardLe rem m
           guardGeImm8 idx 2
+          guardGeImm8 step2 1
           guardNonZero q2
           guardNe buf pows
           let bufSz ← guardUniqueArray buf
@@ -925,25 +955,35 @@ private def boolFalseWordOf (fir : Fir.Program) : Option Word :=
     else (Fir.CtorInfo.ofKey fir.ctors k).bind fun c =>
       if c.tag ≤ Rt.maxTag then some (Rt.ctor0Word c.tag) else none
 
-/-- Find the highest-specificity pre-validated `ExternEntry` matching `addr` or any name in
-`declNames`. Callers must supply entries already filtered by `allowedMask`, `wellFormed`,
-and `X86.Stream.checkBlobSafe`. -/
-private def findBestEntry (validEntries : Array ExternEntry)
-    (addr : Ixon.Address) (declNames : List String) : Option (ExternEntry × String) := Id.run do
+/-- Find the highest-specificity pre-validated `ExternEntry` matching `addr` (strict 64-byte
+`B2M16` `specConstAddr` content-address equality) or — ONLY when `allowNameMatch = true`
+(explicit opt-in ungrounded/dev mode) — any name in `declNames`.
+Callers must supply entries already filtered by `allowedMask`, `wellFormed`, and
+`X86.Stream.checkBlobSafe`. Uses strict bitmask subset dominance
+`(prev &&& cur) == prev && prev != cur` (`P0-1` + `P2-10`). -/
+def findBestEntry (validEntries : Array ExternEntry)
+    (addr : Ixon.Address) (declNames : List String)
+    (allowNameMatch : Bool := false) : Option (ExternEntry × String) := Id.run do
   let mut best : Option (ExternEntry × String) := none
   for i in [0:validEntries.size] do
     let e := validEntries[i]!
     let addrMatch := match e.specConstAddr with
-      | some a => a == addr.hash
+      | some a => a.size == 64 && a == addr.hash
       | none => false
     let matchedName? : Option String :=
-      declNames.find? fun nm => e.declNames.contains nm
+      if allowNameMatch then
+        declNames.find? fun nm => e.declNames.contains nm
+      else none
     if addrMatch || matchedName?.isSome then
-      let chosenName := matchedName?.getD (declNames.headD e.blob.symbolName)
+      let chosenName :=
+        if allowNameMatch then matchedName?.getD (declNames.headD e.blob.symbolName)
+        else e.declNames.headD e.blob.symbolName
       match best with
       | none => best := some (e, chosenName)
       | some (prev, _) =>
-          if e.blob.abi.isaFeatureMask > prev.blob.abi.isaFeatureMask then
+          let prevMask := prev.blob.abi.isaFeatureMask
+          let curMask := e.blob.abi.isaFeatureMask
+          if (prevMask &&& curMask) == prevMask && prevMask != curMask then
             best := some (e, chosenName)
   return best
 
@@ -955,16 +995,23 @@ private def internBlob (externs : Array ExternBlob) (blob : ExternBlob) :
   | none => (externs.size, externs.push blob)
 
 /-- **Run `@[extern_certified]` lowering on `xv`**.
-Returns `xv` unchanged when `externTable.isEmpty` or no eligible function matches.
+Returns `xv` unchanged when `externTable.isEmpty`, when `externTable` has duplicate keys,
+or when no eligible function matches.
 Every rewritten function is self-checked with `Xv.Func.checkShape` and `Xv.Func.checkSsa`
-(failing closed back to the pure Lean body on any unexpected shape mismatch). -/
+(failing closed back to the pure Lean body on any unexpected shape mismatch).
+
+**SECURITY (`P0-1`):** `allowNameMatch` defaults to `false`: on ALL grounded Mode `0x03`/`0x04`
+compilation and verification routes, ONLY 64-byte `B2M16` `specConstAddr` content-address
+matching is permitted, completely ignoring unauthenticated `env.metadata` (`addrNames`). -/
 def run (isa? : Option Xv.Select.IsaTarget) (externTable : ExternTable)
     (src : Src.Program) (fir : Fir.Program) (gcMap : Array (Option Lir.FunId))
-    (addrNames : Std.HashMap Ixon.Address (List String)) (xv : VProgram) : VProgram := Id.run do
-  if externTable.isEmpty then
+    (addrNames : Std.HashMap Ixon.Address (List String)) (xv : VProgram)
+    (allowNameMatch : Bool := false) : VProgram := Id.run do
+  if externTable.isEmpty || !externTable.noDuplicateKeys then
     return xv
   let allowedMask := allowedIsaMask isa?
   let validEntries := externTable.entries.filter fun e =>
+    (allowNameMatch || match e.specConstAddr with | some a => a.size == 64 | none => false) &&
     (e.blob.abi.isaFeatureMask &&& (~~~allowedMask)) == 0 &&
     e.blob.wellFormed &&
     X86.Stream.checkBlobSafe e.blob
@@ -992,9 +1039,9 @@ def run (isa? : Option Xv.Select.IsaTarget) (externTable : ExternTable)
             .reg vreg ((rawVars.get? fvar).isSome)
           if let some (cid, logicalArgs) := resolveKeyArgs fir.known fd.key curParams then
             if let some entry := src.entry? cid then
-              let declNames := addrNames.getD entry.addr []
+              let declNames := if allowNameMatch then addrNames.getD entry.addr [] else []
               if let some (extEntry, matchedName) :=
-                  findBestEntry validEntries entry.addr declNames then
+                  findBestEntry validEntries entry.addr declNames allowNameMatch then
                 let (extId, externs') := internBlob externs extEntry.blob
                 let lowered? : Option (Func VReg) :=
                   match extEntry.adapterTag with
@@ -1016,5 +1063,15 @@ def run (isa? : Option Xv.Select.IsaTarget) (externTable : ExternTable)
                       externs := externs'
                   | _, _ => pure ()
   return { xv with funcs, externs }
+
+/-- Soundness lemma (`P0-1`): with default `allowNameMatch := false` (grounded mode),
+`Xv.ExternLower.run` is completely independent of unauthenticated `env.metadata` `addrNames`. -/
+theorem run_grounded_ignores_addrNames (isa? : Option Xv.Select.IsaTarget)
+    (externTable : ExternTable) (src : Src.Program) (fir : Fir.Program)
+    (gcMap : Array (Option Lir.FunId))
+    (addrNames₁ addrNames₂ : Std.HashMap Ixon.Address (List String)) (xv : VProgram) :
+    run isa? externTable src fir gcMap addrNames₁ xv false =
+    run isa? externTable src fir gcMap addrNames₂ xv false := by
+  simp [run]
 
 end IxCC.Xv.ExternLower

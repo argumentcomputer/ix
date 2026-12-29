@@ -2927,7 +2927,7 @@
       "IxCC/Rt/Rc/Proof/ProcsArithmetic.lean": "36a240fd972f9c67d76d0deb6ee434ef16cee04b4c80e4b3bb073c5971b98a67",
       "IxCCTests/Fences/RcPromotion/IxCC_Rt_Rc_Proof_PartitionRecycle.lean": "6a266195133417f485f0396c90bf8cb6a3fb062b97899edcf0d91529c60bcd39",
       "IxCC/Sem/ValModel.lean": "c3fa1f0a0793fed4ea16fc3cb0088efae592234b7852567079c8361928157644",
-      "IxCC/Cli.lean": "4cb3e5f18ab5095b5094a28c44fc9387ebb9ed53b652f788e64d2d69a174f9c9",
+      "IxCC/Cli.lean": "1cf77f1e78b4845542c33cd4eaf3fec632fadc14dac62743a5332f6206872639",
       "IxCCCorrect/Shape1Check.lean": "54608552de15ee8060c06c338e2115757c0addb23c6315ae727011229b66ffdc",
       "fixtures/ownership/OS14-annotated.census.json": "74750894cf1c125cd4e852c9304a12144ecc4b4415c39e0149529b8582073c69",
       "IxCC/Rt/Rc/Proof/CountPreserve.lean": "251ceab672ec26aebc50635ffa9879827ca6bc03ead8dfc8bf522d1badbc95a0",
@@ -3803,7 +3803,7 @@
       "IxCC/Fir/Descent.lean": "e9e5f193843d4701ae866939377f9eda8767a290ecaa88151bb02557ee5e76a9",
       "IxCC/Exe/CertTrapFree.lean": "74d90dc49c0022efcc60c4ab0d842f21779b5535e45be90e8c484c3bb5d6cc23",
       "IxCC/Exe/Cert/Proof/CellsCheck.lean": "f06d2cea13978275ad92a26889eec4b2b396955f055fa5f4972c6630975fad0b",
-      "IxCC/Exe/Cert/CellsGrounded.lean": "6277416ece4d44c1c749183d34323e61b4fef6d6ecc87ff03943f97424d0be91",
+      "IxCC/Exe/Cert/CellsGrounded.lean": "96687e2fdfd66acf605cb750a0aa411aa21eda0ec9c7e4b0e239130cd7242c17",
       "IxCC/Exe/Cert/CellsCheck.lean": "d4f55c2c6be89e077e935ae93f9ac9ef9054beb1d3b5b290f5dfc7acf5b055f7",
       "IxCC/Exe/Cells/SafeStepMulDiv.lean": "6b1688ebcf11c4a6c7530eaefc6a474dc8d0926b53c674523a716dfc54bfd578",
       "IxCC/Exe/Cells/SafeStepMem.lean": "c596bfa6990664a5ea4fb82a4bdfb4d6371b9ff6541f8d604bc12ec02b9e1efb",
@@ -4217,16 +4217,16 @@
       "IxCC/X86/IxMP/AddMulKernels.lean": "d8f4742f6c2446db556073d4b65aff4f3bc978efee27cf845644e3c7035eb110",
       "IxCC/X86/Avx2/Avx512/Ext.lean": "b9661ecd9d96b329deb2d448ef0c07d99a31fea3bb581c27366a701a11ea16e6",
       "IxCC/X86/FuelSafepoint.lean": "940a103e3e8c406d3526b7e8274e4b3ccae3f852a91261f42ee3c8e8591dec53",
-      "IxCC/ExternCertified.lean": "b730234b44a13b3a444fe230dbe6fea3b1dfd083f4da817e881b05c18345c665",
-      "IxCC/X86/ExternBlob.lean": "d74553cff04f7e175f68eb8cf2a3782399251fb062de54ef99cc626e6a03822f",
-      "IxCC/X86/ExternStep.lean": "e59de47f571a38bf56b7475a7955da2da759870d0e759ed636e2d69f537ccbb2",
-      "IxCC/X86/IxMP/CertBlobs.lean": "cb82fa93c9fefba2627b34c4e8d836f02b5f8624672a6445a5064c5285302f83",
+      "IxCC/ExternCertified.lean": "b710eb0bdb9646a2468b0dc9794a69ddb1e8c11f5ac4536a79fe120e70a404dd",
+      "IxCC/X86/ExternBlob.lean": "52a8fe0a4b699bdd352ebf7598b7fe7d983d942a5892968766b84997d28f0e03",
+      "IxCC/X86/ExternStep.lean": "3d1cd7d0942bd9783705a40472b34494084480de7dd3262135cfdfb1b837ca6f",
+      "IxCC/X86/IxMP/CertBlobs.lean": "adb9c7e976ae178785c55f8407304e6322acab2f341661c1c6535b72b73a4cd9",
       "IxCC/X86/IxMP/ExternContracts.lean": "32079d719c565d658a9b0b195201614e5df6154b5d65e8340947a2cfacfb60f0",
       "IxCC/X86/IxMP/KernelBridge.lean": "74147abaa9be786def4ef7c3492dc994c68f5dee9fede11b8761db5e5d6cef7a",
-      "IxCC/Xv/ExternLower.lean": "58e50132724da59b0ab1aa59222246bf90d22348c619a7b0946f53e50af85ddd",
+      "IxCC/Xv/ExternLower.lean": "d385a81ac9ea8b91b907085222623438e0ec7650ba96eec05338cec29d40de59",
       "IxCC/Xv/ExternSpec.lean": "2bc58a0e7ce4656a67d5a4304bd074e5d19649bb03518819e38d19d522139e32",
       "IxCC/Xv/Stacking/Proof/StepExtern.lean": "2cb308cf9c84134205d0f750a59c4914f0b24218287e35c33ff109d3920f6d05",
-      "IxCCTests/ExternCertifiedTest.lean": "d8cc426f65a6427e9cd1e13728e6675ca4478adf306a37931eb59a0f9a70a112"
+      "IxCCTests/ExternCertifiedTest.lean": "4ec1636baf063aee431d75e90d98f36a3ac074c80c01a9ef631c9c6a6113ff78"
     },
     "repository_files": {
       ".github/workflows/ixcc.yml": "881553c78229d04f7e2ccbd9c26a569cb63a3ab8cc4f0046fbd2ef872510d089"
@@ -5294,7 +5294,7 @@
       "id": "x86-linux-machine-shell"
     }
   ],
-  "last_reviewed": "2026-12-02",
+  "last_reviewed": "2026-12-29",
   "ci_actions": [
     {
       "commit": "3d3c42e5aac5ba805825da76410c181273ba90b1",

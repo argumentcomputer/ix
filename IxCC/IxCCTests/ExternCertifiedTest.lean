@@ -1,4 +1,7 @@
 import IxCC.ExternCertified
+import IxCC.Cli
+import IxCC.Exe.Cert.CellsGrounded
+import IxCC.Src.AutoHints
 import IxCC.X86.ExternBlob
 import IxCC.X86.ExternStep
 import IxCC.X86.IxMP.CertBlobs
@@ -7,6 +10,8 @@ import IxCC.X86.IxMP.ExternContracts
 import IxCC.Xv.ExternSpec
 import IxCC.Xv.ExternLower
 import IxCC.Xv.Stacking.Proof.StepExtern
+import IxCCTests.Support.Bound
+import IxCCTests.IxonV3.Builder
 import IxMP.Mpn.Add
 import IxMP.Mpn.Sub
 import IxMP.Mpn.Row
@@ -60,6 +65,54 @@ open IxCC.Crypto.B2M16
 
 /-- info: 'IxCC.Xv.Stacking.Proof.step_externCall' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Xv.Stacking.Proof.step_externCall
+
+/--
+info: 'IxCC.X86.IxMP.CertBlobs.isCertifiedBuiltInTable_groundedOnly_empty' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound]
+-/
+#guard_msgs in #print axioms IxCC.X86.IxMP.CertBlobs.isCertifiedBuiltInTable_groundedOnly_empty
+
+/-- info: 'IxCC.Xv.ExternLower.run_grounded_ignores_addrNames' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Xv.ExternLower.run_grounded_ignores_addrNames
+
+/--
+info: 'IxCC.Exe.Cert.verifyCellsExeBytesGroundedWithExterns_refines' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound]
+-/
+#guard_msgs in #print axioms IxCC.Exe.Cert.verifyCellsExeBytesGroundedWithExterns_refines
+
+/-- info: 'IxCC.Exe.Cert.verifyCellsExeBytesGroundedWithExterns_parts' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Exe.Cert.verifyCellsExeBytesGroundedWithExterns_parts
+
+/--
+info: 'IxCC.Exe.Cert.verifyCellsExeBytesGroundedBytesWithExterns_refines' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound]
+-/
+#guard_msgs in #print axioms IxCC.Exe.Cert.verifyCellsExeBytesGroundedBytesWithExterns_refines
+
+/--
+info: 'IxCC.Exe.Cert.verifyCellsExeBytesGroundedBytesWithExterns_parts' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound]
+-/
+#guard_msgs in #print axioms IxCC.Exe.Cert.verifyCellsExeBytesGroundedBytesWithExterns_parts
+
+/--
+info: 'IxCC.Exe.Cert.verifyCellsExeBytesGroundedV4WithExterns_refines' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound]
+-/
+#guard_msgs in #print axioms IxCC.Exe.Cert.verifyCellsExeBytesGroundedV4WithExterns_refines
+
+/--
+info: 'IxCC.Exe.Cert.verifyCellsExeBytesGroundedBytesV4WithExterns_refines' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound]
+-/
+#guard_msgs in #print axioms IxCC.Exe.Cert.verifyCellsExeBytesGroundedBytesV4WithExterns_refines
 
 /-! ## 2. All 16 Certified `IxMP` Blobs Pass Structural, `B2M16`, and Static CFG Checks -/
 
@@ -276,6 +329,29 @@ theorem ct_violations_rejected :
    checkBlobSafe_false_of_body_false (by decide +kernel),
    checkBlobSafe_false_of_body_false (by decide +kernel)⟩
 
+/-- Kernel-checked proof (P1-3): when `ctRequired = true`, scalar entry GPRs (`rdi`..`r9`)
+default to `.secret` (and explicit `secretArgRegMask?` overrides work too), so secret-dependent
+entry-GPR branches (`test rdi, rdi; jz +0; ret`), secret-indexed loads (`mov rax, [rsi + rdi]; ret`),
+and secret-count shifts (`shl rax, cl; ret`) are REJECTED, while branch-free arithmetic
+(`mov rax, rdi; add rax, rsi; ret`) is ACCEPTED. -/
+theorem ct_entry_gpr_secret_taint_checked :
+    checkBlobSafe (mkRawBlob "bad_gpr_jcc" 0x48 [0x85, 0xFF, 0x74, 0x00, 0xC3] 5
+      (baseAbi 1 0 isaMaskBase true)) = false ∧
+    checkBlobSafe (mkRawBlob "bad_gpr_idx" 0x48 [0x8B, 0x04, 0x3E, 0xC3] 4
+      (baseAbi 2 0 isaMaskBase true)) = false ∧
+    checkBlobSafe (mkRawBlob "bad_gpr_cl" 0x48 [0xD3, 0xE0, 0xC3] 3
+      (baseAbi 4 0 isaMaskBase true)) = false ∧
+    checkBlobSafe (mkRawBlob "bad_gpr_mask" 0x48 [0x85, 0xFF, 0x74, 0x00, 0xC3] 5
+      (baseAbi 1 0 isaMaskBase true)) (some 0x01) = false ∧
+    checkBlobSafe (mkRawBlob "ok_gpr_arith" 0x48 [0x89, 0xF8, 0x48, 0x01, 0xF0, 0xC3] 6
+      (baseAbi 2 0 isaMaskBase true)) = true := by
+  refine ⟨checkBlobSafe_false_of_body_false (by decide +kernel),
+          checkBlobSafe_false_of_body_false (by decide +kernel),
+          checkBlobSafe_false_of_body_false (by decide +kernel),
+          checkBlobSafe_false_of_body_false (by decide +kernel), ?_⟩
+  rw [checkBlobSafe_eq_of_wf (ExternBlob.mkHashed_wellFormed_of_parts _ _ _ _ _ (by decide +kernel))]
+  decide +kernel
+
 /-- Kernel-checked proof (P0-1): a forged leaf blob (`xor eax, eax; ret`) is NOT recognized
 as a Lean-proved built-in `CertBlobs` entry. -/
 theorem forged_leaf_not_builtin :
@@ -384,5 +460,332 @@ open Lean in
   match env.find? ``IxMP.Mpn.addMul2RowFastU32 with
   | some (.defnInfo _) => pure ()
   | _ => throwError "pure Lean body of addMul2RowFastU32 was replaced!"
+
+/-! ## 5. P2-11 `@[extern_certified ... ct]` Flag & `buildExternTableFromArtifacts` Hygiene -/
+
+@[extern_certified "test_ct_only_sym" modern 2 0 1 0 ct]
+private def testCtOnlyAnnotated (x y : UInt64) : UInt64 := x + y
+
+@[extern_certified "test_ct_thm_sym" modern 2 0 1 0 ct goodLeaf_checkBlobSafe]
+private def testCtWithThmAnnotated (x y : UInt64) : UInt64 := x + y
+
+@[extern_certified "test_noct_thm_sym" modern 2 0 1 0 goodLeaf_checkBlobSafe]
+private def testNoCtWithThmAnnotated (x y : UInt64) : UInt64 := x + y
+
+open Lean in
+#guard_msgs in
+#eval show MetaM Unit from do
+  let env ← getEnv
+  match IxCC.ExternCertified.lookupEntry env ``testCtOnlyAnnotated isaMaskModern with
+  | some e =>
+      unless e.abi.ctRequired && e.refTheoremName.isNone && e.abi.regArity == 2 do
+        throwError "testCtOnlyAnnotated metadata mismatch: {repr e}"
+  | none => throwError "missing @[extern_certified ... ct] entry on testCtOnlyAnnotated"
+  match IxCC.ExternCertified.lookupEntry env ``testCtWithThmAnnotated isaMaskModern with
+  | some e =>
+      unless e.abi.ctRequired && e.refTheoremName == some ``goodLeaf_checkBlobSafe do
+        throwError "testCtWithThmAnnotated metadata mismatch: {repr e}"
+  | none => throwError "missing @[extern_certified ... ct thm] entry on testCtWithThmAnnotated"
+  match IxCC.ExternCertified.lookupEntry env ``testNoCtWithThmAnnotated isaMaskModern with
+  | some e =>
+      unless !e.abi.ctRequired && e.refTheoremName == some ``goodLeaf_checkBlobSafe do
+        throwError "testNoCtWithThmAnnotated metadata mismatch: {repr e}"
+  | none => throwError "missing @[extern_certified ... thm] entry on testNoCtWithThmAnnotated"
+  -- `buildExternTableFromArtifacts` strips unverified `declNames` and rejects duplicate keys
+  let art1 := mkTestArtifact "ixmp_add_n" goodLeafCode 2 (baseAbi 1 0 isaMaskBase)
+  match IxCC.ExternCertified.buildExternTableFromArtifacts env #[art1] with
+  | .error msg => throwError "buildExternTableFromArtifacts failed on valid artifact: {msg}"
+  | .ok tbl =>
+      unless tbl.entries.size == 1 && tbl.entries[0]!.declNames.isEmpty do
+        throwError "buildExternTableFromArtifacts did not strip unverified declNames"
+  match IxCC.ExternCertified.buildExternTableFromArtifacts env #[art1, art1] with
+  | .ok _ => throwError "buildExternTableFromArtifacts accepted duplicate keys"
+  | .error _ => pure ()
+
+/-! ## 6. P2-10 `ExternTable` Hardening (No `symbolName` Fallback, Strict Bitmask Dominance, Duplicate Rejection) -/
+
+private def externTableHardeningChecks : Bool :=
+  let isaMaskAdxOnly : UInt64 := 0x00000080
+  let bBase := mkRawBlob "dom_base" 0x31 [0xC0, 0xC3] 2 (baseAbi 1 0 isaMaskBase)
+  let bBmi2 := mkRawBlob "dom_bmi2" 0x31 [0xC0, 0xC3] 2 (baseAbi 1 0 isaMaskBmi2)
+  let bAdxOnly := mkRawBlob "dom_adx_only" 0x31 [0xC0, 0xC3] 2 (baseAbi 1 0 isaMaskAdxOnly)
+  let bAdxBmi2 := mkRawBlob "dom_adx" 0x31 [0xC0, 0xC3] 2 (baseAbi 1 0 isaMaskAdxBmi2)
+  let bAvx512 := mkRawBlob "dom_avx512" 0x31 [0xC0, 0xC3] 2 (baseAbi 1 0 (isaMaskAdxBmi2 ||| isaMaskAvx512Ntt))
+  let addrA : ByteArray := ⟨Array.replicate 64 0xAA⟩
+  -- 1. `lookup?` NEVER matches by `blob.symbolName` alone (`ixmp_add_n` is NOT a `declName`)
+  let noSymFallback := (ixmpBuiltInExternTable.lookup? isaMaskModern none (some "ixmp_add_n")).isNone
+  -- 2. Strict bitmask subset dominance: incomparable `isaMaskBmi2` (0x40) vs `isaMaskAdxOnly` (0x80)
+  --    keeps the first entry (does NOT overwrite by popcount/value comparison).
+  let incompTbl : ExternTable :=
+    ⟨#[{ blob := bBmi2, specConstAddr := some addrA, declNames := [], adapterTag := "direct" },
+       { blob := bAdxOnly, specConstAddr := some addrA, declNames := [], adapterTag := "direct" }]⟩
+  let okIncomp :=
+    (incompTbl.lookup? (isaMaskBmi2 ||| isaMaskAdxOnly) (some addrA) none).map (·.2.blob.symbolName) ==
+      some "dom_bmi2"
+  -- 3. Strict bitmask superset `isaMaskBase ⊂ isaMaskBmi2 ⊂ isaMaskAdxBmi2 ⊂ (AdxBmi2 | Avx512Ntt)` DOES dominate.
+  let domTbl : ExternTable :=
+    ⟨#[{ blob := bBase, specConstAddr := some addrA, declNames := [], adapterTag := "direct" },
+       { blob := bBmi2, specConstAddr := some addrA, declNames := [], adapterTag := "direct" },
+       { blob := bAdxBmi2, specConstAddr := some addrA, declNames := [], adapterTag := "direct" },
+       { blob := bAvx512, specConstAddr := some addrA, declNames := [], adapterTag := "direct" }]⟩
+  let okDom :=
+    (domTbl.lookup? isaMaskModern (some addrA) none).map (·.2.blob.symbolName) == some "dom_adx" &&
+    (domTbl.lookup? isaMaskAvx512 (some addrA) none).map (·.2.blob.symbolName) == some "dom_avx512"
+  -- 4. Duplicate key rejection on `ExternTable.insert` AND fail-closed `lookup?`
+  let e1 : ExternEntry := { blob := bBase, specConstAddr := some addrA, declNames := ["Foo.bar"], adapterTag := "direct" }
+  let e2 : ExternEntry := { blob := bBase, specConstAddr := some addrA, declNames := ["Foo.baz"], adapterTag := "direct" }
+  let rejDupInsert := match ExternTable.empty.insert e1 with
+    | .error _ => false
+    | .ok t1 => (t1.insert e2).isOk == false
+  let dupTbl : ExternTable := ⟨#[e1, e2]⟩
+  let rejDupLookup := !dupTbl.noDuplicateKeys && (dupTbl.lookup? isaMaskBase (some addrA) none).isNone
+  -- 5. `groundedOnly` drops entries without 64-byte `specConstAddr` and strips `declNames`
+  let grounded := (ExternTable.mk #[e1, ixmpBuiltInExternTable.entries[0]!]).groundedOnly
+  let okGrounded :=
+    grounded.entries.size == 1 &&
+    grounded.entries[0]!.declNames.isEmpty &&
+    grounded.entries[0]!.specConstAddr == some addrA
+  noSymFallback && okIncomp && okDom && rejDupInsert && rejDupLookup && okGrounded
+
+#guard_msgs in
+#eval show IO Unit from do
+  unless externTableHardeningChecks do
+    throw (IO.userError "externTableHardeningChecks failed!")
+
+/-! ## 7. P1-5 `IxCC.Cli.parse` Fail-Closed Extern-FFI Option Plumbing Rejections -/
+
+private def cliPlumbingChecks : Bool :=
+  let rejected (args : List String) : Bool := (IxCC.Cli.parse args).isOk == false
+  -- `--extern-ffi` refused on `verify-exe --replay-only` and `verify-exe --cert`
+  rejected ["verify-exe", "foo.elf", "--closure", "c.ixe", "--replay-only", "--extern-ffi", "a.ixffi"] &&
+  rejected ["verify-exe", "foo.elf", "--closure", "c.ixe", "--replay-only", "--cert", "c.cert", "--extern-ffi", "a.ixffi"] &&
+  -- `--extern-ffi` and `--unsafe-unverified-extern-ffi` refused on `--stream`
+  rejected ["compile", "c.ixe", "-o", "out.o", "--replay-only", "--stream", "--extern-ffi", "a.ixffi"] &&
+  rejected ["compile", "c.ixe", "-o", "out.o", "--replay-only", "--stream", "--unsafe-unverified-extern-ffi"] &&
+  -- `--unsafe-unverified-extern-ffi` refused with `--emit-cert`, `--cert`, and `--grounded`
+  rejected ["compile", "c.ixe", "-o", "out.o", "--replay-only", "--unsafe-unverified-extern-ffi", "--emit-cert", "out.cert"] &&
+  rejected ["compile", "c.ixe", "-o", "out.o", "--replay-only", "--unsafe-unverified-extern-ffi", "--cert", "in.cert"] &&
+  rejected ["compile", "c.ixe", "-o", "out.o", "--grounded", "--unsafe-unverified-extern-ffi"] &&
+  -- Grounded `verify-exe --extern-ffi` remains accepted at parse time (validated at verification time)
+  (IxCC.Cli.parse ["verify-exe", "foo.elf", "--extern-ffi", "a.ixffi"]).isOk
+
+#guard_msgs in
+#eval show IO Unit from do
+  unless cliPlumbingChecks do
+    throw (IO.userError "cliPlumbingChecks failed!")
+
+/-! ## 8. P0-1 Adversarial Regression: Forged `env.metadata` `"IxMP.Mpn.addNLoop"` on Grounded Mode `0x03` / `0x04` -/
+
+/-- Encode minimal §4/§5 `env.metadata` assigning the dotted name `segs` (e.g. `["IxMP", "Mpn", "addNLoop"]`)
+to constant rank `constRank` inside `env`. -/
+private def mkForgedMetadata (segs : List String) (constRank : Nat) : ByteArray :=
+  _root_.Ixon.runPut do
+    -- §4: `1 + segs.length` name entries: index 0 = anonymous root `""`, then each segment chained
+    _root_.Ixon.putTagN 0 0 (1 + segs.length).toUInt64
+    let rootAddr : ByteArray := ⟨Array.replicate 64 0x00⟩
+    _root_.Ixon.putBytes rootAddr
+    _root_.Ixon.putU8 0
+    let mut parentAddr := rootAddr
+    let mut idx : UInt8 := 1
+    for seg in segs do
+      let curAddr : ByteArray := ⟨Array.replicate 64 idx⟩
+      let segBytes := seg.toUTF8
+      _root_.Ixon.putBytes curAddr
+      _root_.Ixon.putU8 1
+      _root_.Ixon.putBytes parentAddr
+      _root_.Ixon.putTagN 0 0 segBytes.size.toUInt64
+      _root_.Ixon.putBytes segBytes
+      parentAddr := curAddr
+      idx := idx + 1
+    -- §5: 1 named entry mapping the final name index to `constRank`
+    _root_.Ixon.putTagN 0 0 1
+    _root_.Ixon.putTagN 0 0 segs.length.toUInt64
+    _root_.Ixon.putTagN 0 0 constRank.toUInt64
+    _root_.Ixon.putTagN 0 0 0
+    _root_.Ixon.putTagN 0 0 0
+
+/-- Check whether any block terminator in `fn` compares against the `0x7F03` `LimbArray` cell-header tag
+emitted by hardened `guardUniqueArray` / `guardReadArray`. -/
+private def funcHasLimbArrayTagCheck (fn : IxCC.Xv.Func IxCC.Lir.VReg) : Bool :=
+  fn.blocks.any fun blk =>
+    match blk.term with
+    | .jcc _ pargs _ _ _ _ =>
+        pargs.any fun a =>
+          match a with
+          | .i w => w == 0x7F03
+          | _ => false
+    | _ => false
+
+#guard_msgs in
+#eval show IO Unit from do
+  -- Load a committed 64-byte `B2M16` role-bound `.ixe` closure carrying the full certified kernel prelude.
+  let rawBase ← IO.FS.readBinFile "../IxCCAiur/tests/general-certified-gate/natCase.ixe"
+  let base ← IO.ofExcept (IxCC.Ixon.V3.decodeAnonymousEnv rawBase)
+  unless base.isBound do
+    throw (IO.userError "natCase.ixe base is not role-bound")
+  let accBase ← IO.ofExcept ((IxCC.Src.KernelFront.accept base).mapError fun e =>
+    s!"base accept failed: {e.message}")
+  let roleAddr (r : Ix.Kernel.Role) : Option IxCC.Ixon.Address :=
+    (accBase.table.addressOf? r).bind fun k => IxCC.Ixon.Address.ofBytes? k.hash
+  let some natAddr := roleAddr .nat
+    | throw (IO.userError "base closure missing pinned Nat address")
+  let some natZeroAddr := roleAddr .natZero
+    | throw (IO.userError "base closure missing pinned Nat.zero address")
+  let some natSuccAddr := roleAddr .natSucc
+    | throw (IO.userError "base closure missing pinned Nat.succ address")
+  -- Add a recursive boxed heap inductive `inductive Box | leaf (x y : Nat) | node (l r : Box) : Type`
+  -- so params 0, 2, 4 are genuine heap-allocated boxed pointers AND `Box.rec` keeps `wrongAddN`
+  -- recursive/non-inlined without invoking `Nat.rec` (`natPred`).
+  let (env1, boxInd) := IxCCTests.Support.Bound.addSimple base
+    #[#[.ext natAddr, .ext natAddr], #[.self, .self]]
+  let boxTy : IxCC.Ixon.V3.Expr := .ref 0 #[]
+  let natTy : IxCC.Ixon.V3.Expr := .ref 1 #[]
+  -- Wrong 12-argument function matching `IxMP.Mpn.addNLoop` arity & boxed/Nat slots:
+  -- uses all 12 params (preventing `Anf.DeadParam` stripping) and carries a written `@unique`
+  -- result contract (preventing `Anf.Inline`/`DictSpec` inlining), returning a fresh `Box.node`
+  -- tree rather than computing multi-limb addition!
+  -- refs: 0 = Box, 1 = Nat, 2 = Box.leaf, 3 = Box.node
+  let paramTys : List IxCC.Ixon.V3.Expr :=
+    [boxTy, natTy, boxTy, natTy, boxTy, natTy, natTy, natTy, natTy, natTy, natTy, natTy]
+  let wrongTyp : IxCC.Ixon.V3.Expr :=
+    paramTys.foldr (fun ty acc => IxCCTests.IxonV3.Builder.arrow ty acc) boxTy
+  let mkLeaf (a b : IxCC.Ixon.V3.Expr) : IxCC.Ixon.V3.Expr := .app (.app (.ref 2 #[]) a) b
+  let mkNode (l r : IxCC.Ixon.V3.Expr) : IxCC.Ixon.V3.Expr := .app (.app (.ref 3 #[]) l) r
+  -- params 0..11 in de Bruijn order: dst=11, dOff=10, a=9, aOff=8, b=7, bOff=6, n=5, p7=4, p8=3, p9=2, i=1, c=0
+  let wrongBody : IxCC.Ixon.V3.Expr :=
+    mkNode
+      (mkNode (mkNode (.var 11) (.var 9)) (mkNode (.var 7) (mkLeaf (.var 10) (.var 8))))
+      (mkNode (mkNode (mkLeaf (.var 6) (.var 5)) (mkLeaf (.var 4) (.var 3)))
+              (mkNode (mkLeaf (.var 2) (.var 1)) (mkLeaf (.var 0) (.var 10))))
+  let wrongVal : IxCC.Ixon.V3.Expr :=
+    paramTys.foldr (fun ty acc => IxCCTests.IxonV3.Builder.lambda ty acc) wrongBody
+  let wrongConstRaw : IxCC.Ixon.V3.Constant :=
+    ⟨.defn ⟨.defn, .safe, {}, 0, wrongTyp, wrongVal⟩, #[],
+      #[boxInd.ind, natAddr, boxInd.ctors[0]!, boxInd.ctors[1]!], #[], #[]⟩
+  let wrongConst := IxCCTests.IxonV3.Builder.withBinderModes wrongConstRaw
+    (fun p => if p.ordinal == 0 then { input := .unique } else {})
+  let (env2, wrongAddr) := IxCCTests.IxonV3.Builder.store env1 wrongConst
+  -- Root `root (x : Nat) : Nat := Box.rec (fun _ => Nat) (fun v _ => v) (fun _ _ ihL _ => ihL) (wrongAddN ...)`
+  -- refs: 0 = Nat, 1 = Nat.zero, 2 = Nat.succ, 3 = Box, 4 = Box.leaf, 5 = Box.rec, 6 = wrongAddN
+  let eNat : IxCC.Ixon.V3.Expr := .ref 0 #[]
+  let eZero : IxCC.Ixon.V3.Expr := .ref 1 #[]
+  let eOne : IxCC.Ixon.V3.Expr := .app (.ref 2 #[]) eZero
+  let eBox : IxCC.Ixon.V3.Expr := .ref 3 #[]
+  let eMkX : IxCC.Ixon.V3.Expr := .app (.app (.ref 4 #[]) (.var 0)) eZero
+  let callWrong : IxCC.Ixon.V3.Expr :=
+    [eMkX, eZero, eMkX, eZero, eMkX, eZero, eOne, .var 0, eZero, eZero, eZero, eZero].foldl
+      .app (.ref 6 #[])
+  let motive : IxCC.Ixon.V3.Expr := IxCCTests.IxonV3.Builder.lambda eBox eNat
+  let leafMinor : IxCC.Ixon.V3.Expr :=
+    IxCCTests.IxonV3.Builder.lambda eNat (IxCCTests.IxonV3.Builder.lambda eNat (.var 1))
+  let nodeMinor : IxCC.Ixon.V3.Expr :=
+    IxCCTests.IxonV3.Builder.lambda eBox
+      (IxCCTests.IxonV3.Builder.lambda eBox
+        (IxCCTests.IxonV3.Builder.lambda eNat
+          (IxCCTests.IxonV3.Builder.lambda eNat (.var 1))))
+  let rootBody : IxCC.Ixon.V3.Expr :=
+    IxCCTests.IxonV3.Builder.lambda eNat
+      (.app (.app (.app (.app (.ref 5 #[0]) motive) leafMinor) nodeMinor) callWrong)
+  let rootTyp : IxCC.Ixon.V3.Expr := IxCCTests.IxonV3.Builder.arrow eNat eNat
+  let rootConst : IxCC.Ixon.V3.Constant :=
+    ⟨.defn ⟨.defn, .safe, {}, 0, rootTyp, rootBody⟩, #[],
+      #[natAddr, natZeroAddr, natSuccAddr, boxInd.ind, boxInd.ctors[0]!, boxInd.recursor, wrongAddr],
+      #[.succ .zero], #[]⟩
+  let (env3, rootAddr) := IxCCTests.IxonV3.Builder.store env2 rootConst
+  -- Forge unauthenticated `env.metadata` assigning `"IxMP.Mpn.addNLoop"` to `wrongAddr`!
+  let constOrder : Array IxCC.Ixon.Address :=
+    (env3.consts.toArray.map fun (p : IxCC.Ixon.Address × ByteArray) => p.1).qsort
+      fun a b => a.cmpBytes b == Ordering.lt
+  let some wrongRank := constOrder.findIdx? (· == wrongAddr)
+    | throw (IO.userError "wrongAddr missing from env3 constOrder")
+  let craftedEnv : IxCC.Ixon.V3.Env :=
+    { env3 with metadata := mkForgedMetadata ["IxMP", "Mpn", "addNLoop"] wrongRank }
+  let namedMap ← IO.ofExcept (IxCC.Src.AutoHints.extractNamedMap craftedEnv)
+  unless namedMap.get? "IxMP.Mpn.addNLoop" == some wrongAddr do
+    throw (IO.userError "forged env.metadata did not map IxMP.Mpn.addNLoop to wrongAddr")
+  let some craftedBytes := IxCCTests.Support.Bound.bytes craftedEnv
+    | throw (IO.userError "craftedEnv lost role binding")
+  let limits := IxCC.Src.KernelFront.defaultLimits
+  let rootSpecs := [s!"root={rootAddr}"]
+  let (inp, _, _, eqBytes) ← match ← (IxCC.Cli.ingressAuto craftedBytes rootSpecs limits true).run with
+    | .ok r => pure r
+    | .error e => throw (IO.userError s!"crafted .ixe ingress failed: {e.code}: {e.message}")
+  let forgedAddrNames := IxCC.Cli.extractAddrNamesOfEnv inp.env
+  unless (forgedAddrNames.getD wrongAddr []).contains "IxMP.Mpn.addNLoop" do
+    throw (IO.userError "extractAddrNamesOfEnv did not observe forged IxMP.Mpn.addNLoop name")
+  -- Helper to compile grounded Mode 0x03 (`modern`) or Mode 0x04 (`avx512`) and verify ZERO extern replacement!
+  let checkGroundedMode (isa : IxCC.Xv.Select.IsaTarget) (isV4 : Bool) : IO IxCC.Recheck.RcReplay.CellsArtifact := do
+    let opts : IxCC.Cli.Options := {
+      command := "compile"
+      exe := some "forged.exe"
+      embedCert := true
+      certLevel := .grounded
+      isa := some isa
+    }
+    let cfg : IxCC.Recheck.Config :=
+      { IxCC.Recheck.Config.forInput { names := inp.names } inp with isa := some isa, requireIsa := some isa }
+    let (_, artWith, shippedWith?, _, _, _, _) ← IO.ofExcept <|
+      (IxCC.Cli.compileCellsCertifiedCore opts cfg inp none craftedBytes eqBytes inp.names limits
+        ixmpBuiltInExternTable).mapError fun (e : IxCC.Recheck.Err) =>
+          s!"grounded {isa.name} compile with externs failed: {e.code}: {e.message}"
+    let (_, artZero, shippedZero?, _, _, _, _) ← IO.ofExcept <|
+      (IxCC.Cli.compileCellsCertifiedCore opts cfg inp none craftedBytes eqBytes inp.names limits
+        .empty).mapError fun (e : IxCC.Recheck.Err) =>
+          s!"grounded {isa.name} compile zero-extern failed: {e.code}: {e.message}"
+    unless artWith.xv.externs.isEmpty do
+      throw (IO.userError s!"P0-1 REGRESSION ({isa.name}): forged metadata triggered extern lowering ({artWith.xv.externs.size} externs)!")
+    unless artWith.object == artZero.object && shippedWith? == shippedZero? do
+      throw (IO.userError s!"P0-1 REGRESSION ({isa.name}): grounded output differed from zero-extern build!")
+    let some shipped := shippedWith?
+      | throw (IO.userError s!"missing grounded executable bytes for {isa.name}")
+    if isV4 then
+      let vgWith ← IO.ofExcept <|
+        (IxCC.Exe.Cert.verifyCellsExeBytesGroundedV4WithExterns ixmpBuiltInExternTable
+          IxCC.Cli.extractAddrNamesOfEnv shipped none none limits).mapError fun (e : IxCC.Recheck.Err) =>
+          s!"verifyCellsExeBytesGroundedV4WithExterns failed: {e.code}: {e.message}"
+      let vgZero ← IO.ofExcept <|
+        (IxCC.Exe.Cert.verifyCellsExeBytesGroundedV4 shipped none none limits).mapError fun (e : IxCC.Recheck.Err) =>
+          s!"verifyCellsExeBytesGroundedV4 failed: {e.code}: {e.message}"
+      unless vgWith.art.xv.externs.isEmpty && vgWith.claim == vgZero.claim do
+        throw (IO.userError "P0-1 REGRESSION (Mode 0x04): verifier diverged from zero-extern baseline!")
+    else
+      let vgWith ← IO.ofExcept <|
+        (IxCC.Exe.Cert.verifyCellsExeBytesGroundedWithExterns ixmpBuiltInExternTable
+          IxCC.Cli.extractAddrNamesOfEnv shipped none none limits).mapError fun (e : IxCC.Recheck.Err) =>
+          s!"verifyCellsExeBytesGroundedWithExterns failed: {e.code}: {e.message}"
+      let vgZero ← IO.ofExcept <|
+        (IxCC.Exe.Cert.verifyCellsExeBytesGrounded shipped none none limits).mapError fun (e : IxCC.Recheck.Err) =>
+          s!"verifyCellsExeBytesGrounded failed: {e.code}: {e.message}"
+      unless vgWith.art.xv.externs.isEmpty && vgWith.claim == vgZero.claim do
+        throw (IO.userError "P0-1 REGRESSION (Mode 0x03): verifier diverged from zero-extern baseline!")
+    pure artWith
+  -- 1. Grounded Mode 0x03 (`--isa modern`) and Mode 0x04 (`--isa avx512`) ignore forged `env.metadata`!
+  let art03 ← checkGroundedMode .modern false
+  let _art04 ← checkGroundedMode .avx512 true
+  -- 2. Direct `Xv.ExternLower.run` check on the EXACT crafted artifact:
+  --    (a) Default `allowNameMatch := false` leaves `art03.xv` bit-for-bit untouched even with `forgedAddrNames`.
+  let xvGrounded := IxCC.Xv.ExternLower.run (some .modern) ixmpBuiltInExternTable
+    art03.src art03.fir art03.gcMap forgedAddrNames art03.xv
+  unless xvGrounded.externs.isEmpty && xvGrounded == art03.xv do
+    throw (IO.userError "P0-1 REGRESSION: Xv.ExternLower.run default allowNameMatch:=false replaced forged function!")
+  --    (b) Explicit opt-in `allowNameMatch := true` DOES match the crafted `wrongAddN` shape
+  --        (confirming this adversarial `.ixe` hits the exact old P0-1 attack surface!) AND
+  --        emits the hardened `0x7F03` `LimbArray` cell-header tag check in `guardUniqueArray`/`guardReadArray`!
+  let xvOptIn := IxCC.Xv.ExternLower.run (some .modern) ixmpBuiltInExternTable
+    art03.src art03.fir art03.gcMap forgedAddrNames art03.xv true
+  unless xvOptIn.externs.size == 1 && xvOptIn.externs[0]!.symbolName == "ixmp_add_n" do
+    let firSummary := (List.range art03.fir.size).filterMap fun fid =>
+      (art03.fir.fun? fid).map fun fd => s!"fid={fid} key={repr fd.key} nparams={fd.params.length}"
+    throw (IO.userError s!"adversarial crafted .ixe failed to hit allowNameMatch:=true baseline (externs={xvOptIn.externs.size}, fir={firSummary})")
+  unless xvOptIn.funcs.any funcHasLimbArrayTagCheck do
+    throw (IO.userError "guardUniqueArray/guardReadArray missing 0x7F03 LimbArray tag check!")
+  --    (c) Content-addressed `specConstAddr` matching STILL works with `allowNameMatch := false` and empty `addrNames`!
+  let directBlob := mkRawBlob "direct_root" 0x31 [0xC0, 0xC3] 2 (baseAbi 1 0 isaMaskBase)
+  let addrTable : ExternTable :=
+    ⟨#[{ blob := directBlob, specConstAddr := some rootAddr.hash, declNames := [], adapterTag := "direct" }]⟩
+  let xvAddrMatch := IxCC.Xv.ExternLower.run (some .base) addrTable
+    art03.src art03.fir art03.gcMap {} art03.xv false
+  unless xvAddrMatch.externs.size == 1 && xvAddrMatch.externs[0]!.symbolName == "direct_root" do
+    throw (IO.userError "content-addressed specConstAddr match failed under allowNameMatch:=false")
 
 end IxCCTests.ExternCertifiedTest

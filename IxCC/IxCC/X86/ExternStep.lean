@@ -1576,8 +1576,8 @@ def checkCalleeSavedCfg (nodes : Array BlobNode) : Bool :=
 
 /-- Lightweight flat abstract taint state over `IxCC.X86.Ct.{Sec, RegMap, FlagMap}` for
 kernel-decidable (`decide +kernel`) constant-time verification of external blobs.
-Entry ABI pointers/lengths in GPRs start `.pub`; XMMs, initial flags, and all memory
-loads / stack pops are conservatively `.secret`. -/
+Entry GPRs specified by `secretArgRegMask` (`bit 0 = rdi .. bit 5 = r9`), XMMs, initial flags,
+and all memory loads / stack pops are conservatively `.secret` (`P1-3`). -/
 structure CtBlobState where
   gpr : Ct.RegMap Ct.Sec
   xmm : Ct.RegMap Ct.Sec
@@ -1586,8 +1586,20 @@ structure CtBlobState where
 
 namespace CtBlobState
 
-def init : CtBlobState :=
-  { gpr := Ct.RegMap.const .pub
+/-- Initialize CT taint state for a blob with entry secret GPR bitmask `secretArgRegMask`
+(`bit 0 = rdi .. bit 5 = r9`; defaults to `0x3F`, tainting all 6 SysV entry argument GPRs
+as `.secret`). `rsp` starts `.pub`; XMMs, flags, and memory loads start `.secret`. -/
+def init (secretArgRegMask : UInt8 := 0x3F) : CtBlobState :=
+  let gpr0 := Ct.RegMap.const .pub
+  let setIf (m : Ct.RegMap Ct.Sec) (bit : UInt8) (r : GPR) : Ct.RegMap Ct.Sec :=
+    if (secretArgRegMask &&& bit) != 0 then m.setGpr r .secret else m
+  let gpr1 := setIf gpr0 0x01 .rdi
+  let gpr2 := setIf gpr1 0x02 .rsi
+  let gpr3 := setIf gpr2 0x04 .rdx
+  let gpr4 := setIf gpr3 0x08 .rcx
+  let gpr5 := setIf gpr4 0x10 .r8
+  let gpr6 := setIf gpr5 0x20 .r9
+  { gpr := gpr6
     xmm := Ct.RegMap.const .secret
     flag := Ct.FlagMap.ofFlag (fun _ => .secret) }
 
@@ -1836,17 +1848,84 @@ private def checkBlobCtAux (nodes : Array BlobNode) :
             | none => false
         | _, _ => false
 
+/-- Bit position of a System V AMD64 entry argument GPR (`rdi..r9`). -/
+private def sysvArgRegBit? : GPR → UInt8
+  | .rdi => 0x01
+  | .rsi => 0x02
+  | .rdx => 0x04
+  | .rcx => 0x08
+  | .r8  => 0x10
+  | .r9  => 0x20
+  | _    => 0x00
+
+private def memBaseArgBit (addr : MemAddr) : UInt8 :=
+  match addr.base, addr.index with
+  | some r, none => sysvArgRegBit? r
+  | _, _ => 0
+
+private def slotBasePtrMask : List Slot → List Arg → UInt8
+  | slot :: slots, arg :: args =>
+      let here := match slot.role, arg with
+        | .read, .mem addr | .write, .mem addr | .readWrite, .mem addr => memBaseArgBit addr
+        | _, _ => 0
+      here ||| slotBasePtrMask slots args
+  | _, _ => 0
+
+private def avx512BasePtrMask : ByteEval.DecodedAvx512 → UInt8
+  | .core (.vmovdqu64Load _ addr) _ | .core (.vmovdqu64Store addr _) _
+  | .core (.vmovdqa64Load _ addr) _ | .core (.vmovdqa64Store addr _) _
+  | .core (.vpbroadcastqMem _ addr) _ | .core (.vpbroadcastdMem _ addr) _
+  | .core (.vpbroadcastbMem _ addr) _
+  | .ext (.vinserti64x2Mem _ _ addr _) _ => memBaseArgBit addr
+  | _ => 0
+
+private def collectBasePtrMask (nodes : Array BlobNode) : UInt8 :=
+  nodes.foldl (init := 0) fun acc node =>
+    match node.insn with
+    | .scalar o args => acc ||| slotBasePtrMask (desc o).slots args
+    | .avx512 d => acc ||| avx512BasePtrMask d
+
+private def ptrPrefixLen (mask : UInt8) : Nat :=
+  if (mask &&& 0x01) == 0 then 0
+  else if (mask &&& 0x02) == 0 then 1
+  else if (mask &&& 0x04) == 0 then 2
+  else if (mask &&& 0x08) == 0 then 3
+  else if (mask &&& 0x10) == 0 then 4
+  else if (mask &&& 0x20) == 0 then 5
+  else 6
+
+/-- Default secret entry-GPR bitmask (`bit 0 = rdi .. bit 5 = r9`) when `abi.ctRequired = true`
+and no explicit `secretArgRegMask` is supplied (`P1-3`):
+- If the blob dereferences a contiguous prefix of `k ≥ 1` entry base-pointer GPRs (`rdi..`),
+  those `k` base pointers plus at most one immediately following buffer-length GPR (bit `k`)
+  start `.pub`; every remaining non-pointer scalar argument GPR (e.g., secret multipliers `m`
+  in `rcx` / `m0, m1` in `rcx, r8`) and every unused entry GPR starts `.secret`.
+- If no entry GPR is used as a base pointer (`k = 0`), ALL 6 entry argument GPRs start `.secret`,
+  so scalar-secret branches (`test rdi, rdi; jz ...`), secret indices, and secret shifts are
+  rejected fail-closed! -/
+def defaultSecretArgRegMask (abi : ExternAbi) (nodes : Array BlobNode) : UInt8 :=
+  let ptrMask := collectBasePtrMask nodes &&& abi.argRegMask
+  let k := ptrPrefixLen ptrMask
+  let pubMask : UInt8 :=
+    if k == 0 then 0
+    else
+      let ptrBits : UInt8 := UInt8.ofNat ((1 <<< k) - 1)
+      let lenBit : UInt8 := if k < 6 then UInt8.ofNat (1 <<< k) else 0
+      (ptrBits ||| lenBit) &&& abi.argRegMask
+  0x3F &&& (~~~pubMask)
+
 /-- Decidable static constant-time information-flow verifier over decoded `BlobNode`s
-(matching `IxCCArgument.AccFfi.checkCodeCt`). -/
-def checkBlobCt (nodes : Array BlobNode) : Bool :=
+with explicit entry secret-GPR bitmask `secretArgRegMask` (default `0x3F`, all entry GPRs
+`.secret`; matches `IxCCArgument.AccFfi.checkCodeCt`). -/
+def checkBlobCt (nodes : Array BlobNode) (secretArgRegMask : UInt8 := 0x3F) : Bool :=
   let nNodes := nodes.size + 1
   let initStates : Array (Option CtBlobState) :=
-    (Array.replicate nNodes none).set! 0 (some CtBlobState.init)
+    (Array.replicate nNodes none).set! 0 (some (CtBlobState.init secretArgRegMask))
   checkBlobCtAux nodes (nNodes * 38 + 1) initStates [0]
 
 /-- Instruction-level body of `checkBlobSafe` (everything after `blob.wellFormed`),
 independent of `blob.codeHash64` so kernel proofs on `ExternBlob.mkHashed` avoid reducing `BLAKE2b`. -/
-def checkBlobSafeBody (blob : ExternBlob) : Bool :=
+def checkBlobSafeBody (blob : ExternBlob) (secretArgRegMask? : Option UInt8 := none) : Bool :=
   (blob.retOffset + 1 == blob.size) &&
   let push6 := blob.usesPush6
   let retOff := blob.retOffset
@@ -1859,28 +1938,33 @@ def checkBlobSafeBody (blob : ExternBlob) : Bool :=
       match buildHardenedNodes blob.bytes blob.abi.isaFeatureMask retOff offs with
       | none => false
       | some nodes =>
+          let secretMask := secretArgRegMask?.getD (defaultSecretArgRegMask blob.abi nodes)
           checkCalleeSavedCfg nodes &&
-          (!blob.abi.ctRequired || checkBlobCt nodes)
+          (!blob.abi.ctRequired || checkBlobCt nodes secretMask)
 
 /-- Pure, fail-closed static CFG, ISA, `[rsp]`-safety, callee-saved LIFO, and constant-time
 validator for an arbitrary `ExternBlob` (invoked by `ixcc --extern-ffi` and `Xv.ExternLower`
 before admitting any external blob, with zero Stage-1 proof dependencies). -/
-def checkBlobSafe (blob : ExternBlob) : Bool :=
-  blob.wellFormed && checkBlobSafeBody blob
+def checkBlobSafe (blob : ExternBlob) (secretArgRegMask? : Option UInt8 := none) : Bool :=
+  blob.wellFormed && checkBlobSafeBody blob secretArgRegMask?
 
-theorem checkBlobSafe_eq_of_wf {blob : ExternBlob} (hwf : blob.wellFormed = true) :
-    checkBlobSafe blob = checkBlobSafeBody blob := by
+theorem checkBlobSafe_eq_of_wf {blob : ExternBlob} {secretArgRegMask? : Option UInt8}
+    (hwf : blob.wellFormed = true) :
+    checkBlobSafe blob secretArgRegMask? = checkBlobSafeBody blob secretArgRegMask? := by
   simp [checkBlobSafe, hwf]
 
-theorem checkBlobSafe_false_of_body_false {blob : ExternBlob} (h : checkBlobSafeBody blob = false) :
-    checkBlobSafe blob = false := by
+theorem checkBlobSafe_false_of_body_false {blob : ExternBlob} {secretArgRegMask? : Option UInt8}
+    (h : checkBlobSafeBody blob secretArgRegMask? = false) :
+    checkBlobSafe blob secretArgRegMask? = false := by
   simp [checkBlobSafe, h]
 
-theorem checkBlobSafe_false_of_not_wf {blob : ExternBlob} (h : blob.wellFormed = false) :
-    checkBlobSafe blob = false := by
+theorem checkBlobSafe_false_of_not_wf {blob : ExternBlob} {secretArgRegMask? : Option UInt8}
+    (h : blob.wellFormed = false) :
+    checkBlobSafe blob secretArgRegMask? = false := by
   simp [checkBlobSafe, h]
 
-theorem blobCfgOk_of_checkBlobSafe {blob : ExternBlob} (h : checkBlobSafe blob = true) :
+theorem blobCfgOk_of_checkBlobSafe {blob : ExternBlob} {secretArgRegMask? : Option UInt8}
+    (h : checkBlobSafe blob secretArgRegMask? = true) :
     blob.wellFormed = true ∧ BlobCfgOk blob := by
   unfold checkBlobSafe checkBlobSafeBody at h
   dsimp only at h
