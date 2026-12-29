@@ -252,10 +252,12 @@ private def fieldBoxThreshFast (nCtors : Nat) : Nat :=
   else if nCtors ≥ 2 then 4
   else 0
 
-private def isIntrinsicListDeclFast (env : FastRepEnv) (d : Nat)
-    (D : IxCC.Shape.DataDecl CtorKey) : Bool :=
+private def isIntrinsicListDeclFast (env : FastRepEnv) (exportParamDataSet : Std.HashSet Nat)
+    (d : Nat) (D : IxCC.Shape.DataDecl CtorKey) : Bool :=
+  let allowObj := exportParamDataSet.contains d
   let isElem : Rep → Bool
-    | .nat _ | .w8 | .w16 | .w64 | .obj => true
+    | .nat _ | .w8 => true
+    | .w16 | .obj => allowObj
     | _ => false
   let isNil : List Shape → Bool
     | [] => true
@@ -265,7 +267,7 @@ private def isIntrinsicListDeclFast (env : FastRepEnv) (d : Nat)
     | [s0, s1] =>
       let r0 := env.repOf s0
       let r1 := env.repOf s1
-      (isElem r0 && (r1 == .data d || r1 == .obj)) || (r0 == .data d && isElem r1)
+      isElem r0 && (r1 == .data d || (allowObj && r1 == .obj))
     | _ => false
   match D.ctors with
   | [(_, fl0), (_, fl1)] => (isNil fl0 && isCons fl1) || (isNil fl1 && isCons fl0)
@@ -299,7 +301,7 @@ private def dataHasPtrFieldAuxFast (env : FastRepEnv) (cyclicPtrArr : Array Bool
 
 private def dataLayoutAuxFast (env : FastRepEnv) (dataAdj : Array (Array Nat))
     (enumWidthMap : Std.HashMap IxCC.Src.CId Nat)
-    (exportDataSet : Std.HashSet Nat) (cyclicArr cyclicPtrArr : Array Bool)
+    (exportDataSet exportParamDataSet : Std.HashSet Nat) (cyclicArr cyclicPtrArr : Array Bool)
     (paramFunCounts dataOwnerCounts : Array Nat) :
     Nat → Std.HashSet Nat → Nat → Bool × Nat
   | 0, _, _ => (false, 1)
@@ -331,13 +333,13 @@ private def dataLayoutAuxFast (env : FastRepEnv) (dataAdj : Array (Array Nat))
                   if dataCanReachFast dataAdj d' d then 1
                   else
                     let (cPtr, cW) := dataLayoutAuxFast env dataAdj enumWidthMap exportDataSet
-                      cyclicArr cyclicPtrArr paramFunCounts dataOwnerCounts fuel seen' d'
+                      exportParamDataSet cyclicArr cyclicPtrArr paramFunCounts dataOwnerCounts fuel seen' d'
                     if cPtr || (thresh > 0 && cW > thresh) then 1 else cW
               s + fw
           max acc armW
       let w : Nat := tagW + maxArm
       let isPtr :=
-        if exportDataSet.contains d || isIntrinsicListDeclFast env d D ||
+        if exportDataSet.contains d || isIntrinsicListDeclFast env exportParamDataSet d D ||
             isIntrinsicDigestDeclFast env D then false
         else if cyclicArr.getD d false then true
         else if nCtors ≥ 2 then decide (w > 3)
@@ -409,9 +411,15 @@ def buildFastRepEnv (P : Program) (cert : ShapeCert) (feat : Features) : FastRep
           seenD := seenD.insert d
           paramFunCounts := paramFunCounts.modify d (· + 1)
   let mut exportDataSet : Std.HashSet Nat := {}
+  let mut exportParamDataSet : Std.HashSet Nat := {}
   for fid in P.exports do
     if let .data d := baseEnv.repOf (cert.fn fid).ret then
       exportDataSet := exportDataSet.insert d
+    if let some fd := P.fun? fid then
+      let fs := cert.fn fid
+      for (v, _) in fd.params do
+        if let .data d := baseEnv.repOf (fs.var v) then
+          exportParamDataSet := exportParamDataSet.insert d
   let mut cyclicArr : Array Bool := Array.emptyWithCapacity datasArr.size
   let mut cyclicPtrArr : Array Bool := Array.emptyWithCapacity datasArr.size
   for d in [0:datasArr.size] do
@@ -420,12 +428,12 @@ def buildFastRepEnv (P : Program) (cert : ShapeCert) (feat : Features) : FastRep
     let D := datasArr[d]!
     let isCycPtr :=
       validDataArr.getD d false && !exportDataSet.contains d &&
-      !isIntrinsicListDeclFast baseEnv d D && isCyc
+      !isIntrinsicListDeclFast baseEnv exportParamDataSet d D && isCyc
     cyclicPtrArr := cyclicPtrArr.push isCycPtr
   let mut layoutArr : Array (Bool × Nat) := Array.emptyWithCapacity datasArr.size
   for d in [0:datasArr.size] do
     layoutArr := layoutArr.push (dataLayoutAuxFast baseEnv dataAdj enumWidthMap exportDataSet
-      cyclicArr cyclicPtrArr paramFunCounts dataOwnerCounts 6 {} d)
+      exportParamDataSet cyclicArr cyclicPtrArr paramFunCounts dataOwnerCounts 6 {} d)
   let ptrDataArr := layoutArr.map Prod.fst
   let mut ptrNeeds : Std.HashSet (Nat × Nat) := {}
   for owner in [0:datasArr.size] do
