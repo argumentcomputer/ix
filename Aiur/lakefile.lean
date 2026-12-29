@@ -53,12 +53,14 @@ target execution_o pkg : FilePath := do
 lean_lib Aiur where
   globs := #[.andSubmodules `Aiur]
 
-lean_lib AiurTests
+lean_lib AiurTests where
+  moreLeancArgs := #["-O0"]
 
 @[test_driver]
 lean_exe aiur_tests where
   root := `AiurTests
   moreLinkObjs := #[execution_o, aiur_rs]
+  moreLeancArgs := #["-O0"]
 
 lean_exe blake3_stats where
   root := `Examples.Blake3
@@ -84,9 +86,11 @@ lean_exe trie_export where
 
 lean_exe u32_tests where
   root := `Examples.U32
+  moreLeancArgs := #["-O0"]
 
 lean_exe library_tests where
   root := `Examples.LibraryChecks
+  moreLeancArgs := #["-O0"]
 
 lean_exe grouping_example where
   root := `Examples.Grouping
@@ -105,14 +109,19 @@ lean_exe grouping_search where
 
 lean_exe bls12_381_fq_products_fixture where
   root := `Examples.BLS12381FqProducts
+  moreLeancArgs := #["-O0"]
 lean_exe bls12_381_pairing_fixture where
   root := `Examples.BLS12381Pairing
+  moreLeancArgs := #["-O0"]
 lean_exe emulated_goldilocks_fixture where
   root := `Examples.EmulatedGoldilocks
+  moreLeancArgs := #["-O0"]
 lean_exe wide_artifact_fixture where
   root := `Examples.WideArtifact
+  moreLeancArgs := #["-O0"]
 lean_exe table_uniqueness_checks where
   root := `Examples.TableUniqueness
+  moreLeancArgs := #["-O0"]
 
 /-- Fails if any declaration of the package uses an axiom beyond propext,
 Classical.choice and Quot.sound. Run after `lake build aiur/Aiur`:

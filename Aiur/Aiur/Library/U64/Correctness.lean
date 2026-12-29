@@ -5,6 +5,7 @@ import Aiur.Library.Carry
 import Mathlib.Tactic.NormNum
 import Mathlib.Tactic.Ring
 import Mathlib.Tactic.Linarith
+import Mathlib.Tactic.LinearCombination
 
 /-! Algebraic and byte-packing lemmas for the algorithms of the `UInt64` library
 (`Aiur.Library.U64`). For each of its twelve operations (`is_zero`, `eq`, `add`,

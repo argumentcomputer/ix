@@ -66,6 +66,7 @@ leanOptions = { warningAsError = true }
 [[lean_lib]]
 name = "IxCCAiurOracle"
 globs = ["IxCCAiur.Compression.Oracle.+", "IxCCAiur.Compression.WireBridge.+", "IxCCAiur.Compression.PipelineAudit", "IxCCAiur.Compression.PipelineClosureManifest", "IxCCAiur.Compression.PipelineConsumer", "IxCCAiur.Compression.WireBridgeAudit"]
+moreLeancArgs = ["-O0"]
 leanOptions = { warningAsError = true }
 
 # The refinement of the deployed MultiStark Aiur programs to the pure mirror
@@ -74,12 +75,14 @@ leanOptions = { warningAsError = true }
 [[lean_lib]]
 name = "IxCCAiurRefine"
 globs = ["IxCCAiur.Compression.Refine.+"]
+moreLeancArgs = ["-O0"]
 leanOptions = { warningAsError = true }
 
 [[lean_lib]]
 name = "IxCCAiurExamples"
 roots = ["IxCCAiur.Examples"]
 globs = ["IxCCAiur.Examples.+"]
+moreLeancArgs = ["-O0"]
 leanOptions = { warningAsError = true }
 
 # Compiled LSpec regression test suite migrated from inline `#guard` checks across

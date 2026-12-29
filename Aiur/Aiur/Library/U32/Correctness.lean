@@ -60,7 +60,7 @@ theorem add3_check_iff (large : Compatible F) {sum result : Nat}
     ·
       have h := (div_eq_iff (base_ne_zero large)).1 h
       apply sum_sound large hs hr (k := 2) (by norm_num)
-      linear_combination h
+      rw [sub_eq_iff_eq_add] at h; rw [h]; push_cast; ring
   · intro equal
     rw [equal, Carry.recover base sum (base_ne_zero large)]
     have hk : sum / base < 3 := (Nat.div_lt_iff_lt_mul (by norm_num [base])).2
@@ -115,7 +115,7 @@ theorem sub_sound (large : Compatible F) {a b result : Nat}
   · have equation := (div_eq_iff (base_ne_zero large)).1 h
     have lifted : result + b = a := large (x₁ := result + b) (x₂ := a)
       (by change result + b < 3 * base; omega) (by change a < 3 * base; omega)
-      (by push_cast; linear_combination equation)
+      (by push_cast; rw [sub_eq_iff_eq_add] at equation; rw [equation]; ring)
     have order : ¬a < b := by omega
     constructor
     · have : a + base - b = result + base := by omega
@@ -124,7 +124,7 @@ theorem sub_sound (large : Compatible F) {a b result : Nat}
   · have equation := (div_eq_iff (base_ne_zero large)).1 h
     have lifted : result + b = a + base := large (x₁ := result + b) (x₂ := a + base)
       (by change result + b < 3 * base; omega) (by change a + base < 3 * base; omega)
-      (by push_cast; linear_combination equation)
+      (by push_cast; rw [sub_eq_iff_eq_add] at equation; rw [equation]; ring)
     have order : a < b := by omega
     constructor
     · have : a + base - b = result := by omega
