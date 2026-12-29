@@ -33,6 +33,86 @@ def formatTag : String := "ixcc/lir-opt-trace/bin/2"
 /-- Maximum nesting depth of a decoded `SymExpr`. -/
 def maxSymExprDepth : Nat := 256
 
+/-- Maximum LEB128 byte length accepted by `getNat` (`10` bytes = `70` bits, covering every
+`UInt64`, index, size, and zigzag `Int32` while preventing `128^N` bignum OOM on crafted
+`0x80` byte streams). -/
+def maxNatBytes : Nat := 10
+
+/-- Exclusive upper bound on naturals accepted by `getNat` (`128 ^ 10 = 2 ^ 70`). -/
+def natBound : Nat := 128 ^ maxNatBytes
+
+/-- Maximum LEB128 byte length accepted by `getNatBig` / `getNatF` (`512` bytes = `3584` bits),
+supporting large arbitrary-precision `Nat` literals (e.g., `Anf.Lit.nat`) while preventing
+unbounded `128^N` bignum OOM on hostile inputs. -/
+def maxBigNatBytes : Nat := 512
+
+/-- Exclusive upper bound on big naturals accepted by `getNatBig` (`128 ^ 512`). -/
+def bigNatBound : Nat := 128 ^ maxBigNatBytes
+
+/-- Whether `n` fits within `getNat`'s LEB128 byte cap (`< 128 ^ maxNatBytes`). -/
+def natFits (n : Nat) : Bool := decide (n < natBound)
+
+/-- Whether `n` fits within `getNatBig`'s LEB128 byte cap (`< 128 ^ maxBigNatBytes`). -/
+def bigNatFits (n : Nat) : Bool := decide (n < bigNatBound)
+
+/-- Whether zigzag-encoded `i` fits within `getNat`'s LEB128 byte cap. -/
+def intFits (i : Int) : Bool :=
+  natFits (if 0 ≤ i then 2 * i.toNat else 2 * (-i).toNat - 1)
+
+def optFits {α : Type} (p : α → Bool) : Option α → Bool
+  | none => true
+  | some a => p a
+
+def listFits {α : Type} (p : α → Bool) (xs : List α) : Bool :=
+  natFits xs.length && xs.all p
+
+def baseFits : Base → Bool
+  | .v x => natFits x
+  | .ctx => true
+
+def addrFits (m : Addr) : Bool :=
+  optFits baseFits m.base && optFits (fun p => natFits p.1) m.index && intFits m.disp
+
+def argFits : Arg → Bool
+  | .v x => natFits x
+  | .imm _ => true
+
+def limbOpFits : LimbOp → Bool
+  | .mulWide64 a b => argFits a && argFits b
+  | .divWide64 hi lo d => argFits hi && argFits lo && argFits d
+  | .addCarry64 a b c => argFits a && argFits b && argFits c
+  | .subBorrow64 a b c => argFits a && argFits b && argFits c
+  | .mulAddCarry64 a b acc carry => argFits a && argFits b && argFits acc && argFits carry
+
+def rhsFits : Rhs → Bool
+  | .arg a => argFits a
+  | .bin _ _ a b => argFits a && argFits b
+  | .load _ _ m => addrFits m
+  | .addr m => addrFits m
+  | .select _ _ a b t f => argFits a && argFits b && argFits t && argFits f
+  | .test _ _ a b => argFits a && argFits b
+  | .bsr64 a => argFits a
+
+def stmtFits : Stmt → Bool
+  | .assign x r => natFits x && rhsFits r
+  | .limb r1 r2 op => natFits r1 && natFits r2 && limbOpFits op
+  | .store _ m a => addrFits m && argFits a
+  | .call rs f as => listFits natFits rs && natFits f && listFits argFits as
+
+def edgeFits (e : Edge) : Bool :=
+  natFits e.target && listFits argFits e.args
+
+def termFits : Term → Bool
+  | .jump e => edgeFits e
+  | .br _ _ a b t f => argFits a && argFits b && edgeFits t && edgeFits f
+  | .brOvf _ x a b ok ovf => natFits x && argFits a && argFits b && edgeFits ok && edgeFits ovf
+  | .ret as => listFits argFits as
+  | .tail f as => natFits f && listFits argFits as
+  | .fail _ | .trap => true
+
+def blockFits (b : Block) : Bool :=
+  listFits natFits b.params && listFits stmtFits b.body.toList && termFits b.term
+
 /-! ## Encoding -/
 
 /-- An encoder appends to the output. -/
@@ -250,17 +330,36 @@ def remaining : Dec Nat := fun bs pos => some (bs.size - pos, pos)
 def getByte : Dec UInt8 := fun bs pos =>
   if h : pos < bs.size then some (bs[pos], pos + 1) else none
 
-/-- LEB128 digits from weight `mul` on, added to `acc`; a last byte `0` after the first is
-refused. -/
-def getNatF : Nat → Nat → Nat → Dec Nat
+/-- Core structural LEB128 decoder loop (bounded by `fuel`). A last byte `0` after the first is
+refused (shortest canonical form). -/
+def getNatLoop : Nat → Nat → Nat → Dec Nat
   | 0, _, _ => fail
   | fuel + 1, mul, acc => do
     let b ← getByte
     if b < 128 then
       if b = 0 ∧ mul ≠ 1 then fail else pure (acc + b.toNat * mul)
-    else getNatF fuel (mul * 128) (acc + (b.toNat - 128) * mul)
+    else getNatLoop fuel (mul * 128) (acc + (b.toNat - 128) * mul)
 
-def getNat : Dec Nat := do getNatF (← remaining) 1 0
+/-- LEB128 digits from weight `mul` on, added to `acc`; a last byte `0` after the first is
+refused. Hard-capped at `maxBigNatBytes` continuation bytes to prevent `128^N` bignum OOM
+even if called directly with an unbounded fuel. -/
+def getNatF (fuel mul acc : Nat) : Dec Nat :=
+  getNatLoop (min fuel maxBigNatBytes) mul acc
+
+/-- Decode a canonical LEB128 natural bounded to at most `min maxBytes maxBigNatBytes` bytes. -/
+def getNatBounded (maxBytes : Nat) : Dec Nat := do
+  getNatLoop (min (← remaining) (min maxBytes maxBigNatBytes)) 1 0
+
+/-- Decode a canonical LEB128 natural bounded to `maxNatBytes` (`10` bytes, `< 2^70`). -/
+def getNat : Dec Nat := getNatBounded maxNatBytes
+
+/-- Decode a canonical LEB128 big natural bounded to `maxBigNatBytes` (`512` bytes). -/
+def getNatBig : Dec Nat := getNatBounded maxBigNatBytes
+
+/-- Unbounded specification-only LEB128 decoder (NEVER called on untrusted disk inputs; used
+exclusively as a pure left-inverse proof witness for key-preimage injectivity). -/
+def getNatSpec : Dec Nat := do
+  getNatLoop (← remaining) 1 0
 
 def getInt : Dec Int := do
   let n ← getNat

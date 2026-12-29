@@ -44,9 +44,14 @@ def recheckErrOfFunc : BackendFuncError → Recheck.Err
 `Backend.compile p bcfg` (when `opt = false`). -/
 def compileLirCached (store? : Option CacheConfig) (p : Lir.Program) (bcfg : Backend.Config)
     (opt : Bool := true) (workers : Nat := 1) (deny : Lir.Opt.CopyDeny := .leaf)
-    (natCells : Bool := true) (packedExports : Bool := false) :
+    (natCells : Bool := true) (packedExports : Bool := false)
+    (copyGate : Own.Plain.CopyGate.Gate := .leaf)
+    (passParams : PassParams := {}) :
     IO (Except Backend.Error (Backend.Artifact × CacheStats)) := do
   let tTotal0 ← IO.monoMsNow
+  let preparedStore? ← match store? with
+    | none => pure none
+    | some cfg => some <$> prepareCache cfg
   let flags : CompileFlags :=
     { isa := bcfg.isa
       opt
@@ -55,13 +60,16 @@ def compileLirCached (store? : Option CacheConfig) (p : Lir.Program) (bcfg : Bac
       natCells
       relaxShort := bcfg.layoutOpts.relaxShort
       alignLoops := bcfg.layoutOpts.alignLoops
-      externsEnabled := false }
+      externsEnabled := false
+      copyGateHash := copyGateHash copyGate
+      denyHash := copyDenyHash deny
+      passParams }
   let (optLir, lirSt) ←
     if opt then
-      runLirOptCached store? flags workers p deny
+      runLirOptCached preparedStore? flags workers p deny
     else
       pure (p, ({} : StageStats))
-  match ← runBackendPerFuncCached store? flags workers bcfg.isa bcfg.env optLir none with
+  match ← runBackendPerFuncCached preparedStore? flags workers bcfg.isa bcfg.env optLir none with
   | .error e => return .error (backendErrorOfFunc e)
   | .ok be =>
       let tEmit0 ← IO.monoMsNow
@@ -93,18 +101,23 @@ def finishLoweredCached (store? : Option CacheConfig) (flags : CompileFlags) (wo
     (externTable : X86.ExternTable)
     (src : Src.Program) (fir : Fir.Program)
     (addrNames : Std.HashMap Ixon.Address (List String))
-    (frontMs : Nat := 0) :
+    (frontMs : Nat := 0)
+    (deny : Lir.Opt.CopyDeny := .leaf) :
     IO (Except Recheck.Err (Backend.Artifact × CacheStats)) := do
   let tBack0 ← IO.monoMsNow
+  let preparedStore? ← match store? with
+    | none => pure none
+    | some cfg => some <$> prepareCache cfg
+  let effFlags : CompileFlags := { flags with denyHash := copyDenyHash deny }
   let (preLir, preMap) := Lir.Gc.compactExports lowered.runtime.program
-  let (optLir, lirSt) ← runLirOptCached store? flags workers preLir
+  let (optLir, lirSt) ← runLirOptCached preparedStore? effFlags workers preLir deny
   let (compactLir, postMap) := Lir.Gc.compactExports optLir
   let gcMap := preMap.map fun m => m.bind fun mid => (postMap[mid]?).join
   let env := Recheck.OptReplay.remapXlEnv gcMap rawEnv
   let extCtx? : Option ExternLowerCtx :=
     if externTable.isEmpty then none
     else some { externTable, src, fir, gcMap, addrNames }
-  match ← runBackendPerFuncCached store? flags workers isa? env compactLir extCtx? with
+  match ← runBackendPerFuncCached preparedStore? effFlags workers isa? env compactLir extCtx? with
   | .error e => return .error (recheckErrOfFunc e)
   | .ok be =>
       let tLay0 ← IO.monoMsNow

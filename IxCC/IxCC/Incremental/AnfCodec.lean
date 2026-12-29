@@ -21,14 +21,16 @@ namespace IxCC.Incremental.AnfCodec
 open IxCC.Ixon
 open IxCC.Lir.Opt.TraceCodec
   (Put Dec enc Reads Appends fail
-   putByte getByte putNat getNat putBool getBool
+   putByte getByte putNat getNat getNatBig putBool getBool
    putList getList putOption getOption
-   putByte_eq size_enc_putByte getByte_reads putNat_eq size_enc_putNat_pos getNat_reads
+   natFits bigNatFits listFits
+   putByte_eq size_enc_putByte getByte_reads putNat_eq size_enc_putNat_pos
+   getNat_reads getNatBig_reads
    appends_putNat appends_putBool appends_putList appends_putOption
    getBool_reads getList_reads getOption_reads)
 open IxCC.Incremental.Codec
   (decodeExact decodeExact_of_reads reads_tag reads_tag_pure
-   putString getString appends_putString getString_reads size_enc_putString_pos)
+   stringFits putString getString appends_putString getString_reads size_enc_putString_pos)
 
 /-- Maximum recursion depth for `Key.{CtorKey, GKey, ArgKey}` decoding. -/
 def maxKeyDepth : Nat := 256
@@ -252,28 +254,32 @@ theorem appends_putHead : Appends putHead := by
     rw [appends_putLimbOp, appends_putLimbOp op _, putByte_eq, putByte_eq 8 .empty,
         ByteArray.empty_append, ByteArray.append_assoc]
 
-theorem getHead_reads (h : Src.Head) : Reads getHead h (enc putHead h) := by
+def headFits : Src.Head → Bool
+  | .ctor c | .quotMk c | .quotLift c | .recr c | .cases c => natFits c
+  | .prim _ | .word _ _ | .array _ | .limb _ => true
+
+theorem getHead_reads (h : Src.Head) (hfit : headFits h = true) : Reads getHead h (enc putHead h) := by
   cases h with
   | ctor c =>
     have he : enc putHead (.ctor c) = enc putByte 0 ++ enc putNat c := by
       show putNat c (putByte 0 .empty) = _; rw [putNat_eq, putByte_eq, ByteArray.empty_append]
-    rw [he]; exact reads_tag 0 _ _ _ (Reads.map Src.Head.ctor (getNat_reads c))
+    rw [he]; exact reads_tag 0 _ _ _ (Reads.map Src.Head.ctor (getNat_reads c hfit))
   | quotMk c =>
     have he : enc putHead (.quotMk c) = enc putByte 1 ++ enc putNat c := by
       show putNat c (putByte 1 .empty) = _; rw [putNat_eq, putByte_eq, ByteArray.empty_append]
-    rw [he]; exact reads_tag 1 _ _ _ (Reads.map Src.Head.quotMk (getNat_reads c))
+    rw [he]; exact reads_tag 1 _ _ _ (Reads.map Src.Head.quotMk (getNat_reads c hfit))
   | quotLift c =>
     have he : enc putHead (.quotLift c) = enc putByte 2 ++ enc putNat c := by
       show putNat c (putByte 2 .empty) = _; rw [putNat_eq, putByte_eq, ByteArray.empty_append]
-    rw [he]; exact reads_tag 2 _ _ _ (Reads.map Src.Head.quotLift (getNat_reads c))
+    rw [he]; exact reads_tag 2 _ _ _ (Reads.map Src.Head.quotLift (getNat_reads c hfit))
   | recr r =>
     have he : enc putHead (.recr r) = enc putByte 3 ++ enc putNat r := by
       show putNat r (putByte 3 .empty) = _; rw [putNat_eq, putByte_eq, ByteArray.empty_append]
-    rw [he]; exact reads_tag 3 _ _ _ (Reads.map Src.Head.recr (getNat_reads r))
+    rw [he]; exact reads_tag 3 _ _ _ (Reads.map Src.Head.recr (getNat_reads r hfit))
   | cases c =>
     have he : enc putHead (.cases c) = enc putByte 4 ++ enc putNat c := by
       show putNat c (putByte 4 .empty) = _; rw [putNat_eq, putByte_eq, ByteArray.empty_append]
-    rw [he]; exact reads_tag 4 _ _ _ (Reads.map Src.Head.cases (getNat_reads c))
+    rw [he]; exact reads_tag 4 _ _ _ (Reads.map Src.Head.cases (getNat_reads c hfit))
   | prim op =>
     have he : enc putHead (.prim op) = enc putByte 5 ++ enc putPrimOp op := by
       show putPrimOp op (putByte 5 .empty) = _; rw [appends_putPrimOp, putByte_eq, ByteArray.empty_append]
@@ -357,13 +363,17 @@ theorem getLetMode_reads (m : V3.LetMode) : Reads getLetMode m (enc putLetMode m
       rw [appends_putBinderMode, putByte_eq, ByteArray.empty_append]
     rw [he]; exact reads_tag 1 _ _ _ (Reads.map V3.LetMode.value (getBinderMode_reads bm))
 
+def litFits : Lam.Lit → Bool
+  | .nat n => bigNatFits n
+  | .str s => stringFits s
+
 def putLit : Lam.Lit → Put
   | .nat n => fun out => putNat n (putByte 0 out)
   | .str s => fun out => putString s (putByte 1 out)
 
 def getLit : Dec Lam.Lit := do
   match ← getByte with
-  | 0 => .nat <$> getNat
+  | 0 => .nat <$> getNatBig
   | 1 => .str <$> getString
   | _ => fail
 
@@ -379,16 +389,16 @@ theorem appends_putLit : Appends putLit := by
     rw [appends_putString, appends_putString s _, putByte_eq, putByte_eq 1 .empty,
         ByteArray.empty_append, ByteArray.append_assoc]
 
-theorem getLit_reads (l : Lam.Lit) : Reads getLit l (enc putLit l) := by
+theorem getLit_reads (l : Lam.Lit) (hfit : litFits l = true) : Reads getLit l (enc putLit l) := by
   cases l with
   | nat n =>
     have he : enc putLit (.nat n) = enc putByte 0 ++ enc putNat n := by
       show putNat n (putByte 0 .empty) = _; rw [putNat_eq, putByte_eq, ByteArray.empty_append]
-    rw [he]; exact reads_tag 0 _ _ _ (Reads.map Lam.Lit.nat (getNat_reads n))
+    rw [he]; exact reads_tag 0 _ _ _ (Reads.map Lam.Lit.nat (getNatBig_reads n hfit))
   | str s =>
     have he : enc putLit (.str s) = enc putByte 1 ++ enc putString s := by
       show putString s (putByte 1 .empty) = _; rw [appends_putString, putByte_eq, ByteArray.empty_append]
-    rw [he]; exact reads_tag 1 _ _ _ (Reads.map Lam.Lit.str (getString_reads s))
+    rw [he]; exact reads_tag 1 _ _ _ (Reads.map Lam.Lit.str (getString_reads s hfit))
 
 def putLamPrim : Lam.Prim → Put
   | .natAdd => putByte 0 | .natSub => putByte 1 | .natMul => putByte 2 | .natDiv => putByte 3
@@ -687,14 +697,56 @@ theorem size_enc_putArgKey_pos (k : Key.ArgKey) : 0 < (enc putArgKey k).size := 
     show 0 < (putNat i (putByte 3 .empty)).size
     rw [putNat_eq, putByte_eq, ByteArray.empty_append, ByteArray.size_append, size_enc_putByte]; omega
 
-private theorem getListBool_reads (bs : List Bool) :
+mutual
+def ctorKeyNatsFit : Key.CtorKey → Bool
+  | .src c => natFits c
+  | .clo g n => gKeyNatsFit g && natFits n
+  | .arr => true
+  termination_by structural k => k
+
+def gKeyNatsFit : Key.GKey → Bool
+  | .const c p | .byName c p | .recStar c p => natFits c && natFits p.length
+  | .wrapper h p => headFits h && natFits p.length
+  | .spec g args => gKeyNatsFit g && natFits args.length && argKeyListNatsFit args
+  | .worker g keep => gKeyNatsFit g && natFits keep.length
+  | .lam g path => gKeyNatsFit g && listFits natFits path
+  | .dispatch n => natFits n
+  | .entry g n => gKeyNatsFit g && natFits n
+  termination_by structural k => k
+
+def argKeyNatsFit : Key.ArgKey → Bool
+  | .glob g => gKeyNatsFit g
+  | .con c args => ctorKeyNatsFit c && natFits args.length && argKeyListNatsFit args
+  | .lit n | .hole n => natFits n
+  termination_by structural k => k
+
+def argKeyListNatsFit : List Key.ArgKey → Bool
+  | [] => true
+  | a :: as => argKeyNatsFit a && argKeyListNatsFit as
+  termination_by structural ks => ks
+end
+
+private theorem mem_argKeyListNatsFit {k : Key.ArgKey} {ks : List Key.ArgKey} (hm : k ∈ ks)
+    (hf : argKeyListNatsFit ks = true) : argKeyNatsFit k = true := by
+  induction ks with
+  | nil => cases hm
+  | cons a rest ih =>
+    simp only [argKeyListNatsFit, Bool.and_eq_true] at hf
+    simp only [List.mem_cons] at hm
+    rcases hm with rfl | h
+    · exact hf.1
+    · exact ih h hf.2
+
+private theorem getListBool_reads (bs : List Bool) (hlen : natFits bs.length = true) :
     Reads (getList getBool) bs (enc (putList putBool) bs) :=
-  getList_reads appends_putBool bs (fun b _ => by cases b <;> exact Nat.zero_lt_one)
+  getList_reads appends_putBool bs hlen (fun b _ => by cases b <;> exact Nat.zero_lt_one)
     (fun b _ => getBool_reads b)
 
-private theorem getListNat_reads (ns : List Nat) :
-    Reads (getList getNat) ns (enc (putList putNat) ns) :=
-  getList_reads appends_putNat ns (fun n _ => size_enc_putNat_pos n) (fun n _ => getNat_reads n)
+private theorem getListNat_reads (ns : List Nat) (hfit : listFits natFits ns = true) :
+    Reads (getList getNat) ns (enc (putList putNat) ns) := by
+  simp only [listFits, Bool.and_eq_true] at hfit
+  exact getList_reads appends_putNat ns hfit.1 (fun n _ => size_enc_putNat_pos n)
+    (fun n hn => getNat_reads n (List.all_eq_true.1 hfit.2 n hn))
 
 private theorem mem_argKeyListDepth {k : Key.ArgKey} {ks : List Key.ArgKey} (hm : k ∈ ks) :
     argKeyDepth k ≤ argKeyListDepth ks := by
@@ -707,7 +759,8 @@ private theorem mem_argKeyListDepth {k : Key.ArgKey} {ks : List Key.ArgKey} (hm 
     · exact Nat.le_trans (ih h) (Nat.le_max_right _ _)
 
 mutual
-theorem getCtorKeyF_reads (fuel : Nat) (k : Key.CtorKey) (hf : ctorKeyDepth k ≤ fuel) :
+theorem getCtorKeyF_reads (fuel : Nat) (k : Key.CtorKey) (hf : ctorKeyDepth k ≤ fuel)
+    (hn : ctorKeyNatsFit k = true) :
     Reads (getCtorKeyF fuel) k (enc putCtorKey k) := by
   cases fuel with
   | zero => cases k <;> (unfold ctorKeyDepth at hf; omega)
@@ -716,70 +769,77 @@ theorem getCtorKeyF_reads (fuel : Nat) (k : Key.CtorKey) (hf : ctorKeyDepth k �
     | src c =>
       have he : enc putCtorKey (.src c) = enc putByte 0 ++ enc putNat c := by
         show putNat c (putByte 0 .empty) = _; rw [putNat_eq, putByte_eq, ByteArray.empty_append]
-      rw [he]; exact reads_tag 0 _ _ _ (Reads.map Key.CtorKey.src (getNat_reads c))
+      rw [he]; exact reads_tag 0 _ _ _ (Reads.map Key.CtorKey.src (getNat_reads c hn))
     | clo g n =>
+      simp only [ctorKeyNatsFit, Bool.and_eq_true] at hn
       have he : enc putCtorKey (.clo g n) = enc putByte 1 ++ (enc putGKey g ++ enc putNat n) := by
         show putNat n (putGKey g (putByte 1 .empty)) = _
         rw [putNat_eq, appends_putGKey, putByte_eq, ByteArray.empty_append, ByteArray.append_assoc]
       rw [he]
       have hg : gKeyDepth g ≤ f := by simp [ctorKeyDepth] at hf; omega
-      refine reads_tag 1 _ _ _ (Reads.bind (getGKeyF_reads f g hg) ?_)
-      have hn := Reads.bind (k := fun m => (Pure.pure (.clo g m) : Dec Key.CtorKey))
-        (getNat_reads n) (Reads.pure _)
-      rw [ByteArray.append_empty] at hn; exact hn
+      refine reads_tag 1 _ _ _ (Reads.bind (getGKeyF_reads f g hg hn.1) ?_)
+      have hnr := Reads.bind (k := fun m => (Pure.pure (.clo g m) : Dec Key.CtorKey))
+        (getNat_reads n hn.2) (Reads.pure _)
+      rw [ByteArray.append_empty] at hnr; exact hnr
     | arr => exact reads_tag_pure 2 _ Key.CtorKey.arr rfl
 
-theorem getGKeyF_reads (fuel : Nat) (k : Key.GKey) (hf : gKeyDepth k ≤ fuel) :
+theorem getGKeyF_reads (fuel : Nat) (k : Key.GKey) (hf : gKeyDepth k ≤ fuel)
+    (hn : gKeyNatsFit k = true) :
     Reads (getGKeyF fuel) k (enc putGKey k) := by
   cases fuel with
   | zero => cases k <;> (unfold gKeyDepth at hf; omega)
   | succ f =>
     cases k with
     | const c p =>
+      simp only [gKeyNatsFit, Bool.and_eq_true] at hn
       have he : enc putGKey (.const c p) =
           enc putByte 0 ++ (enc putNat c ++ enc (putList putBool) p) := by
         show putList putBool p (putNat c (putByte 0 .empty)) = _
         rw [appends_putList appends_putBool, putNat_eq, putByte_eq, ByteArray.empty_append,
             ByteArray.append_assoc]
       rw [he]
-      refine reads_tag 0 _ _ _ (Reads.bind (getNat_reads c) ?_)
+      refine reads_tag 0 _ _ _ (Reads.bind (getNat_reads c hn.1) ?_)
       have hp := Reads.bind (k := fun q => (Pure.pure (.const c q) : Dec Key.GKey))
-        (getListBool_reads p) (Reads.pure _)
+        (getListBool_reads p hn.2) (Reads.pure _)
       rw [ByteArray.append_empty] at hp; exact hp
     | byName c p =>
+      simp only [gKeyNatsFit, Bool.and_eq_true] at hn
       have he : enc putGKey (.byName c p) =
           enc putByte 1 ++ (enc putNat c ++ enc (putList putBool) p) := by
         show putList putBool p (putNat c (putByte 1 .empty)) = _
         rw [appends_putList appends_putBool, putNat_eq, putByte_eq, ByteArray.empty_append,
             ByteArray.append_assoc]
       rw [he]
-      refine reads_tag 1 _ _ _ (Reads.bind (getNat_reads c) ?_)
+      refine reads_tag 1 _ _ _ (Reads.bind (getNat_reads c hn.1) ?_)
       have hp := Reads.bind (k := fun q => (Pure.pure (.byName c q) : Dec Key.GKey))
-        (getListBool_reads p) (Reads.pure _)
+        (getListBool_reads p hn.2) (Reads.pure _)
       rw [ByteArray.append_empty] at hp; exact hp
     | recStar r p =>
+      simp only [gKeyNatsFit, Bool.and_eq_true] at hn
       have he : enc putGKey (.recStar r p) =
           enc putByte 2 ++ (enc putNat r ++ enc (putList putBool) p) := by
         show putList putBool p (putNat r (putByte 2 .empty)) = _
         rw [appends_putList appends_putBool, putNat_eq, putByte_eq, ByteArray.empty_append,
             ByteArray.append_assoc]
       rw [he]
-      refine reads_tag 2 _ _ _ (Reads.bind (getNat_reads r) ?_)
+      refine reads_tag 2 _ _ _ (Reads.bind (getNat_reads r hn.1) ?_)
       have hp := Reads.bind (k := fun q => (Pure.pure (.recStar r q) : Dec Key.GKey))
-        (getListBool_reads p) (Reads.pure _)
+        (getListBool_reads p hn.2) (Reads.pure _)
       rw [ByteArray.append_empty] at hp; exact hp
     | wrapper h p =>
+      simp only [gKeyNatsFit, Bool.and_eq_true] at hn
       have he : enc putGKey (.wrapper h p) =
           enc putByte 3 ++ (enc putHead h ++ enc (putList putBool) p) := by
         show putList putBool p (putHead h (putByte 3 .empty)) = _
         rw [appends_putList appends_putBool, appends_putHead, putByte_eq, ByteArray.empty_append,
             ByteArray.append_assoc]
       rw [he]
-      refine reads_tag 3 _ _ _ (Reads.bind (getHead_reads h) ?_)
+      refine reads_tag 3 _ _ _ (Reads.bind (getHead_reads h hn.1) ?_)
       have hp := Reads.bind (k := fun q => (Pure.pure (.wrapper h q) : Dec Key.GKey))
-        (getListBool_reads p) (Reads.pure _)
+        (getListBool_reads p hn.2) (Reads.pure _)
       rw [ByteArray.append_empty] at hp; exact hp
     | spec g args =>
+      simp only [gKeyNatsFit, Bool.and_eq_true] at hn
       have he : enc putGKey (.spec g args) =
           enc putByte 4 ++ (enc putGKey g ++ enc (putList putArgKey) args) := by
         show putArgKeySeq args (putNat args.length (putGKey g (putByte 4 .empty))) = _
@@ -790,14 +850,16 @@ theorem getGKeyF_reads (fuel : Nat) (k : Key.GKey) (hf : gKeyDepth k ≤ fuel) :
       rw [he]
       have hg : gKeyDepth g ≤ f := by simp [gKeyDepth] at hf; omega
       have ha : argKeyListDepth args ≤ f := by simp [gKeyDepth] at hf; omega
-      refine reads_tag 4 _ _ _ (Reads.bind (getGKeyF_reads f g hg) ?_)
+      refine reads_tag 4 _ _ _ (Reads.bind (getGKeyF_reads f g hg hn.1.1) ?_)
       have hlist : Reads (getList (getArgKeyF f)) args (enc (putList putArgKey) args) :=
-        getList_reads appends_putArgKey args (fun x _ => size_enc_putArgKey_pos x) fun x hx =>
+        getList_reads appends_putArgKey args hn.1.2 (fun x _ => size_enc_putArgKey_pos x) fun x hx =>
           getArgKeyF_reads f x (Nat.le_trans (mem_argKeyListDepth hx) ha)
+            (mem_argKeyListNatsFit hx hn.2)
       have hargs := Reads.bind (k := fun as => (Pure.pure (.spec g as) : Dec Key.GKey))
         hlist (Reads.pure _)
       rw [ByteArray.append_empty] at hargs; exact hargs
     | worker g keep =>
+      simp only [gKeyNatsFit, Bool.and_eq_true] at hn
       have he : enc putGKey (.worker g keep) =
           enc putByte 5 ++ (enc putGKey g ++ enc (putList putBool) keep) := by
         show putList putBool keep (putGKey g (putByte 5 .empty)) = _
@@ -805,11 +867,12 @@ theorem getGKeyF_reads (fuel : Nat) (k : Key.GKey) (hf : gKeyDepth k ≤ fuel) :
             ByteArray.append_assoc]
       rw [he]
       have hg : gKeyDepth g ≤ f := by simp [gKeyDepth] at hf; omega
-      refine reads_tag 5 _ _ _ (Reads.bind (getGKeyF_reads f g hg) ?_)
+      refine reads_tag 5 _ _ _ (Reads.bind (getGKeyF_reads f g hg hn.1) ?_)
       have hk := Reads.bind (k := fun kp => (Pure.pure (.worker g kp) : Dec Key.GKey))
-        (getListBool_reads keep) (Reads.pure _)
+        (getListBool_reads keep hn.2) (Reads.pure _)
       rw [ByteArray.append_empty] at hk; exact hk
     | lam g path =>
+      have hn' := Bool.and_eq_true_iff.mp hn
       have he : enc putGKey (.lam g path) =
           enc putByte 6 ++ (enc putGKey g ++ enc (putList putNat) path) := by
         show putList putNat path (putGKey g (putByte 6 .empty)) = _
@@ -817,26 +880,28 @@ theorem getGKeyF_reads (fuel : Nat) (k : Key.GKey) (hf : gKeyDepth k ≤ fuel) :
             ByteArray.append_assoc]
       rw [he]
       have hg : gKeyDepth g ≤ f := by simp [gKeyDepth] at hf; omega
-      refine reads_tag 6 _ _ _ (Reads.bind (getGKeyF_reads f g hg) ?_)
+      refine reads_tag 6 _ _ _ (Reads.bind (getGKeyF_reads f g hg hn'.1) ?_)
       have hp := Reads.bind (k := fun pt => (Pure.pure (.lam g pt) : Dec Key.GKey))
-        (getListNat_reads path) (Reads.pure _)
+        (getListNat_reads path hn'.2) (Reads.pure _)
       rw [ByteArray.append_empty] at hp; exact hp
     | dispatch n =>
       have he : enc putGKey (.dispatch n) = enc putByte 7 ++ enc putNat n := by
         show putNat n (putByte 7 .empty) = _; rw [putNat_eq, putByte_eq, ByteArray.empty_append]
-      rw [he]; exact reads_tag 7 _ _ _ (Reads.map Key.GKey.dispatch (getNat_reads n))
+      rw [he]; exact reads_tag 7 _ _ _ (Reads.map Key.GKey.dispatch (getNat_reads n hn))
     | entry g n =>
+      simp only [gKeyNatsFit, Bool.and_eq_true] at hn
       have he : enc putGKey (.entry g n) = enc putByte 8 ++ (enc putGKey g ++ enc putNat n) := by
         show putNat n (putGKey g (putByte 8 .empty)) = _
         rw [putNat_eq, appends_putGKey, putByte_eq, ByteArray.empty_append, ByteArray.append_assoc]
       rw [he]
       have hg : gKeyDepth g ≤ f := by simp [gKeyDepth] at hf; omega
-      refine reads_tag 8 _ _ _ (Reads.bind (getGKeyF_reads f g hg) ?_)
-      have hn := Reads.bind (k := fun m => (Pure.pure (.entry g m) : Dec Key.GKey))
-        (getNat_reads n) (Reads.pure _)
-      rw [ByteArray.append_empty] at hn; exact hn
+      refine reads_tag 8 _ _ _ (Reads.bind (getGKeyF_reads f g hg hn.1) ?_)
+      have hnr := Reads.bind (k := fun m => (Pure.pure (.entry g m) : Dec Key.GKey))
+        (getNat_reads n hn.2) (Reads.pure _)
+      rw [ByteArray.append_empty] at hnr; exact hnr
 
-theorem getArgKeyF_reads (fuel : Nat) (k : Key.ArgKey) (hf : argKeyDepth k ≤ fuel) :
+theorem getArgKeyF_reads (fuel : Nat) (k : Key.ArgKey) (hf : argKeyDepth k ≤ fuel)
+    (hn : argKeyNatsFit k = true) :
     Reads (getArgKeyF fuel) k (enc putArgKey k) := by
   cases fuel with
   | zero => cases k <;> (unfold argKeyDepth at hf; omega)
@@ -847,8 +912,9 @@ theorem getArgKeyF_reads (fuel : Nat) (k : Key.ArgKey) (hf : argKeyDepth k ≤ f
         show putGKey g (putByte 0 .empty) = _; rw [appends_putGKey, putByte_eq, ByteArray.empty_append]
       rw [he]
       have hg : gKeyDepth g ≤ f := by simp [argKeyDepth] at hf; omega
-      exact reads_tag 0 _ _ _ (Reads.map Key.ArgKey.glob (getGKeyF_reads f g hg))
+      exact reads_tag 0 _ _ _ (Reads.map Key.ArgKey.glob (getGKeyF_reads f g hg hn))
     | con c args =>
+      simp only [argKeyNatsFit, Bool.and_eq_true] at hn
       have he : enc putArgKey (.con c args) =
           enc putByte 1 ++ (enc putCtorKey c ++ enc (putList putArgKey) args) := by
         show putArgKeySeq args (putNat args.length (putCtorKey c (putByte 1 .empty))) = _
@@ -859,24 +925,30 @@ theorem getArgKeyF_reads (fuel : Nat) (k : Key.ArgKey) (hf : argKeyDepth k ≤ f
       rw [he]
       have hc : ctorKeyDepth c ≤ f := by simp [argKeyDepth] at hf; omega
       have ha : argKeyListDepth args ≤ f := by simp [argKeyDepth] at hf; omega
-      refine reads_tag 1 _ _ _ (Reads.bind (getCtorKeyF_reads f c hc) ?_)
+      refine reads_tag 1 _ _ _ (Reads.bind (getCtorKeyF_reads f c hc hn.1.1) ?_)
       have hlist : Reads (getList (getArgKeyF f)) args (enc (putList putArgKey) args) :=
-        getList_reads appends_putArgKey args (fun x _ => size_enc_putArgKey_pos x) fun x hx =>
+        getList_reads appends_putArgKey args hn.1.2 (fun x _ => size_enc_putArgKey_pos x) fun x hx =>
           getArgKeyF_reads f x (Nat.le_trans (mem_argKeyListDepth hx) ha)
+            (mem_argKeyListNatsFit hx hn.2)
       have hargs := Reads.bind (k := fun as => (Pure.pure (.con c as) : Dec Key.ArgKey))
         hlist (Reads.pure _)
       rw [ByteArray.append_empty] at hargs; exact hargs
     | lit n =>
       have he : enc putArgKey (.lit n) = enc putByte 2 ++ enc putNat n := by
         show putNat n (putByte 2 .empty) = _; rw [putNat_eq, putByte_eq, ByteArray.empty_append]
-      rw [he]; exact reads_tag 2 _ _ _ (Reads.map Key.ArgKey.lit (getNat_reads n))
+      rw [he]; exact reads_tag 2 _ _ _ (Reads.map Key.ArgKey.lit (getNat_reads n hn))
     | hole i =>
       have he : enc putArgKey (.hole i) = enc putByte 3 ++ enc putNat i := by
         show putNat i (putByte 3 .empty) = _; rw [putNat_eq, putByte_eq, ByteArray.empty_append]
-      rw [he]; exact reads_tag 3 _ _ _ (Reads.map Key.ArgKey.hole (getNat_reads i))
+      rw [he]; exact reads_tag 3 _ _ _ (Reads.map Key.ArgKey.hole (getNat_reads i hn))
 end
 
 /-! ## `Anf.{Atom, Bind, Exp, Alt, GDef}` Codec & Round Trip -/
+
+def atomFits : Anf.Atom → Bool
+  | .var i => natFits i
+  | .lit l => litFits l
+  | .box => true
 
 def putAtom : Anf.Atom → Put
   | .var i => fun out => putNat i (putByte 0 out)
@@ -913,21 +985,23 @@ theorem size_enc_putAtom_pos (a : Anf.Atom) : 0 < (enc putAtom a).size := by
     rw [appends_putLit, putByte_eq, ByteArray.empty_append, ByteArray.size_append, size_enc_putByte]; omega
   | box => exact Nat.zero_lt_one
 
-theorem getAtom_reads (a : Anf.Atom) : Reads getAtom a (enc putAtom a) := by
+theorem getAtom_reads (a : Anf.Atom) (hfit : atomFits a = true) : Reads getAtom a (enc putAtom a) := by
   cases a with
   | var i =>
     have he : enc putAtom (.var i) = enc putByte 0 ++ enc putNat i := by
       show putNat i (putByte 0 .empty) = _; rw [putNat_eq, putByte_eq, ByteArray.empty_append]
-    rw [he]; exact reads_tag 0 _ _ _ (Reads.map Anf.Atom.var (getNat_reads i))
+    rw [he]; exact reads_tag 0 _ _ _ (Reads.map Anf.Atom.var (getNat_reads i hfit))
   | lit l =>
     have he : enc putAtom (.lit l) = enc putByte 1 ++ enc putLit l := by
       show putLit l (putByte 1 .empty) = _; rw [appends_putLit, putByte_eq, ByteArray.empty_append]
-    rw [he]; exact reads_tag 1 _ _ _ (Reads.map Anf.Atom.lit (getLit_reads l))
+    rw [he]; exact reads_tag 1 _ _ _ (Reads.map Anf.Atom.lit (getLit_reads l hfit))
   | box => exact reads_tag_pure 2 _ Anf.Atom.box rfl
 
-private theorem getListAtom_reads (as : List Anf.Atom) :
-    Reads (getList getAtom) as (enc (putList putAtom) as) :=
-  getList_reads appends_putAtom as (fun a _ => size_enc_putAtom_pos a) (fun a _ => getAtom_reads a)
+private theorem getListAtom_reads (as : List Anf.Atom) (hfit : listFits atomFits as = true) :
+    Reads (getList getAtom) as (enc (putList putAtom) as) := by
+  simp only [listFits, Bool.and_eq_true] at hfit
+  exact getList_reads appends_putAtom as hfit.1 (fun a _ => size_enc_putAtom_pos a)
+    (fun a ha => getAtom_reads a (List.all_eq_true.1 hfit.2 a ha))
 
 mutual
 def bindDepth : Anf.Bind → Nat
@@ -956,22 +1030,30 @@ end
 
 mutual
 def bindKeysFit : Anf.Bind → Bool
-  | .con c _ | .proj c _ _ => decide (ctorKeyDepth c ≤ maxKeyDepth)
-  | .fn _ b => expKeysFit b
-  | _ => true
+  | .atom a => atomFits a
+  | .con c as => decide (ctorKeyDepth c ≤ maxKeyDepth) && ctorKeyNatsFit c && listFits atomFits as
+  | .proj c i x => decide (ctorKeyDepth c ≤ maxKeyDepth) && ctorKeyNatsFit c && natFits i && atomFits x
+  | .prim _ as => listFits atomFits as
+  | .glob g => natFits g
+  | .call g as => natFits g && listFits atomFits as
+  | .app fn as => atomFits fn && listFits atomFits as
+  | .fn ps b => natFits ps.length && expKeysFit b
   termination_by structural b => b
 
 def expKeysFit : Anf.Exp → Bool
   | .bind _ b e => bindKeysFit b && expKeysFit e
-  | .join _ _ b e => expKeysFit b && expKeysFit e
-  | .case _ alts dflt =>
-      altListKeysFit alts && (match dflt with | some e => expKeysFit e | none => true)
+  | .join ar _ b e => natFits ar && expKeysFit b && expKeysFit e
+  | .jump j as => natFits j && listFits atomFits as
+  | .case x alts dflt =>
+      atomFits x && natFits alts.length && altListKeysFit alts &&
+        (match dflt with | some e => expKeysFit e | none => true)
+  | .ret a => atomFits a
   | .tick e => expKeysFit e
-  | .jump .. | .ret _ | .trap => true
+  | .trap => true
   termination_by structural e => e
 
 def altKeysFit : Anf.Alt → Bool
-  | .mk k _ b => decide (ctorKeyDepth k ≤ maxKeyDepth) && expKeysFit b
+  | .mk k ar b => decide (ctorKeyDepth k ≤ maxKeyDepth) && ctorKeyNatsFit k && natFits ar && expKeysFit b
   termination_by structural a => a
 
 def altListKeysFit : List Anf.Alt → Bool
@@ -980,9 +1062,11 @@ def altListKeysFit : List Anf.Alt → Bool
   termination_by structural as => as
 end
 
-/-- Whether an `Anf.GDef` lies within the total decoder's depth bounds. -/
+/-- Whether an `Anf.GDef` lies within the total decoder's depth and LEB128 bounds. -/
 def gdefFits (d : Anf.GDef) : Bool :=
   decide (gKeyDepth d.key ≤ maxKeyDepth) &&
+  gKeyNatsFit d.key &&
+  natFits d.ps.length &&
   decide (expDepth d.body ≤ maxAnfDepth) &&
   expKeysFit d.body
 
@@ -1255,9 +1339,10 @@ private theorem mem_altListKeysFit {a : Anf.Alt} {as : List Anf.Alt} (hm : a ∈
     · exact hf.1
     · exact ih h hf.2
 
-private theorem getListBinderMode_reads (ps : List V3.BinderMode) :
+private theorem getListBinderMode_reads (ps : List V3.BinderMode)
+    (hlen : natFits ps.length = true) :
     Reads (getList getBinderMode) ps (enc (putList putBinderMode) ps) :=
-  getList_reads appends_putBinderMode ps
+  getList_reads appends_putBinderMode ps hlen
     (fun m _ => by rw [size_enc_putBinderMode]; omega) (fun m _ => getBinderMode_reads m)
 
 mutual
@@ -1271,31 +1356,36 @@ theorem getAnfBindF_reads (fuel : Nat) (b : Anf.Bind)
     | atom a =>
       have he : enc putAnfBind (.atom a) = enc putByte 0 ++ enc putAtom a := by
         show putAtom a (putByte 0 .empty) = _; rw [appends_putAtom, putByte_eq, ByteArray.empty_append]
-      rw [he]; exact reads_tag 0 _ _ _ (Reads.map Anf.Bind.atom (getAtom_reads a))
+      rw [he]; exact reads_tag 0 _ _ _ (Reads.map Anf.Bind.atom (getAtom_reads a hk))
     | con c as =>
+      have hk1 := Bool.and_eq_true_iff.mp hk
+      have hk0 := Bool.and_eq_true_iff.mp hk1.1
       have he : enc putAnfBind (.con c as) =
           enc putByte 1 ++ (enc putCtorKey c ++ enc (putList putAtom) as) := by
         show putList putAtom as (putCtorKey c (putByte 1 .empty)) = _
         rw [appends_putList appends_putAtom, appends_putCtorKey, putByte_eq,
             ByteArray.empty_append, ByteArray.append_assoc]
       rw [he]
-      have hc : ctorKeyDepth c ≤ maxKeyDepth := by simpa [bindKeysFit] using hk
-      refine reads_tag 1 _ _ _ (Reads.bind (getCtorKeyF_reads maxKeyDepth c hc) ?_)
+      have hc : ctorKeyDepth c ≤ maxKeyDepth := of_decide_eq_true hk0.1
+      refine reads_tag 1 _ _ _ (Reads.bind (getCtorKeyF_reads maxKeyDepth c hc hk0.2) ?_)
       have ha := Reads.bind (k := fun xs => (Pure.pure (.con c xs) : Dec Anf.Bind))
-        (getListAtom_reads as) (Reads.pure _)
+        (getListAtom_reads as hk1.2) (Reads.pure _)
       rw [ByteArray.append_empty] at ha; exact ha
     | proj c i x =>
+      have hk2 := Bool.and_eq_true_iff.mp hk
+      have hk1 := Bool.and_eq_true_iff.mp hk2.1
+      have hk0 := Bool.and_eq_true_iff.mp hk1.1
       have he : enc putAnfBind (.proj c i x) =
           enc putByte 2 ++ (enc putCtorKey c ++ (enc putNat i ++ enc putAtom x)) := by
         show putAtom x (putNat i (putCtorKey c (putByte 2 .empty))) = _
         rw [appends_putAtom, putNat_eq, appends_putCtorKey, putByte_eq, ByteArray.empty_append]
         simp only [ByteArray.append_assoc]
       rw [he]
-      have hc : ctorKeyDepth c ≤ maxKeyDepth := by simpa [bindKeysFit] using hk
-      refine reads_tag 2 _ _ _ (Reads.bind (getCtorKeyF_reads maxKeyDepth c hc)
-        (Reads.bind (getNat_reads i) ?_))
+      have hc : ctorKeyDepth c ≤ maxKeyDepth := of_decide_eq_true hk0.1
+      refine reads_tag 2 _ _ _ (Reads.bind (getCtorKeyF_reads maxKeyDepth c hc hk0.2)
+        (Reads.bind (getNat_reads i hk1.2) ?_))
       have hx := Reads.bind (k := fun a => (Pure.pure (.proj c i a) : Dec Anf.Bind))
-        (getAtom_reads x) (Reads.pure _)
+        (getAtom_reads x hk2.2) (Reads.pure _)
       rw [ByteArray.append_empty] at hx; exact hx
     | prim p as =>
       have he : enc putAnfBind (.prim p as) =
@@ -1306,35 +1396,38 @@ theorem getAnfBindF_reads (fuel : Nat) (b : Anf.Bind)
       rw [he]
       refine reads_tag 3 _ _ _ (Reads.bind (getLamPrim_reads p) ?_)
       have ha := Reads.bind (k := fun xs => (Pure.pure (.prim p xs) : Dec Anf.Bind))
-        (getListAtom_reads as) (Reads.pure _)
+        (getListAtom_reads as hk) (Reads.pure _)
       rw [ByteArray.append_empty] at ha; exact ha
     | glob g =>
       have he : enc putAnfBind (.glob g) = enc putByte 4 ++ enc putNat g := by
         show putNat g (putByte 4 .empty) = _; rw [putNat_eq, putByte_eq, ByteArray.empty_append]
-      rw [he]; exact reads_tag 4 _ _ _ (Reads.map Anf.Bind.glob (getNat_reads g))
+      rw [he]; exact reads_tag 4 _ _ _ (Reads.map Anf.Bind.glob (getNat_reads g hk))
     | call g as =>
+      have hk1 := Bool.and_eq_true_iff.mp hk
       have he : enc putAnfBind (.call g as) =
           enc putByte 5 ++ (enc putNat g ++ enc (putList putAtom) as) := by
         show putList putAtom as (putNat g (putByte 5 .empty)) = _
         rw [appends_putList appends_putAtom, putNat_eq, putByte_eq,
             ByteArray.empty_append, ByteArray.append_assoc]
       rw [he]
-      refine reads_tag 5 _ _ _ (Reads.bind (getNat_reads g) ?_)
+      refine reads_tag 5 _ _ _ (Reads.bind (getNat_reads g hk1.1) ?_)
       have ha := Reads.bind (k := fun xs => (Pure.pure (.call g xs) : Dec Anf.Bind))
-        (getListAtom_reads as) (Reads.pure _)
+        (getListAtom_reads as hk1.2) (Reads.pure _)
       rw [ByteArray.append_empty] at ha; exact ha
     | app fn as =>
+      have hk1 := Bool.and_eq_true_iff.mp hk
       have he : enc putAnfBind (.app fn as) =
           enc putByte 6 ++ (enc putAtom fn ++ enc (putList putAtom) as) := by
         show putList putAtom as (putAtom fn (putByte 6 .empty)) = _
         rw [appends_putList appends_putAtom, appends_putAtom, putByte_eq,
             ByteArray.empty_append, ByteArray.append_assoc]
       rw [he]
-      refine reads_tag 6 _ _ _ (Reads.bind (getAtom_reads fn) ?_)
+      refine reads_tag 6 _ _ _ (Reads.bind (getAtom_reads fn hk1.1) ?_)
       have ha := Reads.bind (k := fun xs => (Pure.pure (.app fn xs) : Dec Anf.Bind))
-        (getListAtom_reads as) (Reads.pure _)
+        (getListAtom_reads as hk1.2) (Reads.pure _)
       rw [ByteArray.append_empty] at ha; exact ha
     | fn ps body =>
+      have hk1 := Bool.and_eq_true_iff.mp hk
       have he : enc putAnfBind (.fn ps body) =
           enc putByte 7 ++ (enc (putList putBinderMode) ps ++ enc putAnfExp body) := by
         show putAnfExp body (putList putBinderMode ps (putByte 7 .empty)) = _
@@ -1342,10 +1435,9 @@ theorem getAnfBindF_reads (fuel : Nat) (b : Anf.Bind)
             ByteArray.empty_append, ByteArray.append_assoc]
       rw [he]
       have hbd : expDepth body ≤ f := by simp [bindDepth] at hd; omega
-      have hbk : expKeysFit body = true := by simpa [bindKeysFit] using hk
-      refine reads_tag 7 _ _ _ (Reads.bind (getListBinderMode_reads ps) ?_)
+      refine reads_tag 7 _ _ _ (Reads.bind (getListBinderMode_reads ps hk1.1) ?_)
       have hb := Reads.bind (k := fun e => (Pure.pure (.fn ps e) : Dec Anf.Bind))
-        (getAnfExpF_reads f body hbd hbk) (Reads.pure _)
+        (getAnfExpF_reads f body hbd hk1.2) (Reads.pure _)
       rw [ByteArray.append_empty] at hb; exact hb
 
 theorem getAnfExpF_reads (fuel : Nat) (e : Anf.Exp)
@@ -1363,13 +1455,13 @@ theorem getAnfExpF_reads (fuel : Nat) (e : Anf.Exp)
             ByteArray.empty_append]
         simp only [ByteArray.append_assoc]
       rw [he]
-      simp only [expKeysFit, Bool.and_eq_true] at hk
+      have hk1 := Bool.and_eq_true_iff.mp hk
       have hdb : bindDepth b ≤ f := by simp [expDepth] at hd; omega
       have hdk : expDepth k ≤ f := by simp [expDepth] at hd; omega
       refine reads_tag 0 _ _ _ (Reads.bind (getLetMode_reads c)
-        (Reads.bind (getAnfBindF_reads f b hdb hk.1) ?_))
+        (Reads.bind (getAnfBindF_reads f b hdb hk1.1) ?_))
       have hkn := Reads.bind (k := fun e' => (Pure.pure (.bind c b e') : Dec Anf.Exp))
-        (getAnfExpF_reads f k hdk hk.2) (Reads.pure _)
+        (getAnfExpF_reads f k hdk hk1.2) (Reads.pure _)
       rw [ByteArray.append_empty] at hkn; exact hkn
     | join ar rec b k =>
       have he : enc putAnfExp (.join ar rec b k) =
@@ -1380,24 +1472,26 @@ theorem getAnfExpF_reads (fuel : Nat) (e : Anf.Exp)
             ByteArray.empty_append]
         simp only [ByteArray.append_assoc]
       rw [he]
-      simp only [expKeysFit, Bool.and_eq_true] at hk
+      have hk2 := Bool.and_eq_true_iff.mp hk
+      have hk1 := Bool.and_eq_true_iff.mp hk2.1
       have hdb : expDepth b ≤ f := by simp [expDepth] at hd; omega
       have hdk : expDepth k ≤ f := by simp [expDepth] at hd; omega
-      refine reads_tag 1 _ _ _ (Reads.bind (getNat_reads ar) (Reads.bind (getBool_reads rec)
-        (Reads.bind (getAnfExpF_reads f b hdb hk.1) ?_)))
+      refine reads_tag 1 _ _ _ (Reads.bind (getNat_reads ar hk1.1) (Reads.bind (getBool_reads rec)
+        (Reads.bind (getAnfExpF_reads f b hdb hk1.2) ?_)))
       have hkn := Reads.bind (k := fun e' => (Pure.pure (.join ar rec b e') : Dec Anf.Exp))
-        (getAnfExpF_reads f k hdk hk.2) (Reads.pure _)
+        (getAnfExpF_reads f k hdk hk2.2) (Reads.pure _)
       rw [ByteArray.append_empty] at hkn; exact hkn
     | jump j as =>
+      have hk1 := Bool.and_eq_true_iff.mp hk
       have he : enc putAnfExp (.jump j as) =
           enc putByte 2 ++ (enc putNat j ++ enc (putList putAtom) as) := by
         show putList putAtom as (putNat j (putByte 2 .empty)) = _
         rw [appends_putList appends_putAtom, putNat_eq, putByte_eq, ByteArray.empty_append,
             ByteArray.append_assoc]
       rw [he]
-      refine reads_tag 2 _ _ _ (Reads.bind (getNat_reads j) ?_)
+      refine reads_tag 2 _ _ _ (Reads.bind (getNat_reads j hk1.1) ?_)
       have ha := Reads.bind (k := fun xs => (Pure.pure (.jump j xs) : Dec Anf.Exp))
-        (getListAtom_reads as) (Reads.pure _)
+        (getListAtom_reads as hk1.2) (Reads.pure _)
       rw [ByteArray.append_empty] at ha; exact ha
     | case x alts dflt =>
       have he : enc putAnfExp (.case x alts dflt) =
@@ -1411,24 +1505,26 @@ theorem getAnfExpF_reads (fuel : Nat) (e : Anf.Exp)
         simp only [ByteArray.append_assoc]
       rw [he]
       unfold expKeysFit at hk
-      simp only [Bool.and_eq_true] at hk
+      have hk3 := Bool.and_eq_true_iff.mp hk
+      have hk2 := Bool.and_eq_true_iff.mp hk3.1
+      have hk1 := Bool.and_eq_true_iff.mp hk2.1
       have hda : altListDepth alts ≤ f := by unfold expDepth at hd; omega
       have halts : Reads (getList (getAnfAltF f)) alts (enc (putList putAnfAlt) alts) :=
-        getList_reads appends_putAnfAlt alts (fun a _ => size_enc_putAnfAlt_pos a) fun a ha =>
-          getAnfAltF_reads f a (Nat.le_trans (mem_altListDepth ha) hda) (mem_altListKeysFit ha hk.1)
-      refine reads_tag 3 _ _ _ (Reads.bind (getAtom_reads x) (Reads.bind halts ?_))
+        getList_reads appends_putAnfAlt alts hk1.2 (fun a _ => size_enc_putAnfAlt_pos a) fun a ha =>
+          getAnfAltF_reads f a (Nat.le_trans (mem_altListDepth ha) hda) (mem_altListKeysFit ha hk2.2)
+      refine reads_tag 3 _ _ _ (Reads.bind (getAtom_reads x hk1.1) (Reads.bind halts ?_))
       have hdflt : Reads (getOption (getAnfExpF f)) dflt (enc (putOption putAnfExp) dflt) :=
         getOption_reads appends_putAnfExp dflt fun d heq => by
           subst heq
           have hdd : expDepth d ≤ f := by unfold expDepth at hd; dsimp only at hd; omega
-          exact getAnfExpF_reads f d hdd (by simpa using hk.2)
+          exact getAnfExpF_reads f d hdd (by simpa using hk3.2)
       have ho := Reads.bind (k := fun od => (Pure.pure (.case x alts od) : Dec Anf.Exp))
         hdflt (Reads.pure _)
       rw [ByteArray.append_empty] at ho; exact ho
     | ret a =>
       have he : enc putAnfExp (.ret a) = enc putByte 4 ++ enc putAtom a := by
         show putAtom a (putByte 4 .empty) = _; rw [appends_putAtom, putByte_eq, ByteArray.empty_append]
-      rw [he]; exact reads_tag 4 _ _ _ (Reads.map Anf.Exp.ret (getAtom_reads a))
+      rw [he]; exact reads_tag 4 _ _ _ (Reads.map Anf.Exp.ret (getAtom_reads a hk))
     | tick e =>
       have he : enc putAnfExp (.tick e) = enc putByte 5 ++ enc putAnfExp e := by
         show putAnfExp e (putByte 5 .empty) = _; rw [appends_putAnfExp, putByte_eq, ByteArray.empty_append]
@@ -1451,11 +1547,14 @@ theorem getAnfAltF_reads (fuel : Nat) (a : Anf.Alt)
         rw [appends_putAnfExp, putNat_eq, appends_putCtorKey, ByteArray.empty_append,
             ByteArray.append_assoc]
       rw [he]
-      simp only [altKeysFit, Bool.and_eq_true, decide_eq_true_eq] at hk
+      have hk3 := Bool.and_eq_true_iff.mp hk
+      have hk2 := Bool.and_eq_true_iff.mp hk3.1
+      have hk1 := Bool.and_eq_true_iff.mp hk2.1
       have hdb : expDepth b ≤ f := by simp [altDepth] at hd; omega
-      refine Reads.bind (getCtorKeyF_reads maxKeyDepth k hk.1) (Reads.bind (getNat_reads ar) ?_)
+      refine Reads.bind (getCtorKeyF_reads maxKeyDepth k (of_decide_eq_true hk1.1) hk1.2)
+        (Reads.bind (getNat_reads ar hk2.2) ?_)
       have hb := Reads.bind (k := fun e => (Pure.pure (.mk k ar e) : Dec Anf.Alt))
-        (getAnfExpF_reads f b hdb hk.2) (Reads.pure _)
+        (getAnfExpF_reads f b hdb hk3.2) (Reads.pure _)
       rw [ByteArray.append_empty] at hb; exact hb
 end
 
@@ -1475,7 +1574,10 @@ def getAnfGDef : Dec Anf.GDef := do
 theorem getAnfGDef_reads (d : Anf.GDef) (hfit : gdefFits d = true) :
     Reads getAnfGDef d (enc putAnfGDef d) := by
   obtain ⟨key, ps, result, body⟩ := d
-  simp only [gdefFits, Bool.and_eq_true, decide_eq_true_eq] at hfit
+  have h4 := Bool.and_eq_true_iff.mp hfit
+  have h3 := Bool.and_eq_true_iff.mp h4.1
+  have h2 := Bool.and_eq_true_iff.mp h3.1
+  have h1 := Bool.and_eq_true_iff.mp h2.1
   have he : enc putAnfGDef { key, ps, result, body } =
       enc putGKey key ++ (enc (putList putBinderMode) ps ++
         (enc putResultMode result ++ enc putAnfExp body)) := by
@@ -1484,12 +1586,12 @@ theorem getAnfGDef_reads (d : Anf.GDef) (hfit : gdefFits d = true) :
         appends_putGKey, ByteArray.empty_append]
     simp only [ByteArray.append_assoc]
   rw [he]
-  refine Reads.bind (getGKeyF_reads maxKeyDepth key hfit.1.1) ?_
-  refine Reads.bind (getListBinderMode_reads ps) ?_
+  refine Reads.bind (getGKeyF_reads maxKeyDepth key (of_decide_eq_true h1.1) h1.2) ?_
+  refine Reads.bind (getListBinderMode_reads ps h2.2) ?_
   refine Reads.bind (getResultMode_reads result) ?_
   have hb := Reads.bind
     (k := fun b => (Pure.pure { key, ps, result, body := b } : Dec Anf.GDef))
-    (getAnfExpF_reads maxAnfDepth body hfit.1.2 hfit.2) (Reads.pure _)
+    (getAnfExpF_reads maxAnfDepth body (of_decide_eq_true h3.2) h4.2) (Reads.pure _)
   rw [ByteArray.append_empty] at hb
   exact hb
 

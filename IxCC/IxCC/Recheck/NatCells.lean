@@ -7,7 +7,6 @@ import IxCC.X86.Exe.ValidateK
 import IxCC.X86.Exe.CellsCode
 import IxCC.CompileClaim
 import IxCC.Xv.ExternLower
-import IxCC.Incremental.Driver
 
 /-! # The uncertified big-`Nat` route (`IxCC.Recheck.NatCells`)
 
@@ -653,49 +652,5 @@ theorem produceObject_workers_eq (cfg : Config) (inp : Recheck.Input)
   unfold produceObject
   rw [cellsFrontPar_workers_eq workers]
   simp only [lowerCellsFromFrontPar_eq_seq, finishLoweredPar_eq_seq]
-
-/-- Incremental producer-cached variant of `produceObject`: runs the exact same parallel front end
-(`cellsFrontPar`), `Box`, parallel plain-RC ownership (`lowerCellsFromFrontPar`), and lowering as
-`produceObject`, then accelerates per-function `Lir.Opt` and back-end (`Select` + `Alloc` +
-`Stacking` + `Backend.layPar` + `Backend.finishPar`) via the content-addressed `B2M16` disk cache
-(`IxCC.Incremental.Driver.finishLoweredCached`). Produces 100% bit-for-bit identical `.o` bytes
-to `produceObject` across cold, warm, and incrementally edited builds for every `workers`.
-
-**Producer-only:** never invoked on any verification or certificate-replay path. -/
-def produceObjectCached (cfg : Config) (inp : Recheck.Input)
-    (cache? : Option Incremental.Store.CacheConfig)
-    (packedExports : Bool := false)
-    (workers : Nat := 1)
-    (externTable : X86.ExternTable := .empty)
-    (addrNames : Std.HashMap Ixon.Address (List String) := {}) :
-    ExceptT Err IO (Produced × Incremental.Store.CacheStats) := do
-  let tFront0 ← IO.monoMsNow
-  let (cfg', front, candidate, lowered) ← ExceptT.mk (IO.lazyPure fun _ => do
-    let (lib, cfg', front) ← cellsFrontPar workers cfg inp
-    let (front, candidate, lowered) ← lowerCellsFromFrontPar workers cfg' lib front packedExports
-    pure (cfg', front, candidate, lowered))
-  let frontMs := (← IO.monoMsNow) - tFront0
-  let layout : Cfg.Rc.Native.Layout :=
-    ⟨candidate.base.size, candidate.base.ctors.filter (fun c => c.arity > 0)⟩
-  let rawEnv : Xv.Xl.Env := { layout.arrEnv cfg'.env with allowRbp := cfg'.env.allowRbp }
-  let provenance := cfg'.provenance.getD
-    (.ixir1Policy ((front.src.roots.head?.map (·.1)).getD default) 3 Recheck.optPassPolicy)
-  let flags : Incremental.Key.CompileFlags :=
-    { isa := cfg'.isa
-      opt := true
-      allowRbp := cfg'.env.allowRbp
-      packedExports
-      natCells := true
-      relaxShort := true
-      alignLoops := true
-      externsEnabled := !externTable.isEmpty }
-  let (backend, stats) ← ExceptT.mk <|
-    Incremental.Driver.finishLoweredCached cache? flags workers cfg'.isa rawEnv lowered
-      (cellsReps lowered) provenance externTable front.src front.fir addrNames frontMs
-  let rows := (List.range front.src.roots.length).zip
-    (front.src.roots.zip (candidate.base.exports.zip lowered.runtime.roots))
-  let prod : Produced :=
-    { backend, src := front.src, roots := Recheck.rootsOf cfg' front.src candidate.base lowered.runtime rows }
-  pure (prod, stats)
 
 end IxCC.Recheck.NatCells

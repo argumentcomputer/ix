@@ -120,9 +120,25 @@ private theorem toNat_small {n : Nat} (h : n < 128) : n.toUInt8.toNat = n := by
 private theorem toNat_digit (n : Nat) : (n % 128 + 128).toUInt8.toNat = n % 128 + 128 := by
   simp only [Nat.toUInt8_eq, UInt8.toNat_ofNat']; exact Nat.mod_eq_of_lt (by omega)
 
-theorem getNatF_reads (n : Nat) : ∀ (fuel mul acc : Nat) (out post : ByteArray),
+theorem size_enc_putNat_le_of_lt : ∀ {k n : Nat}, 0 < k → n < 128 ^ k → (enc putNat n).size ≤ k
+  | 0, _, hk, _ => absurd hk (Nat.lt_irrefl 0)
+  | 1, n, _, hn => by
+    have hlt : n < 128 := by simpa using hn
+    rw [enc_putNat_small hlt, size_enc_putByte]
+    exact Nat.le_refl 1
+  | k + 2, n, _, hn => by
+    by_cases h : n < 128
+    · rw [enc_putNat_small h, size_enc_putByte]; omega
+    · rw [enc_putNat_big h, ByteArray.size_append, size_enc_putByte]
+      have hpow : 128 ^ (k + 2) = 128 * 128 ^ (k + 1) := by
+        rw [Nat.pow_succ, Nat.mul_comm]
+      have hdiv : n / 128 < 128 ^ (k + 1) := by omega
+      have ih := size_enc_putNat_le_of_lt (k := k + 1) (n := n / 128) (by omega) hdiv
+      omega
+
+theorem getNatLoop_reads (n : Nat) : ∀ (fuel mul acc : Nat) (out post : ByteArray),
     (enc putNat n).size ≤ fuel → (mul = 1 ∨ n ≠ 0) →
-    getNatF fuel mul acc (out ++ enc putNat n ++ post) out.size =
+    getNatLoop fuel mul acc (out ++ enc putNat n ++ post) out.size =
       some (acc + n * mul, out.size + (enc putNat n).size) := by
   induction n using Nat.strongRecOn with
   | _ n ih =>
@@ -130,7 +146,7 @@ theorem getNatF_reads (n : Nat) : ∀ (fuel mul acc : Nat) (out post : ByteArray
     obtain ⟨f, rfl⟩ : ∃ f, fuel = f + 1 := ⟨fuel - 1, by have := size_enc_putNat_pos n; omega⟩
     by_cases h : n < 128
     · rw [enc_putNat_small h] at hfuel ⊢
-      simp only [getNatF]
+      simp only [getNatLoop]
       rw [bind_apply, getByte_reads n.toUInt8 out post]
       have hb : n.toUInt8 < 128 := by
         rw [UInt8.lt_iff_toNat_lt, toNat_small h]; exact h
@@ -142,7 +158,7 @@ theorem getNatF_reads (n : Nat) : ∀ (fuel mul acc : Nat) (out post : ByteArray
       simp only [hb, hz, ite_true, ite_false, toNat_small h]
       rfl
     · rw [enc_putNat_big h] at hfuel ⊢
-      simp only [getNatF]
+      simp only [getNatLoop]
       have hbuf : out ++ (enc putByte (n % 128 + 128).toUInt8 ++ enc putNat (n / 128)) ++ post =
           out ++ enc putByte (n % 128 + 128).toUInt8 ++ (enc putNat (n / 128) ++ post) := by
         simp only [ByteArray.append_assoc]
@@ -168,13 +184,48 @@ theorem getNatF_reads (n : Nat) : ∀ (fuel mul acc : Nat) (out post : ByteArray
         rw [e, Nat.add_sub_cancel, Nat.add_assoc]
       · omega
 
-theorem getNat_reads (n : Nat) : Reads getNat n (enc putNat n) := by
+theorem getNat_reads (n : Nat) (hn : natFits n = true) : Reads getNat n (enc putNat n) := by
   intro out post
-  show (remaining >>= fun r => getNatF r 1 0) _ _ = _
+  show (remaining >>= fun r => getNatLoop (min r (min maxNatBytes maxBigNatBytes)) 1 0) _ _ = _
   rw [bind_apply]
   simp only [remaining]
-  rw [getNatF_reads n _ 1 0 out post (by simp [ByteArray.size_append]; omega) (.inl rfl)]
+  have hle : (enc putNat n).size ≤ maxNatBytes :=
+    size_enc_putNat_le_of_lt (by decide) (of_decide_eq_true hn)
+  have hmin : (enc putNat n).size ≤ min ((out ++ enc putNat n ++ post).size - out.size)
+      (min maxNatBytes maxBigNatBytes) := by
+    have hcap : min maxNatBytes maxBigNatBytes = maxNatBytes := by decide
+    rw [hcap]
+    simp only [ByteArray.size_append]
+    omega
+  rw [getNatLoop_reads n _ 1 0 out post hmin (.inl rfl)]
   simp
+
+theorem getNatBig_reads (n : Nat) (hn : bigNatFits n = true) : Reads getNatBig n (enc putNat n) := by
+  intro out post
+  show (remaining >>= fun r => getNatLoop (min r (min maxBigNatBytes maxBigNatBytes)) 1 0) _ _ = _
+  rw [bind_apply]
+  simp only [remaining]
+  have hle : (enc putNat n).size ≤ maxBigNatBytes :=
+    size_enc_putNat_le_of_lt (by decide) (of_decide_eq_true hn)
+  have hmin : (enc putNat n).size ≤ min ((out ++ enc putNat n ++ post).size - out.size)
+      (min maxBigNatBytes maxBigNatBytes) := by
+    simp only [Nat.min_self, ByteArray.size_append]
+    omega
+  rw [getNatLoop_reads n _ 1 0 out post hmin (.inl rfl)]
+  simp
+
+theorem getNatSpec_reads (n : Nat) : Reads getNatSpec n (enc putNat n) := by
+  intro out post
+  show (remaining >>= fun r => getNatLoop r 1 0) _ _ = _
+  rw [bind_apply]
+  simp only [remaining]
+  rw [getNatLoop_reads n _ 1 0 out post (by simp [ByteArray.size_append]; omega) (.inl rfl)]
+  simp
+
+theorem natFits_of_lt_2_64 {n : Nat} (h : n < 2 ^ 64) : natFits n = true := by
+  simp only [natFits, decide_eq_true_eq]
+  have h1 : 2 ^ 64 < natBound := by decide
+  omega
 
 theorem Reads.bind_pure {α β : Type} {d : Dec α} {f : α → β} {a : α} {e : ByteArray}
     (h : Reads d a e) : Reads (d >>= fun x => Pure.pure (f x)) (f a) e := by
@@ -431,10 +482,10 @@ theorem appends_putStep : Appends putStep := by
 
 /-! ## Primitive decoders read back -/
 
-theorem getInt_reads (i : Int) : Reads getInt i (enc putInt i) := by
+theorem getInt_reads (i : Int) (hi : intFits i = true) : Reads getInt i (enc putInt i) := by
   have h := Reads.bind_pure
     (f := fun n => if n % 2 = 0 then Int.ofNat (n / 2) else -Int.ofNat ((n + 1) / 2))
-    (getNat_reads (if 0 ≤ i then 2 * i.toNat else 2 * (-i).toNat - 1))
+    (getNat_reads (if 0 ≤ i then 2 * i.toNat else 2 * (-i).toNat - 1) hi)
   have hv : (fun n => if n % 2 = 0 then Int.ofNat (n / 2) else -Int.ofNat ((n + 1) / 2))
       (if 0 ≤ i then 2 * i.toNat else 2 * (-i).toNat - 1) = i := by
     rcases i with n | n
@@ -457,7 +508,7 @@ theorem getWord_reads (w : Word) : Reads getWord w (enc putWord w) := by
     simp only [hlt, ite_true, Nat.toUInt64_eq, UInt64.ofNat_toNat]
     exact Reads.pure w
   have := Reads.bind (k := fun n => if n < 2 ^ 64 then (Pure.pure n.toUInt64 : Dec Word) else fail)
-    (getNat_reads w.toNat) hk
+    (getNat_reads w.toNat (natFits_of_lt_2_64 hlt)) hk
   rw [ByteArray.append_empty] at this
   exact this
 
@@ -504,6 +555,7 @@ theorem size_enc_putSeq {α : Type} {g : α → Put} (hg : Appends g) (xs : List
     omega
 
 theorem getList_reads {α : Type} {f : Dec α} {g : α → Put} (hg : Appends g) (xs : List α)
+    (hlen : natFits xs.length = true)
     (hne : ∀ x ∈ xs, 0 < (enc g x).size) (hxs : ∀ x ∈ xs, Reads f x (enc g x)) :
     Reads (getList f) xs (enc (putList g) xs) := by
   have he : enc (putList g) xs = enc putNat xs.length ++ enc (putSeq g) xs := by
@@ -515,7 +567,7 @@ theorem getList_reads {α : Type} {f : Dec α} {g : α → Put} (hg : Appends g)
       out ++ enc putNat xs.length ++ (enc (putSeq g) xs ++ post) := by
     simp only [ByteArray.append_assoc]
   show (getNat >>= fun n => remaining >>= fun r => if n ≤ r then getListN f n [] else fail) _ _ = _
-  rw [bind_apply, hbuf, getNat_reads xs.length out]
+  rw [bind_apply, hbuf, getNat_reads xs.length hlen out]
   simp only [bind_apply, remaining]
   have hle : xs.length ≤ (out ++ enc putNat xs.length ++ (enc (putSeq g) xs ++ post)).size -
       (out.size + (enc putNat xs.length).size) := by
@@ -565,8 +617,8 @@ below adds a rule. -/
 syntax "read_field" : tactic
 
 macro_rules | `(tactic| read_field) => `(tactic| assumption)
-macro_rules | `(tactic| read_field) => `(tactic| exact getNat_reads _)
-macro_rules | `(tactic| read_field) => `(tactic| exact getInt_reads _)
+macro_rules | `(tactic| read_field) => `(tactic| exact getNat_reads _ (by assumption))
+macro_rules | `(tactic| read_field) => `(tactic| exact getInt_reads _ (by assumption))
 macro_rules | `(tactic| read_field) => `(tactic| exact getWord_reads _)
 macro_rules | `(tactic| read_field) => `(tactic| exact getBool_reads _)
 macro_rules | `(tactic| read_field) => `(tactic| exact getWidth_reads _)
@@ -605,101 +657,220 @@ macro "enc_pos" "[" hs:Lean.Parser.Tactic.simpLemma,* "]" : tactic => `(tactic|
       ByteArray.size_append, size_enc_putByte, $hs,*]
    try omega))
 
-theorem getBase_reads (x : Base) : Reads getBase x (enc putBase x) := by
+theorem getBase_reads (x : Base) (h : baseFits x = true) : Reads getBase x (enc putBase x) := by
   cases x with
-  | v x => ctor_reads [putBase, putNat_eq]
+  | v x =>
+    have hx : natFits x = true := h
+    ctor_reads [putBase, putNat_eq]
   | ctx => tag_reads
 
-theorem getArg_reads (x : Arg) : Reads getArg x (enc putArg x) := by
-  cases x <;> ctor_reads [putArg, putNat_eq, appends_putWord _]
-macro_rules | `(tactic| read_field) => `(tactic| exact getArg_reads _)
+theorem getArg_reads (x : Arg) (h : argFits x = true) : Reads getArg x (enc putArg x) := by
+  cases x with
+  | v x =>
+    have hx : natFits x = true := h
+    ctor_reads [putArg, putNat_eq, appends_putWord _]
+  | imm w =>
+    ctor_reads [putArg, putNat_eq, appends_putWord _]
+macro_rules | `(tactic| read_field) => `(tactic| exact getArg_reads _ (by assumption))
 
-theorem getLimbOp_reads (x : LimbOp) : Reads getLimbOp x (enc putLimbOp x) := by
-  cases x <;> ctor_reads [putLimbOp, putArgs, putSeq, appends_putArg _]
-macro_rules | `(tactic| read_field) => `(tactic| exact getLimbOp_reads _)
+theorem getLimbOp_reads (x : LimbOp) (h : limbOpFits x = true) :
+    Reads getLimbOp x (enc putLimbOp x) := by
+  cases x with
+  | mulWide64 a b =>
+    simp only [limbOpFits, Bool.and_eq_true] at h
+    obtain ⟨h1, h2⟩ := h
+    ctor_reads [putLimbOp, putArgs, putSeq, appends_putArg _]
+  | divWide64 hi lo d =>
+    simp only [limbOpFits, Bool.and_eq_true] at h
+    obtain ⟨⟨h1, h2⟩, h3⟩ := h
+    ctor_reads [putLimbOp, putArgs, putSeq, appends_putArg _]
+  | addCarry64 a b c =>
+    simp only [limbOpFits, Bool.and_eq_true] at h
+    obtain ⟨⟨h1, h2⟩, h3⟩ := h
+    ctor_reads [putLimbOp, putArgs, putSeq, appends_putArg _]
+  | subBorrow64 a b c =>
+    simp only [limbOpFits, Bool.and_eq_true] at h
+    obtain ⟨⟨h1, h2⟩, h3⟩ := h
+    ctor_reads [putLimbOp, putArgs, putSeq, appends_putArg _]
+  | mulAddCarry64 a b acc carry =>
+    simp only [limbOpFits, Bool.and_eq_true] at h
+    obtain ⟨⟨⟨h1, h2⟩, h3⟩, h4⟩ := h
+    ctor_reads [putLimbOp, putArgs, putSeq, appends_putArg _]
+macro_rules | `(tactic| read_field) => `(tactic| exact getLimbOp_reads _ (by assumption))
 
 theorem size_enc_putArg_pos (x : Arg) : 0 < (enc putArg x).size := by
   cases x <;> enc_pos [putArg, putNat_eq, appends_putWord _]
 
-theorem getOptionBase_reads (o : Option Base) :
+theorem getOptionBase_reads (o : Option Base) (h : optFits baseFits o = true) :
     Reads (getOption getBase) o (enc (putOption putBase) o) :=
-  getOption_reads appends_putBase o fun a _ => getBase_reads a
-macro_rules | `(tactic| read_field) => `(tactic| exact getOptionBase_reads _)
+  getOption_reads appends_putBase o fun a ha => by
+    subst ha; exact getBase_reads a h
+macro_rules | `(tactic| read_field) => `(tactic| exact getOptionBase_reads _ (by assumption))
 
-theorem getOptionIndex_reads (o : Option (Nat × X86.Scale)) :
+theorem getOptionIndex_reads (o : Option (Nat × X86.Scale))
+    (h : optFits (fun p => natFits p.1) o = true) :
     Reads (getOption (getPair getNat getScale)) o (enc (putOption (putPair putNat putScale)) o) :=
-  getOption_reads (appends_putPair appends_putNat appends_putScale) o fun a _ =>
-    getPair_reads appends_putNat appends_putScale a (getNat_reads _) (getScale_reads _)
-macro_rules | `(tactic| read_field) => `(tactic| exact getOptionIndex_reads _)
+  getOption_reads (appends_putPair appends_putNat appends_putScale) o fun a ha => by
+    subst ha
+    exact getPair_reads appends_putNat appends_putScale a (getNat_reads _ h) (getScale_reads _)
+macro_rules | `(tactic| read_field) => `(tactic| exact getOptionIndex_reads _ (by assumption))
 
-theorem getOptionNat_reads (o : Option Nat) :
+theorem getOptionNat_reads (o : Option Nat) (h : optFits natFits o = true) :
     Reads (getOption getNat) o (enc (putOption putNat) o) :=
-  getOption_reads appends_putNat o fun a _ => getNat_reads a
-macro_rules | `(tactic| read_field) => `(tactic| exact getOptionNat_reads _)
+  getOption_reads appends_putNat o fun a ha => by
+    subst ha; exact getNat_reads a h
+macro_rules | `(tactic| read_field) => `(tactic| exact getOptionNat_reads _ (by assumption))
 
-theorem getOptionNatNat_reads (o : Option (Nat × Nat)) :
+theorem getOptionNatNat_reads (o : Option (Nat × Nat))
+    (h : optFits (fun p => natFits p.1 && natFits p.2) o = true) :
     Reads (getOption (getPair getNat getNat)) o (enc (putOption (putPair putNat putNat)) o) :=
-  getOption_reads (appends_putPair appends_putNat appends_putNat) o fun a _ =>
-    getPair_reads appends_putNat appends_putNat a (getNat_reads _) (getNat_reads _)
-macro_rules | `(tactic| read_field) => `(tactic| exact getOptionNatNat_reads _)
+  getOption_reads (appends_putPair appends_putNat appends_putNat) o fun a ha => by
+    subst ha
+    simp only [optFits, Bool.and_eq_true] at h
+    exact getPair_reads appends_putNat appends_putNat a (getNat_reads _ h.1) (getNat_reads _ h.2)
+macro_rules | `(tactic| read_field) => `(tactic| exact getOptionNatNat_reads _ (by assumption))
 
-theorem getListNat_reads (xs : List Nat) : Reads (getList getNat) xs (enc (putList putNat) xs) :=
-  getList_reads appends_putNat xs (fun x _ => size_enc_putNat_pos x) fun x _ => getNat_reads x
-macro_rules | `(tactic| read_field) => `(tactic| exact getListNat_reads _)
+theorem getListNat_reads (xs : List Nat) (h : listFits natFits xs = true) :
+    Reads (getList getNat) xs (enc (putList putNat) xs) := by
+  simp only [listFits, Bool.and_eq_true] at h
+  exact getList_reads appends_putNat xs h.1 (fun x _ => size_enc_putNat_pos x) fun x hx =>
+    getNat_reads x (List.all_eq_true.1 h.2 x hx)
+macro_rules | `(tactic| read_field) => `(tactic| exact getListNat_reads _ (by assumption))
 
-theorem getListArg_reads (xs : List Arg) : Reads (getList getArg) xs (enc (putList putArg) xs) :=
-  getList_reads appends_putArg xs (fun x _ => size_enc_putArg_pos x) fun x _ => getArg_reads x
-macro_rules | `(tactic| read_field) => `(tactic| exact getListArg_reads _)
+theorem getListArg_reads (xs : List Arg) (h : listFits argFits xs = true) :
+    Reads (getList getArg) xs (enc (putList putArg) xs) := by
+  simp only [listFits, Bool.and_eq_true] at h
+  exact getList_reads appends_putArg xs h.1 (fun x _ => size_enc_putArg_pos x) fun x hx =>
+    getArg_reads x (List.all_eq_true.1 h.2 x hx)
+macro_rules | `(tactic| read_field) => `(tactic| exact getListArg_reads _ (by assumption))
 
-theorem getAddr_reads (x : Addr) : Reads getAddr x (enc putAddr x) := by
+theorem getAddr_reads (x : Addr) (h : addrFits x = true) : Reads getAddr x (enc putAddr x) := by
   obtain ⟨base, index, disp⟩ := x
+  simp only [addrFits, Bool.and_eq_true] at h
+  obtain ⟨⟨h1, h2⟩, h3⟩ := h
   rec_reads getAddr [putAddr, appends_putInt _, appends_putOption appends_putBase _,
     appends_putOption (appends_putPair appends_putNat appends_putScale) _]
-macro_rules | `(tactic| read_field) => `(tactic| exact getAddr_reads _)
+macro_rules | `(tactic| read_field) => `(tactic| exact getAddr_reads _ (by assumption))
 
-theorem getRhs_reads (x : Rhs) : Reads getRhs x (enc putRhs x) := by
-  cases x <;> ctor_reads [putRhs, putArgs, putSeq, appends_putArg _, putWidth_eq, putCond_eq,
-    appends_putBinOp _, appends_putAddr _, appends_putExt _]
-macro_rules | `(tactic| read_field) => `(tactic| exact getRhs_reads _)
+theorem getRhs_reads (x : Rhs) (h : rhsFits x = true) : Reads getRhs x (enc putRhs x) := by
+  cases x with
+  | arg a =>
+    have h1 : argFits a = true := h
+    ctor_reads [putRhs, putArgs, putSeq, appends_putArg _, putWidth_eq, putCond_eq,
+      appends_putBinOp _, appends_putAddr _, appends_putExt _]
+  | bin o w a b =>
+    simp only [rhsFits, Bool.and_eq_true] at h; obtain ⟨h1, h2⟩ := h
+    ctor_reads [putRhs, putArgs, putSeq, appends_putArg _, putWidth_eq, putCond_eq,
+      appends_putBinOp _, appends_putAddr _, appends_putExt _]
+  | load w e m =>
+    have h1 : addrFits m = true := h
+    ctor_reads [putRhs, putArgs, putSeq, appends_putArg _, putWidth_eq, putCond_eq,
+      appends_putBinOp _, appends_putAddr _, appends_putExt _]
+  | addr m =>
+    have h1 : addrFits m = true := h
+    ctor_reads [putRhs, putArgs, putSeq, appends_putArg _, putWidth_eq, putCond_eq,
+      appends_putBinOp _, appends_putAddr _, appends_putExt _]
+  | select c w a b t f =>
+    simp only [rhsFits, Bool.and_eq_true] at h; obtain ⟨⟨⟨h1, h2⟩, h3⟩, h4⟩ := h
+    ctor_reads [putRhs, putArgs, putSeq, appends_putArg _, putWidth_eq, putCond_eq,
+      appends_putBinOp _, appends_putAddr _, appends_putExt _]
+  | test c w a b =>
+    simp only [rhsFits, Bool.and_eq_true] at h; obtain ⟨h1, h2⟩ := h
+    ctor_reads [putRhs, putArgs, putSeq, appends_putArg _, putWidth_eq, putCond_eq,
+      appends_putBinOp _, appends_putAddr _, appends_putExt _]
+  | bsr64 a =>
+    have h1 : argFits a = true := h
+    ctor_reads [putRhs, putArgs, putSeq, appends_putArg _, putWidth_eq, putCond_eq,
+      appends_putBinOp _, appends_putAddr _, appends_putExt _]
+macro_rules | `(tactic| read_field) => `(tactic| exact getRhs_reads _ (by assumption))
 
-theorem getStmt_reads (x : Stmt) : Reads getStmt x (enc putStmt x) := by
-  cases x <;> ctor_reads [putStmt, putNat_eq, putWidth_eq, appends_putRhs _, appends_putLimbOp _,
-    appends_putAddr _, appends_putArg _, appends_putList appends_putArg _,
-    appends_putList appends_putNat _]
-macro_rules | `(tactic| read_field) => `(tactic| exact getStmt_reads _)
+theorem getStmt_reads (x : Stmt) (h : stmtFits x = true) : Reads getStmt x (enc putStmt x) := by
+  cases x with
+  | assign r rhs =>
+    simp only [stmtFits, Bool.and_eq_true] at h; obtain ⟨h1, h2⟩ := h
+    ctor_reads [putStmt, putNat_eq, putWidth_eq, appends_putRhs _, appends_putLimbOp _,
+      appends_putAddr _, appends_putArg _, appends_putList appends_putArg _,
+      appends_putList appends_putNat _]
+  | limb r1 r2 op =>
+    simp only [stmtFits, Bool.and_eq_true] at h; obtain ⟨⟨h1, h2⟩, h3⟩ := h
+    ctor_reads [putStmt, putNat_eq, putWidth_eq, appends_putRhs _, appends_putLimbOp _,
+      appends_putAddr _, appends_putArg _, appends_putList appends_putArg _,
+      appends_putList appends_putNat _]
+  | store w m a =>
+    simp only [stmtFits, Bool.and_eq_true] at h; obtain ⟨h1, h2⟩ := h
+    ctor_reads [putStmt, putNat_eq, putWidth_eq, appends_putRhs _, appends_putLimbOp _,
+      appends_putAddr _, appends_putArg _, appends_putList appends_putArg _,
+      appends_putList appends_putNat _]
+  | call rs f as =>
+    simp only [stmtFits, Bool.and_eq_true] at h; obtain ⟨⟨h1, h2⟩, h3⟩ := h
+    ctor_reads [putStmt, putNat_eq, putWidth_eq, appends_putRhs _, appends_putLimbOp _,
+      appends_putAddr _, appends_putArg _, appends_putList appends_putArg _,
+      appends_putList appends_putNat _]
+macro_rules | `(tactic| read_field) => `(tactic| exact getStmt_reads _ (by assumption))
 
 theorem size_enc_putStmt_pos (x : Stmt) : 0 < (enc putStmt x).size := by
   cases x <;> enc_pos [putStmt, putNat_eq, putWidth_eq, appends_putRhs _, appends_putLimbOp _,
     appends_putAddr _, appends_putArg _, appends_putList appends_putArg _,
     appends_putList appends_putNat _]
 
-theorem getListStmt_reads (xs : List Stmt) :
-    Reads (getList getStmt) xs (enc (putList putStmt) xs) :=
-  getList_reads appends_putStmt xs (fun x _ => size_enc_putStmt_pos x) fun x _ => getStmt_reads x
-macro_rules | `(tactic| read_field) => `(tactic| exact getListStmt_reads _)
+theorem getListStmt_reads (xs : List Stmt) (h : listFits stmtFits xs = true) :
+    Reads (getList getStmt) xs (enc (putList putStmt) xs) := by
+  simp only [listFits, Bool.and_eq_true] at h
+  exact getList_reads appends_putStmt xs h.1 (fun x _ => size_enc_putStmt_pos x) fun x hx =>
+    getStmt_reads x (List.all_eq_true.1 h.2 x hx)
+macro_rules | `(tactic| read_field) => `(tactic| exact getListStmt_reads _ (by assumption))
 
-theorem getEdge_reads (x : Edge) : Reads getEdge x (enc putEdge x) := by
+theorem getEdge_reads (x : Edge) (h : edgeFits x = true) : Reads getEdge x (enc putEdge x) := by
   obtain ⟨target, args⟩ := x
+  simp only [edgeFits, Bool.and_eq_true] at h; obtain ⟨h1, h2⟩ := h
   rec_reads getEdge [putEdge, putNat_eq, appends_putList appends_putArg _]
-macro_rules | `(tactic| read_field) => `(tactic| exact getEdge_reads _)
+macro_rules | `(tactic| read_field) => `(tactic| exact getEdge_reads _ (by assumption))
 
-theorem getTerm_reads (x : Term) : Reads getTerm x (enc putTerm x) := by
+theorem getTerm_reads (x : Term) (h : termFits x = true) : Reads getTerm x (enc putTerm x) := by
   cases x with
   | trap => tag_reads
-  | _ => ctor_reads [putTerm, putArgs, putSeq, putNat_eq, putWidth_eq, putCond_eq,
+  | fail r =>
+    ctor_reads [putTerm, putArgs, putSeq, putNat_eq, putWidth_eq, putCond_eq,
       appends_putEdge _, appends_putArg _, appends_putOvf _, appends_putList appends_putArg _,
       appends_putResource _]
-macro_rules | `(tactic| read_field) => `(tactic| exact getTerm_reads _)
+  | jump e =>
+    have h1 : edgeFits e = true := h
+    ctor_reads [putTerm, putArgs, putSeq, putNat_eq, putWidth_eq, putCond_eq,
+      appends_putEdge _, appends_putArg _, appends_putOvf _, appends_putList appends_putArg _,
+      appends_putResource _]
+  | br c w a b t f =>
+    simp only [termFits, Bool.and_eq_true] at h; obtain ⟨⟨⟨h1, h2⟩, h3⟩, h4⟩ := h
+    ctor_reads [putTerm, putArgs, putSeq, putNat_eq, putWidth_eq, putCond_eq,
+      appends_putEdge _, appends_putArg _, appends_putOvf _, appends_putList appends_putArg _,
+      appends_putResource _]
+  | brOvf o r a b ok ovf =>
+    simp only [termFits, Bool.and_eq_true] at h; obtain ⟨⟨⟨⟨h1, h2⟩, h3⟩, h4⟩, h5⟩ := h
+    ctor_reads [putTerm, putArgs, putSeq, putNat_eq, putWidth_eq, putCond_eq,
+      appends_putEdge _, appends_putArg _, appends_putOvf _, appends_putList appends_putArg _,
+      appends_putResource _]
+  | ret as =>
+    have h1 : listFits argFits as = true := h
+    ctor_reads [putTerm, putArgs, putSeq, putNat_eq, putWidth_eq, putCond_eq,
+      appends_putEdge _, appends_putArg _, appends_putOvf _, appends_putList appends_putArg _,
+      appends_putResource _]
+  | tail f as =>
+    simp only [termFits, Bool.and_eq_true] at h; obtain ⟨h1, h2⟩ := h
+    ctor_reads [putTerm, putArgs, putSeq, putNat_eq, putWidth_eq, putCond_eq,
+      appends_putEdge _, appends_putArg _, appends_putOvf _, appends_putList appends_putArg _,
+      appends_putResource _]
+macro_rules | `(tactic| read_field) => `(tactic| exact getTerm_reads _ (by assumption))
 
-theorem getBlock_reads (x : Block) : Reads getBlock x (enc putBlock x) := by
+theorem getBlock_reads (x : Block) (h : blockFits x = true) : Reads getBlock x (enc putBlock x) := by
   obtain ⟨params, body, term, cold⟩ := x
-  have h : Reads getBlock { params, body := body.toList.toArray, term, cold }
+  simp only [blockFits, Bool.and_eq_true] at h
+  obtain ⟨⟨h1, h2⟩, h3⟩ := h
+  have h' : Reads getBlock { params, body := body.toList.toArray, term, cold }
       (enc putBlock { params, body, term, cold }) := by
     rec_reads getBlock [putBlock, appends_putBool _, appends_putTerm _,
       appends_putList appends_putStmt _, appends_putList appends_putNat _]
-  simp only [Array.toArray_toList] at h
-  exact h
-macro_rules | `(tactic| read_field) => `(tactic| exact getBlock_reads _)
+  simp only [Array.toArray_toList] at h'
+  exact h'
+macro_rules | `(tactic| read_field) => `(tactic| exact getBlock_reads _ (by assumption))
 
 theorem size_enc_putOption_pos {α : Type} {g : α → Put} (hg : Appends g) (o : Option α) :
     0 < (enc (putOption g) o).size := by
@@ -714,25 +885,36 @@ theorem size_enc_putPair_pos {α β : Type} {f : α → Put} {g : β → Put} (h
   show 0 < (g p.2 (f p.1 .empty)).size
   rw [hg, ByteArray.size_append]; exact Nat.lt_of_lt_of_le h (Nat.le_add_right _ _)
 
-theorem getRun_reads {α : Type} {f : Dec α} {g : α → Put} (hg : Appends g) (x : Run α)
-    (h : ∀ a, x = .lit a → Reads f a (enc g a)) : Reads (getRun f) x (enc (putRun g) x) := by
+def runFits {α : Type} (p : α → Bool) : Run α → Bool
+  | .copy s n => natFits s && natFits n
+  | .lit a => p a
+
+theorem getRun_reads {α : Type} {f : Dec α} {g : α → Put} (hg : Appends g) {p : α → Bool}
+    (x : Run α) (hx : runFits p x = true)
+    (h : ∀ a, x = .lit a → p a = true → Reads f a (enc g a)) :
+    Reads (getRun f) x (enc (putRun g) x) := by
   cases x with
-  | copy s n => ctor_reads [putRun, putNat_eq]
+  | copy s n =>
+    simp only [runFits, Bool.and_eq_true] at hx; obtain ⟨h1, h2⟩ := hx
+    ctor_reads [putRun, putNat_eq]
   | lit a =>
-    have := h a rfl
+    have := h a rfl hx
     ctor_reads [putRun, hg _]
 
 theorem size_enc_putRun_pos {α : Type} {g : α → Put} (hg : Appends g) (x : Run α) :
     0 < (enc (putRun g) x).size := by
   cases x <;> enc_pos [putRun, putNat_eq, hg _]
 
-theorem getListRunNat_reads (xs : List (Run Nat)) :
-    Reads (getList (getRun getNat)) xs (enc (putList (putRun putNat)) xs) :=
-  getList_reads (appends_putRun appends_putNat) xs (fun x _ => size_enc_putRun_pos appends_putNat x)
-    fun x _ => getRun_reads appends_putNat x fun a _ => getNat_reads a
-macro_rules | `(tactic| read_field) => `(tactic| exact getListRunNat_reads _)
+theorem getListRunNat_reads (xs : List (Run Nat)) (h : listFits (runFits natFits) xs = true) :
+    Reads (getList (getRun getNat)) xs (enc (putList (putRun putNat)) xs) := by
+  simp only [listFits, Bool.and_eq_true] at h
+  exact getList_reads (appends_putRun appends_putNat) xs h.1
+    (fun x _ => size_enc_putRun_pos appends_putNat x)
+    fun x hx => getRun_reads appends_putNat x (List.all_eq_true.1 h.2 x hx)
+      fun a _ ha => getNat_reads a ha
+macro_rules | `(tactic| read_field) => `(tactic| exact getListRunNat_reads _ (by assumption))
 
-/-! ## Symbolic expressions, under the decoder's depth bound -/
+/-! ## Symbolic expressions, under the decoder's depth & LEB128 bounds -/
 
 /-- Nesting depth of a symbolic expression; a leaf has depth one. -/
 def symDepth : SymExpr → Nat
@@ -743,29 +925,95 @@ def symDepth : SymExpr → Nat
   | .divQ a b c | .divR a b c | .addCLo a b c | .addCHi a b c | .subBLo a b c | .subBHi a b c =>
     max (symDepth a) (max (symDepth b) (symDepth c)) + 1
 
+/-- Every natural index embedded in `e` fits within `getNat`'s byte cap. -/
+def symNatsFit : SymExpr → Bool
+  | .reg x => natFits x
+  | .imm _ | .ctx => true
+  | .bin _ _ a b | .test _ _ a b | .mulHi a b => symNatsFit a && symNatsFit b
+  | .select _ _ a b t f => symNatsFit a && symNatsFit b && symNatsFit t && symNatsFit f
+  | .bsr64 a => symNatsFit a
+  | .load snap _ _ a => natFits snap && symNatsFit a
+  | .divQ a b c | .divR a b c | .addCLo a b c | .addCHi a b c | .subBLo a b c | .subBHi a b c =>
+    symNatsFit a && symNatsFit b && symNatsFit c
+
 macro_rules | `(tactic| read_field) => `(tactic|
-  (refine (‹∀ e, symDepth e ≤ _ → Reads _ e _›) _ ?_; omega))
+  (refine (‹∀ e, symDepth e ≤ _ → symNatsFit e = true → Reads _ e _›) _ (by omega) (by assumption)))
 
 theorem getSymExprF_reads (fuel : Nat) :
-    ∀ e, symDepth e ≤ fuel → Reads (getSymExprF fuel) e (enc putSymExpr e) := by
+    ∀ e, symDepth e ≤ fuel → symNatsFit e = true → Reads (getSymExprF fuel) e (enc putSymExpr e) := by
   induction fuel with
-  | zero => intro e hd; cases e <;> simp only [symDepth] at hd <;> omega
+  | zero => intro e hd _; cases e <;> simp only [symDepth] at hd <;> omega
   | succ f ih =>
-    intro e hd
+    intro e hd hn
     unfold getSymExprF
     cases e with
     | ctx => tag_reads
-    | _ =>
+    | reg x =>
+      have hx : natFits x = true := hn
       simp only [symDepth] at hd
       ctor_reads [putSymExpr, putNat_eq, putWidth_eq, putCond_eq, appends_putBinOp _,
         appends_putWord _, appends_putExt _, appends_putSymExpr _]
+    | imm w =>
+      simp only [symDepth] at hd
+      ctor_reads [putSymExpr, putNat_eq, putWidth_eq, putCond_eq, appends_putBinOp _,
+        appends_putWord _, appends_putExt _, appends_putSymExpr _]
+    | bin o w a b =>
+      simp only [symDepth] at hd; simp only [symNatsFit, Bool.and_eq_true] at hn; obtain ⟨h1, h2⟩ := hn
+      ctor_reads [putSymExpr, putNat_eq, putWidth_eq, putCond_eq, appends_putBinOp _,
+        appends_putWord _, appends_putExt _, appends_putSymExpr _]
+    | select c w a b t fl =>
+      simp only [symDepth] at hd; simp only [symNatsFit, Bool.and_eq_true] at hn
+      obtain ⟨⟨⟨h1, h2⟩, h3⟩, h4⟩ := hn
+      ctor_reads [putSymExpr, putNat_eq, putWidth_eq, putCond_eq, appends_putBinOp _,
+        appends_putWord _, appends_putExt _, appends_putSymExpr _]
+    | test c w a b =>
+      simp only [symDepth] at hd; simp only [symNatsFit, Bool.and_eq_true] at hn; obtain ⟨h1, h2⟩ := hn
+      ctor_reads [putSymExpr, putNat_eq, putWidth_eq, putCond_eq, appends_putBinOp _,
+        appends_putWord _, appends_putExt _, appends_putSymExpr _]
+    | bsr64 a =>
+      simp only [symDepth] at hd; have h1 : symNatsFit a = true := hn
+      ctor_reads [putSymExpr, putNat_eq, putWidth_eq, putCond_eq, appends_putBinOp _,
+        appends_putWord _, appends_putExt _, appends_putSymExpr _]
+    | mulHi a b =>
+      simp only [symDepth] at hd; simp only [symNatsFit, Bool.and_eq_true] at hn; obtain ⟨h1, h2⟩ := hn
+      ctor_reads [putSymExpr, putNat_eq, putWidth_eq, putCond_eq, appends_putBinOp _,
+        appends_putWord _, appends_putExt _, appends_putSymExpr _]
+    | divQ a b c =>
+      simp only [symDepth] at hd; simp only [symNatsFit, Bool.and_eq_true] at hn; obtain ⟨⟨h1, h2⟩, h3⟩ := hn
+      ctor_reads [putSymExpr, putNat_eq, putWidth_eq, putCond_eq, appends_putBinOp _,
+        appends_putWord _, appends_putExt _, appends_putSymExpr _]
+    | divR a b c =>
+      simp only [symDepth] at hd; simp only [symNatsFit, Bool.and_eq_true] at hn; obtain ⟨⟨h1, h2⟩, h3⟩ := hn
+      ctor_reads [putSymExpr, putNat_eq, putWidth_eq, putCond_eq, appends_putBinOp _,
+        appends_putWord _, appends_putExt _, appends_putSymExpr _]
+    | addCLo a b c =>
+      simp only [symDepth] at hd; simp only [symNatsFit, Bool.and_eq_true] at hn; obtain ⟨⟨h1, h2⟩, h3⟩ := hn
+      ctor_reads [putSymExpr, putNat_eq, putWidth_eq, putCond_eq, appends_putBinOp _,
+        appends_putWord _, appends_putExt _, appends_putSymExpr _]
+    | addCHi a b c =>
+      simp only [symDepth] at hd; simp only [symNatsFit, Bool.and_eq_true] at hn; obtain ⟨⟨h1, h2⟩, h3⟩ := hn
+      ctor_reads [putSymExpr, putNat_eq, putWidth_eq, putCond_eq, appends_putBinOp _,
+        appends_putWord _, appends_putExt _, appends_putSymExpr _]
+    | subBLo a b c =>
+      simp only [symDepth] at hd; simp only [symNatsFit, Bool.and_eq_true] at hn; obtain ⟨⟨h1, h2⟩, h3⟩ := hn
+      ctor_reads [putSymExpr, putNat_eq, putWidth_eq, putCond_eq, appends_putBinOp _,
+        appends_putWord _, appends_putExt _, appends_putSymExpr _]
+    | subBHi a b c =>
+      simp only [symDepth] at hd; simp only [symNatsFit, Bool.and_eq_true] at hn; obtain ⟨⟨h1, h2⟩, h3⟩ := hn
+      ctor_reads [putSymExpr, putNat_eq, putWidth_eq, putCond_eq, appends_putBinOp _,
+        appends_putWord _, appends_putExt _, appends_putSymExpr _]
+    | load snap w ext a =>
+      simp only [symDepth] at hd; simp only [symNatsFit, Bool.and_eq_true] at hn; obtain ⟨h1, h2⟩ := hn
+      ctor_reads [putSymExpr, putNat_eq, putWidth_eq, putCond_eq, appends_putBinOp _,
+        appends_putWord _, appends_putExt _, appends_putSymExpr _]
 
-/-- Every symbolic expression nests within the decoder's depth bound. -/
-def symFits (e : SymExpr) : Bool := decide (symDepth e ≤ maxSymExprDepth)
+/-- Every symbolic expression nests within the decoder's depth & LEB128 bounds. -/
+def symFits (e : SymExpr) : Bool := decide (symDepth e ≤ maxSymExprDepth) && symNatsFit e
 
 theorem getSymExpr_reads (e : SymExpr) (h : symFits e = true) :
-    Reads getSymExpr e (enc putSymExpr e) :=
-  getSymExprF_reads _ e (of_decide_eq_true h)
+    Reads getSymExpr e (enc putSymExpr e) := by
+  simp only [symFits, Bool.and_eq_true] at h
+  exact getSymExprF_reads _ e (of_decide_eq_true h.1) h.2
 
 theorem getPFact_reads (x : PFact) (h : symFits x.lhs && symFits x.rhs) :
     Reads getPFact x (enc putPFact x) := by
@@ -785,46 +1033,70 @@ theorem getMemFact_reads (x : MemFact) (h : symFits x.addr && symFits x.val) :
 
 /-! ## Trace records -/
 
-/-- A binding run's expression nests within the depth bound. -/
+/-- A binding run's expression and indices fit within the decoder's bounds. -/
 def bindRunFits : Run (VReg × SymExpr) → Bool
-  | .copy .. => true
-  | .lit (_, e) => symFits e
+  | .copy s n => natFits s && natFits n
+  | .lit (y, e) => natFits y && symFits e
 
-/-- A fact run's expressions nest within the depth bound. -/
-def pfactRunFits : Run PFact → Bool
-  | .copy .. => true
-  | .lit f => symFits f.lhs && symFits f.rhs
+/-- A fact run's expressions and indices fit within the decoder's bounds. -/
+def pfactRunFits : Run PFact → Bool :=
+  runFits fun f => symFits f.lhs && symFits f.rhs
 
-/-- A memory-fact run's expressions nest within the depth bound. -/
-def memRunFits : Run MemFact → Bool
-  | .copy .. => true
-  | .lit m => symFits m.addr && symFits m.val
+/-- A memory-fact run's expressions and indices fit within the decoder's bounds. -/
+def memRunFits : Run MemFact → Bool :=
+  runFits fun m => symFits m.addr && symFits m.val
 
-/-- An invariant code's expressions nest within the depth bound. -/
+/-- An invariant code fits within the decoder's bounds. -/
 def invCodeFits (c : InvCode) : Bool :=
-  c.tgtOf.all bindRunFits && c.srcEq.all bindRunFits && c.facts.all pfactRunFits &&
-    c.memEq.all memRunFits
+  optFits natFits c.parent && listFits (runFits natFits) c.srcDef &&
+    listFits bindRunFits c.tgtOf && listFits bindRunFits c.srcEq &&
+    listFits pfactRunFits c.facts && listFits memRunFits c.memEq
 
-/-- A block code's expressions nest within the depth bound. -/
-def blockCodeFits (bc : BlockCode) : Bool := bc.invs.all invCodeFits
+/-- An availability row fits within the decoder's bounds. -/
+def availRowFits (r : AvailRow) : Bool :=
+  optFits natFits r.parent && listFits (runFits natFits) r.runs
 
-/-- A plan code's expressions nest within the depth bound. -/
+/-- A block code fits within the decoder's bounds. -/
+def blockCodeFits (bc : BlockCode) : Bool :=
+  natFits bc.target && listFits invCodeFits bc.invs
+
+/-- A plan code fits within the decoder's bounds. -/
 def planCodeFits (pc : PlanCode) : Bool :=
-  pc.blocks.toList.all (Option.all blockCodeFits) && pc.extra.all fun p => blockCodeFits p.2
+  listFits (optFits blockCodeFits) pc.blocks.toList &&
+    listFits (fun p => natFits p.1 && blockCodeFits p.2) pc.extra
 
-/-- A step's expressions nest within the depth bound. -/
+/-- A function patch fits within the decoder's bounds. -/
+def funcPatchFits (pt : FuncPatch) : Bool :=
+  natFits pt.size && listFits (fun p => natFits p.1 && blockFits p.2) pt.blocks
+
+/-- A step fits within the decoder's depth and LEB128 bounds. -/
 def stepFits : Step → Bool
-  | .check _ _ pl => planCodeFits pl
-  | _ => true
+  | .inlineCall fi blk pos => natFits fi && natFits blk && natFits pos
+  | .inlineTail fi blk => natFits fi && natFits blk
+  | .versionOddFunc fi odd => natFits fi && listFits natFits odd
+  | .versionOddLoop fi h idxs outers =>
+      natFits fi && natFits h && listFits natFits idxs && listFits natFits outers
+  | .ifConv fi b avail => natFits fi && natFits b && listFits availRowFits avail
+  | .unroll fi h u => natFits fi && natFits h && natFits u
+  | .stripMine fi ph h b iv st =>
+      natFits fi && natFits ph && natFits h && natFits b && natFits iv && natFits st
+  | .mergeJump fi a b => natFits fi && natFits a && natFits b
+  | .splitEdges fi => natFits fi
+  | .sinkLoad fi b pos x _ _ addr t1 in1 t2? in2 =>
+      natFits fi && natFits b && natFits pos && natFits x && addrFits addr && natFits t1 &&
+        natFits in1.size && optFits (fun p => natFits p.1 && natFits p.2) t2? && natFits in2.size
+  | .check fi pt pl => natFits fi && funcPatchFits pt && planCodeFits pl
 
 theorem getBindRun_reads (x : Run (VReg × SymExpr)) (h : bindRunFits x = true) :
     Reads getBindRun x (enc putBindRun x) := by
   rcases x with ⟨s, n⟩ | ⟨y, e⟩
-  · ctor_reads [putBindRun, putNat_eq]
-  · by_cases he : e = .reg y
+  · simp only [bindRunFits, Bool.and_eq_true] at h; obtain ⟨h1, h2⟩ := h
+    ctor_reads [putBindRun, putNat_eq]
+  · simp only [bindRunFits, Bool.and_eq_true] at h; obtain ⟨hy, heF⟩ := h
+    by_cases he : e = .reg y
     · subst he
       ctor_reads [putBindRun, putNat_eq, ite_true]
-    · have := getSymExpr_reads e h
+    · have := getSymExpr_reads e heF
       ctor_reads [putBindRun, putNat_eq, he, ite_false, appends_putSymExpr _]
 
 theorem size_enc_putBindRun_pos (x : Run (VReg × SymExpr)) : 0 < (enc putBindRun x).size := by
@@ -835,50 +1107,53 @@ theorem size_enc_putBindRun_pos (x : Run (VReg × SymExpr)) : 0 < (enc putBindRu
     split <;> simp only [ByteArray.empty_append, ByteArray.append_assoc, putByte_eq,
       ByteArray.size_append, size_enc_putByte, putNat_eq, appends_putSymExpr _] <;> omega
 
-theorem getListBindRun_reads (xs : List (Run (VReg × SymExpr))) (h : xs.all bindRunFits = true) :
-    Reads (getList getBindRun) xs (enc (putList putBindRun) xs) :=
-  getList_reads appends_putBindRun xs (fun x _ => size_enc_putBindRun_pos x) fun x hx =>
-    getBindRun_reads x (List.all_eq_true.1 h x hx)
+theorem getListBindRun_reads (xs : List (Run (VReg × SymExpr))) (h : listFits bindRunFits xs = true) :
+    Reads (getList getBindRun) xs (enc (putList putBindRun) xs) := by
+  simp only [listFits, Bool.and_eq_true] at h
+  exact getList_reads appends_putBindRun xs h.1 (fun x _ => size_enc_putBindRun_pos x) fun x hx =>
+    getBindRun_reads x (List.all_eq_true.1 h.2 x hx)
 
-theorem getListRunPFact_reads (xs : List (Run PFact)) (h : xs.all pfactRunFits = true) :
-    Reads (getList (getRun getPFact)) xs (enc (putList (putRun putPFact)) xs) :=
-  getList_reads (appends_putRun appends_putPFact) xs
+theorem getListRunPFact_reads (xs : List (Run PFact)) (h : listFits pfactRunFits xs = true) :
+    Reads (getList (getRun getPFact)) xs (enc (putList (putRun putPFact)) xs) := by
+  simp only [listFits, Bool.and_eq_true] at h
+  exact getList_reads (appends_putRun appends_putPFact) xs h.1
     (fun x _ => size_enc_putRun_pos appends_putPFact x) fun x hx =>
-    getRun_reads appends_putPFact x fun a ha => by
-      have := List.all_eq_true.1 h x hx
-      subst ha
-      exact getPFact_reads a this
+    getRun_reads appends_putPFact x (List.all_eq_true.1 h.2 x hx) fun a _ ha =>
+      getPFact_reads a ha
 
-theorem getListRunMemFact_reads (xs : List (Run MemFact)) (h : xs.all memRunFits = true) :
-    Reads (getList (getRun getMemFact)) xs (enc (putList (putRun putMemFact)) xs) :=
-  getList_reads (appends_putRun appends_putMemFact) xs
+theorem getListRunMemFact_reads (xs : List (Run MemFact)) (h : listFits memRunFits xs = true) :
+    Reads (getList (getRun getMemFact)) xs (enc (putList (putRun putMemFact)) xs) := by
+  simp only [listFits, Bool.and_eq_true] at h
+  exact getList_reads (appends_putRun appends_putMemFact) xs h.1
     (fun x _ => size_enc_putRun_pos appends_putMemFact x) fun x hx =>
-    getRun_reads appends_putMemFact x fun a ha => by
-      have := List.all_eq_true.1 h x hx
-      subst ha
-      exact getMemFact_reads a this
+    getRun_reads appends_putMemFact x (List.all_eq_true.1 h.2 x hx) fun a _ ha =>
+      getMemFact_reads a ha
 
 theorem getInvCode_reads (x : InvCode) (h : invCodeFits x = true) :
     Reads getInvCode x (enc putInvCode x) := by
   obtain ⟨parent, srcDef, tgtOf, srcEq, facts, memEq⟩ := x
   simp only [invCodeFits, Bool.and_eq_true] at h
-  have h1 := getListBindRun_reads tgtOf h.1.1.1
-  have h2 := getListBindRun_reads srcEq h.1.1.2
-  have h3 := getListRunPFact_reads facts h.1.2
-  have h4 := getListRunMemFact_reads memEq h.2
+  obtain ⟨⟨⟨⟨⟨hp, hsd⟩, h1f⟩, h2f⟩, h3f⟩, h4f⟩ := h
+  have h1 := getListBindRun_reads tgtOf h1f
+  have h2 := getListBindRun_reads srcEq h2f
+  have h3 := getListRunPFact_reads facts h3f
+  have h4 := getListRunMemFact_reads memEq h4f
   rec_reads getInvCode [putInvCode, appends_putOption appends_putNat _,
     appends_putList (appends_putRun appends_putNat) _, appends_putList appends_putBindRun _,
     appends_putList (appends_putRun appends_putPFact) _,
     appends_putList (appends_putRun appends_putMemFact) _]
 
-theorem getAvailRow_reads (x : AvailRow) : Reads getAvailRow x (enc putAvailRow x) := by
+theorem getAvailRow_reads (x : AvailRow) (h : availRowFits x = true) :
+    Reads getAvailRow x (enc putAvailRow x) := by
   obtain ⟨parent, runs⟩ := x
+  simp only [availRowFits, Bool.and_eq_true] at h; obtain ⟨hp, hr⟩ := h
   rec_reads getAvailRow [putAvailRow, appends_putOption appends_putNat _,
     appends_putList (appends_putRun appends_putNat) _]
 
-theorem getListAvailRow_reads (xs : List AvailRow) :
-    Reads (getList getAvailRow) xs (enc (putList putAvailRow) xs) :=
-  getList_reads appends_putAvailRow xs
+theorem getListAvailRow_reads (xs : List AvailRow) (h : listFits availRowFits xs = true) :
+    Reads (getList getAvailRow) xs (enc (putList putAvailRow) xs) := by
+  simp only [listFits, Bool.and_eq_true] at h
+  exact getList_reads appends_putAvailRow xs h.1
     (fun x _ => by
       show 0 < (putAvailRow x .empty).size
       simp only [putAvailRow, appends_putList (appends_putRun appends_putNat) _,
@@ -886,14 +1161,16 @@ theorem getListAvailRow_reads (xs : List AvailRow) :
       have := size_enc_putOption_pos appends_putNat x.parent
       simp only [enc] at this
       omega)
-    fun x _ => getAvailRow_reads x
-macro_rules | `(tactic| read_field) => `(tactic| exact getListAvailRow_reads _)
+    fun x hx => getAvailRow_reads x (List.all_eq_true.1 h.2 x hx)
+macro_rules | `(tactic| read_field) => `(tactic| exact getListAvailRow_reads _ (by assumption))
 
 theorem getBlockCode_reads (x : BlockCode) (h : blockCodeFits x = true) :
     Reads getBlockCode x (enc putBlockCode x) := by
   obtain ⟨target, invs⟩ := x
+  simp only [blockCodeFits, listFits, Bool.and_eq_true] at h
+  obtain ⟨ht, hlen, hall⟩ := h
   have hl : Reads (getList getInvCode) invs (enc (putList putInvCode) invs) :=
-    getList_reads appends_putInvCode invs
+    getList_reads appends_putInvCode invs hlen
       (fun c _ => by
         show 0 < (putInvCode c .empty).size
         simp only [putInvCode, appends_putList (appends_putRun appends_putMemFact) _,
@@ -903,27 +1180,31 @@ theorem getBlockCode_reads (x : BlockCode) (h : blockCodeFits x = true) :
         have := size_enc_putOption_pos appends_putNat c.parent
         simp only [enc] at this
         omega)
-      fun c hc => getInvCode_reads c (List.all_eq_true.1 h c hc)
+      fun c hc => getInvCode_reads c (List.all_eq_true.1 hall c hc)
   rec_reads getBlockCode [putBlockCode, putNat_eq, appends_putList appends_putInvCode _]
 
 theorem getPlanCode_reads (x : PlanCode) (h : planCodeFits x = true) :
     Reads getPlanCode x (enc putPlanCode x) := by
   obtain ⟨blocks, extra⟩ := x
-  simp only [planCodeFits, Bool.and_eq_true] at h
+  simp only [planCodeFits, listFits, Bool.and_eq_true] at h
+  obtain ⟨⟨hblen, hball⟩, ⟨helen, heall⟩⟩ := h
   have hb : Reads (getList (getOption getBlockCode)) blocks.toList
       (enc (putList (putOption putBlockCode)) blocks.toList) :=
-    getList_reads (appends_putOption appends_putBlockCode) _
+    getList_reads (appends_putOption appends_putBlockCode) _ hblen
       (fun o _ => size_enc_putOption_pos appends_putBlockCode o) fun o ho =>
       getOption_reads appends_putBlockCode o fun a ha => by
-        have := List.all_eq_true.1 h.1 o ho
+        have := List.all_eq_true.1 hball o ho
         subst ha
         exact getBlockCode_reads a this
   have he : Reads (getList (getPair getNat getBlockCode)) extra
       (enc (putList (putPair putNat putBlockCode)) extra) :=
-    getList_reads (appends_putPair appends_putNat appends_putBlockCode) _
+    getList_reads (appends_putPair appends_putNat appends_putBlockCode) _ helen
       (fun p _ => size_enc_putPair_pos appends_putBlockCode p (size_enc_putNat_pos _))
-      fun p hp => getPair_reads appends_putNat appends_putBlockCode p (getNat_reads _)
-        (getBlockCode_reads _ (List.all_eq_true.1 h.2 p hp))
+      fun p hp => by
+        have hpf := List.all_eq_true.1 heall p hp
+        simp only [Bool.and_eq_true] at hpf
+        exact getPair_reads appends_putNat appends_putBlockCode p
+          (getNat_reads _ hpf.1) (getBlockCode_reads _ hpf.2)
   have h' : Reads getPlanCode { blocks := blocks.toList.toArray, extra }
       (enc putPlanCode { blocks, extra }) := by
     rec_reads getPlanCode [putPlanCode, appends_putList (appends_putOption appends_putBlockCode) _,
@@ -931,13 +1212,20 @@ theorem getPlanCode_reads (x : PlanCode) (h : planCodeFits x = true) :
   simp only [Array.toArray_toList] at h'
   exact h'
 
-theorem getFuncPatch_reads (x : FuncPatch) : Reads getFuncPatch x (enc putFuncPatch x) := by
+theorem getFuncPatch_reads (x : FuncPatch) (h : funcPatchFits x = true) :
+    Reads getFuncPatch x (enc putFuncPatch x) := by
   obtain ⟨size, blocks⟩ := x
+  simp only [funcPatchFits, listFits, Bool.and_eq_true] at h
+  obtain ⟨hsz, hblen, hball⟩ := h
   have hl : Reads (getList (getPair getNat getBlock)) blocks
       (enc (putList (putPair putNat putBlock)) blocks) :=
-    getList_reads (appends_putPair appends_putNat appends_putBlock) _
+    getList_reads (appends_putPair appends_putNat appends_putBlock) _ hblen
       (fun p _ => size_enc_putPair_pos appends_putBlock p (size_enc_putNat_pos _))
-      fun p _ => getPair_reads appends_putNat appends_putBlock p (getNat_reads _) (getBlock_reads _)
+      fun p hp => by
+        have hpf := List.all_eq_true.1 hball p hp
+        simp only [Bool.and_eq_true] at hpf
+        exact getPair_reads appends_putNat appends_putBlock p
+          (getNat_reads _ hpf.1) (getBlock_reads _ hpf.2)
   rec_reads getFuncPatch [putFuncPatch, putNat_eq,
     appends_putList (appends_putPair appends_putNat appends_putBlock) _]
 
@@ -1054,7 +1342,8 @@ theorem getBitsN_spec (bs : Array Bool) (buf : ByteArray) (pos : Nat)
     simp only [Array.toList_push, List.map_cons, List.append_assoc, List.cons_append,
       List.nil_append, hbit]
 
-theorem getBits_reads (bs : Array Bool) : Reads getBits bs (enc putBits bs) := by
+theorem getBits_reads (bs : Array Bool) (hlen : natFits bs.size = true) :
+    Reads getBits bs (enc putBits bs) := by
   obtain ⟨hs, hq⟩ := putBitsFrom_spec bs ((bs.size + 7) / 8) 0
   have he : enc putBits bs =
       enc putNat bs.size ++ putBitsFrom bs ((bs.size + 7) / 8) 0 .empty := by
@@ -1066,7 +1355,7 @@ theorem getBits_reads (bs : Array Bool) : Reads getBits bs (enc putBits bs) := b
       out ++ enc putNat bs.size ++ (putBitsFrom bs ((bs.size + 7) / 8) 0 .empty ++ post) := by
     simp only [ByteArray.append_assoc]
   unfold getBits
-  rw [bind_apply, hbuf, getNat_reads bs.size out]
+  rw [bind_apply, hbuf, getNat_reads bs.size hlen out]
   simp only [bind_apply, remaining]
   have hle : (bs.size + 7) / 8 ≤
       (out ++ enc putNat bs.size ++ (putBitsFrom bs ((bs.size + 7) / 8) 0 .empty ++ post)).size -
@@ -1099,17 +1388,66 @@ theorem getBits_reads (bs : Array Bool) : Reads getBits bs (enc putBits bs) := b
     have ha : a = bs := Array.ext' (by simpa using hget)
     subst ha
     simp only [Option.map_some, hs, Nat.add_assoc]
-macro_rules | `(tactic| read_field) => `(tactic| exact getBits_reads _)
+macro_rules | `(tactic| read_field) => `(tactic| exact getBits_reads _ (by assumption))
 
 theorem getStep_reads (x : Step) (h : stepFits x = true) : Reads getStep x (enc putStep x) := by
   cases x with
-  | check fi pt pl =>
-    have h1 := getFuncPatch_reads pt
-    have h2 := getPlanCode_reads pl h
-    ctor_reads [putStep, putNat_eq, appends_putFuncPatch _, appends_putPlanCode _]
-  | _ => ctor_reads [putStep, putSeq, putNat_eq, putWidth_eq, appends_putList appends_putNat _,
+  | inlineCall fi blk pos =>
+    simp only [stepFits, Bool.and_eq_true] at h; obtain ⟨⟨h1, h2⟩, h3⟩ := h
+    ctor_reads [putStep, putSeq, putNat_eq, putWidth_eq, appends_putList appends_putNat _,
       appends_putList appends_putAvailRow _, appends_putExt _, appends_putAddr _,
       appends_putBits _, appends_putOption (appends_putPair appends_putNat appends_putNat) _]
+  | inlineTail fi blk =>
+    simp only [stepFits, Bool.and_eq_true] at h; obtain ⟨h1, h2⟩ := h
+    ctor_reads [putStep, putSeq, putNat_eq, putWidth_eq, appends_putList appends_putNat _,
+      appends_putList appends_putAvailRow _, appends_putExt _, appends_putAddr _,
+      appends_putBits _, appends_putOption (appends_putPair appends_putNat appends_putNat) _]
+  | versionOddFunc fi odd =>
+    simp only [stepFits, Bool.and_eq_true] at h; obtain ⟨h1, h2⟩ := h
+    ctor_reads [putStep, putSeq, putNat_eq, putWidth_eq, appends_putList appends_putNat _,
+      appends_putList appends_putAvailRow _, appends_putExt _, appends_putAddr _,
+      appends_putBits _, appends_putOption (appends_putPair appends_putNat appends_putNat) _]
+  | versionOddLoop fi hd idxs outers =>
+    simp only [stepFits, Bool.and_eq_true] at h; obtain ⟨⟨⟨h1, h2⟩, h3⟩, h4⟩ := h
+    ctor_reads [putStep, putSeq, putNat_eq, putWidth_eq, appends_putList appends_putNat _,
+      appends_putList appends_putAvailRow _, appends_putExt _, appends_putAddr _,
+      appends_putBits _, appends_putOption (appends_putPair appends_putNat appends_putNat) _]
+  | ifConv fi b avail =>
+    simp only [stepFits, Bool.and_eq_true] at h; obtain ⟨⟨h1, h2⟩, h3⟩ := h
+    ctor_reads [putStep, putSeq, putNat_eq, putWidth_eq, appends_putList appends_putNat _,
+      appends_putList appends_putAvailRow _, appends_putExt _, appends_putAddr _,
+      appends_putBits _, appends_putOption (appends_putPair appends_putNat appends_putNat) _]
+  | unroll fi hd u =>
+    simp only [stepFits, Bool.and_eq_true] at h; obtain ⟨⟨h1, h2⟩, h3⟩ := h
+    ctor_reads [putStep, putSeq, putNat_eq, putWidth_eq, appends_putList appends_putNat _,
+      appends_putList appends_putAvailRow _, appends_putExt _, appends_putAddr _,
+      appends_putBits _, appends_putOption (appends_putPair appends_putNat appends_putNat) _]
+  | stripMine fi ph hd b iv st =>
+    simp only [stepFits, Bool.and_eq_true] at h; obtain ⟨⟨⟨⟨⟨h1, h2⟩, h3⟩, h4⟩, h5⟩, h6⟩ := h
+    ctor_reads [putStep, putSeq, putNat_eq, putWidth_eq, appends_putList appends_putNat _,
+      appends_putList appends_putAvailRow _, appends_putExt _, appends_putAddr _,
+      appends_putBits _, appends_putOption (appends_putPair appends_putNat appends_putNat) _]
+  | mergeJump fi a b =>
+    simp only [stepFits, Bool.and_eq_true] at h; obtain ⟨⟨h1, h2⟩, h3⟩ := h
+    ctor_reads [putStep, putSeq, putNat_eq, putWidth_eq, appends_putList appends_putNat _,
+      appends_putList appends_putAvailRow _, appends_putExt _, appends_putAddr _,
+      appends_putBits _, appends_putOption (appends_putPair appends_putNat appends_putNat) _]
+  | splitEdges fi =>
+    have h1 : natFits fi = true := h
+    ctor_reads [putStep, putSeq, putNat_eq, putWidth_eq, appends_putList appends_putNat _,
+      appends_putList appends_putAvailRow _, appends_putExt _, appends_putAddr _,
+      appends_putBits _, appends_putOption (appends_putPair appends_putNat appends_putNat) _]
+  | sinkLoad fi b pos r w ext addr t1 in1 t2? in2 =>
+    simp only [stepFits, Bool.and_eq_true] at h
+    obtain ⟨⟨⟨⟨⟨⟨⟨⟨h1, h2⟩, h3⟩, h4⟩, h5⟩, h6⟩, h7⟩, h8⟩, h9⟩ := h
+    ctor_reads [putStep, putSeq, putNat_eq, putWidth_eq, appends_putList appends_putNat _,
+      appends_putList appends_putAvailRow _, appends_putExt _, appends_putAddr _,
+      appends_putBits _, appends_putOption (appends_putPair appends_putNat appends_putNat) _]
+  | check fi pt pl =>
+    simp only [stepFits, Bool.and_eq_true] at h; obtain ⟨⟨h0, h1f⟩, h2f⟩ := h
+    have h1 := getFuncPatch_reads pt h1f
+    have h2 := getPlanCode_reads pl h2f
+    ctor_reads [putStep, putNat_eq, appends_putFuncPatch _, appends_putPlanCode _]
 
 theorem size_enc_putStep_pos (x : Step) : 0 < (enc putStep x).size := by
   cases x <;> enc_pos [putStep, putSeq, putNat_eq, putWidth_eq, appends_putList appends_putNat _,
@@ -1144,20 +1482,21 @@ theorem expectBytes_reads (tag : ByteArray) : Reads (expectBytesN tag tag.size 0
     obtain ⟨h1, h2⟩ := getElem_mid out tag post j hj
     exact ⟨h1, by simpa only [Nat.zero_add] using h2⟩
 
-/-- Every symbolic expression in the trace nests within the decoder's depth bound. -/
-def _root_.IxCC.Lir.Opt.Trace.fits (t : Trace) : Bool := t.all stepFits
+/-- Every symbolic expression and natural field in the trace fits within the decoder's bounds. -/
+def _root_.IxCC.Lir.Opt.Trace.fits (t : Trace) : Bool := listFits stepFits t
 
 theorem getTrace_reads (t : Trace) (h : t.fits = true) :
     Reads getTrace t
       (enc putNat formatTag.toUTF8.size ++ formatTag.toUTF8 ++ enc (putList putStep) t) := by
+  simp only [Lir.Opt.Trace.fits, listFits, Bool.and_eq_true] at h
   unfold getTrace
   dsimp only
   rw [ByteArray.append_assoc]
-  refine Reads.bind (getNat_reads _) ?_
+  refine Reads.bind (getNat_reads formatTag.toUTF8.size (by decide)) ?_
   simp only [ite_true]
   refine Reads.bind (expectBytes_reads _) ?_
-  exact getList_reads appends_putStep t (fun s _ => size_enc_putStep_pos s) fun s hs =>
-    getStep_reads s (List.all_eq_true.1 h s hs)
+  exact getList_reads appends_putStep t h.1 (fun s _ => size_enc_putStep_pos s) fun s hs =>
+    getStep_reads s (List.all_eq_true.1 h.2 s hs)
 
 theorem encode_eq (t : Trace) :
     encode t = enc putNat formatTag.toUTF8.size ++ formatTag.toUTF8 ++ enc (putList putStep) t := by

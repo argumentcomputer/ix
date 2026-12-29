@@ -3,6 +3,7 @@ import IxCC.Src.AutoHints
 import IxCC.Exe
 import IxCC.Exe.Isa
 import IxCC.Recheck.NatCells
+import IxCC.Incremental.NatCellsCached
 import IxCC.Recheck.Rc.CellsProduce
 import IxCC.Recheck.Rc.CellsBytesReplay
 import IxCC.Recheck.Rc.CellsStreamReplay
@@ -173,8 +174,13 @@ def usage : String :=
     "      [--threads 1..64] [--stack BYTES] [--region BYTES] [--shared-input FILE]",
     "  ixcc thread-exe verify OUT.elf [--stats]",
     "  --dump-ir natcells prints the cells layout diagnostics.",
-    "incremental cache (producer-only on compile; strictly refused on verify-exe and check-cert):",
-    "  --cache-dir DIR enables content-addressed B2M16 per-function caching (bit-identical .o);",
+    "incremental cache (producer-only on compile; strictly refused on verify-exe, check-cert, and --cert):",
+    "  --cache-dir DIR enables HMAC-B2M16 authenticated content-addressed per-function caching",
+    "      (bit-identical .o; key via IXCC_CACHE_KEY or auto-created 0600 DIR/.ixcc-cache.key;",
+    "      validates every hit with checkFuncWithPlan / Validate.func / FrameLayout.check;",
+    "      refused on --stream and --stdin; certified compile --opt caches per-function back-end",
+    "      Select/Alloc/Stacking while Lir.Opt.runTraced runs uncached to emit the replay trace;",
+    "      for uncertified --replay-only builds, DIR is part of the producer trust boundary);",
     "  --no-cache disables disk caching explicitly (default when --cache-dir is omitted).",
     "outputs (-o, --exe, --emit-cert) are written together once everything is computed;",
     "      a failed run writes none and leaves pre-existing files untouched.",
@@ -376,8 +382,12 @@ def validateClosureOptions (cmd : Command) (o : Options) : Except String Options
     throw "--cache-dir and --no-cache are refused by check-cert (verification never reads any disk cache)"
   if o.cacheDir.isSome && o.noCache then
     throw "cannot combine --cache-dir with --no-cache"
-  if o.cacheDir.isSome && o.cert.isSome then
-    throw "cannot combine --cache-dir with --cert (certificate replay never reads any disk cache)"
+  if (o.cacheDir.isSome || o.noCache) && o.cert.isSome then
+    throw "cannot combine --cache-dir or --no-cache with --cert (certificate replay never reads any disk cache)"
+  if o.cacheDir.isSome && o.stream then
+    throw "--cache-dir is not supported with --stream (omit --cache-dir or pass --no-cache)"
+  if o.cacheDir.isSome && o.stdin then
+    throw "--cache-dir is not supported with --stdin (omit --cache-dir or pass --no-cache)"
   if cmd == .checkCert && o.cert.isNone then throw "check-cert needs --cert"
   if let some why := outputClash o then throw why
   pure o
@@ -1326,11 +1336,14 @@ accelerates front-end `Own.Plain` (`cellsFrontPar` + `produceCellsLoweredPar`), 
 `Select` + `Alloc` + `Stacking` (`Incremental.PerFunc.runBackendPerFuncCached` with optional
 `cacheCfg?`), and parallel `Stacking.runPar` + `Backend.Par.tunnelPar` + `Backend.Par.orderProducePar`,
 encodes the candidate `CellsCert`/`CellsOptCert`, and hands it off to the 100% uncached trusted
-replay checker (`compileCellsCertifiedCore` → `RcReplay.run*CellsWithExterns`). Zero TCB expansion. -/
+replay checker (`compileCellsCertifiedCore` → `RcReplay.run*CellsWithExterns`). Note: when
+`o.opt = true`, `Lir.Opt.runTraced` runs uncached to generate the replay trace while back-end
+per-function stages (`Select` + `Alloc` + `Stacking`) use the disk cache. Zero TCB expansion. -/
 private def produceCellsCertBytesCached (o : Options) (cfgStart : Config) (inp : Input)
     (cacheCfg? : Option Incremental.Store.CacheConfig) (workers : Nat)
     (externTable : X86.ExternTable) (addrNames : Std.HashMap Ixon.Address (List String)) :
     ExceptT Err IO (ByteArray × Incremental.Store.CacheStats) := do
+  let workers := min workers Incremental.PerFunc.maxWorkers
   let tFront0 ← IO.monoMsNow
   let (_, cfg', front, pl) ← ExceptT.mk (IO.lazyPure fun _ => do
     let (lib, cfg', front) ← Recheck.NatCells.cellsFrontPar workers cfgStart inp
@@ -1339,7 +1352,7 @@ private def produceCellsCertBytesCached (o : Options) (cfgStart : Config) (inp :
   let frontMs := (← IO.monoMsNow) - tFront0
   let layout : Cfg.Rc.Native.Layout :=
     ⟨pl.cfg.base.size, pl.cfg.base.ctors.filter (fun c => c.arity > 0)⟩
-  let flags : Incremental.Key.CompileFlags :=
+  let baseFlags : Incremental.Key.CompileFlags :=
     { isa := cfg'.isa
       opt := o.opt
       allowRbp := cfg'.env.allowRbp
@@ -1347,12 +1360,17 @@ private def produceCellsCertBytesCached (o : Options) (cfgStart : Config) (inp :
       natCells := true
       relaxShort := true
       alignLoops := true
-      externsEnabled := !externTable.isEmpty }
+      externsEnabled := !externTable.isEmpty
+      copyGateHash := Incremental.Key.copyGateHash cfg'.copyGate
+      denyHash := Incremental.Key.defaultDenyHash
+      passParams := {} }
   let tBack0 ← IO.monoMsNow
   if o.opt then
     let preLir := Recheck.NatCells.stubCellsProgram pl.lowered.runtime.program
-    let (optLir, optTrace) := Lir.Opt.runTraced preLir
-      (Recheck.OptReplay.optDeny cfg' pl.cfg.base preLir)
+    let deny := Recheck.OptReplay.optDeny cfg' pl.cfg.base preLir
+    let flags : Incremental.Key.CompileFlags :=
+      { baseFlags with denyHash := Incremental.Key.copyDenyHash deny }
+    let (optLir, optTrace) := Lir.Opt.runTraced preLir deny
     let (compactLir, gcMap) := Lir.Gc.compactExports optLir
     let reps := Lir.Gc.remapReps gcMap (Recheck.NatCells.cellsReps pl.lowered)
     let rcEnv := Recheck.OptReplay.remapXlEnv gcMap (layout.arrEnv cfg'.env)
@@ -1382,6 +1400,7 @@ private def produceCellsCertBytesCached (o : Options) (cfgStart : Config) (inp :
         totalMs := frontMs + (tNow - tBack0) }
     pure (RcReplay.encodeCellsOpt cert, stats)
   else
+    let flags := baseFlags
     let reps := Recheck.NatCells.cellsReps pl.lowered
     let rcEnv := layout.arrEnv cfg'.env
     let gcMap := ((List.range pl.lowered.runtime.program.funcs.size).map some).toArray
@@ -1519,16 +1538,17 @@ def compilePlan (o : Options) (limits : Ix.Kernel.Admission.Limits) : ExceptT Fa
                           message := "uncertified staging route checks no definition \
           assertions (@[no_rc], @[no_alloc], @[in_place], @[unboxed]); omit --no-embed-cert \
           or pass --emit-cert / --grounded to check assertions" }
+    let workers := min (limits.workers.getD 1) Incremental.PerFunc.maxWorkers
     let (p, cacheStats?) ← match cacheCfg? with
       | some cacheCfg =>
           let (prod, st) ← phase .declined (withRetry cfg fun cfg =>
-            Recheck.NatCells.produceObjectCached cfg inp (some cacheCfg) o.packedExports
-              (limits.workers.getD 1) externTable addrNames)
+            Incremental.NatCellsCached.produceObjectCached cfg inp (some cacheCfg) o.packedExports
+              workers externTable addrNames)
           pure (prod, some st)
       | none =>
           let (prod, st) ← phase .declined (withRetry cfg fun cfg =>
-            Recheck.NatCells.produceObjectCached cfg inp none o.packedExports
-              (limits.workers.getD 1) externTable addrNames)
+            Incremental.NatCellsCached.produceObjectCached cfg inp none o.packedExports
+              workers externTable addrNames)
           pure (prod, if o.stats then some st else none)
     let mut outputs : Array Output := #[]
     let mut stdout : Array String := unsafeBanner ++ #["certification: none (uncertified staging route; \
@@ -1562,7 +1582,7 @@ def compilePlan (o : Options) (limits : Ix.Kernel.Admission.Limits) : ExceptT Fa
     | some f => some <$> phase .usage (readBin f)
     | none => pure none
   let failKind := if o.cert.isSome then Outcome.rejected else Outcome.declined
-  let workers := limits.workers.getD 1
+  let workers := min (limits.workers.getD 1) Incremental.PerFunc.maxWorkers
   let (certBytesForCore?, certCacheStats?) ←
     if certBytes?.isNone && o.command == "compile" && !o.stdin &&
         (cacheCfg?.isSome || workers > 1) then

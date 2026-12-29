@@ -5,23 +5,33 @@ import IxCC.Backend
 /-!
 # Incremental Compilation & Caching Test Suite (`IxCCTests.IncrementalTests`)
 
-End-to-end determinism, soundness, corruption-rejection, and speedup gates for
-`IxCC.Incremental`:
+End-to-end determinism, soundness, security hardening, corruption-rejection, and
+speedup gates for `IxCC.Incremental`:
 1. Compile-time `#print axioms` fences verifying every theorem in `Codec`, `AnfCodec`,
    and `Key` uses strictly standard Lean axioms (`⊆ [propext, Classical.choice, Quot.sound]`).
-2. Canonical codec & `B2M16` self-validating envelope integrity checks (1-bit flips across
-   header/kind/key/length/digest/payload, truncation, trailing bytes, wrong kind/key).
+2. Canonical codec, `HMAC-B2M16` / `B2M16` self-validating envelope integrity checks
+   (1-bit flips across every header field, truncation, trailing bytes, wrong kind/key,
+   unkeyed downgrade rejection), and complete key-separation checks (`P1-2`).
 3. Stage-1 Front-End / ANF delta cache (`anfConvertCached`): 200-global closure cold vs
    warm 100%-hit vs 1-constant edit (`99.5%` hit rate, bit-identical to `Anf.convert`).
-4. Multi-hundred-function (500-function) loop-heavy SSA closure E2E gates:
+4. Adversarial negative security gates:
+   - **`P1-1`**: unkeyed forgery rejection, insider HMAC-signed poisoned `Alloc.Output`,
+     poisoned `FrameLayout`, poisoned `Xv.Func`, semantically wrong `Lir.Func` (`ret 42`
+     with empty/missing `PlanCode`), and ill-scoped `Anf.GDef` — all rejected cleanly,
+     recomputed, and self-healed to bit-exact `.o` / `Anf`!
+   - **`P1-2`**: `copyGateHash`, `denyHash`, `compilerTag`, `maxLocalOptBlocks`, and
+     `mergeJumpFuel` separation (0 stale hits on simulated compiler upgrade / config change).
+   - **`P1-3`**: symlink cache entry (`/dev/zero`), symlink shard dir, pre-read `maxEntryBytes`
+     cap, crafted 10,000-byte `0x80` LEB128 bignum bomb (0 OOM), `0600`/`0700` permissions,
+     stale `.tmp.*` pruning (`P2-5`), unreadable `chmod 000` → `.ioError` (`P2-4`), and
+     `maxWorkers` clamping (`P2-3`).
+5. Multi-hundred-function (1,000-function) loop-heavy SSA closure E2E gates:
    - Cold `--no-cache` vs cold `--cache-dir` vs warm 100%-hit → identical `.o` SHA-256 (`cmp=0`),
-   - 1-function edit → identical `.o` SHA-256 to cold rebuild of edited closure, `> 95%` hit
-     rate, and measured wall-time speedup (`cold ms` vs `warm-1-edit ms`),
+   - 1-function edit → identical `.o` SHA-256 to cold rebuild, `> 95%` hit rate, speedup,
    - Callee ABI change → automatic caller invalidation & identical `.o` SHA-256,
-   - Corrupted cache entry (1-bit flip on disk) → rejected by `B2M16` check (`corrupt >= 2`),
-     recomputed transparently, identical `.o` SHA-256,
-   - Cross-ISA shared cache isolation (`.base` vs `.modern`),
-   - `ixcc verify-exe --cache-dir ...` (and `check-cert`, `compile --cert`) → refused fail-closed!
+   - Corrupted cache entry (1-bit flip on disk) → rejected, recomputed, self-healed,
+   - Cross-ISA shared cache isolation (`.base` vs `.modern`).
+6. CLI fail-closed refusals (`verify-exe`, `check-cert`, `compile --cert`, `--stream`, `--stdin`).
 -/
 
 set_option autoImplicit false
@@ -42,6 +52,9 @@ open IxCC.Incremental.Driver
 /-- info: 'IxCC.Incremental.Codec.decodeLirFunc_encodeLirFunc' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Incremental.Codec.decodeLirFunc_encodeLirFunc
 
+/-- info: 'IxCC.Incremental.Codec.decodeLirPlanned_encodeLirPlanned' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Incremental.Codec.decodeLirPlanned_encodeLirPlanned
+
 /-- info: 'IxCC.Incremental.Codec.decodeXvFunc_encodeXvFunc' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Incremental.Codec.decodeXvFunc_encodeXvFunc
 
@@ -56,6 +69,12 @@ open IxCC.Incremental.Driver
 
 /-- info: 'IxCC.Incremental.Codec.decodeBackendFunc_encodeBackendFunc' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Incremental.Codec.decodeBackendFunc_encodeBackendFunc
+
+/-- info: 'IxCC.Incremental.Codec.unwrapEntryKeyed_wrapEntryKeyed' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Incremental.Codec.unwrapEntryKeyed_wrapEntryKeyed
+
+/-- info: 'IxCC.Incremental.Codec.unwrapEntryKeyed_rejects_unkeyed' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Incremental.Codec.unwrapEntryKeyed_rejects_unkeyed
 
 /-- info: 'IxCC.Incremental.Codec.unwrapEntry_wrapEntry' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Incremental.Codec.unwrapEntry_wrapEntry
@@ -98,6 +117,15 @@ open IxCC.Incremental.Driver
 
 /-- info: 'IxCC.Incremental.Key.backendFunc_allowRbp_separation' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Incremental.Key.backendFunc_allowRbp_separation
+
+/-- info: 'IxCC.Incremental.Key.backendFunc_copyGate_separation' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Incremental.Key.backendFunc_copyGate_separation
+
+/-- info: 'IxCC.Incremental.Key.backendFunc_denyHash_separation' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Incremental.Key.backendFunc_denyHash_separation
+
+/-- info: 'IxCC.Incremental.Key.backendFunc_passParams_separation' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Incremental.Key.backendFunc_passParams_separation
 
 /-- info: 'IxCC.Incremental.Key.backendFunc_input_separation' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Incremental.Key.backendFunc_input_separation
@@ -224,8 +252,6 @@ private def mkDispatchFunc (idx : Nat) (targets : Array Nat) (exported : Bool) :
       blocks := #[{ params := [], body := #[], term := .ret [.v 0] }]
     }
   let mut blks : Array Lir.Block := #[]
-  -- For each i < n - 1: block 2*i tests v0 == i; true -> call targets[i] (block 2*i+1), false -> next test (2*(i+1))
-  -- Last target n-1 sits at block 2*(n-1)
   for i in [:n] do
     let tgt := targets[i]!
     if i + 1 < n then
@@ -268,10 +294,8 @@ private def mkClosureProgram (nFuncs : Nat) (rounds : Nat := 10) : Lir.Program :
   let leafCount := nFuncs - leafStart
   let perGroup := (leafCount + groups - 1) / groups
   let mut funcs : Array Lir.Func := Array.mkEmpty nFuncs
-  -- fn 0: root dispatcher to group dispatchers 1..groups
   let rootTargets := (List.range groups).toArray.map (· + 1)
   funcs := funcs.push (mkDispatchFunc 0 rootTargets true)
-  -- fn 1..groups: group dispatchers to leaf slices
   for g in [:groups] do
     let lo := leafStart + g * perGroup
     let hi := min nFuncs (lo + perGroup)
@@ -280,7 +304,6 @@ private def mkClosureProgram (nFuncs : Nat) (rounds : Nat := 10) : Lir.Program :
         ((List.range (hi - lo)).toArray.map (· + lo)).filter (· != leafStart + 1)
       else #[]
     funcs := funcs.push (mkDispatchFunc (g + 1) tgts false)
-  -- fn leafStart..nFuncs-1: distinct loop kernels (with leafStart calling leafStart+1 for ABI test)
   for i in [leafStart:nFuncs] do
     let callee? := if i == leafStart && i + 1 < nFuncs then some (i + 1) else none
     funcs := funcs.push (mkLoopKernelFunc i rounds 0 callee? false)
@@ -292,17 +315,29 @@ private def mkBenchCfg (isa? : Option Xv.Select.IsaTarget := none) (allowRbp : B
     isa := isa?
     env := { allowRbp } }
 
-/-- Collect all `.ixcc` cache entry files under `dir` recursively. -/
-private partial def collectCacheFiles (dir : FilePath) : IO (Array FilePath) := do
-  let mut out : Array FilePath := #[]
-  if !(← dir.isDir) then return out
-  for entry in ← dir.readDir do
-    let p := entry.path
-    if ← p.isDir then
-      out := out ++ (← collectCacheFiles p)
-    else if p.extension == some "ixcc" then
-      out := out.push p
-  return out
+/-- Collect all `.ixcc` cache entry files under `dir` using fuel-bounded total recursion
+(zero `partial`, never follows symlinks). -/
+private def collectCacheFilesLoop : Nat → FilePath → IO (Array FilePath)
+  | 0, _ => pure #[]
+  | depth + 1, dir => do
+      let mut out : Array FilePath := #[]
+      match ← dir.symlinkMetadata.toBaseIO with
+      | .ok m =>
+          if m.type != .dir then return out
+          for entry in ← dir.readDir do
+            let p := entry.path
+            match ← p.symlinkMetadata.toBaseIO with
+            | .ok em =>
+                if em.type == .dir then
+                  out := out ++ (← collectCacheFilesLoop depth p)
+                else if em.type == .file && p.extension == some "ixcc" then
+                  out := out.push p
+            | .error _ => pure ()
+          return out
+      | .error _ => return out
+
+private def collectCacheFiles (dir : FilePath) : IO (Array FilePath) :=
+  collectCacheFilesLoop 8 dir
 
 private def flipBitInFile (p : FilePath) (offsetFromEnd : Nat := 1) : IO Unit := do
   let bs ← IO.FS.readBinFile p
@@ -311,61 +346,8 @@ private def flipBitInFile (p : FilePath) (offsetFromEnd : Nat := 1) : IO Unit :=
   let flipped := bs.set! idx (bs[idx]! ^^^ 0x01)
   IO.FS.writeBinFile p flipped
 
-/-! ## 3. Unit Tests: Envelope Integrity, Key Separation & Stage-1 ANF Delta Cache -/
-
-private def testEnvelopeAndKeys : IO Unit := do
-  IO.println "=== [1/6] Envelope B2M16 Integrity & Key Separation ==="
-  let f0 := mkLoopKernelFunc 0 4
-  let f1 := mkLoopKernelFunc 1 4
-  let p := mkClosureProgram 4 4
-  let flagsBase : CompileFlags := { isa := some .base, opt := true, allowRbp := false }
-  let flagsModern : CompileFlags := { isa := some .modern, opt := true, allowRbp := false }
-  let flagsAvx : CompileFlags := { isa := some .avx512, opt := true, allowRbp := false }
-  let flagsRbp : CompileFlags := { isa := some .base, opt := true, allowRbp := true }
-  let flagsPacked : CompileFlags := { isa := some .base, opt := true, packedExports := true }
-
-  -- Round-trip encode/decode of Lir.Func
-  need (decodeLirFunc (encodeLirFunc f0) == some f0) "Lir.Func codec round-trip failed"
-  need (decodeLirFunc (encodeLirFunc f1) == some f1) "Lir.Func codec round-trip (f1) failed"
-
-  -- Key separation checks across ISA, allowRbp, packedExports, domain, and function body
-  let kBase := backendFuncKey flagsBase {} f0
-  let kModern := backendFuncKey flagsModern {} f0
-  let kAvx := backendFuncKey flagsAvx {} f0
-  let kRbp := backendFuncKey flagsRbp {} f0
-  let kPacked := backendFuncKey flagsPacked {} f0
-  let kF1 := backendFuncKey flagsBase {} f1
-  let kSel := xvSelectKey flagsBase f0
-  let kLir := lirLocalKey flagsBase p f0
-  need (kBase != kModern) "ISA base vs modern key collision"
-  need (kBase != kAvx) "ISA base vs avx512 key collision"
-  need (kModern != kAvx) "ISA modern vs avx512 key collision"
-  need (kBase != kRbp) "allowRbp key collision"
-  need (kBase != kPacked) "packedExports key collision"
-  need (kBase != kF1) "distinct Lir.Func key collision"
-  need (kBase != kSel) "domain separation backendFunc vs xvSelect failed"
-  need (kBase != kLir) "domain separation backendFunc vs lirLocal failed"
-
-  -- Envelope wrap/unwrap and exhaustive single-bit flip rejection across every field
-  let payload := encodeLirFunc f0
-  let wrapped := wrapEntry .backendFunc kBase payload
-  need (unwrapEntry .backendFunc kBase wrapped == some payload) "envelope round-trip failed"
-  need (unwrapEntry .xvSelect kBase wrapped == none) "wrong ArtifactKind accepted"
-  need (unwrapEntry .backendFunc kModern wrapped == none) "wrong CacheKey accepted"
-  need (unwrapEntry .backendFunc kBase (wrapped.extract 0 (wrapped.size - 1)) == none)
-    "truncated envelope accepted"
-  need (unwrapEntry .backendFunc kBase (wrapped.push 0x00) == none)
-    "trailing byte envelope accepted"
-  -- Flip 1 bit in magic (0), schemaVersion (9), kind (12), key (40), payloadLen (80),
-  -- B2M16 digest (100), and payload body (last byte)
-  for pos in [0, 9, 12, 40, 80, 100, wrapped.size - 1] do
-    let bad := wrapped.set! pos (wrapped[pos]! ^^^ 0x01)
-    need (unwrapEntry .backendFunc kBase bad == none)
-      s!"1-bit flip at byte {pos} was NOT rejected by unwrapEntry"
-  IO.println "  [ok] B2M16 envelope round-trip, 7/7 1-bit flip rejections, truncation/trailing/kind/key separation"
-
-/-- Build a 200-global `Lam.Program` where global `i` computes `(x + (i + tweak)) * 3`
-(plus chain call from global 0 to global 1), testing Stage-1 ANF per-constant delta caching. -/
+/-- Build a `Lam.Program` where global `i` computes `(x + (i + tweak)) * 3`, testing
+Stage-1 ANF per-constant delta caching and `validAnfHit`. -/
 private def mkLamClosure (n : Nat) (editIdx? : Option Nat := none) (editDelta : Nat := 77) :
     Lam.Program :=
   let gs : List (Lam.GlobalId × Lam.Global) := (List.range n).map fun i =>
@@ -378,8 +360,100 @@ private def mkLamClosure (n : Nat) (editIdx? : Option Nat := none) (editDelta : 
     (i, { key := .const i [], body, result := .shared })
   { globals := Src.NatMap.ofList gs, size := n, roots := [0], ctors := [], known := {} }
 
+/-! ## 3. Unit Tests: Envelope Integrity, Key Completeness & Stage-1 ANF Delta Cache -/
+
+private def testEnvelopeAndKeys : IO Unit := do
+  IO.println "=== [1/9] Envelope HMAC-B2M16 Integrity & Complete Key Separation ==="
+  let f0 := mkLoopKernelFunc 0 4
+  let f1 := mkLoopKernelFunc 1 4
+  let p := mkClosureProgram 4 4
+  let nonEmptyGate : Own.Plain.CopyGate.Gate :=
+    Src.NatMap.leaf.insert 0 { alloc := .noAlloc, inPlace := true }
+  let nonEmptyDeny : Lir.Opt.CopyDeny :=
+    Src.NatMap.leaf.insert 0 ((Src.NatMap.leaf : Src.NatSet).insert 1 ())
+  let flagsBase : CompileFlags := { isa := some .base, opt := true, allowRbp := false }
+  let flagsModern : CompileFlags := { isa := some .modern, opt := true, allowRbp := false }
+  let flagsAvx : CompileFlags := { isa := some .avx512, opt := true, allowRbp := false }
+  let flagsRbp : CompileFlags := { isa := some .base, opt := true, allowRbp := true }
+  let flagsPacked : CompileFlags := { isa := some .base, opt := true, packedExports := true }
+  let flagsGate : CompileFlags := { flagsBase with copyGateHash := copyGateHash nonEmptyGate }
+  let flagsDeny : CompileFlags := { flagsBase with denyHash := copyDenyHash nonEmptyDeny }
+  let flagsTag : CompileFlags :=
+    { flagsBase with passParams := { compilerTag := "ixcc-0.7-upgraded" } }
+  let flagsBlocks : CompileFlags :=
+    { flagsBase with passParams := { maxLocalOptBlocks := Lir.Opt.maxLocalOptBlocks - 1 } }
+  let flagsFuel : CompileFlags :=
+    { flagsBase with passParams := { mergeJumpFuel := Lir.Opt.mergeJumpFuel - 1 } }
+
+  -- Round-trip encode/decode of Lir.Func & LirPlannedArtifact
+  need (decodeLirFunc (encodeLirFunc f0) == some f0) "Lir.Func codec round-trip failed"
+  need (decodeLirFunc (encodeLirFunc f1) == some f1) "Lir.Func codec round-trip (f1) failed"
+  let planned : LirPlannedArtifact := { func := f0, plan? := some { blocks := #[], extra := [] } }
+  need (decodeLirPlanned (encodeLirPlanned planned) == some planned)
+    "LirPlannedArtifact codec round-trip failed"
+
+  -- Key separation checks across ISA, allowRbp, packedExports, copyGate, deny, passParams, domain, input
+  let kBase := backendFuncKey flagsBase {} f0
+  let kModern := backendFuncKey flagsModern {} f0
+  let kAvx := backendFuncKey flagsAvx {} f0
+  let kRbp := backendFuncKey flagsRbp {} f0
+  let kPacked := backendFuncKey flagsPacked {} f0
+  let kGate := backendFuncKey flagsGate {} f0
+  let kDeny := backendFuncKey flagsDeny {} f0
+  let kTag := backendFuncKey flagsTag {} f0
+  let kBlocks := backendFuncKey flagsBlocks {} f0
+  let kFuel := backendFuncKey flagsFuel {} f0
+  let kF1 := backendFuncKey flagsBase {} f1
+  let kSel := xvSelectKey flagsBase f0
+  let kLir := lirLocalKey flagsBase p f0
+  need (kBase != kModern) "ISA base vs modern key collision"
+  need (kBase != kAvx) "ISA base vs avx512 key collision"
+  need (kModern != kAvx) "ISA modern vs avx512 key collision"
+  need (kBase != kRbp) "allowRbp key collision"
+  need (kBase != kPacked) "packedExports key collision"
+  need (kBase != kGate) "copyGateHash key collision (P1-2)"
+  need (kBase != kDeny) "denyHash key collision (P1-2)"
+  need (kBase != kTag) "compilerTag key collision (P1-2)"
+  need (kBase != kBlocks) "maxLocalOptBlocks key collision (P1-2)"
+  need (kBase != kFuel) "mergeJumpFuel key collision (P1-2)"
+  need (kBase != kF1) "distinct Lir.Func key collision"
+  need (kBase != kSel) "domain separation backendFunc vs xvSelect failed"
+  need (kBase != kLir) "domain separation backendFunc vs lirLocal failed"
+
+  -- Unkeyed and keyed HMAC-B2M16 envelope wrap/unwrap & single-bit flip rejection across every field
+  let payload := encodeLirFunc f0
+  let macKeyA := "secret-cache-key-aaaaaaaaaaaaaaaa".toUTF8
+  let macKeyB := "secret-cache-key-bbbbbbbbbbbbbbbb".toUTF8
+  let wrappedUnkeyed := wrapEntry .backendFunc kBase payload
+  let wrappedKeyed := wrapEntryKeyed (some macKeyA) .backendFunc kBase payload
+  need (unwrapEntry .backendFunc kBase wrappedUnkeyed == some payload) "unkeyed envelope round-trip failed"
+  need (unwrapEntryKeyed (some macKeyA) .backendFunc kBase wrappedKeyed == some payload)
+    "keyed HMAC-B2M16 envelope round-trip failed"
+  need (unwrapEntryKeyed (some macKeyA) .backendFunc kBase wrappedUnkeyed == none)
+    "keyed unwrap accepted unkeyed forgery (P1-1)"
+  need (unwrapEntryKeyed (some macKeyB) .backendFunc kBase wrappedKeyed == none)
+    "wrong HMAC key accepted (P1-1)"
+  need (unwrapEntry .backendFunc kBase wrappedKeyed == none)
+    "unkeyed unwrap accepted keyed entry"
+  need (unwrapEntryKeyed (some macKeyA) .xvSelect kBase wrappedKeyed == none)
+    "wrong ArtifactKind accepted"
+  need (unwrapEntryKeyed (some macKeyA) .backendFunc kModern wrappedKeyed == none)
+    "wrong CacheKey accepted"
+  need (unwrapEntryKeyed (some macKeyA) .backendFunc kBase
+      (wrappedKeyed.extract 0 (wrappedKeyed.size - 1)) == none)
+    "truncated envelope accepted"
+  need (unwrapEntryKeyed (some macKeyA) .backendFunc kBase (wrappedKeyed.push 0x00) == none)
+    "trailing byte envelope accepted"
+  -- Flip 1 bit in magic (0), schemaVersion (9), kind (12), authMode (13), key (40),
+  -- payloadLen (80), HMAC tag (100), and payload body (last byte)
+  for pos in [0, 9, 12, 13, 40, 80, 100, wrappedKeyed.size - 1] do
+    let bad := wrappedKeyed.set! pos (wrappedKeyed[pos]! ^^^ 0x01)
+    need (unwrapEntryKeyed (some macKeyA) .backendFunc kBase bad == none)
+      s!"1-bit flip at byte {pos} was NOT rejected by unwrapEntryKeyed"
+  IO.println "  [ok] HMAC-B2M16 envelope round-trip, downgrade/wrong-key/8-field 1-bit flips rejected, P1-2 keys separated"
+
 private def testStage1AnfDeltaCache : IO Unit := do
-  IO.println "=== [2/6] Stage-1 Front-End / ANF Per-Constant Delta Cache (200 globals) ==="
+  IO.println "=== [2/9] Stage-1 Front-End / ANF Per-Constant Delta Cache (200 globals) ==="
   let n := 200
   let lam0 := mkLamClosure n none
   let lamEdit := mkLamClosure n (some 100) 99
@@ -412,13 +486,290 @@ private def testStage1AnfDeltaCache : IO Unit := do
       warm={stWarm.hits}/{stWarm.total} ({stWarm.hitRateStr}, {stWarm.wallMs} ms), \
       1-edit={stEd.hits}/{stEd.total} ({stEd.hitRateStr}, {stEd.wallMs} ms), bit-exact=true"
 
-/-! ## 4. Live E2E Multi-Hundred-Function Closure Gates (500 Functions) -/
+/-! ## 4. Adversarial Security Gates (`P1-1`, `P1-2`, `P1-3`, `P2-3`, `P2-4`, `P2-5`) -/
+
+private def testAdversarialP1_1_CacheHitValidation : IO Unit := do
+  IO.println "=== [3/9] Adversarial P1-1 Gate: Unkeyed Forgery & Insider HMAC-Signed Poison Injection ==="
+  let p := mkClosureProgram 6 4
+  need p.wellFormed s!"small adversarial closure not well-formed: {p.check}"
+  let bcfg := mkBenchCfg (some .base) false
+  let refArt ← (Backend.compileOpt p bcfg).mapError toString |> IO.ofExcept
+
+  IO.FS.withTempDir fun tmpDir => do
+    let cacheDir := tmpDir / "p1_1-cache"
+    let cacheCfg : CacheConfig := { dir := cacheDir }
+    let (artPop, _) ← (← compileLirCached (some cacheCfg) p bcfg true 2).mapError toString |> IO.ofExcept
+    need (artPop.object == refArt.object) "initial populate mismatch"
+
+    let macKey ← IO.FS.readBinFile (cacheKeyPath cacheDir)
+    need (macKey.size == 32) s!"expected 32-byte .ixcc-cache.key, got {macKey.size}"
+
+    let flags : CompileFlags :=
+      { isa := bcfg.isa
+        opt := true
+        allowRbp := bcfg.env.allowRbp
+        packedExports := false
+        natCells := true
+        relaxShort := bcfg.layoutOpts.relaxShort
+        alignLoops := bcfg.layoutOpts.alignLoops
+        externsEnabled := false }
+    let optP := Lir.Opt.run p
+    let fOpt := optP.funcs[0]!
+    let beKey := backendFuncKey flags bcfg.env fOpt
+    let bePath := entryPath cacheDir .backendFunc beKey
+    let origRaw ← IO.FS.readBinFile bePath
+    let some origPayload := unwrapEntryKeyed (some macKey) .backendFunc beKey origRaw
+      | throw (IO.userError "failed to unwrap honest backendFunc entry")
+    let some origArt := decodeBackendFunc origPayload
+      | throw (IO.userError "failed to decode honest backendFunc artifact")
+
+    -- (a) Unkeyed `wrapEntry` forgery (no HMAC key) must be rejected & recomputed!
+    IO.FS.writeBinFile bePath (wrapEntry .backendFunc beKey origPayload)
+    let (aUnkeyed, stUnkeyed) ← (← compileLirCached (some cacheCfg) p bcfg true 2).mapError toString |> IO.ofExcept
+    need (aUnkeyed.object == refArt.object) "unkeyed forgery corrupted output .o"
+    need (stUnkeyed.backendCombined.corrupt ≥ 1)
+      s!"unkeyed forgery was NOT rejected as corrupt (stats={repr stUnkeyed.backendCombined})"
+
+    -- (b1) Insider HMAC-signed poisoned Alloc.Output (empty blocks) → rejected by Xv.Validate.func!
+    let badAllocArt : BackendFuncArtifact :=
+      { origArt with alloc := { origArt.alloc with blocks := [] } }
+    IO.FS.writeBinFile bePath
+      (wrapEntryKeyed (some macKey) .backendFunc beKey (encodeBackendFunc badAllocArt))
+    let (aBadAlloc, stBadAlloc) ← (← compileLirCached (some cacheCfg) p bcfg true 2).mapError toString |> IO.ofExcept
+    need (aBadAlloc.object == refArt.object) "poisoned Alloc.Output corrupted output .o"
+    need (stBadAlloc.backendCombined.corrupt ≥ 1)
+      s!"poisoned Alloc.Output was NOT rejected by Validate.func (stats={repr stBadAlloc.backendCombined})"
+
+    -- (b2) Insider HMAC-signed poisoned FrameLayout (inflated frame.size) → rejected by FrameLayout.check!
+    let badFrameArt : BackendFuncArtifact :=
+      { origArt with frame := { origArt.frame with size := origArt.frame.size + 64 } }
+    IO.FS.writeBinFile bePath
+      (wrapEntryKeyed (some macKey) .backendFunc beKey (encodeBackendFunc badFrameArt))
+    let (aBadFrame, stBadFrame) ← (← compileLirCached (some cacheCfg) p bcfg true 2).mapError toString |> IO.ofExcept
+    need (aBadFrame.object == refArt.object) "poisoned FrameLayout corrupted output .o"
+    need (stBadFrame.backendCombined.corrupt ≥ 1)
+      s!"poisoned FrameLayout was NOT rejected by FrameLayout.check (stats={repr stBadFrame.backendCombined})"
+
+    -- (b3) Insider HMAC-signed poisoned Xv.Func (mismatched result count) → rejected by checkXvFuncWf!
+    let badXvArt : BackendFuncArtifact :=
+      { origArt with xvFunc := { origArt.xvFunc with results := origArt.xvFunc.results + 1 } }
+    IO.FS.writeBinFile bePath
+      (wrapEntryKeyed (some macKey) .backendFunc beKey (encodeBackendFunc badXvArt))
+    let (aBadXv, stBadXv) ← (← compileLirCached (some cacheCfg) p bcfg true 2).mapError toString |> IO.ofExcept
+    need (aBadXv.object == refArt.object) "poisoned Xv.Func corrupted output .o"
+    need (stBadXv.backendCombined.corrupt ≥ 1)
+      s!"poisoned Xv.Func was NOT rejected by checkXvFuncWf (stats={repr stBadXv.backendCombined})"
+
+    -- (c) Insider HMAC-signed semantically wrong Lir.Func (`ret 42`) → rejected by checkFuncWithPlan!
+    let fOrig := p.funcs[0]!
+    let lirKey := lirLocalKey flags p fOrig
+    let lirPath := entryPath cacheDir .lirLocal lirKey
+    let evilLirFunc : Lir.Func :=
+      { fOrig with blocks := #[{ params := [], body := #[], term := .ret [.imm 42] }] }
+    -- Attack c1: plan? = none
+    let evilNoPlan : LirPlannedArtifact := { func := evilLirFunc, plan? := none }
+    IO.FS.writeBinFile lirPath
+      (wrapEntryKeyed (some macKey) .lirLocal lirKey (encodeLirPlanned evilNoPlan))
+    let (aEvil1, stEvil1) ← (← compileLirCached (some cacheCfg) p bcfg true 2).mapError toString |> IO.ofExcept
+    need (aEvil1.object == refArt.object) "evil Lir.Func (no plan) corrupted output .o"
+    need (stEvil1.lirOpt.corrupt ≥ 1)
+      s!"evil Lir.Func (no plan) was NOT rejected by validLirPlannedHit (stats={repr stEvil1.lirOpt})"
+    -- Attack c2: bogus PlanCode
+    let evilBogusPlan : LirPlannedArtifact :=
+      { func := evilLirFunc, plan? := some { blocks := #[], extra := [] } }
+    IO.FS.writeBinFile lirPath
+      (wrapEntryKeyed (some macKey) .lirLocal lirKey (encodeLirPlanned evilBogusPlan))
+    let (aEvil2, stEvil2) ← (← compileLirCached (some cacheCfg) p bcfg true 2).mapError toString |> IO.ofExcept
+    need (aEvil2.object == refArt.object) "evil Lir.Func (bogus plan) corrupted output .o"
+    need (stEvil2.lirOpt.corrupt ≥ 1)
+      s!"evil Lir.Func (bogus plan) was NOT rejected by checkFuncWithPlan (stats={repr stEvil2.lirOpt})"
+
+    -- (d) Insider HMAC-signed ill-scoped Anf.GDef → rejected by Anf.Exp.ws!
+    let lam := mkLamClosure 10 none
+    let anfRef ← IO.ofExcept (Anf.convert lam)
+    let anfCacheDir := tmpDir / "p1_1-anf"
+    let anfCfg : CacheConfig := { dir := anfCacheDir }
+    let (_, _) ← IO.ofExcept (← anfConvertCached (some anfCfg) flags 2 default lam)
+    let anfMacKey ← IO.FS.readBinFile (cacheKeyPath anfCacheDir)
+    let some gl5 := lam.global? 5 | throw (IO.userError "missing global 5")
+    let anfKey5 := anfConstKey flags default (Anf.Convert.arities lam) gl5
+    let anfPath5 := entryPath anfCacheDir .anfConst anfKey5
+    let evilAnf : Anf.GDef :=
+      { key := gl5.key, ps := [.many], result := gl5.result, body := .ret (.var 99) }
+    IO.FS.writeBinFile anfPath5
+      (wrapEntryKeyed (some anfMacKey) .anfConst anfKey5 (encodeAnfGDef evilAnf))
+    let (anfRecovered, stAnfRec) ← IO.ofExcept (← anfConvertCached (some anfCfg) flags 2 default lam)
+    let encAnf (q : Anf.Program) := q.globalList.map fun (g, d) => (g, encodeAnfGDef d)
+    need (encAnf anfRecovered == encAnf anfRef) "ill-scoped Anf.GDef corrupted Anf.Program"
+    need (stAnfRec.corrupt ≥ 1)
+      s!"ill-scoped Anf.GDef was NOT rejected by validAnfHit (stats={repr stAnfRec})"
+
+    IO.println "  [ok] P1-1 closed: unkeyed forgery + 6/6 insider HMAC-signed poison attacks (Alloc/Frame/Xv/Lir×2/Anf) rejected & self-healed"
+
+private def testAdversarialP1_2_KeyCompleteness : IO Unit := do
+  IO.println "=== [4/9] Adversarial P1-2 Gate: Compiler Upgrade & Pass-Config Cache Key Isolation ==="
+  let p := mkClosureProgram 6 4
+  let bcfg := mkBenchCfg (some .base) false
+  let refArt ← (Backend.compileOpt p bcfg).mapError toString |> IO.ofExcept
+
+  IO.FS.withTempDir fun tmpDir => do
+    let cacheCfg : CacheConfig := { dir := tmpDir / "p1_2-cache" }
+    -- Populate cache with default config
+    let (_, st0) ← (← compileLirCached (some cacheCfg) p bcfg true 2).mapError toString |> IO.ofExcept
+    need (st0.totalHits == 0 && st0.totalWrites > 0) "expected initial writes"
+    -- Verify warm hit on identical config
+    let (_, stWarm) ← (← compileLirCached (some cacheCfg) p bcfg true 2).mapError toString |> IO.ofExcept
+    need (stWarm.totalHits > 0 && stWarm.totalMisses == 0) "expected 100% warm hit"
+
+    -- Simulated compiler upgrade (`compilerTag` change): MUST get 0 stale hits!
+    let (aUpg, stUpg) ←
+      (← compileLirCached (some cacheCfg) p bcfg true 2 .leaf true false .leaf
+        { compilerTag := "ixcc-0.8-simulated-upgrade" }).mapError toString |> IO.ofExcept
+    need (aUpg.object == refArt.object) "upgraded compilerTag output mismatch"
+    need (stUpg.totalHits == 0) s!"stale cache hits served across compilerTag upgrade: {stUpg.totalHits}"
+
+    -- Pass fuel/cap change (`maxLocalOptBlocks`): MUST get 0 stale hits!
+    let (aBlk, stBlk) ←
+      (← compileLirCached (some cacheCfg) p bcfg true 2 .leaf true false .leaf
+        { maxLocalOptBlocks := Lir.Opt.maxLocalOptBlocks - 1 }).mapError toString |> IO.ofExcept
+    need (aBlk.object == refArt.object) "maxLocalOptBlocks output mismatch"
+    need (stBlk.totalHits == 0) s!"stale cache hits served across maxLocalOptBlocks change: {stBlk.totalHits}"
+
+    -- `copyGate` change: MUST get 0 stale hits!
+    let gate1 : Own.Plain.CopyGate.Gate :=
+      Src.NatMap.leaf.insert 0 { alloc := .noAlloc, inPlace := true }
+    let (aGate, stGate) ←
+      (← compileLirCached (some cacheCfg) p bcfg true 2 .leaf true false gate1 {}).mapError toString |> IO.ofExcept
+    need (aGate.object == refArt.object) "copyGate output mismatch"
+    need (stGate.totalHits == 0) s!"stale cache hits served across copyGate change: {stGate.totalHits}"
+
+    -- `deny` change: MUST get 0 stale hits!
+    let deny1 : Lir.Opt.CopyDeny :=
+      Src.NatMap.leaf.insert 0 ((Src.NatMap.leaf : Src.NatSet).insert 1 ())
+    let (_, stDeny) ←
+      (← compileLirCached (some cacheCfg) p bcfg true 2 deny1).mapError toString |> IO.ofExcept
+    need (stDeny.totalHits == 0) s!"stale cache hits served across deny change: {stDeny.totalHits}"
+
+    IO.println "  [ok] P1-2 closed: 0 stale hits across compilerTag upgrade, maxLocalOptBlocks, copyGate, and CopyDeny changes"
+
+private def testAdversarialP1_3_StoreAndDecoderHardening : IO Unit := do
+  IO.println "=== [5/9] Adversarial P1-3/P2-3/P2-4/P2-5 Gate: Symlinks, Size Cap, 0x80 Bignum, Perms, .tmp Prune, Workers Cap ==="
+  -- (a) Crafted 10,000-byte `0x80` LEB128 bignum bomb (must fail fast with 0 OOM!)
+  let tBomb0 ← IO.monoMsNow
+  let bomb : ByteArray := ByteArray.mk ((Array.replicate 10000 (0x80 : UInt8)).push 0x01)
+  need ((Lir.Opt.TraceCodec.getNat bomb 0).isNone) "getNat accepted 10,000-byte 0x80 bomb"
+  need ((Lir.Opt.TraceCodec.getNatBig bomb 0).isNone) "getNatBig accepted 10,000-byte 0x80 bomb"
+  need ((Lir.Opt.TraceCodec.getNatF 10000 1 0 bomb 0).isNone) "getNatF accepted 10,000-byte 0x80 bomb"
+  need ((decodeLirFunc bomb).isNone) "decodeLirFunc accepted 0x80 bomb"
+  need ((decodeLirPlanned bomb).isNone) "decodeLirPlanned accepted 0x80 bomb"
+  need ((decodeBackendFunc bomb).isNone) "decodeBackendFunc accepted 0x80 bomb"
+  need ((decodeAnfGDef bomb).isNone) "decodeAnfGDef accepted 0x80 bomb"
+  let dtBomb := (← IO.monoMsNow) - tBomb0
+  need (dtBomb < 1000) s!"0x80 bignum bomb took too long ({dtBomb} ms)"
+
+  IO.FS.withTempDir fun tmpDir => do
+    let cacheDir := tmpDir / "p1_3-cache"
+    let cfg ← prepareCache { dir := cacheDir }
+    let key1 := backendFuncKey { isa := some .base } {} (mkLoopKernelFunc 0 2)
+    let key2 := backendFuncKey { isa := some .modern } {} (mkLoopKernelFunc 1 2)
+    let key3 := backendFuncKey { isa := some .avx512 } {} (mkLoopKernelFunc 2 2)
+    let payload := ByteArray.mk (Array.replicate 512 (0x41 : UInt8))
+
+    -- Normal write + permission verification (`0600` entry & key, `0700` shard dir)
+    let okW ← writeEntry cfg .backendFunc key1 payload 0
+    need okW "writeEntry failed on clean cache"
+    let kp := cacheKeyPath cacheDir
+    let p1 := entryPath cacheDir .backendFunc key1
+    let s1 := shardDirOf cacheDir .backendFunc key1
+    let statMode (path : FilePath) : IO String := do
+      let out ← IO.Process.output { cmd := "stat", args := #["-c", "%a", path.toString] }
+      need (out.exitCode == 0) s!"stat failed on {path}: {out.stderr}"
+      return out.stdout.trimAscii.toString
+    let kpMode ← statMode kp
+    let p1Mode ← statMode p1
+    let s1Mode ← statMode s1
+    need (kpMode == "600") s!"expected .ixcc-cache.key mode 600, got {kpMode}"
+    need (p1Mode == "600") s!"expected cache entry mode 600, got {p1Mode}"
+    need (s1Mode == "700") s!"expected shard dir mode 700, got {s1Mode}"
+
+    -- On-disk HMAC-signed 0x80 bomb → `.corrupt` instantaneously
+    let okBomb ← writeEntry cfg .backendFunc key2 bomb 0
+    need okBomb "writeEntry failed for bomb test"
+    match ← readEntry cfg .backendFunc key2 decodeBackendFunc with
+    | .corrupt => pure ()
+    | other => throw (IO.userError s!"expected .corrupt on HMAC-signed 0x80 bomb, got {repr other}")
+
+    -- (b) Oversized pre-read cap (`maxEntryBytes := 256` rejects 512+150 byte entry!)
+    let smallCfg : CacheConfig := { cfg with maxEntryBytes := 256 }
+    match ← readEntry smallCfg .backendFunc key1 (fun b => some b) with
+    | .corrupt => pure ()
+    | other => throw (IO.userError s!"expected .corrupt on oversized entry, got {repr other}")
+    let okOver ← writeEntry smallCfg .backendFunc key3 payload 0
+    need (!okOver) "writeEntry unexpectedly accepted payload exceeding maxEntryBytes"
+
+    -- (c) Symlink cache entry pointing to `/dev/zero` → rejected cleanly with `.ioError` & no hang!
+    let pSym := entryPath cacheDir .backendFunc key3
+    let sSym := shardDirOf cacheDir .backendFunc key3
+    IO.FS.createDirAll sSym
+    let ln1 ← IO.Process.output { cmd := "ln", args := #["-s", "/dev/zero", pSym.toString] }
+    need (ln1.exitCode == 0) s!"ln -s /dev/zero failed: {ln1.stderr}"
+    match ← readEntry cfg .backendFunc key3 (fun b => some b) with
+    | .ioError _ => pure ()
+    | other => throw (IO.userError s!"expected .ioError on /dev/zero symlink entry, got {repr other}")
+    let okSymW ← writeEntry cfg .backendFunc key3 payload 0
+    need (!okSymW) "writeEntry unexpectedly overwrote a symlink entry"
+
+    -- (d) Symlink shard directory → rejected cleanly on read & write!
+    let decoyDir := tmpDir / "decoy-shard"
+    IO.FS.createDirAll decoyDir
+    let key4 := xvSelectKey { isa := some .base } (mkLoopKernelFunc 3 2)
+    let shard4 := shardDirOf cacheDir .xvSelect key4
+    if let some parent4 := shard4.parent then
+      IO.FS.createDirAll parent4
+    let ln2 ← IO.Process.output { cmd := "ln", args := #["-s", decoyDir.toString, shard4.toString] }
+    need (ln2.exitCode == 0) s!"ln -s shard failed: {ln2.stderr}"
+    match ← readEntry cfg .xvSelect key4 (fun b => some b) with
+    | .ioError _ => pure ()
+    | other => throw (IO.userError s!"expected .ioError on symlink shard dir, got {repr other}")
+    let okShardSymW ← writeEntry cfg .xvSelect key4 payload 0
+    need (!okShardSymW) "writeEntry unexpectedly wrote through symlink shard dir"
+
+    -- (e) Unreadable `chmod 000` entry → `.ioError` (distinct from `.miss`, P2-4)!
+    let ch0 ← IO.Process.output { cmd := "chmod", args := #["000", p1.toString] }
+    need (ch0.exitCode == 0) "chmod 000 failed"
+    try
+      match ← readEntry cfg .backendFunc key1 (fun b => some b) with
+      | .ioError _ => pure ()
+      | other => throw (IO.userError s!"expected .ioError on chmod 000 entry, got {repr other}")
+    finally
+      let _ ← IO.Process.output { cmd := "chmod", args := #["600", p1.toString] }
+
+    -- (f) Stale `.tmp.*` pruning (`P2-5`)
+    let tmpRoot := cacheDir / ".ixcc-cache.key.tmp.99.99.deadbeef"
+    let tmpShard := s1 / ".deadbeef.tmp.99.99.0.cafebabe"
+    IO.FS.writeBinFile tmpRoot "stale".toUTF8
+    IO.FS.writeBinFile tmpShard "stale".toUTF8
+    let pruned ← pruneStaleTempFiles cacheDir 0 64
+    need (pruned ≥ 2) s!"expected ≥ 2 stale .tmp files pruned, got {pruned}"
+    need (!(← tmpRoot.pathExists) && !(← tmpShard.pathExists)) "stale .tmp files survived prune"
+    need (← p1.pathExists) "prune deleted real .ixcc entry!"
+    need (← kp.pathExists) "prune deleted .ixcc-cache.key!"
+
+    -- (g) `maxWorkers` thread-count cap (`P2-3`): huge worker count succeeds cleanly
+    let (wRes, wSt) ← parMapIdxIO 100000 (fun _ => 1) 16 fun _ i => pure (i * 3, { hits := 1 })
+    need (wRes.size == 16 && wRes[15]! == 45 && wSt.hits == 16)
+      "parMapIdxIO with workers=100000 failed"
+
+    IO.println s!"  [ok] P1-3/P2-3/P2-4/P2-5 closed: 0x80 bomb ({dtBomb}ms), /dev/zero & shard symlinks refused, \
+      size cap enforced, perms 600/600/700, chmod 000→ioError, {pruned} stale .tmp pruned, workers=100000 capped"
+
+/-! ## 5. Live E2E Multi-Hundred-Function Closure Gates (1,000 Functions) -/
 
 private def testMultiFuncDeterminismAndSpeedup : IO Unit := do
   let nFuncs := 1000
   let rounds := 10
   let workers := 8
-  IO.println s!"=== [3/6] E2E {nFuncs}-Function Reachable Closure: Cold vs Warm vs 1-Function Edit (workers={workers}) ==="
+  IO.println s!"=== [6/9] E2E {nFuncs}-Function Reachable Closure: Cold vs Warm vs 1-Function Edit (workers={workers}) ==="
   let p := mkClosureProgram nFuncs rounds
   need p.wellFormed s!"initial {nFuncs}-function closure not well-formed: {p.check}"
   let bcfg := mkBenchCfg (some .base) false
@@ -484,10 +835,10 @@ private def testMultiFuncDeterminismAndSpeedup : IO Unit := do
     IO.println s!"       hit-rate        : {stEditWarm.allStages.hitRateStr} (hits={stEditWarm.totalHits}, misses={stEditWarm.totalMisses}, backend={stEditWarm.backendCombined.hits}/{stEditWarm.backendCombined.total}), speedup={fmtRatio stEditCold.totalMs stEditWarm.totalMs}"
 
     -- Gate 3: Corrupted cache entries (1-bit flip on disk in both lir-local and backend-func)
-    IO.println "=== [4/6] Gate 3: Corrupted Cache Entries (1-Bit Flip on Disk) ==="
-    let lirFiles ← collectCacheFiles (cacheCfg.dir / "v1" / "lir-local")
-    let beFiles ← collectCacheFiles (cacheCfg.dir / "v1" / "backend-func")
-    need (!lirFiles.isEmpty && !beFiles.isEmpty) "expected populated lir-local and backend-func cache shards"
+    IO.println "=== [7/9] Gate 3: Corrupted Cache Entries (1-Bit Flip on Disk) ==="
+    let lirFiles ← collectCacheFiles (cacheCfg.dir / "v2" / "lir-local")
+    let beFiles ← collectCacheFiles (cacheCfg.dir / "v2" / "backend-func")
+    need (!lirFiles.isEmpty && !beFiles.isEmpty) "expected populated v2 lir-local and backend-func cache shards"
     flipBitInFile lirFiles[0]! 1
     flipBitInFile beFiles[0]! 1
     let (artCorr, stCorr) ← (← compileLirCached (some cacheCfg) pEdited bcfg true workers).mapError toString |> IO.ofExcept
@@ -505,7 +856,7 @@ private def testMultiFuncDeterminismAndSpeedup : IO Unit := do
       sha256={shaCorr} (exact match)"
 
     -- Gate 4: Cross-ISA shared cache isolation (.base vs .modern in same --cache-dir)
-    IO.println "=== [5/6] Gate 4: Cross-ISA & Callee-ABI Invalidation Isolation ==="
+    IO.println "=== [8/9] Gate 4: Cross-ISA & Callee-ABI Invalidation Isolation ==="
     let bcfgMod := mkBenchCfg (some .modern) false
     let (artModCold, _) ← (← compileLirCached none pEdited bcfgMod true workers).mapError toString |> IO.ofExcept
     let (pModCold, shaModCold) ← sha256OfBytes tmpDir "mod_cold.o" artModCold.object
@@ -538,10 +889,10 @@ private def testMultiFuncDeterminismAndSpeedup : IO Unit := do
     IO.println s!"  [ok] Gate 4: ISA base/modern shared cache 0 cross-contamination (modern sha256={shaModCold.take 16}...), \
       callee ABI change invalidated {stAbiWarm.backendCombined.misses} fns cleanly, bit-exact=true"
 
-/-! ## 5. CLI Fail-Closed Refusal Gate (`verify-exe --cache-dir`, `check-cert --cache-dir`) -/
+/-! ## 6. CLI Fail-Closed Refusal Gate (`verify-exe`, `check-cert`, `--cert`, `--stream`, `--stdin`) -/
 
 private def testCliRefusals : IO Unit := do
-  IO.println "=== [6/6] Gate 5: CLI Fail-Closed Cache Refusal on Verification Paths ==="
+  IO.println "=== [9/9] Gate 5: CLI Fail-Closed Cache Refusal on Verification, --stream & --stdin ==="
   let expectParseRefused (args : List String) (label : String) : IO Unit := do
     match IxCC.Cli.parse args with
     | .ok _ => throw (IO.userError s!"{label}: Cli.parse unexpectedly ACCEPTED {args}")
@@ -556,8 +907,14 @@ private def testCliRefusals : IO Unit := do
     "check-cert --no-cache"
   expectParseRefused ["compile", "foo.ixe", "-o", "a.o", "--cert", "a.cert", "--cache-dir", "/tmp/c"]
     "compile --cert --cache-dir"
+  expectParseRefused ["compile", "foo.ixe", "-o", "a.o", "--cert", "a.cert", "--no-cache"]
+    "compile --cert --no-cache (P2-4)"
   expectParseRefused ["compile", "foo.ixe", "-o", "a.o", "--cache-dir", "/tmp/c", "--no-cache"]
     "compile --cache-dir --no-cache"
+  expectParseRefused ["compile", "foo.ixe", "-o", "a.o", "--stream", "--replay-only", "--cache-dir", "/tmp/c"]
+    "compile --stream --cache-dir (P2-1)"
+  expectParseRefused ["compile", "foo.ixe", "--exe", "a.elf", "--stdin", "--cache-dir", "/tmp/c"]
+    "compile --stdin --cache-dir (P2-1)"
 
   -- Positive CLI parse checks on `compile`
   match IxCC.Cli.parse ["compile", "foo.ixe", "-o", "a.o", "--cache-dir", "my-cache", "--stats"] with
@@ -582,13 +939,16 @@ private def testCliRefusals : IO Unit := do
       { cmd := ixccBin.toString, args := #["verify-exe", "/dev/null", "--no-cache"] }
     need (out2.exitCode == 2)
       s!"subprocess `ixcc verify-exe --no-cache` expected exit 2, got {out2.exitCode}"
-    IO.println "  [ok] Gate 5: Cli.parse (6/6 refusals, 2/2 accepts) + live `ixcc verify-exe` subprocess (exit=2) passed"
+    IO.println "  [ok] Gate 5: Cli.parse (9/9 refusals, 2/2 accepts) + live `ixcc verify-exe` subprocess (exit=2) passed"
   else
-    IO.println "  [ok] Gate 5: Cli.parse (6/6 refusals, 2/2 accepts) passed"
+    IO.println "  [ok] Gate 5: Cli.parse (9/9 refusals, 2/2 accepts) passed"
 
 def runAll : IO Unit := do
   testEnvelopeAndKeys
   testStage1AnfDeltaCache
+  testAdversarialP1_1_CacheHitValidation
+  testAdversarialP1_2_KeyCompleteness
+  testAdversarialP1_3_StoreAndDecoderHardening
   testMultiFuncDeterminismAndSpeedup
   testCliRefusals
   IO.println "ALL INCREMENTAL COMPILATION GATES PASSED!"

@@ -1,5 +1,7 @@
+import Lean
 import IxCC.Backend
 import IxCC.Incremental.Driver
+import IxCC.Incremental.NatCellsCached
 import IxCC.Recheck.NatCells
 import IxCC.Cli
 import IxCC.Lir.WellFormed
@@ -89,6 +91,79 @@ open IxCC.Incremental.Driver
 
 /-- info: 'IxCC.Incremental.Codec.decodeBackendFunc_encodeBackendFunc' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Incremental.Codec.decodeBackendFunc_encodeBackendFunc
+
+/-- info: 'IxCC.Incremental.Codec.decodeLirPlanned_encodeLirPlanned' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Incremental.Codec.decodeLirPlanned_encodeLirPlanned
+
+/-- info: 'IxCC.Incremental.Codec.unwrapEntryKeyed_wrapEntryKeyed' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Incremental.Codec.unwrapEntryKeyed_wrapEntryKeyed
+
+/-- info: 'IxCC.Incremental.Key.backendFunc_copyGate_separation' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Incremental.Key.backendFunc_copyGate_separation
+
+/-- info: 'IxCC.Incremental.Key.backendFunc_denyHash_separation' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Incremental.Key.backendFunc_denyHash_separation
+
+/-- info: 'IxCC.Incremental.Key.backendFunc_passParams_separation' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Incremental.Key.backendFunc_passParams_separation
+
+/-! ## 1b. Compile-Time P1-4 Verifier Import-Closure Fence -/
+
+section ImportFence
+open Lean Elab Command
+
+-- Walks the actual transitive `.olean` import graph (`env.header.moduleNames` and
+-- `env.header.moduleData`) at compile time and fails compilation if ANY trusted verifier /
+-- recheck / `NatCells` module transitively imports ANY `IxCC.Incremental*` module.
+run_cmd do
+  let env ← getEnv
+  let names := env.header.moduleNames
+  let data := env.header.moduleData
+  let mut idxMap : Std.HashMap Name Nat := {}
+  for i in [:names.size] do
+    idxMap := idxMap.insert names[i]! i
+  let isInc (n : Name) : Bool :=
+    let s := n.toString
+    s == "IxCC.Incremental" || s.startsWith "IxCC.Incremental."
+  let transitiveImports (root : Name) : CommandElabM (Array Name) := do
+    let some startIdx := idxMap[root]?
+      | throwError s!"P1-4 import fence: expected module {root} not found in loaded environment"
+    let mut visited : Array Bool := Array.replicate names.size false
+    let mut queue : Array Nat := #[startIdx]
+    visited := visited.set! startIdx true
+    let mut out : Array Name := #[]
+    let mut head : Nat := 0
+    while head < queue.size do
+      let u := queue[head]!
+      head := head + 1
+      out := out.push names[u]!
+      for imp in data[u]!.imports do
+        if let some v := idxMap[imp.module]? then
+          if !visited[v]! then
+            visited := visited.set! v true
+            queue := queue.push v
+    return out
+  -- Non-vacuity check: producer CLI MUST transitively import IxCC.Incremental.NatCellsCached
+  let cliDeps ← transitiveImports `IxCC.Cli
+  unless cliDeps.any (· == `IxCC.Incremental.NatCellsCached) do
+    throwError "P1-4 import fence non-vacuity failed: IxCC.Cli did not import IxCC.Incremental.NatCellsCached"
+  -- Strict TCB fence: ZERO verifier / recheck / NatCells modules may transitively import IxCC.Incremental*
+  let tcbRoots : List Name := [
+    `IxCC.Recheck.NatCells,
+    `IxCC.Recheck.Rc.CellsReplay,
+    `IxCC.Recheck.Rc.CellsBytesReplay,
+    `IxCC.Recheck.Rc.CellsStreamReplay,
+    `IxCC.Exe.Cert.CellsGrounded,
+    `IxCC.Compile.CellsDirect,
+    `IxCC.Recheck
+  ]
+  for root in tcbRoots do
+    let deps ← transitiveImports root
+    let leaks := deps.filter isInc
+    unless leaks.isEmpty do
+      throwError s!"P1-4 IMPORT FENCE VIOLATION: TCB module {root} transitively imports producer cache modules: {leaks.toList}"
+
+end ImportFence
 
 /-! ## 2. Helpers -/
 
@@ -396,21 +471,21 @@ private def runRealClosureGate (tmpDir : FilePath) (closurePath : FilePath)
   assertFilesEqual f1 f4 "real produceObject 4T vs 1T"
   assertFilesEqual f1 f8 "real produceObject 8T vs 1T"
 
-  -- NatCells.produceObjectCached: 1T no-cache, 8T no-cache, 8T cold cache, 8T warm cache
+  -- Incremental.NatCellsCached.produceObjectCached: 1T no-cache, 8T no-cache, 8T cold cache, 8T warm cache
   let ((c1No, st1No), tC1No) ← timeIO do
-    match ← (Recheck.NatCells.produceObjectCached cfg inp none false 1 .empty addrNames).run with
+    match ← (Incremental.NatCellsCached.produceObjectCached cfg inp none false 1 .empty addrNames).run with
     | .ok r => pure r
     | .error e => throw (IO.userError s!"produceObjectCached 1T none failed: {e.render}")
   let ((c8No, st8No), tC8No) ← timeIO do
-    match ← (Recheck.NatCells.produceObjectCached cfg inp none false 8 .empty addrNames).run with
+    match ← (Incremental.NatCellsCached.produceObjectCached cfg inp none false 8 .empty addrNames).run with
     | .ok r => pure r
     | .error e => throw (IO.userError s!"produceObjectCached 8T none failed: {e.render}")
   let ((c8Cold, st8Cold), tC8Cold) ← timeIO do
-    match ← (Recheck.NatCells.produceObjectCached cfg inp (some cacheCfg) false 8 .empty addrNames).run with
+    match ← (Incremental.NatCellsCached.produceObjectCached cfg inp (some cacheCfg) false 8 .empty addrNames).run with
     | .ok r => pure r
     | .error e => throw (IO.userError s!"produceObjectCached 8T cold cache failed: {e.render}")
   let ((c8Warm, st8Warm), tC8Warm) ← timeIO do
-    match ← (Recheck.NatCells.produceObjectCached cfg inp (some cacheCfg) false 8 .empty addrNames).run with
+    match ← (Incremental.NatCellsCached.produceObjectCached cfg inp (some cacheCfg) false 8 .empty addrNames).run with
     | .ok r => pure r
     | .error e => throw (IO.userError s!"produceObjectCached 8T warm cache failed: {e.render}")
 
@@ -483,7 +558,10 @@ private def runCacheRefusalGate : IO Unit := do
   expectRefused ["check-cert", "a.ixe", "--cert", "a.cert", "--cache-dir", "c"] "check-cert --cache-dir"
   expectRefused ["check-cert", "a.ixe", "--cert", "a.cert", "--no-cache"] "check-cert --no-cache"
   expectRefused ["compile", "a.ixe", "-o", "a.o", "--cert", "a.cert", "--cache-dir", "c"] "compile --cert --cache-dir"
+  expectRefused ["compile", "a.ixe", "-o", "a.o", "--cert", "a.cert", "--no-cache"] "compile --cert --no-cache"
   expectRefused ["compile", "a.ixe", "-o", "a.o", "--cache-dir", "c", "--no-cache"] "compile --cache-dir --no-cache"
+  expectRefused ["compile", "a.ixe", "-o", "a.o", "--stream", "--replay-only", "--cache-dir", "c"] "compile --stream --cache-dir"
+  expectRefused ["compile", "a.ixe", "--exe", "a.elf", "--stdin", "--cache-dir", "c"] "compile --stdin --cache-dir"
   -- Verify `--workers N` composes cleanly with `--cache-dir` and `--no-cache` on `compile`
   match IxCC.Cli.parse ["compile", "a.ixe", "-o", "a.o", "--workers", "8", "--cache-dir", "c", "--replay-only", "--stats"] with
   | .ok o =>
@@ -499,9 +577,9 @@ private def runCacheRefusalGate : IO Unit := do
     let out2 ← IO.Process.output
       { cmd := ixccBin.toString, args := #["check-cert", "/dev/null", "--cert", "/dev/null", "--cache-dir", "/tmp/ixcc-refuse-test"] }
     need (out2.exitCode == 2) s!"ixcc check-cert --cache-dir expected exit 2, got {out2.exitCode}"
-    IO.println "  [ok] Cli.parse (6/6 refusals, 1/1 workers+cache accept) + live ixcc subprocess (exit=2) passed"
+    IO.println "  [ok] Cli.parse (9/9 refusals, 1/1 workers+cache accept) + live ixcc subprocess (exit=2) passed"
   else
-    IO.println "  [ok] Cli.parse (6/6 refusals, 1/1 workers+cache accept) passed"
+    IO.println "  [ok] Cli.parse (9/9 refusals, 1/1 workers+cache accept) passed"
 
 def runAll (args : List String) : IO Unit := do
   let pid ← IO.Process.getPID
