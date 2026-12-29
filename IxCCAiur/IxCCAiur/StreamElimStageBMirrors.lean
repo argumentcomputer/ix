@@ -196,7 +196,7 @@ def vCodecReadTag2BodyF (d : DataByteListDesc) : Aiur.Generic.Expr F :=
          [ (.literal 1, .tuple [.literal 1, .var "flag", .var "lo", .var "hi", .var "r"])
          , (.wildcard, fail) ]) ]
 
-/-- 7. Virtual `DataByteList` mirror of `IxCodec::read_tag4` (Variant B: narrow `ixcc.divmod`
+/-- 7. Virtual `DataByteList` mirror of `IxCodec::read_tag4` (narrow `ixcc.divmod`
 bit-split, using `UInt8::from_field` on `b` so popped bytes are range-checked `< 256` on
 arbitrary `List Nat` tails). -/
 def vCodecReadTag4BodyF (d : DataByteListDesc) : Aiur.Generic.Expr F :=

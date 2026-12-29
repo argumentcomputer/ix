@@ -328,7 +328,7 @@ theorem bit_decomp_tag4 {b : Nat} (hb : b < 256) :
   dsimp only
   omega
 
-/-- Algebraic soundness of Variant B `IxCodec::read_tag4` bit-split: given `b < 256`,
+/-- Algebraic soundness of the `IxCodec::read_tag4` `ixcc.divmod` bit-split: given `b < 256`,
 range-checked `32 * low = r < 256` and `flag = f < 256`, and boolean `k3 * (k3 - 1) = 0`,
 all three fields are uniquely pinned to `(b / 16, (b / 8) % 2, b % 8)`. -/
 theorem read_tag4_divmod_split_sound {F : Type} [Field F] (fc : FieldCompatible F)

@@ -1905,7 +1905,7 @@ private theorem evalExprN_let_tuple2_wild2_inv_bwd {w : World F} {d : Nat}
       subst hmE
       exact ⟨v0, v1, _, evE, evB⟩
 
-/-- 7. Backward `TVR` soundness of `vCodecQual d "read_tag4"` (Variant B). -/
+/-- 7. Backward `TVR` soundness of `vCodecQual d "read_tag4"` (`ixcc.divmod` bit-split). -/
 theorem vCodec_read_tag4_bwd_tvr (fc : FieldCompatible F) {P : Program} {cert : ShapeCert}
     {wD wS : World F} {d : DataByteListDesc}
     {dByte idxNil idxCons : Nat} {cNil cCons : CtorInfo} {eNil eCons : IxCC.Lam.CtorInfo}
