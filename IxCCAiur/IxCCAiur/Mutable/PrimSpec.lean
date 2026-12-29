@@ -1,6 +1,7 @@
 import Aiur.Mutable.EvalCorrectness
 import Aiur.Library.U32.Goldilocks
 import IxCC.Lam.Syntax
+import Mathlib.Tactic.LinearCombination
 
 set_option autoImplicit false
 set_option backward.do.legacy false
