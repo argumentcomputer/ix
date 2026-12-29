@@ -33,6 +33,7 @@ import Aiur.Memory.WidthBridge
 import Aiur.Optimized.ExactCompleteness
 import Aiur.Optimized.Grouping.Exclusions
 import Aiur.Optimized.Vectorize.Plan
+import Aiur.Optimized.Vectorize.DepthSound
 import Aiur.Optimized.Depth.Completeness
 import Aiur.Optimized.Depth.ForwardCompleteness
 import Aiur.Optimized.Grouping.Completeness

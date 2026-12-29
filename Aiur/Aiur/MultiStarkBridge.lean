@@ -1,8 +1,10 @@
 import Aiur.MultiStarkSpec
 import Aiur.Tiling.Grouped
 import Aiur.Tiling.Enables
+import Aiur.Tiling.EnablesProofs
 import Aiur.Optimized.Depth.Grouped
 import Aiur.Optimized.Depth.StructuralEndToEnd
+import Aiur.Optimized.Depth.StructuralEndToEndProofs
 import Mathlib.Algebra.Polynomial.Roots
 
 /-!

@@ -1,4 +1,5 @@
 import Aiur.Tiling.Enables
+import Aiur.Tiling.EnablesProofs
 import Aiur.Optimized.Grouping.Memo
 
 /-!
