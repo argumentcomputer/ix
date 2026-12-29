@@ -1,0 +1,982 @@
+import IxDE.IxNS.Hcbpt
+import IxDE.IxNS.Types
+import IxDE.IxNS.Auth
+import IxDE.IxNS.Resolve
+import IxDE.IxNS.EnvHash
+import IxDE.IxNS.Notary
+import IxCK.Kernel.Audit.Axioms
+
+/-!
+# `IxDE.IxNS.Proof` — Kernel-Proved Soundness Theorems & Hygiene Fences for Gate G3 (`IxNS`)
+
+Proves all 11 headline Gate G3 security & correctness theorems strictly under standard Lean axioms
+`[propext, Classical.choice, Quot.sound]` (0 `sorry`, 0 `admit`, 0 custom `axiom`, 0 `native_decide`,
+0 `bv_decide`, 0 `partial`, 0 `unsafe`, ZERO JSON):
+
+1. `hcbpt_inclusion_sound` & `hcbpt_non_inclusion_disjoint` (+ eager-pruning canonicality)
+2. `governanceClawback_blocks_unilateral_and_early_overwrite` & `irrevocable_blocks_ancestor_overwrite`
+3. `prerotation_blocks_hijack` & `policySeq_monotonic_blocks_rollback`
+4. `delegation_prefix_confined` & `subtreePredicate_monotonic`
+5. `notary_rejects_rollback_and_detects_equivocation`
+6. `rename_preserves_ixon_addresses` & `merge_surfaces_simp_and_instance_conflicts`
+-/
+
+set_option autoImplicit false
+
+namespace IxDE.IxNS.Proof
+
+open Ix
+open Ix.TagRegistry
+open Ix.Crypto.Blake2b512
+open Ix.Crypto.Hcbpt512
+open IxDE.IxNS
+open IxDE.IxNS.Wire
+
+/-! ## 0. Pure Lawful `BEq` Helper Lemmas -/
+
+private theorem digest64_beq_iff (a b : Digest64) : (a == b) = true ↔ a = b := by
+  cases a; cases b
+  simp [BEq.beq, Cryptix.CertiBlake2b.instBEqDigest64.beq]
+
+private theorem digest64_beq_self (a : Digest64) : (a == a) = true :=
+  (digest64_beq_iff a a).mpr rfl
+
+private theorem digest64_bne_iff (a b : Digest64) : (a != b) = true ↔ a ≠ b := by
+  simp only [bne, Bool.not_eq_true']
+  constructor
+  · intro h heq; subst heq; rw [digest64_beq_self] at h; cases h
+  · intro hne
+    cases hb : (a == b) with
+    | false => rfl
+    | true => exact False.elim (hne ((digest64_beq_iff a b).mp hb))
+
+private theorem addr_beq_iff (a b : Address) : (a == b) = true ↔ a = b := by
+  cases a with | mk ha =>
+  cases b with | mk hb =>
+  cases ha with | mk da =>
+  cases hb with | mk db =>
+  simp only [BEq.beq, instBEqAddress.beq, ByteArray.beq, Address.mk.injEq, ByteArray.mk.injEq,
+    Array.isEqv_eq_decide]
+  simp [Array.ext_iff]
+  exact ⟨fun ⟨h, f⟩ => ⟨h, fun i hi _ => f i hi⟩, fun ⟨h, f⟩ => ⟨h, fun i hi => f i hi (h ▸ hi)⟩⟩
+
+private theorem addr_beq_self (a : Address) : (a == a) = true :=
+  (addr_beq_iff a a).mpr rfl
+
+private theorem addr_beq_false_of_ne {a b : Address} (h : a ≠ b) : (a == b) = false := by
+  cases hb : (a == b) with
+  | false => rfl
+  | true => exact False.elim (h ((addr_beq_iff a b).mp hb))
+
+private theorem addr_bne_self (a : Address) : (a != a) = false := by
+  simp [bne, addr_beq_self]
+
+private theorem addr_bne_of_ne {a b : Address} (h : a ≠ b) : (a != b) = true := by
+  simp [bne, addr_beq_false_of_ne h]
+
+private theorem nameSeg_beq_iff (a b : NameSegment) : (a == b) = true ↔ a = b := by
+  cases a <;> cases b <;> simp [BEq.beq, instBEqNameSegment.beq]
+
+private theorem nameSeg_list_beq_iff (xs ys : List NameSegment) : (xs == ys) = true ↔ xs = ys := by
+  induction xs generalizing ys with
+  | nil => cases ys <;> simp [BEq.beq]
+  | cons x rest ih =>
+    cases ys with
+    | nil => simp [BEq.beq]
+    | cons y rest2 =>
+      simp only [BEq.beq, List.beq, Bool.and_eq_true, List.cons.injEq]
+      exact ⟨fun ⟨h1, h2⟩ => ⟨(nameSeg_beq_iff x y).mp h1, (ih rest2).mp h2⟩,
+             fun ⟨h1, h2⟩ => ⟨(nameSeg_beq_iff x y).mpr h1, (ih rest2).mpr h2⟩⟩
+
+private theorem nsName_beq_iff (a b : NsName) : (a == b) = true ↔ a = b := by
+  cases a with | mk sa =>
+  cases b with | mk sb =>
+  simp only [BEq.beq, instBEqNsName.beq, NsName.mk.injEq]
+  exact nameSeg_list_beq_iff sa sb
+
+private theorem nsName_beq_self (a : NsName) : (a == a) = true :=
+  (nsName_beq_iff a a).mpr rfl
+
+private theorem simpRule_beq_iff (a b : SimpRuleEntry) : (a == b) = true ↔ a = b := by
+  cases a; cases b
+  simp only [BEq.beq, instBEqSimpRuleEntry.beq, Bool.and_eq_true, SimpRuleEntry.mk.injEq]
+  exact ⟨fun ⟨h1, h2, h3, h4⟩ =>
+      ⟨(nsName_beq_iff _ _).mp h1, (nsName_beq_iff _ _).mp h2, (addr_beq_iff _ _).mp h3, beq_iff_eq.mp h4⟩,
+    fun ⟨h1, h2, h3, h4⟩ =>
+      ⟨(nsName_beq_iff _ _).mpr h1, (nsName_beq_iff _ _).mpr h2, (addr_beq_iff _ _).mpr h3, beq_iff_eq.mpr h4⟩⟩
+
+private theorem simpRule_bne_of_ne {a b : SimpRuleEntry} (h : a ≠ b) : (a != b) = true := by
+  simp only [bne, Bool.not_eq_true']
+  cases hb : (a == b) with
+  | false => rfl
+  | true => exact False.elim (h ((simpRule_beq_iff a b).mp hb))
+
+private theorem instEntry_beq_iff (a b : InstanceEntry) : (a == b) = true ↔ a = b := by
+  cases a; cases b
+  simp only [BEq.beq, instBEqInstanceEntry.beq, Bool.and_eq_true, InstanceEntry.mk.injEq]
+  exact ⟨fun ⟨h1, h2, h3, h4⟩ =>
+      ⟨(nsName_beq_iff _ _).mp h1, (nsName_beq_iff _ _).mp h2, (addr_beq_iff _ _).mp h3, beq_iff_eq.mp h4⟩,
+    fun ⟨h1, h2, h3, h4⟩ =>
+      ⟨(nsName_beq_iff _ _).mpr h1, (nsName_beq_iff _ _).mpr h2, (addr_beq_iff _ _).mpr h3, beq_iff_eq.mpr h4⟩⟩
+
+private theorem instEntry_bne_of_ne {a b : InstanceEntry} (h : a ≠ b) : (a != b) = true := by
+  simp only [bne, Bool.not_eq_true']
+  cases hb : (a == b) with
+  | false => rfl
+  | true => exact False.elim (h ((instEntry_beq_iff a b).mp hb))
+
+/-! ## 1. 512-Bit `H-CBPT` Soundness (`hcbpt_inclusion_sound` & `hcbpt_non_inclusion_disjoint`) -/
+
+/-- Collision-resistance assumption on domain-separated RFC 7693 `BLAKE2b-512` (`hashWithPersonal`):
+    distinct `(personal, msg)` pairs never collide to the same 512-bit `Digest64`. -/
+def HashInjective : Prop :=
+  ∀ p1 p2 m1 m2, hashWithPersonal p1 m1 = hashWithPersonal p2 m2 → p1 = p2 ∧ m1 = m2
+
+private theorem personal_node_ne_leaf :
+    DomainTag.ixNsNode.personal ≠ DomainTag.ixNsChildLeaf.personal := by
+  intro h
+  have h0 := congrArg (fun ba => ba.data.toList) h
+  simp [DomainTag.personal, DomainTag.personalList] at h0
+
+private theorem personal_node_ne_branch :
+    DomainTag.ixNsNode.personal ≠ DomainTag.ixNsChildBranch.personal := by
+  intro h
+  have h0 := congrArg (fun ba => ba.data.toList) h
+  simp [DomainTag.personal, DomainTag.personalList] at h0
+
+private theorem personal_leaf_ne_branch :
+    DomainTag.ixNsChildLeaf.personal ≠ DomainTag.ixNsChildBranch.personal := by
+  intro h
+  have h0 := congrArg (fun ba => ba.data.toList) h
+  simp [DomainTag.personal, DomainTag.personalList] at h0
+
+private theorem emptyHash_ne_leafHash (hInj : HashInjective) (k v : Digest64) :
+    emptyHash ≠ leafHash k v := by
+  intro h
+  exact personal_node_ne_leaf (hInj _ _ _ _ h).1
+
+private theorem emptyHash_ne_branchHash (hInj : HashInjective)
+    (p : List Bool) (lh rh : Digest64) :
+    emptyHash ≠ branchHash p lh rh := by
+  intro h
+  exact personal_node_ne_branch (hInj _ _ _ _ h).1
+
+private theorem leafHash_ne_branchHash (hInj : HashInjective)
+    (k v : Digest64) (p : List Bool) (lh rh : Digest64) :
+    leafHash k v ≠ branchHash p lh rh := by
+  intro h
+  exact personal_leaf_ne_branch (hInj _ _ _ _ h).1
+
+private theorem leafHash_inj (hInj : HashInjective) {k1 v1 k2 v2 : Digest64}
+    (h : leafHash k1 v1 = leafHash k2 v2) : k1 = k2 ∧ v1 = v2 := by
+  have hm := (hInj _ _ _ _ h).2
+  have henc : encodeInclusionProof ⟨k1, v1, []⟩ = encodeInclusionProof ⟨k2, v2, []⟩ := by
+    unfold encodeInclusionProof
+    simpa [ByteArray.append_assoc] using
+      congrArg (fun x => inclusionHeader ++ x ++ encodeSteps []) hm
+  have hdec := congrArg decodeInclusionProof? henc
+  rw [decodeInclusionProof_encodeInclusionProof ⟨k1, v1, []⟩ (by simp) (by simp),
+      decodeInclusionProof_encodeInclusionProof ⟨k2, v2, []⟩ (by simp) (by simp)] at hdec
+  cases hdec
+  exact ⟨rfl, rfl⟩
+
+private theorem branchHash_inj (hInj : HashInjective) {p1 p2 : List Bool} {l1 r1 l2 r2 : Digest64}
+    (hp1 : p1.length ≤ 512) (hp2 : p2.length ≤ 512)
+    (h : branchHash p1 l1 r1 = branchHash p2 l2 r2) :
+    p1 = p2 ∧ l1 = l2 ∧ r1 = r2 := by
+  have hm := (hInj _ _ _ _ h).2
+  have henc :
+      encodeNonInclusionProof ⟨Digest64.zero, [], .divergedBranch p1 l1 r1⟩ =
+      encodeNonInclusionProof ⟨Digest64.zero, [], .divergedBranch p2 l2 r2⟩ := by
+    unfold encodeNonInclusionProof encodeNonInclusionWitness
+    simpa [ByteArray.append_assoc] using
+      congrArg (fun x =>
+        nonInclusionHeader ++ Digest64.zero.toBytes ++ encodeSteps [] ++ ByteArray.mk #[0x01] ++ x) hm
+  have hdec := congrArg decodeNonInclusionProof? henc
+  rw [decodeNonInclusionProof_encodeNonInclusionProof
+        ⟨Digest64.zero, [], .divergedBranch p1 l1 r1⟩ (by simp) (by simp) hp1,
+      decodeNonInclusionProof_encodeNonInclusionProof
+        ⟨Digest64.zero, [], .divergedBranch p2 l2 r2⟩ (by simp) (by simp) hp2] at hdec
+  cases hdec
+  exact ⟨rfl, rfl, rfl⟩
+
+private theorem isPrefixOf_append_left {α : Type} [BEq α] [LawfulBEq α]
+    (a b c : List α) (h : (a ++ b).isPrefixOf c = true) :
+    a.isPrefixOf c = true := by
+  induction a generalizing c with
+  | nil => simp
+  | cons x xs ih =>
+    cases c with
+    | nil => simp at h
+    | cons y ys =>
+      simp only [List.cons_append, List.isPrefixOf, Bool.and_eq_true, beq_iff_eq] at h ⊢
+      exact ⟨h.1, ih ys h.2⟩
+
+private theorem isPrefixOf_elem_eq {α : Type} [BEq α] [LawfulBEq α]
+    {xs ys : List α} (h : xs.isPrefixOf ys = true) (i : Nat) (hi : i < xs.length) :
+    ∃ (hiy : i < ys.length), xs[i]'hi = ys[i]'hiy := by
+  induction xs generalizing ys i with
+  | nil => cases hi
+  | cons x rest ih =>
+    cases ys with
+    | nil => simp at h
+    | cons y ys' =>
+      simp only [List.isPrefixOf, Bool.and_eq_true, beq_iff_eq] at h
+      cases i with
+      | zero => exact ⟨by simp, h.1⟩
+      | succ j =>
+        obtain ⟨hjy, heq⟩ := ih h.2 j (by simpa using hi)
+        exact ⟨by simpa using Nat.succ_lt_succ hjy, heq⟩
+
+private theorem getElem_append_head {α : Type} (xs ys : List α) (b : α) :
+    (xs ++ (b :: ys))[xs.length]'(by simp) = b := by
+  induction xs with
+  | nil => rfl
+  | cons _ rest ih => exact ih
+
+private theorem isPrefixOf_elem_at_split {α : Type} [BEq α] [LawfulBEq α]
+    (xs : List α) (b : α) (ys zs : List α)
+    (hpre : (xs ++ (b :: ys)).isPrefixOf zs = true) :
+    ∃ (hz : xs.length < zs.length), zs[xs.length]'hz = b := by
+  obtain ⟨hz, heq⟩ := isPrefixOf_elem_eq hpre xs.length (by simp)
+  rw [getElem_append_head] at heq
+  exact ⟨hz, heq.symm⟩
+
+private theorem matchPrefixAt_of_isPrefixOf (pref p rest : List Bool) (k : Digest64)
+    (hlt : pref.length + p.length < 512)
+    (hpre : (pref ++ p ++ rest).isPrefixOf (keyBits k) = true) :
+    matchPrefixAt p k pref.length = true := by
+  induction p generalizing pref with
+  | nil => rfl
+  | cons b ps ih =>
+    unfold matchPrefixAt
+    have h1 : pref.length < 512 := by simp at hlt; omega
+    have hpre1 : (pref ++ (b :: (ps ++ rest))).isPrefixOf (keyBits k) = true := by
+      simpa [List.append_assoc] using hpre
+    obtain ⟨_, heq⟩ := isPrefixOf_elem_at_split pref b (ps ++ rest) (keyBits k) hpre1
+    have hkb : keyBit k pref.length = b := by
+      rw [keyBits_getElem k pref.length h1] at heq
+      exact heq
+    simp only [h1, hkb, beq_self_eq_true, decide_true, Bool.and_self, ↓reduceIte]
+    have hpre' : ((pref ++ [b]) ++ ps ++ rest).isPrefixOf (keyBits k) = true := by
+      simpa [List.append_assoc] using hpre
+    have hlt' : (pref ++ [b]).length + ps.length < 512 := by simp at hlt ⊢; omega
+    have := ih (pref ++ [b]) hlt' hpre'
+    simpa using this
+
+private theorem keyBit_of_isPrefixOf_step (pref p rest : List Bool) (b : Bool) (k : Digest64)
+    (hlt : pref.length + p.length < 512)
+    (hpre : (pref ++ p ++ [b] ++ rest).isPrefixOf (keyBits k) = true) :
+    keyBit k (pref.length + p.length) = b := by
+  have hpre1 : ((pref ++ p) ++ (b :: rest)).isPrefixOf (keyBits k) = true := by
+    simpa [List.append_assoc] using hpre
+  obtain ⟨_, heq⟩ := isPrefixOf_elem_at_split (pref ++ p) b rest (keyBits k) hpre1
+  have hlen : (pref ++ p).length = pref.length + p.length := List.length_append
+  rw [keyBits_getElem k (pref ++ p).length (by omega)] at heq
+  simpa [hlen] using heq
+
+private theorem hcbpt_inclusion_sound_aux (hInj : HashInjective) :
+    ∀ (steps : List ProofStep) (pref : List Bool) (n : Node) (k v : Digest64),
+      WFSub pref n →
+      validSteps steps = true →
+      (pref ++ pathBits steps).isPrefixOf (keyBits k) = true →
+      computePath steps (leafHash k v) = nodeHash n →
+      getAt pref.length n k = some v
+  | [], pref, n, k, v, hwf, _, _, hcmp => by
+    cases n with
+    | empty => exact False.elim hwf
+    | leaf ek ev =>
+      simp only [computePath, nodeHash] at hcmp
+      obtain ⟨hk, hv⟩ := leafHash_inj hInj hcmp
+      subst hk; subst hv
+      simp [getAt, digest64_beq_self]
+    | branch p l r =>
+      simp only [computePath, nodeHash] at hcmp
+      exact False.elim (leafHash_ne_branchHash hInj k v p (nodeHash l) (nodeHash r) hcmp)
+  | s :: rest, pref, n, k, v, hwf, hval, hpre, hcmp => by
+    cases n with
+    | empty => exact False.elim hwf
+    | leaf ek ev =>
+      simp only [computePath, nodeHash] at hcmp
+      cases hw : s.wentRight <;> simp [hw] at hcmp
+      · exact False.elim (leafHash_ne_branchHash hInj ek ev s.prefixBits _ s.sibling hcmp.symm)
+      · exact False.elim (leafHash_ne_branchHash hInj ek ev s.prefixBits s.sibling _ hcmp.symm)
+    | branch p l r =>
+      obtain ⟨hlt, hl, hr⟩ := hwf
+      simp only [validSteps, List.all_cons, Bool.and_eq_true, decide_eq_true_eq] at hval
+      obtain ⟨hsLen, hvalRest⟩ := hval
+      simp only [computePath, nodeHash] at hcmp
+      have hplen : p.length ≤ 512 := by omega
+      have hslen' : s.prefixBits.length ≤ 512 := by omega
+      cases hwr : s.wentRight with
+      | false =>
+        simp only [hwr, Bool.false_eq_true, ↓reduceIte] at hcmp
+        obtain ⟨hpEq, hlEq, _⟩ := branchHash_inj hInj hslen' hplen hcmp
+        subst hpEq
+        have hpre' : (pref ++ s.prefixBits ++ [false] ++ pathBits rest).isPrefixOf (keyBits k) = true := by
+          simpa [pathBits, hwr, List.append_assoc] using hpre
+        have hmp := matchPrefixAt_of_isPrefixOf pref s.prefixBits ([false] ++ pathBits rest) k hlt
+          (by simpa [List.append_assoc] using hpre')
+        have hkb := keyBit_of_isPrefixOf_step pref s.prefixBits (pathBits rest) false k hlt hpre'
+        unfold getAt
+        simp only [hlt, hmp, decide_true, Bool.and_self, ↓reduceIte, hkb, Bool.false_eq_true]
+        have hlen : (pref ++ s.prefixBits ++ [false]).length = pref.length + s.prefixBits.length + 1 := by
+          simp [Nat.add_assoc]
+        rw [← hlen]
+        exact hcbpt_inclusion_sound_aux hInj rest (pref ++ s.prefixBits ++ [false]) l k v
+          hl hvalRest (by simpa [List.append_assoc] using hpre') hlEq
+      | true =>
+        simp only [hwr, ↓reduceIte] at hcmp
+        obtain ⟨hpEq, _, hrEq⟩ := branchHash_inj hInj hslen' hplen hcmp
+        subst hpEq
+        have hpre' : (pref ++ s.prefixBits ++ [true] ++ pathBits rest).isPrefixOf (keyBits k) = true := by
+          simpa [pathBits, hwr, List.append_assoc] using hpre
+        have hmp := matchPrefixAt_of_isPrefixOf pref s.prefixBits ([true] ++ pathBits rest) k hlt
+          (by simpa [List.append_assoc] using hpre')
+        have hkb := keyBit_of_isPrefixOf_step pref s.prefixBits (pathBits rest) true k hlt hpre'
+        unfold getAt
+        simp only [hlt, hmp, decide_true, Bool.and_self, ↓reduceIte, hkb]
+        have hlen : (pref ++ s.prefixBits ++ [true]).length = pref.length + s.prefixBits.length + 1 := by
+          simp [Nat.add_assoc]
+        rw [← hlen]
+        exact hcbpt_inclusion_sound_aux hInj rest (pref ++ s.prefixBits ++ [true]) r k v
+          hr hvalRest (by simpa [List.append_assoc] using hpre') hrEq
+
+/-- **Theorem 1a (`hcbpt_inclusion_sound`):**
+    Under collision-free `BLAKE2b-512` (`HashInjective`), any `F8 40` `InclusionProof` verified
+    against the root of a well-formed 512-bit `H-CBPT` trie `n` proves exact membership
+    `get n p.key = some p.value`! -/
+theorem hcbpt_inclusion_sound (hInj : HashInjective) {n : Node} (hn : WF n)
+    {p : InclusionProof} (hver : verifyInclusion (root n) p = true) :
+    get n p.key = some p.value := by
+  unfold verifyInclusion at hver
+  simp only [Bool.and_eq_true] at hver
+  obtain ⟨⟨hval, hpre⟩, hcmpB⟩ := hver
+  have hcmp : computePath p.steps (leafHash p.key p.value) = root n :=
+    (digest64_beq_iff _ _).mp hcmpB
+  rcases hn with rfl | hsub
+  · cases hs : p.steps with
+    | nil =>
+      rw [hs] at hcmp
+      exact False.elim (emptyHash_ne_leafHash hInj p.key p.value hcmp.symm)
+    | cons s rest =>
+      rw [hs] at hcmp
+      simp only [computePath, root, nodeHash] at hcmp
+      cases hw : s.wentRight <;> simp [hw] at hcmp
+      · exact False.elim (emptyHash_ne_branchHash hInj s.prefixBits _ s.sibling hcmp.symm)
+      · exact False.elim (emptyHash_ne_branchHash hInj s.prefixBits s.sibling _ hcmp.symm)
+  · exact hcbpt_inclusion_sound_aux hInj p.steps [] n p.key p.value hsub hval
+      (by simpa using hpre) hcmp
+
+private theorem computePath_leaf_ne_nonInc_aux (hInj : HashInjective) :
+    ∀ (steps1 steps2 : List ProofStep) (pref : List Bool) (k v : Digest64) (w : NonInclusionWitness),
+      validSteps steps1 = true →
+      validSteps steps2 = true →
+      (pref ++ pathBits steps1).isPrefixOf (keyBits k) = true →
+      (match w with
+       | .emptyTrie => steps2 = [] ∧ computePath steps1 (leafHash k v) = emptyHash
+       | .divergedBranch rem lh rh =>
+         (pref ++ pathBits steps2).isPrefixOf (keyBits k) = true ∧
+         rem ≠ [] ∧ (pref ++ pathBits steps2).length + rem.length < 512 ∧
+         ((pref ++ pathBits steps2) ++ rem).isPrefixOf (keyBits k) = false ∧
+         computePath steps1 (leafHash k v) = computePath steps2 (branchHash rem lh rh)
+       | .differentLeaf ek ev =>
+         (pref ++ pathBits steps2).isPrefixOf (keyBits k) = true ∧
+         (pref ++ pathBits steps2).isPrefixOf (keyBits ek) = true ∧
+         ek ≠ k ∧
+         computePath steps1 (leafHash k v) = computePath steps2 (leafHash ek ev)) →
+      False
+  | [], [], _, k, v, w, _, _, _, hw => by
+    cases w with
+    | emptyTrie => exact emptyHash_ne_leafHash hInj k v hw.2.symm
+    | divergedBranch rem lh rh =>
+      exact leafHash_ne_branchHash hInj k v rem lh rh hw.2.2.2.2
+    | differentLeaf ek ev =>
+      obtain ⟨_, _, hne, heq⟩ := hw
+      exact hne (leafHash_inj hInj heq).1.symm
+  | [], s2 :: _, _, k, v, w, _, _, _, hw => by
+    cases w with
+    | emptyTrie => cases hw.1
+    | divergedBranch _ _ _ =>
+      have hcmp := hw.2.2.2.2
+      simp only [computePath] at hcmp
+      cases hwr : s2.wentRight <;> simp [hwr] at hcmp
+      · exact leafHash_ne_branchHash hInj k v s2.prefixBits _ s2.sibling hcmp
+      · exact leafHash_ne_branchHash hInj k v s2.prefixBits s2.sibling _ hcmp
+    | differentLeaf _ _ =>
+      have hcmp := hw.2.2.2
+      simp only [computePath] at hcmp
+      cases hwr : s2.wentRight <;> simp [hwr] at hcmp
+      · exact leafHash_ne_branchHash hInj k v s2.prefixBits _ s2.sibling hcmp
+      · exact leafHash_ne_branchHash hInj k v s2.prefixBits s2.sibling _ hcmp
+  | s1 :: rest1, [], pref, k, v, w, hval1, _, hpre1, hw => by
+    simp only [validSteps, List.all_cons, Bool.and_eq_true, decide_eq_true_eq] at hval1
+    cases w with
+    | emptyTrie =>
+      have hcmp := hw.2
+      simp only [computePath] at hcmp
+      cases hwr : s1.wentRight <;> simp [hwr] at hcmp
+      · exact emptyHash_ne_branchHash hInj s1.prefixBits _ s1.sibling hcmp.symm
+      · exact emptyHash_ne_branchHash hInj s1.prefixBits s1.sibling _ hcmp.symm
+    | differentLeaf ek ev =>
+      have hcmp := hw.2.2.2
+      simp only [computePath] at hcmp
+      cases hwr : s1.wentRight <;> simp [hwr] at hcmp
+      · exact leafHash_ne_branchHash hInj ek ev s1.prefixBits _ s1.sibling hcmp.symm
+      · exact leafHash_ne_branchHash hInj ek ev s1.prefixBits s1.sibling _ hcmp.symm
+    | divergedBranch rem lh rh =>
+      obtain ⟨_, _, hlt, hnoPre, hcmp⟩ := hw
+      simp only [pathBits, List.append_nil] at hlt hnoPre
+      simp only [computePath] at hcmp
+      have hs1len : s1.prefixBits.length ≤ 512 := by omega
+      have hremlen : rem.length ≤ 512 := by omega
+      have hpEq : s1.prefixBits = rem := by
+        cases hwr : s1.wentRight <;> simp [hwr] at hcmp
+        · exact (branchHash_inj hInj hs1len hremlen hcmp).1
+        · exact (branchHash_inj hInj hs1len hremlen hcmp).1
+      subst hpEq
+      have hgood : (pref ++ s1.prefixBits).isPrefixOf (keyBits k) = true :=
+        isPrefixOf_append_left (pref ++ s1.prefixBits) ([s1.wentRight] ++ pathBits rest1) (keyBits k)
+          (by simpa [pathBits, List.append_assoc] using hpre1)
+      rw [hgood] at hnoPre
+      cases hnoPre
+  | s1 :: rest1, s2 :: rest2, pref, k, v, w, hval1, hval2, hpre1, hw => by
+    simp only [validSteps, List.all_cons, Bool.and_eq_true, decide_eq_true_eq] at hval1 hval2
+    obtain ⟨hs1len, hv1⟩ := hval1
+    obtain ⟨hs2len, hv2⟩ := hval2
+    cases w with
+    | emptyTrie => cases hw.1
+    | divergedBranch rem lh rh =>
+      obtain ⟨hpre2, hremNe, hlt, hnoPre, hcmp⟩ := hw
+      simp only [computePath] at hcmp
+      have hpEq : s1.prefixBits = s2.prefixBits := by
+        cases h1 : s1.wentRight <;> cases h2 : s2.wentRight <;> simp [h1, h2] at hcmp
+        · exact (branchHash_inj hInj (by omega) (by omega) hcmp).1
+        · exact (branchHash_inj hInj (by omega) (by omega) hcmp).1
+        · exact (branchHash_inj hInj (by omega) (by omega) hcmp).1
+        · exact (branchHash_inj hInj (by omega) (by omega) hcmp).1
+      have hdirEq : s1.wentRight = s2.wentRight := by
+        have h1' : ((pref ++ s1.prefixBits) ++ (s1.wentRight :: pathBits rest1)).isPrefixOf (keyBits k) = true := by
+          simpa [pathBits, List.append_assoc] using hpre1
+        have h2' : ((pref ++ s1.prefixBits) ++ (s2.wentRight :: pathBits rest2)).isPrefixOf (keyBits k) = true := by
+          simpa [pathBits, hpEq, List.append_assoc] using hpre2
+        obtain ⟨_, he1⟩ := isPrefixOf_elem_at_split (pref ++ s1.prefixBits) s1.wentRight (pathBits rest1) (keyBits k) h1'
+        obtain ⟨_, he2⟩ := isPrefixOf_elem_at_split (pref ++ s1.prefixBits) s2.wentRight (pathBits rest2) (keyBits k) h2'
+        exact he1.symm.trans he2
+      have hrec : computePath rest1 (leafHash k v) = computePath rest2 (branchHash rem lh rh) := by
+        cases h1 : s1.wentRight <;> rw [h1] at hdirEq <;> simp [h1, ← hdirEq] at hcmp
+        · exact (branchHash_inj hInj (by omega) (by omega) hcmp).2.1
+        · exact (branchHash_inj hInj (by omega) (by omega) hcmp).2.2
+      exact computePath_leaf_ne_nonInc_aux hInj rest1 rest2
+        (pref ++ s1.prefixBits ++ [s1.wentRight]) k v (.divergedBranch rem lh rh)
+        hv1 hv2 (by simpa [pathBits, List.append_assoc] using hpre1)
+        ⟨by simpa [pathBits, hpEq, hdirEq, List.append_assoc] using hpre2,
+         hremNe,
+         by simpa [pathBits, hpEq, hdirEq, List.append_assoc] using hlt,
+         by simpa [pathBits, hpEq, hdirEq, List.append_assoc] using hnoPre,
+         hrec⟩
+    | differentLeaf ek ev =>
+      obtain ⟨hpre2, hpreEk, hne, hcmp⟩ := hw
+      simp only [computePath] at hcmp
+      have hpEq : s1.prefixBits = s2.prefixBits := by
+        cases h1 : s1.wentRight <;> cases h2 : s2.wentRight <;> simp [h1, h2] at hcmp
+        · exact (branchHash_inj hInj (by omega) (by omega) hcmp).1
+        · exact (branchHash_inj hInj (by omega) (by omega) hcmp).1
+        · exact (branchHash_inj hInj (by omega) (by omega) hcmp).1
+        · exact (branchHash_inj hInj (by omega) (by omega) hcmp).1
+      have hdirEq : s1.wentRight = s2.wentRight := by
+        have h1' : ((pref ++ s1.prefixBits) ++ (s1.wentRight :: pathBits rest1)).isPrefixOf (keyBits k) = true := by
+          simpa [pathBits, List.append_assoc] using hpre1
+        have h2' : ((pref ++ s1.prefixBits) ++ (s2.wentRight :: pathBits rest2)).isPrefixOf (keyBits k) = true := by
+          simpa [pathBits, hpEq, List.append_assoc] using hpre2
+        obtain ⟨_, he1⟩ := isPrefixOf_elem_at_split (pref ++ s1.prefixBits) s1.wentRight (pathBits rest1) (keyBits k) h1'
+        obtain ⟨_, he2⟩ := isPrefixOf_elem_at_split (pref ++ s1.prefixBits) s2.wentRight (pathBits rest2) (keyBits k) h2'
+        exact he1.symm.trans he2
+      have hrec : computePath rest1 (leafHash k v) = computePath rest2 (leafHash ek ev) := by
+        cases h1 : s1.wentRight <;> rw [h1] at hdirEq <;> simp [h1, ← hdirEq] at hcmp
+        · exact (branchHash_inj hInj (by omega) (by omega) hcmp).2.1
+        · exact (branchHash_inj hInj (by omega) (by omega) hcmp).2.2
+      exact computePath_leaf_ne_nonInc_aux hInj rest1 rest2
+        (pref ++ s1.prefixBits ++ [s1.wentRight]) k v (.differentLeaf ek ev)
+        hv1 hv2 (by simpa [pathBits, List.append_assoc] using hpre1)
+        ⟨by simpa [pathBits, hpEq, hdirEq, List.append_assoc] using hpre2,
+         by simpa [pathBits, hpEq, hdirEq, List.append_assoc] using hpreEk,
+         hne, hrec⟩
+
+/-- **Theorem 1b (`hcbpt_non_inclusion_disjoint`):**
+    Under collision-free `BLAKE2b-512` (`HashInjective`), no key can simultaneously possess
+    both a valid `F8 40` `InclusionProof` and a valid `F8 41` `NonInclusionProof` against the
+    same 512-bit `H-CBPT` root! -/
+theorem hcbpt_non_inclusion_disjoint (hInj : HashInjective) {r : Digest64}
+    {pInc : InclusionProof} {pNon : NonInclusionProof}
+    (hInc : verifyInclusion r pInc = true)
+    (hNon : verifyNonInclusion r pNon = true) :
+    pInc.key ≠ pNon.key := by
+  intro hKey
+  unfold verifyInclusion at hInc
+  simp only [Bool.and_eq_true] at hInc
+  obtain ⟨⟨hval1, hpre1⟩, hcmp1B⟩ := hInc
+  have hcmp1 : computePath pInc.steps (leafHash pInc.key pInc.value) = r :=
+    (digest64_beq_iff _ _).mp hcmp1B
+  unfold verifyNonInclusion at hNon
+  cases hv2 : validSteps pNon.steps with
+  | false => simp [hv2] at hNon
+  | true =>
+    simp only [hv2, Bool.not_true, Bool.false_eq_true, ↓reduceIte] at hNon
+    rw [← hKey] at hNon
+    cases hw : pNon.witness with
+    | emptyTrie =>
+      rw [hw] at hNon
+      simp only [Bool.and_eq_true, List.isEmpty_iff] at hNon
+      have hrEq : r = emptyHash := (digest64_beq_iff _ _).mp hNon.2
+      exact computePath_leaf_ne_nonInc_aux hInj pInc.steps pNon.steps [] pInc.key pInc.value
+        .emptyTrie hval1 hv2 (by simpa using hpre1) ⟨hNon.1, hcmp1.trans hrEq⟩
+    | divergedBranch rem lh rh =>
+      rw [hw] at hNon
+      simp only [Bool.and_eq_true, Bool.not_eq_true', List.isEmpty_eq_false_iff,
+        decide_eq_true_eq] at hNon
+      obtain ⟨⟨⟨⟨h1, h2⟩, h3⟩, h4⟩, h5B⟩ := hNon
+      have h5 : computePath pNon.steps (branchHash rem lh rh) = r :=
+        (digest64_beq_iff _ _).mp h5B
+      exact computePath_leaf_ne_nonInc_aux hInj pInc.steps pNon.steps [] pInc.key pInc.value
+        (.divergedBranch rem lh rh) hval1 hv2 (by simpa using hpre1)
+        ⟨by simpa using h1, h2, by simpa using h3, by simpa using h4, hcmp1.trans h5.symm⟩
+    | differentLeaf ek ev =>
+      rw [hw] at hNon
+      simp only [Bool.and_eq_true] at hNon
+      obtain ⟨⟨⟨h1, h2⟩, h3B⟩, h4B⟩ := hNon
+      have h3 : ek ≠ pInc.key := (digest64_bne_iff _ _).mp h3B
+      have h4 : computePath pNon.steps (leafHash ek ev) = r :=
+        (digest64_beq_iff _ _).mp h4B
+      exact computePath_leaf_ne_nonInc_aux hInj pInc.steps pNon.steps [] pInc.key pInc.value
+        (.differentLeaf ek ev) hval1 hv2 (by simpa using hpre1)
+        ⟨by simpa using h1, by simpa using h2, h3, hcmp1.trans h4.symm⟩
+
+/-- Eager-pruning canonicality on 512-bit `H-CBPT`: inserting then deleting a sole key returns
+    exact `.empty` with `root = emptyHash` (history-independent!). -/
+theorem hcbpt_delete_singleton_empty (k v : Digest64) :
+    Ix.Crypto.Hcbpt512.delete (Ix.Crypto.Hcbpt512.insert Ix.Crypto.Hcbpt512.empty k v) k =
+      Ix.Crypto.Hcbpt512.empty ∧
+    Ix.Crypto.Hcbpt512.root (Ix.Crypto.Hcbpt512.delete
+      (Ix.Crypto.Hcbpt512.insert Ix.Crypto.Hcbpt512.empty k v) k) =
+      Ix.Crypto.Hcbpt512.emptyHash := by
+  simp [Ix.Crypto.Hcbpt512.insert, Ix.Crypto.Hcbpt512.insertSub, Ix.Crypto.Hcbpt512.delete,
+    Ix.Crypto.Hcbpt512.deleteAt, Ix.Crypto.Hcbpt512.empty, Ix.Crypto.Hcbpt512.root,
+    Ix.Crypto.Hcbpt512.nodeHash, digest64_beq_self]
+
+/-! ## 2. `.governanceClawback` & `.irrevocable` Theorems -/
+
+/-- **Theorem 2a (`governanceClawback_blocks_unilateral_and_early_overwrite`):**
+    On any `.governanceClawback timelockEpochs` delegation:
+    1. Any unilateral / hot-sequencer overwrite (`isClawbackExec = false`) is unconditionally rejected.
+    2. Any governance claw-back execution attempted before `max (noticeEpoch + timelockEpochs) executeAfterEpoch`
+       elapses (exact unbounded `Nat`, immune to `UInt64` wraparound!) is unconditionally rejected.
+    3. Any claw-back where `governanceQuorumAid` collides with the hot operational `activeKeyAddr`
+       is unconditionally rejected. -/
+theorem governanceClawback_blocks_unilateral_and_early_overwrite
+    (parentAuth : IxNSAuthClaim) (existing : IxNSDelegationClaim) (timelockEpochs : UInt64)
+    (hMode : existing.covenant.governanceMode = .governanceClawback timelockEpochs)
+    (currentEpoch newPolicySeq : UInt64) (qsig? : Option PqSignature) (verifyPq : PqSigVerifier) :
+    (validateParentMutationOfChild parentAuth existing currentEpoch newPolicySeq false qsig? verifyPq).isOk = false ∧
+    (∀ notice, existing.pendingClawback = some notice →
+      currentEpoch.toNat < max (notice.noticeEpoch.toNat + timelockEpochs.toNat) notice.executeAfterEpoch.toNat →
+      (validateParentMutationOfChild parentAuth existing currentEpoch newPolicySeq true qsig? verifyPq).isOk = false) ∧
+    (parentAuth.governanceQuorumAid = some parentAuth.activeKeyAddr →
+      (validateParentMutationOfChild parentAuth existing currentEpoch newPolicySeq true qsig? verifyPq).isOk = false) := by
+  refine ⟨?_, ?_, ?_⟩
+  · unfold validateParentMutationOfChild
+    split
+    · rfl
+    · rw [hMode]; rfl
+  · intro notice hNotice hEarly
+    unfold validateParentMutationOfChild
+    split
+    · rfl
+    · rw [hMode]
+      simp only [Bool.not_true, Bool.false_eq_true, ↓reduceIte, hNotice]
+      cases hGov : parentAuth.governanceQuorumAid with
+      | none => rfl
+      | some govAid =>
+        dsimp only
+        split
+        · rfl
+        · split
+          · rfl
+          · rfl
+  · intro hSameKey
+    unfold validateParentMutationOfChild
+    split
+    · rfl
+    · rw [hMode]
+      simp only [Bool.not_true, Bool.false_eq_true, ↓reduceIte]
+      cases existing.pendingClawback with
+      | none => rfl
+      | some notice =>
+        rw [hSameKey]
+        dsimp only
+        split
+        · rfl
+        · simp [addr_beq_self, Except.isOk, Except.toBool]
+
+/-- **Theorem 2b (`irrevocable_blocks_ancestor_overwrite`):**
+    On any `.irrevocable` alternate-root delegation, NO ancestor mutation (unilateral OR
+    claw-back, at ANY epoch, with ANY policySeq or signature) can EVER succeed! -/
+theorem irrevocable_blocks_ancestor_overwrite
+    (parentAuth : IxNSAuthClaim) (existing : IxNSDelegationClaim)
+    (hMode : existing.covenant.governanceMode = .irrevocable)
+    (currentEpoch newPolicySeq : UInt64) (isClawbackExec : Bool)
+    (qsig? : Option PqSignature) (verifyPq : PqSigVerifier) :
+    (validateParentMutationOfChild parentAuth existing currentEpoch newPolicySeq
+      isClawbackExec qsig? verifyPq).isOk = false := by
+  unfold validateParentMutationOfChild
+  split
+  · rfl
+  · rw [hMode]; rfl
+
+/-! ## 3. KERI Pre-Rotation & Strictly Monotonic `policySeq` Theorems -/
+
+/-- **Theorem 3a (`prerotation_blocks_hijack`):**
+    KERI pre-rotation unconditionally rejects key rotation when:
+    1. `auth.nextKeyDigest = some expected` and `Address.b2m16Pure newKeyBytes ≠ expected`, OR
+    2. `auth.nextKeyDigest = none` (unprecommitted rotation refused). -/
+theorem prerotation_blocks_hijack
+    (auth : IxNSAuthClaim) (newKeyBytes : ByteArray) (newSigAlg : SigAlg)
+    (newNextKeyDigest : Option Address) (newPolicySeq : UInt64) :
+    (∀ expected, auth.nextKeyDigest = some expected →
+      Address.b2m16Pure newKeyBytes ≠ expected →
+      (validateKeyRotation auth newKeyBytes newSigAlg newNextKeyDigest newPolicySeq).isOk = false) ∧
+    (auth.nextKeyDigest = none →
+      (validateKeyRotation auth newKeyBytes newSigAlg newNextKeyDigest newPolicySeq).isOk = false) := by
+  refine ⟨?_, ?_⟩
+  · intro expected hDig hNe
+    unfold validateKeyRotation
+    split
+    · rfl
+    · split
+      · rfl
+      · rw [hDig]
+        have hbne : (Address.b2m16Pure newKeyBytes != expected) = true := addr_bne_of_ne hNe
+        simp [hbne, Except.isOk, Except.toBool]
+  · intro hNone
+    unfold validateKeyRotation
+    split
+    · rfl
+    · split
+      · rfl
+      · rw [hNone]; rfl
+
+/-- **Theorem 3b (`policySeq_monotonic_blocks_rollback`):**
+    Any policy update or envelope carrying `proposed ≤ current` (`CVE-2026-44544`) is
+    unconditionally rejected by `validatePolicySeq` and `applyUpdateEnvelope`! -/
+theorem policySeq_monotonic_blocks_rollback
+    (current proposed : UInt64) (hle : proposed ≤ current) :
+    validatePolicySeq current proposed = .error (.policySeqRollback current proposed) ∧
+    (∀ (st : ZoneState) (env : IxNSUpdateEnvelope) (v : PqSigVerifier) (hist : Bool),
+      st.auth.policySeq = current → env.policySeq = proposed →
+      (applyUpdateEnvelope st env v hist).isOk = false) := by
+  have hnotgt : ¬ (proposed > current) := by
+    intro hgt
+    have := UInt64.lt_iff_toNat_lt.mp hgt
+    have := UInt64.le_iff_toNat_le.mp hle
+    omega
+  have hvp : validatePolicySeq current proposed = .error (.policySeqRollback current proposed) := by
+    unfold validatePolicySeq; simp [hnotgt]
+  refine ⟨hvp, ?_⟩
+  intro st env v hist hCur hProp
+  unfold applyUpdateEnvelope
+  by_cases h1 : (env.zoneAid != st.auth.aid) = true
+  · simp [h1, throw, throwThe, MonadExceptOf.throw, bind, Except.bind, Except.isOk, Except.toBool]
+  · by_cases h2 : (env.expectedEpochSeq != st.epochSeq) = true
+    · simp [h1, h2, throw, throwThe, MonadExceptOf.throw, bind, Except.bind, Except.isOk, Except.toBool]
+    · simp [h1, h2, hCur, hProp, hvp, bind, Except.bind, Except.isOk, Except.toBool]
+
+/-! ## 4. Prefix Confinement & Monotonic `SubtreePredicate` Theorems -/
+
+/-- **Theorem 4a (`delegation_prefix_confined`):**
+    Any delegated writer targeting a `Lean.Name` outside its `E8 21` `deleg.prefix_` is
+    unconditionally rejected with `AuthError.prefixOutOfScope`! -/
+theorem delegation_prefix_confined
+    (deleg : IxNSDelegationClaim) (target : NsName) (citedEpoch : UInt64)
+    (hOut : deleg.prefix_.isPrefixOf target = false) :
+    validateDelegationWrite deleg target citedEpoch = .error (.prefixOutOfScope deleg.prefix_ target) := by
+  unfold validateDelegationWrite
+  simp [hOut]
+
+/-- **Theorem 4b (`subtreePredicate_monotonic`):**
+    1. If `parent.subsumes child = true`, EVERY claim satisfying `child` MUST also satisfy `parent`
+       (sub-delegations can only strengthen, never weaken, ancestor registrar predicates!).
+    2. Under `.mathlib.*`'s `requireCheck (zeroSorry := true) (uncond := true) .qrom128HashOnly`,
+       ANY `sorry`-tainted theorem (`zeroSorry = false`) is unconditionally rejected! -/
+theorem subtreePredicate_monotonic :
+    (∀ parent child claim,
+      SubtreePredicate.subsumes parent child = true →
+      SubtreePredicate.satisfiedBy child claim = true →
+      SubtreePredicate.satisfiedBy parent claim = true) ∧
+    (∀ unc sec,
+      (SubtreePredicate.requireCheck true true .qrom128HashOnly).satisfiedBy
+        (.checkClaim false unc sec) = false) := by
+  refine ⟨?_, ?_⟩
+  · intro parent child claim hSub hSat
+    cases parent with
+    | any => rfl
+    | requireCheck pZs pUnc pSec =>
+      cases child with
+      | requireCheck cZs cUnc cSec =>
+        cases claim with
+        | checkClaim zs unc sec =>
+          simp only [SubtreePredicate.subsumes, Bool.and_eq_true, Bool.or_eq_true,
+            Bool.not_eq_true', decide_eq_true_eq] at hSub
+          simp only [SubtreePredicate.satisfiedBy, Bool.and_eq_true, Bool.or_eq_true,
+            Bool.not_eq_true', decide_eq_true_eq] at hSat ⊢
+          obtain ⟨⟨hZsSub, hUncSub⟩, hSecSub⟩ := hSub
+          obtain ⟨⟨⟨hZsSat, hUncSat⟩, hSecSat⟩, hProd⟩ := hSat
+          refine ⟨⟨⟨?_, ?_⟩, ?_⟩, hProd⟩
+          · rcases hZsSub with h | h
+            · exact Or.inl h
+            · rcases hZsSat with h' | h'
+              · rw [h] at h'; cases h'
+              · exact Or.inr h'
+          · rcases hUncSub with h | h
+            · exact Or.inl h
+            · rcases hUncSat with h' | h'
+              · rw [h] at h'; cases h'
+              · exact Or.inr h'
+          · omega
+        | _ => simp [SubtreePredicate.satisfiedBy] at hSat
+      | _ => simp [SubtreePredicate.subsumes] at hSub
+    | requireEval pD =>
+      cases pD with
+      | none =>
+        cases child with
+        | requireEval cD =>
+          cases claim with
+          | evalClaim _ => rfl
+          | _ => cases cD <;> simp [SubtreePredicate.satisfiedBy] at hSat
+        | _ => simp [SubtreePredicate.subsumes] at hSub
+      | some d1 =>
+        cases child with
+        | requireEval cD =>
+          cases cD with
+          | none => simp [SubtreePredicate.subsumes] at hSub
+          | some d2 =>
+            simp only [SubtreePredicate.subsumes] at hSub
+            have heq : d1 = d2 := (addr_beq_iff d1 d2).mp hSub
+            subst heq
+            exact hSat
+        | _ => simp [SubtreePredicate.subsumes] at hSub
+    | requireCompile pS =>
+      cases child with
+      | requireCompile cS =>
+        cases claim with
+        | compileClaim vs =>
+          cases pS <;> cases cS <;> cases vs <;>
+            simp_all [SubtreePredicate.subsumes, SubtreePredicate.satisfiedBy]
+        | _ => simp [SubtreePredicate.satisfiedBy] at hSat
+      | _ => simp [SubtreePredicate.subsumes] at hSub
+    | requireAuthorityOnly =>
+      cases child with
+      | requireAuthorityOnly => exact hSat
+      | _ => simp [SubtreePredicate.subsumes] at hSub
+    | requireCustom a1 =>
+      cases child with
+      | requireCustom a2 =>
+        simp only [SubtreePredicate.subsumes] at hSub
+        have heq : a1 = a2 := (addr_beq_iff a1 a2).mp hSub
+        subst heq
+        exact hSat
+      | _ => simp [SubtreePredicate.subsumes] at hSub
+  · intro unc sec
+    rfl
+
+/-! ## 5. Stage-0b Blind Notary Anti-Rollback & Equivocation Detection Theorem -/
+
+/-- **Theorem 5 (`notary_rejects_rollback_and_detects_equivocation`):**
+    1. Blind `ixde-notary` refuses any checkpoint with `proposed.epochSeq ≤ latest.latestEpochSeq`,
+       leaving its state unchanged and returning `.conflict409 latest.latestCheckpoint`!
+    2. Client HWM rejects any valid notary checkpoint with `cp.epochSeq < prev.seenEpoch` as
+       `.rejectedRollback`!
+    3. If the same notary signs two checkpoints at the exact same `(zoneAid, epochSeq)` with
+       distinct `stateRoot`s, client HWM emits `.equivocationDetected fp` with `fp.verify verifyPq = true`! -/
+theorem notary_rejects_rollback_and_detects_equivocation :
+    (∀ (st : NotaryState) (proposed : EpochCheckpointV1) (signFn : NotarySigner) (latest : NotaryRow),
+      st.notaryAlg.isSovereignHashOnly = true →
+      (proposed.version = 0x0006 ∨ proposed.version = 0x0100) →
+      st.findRow? proposed.zoneAid = some latest →
+      proposed.epochSeq ≤ latest.latestEpochSeq →
+      ∃ reason, st.submitCheckpoint proposed signFn = (st, .conflict409 latest.latestCheckpoint reason)) ∧
+    (∀ (tbl : ClientHwmTable) (cp : EpochCheckpointV1) (verifyPq : PqSigVerifier)
+       (notaryAid : Address) (prev : ClientHwmEntry),
+      EquivocationFraudProof.verifySingleNotaryCheckpoint verifyPq cp = some notaryAid →
+      tbl.find? cp.zoneAid = some prev →
+      cp.epochSeq < prev.seenEpoch →
+      tbl.checkAndAdvance cp verifyPq = .rejectedRollback prev.seenEpoch cp.epochSeq) ∧
+    (∀ (tbl : ClientHwmTable) (cp : EpochCheckpointV1) (verifyPq : PqSigVerifier)
+       (notaryAid : Address) (prev : ClientHwmEntry),
+      EquivocationFraudProof.verifySingleNotaryCheckpoint verifyPq cp = some notaryAid →
+      EquivocationFraudProof.verifySingleNotaryCheckpoint verifyPq prev.checkpoint = some notaryAid →
+      tbl.find? cp.zoneAid = some prev →
+      prev.checkpoint.zoneAid = cp.zoneAid →
+      prev.checkpoint.epochSeq = prev.seenEpoch →
+      cp.epochSeq = prev.seenEpoch →
+      cp.stateRoot ≠ prev.checkpoint.stateRoot →
+      tbl.checkAndAdvance cp verifyPq = .equivocationDetected { cp1 := prev.checkpoint, cp2 := cp } ∧
+      ({ cp1 := prev.checkpoint, cp2 := cp } : EquivocationFraudProof).verify verifyPq = true) := by
+  refine ⟨?_, ?_, ?_⟩
+  · intro st proposed signFn latest hAlg hVer hRow hLe
+    unfold NotaryState.submitCheckpoint
+    rcases hVer with hv | hv <;> simp [hAlg, hv, hRow, hLe]
+  · intro tbl cp verifyPq notaryAid prev hSig hPrev hLt
+    unfold ClientHwmTable.checkAndAdvance
+    simp [hSig, hPrev, hLt]
+  · intro tbl cp verifyPq notaryAid prev hSig1 hSigPrev hPrev hZone hPrevEp hEqEp hDiffRoot
+    have hNeRoot : (cp.stateRoot == prev.checkpoint.stateRoot) = false :=
+      addr_beq_false_of_ne hDiffRoot
+    have hNeRootSym : (prev.checkpoint.stateRoot == cp.stateRoot) = false :=
+      addr_beq_false_of_ne (Ne.symm hDiffRoot)
+    refine ⟨?_, ?_⟩
+    · unfold ClientHwmTable.checkAndAdvance
+      simp [hSig1, hPrev, hEqEp, hNeRoot, hSigPrev, addr_beq_self]
+    · unfold EquivocationFraudProof.verify
+      simp [hZone, hPrevEp, hEqEp, hNeRootSym, hSigPrev, hSig1, addr_bne_self, addr_beq_self]
+
+/-! ## 6. Zero-Recheck Global Rename & Conflict-Surfacing Merge Theorems -/
+
+/-- **Theorem 6a (`rename_preserves_ixon_addresses`):**
+    Renaming `oldName → newName` via `renameInNameMap` / `renameInFrozenEnv` preserves the
+    EXACT ordered list of `ConstantV6` `64 B` `B2M16` `Address`es (`0` address changes,
+    `0` kernel re-checks, `0` `IxCC` recompilations)! -/
+theorem rename_preserves_ixon_addresses
+    (env : FrozenEnvInputs) (oldName newName : NsName) :
+    (renameInNameMap env.nameMap oldName newName).map Prod.snd = env.nameMap.map Prod.snd ∧
+    (renameInFrozenEnv env oldName newName).nameMap.map Prod.snd = env.nameMap.map Prod.snd := by
+  have h : (renameInNameMap env.nameMap oldName newName).map Prod.snd = env.nameMap.map Prod.snd := by
+    unfold renameInNameMap
+    rw [List.map_map]
+    rfl
+  exact ⟨h, h⟩
+
+/-- **Theorem 6b (`merge_surfaces_simp_and_instance_conflicts`):**
+    3-way semantic merge (`mergeFrozenEnvs`) NEVER silently unions:
+    1. Competing new `@[simp]` rules targeting the same `targetHead` across `left` and `right` →
+       surfaces `EnvConflict.simpConflict` (`isClean = false`)!
+    2. Competing new equal-priority typeclass instances for the same `className` across `left`
+       and `right` → surfaces `EnvConflict.instanceConflict` (`isClean = false`)! -/
+theorem merge_surfaces_simp_and_instance_conflicts (base left right : FrozenEnvInputs) :
+    (∀ rL rR,
+      rL ∈ left.simpTable → rR ∈ right.simpTable →
+      base.simpTable.contains rL = false → base.simpTable.contains rR = false →
+      rL ≠ rR → rL.targetHead = rR.targetHead →
+      EnvConflict.simpConflict rL.targetHead rL rR ∈ (mergeFrozenEnvs base left right).conflicts ∧
+      (mergeFrozenEnvs base left right).isClean = false) ∧
+    (∀ iL iR,
+      iL ∈ left.instanceTable → iR ∈ right.instanceTable →
+      base.instanceTable.contains iL = false → base.instanceTable.contains iR = false →
+      iL ≠ iR → iL.className = iR.className → iL.priority = iR.priority →
+      EnvConflict.instanceConflict iL.className iL.priority iL iR ∈
+        (mergeFrozenEnvs base left right).conflicts ∧
+      (mergeFrozenEnvs base left right).isClean = false) := by
+  refine ⟨?_, ?_⟩
+  · intro rL rR hL hR hNotBL hNotBR hNe hHead
+    have hMemSimp : EnvConflict.simpConflict rL.targetHead rL rR ∈
+        detectSimpConflicts base.simpTable left.simpTable right.simpTable := by
+      unfold detectSimpConflicts
+      rw [List.mem_flatMap]
+      refine ⟨rL, List.mem_filter.mpr ⟨hL, by simp [hNotBL]⟩, ?_⟩
+      rw [List.mem_filterMap]
+      refine ⟨rR, List.mem_filter.mpr ⟨hR, by simp [hNotBR]⟩, ?_⟩
+      have hbne : (rL != rR) = true := simpRule_bne_of_ne hNe
+      simp [hbne, hHead, nsName_beq_self]
+    have hMem : EnvConflict.simpConflict rL.targetHead rL rR ∈
+        (mergeFrozenEnvs base left right).conflicts := by
+      unfold mergeFrozenEnvs
+      dsimp only
+      exact List.mem_append_left _ (List.mem_append_right _ hMemSimp)
+    refine ⟨hMem, ?_⟩
+    unfold EnvMergeResult.isClean
+    cases hc : (mergeFrozenEnvs base left right).conflicts with
+    | nil => rw [hc] at hMem; cases hMem
+    | cons _ _ => rfl
+  · intro iL iR hL hR hNotBL hNotBR hNe hCls hPrio
+    have hMemInst : EnvConflict.instanceConflict iL.className iL.priority iL iR ∈
+        detectInstanceConflicts base.instanceTable left.instanceTable right.instanceTable := by
+      unfold detectInstanceConflicts
+      rw [List.mem_flatMap]
+      refine ⟨iL, List.mem_filter.mpr ⟨hL, by simp [hNotBL]⟩, ?_⟩
+      rw [List.mem_filterMap]
+      refine ⟨iR, List.mem_filter.mpr ⟨hR, by simp [hNotBR]⟩, ?_⟩
+      have hbne : (iL != iR) = true := instEntry_bne_of_ne hNe
+      simp [hbne, hCls, hPrio, nsName_beq_self]
+    have hMem : EnvConflict.instanceConflict iL.className iL.priority iL iR ∈
+        (mergeFrozenEnvs base left right).conflicts := by
+      unfold mergeFrozenEnvs
+      dsimp only
+      exact List.mem_append_right _ hMemInst
+    refine ⟨hMem, ?_⟩
+    unfold EnvMergeResult.isClean
+    cases hc : (mergeFrozenEnvs base left right).conflicts with
+    | nil => rw [hc] at hMem; cases hMem
+    | cons _ _ => rfl
+
+/-! ## 7. Compile-Time Axiom Audit & Zero-JSON Import Fences -/
+
+#guard_module_axioms_under IxDE.IxNS
+
+/-- info: 'IxDE.IxNS.Proof.hcbpt_inclusion_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms hcbpt_inclusion_sound
+
+/-- info: 'IxDE.IxNS.Proof.hcbpt_non_inclusion_disjoint' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms hcbpt_non_inclusion_disjoint
+
+/--
+info: 'IxDE.IxNS.Proof.governanceClawback_blocks_unilateral_and_early_overwrite' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound]
+-/
+#guard_msgs in #print axioms governanceClawback_blocks_unilateral_and_early_overwrite
+
+/-- info: 'IxDE.IxNS.Proof.irrevocable_blocks_ancestor_overwrite' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms irrevocable_blocks_ancestor_overwrite
+
+/-- info: 'IxDE.IxNS.Proof.prerotation_blocks_hijack' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms prerotation_blocks_hijack
+
+/-- info: 'IxDE.IxNS.Proof.policySeq_monotonic_blocks_rollback' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms policySeq_monotonic_blocks_rollback
+
+/-- info: 'IxDE.IxNS.Proof.delegation_prefix_confined' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms delegation_prefix_confined
+
+/-- info: 'IxDE.IxNS.Proof.subtreePredicate_monotonic' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms subtreePredicate_monotonic
+
+/--
+info: 'IxDE.IxNS.Proof.notary_rejects_rollback_and_detects_equivocation' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound]
+-/
+#guard_msgs in #print axioms notary_rejects_rollback_and_detects_equivocation
+
+/-- info: 'IxDE.IxNS.Proof.rename_preserves_ixon_addresses' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms rename_preserves_ixon_addresses
+
+/-- info: 'IxDE.IxNS.Proof.merge_surfaces_simp_and_instance_conflicts' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms merge_surfaces_simp_and_instance_conflicts
+
+-- Compile-time Zero-JSON Import Fence across EVERY `IxDE.IxNS*` module!
+open Lean Elab Command in
+run_cmd do
+  let env ← getEnv
+  let mods := env.header.moduleNames.filter fun m =>
+    `IxDE.IxNS == m || (`IxDE.IxNS).isPrefixOf m
+  if mods.size < 6 then
+    throwError m!"IxNS zero-JSON fence: expected >= 6 IxDE.IxNS modules, got {mods.size}"
+  for modName in mods do
+    let some idx := env.getModuleIdx? modName
+      | throwError m!"IxNS zero-JSON fence: missing module index for {modName}"
+    let some mdata := env.header.moduleData[idx]?
+      | throwError m!"IxNS zero-JSON fence: missing module data for {modName}"
+    for imp in mdata.imports do
+      if `Lean.Data.Json == imp.module || (`Lean.Data.Json).isPrefixOf imp.module then
+        throwError m!"IxNS zero-JSON fence: forbidden JSON import `{imp.module}` in `{modName}`"
+
+end IxDE.IxNS.Proof
