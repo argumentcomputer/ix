@@ -497,6 +497,7 @@ IxOS GPU compute applies the same isolated-driver, zero-DMA-UAF, capability-atte
 | `IxOS.NativeCompile` / `ixos-compile-native` | Self-hosted 100% static zero-libc `.o → .ixsip` / `.ixsip → ELF64` compiler CLI (`IxOS/scripts/build_native_ixos_compile.sh`, `IxOS/tender/native_compile_cli.c`), compiled directly via `ixcc` (`0` undefined symbols, bit-for-bit identical to host `ixos-compile`) |
 | `IxOS.ElfPackSip` | 100% pure-Ix live in-OS `.o → .ixsip` Packer SIP (`runElfPackActor`): reads `.o` chunks over `DirCap`, packs via `IxOS.ElfPack.packElfList` inside its multi-slab heap, writes `.ixsip` back over `DirCap`, streams it into the live Monitor via `stageCodeChunk`, and spawns the freshly packed SIP live |
 | `IxOS.SelfHost.*` / `ixcc-native` | Self-hosted 100% static zero-libc 32-stage `Ixon → x86-64 ELF64 / .ixsip` compiler backend (`IxOS/scripts/build_native_ixcc.sh`, `IxOS/tender/native_ixcc_cli.c`), verified to a 100% bit-for-bit Stage 2 == Stage 3 self-hosting bootstrap fixed point (`--bootstrap`) with zero Lean runtime and zero libc |
+| `IxOS.DevCompiler.*` / `ixcc-dev` | Fast development compiler (`Abi`, `X86Emit`, `IxonDecode`, `UnitCompile`, `Proof`) with **per-Ixon-definition separate compilation** and two-level content caching (`L1` `(addr, prof, flags)` → `L2` body-independent `templateHash` over AST-canonicalized ref indices + `CalleeSig`s, proved in `IxOS.DevCompiler.Proof`). Compiles each reachable constant in parallel via pure-Ix `devCompileUnitRun` into relocatable `.ixobj` (`"IXDO"\x01`), links in `< 1 ms` with D20 binary-search closure dispatch and a 19 KiB zero-libc uniform runtime (`ixdev_rt.c`), and emits `.o`, `.ixsip` (`--ixos` fuel + slab), or static seccomp `--exe [--stdin]` (`140 MB` `dev_unit.ixe` compiles in **91 ms cold / 33 ms warm** vs. `190,674 ms` in `ixcc-native --no-opt`) |
 | `ixos-compile` (`IxOSCompile.Main`) | Host CLI: `pack <in.o> -o <out.ixsip> [--entry ...] [--param <word\|frozen\|owned\|chan-send\|chan-recv>:<hex64>] [--ret <hex64>] [--sign-recheck <ed25519SeedHex64>] [--stark-proof <vkHex64> <claimFile> <proofFile>] [--standalone-elf <out.elf>]`, `keygen <ed25519SeedHex64>`, `elf <in.ixsip> -o <out.elf>`, `inspect <in.ixsip>` |
 | `ixosd` (`IxOSDaemon.Main` + `IxOS/tender/`) | Multi-core living runtime daemon (`--cores N`, defaulting to host CPU count; `--slabs N`, `--fuel-quantum N`, `--socket PATH`, `--store-dir PATH`, `--mount PATH [--mount-ro]`, `--net-loopback \| --net-allow-all`, `--net-port-range MIN:MAX`, `--gpu-dev <path\|auto\|sw>`, `--pinned-vk HEX64`, `--stark-verifier PATH`, `--dev-allow-unsigned`), executing verified `MonitorState.step` + `AdmissionVerify` on the Monitor thread while $K$ CPU-pinned worker pthreads save/restore full GPR + XMM (`xmm0..xmm15`) context, enforce `IXOS_IO_GPU_{MMAP,MUNMAP}_BO` & the vendor-gated DRM ioctl allowlist (`IxOS/tender/ixos_gpu_hw.h`), and run native `.pure`, `.monadic`, `.monadicStep`, and persistent-heap `.actor` `.ixsip` code |
 | `ixosctl` (`IxOSCtl.Main`) | Control-plane CLI over `ixosd`'s Unix socket: `ping`, `account`, `load`, `lookup`, `spawn`, `spawn-pair`, `spawn-bidir`, `spawn-fs`, `spawn-fs-bidir`, `spawn-net`, `spawn-net-bidir`, `spawn-gpu`, `spawn-gpu-bidir`, `open-chan`, `ps`, `memstat`, `kill`, `kill-account`, `shutdown` |
@@ -722,6 +723,18 @@ nix develop --command bash IxOS/demos/run_native_monitor_demo.sh
 nix develop --command bash IxOS/scripts/build_native_ixos_compile.sh
 nix develop --command bash IxOS/scripts/build_native_ixcc.sh --bootstrap
 nix develop --command bash IxOS/demos/run_selfhost_backend_demo.sh
+
+# Build & benchmark the fast per-Ixon-definition content-cached dev compiler (`ixcc-dev`):
+#   - 100% static zero-libc binary (`IxOS/.lake/build/bin/ixcc-dev`) compiling each reachable Ixon
+#     definition independently in parallel with L1 addr + L2 `templateHash` caching (1-leaf body edit
+#     recompiles ONLY 1 definition while all callers hit L2 despite rotated Merkle addresses)
+#   - verifies correctness parity vs `ixcc-native --no-opt` (O(1)-stack tail loops, `BigNat`, user
+#     inductives/`casesOn`/closures/PAPs, `UInt64`/`Array`/`ByteArray`/`String`, `--exe --stdin`),
+#     L1/L2 caching + signature-change ABI invalidation, live `--ixsip --ixos` actor execution on
+#     4-core `ixosd-native` (0 leaked slabs), and compilation-speed benchmarks on `dev_unit.ixe`
+#     (91 ms cold / 33 ms warm vs 190,674 ms `ixcc-native --no-opt`) & `stage0_ixon.ixe` (99 ms cold / 31 ms warm)
+nix develop --command bash IxOS/scripts/build_native_ixcc_dev.sh
+nix develop --command bash IxOS/demos/run_ixcc_dev_demo.sh
 
 # Run the Zero-Ambient-Authority Capabilities & 100% Pure-Ix Steward SIP demo:
 #   - compiles `IxStewardApps.lean` (`IxOS.Steward`: Steward service, confined client, and
