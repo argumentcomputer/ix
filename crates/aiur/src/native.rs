@@ -6769,6 +6769,7 @@ mod tests {
     let prog = Program {
       version: VERSION,
       modulus: 0xffff_ffff_0000_0001,
+      no_memoize: false,
       enums: vec![],
       tables: vec![],
       maps: vec![],
@@ -6787,6 +6788,7 @@ mod tests {
             },
             Instruction::Ret { value: vec![2] },
           ],
+          is_mutable: false,
         },
         Function {
           name: "rec".into(),
@@ -6806,6 +6808,7 @@ mod tests {
             Instruction::Call { function: 1, args: vec![2], dest: vec![3] },
             Instruction::Ret { value: vec![3] },
           ],
+          is_mutable: false,
         },
       ],
       entries: vec![Entry {
@@ -6837,12 +6840,19 @@ mod tests {
       frames: vec![],
       pending: crate::refs::Pending::default(),
       tallies: vec![],
+      clock: 0,
+      pending_ram: vec![],
+      pending_subcalls: vec![],
+      push_marks: vec![],
       demand: None,
       record: Execution {
         hints: hints.bindings.clone(),
         output: vec![],
         queries,
         memory,
+        ram: Default::default(),
+        mutable_queries: Default::default(),
+        final_clock: 0,
         instructions: 0,
         native_stack_bytes: 0,
         host_population: Default::default(),

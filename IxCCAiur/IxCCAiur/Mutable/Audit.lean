@@ -108,7 +108,7 @@ namespace IxCCAiur.Mutable.Audit
 #guard_msgs (whitespace := lax) in
 #print axioms IxCCAiur.Mutable.PrimSpec.goldilocks_smallCast
 
-/-- info: 'IxCCAiur.Mutable.PrimSpec.primProgram_noMemoize' depends on axioms: [propext] -/
+/-- info: 'IxCCAiur.Mutable.PrimSpec.primProgram_noMemoize' depends on axioms: [propext, Classical.choice] -/
 #guard_msgs (whitespace := lax) in
 #print axioms IxCCAiur.Mutable.PrimSpec.primProgram_noMemoize
 
@@ -240,7 +240,7 @@ namespace IxCCAiur.Mutable.Audit
 #guard_msgs (whitespace := lax) in
 #print axioms IxCCAiur.Mutable.PrimSpec.p_mask_u8_u32_sound
 
-/-- info: 'IxCCAiur.Mutable.PrimSpec.primTables_check_eq' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCCAiur.Mutable.PrimSpec.primTables_check_eq' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms IxCCAiur.Mutable.PrimSpec.primTables_check_eq
 
@@ -250,11 +250,11 @@ namespace IxCCAiur.Mutable.Audit
 
 /-! ### 3. Perceus/FBIP & `MutSlice<Val>` Runtime Helpers (`Runtime`) -/
 
-/-- info: 'IxCCAiur.Mutable.runtimeFunctions_allMutable' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCCAiur.Mutable.runtimeFunctions_allMutable' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms IxCCAiur.Mutable.runtimeFunctions_allMutable
 
-/-- info: 'IxCCAiur.Mutable.runtimeFunctions_noImmutablePtrs' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCCAiur.Mutable.runtimeFunctions_noImmutablePtrs' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms IxCCAiur.Mutable.runtimeFunctions_noImmutablePtrs
 
@@ -262,7 +262,7 @@ namespace IxCCAiur.Mutable.Audit
 #guard_msgs (whitespace := lax) in
 #print axioms IxCCAiur.Mutable.defaultPrimFns_allPure
 
-/-- info: 'IxCCAiur.Mutable.defaultPrimFns_noImmutablePtrs' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCCAiur.Mutable.defaultPrimFns_noImmutablePtrs' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms IxCCAiur.Mutable.defaultPrimFns_noImmutablePtrs
 
@@ -302,7 +302,7 @@ namespace IxCCAiur.Mutable.Audit
 
 /-! ### 5. Physical Full-RC Leaking & `ArrOp` Heap Model (`HeapModel`) -/
 
-/-- info: 'IxCCAiur.Mutable.HeapModel.SimHeap.empty' depends on axioms: [propext] -/
+/-- info: 'IxCCAiur.Mutable.HeapModel.SimHeap.empty' depends on axioms: [propext, Classical.choice] -/
 #guard_msgs (whitespace := lax) in
 #print axioms IxCCAiur.Mutable.HeapModel.SimHeap.empty
 
@@ -334,7 +334,7 @@ namespace IxCCAiur.Mutable.Audit
 #guard_msgs (whitespace := lax) in
 #print axioms IxCCAiur.Mutable.HeapModel.simHeap_reuseSlot_backward
 
-/-- info: 'IxCCAiur.Mutable.HeapModel.simHeap_dropSlot' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCCAiur.Mutable.HeapModel.simHeap_dropSlot' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms IxCCAiur.Mutable.HeapModel.simHeap_dropSlot
 

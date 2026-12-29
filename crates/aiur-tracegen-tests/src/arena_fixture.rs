@@ -18,11 +18,13 @@ pub fn build() -> (CheckedProgram, TraceArtifact) {
   let program = Program {
     version: VERSION,
     modulus: GOLDILOCKS_MODULUS,
+    no_memoize: false,
     functions: vec![Function {
       name: "root".into(),
       params: vec![Type::Field, Type::Field],
       result: Type::Field,
       registers: 6,
+      is_mutable: false,
       code: vec![
         Instruction::Hint {
           channel: "ixvm.io.read".into(),

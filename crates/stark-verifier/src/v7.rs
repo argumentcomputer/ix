@@ -962,11 +962,13 @@ mod tests {
     let raw = RawProgram {
       version: VERSION,
       modulus: Val::ORDER_U64,
+      no_memoize: false,
       functions: vec![Function {
         name: "square_plus_one".into(),
         params: vec![Type::Field],
         result: Type::Field,
         registers: 4,
+        is_mutable: false,
         code: vec![
           Instruction::Binary {
             dest: 1,

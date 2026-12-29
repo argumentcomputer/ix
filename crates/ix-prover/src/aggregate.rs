@@ -8207,6 +8207,7 @@ mod tests {
       let raw = RawProgram {
         version: VERSION,
         modulus: multi_stark::types::Val::ORDER_U64,
+        no_memoize: false,
         functions: vec![
           Function {
             name: entry_name.into(),
@@ -8214,6 +8215,7 @@ mod tests {
             result: Type::Tuple { items: vec![] },
             registers: next,
             code,
+            is_mutable: false,
           },
           Function {
             name: "tagkey_ref".into(),
@@ -8221,6 +8223,7 @@ mod tests {
             result: Type::Tuple { items: vec![] },
             registers: 65,
             code: helper_code,
+            is_mutable: false,
           },
         ],
         enums: vec![],
@@ -8246,12 +8249,14 @@ mod tests {
     let aggr_raw = RawProgram {
       version: VERSION,
       modulus: multi_stark::types::Val::ORDER_U64,
+      no_memoize: false,
       functions: vec![Function {
         name: AGGR_ENTRY.into(),
         params: vec![Type::Field; 16],
         result: Type::Tuple { items: vec![] },
         registers: 16,
         code: vec![Instruction::Ret { value: vec![] }],
+        is_mutable: false,
       }],
       enums: vec![],
       tables: vec![],
@@ -8386,6 +8391,7 @@ mod tests {
     let ixvm_raw = RawProgram {
       version: VERSION,
       modulus: multi_stark::types::Val::ORDER_U64,
+      no_memoize: false,
       functions: vec![
         Function {
           name: ixvm::IXVM_ENTRY.into(),
@@ -8393,6 +8399,7 @@ mod tests {
           result: Type::Tuple { items: vec![] },
           registers: reg,
           code: ixvm_code,
+          is_mutable: false,
         },
         Function {
           name: "worker".into(),
@@ -8400,6 +8407,7 @@ mod tests {
           result: Type::Field,
           registers: 1,
           code: vec![Instruction::Ret { value: vec![0] }],
+          is_mutable: false,
         },
       ],
       enums: vec![],
@@ -8508,12 +8516,14 @@ mod tests {
     let aggr_raw = RawProgram {
       version: VERSION,
       modulus: multi_stark::types::Val::ORDER_U64,
+      no_memoize: false,
       functions: vec![Function {
         name: AGGR_ENTRY.into(),
         params: vec![Type::Field; 16],
         result: Type::Tuple { items: vec![] },
         registers: 16,
         code: vec![Instruction::Ret { value: vec![] }],
+        is_mutable: false,
       }],
       enums: vec![],
       tables: vec![],
@@ -9011,6 +9021,7 @@ mod tests {
       let raw = RawProgram {
         version: VERSION,
         modulus: multi_stark::types::Val::ORDER_U64,
+        no_memoize: false,
         enums: vec![],
         tables: vec![],
         maps: vec![],
@@ -9040,6 +9051,7 @@ mod tests {
             },
             Instruction::Ret { value: vec![] },
           ],
+          is_mutable: false,
         }],
         entries: vec![Entry {
           name: ixvm::IXVM_ENTRY.into(),
@@ -9092,6 +9104,7 @@ mod tests {
     let aggr_raw = RawProgram {
       version: VERSION,
       modulus: multi_stark::types::Val::ORDER_U64,
+      no_memoize: false,
       enums: vec![],
       tables: vec![],
       maps: vec![],
@@ -9101,6 +9114,7 @@ mod tests {
         result: Type::Tuple { items: vec![] },
         registers: 16,
         code: vec![Instruction::Ret { value: vec![] }],
+        is_mutable: false,
       }],
       entries: vec![Entry {
         name: AGGR_ENTRY.into(),
@@ -9652,12 +9666,14 @@ mod tests {
       let raw = RawProgram {
         version: VERSION,
         modulus: multi_stark::types::Val::ORDER_U64,
+        no_memoize: false,
         functions: vec![Function {
           name: name.into(),
           params: vec![Type::Field; arity],
           result: Type::Tuple { items: vec![] },
           registers: arity,
           code: vec![Instruction::Ret { value: vec![] }],
+          is_mutable: false,
         }],
         enums: vec![],
         tables: vec![],

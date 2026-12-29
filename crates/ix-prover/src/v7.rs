@@ -1443,6 +1443,7 @@ mod tests {
     let raw = RawProgram {
       version: VERSION,
       modulus: Val::ORDER_U64,
+      no_memoize: false,
       functions: vec![Function {
         name: "cube_plus_one".into(),
         params: vec![Type::Field],
@@ -1470,6 +1471,7 @@ mod tests {
           },
           Instruction::Ret { value: vec![4] },
         ],
+        is_mutable: false,
       }],
       enums: vec![],
       tables: vec![],
@@ -1748,6 +1750,7 @@ mod tests {
     let raw = RawProgram {
       version: VERSION,
       modulus: Val::ORDER_U64,
+      no_memoize: false,
       functions: vec![Function {
         name: "verify_claim".into(),
         params: vec![Type::Field; 8],
@@ -1768,6 +1771,7 @@ mod tests {
           },
           Instruction::Ret { value: vec![] },
         ],
+        is_mutable: false,
       }],
       enums: vec![],
       tables: vec![],
@@ -1854,6 +1858,7 @@ mod tests {
     let raw = RawProgram {
       version: VERSION,
       modulus: Val::ORDER_U64,
+      no_memoize: false,
       functions: vec![Function {
         name: "ix_aggr_stub".into(),
         params: vec![Type::Field; 16],
@@ -1874,6 +1879,7 @@ mod tests {
           },
           Instruction::Ret { value: vec![] },
         ],
+        is_mutable: false,
       }],
       enums: vec![],
       tables: vec![],

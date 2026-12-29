@@ -862,11 +862,13 @@ mod tests {
       Program {
         version: VERSION,
         modulus: GOLDILOCKS,
+        no_memoize: false,
         functions: vec![Function {
           name: name.into(),
           params: vec![Type::Field; params],
           result: Type::Tuple { items: vec![] },
           registers: self.next,
+          is_mutable: false,
           code: self.code,
         }],
         enums: vec![],
@@ -1325,6 +1327,7 @@ mod tests {
         params: vec![Type::Field; arity],
         result,
         registers: arity + usize::from(returns_field),
+        is_mutable: false,
         code,
       });
       entry_decls.push(Entry {
@@ -1337,6 +1340,7 @@ mod tests {
     Program {
       version: VERSION,
       modulus: GOLDILOCKS,
+      no_memoize: false,
       functions,
       enums: vec![],
       tables: vec![],

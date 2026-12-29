@@ -96,11 +96,13 @@ impl Builder {
     Program {
       version: VERSION,
       modulus: GOLDILOCKS,
+      no_memoize: false,
       functions: vec![Function {
         name: name.into(),
         params: vec![Type::Field; params],
         result: Type::Tuple { items: vec![] },
         registers: self.next,
+        is_mutable: false,
         code: self.code,
       }],
       enums: vec![],

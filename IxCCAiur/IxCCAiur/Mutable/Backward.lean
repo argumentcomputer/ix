@@ -7188,7 +7188,6 @@ private theorem evalExpr_wordPrimE_backward
               (fun y hy => hav y (hy ▸ List.mem_cons_self))
           cases w with
           | w8 | w16 | w32 =>
-            all_goals
               simp only [Except.ok.injEq, Prod.mk.injEq] at hrest
               obtain ⟨rfl, rfl⟩ := hrest
               simp only [subE, litE, MutExpr.map] at hev
@@ -7287,7 +7286,6 @@ private theorem evalExpr_wordPrimE_backward
               (fun y hy => hav y (hy ▸ List.mem_cons_self))
           cases w with
           | w8 | w16 | w32 =>
-            all_goals
               simp only [Except.ok.injEq, Prod.mk.injEq] at hrest
               obtain ⟨rfl, rfl⟩ := hrest
               simp only [letE, subE, litE, varE, MutExpr.map, MutPattern.map,
@@ -7912,7 +7910,6 @@ private theorem evalExpr_wordPrimE_backward
                 cases w with
                 | w64 => exact absurd rfl hw64
                 | w8 | w16 | w32 =>
-                  all_goals
                     simp only [Except.ok.injEq, Prod.mk.injEq] at hrest; obtain ⟨rfl, rfl⟩ := hrest
                     simp only [varE, MutExpr.map, MutPattern.map, List.map_cons, List.map_nil] at hev
                     obtain ⟨vs, bs, mid, hcall, hpat, hvar⟩ := evalExpr_letTuple_inv hev
@@ -7939,7 +7936,6 @@ private theorem evalExpr_wordPrimE_backward
                   cases w with
                   | w64 => exact absurd rfl hw64
                   | w8 | w16 | w32 =>
-                    all_goals
                       simp only [Except.ok.injEq, Prod.mk.injEq] at hrest; obtain ⟨rfl, rfl⟩ := hrest
                       simp only [varE, MutExpr.map, MutPattern.map, List.map_cons, List.map_nil] at hev
                       obtain ⟨vs, bs, mid, hcall, hpat, hvar⟩ := evalExpr_letTuple_inv hev
@@ -8129,7 +8125,6 @@ private theorem evalExpr_wordPrimE_backward
                 cases w with
                 | w64 => exact absurd rfl hw64
                 | w8 | w16 | w32 =>
-                  all_goals
                     simp only [Except.ok.injEq, Prod.mk.injEq] at hrest; obtain ⟨rfl, rfl⟩ := hrest
                     simp only [varE, MutExpr.map, MutPattern.map, List.map_cons, List.map_nil] at hev
                     obtain ⟨vs, bs, mid, hcall, hpat, hvar⟩ := evalExpr_letTuple_inv hev
@@ -8156,7 +8151,6 @@ private theorem evalExpr_wordPrimE_backward
                   cases w with
                   | w64 => exact absurd rfl hw64
                   | w8 | w16 | w32 =>
-                    all_goals
                       simp only [Except.ok.injEq, Prod.mk.injEq] at hrest; obtain ⟨rfl, rfl⟩ := hrest
                       simp only [varE, MutExpr.map, MutPattern.map, List.map_cons, List.map_nil] at hev
                       obtain ⟨vs, bs, mid, hcall, hpat, hvar⟩ := evalExpr_letTuple_inv hev
@@ -8184,7 +8178,6 @@ private theorem evalExpr_wordPrimE_backward
                     | w64 => exact absurd rfl hw64
                     | w8 => simp [IxCC.Src.Width.size, IxCC.Src.Width.bits] at hcbLt
                     | w16 | w32 =>
-                      all_goals
                         simp only [Except.ok.injEq, Prod.mk.injEq] at hrest; obtain ⟨rfl, rfl⟩ := hrest
                         simp only [varE, litE, MutExpr.map, MutPattern.map, List.map_cons, List.map_nil] at hev
                         obtain ⟨vs, bs, mid, hcall, hpat, hvar⟩ := evalExpr_letTuple_inv hev
@@ -8470,7 +8463,6 @@ private theorem evalExpr_wordPrimE_backward
                         · simp only [Except.ok.injEq, Prod.mk.injEq] at hrest
                           exact hbit8 hrest.1.symm hrest.2.symm
               | w16 | w32 =>
-                all_goals
                   dsimp only at hrest
                   cases hcb : (lookupConstNat cn b).filter (· < IxCC.Src.Width.size _) with
                   | some m =>
@@ -8708,7 +8700,6 @@ private theorem evalExpr_wordPrimE_backward
                           rfl rfl (.u64 hUr)
         -- === LOR & XOR ===
       | lor | xor =>
-        all_goals
           rcases args with _ | ⟨a, _ | ⟨b, _ | _⟩⟩
           all_goals try (simp [IxCC.Src.WordOp.arity] at hargsLen; done)
           obtain ⟨⟨srcA, ae⟩, ha, hrest1⟩ := Aiur.except_bind_ok.mp hwp
@@ -8745,7 +8736,6 @@ private theorem evalExpr_wordPrimE_backward
                     IxCC.Src.Width.size, IxCC.Src.Width.bits, show na < 256 from ha8, show nb < 256 from hb8])
                   rfl rfl (.u8 (by first | exact Nat.or_lt_two_pow ha8 hb8 | exact Nat.xor_lt_two_pow ha8 hb8))
               | w16 | w32 =>
-                all_goals
                   by_cases hu8 : (srcA == .u8 && srcB == .u8) = true
                   · simp only [hu8, ↓reduceIte, Except.ok.injEq, Prod.mk.injEq] at hrest
                     obtain ⟨rfl, rfl⟩ := hrest
@@ -8984,7 +8974,6 @@ private theorem evalExpr_wordPrimE_backward
                       IxCC.Src.Width.size, IxCC.Src.Width.bits, show na < 18446744073709551616 from hUa.1, show nb < 18446744073709551616 from hUb.1])
                     rfl rfl (.u64 hUr)
                 | w8 | w16 | w32 =>
-                  all_goals
                     simp only [Except.ok.injEq, Prod.mk.injEq] at hrest; obtain ⟨rfl, rfl⟩ := hrest
                     simp only [litE, varE, MutExpr.map, MutPattern.map, List.map_cons, List.map_nil] at hev
                     obtain ⟨vs, bs, mid, hcall, hpat, hvar⟩ := evalExpr_letTuple_inv hev
@@ -10126,7 +10115,6 @@ private theorem evalExpr_scalarPrimE_backward
                 rfl rfl rfl
     · simp [hlen, throw, throwThe, MonadExceptOf.throw] at hprim
   | natBlt | natBle =>
-    all_goals
       unfold primE at hprim
       simp only [bind, Except.bind, pure, Except.pure] at hprim
       by_cases hlen : (args.length == 2) = true
@@ -10677,7 +10665,6 @@ private theorem evalExpr_scalarPrimE_backward
       obtain ⟨rfl, rfl⟩ := hnatVal hdva hvra
       exact hfinNat1 rfl hvao hwaf hsem rfl rfl (.u64 hUr)
   | natDiv | natMod =>
-    all_goals
       unfold primE at hprim
       rcases args with _ | ⟨a, _ | ⟨b, _ | _⟩⟩
       all_goals try (simp [throw, throwThe, MonadExceptOf.throw] at hprim; done)
@@ -11003,7 +10990,6 @@ private theorem evalExpr_scalarPrimE_backward
         obtain ⟨rfl, rfl, _, ⟨rlo, rhi, rfl, hUr⟩, hsem⟩ := PrimSpec.p_land_sound rt.hasPrims sc hUa hUb hfn
         exact hfinNat2 rfl hvao' hwaf' hvbo' hwbf' hsem rfl rfl (.u64 hUr)
   | natLor | natXor =>
-    all_goals
       unfold primE at hprim
       rcases args with _ | ⟨a, _ | ⟨b, _ | _⟩⟩
       all_goals try (simp [throw, throwThe, MonadExceptOf.throw] at hprim; done)
@@ -11296,7 +11282,6 @@ private theorem evalExpr_scalarPrimE_backward
       obtain ⟨rfl, rfl, _, ⟨rlo, rhi, rfl, hUr⟩, hsem⟩ := PrimSpec.p_shr_sound rt.hasPrims sc hUa hUb hfn
       exact hfinNat2 rfl hvao' hwaf' hvbo' hwbf' hsem rfl rfl (.u64 hUr)
   | natShl | natPow | natGcd =>
-    all_goals
       unfold primE at hprim
       rcases args with _ | ⟨a, _ | ⟨b, _ | _⟩⟩
       all_goals try (simp [throw, throwThe, MonadExceptOf.throw] at hprim; done)
@@ -11378,7 +11363,6 @@ private theorem arrPrimE_args_var_bound {vm : VarMap} {aop : IxCC.Src.ArrOp}
     · exact hnB y rfl
     · exact argCoerced_var_isSome hve
   | size | pop | ofList | toList =>
-    all_goals
       rcases args with _ | ⟨a, _ | _⟩ <;> try (simp [arrPrimE, throw, throwThe, MonadExceptOf.throw] at h; done)
       simp only [List.mem_singleton] at hy; subst hy
       unfold arrPrimE at h; obtain ⟨_, ha, _⟩ := Aiur.except_bind_ok.mp h
@@ -11393,7 +11377,6 @@ private theorem arrPrimE_args_var_bound {vm : VarMap} {aop : IxCC.Src.ArrOp}
     · exact argCoerced_var_isSome ha
     · exact argWithRep_var_isSome hi
   | push | append =>
-    all_goals
       rcases args with _ | ⟨a, _ | ⟨b, _ | _⟩⟩ <;> try (simp [arrPrimE, throw, throwThe, MonadExceptOf.throw] at h; done)
       unfold arrPrimE at h
       obtain ⟨_, ha, h1⟩ := Aiur.except_bind_ok.mp h
@@ -12531,7 +12514,7 @@ private theorem evalExpr_resetE_backward
                       have hliveEq : (b.fields.zipIdx.filterMap fun x =>
                           if (fieldsMask fields).testBit x.2 = true then some x.1 else none) =
                           liveFields := by
-                        apply List.filterMap_congr
+                        apply List.filterMap_congr rfl
                         intro ⟨u, j⟩ _; rfl
                       rw [hliveEq, hincL] at hevalReset
                       dsimp only at hevalReset
@@ -19313,7 +19296,6 @@ theorem compileFirToMutable_entry_backward
             obtain ⟨rfl, rfl⟩ := hsel
             exact False.elim (trapFieldE_impossible hbr)
     | irr | ptr _ | arr =>
-      all_goals
         simp only [hretRep, seqE, MutExpr.map, MutPattern.map] at hcallUnwrap
         obtain ⟨_, _, _, htrap⟩ := evalExpr_seq_inv hcallUnwrap
         exact False.elim (trapFieldE_impossible htrap)

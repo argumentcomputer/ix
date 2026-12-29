@@ -1240,11 +1240,13 @@ mod tests {
     Program {
       version: VERSION,
       modulus: 0xffff_ffff_0000_0001,
+      no_memoize: false,
       functions: vec![Function {
         name: "IxVM::verify_claim".into(),
         params: vec![Type::Field; 8],
         result: Type::Tuple { items: vec![] },
         registers: 87,
+        is_mutable: false,
         code,
       }],
       enums: vec![],
@@ -1263,11 +1265,13 @@ mod tests {
     Program {
       version: VERSION,
       modulus: 0xffff_ffff_0000_0001,
+      no_memoize: false,
       functions: vec![Function {
         name: "IxVM::verify_claim".into(),
         params: vec![Type::Field; 8],
         result: Type::Tuple { items: vec![] },
         registers: 8,
+        is_mutable: false,
         code: vec![Instruction::Ret { value: vec![] }],
       }],
       enums: vec![],
@@ -1940,11 +1944,13 @@ mod tests {
     let program = Program {
       version: VERSION,
       modulus: 0xffff_ffff_0000_0001,
+      no_memoize: false,
       functions: vec![Function {
         name: "main".into(),
         params: vec![Type::Field],
         result: Type::Field,
         registers: 2,
+        is_mutable: false,
         code: vec![
           Instruction::Store {
             r#type: tup3.clone(),

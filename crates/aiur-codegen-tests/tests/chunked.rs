@@ -42,11 +42,13 @@ fn program() -> Program {
       result: Type::Field,
       registers: 4,
       code,
+      is_mutable: false,
     });
   }
   Program {
     version: VERSION,
     modulus: GOLDILOCKS,
+    no_memoize: false,
     functions,
     enums: vec![],
     tables: vec![],

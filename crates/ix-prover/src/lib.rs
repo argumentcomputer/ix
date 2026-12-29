@@ -359,12 +359,14 @@ mod tests {
     let raw_prog = RawProgram {
       version: VERSION,
       modulus: Val::ORDER_U64,
+      no_memoize: false,
       functions: vec![Function {
         name: ixvm::IXVM_ENTRY.into(),
         params: vec![Type::Field; 8],
         result: Type::Tuple { items: vec![] },
         registers: 55,
         code,
+        is_mutable: false,
       }],
       enums: vec![],
       tables: vec![],

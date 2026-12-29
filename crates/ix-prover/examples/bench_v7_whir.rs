@@ -113,6 +113,7 @@ fn build_synthetic_aiur_program(depth: usize) -> Result<Program, String> {
     params: vec![Type::Field],
     result: Type::Field,
     registers: 8,
+    is_mutable: false,
     code: vec![
       Instruction::Binary {
         dest: 1,
@@ -250,6 +251,7 @@ fn build_synthetic_aiur_program(depth: usize) -> Result<Program, String> {
       params: vec![Type::Field],
       result: Type::Field,
       registers: 8,
+      is_mutable: false,
       code: vec![
         Instruction::Binary {
           dest: 1,
@@ -392,6 +394,7 @@ fn build_synthetic_aiur_program(depth: usize) -> Result<Program, String> {
   let raw = RawProgram {
     version: VERSION,
     modulus: Val::ORDER_U64,
+    no_memoize: false,
     functions,
     enums: vec![],
     tables: vec![],

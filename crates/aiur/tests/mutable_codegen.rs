@@ -243,16 +243,19 @@ fn end_to_end_generated_mutable_slice_no_memoize_and_fbip_fixtures() {
   let repo_root = crates_dir.parent().expect("repo root");
   let aiur_dir = manifest_dir.display();
   let codegen_dir = crates_dir.join("aiur-codegen");
+  let multi_stark_dir = repo_root
+    .parent()
+    .expect("workspace parent")
+    .join("Cryptix")
+    .join("multi-stark");
   let fixtures_dir = manifest_dir.join("tests").join("fixtures");
 
   let gen_root = PathBuf::from("/tmp/cargo-a3-gen");
   std::fs::create_dir_all(&gen_root).unwrap();
 
-  let lock_src = repo_root.join("Cargo.lock");
-  let lock_dst = gen_root.join("Cargo.lock");
-  if !lock_dst.exists() {
-    std::fs::copy(&lock_src, &lock_dst).expect("copy Cargo.lock");
-  }
+  let lock_src =
+    std::fs::read_to_string(repo_root.join("Cargo.lock")).expect("read Cargo.lock");
+  write_if_changed(&gen_root.join("Cargo.lock"), &lock_src);
 
   let cargo_toml = format!(
     r#"[package]
@@ -268,7 +271,7 @@ stark = ["aiur/stark", "aiur/parallel"]
 
 [dependencies]
 aiur = {{ path = "{aiur_dir}", features = ["native"] }}
-multi-stark = {{ git = "https://github.com/argumentcomputer/CertiFRI.git", rev = "64a17ec8d298f210850c74394c3092d85d00b8f4" }}
+multi-stark = {{ path = "{multi_stark_dir}" }}
 serde_json = "1"
 
 [build-dependencies]
@@ -277,6 +280,7 @@ aiur-codegen = {{ path = "{codegen_dir}" }}
 serde_json = "1"
 "#,
     codegen_dir = codegen_dir.display(),
+    multi_stark_dir = multi_stark_dir.display(),
   );
 
   let shared_programs = r##"
@@ -1612,12 +1616,11 @@ fn main() {{
     .output()
     .expect("spawn cargo run on generated mutable codegen crate");
 
-  if !output.status.success() {
-    panic!(
-      "generated mutable codegen crate failed (status {:?})\n--- stdout ---\n{}\n--- stderr ---\n{}",
-      output.status,
-      String::from_utf8_lossy(&output.stdout),
-      String::from_utf8_lossy(&output.stderr),
-    );
-  }
+  assert!(
+    output.status.success(),
+    "generated mutable codegen crate failed (status {:?})\n--- stdout ---\n{}\n--- stderr ---\n{}",
+    output.status,
+    String::from_utf8_lossy(&output.stdout),
+    String::from_utf8_lossy(&output.stderr),
+  );
 }

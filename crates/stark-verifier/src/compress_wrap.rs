@@ -2147,11 +2147,13 @@ mod tests {
     let main_prog = RawProgram {
       version: VERSION,
       modulus: Val::ORDER_U64,
+      no_memoize: false,
       functions: vec![Function {
         name: "Prog::main0".into(),
         params: vec![args_ty],
         result: unit_ty,
         registers: 28,
+        is_mutable: false,
         code: vec![
           Instruction::Literal { dest: 16, value: 1 },
           Instruction::Literal { dest: 17, value: 0 },
@@ -2262,11 +2264,13 @@ mod tests {
     let advice_prog = RawProgram {
       version: VERSION,
       modulus: Val::ORDER_U64,
+      no_memoize: false,
       functions: vec![Function {
         name: "Prog::stmt_check".into(),
         params: vec![Type::Field],
         result: Type::Field,
         registers: 3,
+        is_mutable: false,
         code: vec![
           Instruction::Literal { dest: 1, value: guess_offset },
           Instruction::Binary {

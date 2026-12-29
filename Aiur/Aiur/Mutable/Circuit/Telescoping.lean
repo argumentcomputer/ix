@@ -202,7 +202,7 @@ theorem listLedger_apply {α F : Type} [BEq α] [LawfulBEq α] [AddCommMonoidWit
       · subst hxa
         simp [Nat.cast_add, add_comm]
       · have hne : (x == a) = false := beq_false_of_ne hxa
-        simp [hxa, hne]
+        simp [Ne.symm hxa, hne]
 
 /-- Provide ledger over `F`: each active row contributes `+1` at `r.claim`. -/
 noncomputable def provideLedger {Msg F : Type} [Field F] (rows : List (ActiveMutRow Msg F)) :

@@ -108,44 +108,49 @@ fn ixcc_prim_hints() -> HintChannels<u64> {
       |[x]| Ok([x & 0xffff_ffffu64, (x >> 32) & 0x7fff_ffffu64]),
     )
     .unwrap();
+  #[allow(clippy::cast_possible_truncation)]
   channels
     .insert_fixed::<4, 4>(
       "prim.u64_add_c",
       quad.clone(),
       quad.clone(),
       |[al, ah, bl, bh]| {
-        let s0 = (al as u128) + (bl as u128);
+        let s0 = u128::from(al) + u128::from(bl);
         let r_lo = (s0 & 0xffff_ffff) as u64;
         let c_lo = (s0 >> 32) as u64;
-        let s1 = (ah as u128) + (bh as u128) + (c_lo as u128);
+        let s1 = u128::from(ah) + u128::from(bh) + u128::from(c_lo);
         let r_hi = (s1 & 0xffff_ffff) as u64;
         let c_hi = (s1 >> 32) as u64;
         Ok([r_lo, c_lo, r_hi, c_hi])
       },
     )
     .unwrap();
+  #[allow(clippy::cast_possible_truncation)]
   channels
     .insert_fixed::<4, 4>(
       "prim.u64_sub_b",
       quad.clone(),
       quad.clone(),
       |[al, ah, bl, bh]| {
-        let (al, ah, bl, bh) = (al as u128, ah as u128, bl as u128, bh as u128);
-        let br0: u128 = if al < bl { 1 } else { 0 };
+        let (al, ah, bl, bh) =
+          (u128::from(al), u128::from(ah), u128::from(bl), u128::from(bh));
+        let br0: u128 = u128::from(al < bl);
         let r_lo = (al + (br0 << 32) - bl) as u64;
-        let br1: u128 = if ah < bh + br0 { 1 } else { 0 };
+        let br1: u128 = u128::from(ah < bh + br0);
         let r_hi = (ah + (br1 << 32) - (bh + br0)) as u64;
         Ok([r_lo, br0 as u64, r_hi, br1 as u64])
       },
     )
     .unwrap();
+  #[allow(clippy::cast_possible_truncation)]
   channels
     .insert_fixed::<4, 4>(
       "prim.u64_mul_w",
       quad.clone(),
       quad.clone(),
       |[al, ah, bl, bh]| {
-        let (al, ah, bl, bh) = (al as u128, ah as u128, bl as u128, bh as u128);
+        let (al, ah, bl, bh) =
+          (u128::from(al), u128::from(ah), u128::from(bl), u128::from(bh));
         let (a0, a1, a2, a3) = (al & 0xffff, al >> 16, ah & 0xffff, ah >> 16);
         let (b0, b1, b2, b3) = (bl & 0xffff, bl >> 16, bh & 0xffff, bh >> 16);
         let s0 = a0 * b0 + ((a0 * b1 + a1 * b0) << 16);
@@ -160,18 +165,16 @@ fn ixcc_prim_hints() -> HintChannels<u64> {
       },
     )
     .unwrap();
+  #[allow(clippy::cast_possible_truncation)]
   channels
     .insert_fixed::<4, 4>(
       "prim.u64_divmod",
       quad.clone(),
       quad.clone(),
       |[al, ah, bl, bh]| {
-        let a = (al as u128) + ((ah as u128) << 32);
-        let b = (bl as u128) + ((bh as u128) << 32);
-        if b == 0 {
-          Ok([0, 0, al, ah])
-        } else {
-          let q = a / b;
+        let a = u128::from(al) + (u128::from(ah) << 32);
+        let b = u128::from(bl) + (u128::from(bh) << 32);
+        if let Some(q) = a.checked_div(b) {
           let r = a % b;
           Ok([
             (q & 0xffff_ffff) as u64,
@@ -179,6 +182,8 @@ fn ixcc_prim_hints() -> HintChannels<u64> {
             (r & 0xffff_ffff) as u64,
             (r >> 32) as u64,
           ])
+        } else {
+          Ok([0, 0, al, ah])
         }
       },
     )

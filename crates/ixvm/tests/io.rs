@@ -23,6 +23,7 @@ fn program(modulus: u64) -> Program {
   Program {
     version: VERSION,
     modulus,
+    no_memoize: false,
     enums: vec![],
     tables: vec![],
     maps: vec![],
@@ -31,6 +32,7 @@ fn program(modulus: u64) -> Program {
       params: vec![Type::Field; 2],
       result: Type::Field,
       registers: 3,
+      is_mutable: false,
       code: vec![
         Instruction::Hint {
           channel: io::READ_CHANNEL.into(),

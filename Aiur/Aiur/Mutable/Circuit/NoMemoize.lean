@@ -193,7 +193,7 @@ theorem noMemoize_pureTree_of_natBalance {Msg : Type} [DecidableEq Msg]
     h rows.length rows roots rfl hbal
   intro n
   induction n using Nat.strong_induction_on with
-  | h n ih =>
+  | ind n ih =>
     intro rows roots hlen hbal m hmMem
     cases hMap : isMap m with
     | true => exact .map hMap

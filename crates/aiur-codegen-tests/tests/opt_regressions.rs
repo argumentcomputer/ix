@@ -23,6 +23,7 @@ fn program() -> Program {
   Program {
     version: VERSION,
     modulus: GOLDILOCKS,
+    no_memoize: false,
     functions: vec![
       Function {
         name: "inplace_sub_left".into(),
@@ -45,6 +46,7 @@ fn program() -> Program {
           },
           Instruction::Ret { value: vec![1] },
         ],
+        is_mutable: false,
       },
       Function {
         name: "inplace_sub_right".into(),
@@ -67,6 +69,7 @@ fn program() -> Program {
           },
           Instruction::Ret { value: vec![0] },
         ],
+        is_mutable: false,
       },
       Function {
         name: "dup_copy_self".into(),
@@ -83,6 +86,7 @@ fn program() -> Program {
           },
           Instruction::Ret { value: vec![2] },
         ],
+        is_mutable: false,
       },
       Function {
         name: "dup_copy_clobbered_src".into(),
@@ -99,6 +103,7 @@ fn program() -> Program {
           },
           Instruction::Ret { value: vec![3] },
         ],
+        is_mutable: false,
       },
     ],
     enums: vec![],

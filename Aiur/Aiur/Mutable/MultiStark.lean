@@ -533,7 +533,7 @@ theorem mapDomain_eq_zero_of_injOn {α β M : Type*} [AddCommMonoid M]
     · intro x hx hne
       rw [Finsupp.single_apply]
       have hfx : f x ≠ f a := fun h => hne (hinj (hsupp x hx) (hsupp a ha) h)
-      simp [hfx]
+      simp [Ne.symm hfx]
     · intro hnot; exact absurd ha hnot
   · exact Finsupp.notMem_support_iff.mp ha
 
@@ -1179,7 +1179,7 @@ theorem lowerAllocChip_ledger_support (w : Nat) (tr : CircuitTrace F) :
     airLookupLedger, AirLookup.push, Finsupp.single_apply] at hne
   split at hne
   · rename_i heq
-    rw [← heq]
+    rw [heq]
     simp [CircuitTrace.evalExpr, AirExpr.eval]
   · exact absurd rfl hne
 
@@ -1440,7 +1440,7 @@ theorem lowerRamFinalChip_ledger_support (w : Nat) (tr : CircuitTrace F) :
     airLookupLedger, AirLookup.pull, Finsupp.single_apply] at hne
   split at hne
   · rename_i heq
-    rw [← heq]
+    rw [heq]
     simp [CircuitTrace.evalExpr, AirExpr.eval]
   · exact absurd rfl hne
 
@@ -1515,7 +1515,7 @@ theorem lowerRange16Chip_ledger_tag (tr : CircuitTrace F) :
     airLookupLedger, AirLookup.pull, Finsupp.single_apply] at hne
   split at hne
   · rename_i heq
-    rw [← heq]
+    rw [heq]
     simp [CircuitTrace.evalExpr, AirExpr.eval]
   · exact absurd rfl hne
 
@@ -1536,7 +1536,7 @@ theorem lowerRange16Chip_ledger_support (tr : CircuitTrace F)
   split at hne
   · rename_i heq
     refine ⟨r, lt_of_lt_of_le hrLt hprep.1, ?_⟩
-    rw [← heq]
+    rw [heq]
     simp [encodeRange16Tuple, CircuitTrace.evalExpr, AirExpr.eval, hprep.2 r hrLt]
   · exact absurd rfl hne
 
@@ -1555,7 +1555,7 @@ private theorem range16_push_sum_apply (pushes : List F) (x : F) :
           intro h
           simp only [encodeRange16Tuple, List.cons.injEq, true_and, and_true] at h
           exact hyx h
-        simp [hne, beq_false_of_ne hyx]
+        simp [Ne.symm hne, beq_false_of_ne hyx]
 
 /-- **`<RANGE16>` Soundness (`lowerRange16Chip_sound`):**
 Given a `<RANGE16>` trace with `prepRow r 0 = (r : F)` (`r < 2 ^ 16`) and a balanced
@@ -1949,15 +1949,15 @@ theorem lowerSliceInitChip_ledger_support (w : Nat) (tr : CircuitTrace F) :
   rcases hl with rfl | rfl | rfl
   · simp only [airLookupLedger, AirLookup.pull, Finsupp.single_apply] at hne2
     split at hne2
-    · rename_i heq; rw [← heq]; exact Or.inl (by simp [CircuitTrace.evalExpr, AirExpr.eval])
+    · rename_i heq; rw [heq]; exact Or.inl (by simp [CircuitTrace.evalExpr, AirExpr.eval])
     · exact absurd rfl hne2
   · simp only [airLookupLedger, AirLookup.pull, Finsupp.single_apply] at hne2
     split at hne2
-    · rename_i heq; rw [← heq]; exact Or.inr (Or.inl (by simp [CircuitTrace.evalExpr, AirExpr.eval]))
+    · rename_i heq; rw [heq]; exact Or.inr (Or.inl (by simp [CircuitTrace.evalExpr, AirExpr.eval]))
     · exact absurd rfl hne2
   · simp only [airLookupLedger, AirLookup.push, Finsupp.single_apply] at hne2
     split at hne2
-    · rename_i heq; rw [← heq]; exact Or.inr (Or.inr (by simp [CircuitTrace.evalExpr, AirExpr.eval]))
+    · rename_i heq; rw [heq]; exact Or.inr (Or.inr (by simp [CircuitTrace.evalExpr, AirExpr.eval]))
     · exact absurd rfl hne2
 
 /-- Per-bus projections of `inputLedger (lowerSliceInitChip w) tr` under
@@ -1995,7 +1995,7 @@ theorem lowerSliceInitChip_ledger_buses (hsmall : OfflineRam.SmallCast F 7)
     obtain ⟨c, _, rfl⟩ := List.mem_map.mp hv
     simp only [Function.comp_apply, Finsupp.single_apply] at hne
     split at hne
-    · rename_i heq; rw [← heq]; rfl
+    · rename_i heq; rw [heq]; rfl
     · exact absurd rfl hne
   have hSuppAl : ∀ t, Lal t ≠ 0 → t.head? = some (allocTag : F) := by
     intro t ht
@@ -2004,7 +2004,7 @@ theorem lowerSliceInitChip_ledger_buses (hsmall : OfflineRam.SmallCast F 7)
     obtain ⟨a, _, rfl⟩ := List.mem_map.mp hv
     simp only [Function.comp_apply, Finsupp.single_apply] at hne
     split at hne
-    · rename_i heq; rw [← heq]; rfl
+    · rename_i heq; rw [heq]; rfl
     · exact absurd rfl hne
   have hSuppRa : ∀ t, Lra t ≠ 0 → t.head? = some (ramTag : F) := by
     intro t ht
@@ -2013,7 +2013,7 @@ theorem lowerSliceInitChip_ledger_buses (hsmall : OfflineRam.SmallCast F 7)
     obtain ⟨e, _, rfl⟩ := List.mem_map.mp hv
     simp only [Function.comp_apply, Finsupp.single_apply] at hne
     split at hne
-    · rename_i heq; rw [← heq]; rfl
+    · rename_i heq; rw [heq]; rfl
     · exact absurd rfl hne
   have hDisj : ∀ (src dst : Nat) (L : Ledger F), (src : F) ≠ (dst : F) →
       (∀ t, L t ≠ 0 → t.head? = some (src : F)) → restrictBus dst L = 0 :=
@@ -2672,7 +2672,7 @@ private theorem airLookupLedger_head_eq (tr : CircuitTrace F) (r : Nat) (l : Air
   simp only [airLookupLedger, Finsupp.single_apply] at ht
   split at ht
   · rename_i heq
-    rw [← heq]
+    rw [heq]
     cases hargs : l.args with
     | nil => simp [hargs] at hhead
     | cons a rest =>
@@ -3067,7 +3067,7 @@ theorem lowerMutChip_active_rowLedger_buses (hsmall : OfflineRam.SmallCast F 7)
     simp only [recL, Finsupp.single_apply] at ht
     split at ht
     · rename_i heq
-      rw [← heq]
+      rw [heq]
       have h := mutChipReceiveArgs_head callableId chip
       cases hargs : mutChipReceiveArgs callableId chip with
       | nil => simp [hargs] at h
@@ -3097,7 +3097,7 @@ theorem lowerMutChip_active_rowLedger_buses (hsmall : OfflineRam.SmallCast F 7)
     split_ifs at hne with hk
     · simp only [Finsupp.single_apply] at hne
       split at hne
-      · rename_i heq; rw [← heq]; rfl
+      · rename_i heq; rw [heq]; rfl
       · exact absurd rfl hne
     · exact absurd rfl hne
   have hramSupp : ∀ t, ramL t ≠ 0 → t.head? = some (ramTag : F) := by
@@ -3112,13 +3112,13 @@ theorem lowerMutChip_active_rowLedger_buses (hsmall : OfflineRam.SmallCast F 7)
     · split_ifs at h1 with hk
       · simp only [Finsupp.single_apply] at h1
         split at h1
-        · rename_i heq; rw [← heq]; rfl
+        · rename_i heq; rw [heq]; rfl
         · exact absurd rfl h1
       · exact absurd rfl h1
     · push Not at h1
       rw [h1, zero_add, Finsupp.single_apply] at hne
       split at hne
-      · rename_i heq; rw [← heq]; rfl
+      · rename_i heq; rw [heq]; rfl
       · exact absurd rfl hne
   have htsR16Supp : ∀ t, tsR16L t ≠ 0 → t.head? = some (range16Tag : F) := by
     intro t ht
@@ -3129,7 +3129,7 @@ theorem lowerMutChip_active_rowLedger_buses (hsmall : OfflineRam.SmallCast F 7)
     obtain ⟨u, _, rfl⟩ := List.mem_map.mp hLchk
     simp only [Finsupp.single_apply] at hne
     split at hne
-    · rename_i heq; rw [← heq]; rfl
+    · rename_i heq; rw [heq]; rfl
     · exact absurd rfl hne
   have hrcR16Supp : ∀ t, rcR16L t ≠ 0 → t.head? = some (range16Tag : F) := by
     intro t ht
@@ -3140,7 +3140,7 @@ theorem lowerMutChip_active_rowLedger_buses (hsmall : OfflineRam.SmallCast F 7)
     obtain ⟨u, _, rfl⟩ := List.mem_map.mp hLrc
     simp only [Finsupp.single_apply] at hne
     split at hne
-    · rename_i heq; rw [← heq]; rfl
+    · rename_i heq; rw [heq]; rfl
     · exact absurd rfl hne
   have hsiSupp : ∀ t, siL t ≠ 0 → t.head? = some (sliceInitTag : F) := by
     intro t ht
@@ -3149,7 +3149,7 @@ theorem lowerMutChip_active_rowLedger_buses (hsmall : OfflineRam.SmallCast F 7)
     obtain ⟨op, _, rfl⟩ := List.mem_map.mp hv
     simp only [Function.comp_apply, Finsupp.single_apply] at hne
     split at hne
-    · rename_i heq; rw [← heq]; rfl
+    · rename_i heq; rw [heq]; rfl
     · exact absurd rfl hne
   dsimp only
   rw [hsplit]
@@ -3565,7 +3565,7 @@ theorem lowerFixedTables_ledger_support (fixedMaps : List FixedMapMeta) (logBlow
   split at hne2
   · rename_i heq
     obtain ⟨m, hm, rest, hargs⟩ := lowerFixedTables_lookup_head fixedMaps logBlowup hinpMem hl
-    rw [← heq, hargs]
+    rw [heq, hargs]
     exact ⟨by simp [CircuitTrace.evalExpr, AirExpr.eval],
       m, hm, by simp [CircuitTrace.evalExpr, AirExpr.eval]⟩
   · exact absurd rfl hne2
@@ -3584,7 +3584,7 @@ theorem lowerScalarRom_ledger_support (w : Nat) (tr : CircuitTrace F) :
     Finsupp.single_apply] at hne
   split at hne
   · rename_i heq
-    rw [← heq]
+    rw [heq]
     simp [CircuitTrace.evalExpr, AirExpr.eval]
   · exact absurd rfl hne
 
@@ -6231,7 +6231,7 @@ theorem lowerMutSystem_goldilocks_bridge
     intro t ht
     simp only [Finsupp.single_apply] at ht
     split at ht
-    · rename_i heq; rw [← heq]; rfl
+    · rename_i heq; rw [heq]; rfl
     · exact absurd rfl ht
   obtain ⟨hBusCall, _, hBusRam, hBusAlloc, hBusR16, hBusSi⟩ :=
     (lowerMutSystem_ledgers_partition h7 callableId system romWidths ramWidths sliceWidths

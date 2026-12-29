@@ -592,7 +592,7 @@ private theorem sliceInit_segments_core {F : Type} [Field F] [DecidableEq F]
     h rows.length rows rfl hTable
   intro n
   induction n using Nat.strong_induction_on with
-  | h n ih =>
+  | ind n ih =>
     intro rows hlen hTab
     cases rows with
     | nil =>

@@ -25,23 +25,23 @@ namespace Aiur.Mutable.Audit
 #guard_msgs (whitespace := lax) in
 #print axioms Aiur.Mutable.encode_decode_roundtrip
 
-/-- info: 'Aiur.Mutable.decode_encode_roundtrip' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'Aiur.Mutable.decode_encode_roundtrip' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms Aiur.Mutable.decode_encode_roundtrip
 
 /-! ### 2. Type & Effect Checker -/
 
-/-- info: 'Aiur.Mutable.inferType_pure_no_mut_ops' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'Aiur.Mutable.inferType_pure_no_mut_ops' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms Aiur.Mutable.inferType_pure_no_mut_ops
 
-/-- info: 'Aiur.Mutable.inferType_pure_safe' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'Aiur.Mutable.inferType_pure_safe' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms Aiur.Mutable.inferType_pure_safe
 
 /-! ### 3. Reference Evaluator & Big-Step Semantics -/
 
-/-- info: 'Aiur.Mutable.evalExprWith_sound' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'Aiur.Mutable.evalExprWith_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms Aiur.Mutable.evalExprWith_sound
 
@@ -99,7 +99,7 @@ namespace Aiur.Mutable.Audit
 
 /-! ### 5. Offline-Checked Mutable RAM -/
 
-/-- info: 'Aiur.Mutable.Circuit.OfflineRam.prevTs_lt_curTs_nat' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'Aiur.Mutable.Circuit.OfflineRam.prevTs_lt_curTs_nat' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms Aiur.Mutable.Circuit.OfflineRam.prevTs_lt_curTs_nat
 
@@ -125,7 +125,7 @@ namespace Aiur.Mutable.Audit
 
 /-! ### 5b. Safe Width-Bucketed Mutable Slices (`MutSlice<T>`) -/
 
-/-- info: 'Aiur.Mutable.Circuit.Slice.boundsCheck_nat_lt' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'Aiur.Mutable.Circuit.Slice.boundsCheck_nat_lt' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms Aiur.Mutable.Circuit.Slice.boundsCheck_nat_lt
 
@@ -133,7 +133,7 @@ namespace Aiur.Mutable.Audit
 #guard_msgs (whitespace := lax) in
 #print axioms Aiur.Mutable.Circuit.Slice.boundsCheck_zero_len_impossible
 
-/-- info: 'Aiur.Mutable.Circuit.Slice.subSliceBounds_nat_le' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'Aiur.Mutable.Circuit.Slice.subSliceBounds_nat_le' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms Aiur.Mutable.Circuit.Slice.subSliceBounds_nat_le
 
@@ -307,7 +307,7 @@ namespace Aiur.Mutable.Audit
 #guard_msgs (whitespace := lax) in
 #print axioms Aiur.Mutable.compileBytecode_preserves_noMemoize
 
-/-- info: 'Aiur.Mutable.mutBytecodeVersion_eq_three_iff' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'Aiur.Mutable.mutBytecodeVersion_eq_three_iff' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms Aiur.Mutable.mutBytecodeVersion_eq_three_iff
 
@@ -317,7 +317,7 @@ namespace Aiur.Mutable.Audit
 
 /-! ### 11. Certified AIR Column-Sharing & Mutually Exclusive Lookup Merging (`Circuit.Optimize`) -/
 
-/-- info: 'Aiur.Mutable.Circuit.ArithExpr.eval_subst' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'Aiur.Mutable.Circuit.ArithExpr.eval_subst' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms Aiur.Mutable.Circuit.ArithExpr.eval_subst
 
@@ -387,7 +387,7 @@ namespace Aiur.Mutable.Audit
 #guard_msgs (whitespace := lax) in
 #print axioms Aiur.Mutable.Circuit.SortedRam.sortedMemTable_ts_strict_mono
 
-/-- info: 'Aiur.Mutable.Circuit.SortedRam.sortedMemTable_read_continuity' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'Aiur.Mutable.Circuit.SortedRam.sortedMemTable_read_continuity' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms Aiur.Mutable.Circuit.SortedRam.sortedMemTable_read_continuity
 
@@ -411,7 +411,7 @@ namespace Aiur.Mutable.Audit
 #guard_msgs (whitespace := lax) in
 #print axioms Aiur.Mutable.Circuit.SortedRam.sorted_ram_replay_complete
 
-/-- info: 'Aiur.Mutable.Circuit.SortedRam.lowerSortedMemChip_degree_le_three' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'Aiur.Mutable.Circuit.SortedRam.lowerSortedMemChip_degree_le_three' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms Aiur.Mutable.Circuit.SortedRam.lowerSortedMemChip_degree_le_three
 

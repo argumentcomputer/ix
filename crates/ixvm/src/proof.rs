@@ -2000,12 +2000,14 @@ mod tests {
     let program = Program {
       version: VERSION,
       modulus: 0xffff_ffff_0000_0001,
+      no_memoize: false,
       functions: vec![
         Function {
           name: "main".into(),
           params: vec![Type::Field],
           result: Type::Field,
           registers: reg,
+          is_mutable: false,
           code,
         },
         Function {
@@ -2013,6 +2015,7 @@ mod tests {
           params: vec![Type::Field],
           result: Type::Field,
           registers: 1,
+          is_mutable: false,
           code: vec![Instruction::Ret { value: vec![0] }],
         },
       ],

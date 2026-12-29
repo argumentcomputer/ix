@@ -764,6 +764,7 @@ mod tests {
         },
         Instruction::Ret { value: vec![1, 2] },
       ],
+      is_mutable: false,
     };
     let chip_stream = Chip {
       name: "stream_x".into(),
@@ -839,6 +840,7 @@ mod tests {
         },
         Instruction::Ret { value: vec![17] },
       ],
+      is_mutable: false,
     };
     let chip_root = Chip {
       name: "root".into(),
@@ -967,6 +969,7 @@ mod tests {
     let raw = RawProgram {
       version: VERSION,
       modulus: Val::ORDER_U64,
+      no_memoize: false,
       functions: vec![fn_stream, fn_root],
       enums: vec![],
       tables: vec![],

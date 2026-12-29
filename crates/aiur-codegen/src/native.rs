@@ -4209,12 +4209,14 @@ mod tests {
     let program = Program {
       version: VERSION,
       modulus: GOLDILOCKS,
+      no_memoize: false,
       functions: vec![Function {
         name: "MmcsV7::b2_round1_m1".into(),
         params: vec![fields(104)],
         result: fields(81),
         registers: 104,
         code: vec![Instruction::Ret { value: (0..81).collect() }],
+        is_mutable: false,
       }],
       enums: vec![],
       tables: vec![],
@@ -4239,12 +4241,14 @@ mod tests {
     let program = Program {
       version: VERSION,
       modulus: GOLDILOCKS,
+      no_memoize: false,
       functions: vec![Function {
         name: "MmcsV7::b2_round2_m1".into(),
         params: vec![fields(136)],
         result: fields(81),
         registers: 136,
         code: vec![Instruction::Ret { value: (0..81).collect() }],
+        is_mutable: false,
       }],
       enums: vec![],
       tables: vec![],
@@ -4480,7 +4484,10 @@ mod tests {
     // Zero QueryMap hash lookups or prefetch_call in no_memoize program!
     assert!(!source.contains("rt.begin_or_read"), "{source}");
     assert!(!source.contains("rt.begin::<"), "{source}");
+    assert!(!source.contains("rt.begin_mode::<"), "{source}");
+    assert!(!source.contains("rt.call_pure_leaf"), "{source}");
     assert!(!source.contains("rt.finish::<"), "{source}");
+    assert!(!source.contains("rt.finish_mode::<"), "{source}");
     assert!(!source.contains("rt.prefetch_call"), "{source}");
     // Pure no_memoize function uses begin_push_pure + finish_push_pure + slice_sub.
     assert!(source.contains("rt.begin_push_pure::<2>(0, a);"), "{source}");
@@ -4499,7 +4506,7 @@ mod tests {
     assert!(source.contains("rt.slice_write::<1>(1, 7,"), "{source}");
     assert!(source.contains("rt.slice_read::<1>(1, 8,"), "{source}");
     // Call to push-pure fn 0 passes no caller/pc arguments.
-    assert!(source.contains("c_0::<B>(rt, &["), "{source}");
+    assert!(source.contains("c_0::<B, DEMAND>(rt, &["), "{source}");
   }
 
   #[test]
@@ -4564,12 +4571,18 @@ mod tests {
     .unwrap();
 
     let source = crate::native_executor(&program, "HybridCodegen").unwrap();
-    // Pure memoized fn 0 keeps begin_or_read + finish.
+    // Pure memoized fn 0 keeps memoized leaf/mode path (never push-log).
     assert!(
-      source.contains("rt.begin_or_read::<1, 1>(caller, pc, 0, a, &mut o)?"),
+      source.contains(
+        "rt.begin_or_read_mode::<1, 1, DEMAND>(caller, pc, 0, a, &mut o)?"
+      ),
       "{source}"
     );
-    assert!(source.contains("rt.finish::<1>(0, row,"), "{source}");
+    assert!(
+      source.contains("rt.call_pure_leaf::<1, 1, _>(caller, pc, 0,"),
+      "{source}"
+    );
+    assert!(source.contains("rt.finish_mode::<1, DEMAND>(0, row,"), "{source}");
     // Mutable fn 1 uses begin_mutable + finish_mutable.
     assert!(
       source.contains("rt.begin_mutable::<1>(caller, pc, 1, a)?;"),

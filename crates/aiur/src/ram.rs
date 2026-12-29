@@ -472,13 +472,11 @@ impl<F: Copy> RamStore<F> {
       len.checked_mul(width).ok_or(RamError::AddressOverflow)?;
     bucket.words.reserve(total_words);
     bucket.last_ts.reserve(len);
-    let mut ts = start_ts;
-    for k in 0..len {
+    for (k, ts) in (0..len).zip(start_ts..) {
       let addr = base + k;
       bucket.words.extend_from_slice(init_words);
       bucket.last_ts.push(ts);
       self.log.push_alloc(width, addr, ts, init_words);
-      ts += 1;
     }
     self.slice_inits.push(SliceInitRecord {
       width,

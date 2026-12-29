@@ -962,12 +962,14 @@ mod tests {
       RawProgram {
         version: VERSION,
         modulus: field.modulus(),
+        no_memoize: false,
         functions: vec![Function {
           name: entry_name.into(),
           params: vec![Type::Field; 8],
           result: Type::Tuple { items: vec![] },
           registers: b.next,
           code: b.code,
+          is_mutable: false,
         }],
         enums: vec![],
         tables: vec![],

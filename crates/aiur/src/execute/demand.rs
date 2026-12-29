@@ -1812,7 +1812,7 @@ fn detect_intercept<B: FieldBackend>(
 
 fn type_has_ptr(ty: &Type) -> bool {
   match ty {
-    Type::Ptr { .. } => true,
+    Type::Ptr { .. } | Type::MutPtr { .. } | Type::MutSlice { .. } => true,
     Type::Tuple { items } => items.iter().any(type_has_ptr),
     Type::Field | Type::Enum { .. } => false,
   }
@@ -1823,7 +1823,10 @@ fn is_pure_arithmetic_fn<B: FieldBackend>(
   fn_id: usize,
 ) -> bool {
   let func = &program.program.functions[fn_id];
-  if func.params.iter().any(type_has_ptr) || type_has_ptr(&func.result) {
+  if func.is_mutable
+    || func.params.iter().any(type_has_ptr)
+    || type_has_ptr(&func.result)
+  {
     return false;
   }
   !func.code.iter().any(|op| {
@@ -1832,6 +1835,13 @@ fn is_pure_arithmetic_fn<B: FieldBackend>(
       Instruction::Store { .. }
         | Instruction::Load { .. }
         | Instruction::Hint { .. }
+        | Instruction::Alloc { .. }
+        | Instruction::Read { .. }
+        | Instruction::Write { .. }
+        | Instruction::AllocSlice { .. }
+        | Instruction::SliceRead { .. }
+        | Instruction::SliceWrite { .. }
+        | Instruction::SliceSub { .. }
     )
   })
 }
@@ -9026,6 +9036,7 @@ mod tests {
     let prog = Program {
       version: VERSION,
       modulus: GOLDILOCKS,
+      no_memoize: false,
       enums: vec![],
       tables: vec![],
       maps: vec![],
@@ -9053,6 +9064,7 @@ mod tests {
           Instruction::Call { function: 0, args: vec![3, 4], dest: vec![5] },
           Instruction::Ret { value: vec![5] },
         ],
+        is_mutable: false,
       }],
       entries: vec![Entry {
         name: "sum_loop".into(),
@@ -9114,6 +9126,7 @@ mod tests {
     let prog = Program {
       version: VERSION,
       modulus: GOLDILOCKS,
+      no_memoize: false,
       enums: vec![],
       tables: vec![],
       maps: vec![],
@@ -9132,6 +9145,7 @@ mod tests {
             Instruction::Call { function: 1, args: vec![3, 4], dest: vec![5] },
             Instruction::Ret { value: vec![5] },
           ],
+          is_mutable: false,
         },
         Function {
           name: "odd".into(),
@@ -9150,6 +9164,7 @@ mod tests {
             Instruction::Jump { target: 9 },
             Instruction::Ret { value: vec![23] },
           ],
+          is_mutable: false,
         },
       ],
       entries: vec![Entry {
@@ -9188,6 +9203,7 @@ mod tests {
     let prog = Program {
       version: VERSION,
       modulus: GOLDILOCKS,
+      no_memoize: false,
       enums: vec![Enum {
         name: "StoreNode".into(),
         constructors: vec![
@@ -9220,6 +9236,7 @@ mod tests {
             Instruction::Call { function: 0, args: vec![4, 3], dest: vec![5] },
             Instruction::Ret { value: vec![5] },
           ],
+          is_mutable: false,
         },
         // fn 1: collect_list(head, acc) -> tail-recursive Load collector
         Function {
@@ -9239,6 +9256,7 @@ mod tests {
             Instruction::Call { function: 1, args: vec![4, 5], dest: vec![6] },
             Instruction::Ret { value: vec![6] },
           ],
+          is_mutable: false,
         },
         // fn 2: main(n) -> build_list then collect_list
         Function {
@@ -9257,6 +9275,7 @@ mod tests {
             Instruction::Call { function: 1, args: vec![3, 1], dest: vec![4] },
             Instruction::Ret { value: vec![4] },
           ],
+          is_mutable: false,
         },
       ],
       entries: vec![Entry {
@@ -9297,6 +9316,7 @@ mod tests {
     let prog = Program {
       version: VERSION,
       modulus: GOLDILOCKS,
+      no_memoize: false,
       enums: vec![],
       tables: vec![],
       maps: vec![],
@@ -9318,6 +9338,7 @@ mod tests {
           },
           Instruction::Ret { value: vec![13] },
         ],
+        is_mutable: false,
       }],
       entries: vec![Entry {
         name: "wide_tail".into(),
@@ -9349,6 +9370,7 @@ mod tests {
     let prog = Program {
       version: VERSION,
       modulus: GOLDILOCKS,
+      no_memoize: false,
       enums: vec![],
       tables: vec![],
       maps: vec![],
@@ -9368,6 +9390,7 @@ mod tests {
             Instruction::Binary { dest: 4, operator: BinOp::Add, left: 3, right: 1 },
             Instruction::Ret { value: vec![4] },
           ],
+          is_mutable: false,
         },
         Function {
           name: "keep_wrapper".into(),
@@ -9384,6 +9407,7 @@ mod tests {
             Instruction::Binary { dest: 4, operator: BinOp::Add, left: 3, right: 1 },
             Instruction::Ret { value: vec![4] },
           ],
+          is_mutable: false,
         },
       ],
       entries: vec![
@@ -9433,6 +9457,7 @@ mod tests {
     let prog = Program {
       version: VERSION,
       modulus: GOLDILOCKS,
+      no_memoize: false,
       enums: vec![],
       tables: vec![],
       maps: vec![],
@@ -9452,6 +9477,7 @@ mod tests {
             },
             Instruction::Fail { message: "read_tag64 fallback".into() },
           ],
+          is_mutable: false,
         },
         Function {
           name: "main".into(),
@@ -9466,6 +9492,7 @@ mod tests {
             },
             Instruction::Ret { value: vec![65] },
           ],
+          is_mutable: false,
         },
       ],
       entries: vec![Entry {
@@ -9580,6 +9607,7 @@ mod tests {
     let prog = Program {
       version: VERSION,
       modulus: GOLDILOCKS,
+      no_memoize: false,
       enums: vec![Enum {
         name: "Stream".into(),
         constructors: vec![
@@ -9606,6 +9634,7 @@ mod tests {
           result: addr64_ty.clone(),
           registers: 209,
           code: vec![Instruction::Fail { message: "compress fallback".into() }],
+          is_mutable: false,
         },
         // fn 1: Blake2b512::blake2b_round (256 -> 128)
         Function {
@@ -9614,6 +9643,7 @@ mod tests {
           result: block_ty.clone(),
           registers: 256,
           code: vec![Instruction::Fail { message: "round fallback".into() }],
+          is_mutable: false,
         },
         // fn 2: B2M16::hash (1 -> 64)
         Function {
@@ -9622,6 +9652,7 @@ mod tests {
           result: addr64_ty.clone(),
           registers: 1,
           code: vec![Instruction::Fail { message: "b2m16 hash fallback".into() }],
+          is_mutable: false,
         },
         // fn 3: B2M16::bytes_to_addr (1 -> 1)
         Function {
@@ -9642,6 +9673,7 @@ mod tests {
             Instruction::Ret { value: vec![65] },
             Instruction::Fail { message: "bytes_to_addr fallback".into() },
           ],
+          is_mutable: false,
         },
         // fn 4: B2M16::address64_eq (2 -> 1)
         Function {
@@ -9650,6 +9682,7 @@ mod tests {
           result: Type::Field,
           registers: 2,
           code: vec![Instruction::Fail { message: "addr64_eq fallback".into() }],
+          is_mutable: false,
         },
         // fn 5: B2M16::pack_digest (64 -> 8)
         Function {
@@ -9658,6 +9691,7 @@ mod tests {
           result: u64_ty.clone(),
           registers: 64,
           code: vec![Instruction::Fail { message: "pack_digest fallback".into() }],
+          is_mutable: false,
         },
         // fn 6: Blake2b512::gl_is_canonical (8 -> 1)
         Function {
@@ -9666,6 +9700,7 @@ mod tests {
           result: Type::Field,
           registers: 8,
           code: vec![Instruction::Fail { message: "canonical fallback".into() }],
+          is_mutable: false,
         },
         // fn 7: main_b2m16: build 3-byte stream "abc", hash via B2M16::hash & bytes_to_addr,
         // compare address64_eq, and pack_digest.
@@ -9698,6 +9733,7 @@ mod tests {
             Instruction::Call { function: 5, args: (10..74).collect(), dest: (76..84).collect() },
             Instruction::Ret { value: (10..74).chain(std::iter::once(75)).chain(76..84).collect() },
           ],
+          is_mutable: false,
         },
       ],
       entries: vec![
@@ -9869,6 +9905,7 @@ mod tests {
     let prog = Program {
       version: VERSION,
       modulus: GOLDILOCKS,
+      no_memoize: false,
       enums: vec![],
       tables: vec![],
       maps: vec![],
@@ -9879,6 +9916,7 @@ mod tests {
           result: Type::Tuple { items: vec![Type::Field; 16] },
           registers: 90,
           code: f49_code,
+          is_mutable: false,
         },
         Function {
           name: "Prog::f50".into(),
@@ -9886,6 +9924,7 @@ mod tests {
           result: Type::Tuple { items: vec![Type::Field; 32] },
           registers: 65,
           code: vec![Instruction::Ret { value: (0..32).collect() }],
+          is_mutable: false,
         },
         Function {
           name: "Prog::f43".into(),
@@ -9893,6 +9932,7 @@ mod tests {
           result: Type::Field,
           registers: 4,
           code: f43_code,
+          is_mutable: false,
         },
         Function {
           name: "Prog::f44".into(),
@@ -9900,6 +9940,7 @@ mod tests {
           result: Type::Field,
           registers: 8,
           code: f44_code,
+          is_mutable: false,
         },
         Function {
           name: "BytesPrim::byte_crumbs4".into(),
@@ -9907,6 +9948,7 @@ mod tests {
           result: Type::Tuple { items: vec![Type::Field; 4] },
           registers: 4,
           code: vec![Instruction::Fail { message: "crumbs fallback".into() }],
+          is_mutable: false,
         },
         Function {
           name: "Prog::divmod_56".into(),
@@ -9914,6 +9956,7 @@ mod tests {
           result: Type::Tuple { items: vec![Type::Field; 2] },
           registers: 2,
           code: vec![Instruction::Fail { message: "divmod56 fallback".into() }],
+          is_mutable: false,
         },
         Function {
           name: "Prog::divmod_256_56".into(),
@@ -9921,6 +9964,7 @@ mod tests {
           result: Type::Tuple { items: vec![Type::Field; 2] },
           registers: 2,
           code: vec![Instruction::Fail { message: "divmod256 fallback".into() }],
+          is_mutable: false,
         },
         Function {
           name: "Prog::sub_borrow_56".into(),
@@ -9928,6 +9972,7 @@ mod tests {
           result: Type::Tuple { items: vec![Type::Field; 2] },
           registers: 2,
           code: vec![Instruction::Fail { message: "sub56 fallback".into() }],
+          is_mutable: false,
         },
         Function {
           name: "Prog::mul_56".into(),
@@ -9935,6 +9980,7 @@ mod tests {
           result: Type::Field,
           registers: 2,
           code: vec![Instruction::Fail { message: "mul56 fallback".into() }],
+          is_mutable: false,
         },
         Function {
           name: "Prog::check_u56".into(),
@@ -9942,6 +9988,7 @@ mod tests {
           result: Type::Tuple { items: vec![] },
           registers: 1,
           code: vec![Instruction::Fail { message: "check56 fallback".into() }],
+          is_mutable: false,
         },
       ],
       entries: vec![
@@ -10094,6 +10141,7 @@ mod tests {
     let prog_a = Program {
       version: VERSION,
       modulus: GOLDILOCKS,
+      no_memoize: false,
       enums: vec![Enum {
         name: "Stream".into(),
         constructors: vec![
@@ -10126,6 +10174,7 @@ mod tests {
             Instruction::Ret { value: vec![65] },
             Instruction::Fail { message: "bytes_to_addr fallback".into() },
           ],
+          is_mutable: false,
         },
         // fn 1: B2M16::address_to_fields (1 -> 64)
         Function {
@@ -10134,6 +10183,7 @@ mod tests {
           result: addr64_ty.clone(),
           registers: 1,
           code: vec![Instruction::Fail { message: "addr_to_fields fallback".into() }],
+          is_mutable: false,
         },
         // fn 2: B2M16::verify_bytes_against (65 -> 0, bytes form)
         Function {
@@ -10142,6 +10192,7 @@ mod tests {
           result: Type::Tuple { items: vec![] },
           registers: 65,
           code: vec![Instruction::Fail { message: "verify_bytes fallback".into() }],
+          is_mutable: false,
         },
         // fn 3: BytesPrim::b2m16_compress64 (51 -> 16, u32-limb form)
         Function {
@@ -10150,6 +10201,7 @@ mod tests {
           result: Type::Tuple { items: vec![Type::Field; 16] },
           registers: 51,
           code: vec![Instruction::Fail { message: "compress51 fallback".into() }],
+          is_mutable: false,
         },
         // fn 4: main_verify(mismatch: Field) -> [Field; 64]
         Function {
@@ -10178,6 +10230,7 @@ mod tests {
             },
             Instruction::Ret { value: (10..74).collect() },
           ],
+          is_mutable: false,
         },
       ],
       entries: vec![
@@ -10241,6 +10294,7 @@ mod tests {
     let prog_b = Program {
       version: VERSION,
       modulus: GOLDILOCKS,
+      no_memoize: false,
       enums: vec![Enum {
         name: "Stream".into(),
         constructors: vec![
@@ -10273,6 +10327,7 @@ mod tests {
             Instruction::Ret { value: vec![65] },
             Instruction::Fail { message: "bytes_to_addr fallback".into() },
           ],
+          is_mutable: false,
         },
         // fn 1: B2M16::verify_bytes_against (2 -> 0, ptr form)
         Function {
@@ -10281,6 +10336,7 @@ mod tests {
           result: Type::Tuple { items: vec![] },
           registers: 2,
           code: vec![Instruction::Fail { message: "verify_ptr fallback".into() }],
+          is_mutable: false,
         },
         // fn 2: BytesPrim::b2m16_compress64 (209 -> 64, byte form)
         Function {
@@ -10295,6 +10351,7 @@ mod tests {
           result: addr64_ty,
           registers: 209,
           code: vec![Instruction::Fail { message: "compress209 fallback".into() }],
+          is_mutable: false,
         },
         // fn 3: main_ptr_verify(byte_val: Field) -> ()
         Function {
@@ -10316,6 +10373,7 @@ mod tests {
             Instruction::Call { function: 1, args: vec![7, 6], dest: vec![] },
             Instruction::Ret { value: vec![] },
           ],
+          is_mutable: false,
         },
       ],
       entries: vec![
@@ -10380,6 +10438,7 @@ mod tests {
     let prog = Program {
       version: VERSION,
       modulus: GOLDILOCKS,
+      no_memoize: false,
       enums: vec![],
       tables: vec![],
       maps: vec![],
@@ -10390,6 +10449,7 @@ mod tests {
           result: Type::Tuple { items: vec![Type::Field; 64] },
           registers: 98,
           code: vec![Instruction::Fail { message: "b2_compress_p fallback".into() }],
+          is_mutable: false,
         },
         Function {
           name: "MmcsV7::b2_half_lo".into(),
@@ -10397,6 +10457,7 @@ mod tests {
           result: Type::Tuple { items: vec![Type::Field; 80] },
           registers: 112,
           code: vec![Instruction::Fail { message: "b2_half_lo fallback".into() }],
+          is_mutable: false,
         },
         Function {
           name: "MmcsV7::b2_half_hi".into(),
@@ -10404,6 +10465,7 @@ mod tests {
           result: Type::Tuple { items: vec![Type::Field; 80] },
           registers: 112,
           code: vec![Instruction::Fail { message: "b2_half_hi fallback".into() }],
+          is_mutable: false,
         },
         Function {
           name: "MmcsV7::b2_round1_m1".into(),
@@ -10411,6 +10473,7 @@ mod tests {
           result: Type::Tuple { items: vec![Type::Field; 81] },
           registers: 104,
           code: vec![Instruction::Fail { message: "b2_round1_m1 fallback".into() }],
+          is_mutable: false,
         },
         Function {
           name: "MmcsV7::b2_round2_m1".into(),
@@ -10418,6 +10481,7 @@ mod tests {
           result: Type::Tuple { items: vec![Type::Field; 81] },
           registers: 136,
           code: vec![Instruction::Fail { message: "b2_round2_m1 fallback".into() }],
+          is_mutable: false,
         },
       ],
       entries: vec![
@@ -10970,6 +11034,7 @@ mod tests {
       result: Type::Tuple { items: vec![Type::Field; 81] },
       registers: b.next_reg,
       code: b.code,
+      is_mutable: false,
     }
   }
 
@@ -10993,6 +11058,7 @@ mod tests {
       Program {
         version: VERSION,
         modulus: GOLDILOCKS,
+        no_memoize: false,
         enums: vec![],
         tables: vec![
           Table {

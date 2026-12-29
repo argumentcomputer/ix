@@ -58,11 +58,13 @@ fn main() {
       result: aiur::bytecode::Type::Field,
       registers: 4,
       code,
+      is_mutable: false,
     });
   }
   let chunked = aiur::Program {
     version: aiur::bytecode::VERSION,
     modulus: 0xffff_ffff_0000_0001,
+    no_memoize: false,
     functions,
     enums: vec![],
     tables: vec![],
@@ -87,6 +89,7 @@ fn main() {
   let opt_regressions = aiur::Program {
     version: aiur::bytecode::VERSION,
     modulus: 0xffff_ffff_0000_0001,
+    no_memoize: false,
     functions: vec![
       aiur::bytecode::Function {
         name: "inplace_sub_left".into(),
@@ -109,6 +112,7 @@ fn main() {
           },
           aiur::bytecode::Instruction::Ret { value: vec![1] },
         ],
+        is_mutable: false,
       },
       aiur::bytecode::Function {
         name: "inplace_sub_right".into(),
@@ -131,6 +135,7 @@ fn main() {
           },
           aiur::bytecode::Instruction::Ret { value: vec![0] },
         ],
+        is_mutable: false,
       },
       aiur::bytecode::Function {
         name: "dup_copy_self".into(),
@@ -150,6 +155,7 @@ fn main() {
           },
           aiur::bytecode::Instruction::Ret { value: vec![2] },
         ],
+        is_mutable: false,
       },
       aiur::bytecode::Function {
         name: "dup_copy_clobbered_src".into(),
@@ -173,6 +179,7 @@ fn main() {
           },
           aiur::bytecode::Instruction::Ret { value: vec![3] },
         ],
+        is_mutable: false,
       },
     ],
     enums: vec![],

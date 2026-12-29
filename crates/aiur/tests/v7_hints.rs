@@ -136,6 +136,7 @@ fn v7_u64_add_and_ext5_inverse_hints_match_native() {
   exercise_ext5_inverse(native);
 }
 
+#[cfg(feature = "stark")]
 #[test]
 fn v7_primitives_aiur_execute_and_prove_on_cpu() {
   use aiur::{

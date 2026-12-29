@@ -5697,6 +5697,7 @@ mod tests {
       result: Type::Field,
       registers: 1,
       code: vec![Instruction::Ret { value: vec![0] }],
+      is_mutable: false,
     };
 
     // fn 1: ByteCursor.next(cur: &D_Cur) -> Field (calls fn 0 once)
@@ -5710,6 +5711,7 @@ mod tests {
         Instruction::Call { function: 0, args: vec![1], dest: vec![2] },
         Instruction::Ret { value: vec![2] },
       ],
+      is_mutable: false,
     };
 
     // fn 2: AddrTrie.findGo(cur, k, t) -> Field (self-recursive, calls fn 1)
@@ -5729,6 +5731,7 @@ mod tests {
         Instruction::Literal { dest: 5, value: 1 },
         Instruction::Ret { value: vec![5] },
       ],
+      is_mutable: false,
     };
 
     // fn 3: RoleTrie.findGo(idx: Field, r: E_Role, t: &D_RTrie) -> Field (self-recursive)
@@ -5744,6 +5747,7 @@ mod tests {
         Instruction::Literal { dest: 5, value: 1 },
         Instruction::Ret { value: vec![5] },
       ],
+      is_mutable: false,
     };
 
     // fn 4: KeyTrie.find?(t: D_KTrie [r0=atrie, r1=rtrie], k: &D_Key [r2]) -> D_Opt [r10, r11]
@@ -5776,6 +5780,7 @@ mod tests {
         Instruction::Literal { dest: 11, value: 1 },
         Instruction::Ret { value: vec![10, 11] },
       ],
+      is_mutable: false,
     };
 
     // fn 5: decoy `splitRadix6Fast(w: Field) -> Field` calling byte_crumbs4 twice
@@ -5789,6 +5794,7 @@ mod tests {
         Instruction::Call { function: 0, args: vec![1], dest: vec![2] },
         Instruction::Ret { value: vec![2] },
       ],
+      is_mutable: false,
     };
 
     // fn 6: entry building the 3 addresses, keys, trie, and executing lookups
@@ -5921,11 +5927,13 @@ mod tests {
       result: Type::Tuple { items: vec![] },
       registers: next_reg,
       code,
+      is_mutable: false,
     };
 
     let program = Program {
       version: VERSION,
       modulus: GOLDILOCKS,
+      no_memoize: false,
       functions: vec![f0, f1, f2, f3, f4, f5, f6],
       enums,
       tables: vec![],
@@ -5945,12 +5953,14 @@ mod tests {
     let program = Program {
       version: VERSION,
       modulus: GOLDILOCKS,
+      no_memoize: false,
       functions: vec![Function {
         name: "IxVM::verify_claim".into(),
         params: vec![],
         result: Type::Tuple { items: vec![] },
         registers: 0,
         code: vec![Instruction::Ret { value: vec![] }],
+        is_mutable: false,
       }],
       enums: vec![],
       tables: vec![],
@@ -6119,6 +6129,7 @@ mod tests {
       result: Type::Field,
       registers: 1,
       code: vec![Instruction::Ret { value: vec![0] }],
+      is_mutable: false,
     };
     // 1-param Field adapter `Ix.Kernel.byteCrumbs4`
     let f1 = Function {
@@ -6130,6 +6141,7 @@ mod tests {
         Instruction::Call { function: 0, args: vec![0], dest: vec![1] },
         Instruction::Ret { value: vec![1] },
       ],
+      is_mutable: false,
     };
     // `ByteCursor.next`
     let f2 = Function {
@@ -6142,6 +6154,7 @@ mod tests {
         Instruction::Call { function: 1, args: vec![1], dest: vec![2] },
         Instruction::Ret { value: vec![2] },
       ],
+      is_mutable: false,
     };
     let ty_irr = Type::Tuple { items: vec![] };
     // `AddrTrie.findGo {α : Type} (cur, a, t)` (4 total params, 3 live!)
@@ -6166,6 +6179,7 @@ mod tests {
         Instruction::Literal { dest: 6, value: 1 },
         Instruction::Ret { value: vec![6, 6] },
       ],
+      is_mutable: false,
     };
     // `IdTrie.find? {α : Type} {md : Mode} (t, a)` (4 total params, 3 live!)
     let f4 = Function {
@@ -6187,6 +6201,7 @@ mod tests {
         },
         Instruction::Ret { value: vec![4, 5] },
       ],
+      is_mutable: false,
     };
     // `RoleTrie.findGo {α : Type} (idx, r, t)` (4 total params, 3 live!)
     let f5 = Function {
@@ -6205,6 +6220,7 @@ mod tests {
         Instruction::Literal { dest: 6, value: 1 },
         Instruction::Ret { value: vec![6, 6] },
       ],
+      is_mutable: false,
     };
     // Decoy 3-live-param self-recursive `splitKeyAux(md, k, acc) -> D_Pair`
     let f6 = Function {
@@ -6222,6 +6238,7 @@ mod tests {
         },
         Instruction::Ret { value: vec![1, 2] },
       ],
+      is_mutable: false,
     };
     // `KeyTrie.find? {md : Mode} {α : Type} (t, k)` (4 total params, 3 live!)
     let f7 = Function {
@@ -6262,6 +6279,7 @@ mod tests {
         },
         Instruction::Ret { value: vec![12, 13] },
       ],
+      is_mutable: false,
     };
     // Wrapper `KeyTrie.contains {md : Mode} {α : Type} (t, k)`
     let f8 = Function {
@@ -6277,6 +6295,7 @@ mod tests {
         },
         Instruction::Ret { value: vec![4] },
       ],
+      is_mutable: false,
     };
 
     let addr_used: [u8; 64] =
@@ -6381,11 +6400,13 @@ mod tests {
       result: Type::Tuple { items: vec![] },
       registers: next_reg,
       code,
+      is_mutable: false,
     };
 
     let program = Program {
       version: VERSION,
       modulus: GOLDILOCKS,
+      no_memoize: false,
       functions: vec![f0, f1, f2, f3, f4, f5, f6, f7, f8, f9],
       enums,
       tables: vec![],
@@ -6531,6 +6552,7 @@ mod tests {
       result: Type::Field,
       registers: 1,
       code: vec![Instruction::Ret { value: vec![0] }],
+      is_mutable: false,
     };
     let f1 = Function {
       name: "Prog::f1".into(),
@@ -6542,6 +6564,7 @@ mod tests {
         Instruction::Call { function: 0, args: vec![1], dest: vec![2] },
         Instruction::Ret { value: vec![2] },
       ],
+      is_mutable: false,
     };
     // Specialized FinalTrie pair A: 3/3 live params (md, t, k) -> D_Opt
     let f2 = Function {
@@ -6564,6 +6587,7 @@ mod tests {
         Instruction::Literal { dest: 6, value: 1 },
         Instruction::Ret { value: vec![6, 6] },
       ],
+      is_mutable: false,
     };
     let f3 = Function {
       name: "Prog::f3".into(),
@@ -6581,6 +6605,7 @@ mod tests {
         Instruction::Literal { dest: 6, value: 1 },
         Instruction::Ret { value: vec![6, 6] },
       ],
+      is_mutable: false,
     };
     let f4 = Function {
       name: "Prog::f4".into(),
@@ -6609,6 +6634,7 @@ mod tests {
         },
         Instruction::Ret { value: vec![8, 9] },
       ],
+      is_mutable: false,
     };
     // Polymorphic FinalTrie pair B: 2/4 live params (irr, irr, t, k) -> D_Opt
     let f5 = Function {
@@ -6632,6 +6658,7 @@ mod tests {
         Instruction::Literal { dest: 6, value: 1 },
         Instruction::Ret { value: vec![6, 6] },
       ],
+      is_mutable: false,
     };
     let f6 = Function {
       name: "Prog::f6".into(),
@@ -6654,6 +6681,7 @@ mod tests {
         Instruction::Literal { dest: 6, value: 1 },
         Instruction::Ret { value: vec![6, 6] },
       ],
+      is_mutable: false,
     };
     let f7 = Function {
       name: "Prog::f7".into(),
@@ -6687,6 +6715,7 @@ mod tests {
         },
         Instruction::Ret { value: vec![7, 8] },
       ],
+      is_mutable: false,
     };
     // KeyTrie Unit pair C (`Option Unit` -> 0-width payload, filtered out)
     let f8 = Function {
@@ -6701,6 +6730,7 @@ mod tests {
         Instruction::Literal { dest: 5, value: 1 },
         Instruction::Ret { value: vec![5] },
       ],
+      is_mutable: false,
     };
     let f9 = Function {
       name: "Prog::f9".into(),
@@ -6714,6 +6744,7 @@ mod tests {
         Instruction::Literal { dest: 5, value: 1 },
         Instruction::Ret { value: vec![5] },
       ],
+      is_mutable: false,
     };
     let f10 = Function {
       name: "Prog::f10".into(),
@@ -6734,6 +6765,7 @@ mod tests {
         Instruction::Call { function: 8, args: vec![9, 5, 2], dest: vec![8] },
         Instruction::Ret { value: vec![8] },
       ],
+      is_mutable: false,
     };
 
     let addr_split: [u8; 64] =
@@ -6932,11 +6964,13 @@ mod tests {
       result: Type::Tuple { items: vec![] },
       registers: next_reg,
       code,
+      is_mutable: false,
     };
 
     let program = Program {
       version: VERSION,
       modulus: GOLDILOCKS,
+      no_memoize: false,
       functions: vec![f0, f1, f2, f3, f4, f5, f6, f7, f8, f9, f10, f11],
       enums,
       tables: vec![],
@@ -8514,6 +8548,7 @@ mod tests {
         Instruction::Literal { dest: 7, value: 1 },
         Instruction::Ret { value: vec![7, 6] },
       ],
+      is_mutable: false,
     });
 
     // Self-recursive `verifyModelWitnessesStore(s, an, ct) -> OptPairCT`
@@ -8542,6 +8577,7 @@ mod tests {
         Instruction::Literal { dest: 7, value: 1 },
         Instruction::Ret { value: vec![7, 6] },
       ],
+      is_mutable: false,
     });
 
     // Self-recursive `preloadBlockRefsStore(s, env, list) -> LoadedEnv`
@@ -8564,6 +8600,7 @@ mod tests {
         },
         Instruction::Ret { value: vec![1] },
       ],
+      is_mutable: false,
     });
 
     // Marker function referencing `ixvm.params.count` hint so `uses_params` is true
@@ -8583,6 +8620,7 @@ mod tests {
         },
         Instruction::Ret { value: vec![1] },
       ],
+      is_mutable: false,
     });
     let _ = params_marker_idx;
 

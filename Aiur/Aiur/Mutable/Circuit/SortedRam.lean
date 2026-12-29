@@ -1195,9 +1195,7 @@ theorem sorted_tables_allocs_valid_and_balance {F : Type} [Field F] [DecidableEq
           (fun e => decide (e.kind = .alloc ∧ (e.width, e.addr) = (w, a))) := by
       rw [← List.countP_eq_length_filter, List.countP_map, sortedEventsToAllocSkeleton,
         List.countP_map]
-      congr 1; funext e
-      by_cases hk : e.kind = .alloc <;> by_cases hw : e.width = w <;> by_cases ha : e.addr = a <;>
-        simp [SortedRamEvent.toTuple, hk, hw, ha]
+      congr 1
     have hRight :
         ((activeTableTuples tables).filter (fun t =>
           decide (t.2.2.2.1 = .alloc ∧ t.1 = w ∧ t.2.1 = a))).length =
@@ -2688,7 +2686,7 @@ theorem range16_complete_balance {F : Type} [Field F] [DecidableEq F]
                       · subst hyb; simp [Nat.cast_add, add_comm]
                       · have hbeq : (y == b) = false := beq_false_of_ne hyb
                         have hbeq' : (b == y) = false := beq_false_of_ne (Ne.symm hyb)
-                        simp [hyb, hbeq, hbeq']
+                        simp [Ne.symm hyb, hbeq, hbeq']
                     · have hne : (range16Tag : F) ≠ a := Ne.symm ha
                       simp [ha, hne]
   have hPullAt : ∀ t : List F,
@@ -2764,7 +2762,7 @@ theorem range16_complete_balance {F : Type} [Field F] [DecidableEq F]
                               · exact ⟨r', hr'', hEq⟩
                             · rintro ⟨r', hr', hEq⟩
                               exact ⟨r', List.mem_cons_of_mem _ hr', hEq⟩
-                          simp only [true_and, hrb, ↓reduceIte, hIff, zero_add]
+                          simp only [true_and, Ne.symm hrb, ↓reduceIte, hIff, zero_add]
                       · have hne : (range16Tag : F) ≠ a := Ne.symm ha
                         simp [ha, hne]
     simpa only [List.mem_range] using
@@ -3711,15 +3709,15 @@ theorem lowerSortedMemChip_ledger_support [DecidableEq F] (w : Nat) (tr : Circui
   rcases hl with rfl | rfl | rfl
   · simp only [airLookupLedger, AirLookup.pull, Finsupp.single_apply] at hne2
     split at hne2
-    · rename_i heq; rw [← heq]; exact Or.inl (by simp [CircuitTrace.evalExpr, AirExpr.eval])
+    · rename_i heq; rw [heq]; exact Or.inl (by simp [CircuitTrace.evalExpr, AirExpr.eval])
     · exact absurd rfl hne2
   · simp only [airLookupLedger, AirLookup.push, Finsupp.single_apply] at hne2
     split at hne2
-    · rename_i heq; rw [← heq]; exact Or.inr (by simp [CircuitTrace.evalExpr, AirExpr.eval])
+    · rename_i heq; rw [heq]; exact Or.inr (by simp [CircuitTrace.evalExpr, AirExpr.eval])
     · exact absurd rfl hne2
   · simp only [airLookupLedger, AirLookup.push, Finsupp.single_apply] at hne2
     split at hne2
-    · rename_i heq; rw [← heq]; exact Or.inr (by simp [CircuitTrace.evalExpr, AirExpr.eval])
+    · rename_i heq; rw [heq]; exact Or.inr (by simp [CircuitTrace.evalExpr, AirExpr.eval])
     · exact absurd rfl hne2
 
 /-- **`<MEM_TRACE:w>` Soundness (`lowerSortedMemChip_sound`):**
@@ -3954,7 +3952,7 @@ theorem lowerSortedMemChip_sound [DecidableEq F]
     split_ifs at hne with h1
     · simp only [Finsupp.single_apply] at hne
       split at hne
-      · rename_i heq; rw [← heq]; rfl
+      · rename_i heq; rw [heq]; rfl
       · exact absurd rfl hne
     · exact absurd rfl hne
   have hR16Supp : ∀ t, r16PushL t ≠ 0 → t.head? = some (range16Tag : F) := by
@@ -3964,7 +3962,7 @@ theorem lowerSortedMemChip_sound [DecidableEq F]
     obtain ⟨x, _, rfl⟩ := List.mem_map.mp hv
     simp only [Function.comp_apply, Finsupp.single_apply] at hne
     split at hne
-    · rename_i heq; rw [← heq]; rfl
+    · rename_i heq; rw [heq]; rfl
     · exact absurd rfl hne
   have hResRam : restrictBus ramTag (inputLedger (lowerSortedMemChip w) tr) = ramPullL := by
     rw [hLedEq, restrictBus_add,
@@ -4305,11 +4303,11 @@ theorem lowerSortedSliceInitChip_ledger_support [DecidableEq F] (w : Nat) (tr : 
   rcases hl with rfl | rfl
   · simp only [airLookupLedger, AirLookup.pull, Finsupp.single_apply] at hne2
     split at hne2
-    · rename_i heq; rw [← heq]; exact Or.inl (by simp [CircuitTrace.evalExpr, AirExpr.eval])
+    · rename_i heq; rw [heq]; exact Or.inl (by simp [CircuitTrace.evalExpr, AirExpr.eval])
     · exact absurd rfl hne2
   · simp only [airLookupLedger, AirLookup.push, Finsupp.single_apply] at hne2
     split at hne2
-    · rename_i heq; rw [← heq]; exact Or.inr (by simp [CircuitTrace.evalExpr, AirExpr.eval])
+    · rename_i heq; rw [heq]; exact Or.inr (by simp [CircuitTrace.evalExpr, AirExpr.eval])
     · exact absurd rfl hne2
 
 /-- Per-bus projections of `inputLedger (lowerSortedSliceInitChip w) tr` onto `sliceInitTag`
@@ -4341,7 +4339,7 @@ theorem lowerSortedSliceInitChip_ledger_buses [DecidableEq F]
     obtain ⟨c, _, rfl⟩ := List.mem_map.mp hv
     simp only [Function.comp_apply, Finsupp.single_apply] at hne
     split at hne
-    · rename_i heq; rw [← heq]; rfl
+    · rename_i heq; rw [heq]; rfl
     · exact absurd rfl hne
   have hSuppRa : ∀ t, Lra t ≠ 0 → t.head? = some (ramTag : F) := by
     intro t ht
@@ -4350,7 +4348,7 @@ theorem lowerSortedSliceInitChip_ledger_buses [DecidableEq F]
     obtain ⟨e, _, rfl⟩ := List.mem_map.mp hv
     simp only [Function.comp_apply, Finsupp.single_apply] at hne
     split at hne
-    · rename_i heq; rw [← heq]; rfl
+    · rename_i heq; rw [heq]; rfl
     · exact absurd rfl hne
   rw [hLed]
   refine ⟨?_, ?_⟩
@@ -5063,7 +5061,7 @@ private theorem airLookupLedger_head_eq [DecidableEq F] (tr : CircuitTrace F) (r
   simp only [airLookupLedger, Finsupp.single_apply] at ht
   split at ht
   · rename_i heq
-    rw [← heq]
+    rw [heq]
     cases hargs : l.args with
     | nil => simp [hargs] at hhead
     | cons a rest =>
@@ -5294,7 +5292,7 @@ theorem lowerSortedMutChip_active_rowLedger_buses [DecidableEq F]
     simp only [recL, Finsupp.single_apply] at ht
     split at ht
     · rename_i heq
-      rw [← heq]
+      rw [heq]
       have h := sortedMutChipReceiveArgs_head callableId chip
       cases hargs : sortedMutChipReceiveArgs callableId chip with
       | nil => simp [hargs] at h
@@ -5322,7 +5320,7 @@ theorem lowerSortedMutChip_active_rowLedger_buses [DecidableEq F]
     obtain ⟨op, _, rfl⟩ := List.mem_map.mp hv
     simp only [Function.comp_apply, Finsupp.single_apply] at hne
     split at hne
-    · rename_i heq; rw [← heq]; rfl
+    · rename_i heq; rw [heq]; rfl
     · exact absurd rfl hne
   have hrcR16Supp : ∀ t, rcR16L t ≠ 0 → t.head? = some (range16Tag : F) := by
     intro t ht
@@ -5333,7 +5331,7 @@ theorem lowerSortedMutChip_active_rowLedger_buses [DecidableEq F]
     obtain ⟨u, _, rfl⟩ := List.mem_map.mp hLrc
     simp only [Finsupp.single_apply] at hne
     split at hne
-    · rename_i heq; rw [← heq]; rfl
+    · rename_i heq; rw [heq]; rfl
     · exact absurd rfl hne
   have hsiSupp : ∀ t, siL t ≠ 0 → t.head? = some (sliceInitTag : F) := by
     intro t ht
@@ -5342,7 +5340,7 @@ theorem lowerSortedMutChip_active_rowLedger_buses [DecidableEq F]
     obtain ⟨op, _, rfl⟩ := List.mem_map.mp hv
     simp only [Function.comp_apply, Finsupp.single_apply] at hne
     split at hne
-    · rename_i heq; rw [← heq]; rfl
+    · rename_i heq; rw [heq]; rfl
     · exact absurd rfl hne
   dsimp only
   rw [hsplit]
@@ -7612,7 +7610,7 @@ theorem lowerSortedMutSystem_goldilocks_bridge
     intro t ht
     simp only [Finsupp.single_apply] at ht
     split at ht
-    · rename_i heq; rw [← heq]; rfl
+    · rename_i heq; rw [heq]; rfl
     · exact absurd rfl ht
   obtain ⟨hBusCall, _, hBusRam, hBusR16, hBusSi⟩ :=
     (lowerSortedMutSystem_ledgers_partition h7 callableId system romWidths ramWidths sliceWidths
@@ -9305,8 +9303,8 @@ private theorem lift_one_sorted_row
     rw [mapRowMsg_mutCalls, List.filterMap_map]
     unfold MutChip.activeFnMutCalls SortedMutChip.toActiveMutRowAssign Telescoping.ActiveMutRow.mutCalls
     dsimp only [Function.comp_def, mapClaimMsg]
-    refine (List.filterMap_congr fun x _ => by cases x <;> rfl).trans
-      (hFnCallsEq.trans (List.filterMap_congr fun c _ => by
+    refine (List.filterMap_congr rfl fun x _ => by cases x <;> rfl).trans
+      (hFnCallsEq.trans (List.filterMap_congr rfl fun c _ => by
         cases eraseMutCallPayload c.msg <;> rfl))
   have hRamOpsMatch :
       (orig.activeRamOps row).map (fun op => (op.eval row.assignment).toFieldTuple) =

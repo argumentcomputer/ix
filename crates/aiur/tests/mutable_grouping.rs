@@ -120,44 +120,49 @@ fn ixcc_prim_hints() -> HintChannels<u64> {
       |[x]| Ok([x & 0xffff_ffffu64, (x >> 32) & 0x7fff_ffffu64]),
     )
     .unwrap();
+  #[allow(clippy::cast_possible_truncation)]
   channels
     .insert_fixed::<4, 4>(
       "prim.u64_add_c",
       quad.clone(),
       quad.clone(),
       |[al, ah, bl, bh]| {
-        let s0 = (al as u128) + (bl as u128);
+        let s0 = u128::from(al) + u128::from(bl);
         let r_lo = (s0 & 0xffff_ffff) as u64;
         let c_lo = (s0 >> 32) as u64;
-        let s1 = (ah as u128) + (bh as u128) + (c_lo as u128);
+        let s1 = u128::from(ah) + u128::from(bh) + u128::from(c_lo);
         let r_hi = (s1 & 0xffff_ffff) as u64;
         let c_hi = (s1 >> 32) as u64;
         Ok([r_lo, c_lo, r_hi, c_hi])
       },
     )
     .unwrap();
+  #[allow(clippy::cast_possible_truncation)]
   channels
     .insert_fixed::<4, 4>(
       "prim.u64_sub_b",
       quad.clone(),
       quad.clone(),
       |[al, ah, bl, bh]| {
-        let (al, ah, bl, bh) = (al as u128, ah as u128, bl as u128, bh as u128);
-        let br0: u128 = if al < bl { 1 } else { 0 };
+        let (al, ah, bl, bh) =
+          (u128::from(al), u128::from(ah), u128::from(bl), u128::from(bh));
+        let br0: u128 = u128::from(al < bl);
         let r_lo = (al + (br0 << 32) - bl) as u64;
-        let br1: u128 = if ah < bh + br0 { 1 } else { 0 };
+        let br1: u128 = u128::from(ah < bh + br0);
         let r_hi = (ah + (br1 << 32) - (bh + br0)) as u64;
         Ok([r_lo, br0 as u64, r_hi, br1 as u64])
       },
     )
     .unwrap();
+  #[allow(clippy::cast_possible_truncation)]
   channels
     .insert_fixed::<4, 4>(
       "prim.u64_mul_w",
       quad.clone(),
       quad.clone(),
       |[al, ah, bl, bh]| {
-        let (al, ah, bl, bh) = (al as u128, ah as u128, bl as u128, bh as u128);
+        let (al, ah, bl, bh) =
+          (u128::from(al), u128::from(ah), u128::from(bl), u128::from(bh));
         let (a0, a1, a2, a3) = (al & 0xffff, al >> 16, ah & 0xffff, ah >> 16);
         let (b0, b1, b2, b3) = (bl & 0xffff, bl >> 16, bh & 0xffff, bh >> 16);
         let s0 = a0 * b0 + ((a0 * b1 + a1 * b0) << 16);
@@ -172,18 +177,16 @@ fn ixcc_prim_hints() -> HintChannels<u64> {
       },
     )
     .unwrap();
+  #[allow(clippy::cast_possible_truncation)]
   channels
     .insert_fixed::<4, 4>(
       "prim.u64_divmod",
       quad.clone(),
       quad.clone(),
       |[al, ah, bl, bh]| {
-        let a = (al as u128) + ((ah as u128) << 32);
-        let b = (bl as u128) + ((bh as u128) << 32);
-        if b == 0 {
-          Ok([0, 0, al, ah])
-        } else {
-          let q = a / b;
+        let a = u128::from(al) + (u128::from(ah) << 32);
+        let b = u128::from(bl) + (u128::from(bh) << 32);
+        if let Some(q) = a.checked_div(b) {
           let r = a % b;
           Ok([
             (q & 0xffff_ffff) as u64,
@@ -191,6 +194,8 @@ fn ixcc_prim_hints() -> HintChannels<u64> {
             (r & 0xffff_ffff) as u64,
             (r >> 32) as u64,
           ])
+        } else {
+          Ok([0, 0, al, ah])
         }
       },
     )
@@ -485,12 +490,11 @@ fn synthetic_sixteen_mutable_and_eight_pure_no_memoize_grouping() {
     let proof_gr = grouped.prove("driver", &[x], &rec).unwrap();
     let ug_bytes = proof_ug.to_bytes().unwrap().len();
     let gr_bytes = proof_gr.to_bytes().unwrap().len();
+    #[allow(clippy::cast_precision_loss)]
+    let ratio = ug_bytes as f64 / gr_bytes as f64;
     println!(
-      "  x={x}: output={}, proof_bytes: {} -> {} ({:.2}x smaller)",
-      rec.output[0],
-      ug_bytes,
-      gr_bytes,
-      ug_bytes as f64 / gr_bytes as f64
+      "  x={x}: output={}, proof_bytes: {} -> {} ({ratio:.2}x smaller)",
+      rec.output[0], ug_bytes, gr_bytes,
     );
     assert!(
       gr_bytes < ug_bytes,
@@ -564,7 +568,7 @@ fn pure_memoized_cross_signature_dead_member_and_profile_guided_grouping() {
       });
     }
     // 4 mutable (MutPtr<Field>, Field) -> Field
-    for k in 0u64..4 {
+    for k in 0usize..4 {
       fns.push(Function {
         name: format!("m2_{k}"),
         params: vec![mut_ptr(Type::Field), Type::Field],
@@ -573,12 +577,8 @@ fn pure_memoized_cross_signature_dead_member_and_profile_guided_grouping() {
         is_mutable: true,
         code: vec![
           Op::Read { r#type: Type::Field, pointer: 0, dest: vec![2] },
-          Op::Call { function: k as usize, args: vec![2, 1], dest: vec![3] },
-          Op::Call {
-            function: 4 + (k as usize % 3),
-            args: vec![3],
-            dest: vec![4],
-          },
+          Op::Call { function: k, args: vec![2, 1], dest: vec![3] },
+          Op::Call { function: 4 + (k % 3), args: vec![3], dest: vec![4] },
           Op::Write { r#type: Type::Field, pointer: 0, values: vec![4] },
           Op::Ret { value: vec![4] },
         ],
@@ -995,10 +995,11 @@ fn ixcc_fbip_list_and_array_grouped_benchmarks_and_verification() {
       .max()
       .unwrap_or(0);
 
+    #[allow(clippy::cast_precision_loss)]
+    let circ_ratio = ug_fn_circs as f64 / gr_fn_circs as f64;
     println!(
-      "\n[{}] fns={num_fns} | fn_circs: {ug_fn_circs} -> {gr_fn_circs} ({:.2}x) | total_circs: {ug_total_circs} -> {gr_total_circs} | fn_main: {ug_fn_main} -> {gr_fn_main} (max={gr_max_main}) | fn_s2: {ug_fn_s2} -> {gr_fn_s2} | fn_lk: {ug_fn_lk} -> {gr_fn_lk} | setup_ms: {ug_setup_ms:.1} -> {gr_setup_ms:.1}",
+      "\n[{}] fns={num_fns} | fn_circs: {ug_fn_circs} -> {gr_fn_circs} ({circ_ratio:.2}x) | total_circs: {ug_total_circs} -> {gr_total_circs} | fn_main: {ug_fn_main} -> {gr_fn_main} (max={gr_max_main}) | fn_s2: {ug_fn_s2} -> {gr_fn_s2} | fn_lk: {ug_fn_lk} -> {gr_fn_lk} | setup_ms: {ug_setup_ms:.1} -> {gr_setup_ms:.1}",
       fx.label,
-      ug_fn_circs as f64 / gr_fn_circs as f64
     );
 
     // Expect at least 5x reduction in function circuit count (93 -> <= 18)!
@@ -1071,9 +1072,10 @@ fn ixcc_fbip_list_and_array_grouped_benchmarks_and_verification() {
         .map(|(i, _)| gr.system().circuits[i].stage_2_width)
         .sum();
 
+      #[allow(clippy::cast_precision_loss)]
+      let bytes_ratio = ug_bytes as f64 / gr_bytes as f64;
       println!(
-        "  {entry}({n}): active_circs: {ug_active} -> {gr_active} | act_main: {ug_act_main} -> {gr_act_main} | act_s2: {ug_act_s2} -> {gr_act_s2} | proof_bytes: {ug_bytes} -> {gr_bytes} ({:.2}x) | prove_ms: {ug_prove_ms:.1} -> {gr_prove_ms:.1} | verify_ms: {ug_verify_ms:.2} -> {gr_verify_ms:.2}",
-        ug_bytes as f64 / gr_bytes as f64
+        "  {entry}({n}): active_circs: {ug_active} -> {gr_active} | act_main: {ug_act_main} -> {gr_act_main} | act_s2: {ug_act_s2} -> {gr_act_s2} | proof_bytes: {ug_bytes} -> {gr_bytes} ({bytes_ratio:.2}x) | prove_ms: {ug_prove_ms:.1} -> {gr_prove_ms:.1} | verify_ms: {ug_verify_ms:.2} -> {gr_verify_ms:.2}",
       );
 
       assert!(

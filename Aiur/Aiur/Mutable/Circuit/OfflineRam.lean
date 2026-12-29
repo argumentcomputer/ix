@@ -1004,7 +1004,7 @@ theorem ram_chain_pigeonhole {F : Type} [Field F] [DecidableEq F]
       es[j + 1].oldVal = (es[j]'(by omega)).newVal := by
     intro j
     induction j using Nat.strong_induction_on with
-    | h j ih =>
+    | ind j ih =>
       intro hj
       have hne := hTailNonAlloc j hj
       rcases hPredExists hj hne with ⟨k, hk, hklt, hts, hval⟩
@@ -1735,8 +1735,8 @@ theorem ramBalance_buildFinals {F : Type} [NatCast F] [DecidableEq F]
               · rename_i heq
                 exfalso
                 apply hfAddr
-                have h1 := congrArg Prod.fst heq
-                have h2 := congrArg (fun x => x.2.1) heq
+                have h1 := congrArg Prod.fst heq.symm
+                have h2 := congrArg (fun x => x.2.1) heq.symm
                 exact Prod.ext h1 h2
               · rfl
             simp only [List.filterMap_cons, hghd]

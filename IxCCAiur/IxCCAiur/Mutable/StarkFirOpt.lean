@@ -2554,7 +2554,7 @@ private theorem mapWithKeyAux_get?_sfo {α β : Type} (f : Nat → α → β) :
       (mapWithKeyAux f base step m).get? k = (m.get? k).map (f (base + k * step))
   | .leaf, _, _, _ => rfl
   | .node v z o, base, step, k => by
-    simp only [mapWithKeyAux, NatMap.get?]
+    simp only [mapWithKeyAux, NatMap.get?, Nat.shiftRight_eq_div_pow, Nat.pow_one]
     split
     · next hk =>
       have hk0 : k = 0 := beq_iff_eq.mp hk
@@ -2563,16 +2563,14 @@ private theorem mapWithKeyAux_get?_sfo {α β : Type} (f : Nat → α → β) :
       have hne : k ≠ 0 := fun h => hk (beq_iff_eq.mpr h)
       split
       · next hev =>
-        have hmod : k % 2 = 0 := beq_iff_eq.mp hev
+        have hmod : k / 2 + k / 2 = k := beq_iff_eq.mp hev
         rw [mapWithKeyAux_get?_sfo f z base (2 * step) (k / 2)]
         have hmul : k / 2 * (2 * step) = k * step := by
           have : k / 2 * 2 = k := by omega
           rw [← Nat.mul_assoc, this]
         rw [hmul]
       · next hodd =>
-        have hmod : k % 2 = 1 := by
-          have : k % 2 ≠ 0 := fun h => hodd (beq_iff_eq.mpr h)
-          omega
+        have hmod : k / 2 + k / 2 ≠ k := fun h => hodd (beq_iff_eq.mpr h)
         rw [mapWithKeyAux_get?_sfo f o (base + step) (2 * step) (k / 2)]
         have hmul : base + step + k / 2 * (2 * step) = base + k * step := by
           have h1 : k = 2 * (k / 2) + 1 := by omega
@@ -5071,13 +5069,13 @@ private theorem natMapMapWithKeyAux_get? {α β : Type} (f : Nat → α → β) 
       (natMapMapWithKeyAux f m k w).get? j = (m.get? j).map (f (k + w * j))
   | .leaf, _, _, _ => rfl
   | .node v z o, k, w, j => by
-    simp only [natMapMapWithKeyAux, NatMap.get?]
+    simp only [natMapMapWithKeyAux, NatMap.get?, Nat.shiftRight_eq_div_pow, Nat.pow_one]
     by_cases hj : j = 0
     · subst hj; simp
     · have hj' : (j == 0) = false := by simpa using hj
       simp only [hj', Bool.false_eq_true, ↓reduceIte]
-      by_cases he : j % 2 = 0
-      · have he' : (j % 2 == 0) = true := by simpa using he
+      by_cases he : j / 2 + j / 2 = j
+      · have he' : (j / 2 + j / 2 == j) = true := beq_iff_eq.mpr he
         simp only [he', ↓reduceIte]
         rw [natMapMapWithKeyAux_get? f z k (2 * w) (j / 2)]
         have hk : k + 2 * w * (j / 2) = k + w * j := by
@@ -5086,7 +5084,7 @@ private theorem natMapMapWithKeyAux_get? {α β : Type} (f : Nat → α → β) 
           subst hjq
           rw [Nat.mul_assoc, Nat.mul_left_comm]
         rw [hk]
-      · have he' : (j % 2 == 0) = false := by simpa using he
+      · have he' : (j / 2 + j / 2 == j) = false := beq_false_of_ne he
         simp only [he', Bool.false_eq_true, ↓reduceIte]
         rw [natMapMapWithKeyAux_get? f o (k + w) (2 * w) (j / 2)]
         have hk : k + w + 2 * w * (j / 2) = k + w * j := by

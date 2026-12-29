@@ -762,11 +762,13 @@ mod tests {
     let raw = RawProgram {
       version: VERSION,
       modulus: Val::ORDER_U64,
+      no_memoize: false,
       functions: vec![Function {
         name: "inc".into(),
         params: vec![Type::Field],
         result: Type::Field,
         registers: 3,
+        is_mutable: false,
         code: vec![
           Instruction::Literal { dest: 1, value: 1 },
           Instruction::Binary {

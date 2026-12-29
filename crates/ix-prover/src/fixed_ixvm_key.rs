@@ -1131,6 +1131,7 @@ mod tests {
       result: Type::Tuple { items: vec![] },
       registers: 32,
       code,
+      is_mutable: false,
     }
   }
 
@@ -1365,6 +1366,7 @@ mod tests {
         },
         Instruction::Ret { value: vec![18] },
       ],
+      is_mutable: false,
     };
 
     let functions = vec![
@@ -1405,6 +1407,7 @@ mod tests {
     Program {
       version: VERSION,
       modulus: GOLDILOCKS,
+      no_memoize: false,
       functions,
       enums: vec![sys_node_enum],
       tables,
@@ -1681,6 +1684,7 @@ mod tests {
     Program {
       version: VERSION,
       modulus: GOLDILOCKS,
+      no_memoize: false,
       functions,
       enums: vec![sys_node_enum],
       tables,

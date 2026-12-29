@@ -196,11 +196,13 @@ fn compiled_ixvm_probe_program() -> Program {
   Program {
     version: VERSION,
     modulus: GOLDILOCKS,
+    no_memoize: false,
     functions: vec![Function {
       name: "IxVM::verify_claim".into(),
       params: vec![Type::Field; 8],
       result: Type::Tuple { items: vec![] },
       registers: 112,
+      is_mutable: false,
       code,
     }],
     enums: vec![],
@@ -219,11 +221,13 @@ fn advice_helper_program() -> Program {
   Program {
     version: VERSION,
     modulus: GOLDILOCKS,
+    no_memoize: false,
     functions: vec![Function {
       name: "Prog::helper".into(),
       params: vec![Type::Field],
       result: Type::Field,
       registers: 3,
+      is_mutable: false,
       code: vec![
         Instruction::Literal { dest: 1, value: 7 },
         Instruction::Binary {
@@ -446,11 +450,13 @@ fn channel8_probe_program() -> Program {
   Program {
     version: VERSION,
     modulus: GOLDILOCKS,
+    no_memoize: false,
     functions: vec![Function {
       name: "IxVM::verify_claim".into(),
       params: vec![Type::Field; 3],
       result: Type::Tuple { items: vec![] },
       registers: 82,
+      is_mutable: false,
       code,
     }],
     enums: vec![],
@@ -655,11 +661,13 @@ fn certified_params_entry_program() -> Program {
   Program {
     version: VERSION,
     modulus: GOLDILOCKS,
+    no_memoize: false,
     functions: vec![Function {
       name: ixvm::IXVM_ENTRY.into(),
       params: vec![Type::Field; 8],
       result: Type::Tuple { items: vec![] },
       registers: 92,
+      is_mutable: false,
       code,
     }],
     enums: vec![],
@@ -849,6 +857,7 @@ fn ixvm_proof_verify_rejects_self_signed_attacker_pin_and_enforces_row_cap() {
     params: vec![Type::Field],
     result: Type::Field,
     registers: 1,
+    is_mutable: false,
     code: vec![Instruction::Ret { value: vec![0] }],
   });
 

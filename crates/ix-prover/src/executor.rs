@@ -397,6 +397,7 @@ mod tests {
     let raw_leaf = RawProgram {
       version: VERSION,
       modulus: Element::ORDER_U64,
+      no_memoize: false,
       functions: vec![Function {
         name: "verify_claim".into(),
         params: vec![Type::Field; 8],
@@ -417,6 +418,7 @@ mod tests {
           },
           Instruction::Ret { value: vec![] },
         ],
+        is_mutable: false,
       }],
       enums: vec![],
       tables: vec![],

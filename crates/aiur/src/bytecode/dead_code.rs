@@ -128,7 +128,7 @@ pub(super) fn eliminate<W, F>(
         set(&mut live, *dest, false);
         reads(&mut live, value);
       },
-      Load { pointer, dest, .. } => {
+      Load { pointer, dest, .. } | Read { pointer, dest, .. } => {
         writes(&mut live, dest);
         set(&mut live, *pointer, true);
       },
@@ -149,10 +149,6 @@ pub(super) fn eliminate<W, F>(
       Alloc { values, dest, .. } => {
         set(&mut live, *dest, false);
         reads(&mut live, values);
-      },
-      Read { pointer, dest, .. } => {
-        writes(&mut live, dest);
-        set(&mut live, *pointer, true);
       },
       Write { pointer, values, .. } => {
         set(&mut live, *pointer, true);

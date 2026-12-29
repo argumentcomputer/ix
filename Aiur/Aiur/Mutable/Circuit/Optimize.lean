@@ -2448,7 +2448,7 @@ private theorem liftRow_congr_chip [Field F] [DecidableEq F]
           | cons _ _ => simp
   · unfold MutChip.premises
     change orig.sends.filterMap (fun s => if s.enable.denote aL = 1 then some (s.message aL) else none) = _
-    apply List.filterMap_congr
+    apply List.filterMap_congr rfl
     intro s hs
     obtain ⟨hen, hmsg⟩ := hSendEq s hs
     simp [hen, hmsg]
@@ -2456,7 +2456,7 @@ private theorem liftRow_congr_chip [Field F] [DecidableEq F]
   · exact hEvsEq.2.1
   · unfold MutChip.activeFnMutCalls
     rw [hEvsEq.2.2]
-    exact List.filterMap_congr hCallClaimEq
+    exact List.filterMap_congr rfl hCallClaimEq
   · intro callableId recvMult
     have hRec : orig.receiveAssign aL = orig.receiveAssign aE := by
       simp [MutChip.receiveAssign, hInputsEq, hOutputEq, hTInEq.2.1]

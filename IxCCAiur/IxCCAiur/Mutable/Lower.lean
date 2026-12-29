@@ -2755,7 +2755,7 @@ private theorem noImmutablePtrs_wordPrimE {vm : VarMap} {cn : ConstNatMap} {w : 
                       split at h
                       · simp only [Except.ok.injEq, Prod.mk.injEq] at h; rcases h with ⟨_, rfl⟩
                         exact haeW
-                      · all_goals try split at h
+                      · split at h
                         all_goals try split at h
                         all_goals try split at h
                         all_goals try split at h
@@ -2772,7 +2772,7 @@ private theorem noImmutablePtrs_wordPrimE {vm : VarMap} {cn : ConstNatMap} {w : 
                       split at h
                       · simp only [Except.ok.injEq, Prod.mk.injEq] at h; rcases h with ⟨_, rfl⟩
                         exact haeW
-                      · all_goals try split at h
+                      · try split at h
                         all_goals try split at h
                         all_goals
                           (simp only [Except.ok.injEq, Prod.mk.injEq] at h; rcases h with ⟨_, rfl⟩;

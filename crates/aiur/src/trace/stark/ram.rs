@@ -856,24 +856,24 @@ impl<'a, B: WitnessField> MutableStarkBackend<'a, B> {
     match group_config {
       None => {
         function_groups = (0..num_fns).map(|fn_id| vec![fn_id]).collect();
-        for fn_id in 0..num_fns {
+        for (fn_id, slot) in compiled_slots.iter_mut().enumerate() {
           let (mut members, input, _) =
             compile_grouped_function_chip(program, fn_id, &[fn_id])?;
           let compiled = members.pop().unwrap();
           names.push(compiled.layout.name.clone());
           circuits.push(input);
-          compiled_slots[fn_id] = Some(compiled);
+          *slot = Some(compiled);
         }
       },
       Some(cfg) if cfg.max_members == 1 => {
         function_groups = (0..num_fns).map(|fn_id| vec![fn_id]).collect();
-        for fn_id in 0..num_fns {
+        for (fn_id, slot) in compiled_slots.iter_mut().enumerate() {
           let (mut members, input, _) =
             compile_grouped_function_chip(program, fn_id, &[fn_id])?;
           let compiled = members.pop().unwrap();
           names.push(compiled.layout.name.clone());
           circuits.push(input);
-          compiled_slots[fn_id] = Some(compiled);
+          *slot = Some(compiled);
         }
       },
       Some(cfg) => {
@@ -889,7 +889,7 @@ impl<'a, B: WitnessField> MutableStarkBackend<'a, B> {
           vec![false; num_fns]
         };
 
-        for fn_id in 0..num_fns {
+        for (fn_id, &is_static_hot) in static_hot.iter().enumerate() {
           let (mut members, input, total_pinned) =
             compile_grouped_function_chip(program, fn_id, &[fn_id])?;
           let compiled = members.pop().unwrap();
@@ -918,7 +918,7 @@ impl<'a, B: WitnessField> MutableStarkBackend<'a, B> {
             is_mutable: f.is_mutable,
             uses_push_log,
             uses_slice,
-            is_static_hot: static_hot[fn_id],
+            is_static_hot,
             in_w,
             out_w,
             standalone_main_width: input.main_width,
@@ -1207,7 +1207,8 @@ impl<'a, B: WitnessField> MutableStarkBackend<'a, B> {
         let wi = self
           .ram_widths
           .binary_search(&h.width)
-          .map_err(|_| format!("unexpected RAM event width {}", h.width))?;
+          .ok()
+          .ok_or_else(|| format!("unexpected RAM event width {}", h.width))?;
         width_events[wi].push(ev_idx);
       }
       for (&w, ev_indices) in self.ram_widths.iter().zip(&width_events) {
@@ -2420,7 +2421,7 @@ fn record_vop_touch(op: &VOp, bi: usize, touch: &mut [BitSet]) {
     VOp::Alloc { addr_col, .. } => {
       touch[*addr_col].set(bi);
     },
-    VOp::Read { dest_cols, .. } => {
+    VOp::Read { dest_cols, .. } | VOp::CallPurePush { dest_cols, .. } => {
       for &c in dest_cols {
         touch[c].set(bi);
       }
@@ -2517,11 +2518,6 @@ fn record_vop_touch(op: &VOp, bi: usize, touch: &mut [BitSet]) {
         touch[c].set(bi);
       }
     },
-    VOp::CallPurePush { dest_cols, .. } => {
-      for &c in dest_cols {
-        touch[c].set(bi);
-      }
-    },
     VOp::CallMutable { t_out_col, dest_cols, .. } => {
       touch[*t_out_col].set(bi);
       for &c in dest_cols {
@@ -2586,7 +2582,7 @@ fn remap_vop(op: &mut VOp, map: &[usize]) {
     VOp::Alloc { addr_col, .. } => {
       *addr_col = map[*addr_col];
     },
-    VOp::Read { dest_cols, .. } => {
+    VOp::Read { dest_cols, .. } | VOp::CallPurePush { dest_cols, .. } => {
       for c in dest_cols {
         *c = map[*c];
       }
@@ -2689,11 +2685,6 @@ fn remap_vop(op: &mut VOp, map: &[usize]) {
       for a in args {
         *a = a.remap_cols(map);
       }
-      for c in dest_cols {
-        *c = map[*c];
-      }
-    },
-    VOp::CallPurePush { dest_cols, .. } => {
       for c in dest_cols {
         *c = map[*c];
       }
@@ -3335,7 +3326,7 @@ impl GroupAcc {
     let est_width =
       header + new_max_in + new_max_out + new_max_pool + new_pinned_sum;
     let width_cap =
-      new_max_w.saturating_mul(2).max(160).min(OUTLIER_MAIN_WIDTH);
+      new_max_w.saturating_mul(2).clamp(160, OUTLIER_MAIN_WIDTH);
     est_width <= width_cap
   }
 
@@ -7061,8 +7052,7 @@ fn populate_slice_init_trace<B: WitnessField>(
     if rec.width != payload_width {
       continue;
     }
-    let mut ts = rec.start_ts;
-    for k in 0..rec.len {
+    for (k, ts) in (0..rec.len).zip(rec.start_ts..) {
       let row = &mut values[row_idx * col_width..(row_idx + 1) * col_width];
       let rem = rec.len - k;
       row[0] = Val::ONE;
@@ -7080,7 +7070,6 @@ fn populate_slice_init_trace<B: WitnessField>(
         *dst = B::into_stark(w);
       }
       row_idx += 1;
-      ts += 1;
     }
   }
   Ok(RowMajorMatrix::new(values, col_width))

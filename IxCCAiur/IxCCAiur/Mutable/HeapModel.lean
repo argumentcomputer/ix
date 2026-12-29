@@ -6780,7 +6780,7 @@ theorem simHeap_evalArr {H H' : Heap false} {st : PhysState}
               cases op <;> simp [inPlace] at hin
               all_goals
                 repeat' split at hin
-                all_goals try cases hin
+                all_goals cases hin
                 all_goals simp
             have hfuelIn : mass H + totalFields H + (u :: us').length + removed.length ≤ fuel := by
               unfold evalArrFuel at hfuel; rw [hresLen] at hfuel; omega
