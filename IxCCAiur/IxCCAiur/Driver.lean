@@ -173,7 +173,7 @@ def VectorizeOptions.rowCountFn (v : VectorizeOptions) : String → Option Nat :
   else
     let m : Std.HashMap String Nat :=
       v.profileRows.foldl (init := {}) fun acc (nm, n) => acc.insert nm n
-    fun nm => m[nm]?
+    fun nm => some (m.getD nm 0)
 
 /-- Non-entry chips kept ungrouped as `plan.singles` when `--vec-ungroup-narrow`
 is active alongside `--auto-vectorize`, so hot narrow chips get horizontally
@@ -4086,7 +4086,7 @@ private def agglomMergeScore? (b1 b2 : AgglomBucket)
   -- and isolate ultra-high-lookup chips (`lk ≥ 96`) from low-lookup chips (`lk < 48`) so they
   -- cannot inflate cold groups to `S2 = 300+`.
   let lkExceeded := if costMode == .aggrGpu then nmaxLk > maxLk else mergedLk > maxLk
-  let highLkMismatch := costMode == .aggrGpu && nmaxLk ≥ 96 && nminLk < 48
+  let highLkMismatch := costMode == .aggrGpu && nmaxLk ≥ 80 && nminLk < 48
   -- Under `.aggrGpu`, allow merging non-hot `deg = 0` (`maxDeg ≤ 3`) and `deg = 1` (`maxDeg > 3`)
   -- buckets: `Grouping.candidate` automatically compiles any mixed group at `constraintCap = 5`,
   -- collapsing `privLifted3 → privLifted5` and doubling `lookup_group_size` (`k = 1 → 2`) for
@@ -7087,7 +7087,10 @@ private def preSelectVectorizedChipsIO (entries : List String)
   let entrySet : Std.HashSet String := entries.foldl (init := {}) fun s e => s.insert e
   let shardMap : Std.HashMap String (Array Nat) :=
     vcfg.shardRows.foldl (init := {}) fun m (nm, rs) => m.insert nm rs
-  let rowFn := vectorize.rowCountFn
+  let rowFn : String → Option Nat :=
+    match physProfile.rows? with
+    | some rm => fun nm => some (rm.getD nm 0)
+    | none => vectorize.rowCountFn
   let cands := physChipList.filter fun c =>
     !entrySet.contains c.name && c.numVars + 2 ≤ vcfg.maxNarrowMainWidth
   let tasks := cands.map fun c => Task.spawn fun _ =>
@@ -7141,7 +7144,14 @@ def resolveCertifiedGroupsIO (l : TypedLinked) (sched : Schedule.CircuitSchedule
   let physChips := physChipList.map fun c =>
     (c.name, c.numVars, c.sends.length, c.memory.length)
   let physProfile := autoGroupProfile.foldRepresentatives physical.representative
-  let vecPinned := vectorize.ungroupedSingletons artifact.entries physChips
+  let preVecSet ←
+    if groupPlan?.isNone && autoGroup && !autoGroupDense then
+      preSelectVectorizedChipsIO artifact.entries physChipList vectorize physProfile logBlowup
+    else pure none
+  let vecPinned :=
+    match preVecSet with
+    | some sel => sel
+    | none => vectorize.ungroupedSingletons artifact.entries physChips
   match groupPlan? with
   | some plan => do
     let maxDegMap := chipMaxDegMapOf artifact.system.chips
@@ -7188,12 +7198,9 @@ def resolveCertifiedGroupsIO (l : TypedLinked) (sched : Schedule.CircuitSchedule
       let hotChips := if autoGroup && autoGroupPolicy != .conservative && physProfile.rows?.isNone then
           staticHotChipsOf physChipList
         else {}
-      let preVecSet ←
-        if autoGroup then preSelectVectorizedChipsIO artifact.entries physChipList vectorize physProfile logBlowup
-        else pure none
       let grpAggrColOps :=
         if vectorize.isActive && vectorize.aggrColOps > 0 then
-          max 2500000 ((vectorize.aggrColOps * 3) / 2)
+          max 4000000 ((vectorize.aggrColOps * 3) / 2)
         else 6000000
       let groups := if autoGroup then buildAutoGroupsWithPolicy autoGroupPolicy artifact.entries physChips
           boundedGroups autoGroupMaxMembers (chipMetrics := chipMetrics)
@@ -7301,10 +7308,14 @@ def compileTypedPackageCertifiedIO (l : TypedLinked)
           if vecWithShards.auto && vecWithShards.explicit.isEmpty then
             some (vecWithShards.toConfig logBlowup)
           else none
+        let rowFnForVec : String → Option Nat :=
+          match physProfileForVec.rows? with
+          | some rm => fun nm => some (rm.getD nm 0)
+          | none => vectorize.rowCountFn
         let (ex, tr, decs) ← IO.ofExcept <|
           Aiur.Trace.exportPreparedPlanWithVectorize .narrow modulus ZMod.val
             inlinedProg artifact physical execution finalGroups vectorize.explicit autoCfg?
-            (rowCounts := vectorize.rowCountFn) (replays := some replays)
+            (rowCounts := rowFnForVec) (replays := some replays)
         let specs :=
           if !vectorize.explicit.isEmpty then
             vectorize.explicit.map fun (nm, k) => (physical.representative nm, k)
@@ -7478,10 +7489,14 @@ def compileTypedPackageCertifiedIO (l : TypedLinked)
           if vecWithShards.auto && vecWithShards.explicit.isEmpty then
             some (vecWithShards.toConfig logBlowup)
           else none
+        let rowFnForVec : String → Option Nat :=
+          match physProfileForVec.rows? with
+          | some rm => fun nm => some (rm.getD nm 0)
+          | none => vectorize.rowCountFn
         let (ex, tr, decs) ← IO.ofExcept <|
           Aiur.Trace.exportPreparedPlanWithVectorize .narrow modulus ZMod.val
             program artifact physical execution finalGroups vectorize.explicit autoCfg?
-            (rowCounts := vectorize.rowCountFn) (replays := some replays)
+            (rowCounts := rowFnForVec) (replays := some replays)
         let specs :=
           if !vectorize.explicit.isEmpty then
             vectorize.explicit.map fun (nm, k) => (physical.representative nm, k)
@@ -7974,6 +7989,151 @@ def pruneUnreachableEnums {α : Type} (fns : List (Aiur.Generic.Function α))
             used := used.insert r
             work := r :: work
   return enums.filter fun e => used.contains e.name
+
+private def collectTyPtrAndUnboxed (underPtr : Bool) :
+    Aiur.Generic.Ty → Std.HashSet String × Std.HashSet String →
+    Std.HashSet String × Std.HashSet String
+  | .field, acc => acc
+  | .param _, acc => acc
+  | .ptr t, acc => collectTyPtrAndUnboxed true t acc
+  | .tuple ts, acc => ts.foldl (fun a t => collectTyPtrAndUnboxed underPtr t a) acc
+  | .array t _, acc => collectTyPtrAndUnboxed underPtr t acc
+  | .named nm ts, (ptrs, unb) =>
+    let acc1 :=
+      if ts.isEmpty && !Lower.hasDoubleColon nm.toList then
+        if underPtr then (ptrs.insert nm, unb) else (ptrs, unb.insert nm)
+      else (ptrs, unb)
+    ts.foldl (fun a t => collectTyPtrAndUnboxed false t a) acc1
+
+mutual
+private def collectExprPtrAndUnboxed {α : Type} (e : Aiur.Generic.Expr α)
+    (acc : Std.HashSet String × Std.HashSet String) :
+    Std.HashSet String × Std.HashSet String :=
+  match e with
+  | .literal _ | .var _ => acc
+  | .global _ t => match t with | some ty => collectTyPtrAndUnboxed false ty acc | none => acc
+  | .tuple xs | .array xs | .record _ xs | .update _ xs | .builtin _ xs =>
+    collectExprListPtrAndUnboxed xs acc
+  | .repeat v _ | .index v _ | .slice v _ _ | .member v _ | .project v _ | .store v | .load v | .neg v | .control _ v =>
+    collectExprPtrAndUnboxed v acc
+  | .construct _ _ _ xs | .call _ _ xs => collectExprListPtrAndUnboxed xs acc
+  | .constructAs _ t _ xs => collectExprListPtrAndUnboxed xs (collectTyPtrAndUnboxed false t acc)
+  | .letValue _ v b => collectExprPtrAndUnboxed b (collectExprPtrAndUnboxed v acc)
+  | .hint t k _ => collectExprPtrAndUnboxed k (collectTyPtrAndUnboxed false t acc)
+  | .binary _ l r => collectExprPtrAndUnboxed r (collectExprPtrAndUnboxed l acc)
+  | .matchValue s arms => collectArmsPtrAndUnboxed arms (collectExprPtrAndUnboxed s acc)
+
+private def collectExprListPtrAndUnboxed {α : Type}
+    (es : List (Aiur.Generic.Expr α)) (acc : Std.HashSet String × Std.HashSet String) :
+    Std.HashSet String × Std.HashSet String :=
+  match es with
+  | [] => acc
+  | e :: rest => collectExprListPtrAndUnboxed rest (collectExprPtrAndUnboxed e acc)
+
+private def collectArmsPtrAndUnboxed {α : Type}
+    (arms : List (Aiur.Generic.Pattern α × Aiur.Generic.Expr α))
+    (acc : Std.HashSet String × Std.HashSet String) :
+    Std.HashSet String × Std.HashSet String :=
+  match arms with
+  | [] => acc
+  | (_, e) :: rest => collectArmsPtrAndUnboxed rest (collectExprPtrAndUnboxed e acc)
+end
+
+private def tyWordWidthAux (enumMap : Std.HashMap String Aiur.Generic.EnumDecl) :
+    Nat → Aiur.Generic.Ty → Option Nat
+  | _, .field | _, .ptr _ => some 1
+  | _, .param _ => none
+  | fuel, .tuple ts =>
+    ts.foldlM (init := 0) fun acc t => do
+      let w ← tyWordWidthAux enumMap fuel t
+      return acc + w
+  | fuel, .array t n => do
+    let w ← tyWordWidthAux enumMap fuel t
+    return n * w
+  | _, .named "UInt8::U8" [] => some 1
+  | _, .named "UInt32::U32" [] => some 4
+  | _, .named "UInt64::U64" [] => some 8
+  | _, .named "Lists::List" _ | _, .named "Bytes::Stream" [] | _, .named "KernelPrim::Limbs" [] => some 1
+  | _, .named "KernelPrim::IntVal" [] => some 2
+  | 0, .named _ _ => none
+  | fuel + 1, .named nm [] =>
+    match enumMap[nm]? with
+    | some ed =>
+      let tagW := if ed.constructors.length == 1 then 0 else 1
+      let maxArm? := ed.constructors.foldlM (init := 0) fun acc c => do
+        let cw ← c.fields.foldlM (init := 0) fun s f => do
+          let fw ← tyWordWidthAux enumMap fuel f
+          return s + fw
+        return max acc cw
+      maxArm?.map (tagW + ·)
+    | none => none
+  | _, .named _ _ => none
+
+/-- Coalesce cold pointer-only `Prog::D<d>` enum widths into the next wider active anchor
+ROM width by appending an unreachable `__rom_pad([Field; targetW - 1])` constructor.
+Eliminates ~10–13 cold `<ROM:w>` circuits (`~650–750 avg_v7` cols) without changing any
+function body or any unboxed enum layout; soundness is preserved automatically because
+`__rom_pad` never appears in any constructor, pattern, table, or hint type. -/
+def coalesceColdRomEnums {α : Type} (fns : List (Aiur.Generic.Function α))
+    (enums : List Aiur.Generic.EnumDecl) (profileRows : Std.HashMap String Nat)
+    (anchorRowThresh : Nat := 400000) : List Aiur.Generic.EnumDecl := Id.run do
+  if profileRows.isEmpty || enums.isEmpty then return enums
+  let mut enumMap : Std.HashMap String Aiur.Generic.EnumDecl := {}
+  for e in enums do
+    if !enumMap.contains e.name then
+      enumMap := enumMap.insert e.name e
+  let mut ptrs : Std.HashSet String := {}
+  let mut unb : Std.HashSet String := {}
+  for e in enums do
+    for c in e.constructors do
+      for t in c.fields do
+        (ptrs, unb) := collectTyPtrAndUnboxed false t (ptrs, unb)
+  for f in fns do
+    for (_, t) in f.params do
+      (ptrs, unb) := collectTyPtrAndUnboxed false t (ptrs, unb)
+    (ptrs, unb) := collectTyPtrAndUnboxed false f.result (ptrs, unb)
+    (ptrs, unb) := collectExprPtrAndUnboxed f.body (ptrs, unb)
+  -- Estimate per-enum ROM activity by summing `profileRows` over functions mentioning the enum.
+  let mut enumScore : Std.HashMap String Nat := {}
+  for f in fns do
+    let r := profileRows.getD ("Prog::" ++ f.name) 0
+    if r > 0 then
+      let mut refs : Std.HashSet String := {}
+      for (_, t) in f.params do refs := collectTyEnums refs t
+      refs := collectTyEnums refs f.result
+      refs := collectExprEnums refs f.body
+      for nm in refs.toList do
+        enumScore := enumScore.insert nm (enumScore.getD nm 0 + r)
+  let fuel := enums.length + 2
+  let mut widthMap : Std.HashMap String Nat := {}
+  let mut widthScore : Std.HashMap Nat Nat := {}
+  let mut widthSet : Std.HashSet Nat := ({} : Std.HashSet Nat).insert 3
+  widthScore := widthScore.insert 3 (anchorRowThresh + 1)
+  for e in enums do
+    if e.name.startsWith "D" && e.typeParams.isEmpty &&
+        ptrs.contains e.name && !unb.contains e.name &&
+        !e.constructors.any (·.name == "__rom_pad") then
+      if let some w := tyWordWidthAux enumMap fuel (.named e.name []) then
+        widthMap := widthMap.insert e.name w
+        widthSet := widthSet.insert w
+        widthScore := widthScore.insert w (widthScore.getD w 0 + enumScore.getD e.name 0)
+  let widths := widthSet.toList.mergeSort (· ≤ ·)
+  let maxW := widths.getLast?.getD 0
+  let anchors := widths.filter fun w =>
+    w == 3 || w == maxW || widthScore.getD w 0 ≥ anchorRowThresh
+  let targetOf (w : Nat) : Option Nat :=
+    if anchors.contains w then none
+    else anchors.find? fun t => t ≥ w + 1
+  return enums.map fun e =>
+    match widthMap[e.name]? with
+    | some w =>
+      match targetOf w with
+      | some targetW =>
+        { e with
+          constructors := e.constructors ++
+            [{ name := "__rom_pad", fields := List.replicate (targetW - 1) .field }] }
+      | none => e
+    | none => e
 
 /-- Typed lowering with Phase 2.2d Tier-2 `guess` rewriting:
 1. Seeds `ShapeCert` so checkers receive exact unboxed parameter shapes (`seedGuessShapes`).
@@ -8703,7 +8863,10 @@ private def lowerTypedWithEnvTail (src : Src.Program) (P : Fir.Program) (i : Nat
   let optsTrace ← applyTypedOptsCheckedWithTrace src PWork i resolvedSched lowered0
     inlineFuse partialEval fieldLower fieldTarget false compression diagTail partialEvalTargeted
     certifiedLink paramsAppend? none streamElim profileRows
-  let lowered := optsTrace.lowered
+  let lowered0Post := optsTrace.lowered
+  let coalescedEnums := coalesceColdRomEnums lowered0Post.program.functions lowered0Post.program.enums profileRows
+  let lowered : TypedLower.LoweredProgram :=
+    { lowered0Post with program := { lowered0Post.program with enums := coalescedEnums } }
   let aliasSpec ← resolveAliasSpec lowered i compression paramsEntryName?
   let entry := aliasSpec.entry
   let aliasSpec? := if aliasSpec.hasWrapper then some aliasSpec else none

@@ -274,12 +274,23 @@ def dataIsCyclic (P : Program) (cert : ShapeCert) (feat : Features) (d : Nat) : 
         | .data next => dataCanReach cert P feat next d
         | _ => false
 
+private def isExportParamData (P : Program) (cert : ShapeCert) (feat : Features) (d : Nat) : Bool :=
+  P.exports.any fun fid =>
+    match P.fun? fid with
+    | some fd => fd.params.any fun (v, _) => repOf P cert feat ((cert.fn fid).var v) == .data d
+    | none => false
+
 /-- Exclusion for 2-constructor byte/limb list data types (`ByteList`, `DataLimbList`)
-matched as unboxed `.named nm []` by `CompressionIntrinsics` / `KernelPrimLink`. -/
+matched as unboxed `.named nm []` by `CompressionIntrinsics` / `KernelPrimLink`.
+Boxed `.obj` head/tail and `.w16` elements are only kept unboxed for direct export
+parameters (required by `AggrEnvelope`), so internal `List Any` / `List UInt16` /
+`List UInt64` lists in `IxVM` are pointer-boxed. -/
 def isIntrinsicListDecl (P : Program) (cert : ShapeCert) (feat : Features)
     (d : Nat) (D : IxCC.Shape.DataDecl CtorKey) : Bool :=
+  let allowObj := isExportParamData P cert feat d
   let isElem : Rep → Bool
-    | .nat _ | .w8 | .w16 | .w64 | .obj => true
+    | .nat _ | .w8 => true
+    | .w16 | .obj => allowObj
     | _ => false
   let isNil : List Shape → Bool
     | [] => true
@@ -289,7 +300,7 @@ def isIntrinsicListDecl (P : Program) (cert : ShapeCert) (feat : Features)
     | [s0, s1] =>
       let r0 := repOf P cert feat s0
       let r1 := repOf P cert feat s1
-      (isElem r0 && (r1 == .data d || r1 == .obj)) || (r0 == .data d && isElem r1)
+      isElem r0 && (r1 == .data d || (allowObj && r1 == .obj))
     | _ => false
   match D.ctors with
   | [(_, fl0), (_, fl1)] => (isNil fl0 && isCons fl1) || (isNil fl1 && isCons fl0)
