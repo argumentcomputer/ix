@@ -2498,58 +2498,60 @@ def ixvmIoReadChunks4Fn : Fn :=
     isInline := false
     body := ixvmReadChunksBody 4 "read_chunks4" u8Ty }
 
-/-- `IxVMIO::read_chunks16(channel: Field, idx: Field, q: Field, tail: Bytes::Stream) -> Bytes::Stream`:
-2-arm 16-byte unrolled hot loop prepending `16 * q` checked bytes onto `tail`
-(`8` `UInt8::from_fields` pair lookups per 16 bytes, zero `UInt8::from_field` lookups,
-only 2 match arms so width stays narrow while halving `IxVMIO` rows vs 8-byte streaming). -/
-def ixvmIoReadChunks16Fn : Fn :=
-  { name := "read_chunks16"
+/-- `IxVMIO::read_chunks32(channel: Field, idx: Field, q: Field, tail: Bytes::Stream) -> Bytes::Stream`:
+2-arm 32-byte unrolled hot loop prepending `32 * q` checked bytes onto `tail`
+(`16` `UInt8::from_fields` pair lookups per 32 bytes, zero `UInt8::from_field` lookups,
+only 2 match arms so width stays narrow while halving `IxVMIO` rows vs 16-byte streaming). -/
+def ixvmIoReadChunks32Fn : Fn :=
+  { name := "read_chunks32"
     params := [("channel", .field), ("idx", .field), ("q", .field), ("tail", byteStreamTy)]
     result := byteStreamTy
     isInline := false
-    body := ixvmReadChunksBody 16 "read_chunks16" u8Ty }
+    body := ixvmReadChunksBody 32 "read_chunks32" u8Ty }
 
-private def ixvmReadByteStreamBody (readTail4Name readChunks4Name readChunks16Name : String)
+private def ixvmReadByteStreamBody (readTail4Name readChunks4Name readChunks32Name : String)
     (elemTy : Lower.Ty) : Expr :=
   letE "wb" (callE "UInt32::to_bytes" [callE "UInt32::from_field" [vE "len"]]) <|
   letE "bits" (callE "UInt8::bit_decomposition" [.index (vE "wb") 0]) <|
   letE "lo2" (addE (.index (vE "bits") 0) (.binary .mul (litE 2) (.index (vE "bits") 1))) <|
-  letE "mid2" (addE (.index (vE "bits") 2) (.binary .mul (litE 2) (.index (vE "bits") 3))) <|
-  letE "hi4"
-    (addE (.index (vE "bits") 4)
-      (addE (.binary .mul (litE 2) (.index (vE "bits") 5))
-        (addE (.binary .mul (litE 4) (.index (vE "bits") 6))
-          (.binary .mul (litE 8) (.index (vE "bits") 7))))) <|
-  letE "q16"
-    (addE (vE "hi4")
-      (addE (.binary .mul (litE 16) (callE "UInt8::to_field" [.index (vE "wb") 1]))
-        (addE (.binary .mul (litE 4096) (callE "UInt8::to_field" [.index (vE "wb") 2]))
-          (.binary .mul (litE 1048576) (callE "UInt8::to_field" [.index (vE "wb") 3]))))) <|
-  letE "off16" (addE (vE "idx") (.binary .mul (litE 16) (vE "q16"))) <|
-  letE "off4" (addE (vE "off16") (.binary .mul (litE 4) (vE "mid2"))) <|
+  letE "mid3"
+    (addE (.index (vE "bits") 2)
+      (addE (.binary .mul (litE 2) (.index (vE "bits") 3))
+        (.binary .mul (litE 4) (.index (vE "bits") 4)))) <|
+  letE "hi3"
+    (addE (.index (vE "bits") 5)
+      (addE (.binary .mul (litE 2) (.index (vE "bits") 6))
+        (.binary .mul (litE 4) (.index (vE "bits") 7)))) <|
+  letE "q32"
+    (addE (vE "hi3")
+      (addE (.binary .mul (litE 8) (callE "UInt8::to_field" [.index (vE "wb") 1]))
+        (addE (.binary .mul (litE 2048) (callE "UInt8::to_field" [.index (vE "wb") 2]))
+          (.binary .mul (litE 524288) (callE "UInt8::to_field" [.index (vE "wb") 3]))))) <|
+  letE "off32" (addE (vE "idx") (.binary .mul (litE 32) (vE "q32"))) <|
+  letE "off4" (addE (vE "off32") (.binary .mul (litE 4) (vE "mid3"))) <|
   letE "t0"
     (matchE (vE "lo2")
       [(.literal 0, listNilE elemTy),
        (.wildcard, callE readTail4Name [vE "channel", vE "off4", vE "lo2"])]) <|
   letE "t1"
-    (matchE (vE "mid2")
+    (matchE (vE "mid3")
       [(.literal 0, vE "t0"),
-       (.wildcard, callE readChunks4Name [vE "channel", vE "off16", vE "mid2", vE "t0"])]) <|
-  matchE (vE "q16")
+       (.wildcard, callE readChunks4Name [vE "channel", vE "off32", vE "mid3", vE "t0"])]) <|
+  matchE (vE "q32")
     [(.literal 0, vE "t1"),
-     (.wildcard, callE readChunks16Name [vE "channel", vE "idx", vE "q16", vE "t1"])]
+     (.wildcard, callE readChunks32Name [vE "channel", vE "idx", vE "q32", vE "t1"])]
 
 /-- `IxVMIO::read_byte_stream(channel: Field, idx: Field, len: Field) -> Bytes::Stream`:
-validates `len < 2^32` via `UInt32::from_field`, splits `len = 16 * q16 + 4 * mid2 + lo2`
+validates `len < 2^32` via `UInt32::from_field`, splits `len = 32 * q32 + 4 * mid3 + lo2`
 using `UInt8::bit_decomposition` (zero new fixed lookup tables), and streams checked bytes
-at 16 bytes/row through the 2-arm `read_chunks16` loop + tiny `read_chunks4` / `read_tail4`
+at 32 bytes/row through the 2-arm `read_chunks32` loop + tiny `read_chunks4` / `read_tail4`
 tail helpers. -/
 def ixvmIoReadByteStreamFn : Fn :=
   { name := "read_byte_stream"
     params := [("channel", .field), ("idx", .field), ("len", .field)]
     result := byteStreamTy
     isInline := false
-    body := ixvmReadByteStreamBody "read_tail4" "read_chunks4" "read_chunks16" u8Ty }
+    body := ixvmReadByteStreamBody "read_tail4" "read_chunks4" "read_chunks32" u8Ty }
 
 private def ixvmReadStreamBody (readBytesName : String) : Expr :=
   callE readBytesName [vE "channel", vE "idx", vE "len"]
@@ -2780,7 +2782,7 @@ def ixvmIoStreamToAddr32Fn : Fn :=
     body := ixvmStreamToAddr32Aux u8Ty 32 (vE "s") }
 
 /-- Formal Aiur module `IxVMIO` exporting all checked `ixvm.io.*` witness readers and
-`Bytes::Stream` bridge helpers (`read_tail4`, `read_chunks4`, `read_chunks16`,
+`Bytes::Stream` bridge helpers (`read_tail4`, `read_chunks4`, `read_chunks32`,
 `read_byte_stream`, `read_stream`, `read_claim`, `read_info`, `read_info_words`,
 `read_tag`, `read_tag_words`, `stream_nil`, `stream_cons`, `stream_cons2`,
 `stream_cons4`, `stream_step`, `address_to_stream`, `stream_to_addr32`). -/
@@ -2792,7 +2794,7 @@ def ixvmIOModule : Aiur.Modules.Program Nat :=
           functions := [
             ixvmIoReadTail4Fn,
             ixvmIoReadChunks4Fn,
-            ixvmIoReadChunks16Fn,
+            ixvmIoReadChunks32Fn,
             ixvmIoReadByteStreamFn,
             ixvmIoReadStreamFn,
             ixvmIoReadClaimFn,
@@ -2815,7 +2817,7 @@ def ixvmIOModule : Aiur.Modules.Program Nat :=
 
 theorem isPlainExpr_ixvmIoReadTail4Fn : isPlainExpr ixvmIoReadTail4Fn.body = true := rfl
 theorem isPlainExpr_ixvmIoReadChunks4Fn : isPlainExpr ixvmIoReadChunks4Fn.body = true := rfl
-theorem isPlainExpr_ixvmIoReadChunks16Fn : isPlainExpr ixvmIoReadChunks16Fn.body = true := rfl
+theorem isPlainExpr_ixvmIoReadChunks32Fn : isPlainExpr ixvmIoReadChunks32Fn.body = true := rfl
 theorem isPlainExpr_ixvmIoReadByteStreamFn : isPlainExpr ixvmIoReadByteStreamFn.body = true := rfl
 theorem isPlainExpr_ixvmIoReadStreamFn : isPlainExpr ixvmIoReadStreamFn.body = true := rfl
 theorem isPlainExpr_ixvmIoReadClaimFn : isPlainExpr ixvmIoReadClaimFn.body = true := rfl
@@ -3366,12 +3368,12 @@ def ixvmIoReadTail4BodyF : Aiur.Generic.Expr F :=
 def ixvmIoReadChunks4BodyF : Aiur.Generic.Expr F :=
   (ixvmReadChunksBody 4 "IxVMIO::read_chunks4" .field).map (Nat.cast : Nat → F)
 
-def ixvmIoReadChunks16BodyF : Aiur.Generic.Expr F :=
-  (ixvmReadChunksBody 16 "IxVMIO::read_chunks16" .field).map (Nat.cast : Nat → F)
+def ixvmIoReadChunks32BodyF : Aiur.Generic.Expr F :=
+  (ixvmReadChunksBody 32 "IxVMIO::read_chunks32" .field).map (Nat.cast : Nat → F)
 
 def ixvmIoReadByteStreamBodyF : Aiur.Generic.Expr F :=
   (ixvmReadByteStreamBody "IxVMIO::read_tail4" "IxVMIO::read_chunks4"
-    "IxVMIO::read_chunks16" .field).map (Nat.cast : Nat → F)
+    "IxVMIO::read_chunks32" .field).map (Nat.cast : Nat → F)
 
 def ixvmIoReadStreamBodyF : Aiur.Generic.Expr F :=
   (ixvmReadStreamBody "IxVMIO::read_byte_stream").map (Nat.cast : Nat → F)
@@ -3419,8 +3421,8 @@ omit [DecidableEq F] in
 theorem isPlainExpr_ixvmIoReadChunks4BodyF : isPlainExpr (ixvmIoReadChunks4BodyF (F := F)) = true := by
   rw [ixvmIoReadChunks4BodyF, Lower.isPlainExpr_map]; rfl
 omit [DecidableEq F] in
-theorem isPlainExpr_ixvmIoReadChunks16BodyF : isPlainExpr (ixvmIoReadChunks16BodyF (F := F)) = true := by
-  rw [ixvmIoReadChunks16BodyF, Lower.isPlainExpr_map]; rfl
+theorem isPlainExpr_ixvmIoReadChunks32BodyF : isPlainExpr (ixvmIoReadChunks32BodyF (F := F)) = true := by
+  rw [ixvmIoReadChunks32BodyF, Lower.isPlainExpr_map]; rfl
 omit [DecidableEq F] in
 theorem isPlainExpr_ixvmIoReadByteStreamBodyF : isPlainExpr (ixvmIoReadByteStreamBodyF (F := F)) = true := by
   rw [ixvmIoReadByteStreamBodyF, Lower.isPlainExpr_map]; rfl
@@ -3473,8 +3475,8 @@ structure IxVMIOWorld (world : World F) : Prop where
     WorldHasFn world "IxVMIO::read_tail4" ["channel", "idx", "rem"] ixvmIoReadTail4BodyF
   read_chunks4 :
     WorldHasFn world "IxVMIO::read_chunks4" ["channel", "idx", "q", "tail"] ixvmIoReadChunks4BodyF
-  read_chunks16 :
-    WorldHasFn world "IxVMIO::read_chunks16" ["channel", "idx", "q", "tail"] ixvmIoReadChunks16BodyF
+  read_chunks32 :
+    WorldHasFn world "IxVMIO::read_chunks32" ["channel", "idx", "q", "tail"] ixvmIoReadChunks32BodyF
   read_byte_stream :
     WorldHasFn world "IxVMIO::read_byte_stream" ["channel", "idx", "len"] ixvmIoReadByteStreamBodyF
   read_stream :
@@ -3514,7 +3516,7 @@ elaborated bodies. -/
 def checkIxvmIOFunctions (s : Generic.Source F) : Bool :=
   checkFnBody s "IxVMIO::read_tail4" ["channel", "idx", "rem"] ixvmIoReadTail4BodyF &&
   checkFnBody s "IxVMIO::read_chunks4" ["channel", "idx", "q", "tail"] ixvmIoReadChunks4BodyF &&
-  checkFnBody s "IxVMIO::read_chunks16" ["channel", "idx", "q", "tail"] ixvmIoReadChunks16BodyF &&
+  checkFnBody s "IxVMIO::read_chunks32" ["channel", "idx", "q", "tail"] ixvmIoReadChunks32BodyF &&
   checkFnBody s "IxVMIO::read_byte_stream" ["channel", "idx", "len"] ixvmIoReadByteStreamBodyF &&
   checkFnBody s "IxVMIO::read_stream" ["channel", "idx", "len"] ixvmIoReadStreamBodyF &&
   checkFnBody s "IxVMIO::read_claim"
@@ -3546,7 +3548,7 @@ theorem ixvmIOWorld_of_check {s : Generic.Source F}
     u8_to_field := htf
     read_tail4 := worldHasFn_of_check s (by decide) ht4
     read_chunks4 := worldHasFn_of_check s (by decide) hc4
-    read_chunks16 := worldHasFn_of_check s (by decide) hc16
+    read_chunks32 := worldHasFn_of_check s (by decide) hc16
     read_byte_stream := worldHasFn_of_check s (by decide) h1
     read_stream := worldHasFn_of_check s (by decide) h2
     read_claim := worldHasFn_of_check s (by decide) h3
@@ -4024,8 +4026,8 @@ private theorem ixvmIo_read_byte_stream_sound_N
       obtain ⟨hl1, hha3⟩ := evalExprN_var_inv e3; subst ha3
       dsimp only [List.nil_append] at hl1
       rw [find?_cons_eq] at hl1; injection hl1 with hp; injection hp with _ hEq1; subst v3
-      exact evalFnN_ixvmReadChunks_sound hix 16 "IxVMIO::read_chunks16" hix.read_chunks16
-        isPlainExpr_ixvmIoReadChunks16BodyF _ _ _ _ _ bs1 _ _ _ hRel1 evRC16
+      exact evalFnN_ixvmReadChunks_sound hix 32 "IxVMIO::read_chunks32" hix.read_chunks32
+        isPlainExpr_ixvmIoReadChunks32BodyF _ _ _ _ _ bs1 _ _ _ hRel1 evRC16
   obtain ⟨extQ16, bs2, hRel2⟩ := hQ16
   exact ⟨ext08.trans (extT0.trans (extT1.trans extQ16)), bs2, hRel2⟩
 
@@ -5127,7 +5129,7 @@ theorem ixvmIo_stream_to_addr32_sound
 end IxVMWorldAndSoundness
 
 /-- Self-contained Goldilocks elaboration smoke check for `ixvmIOModule` (including 16-byte
-`read_chunks16`, `read_chunks4`, `read_tail4`, `read_byte_stream`, `address_to_stream`,
+`read_chunks32`, `read_chunks4`, `read_tail4`, `read_byte_stream`, `address_to_stream`,
 and `stream_to_addr32`) and `checkIxvmIOFunctions`. -/
 def smokeCheckIxvmIOElab : String :=
   let smokeEntryMod : Aiur.Modules.Program Nat :=

@@ -1877,7 +1877,7 @@ theorem codecHelperHeapFree_wOrigAB_withReadTagU64Add {skip : List String} {s : 
       (fun m a ts locs body hm hp => ?_) hu8 ev
     rw [unfusedWorldExcept_prepare_stageBLib_eq hSkip (Or.inl (hU8Pre m hm))] at hp
     exact hU8Calls m a ts locs body hm hp
-  refine ⟨fun nm hu8 => fun ev => ?_, fun ev => ?_⟩
+  refine ⟨fun nm hu8 => fun ev => ?_, fun ev => ?_, hHF.typed_eq⟩
   · obtain ⟨rfl, evOpt⟩ := hHF.u8 nm hu8 ev
     have hu8c : isCodecU8Closed nm = true := by simp [isCodecU8Closed, hu8]
     exact ⟨rfl, hTrU8 hu8c evOpt⟩

@@ -136,6 +136,7 @@ structure Options where
   vecAllowQ4 : Bool := false
   vecUngroupNarrow : Bool := false
   degreeExtDegree : Nat := Aiur.Optimized.DegreeBudget.v6ExtDegree
+  blake2bRounds : Nat := 4
   vecProfile : Option String := none
   vectorizePlan : Option String := none
   vecOut : Option String := none
@@ -152,7 +153,8 @@ def Options.compression (o : Options) : Driver.CompressionOptions :=
     assertOk := o.assertOk
     emulateGoldilocks := o.emulateGoldilocks
     linkBlake3 := o.linkBlake3
-    witnessIO := o.witnessIO }
+    witnessIO := o.witnessIO
+    blake2bRounds := o.blake2bRounds }
 
 def usage : String :=
   "usage: ixcc-aiur [verify-ixvm-pin] CLOSURE.ixe \
@@ -542,6 +544,13 @@ def parse : List String → Options → Except String Options
       if n == 0 then .error "--degree-ext-degree must be positive (>= 1)"
       else parse rest { o with degreeExtDegree := n }
     | none => .error s!"invalid --degree-ext-degree '{nStr}' (expected positive natural number)"
+  | "--blake2b-rounds" :: nStr :: rest, o =>
+    match nStr.toNat? with
+    | some 3 => parse rest { o with blake2bRounds := 3 }
+    | some 4 => parse rest { o with blake2bRounds := 4 }
+    | some 6 => parse rest { o with blake2bRounds := 6 }
+    | some 12 => parse rest { o with blake2bRounds := 12 }
+    | _ => .error s!"invalid --blake2b-rounds '{nStr}' (expected 3, 4, 6, or 12)"
   | "--vec-allow-q4" :: rest, o =>
     parse rest { o with vecAllowQ4 := true }
   | "--vec-ungroup-narrow" :: rest, o =>

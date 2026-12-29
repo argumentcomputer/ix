@@ -88,7 +88,7 @@ open IxCC.AiurBackend.Blake2bSpec
    join7b join7b_toNat u64_add3_sound u64_add2_sound)
 
 open Internal
-open private checkFnBody from IxCCAiur.BytesPrimCore
+open private b2m16Compress64Body toFieldExpr checkFnBody from IxCCAiur.BytesPrimCore
 
 section Soundness
 
@@ -112,14 +112,27 @@ structure BytesPrimWorld (world : World F) : Prop where
   ixvm : IxVMIOWorld world
   hasFn : ∀ entry ∈ expectedBytesPrimFns (F := F),
     WorldHasFn world entry.1 entry.2.1 entry.2.2
+  b2m16_compress64_body :
+    WorldHasFn world "BytesPrim::b2m16_compress64"
+      ["h_lo", "h_hi", "m0", "m1", "m2", "m3", "t_lo", "t_hi", "is_last"]
+      (toFieldExpr (b2m16Compress64Body "BytesPrim::" 4)) ∨
+    WorldHasFn world "BytesPrim::b2m16_compress64"
+      ["h_lo", "h_hi", "m0", "m1", "m2", "m3", "t_lo", "t_hi", "is_last"]
+      (toFieldExpr (b2m16Compress64Body "BytesPrim::" 3)) ∨
+    WorldHasFn world "BytesPrim::b2m16_compress64"
+      ["h_lo", "h_hi", "m0", "m1", "m2", "m3", "t_lo", "t_hi", "is_last"]
+      (toFieldExpr (b2m16Compress64Body "BytesPrim::" 6)) ∨
+    WorldHasFn world "BytesPrim::b2m16_compress64"
+      ["h_lo", "h_hi", "m0", "m1", "m2", "m3", "t_lo", "t_hi", "is_last"]
+      (toFieldExpr (b2m16Compress64Body "BytesPrim::" 12))
 
 
 /-- Soundness of `checkBytesPrimWorld`: builds `BytesPrimWorld s.world` directly from the
 computable Boolean checks. -/
 theorem bytesPrimWorld_of_check (fc : FieldCompatible F) {s : Generic.Source F}
     (h : checkBytesPrimWorld s = true) : BytesPrimWorld s.world := by
-  simp only [checkBytesPrimWorld, Bool.and_eq_true] at h
-  obtain ⟨⟨⟨⟨⟨⟨⟨hTabs, hBit⟩, hU32⟩, hU64⟩, hB3⟩, hB2⟩, hIxvm⟩, hBP⟩ := h
+  simp only [checkBytesPrimWorld, checkBytesPrimFunctions, Bool.and_eq_true] at h
+  obtain ⟨⟨⟨⟨⟨⟨⟨hTabs, hBit⟩, hU32⟩, hU64⟩, hB3⟩, hB2⟩, hIxvm⟩, ⟨hBP, hC64⟩⟩ := h
   have libB3 := blake3LibraryWorld_of_check hB3
   have libB2 := blake2b512LibraryWorld_of_check hB2
   have b3C := Blake3Contracts.ofLibraryWorld (fieldCompatible_to_u32 fc) libB3
@@ -138,11 +151,18 @@ theorem bytesPrimWorld_of_check (fc : FieldCompatible F) {s : Generic.Source F}
       blake3 := b3C
       blake2b := b2C
       ixvm := ixvmW
-      hasFn := ?_ }
-  intro entry hmem
-  have hent := (List.all_eq_true.mp hBP) entry hmem
-  simp only [Bool.and_eq_true, decide_eq_true_eq, checkFnBody] at hent
-  exact worldHasFn_of_check s hent.1 hent.2
+      hasFn := ?_
+      b2m16_compress64_body := ?_ }
+  · intro entry hmem
+    have hent := (List.all_eq_true.mp hBP) entry hmem
+    simp only [Bool.and_eq_true, decide_eq_true_eq, checkFnBody] at hent
+    exact worldHasFn_of_check s hent.1 hent.2
+  · simp only [checkB2m16Compress64, checkFnBody, Bool.or_eq_true] at hC64
+    rcases hC64 with ((h4 | h3) | h6) | h12
+    · exact Or.inl (worldHasFn_of_check s (by decide) h4)
+    · exact Or.inr (Or.inl (worldHasFn_of_check s (by decide) h3))
+    · exact Or.inr (Or.inr (Or.inl (worldHasFn_of_check s (by decide) h6)))
+    · exact Or.inr (Or.inr (Or.inr (worldHasFn_of_check s (by decide) h12)))
 
 
 private theorem BytesPrimWorld.toBase {world : World F} (w : BytesPrimWorld world) :
@@ -168,8 +188,12 @@ private theorem BytesPrimWorld.toB2 (fc : FieldCompatible F) {world : World F}
   toBytesPrimBaseWorld := w.toBase
   b2lib := w.b2lib
   blake2b := w.blake2b
+  round1 := eval_b2p_round_base fc { toBytesPrimBaseWorld := w.toBase, blake2b := w.blake2b }
   round3 := eval_blake2b_round3_base fc { toBytesPrimBaseWorld := w.toBase, blake2b := w.blake2b }
+  round3Sel := eval_blake2b_round3_sel_base fc { toBytesPrimBaseWorld := w.toBase, blake2b := w.blake2b }
   round4 := eval_blake2b_round4_base fc { toBytesPrimBaseWorld := w.toBase, blake2b := w.blake2b }
+  round6Sel := eval_blake2b_round6_sel_base fc { toBytesPrimBaseWorld := w.toBase, blake2b := w.blake2b }
+  b2m16_compress64_body := w.b2m16_compress64_body
   words8ToU64x4 := eval_words8_to_u64x4_base w.toBase
   words8ToWordP4 := eval_words8_to_wordp4_base w.toBase
 

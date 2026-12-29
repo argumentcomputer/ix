@@ -956,7 +956,7 @@ theorem ixvmIOWorld_unfusedWorld {s : Generic.Source F} (fns : List Fn)
     hix.u8_to_field v h r h' (evalFn_unfusedWorld_to_source hlib fns (by decide) ev)
   read_tail4 := worldHasFn_unfusedWorld_nonProg s fns (by decide) (by decide) hix.read_tail4
   read_chunks4 := worldHasFn_unfusedWorld_nonProg s fns (by decide) (by decide) hix.read_chunks4
-  read_chunks16 := worldHasFn_unfusedWorld_nonProg s fns (by decide) (by decide) hix.read_chunks16
+  read_chunks32 := worldHasFn_unfusedWorld_nonProg s fns (by decide) (by decide) hix.read_chunks32
   read_byte_stream := worldHasFn_unfusedWorld_nonProg s fns (by decide) (by decide) hix.read_byte_stream
   read_stream := worldHasFn_unfusedWorld_nonProg s fns (by decide) (by decide) hix.read_stream
   read_claim := worldHasFn_unfusedWorld_nonProg s fns (by decide) (by decide) hix.read_claim
@@ -987,8 +987,8 @@ theorem ixvmIOWorld_unfusedWorldExcept {skip : List String} {s : Generic.Source 
     (contains_eq_false_of_all_not_ixvmIO hskipIO (by decide)) hix.read_tail4
   read_chunks4 := worldHasFn_unfusedWorldExcept_nonProg s fns (by decide) (by decide)
     (contains_eq_false_of_all_not_ixvmIO hskipIO (by decide)) hix.read_chunks4
-  read_chunks16 := worldHasFn_unfusedWorldExcept_nonProg s fns (by decide) (by decide)
-    (contains_eq_false_of_all_not_ixvmIO hskipIO (by decide)) hix.read_chunks16
+  read_chunks32 := worldHasFn_unfusedWorldExcept_nonProg s fns (by decide) (by decide)
+    (contains_eq_false_of_all_not_ixvmIO hskipIO (by decide)) hix.read_chunks32
   read_byte_stream := worldHasFn_unfusedWorldExcept_nonProg s fns (by decide) (by decide)
     (contains_eq_false_of_all_not_ixvmIO hskipIO (by decide)) hix.read_byte_stream
   read_stream := worldHasFn_unfusedWorldExcept_nonProg s fns (by decide) (by decide)

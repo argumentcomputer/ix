@@ -261,16 +261,21 @@ def codecReadTag2Body (qual : String → String) (byteTy : Lower.Ty) : Expr :=
          (.wildcard, fail)])]
 
 /-- `IxCodec::read_tag4(s: Bytes::Stream) -> (Field, Field, Field, Field, Bytes::Stream)`.
-Single `UInt8::bit_decomposition` lookup (`W1 ≈ 22`); inline `< 8` fast-path in 1 row. -/
+Narrow `ixcc.divmod` bit-split (`W1 = 17`, single `UInt8::from_fields(32 * low, flag)` range-check
+plus boolean `k3 * (k3 - 1) = 0`); inline `< 8` fast-path in 1 row. -/
 def codecReadTag4Body (qual : String → String) (byteTy : Lower.Ty) : Expr :=
   let fail : Expr := .tuple [litE 0, litE 0, litE 0, litE 0, vE "s"]
   popOneE byteTy (vE "s") "b" "rest" fail <|
-  .letValue (.array [.bind "k0", .bind "k1", .bind "k2", .bind "k3",
-                     .bind "k4", .bind "k5", .bind "k6", .bind "k7"])
-    (callE "UInt8::bit_decomposition" [vE "b"]) <|
-  letE "flag" (addE (addE (addE (vE "k4") (mulE (litE 2) (vE "k5")))
-                (mulE (litE 4) (vE "k6"))) (mulE (litE 8) (vE "k7"))) <|
-  letE "low" (addE (addE (vE "k0") (mulE (litE 2) (vE "k1"))) (mulE (litE 4) (vE "k2"))) <|
+  letE "bf" (u8ToF (vE "b")) <|
+  .letValue (.tuple [.bind "flag", .bind "rem16"])
+    (.hint (.tuple [.field, .field]) (.tuple [vE "bf", litE 16]) "ixcc.divmod") <|
+  .letValue (.tuple [.bind "k3", .bind "_low"])
+    (.hint (.tuple [.field, .field]) (.tuple [vE "rem16", litE 8]) "ixcc.divmod") <|
+  letE "low" (subE (subE (vE "bf") (mulE (litE 16) (vE "flag"))) (mulE (litE 8) (vE "k3"))) <|
+  .letValue (.tuple [.wildcard, .wildcard])
+    (callE "UInt8::from_fields" [mulE (litE 32) (vE "low"), vE "flag"]) <|
+  seqE (.builtin (.assertEq (assertion "codec.read_tag4: k3 bool"))
+    [mulE (vE "k3") (subE (vE "k3") (litE 1)), litE 0]) <|
   matchE (vE "k3")
     [(.literal 0, .tuple [litE 1, vE "flag", vE "low", litE 0, vE "rest"]),
      (.wildcard,

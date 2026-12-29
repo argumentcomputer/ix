@@ -1674,5 +1674,9 @@ mod tests {
       chip_grouping_metrics(&mk_chip("IxVMIO::read_chunks16"), 10, 2)
         .gpu_eligible
     );
+    assert!(
+      chip_grouping_metrics(&mk_chip("IxVMIO::read_chunks32"), 10, 2)
+        .gpu_eligible
+    );
   }
 }
