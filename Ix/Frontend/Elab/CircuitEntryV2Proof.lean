@@ -17,16 +17,22 @@
     `.letE`, `.proj`), Tier-1 proof-witness kernel typechecking (`elabWitnessedDecl_sound`),
     unconditional rejection of unchecked user `axiom`s and duplicate/shadowing declarations,
     and `MetaIr` opcode `0x08` typing/sort/non-shadowing soundness.
-  - Exact `Ix.ClaimV1.de` wire parity + pinned `spec` (`B2M16(Ix.SpecDigest.specBytes)`) and
-    `binding` (`B2M16(RoleTableV6.encode empty)`) envelope-binding verification in Mode 1.
-  - P0-1 (`cProjFieldType_blocks_prop_large_elim`, `cInferTypeV2_proj_sound`,
-    `elabStructFieldsAux_prop_requires_prop_fields`) and P0-2 (`cInferTypeV2_natLit_requires_canonical_nat`,
-    `cInferTypeV2_natLit_rejects_prop_nat`) fail-closed soundness guarantees.
+  - Exact `Ix.ClaimV1.de` wire parity + pinned `spec` (`B2M16(Ix.SpecDigest.specBytes)`, distinct
+    from 32B BLAKE3 `SpecDigest.specDigest`, cross-checked via compile-time `#guard`) and `binding`
+    (`B2M16(RoleTableV6.encode empty)`, proved in `pinnedPairedBindingDigest_eq_empty_roleTableV6`)
+    envelope-binding verification in Mode 1.
+  - P0-1 (`cProjFieldType_blocks_prop_large_elim` fail-closed sort check, `cInferTypeV2_proj_sound`,
+    `elabStructFieldsAux_prop_requires_prop_fields`, `elabStructFieldsAux_no_self_ref`) and P0-2
+    (`cInferTypeV2_natLit_requires_canonical_nat`, `cInferTypeV2_natLit_rejects_prop_nat`)
+    executable fail-closed structural & typing-checker guarantees.
   - Direct instantiation of `Ix.Cert.Frontend.V2.ValidatedProofWitnessBundleSpec` inside
     `verifyElabV2MutableEntry_sound` via `decodeWitnessBundle?_valid` +
     `validateProofWitnessBundleCore_implies_v2_spec`.
   - Post-elaboration banned-axiom, strict prelude-axiom allowlist, name-uniqueness, and
     private-value / struct-field visibility confinement (`checkPostElabEnv_sound`).
+  - Scope note: this file proves executable checker, wire/codec, bundle-authenticity, Pollack
+    defense, and fail-closed structural-safety soundness; full declarative CIC typing soundness
+    for `elabDeclList`/`runCircuitMetaIr` and `IxonLiteV6` cutover are tracked for Phase 5.
 
   Strictly outside the `.ixe` circuit closure — never increases circuit size!
   Zero `sorry`, zero `admit`, zero custom `axiom`, zero `native_decide`, zero `bv_decide`.
@@ -34,6 +40,7 @@
 -/
 import Ix.Frontend.VerifyElabV2
 import Ix.Cert.Frontend.VerifyElabV2Sound
+import Ix.SpecDigest
 import Ix.Frontend.Elab.CircuitEntryV2
 
 set_option autoImplicit false
@@ -2762,14 +2769,19 @@ theorem cInferTypeV2_letE_sound {env : CEnv} {lctx : List CLocalDecl} {cfg : CMe
             exact ⟨tySort, u, valTy, bodyTy, rfl, hw, rfl, hde, rfl, h.symm⟩
     | _ => simp [hw] at h
 
-/-- **Re-audit P0-1 Soundness (`cProjFieldType_blocks_prop_large_elim`):**
-    `cProjFieldType` UNCONDITIONALLY rejects projecting a non-`Prop` field type out of any
+/-- **Re-audit P0-1 & P2-1 Fail-Closed Soundness (`cProjFieldType_blocks_prop_large_elim`):**
+    `cProjFieldType` explicitly infers the sorts of BOTH `sTy` and `resTy` (failing closed on fuel
+    exhaustion!) and UNCONDITIONALLY rejects projecting a non-`Prop` field type out of any
     `Prop`-sorted scrutinee (closing the `PNat : Prop where n : Nat` ⇒ `0 = 1` large-elimination exploit!). -/
 theorem cProjFieldType_blocks_prop_large_elim {env : CEnv} {lctx : List CLocalDecl}
     {cfg : CMetaConfig} {nextFv f idx : Nat} {sNm : CName} {s sTy resTy : CExpr}
     (h : cProjFieldType env lctx cfg nextFv (f + 1) sNm idx s sTy = some resTy) :
-    cIsPropTypeV2 env lctx cfg nextFv f sTy = true →
-    cIsPropTypeV2 env lctx cfg nextFv f resTy = true := by
+    ∃ sSortTy su fSortTy fu,
+      cInferTypeV2 env lctx cfg nextFv f sTy = some sSortTy ∧
+      cWhnfV2 env lctx cfg f sSortTy = .sort su ∧
+      cInferTypeV2 env lctx cfg nextFv f resTy = some fSortTy ∧
+      cWhnfV2 env lctx cfg f fSortTy = .sort fu ∧
+      (isPropSort (cLevelNorm 16 su) = true → isPropSort (cLevelNorm 16 fu) = true) := by
   unfold cProjFieldType at h
   cases hsm : cEnvFindStruct? env sNm with
   | none => simp [hsm] at h
@@ -2803,20 +2815,39 @@ theorem cProjFieldType_blocks_prop_large_elim {env : CEnv} {lctx : List CLocalDe
                 | true => simp [hlb] at h
                 | false =>
                   simp only [hlb, Bool.false_eq_true, ↓reduceIte] at h
-                  cases hprop : (cIsPropTypeV2 env lctx cfg nextFv f sTy &&
-                                 !cIsPropTypeV2 env lctx cfg nextFv f instTy) with
-                  | true => simp [hprop] at h
-                  | false =>
-                    simp only [hprop, Bool.false_eq_true, ↓reduceIte, Option.some.injEq] at h
-                    subst h
-                    intro hsProp
-                    rw [hsProp, Bool.true_and, Bool.not_eq_false'] at hprop
-                    exact hprop
+                  cases hsSort : cInferTypeV2 env lctx cfg nextFv f sTy with
+                  | none => simp [hsSort] at h
+                  | some sSortTy =>
+                    simp only [hsSort] at h
+                    cases hsw : cWhnfV2 env lctx cfg f sSortTy with
+                    | sort su =>
+                      simp only [hsw] at h
+                      cases hfSort : cInferTypeV2 env lctx cfg nextFv f instTy with
+                      | none => simp [hfSort] at h
+                      | some fSortTy =>
+                        simp only [hfSort] at h
+                        cases hfw : cWhnfV2 env lctx cfg f fSortTy with
+                        | sort fu =>
+                          simp only [hfw] at h
+                          cases hok : (!isPropSort (cLevelNorm 16 su) || isPropSort (cLevelNorm 16 fu)) with
+                          | false => simp [hok] at h
+                          | true =>
+                            simp only [hok, ↓reduceIte, Option.some.injEq] at h
+                            subst h
+                            refine ⟨sSortTy, su, fSortTy, fu, rfl, hsw, hfSort, hfw, ?_⟩
+                            intro hsProp
+                            rw [hsProp, Bool.not_true, Bool.false_or] at hok
+                            exact hok
+                        | bvar _ | fvar _ | const _ _ | app _ _ | lam _ _ _ _
+                        | forallE _ _ _ _ | letE _ _ _ _ _ | natLit _ | proj _ _ _ => simp [hfw] at h
+                    | bvar _ | fvar _ | const _ _ | app _ _ | lam _ _ _ _
+                    | forallE _ _ _ _ | letE _ _ _ _ _ | natLit _ | proj _ _ _ => simp [hsw] at h
         | bvar _ | fvar _ | sort _ | app _ _ | lam _ _ _ _
         | forallE _ _ _ _ | letE _ _ _ _ _ | natLit _ | proj _ _ _ => simp at h
 
 /-- **P0-1 Typing Soundness (`.proj`):** verifies scrutinee `s` has struct type `sNm` with exact
-    parameter count & level arity, valid field index, AND enforces the `Prop` large-elimination guard! -/
+    parameter count & level arity, valid field index, AND enforces the fail-closed `Prop`
+    large-elimination guard! -/
 theorem cInferTypeV2_proj_sound {env : CEnv} {lctx : List CLocalDecl} {cfg : CMetaConfig}
     {nextFv f idx : Nat} {sNm : CName} {s resTy : CExpr}
     (h : cInferTypeV2 env lctx cfg nextFv (f + 2) (.proj sNm idx s) = some resTy) :
@@ -2829,8 +2860,12 @@ theorem cInferTypeV2_proj_sound {env : CEnv} {lctx : List CLocalDecl} {cfg : CMe
       args.length = sm.numParams ∧
       cEnvFind? env sm.structNm = some indCe ∧
       us.length = indCe.levelParams.length ∧
-      (cIsPropTypeV2 env lctx cfg nextFv f sTy = true →
-       cIsPropTypeV2 env lctx cfg nextFv f resTy = true) := by
+      (∃ sSortTy su fSortTy fu,
+        cInferTypeV2 env lctx cfg nextFv f sTy = some sSortTy ∧
+        cWhnfV2 env lctx cfg f sSortTy = .sort su ∧
+        cInferTypeV2 env lctx cfg nextFv f resTy = some fSortTy ∧
+        cWhnfV2 env lctx cfg f fSortTy = .sort fu ∧
+        (isPropSort (cLevelNorm 16 su) = true → isPropSort (cLevelNorm 16 fu) = true)) := by
   unfold cInferTypeV2 at h
   cases hs : cInferTypeV2 env lctx cfg nextFv (f + 1) s with
   | none => simp [hs] at h
@@ -2872,13 +2907,13 @@ theorem cInferTypeV2_proj_sound {env : CEnv} {lctx : List CLocalDecl} {cfg : CMe
 
 /-- **Re-audit P0-1 Struct Elaborator Soundness (`elabStructFieldsAux_prop_requires_prop_fields`):**
     every field elaborated into a `Prop`-sorted structure MUST have a `Prop` sort! -/
-theorem elabStructFieldsAux_prop_requires_prop_fields {cfg : CMetaConfig} {indSort : CLevel}
-    {curEnv : CEnv} {fd : SFieldDecl} {rest : List SFieldDecl}
+theorem elabStructFieldsAux_prop_requires_prop_fields {cfg : CMetaConfig} {fullNm : CName}
+    {indSort : CLevel} {curEnv : CEnv} {fd : SFieldDecl} {rest : List SFieldDecl}
     {lctx : List CLocalDecl} {nextFv : Nat} {revFvs : List Nat}
     {revSm : List (List Nat × CExpr)} {revB : List (CName × Nat × Nat × CExpr)}
     {res : List (List Nat × CExpr) × List (CName × Nat × Nat × CExpr)}
     (hProp : isPropSort indSort = true)
-    (h : elabStructFieldsAux cfg indSort curEnv (fd :: rest) lctx nextFv revFvs revSm revB = some res) :
+    (h : elabStructFieldsAux cfg fullNm indSort curEnv (fd :: rest) lctx nextFv revFvs revSm revB = some res) :
     ∃ fTy fLvl,
       elabSTerm curEnv lctx cfg nextFv 64 fd.ty none = some fTy ∧
       inferSortLvl? curEnv lctx cfg nextFv fTy = some fLvl ∧
@@ -2888,7 +2923,7 @@ theorem elabStructFieldsAux_prop_requires_prop_fields {cfg : CMetaConfig} {indSo
   | none => simp [he] at h
   | some fTy =>
     simp only [he] at h
-    cases hban : cExprMentionsBannedAxiom fTy with
+    cases hban : (cExprMentionsBannedAxiom fTy || cExprMentionsConst fullNm fTy) with
     | true => simp [hban] at h
     | false =>
       simp only [hban, Bool.false_eq_true, ↓reduceIte] at h
@@ -2899,6 +2934,31 @@ theorem elabStructFieldsAux_prop_requires_prop_fields {cfg : CMetaConfig} {indSo
         cases hfp : isPropSort fLvl with
         | false => simp [hfp] at h
         | true => exact ⟨fTy, fLvl, rfl, hlvl, hfp⟩
+
+/-- **v3 Re-audit P0-1 Non-Self-Reference Soundness (`elabStructFieldsAux_no_self_ref`):**
+    structures CANNOT be recursive — every elaborated structure field satisfies
+    `cExprMentionsConst fullNm fTy = false`, closing negative-recursive
+    `structure Bad : Prop/Type where h : Bad -> 0 = 1`! -/
+theorem elabStructFieldsAux_no_self_ref {cfg : CMetaConfig} {fullNm : CName}
+    {indSort : CLevel} {curEnv : CEnv} {fd : SFieldDecl} {rest : List SFieldDecl}
+    {lctx : List CLocalDecl} {nextFv : Nat} {revFvs : List Nat}
+    {revSm : List (List Nat × CExpr)} {revB : List (CName × Nat × Nat × CExpr)}
+    {res : List (List Nat × CExpr) × List (CName × Nat × Nat × CExpr)}
+    (h : elabStructFieldsAux cfg fullNm indSort curEnv (fd :: rest) lctx nextFv revFvs revSm revB = some res) :
+    ∃ fTy,
+      elabSTerm curEnv lctx cfg nextFv 64 fd.ty none = some fTy ∧
+      cExprMentionsBannedAxiom fTy = false ∧
+      cExprMentionsConst fullNm fTy = false := by
+  unfold elabStructFieldsAux at h
+  cases he : elabSTerm curEnv lctx cfg nextFv 64 fd.ty none with
+  | none => simp [he] at h
+  | some fTy =>
+    simp only [he] at h
+    cases hban : (cExprMentionsBannedAxiom fTy || cExprMentionsConst fullNm fTy) with
+    | true => simp [hban] at h
+    | false =>
+      simp only [Bool.or_eq_false_iff] at hban
+      exact ⟨fTy, rfl, hban.1, hban.2⟩
 
 /-- **Re-audit P0-2 Soundness (`cInferTypeV2_natLit_requires_canonical_nat`):**
     `.natLit n` typechecks ONLY when `env` defines the exact canonical prelude
@@ -2969,6 +3029,14 @@ theorem pinnedPairedBindingDigest_eq_empty_roleTableV6 :
     listNatToByteArray, listNatToByteArrayAux, emptyRoleTableV6Bytes,
     StateT.bind, StateT.pure, StateT.run, Bind.bind, Pure.pure, Except.pure, Except.isOk]
   rfl
+
+-- Re-audit P1-1: compile-time cross-check confirming `pinnedSpecBytesB2M16` equals the exact
+-- 64-byte `B2M16(Ix.SpecDigest.specBytes)` (18,338 B; distinct from 32-byte BLAKE3
+-- `Ix.SpecDigest.specDigest`). Fails build if `Ix.SpecDigest.specBytes` drifts!
+#guard match Ix.SpecDigest.specBytes with
+  | .ok ba => ba.size == 18338 &&
+      pinnedSpecBytesB2M16 == (AddressV1.b2m16Pure ba).hash.data.toList.map UInt8.toNat
+  | .error _ => false
 
 /-- **P0-2 & P0-3 Tier-1 Witness Soundness (`elabWitnessedDecl_sound`):**
     Whenever `elabWitnessedDecl` accepts a Tier-1 witnessed theorem, it guarantees:
@@ -4090,6 +4158,14 @@ theorem verifyElabV2MutableEntry_sound
 /-- info: 'Ix.Frontend.Elab.CircuitEntryV2Proof.elabStructFieldsAux_prop_requires_prop_fields' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms elabStructFieldsAux_prop_requires_prop_fields
+
+/-- info: 'Ix.Frontend.Elab.CircuitEntryV2Proof.elabStructFieldsAux_no_self_ref' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms elabStructFieldsAux_no_self_ref
+
+/-- info: 'Ix.Frontend.Elab.CircuitEntryV2Proof.cLevelLe_impredicative_type_false' depends on axioms: [propext, Classical.choice] -/
+#guard_msgs (whitespace := lax) in
+#print axioms cLevelLe_impredicative_type_false
 
 /-- info: 'Ix.Frontend.Elab.CircuitEntryV2Proof.cInferTypeV2_natLit_requires_canonical_nat' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in

@@ -1,9 +1,9 @@
 # root Ix.Frontend.Elab.CircuitEntryV2.verifyElabV2MutableEntry
-# ixe_bytes 19984171
-# ixe_b2m16 dba7e94d3d80d6f96e30ec33d7744fdd347563a099b90f295a325cf2dbcde50107a6f6c8b32e8f49aadb7c7701c0f88bc5c3227625c6d68bcca538f412b1fd30
-# check_mut_system_opt pass chips=796
-# ixa_bytes 3885710
-# ixa_b2m16 a735ab959db3bb35a20e360145ae9df592a7fbf3524bb7be0442fc8c8952bf662eb4e30ea678113d428e4b4a80cea9dcbcb6a6d9a6a6269d0b8d9d60fec852a5
+# ixe_bytes 20019386
+# ixe_b2m16 00bb8164e27c64c3c9ea41a8f4e9db746228af00a17ad34368585de0ac904f76f480199b847e77509ca8f347132e545576687d414437c6b6b1e3ae9b0c248e3d
+# check_mut_system_opt pass chips=800
+# ixa_bytes 3950139
+# ixa_b2m16 1e32598494d7249f524f73f7c540466c6132abd3139c7e5981d60a2b1e3d5b866c26ee24b7489aa87bd3a168cb6e2e0a8bdf493b4f48344f14e497311cb2c869
 case1_tier1_prop_def 1 558
 case1b_paired_checkenv 1 762
 case2_meta_v2_simp_metair 1 652
@@ -31,3 +31,5 @@ negU_macro_rules_smuggle 0 484
 negV_prop_struct_large_elim 0 995
 negW_empty_nat_prop_no_prelude 0 216
 negX_impredicative_type_inductive 0 208
+negY_neg_rec_prop_struct 0 303
+negZ_neg_rec_type_struct 0 303

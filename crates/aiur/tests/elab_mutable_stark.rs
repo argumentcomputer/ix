@@ -649,7 +649,7 @@ fn stark_elab_v2_mutable_end_to_end_prove_verify_and_negative_controls() {
     checked.program().no_memoize,
   );
 
-  // 1. Execute ALL 27 fixtures (3 positive + 24 negative controls) in the Mutable VM.
+  // 1. Execute ALL 29 fixtures (3 positive + 26 negative controls) in the Mutable VM.
   let positive_fixtures: &[&str] = &[
     "case1_tier1_prop_def",
     "case1b_paired_checkenv",
@@ -680,6 +680,8 @@ fn stark_elab_v2_mutable_end_to_end_prove_verify_and_negative_controls() {
     "negV_prop_struct_large_elim",
     "negW_empty_nat_prop_no_prelude",
     "negX_impredicative_type_inductive",
+    "negY_neg_rec_prop_struct",
+    "negZ_neg_rec_type_struct",
   ];
   assert_eq!(
     manifest.fixture_rows.len(),
@@ -919,7 +921,7 @@ fn stark_elab_v2_mutable_end_to_end_prove_verify_and_negative_controls() {
     "[elab-neg-PASS] 1-bit digest tamper, wrong output, wrong clock, AND Stage-1 trace-cell tamper REJECTED"
   );
 
-  // 4e. P2-1/P2-4: Real Protocol v6 STARK proofs on ALL 24 negative controls (`negA`..`negX`)!
+  // 4e. P2-1/P2-4: Real Protocol v6 STARK proofs on ALL 26 negative controls (`negA`..`negZ`)!
   //     For every single adversarial negative control:
   //     - Prove output == [0],
   //     - Verify honest REJECT [0] ACCEPTED,
@@ -970,6 +972,8 @@ fn stark_elab_v2_mutable_end_to_end_prove_verify_and_negative_controls() {
 
   let final_hwm_mib = read_vm_hwm_kb().map_or(0.0, |kb| kb as f64 / 1024.0);
   eprintln!(
-    "[elab-stark-v6] ALL 3 POSITIVE + 24 NEGATIVE STARK PROOFS + PROVENANCE + TRACE-TAMPER PASSED! Peak RSS={final_hwm_mib:.1} MiB"
+    "[elab-stark-v6] ALL {} POSITIVE + {} NEGATIVE STARK PROOFS + PROVENANCE + TRACE-TAMPER PASSED! Peak RSS={final_hwm_mib:.1} MiB",
+    positive_fixtures.len(),
+    negative_fixtures.len()
   );
 }

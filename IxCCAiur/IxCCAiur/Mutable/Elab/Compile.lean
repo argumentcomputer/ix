@@ -861,7 +861,7 @@ def run (o : CliOpts) : IO UInt32 := do
     IO.eprintln s!"[elab-mut-compile] FAIL-CLOSED ERROR: {bigNatsOpt.length} oversized Nat literal(s) >= 2^63 in starkFirOpt (first 10: {repr (bigNatsOpt.take 10)})"
     return 1
   if o.plain then
-    match compileFirToMutable fir with
+    match hcompP : compileFirToMutable fir with
     | .error e =>
       IO.eprintln s!"[elab-mut-compile] compileFirToMutable ERROR: {e}"
       return 1
@@ -871,7 +871,7 @@ def run (o : CliOpts) : IO UInt32 := do
         return 1
       let tLow ← IO.monoMsNow
       let fp := prog.toField PrimSpec.GF
-      match typecheckWithoutTables fp with
+      match htcP : typecheckWithoutTables fp with
       | .error e =>
         IO.eprintln s!"[elab-mut-compile] typecheckWithoutTables ERROR: {repr e}"
         return 1
@@ -898,9 +898,11 @@ def run (o : CliOpts) : IO UInt32 := do
         let tOpt ← IO.monoMsNow
         IO.println s!"[elab-mut-compile] plain compileFirToMutable + checkMutSystemOpt OK in {tLow - tFront} ms (tc={tTc - tLow} ms, opt={tOpt - tTc} ms, chips={sys.chips.length}): mutFns={prog.functions.length}, noMemo={prog.noMemoize}, entries={entries}"
         if let some outP := o.outPath then
-          match Examples.compileToBytecodeFast fir entries with
+          match compileBytecodeChecked fp
+              (Examples.compileFirToMutable_typecheck_of_withoutTables hcompP htcP)
+              entries with
           | .error e =>
-            IO.eprintln s!"[elab-mut-compile] compileToBytecodeFast ERROR: {e}"
+            IO.eprintln s!"[elab-mut-compile] plain compileBytecodeChecked ERROR: {e}"
             return 1
           | .ok bc =>
             match encodeProgramBytes bc Aiur.Library.U32.Goldilocks.modulus ZMod.val none with

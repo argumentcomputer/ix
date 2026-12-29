@@ -466,7 +466,9 @@ def decodeElabClaimV2Core? (bs : ByteArray) : Option ElabClaimV2Core :=
                       else none
 
 /-- Exact `64 B` `B2M16` digest of `Ix.SpecDigest.specBytes` (`Committed.current`, `18,338 B`;
-    verified bit-exact against `Ix.SpecDigest.specBytes` in `CircuitEntryV2Proof.lean`). -/
+    note: 64-byte `B2M16(specBytes)`, distinct from 32-byte BLAKE3 `Ix.SpecDigest.specDigest`;
+    cross-checked bit-exact against `Ix.SpecDigest.specBytes` via compile-time `#guard` in
+    `CircuitEntryV2Proof.lean`). -/
 def pinnedSpecBytesB2M16 : List Nat :=
   [49, 140, 152, 138, 188, 202, 49, 154, 111, 116, 155, 201, 7, 108, 178, 87,
    246, 8, 19, 56, 14, 93, 119, 75, 146, 15, 61, 172, 171, 171, 212, 82,
@@ -2441,9 +2443,9 @@ def constDeltaHeight (c : CConstEntry) : Nat :=
 
 def evalNatExpr? : CExpr → Option Nat
   | .natLit n => some n
-  | .const nm _ => if cNameEq nm (mkCStr2 bNat bZero) then some 0 else none
-  | .app (.const nm _) a =>
-    if cNameEq nm (mkCStr2 bNat bSucc) then
+  | .const nm us => if us.isEmpty && cNameEq nm (mkCStr2 bNat bZero) then some 0 else none
+  | .app (.const nm us) a =>
+    if us.isEmpty && cNameEq nm (mkCStr2 bNat bSucc) then
       match evalNatExpr? a with
       | some k => some (k + 1)
       | none => none
@@ -2689,9 +2691,24 @@ def cProjFieldType (env : CEnv) (lctx : List CLocalDecl) (cfg : CMetaConfig) (ne
               let priorRev := mkPriorProjsRevAux sNm s idx 0 []
               let instTy := cInstantiateRevList (priorRev ++ args.reverse) fieldTyLvl
               if cHasLooseBVars instTy then none
-              else if cIsPropTypeV2 env lctx cfg nextFv f sTy &&
-                      !cIsPropTypeV2 env lctx cfg nextFv f instTy then none
-              else some instTy
+              else
+                -- P0-1 & P2-1 FAIL-CLOSED Prop large-elimination guard:
+                -- infer sorts of BOTH `sTy` and `instTy` explicitly (fails closed on fuel exhaustion!)
+                match cInferTypeV2 env lctx cfg nextFv f sTy with
+                | none => none
+                | some sSortTy =>
+                  match cWhnfV2 env lctx cfg f sSortTy with
+                  | .sort su =>
+                    match cInferTypeV2 env lctx cfg nextFv f instTy with
+                    | none => none
+                    | some fSortTy =>
+                      match cWhnfV2 env lctx cfg f fSortTy with
+                      | .sort fu =>
+                        if !isPropSort (cLevelNorm 16 su) || isPropSort (cLevelNorm 16 fu) then
+                          some instTy
+                        else none
+                      | _ => none
+                  | _ => none
         | _ => none
 
 /-- Fail-closed `MetaCore` v2 typechecker verifying EVERY constructor:
@@ -3203,6 +3220,11 @@ def findAssumptionLoop (env : CEnv) (lctx : List CLocalDecl) (cfg : CMetaConfig)
     if cIsDefEqV2 env lctx cfg nextFv 32 d.type goalTy then some (.fvar d.fvarId)
     else findAssumptionLoop env lctx cfg nextFv goalTy rest
 
+/-- Convert a concrete surface universe level `Nat` into `CLevel` (`Sort 0 = Prop`, `Sort 1 = Type 0`, ...). -/
+def natToCLevel : Nat → CLevel
+  | 0 => .zero
+  | n + 1 => .succ (natToCLevel n)
+
 -- Elaborate a surface `STerm` + `MetaCore` v2 / `SimpV2` tactic scripts into a kernel `CExpr`
 -- (zero auto-implicits, zero `sorry`/`admit`/`native_decide`!).
 mutual
@@ -3213,9 +3235,7 @@ def elabSTerm (env : CEnv) (lctx : List CLocalDecl) (cfg : CMetaConfig) (nextFv 
     match st with
     | .ident bs => resolveSTermIdent env lctx bs
     | .natLit n => some (.natLit n)
-    | .sort 0 => some (.sort .zero)
-    | .sort 1 => some (.sort (.succ .zero))
-    | .sort (_ + 1) => some (.sort (.succ (.succ .zero)))
+    | .sort u => if Nat.blt 32 u then none else some (.sort (natToCLevel u))
     | .app fnS argS =>
       match elabSTerm env lctx cfg nextFv f fnS none, elabSTerm env lctx cfg nextFv f argS none with
       | some fnE, some argE => some (.app fnE argE)
@@ -3546,9 +3566,11 @@ def addIndCtorsAux (cfg : CMetaConfig) (d : SDecl) (fullNm : CName) (indSort : C
 
 /-- Elaborate structure fields sequentially under `(params ++ priorFields)`, verifying
     `fTy : Sort fLvl` for every field, enforcing:
+    - **FINAL P0-1:** structures CANNOT be recursive (`cExprMentionsConst fullNm fTy = false`),
+      blocking negative-recursive `structure Bad : Prop/Type where h : Bad -> 0 = 1`!
     - **P0-1:** `Prop`-sorted structures (`isPropSort indSort`) MUST contain ONLY `Prop` fields!
     - **P1-4:** non-`Prop` structures MUST satisfy predicativity (`cLevelLe fLvl indSort`)! -/
-def elabStructFieldsAux (cfg : CMetaConfig) (indSort : CLevel) (curEnv : CEnv) :
+def elabStructFieldsAux (cfg : CMetaConfig) (fullNm : CName) (indSort : CLevel) (curEnv : CEnv) :
     List SFieldDecl → List CLocalDecl → Nat → List Nat →
     List (List Nat × CExpr) → List (CName × Nat × Nat × CExpr) →
     Option (List (List Nat × CExpr) × List (CName × Nat × Nat × CExpr))
@@ -3557,7 +3579,7 @@ def elabStructFieldsAux (cfg : CMetaConfig) (indSort : CLevel) (curEnv : CEnv) :
     match elabSTerm curEnv lctx cfg nextFv 64 fd.ty none with
     | none => none
     | some fTy =>
-      if cExprMentionsBannedAxiom fTy then none
+      if cExprMentionsBannedAxiom fTy || cExprMentionsConst fullNm fTy then none
       else match inferSortLvl? curEnv lctx cfg nextFv fTy with
       | none => none
       | some fLvl =>
@@ -3566,7 +3588,7 @@ def elabStructFieldsAux (cfg : CMetaConfig) (indSort : CLevel) (curEnv : CEnv) :
         else
           let absTy := cAbstractFVarStack 0 revFvs fTy
           let fv : CLocalDecl := { fvarId := nextFv, name := fd.name, type := fTy }
-          elabStructFieldsAux cfg indSort curEnv rest (fv :: lctx) (nextFv + 1) (nextFv :: revFvs)
+          elabStructFieldsAux cfg fullNm indSort curEnv rest (fv :: lctx) (nextFv + 1) (nextFv :: revFvs)
             ((fd.name, absTy) :: revSm) ((mkCSimple fd.name, 0, nextFv, fTy) :: revB)
 
 def addStructProjsAux (d : SDecl) (fullNm : CName)
@@ -3695,7 +3717,7 @@ def elabStructDecl (declCfg : CMetaConfig) (env : CEnv) (d : SDecl) (consumed : 
       | none => none
       | some env1 =>
         let pRevFvs := (pInfo.map (fun x => x.2.2.1)).reverse
-        match elabStructFieldsAux declCfg indSort env1 d.fields pLctx nextFv pRevFvs [] [] with
+        match elabStructFieldsAux declCfg fullNm indSort env1 d.fields pLctx nextFv pRevFvs [] [] with
         | none => none
         | some (smFields, fBInfo) =>
           let pFVarArgs := pInfo.map (fun x => CExpr.fvar x.2.2.1)
@@ -3850,26 +3872,98 @@ def metaIrAddDecl (cfg : CMetaConfig) (env : CEnv) (isThmByte : Nat) (nm : CName
           name := nm, kind := ck, isPrivate := false,
           levelParams := [], type := tyE, value? := some valE }
 
-/-- Bounded AST depth & node budget checker for `MetaIr` `0x07` (`exprInstantiate1`),
-    preventing exponential `2^k` DAG-to-tree blowup DoS. -/
-def checkCExprAstBudget : Nat → Nat → CExpr → Option Nat
+/-- Budget-bounded De Bruijn lift (fails closed BEFORE allocating > `rem` nodes or depth > `d`). -/
+def cLiftBVarsBudget (delta cutoff : Nat) : Nat → Nat → CExpr → Option (CExpr × Nat)
   | 0, _, _ => none
   | _, 0, _ => none
   | d + 1, rem + 1, e =>
     match e with
-    | .bvar _ | .fvar _ | .sort _ | .const _ _ | .natLit _ => some rem
-    | .app f0 a0 | .lam _ _ f0 a0 | .forallE _ _ f0 a0 =>
-      match checkCExprAstBudget d rem f0 with
+    | .bvar i => some (if Nat.ble cutoff i then .bvar (i + delta) else .bvar i, rem)
+    | .fvar _ | .sort _ | .const _ _ | .natLit _ => some (e, rem)
+    | .app f0 a0 =>
+      match cLiftBVarsBudget delta cutoff d rem f0 with
       | none => none
-      | some rem1 => checkCExprAstBudget d rem1 a0
-    | .letE _ _ t0 v0 b0 =>
-      match checkCExprAstBudget d rem t0 with
-      | none => none
-      | some rem1 =>
-        match checkCExprAstBudget d rem1 v0 with
+      | some (f1, rem1) =>
+        match cLiftBVarsBudget delta cutoff d rem1 a0 with
         | none => none
-        | some rem2 => checkCExprAstBudget d rem2 b0
-    | .proj _ _ s0 => checkCExprAstBudget d rem s0
+        | some (a1, rem2) => some (.app f1 a1, rem2)
+    | .lam n bi t0 b0 =>
+      match cLiftBVarsBudget delta cutoff d rem t0 with
+      | none => none
+      | some (t1, rem1) =>
+        match cLiftBVarsBudget delta (cutoff + 1) d rem1 b0 with
+        | none => none
+        | some (b1, rem2) => some (.lam n bi t1 b1, rem2)
+    | .forallE n bi t0 b0 =>
+      match cLiftBVarsBudget delta cutoff d rem t0 with
+      | none => none
+      | some (t1, rem1) =>
+        match cLiftBVarsBudget delta (cutoff + 1) d rem1 b0 with
+        | none => none
+        | some (b1, rem2) => some (.forallE n bi t1 b1, rem2)
+    | .letE n nd t0 v0 b0 =>
+      match cLiftBVarsBudget delta cutoff d rem t0 with
+      | none => none
+      | some (t1, rem1) =>
+        match cLiftBVarsBudget delta cutoff d rem1 v0 with
+        | none => none
+        | some (v1, rem2) =>
+          match cLiftBVarsBudget delta (cutoff + 1) d rem2 b0 with
+          | none => none
+          | some (b1, rem3) => some (.letE n nd t1 v1 b1, rem3)
+    | .proj s i x0 =>
+      match cLiftBVarsBudget delta cutoff d rem x0 with
+      | none => none
+      | some (x1, rem1) => some (.proj s i x1, rem1)
+
+/-- Budget-bounded De Bruijn instantiation for `MetaIr` `0x07` (`exprInstantiate1`),
+    failing closed BEFORE materializing > `rem` AST nodes or depth > `d`
+    (blocks both multi-step `2^k` and single-step `4096 × 4096` AST DoS!). -/
+def cInst1AtBudget (depth : Nat) (arg : CExpr) : Nat → Nat → CExpr → Option (CExpr × Nat)
+  | 0, _, _ => none
+  | _, 0, _ => none
+  | d + 1, rem + 1, e =>
+    match e with
+    | .bvar i =>
+      if Nat.beq i depth then cLiftBVarsBudget depth 0 (d + 1) (rem + 1) arg
+      else if Nat.blt depth i then some (.bvar (i - 1), rem)
+      else some (.bvar i, rem)
+    | .fvar _ | .sort _ | .const _ _ | .natLit _ => some (e, rem)
+    | .app f0 a0 =>
+      match cInst1AtBudget depth arg d rem f0 with
+      | none => none
+      | some (f1, rem1) =>
+        match cInst1AtBudget depth arg d rem1 a0 with
+        | none => none
+        | some (a1, rem2) => some (.app f1 a1, rem2)
+    | .lam n bi t0 b0 =>
+      match cInst1AtBudget depth arg d rem t0 with
+      | none => none
+      | some (t1, rem1) =>
+        match cInst1AtBudget (depth + 1) arg d rem1 b0 with
+        | none => none
+        | some (b1, rem2) => some (.lam n bi t1 b1, rem2)
+    | .forallE n bi t0 b0 =>
+      match cInst1AtBudget depth arg d rem t0 with
+      | none => none
+      | some (t1, rem1) =>
+        match cInst1AtBudget (depth + 1) arg d rem1 b0 with
+        | none => none
+        | some (b1, rem2) => some (.forallE n bi t1 b1, rem2)
+    | .letE n nd t0 v0 b0 =>
+      match cInst1AtBudget depth arg d rem t0 with
+      | none => none
+      | some (t1, rem1) =>
+        match cInst1AtBudget depth arg d rem1 v0 with
+        | none => none
+        | some (v1, rem2) =>
+          match cInst1AtBudget (depth + 1) arg d rem2 b0 with
+          | none => none
+          | some (b1, rem3) => some (.letE n nd t1 v1 b1, rem3)
+    | .proj s i x0 =>
+      match cInst1AtBudget depth arg d rem x0 with
+      | none => none
+      | some (x1, rem1) => some (.proj s i x1, rem1)
 
 /-- Execute a binary `MetaIr` callback program against live `(CEnv, CMetaConfig)` —
     fail-closed on OOB registers, non-closed `0x01`, non-bool `isThmByte`, missing `tyE : Sort u`,
@@ -3982,10 +4076,9 @@ def runMetaIrSteps (cfg : CMetaConfig) : Nat → Cursor → CEnv → Array CIrVa
           | some (aR, c4) =>
             match irRegGet? regs bR, irRegGet? regs aR with
             | some (.expr bE), some (.expr aE) =>
-              let instE := cInstantiate1 bE aE
-              match checkCExprAstBudget 512 4096 instE with
+              match cInst1AtBudget 0 aE 512 4096 bE with
               | none => none
-              | some _ =>
+              | some (instE, _) =>
                 match irRegSet? regs dst (.expr instE) with
                 | none => none
                 | some regs1 => runMetaIrSteps cfg f c4 env regs1
@@ -4111,7 +4204,9 @@ def checkPostElabEnv (env : CEnv) : Bool :=
 
 /-- Fail-closed canonical output serializer for a `CConstEntry` including FULL metadata
     (`isPrivate`, `.defn` `reducible`+`height`, `.induct` `numParams`+`ctors`,
-    `.ctor` `indNm`+`numParams`+`numFields`, `.recr` `indNm`, ZERO `0xFF` truncation!). -/
+    `.ctor` `indNm`+`numParams`+`numFields`, `.recr` `indNm`, ZERO `0xFF` truncation!).
+    Note: in Phase 4, `kind = 2` (`ixonEnv`) and `kind = 3` (`singleConst`) hash these canonical
+    `CConstEntry` encodings; full `IxonLiteV6` constant/Merkle cutover is tracked for Phase 5. -/
 def encodeConstEntryCanon? (ce : CConstEntry) : Option ByteArray :=
   let kindBytes : ByteArray := match ce.kind with
     | .axio => ByteArray.empty.push 0
@@ -4428,7 +4523,8 @@ def encodeWitnessBundleCore (ws : List TheoremProofWitnessCore) : ByteArray :=
 def packWitnessEnvelopeV2 (mode : Nat) (claimBytes srcBytes : ByteArray)
     (wb? : Option (List TheoremProofWitnessCore) := none)
     (targetClaim? : Option ByteArray := none)
-    (metaIr? : Option ByteArray := none) : Array Nat :=
+    (metaIr? : Option ByteArray := none)
+    (targetConstName? : Option CName := none) : Array Nat :=
   let b0 := listNatToByteArray [0x49, 0x58, 0x45, 0x32, mode]
   let b1 := baAppend (pushU32LEBytes b0 claimBytes.size) claimBytes
   let b2 := baAppend (pushU32LEBytes b1 srcBytes.size) srcBytes
@@ -4441,7 +4537,10 @@ def packWitnessEnvelopeV2 (mode : Nat) (claimBytes srcBytes : ByteArray)
   let b5 := match metaIr? with
     | none => b4.push 0
     | some irBa => baAppend (pushU32LEBytes (b4.push 1) irBa.size) irBa
-  Array.mk (byteArrayToListNat b5)
+  let b6 := match targetConstName? with
+    | none => b5
+    | some nm => baAppend b5 (encodeCNameWire nm)
+  Array.mk (byteArrayToListNat b6)
 
 def digestToWords16 (d : ByteArray) : Array Nat :=
   #[readWord32LE d 0, readWord32LE d 1, readWord32LE d 2, readWord32LE d 3,
@@ -5233,7 +5332,87 @@ def negControlImpredicativeTypeInductive : Array Nat × Array Nat :=
   (digestToWords16 (AddressV1.b2m16Pure claimBytes).hash,
    packWitnessEnvelopeV2 0 claimBytes srcBytes)
 
-/-- Complete executable suite (3 positive + 24 negative controls = 27 fixtures) for host & Rust STARK export. -/
+/-- **Negative Control Y (v3 Re-audit P0-1 Exploit):** Negative-recursive `Prop` structure
+    (`structure Bad : Prop where h : Bad -> 0 = 1`) proving `0 = 1` with `seedPrelude = true`,
+    Mode 0, zero witness → REJECT (`0`)! -/
+def negControlNegRecPropStruct : Array Nat × Array Nat :=
+  let srcStr := "structure Bad : Prop where\n  h : Bad -> 0 = 1\ntheorem zero_eq_one : 0 = 1 := (fun (b : Bad) => b.h b) (Bad.mk (fun (b : Bad) => b.h b))"
+  let srcBytes := srcStr.toUTF8
+  let badB := byteArrayToListNat "Bad".toUTF8
+  let badNm := mkCSimple badB
+  let mkNm := mkCStr2 badB bMk
+  let hNm := mkCStr2 badB [104]
+  let z1Nm := mkCSimple (byteArrayToListNat "zero_eq_one".toUTF8)
+  let eq01 := mkEqExpr (.succ .zero) (.const (mkCSimple bNat) []) (.natLit 0) (.natLit 1)
+  let badToEq := CExpr.forallE (mkCSimple [95]) 0 (.const badNm []) eq01
+  let selfApp := CExpr.lam (mkCSimple [98]) 0 (.const badNm []) (.app (.proj badNm 0 (.bvar 0)) (.bvar 0))
+  let badPf := CExpr.app selfApp (.app (.const mkNm []) selfApp)
+  let env1 := cEnvAdd (seedCircuitPrelude {}) {
+    name := badNm, kind := .induct 0 [mkNm], isPrivate := false, levelParams := [],
+    type := .sort .zero, value? := none }
+  let env2 := cEnvAdd env1 {
+    name := mkNm, kind := .ctor badNm 0 1, isPrivate := false, levelParams := [],
+    type := .forallE (mkCSimple [104]) 0 badToEq (.const badNm []), value? := none }
+  let env3 := cEnvAdd env2 {
+    name := hNm, kind := .defn true 1, isPrivate := false, levelParams := [],
+    type := .forallE (mkCSimple [115]) 0 (.const badNm []) badToEq,
+    value? := some (.lam (mkCSimple [115]) 0 (.const badNm []) (.proj badNm 0 (.bvar 0))) }
+  let envWouldBe := cEnvAdd env3 {
+    name := z1Nm, kind := .thm, isPrivate := false, levelParams := [],
+    type := eq01, value? := some badPf }
+  let ec : ElabClaimV2Core := {
+    kind := 1, seedPrelude := true,
+    sourceAddr := (AddressV1.b2m16Pure srcBytes).hash,
+    outputAddr := computeEnvOutputAddrHost envWouldBe,
+    importsAddr? := none, syntaxAddr? := none, exportsAddr? := none,
+    proofWitness? := none,
+    moduleName := byteArrayToListNat "NegRecPropStruct".toUTF8
+  }
+  let claimBytes := encodeElabClaimV2Core ec
+  (digestToWords16 (AddressV1.b2m16Pure claimBytes).hash,
+   packWitnessEnvelopeV2 0 claimBytes srcBytes)
+
+/-- **Negative Control Z (v3 Re-audit P0-1 Exploit):** Negative-recursive `Type` structure
+    (`structure Bad : Type where h : Bad -> 0 = 1`) proving `0 = 1` with `seedPrelude = true`,
+    Mode 0, zero witness → REJECT (`0`)! -/
+def negControlNegRecTypeStruct : Array Nat × Array Nat :=
+  let srcStr := "structure Bad : Type where\n  h : Bad -> 0 = 1\ntheorem zero_eq_one : 0 = 1 := (fun (b : Bad) => b.h b) (Bad.mk (fun (b : Bad) => b.h b))"
+  let srcBytes := srcStr.toUTF8
+  let badB := byteArrayToListNat "Bad".toUTF8
+  let badNm := mkCSimple badB
+  let mkNm := mkCStr2 badB bMk
+  let hNm := mkCStr2 badB [104]
+  let z1Nm := mkCSimple (byteArrayToListNat "zero_eq_one".toUTF8)
+  let eq01 := mkEqExpr (.succ .zero) (.const (mkCSimple bNat) []) (.natLit 0) (.natLit 1)
+  let badToEq := CExpr.forallE (mkCSimple [95]) 0 (.const badNm []) eq01
+  let selfApp := CExpr.lam (mkCSimple [98]) 0 (.const badNm []) (.app (.proj badNm 0 (.bvar 0)) (.bvar 0))
+  let badPf := CExpr.app selfApp (.app (.const mkNm []) selfApp)
+  let env1 := cEnvAdd (seedCircuitPrelude {}) {
+    name := badNm, kind := .induct 0 [mkNm], isPrivate := false, levelParams := [],
+    type := .sort (.succ .zero), value? := none }
+  let env2 := cEnvAdd env1 {
+    name := mkNm, kind := .ctor badNm 0 1, isPrivate := false, levelParams := [],
+    type := .forallE (mkCSimple [104]) 0 badToEq (.const badNm []), value? := none }
+  let env3 := cEnvAdd env2 {
+    name := hNm, kind := .defn true 1, isPrivate := false, levelParams := [],
+    type := .forallE (mkCSimple [115]) 0 (.const badNm []) badToEq,
+    value? := some (.lam (mkCSimple [115]) 0 (.const badNm []) (.proj badNm 0 (.bvar 0))) }
+  let envWouldBe := cEnvAdd env3 {
+    name := z1Nm, kind := .thm, isPrivate := false, levelParams := [],
+    type := eq01, value? := some badPf }
+  let ec : ElabClaimV2Core := {
+    kind := 1, seedPrelude := true,
+    sourceAddr := (AddressV1.b2m16Pure srcBytes).hash,
+    outputAddr := computeEnvOutputAddrHost envWouldBe,
+    importsAddr? := none, syntaxAddr? := none, exportsAddr? := none,
+    proofWitness? := none,
+    moduleName := byteArrayToListNat "NegRecTypeStruct".toUTF8
+  }
+  let claimBytes := encodeElabClaimV2Core ec
+  (digestToWords16 (AddressV1.b2m16Pure claimBytes).hash,
+   packWitnessEnvelopeV2 0 claimBytes srcBytes)
+
+/-- Complete executable suite (3 positive + 26 negative controls = 29 fixtures) for host & Rust STARK export. -/
 def allCircuitFixtures : List (String × Nat × Array Nat × Array Nat) := [
   ("case1_tier1_prop_def",             1, testCase1Fixture.1,                  testCase1Fixture.2),
   ("case1b_paired_checkenv",           1, testCase1PairedFixture.1,            testCase1PairedFixture.2),
@@ -5261,7 +5440,9 @@ def allCircuitFixtures : List (String × Nat × Array Nat × Array Nat) := [
   ("negU_macro_rules_smuggle",         0, negControlMacroRulesSmuggle.1,       negControlMacroRulesSmuggle.2),
   ("negV_prop_struct_large_elim",      0, negControlPropStructLargeElim.1,     negControlPropStructLargeElim.2),
   ("negW_empty_nat_prop_no_prelude",   0, negControlEmptyNatPropNoPrelude.1,   negControlEmptyNatPropNoPrelude.2),
-  ("negX_impredicative_type_inductive",0, negControlImpredicativeTypeInductive.1, negControlImpredicativeTypeInductive.2)
+  ("negX_impredicative_type_inductive",0, negControlImpredicativeTypeInductive.1, negControlImpredicativeTypeInductive.2),
+  ("negY_neg_rec_prop_struct",         0, negControlNegRecPropStruct.1,        negControlNegRecPropStruct.2),
+  ("negZ_neg_rec_type_struct",         0, negControlNegRecTypeStruct.1,        negControlNegRecTypeStruct.2)
 ]
 
 end Ix.Frontend.Elab.CircuitEntryV2
