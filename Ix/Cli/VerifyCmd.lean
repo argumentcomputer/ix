@@ -5,6 +5,7 @@ public import Ix.Diagnostics.Report
 public import Ix.Cli.Compression
 public import Ix.Cli.FormalAiur
 public import Ix.Cli.FormalAggregate
+public import Ix.Cli.WhirD2
 public import Ix.Cli.CatalogAggregate
 public import Ix.Cli.ClaimPolicy
 public import Ix.Cli.Options
@@ -203,8 +204,9 @@ def verifyDynamicInputs (p : Cli.Parsed) (vcfg : BatchVerifier.Config := {})
         FormalAggregate.rejectUnwiredV7ZkEnvelope s!"v7-128-zk proof {input}" proofBytes
       FormalAggregate.rejectRetiredV6Proof s!"dynamic proof {input}" proofBytes
       let isWhir := StarkShrinker.isCertiWhir proofBytes
+      let isWhirV2 := Ix.Cert.Whir.isWhirV2EnvelopePrefix proofBytes
       let diagPcsOnly := devMode && p.hasFlag "diagnostic-pcs-only"
-      if isWhir && !diagPcsOnly then
+      if isWhir && !isWhirV2 && !diagPcsOnly then
         FormalAggregate.rejectUnboundCertiWhirProof s!"dynamic proof {input}" proofBytes
       let isShrunk := StarkShrinker.isShrunk proofBytes
       let isZk :=
@@ -214,7 +216,19 @@ def verifyDynamicInputs (p : Cli.Parsed) (vcfg : BatchVerifier.Config := {})
       let statement ← ClaimPolicy.admitDynamicBytes p claimBytes linkedEntries?
         (validatedVkDigests := some validatedVks)
         (route := vctx.route (isShrunk || isWhir) isZk) (vcfg := vcfg)
-      if isWhir then
+      if isWhirV2 then
+        let aggrProg :=
+          if vctx.fixedIxvmVk then
+            if vctx.compiledIxvm then FormalKeys.compiledAggrProgram else FormalKeys.ixvmAFixedAggrProgram
+          else FormalKeys.aggrV7Program
+        let claimsBytes := PureStarkVerifier.aggrClaimsBytes vctx.allowed vctx.aggr.index claimBytes
+        let hdr ← WhirD2.verifyBoundWhirV2WithKey vctx.aggr.key aggrProg claimsBytes
+          proofBytes vctx.vcfg.hooks.pureV7Stark?
+        IO.println (WhirD2.formatVerifiedBanner input hdr proofBytes.size claimDigest)
+        if let some note := uncertifiedNote? then
+          IO.println note
+        IO.println statement
+      else if isWhir then
         let stmtWithNote := match uncertifiedNote? with
           | some note => s!"{note}\n{statement}"
           | none => statement
@@ -510,7 +524,8 @@ private def runVerifyCore (p : Cli.Parsed) (legacyMode : Bool) (devMode : Bool :
       if FormalAggregate.isRetiredV6Proof wrapper.proof then
         return ← emitVerifyError ixonMode toolName targetLabel .legacyRouteRefused exitError
           (FormalAggregate.retiredV6ErrorMessage s!"proof {addr}")
-      if StarkShrinker.isCertiWhir wrapper.proof && !diagPcsOnly then
+      if StarkShrinker.isCertiWhir wrapper.proof &&
+          !Ix.Cert.Whir.isWhirV2EnvelopePrefix wrapper.proof && !diagPcsOnly then
         return ← emitVerifyError ixonMode toolName targetLabel .verifierRejected exitError
           (FormalAggregate.certiWhirUnboundErrorMessage s!"proof {addr}")
       if FormalAggregate.isRetiredL3Bn254Proof wrapper.proof then
@@ -530,7 +545,8 @@ private def runVerifyCore (p : Cli.Parsed) (legacyMode : Bool) (devMode : Bool :
       if FormalAggregate.isRetiredV6Proof rawBytes then
         return ← emitVerifyError ixonMode toolName targetLabel .legacyRouteRefused exitError
           (FormalAggregate.retiredV6ErrorMessage s!"proof {input}")
-      if StarkShrinker.isCertiWhir rawBytes && !diagPcsOnly then
+      if StarkShrinker.isCertiWhir rawBytes &&
+          !Ix.Cert.Whir.isWhirV2EnvelopePrefix rawBytes && !diagPcsOnly then
         return ← emitVerifyError ixonMode toolName targetLabel .verifierRejected exitError
           (FormalAggregate.certiWhirUnboundErrorMessage s!"proof {input}")
   let vctxRef ← IO.mkRef (none : Option FormalAggregate.VerifyContext)
@@ -549,7 +565,23 @@ private def runVerifyCore (p : Cli.Parsed) (legacyMode : Bool) (devMode : Bool :
     pure (vctx.route true (zk := isZk) (devKeysOuter := p.hasFlag "dev-keys"))
   let verifyShrunk (addr : Address) (wrapper : Ixon.Proof) (stmt : String) : IO UInt32 := do
     let vctx ← getVerifyCtx
-    if StarkShrinker.isCertiWhir wrapper.proof then
+    if Ix.Cert.Whir.isWhirV2EnvelopePrefix wrapper.proof then
+      match wrapper.claim with
+      | .checkEnv .. | .catalog _ => pure ()
+      | _ => throw (IO.userError s!"Option D2 CertiWHIR v2 proof {addr} does not bundle a CheckEnv or Catalog claim")
+      let aggrProg :=
+        if vctx.fixedIxvmVk then
+          if vctx.compiledIxvm then FormalKeys.compiledAggrProgram else FormalKeys.ixvmAFixedAggrProgram
+        else FormalKeys.aggrV7Program
+      let claimsBytes :=
+        PureStarkVerifier.aggrClaimsBytes vctx.allowed vctx.aggr.index (Ix.Claim.ser wrapper.claim)
+      let hdr ← WhirD2.verifyBoundWhirV2WithKey vctx.aggr.key aggrProg claimsBytes
+        wrapper.proof vctx.vcfg.hooks.pureV7Stark?
+      IO.println (WhirD2.formatVerifiedBanner (toString addr) hdr wrapper.proof.size
+        (Address.blake3 (Ix.Claim.ser wrapper.claim)))
+      IO.println stmt
+      return exitOk
+    else if StarkShrinker.isCertiWhir wrapper.proof then
       FormalAggregate.verifyCertiWhirProofWith addr wrapper stmt vctx
         (diagnosticPcsOnly := diagPcsOnly)
     else

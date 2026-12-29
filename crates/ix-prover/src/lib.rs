@@ -29,6 +29,7 @@ pub mod system;
 pub mod tools;
 pub mod v7;
 pub mod whir;
+pub mod whir_d2;
 
 use aiur::{bytecode::CheckedProgram, field::NativeField};
 use multi_stark::types::Val;

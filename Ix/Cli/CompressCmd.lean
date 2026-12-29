@@ -4,6 +4,7 @@ public import Ix.Cli.Compression
 public import Ix.Cli.CompressionCmd
 public import Ix.Cli.StarkShrinker
 public import Ix.Cli.FormalAggregate
+public import Ix.Cli.WhirD2
 public import Ix.Cli.FormalCompress
 public import Ix.Cli.AiurCompression
 public import Ix.Cli.ClaimPolicy
@@ -124,10 +125,11 @@ def preflight (p : Cli.Parsed) (opts : Options) : IO String := do
         s!"CheckEnv/Catalog: Pure v7 CDHZ25 balanced ({loweringDesc}, F9 00 / F9 02, Fp^5 + BLAKE2b-512, lb=3, mla=4, lfp=8, q=187, qpow=28, 128-bit PQ QROM)"
       | .fast =>
         s!"CheckEnv/Catalog: Pure v7 CDHZ25 fast ({loweringDesc}, F9 00 / F9 02, Fp^5 + BLAKE2b-512, lb=3, mla=4, lfp=8, q=187, qpow=28, 128-bit PQ QROM)"
+    let d2Plan ← IO.ofExcept (WhirD2.resolveCompressPlan zk opts.profile)
     if zk then
-      return s!"Pure Protocol v7 + CertiWHIR Fp^5 STARK shrinker (--mode stark-zk, zero-knowledge Protocol v7-zk; {paramsDesc})"
+      return s!"Pure Protocol v7 + Option D2 CertiWHIR (--mode stark-zk, zero-knowledge; {d2Plan.describe}; {paramsDesc})"
     else
-      return s!"Pure Protocol v7 Fp^5 STARK shrinker (--mode stark, Protocol v7, transparent NON-ZK, {paramsDesc})"
+      return s!"Pure Protocol v7 + Option D2 CertiWHIR (--mode stark, transparent NON-ZK; {d2Plan.describe}; {paramsDesc})"
   -- Legacy pairing path (`opts.stark == none`)
   if FormalAiur.compiledIxvmSelected p then
     throw <| IO.userError "legacy pairing compression requires `--backend ixvm-a`"
@@ -244,6 +246,13 @@ was requested. -/
 def checkCertiWhirCompressAdmissible (p : Cli.Parsed) (devMode : Bool := false) : IO Unit := do
   unless devMode && p.hasFlag "diagnostic-pcs-only" do
     throw <| IO.userError certiWhirCompressDisabledMessage
+
+/-- Resolve the canonical Option D2 `WhirD2.CompressPlan` for `(isZk, profile, shardCount)`.
+Once W2's Rust `Hop3V7AggrAir` + `Hop4WhirVerAir` FFI lands in `Cryptix`, `shrink` invokes
+`rs_certiwhir_compress_v7_d2` with this plan and enforces `proof.size < 512_000`. -/
+def optionD2CompressPlan (isZk : Bool) (profile : CompressProfile) (shardCount : Nat := 8) :
+    Except String WhirD2.CompressPlan :=
+  WhirD2.resolveCompressPlan isZk profile shardCount
 
 /-- Emit a non-release diagnostic `< 500 KiB` `CertiWHIR` (`F9 04 00 06` transparent or
 `F9 05 00 06` ZOOK MSB ZK) PCS proximity envelope from a verified Pure Protocol `v7`

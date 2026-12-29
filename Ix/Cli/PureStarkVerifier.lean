@@ -3,6 +3,7 @@ module
 public import Ix.Cert.MultiStark.StarkKey
 public import Ix.Cert.V7.Envelope
 public import Ix.Cert.V7.WhirEnvelope
+public import Ix.Cert.Whir.EnvelopeV2
 public import Ix.Cert.V7.KeyValidate
 public import Ix.MultiStark.Wire
 public import Ix.Aiur.Protocol
@@ -75,6 +76,8 @@ structure V7Backend where
   verifyWhirEnvelope : ByteArray → ByteArray → ByteArray → Except String Ix.Cert.V7.WhirEnvelopeHeader
   verifyWhirPcsDiagnostic : ByteArray → ByteArray → ByteArray → Except String Ix.Cert.V7.WhirEnvelopeHeader :=
     verifyWhirEnvelope
+  verifyWhirV2Envelope : ByteArray → ByteArray → ByteArray → Except String Ix.Cert.Whir.WhirEnvelopeHeaderV2 :=
+    fun _ _ _ => .error "pure-Lean Option D2 CertiWHIR v2 verifier backend is not configured"
 
 /-- 8-byte prefix carried by direct IxVM (`IXAIUR2\0`) proofs. -/
 def ixvmMagic : ByteArray := "IXAIUR2\x00".toUTF8
@@ -182,6 +185,17 @@ def verifyCertiWhirPcsDiagnostic (expectedInnerVkDigest64 claimsBytes envelope :
   let some backend := backend?
     | throw (IO.userError "pure-Lean CertiWHIR PCS diagnostic backend is not provided")
   IO.ofExcept (backend.verifyWhirPcsDiagnostic expectedInnerVkDigest64 claimsBytes envelope)
+
+/-- Pure-Lean zero-FFI Option D2 (`WHIR-in-WHIR`, `< 512,000 B`) bound `WhirEnvelopeHeaderV2`
+(`F9 04` / `F9 05`, `envelopeVersion = 2`) verifier bridge routing through
+`backend.verifyWhirV2Envelope` (backed by `Ix.Cert.Whir.BoundVerifier.verifyBoundWhirEnvelopeV2Bytes`).
+Fails closed when `backend?` is absent, on any `v1` stub, oversized (`>= 512,000 B`), unpinned VK,
+claim mismatch, malformed inner framing, or pending W3 `Hop4Air` backend. -/
+def verifyCertiWhirV2Envelope (expectedInnerVkDigest64 claimsBytes envelope : ByteArray)
+    (backend? : Option V7Backend := none) : IO Ix.Cert.Whir.WhirEnvelopeHeaderV2 := do
+  let some backend := backend?
+    | throw (IO.userError "pure-Lean Option D2 CertiWHIR v2 verifier backend is not provided")
+  IO.ofExcept (backend.verifyWhirV2Envelope expectedInnerVkDigest64 claimsBytes envelope)
 
 /-- Verify a direct `IXAIUR2` IxVM `Ixon.Proof` wrapper purely in Lean. -/
 def verifyIxvmProof (vkBytes : ByteArray) (ixvmEntry : Nat) (wrapper : Ixon.Proof)

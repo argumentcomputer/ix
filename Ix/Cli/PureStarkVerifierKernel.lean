@@ -2,6 +2,7 @@ import Ix.Cert.MultiStark.Verifier
 import Ix.Cert.MultiStark.PinnedProductionVerifier
 import Ix.Cert.MultiStark.Ep1PureVerifier
 import Ix.Cert.MultiStark.V7PureVerifier
+import Ix.Cert.Whir.BoundVerifier
 import Ix.Cli.PureStarkVerifier
 import Ix.Cli.ClaimPolicy
 
@@ -132,5 +133,6 @@ def v7Backend : Ix.Cli.PureStarkVerifier.V7Backend where
   verifyV7Envelope := Ix.Cert.MultiStark.V7PureVerifier.verifyV7EnvelopeBytes
   verifyWhirEnvelope := Ix.Cert.MultiStark.V7PureVerifier.verifyWhirEnvelopeBytes
   verifyWhirPcsDiagnostic := Ix.Cert.MultiStark.V7PureVerifier.verifyWhirPcsEnvelopeDiagnostic
+  verifyWhirV2Envelope := Ix.Cert.Whir.BoundVerifier.verifyBoundWhirEnvelopeV2Bytes
 
 end Ix.Cli.PureStarkVerifierKernel
