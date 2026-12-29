@@ -1,0 +1,909 @@
+import IxDE.AgentM
+import IxDE.Infra
+
+/-!
+# `IxDETests.AgentMTest` — Gate G4 Axiom Fences & `D02`/`D07`/`D08` Negative-Control Suite
+
+1. **Kernel-Checked Axiom Fences (`#guard_msgs in #print axioms`):**
+   Locks every headline theorem across `IxDE.AgentM.{Core,Meter,Grant,Turn,Episode,Boundary}`
+   and `IxDE.Infra.{Spec,Policy,Machine,Proof}` to standard Lean axioms only (subset of
+   `[propext, Classical.choice, Quot.sound]`, zero `sorryAx`, zero `Lean.ofReduceBool`).
+2. **Executable `D02`/`D07`/`D08` Negative-Control & Integration Runner (`ixde-agentm-test`):**
+   - `AgentM.Core`: `GasBound`, `interpMetered_eq`, `drive`/`driveO`, 6-level spawn spectrum (`L0`–`L4⁻`),
+     `E9 0D` `StoredPlanRecord` binary codec roundtrip & tamper rejection.
+   - `Grant` & `Meter`: 17-axis lattice `Le`, `SpawnDerived` child escalation refusal, retired token
+     `LANE_CLOSED` write refusal + `status` allowance, lane-subtree outside refusal, per-origin
+     commutative inbox, 12-D `Meter` disjoint invariant, and `Stop` succeeding at `0` budget /
+     `100,000`-message inbox flood.
+   - `Turn`, `Episode`, `CommandReceipt`, `Bridge`: `Turn.resume` crash replay (budget never resets),
+     `Episode.check` tamper rejection, `E9 0B` `EventsLogEnvelope` ordered `B2M16` chain tamper
+     rejection, duplicate ordinal with mutated source bytes refused, `IxOS.Agent` `capMask = 0`
+     bridge, `GuardrailReceiptV2` `u64` spend > `$655.35` gate.
+   - `Boundary` (`E0`, `AMSD4`, `AMSD4C1`): crash simulation at every `PendingBoundary` phase,
+     unsigned/wrong-effect PQ `OperatorResolutionEvidence` refused, `AMSD4` unescalated touch to
+     `flake.nix`, `Cargo.toml`, `docs/claims.md` refused, human-only landing authority, `AMSD4C1`
+     cost regression gate.
+   - `IxDE.Infra`: `E9 1F..23` canonical binary codec roundtrips & `0xFF.*`/trailing-byte rejection,
+     `CUE` semilattice `⊥` conflict detection, Cedar policy forbidding port 22 / unencrypted EBS /
+     infinite lease / unapproved family / unapproved `.orphan` / mutable Git Object Lock, all 4
+     interpreters (`dryRunPlan`, `costBound`, `awsLive`, `mockCloud`), crash mid-`CreateFleet`
+     recovery (< 8 h AND > 8 h `ClientToken` expiry via `tag:ixde:LeaseId`, zero duplicate launches!),
+     `IdempotentParameterMismatch`, Spot 2-min reclaim, S3 `412`, reverse `undo` saga, EC2 60 s-min
+     + stopped EBS billing, ESR stabilization, and `Stop` lane terminating a live GPU box at `0`
+     remaining cloud budget!
+-/
+
+set_option autoImplicit false
+
+open IxDE.AgentM
+open IxDE.AgentM.Wire
+open IxDE.AgentM.AgentM
+open IxDE.AgentM.Turn
+open IxDE.AgentM.Boundary
+open IxDE.Infra
+
+/-! ## 1. Standard-Axiom Fences (`#guard_msgs in #print axioms`) -/
+
+section AxiomFences
+
+/--
+info: 'IxDE.AgentM.AgentM.Runs.gas_le' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs in
+#print axioms IxDE.AgentM.AgentM.Runs.gas_le
+
+/--
+info: 'IxDE.AgentM.AgentM.interpMetered_eq' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs in
+#print axioms IxDE.AgentM.AgentM.interpMetered_eq
+
+/--
+info: 'IxDE.AgentM.AgentM.interpOracle_driveO' depends on axioms: [propext, Quot.sound]
+-/
+#guard_msgs in
+#print axioms IxDE.AgentM.AgentM.interpOracle_driveO
+
+/--
+info: 'IxDE.AgentM.AgentM.driveO_gas' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs in
+#print axioms IxDE.AgentM.AgentM.driveO_gas
+
+/--
+info: 'IxDE.AgentM.AgentM.mrecF_gas' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs in
+#print axioms IxDE.AgentM.AgentM.mrecF_gas
+
+/--
+info: 'IxDE.AgentM.AgentM.spawnCount_le' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs in
+#print axioms IxDE.AgentM.AgentM.spawnCount_le
+
+/--
+info: 'IxDE.AgentM.AgentM.CombPlan.gas_sound' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs in
+#print axioms IxDE.AgentM.AgentM.CombPlan.gas_sound
+
+/--
+info: 'IxDE.AgentM.AgentM.store_spawn_conserves' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs in
+#print axioms IxDE.AgentM.AgentM.store_spawn_conserves
+
+/--
+info: 'IxDE.AgentM.AgentM.runMeteredLogged_cost_le' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs in
+#print axioms IxDE.AgentM.AgentM.runMeteredLogged_cost_le
+
+/--
+info: 'IxDE.AgentM.Meter.le_antisymm' does not depend on any axioms
+-/
+#guard_msgs in
+#print axioms IxDE.AgentM.Meter.le_antisymm
+
+/--
+info: 'IxDE.AgentM.BudgetAccount.stopLane_never_blocked' depends on axioms: [propext]
+-/
+#guard_msgs in
+#print axioms IxDE.AgentM.BudgetAccount.stopLane_never_blocked
+
+/--
+info: 'IxDE.AgentM.BudgetAccount.reserve_preserves_wf' depends on axioms: [propext]
+-/
+#guard_msgs in
+#print axioms IxDE.AgentM.BudgetAccount.reserve_preserves_wf
+
+/--
+info: 'IxDE.AgentM.Grant.le_antisymm' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs in
+#print axioms IxDE.AgentM.Grant.le_antisymm
+
+/--
+info: 'IxDE.AgentM.Grant.deriveSpawnChild_sound' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs in
+#print axioms IxDE.AgentM.Grant.deriveSpawnChild_sound
+
+/--
+info: 'IxDE.AgentM.InboxCursorState.applySelection_commutes_of_distinct' depends on axioms: [propext, Quot.sound]
+-/
+#guard_msgs in
+#print axioms IxDE.AgentM.InboxCursorState.applySelection_commutes_of_distinct
+
+/--
+info: 'IxDE.AgentM.retired_token_refuses_write' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs in
+#print axioms IxDE.AgentM.retired_token_refuses_write
+
+/--
+info: 'IxDE.AgentM.Turn.replay_adequate' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs in
+#print axioms IxDE.AgentM.Turn.replay_adequate
+
+/--
+info: 'IxDE.AgentM.Turn.resume_append' depends on axioms: [propext, Classical.choice]
+-/
+#guard_msgs in
+#print axioms IxDE.AgentM.Turn.resume_append
+
+/--
+info: 'IxDE.AgentM.Turn.meter12_append' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs in
+#print axioms IxDE.AgentM.Turn.meter12_append
+
+/--
+info: 'IxDE.AgentM.Episode.check_sound' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs in
+#print axioms IxDE.AgentM.Episode.check_sound
+
+/--
+info: 'IxDE.AgentM.CommandLedger.submit_rejects_mutated_duplicate' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs in
+#print axioms IxDE.AgentM.CommandLedger.submit_rejects_mutated_duplicate
+
+/--
+info: 'IxDE.AgentM.Boundary.finalBoundary_requires_verified_pq_resolution' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound]
+-/
+#guard_msgs in
+#print axioms IxDE.AgentM.Boundary.finalBoundary_requires_verified_pq_resolution
+
+/--
+info: 'IxDE.AgentM.Boundary.sd4_rejects_unescalated_boundary_root' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs in
+#print axioms IxDE.AgentM.Boundary.sd4_rejects_unescalated_boundary_root
+
+/--
+info: 'IxDE.AgentM.Boundary.landing_requires_human_operator' does not depend on any axioms
+-/
+#guard_msgs in
+#print axioms IxDE.AgentM.Boundary.landing_requires_human_operator
+
+/--
+info: 'IxDE.AgentM.Boundary.checkCostGate_ok_iff' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs in
+#print axioms IxDE.AgentM.Boundary.checkCostGate_ok_iff
+
+/--
+info: 'IxDE.Infra.PolicyLattice.meet_assoc' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs in
+#print axioms IxDE.Infra.PolicyLattice.meet_assoc
+
+/--
+info: 'IxDE.Infra.PolicyLattice.meet_comm' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs in
+#print axioms IxDE.Infra.PolicyLattice.meet_comm
+
+/--
+info: 'IxDE.Infra.PolicyLattice.meet_idem' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs in
+#print axioms IxDE.Infra.PolicyLattice.meet_idem
+
+/--
+info: 'IxDE.Infra.cedar_forbid_overrides_permit' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs in
+#print axioms IxDE.Infra.cedar_forbid_overrides_permit
+
+/--
+info: 'IxDE.Infra.mockCloud_crash_recovery_zero_duplicate_launch' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs in
+#print axioms IxDE.Infra.mockCloud_crash_recovery_zero_duplicate_launch
+
+/--
+info: 'IxDE.Infra.reconcile_esr_stabilizes_from_under' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs in
+#print axioms IxDE.Infra.reconcile_esr_stabilizes_from_under
+
+/--
+info: 'IxDE.Infra.stop_lane_terminates_at_zero_cloud_budget' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs in
+#print axioms IxDE.Infra.stop_lane_terminates_at_zero_cloud_budget
+
+/--
+info: 'IxDE.AgentM.Wire.stripE9Header_rejects_dev' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs in
+#print axioms IxDE.AgentM.Wire.stripE9Header_rejects_dev
+
+/--
+info: 'IxDE.AgentM.Grant.toIxOSAgentProfile_zero_ambient' depends on axioms: [propext, Classical.choice]
+-/
+#guard_msgs in
+#print axioms IxDE.AgentM.Grant.toIxOSAgentProfile_zero_ambient
+
+/--
+info: 'IxDE.AgentM.GuardrailReceiptV2.check_sound' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs in
+#print axioms IxDE.AgentM.GuardrailReceiptV2.check_sound
+
+/--
+info: 'IxDE.Infra.synthesizeMinimalIam_no_wildcard_admin' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs in
+#print axioms IxDE.Infra.synthesizeMinimalIam_no_wildcard_admin
+
+/--
+info: 'IxDE.Infra.defaultPolicy_forbids_public_ssh_22' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs in
+#print axioms IxDE.Infra.defaultPolicy_forbids_public_ssh_22
+
+/--
+info: 'IxDE.Infra.defaultPolicy_forbids_unencrypted_ebs' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs in
+#print axioms IxDE.Infra.defaultPolicy_forbids_unencrypted_ebs
+
+/--
+info: 'IxDE.Infra.defaultPolicy_forbids_infinite_lease' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs in
+#print axioms IxDE.Infra.defaultPolicy_forbids_infinite_lease
+
+/--
+info: 'IxDE.Infra.defaultPolicy_forbids_unapproved_family' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs in
+#print axioms IxDE.Infra.defaultPolicy_forbids_unapproved_family
+
+/--
+info: 'IxDE.Infra.mockCloud_idempotent_mismatch_no_launch' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs in
+#print axioms IxDE.Infra.mockCloud_idempotent_mismatch_no_launch
+
+/--
+info: 'IxDE.Infra.mockCloud_s3_412_no_overwrite' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs in
+#print axioms IxDE.Infra.mockCloud_s3_412_no_overwrite
+
+/--
+info: 'IxDE.Infra.ec2RunningCents_min_60s' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs in
+#print axioms IxDE.Infra.ec2RunningCents_min_60s
+
+/--
+info: 'IxDE.Infra.ebsStoppedCents_positive_while_stopped' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs in
+#print axioms IxDE.Infra.ebsStoppedCents_positive_while_stopped
+
+end AxiomFences
+
+/-! ## 2. Executable Negative-Control & Integration Test Suite -/
+
+private instance {ε α : Type} [BEq ε] [BEq α] : BEq (Except ε α) where
+  beq
+    | .ok a, .ok b => a == b
+    | .error e1, .error e2 => e1 == e2
+    | _, _ => false
+
+private def check (label : String) (ok : Bool) : IO Unit := do
+  if !ok then
+    throw <| IO.userError s!"FAIL: {label}"
+  IO.println s!"  [PASS] {label}"
+
+private def mkAddr (tag : String) : Address :=
+  Address.b2m16Pure tag.toUTF8
+
+/-- Deterministic mock PQ verifier for executable tests: accepts iff `sigBytes == payloadAddr.hash`. -/
+private def mockVerifyPq : PqVerifier :=
+  fun _ _ payloadAddr sigBytes => sigBytes == payloadAddr.hash
+
+private inductive DemoOp where
+  | readFile (path : String)
+  | checkProof (decl : String)
+  deriving BEq, DecidableEq, Repr
+
+private def demoSig : Sig where
+  Op := DemoOp
+  Res := fun
+    | .readFile _ => String
+    | .checkProof _ => Bool
+
+private instance : DecidableEq demoSig.Op :=
+  inferInstanceAs (DecidableEq DemoOp)
+
+private def demoCost : demoSig.Op → Nat
+  | .readFile _ => 2
+  | .checkProof _ => 5
+
+private def testAgentMCore : IO Unit := do
+  IO.println "1. AgentM.Core (ITree, GasBound, interpMetered, driveO, 6-level spawn, E9 0D)..."
+  let plan : AgentM demoSig Bool := do
+    let _ ← AgentM.trigger (S := demoSig) (DemoOp.readFile "IxDE/AgentM/Core.lean")
+    let ok ← AgentM.trigger (S := demoSig) (DemoOp.checkProof "Runs.gas_le")
+    pure ok
+  let env : ∀ o : demoSig.Op, demoSig.Res o := fun
+    | .readFile _ => "contents"
+    | .checkProof _ => true
+  let unmetered : Bool := plan.interp (m := Id) (fun o => pure (env o))
+  let meteredOk : Option Bool := plan.interpMetered (m := Id) (fun o => pure (env o)) demoCost 7
+  let meteredOog : Option Bool := plan.interpMetered (m := Id) (fun o => pure (env o)) demoCost 6
+  check "interpMetered matches interp at exact certified gas (7)" (meteredOk == some unmetered)
+  check "interpMetered fails closed below certified gas (6)" (meteredOog == none)
+
+  -- D08 negative control: fork-bomb / fuel exhaustion in L3 CombPlan & L4- metered fallback
+  let comb : CombPlan (SpawnSig String Unit) demoSig :=
+    .repeatN 3 (.seq (.tool (.readFile "a")) (.spawn { template := "worker", prompt := "prove" }))
+  let childBound : (SpawnSig String Unit).Op → Nat := fun _ => 5
+  check "L3 CombPlan static gas computed without proof search" (comb.gas childBound demoCost == 27)
+  let uncertRes := runMeteredLogged env demoCost plan 4 []
+  check "L4- uncertified fallback halts when gas runs out (4 < 7)"
+    (uncertRes.1 == none && traceCost demoCost uncertRes.2 ≤ 4)
+
+  -- E9 0D StoredPlanRecord binary roundtrip + tamper / trailing-byte rejection
+  let sp : StoredPlanRecord := {
+    planName := "ixde.g4.cert.plan"
+    spawnLevel := .l4StoredPlan
+    certifiedGasBound := 42
+    envRoot := mkAddr "env-root-v6"
+    programAddr := mkAddr "prog-addr"
+    grantAddr := mkAddr "grant-addr"
+  }
+  let enc := sp.encode
+  check "E9 0D StoredPlanRecord header [E9, 0D, 00, 06]"
+    (enc.size ≥ 4 && enc[0]! == 0xE9 && enc[1]! == 0x0D && enc[2]! == 0x00 && enc[3]! == 0x06)
+  check "E9 0D StoredPlanRecord binary roundtrip" (StoredPlanRecord.decode enc == .ok sp)
+  check "E9 0D StoredPlanRecord rejects trailing byte" ((StoredPlanRecord.decode (enc.push 0xAA)).isOk == false)
+  let devEnc := ByteArray.mk (#[0xE9, 0x0D, 0xFF, 0x06] ++ (enc.extract 4 enc.size).data)
+  check "E9 0D StoredPlanRecord rejects 0xFF.* dev version" ((StoredPlanRecord.decode devEnc).isOk == false)
+
+private def testGrantMeterAndInbox : IO Unit := do
+  IO.println "2. Grant (17-axis, SpawnDerived, LANE_CLOSED, inbox) & 12-D Meter + Stop Lane..."
+  let parentDid := "did:ixde:parent-01"
+  let childDid := "did:ixde:child-01"
+  let parentBudget : Meter := {
+    localOps := 100, kernelTicks := 1000000, checkedBytes := 1048576,
+    projectionCpuMillis := 60000, projectionWallMillis := 60000, projectionPeakRssBytes := 4294967296,
+    inputTokens := 100000, outputTokens := 20000, cloudCents := 50000,
+    externalReserved := 20, externalSettled := 20, spawnedChildGrants := 4
+  }
+  let parentGrant : Grant := {
+    localOps := [.read, .write, .edit]
+    readRoots := [ProjectPath.ofSlash "IxDE"]
+    writeRoots := [ProjectPath.ofSlash "IxDE/IxDE"]
+    computeClasses := [.verifyElabV2, .ixccIncremental]
+    projectionClasses := [.readOnly]
+    buildTargets := ["ixde-agentm-test"]
+    humanAsk := true
+    providersModels := [{ provider := "anthropic", model := "claude-4", maxTokens := 8192 }]
+    networkClass := .controlled
+    resourceBudget := parentBudget
+    signingSlots := [
+      { purpose := .identityAcceptance, actorDid := parentDid },
+      { purpose := .turnProvenance, actorDid := parentDid },
+      { purpose := .gitCommitProvenance, actorDid := parentDid },
+      { purpose := .messageAuthorship, actorDid := parentDid },
+      { purpose := .spawnIdentity, actorDid := parentDid },
+      { purpose := .wikiAuthorship, actorDid := parentDid }
+    ]
+    communicationEndpoints := ["inbox:self"]
+    wikiRead := true
+  }
+
+  -- Valid SpawnDerived child
+  let childBudget : Meter := { parentBudget with cloudCents := 10000, spawnedChildGrants := 2 }
+  let childRes := Grant.deriveSpawnChild parentGrant parentDid childDid "parent:return" childBudget
+  check "SpawnDerived succeeds with strictly attenuated child budget" childRes.isOk
+  let some childGrant := childRes.toOption | throw (IO.userError "expected valid child grant")
+  check "SpawnDerived child does NOT inherit wikiAuthorship signing slot"
+    (!childGrant.allowsSigning .wikiAuthorship childDid)
+
+  -- D07 negative controls: child grant escalation attempts
+  let badFuelBudget := { parentBudget with spawnedChildGrants := 4 }
+  check "D07: SpawnDerived refuses non-decreasing spawnedChildGrants (4 vs 4)"
+    ((Grant.deriveSpawnChild parentGrant parentDid childDid "parent:return" badFuelBudget).isOk == false)
+  let badCloudBudget := { parentBudget with cloudCents := 60000, spawnedChildGrants := 1 }
+  check "D07: SpawnDerived refuses child cloudCents escalation (60000 > 50000)"
+    ((Grant.deriveSpawnChild parentGrant parentDid childDid "parent:return" badCloudBudget).isOk == false)
+  check "D07: SpawnDerived refuses identical parent/child DID"
+    ((Grant.deriveSpawnChild parentGrant parentDid parentDid "parent:return" childBudget).isOk == false)
+  let escalatedGrant := { childGrant with writeRoots := [ProjectPath.root] }
+  check "D07: Grant.leB refuses child write-root escalation to project root"
+    (escalatedGrant.leB parentGrant == false)
+
+  -- Lane-subtree authority & retired token LANE_CLOSED write refusal
+  let tok : DelegatedLaneToken := {
+    tokenId := mkAddr "lane-tok-1"
+    laneRoot := ⟨["main", "g4"]⟩
+    grant := parentGrant
+    status := .active
+  }
+  check "lane-subtree allows write inside delegated subtree"
+    (checkLaneAction tok (.writeLane ⟨["main", "g4", "worker-1"]⟩) == .ok ())
+  check "D07: lane-subtree refuses write outside subtree"
+    (checkLaneAction tok (.writeLane ⟨["main", "g0"]⟩) == .error .outsideSubtree)
+  check "D07: lane-subtree refuses child grant escalation"
+    (checkLaneAction tok (.delegateChild ⟨["main", "g4", "sub"]⟩ escalatedGrant) == .error .grantEscalation)
+  let retiredTok := tok.retire
+  check "D07: retired token refuses write with LANE_CLOSED"
+    (checkLaneAction retiredTok (.writeLane ⟨["main", "g4", "worker-1"]⟩) == .error .laneClosed)
+  check "D07: retired token refuses delegation with LANE_CLOSED"
+    (checkLaneAction retiredTok (.delegateChild ⟨["main", "g4", "sub"]⟩ childGrant) == .error .laneClosed)
+  check "retired token still allows read-only status"
+    (checkLaneAction retiredTok .status == .ok ())
+
+  -- Per-origin commutative inbox
+  let selA : InboxQueueSelection := {
+    origin := ⟨"did:ixde:alice"⟩, previousCursor := none,
+    selectedHead := some (mkAddr "msg-a-1"), messageAddrs := [mkAddr "msg-a-1"]
+  }
+  let selB : InboxQueueSelection := {
+    origin := ⟨"did:ixde:bob"⟩, previousCursor := none,
+    selectedHead := some (mkAddr "msg-b-1"), messageAddrs := [mkAddr "msg-b-1"]
+  }
+  let sAB := (InboxCursorState.empty.applySelection selA).applySelection selB
+  let sBA := (InboxCursorState.empty.applySelection selB).applySelection selA
+  check "per-origin inbox selections commute on distinct origins"
+    (sAB selA.origin == sBA selA.origin && sAB selB.origin == sBA selB.origin)
+
+  -- 12-D Meter binary roundtrip + disjoint accounting + Stop lane at 0 budget & inbox flood
+  check "12-D Meter binary 96-byte roundtrip"
+    (Meter.decodeBytes parentBudget.encodeBytes == some (parentBudget, []))
+  let exhausted : BudgetAccount := {
+    grant := parentBudget, charged := parentBudget,
+    reserved := Meter.zero, delegated := Meter.zero, maxInboxDepth := 64
+  }
+  check "D02: ordinary cloud work refused at 0 remaining cloudCents"
+    (exhausted.admitControlOp 0 (.ordinaryWork { cloudCents := 1 }) == false)
+  check "D02: ordinary work refused under 100,000-message inbox flood"
+    ((BudgetAccount.init parentBudget 64).admitControlOp 100000 (.ordinaryWork { localOps := 1 }) == false)
+  check "D02: Stop lane SUCCEEDS at 0 budget AND 100,000-message inbox flood!"
+    (exhausted.admitControlOp 100000 .stop &&
+     exhausted.admitControlOp 100000 .recordFailure &&
+     exhausted.admitControlOp 100000 .settlePending &&
+     exhausted.admitControlOp 100000 .emergencyTerminateInfra)
+
+  -- IxOS.Agent & GuardrailGate bridges
+  let ixosProf := parentGrant.toIxOSAgentProfile { reqChan := 0, respChan := 1 } (some { reqChan := 2, respChan := 3 })
+  check "IxOS.Agent bridge enforces capMask = 0" (ixosProf.capMask == 0 && ixosProf.netCap.isSome)
+  let noNetGrant := { parentGrant with networkClass := .none }
+  check "IxOS.Agent bridge strips NetCap when networkClass = .none"
+    ((noNetGrant.toIxOSAgentProfile { reqChan := 0, respChan := 1 } (some { reqChan := 2, respChan := 3 })).netCap == none)
+  let intent := mkAddr "user-intent-gpu-fleet"
+  let grOk : GuardrailReceiptV2 := {
+    intentHash := intent, toolId := 7, spendCents := 120000, maxSpendCents := 250000,
+    policyFlags := 1, weightBlobRoot := mkAddr "weights-e9-14", minMargin := 2,
+    observedMargin := 10, argsDigest := mkAddr "fleet-args"
+  }
+  let grOver := { grOk with spendCents := 300000 }
+  check "GuardrailReceiptV2 supports u64 spend > $655.35 (120000 <= 250000 cents)"
+    (grOk.check intent && !grOk.fitsU16Compat && grOk.digest.hash.size == 64)
+  check "D02: GuardrailReceiptV2 rejects spend > maxSpendCents (300000 > 250000)"
+    (!grOver.check intent)
+
+private def testTurnEpisodeCommandLedger : IO Unit := do
+  IO.println "3. Turn.resume, Episode (E9 0B), & Ordinal CommandReceipt..."
+  let plan : AgentM demoSig Bool := do
+    let _ ← AgentM.trigger (S := demoSig) (DemoOp.readFile "a.lean")
+    let ok ← AgentM.trigger (S := demoSig) (DemoOp.checkProof "thm1")
+    pure ok
+  let env : ∀ o : demoSig.Op, demoSig.Res o := fun
+    | .readFile _ => "src"
+    | .checkProof _ => true
+  let ev1 : Event demoSig := ⟨DemoOp.readFile "a.lean", "src"⟩
+  let ev2 : Event demoSig := ⟨DemoOp.checkProof "thm1", true⟩
+  -- Simulate crash after ev1 and resume with ev2
+  let afterCrash := Turn.resume plan [ev1]
+  let resumed := afterCrash.bind fun u => Turn.resume u [ev2]
+  let fullReplay := Turn.resume plan [ev1, ev2]
+  let sameRet := match resumed, fullReplay with
+    | some (.ret a), some (.ret b) => a == b && a == true
+    | _, _ => false
+  check "Turn.resume crash-prefix + suffix equals full replay" sameRet
+  check "Turn.meter cannot reset across crash boundary"
+    (Turn.meter demoCost ⟨[ev1, ev2]⟩ == Turn.meter demoCost ⟨[ev1]⟩ + Turn.meter demoCost ⟨[ev2]⟩)
+
+  let hdr : EpisodeHeader := {
+    signatureName := "demoSig", planAddr := mkAddr "plan", grantAddr := mkAddr "grant",
+    envRoot := mkAddr "env", budget := 10
+  }
+  let ep : Episode demoSig Bool := Episode.record (m := Id) hdr demoCost (fun o => pure (env o)) 16 plan
+  check "Episode.check accepts genuine recorded episode" (ep.check plan demoCost)
+  let tamperedCharge := { ep with charged := 0 }
+  check "D02: Episode.check rejects tampered zero charge" (!tamperedCharge.check plan demoCost)
+  let tamperedOutcome := { ep with outcome := some false }
+  check "D02: Episode.check rejects tampered outcome" (!tamperedOutcome.check plan demoCost)
+
+  -- E9 0B EventsLogEnvelope roundtrip & order-tamper detection (R8!)
+  let e0 : WireEventEntry := { ordinal := 0, opAddr := mkAddr "op0", responseAddr := mkAddr "res0", meterDelta := { localOps := 1 } }
+  let e1 : WireEventEntry := { ordinal := 1, opAddr := mkAddr "op1", responseAddr := mkAddr "res1", meterDelta := { kernelTicks := 50 } }
+  let logEnv := EventsLogEnvelope.build hdr [e0, e1] { localOps := 1, kernelTicks := 50 }
+  let logBytes := logEnv.encode
+  check "E9 0B EventsLogEnvelope binary roundtrip" (EventsLogEnvelope.decode logBytes == .ok logEnv)
+  let swapped := { logEnv with entries := [e1, e0] }
+  check "D02/R8: E9 0B rejects reordered events against ordered B2M16 chainDigest"
+    ((EventsLogEnvelope.decode swapped.encode).isOk == false)
+
+  -- Ordinal-addressed CommandReceipt negative controls
+  let ledger0 : CommandLedger := { sessionManifestAddr := mkAddr "manifest", commandLimit := 4 }
+  let src0 := "check theorem foo".toUTF8
+  let .ok (ledger1, rec0) := ledger0.submit 0 src0 (mkAddr "term0") (mkAddr "nf0") { localOps := 1 }
+    | throw (IO.userError "expected ordinal 0 submit ok")
+  check "CommandLedger idempotently accepts duplicate ordinal 0 with EXACT same source bytes"
+    (ledger1.submit 0 src0 (mkAddr "term0") (mkAddr "nf0") { localOps := 1 } == .ok (ledger1, rec0))
+  let mutatedSrc0 := "check theorem EVIL".toUTF8
+  let dupMutRes := ledger1.submit 0 mutatedSrc0 (mkAddr "term0") (mkAddr "nf0") { localOps := 1 }
+  check "D02: CommandLedger REFUSES duplicate ordinal 0 with mutated source bytes"
+    (match dupMutRes with | .error (.duplicateOrdinalMutatedSource 0 _ _) => true | _ => false)
+  check "D02: CommandLedger refuses out-of-order ordinal (2 before 1)"
+    (match ledger1.submit 2 src0 (mkAddr "t") (mkAddr "n") {} with | .error (.outOfOrderOrdinal 1 2) => true | _ => false)
+
+private def testBoundaryAMSD4 : IO Unit := do
+  IO.println "4. E0 PendingBoundary, PQ Resolution, AMSD4 & AMSD4C1..."
+  let sessAddr := mkAddr "sess-01"
+  let specAddr := mkAddr "spec-01"
+  let tok := deriveClientToken sessAddr 1 0 specAddr
+  check "deterministic B2M16 ClientToken has exact length 64" (tok.length == 64)
+  check "ClientToken is deterministic across identical coordinates"
+    (tok == deriveClientToken sessAddr 1 0 specAddr)
+
+  let effId := mkAddr "eff-01"
+  let pbPrep : PendingBoundary := {
+    sessionManifestAddr := sessAddr, expectedPreviousTurnAddr := none, nextSequence := 1,
+    opIndex := 0, projectTreeAddr := mkAddr "tree-0", meterBefore := Meter.zero,
+    effectId := effId, clientToken := tok, boundaryClass := .infra,
+    opAddress := mkAddr "op-create", requestAddress := mkAddr "req-create",
+    reservation := { cloudCents := 5000, externalReserved := 1 },
+    dispatchState := .prepared, providerRequestId := none
+  }
+  let pbDisp := { pbPrep with dispatchState := .dispatched (mkAddr "ev-disp"), providerRequestId := some "req-aws-1" }
+  let pbResp := { pbDisp with dispatchState := .responseRecorded (mkAddr "resp-1") (mkAddr "ev-resp") }
+  let pbUnk := { pbDisp with dispatchState := .outcomeUnknown (mkAddr "ev-unk") }
+
+  let validResNoSig : OperatorResolutionEvidence := {
+    effectId := effId, operatorPrincipal := mkAddr "op-human",
+    decision := .confirm (mkAddr "resp-op") (mkAddr "ev-op"),
+    attestation := { alg := .slhDsaBlake2b256s, signerKeyAddr := mkAddr "pq-key", sigBytes := ByteArray.empty }
+  }
+  let validRes : OperatorResolutionEvidence := {
+    validResNoSig with
+    attestation := { validResNoSig.attestation with sigBytes := validResNoSig.signingPayloadAddr.hash }
+  }
+  let wrongEffectRes : OperatorResolutionEvidence :=
+    let base := { validRes with effectId := mkAddr "wrong-eff" }
+    { base with attestation := { base.attestation with sigBytes := base.signingPayloadAddr.hash } }
+  let resAddrValid := mkAddr "res-valid"
+  let resAddrUnsigned := mkAddr "res-unsigned"
+  let resAddrWrongEff := mkAddr "res-wrong-eff"
+  let loadRes : Address → Option OperatorResolutionEvidence := fun a =>
+    if a == resAddrValid then some validRes
+    else if a == resAddrUnsigned then some validResNoSig
+    else if a == resAddrWrongEff then some wrongEffectRes
+    else none
+  let pbResolved := { pbUnk with dispatchState := .resolved resAddrValid }
+  let pbResolvedBadSig := { pbUnk with dispatchState := .resolved resAddrUnsigned }
+  let pbResolvedWrongEff := { pbUnk with dispatchState := .resolved resAddrWrongEff }
+
+  -- Crash recovery at EVERY PendingBoundary phase!
+  check "D02: crash at .prepared -> beginDispatch, no finalBoundary"
+    (recoveryAction loadRes mockVerifyPq .idempotentByEffectId pbPrep == .beginDispatch &&
+     finalBoundary? loadRes mockVerifyPq pbPrep == none)
+  check "D02: crash at .dispatched (idempotent) -> retryIdempotent, no finalBoundary"
+    (recoveryAction loadRes mockVerifyPq .idempotentByEffectId pbDisp == .retryIdempotent &&
+     finalBoundary? loadRes mockVerifyPq pbDisp == none)
+  check "D02: crash at .dispatched (unrecoverable) -> markOutcomeUnknown"
+    (recoveryAction loadRes mockVerifyPq .none pbDisp == .markOutcomeUnknown)
+  check "D02: crash at .responseRecorded -> readyToFinalize with FinalBoundary"
+    (recoveryAction loadRes mockVerifyPq .none pbResp == .readyToFinalize &&
+     (finalBoundary? loadRes mockVerifyPq pbResp).isSome)
+  check "D02: crash at .outcomeUnknown -> awaitOperator, no finalBoundary"
+    (recoveryAction loadRes mockVerifyPq .none pbUnk == .awaitOperator &&
+     finalBoundary? loadRes mockVerifyPq pbUnk == none)
+  check "D02: crash at .resolved (PQ-verified) -> readyToFinalize"
+    (transitionAllowed loadRes mockVerifyPq pbUnk pbResolved &&
+     recoveryAction loadRes mockVerifyPq .none pbResolved == .readyToFinalize &&
+     (finalBoundary? loadRes mockVerifyPq pbResolved).isSome)
+  check "D02: unsigned PQ OperatorResolutionEvidence REFUSED"
+    (!transitionAllowed loadRes mockVerifyPq pbUnk pbResolvedBadSig &&
+     finalBoundary? loadRes mockVerifyPq pbResolvedBadSig == none)
+  check "D02: wrong-effect PQ OperatorResolutionEvidence REFUSED"
+    (!transitionAllowed loadRes mockVerifyPq pbUnk pbResolvedWrongEff &&
+     finalBoundary? loadRes mockVerifyPq pbResolvedWrongEff == none)
+  let pbDowngraded := { pbResp with providerRequestId := none }
+  check "D02: providerRequestId downgrade refused"
+    (!transitionAllowed loadRes mockVerifyPq pbDisp pbDowngraded)
+
+  -- AMSD4 negative controls: flake.nix, Cargo.toml, docs/claims.md
+  for boundaryPath in ["flake.nix", "Cargo.toml", "docs/claims.md"] do
+    let item : Sd4WorkItem := {
+      itemId := "sd4-test", checkTarget := "ixde-agentm-test",
+      existingRoots := [ProjectPath.ofSlash boundaryPath], newRoots := [],
+      maxFiles := 4, maxBytes := 65536, boundaryEscalated := false,
+      task := s!"unescalated edit to {boundaryPath}"
+    }
+    check s!"D08: AMSD4 refuses unescalated touch to {boundaryPath}"
+      (validateSd4WorkItem mockVerifyPq item == .error (.unescalatedBoundaryRoot (ProjectPath.ofSlash boundaryPath)))
+
+  let escBase : Sd4WorkItem := {
+    itemId := "sd4-esc", checkTarget := "ixde-agentm-test",
+    existingRoots := [ProjectPath.ofSlash "flake.nix"], newRoots := [],
+    maxFiles := 4, maxBytes := 65536, boundaryEscalated := true,
+    operatorEscalationSig? := none, task := "operator-approved flake update"
+  }
+  let escSigned := {
+    escBase with
+    operatorEscalationSig? := some {
+      alg := .mlDsa87CoSig, signerKeyAddr := mkAddr "human-key",
+      sigBytes := escBase.escalationPayloadAddr.hash
+    }
+  }
+  check "D08: AMSD4 refuses boundaryEscalated=true without PQ signature"
+    (validateSd4WorkItem mockVerifyPq escBase == .error .missingOperatorEscalationSignature)
+  check "AMSD4 accepts operator-escalated boundary touch with valid PQ signature"
+    (validateSd4WorkItem mockVerifyPq escSigned == .ok ())
+
+  -- Human-only landing authority
+  let candRev := mkAddr "candidate-rev-1"
+  check "D08: agent CANNOT land candidate revision (human-only landing)"
+    (checkLandingAuthority mockVerifyPq candRev (.agent "did:ixde:agent-01") ==
+      .error (.agentCannotLand "did:ixde:agent-01"))
+  let humanSig : PqSignatureAttestation := {
+    alg := .slhDsaBlake2b256s, signerKeyAddr := mkAddr "human-key", sigBytes := candRev.hash
+  }
+  check "PQ-signed human operator CAN land candidate revision"
+    (checkLandingAuthority mockVerifyPq candRev (.humanOperator (mkAddr "human") humanSig) == .ok ())
+
+  -- AMSD4C1 cost-regression gate
+  let baseCost : CostMetrics := {
+    inputTokens := 10000, outputTokens := 2000, wallMillis := 30000,
+    peakRssBytes := 4294967296, cloudCents := 500
+  }
+  check "AMSD4C1 passes flat-or-improving cost metrics"
+    (checkCostGate baseCost { baseCost with cloudCents := 450, wallMillis := 25000 } == .ok ())
+  check "D08: AMSD4C1 rejects cloudCents cost regression (600 > 500)"
+    (checkCostGate baseCost { baseCost with cloudCents := 600 } ==
+      .error (.regression .cloudCents 500 600))
+
+private def testInfraFourInterpreters : IO Unit := do
+  IO.println "5. IxDE.Infra (E9 1F..23, CUE ⊓, Cedar, dryRun/costBound/awsLive/mockCloud)..."
+  let sku : SkuSnapshot := {
+    snapshotId := mkAddr "aws-price-2026-12"
+    capturedEpochSec := 1798500000
+    entries := [
+      { region := "us-east-1", instanceFamily := "g7e.24xlarge",
+        onDemandCentsHour := 3200, spotMaxCentsHour := 1400, ebsCentsGiBMonth := 8 },
+      { region := "us-east-1", instanceFamily := "r8i.4xlarge",
+        onDemandCentsHour := 110, spotMaxCentsHour := 45, ebsCentsGiBMonth := 8 }
+    ]
+    safetyMultiplierBps := 10500
+  }
+  let costPol : InfraCostPolicy := {
+    skuSnapshot := sku
+    maxSpendCents := 200000
+    maxLeaseSeconds := 14400
+    allowedRegions := ["us-east-1", "us-west-2"]
+    allowedFamilies := ["g7e.24xlarge", "r8i.4xlarge"]
+    requireEncryptedEbs := true
+    forbidPublicSsh := true
+    requireImdsV2 := true
+    requireFiniteLease := true
+    idleReapMinutes := 10
+  }
+  let fleetSpec : InfraFleetSpec := {
+    name := "gpu-prover-1"
+    region := "us-east-1"
+    instanceFamily := "g7e.24xlarge"
+    instanceCount := 1
+    isSpot := true
+    leaseTtlSeconds := 7200
+    accessMode := .tailscale (mkAddr "device-cert-ea00")
+    imdsV2Required := true
+    ebs := { sizeGiB := 512, encrypted := true, kmsKeyId := some "kms/ixde", hourlyCents := 6, deletionPolicy := .delete }
+    deletionPolicy := .delete
+    orphanApproved := false
+    leaseId := "lease-gpu-001"
+  }
+  let storageSpec : InfraStorageSpec := {
+    bucketName := "ixde-store-v10"
+    region := "us-east-1"
+    prefixPath := "v10/epochs/"
+    objectLockEnabled := true
+    isMutableGitRefPrefix := false
+    cacheTtlDays := 21
+    encrypted := true
+    requireConditionalWrites := true
+    deletionPolicy := .orphan
+    orphanApproved := true
+  }
+  let receipt := InfraReceipt.compute fleetSpec.address fleetSpec.leaseId 3000 3250 ["i-ixde-1"]
+  let walSample : InfraWalEntry := {
+    planAddr := mkAddr "plan-1", stepIdx := 0,
+    clientToken := deriveClientToken (mkAddr "s") 1 0 fleetSpec.address,
+    leaseId := fleetSpec.leaseId, specAddr := fleetSpec.address,
+    instanceId? := some "i-ixde-1", createdEpochSec := 1000, phase := .adopted "i-ixde-1"
+  }
+
+  -- E9 1F..23 binary roundtrips & trailing-byte / dev-version rejection (ZERO JSON!)
+  check "E9 1F InfraFleetSpec binary roundtrip" (InfraFleetSpec.decode fleetSpec.encode == .ok fleetSpec)
+  check "E9 20 InfraStorageSpec binary roundtrip" (InfraStorageSpec.decode storageSpec.encode == .ok storageSpec)
+  check "E9 21 InfraCostPolicy binary roundtrip" (InfraCostPolicy.decode costPol.encode == .ok costPol)
+  check "E9 22 InfraReceipt binary roundtrip + >5% drift flagged (833 bps)"
+    (InfraReceipt.decode receipt.encode == .ok receipt && receipt.driftFlagged)
+  check "E9 23 InfraWalEntry binary roundtrip" (InfraWalEntry.decode walSample.encode == .ok walSample)
+  check "E9 1F rejects trailing byte" ((InfraFleetSpec.decode (fleetSpec.encode.push 0x00)).isOk == false)
+
+  -- CUE semilattice meet & ⊥ conflict detection
+  let orgPol := PolicyLattice.ofCostPolicy costPol
+  let projPol := PolicyLattice.ofCostPolicy { costPol with allowedRegions := ["us-east-1"], maxSpendCents := 100000 }
+  let conflictPol := PolicyLattice.ofCostPolicy { costPol with allowedRegions := ["eu-central-1"] }
+  check "CUE semilattice meet narrows budget/regions without conflict"
+    (orgPol ⊓ projPol != .bot)
+  check "CUE semilattice detects ⊥ conflict on disjoint regions"
+    (orgPol ⊓ conflictPol == .bot)
+
+  -- Cedar policy negative controls
+  let cedarRules := defaultIxdeCedarPolicy costPol
+  check "Cedar allows compliant encrypted SSM/Tailscale fleet"
+    (cedarEval cedarRules { fleet? := some fleetSpec, estimatedCents := 3000 } == .allow)
+  let badSsh := { fleetSpec with accessMode := .sshPublicPort22 }
+  check "D02: Cedar FORBIDS public SSH port 22 (0.0.0.0/0)"
+    (cedarEval cedarRules { fleet? := some badSsh, estimatedCents := 3000 } != .allow)
+  let badEbs := { fleetSpec with ebs := { fleetSpec.ebs with encrypted := false } }
+  check "D02: Cedar FORBIDS unencrypted EBS"
+    (cedarEval cedarRules { fleet? := some badEbs, estimatedCents := 3000 } != .allow)
+  let badInfLease := { fleetSpec with leaseTtlSeconds := 0 }
+  check "D02: Cedar FORBIDS infinite lease (leaseTtlSeconds = 0)"
+    (cedarEval cedarRules { fleet? := some badInfLease, estimatedCents := 3000 } != .allow)
+  let badFamily := { fleetSpec with instanceFamily := "p5en.48xlarge" }
+  check "D02: Cedar FORBIDS unapproved instance family"
+    (cedarEval cedarRules { fleet? := some badFamily, estimatedCents := 3000 } != .allow)
+  let badOrphan := { fleetSpec with deletionPolicy := .orphan, orphanApproved := false }
+  check "D02: Cedar FORBIDS unapproved .orphan deletionPolicy"
+    (cedarEval cedarRules { fleet? := some badOrphan, estimatedCents := 3000 } != .allow)
+  let badGitLock := { storageSpec with isMutableGitRefPrefix := true, objectLockEnabled := true }
+  check "D02: Cedar FORBIDS Object Lock on mutable Git ref prefix"
+    (cedarEval cedarRules { storage? := some badGitLock, estimatedCents := 0 } != .allow)
+
+  -- Interpreter 1: dryRunPlan
+  let tok := deriveClientToken (mkAddr "sess") 1 0 fleetSpec.address
+  let (_, drNew) := dryRunPlan sku [] (ensureFleetPlan fleetSpec tok)
+  let (_, drExist) := dryRunPlan sku [fleetSpec.leaseId] (ensureFleetPlan fleetSpec tok)
+  check "Interpreter 1 (dryRunPlan) plans +create with worst-case cost when missing"
+    (drNew.diffs.length == 1 && drNew.totalWorstCaseCents > 0)
+  check "Interpreter 1 (dryRunPlan) plans zero cost when lease already exists"
+    (drExist.diffs.isEmpty && drExist.totalWorstCaseCents == 0)
+
+  -- Interpreter 2: costBound
+  let acct0 := BudgetAccount.init { cloudCents := 100000, externalReserved := 10 }
+  let cbOk := costBoundFleet orgPol projPol .top costPol (mkAddr "intent") (mkAddr "weights") acct0 0 fleetSpec
+  check "Interpreter 2 (costBound) admits compliant fleet & emits u64 GuardrailReceiptV2"
+    (match cbOk with | .ok o => o.guardrail.check (mkAddr "intent") | .error _ => false)
+  let cbBadSsh := costBoundFleet orgPol projPol .top costPol (mkAddr "intent") (mkAddr "weights") acct0 0 badSsh
+  check "Interpreter 2 (costBound) rejects public SSH port 22 via Cedar"
+    (match cbBadSsh with | .error (.cedarDenied _) => true | .error _ | .ok _ => false)
+  let cbConflict := costBoundFleet orgPol conflictPol .top costPol (mkAddr "intent") (mkAddr "weights") acct0 0 fleetSpec
+  check "Interpreter 2 (costBound) rejects CUE ⊥ policy conflict"
+    (cbConflict == .error .policyLatticeConflict)
+
+  -- Interpreters 3 & 4 (awsLive + mockCloud): crash mid-CreateFleet (< 8 h AND > 8 h!)
+  let st0 : MockCloudState := { clockEpochSec := 1000 }
+  let (stCrashed, walAtCrash, _) := st0.simulateCrashMidCreateFleet (mkAddr "plan") 0 fleetSpec tok 1400
+  check "mockCloud crash mid-CreateFleet leaves 1 live box while client WAL lacks InstanceId"
+    (stCrashed.launchCount == 1 && walAtCrash.instanceId? == none)
+
+  -- Recovery 1: within 8 h (+600 s) -> idempotent ClientToken cache hit, zero duplicate!
+  let (effShort, resShort, walShort) :=
+    awsLiveLaunchOrRecover (MockCloudState.backend 1400)
+      (mkAddr "sess") (mkAddr "plan") 1 0 fleetSpec (some walAtCrash)
+      { backend := stCrashed.advanceClock 600 }
+  check "D02: crash recovery < 8 h adopts i-ixde-1 with ZERO duplicate launch"
+    (resShort == .launched "i-ixde-1" true && walShort.instanceId? == some "i-ixde-1" &&
+     effShort.backend.launchCount == 1)
+
+  -- Recovery 2: > 8 h (+30000 s > 28800 s) -> ClientToken EXPIRED! Recovers via tag:ixde:LeaseId!
+  let stExpired := stCrashed.advanceClock 30000
+  check "ClientToken cache genuinely expired after +30000 s (> 8 h)"
+    (stExpired.lookupLiveToken tok == none)
+  let (effLong, resLong, walLong) :=
+    awsLiveLaunchOrRecover (MockCloudState.backend 1400)
+      (mkAddr "sess") (mkAddr "plan") 1 0 fleetSpec (some walAtCrash)
+      { backend := stExpired }
+  check "D02: crash recovery > 8 h adopts live box via tag:ixde:LeaseId with ZERO duplicate launch!"
+    (resLong == .launched "i-ixde-1" true && walLong.instanceId? == some "i-ixde-1" &&
+     effLong.backend.launchCount == 1)
+
+  -- IdempotentParameterMismatch
+  let mutatedSpec := { fleetSpec with instanceFamily := "r8i.4xlarge" }
+  let (stMis, resMis) := stCrashed.createFleet mutatedSpec tok 110
+  check "D02: IdempotentParameterMismatch rejected with zero new launch"
+    (resMis == .idempotentParameterMismatch && stMis.launchCount == 1)
+
+  -- Spot 2-min reclaim + S3 412 CAS safety
+  let ckptAddr1 := mkAddr "spot-ckpt-1"
+  let ckptAddr2 := mkAddr "spot-ckpt-2"
+  let (stReclaimed, s3First, termOk) :=
+    stCrashed.handleSpotTwoMinReclaim "i-ixde-1" "v10/ckpt/lease-gpu-001" ckptAddr1
+  check "D02: Spot 2-min reclaim checkpoints to S3 CAS & cleanly terminates box"
+    (s3First == .stored ckptAddr1 && termOk && stReclaimed.liveByLease fleetSpec.leaseId == [])
+  let (st412, res412) := stReclaimed.putS3Cas "v10/ckpt/lease-gpu-001" ckptAddr2 true
+  check "D02: S3 If-None-Match:* returns 412 without overwriting existing CAS object"
+    (res412 == .preconditionFailed412 ckptAddr1 && st412 == stReclaimed)
+
+  -- Reverse undo saga respecting DeletionPolicy (.delete terminates, .orphan preserves)
+  let (effFresh1, _, _) := awsLiveLaunchOrRecover (MockCloudState.backend 1400)
+    (mkAddr "sess") (mkAddr "plan") 2 0 fleetSpec none { backend := {} }
+  let orphanSpec := { fleetSpec with leaseId := "lease-orphan-002", deletionPolicy := .orphan, orphanApproved := true }
+  let (effFresh2, _, _) := awsLiveLaunchOrRecover (MockCloudState.backend 1400)
+    (mkAddr "sess") (mkAddr "plan") 2 1 orphanSpec none effFresh1
+  let effRolled := awsLiveRollbackSaga (MockCloudState.backend 1400) effFresh2
+  check "Reverse undo saga terminates .delete box and preserves .orphan box"
+    (effRolled.backend.liveByLease fleetSpec.leaseId == [] &&
+     effRolled.backend.liveByLease orphanSpec.leaseId == ["i-ixde-2"])
+
+  -- Live EC2 60 s-min + continuous stopped EBS billing
+  check "EC2 1-second run charges full 60-second minimum"
+    (ec2RunningCents 3600 1 == ec2RunningCents 3600 60 && ec2RunningCents 3600 1 == 60)
+  check "Stopped EC2 box continues accruing EBS billing"
+    (awsLiveTickBilling 3600 12 3600 false == 12)
+
+  -- Anvil-style ESR stabilization & Stop-lane termination at 0 cloud budget
+  let stEsr := MockCloudState.reconcileFleetLoop fleetSpec 3 5 {}
+  check "ESR reconciliation converges from 0 -> 3 instances and stabilizes"
+    ((stEsr.liveByLease fleetSpec.leaseId).length == 3 && stEsr.launchCount == 3 &&
+     stEsr.reconcileFleetStep fleetSpec 3 99 == stEsr)
+
+  let zeroBudgetAcct : BudgetAccount := {
+    grant := { cloudCents := 5000 }, charged := { cloudCents := 5000 },
+    reserved := Meter.zero, delegated := Meter.zero, maxInboxDepth := 10
+  }
+  let stopTerm := MockCloudState.executeStopTerminate zeroBudgetAcct 999999 stCrashed "i-ixde-1"
+  check "D02: Stop lane terminates live GPU box at 0 remaining cloudCents AND 999,999 inbox flood!"
+    (match stopTerm with
+     | some (a', s', true) => a'.stopped && s'.liveByLease fleetSpec.leaseId == []
+     | _ => false)
+
+def main : IO UInt32 := do
+  IO.println "=== IxDE 0.7 Gate G4 AgentM + Infra Verification Suite ==="
+  testAgentMCore
+  testGrantMeterAndInbox
+  testTurnEpisodeCommandLedger
+  testBoundaryAMSD4
+  testInfraFourInterpreters
+  IO.println "=== ALL IxDE Gate G4 AgentM + Infra CHECKS PASSED ==="
+  return 0
