@@ -1,0 +1,16 @@
+# Standalone workspace root until wired into root `Cargo.toml` workspace members.
+[workspace]
+
+[package]
+name = "ixde-git"
+version = "0.7.0"
+edition = "2024"
+license = "MIT OR Apache-2.0"
+
+[dependencies]
+gix = { version = "0.85", default-features = false, features = ["sha1", "sha256", "blob-diff", "revision", "worktree-mutation", "index"] }
+ix-common = { path = "../common" }
+thiserror = "2"
+
+[dev-dependencies]
+tempfile = "3"
