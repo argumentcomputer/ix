@@ -9805,6 +9805,8 @@ mod tests {
       max_log_arity: 1,
       log_final_poly_len: 0,
     };
+    let test_zk_seed: Vec<u8> =
+      (0..32usize).map(|i| u8::try_from((i * 23 + 0x99) & 0xFF).unwrap()).collect();
     let v7_cfg = FormalV7Config {
       params: fast_v7,
       mode: ProtocolMode::V7,
@@ -9816,7 +9818,7 @@ mod tests {
       shard_max_rows_leaf: None,
       shard_max_rows_aggr: None,
       retention: aiur::trace::stark::V7Retention::Drop,
-      zk_seed: Some(vec![0x99; 32]),
+      zk_seed: Some(test_zk_seed),
     };
     let backend = FormalV7::new_with_entries(
       &leaf_prog,

@@ -113,12 +113,13 @@ def preflight (p : Cli.Parsed) (opts : Options) : IO String := do
         throw <| IO.userError s!"--hops must be between 1 and {StarkShrinker.maxAiurHops} (got {h})"
     if opts.hops == some 1 && opts.tiling2Bundle.isSome then
       throw <| IO.userError "--hops 1 cannot be combined with --tiling2-bundle"
+    let modeCapStr := if zk then "< 560,000 B ZK" else "< 512,000 B transparent"
     let loweringDesc := if opts.isOneHop then
         "1-hop Pure v7 contractive (mla=4, lfp=8)"
       else
         match opts.hops with
-        | some h => s!"{h}-hop Pure v7 CertiWHIR (< 500 KiB)"
-        | none => "multi-hop Pure v7 CertiWHIR (< 500 KiB)"
+        | some h => s!"{h}-hop Pure v7 CertiWHIR ({modeCapStr})"
+        | none => s!"multi-hop Pure v7 CertiWHIR ({modeCapStr})"
     let paramsDesc :=
       match opts.profile with
       | .compact =>
@@ -155,6 +156,9 @@ def checkInput (wrapper : Ixon.Proof) (nativeStark : Bool := false) : IO Unit :=
     throw <| IO.userError "proof is already compressed or shrunk"
   if FormalAggregate.isRetiredV6Proof wrapper.proof then
     throw <| IO.userError (FormalAggregate.retiredV6ErrorMessage "compression input")
+  if nativeStark && FormalAggregate.isV7ZkEnvelopeHeader wrapper.proof then
+    throw <| IO.userError "Option D2 CertiWHIR compression requires a transparent Pure Protocol v7 \
+      aggregate root (IXV7AG0 or F9 00 00 06); F9 02 00 06 v7-zk roots are already hiding STARK proofs"
   match wrapper.claim with
   | .checkEnv .. => pure ()
   | .catalog _ =>
@@ -298,8 +302,11 @@ private def compressProof (p : Cli.Parsed) (addr : Address) (wrapper : Ixon.Proo
     (vctx? : Option FormalAggregate.VerifyContext := none)
     (vcfg : BatchVerifier.Config := {}) (devMode : Bool := false) : IO Address := do
   checkInput wrapper opts.stark.isSome
-  unless FormalCompress.isFormalRoot wrapper.proof do
-    throw <| IO.userError "compression requires a Pure Protocol v7 formal aggregate root (IXV7AG0 / F9 00 00 06 / F9 02 00 06); legacy Protocol v6 (IXAGGR2) roots were retired in Ix 0.6.0"
+  unless FormalCompress.isCompressibleRoot wrapper.proof do
+    if FormalAggregate.isV7ZkEnvelopeHeader wrapper.proof then
+      throw <| IO.userError "Option D2 CertiWHIR compression requires a transparent Pure Protocol v7 \
+        aggregate root (IXV7AG0 or F9 00 00 06); F9 02 00 06 v7-zk roots are already hiding STARK proofs"
+    throw <| IO.userError "compression requires a transparent Pure Protocol v7 formal aggregate root (IXV7AG0 / F9 00 00 06); legacy Protocol v6 (IXAGGR2) roots were retired in Ix 0.6.0"
   checkTiling2Bundle opts
   let allowUnpinnedDevKeys := devMode && (opts.devKeys || p.hasFlag "diagnostic-pcs-only")
   let ctx ← match vctx? with
@@ -332,8 +339,9 @@ def compressRoot (p : Cli.Parsed) (addr : Address) (opts : Options)
   let setup ← preflight p opts
   compressProof p addr (← Compression.readProof addr) opts setup vctx? vcfg devMode
 
-/-- Handler for `ix compress` (`devMode = false`, fail-closed on unbound CertiWHIR) and
-`ix dev compress` (`devMode = true`, permitting `--diagnostic-pcs-only`). -/
+/-- Handler for `ix compress` (`devMode = false`, enforcing pinned `aggregation-v7{,-a,-c}-vk64`)
+and `ix dev compress` (`devMode = true`, permitting `--dev-keys` / `--diagnostic-pcs-only` for
+unpinned-key Option D2 v2 compression). -/
 def runCompressCmdWith (hooks : BatchVerifier.Hooks) (p : Cli.Parsed)
     (devMode : Bool := false) : IO UInt32 := do
   let vcfg := BatchVerifier.Config.select p hooks
@@ -358,10 +366,12 @@ def runCompressCmdWith (hooks : BatchVerifier.Hooks) (p : Cli.Parsed)
     let prelimRoute : ClaimPolicy.Route :=
       if compiledMode then .compiledAggregated else .aggregate
     let prelimStatement ← admitForCompress p wrapper.claim true prelimRoute vcfg
-    -- Fail closed before loading `.ixa`/VK artifacts unless this is an explicit
-    -- `ix dev compress --diagnostic-pcs-only` run on a Pure v7 formal aggregate root.
-    unless FormalCompress.isFormalRoot wrapper.proof do
-      throw <| IO.userError "compression requires a Pure Protocol v7 formal aggregate root (IXV7AG0 / F9 00 00 06 / F9 02 00 06); legacy Protocol v6 (IXAGGR2) roots were retired in Ix 0.6.0"
+    -- Fail closed before loading `.ixa`/VK artifacts unless input is a transparent Pure v7 root.
+    unless FormalCompress.isCompressibleRoot wrapper.proof do
+      if FormalAggregate.isV7ZkEnvelopeHeader wrapper.proof then
+        throw <| IO.userError "Option D2 CertiWHIR compression requires a transparent Pure Protocol v7 \
+          aggregate root (IXV7AG0 or F9 00 00 06); F9 02 00 06 v7-zk roots are already hiding STARK proofs"
+      throw <| IO.userError "compression requires a transparent Pure Protocol v7 formal aggregate root (IXV7AG0 / F9 00 00 06); legacy Protocol v6 (IXAGGR2) roots were retired in Ix 0.6.0"
     checkCertiWhirCompressAdmissible p devMode
     let (vctx?, statement) ← if compiledMode || (← FormalAiur.fixedIxvmVkEnabled p) then
         let c ← FormalAggregate.verifyContext p vcfg
@@ -476,14 +486,14 @@ def devCompressCmdWith (hooks : Ix.Cli.BatchVerifier.Hooks) : Cli.Cmd :=
   let handler := runDevCompressCmdWith hooks
   withFlags `[Cli|
     compress VIA handler;
-    "DEV ONLY (NOT A RELEASE COMPRESSOR): Pure Protocol v7 compression with developer flags (--dev-keys, --allow-uncertified-ixvm, --diagnostic-pcs-only for standalone CertiWHIR F9 04/F9 05 PCS proximity envelopes)."
+    "DEV ONLY (NOT A RELEASE COMPRESSOR): Pure Protocol v7 Option D2 compression with developer flags (--dev-keys, --allow-uncertified-ixvm, --diagnostic-pcs-only for unpinned-key Option D2 WhirEnvelopeHeaderV2 envelopes)."
 
     ARGS:
       proof : String; "Aggregate Ixon.Proof file or 64-hex content address in the store."
   ] (ep1CompressFlags ++ ixvmBackendFlags ++ ixvmDevFlags ++ aggrBackendFlags ++
      verifierArtifactFlags ++ claimPolicyBaseFlags ++ #[
        jsonFlag,
-       boolFlag "diagnostic-pcs-only" "DEV ONLY: emit standalone CertiWHIR (F9 04 / F9 05) PCS proximity envelope without Hop-4 STARK-verifier circuit binding (verifies inner Pure v7 proof first; rejected by release `ix verify`)."
+       boolFlag "diagnostic-pcs-only" "DEV ONLY: run bound Option D2 CertiWHIR v2 compression with unpinned dev keys (verifies inner Pure v7 proof in both Lean and Rust first; zero legacy v1 PCS stubs)."
      ])
 
 open Ix.Cli.CompressCmd Ix.Cli.Options in

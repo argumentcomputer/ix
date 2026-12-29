@@ -645,14 +645,20 @@ fn run() -> Result<(), String> {
     V7ZkSystem::prepare_below_floor(&program, inner_params)?
   };
   let v7zk_setup_ms = t_setup7zk.elapsed().as_secs_f64() * 1_000.0;
-  // Negative control: short zk_seed (< 32 B) must be rejected fail-closed.
+  // Negative controls: short (< 32 B) and all-zero zk_seed must be rejected fail-closed.
   assert!(
     sys_v7zk
       .prove_record(&record, &entry, &args, &output, Some(&[0x55u8; 31]))
       .is_err(),
     "v7-zk short seed control failed"
   );
-  let zk_seed = [0xA5u8; 32];
+  assert!(
+    sys_v7zk
+      .prove_record(&record, &entry, &args, &output, Some(&[0u8; 32]))
+      .is_err(),
+    "v7-zk all-zero seed control failed"
+  );
+  let zk_seed = ix_prover::whir_d2::fill_os_csprng_seed()?;
   let proven_v7zk =
     sys_v7zk.prove_record(&record, &entry, &args, &output, Some(&zk_seed))?;
   let t_ver7zk = Instant::now();

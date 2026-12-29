@@ -719,7 +719,12 @@ pub fn peek_header(
       0xE8 => decode_e8(b1)?,
       0xE9 => decode_e9(b1)?,
       0xEA => decode_ea(b1)?,
-      0xF8 => decode_f8(b1)?,
+      0xF8 => {
+        if b1 == 0x00 && bytes.len() >= 4 && bytes[2] == 0x00 && bytes[3] == 0x06 {
+          return Err(HeaderError::RetiredTag { b0: 0xF8, b1: Some(0x00) });
+        }
+        decode_f8(b1)?
+      },
       0xF9 => decode_f9(b1)?,
       _ => return Err(HeaderError::UnallocatedTag { b0, b1: Some(b1) }),
     };

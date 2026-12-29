@@ -11,13 +11,11 @@
 //! `PROG_VERIFY_BATCH_V7` + `Hop 4` `WhirVerAir`) and reject `v1` envelopes
 //! fail-closed.
 
-use std::io::Read;
-
 use ix_prover::{
   whir::{WhirDevice, WhirMode},
   whir_d2::{
     Digest64, Hop4Preset, WhirD2CompressConfig, WhirD2Compressor,
-    WhirEnvelopeHeaderV2,
+    WhirEnvelopeHeaderV2, fill_os_csprng_seed,
   },
 };
 use lean_ffi::object::{
@@ -313,12 +311,7 @@ fn bytes_to_digest64_words(bytes: &[u8; 64]) -> Digest64 {
 }
 
 fn fill_csprng_seed() -> Result<[u8; 32], String> {
-  let mut seed = [0u8; 32];
-  let mut f = std::fs::File::open("/dev/urandom")
-    .map_err(|e| format!("failed to open /dev/urandom for CertiWHIR zk_seed: {e}"))?;
-  f.read_exact(&mut seed)
-    .map_err(|e| format!("failed to read 32-byte CertiWHIR zk_seed: {e}"))?;
-  Ok(seed)
+  fill_os_csprng_seed()
 }
 
 /// Cryptographically verify an inner Pure Protocol `v7` (`F9 00` or raw /

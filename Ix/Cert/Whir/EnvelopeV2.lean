@@ -406,7 +406,7 @@ structure WhirEnvelopeHeaderV2 where
   numCols : Nat := whirProdNumCols
   fixedOuterShape : Bool := true
   hop3Tier : Hop3Tier := .s8
-  /-- `flags` bit `3` (`0x08`): `true` when `Hop 4b` (`m=22`) verifies `Hop 4a` (`m=24` transparent bridge). -/
+  /-- `flags` bit `3` (`0x08`): `true` when `Hop 4b` (`m=23`) verifies `Hop 4a` (`m=24` transparent bridge). -/
   viaM24Bridge : Bool := false
   saltBytes : UInt8 := whirZkSaltBytes
   innerVkDigest64 : Digest64
@@ -491,16 +491,19 @@ def WhirEnvelopeHeaderV2.mkProd (zk : Bool) (preset : Hop4Preset) (hop3Tier : Ho
     innerVkDigest64
     claimDigest64 }
 
-/-- Valid geometry predicate for `WhirEnvelopeHeaderV2`, matching `wire.rs` & `Hop4Air.lean` bit-for-bit.
+/-- Valid geometry predicate for `WhirEnvelopeHeaderV2`, matching Rust `whir_d2.rs` bit-for-bit.
 In production (`enforceProd = true`), enforces Option A / Path I locked geometry:
-- `zk = true` (`F9 05`): `logN = 23` (direct or `viaM24Bridge = true`), `numCols = 20`, `qpow = 32/34`.
+- `zk = true` (`F9 05`): `logN = 23`, `numCols = 20`, `qpow = 32/34`, and `hop3Tier = .s1`
+  rejects redundant `viaM24Bridge = true` (P2-4).
 - `zk = false` (`F9 04`): `!viaM24Bridge` ALWAYS (transparent envelopes reject `viaM24Bridge = true`!),
   `numCols = 20`, AND either `(logN = 23, qpow = 28)` (`S=1` direct) OR `(logN = 24, qpow = 32)` (`Hop 4a`). -/
 def WhirEnvelopeHeaderV2.geometryValid (enforceProd : Bool) (zk : Bool) (preset : Hop4Preset)
-    (logN numCols queryPowBits : Nat) (viaM24Bridge : Bool := false) : Bool :=
+    (logN numCols queryPowBits : Nat) (viaM24Bridge : Bool := false)
+    (hop3Tier : Hop3Tier := .s8) : Bool :=
   if enforceProd then
     numCols == whirProdNumCols &&
     if zk then
+      !(hop3Tier == .s1 && viaM24Bridge) &&
       logN == whirProdLogN && queryPowBits == preset.expectedProdQueryPowBits true
     else
       !viaM24Bridge &&
@@ -537,7 +540,7 @@ def WhirEnvelopeHeaderV2.encode (h : WhirEnvelopeHeaderV2)
   else if !h.zk && h.saltBytes != 0 then
     .error (.invalidSaltBytes false h.saltBytes)
   else if !WhirEnvelopeHeaderV2.geometryValid enforceProdGeometry h.zk h.preset
-      h.logN h.numCols h.queryPowBits h.viaM24Bridge then
+      h.logN h.numCols h.queryPowBits h.viaM24Bridge h.hop3Tier then
     .error (.invalidGeometry h.logN h.numCols h.queryPowBits)
   else
     .ok (h.encodePrefix13 ++ h.innerVkDigest64.toBytes ++ h.claimDigest64.toBytes)
@@ -601,7 +604,7 @@ def WhirEnvelopeHeaderV2.decode (bs : ByteArray)
                     let queryPowBits := (byteOrZero bs 8).toNat
                     let numCols := (byteOrZero bs 9).toNat
                     if !WhirEnvelopeHeaderV2.geometryValid enforceProdGeometry zk preset
-                        logN numCols queryPowBits viaM24Bridge then
+                        logN numCols queryPowBits viaM24Bridge hop3Tier then
                       .error (.invalidGeometry logN numCols queryPowBits)
                     else
                       let saltBytes := byteOrZero bs 12
@@ -753,7 +756,7 @@ def hop4M24SeedHeader (preset : Hop4Preset) : ByteArray :=
 
 /-- Deterministically derive canonical `hop4aVkDigest64` for Path I `viaM24Bridge = true`:
 `WHIR_TX_INIT("ix/whir/hop4avk/v2\0" || hop4M24SeedHeader preset || innerVkDigest64 || hop3VkDigest64)`.
-Pinned on `TAG_PUB_IO` of `Hop 4b` (`m = 22` ZK) when verifying `Hop 4a` (`m = 24` transparent). -/
+Pinned on `TAG_PUB_IO` of `Hop 4b` (`m = 23` ZK) when verifying `Hop 4a` (`m = 24` transparent). -/
 def deriveHop4aVkDigest64 (preset : Hop4Preset) (innerVkDigest64 hop3VkDigest64 : Digest64) : Digest64 :=
   let pre := whirHop4aVkDomain ++ hop4M24SeedHeader preset ++
     innerVkDigest64.toBytes ++ hop3VkDigest64.toBytes
@@ -1197,8 +1200,9 @@ private theorem encodePrefix13_bytes (h : WhirEnvelopeHeaderV2) :
   · rw [← s11, byteOrZero_push_eq]
 
 private theorem geometryValid_bounds {enforceProd zk viaM24Bridge : Bool} {preset : Hop4Preset}
-    {logN numCols qpow : Nat}
-    (h : WhirEnvelopeHeaderV2.geometryValid enforceProd zk preset logN numCols qpow viaM24Bridge = true) :
+    {hop3Tier : Hop3Tier} {logN numCols qpow : Nat}
+    (h : WhirEnvelopeHeaderV2.geometryValid enforceProd zk preset logN numCols qpow
+      viaM24Bridge hop3Tier = true) :
     logN < 2 ^ 16 ∧ numCols < 256 ∧ qpow < 256 ∧ (zk = false → viaM24Bridge = false) := by
   unfold WhirEnvelopeHeaderV2.geometryValid at h
   cases enforceProd
@@ -1221,7 +1225,7 @@ private theorem geometryValid_bounds {enforceProd zk viaM24Bridge : Bool} {prese
       · obtain ⟨h24, hq32⟩ := h24
         exact ⟨by rw [h24]; decide, by rw [hcols]; decide, by rw [hq32]; decide, fun _ => hnb⟩
     · simp only [↓reduceIte, Bool.and_eq_true, beq_iff_eq] at hrest
-      obtain ⟨h23, hq⟩ := hrest
+      obtain ⟨⟨_, h23⟩, hq⟩ := hrest
       have hq' : qpow < 256 := by rw [hq]; cases preset <;> decide
       exact ⟨by rw [h23]; decide, by rw [hcols]; decide, hq', fun hf => by cases hf⟩
 
@@ -1257,9 +1261,9 @@ theorem WhirEnvelopeHeaderV2.encode_decode_with_body {h : WhirEnvelopeHeaderV2}
   rename_i hgeomNot
   cases henc
   have hgeom : WhirEnvelopeHeaderV2.geometryValid enforceProd h.zk h.preset
-      h.logN h.numCols h.queryPowBits h.viaM24Bridge = true := by
+      h.logN h.numCols h.queryPowBits h.viaM24Bridge h.hop3Tier = true := by
     cases hg : WhirEnvelopeHeaderV2.geometryValid enforceProd h.zk h.preset
-        h.logN h.numCols h.queryPowBits h.viaM24Bridge
+        h.logN h.numCols h.queryPowBits h.viaM24Bridge h.hop3Tier
     · simp [hg] at hgeomNot
     · rfl
   obtain ⟨hlogN_lt, hcols_lt, hqpow_lt, _⟩ := geometryValid_bounds hgeom
@@ -1496,10 +1500,10 @@ private theorem WhirEnvelopeHeaderV2.decode_ok_invariants {bs : ByteArray}
   have hvvF : (byteOrZero bs 11 != whirEnvelopeVersionV2) = false := by simp [hvv]
   have hgeom : WhirEnvelopeHeaderV2.geometryValid enforceProd zk preset
       (readU16LE bs 6).toNat (byteOrZero bs 9).toNat (byteOrZero bs 8).toNat
-      ((byteOrZero bs 10 &&& 0x08) != 0) = true := by
+      ((byteOrZero bs 10 &&& 0x08) != 0) t = true := by
     cases hg : WhirEnvelopeHeaderV2.geometryValid enforceProd zk preset
         (readU16LE bs 6).toNat (byteOrZero bs 9).toNat (byteOrZero bs 8).toNat
-        ((byteOrZero bs 10 &&& 0x08) != 0)
+        ((byteOrZero bs 10 &&& 0x08) != 0) t
     · unfold WhirEnvelopeHeaderV2.decode at hok
       simp only [hsz, hcap, ↓reduceIte, hzk_eq, hmodeCap, hverF, hextF, hpre_eq, hresF,
         htier_eq, hvvF, hg, Bool.not_false] at hok

@@ -7770,10 +7770,20 @@ mod tests {
       .expect("31-byte zk_seed must be rejected");
     assert!(err.contains("seed too short"), "{err}");
 
+    let w_zero = v7zk.generate(&record, "root", &[3]).expect("w_zero");
+    assert!(
+      v7zk
+        .prove_with_seed("root", &[3], &[9], w_zero, &[0u8; 32])
+        .is_err(),
+      "all-zero zk_seed must be rejected"
+    );
+
     let w_ok = v7zk.generate(&record, "root", &[3]).expect("w_ok");
+    let test_seed: [u8; 32] =
+      core::array::from_fn(|i| u8::try_from((i * 29 + 0xAB) & 0xFF).unwrap());
     let p7zk = v7zk
-      .prove_with_seed("root", &[3], &[9], w_ok, &[0xABu8; 32])
-      .expect("32-byte zk_seed accepted");
+      .prove_with_seed("root", &[3], &[9], w_ok, &test_seed)
+      .expect("32-byte non-degenerate zk_seed accepted");
     let b7zk = p7zk.to_bytes().expect("p7zk bytes");
     let d7zk = decode_v7_zk_batch_proof(&b7zk).expect("decode v7-zk");
     assert_eq!(d7zk.to_bytes().expect("re-encode v7-zk"), b7zk);
@@ -7820,8 +7830,10 @@ mod tests {
         )
         .is_err()
     );
+    let stream_seed: [u8; 32] =
+      core::array::from_fn(|i| u8::try_from((i * 19 + 0x22) & 0xFF).unwrap());
     let zk_p = v7zk
-      .prove_streaming_with_seed("root", &[3], &[9], zk_traces, &[0x22u8; 32])
+      .prove_streaming_with_seed("root", &[3], &[9], zk_traces, &stream_seed)
       .expect("zk streaming prove");
     v7zk.verify("root", &[3], &[9], &zk_p).expect("verify streamed v7-zk");
 

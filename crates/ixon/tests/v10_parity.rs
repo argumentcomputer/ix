@@ -406,6 +406,15 @@ fn tag_registry_roundtrip_and_reject_matrix() {
     peek_header(&[0xF9, 0x11, 0x00, 0x06], false, None),
     Err(HeaderError::TestOnlyTagRejected(ObjectTag::LegacyAkitaCat1))
   );
+  // P2-1: exact parity with Lean `Ix.TagRegistry.peekHeader` on retired v6 `F8 00 00 06`.
+  assert_eq!(
+    peek_header(&[0xF8, 0x00, 0x00, 0x06], false, None),
+    Err(HeaderError::RetiredTag { b0: 0xF8, b1: Some(0x00) })
+  );
+  assert_eq!(
+    peek_header(&[0xF8, 0x00], false, None).unwrap().tag,
+    ObjectTag::CompileProof
+  );
   // Check exact security_level_of mapping.
   assert_eq!(
     security_level_of(CryptoPayloadTag::CertiFriV7_128),

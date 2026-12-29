@@ -286,6 +286,11 @@ pub struct WhirHop4Proof {
 /// `WhirEnvelopeHeaderV2`) proof for a Pure Protocol `v7` `PinnedBatchProof`
 /// (`1 <= shard_count <= 8`), running live `Hop 3` (`PROG_VERIFY_BATCH_V7`) and
 /// `Hop 4` (`WhirVerAir`, direct or `Hop 4a -> Hop 4b` bridged) inside `whir-prover`.
+///
+/// Fails closed if `config.preset` is `None` (`WhirConfig::custom`) or if
+/// `config.params.query_pow_bits` disagrees with the locked Option A production preset
+/// (P2-3: never silently overrides caller geometry). When `config.mode` is ZK and
+/// `zk_seed` is `None`, draws fresh 32-byte OS CSPRNG entropy via `fill_os_csprng_seed`.
 pub fn prove_bound_root_d2(
   config: &WhirConfig,
   aggr_vk_bytes: &[u8],
@@ -296,6 +301,28 @@ pub fn prove_bound_root_d2(
   require_pinned_vk: bool,
 ) -> Result<WhirHop4Proof, String> {
   config.validate()?;
+  let preset = config.preset.ok_or_else(|| {
+    "prove_bound_root_d2 requires a locked Option D2 preset (v7-j or cdhz25), not WhirConfig::custom"
+      .to_owned()
+  })?;
+  let d2_preset = preset.to_d2_preset();
+  let tier = crate::whir_d2::Hop3Tier::select_for_shards(shard_count)
+    .map_err(|e| e.to_string())?;
+  let expected_qpow: usize = if !config.mode.is_zk() && !matches!(tier, crate::whir_d2::Hop3Tier::Shard1) {
+    usize::from(crate::whir_d2::WHIR_PROD_M24_TRANS_QPOW)
+  } else {
+    usize::from(d2_preset.expected_prod_query_pow_bits(config.mode.is_zk()))
+  };
+  if config.params.query_pow_bits != expected_qpow {
+    return Err(format!(
+      "prove_bound_root_d2 refuses mismatched query_pow_bits={} for locked Option A preset {} ({}, tier={}): expected {}",
+      config.params.query_pow_bits,
+      preset.name(),
+      config.mode.label(),
+      tier.name(),
+      expected_qpow,
+    ));
+  }
   let seed_arr: Option<[u8; 32]> = if config.mode.is_zk() {
     match zk_seed {
       Some(raw) => {
@@ -304,12 +331,11 @@ pub fn prove_bound_root_d2(
         arr.copy_from_slice(&raw[..32]);
         Some(arr)
       },
-      None => None,
+      None => Some(crate::whir_d2::fill_os_csprng_seed()?),
     }
   } else {
     None
   };
-  let d2_preset = config.preset.unwrap_or(WhirPreset::Cdhz25).to_d2_preset();
   let d2_cfg = WhirD2CompressConfig {
     preset: d2_preset,
     mode: config.mode,
@@ -406,7 +432,7 @@ pub fn prove_whir_columns(
         arr.copy_from_slice(&raw[..32]);
         Some(arr)
       },
-      None => None,
+      None => Some(crate::whir_d2::fill_os_csprng_seed()?),
     }
   } else {
     None
@@ -597,15 +623,31 @@ mod tests {
     );
 
     let cfg_z = WhirConfig::custom(WhirMode::Zk, params);
+    // P1-1: short, all-zero, and constant seeds must fail closed; OS CSPRNG (`None`) and diverse seeds pass.
     assert!(
       prove_whir_columns(&cfg_z, &cols, &eval_point, Some(&[1u8; 16])).is_err()
     );
-    let pz = prove_whir_columns(&cfg_z, &cols, &eval_point, Some(&[1u8; 32]))
+    assert!(
+      prove_whir_columns(&cfg_z, &cols, &eval_point, Some(&[0u8; 32])).is_err()
+    );
+    assert!(
+      prove_whir_columns(&cfg_z, &cols, &eval_point, Some(&[1u8; 32])).is_err()
+    );
+    let diverse_seed: [u8; 32] =
+      core::array::from_fn(|i| u8::try_from((i * 17 + 3) & 0xFF).unwrap());
+    let pz = prove_whir_columns(&cfg_z, &cols, &eval_point, Some(&diverse_seed))
       .expect("prove multi zk");
     assert_eq!(
       verify_whir_columns(&cfg_z, &pz.proof, &eval_point, &pz.targets)
         .expect("verify multi zk"),
       pz.root0
+    );
+    let pz_os = prove_whir_columns(&cfg_z, &cols, &eval_point, None)
+      .expect("prove multi zk with OS CSPRNG");
+    assert_eq!(
+      verify_whir_columns(&cfg_z, &pz_os.proof, &eval_point, &pz_os.targets)
+        .expect("verify multi zk OS CSPRNG"),
+      pz_os.root0
     );
     let mut bad_targets = pz.targets;
     bad_targets[0] += Ext5::ONE;
@@ -613,5 +655,18 @@ mod tests {
       verify_whir_columns(&cfg_z, &pz.proof, &eval_point, &bad_targets)
         .is_err()
     );
+
+    // P2-3: `prove_bound_root_d2` refuses `WhirConfig::custom` and mismatched `qpow` overrides.
+    let err_custom = prove_bound_root_d2(&cfg_z, &[], &[], &[], 1, None, false)
+      .expect_err("WhirConfig::custom must be rejected by prove_bound_root_d2");
+    assert!(err_custom.contains("WhirConfig::custom"), "{err_custom}");
+    let bad_qpow_cfg = WhirConfig::from_preset(WhirPreset::Cdhz25, WhirMode::Zk, 28);
+    let err_qpow = prove_bound_root_d2(&bad_qpow_cfg, &[], &[], &[], 1, None, false)
+      .expect_err("mismatched qpow must be rejected by prove_bound_root_d2");
+    assert!(err_qpow.contains("query_pow_bits=28"), "{err_qpow}");
+    let bad_seed_cfg = WhirConfig::cdhz25_zk();
+    let err_zero_seed = prove_bound_root_d2(&bad_seed_cfg, &[], &[], &[], 1, Some(&[0u8; 32]), false)
+      .expect_err("all-zero seed must be rejected by prove_bound_root_d2");
+    assert!(err_zero_seed.contains("all-zero"), "{err_zero_seed}");
   }
 }

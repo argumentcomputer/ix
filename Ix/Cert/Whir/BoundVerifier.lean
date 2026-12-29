@@ -331,7 +331,7 @@ def verifyBoundWhirEnvelopeV2With (backend : BoundHop4Backend)
     | throw "internal error: v7ClaimDigest64OfBytes did not return 64 bytes"
   if hdr.claimDigest64 ≠ expectedClaim then
     throw "CertiWHIR v2 envelope claim_digest_64 does not match expected claim"
-  let _ ← (unpackHop4InnerEnvelope innerBody hdr.zk).mapError fun e =>
+  let _ ← (unpackHop4InnerEnvelope innerBody hdr.zk (some innerBody.size)).mapError fun e =>
     s!"CertiWHIR v2 inner Hop-4 envelope framing invalid: {reprStr e}"
   let hop3Params := hop3TierWhirParams hdr.hop3Tier
   let hop4Params := hop4WhirParamsForHeader hdr
@@ -393,7 +393,7 @@ def verifyBoundWhirEnvelopeV2Custom
     throw "CertiWHIR v2 envelope inner_vk_digest_64 does not match expected verifying key"
   if hdr.claimDigest64 ≠ expectedClaim then
     throw "CertiWHIR v2 envelope claim_digest_64 does not match expected claim"
-  let _ ← (unpackHop4InnerEnvelope innerBody hdr.zk).mapError fun e =>
+  let _ ← (unpackHop4InnerEnvelope innerBody hdr.zk (some innerBody.size)).mapError fun e =>
     s!"CertiWHIR v2 inner Hop-4 envelope framing invalid: {reprStr e}"
   unless hdr.logN == hop4Params.logNumRows && hdr.numCols == hop4Params.numCols &&
       hdr.queryPowBits == hop4Params.queryPowBits &&
@@ -512,7 +512,7 @@ theorem verifyBoundWhirEnvelopeV2With_invariants {backend : BoundHop4Backend}
             simp only [hclDec] at hacc
             split at hacc
             · cases hacc
-            · cases hunpack : (unpackHop4InnerEnvelope innerBody hdr.zk).mapError
+            · cases hunpack : (unpackHop4InnerEnvelope innerBody hdr.zk (some innerBody.size)).mapError
                   (fun e => s!"CertiWHIR v2 inner Hop-4 envelope framing invalid: {reprStr e}") with
               | error e => simp [hunpack] at hacc
               | ok _ =>
@@ -573,7 +573,7 @@ theorem verifyBoundWhirEnvelopeV2With_strict_cap {backend : BoundHop4Backend}
 
 /-- Kernel-checked: ANY envelope accepted with `requirePinnedVk = true` is cryptographically
 bound to one of the 3 frozen `aggregation-v7{,-a,-c}-vk64` digests AND derives its exact
-canonical `hop3VkDigest64` and `boundPrevVkDigest64` (`hop4aVkDigest64` when `viaM23Bridge = true`,
+canonical `hop3VkDigest64` and `boundPrevVkDigest64` (`hop4aVkDigest64` when `viaM24Bridge = true`,
 else `hop3VkDigest64`). -/
 theorem verifyBoundWhirEnvelopeV2With_binds_pinned_vk {backend : BoundHop4Backend}
     {expectedInnerVkDigest64 claimsBytes envelope : ByteArray}

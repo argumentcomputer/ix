@@ -207,10 +207,13 @@ fn whir_check(
   preset_arg: &str,
   mode_arg: &str,
   proof_path: &Path,
-  qpow: usize,
+  qpow_override: Option<usize>,
 ) -> Result<(), String> {
   let preset = whir::WhirPreset::parse(preset_arg)?;
   let mode = whir::WhirMode::parse(mode_arg)?;
+  let qpow = qpow_override.unwrap_or_else(|| {
+    usize::from(preset.to_d2_preset().expected_prod_query_pow_bits(mode.is_zk()))
+  });
   let cfg = whir::WhirConfig::from_preset(preset, mode, qpow);
   let bytes = std::fs::read(proof_path).map_err(|e| e.to_string())?;
   let (root0, verify_ms) = whir::verify_hop4(&cfg, &bytes)?;
@@ -229,7 +232,9 @@ fn whir_check(
     whir::WhirMode::Transparent => whir::WhirMode::Zk,
     whir::WhirMode::Zk => whir::WhirMode::Transparent,
   };
-  let other_cfg = whir::WhirConfig::from_preset(preset, other_mode, qpow);
+  let other_qpow =
+    usize::from(preset.to_d2_preset().expected_prod_query_pow_bits(other_mode.is_zk()));
+  let other_cfg = whir::WhirConfig::from_preset(preset, other_mode, other_qpow);
   if whir::verify_hop4(&other_cfg, &bytes).is_ok() {
     return Err("CONTROL FAILED: CertiWHIR accepted wrong mode header".into());
   }
@@ -242,6 +247,7 @@ fn whir_check(
       "mode": mode.label(),
       "qpow": qpow,
       "proof_bytes": bytes.len(),
+      "under_mode_cap": bytes.len() < mode.max_envelope_bytes(),
       "under_500_kib": bytes.len() < whir::WHIR_MAX_PROOF_BYTES,
       "verify_ms": verify_ms,
       "root0_u64": root0,
@@ -434,14 +440,14 @@ fn v7_vk_cmd(mut args: impl Iterator<Item = String>) -> Result<(), String> {
     use std::fmt::Write as _;
     let _ = write!(vk_digest_hex, "{b:02x}");
   }
-  let zk_vk_digest_hex = v7::V7ZkSystem::prepare(&program, params).ok().map(|zk_sys| {
-    let mut s = String::with_capacity(128);
-    for b in zk_sys.vk_digest_64() {
-      use std::fmt::Write as _;
-      let _ = write!(s, "{b:02x}");
-    }
-    s
-  });
+  let zk_sys = v7::V7ZkSystem::prepare(&program, params)?;
+  let zk_vk_bytes = zk_sys.vk_bytes()?;
+  let zk_vk_b2m16 = ix_common::address::Address::hash(&zk_vk_bytes).hex();
+  let mut zk_vk_digest_hex = String::with_capacity(128);
+  for b in zk_sys.vk_digest_64() {
+    use std::fmt::Write as _;
+    let _ = write!(zk_vk_digest_hex, "{b:02x}");
+  }
   let mut pkg_blake3 = String::with_capacity(64);
   for b in program.identity() {
     use std::fmt::Write as _;
@@ -467,6 +473,8 @@ fn v7_vk_cmd(mut args: impl Iterator<Item = String>) -> Result<(), String> {
       "vk_blake3": vk_blake3,
       "vk_b2m16": vk_b2m16,
       "vk_digest_64": vk_digest_hex,
+      "zk_vk_bytes": zk_vk_bytes.len(),
+      "zk_vk_b2m16": zk_vk_b2m16,
       "zk_vk_digest_64": zk_vk_digest_hex,
     })
   );
@@ -559,8 +567,9 @@ fn main() {
       match args.get(6) {
         Some(raw) => raw
           .parse::<usize>()
+          .map(Some)
           .map_err(|e| format!("invalid --qpow {raw:?}: {e}")),
-        None => Ok(whir::WHIR_DEFAULT_QUERY_POW_BITS),
+        None => Ok(None),
       }
       .and_then(|qpow| whir_check(&args[2], &args[3], Path::new(&args[4]), qpow))
     },

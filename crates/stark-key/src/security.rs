@@ -83,14 +83,50 @@ pub const EXTENSION_DEGREE_V7: usize = 5;
 /// (256-bit security floor).
 pub const V7_ZK_MIN_SEED_BYTES: usize = 32;
 
+/// Minimum distinct byte values required in the leading 32 bytes of a caller-supplied
+/// `zk_seed` to reject degenerate / constant / low-entropy placeholders (e.g. `[0u8; 32]`,
+/// `[0x42u8; 32]`, or 2-byte alternating patterns). For a real 32-byte OS CSPRNG draw,
+/// having fewer than 4 distinct byte values occurs with probability `< 2^-180`.
+pub const V7_ZK_MIN_SEED_DISTINCT_BYTES: usize = 4;
+
 /// Validate a caller-supplied zero-knowledge entropy seed for Protocol `v7-zk`
-/// (`F9 02`) or `CertiWHIR` ZK (`F9 05`), rejecting seeds shorter than
-/// [`V7_ZK_MIN_SEED_BYTES`] (`32` bytes / 256 bits) fail-closed.
+/// (`F9 02`) or `CertiWHIR` ZK (`F9 05`), rejecting fail-closed:
+/// 1. seeds shorter than [`V7_ZK_MIN_SEED_BYTES`] (`32` bytes / 256 bits),
+/// 2. all-zero seeds (`[0u8; 32]`),
+/// 3. constant/repeated-byte seeds (`[b; 32]`), and
+/// 4. degenerate low-diversity seeds with fewer than [`V7_ZK_MIN_SEED_DISTINCT_BYTES`]
+///    (`4`) distinct byte values in the leading 32 bytes.
 pub fn check_v7_zk_seed(zk_seed: &[u8]) -> Result<(), String> {
   if zk_seed.len() < V7_ZK_MIN_SEED_BYTES {
     return Err(format!(
       "v7-zk seed too short: {} bytes < required minimum {V7_ZK_MIN_SEED_BYTES} bytes (256-bit floor)",
       zk_seed.len()
+    ));
+  }
+  let head = &zk_seed[..V7_ZK_MIN_SEED_BYTES];
+  if zk_seed.iter().all(|&b| b == 0) || head.iter().all(|&b| b == 0) {
+    return Err(
+      "v7-zk seed rejected: all-zero seed is forbidden; supply fresh OS CSPRNG entropy"
+        .into(),
+    );
+  }
+  if head.iter().all(|&b| b == head[0]) {
+    return Err(format!(
+      "v7-zk seed rejected: constant repeated byte 0x{:02x} is forbidden; supply fresh OS CSPRNG entropy",
+      head[0]
+    ));
+  }
+  let mut seen = [false; 256];
+  let mut distinct = 0usize;
+  for &b in head {
+    if !seen[usize::from(b)] {
+      seen[usize::from(b)] = true;
+      distinct += 1;
+    }
+  }
+  if distinct < V7_ZK_MIN_SEED_DISTINCT_BYTES {
+    return Err(format!(
+      "v7-zk seed rejected: low-diversity seed ({distinct} distinct byte values < minimum {V7_ZK_MIN_SEED_DISTINCT_BYTES}); supply fresh OS CSPRNG entropy"
     ));
   }
   Ok(())
@@ -2410,7 +2446,19 @@ mod tests {
     assert!(check_v7_zk_seed(&[]).is_err());
     assert!(check_v7_zk_seed(&[0x42; 16]).is_err());
     assert!(check_v7_zk_seed(&[0x42; 31]).is_err());
-    check_v7_zk_seed(&[0x42; 32]).unwrap();
-    check_v7_zk_seed(&[0xAB; 64]).unwrap();
+    // Degenerate / zero / constant / low-diversity seeds must fail closed (P1-1).
+    let zero_err = check_v7_zk_seed(&[0x00; 32]).unwrap_err();
+    assert!(zero_err.contains("all-zero"), "{zero_err}");
+    assert!(check_v7_zk_seed(&[0x42; 32]).is_err());
+    assert!(check_v7_zk_seed(&[0xFF; 64]).is_err());
+    let alt_2: Vec<u8> = (0..32).map(|i| if i % 2 == 0 { 0x00 } else { 0xFF }).collect();
+    assert!(check_v7_zk_seed(&alt_2).is_err());
+    let alt_3: Vec<u8> = (0..32).map(|i| u8::try_from(i % 3).unwrap()).collect();
+    assert!(check_v7_zk_seed(&alt_3).is_err());
+    // Non-degenerate 32-byte and 64-byte seeds accepted.
+    let ok32: [u8; 32] = core::array::from_fn(|i| u8::try_from((i * 37 + 11) & 0xFF).unwrap());
+    let ok64: [u8; 64] = core::array::from_fn(|i| u8::try_from((i * 53 + 7) & 0xFF).unwrap());
+    check_v7_zk_seed(&ok32).unwrap();
+    check_v7_zk_seed(&ok64).unwrap();
   }
 }

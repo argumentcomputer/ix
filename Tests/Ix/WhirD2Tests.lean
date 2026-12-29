@@ -230,6 +230,12 @@ def runChecks : IO Unit := do
   let m23TransBridge := transEnc.set! 10 ((transEnc.get! 10) ||| 0x08)
   check "m=23 transparent with viaM24Bridge=1 rejected (Helium QC P2-2)"
     (WhirEnvelopeHeaderV2.decode m23TransBridge true true == .error (.invalidGeometry 23 20 28))
+  let s1ZkBridgeHdr := WhirEnvelopeHeaderV2.mkProd true .v7J .s1 vkC sampleClaimDigest64 true whirProdLogN
+  check "prod s1 ZK with redundant viaM24Bridge=1 rejected by encode (P2-4)"
+    (s1ZkBridgeHdr.encode true == .error (.invalidGeometry 23 20 32))
+  let s1ZkBridgeBytes := baseEnc.set! 10 ((0x01 : UInt8) ||| ((1 : UInt8) <<< 1) ||| 0x08)
+  check "prod s1 ZK with redundant viaM24Bridge=1 rejected by decode (P2-4)"
+    (WhirEnvelopeHeaderV2.decode s1ZkBridgeBytes true true == .error (.invalidGeometry 23 20 32))
   let noFix := baseEnc.set! 10 ((baseEnc.get! 10) &&& (~~~0x01))
   check "ZK missing fixedOuterShape rejected"
     (WhirEnvelopeHeaderV2.decode noFix true true == .error .missingFixedOuterShape)

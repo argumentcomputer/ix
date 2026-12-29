@@ -517,7 +517,7 @@ pub struct WhirEnvelopeHeaderV2 {
   pub num_cols: u8,
   pub fixed_outer_shape: bool,
   pub hop3_tier: Hop3Tier,
-  /// `flags` bit 3 (`0x08`): `true` when `Hop 4b` (`m=22`) verifies `Hop 4a` (`m=24` transparent bridge).
+  /// `flags` bit 3 (`0x08`): `true` when `Hop 4b` (`m=23`) verifies `Hop 4a` (`m=24` transparent bridge).
   pub via_m24_bridge: bool,
   pub salt_bytes: u8,
   pub inner_vk_digest_64: Digest64,
@@ -583,13 +583,15 @@ impl WhirEnvelopeHeaderV2 {
   }
 
   /// Locked Option A / Path I production geometry check matching Lean
-  /// `WhirEnvelopeHeaderV2.geometryValid` and `whir-prover/src/wire.rs` bit-for-bit.
-  /// Transparent `F9 04` envelopes unconditionally reject `via_m24_bridge = true` (Helium QC P2-2).
+  /// `WhirEnvelopeHeaderV2.geometryValid` bit-for-bit.
+  /// Transparent `F9 04` envelopes unconditionally reject `via_m24_bridge = true`,
+  /// and production `Hop3Tier::Shard1` (`S = 1`) rejects redundant `via_m24_bridge = true` (P2-4).
   #[inline]
   const fn geometry_valid(
     enforce_prod_geometry: bool,
     zk: bool,
     preset: Hop4Preset,
+    hop3_tier: Hop3Tier,
     log_n: u16,
     num_cols: u8,
     query_pow_bits: u8,
@@ -600,7 +602,9 @@ impl WhirEnvelopeHeaderV2 {
         return false;
       }
       if zk {
-        log_n == WHIR_PROD_LOG_N && query_pow_bits == preset.expected_prod_query_pow_bits(true)
+        !(matches!(hop3_tier, Hop3Tier::Shard1) && via_m24_bridge)
+          && log_n == WHIR_PROD_LOG_N
+          && query_pow_bits == preset.expected_prod_query_pow_bits(true)
       } else {
         !via_m24_bridge
           && ((log_n == WHIR_PROD_LOG_N
@@ -630,6 +634,7 @@ impl WhirEnvelopeHeaderV2 {
       enforce_prod_geometry,
       self.zk,
       self.preset,
+      self.hop3_tier,
       self.log_n,
       self.num_cols,
       self.query_pow_bits,
@@ -719,6 +724,7 @@ impl WhirEnvelopeHeaderV2 {
       enforce_prod_geometry,
       zk,
       preset,
+      hop3_tier,
       log_n,
       num_cols,
       query_pow_bits,
@@ -1077,13 +1083,58 @@ impl WhirD2CompressConfig {
       let p = self.preset.hop4_whir_params(WhirMode::Zk);
       p.validate_zk()
         .map_err(|e| WhirD2Error::InvalidConfig(format!("invalid Hop-4b WHIR-ZK params: {e:?}")))?;
+      whir_prover::validate_air_zk_layout(&p)
+        .map_err(|e| WhirD2Error::InvalidConfig(format!("invalid Hop-4b AIR-ZK layout: {e:?}")))?;
     } else {
       let p = self.preset.hop4_whir_params(WhirMode::Transparent);
       p.validate()
-        .map_err(|e| WhirD2Error::InvalidConfig(format!("invalid Hop-4 m=22 trans params: {e:?}")))?;
+        .map_err(|e| WhirD2Error::InvalidConfig(format!("invalid Hop-4 m=23 trans params: {e:?}")))?;
     }
     Ok(())
   }
+}
+
+/// Fill a fresh 32-byte zero-knowledge entropy seed directly from the OS CSPRNG
+/// (`getrandom(2)` on Linux, `/dev/urandom` fallback elsewhere) and validate it via
+/// [`check_v7_zk_seed`] (rejecting all-zero / constant / low-diversity seeds fail-closed).
+pub fn fill_os_csprng_seed() -> Result<[u8; 32], String> {
+  let mut seed = [0u8; 32];
+  #[cfg(target_os = "linux")]
+  {
+    let mut filled = 0usize;
+    while filled < seed.len() {
+      // SAFETY: `seed[filled..]` is valid writable memory of length `seed.len() - filled`;
+      // flags = 0 requests blocking CSPRNG bytes from the kernel pool (`GRND_RANDOM` unset).
+      let rc = unsafe {
+        libc::getrandom(
+          seed[filled..].as_mut_ptr().cast::<libc::c_void>(),
+          seed.len() - filled,
+          0,
+        )
+      };
+      if rc < 0 {
+        let err = std::io::Error::last_os_error();
+        if err.kind() == std::io::ErrorKind::Interrupted {
+          continue;
+        }
+        return Err(format!("OS getrandom(2) failed for zk_seed: {err}"));
+      }
+      if rc == 0 {
+        return Err("OS getrandom(2) returned 0 bytes for zk_seed".into());
+      }
+      filled += usize::try_from(rc).map_err(|_err| "getrandom negative count".to_owned())?;
+    }
+  }
+  #[cfg(not(target_os = "linux"))]
+  {
+    use std::io::Read as _;
+    let mut f = std::fs::File::open("/dev/urandom")
+      .map_err(|e| format!("failed to open /dev/urandom for zk_seed: {e}"))?;
+    f.read_exact(&mut seed)
+      .map_err(|e| format!("failed to read 32-byte zk_seed from /dev/urandom: {e}"))?;
+  }
+  check_v7_zk_seed(&seed)?;
+  Ok(seed)
 }
 
 /// Request passed to the W2 `Hop3V7AggrAir` + `WhirVerAir` backend.
@@ -1283,6 +1334,28 @@ impl WhirD2Backend for LiveW2ProverBackend {
     let hop4a_params = self.custom_hop4a_params.as_ref().unwrap_or(&req.hop4_m24_params);
     let hop4_params = self.custom_hop4_params.as_ref().unwrap_or(&req.hop4_params);
 
+    // P2-2: Fallible pre-validation of all WHIR + AIR-ZK layout parameters before entering
+    // `whir-prover` so misconfigured params return `Err` instead of panicking across FFI.
+    hop3_params
+      .validate()
+      .map_err(|e| WhirD2Error::InvalidConfig(format!("invalid Hop 3 params: {e:?}")))?;
+    if req.via_m24_bridge {
+      hop4a_params
+        .validate()
+        .map_err(|e| WhirD2Error::InvalidConfig(format!("invalid Hop 4a params: {e:?}")))?;
+    }
+    if req.mode.is_zk() {
+      hop4_params
+        .validate_zk()
+        .map_err(|e| WhirD2Error::InvalidConfig(format!("invalid Hop 4 ZK params: {e:?}")))?;
+      whir_prover::validate_air_zk_layout(hop4_params)
+        .map_err(|e| WhirD2Error::InvalidConfig(format!("invalid Hop 4 AIR-ZK layout: {e:?}")))?;
+    } else {
+      hop4_params
+        .validate()
+        .map_err(|e| WhirD2Error::InvalidConfig(format!("invalid Hop 4 trans params: {e:?}")))?;
+    }
+
     let (hop3_proof, _hop3_root0, _hop3_stats, hop3_rom) = whir_prover::prove_hop3_transparent(
       &sys,
       &pb_proof,
@@ -1370,18 +1443,29 @@ impl WhirD2Backend for LiveW2ProverBackend {
   fn verify_hop4_inner(
     &self,
     hdr: &WhirEnvelopeHeaderV2,
-    _bound_prev_vk_digest_64: &Digest64,
+    bound_prev_vk_digest_64: &Digest64,
     hop3_params: &WhirParams,
     hop4_params: &WhirParams,
     inner_envelope: &[u8],
   ) -> Result<Digest64, WhirD2Error> {
+    let use_h3 = self.custom_hop3_params.as_ref().unwrap_or(hop3_params);
+    let use_h4 = self.custom_hop4_params.as_ref().unwrap_or(hop4_params);
+    let expected_h3_vk = whir_prover::compute_hop3_vk_digest64(use_h3, &hdr.inner_vk_digest_64);
+    let expected_prev_vk = if hdr.via_m24_bridge {
+      let default_h4a = hdr.preset.hop4_m24_transparent_params();
+      let use_h4a = self.custom_hop4a_params.as_ref().unwrap_or(&default_h4a);
+      whir_prover::compute_hop4a_vk_digest64(use_h4a, &hdr.inner_vk_digest_64, &expected_h3_vk)
+    } else {
+      expected_h3_vk
+    };
+    if bound_prev_vk_digest_64 != &expected_prev_vk {
+      return Err(WhirD2Error::InnerVkMismatch);
+    }
     let hdr_bytes = hdr.encode(self.enforce_prod_geometry)?;
     let mut full = Vec::with_capacity(WHIR_ENVELOPE_HEADER_V2_LEN + inner_envelope.len());
     full.extend_from_slice(&hdr_bytes);
     full.extend_from_slice(inner_envelope);
     let hop3_rom = Hop3RomSpec::for_mode(self.enforce_cdhz25_floor);
-    let use_h3 = self.custom_hop3_params.as_ref().unwrap_or(hop3_params);
-    let use_h4 = self.custom_hop4_params.as_ref().unwrap_or(hop4_params);
     let (_, root0, _) = whir_prover::verify_hop4_bound_envelope_bridged(
       &full,
       &hdr.inner_vk_digest_64,
@@ -1526,7 +1610,7 @@ impl<B: WhirD2Backend> WhirD2Compressor<B> {
       via_m24_bridge,
       hop3_tier,
       hop3_params: hop3_params.clone(),
-      hop4_m24_params,
+      hop4_m24_params: hop4_m24_params.clone(),
       hop4_params: hop4_params.clone(),
       preset: self.config.preset,
       mode: self.config.mode,
@@ -1586,6 +1670,7 @@ impl<B: WhirD2Backend> WhirD2Compressor<B> {
       &claim_digest_64,
       &envelope,
       Some(&hop3_params),
+      if via_m24_bridge { Some(&hop4_m24_params) } else { None },
       Some(&hop4_params),
     )?;
     if verified_hdr != header || verified_root0 != inner.hop4_root0 {
@@ -1619,6 +1704,7 @@ impl<B: WhirD2Backend> WhirD2Compressor<B> {
       envelope,
       None,
       None,
+      None,
     )
   }
 
@@ -1629,6 +1715,7 @@ impl<B: WhirD2Backend> WhirD2Compressor<B> {
     expected_claim_digest: &Digest64,
     envelope: &[u8],
     custom_hop3_params: Option<&WhirParams>,
+    custom_hop4a_params: Option<&WhirParams>,
     custom_hop4_params: Option<&WhirParams>,
   ) -> Result<(WhirEnvelopeHeaderV2, Digest64), WhirD2Error> {
     let hdr = WhirEnvelopeHeaderV2::decode(
@@ -1653,7 +1740,18 @@ impl<B: WhirD2Backend> WhirD2Compressor<B> {
     let hop4_params = custom_hop4_params
       .cloned()
       .unwrap_or_else(|| hdr.hop4_whir_params());
-    let bound_prev_vk = hdr.effective_prev_vk_digest64();
+    let hop3_vk = whir_prover::compute_hop3_vk_digest64(&hop3_params, &hdr.inner_vk_digest_64);
+    let bound_prev_vk = if hdr.via_m24_bridge {
+      if self.config.enforce_prod_geometry {
+        hdr.effective_prev_vk_digest64()
+      } else {
+        let default_h4a = hdr.preset.hop4_m24_transparent_params();
+        let h4a_params = custom_hop4a_params.unwrap_or(&default_h4a);
+        whir_prover::compute_hop4a_vk_digest64(h4a_params, &hdr.inner_vk_digest_64, &hop3_vk)
+      }
+    } else {
+      hop3_vk
+    };
     let root0 = self.backend.verify_hop4_inner(
       &hdr,
       &bound_prev_vk,
@@ -1976,7 +2074,26 @@ mod tests {
     ));
 
     // 2. Mock backend round-trips cleanly with auto-selected Hop3Tier::Shards5 (S=4).
-    let cfg = WhirD2CompressConfig::cdhz25_zk().with_zk_seed([0x42u8; 32]);
+    // Degenerate zero & constant ZK seeds must fail closed (P1-1), while OS CSPRNG passes!
+    assert!(
+      WhirD2CompressConfig::cdhz25_zk()
+        .with_zk_seed([0u8; 32])
+        .validate()
+        .is_err(),
+      "all-zero zk_seed must be rejected by WhirD2CompressConfig::validate"
+    );
+    assert!(
+      WhirD2CompressConfig::cdhz25_zk()
+        .with_zk_seed([0x42u8; 32])
+        .validate()
+        .is_err(),
+      "constant repeated zk_seed must be rejected by WhirD2CompressConfig::validate"
+    );
+    let csprng_a = fill_os_csprng_seed().expect("OS CSPRNG seed A");
+    let csprng_b = fill_os_csprng_seed().expect("OS CSPRNG seed B");
+    assert_ne!(csprng_a, csprng_b, "OS CSPRNG must produce fresh distinct seeds");
+
+    let cfg = WhirD2CompressConfig::cdhz25_zk().with_zk_seed(csprng_a);
     let comp = WhirD2Compressor::new(cfg, MockAcceptingBackend { emit_oversized: false });
     let out = comp
       .compress_batch_proof(&vk_bytes, &claims, &[0u8; 16], 4)
@@ -1987,6 +2104,22 @@ mod tests {
     assert_eq!(out.header.query_pow_bits, 34);
     assert!(out.header.via_m24_bridge);
     assert!(out.envelope.len() < WHIR_MAX_ENVELOPE_BYTES);
+
+    // P2-4(b): production `Hop3Tier::Shard1` with redundant `via_m24_bridge = true` fails closed.
+    let mut bad_s1_bridge =
+      WhirEnvelopeHeaderV2::new_prod(true, Hop4Preset::V7J, Hop3Tier::Shard1, vk_c, out.header.claim_digest_64);
+    bad_s1_bridge.via_m24_bridge = true;
+    assert!(matches!(
+      bad_s1_bridge.encode(true),
+      Err(WhirD2Error::InvalidGeometry { .. })
+    ));
+    let mut bad_s1_bytes = out.envelope[..WHIR_ENVELOPE_HEADER_V2_LEN].to_vec();
+    // Set tier bits (1..2) = Shard1 (1) while keeping fixed_outer_shape=1 & via_m24_bridge=1.
+    bad_s1_bytes[10] = 0x01 | (1 << 1) | 0x08;
+    assert!(matches!(
+      WhirEnvelopeHeaderV2::decode(&bad_s1_bytes, true, true),
+      Err(WhirD2Error::InvalidGeometry { .. })
+    ));
 
     // 3. Unpinned VK fails closed before invoking backend.
     let mut bad_vk = vk_c;
@@ -2304,9 +2437,11 @@ mod tests {
       queries: vec![2, 2, 2, 2, 2],
     };
 
+    let direct_seed: [u8; 32] =
+      core::array::from_fn(|i| u8::try_from((i * 31 + 0x5A) & 0xFF).unwrap());
     for (mode, seed) in [
       (WhirMode::Transparent, None),
-      (WhirMode::Zk, Some([0x5Au8; 32])),
+      (WhirMode::Zk, Some(direct_seed)),
     ] {
       let mut cfg = if mode.is_zk() {
         WhirD2CompressConfig::v7_j_zk()
@@ -2373,6 +2508,7 @@ mod tests {
               &claim1_dig,
               &bad,
               Some(&h3_p1),
+              None,
               Some(&h4_direct_p),
             )
             .is_err(),
@@ -2388,6 +2524,7 @@ mod tests {
             &claim1_dig,
             &trail,
             Some(&h3_p1),
+            None,
             Some(&h4_direct_p),
           )
           .is_err(),
@@ -2402,6 +2539,7 @@ mod tests {
             &wrong_claim,
             &out.envelope,
             Some(&h3_p1),
+            None,
             Some(&h4_direct_p),
           )
           .is_err(),
@@ -2499,7 +2637,9 @@ mod tests {
       query_pow_bits: 0,
       queries: vec![2, 2, 2, 2, 2],
     };
-    let mut cfg_br = WhirD2CompressConfig::cdhz25_zk().with_zk_seed([0xA5u8; 32]);
+    let bridged_seed: [u8; 32] =
+      core::array::from_fn(|i| u8::try_from((i * 43 + 0xA5) & 0xFF).unwrap());
+    let mut cfg_br = WhirD2CompressConfig::cdhz25_zk().with_zk_seed(bridged_seed);
     cfg_br.require_pinned_vk = false;
     cfg_br.enforce_prod_geometry = false;
     cfg_br.panel_cols = Some(4);
@@ -2518,7 +2658,7 @@ mod tests {
         &bp2_bytes,
         2,
         Some(h3_p2.clone()),
-        Some(h4a_p),
+        Some(h4a_p.clone()),
         Some(h4b_p.clone()),
       )
       .expect("live bridged Option D2 Hop3->Hop4a->Hop4b ZK compress must succeed");
@@ -2548,6 +2688,7 @@ mod tests {
             &claim1_dig,
             &bad,
             Some(&h3_p2),
+            Some(&h4a_p),
             Some(&h4b_p),
           )
           .is_err(),

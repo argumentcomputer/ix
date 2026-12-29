@@ -43,7 +43,7 @@ use crate::{
     v7_params_label,
   },
   whir::{
-    WHIR_DEFAULT_QUERY_POW_BITS, WhirConfig, WhirDevice, WhirMode, WhirPreset,
+    WhirConfig, WhirDevice, WhirMode, WhirPreset,
     prove_bound_root_d2, verify_hop4,
   },
 };
@@ -411,7 +411,7 @@ pub fn run_e2e_prove(
   let mut select: Option<Vec<u32>> = None;
   let mut whir_mode: Option<WhirMode> = Some(WhirMode::Zk);
   let mut whir_preset = WhirPresetChoice::Both;
-  let mut whir_qpow: usize = WHIR_DEFAULT_QUERY_POW_BITS;
+  let mut whir_qpow_override: Option<usize> = None;
   let mut v7_params = configured_v7_params()?;
   let mut v7_max_cells: Option<u64> = None;
   let mut v7_leaf_max_cells: Option<u64> =
@@ -535,7 +535,8 @@ pub fn run_e2e_prove(
       },
       "--whir-qpow" => {
         let s = args.next().ok_or("--whir-qpow requires N")?;
-        whir_qpow = s.parse().map_err(|e| format!("invalid --whir-qpow {s:?}: {e}"))?;
+        whir_qpow_override =
+          Some(s.parse().map_err(|e| format!("invalid --whir-qpow {s:?}: {e}"))?);
       },
       "--shard-max-rows" => {
         let s = args.next().ok_or("--shard-max-rows requires N")?;
@@ -681,10 +682,9 @@ pub fn run_e2e_prove(
     store_dir: Some(store_dir.clone()),
   };
 
-  let zk_seed: [u8; 32] = *blake3::hash(b"ix-0.6-blackwell-e2e-zk-seed-v1").as_bytes();
-
   let summary = match protocol {
     ProtocolMode::V7 | ProtocolMode::V7Zk => {
+      // P1-1: Draw fresh OS CSPRNG entropy per ZK proof (`zk_seed: None`), never a hardcoded constant!
       let v7_cfg = FormalV7Config {
         params: v7_params,
         mode: protocol,
@@ -696,7 +696,7 @@ pub fn run_e2e_prove(
         shard_max_rows_leaf,
         shard_max_rows_aggr,
         retention,
-        zk_seed: Some(zk_seed.to_vec()),
+        zk_seed: None,
       };
       let t_run = Instant::now();
       let bundle = prove_lanes_v7(&lane_cfg, v7_cfg, &env, &ixvm_prog, &aggr_prog)?;
@@ -779,8 +779,22 @@ pub fn run_e2e_prove(
           .map_err(|e| format!("decode root v7 batch proof for Option D2: {e:?}"))?;
         let shard_count = pb_root.headers.len();
         for preset in whir_preset.presets() {
-          let wcfg = WhirConfig::from_preset(preset, wmode, whir_qpow)
+          let tier = crate::whir_d2::Hop3Tier::select_for_shards(shard_count)
+            .map_err(|e| e.to_string())?;
+          let locked_qpow: usize =
+            if !wmode.is_zk() && !matches!(tier, crate::whir_d2::Hop3Tier::Shard1) {
+              usize::from(crate::whir_d2::WHIR_PROD_M24_TRANS_QPOW)
+            } else {
+              usize::from(preset.to_d2_preset().expected_prod_query_pow_bits(wmode.is_zk()))
+            };
+          let effective_qpow = whir_qpow_override.unwrap_or(locked_qpow);
+          let wcfg = WhirConfig::from_preset(preset, wmode, effective_qpow)
             .with_device(wdev);
+          let fresh_seed = if wmode.is_zk() {
+            Some(crate::whir_d2::fill_os_csprng_seed()?)
+          } else {
+            None
+          };
           let t_w = Instant::now();
           let wproof = prove_bound_root_d2(
             &wcfg,
@@ -788,7 +802,7 @@ pub fn run_e2e_prove(
             &bundle.root_outer_claims_bytes,
             &bundle.root_v7_proof_bytes,
             shard_count,
-            Some(&zk_seed),
+            fresh_seed.as_ref().map(|s| s.as_slice()),
             false,
           )?;
           let w_wall_ms = t_w.elapsed().as_secs_f64() * 1000.0;
@@ -808,7 +822,9 @@ pub fn run_e2e_prove(
             WhirMode::Transparent => WhirMode::Zk,
             WhirMode::Zk => WhirMode::Transparent,
           };
-          let other_cfg = WhirConfig::from_preset(preset, other_mode, whir_qpow);
+          let other_qpow =
+            usize::from(preset.to_d2_preset().expected_prod_query_pow_bits(other_mode.is_zk()));
+          let other_cfg = WhirConfig::from_preset(preset, other_mode, other_qpow);
           if verify_hop4(&other_cfg, &wproof.proof).is_ok() {
             return Err("CONTROL FAILED: CertiWHIR accepted wrong mode".into());
           }
@@ -1111,7 +1127,6 @@ pub fn run_bench_v7(
   let max_rows =
     configured_v7_shard_max_rows_for_device(device).unwrap_or(DEFAULT_V7_SHARD_MAX_ROWS);
   let retention = configured_v7_retention().unwrap_or(V7Retention::Drop);
-  let zk_seed: [u8; 32] = *blake3::hash(b"ix-0.6-bench-v7-zk-seed").as_bytes();
 
   // Pass 1: Protocol v7 (F9 00)
   let mut v7_results: Vec<Value> = Vec::with_capacity(records.len());
@@ -1184,12 +1199,13 @@ pub fn run_bench_v7(
     );
     for (sid, owned_n, _exec_ms, args, rec, _) in &records {
       let t_all = Instant::now();
+      let fresh_seed = crate::whir_d2::fill_os_csprng_seed()?;
       match sys_v7zk.prove_record(
         rec,
         ixvm_entry,
         args,
         &rec.output,
-        Some(&zk_seed),
+        Some(&fresh_seed),
       ) {
         Ok(proven) => {
           let wall_ms = t_all.elapsed().as_secs_f64() * 1000.0;
@@ -1525,7 +1541,7 @@ pub fn run_subtree_prove(
   let mut fresh = false;
   let mut whir_mode: Option<WhirMode> = Some(WhirMode::Zk);
   let mut whir_preset = WhirPresetChoice::Both;
-  let mut whir_qpow: usize = WHIR_DEFAULT_QUERY_POW_BITS;
+  let mut whir_qpow_override: Option<usize> = None;
   let mut v7_params = configured_v7_params()?;
   let mut v7_max_cells: Option<u64> = None;
   let mut v7_leaf_max_cells: Option<u64> =
@@ -1652,7 +1668,8 @@ pub fn run_subtree_prove(
       },
       "--whir-qpow" => {
         let s = args.next().ok_or("--whir-qpow requires N")?;
-        whir_qpow = s.parse().map_err(|e| format!("invalid --whir-qpow {s:?}: {e}"))?;
+        whir_qpow_override =
+          Some(s.parse().map_err(|e| format!("invalid --whir-qpow {s:?}: {e}"))?);
       },
       "--shard-max-rows" => {
         let s = args.next().ok_or("--shard-max-rows requires N")?;
@@ -1797,11 +1814,9 @@ pub fn run_subtree_prove(
     options: Options::default(),
     store_dir: Some(store_dir.clone()),
   };
-  let zk_seed: [u8; 32] =
-    *blake3::hash(b"ix-0.6-blackwell-subtree-zk-seed-v1").as_bytes();
-
   let summary = match protocol {
     ProtocolMode::V7 | ProtocolMode::V7Zk => {
+      // P1-1: Draw fresh OS CSPRNG entropy per ZK proof (`zk_seed: None`), never a hardcoded constant!
       let v7_cfg = FormalV7Config {
         params: v7_params,
         mode: protocol,
@@ -1813,7 +1828,7 @@ pub fn run_subtree_prove(
         shard_max_rows_leaf,
         shard_max_rows_aggr,
         retention,
-        zk_seed: Some(zk_seed.to_vec()),
+        zk_seed: None,
       };
       let t_leaves = Instant::now();
       let (claim_addrs, leaf_stats) = crate::aggregate::prove_claims_v7(
@@ -1911,7 +1926,21 @@ pub fn run_subtree_prove(
           .map_err(|e| format!("decode subtree root v7 batch proof for Option D2: {e:?}"))?;
         let shard_count = pb_root.headers.len();
         for preset in whir_preset.presets() {
-          let wcfg = WhirConfig::from_preset(preset, wmode, whir_qpow).with_device(wdev);
+          let tier = crate::whir_d2::Hop3Tier::select_for_shards(shard_count)
+            .map_err(|e| e.to_string())?;
+          let locked_qpow: usize =
+            if !wmode.is_zk() && !matches!(tier, crate::whir_d2::Hop3Tier::Shard1) {
+              usize::from(crate::whir_d2::WHIR_PROD_M24_TRANS_QPOW)
+            } else {
+              usize::from(preset.to_d2_preset().expected_prod_query_pow_bits(wmode.is_zk()))
+            };
+          let effective_qpow = whir_qpow_override.unwrap_or(locked_qpow);
+          let wcfg = WhirConfig::from_preset(preset, wmode, effective_qpow).with_device(wdev);
+          let fresh_seed = if wmode.is_zk() {
+            Some(crate::whir_d2::fill_os_csprng_seed()?)
+          } else {
+            None
+          };
           let t_w = Instant::now();
           let wproof = prove_bound_root_d2(
             &wcfg,
@@ -1919,7 +1948,7 @@ pub fn run_subtree_prove(
             &bundle.root_outer_claims_bytes,
             &bundle.root_v7_proof_bytes,
             shard_count,
-            Some(&zk_seed),
+            fresh_seed.as_ref().map(|s| s.as_slice()),
             false,
           )?;
           let w_wall_ms = t_w.elapsed().as_secs_f64() * 1000.0;

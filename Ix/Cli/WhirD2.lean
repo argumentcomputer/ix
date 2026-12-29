@@ -16,12 +16,12 @@ and pure-Lean zero-FFI `ix verify` (`Ix.Cli.VerifyCmd`) to `Ix.Cert.Whir.Envelop
    membership in the 3 frozen `Ix.Cert.Whir.PinnedAggrV7Program` pins.
 2. **Option D2 `CompressPlan` (`resolveCompressPlan`):**
    Maps CLI `--mode stark|stark-zk`, `--profile compact|balanced|fast`, and shard count `S`
-   to the exact locked `(zk, Hop4Preset, Hop3Tier, qpow, < 512,000 B)` Option D2 plan.
+   to the exact locked `(zk, Hop4Preset, Hop3Tier, qpow, < 512,000 B trans / < 560,000 B ZK)` Option D2 plan.
 3. **Pure-Lean Zero-FFI `verifyBoundWhirV2Cli`:**
    Dispatches `F9 04` / `F9 05` `WhirEnvelopeHeaderV2` (`envelopeVersion == 2`) directly to
    `PureStarkVerifier.verifyCertiWhirV2Envelope` without requiring `--diagnostic-pcs-only`,
-   while keeping `v1` stubs, oversized (`>= 512,000 B`), unpinned-VK, tampered, and unlinked
-   envelopes strictly fail-closed!
+   while keeping `v1` stubs, oversized (`>= 512,000 B` trans / `>= 560,000 B` ZK), unpinned-VK,
+   tampered, and unlinked envelopes strictly fail-closed!
 -/
 
 public section
@@ -32,7 +32,8 @@ open Ix.Cert.Whir
 open Ix.Cli.Options
 open Ix.Crypto.Blake2b512 (Digest64)
 
-/-- Resolved Option D2 / Path I (`WHIR-in-WHIR`, `< 512,000 B`) compression plan for `ix compress`. -/
+/-- Resolved Option D2 / Path I (`WHIR-in-WHIR`, `< 512,000 B` trans / `< 560,000 B` ZK)
+compression plan for `ix compress`. -/
 structure CompressPlan where
   zk : Bool
   preset : Hop4Preset
@@ -45,8 +46,8 @@ structure CompressPlan where
   deriving BEq, DecidableEq, Repr, Inhabited
 
 /-- Map CLI `CompressProfile` to locked Option D2 `Hop4Preset`:
-- `.balanced` → `.cdhz25` (`CDHZ25` 128-bit PQ QROM, `qpow = 34` ZK / `28` `m=22` trans / `32` `m=24` trans)
-- `.compact` | `.fast` → `.v7J` (`v7-J` dyadic Johnson, `qpow = 32` ZK / `28` `m=22` trans / `32` `m=24` trans). -/
+- `.balanced` → `.cdhz25` (`CDHZ25` 128-bit PQ QROM, `qpow = 34` ZK / `28` `m=23` trans / `32` `m=24` trans)
+- `.compact` | `.fast` → `.v7J` (`v7-J` dyadic Johnson, `qpow = 32` ZK / `28` `m=23` trans / `32` `m=24` trans). -/
 def presetOfProfile : CompressProfile → Hop4Preset
   | .balanced => .cdhz25
   | .compact | .fast => .v7J

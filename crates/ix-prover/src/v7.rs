@@ -2359,7 +2359,8 @@ mod tests {
     );
 
     // 4. Hop 1b (Shape 2: flat pair leaf+leaf -> hiding F9 02 v7-zk outer proof).
-    let zk_seed = [0xA7u8; 32];
+    let zk_seed: [u8; 32] =
+      core::array::from_fn(|i| u8::try_from((i * 41 + 0xA7) & 0xFF).unwrap());
     let hop1_zk = aggr_v7zk
       .prove_aggr_v7(
         &hop1_streams,
