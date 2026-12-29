@@ -16,8 +16,13 @@ use ixon::witness::WitnessRequest;
 use serde_json::{Value, json};
 use std::{path::Path, sync::Arc, time::Instant};
 
-/// The prefix of a formal IxVM proof as stored in an `Ixon.Proof`.
-pub const IXVM_MAGIC: &[u8] = b"IXAIUR2\0";
+/// Retired Protocol `v6` magic prefixes rejected fail-closed by [`verify`].
+const RETIRED_V6_MAGIC_PREFIXES: &[&[u8]] = &[
+  b"IXAIUR2\0",
+  b"IXAGGR2\0",
+  b"IXSTARK6\0",
+  &[0xF8, 0x00, 0x00, 0x06],
+];
 
 /// The default host budget in bytes ([`planning::default_budget`]), when
 /// known, logical cores, and GPUs ([`planning::gpu_count`]).
@@ -64,21 +69,32 @@ pub struct Outcome {
 }
 
 /// Verify `proof` of `entry(args)` against the system's circuits on the
-/// CPU. An IxVM proof carries [`IXVM_MAGIC`]; a recursive proof is raw.
-/// Returns the number of trace shards.
+/// CPU. Rejects retired Protocol `v6` proof magic prefixes fail-closed;
+/// strips Pure Protocol `v7` IxVM prefixes when present. Returns the number
+/// of trace shards.
 pub fn verify(
   system: &System,
   entry: &str,
   args: &[u64],
   proof: &[u8],
 ) -> Result<usize, String> {
+  if RETIRED_V6_MAGIC_PREFIXES.iter().any(|pfx| proof.starts_with(pfx)) {
+    return Err(
+      "Protocol v6 proofs (IXAIUR2/IXAGGR2/IXSTARK6/F8) were retired in Ix 0.6.0; re-prove with Pure Protocol v7 (F9 00 / F9 02)"
+        .into(),
+    );
+  }
   let (resolved_entry, bytes) = if ixvm::is_ixvm_entry(entry) {
     if args.len() != 8 {
       return Err("expected eight digest words".into());
     }
     let resolved =
       ixvm::resolve_invocation_entry(system.program().checked(), entry)?;
-    (resolved, proof.strip_prefix(IXVM_MAGIC).ok_or("not a formal Aiur proof")?)
+    let body = proof
+      .strip_prefix(crate::aggregate::IXVM_V7_MAGIC)
+      .or_else(|| proof.strip_prefix(b"IXV7VM0\0"))
+      .ok_or("not a formal Aiur proof")?;
+    (resolved, body)
   } else if RECURSIVE_ENTRIES.contains(&entry) {
     if args.len() != 16 {
       return Err(
@@ -1094,88 +1110,18 @@ pub fn plan(
   Ok(Outcome { status: 0, plan: Some(Planned::of(&batch, true)), report })
 }
 
-/// Prove one IxVM claim with no controller: execute it, plan its proof
-/// within `options` (device and RAM budget), prove it on `threads` threads
-/// (0: the current pool) and write the proof next to `output`. Returns the
-/// status (0, or 75 when no trace-shard plan fits) and a report; a rejected
-/// claim is an error.
+/// Retired Protocol `v6` single-claim prover (`IXAIUR2\0`).
+///
+/// Protocol `v6` proof emission was retired in `Ix 0.6.0`; use
+/// [`crate::v7::V7System::prove_outcome`] for Pure Protocol `v7` (`F9 00`).
 pub fn prove(
-  system: &System,
-  request: &Request,
-  options: &planning::Options,
-  output: &Path,
-  threads: usize,
+  _system: &System,
+  _request: &Request,
+  _options: &planning::Options,
+  _output: &Path,
+  _threads: usize,
 ) -> Result<Outcome, String> {
-  options.validate()?;
-  let program = system.program();
-  crate::register_compiled_traces();
-  let mut backend = system.prover(options.device)?;
-  backend.set_host_workspace_bytes(options.max_ram_bytes.map(|b| b / 4));
-  backend.set_host_ram_limit_bytes(options.max_ram_bytes);
-  if let Some(dir) = crate::aggregate::resolve_prover_spill_dir()? {
-    backend.set_spill_dir(Some(dir));
-  }
-  let start = Instant::now();
-  let ExecutedRequest { entry, args, report: bound_report, record, ran } =
-    bind_and_run(program, Kind::Ixvm, request)?;
-  if !record.output.is_empty() {
-    return Err("claim verifier returned a value".into());
-  }
-  let mut report = json!({"execution_seconds":start.elapsed().as_secs_f64(),
-    "executor":ran, "instructions":record.instructions,
-    "execution_statistics":backend.execution_statistics(&record),
-    "parameters":backend.parameters(),
-    "conjectured_security_bits":backend.parameters().conjectured_bits(),
-    "queries":record.queries.len(), "verified":false});
-  for (key, value) in &bound_report {
-    report[key] = value.clone();
-  }
-  let batch = backend.plan_batch(&record, options)?;
-  report["plan"] = serde_json::to_value(&batch).map_err(|e| e.to_string())?;
-  let planned = Planned::of(&batch, true);
-  if !batch.fits {
-    report["can_split"] = true.into();
-    crate::output::report(output, Kind::Ixvm, &report)?;
-    return Ok(Outcome { status: 75, plan: Some(planned), report });
-  }
-  let layout = batch
-    .layout
-    .as_ref()
-    .ok_or("the proving plan has no incremental layout")?;
-  let prove = || {
-    backend.prove_incremental_timed(
-      &record,
-      &entry,
-      &args,
-      &[],
-      layout,
-      batch.retention(),
-      batch.pipelined,
-    )
-  };
-  let run = if threads == 0 {
-    prove()?
-  } else {
-    rayon::ThreadPoolBuilder::new()
-      .num_threads(threads)
-      .build()
-      .map_err(|e| e.to_string())?
-      .install(prove)?
-  };
-  report["trace_seconds"] = run.trace_seconds.into();
-  report["proving_seconds"] = run.proving_seconds.into();
-  system.check_proof_row_cap(&run.proof)?;
-  let report = crate::output::proof(
-    output,
-    false,
-    Kind::Ixvm,
-    system,
-    &entry,
-    &args,
-    &run.proof,
-    report,
-  )?;
-  Ok(Outcome { status: 0, plan: Some(planned), report })
+  Err(crate::output::retired_v6_proof_error())
 }
 
 /// Execute on the executor selected for this program: its

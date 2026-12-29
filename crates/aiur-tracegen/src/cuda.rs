@@ -72,10 +72,40 @@ pub enum Selection {
 /// Prepended to every launcher symbol.
 pub const SYMBOL_PREFIX: &str = "aiur_tracegen";
 
-/// The largest unit emitted. nvcc's optimizer is superlinear in the length
-/// of a straight-line function, so a larger unit would dominate a bundle's
-/// build; its circuit is left to the interpreter.
+/// The largest unit emitted under explicit [`Selection::Named`]. nvcc's
+/// optimizer is superlinear in the length of a straight-line function, so a
+/// larger unit would dominate a bundle's build; its circuit is left to the
+/// interpreter.
 pub const MAX_UNIT_BYTES: usize = 16 << 20;
+
+/// Default auto-skip byte threshold (`1.5 MiB`) applied under [`Selection::All`]
+/// so massive single-row circuits (e.g. 12-round `B2M16::compress_ref`,
+/// `b2_round2_m1`) skip 20–30+ min `nvcc -O3` compiles and fall back cleanly
+/// via `AIUR_GPU_TRACE=compiled-or-cpu`. Override via
+/// `AIUR_TRACEGEN_MAX_UNIT_BYTES`.
+pub const DEFAULT_AUTO_MAX_UNIT_BYTES: usize = 3 << 19;
+
+/// Default auto-skip line-count threshold (`50,000` lines) applied under
+/// [`Selection::All`]. Override via `AIUR_TRACEGEN_MAX_UNIT_LINES`.
+pub const DEFAULT_AUTO_MAX_UNIT_LINES: usize = 50_000;
+
+fn configured_auto_unit_limits() -> Result<(usize, usize), String> {
+  let max_bytes = match std::env::var("AIUR_TRACEGEN_MAX_UNIT_BYTES") {
+    Ok(raw) if !raw.trim().is_empty() => raw.trim().parse::<usize>().map_err(
+      |e| format!("invalid AIUR_TRACEGEN_MAX_UNIT_BYTES {raw:?}: {e}"),
+    )?,
+    Ok(_) | Err(std::env::VarError::NotPresent) => DEFAULT_AUTO_MAX_UNIT_BYTES,
+    Err(e) => return Err(format!("AIUR_TRACEGEN_MAX_UNIT_BYTES: {e}")),
+  };
+  let max_lines = match std::env::var("AIUR_TRACEGEN_MAX_UNIT_LINES") {
+    Ok(raw) if !raw.trim().is_empty() => raw.trim().parse::<usize>().map_err(
+      |e| format!("invalid AIUR_TRACEGEN_MAX_UNIT_LINES {raw:?}: {e}"),
+    )?,
+    Ok(_) | Err(std::env::VarError::NotPresent) => DEFAULT_AUTO_MAX_UNIT_LINES,
+    Err(e) => return Err(format!("AIUR_TRACEGEN_MAX_UNIT_LINES: {e}")),
+  };
+  Ok((max_bytes.min(MAX_UNIT_BYTES), max_lines))
+}
 
 /// Maximum lookup slots (`callees + roms`) passed by value in `Slots` to stay
 /// comfortably within sm_80's 4 KiB kernel parameter bank alongside the fixed
@@ -111,6 +141,11 @@ pub fn emit(
       }
     }
   }
+  let auto_limits = if matches!(selection, Selection::All) {
+    Some(configured_auto_unit_limits()?)
+  } else {
+    None
+  };
   let mut emitted = Emitted::default();
   for (ci, circuit) in d.circuits.iter().enumerate() {
     let wanted = match selection {
@@ -121,7 +156,7 @@ pub fn emit(
       continue;
     }
     let symbol = format!("{SYMBOL_PREFIX}_{tag}_{ci}");
-    match Unit::circuit(d, &closed, ci, &symbol) {
+    match Unit::circuit(d, &closed, ci, &symbol, auto_limits) {
       Ok(unit) => emitted.circuits.push(unit),
       Err(reason) => {
         if matches!(selection, Selection::Named(_)) {
@@ -321,6 +356,7 @@ impl Unit<'_> {
     closed: &[Option<ClosedForm>],
     ci: usize,
     symbol: &str,
+    auto_limits: Option<(usize, usize)>,
   ) -> Result<CompiledCircuit, String> {
     let circuit = &d.circuits[ci];
     if circuit.members.is_empty() {
@@ -464,6 +500,16 @@ impl Unit<'_> {
         s.len() >> 10,
         MAX_UNIT_BYTES >> 10
       ));
+    }
+    if let Some((max_bytes, max_lines)) = auto_limits {
+      let line_count = s.bytes().filter(|&b| b == b'\n').count();
+      if s.len() >= max_bytes || line_count >= max_lines {
+        return Err(format!(
+          "writer of {} KiB ({line_count} lines) meets/exceeds the Selection::All auto-skip bound ({} KiB / {max_lines} lines); falling back via compiled-or-cpu",
+          s.len() >> 10,
+          max_bytes >> 10,
+        ));
+      }
     }
     Ok(CompiledCircuit {
       name: circuit.name.clone(),
@@ -893,5 +939,12 @@ mod tests {
     assert_eq!(sanitize_comment("foo\r\nbar\\"), "foo  bar");
     assert_eq!(sanitize_comment("a\rb\nc\\\\\\"), "a b c");
     assert_eq!(sanitize_comment("plain::fn_name"), "plain::fn_name");
+  }
+
+  #[test]
+  fn auto_skip_defaults_match_1_5_mib_and_50k_lines() {
+    assert_eq!(DEFAULT_AUTO_MAX_UNIT_BYTES, 1_572_864);
+    assert_eq!(DEFAULT_AUTO_MAX_UNIT_LINES, 50_000);
+    assert!(DEFAULT_AUTO_MAX_UNIT_BYTES < MAX_UNIT_BYTES);
   }
 }

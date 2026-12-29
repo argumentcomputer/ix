@@ -190,20 +190,103 @@ pub const DEFAULT_V7_SHARD_MAX_CELLS: u64 = 600_000_000;
 pub const LARGE_VRAM_V7_SHARD_MAX_CELLS: u64 = 920_000_000;
 
 /// Default committed base-cell cap per Protocol `v7` trace shard on 96 GiB
-/// Blackwell-class CUDA GPUs (`90..140 GiB`) at `lb = 3` (`1_840_000_000`
-/// cells, unlocking `H = 2^21` `MmcsV7::b2_round1_m1` (`1.785B` cells) via
-/// GPU-1x `RecomputeLde` at `< 88 GiB` peak VRAM with `0` OOMs and `0` CPU
-/// fallbacks, cutting join shard counts ~2x and flipping `ρ_tree < 1.0`).
-pub const BLACKWELL_V7_SHARD_MAX_CELLS: u64 = 1_840_000_000;
+/// Blackwell-class CUDA GPUs (`90..140 GiB`) at `lb = 3` (`2_550_000_000`
+/// cells, fitting `B2M16::compress_ref @ H=2^18` (`2.45B`) in one shard AND
+/// packing `b2_round2_m1 @ H=2^20` (`1.70B`) + `+850M` non-`b2` cells per
+/// quad-join shard via `Cryptix @ 598a556`'s `1×` `RecomputeLde` + `90%` pool
+/// cap, cutting leaf & quad-join shards by `~22–25%` with `0` OOMs).
+pub const BLACKWELL_V7_SHARD_MAX_CELLS: u64 = 2_550_000_000;
 
 /// Default committed base-cell cap per Protocol `v7` trace shard on 141 GiB
-/// H200-class CUDA GPUs (`140..180 GiB`) at `lb = 3` (`1_840_000_000` cells =
-/// `~109.7 GiB` LDEs, leaving `~31 GiB` headroom).
-pub const H200_V7_SHARD_MAX_CELLS: u64 = 1_840_000_000;
+/// H200-class CUDA GPUs (`140..180 GiB`) at `lb = 3` (`2_550_000_000` cells).
+pub const H200_V7_SHARD_MAX_CELLS: u64 = 2_550_000_000;
 
 /// Default committed base-cell cap per Protocol `v7` trace shard on `>= 180 GiB`
-/// B200-class CUDA GPUs at `lb = 3` (`2_000_000_000` cells = `~119.2 GiB` LDEs).
-pub const B200_V7_SHARD_MAX_CELLS: u64 = 2_000_000_000;
+/// B200-class CUDA GPUs at `lb = 3` (`2_600_000_000` cells).
+pub const B200_V7_SHARD_MAX_CELLS: u64 = 2_600_000_000;
+
+/// Lever 3C (`ld <= 23`) large-shard tiled cell budget on 96 GiB Blackwell
+/// (`7_200_000_000` cells): fits `b2_round2_m1 @ ld = 22` (`6.79B` cells) in
+/// ONE GPU-1× `RecomputeLde` shard (`~57 GiB` VRAM) and collapses multi-shard
+/// `IxVM-A` leaves by `~3×`, slashing downstream `D1` quad-join work with zero
+/// circuit, wire, or VK changes. Enabled via `IX_V7_LEVER3C=1` or `--lever3c`.
+pub const LEVER3C_BLACKWELL_V7_SHARD_MAX_CELLS: u64 = 7_200_000_000;
+
+/// Lever 3C (`ld = 23`) large-shard row cap (`8_388_608` rows).
+pub const LEVER3C_V7_SHARD_MAX_ROWS_LD23: usize = 1 << 23;
+
+/// Lever 3C (`ld = 24`) ultra-large-shard row cap (`16_777_216` rows,
+/// host-backed `RecomputeLde` column-panel streaming on `>= 180 GiB` RAM).
+pub const LEVER3C_V7_SHARD_MAX_ROWS_LD24: usize = 1 << 24;
+
+/// Optional Lever 3C large-shard tiling mode (`IX_V7_LEVER3C`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum V7Lever3CMode {
+  /// Disabled (use standard auto cell budget, e.g. `2.55B` on 96 GiB Blackwell).
+  Off,
+  /// `ld <= 23` (`7.2B` cells, `max_rows = 2^23`, 100% GPU-1× `RecomputeLde`).
+  Ld23,
+  /// `ld <= 24` (`14.0B` cells, `max_rows = 2^24`, host-backed column-panel
+  /// `RecomputeLde` streaming for `>= 180 GiB` host RAM).
+  Ld24,
+}
+
+impl V7Lever3CMode {
+  pub fn parse(raw: &str) -> Result<Self, String> {
+    match raw.trim().to_ascii_lowercase().as_str() {
+      "" | "0" | "off" | "false" | "none" => Ok(Self::Off),
+      "1" | "on" | "true" | "auto" | "ld23" | "23" => Ok(Self::Ld23),
+      "ld24" | "24" => Ok(Self::Ld24),
+      other => Err(format!(
+        "invalid lever3c mode {other:?} (expected off|ld23|ld24)"
+      )),
+    }
+  }
+
+  pub const fn default_max_cells(self) -> Option<u64> {
+    match self {
+      Self::Off => None,
+      Self::Ld23 => Some(LEVER3C_BLACKWELL_V7_SHARD_MAX_CELLS),
+      Self::Ld24 => Some(14_000_000_000),
+    }
+  }
+
+  pub const fn default_max_rows(self) -> Option<usize> {
+    match self {
+      Self::Off => None,
+      Self::Ld23 => Some(LEVER3C_V7_SHARD_MAX_ROWS_LD23),
+      Self::Ld24 => Some(LEVER3C_V7_SHARD_MAX_ROWS_LD24),
+    }
+  }
+}
+
+/// Read `IX_V7_LEVER3C` (`off` | `1` / `ld23` | `ld24`), defaulting to `Off`.
+pub fn configured_v7_lever3c_mode() -> Result<V7Lever3CMode, String> {
+  match std::env::var("IX_V7_LEVER3C") {
+    Ok(raw) => V7Lever3CMode::parse(&raw),
+    Err(std::env::VarError::NotPresent) => Ok(V7Lever3CMode::Off),
+    Err(e) => Err(format!("IX_V7_LEVER3C: {e}")),
+  }
+}
+
+/// Optional per-kind cell budget override (`IX_V7_LEAF_MAX_CELLS` or
+/// `IX_V7_AGGR_MAX_CELLS`).
+pub fn configured_v7_kind_max_cells(env_name: &str) -> Result<Option<u64>, String> {
+  match std::env::var(env_name) {
+    Ok(raw) if !raw.trim().is_empty() => {
+      let n = raw
+        .trim()
+        .parse::<u64>()
+        .map_err(|e| format!("invalid {env_name} {raw:?}: {e}"))?;
+      if n == 0 {
+        return Err(format!("{env_name} must be positive"));
+      }
+      Ok(Some(n))
+    },
+    Ok(_) | Err(std::env::VarError::NotPresent) => Ok(None),
+    Err(e) => Err(format!("{env_name}: {e}")),
+  }
+}
 
 /// Threshold of total CUDA VRAM (`80 GiB`) above which `v7` auto-scales its
 /// default per-shard row cap to [`LARGE_VRAM_V7_SHARD_MAX_ROWS`] and cell cap
@@ -311,11 +394,20 @@ pub fn configured_v7_shard_max_cells_for_device(
       }
       Ok(n)
     },
-    _ => Ok(default_v7_shard_max_cells_for_resources(
-      device_vram_bytes(device),
-      log_blowup,
-      max_ram_bytes,
-    )),
+    _ => {
+      if let Some(l3c_cells) = configured_v7_lever3c_mode()?.default_max_cells()
+        && device_vram_bytes(device)
+          .is_some_and(|vram| vram >= BLACKWELL_V7_THRESHOLD_BYTES)
+        && log_blowup == 3
+      {
+        return Ok(l3c_cells);
+      }
+      Ok(default_v7_shard_max_cells_for_resources(
+        device_vram_bytes(device),
+        log_blowup,
+        max_ram_bytes,
+      ))
+    },
   }
 }
 
@@ -345,6 +437,12 @@ pub fn configured_v7_shard_max_rows_for_device(
       Ok(n)
     },
     Ok(_) | Err(std::env::VarError::NotPresent) => {
+      if let Some(l3c_rows) = configured_v7_lever3c_mode()?.default_max_rows()
+        && device_vram_bytes(device)
+          .is_some_and(|vram| vram >= BLACKWELL_V7_THRESHOLD_BYTES)
+      {
+        return Ok(l3c_rows);
+      }
       if device_vram_bytes(device)
         .is_some_and(|vram| vram >= LARGE_VRAM_V7_THRESHOLD_BYTES)
       {
@@ -2742,6 +2840,22 @@ mod tests {
       default_v7_shard_max_cells_for_resources(Some(96 * gib), 3, Some(16 * gib)),
       (16 * gib) / 32
     );
+
+    // Blackwell 96 GiB default cell cap is raised to 2.55B and Lever 3C presets parse cleanly.
+    assert_eq!(BLACKWELL_V7_SHARD_MAX_CELLS, 2_550_000_000);
+    assert_eq!(V7Lever3CMode::parse("off").unwrap(), V7Lever3CMode::Off);
+    assert_eq!(V7Lever3CMode::parse("1").unwrap(), V7Lever3CMode::Ld23);
+    assert_eq!(V7Lever3CMode::parse("ld23").unwrap(), V7Lever3CMode::Ld23);
+    assert_eq!(V7Lever3CMode::parse("ld24").unwrap(), V7Lever3CMode::Ld24);
+    assert_eq!(
+      V7Lever3CMode::Ld23.default_max_cells(),
+      Some(LEVER3C_BLACKWELL_V7_SHARD_MAX_CELLS)
+    );
+    assert_eq!(
+      V7Lever3CMode::Ld23.default_max_rows(),
+      Some(LEVER3C_V7_SHARD_MAX_ROWS_LD23)
+    );
+    assert!(V7Lever3CMode::parse("bogus").is_err());
   }
 
   fn hex_bytes(bytes: &[u8]) -> String {

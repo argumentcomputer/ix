@@ -1598,14 +1598,49 @@ impl Hypergraph {
   /// some other block); singleton nets are omitted as they can never be cut.
   pub fn from_profile(profile: &BlockProfile) -> Hypergraph {
     let n = profile.num_blocks();
-    let vweight: Vec<u64> =
-      (0..n as u32).map(|i| block_step_cost(profile.block(i))).collect();
+    let (cons_row, cons_col) = profile.consumers_csr();
+    let has_empirical = profile.has_empirical_ops();
+    let has_static_signals = !profile.cost_signals.is_empty();
+    let vweight: Vec<u64> = (0..n as u32)
+      .map(|i| {
+        let base = block_step_cost(profile.block(i));
+        if has_empirical
+          || !has_static_signals
+          || profile.is_outside_logic(i)
+          || base == 0
+        {
+          return base;
+        }
+        // Static cross-boundary weighting: live 64-byte `B2M16` `IxVM-A`
+        // telemetry shows `r(cross_MB, rec_GB) = +0.605` vs `r(own_MB, rec_GB)
+        // = -0.016` (`shards ≈ 3.35 + 0.129*own_MB + 0.204*cross_MB`). Only
+        // shared producers (`deg >= 2` consumers) can cross shard boundaries;
+        // weight each vertex by its amortized shared incoming producer bytes
+        // (`size(p) / (1 + log2(deg))`) so recursive bisection allocates
+        // smaller `own_MB` to late cross-heavy shards BEFORE F52 cuts freeze,
+        // without distorting private 1-to-1 dependency chains.
+        let mut cross_bytes_est = 0u64;
+        for &p in profile.producers(i) {
+          let deg =
+            cons_row[p as usize + 1].saturating_sub(cons_row[p as usize]);
+          if deg < 2 {
+            continue;
+          }
+          let discount = u64::from(deg.ilog2()) + 1;
+          cross_bytes_est = cross_bytes_est
+            .saturating_add(u64::from(profile.block(p).serialized_size) / discount);
+        }
+        let cross_weight = COST_PER_SUBST
+          .saturating_mul(cross_bytes_est)
+          .min(base.saturating_mul(2));
+        base.saturating_add(cross_weight)
+      })
+      .collect();
     let mega_isolated: Vec<bool> = (0..n as u32)
       .map(|i| profile.is_mega_isolated(i, DEFAULT_TARGET_TRACE_CELLS))
       .collect();
     let serialized_size: Vec<u32> =
       (0..n as u32).map(|i| profile.block(i).serialized_size).collect();
-    let (cons_row, cons_col) = profile.consumers_csr();
     let mut net_weight = Vec::new();
     let mut net_pins = Vec::new();
     for p in 0..n {
@@ -4175,8 +4210,13 @@ impl<'a> Cur<'a> {
 pub const STATIC_OWNED_PER_BYTE: f64 = 28_201.0;
 /// See [`STATIC_OWNED_PER_BYTE`].
 pub const STATIC_OWNED_SUPERLINEAR: f64 = 681.08;
-/// See [`STATIC_OWNED_PER_BYTE`].
-pub const STATIC_FRONTIER_PER_BYTE: f64 = 38_000.0;
+/// See [`STATIC_OWNED_PER_BYTE`]. Raised from `38_000.0` → `62_000.0` (`+63%`,
+/// exceeding typical `~58_600/B` owned weight on 2 KiB Mathlib blocks) based on
+/// live 64-byte `B2M16` `IxVM-A` `Mathlib-128` telemetry (`shards = 3.351 +
+/// 0.129·own_MB + 0.204·cross_MB`, `r(cross_MB, rec_GB) = +0.605` vs
+/// `r(own_MB, rec_GB) = -0.016`) so `rebalance_static` actively balances
+/// cross-shard frontier ingress bytes alongside owned bytes.
+pub const STATIC_FRONTIER_PER_BYTE: f64 = 62_000.0;
 
 /// Reference point for the profile-free shard-count seed: Mathlib's static
 /// owned-side score under this model. At a 400 GiB prover budget, 233 seed

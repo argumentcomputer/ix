@@ -36,9 +36,11 @@ use crate::{
   load_program,
   protocol::ProtocolMode,
   v7::{
-    DEFAULT_V7_SHARD_MAX_ROWS, V7System, V7ZkSystem, configured_v7_params,
-    configured_v7_retention, configured_v7_shard_max_rows_for_device,
-    parse_v7_arity, parse_v7_params, v7_params_label,
+    DEFAULT_V7_SHARD_MAX_ROWS, V7Lever3CMode, V7System, V7ZkSystem,
+    configured_v7_kind_max_cells, configured_v7_lever3c_mode,
+    configured_v7_params, configured_v7_retention,
+    configured_v7_shard_max_rows_for_device, parse_v7_arity, parse_v7_params,
+    v7_params_label,
   },
   whir::{
     WHIR_DEFAULT_QUERY_POW_BITS, WhirConfig, WhirDevice, WhirMode, WhirPreset,
@@ -412,7 +414,20 @@ pub fn run_e2e_prove(
   let mut whir_qpow: usize = WHIR_DEFAULT_QUERY_POW_BITS;
   let mut v7_params = configured_v7_params()?;
   let mut v7_max_cells: Option<u64> = None;
+  let mut v7_leaf_max_cells: Option<u64> =
+    configured_v7_kind_max_cells("IX_V7_LEAF_MAX_CELLS")?;
+  let mut v7_aggr_max_cells: Option<u64> =
+    configured_v7_kind_max_cells("IX_V7_AGGR_MAX_CELLS")?;
+  let mut lever3c = configured_v7_lever3c_mode()?;
   let mut shard_max_rows_override: Option<usize> = None;
+  let mut shard_max_rows_leaf: Option<usize> =
+    configured_v7_kind_max_cells("IX_V7_LEAF_MAX_ROWS")?
+      .map(|n| usize::try_from(n).map_err(|_| "IX_V7_LEAF_MAX_ROWS overflow".to_owned()))
+      .transpose()?;
+  let mut shard_max_rows_aggr: Option<usize> =
+    configured_v7_kind_max_cells("IX_V7_AGGR_MAX_ROWS")?
+      .map(|n| usize::try_from(n).map_err(|_| "IX_V7_AGGR_MAX_ROWS overflow".to_owned()))
+      .transpose()?;
   let mut retention = configured_v7_retention().unwrap_or(V7Retention::Drop);
 
   while let Some(arg) = args.next() {
@@ -444,6 +459,30 @@ pub fn run_e2e_prove(
           return Err("--v7-max-cells must be positive".into());
         }
         v7_max_cells = Some(n);
+      },
+      "--v7-leaf-max-cells" => {
+        let s = args.next().ok_or("--v7-leaf-max-cells requires N")?;
+        let n: u64 = s
+          .parse()
+          .map_err(|e| format!("invalid --v7-leaf-max-cells {s:?}: {e}"))?;
+        if n == 0 {
+          return Err("--v7-leaf-max-cells must be positive".into());
+        }
+        v7_leaf_max_cells = Some(n);
+      },
+      "--v7-aggr-max-cells" => {
+        let s = args.next().ok_or("--v7-aggr-max-cells requires N")?;
+        let n: u64 = s
+          .parse()
+          .map_err(|e| format!("invalid --v7-aggr-max-cells {s:?}: {e}"))?;
+        if n == 0 {
+          return Err("--v7-aggr-max-cells must be positive".into());
+        }
+        v7_aggr_max_cells = Some(n);
+      },
+      "--lever3c" => {
+        let s = args.next().ok_or("--lever3c requires off|ld23|ld24")?;
+        lever3c = V7Lever3CMode::parse(&s)?;
       },
       "--lanes" => {
         let s = args.next().ok_or("--lanes requires N")?;
@@ -503,6 +542,16 @@ pub fn run_e2e_prove(
         shard_max_rows_override =
           Some(s.parse().map_err(|e| format!("invalid --shard-max-rows {s:?}: {e}"))?);
       },
+      "--v7-leaf-max-rows" => {
+        let s = args.next().ok_or("--v7-leaf-max-rows requires N")?;
+        shard_max_rows_leaf =
+          Some(s.parse().map_err(|e| format!("invalid --v7-leaf-max-rows {s:?}: {e}"))?);
+      },
+      "--v7-aggr-max-rows" => {
+        let s = args.next().ok_or("--v7-aggr-max-rows requires N")?;
+        shard_max_rows_aggr =
+          Some(s.parse().map_err(|e| format!("invalid --v7-aggr-max-rows {s:?}: {e}"))?);
+      },
       "--retention" => {
         let s = args.next().ok_or("--retention requires drop|retain|drop-all")?;
         retention = match s.to_ascii_lowercase().as_str() {
@@ -517,9 +566,16 @@ pub fn run_e2e_prove(
   }
   let shard_max_rows = match shard_max_rows_override {
     Some(r) => r,
-    None => configured_v7_shard_max_rows_for_device(device)
-      .unwrap_or(DEFAULT_V7_SHARD_MAX_ROWS),
+    None => lever3c.default_max_rows().unwrap_or_else(|| {
+      configured_v7_shard_max_rows_for_device(device)
+        .unwrap_or(DEFAULT_V7_SHARD_MAX_ROWS)
+    }),
   };
+  if v7_max_cells.is_none()
+    && let Some(l3c_cells) = lever3c.default_max_cells()
+  {
+    v7_max_cells = Some(l3c_cells);
+  }
 
   let ixe_path = ixe_path.ok_or("--ixe is required")?;
   let ixes_path = ixes_path.ok_or("--ixes is required")?;
@@ -533,23 +589,38 @@ pub fn run_e2e_prove(
 
   let t_total = Instant::now();
   let t_load = Instant::now();
-  let env = Env::get_anon_mmap(&ixe_path)?;
-  let manifest_bytes =
-    fs::read(&ixes_path).map_err(|e| format!("read {}: {e}", ixes_path.display()))?;
-  let manifest = ShardManifest::from_bytes(&manifest_bytes)?;
+  // Overlap `.ixe` mmap + safe-constant scan with `ixvm.ixa` and `aggr.ixa`
+  // program loading / trace-plan construction to cut cold startup time.
+  let (env, manifest, safe_consts, unsafe_consts, ixvm_prog, aggr_prog) =
+    std::thread::scope(|s| -> Result<_, String> {
+      let ixvm_h = s.spawn(|| load_program(&ixvm_path));
+      let aggr_h = s.spawn(|| load_program(&aggr_path));
+      let manifest_h = s.spawn(|| -> Result<ShardManifest, String> {
+        let manifest_bytes = fs::read(&ixes_path)
+          .map_err(|e| format!("read {}: {e}", ixes_path.display()))?;
+        ShardManifest::from_bytes(&manifest_bytes)
+      });
+      let env = Env::get_anon_mmap(&ixe_path)?;
+      let keys: Vec<Address> =
+        env.consts.iter().map(|entry| entry.key().clone()).collect();
+      use rayon::prelude::*;
+      let (safe_consts, unsafe_consts) = keys
+        .par_iter()
+        .map(|k| if outside_logic_at(&env, k) { (0usize, 1usize) } else { (1usize, 0usize) })
+        .reduce(|| (0, 0), |a, b| (a.0 + b.0, a.1 + b.1));
+      let manifest = manifest_h
+        .join()
+        .map_err(|_| "manifest loader thread panicked".to_string())??;
+      let ixvm_prog = ixvm_h
+        .join()
+        .map_err(|_| "ixvm loader thread panicked".to_string())??;
+      let aggr_prog = aggr_h
+        .join()
+        .map_err(|_| "aggr loader thread panicked".to_string())??;
+      Ok((env, manifest, safe_consts, unsafe_consts, ixvm_prog, aggr_prog))
+    })?;
   let non_empty_shards =
     manifest.shards.iter().filter(|s| !s.blocks.is_empty()).count();
-  let mut safe_consts = 0usize;
-  let mut unsafe_consts = 0usize;
-  for entry in env.consts.iter() {
-    if outside_logic_at(&env, entry.key()) {
-      unsafe_consts += 1;
-    } else {
-      safe_consts += 1;
-    }
-  }
-  let ixvm_prog = load_program(&ixvm_path)?;
-  let aggr_prog = load_program(&aggr_path)?;
   let load_ms = t_load.elapsed().as_secs_f64() * 1000.0;
   eprintln!(
     "[e2e-prove] loaded ixe={} ({} consts: {} safe, {} outside-logic), manifest={} shards ({} non-empty), ixvm={} ({}), aggr={} ({}) in {:.1}ms",
@@ -619,7 +690,11 @@ pub fn run_e2e_prove(
         mode: protocol,
         terminal_whir: None,
         shard_max_cells: v7_max_cells,
+        shard_max_cells_leaf: v7_leaf_max_cells,
+        shard_max_cells_aggr: v7_aggr_max_cells,
         shard_max_rows,
+        shard_max_rows_leaf,
+        shard_max_rows_aggr,
         retention,
         zk_seed: Some(zk_seed.to_vec()),
       };
@@ -1204,6 +1279,8 @@ pub fn run_submanifest(
   let mut shard_ids: Option<Vec<u32>> = None;
   let mut smallest: Option<usize> = None;
   let mut range: Option<(usize, usize)> = None;
+  let mut coalesce: Option<usize> = None;
+  let mut ixe_path: Option<PathBuf> = None;
   let mut min_blocks: usize = 1;
 
   while let Some(arg) = args.next() {
@@ -1231,6 +1308,18 @@ pub fn run_submanifest(
           .map_err(|e| format!("invalid range hi {hi_s:?}: {e}"))?;
         range = Some((lo, hi));
       },
+      "--coalesce" => {
+        let s = args.next().ok_or("--coalesce requires K")?;
+        let k: usize =
+          s.parse().map_err(|e| format!("invalid --coalesce {s:?}: {e}"))?;
+        if k == 0 {
+          return Err("--coalesce must be positive".into());
+        }
+        coalesce = Some(k);
+      },
+      "--ixe" => {
+        ixe_path = Some(PathBuf::from(args.next().ok_or("--ixe requires path")?));
+      },
       "--min-blocks" => {
         let s = args.next().ok_or("--min-blocks requires N")?;
         min_blocks =
@@ -1244,7 +1333,7 @@ pub fn run_submanifest(
   }
   if pos.len() != 2 {
     return Err(
-      "usage: ix-prover submanifest IN.ixes OUT.ixes [--shards ID,... | --smallest K | --range LO..HI] [--min-blocks N]"
+      "usage: ix-prover submanifest IN.ixes OUT.ixes [--shards ID,... | --smallest K | --range LO..HI | --coalesce K --ixe ENV.ixe] [--min-blocks N]"
         .into(),
     );
   }
@@ -1253,6 +1342,89 @@ pub fn run_submanifest(
   let bytes =
     fs::read(in_path).map_err(|e| format!("read {}: {e}", in_path.display()))?;
   let manifest = ShardManifest::from_bytes(&bytes)?;
+
+  if let Some(group_size) = coalesce {
+    fn collect_leaves(node: &ixon::shard::AggNode, out: &mut Vec<u32>) {
+      match node {
+        ixon::shard::AggNode::Leaf(id) => out.push(*id),
+        ixon::shard::AggNode::Internal(l, r) => {
+          collect_leaves(l, out);
+          collect_leaves(r, out);
+        },
+      }
+    }
+    let ordered_ids: Vec<u32> = if let Some(ref tree) = manifest.tree {
+      let mut ids = Vec::with_capacity(manifest.shards.len());
+      collect_leaves(tree, &mut ids);
+      ids
+    } else {
+      manifest.shards.iter().map(|s| s.id).collect()
+    };
+    let by_id: std::collections::HashMap<u32, usize> = manifest
+      .shards
+      .iter()
+      .enumerate()
+      .map(|(idx, s)| (s.id, idx))
+      .collect();
+    let new_n = ordered_ids.len().div_ceil(group_size);
+    let ixe = ixe_path.ok_or("--coalesce requires --ixe ENV.ixe")?;
+    let env = Env::get_anon_mmap(&ixe)?;
+    let profile = ixon::shard::static_block_profile(&env);
+    let mut block_to_new: std::collections::HashMap<Address, u32> =
+      std::collections::HashMap::with_capacity(profile.num_blocks());
+    for (pos, &orig_id) in ordered_ids.iter().enumerate() {
+      let new_id = u32::try_from(pos / group_size)
+        .map_err(|_| "coalesced shard id overflow")?;
+      let orig_idx = *by_id
+        .get(&orig_id)
+        .ok_or_else(|| format!("tree leaf id {orig_id} missing from manifest"))?;
+      for &addr in &manifest.shards[orig_idx].blocks {
+        block_to_new.insert(addr, new_id);
+      }
+    }
+    let mut shard_of = vec![0u32; profile.num_blocks()];
+    for b in 0..profile.num_blocks() {
+      let addr = profile.block(b as u32).addr;
+      shard_of[b] = *block_to_new.get(&addr).ok_or_else(|| {
+        format!("block {addr} in env missing from input manifest")
+      })?;
+    }
+    let coalesced = ShardManifest::build(&profile, &shard_of, new_n);
+    let back = ixon::shard::count_f52_backward_edges(&profile, &coalesced);
+    if back != 0 {
+      return Err(format!(
+        "coalesced manifest introduced {back} F52 backward edges"
+      ));
+    }
+    let metrics = ixon::shard::measure_partition_overhead(&profile, &coalesced);
+    let out_bytes = coalesced.to_bytes();
+    if let Some(parent) = out_path.parent()
+      && !parent.as_os_str().is_empty()
+    {
+      fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+    }
+    fs::write(out_path, &out_bytes)
+      .map_err(|e| format!("write {}: {e}", out_path.display()))?;
+    println!(
+      "{}",
+      json!({
+        "in": in_path.display().to_string(),
+        "out": out_path.display().to_string(),
+        "coalesce_group": group_size,
+        "in_shards": ordered_ids.len(),
+        "out_shards": coalesced.num_shards,
+        "nonempty_shards": metrics.nonempty_shards,
+        "f52_backward_edges": back,
+        "total_cross_mb": metrics.total_cross_ingress_bytes as f64 / 1e6,
+        "cross_overhead_pct": metrics.cross_byte_overhead_ratio * 100.0,
+        "record_spread": metrics.record_spread,
+        "static_cost_spread": metrics.static_cost_spread,
+        "own_mb": coalesced.shards.iter().map(|s| s.own_size as f64 / 1e6).collect::<Vec<_>>(),
+        "cross_mb": coalesced.shards.iter().map(|s| s.cross_ingress as f64 / 1e6).collect::<Vec<_>>(),
+      })
+    );
+    return Ok(());
+  }
 
   let picked: Vec<usize> = if let Some(ids) = shard_ids {
     ids
@@ -1356,7 +1528,20 @@ pub fn run_subtree_prove(
   let mut whir_qpow: usize = WHIR_DEFAULT_QUERY_POW_BITS;
   let mut v7_params = configured_v7_params()?;
   let mut v7_max_cells: Option<u64> = None;
+  let mut v7_leaf_max_cells: Option<u64> =
+    configured_v7_kind_max_cells("IX_V7_LEAF_MAX_CELLS")?;
+  let mut v7_aggr_max_cells: Option<u64> =
+    configured_v7_kind_max_cells("IX_V7_AGGR_MAX_CELLS")?;
+  let mut lever3c = configured_v7_lever3c_mode()?;
   let mut shard_max_rows_override: Option<usize> = None;
+  let mut shard_max_rows_leaf: Option<usize> =
+    configured_v7_kind_max_cells("IX_V7_LEAF_MAX_ROWS")?
+      .map(|n| usize::try_from(n).map_err(|_| "IX_V7_LEAF_MAX_ROWS overflow".to_owned()))
+      .transpose()?;
+  let mut shard_max_rows_aggr: Option<usize> =
+    configured_v7_kind_max_cells("IX_V7_AGGR_MAX_ROWS")?
+      .map(|n| usize::try_from(n).map_err(|_| "IX_V7_AGGR_MAX_ROWS overflow".to_owned()))
+      .transpose()?;
   let mut retention = configured_v7_retention().unwrap_or(V7Retention::Drop);
 
   while let Some(arg) = args.next() {
@@ -1388,6 +1573,30 @@ pub fn run_subtree_prove(
           return Err("--v7-max-cells must be positive".into());
         }
         v7_max_cells = Some(n);
+      },
+      "--v7-leaf-max-cells" => {
+        let s = args.next().ok_or("--v7-leaf-max-cells requires N")?;
+        let n: u64 = s
+          .parse()
+          .map_err(|e| format!("invalid --v7-leaf-max-cells {s:?}: {e}"))?;
+        if n == 0 {
+          return Err("--v7-leaf-max-cells must be positive".into());
+        }
+        v7_leaf_max_cells = Some(n);
+      },
+      "--v7-aggr-max-cells" => {
+        let s = args.next().ok_or("--v7-aggr-max-cells requires N")?;
+        let n: u64 = s
+          .parse()
+          .map_err(|e| format!("invalid --v7-aggr-max-cells {s:?}: {e}"))?;
+        if n == 0 {
+          return Err("--v7-aggr-max-cells must be positive".into());
+        }
+        v7_aggr_max_cells = Some(n);
+      },
+      "--lever3c" => {
+        let s = args.next().ok_or("--lever3c requires off|ld23|ld24")?;
+        lever3c = V7Lever3CMode::parse(&s)?;
       },
       "--device" => {
         let s = args.next().ok_or("--device requires D or cpu")?;
@@ -1450,6 +1659,16 @@ pub fn run_subtree_prove(
         shard_max_rows_override =
           Some(s.parse().map_err(|e| format!("invalid --shard-max-rows {s:?}: {e}"))?);
       },
+      "--v7-leaf-max-rows" => {
+        let s = args.next().ok_or("--v7-leaf-max-rows requires N")?;
+        shard_max_rows_leaf =
+          Some(s.parse().map_err(|e| format!("invalid --v7-leaf-max-rows {s:?}: {e}"))?);
+      },
+      "--v7-aggr-max-rows" => {
+        let s = args.next().ok_or("--v7-aggr-max-rows requires N")?;
+        shard_max_rows_aggr =
+          Some(s.parse().map_err(|e| format!("invalid --v7-aggr-max-rows {s:?}: {e}"))?);
+      },
       "--retention" => {
         let s = args.next().ok_or("--retention requires drop|retain|drop-all")?;
         retention = match s.to_ascii_lowercase().as_str() {
@@ -1464,9 +1683,16 @@ pub fn run_subtree_prove(
   }
   let shard_max_rows = match shard_max_rows_override {
     Some(r) => r,
-    None => configured_v7_shard_max_rows_for_device(device)
-      .unwrap_or(DEFAULT_V7_SHARD_MAX_ROWS),
+    None => lever3c.default_max_rows().unwrap_or_else(|| {
+      configured_v7_shard_max_rows_for_device(device)
+        .unwrap_or(DEFAULT_V7_SHARD_MAX_ROWS)
+    }),
   };
+  if v7_max_cells.is_none()
+    && let Some(l3c_cells) = lever3c.default_max_cells()
+  {
+    v7_max_cells = Some(l3c_cells);
+  }
 
   let ixe_path = ixe_path.ok_or("--ixe is required")?;
   let ixes_path = ixes_path.ok_or("--ixes is required")?;
@@ -1581,7 +1807,11 @@ pub fn run_subtree_prove(
         mode: protocol,
         terminal_whir: None,
         shard_max_cells: v7_max_cells,
+        shard_max_cells_leaf: v7_leaf_max_cells,
+        shard_max_cells_aggr: v7_aggr_max_cells,
         shard_max_rows,
+        shard_max_rows_leaf,
+        shard_max_rows_aggr,
         retention,
         zk_seed: Some(zk_seed.to_vec()),
       };

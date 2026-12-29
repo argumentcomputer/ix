@@ -53,8 +53,18 @@ fn wrap_check(
   let key = std::fs::read(key_path).map_err(|e| e.to_string())?;
   let claims = std::fs::read(claims_path).map_err(|e| e.to_string())?;
   let proof_file = std::fs::read(proof_path).map_err(|e| e.to_string())?;
-  let raw_proof =
-    proof_file.strip_prefix(tools::IXVM_MAGIC).unwrap_or(&proof_file);
+  if proof_file.starts_with(b"IXAIUR2\0")
+    || proof_file.starts_with(b"IXAGGR2\0")
+  {
+    return Err(
+      "Protocol v6 proofs (IXAIUR2/IXAGGR2) were retired in Ix 0.6.0; re-prove with Pure Protocol v7"
+        .into(),
+    );
+  }
+  let raw_proof = proof_file
+    .strip_prefix(ix_prover::aggregate::IXVM_V7_MAGIC)
+    .or_else(|| proof_file.strip_prefix(b"IXV7VM0\0"))
+    .unwrap_or(&proof_file);
   let key_digest = *blake3::hash(&key).as_bytes();
   let input = stark_verifier::compress_wrap::Input::from_bytes_with_row_cap(
     &key, key_digest, &claims, raw_proof, row_cap,

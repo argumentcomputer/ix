@@ -198,6 +198,21 @@ unsafe extern "C" {
     free_bytes: *mut usize,
     total_bytes: *mut usize,
   ) -> i32;
+  fn cudaSetDevice(device: i32) -> i32;
+  fn cudaMemGetInfo(free: *mut usize, total: *mut usize) -> i32;
+  fn cudaDeviceGetDefaultMemPool(
+    mem_pool: *mut *mut c_void,
+    device: i32,
+  ) -> i32;
+  fn cudaMemPoolSetAttribute(
+    mem_pool: *mut c_void,
+    attr: i32,
+    value: *mut c_void,
+  ) -> i32;
+  fn cudaMemPoolTrimTo(
+    mem_pool: *mut c_void,
+    min_bytes_to_keep: usize,
+  ) -> i32;
   fn aiur_gpu_population_threads() -> u64;
   fn aiur_gpu_malloc(
     device: i32,
@@ -321,6 +336,81 @@ pub(super) fn device_total_bytes(device: i32) -> Option<u64> {
   // SAFETY: both output pointers refer to initialized, writable values.
   let status = unsafe { aiur_gpu_memory_info(device, &mut free, &mut total) };
   (status == 0 && total > 0).then_some(total as u64)
+}
+
+/// Raw driver-free VRAM bytes on `device` from `cudaMemGetInfo`, EXCLUDING
+/// idle pages held inside `cudaMallocAsync`'s default mempool. Synchronous
+/// `cudaMalloc` allocations (`ResidentLde`, `shifted_coeffs_from_trace`,
+/// `quotient`) can only draw from this pool; when it falls below a stage's
+/// requirement, trimming the async mempool returns unused pages to the driver.
+pub(super) fn device_driver_free_bytes(device: i32) -> Option<u64> {
+  let (mut free, mut total) = (0usize, 0usize);
+  // SAFETY: `cudaSetDevice` and `cudaMemGetInfo` write valid `usize` outputs.
+  let status = unsafe {
+    let s = cudaSetDevice(device);
+    if s != 0 {
+      return None;
+    }
+    cudaMemGetInfo(&mut free, &mut total)
+  };
+  (status == 0 && total > 0).then_some(free as u64)
+}
+
+/// CUDA `cudaMemPoolAttrReleaseThreshold` attribute tag (`driver_types.h`).
+const CUDA_MEM_POOL_ATTR_RELEASE_THRESHOLD: i32 = 0x4;
+
+/// Default upper bound on retained unused pages in the CUDA async mempool
+/// (`min(total_vram / 24, 4 GiB)`): keeps a hot 4 GiB pool for `sppark` and
+/// `v7_kernels` while guaranteeing `device_memory_info()` never overreports
+/// Keep CUDA's default async mempool warm up to 85% of VRAM (overridable via
+/// `AIUR_CUDA_MEMPOOL_CAP_MIB`) so `cudaMallocAsync` / `cudaFreeAsync` across
+/// `ResidentLde`, `sppark`, and `v7_kernels` recycle scratch pages in
+/// microseconds without OS VM teardown/remap churn; synchronous `cudaMalloc`
+/// callers (`DeviceRecord`, `cuda_malloc_retry_trim`) trim on OOM retry.
+pub(super) fn cap_default_mempool(device: i32) {
+  let Some(total) = device_total_bytes(device) else {
+    return;
+  };
+  let cap: u64 = std::env::var("AIUR_CUDA_MEMPOOL_CAP_MIB")
+    .ok()
+    .and_then(|raw| raw.trim().parse::<u64>().ok())
+    .map(|mib| mib.saturating_mul(1 << 20))
+    .unwrap_or_else(|| (total / 100).saturating_mul(85));
+  // SAFETY: valid CUDA runtime calls with initialized stack pointers.
+  unsafe {
+    if cudaSetDevice(device) != 0 {
+      return;
+    }
+    let mut pool: *mut c_void = std::ptr::null_mut();
+    if cudaDeviceGetDefaultMemPool(&mut pool, device) == 0 && !pool.is_null() {
+      let mut threshold = cap;
+      let _ = cudaMemPoolSetAttribute(
+        pool,
+        CUDA_MEM_POOL_ATTR_RELEASE_THRESHOLD,
+        (&mut threshold as *mut u64).cast::<c_void>(),
+      );
+      if device_driver_free_bytes(device).is_some_and(|free| free < total / 10) {
+        let keep = usize::try_from(cap).unwrap_or(usize::MAX);
+        let _ = cudaMemPoolTrimTo(pool, keep);
+      }
+    }
+  }
+}
+
+/// Trims unused cached pages in `device`'s default async mempool down to
+/// `keep_bytes`, returning the excess to the CUDA driver for synchronous
+/// `cudaMalloc` without touching live allocations.
+pub(super) fn trim_default_mempool(device: i32, keep_bytes: usize) {
+  // SAFETY: valid CUDA runtime calls with initialized stack pointers.
+  unsafe {
+    if cudaSetDevice(device) != 0 {
+      return;
+    }
+    let mut pool: *mut c_void = std::ptr::null_mut();
+    if cudaDeviceGetDefaultMemPool(&mut pool, device) == 0 && !pool.is_null() {
+      let _ = cudaMemPoolTrimTo(pool, keep_bytes);
+    }
+  }
 }
 
 /// CUDA runtime status code for `cudaErrorMemoryAllocation`.
@@ -1316,6 +1406,30 @@ fn encode_depth(
   Some(())
 }
 
+/// Whether a member of function circuit `ci` has depth gap slots, whose
+/// range-table counts are tallied by the GPU bytecode interpreter.
+fn circuit_has_gaps<B: WitnessField>(
+  backend: &Backend<'_, '_, B>,
+  ci: usize,
+) -> bool {
+  backend.members[ci].iter().any(|&f| {
+    backend.plan.depth.fills[backend.plan.members[f]]
+      .slots
+      .iter()
+      .any(|slot| matches!(slot.kind, DepthKind::Gap(_)))
+  })
+}
+
+/// Hint channels supported directly by `aiur-tracegen` compiled CUDA writers
+/// even though the GPU bytecode interpreter (`cuda/population.cu`) does not
+/// implement them.
+fn is_compiled_only_hint(channel: &str) -> bool {
+  matches!(
+    channel,
+    "u64.add2" | "u64.add3" | "goldilocks.inverse" | "goldilocks.ext5_inverse"
+  )
+}
+
 /// Whether a member of function circuit `ci` has a depth column or depth
 /// slots.
 #[cfg(test)]
@@ -1958,6 +2072,36 @@ impl DevicePlans {
           _ => unreachable!(),
         };
         let mut plans = Self::select(backend, allowlist()?.as_deref())?;
+        // Compiled CUDA writers (`aiur-tracegen`) inline word hints such as
+        // `u64.add2`/`u64.add3` and `goldilocks.{inverse,ext5_inverse}` and
+        // have no interpreter bytecode encoding limits, so allow non-gap
+        // circuits whose only interpreter blockers are compiled-only hints or
+        // encoding limits to bind against a matching compiled bundle.
+        let interp_circuits = plans.circuits.clone();
+        let mut compiled_only_candidates = vec![false; plans.circuits.len()];
+        for (ci, members) in backend.members.iter().enumerate() {
+          if plans.circuits[ci] || !plans.selected[ci] || members.is_empty() {
+            continue;
+          }
+          if circuit_has_gaps(backend, ci) {
+            continue;
+          }
+          let eligible = members.iter().all(|&f| {
+            plans.programs[f].is_some()
+              || (!plans.causes[f].is_empty()
+                && plans.causes[f].iter().all(|(cause, detail)| {
+                  *cause == HostCause::EncodingLimit
+                    || (*cause == HostCause::UnsupportedHint
+                      && detail
+                        .strip_prefix("hint ")
+                        .is_some_and(is_compiled_only_hint))
+                }))
+          });
+          if eligible {
+            plans.circuits[ci] = true;
+            compiled_only_candidates[ci] = true;
+          }
+        }
         let Some(selection) = compiled::select(
           backend,
           &mut plans.circuits,
@@ -1967,6 +2111,23 @@ impl DevicePlans {
         else {
           return Ok(None);
         };
+        for (ci, &was_candidate) in compiled_only_candidates.iter().enumerate() {
+          if !was_candidate {
+            continue;
+          }
+          if selection.covers(ci) {
+            plans.arena_sites[ci] = backend.members[ci]
+              .iter()
+              .flat_map(|&f| {
+                arena_sites(backend, f).into_iter().map(move |i| (f, i))
+              })
+              .collect();
+          } else {
+            plans.circuits[ci] =
+              fallback == compiled::Fallback::Interpreter
+                && interp_circuits[ci];
+          }
+        }
         plans.compiled = Some(Arc::new(selection));
         Ok(Some(plans))
       },
@@ -2732,19 +2893,44 @@ impl Image {
       let mut first = 0u64;
       let mut scratch = 0;
       for &f in &backend.members[ci] {
-        let program = plans.programs[f].as_ref().expect("encoded member");
+        let (code_offset, code_len, mem_scratch, inputs, outputs) =
+          if let Some(program) = plans.programs[f].as_ref() {
+            (
+              offsets[f],
+              u32::try_from(program.code.len())
+                .map_err(|e| format!("device plan too long: {e}"))?,
+              program.scratch,
+              program.inputs,
+              program.outputs,
+            )
+          } else {
+            if !plans.compiled.as_ref().is_some_and(|c| c.covers(ci)) {
+              return Err(format!(
+                "device circuit {ci} member {f} has neither an encoded plan nor a compiled writer"
+              ));
+            }
+            let (inp, out) = tables[f].widths();
+            (
+              0,
+              0,
+              0,
+              u32::try_from(inp)
+                .map_err(|e| format!("member input width overflow: {e}"))?,
+              u32::try_from(out)
+                .map_err(|e| format!("member output width overflow: {e}"))?,
+            )
+          };
         members.push(MemberImage {
           table: table_of[&Source::Function(f)],
-          code_offset: offsets[f],
-          code_len: u32::try_from(program.code.len())
-            .map_err(|e| format!("device plan too long: {e}"))?,
-          scratch: program.scratch,
-          inputs: program.inputs,
-          outputs: program.outputs,
+          code_offset,
+          code_len,
+          scratch: mem_scratch,
+          inputs,
+          outputs,
           first,
         });
         first += tables[f].len() as u64;
-        scratch = scratch.max(program.scratch);
+        scratch = scratch.max(mem_scratch);
       }
       let lanes = backend.circuit_lanes[ci];
       let real = usize::try_from(first)
@@ -3993,6 +4179,10 @@ pub(super) struct DeviceRecord {
   /// Per shard of the layout, for a per-shard record: the bound on its
   /// image's device bytes that planning charges.
   image_bounds: Vec<u64>,
+  /// Per shard of the layout: total modelled device record bytes (image +
+  /// arenas + pooled scratch) computed once at upload time so callers do not
+  /// re-run `record_model_for`.
+  shard_record_bytes: Vec<u64>,
   /// Device memory held back from multi-stark's admission for the shard
   /// images [`Self::reserve_next`] announced, oldest first; each
   /// [`Self::prefetch`] takes the oldest and holds it until its upload ends.
@@ -4151,6 +4341,7 @@ impl DeviceRecord {
       prefetch_threads: Mutex::new(vec![]),
       prefetch_epoch: AtomicU64::new(0),
       image_bounds: vec![],
+      shard_record_bytes: vec![],
       reserved: Mutex::default(),
       advice,
     };
@@ -4172,10 +4363,31 @@ impl DeviceRecord {
     device: i32,
     layout: &BatchLayout,
   ) -> Result<Self, String> {
-    let image = Image::new(backend, plans, record)?;
-    let sharding = Sharding::new(&image, plans, backend, record);
     let prefetch_enabled =
       record.host_population.sharded_mode() != ShardedMode::SingleImage;
+    Self::upload_sharded_with_mode(
+      backend,
+      plans,
+      record,
+      device,
+      layout,
+      prefetch_enabled,
+    )
+  }
+
+  /// Like [`Self::upload_sharded`], with an explicit `prefetch_enabled` flag so
+  /// single-image callers (such as Protocol `v7` streamed proving) compute
+  /// single-image per-shard record bytes in one `record_model_for` pass.
+  pub(super) fn upload_sharded_with_mode<B: WitnessField>(
+    backend: &Backend<'_, '_, B>,
+    plans: &DevicePlans,
+    record: &Execution<B>,
+    device: i32,
+    layout: &BatchLayout,
+    prefetch_enabled: bool,
+  ) -> Result<Self, String> {
+    let image = Image::new(backend, plans, record)?;
+    let sharding = Sharding::new(&image, plans, backend, record);
     if std::env::var_os("AIUR_POPULATION_REPORT").is_some() {
       eprintln!(
         "[aiur/gpu] per-shard device record ({}, {})",
@@ -4184,10 +4396,12 @@ impl DeviceRecord {
       );
     }
     let enabled = plans.enabled(record);
-    let image_bounds = match plans
-      .record_model_for(backend, record, layout, prefetch_enabled)?
-      .shards
-    {
+    let record_model =
+      plans.record_model_for(backend, record, layout, prefetch_enabled)?;
+    let shard_record_bytes = record_model
+      .shard_bytes_vec(&enabled)
+      .unwrap_or_else(|| vec![0; layout.shards.len()]);
+    let image_bounds = match &record_model.shards {
       Some(model) => (0..layout.shards.len())
         .map(|s| {
           u64::try_from(model.shard_bytes(s, &enabled)).unwrap_or(u64::MAX)
@@ -4213,12 +4427,19 @@ impl DeviceRecord {
       prefetch_threads: Mutex::new(vec![]),
       prefetch_epoch: AtomicU64::new(0),
       image_bounds,
+      shard_record_bytes,
       reserved: Mutex::default(),
       advice: plans.arenas_for(record, &enabled),
     };
     record_state.ranges =
       record_state.count_shard_ranges(&backend.plan.depth, record, layout)?;
     Ok(record_state)
+  }
+
+  /// Per-shard modelled device record bytes (image + arenas + scratch)
+  /// computed during [`Self::upload_sharded_with_mode`].
+  pub(super) fn shard_record_bytes(&self) -> &[u64] {
+    &self.shard_record_bytes
   }
 
   /// The image of `shard`'s device rows, for a per-shard record.
@@ -4477,6 +4698,19 @@ impl DeviceRecord {
         (&state.next, shard),
         (Some((next, _)), Some(rows)) if Arc::ptr_eq(next, rows)
       )
+  }
+
+  /// Ensures `shard`'s image (or the whole record when non-sharded) is
+  /// resident on the device right now, before `multi-stark` queries
+  /// `device_memory_info()` for Stage-1 LDE placement. Eliminates mid-commit
+  /// lazy `DeviceRecord` uploads that would otherwise collide with all-resident
+  /// `ResidentLde` / `shifted_coeffs_from_trace` allocations.
+  pub(super) fn ensure_resident(
+    &self,
+    shard: Option<&Arc<ShardRows>>,
+  ) -> Result<(), String> {
+    drop(self.resident(shard)?);
+    Ok(())
   }
 
   /// The record on the device, uploaded again from its host copy if it was

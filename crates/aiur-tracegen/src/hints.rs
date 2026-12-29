@@ -20,6 +20,16 @@ pub(crate) enum WordHint {
   /// `u32.add` and `u32.add3`: the bytes of the wrapping sum of `words`
   /// little-endian byte words; a key word above 255 is an error.
   Sum { words: usize },
+  /// `u64.add2` and `u64.add3`: the 8 little-endian bytes of the wrapping
+  /// 64-bit sum of `words` little-endian byte words (`[U8; 8]`); any key word
+  /// above 255 is an error.
+  Sum64 { words: usize },
+  /// `goldilocks.inverse`: canonical Goldilocks multiplicative inverse
+  /// (`0 -> 0`).
+  GoldilocksInverse,
+  /// `goldilocks.ext5_inverse`: canonical `Fp^5 = Fp[X]/(X^5 - 3)` inverse
+  /// (`0 -> 0`).
+  GoldilocksExt5Inverse,
   /// `u32.lt`: the bytes of `a`, `a - b` and `b`.
   Lt,
   /// `bytes_le`: the eight little-endian bytes of the key.
@@ -53,6 +63,8 @@ impl WordHint {
     let pair = fields(2);
     let word8 = fields(8);
     let words = |n: usize| Type::Tuple { items: vec![fields(4); n] };
+    let words64 = |n: usize| Type::Tuple { items: vec![word8.clone(); n] };
+    let ext5 = fields(5);
     let (hint, key, output) = match site.channel.as_str() {
       "u32.bytes" => (Self::Bytes, Type::Field, bytes),
       "u32.sub" => (Self::Sub, pair, bytes),
@@ -60,6 +72,14 @@ impl WordHint {
       "u32.add3" => (Self::Sum { words: 3 }, words(3), bytes),
       "u32.lt" => (Self::Lt, pair, words(3)),
       "bytes_le" => (Self::BytesLe, Type::Field, word8),
+      "u64.add2" => (Self::Sum64 { words: 2 }, words64(2), word8),
+      "u64.add3" => (Self::Sum64 { words: 3 }, words64(3), word8),
+      "goldilocks.inverse" => {
+        (Self::GoldilocksInverse, Type::Field, Type::Field)
+      },
+      "goldilocks.ext5_inverse" => {
+        (Self::GoldilocksExt5Inverse, ext5.clone(), ext5)
+      },
       "ixcc.divmod" => (Self::IxccDivMod, pair.clone(), pair),
       "ixcc.divmod64" => (
         Self::IxccDivMod64,
@@ -85,19 +105,23 @@ impl WordHint {
 
   pub(crate) fn key_width(self) -> usize {
     match self {
-      Self::Bytes | Self::BytesLe => 1,
+      Self::Bytes | Self::BytesLe | Self::GoldilocksInverse => 1,
       Self::Sub | Self::Lt | Self::IxccDivMod | Self::ArenaRead { .. } => 2,
+      Self::GoldilocksExt5Inverse => 5,
       Self::Sum { words } => 4 * words,
+      Self::Sum64 { words } => 8 * words,
       Self::IxccDivMod64 => 16,
     }
   }
 
   pub(crate) fn output_width(self) -> usize {
     match self {
+      Self::GoldilocksInverse => 1,
+      Self::GoldilocksExt5Inverse => 5,
       Self::Bytes | Self::Sub | Self::Sum { .. } | Self::IxccDivMod64 => 4,
       Self::IxccDivMod => 2,
       Self::Lt => 12,
-      Self::BytesLe => 8,
+      Self::BytesLe | Self::Sum64 { .. } => 8,
       Self::ArenaRead { outputs } => outputs,
     }
   }
@@ -141,6 +165,88 @@ impl WordHint {
         }
         bytes(s, "sum", out);
         s.push_str("}\n");
+      },
+      Self::Sum64 { words } => {
+        let _ = writeln!(s, "{{ uint64_t sum = 0ull;");
+        for w in 0..words {
+          let limbs = &key[8 * w..8 * w + 8];
+          let _ = writeln!(
+            s,
+            "if ((({}) | ({}) | ({}) | ({}) | ({}) | ({}) | ({}) | ({})) > 255ull) {{ {fail} }}",
+            limbs[0],
+            limbs[1],
+            limbs[2],
+            limbs[3],
+            limbs[4],
+            limbs[5],
+            limbs[6],
+            limbs[7]
+          );
+          let _ = writeln!(
+            s,
+            "sum += (uint64_t)({}) | ((uint64_t)({}) << 8) | ((uint64_t)({}) << 16) | ((uint64_t)({}) << 24) | ((uint64_t)({}) << 32) | ((uint64_t)({}) << 40) | ((uint64_t)({}) << 48) | ((uint64_t)({}) << 56);",
+            limbs[0],
+            limbs[1],
+            limbs[2],
+            limbs[3],
+            limbs[4],
+            limbs[5],
+            limbs[6],
+            limbs[7]
+          );
+        }
+        bytes(s, "sum", out);
+        s.push_str("}\n");
+      },
+      Self::GoldilocksInverse => {
+        let _ = writeln!(
+          s,
+          "{{ const uint64_t x = canonicalize({});\n\
+           {} = x == 0ull ? 0ull : canonicalize(goldilocks_pow(x, 0xfffffffeffffffffull));\n}}",
+          key[0], out[0]
+        );
+      },
+      Self::GoldilocksExt5Inverse => {
+        // Frobenius inverse in Goldilocks^5 = Fp[X] / (X^5 - 3):
+        // g_k = 3^(k*(p-1)/5) mod p; conj = a^(p+p^2+p^3+p^4); norm = a * conj in Fp.
+        let _ = writeln!(
+          s,
+          "{{ const uint64_t a0 = canonicalize({}), a1 = canonicalize({}), a2 = canonicalize({}), a3 = canonicalize({}), a4 = canonicalize({});\n\
+           constexpr uint64_t G1 = 0x0e736627a0aeb983ull;\n\
+           constexpr uint64_t G2 = 0xdb8edc802dc0b266ull;\n\
+           constexpr uint64_t G3 = 0x02efb5c2a6f35241ull;\n\
+           constexpr uint64_t G4 = 0x130e07948a9d41d6ull;\n\
+           auto mul5 = [](uint64_t x0, uint64_t x1, uint64_t x2, uint64_t x3, uint64_t x4,\n\
+                          uint64_t y0, uint64_t y1, uint64_t y2, uint64_t y3, uint64_t y4,\n\
+                          uint64_t& r0, uint64_t& r1, uint64_t& r2, uint64_t& r3, uint64_t& r4) {{\n\
+             const uint64_t s0 = goldilocks_add(goldilocks_add(goldilocks_mul(x1, y4), goldilocks_mul(x2, y3)), goldilocks_add(goldilocks_mul(x3, y2), goldilocks_mul(x4, y1)));\n\
+             r0 = goldilocks_add(goldilocks_mul(x0, y0), goldilocks_mul(3ull, s0));\n\
+             const uint64_t s1 = goldilocks_add(goldilocks_add(goldilocks_mul(x2, y4), goldilocks_mul(x3, y3)), goldilocks_mul(x4, y2));\n\
+             r1 = goldilocks_add(goldilocks_add(goldilocks_mul(x0, y1), goldilocks_mul(x1, y0)), goldilocks_mul(3ull, s1));\n\
+             const uint64_t s2 = goldilocks_add(goldilocks_mul(x3, y4), goldilocks_mul(x4, y3));\n\
+             r2 = goldilocks_add(goldilocks_add(goldilocks_add(goldilocks_mul(x0, y2), goldilocks_mul(x1, y1)), goldilocks_mul(x2, y0)), goldilocks_mul(3ull, s2));\n\
+             const uint64_t s3 = goldilocks_mul(x4, y4);\n\
+             r3 = goldilocks_add(goldilocks_add(goldilocks_add(goldilocks_mul(x0, y3), goldilocks_mul(x1, y2)), goldilocks_add(goldilocks_mul(x2, y1), goldilocks_mul(x3, y0))), goldilocks_mul(3ull, s3));\n\
+             r4 = goldilocks_add(goldilocks_add(goldilocks_add(goldilocks_mul(x0, y4), goldilocks_mul(x1, y3)), goldilocks_add(goldilocks_mul(x2, y2), goldilocks_mul(x3, y1))), goldilocks_mul(x4, y0));\n\
+           }};\n\
+           const uint64_t f1_0 = a0, f1_1 = goldilocks_mul(a1, G1), f1_2 = goldilocks_mul(a2, G2), f1_3 = goldilocks_mul(a3, G3), f1_4 = goldilocks_mul(a4, G4);\n\
+           const uint64_t f2_0 = a0, f2_1 = goldilocks_mul(a1, G2), f2_2 = goldilocks_mul(a2, G4), f2_3 = goldilocks_mul(a3, G1), f2_4 = goldilocks_mul(a4, G3);\n\
+           uint64_t t0, t1, t2, t3, t4;\n\
+           mul5(f1_0, f1_1, f1_2, f1_3, f1_4, f2_0, f2_1, f2_2, f2_3, f2_4, t0, t1, t2, t3, t4);\n\
+           const uint64_t u0 = t0, u1 = goldilocks_mul(t1, G2), u2 = goldilocks_mul(t2, G4), u3 = goldilocks_mul(t3, G1), u4 = goldilocks_mul(t4, G3);\n\
+           uint64_t c0, c1, c2, c3, c4;\n\
+           mul5(t0, t1, t2, t3, t4, u0, u1, u2, u3, u4, c0, c1, c2, c3, c4);\n\
+           const uint64_t ns = goldilocks_add(goldilocks_add(goldilocks_mul(a1, c4), goldilocks_mul(a2, c3)), goldilocks_add(goldilocks_mul(a3, c2), goldilocks_mul(a4, c1)));\n\
+           const uint64_t norm = canonicalize(goldilocks_add(goldilocks_mul(a0, c0), goldilocks_mul(3ull, ns)));\n\
+           const uint64_t inv_n = norm == 0ull ? 0ull : goldilocks_pow(norm, 0xfffffffeffffffffull);\n\
+           {} = canonicalize(goldilocks_mul(c0, inv_n));\n\
+           {} = canonicalize(goldilocks_mul(c1, inv_n));\n\
+           {} = canonicalize(goldilocks_mul(c2, inv_n));\n\
+           {} = canonicalize(goldilocks_mul(c3, inv_n));\n\
+           {} = canonicalize(goldilocks_mul(c4, inv_n));\n}}",
+          key[0], key[1], key[2], key[3], key[4],
+          out[0], out[1], out[2], out[3], out[4]
+        );
       },
       Self::Lt => {
         let a = format!("(uint32_t)({})", key[0]);
@@ -247,6 +353,40 @@ mod tests {
       ("u32.add3", words(3), bytes.clone(), WordHint::Sum { words: 3 }, 12, 4),
       ("u32.lt", fields(2), words(3), WordHint::Lt, 2, 12),
       ("bytes_le", Type::Field, word64.clone(), WordHint::BytesLe, 1, 8),
+      (
+        "u64.add2",
+        Type::Tuple { items: vec![word64.clone(), word64.clone()] },
+        word64.clone(),
+        WordHint::Sum64 { words: 2 },
+        16,
+        8,
+      ),
+      (
+        "u64.add3",
+        Type::Tuple {
+          items: vec![word64.clone(), word64.clone(), word64.clone()],
+        },
+        word64.clone(),
+        WordHint::Sum64 { words: 3 },
+        24,
+        8,
+      ),
+      (
+        "goldilocks.inverse",
+        Type::Field,
+        Type::Field,
+        WordHint::GoldilocksInverse,
+        1,
+        1,
+      ),
+      (
+        "goldilocks.ext5_inverse",
+        fields(5),
+        fields(5),
+        WordHint::GoldilocksExt5Inverse,
+        5,
+        5,
+      ),
       (DIVMOD, fields(2), fields(2), WordHint::IxccDivMod, 2, 2),
       (
         DIVMOD64,

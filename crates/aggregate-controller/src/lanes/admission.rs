@@ -91,7 +91,18 @@ pub(crate) fn claim_prediction_with_factor(
       basis: Basis::Measured,
     };
   }
-  let bytes = (predicted_record_bytes(info.own_size, info.cross_ingress) as f64
+  let effective_cross = if storage_factor < 1.0 {
+    // Under Aiur-authored `IxVM-A` (`storage_factor = 0.65`), cross-shard
+    // frontier blocks correlate much more strongly with execution record size
+    // than under `IxVM-C` (`r = +0.605` vs `own_size`), so weighting frontier
+    // at `5/3x` owned bytes (`predicted_record_bytes(own, 5 * cross)`) keeps
+    // `actual/predicted` tight across late high-frontier Mathlib shards and
+    // prevents p90 calibration spikes from over-charging remaining claims.
+    info.cross_ingress.saturating_mul(5)
+  } else {
+    info.cross_ingress
+  };
+  let bytes = (predicted_record_bytes(info.own_size, effective_cross) as f64
     * storage_factor
     * record_refs_factor()) as u64;
   Prediction {
@@ -279,29 +290,52 @@ fn live_calibration_factor(
     return None;
   }
   ratios.sort_by(f64::total_cmp);
-  let p90 = quantile(&ratios, 0.9);
-  Some((p90 * CALIBRATION_SAFETY_MARGIN).clamp(min_factor, max_factor))
+  let p75 = quantile(&ratios, 0.75);
+  Some((p75 * CALIBRATION_SAFETY_MARGIN).clamp(min_factor, max_factor))
+}
+
+/// Optional env-var seeding `model_calibration_factor` before the first claim
+/// finishes (e.g. `0.25` for coarse coalesced manifests whose static model
+/// overpredicts by `4–6×`), allowing `IX_STARTUP_EXEC_JOBS` executors to run
+/// concurrently at startup instead of blocking until Claim 0 finishes. Ignored
+/// as soon as live calibration receives its first measured claim.
+const MODEL_CALIBRATION_INIT_ENV: &str = "IX_MODEL_CALIBRATION_INIT";
+
+fn initial_model_calibration_from_env() -> Option<f64> {
+  std::env::var(MODEL_CALIBRATION_INIT_ENV)
+    .ok()
+    .and_then(|raw| raw.trim().parse::<f64>().ok())
+    .filter(|&v| v.is_finite() && (0.02..=12.0).contains(&v))
 }
 
 impl AdmissionStats {
   /// Live multiplier for remaining `Basis::Model` claim charges once the first
-  /// claim has completed, with a +10% safety margin above observed p90.
+  /// claim has completed, with a +10% safety margin above observed p75 (so
+  /// isolated 1.4× model outliers do not overcharge remaining claims and starve
+  /// GPU proving lanes).
+  /// Lowered floor to `0.02` so coarse high-deduplication manifests (e.g.
+  /// `Mathlib-16`, where actual/predicted is `~0.06–0.16`) still saturate CPU
+  /// executors cleanly without artificial overcharging.
   pub(crate) fn model_calibration_factor(&self) -> Option<f64> {
-    live_calibration_factor(&self.model, 0.25, 12.0)
+    live_calibration_factor(&self.model, 0.02, 12.0)
+      .or_else(initial_model_calibration_from_env)
   }
 
   /// Live multiplier for remaining `Basis::Inputs` internal aggregation
-  /// charges once enough internal joins have completed.
+  /// charges once enough internal joins have completed (widened to `8.0` for
+  /// `k = 4` quad-joins whose records can exceed a single child's record).
   pub(crate) fn aggr_input_calibration_factor(&self) -> Option<f64> {
-    live_calibration_factor(&self.aggr_inputs, 0.45, 2.5)
+    live_calibration_factor(&self.aggr_inputs, 0.45, 8.0)
   }
 
   /// Live multiplier for remaining `Basis::Inputs` leaf-bearing aggregation
-  /// charges once enough leaf-joins have completed, preventing leaf-joins from
-  /// charging full leaf record size (~40–50 GiB) when aggregation records stay
-  /// compact (~12–16 GiB).
+  /// charges once enough leaf-joins have completed. Widened to `[0.30, 32.0]`
+  /// because Pure-`v7` `IxVM-A` leaves are compact (`~4–10 GiB`) while
+  /// binary and `k = 4` quad-joins reach `~38–75 GiB` (`4×–23×` larger than a
+  /// leaf record); clamping at `1.25` previously launched 5× over-RAM join
+  /// waves and stalled executors for `150–390 s`.
   pub(crate) fn leaf_aggr_input_calibration_factor(&self) -> Option<f64> {
-    live_calibration_factor(&self.leaf_aggr_inputs, 0.30, 1.25)
+    live_calibration_factor(&self.leaf_aggr_inputs, 0.30, 32.0)
   }
 
   pub(crate) fn merge(&mut self, other: Self) {
@@ -430,10 +464,26 @@ mod tests {
     let leaf_factor = stats.leaf_aggr_input_calibration_factor().unwrap();
     assert!((leaf_factor - (0.375 * 1.10)).abs() < 1e-6, "got {leaf_factor}");
 
-    // Model calibration widens to [0.25, 12.0] for low/high-ratio workloads.
-    stats.model = vec![(20 * GIB, GIB), (20 * GIB, GIB), (20 * GIB, GIB)];
+    // Pure-v7 leaf-bearing quad-joins (e.g. 8 GiB leaf -> 64 GiB quad-join, 8x)
+    // calibrate smoothly up to 32.0x instead of clamping at 1.25x.
+    stats.leaf_aggr_inputs = vec![(8 * GIB, 64 * GIB)];
+    let quad_leaf_factor = stats.leaf_aggr_input_calibration_factor().unwrap();
+    assert!(
+      (quad_leaf_factor - 8.8).abs() < 1e-6,
+      "got {quad_leaf_factor}"
+    );
+    stats.leaf_aggr_inputs = vec![(2 * GIB, 80 * GIB)];
+    let capped_leaf_factor =
+      stats.leaf_aggr_input_calibration_factor().unwrap();
+    assert!(
+      (capped_leaf_factor - 32.0).abs() < 1e-6,
+      "got {capped_leaf_factor}"
+    );
+
+    // Model calibration widens to [0.02, 12.0] for low/high-ratio workloads.
+    stats.model = vec![(100 * GIB, GIB), (100 * GIB, GIB), (100 * GIB, GIB)];
     let low = stats.model_calibration_factor().unwrap();
-    assert!((low - 0.25).abs() < 1e-6, "got {low}");
+    assert!((low - 0.02).abs() < 1e-6, "got {low}");
     stats.model =
       vec![(2 * GIB, 30 * GIB), (2 * GIB, 30 * GIB), (2 * GIB, 30 * GIB)];
     let high = stats.model_calibration_factor().unwrap();

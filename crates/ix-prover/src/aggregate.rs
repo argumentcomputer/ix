@@ -63,6 +63,7 @@ use crate::{
   system::{Program, ProtocolParameters, Prover, System},
   v7::{
     DEFAULT_E2E_V7_PARAMETERS, DEFAULT_V7_SHARD_MAX_ROWS, V7System, V7ZkSystem,
+    configured_v7_kind_max_cells, configured_v7_lever3c_mode,
     configured_v7_params, configured_v7_retention,
     configured_v7_shard_max_cells_for_device,
     configured_v7_shard_max_rows_for_device, v7_params_label,
@@ -76,8 +77,6 @@ use crate::{
 pub const AGGR_ENTRY: &str = "MultiStark::ix_aggr";
 /// The call namespace of formal entry claims.
 const FORMAL_CALL_CHANNEL: u64 = 1;
-pub const IXVM_MAGIC: &[u8] = b"IXAIUR2\0";
-pub const AGGR_MAGIC: &[u8] = b"IXAGGR2\0";
 /// Magic prefix for dynamically linked `ixcc-aiur` batch proofs.
 pub const DYNAMIC_MAGIC: &[u8] = b"IXAIURD\0";
 /// Default LRU capacity for dynamically registered `ixcc-aiur` circuits per
@@ -103,8 +102,8 @@ impl ProverChildKind {
 
   pub fn magic(&self) -> &'static [u8] {
     match self {
-      Self::Ixvm => IXVM_MAGIC,
-      Self::Aggr => AGGR_MAGIC,
+      Self::Ixvm => IXVM_V7_MAGIC,
+      Self::Aggr => AGGR_V7_MAGIC,
       Self::Dynamic { .. } => DYNAMIC_MAGIC,
     }
   }
@@ -801,8 +800,8 @@ impl FormalProof {
 
 fn magic(kind: ChildKind) -> &'static [u8] {
   match kind {
-    ChildKind::Ixvm => IXVM_MAGIC,
-    ChildKind::Aggr => AGGR_MAGIC,
+    ChildKind::Ixvm => IXVM_V7_MAGIC,
+    ChildKind::Aggr => AGGR_V7_MAGIC,
   }
 }
 
@@ -4771,9 +4770,15 @@ impl Backend for Formal {
   }
 
   fn decode_proof(&self, bytes: &[u8]) -> Result<FormalProof, String> {
-    let (kind, raw) = if let Some(raw) = bytes.strip_prefix(IXVM_MAGIC) {
+    if bytes.starts_with(b"IXAIUR2\0") || bytes.starts_with(b"IXAGGR2\0") {
+      return Err(
+        "Protocol v6 proofs (IXAIUR2/IXAGGR2) were retired in Ix 0.6.0; re-prove with Pure Protocol v7"
+          .into(),
+      );
+    }
+    let (kind, raw) = if let Some(raw) = bytes.strip_prefix(IXVM_V7_MAGIC) {
       (ChildKind::Ixvm, raw)
-    } else if let Some(raw) = bytes.strip_prefix(AGGR_MAGIC) {
+    } else if let Some(raw) = bytes.strip_prefix(AGGR_V7_MAGIC) {
       (ChildKind::Aggr, raw)
     } else {
       return Err("not a formal Aiur proof".into());
@@ -4991,11 +4996,11 @@ pub fn aggregate_catalog(
 // ════════════════════════════════════════════════════════════════════════════
 
 /// Magic prefix for Protocol `v7` (`F9 00`) leaf (`IxVM`) proofs stored by
-/// [`FormalV7`], strictly disjoint from Protocol `v6`'s [`IXVM_MAGIC`].
+/// [`FormalV7`], strictly disjoint from retired Protocol `v6` (`IXAIUR2\0`).
 pub const IXVM_V7_MAGIC: &[u8] = b"IXV7LF0\0";
 /// Magic prefix for Protocol `v7` (`F9 00`) recursive aggregate
 /// (`MultiStark::ix_aggr_v7`) proofs stored by [`FormalV7`], strictly disjoint
-/// from Protocol `v6`'s [`AGGR_MAGIC`].
+/// from retired Protocol `v6` (`IXAGGR2\0`).
 pub const AGGR_V7_MAGIC: &[u8] = b"IXV7AG0\0";
 
 /// Parse `IX_PROVER_PROTOCOL` (`v7` | `v7-zk`; defaults to `V7`).
@@ -5096,10 +5101,26 @@ pub struct FormalV7Config {
   /// Optional `< 500 KiB` `CertiWHIR` (`F9 04`/`F9 05`) terminal root wrap.
   pub terminal_whir: Option<WhirConfig>,
   /// Optional explicit committed base-cell cap per trace shard (`None` auto-sizes
-  /// from `IX_V7_SHARD_MAX_CELLS`, device VRAM, `log_blowup`, and `--max-ram`).
+  /// from `IX_V7_SHARD_MAX_CELLS`, `IX_V7_LEVER3C`, device VRAM, `log_blowup`,
+  /// and `--max-ram`).
   pub shard_max_cells: Option<u64>,
+  /// Optional leaf-only (`IxVM`) committed base-cell cap override (for
+  /// asymmetric Lever 3C tuning via `IX_V7_LEAF_MAX_CELLS` /
+  /// `--v7-leaf-max-cells`); falls back to `shard_max_cells`.
+  pub shard_max_cells_leaf: Option<u64>,
+  /// Optional aggregation-only (`ix_aggr_v7`) committed base-cell cap override
+  /// (`IX_V7_AGGR_MAX_CELLS` / `--v7-aggr-max-cells`); falls back to
+  /// `shard_max_cells`.
+  pub shard_max_cells_aggr: Option<u64>,
   /// Maximum rows per streamed trace shard (`ShardFeed` + `retention`).
   pub shard_max_rows: usize,
+  /// Optional leaf-only (`IxVM`) maximum rows per streamed trace shard override
+  /// (`IX_V7_LEAF_MAX_ROWS` / `--v7-leaf-max-rows`); falls back to `shard_max_rows`.
+  pub shard_max_rows_leaf: Option<usize>,
+  /// Optional aggregation-only (`ix_aggr_v7`) maximum rows per streamed trace
+  /// shard override (`IX_V7_AGGR_MAX_ROWS` / `--v7-aggr-max-rows`); falls back
+  /// to `shard_max_rows`.
+  pub shard_max_rows_aggr: Option<usize>,
   /// Stage-1 retention policy across the multi-shard challenge barrier.
   pub retention: aiur::trace::stark::V7Retention,
   /// Optional `>= 32`-byte caller entropy seed for `v7-zk` / `CertiWHIR` ZK.
@@ -5113,7 +5134,11 @@ impl Default for FormalV7Config {
       mode: ProtocolMode::V7,
       terminal_whir: None,
       shard_max_cells: None,
+      shard_max_cells_leaf: None,
+      shard_max_cells_aggr: None,
       shard_max_rows: DEFAULT_V7_SHARD_MAX_ROWS,
+      shard_max_rows_leaf: None,
+      shard_max_rows_aggr: None,
       retention: aiur::trace::stark::V7Retention::Drop,
       zk_seed: None,
     }
@@ -5123,19 +5148,38 @@ impl Default for FormalV7Config {
 impl FormalV7Config {
   /// Build a [`FormalV7Config`] honoring `IX_PROVER_PROTOCOL`,
   /// `IX_V7_PARAMS`/`IX_V7_ARITY`, `IX_PROVER_WHIR_TERMINAL`,
-  /// `IX_V7_SHARD_MAX_ROWS`, and `IX_V7_RETENTION`.
+  /// `IX_V7_LEVER3C`, `IX_V7_LEAF_MAX_CELLS`, `IX_V7_AGGR_MAX_CELLS`,
+  /// `IX_V7_SHARD_MAX_ROWS`, `IX_V7_LEAF_MAX_ROWS`, `IX_V7_AGGR_MAX_ROWS`,
+  /// and `IX_V7_RETENTION`.
   pub fn from_env(device: Option<i32>) -> Result<Self, String> {
     let mode = configured_protocol_mode()?;
     let params = configured_v7_params()?;
     let terminal_whir = configured_terminal_whir(device)?;
+    let lever3c = configured_v7_lever3c_mode()?;
     let shard_max_rows = configured_v7_shard_max_rows_for_device(device)?;
+    let shard_max_cells_leaf =
+      configured_v7_kind_max_cells("IX_V7_LEAF_MAX_CELLS")?;
+    let shard_max_cells_aggr =
+      configured_v7_kind_max_cells("IX_V7_AGGR_MAX_CELLS")?;
+    let shard_max_rows_leaf =
+      configured_v7_kind_max_cells("IX_V7_LEAF_MAX_ROWS")?
+        .map(|n| usize::try_from(n).map_err(|_| "IX_V7_LEAF_MAX_ROWS overflow".to_owned()))
+        .transpose()?;
+    let shard_max_rows_aggr =
+      configured_v7_kind_max_cells("IX_V7_AGGR_MAX_ROWS")?
+        .map(|n| usize::try_from(n).map_err(|_| "IX_V7_AGGR_MAX_ROWS overflow".to_owned()))
+        .transpose()?;
     let retention = configured_v7_retention()?;
     let cfg = Self {
       params,
       mode,
       terminal_whir,
-      shard_max_cells: None,
+      shard_max_cells: lever3c.default_max_cells(),
+      shard_max_cells_leaf,
+      shard_max_cells_aggr,
       shard_max_rows,
+      shard_max_rows_leaf,
+      shard_max_rows_aggr,
       retention,
       zk_seed: None,
     };
@@ -5147,10 +5191,34 @@ impl FormalV7Config {
     if let Some(0) = self.shard_max_cells {
       return Err("FormalV7Config shard_max_cells must be positive".into());
     }
+    if let Some(0) = self.shard_max_cells_leaf {
+      return Err(
+        "FormalV7Config shard_max_cells_leaf must be positive".into(),
+      );
+    }
+    if let Some(0) = self.shard_max_cells_aggr {
+      return Err(
+        "FormalV7Config shard_max_cells_aggr must be positive".into(),
+      );
+    }
     if self.shard_max_rows == 0 || !self.shard_max_rows.is_power_of_two() {
       return Err(format!(
         "FormalV7Config shard_max_rows must be a positive power of two, got {}",
         self.shard_max_rows
+      ));
+    }
+    if let Some(r) = self.shard_max_rows_leaf
+      && (r == 0 || !r.is_power_of_two())
+    {
+      return Err(format!(
+        "FormalV7Config shard_max_rows_leaf must be a positive power of two, got {r}"
+      ));
+    }
+    if let Some(r) = self.shard_max_rows_aggr
+      && (r == 0 || !r.is_power_of_two())
+    {
+      return Err(format!(
+        "FormalV7Config shard_max_rows_aggr must be a positive power of two, got {r}"
       ));
     }
     if let Some(seed) = &self.zk_seed {
@@ -5735,24 +5803,32 @@ impl FormalV7 {
     // rebuilding a second CPU + CUDA `System`), keep `aggr` CPU-only until
     // pre-warmed for joins (reused directly on CPU lanes), and construct
     // `aggr_zk` lazily at most once in `aggr_zk_slot` when `V7Zk` wraps root.
-    let ixvm = if enforce_floor {
-      V7System::prepare_batch_on_device(ixvm_prog, config.params, device)?
-    } else {
-      V7System::prepare_batch_on_device_below_floor(
-        ixvm_prog,
-        config.params,
-        device,
-      )?
-    };
-    let aggr = if enforce_floor {
-      V7System::prepare_batch(aggr_prog, config.params)?
-    } else {
-      V7System::prepare_batch_on_device_below_floor(
-        aggr_prog,
-        config.params,
-        None,
-      )?
-    };
+    let (ixvm, aggr) = thread::scope(|s| -> Result<(V7System, V7System), String> {
+      let aggr_h = s.spawn(|| {
+        if enforce_floor {
+          V7System::prepare_batch(aggr_prog, config.params)
+        } else {
+          V7System::prepare_batch_on_device_below_floor(
+            aggr_prog,
+            config.params,
+            None,
+          )
+        }
+      });
+      let ixvm = if enforce_floor {
+        V7System::prepare_batch_on_device(ixvm_prog, config.params, device)?
+      } else {
+        V7System::prepare_batch_on_device_below_floor(
+          ixvm_prog,
+          config.params,
+          device,
+        )?
+      };
+      let aggr = aggr_h
+        .join()
+        .map_err(|_| "aggr V7System init thread panicked".to_string())??;
+      Ok((ixvm, aggr))
+    })?;
     let aggr_zk_slot = Arc::new(OnceLock::new());
     let is_ixvm_a = is_ixvm_a_program(ixvm_prog.checked());
     let ixvm_vk = ixvm.vk_bytes()?;
@@ -6031,15 +6107,31 @@ impl FormalV7 {
     let _gpu_guard =
       lane.gpu_use.lock().unwrap_or_else(PoisonError::into_inner);
     lane.prepare_for_prover(kind);
+    let kind_max_cells = match kind {
+      ChildKind::Ixvm => {
+        self.config.shard_max_cells_leaf.or(self.config.shard_max_cells)
+      },
+      ChildKind::Aggr => {
+        self.config.shard_max_cells_aggr.or(self.config.shard_max_cells)
+      },
+    };
+    let kind_max_rows = match kind {
+      ChildKind::Ixvm => {
+        self.config.shard_max_rows_leaf.unwrap_or(self.config.shard_max_rows)
+      },
+      ChildKind::Aggr => {
+        self.config.shard_max_rows_aggr.unwrap_or(self.config.shard_max_rows)
+      },
+    };
     let run = lane.pool.install(|| {
       prover.prove_record_streamed_batch(
         record,
         entry,
         args,
         &record.output,
-        self.config.shard_max_cells,
+        kind_max_cells,
         self.max_ram_bytes,
-        self.config.shard_max_rows,
+        kind_max_rows,
         self.config.retention,
         Some(&lane.feed),
         verify,
@@ -7496,10 +7588,10 @@ mod tests {
 
   #[test]
   fn magic_prefixes_select_the_kind() {
-    assert_eq!(magic(ChildKind::Ixvm), b"IXAIUR2\0");
-    assert_eq!(magic(ChildKind::Aggr), b"IXAGGR2\0");
-    assert_eq!(ProverChildKind::from(ChildKind::Ixvm).magic(), IXVM_MAGIC);
-    assert_eq!(ProverChildKind::from(ChildKind::Aggr).magic(), AGGR_MAGIC);
+    assert_eq!(magic(ChildKind::Ixvm), IXVM_V7_MAGIC);
+    assert_eq!(magic(ChildKind::Aggr), AGGR_V7_MAGIC);
+    assert_eq!(ProverChildKind::from(ChildKind::Ixvm).magic(), IXVM_V7_MAGIC);
+    assert_eq!(ProverChildKind::from(ChildKind::Aggr).magic(), AGGR_V7_MAGIC);
     let dyn_kind = ProverChildKind::dynamic(Digest([0xAB; 32]), "Prog::main0");
     assert_eq!(dyn_kind.magic(), DYNAMIC_MAGIC);
     assert_eq!(dyn_kind.label(), "dynamic");
@@ -8634,7 +8726,7 @@ mod tests {
       1
     );
 
-    let mut ixvm_prefixed = crate::tools::IXVM_MAGIC.to_vec();
+    let mut ixvm_prefixed = IXVM_V7_MAGIC.to_vec();
     ixvm_prefixed.extend_from_slice(proven_raw);
     let tools_err = crate::tools::verify(
       &ixvm_sys,
@@ -8654,6 +8746,17 @@ mod tests {
       .unwrap(),
       1
     );
+    // Retired Protocol v6 prefixes MUST be rejected fail-closed by `tools::verify`.
+    let mut retired_v6 = b"IXAIUR2\0".to_vec();
+    retired_v6.extend_from_slice(proven_raw);
+    let retired_err = crate::tools::verify(
+      &ixvm_sys_cap5,
+      ixvm::IXVM_ENTRY,
+      raw_args,
+      &retired_v6,
+    )
+    .unwrap_err();
+    assert!(retired_err.contains("retired"), "{retired_err}");
 
     // `Registry::system` MUST NOT conflate two `Program` handles with the same
     // identity but different `row_cap`s, and `with_tighter_row_cap` keeps the min.
@@ -8702,8 +8805,8 @@ mod tests {
       .verify(dyn_digest5, ixvm::IXVM_ENTRY, raw_args, &[], &dyn_proof)
       .unwrap();
 
-    // `tools::prove` MUST refuse emitting a proof when weighted rows > `row_cap`
-    // and succeed when `<= row_cap`.
+    // `tools::prove` (retired Protocol v6 `IXAIUR2\0` emitter) MUST refuse
+    // emitting any proof file fail-closed in Ix 0.6.0.
     let prove_dir = std::env::temp_dir()
       .join(format!("ix-prover-tools-rowcap-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&prove_dir);
@@ -8721,21 +8824,15 @@ mod tests {
     let tools_prove_err =
       crate::tools::prove(&ixvm_sys, &req, &opts, &out_cap4, 1)
         .err()
-        .expect("tools::prove must refuse proof exceeding row_cap");
+        .expect("tools::prove must fail closed as retired Protocol v6");
     assert!(
-      tools_prove_err.contains("S8-04 row_cap refused"),
+      tools_prove_err.contains("retired"),
       "{tools_prove_err}"
     );
     assert!(
       !out_cap4.exists(),
-      "tools::prove must not emit proof file when row_cap fails"
+      "tools::prove must not emit retired v6 proof file"
     );
-    let out_cap5 = prove_dir.join("cap5.proof");
-    let outcome =
-      crate::tools::prove(&ixvm_sys_cap5, &req, &opts, &out_cap5, 1).unwrap();
-    assert_eq!(outcome.status, 0);
-    assert_eq!(outcome.report["verified"], serde_json::json!(true));
-    assert!(out_cap5.exists());
     let _ = std::fs::remove_dir_all(&prove_dir);
   }
 
@@ -9713,7 +9810,11 @@ mod tests {
       mode: ProtocolMode::V7,
       terminal_whir: None,
       shard_max_cells: None,
+      shard_max_cells_leaf: None,
+      shard_max_cells_aggr: None,
       shard_max_rows: 1024,
+      shard_max_rows_leaf: None,
+      shard_max_rows_aggr: None,
       retention: aiur::trace::stark::V7Retention::Drop,
       zk_seed: Some(vec![0x99; 32]),
     };
@@ -9791,7 +9892,8 @@ mod tests {
       .decode_proof(&bad_enc)
       .and_then(|p| backend.verify(ChildKind::Aggr, &outer, &p));
     assert!(bad_ok.is_err(), "tampered v7 formal proof must fail closed");
-    assert!(backend.decode_proof(AGGR_MAGIC).is_err());
+    assert!(backend.decode_proof(b"IXAGGR2\0").is_err());
+    assert!(backend.decode_proof(b"IXAIUR2\0").is_err());
 
     let claims_bytes = backend.claims_bytes(&outer);
     let (zk_env, whir_opt) = backend
