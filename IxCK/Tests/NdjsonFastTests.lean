@@ -122,6 +122,62 @@ def main : IO UInt32 := do
   let stBigExp := loadExportByteArray bigLine
   allOk := (← checkExpect "long_line_5mib/export" stBigExp.status arenaAccept) && allOk
 
+  -- P1-1: Container nesting depth guard (`ndMaxJsonDepth = 512`) — zero stack-overflow DoS!
+  let mkNestedArr (d : Nat) : ByteArray :=
+    let opens := String.ofList (List.replicate d '[')
+    let closes := String.ofList (List.replicate d ']')
+    ("{\"meta\":{\"x\":" ++ opens ++ "0" ++ closes ++ "}}\n").toUTF8
+  let mkNestedObj (d : Nat) : ByteArray := Id.run do
+    let mut pre : String := "{\"meta\":{\"x\":"
+    let mut suf : String := "0"
+    for _ in [:d] do
+      pre := pre ++ "{\"a\":"
+      suf := suf ++ "}"
+    return (pre ++ suf ++ "}}\n").toUTF8
+  allOk := (← checkExpect "depth_512_arr/nd" (ndParseByteArray (mkNestedArr 512)).status ndOk) && allOk
+  allOk := (← checkExpect "depth_512_arr/export" (loadExportByteArray (mkNestedArr 512)).status arenaAccept) && allOk
+  allOk := (← checkExpect "depth_513_arr/nd" (ndParseByteArray (mkNestedArr 513)).status ndReject) && allOk
+  allOk := (← checkExpect "depth_513_arr/export" (loadExportByteArray (mkNestedArr 513)).status arenaReject) && allOk
+  allOk := (← checkExpect "depth_513_obj/nd" (ndParseByteArray (mkNestedObj 513)).status ndReject) && allOk
+  allOk := (← checkExpect "depth_513_obj/export" (loadExportByteArray (mkNestedObj 513)).status arenaReject) && allOk
+  allOk := (← checkExpect "depth_100k_arr/nd" (ndParseByteArray (mkNestedArr 100000)).status ndReject) && allOk
+  allOk := (← checkExpect "depth_100k_arr/export" (loadExportByteArray (mkNestedArr 100000)).status arenaReject) && allOk
+
+  -- P2-1: Bounded streaming `carry` / line length (`ndMaxLineBytes = 64 MiB`) — zero unbounded OOM DoS!
+  let chunk1MiB := ByteArray.mk (Array.replicate (1024 * 1024) (0x61 : UInt8))
+  let mut stCarry := ndStreamInit
+  for _ in [:66] do
+    stCarry := ndStreamFeedChunk stCarry chunk1MiB
+  allOk := (← checkExpect "overlong_carry_66mib/nd_status" stCarry.status ndReject) && allOk
+  allOk := (← checkExpect "overlong_carry_66mib/nd_carry_cleared" (UInt32.ofNat stCarry.carry.size) 0) && allOk
+  let mut stExpCarry := ExportLoadState.mkInit false false
+  let mut expCarry : Array UInt8 := emptyU8 0
+  for _ in [:66] do
+    let (s', c') := feedExportChunkByteArray stExpCarry expCarry chunk1MiB
+    stExpCarry := s'
+    expCarry := c'
+  allOk := (← checkExpect "overlong_carry_66mib/export_status" stExpCarry.status arenaReject) && allOk
+  allOk := (← checkExpect "overlong_carry_66mib/export_carry_cleared" (UInt32.ofNat expCarry.size) 0) && allOk
+
+  -- P2-5: Non-`"safe"` `def.safety` string → DECLINE (`2`, per `render_safety.ndjson`);
+  -- non-string `def.safety` → REJECT (`1`); top-level `inductive.isUnsafe: true` → DECLINE (`2`)!
+  let nonSafeDef := (meta310 ++
+    "{\"in\":1,\"str\":{\"pre\":0,\"str\":\"f\"}}\n{\"ie\":0,\"sort\":0}\n" ++
+    "{\"def\":{\"hints\":\"opaque\",\"levelParams\":[],\"name\":1,\"safety\":\"bogus\",\"type\":0,\"value\":0}}\n").toUTF8
+  allOk := (← checkExpect "nonsafe_def_safety/export" (loadExportByteArray nonSafeDef).status arenaDecline) && allOk
+  let nonStrSafety := (meta310 ++
+    "{\"in\":1,\"str\":{\"pre\":0,\"str\":\"f\"}}\n{\"ie\":0,\"sort\":0}\n" ++
+    "{\"def\":{\"hints\":\"opaque\",\"levelParams\":[],\"name\":1,\"safety\":123,\"type\":0,\"value\":0}}\n").toUTF8
+  allOk := (← checkExpect "nonstr_def_safety/nd" (ndParseByteArray nonStrSafety).status ndReject) && allOk
+  allOk := (← checkExpect "nonstr_def_safety/export" (loadExportByteArray nonStrSafety).status arenaReject) && allOk
+  let topUnsafeInd := (meta320 ++
+    "{\"in\":1,\"str\":{\"pre\":0,\"str\":\"U\"}}\n" ++
+    "{\"in\":2,\"str\":{\"pre\":1,\"str\":\"mk\"}}\n" ++
+    "{\"in\":3,\"str\":{\"pre\":1,\"str\":\"rec\"}}\n" ++
+    "{\"ie\":0,\"sort\":0}\n{\"const\":{\"name\":1,\"us\":[]},\"ie\":1}\n" ++
+    "{\"inductive\":{\"isUnsafe\":true,\"types\":[{\"name\":1,\"levelParams\":[],\"type\":0,\"numParams\":0,\"numIndices\":0,\"all\":[1],\"ctors\":[2],\"numNested\":0,\"isRec\":false,\"isUnsafe\":false}],\"ctors\":[{\"name\":2,\"levelParams\":[],\"type\":1,\"induct\":1,\"cidx\":0,\"numParams\":0,\"numFields\":0,\"isUnsafe\":false}],\"recs\":[{\"name\":3,\"levelParams\":[],\"type\":0,\"all\":[1],\"numParams\":0,\"numIndices\":0,\"numMotives\":1,\"numMinors\":1,\"rules\":[{\"ctor\":2,\"nfields\":0,\"rhs\":1}],\"k\":false,\"isUnsafe\":false}]}}\n").toUTF8
+  allOk := (← checkExpect "top_unsafe_ind/export" (loadExportByteArray topUnsafeInd).status arenaDecline) && allOk
+
   if allOk then
     IO.println "NdjsonFastTests: ALL PASS"
     return 0

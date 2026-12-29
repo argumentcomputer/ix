@@ -10,23 +10,25 @@ public import IxCK.ConIx.Ingress.NdjsonStream
 Pure TCB-clean verification module (imports ONLY `IxCK.ConIx.Ingress.NdjsonStream` — zero
 `Model` imports, zero `sorry`, zero `native_decide`, strictly `[propext, Classical.choice, Quot.sound]`):
 1. **Declarative RFC 8259 / RFC 3629 / `lean4export 3.1/3.2` Reference Specifications:**
-   - `NdSpecDigitsVal`, `NdSpecValidUtf8`, `NdSpecSimpleStr`, `ndKeyBytes`, `ndBinderInfoBytes`, `ndQuotKindBytes`.
-2. **Primitive Soundness & No-Overflow Theorems:**
+   - `ndSpecDigitsVal`, `NdSpecValidUtf8`, `NdSpecSimpleStr`, `ndBinderInfoBytes`, `ndQuotKindBytes`.
+2. **Primitive Soundness, DoS-Bound & No-Overflow Theorems:**
    - `ndIsDigit_iff`, `ndIsLowerHex_iff`
    - `ndParseDecU64Loop_exact`, `ndParseCanonU64_sound` (strictly `< 10^18 < 2^60 < 2^63`, zero wraparound, no leading zeros!)
    - `ndParseJsonU32_lt` (`< 2^32` before `UInt32.ofNat`)
    - `ndValidateLowerHexSlice_sound` (even length + strictly lowercase `0-9a-f`)
    - `ndScanSimpleStrLoop_sound` (strict RFC 3629 UTF-8, rejects overlongs, surrogates `U+D800..U+DFFF`, `> U+10FFFF`, control `< 0x20`)
-   - `ndClassifyKeySlice_sound` (exact byte-list spelling soundness across all 72 dialect keys!)
+   - `ndSkipJsonVal_depth_zero_rejects_nested` (strict `ndMaxJsonDepth` container-nesting guard)
    - `ndClassifyBinderInfoSlice_sound` & `ndClassifyQuotKindSlice_sound`
 3. **Fail-Closed & Table Invariants:**
-   - `ndIdMap_insertSlot_rejects_dup` (duplicate index rebinding ALWAYS rejected!)
+   - `ndIdMap_insertSlot_rejects_dup` & `ndIdMap_insertSlot_rejects_sentinel`
    - `ndStreamApplyRec_meta_first`, `ndStreamApplyRec_meta_once`, `ndStreamApplyRec_meta_decline`
-   - `ndStreamApplyLine_blank_reject`
+   - `ndStreamApplyLine_blank_reject`, `ndStreamApplyLine_overlong_reject` (`> ndMaxLineBytes`)
    - `ndStreamApplyRec_forward_ref_name_reject`, `ndStreamApplyRec_forward_ref_app_reject`
-   - `ndStreamFeedChunk_sticky_err`, `ndStreamFinish_empty_ok`, `ndStreamFinish_no_meta_reject`
-4. **Canonical Fast-Path ≡ General Scanner Parity (`ndScanCanonLine_refines_general`):**
-   - Proves canonical byte-prefix matching agrees identically with general schema-directed parsing!
+   - `ndStreamFeedChunk_sticky_err`, `ndParseByteArray_empty_ok`, `ndStreamFinish_no_meta_reject`
+4. **Pure `List UInt8` Line-Split Model Chunk Associativity:**
+   - `ndSplitLinesSpec_append`, `ndSpecRunLines_append`.
+5. **Canonical Fast-Path ≡ General Scanner Parity (`bvar`):**
+   - `ndScanCanonBvar_refines_general` (canonical `bvar` byte-prefix fast path agrees identically with `ndScanGeneralLine`).
 -/
 
 set_option autoImplicit false
@@ -785,7 +787,42 @@ theorem ndClassifyQuotKindSlice_sound {bs : ByteArray} {off len : Nat} {qk : NdQ
           rw [ndNatBeq_true hl]; exact ndMatch3_bytes hm
         · cases h
 
+/-- **Container Nesting Depth Guard (`ndSkipJsonVal_depth_zero_rejects_nested`):**
+At `depth = 0`, `ndSkipJsonVal` ALWAYS fails closed (`ok = false`) on any nested JSON object
+`{` or array `[`, preventing unbounded C stack recursion DoS on adversarial `meta`/`mdata.data`. -/
+theorem ndSkipJsonVal_depth_zero_rejects_nested {bs : ByteArray} {endPos fuel pos : Nat}
+    (hContainer : let p := ndSkipWs bs endPos pos
+      p < endPos ∧ (ndByteAt bs p = (0x7B : UInt8) ∨ ndByteAt bs p = (0x5B : UInt8))) :
+    (ndSkipJsonVal bs endPos fuel 0 pos).1 = false := by
+  cases fuel with
+  | zero => rfl
+  | succ f =>
+    unfold ndSkipJsonVal
+    dsimp only at hContainer ⊢
+    have hBle : Nat.ble endPos (ndSkipWs bs endPos pos) = false := by
+      cases hb : Nat.ble endPos (ndSkipWs bs endPos pos) with
+      | false => rfl
+      | true => have := ndNatBle_true hb; omega
+    simp only [hBle, Bool.false_eq_true, ↓reduceIte]
+    rcases hContainer.2 with hBrace | hBrack
+    · rw [hBrace]
+      simp only [show ((0x7B : UInt8) == (0x7B : UInt8)) = true by decide,
+                 show Nat.beq 0 0 = true by decide, ↓reduceIte]
+    · rw [hBrack]
+      simp only [show ((0x5B : UInt8) == (0x7B : UInt8)) = false by decide,
+                 show ((0x5B : UInt8) == (0x5B : UInt8)) = true by decide,
+                 show Nat.beq 0 0 = true by decide, Bool.false_eq_true, ↓reduceIte]
+
 /-! ## 4. Fail-Closed Table & Streaming State-Machine Theorems -/
+
+/-- **Sentinel Slot Rejection (`ndIdMap_insertSlot_rejects_sentinel`):**
+`NdIdMap.insertSlot` NEVER binds `notFound32` (`0xFFFFFFFF`), ruling out sentinel aliasing. -/
+theorem ndIdMap_insertSlot_rejects_sentinel (m : NdIdMap) (extId : Nat) :
+    (m.insertSlot extId notFound32).1 = false := by
+  unfold NdIdMap.insertSlot
+  have hOr : (notFound32 ||| (0 : UInt32)) = notFound32 := by decide
+  have hEq : (notFound32 == notFound32) = true := by decide
+  simp only [hOr, hEq, ↓reduceIte]
 
 /-- **Duplicate Index Rejection (`ndIdMap_insertSlot_rejects_dup`):**
 If `extId` is ALREADY bound in `NdIdMap` (`m.getSlot extId ≠ notFound32`), `insertSlot`
@@ -796,28 +833,32 @@ theorem ndIdMap_insertSlot_rejects_dup {m : NdIdMap} {extId : Nat} {slot : UInt3
   rcases m with ⟨dp, ep, ds, sp, bk, bv⟩
   unfold NdIdMap.insertSlot
   dsimp only
-  cases hSeq : (Nat.beq extId ds && (sp.len == (0 : UInt32) && Nat.beq bk.size 0)) with
-  | true =>
-    exfalso
-    obtain ⟨hEq, hDo⟩ := Bool.and_eq_true _ _ |>.mp hSeq
-    have hIdEq : extId = ds := ndNatBeq_true hEq
-    unfold NdIdMap.getSlot NdIdMap.isDenseOnly at hBound
-    dsimp only at hBound
-    have hNotLt : Nat.blt extId ds = false := by
-      rw [hIdEq]; unfold Nat.blt
-      cases hb : Nat.ble (ds + 1) ds with
-      | false => rfl
-      | true => have := ndNatBle_true hb; omega
-    simp only [hNotLt, hDo, Bool.false_eq_true, ↓reduceIte] at hBound
-    exact hBound rfl
+  cases hSent : ((slot ||| (0 : UInt32)) == notFound32) with
+  | true => simp only [↓reduceIte]
   | false =>
     simp only [Bool.false_eq_true, ↓reduceIte]
-    have hNe : (NdIdMap.getSlot ⟨dp, ep, ds, sp, bk, bv⟩ extId != notFound32) = true := by
-      change (!beqU32 (NdIdMap.getSlot ⟨dp, ep, ds, sp, bk, bv⟩ extId) notFound32) = true
-      cases hb : beqU32 (NdIdMap.getSlot ⟨dp, ep, ds, sp, bk, bv⟩ extId) notFound32 with
-      | false => rfl
-      | true => exact absurd (ndBeqU32_true hb) hBound
-    simp only [hNe, ↓reduceIte]
+    cases hSeq : (Nat.beq extId ds && (sp.len == (0 : UInt32) && Nat.beq bk.size 0)) with
+    | true =>
+      exfalso
+      obtain ⟨hEq, hDo⟩ := Bool.and_eq_true _ _ |>.mp hSeq
+      have hIdEq : extId = ds := ndNatBeq_true hEq
+      unfold NdIdMap.getSlot NdIdMap.isDenseOnly at hBound
+      dsimp only at hBound
+      have hNotLt : Nat.blt extId ds = false := by
+        rw [hIdEq]; unfold Nat.blt
+        cases hb : Nat.ble (ds + 1) ds with
+        | false => rfl
+        | true => have := ndNatBle_true hb; omega
+      simp only [hNotLt, hDo, Bool.false_eq_true, ↓reduceIte] at hBound
+      exact hBound rfl
+    | false =>
+      simp only [Bool.false_eq_true, ↓reduceIte]
+      have hNe : (NdIdMap.getSlot ⟨dp, ep, ds, sp, bk, bv⟩ extId != notFound32) = true := by
+        change (!beqU32 (NdIdMap.getSlot ⟨dp, ep, ds, sp, bk, bv⟩ extId) notFound32) = true
+        cases hb : beqU32 (NdIdMap.getSlot ⟨dp, ep, ds, sp, bk, bv⟩ extId) notFound32 with
+        | false => rfl
+        | true => exact absurd (ndBeqU32_true hb) hBound
+      simp only [hNe, ↓reduceIte]
 
 /-- **`meta` Must Appear First (`ndStreamApplyRec_meta_first`):**
 Any non-`meta` record before `hasMeta = true` is strictly REJECTED (`status = ndReject`). -/
@@ -855,6 +896,18 @@ theorem ndStreamApplyRec_meta_decline {st : NdStreamState} {bs : ByteArray}
   have hNe : (ndOk != ndOk) = false := by decide
   simp only [hNe, Bool.not_false, Bool.false_eq_true, ↓reduceIte]
 
+/-- **Overlong Line Rejection (`ndStreamApplyLine_overlong_reject`):**
+Any single line exceeding `ndMaxLineBytes` (64 MiB) ALWAYS fails closed with `ndReject`. -/
+theorem ndStreamApplyLine_overlong_reject {st : NdStreamState} {bs : ByteArray}
+    {lineStart lineEnd : Nat} (hOk : st.status = ndOk)
+    (hOver : ndMaxLineBytes < lineEnd - lineStart) :
+    (ndStreamApplyLine st bs lineStart lineEnd).status = ndReject := by
+  unfold ndStreamApplyLine
+  have hNe : (st.status != ndOk) = false := by rw [hOk]; decide
+  have hBlt : Nat.blt ndMaxLineBytes (lineEnd - lineStart) = true := by
+    unfold Nat.blt; exact Nat.ble_eq_true_of_le hOver
+  simp only [hNe, hBlt, Bool.false_eq_true, ↓reduceIte, ndStreamFail]
+
 /-- **Blank / Whitespace-Only Lines Always Rejected (`ndStreamApplyLine_blank_reject`):** -/
 theorem ndStreamApplyLine_blank_reject {st : NdStreamState} {bs : ByteArray}
     {lineStart lineEnd : Nat} (hOk : st.status = ndOk)
@@ -866,12 +919,16 @@ theorem ndStreamApplyLine_blank_reject {st : NdStreamState} {bs : ByteArray}
   unfold ndStreamApplyLine
   have hNe : (st.status != ndOk) = false := by rw [hOk]; decide
   simp only [hNe, Bool.false_eq_true, ↓reduceIte]
-  dsimp only at hBlank ⊢
-  have hBle : Nat.ble (if (Nat.blt lineStart lineEnd && (ndByteAt bs (lineEnd - 1) == (0x0D : UInt8))) = true
-      then lineEnd - 1 else lineEnd)
-      (ndSkipWs bs (if (Nat.blt lineStart lineEnd && (ndByteAt bs (lineEnd - 1) == (0x0D : UInt8))) = true
-      then lineEnd - 1 else lineEnd) lineStart) = true := Nat.ble_eq_true_of_le hBlank
-  simp only [hBle, ↓reduceIte, ndStreamFail]
+  cases hCap : Nat.blt ndMaxLineBytes (lineEnd - lineStart) with
+  | true => simp only [↓reduceIte, ndStreamFail]
+  | false =>
+    simp only [Bool.false_eq_true, ↓reduceIte]
+    dsimp only at hBlank ⊢
+    have hBle : Nat.ble (if (Nat.blt lineStart lineEnd && (ndByteAt bs (lineEnd - 1) == (0x0D : UInt8))) = true
+        then lineEnd - 1 else lineEnd)
+        (ndSkipWs bs (if (Nat.blt lineStart lineEnd && (ndByteAt bs (lineEnd - 1) == (0x0D : UInt8))) = true
+        then lineEnd - 1 else lineEnd) lineStart) = true := Nat.ble_eq_true_of_le hBlank
+    simp only [hBle, ↓reduceIte, ndStreamFail]
 
 /-- **Forward Reference Rejection (`Name.str` / `Name.num`):**
 Referencing an unbound parent `preExt` ALWAYS yields `status = ndReject`! -/
@@ -888,7 +945,8 @@ theorem ndStreamApplyRec_forward_ref_name_reject {st : NdStreamState} {bs : Byte
   rcases nms with ⟨k, p, so, sl, sb, nv, im⟩
   dsimp only at hUnbound
   unfold NdNameTable.bindStr
-  simp only [hUnbound, show (notFound32 == notFound32) = true by decide, Bool.false_eq_true, ↓reduceIte]
+  simp only [hUnbound, show (notFound32 == notFound32) = true by decide,
+    Bool.true_or, Bool.false_eq_true, ↓reduceIte]
 
 /-- **Forward Reference Rejection (`Expr.app`):**
 Referencing an unbound `fn` or `arg` expression ALWAYS yields `status = ndReject`! -/
@@ -944,7 +1002,7 @@ theorem ndStreamFinish_no_meta_reject {st : NdStreamState}
   have hC0 : Nat.beq carry.size 0 = true := by rw [hEmptyCarry]; rfl
   simp only [hNe, hC0, Bool.not_true, Bool.not_false, Bool.false_eq_true, ↓reduceIte, ndStreamFail]
 
-/-! ## 5. Streaming Chunk-Boundary Equivalence (`ndParseChunks` ≡ `ndParseByteArray`) -/
+/-! ## 5. Pure `List UInt8` Line-Split Model Chunk Associativity (`ndSplitLinesSpec_append`) -/
 
 /-- Pure specification of splitting a `List UInt8` into LF-delimited lines plus trailing carry. -/
 def ndSplitLinesSpec : List UInt8 → List UInt8 → List (List UInt8) × List UInt8
@@ -999,7 +1057,7 @@ theorem ndSpecRunLines_append (st : NdStreamState) :
     simp only [List.cons_append, ndSpecRunLines]
     exact ndSpecRunLines_append _ l1 l2
 
-/-! ## 6. Canonical Fast-Path ≡ General Scanner Parity (`ndScanCanonLine_refines_general`) -/
+/-! ## 6. Canonical Fast-Path ≡ General Scanner Parity (`ndScanCanonBvar_refines_general`) -/
 
 private theorem ndParseCanonU64_eq_jsonNat {bs : ByteArray} {endPos pos : Nat} {v : UInt64} {p1 : Nat}
     (hOk : ndParseCanonU64 bs endPos pos = (true, v, p1)) :

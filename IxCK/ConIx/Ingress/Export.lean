@@ -381,10 +381,12 @@ def getSlotGo (m : ExportIdMap) (extId : Nat) : Nat → UInt32
 
 /-- Bind `extId ↦ slot` in-place (strict RC=1).
 Fast path: sequential `extId == denseSize && isDenseOnly` skips redundant lookup completely!
-Returns `(false, m)` if `extId` is already bound! -/
+Returns `(false, m)` if `slot == notFound32` or if `extId` is already bound! -/
 def insertSlotGo (m : ExportIdMap) (extId : Nat) (slot : UInt32) : Nat → Bool × ExportIdMap
   | 0 =>
     let slot := slot ||| (0 : UInt32)
+    if slot == notFound32 then (false, m)
+    else
     let ⟨densePages, emptyPage, denseSize, sparse, bigK, bigV⟩ := m
     let denseOnly := sparse.len == (0 : UInt32) && Nat.beq bigK.size 0
     if Nat.beq extId denseSize && denseOnly then
@@ -790,36 +792,40 @@ def bindStrSliceGo (t : ExportNameTable) (extId preExtId : Nat) (ba : ByteArray)
                  canonKey, compKind, strOff, strLen, strBuf, numVal, dedupHead, dedupNext, im'⟩)
         else
           let newSlot := parent.size
-          let ph := hash32.getD preIdx (0x13579BDF : UInt32)
-          let h := hashSliceBaLoop ba sOff sLen sLen 0 (mixHash32 ph (0x2E : UInt32))
-          let ng :=
-            if isGeneratedComponentBa ba sOff sLen then nsGroup.getD preIdx (1 : UInt32)
-            else if Nat.beq preIdx 0 then hashToNsGroup23 h
-            else hashToNsGroup23 ph
-          let (pin, roleOpt, isCls, isLn, inert) :=
-            classifyStrNameSliceFields canonKey isClassNm isLeanNs preIdx ba sOff sLen
-          let key : Key .anon := match roleOpt with
-            | some r => .role r
-            | none => mkAnonIdKey h newSlot
           let dstOff := strBuf.size
-          let (okM, im') := idMap.insertSlot extId (UInt32.ofNat newSlot)
-          (okM, ⟨parent.push (UInt32.ofNat preIdx),
-                 hash32.push h,
-                 nsGroup.push ng,
-                 pinnedCid.push pin,
-                 assigned.push notFound32,
-                 isClassNm.push (if isCls then (1 : UInt8) else (0 : UInt8)),
-                 isLeanNs.push (if isLn then (1 : UInt8) else (0 : UInt8)),
-                 inertKind.push inert,
-                 canonKey.push key,
-                 compKind.push 1,
-                 strOff.push (UInt32.ofNat dstOff),
-                 strLen.push (UInt32.ofNat sLen),
-                 ndCopySliceToArrLoop ba sOff sLen sLen 0 strBuf,
-                 numVal.push 0,
-                 dedupHead.insert h63 (UInt32.ofNat newSlot),
-                 dedupNext.push oldHead,
-                 im'⟩)
+          if !Nat.blt newSlot ndMaxU32Slot || !Nat.blt (dstOff + sLen) ndMaxU32Slot then
+            (false, ⟨parent, hash32, nsGroup, pinnedCid, assigned, isClassNm, isLeanNs, inertKind,
+                     canonKey, compKind, strOff, strLen, strBuf, numVal, dedupHead, dedupNext, idMap⟩)
+          else
+            let ph := hash32.getD preIdx (0x13579BDF : UInt32)
+            let h := hashSliceBaLoop ba sOff sLen sLen 0 (mixHash32 ph (0x2E : UInt32))
+            let ng :=
+              if isGeneratedComponentBa ba sOff sLen then nsGroup.getD preIdx (1 : UInt32)
+              else if Nat.beq preIdx 0 then hashToNsGroup23 h
+              else hashToNsGroup23 ph
+            let (pin, roleOpt, isCls, isLn, inert) :=
+              classifyStrNameSliceFields canonKey isClassNm isLeanNs preIdx ba sOff sLen
+            let key : Key .anon := match roleOpt with
+              | some r => .role r
+              | none => mkAnonIdKey h newSlot
+            let (okM, im') := idMap.insertSlot extId (UInt32.ofNat newSlot)
+            (okM, ⟨parent.push (UInt32.ofNat preIdx),
+                   hash32.push h,
+                   nsGroup.push ng,
+                   pinnedCid.push pin,
+                   assigned.push notFound32,
+                   isClassNm.push (if isCls then (1 : UInt8) else (0 : UInt8)),
+                   isLeanNs.push (if isLn then (1 : UInt8) else (0 : UInt8)),
+                   inertKind.push inert,
+                   canonKey.push key,
+                   compKind.push 1,
+                   strOff.push (UInt32.ofNat dstOff),
+                   strLen.push (UInt32.ofNat sLen),
+                   ndCopySliceToArrLoop ba sOff sLen sLen 0 strBuf,
+                   numVal.push 0,
+                   dedupHead.insert h63 (UInt32.ofNat newSlot),
+                   dedupNext.push oldHead,
+                   im'⟩)
   | r + 1 => bindStrSliceGo t extId preExtId ba sOff sLen r
 
 @[inline] def bindStrSlice (t : ExportNameTable) (extId preExtId : Nat)
@@ -868,28 +874,32 @@ def bindNumGo (t : ExportNameTable) (extId preExtId nv : Nat) :
                  canonKey, compKind, strOff, strLen, strBuf, numVal, dedupHead, dedupNext, im'⟩)
         else
           let newSlot := parent.size
-          let ph := hash32.getD preIdx (0x13579BDF : UInt32)
-          let h := mixHash32 ph (UInt32.ofNat nv)
-          let ng := nsGroup.getD preIdx (1 : UInt32)
-          let key := mkAnonIdKey h newSlot
-          let (okM, im') := idMap.insertSlot extId (UInt32.ofNat newSlot)
-          (okM, ⟨parent.push (UInt32.ofNat preIdx),
-                 hash32.push h,
-                 nsGroup.push ng,
-                 pinnedCid.push notFound32,
-                 assigned.push notFound32,
-                 isClassNm.push 0,
-                 isLeanNs.push 0,
-                 inertKind.push 0,
-                 canonKey.push key,
-                 compKind.push 2,
-                 strOff.push 0,
-                 strLen.push 0,
-                 strBuf,
-                 numVal.push nv,
-                 dedupHead.insert h63 (UInt32.ofNat newSlot),
-                 dedupNext.push oldHead,
-                 im'⟩)
+          if !Nat.blt newSlot ndMaxU32Slot then
+            (false, ⟨parent, hash32, nsGroup, pinnedCid, assigned, isClassNm, isLeanNs, inertKind,
+                     canonKey, compKind, strOff, strLen, strBuf, numVal, dedupHead, dedupNext, idMap⟩)
+          else
+            let ph := hash32.getD preIdx (0x13579BDF : UInt32)
+            let h := mixHash32 ph (UInt32.ofNat nv)
+            let ng := nsGroup.getD preIdx (1 : UInt32)
+            let key := mkAnonIdKey h newSlot
+            let (okM, im') := idMap.insertSlot extId (UInt32.ofNat newSlot)
+            (okM, ⟨parent.push (UInt32.ofNat preIdx),
+                   hash32.push h,
+                   nsGroup.push ng,
+                   pinnedCid.push notFound32,
+                   assigned.push notFound32,
+                   isClassNm.push 0,
+                   isLeanNs.push 0,
+                   inertKind.push 0,
+                   canonKey.push key,
+                   compKind.push 2,
+                   strOff.push 0,
+                   strLen.push 0,
+                   strBuf,
+                   numVal.push nv,
+                   dedupHead.insert h63 (UInt32.ofNat newSlot),
+                   dedupNext.push oldHead,
+                   im'⟩)
   | r + 1 => bindNumGo t extId preExtId nv r
 
 @[inline] def bindNum (t : ExportNameTable) (extId preExtId nv : Nat) :
@@ -955,10 +965,12 @@ def empty (cap : Nat := 128) : ExportLevelTable :=
 
 def bindLevel (t : ExportLevelTable) (extId : Nat) (tg a b : UInt32) : Bool × ExportLevelTable :=
   let ⟨tag, op0, op1, idMap⟩ := t
-  let slot := UInt32.ofNat tag.size
-  let (okM, im') := idMap.insertSlot extId slot
-  if !okM then (false, ⟨tag, op0, op1, im'⟩)
-  else (true, ⟨tag.push (tg ||| (0 : UInt32)), op0.push (a ||| (0 : UInt32)), op1.push (b ||| (0 : UInt32)), im'⟩)
+  if !Nat.blt tag.size ndMaxU32Slot then (false, ⟨tag, op0, op1, idMap⟩)
+  else
+    let slot := UInt32.ofNat tag.size
+    let (okM, im') := idMap.insertSlot extId slot
+    if !okM then (false, ⟨tag, op0, op1, im'⟩)
+    else (true, ⟨tag.push (tg ||| (0 : UInt32)), op0.push (a ||| (0 : UInt32)), op1.push (b ||| (0 : UInt32)), im'⟩)
 
 end ExportLevelTable
 
@@ -1042,20 +1054,23 @@ def readFieldGo (t : ProofExportTable) (idx fld : Nat) : Nat → UInt32
 def bindNodeGo (t : ProofExportTable) (extId : Nat) (tg a b : UInt32) : Nat → Bool × ProofExportTable
   | 0 =>
     let ⟨pages, emptyPg, totalSize, extra0, extra1, lvlArgs, natPool, strOff, strLen, strBytes, idMap⟩ := t
-    let slot := UInt32.ofNat totalSize
-    let (okM, im') := idMap.insertSlot extId slot
-    if !okM then
-      (false, ⟨pages, emptyPg, totalSize, extra0, extra1, lvlArgs, natPool, strOff, strLen, strBytes, im'⟩)
+    if !Nat.blt totalSize ndMaxU32Slot then
+      (false, ⟨pages, emptyPg, totalSize, extra0, extra1, lvlArgs, natPool, strOff, strLen, strBytes, idMap⟩)
     else
-      let pgIdx := totalSize >>> proofPageShift
-      let pages' :=
-        if Nat.blt pgIdx pages.size then
-          let pg := pages.getD pgIdx emptyPg
-          let cleared := pages.setIfInBounds pgIdx emptyPg
-          cleared.setIfInBounds pgIdx (pg.push tg a b)
-        else
-          pages.push ((ProofExportPage.empty 1024).push tg a b)
-      (true, ⟨pages', emptyPg, totalSize + 1, extra0, extra1, lvlArgs, natPool, strOff, strLen, strBytes, im'⟩)
+      let slot := UInt32.ofNat totalSize
+      let (okM, im') := idMap.insertSlot extId slot
+      if !okM then
+        (false, ⟨pages, emptyPg, totalSize, extra0, extra1, lvlArgs, natPool, strOff, strLen, strBytes, im'⟩)
+      else
+        let pgIdx := totalSize >>> proofPageShift
+        let pages' :=
+          if Nat.blt pgIdx pages.size then
+            let pg := pages.getD pgIdx emptyPg
+            let cleared := pages.setIfInBounds pgIdx emptyPg
+            cleared.setIfInBounds pgIdx (pg.push tg a b)
+          else
+            pages.push ((ProofExportPage.empty 1024).push tg a b)
+        (true, ⟨pages', emptyPg, totalSize + 1, extra0, extra1, lvlArgs, natPool, strOff, strLen, strBytes, im'⟩)
   | r + 1 => bindNodeGo t extId tg a b r
 
 @[inline] def bindNode (t : ProofExportTable) (extId : Nat) (tg a b : UInt32) : Bool × ProofExportTable :=
@@ -1828,15 +1843,17 @@ def bindExprLetStGo (st : ExportLoadState) (extId : Nat) (tySl vlSl bdSl : UInt3
     let ⟨s, hm, aa, pd, im, nuc, ds, cc, noc, nob, nms, lv, pt, ev, nc, nl, nt, nca, nlc, nucC, ktc,
          tns, tlo, tll, tlp, tim, tth, tvh, prm, sr⟩ := st
     let exIdx := pt.extra0.size
-    let ⟨pages, emptyPg, totalSize, extra0, extra1, lvlArgs, natPool, strOff, strLen, strBytes, idMap⟩ := pt
-    let pt1 : ProofExportTable :=
-      ⟨pages, emptyPg, totalSize, extra0.push vlSl, extra1.push bdSl, lvlArgs,
-       natPool, strOff, strLen, strBytes, idMap⟩
-    let (ok, pt2) := pt1.bindNode extId 6 tySl (UInt32.ofNat exIdx)
-    if ok then
-      ⟨s, hm, aa, pd, im, nuc, ds, cc, noc, nob, nms, lv, pt2, ev, nc, nl, nt, nca, nlc, nucC, ktc,
-       tns, tlo, tll, tlp, tim, tth, tvh, prm, sr⟩
-    else failExportReject
+    if !Nat.blt exIdx ndMaxU32Slot then failExportReject
+    else
+      let ⟨pages, emptyPg, totalSize, extra0, extra1, lvlArgs, natPool, strOff, strLen, strBytes, idMap⟩ := pt
+      let pt1 : ProofExportTable :=
+        ⟨pages, emptyPg, totalSize, extra0.push vlSl, extra1.push bdSl, lvlArgs,
+         natPool, strOff, strLen, strBytes, idMap⟩
+      let (ok, pt2) := pt1.bindNode extId 6 tySl (UInt32.ofNat exIdx)
+      if ok then
+        ⟨s, hm, aa, pd, im, nuc, ds, cc, noc, nob, nms, lv, pt2, ev, nc, nl, nt, nca, nlc, nucC, ktc,
+         tns, tlo, tll, tlp, tim, tth, tvh, prm, sr⟩
+      else failExportReject
   | r + 1 => bindExprLetStGo st extId tySl vlSl bdSl r
 
 @[inline] def bindExprLetSt (st : ExportLoadState) (extId : Nat) (tySl vlSl bdSl : UInt32) :
@@ -1850,15 +1867,17 @@ def bindExprProjStGo (st : ExportLoadState) (extId : Nat) (tnmSl fIdx32 subSl : 
     let ⟨s, hm, aa, pd, im, nuc, ds, cc, noc, nob, nms, lv, pt, ev, nc, nl, nt, nca, nlc, nucC, ktc,
          tns, tlo, tll, tlp, tim, tth, tvh, prm, sr⟩ := st
     let exIdx := pt.extra0.size
-    let ⟨pages, emptyPg, totalSize, extra0, extra1, lvlArgs, natPool, strOff, strLen, strBytes, idMap⟩ := pt
-    let pt1 : ProofExportTable :=
-      ⟨pages, emptyPg, totalSize, extra0.push subSl, extra1.push tnmSl, lvlArgs,
-       natPool, strOff, strLen, strBytes, idMap⟩
-    let (ok, pt2) := pt1.bindNode extId 7 fIdx32 (UInt32.ofNat exIdx)
-    if ok then
-      ⟨s, hm, aa, pd, im, nuc, ds, cc, noc, nob, nms, lv, pt2, ev, nc, nl, nt, nca, nlc, nucC, ktc,
-       tns, tlo, tll, tlp, tim, tth, tvh, prm, sr⟩
-    else failExportReject
+    if !Nat.blt exIdx ndMaxU32Slot then failExportReject
+    else
+      let ⟨pages, emptyPg, totalSize, extra0, extra1, lvlArgs, natPool, strOff, strLen, strBytes, idMap⟩ := pt
+      let pt1 : ProofExportTable :=
+        ⟨pages, emptyPg, totalSize, extra0.push subSl, extra1.push tnmSl, lvlArgs,
+         natPool, strOff, strLen, strBytes, idMap⟩
+      let (ok, pt2) := pt1.bindNode extId 7 fIdx32 (UInt32.ofNat exIdx)
+      if ok then
+        ⟨s, hm, aa, pd, im, nuc, ds, cc, noc, nob, nms, lv, pt2, ev, nc, nl, nt, nca, nlc, nucC, ktc,
+         tns, tlo, tll, tlp, tim, tth, tvh, prm, sr⟩
+      else failExportReject
   | r + 1 => bindExprProjStGo st extId tnmSl fIdx32 subSl r
 
 @[inline] def bindExprProjSt (st : ExportLoadState) (extId : Nat) (tnmSl fIdx32 subSl : UInt32) :
@@ -1871,14 +1890,16 @@ def bindExprNatStGo (st : ExportLoadState) (extId : Nat) (v : Nat) : Nat → Exp
     let ⟨s, hm, aa, pd, im, nuc, ds, cc, noc, nob, nms, lv, pt, ev, nc, nl, nt, nca, nlc, nucC, ktc,
          tns, tlo, tll, tlp, tim, tth, tvh, prm, sr⟩ := st
     let pIdx := pt.natPool.size
-    let ⟨pages, emptyPg, totalSize, extra0, extra1, lvlArgs, natPool, strOff, strLen, strBytes, idMap⟩ := pt
-    let pt1 : ProofExportTable :=
-      ⟨pages, emptyPg, totalSize, extra0, extra1, lvlArgs, natPool.push v, strOff, strLen, strBytes, idMap⟩
-    let (ok, pt2) := pt1.bindNode extId 8 (UInt32.ofNat pIdx) 0
-    if ok then
-      ⟨s, hm, aa, pd, im, nuc, ds, cc, noc, nob, nms, lv, pt2, ev, nc, nl, nt, nca, nlc, nucC, ktc,
-       tns, tlo, tll, tlp, tim, tth, tvh, prm, sr⟩
-    else failExportReject
+    if !Nat.blt pIdx ndMaxU32Slot then failExportReject
+    else
+      let ⟨pages, emptyPg, totalSize, extra0, extra1, lvlArgs, natPool, strOff, strLen, strBytes, idMap⟩ := pt
+      let pt1 : ProofExportTable :=
+        ⟨pages, emptyPg, totalSize, extra0, extra1, lvlArgs, natPool.push v, strOff, strLen, strBytes, idMap⟩
+      let (ok, pt2) := pt1.bindNode extId 8 (UInt32.ofNat pIdx) 0
+      if ok then
+        ⟨s, hm, aa, pd, im, nuc, ds, cc, noc, nob, nms, lv, pt2, ev, nc, nl, nt, nca, nlc, nucC, ktc,
+         tns, tlo, tll, tlp, tim, tth, tvh, prm, sr⟩
+      else failExportReject
   | r + 1 => bindExprNatStGo st extId v r
 
 @[inline] def bindExprNatSt (st : ExportLoadState) (extId : Nat) (v : Nat) : ExportLoadState :=
@@ -1891,16 +1912,18 @@ def bindExprStrStGo (st : ExportLoadState) (extId : Nat) (sb : Array UInt8) : Na
          tns, tlo, tll, tlp, tim, tth, tvh, prm, sr⟩ := st
     let sIdx := pt.strOff.size
     let sOff := pt.strBytes.size
-    let ⟨pages, emptyPg, totalSize, extra0, extra1, lvlArgs, natPool, strOff, strLen, strBytes, idMap⟩ := pt
-    let pt1 : ProofExportTable :=
-      ⟨pages, emptyPg, totalSize, extra0, extra1, lvlArgs, natPool,
-       strOff.push (UInt32.ofNat sOff), strLen.push (UInt32.ofNat sb.size),
-       appendU8ArrLoop sb sb.size 0 strBytes, idMap⟩
-    let (ok, pt2) := pt1.bindNode extId 9 (UInt32.ofNat sIdx) 0
-    if ok then
-      ⟨s, hm, aa, pd, im, nuc, ds, cc, noc, nob, nms, lv, pt2, ev, nc, nl, nt, nca, nlc, nucC, ktc,
-       tns, tlo, tll, tlp, tim, tth, tvh, prm, sr⟩
-    else failExportReject
+    if !Nat.blt sIdx ndMaxU32Slot || !Nat.blt (sOff + sb.size) ndMaxU32Slot then failExportReject
+    else
+      let ⟨pages, emptyPg, totalSize, extra0, extra1, lvlArgs, natPool, strOff, strLen, strBytes, idMap⟩ := pt
+      let pt1 : ProofExportTable :=
+        ⟨pages, emptyPg, totalSize, extra0, extra1, lvlArgs, natPool,
+         strOff.push (UInt32.ofNat sOff), strLen.push (UInt32.ofNat sb.size),
+         appendU8ArrLoop sb sb.size 0 strBytes, idMap⟩
+      let (ok, pt2) := pt1.bindNode extId 9 (UInt32.ofNat sIdx) 0
+      if ok then
+        ⟨s, hm, aa, pd, im, nuc, ds, cc, noc, nob, nms, lv, pt2, ev, nc, nl, nt, nca, nlc, nucC, ktc,
+         tns, tlo, tll, tlp, tim, tth, tvh, prm, sr⟩
+      else failExportReject
   | r + 1 => bindExprStrStGo st extId sb r
 
 @[inline] def bindExprStrSt (st : ExportLoadState) (extId : Nat) (sb : Array UInt8) : ExportLoadState :=
@@ -1914,16 +1937,18 @@ def bindExprStrSliceStGo (st : ExportLoadState) (extId : Nat) (ba : ByteArray) (
          tns, tlo, tll, tlp, tim, tth, tvh, prm, sr⟩ := st
     let sIdx := pt.strOff.size
     let dstOff := pt.strBytes.size
-    let ⟨pages, emptyPg, totalSize, extra0, extra1, lvlArgs, natPool, strOff, strLen, strBytes, idMap⟩ := pt
-    let pt1 : ProofExportTable :=
-      ⟨pages, emptyPg, totalSize, extra0, extra1, lvlArgs, natPool,
-       strOff.push (UInt32.ofNat dstOff), strLen.push (UInt32.ofNat sLen),
-       ndCopySliceToArrLoop ba sOff sLen sLen 0 strBytes, idMap⟩
-    let (ok, pt2) := pt1.bindNode extId 9 (UInt32.ofNat sIdx) 0
-    if ok then
-      ⟨s, hm, aa, pd, im, nuc, ds, cc, noc, nob, nms, lv, pt2, ev, nc, nl, nt, nca, nlc, nucC, ktc,
-       tns, tlo, tll, tlp, tim, tth, tvh, prm, sr⟩
-    else failExportReject
+    if !Nat.blt sIdx ndMaxU32Slot || !Nat.blt (dstOff + sLen) ndMaxU32Slot then failExportReject
+    else
+      let ⟨pages, emptyPg, totalSize, extra0, extra1, lvlArgs, natPool, strOff, strLen, strBytes, idMap⟩ := pt
+      let pt1 : ProofExportTable :=
+        ⟨pages, emptyPg, totalSize, extra0, extra1, lvlArgs, natPool,
+         strOff.push (UInt32.ofNat dstOff), strLen.push (UInt32.ofNat sLen),
+         ndCopySliceToArrLoop ba sOff sLen sLen 0 strBytes, idMap⟩
+      let (ok, pt2) := pt1.bindNode extId 9 (UInt32.ofNat sIdx) 0
+      if ok then
+        ⟨s, hm, aa, pd, im, nuc, ds, cc, noc, nob, nms, lv, pt2, ev, nc, nl, nt, nca, nlc, nucC, ktc,
+         tns, tlo, tll, tlp, tim, tth, tvh, prm, sr⟩
+      else failExportReject
   | r + 1 => bindExprStrSliceStGo st extId ba sOff sLen r
 
 @[inline] def bindExprStrSliceSt (st : ExportLoadState) (extId : Nat)
@@ -3670,7 +3695,12 @@ def applyNdDeclBody (st : ExportLoadState) (d : NdDeclRec) (syntaxOnly : Bool :=
   | .opaq nm lps ty vl isUns => applyNdOpaqueDecl st nm lps ty vl isUns syntaxOnly
   | .ax nm lps ty isUns => applyNdAxiomDecl st nm lps ty isUns syntaxOnly
   | .quot nm lps ty qk => applyNdQuotDecl st nm lps ty qk syntaxOnly
-  | .ind tys cts rcs => applyNdIndDecl st tys cts rcs syntaxOnly
+  | .ind tys cts rcs isUns =>
+    if isUns then
+      let stChk := applyNdIndDecl st tys cts rcs true
+      if stChk.status != arenaAccept then stChk else markPhaseADeclined stChk
+    else
+      applyNdIndDecl st tys cts rcs syntaxOnly
 
 def applyNdDeclGo (st : ExportLoadState) (d : NdDeclRec) (syntaxOnly : Bool) :
     Nat → ExportLoadState
@@ -4048,6 +4078,7 @@ whitespace, `mdata`, `byteArrayVal`, and non-canonical key order). -/
 def processExportLineBaBody (st : ExportLoadState) (ba : ByteArray) (lineStart lineEnd : Nat) :
     ExportLoadState :=
   if st.status != arenaAccept then st
+  else if Nat.blt ndMaxLineBytes (lineEnd - lineStart) then failExportReject
   else if st.hasMeta then
     let (hit, stFast) := tryFastNdExportLine st ba lineStart lineEnd
     if hit then stFast
@@ -4131,19 +4162,22 @@ def finalizeExportLoadState (st1 : ExportLoadState) : ExportLoadState :=
      tns, tlo, tll, tlp, tim, tth, tvh, permId, sr⟩
 
 /-- Feed complete `\n`-terminated lines from `ba[pos..endPos)` into `st`, returning
-`(st', trailingIncompleteLine)` with zero unbounded raw-byte buffering and ZERO `ba.data` copy! -/
+`(st', trailingIncompleteLine)` with zero unbounded raw-byte buffering, strict `ndMaxLineBytes`
+cap on carry/line length, and ZERO `ba.data` copy! -/
 def feedExportChunkBaLoop (ba : ByteArray) (endPos : Nat) :
     Nat → Nat → ExportLoadState → ExportLoadState × Array UInt8
   | 0, pos, st =>
     let len := endPos - pos
-    (st, ndCopySliceToArrLoop ba pos len len 0 (emptyU8 len))
+    if Nat.blt ndMaxLineBytes len then (failExportReject, emptyU8 0)
+    else (st, ndCopySliceToArrLoop ba pos len len 0 (emptyU8 len))
   | rem + 1, pos, st =>
     if st.status != arenaAccept || Nat.ble endPos pos then (st, emptyU8 0)
     else
       let le := ndScanNlLoop ba endPos (endPos - pos) pos
       if Nat.ble endPos le then
         let len := endPos - pos
-        (st, ndCopySliceToArrLoop ba pos len len 0 (emptyU8 len))
+        if Nat.blt ndMaxLineBytes len then (failExportReject, emptyU8 0)
+        else (st, ndCopySliceToArrLoop ba pos len len 0 (emptyU8 len))
       else
         let leTrim :=
           if Nat.blt pos le && ndByteAt ba (le - 1) == (0x0D : UInt8) then le - 1 else le
@@ -4154,7 +4188,8 @@ def feedExportChunkBaLoop (ba : ByteArray) (endPos : Nat) :
     (rem pos : Nat) (st : ExportLoadState) : ExportLoadState × Array UInt8 :=
   feedExportChunkBaLoop (ByteArray.mk chunk) endPos rem pos st
 
-/-- Zero-copy `ByteArray` incremental chunk ingestion (ZERO `ByteArray.data` / `ByteArray.mk`!). -/
+/-- Zero-copy `ByteArray` incremental chunk ingestion (ZERO `ByteArray.data` / `ByteArray.mk`!,
+strict `ndMaxLineBytes` carry/line-length cap). -/
 def feedExportChunkByteArray (st : ExportLoadState) (carry : Array UInt8) (ba : ByteArray) :
     ExportLoadState × Array UInt8 :=
   let cLen := ba.size
@@ -4167,8 +4202,12 @@ def feedExportChunkByteArray (st : ExportLoadState) (carry : Array UInt8) (ba : 
   else
     let firstNl := ndScanNlLoop ba cLen cLen 0
     if Nat.ble cLen firstNl then
-      let carry1 := ndCopySliceToArrLoop ba 0 cLen cLen 0 carry
-      (setStStreamRecv st (st.streamRecv + cLen), carry1)
+      if Nat.blt ndMaxLineBytes (carry.size + cLen) then (failExportReject, emptyU8 0)
+      else
+        let carry1 := ndCopySliceToArrLoop ba 0 cLen cLen 0 carry
+        (setStStreamRecv st (st.streamRecv + cLen), carry1)
+    else if Nat.blt ndMaxLineBytes (carry.size + firstNl) then
+      (failExportReject, emptyU8 0)
     else
       let lineFull := ndCopySliceToArrLoop ba 0 firstNl firstNl 0 carry
       let leTrim :=

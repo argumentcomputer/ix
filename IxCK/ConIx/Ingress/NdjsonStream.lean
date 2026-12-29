@@ -104,9 +104,11 @@ def findBigLoop (ks : Array Nat) (vs : Array UInt32) (target : Nat) : Nat → Na
 
 /-- Insert `extId ↦ slot` linearly (`rc = 0`).
 Fast path: sequential `extId == denseSize && isDenseOnly` skips redundant lookup completely!
-Rejects any duplicate rebinding (`getSlot extId != notFound32`). -/
+Rejects sentinel `slot == notFound32` and any duplicate rebinding (`getSlot extId != notFound32`). -/
 def insertSlot (m : NdIdMap) (extId : Nat) (slot : UInt32) : Bool × NdIdMap :=
   let slot := slot ||| (0 : UInt32)
+  if slot == notFound32 then (false, m)
+  else
   let ⟨densePages, emptyPage, denseSize, sparse, bigK, bigV⟩ := m
   let denseOnly := sparse.len == (0 : UInt32) && Nat.beq bigK.size 0
   if Nat.beq extId denseSize && denseOnly then
@@ -189,7 +191,9 @@ def bindStr (t : NdNameTable) (extId preExt : Nat) (bs : ByteArray) (sv : NdStrV
     Bool × NdNameTable :=
   let ⟨kind, parent, strOff, strLen, strBuf, numVal, idMap⟩ := t
   let preSl := idMap.getSlot preExt
-  if preSl == notFound32 then
+  let len := sv.byteLen
+  if preSl == notFound32 || !Nat.blt kind.size ndMaxU32Slot ||
+     !Nat.blt (strBuf.size + len) ndMaxU32Slot then
     (false, ⟨kind, parent, strOff, strLen, strBuf, numVal, idMap⟩)
   else
     let newSlot := UInt32.ofNat kind.size
@@ -198,7 +202,6 @@ def bindStr (t : NdNameTable) (extId preExt : Nat) (bs : ByteArray) (sv : NdStrV
       (false, ⟨kind, parent, strOff, strLen, strBuf, numVal, im'⟩)
     else
       let off := strBuf.size
-      let len := sv.byteLen
       (true,
        ⟨kind.push 1,
         parent.push preSl,
@@ -211,7 +214,7 @@ def bindStr (t : NdNameTable) (extId preExt : Nat) (bs : ByteArray) (sv : NdStrV
 def bindNum (t : NdNameTable) (extId preExt nv : Nat) : Bool × NdNameTable :=
   let ⟨kind, parent, strOff, strLen, strBuf, numVal, idMap⟩ := t
   let preSl := idMap.getSlot preExt
-  if preSl == notFound32 then
+  if preSl == notFound32 || !Nat.blt kind.size ndMaxU32Slot then
     (false, ⟨kind, parent, strOff, strLen, strBuf, numVal, idMap⟩)
   else
     let newSlot := UInt32.ofNat kind.size
@@ -251,10 +254,12 @@ def empty (cap : Nat := 128) : NdLevelTable :=
 def bindLevel (t : NdLevelTable) (extId : Nat) (tg : UInt8) (a b : UInt32) :
     Bool × NdLevelTable :=
   let ⟨tag, op0, op1, idMap⟩ := t
-  let slot := UInt32.ofNat tag.size
-  let (okM, im') := idMap.insertSlot extId slot
-  if !okM then (false, ⟨tag, op0, op1, im'⟩)
-  else (true, ⟨tag.push tg, op0.push (a ||| (0 : UInt32)), op1.push (b ||| (0 : UInt32)), im'⟩)
+  if !Nat.blt tag.size ndMaxU32Slot then (false, ⟨tag, op0, op1, idMap⟩)
+  else
+    let slot := UInt32.ofNat tag.size
+    let (okM, im') := idMap.insertSlot extId slot
+    if !okM then (false, ⟨tag, op0, op1, im'⟩)
+    else (true, ⟨tag.push tg, op0.push (a ||| (0 : UInt32)), op1.push (b ||| (0 : UInt32)), im'⟩)
 
 end NdLevelTable
 
@@ -315,20 +320,23 @@ def empty (cap : Nat := 256) : NdExprTable :=
 def bindNode (t : NdExprTable) (extId : Nat) (tg : UInt8) (a b : UInt32) :
     Bool × NdExprTable :=
   let ⟨pages, emptyPg, totalSize, extra0, extra1, lvlArgs, natPool, strOff, strLen, strBuf, idMap⟩ := t
-  let slot := UInt32.ofNat totalSize
-  let (okM, im') := idMap.insertSlot extId slot
-  if !okM then
-    (false, ⟨pages, emptyPg, totalSize, extra0, extra1, lvlArgs, natPool, strOff, strLen, strBuf, im'⟩)
+  if !Nat.blt totalSize ndMaxU32Slot then
+    (false, ⟨pages, emptyPg, totalSize, extra0, extra1, lvlArgs, natPool, strOff, strLen, strBuf, idMap⟩)
   else
-    let pgIdx := totalSize >>> ndPageShift
-    let pages' :=
-      if Nat.blt pgIdx pages.size then
-        let pg := pages.getD pgIdx emptyPg
-        let cleared := pages.setIfInBounds pgIdx emptyPg
-        cleared.setIfInBounds pgIdx (pg.push tg a b)
-      else
-        pages.push ((NdExprPage.empty 1024).push tg a b)
-    (true, ⟨pages', emptyPg, totalSize + 1, extra0, extra1, lvlArgs, natPool, strOff, strLen, strBuf, im'⟩)
+    let slot := UInt32.ofNat totalSize
+    let (okM, im') := idMap.insertSlot extId slot
+    if !okM then
+      (false, ⟨pages, emptyPg, totalSize, extra0, extra1, lvlArgs, natPool, strOff, strLen, strBuf, im'⟩)
+    else
+      let pgIdx := totalSize >>> ndPageShift
+      let pages' :=
+        if Nat.blt pgIdx pages.size then
+          let pg := pages.getD pgIdx emptyPg
+          let cleared := pages.setIfInBounds pgIdx emptyPg
+          cleared.setIfInBounds pgIdx (pg.push tg a b)
+        else
+          pages.push ((NdExprPage.empty 1024).push tg a b)
+      (true, ⟨pages', emptyPg, totalSize + 1, extra0, extra1, lvlArgs, natPool, strOff, strLen, strBuf, im'⟩)
 
 end NdExprTable
 
@@ -340,7 +348,7 @@ inductive NdResolvedDecl where
   | opaq (nameSlot : UInt32) (lps : Array UInt32) (tySlot valSlot : UInt32) (isUnsafe : Bool)
   | ax (nameSlot : UInt32) (lps : Array UInt32) (tySlot : UInt32) (isUnsafe : Bool)
   | quot (nameSlot : UInt32) (lps : Array UInt32) (tySlot : UInt32) (kind : NdQuotKind)
-  | ind (nTypes nCtors nRecs : Nat)
+  | ind (nTypes nCtors nRecs : Nat) (isUnsafe : Bool)
   deriving Inhabited
 
 /-- Complete flat parsed `lean4export 3.1/3.2` tables (names, levels, exprs, decls). -/
@@ -489,7 +497,8 @@ def applyNdExprRec (t : NdTables) (extId : Nat) (bs : ByteArray) (er : NdExprRec
     let tySl := exprs.idMap.getSlot ty
     let vlSl := exprs.idMap.getSlot vl
     let bdSl := exprs.idMap.getSlot bd
-    if nmSl == notFound32 || tySl == notFound32 || vlSl == notFound32 || bdSl == notFound32 then
+    if nmSl == notFound32 || tySl == notFound32 || vlSl == notFound32 || bdSl == notFound32 ||
+       !Nat.blt exprs.extra0.size ndMaxU32Slot then
       (ndReject, ⟨names, levels, exprs, decls⟩)
     else
       let exIdx := exprs.extra0.size
@@ -501,7 +510,7 @@ def applyNdExprRec (t : NdTables) (extId : Nat) (bs : ByteArray) (er : NdExprRec
   | .proj tnm idx sub =>
     let tnmSl := names.idMap.getSlot tnm
     let subSl := exprs.idMap.getSlot sub
-    if tnmSl == notFound32 || subSl == notFound32 then
+    if tnmSl == notFound32 || subSl == notFound32 || !Nat.blt exprs.extra0.size ndMaxU32Slot then
       (ndReject, ⟨names, levels, exprs, decls⟩)
     else
       let exIdx := exprs.extra0.size
@@ -511,21 +520,26 @@ def applyNdExprRec (t : NdTables) (extId : Nat) (bs : ByteArray) (er : NdExprRec
       let (ok, ex2) := ex1.bindNode extId 7 idx (UInt32.ofNat exIdx)
       (if ok then ndOk else ndReject, ⟨names, levels, ex2, decls⟩)
   | .natVal n =>
-    let pIdx := exprs.natPool.size
-    let ⟨pgs, epg, tsz, e0, e1, la, np, so, sln, sb, im⟩ := exprs
-    let ex1 : NdExprTable := ⟨pgs, epg, tsz, e0, e1, la, np.push n, so, sln, sb, im⟩
-    let (ok, ex2) := ex1.bindNode extId 8 (UInt32.ofNat pIdx) 0
-    (if ok then ndOk else ndReject, ⟨names, levels, ex2, decls⟩)
+    if !Nat.blt exprs.natPool.size ndMaxU32Slot then (ndReject, ⟨names, levels, exprs, decls⟩)
+    else
+      let pIdx := exprs.natPool.size
+      let ⟨pgs, epg, tsz, e0, e1, la, np, so, sln, sb, im⟩ := exprs
+      let ex1 : NdExprTable := ⟨pgs, epg, tsz, e0, e1, la, np.push n, so, sln, sb, im⟩
+      let (ok, ex2) := ex1.bindNode extId 8 (UInt32.ofNat pIdx) 0
+      (if ok then ndOk else ndReject, ⟨names, levels, ex2, decls⟩)
   | .strVal sv =>
     let sIdx := exprs.strOff.size
     let sOff := exprs.strBuf.size
     let sLen := sv.byteLen
-    let ⟨pgs, epg, tsz, e0, e1, la, np, so, sln, sb, im⟩ := exprs
-    let ex1 : NdExprTable :=
-      ⟨pgs, epg, tsz, e0, e1, la, np, so.push (UInt32.ofNat sOff), sln.push (UInt32.ofNat sLen),
-       NdNameTable.appendStrVal bs sv sb, im⟩
-    let (ok, ex2) := ex1.bindNode extId 9 (UInt32.ofNat sIdx) 0
-    (if ok then ndOk else ndReject, ⟨names, levels, ex2, decls⟩)
+    if !Nat.blt sIdx ndMaxU32Slot || !Nat.blt (sOff + sLen) ndMaxU32Slot then
+      (ndReject, ⟨names, levels, exprs, decls⟩)
+    else
+      let ⟨pgs, epg, tsz, e0, e1, la, np, so, sln, sb, im⟩ := exprs
+      let ex1 : NdExprTable :=
+        ⟨pgs, epg, tsz, e0, e1, la, np, so.push (UInt32.ofNat sOff), sln.push (UInt32.ofNat sLen),
+         NdNameTable.appendStrVal bs sv sb, im⟩
+      let (ok, ex2) := ex1.bindNode extId 9 (UInt32.ofNat sIdx) 0
+      (if ok then ndOk else ndReject, ⟨names, levels, ex2, decls⟩)
   | .mdata sub =>
     let subSl := exprs.idMap.getSlot sub
     if subSl == notFound32 then (ndReject, ⟨names, levels, exprs, decls⟩)
@@ -581,11 +595,11 @@ def applyNdDeclRec (t : NdTables) (dr : NdDeclRec) : UInt32 × NdTables :=
     else
       let ⟨nms, lvs, exs, dcs⟩ := t
       (ndOk, ⟨nms, lvs, exs, dcs.push (.quot nmSl lpSlots tySl qk)⟩)
-  | .ind tys cts rcs =>
+  | .ind tys cts rcs isUns =>
     if !checkIndBlockRefs t tys cts rcs then (ndReject, t)
     else
       let ⟨nms, lvs, exs, dcs⟩ := t
-      (ndOk, ⟨nms, lvs, exs, dcs.push (.ind tys.size cts.size rcs.size)⟩)
+      (ndOk, ⟨nms, lvs, exs, dcs.push (.ind tys.size cts.size rcs.size isUns)⟩)
 
 /-! ## Streaming Chunked State Machine (`NdStreamState`) -/
 
@@ -663,10 +677,11 @@ def ndStreamApplyRec (st : NdStreamState) (bs : ByteArray) (r : NdLineRec) : NdS
       else ⟨c, true, hasAnyBytes, lineCount, ByteArray.empty, tables'⟩
 
 /-- Scan and apply one complete line `bs[lineStart .. lineEnd)` (with `\n` already stripped;
-a single trailing `\r` is trimmed before dispatch). -/
+a single trailing `\r` is trimmed before dispatch; lines `> ndMaxLineBytes` fail closed). -/
 def ndStreamApplyLine (st : NdStreamState) (bs : ByteArray) (lineStart lineEnd : Nat) :
     NdStreamState :=
   if st.status != ndOk then st
+  else if Nat.blt ndMaxLineBytes (lineEnd - lineStart) then ndStreamFail ndReject st
   else
     let leTrim :=
       if Nat.blt lineStart lineEnd && ndByteAt bs (lineEnd - 1) == (0x0D : UInt8) then
@@ -701,19 +716,25 @@ def ndSliceBA (src : ByteArray) (off len : Nat) : ByteArray :=
 
 def ndFeedChunkLinesLoop (chunk : ByteArray) (cLen : Nat) :
     Nat → Nat → NdStreamState → NdStreamState × ByteArray
-  | 0, pos, st => (st, ndSliceBA chunk pos (cLen - pos))
+  | 0, pos, st =>
+    let remLen := cLen - pos
+    if Nat.blt ndMaxLineBytes remLen then (ndStreamFail ndReject st, ByteArray.empty)
+    else (st, ndSliceBA chunk pos remLen)
   | rem + 1, pos, st =>
     if st.status != ndOk || Nat.ble cLen pos then (st, ByteArray.empty)
     else
       let le := ndScanNlLoop chunk cLen (cLen - pos) pos
       if Nat.ble cLen le then
-        (st, ndSliceBA chunk pos (cLen - pos))
+        let remLen := cLen - pos
+        if Nat.blt ndMaxLineBytes remLen then (ndStreamFail ndReject st, ByteArray.empty)
+        else (st, ndSliceBA chunk pos remLen)
       else
         let st1 := ndStreamApplyLine st chunk pos le
         ndFeedChunkLinesLoop chunk cLen rem (le + 1) st1
 
 /-- Feed one raw `ByteArray` chunk into the streaming parser (`rc = 0` linear ownership).
-Only an incomplete trailing line without `\n` is retained in `st.carry`. -/
+Only an incomplete trailing line without `\n` is retained in `st.carry`, strictly capped at
+`ndMaxLineBytes` (64 MiB) fail-closed to prevent unbounded OOM DoS on newline-free streams. -/
 def ndStreamFeedChunk (st : NdStreamState) (chunk : ByteArray) : NdStreamState :=
   let cLen := chunk.size
   if st.status != ndOk || Nat.beq cLen 0 then st
@@ -727,8 +748,13 @@ def ndStreamFeedChunk (st : NdStreamState) (chunk : ByteArray) : NdStreamState :
     else
       let firstNl := ndScanNlLoop chunk cLen cLen 0
       if Nat.ble cLen firstNl then
-        let carry1 := ndAppendSliceBA carry chunk 0 cLen
-        ⟨status, hasMeta, true, lineCount, carry1, tables⟩
+        if Nat.blt ndMaxLineBytes (carry.size + cLen) then
+          ndStreamFail ndReject stBase
+        else
+          let carry1 := ndAppendSliceBA carry chunk 0 cLen
+          ⟨status, hasMeta, true, lineCount, carry1, tables⟩
+      else if Nat.blt ndMaxLineBytes (carry.size + firstNl) then
+        ndStreamFail ndReject stBase
       else
         let lineFull := ndAppendSliceBA carry chunk 0 firstNl
         let st1 := ndStreamApplyLine stBase lineFull 0 lineFull.size

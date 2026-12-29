@@ -20,8 +20,9 @@ Track 3 Verification Capstone for the `Ix 0.7` `con-ix` Arena-Parity Initiative:
    - `processExportLineBa_meta_once`: duplicate `meta` lines always reject.
    - `applyNdMeta_decline`: unsupported `format.version` always declines (`arenaDecline = 2`).
    - `finishExportStream_no_meta_reject`: EOF without `meta` always rejects.
-4. **Streaming Chunk-Boundary Associativity (`ndSpecRunChunks_eq_concat`):**
-   Proves splitting and running chunks in `NdSpec` equals running the concatenated stream.
+4. **Pure `List UInt8` Split-Model Chunk Associativity (`ndSpecFeedChunk_append`):**
+   Proves splitting and running chunks in the pure `List UInt8` line-split specification model
+   equals running the concatenated byte list.
 5. **Kernel-Checked (`by decide`, ZERO `native_decide`) Positive & Negative-Control Witnesses:**
    Covers `lean4export 3.1.0` & `3.2.0` (`IndFlags`), chunk-split parity (1B / 7B / mid-CRLF),
    escaped keys/spellings, `-0`, UTF-16 surrogate pairs, and all 12 adversarial attack classes
@@ -67,28 +68,32 @@ theorem exportIdMap_insertSlot_rejects_dup {m : ExportIdMap} {extId : Nat} {slot
   rcases m with ⟨dp, ep, ds, sp, bk, bv⟩
   unfold ExportIdMap.insertSlot ExportIdMap.insertSlotGo
   dsimp only
-  cases hSeq : (Nat.beq extId ds && (sp.len == (0 : UInt32) && Nat.beq bk.size 0)) with
-  | true =>
-    exfalso
-    obtain ⟨hEq, hDo⟩ := Bool.and_eq_true _ _ |>.mp hSeq
-    have hIdEq : extId = ds := vNatBeq_true hEq
-    unfold ExportIdMap.getSlot ExportIdMap.getSlotGo ExportIdMap.isDenseOnly at hBound
-    dsimp only at hBound
-    have hNotLt : Nat.blt extId ds = false := by
-      rw [hIdEq]; unfold Nat.blt
-      cases hb : Nat.ble (ds + 1) ds with
-      | false => rfl
-      | true => have := vNatBle_true hb; omega
-    simp only [hNotLt, hDo, Bool.false_eq_true, ↓reduceIte] at hBound
-    exact hBound rfl
+  cases hSent : ((slot ||| (0 : UInt32)) == notFound32) with
+  | true => simp only [↓reduceIte]
   | false =>
     simp only [Bool.false_eq_true, ↓reduceIte]
-    have hNe : (ExportIdMap.getSlot ⟨dp, ep, ds, sp, bk, bv⟩ extId != notFound32) = true := by
-      change (!beqU32 (ExportIdMap.getSlot ⟨dp, ep, ds, sp, bk, bv⟩ extId) notFound32) = true
-      cases hb : beqU32 (ExportIdMap.getSlot ⟨dp, ep, ds, sp, bk, bv⟩ extId) notFound32 with
-      | false => rfl
-      | true => exact absurd (vBeqU32_true hb) hBound
-    simp only [hNe, ↓reduceIte]
+    cases hSeq : (Nat.beq extId ds && (sp.len == (0 : UInt32) && Nat.beq bk.size 0)) with
+    | true =>
+      exfalso
+      obtain ⟨hEq, hDo⟩ := Bool.and_eq_true _ _ |>.mp hSeq
+      have hIdEq : extId = ds := vNatBeq_true hEq
+      unfold ExportIdMap.getSlot ExportIdMap.getSlotGo ExportIdMap.isDenseOnly at hBound
+      dsimp only at hBound
+      have hNotLt : Nat.blt extId ds = false := by
+        rw [hIdEq]; unfold Nat.blt
+        cases hb : Nat.ble (ds + 1) ds with
+        | false => rfl
+        | true => have := vNatBle_true hb; omega
+      simp only [hNotLt, hDo, Bool.false_eq_true, ↓reduceIte] at hBound
+      exact hBound rfl
+    | false =>
+      simp only [Bool.false_eq_true, ↓reduceIte]
+      have hNe : (ExportIdMap.getSlot ⟨dp, ep, ds, sp, bk, bv⟩ extId != notFound32) = true := by
+        change (!beqU32 (ExportIdMap.getSlot ⟨dp, ep, ds, sp, bk, bv⟩ extId) notFound32) = true
+        cases hb : beqU32 (ExportIdMap.getSlot ⟨dp, ep, ds, sp, bk, bv⟩ extId) notFound32 with
+        | false => rfl
+        | true => exact absurd (vBeqU32_true hb) hBound
+      simp only [hNe, ↓reduceIte]
 
 /-! ## Section 2: `Export.lean` Fast-Path ≡ `NdjsonFast` General Spec Refinement -/
 
@@ -161,43 +166,47 @@ theorem processExportLineBa_blank_reject {st : ExportLoadState} {ba : ByteArray}
   have hNe : (st.status != arenaAccept) = false := by rw [hOk]; decide
   have hBle : Nat.ble lineEnd (ndSkipWs ba lineEnd lineStart) = true := Nat.ble_eq_true_of_le hBlank
   simp only [hNe, Bool.false_eq_true, ↓reduceIte]
-  cases hMeta : st.hasMeta with
+  cases hCap : Nat.blt ndMaxLineBytes (lineEnd - lineStart) with
+  | true => simp only [↓reduceIte]; rfl
   | false =>
-    simp only [Bool.false_eq_true, ↓reduceIte, hBle]
-    rfl
-  | true =>
-    simp only [↓reduceIte]
-    have hFastMiss : tryFastNdExportLine st ba lineStart lineEnd = (false, st) := by
-      unfold tryFastNdExportLine tryFastNdExportLineGo tryFastNdExportLineBody
-      by_cases hLen : lineStart + 8 < lineEnd
-      · -- Since `lineEnd ≤ ndSkipWs ba lineEnd lineStart` and `lineStart < lineEnd`, `ba[lineStart]` is whitespace (`!= 0x7B`)!
-        have hStartWs : ndIsWs (ndByteAt ba lineStart) = true := by
-          cases hw : ndIsWs (ndByteAt ba lineStart) with
-          | true => rfl
-          | false =>
-            unfold ndSkipWs at hBlank
-            have hSub : lineEnd - lineStart = (lineEnd - lineStart - 1) + 1 := by omega
-            rw [hSub, ndSkipWsLoop] at hBlank
-            have hBleS : Nat.ble lineEnd lineStart = false := by
-              cases hb : Nat.ble lineEnd lineStart with | false => rfl | true => have := vNatBle_true hb; omega
-            simp only [hBleS, hw, Bool.false_eq_true, ↓reduceIte] at hBlank
-            omega
-        have hNotBrace : (ndByteAt ba lineStart != (0x7B : UInt8)) = true := by
-          unfold ndIsWs at hStartWs
-          rw [Bool.or_eq_true, Bool.or_eq_true] at hStartWs
-          rcases hStartWs with (h1 | h2) | h3
-          · rw [vBeqU8_true h1]; decide
-          · rw [vBeqU8_true h2]; decide
-          · rw [vBeqU8_true h3]; decide
-        simp only [hNotBrace, Bool.or_true, Bool.true_or, ↓reduceIte]
-      · have hBltF : Nat.blt (lineStart + 8) lineEnd = false := by
-          unfold Nat.blt
-          cases hb : Nat.ble (lineStart + 8 + 1) lineEnd with
-          | false => rfl
-          | true => have := vNatBle_true hb; omega
-        simp only [hBltF, Bool.not_false, Bool.true_or, ↓reduceIte]
-    rw [hFastMiss]; simp only [Bool.false_eq_true, ↓reduceIte, hBle]
-    rfl
+    simp only [Bool.false_eq_true, ↓reduceIte]
+    cases hMeta : st.hasMeta with
+    | false =>
+      simp only [Bool.false_eq_true, ↓reduceIte, hBle]
+      rfl
+    | true =>
+      simp only [↓reduceIte]
+      have hFastMiss : tryFastNdExportLine st ba lineStart lineEnd = (false, st) := by
+        unfold tryFastNdExportLine tryFastNdExportLineGo tryFastNdExportLineBody
+        by_cases hLen : lineStart + 8 < lineEnd
+        · -- Since `lineEnd ≤ ndSkipWs ba lineEnd lineStart` and `lineStart < lineEnd`, `ba[lineStart]` is whitespace (`!= 0x7B`)!
+          have hStartWs : ndIsWs (ndByteAt ba lineStart) = true := by
+            cases hw : ndIsWs (ndByteAt ba lineStart) with
+            | true => rfl
+            | false =>
+              unfold ndSkipWs at hBlank
+              have hSub : lineEnd - lineStart = (lineEnd - lineStart - 1) + 1 := by omega
+              rw [hSub, ndSkipWsLoop] at hBlank
+              have hBleS : Nat.ble lineEnd lineStart = false := by
+                cases hb : Nat.ble lineEnd lineStart with | false => rfl | true => have := vNatBle_true hb; omega
+              simp only [hBleS, hw, Bool.false_eq_true, ↓reduceIte] at hBlank
+              omega
+          have hNotBrace : (ndByteAt ba lineStart != (0x7B : UInt8)) = true := by
+            unfold ndIsWs at hStartWs
+            rw [Bool.or_eq_true, Bool.or_eq_true] at hStartWs
+            rcases hStartWs with (h1 | h2) | h3
+            · rw [vBeqU8_true h1]; decide
+            · rw [vBeqU8_true h2]; decide
+            · rw [vBeqU8_true h3]; decide
+          simp only [hNotBrace, Bool.or_true, Bool.true_or, ↓reduceIte]
+        · have hBltF : Nat.blt (lineStart + 8) lineEnd = false := by
+            unfold Nat.blt
+            cases hb : Nat.ble (lineStart + 8 + 1) lineEnd with
+            | false => rfl
+            | true => have := vNatBle_true hb; omega
+          simp only [hBltF, Bool.not_false, Bool.true_or, ↓reduceIte]
+      rw [hFastMiss]; simp only [Bool.false_eq_true, ↓reduceIte, hBle]
+      rfl
 
 /-- **Header-First Enforcement (`processExportLineBa_meta_first`):**
 Before `hasMeta = true`, any non-`meta` record ALWAYS yields `arenaReject`. -/
@@ -210,12 +219,16 @@ theorem processExportLineBa_meta_first {st : ExportLoadState} {ba : ByteArray}
   unfold processExportLineBa processExportLineBaGo processExportLineBaBody
   have hNe : (st.status != arenaAccept) = false := by rw [hOk]; decide
   simp only [hNe, hNoMeta, Bool.false_eq_true, ↓reduceIte]
-  split
-  · rfl
-  · rw [hScan]; dsimp only; simp only [Bool.not_true, Bool.false_eq_true, ↓reduceIte]
-    cases r with
-    | metaRec ms => exact absurd rfl (hNotMeta ms)
-    | name _ _ | level _ _ | expr _ _ | decl _ => rfl
+  cases hCap : Nat.blt ndMaxLineBytes (lineEnd - lineStart) with
+  | true => simp only [↓reduceIte]; rfl
+  | false =>
+    simp only [Bool.false_eq_true, ↓reduceIte]
+    split
+    · rfl
+    · rw [hScan]; dsimp only; simp only [Bool.not_true, Bool.false_eq_true, ↓reduceIte]
+      cases r with
+      | metaRec ms => exact absurd rfl (hNotMeta ms)
+      | name _ _ | level _ _ | expr _ _ | decl _ => rfl
 
 /-- **Header-Once Enforcement (`applyNdLine_meta_once`):**
 Any `meta` line after the initial header is strictly rejected with `arenaReject`. -/
@@ -391,9 +404,10 @@ theorem ndjsonFast_negative_controls_schema_bounds :
     scanOk "{\"bvar\":4294967296,\"ie\":0}" = false ∧
     scanOk "{\"ie\":01,\"sort\":0}" = false ∧
     scanOk "{\"ie\":-1,\"sort\":0}" = false ∧
-    -- 11. Unknown field `"pw"` (`binder_pw_field`), invalid `binderInfo`, uppercase/odd hex, truncated
+    -- 11. Unknown field `"pw"` (`binder_pw_field`), invalid `binderInfo`, non-string `def.safety`, uppercase/odd hex, truncated
     scanOk "{\"forallE\":{\"binderInfo\":\"default\",\"body\":0,\"name\":1,\"pw\":false,\"type\":0},\"ie\":1}" = false ∧
     scanOk "{\"forallE\":{\"binderInfo\":\"bogus\",\"body\":0,\"name\":1,\"type\":0},\"ie\":1}" = false ∧
+    scanOk "{\"def\":{\"hints\":\"opaque\",\"levelParams\":[],\"name\":1,\"safety\":123,\"type\":0,\"value\":0}}" = false ∧
     scanOk "{\"ie\":0,\"byteArrayVal\":\"DEAD\"}" = false ∧
     scanOk "{\"ie\":0,\"byteArrayVal\":\"abc\"}" = false ∧
     scanOk "{\"in\":1,\"str\":{\"pre\":0" = false := by
@@ -423,10 +437,13 @@ theorem exportLoad_negative_controls :
 #guard_kernel_axioms Ix.ConIx.Ndjson.ndScanSimpleStrLoop_sound [propext, Classical.choice, Quot.sound]
 #guard_kernel_axioms Ix.ConIx.Ndjson.ndClassifyBinderInfoSlice_sound [propext, Classical.choice, Quot.sound]
 #guard_kernel_axioms Ix.ConIx.Ndjson.ndClassifyQuotKindSlice_sound [propext]
+#guard_kernel_axioms Ix.ConIx.Ndjson.ndSkipJsonVal_depth_zero_rejects_nested [propext, Classical.choice, Quot.sound]
+#guard_kernel_axioms Ix.ConIx.Ndjson.ndIdMap_insertSlot_rejects_sentinel [propext, Classical.choice, Quot.sound]
 #guard_kernel_axioms Ix.ConIx.Ndjson.ndIdMap_insertSlot_rejects_dup [propext, Classical.choice, Quot.sound]
 #guard_kernel_axioms Ix.ConIx.Ndjson.ndStreamApplyRec_meta_first [propext, Classical.choice, Quot.sound]
 #guard_kernel_axioms Ix.ConIx.Ndjson.ndStreamApplyRec_meta_once [propext, Classical.choice, Quot.sound]
 #guard_kernel_axioms Ix.ConIx.Ndjson.ndStreamApplyRec_meta_decline [propext, Classical.choice, Quot.sound]
+#guard_kernel_axioms Ix.ConIx.Ndjson.ndStreamApplyLine_overlong_reject [propext, Classical.choice, Quot.sound]
 #guard_kernel_axioms Ix.ConIx.Ndjson.ndStreamApplyLine_blank_reject [propext, Classical.choice, Quot.sound]
 #guard_kernel_axioms Ix.ConIx.Ndjson.ndStreamApplyRec_forward_ref_name_reject [propext, Classical.choice, Quot.sound]
 #guard_kernel_axioms Ix.ConIx.Ndjson.ndStreamApplyRec_forward_ref_app_reject [propext, Classical.choice, Quot.sound]

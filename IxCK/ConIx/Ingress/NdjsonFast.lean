@@ -60,11 +60,13 @@ def ndIncomplete : UInt32 := 3
 def ndTwoPow32 : Nat := 4294967296
 def ndMaxBigNatDigits : Nat := 38654705
 def ndMaxJsonDepth : Nat := 512
+def ndMaxLineBytes : Nat := 67108864
+def ndMaxU32Slot : Nat := 0xFFFFFFFE
 
 /-! ## Zero-Copy `ByteArray` Primitives & Inline Byte Matchers -/
 
 @[inline] def ndByteAt (bs : ByteArray) (pos : Nat) : UInt8 :=
-  bs.get! pos
+  if h : pos < bs.size then bs[pos] else (0 : UInt8)
 
 /-- JSON horizontal/CR whitespace inside a line (excludes `\n = 0x0A`, which terminates lines). -/
 @[inline] def ndIsWs (b : UInt8) : Bool :=
@@ -547,22 +549,28 @@ def ndSkipJsonInt (bs : ByteArray) (endPos pos : Nat) : Bool × Nat :=
 mutual
 
 /-- Validate and skip an arbitrary RFC 8259 integers-only JSON value with ZERO allocation
-(rejects fractions like `2.5`, exponents, leading zeros, invalid escapes/UTF-8, trailing commas). -/
-def ndSkipJsonVal (bs : ByteArray) (endPos : Nat) : Nat → Nat → Bool × Nat
-  | 0, pos => (false, pos)
-  | fuel + 1, pos =>
+and strict container-nesting bound `depth ≤ ndMaxJsonDepth` (512) preventing C stack-overflow DoS.
+Rejects fractions like `2.5`, exponents, leading zeros, invalid escapes/UTF-8, trailing commas,
+and nesting depth `> ndMaxJsonDepth`. -/
+def ndSkipJsonVal (bs : ByteArray) (endPos : Nat) : Nat → Nat → Nat → Bool × Nat
+  | 0, _, pos => (false, pos)
+  | fuel + 1, depth, pos =>
     let p := ndSkipWs bs endPos pos
     if Nat.ble endPos p then (false, p)
     else
       let b := ndByteAt bs p
       if b == (0x7B : UInt8) then
-        let p1 := ndSkipWs bs endPos (p + 1)
-        if Nat.blt p1 endPos && ndByteAt bs p1 == (0x7D : UInt8) then (true, p1 + 1)
-        else ndSkipJsonObjLoop bs endPos fuel p1
+        if Nat.beq depth 0 then (false, p)
+        else
+          let p1 := ndSkipWs bs endPos (p + 1)
+          if Nat.blt p1 endPos && ndByteAt bs p1 == (0x7D : UInt8) then (true, p1 + 1)
+          else ndSkipJsonObjLoop bs endPos fuel (depth - 1) p1
       else if b == (0x5B : UInt8) then
-        let p1 := ndSkipWs bs endPos (p + 1)
-        if Nat.blt p1 endPos && ndByteAt bs p1 == (0x5D : UInt8) then (true, p1 + 1)
-        else ndSkipJsonArrLoop bs endPos fuel p1
+        if Nat.beq depth 0 then (false, p)
+        else
+          let p1 := ndSkipWs bs endPos (p + 1)
+          if Nat.blt p1 endPos && ndByteAt bs p1 == (0x5D : UInt8) then (true, p1 + 1)
+          else ndSkipJsonArrLoop bs endPos fuel (depth - 1) p1
       else if b == (0x22 : UInt8) then
         ndSkipJsonStr bs endPos p
       else if b == (0x74 : UInt8) then
@@ -576,10 +584,10 @@ def ndSkipJsonVal (bs : ByteArray) (endPos : Nat) : Nat → Nat → Bool × Nat
       else (false, p)
 termination_by structural fuel => fuel
 
-def ndSkipJsonArrLoop (bs : ByteArray) (endPos : Nat) : Nat → Nat → Bool × Nat
-  | 0, pos => (false, pos)
-  | fuel + 1, pos =>
-    let (okV, p1) := ndSkipJsonVal bs endPos fuel pos
+def ndSkipJsonArrLoop (bs : ByteArray) (endPos : Nat) : Nat → Nat → Nat → Bool × Nat
+  | 0, _, pos => (false, pos)
+  | fuel + 1, depth, pos =>
+    let (okV, p1) := ndSkipJsonVal bs endPos fuel depth pos
     if !okV then (false, p1)
     else
       let p2 := ndSkipWs bs endPos p1
@@ -587,13 +595,13 @@ def ndSkipJsonArrLoop (bs : ByteArray) (endPos : Nat) : Nat → Nat → Bool × 
       else
         let b := ndByteAt bs p2
         if b == (0x5D : UInt8) then (true, p2 + 1)
-        else if b == (0x2C : UInt8) then ndSkipJsonArrLoop bs endPos fuel (p2 + 1)
+        else if b == (0x2C : UInt8) then ndSkipJsonArrLoop bs endPos fuel depth (p2 + 1)
         else (false, p2)
 termination_by structural fuel => fuel
 
-def ndSkipJsonObjLoop (bs : ByteArray) (endPos : Nat) : Nat → Nat → Bool × Nat
-  | 0, pos => (false, pos)
-  | fuel + 1, pos =>
+def ndSkipJsonObjLoop (bs : ByteArray) (endPos : Nat) : Nat → Nat → Nat → Bool × Nat
+  | 0, _, pos => (false, pos)
+  | fuel + 1, depth, pos =>
     let p := ndSkipWs bs endPos pos
     let (okK, p1) := ndSkipJsonStr bs endPos p
     if !okK then (false, p1)
@@ -601,7 +609,7 @@ def ndSkipJsonObjLoop (bs : ByteArray) (endPos : Nat) : Nat → Nat → Bool × 
       let p2 := ndSkipWs bs endPos p1
       if Nat.ble endPos p2 || ndByteAt bs p2 != (0x3A : UInt8) then (false, p2)
       else
-        let (okV, p3) := ndSkipJsonVal bs endPos fuel (p2 + 1)
+        let (okV, p3) := ndSkipJsonVal bs endPos fuel depth (p2 + 1)
         if !okV then (false, p3)
         else
           let p4 := ndSkipWs bs endPos p3
@@ -609,14 +617,14 @@ def ndSkipJsonObjLoop (bs : ByteArray) (endPos : Nat) : Nat → Nat → Bool × 
           else
             let b := ndByteAt bs p4
             if b == (0x7D : UInt8) then (true, p4 + 1)
-            else if b == (0x2C : UInt8) then ndSkipJsonObjLoop bs endPos fuel (p4 + 1)
+            else if b == (0x2C : UInt8) then ndSkipJsonObjLoop bs endPos fuel depth (p4 + 1)
             else (false, p4)
 termination_by structural fuel => fuel
 
 end
 
 @[inline] def ndSkipJsonValue (bs : ByteArray) (endPos pos : Nat) : Bool × Nat :=
-  ndSkipJsonVal bs endPos (endPos - pos + 2) pos
+  ndSkipJsonVal bs endPos (endPos - pos + 2) ndMaxJsonDepth pos
 
 /-! ## Scalar Dialect Key Enum (`NdKey`) & O(1) Classifier -/
 
@@ -968,6 +976,7 @@ inductive NdDeclRec where
   | ax (name : Nat) (levelParams : Array Nat) (type : Nat) (isUnsafe : Bool)
   | quot (name : Nat) (levelParams : Array Nat) (type : Nat) (kind : NdQuotKind)
   | ind (types : Array NdIndTypeRec) (ctors : Array NdIndCtorRec) (recs : Array NdIndRecRec)
+        (isUnsafe : Bool)
   deriving Inhabited
 
 inductive NdMetaStatus where
@@ -1575,6 +1584,9 @@ def ndParseDefObj (bs : ByteArray) (endPos pos : Nat) : Bool × NdDeclRec × Nat
             else if k == .kSafety then
               if ndHasBit mask 16 then (false, mask, nm, lps, ty, vl, hnt, isSafe, p1)
               else
+                -- Per Kernel Arena spec (`render_safety.ndjson`): any valid JSON string
+                -- `!= "safe"` parses as `isSafe = false` (resulting in `DECLINE = 2`);
+                -- non-string values fail closed with `REJECT = 1`.
                 let (okS, sv, pS) := ndParseStrVal bs endPos (ndSkipWs bs endPos p1)
                 let sf := match sv with
                   | .slice o l => ndIsSliceSafe bs o l
@@ -2094,42 +2106,42 @@ def ndParseIndObj (bs : ByteArray) (endPos pos : Nat) : Bool × NdDeclRec × Nat
   else
     -- required: 1=types, 2=ctors, 4=recs; opt: 8=all, 16=isUnsafe
     let rec go : Nat → Nat → UInt32 → Array NdIndTypeRec → Array NdIndCtorRec → Array NdIndRecRec →
-        Bool × NdDeclRec × Nat
-      | 0, cur, _, _, _, _ => (false, default, cur)
-      | rem + 1, cur, mask, tys, cts, rcs =>
+        Bool → Bool × NdDeclRec × Nat
+      | 0, cur, _, _, _, _, _ => (false, default, cur)
+      | rem + 1, cur, mask, tys, cts, rcs, isUns =>
         let (okK, k, p1) := ndScanMemberKey bs endPos cur
         if !okK then (false, default, p1)
         else
-          let (okF, mask', tys', cts', rcs', p2) :=
+          let (okF, mask', tys', cts', rcs', isUns', p2) :=
             if k == .kTypes then
-              if ndHasBit mask 1 then (false, mask, tys, cts, rcs, p1)
+              if ndHasBit mask 1 then (false, mask, tys, cts, rcs, isUns, p1)
               else let (ok, a, p2) := ndScanObjArr bs endPos p1 ndParseIndTypeObj
-                   (ok, mask ||| 1, a, cts, rcs, p2)
+                   (ok, mask ||| 1, a, cts, rcs, isUns, p2)
             else if k == .kCtors then
-              if ndHasBit mask 2 then (false, mask, tys, cts, rcs, p1)
+              if ndHasBit mask 2 then (false, mask, tys, cts, rcs, isUns, p1)
               else let (ok, a, p2) := ndScanObjArr bs endPos p1 ndParseIndCtorObj
-                   (ok, mask ||| 2, tys, a, rcs, p2)
+                   (ok, mask ||| 2, tys, a, rcs, isUns, p2)
             else if k == .kRecs then
-              if ndHasBit mask 4 then (false, mask, tys, cts, rcs, p1)
+              if ndHasBit mask 4 then (false, mask, tys, cts, rcs, isUns, p1)
               else let (ok, a, p2) := ndScanObjArr bs endPos p1 ndParseIndRecObj
-                   (ok, mask ||| 4, tys, cts, a, p2)
+                   (ok, mask ||| 4, tys, cts, a, isUns, p2)
             else if k == .kAll then
-              if ndHasBit mask 8 then (false, mask, tys, cts, rcs, p1)
+              if ndHasBit mask 8 then (false, mask, tys, cts, rcs, isUns, p1)
               else let (ok, _, p2) := ndScanNatArr bs endPos p1
-                   (ok, mask ||| 8, tys, cts, rcs, p2)
+                   (ok, mask ||| 8, tys, cts, rcs, isUns, p2)
             else if k == .kIsUnsafe then
-              if ndHasBit mask 16 then (false, mask, tys, cts, rcs, p1)
-              else let (ok, _, p2) := ndScanBool bs endPos p1
-                   (ok, mask ||| 16, tys, cts, rcs, p2)
-            else (false, mask, tys, cts, rcs, p1)
+              if ndHasBit mask 16 then (false, mask, tys, cts, rcs, isUns, p1)
+              else let (ok, b, p2) := ndScanBool bs endPos p1
+                   (ok, mask ||| 16, tys, cts, rcs, b, p2)
+            else (false, mask, tys, cts, rcs, isUns, p1)
           if !okF then (false, default, p2)
           else
             let (sep, p3) := ndNextObjSep bs endPos p2
-            if sep == (1 : UInt8) then go rem p3 mask' tys' cts' rcs'
+            if sep == (1 : UInt8) then go rem p3 mask' tys' cts' rcs' isUns'
             else if sep == (2 : UInt8) && (mask' &&& (7 : UInt32)) == (7 : UInt32) then
-              (true, .ind tys' cts' rcs', p3)
+              (true, .ind tys' cts' rcs' isUns', p3)
             else (false, default, p3)
-    go 7 (p + 1) 0 #[] #[] #[]
+    go 7 (p + 1) 0 #[] #[] #[] false
 
 /-! ## General Schema-Directed Single-Pass Line Parser (`ndScanGeneralLine`) -/
 
