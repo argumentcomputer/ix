@@ -229,7 +229,16 @@ private structure ChannelSlot where
   resultType : Ty := .field
   argShapes : List (Ty × Nat) := []
   callPaths : List Path := []
+  callIndices : List Nat := []
   resultWords : Array (List Witness) := #[]
+  count : Nat := 0
+  deriving Inhabited
+
+private structure CellSlot where
+  valueType : Ty := .field
+  width : Nat := 0
+  cellPaths : List Path := []
+  cellIndices : List Nat := []
   count : Nat := 0
   deriving Inhabited
 
@@ -268,149 +277,311 @@ def allocateColumns (config : Config) (chip : ScopedChip F) : ColumnLayout := Id
           | some sc => if sc.path.isEmpty then none else some sc.path
           | none => none
       | _ => none
-  -- Channel-aware call-result pre-allocation (`U4b`): align mutually-exclusive
-  -- calls on the same channel so `LookupMerging.CallSlot.Compatible` (`left.result
-  -- = right.result`) fires without column-shift misses, while reusing `shareableCols`
-  -- so remaining branch auxiliaries share the same physical columns with zero W1 bloat.
-  if config.shareAuxiliaries && config.mergeLookups && !chip.choices.isEmpty && chip.calls.size ≥ 2 then
-    let mut slots : Array ChannelSlot := #[]
-    for call in chip.calls do
-      let cPath : Path := ((chip.scopes[call.scope]?).map Scope.path).getD []
-      let argShapes := call.args.map fun w => (w.type, w.words.length)
-      let resWords := call.result.words.toArray
-      let mut joined : Option Nat := none
-      if !cPath.isEmpty && resWords.size > 0 then
-        for sIdx in List.range slots.size do
-          let sl := slots[sIdx]!
-          if sl.channel == call.channel && sl.resultType == call.result.type &&
-              sl.argShapes == argShapes && sl.resultWords.size == resWords.size &&
-              sl.callPaths.all (cPath.exclusive ·) then
-            -- Check every word position can share a column with all existing witnesses in `sl`.
-            let mut wordsOk := true
-            for w in List.range resWords.size do
-              let id := resWords[w]!
-              let existing := sl.resultWords[w]!
-              if !existing.contains id then
-                match auxOwnerPath? id with
-                | none =>
-                    wordsOk := false
-                    break
-                | some pNew =>
-                    for prevId in existing do
-                      match auxOwnerPath? prevId with
-                      | none =>
-                          wordsOk := false
-                          break
-                      | some pPrev =>
-                          if !pNew.exclusive pPrev then
-                            wordsOk := false
-                            break
-                    if !wordsOk then break
-            if wordsOk then
-              joined := some sIdx
-              break
-      match joined with
-      | some sIdx =>
-          let sl := slots[sIdx]!
-          let mut nextRW := sl.resultWords
-          for w in List.range resWords.size do
-            let id := resWords[w]!
-            let existing := nextRW[w]!
-            if !existing.contains id then
-              nextRW := nextRW.set! w (id :: existing)
-          slots := slots.set! sIdx { sl with
-            callPaths := cPath :: sl.callPaths
-            resultWords := nextRW
-            count := sl.count + 1 }
-      | none =>
-          slots := slots.push {
-            channel := call.channel
-            resultType := call.result.type
-            argShapes
-            callPaths := [cPath]
-            resultWords := resWords.map fun id => [id]
-            count := 1 }
-    -- Prioritize `>= 3`-way merges, then wider call results.
-    let multiSlots := (slots.toList.filter fun sl => sl.count ≥ 2 && sl.resultWords.size > 0).mergeSort
-      fun a b =>
-        if a.count != b.count then a.count > b.count
-        else a.resultWords.size ≥ b.resultWords.size
-    for sl in multiSlots do
-      -- Validate atomically across all word positions of this slot before mutating `layout`.
-      let mut slotOk := true
-      let mut seenIds : Std.HashSet Witness := {}
-      let mut wordPlans : Array (Option Nat × List Witness × List Path) :=
-        Array.emptyWithCapacity sl.resultWords.size
-      for w in List.range sl.resultWords.size do
-        let ws := sl.resultWords[w]!
-        let mut fixedCol : Option Nat := none
-        let mut unassigned : List Witness := []
-        let mut unassignedPaths : List Path := []
-        for id in ws do
-          if seenIds.contains id then
-            slotOk := false
-            break
-          seenIds := seenIds.insert id
+  -- Helper: opportunistically pack a list of mutually-exclusive shareable auxiliary
+  -- witnesses into a single shared physical column without adding W1 bloat when an
+  -- already-assigned witness's column can absorb compatible unassigned peers.
+  let alignAuxGroup (candIds : List Witness)
+      (layout : ColumnLayout) (shareableCols : Array (Nat × List Path))
+      (colToShareIdx : Std.HashMap Nat Nat) :
+      ColumnLayout × Array (Nat × List Path) × Std.HashMap Nat Nat := Id.run do
+    let mut seen : Std.HashSet Witness := {}
+    let mut assignedCols : List (Nat × Nat) := []
+    let mut unassignedRev : List (Witness × Path) := []
+    for id in candIds do
+      if seen.contains id then continue
+      seen := seen.insert id
+      match auxOwnerPath? id with
+      | none => continue
+      | some p =>
           match layout.columnOf[id]?.getD none with
           | some c =>
-              match fixedCol with
-              | none => fixedCol := some c
-              | some c0 =>
-                  if c != c0 then
+              if let some sIdx := colToShareIdx[c]? then
+                assignedCols := (c, sIdx) :: assignedCols
+          | none =>
+              unassignedRev := (id, p) :: unassignedRev
+    let unassigned := unassignedRev.reverse
+    if unassigned.isEmpty then
+      return (layout, shareableCols, colToShareIdx)
+    let mut lay := layout
+    let mut shCols := shareableCols
+    let mut c2s := colToShareIdx
+    match assignedCols.reverse with
+    | (_, sIdx) :: _ =>
+        let (colIdx, existingPaths) := shCols[sIdx]!
+        let mut toAdd : List (Witness × Path) := []
+        for (id, p) in unassigned do
+          if existingPaths.all (p.exclusive ·) && toAdd.all (fun (_, q) => p.exclusive q) then
+            toAdd := (id, p) :: toAdd
+        if !toAdd.isEmpty then
+          let addPaths := toAdd.map Prod.snd
+          for (id, _) in toAdd do
+            lay := {
+              columnOf := lay.columnOf.set! id (some colIdx)
+              occupants := lay.occupants.modify colIdx (id :: ·) }
+          shCols := shCols.set! sIdx (colIdx, addPaths ++ existingPaths)
+    | [] =>
+        let mut chosenRev : List (Witness × Path) := []
+        for (id, p) in unassigned do
+          if chosenRev.all (fun (_, q) => p.exclusive q) then
+            chosenRev := (id, p) :: chosenRev
+        let chosen := chosenRev.reverse
+        if chosen.length ≥ 2 then
+          let paths := chosen.map Prod.snd
+          match findShareableColAll shCols paths 0 with
+          | some sIdx =>
+              let (colIdx, existingPaths) := shCols[sIdx]!
+              for (id, _) in chosen do
+                lay := {
+                  columnOf := lay.columnOf.set! id (some colIdx)
+                  occupants := lay.occupants.modify colIdx (id :: ·) }
+              shCols := shCols.set! sIdx (colIdx, paths ++ existingPaths)
+          | none =>
+              let colIdx := lay.occupants.size
+              let newIdx := shCols.size
+              lay := { lay with occupants := lay.occupants.push [] }
+              for (id, _) in chosen do
+                lay := {
+                  columnOf := lay.columnOf.set! id (some colIdx)
+                  occupants := lay.occupants.modify colIdx (id :: ·) }
+              shCols := shCols.push (colIdx, paths)
+              c2s := c2s.insert colIdx newIdx
+    return (lay, shCols, c2s)
+  -- Channel-aware call-result + call-arg pre-allocation (`U4b`): align mutually-exclusive
+  -- calls on the same channel so `LookupMerging.CallSlot.Compatible` (`left.result
+  -- = right.result`) fires without column-shift misses, and keep merged `call.args`,
+  -- same-width ROM `cell.address`/`cell.value`, and `BranchOutputs` leaf vars at
+  -- degree 1 while reusing `shareableCols` with zero W1 bloat.
+  if config.shareAuxiliaries && config.mergeLookups && !chip.choices.isEmpty then
+    if chip.calls.size ≥ 2 then
+      let mut slots : Array ChannelSlot := #[]
+      for callIdx in List.range chip.calls.size do
+        if let some call := chip.calls[callIdx]? then
+          let cPath : Path := ((chip.scopes[call.scope]?).map Scope.path).getD []
+          let argShapes := call.args.map fun w => (w.type, w.words.length)
+          let resWords := call.result.words.toArray
+          let mut joined : Option Nat := none
+          if !cPath.isEmpty && resWords.size > 0 then
+            for sIdx in List.range slots.size do
+              let sl := slots[sIdx]!
+              if sl.channel == call.channel && sl.resultType == call.result.type &&
+                  sl.argShapes == argShapes && sl.resultWords.size == resWords.size &&
+                  sl.callPaths.all (cPath.exclusive ·) then
+                -- Check every word position can share a column with all existing witnesses in `sl`.
+                let mut wordsOk := true
+                for w in List.range resWords.size do
+                  let id := resWords[w]!
+                  let existing := sl.resultWords[w]!
+                  if !existing.contains id then
+                    match auxOwnerPath? id with
+                    | none =>
+                        wordsOk := false
+                        break
+                    | some pNew =>
+                        for prevId in existing do
+                          match auxOwnerPath? prevId with
+                          | none =>
+                              wordsOk := false
+                              break
+                          | some pPrev =>
+                              if !pNew.exclusive pPrev then
+                                wordsOk := false
+                                break
+                        if !wordsOk then break
+                if wordsOk then
+                  joined := some sIdx
+                  break
+          match joined with
+          | some sIdx =>
+              let sl := slots[sIdx]!
+              let mut nextRW := sl.resultWords
+              for w in List.range resWords.size do
+                let id := resWords[w]!
+                let existing := nextRW[w]!
+                if !existing.contains id then
+                  nextRW := nextRW.set! w (id :: existing)
+              slots := slots.set! sIdx { sl with
+                callPaths := cPath :: sl.callPaths
+                callIndices := callIdx :: sl.callIndices
+                resultWords := nextRW
+                count := sl.count + 1 }
+          | none =>
+              slots := slots.push {
+                channel := call.channel
+                resultType := call.result.type
+                argShapes
+                callPaths := [cPath]
+                callIndices := [callIdx]
+                resultWords := resWords.map fun id => [id]
+                count := 1 }
+      -- Prioritize `>= 3`-way merges, then wider call results.
+      let multiSlots := (slots.toList.filter fun sl => sl.count ≥ 2 && sl.resultWords.size > 0).mergeSort
+        fun a b =>
+          if a.count != b.count then a.count > b.count
+          else a.resultWords.size ≥ b.resultWords.size
+      let mut okSlots : List ChannelSlot := []
+      for sl in multiSlots do
+        -- Validate atomically across all word positions of this slot before mutating `layout`.
+        let mut slotOk := true
+        let mut seenIds : Std.HashSet Witness := {}
+        let mut wordPlans : Array (Option Nat × List Witness × List Path) :=
+          Array.emptyWithCapacity sl.resultWords.size
+        for w in List.range sl.resultWords.size do
+          let ws := sl.resultWords[w]!
+          let mut fixedCol : Option Nat := none
+          let mut unassigned : List Witness := []
+          let mut unassignedPaths : List Path := []
+          for id in ws do
+            if seenIds.contains id then
+              slotOk := false
+              break
+            seenIds := seenIds.insert id
+            match layout.columnOf[id]?.getD none with
+            | some c =>
+                match fixedCol with
+                | none => fixedCol := some c
+                | some c0 =>
+                    if c != c0 then
+                      slotOk := false
+                      break
+            | none =>
+                match auxOwnerPath? id with
+                | some p =>
+                    unassigned := id :: unassigned
+                    unassignedPaths := p :: unassignedPaths
+                | none =>
                     slotOk := false
                     break
-          | none =>
-              match auxOwnerPath? id with
-              | some p =>
-                  unassigned := id :: unassigned
-                  unassignedPaths := p :: unassignedPaths
+          if !slotOk then break
+          if !unassigned.isEmpty then
+            if let some c := fixedCol then
+              match colToShareIdx[c]? with
+              | some sIdx =>
+                  let existingPaths := shareableCols[sIdx]!.2
+                  if !unassignedPaths.all (fun p => existingPaths.all (p.exclusive ·)) then
+                    slotOk := false
+                    break
               | none =>
                   slotOk := false
                   break
-        if !slotOk then break
-        if !unassigned.isEmpty then
-          if let some c := fixedCol then
-            match colToShareIdx[c]? with
-            | some sIdx =>
-                let existingPaths := shareableCols[sIdx]!.2
-                if !unassignedPaths.all (fun p => existingPaths.all (p.exclusive ·)) then
-                  slotOk := false
-                  break
-            | none =>
-                slotOk := false
-                break
-        wordPlans := wordPlans.push (fixedCol, unassigned, unassignedPaths)
-      if slotOk then
-        for (fixedCol, unassigned, unassignedPaths) in wordPlans do
-          if unassigned.isEmpty then continue
-          match fixedCol with
-          | some c =>
-              if let some sIdx := colToShareIdx[c]? then
-                let (colIdx, paths) := shareableCols[sIdx]!
-                for id in unassigned do
-                  layout := {
-                    columnOf := layout.columnOf.set! id (some colIdx)
-                    occupants := layout.occupants.modify colIdx (id :: ·) }
-                shareableCols := shareableCols.set! sIdx (colIdx, unassignedPaths ++ paths)
-          | none =>
-              match findShareableColAll shareableCols unassignedPaths 0 with
-              | some sIdx =>
+          wordPlans := wordPlans.push (fixedCol, unassigned, unassignedPaths)
+        if slotOk then
+          okSlots := sl :: okSlots
+          for (fixedCol, unassigned, unassignedPaths) in wordPlans do
+            if unassigned.isEmpty then continue
+            match fixedCol with
+            | some c =>
+                if let some sIdx := colToShareIdx[c]? then
                   let (colIdx, paths) := shareableCols[sIdx]!
                   for id in unassigned do
                     layout := {
                       columnOf := layout.columnOf.set! id (some colIdx)
                       occupants := layout.occupants.modify colIdx (id :: ·) }
                   shareableCols := shareableCols.set! sIdx (colIdx, unassignedPaths ++ paths)
-              | none =>
-                  let colIdx := layout.occupants.size
-                  let newIdx := shareableCols.size
-                  layout := { layout with occupants := layout.occupants.push [] }
-                  for id in unassigned do
-                    layout := {
-                      columnOf := layout.columnOf.set! id (some colIdx)
-                      occupants := layout.occupants.modify colIdx (id :: ·) }
-                  shareableCols := shareableCols.push (colIdx, unassignedPaths)
-                  colToShareIdx := colToShareIdx.insert colIdx newIdx
+            | none =>
+                match findShareableColAll shareableCols unassignedPaths 0 with
+                | some sIdx =>
+                    let (colIdx, paths) := shareableCols[sIdx]!
+                    for id in unassigned do
+                      layout := {
+                        columnOf := layout.columnOf.set! id (some colIdx)
+                        occupants := layout.occupants.modify colIdx (id :: ·) }
+                    shareableCols := shareableCols.set! sIdx (colIdx, unassignedPaths ++ paths)
+                | none =>
+                    let colIdx := layout.occupants.size
+                    let newIdx := shareableCols.size
+                    layout := { layout with occupants := layout.occupants.push [] }
+                    for id in unassigned do
+                      layout := {
+                        columnOf := layout.columnOf.set! id (some colIdx)
+                        occupants := layout.occupants.modify colIdx (id :: ·) }
+                    shareableCols := shareableCols.push (colIdx, unassignedPaths)
+                    colToShareIdx := colToShareIdx.insert colIdx newIdx
+      -- Align `call.args` variable words across each merged call slot so `LookupPayloads.joinWord`
+      -- hits `l.base = r.base` (degree 1 instead of degree 2).
+      for sl in okSlots.reverse do
+        let flatArgsPerCall : Array (Array (Polynomial F)) :=
+          sl.callIndices.reverse.toArray.filterMap fun ci =>
+            (chip.calls[ci]?).map fun call => (call.args.flatMap WireValue.words).toArray
+        let nArgWords := if flatArgsPerCall.size > 0 then flatArgsPerCall[0]!.size else 0
+        for w in List.range nArgWords do
+          let mut wIds : List Witness := []
+          for fa in flatArgsPerCall do
+            if let some (Polynomial.var id) := fa[w]? then
+              wIds := id :: wIds
+          if wIds.length ≥ 2 then
+            (layout, shareableCols, colToShareIdx) :=
+              alignAuxGroup wIds.reverse layout shareableCols colToShareIdx
+    -- Align mutually-exclusive same-width ROM `cell.address` and `cell.value` variable words.
+    if chip.cells.size ≥ 2 then
+      let mut cellSlots : Array CellSlot := #[]
+      for cellIdx in List.range chip.cells.size do
+        if let some cell := chip.cells[cellIdx]? then
+          let cPath : Path := ((chip.scopes[cell.scope]?).map Scope.path).getD []
+          let w := cell.value.words.length
+          let mut joined : Option Nat := none
+          if !cPath.isEmpty then
+            for sIdx in List.range cellSlots.size do
+              let sl := cellSlots[sIdx]!
+              if sl.valueType == cell.value.type && sl.width == w &&
+                  sl.cellPaths.all (cPath.exclusive ·) then
+                joined := some sIdx
+                break
+          match joined with
+          | some sIdx =>
+              let sl := cellSlots[sIdx]!
+              cellSlots := cellSlots.set! sIdx { sl with
+                cellPaths := cPath :: sl.cellPaths
+                cellIndices := cellIdx :: sl.cellIndices
+                count := sl.count + 1 }
+          | none =>
+              cellSlots := cellSlots.push {
+                valueType := cell.value.type
+                width := w
+                cellPaths := [cPath]
+                cellIndices := [cellIdx]
+                count := 1 }
+      let multiCells := (cellSlots.toList.filter fun sl => sl.count ≥ 2).mergeSort
+        fun a b =>
+          if a.count != b.count then a.count > b.count
+          else a.width ≥ b.width
+      for sl in multiCells do
+        let cIdxs := sl.cellIndices.reverse
+        let mut addrIds : List Witness := []
+        for ci in cIdxs do
+          if let some cell := chip.cells[ci]? then
+            if let Polynomial.var id := cell.address then
+              addrIds := id :: addrIds
+        if addrIds.length ≥ 2 then
+          (layout, shareableCols, colToShareIdx) :=
+            alignAuxGroup addrIds.reverse layout shareableCols colToShareIdx
+        for w in List.range sl.width do
+          let mut valIds : List Witness := []
+          for ci in cIdxs do
+            if let some cell := chip.cells[ci]? then
+              if let some (Polynomial.var id) := cell.value.words[w]? then
+                valIds := id :: valIds
+          if valIds.length ≥ 2 then
+            (layout, shareableCols, colToShareIdx) :=
+              alignAuxGroup valIds.reverse layout shareableCols colToShareIdx
+    -- Align `BranchOutputs` leaf-arm variable definitions for each output word so
+    -- `sum_i guard_i * col` cancels algebraically to degree-1 `col` in `Polynomial.simplify`.
+    if !chip.output.words.isEmpty then
+      let outSet : Std.HashSet Witness := Std.HashSet.ofList chip.output.words
+      let mut armVars : Std.HashMap Witness (List Witness) := {}
+      for eq in chip.equations do
+        match eq.polynomial with
+        | .sub (.var a) (.var b) =>
+            if a != b then
+              if outSet.contains a then
+                armVars := armVars.insert a (b :: armVars.getD a [])
+              if outSet.contains b then
+                armVars := armVars.insert b (a :: armVars.getD b [])
+        | _ => pure ()
+      for outId in chip.output.words do
+        let vs := (armVars.getD outId []).reverse
+        if vs.length ≥ 2 then
+          (layout, shareableCols, colToShareIdx) :=
+            alignAuxGroup vs layout shareableCols colToShareIdx
   let mut nextScan : Std.HashMap ScopeId Nat := {}
   for id in List.range chip.roles.size do
     if (layout.columnOf[id]?.getD none).isSome then continue

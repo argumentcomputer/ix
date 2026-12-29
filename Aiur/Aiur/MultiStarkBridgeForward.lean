@@ -744,7 +744,7 @@ private theorem group_row_active {sources : List (Chip F)} {id : String → Exce
     cases B with
     | nil =>
         dsimp only at hs
-        simp [g, hs.1]
+        simp [g, hs]
     | cons k1 rest =>
         cases rest with
         | nil =>
