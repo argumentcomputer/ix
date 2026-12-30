@@ -1556,14 +1556,623 @@ private def testAdversarialP0P1P2Regressions : IO Unit := do
 
   try IO.FS.removeDirAll tmpDir catch _ => pure ()
 
+/-! ## Section 6: Phase-2 Programmable `ZoneTransitionFn`, `TransitionCtx`, & Valus Sequencing Bridge (`D09` #10) -/
+
+private def testPhase2ProgrammableTransitions : IO Unit := do
+  IO.println "6. Phase-2 Programmable ZoneTransitionFn, TransitionCtx, & Valus Sequencing Bridge (D09 #10)..."
+
+  -- === 6a: Canonical Binary Codecs & Zero Breaking Gate G3 Wire Parity (ZERO JSON) ===
+  let vkAddr := addrOf "phase2-vk-digest"
+  let fnAddr := addrOf "phase2-custom-fn"
+  let modes : List TransitionProofMode := [
+    .evalClaimStark vkAddr,
+    .certiWhirF904 vkAddr,
+    .certiWhirF905 vkAddr,
+    .localFuelBounded 4096
+  ]
+  let modesRtOk := modes.all fun m =>
+    match m.encodeBytes with
+    | .ok bs => TransitionProofMode.decodeBytes (bs ++ [0xAA]) == some (m, [0xAA])
+    | .error _ => false
+  let badAddr3 : Address := ⟨ByteArray.mk #[1, 2, 3]⟩
+  let modeRejectsBad :=
+    !(TransitionProofMode.certiWhirF905 badAddr3).encodeBytes.isOk &&
+    !(TransitionProofMode.localFuelBounded UInt64.size).encodeBytes.isOk
+
+  let polBuiltin : TransitionPolicy := .builtinAuth
+  let polCustom : TransitionPolicy := .custom fnAddr (.certiWhirF905 vkAddr)
+  let polBBytes ← expectOk "polBuiltin enc" polBuiltin.encodeCanonical
+  let polCBytes ← expectOk "polCustom enc" polCustom.encodeCanonical
+  let covBuiltin : DelegationCovenant := {
+    governanceMode := .governanceClawback 30
+    subtreePredicate := .requireCheck true true .qrom128HashOnly
+    maxTtlEpochs := some 100
+  }
+  let covCustom : DelegationCovenant := { covBuiltin with transitionPolicy := polCustom }
+  let covBBs ← expectOk "covBuiltin enc" covBuiltin.encodeBytes
+  let covCBs ← expectOk "covCustom enc" covCustom.encodeBytes
+
+  -- Gate G3 E8 21 wire compatibility check: `.builtinAuth` omits trailer (zero breaking change!),
+  -- rejects non-canonical trailing `0x00`, and `.custom` round-trips cleanly!
+  let delBuiltin : IxNSDelegationClaim := {
+    prefix_ := NsName.ofDotString ".mathlib.Algebra"
+    parentAid := addrOf "p2-parent", delegateAid := addrOf "p2-child"
+    subspaceId := addrOf "p2-sub", policySeq := 2, validFrom := 1
+    covenant := covBuiltin
+  }
+  let delCustom := { delBuiltin with covenant := covCustom }
+  let delBBin ← expectOk "delBuiltin enc" delBuiltin.encodeCanonical
+  let delCBin ← expectOk "delCustom enc" delCustom.encodeCanonical
+  let delNonCanon := delBBin.push 0x00
+
+  let ctxSample : TransitionCtx := {
+    parentZoneAid := addrOf "p2-parent", parentEpoch := 42
+    parentCheckpointAddr := addrOf "p2-parent-cp-42"
+    parentForcedQueueRoot := some (addrOf "p2-fq-root")
+    inheritedPredicate := .requireCheck true true .qrom128HashOnly
+    zonePrefix := NsName.ofDotString ".mathlib.Algebra"
+  }
+  let ctxBin ← expectOk "ctx enc" ctxSample.encodeCanonical
+  let evEnvs : List TransitionProofEnvelope := [
+    .evalClaimStark (ByteArray.mk #[0xF9, 0x00, 0x01, 0x02]),
+    .certiWhirF904 (ByteArray.mk #[0xF9, 0x04, 0x00, 0x06, 0xAA]),
+    .certiWhirF905 (ByteArray.mk #[0xF9, 0x05, 0x00, 0x06, 0xBB]),
+    .localExecutionTrace "local-wit".toUTF8 128
+  ]
+  let evRtOk := evEnvs.all fun env =>
+    let ev : ZoneTransitionEvidence := {
+      fnAddr, ctx := ctxSample, oldState := addrOf "s0", newState := addrOf "s1",
+      witnessHash := addrOf "w0", proofEnvelope := env
+    }
+    match ev.encodeCanonical with
+    | .ok raw => isOkEq (ZoneTransitionEvidence.decodeCanonical raw) ev
+    | .error _ => false
+  let stmtDig1 ← expectOk "stmt1"
+    (transitionStatementDigest fnAddr ctxSample (addrOf "s0") (addrOf "s1") (addrOf "w0"))
+  let stmtDig2 ← expectOk "stmt2"
+    (transitionStatementDigest fnAddr { ctxSample with parentEpoch := 43 } (addrOf "s0") (addrOf "s1") (addrOf "w0"))
+  check "6a: Phase-2 binary codecs round-trip (ZERO JSON) + Gate G3 E8 21 bit-exact compatibility"
+    (modesRtOk && modeRejectsBad &&
+     isOkEq (TransitionPolicy.decodeCanonical polBBytes) polBuiltin &&
+     isOkEq (TransitionPolicy.decodeCanonical polCBytes) polCustom &&
+     DelegationCovenant.decodeBytes covBBs == some (covBuiltin, []) &&
+     DelegationCovenant.decodeBytes covCBs == some (covCustom, []) &&
+     isOkEq (IxNSDelegationClaim.decodeCanonical delBBin) delBuiltin &&
+     isOkEq (IxNSDelegationClaim.decodeCanonical delCBin) delCustom &&
+     !(IxNSDelegationClaim.decodeCanonical delNonCanon).isOk &&
+     isOkEq (TransitionCtx.decodeCanonical ctxBin) ctxSample &&
+     evRtOk && stmtDig1 != stmtDig2)
+
+  -- === Setup shared parent checkpoint & custom delegation for D09 #10 controls ===
+  let parentAid := addrOf "p2-valus-root"
+  let childAid := addrOf "p2-mathlib-algebra-aid"
+  let forcedAcc := addrOf "p2-valus-forced-acc"
+  let parentCp : EpochCheckpointV1 := {
+    version := 0x0006, chainId := 7, zoneAid := parentAid, epochSeq := 10
+    prevCheckpoint := some (addrOf "p2-parent-cp-9")
+    genesisStateRoot := addrOf "p2-parent-gen", stateRoot := addrOf "p2-parent-state-10"
+    finality := .valusCrossTrust (addrOf "valus-set") (addrOf "root-proof-10") 0 5 forcedAcc
+  }
+  let mathlibAnc : IxNSDelegationClaim := {
+    prefix_ := NsName.ofDotString ".mathlib", parentAid := parentAid,
+    delegateAid := addrOf "p2-mathlib-aid", subspaceId := addrOf "p2-m-sub", policySeq := 1,
+    validFrom := 1,
+    covenant := {
+      governanceMode := .governanceClawback 30
+      subtreePredicate := .requireCheck true true .qrom128HashOnly
+      allowSubDelegation := true
+      maxTtlEpochs := some 100
+    }
+  }
+  let customAlgDel : IxNSDelegationClaim := {
+    prefix_ := NsName.ofDotString ".mathlib.Algebra", parentAid := parentAid,
+    delegateAid := childAid, subspaceId := addrOf "p2-alg-sub", policySeq := 2,
+    validFrom := 1, validUntil := some 50,
+    covenant := {
+      governanceMode := .governanceClawback 20
+      subtreePredicate := .requireCheck true true .qrom128HashOnly
+      allowSubDelegation := true
+      maxTtlEpochs := some 40
+      transitionPolicy := .custom fnAddr (.certiWhirF905 vkAddr)
+    }
+  }
+  let goodCtx ← expectOk "goodCtx"
+    (TransitionCtx.fromParentCheckpoint parentCp (.requireCheck true true .qrom128HashOnly)
+      customAlgDel.prefix_)
+  let oldSt := addrOf "p2-alg-state-0"
+  let newSt := addrOf "p2-alg-state-1"
+  let witHash := addrOf "p2-alg-wit-0"
+  let mkTestSuccinctProof (vk stmt : Address) : ByteArray :=
+    (hashWithPersonal DomainTag.ixNsDelegMsg.personal
+      (ByteArray.mk ([0xFE] ++ vk.hash.data.toList ++ stmt.hash.data.toList).toArray)).toBytes
+  let testSuccinctVerifier : TransitionProofVerifier := {
+    verifyEvalClaimStark := fun vk stmt bs => bs.data == (mkTestSuccinctProof vk stmt).data
+    verifyCertiWhirF904  := fun vk stmt bs => bs.data == (mkTestSuccinctProof vk stmt).data
+    verifyCertiWhirF905  := fun vk stmt bs => bs.data == (mkTestSuccinctProof vk stmt).data
+    evalLocalBounded     := fun _ _ _ _ _ _ => none
+  }
+  let goodStmt ← expectOk "goodStmt" (transitionStatementDigest fnAddr goodCtx oldSt newSt witHash)
+  let goodEv : ZoneTransitionEvidence := {
+    fnAddr, ctx := goodCtx, oldState := oldSt, newState := newSt, witnessHash := witHash,
+    proofEnvelope := .certiWhirF905 (mkTestSuccinctProof vkAddr goodStmt)
+  }
+  let cleanBind : ProposedZoneMutation :=
+    .bind (NsName.ofDotString ".mathlib.Algebra.Ring.add_comm") (addrOf "thm-ring")
+      (.checkClaim true true .qrom128HashOnly)
+
+  -- Positive control: valid custom transition under `.mathlib.Algebra` -> ACCEPT!
+  check "6b-pos: Valid .custom CertiWHIR F9 05 transition under .mathlib.Algebra -> ACCEPT"
+    ((validateCustomTransition parentCp [mathlibAnc] customAlgDel [] oldSt goodEv
+        [cleanBind] false testSuccinctVerifier testOnlyClaimVerifier).isOk)
+
+  -- === 6b: D09 #10a — Ancestor Monotonicity (NON-NEGOTIABLE) ===
+  let weakCtx := { goodCtx with inheritedPredicate := .any }
+  let weakCtxStmt ← expectOk "weakCtxStmt" (transitionStatementDigest fnAddr weakCtx oldSt newSt witHash)
+  let weakCtxEv : ZoneTransitionEvidence := {
+    goodEv with
+    ctx := weakCtx
+    proofEnvelope := .certiWhirF905 (mkTestSuccinctProof vkAddr weakCtxStmt)
+  }
+  let weakDeleg := { customAlgDel with covenant := { customAlgDel.covenant with subtreePredicate := .any } }
+  let sorryBind : ProposedZoneMutation :=
+    .bind (NsName.ofDotString ".mathlib.Algebra.BadSorry") (addrOf "bad-thm")
+      (.checkClaim false true .qrom128HashOnly)
+  let weakSubDel : IxNSDelegationClaim := {
+    prefix_ := NsName.ofDotString ".mathlib.Algebra.WeakSub", parentAid := childAid,
+    delegateAid := addrOf "weak-sub-aid", subspaceId := addrOf "ws", policySeq := 1,
+    validFrom := 10, validUntil := some 30,
+    covenant := { governanceMode := .parentRevocable, subtreePredicate := .any }
+  }
+  check "D09-10a: Custom ZoneTransitionFn CANNOT weaken ancestor requireCheck 0-sorry (ctx / deleg / bind / subDel -> REJECT!)"
+    ((match validateCustomTransition parentCp [mathlibAnc] customAlgDel [] oldSt weakCtxEv
+              [cleanBind] false testSuccinctVerifier testOnlyClaimVerifier with
+      | .error (.ancestorPredicateWeakened _ _) => true | _ => false) &&
+     (match validateCustomTransition parentCp [mathlibAnc] weakDeleg [] oldSt goodEv
+              [cleanBind] false testSuccinctVerifier testOnlyClaimVerifier with
+      | .error (.ancestorPredicateWeakened _ _) => true | _ => false) &&
+     (match validateCustomTransition parentCp [mathlibAnc] customAlgDel [] oldSt goodEv
+              [sorryBind] false testSuccinctVerifier testOnlyClaimVerifier with
+      | .error (.inheritedPredicateViolation _ _) => true | _ => false) &&
+     (match validateCustomTransition parentCp [mathlibAnc] customAlgDel [] oldSt goodEv
+              [.setSubDelegation weakSubDel] false testSuccinctVerifier testOnlyClaimVerifier with
+      | .error (.ancestorPredicateWeakened _ _) => true | _ => false))
+
+  -- === 6c: D09 #10b — Fail-Closed Proof Verification (Real CertiWHIR F9 04/F9 05 + Fail-Closed Default) ===
+  let emptyProofEv := { goodEv with proofEnvelope := .certiWhirF905 ByteArray.empty }
+  let truncProofEv := { goodEv with proofEnvelope := .certiWhirF905 (ByteArray.mk #[0xF9, 0x05, 0x00, 0x06]) }
+  let wrongModeEv := { goodEv with proofEnvelope := .certiWhirF904 (mkTestSuccinctProof vkAddr goodStmt) }
+  let badSigProofEv := { goodEv with proofEnvelope := .certiWhirF905 (ByteArray.mk #[1, 2, 3, 4]) }
+  let oversizedBytes := ByteArray.mk (Array.replicate (Ix.Cert.V7.whirMaxEnvelopeBytes + 1) (0xAA : UInt8))
+  -- Structurally valid 141-byte F9 05 WhirEnvelopeHeader + zero targets + bogus WHIR body:
+  -- exercises real `WhirEnvelopeHeader.decode` + `decodeWhirTargetsWords` + `Cryptix.CertiWHIR.verifyMulti`!
+  let vkDig64 ← expectOk "vkDig64" (addressToDigest? vkAddr)
+  let stmtDig64 ← expectOk "stmtDig64" (addressToDigest? goodStmt)
+  let validHdr : Ix.Cert.V7.WhirEnvelopeHeader := {
+    zk := true, preset := .v7J, logN := 20, queryPowBits := 28, numCols := 20,
+    fixedOuterShape := true, saltBytes := 64,
+    innerVkDigest64 := vkDig64, claimDigest64 := stmtDig64
+  }
+  let hdrBytes ← expectOk "hdrBytes" (match validHdr.encode true with | .ok b => .ok b | .error e => .error (reprStr e))
+  let fakeTargets := Ix.Cert.V7.encodeWhirTargetsWords (Array.replicate 20 #[0, 0, 0, 0, 0])
+  let bogusWhirEnv := hdrBytes ++ fakeTargets ++ ByteArray.mk #[0xF9, 0x05, 0x00, 0x06, 0xDE, 0xAD]
+  let bogusWhirEv := { goodEv with proofEnvelope := .certiWhirF905 bogusWhirEnv }
+  let prodDefVer := defaultTransitionProofVerifier
+  check "D09-10b: Fail-closed proof verification rejects empty/truncated/oversized/wrong-mode/bogus-CertiWHIR proofs!"
+    ((match validateCustomTransition parentCp [mathlibAnc] customAlgDel [] oldSt emptyProofEv
+              [cleanBind] false prodDefVer testOnlyClaimVerifier with
+      | .error .emptyProofPayload => true | _ => false) &&
+     (match validateCustomTransition parentCp [mathlibAnc] customAlgDel [] oldSt truncProofEv
+              [cleanBind] false prodDefVer testOnlyClaimVerifier with
+      | .error (.invalidTransitionProof _) => true | _ => false) &&
+     !verifyCertiWhirBoundEnvelope true vkAddr goodStmt oversizedBytes &&
+     (match validateCustomTransition parentCp [mathlibAnc] customAlgDel [] oldSt bogusWhirEv
+              [cleanBind] false prodDefVer testOnlyClaimVerifier with
+      | .error (.invalidTransitionProof _) => true | _ => false) &&
+     (match validateCustomTransition parentCp [mathlibAnc] customAlgDel [] oldSt wrongModeEv
+              [cleanBind] false testSuccinctVerifier testOnlyClaimVerifier with
+      | .error (.proofModeMismatch _) => true | _ => false) &&
+     (match validateCustomTransition parentCp [mathlibAnc] customAlgDel [] oldSt badSigProofEv
+              [cleanBind] false testSuccinctVerifier testOnlyClaimVerifier with
+      | .error (.invalidTransitionProof _) => true | _ => false) &&
+     !(validateCustomTransition parentCp [mathlibAnc] customAlgDel [] oldSt goodEv
+        [cleanBind] false failClosedTransitionProofVerifier testOnlyClaimVerifier).isOk)
+
+  -- === 6d: D09 #10c — Forged parentEpoch / parentCheckpointAddr / parentZoneAid / parentForcedQueueRoot ===
+  let forgedEpEv := { goodEv with ctx := { goodCtx with parentEpoch := 999 } }
+  let forgedCpEv := { goodEv with ctx := { goodCtx with parentCheckpointAddr := addrOf "forged-cp" } }
+  let forgedPzEv := { goodEv with ctx := { goodCtx with parentZoneAid := addrOf "forged-parent" } }
+  let forgedFqEv := { goodEv with ctx := { goodCtx with parentForcedQueueRoot := some (addrOf "forged-fq") } }
+  check "D09-10c: Forged parentEpoch / parentCheckpointAddr / parentZoneAid / parentForcedQueueRoot -> REJECT!"
+    ((match validateCustomTransition parentCp [mathlibAnc] customAlgDel [] oldSt forgedEpEv
+              [cleanBind] false testSuccinctVerifier testOnlyClaimVerifier with
+      | .error (.forgedParentEpoch 10 999) => true | _ => false) &&
+     (match validateCustomTransition parentCp [mathlibAnc] customAlgDel [] oldSt forgedCpEv
+              [cleanBind] false testSuccinctVerifier testOnlyClaimVerifier with
+      | .error (.forgedParentCheckpointAddr _ _) => true | _ => false) &&
+     (match validateCustomTransition parentCp [mathlibAnc] customAlgDel [] oldSt forgedPzEv
+              [cleanBind] false testSuccinctVerifier testOnlyClaimVerifier with
+      | .error (.forgedParentZoneAid _ _) => true | _ => false) &&
+     (match validateCustomTransition parentCp [mathlibAnc] customAlgDel [] oldSt forgedFqEv
+              [cleanBind] false testSuccinctVerifier testOnlyClaimVerifier with
+      | .error (.forgedForcedQueueRoot _ _) => true | _ => false))
+
+  -- === 6e: D09 #10d — `.localFuelBounded` strictly restricted to `.in.*` local overlay! ===
+  let (stGlobal, gRootKey, _) := mkBaseRootZone "p2-local-escape"
+  let illegalLocalDel : IxNSDelegationClaim := {
+    prefix_ := NsName.ofDotString ".google.localhack", parentAid := stGlobal.auth.aid,
+    delegateAid := addrOf "hack-aid", subspaceId := addrOf "hack-sub", policySeq := 2,
+    validFrom := 1,
+    covenant := {
+      governanceMode := .parentRevocable
+      transitionPolicy := .custom fnAddr (.localFuelBounded 100)
+    }
+  }
+  let illegalLocalEnv ← signEnvIO .slhDsaBlake2b256s gRootKey {
+    zoneAid := stGlobal.auth.aid, subspaceId := addrOf "root-sub", expectedEpochSeq := 1,
+    citedEpoch := 1, policySeq := 2, ops := [.setDelegation illegalLocalDel], sig := default
+  }
+  let permissiveLocalVer : TransitionProofVerifier := {
+    evalLocalBounded := fun _ _ _ _ _ _ => some true
+  }
+  let nonInLocalDel : IxNSDelegationClaim := {
+    customAlgDel with
+    covenant := { customAlgDel.covenant with transitionPolicy := .custom fnAddr (.localFuelBounded 100) }
+  }
+  let localWitBytes := "local-witness-ok".toUTF8
+  let nonInLocalEv : ZoneTransitionEvidence := {
+    fnAddr, ctx := goodCtx, oldState := oldSt, newState := newSt,
+    witnessHash := Address.b2m16Pure localWitBytes,
+    proofEnvelope := .localExecutionTrace localWitBytes 10
+  }
+  let inLocalDel : IxNSDelegationClaim := {
+    prefix_ := NsName.ofDotString ".in.lanes.agent1", parentAid := parentAid,
+    delegateAid := childAid, subspaceId := addrOf "in-sub", policySeq := 2,
+    validFrom := 1,
+    covenant := {
+      governanceMode := .parentRevocable, allowLocalTombstone := true,
+      transitionPolicy := .custom fnAddr (.localFuelBounded 100)
+    }
+  }
+  let inCtx ← expectOk "inCtx" (TransitionCtx.fromParentCheckpoint parentCp .any inLocalDel.prefix_)
+  let inEvOk : ZoneTransitionEvidence := {
+    fnAddr, ctx := inCtx, oldState := oldSt, newState := newSt,
+    witnessHash := Address.b2m16Pure localWitBytes,
+    proofEnvelope := .localExecutionTrace localWitBytes 50
+  }
+  let inEvOverFuel := { inEvOk with proofEnvelope := .localExecutionTrace localWitBytes 101 }
+  let inEvBadWitHash := { inEvOk with witnessHash := addrOf "wrong-wit-hash" }
+  let inBind : ProposedZoneMutation :=
+    .bind (NsName.ofDotString ".in.lanes.agent1.draft") (addrOf "draft-1") .revealBlob
+  check "D09-10d: .localFuelBounded rejected outside .in.* (setDelegation & validateCustomTransition), accepted inside .in.* overlay with fuel & witness binding!"
+    ((match applyUpdateEnvelope stGlobal illegalLocalEnv 1 testOnlySigVerifier testOnlyClaimVerifier with
+      | .error (.invalidCovenant _) => true | _ => false) &&
+     (match validateCustomTransition parentCp [mathlibAnc] nonInLocalDel [] oldSt nonInLocalEv
+              [cleanBind] true permissiveLocalVer testOnlyClaimVerifier with
+      | .error (.localProofModeDisallowedOutsideIn _) => true | _ => false) &&
+     (match validateCustomTransition parentCp [] inLocalDel [] oldSt inEvOk
+              [inBind] false permissiveLocalVer testOnlyClaimVerifier with
+      | .error (.reservedLocalPrefixGlobal _) => true | _ => false) &&
+     (match validateCustomTransition parentCp [] inLocalDel [] oldSt inEvOk
+              [] false permissiveLocalVer testOnlyClaimVerifier with
+      | .error (.localProofModeDisallowedOutsideIn _) => true | _ => false) &&
+     (match validateCustomTransition parentCp [] inLocalDel [] oldSt inEvOverFuel
+              [inBind] true permissiveLocalVer testOnlyClaimVerifier with
+      | .error (.invalidFuelBound 100 101) => true | _ => false) &&
+     (match validateCustomTransition parentCp [] inLocalDel [] oldSt inEvBadWitHash
+              [inBind] true permissiveLocalVer testOnlyClaimVerifier with
+      | .error (.witnessHashMismatch _ _) => true | _ => false) &&
+     (validateCustomTransition parentCp [] inLocalDel [] oldSt inEvOk
+        [inBind] true permissiveLocalVer testOnlyClaimVerifier).isOk)
+
+  -- === 6f: D09 #10e & #10f — Prefix Confinement & `.governanceClawback`/`.irrevocable` Protection ===
+  let escapeBind : ProposedZoneMutation :=
+    .bind (NsName.ofDotString ".mathlib.Topology.Hijack") (addrOf "hijack")
+      (.checkClaim true true .qrom128HashOnly)
+  let anonMut : ProposedZoneMutation :=
+    .bind NsName.anonymous (addrOf "root-hijack") (.checkClaim true true .qrom128HashOnly)
+  let protectedChildSub : IxNSDelegationClaim := {
+    prefix_ := NsName.ofDotString ".mathlib.Algebra.Frozen", parentAid := childAid,
+    delegateAid := addrOf "frozen-owner", subspaceId := addrOf "frz", policySeq := 1,
+    validFrom := 1,
+    covenant := {
+      governanceMode := .irrevocable
+      subtreePredicate := .requireCheck true true .qrom128HashOnly
+    }
+  }
+  let overwriteProtected : ProposedZoneMutation :=
+    .setSubDelegation { protectedChildSub with delegateAid := addrOf "thief", policySeq := 2 }
+  let selfOverwrite : ProposedZoneMutation :=
+    .setSubDelegation { customAlgDel with covenant := { customAlgDel.covenant with governanceMode := .parentRevocable } }
+  check "D09-10e & #10f: Prefix escape, anonymous root mutation, & overriding .governanceClawback/.irrevocable -> REJECT!"
+    ((match validateCustomTransition parentCp [mathlibAnc] customAlgDel [] oldSt goodEv
+              [escapeBind] false testSuccinctVerifier testOnlyClaimVerifier with
+      | .error (.prefixOutOfScope _ _) => true | _ => false) &&
+     (match validateCustomTransition parentCp [mathlibAnc] customAlgDel [] oldSt goodEv
+              [anonMut] false testSuccinctVerifier testOnlyClaimVerifier with
+      | .error .anonymousRootMutationBlocked => true | _ => false) &&
+     (match validateCustomTransition parentCp [mathlibAnc] customAlgDel [protectedChildSub] oldSt goodEv
+              [overwriteProtected] false testSuccinctVerifier testOnlyClaimVerifier with
+      | .error (.protectedGovernanceOverrideBlocked _) => true | _ => false) &&
+     (match validateCustomTransition parentCp [mathlibAnc] customAlgDel [] oldSt goodEv
+              [selfOverwrite] false testSuccinctVerifier testOnlyClaimVerifier with
+      | .error (.protectedGovernanceOverrideBlocked _) => true | _ => false))
+
+  -- === 6g: All 4 Built-In Pure-Lean `ZoneTransitionFn` Combinators (Positive + Adversarial Negative!) ===
+  -- (1) `thresholdMultisigFn`: 2-of-3 sovereign PQ quorum
+  let k1 := addrOf "msig-k1"; let k2 := addrOf "msig-k2"; let k3 := addrOf "msig-k3"
+  let kOutsider := addrOf "msig-outsider"
+  let msigFn := thresholdMultisigFn 2 [k1, k2, k3] testOnlySigVerifier true
+  let msigDig ← expectOk "msigDig" (multisigTransitionDigest goodCtx oldSt newSt)
+  let s1 := mkTestOnlySig .slhDsaBlake2b256s k1 msigDig
+  let s2 := mkTestOnlySig .slhDsaBlake2b256s k2 msigDig
+  let sOutsider := mkTestOnlySig .slhDsaBlake2b256s kOutsider msigDig
+  let sLattice := mkTestOnlySig .mlDsa87CoSig k2 msigDig
+  let w2of3 ← expectOk "w2of3" (MultisigWitness.encode { sigs := [s1, s2] })
+  let w1of3 ← expectOk "w1of3" (MultisigWitness.encode { sigs := [s1] })
+  let wDup ← expectOk "wDup" (MultisigWitness.encode { sigs := [s1, s1] })
+  let wOut ← expectOk "wOut" (MultisigWitness.encode { sigs := [s1, sOutsider] })
+  let wLat ← expectOk "wLat" (MultisigWitness.encode { sigs := [s1, sLattice] })
+  check "6g-1: thresholdMultisigFn (2-of-3 PQ quorum) accepts 2 distinct sovereign sigs; rejects 1-of-3, duplicate signer replay, outsider, & lattice downgrade!"
+    (msigFn goodCtx oldSt newSt w2of3 &&
+     !msigFn goodCtx oldSt newSt w1of3 &&
+     !msigFn goodCtx oldSt newSt wDup &&
+     !msigFn goodCtx oldSt newSt wOut &&
+     !msigFn goodCtx oldSt newSt wLat)
+
+  -- (2) `timelockGovernanceFn`: notice + exact-Nat delay grounded in `ctx.parentEpoch`
+  let govQuorum := addrOf "tl-gov-quorum"
+  let propDig := addrOf "tl-upgrade-proposal-1"
+  let tlFn := timelockGovernanceFn 5 govQuorum testOnlySigVerifier
+  let tlNoticeDig ← expectOk "tlNoticeDig"
+    (timelockNoticeDigest goodCtx.parentZoneAid goodCtx.zonePrefix oldSt newSt propDig 10)
+  let tlNoticeSig := mkTestOnlySig .slhDsaBlake2b256s govQuorum tlNoticeDig
+  let ctxEarly := { goodCtx with parentEpoch := 14 }
+  let ctxMature := { goodCtx with parentEpoch := 15 }
+  let tlEarlyExecDig ← expectOk "tlEarly"
+    (timelockExecDigest ctxEarly.parentZoneAid ctxEarly.zonePrefix oldSt newSt propDig 10 14)
+  let tlMatureExecDig ← expectOk "tlMature"
+    (timelockExecDigest ctxMature.parentZoneAid ctxMature.zonePrefix oldSt newSt propDig 10 15)
+  let wTlEarly ← expectOk "wTlEarly" (TimelockGovWitness.encode {
+    proposalDigest := propDig, noticeEpoch := 10, noticeSig := tlNoticeSig,
+    execSig := mkTestOnlySig .slhDsaBlake2b256s govQuorum tlEarlyExecDig })
+  let wTlMature ← expectOk "wTlMature" (TimelockGovWitness.encode {
+    proposalDigest := propDig, noticeEpoch := 10, noticeSig := tlNoticeSig,
+    execSig := mkTestOnlySig .slhDsaBlake2b256s govQuorum tlMatureExecDig })
+  let wrapNoticeEp : UInt64 := 0xFFFFFFFFFFFFFFFD
+  let tlWrapNDig ← expectOk "tlWrapN"
+    (timelockNoticeDigest ctxMature.parentZoneAid ctxMature.zonePrefix oldSt newSt propDig wrapNoticeEp)
+  let tlWrapEDig ← expectOk "tlWrapE"
+    (timelockExecDigest ctxMature.parentZoneAid ctxMature.zonePrefix oldSt newSt propDig wrapNoticeEp 15)
+  let wTlWrap ← expectOk "wTlWrap" (TimelockGovWitness.encode {
+    proposalDigest := propDig, noticeEpoch := wrapNoticeEp,
+    noticeSig := mkTestOnlySig .slhDsaBlake2b256s govQuorum tlWrapNDig,
+    execSig := mkTestOnlySig .slhDsaBlake2b256s govQuorum tlWrapEDig })
+  check "6g-2: timelockGovernanceFn accepts mature parentEpoch=15 (>= 10+5); rejects early epoch=14 & UInt64 wraparound!"
+    (tlFn ctxMature oldSt newSt wTlMature &&
+     !tlFn ctxEarly oldSt newSt wTlEarly &&
+     !tlFn ctxMature oldSt newSt wTlWrap)
+
+  -- (3) `proofGatedMergeFn`: 0-sorry CheckClaim / ElabClaimV2 linked over real 512-bit H-CBPT!
+  let pgFn := proofGatedMergeFn testOnlyClaimVerifier .qrom128HashOnly true
+  let baseName := NsName.ofDotString ".mathlib.Algebra.Base"
+  let baseAddr := addrOf "base-thm"
+  let addName := NsName.ofDotString ".mathlib.Algebra.Ring.mul_comm"
+  let addAddr := addrOf "ring-mul-comm"
+  let pgOldTrie ← expectOk "pgOld" (NsTrie.empty.insert baseName baseAddr)
+  let pgNewTrie ← expectOk "pgNew" (pgOldTrie.insert addName addAddr)
+  let wPgGood ← expectOk "wPgGood" (ProofGatedMergeWitness.encode {
+    baseBindings := [(baseName, baseAddr)],
+    addedEntries := [(addName, addAddr, .checkClaim true true .qrom128HashOnly)] })
+  let wPgSorry ← expectOk "wPgSorry" (ProofGatedMergeWitness.encode {
+    baseBindings := [(baseName, baseAddr)],
+    addedEntries := [(addName, addAddr, .checkClaim false true .qrom128HashOnly)] })
+  let wPgEscape ← expectOk "wPgEscape" (ProofGatedMergeWitness.encode {
+    baseBindings := [(baseName, baseAddr)],
+    addedEntries := [(NsName.ofDotString ".other.Thm", addAddr, .checkClaim true true .qrom128HashOnly)] })
+  check "6g-3: proofGatedMergeFn accepts 0-sorry CheckClaim linked via H-CBPT; rejects sorry, prefix escape, & wrong newState!"
+    (pgFn goodCtx pgOldTrie.rootAddress pgNewTrie.rootAddress wPgGood &&
+     !pgFn goodCtx pgOldTrie.rootAddress pgNewTrie.rootAddress wPgSorry &&
+     !pgFn goodCtx pgOldTrie.rootAddress pgNewTrie.rootAddress wPgEscape &&
+     !pgFn goodCtx pgOldTrie.rootAddress (addrOf "forged-new-root") wPgGood)
+
+  -- (4) `monotoneSubtreeFn`: append-only release registry over 512-bit H-CBPT!
+  let relCtx ← expectOk "relCtx"
+    (TransitionCtx.fromParentCheckpoint parentCp .any (NsName.ofDotString ".argument.releases"))
+  let monoFn := monotoneSubtreeFn testOnlyClaimVerifier (.requireCompile true)
+  let relV1 := NsName.ofDotString ".argument.releases.v1"
+  let relV2 := NsName.ofDotString ".argument.releases.v2"
+  let tRel1 ← expectOk "tRel1" (NsTrie.empty.insert relV1 (addrOf "bin-v1"))
+  let tRel2 ← expectOk "tRel2" (tRel1.insert relV2 (addrOf "bin-v2"))
+  let tRelOverwrite ← expectOk "tRelOw" (tRel1.insert relV1 (addrOf "bin-v1-EVIL"))
+  let wMonoAppend ← expectOk "wMonoAppend" (MonotoneSubtreeWitness.encode {
+    baseBindings := [(relV1, addrOf "bin-v1")],
+    newBindings := [(relV2, addrOf "bin-v2", .compileClaim true)] })
+  let wMonoOverwrite ← expectOk "wMonoOw" (MonotoneSubtreeWitness.encode {
+    baseBindings := [(relV1, addrOf "bin-v1")],
+    newBindings := [(relV1, addrOf "bin-v1-EVIL", .compileClaim true)] })
+  let wMonoDupBatch ← expectOk "wMonoDup" (MonotoneSubtreeWitness.encode {
+    baseBindings := [(relV1, addrOf "bin-v1")],
+    newBindings := [(relV2, addrOf "bin-v2", .compileClaim true),
+                    (relV2, addrOf "bin-v2-dup", .compileClaim true)] })
+  check "6g-4: monotoneSubtreeFn accepts append-only .releases.v2; rejects overwrite of .v1, duplicate batch entry, & unverified compileClaim!"
+    (monoFn relCtx tRel1.rootAddress tRel2.rootAddress wMonoAppend &&
+     !monoFn relCtx tRel1.rootAddress tRelOverwrite.rootAddress wMonoOverwrite &&
+     !monoFn relCtx tRel1.rootAddress tRel2.rootAddress wMonoDupBatch)
+
+  -- === 6h: Blind `ixde-notary` Valus Sequencing/Timing/DA Bridge + Equivocation + Persistence + `Resolve` ===
+  let p2NotaryPk := mkTestPubKey64 "p2-valus-notary"
+  let p2ParentOwnerPk := mkTestPubKey64 "p2-parent-owner"
+  let p2ChildOwnerPk := mkTestPubKey64 "p2-child-owner"
+  let p2ParentOwnerAddr := pkToKeyAddr p2ParentOwnerPk
+  let p2ChildOwnerAddr := pkToKeyAddr p2ChildOwnerPk
+  let p2Notary0 ← expectOk "p2N init" (NotaryState.init p2NotaryPk .slhDsaBlake2b256s)
+  let p2Notary1 ← expectOk "p2N reg parent" (p2Notary0.registerZone parentAid p2ParentOwnerPk)
+  let p2Notary2 ← expectOk "p2N reg child" (p2Notary1.registerZone childAid p2ChildOwnerPk)
+  -- Reject registering `.localFuelBounded` on non-`.in.*` zone, anonymous prefix, or self-parent cycle!
+  let badPolReg := p2Notary2.registerProgrammableZone {
+    zoneAid := childAid, zonePrefix := NsName.ofDotString ".valus.usd",
+    parentZoneAid := parentAid,
+    transitionPolicy := .custom fnAddr (.localFuelBounded 100), isLocalOverlay := false
+  }
+  let badAnonReg := p2Notary2.registerProgrammableZone {
+    zoneAid := childAid, zonePrefix := NsName.anonymous,
+    parentZoneAid := parentAid,
+    transitionPolicy := .custom fnAddr (.certiWhirF905 vkAddr), isLocalOverlay := false
+  }
+  let badCycleReg := p2Notary2.registerProgrammableZone {
+    zoneAid := childAid, zonePrefix := NsName.ofDotString ".valus.usd",
+    parentZoneAid := childAid,
+    transitionPolicy := .custom fnAddr (.certiWhirF905 vkAddr), isLocalOverlay := false
+  }
+  let childBinding : ProgrammableZoneBinding := {
+    zoneAid := childAid, zonePrefix := NsName.ofDotString ".valus.usd",
+    parentZoneAid := parentAid,
+    inheritedPredicate := .requireCheck true true .qrom128HashOnly,
+    transitionPolicy := .custom fnAddr (.certiWhirF905 vkAddr),
+    isLocalOverlay := false
+  }
+  let p2Notary3 ← expectOk "p2N reg child pol" (p2Notary2.registerProgrammableZone childBinding)
+  -- Advance parent zone `epochSeq = 1` on blind notary (stamping monotonic `parentEpoch = 1` on EA 07)
+  let parCp1Req ← signCpLocalIO .slhDsaBlake2b256s p2ParentOwnerAddr {
+    zoneAid := parentAid, epochSeq := 1, prevCheckpoint := none,
+    genesisStateRoot := addrOf "par-g", stateRoot := addrOf "par-s1",
+    finality := .localSelfSigned default
+  }
+  let (p2Notary4, .ok200 parCp1Signed) :=
+    p2Notary3.submitProgrammableCheckpoint parCp1Req none testOnlySigVerifier testSuccinctVerifier testOnlyNotarySigner
+    | throw (IO.userError "p2 parent cp1 failed")
+  -- Derive authoritative `TransitionCtx` directly from blind notary's parent EA 07 row!
+  let notaryCtx1 ← expectOk "notary deriveTransitionCtx" (p2Notary4.deriveTransitionCtx childAid)
+  let childGenSt := addrOf "valus-usd-gen"
+  let childSt1 := addrOf "valus-usd-s1"
+  let childSt2 := addrOf "valus-usd-s2"
+  let childStmt1 ← expectOk "cStmt1" (transitionStatementDigest fnAddr notaryCtx1 childGenSt childSt1 witHash)
+  let childEv1 : ZoneTransitionEvidence := {
+    fnAddr, ctx := notaryCtx1, oldState := childGenSt, newState := childSt1,
+    witnessHash := witHash,
+    proofEnvelope := .certiWhirF905 (mkTestSuccinctProof vkAddr childStmt1)
+  }
+  let childCp1Base : EpochCheckpointV1 := {
+    zoneAid := childAid, epochSeq := 1, prevCheckpoint := none,
+    genesisStateRoot := childGenSt, stateRoot := childSt1,
+    finality := .localSelfSigned default
+  }
+  let childCp1Prep ← expectOk "prep1"
+    (NotaryState.prepareProgrammableProposal childBinding.transitionPolicy childCp1Base childEv1)
+  let childCp1Req ← signCpLocalIO .slhDsaBlake2b256s p2ChildOwnerAddr childCp1Prep
+  -- Missing evidence -> REJECT 400!
+  let (_, respNoEv) :=
+    p2Notary4.submitProgrammableCheckpoint childCp1Req none testOnlySigVerifier testSuccinctVerifier testOnlyNotarySigner
+  -- Valid evidence -> 200 OK (blind to child state internals!)
+  let (p2Notary5, .ok200 childCp1Signed) :=
+    p2Notary4.submitProgrammableCheckpoint childCp1Req (some childEv1) testOnlySigVerifier testSuccinctVerifier testOnlyNotarySigner
+    | throw (IO.userError "p2 child cp1 failed")
+  let childCp1Addr ← expectOk "childCp1Addr" childCp1Signed.address
+
+  -- Advance parent zone `epochSeq = 2` -> child zone sees monotonic `parentEpoch = 2`!
+  let parCp1Addr ← expectOk "parCp1Addr" parCp1Signed.address
+  let parCp2Req ← signCpLocalIO .slhDsaBlake2b256s p2ParentOwnerAddr {
+    zoneAid := parentAid, epochSeq := 2, prevCheckpoint := some parCp1Addr,
+    genesisStateRoot := addrOf "par-g", stateRoot := addrOf "par-s2",
+    finality := .localSelfSigned default
+  }
+  let (p2Notary6, .ok200 _) :=
+    p2Notary5.submitProgrammableCheckpoint parCp2Req none testOnlySigVerifier testSuccinctVerifier testOnlyNotarySigner
+    | throw (IO.userError "p2 parent cp2 failed")
+  let notaryCtx2 ← expectOk "notary deriveTransitionCtx 2" (p2Notary6.deriveTransitionCtx childAid)
+  -- Forged stale `parentEpoch = 1` rejected when parent has advanced to `2`!
+  let forgedStaleEv2 : ZoneTransitionEvidence := {
+    fnAddr, ctx := notaryCtx1, oldState := childSt1, newState := childSt2, witnessHash := witHash,
+    proofEnvelope := .certiWhirF905 (mkTestSuccinctProof vkAddr (← expectOk "s" (transitionStatementDigest fnAddr notaryCtx1 childSt1 childSt2 witHash)))
+  }
+  let childCp2StalePrep ← expectOk "prep2s"
+    (NotaryState.prepareProgrammableProposal childBinding.transitionPolicy {
+      zoneAid := childAid, epochSeq := 2, prevCheckpoint := some childCp1Addr,
+      genesisStateRoot := childGenSt, stateRoot := childSt2, finality := .localSelfSigned default
+    } forgedStaleEv2)
+  let childCp2StaleReq ← signCpLocalIO .slhDsaBlake2b256s p2ChildOwnerAddr childCp2StalePrep
+  let (_, respForgedParentEp) :=
+    p2Notary6.submitProgrammableCheckpoint childCp2StaleReq (some forgedStaleEv2) testOnlySigVerifier testSuccinctVerifier testOnlyNotarySigner
+
+  -- Valid epoch 2 with monotonic `parentEpoch = 2` -> 200 OK!
+  let childStmt2 ← expectOk "cStmt2" (transitionStatementDigest fnAddr notaryCtx2 childSt1 childSt2 witHash)
+  let childEv2 : ZoneTransitionEvidence := {
+    fnAddr, ctx := notaryCtx2, oldState := childSt1, newState := childSt2, witnessHash := witHash,
+    proofEnvelope := .certiWhirF905 (mkTestSuccinctProof vkAddr childStmt2)
+  }
+  let childCp2Prep ← expectOk "prep2"
+    (NotaryState.prepareProgrammableProposal childBinding.transitionPolicy {
+      zoneAid := childAid, epochSeq := 2, prevCheckpoint := some childCp1Addr,
+      genesisStateRoot := childGenSt, stateRoot := childSt2, finality := .localSelfSigned default
+    } childEv2)
+  let childCp2Req ← signCpLocalIO .slhDsaBlake2b256s p2ChildOwnerAddr childCp2Prep
+  let (p2Notary7, .ok200 childCp2Signed) :=
+    p2Notary6.submitProgrammableCheckpoint childCp2Req (some childEv2) testOnlySigVerifier testSuccinctVerifier testOnlyNotarySigner
+    | throw (IO.userError "p2 child cp2 failed")
+
+  -- Rollback (`epochSeq = 1 <= 2`) -> 409 Conflict returning latest `childCp2Signed`!
+  let (_, respProgRollback) :=
+    p2Notary7.submitProgrammableCheckpoint childCp1Req (some childEv1) testOnlySigVerifier testSuccinctVerifier testOnlyNotarySigner
+
+  -- Equivocating notary on programmable child zone -> VERIFIED EquivocationFraudProof!
+  let .accepted hwmP2 := ClientHwmTable.empty.checkAndAdvance childCp2Signed testOnlySigVerifier
+    | throw (IO.userError "hwmP2 init failed")
+  let childCp2ForkRaw := { childCp2Signed with stateRoot := addrOf "valus-usd-s2-EQUIV-FORK" }
+  let forkDig ← expectOk "forkDig" childCp2ForkRaw.signingDigest
+  let childCp2Fork := { childCp2ForkRaw with
+    finality := .singleNotary p2Notary7.notaryAid (mkTestOnlySig .slhDsaBlake2b256s p2Notary7.notaryAid forkDig) }
+  let p2EquivOk := match hwmP2.checkAndAdvance childCp2Fork testOnlySigVerifier with
+    | .equivocationDetected fp => fp.verify testOnlySigVerifier
+    | _ => false
+
+  -- Binary `NotaryState` persistence with Phase-2 `zonePolicies` round-trips cleanly!
+  let p2NotaryBin ← expectOk "p2Notary enc" p2Notary7.encodeCanonical
+  let p2NotaryReloadOk := isOkEq (NotaryState.decodeCanonical p2NotaryBin (some testOnlySigVerifier)) p2Notary7
+
+  -- `Resolve.lean` `deriveChildTransitionCtx` & `verifyDelegatedZoneTransition` bridge check!
+  let parentSnapP2 : ZoneSnapshot := {
+    zoneAid := parentAid, epochSeq := 10, rootProofAddr := addrOf "par-rp",
+    trie := NsTrie.empty, delegations := [mathlibAnc, customAlgDel]
+  }
+  let resCtx ← expectOk "resolve deriveChildTransitionCtx"
+    (deriveChildTransitionCtx parentSnapP2 parentCp customAlgDel)
+  let oldChildSnap : ZoneSnapshot := {
+    zoneAid := childAid, epochSeq := 1, rootProofAddr := addrOf "c-rp1", trie := pgOldTrie
+  }
+  let newChildSnap : ZoneSnapshot := {
+    zoneAid := childAid, epochSeq := 2, rootProofAddr := addrOf "c-rp2", trie := pgNewTrie
+  }
+  let resStmt ← expectOk "resStmt"
+    (transitionStatementDigest fnAddr resCtx pgOldTrie.rootAddress pgNewTrie.rootAddress witHash)
+  let resEv : ZoneTransitionEvidence := {
+    fnAddr, ctx := resCtx, oldState := pgOldTrie.rootAddress, newState := pgNewTrie.rootAddress,
+    witnessHash := witHash, proofEnvelope := .certiWhirF905 (mkTestSuccinctProof vkAddr resStmt)
+  }
+  let resVerifyOk := (verifyDelegatedZoneTransition parentSnapP2 parentCp customAlgDel
+    oldChildSnap newChildSnap resEv [cleanBind] false testSuccinctVerifier testOnlyClaimVerifier).isOk
+  let resVerifyBadRoot := (verifyDelegatedZoneTransition parentSnapP2 parentCp customAlgDel
+    oldChildSnap { newChildSnap with trie := NsTrie.empty } resEv [cleanBind] false
+    testSuccinctVerifier testOnlyClaimVerifier).isOk
+
+  check "6h: Blind ixde-notary Valus bridge (monotonic parentEpoch, O(1) proof, 409 rollback, equivocation fraud proof, persistence) & Resolve bridge"
+    (!badPolReg.isOk && !badAnonReg.isOk && !badCycleReg.isOk &&
+     notaryCtx1.parentEpoch == 1 && notaryCtx2.parentEpoch == 2 &&
+     (match respNoEv with | .rejected400 _ => true | _ => false) &&
+     (match respForgedParentEp with | .rejected400 _ => true | _ => false) &&
+     childCp1Signed.epochSeq == 1 && childCp2Signed.epochSeq == 2 &&
+     (match respProgRollback with | .conflict409 latest _ => latest == childCp2Signed | _ => false) &&
+     p2EquivOk && p2NotaryReloadOk &&
+     resCtx == goodCtx && resVerifyOk && !resVerifyBadRoot)
+
 end IxDETests.IxNSTest
 
 def main : IO UInt32 := do
-  IO.println "=== IxDE 0.7 Gate G3 IxNSTest ==="
+  IO.println "=== IxDE 0.7 Gate G3 + Phase-2 IxNSTest ==="
   IxDETests.IxNSTest.testHcbptAndWireCodecs
   IxDETests.IxNSTest.testD09AdversarialMatrix
   IxDETests.IxNSTest.testUseCases1To6
   IxDETests.IxNSTest.testRustGoldenParity
   IxDETests.IxNSTest.testAdversarialP0P1P2Regressions
-  IO.println "=== ALL IxDE Gate G3 IxNSTest CHECKS PASSED ==="
+  IxDETests.IxNSTest.testPhase2ProgrammableTransitions
+  IO.println "=== ALL IxDE Gate G3 + Phase-2 IxNSTest CHECKS PASSED ==="
   return 0

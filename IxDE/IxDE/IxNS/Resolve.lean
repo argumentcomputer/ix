@@ -4,6 +4,7 @@ import Ix.Version
 import IxDE.IxNS.Hcbpt
 import IxDE.IxNS.Types
 import IxDE.IxNS.Auth
+import IxDE.IxNS.Transition
 
 /-!
 # `IxDE.IxNS.Resolve` — Recursive Longest-Prefix `Lean.Name` Resolution, `.in.*` Overlays, `ix.lock.ixon`, & Credible Exit
@@ -523,5 +524,66 @@ def projectHttpsUrl (gatewayHost : String) (name : NsName) : Except String Strin
     return s!"https://{gatewayHost}/ixns"
   let encodedSegs := name.segs.map fun seg => pctEncodePathSeg seg.toString
   return s!"https://{gatewayHost}/ixns/" ++ "/".intercalate encodedSegs
+
+/-! ## 6. Phase-2 Programmable Sub-Namespace Context Derivation & Transition Verification Bridge -/
+
+/-- Compute the strictest covering ancestor `SubtreePredicate` across `delegations` for `target`,
+    verifying pairwise monotonicity fail-closed! -/
+def strictestCoveringPredicate (delegations : List IxNSDelegationClaim) (target : NsName)
+    (basePred : SubtreePredicate := .any) : Except String SubtreePredicate :=
+  delegations.foldlM (fun acc d =>
+    if d.prefix_.isPrefixOf target then
+      if acc.subsumes d.covenant.subtreePredicate then
+        .ok d.covenant.subtreePredicate
+      else if d.covenant.subtreePredicate.subsumes acc then
+        .ok acc
+      else
+        .error s!"ixns resolve: incompatible ancestor SubtreePredicates covering '{target.toDotString}'"
+    else
+      .ok acc) basePred
+
+/-- Derive the authoritative `TransitionCtx` for a delegated child zone `deleg` directly from
+    its parent `ZoneSnapshot` and verified parent `EA 07` checkpoint (`parentCp`).
+    Automatically inherits the strictest covering ancestor `SubtreePredicate`! -/
+def deriveChildTransitionCtx (parentSnap : ZoneSnapshot) (parentCp : EpochCheckpointV1)
+    (deleg : IxNSDelegationClaim) (forcedQueueOverride? : Option Address := none) :
+    Except String TransitionCtx := do
+  if parentSnap.zoneAid != parentCp.zoneAid then
+    throw "deriveChildTransitionCtx: parentSnap.zoneAid mismatches parentCp.zoneAid"
+  if parentSnap.zoneAid != deleg.parentAid then
+    throw "deriveChildTransitionCtx: deleg.parentAid mismatches parentSnap.zoneAid"
+  if parentSnap.epochSeq != parentCp.epochSeq then
+    throw "deriveChildTransitionCtx: parentSnap.epochSeq mismatches parentCp.epochSeq"
+  let inheritedPred ← strictestCoveringPredicate parentSnap.delegations deleg.prefix_
+    deleg.covenant.subtreePredicate
+  TransitionCtx.fromParentCheckpoint parentCp inheritedPred deleg.prefix_ forcedQueueOverride?
+
+/-- Verify a programmable `.custom` child `ZoneSnapshot` advance (`oldChildSnap → newChildSnap`)
+    against its parent snapshot, parent `EA 07` checkpoint, `ZoneTransitionEvidence`, and proposed
+    mutations, fail-closed on ANY ancestor-predicate weakening, prefix escape, forged `parentEpoch`,
+    governance override, or invalid proof! -/
+def verifyDelegatedZoneTransition
+    (parentSnap : ZoneSnapshot)
+    (parentCp : EpochCheckpointV1)
+    (deleg : IxNSDelegationClaim)
+    (oldChildSnap newChildSnap : ZoneSnapshot)
+    (evidence : ZoneTransitionEvidence)
+    (mutations : List ProposedZoneMutation)
+    (isLocalOverlay : Bool)
+    (verifier : TransitionProofVerifier)
+    (verifyClaimKind : ClaimKindVerifier)
+    (forcedQueueOverride? : Option Address := none) :
+    Except TransitionError Unit := do
+  if parentSnap.zoneAid != parentCp.zoneAid then
+    throw (.forgedParentZoneAid parentSnap.zoneAid parentCp.zoneAid)
+  if oldChildSnap.zoneAid != deleg.delegateAid then
+    throw (.forgedParentZoneAid deleg.delegateAid oldChildSnap.zoneAid)
+  if newChildSnap.zoneAid != deleg.delegateAid then
+    throw (.forgedParentZoneAid deleg.delegateAid newChildSnap.zoneAid)
+  if newChildSnap.trie.rootAddress != evidence.newState then
+    throw (.newStateMismatch newChildSnap.trie.rootAddress evidence.newState)
+  validateCustomTransition parentCp parentSnap.delegations deleg oldChildSnap.delegations
+    oldChildSnap.trie.rootAddress evidence mutations isLocalOverlay verifier verifyClaimKind
+    forcedQueueOverride?
 
 end IxDE.IxNS

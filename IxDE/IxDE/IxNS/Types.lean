@@ -477,18 +477,140 @@ def decodeBytes : List UInt8 → Option (SubtreePredicate × List UInt8)
 
 end SubtreePredicate
 
-/-- Covenant bound to an `E8 21` `IxNSDelegationClaim`. -/
+/-- Canonical alias for `NsName` (`Lean.Name` segment sequence, `docs/0.7-ixns-plan.md` §2.1 & §6.2). -/
+abbrev IxNsName := NsName
+
+/-- Disjoint 12-byte binary sub-magic (`0xFFFFFFFF || "IXNSPOL\x01"`) under `F8 21`
+    for canonical standalone `TransitionPolicy` `.ixon` payloads. -/
+def TRANSITION_POLICY_MAGIC : List UInt8 :=
+  [0xFF, 0xFF, 0xFF, 0xFF, 0x49, 0x58, 0x4E, 0x53, 0x50, 0x4F, 0x4C, 0x01]
+
+/-- Disjoint 12-byte binary sub-magic (`0xFFFFFFFF || "IXNSCTX\x01"`) under `F8 21`
+    for canonical standalone `TransitionCtx` `.ixon` payloads. -/
+def TRANSITION_CTX_MAGIC : List UInt8 :=
+  [0xFF, 0xFF, 0xFF, 0xFF, 0x49, 0x58, 0x4E, 0x53, 0x43, 0x54, 0x58, 0x01]
+
+/-- Disjoint 12-byte binary sub-magic (`0xFFFFFFFF || "IXNSTRN\x01"`) under `F8 21`
+    for canonical standalone `ZoneTransitionEvidence` `.ixon` payloads. -/
+def TRANSITION_EVIDENCE_MAGIC : List UInt8 :=
+  [0xFF, 0xFF, 0xFF, 0xFF, 0x49, 0x58, 0x4E, 0x53, 0x54, 0x52, 0x4E, 0x01]
+
+def stripMagicPrefix (pfx bs : List UInt8) : Option (List UInt8) :=
+  match pfx, bs with
+  | [], rest => some rest
+  | a :: as, b :: rest => if a == b then stripMagicPrefix as rest else none
+  | _ :: _, [] => none
+
+/-- Verification mode for a programmable `.custom` `ZoneTransitionFn` (`docs/0.7-ixns-plan.md` §6.2):
+    - `evalClaimStark vkDigest`: succinct `EvalClaim` / Pure Protocol `v7` STARK bound to `vkDigest`
+    - `certiWhirF904 vkDigest`: succinct `< 500 KiB` transparent `CertiWHIR` (`F9 04 00 06`)
+    - `certiWhirF905 vkDigest`: succinct `< 500 KiB` hiding ZOOK MSB `CertiWHIR` (`F9 05 00 06`)
+    - `localFuelBounded maxFuel`: bounded local execution STRICTLY scoped to `.in.*` local overlay
+      (unconditionally rejected on ALL non-`.in.*` zones!) -/
+inductive TransitionProofMode where
+  | evalClaimStark   (vkDigest : Address)
+  | certiWhirF904    (vkDigest : Address)
+  | certiWhirF905    (vkDigest : Address)
+  | localFuelBounded (maxFuel : Nat)
+  deriving BEq, DecidableEq, Repr, Inhabited
+
+namespace TransitionProofMode
+
+/-- True iff this proof mode executes locally (strictly restricted to `.in.*` local overlay!). -/
+def isLocalOnly : TransitionProofMode → Bool
+  | .localFuelBounded _ => true
+  | _ => false
+
+/-- True iff this proof mode requires an `O(1)`-verifiable succinct STARK/WHIR proof. -/
+def requiresSuccinctProof (m : TransitionProofMode) : Bool := !m.isLocalOnly
+
+/-- Pinned verifying-key digest for succinct proof modes (`none` for `.localFuelBounded`). -/
+def vkDigest? : TransitionProofMode → Option Address
+  | .evalClaimStark vk => some vk
+  | .certiWhirF904 vk  => some vk
+  | .certiWhirF905 vk  => some vk
+  | .localFuelBounded _ => none
+
+/-- Canonical binary encoding (ZERO JSON, fail-closed on malformed widths or `maxFuel ≥ 2^64`). -/
+def encodeBytes : TransitionProofMode → Except String (List UInt8)
+  | .evalClaimStark vk => (encAddr64 vk).map (0 :: ·)
+  | .certiWhirF904 vk  => (encAddr64 vk).map (1 :: ·)
+  | .certiWhirF905 vk  => (encAddr64 vk).map (2 :: ·)
+  | .localFuelBounded maxFuel =>
+    if maxFuel ≥ UInt64.size then
+      .error s!"transitionProofMode: maxFuel {maxFuel} exceeds UInt64 max"
+    else
+      .ok (3 :: encU64LE (UInt64.ofNat maxFuel))
+
+def decodeBytes : List UInt8 → Option (TransitionProofMode × List UInt8)
+  | 0 :: r => (decAddr64 r).map fun (vk, rest) => (.evalClaimStark vk, rest)
+  | 1 :: r => (decAddr64 r).map fun (vk, rest) => (.certiWhirF904 vk, rest)
+  | 2 :: r => (decAddr64 r).map fun (vk, rest) => (.certiWhirF905 vk, rest)
+  | 3 :: r => (decU64LE r).map fun (mf, rest) => (.localFuelBounded mf.toNat, rest)
+  | _ => none
+
+end TransitionProofMode
+
+/-- Programmable sub-namespace transition policy bound inside `DelegationCovenant`
+    (`docs/0.7-ixns-plan.md` §§1.2, 6.2):
+    - `.builtinAuth` (DEFAULT): Gate `G3` canonical fast-path (`BlackQuartz` + KERI `nextKeyDigest`
+      + `GovernanceMode` + `SubtreePredicate`, 100% wire-compatible with Gate `G3`!)
+    - `.custom fnAddr proofMode`: content-addressed pure-Lean `ZoneTransitionFn` verified under
+      `proofMode` (conjoined with ancestor `SubtreePredicate`s and governance protections!). -/
+inductive TransitionPolicy where
+  | builtinAuth
+  | custom (fnAddr : Address) (proofMode : TransitionProofMode)
+  deriving BEq, DecidableEq, Repr, Inhabited
+
+namespace TransitionPolicy
+
+def isCustom : TransitionPolicy → Bool
+  | .builtinAuth => false
+  | .custom _ _  => true
+
+def encodeBytes : TransitionPolicy → Except String (List UInt8)
+  | .builtinAuth => .ok [0]
+  | .custom fnAddr mode => do
+    let fBs ← encAddr64 fnAddr
+    let mBs ← mode.encodeBytes
+    return 1 :: (fBs ++ mBs)
+
+def decodeBytes : List UInt8 → Option (TransitionPolicy × List UInt8)
+  | 0 :: r => some (.builtinAuth, r)
+  | 1 :: r => do
+    let (fnAddr, r1) ← decAddr64 r
+    let (mode, r2) ← TransitionProofMode.decodeBytes r1
+    return (.custom fnAddr mode, r2)
+  | _ => none
+
+def encodeCanonical (p : TransitionPolicy) : Except String ByteArray := do
+  let body ← p.encodeBytes
+  return ByteArray.mk (encTagHeader .ixnsDelegationProof ++ TRANSITION_POLICY_MAGIC ++ body).toArray
+
+def decodeCanonical (bytes : ByteArray) : Except String TransitionPolicy := do
+  let body ← stripTagHeader .ixnsDelegationProof bytes
+  let some rest := stripMagicPrefix TRANSITION_POLICY_MAGIC body
+    | throw "transitionPolicy: missing disjoint binary magic header"
+  finishDecode "transitionPolicy" (decodeBytes rest)
+
+end TransitionPolicy
+
+/-- Covenant bound to an `E8 21` `IxNSDelegationClaim` (defaults `transitionPolicy := .builtinAuth`
+    so all Gate `G3` delegations stay 100% wire-compatible!). -/
 structure DelegationCovenant where
   governanceMode      : GovernanceMode
   subtreePredicate    : SubtreePredicate := .any
   allowSubDelegation  : Bool := true
   allowLocalTombstone : Bool := false
   maxTtlEpochs        : Option UInt64 := none
+  transitionPolicy    : TransitionPolicy := .builtinAuth
   deriving BEq, DecidableEq, Repr, Inhabited
 
 namespace DelegationCovenant
 
-def encodeBytes (c : DelegationCovenant) : Except String (List UInt8) := do
+/-- Gate `G3` 5-field base encoding (used inside `E8 21` `IxNSDelegationClaim` to preserve
+    bit-exact `G3` wire & `B2M16` address compatibility for `.builtinAuth` delegations!). -/
+def encodeBaseBytes (c : DelegationCovenant) : Except String (List UInt8) := do
   let spBs ← c.subtreePredicate.encodeBytes
   return c.governanceMode.encodeBytes ++
     spBs ++
@@ -496,14 +618,26 @@ def encodeBytes (c : DelegationCovenant) : Except String (List UInt8) := do
     encBool c.allowLocalTombstone ++
     encOptTotal encU64LE c.maxTtlEpochs
 
-def decodeBytes (bs : List UInt8) : Option (DelegationCovenant × List UInt8) := do
+def decodeBaseBytes (bs : List UInt8) : Option (DelegationCovenant × List UInt8) := do
   let (governanceMode, r1) ← GovernanceMode.decodeBytes bs
   let (subtreePredicate, r2) ← SubtreePredicate.decodeBytes r1
   let (allowSubDelegation, r3) ← decBool r2
   let (allowLocalTombstone, r4) ← decBool r3
   let (maxTtlEpochs, r5) ← decOpt decU64LE r4
   return ({ governanceMode, subtreePredicate, allowSubDelegation,
-            allowLocalTombstone, maxTtlEpochs }, r5)
+            allowLocalTombstone, maxTtlEpochs, transitionPolicy := .builtinAuth }, r5)
+
+/-- Canonical self-delimiting binary encoding of the complete `DelegationCovenant` including
+    `transitionPolicy` (ZERO JSON). -/
+def encodeBytes (c : DelegationCovenant) : Except String (List UInt8) := do
+  let baseBs ← c.encodeBaseBytes
+  let tpBs ← c.transitionPolicy.encodeBytes
+  return baseBs ++ tpBs
+
+def decodeBytes (bs : List UInt8) : Option (DelegationCovenant × List UInt8) := do
+  let (base, r1) ← decodeBaseBytes bs
+  let (tp, r2) ← TransitionPolicy.decodeBytes r1
+  return ({ base with transitionPolicy := tp }, r2)
 
 end DelegationCovenant
 
@@ -594,16 +728,21 @@ def encodeCanonical (c : IxNSDelegationClaim) : Except String ByteArray := do
   let parBs ← encAddr64 c.parentAid
   let delBs ← encAddr64 c.delegateAid
   let subBs ← encAddr64 c.subspaceId
-  let covBs ← c.covenant.encodeBytes
+  let covBs ← c.covenant.encodeBaseBytes
   let nextBs ← encOpt encAddr64 c.nextKeyDigest
   let cbBs ← encOpt PendingClawback.encodeBytes c.pendingClawback
+  -- Zero breaking wire change for Gate G3 `.builtinAuth`: omit trailer when `.builtinAuth`,
+  -- append unique `0x01 || fnAddr[64] || proofMode` trailer when `.custom`!
+  let tpTail ← match c.covenant.transitionPolicy with
+    | .builtinAuth => .ok []
+    | .custom _ _ => c.covenant.transitionPolicy.encodeBytes
   let bs : List UInt8 :=
     encTagHeader .ixnsDelegationClaim ++
       pfxBs ++ parBs ++ delBs ++ subBs ++
       encU64LE c.policySeq ++ encU64LE c.validFrom ++
       encOptTotal encU64LE c.validUntil ++
       encOptTotal encU64LE c.revokedAtEpoch ++
-      covBs ++ nextBs ++ cbBs
+      covBs ++ nextBs ++ cbBs ++ tpTail
   return ByteArray.mk bs.toArray
 
 def decodeCanonical (bytes : ByteArray) : Except String IxNSDelegationClaim := do
@@ -617,11 +756,19 @@ def decodeCanonical (bytes : ByteArray) : Except String IxNSDelegationClaim := d
     let (validFrom, r6) ← decU64LE r5
     let (validUntil, r7) ← decOpt decU64LE r6
     let (revokedAtEpoch, r8) ← decOpt decU64LE r7
-    let (covenant, r9) ← DelegationCovenant.decodeBytes r8
+    let (baseCov, r9) ← DelegationCovenant.decodeBaseBytes r8
     let (nextKeyDigest, r10) ← decOpt decAddr64 r9
     let (pendingClawback, r11) ← decOpt PendingClawback.decodeBytes r10
+    let (tp, r12) ← match r11 with
+      | [] => some (.builtinAuth, [])
+      | 1 :: _ =>
+        match TransitionPolicy.decodeBytes r11 with
+        | some (p@(.custom _ _), rest) => some (p, rest)
+        | _ => none
+      | _ => none  -- Reject non-canonical explicit `[0]` trailer or garbage!
+    let covenant := { baseCov with transitionPolicy := tp }
     return ({ prefix_, parentAid, delegateAid, subspaceId, policySeq, validFrom,
-              validUntil, revokedAtEpoch, covenant, nextKeyDigest, pendingClawback }, r11))
+              validUntil, revokedAtEpoch, covenant, nextKeyDigest, pendingClawback }, r12))
 
 def address (c : IxNSDelegationClaim) : Except String Address := do
   let raw ← c.encodeCanonical
@@ -1137,5 +1284,209 @@ def address (cp : EpochCheckpointV1) : Except String Address := do
   return Address.b2m16Pure raw
 
 end EpochCheckpointV1
+
+/-! ## 5. Phase-2 Programmable `TransitionCtx`, `ZoneTransitionFn`, & `ZoneTransitionEvidence` -/
+
+/-- Extract the authoritative forced-queue root from a parent `EA 07` checkpoint:
+    - Under `.valusCrossTrust _ _ _ _ forcedAcc`, unconditionally returns `some forcedAcc`.
+    - Under earlier finality stages (`0.7` / `0.8`), uses optional explicit `override?`. -/
+def expectedForcedQueueRoot (parentCp : EpochCheckpointV1)
+    (override? : Option Address := none) : Option Address :=
+  match parentCp.finality with
+  | .valusCrossTrust _ _ _ _ forcedAcc => some forcedAcc
+  | _ => override?
+
+/-- Deterministic parent-certified context passed into pure-Lean `ZoneTransitionFn`s
+    and threaded through blind `ixde-notary` / Valus sequencing (`docs/0.7-ixns-plan.md` §§1.2, 6.2). -/
+structure TransitionCtx where
+  parentZoneAid         : Address
+  parentEpoch           : UInt64
+  parentCheckpointAddr  : Address
+  parentForcedQueueRoot : Option Address := none
+  inheritedPredicate    : SubtreePredicate := .any
+  zonePrefix            : IxNsName
+  deriving BEq, DecidableEq, Repr, Inhabited
+
+namespace TransitionCtx
+
+/-- Construct the authoritative `TransitionCtx` directly from a verified parent `EA 07` checkpoint. -/
+def fromParentCheckpoint (parentCp : EpochCheckpointV1)
+    (inheritedPredicate : SubtreePredicate) (zonePrefix : IxNsName)
+    (forcedQueueOverride? : Option Address := none) : Except String TransitionCtx := do
+  let parentCpAddr ← parentCp.address
+  return {
+    parentZoneAid := parentCp.zoneAid
+    parentEpoch := parentCp.epochSeq
+    parentCheckpointAddr := parentCpAddr
+    parentForcedQueueRoot := expectedForcedQueueRoot parentCp forcedQueueOverride?
+    inheritedPredicate
+    zonePrefix
+  }
+
+def encodeBytes (ctx : TransitionCtx) : Except String (List UInt8) := do
+  let pzBs ← encAddr64 ctx.parentZoneAid
+  let pcBs ← encAddr64 ctx.parentCheckpointAddr
+  let fqBs ← encOpt encAddr64 ctx.parentForcedQueueRoot
+  let predBs ← ctx.inheritedPredicate.encodeBytes
+  let pfxBs ← ctx.zonePrefix.encodeBytes
+  return pzBs ++ encU64LE ctx.parentEpoch ++ pcBs ++ fqBs ++ predBs ++ pfxBs
+
+def decodeBytes (bs : List UInt8) : Option (TransitionCtx × List UInt8) := do
+  let (parentZoneAid, r1) ← decAddr64 bs
+  let (parentEpoch, r2) ← decU64LE r1
+  let (parentCheckpointAddr, r3) ← decAddr64 r2
+  let (parentForcedQueueRoot, r4) ← decOpt decAddr64 r3
+  let (inheritedPredicate, r5) ← SubtreePredicate.decodeBytes r4
+  let (zonePrefix, r6) ← NsName.decodeBytes r5
+  return ({ parentZoneAid, parentEpoch, parentCheckpointAddr,
+            parentForcedQueueRoot, inheritedPredicate, zonePrefix }, r6)
+
+def encodeCanonical (ctx : TransitionCtx) : Except String ByteArray := do
+  let body ← ctx.encodeBytes
+  return ByteArray.mk (encTagHeader .ixnsDelegationProof ++ TRANSITION_CTX_MAGIC ++ body).toArray
+
+def decodeCanonical (bytes : ByteArray) : Except String TransitionCtx := do
+  let body ← stripTagHeader .ixnsDelegationProof bytes
+  let some rest := stripMagicPrefix TRANSITION_CTX_MAGIC body
+    | throw "transitionCtx: missing disjoint binary magic header"
+  finishDecode "transitionCtx" (decodeBytes rest)
+
+def address (ctx : TransitionCtx) : Except String Address := do
+  let raw ← ctx.encodeCanonical
+  return Address.b2m16Pure raw
+
+end TransitionCtx
+
+/-- Canonical signature of ANY programmable pure-Lean sub-namespace state-transition function
+    (content-addressed in IxON by `fnAddr : Address`, kernel-checked total Lean 4). -/
+abbrev ZoneTransitionFn :=
+  TransitionCtx → (oldState : Address) → (newState : Address) → (witness : ByteArray) → Bool
+
+/-- Verifiable proof envelope or `.in.*`-only local execution trace carried inside
+    `ZoneTransitionEvidence` (ZERO JSON). -/
+inductive TransitionProofEnvelope where
+  | evalClaimStark      (proofBytes : ByteArray)
+  | certiWhirF904       (envelopeBytes : ByteArray)
+  | certiWhirF905       (envelopeBytes : ByteArray)
+  | localExecutionTrace (witnessBytes : ByteArray) (fuelUsed : Nat)
+  deriving Repr, Inhabited
+
+namespace TransitionProofEnvelope
+
+def beq : TransitionProofEnvelope → TransitionProofEnvelope → Bool
+  | .evalClaimStark a, .evalClaimStark b => a.data == b.data
+  | .certiWhirF904 a, .certiWhirF904 b => a.data == b.data
+  | .certiWhirF905 a, .certiWhirF905 b => a.data == b.data
+  | .localExecutionTrace w1 f1, .localExecutionTrace w2 f2 => w1.data == w2.data && f1 == f2
+  | _, _ => false
+
+instance : BEq TransitionProofEnvelope := ⟨TransitionProofEnvelope.beq⟩
+
+/-- True iff the envelope variant matches the required `TransitionProofMode`. -/
+def matchesMode : TransitionProofMode → TransitionProofEnvelope → Bool
+  | .evalClaimStark _,   .evalClaimStark _        => true
+  | .certiWhirF904 _,    .certiWhirF904 _         => true
+  | .certiWhirF905 _,    .certiWhirF905 _         => true
+  | .localFuelBounded _, .localExecutionTrace _ _ => true
+  | _, _ => false
+
+def encodeBytes : TransitionProofEnvelope → Except String (List UInt8)
+  | .evalClaimStark bs => (encBytes bs).map (0 :: ·)
+  | .certiWhirF904 bs  => (encBytes bs).map (1 :: ·)
+  | .certiWhirF905 bs  => (encBytes bs).map (2 :: ·)
+  | .localExecutionTrace w fuelUsed => do
+    if fuelUsed ≥ UInt64.size then
+      throw s!"transitionProofEnvelope: fuelUsed {fuelUsed} exceeds UInt64 max"
+    let wBs ← encBytes w
+    return 3 :: (wBs ++ encU64LE (UInt64.ofNat fuelUsed))
+
+def decodeBytes : List UInt8 → Option (TransitionProofEnvelope × List UInt8)
+  | 0 :: r => (decBytes r).map fun (bs, rest) => (.evalClaimStark bs, rest)
+  | 1 :: r => (decBytes r).map fun (bs, rest) => (.certiWhirF904 bs, rest)
+  | 2 :: r => (decBytes r).map fun (bs, rest) => (.certiWhirF905 bs, rest)
+  | 3 :: r => do
+    let (w, r1) ← decBytes r
+    let (fu, r2) ← decU64LE r1
+    return (.localExecutionTrace w fu.toNat, r2)
+  | _ => none
+
+end TransitionProofEnvelope
+
+/-- Canonical `64 B` `B2M16`-width statement digest binding
+    `(fnAddr, ctx, oldState, newState, witnessHash, result := true)` under frozen
+    `DomainTag.ixNsDelegMsg` with disjoint sub-tag `0xC4` (strictly disjoint from `0xC1`
+    clawback notice and `0xC2` clawback exec). Succinct `EvalClaim` / `CertiWHIR` (`F9 04`/`F9 05`)
+    proofs commit directly to this exact 64-byte digest as their `claimDigest64`! -/
+def transitionStatementDigest
+    (fnAddr : Address) (ctx : TransitionCtx)
+    (oldState newState witnessHash : Address) : Except String Address := do
+  let fnBs ← encAddr64 fnAddr
+  let ctxBs ← ctx.encodeBytes
+  let oldBs ← encAddr64 oldState
+  let newBs ← encAddr64 newState
+  let witBs ← encAddr64 witnessHash
+  let payload : List UInt8 := [0xC4] ++ fnBs ++ ctxBs ++ oldBs ++ newBs ++ witBs ++ [1]
+  return digestToAddress (hashWithPersonal DomainTag.ixNsDelegMsg.personal (ByteArray.mk payload.toArray))
+
+/-- Verifiable programmable zone transition evidence binding `fnAddr`, parent-certified `ctx`,
+    `oldState → newState`, `witnessHash`, and its proof envelope / `.in.*`-only local execution trace. -/
+structure ZoneTransitionEvidence where
+  fnAddr        : Address
+  ctx           : TransitionCtx
+  oldState      : Address
+  newState      : Address
+  witnessHash   : Address
+  proofEnvelope : TransitionProofEnvelope
+  deriving Repr, Inhabited
+
+namespace ZoneTransitionEvidence
+
+def beq (a b : ZoneTransitionEvidence) : Bool :=
+  a.fnAddr == b.fnAddr &&
+  a.ctx == b.ctx &&
+  a.oldState == b.oldState &&
+  a.newState == b.newState &&
+  a.witnessHash == b.witnessHash &&
+  a.proofEnvelope == b.proofEnvelope
+
+instance : BEq ZoneTransitionEvidence := ⟨ZoneTransitionEvidence.beq⟩
+
+/-- Canonical `64 B` statement digest proving `fnAddr ctx oldState newState witness = true`. -/
+def statementDigest (ev : ZoneTransitionEvidence) : Except String Address :=
+  transitionStatementDigest ev.fnAddr ev.ctx ev.oldState ev.newState ev.witnessHash
+
+def encodeBytes (ev : ZoneTransitionEvidence) : Except String (List UInt8) := do
+  let fnBs ← encAddr64 ev.fnAddr
+  let ctxBs ← ev.ctx.encodeBytes
+  let oldBs ← encAddr64 ev.oldState
+  let newBs ← encAddr64 ev.newState
+  let witBs ← encAddr64 ev.witnessHash
+  let envBs ← ev.proofEnvelope.encodeBytes
+  return fnBs ++ ctxBs ++ oldBs ++ newBs ++ witBs ++ envBs
+
+def decodeBytes (bs : List UInt8) : Option (ZoneTransitionEvidence × List UInt8) := do
+  let (fnAddr, r1) ← decAddr64 bs
+  let (ctx, r2) ← TransitionCtx.decodeBytes r1
+  let (oldState, r3) ← decAddr64 r2
+  let (newState, r4) ← decAddr64 r3
+  let (witnessHash, r5) ← decAddr64 r4
+  let (proofEnvelope, r6) ← TransitionProofEnvelope.decodeBytes r5
+  return ({ fnAddr, ctx, oldState, newState, witnessHash, proofEnvelope }, r6)
+
+def encodeCanonical (ev : ZoneTransitionEvidence) : Except String ByteArray := do
+  let body ← ev.encodeBytes
+  return ByteArray.mk (encTagHeader .ixnsDelegationProof ++ TRANSITION_EVIDENCE_MAGIC ++ body).toArray
+
+def decodeCanonical (bytes : ByteArray) : Except String ZoneTransitionEvidence := do
+  let body ← stripTagHeader .ixnsDelegationProof bytes
+  let some rest := stripMagicPrefix TRANSITION_EVIDENCE_MAGIC body
+    | throw "zoneTransitionEvidence: missing disjoint binary magic header"
+  finishDecode "zoneTransitionEvidence" (decodeBytes rest)
+
+def address (ev : ZoneTransitionEvidence) : Except String Address := do
+  let raw ← ev.encodeCanonical
+  return Address.b2m16Pure raw
+
+end ZoneTransitionEvidence
 
 end IxDE.IxNS

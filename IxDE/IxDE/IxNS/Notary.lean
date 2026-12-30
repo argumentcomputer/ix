@@ -3,6 +3,7 @@ import Ix.TagRegistry
 import Ix.Version
 import IxDE.IxNS.Hcbpt
 import IxDE.IxNS.Types
+import IxDE.IxNS.Transition
 
 /-!
 # `IxDE.IxNS.Notary` — Stage-0b Blind `ixde-notary`, `409 Conflict`, High-Water-Mark & Equivocation Fraud Proofs
@@ -84,13 +85,52 @@ def ownerKeyAddr (e : AuthorizedZoneEntry) : Address :=
 
 end AuthorizedZoneEntry
 
-/-- Pure in-memory state of a Stage-0b blind `ixde-notary` (`1 row / zoneAid`). -/
+/-- Programmable zone sequencing policy registered with the blind `ixde-notary`
+    (`docs/0.7-ixns-plan.md` §§1.3, 6.2 — exact `Valus` sequencing/timing/DA bridge).
+    The notary NEVER interprets child state internals: it only checks the parent zone's
+    authoritative monotonic `EA 07` checkpoint (`parentEpoch`, `parentCheckpointAddr`),
+    ancestor `inheritedPredicate` monotonicity, `oldState → newState` linkage, and the
+    `O(1)` transition proof! -/
+structure ProgrammableZoneBinding where
+  zoneAid            : Address
+  zonePrefix         : IxNsName
+  parentZoneAid      : Address
+  inheritedPredicate : SubtreePredicate := .any
+  transitionPolicy   : TransitionPolicy := .builtinAuth
+  isLocalOverlay     : Bool := false
+  deriving BEq, DecidableEq, Repr, Inhabited
+
+namespace ProgrammableZoneBinding
+
+def encodeBytes (b : ProgrammableZoneBinding) : Except String (List UInt8) := do
+  let zBs ← encAddr64 b.zoneAid
+  let pfxBs ← b.zonePrefix.encodeBytes
+  let parBs ← encAddr64 b.parentZoneAid
+  let predBs ← b.inheritedPredicate.encodeBytes
+  let polBs ← b.transitionPolicy.encodeBytes
+  return zBs ++ pfxBs ++ parBs ++ predBs ++ polBs ++ encBool b.isLocalOverlay
+
+def decodeBytes (bs : List UInt8) : Option (ProgrammableZoneBinding × List UInt8) := do
+  let (zoneAid, r1) ← decAddr64 bs
+  let (zonePrefix, r2) ← NsName.decodeBytes r1
+  let (parentZoneAid, r3) ← decAddr64 r2
+  let (inheritedPredicate, r4) ← SubtreePredicate.decodeBytes r3
+  let (transitionPolicy, r5) ← TransitionPolicy.decodeBytes r4
+  let (isLocalOverlay, r6) ← decBool r5
+  return ({ zoneAid, zonePrefix, parentZoneAid, inheritedPredicate,
+            transitionPolicy, isLocalOverlay }, r6)
+
+end ProgrammableZoneBinding
+
+/-- Pure in-memory state of a Stage-0b blind `ixde-notary` (`1 row / zoneAid`),
+    extended with optional Phase-2 `zonePolicies` for programmable `ZoneTransitionFn` zones. -/
 structure NotaryState where
   notaryAid       : Address
   notaryAlg       : SigAlg := .slhDsaBlake2b256s
   notaryPubKey    : ByteArray := ByteArray.empty
   authorizedZones : List AuthorizedZoneEntry := []
   rows            : List NotaryRow := []
+  zonePolicies    : List ProgrammableZoneBinding := []
   deriving Repr, Inhabited
 
 namespace NotaryState
@@ -100,7 +140,8 @@ def beq (a b : NotaryState) : Bool :=
   a.notaryAlg == b.notaryAlg &&
   a.notaryPubKey.data == b.notaryPubKey.data &&
   a.authorizedZones == b.authorizedZones &&
-  a.rows == b.rows
+  a.rows == b.rows &&
+  a.zonePolicies == b.zonePolicies
 
 instance : BEq NotaryState := ⟨NotaryState.beq⟩
 
@@ -148,6 +189,58 @@ def registerZone (st : NotaryState) (zoneAid : Address) (ownerPubKey : ByteArray
 
 def findRow? (st : NotaryState) (zoneAid : Address) : Option NotaryRow :=
   st.rows.find? (fun r => r.zoneAid == zoneAid)
+
+def findZonePolicy? (st : NotaryState) (zoneAid : Address) : Option ProgrammableZoneBinding :=
+  st.zonePolicies.find? (fun p => p.zoneAid == zoneAid)
+
+/-- Register a Phase-2 programmable zone policy binding on this blind notary (fail-closed):
+    - `zoneAid` MUST already be registered in `authorizedZones` and have no existing policy.
+    - `parentZoneAid` MUST be a well-formed 64-byte `Address`.
+    - Rejects `.localFuelBounded` outside `.in.*` / `!isLocalOverlay` via `validateTransitionPolicyCovenant`! -/
+def registerProgrammableZone (st : NotaryState) (binding : ProgrammableZoneBinding) :
+    Except String NotaryState := do
+  if (st.findAuthorizedZone? binding.zoneAid).isNone then
+    throw "notary registerProgrammableZone: zoneAid is not registered in authorizedZones"
+  if (st.findZonePolicy? binding.zoneAid).isSome then
+    throw "notary registerProgrammableZone: policy already registered for zoneAid"
+  if binding.parentZoneAid.hash.size != 64 then
+    throw s!"notary registerProgrammableZone: malformed parentZoneAid width {binding.parentZoneAid.hash.size}"
+  if binding.parentZoneAid == binding.zoneAid then
+    throw "notary registerProgrammableZone: parentZoneAid cannot equal zoneAid (self-cycle rejected)"
+  if binding.zonePrefix.isAnonymous then
+    throw "notary registerProgrammableZone: programmable child zonePrefix cannot be anonymous root `.`"
+  if !binding.isLocalOverlay && binding.zonePrefix.isLocalIn then
+    throw "notary registerProgrammableZone: .in.* zone requires isLocalOverlay = true"
+  match validateTransitionPolicyCovenant binding.isLocalOverlay binding.zonePrefix binding.transitionPolicy with
+  | .error e => throw s!"notary registerProgrammableZone: invalid transitionPolicy: {repr e}"
+  | .ok () => pure ()
+  return { st with zonePolicies := binding :: st.zonePolicies }
+
+/-- Derive the authoritative `TransitionCtx` for a registered programmable child zone directly
+    from its parent zone's latest notarized `EA 07` row (stamping monotonic `parentEpoch` and
+    `parentCheckpointAddr`!). -/
+def deriveTransitionCtx (st : NotaryState) (zoneAid : Address)
+    (forcedQueueOverride? : Option Address := none) : Except String TransitionCtx := do
+  let some binding := st.findZonePolicy? zoneAid
+    | throw "notary deriveTransitionCtx: zoneAid has no registered programmable policy"
+  let some parentRow := st.findRow? binding.parentZoneAid
+    | throw "notary deriveTransitionCtx: parent zone has no notarized EA 07 checkpoint"
+  TransitionCtx.fromParentCheckpoint parentRow.latestCheckpoint binding.inheritedPredicate
+    binding.zonePrefix forcedQueueOverride?
+
+/-- Stamp `milestoneProofAddr := some evAddr` and succinct `starkVkDigest` onto a child `EA 07`
+    checkpoint proposal before zone-owner signing (zero breaking wire change to `EA 07`!). -/
+def prepareProgrammableProposal (policy : TransitionPolicy) (cp : EpochCheckpointV1)
+    (evidence : ZoneTransitionEvidence) : Except String EpochCheckpointV1 := do
+  match policy with
+  | .builtinAuth => throw "prepareProgrammableProposal: expected .custom TransitionPolicy"
+  | .custom _ mode =>
+    let evAddr ← evidence.address
+    return {
+      cp with
+      milestoneProofAddr := some evAddr
+      starkVkDigest := mode.vkDigest?
+    }
 
 private def upsertRow (st : NotaryState) (row : NotaryRow) : NotaryState :=
   { st with rows := row :: st.rows.filter (fun r => r.zoneAid != row.zoneAid) }
@@ -261,7 +354,119 @@ def submitCheckpoint (st : NotaryState) (proposed : EpochCheckpointV1)
                 }
                 (st.upsertRow row, .ok200 signed)
 
-/-- Canonical binary serialization of `NotaryState` for disk persistence (ZERO JSON, `P2-1`). -/
+/-- Submit a candidate `EA 07` checkpoint for a zone that may use EITHER Gate `G3` fast-path
+    `.builtinAuth` OR Phase-2 programmable `.custom fnAddr proofMode` (`docs/0.7-ixns-plan.md` §6.2):
+    - For `.builtinAuth` (or zones without a custom policy): runs the canonical Gate `G3` fast-path
+      `submitCheckpoint` with zero overhead.
+    - For `.custom fnAddr proofMode`:
+      1. Authenticates notary identity, checkpoint version, and zone-owner PQ signature.
+      2. Enforces monotonic `epochSeq` & `prevCheckpoint` linkage — ANY rollback (`epochSeq ≤ latest`)
+         returns `(st, .conflict409 latest.latestCheckpoint ...)` without mutating `st`!
+      3. Looks up the authoritative parent zone's latest `EA 07` row in `st` (stamping/checking
+         monotonic `parentEpoch`, `parentCheckpointAddr`, `parentForcedQueueRoot`).
+      4. Verifies `proposed.milestoneProofAddr == some evAddr` and succinct `proposed.starkVkDigest`.
+      5. Runs `verifyBlindNotaryTransition` (`O(1)` transition STARK/WHIR proof or `.in.*`-only local
+         trace) completely **blind to child state internals**, matching the exact `Valus`
+         sequencing/timing/DA contract! -/
+def submitProgrammableCheckpoint (st : NotaryState) (proposed : EpochCheckpointV1)
+    (evidence? : Option ZoneTransitionEvidence)
+    (verifyZoneSig : PqSigVerifier)
+    (proofVerifier : TransitionProofVerifier)
+    (signFn : NotarySigner)
+    (allowArbitraryGenesisSeq : Bool := false)
+    (forcedQueueOverride? : Option Address := none) : NotaryState × NotaryResponse :=
+  match st.findZonePolicy? proposed.zoneAid with
+  | none =>
+    st.submitCheckpoint proposed verifyZoneSig signFn allowArbitraryGenesisSeq
+  | some binding =>
+    match binding.transitionPolicy with
+    | .builtinAuth =>
+      st.submitCheckpoint proposed verifyZoneSig signFn allowArbitraryGenesisSeq
+    | .custom _ expectedMode =>
+      if !st.hasValidNotaryIdentity then
+        (st, .rejected400 "notary identity invalid (requires sovereign F9 20/21 key matching notaryAid)")
+      else if proposed.version != 0x0006 && proposed.version != 0x0100 then
+        (st, .rejected400 s!"unsupported checkpoint version {proposed.version}")
+      else
+        match st.verifyZoneSubmissionAuth proposed verifyZoneSig with
+        | .error e => (st, .rejected400 e)
+        | .ok () =>
+          match proposed.signingDigest with
+          | .error e => (st, .rejected400 e)
+          | .ok propDig =>
+            let seqCheck : Except NotaryResponse Address :=
+              match st.findRow? proposed.zoneAid with
+              | none =>
+                if !allowArbitraryGenesisSeq && proposed.epochSeq != 1 then
+                  .error (.rejected400 s!"genesis checkpoint epochSeq must be 1, got {proposed.epochSeq}")
+                else if proposed.epochSeq == 0 then
+                  .error (.rejected400 "genesis checkpoint epochSeq must be >= 1")
+                else if proposed.prevCheckpoint.isSome then
+                  .error (.rejected400 "genesis checkpoint cannot carry prevCheckpoint")
+                else
+                  .ok proposed.genesisStateRoot
+              | some latest =>
+                if proposed.epochSeq ≤ latest.latestEpochSeq then
+                  .error (.conflict409 latest.latestCheckpoint
+                    s!"rollback/stale epochSeq {proposed.epochSeq} <= latest {latest.latestEpochSeq}")
+                else if proposed.epochSeq.toNat != latest.latestEpochSeq.toNat + 1 then
+                  .error (.conflict409 latest.latestCheckpoint
+                    s!"non-sequential epochSeq {proposed.epochSeq}, expected {latest.latestEpochSeq.toNat + 1}")
+                else if proposed.prevCheckpoint != some latest.latestCheckpointAddr then
+                  .error (.conflict409 latest.latestCheckpoint
+                    "prevCheckpoint mismatch against latest signed EA 07")
+                else if proposed.genesisStateRoot != latest.latestCheckpoint.genesisStateRoot then
+                  .error (.conflict409 latest.latestCheckpoint
+                    "genesisStateRoot mismatch against zone genesis")
+                else
+                  .ok latest.latestCheckpoint.stateRoot
+            match seqCheck with
+            | .error resp => (st, resp)
+            | .ok expectedOldState =>
+              match evidence? with
+              | none =>
+                (st, .rejected400 "programmable zone transition requires ZoneTransitionEvidence")
+              | some ev =>
+                match st.findRow? binding.parentZoneAid with
+                | none =>
+                  (st, .rejected400 "parent zone has no notarized EA 07 checkpoint for parentEpoch binding")
+                | some parentRow =>
+                  match ev.address with
+                  | .error e => (st, .rejected400 s!"invalid ZoneTransitionEvidence encoding: {e}")
+                  | .ok evAddr =>
+                    if proposed.milestoneProofAddr != some evAddr then
+                      (st, .rejected400 "proposed EA 07 milestoneProofAddr does not bind ZoneTransitionEvidence")
+                    else if (match expectedMode.vkDigest? with
+                             | some vk => proposed.starkVkDigest != some vk
+                             | none => false) then
+                      (st, .rejected400 "proposed EA 07 starkVkDigest does not match TransitionProofMode vkDigest")
+                    else
+                      match verifyBlindNotaryTransition
+                          parentRow.latestCheckpoint binding.parentZoneAid binding.zonePrefix
+                          binding.inheritedPredicate binding.transitionPolicy binding.isLocalOverlay
+                          expectedOldState proposed.stateRoot ev proofVerifier forcedQueueOverride? with
+                      | .error te =>
+                        (st, .rejected400 s!"programmable transition verification failed: {repr te}")
+                      | .ok () =>
+                        match signFn st.notaryAlg st.notaryAid propDig with
+                        | .error e => (st, .rejected400 s!"notary signing failed: {e}")
+                        | .ok sig =>
+                          let signed : EpochCheckpointV1 :=
+                            { proposed with finality := .singleNotary st.notaryAid sig }
+                          match signed.address with
+                          | .error e => (st, .rejected400 e)
+                          | .ok cpAddr =>
+                            let row : NotaryRow := {
+                              zoneAid := proposed.zoneAid
+                              latestEpochSeq := signed.epochSeq
+                              latestCheckpointAddr := cpAddr
+                              latestCheckpoint := signed
+                            }
+                            (st.upsertRow row, .ok200 signed)
+
+/-- Canonical binary serialization of `NotaryState` for disk persistence (ZERO JSON, `P2-1`).
+    Zero breaking wire change: when `zonePolicies` is empty, emits bit-exact Gate `G3` bytes;
+    when non-empty, appends extension tag `0x02` followed by canonical `zonePolicies`. -/
 def encodeCanonical (st : NotaryState) : Except String ByteArray := do
   if !st.hasValidNotaryIdentity then
     throw "notaryState: refusing to encode invalid/placeholder notary identity"
@@ -277,9 +482,14 @@ def encodeCanonical (st : NotaryState) : Except String ByteArray := do
     let cpRaw ← r.latestCheckpoint.encodeCanonical
     let cpBs ← encBytes cpRaw
     return zBs ++ encU64LE r.latestEpochSeq ++ aBs ++ cpBs) st.rows
+  let polTail : List UInt8 ←
+    if st.zonePolicies.isEmpty then pure []
+    else do
+      let pBs ← encList ProgrammableZoneBinding.encodeBytes st.zonePolicies
+      pure (0x02 :: pBs)
   let hdr : List UInt8 :=
     encTagHeader .eventsLog ++ NOTARY_STATE_MAGIC ++
-      nAidBs ++ [st.notaryAlg.subByte] ++ nPkBs ++ azBs ++ rowBs
+      nAidBs ++ [st.notaryAlg.subByte] ++ nPkBs ++ azBs ++ rowBs ++ polTail
   return ByteArray.mk hdr.toArray
 
 private def decAuthZone (bs : List UInt8) : Option (AuthorizedZoneEntry × List UInt8) := do
@@ -311,7 +521,15 @@ def decodeCanonical (bytes : ByteArray) (verifyPq? : Option PqSigVerifier := non
     let (notaryPubKey, r3) ← decBytes r2
     let (authorizedZones, r4) ← decList decAuthZone r3
     let (rows, r5) ← decList decNotaryRow r4
-    return ({ notaryAid, notaryAlg, notaryPubKey, authorizedZones, rows }, r5))
+    let (zonePolicies, r6) ← match r5 with
+      | [] => some ([], [])
+      | 0x02 :: rPol =>
+        match decList ProgrammableZoneBinding.decodeBytes rPol with
+        | some ([], _) => none  -- Reject non-canonical empty extension trailer!
+        | some (pols, restPol) => some (pols, restPol)
+        | none => none
+      | _ => none
+    return ({ notaryAid, notaryAlg, notaryPubKey, authorizedZones, rows, zonePolicies }, r6))
   if !st.hasValidNotaryIdentity then
     throw "notaryState: invalid notaryAlg/notaryPubKey/notaryAid binding"
   let verifyRowSig : PqSigVerifier := verifyPq?.getD st.realVerifier
@@ -349,6 +567,23 @@ def decodeCanonical (bytes : ByteArray) (verifyPq? : Option PqSigVerifier := non
         throw "notaryState: row checkpoint PQ signature verification failed on DB load"
     | _ =>
       throw "notaryState: row checkpoint finality must be singleNotary"
+  -- Validate Phase-2 `zonePolicies` cross-checks (no duplicates, authorized zone, valid transitionPolicy)
+  let mut seenPols : List Address := []
+  for zb in st.zonePolicies do
+    if seenPols.contains zb.zoneAid then
+      throw "notaryState: duplicate zoneAid in zonePolicies rejected"
+    seenPols := zb.zoneAid :: seenPols
+    if !seenAuth.contains zb.zoneAid then
+      throw "notaryState: zonePolicy zoneAid is not registered in authorizedZones"
+    if zb.parentZoneAid == zb.zoneAid then
+      throw "notaryState: zonePolicy parentZoneAid cannot equal zoneAid"
+    if zb.zonePrefix.isAnonymous then
+      throw "notaryState: zonePolicy zonePrefix cannot be anonymous root `.`"
+    if !zb.isLocalOverlay && zb.zonePrefix.isLocalIn then
+      throw "notaryState: .in.* zonePolicy requires isLocalOverlay = true"
+    match validateTransitionPolicyCovenant zb.isLocalOverlay zb.zonePrefix zb.transitionPolicy with
+    | .error e => throw s!"notaryState: invalid zonePolicy transitionPolicy: {repr e}"
+    | .ok () => pure ()
   return st
 
 end NotaryState
@@ -735,7 +970,7 @@ def runNotaryCli (args : List String) : IO UInt32 := do
     IO.println "  init --db <file> --key <keyfile-0600> [--alg blake2b|shake]"
     IO.println "  register-zone --db <file> --zone-aid <hex128> --zone-pk <pk-file>"
     IO.println "  status --db <file>"
-    IO.println "  submit --db <file> --key <keyfile-0600> --checkpoint <ea07.ixon> --out <signed.ixon>"
+    IO.println "  submit --db <file> --key <keyfile-0600> --checkpoint <ea07.ixon> --out <signed.ixon> [--evidence <ev.ixon>]"
     IO.println "  verify-fraud-proof --proof <fraud.ixon> (--db <file> | --notary-pk <pk-file>)"
     return 0
   | "init" :: rest =>
@@ -824,6 +1059,14 @@ def runNotaryCli (args : List String) : IO UInt32 := do
     let proposed ← match EpochCheckpointV1.decodeCanonical rawCp with
       | .error e => IO.eprintln s!"ixde-notary decode EA 07 error: {e}"; return 2
       | .ok p => pure p
+    let evidence? ← match parseFlag? "--evidence" rest with
+      | none => pure none
+      | some evStr =>
+        let rawEv ← try IO.FS.readBinFile (System.FilePath.mk evStr)
+          catch e => do IO.eprintln s!"ixde-notary submit read --evidence error: {e}"; return 2
+        match ZoneTransitionEvidence.decodeCanonical rawEv with
+        | .error e => IO.eprintln s!"ixde-notary decode ZoneTransitionEvidence error: {e}"; return 2
+        | .ok ev => pure (some ev)
     let optRand ← match ← readOsCsprngBytes 32 with
       | .error e => IO.eprintln s!"ixde-notary submit csprng error: {e}"; return 1
       | .ok r => pure r
@@ -843,7 +1086,8 @@ def runNotaryCli (args : List String) : IO UInt32 := do
             .error "notary signer mismatch"
           else
             pqSignWithEntropy kp dig optRand
-        let (st', resp) := st.submitCheckpoint proposed st.realVerifier realSigner
+        let (st', resp) := st.submitProgrammableCheckpoint proposed evidence?
+          st.realVerifier defaultTransitionProofVerifier realSigner
         match resp with
         | .ok200 signed =>
           match signed.encodeCanonical with

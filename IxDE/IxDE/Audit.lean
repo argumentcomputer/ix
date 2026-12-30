@@ -33,6 +33,12 @@ namespace IxDE.Audit
 #guard_kernel_axioms IxDE.IxonData.compileData_deterministic [propext, Classical.choice, Quot.sound]
 #guard_kernel_axioms IxDE.IxonData.decodeCompiled_rejects_tampered_address [propext, Classical.choice, Quot.sound]
 #guard_kernel_axioms IxDE.IxNS.Proof.setDelegation_cannot_shadow_protected_zone [propext, Classical.choice, Quot.sound]
+#guard_kernel_axioms IxDE.IxNS.Proof.custom_transition_preserves_inherited_predicate [propext, Classical.choice, Quot.sound]
+#guard_kernel_axioms IxDE.IxNS.Proof.custom_transition_prefix_confined [propext, Classical.choice, Quot.sound]
+#guard_kernel_axioms IxDE.IxNS.Proof.custom_transition_rejects_forged_parent_epoch [propext, Classical.choice, Quot.sound]
+#guard_kernel_axioms IxDE.IxNS.Proof.custom_transition_rejects_invalid_proof [propext, Classical.choice, Quot.sound]
+#guard_kernel_axioms IxDE.IxNS.Proof.notary_programmable_rejects_rollback_and_detects_equivocation [propext, Classical.choice, Quot.sound]
+#guard_kernel_axioms IxDE.IxNS.Proof.codec_roundtrip_transition_policy [propext, Classical.choice, Quot.sound]
 #guard_kernel_axioms IxDE.Issues.verifyWitness_nonElab_rejects_unscoped_theorem [propext, Classical.choice, Quot.sound]
 #guard_kernel_axioms IxDE.Issues.closeIssue_sound [propext, Classical.choice, Quot.sound]
 
@@ -51,6 +57,7 @@ run_cmd do
     `IxDE.Infra,
     `IxDE.Infra.Aws,
     `IxDE.IxNS,
+    `IxDE.IxNS.Transition,
     `IxDE.IxNS.Proof,
     `IxDE.Elab,
     `IxDE.Server,

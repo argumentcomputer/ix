@@ -506,6 +506,33 @@ def checkProtectedStrictAncestorDelegation (st : ZoneState) (target : NsName) :
     | .governanceClawback _ => .error (.unilateralClawbackBlocked existing.prefix_)
     | .parentRevocable => .ok ()
 
+/-- Fail-closed validation of `DelegationCovenant.transitionPolicy` (`docs/0.7-ixns-plan.md` §6.2):
+    - `.builtinAuth` is always valid on any zone.
+    - `.custom fnAddr proofMode` requires 64-byte `fnAddr`, 64-byte succinct `vkDigest`, and
+      STRICTLY restricts `.localFuelBounded maxFuel` to `.in.*` inside a local overlay with
+      `0 < maxFuel < 2^64` (unconditionally rejected on ALL non-`.in.*` zones!). -/
+def validateTransitionPolicyCovenant (isLocalOverlay : Bool) (prefix_ : NsName)
+    (policy : TransitionPolicy) : Except AuthError Unit :=
+  match policy with
+  | .builtinAuth => .ok ()
+  | .custom fnAddr mode =>
+    if fnAddr.hash.size != 64 then
+      .error (.invalidCovenant "custom transitionPolicy fnAddr must be 64 bytes")
+    else
+      match mode with
+      | .localFuelBounded maxFuel =>
+        if !isLocalOverlay || !prefix_.isLocalIn then
+          .error (.invalidCovenant "localFuelBounded proofMode strictly restricted to .in.* local overlay")
+        else if maxFuel == 0 || maxFuel ≥ UInt64.size then
+          .error (.invalidCovenant "localFuelBounded maxFuel must satisfy 0 < maxFuel < 2^64")
+        else
+          .ok ()
+      | .evalClaimStark vk | .certiWhirF904 vk | .certiWhirF905 vk =>
+        if vk.hash.size != 64 then
+          .error (.invalidCovenant "custom transitionPolicy vkDigest must be 64 bytes")
+        else
+          .ok ()
+
 /-- Validate all active covering self-delegations (or strictly-covering ancestor delegations)
     using `validateDelegationWrite` (`P0-2`). -/
 def validateCoveringDelegationWrites (st : ZoneState) (target : NsName)
@@ -613,6 +640,8 @@ def applySingleOp (st : ZoneState) (effectiveEpoch : UInt64)
     -- P1-1: Block shadowing a strict ancestor protected delegation (`.irrevocable` / `.governanceClawback`)
     -- owned by another `delegateAid` via a longer-prefix sub-delegation (e.g. `.google.evil`)!
     checkProtectedStrictAncestorDelegation st claim.prefix_
+    -- Phase-2: Validate `TransitionPolicy` fail-closed (blocks `.localFuelBounded` outside `.in.*`!)
+    validateTransitionPolicyCovenant st.isLocalOverlay claim.prefix_ claim.covenant.transitionPolicy
     -- P0-2: ALWAYS validate covering ancestor delegations via `validateDelegationWrite`!
     validateCoveringDelegationWrites st claim.prefix_ effectiveEpoch true
     validateSubDelegationMonotonic st.delegations claim
