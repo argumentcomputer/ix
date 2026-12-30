@@ -62,7 +62,7 @@ fn register_external<T: Send + Sync + 'static>()
   lean_ffi::object::ExternalClass::register_with_drop::<T>()
 }
 
-use lean_ffi::object::{LeanIOResult, LeanOwned};
+use lean_ffi::object::{LeanBorrowed, LeanByteArray, LeanIOResult, LeanOwned, LeanString};
 
 unsafe extern "C" {
   fn lean_internal_set_thread_stack_size(size: usize);
@@ -115,6 +115,161 @@ pub extern "C" fn rs_lean_set_thread_stack_size(size: usize) -> LeanOwned {
     lean_internal_set_thread_stack_size(size);
   }
   LeanOwned::box_usize(0)
+}
+
+/// Immediately terminate the process via POSIX `_exit` after flushing all C
+/// stdio streams, skipping multi-hundred-millisecond C++ / mimalloc / Lean
+/// exit destructors once outputs have been written and workers have joined.
+/// Falls back to `std::process::exit` when `SIGPROF_OUT` is set so profiling
+/// destructors still flush their output.
+#[unsafe(no_mangle)]
+pub extern "C" fn rs_fast_exit(code: u32) -> LeanIOResult<LeanOwned> {
+  let status = i32::from(u8::try_from(code & 0xFF).unwrap_or(1));
+  #[cfg(unix)]
+  {
+    unsafe extern "C" {
+      fn fflush(stream: *mut core::ffi::c_void) -> core::ffi::c_int;
+      fn _exit(status: core::ffi::c_int) -> !;
+    }
+    // SAFETY: `fflush(NULL)` flushes all open C stdio output streams.
+    unsafe {
+      fflush(std::ptr::null_mut());
+    }
+    if std::env::var_os("SIGPROF_OUT").is_some() {
+      std::process::exit(status);
+    }
+    // SAFETY: callers have joined worker tasks and flushed output handles;
+    // `_exit` terminates the process immediately without exit destructors.
+    unsafe { _exit(status) }
+  }
+  #[cfg(not(unix))]
+  {
+    std::process::exit(status)
+  }
+}
+
+/// Read a regular file directly into a single exact-size Lean `ByteArray`,
+/// using parallel `pread` across up to 16 threads for large files (`>= 4 MiB`
+/// when `workers > 1`) so both kernel page-cache copies and minor page faults
+/// on the fresh buffer parallelize across cores. Returns an IO error on
+/// non-regular files, concurrent size changes, or I/O failures so Lean callers
+/// can fall back cleanly to `IO.FS.readBinFile`.
+#[unsafe(no_mangle)]
+pub extern "C" fn rs_read_file_fast(
+  path: LeanString<LeanBorrowed<'_>>,
+  workers: u32,
+) -> LeanIOResult<LeanOwned> {
+  use std::fs::File;
+  use std::io::Read;
+
+  let path_str = path.as_str();
+  let mut file = match File::open(path_str) {
+    Ok(f) => f,
+    Err(e) => return LeanIOResult::error_string(&e.to_string()),
+  };
+  let meta = match file.metadata() {
+    Ok(m) => m,
+    Err(e) => return LeanIOResult::error_string(&e.to_string()),
+  };
+  if !meta.is_file() {
+    return LeanIOResult::error_string("not a regular file");
+  }
+  let Ok(len) = usize::try_from(meta.len()) else {
+    return LeanIOResult::error_string("file exceeds address space");
+  };
+
+  let arr = LeanByteArray::alloc(len);
+  if len == 0 {
+    let mut probe = [0u8; 1];
+    match file.read(&mut probe) {
+      Ok(0) => return LeanIOResult::ok(arr),
+      Ok(_) => return LeanIOResult::error_string("file size changed during read"),
+      Err(e) => return LeanIOResult::error_string(&e.to_string()),
+    }
+  }
+
+  // SAFETY: `arr` was just allocated exclusively (`rc == 1`) with `len` bytes
+  // of capacity and size, so `lean_sarray_cptr` points to `len` writable bytes.
+  let buf: &mut [u8] = unsafe {
+    let ptr = lean_ffi::include::lean_sarray_cptr(arr.as_raw());
+    std::slice::from_raw_parts_mut(ptr, len)
+  };
+
+  #[cfg(unix)]
+  {
+    use std::os::unix::fs::FileExt;
+    const PAR_MIN_BYTES: usize = 4 * 1024 * 1024;
+    const MAX_READ_THREADS: usize = 16;
+
+    let n_workers = usize::try_from(workers).unwrap_or(1);
+    if len >= PAR_MIN_BYTES && n_workers > 1 {
+      let max_chunks = len / PAR_MIN_BYTES;
+      let n_threads = n_workers.min(MAX_READ_THREADS).min(max_chunks).max(1);
+      // Align chunk size to 4 KiB page boundaries so threads never contend on
+      // the same 4 KiB page during minor page-fault population.
+      let raw_chunk = len.div_ceil(n_threads);
+      let chunk_size = raw_chunk.div_ceil(4096) * 4096;
+
+      let file_ref = &file;
+      let read_res: std::io::Result<()> = std::thread::scope(|scope| {
+        let mut iter = buf.chunks_mut(chunk_size).enumerate();
+        let first = iter.next();
+        let mut handles = Vec::with_capacity(n_threads.saturating_sub(1));
+        for (idx, chunk) in iter {
+          let offset = u64::try_from(idx.saturating_mul(chunk_size))
+            .map_err(|_| std::io::Error::other("offset overflow"))?;
+          handles.push(scope.spawn(move || file_ref.read_exact_at(chunk, offset)));
+        }
+        let mut first_err: Option<std::io::Error> = None;
+        if let Some((_, chunk0)) = first {
+          if let Err(e) = file_ref.read_exact_at(chunk0, 0) {
+            first_err = Some(e);
+          }
+        }
+        for h in handles {
+          match h.join() {
+            Ok(Ok(())) => {},
+            Ok(Err(e)) => {
+              if first_err.is_none() {
+                first_err = Some(e);
+              }
+            },
+            Err(_) => {
+              if first_err.is_none() {
+                first_err = Some(std::io::Error::other("reader thread panicked"));
+              }
+            },
+          }
+        }
+        match first_err {
+          Some(e) => Err(e),
+          None => Ok(()),
+        }
+      });
+      if let Err(e) = read_res {
+        return LeanIOResult::error_string(&e.to_string());
+      }
+      let mut probe = [0u8; 1];
+      let Ok(end_off) = u64::try_from(len) else {
+        return LeanIOResult::error_string("offset overflow");
+      };
+      match file.read_at(&mut probe, end_off) {
+        Ok(0) => return LeanIOResult::ok(arr),
+        Ok(_) => return LeanIOResult::error_string("file grew during read"),
+        Err(e) => return LeanIOResult::error_string(&e.to_string()),
+      }
+    }
+  }
+
+  if let Err(e) = file.read_exact(buf) {
+    return LeanIOResult::error_string(&e.to_string());
+  }
+  let mut probe = [0u8; 1];
+  match file.read(&mut probe) {
+    Ok(0) => LeanIOResult::ok(arr),
+    Ok(_) => LeanIOResult::error_string("file grew during read"),
+    Err(e) => LeanIOResult::error_string(&e.to_string()),
+  }
 }
 
 #[cfg(test)]

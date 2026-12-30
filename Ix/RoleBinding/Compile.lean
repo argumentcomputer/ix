@@ -356,13 +356,114 @@ def sourceAddressesOfRows (rows : Array Ixon.NamedRow) (workers : Nat := 32) :
     out := out.insert key addr
   return out
 
+def roleLeanNameSet : Std.HashSet Ix.Kernel.Name :=
+  Role.all.foldl (fun s r => s.insert r.leanName) (Std.HashSet.emptyWithCapacity Role.all.length)
+
+/-- Construct the canonical hashed `Ix.Name` corresponding to a kernel `Name`. -/
+def ixNameOfKernelName : Ix.Kernel.Name → Ix.Name
+  | .anonymous => Ix.Name.mkAnon
+  | .str p s => Ix.Name.mkStr (ixNameOfKernelName p) s
+  | .num p n => Ix.Name.mkNat (ixNameOfKernelName p) n
+
+/-- Sharded parallel check of source-spelling uniqueness across `rows`, collecting
+    only role-named entries (via O(1) `roleLeanNameSet`) instead of a full 122k-entry
+    `Std.HashMap`. Falls back to `sourceAddressesOfRows` on any duplicate so the
+    exact first-duplicate error message is preserved. -/
+def checkUniqueAndCollectRoles (rows : Array Ixon.NamedRow) (workers : Nat) :
+    Except String (Std.HashMap Ix.Kernel.Name Address) := Id.run do
+  let roleSet := roleLeanNameSet
+  let nW := Nat.min 8 (Nat.max 1 workers)
+  if nW ≤ 1 || rows.size ≤ 1024 then
+    let mut seen : Std.HashSet Ix.Kernel.Name := Std.HashSet.emptyWithCapacity rows.size
+    let mut roleMap : Std.HashMap Ix.Kernel.Name Address := Std.HashMap.emptyWithCapacity 128
+    for r in rows do
+      let key := Ix.LeanIngress.ingressName r.name
+      if seen.contains key then
+        return .error s!"role generation: duplicate source spelling {key}"
+      seen := seen.insert key
+      if roleSet.contains key then
+        roleMap := roleMap.insert key r.addr
+    return .ok roleMap
+  -- Phase 1: compute `ingressName` + bucket into 16 hash shards in parallel.
+  let numShards : Nat := 16
+  let cs := Nat.max 256 ((rows.size + nW - 1) / nW)
+  let nc := (rows.size + cs - 1) / cs
+  let mapTasks := (Array.range nc).map fun c =>
+    let lo := c * cs
+    let hi := Nat.min rows.size (lo + cs)
+    Task.spawn fun _ => Id.run do
+      let mut shards : Array (Array Ix.Kernel.Name) :=
+        Array.replicate numShards (Array.emptyWithCapacity ((hi - lo) / numShards + 8))
+      let mut roles : Array (Ix.Kernel.Name × Address) := #[]
+      for i in [lo:hi] do
+        if hi' : i < rows.size then
+          let r := rows[i]
+          let key := Ix.LeanIngress.ingressName r.name
+          let s := (hash key).toNat &&& 15
+          shards := shards.modify s (·.push key)
+          if roleSet.contains key then
+            roles := roles.push (key, r.addr)
+      return (shards, roles)
+  let mut chunkShards : Array (Array (Array Ix.Kernel.Name)) := Array.emptyWithCapacity nc
+  let mut roleMap : Std.HashMap Ix.Kernel.Name Address := Std.HashMap.emptyWithCapacity 128
+  for t in mapTasks do
+    let (sh, rs) := t.get
+    chunkShards := chunkShards.push sh
+    for (k, a) in rs do
+      roleMap := roleMap.insert k a
+  -- Phase 2: check uniqueness within each of the 16 shards in parallel.
+  let checkTasks := (Array.range numShards).map fun s =>
+    Task.spawn fun _ => Id.run do
+      let mut total := 0
+      for ch in chunkShards do
+        total := total + ch[s]!.size
+      let mut seen : Std.HashSet Ix.Kernel.Name := Std.HashSet.emptyWithCapacity total
+      for ch in chunkShards do
+        for key in ch[s]! do
+          if seen.contains key then return true
+          seen := seen.insert key
+      return false
+  let mut hasDup := false
+  for t in checkTasks do
+    if t.get then hasDup := true
+  if hasDup then
+    match sourceAddressesOfRows rows workers with
+    | .error e => return .error e
+    | .ok m => return .ok m
+  return .ok roleMap
+
+/-- Binary search for `target` in `rows` sorted strictly ascending by
+    `r.name.getHash.cmpBytes` (§5 canonical wire order). -/
+def findSortedRowAddr (rows : Array Ixon.NamedRow) (target : Ix.Name) : Option Address :=
+  let th := target.getHash
+  let rec go (lo hi : Nat) : Option Address :=
+    if _ : lo < hi then
+      let mid := lo + (hi - lo) / 2
+      let r := rows[mid]!
+      match r.name.getHash.cmpBytes th with
+      | .lt => go (mid + 1) hi
+      | .gt => go lo mid
+      | .eq => some r.addr
+    else none
+  termination_by hi - lo
+  go 0 rows.size
+
 /-- Same binding checks as `roleBindingError`, reading `(row.name, row.addr)`
-    directly from `LazyEnvParts.namedRows` without materializing §5 metadata. -/
+    directly from `LazyEnvParts.namedRows` without materializing §5 metadata.
+    When `namesHashSorted` is `true` (caller already verified every §4 `Ix.Name`
+    has its exact deterministic B2M16 hash and `rows` is strictly ascending in
+    `r.name.getHash.cmpBytes`), all `ingressName r.name` are guaranteed distinct
+    and each of the `Role.all` roles is probed directly via O(log N) binary
+    search on `rows` instead of scanning/hashing all 122k rows. -/
 def roleBindingErrorOfRows (ixe : Ixon.Env) (rows : Array Ixon.NamedRow)
-    (rowIdx : Std.HashMap Ix.Name Nat) (workers : Nat := 32) : Option String :=
-  match sourceAddressesOfRows rows workers with
+    (rowIdx : Std.HashMap Ix.Name Nat) (workers : Nat := 32)
+    (namesHashSorted : Bool := false) : Option String :=
+  let existingRes : Except String (Option (Std.HashMap Ix.Kernel.Name Address)) :=
+    if namesHashSorted then .ok none
+    else (checkUniqueAndCollectRoles rows workers).map some
+  match existingRes with
   | .error e => some e
-  | .ok existing =>
+  | .ok existing? =>
     match ixe.roleBinding with
     | none => none
     | some binding =>
@@ -370,7 +471,10 @@ def roleBindingErrorOfRows (ixe : Ixon.Env) (rows : Array Ixon.NamedRow)
       | .error e => some (toString (Ix.Kernel.Admission.Error.binding e))
       | .ok table =>
         let hasRoleMismatch := Role.all.any fun r =>
-          match existing[r.leanName]? with
+          let foundAddr := match existing? with
+            | some existing => existing[r.leanName]?
+            | none => findSortedRowAddr rows (ixNameOfKernelName r.leanName)
+          match foundAddr with
           | some addr => table.addressOf? r != some addr
           | none => false
         let roleMismatch := if !hasRoleMismatch then none else
@@ -392,7 +496,11 @@ def roleBindingErrorOfRows (ixe : Ixon.Env) (rows : Array Ixon.NamedRow)
           else
             let unnamed := table.bound.toList.filter fun (s, b) =>
               Ix.Cert.literalSupportRoles.contains s && ixe.consts.contains b &&
-                ((rowIdx.get? (Ix.Cert.literalRoleIxName s)).bind (fun i => rows[i]?.map (·.addr))) != some b
+                let litName := Ix.Cert.literalRoleIxName s
+                let pubAddr :=
+                  if rowIdx.isEmpty then findSortedRowAddr rows litName
+                  else (rowIdx.get? litName).bind (fun i => rows[i]?.map (·.addr))
+                pubAddr != some b
             if unnamed.isEmpty then none
             else
               let roles := Ix.Cert.storedLiteralRoles ixe

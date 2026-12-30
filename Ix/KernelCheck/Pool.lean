@@ -300,6 +300,20 @@ def pool (fe : Ix.Kernel.FEnv md) (pend : Array (Ix.Kernel.Cached.PendingCheck m
     (core : Ix.Kernel.Cached.CoreConfig := {})
     (resolveThmVal : Option (Address → Option (Except ReadError (Ix.Kernel.Expr md))) := none) :
     IO (Array (Option (Ix.Kernel.CheckError md) × Nat)) := do
+  if slots.isEmpty then
+    return Array.replicate pend.size (some (.internal "check phase: check never ran"), 0)
+  if h1 : slots.size = 1 then
+    -- Run inline on the calling thread for 1T runs, avoiding `IO.asTask` spawn
+    -- and `lean_mark_mt` traversal over `fe` and `pend`.
+    let slot := slots[0]
+    let mut table : Array (Option (Ix.Kernel.CheckError md) × Nat) :=
+      Array.emptyWithCapacity pend.size
+    for k in [0:pend.size] do
+      if let some a := owners[k]? then slot.set (some (a, ← IO.monoMsNow))
+      let (r, micros) ← checkOne fe pend owners k core resolveThmVal
+      table := table.push (r, micros)
+    slot.set none
+    return table
   let next ← IO.mkRef 0
   let numWorkers := slots.size
   let mut tasks := #[]

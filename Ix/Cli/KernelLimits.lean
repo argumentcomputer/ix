@@ -63,7 +63,10 @@ def prepareThreads (r : Resolved) : IO (Option String) := do
   let certain := s!"--workers or {Setting.workers.var}, or --max-depth or {Setting.maxDepth.var} \
 (the stack is 16 KiB per level, at least 256 MiB)"
   let reduce := s!"--workers or {Setting.workers.var}, or --max-depth or {Setting.maxDepth.var}"
-  match ← spaceCheck stack r.limits.workers (← poolSize) certain reduce with
+  -- Avoid forking `nproc` (`poolSize`) when no virtual address-space limit is set,
+  -- since `spaceCheck` only inspects `pool` when `addressSpaceLimit.isSome`.
+  let pool ← if (← addressSpaceLimit).isSome then poolSize else pure 1
+  match ← spaceCheck stack r.limits.workers pool certain reduce with
   | .refuse why => return some why
   | .warn line => IO.eprintln line
   | .fits => pure ()

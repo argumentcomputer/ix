@@ -77,6 +77,12 @@ an unused operation would otherwise never demand it. Operation evidence gates
 run on definitions, so every bound operation must appear as a definition. -/
 def checkEvidence (table : Ix.Kernel.RoleTable) (evidence : Ix.Kernel.Evidences .anon)
     (declarations : Array (Ix.Kernel.Declaration .anon)) : Except Error Unit := do
+  if table.evidence.isEmpty then return ()
+  let mut defnRoles : Std.HashSet Ix.Kernel.Role := Std.HashSet.emptyWithCapacity 64
+  for d in declarations do
+    if let .defnDecl cv _ _ := d then
+      if let .role r := cv.name then
+        defnRoles := defnRoles.insert r
   for (role, entries) in table.evidence do
     let actual := ((evidence.find? (·.1 == role)).map (·.2)).getD []
     unless actual.length == entries.size do
@@ -84,9 +90,7 @@ def checkEvidence (table : Ix.Kernel.RoleTable) (evidence : Ix.Kernel.Evidences 
     for (expected, observed) in entries.toList.zip actual do
       unless (match expected, observed with | .defeq, .defeq | .proof _, .proof _ => true | _, _ => false) do
         throw (.coverage s!"evidence kind differs for {repr role}")
-    unless declarations.any (fun
-        | .defnDecl cv _ _ => cv.name == Ix.Kernel.roleKey role
-        | _ => false) do
+    unless defnRoles.contains role do
       throw (.coverage s!"bound operation {repr role} is not a definition")
 
 /-- Preserve the requested order and the artifact's actual byte/decoded owners.
@@ -104,6 +108,510 @@ def materializeOrder (artifact : Ixon.Env) (store : RecordStore) (order : Array 
     ordered := ordered.push (address, record.rawBytes)
     decoded := decoded.push (address, constant)
   return (ordered.toList,decoded.toList)
+
+section MaterializePar
+
+private inductive MaterializedChunk (artifact : Ixon.Env) (store : RecordStore) :
+    List Address → List (Address × ByteArray) → List (Address × Ixon.Constant) → Prop where
+  | nil : MaterializedChunk artifact store [] [] []
+  | cons {a : Address} {rec : Ixon.LazyConstant} {c : Ixon.Constant}
+      {rest : List Address} {ords : List (Address × ByteArray)} {decs : List (Address × Ixon.Constant)}
+      (hRec : artifact.consts[a]? = some rec)
+      (hCon : store[a]? = some c)
+      (tail : MaterializedChunk artifact store rest ords decs) :
+      MaterializedChunk artifact store (a :: rest) ((a, rec.rawBytes) :: ords) ((a, c) :: decs)
+
+private theorem MaterializedChunk.append {artifact : Ixon.Env} {store : RecordStore}
+    {xs₁ xs₂ : List Address} {o₁ o₂ : List (Address × ByteArray)} {d₁ d₂ : List (Address × Ixon.Constant)}
+    (h₁ : MaterializedChunk artifact store xs₁ o₁ d₁)
+    (h₂ : MaterializedChunk artifact store xs₂ o₂ d₂) :
+    MaterializedChunk artifact store (xs₁ ++ xs₂) (o₁ ++ o₂) (d₁ ++ d₂) := by
+  induction h₁ with
+  | nil => exact h₂
+  | cons hRec hCon _ ih => exact .cons hRec hCon ih
+
+private theorem materializeOrder_loop_of_chunk (artifact : Ixon.Env) (store : RecordStore) :
+    ∀ {xs : List Address} {ords : List (Address × ByteArray)} {decs : List (Address × Ixon.Constant)},
+      MaterializedChunk artifact store xs ords decs →
+      xs.Nodup →
+      ∀ (seen : Std.HashSet Address)
+        (accOrd : Array (Address × ByteArray)) (accDec : Array (Address × Ixon.Constant)),
+        (∀ a ∈ xs, seen.contains a = false) →
+        ((do
+          let mut seen := seen
+          let mut ordered := accOrd
+          let mut decoded := accDec
+          for address in xs do
+            if seen.contains address then throw (Error.coverage s!"duplicate ordered record {address}")
+            let some record := artifact.consts[address]? | throw (Error.coverage s!"unknown ordered record {address}")
+            let some constant := store[address]? | throw (Error.coverage s!"unknown decoded record {address}")
+            seen := seen.insert address
+            ordered := ordered.push (address, record.rawBytes)
+            decoded := decoded.push (address, constant)
+          return (ordered.toList, decoded.toList)) :
+            Except Error (Ix.Kernel.Admission.Records × List (Address × Ixon.Constant))) =
+        Except.ok (accOrd.toList ++ ords, accDec.toList ++ decs)
+  | [], [], [], .nil, _, seen, accOrd, accDec, _ => by
+    simp [List.forIn_nil, bind, Except.bind, pure, Except.pure]
+  | a :: rest, _, _, @MaterializedChunk.cons _ _ _ rec c _ _ _ hRec hCon hTail, hNd, seen, accOrd, accDec, hFresh => by
+    rw [List.nodup_cons] at hNd
+    obtain ⟨hNotIn, hNdRest⟩ := hNd
+    have hSaw : seen.contains a = false := hFresh a List.mem_cons_self
+    simp only [List.forIn_cons, hSaw, Bool.false_eq_true, ↓reduceIte, hRec, hCon,
+      bind, Except.bind, pure, Except.pure]
+    have hFresh' : ∀ x ∈ rest, (seen.insert a).contains x = false := by
+      intro x hx
+      rw [Std.HashSet.contains_insert, hFresh x (List.mem_cons_of_mem _ hx), Bool.or_false]
+      apply beq_false_of_ne
+      intro heq
+      exact hNotIn (heq ▸ hx)
+    have ih := materializeOrder_loop_of_chunk artifact store hTail hNdRest
+      (seen.insert a) (accOrd.push (a, rec.rawBytes)) (accDec.push (a, c)) hFresh'
+    simpa [Array.toList_push, List.append_assoc, bind, Except.bind, pure, Except.pure] using ih
+
+private theorem materializeOrder_of_nodup_chunk {artifact : Ixon.Env} {store : RecordStore}
+    {order : Array Address} {ords : List (Address × ByteArray)} {decs : List (Address × Ixon.Constant)}
+    (hNd : order.toList.Nodup) (hChunk : MaterializedChunk artifact store order.toList ords decs) :
+    materializeOrder artifact store order = .ok (ords, decs) := by
+  unfold materializeOrder
+  dsimp only
+  rw [← Array.forIn_toList]
+  have h := materializeOrder_loop_of_chunk artifact store hChunk hNd {} #[] #[] (fun _ _ => by simp)
+  simp only [List.nil_append] at h
+  exact h
+
+private theorem count_le_one_of_nodup {α : Type} [BEq α] [LawfulBEq α] :
+    ∀ {l : List α}, l.Nodup → ∀ a, l.count a ≤ 1
+  | [], _, _ => by simp
+  | x :: xs, hNd, a => by
+    rw [List.nodup_cons] at hNd
+    rw [List.count_cons]
+    by_cases hEq : x = a
+    · subst hEq
+      have hZero : xs.count x = 0 := List.count_eq_zero.mpr hNd.1
+      simp [hZero]
+    · have hBeqF : (x == a) = false := beq_false_of_ne hEq
+      simp only [hBeqF]
+      exact Nat.le_trans (by simp) (count_le_one_of_nodup hNd.2 a)
+
+private theorem nodup_of_count_le_one {α : Type} [BEq α] [LawfulBEq α] :
+    ∀ {l : List α}, (∀ a, l.count a ≤ 1) → l.Nodup
+  | [], _ => List.nodup_nil
+  | x :: xs, h => by
+    rw [List.nodup_cons]
+    refine ⟨fun hMem => ?_, nodup_of_count_le_one fun a => ?_⟩
+    · have hx := h x
+      rw [List.count_cons] at hx
+      simp only [beq_self_eq_true, ↓reduceIte] at hx
+      have hPos : 0 < xs.count x := List.count_pos_iff.mpr hMem
+      omega
+    · have ha := h a
+      rw [List.count_cons] at ha
+      omega
+
+@[inline] def addrBucket16 (a : @& Address) : Nat :=
+  (if h : 0 < a.hash.size then a.hash[0].toNat else 0) >>> 4
+
+theorem addrBucket16_lt (a : Address) : addrBucket16 a < 16 := by
+  unfold addrBucket16
+  split
+  · next h =>
+    have hlt : a.hash[0].toNat < 256 := a.hash[0].toNat_lt
+    omega
+  · decide
+
+def partitionBuckets16Loop (xs : Array Address) (i : Nat)
+    (buckets : Array (Array Address)) : Array (Array Address) :=
+  if hi : i < xs.size then
+    let a₀ := xs[i]
+    partitionBuckets16Loop xs (i + 1) (buckets.modify (addrBucket16 a₀) (·.push a₀))
+  else buckets
+termination_by xs.size - i
+
+private theorem partitionBuckets16Loop_size (xs : Array Address) :
+    ∀ (i : Nat) (buckets : Array (Array Address)),
+      (partitionBuckets16Loop xs i buckets).size = buckets.size
+  | i, buckets => by
+    unfold partitionBuckets16Loop
+    by_cases hi : i < xs.size
+    · simp only [hi, ↓reduceDIte]
+      rw [partitionBuckets16Loop_size xs (i + 1), Array.size_modify]
+    · simp only [hi, ↓reduceDIte]
+termination_by i => xs.size - i
+
+private theorem partitionBuckets16Loop_count (xs : Array Address) :
+    ∀ (i : Nat) (buckets : Array (Array Address)) (hSz : buckets.size = 16),
+      (∀ a : Address, (xs.toList.take i).count a ≤
+        (buckets[addrBucket16 a]'(hSz ▸ addrBucket16_lt a)).toList.count a) →
+      ∀ a : Address, xs.toList.count a ≤
+        ((partitionBuckets16Loop xs i buckets)[addrBucket16 a]'(by
+          rw [partitionBuckets16Loop_size, hSz]; exact addrBucket16_lt a)).toList.count a
+  | i, buckets, hSz, hCnt => by
+    unfold partitionBuckets16Loop
+    by_cases hi : i < xs.size
+    · simp only [hi, ↓reduceDIte]
+      let a₀ := xs[i]
+      let b₀ := addrBucket16 a₀
+      let buckets' := buckets.modify b₀ (·.push a₀)
+      have hSz' : buckets'.size = 16 := by simp [buckets', hSz]
+      have hTake : xs.toList.take (i + 1) = xs.toList.take i ++ [a₀] := by
+        have hlen : i < xs.toList.length := by simpa using hi
+        rw [List.take_succ_eq_append_getElem hlen]; rfl
+      refine partitionBuckets16Loop_count xs (i + 1) buckets' hSz' fun a => ?_
+      rw [hTake, List.count_append]
+      have hbLt : addrBucket16 a < 16 := addrBucket16_lt a
+      have hPrev := hCnt a
+      by_cases hEq : a₀ = a
+      · have hBeq : b₀ = addrBucket16 a := by simp [b₀, hEq]
+        have hGet : buckets'[addrBucket16 a]'(hSz' ▸ hbLt) =
+            (buckets[addrBucket16 a]'(hSz ▸ hbLt)).push a₀ := by
+          simp only [buckets', ← hBeq]
+          rw [Array.getElem_modify_self]
+        rw [hGet, Array.toList_push, List.count_append]
+        omega
+      · have hCnt0 : ([a₀] : List Address).count a = 0 := by
+          rw [List.count_singleton]
+          have hBeqF : (a₀ == a) = false := beq_false_of_ne hEq
+          simp [hBeqF]
+        rw [hCnt0, Nat.add_zero]
+        by_cases hBeq : b₀ = addrBucket16 a
+        · have hGet : buckets'[addrBucket16 a]'(hSz' ▸ hbLt) =
+              (buckets[addrBucket16 a]'(hSz ▸ hbLt)).push a₀ := by
+            simp only [buckets', ← hBeq]
+            rw [Array.getElem_modify_self]
+          rw [hGet, Array.toList_push, List.count_append, hCnt0, Nat.add_zero]
+          exact hPrev
+        · have hGet : buckets'[addrBucket16 a]'(hSz' ▸ hbLt) =
+              buckets[addrBucket16 a]'(hSz ▸ hbLt) := by
+            simp only [buckets']
+            rw [Array.getElem_modify_of_ne (by omega)]
+          rw [hGet]
+          exact hPrev
+    · simp only [hi, ↓reduceDIte]
+      have hAll : xs.toList.take i = xs.toList :=
+        List.take_of_length_le (by simp; omega)
+      intro a
+      simpa [hAll] using hCnt a
+termination_by i => xs.size - i
+
+def checkBucketNodupLoop (arr : Array Address) (i : Nat)
+    (seen : Std.HashSet Address) : Bool :=
+  if hi : i < arr.size then
+    let a := arr[i]
+    if seen.contains a then false
+    else checkBucketNodupLoop arr (i + 1) (seen.insert a)
+  else true
+termination_by arr.size - i
+
+private theorem checkBucketNodupLoop_sound (arr : Array Address) :
+    ∀ (i : Nat) (seen : Std.HashSet Address),
+      (∀ a, seen.contains a = true ↔ a ∈ arr.toList.take i) →
+      (arr.toList.take i).Nodup →
+      checkBucketNodupLoop arr i seen = true →
+      arr.toList.Nodup
+  | i, seen, hSeen, hNd, hOk => by
+    unfold checkBucketNodupLoop at hOk
+    by_cases hi : i < arr.size
+    · simp only [hi, ↓reduceDIte] at hOk
+      by_cases hcont : seen.contains arr[i] = true
+      · simp [hcont] at hOk
+      · simp only [hcont] at hOk
+        have hNotMem : arr[i] ∉ arr.toList.take i := fun hm => hcont ((hSeen arr[i]).mpr hm)
+        have hTake : arr.toList.take (i + 1) = arr.toList.take i ++ [arr[i]] := by
+          have hlen : i < arr.toList.length := by simpa using hi
+          rw [List.take_succ_eq_append_getElem hlen]; rfl
+        refine checkBucketNodupLoop_sound arr (i + 1) (seen.insert arr[i]) ?_ ?_ hOk
+        · intro x
+          rw [hTake, List.mem_append, List.mem_singleton, Std.HashSet.contains_insert,
+            Bool.or_eq_true, beq_iff_eq, hSeen x]
+          constructor
+          · rintro (rfl | h)
+            · exact Or.inr rfl
+            · exact Or.inl h
+          · rintro (h | rfl)
+            · exact Or.inr h
+            · exact Or.inl rfl
+        · rw [hTake, List.nodup_append]
+          refine ⟨hNd, by simp, fun x hx y hy => ?_⟩
+          rw [List.mem_singleton] at hy
+          subst hy
+          intro hxy
+          subst hxy
+          exact hNotMem hx
+    · have hAll : arr.toList.take i = arr.toList :=
+        List.take_of_length_le (by simp; omega)
+      exact hAll ▸ hNd
+termination_by i => arr.size - i
+
+def checkBucketNodup (arr : Array Address) : Bool :=
+  checkBucketNodupLoop arr 0 (Std.HashSet.emptyWithCapacity arr.size)
+
+private theorem checkBucketNodup_sound (arr : Array Address)
+    (h : checkBucketNodup arr = true) : arr.toList.Nodup :=
+  checkBucketNodupLoop_sound arr 0 (Std.HashSet.emptyWithCapacity arr.size)
+    (fun _ => by simp) List.nodup_nil h
+
+def initBuckets16 (cap : Nat) : Array (Array Address) :=
+  Array.ofFn (n := 16) fun _ => Array.emptyWithCapacity cap
+
+def materializeChunkBack (artifact : Ixon.Env) (store : RecordStore)
+    (order : Array Address) (lo hi : Nat) :
+    Nat → List (Address × ByteArray) → List (Address × Ixon.Constant) →
+    Option (List (Address × ByteArray) × List (Address × Ixon.Constant))
+  | k, ords, decs =>
+    if hlt : lo < k then
+      let k' := k - 1
+      if hk' : k' < order.size then
+        let a := order[k']
+        match artifact.consts[a]? with
+        | none => none
+        | some rec =>
+          match store[a]? with
+          | none => none
+          | some c =>
+            materializeChunkBack artifact store order lo hi k'
+              ((a, rec.rawBytes) :: ords) ((a, c) :: decs)
+      else none
+    else some (ords, decs)
+termination_by k => k - lo
+
+private theorem materializeChunkBack_sound (artifact : Ixon.Env) (store : RecordStore)
+    (order : Array Address) (lo hi : Nat) (hhi : hi ≤ order.size) :
+    ∀ (k : Nat), lo ≤ k → k ≤ hi →
+      ∀ (ords : List (Address × ByteArray)) (decs : List (Address × Ixon.Constant))
+        (ordsOut : List (Address × ByteArray)) (decsOut : List (Address × Ixon.Constant)),
+        MaterializedChunk artifact store ((order.toList.drop k).take (hi - k)) ords decs →
+        materializeChunkBack artifact store order lo hi k ords decs = some (ordsOut, decsOut) →
+        MaterializedChunk artifact store ((order.toList.drop lo).take (hi - lo)) ordsOut decsOut
+  | k, hlo, hk, ords, decs, ordsOut, decsOut, hAcc, hOk => by
+    unfold materializeChunkBack at hOk
+    by_cases hlt : lo < k
+    · simp only [hlt, ↓reduceDIte] at hOk
+      have hk' : k - 1 < order.size := by omega
+      simp only [hk', ↓reduceDIte] at hOk
+      cases hRec : artifact.consts[order[k - 1]]? with
+      | none => rw [hRec] at hOk; cases hOk
+      | some rec =>
+        rw [hRec] at hOk
+        cases hCon : store[order[k - 1]]? with
+        | none => rw [hCon] at hOk; cases hOk
+        | some c =>
+          rw [hCon] at hOk
+          have hSlice : (order.toList.drop (k - 1)).take (hi - (k - 1)) =
+              order[k - 1] :: (order.toList.drop k).take (hi - k) := by
+            have hlen : k - 1 < order.toList.length := by simpa using hk'
+            have hsub : hi - (k - 1) = (hi - k) + 1 := by omega
+            have hk1 : k - 1 + 1 = k := by omega
+            rw [List.drop_eq_getElem_cons hlen, hsub, List.take_succ_cons, hk1]
+            rfl
+          have hStep : MaterializedChunk artifact store
+              ((order.toList.drop (k - 1)).take (hi - (k - 1)))
+              ((order[k - 1], rec.rawBytes) :: ords) ((order[k - 1], c) :: decs) := by
+            rw [hSlice]
+            exact MaterializedChunk.cons hRec hCon hAcc
+          exact materializeChunkBack_sound artifact store order lo hi hhi (k - 1)
+            (by omega) (by omega) ((order[k - 1], rec.rawBytes) :: ords) ((order[k - 1], c) :: decs)
+            ordsOut decsOut hStep hOk
+    · simp only [hlt, ↓reduceDIte, Option.some.injEq, Prod.mk.injEq] at hOk
+      rcases hOk with ⟨rfl, rfl⟩
+      have heq : k = lo := by omega
+      exact heq ▸ hAcc
+termination_by k => k - lo
+
+def matRangesOf (step hi lo : Nat) : List (Nat × Nat) :=
+  if lo < hi then
+    let nxt := Nat.min hi (lo + step + 1)
+    (lo, nxt) :: matRangesOf step hi nxt
+  else []
+termination_by hi - lo
+decreasing_by simp only [Nat.min_def]; split <;> omega
+
+private theorem matTake_append_drop_take {α : Type} (l : List α) {lo mid hi : Nat}
+    (h1 : lo ≤ mid) (h2 : mid ≤ hi) :
+    (l.drop lo).take (mid - lo) ++ (l.drop mid).take (hi - mid) = (l.drop lo).take (hi - lo) := by
+  have hmid : l.drop mid = (l.drop lo).drop (mid - lo) := by
+    rw [List.drop_drop]; congr 1; omega
+  rw [hmid]
+  have hadd : hi - lo = (mid - lo) + (hi - mid) := by omega
+  rw [hadd, List.take_add]
+
+private theorem matRangesOf_flatten {α : Type} (l : List α) (step hi lo : Nat) :
+    ((matRangesOf step hi lo).map fun (a, b) => (l.drop a).take (b - a)).flatten =
+      (l.drop lo).take (hi - lo) := by
+  unfold matRangesOf
+  by_cases h : lo < hi
+  · simp only [h, ↓reduceIte, List.map_cons, List.flatten_cons]
+    rw [matRangesOf_flatten l step hi (Nat.min hi (lo + step + 1))]
+    exact matTake_append_drop_take l (Nat.le_min.mpr ⟨Nat.le_of_lt h, by omega⟩) (Nat.min_le_left _ _)
+  · simp only [h, ↓reduceIte, List.map_nil, List.flatten_nil]
+    have h0 : hi - lo = 0 := by omega
+    rw [h0, List.take_zero]
+termination_by hi - lo
+decreasing_by simp only [Nat.min_def]; split <;> omega
+
+private theorem matRangesOf_bounds (step hi : Nat) :
+    ∀ lo, lo ≤ hi → ∀ p ∈ matRangesOf step hi lo, p.1 ≤ p.2 ∧ p.2 ≤ hi := by
+  intro lo hlo p hp
+  unfold matRangesOf at hp
+  by_cases h : lo < hi
+  · simp only [h, ↓reduceIte, List.mem_cons] at hp
+    rcases hp with rfl | hrest
+    · exact ⟨Nat.le_min.mpr ⟨Nat.le_of_lt h, by omega⟩, Nat.min_le_left _ _⟩
+    · exact matRangesOf_bounds step hi (Nat.min hi (lo + step + 1)) (Nat.min_le_left _ _) p hrest
+  · simp [h] at hp
+termination_by lo => hi - lo
+decreasing_by simp only [Nat.min_def]; split <;> omega
+
+def joinMatTasks (artifact : Ixon.Env) (store : RecordStore) (order : Array Address) :
+    List (Nat × Nat × Task (Option (List (Address × ByteArray) × List (Address × Ixon.Constant)))) →
+    Option (List (Address × ByteArray) × List (Address × Ixon.Constant))
+  | [] => some ([], [])
+  | (_, _, t) :: rest =>
+    match t.get with
+    | none => none
+    | some (o1, d1) =>
+      match joinMatTasks artifact store order rest with
+      | none => none
+      | some (o2, d2) => some (o1 ++ o2, d1 ++ d2)
+
+private theorem joinMatTasks_sound (artifact : Ixon.Env) (store : RecordStore)
+    (order : Array Address) :
+    ∀ (rs : List (Nat × Nat)),
+      (∀ p ∈ rs, p.1 ≤ p.2 ∧ p.2 ≤ order.size) →
+      ∀ (ords : List (Address × ByteArray)) (decs : List (Address × Ixon.Constant)),
+        joinMatTasks artifact store order
+          (rs.map fun (lo, hi) => (lo, hi, Task.spawn fun _ =>
+            materializeChunkBack artifact store order lo hi hi [] [])) = some (ords, decs) →
+        MaterializedChunk artifact store
+          ((rs.map fun (lo, hi) => (order.toList.drop lo).take (hi - lo)).flatten) ords decs
+  | [], _, ords, decs, hOk => by
+    simp only [List.map_nil, joinMatTasks, Option.some.injEq, Prod.mk.injEq] at hOk
+    rcases hOk with ⟨rfl, rfl⟩
+    exact .nil
+  | (lo, hi) :: rest, hBnd, ords, decs, hOk => by
+    have ⟨hlo, hhi⟩ := hBnd (lo, hi) List.mem_cons_self
+    simp only [List.map_cons, joinMatTasks] at hOk
+    have hGet : (Task.spawn fun _ => materializeChunkBack artifact store order lo hi hi [] []).get =
+        materializeChunkBack artifact store order lo hi hi [] [] := rfl
+    rw [hGet] at hOk
+    cases h1 : materializeChunkBack artifact store order lo hi hi [] [] with
+    | none => rw [h1] at hOk; cases hOk
+    | some p1 =>
+      rcases p1 with ⟨o1, d1⟩
+      rw [h1] at hOk
+      cases h2 : joinMatTasks artifact store order
+          (rest.map fun (lo, hi) => (lo, hi, Task.spawn fun _ =>
+            materializeChunkBack artifact store order lo hi hi [] [])) with
+      | none => rw [h2] at hOk; cases hOk
+      | some p2 =>
+        rcases p2 with ⟨o2, d2⟩
+        rw [h2] at hOk
+        simp only [Option.some.injEq, Prod.mk.injEq] at hOk
+        rcases hOk with ⟨rfl, rfl⟩
+        have hc1 : MaterializedChunk artifact store ((order.toList.drop lo).take (hi - lo)) o1 d1 :=
+          materializeChunkBack_sound artifact store order lo hi hhi hi hlo (Nat.le_refl _) [] [] o1 d1
+            (by simp; exact .nil) h1
+        have hc2 := joinMatTasks_sound artifact store order rest
+          (fun p hp => hBnd p (List.mem_cons_of_mem _ hp)) o2 d2 h2
+        simpa [List.map_cons, List.flatten_cons] using hc1.append hc2
+
+/-- Parallel `materializeOrder` with 16-bucket sharded `Nodup` checking and
+parallel chunk resolution (`artifact.consts[a]?` + `store[a]?`), proved
+bit-for-bit equal to `materializeOrder` (`materializeOrderPar_eq`). -/
+def materializeOrderPar (workers : Nat) (artifact : Ixon.Env) (store : RecordStore)
+    (order : Array Address) :
+    Except Error (Ix.Kernel.Admission.Records × List (Address × Ixon.Constant)) :=
+  if workers ≤ 1 || order.size ≤ 512 then
+    if checkBucketNodup order then
+      match materializeChunkBack artifact store order 0 order.size order.size [] [] with
+      | some (ords, decs) => .ok (ords, decs)
+      | none => materializeOrder artifact store order
+    else
+      materializeOrder artifact store order
+  else
+    let chunk := Nat.max 256 ((order.size + workers - 1) / workers)
+    let ranges := matRangesOf (chunk - 1) order.size 0
+    let matTasks := ranges.map fun (lo, hi) =>
+      (lo, hi, Task.spawn fun _ => materializeChunkBack artifact store order lo hi hi [] [])
+    let bs := partitionBuckets16Loop order 0 (initBuckets16 (order.size / 14 + 16))
+    let nodupTasks : Array (Task Bool) := Array.ofFn (n := 16) fun i =>
+      Task.spawn fun _ => checkBucketNodup (bs[i.val]!)
+    let allNodup := (List.finRange 16).all fun i =>
+      (nodupTasks[i.val]'(by simp [nodupTasks])).get
+    if allNodup then
+      match joinMatTasks artifact store order matTasks with
+      | some (ords, decs) => .ok (ords, decs)
+      | none => materializeOrder artifact store order
+    else
+      materializeOrder artifact store order
+
+theorem materializeOrderPar_eq (workers : Nat) (artifact : Ixon.Env) (store : RecordStore)
+    (order : Array Address) :
+    materializeOrderPar workers artifact store order =
+      materializeOrder artifact store order := by
+  unfold materializeOrderPar
+  split
+  · cases hNd : checkBucketNodup order with
+    | false => rfl
+    | true =>
+      cases hCh : materializeChunkBack artifact store order 0 order.size order.size [] [] with
+      | none => rfl
+      | some pair =>
+        rcases pair with ⟨ords, decs⟩
+        have hNodup : order.toList.Nodup := checkBucketNodup_sound order hNd
+        have hChunk : MaterializedChunk artifact store order.toList ords decs := by
+          have hc := materializeChunkBack_sound artifact store order 0 order.size (Nat.le_refl _)
+            order.size (Nat.zero_le _) (Nat.le_refl _) [] [] ords decs (by simp; exact .nil) hCh
+          simpa [List.take_of_length_le (by simp : order.toList.length ≤ order.size)] using hc
+        exact (materializeOrder_of_nodup_chunk hNodup hChunk).symm
+  · dsimp only
+    let initBs := initBuckets16 (order.size / 14 + 16)
+    have hInitSz : initBs.size = 16 := by simp [initBs, initBuckets16]
+    let bs := partitionBuckets16Loop order 0 initBs
+    have hBsSz : bs.size = 16 := (partitionBuckets16Loop_size order 0 initBs).trans hInitSz
+    have hCnt : ∀ a : Address, order.toList.count a ≤
+        (bs[addrBucket16 a]'(hBsSz ▸ addrBucket16_lt a)).toList.count a :=
+      partitionBuckets16Loop_count order 0 initBs hInitSz (fun _ => by simp)
+    cases hAllNd : (List.finRange 16).all (fun i =>
+        ((Array.ofFn (n := 16) fun i : Fin 16 =>
+          Task.spawn fun _ => checkBucketNodup (bs[i.val]!))[i.val]'(by simp)).get) with
+    | false => rfl
+    | true =>
+      cases hJoin : joinMatTasks artifact store order
+          ((matRangesOf (Nat.max 256 ((order.size + workers - 1) / workers) - 1) order.size 0).map
+            fun (lo, hi) => (lo, hi, Task.spawn fun _ =>
+              materializeChunkBack artifact store order lo hi hi [] [])) with
+      | none => rfl
+      | some pair =>
+        rcases pair with ⟨ords, decs⟩
+        have hNodup : order.toList.Nodup := by
+          apply nodup_of_count_le_one
+          intro a
+          have hbLt : addrBucket16 a < 16 := addrBucket16_lt a
+          let idx : Fin 16 := ⟨addrBucket16 a, hbLt⟩
+          have hMem : idx ∈ List.finRange 16 := List.mem_finRange idx
+          have hBucketTrue := List.all_eq_true.mp hAllNd idx hMem
+          simp only [Array.getElem_ofFn] at hBucketTrue
+          have hTaskEq : (Task.spawn fun _ => checkBucketNodup (bs[idx.val]!)).get =
+              checkBucketNodup (bs[idx.val]!) := rfl
+          rw [hTaskEq] at hBucketTrue
+          have hGetBang : bs[idx.val]! = bs[addrBucket16 a]'(hBsSz ▸ hbLt) := by
+            simp [idx, getElem!_pos, hBsSz, hbLt]
+          rw [hGetBang] at hBucketTrue
+          have hBucketNd := checkBucketNodup_sound _ hBucketTrue
+          have hLe1 : (bs[addrBucket16 a]'(hBsSz ▸ hbLt)).toList.count a ≤ 1 :=
+            count_le_one_of_nodup hBucketNd a
+          exact Nat.le_trans (hCnt a) hLe1
+        have hChunk : MaterializedChunk artifact store order.toList ords decs := by
+          have hc := joinMatTasks_sound artifact store order
+            (matRangesOf (Nat.max 256 ((order.size + workers - 1) / workers) - 1) order.size 0)
+            (matRangesOf_bounds _ order.size 0 (Nat.zero_le _)) ords decs hJoin
+          rw [matRangesOf_flatten, List.drop_zero, Nat.sub_zero,
+            List.take_of_length_le (by simp)] at hc
+          exact hc
+        exact (materializeOrder_of_nodup_chunk hNodup hChunk).symm
+
+end MaterializePar
 
 /-! ## Decoding in parallel
 
@@ -376,7 +884,7 @@ def prepareRecordsForPar (artifact : Ixon.Env) (limits : Ix.Kernel.Admission.Lim
     | none => Ixon.CheckOrder.wholeEnv table pre constants.toArray
     | some order => order
   unless order.size == rawRecords.size do throw (.coverage "record order does not cover the artifact")
-  let (ordered,decoded) ← materializeOrder artifact store order
+  let (ordered,decoded) ← materializeOrderPar tasks artifact store order
   let hints := Hints.ofStore store artifact.anonHints
   return { prepared := { binding, table, pre, records := ordered, blobs, hints }
            constants := decoded }
@@ -385,7 +893,8 @@ theorem prepareRecordsForPar_eq (artifact : Ixon.Env) (limits : Ix.Kernel.Admiss
     (requested : Option (Array Address)) :
     prepareRecordsForPar artifact limits requested = prepareRecordsFor artifact limits requested := by
   unfold prepareRecordsForPar prepareRecordsFor
-  simp only [decodeWithinPar_eq, Ix.RoleBinding.RecordDecoding.authenticateParallel_eq]
+  simp only [decodeWithinPar_eq, Ix.RoleBinding.RecordDecoding.authenticateParallel_eq,
+    materializeOrderPar_eq]
 
 /-- `prepareRecords` with the records decoded in parallel
 (`prepareRecordsPar_eq`). -/

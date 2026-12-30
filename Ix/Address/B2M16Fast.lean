@@ -56,21 +56,26 @@ private abbrev h7Node : UInt64 := iv7 ^^^ 0x000031762f65646f
     (hBound : base + effLen ≤ bytes.size) : UInt8 :=
   if h : i < effLen then bytes[base + i]'(by omega) else 0
 
+/-- Branchless 8-byte little-endian `UInt64` load at `bytes[p .. p + 8)` when
+the full 8 bytes are guaranteed in-bounds (full 128-byte blocks). -/
+@[inline] private def word64SliceFull (bytes : ByteArray) (p : Nat)
+    (hp : p + 8 ≤ bytes.size) : UInt64 :=
+  (bytes[p]'(by omega)).toUInt64
+    ||| ((bytes[p + 1]'(by omega)).toUInt64 <<< 8)
+    ||| ((bytes[p + 2]'(by omega)).toUInt64 <<< 16)
+    ||| ((bytes[p + 3]'(by omega)).toUInt64 <<< 24)
+    ||| ((bytes[p + 4]'(by omega)).toUInt64 <<< 32)
+    ||| ((bytes[p + 5]'(by omega)).toUInt64 <<< 40)
+    ||| ((bytes[p + 6]'(by omega)).toUInt64 <<< 48)
+    ||| ((bytes[p + 7]'(by omega)).toUInt64 <<< 56)
+
 /-- Read an 8-byte little-endian `UInt64` at offset `i` inside `bytes[base .. base + effLen)`,
 with zero-padding past `effLen`. Single fast-path bounds check lets `clang -O3` fuse the
 8 byte loads into a single unaligned 64-bit `movq`. -/
 @[inline] private def word64Slice (bytes : ByteArray) (base effLen i : Nat)
     (hBound : base + effLen ≤ bytes.size) : UInt64 :=
   if h : i + 8 ≤ effLen then
-    let p := base + i
-    (bytes[p]'(by omega)).toUInt64
-      ||| ((bytes[p + 1]'(by omega)).toUInt64 <<< 8)
-      ||| ((bytes[p + 2]'(by omega)).toUInt64 <<< 16)
-      ||| ((bytes[p + 3]'(by omega)).toUInt64 <<< 24)
-      ||| ((bytes[p + 4]'(by omega)).toUInt64 <<< 32)
-      ||| ((bytes[p + 5]'(by omega)).toUInt64 <<< 40)
-      ||| ((bytes[p + 6]'(by omega)).toUInt64 <<< 48)
-      ||| ((bytes[p + 7]'(by omega)).toUInt64 <<< 56)
+    word64SliceFull bytes (base + i) (by omega)
   else
     (byteSlice bytes base effLen i hBound).toUInt64
       ||| ((byteSlice bytes base effLen (i + 1) hBound).toUInt64 <<< 8)
@@ -84,13 +89,13 @@ with zero-padding past `effLen`. Single fast-path bounds check lets `clang -O3` 
 /-! ## Zero-Allocation Unboxed `BLAKE2b-512` Compression -/
 
 /-- Single unboxed BLAKE2b round matching `roundCol` + `roundDiag` on permuted words `p0..p15`.
-Compiled as a pure register-only function when inlined into `compressFast`. -/
-@[inline] private def roundUnboxed
+Compiled as a pure register-only function when inlined into `compressFastK`. -/
+@[inline] private def roundUnboxed {α : Type}
     (v0 v1 v2 v3 v4 v5 v6 v7 v8 v9 v10 v11 v12 v13 v14 v15
      p0 p1 p2 p3 p4 p5 p6 p7 p8 p9 p10 p11 p12 p13 p14 p15 : UInt64)
     (k : UInt64 → UInt64 → UInt64 → UInt64 → UInt64 → UInt64 → UInt64 → UInt64 →
-         UInt64 → UInt64 → UInt64 → UInt64 → UInt64 → UInt64 → UInt64 → UInt64 → Digest64) :
-    Digest64 :=
+         UInt64 → UInt64 → UInt64 → UInt64 → UInt64 → UInt64 → UInt64 → UInt64 → α) :
+    α :=
   -- Column step
   let v0 := v0 + v4 + p0;  let v12 := rotR64 (v12 ^^^ v0) 32; let v8  := v8  + v12; let v4 := rotR64 (v4 ^^^ v8)  24
   let v0 := v0 + v4 + p1;  let v12 := rotR64 (v12 ^^^ v0) 16; let v8  := v8  + v12; let v4 := rotR64 (v4 ^^^ v8)  63
@@ -111,12 +116,13 @@ Compiled as a pure register-only function when inlined into `compressFast`. -/
   let v3 := v3 + v4 + p15; let v14 := rotR64 (v14 ^^^ v3) 16; let v9  := v9  + v14; let v4 := rotR64 (v4 ^^^ v9)  63
   k v0 v1 v2 v3 v4 v5 v6 v7 v8 v9 v10 v11 v12 v13 v14 v15
 
-/-- Zero-allocation RFC 7693 `BLAKE2b-512` compression function operating entirely
-on unboxed `UInt64` registers (allocating only the returned `Digest64`). -/
-def compressFast
+/-- Continuation-passing zero-allocation RFC 7693 `BLAKE2b-512` compression
+keeping all 8 output words `h0..h7` in unboxed `UInt64` registers across loops. -/
+@[inline] private def compressFastK {α : Type}
     (h0 h1 h2 h3 h4 h5 h6 h7
      m0 m1 m2 m3 m4 m5 m6 m7 m8 m9 m10 m11 m12 m13 m14 m15
-     tLo tHi : UInt64) (isLast : Bool) : Digest64 :=
+     tLo tHi : UInt64) (isLast : Bool)
+    (k : UInt64 → UInt64 → UInt64 → UInt64 → UInt64 → UInt64 → UInt64 → UInt64 → α) : α :=
   let f0 : UInt64 := if isLast then 0xffffffffffffffff else 0
   let v0 := h0; let v1 := h1; let v2 := h2; let v3 := h3
   let v4 := h4; let v5 := h5; let v6 := h6; let v7 := h7
@@ -158,15 +164,24 @@ def compressFast
   -- Round 11 (SIGMA[1])
   roundUnboxed v0 v1 v2 v3 v4 v5 v6 v7 v8 v9 v10 v11 v12 v13 v14 v15
     m14 m10 m4 m8 m9 m15 m13 m6 m1 m12 m0 m2 m11 m7 m5 m3 fun v0 v1 v2 v3 v4 v5 v6 v7 v8 v9 v10 v11 v12 v13 v14 v15 =>
-  ⟨h0 ^^^ v0 ^^^ v8,  h1 ^^^ v1 ^^^ v9,  h2 ^^^ v2 ^^^ v10, h3 ^^^ v3 ^^^ v11,
-   h4 ^^^ v4 ^^^ v12, h5 ^^^ v5 ^^^ v13, h6 ^^^ v6 ^^^ v14, h7 ^^^ v7 ^^^ v15⟩
+  k (h0 ^^^ v0 ^^^ v8)  (h1 ^^^ v1 ^^^ v9)  (h2 ^^^ v2 ^^^ v10) (h3 ^^^ v3 ^^^ v11)
+    (h4 ^^^ v4 ^^^ v12) (h5 ^^^ v5 ^^^ v13) (h6 ^^^ v6 ^^^ v14) (h7 ^^^ v7 ^^^ v15)
 
-/-- Compress one 128-byte block directly from `bytes[base .. base + effLen)` at
-relative byte offset `off`, with zero `Block` allocation. -/
-@[inline] private def compressSliceBlock
-    (h : Digest64) (bytes : ByteArray) (base effLen off : Nat)
+/-- Zero-allocation RFC 7693 `BLAKE2b-512` compression function operating entirely
+on unboxed `UInt64` registers (allocating only the returned `Digest64`). -/
+def compressFast
+    (h0 h1 h2 h3 h4 h5 h6 h7
+     m0 m1 m2 m3 m4 m5 m6 m7 m8 m9 m10 m11 m12 m13 m14 m15
+     tLo tHi : UInt64) (isLast : Bool) : Digest64 :=
+  compressFastK h0 h1 h2 h3 h4 h5 h6 h7
+    m0 m1 m2 m3 m4 m5 m6 m7 m8 m9 m10 m11 m12 m13 m14 m15 tLo tHi isLast Digest64.mk
+
+/-- Compress one 128-byte final/partial block directly from `bytes[base .. base + effLen)` at
+relative byte offset `off`, taking unboxed `h0..h7` registers. -/
+@[inline] private def compressSliceBlockUnboxed
+    (h0 h1 h2 h3 h4 h5 h6 h7 : UInt64) (bytes : ByteArray) (base effLen off : Nat)
     (hBound : base + effLen ≤ bytes.size) (tLo tHi : UInt64) (isLast : Bool) : Digest64 :=
-  compressFast h.w0 h.w1 h.w2 h.w3 h.w4 h.w5 h.w6 h.w7
+  compressFast h0 h1 h2 h3 h4 h5 h6 h7
     (word64Slice bytes base effLen off hBound)
     (word64Slice bytes base effLen (off + 8) hBound)
     (word64Slice bytes base effLen (off + 16) hBound)
@@ -185,31 +200,61 @@ relative byte offset `off`, with zero `Block` allocation. -/
     (word64Slice bytes base effLen (off + 120) hBound)
     tLo tHi isLast
 
-private def chainSliceLoop (bytes : ByteArray) (base effLen : Nat)
+/-- Fully unboxed tail-recursive loop chaining `n` full 128-byte blocks (via
+branchless `word64SliceFull`) and finalizing the trailing block, keeping
+`h0..h7`, `tLo`, `tHi`, and `off` in unboxed registers with zero heap
+allocations per block. -/
+private def chainAndFinalizeLeaf (bytes : ByteArray) (base effLen : Nat)
     (hBound : base + effLen ≤ bytes.size)
-    (h : Digest64) (tLo tHi : UInt64) (startIdx : Nat) :
-    Nat → Digest64 × UInt64 × UInt64
-  | 0 => (h, tLo, tHi)
-  | n + 1 =>
-    let (tLo', tHi') := addCounter tLo tHi 128
-    let h' := compressSliceBlock h bytes base effLen (128 * startIdx) hBound tLo' tHi' false
-    chainSliceLoop bytes base effLen hBound h' tLo' tHi' (startIdx + 1) n
+    (h0 h1 h2 h3 h4 h5 h6 h7 tLo tHi : UInt64) (off : Nat) :
+    (n : Nat) → off + 128 * n ≤ effLen → Digest64
+  | 0, _ =>
+    let finalLen := effLen - off
+    let tLoF := tLo + finalLen.toUInt64
+    let tHiF := if tLoF < tLo then tHi + 1 else tHi
+    compressSliceBlockUnboxed h0 h1 h2 h3 h4 h5 h6 h7 bytes base effLen off hBound tLoF tHiF true
+  | n + 1, hOff =>
+    let tLo' := tLo + 128
+    let tHi' := if tLo' < tLo then tHi + 1 else tHi
+    let p := base + off
+    compressFastK h0 h1 h2 h3 h4 h5 h6 h7
+      (word64SliceFull bytes p (by omega))
+      (word64SliceFull bytes (p + 8) (by omega))
+      (word64SliceFull bytes (p + 16) (by omega))
+      (word64SliceFull bytes (p + 24) (by omega))
+      (word64SliceFull bytes (p + 32) (by omega))
+      (word64SliceFull bytes (p + 40) (by omega))
+      (word64SliceFull bytes (p + 48) (by omega))
+      (word64SliceFull bytes (p + 56) (by omega))
+      (word64SliceFull bytes (p + 64) (by omega))
+      (word64SliceFull bytes (p + 72) (by omega))
+      (word64SliceFull bytes (p + 80) (by omega))
+      (word64SliceFull bytes (p + 88) (by omega))
+      (word64SliceFull bytes (p + 96) (by omega))
+      (word64SliceFull bytes (p + 104) (by omega))
+      (word64SliceFull bytes (p + 112) (by omega))
+      (word64SliceFull bytes (p + 120) (by omega))
+      tLo' tHi' false fun h0' h1' h2' h3' h4' h5' h6' h7' =>
+    chainAndFinalizeLeaf bytes base effLen hBound
+      h0' h1' h2' h3' h4' h5' h6' h7' tLo' tHi' (off + 128) n (by omega)
 
 /-- Hash one `B2M16` leaf chunk directly from `bytes[base .. base + effLen)` with zero
-chunk extraction, zero salt/personal `ByteArray` allocation, and unboxed compression. -/
+chunk extraction, zero salt/personal `ByteArray` allocation, and fully unboxed chaining. -/
 private def hashLeafSliceFast (bytes : ByteArray) (base effLen : Nat)
     (hBound : base + effLen ≤ bytes.size) (idx : UInt64) (isRoot : Bool) : Digest64 :=
   let p5 : UInt64 := effLen.toUInt32.toUInt64 ||| ((if isRoot then (1 : UInt64) else 0) <<< 32)
-  let h0 : Digest64 := ⟨h0Init512, iv1, iv2, iv3, iv4 ^^^ idx, iv5 ^^^ p5, h6Leaf, h7Leaf⟩
+  let h4 := iv4 ^^^ idx
+  let h5 := iv5 ^^^ p5
   if effLen = 0 then
-    compressFast h0.w0 h0.w1 h0.w2 h0.w3 h0.w4 h0.w5 h0.w6 h0.w7
+    compressFast h0Init512 iv1 iv2 iv3 h4 h5 h6Leaf h7Leaf
       0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 true
+  else if effLen ≤ 128 then
+    compressSliceBlockUnboxed h0Init512 iv1 iv2 iv3 h4 h5 h6Leaf h7Leaf
+      bytes base effLen 0 hBound effLen.toUInt64 0 true
   else
     let numFull := (effLen - 1) / 128
-    let finalLen := effLen - 128 * numFull
-    let (hPre, tLoPre, tHiPre) := chainSliceLoop bytes base effLen hBound h0 0 0 0 numFull
-    let (tLoF, tHiF) := addCounter tLoPre tHiPre finalLen.toUInt64
-    compressSliceBlock hPre bytes base effLen (128 * numFull) hBound tLoF tHiF true
+    chainAndFinalizeLeaf bytes base effLen hBound
+      h0Init512 iv1 iv2 iv3 h4 h5 h6Leaf h7Leaf 0 0 0 numFull (by omega)
 
 /-- Hash one `B2M16` internal node `(left, right)` in a single unboxed compression. -/
 @[inline] private def hashNodeFast (left right : Digest64) (isRoot : Bool) : Digest64 :=
@@ -271,9 +316,9 @@ def b2m16PureFast (bytes : ByteArray) : Address :=
 
 /-! ## Soundness Proofs (Standard Axioms Only) -/
 
-private theorem roundUnboxed_eq (s : State) (pm : Block)
+private theorem roundUnboxed_eq {α : Type} (s : State) (pm : Block)
     (k : UInt64 → UInt64 → UInt64 → UInt64 → UInt64 → UInt64 → UInt64 → UInt64 →
-         UInt64 → UInt64 → UInt64 → UInt64 → UInt64 → UInt64 → UInt64 → UInt64 → Digest64) :
+         UInt64 → UInt64 → UInt64 → UInt64 → UInt64 → UInt64 → UInt64 → UInt64 → α) :
     roundUnboxed s.v0 s.v1 s.v2 s.v3 s.v4 s.v5 s.v6 s.v7
                  s.v8 s.v9 s.v10 s.v11 s.v12 s.v13 s.v14 s.v15
                  pm.m0 pm.m1 pm.m2 pm.m3 pm.m4 pm.m5 pm.m6 pm.m7
@@ -282,12 +327,15 @@ private theorem roundUnboxed_eq (s : State) (pm : Block)
       k s'.v0 s'.v1 s'.v2 s'.v3 s'.v4 s'.v5 s'.v6 s'.v7
         s'.v8 s'.v9 s'.v10 s'.v11 s'.v12 s'.v13 s'.v14 s'.v15 := rfl
 
-theorem compressFast_eq (h : Digest64) (m : Block) (tLo tHi : UInt64) (isLast : Bool) :
-    compressFast h.w0 h.w1 h.w2 h.w3 h.w4 h.w5 h.w6 h.w7
+private theorem compressFastK_eq {α : Type} (h : Digest64) (m : Block) (tLo tHi : UInt64)
+    (isLast : Bool)
+    (k : UInt64 → UInt64 → UInt64 → UInt64 → UInt64 → UInt64 → UInt64 → UInt64 → α) :
+    compressFastK h.w0 h.w1 h.w2 h.w3 h.w4 h.w5 h.w6 h.w7
       m.m0 m.m1 m.m2 m.m3 m.m4 m.m5 m.m6 m.m7
-      m.m8 m.m9 m.m10 m.m11 m.m12 m.m13 m.m14 m.m15 tLo tHi isLast =
-      compress h m tLo tHi isLast := by
-  unfold compressFast
+      m.m8 m.m9 m.m10 m.m11 m.m12 m.m13 m.m14 m.m15 tLo tHi isLast k =
+      let d := compress h m tLo tHi isLast
+      k d.w0 d.w1 d.w2 d.w3 d.w4 d.w5 d.w6 d.w7 := by
+  unfold compressFastK
   refine Eq.trans (roundUnboxed_eq (initCompressState h tLo tHi isLast) (sigmaBlock 0 m) _) ?_
   dsimp only
   refine Eq.trans (roundUnboxed_eq (round 0 (initCompressState h tLo tHi isLast) m) (sigmaBlock 1 m) _) ?_
@@ -314,6 +362,14 @@ theorem compressFast_eq (h : Digest64) (m : Block) (tLo tHi : UInt64) (isLast : 
   dsimp only
   rfl
 
+theorem compressFast_eq (h : Digest64) (m : Block) (tLo tHi : UInt64) (isLast : Bool) :
+    compressFast h.w0 h.w1 h.w2 h.w3 h.w4 h.w5 h.w6 h.w7
+      m.m0 m.m1 m.m2 m.m3 m.m4 m.m5 m.m6 m.m7
+      m.m8 m.m9 m.m10 m.m11 m.m12 m.m13 m.m14 m.m15 tLo tHi isLast =
+      compress h m tLo tHi isLast := by
+  unfold compressFast
+  exact compressFastK_eq h m tLo tHi isLast Digest64.mk
+
 private theorem byteSlice_eq_byteOrZero_extract (bytes : ByteArray) (base effLen i : Nat)
     (hBound : base + effLen ≤ bytes.size) :
     byteSlice bytes base effLen i hBound = byteOrZero (bytes.extract base (base + effLen)) i := by
@@ -327,50 +383,99 @@ private theorem byteSlice_eq_byteOrZero_extract (bytes : ByteArray) (base effLen
   · have hi' : ¬ i < (bytes.extract base (base + effLen)).size := by omega
     simp only [hi, hi', ↓reduceDIte]
 
+private theorem word64SliceFull_eq_word64_extract (bytes : ByteArray) (base effLen i : Nat)
+    (hBound : base + effLen ≤ bytes.size) (h8 : i + 8 ≤ effLen) :
+    word64SliceFull bytes (base + i) (by omega) = word64 (bytes.extract base (base + effLen)) i := by
+  unfold word64SliceFull word64
+  have hbyte : ∀ (k : Nat) (hk : k < 8),
+      bytes[base + i + k]'(by omega) = byteOrZero (bytes.extract base (base + effLen)) (i + k) := by
+    intro k hk
+    rw [← byteSlice_eq_byteOrZero_extract bytes base effLen (i + k) hBound]
+    unfold byteSlice
+    have hlt : i + k < effLen := by omega
+    simp only [hlt, ↓reduceDIte]
+    congr 1; omega
+  have h0 : bytes[base + i]'(by omega) = byteOrZero (bytes.extract base (base + effLen)) i := by
+    simpa using hbyte 0 (by omega)
+  rw [h0, hbyte 1 (by omega), hbyte 2 (by omega), hbyte 3 (by omega),
+    hbyte 4 (by omega), hbyte 5 (by omega), hbyte 6 (by omega), hbyte 7 (by omega)]
+
 private theorem word64Slice_eq_word64_extract (bytes : ByteArray) (base effLen i : Nat)
     (hBound : base + effLen ≤ bytes.size) :
     word64Slice bytes base effLen i hBound = word64 (bytes.extract base (base + effLen)) i := by
-  unfold word64Slice word64
+  unfold word64Slice
   split
-  · next h8 =>
-    have hbyte : ∀ (k : Nat) (hk : k < 8),
-        bytes[base + i + k]'(by omega) = byteOrZero (bytes.extract base (base + effLen)) (i + k) := by
-      intro k hk
-      rw [← byteSlice_eq_byteOrZero_extract bytes base effLen (i + k) hBound]
-      unfold byteSlice
-      have hlt : i + k < effLen := by omega
-      simp only [hlt, ↓reduceDIte]
-      have hidx : base + i + k = base + (i + k) := by omega
-      congr 1
-    have h0 : bytes[base + i]'(by omega) = byteOrZero (bytes.extract base (base + effLen)) i := by
-      simpa using hbyte 0 (by omega)
-    dsimp only
-    rw [h0, hbyte 1 (by omega), hbyte 2 (by omega), hbyte 3 (by omega),
-      hbyte 4 (by omega), hbyte 5 (by omega), hbyte 6 (by omega), hbyte 7 (by omega)]
-  · simp only [byteSlice_eq_byteOrZero_extract bytes base effLen _ hBound]
+  · next h8 => exact word64SliceFull_eq_word64_extract bytes base effLen i hBound h8
+  · unfold word64
+    simp only [byteSlice_eq_byteOrZero_extract bytes base effLen _ hBound]
 
-private theorem compressSliceBlock_eq (h : Digest64) (bytes : ByteArray) (base effLen off : Nat)
-    (hBound : base + effLen ≤ bytes.size) (tLo tHi : UInt64) (isLast : Bool) :
-    compressSliceBlock h bytes base effLen off hBound tLo tHi isLast =
+private theorem compressSliceBlockUnboxed_eq (h : Digest64) (bytes : ByteArray)
+    (base effLen off : Nat) (hBound : base + effLen ≤ bytes.size)
+    (tLo tHi : UInt64) (isLast : Bool) :
+    compressSliceBlockUnboxed h.w0 h.w1 h.w2 h.w3 h.w4 h.w5 h.w6 h.w7
+        bytes base effLen off hBound tLo tHi isLast =
       compress h (bytesBlock (bytes.extract base (base + effLen)) off) tLo tHi isLast := by
-  unfold compressSliceBlock
+  unfold compressSliceBlockUnboxed
   let m : Block := bytesBlock (bytes.extract base (base + effLen)) off
   have hm := compressFast_eq h m tLo tHi isLast
   dsimp only [m, bytesBlock] at hm
   simp only [word64Slice_eq_word64_extract bytes base effLen _ hBound]
   exact hm
 
-private theorem chainSliceLoop_eq (bytes : ByteArray) (base effLen : Nat)
+private theorem chainAndFinalizeLeaf_eq (bytes : ByteArray) (base effLen : Nat)
     (hBound : base + effLen ≤ bytes.size) :
-    ∀ (n : Nat) (h : Digest64) (tLo tHi : UInt64) (startIdx : Nat),
-      chainSliceLoop bytes base effLen hBound h tLo tHi startIdx n =
-        chainBlocks h (fun i => bytesBlock (bytes.extract base (base + effLen)) (128 * i))
-          tLo tHi startIdx n
-  | 0, _, _, _, _ => rfl
-  | n + 1, h, tLo, tHi, startIdx => by
-    unfold chainSliceLoop chainBlocks
-    simp only [compressSliceBlock_eq]
-    exact chainSliceLoop_eq bytes base effLen hBound n _ _ _ (startIdx + 1)
+    ∀ (n : Nat) (h : Digest64) (tLo tHi : UInt64) (startIdx : Nat)
+      (hOff : 128 * startIdx + 128 * n ≤ effLen),
+      chainAndFinalizeLeaf bytes base effLen hBound
+          h.w0 h.w1 h.w2 h.w3 h.w4 h.w5 h.w6 h.w7 tLo tHi (128 * startIdx) n hOff =
+        let (hPre, tLoPre, tHiPre) :=
+          chainBlocks h (fun i => bytesBlock (bytes.extract base (base + effLen)) (128 * i))
+            tLo tHi startIdx n
+        let (tLoF, tHiF) := addCounter tLoPre tHiPre (effLen - 128 * (startIdx + n)).toUInt64
+        compress hPre (bytesBlock (bytes.extract base (base + effLen)) (128 * (startIdx + n)))
+          tLoF tHiF true
+  | 0, h, tLo, tHi, startIdx, _ => by
+    unfold chainAndFinalizeLeaf chainBlocks addCounter
+    simp only [Nat.add_zero]
+    exact compressSliceBlockUnboxed_eq h bytes base effLen (128 * startIdx) hBound _ _ true
+  | n + 1, h, tLo, tHi, startIdx, hOff => by
+    unfold chainAndFinalizeLeaf chainBlocks addCounter
+    dsimp only
+    let tLo' := tLo + 128
+    let tHi' := if tLo' < tLo then tHi + 1 else tHi
+    let m : Block := bytesBlock (bytes.extract base (base + effLen)) (128 * startIdx)
+    have hw : ∀ (k : Nat) (hk : k + 8 ≤ 128),
+        word64SliceFull bytes (base + 128 * startIdx + k) (by omega) =
+          word64 (bytes.extract base (base + effLen)) (128 * startIdx + k) := by
+      intro k hk
+      have hidx : base + 128 * startIdx + k = base + (128 * startIdx + k) := by omega
+      have h1 := word64SliceFull_eq_word64_extract bytes base effLen (128 * startIdx + k) hBound (by omega)
+      simpa [hidx] using h1
+    have hw0 : word64SliceFull bytes (base + 128 * startIdx) (by omega) =
+        word64 (bytes.extract base (base + effLen)) (128 * startIdx) := by
+      simpa using hw 0 (by omega)
+    rw [hw0, hw 8 (by omega), hw 16 (by omega), hw 24 (by omega),
+      hw 32 (by omega), hw 40 (by omega), hw 48 (by omega), hw 56 (by omega),
+      hw 64 (by omega), hw 72 (by omega), hw 80 (by omega), hw 88 (by omega),
+      hw 96 (by omega), hw 104 (by omega), hw 112 (by omega), hw 120 (by omega)]
+    have hk := compressFastK_eq h m tLo' tHi' false
+      (fun h0' h1' h2' h3' h4' h5' h6' h7' =>
+        chainAndFinalizeLeaf bytes base effLen hBound
+          h0' h1' h2' h3' h4' h5' h6' h7' tLo' tHi' (128 * startIdx + 128) n (by omega))
+    refine Eq.trans hk ?_
+    have hNextOff : 128 * startIdx + 128 = 128 * (startIdx + 1) := by omega
+    have hNextSum : startIdx + (n + 1) = (startIdx + 1) + n := by omega
+    have hCongr : ∀ (o1 o2 : Nat) (h1 : o1 + 128 * n ≤ effLen) (h2 : o2 + 128 * n ≤ effLen),
+        o1 = o2 →
+        ∀ a0 a1 a2 a3 a4 a5 a6 a7,
+        chainAndFinalizeLeaf bytes base effLen hBound a0 a1 a2 a3 a4 a5 a6 a7 tLo' tHi' o1 n h1 =
+        chainAndFinalizeLeaf bytes base effLen hBound a0 a1 a2 a3 a4 a5 a6 a7 tLo' tHi' o2 n h2 := by
+      rintro o1 _ h1 h2 rfl a0 a1 a2 a3 a4 a5 a6 a7; rfl
+    refine Eq.trans (hCongr (128 * startIdx + 128) (128 * (startIdx + 1)) _ (by omega) hNextOff _ _ _ _ _ _ _ _) ?_
+    have hih := chainAndFinalizeLeaf_eq bytes base effLen hBound n
+      (compress h m tLo' tHi' false) tLo' tHi' (startIdx + 1) (by omega)
+    dsimp only [m] at hih
+    simpa only [hNextSum, addCounter, tLo', tHi'] using hih
 
 private theorem u64_reassemble (w : UInt64) :
     w.toUInt8.toUInt64
@@ -581,15 +686,29 @@ private theorem hashLeafSliceFast_eq (bytes : ByteArray) (base effLen : Nat)
     have hz := compressFast_eq h0 Block.zero 0 0 true
     dsimp only [Block.zero] at hz
     exact hz
-  · rw [chainSliceLoop_eq]
-    cases chainBlocks h0 (fun i => bytesBlock (bytes.extract base (base + effLen)) (128 * i)) 0 0 0 ((effLen - 1) / 128) with
-    | mk hPre rest =>
-      cases rest with
-      | mk tLoPre tHiPre =>
-        dsimp only
-        cases addCounter tLoPre tHiPre (effLen - 128 * ((effLen - 1) / 128)).toUInt64 with
-        | mk tLoF tHiF =>
-          exact compressSliceBlock_eq hPre bytes base effLen (128 * ((effLen - 1) / 128)) hBound tLoF tHiF true
+  · next hne =>
+    have h0w : h0.w0 = h0Init512 ∧ h0.w1 = iv1 ∧ h0.w2 = iv2 ∧ h0.w3 = iv3 ∧
+        h0.w4 = (iv4 ^^^ idx) ∧
+        h0.w5 = (iv5 ^^^ (effLen.toUInt32.toUInt64 ||| ((if isRoot = true then (1 : UInt64) else 0) <<< 32))) ∧
+        h0.w6 = h6Leaf ∧ h0.w7 = h7Leaf := by
+      rw [← hInit]; exact ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
+    split
+    · next hle128 =>
+      have hdiv0 : (effLen - 1) / 128 = 0 := by omega
+      rw [hdiv0]
+      unfold chainBlocks addCounter
+      simp only [Nat.mul_zero, Nat.sub_zero, UInt64.zero_add]
+      have hNotLt : ¬ (effLen.toUInt64 < (0 : UInt64)) := by
+        intro hlt
+        exact absurd hlt (by simp [UInt64.lt_iff_toNat_lt])
+      simp only [hNotLt, ↓reduceIte]
+      rw [← h0w.1, ← h0w.2.1, ← h0w.2.2.1, ← h0w.2.2.2.1, ← h0w.2.2.2.2.1, ← h0w.2.2.2.2.2.1,
+        ← h0w.2.2.2.2.2.2.1, ← h0w.2.2.2.2.2.2.2]
+      exact compressSliceBlockUnboxed_eq h0 bytes base effLen 0 hBound effLen.toUInt64 0 true
+    · rw [← h0w.1, ← h0w.2.1, ← h0w.2.2.1, ← h0w.2.2.2.1, ← h0w.2.2.2.2.1, ← h0w.2.2.2.2.2.1,
+        ← h0w.2.2.2.2.2.2.1, ← h0w.2.2.2.2.2.2.2]
+      have hcf := chainAndFinalizeLeaf_eq bytes base effLen hBound ((effLen - 1) / 128) h0 0 0 0 (by omega)
+      simpa only [Nat.mul_zero, Nat.zero_add] using hcf
 
 private theorem hashNodeFast_eq (left right : Digest64) (isRoot : Bool) :
     hashNodeFast left right isRoot = hashNode left right isRoot := by
