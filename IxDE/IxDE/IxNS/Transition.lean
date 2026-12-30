@@ -2,6 +2,7 @@ import Ix.Address
 import Ix.TagRegistry
 import Ix.Version
 import Ix.Crypto.Blake2b512
+import Ix.Cert.Whir.BoundVerifier
 import IxDE.IxNS.Hcbpt
 import IxDE.IxNS.Types
 import IxDE.IxNS.Auth
@@ -12,14 +13,17 @@ import IxDE.IxNS.Auth
 Implements fail-closed verification and pure-Lean combinators for **IxNS Phase-2**
 (`docs/0.7-ixns-plan.md` §§1.2, 2.1, 6.2):
 
-1. **Pluggable, Fail-Closed `TransitionProofVerifier` (`P0-1` & `P2-4`):**
-   - `failClosedTransitionProofVerifier` AND `defaultTransitionProofVerifier` default ALL succinct
-     verification hooks (`evalClaimStark`, `certiWhirF904`, `certiWhirF905`) to **unconditional
-     fail-closed rejection (`fun _ _ _ => false`)**, matching `Ix.Cert.MultiStark.V7PureVerifier`
-     on `Ix 0.7` until Option D2 v2 `Ix.Cert.Whir.BoundVerifier.verifyBoundWhirEnvelopeV2Bytes`
-     syncs from `0.6.0-rc1` and is wired in with pinned non-zero inner VK + `transitionStatementDigest`
-     circuit binding! NEVER calls the retired unbound v1 PCS-only `Ix.Cert.V7.WhirEnvelope` /
-     raw `Cryptix.CertiWHIR.verifyMulti` path!
+1. **Pluggable, Fail-Closed `TransitionProofVerifier` Wired onto Real Option D2 v2 `BoundVerifier`:**
+   - `failClosedTransitionProofVerifier` rejects ALL succinct proofs and local executions unconditionally.
+   - `defaultTransitionProofVerifier` wires `certiWhirF904` and `certiWhirF905` directly onto the real
+     pure-Lean zero-FFI **`Ix.Cert.Whir.BoundVerifier.verifyBoundWhirEnvelopeV2Bytes`** (`requirePinnedVk := true`,
+     compiled `Cryptix.CertiWHIR.WhirVerTables` production Hop-4 schedules), strictly enforcing:
+     - non-zero pinned `vkDigest` matching `hdr.innerVkDigest64` (`isPinnedAggrV7Vk64`),
+     - canonical domain-separated `transitionWhirClaimsBytes stmtDig` binding `transitionStatementDigest`
+       (`fnAddr, ctx, oldState, newState, witnessHash`) to `hdr.claimDigest64` (ZERO cross-transition replay!),
+     - strict mode parity (`certiWhirF904` → `hdr.zk = false`, `< 512,000 B`; `certiWhirF905` → `hdr.zk = true`, `< 560,000 B`),
+     - fail-closed rejection of retired Protocol `v6` and retired unbound `v1` PCS-only stubs!
+   - `evalClaimStark` remains fail-closed (`fun _ _ _ => false`) until the `EvalClaim` STARK circuit lands.
    - Rejects `vkDigest == Address.zero` fail-closed (`P2-4`).
    - `.localFuelBounded` is STRICTLY restricted to `.in.<sub...>` inside a local overlay
      (`isLocalOverlay = true`), unconditionally rejected on bare `.in` and ALL non-`.in.*` zones
@@ -78,19 +82,52 @@ structure TransitionProofVerifier where
 /-- Unconditionally fail-closed verifier rejecting ALL succinct proofs and ALL local executions. -/
 def failClosedTransitionProofVerifier : TransitionProofVerifier := {}
 
-/-- Production default fail-closed `TransitionProofVerifier` (`P0-1`):
-    - `verifyEvalClaimStark`, `verifyCertiWhirF904`, and `verifyCertiWhirF905` ALL default to
-      **fail-closed (`fun _ _ _ => false`)**! Once `0.6.0-rc1` Option D2 v2 syncs to `Ix 0.7`,
-      `certiWhirF904` / `certiWhirF905` wire directly to
-      `Ix.Cert.Whir.BoundVerifier.verifyBoundWhirEnvelopeV2Bytes` binding both `vkDigest` and
-      `transitionStatementDigest` inside the Hop-4 STARK verifier circuit (NEVER calling the
-      retired unbound v1 PCS-only `Ix.Cert.V7.WhirEnvelope` / raw `Cryptix.CertiWHIR.verifyMulti`!).
+/-- Domain-separated Option D2 narrow-tiling bus code for IxNS programmable zone transitions
+    (`0x49584E53` = ASCII `"IXNS"`, `< Goldilocks.ORDER`, strictly disjoint from Hop 2.5 `1`,
+    `.ix.cert` ACC `0x43455254`, and `.ixffi` ACC `0x46464900`). -/
+def IXNS_TRANSITION_WHIR_BUS_CODE : UInt64 := 0x49584E53
+
+/-- Encode a 64-byte `transitionStatementDigest` losslessly into the canonical `176 B` `W = 20`
+    bincode `Vec<Vec<Val>>` narrow claim row `[IXNS_TRANSITION_WHIR_BUS_CODE, w0..w15, 0, 0, 0]`
+    verified by `Ix.Cert.Whir.BoundVerifier.verifyBoundWhirEnvelopeV2Bytes`. -/
+def transitionWhirClaimsBytes (stmtDig : Address) : Except String ByteArray :=
+  Ix.Cert.Whir.BoundVerifier.narrowClaimsBytesOfDigest64 IXNS_TRANSITION_WHIR_BUS_CODE stmtDig.hash
+
+/-- Production pure-Lean zero-FFI Option D2 v2 `CertiWHIR` verifier for programmable IxNS zone
+    transitions, delegating directly to `Ix.Cert.Whir.BoundVerifier.verifyBoundWhirEnvelopeV2Bytes`
+    (`requirePinnedVk := true`, compiled `Cryptix.CertiWHIR.WhirVerTables` production schedules):
+    - Rejects malformed or `Address.zero` `vkDigest` and malformed `stmtDig` fail-closed.
+    - Encodes `stmtDig = transitionStatementDigest(fnAddr, ctx, oldState, newState, witnessHash)`
+      via `transitionWhirClaimsBytes` so `hdr.claimDigest64` cryptographically binds the exact
+      transition statement inside the verified Hop-4 STARK circuit (ZERO cross-transition replay!).
+    - Strictly enforces `hdr.zk == expectZk` (`certiWhirF904` → `.transparent` `< 512,000 B`,
+      `certiWhirF905` → `.zk` `< 560,000 B`) and rejects unbound `v1` stubs and unpinned VKs! -/
+def verifyCertiWhirV2Transition (expectZk : Bool) (vkDigest stmtDig : Address)
+    (envBytes : ByteArray) : Bool :=
+  if vkDigest.hash.size != 64 || vkDigest == Address.zero || stmtDig.hash.size != 64 then
+    false
+  else
+    match transitionWhirClaimsBytes stmtDig with
+    | .error _ => false
+    | .ok claimsBytes =>
+      match Ix.Cert.Whir.BoundVerifier.verifyBoundWhirEnvelopeV2Bytes
+          vkDigest.hash claimsBytes envBytes with
+      | .error _ => false
+      | .ok hdr => hdr.zk == expectZk
+
+/-- Production default `TransitionProofVerifier`:
+    - `verifyCertiWhirF904` and `verifyCertiWhirF905` wire directly onto real pure-Lean Option D2 v2
+      `Ix.Cert.Whir.BoundVerifier.verifyBoundWhirEnvelopeV2Bytes` (`requirePinnedVk := true`,
+      strict `hdr.zk == expectZk`, strict `< 512,000 B` / `< 560,000 B` caps, exact `vkDigest` +
+      `transitionStatementDigest` binding — NEVER calling the retired unbound `v1` PCS path!).
+    - `verifyEvalClaimStark` remains unconditionally fail-closed (`fun _ _ _ => false`) until the
+      `EvalClaim` STARK circuit lands.
     - `evalLocalBounded` fails closed (`none`) unless an explicit `.in.<sub...>` local registry is supplied.
-    - Explicit callbacks may be injected for future `BoundVerifier` integration and unit tests. -/
+    - Explicit callbacks may be injected for unit tests and specialized verifier harnesses. -/
 def defaultTransitionProofVerifier
     (evalClaimVerifier : Address → Address → ByteArray → Bool := fun _ _ _ => false)
-    (certiWhirF904Verifier : Address → Address → ByteArray → Bool := fun _ _ _ => false)
-    (certiWhirF905Verifier : Address → Address → ByteArray → Bool := fun _ _ _ => false)
+    (certiWhirF904Verifier : Address → Address → ByteArray → Bool := verifyCertiWhirV2Transition false)
+    (certiWhirF905Verifier : Address → Address → ByteArray → Bool := verifyCertiWhirV2Transition true)
     (localFnRegistry : List (Address × ZoneTransitionFn) := []) :
     TransitionProofVerifier where
   verifyEvalClaimStark := evalClaimVerifier

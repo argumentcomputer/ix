@@ -1759,7 +1759,37 @@ private def testPhase2ProgrammableTransitions : IO Unit := do
     evalLocalBounded     := fun _ _ _ _ _ _ => some true
   }
   let prodDefVer := defaultTransitionProofVerifier
-  check "D09-10b: Fail-closed proof verification (`P0-1` default rejects ALL succinct modes; `P2-4` rejects Address.zero VK/fnAddr!)"
+  -- Real Option D2 v2 negative controls on `defaultTransitionProofVerifier` (`BoundVerifier`):
+  let pinnedVkD := Ix.Cert.Whir.PinnedAggrV7Program.hop25Tiling2V7A.vkDigest64
+  let pinnedVkAddr : Address := ⟨pinnedVkD.toBytes⟩
+  let otherPinnedVkAddr : Address := ⟨Ix.Cert.Whir.PinnedAggrV7Program.hop25Tiling2V7C.vkDigest64.toBytes⟩
+  let goodClaimsBytes ← expectOk "transitionWhirClaimsBytes" (transitionWhirClaimsBytes goodStmt)
+  let goodClBytes ← expectOk "v7ClaimDigest64OfBytes"
+    (Ix.Cert.MultiStark.V7PureVerifier.v7ClaimDigest64OfBytes goodClaimsBytes)
+  let goodClD := (Ix.Crypto.Blake2b512.Digest64.ofBytes? goodClBytes).getD Ix.Crypto.Blake2b512.Digest64.zero
+  let otherStmt ← expectOk "otherStmt" (transitionStatementDigest fnAddr goodCtx goodEv.oldState (addrOf "replay-target") witHash)
+  let otherClaimsBytes ← expectOk "otherClaimsBytes" (transitionWhirClaimsBytes otherStmt)
+  let otherClBytes ← expectOk "otherClBytes"
+    (Ix.Cert.MultiStark.V7PureVerifier.v7ClaimDigest64OfBytes otherClaimsBytes)
+  let otherClD := (Ix.Crypto.Blake2b512.Digest64.ofBytes? otherClBytes).getD Ix.Crypto.Blake2b512.Digest64.zero
+  let mkSynthD2 (zk : Bool) (vkD clD : Ix.Crypto.Blake2b512.Digest64) : ByteArray :=
+    let hdr := Ix.Cert.Whir.WhirEnvelopeHeaderV2.mkProd zk .cdhz25 .s1 vkD clD false Ix.Cert.Whir.whirProdLogN
+    let hBytes := match hdr.encode true with | .ok b => b | .error _ => ByteArray.empty
+    let hdr4 := Ix.Cert.Whir.whirModeHeader4 zk
+    let air := hdr4 ++ ByteArray.mk #[0x11, 0x22, 0x33, 0x44]
+    let whir := hdr4 ++ ByteArray.mk #[0x55, 0x66, 0x77, 0x88]
+    let inner := match Ix.Cert.Whir.packHop4InnerEnvelope zk air whir with | .ok b => b | .error _ => ByteArray.empty
+    hBytes ++ inner
+  let synthF904 := mkSynthD2 false pinnedVkD goodClD
+  let synthF905 := mkSynthD2 true pinnedVkD goodClD
+  let replayF905 := mkSynthD2 true pinnedVkD otherClD
+  let tamperedF905 := synthF905.set! (synthF905.size - 1) ((synthF905.get! (synthF905.size - 1)) ^^^ 0x01)
+  let v1StubF905 := synthF905.set! 11 0x01
+  let v6Retired := "IXSTARK6\x00".toUTF8 ++ synthF905
+  let pinnedF904Del := { customAlgDel with covenant := { customAlgDel.covenant with transitionPolicy := .custom fnAddr (.certiWhirF904 pinnedVkAddr) } }
+  let pinnedF905Del := { customAlgDel with covenant := { customAlgDel.covenant with transitionPolicy := .custom fnAddr (.certiWhirF905 pinnedVkAddr) } }
+  let wrongPinnedF905Del := { customAlgDel with covenant := { customAlgDel.covenant with transitionPolicy := .custom fnAddr (.certiWhirF905 otherPinnedVkAddr) } }
+  check "D09-10b: Fail-closed proof verification (Real Option D2 v2 BoundVerifier rejects tampered/wrong-VK/replay/mode-mismatch/v1/v6; evalClaimStark fail-closed; Address.zero rejected!)"
     ((match validateCustomTransition parentCp [mathlibAnc] customAlgDel oldTrie0 [] emptyProofEv
               [cleanBind] false prodDefVer testOnlyClaimVerifier with
       | .error .emptyProofPayload => true | _ => false) &&
@@ -1772,6 +1802,30 @@ private def testPhase2ProgrammableTransitions : IO Unit := do
      (match validateCustomTransition parentCp [mathlibAnc] evalDel oldTrie0 [] evalEv
               [cleanBind] false prodDefVer testOnlyClaimVerifier with
       | .error (.invalidTransitionProof _) => true | _ => false) &&
+     -- Real Option D2 v2 BoundVerifier negative controls:
+     -- (1) Tampered / synthetic Option D2 v2 F9 04 & F9 05 bytes fail Hop-4 verification!
+     (match validateCustomTransition parentCp [mathlibAnc] pinnedF904Del oldTrie0 []
+              { goodEv with proofEnvelope := .certiWhirF904 synthF904 } [cleanBind] false prodDefVer testOnlyClaimVerifier with
+      | .error (.invalidTransitionProof _) => true | _ => false) &&
+     (match validateCustomTransition parentCp [mathlibAnc] pinnedF905Del oldTrie0 []
+              { goodEv with proofEnvelope := .certiWhirF905 tamperedF905 } [cleanBind] false prodDefVer testOnlyClaimVerifier with
+      | .error (.invalidTransitionProof _) => true | _ => false) &&
+     -- (2) Wrong pinned VK & unpinned VK & Address.zero VK rejected!
+     (match validateCustomTransition parentCp [mathlibAnc] wrongPinnedF905Del oldTrie0 []
+              { goodEv with proofEnvelope := .certiWhirF905 synthF905 } [cleanBind] false prodDefVer testOnlyClaimVerifier with
+      | .error (.invalidTransitionProof _) => true | _ => false) &&
+     (!prodDefVer.verifyCertiWhirF905 vkAddr goodStmt synthF905) &&
+     (!prodDefVer.verifyCertiWhirF905 Address.zero goodStmt synthF905) &&
+     -- (3) Wrong transitionStatementDigest (cross-transition replay) rejected!
+     (match validateCustomTransition parentCp [mathlibAnc] pinnedF905Del oldTrie0 []
+              { goodEv with proofEnvelope := .certiWhirF905 replayF905 } [cleanBind] false prodDefVer testOnlyClaimVerifier with
+      | .error (.invalidTransitionProof _) => true | _ => false) &&
+     -- (4) F9 04 / F9 05 mode mismatch rejected at both envelope & BoundVerifier layers!
+     (!prodDefVer.verifyCertiWhirF904 pinnedVkAddr goodStmt synthF905) &&
+     (!prodDefVer.verifyCertiWhirF905 pinnedVkAddr goodStmt synthF904) &&
+     -- (5) Retired unbound v1 PCS stub & retired v6 prefix rejected fail-closed!
+     (!prodDefVer.verifyCertiWhirF905 pinnedVkAddr goodStmt v1StubF905) &&
+     (!prodDefVer.verifyCertiWhirF905 pinnedVkAddr goodStmt v6Retired) &&
      (match validateCustomTransition parentCp [mathlibAnc] zeroVkDel oldTrie0 [] goodEv
               [cleanBind] false alwaysTrueVer testOnlyClaimVerifier with
       | .error (.malformedAddress "vkDigest") => true | _ => false) &&

@@ -436,6 +436,28 @@ def verifyBoundWhirEnvelopeV2Custom
     envelopeBytes := envelope.size
   }
 
+/-- Pure-Lean deterministic narrow-tiling `W = 20` claim encoder from any 64-byte digest:
+unpacks all 16 little-endian `u32` words of `digest64` (each `< 2^32 < Goldilocks.ORDER`)
+and encodes the canonical 1-row `176 B` bincode `Vec<Vec<Val>>` `[busCode, w0..w15, 0, 0, 0]`.
+Distinct non-zero `busCode`s domain-separate Hop 2.5 (`1`), IxNS transitions (`0x49584E53`),
+`.ix.cert` WHIR ACC (`0x43455254`), and `.ixffi` WHIR ACC (`0x46464900`). -/
+def narrowClaimsBytesOfDigest64 (busCode : UInt64) (digest64 : ByteArray) :
+    Except String ByteArray := do
+  if busCode == 0 || busCode.toNat ≥ 0xFFFFFFFF00000001 then
+    throw s!"invalid narrow claims bus_code {busCode}"
+  if digest64.size ≠ 64 then
+    throw s!"narrowClaimsBytesOfDigest64 requires 64-byte digest, got {digest64.size} bytes"
+  let mut out := Ix.Crypto.Blake2b512.pushWord64 ByteArray.empty 1
+  out := Ix.Crypto.Blake2b512.pushWord64 out 20
+  out := Ix.Crypto.Blake2b512.pushWord64 out busCode
+  for i in [0:16] do
+    let w32 := readU32LE digest64 (4 * i)
+    out := Ix.Crypto.Blake2b512.pushWord64 out w32.toUInt64
+  out := Ix.Crypto.Blake2b512.pushWord64 out 0
+  out := Ix.Crypto.Blake2b512.pushWord64 out 0
+  out := Ix.Crypto.Blake2b512.pushWord64 out 0
+  pure out
+
 /-- Pure-Lean deterministic `Hop 2.5` narrow-tiling claim derivation (`W = 20`, 1 row):
 hashes canonical bincode `innerClaimsBytes` (`Vec<Vec<Val>>`) via
 `Ix.Cert.MultiStark.V7PureVerifier.v7ClaimDigest64OfBytes` (`64 B`), unpacks all 16
@@ -447,18 +469,7 @@ def hop25NarrowClaimsBytes (busCode : UInt64 := 1) (innerClaimsBytes : ByteArray
   if busCode == 0 || busCode.toNat ≥ 0xFFFFFFFF00000001 then
     throw s!"invalid Hop 2.5 bus_code {busCode}"
   let innerDigest ← Ix.Cert.MultiStark.V7PureVerifier.v7ClaimDigest64OfBytes innerClaimsBytes
-  if innerDigest.size ≠ 64 then
-    throw s!"internal error: v7ClaimDigest64OfBytes returned {innerDigest.size} bytes"
-  let mut out := Ix.Crypto.Blake2b512.pushWord64 ByteArray.empty 1
-  out := Ix.Crypto.Blake2b512.pushWord64 out 20
-  out := Ix.Crypto.Blake2b512.pushWord64 out busCode
-  for i in [0:16] do
-    let w32 := readU32LE innerDigest (4 * i)
-    out := Ix.Crypto.Blake2b512.pushWord64 out w32.toUInt64
-  out := Ix.Crypto.Blake2b512.pushWord64 out 0
-  out := Ix.Crypto.Blake2b512.pushWord64 out 0
-  out := Ix.Crypto.Blake2b512.pushWord64 out 0
-  pure out
+  narrowClaimsBytesOfDigest64 busCode innerDigest
 
 /-- Production pure-Lean zero-FFI `V7Backend.verifyWhirV2Envelope` entrypoint using live
 `defaultBoundHop4Backend` (`prodWhirVerHop4Backend`, compiled `WhirVerTables`) and mandatory
@@ -678,14 +689,87 @@ theorem verifyBoundWhirEnvelopeV2With_fail_closed_unlinked (backend : BoundHop4B
     rw [hunlinked] at hl
     cases hl
 
+/-- Kernel-checked: ANY envelope accepted by `verifyBoundWhirEnvelopeV2With` cryptographically
+binds `res.header.claimDigest64` to `v7ClaimDigest64OfBytes claimsBytes`. -/
+theorem verifyBoundWhirEnvelopeV2With_binds_claim {backend : BoundHop4Backend}
+    {expectedInnerVkDigest64 claimsBytes envelope : ByteArray}
+    {requirePinnedVk : Bool} {res : VerifiedWhirV2Envelope}
+    (hacc : verifyBoundWhirEnvelopeV2With backend expectedInnerVkDigest64 claimsBytes envelope
+      requirePinnedVk = .ok res) :
+    ∃ clBytes expectedCl,
+      Ix.Cert.MultiStark.V7PureVerifier.v7ClaimDigest64OfBytes claimsBytes = .ok clBytes ∧
+      Digest64.ofBytes? clBytes = some expectedCl ∧
+      res.header.claimDigest64 = expectedCl := by
+  unfold verifyBoundWhirEnvelopeV2With at hacc
+  simp only [bind, Except.bind, pure, Except.pure, throw, throwThe, MonadExceptOf.throw] at hacc
+  split at hacc; · cases hacc
+  split at hacc; · cases hacc
+  cases hdec : (WhirEnvelopeHeaderV2.decodeEnvelope envelope true true).mapError
+      (fun e => s!"CertiWHIR v2 envelope header validation failed: {reprStr e}") with
+  | error e => simp [hdec] at hacc
+  | ok pair =>
+    rcases pair with ⟨hdr, innerBody⟩
+    simp only [hdec] at hacc
+    cases hvkOpt : Digest64.ofBytes? expectedInnerVkDigest64 with
+    | none => simp [hvkOpt] at hacc
+    | some expectedVk =>
+      simp only [hvkOpt] at hacc
+      split at hacc; · cases hacc
+      split at hacc; · cases hacc
+      cases hclOpt : Ix.Cert.MultiStark.V7PureVerifier.v7ClaimDigest64OfBytes claimsBytes with
+      | error e => simp [hclOpt] at hacc
+      | ok clBytes =>
+        simp only [hclOpt] at hacc
+        cases hclDec : Digest64.ofBytes? clBytes with
+        | none => simp [hclDec] at hacc
+        | some expectedCl =>
+          simp only [hclDec] at hacc
+          split at hacc
+          · cases hacc
+          · rename_i hclNe
+            have hclEq : hdr.claimDigest64 = expectedCl := Decidable.of_not_not hclNe
+            cases hunpack : (unpackHop4InnerEnvelope innerBody hdr.zk (some innerBody.size)).mapError
+                (fun e => s!"CertiWHIR v2 inner Hop-4 envelope framing invalid: {reprStr e}") with
+            | error e => simp [hunpack] at hacc
+            | ok _ =>
+              simp only [hunpack] at hacc
+              split at hacc
+              · split at hacc
+                · have hhdr : res.header = hdr := by
+                    cases hbr : hdr.viaM24Bridge <;>
+                      cases hzk : hdr.zk <;>
+                      simp only [hbr, hzk, Bool.false_eq_true, ↓reduceIte] at hacc <;>
+                      split at hacc <;> cases hacc <;> rfl
+                  exact ⟨clBytes, expectedCl, rfl, hclDec, hhdr ▸ hclEq⟩
+                · cases hacc
+              · cases hacc
+
+/-- Kernel-checked: any `v1` unbound PCS stub prefix is unconditionally rejected by
+`verifyBoundWhirEnvelopeV2With` (and hence by `verifyBoundWhirEnvelopeV2Bytes`). -/
+theorem verifyBoundWhirEnvelopeV2With_rejects_v1_stub (backend : BoundHop4Backend)
+    (expectedInnerVkDigest64 claimsBytes envelope : ByteArray) (requirePinnedVk : Bool)
+    (hv1 : isWhirV1EnvelopePrefix envelope = true) :
+    (verifyBoundWhirEnvelopeV2With backend expectedInnerVkDigest64 claimsBytes envelope
+      requirePinnedVk).isOk = false := by
+  unfold verifyBoundWhirEnvelopeV2With
+  simp only [bind, Except.bind, throw, throwThe, MonadExceptOf.throw, hv1, ↓reduceIte]
+  split <;> rfl
+
 /-- Kernel-checked: production `verifyBoundWhirEnvelopeV2Bytes` strictly enforces the mode-aware
-byte cap (`< 512,000 B` Transparent / `< 560,000 B` ZK) and binds a frozen pinned
-`aggregation-v7{,-a,-c}-vk64` digest. -/
-theorem verifyBoundWhirEnvelopeV2Bytes_strict_cap_and_pinned
+byte cap (`< 512,000 B` Transparent / `< 560,000 B` ZK), binds a frozen pinned
+`aggregation-v7{,-a,-c}` / `hop25-tiling2-v7-{a,c}` VK digest matching `expectedInnerVkDigest64`,
+and binds `hdr.claimDigest64` to `v7ClaimDigest64OfBytes claimsBytes`. -/
+theorem verifyBoundWhirEnvelopeV2Bytes_binds_vk_and_claim
     {expectedInnerVkDigest64 claimsBytes envelope : ByteArray} {hdr : WhirEnvelopeHeaderV2}
     (hacc : verifyBoundWhirEnvelopeV2Bytes expectedInnerVkDigest64 claimsBytes envelope = .ok hdr) :
     envelope.size < whirMaxEnvelopeBytesForMode hdr.zk ∧
-    isPinnedAggrV7Vk64 hdr.innerVkDigest64 = true := by
+    isPinnedAggrV7Vk64 hdr.innerVkDigest64 = true ∧
+    (∃ expectedVk, Digest64.ofBytes? expectedInnerVkDigest64 = some expectedVk ∧
+      hdr.innerVkDigest64 = expectedVk) ∧
+    (∃ clBytes expectedCl,
+      Ix.Cert.MultiStark.V7PureVerifier.v7ClaimDigest64OfBytes claimsBytes = .ok clBytes ∧
+      Digest64.ofBytes? clBytes = some expectedCl ∧
+      hdr.claimDigest64 = expectedCl) := by
   unfold verifyBoundWhirEnvelopeV2Bytes at hacc
   simp only [bind, Except.bind, pure, Except.pure] at hacc
   cases h0 : verifyBoundWhirEnvelopeV2With defaultBoundHop4Backend
@@ -694,8 +778,61 @@ theorem verifyBoundWhirEnvelopeV2Bytes_strict_cap_and_pinned
   | ok res =>
     simp [h0] at hacc
     subst hacc
-    exact ⟨verifyBoundWhirEnvelopeV2With_strict_cap h0,
-      (verifyBoundWhirEnvelopeV2With_binds_pinned_vk h0).1⟩
+    obtain ⟨hlt, _, _, ⟨expectedVk, hopt, hvkEq, _, _, _⟩, _⟩ :=
+      verifyBoundWhirEnvelopeV2With_invariants h0
+    exact ⟨hlt, (verifyBoundWhirEnvelopeV2With_binds_pinned_vk h0).1,
+      ⟨expectedVk, hopt, hvkEq⟩, verifyBoundWhirEnvelopeV2With_binds_claim h0⟩
+
+/-- Kernel-checked: production `verifyBoundWhirEnvelopeV2Bytes` strictly enforces the mode-aware
+byte cap (`< 512,000 B` Transparent / `< 560,000 B` ZK) and binds a frozen pinned
+`aggregation-v7{,-a,-c}-vk64` digest. -/
+theorem verifyBoundWhirEnvelopeV2Bytes_strict_cap_and_pinned
+    {expectedInnerVkDigest64 claimsBytes envelope : ByteArray} {hdr : WhirEnvelopeHeaderV2}
+    (hacc : verifyBoundWhirEnvelopeV2Bytes expectedInnerVkDigest64 claimsBytes envelope = .ok hdr) :
+    envelope.size < whirMaxEnvelopeBytesForMode hdr.zk ∧
+    isPinnedAggrV7Vk64 hdr.innerVkDigest64 = true := by
+  obtain ⟨hlt, hpin, _, _⟩ := verifyBoundWhirEnvelopeV2Bytes_binds_vk_and_claim hacc
+  exact ⟨hlt, hpin⟩
+
+/-- Kernel-checked: production `verifyBoundWhirEnvelopeV2Bytes` unconditionally rejects `v1` stubs. -/
+theorem verifyBoundWhirEnvelopeV2Bytes_rejects_v1_stub
+    (expectedInnerVkDigest64 claimsBytes envelope : ByteArray)
+    (hv1 : isWhirV1EnvelopePrefix envelope = true) :
+    (verifyBoundWhirEnvelopeV2Bytes expectedInnerVkDigest64 claimsBytes envelope).isOk = false := by
+  unfold verifyBoundWhirEnvelopeV2Bytes
+  have h := verifyBoundWhirEnvelopeV2With_rejects_v1_stub defaultBoundHop4Backend
+    expectedInnerVkDigest64 claimsBytes envelope true hv1
+  cases h0 : verifyBoundWhirEnvelopeV2With defaultBoundHop4Backend
+      expectedInnerVkDigest64 claimsBytes envelope true with
+  | error e => rfl
+  | ok res => simp [h0, Except.isOk, Except.toBool] at h
+
+/-- Kernel-checked: production `verifyBoundWhirEnvelopeV2Bytes` rejects oversized envelopes (`≥ 560,000 B`). -/
+theorem verifyBoundWhirEnvelopeV2Bytes_rejects_oversized
+    (expectedInnerVkDigest64 claimsBytes envelope : ByteArray)
+    (hbig : envelope.size ≥ whirMaxEnvelopeBytes) :
+    (verifyBoundWhirEnvelopeV2Bytes expectedInnerVkDigest64 claimsBytes envelope).isOk = false := by
+  unfold verifyBoundWhirEnvelopeV2Bytes
+  have h := verifyBoundWhirEnvelopeV2With_rejects_oversized defaultBoundHop4Backend
+    expectedInnerVkDigest64 claimsBytes envelope true hbig
+  cases h0 : verifyBoundWhirEnvelopeV2With defaultBoundHop4Backend
+      expectedInnerVkDigest64 claimsBytes envelope true with
+  | error e => rfl
+  | ok res => simp [h0, Except.isOk, Except.toBool] at h
+
+/-- Kernel-checked: production `verifyBoundWhirEnvelopeV2Bytes` rejects unpinned VKs. -/
+theorem verifyBoundWhirEnvelopeV2Bytes_rejects_unpinned_vk
+    (expectedInnerVkDigest64 claimsBytes envelope : ByteArray)
+    (hunpinned : ∀ d, Digest64.ofBytes? expectedInnerVkDigest64 = some d →
+      isPinnedAggrV7Vk64 d = false) :
+    (verifyBoundWhirEnvelopeV2Bytes expectedInnerVkDigest64 claimsBytes envelope).isOk = false := by
+  unfold verifyBoundWhirEnvelopeV2Bytes
+  have h := verifyBoundWhirEnvelopeV2With_rejects_unpinned_vk defaultBoundHop4Backend
+    expectedInnerVkDigest64 claimsBytes envelope hunpinned
+  cases h0 : verifyBoundWhirEnvelopeV2With defaultBoundHop4Backend
+      expectedInnerVkDigest64 claimsBytes envelope true with
+  | error e => rfl
+  | ok res => simp [h0, Except.isOk, Except.toBool] at h
 
 /-! ## Axiom Audit Fences -/
 
@@ -719,8 +856,20 @@ theorem verifyBoundWhirEnvelopeV2Bytes_strict_cap_and_pinned
 #guard_msgs (whitespace := lax) in
 #print axioms Ix.Cert.Whir.BoundVerifier.verifyBoundWhirEnvelopeV2With_binds_pinned_vk
 
+/-- info: 'Ix.Cert.Whir.BoundVerifier.verifyBoundWhirEnvelopeV2With_binds_claim' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms Ix.Cert.Whir.BoundVerifier.verifyBoundWhirEnvelopeV2With_binds_claim
+
+/-- info: 'Ix.Cert.Whir.BoundVerifier.verifyBoundWhirEnvelopeV2Bytes_binds_vk_and_claim' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms Ix.Cert.Whir.BoundVerifier.verifyBoundWhirEnvelopeV2Bytes_binds_vk_and_claim
+
 /-- info: 'Ix.Cert.Whir.BoundVerifier.verifyBoundWhirEnvelopeV2Bytes_strict_cap_and_pinned' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms Ix.Cert.Whir.BoundVerifier.verifyBoundWhirEnvelopeV2Bytes_strict_cap_and_pinned
+
+/-- info: 'Ix.Cert.Whir.BoundVerifier.verifyBoundWhirEnvelopeV2Bytes_rejects_v1_stub' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms Ix.Cert.Whir.BoundVerifier.verifyBoundWhirEnvelopeV2Bytes_rejects_v1_stub
 
 end Ix.Cert.Whir.BoundVerifier

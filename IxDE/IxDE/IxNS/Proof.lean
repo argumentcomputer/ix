@@ -2614,15 +2614,21 @@ theorem custom_transition_rejects_forged_parent_epoch :
       rw [hErrPb]; rfl
 
 /-- **Theorem 7d (`custom_transition_rejects_invalid_proof`):**
-    Fail-closed proof-mode enforcement across all programmable transitions (`P0-1`, `P2-4`, `P2-6`):
+    Fail-closed proof-mode enforcement & Option D2 v2 `BoundVerifier` soundness across all
+    programmable transitions (`P0-1`, `P2-4`, `P2-6`):
     1. `.localFuelBounded` is unconditionally rejected outside `.in.<sub...>` (including bare `.in`!)
        OR when `isLocalOverlay = false` for ANY `verifier` and ANY `evidence`!
     2. Any mismatched `TransitionProofEnvelope` variant is unconditionally rejected!
     3. Under `failClosedTransitionProofVerifier`, NO custom transition EVER passes!
     4. Whenever `verifier` returns `false` on `(vk, stmtDig, proofBytes)` for `evalClaimStark`,
        `certiWhirF904`, or `certiWhirF905`, `verifyProofModeAndEnvelope` unconditionally rejects!
-    5. Under production `defaultTransitionProofVerifier` (default args, zero unbound PCS path!),
-       NO succinct transition (`evalClaimStark`, `certiWhirF904`, `certiWhirF905`) EVER passes (`P0-1`)!
+    5. Under production `defaultTransitionProofVerifier`:
+       - `evalClaimStark` STILL fails closed unconditionally until the `EvalClaim` STARK circuit lands;
+       - `certiWhirF904` (transparent) and `certiWhirF905` (ZK) acceptance cryptographically implies
+         `Ix.Cert.Whir.BoundVerifier.verifyBoundWhirEnvelopeV2Bytes` accepted with exact pinned non-zero
+         `vkDigest`, exact mode (`hdr.zk = false`/`true`), strict mode cap (`< 512,000 B` / `< 560,000 B`),
+         and exact `transitionWhirClaimsBytes stmtDig` bound to `hdr.claimDigest64` (ZERO replay!), while
+         unbound `v1` stubs, oversized envelopes, and unpinned VKs unconditionally fail closed!
     6. Zero verifying-key digest (`vkDigest = Address.zero`) on ANY succinct mode is unconditionally
        rejected for ANY `verifier` (`P2-4`)! -/
 theorem custom_transition_rejects_invalid_proof :
@@ -2657,11 +2663,38 @@ theorem custom_transition_rejects_invalid_proof :
        (expectedMode = .certiWhirF905 vk ∧ evidence.proofEnvelope = .certiWhirF905 bs ∧
           verifier.verifyCertiWhirF905 vk stmtDig bs = false)) →
       (verifyProofModeAndEnvelope expectedMode isLocalOverlay zonePrefix evidence verifier).isOk = false) ∧
-    (∀ (expectedMode : TransitionProofMode) (isLocalOverlay : Bool) (zonePrefix : IxNsName)
-       (evidence : ZoneTransitionEvidence),
-      expectedMode.requiresSuccinctProof = true →
-      (verifyProofModeAndEnvelope expectedMode isLocalOverlay zonePrefix evidence
+    ((∀ (vk : Address) (isLocalOverlay : Bool) (zonePrefix : IxNsName)
+        (evidence : ZoneTransitionEvidence),
+      (verifyProofModeAndEnvelope (.evalClaimStark vk) isLocalOverlay zonePrefix evidence
         defaultTransitionProofVerifier).isOk = false) ∧
+     (∀ (expectZk : Bool) (vk : Address) (isLocalOverlay : Bool) (zonePrefix : IxNsName)
+        (evidence : ZoneTransitionEvidence),
+      verifyProofModeAndEnvelope
+        (if expectZk then .certiWhirF905 vk else .certiWhirF904 vk)
+        isLocalOverlay zonePrefix evidence defaultTransitionProofVerifier = .ok () →
+      ∃ stmtDig envBytes claimsBytes hdr expectedVk clBytes expectedCl,
+        evidence.proofEnvelope = (if expectZk then .certiWhirF905 envBytes else .certiWhirF904 envBytes) ∧
+        evidence.statementDigest = .ok stmtDig ∧
+        transitionWhirClaimsBytes stmtDig = .ok claimsBytes ∧
+        Ix.Cert.Whir.BoundVerifier.verifyBoundWhirEnvelopeV2Bytes vk.hash claimsBytes envBytes = .ok hdr ∧
+        hdr.zk = expectZk ∧
+        envBytes.size < Ix.Cert.Whir.whirMaxEnvelopeBytesForMode expectZk ∧
+        Ix.Cert.Whir.isPinnedAggrV7Vk64 hdr.innerVkDigest64 = true ∧
+        Ix.Crypto.Blake2b512.Digest64.ofBytes? vk.hash = some expectedVk ∧
+        hdr.innerVkDigest64 = expectedVk ∧
+        Ix.Cert.MultiStark.V7PureVerifier.v7ClaimDigest64OfBytes claimsBytes = .ok clBytes ∧
+        Ix.Crypto.Blake2b512.Digest64.ofBytes? clBytes = some expectedCl ∧
+        hdr.claimDigest64 = expectedCl) ∧
+     (∀ (expectZk : Bool) (vk : Address) (isLocalOverlay : Bool) (zonePrefix : IxNsName)
+        (evidence : ZoneTransitionEvidence) (envBytes : ByteArray),
+      evidence.proofEnvelope = (if expectZk then .certiWhirF905 envBytes else .certiWhirF904 envBytes) →
+      (Ix.Cert.Whir.isWhirV1EnvelopePrefix envBytes = true ∨
+       envBytes.size ≥ Ix.Cert.Whir.whirMaxEnvelopeBytes ∨
+       (∀ d, Ix.Crypto.Blake2b512.Digest64.ofBytes? vk.hash = some d →
+         Ix.Cert.Whir.isPinnedAggrV7Vk64 d = false)) →
+      (verifyProofModeAndEnvelope
+        (if expectZk then .certiWhirF905 vk else .certiWhirF904 vk)
+        isLocalOverlay zonePrefix evidence defaultTransitionProofVerifier).isOk = false)) ∧
     (∀ (expectedMode : TransitionProofMode) (isLocalOverlay : Bool) (zonePrefix : IxNsName)
        (evidence : ZoneTransitionEvidence) (verifier : TransitionProofVerifier),
       expectedMode.vkDigest? = some Address.zero →
@@ -2755,10 +2788,8 @@ theorem custom_transition_rejects_invalid_proof :
       · rw [hEnv]; dsimp only
         split; · rfl
         · rw [hDig]; simp [hFalse, Except.isOk, Except.toBool]
-  · intro expectedMode isLocalOverlay zonePrefix evidence hSucc
-    cases expectedMode with
-    | localFuelBounded _ => simp [TransitionProofMode.requiresSuccinctProof, TransitionProofMode.isLocalOnly] at hSucc
-    | evalClaimStark vk =>
+  · refine ⟨?_, ?_, ?_⟩
+    · intro vk isLocalOverlay zonePrefix evidence
       unfold verifyProofModeAndEnvelope defaultTransitionProofVerifier
       dsimp only
       split; · rfl
@@ -2768,26 +2799,146 @@ theorem custom_transition_rejects_invalid_proof :
         split; · rfl
         cases evidence.statementDigest <;> rfl
       | _ => rfl
-    | certiWhirF904 vk =>
-      unfold verifyProofModeAndEnvelope defaultTransitionProofVerifier
-      dsimp only
-      split; · rfl
-      cases evidence.proofEnvelope with
-      | certiWhirF904 bs =>
-        dsimp only
-        split; · rfl
-        cases evidence.statementDigest <;> rfl
-      | _ => rfl
-    | certiWhirF905 vk =>
-      unfold verifyProofModeAndEnvelope defaultTransitionProofVerifier
-      dsimp only
-      split; · rfl
-      cases evidence.proofEnvelope with
-      | certiWhirF905 bs =>
-        dsimp only
-        split; · rfl
-        cases evidence.statementDigest <;> rfl
-      | _ => rfl
+    · intro expectZk vk isLocalOverlay zonePrefix evidence hOk
+      cases expectZk
+      · simp only [Bool.false_eq_true, ↓reduceIte] at hOk ⊢
+        unfold verifyProofModeAndEnvelope defaultTransitionProofVerifier at hOk
+        dsimp only at hOk
+        split at hOk; · cases hOk
+        cases hEnv : evidence.proofEnvelope with
+        | certiWhirF904 envBytes =>
+          rw [hEnv] at hOk; dsimp only at hOk
+          split at hOk; · cases hOk
+          cases hDig : evidence.statementDigest with
+          | error _ => rw [hDig] at hOk; cases hOk
+          | ok stmtDig =>
+            rw [hDig] at hOk; dsimp only at hOk
+            split at hOk
+            · rename_i hVer
+              unfold verifyCertiWhirV2Transition at hVer
+              split at hVer; · cases hVer
+              cases hCl : transitionWhirClaimsBytes stmtDig with
+              | error _ => rw [hCl] at hVer; cases hVer
+              | ok claimsBytes =>
+                rw [hCl] at hVer; dsimp only at hVer
+                cases hBv : Ix.Cert.Whir.BoundVerifier.verifyBoundWhirEnvelopeV2Bytes
+                    vk.hash claimsBytes envBytes with
+                | error _ => rw [hBv] at hVer; cases hVer
+                | ok hdr =>
+                  rw [hBv] at hVer; dsimp only at hVer
+                  have hzk : hdr.zk = false := beq_iff_eq.mp hVer
+                  obtain ⟨hlt, hpin, ⟨expectedVk, hVkOpt, hVkEq⟩, ⟨clBytes, expectedCl, hClV7, hClOpt, hClEq⟩⟩ :=
+                    Ix.Cert.Whir.BoundVerifier.verifyBoundWhirEnvelopeV2Bytes_binds_vk_and_claim hBv
+                  rw [hzk] at hlt
+                  exact ⟨stmtDig, envBytes, claimsBytes, hdr, expectedVk, clBytes, expectedCl,
+                    rfl, rfl, hCl, hBv, hzk, hlt, hpin, hVkOpt, hVkEq, hClV7, hClOpt, hClEq⟩
+            · cases hOk
+        | _ => rw [hEnv] at hOk; cases hOk
+      · simp only [↓reduceIte] at hOk ⊢
+        unfold verifyProofModeAndEnvelope defaultTransitionProofVerifier at hOk
+        dsimp only at hOk
+        split at hOk; · cases hOk
+        cases hEnv : evidence.proofEnvelope with
+        | certiWhirF905 envBytes =>
+          rw [hEnv] at hOk; dsimp only at hOk
+          split at hOk; · cases hOk
+          cases hDig : evidence.statementDigest with
+          | error _ => rw [hDig] at hOk; cases hOk
+          | ok stmtDig =>
+            rw [hDig] at hOk; dsimp only at hOk
+            split at hOk
+            · rename_i hVer
+              unfold verifyCertiWhirV2Transition at hVer
+              split at hVer; · cases hVer
+              cases hCl : transitionWhirClaimsBytes stmtDig with
+              | error _ => rw [hCl] at hVer; cases hVer
+              | ok claimsBytes =>
+                rw [hCl] at hVer; dsimp only at hVer
+                cases hBv : Ix.Cert.Whir.BoundVerifier.verifyBoundWhirEnvelopeV2Bytes
+                    vk.hash claimsBytes envBytes with
+                | error _ => rw [hBv] at hVer; cases hVer
+                | ok hdr =>
+                  rw [hBv] at hVer; dsimp only at hVer
+                  have hzk : hdr.zk = true := beq_iff_eq.mp hVer
+                  obtain ⟨hlt, hpin, ⟨expectedVk, hVkOpt, hVkEq⟩, ⟨clBytes, expectedCl, hClV7, hClOpt, hClEq⟩⟩ :=
+                    Ix.Cert.Whir.BoundVerifier.verifyBoundWhirEnvelopeV2Bytes_binds_vk_and_claim hBv
+                  rw [hzk] at hlt
+                  exact ⟨stmtDig, envBytes, claimsBytes, hdr, expectedVk, clBytes, expectedCl,
+                    rfl, rfl, hCl, hBv, hzk, hlt, hpin, hVkOpt, hVkEq, hClV7, hClOpt, hClEq⟩
+            · cases hOk
+        | _ => rw [hEnv] at hOk; cases hOk
+    · intro expectZk vk isLocalOverlay zonePrefix evidence envBytes hEnv hBad
+      apply isOk_false_of_forall_not_ok
+      intro u hOk
+      cases u
+      have hVer : ∃ claimsBytes hdr expectedVk,
+          Ix.Cert.Whir.BoundVerifier.verifyBoundWhirEnvelopeV2Bytes vk.hash claimsBytes envBytes = .ok hdr ∧
+          Ix.Crypto.Blake2b512.Digest64.ofBytes? vk.hash = some expectedVk ∧
+          hdr.innerVkDigest64 = expectedVk ∧
+          Ix.Cert.Whir.isPinnedAggrV7Vk64 hdr.innerVkDigest64 = true := by
+        cases expectZk
+        · simp only [Bool.false_eq_true, ↓reduceIte] at hOk hEnv
+          unfold verifyProofModeAndEnvelope defaultTransitionProofVerifier at hOk
+          dsimp only at hOk
+          split at hOk; · cases hOk
+          rw [hEnv] at hOk; dsimp only at hOk
+          split at hOk; · cases hOk
+          cases hDig : evidence.statementDigest with
+          | error _ => rw [hDig] at hOk; cases hOk
+          | ok stmtDig =>
+            rw [hDig] at hOk; dsimp only at hOk
+            split at hOk
+            · rename_i hv
+              unfold verifyCertiWhirV2Transition at hv
+              split at hv; · cases hv
+              cases hCl : transitionWhirClaimsBytes stmtDig with
+              | error _ => rw [hCl] at hv; cases hv
+              | ok claimsBytes =>
+                rw [hCl] at hv; dsimp only at hv
+                cases hBv : Ix.Cert.Whir.BoundVerifier.verifyBoundWhirEnvelopeV2Bytes
+                    vk.hash claimsBytes envBytes with
+                | error _ => rw [hBv] at hv; cases hv
+                | ok hdr =>
+                  obtain ⟨_, hpin, ⟨evk, hopt, heq⟩, _⟩ :=
+                    Ix.Cert.Whir.BoundVerifier.verifyBoundWhirEnvelopeV2Bytes_binds_vk_and_claim hBv
+                  exact ⟨claimsBytes, hdr, evk, hBv, hopt, heq, hpin⟩
+            · cases hOk
+        · simp only [↓reduceIte] at hOk hEnv
+          unfold verifyProofModeAndEnvelope defaultTransitionProofVerifier at hOk
+          dsimp only at hOk
+          split at hOk; · cases hOk
+          rw [hEnv] at hOk; dsimp only at hOk
+          split at hOk; · cases hOk
+          cases hDig : evidence.statementDigest with
+          | error _ => rw [hDig] at hOk; cases hOk
+          | ok stmtDig =>
+            rw [hDig] at hOk; dsimp only at hOk
+            split at hOk
+            · rename_i hv
+              unfold verifyCertiWhirV2Transition at hv
+              split at hv; · cases hv
+              cases hCl : transitionWhirClaimsBytes stmtDig with
+              | error _ => rw [hCl] at hv; cases hv
+              | ok claimsBytes =>
+                rw [hCl] at hv; dsimp only at hv
+                cases hBv : Ix.Cert.Whir.BoundVerifier.verifyBoundWhirEnvelopeV2Bytes
+                    vk.hash claimsBytes envBytes with
+                | error _ => rw [hBv] at hv; cases hv
+                | ok hdr =>
+                  obtain ⟨_, hpin, ⟨evk, hopt, heq⟩, _⟩ :=
+                    Ix.Cert.Whir.BoundVerifier.verifyBoundWhirEnvelopeV2Bytes_binds_vk_and_claim hBv
+                  exact ⟨claimsBytes, hdr, evk, hBv, hopt, heq, hpin⟩
+            · cases hOk
+      obtain ⟨claimsBytes, hdr, evk, hBv, hopt, heq, hpin⟩ := hVer
+      rcases hBad with hv1 | hbig | hunpin
+      · have hr := Ix.Cert.Whir.BoundVerifier.verifyBoundWhirEnvelopeV2Bytes_rejects_v1_stub
+          vk.hash claimsBytes envBytes hv1
+        rw [hBv] at hr; cases hr
+      · have hr := Ix.Cert.Whir.BoundVerifier.verifyBoundWhirEnvelopeV2Bytes_rejects_oversized
+          vk.hash claimsBytes envBytes hbig
+        rw [hBv] at hr; cases hr
+      · have hf := hunpin evk hopt
+        rw [heq] at hpin; rw [hpin] at hf; cases hf
   · intro expectedMode isLocalOverlay zonePrefix evidence verifier hZero
     cases expectedMode with
     | localFuelBounded _ => simp [TransitionProofMode.vkDigest?] at hZero
