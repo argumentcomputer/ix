@@ -549,7 +549,76 @@ decreasing_by
   else none
 
 /-- Resolve `extra` edges (`literalEdges` + `groundEdges`) in a single parallel
-task overlapping with `buildChunkCSR*`, using `USize` `uget`/`uset` and a 2-entry
+task overlapping with `buildChunkCSRWithFlags`, also recording:
+- `strTargets`: ONLY the ~5 `strLitSupportNames` target owners (resolved arrays
+  starting with `Nat ∈ firstMask` and length `≥ 2`), so ONLY `String.ofList` &
+  `Char.ofNat` (plus already-inductive `String`/`List`/`Char`) get bit 0 (`fl |= 1`)
+  and `strLitSupportedF` is `true` before every string-literal record without
+  bumping any `Nat` operation's dependents;
+- `divModSources`: ONLY the `natDivModNames` (+ `Nat.pow`) ground-edge sources
+  (`deps.size ≥ 2` and `deps[0] ∉ firstMask`), so they get bit 1 ONLY (`fl |= 2`,
+  never bit 0!) and all 8 `natDivModNames` run in parallel via `.knotDivMod`. -/
+def buildExtraAdjTagged (addrs : @& Array Address) (slotIds slotTags : @& Array UInt32)
+    (mask : USize) (ownerOf : @& Array UInt32) (n : Nat)
+    (extra : @& Std.HashMap Address (Array Address))
+    (firstMask : @& ByteArray) :
+    Array (Array UInt32) × Nat × Array UInt32 × Array UInt32 := Id.run do
+  if extra.isEmpty then return (#[], 0, #[], #[])
+  let mut exAdj : Array (Array UInt32) := Array.replicate n #[]
+  let mut totalEx : Nat := 0
+  let mut strTargets : Array UInt32 := Array.emptyWithCapacity 16
+  let mut divModSources : Array UInt32 := Array.emptyWithCapacity 16
+  let mut c1Key : Array Address := #[]
+  let mut c1Ids : Array UInt32 := #[]
+  let mut c2Key : Array Address := #[]
+  let mut c2Ids : Array UInt32 := #[]
+  for (a, ex) in extra do
+    let uid := lookupAddrId addrs slotIds slotTags mask a
+    if uid != 0xFFFFFFFF then
+      let uu := uid.toUSize
+      if hu : uu.toNat < ownerOf.size then
+        if ownerOf.uget uu hu == uid && !ex.isEmpty then
+          let rawIds : Array UInt32 ← do
+            if ex.size == c1Key.size && ex == c1Key then
+              pure c1Ids
+            else if ex.size == c2Key.size && ex == c2Key then
+              pure c2Ids
+            else
+              let mut resolved := Array.emptyWithCapacity ex.size
+              for ref in ex do
+                let tid := lookupAddrId addrs slotIds slotTags mask ref
+                if tid != 0xFFFFFFFF then
+                  let tu := tid.toUSize
+                  if ht : tu.toNat < ownerOf.size then
+                    resolved := resolved.push (ownerOf.uget tu ht)
+              if hne0 : 0 < resolved.size then
+                if resolved.size ≥ 2 then
+                  let r0 := (resolved.uget 0 (by rw [usize_toNat_lit_lt 0 (by omega)]; exact hne0)).toUSize
+                  if hf0 : r0.toNat < firstMask.size then
+                    if firstMask.uget r0 hf0 != 0 then
+                      for k in [1:resolved.size] do
+                        if hk : k < resolved.size then
+                          let dep := resolved[k]
+                          if !arrayHasU32 strTargets dep then
+                            strTargets := strTargets.push dep
+              c2Key := c1Key; c2Ids := c1Ids
+              c1Key := ex; c1Ids := resolved
+              pure resolved
+          let deps :=
+            if arrayHasU32 rawIds uid then filterNeqU32 rawIds uid else rawIds
+          if hne : 0 < deps.size then
+            if deps.size ≥ 2 then
+              let d0 := (deps.uget 0 (by rw [usize_toNat_lit_lt 0 (by omega)]; exact hne)).toUSize
+              if hf : d0.toNat < firstMask.size then
+                if firstMask.uget d0 hf == 0 then
+                  divModSources := divModSources.push uid
+            if hx : uu.toNat < exAdj.size then
+              exAdj := exAdj.uset uu deps hx
+              totalEx := totalEx + deps.size
+  return (exAdj, totalEx, strTargets, divModSources)
+
+/-- Resolve `extra` edges (`literalEdges` + `groundEdges`) in a single parallel
+task overlapping with `buildChunkCSR`, using `USize` `uget`/`uset` and a 2-entry
 cache for the dominant shared target arrays (`natTargets`, `strTargets`). -/
 def buildExtraAdj (addrs : @& Array Address) (slotIds slotTags : @& Array UInt32)
     (mask : USize) (ownerOf : @& Array UInt32) (n : Nat)
@@ -905,22 +974,6 @@ def allNthBinderIsSortSh (sharing : @& Array Ixon.Expr) :
     allNthBinderIsSortSh sharing fuel steps nArgs body
   | _, _, _, _ => true
 
-/-- Walk `steps` `.lam` binders down from `lamRoot` (following `.share`), grab
-that binder's domain type `ty`, and test `peelAllNIsSortSh sharing 512 nArgs ty`.
-Zero allocations. -/
-def lamNthBinderIsSortSh (sharing : @& Array Ixon.Expr) :
-    Nat → Nat → Nat → @& Ixon.Expr → Bool
-  | 0, _, _, _ => true
-  | fuel + 1, steps, nArgs, .share idx =>
-    let iu := idx.toUSize
-    if h : iu.toNat < sharing.size then
-      lamNthBinderIsSortSh sharing fuel steps nArgs (sharing.uget iu h)
-    else true
-  | _, 0, nArgs, .lam ty _ => peelAllNIsSortSh sharing 512 nArgs ty
-  | fuel + 1, steps + 1, nArgs, .lam _ body =>
-    lamNthBinderIsSortSh sharing fuel steps nArgs body
-  | _, _, _, _ => true
-
 /-- Does dense constant `tid` have a syntactic `nArgs`-Pi type ending in `.sort _`?
 Matches `headTypePWF` so non-sort-former `.all` leaves (`ite`, `dite`, `cond`,
 `match_1`, `casesOn`, `rec`, over-applied type aliases like `Pred Nat x`) are
@@ -985,7 +1038,7 @@ def allLeafIsHardSh (addrs : @& Array Address) (consts : @& Array Ixon.Constant)
     (slotIds slotTags : @& Array UInt32) (mask : USize) (ownerOf : @& Array UInt32)
     (refs : @& Array Address) (sharing : @& Array Ixon.Expr)
     (allRoot : @& Ixon.Expr) (depth : Nat) : Nat → Nat → @& Ixon.Expr → Bool
-  | 0, _, _ => true
+  | 0, _, _ => false
   | _, _, .sort _ => false
   | _, _, .letE _ _ _ _ _ => true
   | _, _, .prj _ _ _ => true
@@ -1020,7 +1073,7 @@ def checkAllTelescopeHardSh (addrs : @& Array Address) (consts : @& Array Ixon.C
     (slotIds slotTags : @& Array UInt32) (mask : USize) (ownerOf : @& Array UInt32)
     (refs : @& Array Address) (sharing : @& Array Ixon.Expr)
     (allRoot : @& Ixon.Expr) (depth : Nat) : Nat → @& Ixon.Expr → Bool
-  | 0, _ => true
+  | 0, _ => false
   | fuel + 1, .all _ body =>
     checkAllTelescopeHardSh addrs consts slotIds slotTags mask ownerOf refs sharing
       allRoot (depth + 1) fuel body
@@ -1034,148 +1087,11 @@ def checkAllTelescopeHardSh (addrs : @& Array Address) (consts : @& Array Ixon.C
     allLeafIsHardSh addrs consts slotIds slotTags mask ownerOf refs sharing
       allRoot depth (fuel + 1) 0 leaf
 
-/-- Fast check for a top-level constant type: `.all` and `.sort` return `false` in
-1 match; any 0-Pi non-`.all`, non-`.sort` type (e.g. `def x : ite c A B`) is tested
-with `allLeafIsHardSh`. -/
-def nonAllSortTypIsHardSh (addrs : @& Array Address) (consts : @& Array Ixon.Constant)
-    (slotIds slotTags : @& Array UInt32) (mask : USize) (ownerOf : @& Array UInt32)
-    (refs : @& Array Address) (sharing : @& Array Ixon.Expr) : Nat → @& Ixon.Expr → Bool
-  | 0, _ => false
-  | _, .all _ _ | _, .sort _ => false
-  | fuel + 1, .share idx =>
-    let iu := idx.toUSize
-    if h : iu.toNat < sharing.size then
-      nonAllSortTypIsHardSh addrs consts slotIds slotTags mask ownerOf refs sharing fuel
-        (sharing.uget iu h)
-    else false
-  | _, leaf =>
-    allLeafIsHardSh addrs consts slotIds slotTags mask ownerOf refs sharing leaf 0 512 0 leaf
-
-/-- Does dense constant `tid` fail `headProofPWF` (i.e. its own type is neither
-`.all` nor `.sort` nor a direct sort-former application, such as `def x : ite c A B`)?
-98%+ of constants have `.all`/`.sort`/ctor/rec types and return `false` in 1 match! -/
-def constProofHeadIsHard (addrs : @& Array Address) (consts : @& Array Ixon.Constant)
-    (slotIds slotTags : @& Array UInt32) (mask : USize) (ownerOf : @& Array UInt32)
-    (tid : UInt32) : Bool :=
-  let tu := tid.toUSize
-  if ht : tu.toNat < consts.size then
-    let target := consts.uget tu ht
-    match target.info with
-    | .cPrj _ | .rPrj _ | .recr _ => false
-    | .defn d =>
-      nonAllSortTypIsHardSh addrs consts slotIds slotTags mask ownerOf
-        target.refs target.sharing 32 d.typ
-    | .axio a =>
-      nonAllSortTypIsHardSh addrs consts slotIds slotTags mask ownerOf
-        target.refs target.sharing 32 a.typ
-    | .dPrj p =>
-      if ho : tu.toNat < ownerOf.size then
-        let ou := (ownerOf.uget tu ho).toUSize
-        if hoc : ou.toNat < consts.size then
-          let oc := consts.uget ou hoc
-          match oc.info with
-          | .muts ms =>
-            let pi := p.idx.toUSize
-            if hp : pi.toNat < ms.size then
-              match ms.uget pi hp with
-              | .defn d =>
-                nonAllSortTypIsHardSh addrs consts slotIds slotTags mask ownerOf
-                  oc.refs oc.sharing 32 d.typ
-              | _ => false
-            else false
-          | _ => false
-        else false
-      else false
-    | _ => false
-  else false
-
-/-- Inspect a `.lam` binder domain `ty` at `depth` inside `lamRoot`: `.all` and
-`.sort` exit in 1 instruction (`false`); catches `fun (x : ite c A B) => ...`,
-`fun (x : match_1 ...) => ...`, and `fun (r : Rel α) (x y : α) (h : r x y) => ...`
-with zero false positives on `Nat`/`List`/`Eq`/`P x` (`P : α → Prop`). -/
-def lamBinderTyHardSh (addrs : @& Array Address) (consts : @& Array Ixon.Constant)
-    (slotIds slotTags : @& Array UInt32) (mask : USize) (ownerOf : @& Array UInt32)
-    (refs : @& Array Address) (sharing : @& Array Ixon.Expr)
-    (lamRoot : @& Ixon.Expr) (depth : Nat) : Nat → Nat → @& Ixon.Expr → Bool
-  | 0, _, _ => false
-  | _, 0, .all _ _ | _, 0, .sort _ => false
-  | _, _, .letE _ _ _ _ _ | _, _, .prj _ _ _ | _, _, .lam _ _ => true
-  | fuel + 1, nArgs, .app f _ =>
-    lamBinderTyHardSh addrs consts slotIds slotTags mask ownerOf refs sharing
-      lamRoot depth fuel (nArgs + 1) f
-  | fuel + 1, nArgs, .share idx =>
-    let iu := idx.toUSize
-    if h : iu.toNat < sharing.size then
-      lamBinderTyHardSh addrs consts slotIds slotTags mask ownerOf refs sharing
-        lamRoot depth fuel nArgs (sharing.uget iu h)
-    else false
-  | _, nArgs, .var idx =>
-    let v := idx.toNat
-    if v < depth then
-      !lamNthBinderIsSortSh sharing 512 (depth - 1 - v) nArgs lamRoot
-    else false
-  | _, nArgs, .ref rIdx _ =>
-    let ru := rIdx.toUSize
-    if hr : ru.toNat < refs.size then
-      let tid := lookupAddrId addrs slotIds slotTags mask (refs.uget ru hr)
-      if tid != 0xFFFFFFFF then
-        !constTypHasNSortPis consts ownerOf tid nArgs
-      else false
-    else false
-  | _, _, _ => false
-
-/-- Inspect the head of a `.lam` telescope's leaf (peeling `.app` and `.share`):
-returns `true` iff `proofPWF` / `guessProofPWH` will return `none` on this leaf
-(`.letE`, `.prj`, beta-redex `.lam`, or `.ref` whose constant type fails `typeSortPWF`). -/
-def lamLeafHeadHardSh (addrs : @& Array Address) (consts : @& Array Ixon.Constant)
-    (slotIds slotTags : @& Array UInt32) (mask : USize) (ownerOf : @& Array UInt32)
-    (refs : @& Array Address) (sharing : @& Array Ixon.Expr) : Nat → @& Ixon.Expr → Bool
-  | 0, _ => true
-  | _, .sort _ | _, .all _ _ | _, .nat _ | _, .str _ => false
-  | _, .letE _ _ _ _ _ | _, .prj _ _ _ | _, .lam _ _ => true
-  | fuel + 1, .app f _ =>
-    lamLeafHeadHardSh addrs consts slotIds slotTags mask ownerOf refs sharing fuel f
-  | fuel + 1, .share idx =>
-    let iu := idx.toUSize
-    if h : iu.toNat < sharing.size then
-      lamLeafHeadHardSh addrs consts slotIds slotTags mask ownerOf refs sharing fuel
-        (sharing.uget iu h)
-    else false
-  | _, .ref rIdx _ =>
-    let ru := rIdx.toUSize
-    if hr : ru.toNat < refs.size then
-      let tid := lookupAddrId addrs slotIds slotTags mask (refs.uget ru hr)
-      if tid != 0xFFFFFFFF then
-        constProofHeadIsHard addrs consts slotIds slotTags mask ownerOf tid
-      else false
-    else false
-  | _, _ => false
-
-/-- Peel a `.lam` telescope (following `.share` along the `.lam` spine), checking
-each binder domain (`lamBinderTyHardSh`) and the leaf head (`lamLeafHeadHardSh`).
-Runs once per outermost `.lam` on non-`.thm` `d.value` / `c.sharing`. -/
-def checkLamTelescopeHardSh (addrs : @& Array Address) (consts : @& Array Ixon.Constant)
-    (slotIds slotTags : @& Array UInt32) (mask : USize) (ownerOf : @& Array UInt32)
-    (refs : @& Array Address) (sharing : @& Array Ixon.Expr)
-    (lamRoot : @& Ixon.Expr) (depth : Nat) : Nat → @& Ixon.Expr → Bool
-  | 0, _ => true
-  | fuel + 1, .lam ty body =>
-    lamBinderTyHardSh addrs consts slotIds slotTags mask ownerOf refs sharing
-      lamRoot depth 512 0 ty ||
-    checkLamTelescopeHardSh addrs consts slotIds slotTags mask ownerOf refs sharing
-      lamRoot (depth + 1) fuel body
-  | fuel + 1, .share idx =>
-    let iu := idx.toUSize
-    if h : iu.toNat < sharing.size then
-      checkLamTelescopeHardSh addrs consts slotIds slotTags mask ownerOf refs sharing
-        lamRoot depth fuel (sharing.uget iu h)
-    else false
-  | fuel + 1, leaf =>
-    lamLeafHeadHardSh addrs consts slotIds slotTags mask ownerOf refs sharing (fuel + 1) leaf
-
 /-- Ultra-fast 3-register-arg sharing-aware scanner for `.thm` `d.typ` ONLY
 (zero `lookupAddrId`, zero stack spills, never touches `.thm` proof terms).
-Returns `0` if `.prj`/`.letE`/beta-redex found or budget exhausted, else `> 0`. -/
+Returns `0` if `.prj`/`.letE`/beta-redex found or budget `1024` exhausted (only
+sets bit 1 `fl = 2`, never bit 0, so giant >1024-node theorem types run via
+`tryKnotThm` with zero wave bloat and zero `fbThm` fallbacks). -/
 def ixonThmTypHardSh (sharing : @& Array Ixon.Expr) (e : @& Ixon.Expr)
     (budget : UInt32) : UInt32 :=
   if hz : (0 : UInt32) < budget then
@@ -1218,13 +1134,15 @@ decreasing_by
   all_goals omega
 
 /-- Unboxed `UInt32`-budgeted sharing-aware scanner for non-`.thm` declaration
-types (`d.typ`, `a.typ`). Returns `0` if hard (or budget exhausted), else `> 0`. -/
+types (`d.typ`, `a.typ`). Returns `0` ONLY if an actual `.prj`/`.letE`/beta-redex/
+hard-`.all`-leaf is found, `1` if budget exhausted on a shared DAG (so clean shared
+DAGs are never falsely given bit 0!), else `> 1`. -/
 def ixonDefTypHardBudget (addrs : @& Array Address) (consts : @& Array Ixon.Constant)
     (slotIds slotTags : @& Array UInt32) (mask : USize) (ownerOf : @& Array UInt32)
     (refs : @& Array Address) (sharing : @& Array Ixon.Expr)
     (inAll : Bool) (e : @& Ixon.Expr) (budget : UInt32) : UInt32 :=
-  if hz : (0 : UInt32) < budget then
-    have hPos : 0 < budget.toNat := by simpa using UInt32.lt_iff_toNat_lt.mp hz
+  if hz : (1 : UInt32) < budget then
+    have hGt1 : 1 < budget.toNat := by simpa using UInt32.lt_iff_toNat_lt.mp hz
     let b := budget - 1
     have hbLt : b.toNat < budget.toNat := by
       change (budget - 1).toNat < budget.toNat
@@ -1248,7 +1166,7 @@ def ixonDefTypHardBudget (addrs : @& Array Address) (consts : @& Array Ixon.Cons
           have _ : b1.toNat < budget.toNat := UInt32.lt_iff_toNat_lt.mp hlt
           ixonDefTypHardBudget addrs consts slotIds slotTags mask ownerOf refs sharing
             false a b1
-        else 0
+        else 1
     | .lam ty body =>
       if appHeadIsLamSh sharing 16 body then 0
       else
@@ -1260,7 +1178,7 @@ def ixonDefTypHardBudget (addrs : @& Array Address) (consts : @& Array Ixon.Cons
             have _ : b1.toNat < budget.toNat := UInt32.lt_iff_toNat_lt.mp hlt
             ixonDefTypHardBudget addrs consts slotIds slotTags mask ownerOf refs sharing
               false body b1
-          else 0
+          else 1
     | .all ty body =>
       if !inAll && checkAllTelescopeHardSh addrs consts slotIds slotTags mask ownerOf
           refs sharing e 0 512 e then 0
@@ -1273,35 +1191,34 @@ def ixonDefTypHardBudget (addrs : @& Array Address) (consts : @& Array Ixon.Cons
             have _ : b1.toNat < budget.toNat := UInt32.lt_iff_toNat_lt.mp hlt
             ixonDefTypHardBudget addrs consts slotIds slotTags mask ownerOf refs sharing
               true body b1
-          else 0
+          else 1
     | _ => b
-  else 0
+  else 1
 termination_by budget.toNat
 decreasing_by
   all_goals omega
 
 /-- Linear-time non-`.share`-recursing scanner for non-`.thm` `d.value` and each
-`c.sharing[j]` entry (each shared node visited once; `.all` and `.lam` telescope
-spine checks follow `.share` linearly). Zero allocations. -/
+`c.sharing[j]` entry (each shared node visited once; `.all` telescope spine checks
+and `.lam` beta-redex checks follow `.share` linearly). Zero allocations. -/
 def ixonExprHardDirect (addrs : @& Array Address) (consts : @& Array Ixon.Constant)
     (slotIds slotTags : @& Array UInt32) (mask : USize) (ownerOf : @& Array UInt32)
     (refs : @& Array Address) (sharing : @& Array Ixon.Expr)
-    (inAll inLam : Bool) (e : @& Ixon.Expr) : Bool :=
+    (inAll : Bool) (e : @& Ixon.Expr) : Bool :=
   match e with
   | .prj _ _ _ | .letE _ _ _ _ _ => true
   | .app f a =>
-    ixonExprHardDirect addrs consts slotIds slotTags mask ownerOf refs sharing false false f ||
-    ixonExprHardDirect addrs consts slotIds slotTags mask ownerOf refs sharing false false a
+    ixonExprHardDirect addrs consts slotIds slotTags mask ownerOf refs sharing false f ||
+    ixonExprHardDirect addrs consts slotIds slotTags mask ownerOf refs sharing false a
   | .lam ty body =>
-    (!inLam && checkLamTelescopeHardSh addrs consts slotIds slotTags mask ownerOf
-      refs sharing e 0 512 e) ||
-    ixonExprHardDirect addrs consts slotIds slotTags mask ownerOf refs sharing false false ty ||
-    ixonExprHardDirect addrs consts slotIds slotTags mask ownerOf refs sharing false true body
+    appHeadIsLamSh sharing 16 body ||
+    ixonExprHardDirect addrs consts slotIds slotTags mask ownerOf refs sharing false ty ||
+    ixonExprHardDirect addrs consts slotIds slotTags mask ownerOf refs sharing false body
   | .all ty body =>
     (!inAll && checkAllTelescopeHardSh addrs consts slotIds slotTags mask ownerOf
       refs sharing e 0 512 e) ||
-    ixonExprHardDirect addrs consts slotIds slotTags mask ownerOf refs sharing false false ty ||
-    ixonExprHardDirect addrs consts slotIds slotTags mask ownerOf refs sharing true false body
+    ixonExprHardDirect addrs consts slotIds slotTags mask ownerOf refs sharing false ty ||
+    ixonExprHardDirect addrs consts slotIds slotTags mask ownerOf refs sharing true body
   | _ => false
 
 def arrayAnyHardDirectU (addrs : @& Array Address) (consts : @& Array Ixon.Constant)
@@ -1310,7 +1227,7 @@ def arrayAnyHardDirectU (addrs : @& Array Address) (consts : @& Array Ixon.Const
     (hi i : USize) (hHi : hi.toNat ≤ sharing.size) : Bool :=
   if hlt : i < hi then
     have hltN : i.toNat < hi.toNat := USize.lt_iff_toNat_lt.mp hlt
-    if ixonExprHardDirect addrs consts slotIds slotTags mask ownerOf refs sharing false false
+    if ixonExprHardDirect addrs consts slotIds slotTags mask ownerOf refs sharing false
         (sharing.uget i (Nat.lt_of_lt_of_le hltN hHi)) then true
     else arrayAnyHardDirectU addrs consts slotIds slotTags mask ownerOf refs sharing hi (i + 1) hHi
   else false
@@ -1345,21 +1262,20 @@ def mutsDefnFlagsU (addrs : @& Array Address) (consts : @& Array Ixon.Constant)
     | .defn d =>
       if d.kind == .thm then
         let acc :=
-          if (acc &&& 2) == 0 && ixonThmTypHardSh sharing d.typ 256 == 0 then
+          if (acc &&& 2) == 0 && ixonThmTypHardSh sharing d.typ 1024 == 0 then
             acc ||| 2
           else acc
         mutsDefnFlagsU addrs consts slotIds slotTags mask ownerOf refs sharing ms hi (i + 1) hHi
           acc hasNonThm
       else
-        if nonAllSortTypIsHardSh addrs consts slotIds slotTags mask ownerOf refs sharing 32 d.typ ||
-            ixonDefTypHardBudget addrs consts slotIds slotTags mask ownerOf refs sharing
+        if ixonDefTypHardBudget addrs consts slotIds slotTags mask ownerOf refs sharing
               false d.typ 2048 == 0 then
           (3, true)
         else
           let acc :=
             if (acc &&& 2) == 0 &&
                 ixonExprHardDirect addrs consts slotIds slotTags mask ownerOf refs sharing
-                  false false d.value then
+                  false d.value then
               acc ||| 2
             else acc
           mutsDefnFlagsU addrs consts slotIds slotTags mask ownerOf refs sharing ms hi (i + 1) hHi
@@ -1379,30 +1295,27 @@ decreasing_by
 - bit 0 (`1`): separates soft dependents into the next wave (inductive blocks, or
   non-`.thm` `.defn`/`.opaq`/`.axio` whose own `typ` fails `typeSortPWF`).
 - bit 1 (`2`): hard declaration (separates this decl from ALL its dependencies so
-  `tryKnotThm`/`tryKnotDefn`/`tryBlockInd` fires in parallel). `.thm` uses the
-  fast 3-register-arg `ixonThmTypHardSh` on `d.typ` only; non-`.thm` `.defn`/`.opaq`
-  checks both `.all` and `.lam` telescopes (`d.typ`, `d.value`, `c.sharing`). -/
+  `tryKnotThm`/`tryKnotDefn`/`tryBlockInd`/`tryKnotDivMod` fires in parallel). `.thm`
+  uses the fast 3-register-arg `ixonThmTypHardSh` on `d.typ` only; non-`.thm`
+  `.defn`/`.opaq` checks `.all` telescopes and `.lam` beta-redexes (`d.typ`, `d.value`,
+  `c.sharing`). -/
 @[inline] def constFlagsWith (addrs : @& Array Address) (consts : @& Array Ixon.Constant)
     (slotIds slotTags : @& Array UInt32) (mask : USize) (ownerOf : @& Array UInt32)
     (c : @& Ixon.Constant) : UInt8 :=
   match c.info with
   | .defn d =>
     if d.kind == .thm then
-      if ixonThmTypHardSh c.sharing d.typ 256 == 0 then 2 else 0
-    else if nonAllSortTypIsHardSh addrs consts slotIds slotTags mask ownerOf c.refs c.sharing
-        32 d.typ ||
-        ixonDefTypHardBudget addrs consts slotIds slotTags mask ownerOf c.refs c.sharing
+      if ixonThmTypHardSh c.sharing d.typ 1024 == 0 then 2 else 0
+    else if ixonDefTypHardBudget addrs consts slotIds slotTags mask ownerOf c.refs c.sharing
           false d.typ 2048 == 0 then 3
     else if ixonExprHardDirect addrs consts slotIds slotTags mask ownerOf c.refs c.sharing
-        false false d.value ||
+        false d.value ||
         arrayAnyHardDirectU addrs consts slotIds slotTags mask ownerOf c.refs c.sharing
           c.sharing.usize 0 (array_usize_toNat_le _) then
       2
     else 0
   | .axio a =>
-    if nonAllSortTypIsHardSh addrs consts slotIds slotTags mask ownerOf c.refs c.sharing
-        32 a.typ ||
-        ixonDefTypHardBudget addrs consts slotIds slotTags mask ownerOf c.refs c.sharing
+    if ixonDefTypHardBudget addrs consts slotIds slotTags mask ownerOf c.refs c.sharing
           false a.typ 1024 == 0 then 3 else 0
   | .muts ms =>
     if mutsHasIndU ms ms.usize 0 (array_usize_toNat_le _) then 3
@@ -1612,7 +1525,7 @@ decreasing_by
 def computeHLevelsLoopU (dfsIds : @& Array UInt32)
     (chunkOffs chunkEdges : @& Array (Array UInt32)) (flags : @& ByteArray)
     (hasExtra : Bool) (extraAdj : @& Array (Array UInt32))
-    (hi idx : USize) (hHi : hi.toNat ≤ dfsIds.size)
+    (baseLvl : UInt32) (hi idx : USize) (hHi : hi.toNat ≤ dfsIds.size)
     (hLevel : Array UInt32) (hFl : hLevel.size ≤ flags.size) (maxLvl : UInt32) :
     Array UInt32 × UInt32 :=
   if hlt : idx < hi then
@@ -1634,12 +1547,12 @@ def computeHLevelsLoopU (dfsIds : @& Array UInt32)
                   let eLo := (offs.uget loc hloc0).toUSize
                   let eHi := (offs.uget loc1 hloc).toUSize
                   if hE : eHi.toNat ≤ edges.size then
-                    maxHardEdgesU hLevel edges eHi eLo hE 0
-                  else 0
-                else 0
-              else 0
-            else 0
-          else 0
+                    maxHardEdgesU hLevel edges eHi eLo hE baseLvl
+                  else baseLvl
+                else baseLvl
+              else baseLvl
+            else baseLvl
+          else baseLvl
         let acc :=
           if hasExtra then
             if hex : uu.toNat < extraAdj.size then
@@ -1650,6 +1563,7 @@ def computeHLevelsLoopU (dfsIds : @& Array UInt32)
           else acc
         acc + 1
       else
+        let minSoft := baseLvl + 1
         let acc :=
           if hco : ci.toNat < chunkOffs.size then
             if hce : ci.toNat < chunkEdges.size then
@@ -1662,12 +1576,12 @@ def computeHLevelsLoopU (dfsIds : @& Array UInt32)
                   let eLo := (offs.uget loc hloc0).toUSize
                   let eHi := (offs.uget loc1 hloc).toUSize
                   if hE : eHi.toNat ≤ edges.size then
-                    maxSoftEdgesU hLevel flags hFl edges eHi eLo hE 0
-                  else 0
-                else 0
-              else 0
-            else 0
-          else 0
+                    maxSoftEdgesU hLevel flags hFl edges eHi eLo hE minSoft
+                  else minSoft
+                else minSoft
+              else minSoft
+            else minSoft
+          else minSoft
         let acc :=
           if hasExtra then
             if hex : uu.toNat < extraAdj.size then
@@ -1676,16 +1590,16 @@ def computeHLevelsLoopU (dfsIds : @& Array UInt32)
               else maxSoftEdgesU hLevel flags hFl exDeps exDeps.usize 0 (array_usize_toNat_le _) acc
             else acc
           else acc
-        if acc == 0 then 1 else acc
+        acc
     let maxLvl := if lvl > maxLvl then lvl else maxLvl
     if hu : uu.toNat < hLevel.size then
       let hLevel' := hLevel.uset uu lvl hu
       have hFl' : hLevel'.size ≤ flags.size := by simpa [hLevel'] using hFl
       computeHLevelsLoopU dfsIds chunkOffs chunkEdges flags hasExtra extraAdj
-        hi (idx + 1) hHi hLevel' hFl' maxLvl
+        baseLvl hi (idx + 1) hHi hLevel' hFl' maxLvl
     else
       computeHLevelsLoopU dfsIds chunkOffs chunkEdges flags hasExtra extraAdj
-        hi (idx + 1) hHi hLevel hFl maxLvl
+        baseLvl hi (idx + 1) hHi hLevel hFl maxLvl
   else (hLevel, maxLvl)
 termination_by hi.toNat - idx.toNat
 decreasing_by
@@ -1754,10 +1668,10 @@ decreasing_by
     omega
 
 def topoDenseCoreWithWaves
-    (par : (Unit → Array (Array UInt32) × Nat) →
+    (par : (Unit → Array (Array UInt32) × Nat × Array UInt32 × Array UInt32) →
       Nat → (Nat → Array UInt32) →
       Nat → (Nat → Array UInt32 × Array UInt32 × ByteArray) →
-      (Array (Array UInt32) × Nat) × Array (Array UInt32) ×
+      (Array (Array UInt32) × Nat × Array UInt32 × Array UInt32) × Array (Array UInt32) ×
         Array (Array UInt32 × Array UInt32 × ByteArray))
     (store : RecordStore) (extra : Std.HashMap Address (Array Address))
     (first roots : Array Address) (cap : Nat) : Array Address × Array Nat := Id.run do
@@ -1783,12 +1697,19 @@ def topoDenseCoreWithWaves
   let some ownerOf := buildOwnerOf addrs consts slotIds slotTags mask n
     | let ord := postorderSmall store extra (first ++ roots) cap
       return (ord, #[ord.size])
+  let firstIds := buildRootChunk addrs slotIds slotTags mask ownerOf first 0 first.size
+  let mut firstMask := zeroByteArray n
+  for fid in firstIds do
+    if fid != 0xFFFFFFFF then
+      let fu := fid.toUSize
+      if hf : fu.toNat < firstMask.size then
+        firstMask := firstMask.uset fu 1 hf
   let hasExtra := !extra.isEmpty
   let rootChunkSize : Nat := 8192
   let numRootChunks := (roots.size + rootChunkSize - 1) / rootChunkSize
   let numChunks := (n + 4095) / 4096
-  let ((extraAdj, totalExtraEdges), rootChunks, chunks) := par
-    (fun _ => buildExtraAdj addrs slotIds slotTags mask ownerOf n extra)
+  let ((extraAdj, totalExtraEdges, strTargets, divModSources), rootChunks, chunks) := par
+    (fun _ => buildExtraAdjTagged addrs slotIds slotTags mask ownerOf n extra firstMask)
     numRootChunks
     (fun rc =>
       let lo := rc * rootChunkSize
@@ -1808,22 +1729,57 @@ def topoDenseCoreWithWaves
     chunkEdges := chunkEdges.push edges
     flags := flags ++ fls
     totalCsrEdges := totalCsrEdges + edges.size
-  let firstIds := buildRootChunk addrs slotIds slotTags mask ownerOf first 0 first.size
-  let fuel := first.size + roots.size + n + totalCsrEdges + totalExtraEdges + 1
+  -- Two-stage hard-weighted topological levels:
+  -- Stage 0 (`[0, prefixEnd)`): `pre.records` ONLY (~6 decls, `hLevel = 0`, inline).
+  -- Stage 1 (`[prefixEnd, strEnd)`): `strTargets` closure (~800 decls: `ByteArray`,
+  --   `UInt8/32`, `Nat.div/mod/land/lor/shiftRight`, `Char`, `Char.ofNat`, `String`,
+  --   `String.ofList`), stratified cleanly into `1 .. strMaxLvl` with `strTargets`
+  --   marked `fl |= 3` so `String.ofList` completes alone at `strMaxLvl` (zero `okLit`
+  --   invalidations in Stage 2!) and `divModSources` marked `fl |= 2` (bit 1 ONLY).
+  -- Stage 2 (`[strEnd, dfsIds.size)`): remaining ~99K decls computed with
+  --   `baseLvl = strMaxLvl`, so every Stage-0/1 dependency (including `String.ofList`)
+  --   sits at `≤ baseLvl` — completely eliminating the `+11`-wave string-literal shift
+  --   and restoring Wave 6's ~35 wide Stage-2 waves!
+  for dep in strTargets do
+    let du := dep.toUSize
+    if hf : du.toNat < flags.size then
+      flags := flags.uset du 3 hf
+  for src in divModSources do
+    let su := src.toUSize
+    if hf : su.toNat < flags.size then
+      let cur := flags.uget su hf
+      if (cur &&& 2) == 0 then
+        flags := flags.uset su (cur ||| 2) hf
+  let fuel := first.size + strTargets.size + roots.size + n + totalCsrEdges + totalExtraEdges + 1
   let (state, dfsPre, stack, fuel) :=
     dfsRootChunkIdsU chunkOffs chunkEdges hasExtra extraAdj firstIds firstIds.usize 0 (array_usize_toNat_le _)
       fuel (zeroByteArray n) (Array.emptyWithCapacity cap) (Array.emptyWithCapacity 4096)
   let prefixEnd := dfsPre.size
+  let (state, dfsStr, stack, fuel) :=
+    if strTargets.isEmpty then (state, dfsPre, stack, fuel)
+    else
+      dfsRootChunkIdsU chunkOffs chunkEdges hasExtra extraAdj strTargets strTargets.usize 0
+        (array_usize_toNat_le _) fuel state dfsPre stack
+  let strEnd := dfsStr.size
   let dfsIds :=
     dfsRootChunksIds chunkOffs chunkEdges hasExtra extraAdj rootChunks 0 fuel
-      state dfsPre stack
+      state dfsStr stack
   if dfsIds.isEmpty then
     return (#[], #[])
   let hLevel0 := Array.replicate n (0 : UInt32)
   let (hLevel, maxLvl) :=
-    if hFl : hLevel0.size ≤ flags.size then
-      computeHLevelsLoopU dfsIds chunkOffs chunkEdges flags hasExtra extraAdj
-        dfsIds.usize prefixEnd.toUSize (array_usize_toNat_le _) hLevel0 hFl 0
+    if hFl0 : hLevel0.size ≤ flags.size then
+      if hStr : strEnd.toUSize.toNat ≤ dfsIds.size then
+        let (hLevel1, strMaxLvl) :=
+          computeHLevelsLoopU dfsIds chunkOffs chunkEdges flags hasExtra extraAdj
+            0 strEnd.toUSize prefixEnd.toUSize hStr hLevel0 hFl0 0
+        if hFl1 : hLevel1.size ≤ flags.size then
+          computeHLevelsLoopU dfsIds chunkOffs chunkEdges flags hasExtra extraAdj
+            strMaxLvl dfsIds.usize strEnd.toUSize (array_usize_toNat_le _) hLevel1 hFl1 strMaxLvl
+        else (hLevel1, strMaxLvl)
+      else
+        computeHLevelsLoopU dfsIds chunkOffs chunkEdges flags hasExtra extraAdj
+          0 dfsIds.usize prefixEnd.toUSize (array_usize_toNat_le _) hLevel0 hFl0 0
     else (hLevel0, 0)
   let numLvls := maxLvl.toNat + 1
   let counts := countLevelsLoopU dfsIds hLevel dfsIds.usize 0 (array_usize_toNat_le _)
@@ -1881,7 +1837,8 @@ theorem topoLevelOrderWithWaves_eq (workers : Nat) (store : RecordStore)
   split
   · rfl
   · have hPar :
-        (runPostorderPar (α := Array UInt32) (β := Array (Array UInt32) × Nat)
+        (runPostorderPar (α := Array UInt32)
+          (β := Array (Array UInt32) × Nat × Array UInt32 × Array UInt32)
           (γ := Array UInt32 × Array UInt32 × ByteArray) workers) =
         (runPostorderPar 32) := by
       funext fExtra numRootChunks fRoot numChunks fChunk
@@ -1895,23 +1852,19 @@ theorem topoLevelOrderWith_eq (workers : Nat) (store : RecordStore)
       topoLevelOrder store extra first roots cap :=
   congrArg Prod.fst (topoLevelOrderWithWaves_eq workers store extra first roots cap)
 
-/-- Wave-0 prefix owners: the prelude's owners followed by the owners of
-`strLitSupportNames` (`Nat`, `Nat.zero`, `Nat.succ`, `String`, `String.ofList`,
-`List`, `List.nil`, `List.cons`, `Char`, `Char.ofNat`) so both `natLitSupportedF`
-and `strLitSupportedF` become `true` right at Wave 0. -/
+/-- Wave-0 prefix owners: ONLY the prelude's owners (`Eq`, `Nat`, `PUnit`,
+`Empty`, `False`, `Quot` — ~6–10 records), matching `preparePrelude` so Wave 0
+runs inline in `< 1ms` and `natLitSupportedF` becomes `true` immediately.
+`String.ofList` and `Char.ofNat` are NOT dumped into Wave 0; instead their
+closure (`ByteArray`, `UInt8`, `UInt32`, `Char`, `String`, `Nat.div`/`mod`/
+bitwise ops) is fully stratified by `hLevel`, while `extraTargets` bit-0 marking
+ensures `strLitSupportedF` is `true` before any string-literal record. -/
 def firstOwners (pre : Prelude .anon)
-    (roles : Std.HashMap (ConstRef Address) (CName .anon))
-    (store : RecordStore) : Array Address := Id.run do
-  let mut acc := pre.records.foldl (fun acc (a, c) =>
+    (_roles : Std.HashMap (ConstRef Address) (CName .anon))
+    (_store : RecordStore) : Array Address :=
+  pre.records.foldl (fun acc (a, c) =>
     let o := owner a c
     if acc.contains o then acc else acc.push o) #[]
-  let byName : Std.HashMap (CName .anon) Address :=
-    roles.fold (fun m r n => m.insert n r.block) {}
-  for n in (strLitSupportNames (md := .anon)) do
-    if let some a := byName[n]? then
-      let o := match store[a]? with | some c => owner a c | none => a
-      if !acc.contains o then acc := acc.push o
-  return acc
 
 /-- Primary records in dependency order: hard-weighted topological level order
 over table references (and the `extra` edges), with projections replaced by

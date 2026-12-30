@@ -790,7 +790,11 @@ private def WinHints.ofWindowWithBuckets (ds : Array (Declaration .anon)) (lo hi
         match cv.type with
         | .forallE .. => nThm := nThm + 1
         | _ => nSig := nSig + 1
-      | .defnDecl .. | .opaqueDecl .. =>
+      | .defnDecl cv _ _ =>
+        if natDivModNames.contains cv.name then nInd := nInd + 1
+        else nDefn := nDefn + 1
+        nSig := nSig + 1
+      | .opaqueDecl .. =>
         nDefn := nDefn + 1
         nSig := nSig + 1
       | .axiomDecl _ | .quotDecl .. =>
@@ -816,7 +820,11 @@ private def WinHints.ofWindowWithBuckets (ds : Array (Declaration .anon)) (lo hi
         match cv.type with
         | .forallE .. => thms := thms.insert cv.name
         | _ => sigs := sigs.insert cv.name cv
-      | .defnDecl cv _ _ | .opaqueDecl cv _ =>
+      | .defnDecl cv _ _ =>
+        sigs := sigs.insert cv.name cv
+        if natDivModNames.contains cv.name then indIdxs := indIdxs.push k
+        else defnIdxs := defnIdxs.push k
+      | .opaqueDecl cv _ =>
         sigs := sigs.insert cv.name cv
         defnIdxs := defnIdxs.push k
       | .axiomDecl cv | .quotDecl _ cv =>
@@ -2990,7 +2998,7 @@ private theorem annotPure_inv {fe₁ : FEnv .anon} {wh : WinHints} {lps : List L
 
 /-! ## Proof-Carrying Parallel Pre-Annotation (`PreAnnotEntry`) -/
 
-private inductive PreAnnotEntry (feSnap : FEnv .anon) (core : CoreConfig) (pd : Declaration .anon) where
+private inductive PreAnnotEntry (ev : Evidences .anon) (feSnap : FEnv .anon) (core : CoreConfig) (pd : Declaration .anon) where
   | thm (cvA : ConstantVal .anon) (value : Expr .anon) (chks : List CommitCheck)
       (h : ∀ (ev : Evidences .anon) (fe : FEnv .anon) (pos : Nat)
         (pend : Array (PendingCheck .anon)) (s : CState .anon),
@@ -3069,6 +3077,19 @@ private inductive PreAnnotEntry (feSnap : FEnv .anon) (core : CoreConfig) (pd : 
         ∃ s₁, s₁.core = core ∧
           annotDeclStep .verified ev (pos, fe, pend) pd s =
             .ok ((pos + 1, FEnv.pushAll added fe, pend), s₁))
+  | knotDivMod (cvA : ConstantVal .anon) (jv : Expr .anon) (hint : ReducibilityHint)
+      (proofs : List (Expr .anon))
+      (h : ∀ (fe : FEnv .anon) (pos : Nat)
+        (pend : Array (PendingCheck .anon)) (s : CState .anon),
+        ClosedExt feSnap fe →
+        IdxBounded feSnap →
+        IdxBounded fe →
+        (fe.find? cvA.name).isSome = false →
+        evidenceLocal fe.find? cvA.name jv proofs = true →
+        s.core = core →
+        ∃ s₁, s₁.core = core ∧
+          annotDeclStep .verified ev (pos, fe, pend) pd s =
+            .ok ((pos + 1, fe.push (.defnInfo cvA jv hint), pend), s₁))
   | fallback
 
 private theorem annotConstantValC_of_pure {feSnap fe : FEnv .anon} {wh : WinHints}
@@ -3147,6 +3168,11 @@ private theorem reset_eq_mk {s : CState .anon} {core : CoreConfig} (h : s.core =
     Except (CheckError .anon) (FEnv .anon × CState .anon) :=
   checkBlockS .verified (md := .anon) fe block p₀ s
 
+@[noinline] private def checkDeclCAnon (ev : Evidences .anon) (fe : FEnv .anon)
+    (pd : Declaration .anon) (s : CState .anon) :
+    Except (CheckError .anon) (FEnv .anon × CState .anon) :=
+  Cached.checkDeclC .verified (md := .anon) ev fe pd s
+
 private def pushAllAnon : List (ConstantInfo .anon) → FEnv .anon → FEnv .anon
   | [], fe => fe
   | ci :: rest, fe => pushAllAnon rest (fe.push ci)
@@ -3176,10 +3202,554 @@ private theorem annotValueC_name_eq {fe : FEnv .anon} {cv cvA : ConstantVal .ano
       obtain ⟨rfl, _⟩ := Prod.mk.inj hEq
       exact (annotConstantValC_fresh .verified fe cv s.reset (cvA₀, jty₀) s₁ hcv).1
 
-private def tryKnotThm (feSnap : FEnv .anon) (core : CoreConfig)
+private theorem find?_push_of_bounded {fe : FEnv .anon} (hb : IdxBounded fe)
+    (ci : ConstantInfo .anon) (k : Key .anon) :
+    (fe.push ci).find? k = if ci.name = k then some ci else fe.find? k := by
+  rw [FEnv.find?_eq_mergedIdxGet?, FEnv.mergedIdxGet?_push, FEnv.find?_eq_mergedIdxGet?]
+  simp only [FEnv.push]
+  by_cases h : ci.name = k
+  · simp [h]
+  · have hb' : (ci.name == k) = false := beq_false_of_ne h
+    simp only [h, ↓reduceIte, hb']
+    cases hm : fe.mergedIdxGet? k with
+    | none => rfl
+    | some p =>
+      have hlt : p.1 < fe.visibleBelow := hb k p.1 p.2 hm
+      have hlt' : p.1 < fe.visibleBelow + 1 := Nat.lt_succ_of_lt hlt
+      simp [hlt, hlt']
+
+private theorem FEnvExt.push_of_bounded {fe₁ fe₂ : FEnv .anon}
+    (hExt : FEnvExt fe₁ fe₂) (hb₁ : IdxBounded fe₁) (hb₂ : IdxBounded fe₂)
+    (ci : ConstantInfo .anon) :
+    FEnvExt (fe₁.push ci) (fe₂.push ci) := by
+  intro k ci₀ hk
+  rw [find?_push_of_bounded hb₁ ci k] at hk
+  rw [find?_push_of_bounded hb₂ ci k]
+  by_cases h : ci.name = k
+  · simp only [h, ↓reduceIte] at hk ⊢; exact hk
+  · simp only [h, ↓reduceIte] at hk ⊢; exact hExt k ci₀ hk
+
+private theorem natOpCodF_mono {fe₁ fe₂ : FEnv .anon} (hExt : FEnvExt fe₁ fe₂)
+    {c : Key .anon} {e : Expr .anon} (h : natOpCodF fe₁ c e = true) :
+    natOpCodF fe₂ c e = true := by
+  unfold natOpCodF at h ⊢
+  by_cases hc : (c = natBeqName || c = natBleName) = true
+  · simp only [hc, ↓reduceIte, Bool.and_eq_true] at h ⊢
+    refine ⟨h.1, ?_⟩
+    cases hf : fe₁.find? boolName with
+    | none => rw [hf] at h; exact nomatch h.2
+    | some ci => rw [hExt _ _ hf]; rw [hf] at h; exact h.2
+  · simp only [hc] at h ⊢; exact h
+
+private theorem natOpTyPinnedF_mono {fe₁ fe₂ : FEnv .anon} (hExt : FEnvExt fe₁ fe₂)
+    {c : Key .anon} {ty : Expr .anon} (h : natOpTyPinnedF fe₁ c ty = true) :
+    natOpTyPinnedF fe₂ c ty = true := by
+  unfold natOpTyPinnedF at h ⊢
+  by_cases hc : c = natPredName
+  · simp only [hc, ↓reduceIte] at h ⊢
+    cases ty with
+    | forallE dom body mb =>
+      simp only [Bool.and_eq_true] at h ⊢
+      exact ⟨h.1, natOpCodF_mono hExt h.2⟩
+    | _ => exact nomatch h
+  · simp only [hc, ↓reduceIte] at h ⊢
+    cases ty with
+    | forallE dom body mb =>
+      cases body with
+      | forallE dom2 body2 mb2 =>
+        simp only [Bool.and_eq_true] at h ⊢
+        exact ⟨h.1, natOpCodF_mono hExt h.2⟩
+      | _ => exact nomatch h
+    | _ => exact nomatch h
+
+private theorem natOpStoredOkF_mono {fe₁ fe₂ : FEnv .anon} (hExt : FEnvExt fe₁ fe₂)
+    {n : Key .anon} (h : natOpStoredOkF fe₁ n = true) :
+    natOpStoredOkF fe₂ n = true := by
+  unfold natOpStoredOkF at h ⊢
+  cases hf : fe₁.find? n with
+  | none => rw [hf] at h; exact nomatch h
+  | some ci =>
+    rw [hExt _ _ hf]
+    rw [hf] at h
+    cases ci with
+    | defnInfo cv v hint =>
+      simp only [Bool.and_eq_true] at h ⊢
+      exact ⟨h.1, natOpTyPinnedF_mono hExt h.2⟩
+    | _ => exact nomatch h
+
+private theorem natOpGuardF_mono {fe₁ fe₂ : FEnv .anon} (hExt : FEnvExt fe₁ fe₂)
+    {c : Key .anon} (h : natOpGuardF fe₁ c = true) :
+    natOpGuardF fe₂ c = true := by
+  unfold natOpGuardF at h ⊢
+  simp only [Bool.and_eq_true] at h ⊢
+  refine ⟨⟨natLitSupportedF_mono' hExt h.1.1, List.all_eq_true.mpr fun n hn => ?_⟩, ?_⟩
+  · have hn1 := List.all_eq_true.mp h.1.2 n hn
+    cases hf : fe₁.find? n with
+    | none => rw [hf] at hn1; exact nomatch hn1
+    | some ci => rw [hExt _ _ hf]; rw [hf] at hn1; exact hn1
+  · have h2 := h.2
+    by_cases hc : (decide (c = natBeqName) || decide (c = natBleName) || natDivModNames.contains c) = true
+    · simp only [hc, ↓reduceIte, Bool.and_eq_true] at h2 ⊢
+      refine ⟨?_, ?_⟩
+      · cases hf : fe₁.find? boolTrueName with
+        | none => rw [hf] at h2; exact nomatch h2.1
+        | some ci => rw [hExt _ _ hf]; rw [hf] at h2; exact h2.1
+      · cases hf : fe₁.find? boolFalseName with
+        | none => rw [hf] at h2; exact nomatch h2.2
+        | some ci => rw [hExt _ _ hf]; rw [hf] at h2; exact h2.2
+    · simp only [hc] at h2 ⊢; exact h2
+
+private theorem divModEnvGuardF_mono {fe₁ fe₂ : FEnv .anon} (hExt : FEnvExt fe₁ fe₂)
+    {c : Key .anon} (h : divModEnvGuardF fe₁ c = true) :
+    divModEnvGuardF fe₂ c = true := by
+  unfold divModEnvGuardF at h ⊢
+  simp only [Bool.and_eq_true] at h ⊢
+  refine ⟨⟨⟨⟨natOpGuardF_mono hExt h.1.1.1.1,
+    List.all_eq_true.mpr fun n hn => natOpStoredOkF_mono hExt (List.all_eq_true.mp h.1.1.1.2 n hn)⟩,
+    ?_⟩, ?_⟩, ?_⟩
+  · have heq : fe₁.find? eqName = some eqA := eq_of_beq h.1.1.2
+    rw [hExt _ _ heq]; simp
+  · cases hf : fe₁.find? boolTrueName with
+    | none => rw [hf] at h; exact nomatch h.1.2
+    | some ci => rw [hExt _ _ hf]; rw [hf] at h; exact h.1.2
+  · cases hf : fe₁.find? boolFalseName with
+    | none => rw [hf] at h; exact nomatch h.2
+    | some ci => rw [hExt _ _ hf]; rw [hf] at h; exact h.2
+
+private theorem constsResolveF_mono_ext {fe₁ fe₂ : FEnv .anon} (hExt : FEnvExt fe₁ fe₂)
+    {e : Expr .anon} (h : Expr.constsResolveF fe₁ e = true) :
+    Expr.constsResolveF fe₂ e = true := by
+  rw [← constsResolveFP_spec] at h ⊢
+  exact constsResolveFP_mono hExt h
+
+private theorem divModCertGuardF_mono {fe₁ fe₂ : FEnv .anon} (hExt : FEnvExt fe₁ fe₂)
+    {c : Key .anon} {annVal : Expr .anon} {hyps : List (Expr .anon)} {eqE proof : Expr .anon}
+    (h : divModCertGuardF fe₁ c annVal hyps eqE proof = true) :
+    divModCertGuardF fe₂ c annVal hyps eqE proof = true := by
+  unfold divModCertGuardF at h ⊢
+  simp only [Bool.and_eq_true] at h ⊢
+  exact ⟨⟨⟨⟨⟨h.1.1.1.1.1, h.1.1.1.1.2⟩, h.1.1.1.2⟩,
+    constsResolveF_mono_ext hExt h.1.1.2⟩,
+    List.all_eq_true.mpr fun x hx => constsResolveF_mono_ext hExt (List.all_eq_true.mp h.1.2 x hx)⟩,
+    constsResolveF_mono_ext hExt h.2⟩
+
+private theorem divModCertsGuardF_mono {fe₁ fe₂ : FEnv .anon} (hExt : FEnvExt fe₁ fe₂)
+    {proofs : List (Expr .anon)} {c : Key .anon} {annVal : Expr .anon}
+    (h : divModCertsGuardF proofs fe₁ c annVal = true) :
+    divModCertsGuardF proofs fe₂ c annVal = true := by
+  unfold divModCertsGuardF at h ⊢
+  exact List.all_eq_true.mpr fun p hp => divModCertGuardF_mono hExt (List.all_eq_true.mp h p hp)
+
+private theorem constsResolveFP_divModCertApplied {fe : FEnv .anon}
+    (hNat : (fe.find? natName).isSome = true)
+    {proofS : Expr .anon} {hyps : List (Expr .anon)}
+    (hPrf : constsResolveFP fe proofS = true)
+    (hHyps : ∀ h ∈ hyps, constsResolveFP fe h = true) :
+    constsResolveFP fe (divModCertApplied proofS hyps) = true := by
+  unfold divModCertApplied
+  have hBase : constsResolveFP fe
+      (.app (.app proofS (.fvar 0 (.const natName []))) (.fvar 1 (.const natName []))) = true := by
+    simp [hPrf, hNat]
+  cases hyps with
+  | nil => exact hBase
+  | cons h1 rest =>
+    cases rest with
+    | nil => simp [hBase, hHyps h1 (by simp)]
+    | cons h2 rest2 =>
+      cases rest2 with
+      | nil => simp [hBase, hHyps h1 (by simp), hHyps h2 (by simp)]
+      | cons _ _ => exact hBase
+
+private theorem natName_isSome_of_divModEnvGuard {fe : FEnv .anon} (hb : IdxBounded fe)
+    {cvA : ConstantVal .anon} {jv : Expr .anon} {hint : ReducibilityHint} {c : Key .anon}
+    (hg : divModEnvGuardF (fe.push (.defnInfo cvA jv hint)) c = true) :
+    (fe.find? natName).isSome = true := by
+  have hNatInd : natIndOk ((fe.push (.defnInfo cvA jv hint)).find? natName) = true := by
+    unfold divModEnvGuardF natOpGuardF natLitSupportedF at hg
+    simp only [Bool.and_eq_true] at hg
+    exact hg.1.1.1.1.1.1.1.1
+  rw [find?_push_of_bounded hb (.defnInfo cvA jv hint) natName] at hNatInd
+  dsimp only [ConstantInfo.name, ConstantInfo.toConstantVal] at hNatInd
+  by_cases heq : cvA.name = natName
+  · simp only [heq, ↓reduceIte] at hNatInd
+    exact nomatch hNatInd
+  · simp only [heq, ↓reduceIte] at hNatInd
+    cases hf : fe.find? natName with
+    | none => rw [hf] at hNatInd; exact nomatch hNatInd
+    | some _ => rfl
+
+private theorem checkConstantValC_ext {fe₁ fe₂ : FEnv .anon}
+    (hClosed : ClosedExt fe₁ fe₂) (hKnot : KnotExtAt .verified fe₁ fe₂ checkFuel)
+    {cv : ConstantVal .anon} {s s' : CState .anon} {cvA : ConstantVal .anon} {jty : Expr .anon}
+    (hFresh₂ : (fe₂.find? cv.name).isSome = false)
+    (hTyFP : constsResolveFP fe₁ cv.type = true)
+    (hs : StateClosed fe₁ s)
+    (hRun : checkConstantValC .verified fe₁ cv s = .ok ((cvA, jty), s')) :
+    checkConstantValC .verified fe₂ cv s = .ok ((cvA, jty), s') ∧
+    cvA = ⟨cv.name, cv.levelParams, jty⟩ ∧
+    constsResolveFP fe₁ jty = true ∧
+    StateClosed fe₁ s' := by
+  unfold checkConstantValC at hRun ⊢
+  dsimp only [bind, StateT.bind, pure, StateT.pure, Except.bind, Except.pure,
+    throw, throwThe, MonadExceptOf.throw, StateT.lift, Except.map] at hRun ⊢
+  cases hf1 : (fe₁.find? cv.name).isSome with
+  | true => rw [hf1] at hRun; exact nomatch hRun
+  | false =>
+    simp only [hf1, hFresh₂, Bool.false_eq_true, ↓reduceIte] at hRun ⊢
+    cases hResB : reservedBasisNames.contains cv.name with
+    | true => rw [hResB] at hRun; exact nomatch hRun
+    | false =>
+      simp only [hResB, Bool.false_eq_true, ↓reduceIte] at hRun ⊢
+      cases hProj : cv.name.isProjFnShape with
+      | true => rw [hProj] at hRun; exact nomatch hRun
+      | false =>
+        simp only [hProj, Bool.false_eq_true, ↓reduceIte] at hRun ⊢
+        cases hNd : LevelParam.nodup cv.levelParams with
+        | false => rw [hNd] at hRun; exact nomatch hRun
+        | true =>
+          simp only [hNd, ↓reduceIte] at hRun ⊢
+          cases hBv : Expr.looseBVarsBounded 0 cv.type with
+          | false => rw [hBv] at hRun; exact nomatch hRun
+          | true =>
+            simp only [hBv, ↓reduceIte] at hRun ⊢
+            cases hFv : Expr.hasFvar cv.type with
+            | true => rw [hFv] at hRun; exact nomatch hRun
+            | false =>
+              simp only [hFv, Bool.false_eq_true, ↓reduceIte] at hRun ⊢
+              dsimp only [StateT.bind, StateT.pure, Except.bind, Except.pure] at hRun ⊢
+              obtain ⟨hAnnEq, hAnnCl⟩ := hKnot.annotate 0 cv.type s hTyFP hs
+              rw [← hAnnEq]
+              cases hAnn : (coreKnotI .verified fe₁ checkFuel).annotate 0 cv.type s with
+              | error e => rw [hAnn] at hRun; exact nomatch hRun
+              | ok p =>
+                obtain ⟨jty₀, s₁⟩ := p
+                rw [hAnn] at hRun; dsimp only [bind, Except.bind] at hRun ⊢
+                obtain ⟨hjtyFP, hs₁⟩ := hAnnCl jty₀ s₁ hAnn
+                cases hLp : (Expr.allLevelParamsDefinedC cv.levelParams cv.type &&
+                    Expr.allLevelParamsDefinedC cv.levelParams jty₀) with
+                | false => rw [hLp] at hRun; exact nomatch hRun
+                | true =>
+                  simp only [hLp, ↓reduceIte] at hRun ⊢
+                  have hCR1 : constsResolveFC fe₁ jty₀ = true := by
+                    rw [constsResolveFC_eq_FP]; exact hjtyFP
+                  have hCR2 : constsResolveFC fe₂ jty₀ = true := by
+                    rw [constsResolveFC_eq_FP]; exact hClosed.constsResolveFP_mono hjtyFP
+                  simp only [hCR1, hCR2, ↓reduceIte] at hRun ⊢
+                  dsimp only [StateT.bind, bind, Except.bind] at hRun ⊢
+                  obtain ⟨hInfEq, hInfCl⟩ := hKnot.infer 0 jty₀ s₁ hjtyFP hs₁
+                  rw [← hInfEq]
+                  cases hInf : (coreKnotI .verified fe₁ checkFuel).infer 0 jty₀ s₁ with
+                  | error e => rw [hInf] at hRun; exact nomatch hRun
+                  | ok q =>
+                    obtain ⟨jsty, s₂⟩ := q
+                    rw [hInf] at hRun; dsimp only [bind, Except.bind, StateT.bind] at hRun ⊢
+                    obtain ⟨hjstyFP, hs₂⟩ := hInfCl jsty s₂ hInf
+                    obtain ⟨hSortEq, hSortCl⟩ := ensureSortI_ext hKnot hjstyFP hs₂
+                    unfold opSIxC at hRun ⊢
+                    rw [← hSortEq]
+                    cases hSort : ensureSortI (coreKnotI .verified fe₁ checkFuel) 0 jsty s₂ with
+                    | error e => rw [hSort] at hRun; exact nomatch hRun
+                    | ok r =>
+                      obtain ⟨u, s₃⟩ := r
+                      rw [hSort] at hRun; dsimp only [bind, Except.bind, StateT.pure, pure, Except.pure] at hRun ⊢
+                      obtain ⟨hPair, rfl⟩ := Prod.mk.inj (Except.ok.inj hRun)
+                      obtain ⟨rfl, rfl⟩ := Prod.mk.inj hPair
+                      exact ⟨rfl, rfl, hjtyFP, hSortCl u s₃ hSort⟩
+
+private theorem checkDefnValC_ext {fe₁ fe₂ : FEnv .anon}
+    (hClosed : ClosedExt fe₁ fe₂) (hKnot : KnotExtAt .verified fe₁ fe₂ checkFuel)
+    {cvA : ConstantVal .anon} {jty value : Expr .anon} {hint : ReducibilityHint}
+    {s s' : CState .anon} {fe₁' : FEnv .anon}
+    (hjtyFP : constsResolveFP fe₁ jty = true)
+    (hValFP : constsResolveFP fe₁ value = true)
+    (hs : StateClosed fe₁ s)
+    (hRun : checkDefnValC .verified fe₁ cvA jty value hint s = .ok (fe₁', s')) :
+    ∃ jv,
+      fe₁' = fe₁.push (.defnInfo cvA jv hint) ∧
+      checkDefnValC .verified fe₂ cvA jty value hint s = .ok (fe₂.push (.defnInfo cvA jv hint), s') ∧
+      constsResolveFP fe₁ jv = true ∧
+      StateClosed fe₁ s' := by
+  unfold checkDefnValC at hRun ⊢
+  dsimp only [bind, StateT.bind, pure, StateT.pure, Except.bind, Except.pure,
+    throw, throwThe, MonadExceptOf.throw, StateT.lift, Except.map] at hRun ⊢
+  cases hBv : Expr.looseBVarsBounded 0 value with
+  | false => rw [hBv] at hRun; exact nomatch hRun
+  | true =>
+    simp only [hBv, ↓reduceIte] at hRun ⊢
+    cases hFv : value.hasFvar with
+    | true => rw [hFv] at hRun; exact nomatch hRun
+    | false =>
+      simp only [hFv, Bool.false_eq_true, ↓reduceIte] at hRun ⊢
+      dsimp only [StateT.bind, StateT.pure, Except.bind, Except.pure] at hRun ⊢
+      obtain ⟨hAnnEq, hAnnCl⟩ := hKnot.annotate 0 value s hValFP hs
+      rw [← hAnnEq]
+      cases hAnn : (coreKnotI .verified fe₁ checkFuel).annotate 0 value s with
+      | error e => rw [hAnn] at hRun; exact nomatch hRun
+      | ok p =>
+        obtain ⟨jv, s₁⟩ := p
+        rw [hAnn] at hRun; dsimp only [bind, Except.bind] at hRun ⊢
+        obtain ⟨hjvFP, hs₁⟩ := hAnnCl jv s₁ hAnn
+        cases hLp : (Expr.allLevelParamsDefinedC cvA.levelParams value &&
+            Expr.allLevelParamsDefinedC cvA.levelParams jv) with
+        | false => rw [hLp] at hRun; exact nomatch hRun
+        | true =>
+          simp only [hLp, ↓reduceIte] at hRun ⊢
+          have hCR1 : constsResolveFC fe₁ jv = true := by
+            rw [constsResolveFC_eq_FP]; exact hjvFP
+          have hCR2 : constsResolveFC fe₂ jv = true := by
+            rw [constsResolveFC_eq_FP]; exact hClosed.constsResolveFP_mono hjvFP
+          simp only [hCR1, hCR2, ↓reduceIte] at hRun ⊢
+          dsimp only [StateT.bind, bind, Except.bind] at hRun ⊢
+          obtain ⟨hInfEq, hInfCl⟩ := hKnot.infer 0 jv s₁ hjvFP hs₁
+          rw [← hInfEq]
+          cases hInf : (coreKnotI .verified fe₁ checkFuel).infer 0 jv s₁ with
+          | error e => rw [hInf] at hRun; exact nomatch hRun
+          | ok q =>
+            obtain ⟨jvt, s₂⟩ := q
+            rw [hInf] at hRun; dsimp only [bind, Except.bind, StateT.bind] at hRun ⊢
+            obtain ⟨hjvtFP, hs₂⟩ := hInfCl jvt s₂ hInf
+            obtain ⟨hDefEq, hDefCl⟩ := hKnot.defeq 0 jvt jty s₂ hjvtFP hjtyFP hs₂
+            rw [← hDefEq]
+            cases hDef : (coreKnotI .verified fe₁ checkFuel).defeq 0 jvt jty s₂ with
+            | error e => rw [hDef] at hRun; exact nomatch hRun
+            | ok r =>
+              obtain ⟨b, s₃⟩ := r
+              rw [hDef] at hRun; dsimp only [bind, Except.bind] at hRun ⊢
+              cases b with
+              | false => exact nomatch hRun
+              | true =>
+                simp only [↓reduceIte, StateT.pure, pure, Except.pure] at hRun ⊢
+                obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Except.ok.inj hRun)
+                exact ⟨jv, rfl, rfl, hjvFP, hDefCl true s₃ hDef⟩
+
+private theorem checkDivModCertsF_ext {fe₁ fe₂ : FEnv .anon}
+    (hClosed : ClosedExt fe₁ fe₂) (hKnot : KnotExtAt .verified fe₁ fe₂ checkFuel)
+    (hNat : (fe₁.find? natName).isSome = true)
+    (c : Key .anon) (annVal : Expr .anon) :
+    ∀ (stmts : List (List (Expr .anon) × Expr .anon)) (proofs : List (Expr .anon))
+      (s s' : CState .anon),
+      StateClosed fe₁ s →
+      checkDivModCertsF (sharedOpsC .verified fe₁) fe₁ c annVal stmts proofs s = .ok (true, s') →
+      checkDivModCertsF (sharedOpsC .verified fe₂) fe₂ c annVal stmts proofs s = .ok (true, s')
+  | [], [], _, _, _, hRun => hRun
+  | (hyps, eqE) :: srest, proof :: prest, s, s', hs, hRun => by
+    unfold checkDivModCertsF at hRun ⊢
+    dsimp only [sharedOpsC, opE, opB, bind, StateT.bind, pure, StateT.pure, Except.bind, Except.pure] at hRun ⊢
+    cases hg : divModCertGuardF fe₁ c annVal hyps eqE proof with
+    | false =>
+      rw [hg] at hRun
+      simp only [Bool.false_eq_true, ↓reduceIte, StateT.pure] at hRun
+      exact nomatch hRun
+    | true =>
+      have hg2 := divModCertGuardF_mono hClosed.ext hg
+      simp only [hg, hg2, ↓reduceIte] at hRun ⊢
+      dsimp only [StateT.bind, StateT.pure] at hRun ⊢
+      have hGuardParts :
+          constsResolveFP fe₁ (Expr.substConstAll c annVal proof) = true ∧
+          (∀ h ∈ hyps.map (Expr.substConst0 c annVal), constsResolveFP fe₁ h = true) ∧
+          constsResolveFP fe₁ (Expr.substConst0 c annVal eqE) = true := by
+        unfold divModCertGuardF at hg
+        simp only [Bool.and_eq_true] at hg
+        refine ⟨?_, fun h hh => ?_, ?_⟩
+        · rw [constsResolveFP_spec]; exact hg.1.1.2
+        · rw [constsResolveFP_spec]; exact List.all_eq_true.mp hg.1.2 h hh
+        · rw [constsResolveFP_spec]; exact hg.2
+      have hAppFP : constsResolveFP fe₁
+          (divModCertApplied (Expr.substConstAll c annVal proof)
+            (hyps.map (Expr.substConst0 c annVal))) = true :=
+        constsResolveFP_divModCertApplied hNat hGuardParts.1 hGuardParts.2.1
+      obtain ⟨hAnnEq, hAnnCl⟩ := hKnot.annotate 4 _ s hAppFP hs
+      rw [← hAnnEq]
+      cases hAnn : (coreKnotI .verified fe₁ checkFuel).annotate 4 _ s with
+      | error e => rw [hAnn] at hRun; exact nomatch hRun
+      | ok p1 =>
+        obtain ⟨appliedA, s₁⟩ := p1
+        rw [hAnn] at hRun; dsimp only [bind, Except.bind, StateT.bind] at hRun ⊢
+        obtain ⟨hAppAFP, hs₁⟩ := hAnnCl appliedA s₁ hAnn
+        obtain ⟨hInfEq, hInfCl⟩ := hKnot.infer 4 appliedA s₁ hAppAFP hs₁
+        rw [← hInfEq]
+        cases hInf : (coreKnotI .verified fe₁ checkFuel).infer 4 appliedA s₁ with
+        | error e => rw [hInf] at hRun; exact nomatch hRun
+        | ok p2 =>
+          obtain ⟨tp, s₂⟩ := p2
+          rw [hInf] at hRun; dsimp only [bind, Except.bind, StateT.bind] at hRun ⊢
+          obtain ⟨htpFP, hs₂⟩ := hInfCl tp s₂ hInf
+          obtain ⟨hDefEq, hDefCl⟩ := hKnot.defeq 4 tp (Expr.substConst0 c annVal eqE) s₂
+            htpFP hGuardParts.2.2 hs₂
+          rw [← hDefEq]
+          cases hDef : (coreKnotI .verified fe₁ checkFuel).defeq 4 tp (Expr.substConst0 c annVal eqE) s₂ with
+          | error e => rw [hDef] at hRun; exact nomatch hRun
+          | ok p3 =>
+            obtain ⟨b, s₃⟩ := p3
+            rw [hDef] at hRun; dsimp only [bind, Except.bind] at hRun ⊢
+            have hs₃ := hDefCl b s₃ hDef
+            cases b with
+            | false =>
+              simp only [Bool.false_eq_true, ↓reduceIte, StateT.pure] at hRun
+              exact nomatch hRun
+            | true =>
+              simp only [↓reduceIte] at hRun ⊢
+              exact checkDivModCertsF_ext hClosed hKnot hNat c annVal srest prest s₃ s' hs₃ hRun
+  | [], _ :: _, _, _, _, hRun => by simp [checkDivModCertsF, pure, StateT.pure, Except.pure] at hRun
+  | _ :: _, [], _, _, _, hRun => by simp [checkDivModCertsF, pure, StateT.pure, Except.pure] at hRun
+
+private theorem sharedOpsC_orElse_eq (fe : FEnv .anon)
+    (x : CheckCM .anon Bool) (k : Option (CheckError .anon) → CheckCM .anon Unit) (s : CState .anon) :
+    (sharedOpsC .verified fe).orElse x k s =
+      match x s with
+      | .ok (true, s') => .ok ((), s')
+      | .ok (false, s') => k none s'
+      | .error e => k (some e) s := by
+  unfold sharedOpsC
+  dsimp only
+  cases x s with
+  | error e => rfl
+  | ok p =>
+    rcases p with ⟨b, s'⟩
+    cases b <;> rfl
+
+private theorem checkDivModEvidenceF_ext {fe₁ fe₂ : FEnv .anon}
+    (hClosed : ClosedExt fe₁ fe₂) (hKnot : KnotExtAt .verified fe₁ fe₂ checkFuel)
+    (hb₁ : IdxBounded fe₁) (hb₂ : IdxBounded fe₂)
+    {ev : Evidences .anon} {cvA : ConstantVal .anon} {jv : Expr .anon} {hint : ReducibilityHint}
+    {s s' : CState .anon}
+    (hs : StateClosed fe₁ s)
+    (hEvLoc : ∀ proofs, evidenceProofs ev cvA.name = some proofs →
+      evidenceLocal fe₂.find? cvA.name jv proofs = true)
+    (hRun : checkDivModEvidenceF (sharedOpsC .verified fe₁) ev fe₁
+      (fe₁.push (.defnInfo cvA jv hint)) cvA.name s = .ok ((), s')) :
+    checkDivModEvidenceF (sharedOpsC .verified fe₂) ev fe₂
+      (fe₂.push (.defnInfo cvA jv hint)) cvA.name s = .ok ((), s') := by
+  unfold checkDivModEvidenceF at hRun ⊢
+  cases hg : divModEnvGuardF (fe₁.push (.defnInfo cvA jv hint)) cvA.name with
+  | false => rw [hg] at hRun; exact nomatch hRun
+  | true =>
+    have hExtPush := FEnvExt.push_of_bounded hClosed.ext hb₁ hb₂ (.defnInfo cvA jv hint)
+    have hg2 := divModEnvGuardF_mono hExtPush hg
+    have hNat := natName_isSome_of_divModEnvGuard hb₁ hg
+    simp only [hg, hg2, ↓reduceIte] at hRun ⊢
+    rw [find?_push_of_bounded hb₁ (.defnInfo cvA jv hint) cvA.name] at hRun
+    rw [find?_push_of_bounded hb₂ (.defnInfo cvA jv hint) cvA.name]
+    simp only [ConstantInfo.name, ConstantInfo.toConstantVal, ↓reduceIte] at hRun ⊢
+    cases hPrf : evidenceProofs ev cvA.name with
+    | none => rw [hPrf] at hRun; exact nomatch hRun
+    | some proofs =>
+      rw [hPrf] at hRun; dsimp only at hRun ⊢
+      cases hcg : divModCertsGuardF proofs fe₁ cvA.name jv with
+      | false =>
+        rw [hcg] at hRun
+        simp only [Bool.false_and, Bool.false_eq_true, ↓reduceIte] at hRun
+        exact nomatch hRun
+      | true =>
+        cases hel1 : evidenceLocal fe₁.find? cvA.name jv proofs with
+        | false =>
+          rw [hcg, hel1] at hRun
+          simp only [Bool.and_false, Bool.false_eq_true, ↓reduceIte] at hRun
+          exact nomatch hRun
+        | true =>
+          have hcg2 := divModCertsGuardF_mono hClosed.ext hcg
+          have hel2 := hEvLoc proofs hPrf
+          simp only [hcg, hel1, hcg2, hel2, Bool.and_self, ↓reduceIte] at hRun ⊢
+          rw [sharedOpsC_orElse_eq] at hRun ⊢
+          cases hCert : checkDivModCertsF (sharedOpsC .verified fe₁) fe₁ cvA.name jv
+              (divModCertStmts cvA.name) proofs s with
+          | error e => rw [hCert] at hRun; exact nomatch hRun
+          | ok p =>
+            obtain ⟨b, s₁⟩ := p
+            rw [hCert] at hRun
+            cases b with
+            | false => exact nomatch hRun
+            | true =>
+              have hCert2 := checkDivModCertsF_ext hClosed hKnot hNat cvA.name jv
+                (divModCertStmts cvA.name) proofs s s₁ hs hCert
+              rw [hCert2]
+              exact hRun
+
+private theorem checkDeclC_divMod_ext {fe₁ fe₂ : FEnv .anon}
+    (hClosed : ClosedExt fe₁ fe₂) (hb₁ : IdxBounded fe₁) (hb₂ : IdxBounded fe₂)
+    {ev : Evidences .anon} {cv : ConstantVal .anon} {value : Expr .anon} {hint : ReducibilityHint}
+    {core : CoreConfig} {fe₁' : FEnv .anon} {s' : CState .anon}
+    (hNatOp : natOpNames.contains cv.name = false)
+    (hDivMod : natDivModNames.contains cv.name = true)
+    (hFresh₂ : (fe₂.find? cv.name).isSome = false)
+    (hTyFP : constsResolveFP fe₁ cv.type = true)
+    (hValFP : constsResolveFP fe₁ value = true)
+    (hRun : Cached.checkDeclC .verified ev fe₁ (.defnDecl cv value hint) { core } = .ok (fe₁', s')) :
+    ∃ cvA jv,
+      cvA.name = cv.name ∧
+      fe₁' = fe₁.push (.defnInfo cvA jv hint) ∧
+      ((∀ proofs, evidenceProofs ev cv.name = some proofs →
+          evidenceLocal fe₂.find? cv.name jv proofs = true) →
+        Cached.checkDeclC .verified ev fe₂ (.defnDecl cv value hint) { core } =
+          .ok (fe₂.push (.defnInfo cvA jv hint), s')) := by
+  have hKnot := coreKnotI_ext (mode := .verified) hClosed checkFuel
+  unfold Cached.checkDeclC at hRun ⊢
+  dsimp only [bind, StateT.bind, pure, StateT.pure, Except.bind, Except.pure,
+    throw, throwThe, MonadExceptOf.throw, StateT.lift, Except.map] at hRun ⊢
+  cases hCT : cv.name.isCompilerTrust with
+  | true => rw [hCT] at hRun; exact nomatch hRun
+  | false =>
+    simp only [hCT, Bool.false_eq_true, ↓reduceIte] at hRun ⊢
+    dsimp only [StateT.bind, StateT.pure, Except.bind, Except.pure] at hRun ⊢
+    cases hCV : checkConstantValC .verified fe₁ cv { core } with
+    | error e => rw [hCV] at hRun; exact nomatch hRun
+    | ok p =>
+      obtain ⟨⟨cvA, jty⟩, s₁⟩ := p
+      rw [hCV] at hRun; dsimp only [bind, Except.bind] at hRun ⊢
+      obtain ⟨hCV2, hcvAEq, hjtyFP, hs₁⟩ :=
+        checkConstantValC_ext hClosed hKnot hFresh₂ hTyFP (StateClosed.empty_core fe₁ core) hCV
+      have hNm : cvA.name = cv.name := by rw [hcvAEq]
+      simp only [hNm, hNatOp, hDivMod, Bool.false_or, ↓reduceIte, Bool.false_eq_true] at hRun ⊢
+      dsimp only [StateT.bind, bind, Except.bind] at hRun ⊢
+      cases hDV : checkDefnValC .verified fe₁ cvA jty value hint s₁ with
+      | error e => rw [hDV] at hRun; exact nomatch hRun
+      | ok q =>
+        obtain ⟨fe₁2, s₂⟩ := q
+        rw [hDV] at hRun; dsimp only [bind, Except.bind, StateT.bind] at hRun ⊢
+        obtain ⟨jv, rfl, hDV2, _, hs₂⟩ :=
+          checkDefnValC_ext hClosed hKnot hjtyFP hValFP hs₁ hDV
+        cases hEv : checkDivModEvidenceF (sharedOpsC .verified fe₁) ev fe₁
+            (fe₁.push (.defnInfo cvA jv hint)) cv.name s₂ with
+        | error e => rw [hEv] at hRun; exact nomatch hRun
+        | ok r =>
+          obtain ⟨⟨⟩, s₃⟩ := r
+          rw [hEv] at hRun; dsimp only [bind, Except.bind, StateT.pure, pure, Except.pure] at hRun ⊢
+          obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Except.ok.inj hRun)
+          refine ⟨cvA, jv, hNm, rfl, fun hEvLoc => ?_⟩
+          rw [hCV2]; dsimp only [bind, Except.bind]
+          simp only [hNm, hNatOp, hDivMod, Bool.false_or, ↓reduceIte, Bool.false_eq_true]
+          dsimp only [StateT.bind, bind, Except.bind]
+          rw [hDV2]; dsimp only [bind, Except.bind, StateT.bind]
+          have hEv2 := checkDivModEvidenceF_ext hClosed hKnot hb₁ hb₂ hs₂
+            (by rw [hNm]; exact hEvLoc) (by rw [hNm]; exact hEv)
+          rw [hNm] at hEv2
+          rw [hEv2]; rfl
+
+private theorem annotDeclStep_divMod_of_check {ev : Evidences .anon}
+    {fe : FEnv .anon} {pos : Nat} {pend : Array (PendingCheck .anon)}
+    {cv cvA : ConstantVal .anon} {value jv : Expr .anon} {hint : ReducibilityHint}
+    {core : CoreConfig} {s s₁ : CState .anon}
+    (hanc : (Declaration.defnDecl cv value hint).anchorMismatch? = none)
+    (hDivMod : natDivModNames.contains cv.name = true)
+    (hCore : s.core = core)
+    (hCheck : Cached.checkDeclC .verified ev fe (.defnDecl cv value hint) { core } =
+      .ok (fe.push (.defnInfo cvA jv hint), s₁)) :
+    annotDeclStep .verified ev (pos, fe, pend) (.defnDecl cv value hint) s =
+      .ok ((pos + 1, fe.push (.defnInfo cvA jv hint), pend), s₁) := by
+  unfold annotDeclStep
+  rw [hanc]
+  dsimp only
+  unfold annotStepC
+  simp only [hDivMod, Bool.or_true, ↓reduceIte]
+  unfold checkDeclStepC
+  dsimp only [resetC, modify, modifyGet, MonadStateOf.modifyGet, StateT.modifyGet,
+    bind, StateT.bind, pure, StateT.pure, Except.bind, Except.pure]
+  rw [reset_eq_mk hCore, hCheck]
+
+private def tryKnotThm (ev : Evidences .anon) (feSnap : FEnv .anon) (core : CoreConfig)
     (cv : ConstantVal .anon) (value : Expr .anon)
     (hanc : (Declaration.thmDecl cv value).anchorMismatch? = none) :
-    PreAnnotEntry feSnap core (.thmDecl cv value) :=
+    PreAnnotEntry ev feSnap core (.thmDecl cv value) :=
   if (feSnap.find? cv.name).isSome == false then
     if hTyRes : constsResolveFC feSnap cv.type = true then
       match hRun : annotConstantValCAnon feSnap cv { core } with
@@ -3199,11 +3769,11 @@ private def tryKnotThm (feSnap : FEnv .anon) (core : CoreConfig)
     else .fallback
   else .fallback
 
-private def tryKnotDefn (feSnap : FEnv .anon) (core : CoreConfig)
+private def tryKnotDefn (ev : Evidences .anon) (feSnap : FEnv .anon) (core : CoreConfig)
     (cv : ConstantVal .anon) (value : Expr .anon) (hint : ReducibilityHint)
     (hanc : (Declaration.defnDecl cv value hint).anchorMismatch? = none)
     (hNat : (natOpNames.contains cv.name || natDivModNames.contains cv.name) = false) :
-    PreAnnotEntry feSnap core (.defnDecl cv value hint) :=
+    PreAnnotEntry ev feSnap core (.defnDecl cv value hint) :=
   if (feSnap.find? cv.name).isSome == false then
     if hTyRes : constsResolveFC feSnap cv.type = true then
       if hValRes : constsResolveFC feSnap value = true then
@@ -3226,11 +3796,11 @@ private def tryKnotDefn (feSnap : FEnv .anon) (core : CoreConfig)
     else .fallback
   else .fallback
 
-private def tryKnotOpaq (feSnap : FEnv .anon) (core : CoreConfig)
+private def tryKnotOpaq (ev : Evidences .anon) (feSnap : FEnv .anon) (core : CoreConfig)
     (cv : ConstantVal .anon) (value : Expr .anon)
     (hanc : (Declaration.opaqueDecl cv value).anchorMismatch? = none)
     (hCt : cv.name.isCompilerTrustOpaque = false) :
-    PreAnnotEntry feSnap core (.opaqueDecl cv value) :=
+    PreAnnotEntry ev feSnap core (.opaqueDecl cv value) :=
   if (feSnap.find? cv.name).isSome == false then
     if hTyRes : constsResolveFC feSnap cv.type = true then
       if hValRes : constsResolveFC feSnap value = true then
@@ -3253,10 +3823,10 @@ private def tryKnotOpaq (feSnap : FEnv .anon) (core : CoreConfig)
     else .fallback
   else .fallback
 
-private def tryBlockInd (feSnap : FEnv .anon) (core : CoreConfig)
+private def tryBlockInd (ev : Evidences .anon) (feSnap : FEnv .anon) (core : CoreConfig)
     (block : List (ConstantInfo .anon)) (nP : Nat)
     (hanc : (Declaration.indDecl block nP).anchorMismatch? = none) :
-    PreAnnotEntry feSnap core (.indDecl block nP) :=
+    PreAnnotEntry ev feSnap core (.indDecl block nP) :=
   if hBasis : basisPinHit block = none then
     if hParams : indParamsOk nP block = true then
       match hParts : blockParts? nP block with
@@ -3318,11 +3888,109 @@ private def tryBlockInd (feSnap : FEnv .anon) (core : CoreConfig)
     else .fallback
   else .fallback
 
-private def preAnnotOne (feSnap : FEnv .anon) (wh : WinHints) (core : CoreConfig)
+private def tryKnotDivMod (ev : Evidences .anon) (feSnap : FEnv .anon) (core : CoreConfig)
+    (cv : ConstantVal .anon) (value : Expr .anon) (hint : ReducibilityHint)
+    (hanc : (Declaration.defnDecl cv value hint).anchorMismatch? = none)
+    (hNatOp : natOpNames.contains cv.name = false)
+    (hDivMod : natDivModNames.contains cv.name = true) :
+    PreAnnotEntry ev feSnap core (.defnDecl cv value hint) :=
+  if hSnapFresh : (feSnap.find? cv.name).isSome = false then
+    if hTyRes : constsResolveFC feSnap cv.type = true then
+      if hValRes : constsResolveFC feSnap value = true then
+        match hPrf : evidenceProofs ev cv.name with
+        | none => .fallback
+        | some proofs =>
+          match hov : feSnap.overlay with
+          | none =>
+            let feRun := feSnap.withEmptyOverlay 8
+            match hRun : checkDeclCAnon ev feRun (.defnDecl cv value hint) { core } with
+            | .error _ => .fallback
+            | .ok (feRun', s₁) =>
+              match hHead : feRun'.env.consts with
+              | .defnInfo cvA jv _ :: _ =>
+                if hCore₁ : s₁.core = core then
+                  .knotDivMod cvA jv hint proofs fun fe pos pend s hClosed hb₁ hb₂ hFresh hEvLoc hCore => by
+                    have hFindEq : feRun.find? = feSnap.find? := FEnv.find?_withEmptyOverlay hov 8
+                    have hClosedRun : ClosedExt feRun fe := ClosedExt.of_find?_eq_left hFindEq hClosed
+                    have hbRun : IdxBounded feRun := fun k c ci hk =>
+                      hb₁ k c ci (by rw [FEnv.mergedIdxGet?_withEmptyOverlay hov 8 k] at hk; exact hk)
+                    have hTyFP : constsResolveFP feRun cv.type = true := by
+                      rw [constsResolveFP_spec, constsResolveF_congr hFindEq, ← constsResolveFP_spec,
+                        ← constsResolveFC_eq_FP]
+                      exact hTyRes
+                    have hValFP : constsResolveFP feRun value = true := by
+                      rw [constsResolveFP_spec, constsResolveF_congr hFindEq, ← constsResolveFP_spec,
+                        ← constsResolveFC_eq_FP]
+                      exact hValRes
+                    have hRun' : Cached.checkDeclC .verified ev feRun (.defnDecl cv value hint) { core } =
+                        .ok (feRun', s₁) := hRun
+                    have hFreshRun : (fe.find? cv.name).isSome = false := by
+                      obtain ⟨cvA₀, jv₀, hNm₀, hFeEq₀, _⟩ :=
+                        checkDeclC_divMod_ext (ClosedExt.refl hClosedRun.closed₁) hbRun hbRun
+                          hNatOp hDivMod (by rw [hFindEq]; exact hSnapFresh) hTyFP hValFP hRun'
+                      rw [hFeEq₀] at hHead
+                      simp only [FEnv.push] at hHead
+                      obtain ⟨hCiEq, _⟩ := List.cons.inj hHead
+                      obtain ⟨rfl, rfl, _⟩ := ConstantInfo.defnInfo.inj hCiEq
+                      rw [← hNm₀]; exact hFresh
+                    obtain ⟨cvA₀, jv₀, hNm₀, hFeEq₀, hExtCheck⟩ :=
+                      checkDeclC_divMod_ext hClosedRun hbRun hb₂ hNatOp hDivMod hFreshRun hTyFP hValFP hRun'
+                    rw [hFeEq₀] at hHead
+                    simp only [FEnv.push] at hHead
+                    obtain ⟨hCiEq, _⟩ := List.cons.inj hHead
+                    obtain ⟨rfl, rfl, _⟩ := ConstantInfo.defnInfo.inj hCiEq
+                    have hCheck := hExtCheck fun p hp => by
+                      rw [hPrf] at hp
+                      obtain rfl := Option.some.inj hp
+                      rw [← hNm₀]; exact hEvLoc
+                    exact ⟨s₁, hCore₁, annotDeclStep_divMod_of_check hanc hDivMod hCore hCheck⟩
+                else .fallback
+              | _ => .fallback
+          | some _ =>
+            match hRun : checkDeclCAnon ev feSnap (.defnDecl cv value hint) { core } with
+            | .error _ => .fallback
+            | .ok (feSnap', s₁) =>
+              match hHead : feSnap'.env.consts with
+              | .defnInfo cvA jv _ :: _ =>
+                if hCore₁ : s₁.core = core then
+                  .knotDivMod cvA jv hint proofs fun fe pos pend s hClosed hb₁ hb₂ hFresh hEvLoc hCore => by
+                    have hTyFP : constsResolveFP feSnap cv.type = true := by
+                      rwa [← constsResolveFC_eq_FP]
+                    have hValFP : constsResolveFP feSnap value = true := by
+                      rwa [← constsResolveFC_eq_FP]
+                    have hRun' : Cached.checkDeclC .verified ev feSnap (.defnDecl cv value hint) { core } =
+                        .ok (feSnap', s₁) := hRun
+                    have hFreshRun : (fe.find? cv.name).isSome = false := by
+                      obtain ⟨cvA₀, jv₀, hNm₀, hFeEq₀, _⟩ :=
+                        checkDeclC_divMod_ext (ClosedExt.refl hClosed.closed₁) hb₁ hb₁
+                          hNatOp hDivMod hSnapFresh hTyFP hValFP hRun'
+                      rw [hFeEq₀] at hHead
+                      simp only [FEnv.push] at hHead
+                      obtain ⟨hCiEq, _⟩ := List.cons.inj hHead
+                      obtain ⟨rfl, rfl, _⟩ := ConstantInfo.defnInfo.inj hCiEq
+                      rw [← hNm₀]; exact hFresh
+                    obtain ⟨cvA₀, jv₀, hNm₀, hFeEq₀, hExtCheck⟩ :=
+                      checkDeclC_divMod_ext hClosed hb₁ hb₂ hNatOp hDivMod hFreshRun hTyFP hValFP hRun'
+                    rw [hFeEq₀] at hHead
+                    simp only [FEnv.push] at hHead
+                    obtain ⟨hCiEq, _⟩ := List.cons.inj hHead
+                    obtain ⟨rfl, rfl, _⟩ := ConstantInfo.defnInfo.inj hCiEq
+                    have hCheck := hExtCheck fun p hp => by
+                      rw [hPrf] at hp
+                      obtain rfl := Option.some.inj hp
+                      rw [← hNm₀]; exact hEvLoc
+                    exact ⟨s₁, hCore₁, annotDeclStep_divMod_of_check hanc hDivMod hCore hCheck⟩
+                else .fallback
+              | _ => .fallback
+      else .fallback
+    else .fallback
+  else .fallback
+
+private def preAnnotOne (ev : Evidences .anon) (feSnap : FEnv .anon) (wh : WinHints) (core : CoreConfig)
     (natOk strOk : Bool)
     (hNat : natOk = natLitSupportedF feSnap) (hStr : strOk = strLitSupportedF feSnap)
     (pd : Declaration .anon) :
-    PreAnnotEntry feSnap core pd :=
+    PreAnnotEntry ev feSnap core pd :=
   match hanc : pd.anchorMismatch? with
   | some _ => .fallback
   | none =>
@@ -3335,7 +4003,7 @@ private def preAnnotOne (feSnap : FEnv .anon) (wh : WinHints) (core : CoreConfig
               if hFvar : Expr.hasFvar cv.type = false then
                 if hLp : Expr.allLevelParamsDefinedC cv.levelParams cv.type = true then
                   match hAnn : annotPure feSnap wh cv.levelParams natOk strOk checkFuel 0 cv.type {} none [] with
-                  | none => tryKnotThm feSnap core cv value hanc
+                  | none => tryKnotThm ev feSnap core cv value hanc
                   | some (jty, mp₁, miss₁, chks₁) =>
                     let cvA : ConstantVal .anon := ⟨cv.name, cv.levelParams, jty⟩
                     .thm cvA value chks₁ fun ev fe pos pend s hExt hFresh hChks hCore => by
@@ -3370,14 +4038,14 @@ private def preAnnotOne (feSnap : FEnv .anon) (wh : WinHints) (core : CoreConfig
                 if hFvar : Expr.hasFvar cv.type = false then
                   if hLp : Expr.allLevelParamsDefinedC cv.levelParams cv.type = true then
                     match hAnn : annotPure feSnap wh cv.levelParams natOk strOk checkFuel 0 cv.type {} none [] with
-                    | none => tryKnotDefn feSnap core cv value hint hanc hNatOp
+                    | none => tryKnotDefn ev feSnap core cv value hint hanc hNatOp
                     | some (jty, mp₁, miss₁, chks₁) =>
                       let cvA : ConstantVal .anon := ⟨cv.name, cv.levelParams, jty⟩
                       if hVBvar : Expr.looseBVarsBounded 0 value = true then
                         if hVFvar : value.hasFvar = false then
                           if hVLp : Expr.allLevelParamsDefinedC cvA.levelParams value = true then
                             match hVAnn : annotPure feSnap wh cvA.levelParams natOk strOk checkFuel 0 value mp₁ miss₁ chks₁ with
-                            | none => tryKnotDefn feSnap core cv value hint hanc hNatOp
+                            | none => tryKnotDefn ev feSnap core cv value hint hanc hNatOp
                             | some (jv, mp₂, miss₂, chks₂) =>
                               .defn cvA jv hint chks₂ fun ev fe pos pend s hExt hFresh hChks hCore => by
                                 have hLpP : cv.type.allLevelParamsDefined cv.levelParams = true := by
@@ -3417,6 +4085,12 @@ private def preAnnotOne (feSnap : FEnv .anon) (wh : WinHints) (core : CoreConfig
             else .fallback
           else .fallback
         else .fallback
+      else if hNotNat : natOpNames.contains cv.name = false then
+        have hDivMod : natDivModNames.contains cv.name = true := by
+          cases hd : natDivModNames.contains cv.name
+          · exfalso; exact hNatOp (by rw [hNotNat, hd]; rfl)
+          · rfl
+        tryKnotDivMod ev feSnap core cv value hint hanc hNotNat hDivMod
       else .fallback
     | .opaqueDecl cv value =>
       if hCt : cv.name.isCompilerTrustOpaque = false then
@@ -3427,14 +4101,14 @@ private def preAnnotOne (feSnap : FEnv .anon) (wh : WinHints) (core : CoreConfig
                 if hFvar : Expr.hasFvar cv.type = false then
                   if hLp : Expr.allLevelParamsDefinedC cv.levelParams cv.type = true then
                     match hAnn : annotPure feSnap wh cv.levelParams natOk strOk checkFuel 0 cv.type {} none [] with
-                    | none => tryKnotOpaq feSnap core cv value hanc hCt
+                    | none => tryKnotOpaq ev feSnap core cv value hanc hCt
                     | some (jty, mp₁, miss₁, chks₁) =>
                       let cvA : ConstantVal .anon := ⟨cv.name, cv.levelParams, jty⟩
                       if hVBvar : Expr.looseBVarsBounded 0 value = true then
                         if hVFvar : value.hasFvar = false then
                           if hVLp : Expr.allLevelParamsDefinedC cvA.levelParams value = true then
                             match hVAnn : annotPure feSnap wh cvA.levelParams natOk strOk checkFuel 0 value mp₁ miss₁ chks₁ with
-                            | none => tryKnotOpaq feSnap core cv value hanc hCt
+                            | none => tryKnotOpaq ev feSnap core cv value hanc hCt
                             | some (jv, mp₂, miss₂, chks₂) =>
                               .opaq cvA jv chks₂ fun ev fe pos pend s hExt hFresh hChks hCore => by
                                 have hLpP : cv.type.allLevelParamsDefined cv.levelParams = true := by
@@ -3475,7 +4149,7 @@ private def preAnnotOne (feSnap : FEnv .anon) (wh : WinHints) (core : CoreConfig
           else .fallback
         else .fallback
       else .fallback
-    | .indDecl block nP => tryBlockInd feSnap core block nP hanc
+    | .indDecl block nP => tryBlockInd ev feSnap core block nP hanc
     | _ => .fallback
 
 /-! ## Wave-Parallel Phase A Driver (`installParIO`) -/
@@ -3521,9 +4195,11 @@ private def WorkerPool.start (n maxWaves : Nat) : IO WorkerPool := do
     tasks := tasks.push t
   return { slots, tasks }
 
-private def WorkerPool.dispatch (pool : WorkerPool) (mkAct : Nat → IO Unit) : IO Unit := do
-  let mut dones : Array (IO.Promise Unit) := Array.emptyWithCapacity pool.slots.size
-  for h : w in [0:pool.slots.size] do
+private def WorkerPool.dispatchN (pool : WorkerPool) (activeW : Nat) (mkAct : Nat → IO Unit) : IO Unit := do
+  let n := Nat.min activeW pool.slots.size
+  let mut dones : Array (IO.Promise Unit) := Array.emptyWithCapacity n
+  for h : w in [0:n] do
+    have hw : w < pool.slots.size := Nat.lt_of_lt_of_le h.2.1 (Nat.min_le_right _ _)
     let p ← pool.slots[w].get
     let done ← IO.Promise.new
     p.resolve (some ⟨mkAct w, done⟩)
@@ -3538,13 +4214,13 @@ private def WorkerPool.shutdown (pool : WorkerPool) : IO Unit := do
   for t in pool.tasks do
     let _ ← IO.ofExcept (← IO.wait t)
 
-private def drainIdxBucket (feView : FEnv .anon) (wh : WinHints) (core : CoreConfig)
+private def drainIdxBucket (ev : Evidences .anon) (feView : FEnv .anon) (wh : WinHints) (core : CoreConfig)
     (natOk strOk : Bool)
     (hNat : natOk = natLitSupportedF feView) (hStr : strOk = strLitSupportedF feView)
     (ds : Array (Declaration .anon)) (idxs : Array Nat) (chunk : Nat)
     (nextRef : IO.Ref Nat) (persist : Bool) :
-    Nat → Array (Σ i : Fin ds.size, PreAnnotEntry feView core ds[i]) →
-    IO (Array (Σ i : Fin ds.size, PreAnnotEntry feView core ds[i]))
+    Nat → Array (Σ i : Fin ds.size, PreAnnotEntry ev feView core ds[i]) →
+    IO (Array (Σ i : Fin ds.size, PreAnnotEntry ev feView core ds[i]))
   | 0, acc => pure acc
   | fuel + 1, acc => do
     let (lo, hi) ← nextRef.modifyGet fun cur =>
@@ -3558,8 +4234,8 @@ private def drainIdxBucket (feView : FEnv .anon) (wh : WinHints) (core : CoreCon
         if hj : j < idxs.size then
           let k := idxs[j]
           if hds : k < ds.size then
-            let entry : PreAnnotEntry feView core ds[k] :=
-              preAnnotOne feView wh core natOk strOk hNat hStr ds[k]
+            let entry : PreAnnotEntry ev feView core ds[k] :=
+              preAnnotOne ev feView wh core natOk strOk hNat hStr ds[k]
             match entry with
             | .fallback => pure ()
             | e =>
@@ -3571,7 +4247,7 @@ private def drainIdxBucket (feView : FEnv .anon) (wh : WinHints) (core : CoreCon
               if persist then
                 markPersistentAny e
               acc := acc.push ⟨⟨k, hds⟩, e⟩
-      drainIdxBucket feView wh core natOk strOk hNat hStr ds idxs chunk nextRef persist fuel acc
+      drainIdxBucket ev feView wh core natOk strOk hNat hStr ds idxs chunk nextRef persist fuel acc
     else
       pure acc
 
@@ -3598,6 +4274,7 @@ private structure WaveStats where
   knotThmHits : Nat := 0
   knotDefnHits : Nat := 0
   knotOpaqHits : Nat := 0
+  divModHits : Nat := 0
   indHits : Nat := 0
   fbThmN : Nat := 0
   fbThmNs : Nat := 0
@@ -3963,7 +4640,7 @@ private structure CommitOut (ev : Evidences .anon) (ds : Array (Declaration .ano
 private def commitWindow {ev : Evidences .anon} {ds : Array (Declaration .anon)}
     {core : CoreConfig} (feView : FEnv .anon) (natLitSnap strLitSnap : Bool)
     (lo hi : Nat) (hHi : hi ≤ ds.size)
-    (entries : Array (Option (Σ i : Fin ds.size, PreAnnotEntry feView core ds[i])))
+    (entries : Array (Option (Σ i : Fin ds.size, PreAnnotEntry ev feView core ds[i])))
     (phaseLog : Bool) (feOv : FEnv .anon) (visOv : Nat) :
     (k : Nat) → (hk : lo ≤ k) → (hkh : k ≤ hi) →
     (st : PhaseAState ev ds core k) →
@@ -4427,6 +5104,84 @@ private def commitWindow {ev : Evidences .anon} {ds : Array (Declaration .anon)}
               let stats' ← if phaseLog then do
                   let dt := (← IO.monoNanosNow) - t0
                   pure { stats with indN := stats.indN + 1, indNs := stats.indNs + dt }
+                else pure stats
+              commitWindow feView natLitSnap strLitSnap lo hi hHi entries phaseLog feOv visOv
+                (k + 1) (by omega) hlt out.state (hReach.step out.hStep) (hOv.advance out.hStep) stats'
+        else
+          match commitStepFallback hds ⟨pos, fe, pend, hRun, hChain⟩ hChain with
+          | .error err => return .error err
+          | .ok out =>
+            commitWindow feView natLitSnap strLitSnap lo hi hHi entries phaseLog feOv visOv
+              (k + 1) (by omega) hlt out.state (hReach.step out.hStep) (hOv.advance out.hStep) stats
+      | some ⟨idx, .knotDivMod cvA jv hint proofs hProof⟩ =>
+        if hIdxEq : idx.val = k then
+          have hPdEq : ds[idx] = ds[k] := by
+            rcases idx with ⟨val, isLt⟩; dsimp only at hIdxEq ⊢; subst hIdxEq; rfl
+          let okLit : Bool :=
+            (natLitSnap || (natLitSupportedF fe == natLitSnap)) &&
+            (strLitSnap || (strLitSupportedF fe == strLitSnap))
+          if hLit : okLit = true then
+            if hEvLoc : evidenceLocal fe.find? cvA.name jv proofs = true then
+              have ⟨hClosed, hbView, _⟩ := hReach.closedExt_of_ok hLit
+              have hb₂ : IdxBounded fe := hChain.canon ▸ IdxBounded.of_mkFEnv fe.env
+              have hPFSpec := pushIfFreshAnon_spec hChain.canon (.defnInfo cvA jv hint)
+              match hPF : pushIfFreshAnon fe (.defnInfo cvA jv hint) with
+              | (false, fe') =>
+                have hPF1 : (pushIfFreshAnon fe (.defnInfo cvA jv hint)).1 = false := by rw [hPF]
+                have hFresh : (fe.find? cvA.name).isSome = false := by
+                  have := hPFSpec.1; rw [hPF1] at this; exact this.symm
+                have hFe'Eq : fe' = fe.push (.defnInfo cvA jv hint) := by
+                  have := hPFSpec.2.1 hPF1; rw [hPF] at this; exact this
+                have hNone : fe.find? cvA.name = none :=
+                  Option.not_isSome_iff_eq_none.mp (by simp [hFresh])
+                have hStepCore : ∃ s₁, s₁.core = core ∧
+                    annotDeclStep .verified ev (pos, fe, pend) ds[k] { core } =
+                      .ok ((pos + 1, fe', pend), s₁) := by
+                  obtain ⟨s₁, hs₁, hst⟩ := hProof fe pos pend { core } hClosed hbView hb₂ hFresh hEvLoc rfl
+                  exact ⟨s₁, hs₁, hFe'Eq ▸ hPdEq ▸ hst⟩
+                have hRun' := installRun_snoc_core hds hRun hStepCore
+                let st' : PhaseAState ev ds core (k + 1) :=
+                  ⟨pos + 1, fe', pend, hRun', hFe'Eq ▸ hChain.push hNone⟩
+                let stats' := if phaseLog then { stats with divModHits := stats.divModHits + 1 } else stats
+                commitWindow feView natLitSnap strLitSnap lo hi hHi entries phaseLog feOv visOv
+                  (k + 1) (by omega) hlt st' (hReach.step hStepCore) (hOv.advance hStepCore) stats'
+              | (true, feSame) =>
+                have hPF1 : (pushIfFreshAnon fe (.defnInfo cvA jv hint)).1 = true := by rw [hPF]
+                have hFeSame : feSame = fe := by
+                  have := hPFSpec.2.2 hPF1; rw [hPF] at this; exact this
+                let stSame : PhaseAState ev ds core k := ⟨pos, feSame, pend, hFeSame ▸ hRun, hFeSame ▸ hChain⟩
+                let t0 ← if phaseLog then IO.monoNanosNow else pure 0
+                match commitStepFallback hds stSame stSame.hChain with
+                | .error err => return .error err
+                | .ok out =>
+                  have hStep' : ∃ s₁, s₁.core = core ∧
+                      annotDeclStep .verified ev (pos, fe, pend) ds[k] { core } =
+                        .ok ((out.state.pos, out.state.fe, out.state.pend), s₁) := hFeSame ▸ out.hStep
+                  let stats' ← if phaseLog then do
+                      let dt := (← IO.monoNanosNow) - t0
+                      pure { stats with fbDefnN := stats.fbDefnN + 1, fbDefnNs := stats.fbDefnNs + dt }
+                    else pure stats
+                  commitWindow feView natLitSnap strLitSnap lo hi hHi entries phaseLog feOv visOv
+                    (k + 1) (by omega) hlt out.state (hReach.step hStep') (hOv.advance hStep') stats'
+            else
+              let t0 ← if phaseLog then IO.monoNanosNow else pure 0
+              match commitStepFallback hds ⟨pos, fe, pend, hRun, hChain⟩ hChain with
+              | .error err => return .error err
+              | .ok out =>
+                let stats' ← if phaseLog then do
+                    let dt := (← IO.monoNanosNow) - t0
+                    pure { stats with fbDefnN := stats.fbDefnN + 1, fbDefnNs := stats.fbDefnNs + dt }
+                  else pure stats
+                commitWindow feView natLitSnap strLitSnap lo hi hHi entries phaseLog feOv visOv
+                  (k + 1) (by omega) hlt out.state (hReach.step out.hStep) (hOv.advance out.hStep) stats'
+          else
+            let t0 ← if phaseLog then IO.monoNanosNow else pure 0
+            match commitStepFallback hds ⟨pos, fe, pend, hRun, hChain⟩ hChain with
+            | .error err => return .error err
+            | .ok out =>
+              let stats' ← if phaseLog then do
+                  let dt := (← IO.monoNanosNow) - t0
+                  pure { stats with fbDefnN := stats.fbDefnN + 1, fbDefnNs := stats.fbDefnNs + dt }
                 else pure stats
               commitWindow feView natLitSnap strLitSnap lo hi hHi entries phaseLog feOv visOv
                 (k + 1) (by omega) hlt out.state (hReach.step out.hStep) (hOv.advance out.hStep) stats'
@@ -6011,6 +6766,40 @@ private def pickWinEnd (dsSize visBelow i : Nat) (hlt : i < dsSize)
     else
       (⟨dsSize, hlt, Nat.le_refl _⟩, waveEnds.size)
 
+/-- Decide in O(min(48, hi-lo)) whether a small wave `[lo, hi)` should run
+inline on the main thread via `installSeqRange` (zero `ovMark`, zero `WinHints`,
+zero `pool.dispatch` barrier):
+- `len ≤ 1`: always inline (1 decl cannot benefit from parallelism).
+- `2 ≤ len < 16`: inline unless the wave has `≥ 2` heavy items (`.indDecl` or
+  `natDivModNames`), ensuring e.g. `Nat.div`/`Nat.mod` or multiple inductives
+  always run in parallel.
+- `16 ≤ len < 48`: inline only when purely soft (`0` `.indDecl`/`natDivModNames`
+  and `≤ 4` `.defnDecl`/`.opaqueDecl`s).
+- `len ≥ 48`: always parallel. -/
+private def isTinySoftWave (ds : @& Array (Declaration .anon)) (lo hi : Nat) : Bool :=
+  let len := hi - lo
+  if len ≤ 1 then true
+  else if len ≥ 48 then false
+  else Id.run do
+    let mut heavy : Nat := 0
+    let mut defns : Nat := 0
+    for k in [lo:hi] do
+      if hk : k < ds.size then
+        match ds[k] with
+        | .indDecl .. =>
+          heavy := heavy + 1
+          if heavy ≥ 2 then return false
+        | .defnDecl cv _ _ =>
+          if natDivModNames.contains cv.name then
+            heavy := heavy + 1
+            if heavy ≥ 2 then return false
+          defns := defns + 1
+        | .opaqueDecl .. =>
+          defns := defns + 1
+        | _ => pure ()
+    if len < 16 then true
+    else heavy == 0 && defns ≤ 4
+
 private def installWavesIO (ev : Evidences .anon) (ds : Array (Declaration .anon))
     (core : CoreConfig) (pool : WorkerPool) (persist : Bool) (phaseLog : Bool)
     (waveEnds : Array Nat) :
@@ -6025,11 +6814,10 @@ private def installWavesIO (ev : Evidences .anon) (ds : Array (Declaration .anon
       let (⟨winEnd, hGt, hEnd⟩, wIdxNext) :=
         pickWinEnd ds.size st.fe.visibleBelow i hlt waveEnds wIdx
       let winLen := winEnd - i
-      -- Inline tiny waves (`< 16` decls) directly on the main thread using
+      -- Inline tiny or pure-soft small waves directly on the main thread using
       -- `installSeqRange` (ZERO overlay catch-up, ZERO `markPersistent`,
-      -- ZERO `WinHints`, ZERO worker-pool barrier overhead!). Waves of 16..31
-      -- decls run in parallel across workers so heavy `.defn` waves scale!
-      if winLen < 16 then
+      -- ZERO `WinHints`, ZERO worker-pool barrier overhead!).
+      if isTinySoftWave ds i winEnd then
         let tIn0 ← if phaseLog then IO.monoNanosNow else pure 0
         match installSeqRange winEnd hEnd false st.fe.env i (Nat.le_of_lt hGt) st
             (PushChain.self st.hChain.canon)
@@ -6049,9 +6837,21 @@ private def installWavesIO (ev : Evidences .anon) (ds : Array (Declaration .anon
         let natLitSnap := natLitSupportedF st.fe
         let strLitSnap := strLitSupportedF st.fe
         let tMP0 ← if phaseLog then IO.monoNanosNow else pure 0
+        -- Overlap `WinHints.ofWindowWithBuckets` + `markPersistentAny wh` (which
+        -- only reads already-persistent `ds`) with `snap` (`markPersistentAny feView`
+        -- / overlay catch-up) on larger waves (`winLen ≥ 256`).
+        let whTask? ← if winLen ≥ 256 then do
+            let t ← IO.asTask (prio := .default) do
+              let res := WinHints.ofWindowWithBuckets ds i winEnd
+              if persist then
+                markPersistentAny res.1
+              pure res
+            pure (some t)
+          else pure none
         let doFlatten := feOv.overlay.isNone ||
           st.fe.visibleBelow - baseVis ≥ 8192 ||
-          st.fe.visibleBelow - visOv ≥ 4096
+          st.fe.visibleBelow - visOv ≥ 4096 ||
+          (st.fe.visibleBelow - baseVis ≥ 512 && winLen ≥ 4096)
         let snap : WaveSnap st ←
           if doFlatten then do
             let feView : FEnv .anon := { st.fe with env := Env.empty }
@@ -6076,17 +6876,23 @@ private def installWavesIO (ev : Evidences .anon) (ds : Array (Declaration .anon
             pure ⟨feView, feView, st.fe.visibleBelow, baseVis, hEq, hOvNext, false⟩
         let feView := snap.feView
         let tWh0 ← if phaseLog then IO.monoNanosNow else pure 0
-        let (wh, indIdxs, defnIdxs, thmIdxs) := WinHints.ofWindowWithBuckets ds i winEnd
-        if persist then
-          markPersistentAny wh
+        let (wh, indIdxs, defnIdxs, thmIdxs) ← match whTask? with
+          | some t => IO.ofExcept (← IO.wait t)
+          | none => do
+            let res := WinHints.ofWindowWithBuckets ds i winEnd
+            if persist then
+              markPersistentAny res.1
+            pure res
         let numW := pool.slots.size
+        let workUnits := indIdxs.size + defnIdxs.size + (thmIdxs.size + 15) / 16
+        let activeW := Nat.min numW (Nat.max 1 workUnits)
         let tPar0 ← if phaseLog then IO.monoNanosNow else pure 0
         let indRef ← IO.mkRef 0
         let defnRef ← IO.mkRef 0
         let thmRef ← IO.mkRef 0
-        let mut resRefs : Array (IO.Ref (Array (Σ idx : Fin ds.size, PreAnnotEntry feView core ds[idx]))) :=
-          Array.emptyWithCapacity numW
-        for _ in [0:numW] do
+        let mut resRefs : Array (IO.Ref (Array (Σ idx : Fin ds.size, PreAnnotEntry ev feView core ds[idx]))) :=
+          Array.emptyWithCapacity activeW
+        for _ in [0:activeW] do
           resRefs := resRefs.push (← IO.mkRef #[])
         let indFuel := indIdxs.size + 2
         let defnChunk := if defnIdxs.size ≤ 256 then 1 else 2
@@ -6096,16 +6902,16 @@ private def installWavesIO (ev : Evidences .anon) (ds : Array (Declaration .anon
           natLitSupportedF_congr snap.hEq.find?
         have hStrView : strLitSnap = strLitSupportedF feView :=
           strLitSupportedF_congr snap.hEq.find?
-        pool.dispatch fun w => do
+        pool.dispatchN activeW fun w => do
           if hw : w < resRefs.size then
-            let acc ← drainIdxBucket feView wh core natLitSnap strLitSnap hNatView hStrView
+            let acc ← drainIdxBucket ev feView wh core natLitSnap strLitSnap hNatView hStrView
               ds indIdxs 1 indRef persist indFuel #[]
-            let acc ← drainIdxBucket feView wh core natLitSnap strLitSnap hNatView hStrView
+            let acc ← drainIdxBucket ev feView wh core natLitSnap strLitSnap hNatView hStrView
               ds defnIdxs defnChunk defnRef persist defnFuel acc
-            let acc ← drainIdxBucket feView wh core natLitSnap strLitSnap hNatView hStrView
+            let acc ← drainIdxBucket ev feView wh core natLitSnap strLitSnap hNatView hStrView
               ds thmIdxs 16 thmRef persist thmFuel acc
             resRefs[w].set acc
-        let mut winArr : Array (Option (Σ idx : Fin ds.size, PreAnnotEntry feView core ds[idx])) :=
+        let mut winArr : Array (Option (Σ idx : Fin ds.size, PreAnnotEntry ev feView core ds[idx])) :=
           Array.replicate winLen none
         for r in resRefs do
           let arr ← r.modifyGet fun x => (x, #[])
@@ -6181,6 +6987,7 @@ seqTyHit={s.defnTyHit} seqFb={s.fb}"
     -- workers never call `Runtime.markPersistent` concurrently on shared DAG nodes.
     if persist then
       markPersistentAny ds
+      markPersistentAny ev
       markPersistentAny core
     let tMarkDs ← IO.monoMsNow
     let maxWaves := Nat.max (waveEnds.size + 4) (ds.size / 64 + 64)
@@ -6205,7 +7012,7 @@ seqTyHit={s.defnTyHit} seqFb={s.fb}"
 (markP_ds={tMarkDs - t0}ms markP_fe={st.markPFeNs / 1000000}ms ovMark={st.ovMarkNs / 1000000}ms wh={st.whNs / 1000000}ms poolStart={tPool - tMarkDs}ms) \
 ({ds.size} decls, {res.installed.pend.size} pend): \
 thmHit={st.thmHits} defnHit={st.defnHits} opaqHit={st.opaqHits} \
-knotHit={st.knotThmHits + st.knotDefnHits + st.knotOpaqHits}({st.knotThmHits}t/{st.knotDefnHits}d/{st.knotOpaqHits}o) \
+knotHit={st.knotThmHits + st.knotDefnHits + st.knotOpaqHits + st.divModHits}({st.knotThmHits}t/{st.knotDefnHits}d/{st.knotOpaqHits}o/{st.divModHits}dm) \
 indHit={st.indHits} \
 fbThm={st.fbThmN}({st.fbThmNs / 1000000}ms) fbDefn={st.fbDefnN}({st.fbDefnNs / 1000000}ms) \
 fbOth={st.fbOtherN}({st.fbOtherNs / 1000000}ms) ind={st.indN}({st.indNs / 1000000}ms) \
@@ -6587,33 +7394,69 @@ private def tierInstallLoop (fe₀ : FEnv .anon) (hCanon₀ : fe₀ = mkFEnv fe�
               rw [hTask]
               exact hRest
 
-private def tierWorker (feEnd : FEnv .anon) (core : CoreConfig) (tasks : Array TierTask)
+private theorem fe_eq_pushAll_newConstsC_of_canon {fe fe' : FEnv .anon}
+    (hCanon : fe = mkFEnv fe.env) (hStep : PushChain fe.env fe') :
+    fe' = FEnv.pushAll (newConstsC fe fe').reverse fe := by
+  obtain ⟨new, hnew⟩ := hStep.2.1
+  have hvsFe : fe.visibleBelow = fe.env.consts.length := by
+    calc fe.visibleBelow = (mkFEnv fe.env).visibleBelow := by rw [← hCanon]
+      _ = fe.env.consts.length := mkFEnv_visibleBelow fe.env
+  have hvsFe' : fe'.visibleBelow = fe'.env.consts.length := by
+    calc fe'.visibleBelow = (mkFEnv fe'.env).visibleBelow := by rw [← hStep.1]
+      _ = fe'.env.consts.length := mkFEnv_visibleBelow fe'.env
+  have hnc : fe'.env.consts = newConstsC fe fe' ++ fe.env.consts := by
+    have h1 : newConstsC fe fe' = new := by
+      unfold newConstsC
+      rw [hvsFe', hvsFe, hnew, List.length_append, Nat.add_sub_cancel_right, List.take_left]
+    rw [h1, hnew]
+  generalize newConstsC fe fe' = L at hnc ⊢
+  have henv : fe'.env = ⟨L ++ fe.env.consts⟩ := by
+    cases h : fe'.env with
+    | mk cs => rw [h] at hnc; exact congrArg Env.mk hnc
+  rw [hStep.canon, hCanon, pushAll_mkFEnv', List.reverse_reverse, henv]
+
+private theorem IdxEquiv.restrictTo_find? {fe₁ fe₂ : FEnv .anon} (h : IdxEquiv fe₁ fe₂) (v : Nat) :
+    (fe₁.restrictTo v).find? = (fe₂.restrictTo v).find? := by
+  funext n
+  rw [FEnv.find?_eq_mergedIdxGet?, FEnv.find?_eq_mergedIdxGet?]
+  have hm : ∀ fe : FEnv .anon, (fe.restrictTo v).mergedIdxGet? n = fe.mergedIdxGet? n := fun _ => rfl
+  have hv : ∀ fe : FEnv .anon, (fe.restrictTo v).visibleBelow = v := fun _ => rfl
+  rw [hm fe₁, hm fe₂, hv fe₁, hv fe₂, h.2 n]
+
+private theorem runTierTask_congr {fe₁ fe₂ : FEnv .anon} (h : IdxEquiv fe₁ fe₂)
+    (core : CoreConfig) (t : TierTask) :
+    runTierTask fe₁ core t = runTierTask fe₂ core t := by
+  unfold runTierTask
+  have hf := h.restrictTo_find? t.vis
+  cases t.kind with
+  | val cvA v => exact valueC_congr hf cvA v core
+  | sort cvA => exact sortC_congr hf cvA core
+
+private def tierWorker (feView : FEnv .anon) (core : CoreConfig) (tasks : Array TierTask)
     (next : IO.Ref Nat) :
-    Nat → Array (Σ k : Fin tasks.size, PLift (runTierTask feEnd core tasks[k] = .ok ())) →
-    IO (Option (Array (Σ k : Fin tasks.size, PLift (runTierTask feEnd core tasks[k] = .ok ()))))
+    Nat → Array (Σ k : Fin tasks.size, PLift (runTierTask feView core tasks[k] = .ok ())) →
+    IO (Option (Array (Σ k : Fin tasks.size, PLift (runTierTask feView core tasks[k] = .ok ()))))
   | 0, acc => pure (some acc)
   | fuel + 1, acc => do
-    let total := tasks.size
+    -- Reverse-guided fine-grained (`chunk = 1`) work-stealing: later staged
+    -- tier tasks run first with zero batch-induced tail stragglers.
     let (lo, hi) ← next.modifyGet fun cur =>
-      if cur ≥ total then ((total, total), total)
-      else
-        let hi := Nat.min total (cur + 4)
-        ((cur, hi), hi)
+      if cur == 0 then ((0, 0), 0)
+      else ((cur - 1, cur), cur - 1)
     if lo < hi then
       let mut acc := acc
-      for k in [lo:hi] do
-        if hk : k < tasks.size then
-          match hr : runTierTask feEnd core tasks[k] with
-          | .ok () => acc := acc.push ⟨⟨k, hk⟩, ⟨hr⟩⟩
-          | .error _ => return none
-      tierWorker feEnd core tasks next fuel acc
+      if hk : lo < tasks.size then
+        match hr : runTierTask feView core tasks[lo] with
+        | .ok () => acc := acc.push ⟨⟨lo, hk⟩, ⟨hr⟩⟩
+        | .error _ => return none
+      tierWorker feView core tasks next fuel acc
     else
       pure (some acc)
 
-private def collectTierProofs {feEnd : FEnv .anon} {core : CoreConfig} {tasks : Array TierTask}
-    (tab : Array (Option (Σ k : Fin tasks.size, PLift (runTierTask feEnd core tasks[k] = .ok ())))) :
-    (i : Nat) → (hAcc : ∀ k (hk : k < tasks.size), k < i → runTierTask feEnd core tasks[k] = .ok ()) →
-    Option (PLift (∀ k (hk : k < tasks.size), runTierTask feEnd core tasks[k] = .ok ()))
+private def collectTierProofs {feView : FEnv .anon} {core : CoreConfig} {tasks : Array TierTask}
+    (tab : Array (Option (Σ k : Fin tasks.size, PLift (runTierTask feView core tasks[k] = .ok ())))) :
+    (i : Nat) → (hAcc : ∀ k (hk : k < tasks.size), k < i → runTierTask feView core tasks[k] = .ok ()) →
+    Option (PLift (∀ k (hk : k < tasks.size), runTierTask feView core tasks[k] = .ok ()))
   | i, hAcc =>
     if hlt : i < tasks.size then
       match tab[i]? with
@@ -6640,9 +7483,11 @@ private def checkTierSeq (fe₀ : FEnv .anon) (tds : List (TierDecl .anon)) (cor
   | .error e => .error e
 
 /-- Parallel two-phase `checkTierC`: installs all tier headers in staged order,
-marks `feEnd.idx` persistent, and checks all `valueC`/`sortC` obligations in
-parallel across `workers` threads. Falls back to sequential `checkTierC` on any
-failure so error diagnostics are 100% preserved. -/
+builds a lightweight overlay view over already-persistent `fe₀.idx` (avoiding
+both a 100K-bucket `markPersistent` re-walk and a 100K-cons `env` `lean_mark_mt`
+walk), and checks all `valueC`/`sortC` obligations in parallel across `workers`
+threads with reverse-guided `chunk = 1` work-stealing. Falls back to sequential
+`checkTierC` on any failure so error diagnostics are 100% preserved. -/
 def checkTierParIO (fe₀ : FEnv .anon) (hCanon₀ : fe₀ = mkFEnv fe₀.env)
     (hNd₀ : (fe₀.env.consts.map (·.name)).Nodup) (tds : List (TierDecl .anon)) (core : CoreConfig)
     (workers : Nat) (persist : Bool) (phaseLog : Bool := false) :
@@ -6664,18 +7509,34 @@ def checkTierParIO (fe₀ : FEnv .anon) (hCanon₀ : fe₀ = mkFEnv fe₀.env)
       seqFallback ()
     | some out =>
       let t1 ← IO.monoMsNow
+      let added := (newConstsC fe₀ out.feEnd).reverse
+      let ovCap := added.length * 2 + 16
+      let feBase : FEnv .anon :=
+        { fe₀ with env := Env.empty, overlay := some (Std.HashMap.emptyWithCapacity ovCap) }
+      let feTierView : FEnv .anon := { pushAllAnon added feBase with env := Env.empty }
+      have hov0 : fe₀.overlay = none := by rw [hCanon₀]; rfl
+      have hTierEq : IdxEquiv out.feEnd feTierView := by
+        have hFeEq : out.feEnd = FEnv.pushAll (newConstsC fe₀ out.feEnd).reverse fe₀ :=
+          fe_eq_pushAll_newConstsC_of_canon hCanon₀ out.hChain
+        have hBaseEq : IdxEquiv fe₀ feBase := IdxEquiv.withEmptyOverlay hov0 ovCap
+        have hPushEq : pushAllAnon added feBase =
+            FEnv.pushAll (newConstsC fe₀ out.feEnd).reverse feBase :=
+          pushAllAnon_eq added feBase
+        show IdxEquiv out.feEnd { pushAllAnon added feBase with env := Env.empty }
+        rw [hPushEq]
+        exact (hFeEq ▸ IdxEquiv.pushAll _ hBaseEq).setEnvEmpty
       if persist then
-        markPersistentAny out.feEnd.idx
+        markPersistentAny feTierView
         markPersistentAny out.tasks
       let t2 ← IO.monoMsNow
-      let next ← IO.mkRef 0
+      let next ← IO.mkRef out.tasks.size
       let nw := Nat.min workers out.tasks.size
       let mut ws := Array.emptyWithCapacity nw
       for _ in [0:nw] do
         ws := ws.push (← IO.asTask (prio := .default)
-          (tierWorker out.feEnd core out.tasks next (out.tasks.size + 1) #[]))
+          (tierWorker feTierView core out.tasks next (out.tasks.size + 1) #[]))
       let mut tab : Array (Option (Σ k : Fin out.tasks.size,
-          PLift (runTierTask out.feEnd core out.tasks[k] = .ok ()))) :=
+          PLift (runTierTask feTierView core out.tasks[k] = .ok ()))) :=
         Array.replicate out.tasks.size none
       let mut ok := true
       for t in ws do
@@ -6692,7 +7553,10 @@ def checkTierParIO (fe₀ : FEnv .anon) (hCanon₀ : fe₀ = mkFEnv fe₀.env)
       else
         match collectTierProofs tab 0 (fun _ _ h => nomatch h) with
         | none => seqFallback ()
-        | some ⟨hAll⟩ =>
-          return .ok ⟨(out.feEnd, out.tsEnd), out.hSound hAll⟩
+        | some ⟨hAllView⟩ =>
+          have hAllEnd : ∀ k (hk : k < out.tasks.size),
+              runTierTask out.feEnd core out.tasks[k] = .ok () :=
+            fun k hk => (runTierTask_congr hTierEq core out.tasks[k]).trans (hAllView k hk)
+          return .ok ⟨(out.feEnd, out.tsEnd), out.hSound hAllEnd⟩
 
 end Ix.KernelCheck.PhaseAPar

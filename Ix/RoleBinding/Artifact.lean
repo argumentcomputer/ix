@@ -515,9 +515,199 @@ private theorem joinMatTasks_sound (artifact : Ixon.Env) (store : RecordStore)
           (fun p hp => hBnd p (List.mem_cons_of_mem _ hp)) o2 d2 h2
         simpa [List.map_cons, List.flatten_cons] using hc1.append hc2
 
+/-- Forward array-backed chunk materializer: resolves `order[lo .. hi)` into two
+pre-sized flat `Array`s in cache-friendly forward order, allocating zero
+`List.cons` cells inside worker tasks (avoiding `lean_mark_mt` across 200k+
+cons cells and eliminating intermediate `List.append` copies). -/
+def materializeChunkArr (artifact : @& Ixon.Env) (store : @& RecordStore)
+    (order : @& Array Address) (lo hi : Nat) :
+    Nat → Array (Address × ByteArray) → Array (Address × Ixon.Constant) →
+    Option (Array (Address × ByteArray) × Array (Address × Ixon.Constant))
+  | k, oArr, dArr =>
+    if hlt : k < hi then
+      if hk : k < order.size then
+        let a := order[k]
+        match artifact.consts[a]? with
+        | none => none
+        | some rec =>
+          match store[a]? with
+          | none => none
+          | some c =>
+            materializeChunkArr artifact store order lo hi (k + 1)
+              (oArr.push (a, rec.rawBytes)) (dArr.push (a, c))
+      else none
+    else some (oArr, dArr)
+termination_by k => hi - k
+
+private theorem materializeChunkArr_sound (artifact : Ixon.Env) (store : RecordStore)
+    (order : Array Address) (lo hi : Nat) (hhi : hi ≤ order.size) :
+    ∀ (k : Nat), lo ≤ k → k ≤ hi →
+      ∀ (oArr : Array (Address × ByteArray)) (dArr : Array (Address × Ixon.Constant))
+        (oOut : Array (Address × ByteArray)) (dOut : Array (Address × Ixon.Constant)),
+        oArr.size = dArr.size →
+        MaterializedChunk artifact store ((order.toList.drop lo).take (k - lo)) oArr.toList dArr.toList →
+        materializeChunkArr artifact store order lo hi k oArr dArr = some (oOut, dOut) →
+        oOut.size = dOut.size ∧
+          MaterializedChunk artifact store ((order.toList.drop lo).take (hi - lo)) oOut.toList dOut.toList
+  | k, hlo, hk, oArr, dArr, oOut, dOut, hEqSz, hAcc, hOk => by
+    unfold materializeChunkArr at hOk
+    by_cases hlt : k < hi
+    · simp only [hlt, ↓reduceDIte] at hOk
+      have hkSz : k < order.size := by omega
+      simp only [hkSz, ↓reduceDIte] at hOk
+      cases hRec : artifact.consts[order[k]]? with
+      | none => rw [hRec] at hOk; cases hOk
+      | some rec =>
+        rw [hRec] at hOk
+        cases hCon : store[order[k]]? with
+        | none => rw [hCon] at hOk; cases hOk
+        | some c =>
+          rw [hCon] at hOk
+          have hSlice : (order.toList.drop lo).take (k + 1 - lo) =
+              (order.toList.drop lo).take (k - lo) ++ [order[k]] := by
+            have hadd : k + 1 - lo = (k - lo) + 1 := by omega
+            have hlen : k - lo < (order.toList.drop lo).length := by simp; omega
+            rw [hadd, List.take_succ_eq_append_getElem hlen]
+            congr 1; congr 1
+            rw [List.getElem_drop]
+            have hidx : lo + (k - lo) = k := by omega
+            simp [hidx]
+          have hStep : MaterializedChunk artifact store ((order.toList.drop lo).take (k + 1 - lo))
+              (oArr.push (order[k], rec.rawBytes)).toList (dArr.push (order[k], c)).toList := by
+            rw [hSlice, Array.toList_push, Array.toList_push]
+            exact hAcc.append (MaterializedChunk.cons hRec hCon .nil)
+          exact materializeChunkArr_sound artifact store order lo hi hhi (k + 1)
+            (by omega) (by omega) (oArr.push (order[k], rec.rawBytes)) (dArr.push (order[k], c))
+            oOut dOut (by simp [hEqSz]) hStep hOk
+    · simp only [hlt, ↓reduceDIte, Option.some.injEq, Prod.mk.injEq] at hOk
+      rcases hOk with ⟨rfl, rfl⟩
+      have heq : k = hi := by omega
+      exact ⟨hEqSz, heq ▸ hAcc⟩
+termination_by k => hi - k
+
+/-- Tail-recursive backwards cons loop prepending `oArr[0..k)` and `dArr[0..k)`
+onto `(ords, decs)` without allocating any intermediate `List.append` copies. -/
+def prependArrPairsBack (oArr : @& Array (Address × ByteArray))
+    (dArr : @& Array (Address × Ixon.Constant)) :
+    Nat → List (Address × ByteArray) → List (Address × Ixon.Constant) →
+    List (Address × ByteArray) × List (Address × Ixon.Constant)
+  | k, ords, decs =>
+    if hlt : 0 < k then
+      let k' := k - 1
+      if ho : k' < oArr.size then
+        if hd : k' < dArr.size then
+          prependArrPairsBack oArr dArr k' (oArr[k'] :: ords) (dArr[k'] :: decs)
+        else (ords, decs)
+      else (ords, decs)
+    else (ords, decs)
+termination_by k => k
+
+private theorem prependArrPairsBack_eq (oArr : Array (Address × ByteArray))
+    (dArr : Array (Address × Ixon.Constant)) :
+    ∀ (k : Nat), k ≤ oArr.size → k ≤ dArr.size →
+      ∀ (ords : List (Address × ByteArray)) (decs : List (Address × Ixon.Constant)),
+        prependArrPairsBack oArr dArr k ords decs =
+          (oArr.toList.take k ++ ords, dArr.toList.take k ++ decs)
+  | 0, _, _, ords, decs => by
+    unfold prependArrPairsBack
+    simp
+  | k + 1, ho, hd, ords, decs => by
+    unfold prependArrPairsBack
+    have hlt : 0 < k + 1 := Nat.succ_pos k
+    have ho' : k < oArr.size := by omega
+    have hd' : k < dArr.size := by omega
+    simp only [hlt, Nat.add_sub_cancel, ho', hd', ↓reduceDIte]
+    rw [prependArrPairsBack_eq oArr dArr k (by omega) (by omega)]
+    have hto : oArr.toList.take (k + 1) = oArr.toList.take k ++ [oArr[k]] := by
+      rw [List.take_succ_eq_append_getElem (by simpa using ho')]; rfl
+    have htd : dArr.toList.take (k + 1) = dArr.toList.take k ++ [dArr[k]] := by
+      rw [List.take_succ_eq_append_getElem (by simpa using hd')]; rfl
+    rw [hto, htd, List.append_assoc, List.append_assoc]
+    rfl
+
+/-- Join reversed chunk materialization tasks tail-recursively from last chunk to
+first, consing each chunk's flat arrays directly onto the final lists with zero
+intermediate `List.append` copies. -/
+def joinMatArrTasksRev :
+    List (Task (Option (Array (Address × ByteArray) × Array (Address × Ixon.Constant)))) →
+    List (Address × ByteArray) → List (Address × Ixon.Constant) →
+    Option (List (Address × ByteArray) × List (Address × Ixon.Constant))
+  | [], ords, decs => some (ords, decs)
+  | t :: rest, ords, decs =>
+    match t.get with
+    | none => none
+    | some (oArr, dArr) =>
+      if oArr.size == dArr.size then
+        let (ords', decs') := prependArrPairsBack oArr dArr oArr.size ords decs
+        joinMatArrTasksRev rest ords' decs'
+      else none
+
+private theorem joinMatArrTasksRev_sound (artifact : Ixon.Env) (store : RecordStore)
+    (order : Array Address) :
+    ∀ (rsRev : List (Nat × Nat)),
+      (∀ p ∈ rsRev, p.1 ≤ p.2 ∧ p.2 ≤ order.size) →
+      ∀ (tailXs : List Address) (ords : List (Address × ByteArray))
+        (decs : List (Address × Ixon.Constant))
+        (ordsOut : List (Address × ByteArray)) (decsOut : List (Address × Ixon.Constant)),
+        MaterializedChunk artifact store tailXs ords decs →
+        joinMatArrTasksRev
+          (rsRev.map fun (lo, hi) => Task.spawn fun _ =>
+            materializeChunkArr artifact store order lo hi lo
+              (Array.emptyWithCapacity (hi - lo)) (Array.emptyWithCapacity (hi - lo)))
+          ords decs = some (ordsOut, decsOut) →
+        MaterializedChunk artifact store
+          ((rsRev.reverse.map fun (lo, hi) => (order.toList.drop lo).take (hi - lo)).flatten ++ tailXs)
+          ordsOut decsOut
+  | [], _, tailXs, ords, decs, ordsOut, decsOut, hTail, hOk => by
+    simp only [List.map_nil, joinMatArrTasksRev, Option.some.injEq, Prod.mk.injEq] at hOk
+    rcases hOk with ⟨rfl, rfl⟩
+    simpa using hTail
+  | (lo, hi) :: rest, hBnd, tailXs, ords, decs, ordsOut, decsOut, hTail, hOk => by
+    have ⟨hlo, hhi⟩ := hBnd (lo, hi) List.mem_cons_self
+    simp only [List.map_cons, joinMatArrTasksRev] at hOk
+    have hGet : (Task.spawn fun _ =>
+        materializeChunkArr artifact store order lo hi lo
+          (Array.emptyWithCapacity (hi - lo)) (Array.emptyWithCapacity (hi - lo))).get =
+        materializeChunkArr artifact store order lo hi lo
+          (Array.emptyWithCapacity (hi - lo)) (Array.emptyWithCapacity (hi - lo)) := rfl
+    rw [hGet] at hOk
+    cases h1 : materializeChunkArr artifact store order lo hi lo
+        (Array.emptyWithCapacity (hi - lo)) (Array.emptyWithCapacity (hi - lo)) with
+    | none => rw [h1] at hOk; cases hOk
+    | some pair =>
+      rcases pair with ⟨oArr, dArr⟩
+      rw [h1] at hOk
+      have ⟨hEqSz, hc1⟩ := materializeChunkArr_sound artifact store order lo hi hhi lo
+        (Nat.le_refl _) hlo
+        (Array.emptyWithCapacity (hi - lo)) (Array.emptyWithCapacity (hi - lo))
+        oArr dArr rfl (by simp; exact .nil) h1
+      have hBeq : (oArr.size == dArr.size) = true := beq_iff_eq.mpr hEqSz
+      simp only [hBeq, ↓reduceIte] at hOk
+      have hPrep := prependArrPairsBack_eq oArr dArr oArr.size (Nat.le_refl _) (by omega) ords decs
+      have hToO : oArr.toList.take oArr.size = oArr.toList :=
+        List.take_of_length_le (by simp)
+      have hToD : dArr.toList.take oArr.size = dArr.toList :=
+        List.take_of_length_le (by simp [hEqSz])
+      rw [hToO, hToD] at hPrep
+      rw [hPrep] at hOk
+      have hStep := hc1.append hTail
+      have hRest := joinMatArrTasksRev_sound artifact store order rest
+        (fun p hp => hBnd p (List.mem_cons_of_mem _ hp))
+        ((order.toList.drop lo).take (hi - lo) ++ tailXs)
+        (oArr.toList ++ ords) (dArr.toList ++ decs) ordsOut decsOut hStep hOk
+      have hFlat : (((lo, hi) :: rest).reverse.map fun (lo, hi) =>
+            (order.toList.drop lo).take (hi - lo)).flatten ++ tailXs =
+          (rest.reverse.map fun (lo, hi) =>
+            (order.toList.drop lo).take (hi - lo)).flatten ++
+            ((order.toList.drop lo).take (hi - lo) ++ tailXs) := by
+        simp [List.reverse_cons, List.map_append, List.flatten_append, List.append_assoc]
+      rw [hFlat]
+      exact hRest
+
 /-- Parallel `materializeOrder` with 16-bucket sharded `Nodup` checking and
-parallel chunk resolution (`artifact.consts[a]?` + `store[a]?`), proved
-bit-for-bit equal to `materializeOrder` (`materializeOrderPar_eq`). -/
+parallel array-backed chunk resolution (`artifact.consts[a]?` + `store[a]?`)
+joined backwards without intermediate `List.append` copies, proved bit-for-bit
+equal to `materializeOrder` (`materializeOrderPar_eq`). -/
 def materializeOrderPar (workers : Nat) (artifact : Ixon.Env) (store : RecordStore)
     (order : Array Address) :
     Except Error (Ix.Kernel.Admission.Records × List (Address × Ixon.Constant)) :=
@@ -532,14 +722,16 @@ def materializeOrderPar (workers : Nat) (artifact : Ixon.Env) (store : RecordSto
     let chunk := Nat.max 256 ((order.size + workers - 1) / workers)
     let ranges := matRangesOf (chunk - 1) order.size 0
     let matTasks := ranges.map fun (lo, hi) =>
-      (lo, hi, Task.spawn fun _ => materializeChunkBack artifact store order lo hi hi [] [])
+      Task.spawn fun _ =>
+        materializeChunkArr artifact store order lo hi lo
+          (Array.emptyWithCapacity (hi - lo)) (Array.emptyWithCapacity (hi - lo))
     let bs := partitionBuckets16Loop order 0 (initBuckets16 (order.size / 14 + 16))
     let nodupTasks : Array (Task Bool) := Array.ofFn (n := 16) fun i =>
       Task.spawn fun _ => checkBucketNodup (bs[i.val]!)
     let allNodup := (List.finRange 16).all fun i =>
       (nodupTasks[i.val]'(by simp [nodupTasks])).get
     if allNodup then
-      match joinMatTasks artifact store order matTasks with
+      match joinMatArrTasksRev matTasks.reverse [] [] with
       | some (ords, decs) => .ok (ords, decs)
       | none => materializeOrder artifact store order
     else
@@ -577,10 +769,12 @@ theorem materializeOrderPar_eq (workers : Nat) (artifact : Ixon.Env) (store : Re
           Task.spawn fun _ => checkBucketNodup (bs[i.val]!))[i.val]'(by simp)).get) with
     | false => rfl
     | true =>
-      cases hJoin : joinMatTasks artifact store order
-          ((matRangesOf (Nat.max 256 ((order.size + workers - 1) / workers) - 1) order.size 0).map
-            fun (lo, hi) => (lo, hi, Task.spawn fun _ =>
-              materializeChunkBack artifact store order lo hi hi [] [])) with
+      let ranges := matRangesOf (Nat.max 256 ((order.size + workers - 1) / workers) - 1) order.size 0
+      cases hJoin : joinMatArrTasksRev
+          (ranges.map fun (lo, hi) => Task.spawn fun _ =>
+            materializeChunkArr artifact store order lo hi lo
+              (Array.emptyWithCapacity (hi - lo)) (Array.emptyWithCapacity (hi - lo))).reverse
+          [] [] with
       | none => rfl
       | some pair =>
         rcases pair with ⟨ords, decs⟩
@@ -602,17 +796,77 @@ theorem materializeOrderPar_eq (workers : Nat) (artifact : Ixon.Env) (store : Re
           have hLe1 : (bs[addrBucket16 a]'(hBsSz ▸ hbLt)).toList.count a ≤ 1 :=
             count_le_one_of_nodup hBucketNd a
           exact Nat.le_trans (hCnt a) hLe1
+        rw [← List.map_reverse] at hJoin
+        have hBndRev : ∀ p ∈ ranges.reverse, p.1 ≤ p.2 ∧ p.2 ≤ order.size := fun p hp =>
+          matRangesOf_bounds _ order.size 0 (Nat.zero_le _) p (List.mem_reverse.mp hp)
         have hChunk : MaterializedChunk artifact store order.toList ords decs := by
-          have hc := joinMatTasks_sound artifact store order
-            (matRangesOf (Nat.max 256 ((order.size + workers - 1) / workers) - 1) order.size 0)
-            (matRangesOf_bounds _ order.size 0 (Nat.zero_le _)) ords decs hJoin
-          rw [matRangesOf_flatten, List.drop_zero, Nat.sub_zero,
-            List.take_of_length_le (by simp)] at hc
+          have hc := joinMatArrTasksRev_sound artifact store order ranges.reverse hBndRev
+            [] [] [] ords decs .nil hJoin
+          rw [List.reverse_reverse, List.append_nil, matRangesOf_flatten, List.drop_zero,
+            Nat.sub_zero, List.take_of_length_le (by simp)] at hc
           exact hc
         exact (materializeOrder_of_nodup_chunk hNodup hChunk).symm
 
-end MaterializePar
+/-- Parallel `materializeOrder` when the caller already holds `order.toList.Nodup`:
+skips the serial `partitionBuckets16Loop` + 16 `checkBucketNodup` HashSet tasks
+completely, materializes chunks into flat arrays in parallel, and joins them
+backwards directly into `(ordered, decoded)` without intermediate `List.append`
+copies. Proved bit-for-bit equal to `materializeOrder` (`materializeOrderParNodup_eq`). -/
+def materializeOrderParNodup (workers : Nat) (artifact : Ixon.Env) (store : RecordStore)
+    (order : Array Address) (_hNodup : order.toList.Nodup) :
+    Except Error (Ix.Kernel.Admission.Records × List (Address × Ixon.Constant)) :=
+  if workers ≤ 1 || order.size ≤ 512 then
+    match materializeChunkBack artifact store order 0 order.size order.size [] [] with
+    | some (ords, decs) => .ok (ords, decs)
+    | none => materializeOrder artifact store order
+  else
+    let chunk := Nat.max 256 ((order.size + workers - 1) / workers)
+    let ranges := matRangesOf (chunk - 1) order.size 0
+    let matTasks := ranges.map fun (lo, hi) =>
+      Task.spawn fun _ =>
+        materializeChunkArr artifact store order lo hi lo
+          (Array.emptyWithCapacity (hi - lo)) (Array.emptyWithCapacity (hi - lo))
+    match joinMatArrTasksRev matTasks.reverse [] [] with
+    | some (ords, decs) => .ok (ords, decs)
+    | none => materializeOrder artifact store order
 
+theorem materializeOrderParNodup_eq (workers : Nat) (artifact : Ixon.Env) (store : RecordStore)
+    (order : Array Address) (hNodup : order.toList.Nodup) :
+    materializeOrderParNodup workers artifact store order hNodup =
+      materializeOrder artifact store order := by
+  unfold materializeOrderParNodup
+  split
+  · cases hCh : materializeChunkBack artifact store order 0 order.size order.size [] [] with
+    | none => rfl
+    | some pair =>
+      rcases pair with ⟨ords, decs⟩
+      have hChunk : MaterializedChunk artifact store order.toList ords decs := by
+        have hc := materializeChunkBack_sound artifact store order 0 order.size (Nat.le_refl _)
+          order.size (Nat.zero_le _) (Nat.le_refl _) [] [] ords decs (by simp; exact .nil) hCh
+        simpa [List.take_of_length_le (by simp : order.toList.length ≤ order.size)] using hc
+      exact (materializeOrder_of_nodup_chunk hNodup hChunk).symm
+  · dsimp only
+    let ranges := matRangesOf (Nat.max 256 ((order.size + workers - 1) / workers) - 1) order.size 0
+    cases hJoin : joinMatArrTasksRev
+        (ranges.map fun (lo, hi) => Task.spawn fun _ =>
+          materializeChunkArr artifact store order lo hi lo
+            (Array.emptyWithCapacity (hi - lo)) (Array.emptyWithCapacity (hi - lo))).reverse
+        [] [] with
+    | none => rfl
+    | some pair =>
+      rcases pair with ⟨ords, decs⟩
+      rw [← List.map_reverse] at hJoin
+      have hBndRev : ∀ p ∈ ranges.reverse, p.1 ≤ p.2 ∧ p.2 ≤ order.size := fun p hp =>
+        matRangesOf_bounds _ order.size 0 (Nat.zero_le _) p (List.mem_reverse.mp hp)
+      have hChunk : MaterializedChunk artifact store order.toList ords decs := by
+        have hc := joinMatArrTasksRev_sound artifact store order ranges.reverse hBndRev
+          [] [] [] ords decs .nil hJoin
+        rw [List.reverse_reverse, List.append_nil, matRangesOf_flatten, List.drop_zero,
+          Nat.sub_zero, List.take_of_length_le (by simp)] at hc
+        exact hc
+      exact (materializeOrder_of_nodup_chunk hNodup hChunk).symm
+
+end MaterializePar
 /-! ## Decoding in parallel
 
 `decodeRecords` is one loop over every record. `decodeRecordsPar` decodes
