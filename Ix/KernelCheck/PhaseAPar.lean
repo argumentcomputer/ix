@@ -768,33 +768,59 @@ constants defined earlier in the SAME wave, then validate each prediction in
 O(1) via `CommitCheck.holds` against live `fe` at commit time. -/
 private structure WinHints where
   thms : Std.HashSet (Key .anon)
-  sigs : Std.HashMap (Key .anon) (List LevelParam × Expr .anon)
+  sigs : Std.HashMap (Key .anon) (ConstantVal .anon)
   indParams : Std.HashMap (Key .anon) (Nat × Nat)
 
 /-- Build `WinHints` and the 3-bucket heavy-first worklist (`indIdxs`, `defnIdxs`,
-`thmIdxs`) in a single linear scan over `ds[lo..hi)`. -/
+`thmIdxs`) over `ds[lo..hi)`. Pre-counts bucket sizes so `thms`/`sigs`/`indParams`
+are tightly sized (`{}` when empty) and stores already-persistent `ConstantVal`
+pointers directly (zero `Prod` allocations). -/
 private def WinHints.ofWindowWithBuckets (ds : Array (Declaration .anon)) (lo hi : Nat) :
     WinHints × Array Nat × Array Nat × Array Nat := Id.run do
-  let n := hi - lo
-  let mut thms : Std.HashSet (Key .anon) := Std.HashSet.emptyWithCapacity n
-  let mut sigs : Std.HashMap (Key .anon) (List LevelParam × Expr .anon) :=
-    Std.HashMap.emptyWithCapacity (n / 2 + 16)
-  let mut indParams : Std.HashMap (Key .anon) (Nat × Nat) :=
-    Std.HashMap.emptyWithCapacity 64
-  let mut indIdxs : Array Nat := Array.emptyWithCapacity 64
-  let mut defnIdxs : Array Nat := Array.emptyWithCapacity (n / 3 + 16)
-  let mut thmIdxs : Array Nat := Array.emptyWithCapacity n
+  let mut nThm : Nat := 0
+  let mut nThmIdx : Nat := 0
+  let mut nSig : Nat := 0
+  let mut nDefn : Nat := 0
+  let mut nInd : Nat := 0
   for k in [lo:hi] do
     if hk : k < ds.size then
       match ds[k] with
       | .thmDecl cv _ =>
-        thms := thms.insert cv.name
+        nThmIdx := nThmIdx + 1
+        match cv.type with
+        | .forallE .. => nThm := nThm + 1
+        | _ => nSig := nSig + 1
+      | .defnDecl .. | .opaqueDecl .. =>
+        nDefn := nDefn + 1
+        nSig := nSig + 1
+      | .axiomDecl _ | .quotDecl .. =>
+        nSig := nSig + 1
+      | .indDecl block _ =>
+        nInd := nInd + 1
+        nSig := nSig + block.length
+      | _ => pure ()
+  let mut thms : Std.HashSet (Key .anon) :=
+    if nThm == 0 then {} else Std.HashSet.emptyWithCapacity nThm
+  let mut sigs : Std.HashMap (Key .anon) (ConstantVal .anon) :=
+    if nSig == 0 then {} else Std.HashMap.emptyWithCapacity nSig
+  let mut indParams : Std.HashMap (Key .anon) (Nat × Nat) :=
+    if nInd == 0 then {} else Std.HashMap.emptyWithCapacity nInd
+  let mut indIdxs : Array Nat := Array.emptyWithCapacity nInd
+  let mut defnIdxs : Array Nat := Array.emptyWithCapacity nDefn
+  let mut thmIdxs : Array Nat := Array.emptyWithCapacity nThmIdx
+  for k in [lo:hi] do
+    if hk : k < ds.size then
+      match ds[k] with
+      | .thmDecl cv _ =>
         thmIdxs := thmIdxs.push k
+        match cv.type with
+        | .forallE .. => thms := thms.insert cv.name
+        | _ => sigs := sigs.insert cv.name cv
       | .defnDecl cv _ _ | .opaqueDecl cv _ =>
-        sigs := sigs.insert cv.name (cv.levelParams, cv.type)
+        sigs := sigs.insert cv.name cv
         defnIdxs := defnIdxs.push k
-      | .axiomDecl cv =>
-        sigs := sigs.insert cv.name (cv.levelParams, cv.type)
+      | .axiomDecl cv | .quotDecl _ cv =>
+        sigs := sigs.insert cv.name cv
       | .indDecl block _ =>
         indIdxs := indIdxs.push k
         let mut indName? : Option (Key .anon) := none
@@ -804,7 +830,7 @@ private def WinHints.ofWindowWithBuckets (ds : Array (Declaration .anon)) (lo hi
         let mut ctorCount : Nat := 0
         for ci in block do
           let cv := ci.toConstantVal
-          sigs := sigs.insert cv.name (cv.levelParams, cv.type)
+          sigs := sigs.insert cv.name cv
           match ci with
           | .indInfo cvT _ =>
             indName? := some cvT.name; indTy? := some cvT.type; indCount := indCount + 1
@@ -821,59 +847,83 @@ private def peelPisToLeaf : Expr .anon → List (Expr .anon) → Expr .anon × L
   | .forallE ty body _, bvars => peelPisToLeaf body (ty :: bvars)
   | e, bvars => (e, bvars)
 
-private def peelNPis : Nat → Expr .anon → Expr .anon
-  | 0, e => e
-  | n + 1, .forallE _ body _ => peelNPis n body
-  | _, e => e
+private def peelNPis? : Nat → Expr .anon → Option (Expr .anon)
+  | 0, e => some e
+  | n + 1, .forallE _ body _ => peelNPis? n body
+  | _ + 1, _ => none
 
-private def guessTypeSortPWH (fe : FEnv .anon) (wh : WinHints) :
-    Nat → Expr .anon → List (Expr .anon) → Option PropWhen
-  | 0, _, _ => none
-  | _ + 1, T, bvars =>
-    -- Always peel raw/unannotated ∀-binders FIRST so we never read default
-    -- unannotated `m.pw = .never` off a raw `WinHints` signature!
-    let (leaf, bvars') := peelPisToLeaf T bvars
-    match leaf with
-    | .sort u => some (Level.zeronessOf u)
-    | _ =>
-      match typeSortPWF fe leaf with
-      | some pw => some pw
-      | none =>
-        match leaf.getAppFn with
-        | .const I us =>
-          match wh.sigs[I]? with
-          | some (lps, rawTy) =>
-            if us.length == lps.length then
-              match peelNPis leaf.numArgs rawTy with
-              | .sort u => some (Level.substPW lps us (Level.zeronessOf u))
-              | _ => none
-            else none
-          | none => none
-        | .bvar idx =>
-          match bvars'[idx]? with
-          | some ty =>
-            match peelNPis leaf.numArgs ty with
-            | .sort u => some (Level.zeronessOf u)
-            | _ => none
-          | none => none
-        | .fvar _ ty =>
-          match peelNPis leaf.numArgs ty with
-          | .sort u => some (Level.zeronessOf u)
-          | _ => none
+/-- Predict `headTypePWF fe leaf.getAppFn leaf.numArgs` for an ALREADY-annotated
+expression `leaf` when `typeSortPWF feSnap leaf = none`. Only a same-window
+constant head `I ∈ wh.sigs` can flip `typeSortPWF` from `none` to `some pw` at
+commit time (`.fvar` does not consult `fe`). -/
+private def guessHeadTypePWH (wh : WinHints) (leaf : Expr .anon) : Option PropWhen :=
+  match leaf.getAppFn with
+  | .const I us =>
+    match wh.sigs[I]? with
+    | some cv =>
+      if us.length == cv.levelParams.length then
+        match peelNPis? leaf.numArgs cv.type with
+        | some (.sort u) => some (Level.substPW cv.levelParams us (Level.zeronessOf u))
         | _ => none
+      else none
+    | none => none
+  | _ => none
 
+/-- Predict `typeSortPWF fe cv.type` (after `c` is annotated and installed in `fe`)
+from `c`'s unannotated `rawTy` in `wh.sigs`. Matches `typeSortPWF` exactly:
+`.sort _` and `∀ ..., .sort _` always inhabit `Sort (u+1)` (`some .never`, NEVER
+`zeronessOf u`). -/
+private def guessRawTypeSortPWH (fe : FEnv .anon) (wh : WinHints) (rawTy : Expr .anon) :
+    Option PropWhen :=
+  match rawTy with
+  | .sort _ => some .never
+  | .forallE _ _ mb =>
+    if pwWritten mb.pw then some mb.pw
+    else
+      let (leaf, bvars') := peelPisToLeaf rawTy []
+      match leaf with
+      | .sort _ => some .never
+      | _ =>
+        match typeSortPWF fe leaf with
+        | some pw => some pw
+        | none =>
+          match leaf.getAppFn with
+          | .const I us =>
+            match wh.sigs[I]? with
+            | some cvI =>
+              if us.length == cvI.levelParams.length then
+                match peelNPis? leaf.numArgs cvI.type with
+                | some (.sort u) => some (Level.substPW cvI.levelParams us (Level.zeronessOf u))
+                | _ => none
+              else none
+            | none => none
+          | .bvar idx =>
+            match bvars'[idx]? with
+            | some ty =>
+              match peelNPis? leaf.numArgs ty with
+              | some (.sort u) => some (Level.zeronessOf u)
+              | _ => none
+            | none => none
+          | _ => none
+  | _ =>
+    match typeSortPWF fe rawTy with
+    | some pw => some pw
+    | none => guessHeadTypePWH wh rawTy
+
+/-- Predict `proofPWF fe a` for an ALREADY-annotated expression `a` when
+`proofPWF feSnap a = none`. -/
 private def guessProofPWH (fe : FEnv .anon) (wh : WinHints) (a : Expr .anon) : Option PropWhen :=
   match a.getAppFn with
   | .const c us =>
     if wh.thms.contains c then some (.ifAllZero [])
     else
       match wh.sigs[c]? with
-      | some (lps, rawTy) =>
-        if us.length == lps.length then
-          (guessTypeSortPWH fe wh 4 rawTy []).map (Level.substPW lps us)
+      | some cv =>
+        if us.length == cv.levelParams.length then
+          (guessRawTypeSortPWH fe wh cv.type).map (Level.substPW cv.levelParams us)
         else none
       | none => none
-  | .fvar _ ty => guessTypeSortPWH fe wh 4 ty []
+  | .fvar _ ty => guessHeadTypePWH wh ty
   | _ => none
 
 /-! ## Pure Structural Annotation Mirror (`annotPure`) -/
@@ -1003,7 +1053,7 @@ private def annotPurePisWith (fe : @& FEnv .anon) (wh : @& WinHints)
           some (annotateBindersOutPureFast reuseForallE d (some pw) stk (k - 1) cur, mp₁, miss₁, chks₁)
         else none
       | none =>
-        match guessTypeSortPWH fe wh 4 leaf' [] with
+        match guessHeadTypePWH wh leaf' with
         | some pw =>
           if pw.paramsDefined lps then
             let cur := Expr.abstractRangeC leaf' d k
@@ -1033,7 +1083,7 @@ private def annotPurePisWith (fe : @& FEnv .anon) (wh : @& WinHints)
             some (annotateBindersOutPureFast reuseForallE d (some pw) stk (k - 1) cur, mp₁, miss₁, chks₁)
           else none
         | none =>
-          match guessTypeSortPWH fe wh 4 leaf' [] with
+          match guessHeadTypePWH wh leaf' with
           | some pw =>
             if pw.paramsDefined lps then
               let cur := Expr.abstractRangeC leaf' d k
@@ -1241,7 +1291,7 @@ private theorem annotPurePisWith_chks {fe : FEnv .anon} {wh : WinHints} {lps : L
         · cases h
       | none =>
         rw [hpw] at h; dsimp only at h
-        cases hgp : guessTypeSortPWH fe wh 4 leaf' [] with
+        cases hgp : guessHeadTypePWH wh leaf' with
         | none => simp [hgp] at h
         | some pw =>
           rw [hgp] at h; dsimp only at h
@@ -1280,7 +1330,7 @@ private theorem annotPurePisWith_chks {fe : FEnv .anon} {wh : WinHints} {lps : L
           · cases h
         | none =>
           rw [hpw] at h; dsimp only at h
-          cases hgp : guessTypeSortPWH fe wh 4 leaf' [] with
+          cases hgp : guessHeadTypePWH wh leaf' with
           | none => rw [hgp] at h; cases h
           | some pw =>
             rw [hgp] at h; dsimp only at h
@@ -1619,7 +1669,7 @@ private theorem annotPurePisWith_eq_core {fe₁ fe₂ : FEnv .anon} {wh : WinHin
         · cases h
       | none =>
         rw [hpw] at h; dsimp only at h
-        cases hgp : guessTypeSortPWH fe₁ wh 4 leaf' [] with
+        cases hgp : guessHeadTypePWH wh leaf' with
         | none => simp [hgp] at h
         | some pw =>
           rw [hgp] at h; dsimp only at h
@@ -1687,7 +1737,7 @@ private theorem annotPurePisWith_eq_core {fe₁ fe₂ : FEnv .anon} {wh : WinHin
           · cases h
         | none =>
           rw [hpw] at h; dsimp only at h
-          cases hgp : guessTypeSortPWH fe₁ wh 4 leaf' [] with
+          cases hgp : guessHeadTypePWH wh leaf' with
           | none => rw [hgp] at h; cases h
           | some pw =>
             rw [hgp] at h; dsimp only at h
@@ -2308,7 +2358,7 @@ private theorem annotPurePisWith_inv {fe₁ : FEnv .anon} {wh : WinHints} {lps :
         · cases h
       | none =>
         rw [hpw] at h; dsimp only at h
-        cases hgp : guessTypeSortPWH fe₁ wh 4 leaf' [] with
+        cases hgp : guessHeadTypePWH wh leaf' with
         | none => simp [hgp] at h
         | some pw =>
           rw [hgp] at h; dsimp only at h
@@ -2396,7 +2446,7 @@ private theorem annotPurePisWith_inv {fe₁ : FEnv .anon} {wh : WinHints} {lps :
           · cases h
         | none =>
           rw [hpw] at h; dsimp only at h
-          cases hgp : guessTypeSortPWH fe₁ wh 4 leaf' [] with
+          cases hgp : guessHeadTypePWH wh leaf' with
           | none => rw [hgp] at h; cases h
           | some pw =>
             rw [hgp] at h; dsimp only at h
@@ -3538,6 +3588,7 @@ private structure PhaseAState (ev : Evidences .anon) (ds : Array (Declaration .a
 private structure WaveStats where
   markPFeNs : Nat := 0
   ovMarkNs : Nat := 0
+  whNs : Nat := 0
   parNs : Nat := 0
   commitNs : Nat := 0
   flattens : Nat := 0
@@ -3565,11 +3616,13 @@ private structure WaveStats where
   fbHasBoth : Nat := 0
   fbPwSameWin : Nat := 0
   fbPwOther : Nat := 0
+  fbChkN : Nat := 0
   fbLetNs : Nat := 0
   fbProjNs : Nat := 0
   fbBothNs : Nat := 0
   fbSwNs : Nat := 0
   fbPwOthNs : Nat := 0
+  fbChkNs : Nat := 0
 
 private def exprHasLetProj : Expr .anon → Bool × Bool
   | .app f a =>
@@ -3976,7 +4029,9 @@ private def commitWindow {ev : Evidences .anon} {ds : Array (Declaration .anon)}
             | .ok out =>
               let stats' ← if phaseLog then do
                   let dt := (← IO.monoNanosNow) - t0
-                  pure { stats with fbThmN := stats.fbThmN + 1, fbThmNs := stats.fbThmNs + dt }
+                  pure { stats with
+                    fbThmN := stats.fbThmN + 1, fbThmNs := stats.fbThmNs + dt,
+                    fbChkN := stats.fbChkN + 1, fbChkNs := stats.fbChkNs + dt }
                 else pure stats
               commitWindow feView natLitSnap strLitSnap lo hi hHi entries phaseLog feOv visOv
                 (k + 1) (by omega) hlt out.state (hReach.step out.hStep) (hOv.advance out.hStep) stats'
@@ -4039,7 +4094,9 @@ private def commitWindow {ev : Evidences .anon} {ds : Array (Declaration .anon)}
             | .ok out =>
               let stats' ← if phaseLog then do
                   let dt := (← IO.monoNanosNow) - t0
-                  pure { stats with fbDefnN := stats.fbDefnN + 1, fbDefnNs := stats.fbDefnNs + dt }
+                  pure { stats with
+                    fbDefnN := stats.fbDefnN + 1, fbDefnNs := stats.fbDefnNs + dt,
+                    fbChkN := stats.fbChkN + 1, fbChkNs := stats.fbChkNs + dt }
                 else pure stats
               commitWindow feView natLitSnap strLitSnap lo hi hHi entries phaseLog feOv visOv
                 (k + 1) (by omega) hlt out.state (hReach.step out.hStep) (hOv.advance out.hStep) stats'
@@ -4102,7 +4159,9 @@ private def commitWindow {ev : Evidences .anon} {ds : Array (Declaration .anon)}
             | .ok out =>
               let stats' ← if phaseLog then do
                   let dt := (← IO.monoNanosNow) - t0
-                  pure { stats with fbOtherN := stats.fbOtherN + 1, fbOtherNs := stats.fbOtherNs + dt }
+                  pure { stats with
+                    fbOtherN := stats.fbOtherN + 1, fbOtherNs := stats.fbOtherNs + dt,
+                    fbChkN := stats.fbChkN + 1, fbChkNs := stats.fbChkNs + dt }
                 else pure stats
               commitWindow feView natLitSnap strLitSnap lo hi hHi entries phaseLog feOv visOv
                 (k + 1) (by omega) hlt out.state (hReach.step out.hStep) (hOv.advance out.hStep) stats'
@@ -5966,10 +6025,11 @@ private def installWavesIO (ev : Evidences .anon) (ds : Array (Declaration .anon
       let (⟨winEnd, hGt, hEnd⟩, wIdxNext) :=
         pickWinEnd ds.size st.fe.visibleBelow i hlt waveEnds wIdx
       let winLen := winEnd - i
-      -- Inline tiny waves (`< 32` decls) directly on the main thread using
+      -- Inline tiny waves (`< 16` decls) directly on the main thread using
       -- `installSeqRange` (ZERO overlay catch-up, ZERO `markPersistent`,
-      -- ZERO `WinHints`, ZERO worker-pool barrier overhead!).
-      if winLen < 32 then
+      -- ZERO `WinHints`, ZERO worker-pool barrier overhead!). Waves of 16..31
+      -- decls run in parallel across workers so heavy `.defn` waves scale!
+      if winLen < 16 then
         let tIn0 ← if phaseLog then IO.monoNanosNow else pure 0
         match installSeqRange winEnd hEnd false st.fe.env i (Nat.le_of_lt hGt) st
             (PushChain.self st.hChain.canon)
@@ -5989,19 +6049,21 @@ private def installWavesIO (ev : Evidences .anon) (ds : Array (Declaration .anon
         let natLitSnap := natLitSupportedF st.fe
         let strLitSnap := strLitSupportedF st.fe
         let tMP0 ← if phaseLog then IO.monoNanosNow else pure 0
-        let doFlatten := feOv.overlay.isNone || st.fe.visibleBelow - baseVis ≥ 32768
+        let doFlatten := feOv.overlay.isNone ||
+          st.fe.visibleBelow - baseVis ≥ 8192 ||
+          st.fe.visibleBelow - visOv ≥ 4096
         let snap : WaveSnap st ←
           if doFlatten then do
             let feView : FEnv .anon := { st.fe with env := Env.empty }
             if persist then
               markPersistentAny feView
             let feOvNext : FEnv .anon :=
-              { feView with overlay := some (Std.HashMap.emptyWithCapacity 4096) }
+              { feView with overlay := some (Std.HashMap.emptyWithCapacity 512) }
             have hEq : IdxEquiv st.fe feView := ⟨rfl, fun _ => rfl⟩
             have hovNone : st.fe.overlay = none := by rw [st.hChain.canon]; rfl
             have hOvNext : OvInv feOvNext st.fe.visibleBelow st.fe :=
               ⟨st.fe, st.hChain, PushChain.self st.hChain.canon, rfl,
-                IdxEquiv.withEmptyOverlay hovNone 4096⟩
+                IdxEquiv.withEmptyOverlay hovNone 512⟩
             pure ⟨feView, feOvNext, st.fe.visibleBelow, st.fe.visibleBelow, hEq, hOvNext, true⟩
           else do
             let added := (newConstsCAt visOv st.fe).reverse
@@ -6013,6 +6075,7 @@ private def installWavesIO (ev : Evidences .anon) (ds : Array (Declaration .anon
               ⟨st.fe, st.hChain, PushChain.self st.hChain.canon, rfl, hEq⟩
             pure ⟨feView, feView, st.fe.visibleBelow, baseVis, hEq, hOvNext, false⟩
         let feView := snap.feView
+        let tWh0 ← if phaseLog then IO.monoNanosNow else pure 0
         let (wh, indIdxs, defnIdxs, thmIdxs) := WinHints.ofWindowWithBuckets ds i winEnd
         if persist then
           markPersistentAny wh
@@ -6026,7 +6089,8 @@ private def installWavesIO (ev : Evidences .anon) (ds : Array (Declaration .anon
         for _ in [0:numW] do
           resRefs := resRefs.push (← IO.mkRef #[])
         let indFuel := indIdxs.size + 2
-        let defnFuel := defnIdxs.size / 4 + 2
+        let defnChunk := if defnIdxs.size ≤ 256 then 1 else 2
+        let defnFuel := defnIdxs.size / defnChunk + 2
         let thmFuel := thmIdxs.size / 16 + 2
         have hNatView : natLitSnap = natLitSupportedF feView :=
           natLitSupportedF_congr snap.hEq.find?
@@ -6037,7 +6101,7 @@ private def installWavesIO (ev : Evidences .anon) (ds : Array (Declaration .anon
             let acc ← drainIdxBucket feView wh core natLitSnap strLitSnap hNatView hStrView
               ds indIdxs 1 indRef persist indFuel #[]
             let acc ← drainIdxBucket feView wh core natLitSnap strLitSnap hNatView hStrView
-              ds defnIdxs 4 defnRef persist defnFuel acc
+              ds defnIdxs defnChunk defnRef persist defnFuel acc
             let acc ← drainIdxBucket feView wh core natLitSnap strLitSnap hNatView hStrView
               ds thmIdxs 16 thmRef persist thmFuel acc
             resRefs[w].set acc
@@ -6059,10 +6123,12 @@ private def installWavesIO (ev : Evidences .anon) (ds : Array (Declaration .anon
         | .ok out =>
           let tCom1 ← if phaseLog then IO.monoNanosNow else pure 0
           let stats' := if phaseLog then
-            let mpDt := tPar0 - tMP0
+            let mpDt := tWh0 - tMP0
+            let whDt := tPar0 - tWh0
             { out.stats with
               markPFeNs := out.stats.markPFeNs + (if snap.flattened then mpDt else 0)
               ovMarkNs := out.stats.ovMarkNs + (if snap.flattened then 0 else mpDt)
+              whNs := out.stats.whNs + whDt
               flattens := out.stats.flattens + (if snap.flattened then 1 else 0)
               parNs := out.stats.parNs + (tCom0 - tPar0)
               commitNs := out.stats.commitNs + (tCom1 - tCom0)
@@ -6136,14 +6202,14 @@ seqTyHit={s.defnTyHit} seqFb={s.fb}"
       if phaseLog then
         let totalMs := (← IO.monoMsNow) - t0
         IO.eprintln s!"[whole-fast] phase A (wave-par {workers}w, {st.windows} win, {st.flattens} flat, inline={st.inlineWaves}w/{st.inlineDecls}d/{st.inlineNs / 1000000}ms) {totalMs}ms \
-(markP_ds={tMarkDs - t0}ms markP_fe={st.markPFeNs / 1000000}ms ovMark={st.ovMarkNs / 1000000}ms poolStart={tPool - tMarkDs}ms) \
+(markP_ds={tMarkDs - t0}ms markP_fe={st.markPFeNs / 1000000}ms ovMark={st.ovMarkNs / 1000000}ms wh={st.whNs / 1000000}ms poolStart={tPool - tMarkDs}ms) \
 ({ds.size} decls, {res.installed.pend.size} pend): \
 thmHit={st.thmHits} defnHit={st.defnHits} opaqHit={st.opaqHits} \
 knotHit={st.knotThmHits + st.knotDefnHits + st.knotOpaqHits}({st.knotThmHits}t/{st.knotDefnHits}d/{st.knotOpaqHits}o) \
 indHit={st.indHits} \
 fbThm={st.fbThmN}({st.fbThmNs / 1000000}ms) fbDefn={st.fbDefnN}({st.fbDefnNs / 1000000}ms) \
 fbOth={st.fbOtherN}({st.fbOtherNs / 1000000}ms) ind={st.indN}({st.indNs / 1000000}ms) \
-fbWhy(let={st.fbHasLet}/{st.fbLetNs / 1000000}ms proj={st.fbHasProj}/{st.fbProjNs / 1000000}ms both={st.fbHasBoth}/{st.fbBothNs / 1000000}ms sameWin={st.fbPwSameWin}/{st.fbSwNs / 1000000}ms pwOth={st.fbPwOther}/{st.fbPwOthNs / 1000000}ms) \
+fbWhy(let={st.fbHasLet}/{st.fbLetNs / 1000000}ms proj={st.fbHasProj}/{st.fbProjNs / 1000000}ms both={st.fbHasBoth}/{st.fbBothNs / 1000000}ms sameWin={st.fbPwSameWin}/{st.fbSwNs / 1000000}ms pwOth={st.fbPwOther}/{st.fbPwOthNs / 1000000}ms chkFb={st.fbChkN}/{st.fbChkNs / 1000000}ms) \
 parWait={st.parNs / 1000000}ms commit={st.commitNs / 1000000}ms"
       return .ok res
 
@@ -6606,7 +6672,7 @@ def checkTierParIO (fe₀ : FEnv .anon) (hCanon₀ : fe₀ = mkFEnv fe₀.env)
       let nw := Nat.min workers out.tasks.size
       let mut ws := Array.emptyWithCapacity nw
       for _ in [0:nw] do
-        ws := ws.push (← IO.asTask (prio := .dedicated)
+        ws := ws.push (← IO.asTask (prio := .default)
           (tierWorker out.feEnd core out.tasks next (out.tasks.size + 1) #[]))
       let mut tab : Array (Option (Σ k : Fin out.tasks.size,
           PLift (runTierTask out.feEnd core out.tasks[k] = .ok ()))) :=

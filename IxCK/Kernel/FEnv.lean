@@ -77,60 +77,147 @@ theorem flatKeyHash_ne_zero (h : UInt64) : flatKeyHash h ≠ 0 := by
   rw [UInt32.toNat_or, Nat.testBit_or] at htb
   simp at htb
 
-/-- Linear-probing lookup in a frozen `.anon` SoA table.
-Reads only unboxed `Array UInt32` hashes in the probe loop (`8` per 64-byte cache line);
-`keys`, `vis`, and `vals` are touched only on a 32-bit hash match. -/
-def probeAnon (hashes : @& Array UInt32) (vis : @& Array Nat)
-    (keys : @& Array (Key .anon)) (vals : @& Array (ConstantInfo .anon))
-    (hpow : ∃ k, hashes.size = 2 ^ k) (hlt : hashes.size < USize.size)
-    (mask : USize) (hmask : mask = (hashes.size - 1).toUSize)
-    (hvis : vis.size = hashes.size) (hkeys : keys.size = hashes.size)
-    (hvals : vals.size = hashes.size)
-    (visBound : @& Nat) (n : @& Key .anon) (fh : UInt32)
-    (slot : USize) (hslot : slot.toNat < hashes.size) (fuel : USize) :
+/-- One slot in a frozen `.anon` open-addressed table:
+`empty` is an unboxed scalar (`lean_box(0)`, zero dereference on empty slots);
+`entry` packs `key`, `val`, 32-bit `hash`, and unboxed `UInt32` `vis` into a
+single 32-byte object (one cache line on hit). -/
+inductive FlatSlot where
+  | empty
+  | entry (key : Key .anon) (val : ConstantInfo .anon) (hash : UInt32) (vis : UInt32)
+
+@[inline] def FlatSlot.isOccupied : FlatSlot → Bool
+  | .empty => false
+  | .entry _ _ _ _ => true
+
+/-- Clamp a visibility counter bound `visBound : Nat` to `UInt32` (`≤ 2^31`).
+When every stored installation counter satisfies `c < 2^31 - 1`, both
+`c.toUInt32 < visBoundToUInt32 visBound` and `(c + 1).toUInt32 ≤ visBoundToUInt32 visBound`
+agree with `c < visBound` for all `visBound : Nat`. -/
+@[inline] def visBoundToUInt32 (visBound : @& Nat) : UInt32 :=
+  if visBound < 2147483647 then visBound.toUInt32 else (2147483647 : UInt32)
+
+private theorem fhVis_hi (fh vis32 : UInt32) :
+    (((fh.toUInt64 <<< 32) ||| vis32.toUInt64) >>> 32).toUInt32 = fh := by
+  apply UInt32.toNat_inj.mp
+  apply Nat.eq_of_testBit_eq
+  intro i
+  by_cases hi : i < 32
+  · simp only [UInt64.toNat_toUInt32, UInt64.toNat_shiftRight, UInt64.toNat_or,
+      UInt64.toNat_shiftLeft, UInt32.toNat_toUInt64,
+      Nat.testBit_mod_two_pow, hi, decide_true, Bool.true_and,
+      Nat.testBit_shiftRight, Nat.testBit_or, Nat.testBit_shiftLeft]
+    have hlt : vis32.toNat < 2 ^ 32 := vis32.toNat_lt
+    have hv0 : vis32.toNat.testBit (32 + i) = false :=
+      Nat.testBit_lt_two_pow (Nat.lt_of_lt_of_le hlt (Nat.pow_le_pow_right (by decide) (by omega)))
+    have hlt64 : 32 + i < 64 := by omega
+    simp [hv0, hlt64, show 32 + i - 32 = i by omega]
+  · have h1 : ((((fh.toUInt64 <<< 32) ||| vis32.toUInt64) >>> 32).toUInt32).toNat < 2 ^ 32 :=
+      UInt32.toNat_lt _
+    have h2 : fh.toNat < 2 ^ 32 := fh.toNat_lt
+    rw [Nat.testBit_lt_two_pow (Nat.lt_of_lt_of_le h1 (Nat.pow_le_pow_right (by decide) (by omega))),
+        Nat.testBit_lt_two_pow (Nat.lt_of_lt_of_le h2 (Nat.pow_le_pow_right (by decide) (by omega)))]
+
+private theorem fhVis_lo (fh vis32 : UInt32) :
+    ((fh.toUInt64 <<< 32) ||| vis32.toUInt64).toUInt32 = vis32 := by
+  apply UInt32.toNat_inj.mp
+  apply Nat.eq_of_testBit_eq
+  intro i
+  by_cases hi : i < 32
+  · simp only [UInt64.toNat_toUInt32, UInt64.toNat_or, UInt64.toNat_shiftLeft,
+      UInt32.toNat_toUInt64, Nat.testBit_mod_two_pow, hi, decide_true, Bool.true_and,
+      Nat.testBit_or, Nat.testBit_shiftLeft]
+    have hge : ¬ (32 ≤ i) := by omega
+    simp [hge]
+  · have h1 : (((fh.toUInt64 <<< 32) ||| vis32.toUInt64).toUInt32).toNat < 2 ^ 32 :=
+      UInt32.toNat_lt _
+    have h2 : vis32.toNat < 2 ^ 32 := vis32.toNat_lt
+    rw [Nat.testBit_lt_two_pow (Nat.lt_of_lt_of_le h1 (Nat.pow_le_pow_right (by decide) (by omega))),
+        Nat.testBit_lt_two_pow (Nat.lt_of_lt_of_le h2 (Nat.pow_le_pow_right (by decide) (by omega)))]
+
+private theorem nat_toUInt32_toNat {n : Nat} (h : n < 4294967296) : n.toUInt32.toNat = n := by
+  rw [Nat.toUInt32, UInt32.toNat_ofNat']
+  exact Nat.mod_eq_of_lt h
+
+private theorem vis32_lt_iff {c visBound : Nat} (hc : c < 2147483646) :
+    (c.toUInt32 < visBoundToUInt32 visBound) ↔ c < visBound := by
+  unfold visBoundToUInt32
+  have hcU : c.toUInt32.toNat = c := nat_toUInt32_toNat (by omega)
+  by_cases hv : visBound < 2147483647
+  · rw [ite_eq_left hv, UInt32.lt_iff_toNat_lt, hcU, nat_toUInt32_toNat (by omega)]
+  · rw [ite_eq_right hv, UInt32.lt_iff_toNat_lt, hcU]
+    have h231 : (2147483647 : UInt32).toNat = 2147483647 := by decide
+    rw [h231]; omega
+
+private theorem roleVis32_le_iff {c visBound : Nat} (hc : c < 2147483646) :
+    ((c + 1).toUInt32 ≤ visBoundToUInt32 visBound) ↔ c < visBound := by
+  unfold visBoundToUInt32
+  have hcU : (c + 1).toUInt32.toNat = c + 1 := nat_toUInt32_toNat (by omega)
+  by_cases hv : visBound < 2147483647
+  · rw [ite_eq_left hv, UInt32.le_iff_toNat_le, hcU, nat_toUInt32_toNat (by omega)]
+    omega
+  · rw [ite_eq_right hv, UInt32.le_iff_toNat_le, hcU]
+    have h231 : (2147483647 : UInt32).toNat = 2147483647 := by decide
+    rw [h231]; omega
+
+private theorem roleVis32_ne_zero {c : Nat} (hc : c < 2147483646) :
+    (c + 1).toUInt32 ≠ 0 := by
+  intro hz
+  have h := congrArg UInt32.toNat hz
+  rw [nat_toUInt32_toNat (by omega), UInt32.toNat_zero] at h
+  omega
+
+/-- Linear-probing collision loop in a frozen `.anon` table.
+Takes exactly 6 runtime register arguments (`slots`, `mask`, `fhVis`, `n`,
+`slot`, `fuel` — zero stack spills on x86-64). Each occupied slot is a single
+32-byte `FlatSlot.entry` holding `key`, `val`, `hash`, and unboxed `UInt32` `vis`
+in one cache line; empty slots are unboxed `lean_box(0)`. -/
+def probeAnon (slots : @& Array FlatSlot)
+    (hpow : ∃ k, slots.size = 2 ^ k) (hlt : slots.size < USize.size)
+    (mask : USize) (hmask : mask = (slots.size - 1).toUSize)
+    (fhVis : UInt64) (n : @& Key .anon)
+    (slot : USize) (hslot : slot.toNat < slots.size) (fuel : USize) :
     Option (ConstantInfo .anon) :=
   if hf : fuel = 0 then none
   else
-    let sh := hashes.uget slot hslot
-    if sh == 0 then none
-    else if sh == fh && Key.beqPtr (keys.uget slot (hkeys ▸ hslot)) n then
-      if vis.uget slot (hvis ▸ hslot) < visBound then
-        some (vals.uget slot (hvals ▸ hslot))
-      else none
-    else
-      let next := (slot + 1) &&& mask
-      have hnext : next.toNat < hashes.size := by
-        dsimp only [next]; rw [hmask]; exact fenv_usize_land_mask_lt hpow hlt (slot + 1)
-      probeAnon hashes vis keys vals hpow hlt mask hmask hvis hkeys hvals
-        visBound n fh next hnext (fuel - 1)
+    match slots.uget slot hslot with
+    | .empty => none
+    | .entry k v sh sv =>
+      if sh == (fhVis >>> 32).toUInt32 && Key.beqPtr k n then
+        if sv < fhVis.toUInt32 then some v else none
+      else
+        let next := (slot + 1) &&& mask
+        have hnext : next.toNat < slots.size := by
+          dsimp only [next]; rw [hmask]; exact fenv_usize_land_mask_lt hpow hlt (slot + 1)
+        probeAnon slots hpow hlt mask hmask fhVis n next hnext (fuel - 1)
 termination_by fuel.toNat
 decreasing_by
   have hpos : 0 < fuel.toNat := Nat.pos_of_ne_zero (fun hz => hf (USize.toNat_inj.mp hz))
   rw [fenv_usize_toNat_sub_one hf]; omega
 
-/-- Frozen Structure-of-Arrays (SoA) lookup table for `.anon` mode:
-- Direct 128-slot table for `.role` keys (`roleVis[i] = 0` absent, `c + 1` present with counter `c`).
-- Power-of-2 open-addressed linear-probing SoA table for `.id`/`.aux` keys, with unboxed
-  `Array UInt32` hashes and unboxed `Array Nat` visibility counters.
+/-- Frozen 2-cache-line lookup table for `.anon` mode:
+- Direct 128-slot table for `.role` keys with unboxed `Array UInt32` visibility
+  counters (`0` = absent, `c + 1` = present with counter `c < 2^31 - 1`).
+- Single power-of-2 open-addressed `Array FlatSlot` for `.id`/`.aux` keys:
+  empty slots are unboxed `lean_box(0)` and occupied slots are 32-byte
+  `FlatSlot.entry` objects packing `key`, `val`, `hash : UInt32`, and
+  `vis : UInt32` in one cache line.
 Invariant fields are `Prop` (erased at runtime). -/
 structure FlatFEnvTable where
-  roleVis  : Array Nat
+  roleVis  : Array UInt32
   roleVals : Array (ConstantInfo .anon)
-  hashes   : Array UInt32
-  vis      : Array Nat
-  keys     : Array (Key .anon)
-  vals     : Array (ConstantInfo .anon)
+  slots    : Array FlatSlot
   mask     : USize
   hRoleSz  : roleVis.size = 128 ∧ roleVals.size = 128
-  hTabSz   : (∃ k, hashes.size = 2 ^ k) ∧ hashes.size < USize.size ∧
-             mask = (hashes.size - 1).toUSize ∧
-             vis.size = hashes.size ∧ keys.size = hashes.size ∧ vals.size = hashes.size
+  hTabSz   : (∃ k, slots.size = 2 ^ k) ∧ slots.size < USize.size ∧
+             mask = (slots.size - 1).toUSize
 
-/-- Lookup in a frozen `.anon` SoA table bounded by `visBound`:
-`.role` keys hit the 128-slot direct array in 1 indexed load; `.id`/`.aux`
-keys probe the unboxed `UInt32` hash array. -/
+/-- Lookup in a frozen `.anon` table bounded by `visBound`:
+`.role` keys hit the 128-slot unboxed `UInt32` direct array in L1; `.id`/`.aux`
+keys unroll probe 0 inline (2 cache lines, zero function call on ~68% of hits
+and ~62% of misses) and dispatch collisions to 6-register `probeAnon`. -/
 @[inline] def FlatFEnvTable.findAnon (tbl : @& FlatFEnvTable) (visBound : @& Nat)
     (n : @& Key .anon) : Option (ConstantInfo .anon) :=
+  let vis32 := visBoundToUInt32 visBound
   match n with
   | .role r =>
     let i := r.toIdx
@@ -140,19 +227,28 @@ keys probe the unboxed `UInt32` hash array. -/
       exact hi
     let rv := tbl.roleVis.uget i.toUSize (by rw [tbl.hRoleSz.1]; exact hiU)
     if rv == 0 then none
-    else if rv ≤ visBound then
+    else if rv ≤ vis32 then
       some (tbl.roleVals.uget i.toUSize (by rw [tbl.hRoleSz.2]; exact hiU))
     else none
   | _ =>
     let fh := flatKeyHash n.hashData
     let slot := (fh >>> 1).toUSize &&& tbl.mask
-    have hslot : slot.toNat < tbl.hashes.size := by
-      dsimp only [slot]; rw [tbl.hTabSz.2.2.1]
+    have hslot : slot.toNat < tbl.slots.size := by
+      dsimp only [slot]; rw [tbl.hTabSz.2.2]
       exact fenv_usize_land_mask_lt tbl.hTabSz.1 tbl.hTabSz.2.1 _
-    probeAnon tbl.hashes tbl.vis tbl.keys tbl.vals
-      tbl.hTabSz.1 tbl.hTabSz.2.1 tbl.mask tbl.hTabSz.2.2.1
-      tbl.hTabSz.2.2.2.1 tbl.hTabSz.2.2.2.2.1 tbl.hTabSz.2.2.2.2.2
-      visBound n fh slot hslot tbl.hashes.size.toUSize
+    match tbl.slots.uget slot hslot with
+    | .empty => none
+    | .entry k v sh sv =>
+      if sh == fh && Key.beqPtr k n then
+        if sv < vis32 then some v else none
+      else
+        let next := (slot + 1) &&& tbl.mask
+        have hnext : next.toNat < tbl.slots.size := by
+          dsimp only [next]; rw [tbl.hTabSz.2.2]
+          exact fenv_usize_land_mask_lt tbl.hTabSz.1 tbl.hTabSz.2.1 (slot + 1)
+        let fhVis := (fh.toUInt64 <<< 32) ||| vis32.toUInt64
+        probeAnon tbl.slots tbl.hTabSz.1 tbl.hTabSz.2.1 tbl.mask tbl.hTabSz.2.2
+          fhVis n next hnext tbl.mask
 
 /-- Mode-indexed frozen table: `FlatFEnvTable` in `.anon`, `Empty` elsewhere. -/
 abbrev FrozenTable : Mode → Type
@@ -931,80 +1027,85 @@ private theorem mod_dist_step {cap s j : Nat} (hs : s < cap) (hj : j < cap) (hne
     · have hseq : s + 1 = cap := by omega
       rw [hseq, Nat.mod_self, h1, Nat.sub_zero, Nat.add_mod_right, Nat.mod_eq_of_lt hj]; omega
 
-def findEmptySlot (hashes : @& Array UInt32)
-    (hpow : ∃ k, hashes.size = 2 ^ k) (hlt : hashes.size < USize.size)
-    (mask : USize) (hmask : mask = (hashes.size - 1).toUSize)
-    (slot : USize) (hslot : slot.toNat < hashes.size) (fuel : USize) : USize :=
-  if hf : fuel = 0 then hashes.size.toUSize
+def findEmptySlot (slots : @& Array FlatSlot)
+    (hpow : ∃ k, slots.size = 2 ^ k) (hlt : slots.size < USize.size)
+    (mask : USize) (hmask : mask = (slots.size - 1).toUSize)
+    (slot : USize) (hslot : slot.toNat < slots.size) (fuel : USize) : USize :=
+  if hf : fuel = 0 then slots.size.toUSize
   else
-    if hashes.uget slot hslot == 0 then slot
-    else
+    match slots.uget slot hslot with
+    | .empty => slot
+    | .entry _ _ _ _ =>
       let next := (slot + 1) &&& mask
-      have hnext : next.toNat < hashes.size := by
+      have hnext : next.toNat < slots.size := by
         dsimp only [next]; rw [hmask]; exact fenv_usize_land_mask_lt hpow hlt (slot + 1)
-      findEmptySlot hashes hpow hlt mask hmask next hnext (fuel - 1)
+      findEmptySlot slots hpow hlt mask hmask next hnext (fuel - 1)
 termination_by fuel.toNat
 decreasing_by
   have hpos : 0 < fuel.toNat := Nat.pos_of_ne_zero (fun hz => hf (USize.toNat_inj.mp hz))
   rw [fenv_usize_toNat_sub_one hf]; omega
 
-private theorem findEmptySlot_spec (hashes : Array UInt32)
-    (hpow : ∃ k, hashes.size = 2 ^ k) (hlt : hashes.size < USize.size)
-    (mask : USize) (hmask : mask = (hashes.size - 1).toUSize) :
-    ∀ (fuelN : Nat) (fuel slot : USize) (hslot : slot.toNat < hashes.size),
+private theorem findEmptySlot_spec (slots : Array FlatSlot)
+    (hpow : ∃ k, slots.size = 2 ^ k) (hlt : slots.size < USize.size)
+    (mask : USize) (hmask : mask = (slots.size - 1).toUSize) :
+    ∀ (fuelN : Nat) (fuel slot : USize) (hslot : slot.toNat < slots.size),
       fuel.toNat = fuelN →
-      (∃ d < fuelN, hashes[(slot.toNat + d) % hashes.size]'(Nat.mod_lt _ (by omega)) = 0) →
+      (∃ d < fuelN, slots[(slot.toNat + d) % slots.size]'(Nat.mod_lt _ (by omega)) = .empty) →
       ∃ d₀ < fuelN,
-        (findEmptySlot hashes hpow hlt mask hmask slot hslot fuel).toNat =
-          (slot.toNat + d₀) % hashes.size ∧
-        hashes[(slot.toNat + d₀) % hashes.size]'(Nat.mod_lt _ (by omega)) = 0 ∧
-        ∀ d < d₀, hashes[(slot.toNat + d) % hashes.size]'(Nat.mod_lt _ (by omega)) ≠ 0
+        (findEmptySlot slots hpow hlt mask hmask slot hslot fuel).toNat =
+          (slot.toNat + d₀) % slots.size ∧
+        slots[(slot.toNat + d₀) % slots.size]'(Nat.mod_lt _ (by omega)) = .empty ∧
+        ∀ d < d₀, slots[(slot.toNat + d) % slots.size]'(Nat.mod_lt _ (by omega)) ≠ .empty
   | 0, _, _, _, _, ⟨_, hd, _⟩ => by omega
   | fuelN + 1, fuel, slot, hslot, hfn, ⟨d, hd, hzd⟩ => by
     have hfne : fuel ≠ 0 := fun hz => by rw [hz] at hfn; simp at hfn
     unfold findEmptySlot
     rw [dite_eq_right hfne]
-    by_cases hz : hashes.uget slot hslot = 0
-    · simp only [hz, beq_self_eq_true, ↓reduceIte]
+    cases hs : slots.uget slot hslot with
+    | empty =>
+      dsimp only
       refine ⟨0, Nat.zero_lt_succ _, ?_, ?_, fun _ h0 => by omega⟩
       · rw [Nat.add_zero, Nat.mod_eq_of_lt hslot]
       · simp only [Nat.add_zero, Nat.mod_eq_of_lt hslot]
-        exact hz
-    · have hbeq : (hashes.uget slot hslot == 0) = false := beq_false_of_ne hz
-      simp only [hbeq, Bool.false_eq_true, ↓reduceIte]
+        exact hs
+    | entry k v sh sv =>
+      dsimp only
+      have hnzSlot : slots[slot.toNat]'hslot ≠ .empty := by
+        change slots.uget slot hslot ≠ .empty
+        rw [hs]; intro h; cases h
       have hdpos : 0 < d := by
         cases d with
         | zero =>
           simp only [Nat.add_zero, Nat.mod_eq_of_lt hslot] at hzd
-          exact absurd hzd hz
+          exact absurd hzd hnzSlot
         | succ d' => exact Nat.zero_lt_succ d'
       let next := (slot + 1) &&& mask
-      have hnextNat : next.toNat = (slot.toNat + 1) % hashes.size := by
+      have hnextNat : next.toNat = (slot.toNat + 1) % slots.size := by
         dsimp only [next]; rw [hmask]; exact mod_step_eq hpow hlt hslot
-      have hnext : next.toNat < hashes.size := by
+      have hnext : next.toNat < slots.size := by
         dsimp only [next]; rw [hmask]; exact fenv_usize_land_mask_lt hpow hlt (slot + 1)
       have hfn' : (fuel - 1).toNat = fuelN := by
         rw [fenv_usize_toNat_sub_one hfne, hfn]; omega
       have hex' : ∃ d' < fuelN,
-          hashes[(next.toNat + d') % hashes.size]'(Nat.mod_lt _ (by omega)) = 0 := by
+          slots[(next.toNat + d') % slots.size]'(Nat.mod_lt _ (by omega)) = .empty := by
         refine ⟨d - 1, by omega, ?_⟩
-        have hidx : (next.toNat + (d - 1)) % hashes.size = (slot.toNat + d) % hashes.size := by
+        have hidx : (next.toNat + (d - 1)) % slots.size = (slot.toNat + d) % slots.size := by
           rw [hnextNat, mod_add_step, show d - 1 + 1 = d by omega]
         simpa only [hidx] using hzd
       obtain ⟨d₀', hd₀', hres, hz₀, hnz⟩ :=
-        findEmptySlot_spec hashes hpow hlt mask hmask fuelN (fuel - 1) next hnext hfn' hex'
+        findEmptySlot_spec slots hpow hlt mask hmask fuelN (fuel - 1) next hnext hfn' hex'
       refine ⟨d₀' + 1, by omega, ?_, ?_, ?_⟩
       · rw [hres, hnextNat, mod_add_step]
       · simpa only [hnextNat, mod_add_step] using hz₀
-      · intro k hk
-        cases k with
+      · intro k' hk'
+        cases k' with
         | zero =>
           simp only [Nat.add_zero, Nat.mod_eq_of_lt hslot]
-          exact hz
-        | succ k' =>
-          have hidx : (slot.toNat + (k' + 1)) % hashes.size = (next.toNat + k') % hashes.size := by
+          exact hnzSlot
+        | succ k'' =>
+          have hidx : (slot.toNat + (k'' + 1)) % slots.size = (next.toNat + k'') % slots.size := by
             rw [hnextNat, mod_add_step]
-          simpa only [hidx] using hnz k' (by omega)
+          simpa only [hidx] using hnz k'' (by omega)
 
 private theorem exists_zero_of_countP_lt : ∀ {n : Nat} {p : Nat → Bool},
     (List.range n).countP p < n → ∃ i < n, p i = false
@@ -1039,96 +1140,87 @@ private theorem countP_range_set_le (p q : Nat → Bool) (s : Nat)
       cases p n <;> simp <;> omega
 
 structure FlatBuild (cap : Nat) where
-  roleVis  : Array Nat
+  roleVis  : Array UInt32
   roleVals : Array (ConstantInfo .anon)
-  hashes   : Array UInt32
-  vis      : Array Nat
-  keys     : Array (Key .anon)
-  vals     : Array (ConstantInfo .anon)
+  slots    : Array FlatSlot
   mask     : USize
+  overflow : Bool
   hRole    : roleVis.size = 128 ∧ roleVals.size = 128
-  hTab     : hashes.size = cap ∧ vis.size = cap ∧ keys.size = cap ∧ vals.size = cap ∧
-             mask = (cap - 1).toUSize
+  hTab     : slots.size = cap ∧ mask = (cap - 1).toUSize
 
 def FlatBuild.empty (cap : Nat) : FlatBuild cap where
   roleVis  := Array.replicate 128 0
   roleVals := Array.replicate 128 dummyCIAnon
-  hashes   := Array.replicate cap 0
-  vis      := Array.replicate cap 0
-  keys     := Array.replicate cap dummyKeyAnon
-  vals     := Array.replicate cap dummyCIAnon
+  slots    := Array.replicate cap .empty
   mask     := (cap - 1).toUSize
+  overflow := false
   hRole    := ⟨Array.size_replicate, Array.size_replicate⟩
-  hTab     := ⟨Array.size_replicate, Array.size_replicate, Array.size_replicate,
-               Array.size_replicate, rfl⟩
+  hTab     := ⟨Array.size_replicate, rfl⟩
 
 def FlatBuild.insert {cap : Nat} (hpow : ∃ k, cap = 2 ^ k) (hlt : cap < USize.size)
     (b : FlatBuild cap) (k : Key .anon) (c : Nat) (ci : ConstantInfo .anon) : FlatBuild cap :=
-  let ⟨roleVis, roleVals, hashes, vis, keys, vals, mask, hRole, hTab⟩ := b
-  match k with
-  | .role r =>
-    let i := r.toIdx
-    have hi : i < 128 := r.toIdx_lt
-    have hiU : i.toUSize.toNat < 128 := by
-      rw [USize.toNat_ofNat', Nat.mod_eq_of_lt (Nat.lt_trans hi fenv_cap128_lt_usize)]
-      exact hi
-    let roleVis' := roleVis.uset i.toUSize (c + 1) (by rw [hRole.1]; exact hiU)
-    let roleVals' := roleVals.uset i.toUSize ci (by rw [hRole.2]; exact hiU)
-    ⟨roleVis', roleVals', hashes, vis, keys, vals, mask,
-     ⟨by simp [roleVis', hRole.1], by simp [roleVals', hRole.2]⟩, hTab⟩
-  | _ =>
-    let fh := flatKeyHash k.hashData
-    let slot := (fh >>> 1).toUSize &&& mask
-    have hpow' : ∃ m, hashes.size = 2 ^ m := hTab.1.symm ▸ hpow
-    have hlt' : hashes.size < USize.size := hTab.1.symm ▸ hlt
-    have hmask' : mask = (hashes.size - 1).toUSize := by rw [hTab.1]; exact hTab.2.2.2.2
-    have hslot : slot.toNat < hashes.size := by
-      dsimp only [slot]; rw [hmask']; exact fenv_usize_land_mask_lt hpow' hlt' _
-    let s := findEmptySlot hashes hpow' hlt' mask hmask' slot hslot hashes.size.toUSize
-    if hs : s.toNat < hashes.size then
-      let hashes' := hashes.uset s fh hs
-      let vis' := vis.uset s c (by rw [hTab.2.1, ← hTab.1]; exact hs)
-      let keys' := keys.uset s k (by rw [hTab.2.2.1, ← hTab.1]; exact hs)
-      let vals' := vals.uset s ci (by rw [hTab.2.2.2.1, ← hTab.1]; exact hs)
-      ⟨roleVis, roleVals, hashes', vis', keys', vals', mask, hRole,
-       ⟨by simp [hashes', hTab.1], by simp [vis', hTab.2.1],
-        by simp [keys', hTab.2.2.1], by simp [vals', hTab.2.2.2.1], hTab.2.2.2.2⟩⟩
-    else
-      ⟨roleVis, roleVals, hashes, vis, keys, vals, mask, hRole, hTab⟩
+  let ⟨roleVis, roleVals, slots, mask, overflow, hRole, hTab⟩ := b
+  if overflow || 2147483646 ≤ c then
+    ⟨roleVis, roleVals, slots, mask, true, hRole, hTab⟩
+  else
+    match k with
+    | .role r =>
+      let i := r.toIdx
+      have hi : i < 128 := r.toIdx_lt
+      have hiU : i.toUSize.toNat < 128 := by
+        rw [USize.toNat_ofNat', Nat.mod_eq_of_lt (Nat.lt_trans hi fenv_cap128_lt_usize)]
+        exact hi
+      let roleVis' := roleVis.uset i.toUSize (c + 1).toUInt32 (by rw [hRole.1]; exact hiU)
+      let roleVals' := roleVals.uset i.toUSize ci (by rw [hRole.2]; exact hiU)
+      ⟨roleVis', roleVals', slots, mask, false,
+       ⟨by simp [roleVis', hRole.1], by simp [roleVals', hRole.2]⟩, hTab⟩
+    | _ =>
+      let fh := flatKeyHash k.hashData
+      let slot := (fh >>> 1).toUSize &&& mask
+      have hpow' : ∃ m, slots.size = 2 ^ m := hTab.1.symm ▸ hpow
+      have hlt' : slots.size < USize.size := hTab.1.symm ▸ hlt
+      have hmask' : mask = (slots.size - 1).toUSize := by rw [hTab.1]; exact hTab.2
+      have hslot : slot.toNat < slots.size := by
+        dsimp only [slot]; rw [hmask']; exact fenv_usize_land_mask_lt hpow' hlt' _
+      let s := findEmptySlot slots hpow' hlt' mask hmask' slot hslot slots.size.toUSize
+      if hs : s.toNat < slots.size then
+        let slots' := slots.uset s (.entry k ci fh c.toUInt32) hs
+        ⟨roleVis, roleVals, slots', mask, false, hRole,
+         ⟨by simp [slots', hTab.1], hTab.2⟩⟩
+      else
+        ⟨roleVis, roleVals, slots, mask, false, hRole, hTab⟩
 
 def startSlotAnon (cap : Nat) (k : Key .anon) : Nat :=
   ((flatKeyHash k.hashData) >>> 1).toNat % cap
 
 private structure FlatBuildInv (cap : Nat)
     (seen : List (Key .anon × (Nat × ConstantInfo .anon))) (b : FlatBuild cap) : Prop where
-  hOcc : (List.range cap).countP (fun j => b.hashes[j]! != 0) ≤ seen.length
-  hEntry : ∀ (j : Nat) (hj : j < cap),
-    b.hashes[j]'(by rw [b.hTab.1]; exact hj) ≠ 0 →
-      b.hashes[j]'(by rw [b.hTab.1]; exact hj) =
-        flatKeyHash (b.keys[j]'(by rw [b.hTab.2.2.1]; exact hj)).hashData ∧
-      (∀ r, b.keys[j]'(by rw [b.hTab.2.2.1]; exact hj) ≠ .role r) ∧
-      (b.keys[j]'(by rw [b.hTab.2.2.1]; exact hj),
-        (b.vis[j]'(by rw [b.hTab.2.1]; exact hj),
-         b.vals[j]'(by rw [b.hTab.2.2.2.1]; exact hj))) ∈ seen
-  hUnique : ∀ (j₁ j₂ : Nat) (h₁ : j₁ < cap) (h₂ : j₂ < cap),
-    b.hashes[j₁]'(by rw [b.hTab.1]; exact h₁) ≠ 0 →
-    b.hashes[j₂]'(by rw [b.hTab.1]; exact h₂) ≠ 0 →
-    b.keys[j₁]'(by rw [b.hTab.2.2.1]; exact h₁) =
-      b.keys[j₂]'(by rw [b.hTab.2.2.1]; exact h₂) → j₁ = j₂
-  hContig : ∀ (j : Nat) (hj : j < cap),
-    b.hashes[j]'(by rw [b.hTab.1]; exact hj) ≠ 0 →
-    ∀ d < (j + cap - startSlotAnon cap (b.keys[j]'(by rw [b.hTab.2.2.1]; exact hj))) % cap,
-      b.hashes[(startSlotAnon cap (b.keys[j]'(by rw [b.hTab.2.2.1]; exact hj)) + d) % cap]'(
-        Nat.lt_of_lt_of_eq (Nat.mod_lt _ (by omega)) b.hTab.1.symm) ≠ 0
+  hOcc : (List.range cap).countP
+    (fun j => if hj : j < cap then (b.slots[j]'(by rw [b.hTab.1]; exact hj)).isOccupied else false) ≤
+    seen.length
+  hEntry : ∀ (j : Nat) (hj : j < cap) (k : Key .anon) (v : ConstantInfo .anon) (sh sv : UInt32),
+    b.slots[j]'(by rw [b.hTab.1]; exact hj) = .entry k v sh sv →
+      sh = flatKeyHash k.hashData ∧
+      (∀ r, k ≠ .role r) ∧
+      ∃ c : Nat, c < 2147483646 ∧ sv = c.toUInt32 ∧ (k, (c, v)) ∈ seen
+  hUnique : ∀ (j₁ j₂ : Nat) (h₁ : j₁ < cap) (h₂ : j₂ < cap)
+      (k₁ k₂ : Key .anon) (v₁ v₂ : ConstantInfo .anon) (sh₁ sh₂ sv₁ sv₂ : UInt32),
+    b.slots[j₁]'(by rw [b.hTab.1]; exact h₁) = .entry k₁ v₁ sh₁ sv₁ →
+    b.slots[j₂]'(by rw [b.hTab.1]; exact h₂) = .entry k₂ v₂ sh₂ sv₂ →
+    k₁ = k₂ → j₁ = j₂
+  hContig : ∀ (j : Nat) (hj : j < cap) (k : Key .anon) (v : ConstantInfo .anon) (sh sv : UInt32),
+    b.slots[j]'(by rw [b.hTab.1]; exact hj) = .entry k v sh sv →
+    ∀ d < (j + cap - startSlotAnon cap k) % cap,
+      b.slots[(startSlotAnon cap k + d) % cap]'(
+        Nat.lt_of_lt_of_eq (Nat.mod_lt _ (by omega)) b.hTab.1.symm) ≠ .empty
   hMemNonRole : ∀ k c ci, (∀ r, k ≠ .role r) → (k, (c, ci)) ∈ seen →
+    c < 2147483646 ∧
     ∃ (j : Nat) (hj : j < cap),
-      b.hashes[j]'(by rw [b.hTab.1]; exact hj) ≠ 0 ∧
-      b.keys[j]'(by rw [b.hTab.2.2.1]; exact hj) = k ∧
-      b.vis[j]'(by rw [b.hTab.2.1]; exact hj) = c ∧
-      b.vals[j]'(by rw [b.hTab.2.2.2.1]; exact hj) = ci
+      b.slots[j]'(by rw [b.hTab.1]; exact hj) = .entry k ci (flatKeyHash k.hashData) c.toUInt32
   hRoleAgree : ∀ r : Role,
     (∀ c ci, (.role r, (c, ci)) ∈ seen →
-      b.roleVis[r.toIdx]'(by rw [b.hRole.1]; exact r.toIdx_lt) = c + 1 ∧
+      c < 2147483646 ∧
+      b.roleVis[r.toIdx]'(by rw [b.hRole.1]; exact r.toIdx_lt) = (c + 1).toUInt32 ∧
       b.roleVals[r.toIdx]'(by rw [b.hRole.2]; exact r.toIdx_lt) = ci) ∧
     ((∀ p, (.role r, p) ∉ seen) →
       b.roleVis[r.toIdx]'(by rw [b.hRole.1]; exact r.toIdx_lt) = 0)
@@ -1136,23 +1228,24 @@ private structure FlatBuildInv (cap : Nat)
 private theorem flatBuildInv_empty (cap : Nat) :
     FlatBuildInv cap [] (FlatBuild.empty cap) where
   hOcc := by
-    have h0 : (List.range cap).countP (fun j => (Array.replicate cap (0 : UInt32))[j]! != 0) = 0 := by
+    have h0 : (List.range cap).countP
+        (fun j => if hj : j < cap then
+          ((FlatBuild.empty cap).slots[j]'(by rw [(FlatBuild.empty cap).hTab.1]; exact hj)).isOccupied
+        else false) = 0 := by
       rw [List.countP_eq_zero]
       intro j hj
       have hlt : j < cap := List.mem_range.mp hj
-      have hget : (Array.replicate cap (0 : UInt32))[j]! = 0 := by
-        rw [getElem!_pos _ j (by simp [hlt])]; simp
-      simp [hget]
+      simp [FlatBuild.empty, hlt, FlatSlot.isOccupied]
     exact Nat.le_of_eq h0
-  hEntry := fun j hj hnz => by
-    simp only [FlatBuild.empty, Array.getElem_replicate] at hnz
-    exact absurd rfl hnz
-  hUnique := fun j₁ _ h₁ _ hnz => by
-    simp only [FlatBuild.empty, Array.getElem_replicate] at hnz
-    exact absurd rfl hnz
-  hContig := fun j hj hnz => by
-    simp only [FlatBuild.empty, Array.getElem_replicate] at hnz
-    exact absurd rfl hnz
+  hEntry := fun j hj _ _ _ _ he => by
+    simp only [FlatBuild.empty, Array.getElem_replicate] at he
+    cases he
+  hUnique := fun j₁ _ h₁ _ _ _ _ _ _ _ _ _ he₁ => by
+    simp only [FlatBuild.empty, Array.getElem_replicate] at he₁
+    cases he₁
+  hContig := fun j hj _ _ _ _ he => by
+    simp only [FlatBuild.empty, Array.getElem_replicate] at he
+    cases he
   hMemNonRole := fun _ _ _ _ hmem => nomatch hmem
   hRoleAgree := fun r =>
     ⟨(fun _ _ hmem => nomatch hmem),
@@ -1161,103 +1254,102 @@ private theorem flatBuildInv_empty (cap : Nat) :
 private theorem flatBuildInv_insert_nonRole {cap : Nat} (hpow : ∃ k, cap = 2 ^ k)
     (hlt : cap < USize.size)
     {seen : List (Key .anon × (Nat × ConstantInfo .anon))}
-    {roleVis : Array Nat} {roleVals : Array (ConstantInfo .anon)}
-    {hashes : Array UInt32} {vis : Array Nat} {keys : Array (Key .anon)}
-    {vals : Array (ConstantInfo .anon)} {mask : USize}
+    {roleVis : Array UInt32} {roleVals : Array (ConstantInfo .anon)}
+    {slots : Array FlatSlot} {mask : USize}
     {hRole : roleVis.size = 128 ∧ roleVals.size = 128}
-    {hTab : hashes.size = cap ∧ vis.size = cap ∧ keys.size = cap ∧ vals.size = cap ∧
-            mask = (cap - 1).toUSize}
-    (hinv : FlatBuildInv cap seen ⟨roleVis, roleVals, hashes, vis, keys, vals, mask, hRole, hTab⟩)
+    {hTab : slots.size = cap ∧ mask = (cap - 1).toUSize}
+    (hinv : FlatBuildInv cap seen ⟨roleVis, roleVals, slots, mask, false, hRole, hTab⟩)
     (hcap : seen.length < cap)
-    (k : Key .anon) (hnrk : ∀ r, k ≠ .role r) (c : Nat) (ci : ConstantInfo .anon)
-    (hfresh : ∀ p, (k, p) ∉ seen) :
+    (k : Key .anon) (hnrk : ∀ r, k ≠ .role r) (c : Nat) (hc : c < 2147483646)
+    (ci : ConstantInfo .anon) (hfresh : ∀ p, (k, p) ∉ seen) :
     let fh := flatKeyHash k.hashData
     let slot := (fh >>> 1).toUSize &&& mask
-    have hpow' : ∃ m, hashes.size = 2 ^ m := hTab.1.symm ▸ hpow
-    have hlt' : hashes.size < USize.size := hTab.1.symm ▸ hlt
-    have hmask' : mask = (hashes.size - 1).toUSize := by rw [hTab.1]; exact hTab.2.2.2.2
-    have hslot : slot.toNat < hashes.size := by
+    have hpow' : ∃ m, slots.size = 2 ^ m := hTab.1.symm ▸ hpow
+    have hlt' : slots.size < USize.size := hTab.1.symm ▸ hlt
+    have hmask' : mask = (slots.size - 1).toUSize := by rw [hTab.1]; exact hTab.2
+    have hslot : slot.toNat < slots.size := by
       dsimp only [slot]; rw [hmask']; exact fenv_usize_land_mask_lt hpow' hlt' _
-    let s := findEmptySlot hashes hpow' hlt' mask hmask' slot hslot hashes.size.toUSize
+    let s := findEmptySlot slots hpow' hlt' mask hmask' slot hslot slots.size.toUSize
     FlatBuildInv cap ((k, (c, ci)) :: seen)
-      (if hs : s.toNat < hashes.size then
-        let hashes' := hashes.uset s fh hs
-        let vis' := vis.uset s c (by rw [hTab.2.1, ← hTab.1]; exact hs)
-        let keys' := keys.uset s k (by rw [hTab.2.2.1, ← hTab.1]; exact hs)
-        let vals' := vals.uset s ci (by rw [hTab.2.2.2.1, ← hTab.1]; exact hs)
-        ⟨roleVis, roleVals, hashes', vis', keys', vals', mask, hRole,
-         ⟨by simp [hashes', hTab.1], by simp [vis', hTab.2.1],
-          by simp [keys', hTab.2.2.1], by simp [vals', hTab.2.2.2.1], hTab.2.2.2.2⟩⟩
+      (if hs : s.toNat < slots.size then
+        let slots' := slots.uset s (.entry k ci fh c.toUInt32) hs
+        ⟨roleVis, roleVals, slots', mask, false, hRole,
+         ⟨by simp [slots', hTab.1], hTab.2⟩⟩
       else
-        ⟨roleVis, roleVals, hashes, vis, keys, vals, mask, hRole, hTab⟩) := by
+        ⟨roleVis, roleVals, slots, mask, false, hRole, hTab⟩) := by
   intro fh slot hpow' hlt' hmask' hslot s
   have hcapPos : 0 < cap := by omega
   have hslotNat : slot.toNat = startSlotAnon cap k := by
     dsimp only [slot, startSlotAnon, fh]
-    rw [hTab.2.2.2.2, fenv_usize_land_mask_eq_mod hpow hlt, UInt32.toNat_toUSize]
-  have hex0 : ∃ e < cap, hashes[e]! = 0 := by
+    rw [hTab.2, fenv_usize_land_mask_eq_mod hpow hlt, UInt32.toNat_toUSize]
+  have hex0 : ∃ (e : Nat) (he : e < cap), slots[e]'(by rw [hTab.1]; exact he) = .empty := by
     obtain ⟨e, he, hpf⟩ := exists_zero_of_countP_lt (Nat.lt_of_le_of_lt hinv.hOcc hcap)
-    exact ⟨e, he, by simpa using hpf⟩
+    refine ⟨e, he, ?_⟩
+    rw [dite_eq_left he] at hpf
+    cases hse : slots[e]'(by rw [hTab.1]; exact he) with
+    | empty => rfl
+    | entry _ _ _ _ => simp [hse, FlatSlot.isOccupied] at hpf
   obtain ⟨e, he, hze⟩ := hex0
-  have hze' : hashes[e]'(by rw [hTab.1]; exact he) = 0 := by
-    have := getElem!_pos hashes e (by rw [hTab.1]; exact he)
-    rw [this] at hze; exact hze
-  have hfuelEq : hashes.size.toUSize.toNat = cap := by
+  have hfuelEq : slots.size.toUSize.toNat = cap := by
     rw [USize.toNat_ofNat', hTab.1, Nat.mod_eq_of_lt hlt]
   have hexDist : ∃ d < cap,
-      hashes[(slot.toNat + d) % hashes.size]'(Nat.mod_lt _ (by omega)) = 0 := by
+      slots[(slot.toNat + d) % slots.size]'(Nat.mod_lt _ (by omega)) = .empty := by
     refine ⟨(e + cap - slot.toNat) % cap, Nat.mod_lt _ hcapPos, ?_⟩
-    have hmod : (slot.toNat + (e + cap - slot.toNat) % cap) % hashes.size = e := by
+    have hmod : (slot.toNat + (e + cap - slot.toNat) % cap) % slots.size = e := by
       rw [hTab.1]; exact mod_dist_add (by rw [← hTab.1]; exact hslot) he
-    simpa only [hmod] using hze'
-  obtain ⟨d₀, hd₀, hsEq, hsZero, hsBefore⟩ :=
-    findEmptySlot_spec hashes hpow' hlt' mask hmask' cap hashes.size.toUSize slot hslot hfuelEq hexDist
-  have hsLt : s.toNat < hashes.size := by
+    simpa only [hmod] using hze
+  obtain ⟨d₀, hd₀, hsEq, hsEmpty, hsBefore⟩ :=
+    findEmptySlot_spec slots hpow' hlt' mask hmask' cap slots.size.toUSize slot hslot hfuelEq hexDist
+  have hsLt : s.toNat < slots.size := by
     dsimp only [s]; rw [hsEq]; exact Nat.mod_lt _ (by omega)
   have hsLtCap : s.toNat < cap := by rw [← hTab.1]; exact hsLt
-  have hsZero' : hashes[s.toNat]'hsLt = 0 := by
-    simpa only [s, hsEq] using hsZero
+  have hsEmpty' : slots[s.toNat]'hsLt = .empty := by
+    simpa only [s, hsEq] using hsEmpty
   rw [dite_eq_left hsLt]
   refine ⟨?_, ?_, ?_, ?_, ?_, ?_⟩
   · have hle := countP_range_set_le
-      (fun j => hashes[j]! != 0)
-      (fun j => (hashes.uset s fh hsLt)[j]! != 0) s.toNat
+      (fun j => if hj : j < cap then (slots[j]'(by rw [hTab.1]; exact hj)).isOccupied else false)
+      (fun j => if hj : j < cap then
+        ((slots.uset s (.entry k ci fh c.toUInt32) hsLt)[j]'(by simp [Array.uset, hTab.1, hj])).isOccupied
+      else false) s.toNat
       (fun j hne => by
         by_cases hj : j < cap
-        · rw [getElem!_pos _ j (by simp [Array.uset, hTab.1, hj]),
-              getElem!_pos _ j (by rw [hTab.1]; exact hj)]
+        · rw [dite_eq_left hj, dite_eq_left hj]
           simp only [Array.uset, Array.getElem_set, ite_eq_right (Ne.symm hne)]
-        · rw [getElem!_neg _ j (by simp [Array.uset, hTab.1, hj]),
-              getElem!_neg _ j (by omega)]) cap
+        · rw [dite_eq_right hj, dite_eq_right hj]) cap
     exact Nat.le_trans hle (Nat.succ_le_succ hinv.hOcc)
-  · intro j hj hnz
+  · intro j hj k' v' sh' sv' hget
     by_cases hjs : j = s.toNat
     · subst hjs
-      simp only [Array.uset, Array.getElem_set, ↓reduceIte]
-      exact ⟨rfl, hnrk, List.mem_cons_self ..⟩
-    · simp only [Array.uset, Array.getElem_set, ite_eq_right (Ne.symm hjs)] at hnz ⊢
-      obtain ⟨hh, hnr, hmem⟩ := hinv.hEntry j hj hnz
-      exact ⟨hh, hnr, List.mem_cons_of_mem _ hmem⟩
-  · intro j₁ j₂ h₁ h₂ hnz₁ hnz₂ hkeq
+      simp only [Array.uset, Array.getElem_set, ↓reduceIte] at hget
+      cases hget
+      exact ⟨rfl, hnrk, c, hc, rfl, List.mem_cons_self ..⟩
+    · simp only [Array.uset, Array.getElem_set, ite_eq_right (Ne.symm hjs)] at hget
+      obtain ⟨hh, hnr, c', hc', hsv', hmem⟩ := hinv.hEntry j hj k' v' sh' sv' hget
+      exact ⟨hh, hnr, c', hc', hsv', List.mem_cons_of_mem _ hmem⟩
+  · intro j₁ j₂ h₁ h₂ k₁ k₂ v₁ v₂ sh₁ sh₂ sv₁ sv₂ hget₁ hget₂ hkeq
     by_cases h₁s : j₁ = s.toNat <;> by_cases h₂s : j₂ = s.toNat
     · omega
     · subst h₁s
-      simp only [Array.uset, Array.getElem_set, ↓reduceIte, ite_eq_right (Ne.symm h₂s)] at hnz₂ hkeq
-      obtain ⟨_, _, hmem⟩ := hinv.hEntry j₂ h₂ hnz₂
+      simp only [Array.uset, Array.getElem_set, ↓reduceIte, ite_eq_right (Ne.symm h₂s)] at hget₁ hget₂
+      cases hget₁
+      obtain ⟨_, _, c₂, _, _, hmem⟩ := hinv.hEntry j₂ h₂ k₂ v₂ sh₂ sv₂ hget₂
       rw [← hkeq] at hmem
       exact absurd hmem (hfresh _)
     · subst h₂s
-      simp only [Array.uset, Array.getElem_set, ↓reduceIte, ite_eq_right (Ne.symm h₁s)] at hnz₁ hkeq
-      obtain ⟨_, _, hmem⟩ := hinv.hEntry j₁ h₁ hnz₁
+      simp only [Array.uset, Array.getElem_set, ↓reduceIte, ite_eq_right (Ne.symm h₁s)] at hget₁ hget₂
+      cases hget₂
+      obtain ⟨_, _, c₁, _, _, hmem⟩ := hinv.hEntry j₁ h₁ k₁ v₁ sh₁ sv₁ hget₁
       rw [hkeq] at hmem
       exact absurd hmem (hfresh _)
     · simp only [Array.uset, Array.getElem_set, ite_eq_right (Ne.symm h₁s),
-        ite_eq_right (Ne.symm h₂s)] at hnz₁ hnz₂ hkeq
-      exact hinv.hUnique j₁ j₂ h₁ h₂ hnz₁ hnz₂ hkeq
-  · intro j hj hnz d hd
+        ite_eq_right (Ne.symm h₂s)] at hget₁ hget₂
+      exact hinv.hUnique j₁ j₂ h₁ h₂ k₁ k₂ v₁ v₂ sh₁ sh₂ sv₁ sv₂ hget₁ hget₂ hkeq
+  · intro j hj k' v' sh' sv' hget d hd
     by_cases hjs : j = s.toNat
     · subst hjs
-      simp only [Array.uset, Array.getElem_set, ↓reduceIte] at hd ⊢
+      simp only [Array.uset, Array.getElem_set, ↓reduceIte] at hget
+      cases hget
       have hdistEq : (s.toNat + cap - startSlotAnon cap k) % cap = d₀ := by
         dsimp only [s]; rw [hsEq, hTab.1, hslotNat]
         exact mod_dist_eq_of_add (Nat.mod_lt _ hcapPos) hd₀
@@ -1265,33 +1357,27 @@ private theorem flatBuildInv_insert_nonRole {cap : Nat} (hpow : ∃ k, cap = 2 ^
       have hne : (startSlotAnon cap k + d) % cap ≠ s.toNat := by
         rw [← hdistEq] at hd
         exact mod_add_ne_of_lt_dist (Nat.mod_lt _ hcapPos) hsLtCap hd
-      simp only [ite_eq_right (Ne.symm hne)]
-      have hidx : (startSlotAnon cap k + d) % cap = (slot.toNat + d) % hashes.size := by
+      simp only [Array.uset, Array.getElem_set, ite_eq_right (Ne.symm hne)]
+      have hidx : (startSlotAnon cap k + d) % cap = (slot.toNat + d) % slots.size := by
         rw [hslotNat, hTab.1]
       simpa only [hidx] using hsBefore d hd
-    · simp only [Array.uset, Array.getElem_set, ite_eq_right (Ne.symm hjs)] at hnz hd ⊢
-      by_cases hds : (startSlotAnon cap (keys[j]'(by rw [hTab.2.2.1]; exact hj)) + d) % cap = s.toNat
-      · simp only [hds, ↓reduceIte]
-        exact flatKeyHash_ne_zero k.hashData
-      · simp only [ite_eq_right (Ne.symm hds)]
-        exact hinv.hContig j hj hnz d hd
+    · simp only [Array.uset, Array.getElem_set, ite_eq_right (Ne.symm hjs)] at hget
+      by_cases hds : (startSlotAnon cap k' + d) % cap = s.toNat
+      · simp only [Array.uset, Array.getElem_set, hds, ↓reduceIte]
+        intro h; cases h
+      · simp only [Array.uset, Array.getElem_set, ite_eq_right (Ne.symm hds)]
+        exact hinv.hContig j hj k' v' sh' sv' hget d hd
   · intro k' c' ci' hnr hmem
     rcases List.mem_cons.mp hmem with heq | hmem'
     · cases heq
-      refine ⟨s.toNat, hsLtCap, ?_, ?_, ?_, ?_⟩
-      · simp only [Array.uset, Array.getElem_set, ↓reduceIte]; exact flatKeyHash_ne_zero k.hashData
-      · simp only [Array.uset, Array.getElem_set, ↓reduceIte]
-      · simp only [Array.uset, Array.getElem_set, ↓reduceIte]
-      · simp only [Array.uset, Array.getElem_set, ↓reduceIte]
-    · obtain ⟨j, hj, hnz, hkj, hvj, hvalj⟩ := hinv.hMemNonRole k' c' ci' hnr hmem'
+      refine ⟨hc, s.toNat, hsLtCap, ?_⟩
+      simp only [Array.uset, Array.getElem_set, ↓reduceIte]; rfl
+    · obtain ⟨hc', j, hj, hget⟩ := hinv.hMemNonRole k' c' ci' hnr hmem'
       have hne : j ≠ s.toNat := fun heq => by
-        subst heq; exact hnz hsZero'
-      refine ⟨j, hj, ?_, ?_, ?_, ?_⟩ <;>
-        simp only [Array.uset, Array.getElem_set, ite_eq_right (Ne.symm hne)]
-      · exact hnz
-      · exact hkj
-      · exact hvj
-      · exact hvalj
+        subst heq; rw [hsEmpty'] at hget; cases hget
+      refine ⟨hc', j, hj, ?_⟩
+      simp only [Array.uset, Array.getElem_set, ite_eq_right (Ne.symm hne)]
+      exact hget
   · intro r
     constructor
     · intro c' ci' hmem
@@ -1303,55 +1389,72 @@ private theorem flatBuildInv_insert_nonRole {cap : Nat} (hpow : ∃ k, cap = 2 ^
 
 private theorem flatBuildInv_insert {cap : Nat} (hpow : ∃ k, cap = 2 ^ k) (hlt : cap < USize.size)
     {seen : List (Key .anon × (Nat × ConstantInfo .anon))} {b : FlatBuild cap}
-    (hinv : FlatBuildInv cap seen b) (hcap : seen.length < cap)
+    (hinv : b.overflow = false → FlatBuildInv cap seen b) (hcap : seen.length < cap)
     (k : Key .anon) (c : Nat) (ci : ConstantInfo .anon)
     (hfresh : ∀ p, (k, p) ∉ seen) :
+    (b.insert hpow hlt k c ci).overflow = false →
     FlatBuildInv cap ((k, (c, ci)) :: seen) (b.insert hpow hlt k c ci) := by
-  rcases b with ⟨roleVis, roleVals, hashes, vis, keys, vals, mask, hRole, hTab⟩
-  cases k with
-  | role r =>
-    unfold FlatBuild.insert
-    dsimp only
-    have hiU : r.toIdx.toUSize.toNat = r.toIdx := by
-      rw [USize.toNat_ofNat', Nat.mod_eq_of_lt (Nat.lt_trans r.toIdx_lt fenv_cap128_lt_usize)]
-    refine ⟨Nat.le_trans hinv.hOcc (Nat.le_succ _), ?_, hinv.hUnique, hinv.hContig, ?_, ?_⟩
-    · intro j hj hnz
-      obtain ⟨hh, hnr, hmem⟩ := hinv.hEntry j hj hnz
-      exact ⟨hh, hnr, List.mem_cons_of_mem _ hmem⟩
-    · intro k' c' ci' hnr hmem
-      rcases List.mem_cons.mp hmem with heq | hmem'
-      · cases heq; exact absurd rfl (hnr r)
-      · exact hinv.hMemNonRole k' c' ci' hnr hmem'
-    · intro r'
-      constructor
-      · intro c' ci' hmem
+  rcases b with ⟨roleVis, roleVals, slots, mask, ovf, hRole, hTab⟩
+  intro hovf'
+  unfold FlatBuild.insert at hovf' ⊢
+  dsimp only at hovf' ⊢
+  by_cases hbad : (ovf || decide (2147483646 ≤ c)) = true
+  · rw [ite_eq_left hbad] at hovf'
+    cases hovf'
+  · rw [ite_eq_right hbad]
+    have hovf0 : ovf = false := by
+      cases ovf with
+      | false => rfl
+      | true => simp at hbad
+    have hc : c < 2147483646 := by
+      have hnot : ¬ (2147483646 ≤ c) := fun hge => hbad (by simp [hge])
+      omega
+    subst hovf0
+    have hinv0 := hinv rfl
+    cases k with
+    | role r =>
+      dsimp only
+      have hiU : r.toIdx.toUSize.toNat = r.toIdx := by
+        rw [USize.toNat_ofNat', Nat.mod_eq_of_lt (Nat.lt_trans r.toIdx_lt fenv_cap128_lt_usize)]
+      refine ⟨Nat.le_trans hinv0.hOcc (Nat.le_succ _), ?_, hinv0.hUnique, hinv0.hContig, ?_, ?_⟩
+      · intro j hj k' v' sh' sv' hget
+        obtain ⟨hh, hnr, c', hc', hsv', hmem⟩ := hinv0.hEntry j hj k' v' sh' sv' hget
+        exact ⟨hh, hnr, c', hc', hsv', List.mem_cons_of_mem _ hmem⟩
+      · intro k' c' ci' hnr hmem
         rcases List.mem_cons.mp hmem with heq | hmem'
-        · cases heq
-          simp only [Array.uset, hiU, Array.getElem_set_self, and_self]
-        · have hne : r'.toIdx ≠ r.toIdx := fun heq =>
-            hfresh (c', ci') (by rw [← Role.toIdx_inj heq]; exact hmem')
+        · cases heq; exact absurd rfl (hnr r)
+        · exact hinv0.hMemNonRole k' c' ci' hnr hmem'
+      · intro r'
+        constructor
+        · intro c' ci' hmem
+          rcases List.mem_cons.mp hmem with heq | hmem'
+          · cases heq
+            exact ⟨hc, by simp [Array.uset, hiU], by simp [Array.uset, hiU]⟩
+          · have hne : r'.toIdx ≠ r.toIdx := fun heq =>
+              hfresh (c', ci') (by rw [← Role.toIdx_inj heq]; exact hmem')
+            simp only [Array.uset, hiU, Array.getElem_set, ite_eq_right (Ne.symm hne)]
+            exact (hinv0.hRoleAgree r').1 c' ci' hmem'
+        · intro hnot
+          have hne : r'.toIdx ≠ r.toIdx := fun heq =>
+            hnot (c, ci) (by rw [Role.toIdx_inj heq]; exact List.mem_cons_self ..)
           simp only [Array.uset, hiU, Array.getElem_set, ite_eq_right (Ne.symm hne)]
-          exact (hinv.hRoleAgree r').1 c' ci' hmem'
-      · intro hnot
-        have hne : r'.toIdx ≠ r.toIdx := fun heq =>
-          hnot (c, ci) (by rw [Role.toIdx_inj heq]; exact List.mem_cons_self ..)
-        simp only [Array.uset, hiU, Array.getElem_set, ite_eq_right (Ne.symm hne)]
-        exact (hinv.hRoleAgree r').2 (fun p hp => hnot p (List.mem_cons_of_mem _ hp))
-  | id addr =>
-    exact flatBuildInv_insert_nonRole hpow hlt hinv hcap (.id addr) (fun _ h => nomatch h) c ci hfresh
-  | aux base drv =>
-    exact flatBuildInv_insert_nonRole hpow hlt hinv hcap (.aux base drv) (fun _ h => nomatch h) c ci hfresh
+          exact (hinv0.hRoleAgree r').2 (fun p hp => hnot p (List.mem_cons_of_mem _ hp))
+    | id addr =>
+      exact flatBuildInv_insert_nonRole hpow hlt hinv0 hcap (.id addr) (fun _ h => nomatch h) c hc ci hfresh
+    | aux base drv =>
+      exact flatBuildInv_insert_nonRole hpow hlt hinv0 hcap (.aux base drv) (fun _ h => nomatch h) c hc ci hfresh
 
 private theorem foldl_flatBuildInv {cap : Nat} (hpow : ∃ k, cap = 2 ^ k) (hlt : cap < USize.size) :
     ∀ (rest seen : List (Key .anon × (Nat × ConstantInfo .anon))) (b : FlatBuild cap),
-      FlatBuildInv cap seen b →
+      (b.overflow = false → FlatBuildInv cap seen b) →
       ((rest.map Prod.fst) ++ (seen.map Prod.fst)).Nodup →
       rest.length + seen.length < cap →
+      (rest.foldl (fun acc kv => acc.insert hpow hlt kv.1 kv.2.1 kv.2.2) b).overflow = false →
       FlatBuildInv cap (rest.reverse ++ seen)
         (rest.foldl (fun acc kv => acc.insert hpow hlt kv.1 kv.2.1 kv.2.2) b)
-  | [], seen, b, hinv, _, _ => by simpa using hinv
-  | (k, (c, ci)) :: rest, seen, b, hinv, hnd, hlen => by
-    simp only [List.foldl_cons, List.reverse_cons, List.append_assoc, List.singleton_append]
+  | [], seen, b, hinv, _, _, hovf => by simpa using hinv hovf
+  | (k, (c, ci)) :: rest, seen, b, hinv, hnd, hlen, hovf => by
+    simp only [List.foldl_cons, List.reverse_cons, List.append_assoc, List.singleton_append] at hovf ⊢
     simp only [List.map_cons, List.cons_append, List.nodup_cons] at hnd
     have hfresh : ∀ p, (k, p) ∉ seen := fun p hp =>
       hnd.1 (List.mem_append_right _ (List.mem_map.mpr ⟨(k, p), hp, rfl⟩))
@@ -1366,60 +1469,54 @@ private theorem foldl_flatBuildInv {cap : Nat} (hpow : ∃ k, cap = 2 ^ k) (hlt 
       · intro hxy; subst hxy; exact hnd.1 (List.mem_append_left _ hx)
       · exact hdisj x hx y hy
     exact foldl_flatBuildInv hpow hlt rest ((k, (c, ci)) :: seen) _ hinv' hnd'
-      (by simp only [List.length_cons] at hlen ⊢; omega)
+      (by simp only [List.length_cons] at hlen ⊢; omega) hovf
 
 private theorem probeAnon_none_of_absent {cap : Nat} {b : FlatBuild cap}
     (hpow : ∃ k, cap = 2 ^ k) (hlt : cap < USize.size)
-    (visBound : Nat) (n : Key .anon) (fh : UInt32)
-    (habs : ∀ (j : Nat) (hj : j < cap), b.hashes[j]'(by rw [b.hTab.1]; exact hj) ≠ 0 →
-      b.keys[j]'(by rw [b.hTab.2.2.1]; exact hj) ≠ n) :
-    ∀ (fuelN : Nat) (fuel slot : USize) (hslot : slot.toNat < b.hashes.size),
+    (fh vis32 : UInt32) (n : Key .anon)
+    (habs : ∀ (j : Nat) (hj : j < cap) (k : Key .anon) (v : ConstantInfo .anon) (sh sv : UInt32),
+      b.slots[j]'(by rw [b.hTab.1]; exact hj) = .entry k v sh sv → k ≠ n) :
+    ∀ (fuelN : Nat) (fuel slot : USize) (hslot : slot.toNat < b.slots.size),
       fuel.toNat = fuelN →
-      probeAnon b.hashes b.vis b.keys b.vals (b.hTab.1.symm ▸ hpow) (b.hTab.1.symm ▸ hlt)
-        b.mask (by rw [b.hTab.1]; exact b.hTab.2.2.2.2) (by rw [b.hTab.1, b.hTab.2.1])
-        (by rw [b.hTab.1, b.hTab.2.2.1]) (by rw [b.hTab.1, b.hTab.2.2.2.1])
-        visBound n fh slot hslot fuel = none
+      probeAnon b.slots (b.hTab.1.symm ▸ hpow) (b.hTab.1.symm ▸ hlt)
+        b.mask (by rw [b.hTab.1]; exact b.hTab.2)
+        ((fh.toUInt64 <<< 32) ||| vis32.toUInt64) n slot hslot fuel = none
   | 0, fuel, slot, hslot, hfn => by
     have hf0 : fuel = 0 := USize.toNat_inj.mp hfn
     unfold probeAnon; rw [dite_eq_left hf0]
   | fuelN + 1, fuel, slot, hslot, hfn => by
     have hfne : fuel ≠ 0 := fun hz => by rw [hz] at hfn; simp at hfn
     unfold probeAnon; rw [dite_eq_right hfne]; dsimp only
-    by_cases hz : b.hashes.uget slot hslot = 0
-    · simp only [hz, beq_self_eq_true, ↓reduceIte]
-    · have hbeq0 : (b.hashes.uget slot hslot == 0) = false := beq_false_of_ne hz
-      simp only [hbeq0, Bool.false_eq_true, ↓reduceIte]
+    cases hs : b.slots.uget slot hslot with
+    | empty => rfl
+    | entry k v sh sv =>
+      dsimp only
       have hslotCap : slot.toNat < cap := by rw [← b.hTab.1]; exact hslot
-      have hne : b.keys[slot.toNat]'(by rw [b.hTab.2.2.1]; exact hslotCap) ≠ n :=
-        habs slot.toNat hslotCap hz
-      have hbeqKey : Key.beqPtr (b.keys.uget slot (by rw [b.hTab.2.2.1]; exact hslotCap)) n = false := by
+      have hne : k ≠ n := habs slot.toNat hslotCap k v sh sv hs
+      have hbeqKey : Key.beqPtr k n = false := by
         rw [Key.beqPtr_eq]; exact decide_eq_false hne
       simp only [hbeqKey, Bool.and_false, Bool.false_eq_true, ↓reduceIte]
-      exact probeAnon_none_of_absent hpow hlt visBound n fh habs fuelN (fuel - 1) _ _
+      exact probeAnon_none_of_absent hpow hlt fh vis32 n habs fuelN (fuel - 1) _ _
         (by rw [fenv_usize_toNat_sub_one hfne, hfn]; omega)
 
 private theorem probeAnon_hit_of_dist {cap : Nat} {b : FlatBuild cap}
     (hpow : ∃ k, cap = 2 ^ k) (hlt : cap < USize.size)
-    (visBound : Nat) (n : Key .anon)
-    (j : Nat) (hj : j < cap)
-    (hjh : b.hashes[j]'(by rw [b.hTab.1]; exact hj) = flatKeyHash n.hashData)
-    (hjk : b.keys[j]'(by rw [b.hTab.2.2.1]; exact hj) = n)
-    (hUnique : ∀ (j₁ j₂ : Nat) (h₁ : j₁ < cap) (h₂ : j₂ < cap),
-      b.hashes[j₁]'(by rw [b.hTab.1]; exact h₁) ≠ 0 →
-      b.hashes[j₂]'(by rw [b.hTab.1]; exact h₂) ≠ 0 →
-      b.keys[j₁]'(by rw [b.hTab.2.2.1]; exact h₁) =
-        b.keys[j₂]'(by rw [b.hTab.2.2.1]; exact h₂) → j₁ = j₂) :
-    ∀ (d : Nat) (slot fuel : USize) (hslot : slot.toNat < b.hashes.size),
+    (vis32 : UInt32) (n : Key .anon)
+    (j : Nat) (hj : j < cap) (v : ConstantInfo .anon) (sv : UInt32)
+    (hjEnt : b.slots[j]'(by rw [b.hTab.1]; exact hj) = .entry n v (flatKeyHash n.hashData) sv)
+    (hUnique : ∀ (j₁ j₂ : Nat) (h₁ : j₁ < cap) (h₂ : j₂ < cap)
+        (k₁ k₂ : Key .anon) (v₁ v₂ : ConstantInfo .anon) (sh₁ sh₂ sv₁ sv₂ : UInt32),
+      b.slots[j₁]'(by rw [b.hTab.1]; exact h₁) = .entry k₁ v₁ sh₁ sv₁ →
+      b.slots[j₂]'(by rw [b.hTab.1]; exact h₂) = .entry k₂ v₂ sh₂ sv₂ →
+      k₁ = k₂ → j₁ = j₂) :
+    ∀ (d : Nat) (slot fuel : USize) (hslot : slot.toNat < b.slots.size),
       d = (j + cap - slot.toNat) % cap →
       d < fuel.toNat →
-      (∀ t < d, b.hashes[(slot.toNat + t) % cap]'(by rw [b.hTab.1]; exact Nat.mod_lt _ (by omega)) ≠ 0) →
-      probeAnon b.hashes b.vis b.keys b.vals (b.hTab.1.symm ▸ hpow) (b.hTab.1.symm ▸ hlt)
-        b.mask (by rw [b.hTab.1]; exact b.hTab.2.2.2.2) (by rw [b.hTab.1, b.hTab.2.1])
-        (by rw [b.hTab.1, b.hTab.2.2.1]) (by rw [b.hTab.1, b.hTab.2.2.2.1])
-        visBound n (flatKeyHash n.hashData) slot hslot fuel =
-      if b.vis[j]'(by rw [b.hTab.2.1]; exact hj) < visBound then
-        some (b.vals[j]'(by rw [b.hTab.2.2.2.1]; exact hj))
-      else none
+      (∀ t < d, b.slots[(slot.toNat + t) % cap]'(by rw [b.hTab.1]; exact Nat.mod_lt _ (by omega)) ≠ .empty) →
+      probeAnon b.slots (b.hTab.1.symm ▸ hpow) (b.hTab.1.symm ▸ hlt)
+        b.mask (by rw [b.hTab.1]; exact b.hTab.2)
+        (((flatKeyHash n.hashData).toUInt64 <<< 32) ||| vis32.toUInt64) n slot hslot fuel =
+      if sv < vis32 then some v else none
   | 0, slot, fuel, hslot, hd, hltf, _ => by
     have hfne : fuel ≠ 0 := fun hz => by rw [hz] at hltf; simp at hltf
     have hslotCap : slot.toNat < cap := by rw [← b.hTab.1]; exact hslot
@@ -1428,58 +1525,104 @@ private theorem probeAnon_hit_of_dist {cap : Nat} {b : FlatBuild cap}
       rw [← hd, Nat.add_zero, Nat.mod_eq_of_lt hslotCap] at h1
       exact h1
     unfold probeAnon; rw [dite_eq_right hfne]; dsimp only
-    have hsh : b.hashes.uget slot hslot = flatKeyHash n.hashData := by
-      change b.hashes[slot.toNat]'hslot = _
-      simpa only [hsj] using hjh
-    have hnz : (flatKeyHash n.hashData == 0) = false :=
-      beq_false_of_ne (flatKeyHash_ne_zero n.hashData)
-    have hkey : Key.beqPtr (b.keys.uget slot (by rw [b.hTab.2.2.1]; exact hslotCap)) n = true := by
-      rw [Key.beqPtr_eq]
-      change decide (b.keys[slot.toNat]'_ = n) = true
-      simp [hsj, hjk]
-    simp only [hsh, hnz, Bool.false_eq_true, ↓reduceIte, beq_self_eq_true, hkey, Bool.and_true]
-    simp [Array.uget, hsj]
+    have hsEnt : b.slots.uget slot hslot = .entry n v (flatKeyHash n.hashData) sv := by
+      change b.slots[slot.toNat]'hslot = _
+      simpa only [hsj] using hjEnt
+    rw [hsEnt]
+    dsimp only
+    rw [fhVis_hi, fhVis_lo, Key.beqPtr_eq]
+    simp
   | d + 1, slot, fuel, hslot, hd, hltf, hnzAll => by
     have hfne : fuel ≠ 0 := fun hz => by rw [hz] at hltf; simp at hltf
     have hslotCap : slot.toNat < cap := by rw [← b.hTab.1]; exact hslot
     have hne : slot.toNat ≠ j := by
       intro heq; rw [heq, show j + cap - j = cap by omega, Nat.mod_self] at hd; omega
-    have hnz0 : b.hashes[slot.toNat]'hslot ≠ 0 := by
+    have hnz0 : b.slots[slot.toNat]'hslot ≠ .empty := by
       have h0 := hnzAll 0 (Nat.zero_lt_succ d)
       simpa only [Nat.add_zero, Nat.mod_eq_of_lt hslotCap] using h0
-    have hkeyNe : b.keys[slot.toNat]'(by rw [b.hTab.2.2.1]; exact hslotCap) ≠ n := by
-      intro heq
-      exact hne (hUnique slot.toNat j hslotCap hj hnz0 (hjh ▸ flatKeyHash_ne_zero n.hashData)
-        (heq.trans hjk.symm))
     unfold probeAnon; rw [dite_eq_right hfne]; dsimp only
-    have hbeq0 : (b.hashes.uget slot hslot == 0) = false := beq_false_of_ne hnz0
-    have hbeqK : Key.beqPtr (b.keys.uget slot (by rw [b.hTab.2.2.1]; exact hslotCap)) n = false := by
-      rw [Key.beqPtr_eq]; exact decide_eq_false hkeyNe
-    simp only [hbeq0, hbeqK, Bool.and_false, Bool.false_eq_true, ↓reduceIte]
-    let next := (slot + 1) &&& b.mask
-    have hnextNat : next.toNat = (slot.toNat + 1) % cap := by
-      dsimp only [next]; rw [b.hTab.2.2.2.2]; exact mod_step_eq hpow hlt hslotCap
-    obtain ⟨_, hstepDist⟩ := mod_dist_step hslotCap hj hne
-    have hd' : d = (j + cap - next.toNat) % cap := by rw [hnextNat]; omega
-    have hltf' : d < (fuel - 1).toNat := by rw [fenv_usize_toNat_sub_one hfne]; omega
-    exact probeAnon_hit_of_dist hpow hlt visBound n j hj hjh hjk hUnique d next (fuel - 1) _
-      hd' hltf' (fun t ht => by
-        have hidx : (next.toNat + t) % cap = (slot.toNat + (t + 1)) % cap := by
-          rw [hnextNat, mod_add_step]
-        simpa only [hidx] using hnzAll (t + 1) (by omega))
+    cases hs : b.slots.uget slot hslot with
+    | empty => exact absurd hs hnz0
+    | entry k' v' sh' sv' =>
+      dsimp only
+      have hkeyNe : k' ≠ n := fun heq =>
+        hne (hUnique slot.toNat j hslotCap hj k' n v' v sh' (flatKeyHash n.hashData) sv' sv hs hjEnt heq)
+      have hbeqK : Key.beqPtr k' n = false := by
+        rw [Key.beqPtr_eq]; exact decide_eq_false hkeyNe
+      simp only [hbeqK, Bool.and_false, Bool.false_eq_true, ↓reduceIte]
+      let next := (slot + 1) &&& b.mask
+      have hnextNat : next.toNat = (slot.toNat + 1) % cap := by
+        dsimp only [next]; rw [b.hTab.2]; exact mod_step_eq hpow hlt hslotCap
+      obtain ⟨_, hstepDist⟩ := mod_dist_step hslotCap hj hne
+      have hd' : d = (j + cap - next.toNat) % cap := by rw [hnextNat]; omega
+      have hltf' : d < (fuel - 1).toNat := by rw [fenv_usize_toNat_sub_one hfne]; omega
+      exact probeAnon_hit_of_dist hpow hlt vis32 n j hj v sv hjEnt hUnique d next (fuel - 1) _
+        hd' hltf' (fun t ht => by
+          have hidx : (next.toNat + t) % cap = (slot.toNat + (t + 1)) % cap := by
+            rw [hnextNat, mod_add_step]
+          simpa only [hidx] using hnzAll (t + 1) (by omega))
+
+private theorem findAnon_nonRole_eq_probeAnon (tbl : FlatFEnvTable) (visBound : Nat)
+    (n : Key .anon) (hnr : ∀ r, n ≠ .role r) :
+    let fh := flatKeyHash n.hashData
+    let vis32 := visBoundToUInt32 visBound
+    let slot := (fh >>> 1).toUSize &&& tbl.mask
+    have hslot : slot.toNat < tbl.slots.size := by
+      dsimp only [slot]; rw [tbl.hTabSz.2.2]
+      exact fenv_usize_land_mask_lt tbl.hTabSz.1 tbl.hTabSz.2.1 _
+    tbl.findAnon visBound n =
+      probeAnon tbl.slots tbl.hTabSz.1 tbl.hTabSz.2.1 tbl.mask tbl.hTabSz.2.2
+        ((fh.toUInt64 <<< 32) ||| vis32.toUInt64) n slot hslot tbl.slots.size.toUSize := by
+  intro fh vis32 slot hslot
+  obtain ⟨k, hpowk⟩ := tbl.hTabSz.1
+  have hpos : 0 < tbl.slots.size := by rw [hpowk]; exact Nat.two_pow_pos k
+  have hszLt : tbl.slots.size < USize.size := tbl.hTabSz.2.1
+  have hszNe0 : tbl.slots.size.toUSize ≠ 0 := by
+    intro hz
+    have h := congrArg USize.toNat hz
+    rw [USize.toNat_ofNat', Nat.mod_eq_of_lt hszLt, USize.toNat_zero] at h
+    omega
+  have hfuelSub : tbl.slots.size.toUSize - 1 = tbl.mask := by
+    apply USize.toNat_inj.mp
+    rw [fenv_usize_toNat_sub_one hszNe0, tbl.hTabSz.2.2,
+      USize.toNat_ofNat', Nat.mod_eq_of_lt hszLt,
+      USize.toNat_ofNat', Nat.mod_eq_of_lt (Nat.lt_of_le_of_lt (Nat.sub_le _ _) hszLt)]
+  cases n with
+  | role r => exact absurd rfl (hnr r)
+  | id addr =>
+    symm
+    unfold probeAnon
+    rw [dite_eq_right hszNe0]
+    dsimp only
+    unfold FlatFEnvTable.findAnon
+    dsimp only
+    cases tbl.slots.uget slot hslot with
+    | empty => rfl
+    | entry k' v' sh' sv' =>
+      dsimp only
+      rw [fhVis_hi, fhVis_lo, hfuelSub]
+  | aux base drv =>
+    symm
+    unfold probeAnon
+    rw [dite_eq_right hszNe0]
+    dsimp only
+    unfold FlatFEnvTable.findAnon
+    dsimp only
+    cases tbl.slots.uget slot hslot with
+    | empty => rfl
+    | entry k' v' sh' sv' =>
+      dsimp only
+      rw [fhVis_hi, fhVis_lo, hfuelSub]
 
 theorem flatBuild_agree {cap : Nat} (hpow : ∃ k, cap = 2 ^ k) (hlt : cap < USize.size)
     (idx : Std.HashMap (Key .anon) (Nat × ConstantInfo .anon))
-    (hge : 2 * idx.size + 2 ≤ cap) :
+    (hge : 2 * idx.size + 2 ≤ cap)
+    (hovf : (idx.fold (fun b k p => b.insert hpow hlt k p.1 p.2) (FlatBuild.empty cap)).overflow = false) :
     let built := idx.fold (fun b k p => b.insert hpow hlt k p.1 p.2) (FlatBuild.empty cap)
     let tbl : FlatFEnvTable :=
-      ⟨built.roleVis, built.roleVals, built.hashes, built.vis, built.keys, built.vals,
-       built.mask, built.hRole,
+      ⟨built.roleVis, built.roleVals, built.slots, built.mask, built.hRole,
        ⟨built.hTab.1.symm ▸ hpow, built.hTab.1.symm ▸ hlt,
-        by rw [built.hTab.1]; exact built.hTab.2.2.2.2,
-        by rw [built.hTab.1, built.hTab.2.1],
-        by rw [built.hTab.1, built.hTab.2.2.1],
-        by rw [built.hTab.1, built.hTab.2.2.2.1]⟩⟩
+        by rw [built.hTab.1]; exact built.hTab.2⟩⟩
     ∀ (vis : Nat) (n : Key .anon),
       tbl.findAnon vis n =
         match idx[n]? with
@@ -1496,9 +1639,12 @@ theorem flatBuild_agree {cap : Nat} (hpow : ∃ k, cap = 2 ^ k) (hlt : cap < USi
       exact idx.distinct_keys_toList.imp (fun {a b} h hab => by simp [hab] at h)
     have hlen : idx.toList.length + ([] : List (Key .anon × (Nat × ConstantInfo .anon))).length < cap := by
       rw [Std.HashMap.length_toList, List.length_nil]; omega
+    have hovf' : (idx.toList.foldl (fun b kv => b.insert hpow hlt kv.1 kv.2.1 kv.2.2)
+        (FlatBuild.empty cap)).overflow = false := by
+      rwa [← hfold]
     simpa only [List.append_nil] using
       foldl_flatBuildInv hpow hlt idx.toList [] (FlatBuild.empty cap)
-        (flatBuildInv_empty cap) hnd hlen
+        (fun _ => flatBuildInv_empty cap) hnd hlen hovf'
   have hmemIff : ∀ k p, (k, p) ∈ idx.toList.reverse ↔ idx[k]? = some p := fun k p => by
     rw [List.mem_reverse, Std.HashMap.mem_toList_iff_getElem?_eq_some]
   cases n with
@@ -1516,99 +1662,103 @@ theorem flatBuild_agree {cap : Nat} (hpow : ∃ k, cap = 2 ^ k) (hlt : cap < USi
     | some p =>
       obtain ⟨c, ci⟩ := p
       have hmem : (Key.role r, (c, ci)) ∈ idx.toList.reverse := (hmemIff _ _).mpr hget
-      obtain ⟨hrv, hrval⟩ := (hinvBuilt.hRoleAgree r).1 c ci hmem
-      simp only [Array.uget, hiU, hrv, hrval, Nat.add_one_ne_zero, beq_iff_eq, ↓reduceIte]
+      obtain ⟨hc, hrv, hrval⟩ := (hinvBuilt.hRoleAgree r).1 c ci hmem
+      have hne0 : ((c + 1).toUInt32 == 0) = false := beq_false_of_ne (roleVis32_ne_zero hc)
+      simp only [Array.uget, hiU, hrv, hrval, hne0, Bool.false_eq_true, ↓reduceIte]
       by_cases hltv : c < vis
-      · rw [ite_eq_left (by omega), ite_eq_left hltv]
-      · rw [ite_eq_right (by omega), ite_eq_right hltv]
+      · rw [ite_eq_left ((roleVis32_le_iff hc).mpr hltv), ite_eq_left hltv]
+      · rw [ite_eq_right (fun h => hltv ((roleVis32_le_iff hc).mp h)), ite_eq_right hltv]
   | id addr =>
     let k : Key .anon := .id addr
     have hnr : ∀ r, k ≠ .role r := fun _ h => nomatch h
-    unfold FlatFEnvTable.findAnon
+    rw [findAnon_nonRole_eq_probeAnon tbl vis k hnr]
     dsimp only [tbl]
     cases hget : idx[k]? with
     | none =>
-      have habs : ∀ (j : Nat) (hj : j < cap), built.hashes[j]'(by rw [built.hTab.1]; exact hj) ≠ 0 →
-          built.keys[j]'(by rw [built.hTab.2.2.1]; exact hj) ≠ k := by
-        intro j hj hnz hkj
-        obtain ⟨_, _, hmem⟩ := hinvBuilt.hEntry j hj hnz
+      have habs : ∀ (j : Nat) (hj : j < cap) (k' : Key .anon) (v' : ConstantInfo .anon)
+          (sh' sv' : UInt32),
+          built.slots[j]'(by rw [built.hTab.1]; exact hj) = .entry k' v' sh' sv' → k' ≠ k := by
+        intro j hj k' v' sh' sv' hslotEnt hkj
+        obtain ⟨_, _, c', _, _, hmem⟩ := hinvBuilt.hEntry j hj k' v' sh' sv' hslotEnt
         rw [hkj] at hmem
         have := (hmemIff _ _).mp hmem
         rw [hget] at this; exact nomatch this
-      exact probeAnon_none_of_absent hpow hlt vis k (flatKeyHash k.hashData) habs
-        built.hashes.size.toUSize.toNat _ _ _ rfl
+      exact probeAnon_none_of_absent hpow hlt (flatKeyHash k.hashData) (visBoundToUInt32 vis) k habs
+        built.slots.size.toUSize.toNat _ _ _ rfl
     | some p =>
       obtain ⟨c, ci⟩ := p
       have hmem : (k, (c, ci)) ∈ idx.toList.reverse := (hmemIff _ _).mpr hget
-      obtain ⟨j, hj, hnz, hjk, hjv, hjval⟩ := hinvBuilt.hMemNonRole k c ci hnr hmem
-      obtain ⟨hjh, _, _⟩ := hinvBuilt.hEntry j hj hnz
-      rw [hjk] at hjh
+      obtain ⟨hc, j, hj, hjEnt⟩ := hinvBuilt.hMemNonRole k c ci hnr hmem
       have hslotNat : ((flatKeyHash k.hashData >>> 1).toUSize &&& built.mask).toNat =
           startSlotAnon cap k := by
-        rw [built.hTab.2.2.2.2, fenv_usize_land_mask_eq_mod hpow hlt,
+        rw [built.hTab.2, fenv_usize_land_mask_eq_mod hpow hlt,
           UInt32.toNat_toUSize]; rfl
-      have hfuelNat : built.hashes.size.toUSize.toNat = cap := by
+      have hfuelNat : built.slots.size.toUSize.toNat = cap := by
         rw [USize.toNat_ofNat', built.hTab.1, Nat.mod_eq_of_lt hlt]
       have hcapPos : 0 < cap := by omega
-      have hhit := probeAnon_hit_of_dist hpow hlt vis k j hj hjh hjk hinvBuilt.hUnique
+      have hhit := probeAnon_hit_of_dist hpow hlt (visBoundToUInt32 vis) k j hj ci c.toUInt32
+        hjEnt hinvBuilt.hUnique
         ((j + cap - startSlotAnon cap k) % cap)
         ((flatKeyHash k.hashData >>> 1).toUSize &&& built.mask)
-        built.hashes.size.toUSize
+        built.slots.size.toUSize
         (by rw [hslotNat, built.hTab.1]; exact Nat.mod_lt _ hcapPos)
         (by rw [hslotNat])
         (by rw [hfuelNat]; exact Nat.mod_lt _ hcapPos)
         (fun t ht => by
           rw [hslotNat]
-          have hc := hinvBuilt.hContig j hj hnz t (by rw [hjk]; exact ht)
-          simpa only [hjk] using hc)
-      rw [hjv, hjval] at hhit
-      exact hhit
+          exact hinvBuilt.hContig j hj k ci (flatKeyHash k.hashData) c.toUInt32 hjEnt t ht)
+      rw [hhit]; dsimp only
+      by_cases hltv : c < vis
+      · rw [ite_eq_left ((vis32_lt_iff hc).mpr hltv), ite_eq_left hltv]
+      · rw [ite_eq_right (fun h => hltv ((vis32_lt_iff hc).mp h)), ite_eq_right hltv]
   | aux base drv =>
     let k : Key .anon := .aux base drv
     have hnr : ∀ r, k ≠ .role r := fun _ h => nomatch h
-    unfold FlatFEnvTable.findAnon
+    rw [findAnon_nonRole_eq_probeAnon tbl vis k hnr]
     dsimp only [tbl]
     cases hget : idx[k]? with
     | none =>
-      have habs : ∀ (j : Nat) (hj : j < cap), built.hashes[j]'(by rw [built.hTab.1]; exact hj) ≠ 0 →
-          built.keys[j]'(by rw [built.hTab.2.2.1]; exact hj) ≠ k := by
-        intro j hj hnz hkj
-        obtain ⟨_, _, hmem⟩ := hinvBuilt.hEntry j hj hnz
+      have habs : ∀ (j : Nat) (hj : j < cap) (k' : Key .anon) (v' : ConstantInfo .anon)
+          (sh' sv' : UInt32),
+          built.slots[j]'(by rw [built.hTab.1]; exact hj) = .entry k' v' sh' sv' → k' ≠ k := by
+        intro j hj k' v' sh' sv' hslotEnt hkj
+        obtain ⟨_, _, c', _, _, hmem⟩ := hinvBuilt.hEntry j hj k' v' sh' sv' hslotEnt
         rw [hkj] at hmem
         have := (hmemIff _ _).mp hmem
         rw [hget] at this; exact nomatch this
-      exact probeAnon_none_of_absent hpow hlt vis k (flatKeyHash k.hashData) habs
-        built.hashes.size.toUSize.toNat _ _ _ rfl
+      exact probeAnon_none_of_absent hpow hlt (flatKeyHash k.hashData) (visBoundToUInt32 vis) k habs
+        built.slots.size.toUSize.toNat _ _ _ rfl
     | some p =>
       obtain ⟨c, ci⟩ := p
       have hmem : (k, (c, ci)) ∈ idx.toList.reverse := (hmemIff _ _).mpr hget
-      obtain ⟨j, hj, hnz, hjk, hjv, hjval⟩ := hinvBuilt.hMemNonRole k c ci hnr hmem
-      obtain ⟨hjh, _, _⟩ := hinvBuilt.hEntry j hj hnz
-      rw [hjk] at hjh
+      obtain ⟨hc, j, hj, hjEnt⟩ := hinvBuilt.hMemNonRole k c ci hnr hmem
       have hslotNat : ((flatKeyHash k.hashData >>> 1).toUSize &&& built.mask).toNat =
           startSlotAnon cap k := by
-        rw [built.hTab.2.2.2.2, fenv_usize_land_mask_eq_mod hpow hlt,
+        rw [built.hTab.2, fenv_usize_land_mask_eq_mod hpow hlt,
           UInt32.toNat_toUSize]; rfl
-      have hfuelNat : built.hashes.size.toUSize.toNat = cap := by
+      have hfuelNat : built.slots.size.toUSize.toNat = cap := by
         rw [USize.toNat_ofNat', built.hTab.1, Nat.mod_eq_of_lt hlt]
       have hcapPos : 0 < cap := by omega
-      have hhit := probeAnon_hit_of_dist hpow hlt vis k j hj hjh hjk hinvBuilt.hUnique
+      have hhit := probeAnon_hit_of_dist hpow hlt (visBoundToUInt32 vis) k j hj ci c.toUInt32
+        hjEnt hinvBuilt.hUnique
         ((j + cap - startSlotAnon cap k) % cap)
         ((flatKeyHash k.hashData >>> 1).toUSize &&& built.mask)
-        built.hashes.size.toUSize
+        built.slots.size.toUSize
         (by rw [hslotNat, built.hTab.1]; exact Nat.mod_lt _ hcapPos)
         (by rw [hslotNat])
         (by rw [hfuelNat]; exact Nat.mod_lt _ hcapPos)
         (fun t ht => by
           rw [hslotNat]
-          have hc := hinvBuilt.hContig j hj hnz t (by rw [hjk]; exact ht)
-          simpa only [hjk] using hc)
-      rw [hjv, hjval] at hhit
-      exact hhit
+          exact hinvBuilt.hContig j hj k ci (flatKeyHash k.hashData) c.toUInt32 hjEnt t ht)
+      rw [hhit]; dsimp only
+      by_cases hltv : c < vis
+      · rw [ite_eq_left ((vis32_lt_iff hc).mpr hltv), ite_eq_left hltv]
+      · rw [ite_eq_right (fun h => hltv ((vis32_lt_iff hc).mp h)), ite_eq_right hltv]
 
 /-- Freeze a flat `.anon` environment (`fe.overlay = none`) into a direct 128-slot
-`Role` table + open-addressed SoA table (`FlatFEnvTable`), built once via `fe.idx.fold`
-(zero list allocation). Preserved across `FEnv.restrictTo` with `O(1)` field update. -/
+`Role` table + 2-cache-line open-addressed `Array FlatSlot` table (`FlatFEnvTable`),
+built once via `fe.idx.fold` (zero list allocation). Preserved across `FEnv.restrictTo`
+with `O(1)` field update. -/
 def freezeAnon (fe : FEnv .anon) : FEnv .anon :=
   match hov : fe.overlay with
   | some _ => fe
@@ -1622,30 +1772,31 @@ def freezeAnon (fe : FEnv .anon) : FEnv .anon :=
       have hlt : cap < USize.size := Nat.lt_of_le_of_lt hle30 fenv_pow30_lt_usize
       have hge : target ≤ cap := nextPow2Go_ge target 26 16 (by omega)
       let built := fe.idx.fold (fun b k p => b.insert hpow hlt k p.1 p.2) (FlatBuild.empty cap)
-      let tbl : FlatFEnvTable :=
-        ⟨built.roleVis, built.roleVals, built.hashes, built.vis, built.keys, built.vals,
-         built.mask, built.hRole,
-         ⟨built.hTab.1.symm ▸ hpow, built.hTab.1.symm ▸ hlt,
-          by rw [built.hTab.1]; exact built.hTab.2.2.2.2,
-          by rw [built.hTab.1, built.hTab.2.1],
-          by rw [built.hTab.1, built.hTab.2.2.1],
-          by rw [built.hTab.1, built.hTab.2.2.2.1]⟩⟩
-      { fe with
-        frozen := some tbl
-        hFrozen := flatBuild_agree hpow hlt fe.idx hge }
+      if hovf : built.overflow then fe
+      else
+        let tbl : FlatFEnvTable :=
+          ⟨built.roleVis, built.roleVals, built.slots, built.mask, built.hRole,
+           ⟨built.hTab.1.symm ▸ hpow, built.hTab.1.symm ▸ hlt,
+            by rw [built.hTab.1]; exact built.hTab.2⟩⟩
+        { fe with
+          frozen := some tbl
+          hFrozen := flatBuild_agree hpow hlt fe.idx hge (Bool.eq_false_iff.mpr hovf) }
 
 theorem freezeAnon_idx (fe : FEnv .anon) : (fe.freezeAnon).idx = fe.idx := by
   unfold freezeAnon; split <;> try rfl
-  split <;> rfl
+  split <;> try rfl
+  dsimp only; split <;> rfl
 
 theorem freezeAnon_overlay (fe : FEnv .anon) : (fe.freezeAnon).overlay = fe.overlay := by
   unfold freezeAnon; split <;> try rfl
-  split <;> rfl
+  split <;> try rfl
+  dsimp only; split <;> rfl
 
 theorem freezeAnon_visibleBelow (fe : FEnv .anon) :
     (fe.freezeAnon).visibleBelow = fe.visibleBelow := by
   unfold freezeAnon; split <;> try rfl
-  split <;> rfl
+  split <;> try rfl
+  dsimp only; split <;> rfl
 
 theorem freezeAnon_find? (fe : FEnv .anon) : (fe.freezeAnon).find? = fe.find? := by
   funext n

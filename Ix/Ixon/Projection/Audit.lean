@@ -188,7 +188,7 @@ from 5962, by the entry's change (38 in: the check, the state's keys and the der
 -- inherited csimp 13 -> 12, ruled ctorIdx 39 -> 38; zero new externs, zero unruled findings).
 /-- info: runtime closure of [Ixon.Projection.address,
  Ixon.Projection.reconstruct,
- Ixon.Projection.checkBytes]: 12833 compiled functions; inherited externs 133, implemented_by 0, unsafe 85, csimp 20; ruled computed_field 30, ctorIdx 42, implemented_by 1, csimp 77 -/
+ Ixon.Projection.checkBytes]: 12855 compiled functions; inherited externs 134, implemented_by 0, unsafe 86, csimp 20; ruled computed_field 30, ctorIdx 43, implemented_by 1, csimp 77 -/
 #guard_msgs (whitespace := lax) in
 run_cmd Ix.Kernel.Audit.checkRuntimeWith Ixon.Projection.Audit.operations #[`Init, `Std] Ix.Kernel.Audit.runtimeRulings
 

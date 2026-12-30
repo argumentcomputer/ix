@@ -1018,6 +1018,7 @@ structure FastPrefix (limits : Limits) where
   merkleTask : Task Address
   backing : ByteArray
   s4Start : Nat
+  s6Start? : Option (Except String Nat) := none
 
 /-- Output of §4 (Names) + §5 (Named) parsing & verification. -/
 structure FastMeta where
@@ -1420,9 +1421,124 @@ private def parseAnonHintsFast (bytes : ByteArray) (s3Idx : Nat)
     | .ok ah stAfter => .ok (ah, stAfter.idx)
     | .error e _ => .error e
 
+private def skipNamesLoopU (bytes : ByteArray) (szU : USize)
+    (hSz : szU.toNat ≤ bytes.size) (cur : USize) : Nat → USize
+  | 0 => cur
+  | k + 1 =>
+    if hCur : cur < szU then
+      let hLe : cur ≤ szU := usize_le_of_lt hCur
+      if h65 : (65 : USize) ≤ szU - cur then
+        let tag := bytes.uget (cur + 64)
+          (Nat.lt_of_lt_of_le (usize_add_lt_of_le_sub hLe h65 (by decide) (by decide)) hSz)
+        let c1 := cur + 65
+        if tag == 0 then
+          skipNamesLoopU bytes szU hSz c1 k
+        else if tag == 1 || tag == 2 then
+          if c1 < szU && (64 : USize) ≤ szU - c1 then
+            let c2 := c1 + 64
+            readTag0U bytes c2 szU hSz 0 fun len64 c3 =>
+              let ln := len64.toNat
+              if (szU - c3).toNat < ln then 0
+              else skipNamesLoopU bytes szU hSz (c3 + ln.toUSize) k
+          else 0
+        else 0
+      else 0
+    else 0
+
+private def skipNamedLoopU (bytes : ByteArray) (szU : USize)
+    (hSz : szU.toNat ≤ bytes.size) (nNames constCount : Nat) (cur : USize) : Nat → USize
+  | 0 => cur
+  | k + 1 =>
+    readTag0U bytes cur szU hSz 0 fun nameIdx c1 =>
+      if nameIdx.toNat ≥ nNames then 0
+      else readTag0U bytes c1 szU hSz 0 fun constRank c2 =>
+        if constRank.toNat ≥ constCount then 0
+        else readTag0U bytes c2 szU hSz 0 fun hintVal c3 =>
+          if hintVal ≥ 3 && hintVal - 3 > (0xFFFFFFFF : UInt64) then 0
+          else readTag0U bytes c3 szU hSz 0 fun metaLen64 c4 =>
+            let ml := metaLen64.toNat
+            if (szU - c4).toNat < ml then 0
+            else skipNamedLoopU bytes szU hSz nNames constCount (c4 + ml.toUSize) k
+
+/-- Exact error-reporting fallback for `skipNamesAndNamedFast`. -/
+private def skipNamesAndNamedExact (bytes : ByteArray) (startIdx : Nat) (constCount : Nat) :
+    Except String Nat := do
+  let sz := bytes.size
+  let (numNames, idx0) ← readTag0Fast bytes startIdx
+  let mut idx := idx0
+  let nNames := numNames.toNat
+  for _ in [:nNames] do
+    if sz - idx < 65 then throw "skipBytes: unexpected EOF in §4 name"
+    idx := idx + 64
+    let tag := bytes.get! idx
+    idx := idx + 1
+    match tag with
+    | 0 => pure ()
+    | 1 | 2 =>
+      if sz - idx < 64 then throw "skipBytes: unexpected EOF in §4 parent"
+      idx := idx + 64
+      let (len, idx') := readTag0Stream bytes idx sz
+      let (ln, nextIdx) ←
+        if idx' != 0 then pure (len.toNat, idx')
+        else do
+          let (l, p) ← readTag0Fast bytes idx
+          pure (l.toNat, p)
+      if sz - nextIdx < ln then throw "skipBytes: unexpected EOF in §4 payload"
+      idx := nextIdx + ln
+    | t => throw s!"getNameComponent: invalid tag {t}"
+  let (numNamed, idx5) ← readTag0Fast bytes idx
+  idx := idx5
+  for _ in [:numNamed.toNat] do
+    let (nameIdx, idx1) ← do
+      let (v, p) := readTag0Stream bytes idx sz
+      if p != 0 then pure (v, p) else readTag0Fast bytes idx
+    if nameIdx.toNat ≥ nNames then
+      throw s!"Env.get: §5 name index {nameIdx} out of range \
+               ({numNames} names) — possibly a pre-compact-keys .ixe; \
+               recompile it"
+    let (constRank, idx2) ← do
+      let (v, p) := readTag0Stream bytes idx1 sz
+      if p != 0 then pure (v, p) else readTag0Fast bytes idx1
+    if constRank.toNat ≥ constCount then
+      throw s!"Env.get: §5 constant index {constRank} out of range \
+               ({constCount} consts) — possibly a pre-compact-keys .ixe; \
+               recompile it"
+    let (hintVal, idx3) ← do
+      let (v, p) := readTag0Stream bytes idx2 sz
+      if p != 0 then pure (v, p) else readTag0Fast bytes idx2
+    if hintVal ≥ 3 && hintVal - 3 > (0xFFFFFFFF : UInt64) then
+      throw s!"fused hint: Regular height {hintVal - 3} exceeds u32::MAX"
+    let (metaLen, idx4) ← do
+      let (v, p) := readTag0Stream bytes idx3 sz
+      if p != 0 then pure (v, p) else readTag0Fast bytes idx3
+    let ml := metaLen.toNat
+    if sz - idx4 < ml then throw "skipBytes: unexpected EOF in §5 meta"
+    idx := idx4 + ml
+  return idx
+
+/-- Direct zero-allocation tail-recursive `USize` §4+§5 framer matching
+`skipNamesAndNamedGetM` exactly (falls back to `skipNamesAndNamedExact` on error
+or 8-byte wide tags so exact diagnostics stay intact). -/
+private def skipNamesAndNamedFast (bytes : ByteArray) (startIdx : Nat) (constCount : Nat) :
+    Except String Nat :=
+  let szU := bytes.size.toUSize
+  let startU := startIdx.toUSize
+  if hBounds : szU.toNat = bytes.size ∧ startU.toNat = startIdx then
+    let hSz : szU.toNat ≤ bytes.size := Nat.le_of_eq hBounds.1
+    let endU : USize :=
+      readTag0U bytes startU szU hSz 0 fun numNames cur0 =>
+        let nNames := numNames.toNat
+        let c5 := skipNamesLoopU bytes szU hSz cur0 nNames
+        if c5 == 0 then 0
+        else readTag0U bytes c5 szU hSz 0 fun numNamed cur5 =>
+          skipNamedLoopU bytes szU hSz nNames constCount cur5 numNamed.toNat
+    if endU != 0 then .ok endU.toNat
+    else skipNamesAndNamedExact bytes startIdx constCount
+  else skipNamesAndNamedExact bytes startIdx constCount
+
 private def parseHeaderAndPrefixIO (bytes : ByteArray) (limits : Limits)
     (workers : Nat) (persistTables : Bool) (phaseLog : Bool)
-    (buildStore : Bool := true) :
+    (buildStore : Bool := true) (skipTail : Bool := false) :
     IO (Except String (FastPrefix limits)) := do
   let t0 ← IO.monoMsNow
   let hs ← match scanHeaderAndSpans.run { idx := 0, bytes } with
@@ -1464,13 +1580,13 @@ private def parseHeaderAndPrefixIO (bytes : ByteArray) (limits : Limits)
     else do
       let totalWork := blobEntries.size + constEntries.size
       let nW := Nat.min maxTasks (Nat.max 1 ((totalWork + 255) / 256))
-      let blobCs := Nat.max 128 ((blobEntries.size + nW * 4 - 1) / (nW * 4))
-      let constCs := Nat.max 128 (Nat.min 512 ((constEntries.size + nW * 8 - 1) / (nW * 8)))
+      let blobCs := Nat.max 64 (Nat.min 128 ((blobEntries.size + nW * 8 - 1) / (nW * 8)))
+      let constCs := Nat.max 32 (Nat.min 64 ((constEntries.size + nW * 16 - 1) / (nW * 16)))
       let nextBlobRef ← IO.mkRef 0
       let nextConstRef ← IO.mkRef 0
       let mut ts := Array.emptyWithCapacity nW
       for _ in [0:nW] do
-        ts := ts.push (← IO.asTask (prio := .dedicated) do
+        ts := ts.push (← IO.asTask (prio := .default) do
           let mut bAcc : Array (Nat × Array (Address × ByteArray × Option VerifiedBlob)) := #[]
           let mut bErr : Option String := none
           while bErr.isNone do
@@ -1509,6 +1625,15 @@ private def parseHeaderAndPrefixIO (bytes : ByteArray) (limits : Limits)
   -- Section 3: anon_hints (parsed right here while §1/§2 worker tasks execute!)
   let s3Res : Except String (Std.HashMap Address Lean.ReducibilityHints × Nat) :=
     parseAnonHintsFast backing hs.s3Idx constOrder
+  -- In split mode (`skipTail = true`), overlap §4/§5 framing (`skipNamesAndNamedFast`)
+  -- with the `parTasks` wait on the calling thread (`skip = 24ms → 0ms`), while still
+  -- surfacing §1/§2/main/§3 errors first for exact error precedence!
+  let s6Start? : Option (Except String Nat) :=
+    if skipTail then
+      match s3Res with
+      | .ok (_, s4Start) => some (skipNamesAndNamedFast backing s4Start constOrder.size)
+      | .error _ => none
+    else none
 
   -- Join §1 and §2 BEFORE surfacing any §3 error to preserve exact error precedence!
   let (blobChunks, constChunks) ← match parTasks with
@@ -1572,12 +1697,6 @@ private def parseHeaderAndPrefixIO (bytes : ByteArray) (limits : Limits)
         else VcBuildAcc.empty limits 0
       pure (blobs, vbMap, consts, store, litFlags, hasTier, vcBuilt, constIssue)
     else do
-      let (blobChunks, constChunks) ←
-        if doPersist then do
-          let bc ← unsafe Runtime.markPersistent blobChunks
-          let cc ← unsafe Runtime.markPersistent constChunks
-          pure (bc, cc)
-        else pure (blobChunks, constChunks)
       let tBlobs ← IO.asTask (prio := .default) do
         let mut blobs : Std.HashMap Address ByteArray := Std.HashMap.emptyWithCapacity blobEntries.size
         for chunk in blobChunks do
@@ -1652,7 +1771,7 @@ private def parseHeaderAndPrefixIO (bytes : ByteArray) (limits : Limits)
   if phaseLog then
     IO.eprintln s!"[fast-load]   prefix detail: scan={tScan - t0}ms markSpans={tMark0 - tScan}ms parDecode={tJoin - tMark0}ms maps={tMaps - tJoin}ms"
   return .ok { env, constOrder, store, litFlags, hasTier, vcMap := vcBuilt.vcMap, vbMap, litMasks, constIssue,
-               storedRoot := hs.storedRoot, merkleTask, backing, s4Start }
+               storedRoot := hs.storedRoot, merkleTask, backing, s4Start, s6Start? }
 
 private def checkIdxVecLoop (bytes : ByteArray) (cur eEndU : USize)
     (hEnd : eEndU.toNat ≤ bytes.size) (nameCountU : USize) : Nat → USize
@@ -2874,121 +2993,6 @@ def parseAndVerifyNamesIO (backing : ByteArray) (constOrder : Array Address)
     IO (Except String (FastMeta × Nat)) :=
   parseAndVerifyNamesCore backing constOrder s4Start workers persistTables (buildMaps := true) phaseLog
 
-private def skipNamesLoopU (bytes : ByteArray) (szU : USize)
-    (hSz : szU.toNat ≤ bytes.size) (cur : USize) : Nat → USize
-  | 0 => cur
-  | k + 1 =>
-    if hCur : cur < szU then
-      let hLe : cur ≤ szU := usize_le_of_lt hCur
-      if h65 : (65 : USize) ≤ szU - cur then
-        let tag := bytes.uget (cur + 64)
-          (Nat.lt_of_lt_of_le (usize_add_lt_of_le_sub hLe h65 (by decide) (by decide)) hSz)
-        let c1 := cur + 65
-        if tag == 0 then
-          skipNamesLoopU bytes szU hSz c1 k
-        else if tag == 1 || tag == 2 then
-          if c1 < szU && (64 : USize) ≤ szU - c1 then
-            let c2 := c1 + 64
-            readTag0U bytes c2 szU hSz 0 fun len64 c3 =>
-              let ln := len64.toNat
-              if (szU - c3).toNat < ln then 0
-              else skipNamesLoopU bytes szU hSz (c3 + ln.toUSize) k
-          else 0
-        else 0
-      else 0
-    else 0
-
-private def skipNamedLoopU (bytes : ByteArray) (szU : USize)
-    (hSz : szU.toNat ≤ bytes.size) (nNames constCount : Nat) (cur : USize) : Nat → USize
-  | 0 => cur
-  | k + 1 =>
-    readTag0U bytes cur szU hSz 0 fun nameIdx c1 =>
-      if nameIdx.toNat ≥ nNames then 0
-      else readTag0U bytes c1 szU hSz 0 fun constRank c2 =>
-        if constRank.toNat ≥ constCount then 0
-        else readTag0U bytes c2 szU hSz 0 fun hintVal c3 =>
-          if hintVal ≥ 3 && hintVal - 3 > (0xFFFFFFFF : UInt64) then 0
-          else readTag0U bytes c3 szU hSz 0 fun metaLen64 c4 =>
-            let ml := metaLen64.toNat
-            if (szU - c4).toNat < ml then 0
-            else skipNamedLoopU bytes szU hSz nNames constCount (c4 + ml.toUSize) k
-
-/-- Exact error-reporting fallback for `skipNamesAndNamedFast`. -/
-private def skipNamesAndNamedExact (bytes : ByteArray) (startIdx : Nat) (constCount : Nat) :
-    Except String Nat := do
-  let sz := bytes.size
-  let (numNames, idx0) ← readTag0Fast bytes startIdx
-  let mut idx := idx0
-  let nNames := numNames.toNat
-  for _ in [:nNames] do
-    if sz - idx < 65 then throw "skipBytes: unexpected EOF in §4 name"
-    idx := idx + 64
-    let tag := bytes.get! idx
-    idx := idx + 1
-    match tag with
-    | 0 => pure ()
-    | 1 | 2 =>
-      if sz - idx < 64 then throw "skipBytes: unexpected EOF in §4 parent"
-      idx := idx + 64
-      let (len, idx') := readTag0Stream bytes idx sz
-      let (ln, nextIdx) ←
-        if idx' != 0 then pure (len.toNat, idx')
-        else do
-          let (l, p) ← readTag0Fast bytes idx
-          pure (l.toNat, p)
-      if sz - nextIdx < ln then throw "skipBytes: unexpected EOF in §4 payload"
-      idx := nextIdx + ln
-    | t => throw s!"getNameComponent: invalid tag {t}"
-  let (numNamed, idx5) ← readTag0Fast bytes idx
-  idx := idx5
-  for _ in [:numNamed.toNat] do
-    let (nameIdx, idx1) ← do
-      let (v, p) := readTag0Stream bytes idx sz
-      if p != 0 then pure (v, p) else readTag0Fast bytes idx
-    if nameIdx.toNat ≥ nNames then
-      throw s!"Env.get: §5 name index {nameIdx} out of range \
-               ({numNames} names) — possibly a pre-compact-keys .ixe; \
-               recompile it"
-    let (constRank, idx2) ← do
-      let (v, p) := readTag0Stream bytes idx1 sz
-      if p != 0 then pure (v, p) else readTag0Fast bytes idx1
-    if constRank.toNat ≥ constCount then
-      throw s!"Env.get: §5 constant index {constRank} out of range \
-               ({constCount} consts) — possibly a pre-compact-keys .ixe; \
-               recompile it"
-    let (hintVal, idx3) ← do
-      let (v, p) := readTag0Stream bytes idx2 sz
-      if p != 0 then pure (v, p) else readTag0Fast bytes idx2
-    if hintVal ≥ 3 && hintVal - 3 > (0xFFFFFFFF : UInt64) then
-      throw s!"fused hint: Regular height {hintVal - 3} exceeds u32::MAX"
-    let (metaLen, idx4) ← do
-      let (v, p) := readTag0Stream bytes idx3 sz
-      if p != 0 then pure (v, p) else readTag0Fast bytes idx3
-    let ml := metaLen.toNat
-    if sz - idx4 < ml then throw "skipBytes: unexpected EOF in §5 meta"
-    idx := idx4 + ml
-  return idx
-
-/-- Direct zero-allocation tail-recursive `USize` §4+§5 framer matching
-`skipNamesAndNamedGetM` exactly (falls back to `skipNamesAndNamedExact` on error
-or 8-byte wide tags so exact diagnostics stay intact). -/
-private def skipNamesAndNamedFast (bytes : ByteArray) (startIdx : Nat) (constCount : Nat) :
-    Except String Nat :=
-  let szU := bytes.size.toUSize
-  let startU := startIdx.toUSize
-  if hBounds : szU.toNat = bytes.size ∧ startU.toNat = startIdx then
-    let hSz : szU.toNat ≤ bytes.size := Nat.le_of_eq hBounds.1
-    let endU : USize :=
-      readTag0U bytes startU szU hSz 0 fun numNames cur0 =>
-        let nNames := numNames.toNat
-        let c5 := skipNamesLoopU bytes szU hSz cur0 nNames
-        if c5 == 0 then 0
-        else readTag0U bytes c5 szU hSz 0 fun numNamed cur5 =>
-          skipNamedLoopU bytes szU hSz nNames constCount cur5 numNamed.toNat
-    if endU != 0 then .ok endU.toNat
-    else skipNamesAndNamedExact bytes startIdx constCount
-  else skipNamesAndNamedExact bytes startIdx constCount
-
 private def verifyTailCommsGetM (initComms : Std.HashMap Address Comm) (storedRoot : Address)
     (merkleTask : Task Address) : GetM (Std.HashMap Address Comm × Option CircuitMeta) := do
   let mut comms := initComms
@@ -3100,18 +3104,21 @@ def loadVerifiedSplit (bytes : ByteArray) (limits : Limits)
     (workers : Nat) (persistTables : Bool) (phaseLog : Bool := false) :
     IO (Except String (FastLoadedSplit limits)) := do
   let t0 ← IO.monoMsNow
-  match ← parseHeaderAndPrefixIO bytes limits workers persistTables phaseLog (buildStore := false) with
+  match ← parseHeaderAndPrefixIO bytes limits workers persistTables phaseLog (buildStore := false) (skipTail := true) with
   | .error e => return .error e
   | .ok pre =>
     let t1 ← IO.monoMsNow
     -- `pre.env.consts` and `pre.env.blobs` are already persistent and unmodified
     -- by §6/§7 tail verification, so spawn `rawRecords`/`blobs` sorting right now
-    -- to overlap with §4/§5 skip + §6/§7 tail + prefixCheck (~60ms saved!).
+    -- to overlap with §6/§7 tail + prefixCheck (~60ms saved!).
     let preSorted0 := spawnPreSortedEnv pre.env workers
-    -- Fast-skip §4/§5 and verify §6/§7/Merkle/EOF right now so any structural
-    -- tail error surfaces immediately, while full §4/§5 verification runs in
-    -- parallel in `metaTask`.
-    match skipNamesAndNamedFast pre.backing pre.s4Start pre.constOrder.size with
+    -- Reuse §4/§5 framing result precomputed during `parTasks` wait (`skip = 24ms → 0ms`)
+    -- and verify §6/§7/Merkle/EOF right now so any structural tail error surfaces immediately,
+    -- while full §4/§5 verification runs in parallel in `metaTask`.
+    let skipRes := match pre.s6Start? with
+      | some r => r
+      | none => skipNamesAndNamedFast pre.backing pre.s4Start pre.constOrder.size
+    match skipRes with
     | .error e =>
       let _ := preSorted0.rawTask.get
       let _ := preSorted0.blobsTask.get
@@ -3139,7 +3146,7 @@ def loadVerifiedSplit (bytes : ByteArray) (limits : Limits)
             hRaw := preSorted0.hRaw
             blobsTask := preSorted0.blobsTask
             hBlobs := preSorted0.hBlobs }
-        let metaWorkers := Nat.min workers (Nat.min 12 (Nat.max 4 (workers / 2)))
+        let metaWorkers := Nat.min workers (Nat.min 3 (Nat.max 2 (workers / 8)))
         let metaTask ←
           if workers ≤ 1 then do
             let res ← parseAndVerifyNamesCore bytes pre.constOrder pre.s4Start 1 false (buildMaps := false) phaseLog

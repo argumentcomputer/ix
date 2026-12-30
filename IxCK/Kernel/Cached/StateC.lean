@@ -2,6 +2,7 @@ module
 
 public import IxCK.Kernel.FEnv
 public import IxCK.Kernel.Cached.ExprOpsC
+import all Init.Util
 import all Std.Data.HashMap.Basic
 import all Std.Data.DHashMap.Basic
 import all Std.Data.DHashMap.Internal.Defs
@@ -250,7 +251,13 @@ without re-dispatching on the key name. -/
 
 /-! ## Dense indexed open-addressed hot memo maps (`FlatExprMap` & `FlatDefeqMap`)
 
-Python-`dict` / Rust-`IndexMap` dense indexed layout:
+Small-size inline + Python-`dict` / Rust-`IndexMap` dense indexed layout:
+- 0, 1, and 2 entries are stored inline in `.empty` (unboxed scalar `lean_box(0)`),
+  `.one`, and `.two` constructors — eliminating the 4-object heap allocation +
+  cap `1→2→4→8` realloc storm across the 99K+ small per-declaration caches.
+- Promoting `.two → .table` pre-allocates `keys`/`vals` (`keysA`/`keysB`) with
+  `Array.emptyWithCapacity 8` and places all 3 entries directly into a 16-slot
+  scalar `slots : Array Nat`.
 - `slots : Array Nat` is a power-of-2 open-addressed hash table storing ONLY
   unboxed scalar fixnums (`0` = empty; occupied `< 2^57 << 2^62`), so allocating,
   copying, and freeing `slots` never touches heap RC counters.
@@ -259,6 +266,10 @@ Python-`dict` / Rust-`IndexMap` dense indexed layout:
 - Rehash allocates only `newSlots := Array.replicate newCap 0` and re-scatters
   non-zero scalar entries; `keys`/`vals` (`keysA`/`keysB`) are never copied or
   RC-bumped during rehash.
+- `probeExprTable`/`probeExprIdx` preload `k.data` once (eliminating the second
+  8-way `Expr` tag switch per probe) and return an unboxed `USize` index
+  (`0` = miss, `idx + 1` = hit), eliminating `Option.some` heap allocations on
+  every cache hit when `FlatExprMap.get?` inlines into `CoreC`.
 - `FlatDefeqMap` packs the `Bool` result into bit 24 of `slots`, eliminating
   both `Prod (Expr, Expr)` allocations and a separate values array. -/
 
@@ -285,11 +296,167 @@ theorem flat_cap16_lt_usize : 16 < USize.size := by
 theorem flat_maxIdx_lt_usize : 16777216 < USize.size := by
   cases System.Platform.numBits_eq <;> simp [USize.size, *]
 
+private theorem flat_mask_add_one_toNat {cap : Nat} (hpow : ∃ k, cap = 2 ^ k)
+    (hlt : cap < USize.size) {mask : USize} (hmask : mask = (cap - 1).toUSize) :
+    (mask + 1).toNat = cap := by
+  obtain ⟨k, rfl⟩ := hpow
+  have hpos : 0 < 2 ^ k := Nat.two_pow_pos k
+  have hsub : 2 ^ k - 1 < USize.size := by omega
+  rw [USize.toNat_add, hmask, USize.toNat_ofNat', USize.toNat_one,
+    Nat.mod_eq_of_lt hsub, Nat.sub_add_cancel hpos, Nat.mod_eq_of_lt hlt]
+
+private theorem flat_mask_add_one_ne_zero {cap : Nat} (hpow : ∃ k, cap = 2 ^ k)
+    (hlt : cap < USize.size) {mask : USize} (hmask : mask = (cap - 1).toUSize) :
+    mask + 1 ≠ 0 := by
+  intro hz
+  have h0 : (mask + 1).toNat = 0 := congrArg USize.toNat hz
+  rw [flat_mask_add_one_toNat hpow hlt hmask] at h0
+  obtain ⟨k, rfl⟩ := hpow
+  have := Nat.two_pow_pos k
+  omega
+
+private theorem flat_mask_add_one_sub_one {cap : Nat} (hpow : ∃ k, cap = 2 ^ k)
+    (hlt : cap < USize.size) {mask : USize} (hmask : mask = (cap - 1).toUSize) :
+    (mask + 1) - 1 = mask := by
+  apply USize.toNat_inj.mp
+  rw [flat_usize_toNat_sub_one (flat_mask_add_one_ne_zero hpow hlt hmask),
+    flat_mask_add_one_toNat hpow hlt hmask, hmask, USize.toNat_ofNat']
+  obtain ⟨k, rfl⟩ := hpow
+  have hpos := Nat.two_pow_pos k
+  have : 2 ^ k - 1 < USize.size := by omega
+  exact (Nat.mod_eq_of_lt this).symm
+
+private theorem flat_usize_add_one_ne_zero {idx : USize} (h : idx.toNat < 16777216) :
+    idx + 1 ≠ 0 := by
+  have hlt : idx.toNat + 1 < USize.size :=
+    Nat.lt_of_le_of_lt (by omega : idx.toNat + 1 ≤ 16777216) flat_maxIdx_lt_usize
+  intro hz
+  have h0 : (idx + 1).toNat = 0 := congrArg USize.toNat hz
+  rw [USize.toNat_add, USize.toNat_one, Nat.mod_eq_of_lt hlt] at h0
+  omega
+
+private theorem flat_usize_add_one_sub_one {idx : USize} (h : idx.toNat < 16777216) :
+    ((idx + 1) - 1).toNat = idx.toNat := by
+  have hlt : idx.toNat + 1 < USize.size :=
+    Nat.lt_of_le_of_lt (by omega : idx.toNat + 1 ≤ 16777216) flat_maxIdx_lt_usize
+  have hne : idx + 1 ≠ 0 := flat_usize_add_one_ne_zero h
+  rw [flat_usize_toNat_sub_one hne, USize.toNat_add, USize.toNat_one, Nat.mod_eq_of_lt hlt]
+  omega
+
+/-- Build a 3-element dense array backed by an exclusive capacity-8 buffer
+(`@[noinline]` prevents CSE from sharing a single `Array.emptyWithCapacity 8`
+between `keys` and `vals` during `.two → .table` promotion). -/
+@[noinline] def mkFlatArr3 {α : Type} (a b c : α) : Array α :=
+  (((Array.emptyWithCapacity 8).push a).push b).push c
+
+private theorem mkFlatArr3_size {α : Type} (a b c : α) :
+    (mkFlatArr3 a b c).size = 3 := by
+  unfold mkFlatArr3; simp
+
+private theorem mkFlatArr3_getElem_0 {α : Type} (a b c : α) :
+    (mkFlatArr3 a b c)[0]'(by rw [mkFlatArr3_size]; decide) = a := by
+  unfold mkFlatArr3; simp
+
+private theorem mkFlatArr3_getElem_1 {α : Type} (a b c : α) :
+    (mkFlatArr3 a b c)[1]'(by rw [mkFlatArr3_size]; decide) = b := by
+  unfold mkFlatArr3; simp
+
+private theorem mkFlatArr3_getElem_2 {α : Type} (a b c : α) :
+    (mkFlatArr3 a b c)[2]'(by rw [mkFlatArr3_size]; decide) = c := by
+  unfold mkFlatArr3; simp
+
+/-- Non-inline data+structural fallback after `withPtrEq` misses, keeping inline
+`.one` lookup sites tiny (zero 8-way `Expr.data` switch inlined at call sites). -/
+@[specialize md] def exprEqDataSlow (a b : @& Expr md) : Bool :=
+  if a.data == b.data then @decide (a = b) (Expr.beqDec a b) else false
+
+private theorem exprEqDataSlow_iff (a b : Expr md) :
+    exprEqDataSlow a b = true ↔ a = b := by
+  unfold exprEqDataSlow
+  by_cases h : a = b
+  · subst h; simp
+  · simp [h]
+
+/-- Pointer-first `Expr` equality with non-inline data+structural fallback:
+inlines only a single pointer compare at `.one` lookup sites. -/
+@[inline, specialize md] def exprEqPtrFast (a b : @& Expr md) : Bool :=
+  match md with
+  | .anon => withPtrEq a b (fun _ => exprEqDataSlow a b)
+      (fun h => by subst h; exact (exprEqDataSlow_iff a a).mpr rfl)
+  | .meta => withPtrEq a b (fun _ => exprEqDataSlow a b)
+      (fun h => by subst h; exact (exprEqDataSlow_iff a a).mpr rfl)
+  | .source => withPtrEq a b (fun _ => exprEqDataSlow a b)
+      (fun h => by subst h; exact (exprEqDataSlow_iff a a).mpr rfl)
+
+private theorem exprEqPtrFast_iff (a b : Expr md) :
+    exprEqPtrFast a b = true ↔ a = b := by
+  cases md <;> exact exprEqDataSlow_iff a b
+
+/-- Pointer-first `Expr` equality reusing caller's preloaded `bData = b.data`,
+eliminating the redundant second 8-way `Expr` tag switch on `b` inside hot
+hash-table probing loops (`probeExprTable`, `probeExprIdx`, `findExprSlot`,
+`probeDefeqTable`, `probeDefeqGet`, `findDefeqSlot`). -/
+@[inline, specialize md] def exprEqWithData (a b : @& Expr md) (bData : UInt64)
+    (hb : bData = b.data) : Bool :=
+  match md with
+  | .anon => withPtrEq a b (fun _ => if a.data == bData then @decide (a = b) (Expr.beqDec a b) else false)
+      (fun h => by subst h; simp [hb])
+  | .meta => withPtrEq a b (fun _ => if a.data == bData then @decide (a = b) (Expr.beqDec a b) else false)
+      (fun h => by subst h; simp [hb])
+  | .source => withPtrEq a b (fun _ => if a.data == bData then @decide (a = b) (Expr.beqDec a b) else false)
+      (fun h => by subst h; simp [hb])
+
+private theorem exprEqWithData_iff (a b : Expr md) (bData : UInt64) (hb : bData = b.data) :
+    exprEqWithData a b bData hb = true ↔ a = b := by
+  cases md <;>
+    show (if a.data == bData then @decide (a = b) (Expr.beqDec a b) else false) = true ↔ a = b <;>
+    by_cases h : a = b
+  · subst h; simp [hb]
+  · simp [h]
+  · subst h; simp [hb]
+  · simp [h]
+  · subst h; simp [hb]
+  · simp [h]
+
+/-- Match `k` against a 2-entry inline `FlatExprMap` without `Option` allocation:
+returns `1` if `k1 = k`, `2` if `k2 = k`, `0` otherwise. Loads `k.data` once. -/
+@[specialize md] def matchTwoExpr (k1 k2 k : @& Expr md) : UInt8 :=
+  let kData := k.data
+  if exprEqWithData k1 k kData rfl then 1
+  else if exprEqWithData k2 k kData rfl then 2
+  else 0
+
+private theorem matchTwoExpr_eq_1 {k1 k2 k : Expr md} (h : matchTwoExpr k1 k2 k = 1) :
+    k1 = k := by
+  unfold matchTwoExpr at h; dsimp only at h
+  by_cases h1 : exprEqWithData k1 k k.data rfl = true
+  · exact (exprEqWithData_iff k1 k k.data rfl).mp h1
+  · rw [ite_eq_right h1] at h
+    by_cases h2 : exprEqWithData k2 k k.data rfl = true
+    · rw [ite_eq_left h2] at h; exact absurd h (by decide)
+    · rw [ite_eq_right h2] at h; exact absurd h (by decide)
+
+private theorem matchTwoExpr_eq_2 {k1 k2 k : Expr md} (h : matchTwoExpr k1 k2 k = 2) :
+    k2 = k := by
+  unfold matchTwoExpr at h; dsimp only at h
+  by_cases h1 : exprEqWithData k1 k k.data rfl = true
+  · rw [ite_eq_left h1] at h; exact absurd h (by decide)
+  · rw [ite_eq_right h1] at h
+    by_cases h2 : exprEqWithData k2 k k.data rfl = true
+    · exact (exprEqWithData_iff k2 k k.data rfl).mp h2
+    · rw [ite_eq_right h2] at h; exact absurd h (by decide)
+
+/-- 32-bit mixed hash tag from a preloaded `Expr.data` word (`< 2^32`).
+`d >>> 32` is already the 32-bit `Expr.hash` (top 32 bits are `0`), so
+`h ^^^ (h >>> 16)` mixes upper hash bits into the slot-index bits in 2 ops
+with no dead `h >>> 32` shift and no mask needed. -/
+@[inline] def flatExprTagOfData (d : UInt64) : UInt64 :=
+  let h := d >>> 32
+  h ^^^ (h >>> 16)
+
 /-- 32-bit mixed hash tag for `FlatExprMap` (`< 2^32`). -/
 @[inline] def flatExprTag (e : @& Expr md) : UInt64 :=
-  let h := hash e
-  let x := h ^^^ (h >>> 32)
-  (x ^^^ (x >>> 16)) &&& 0xFFFFFFFF
+  flatExprTagOfData e.data
 
 /-- Pack `(tag, idx)` into an unboxed scalar `Nat < 2^56` (`0` reserved for empty). -/
 @[inline] def packExprSlot (tag : UInt64) (idx : Nat) : Nat :=
@@ -383,7 +550,7 @@ def findEmptySlotNat (slots : @& Array Nat)
     (hpow : ∃ k, slots.size = 2 ^ k) (hlt : slots.size < USize.size)
     (mask : USize) (hmask : mask = (slots.size - 1).toUSize)
     (slot : USize) (hslot : slot.toNat < slots.size) (fuel : USize) : USize :=
-  if hf : fuel = 0 then slots.size.toUSize
+  if hf : fuel = 0 then mask + 1
   else if slots.uget slot hslot = 0 then slot
   else
     let next := (slot + 1) &&& mask
@@ -415,7 +582,7 @@ def rehashSlotsLoop (shift : UInt64) (oldSlots : @& Array Nat)
       have hmaskD : newMask = (dst.size - 1).toUSize := by rw [hdst]; exact hmask
       have hslot : slot.toNat < dst.size := by
         dsimp only [slot]; rw [hmaskD]; exact flat_usize_land_mask_lt hpowD hltD _
-      let pos := findEmptySlotNat dst hpowD hltD newMask hmaskD slot hslot dst.size.toUSize
+      let pos := findEmptySlotNat dst hpowD hltD newMask hmaskD slot hslot (newMask + 1)
       if hpos : pos.toNat < dst.size then
         let dst' := dst.uset pos raw hpos
         rehashSlotsLoop shift oldSlots newCap hpow hlt newMask hmask (idx + 1) dst'
@@ -476,35 +643,44 @@ theorem rehashSlotsLoop_preserves_idx (shift : UInt64) (oldSlots : Array Nat)
   rw [← heq]
   exact hIdx j₀ hj₀ (heq ▸ hnz)
 
-/-- Linear-probing `Option` lookup in `FlatExprMap` (zero `get!`, zero `dummyExpr`). -/
-@[specialize md] def probeExprGet (slots : @& Array Nat) (keys vals : @& Array (Expr md))
-    (hkv : vals.size = keys.size)
+/-- Linear-probing `USize` index lookup in `FlatExprMap.table` (`0` = miss,
+`idx + 1` = hit at `keys[idx] = k`). Reuses preloaded `kData = k.data` so the
+probe loop never executes a second 8-way `Expr` tag switch on `k`, and returns
+an unboxed `USize` (zero `Option.some` allocation). -/
+@[specialize md] def probeExprIdx (slots : @& Array Nat) (keys : @& Array (Expr md))
+    (hCap : keys.size < 16777216)
     (hIdx : ∀ (j : Nat) (hj : j < slots.size), slots[j]'hj ≠ 0 →
       (unpackSlotIdx (slots[j]'hj)).toNat < keys.size)
     (hpow : ∃ k, slots.size = 2 ^ k) (hlt : slots.size < USize.size)
     (mask : USize) (hmask : mask = (slots.size - 1).toUSize)
-    (k : @& Expr md) (tag : UInt64)
-    (slot : USize) (hslot : slot.toNat < slots.size) (fuel : USize) : Option (Expr md) :=
-  if hf : fuel = 0 then none
+    (k : @& Expr md) (kData : UInt64) (hkData : kData = k.data) (tag : UInt64)
+    (slot : USize) (hslot : slot.toNat < slots.size) (fuel : USize) :
+    { r : USize // r ≠ 0 → ∃ h : (r - 1).toNat < keys.size, keys[(r - 1).toNat]'h = k } :=
+  if hf : fuel = 0 then ⟨0, fun h => absurd rfl h⟩
   else
     let raw := slots.uget slot hslot
-    if hraw : raw = 0 then none
+    if hraw : raw = 0 then ⟨0, fun h => absurd rfl h⟩
     else
       if (raw.toUInt64 >>> 24) == tag then
         let idx := unpackSlotIdx raw
         have hidx : idx.toNat < keys.size := hIdx slot.toNat hslot hraw
-        if keys.uget idx hidx == k then
-          some (vals.uget idx (hkv.symm ▸ hidx))
+        if hEq : exprEqWithData (keys.uget idx hidx) k kData hkData then
+          ⟨idx + 1, fun _ => by
+            have hlt16 : idx.toNat < 16777216 := Nat.lt_trans hidx hCap
+            have hsub : ((idx + 1) - 1).toNat = idx.toNat := flat_usize_add_one_sub_one hlt16
+            refine ⟨hsub.symm ▸ hidx, ?_⟩
+            have hkeq : keys[idx.toNat]'hidx = k := (exprEqWithData_iff _ _ _ _).mp hEq
+            simpa [hsub] using hkeq⟩
         else
           let next := (slot + 1) &&& mask
           have hnext : next.toNat < slots.size := by
             dsimp only [next]; rw [hmask]; exact flat_usize_land_mask_lt hpow hlt _
-          probeExprGet slots keys vals hkv hIdx hpow hlt mask hmask k tag next hnext (fuel - 1)
+          probeExprIdx slots keys hCap hIdx hpow hlt mask hmask k kData hkData tag next hnext (fuel - 1)
       else
         let next := (slot + 1) &&& mask
         have hnext : next.toNat < slots.size := by
           dsimp only [next]; rw [hmask]; exact flat_usize_land_mask_lt hpow hlt _
-        probeExprGet slots keys vals hkv hIdx hpow hlt mask hmask k tag next hnext (fuel - 1)
+        probeExprIdx slots keys hCap hIdx hpow hlt mask hmask k kData hkData tag next hnext (fuel - 1)
 termination_by fuel.toNat
 decreasing_by
   all_goals
@@ -512,49 +688,55 @@ decreasing_by
     have hpos : 0 < fuel.toNat := Nat.pos_of_ne_zero (fun hz => hf (USize.toNat_inj.mp hz))
     omega
 
-/-- Linear-probing `Bool` membership test in `FlatExprMap` (zero `Option` alloc). -/
-@[specialize md] def probeExprContains (slots : @& Array Nat) (keys : @& Array (Expr md))
+/-- Register-friendly 4-argument `.table` probe entry with probe 0 unrolled
+(zero `fuel == 0` check on the common probe-0 path, loads `k.data` once,
+zero `Option.some` allocation). -/
+@[specialize md] def probeExprTable (slots : @& Array Nat) (keys : @& Array (Expr md))
+    (hCap : keys.size < 16777216)
     (hIdx : ∀ (j : Nat) (hj : j < slots.size), slots[j]'hj ≠ 0 →
       (unpackSlotIdx (slots[j]'hj)).toNat < keys.size)
     (hpow : ∃ k, slots.size = 2 ^ k) (hlt : slots.size < USize.size)
     (mask : USize) (hmask : mask = (slots.size - 1).toUSize)
-    (k : @& Expr md) (tag : UInt64)
-    (slot : USize) (hslot : slot.toNat < slots.size) (fuel : USize) : Bool :=
-  if hf : fuel = 0 then false
+    (k : @& Expr md) :
+    { r : USize // r ≠ 0 → ∃ h : (r - 1).toNat < keys.size, keys[(r - 1).toNat]'h = k } :=
+  let kData := k.data
+  let tag := flatExprTagOfData kData
+  let slot := tag.toUSize &&& mask
+  have hslot : slot.toNat < slots.size := by
+    dsimp only [slot]; rw [hmask]; exact flat_usize_land_mask_lt hpow hlt _
+  let raw := slots.uget slot hslot
+  if hraw : raw = 0 then ⟨0, fun h => absurd rfl h⟩
   else
-    let raw := slots.uget slot hslot
-    if hraw : raw = 0 then false
-    else
-      if (raw.toUInt64 >>> 24) == tag then
-        let idx := unpackSlotIdx raw
-        have hidx : idx.toNat < keys.size := hIdx slot.toNat hslot hraw
-        if keys.uget idx hidx == k then true
-        else
-          let next := (slot + 1) &&& mask
-          have hnext : next.toNat < slots.size := by
-            dsimp only [next]; rw [hmask]; exact flat_usize_land_mask_lt hpow hlt _
-          probeExprContains slots keys hIdx hpow hlt mask hmask k tag next hnext (fuel - 1)
+    if (raw.toUInt64 >>> 24) == tag then
+      let idx := unpackSlotIdx raw
+      have hidx : idx.toNat < keys.size := hIdx slot.toNat hslot hraw
+      if hEq : exprEqWithData (keys.uget idx hidx) k kData rfl then
+        ⟨idx + 1, fun _ => by
+          have hlt16 : idx.toNat < 16777216 := Nat.lt_trans hidx hCap
+          have hsub : ((idx + 1) - 1).toNat = idx.toNat := flat_usize_add_one_sub_one hlt16
+          refine ⟨hsub.symm ▸ hidx, ?_⟩
+          have hkeq : keys[idx.toNat]'hidx = k := (exprEqWithData_iff _ _ _ _).mp hEq
+          simpa [hsub] using hkeq⟩
       else
         let next := (slot + 1) &&& mask
         have hnext : next.toNat < slots.size := by
           dsimp only [next]; rw [hmask]; exact flat_usize_land_mask_lt hpow hlt _
-        probeExprContains slots keys hIdx hpow hlt mask hmask k tag next hnext (fuel - 1)
-termination_by fuel.toNat
-decreasing_by
-  all_goals
-    rw [flat_usize_toNat_sub_one hf]
-    have hpos : 0 < fuel.toNat := Nat.pos_of_ne_zero (fun hz => hf (USize.toNat_inj.mp hz))
-    omega
+        probeExprIdx slots keys hCap hIdx hpow hlt mask hmask k kData rfl tag next hnext mask
+    else
+      let next := (slot + 1) &&& mask
+      have hnext : next.toNat < slots.size := by
+        dsimp only [next]; rw [hmask]; exact flat_usize_land_mask_lt hpow hlt _
+      probeExprIdx slots keys hCap hIdx hpow hlt mask hmask k kData rfl tag next hnext mask
 
-/-- Find empty or matching slot for insertion into `FlatExprMap`. -/
+/-- Find empty or matching slot for insertion into `FlatExprMap.table`. -/
 @[specialize md] def findExprSlot (slots : @& Array Nat) (keys : @& Array (Expr md))
     (hIdx : ∀ (j : Nat) (hj : j < slots.size), slots[j]'hj ≠ 0 →
       (unpackSlotIdx (slots[j]'hj)).toNat < keys.size)
     (hpow : ∃ k, slots.size = 2 ^ k) (hlt : slots.size < USize.size)
     (mask : USize) (hmask : mask = (slots.size - 1).toUSize)
-    (k : @& Expr md) (tag : UInt64)
+    (k : @& Expr md) (kData : UInt64) (hkData : kData = k.data) (tag : UInt64)
     (slot : USize) (hslot : slot.toNat < slots.size) (fuel : USize) : USize :=
-  if hf : fuel = 0 then slots.size.toUSize
+  if hf : fuel = 0 then mask + 1
   else
     let raw := slots.uget slot hslot
     if hraw : raw = 0 then slot
@@ -562,17 +744,17 @@ decreasing_by
       if (raw.toUInt64 >>> 24) == tag then
         let idx := unpackSlotIdx raw
         have hidx : idx.toNat < keys.size := hIdx slot.toNat hslot hraw
-        if keys.uget idx hidx == k then slot
+        if exprEqWithData (keys.uget idx hidx) k kData hkData then slot
         else
           let next := (slot + 1) &&& mask
           have hnext : next.toNat < slots.size := by
             dsimp only [next]; rw [hmask]; exact flat_usize_land_mask_lt hpow hlt _
-          findExprSlot slots keys hIdx hpow hlt mask hmask k tag next hnext (fuel - 1)
+          findExprSlot slots keys hIdx hpow hlt mask hmask k kData hkData tag next hnext (fuel - 1)
       else
         let next := (slot + 1) &&& mask
         have hnext : next.toNat < slots.size := by
           dsimp only [next]; rw [hmask]; exact flat_usize_land_mask_lt hpow hlt _
-        findExprSlot slots keys hIdx hpow hlt mask hmask k tag next hnext (fuel - 1)
+        findExprSlot slots keys hIdx hpow hlt mask hmask k kData hkData tag next hnext (fuel - 1)
 termination_by fuel.toNat
 decreasing_by
   all_goals
@@ -585,17 +767,17 @@ private theorem findExprSlot_match (slots : Array Nat) (keys : Array (Expr md))
       (unpackSlotIdx (slots[j]'hj)).toNat < keys.size)
     (hpow : ∃ k, slots.size = 2 ^ k) (hlt : slots.size < USize.size)
     (mask : USize) (hmask : mask = (slots.size - 1).toUSize)
-    (k : Expr md) (tag : UInt64) :
+    (k : Expr md) (kData : UInt64) (hkData : kData = k.data) (tag : UInt64) :
     ∀ (fuelN : Nat) (fuel slot res : USize) (hslot : slot.toNat < slots.size),
       fuel.toNat = fuelN →
-      findExprSlot slots keys hIdx hpow hlt mask hmask k tag slot hslot fuel = res →
+      findExprSlot slots keys hIdx hpow hlt mask hmask k kData hkData tag slot hslot fuel = res →
       ∀ (hsLt : res.toNat < slots.size) (hnz : slots[res.toNat]'hsLt ≠ 0),
         keys[(unpackSlotIdx (slots[res.toNat]'hsLt)).toNat]'(hIdx res.toNat hsLt hnz) = k
   | 0, fuel, slot, res, hslot, hfn, hres => by
     have hf0 : fuel = 0 := USize.toNat_inj.mp hfn
     unfold findExprSlot at hres; rw [dite_eq_left hf0] at hres
     subst hres; intro hsLt _
-    rw [USize.toNat_ofNat', Nat.mod_eq_of_lt hlt] at hsLt
+    rw [flat_mask_add_one_toNat hpow hlt hmask] at hsLt
     exact absurd hsLt (Nat.lt_irrefl _)
   | fuelN + 1, fuel, slot, res, hslot, hfn, hres => by
     have hfne : fuel ≠ 0 := fun hz => by rw [hz] at hfn; simp at hfn
@@ -607,51 +789,69 @@ private theorem findExprSlot_match (slots : Array Nat) (keys : Array (Expr md))
     · simp only [Array.uget, dite_eq_right hraw] at hres
       by_cases htag : ((slots[slot.toNat]'hslot).toUInt64 >>> 24 == tag) = true
       · simp only [htag, ↓reduceIte] at hres
-        by_cases hkeq : (keys[(unpackSlotIdx (slots[slot.toNat]'hslot)).toNat]'(hIdx slot.toNat hslot hraw) == k) = true
+        by_cases hkeq : exprEqWithData (keys[(unpackSlotIdx (slots[slot.toNat]'hslot)).toNat]'(hIdx slot.toNat hslot hraw)) k kData hkData = true
         · simp only [hkeq, ↓reduceIte] at hres
-          subst hres; intro _ _; exact eq_of_beq hkeq
+          subst hres; intro _ _; exact (exprEqWithData_iff _ _ _ _).mp hkeq
         · simp only [hkeq, Bool.false_eq_true, ↓reduceIte] at hres
-          exact findExprSlot_match slots keys hIdx hpow hlt mask hmask k tag fuelN (fuel - 1) _ res _ hpred hres
+          exact findExprSlot_match slots keys hIdx hpow hlt mask hmask k kData hkData tag fuelN (fuel - 1) _ res _ hpred hres
       · simp only [htag, Bool.false_eq_true, ↓reduceIte] at hres
-        exact findExprSlot_match slots keys hIdx hpow hlt mask hmask k tag fuelN (fuel - 1) _ res _ hpred hres
+        exact findExprSlot_match slots keys hIdx hpow hlt mask hmask k kData hkData tag fuelN (fuel - 1) _ res _ hpred hres
 
-/-- Dense indexed open-addressed hash map `Expr md → Expr md` with zero
-`dummyExpr` padding, scalar-only `slots`, and dense `keys`/`vals`. -/
-structure FlatExprMap (md : Mode) where
-  slots : Array Nat
-  keys  : Array (Expr md)
-  vals  : Array (Expr md)
-  mask  : USize
-  hSz   : vals.size = keys.size ∧
-          (slots.size = 0 ∨
-            (∃ k, slots.size = 2 ^ k) ∧ slots.size < USize.size ∧
-            mask = (slots.size - 1).toUSize) ∧
-          (∀ (j : Nat) (hj : j < slots.size), slots[j]'hj ≠ 0 →
-            (unpackSlotIdx (slots[j]'hj)).toNat < keys.size)
+/-- Structural invariant for `FlatExprMap.table`. -/
+def FlatExprTableInv (slots : Array Nat) (keys vals : Array (Expr md)) (mask : USize) : Prop :=
+  vals.size = keys.size ∧
+  (∃ k, slots.size = 2 ^ k) ∧
+  slots.size < USize.size ∧
+  mask = (slots.size - 1).toUSize ∧
+  keys.size < 16777216 ∧
+  (∀ (j : Nat) (hj : j < slots.size), slots[j]'hj ≠ 0 →
+    (unpackSlotIdx (slots[j]'hj)).toNat < keys.size)
+
+/-- Small-size inline + dense indexed open-addressed hash map `Expr md → Expr md`
+with zero allocation on 0/1/2-entry caches, scalar-only `slots`, and dense `keys`/`vals`. -/
+inductive FlatExprMap (md : Mode) where
+  | empty
+  | one (k v : Expr md)
+  | two (k1 v1 k2 v2 : Expr md)
+  | table
+      (slots : Array Nat)
+      (keys  : Array (Expr md))
+      (vals  : Array (Expr md))
+      (mask  : USize)
+      (hSz   : FlatExprTableInv slots keys vals mask)
 
 namespace FlatExprMap
 
-/-- Empty `FlatExprMap` with zero heap allocation (`#[]`). -/
-def empty : FlatExprMap md :=
-  ⟨#[], #[], #[], 0, ⟨rfl, Or.inl rfl, fun _ hj => absurd hj (Nat.not_lt_zero _)⟩⟩
+instance : EmptyCollection (FlatExprMap md) := ⟨.empty⟩
+instance : Inhabited (FlatExprMap md) := ⟨.empty⟩
 
-instance : EmptyCollection (FlatExprMap md) := ⟨empty⟩
-instance : Inhabited (FlatExprMap md) := ⟨empty⟩
+@[inline] def size : (@& FlatExprMap md) → Nat
+  | .empty => 0
+  | .one _ _ => 1
+  | .two _ _ _ _ => 2
+  | .table _ keys _ _ _ => keys.size
 
-@[inline] def size (m : @& FlatExprMap md) : Nat := m.keys.size
-@[inline] def isEmpty (m : @& FlatExprMap md) : Bool := m.keys.size == 0
+@[inline] def isEmpty : (@& FlatExprMap md) → Bool
+  | .empty => true
+  | _ => false
 
-/-- Borrowed lookup in `FlatExprMap`. -/
+/-- Borrowed lookup in `FlatExprMap`. When inlined into `CoreC`, `.empty`/`.one`/`.two`
+avoid all hashing and array loads, and `.table` fuses `probeExprTable`'s unboxed `USize`
+index with `vals.uget` (zero `Option.some` allocation on hits). -/
 @[inline, specialize md] def get? (m : @& FlatExprMap md) (k : @& Expr md) : Option (Expr md) :=
-  if h0 : m.slots.size = 0 then none
-  else
-    have hne := m.hSz.2.1.resolve_left h0
-    let tag := flatExprTag k
-    let slot := tag.toUSize &&& m.mask
-    have hslot : slot.toNat < m.slots.size := by
-      dsimp only [slot]; rw [hne.2.2]; exact flat_usize_land_mask_lt hne.1 hne.2.1 _
-    probeExprGet m.slots m.keys m.vals m.hSz.1 m.hSz.2.2 hne.1 hne.2.1 m.mask hne.2.2
-      k tag slot hslot m.slots.size.toUSize
+  match m with
+  | .empty => none
+  | .one k1 v1 =>
+    if exprEqPtrFast k1 k then some v1 else none
+  | .two k1 v1 k2 v2 =>
+    match matchTwoExpr k1 k2 k with
+    | 1 => some v1
+    | 2 => some v2
+    | _ => none
+  | .table slots keys vals mask hSz =>
+    let r := probeExprTable slots keys hSz.2.2.2.2.1 hSz.2.2.2.2.2 hSz.2.1 hSz.2.2.1 mask hSz.2.2.2.1 k
+    if hr : r.1 = 0 then none
+    else some (vals.uget (r.1 - 1) (hSz.1.symm ▸ (r.2 hr).1))
 
 instance : GetElem? (FlatExprMap md) (Expr md) (Expr md) (fun _ _ => True) where
   getElem m k _ := (m.get? k).getD k
@@ -659,15 +859,62 @@ instance : GetElem? (FlatExprMap md) (Expr md) (Expr md) (fun _ _ => True) where
 
 /-- Zero-allocation `Bool` membership test in `FlatExprMap`. -/
 @[inline, specialize md] def contains (m : @& FlatExprMap md) (k : @& Expr md) : Bool :=
-  if h0 : m.slots.size = 0 then false
-  else
-    have hne := m.hSz.2.1.resolve_left h0
-    let tag := flatExprTag k
-    let slot := tag.toUSize &&& m.mask
-    have hslot : slot.toNat < m.slots.size := by
-      dsimp only [slot]; rw [hne.2.2]; exact flat_usize_land_mask_lt hne.1 hne.2.1 _
-    probeExprContains m.slots m.keys m.hSz.2.2 hne.1 hne.2.1 m.mask hne.2.2
-      k tag slot hslot m.slots.size.toUSize
+  match m with
+  | .empty => false
+  | .one k1 _ => exprEqPtrFast k1 k
+  | .two k1 _ k2 _ => matchTwoExpr k1 k2 k != 0
+  | .table slots keys _ mask hSz =>
+    (probeExprTable slots keys hSz.2.2.2.2.1 hSz.2.2.2.2.2 hSz.2.1 hSz.2.2.1 mask hSz.2.2.2.1 k).1 != 0
+
+/-- Promote a 2-entry `FlatExprMap` + new distinct `(k, v)` to a 16-slot `.table`
+with `Array.emptyWithCapacity 8` for `keys`/`vals` and direct 3-slot placement. -/
+@[specialize md] def promoteTwo (k1 v1 k2 v2 k v : Expr md) (kData : UInt64) : FlatExprMap md :=
+  let t1 := flatExprTag k1
+  let t2 := flatExprTag k2
+  let t3 := flatExprTagOfData kData
+  have hpow16 : ∃ n, 16 = 2 ^ n := ⟨4, by decide⟩
+  let s0 : USize := t1.toUSize &&& (15 : USize)
+  have hs0 : s0.toNat < 16 := flat_usize_land_mask_lt hpow16 flat_cap16_lt_usize _
+  let s1Raw : USize := t2.toUSize &&& (15 : USize)
+  let s1 : USize := if s1Raw == s0 then (s1Raw + 1) &&& (15 : USize) else s1Raw
+  have hs1 : s1.toNat < 16 := by
+    dsimp only [s1]
+    split <;> exact flat_usize_land_mask_lt hpow16 flat_cap16_lt_usize _
+  let s2Raw : USize := t3.toUSize &&& (15 : USize)
+  let s2a : USize := if s2Raw == s0 || s2Raw == s1 then (s2Raw + 1) &&& (15 : USize) else s2Raw
+  let s2 : USize := if s2a == s0 || s2a == s1 then (s2a + 1) &&& (15 : USize) else s2a
+  have hs2a : s2a.toNat < 16 := by
+    dsimp only [s2a]
+    split <;> exact flat_usize_land_mask_lt hpow16 flat_cap16_lt_usize _
+  have hs2 : s2.toNat < 16 := by
+    dsimp only [s2]
+    split
+    · exact flat_usize_land_mask_lt hpow16 flat_cap16_lt_usize _
+    · exact hs2a
+  let slots0 := Array.replicate 16 (0 : Nat)
+  let slots1 := slots0.uset s0 (packExprSlot t1 0) (by simp [slots0, hs0])
+  let slots2 := slots1.uset s1 (packExprSlot t2 1) (by simp [slots1, slots0, hs1])
+  let slots3 := slots2.uset s2 (packExprSlot t3 2) (by simp [slots2, slots1, slots0, hs2])
+  let ks := mkFlatArr3 k1 k2 k
+  let vs := mkFlatArr3 v1 v2 v
+  .table slots3 ks vs 15
+    ⟨by simp [ks, vs, mkFlatArr3_size],
+     ⟨4, by simp [slots3, slots2, slots1, slots0]⟩,
+     by simp [slots3, slots2, slots1, slots0, flat_cap16_lt_usize],
+     by simp [slots3, slots2, slots1, slots0]; rfl,
+     by simp [ks, mkFlatArr3_size],
+     fun j hj hnz => by
+       rcases uset_nat_cases slots2 s2 _ (packExprSlot t3 2) j hj with ⟨_, hv2⟩ | ⟨hj2, hv2⟩
+       · rw [hv2, unpackSlotIdx_packExpr t3 (by decide)]; simp [ks, mkFlatArr3_size]
+       · rw [hv2] at hnz ⊢
+         rcases uset_nat_cases slots1 s1 _ (packExprSlot t2 1) j hj2 with ⟨_, hv1⟩ | ⟨hj1, hv1⟩
+         · rw [hv1, unpackSlotIdx_packExpr t2 (by decide)]; simp [ks, mkFlatArr3_size]
+         · rw [hv1] at hnz ⊢
+           rcases uset_nat_cases slots0 s0 _ (packExprSlot t1 0) j hj1 with ⟨_, hv0⟩ | ⟨hj0, hv0⟩
+           · rw [hv0, unpackSlotIdx_packExpr t1 (by decide)]; simp [ks, mkFlatArr3_size]
+           · rw [hv0] at hnz
+             simp only [slots0, Array.getElem_replicate] at hnz
+             exact absurd rfl hnz⟩
 
 /-- Shared non-empty slot-insert helper for `FlatExprMap.insert`. -/
 @[inline, specialize md] def insertIntoSlots
@@ -675,13 +922,14 @@ instance : GetElem? (FlatExprMap md) (Expr md) (Expr md) (fun _ _ => True) where
     (hkv : vs.size = ks.size)
     (hpow : ∃ k, slots.size = 2 ^ k) (hlt : slots.size < USize.size)
     (hmask : mask = (slots.size - 1).toUSize)
+    (hCap : ks.size < 16777216)
     (hIdx : ∀ (j : Nat) (hj : j < slots.size), slots[j]'hj ≠ 0 →
       (unpackSlotIdx (slots[j]'hj)).toNat < ks.size)
-    (k v : Expr md) (tag : UInt64) : FlatExprMap md :=
+    (k v : Expr md) (kData : UInt64) (hkData : kData = k.data) (tag : UInt64) : FlatExprMap md :=
   let slot := tag.toUSize &&& mask
   have hslot : slot.toNat < slots.size := by
     dsimp only [slot]; rw [hmask]; exact flat_usize_land_mask_lt hpow hlt _
-  let s := findExprSlot slots ks hIdx hpow hlt mask hmask k tag slot hslot slots.size.toUSize
+  let s := findExprSlot slots ks hIdx hpow hlt mask hmask k kData hkData tag slot hslot (mask + 1)
   if hsLt : s.toNat < slots.size then
     let raw := slots.uget s hsLt
     if hraw : raw = 0 then
@@ -690,149 +938,125 @@ instance : GetElem? (FlatExprMap md) (Expr md) (Expr md) (fun _ _ => True) where
         let slots' := slots.uset s (packExprSlot tag idx) hsLt
         let ks' := ks.push k
         let vs' := vs.push v
-        ⟨slots', ks', vs', mask,
-         ⟨by simp [ks', vs', hkv],
-          Or.inr ⟨by simp [slots', hpow], by simp [slots', hlt], by simp [slots', hmask]⟩,
-          fun j hj hnz => by
-            by_cases hjs : j = s.toNat
-            · subst hjs
-              have hval : slots'[s.toNat]'hj = packExprSlot tag idx := by
-                simp [slots']
-              rw [hval, unpackSlotIdx_packExpr tag hcap]
-              simp [ks']
-            · have hj0 : j < slots.size := by simp [slots'] at hj; exact hj
-              have hval : slots'[j]'hj = slots[j]'hj0 := by
-                simp [slots', Array.getElem_set, ite_eq_right (Ne.symm hjs)]
-              rw [hval] at hnz ⊢
-              have hlt0 := hIdx j hj0 hnz
-              simp [ks']; omega⟩⟩
+        .table slots' ks' vs' mask
+          ⟨by simp [ks', vs', hkv],
+           by simp [slots', hpow],
+           by simp [slots', hlt],
+           by simp [slots', hmask],
+           by simp [ks']; omega,
+           fun j hj hnz => by
+             by_cases hjs : j = s.toNat
+             · subst hjs
+               have hval : slots'[s.toNat]'hj = packExprSlot tag idx := by
+                 simp [slots']
+               rw [hval, unpackSlotIdx_packExpr tag hcap]
+               simp [ks']
+             · have hj0 : j < slots.size := by simp [slots'] at hj; exact hj
+               have hval : slots'[j]'hj = slots[j]'hj0 := by
+                 simp [slots', Array.getElem_set, ite_eq_right (Ne.symm hjs)]
+               rw [hval] at hnz ⊢
+               have hlt0 := hIdx j hj0 hnz
+               simp [ks']; omega⟩
       else
-        ⟨slots, ks, vs, mask, ⟨hkv, Or.inr ⟨hpow, hlt, hmask⟩, hIdx⟩⟩
+        .table slots ks vs mask ⟨hkv, hpow, hlt, hmask, hCap, hIdx⟩
     else
       let idx := unpackSlotIdx raw
       have hidx : idx.toNat < ks.size := hIdx s.toNat hsLt hraw
       let vs' := vs.uset idx v (hkv.symm ▸ hidx)
-      ⟨slots, ks, vs', mask,
-       ⟨by simp [vs', hkv], Or.inr ⟨hpow, hlt, hmask⟩, hIdx⟩⟩
+      .table slots ks vs' mask ⟨by simp [vs', hkv], hpow, hlt, hmask, hCap, hIdx⟩
   else
-    ⟨slots, ks, vs, mask, ⟨hkv, Or.inr ⟨hpow, hlt, hmask⟩, hIdx⟩⟩
+    .table slots ks vs mask ⟨hkv, hpow, hlt, hmask, hCap, hIdx⟩
 
-/-- In-place insert into `FlatExprMap`: allocates 16 scalar zero slots + unique
-`#[k]`/`#[v]` on first insert, grows `slots` 2× at 50% load without touching
-`keys`/`vals`, and updates `vals` in place on key overwrite. -/
+/-- In-place insert into `FlatExprMap`: keeps 1- and 2-entry maps inline with zero
+array allocation, promotes `.two → .table` with `Array.emptyWithCapacity 8`, grows
+`slots` 2× at 50% load without touching `keys`/`vals`, and updates `vals` in place
+on key overwrite. -/
 @[specialize md] def insert (m : FlatExprMap md) (k v : Expr md) : FlatExprMap md :=
-  let ⟨slots, ks, vs, mask, hSz⟩ := m
-  let tag := flatExprTag k
-  if h0 : slots.size = 0 then
-    let newSlots := Array.replicate 16 (0 : Nat)
-    let slot := tag.toUSize &&& (15 : USize)
-    have hpow16 : ∃ n, 16 = 2 ^ n := ⟨4, by decide⟩
-    have hslot : slot.toNat < 16 := flat_usize_land_mask_lt hpow16 flat_cap16_lt_usize _
-    let newSlots' := newSlots.uset slot (packExprSlot tag 0) (by simp [newSlots, hslot])
-    ⟨newSlots', #[k], #[v], 15,
-     ⟨rfl,
-      Or.inr ⟨⟨4, by simp [newSlots', newSlots]⟩, by simp [newSlots', newSlots, flat_cap16_lt_usize],
-        by simp [newSlots', newSlots]; rfl⟩,
-      fun j hj hnz => by
-        by_cases hjs : j = slot.toNat
-        · subst hjs
-          have hval : newSlots'[slot.toNat]'hj = packExprSlot tag 0 := by
-            simp [newSlots']
-          rw [hval, unpackSlotIdx_packExpr tag (by decide)]
-          simp
-        · simp only [newSlots', newSlots, Array.uset, Array.getElem_set, ite_eq_right (Ne.symm hjs),
-            Array.getElem_replicate] at hnz
-          exact absurd rfl hnz⟩⟩
-  else
-    have hne := hSz.2.1.resolve_left h0
+  match m with
+  | .empty => .one k v
+  | .one k1 v1 =>
+    if exprEqPtrFast k1 k then .one k1 v
+    else .two k1 v1 k v
+  | .two k1 v1 k2 v2 =>
+    let kData := k.data
+    if exprEqWithData k1 k kData rfl then .two k1 v k2 v2
+    else if exprEqWithData k2 k kData rfl then .two k1 v1 k2 v
+    else promoteTwo k1 v1 k2 v2 k v kData
+  | .table slots ks vs mask hSz =>
+    let kData := k.data
+    let tag := flatExprTagOfData kData
     if hgrow : 2 * (ks.size + 1) ≥ slots.size ∧ slots.size * 2 < USize.size then
       let newCap := slots.size * 2
       have hpow2 : ∃ n, newCap = 2 ^ n := by
-        obtain ⟨n, hn⟩ := hne.1
+        obtain ⟨n, hn⟩ := hSz.2.1
         exact ⟨n + 1, by dsimp only [newCap]; rw [hn, Nat.pow_succ]⟩
       let newMask := (newCap - 1).toUSize
       let rehashed := rehashSlotsLoop 24 slots newCap hpow2 hgrow.2 newMask rfl 0
         (Array.replicate newCap 0) Array.size_replicate
       have hIdxN : ∀ (j : Nat) (hj : j < rehashed.1.size), rehashed.1[j]'hj ≠ 0 →
           (unpackSlotIdx (rehashed.1[j]'hj)).toNat < ks.size :=
-        rehashSlotsLoop_preserves_idx 24 slots newCap hpow2 hgrow.2 newMask rfl hSz.2.2
+        rehashSlotsLoop_preserves_idx 24 slots newCap hpow2 hgrow.2 newMask rfl hSz.2.2.2.2.2
       insertIntoSlots rehashed.1 ks vs newMask hSz.1
         (rehashed.2.symm ▸ hpow2) (rehashed.2.symm ▸ hgrow.2)
-        (by rw [rehashed.2]) hIdxN k v tag
+        (by rw [rehashed.2]) hSz.2.2.2.2.1 hIdxN k v kData rfl tag
     else
-      insertIntoSlots slots ks vs mask hSz.1 hne.1 hne.2.1 hne.2.2 hSz.2.2 k v tag
+      insertIntoSlots slots ks vs mask hSz.1 hSz.2.1 hSz.2.2.1 hSz.2.2.2.1
+        hSz.2.2.2.2.1 hSz.2.2.2.2.2 k v kData rfl tag
 
 /-- Dense membership in `FlatExprMap` (soundness interface for `CSOK`/`StateClosed`). -/
-def Mem (m : FlatExprMap md) (k v : Expr md) : Prop :=
-  ∃ (i : Nat) (hi : i < m.keys.size),
-    m.keys[i]'hi = k ∧ m.vals[i]'(m.hSz.1 ▸ hi) = v
+def Mem : FlatExprMap md → Expr md → Expr md → Prop
+  | .empty, _, _ => False
+  | .one k1 v1, k, v => k1 = k ∧ v1 = v
+  | .two k1 v1 k2 v2, k, v => (k1 = k ∧ v1 = v) ∨ (k2 = k ∧ v2 = v)
+  | .table _ keys vals _ hSz, k, v =>
+    ∃ (i : Nat) (hi : i < keys.size),
+      keys[i]'hi = k ∧ vals[i]'(hSz.1 ▸ hi) = v
 
-theorem not_mem_empty {k v : Expr md} : ¬ ({} : FlatExprMap md).Mem k v := by
-  rintro ⟨i, hi, -⟩; exact Nat.not_lt_zero i hi
+theorem not_mem_empty {k v : Expr md} : ¬ ({} : FlatExprMap md).Mem k v := id
 
-@[simp] theorem mem_empty_iff (k v : Expr md) : (∅ : FlatExprMap md).Mem k v ↔ False :=
-  ⟨not_mem_empty, False.elim⟩
+@[simp] theorem mem_empty_iff (k v : Expr md) : (∅ : FlatExprMap md).Mem k v ↔ False := Iff.rfl
 
-@[simp] theorem mem_empty_iff' (k v : Expr md) : (FlatExprMap.empty : FlatExprMap md).Mem k v ↔ False :=
-  ⟨not_mem_empty, False.elim⟩
+@[simp] theorem mem_empty_iff' (k v : Expr md) : (FlatExprMap.empty : FlatExprMap md).Mem k v ↔ False := Iff.rfl
 
 @[simp] theorem getElem?_empty (k : Expr md) : (∅ : FlatExprMap md)[k]? = none := rfl
 
 @[simp] theorem getElem?_empty' (k : Expr md) : (FlatExprMap.empty : FlatExprMap md)[k]? = none := rfl
 
-private theorem probeExprGet_some_mem (slots : Array Nat) (keys vals : Array (Expr md))
-    (hkv : vals.size = keys.size)
-    (hIdx : ∀ (j : Nat) (hj : j < slots.size), slots[j]'hj ≠ 0 →
-      (unpackSlotIdx (slots[j]'hj)).toNat < keys.size)
-    (hpow : ∃ k, slots.size = 2 ^ k) (hlt : slots.size < USize.size)
-    (mask : USize) (hmask : mask = (slots.size - 1).toUSize)
-    (k : Expr md) (tag : UInt64) :
-    ∀ (fuelN : Nat) (fuel slot : USize) (hslot : slot.toNat < slots.size) (v : Expr md),
-      fuel.toNat = fuelN →
-      probeExprGet slots keys vals hkv hIdx hpow hlt mask hmask k tag slot hslot fuel = some v →
-      ∃ (i : Nat) (hi : i < keys.size), keys[i]'hi = k ∧ vals[i]'(hkv ▸ hi) = v
-  | 0, fuel, slot, hslot, v, hfn, hres => by
-    have hf0 : fuel = 0 := USize.toNat_inj.mp hfn
-    unfold probeExprGet at hres; rw [dite_eq_left hf0] at hres; exact nomatch hres
-  | fuelN + 1, fuel, slot, hslot, v, hfn, hres => by
-    have hfne : fuel ≠ 0 := fun hz => by rw [hz] at hfn; simp at hfn
-    have hpred : (fuel - 1).toNat = fuelN := by rw [flat_usize_toNat_sub_one hfne, hfn]; omega
-    unfold probeExprGet at hres; rw [dite_eq_right hfne] at hres; dsimp only at hres
-    by_cases hraw : slots[slot.toNat]'hslot = 0
-    · simp only [Array.uget, dite_eq_left hraw] at hres; exact nomatch hres
-    · simp only [Array.uget, dite_eq_right hraw] at hres
-      by_cases htag : ((slots[slot.toNat]'hslot).toUInt64 >>> 24 == tag) = true
-      · simp only [htag, ↓reduceIte] at hres
-        by_cases hkeq : (keys[(unpackSlotIdx (slots[slot.toNat]'hslot)).toNat]'(hIdx slot.toNat hslot hraw) == k) = true
-        · simp only [hkeq, ↓reduceIte] at hres
-          injection hres with hv
-          exact ⟨(unpackSlotIdx (slots[slot.toNat]'hslot)).toNat, hIdx slot.toNat hslot hraw,
-            eq_of_beq hkeq, hv⟩
-        · simp only [hkeq, Bool.false_eq_true, ↓reduceIte] at hres
-          exact probeExprGet_some_mem slots keys vals hkv hIdx hpow hlt mask hmask k tag
-            fuelN (fuel - 1) _ _ v hpred hres
-      · simp only [htag, Bool.false_eq_true, ↓reduceIte] at hres
-        exact probeExprGet_some_mem slots keys vals hkv hIdx hpow hlt mask hmask k tag
-          fuelN (fuel - 1) _ _ v hpred hres
-
 theorem mem_of_get? {m : FlatExprMap md} {k v : Expr md} (h : m[k]? = some v) : m.Mem k v := by
   change m.get? k = some v at h
-  unfold get? at h
-  by_cases h0 : m.slots.size = 0
-  · rw [dite_eq_left h0] at h; exact nomatch h
-  · rw [dite_eq_right h0] at h
-    exact probeExprGet_some_mem m.slots m.keys m.vals m.hSz.1 m.hSz.2.2 _ _ m.mask _ k
-      (flatExprTag k) m.slots.size.toUSize.toNat m.slots.size.toUSize _ _ v rfl h
+  cases m with
+  | empty => exact nomatch h
+  | one k1 v1 =>
+    unfold get? at h; dsimp only at h
+    by_cases heq : exprEqPtrFast k1 k = true
+    · rw [ite_eq_left heq] at h; injection h with hv
+      exact ⟨(exprEqPtrFast_iff k1 k).mp heq, hv⟩
+    · rw [ite_eq_right heq] at h; exact nomatch h
+  | two k1 v1 k2 v2 =>
+    unfold get? at h; dsimp only at h
+    split at h
+    · rename_i hm; injection h with hv; exact Or.inl ⟨matchTwoExpr_eq_1 hm, hv⟩
+    · rename_i hm; injection h with hv; exact Or.inr ⟨matchTwoExpr_eq_2 hm, hv⟩
+    · exact nomatch h
+  | table slots keys vals mask hSz =>
+    unfold get? at h; dsimp only at h
+    split at h
+    · exact nomatch h
+    · rename_i hr
+      injection h with hv
+      exact ⟨_, (probeExprTable slots keys hSz.2.2.2.2.1 hSz.2.2.2.2.2 hSz.2.1 hSz.2.2.1 mask hSz.2.2.2.1 k |>.2 hr).1,
+        (probeExprTable slots keys hSz.2.2.2.2.1 hSz.2.2.2.2.2 hSz.2.1 hSz.2.2.1 mask hSz.2.2.2.1 k |>.2 hr).2, hv⟩
 
 private theorem insertIntoSlots_mem
     (slots : Array Nat) (ks vs : Array (Expr md)) (mask : USize)
     (hkv : vs.size = ks.size)
     (hpow : ∃ k, slots.size = 2 ^ k) (hlt : slots.size < USize.size)
     (hmask : mask = (slots.size - 1).toUSize)
+    (hCap : ks.size < 16777216)
     (hIdx : ∀ (j : Nat) (hj : j < slots.size), slots[j]'hj ≠ 0 →
       (unpackSlotIdx (slots[j]'hj)).toNat < ks.size)
-    {k v x y : Expr md} (tag : UInt64)
-    (h : (insertIntoSlots slots ks vs mask hkv hpow hlt hmask hIdx k v tag).Mem x y) :
+    {k v x y : Expr md} (kData : UInt64) (hkData : kData = k.data) (tag : UInt64)
+    (h : (insertIntoSlots slots ks vs mask hkv hpow hlt hmask hCap hIdx k v kData hkData tag).Mem x y) :
     (x = k ∧ y = v) ∨ ∃ (i : Nat) (hi : i < ks.size), ks[i]'hi = x ∧ vs[i]'(hkv ▸ hi) = y := by
   unfold insertIntoSlots at h
   dsimp only at h
@@ -843,7 +1067,6 @@ private theorem insertIntoSlots_mem
       split at h
       · rename_i hcap
         obtain ⟨i, hi, hkx, hvy⟩ := h
-        dsimp only at hi hkx hvy
         rw [Array.size_push] at hi
         by_cases his : i < ks.size
         · rw [Array.getElem_push_lt his] at hkx
@@ -857,13 +1080,12 @@ private theorem insertIntoSlots_mem
           exact Or.inl ⟨hkx.symm, hvy'.symm⟩
       · exact Or.inr h
     · rename_i hraw
-      have hkeq := findExprSlot_match slots ks hIdx hpow hlt mask hmask k tag
-        slots.size.toUSize.toNat slots.size.toUSize _ _ _ rfl rfl hsLt hraw
+      have hkeq := findExprSlot_match slots ks hIdx hpow hlt mask hmask k kData hkData tag
+        (mask + 1).toNat (mask + 1) _ _ _ rfl rfl hsLt hraw
       obtain ⟨i, hi, hkx, hvy⟩ := h
-      dsimp only at hi hkx hvy
-      by_cases hidx : i = (unpackSlotIdx (slots[(findExprSlot slots ks hIdx hpow hlt mask hmask k tag
+      by_cases hidx : i = (unpackSlotIdx (slots[(findExprSlot slots ks hIdx hpow hlt mask hmask k kData hkData tag
           (tag.toUSize &&& mask) (by rw [hmask]; exact flat_usize_land_mask_lt hpow hlt _)
-          slots.size.toUSize).toNat]'hsLt)).toNat
+          (mask + 1)).toNat]'hsLt)).toNat
       · subst hidx
         simp only [Array.uset, Array.uget, Array.getElem_set, ↓reduceIte] at hvy
         rw [hkeq] at hkx
@@ -874,32 +1096,71 @@ private theorem insertIntoSlots_mem
 
 theorem mem_insert {m : FlatExprMap md} {k v x y : Expr md}
     (h : (m.insert k v).Mem x y) : (x = k ∧ y = v) ∨ m.Mem x y := by
-  rcases m with ⟨slots, ks, vs, mask, hSz⟩
-  unfold insert at h
-  dsimp only at h
-  by_cases h0 : slots.size = 0
-  · rw [dite_eq_left h0] at h
-    obtain ⟨i, hi, hkx, hvy⟩ := h
-    dsimp only at hi hkx hvy
-    have hi0 : i = 0 := by simp at hi; omega
-    subst hi0
-    exact Or.inl ⟨hkx.symm, hvy.symm⟩
-  · rw [dite_eq_right h0] at h
+  cases m with
+  | empty =>
+    exact Or.inl ⟨h.1.symm, h.2.symm⟩
+  | one k1 v1 =>
+    unfold insert at h; dsimp only at h
+    by_cases heq : exprEqPtrFast k1 k = true
+    · rw [ite_eq_left heq] at h
+      have hk1 : k1 = k := (exprEqPtrFast_iff k1 k).mp heq
+      exact Or.inl ⟨(hk1.symm.trans h.1).symm, h.2.symm⟩
+    · rw [ite_eq_right heq] at h
+      rcases h with h1 | h2
+      · exact Or.inr h1
+      · exact Or.inl ⟨h2.1.symm, h2.2.symm⟩
+  | two k1 v1 k2 v2 =>
+    unfold insert at h; dsimp only at h
+    by_cases h1 : exprEqWithData k1 k k.data rfl = true
+    · rw [ite_eq_left h1] at h
+      have hk1 : k1 = k := (exprEqWithData_iff k1 k k.data rfl).mp h1
+      rcases h with ha | hb
+      · exact Or.inl ⟨(hk1.symm.trans ha.1).symm, ha.2.symm⟩
+      · exact Or.inr (Or.inr hb)
+    · rw [ite_eq_right h1] at h
+      by_cases h2 : exprEqWithData k2 k k.data rfl = true
+      · rw [ite_eq_left h2] at h
+        have hk2 : k2 = k := (exprEqWithData_iff k2 k k.data rfl).mp h2
+        rcases h with ha | hb
+        · exact Or.inr (Or.inl ha)
+        · exact Or.inl ⟨(hk2.symm.trans hb.1).symm, hb.2.symm⟩
+      · rw [ite_eq_right h2] at h
+        unfold promoteTwo at h
+        obtain ⟨i, hi, hkx, hvy⟩ := h
+        rw [mkFlatArr3_size] at hi
+        match i with
+        | 0 =>
+          rw [mkFlatArr3_getElem_0] at hkx hvy
+          exact Or.inr (Or.inl ⟨hkx, hvy⟩)
+        | 1 =>
+          rw [mkFlatArr3_getElem_1] at hkx hvy
+          exact Or.inr (Or.inr ⟨hkx, hvy⟩)
+        | 2 =>
+          rw [mkFlatArr3_getElem_2] at hkx hvy
+          exact Or.inl ⟨hkx.symm, hvy.symm⟩
+        | _ + 3 => omega
+  | table slots ks vs mask hSz =>
+    unfold insert at h; dsimp only at h
     by_cases hgrow : 2 * (ks.size + 1) ≥ slots.size ∧ slots.size * 2 < USize.size
     · rw [dite_eq_left hgrow] at h
-      exact insertIntoSlots_mem _ ks vs _ hSz.1 _ _ _ _ (flatExprTag k) h
+      exact insertIntoSlots_mem _ ks vs _ hSz.1 _ _ _ hSz.2.2.2.2.1 _ k.data rfl (flatExprTagOfData k.data) h
     · rw [dite_eq_right hgrow] at h
-      exact insertIntoSlots_mem slots ks vs mask hSz.1 _ _ _ hSz.2.2 (flatExprTag k) h
+      exact insertIntoSlots_mem slots ks vs mask hSz.1 hSz.2.1 hSz.2.2.1 hSz.2.2.2.1
+        hSz.2.2.2.2.1 hSz.2.2.2.2.2 k.data rfl (flatExprTagOfData k.data) h
 
 end FlatExprMap
 
 /-! ### Dense indexed bit-packed `FlatDefeqMap` (Bool stored in bit 24 of `slots`) -/
 
-/-- 32-bit mixed hash tag for `FlatDefeqMap` (`< 2^32`). -/
-@[inline] def flatDefeqTag (a b : @& Expr md) : UInt64 :=
-  let h := mixHash (hash a) (hash b)
+/-- 32-bit mixed hash tag from preloaded `(aData, bData)` words (`< 2^32`). -/
+@[inline] def flatDefeqTagOfData (aData bData : UInt64) : UInt64 :=
+  let h := mixHash (aData >>> 32) (bData >>> 32)
   let x := h ^^^ (h >>> 32)
   (x ^^^ (x >>> 16)) &&& 0xFFFFFFFF
+
+/-- 32-bit mixed hash tag for `FlatDefeqMap` (`< 2^32`). -/
+@[inline] def flatDefeqTag (a b : @& Expr md) : UInt64 :=
+  flatDefeqTagOfData a.data b.data
 
 /-- Pack `(tag, v, idx)` into an unboxed scalar `Nat < 2^57`:
 bits `25..56` = 32-bit hash tag, bit `24` = `v`, bits `0..23` = `idx + 1`. -/
@@ -968,14 +1229,46 @@ theorem unpackDefeqVal_packDefeq (tag : UInt64) (v : Bool) {idx : Nat} (hidx : i
       · simp [hi]
     simp [h1]
 
-/-- Zero-allocation `UInt8` lookup loop in `FlatDefeqMap` (`0`=miss, `1`=false, `2`=true). -/
+/-- Probe a 2-entry inline `FlatDefeqMap` (`0` = miss, `1` = `false`, `2` = `true`),
+loading `a.data` and `b.data` once each. -/
+@[specialize md] def getTwoDefeq (a1 b1 : @& Expr md) (v1 : Bool)
+    (a2 b2 : @& Expr md) (v2 : Bool) (a b : @& Expr md) : UInt8 :=
+  let aData := a.data
+  let bData := b.data
+  if exprEqWithData a1 a aData rfl && exprEqWithData b1 b bData rfl then
+    if v1 then 2 else 1
+  else if exprEqWithData a2 a aData rfl && exprEqWithData b2 b bData rfl then
+    if v2 then 2 else 1
+  else 0
+
+private theorem getTwoDefeq_hit {a1 b1 a2 b2 a b : Expr md} {v1 v2 r : Bool}
+    (h : (match getTwoDefeq a1 b1 v1 a2 b2 v2 a b with
+          | 2 => some true | 1 => some false | _ => none) = some r) :
+    (a1 = a ∧ b1 = b ∧ v1 = r) ∨ (a2 = a ∧ b2 = b ∧ v2 = r) := by
+  unfold getTwoDefeq at h; dsimp only at h
+  by_cases h1 : (exprEqWithData a1 a a.data rfl && exprEqWithData b1 b b.data rfl) = true
+  · rw [ite_eq_left h1] at h
+    obtain ⟨ha, hb⟩ := Bool.and_eq_true_iff.mp h1
+    cases v1 <;> simp at h <;> exact Or.inl ⟨(exprEqWithData_iff _ _ _ _).mp ha,
+      (exprEqWithData_iff _ _ _ _).mp hb, h.symm⟩
+  · rw [ite_eq_right h1] at h
+    by_cases h2 : (exprEqWithData a2 a a.data rfl && exprEqWithData b2 b b.data rfl) = true
+    · rw [ite_eq_left h2] at h
+      obtain ⟨ha, hb⟩ := Bool.and_eq_true_iff.mp h2
+      cases v2 <;> simp at h <;> exact Or.inr ⟨(exprEqWithData_iff _ _ _ _).mp ha,
+        (exprEqWithData_iff _ _ _ _).mp hb, h.symm⟩
+    · rw [ite_eq_right h2] at h; exact nomatch h
+
+/-- Zero-allocation `UInt8` lookup loop in `FlatDefeqMap.table`
+(`0`=miss, `1`=false, `2`=true), reusing preloaded `aData = a.data` and `bData = b.data`. -/
 @[specialize md] def probeDefeqGet (slots : @& Array Nat) (keysA keysB : @& Array (Expr md))
     (hkb : keysB.size = keysA.size)
     (hIdx : ∀ (j : Nat) (hj : j < slots.size), slots[j]'hj ≠ 0 →
       (unpackSlotIdx (slots[j]'hj)).toNat < keysA.size)
     (hpow : ∃ k, slots.size = 2 ^ k) (hlt : slots.size < USize.size)
     (mask : USize) (hmask : mask = (slots.size - 1).toUSize)
-    (a b : @& Expr md) (tag : UInt64)
+    (a b : @& Expr md) (aData bData : UInt64) (haData : aData = a.data) (hbData : bData = b.data)
+    (tag : UInt64)
     (slot : USize) (hslot : slot.toNat < slots.size) (fuel : USize) : UInt8 :=
   if hf : fuel = 0 then 0
   else
@@ -985,18 +1278,21 @@ theorem unpackDefeqVal_packDefeq (tag : UInt64) (v : Bool) {idx : Nat} (hidx : i
       if (raw.toUInt64 >>> 25) == tag then
         let idx := unpackSlotIdx raw
         have hidx : idx.toNat < keysA.size := hIdx slot.toNat hslot hraw
-        if keysA.uget idx hidx == a && keysB.uget idx (hkb.symm ▸ hidx) == b then
+        if exprEqWithData (keysA.uget idx hidx) a aData haData &&
+           exprEqWithData (keysB.uget idx (hkb.symm ▸ hidx)) b bData hbData then
           if unpackDefeqVal raw then 2 else 1
         else
           let next := (slot + 1) &&& mask
           have hnext : next.toNat < slots.size := by
             dsimp only [next]; rw [hmask]; exact flat_usize_land_mask_lt hpow hlt _
-          probeDefeqGet slots keysA keysB hkb hIdx hpow hlt mask hmask a b tag next hnext (fuel - 1)
+          probeDefeqGet slots keysA keysB hkb hIdx hpow hlt mask hmask
+            a b aData bData haData hbData tag next hnext (fuel - 1)
       else
         let next := (slot + 1) &&& mask
         have hnext : next.toNat < slots.size := by
           dsimp only [next]; rw [hmask]; exact flat_usize_land_mask_lt hpow hlt _
-        probeDefeqGet slots keysA keysB hkb hIdx hpow hlt mask hmask a b tag next hnext (fuel - 1)
+        probeDefeqGet slots keysA keysB hkb hIdx hpow hlt mask hmask
+          a b aData bData haData hbData tag next hnext (fuel - 1)
 termination_by fuel.toNat
 decreasing_by
   all_goals
@@ -1004,16 +1300,54 @@ decreasing_by
     have hpos : 0 < fuel.toNat := Nat.pos_of_ne_zero (fun hz => hf (USize.toNat_inj.mp hz))
     omega
 
-/-- Find empty or matching slot for insertion into `FlatDefeqMap`. -/
+/-- Register-friendly 6-argument `.table` probe entry for `FlatDefeqMap` with
+probe 0 unrolled (loads `a.data` and `b.data` once each, zero stack spills). -/
+@[specialize md] def probeDefeqTable (slots : @& Array Nat) (keysA keysB : @& Array (Expr md))
+    (hkb : keysB.size = keysA.size)
+    (hIdx : ∀ (j : Nat) (hj : j < slots.size), slots[j]'hj ≠ 0 →
+      (unpackSlotIdx (slots[j]'hj)).toNat < keysA.size)
+    (hpow : ∃ k, slots.size = 2 ^ k) (hlt : slots.size < USize.size)
+    (mask : USize) (hmask : mask = (slots.size - 1).toUSize)
+    (a b : @& Expr md) : UInt8 :=
+  let aData := a.data
+  let bData := b.data
+  let tag := flatDefeqTagOfData aData bData
+  let slot := tag.toUSize &&& mask
+  have hslot : slot.toNat < slots.size := by
+    dsimp only [slot]; rw [hmask]; exact flat_usize_land_mask_lt hpow hlt _
+  let raw := slots.uget slot hslot
+  if hraw : raw = 0 then 0
+  else
+    if (raw.toUInt64 >>> 25) == tag then
+      let idx := unpackSlotIdx raw
+      have hidx : idx.toNat < keysA.size := hIdx slot.toNat hslot hraw
+      if exprEqWithData (keysA.uget idx hidx) a aData rfl &&
+         exprEqWithData (keysB.uget idx (hkb.symm ▸ hidx)) b bData rfl then
+        if unpackDefeqVal raw then 2 else 1
+      else
+        let next := (slot + 1) &&& mask
+        have hnext : next.toNat < slots.size := by
+          dsimp only [next]; rw [hmask]; exact flat_usize_land_mask_lt hpow hlt _
+        probeDefeqGet slots keysA keysB hkb hIdx hpow hlt mask hmask
+          a b aData bData rfl rfl tag next hnext mask
+    else
+      let next := (slot + 1) &&& mask
+      have hnext : next.toNat < slots.size := by
+        dsimp only [next]; rw [hmask]; exact flat_usize_land_mask_lt hpow hlt _
+      probeDefeqGet slots keysA keysB hkb hIdx hpow hlt mask hmask
+        a b aData bData rfl rfl tag next hnext mask
+
+/-- Find empty or matching slot for insertion into `FlatDefeqMap.table`. -/
 @[specialize md] def findDefeqSlot (slots : @& Array Nat) (keysA keysB : @& Array (Expr md))
     (hkb : keysB.size = keysA.size)
     (hIdx : ∀ (j : Nat) (hj : j < slots.size), slots[j]'hj ≠ 0 →
       (unpackSlotIdx (slots[j]'hj)).toNat < keysA.size)
     (hpow : ∃ k, slots.size = 2 ^ k) (hlt : slots.size < USize.size)
     (mask : USize) (hmask : mask = (slots.size - 1).toUSize)
-    (a b : @& Expr md) (tag : UInt64)
+    (a b : @& Expr md) (aData bData : UInt64) (haData : aData = a.data) (hbData : bData = b.data)
+    (tag : UInt64)
     (slot : USize) (hslot : slot.toNat < slots.size) (fuel : USize) : USize :=
-  if hf : fuel = 0 then slots.size.toUSize
+  if hf : fuel = 0 then mask + 1
   else
     let raw := slots.uget slot hslot
     if hraw : raw = 0 then slot
@@ -1021,17 +1355,20 @@ decreasing_by
       if (raw.toUInt64 >>> 25) == tag then
         let idx := unpackSlotIdx raw
         have hidx : idx.toNat < keysA.size := hIdx slot.toNat hslot hraw
-        if keysA.uget idx hidx == a && keysB.uget idx (hkb.symm ▸ hidx) == b then slot
+        if exprEqWithData (keysA.uget idx hidx) a aData haData &&
+           exprEqWithData (keysB.uget idx (hkb.symm ▸ hidx)) b bData hbData then slot
         else
           let next := (slot + 1) &&& mask
           have hnext : next.toNat < slots.size := by
             dsimp only [next]; rw [hmask]; exact flat_usize_land_mask_lt hpow hlt _
-          findDefeqSlot slots keysA keysB hkb hIdx hpow hlt mask hmask a b tag next hnext (fuel - 1)
+          findDefeqSlot slots keysA keysB hkb hIdx hpow hlt mask hmask
+            a b aData bData haData hbData tag next hnext (fuel - 1)
       else
         let next := (slot + 1) &&& mask
         have hnext : next.toNat < slots.size := by
           dsimp only [next]; rw [hmask]; exact flat_usize_land_mask_lt hpow hlt _
-        findDefeqSlot slots keysA keysB hkb hIdx hpow hlt mask hmask a b tag next hnext (fuel - 1)
+        findDefeqSlot slots keysA keysB hkb hIdx hpow hlt mask hmask
+          a b aData bData haData hbData tag next hnext (fuel - 1)
 termination_by fuel.toNat
 decreasing_by
   all_goals
@@ -1045,10 +1382,12 @@ private theorem findDefeqSlot_match (slots : Array Nat) (keysA keysB : Array (Ex
       (unpackSlotIdx (slots[j]'hj)).toNat < keysA.size)
     (hpow : ∃ k, slots.size = 2 ^ k) (hlt : slots.size < USize.size)
     (mask : USize) (hmask : mask = (slots.size - 1).toUSize)
-    (a b : Expr md) (tag : UInt64) :
+    (a b : Expr md) (aData bData : UInt64) (haData : aData = a.data) (hbData : bData = b.data)
+    (tag : UInt64) :
     ∀ (fuelN : Nat) (fuel slot res : USize) (hslot : slot.toNat < slots.size),
       fuel.toNat = fuelN →
-      findDefeqSlot slots keysA keysB hkb hIdx hpow hlt mask hmask a b tag slot hslot fuel = res →
+      findDefeqSlot slots keysA keysB hkb hIdx hpow hlt mask hmask
+        a b aData bData haData hbData tag slot hslot fuel = res →
       ∀ (hsLt : res.toNat < slots.size) (hnz : slots[res.toNat]'hsLt ≠ 0),
         keysA[(unpackSlotIdx (slots[res.toNat]'hsLt)).toNat]'(hIdx res.toNat hsLt hnz) = a ∧
         keysB[(unpackSlotIdx (slots[res.toNat]'hsLt)).toNat]'(hkb ▸ hIdx res.toNat hsLt hnz) = b
@@ -1056,7 +1395,7 @@ private theorem findDefeqSlot_match (slots : Array Nat) (keysA keysB : Array (Ex
     have hf0 : fuel = 0 := USize.toNat_inj.mp hfn
     unfold findDefeqSlot at hres; rw [dite_eq_left hf0] at hres
     subst hres; intro hsLt _
-    rw [USize.toNat_ofNat', Nat.mod_eq_of_lt hlt] at hsLt
+    rw [flat_mask_add_one_toNat hpow hlt hmask] at hsLt
     exact absurd hsLt (Nat.lt_irrefl _)
   | fuelN + 1, fuel, slot, res, hslot, hfn, hres => by
     have hfne : fuel ≠ 0 := fun hz => by rw [hz] at hfn; simp at hfn
@@ -1068,53 +1407,69 @@ private theorem findDefeqSlot_match (slots : Array Nat) (keysA keysB : Array (Ex
     · simp only [Array.uget, dite_eq_right hraw] at hres
       by_cases htag : ((slots[slot.toNat]'hslot).toUInt64 >>> 25 == tag) = true
       · simp only [htag, ↓reduceIte] at hres
-        by_cases hkeq : ((keysA[(unpackSlotIdx (slots[slot.toNat]'hslot)).toNat]'(hIdx slot.toNat hslot hraw) == a) &&
-            (keysB[(unpackSlotIdx (slots[slot.toNat]'hslot)).toNat]'(hkb ▸ hIdx slot.toNat hslot hraw) == b)) = true
+        by_cases hkeq : (exprEqWithData (keysA[(unpackSlotIdx (slots[slot.toNat]'hslot)).toNat]'(hIdx slot.toNat hslot hraw)) a aData haData &&
+            exprEqWithData (keysB[(unpackSlotIdx (slots[slot.toNat]'hslot)).toNat]'(hkb ▸ hIdx slot.toNat hslot hraw)) b bData hbData) = true
         · simp only [hkeq, ↓reduceIte] at hres
           subst hres; intro _ _
           obtain ⟨ha, hb⟩ := Bool.and_eq_true_iff.mp hkeq
-          exact ⟨eq_of_beq ha, eq_of_beq hb⟩
+          exact ⟨(exprEqWithData_iff _ _ _ _).mp ha, (exprEqWithData_iff _ _ _ _).mp hb⟩
         · simp only [hkeq, Bool.false_eq_true, ↓reduceIte] at hres
-          exact findDefeqSlot_match slots keysA keysB hkb hIdx hpow hlt mask hmask a b tag fuelN (fuel - 1) _ res _ hpred hres
+          exact findDefeqSlot_match slots keysA keysB hkb hIdx hpow hlt mask hmask
+            a b aData bData haData hbData tag fuelN (fuel - 1) _ res _ hpred hres
       · simp only [htag, Bool.false_eq_true, ↓reduceIte] at hres
-        exact findDefeqSlot_match slots keysA keysB hkb hIdx hpow hlt mask hmask a b tag fuelN (fuel - 1) _ res _ hpred hres
+        exact findDefeqSlot_match slots keysA keysB hkb hIdx hpow hlt mask hmask
+          a b aData bData haData hbData tag fuelN (fuel - 1) _ res _ hpred hres
 
-/-- Dense indexed bit-packed open-addressed hash map `(Expr md × Expr md) → Bool`
-with zero `Prod` allocation, zero `dummyExpr` padding, and scalar-only `slots`. -/
-structure FlatDefeqMap (md : Mode) where
-  slots : Array Nat
-  keysA : Array (Expr md)
-  keysB : Array (Expr md)
-  mask  : USize
-  hSz   : keysB.size = keysA.size ∧
-          (slots.size = 0 ∨
-            (∃ k, slots.size = 2 ^ k) ∧ slots.size < USize.size ∧
-            mask = (slots.size - 1).toUSize) ∧
-          (∀ (j : Nat) (hj : j < slots.size), slots[j]'hj ≠ 0 →
-            (unpackSlotIdx (slots[j]'hj)).toNat < keysA.size)
+/-- Structural invariant for `FlatDefeqMap.table`. -/
+def FlatDefeqTableInv (slots : Array Nat) (keysA keysB : Array (Expr md)) (mask : USize) : Prop :=
+  keysB.size = keysA.size ∧
+  (∃ k, slots.size = 2 ^ k) ∧
+  slots.size < USize.size ∧
+  mask = (slots.size - 1).toUSize ∧
+  (∀ (j : Nat) (hj : j < slots.size), slots[j]'hj ≠ 0 →
+    (unpackSlotIdx (slots[j]'hj)).toNat < keysA.size)
+
+/-- Small-size inline + dense indexed bit-packed open-addressed hash map
+`(Expr md × Expr md) → Bool` with zero `Prod` allocation, zero array allocation
+on 0/1/2-entry caches, and scalar-only `slots`. -/
+inductive FlatDefeqMap (md : Mode) where
+  | empty
+  | one (a b : Expr md) (v : Bool)
+  | two (a1 b1 : Expr md) (v1 : Bool) (a2 b2 : Expr md) (v2 : Bool)
+  | table
+      (slots : Array Nat)
+      (keysA : Array (Expr md))
+      (keysB : Array (Expr md))
+      (mask  : USize)
+      (hSz   : FlatDefeqTableInv slots keysA keysB mask)
 
 namespace FlatDefeqMap
 
-def empty : FlatDefeqMap md :=
-  ⟨#[], #[], #[], 0, ⟨rfl, Or.inl rfl, fun _ hj => absurd hj (Nat.not_lt_zero _)⟩⟩
+instance : EmptyCollection (FlatDefeqMap md) := ⟨.empty⟩
+instance : Inhabited (FlatDefeqMap md) := ⟨.empty⟩
 
-instance : EmptyCollection (FlatDefeqMap md) := ⟨empty⟩
-instance : Inhabited (FlatDefeqMap md) := ⟨empty⟩
+@[inline] def size : (@& FlatDefeqMap md) → Nat
+  | .empty => 0
+  | .one _ _ _ => 1
+  | .two _ _ _ _ _ _ => 2
+  | .table _ keysA _ _ _ => keysA.size
 
-@[inline] def size (m : @& FlatDefeqMap md) : Nat := m.keysA.size
-@[inline] def isEmpty (m : @& FlatDefeqMap md) : Bool := m.keysA.size == 0
+@[inline] def isEmpty : (@& FlatDefeqMap md) → Bool
+  | .empty => true
+  | _ => false
 
 /-- Zero-allocation `UInt8` probe (`0`=miss, `1`=false, `2`=true). -/
 @[inline, specialize md] def getDefeq (m : @& FlatDefeqMap md) (a b : @& Expr md) : UInt8 :=
-  if h0 : m.slots.size = 0 then 0
-  else
-    have hne := m.hSz.2.1.resolve_left h0
-    let tag := flatDefeqTag a b
-    let slot := tag.toUSize &&& m.mask
-    have hslot : slot.toNat < m.slots.size := by
-      dsimp only [slot]; rw [hne.2.2]; exact flat_usize_land_mask_lt hne.1 hne.2.1 _
-    probeDefeqGet m.slots m.keysA m.keysB m.hSz.1 m.hSz.2.2 hne.1 hne.2.1 m.mask hne.2.2
-      a b tag slot hslot m.slots.size.toUSize
+  match m with
+  | .empty => 0
+  | .one a1 b1 v1 =>
+    if exprEqPtrFast a1 a && exprEqPtrFast b1 b then
+      if v1 then 2 else 1
+    else 0
+  | .two a1 b1 v1 a2 b2 v2 =>
+    getTwoDefeq a1 b1 v1 a2 b2 v2 a b
+  | .table slots keysA keysB mask hSz =>
+    probeDefeqTable slots keysA keysB hSz.1 hSz.2.2.2.2 hSz.2.1 hSz.2.2.1 mask hSz.2.2.2.1 a b
 
 @[inline, specialize md] def get? (m : @& FlatDefeqMap md) (p : Expr md × Expr md) : Option Bool :=
   match m.getDefeq p.1 p.2 with
@@ -1126,6 +1481,57 @@ instance : GetElem? (FlatDefeqMap md) (Expr md × Expr md) Bool (fun _ _ => True
   getElem m p _ := (m.get? p).getD false
   getElem? m p := m.get? p
 
+/-- Promote a 2-entry `FlatDefeqMap` + new distinct `(a, b, v)` to a 16-slot `.table`
+with `Array.emptyWithCapacity 8` for `keysA`/`keysB` and direct 3-slot placement. -/
+@[specialize md] def promoteTwo (a1 b1 : Expr md) (v1 : Bool)
+    (a2 b2 : Expr md) (v2 : Bool) (a b : Expr md) (v : Bool)
+    (aData bData : UInt64) : FlatDefeqMap md :=
+  let t1 := flatDefeqTag a1 b1
+  let t2 := flatDefeqTag a2 b2
+  let t3 := flatDefeqTagOfData aData bData
+  have hpow16 : ∃ n, 16 = 2 ^ n := ⟨4, by decide⟩
+  let s0 : USize := t1.toUSize &&& (15 : USize)
+  have hs0 : s0.toNat < 16 := flat_usize_land_mask_lt hpow16 flat_cap16_lt_usize _
+  let s1Raw : USize := t2.toUSize &&& (15 : USize)
+  let s1 : USize := if s1Raw == s0 then (s1Raw + 1) &&& (15 : USize) else s1Raw
+  have hs1 : s1.toNat < 16 := by
+    dsimp only [s1]
+    split <;> exact flat_usize_land_mask_lt hpow16 flat_cap16_lt_usize _
+  let s2Raw : USize := t3.toUSize &&& (15 : USize)
+  let s2a : USize := if s2Raw == s0 || s2Raw == s1 then (s2Raw + 1) &&& (15 : USize) else s2Raw
+  let s2 : USize := if s2a == s0 || s2a == s1 then (s2a + 1) &&& (15 : USize) else s2a
+  have hs2a : s2a.toNat < 16 := by
+    dsimp only [s2a]
+    split <;> exact flat_usize_land_mask_lt hpow16 flat_cap16_lt_usize _
+  have hs2 : s2.toNat < 16 := by
+    dsimp only [s2]
+    split
+    · exact flat_usize_land_mask_lt hpow16 flat_cap16_lt_usize _
+    · exact hs2a
+  let slots0 := Array.replicate 16 (0 : Nat)
+  let slots1 := slots0.uset s0 (packDefeqSlot t1 v1 0) (by simp [slots0, hs0])
+  let slots2 := slots1.uset s1 (packDefeqSlot t2 v2 1) (by simp [slots1, slots0, hs1])
+  let slots3 := slots2.uset s2 (packDefeqSlot t3 v 2) (by simp [slots2, slots1, slots0, hs2])
+  let ka := mkFlatArr3 a1 a2 a
+  let kb := mkFlatArr3 b1 b2 b
+  .table slots3 ka kb 15
+    ⟨by simp [ka, kb, mkFlatArr3_size],
+     ⟨4, by simp [slots3, slots2, slots1, slots0]⟩,
+     by simp [slots3, slots2, slots1, slots0, flat_cap16_lt_usize],
+     by simp [slots3, slots2, slots1, slots0]; rfl,
+     fun j hj hnz => by
+       rcases uset_nat_cases slots2 s2 _ (packDefeqSlot t3 v 2) j hj with ⟨_, hv2⟩ | ⟨hj2, hv2⟩
+       · rw [hv2, unpackSlotIdx_packDefeq t3 v (by decide)]; simp [ka, mkFlatArr3_size]
+       · rw [hv2] at hnz ⊢
+         rcases uset_nat_cases slots1 s1 _ (packDefeqSlot t2 v2 1) j hj2 with ⟨_, hv1⟩ | ⟨hj1, hv1⟩
+         · rw [hv1, unpackSlotIdx_packDefeq t2 v2 (by decide)]; simp [ka, mkFlatArr3_size]
+         · rw [hv1] at hnz ⊢
+           rcases uset_nat_cases slots0 s0 _ (packDefeqSlot t1 v1 0) j hj1 with ⟨_, hv0⟩ | ⟨hj0, hv0⟩
+           · rw [hv0, unpackSlotIdx_packDefeq t1 v1 (by decide)]; simp [ka, mkFlatArr3_size]
+           · rw [hv0] at hnz
+             simp only [slots0, Array.getElem_replicate] at hnz
+             exact absurd rfl hnz⟩
+
 /-- Shared non-empty slot-insert helper for `FlatDefeqMap.insert`. -/
 @[inline, specialize md] def insertIntoSlots
     (slots : Array Nat) (ka kb : Array (Expr md)) (mask : USize)
@@ -1134,11 +1540,14 @@ instance : GetElem? (FlatDefeqMap md) (Expr md × Expr md) Bool (fun _ _ => True
     (hmask : mask = (slots.size - 1).toUSize)
     (hIdx : ∀ (j : Nat) (hj : j < slots.size), slots[j]'hj ≠ 0 →
       (unpackSlotIdx (slots[j]'hj)).toNat < ka.size)
-    (a b : Expr md) (v : Bool) (tag : UInt64) : FlatDefeqMap md :=
+    (a b : Expr md) (v : Bool)
+    (aData bData : UInt64) (haData : aData = a.data) (hbData : bData = b.data)
+    (tag : UInt64) : FlatDefeqMap md :=
   let slot := tag.toUSize &&& mask
   have hslot : slot.toNat < slots.size := by
     dsimp only [slot]; rw [hmask]; exact flat_usize_land_mask_lt hpow hlt _
-  let s := findDefeqSlot slots ka kb hkb hIdx hpow hlt mask hmask a b tag slot hslot slots.size.toUSize
+  let s := findDefeqSlot slots ka kb hkb hIdx hpow hlt mask hmask
+    a b aData bData haData hbData tag slot hslot (mask + 1)
   if hsLt : s.toNat < slots.size then
     let raw := slots.uget s hsLt
     if hraw : raw = 0 then
@@ -1147,111 +1556,112 @@ instance : GetElem? (FlatDefeqMap md) (Expr md × Expr md) Bool (fun _ _ => True
         let slots' := slots.uset s (packDefeqSlot tag v idx) hsLt
         let ka' := ka.push a
         let kb' := kb.push b
-        ⟨slots', ka', kb', mask,
-         ⟨by simp [ka', kb', hkb],
-          Or.inr ⟨by simp [slots', hpow], by simp [slots', hlt], by simp [slots', hmask]⟩,
-          fun j hj hnz => by
-            by_cases hjs : j = s.toNat
-            · subst hjs
-              have hval : slots'[s.toNat]'hj = packDefeqSlot tag v idx := by
-                simp [slots']
-              rw [hval, unpackSlotIdx_packDefeq tag v hcap]
-              simp [ka']
-            · have hj0 : j < slots.size := by simp [slots'] at hj; exact hj
-              have hval : slots'[j]'hj = slots[j]'hj0 := by
-                simp [slots', Array.getElem_set, ite_eq_right (Ne.symm hjs)]
-              rw [hval] at hnz ⊢
-              have hlt0 := hIdx j hj0 hnz
-              simp [ka']; omega⟩⟩
+        .table slots' ka' kb' mask
+          ⟨by simp [ka', kb', hkb],
+           by simp [slots', hpow],
+           by simp [slots', hlt],
+           by simp [slots', hmask],
+           fun j hj hnz => by
+             by_cases hjs : j = s.toNat
+             · subst hjs
+               have hval : slots'[s.toNat]'hj = packDefeqSlot tag v idx := by
+                 simp [slots']
+               rw [hval, unpackSlotIdx_packDefeq tag v hcap]
+               simp [ka']
+             · have hj0 : j < slots.size := by simp [slots'] at hj; exact hj
+               have hval : slots'[j]'hj = slots[j]'hj0 := by
+                 simp [slots', Array.getElem_set, ite_eq_right (Ne.symm hjs)]
+               rw [hval] at hnz ⊢
+               have hlt0 := hIdx j hj0 hnz
+               simp [ka']; omega⟩
       else
-        ⟨slots, ka, kb, mask, ⟨hkb, Or.inr ⟨hpow, hlt, hmask⟩, hIdx⟩⟩
+        .table slots ka kb mask ⟨hkb, hpow, hlt, hmask, hIdx⟩
     else
       let idx := unpackSlotIdx raw
       have hidx : idx.toNat < ka.size := hIdx s.toNat hsLt hraw
       if hcap : idx.toNat < 16777215 then
         let slots' := slots.uset s (packDefeqSlot tag v idx.toNat) hsLt
-        ⟨slots', ka, kb, mask,
-         ⟨hkb,
-          Or.inr ⟨by simp [slots', hpow], by simp [slots', hlt], by simp [slots', hmask]⟩,
-          fun j hj hnz => by
-            by_cases hjs : j = s.toNat
-            · subst hjs
-              have hval : slots'[s.toNat]'hj = packDefeqSlot tag v idx.toNat := by
-                simp [slots']
-              rw [hval, unpackSlotIdx_packDefeq tag v hcap]
-              exact hidx
-            · have hj0 : j < slots.size := by simp [slots'] at hj; exact hj
-              have hval : slots'[j]'hj = slots[j]'hj0 := by
-                simp [slots', Array.getElem_set, ite_eq_right (Ne.symm hjs)]
-              rw [hval] at hnz ⊢
-              exact hIdx j hj0 hnz⟩⟩
+        .table slots' ka kb mask
+          ⟨hkb,
+           by simp [slots', hpow],
+           by simp [slots', hlt],
+           by simp [slots', hmask],
+           fun j hj hnz => by
+             by_cases hjs : j = s.toNat
+             · subst hjs
+               have hval : slots'[s.toNat]'hj = packDefeqSlot tag v idx.toNat := by
+                 simp [slots']
+               rw [hval, unpackSlotIdx_packDefeq tag v hcap]
+               exact hidx
+             · have hj0 : j < slots.size := by simp [slots'] at hj; exact hj
+               have hval : slots'[j]'hj = slots[j]'hj0 := by
+                 simp [slots', Array.getElem_set, ite_eq_right (Ne.symm hjs)]
+               rw [hval] at hnz ⊢
+               exact hIdx j hj0 hnz⟩
       else
-        ⟨slots, ka, kb, mask, ⟨hkb, Or.inr ⟨hpow, hlt, hmask⟩, hIdx⟩⟩
+        .table slots ka kb mask ⟨hkb, hpow, hlt, hmask, hIdx⟩
   else
-    ⟨slots, ka, kb, mask, ⟨hkb, Or.inr ⟨hpow, hlt, hmask⟩, hIdx⟩⟩
+    .table slots ka kb mask ⟨hkb, hpow, hlt, hmask, hIdx⟩
 
 /-- In-place insert into `FlatDefeqMap` taking `a b` directly (zero `Prod` alloc,
-zero `dummyExpr`, slot-only rehash, in-place bit-24 update on overwrite). -/
+zero array alloc on 1/2-entry maps, `Array.emptyWithCapacity 8` on promotion,
+slot-only rehash, in-place bit-24 update on overwrite). -/
 @[specialize md] def insert (m : FlatDefeqMap md) (a b : Expr md) (v : Bool) : FlatDefeqMap md :=
-  let ⟨slots, ka, kb, mask, hSz⟩ := m
-  let tag := flatDefeqTag a b
-  if h0 : slots.size = 0 then
-    let newSlots := Array.replicate 16 (0 : Nat)
-    let slot := tag.toUSize &&& (15 : USize)
-    have hpow16 : ∃ n, 16 = 2 ^ n := ⟨4, by decide⟩
-    have hslot : slot.toNat < 16 := flat_usize_land_mask_lt hpow16 flat_cap16_lt_usize _
-    let newSlots' := newSlots.uset slot (packDefeqSlot tag v 0) (by simp [newSlots, hslot])
-    ⟨newSlots', #[a], #[b], 15,
-     ⟨rfl,
-      Or.inr ⟨⟨4, by simp [newSlots', newSlots]⟩, by simp [newSlots', newSlots, flat_cap16_lt_usize],
-        by simp [newSlots', newSlots]; rfl⟩,
-      fun j hj hnz => by
-        by_cases hjs : j = slot.toNat
-        · subst hjs
-          have hval : newSlots'[slot.toNat]'hj = packDefeqSlot tag v 0 := by
-            simp [newSlots']
-          rw [hval, unpackSlotIdx_packDefeq tag v (by decide)]
-          simp
-        · simp only [newSlots', newSlots, Array.uset, Array.getElem_set, ite_eq_right (Ne.symm hjs),
-            Array.getElem_replicate] at hnz
-          exact absurd rfl hnz⟩⟩
-  else
-    have hne := hSz.2.1.resolve_left h0
+  match m with
+  | .empty => .one a b v
+  | .one a1 b1 v1 =>
+    if exprEqPtrFast a1 a && exprEqPtrFast b1 b then .one a1 b1 v
+    else .two a1 b1 v1 a b v
+  | .two a1 b1 v1 a2 b2 v2 =>
+    let aData := a.data
+    let bData := b.data
+    if exprEqWithData a1 a aData rfl && exprEqWithData b1 b bData rfl then
+      .two a1 b1 v a2 b2 v2
+    else if exprEqWithData a2 a aData rfl && exprEqWithData b2 b bData rfl then
+      .two a1 b1 v1 a2 b2 v
+    else promoteTwo a1 b1 v1 a2 b2 v2 a b v aData bData
+  | .table slots ka kb mask hSz =>
+    let aData := a.data
+    let bData := b.data
+    let tag := flatDefeqTagOfData aData bData
     if hgrow : 2 * (ka.size + 1) ≥ slots.size ∧ slots.size * 2 < USize.size then
       let newCap := slots.size * 2
       have hpow2 : ∃ n, newCap = 2 ^ n := by
-        obtain ⟨n, hn⟩ := hne.1
+        obtain ⟨n, hn⟩ := hSz.2.1
         exact ⟨n + 1, by dsimp only [newCap]; rw [hn, Nat.pow_succ]⟩
       let newMask := (newCap - 1).toUSize
       let rehashed := rehashSlotsLoop 25 slots newCap hpow2 hgrow.2 newMask rfl 0
         (Array.replicate newCap 0) Array.size_replicate
       have hIdxN : ∀ (j : Nat) (hj : j < rehashed.1.size), rehashed.1[j]'hj ≠ 0 →
           (unpackSlotIdx (rehashed.1[j]'hj)).toNat < ka.size :=
-        rehashSlotsLoop_preserves_idx 25 slots newCap hpow2 hgrow.2 newMask rfl hSz.2.2
+        rehashSlotsLoop_preserves_idx 25 slots newCap hpow2 hgrow.2 newMask rfl hSz.2.2.2.2
       insertIntoSlots rehashed.1 ka kb newMask hSz.1
         (rehashed.2.symm ▸ hpow2) (rehashed.2.symm ▸ hgrow.2)
-        (by rw [rehashed.2]) hIdxN a b v tag
+        (by rw [rehashed.2]) hIdxN a b v aData bData rfl rfl tag
     else
-      insertIntoSlots slots ka kb mask hSz.1 hne.1 hne.2.1 hne.2.2 hSz.2.2 a b v tag
+      insertIntoSlots slots ka kb mask hSz.1 hSz.2.1 hSz.2.2.1 hSz.2.2.2.1
+        hSz.2.2.2.2 a b v aData bData rfl rfl tag
 
 /-- Slot-level membership in `FlatDefeqMap`. -/
-def Mem (m : FlatDefeqMap md) (a b : Expr md) (r : Bool) : Prop :=
-  ∃ (j : Nat) (hj : j < m.slots.size) (hnz : m.slots[j]'hj ≠ 0),
-    let idx := (unpackSlotIdx (m.slots[j]'hj)).toNat
-    have hidx : idx < m.keysA.size := m.hSz.2.2 j hj hnz
-    m.keysA[idx]'hidx = a ∧
-    m.keysB[idx]'(m.hSz.1 ▸ hidx) = b ∧
-    unpackDefeqVal (m.slots[j]'hj) = r
+def Mem : FlatDefeqMap md → Expr md → Expr md → Bool → Prop
+  | .empty, _, _, _ => False
+  | .one a1 b1 v1, a, b, r => a1 = a ∧ b1 = b ∧ v1 = r
+  | .two a1 b1 v1 a2 b2 v2, a, b, r =>
+    (a1 = a ∧ b1 = b ∧ v1 = r) ∨ (a2 = a ∧ b2 = b ∧ v2 = r)
+  | .table slots keysA keysB _ hSz, a, b, r =>
+    ∃ (j : Nat) (hj : j < slots.size) (hnz : slots[j]'hj ≠ 0),
+      let idx := (unpackSlotIdx (slots[j]'hj)).toNat
+      have hidx : idx < keysA.size := hSz.2.2.2.2 j hj hnz
+      keysA[idx]'hidx = a ∧
+      keysB[idx]'(hSz.1 ▸ hidx) = b ∧
+      unpackDefeqVal (slots[j]'hj) = r
 
-theorem not_mem_empty {a b : Expr md} {r : Bool} : ¬ ({} : FlatDefeqMap md).Mem a b r := by
-  rintro ⟨j, hj, -⟩; exact Nat.not_lt_zero j hj
+theorem not_mem_empty {a b : Expr md} {r : Bool} : ¬ ({} : FlatDefeqMap md).Mem a b r := id
 
-@[simp] theorem mem_empty_iff (a b : Expr md) (r : Bool) : (∅ : FlatDefeqMap md).Mem a b r ↔ False :=
-  ⟨not_mem_empty, False.elim⟩
+@[simp] theorem mem_empty_iff (a b : Expr md) (r : Bool) : (∅ : FlatDefeqMap md).Mem a b r ↔ False := Iff.rfl
 
 @[simp] theorem mem_empty_iff' (a b : Expr md) (r : Bool) :
-    (FlatDefeqMap.empty : FlatDefeqMap md).Mem a b r ↔ False :=
-  ⟨not_mem_empty, False.elim⟩
+    (FlatDefeqMap.empty : FlatDefeqMap md).Mem a b r ↔ False := Iff.rfl
 
 @[simp] theorem getElem?_empty (p : Expr md × Expr md) : (∅ : FlatDefeqMap md)[p]? = none := rfl
 
@@ -1264,10 +1674,12 @@ private theorem probeDefeqGet_hit_mem (slots : Array Nat) (keysA keysB : Array (
       (unpackSlotIdx (slots[j]'hj)).toNat < keysA.size)
     (hpow : ∃ k, slots.size = 2 ^ k) (hlt : slots.size < USize.size)
     (mask : USize) (hmask : mask = (slots.size - 1).toUSize)
-    (a b : Expr md) (tag : UInt64) :
+    (a b : Expr md) (aData bData : UInt64) (haData : aData = a.data) (hbData : bData = b.data)
+    (tag : UInt64) :
     ∀ (fuelN : Nat) (fuel slot : USize) (hslot : slot.toNat < slots.size) (r : Bool),
       fuel.toNat = fuelN →
-      (match probeDefeqGet slots keysA keysB hkb hIdx hpow hlt mask hmask a b tag slot hslot fuel with
+      (match probeDefeqGet slots keysA keysB hkb hIdx hpow hlt mask hmask
+          a b aData bData haData hbData tag slot hslot fuel with
        | 2 => some true | 1 => some false | _ => none) = some r →
       ∃ (j : Nat) (hj : j < slots.size) (hnz : slots[j]'hj ≠ 0),
         keysA[(unpackSlotIdx (slots[j]'hj)).toNat]'(hIdx j hj hnz) = a ∧
@@ -1285,31 +1697,76 @@ private theorem probeDefeqGet_hit_mem (slots : Array Nat) (keysA keysB : Array (
     · simp only [Array.uget, dite_eq_right hraw] at hres
       by_cases htag : ((slots[slot.toNat]'hslot).toUInt64 >>> 25 == tag) = true
       · simp only [htag, ↓reduceIte] at hres
-        by_cases hkeq : ((keysA[(unpackSlotIdx (slots[slot.toNat]'hslot)).toNat]'(hIdx slot.toNat hslot hraw) == a) &&
-            (keysB[(unpackSlotIdx (slots[slot.toNat]'hslot)).toNat]'(hkb ▸ hIdx slot.toNat hslot hraw) == b)) = true
+        by_cases hkeq : (exprEqWithData (keysA[(unpackSlotIdx (slots[slot.toNat]'hslot)).toNat]'(hIdx slot.toNat hslot hraw)) a aData haData &&
+            exprEqWithData (keysB[(unpackSlotIdx (slots[slot.toNat]'hslot)).toNat]'(hkb ▸ hIdx slot.toNat hslot hraw)) b bData hbData) = true
         · simp only [hkeq, ↓reduceIte] at hres
           obtain ⟨ha, hb⟩ := Bool.and_eq_true_iff.mp hkeq
           have hv : unpackDefeqVal (slots[slot.toNat]'hslot) = r := by
             cases hbit : unpackDefeqVal (slots[slot.toNat]'hslot) <;>
               simp [hbit] at hres <;> exact hres.symm
-          exact ⟨slot.toNat, hslot, hraw, eq_of_beq ha, eq_of_beq hb, hv⟩
+          exact ⟨slot.toNat, hslot, hraw, (exprEqWithData_iff _ _ _ _).mp ha,
+            (exprEqWithData_iff _ _ _ _).mp hb, hv⟩
         · simp only [hkeq, Bool.false_eq_true, ↓reduceIte] at hres
-          exact probeDefeqGet_hit_mem slots keysA keysB hkb hIdx hpow hlt mask hmask a b tag
-            fuelN (fuel - 1) _ _ r hpred hres
+          exact probeDefeqGet_hit_mem slots keysA keysB hkb hIdx hpow hlt mask hmask
+            a b aData bData haData hbData tag fuelN (fuel - 1) _ _ r hpred hres
       · simp only [htag, Bool.false_eq_true, ↓reduceIte] at hres
-        exact probeDefeqGet_hit_mem slots keysA keysB hkb hIdx hpow hlt mask hmask a b tag
-          fuelN (fuel - 1) _ _ r hpred hres
+        exact probeDefeqGet_hit_mem slots keysA keysB hkb hIdx hpow hlt mask hmask
+          a b aData bData haData hbData tag fuelN (fuel - 1) _ _ r hpred hres
+
+private theorem probeDefeqGet_eq_table (slots : Array Nat) (keysA keysB : Array (Expr md))
+    (hkb : keysB.size = keysA.size)
+    (hIdx : ∀ (j : Nat) (hj : j < slots.size), slots[j]'hj ≠ 0 →
+      (unpackSlotIdx (slots[j]'hj)).toNat < keysA.size)
+    (hpow : ∃ k, slots.size = 2 ^ k) (hlt : slots.size < USize.size)
+    (mask : USize) (hmask : mask = (slots.size - 1).toUSize)
+    (a b : Expr md) :
+    probeDefeqGet slots keysA keysB hkb hIdx hpow hlt mask hmask
+        a b a.data b.data rfl rfl (flatDefeqTagOfData a.data b.data)
+        ((flatDefeqTagOfData a.data b.data).toUSize &&& mask)
+        (by rw [hmask]; exact flat_usize_land_mask_lt hpow hlt _) (mask + 1) =
+      probeDefeqTable slots keysA keysB hkb hIdx hpow hlt mask hmask a b := by
+  unfold probeDefeqGet
+  rw [dite_eq_right (flat_mask_add_one_ne_zero hpow hlt hmask)]
+  simp only [flat_mask_add_one_sub_one hpow hlt hmask]
+  rfl
+
+private theorem probeDefeqTable_hit_mem (slots : Array Nat) (keysA keysB : Array (Expr md))
+    (hkb : keysB.size = keysA.size)
+    (hIdx : ∀ (j : Nat) (hj : j < slots.size), slots[j]'hj ≠ 0 →
+      (unpackSlotIdx (slots[j]'hj)).toNat < keysA.size)
+    (hpow : ∃ k, slots.size = 2 ^ k) (hlt : slots.size < USize.size)
+    (mask : USize) (hmask : mask = (slots.size - 1).toUSize)
+    (a b : Expr md) (r : Bool)
+    (hres : (match probeDefeqTable slots keysA keysB hkb hIdx hpow hlt mask hmask a b with
+             | 2 => some true | 1 => some false | _ => none) = some r) :
+    ∃ (j : Nat) (hj : j < slots.size) (hnz : slots[j]'hj ≠ 0),
+      keysA[(unpackSlotIdx (slots[j]'hj)).toNat]'(hIdx j hj hnz) = a ∧
+      keysB[(unpackSlotIdx (slots[j]'hj)).toNat]'(hkb ▸ hIdx j hj hnz) = b ∧
+      unpackDefeqVal (slots[j]'hj) = r := by
+  rw [← probeDefeqGet_eq_table slots keysA keysB hkb hIdx hpow hlt mask hmask a b] at hres
+  exact probeDefeqGet_hit_mem slots keysA keysB hkb hIdx hpow hlt mask hmask
+    a b a.data b.data rfl rfl (flatDefeqTagOfData a.data b.data)
+    (mask + 1).toNat (mask + 1) _ _ r rfl hres
 
 theorem mem_of_get? {m : FlatDefeqMap md} {a b : Expr md} {r : Bool}
     (h : m[(a, b)]? = some r) : m.Mem a b r := by
   change m.get? (a, b) = some r at h
-  unfold get? getDefeq at h
-  dsimp only at h
-  by_cases h0 : m.slots.size = 0
-  · rw [dite_eq_left h0] at h; exact nomatch h
-  · rw [dite_eq_right h0] at h
-    exact probeDefeqGet_hit_mem m.slots m.keysA m.keysB m.hSz.1 m.hSz.2.2 _ _ m.mask _ a b
-      (flatDefeqTag a b) m.slots.size.toUSize.toNat m.slots.size.toUSize _ _ r rfl h
+  cases m with
+  | empty => exact nomatch h
+  | one a1 b1 v1 =>
+    unfold get? getDefeq at h; dsimp only at h
+    by_cases h1 : (exprEqPtrFast a1 a && exprEqPtrFast b1 b) = true
+    · rw [ite_eq_left h1] at h
+      obtain ⟨ha, hb⟩ := Bool.and_eq_true_iff.mp h1
+      cases v1 <;> simp at h <;> exact ⟨(exprEqPtrFast_iff _ _).mp ha,
+        (exprEqPtrFast_iff _ _).mp hb, h.symm⟩
+    · rw [ite_eq_right h1] at h; exact nomatch h
+  | two a1 b1 v1 a2 b2 v2 =>
+    unfold get? getDefeq at h; dsimp only at h
+    exact getTwoDefeq_hit h
+  | table slots keysA keysB mask hSz =>
+    unfold get? getDefeq at h; dsimp only at h
+    exact probeDefeqTable_hit_mem slots keysA keysB hSz.1 hSz.2.2.2.2 hSz.2.1 hSz.2.2.1 mask hSz.2.2.2.1 a b r h
 
 private theorem insertIntoSlots_mem
     (slots : Array Nat) (ka kb : Array (Expr md)) (mask : USize)
@@ -1318,8 +1775,9 @@ private theorem insertIntoSlots_mem
     (hmask : mask = (slots.size - 1).toUSize)
     (hIdx : ∀ (j : Nat) (hj : j < slots.size), slots[j]'hj ≠ 0 →
       (unpackSlotIdx (slots[j]'hj)).toNat < ka.size)
-    {a b x y : Expr md} {v r : Bool} (tag : UInt64)
-    (h : (insertIntoSlots slots ka kb mask hkb hpow hlt hmask hIdx a b v tag).Mem x y r) :
+    {a b x y : Expr md} {v r : Bool}
+    (aData bData : UInt64) (haData : aData = a.data) (hbData : bData = b.data) (tag : UInt64)
+    (h : (insertIntoSlots slots ka kb mask hkb hpow hlt hmask hIdx a b v aData bData haData hbData tag).Mem x y r) :
     (x = a ∧ y = b ∧ r = v) ∨
     ∃ (j : Nat) (hj : j < slots.size) (hnz : slots[j]'hj ≠ 0),
       ka[(unpackSlotIdx (slots[j]'hj)).toNat]'(hIdx j hj hnz) = x ∧
@@ -1334,7 +1792,6 @@ private theorem insertIntoSlots_mem
       split at h
       · rename_i hcap
         obtain ⟨j, hj, hnz, hka, hkb', hvr⟩ := h
-        dsimp only at hj hnz hka hkb' hvr
         rcases uset_nat_cases slots _ hsLt (packDefeqSlot tag v ka.size) j hj with
           ⟨_, hval⟩ | ⟨hj0, hval⟩
         · simp only [hval, unpackSlotIdx_packDefeq tag v hcap, Array.getElem_push_eq] at hka
@@ -1352,12 +1809,11 @@ private theorem insertIntoSlots_mem
           exact Or.inr ⟨j, hj0, hnz0, hka, hkb', hvr⟩
       · exact Or.inr h
     · rename_i hraw
-      have hmatch := findDefeqSlot_match slots ka kb hkb hIdx hpow hlt mask hmask a b tag
-        slots.size.toUSize.toNat slots.size.toUSize _ _ _ rfl rfl hsLt hraw
+      have hmatch := findDefeqSlot_match slots ka kb hkb hIdx hpow hlt mask hmask
+        a b aData bData haData hbData tag (mask + 1).toNat (mask + 1) _ _ _ rfl rfl hsLt hraw
       split at h
       · rename_i hcap
         obtain ⟨j, hj, hnz, hka, hkb', hvr⟩ := h
-        dsimp only at hj hnz hka hkb' hvr
         rcases uset_nat_cases slots _ hsLt
             (packDefeqSlot tag v (unpackSlotIdx (slots.uget _ hsLt)).toNat) j hj with
           ⟨_, hval⟩ | ⟨hj0, hval⟩
@@ -1374,48 +1830,87 @@ private theorem insertIntoSlots_mem
 
 theorem mem_insert {m : FlatDefeqMap md} {a b x y : Expr md} {v r : Bool}
     (h : (m.insert a b v).Mem x y r) : (x = a ∧ y = b ∧ r = v) ∨ m.Mem x y r := by
-  rcases m with ⟨slots, ka, kb, mask, hSz⟩
-  unfold insert at h
-  dsimp only at h
-  by_cases h0 : slots.size = 0
-  · rw [dite_eq_left h0] at h
-    obtain ⟨j, hj, hnz, hka, hkb', hvr⟩ := h
-    dsimp only at hj hnz hka hkb' hvr
-    rcases uset_nat_cases (Array.replicate 16 0) ((flatDefeqTag a b).toUSize &&& 15) _
-        (packDefeqSlot (flatDefeqTag a b) v 0) j hj with
-      ⟨_, hval⟩ | ⟨hj0, hval⟩
-    · simp only [hval, unpackSlotIdx_packDefeq (flatDefeqTag a b) v (idx := 0) (by decide)] at hka hkb'
-      rw [hval, unpackDefeqVal_packDefeq (flatDefeqTag a b) v (idx := 0) (by decide)] at hvr
-      exact Or.inl ⟨hka.symm, hkb'.symm, hvr.symm⟩
-    · rw [hval, Array.getElem_replicate] at hnz
-      exact absurd rfl hnz
-  · rw [dite_eq_right h0] at h
+  cases m with
+  | empty =>
+    exact Or.inl ⟨h.1.symm, h.2.1.symm, h.2.2.symm⟩
+  | one a1 b1 v1 =>
+    unfold insert at h; dsimp only at h
+    by_cases h1 : (exprEqPtrFast a1 a && exprEqPtrFast b1 b) = true
+    · rw [ite_eq_left h1] at h
+      obtain ⟨ha, hb⟩ := Bool.and_eq_true_iff.mp h1
+      have ha' : a1 = a := (exprEqPtrFast_iff _ _).mp ha
+      have hb' : b1 = b := (exprEqPtrFast_iff _ _).mp hb
+      exact Or.inl ⟨(ha'.symm.trans h.1).symm, (hb'.symm.trans h.2.1).symm, h.2.2.symm⟩
+    · rw [ite_eq_right h1] at h
+      rcases h with h1' | h2'
+      · exact Or.inr h1'
+      · exact Or.inl ⟨h2'.1.symm, h2'.2.1.symm, h2'.2.2.symm⟩
+  | two a1 b1 v1 a2 b2 v2 =>
+    unfold insert at h; dsimp only at h
+    by_cases h1 : (exprEqWithData a1 a a.data rfl && exprEqWithData b1 b b.data rfl) = true
+    · rw [ite_eq_left h1] at h
+      obtain ⟨ha, hb⟩ := Bool.and_eq_true_iff.mp h1
+      have ha' : a1 = a := (exprEqWithData_iff _ _ _ _).mp ha
+      have hb' : b1 = b := (exprEqWithData_iff _ _ _ _).mp hb
+      rcases h with h1' | h2'
+      · exact Or.inl ⟨(ha'.symm.trans h1'.1).symm, (hb'.symm.trans h1'.2.1).symm, h1'.2.2.symm⟩
+      · exact Or.inr (Or.inr h2')
+    · rw [ite_eq_right h1] at h
+      by_cases h2 : (exprEqWithData a2 a a.data rfl && exprEqWithData b2 b b.data rfl) = true
+      · rw [ite_eq_left h2] at h
+        obtain ⟨ha, hb⟩ := Bool.and_eq_true_iff.mp h2
+        have ha' : a2 = a := (exprEqWithData_iff _ _ _ _).mp ha
+        have hb' : b2 = b := (exprEqWithData_iff _ _ _ _).mp hb
+        rcases h with h1' | h2'
+        · exact Or.inr (Or.inl h1')
+        · exact Or.inl ⟨(ha'.symm.trans h2'.1).symm, (hb'.symm.trans h2'.2.1).symm, h2'.2.2.symm⟩
+      · rw [ite_eq_right h2] at h
+        unfold promoteTwo at h
+        obtain ⟨j, hj, hnz, hka, hkb', hvr⟩ := h
+        rcases uset_nat_cases _ _ _ (packDefeqSlot (flatDefeqTagOfData a.data b.data) v 2) j hj with
+          ⟨_, hv2⟩ | ⟨hj2, hv2⟩
+        · simp only [hv2, unpackSlotIdx_packDefeq _ v (idx := 2) (by decide), mkFlatArr3_getElem_2] at hka hkb'
+          rw [hv2, unpackDefeqVal_packDefeq _ v (idx := 2) (by decide)] at hvr
+          exact Or.inl ⟨hka.symm, hkb'.symm, hvr.symm⟩
+        · rcases uset_nat_cases _ _ _ (packDefeqSlot (flatDefeqTag a2 b2) v2 1) j hj2 with
+            ⟨_, hv1⟩ | ⟨hj1, hv1⟩
+          · simp only [hv2, hv1, unpackSlotIdx_packDefeq _ v2 (idx := 1) (by decide), mkFlatArr3_getElem_1] at hka hkb'
+            rw [hv2, hv1, unpackDefeqVal_packDefeq _ v2 (idx := 1) (by decide)] at hvr
+            exact Or.inr (Or.inr ⟨hka, hkb', hvr⟩)
+          · rcases uset_nat_cases _ _ _ (packDefeqSlot (flatDefeqTag a1 b1) v1 0) j hj1 with
+              ⟨_, hv0⟩ | ⟨hj0, hv0⟩
+            · simp only [hv2, hv1, hv0, unpackSlotIdx_packDefeq _ v1 (idx := 0) (by decide), mkFlatArr3_getElem_0] at hka hkb'
+              rw [hv2, hv1, hv0, unpackDefeqVal_packDefeq _ v1 (idx := 0) (by decide)] at hvr
+              exact Or.inr (Or.inl ⟨hka, hkb', hvr⟩)
+            · rw [hv2, hv1, hv0, Array.getElem_replicate] at hnz
+              exact absurd rfl hnz
+  | table slots ka kb mask hSz =>
+    unfold insert at h; dsimp only at h
     by_cases hgrow : 2 * (ka.size + 1) ≥ slots.size ∧ slots.size * 2 < USize.size
     · rw [dite_eq_left hgrow] at h
-      have hne := hSz.2.1.resolve_left h0
       have hpow2 : ∃ n, slots.size * 2 = 2 ^ n := by
-        obtain ⟨n, hn⟩ := hne.1; exact ⟨n + 1, by rw [hn, Nat.pow_succ]⟩
+        obtain ⟨n, hn⟩ := hSz.2.1; exact ⟨n + 1, by rw [hn, Nat.pow_succ]⟩
       have hinit : rehashSlotsMemP slots
           ⟨Array.replicate (slots.size * 2) 0, Array.size_replicate⟩ := by
         intro i hi hiz; simp only [Array.getElem_replicate] at hiz; exact absurd rfl hiz
       have hreh := rehashSlotsLoop_mem 25 slots (slots.size * 2) hpow2 hgrow.2
         (slots.size * 2 - 1).toUSize rfl 0 (Array.replicate (slots.size * 2) 0)
         Array.size_replicate hinit
-      rcases insertIntoSlots_mem _ ka kb _ hSz.1 _ _ _ _ (flatDefeqTag a b) h with
+      rcases insertIntoSlots_mem _ ka kb _ hSz.1 _ _ _ _ a.data b.data rfl rfl (flatDefeqTagOfData a.data b.data) h with
         heq | ⟨j, hj, hnz, hka, hkb', hvr⟩
       · exact Or.inl heq
       · obtain ⟨j₀, hj₀, hslotEq⟩ := hreh j hj hnz
         have hnz₀ : slots[j₀]'hj₀ ≠ 0 := hslotEq ▸ hnz
-        have hka₀ : ka[(unpackSlotIdx (slots[j₀]'hj₀)).toNat]'(hSz.2.2 j₀ hj₀ hnz₀) = x := by
+        have hka₀ : ka[(unpackSlotIdx (slots[j₀]'hj₀)).toNat]'(hSz.2.2.2.2 j₀ hj₀ hnz₀) = x := by
           simpa [hslotEq] using hka
-        have hkb₀ : kb[(unpackSlotIdx (slots[j₀]'hj₀)).toNat]'(hSz.1 ▸ hSz.2.2 j₀ hj₀ hnz₀) = y := by
+        have hkb₀ : kb[(unpackSlotIdx (slots[j₀]'hj₀)).toNat]'(hSz.1 ▸ hSz.2.2.2.2 j₀ hj₀ hnz₀) = y := by
           simpa [hslotEq] using hkb'
         exact Or.inr ⟨j₀, hj₀, hnz₀, hka₀, hkb₀, hslotEq ▸ hvr⟩
     · rw [dite_eq_right hgrow] at h
-      exact insertIntoSlots_mem slots ka kb mask hSz.1 _ _ _ hSz.2.2 (flatDefeqTag a b) h
+      exact insertIntoSlots_mem slots ka kb mask hSz.1 hSz.2.1 hSz.2.2.1 hSz.2.2.2.1
+        hSz.2.2.2.2 a.data b.data rfl rfl (flatDefeqTagOfData a.data b.data) h
 
 end FlatDefeqMap
-
 /-! ## The state -/
 
 /-- Per-declaration configuration of the cached core: settings a caller

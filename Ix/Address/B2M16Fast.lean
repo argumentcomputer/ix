@@ -87,6 +87,147 @@ with zero-padding past `effLen`. Single fast-path bounds check lets `clang -O3` 
       ||| ((byteSlice bytes base effLen (i + 6) hBound).toUInt64 <<< 48)
       ||| ((byteSlice bytes base effLen (i + 7) hBound).toUInt64 <<< 56)
 
+/-! ## Unboxed `USize` + `ByteArray.uget` Slice Word Readers -/
+
+private theorem usize_size_ge : 4294967296 ≤ USize.size := by
+  cases System.Platform.numBits_eq with
+  | inl h => simp [USize.size, h]
+  | inr h => simp [USize.size, h]
+
+private theorem usize_size_le_u64 : USize.size ≤ UInt64.size := by
+  cases System.Platform.numBits_eq with
+  | inl h => simp [USize.size, UInt64.size, h]
+  | inr h => simp [USize.size, UInt64.size, h]
+
+/-- Tagged-scalar upper bound for the unboxed `USize` fast path (`2^62` on 64-bit,
+`2^30` on 32-bit): guarantees the entry guard compiles to a single scalar
+comparison without touching GMP bignums (`USize.size = 2^64`). -/
+private def maxFastEnd : Nat := USize.size / 4
+
+private theorem maxFastEnd_lt_usize : maxFastEnd < USize.size := by
+  have := usize_size_ge
+  unfold maxFastEnd
+  omega
+
+private theorem usize_ext {a b : USize} (h : a.toNat = b.toNat) : a = b :=
+  USize.eq_of_toBitVec_eq (BitVec.eq_of_toNat_eq h)
+
+private theorem u64_ext {a b : UInt64} (h : a.toNat = b.toNat) : a = b :=
+  UInt64.eq_of_toBitVec_eq (BitVec.eq_of_toNat_eq h)
+
+private theorem usize_toNat_ofNat_lt {n : Nat} (h : n < USize.size) :
+    n.toUSize.toNat = n := by
+  change (OfNat.ofNat n : USize).toNat = n
+  rw [USize.toNat_ofNat]
+  exact Nat.mod_eq_of_lt h
+
+private theorem usize_lit_toNat (k : Nat) (hk : k < 256) :
+    (OfNat.ofNat k : USize).toNat = k := by
+  have hsz := usize_size_ge
+  rw [USize.toNat_ofNat]
+  exact Nat.mod_eq_of_lt (show k < USize.size by omega)
+
+private theorem usize_toNat_add_lt {a b : USize} (h : a.toNat + b.toNat < USize.size) :
+    (a + b).toNat = a.toNat + b.toNat := by
+  rw [USize.toNat_add, Nat.mod_eq_of_lt h]
+
+private theorem usize_add_lit_toNat {p : USize} (k : Nat) (hk : k < 256)
+    (h : p.toNat + k < USize.size) :
+    (p + OfNat.ofNat k).toNat = p.toNat + k := by
+  have hkt := usize_lit_toNat k hk
+  rw [USize.toNat_add, hkt, Nat.mod_eq_of_lt h]
+
+private theorem usize_toNat_sub_le {a b : USize} (h : b.toNat ≤ a.toNat) :
+    (a - b).toNat = a.toNat - b.toNat :=
+  USize.toNat_sub_of_le a b (USize.le_iff_toNat_le.mpr h)
+
+private theorem usize_toNat_shiftRight_7 (a : USize) :
+    (a >>> 7).toNat = a.toNat / 128 := by
+  rw [USize.toNat_shiftRight]
+  have h7 : (7 : USize).toNat = 7 := usize_lit_toNat 7 (by omega)
+  have hmod : 7 % System.Platform.numBits = 7 := by
+    cases System.Platform.numBits_eq <;> simp_all
+  rw [h7, hmod, Nat.shiftRight_eq_div_pow]
+
+/-- Branchless unboxed `USize` 8-byte little-endian `UInt64` load at `bytes[p .. p + 8)`
+using `ByteArray.uget`. Emits 8 consecutive `uint8_t` loads with zero `lean_is_scalar`
+or `lean_nat_add` checks so `clang -O3` fuses them into a single unaligned `movq`. -/
+@[inline] private def word64SliceFullU (bytes : @& ByteArray) (p : USize)
+    (hp : p.toNat + 8 ≤ bytes.size) (hU : p.toNat + 7 < USize.size) : UInt64 :=
+  (bytes.uget p (by omega)).toUInt64
+    ||| ((bytes.uget (p + 1) (by rw [usize_add_lit_toNat 1 (by omega) (by omega)]; omega)).toUInt64 <<< 8)
+    ||| ((bytes.uget (p + 2) (by rw [usize_add_lit_toNat 2 (by omega) (by omega)]; omega)).toUInt64 <<< 16)
+    ||| ((bytes.uget (p + 3) (by rw [usize_add_lit_toNat 3 (by omega) (by omega)]; omega)).toUInt64 <<< 24)
+    ||| ((bytes.uget (p + 4) (by rw [usize_add_lit_toNat 4 (by omega) (by omega)]; omega)).toUInt64 <<< 32)
+    ||| ((bytes.uget (p + 5) (by rw [usize_add_lit_toNat 5 (by omega) (by omega)]; omega)).toUInt64 <<< 40)
+    ||| ((bytes.uget (p + 6) (by rw [usize_add_lit_toNat 6 (by omega) (by omega)]; omega)).toUInt64 <<< 48)
+    ||| ((bytes.uget (p + 7) (by rw [usize_add_lit_toNat 7 (by omega) (by omega)]; omega)).toUInt64 <<< 56)
+
+/-- Unboxed `USize` reader for the single partial trailing word (`1 ≤ rem ≤ 7` bytes).
+Kept `@[noinline]` so `compressSliceBlockU` stays compact in L1i. -/
+@[noinline] private def word64SliceTailU (bytes : @& ByteArray) (p rem : USize)
+    (hp : p.toNat + rem.toNat ≤ bytes.size) (hU : p.toNat + rem.toNat < USize.size)
+    (h1 : 0 < rem.toNat) (h7 : rem.toNat < 8) : UInt64 :=
+  let b0 := (bytes.uget p (by omega)).toUInt64
+  let b1 :=
+    if h : (1 : USize) < rem then
+      have hlt : 1 < rem.toNat := by
+        have := USize.lt_iff_toNat_lt.mp h; rw [usize_lit_toNat 1 (by omega)] at this; exact this
+      (bytes.uget (p + 1) (by rw [usize_add_lit_toNat 1 (by omega) (by omega)]; omega)).toUInt64 <<< 8
+    else 0
+  let b2 :=
+    if h : (2 : USize) < rem then
+      have hlt : 2 < rem.toNat := by
+        have := USize.lt_iff_toNat_lt.mp h; rw [usize_lit_toNat 2 (by omega)] at this; exact this
+      (bytes.uget (p + 2) (by rw [usize_add_lit_toNat 2 (by omega) (by omega)]; omega)).toUInt64 <<< 16
+    else 0
+  let b3 :=
+    if h : (3 : USize) < rem then
+      have hlt : 3 < rem.toNat := by
+        have := USize.lt_iff_toNat_lt.mp h; rw [usize_lit_toNat 3 (by omega)] at this; exact this
+      (bytes.uget (p + 3) (by rw [usize_add_lit_toNat 3 (by omega) (by omega)]; omega)).toUInt64 <<< 24
+    else 0
+  let b4 :=
+    if h : (4 : USize) < rem then
+      have hlt : 4 < rem.toNat := by
+        have := USize.lt_iff_toNat_lt.mp h; rw [usize_lit_toNat 4 (by omega)] at this; exact this
+      (bytes.uget (p + 4) (by rw [usize_add_lit_toNat 4 (by omega) (by omega)]; omega)).toUInt64 <<< 32
+    else 0
+  let b5 :=
+    if h : (5 : USize) < rem then
+      have hlt : 5 < rem.toNat := by
+        have := USize.lt_iff_toNat_lt.mp h; rw [usize_lit_toNat 5 (by omega)] at this; exact this
+      (bytes.uget (p + 5) (by rw [usize_add_lit_toNat 5 (by omega) (by omega)]; omega)).toUInt64 <<< 40
+    else 0
+  let b6 :=
+    if h : (6 : USize) < rem then
+      have hlt : 6 < rem.toNat := by
+        have := USize.lt_iff_toNat_lt.mp h; rw [usize_lit_toNat 6 (by omega)] at this; exact this
+      (bytes.uget (p + 6) (by rw [usize_add_lit_toNat 6 (by omega) (by omega)]; omega)).toUInt64 <<< 48
+    else 0
+  b0 ||| b1 ||| b2 ||| b3 ||| b4 ||| b5 ||| b6
+
+/-- Unboxed `USize` 8-byte word reader at offset `k` within `bytes[p .. p + rem)`,
+returning `0` immediately when `rem ≤ k`, a fused 8-byte `word64SliceFullU` load
+when `k + 8 ≤ rem`, and `word64SliceTailU` on the at-most-one partial tail word. -/
+@[inline] private def word64SliceRemU (bytes : @& ByteArray) (p rem k : USize)
+    (hp : p.toNat + rem.toNat ≤ bytes.size) (hU : p.toNat + rem.toNat < USize.size) : UInt64 :=
+  if hlt : k < rem then
+    have hkLt : k.toNat < rem.toNat := USize.lt_iff_toNat_lt.mp hlt
+    let pk : USize := p + k
+    have hpk : pk.toNat = p.toNat + k.toNat := usize_toNat_add_lt (by omega)
+    let left : USize := rem - k
+    have hleft : left.toNat = rem.toNat - k.toNat := usize_toNat_sub_le (by omega)
+    if h8 : (8 : USize) ≤ left then
+      have h8le : 8 ≤ left.toNat := by
+        have := USize.le_iff_toNat_le.mp h8; rw [usize_lit_toNat 8 (by omega)] at this; exact this
+      word64SliceFullU bytes pk (by omega) (by omega)
+    else
+      have hlt8 : left.toNat < 8 := by
+        have := mt USize.le_iff_toNat_le.mpr h8; rw [usize_lit_toNat 8 (by omega)] at this; omega
+      word64SliceTailU bytes pk left (by omega) (by omega) (by omega) hlt8
+  else 0
+
 /-! ## Zero-Allocation Unboxed `BLAKE2b-512` Compression -/
 
 /-- Single unboxed BLAKE2b round matching `roundCol` + `roundDiag` on permuted words `p0..p15`.
@@ -239,23 +380,166 @@ private def chainAndFinalizeLeaf (bytes : ByteArray) (base effLen : Nat)
     chainAndFinalizeLeaf bytes base effLen hBound
       h0' h1' h2' h3' h4' h5' h6' h7' tLo' tHi' (off + 128) n (by omega)
 
-/-- Hash one `B2M16` leaf chunk directly from `bytes[base .. base + effLen)` with zero
-chunk extraction, zero salt/personal `ByteArray` allocation, and fully unboxed chaining. -/
-private def hashLeafSliceFast (bytes : ByteArray) (base effLen : Nat)
-    (hBound : base + effLen ≤ bytes.size) (idx : UInt64) (isRoot : Bool) : Digest64 :=
-  let p5 : UInt64 := effLen.toUInt32.toUInt64 ||| ((if isRoot then (1 : UInt64) else 0) <<< 32)
-  let h4 := iv4 ^^^ idx
-  let h5 := iv5 ^^^ p5
-  if effLen = 0 then
-    compressFast h0Init512 iv1 iv2 iv3 h4 h5 h6Leaf h7Leaf
-      0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 true
-  else if effLen ≤ 128 then
+/-- Unboxed `USize` compression of one final/partial 128-byte block from
+`bytes[p .. p + rem)`. Kept `@[noinline]` so `chainAndFinalizeLeafU` and
+`hashLeafSliceFast` stay compact in L1i and tail-call into `compressFast`. -/
+@[noinline] private def compressSliceBlockU
+    (h0 h1 h2 h3 h4 h5 h6 h7 : UInt64) (bytes : @& ByteArray) (p rem : USize)
+    (hp : p.toNat + rem.toNat ≤ bytes.size) (hU : p.toNat + rem.toNat < USize.size)
+    (tLo tHi : UInt64) (isLast : Bool) : Digest64 :=
+  compressFast h0 h1 h2 h3 h4 h5 h6 h7
+    (word64SliceRemU bytes p rem 0 hp hU)
+    (word64SliceRemU bytes p rem 8 hp hU)
+    (word64SliceRemU bytes p rem 16 hp hU)
+    (word64SliceRemU bytes p rem 24 hp hU)
+    (word64SliceRemU bytes p rem 32 hp hU)
+    (word64SliceRemU bytes p rem 40 hp hU)
+    (word64SliceRemU bytes p rem 48 hp hU)
+    (word64SliceRemU bytes p rem 56 hp hU)
+    (word64SliceRemU bytes p rem 64 hp hU)
+    (word64SliceRemU bytes p rem 72 hp hU)
+    (word64SliceRemU bytes p rem 80 hp hU)
+    (word64SliceRemU bytes p rem 88 hp hU)
+    (word64SliceRemU bytes p rem 96 hp hU)
+    (word64SliceRemU bytes p rem 104 hp hU)
+    (word64SliceRemU bytes p rem 112 hp hU)
+    (word64SliceRemU bytes p rem 120 hp hU)
+    tLo tHi isLast
+
+/-- Fully unboxed `USize` + `UInt64` tail-recursive loop chaining `n` full
+128-byte blocks via `word64SliceFullU` (`ByteArray.uget`) and finalizing the
+trailing block via `compressSliceBlockU`. Zero `Nat` indices, zero `lean_is_scalar`
+checks, zero `lean_nat_add` fallbacks, and zero `tHi` carry branches (`tHi = 0`). -/
+private def chainAndFinalizeLeafU (bytes : @& ByteArray) (endU : USize)
+    (hEnd : endU.toNat ≤ bytes.size) (hEndU : endU.toNat < USize.size)
+    (h0 h1 h2 h3 h4 h5 h6 h7 tLo : UInt64) (p n : USize)
+    (hBound : p.toNat + 128 * n.toNat ≤ endU.toNat)
+    (hTLo : tLo.toNat + (endU.toNat - p.toNat) < UInt64.size) : Digest64 :=
+  if hn : n = 0 then
+    let rem : USize := endU - p
+    have hrem : rem.toNat = endU.toNat - p.toNat := usize_toNat_sub_le (by omega)
+    let tLoF := tLo + rem.toUInt64
+    compressSliceBlockU h0 h1 h2 h3 h4 h5 h6 h7 bytes p rem
+      (by omega) (by omega) tLoF 0 true
+  else
+    have hnPos : 0 < n.toNat :=
+      match Nat.eq_zero_or_pos n.toNat with
+      | .inl h0 => absurd (usize_ext (by rw [h0, usize_lit_toNat 0 (by omega)])) hn
+      | .inr hpos => hpos
+    have h128 : p.toNat + 128 ≤ endU.toNat := by omega
+    let tLo' := tLo + 128
+    have htLo' : tLo'.toNat = tLo.toNat + 128 := by
+      have h128t : (128 : UInt64).toNat = 128 := by decide
+      rw [UInt64.toNat_add, h128t]
+      exact Nat.mod_eq_of_lt (show tLo.toNat + 128 < UInt64.size by omega)
+    compressFastK h0 h1 h2 h3 h4 h5 h6 h7
+      (word64SliceFullU bytes p (by omega) (by omega))
+      (word64SliceFullU bytes (p + 8)
+        (by rw [usize_add_lit_toNat 8 (by omega) (by omega)]; omega)
+        (by rw [usize_add_lit_toNat 8 (by omega) (by omega)]; omega))
+      (word64SliceFullU bytes (p + 16)
+        (by rw [usize_add_lit_toNat 16 (by omega) (by omega)]; omega)
+        (by rw [usize_add_lit_toNat 16 (by omega) (by omega)]; omega))
+      (word64SliceFullU bytes (p + 24)
+        (by rw [usize_add_lit_toNat 24 (by omega) (by omega)]; omega)
+        (by rw [usize_add_lit_toNat 24 (by omega) (by omega)]; omega))
+      (word64SliceFullU bytes (p + 32)
+        (by rw [usize_add_lit_toNat 32 (by omega) (by omega)]; omega)
+        (by rw [usize_add_lit_toNat 32 (by omega) (by omega)]; omega))
+      (word64SliceFullU bytes (p + 40)
+        (by rw [usize_add_lit_toNat 40 (by omega) (by omega)]; omega)
+        (by rw [usize_add_lit_toNat 40 (by omega) (by omega)]; omega))
+      (word64SliceFullU bytes (p + 48)
+        (by rw [usize_add_lit_toNat 48 (by omega) (by omega)]; omega)
+        (by rw [usize_add_lit_toNat 48 (by omega) (by omega)]; omega))
+      (word64SliceFullU bytes (p + 56)
+        (by rw [usize_add_lit_toNat 56 (by omega) (by omega)]; omega)
+        (by rw [usize_add_lit_toNat 56 (by omega) (by omega)]; omega))
+      (word64SliceFullU bytes (p + 64)
+        (by rw [usize_add_lit_toNat 64 (by omega) (by omega)]; omega)
+        (by rw [usize_add_lit_toNat 64 (by omega) (by omega)]; omega))
+      (word64SliceFullU bytes (p + 72)
+        (by rw [usize_add_lit_toNat 72 (by omega) (by omega)]; omega)
+        (by rw [usize_add_lit_toNat 72 (by omega) (by omega)]; omega))
+      (word64SliceFullU bytes (p + 80)
+        (by rw [usize_add_lit_toNat 80 (by omega) (by omega)]; omega)
+        (by rw [usize_add_lit_toNat 80 (by omega) (by omega)]; omega))
+      (word64SliceFullU bytes (p + 88)
+        (by rw [usize_add_lit_toNat 88 (by omega) (by omega)]; omega)
+        (by rw [usize_add_lit_toNat 88 (by omega) (by omega)]; omega))
+      (word64SliceFullU bytes (p + 96)
+        (by rw [usize_add_lit_toNat 96 (by omega) (by omega)]; omega)
+        (by rw [usize_add_lit_toNat 96 (by omega) (by omega)]; omega))
+      (word64SliceFullU bytes (p + 104)
+        (by rw [usize_add_lit_toNat 104 (by omega) (by omega)]; omega)
+        (by rw [usize_add_lit_toNat 104 (by omega) (by omega)]; omega))
+      (word64SliceFullU bytes (p + 112)
+        (by rw [usize_add_lit_toNat 112 (by omega) (by omega)]; omega)
+        (by rw [usize_add_lit_toNat 112 (by omega) (by omega)]; omega))
+      (word64SliceFullU bytes (p + 120)
+        (by rw [usize_add_lit_toNat 120 (by omega) (by omega)]; omega)
+        (by rw [usize_add_lit_toNat 120 (by omega) (by omega)]; omega))
+      tLo' 0 false fun h0' h1' h2' h3' h4' h5' h6' h7' =>
+    have hp' : (p + 128).toNat = p.toNat + 128 :=
+      usize_add_lit_toNat 128 (by omega) (by omega)
+    have hn' : (n - 1).toNat = n.toNat - 1 := by
+      have h1t : (1 : USize).toNat = 1 := usize_lit_toNat 1 (by omega)
+      rw [usize_toNat_sub_le (by omega), h1t]
+    chainAndFinalizeLeafU bytes endU hEnd hEndU
+      h0' h1' h2' h3' h4' h5' h6' h7' tLo' (p + 128) (n - 1)
+      (by omega) (by omega)
+termination_by n.toNat
+decreasing_by omega
+
+/-- Cold `Nat`-indexed fallback for slices with `base + effLen ≥ maxFastEnd`
+(unreachable on 64-bit platforms where `maxFastEnd = 2^62`). -/
+@[noinline] private def hashLeafSliceSlow (bytes : @& ByteArray) (base effLen : Nat)
+    (hBound : base + effLen ≤ bytes.size) (h4 h5 : UInt64) : Digest64 :=
+  if effLen ≤ 128 then
     compressSliceBlockUnboxed h0Init512 iv1 iv2 iv3 h4 h5 h6Leaf h7Leaf
       bytes base effLen 0 hBound effLen.toUInt64 0 true
   else
     let numFull := (effLen - 1) / 128
     chainAndFinalizeLeaf bytes base effLen hBound
       h0Init512 iv1 iv2 iv3 h4 h5 h6Leaf h7Leaf 0 0 0 numFull (by omega)
+
+/-- Hash one `B2M16` leaf chunk directly from `bytes[base .. base + effLen)` with zero
+chunk extraction, zero salt/personal `ByteArray` allocation, and fully unboxed `USize`
+block chaining. -/
+private def hashLeafSliceFast (bytes : @& ByteArray) (base effLen : Nat)
+    (hBound : base + effLen ≤ bytes.size) (idx : UInt64) (isRoot : Bool) : Digest64 :=
+  let p5 : UInt64 := effLen.toUInt32.toUInt64 ||| ((if isRoot then (1 : UInt64) else 0) <<< 32)
+  let h4 := iv4 ^^^ idx
+  let h5 := iv5 ^^^ p5
+  if h0 : effLen = 0 then
+    compressFast h0Init512 iv1 iv2 iv3 h4 h5 h6Leaf h7Leaf
+      0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 true
+  else if hU : base + effLen < maxFastEnd then
+    have hEndLt : base + effLen < USize.size := Nat.lt_trans hU maxFastEnd_lt_usize
+    have hU64 : effLen < UInt64.size := Nat.lt_of_lt_of_le (by omega) usize_size_le_u64
+    let baseU : USize := base.toUSize
+    let lenU : USize := effLen.toUSize
+    have hbaseU : baseU.toNat = base := usize_toNat_ofNat_lt (by omega)
+    have hlenU : lenU.toNat = effLen := usize_toNat_ofNat_lt (by omega)
+    if h128 : lenU ≤ 128 then
+      compressSliceBlockU h0Init512 iv1 iv2 iv3 h4 h5 h6Leaf h7Leaf
+        bytes baseU lenU (by omega) (by omega) lenU.toUInt64 0 true
+    else
+      have hgt128 : 128 < effLen := by
+        have := mt USize.le_iff_toNat_le.mpr h128
+        rw [usize_lit_toNat 128 (by omega)] at this; omega
+      let endU : USize := baseU + lenU
+      have hendU : endU.toNat = base + effLen := by
+        rw [usize_toNat_add_lt (by omega), hbaseU, hlenU]
+      let numFullU : USize := (lenU - 1) >>> 7
+      have hnumU : numFullU.toNat = (effLen - 1) / 128 := by
+        have h1t : (1 : USize).toNat = 1 := usize_lit_toNat 1 (by omega)
+        rw [usize_toNat_shiftRight_7, usize_toNat_sub_le (by omega), hlenU, h1t]
+      chainAndFinalizeLeafU bytes endU (by omega) (by omega)
+        h0Init512 iv1 iv2 iv3 h4 h5 h6Leaf h7Leaf 0 baseU numFullU
+        (by omega) (by change 0 + (endU.toNat - baseU.toNat) < UInt64.size; omega)
+  else
+    hashLeafSliceSlow bytes base effLen hBound h4 h5
 
 /-- Hash one `B2M16` internal node `(left, right)` in a single unboxed compression. -/
 @[inline] private def hashNodeFast (left right : Digest64) (isRoot : Bool) : Digest64 :=
@@ -316,17 +600,26 @@ def b2m16PureFast (bytes : ByteArray) : Address :=
   b2m16SliceFast bytes 0 bytes.size (by omega)
 
 /-- Zero-allocation comparison of a `Digest64` against a 64-byte `ByteArray`
-via 8 unboxed `UInt64` word loads (zero `ByteArray.push` / allocation). -/
+via 8 unboxed `USize` `UInt64` word loads (`ByteArray.uget`, zero `ByteArray.push` / allocation). -/
 @[inline] private def digestEqBytes64 (d : @& Digest64) (h : @& ByteArray)
     (hsz : h.size = 64) : Bool :=
-  d.w0 == word64SliceFull h 0 (by omega) &&
-  d.w1 == word64SliceFull h 8 (by omega) &&
-  d.w2 == word64SliceFull h 16 (by omega) &&
-  d.w3 == word64SliceFull h 24 (by omega) &&
-  d.w4 == word64SliceFull h 32 (by omega) &&
-  d.w5 == word64SliceFull h 40 (by omega) &&
-  d.w6 == word64SliceFull h 48 (by omega) &&
-  d.w7 == word64SliceFull h 56 (by omega)
+  have hUSz : 64 < USize.size := Nat.lt_of_lt_of_le (by decide) usize_size_ge
+  d.w0 == word64SliceFullU h 0 (by rw [usize_lit_toNat 0 (by omega)]; omega)
+    (by rw [usize_lit_toNat 0 (by omega)]; omega) &&
+  d.w1 == word64SliceFullU h 8 (by rw [usize_lit_toNat 8 (by omega)]; omega)
+    (by rw [usize_lit_toNat 8 (by omega)]; omega) &&
+  d.w2 == word64SliceFullU h 16 (by rw [usize_lit_toNat 16 (by omega)]; omega)
+    (by rw [usize_lit_toNat 16 (by omega)]; omega) &&
+  d.w3 == word64SliceFullU h 24 (by rw [usize_lit_toNat 24 (by omega)]; omega)
+    (by rw [usize_lit_toNat 24 (by omega)]; omega) &&
+  d.w4 == word64SliceFullU h 32 (by rw [usize_lit_toNat 32 (by omega)]; omega)
+    (by rw [usize_lit_toNat 32 (by omega)]; omega) &&
+  d.w5 == word64SliceFullU h 40 (by rw [usize_lit_toNat 40 (by omega)]; omega)
+    (by rw [usize_lit_toNat 40 (by omega)]; omega) &&
+  d.w6 == word64SliceFullU h 48 (by rw [usize_lit_toNat 48 (by omega)]; omega)
+    (by rw [usize_lit_toNat 48 (by omega)]; omega) &&
+  d.w7 == word64SliceFullU h 56 (by rw [usize_lit_toNat 56 (by omega)]; omega)
+    (by rw [usize_lit_toNat 56 (by omega)]; omega)
 
 /-- Zero-allocation comparison of a `Digest64` against an `Address` via 8 unboxed
 `UInt64` comparisons (zero `digestToBytesFast` / 64× `ByteArray.push`). -/
@@ -360,19 +653,29 @@ via 8 unboxed `UInt64` word loads (zero `ByteArray.push` / allocation). -/
 
 /-- Zero-allocation `B2M16` Merkle leaf hash (`0x00 || a.hash`, 65 bytes):
 packs the 9 message words directly from `a.hash`'s 8 `UInt64` words in registers
-and executes a single unboxed `BLAKE2b-512` compression. -/
+via unboxed `USize` `ByteArray.uget` loads and executes a single unboxed
+`BLAKE2b-512` compression. -/
 def hashLeafAddrFast (a : @& Address) : Digest64 :=
   if h64 : a.hash.size == 64 then
     let h := a.hash
     have hsz : h.size = 64 := eq_of_beq h64
-    let w0 := word64SliceFull h 0 (by omega)
-    let w1 := word64SliceFull h 8 (by omega)
-    let w2 := word64SliceFull h 16 (by omega)
-    let w3 := word64SliceFull h 24 (by omega)
-    let w4 := word64SliceFull h 32 (by omega)
-    let w5 := word64SliceFull h 40 (by omega)
-    let w6 := word64SliceFull h 48 (by omega)
-    let w7 := word64SliceFull h 56 (by omega)
+    have hUSz : 64 < USize.size := Nat.lt_of_lt_of_le (by decide) usize_size_ge
+    let w0 := word64SliceFullU h 0 (by rw [usize_lit_toNat 0 (by omega)]; omega)
+      (by rw [usize_lit_toNat 0 (by omega)]; omega)
+    let w1 := word64SliceFullU h 8 (by rw [usize_lit_toNat 8 (by omega)]; omega)
+      (by rw [usize_lit_toNat 8 (by omega)]; omega)
+    let w2 := word64SliceFullU h 16 (by rw [usize_lit_toNat 16 (by omega)]; omega)
+      (by rw [usize_lit_toNat 16 (by omega)]; omega)
+    let w3 := word64SliceFullU h 24 (by rw [usize_lit_toNat 24 (by omega)]; omega)
+      (by rw [usize_lit_toNat 24 (by omega)]; omega)
+    let w4 := word64SliceFullU h 32 (by rw [usize_lit_toNat 32 (by omega)]; omega)
+      (by rw [usize_lit_toNat 32 (by omega)]; omega)
+    let w5 := word64SliceFullU h 40 (by rw [usize_lit_toNat 40 (by omega)]; omega)
+      (by rw [usize_lit_toNat 40 (by omega)]; omega)
+    let w6 := word64SliceFullU h 48 (by rw [usize_lit_toNat 48 (by omega)]; omega)
+      (by rw [usize_lit_toNat 48 (by omega)]; omega)
+    let w7 := word64SliceFullU h 56 (by rw [usize_lit_toNat 56 (by omega)]; omega)
+      (by rw [usize_lit_toNat 56 (by omega)]; omega)
     let p5 : UInt64 := (65 : UInt64) ||| ((1 : UInt64) <<< 32)
     compressFast h0Init512 iv1 iv2 iv3 iv4 (iv5 ^^^ p5) h6Leaf h7Leaf
       (w0 <<< 8)
@@ -511,6 +814,245 @@ private theorem word64Slice_eq_word64_extract (bytes : ByteArray) (base effLen i
   · next h8 => exact word64SliceFull_eq_word64_extract bytes base effLen i hBound h8
   · unfold word64
     simp only [byteSlice_eq_byteOrZero_extract bytes base effLen _ hBound]
+
+private theorem byteArray_uget_eq (bytes : ByteArray) (i : USize) (h : i.toNat < bytes.size) :
+    bytes.uget i h = bytes[i.toNat]'h := rfl
+
+private theorem byteArray_uget_add_lit (bytes : ByteArray) (p : USize) (k : Nat)
+    (hk : k < 256) (hp : p.toNat + k < bytes.size) (hU : p.toNat + k < USize.size)
+    (h : (p + OfNat.ofNat k).toNat < bytes.size) :
+    bytes.uget (p + OfNat.ofNat k) h = bytes[p.toNat + k]'hp := by
+  rw [byteArray_uget_eq]
+  have heq : (p + OfNat.ofNat k).toNat = p.toNat + k := usize_add_lit_toNat k hk hU
+  congr 1
+
+private theorem word64SliceFullU_eq (bytes : ByteArray) (p : USize)
+    (hp : p.toNat + 8 ≤ bytes.size) (hU : p.toNat + 7 < USize.size) :
+    word64SliceFullU bytes p hp hU = word64SliceFull bytes p.toNat hp := by
+  unfold word64SliceFullU word64SliceFull
+  rw [byteArray_uget_eq,
+    byteArray_uget_add_lit bytes p 1 (by omega) (by omega) (by omega),
+    byteArray_uget_add_lit bytes p 2 (by omega) (by omega) (by omega),
+    byteArray_uget_add_lit bytes p 3 (by omega) (by omega) (by omega),
+    byteArray_uget_add_lit bytes p 4 (by omega) (by omega) (by omega),
+    byteArray_uget_add_lit bytes p 5 (by omega) (by omega) (by omega),
+    byteArray_uget_add_lit bytes p 6 (by omega) (by omega) (by omega),
+    byteArray_uget_add_lit bytes p 7 (by omega) (by omega) (by omega)]
+
+private theorem word64SliceFullU_lit_eq (bytes : ByteArray) (k : Nat) (hk : k < 256)
+    (hp : (OfNat.ofNat k : USize).toNat + 8 ≤ bytes.size)
+    (hU : (OfNat.ofNat k : USize).toNat + 7 < USize.size)
+    (hp' : k + 8 ≤ bytes.size) :
+    word64SliceFullU bytes (OfNat.ofNat k) hp hU = word64SliceFull bytes k hp' := by
+  rw [word64SliceFullU_eq]
+  have heq := usize_lit_toNat k hk
+  congr 1
+
+private theorem u64_zero_u8_shl (s : UInt64) : ((0 : UInt8).toUInt64 <<< s) = 0 := by
+  apply UInt64.eq_of_toBitVec_eq; ext i hi; simp
+
+private theorem word64SliceTailU_eq (bytes : ByteArray) (base effLen off : Nat)
+    (hBound : base + effLen ≤ bytes.size) (p rem : USize)
+    (hp : p.toNat + rem.toNat ≤ bytes.size) (hU : p.toNat + rem.toNat < USize.size)
+    (h1 : 0 < rem.toNat) (h7 : rem.toNat < 8)
+    (hpEq : p.toNat = base + off) (hremEq : rem.toNat = effLen - off) :
+    word64SliceTailU bytes p rem hp hU h1 h7 = word64Slice bytes base effLen off hBound := by
+  unfold word64SliceTailU word64Slice
+  have hNot8 : ¬ off + 8 ≤ effLen := by omega
+  simp only [hNot8, ↓reduceDIte]
+  have hb : ∀ (j : Nat) (hj : j < 7) (s : UInt64),
+      (if h : (OfNat.ofNat j : USize) < rem then
+         (bytes.uget (p + OfNat.ofNat j) (by
+           have := USize.lt_iff_toNat_lt.mp h
+           rw [usize_lit_toNat j (by omega)] at this
+           rw [usize_add_lit_toNat j (by omega) (by omega)]; omega)).toUInt64 <<< s
+       else 0) =
+      (byteSlice bytes base effLen (off + j) hBound).toUInt64 <<< s := by
+    intro j hj s
+    unfold byteSlice
+    have hjt := usize_lit_toNat j (by omega)
+    by_cases hlt : off + j < effLen
+    · have hltU : (OfNat.ofNat j : USize) < rem := USize.lt_iff_toNat_lt.mpr (by rw [hjt]; omega)
+      simp only [hltU, hlt, ↓reduceDIte]
+      rw [byteArray_uget_add_lit bytes p j (by omega) (by omega) (by omega)]
+      have hidx : p.toNat + j = base + (off + j) := by omega
+      simp only [hidx]
+    · have hltU : ¬ (OfNat.ofNat j : USize) < rem := fun h =>
+        hlt (by have := USize.lt_iff_toNat_lt.mp h; rw [hjt] at this; omega)
+      simp only [hltU, hlt, ↓reduceDIte]
+      exact (u64_zero_u8_shl s).symm
+  have hb0 : (bytes.uget p (by omega)).toUInt64 =
+      (byteSlice bytes base effLen off hBound).toUInt64 := by
+    unfold byteSlice
+    have hlt : off < effLen := by omega
+    simp only [hlt, ↓reduceDIte]
+    rw [byteArray_uget_eq]
+    congr 2
+  have hb7 : (byteSlice bytes base effLen (off + 7) hBound).toUInt64 <<< 56 = 0 := by
+    unfold byteSlice
+    have hlt : ¬ off + 7 < effLen := by omega
+    simp only [hlt, ↓reduceDIte]
+    exact u64_zero_u8_shl 56
+  rw [hb0, hb7, UInt64.or_zero,
+    hb 1 (by omega) 8, hb 2 (by omega) 16, hb 3 (by omega) 24,
+    hb 4 (by omega) 32, hb 5 (by omega) 40, hb 6 (by omega) 48]
+
+private theorem word64SliceRemU_eq (bytes : ByteArray) (base effLen off : Nat)
+    (hBound : base + effLen ≤ bytes.size) (p rem k : USize)
+    (hp : p.toNat + rem.toNat ≤ bytes.size) (hU : p.toNat + rem.toNat < USize.size)
+    (hpEq : p.toNat = base + off) (hremEq : rem.toNat = effLen - off) :
+    word64SliceRemU bytes p rem k hp hU = word64Slice bytes base effLen (off + k.toNat) hBound := by
+  unfold word64SliceRemU
+  by_cases hlt : k < rem
+  · simp only [hlt, ↓reduceDIte]
+    have hkLt : k.toNat < rem.toNat := USize.lt_iff_toNat_lt.mp hlt
+    have hpk : (p + k).toNat = base + (off + k.toNat) := by
+      rw [usize_toNat_add_lt (by omega)]; omega
+    have hleft : (rem - k).toNat = effLen - (off + k.toNat) := by
+      rw [usize_toNat_sub_le (by omega)]; omega
+    by_cases h8 : (8 : USize) ≤ rem - k
+    · simp only [h8, ↓reduceDIte]
+      have h8le : 8 ≤ (rem - k).toNat := by
+        have := USize.le_iff_toNat_le.mp h8; rw [usize_lit_toNat 8 (by omega)] at this; exact this
+      have h8eff : off + k.toNat + 8 ≤ effLen := by omega
+      rw [word64SliceFullU_eq]
+      unfold word64Slice
+      simp only [h8eff, ↓reduceDIte]
+      congr 1
+    · simp only [h8, ↓reduceDIte]
+      exact word64SliceTailU_eq bytes base effLen (off + k.toNat) hBound (p + k) (rem - k)
+        _ _ _ _ hpk hleft
+  · simp only [hlt, ↓reduceDIte]
+    have hge : rem.toNat ≤ k.toNat := by
+      have := mt USize.lt_iff_toNat_lt.mpr hlt; omega
+    unfold word64Slice
+    have hNot8 : ¬ off + k.toNat + 8 ≤ effLen := by omega
+    simp only [hNot8, ↓reduceDIte]
+    have hbz : ∀ j : Nat, byteSlice bytes base effLen (off + k.toNat + j) hBound = 0 := by
+      intro j; unfold byteSlice
+      have hnj : ¬ off + k.toNat + j < effLen := by omega
+      simp only [hnj, ↓reduceDIte]
+    have hbz0 : byteSlice bytes base effLen (off + k.toNat) hBound = 0 := by
+      simpa using hbz 0
+    rw [hbz0, hbz 1, hbz 2, hbz 3, hbz 4, hbz 5, hbz 6, hbz 7]
+    simp only [u64_zero_u8_shl, UInt64.or_zero]
+    rfl
+
+private theorem compressSliceBlockU_eq_unboxed (h0 h1 h2 h3 h4 h5 h6 h7 : UInt64)
+    (bytes : ByteArray) (base effLen off : Nat) (hBound : base + effLen ≤ bytes.size)
+    (p rem : USize) (hp : p.toNat + rem.toNat ≤ bytes.size)
+    (hU : p.toNat + rem.toNat < USize.size)
+    (hpEq : p.toNat = base + off) (hremEq : rem.toNat = effLen - off)
+    (tLo tHi : UInt64) (isLast : Bool) :
+    compressSliceBlockU h0 h1 h2 h3 h4 h5 h6 h7 bytes p rem hp hU tLo tHi isLast =
+      compressSliceBlockUnboxed h0 h1 h2 h3 h4 h5 h6 h7 bytes base effLen off hBound tLo tHi isLast := by
+  unfold compressSliceBlockU compressSliceBlockUnboxed
+  have hw : ∀ (k : Nat) (hk : k < 256),
+      word64SliceRemU bytes p rem (OfNat.ofNat k) hp hU =
+        word64Slice bytes base effLen (off + k) hBound := by
+    intro k hk
+    rw [word64SliceRemU_eq bytes base effLen off hBound p rem (OfNat.ofNat k) hp hU hpEq hremEq,
+      usize_lit_toNat k hk]
+  have hw0 : word64SliceRemU bytes p rem 0 hp hU = word64Slice bytes base effLen off hBound := by
+    simpa using hw 0 (by omega)
+  rw [hw0, hw 8 (by omega), hw 16 (by omega), hw 24 (by omega),
+    hw 32 (by omega), hw 40 (by omega), hw 48 (by omega), hw 56 (by omega),
+    hw 64 (by omega), hw 72 (by omega), hw 80 (by omega), hw 88 (by omega),
+    hw 96 (by omega), hw 104 (by omega), hw 112 (by omega), hw 120 (by omega)]
+
+private theorem u64_add_not_lt {a b : UInt64} (h : a.toNat + b.toNat < UInt64.size) :
+    ¬ (a + b < a) := by
+  intro hlt
+  rw [UInt64.lt_iff_toNat_lt, UInt64.toNat_add, Nat.mod_eq_of_lt h] at hlt
+  omega
+
+private theorem usize_toUInt64_toNat (x : USize) : x.toUInt64.toNat = x.toNat := by
+  have hle := usize_size_le_u64
+  have hlt : x.toNat < UInt64.size := Nat.lt_of_lt_of_le (USize.toNat_lt_size x) hle
+  rw [USize.toNat_toUInt64]
+
+private theorem usize_toUInt64_eq_toNat_toUInt64 (x : USize) :
+    x.toUInt64 = x.toNat.toUInt64 := by
+  apply u64_ext
+  rw [usize_toUInt64_toNat]
+  have hle := usize_size_le_u64
+  have hlt : x.toNat < UInt64.size := Nat.lt_of_lt_of_le (USize.toNat_lt_size x) hle
+  change x.toNat = (OfNat.ofNat x.toNat : UInt64).toNat
+  rw [UInt64.toNat_ofNat, Nat.mod_eq_of_lt hlt]
+
+private theorem chainAndFinalizeLeafU_eq (bytes : ByteArray) (base effLen : Nat)
+    (hBound : base + effLen ≤ bytes.size) (endU : USize)
+    (hEnd : endU.toNat ≤ bytes.size) (hEndU : endU.toNat < USize.size)
+    (hEndEq : endU.toNat = base + effLen) :
+    ∀ (k : Nat) (h0 h1 h2 h3 h4 h5 h6 h7 tLo : UInt64) (p n : USize) (off : Nat),
+      n.toNat = k → p.toNat = base + off →
+      ∀ (hOffU : p.toNat + 128 * n.toNat ≤ endU.toNat)
+        (hOffN : off + 128 * k ≤ effLen)
+        (hTLo : tLo.toNat + (endU.toNat - p.toNat) < UInt64.size),
+      chainAndFinalizeLeafU bytes endU hEnd hEndU
+          h0 h1 h2 h3 h4 h5 h6 h7 tLo p n hOffU hTLo =
+        chainAndFinalizeLeaf bytes base effLen hBound
+          h0 h1 h2 h3 h4 h5 h6 h7 tLo 0 off k hOffN
+  | 0, h0, h1, h2, h3, h4, h5, h6, h7, tLo, p, n, off, hnk, hpEq, hOffU, hOffN, hTLo => by
+    have hn0 : n = 0 := usize_ext (by rw [hnk, usize_lit_toNat 0 (by omega)])
+    rw [chainAndFinalizeLeafU]
+    simp only [hn0, ↓reduceDIte]
+    unfold chainAndFinalizeLeaf
+    dsimp only
+    have hremEq : (endU - p).toNat = effLen - off := by
+      rw [usize_toNat_sub_le (by omega)]; omega
+    have hremU64 : (endU - p).toUInt64 = (effLen - off).toUInt64 := by
+      rw [usize_toUInt64_eq_toNat_toUInt64, hremEq]
+    have hNoCarry : ¬ (tLo + (effLen - off).toUInt64 < tLo) := by
+      apply u64_add_not_lt
+      have hle : (effLen - off).toUInt64.toNat = effLen - off := by
+        rw [← hremU64, usize_toUInt64_toNat, hremEq]
+      omega
+    simp only [hremU64, hNoCarry, ↓reduceIte]
+    exact compressSliceBlockU_eq_unboxed h0 h1 h2 h3 h4 h5 h6 h7 bytes base effLen off hBound
+      p (endU - p) _ _ hpEq hremEq (tLo + (effLen - off).toUInt64) 0 true
+  | k + 1, h0, h1, h2, h3, h4, h5, h6, h7, tLo, p, n, off, hnk, hpEq, hOffU, hOffN, hTLo => by
+    have hnNe : n ≠ 0 := fun h => by
+      have : n.toNat = 0 := by rw [h]; exact usize_lit_toNat 0 (by omega)
+      omega
+    rw [chainAndFinalizeLeafU]
+    simp only [hnNe, ↓reduceDIte]
+    unfold chainAndFinalizeLeaf
+    dsimp only
+    have h128t : (128 : UInt64).toNat = 128 := by decide
+    have hNoCarry : ¬ (tLo + 128 < tLo) := u64_add_not_lt (by omega)
+    simp only [hNoCarry, ↓reduceIte]
+    have hw : ∀ (j : Nat) (hj : j ≤ 120)
+        (hp1 : (p + OfNat.ofNat j).toNat + 8 ≤ bytes.size)
+        (hU1 : (p + OfNat.ofNat j).toNat + 7 < USize.size),
+        word64SliceFullU bytes (p + OfNat.ofNat j) hp1 hU1 =
+          word64SliceFull bytes (base + off + j) (by omega) := by
+      intro j hj hp1 hU1
+      rw [word64SliceFullU_eq]
+      have heq : (p + OfNat.ofNat j).toNat = base + off + j := by
+        rw [usize_add_lit_toNat j (by omega) (by omega)]; omega
+      congr 1
+    have hw0 : word64SliceFullU bytes p (by omega) (by omega) =
+        word64SliceFull bytes (base + off) (by omega) := by
+      rw [word64SliceFullU_eq]; congr 1
+    rw [hw0, hw 8 (by omega), hw 16 (by omega), hw 24 (by omega),
+      hw 32 (by omega), hw 40 (by omega), hw 48 (by omega), hw 56 (by omega),
+      hw 64 (by omega), hw 72 (by omega), hw 80 (by omega), hw 88 (by omega),
+      hw 96 (by omega), hw 104 (by omega), hw 112 (by omega), hw 120 (by omega)]
+    congr 1
+    funext h0' h1' h2' h3' h4' h5' h6' h7'
+    have hp' : (p + 128).toNat = base + (off + 128) := by
+      rw [usize_add_lit_toNat 128 (by omega) (by omega)]; omega
+    have hn' : (n - 1).toNat = k := by
+      have h1t : (1 : USize).toNat = 1 := usize_lit_toNat 1 (by omega)
+      rw [usize_toNat_sub_le (by omega), h1t]; omega
+    exact chainAndFinalizeLeafU_eq bytes base effLen hBound endU hEnd hEndU hEndEq
+      k h0' h1' h2' h3' h4' h5' h6' h7' (tLo + 128) (p + 128) (n - 1) (off + 128)
+      hn' hp' (by omega) (by omega) (by
+        have htLo' : (tLo + 128).toNat = tLo.toNat + 128 := by
+          rw [UInt64.toNat_add, h128t]
+          exact Nat.mod_eq_of_lt (show tLo.toNat + 128 < UInt64.size by omega)
+        omega)
 
 private theorem compressSliceBlockUnboxed_eq (h : Digest64) (bytes : ByteArray)
     (base effLen off : Nat) (hBound : base + effLen ≤ bytes.size)
@@ -796,22 +1338,63 @@ private theorem hashLeafSliceFast_eq (bytes : ByteArray) (base effLen : Nat)
         h0.w6 = h6Leaf ∧ h0.w7 = h7Leaf := by
       rw [← hInit]; exact ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
     split
-    · next hle128 =>
-      have hdiv0 : (effLen - 1) / 128 = 0 := by omega
-      rw [hdiv0]
-      unfold chainBlocks addCounter
-      simp only [Nat.mul_zero, Nat.sub_zero, UInt64.zero_add]
-      have hNotLt : ¬ (effLen.toUInt64 < (0 : UInt64)) := by
-        intro hlt
-        exact absurd hlt (by simp [UInt64.lt_iff_toNat_lt])
-      simp only [hNotLt, ↓reduceIte]
-      rw [← h0w.1, ← h0w.2.1, ← h0w.2.2.1, ← h0w.2.2.2.1, ← h0w.2.2.2.2.1, ← h0w.2.2.2.2.2.1,
-        ← h0w.2.2.2.2.2.2.1, ← h0w.2.2.2.2.2.2.2]
-      exact compressSliceBlockUnboxed_eq h0 bytes base effLen 0 hBound effLen.toUInt64 0 true
-    · rw [← h0w.1, ← h0w.2.1, ← h0w.2.2.1, ← h0w.2.2.2.1, ← h0w.2.2.2.2.1, ← h0w.2.2.2.2.2.1,
-        ← h0w.2.2.2.2.2.2.1, ← h0w.2.2.2.2.2.2.2]
-      have hcf := chainAndFinalizeLeaf_eq bytes base effLen hBound ((effLen - 1) / 128) h0 0 0 0 (by omega)
-      simpa only [Nat.mul_zero, Nat.zero_add] using hcf
+    · next hU =>
+      have hEndLt : base + effLen < USize.size := Nat.lt_trans hU maxFastEnd_lt_usize
+      have hbaseU : base.toUSize.toNat = base := usize_toNat_ofNat_lt (by omega)
+      have hlenU : effLen.toUSize.toNat = effLen := usize_toNat_ofNat_lt (by omega)
+      have h128t := usize_lit_toNat 128 (by omega)
+      split
+      · next h128 =>
+        have hle128 : effLen ≤ 128 := by
+          have := USize.le_iff_toNat_le.mp h128; rw [usize_lit_toNat 128 (by omega)] at this; omega
+        have hdiv0 : (effLen - 1) / 128 = 0 := by omega
+        rw [hdiv0]
+        unfold chainBlocks addCounter
+        simp only [Nat.mul_zero, Nat.sub_zero, UInt64.zero_add]
+        have hNotLt : ¬ (effLen.toUInt64 < (0 : UInt64)) := by
+          intro hlt; exact absurd hlt (by simp [UInt64.lt_iff_toNat_lt])
+        simp only [hNotLt, ↓reduceIte]
+        have hlenU64 : effLen.toUSize.toUInt64 = effLen.toUInt64 := by
+          rw [usize_toUInt64_eq_toNat_toUInt64, hlenU]
+        rw [hlenU64, ← h0w.1, ← h0w.2.1, ← h0w.2.2.1, ← h0w.2.2.2.1, ← h0w.2.2.2.2.1,
+          ← h0w.2.2.2.2.2.1, ← h0w.2.2.2.2.2.2.1, ← h0w.2.2.2.2.2.2.2]
+        rw [compressSliceBlockU_eq_unboxed _ _ _ _ _ _ _ _ bytes base effLen 0 hBound
+          base.toUSize effLen.toUSize _ _ (by omega) (by omega)]
+        exact compressSliceBlockUnboxed_eq h0 bytes base effLen 0 hBound effLen.toUInt64 0 true
+      · next hgt128U =>
+        have hgt128 : 128 < effLen := by
+          have := mt USize.le_iff_toNat_le.mpr hgt128U
+          rw [usize_lit_toNat 128 (by omega)] at this; omega
+        rw [← h0w.1, ← h0w.2.1, ← h0w.2.2.1, ← h0w.2.2.2.1, ← h0w.2.2.2.2.1,
+          ← h0w.2.2.2.2.2.1, ← h0w.2.2.2.2.2.2.1, ← h0w.2.2.2.2.2.2.2]
+        have hendU : (base.toUSize + effLen.toUSize).toNat = base + effLen := by
+          rw [usize_toNat_add_lt (by omega), hbaseU, hlenU]
+        have hnumU : ((effLen.toUSize - 1) >>> 7).toNat = (effLen - 1) / 128 := by
+          have h1t : (1 : USize).toNat = 1 := usize_lit_toNat 1 (by omega)
+          rw [usize_toNat_shiftRight_7, usize_toNat_sub_le (by omega), hlenU, h1t]
+        rw [chainAndFinalizeLeafU_eq bytes base effLen hBound (base.toUSize + effLen.toUSize)
+          _ _ hendU ((effLen - 1) / 128) _ _ _ _ _ _ _ _ 0 base.toUSize ((effLen.toUSize - 1) >>> 7) 0
+          hnumU (by omega) _ (by omega)]
+        have hcf := chainAndFinalizeLeaf_eq bytes base effLen hBound ((effLen - 1) / 128) h0 0 0 0 (by omega)
+        simpa only [Nat.mul_zero, Nat.zero_add] using hcf
+    · unfold hashLeafSliceSlow
+      split
+      · next hle128 =>
+        have hdiv0 : (effLen - 1) / 128 = 0 := by omega
+        rw [hdiv0]
+        unfold chainBlocks addCounter
+        simp only [Nat.mul_zero, Nat.sub_zero, UInt64.zero_add]
+        have hNotLt : ¬ (effLen.toUInt64 < (0 : UInt64)) := by
+          intro hlt
+          exact absurd hlt (by simp [UInt64.lt_iff_toNat_lt])
+        simp only [hNotLt, ↓reduceIte]
+        rw [← h0w.1, ← h0w.2.1, ← h0w.2.2.1, ← h0w.2.2.2.1, ← h0w.2.2.2.2.1, ← h0w.2.2.2.2.2.1,
+          ← h0w.2.2.2.2.2.2.1, ← h0w.2.2.2.2.2.2.2]
+        exact compressSliceBlockUnboxed_eq h0 bytes base effLen 0 hBound effLen.toUInt64 0 true
+      · rw [← h0w.1, ← h0w.2.1, ← h0w.2.2.1, ← h0w.2.2.2.1, ← h0w.2.2.2.2.1, ← h0w.2.2.2.2.2.1,
+          ← h0w.2.2.2.2.2.2.1, ← h0w.2.2.2.2.2.2.2]
+        have hcf := chainAndFinalizeLeaf_eq bytes base effLen hBound ((effLen - 1) / 128) h0 0 0 0 (by omega)
+        simpa only [Nat.mul_zero, Nat.zero_add] using hcf
 
 private theorem hashNodeFast_eq (left right : Digest64) (isRoot : Bool) :
     hashNodeFast left right isRoot = hashNode left right isRoot := by
@@ -1248,9 +1831,28 @@ private theorem byteArray_ext_of_size_and_byteOrZero (a b : ByteArray)
 
 private theorem digestEqBytes64_iff (d : Digest64) (h : ByteArray) (hsz : h.size = 64) :
     digestEqBytes64 d h hsz = true ↔ h = d.toBytes := by
+  have hdef : digestEqBytes64 d h hsz =
+      (d.w0 == word64SliceFull h 0 (by omega) &&
+       d.w1 == word64SliceFull h 8 (by omega) &&
+       d.w2 == word64SliceFull h 16 (by omega) &&
+       d.w3 == word64SliceFull h 24 (by omega) &&
+       d.w4 == word64SliceFull h 32 (by omega) &&
+       d.w5 == word64SliceFull h 40 (by omega) &&
+       d.w6 == word64SliceFull h 48 (by omega) &&
+       d.w7 == word64SliceFull h 56 (by omega)) := by
+    unfold digestEqBytes64
+    dsimp only
+    rw [word64SliceFullU_lit_eq h 0 (by omega) _ _ (by omega),
+      word64SliceFullU_lit_eq h 8 (by omega) _ _ (by omega),
+      word64SliceFullU_lit_eq h 16 (by omega) _ _ (by omega),
+      word64SliceFullU_lit_eq h 24 (by omega) _ _ (by omega),
+      word64SliceFullU_lit_eq h 32 (by omega) _ _ (by omega),
+      word64SliceFullU_lit_eq h 40 (by omega) _ _ (by omega),
+      word64SliceFullU_lit_eq h 48 (by omega) _ _ (by omega),
+      word64SliceFullU_lit_eq h 56 (by omega) _ _ (by omega)]
+  rw [hdef]
   constructor
   · intro heq
-    unfold digestEqBytes64 at heq
     simp only [Bool.and_eq_true, beq_iff_eq] at heq
     rcases heq with ⟨⟨⟨⟨⟨⟨⟨hw0, hw1⟩, hw2⟩, hw3⟩, hw4⟩, hw5⟩, hw6⟩, hw7⟩
     apply byteArray_ext_of_size_and_byteOrZero h d.toBytes (by rw [hsz, digest_toBytes_size])
@@ -1290,7 +1892,6 @@ private theorem digestEqBytes64_iff (d : Digest64) (h : ByteArray) (hsz : h.size
                   simp only [c0, c1, c2, c3, c4, c5, c6, ↓reduceIte, show i % 8 = i - 56 by omega]
                   simpa [show 56 + (i - 56) = i by omega] using he
   · intro heq; subst heq
-    unfold digestEqBytes64
     have hw := word64_digest_toBytes d
     rw [word64SliceFull_eq_word64, word64SliceFull_eq_word64, word64SliceFull_eq_word64,
       word64SliceFull_eq_word64, word64SliceFull_eq_word64, word64SliceFull_eq_word64,
@@ -1676,6 +2277,14 @@ theorem hashLeafAddrFast_eq (a : Address) :
         hwZero 96 (by omega), hwZero 104 (by omega), hwZero 112 (by omega), hwZero 120 (by omega)]
     rw [hBlock] at hStep
     dsimp only at hStep ⊢
+    rw [word64SliceFullU_lit_eq a.hash 0 (by omega) _ _ (by omega),
+      word64SliceFullU_lit_eq a.hash 8 (by omega) _ _ (by omega),
+      word64SliceFullU_lit_eq a.hash 16 (by omega) _ _ (by omega),
+      word64SliceFullU_lit_eq a.hash 24 (by omega) _ _ (by omega),
+      word64SliceFullU_lit_eq a.hash 32 (by omega) _ _ (by omega),
+      word64SliceFullU_lit_eq a.hash 40 (by omega) _ _ (by omega),
+      word64SliceFullU_lit_eq a.hash 48 (by omega) _ _ (by omega),
+      word64SliceFullU_lit_eq a.hash 56 (by omega) _ _ (by omega)]
     exact hStep.trans (congrArg (fun blk => compress
       ⟨h0Init512, iv1, iv2, iv3, iv4, iv5 ^^^ ((65 : UInt64) ||| ((1 : UInt64) <<< 32)), h6Leaf, h7Leaf⟩
       blk 65 0 true) hBlock.symm)
