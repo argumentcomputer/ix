@@ -149,7 +149,7 @@ theorem annotValC_congr {fe₁ fe₂ : FEnv md} (hfe : fe₁.find? = fe₂.find?
     annotValC μ fe₁ = annotValC μ fe₂ := by
   funext cvA value
   unfold annotValC
-  simp only [coreKnotI_congr hfe, constsResolveFC_congr hfe]
+  rw [coreKnotI_congr hfe, constsResolveFC_congr hfe]
 
 /-- Phase B's check at the prefix view simulates the pure check half at
 the environment the view names: the view and `mkFEnv env` have the same
@@ -169,7 +169,10 @@ theorem checkPending_run (hμ : μ.verifiedChecks = true) {env : Env md} (henv :
   have hfe : (feFinal.restrictTo pc.vis).find? = (mkFEnv env).find? :=
     funext fun n => (hfind n).trans (mkFEnv_find? env n).symm
   unfold checkPending at h
-  simp only [coreKnotI_congr hfe, opSIxC_congr hfe, annotValC_congr hfe] at h
+  generalize hF : checkFuel = F at h
+  simp only [opSIxC_congr hfe, annotValC_congr hfe] at h
+  rw [coreKnotI_congr hfe F] at h
+  subst hF
   obtain ⟨u₀, s₁, hflush, h⟩ := bindC_ok h
   rw [flushC_run] at hflush
   injection hflush with hflush

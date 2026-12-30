@@ -45,6 +45,7 @@ open Ix.Kernel Ix.Kernel.Cached
     Except (CheckError .anon × Nat) Unit :=
   checkPendingList .verified fe pcs core
 
+set_option warn.classDefReducibility false in
 @[noinline] def coreKnotIVerifiedAnon (fe : FEnv .anon) (fuel : Nat) :
     CoreFnsI .anon :=
   coreKnotI .verified fe fuel

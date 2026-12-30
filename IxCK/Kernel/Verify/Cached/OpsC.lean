@@ -115,6 +115,97 @@ theorem getAppArgsC_spec (e : Expr md) :
     (Expr.getAppArgsC e) = (Expr.getAppArgs e) := by
   simpa [Expr.getAppArgsC] using getAppArgsAccC_spec e []
 
+theorem appSpineLen_acc (e : Expr md) :
+    ∀ n : Nat, Expr.appSpineLen e n = (Expr.getAppArgs e).length + n := by
+  induction e with
+  | app f a ihf _ =>
+    intro n
+    rw [Expr.appSpineLen, ihf, show (Expr.app f a).getAppArgs = f.getAppArgs ++ [a] from rfl]
+    simp; omega
+  | _ => intro n; simp [Expr.appSpineLen, Expr.getAppArgs]
+
+theorem appSpineLen_zero (e : Expr md) :
+    Expr.appSpineLen e 0 = (Expr.getAppArgs e).length := by
+  simpa using appSpineLen_acc e 0
+
+private theorem getAppArgsArrGo_toList : ∀ (e : Expr md) (i : Nat) (acc : Array (Expr md)),
+    i = (Expr.getAppArgs e).length → i ≤ acc.size →
+    (Expr.getAppArgsArrGo e i acc).toList = (Expr.getAppArgs e) ++ acc.toList.drop i
+  | .app f a, i + 1, acc, hi, hle => by
+    have hfl : i = (Expr.getAppArgs f).length := by
+      have : (Expr.app f a).getAppArgs = f.getAppArgs ++ [a] := rfl
+      rw [this, List.length_append] at hi; simp at hi; omega
+    have hacc' : i ≤ (acc.set! i a).size := by
+      rw [Array.size_set!]; omega
+    rw [Expr.getAppArgsArrGo, getAppArgsArrGo_toList f i (acc.set! i a) hfl hacc']
+    rw [show (Expr.app f a).getAppArgs = f.getAppArgs ++ [a] from rfl, List.append_assoc]
+    congr 1
+    have hiLt : i < acc.size := by omega
+    rw [Array.set!_eq_setIfInBounds, Array.toList_setIfInBounds]
+    have hlen : i < (acc.toList.set i a).length := by simp [hiLt]
+    rw [List.drop_eq_getElem_cons hlen]
+    simp [List.getElem_set_self hlen, List.drop_set_of_lt (Nat.lt_succ_self i)]
+  | .app f a, 0, acc, hi, _ => by
+    have : (Expr.app f a).getAppArgs = f.getAppArgs ++ [a] := rfl
+    rw [this, List.length_append] at hi; simp at hi
+  | .bvar _, i, acc, hi, _ | .fvar .., i, acc, hi, _ | .sort _, i, acc, hi, _
+  | .const .., i, acc, hi, _ | .lit _, i, acc, hi, _ | .lam .., i, acc, hi, _
+  | .forallE .., i, acc, hi, _ | .letE .., i, acc, hi, _ | .proj .., i, acc, hi, _ => by
+    have h0 : i = 0 := by simpa [Expr.getAppArgs] using hi
+    subst h0; simp [Expr.getAppArgsArrGo, Expr.getAppArgs]
+
+theorem getAppArgsArr_toList (e : Expr md) :
+    (Expr.getAppArgsArr e).toList = Expr.getAppArgs e := by
+  unfold Expr.getAppArgsArr
+  have h := getAppArgsArrGo_toList e (Expr.appSpineLen e 0)
+    (Array.replicate (Expr.appSpineLen e 0) e) (appSpineLen_zero e) (by simp)
+  rw [h]
+  have hdrop : (Array.replicate (Expr.appSpineLen e 0) e).toList.drop (Expr.appSpineLen e 0) = [] := by
+    simp
+  rw [hdrop, List.append_nil]
+
+theorem getAppArgsArr_size (e : Expr md) :
+    (Expr.getAppArgsArr e).size = (Expr.getAppArgs e).length := by
+  rw [← Array.length_toList, getAppArgsArr_toList]
+
+theorem mkAppRange_eq (f : Expr md) (args : Array (Expr md)) (i j : Nat) :
+    Expr.mkAppRange f args i j = Expr.mkAppN f (args.extract i j).toList := by
+  unfold Expr.mkAppRange
+  split
+  · rename_i h
+    have h1 := mkAppRange_eq (Expr.mkApp f args[i]) args (i + 1) j
+    rw [h1, Expr.mkApp_eq]
+    have hex : (args.extract i j).toList = args[i] :: (args.extract (i + 1) j).toList := by
+      apply List.ext_getElem
+      · simp; omega
+      · intro idx h₁ h₂
+        cases idx with
+        | zero => simp
+        | succ k =>
+          simp only [List.getElem_cons_succ, Array.getElem_toList, Array.getElem_extract]
+          congr 1; omega
+    rw [hex]; rfl
+  · rename_i h
+    have hempty : (args.extract i j).toList = [] := by
+      apply List.eq_nil_of_length_eq_zero
+      simp; omega
+    rw [hempty]; rfl
+termination_by j - i
+
+private theorem mkAppN_append_local (v : Expr md) : ∀ (xs ys : List (Expr md)),
+    Expr.mkAppN v (xs ++ ys) = Expr.mkAppN (Expr.mkAppN v xs) ys
+  | [], _ => rfl
+  | x :: xs, ys => mkAppN_append_local (.app v x) xs ys
+
+theorem reApplySpine_eq (v : Expr md) : ∀ (e : Expr md),
+    Expr.reApplySpine v e = Expr.mkAppN v (Expr.getAppArgs e)
+  | .app f a => by
+    rw [Expr.reApplySpine, Expr.mkApp_eq, reApplySpine_eq v f,
+      show (Expr.app f a).getAppArgs = f.getAppArgs ++ [a] from rfl]
+    exact (mkAppN_append_local v f.getAppArgs [a]).symm
+  | .bvar _ | .fvar .. | .sort _ | .const .. | .lit _ | .lam ..
+  | .forallE .. | .letE .. | .proj .. => rfl
+
 /-! ## Scope queries -/
 
 /-! ## Instantiation of one bound variable
@@ -470,41 +561,18 @@ theorem instantiateListC_spec {e : Expr md} {vs : List (Expr md)} {d : Nat} :
       exact htail _ (instantiateListP_spec (vs := (v :: vs').toArray)
         (v :: vs').toArray.size e (d := d) (Nat.le_refl _))
 
-/-! ## Telescope-context spine instantiation -/
-
-theorem instSpineChainC_spec : ∀ (args : List (Expr md)) (t : Nat) (e : Expr md),
-    (Expr.instSpineChainC args t e) = Expr.instSpine args t e
-  | [], _, _ => rfl
-  | a :: as, t, e => by
-    have h2 := instantiate1C_spec (e := e) (v := a) (d := t)
-    have h4 := instSpineChainC_spec as (t - 1) (Expr.instantiate1C e a t)
-    rw [show Expr.instSpineChainC (a :: as) t e
-        = Expr.instSpineChainC as (t - 1) (Expr.instantiate1C e a t) from rfl, h4, h2]
-    rfl
-
-theorem instSpineC_spec {args : List (Expr md)} {t : Nat} {e : Expr md} :
-    (Expr.instSpineC args t e) = Expr.instSpine args t e := by
-  rw [Expr.instSpineC]
-  split
-  · rename_i hlen
-    have hxlen : args.length = t + 1 := by simpa using hlen
-    have h2 := instantiateListC_spec (e := e) (vs := args.reverse) (d := 0)
-    rw [h2, Expr.instSpine_eq_instantiateList _ t _ hxlen]
-  · exact instSpineChainC_spec args t e
-
 /-! ## Bulk instantiation on a reversed accumulator
 
 As in the arena (`instantiateRevIGo_eq`), the reversed walk is the
 forward walk on the reversed array — proved pointwise, so every
 `instantiateList` fact transfers. -/
 
-/-- The reversed plain descent is the forward one on the reversed
-array — `instantiateRevBC_eq` without the fuel, so every
-`instantiateList` fact transfers unchanged. -/
-theorem instantiateRevP_eq {vs : Array (Expr md)} :
+/-- The reversed plain descent on prefix `vs[:n]` is the forward one on
+`(vs.extract 0 n).reverse` — so every `instantiateList` fact transfers unchanged. -/
+theorem instantiateRevP_eq {vs : Array (Expr md)} {n : Nat} (hn : n ≤ vs.size) :
     ∀ (k : Nat) (e : Expr md) (d : Nat),
-      Expr.instantiateRevP vs e k d
-        = Expr.instantiateListP vs.reverse e k d := by
+      Expr.instantiateRevP vs n e k d
+        = Expr.instantiateListP (vs.extract 0 n).reverse e k d := by
   intro k
   induction k using Nat.strongRecOn with
   | _ k ihk =>
@@ -525,14 +593,15 @@ theorem instantiateRevP_eq {vs : Array (Expr md)} :
     rw [if_neg hid, if_neg hid]
     by_cases hidk : i - d < k
     · rw [dif_pos hidk, dif_pos hidk]
-      have hsz : vs.reverse.size = vs.size := by simp
-      by_cases hidv : i - d < vs.size
-      · rw [dif_pos hidv, dif_pos (hsz ▸ hidv)]
-        have hget : vs.reverse[i - d]'(hsz ▸ hidv)
-            = vs[vs.size - 1 - (i - d)]'(by omega) := by
-          simp [Array.getElem_reverse]
+      have hsz : (vs.extract 0 n).reverse.size = n := by simp; omega
+      by_cases hidv : i - d < n
+      · have hidv' : i - d < (vs.extract 0 n).reverse.size := hsz.symm ▸ hidv
+        rw [dif_pos ⟨hidv, hn⟩, dif_pos hidv']
+        have hget : (vs.extract 0 n).reverse[i - d]'hidv'
+            = vs[n - 1 - (i - d)]'(by omega) := by
+          simp [Array.getElem_reverse, Array.getElem_extract, Nat.min_eq_left hn]
         rw [ihk (i - d) hidk, hget]
-      · rw [dif_neg hidv, dif_neg (fun h => hidv (hsz ▸ h))]
+      · rw [dif_neg (fun h => hidv h.1), dif_neg (fun h => hidv (hsz ▸ h))]
     · rw [dif_neg hidk, dif_neg hidk]
   | fvar idx ty _ =>
     intro d
@@ -602,37 +671,63 @@ theorem instantiateRevP_eq {vs : Array (Expr md)} :
     dsimp only
     rw [ih d]
 
-theorem instantiateRev_spec {e : Expr md} {vs : Array (Expr md)} {d : Nat}
-    :
-      (Expr.instantiateRev e vs d)
-        = (Expr.instantiateList e (vs.toList.reverse) d) := by
-  have hws : vs.reverse.toList = vs.toList.reverse := by
-    simp
-  rw [instantiateRev]
+theorem instantiateRevRange_spec {e : Expr md} {vs : Array (Expr md)} {s n d : Nat} :
+    Expr.instantiateRevRange e vs s n d
+      = Expr.instantiateList e (vs.extract s n).toList.reverse d := by
+  rw [instantiateRevRange]
+  dsimp only
+  have hm : min n vs.size ≤ vs.size := Nat.min_le_right ..
+  have hex : (vs.extract s n).toList.reverse
+      = ((vs.extract 0 (min n vs.size)).reverse.toList).take (min n vs.size - s) := by
+    apply List.ext_getElem
+    · simp; omega
+    · intro idx h₁ h₂
+      simp only [List.getElem_reverse, List.getElem_take, Array.getElem_toList,
+        Array.getElem_reverse, Array.getElem_extract, Array.size_extract,
+        Array.length_toList]
+      congr 1
+      simp only [List.length_reverse, Array.length_toList, Array.size_extract] at h₁
+      omega
+  rw [hex]
   split
   · rename_i h0
-    have hnil : vs.toList.reverse = [] := by
-      have he : vs.toList = [] := by
-        apply List.eq_nil_of_length_eq_zero
-        simpa using h0
-      simp [he]
-    rw [hnil]
+    rw [h0, List.take_zero]
     exact (Expr.instantiateList_nil _ _).symm
   · split
     · rename_i hcut
       exact (Expr.instantiateList_eq_self (bvarB_le hcut)).symm
-    · have htail : ∀ x : Expr md,
-          x = (Expr.instantiateList e (vs.reverse.toList.take vs.size) d) →
-          x = (Expr.instantiateList e vs.toList.reverse d) := by
-        intro x hx
-        rw [hx, hws]
-        congr 1
-        rw [show vs.size = (vs.toList.reverse).length from by simp,
-          List.take_length]
-      rw [Expr.resTerm_eq]
-      exact htail _ ((instantiateRevP_eq vs.size e d).trans
-        (instantiateListP_spec (vs := vs.reverse) vs.size e (d := d)
-          (by simp)))
+    · rw [Expr.resTerm_eq]
+      exact (instantiateRevP_eq hm (min n vs.size - s) e d).trans
+        (instantiateListP_spec (vs := (vs.extract 0 (min n vs.size)).reverse)
+          (min n vs.size - s) e (d := d) (by simp))
+
+theorem instantiateRev_spec {e : Expr md} {vs : Array (Expr md)} {d : Nat} :
+    (Expr.instantiateRev e vs d)
+      = (Expr.instantiateList e (vs.toList.reverse) d) := by
+  rw [instantiateRev, instantiateRevRange_spec]
+  simp
+
+/-! ## Telescope-context spine instantiation -/
+
+theorem instSpineChainC_spec : ∀ (args : List (Expr md)) (t : Nat) (e : Expr md),
+    (Expr.instSpineChainC args t e) = Expr.instSpine args t e
+  | [], _, _ => rfl
+  | a :: as, t, e => by
+    have h2 := instantiate1C_spec (e := e) (v := a) (d := t)
+    have h4 := instSpineChainC_spec as (t - 1) (Expr.instantiate1C e a t)
+    rw [show Expr.instSpineChainC (a :: as) t e
+        = Expr.instSpineChainC as (t - 1) (Expr.instantiate1C e a t) from rfl, h4, h2]
+    rfl
+
+theorem instSpineC_spec {args : List (Expr md)} {t : Nat} {e : Expr md} :
+    (Expr.instSpineC args t e) = Expr.instSpine args t e := by
+  rw [Expr.instSpineC]
+  split
+  · rename_i hlen
+    have hxlen : args.length = t + 1 := by simpa using hlen
+    have h2 := instantiateRev_spec (e := e) (vs := args.toArray) (d := 0)
+    rw [h2, List.toList_toArray, Expr.instSpine_eq_instantiateList _ t _ hxlen]
+  · exact instSpineChainC_spec args t e
 
 /-! ## Abstraction
 
@@ -953,7 +1048,8 @@ theorem _root_.Ix.Kernel.ProjEntry.typeAtI_eq (entry : ProjEntry md) (us : List 
     (targs : List (Expr md)) (pe : Expr md) :
     entry.typeAtI us targs pe = entry.typeAt us targs pe := by
   unfold ProjEntry.typeAtI ProjEntry.typeAt
-  rw [instantiateListC_spec, instLevelParams_spec]
+  rw [instantiateRev_spec, instLevelParams_spec]
+  simp
 
 /-! ## The scope walk
 

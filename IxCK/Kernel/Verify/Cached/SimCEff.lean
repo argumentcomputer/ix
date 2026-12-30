@@ -775,6 +775,62 @@ theorem CSOK.insertRuleRhs {s : CState md} (hs : CSOK mode env s)
   · rw [if_neg hk] at hl
     exact hs.ruleRhs c' j' us' i' hl
 
+/-- `constTyAtWithM` under `env`: reuses the already-looked-up `ci` when `us = []`
+or on a miss. -/
+theorem constTyAtWithM_eff (hs : CSOK mode env s₀) {n : Key md}
+    {us : List Level} {ci : ConstantInfo md} (hfind : env.find? n = some ci) :
+    CEff mode env s₀ (fun i => RelC i
+        (ci.toConstantVal.type.instantiateLevelParams
+          ci.toConstantVal.levelParams us))
+      (constTyAtWithM n ci.toConstantVal us) := by
+  intro v' s' hr
+  cases us with
+  | nil =>
+    unfold constTyAtWithM at hr
+    exact instLevelParamsM_eff hs (rfl : RelC ci.toConstantVal.type ci.toConstantVal.type) v' s' hr
+  | cons u us' =>
+    let us := u :: us'
+    rw [show constTyAtWithM n ci.toConstantVal us = (do
+        let hit? ← modifyGet fun s => (s.constTyAt[(n, us)]?, s)
+        match hit? with
+        | some i => pure i
+        | none =>
+          let i ← instLevelParamsM ci.toConstantVal.levelParams us ci.toConstantVal.type
+          modify fun s =>
+            let mp := s.constTyAt
+            let s := { s with constTyAt := ∅ }
+            { s with constTyAt := mp.insert (n, us) i }
+          pure i : (CheckCM md) (Expr md)) from rfl] at hr
+    simp only [Bind.bind, StateT.bind, modifyGet, MonadStateOf.modifyGet,
+      StateT.modifyGet, Except.bind, pure, Except.pure] at hr
+    cases hl : s₀.constTyAt[(n, us)]? with
+    | some i =>
+      rw [hl] at hr
+      simp only [pure, StateT.pure, Except.pure, Except.ok.injEq] at hr
+      obtain ⟨rfl, rfl⟩ := Prod.mk.injEq .. ▸ hr
+      obtain ⟨ci', hfind', hrel⟩ := hs.constTy n us _ hl
+      rw [hfind] at hfind'
+      cases hfind'
+      exact ⟨hs, hrel⟩
+    | none =>
+      rw [hl] at hr
+      dsimp only at hr
+      simp only [Bind.bind, StateT.bind, Except.bind] at hr
+      have hraw : RelC ci.toConstantVal.type ci.toConstantVal.type := rfl
+      cases hrun₂ : instLevelParamsM ci.toConstantVal.levelParams us
+          ci.toConstantVal.type s₀ with
+      | error he => rw [hrun₂] at hr; exact nomatch hr
+      | ok pr₂ =>
+        obtain ⟨i, s₂⟩ := pr₂
+        rw [hrun₂] at hr
+        dsimp only at hr
+        obtain ⟨hs₂, hrel⟩ := instLevelParamsM_eff hs hraw i s₂ hrun₂
+        simp only [modify, modifyGet, MonadStateOf.modifyGet,
+          StateT.modifyGet, pure, StateT.pure, Except.pure,
+          Except.ok.injEq] at hr
+        obtain ⟨rfl, rfl⟩ := Prod.mk.injEq .. ▸ hr
+        exact ⟨hs₂.insertConstTy hfind hrel, hrel⟩
+
 /-- `constTyAtM` under the index of `env`: the result is related to the
 level-instantiated stored type. -/
 theorem constTyAtM_eff (hs : CSOK mode env s₀) {nI n : Key md}
@@ -839,6 +895,61 @@ theorem constTyAtM_eff (hs : CSOK mode env s₀) {nI n : Key md}
       obtain ⟨rfl, rfl⟩ := Prod.mk.injEq .. ▸ hr
       exact ⟨hs₂.insertConstTy hfind hrel, hrel⟩
 
+/-- `constValAtWithM` under `env`: reuses the already-looked-up definition
+`(cv, v)` when `us = []` or on a miss. -/
+theorem constValAtWithM_eff (hs : CSOK mode env s₀) {n : Key md}
+    {us : List Level} {cv : ConstantVal md} {v : Expr md} {hint : ReducibilityHint}
+    (hfind : env.find? n = some (.defnInfo cv v hint)) :
+    CEff mode env s₀
+      (fun i => RelC i (v.instantiateLevelParams cv.levelParams us))
+      (constValAtWithM n cv v us) := by
+  intro v' s' hr
+  cases us with
+  | nil =>
+    unfold constValAtWithM at hr
+    exact instLevelParamsM_eff hs (rfl : RelC v v) v' s' hr
+  | cons u us' =>
+    let us := u :: us'
+    rw [show constValAtWithM n cv v us = (do
+        let hit? ← modifyGet fun s => (s.constValAt[(n, us)]?, s)
+        match hit? with
+        | some i => pure i
+        | none =>
+          let i ← instLevelParamsM cv.levelParams us v
+          modify fun s =>
+            let mp := s.constValAt
+            let s := { s with constValAt := ∅ }
+            { s with constValAt := mp.insert (n, us) i }
+          pure i : (CheckCM md) (Expr md)) from rfl] at hr
+    simp only [Bind.bind, StateT.bind, modifyGet, MonadStateOf.modifyGet,
+      StateT.modifyGet, Except.bind, pure, Except.pure] at hr
+    cases hl : s₀.constValAt[(n, us)]? with
+    | some i =>
+      rw [hl] at hr
+      simp only [pure, StateT.pure, Except.pure, Except.ok.injEq] at hr
+      obtain ⟨rfl, rfl⟩ := Prod.mk.injEq .. ▸ hr
+      obtain ⟨cv', v'', hint', hfind', hrel⟩ := hs.constVal n us _ hl
+      rw [hfind] at hfind'
+      cases hfind'
+      exact ⟨hs, hrel⟩
+    | none =>
+      rw [hl] at hr
+      dsimp only at hr
+      simp only [Bind.bind, StateT.bind, Except.bind] at hr
+      have hraw : RelC v v := rfl
+      cases hrun₂ : instLevelParamsM cv.levelParams us v s₀ with
+      | error he => rw [hrun₂] at hr; exact nomatch hr
+      | ok pr₂ =>
+        obtain ⟨i, s₂⟩ := pr₂
+        rw [hrun₂] at hr
+        dsimp only at hr
+        obtain ⟨hs₂, hrel⟩ := instLevelParamsM_eff hs hraw i s₂ hrun₂
+        simp only [modify, modifyGet, MonadStateOf.modifyGet,
+          StateT.modifyGet, pure, StateT.pure, Except.pure,
+          Except.ok.injEq] at hr
+        obtain ⟨rfl, rfl⟩ := Prod.mk.injEq .. ▸ hr
+        exact ⟨hs₂.insertConstVal hfind hrel, hrel⟩
+
 /-- `constValAtM` under the index of `env` (the head is a stored
 definition). -/
 theorem constValAtM_eff (hs : CSOK mode env s₀) {nI n : Key md}
@@ -901,6 +1012,66 @@ theorem constValAtM_eff (hs : CSOK mode env s₀) {nI n : Key md}
         obtain ⟨rfl, rfl⟩ := Prod.mk.injEq .. ▸ hr
         exact ⟨hs₂.insertConstVal hfind hrel, hrel⟩
 
+/-- `ruleRhsAtWithM` under `env`: reuses the already-looked-up recursor rule
+when `us = []` or on a miss. -/
+theorem ruleRhsAtWithM_eff (hs : CSOK mode env s₀) {c j : Key md}
+    {us : List Level} {cv : ConstantVal md} {mI rP : Nat}
+    {rules : List (RecRule md)} {rl : RecRule md}
+    (hfind : env.find? c = some (.recInfo cv mI rP rules))
+    (hrl : rules.find? (fun r' => r'.ctor == j) = some rl) :
+    CEff mode env s₀
+      (fun i => RelC i (rl.rhs.instantiateLevelParams cv.levelParams us))
+      (ruleRhsAtWithM c j cv rl us) := by
+  intro v' s' hr
+  cases us with
+  | nil =>
+    unfold ruleRhsAtWithM at hr
+    exact instLevelParamsM_eff hs (rfl : RelC rl.rhs rl.rhs) v' s' hr
+  | cons u us' =>
+    let us := u :: us'
+    rw [show ruleRhsAtWithM c j cv rl us = (do
+        let hit? ← modifyGet fun s => (s.ruleRhsAt[(c, j, us)]?, s)
+        match hit? with
+        | some i => pure i
+        | none =>
+          let i ← instLevelParamsM cv.levelParams us rl.rhs
+          modify fun s =>
+            let mp := s.ruleRhsAt
+            let s := { s with ruleRhsAt := ∅ }
+            { s with ruleRhsAt := mp.insert (c, j, us) i }
+          pure i : (CheckCM md) (Expr md)) from rfl] at hr
+    simp only [Bind.bind, StateT.bind, modifyGet, MonadStateOf.modifyGet,
+      StateT.modifyGet, Except.bind, pure, Except.pure] at hr
+    cases hl : s₀.ruleRhsAt[(c, j, us)]? with
+    | some i =>
+      rw [hl] at hr
+      simp only [pure, StateT.pure, Except.pure, Except.ok.injEq] at hr
+      obtain ⟨rfl, rfl⟩ := Prod.mk.injEq .. ▸ hr
+      obtain ⟨cv', mI', rP', rules', rl', hfind', hrl', hrel⟩ :=
+        hs.ruleRhs c j us _ hl
+      rw [hfind] at hfind'
+      cases hfind'
+      rw [hrl] at hrl'
+      cases hrl'
+      exact ⟨hs, hrel⟩
+    | none =>
+      rw [hl] at hr
+      dsimp only at hr
+      simp only [Bind.bind, StateT.bind, Except.bind] at hr
+      have hraw : RelC (rl.rhs : Expr md) rl.rhs := rfl
+      cases hrun₂ : instLevelParamsM cv.levelParams us rl.rhs s₀ with
+      | error he => rw [hrun₂] at hr; exact nomatch hr
+      | ok pr₂ =>
+        obtain ⟨i, s₂⟩ := pr₂
+        rw [hrun₂] at hr
+        dsimp only at hr
+        obtain ⟨hs₂, hrel⟩ := instLevelParamsM_eff hs hraw i s₂ hrun₂
+        simp only [modify, modifyGet, MonadStateOf.modifyGet,
+          StateT.modifyGet, pure, StateT.pure, Except.pure,
+          Except.ok.injEq] at hr
+        obtain ⟨rfl, rfl⟩ := Prod.mk.injEq .. ▸ hr
+        exact ⟨hs₂.insertRuleRhs hfind hrl hrel, hrel⟩
+
 /-- `ruleRhsAtM` under the index of `env`. -/
 theorem ruleRhsAtM_eff (hs : CSOK mode env s₀) {cI jI c j : Key md}
     {us : List Level} {cv : ConstantVal md} {mI rP : Nat}
@@ -911,6 +1082,15 @@ theorem ruleRhsAtM_eff (hs : CSOK mode env s₀) {cI jI c j : Key md}
       (fun i => RelC i (rl.rhs.instantiateLevelParams cv.levelParams us))
       (ruleRhsAtM (mkFEnv env) cI jI c j us) := by
   intro v' s' hr
+  cases us with
+  | nil =>
+    unfold ruleRhsAtM at hr
+    rw [mkFEnv_find?, hfind] at hr
+    dsimp only at hr
+    rw [hrl] at hr
+    exact instLevelParamsM_eff hs (rfl : RelC rl.rhs rl.rhs) v' s' hr
+  | cons u us' =>
+  let us := u :: us'
   rw [show ruleRhsAtM (mkFEnv env) cI jI c j us = (do
       let hit? ← modifyGet fun s => (s.ruleRhsAt[(c, j, us)]?, s)
       match hit? with

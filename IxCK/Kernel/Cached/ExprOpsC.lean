@@ -42,6 +42,33 @@ def getAppArgsAccC : Expr md → List (Expr md) → List (Expr md)
 /-- The arguments of an application spine, outermost last. -/
 @[inline] def getAppArgsC (e : Expr md) : List (Expr md) := getAppArgsAccC e []
 
+/-- The number of arguments in an application spine, without allocating. -/
+def appSpineLen : Expr md → Nat → Nat
+  | .app f _ .., n => appSpineLen f (n + 1)
+  | _, n => n
+
+/-- Fill an array of length `appSpineLen e 0` with the spine arguments of `e`,
+walking from the outermost argument backward (no intermediate list). -/
+def getAppArgsArrGo : Expr md → Nat → Array (Expr md) → Array (Expr md)
+  | .app f a .., i + 1, acc => getAppArgsArrGo f i (acc.set! i a)
+  | _, _, acc => acc
+
+/-- The arguments of an application spine as an `Array`, outermost last,
+in one exact-sized allocation without building an intermediate `List`. -/
+@[inline] def getAppArgsArr (e : Expr md) : Array (Expr md) :=
+  let n := appSpineLen e 0
+  getAppArgsArrGo e n (Array.replicate n e)
+
+/-- Apply `f` to the argument range `args[i:j]`. -/
+@[specialize md] def mkAppRange (f : Expr md) (args : @& Array (Expr md)) (i j : Nat) : Expr md :=
+  if h : i < j ∧ i < args.size then mkAppRange (mkApp f args[i]) args (i + 1) j else f
+termination_by j - i
+
+/-- Re-apply `v` to the argument spine of `e` without allocating a list or array. -/
+@[specialize md] def reApplySpine (v : Expr md) : Expr md → Expr md
+  | .app f a .. => mkApp (reApplySpine v f) a
+  | _ => v
+
 /-! ## The substitution walks (tasks #314, #316, #317)
 
 ONE walk per operation — `instantiate1XP`, `instantiate1LiftXP`,
@@ -442,66 +469,105 @@ theorem instantiateListP_cut {vs : Array (Expr md)} {e : Expr md} {k d : Nat} (h
     instantiateListP vs e k d = e := by
   rw [instantiateListP.eq_def]; simp [h]
 
-/-- (Task #316, the pointer-keyed twin.) The child step of `instantiateListXP` (`k` is the parent's live prefix). -/
-@[inline] def enterListP (vs : @& Array (Expr md)) (e : @& (Expr md)) (k d : Nat)
-    (memo : MemoXP (fun e d => instantiateListP vs e k d))
-    (rec : (hcut : ¬ e.bvarB ≤ d) → Squash (ResXP (fun e d => instantiateListP vs e k d) e d)) :
-    Squash (ResXP (fun e d => instantiateListP vs e k d) e d) :=
-  if hcut : e.bvarB ≤ d then Squash.mk (⟨e, (instantiateListP_cut hcut).symm⟩, memo)
-  else if !isCompound e then rec hcut
-  else withExcl e fun excl =>
-    if excl then rec hcut else memo.shared e d fun _ => rec hcut
+/-- The type of the re-entry of `leafListP` (see `reentListP`): the walk at a
+shorter live prefix `j` under a fresh memo, as a bare term. -/
+abbrev ReentListP (vs : Array (Expr md)) (k d : Nat) : Type :=
+  (j : Nat) → j < k → (w : Expr md) → ¬ j = 0 → ¬ w.bvarB ≤ d →
+    { r : Expr md // r = instantiateListP vs w j d }
 
-/-- The walk of the bulk instantiation.  The `bvar` arm's re-entry at
-a replacement runs under a FRESH memo: it is the one place the live
-prefix `k` shrinks, and `k` is not part of the key. -/
-@[specialize md] def instantiateListXP (vs : @& Array (Expr md)) (k : Nat) (memo : MemoXP (fun e d => instantiateListP vs e k d))
-    (e : @& (Expr md)) (d : Nat) (hk : ¬ k = 0) (hcut : ¬ e.bvarB ≤ d) :
-    Squash (ResXP (fun e d => instantiateListP vs e k d) e d) :=
+/-- The non-compound node of the bulk instantiation, past the cutoff: a bare
+term, the memo is not involved (task #576).  Everything except re-entry is
+inlined directly into the parent walk without allocating a `(term, memo)` pair. -/
+@[inline] def leafListP (vs : @& Array (Expr md)) (k : Nat) (e : @& (Expr md)) (d : Nat)
+    (hk : ¬ k = 0) (reent : ReentListP vs k d)
+    (hcut : ¬ e.bvarB ≤ d) (hc : (!isCompound e) = true) :
+    { r : Expr md // r = instantiateListP vs e k d } :=
   match e with
   | .bvar i .. =>
-    if hi : i < d then Squash.mk (⟨.bvar i, by dsimp only; rw [instantiateListP.eq_def]; simp [hk, hcut, hi]⟩, memo)
+    if hi : i < d then ⟨.bvar i, by rw [instantiateListP.eq_def]; simp [hk, hcut, hi]⟩
     else if _h : i - d < k then
       if h : i - d < vs.size then
         let w := vs[i - d]
         if h0 : i - d = 0 || w.bvarB ≤ d then
-          Squash.mk (⟨w, by dsimp only; rw [instantiateListP.eq_def]; simp [hk, hcut, hi, _h, h, w, h0]⟩, memo)
+          ⟨w, by rw [instantiateListP.eq_def]; simp [hk, hcut, hi, _h, h, w, h0]⟩
         else
           have h0' : ¬ i - d = 0 ∧ ¬ w.bvarB ≤ d := by
             simpa only [Bool.or_eq_true, decide_eq_true_eq, not_or] using h0
-          instantiateListXP vs (i - d) none w d h0'.1 h0'.2 |>.lift fun (⟨r, hr⟩, _) =>
-          Squash.mk (⟨r, by dsimp only; rw [instantiateListP.eq_def]; simp [hk, hcut, hi, _h, h, w, h0, hr]⟩, memo)
-      else Squash.mk (⟨.bvar i, by dsimp only; rw [instantiateListP.eq_def]; simp [hk, hcut, hi, _h, h]⟩, memo)
-    else Squash.mk (⟨Expr.mkBvar (i - k), by dsimp only; rw [instantiateListP.eq_def]; simp [hk, hcut, hi, _h]⟩, memo)
-  | .fvar idx ty .. => Squash.mk (⟨.fvar idx ty, by dsimp only; rw [instantiateListP.eq_def]; simp [hk, hcut]⟩, memo)
-  | .sort u .. => Squash.mk (⟨.sort u, by dsimp only; rw [instantiateListP.eq_def]; simp [hk, hcut]⟩, memo)
-  | .const n us .. => Squash.mk (⟨.const n us, by dsimp only; rw [instantiateListP.eq_def]; simp [hk, hcut]⟩, memo)
-  | .lit l .. => Squash.mk (⟨.lit l, by dsimp only; rw [instantiateListP.eq_def]; simp [hk, hcut]⟩, memo)
+          match reent (i - d) _h w h0'.1 h0'.2 with
+          | ⟨r, hr⟩ => ⟨r, by rw [instantiateListP.eq_def]; simp [hk, hcut, hi, _h, h, w, h0, hr]⟩
+      else ⟨.bvar i, by rw [instantiateListP.eq_def]; simp [hk, hcut, hi, _h, h]⟩
+    else ⟨Expr.mkBvar (i - k), by rw [instantiateListP.eq_def]; simp [hk, hcut, hi, _h]⟩
+  | .fvar idx ty .. => ⟨.fvar idx ty, by rw [instantiateListP.eq_def]; simp [hk, hcut]⟩
+  | .sort u .. => ⟨.sort u, by rw [instantiateListP.eq_def]; simp [hk, hcut]⟩
+  | .const n us .. => ⟨.const n us, by rw [instantiateListP.eq_def]; simp [hk, hcut]⟩
+  | .lit l .. => ⟨.lit l, by rw [instantiateListP.eq_def]; simp [hk, hcut]⟩
+  | .app .. | .lam .. | .forallE .. | .letE .. | .proj .. => absurd hc (by simp [isCompound])
+
+/-- (Task #316/#576.) The child step of `instantiateListXP` (`k` is the parent's
+live prefix): non-compound children are handled inline by `leafListP` with no
+`(term, memo)` pair allocation. -/
+@[inline] def enterListP (vs : @& Array (Expr md)) (e : @& (Expr md)) (k d : Nat) (hk : ¬ k = 0)
+    (memo : MemoXP (fun e d => instantiateListP vs e k d))
+    (reent : ReentListP vs k d)
+    (rec : (hcut : ¬ e.bvarB ≤ d) → Squash (ResXP (fun e d => instantiateListP vs e k d) e d)) :
+    Squash (ResXP (fun e d => instantiateListP vs e k d) e d) :=
+  if hcut : e.bvarB ≤ d then Squash.mk (⟨e, (instantiateListP_cut hcut).symm⟩, memo)
+  else if hc : !isCompound e then Squash.mk (leafListP vs k e d hk reent hcut hc, memo)
+  else withExcl e fun excl =>
+    if excl then rec hcut else memo.shared e d fun _ => rec hcut
+
+mutual
+
+/-- The re-entry of `leafListP`: the walk at the shorter live prefix `j`
+under a fresh memo, which is dropped. -/
+@[specialize md] def reentListP (vs : @& Array (Expr md)) (k d : Nat) (j : Nat) (_hj : j < k)
+    (w : @& (Expr md)) (h0 : ¬ j = 0) (hw : ¬ w.bvarB ≤ d) :
+    { r : Expr md // r = instantiateListP vs w j d } :=
+  ⟨resTerm (instantiateListXP vs j none w d h0 hw), resTerm_eq _⟩
+termination_by (j, sizeOf w + 1)
+decreasing_by
+  all_goals (apply Prod.Lex.right; omega)
+
+/-- The walk of the bulk instantiation.  Non-compound nodes go through
+`leafListP` without pair allocation; re-entry runs under a fresh memo via
+`reentListP`. -/
+@[specialize md] def instantiateListXP (vs : @& Array (Expr md)) (k : Nat)
+    (memo : MemoXP (fun e d => instantiateListP vs e k d))
+    (e : @& (Expr md)) (d : Nat) (hk : ¬ k = 0) (hcut : ¬ e.bvarB ≤ d) :
+    Squash (ResXP (fun e d => instantiateListP vs e k d) e d) :=
+  match e with
   | .app f a .. =>
-    enterListP vs f k d memo (fun h => instantiateListXP vs k memo f d hk h) |>.lift fun (⟨f', hf⟩, memo) =>
-    enterListP vs a k d memo (fun h => instantiateListXP vs k memo a d hk h) |>.lift fun (⟨a', ha⟩, memo) =>
+    enterListP vs f k d hk memo (reentListP vs k d) (instantiateListXP vs k memo f d hk) |>.lift fun (⟨f', hf⟩, memo) =>
+    enterListP vs a k d hk memo (reentListP vs k d) (instantiateListXP vs k memo a d hk) |>.lift fun (⟨a', ha⟩, memo) =>
     Squash.mk (⟨mkApp f' a', by dsimp only; rw [instantiateListP.eq_def]; simp [hk, hcut, hf, ha, mkApp]⟩, memo)
   | .lam ty body m .. =>
-    enterListP vs ty k d memo (fun h => instantiateListXP vs k memo ty d hk h) |>.lift fun (⟨ty', ht⟩, memo) =>
-    enterListP vs body k (d + 1) memo (fun h => instantiateListXP vs k memo body (d + 1) hk h) |>.lift fun (⟨b', hb⟩, memo) =>
+    enterListP vs ty k d hk memo (reentListP vs k d) (instantiateListXP vs k memo ty d hk) |>.lift fun (⟨ty', ht⟩, memo) =>
+    enterListP vs body k (d + 1) hk memo (reentListP vs k (d + 1)) (instantiateListXP vs k memo body (d + 1) hk) |>.lift fun (⟨b', hb⟩, memo) =>
     Squash.mk (⟨mkLam ty' b' m, by dsimp only; rw [instantiateListP.eq_def]; simp [hk, hcut, ht, hb, mkLam]⟩, memo)
   | .forallE ty body m .. =>
-    enterListP vs ty k d memo (fun h => instantiateListXP vs k memo ty d hk h) |>.lift fun (⟨ty', ht⟩, memo) =>
-    enterListP vs body k (d + 1) memo (fun h => instantiateListXP vs k memo body (d + 1) hk h) |>.lift fun (⟨b', hb⟩, memo) =>
+    enterListP vs ty k d hk memo (reentListP vs k d) (instantiateListXP vs k memo ty d hk) |>.lift fun (⟨ty', ht⟩, memo) =>
+    enterListP vs body k (d + 1) hk memo (reentListP vs k (d + 1)) (instantiateListXP vs k memo body (d + 1) hk) |>.lift fun (⟨b', hb⟩, memo) =>
     Squash.mk (⟨mkForallE ty' b' m, by dsimp only; rw [instantiateListP.eq_def]; simp [hk, hcut, ht, hb, mkForallE]⟩, memo)
   | .letE ty val body lmeta =>
-    enterListP vs ty k d memo (fun h => instantiateListXP vs k memo ty d hk h) |>.lift fun (⟨ty', ht⟩, memo) =>
-    enterListP vs val k d memo (fun h => instantiateListXP vs k memo val d hk h) |>.lift fun (⟨v', hv⟩, memo) =>
-    enterListP vs body k (d + 1) memo (fun h => instantiateListXP vs k memo body (d + 1) hk h) |>.lift fun (⟨b', hb⟩, memo) =>
+    enterListP vs ty k d hk memo (reentListP vs k d) (instantiateListXP vs k memo ty d hk) |>.lift fun (⟨ty', ht⟩, memo) =>
+    enterListP vs val k d hk memo (reentListP vs k d) (instantiateListXP vs k memo val d hk) |>.lift fun (⟨v', hv⟩, memo) =>
+    enterListP vs body k (d + 1) hk memo (reentListP vs k (d + 1)) (instantiateListXP vs k memo body (d + 1) hk) |>.lift fun (⟨b', hb⟩, memo) =>
     Squash.mk (⟨mkLetE ty' v' b' lmeta, by dsimp only; rw [instantiateListP.eq_def]; simp [hk, hcut, ht, hv, hb, mkLetE]⟩, memo)
   | .proj sn i sub .. =>
-    enterListP vs sub k d memo (fun h => instantiateListXP vs k memo sub d hk h) |>.lift fun (⟨s', hs⟩, memo) =>
+    enterListP vs sub k d hk memo (reentListP vs k d) (instantiateListXP vs k memo sub d hk) |>.lift fun (⟨s', hs⟩, memo) =>
     Squash.mk (⟨mkProj sn i s', by dsimp only; rw [instantiateListP.eq_def]; simp [hk, hcut, hs, mkProj]⟩, memo)
+  | .bvar i => Squash.mk (leafListP vs k (.bvar i) d hk (reentListP vs k d) hcut rfl, memo)
+  | .fvar idx ty => Squash.mk (leafListP vs k (.fvar idx ty) d hk (reentListP vs k d) hcut rfl, memo)
+  | .sort u => Squash.mk (leafListP vs k (.sort u) d hk (reentListP vs k d) hcut rfl, memo)
+  | .const n us => Squash.mk (leafListP vs k (.const n us) d hk (reentListP vs k d) hcut rfl, memo)
+  | .lit l => Squash.mk (leafListP vs k (.lit l) d hk (reentListP vs k d) hcut rfl, memo)
 termination_by (k, sizeOf e)
 decreasing_by
   all_goals first
     | (apply Prod.Lex.left; omega)
     | (apply Prod.Lex.right; simp +arith +decide)
+
+end
 
 /-- The cached `Expr.instantiateList` (bulk): the cutoff, then the walk. -/
 @[specialize md] def instantiateListC (e : @& (Expr md)) (vs : List (Expr md)) (d : Nat := 0) : Expr md :=
@@ -512,9 +578,9 @@ decreasing_by
     if hcut : e.bvarB ≤ d then e
     else resTerm (instantiateListXP a a.size none e d (by simp [a]) hcut)
 
-/-- The plain descent of `instantiateRev` (as `instantiateListP` on
-the reversed array): the reference of `instantiateRevXP`. -/
-def instantiateRevP (vs : Array (Expr md)) (e : Expr md) (k : Nat) (d : Nat) : Expr md :=
+/-- The plain descent of `instantiateRevRange` (as `instantiateListP` on
+the reversed prefix `vs[:n]`): the reference of `instantiateRevXP`. -/
+def instantiateRevP (vs : Array (Expr md)) (n : Nat) (e : Expr md) (k : Nat) (d : Nat) : Expr md :=
   if k = 0 then e
   else if e.bvarB ≤ d then e
   else
@@ -522,98 +588,142 @@ def instantiateRevP (vs : Array (Expr md)) (e : Expr md) (k : Nat) (d : Nat) : E
     | .bvar i .. =>
       if i < d then e
       else if _h : i - d < k then
-        if h : i - d < vs.size then
-          let w := vs[vs.size - 1 - (i - d)]'(by omega)
+        if h : i - d < n ∧ n ≤ vs.size then
+          let w := vs[n - 1 - (i - d)]'(by omega)
           if i - d = 0 || w.bvarB ≤ d then w
-          else instantiateRevP vs w (i - d) d
+          else instantiateRevP vs n w (i - d) d
         else e
       else Expr.mkBvar (i - k)
     | .fvar .. | .sort .. | .const .. | .lit .. => e
-    | .app f a .. => mkApp (instantiateRevP vs f k d) (instantiateRevP vs a k d)
-    | .lam ty body m .. => mkLam (instantiateRevP vs ty k d) (instantiateRevP vs body k (d + 1)) m
+    | .app f a .. => mkApp (instantiateRevP vs n f k d) (instantiateRevP vs n a k d)
+    | .lam ty body m .. => mkLam (instantiateRevP vs n ty k d) (instantiateRevP vs n body k (d + 1)) m
     | .forallE ty body m .. =>
-      mkForallE (instantiateRevP vs ty k d) (instantiateRevP vs body k (d + 1)) m
+      mkForallE (instantiateRevP vs n ty k d) (instantiateRevP vs n body k (d + 1)) m
     | .letE ty val body lmeta =>
-      mkLetE (instantiateRevP vs ty k d) (instantiateRevP vs val k d) (instantiateRevP vs body k (d + 1)) lmeta
-    | .proj sn i sub .. => mkProj sn i (instantiateRevP vs sub k d)
+      mkLetE (instantiateRevP vs n ty k d) (instantiateRevP vs n val k d) (instantiateRevP vs n body k (d + 1)) lmeta
+    | .proj sn i sub .. => mkProj sn i (instantiateRevP vs n sub k d)
 termination_by (k, sizeOf e)
 decreasing_by
   all_goals first
     | (apply Prod.Lex.left; omega)
     | (apply Prod.Lex.right; simp +arith +decide)
 
-theorem instantiateRevP_cut {vs : Array (Expr md)} {e : Expr md} {k d : Nat} (h : e.bvarB ≤ d) :
-    instantiateRevP vs e k d = e := by
+theorem instantiateRevP_cut {vs : Array (Expr md)} {n : Nat} {e : Expr md} {k d : Nat} (h : e.bvarB ≤ d) :
+    instantiateRevP vs n e k d = e := by
   rw [instantiateRevP.eq_def]; simp [h]
 
-/-- (Task #316, the pointer-keyed twin.) The child step of `instantiateRevXP` (`k` is the parent's live prefix). -/
-@[inline] def enterRevP (vs : @& Array (Expr md)) (e : @& (Expr md)) (k d : Nat)
-    (memo : MemoXP (fun e d => instantiateRevP vs e k d))
-    (rec : (hcut : ¬ e.bvarB ≤ d) → Squash (ResXP (fun e d => instantiateRevP vs e k d) e d)) :
-    Squash (ResXP (fun e d => instantiateRevP vs e k d) e d) :=
-  if hcut : e.bvarB ≤ d then Squash.mk (⟨e, (instantiateRevP_cut hcut).symm⟩, memo)
-  else if !isCompound e then rec hcut
-  else withExcl e fun excl =>
-    if excl then rec hcut else memo.shared e d fun _ => rec hcut
+/-- The type of the re-entry of `leafRevP` (see `reentRevP`): the walk at a
+shorter live prefix `j` under a fresh memo, as a bare term. -/
+abbrev ReentRevP (vs : Array (Expr md)) (n k d : Nat) : Type :=
+  (j : Nat) → j < k → (w : Expr md) → ¬ j = 0 → ¬ w.bvarB ≤ d →
+    { r : Expr md // r = instantiateRevP vs n w j d }
 
-/-- The walk of the bulk instantiation on a reversed accumulator.  The
-`bvar` arm's re-entry at a replacement runs under a FRESH memo: it is
-the one place the live prefix `k` shrinks, and `k` is not part of the
-key. -/
-@[specialize md] def instantiateRevXP (vs : @& Array (Expr md)) (k : Nat) (memo : MemoXP (fun e d => instantiateRevP vs e k d))
-    (e : @& (Expr md)) (d : Nat) (hk : ¬ k = 0) (hcut : ¬ e.bvarB ≤ d) :
-    Squash (ResXP (fun e d => instantiateRevP vs e k d) e d) :=
+/-- The non-compound node of the reversed bulk instantiation, past the cutoff:
+a bare term, the memo is not involved (task #576/#583). -/
+@[inline] def leafRevP (vs : @& Array (Expr md)) (n k : Nat) (e : @& (Expr md)) (d : Nat)
+    (hk : ¬ k = 0) (hn : n ≤ vs.size) (reent : ReentRevP vs n k d)
+    (hcut : ¬ e.bvarB ≤ d) (hc : (!isCompound e) = true) :
+    { r : Expr md // r = instantiateRevP vs n e k d } :=
   match e with
   | .bvar i .. =>
-    if hi : i < d then Squash.mk (⟨.bvar i, by dsimp only; rw [instantiateRevP.eq_def]; simp [hk, hcut, hi]⟩, memo)
+    if hi : i < d then ⟨.bvar i, by rw [instantiateRevP.eq_def]; simp [hk, hcut, hi]⟩
     else if _h : i - d < k then
-      if h : i - d < vs.size then
-        let w := vs[vs.size - 1 - (i - d)]'(by omega)
+      if h : i - d < n then
+        let w := vs[n - 1 - (i - d)]'(by omega)
         if h0 : i - d = 0 || w.bvarB ≤ d then
-          Squash.mk (⟨w, by dsimp only; rw [instantiateRevP.eq_def]; simp [hk, hcut, hi, _h, h, w, h0]⟩, memo)
+          ⟨w, by rw [instantiateRevP.eq_def]; simp [hk, hcut, hi, _h, h, hn, w, h0]⟩
         else
           have h0' : ¬ i - d = 0 ∧ ¬ w.bvarB ≤ d := by
             simpa only [Bool.or_eq_true, decide_eq_true_eq, not_or] using h0
-          instantiateRevXP vs (i - d) none w d h0'.1 h0'.2 |>.lift fun (⟨r, hr⟩, _) =>
-          Squash.mk (⟨r, by dsimp only; rw [instantiateRevP.eq_def]; simp [hk, hcut, hi, _h, h, w, h0, hr]⟩, memo)
-      else Squash.mk (⟨.bvar i, by dsimp only; rw [instantiateRevP.eq_def]; simp [hk, hcut, hi, _h, h]⟩, memo)
-    else Squash.mk (⟨Expr.mkBvar (i - k), by dsimp only; rw [instantiateRevP.eq_def]; simp [hk, hcut, hi, _h]⟩, memo)
-  | .fvar idx ty .. => Squash.mk (⟨.fvar idx ty, by dsimp only; rw [instantiateRevP.eq_def]; simp [hk, hcut]⟩, memo)
-  | .sort u .. => Squash.mk (⟨.sort u, by dsimp only; rw [instantiateRevP.eq_def]; simp [hk, hcut]⟩, memo)
-  | .const n us .. => Squash.mk (⟨.const n us, by dsimp only; rw [instantiateRevP.eq_def]; simp [hk, hcut]⟩, memo)
-  | .lit l .. => Squash.mk (⟨.lit l, by dsimp only; rw [instantiateRevP.eq_def]; simp [hk, hcut]⟩, memo)
+          match reent (i - d) _h w h0'.1 h0'.2 with
+          | ⟨r, hr⟩ => ⟨r, by rw [instantiateRevP.eq_def]; simp [hk, hcut, hi, _h, h, hn, w, h0, hr]⟩
+      else ⟨.bvar i, by rw [instantiateRevP.eq_def]; simp [hk, hcut, hi, _h, h]⟩
+    else ⟨Expr.mkBvar (i - k), by rw [instantiateRevP.eq_def]; simp [hk, hcut, hi, _h]⟩
+  | .fvar idx ty .. => ⟨.fvar idx ty, by rw [instantiateRevP.eq_def]; simp [hk, hcut]⟩
+  | .sort u .. => ⟨.sort u, by rw [instantiateRevP.eq_def]; simp [hk, hcut]⟩
+  | .const c us .. => ⟨.const c us, by rw [instantiateRevP.eq_def]; simp [hk, hcut]⟩
+  | .lit l .. => ⟨.lit l, by rw [instantiateRevP.eq_def]; simp [hk, hcut]⟩
+  | .app .. | .lam .. | .forallE .. | .letE .. | .proj .. => absurd hc (by simp [isCompound])
+
+/-- (Task #316/#576/#583.) The child step of `instantiateRevXP` (`k` is the
+parent's live prefix, `n` the range end in `vs`). -/
+@[inline] def enterRevP (vs : @& Array (Expr md)) (n : Nat) (e : @& (Expr md)) (k d : Nat)
+    (hk : ¬ k = 0) (hn : n ≤ vs.size)
+    (memo : MemoXP (fun e d => instantiateRevP vs n e k d))
+    (reent : ReentRevP vs n k d)
+    (rec : (hcut : ¬ e.bvarB ≤ d) → Squash (ResXP (fun e d => instantiateRevP vs n e k d) e d)) :
+    Squash (ResXP (fun e d => instantiateRevP vs n e k d) e d) :=
+  if hcut : e.bvarB ≤ d then Squash.mk (⟨e, (instantiateRevP_cut hcut).symm⟩, memo)
+  else if hc : !isCompound e then Squash.mk (leafRevP vs n k e d hk hn reent hcut hc, memo)
+  else withExcl e fun excl =>
+    if excl then rec hcut else memo.shared e d fun _ => rec hcut
+
+mutual
+
+/-- The re-entry of `leafRevP`: the walk at the shorter live prefix `j`
+under a fresh memo, which is dropped. -/
+@[specialize md] def reentRevP (vs : @& Array (Expr md)) (n k d : Nat) (hn : n ≤ vs.size)
+    (j : Nat) (_hj : j < k) (w : @& (Expr md)) (h0 : ¬ j = 0) (hw : ¬ w.bvarB ≤ d) :
+    { r : Expr md // r = instantiateRevP vs n w j d } :=
+  ⟨resTerm (instantiateRevXP vs n j none w d h0 hn hw), resTerm_eq _⟩
+termination_by (j, sizeOf w + 1)
+decreasing_by
+  all_goals (apply Prod.Lex.right; omega)
+
+/-- The walk of the bulk instantiation on a reversed array slice `vs[:n]`. -/
+@[specialize md] def instantiateRevXP (vs : @& Array (Expr md)) (n k : Nat)
+    (memo : MemoXP (fun e d => instantiateRevP vs n e k d))
+    (e : @& (Expr md)) (d : Nat) (hk : ¬ k = 0) (hn : n ≤ vs.size) (hcut : ¬ e.bvarB ≤ d) :
+    Squash (ResXP (fun e d => instantiateRevP vs n e k d) e d) :=
+  match e with
   | .app f a .. =>
-    enterRevP vs f k d memo (fun h => instantiateRevXP vs k memo f d hk h) |>.lift fun (⟨f', hf⟩, memo) =>
-    enterRevP vs a k d memo (fun h => instantiateRevXP vs k memo a d hk h) |>.lift fun (⟨a', ha⟩, memo) =>
+    enterRevP vs n f k d hk hn memo (reentRevP vs n k d hn) (instantiateRevXP vs n k memo f d hk hn) |>.lift fun (⟨f', hf⟩, memo) =>
+    enterRevP vs n a k d hk hn memo (reentRevP vs n k d hn) (instantiateRevXP vs n k memo a d hk hn) |>.lift fun (⟨a', ha⟩, memo) =>
     Squash.mk (⟨mkApp f' a', by dsimp only; rw [instantiateRevP.eq_def]; simp [hk, hcut, hf, ha, mkApp]⟩, memo)
   | .lam ty body m .. =>
-    enterRevP vs ty k d memo (fun h => instantiateRevXP vs k memo ty d hk h) |>.lift fun (⟨ty', ht⟩, memo) =>
-    enterRevP vs body k (d + 1) memo (fun h => instantiateRevXP vs k memo body (d + 1) hk h) |>.lift fun (⟨b', hb⟩, memo) =>
+    enterRevP vs n ty k d hk hn memo (reentRevP vs n k d hn) (instantiateRevXP vs n k memo ty d hk hn) |>.lift fun (⟨ty', ht⟩, memo) =>
+    enterRevP vs n body k (d + 1) hk hn memo (reentRevP vs n k (d + 1) hn) (instantiateRevXP vs n k memo body (d + 1) hk hn) |>.lift fun (⟨b', hb⟩, memo) =>
     Squash.mk (⟨mkLam ty' b' m, by dsimp only; rw [instantiateRevP.eq_def]; simp [hk, hcut, ht, hb, mkLam]⟩, memo)
   | .forallE ty body m .. =>
-    enterRevP vs ty k d memo (fun h => instantiateRevXP vs k memo ty d hk h) |>.lift fun (⟨ty', ht⟩, memo) =>
-    enterRevP vs body k (d + 1) memo (fun h => instantiateRevXP vs k memo body (d + 1) hk h) |>.lift fun (⟨b', hb⟩, memo) =>
+    enterRevP vs n ty k d hk hn memo (reentRevP vs n k d hn) (instantiateRevXP vs n k memo ty d hk hn) |>.lift fun (⟨ty', ht⟩, memo) =>
+    enterRevP vs n body k (d + 1) hk hn memo (reentRevP vs n k (d + 1) hn) (instantiateRevXP vs n k memo body (d + 1) hk hn) |>.lift fun (⟨b', hb⟩, memo) =>
     Squash.mk (⟨mkForallE ty' b' m, by dsimp only; rw [instantiateRevP.eq_def]; simp [hk, hcut, ht, hb, mkForallE]⟩, memo)
   | .letE ty val body lmeta =>
-    enterRevP vs ty k d memo (fun h => instantiateRevXP vs k memo ty d hk h) |>.lift fun (⟨ty', ht⟩, memo) =>
-    enterRevP vs val k d memo (fun h => instantiateRevXP vs k memo val d hk h) |>.lift fun (⟨v', hv⟩, memo) =>
-    enterRevP vs body k (d + 1) memo (fun h => instantiateRevXP vs k memo body (d + 1) hk h) |>.lift fun (⟨b', hb⟩, memo) =>
+    enterRevP vs n ty k d hk hn memo (reentRevP vs n k d hn) (instantiateRevXP vs n k memo ty d hk hn) |>.lift fun (⟨ty', ht⟩, memo) =>
+    enterRevP vs n val k d hk hn memo (reentRevP vs n k d hn) (instantiateRevXP vs n k memo val d hk hn) |>.lift fun (⟨v', hv⟩, memo) =>
+    enterRevP vs n body k (d + 1) hk hn memo (reentRevP vs n k (d + 1) hn) (instantiateRevXP vs n k memo body (d + 1) hk hn) |>.lift fun (⟨b', hb⟩, memo) =>
     Squash.mk (⟨mkLetE ty' v' b' lmeta, by dsimp only; rw [instantiateRevP.eq_def]; simp [hk, hcut, ht, hv, hb, mkLetE]⟩, memo)
   | .proj sn i sub .. =>
-    enterRevP vs sub k d memo (fun h => instantiateRevXP vs k memo sub d hk h) |>.lift fun (⟨s', hs⟩, memo) =>
+    enterRevP vs n sub k d hk hn memo (reentRevP vs n k d hn) (instantiateRevXP vs n k memo sub d hk hn) |>.lift fun (⟨s', hs⟩, memo) =>
     Squash.mk (⟨mkProj sn i s', by dsimp only; rw [instantiateRevP.eq_def]; simp [hk, hcut, hs, mkProj]⟩, memo)
+  | .bvar i => Squash.mk (leafRevP vs n k (.bvar i) d hk hn (reentRevP vs n k d hn) hcut rfl, memo)
+  | .fvar idx ty => Squash.mk (leafRevP vs n k (.fvar idx ty) d hk hn (reentRevP vs n k d hn) hcut rfl, memo)
+  | .sort u => Squash.mk (leafRevP vs n k (.sort u) d hk hn (reentRevP vs n k d hn) hcut rfl, memo)
+  | .const c us => Squash.mk (leafRevP vs n k (.const c us) d hk hn (reentRevP vs n k d hn) hcut rfl, memo)
+  | .lit l => Squash.mk (leafRevP vs n k (.lit l) d hk hn (reentRevP vs n k d hn) hcut rfl, memo)
 termination_by (k, sizeOf e)
 decreasing_by
   all_goals first
     | (apply Prod.Lex.left; omega)
     | (apply Prod.Lex.right; simp +arith +decide)
 
-/-- Bulk instantiation on a reversed accumulator array: the cutoffs,
-then the walk. -/
-@[specialize md] def instantiateRev (e : @& (Expr md)) (vs : Array (Expr md)) (d : Nat := 0) : Expr md :=
-  if hk : vs.size = 0 then e
+end
+
+/-- Bulk instantiation from the range `vs[s:n]` of an array, read from its end:
+bound variable `j` below `n - s` becomes `vs[n - 1 - j]`, matching official's
+`instantiate(e, n - s, vs.data() + s)` with zero intermediate array/list
+allocation (task #583). `n` is clamped to `vs.size`, so `instantiateRevRange_spec`
+needs no hypothesis. -/
+@[specialize md] def instantiateRevRange (e : @& (Expr md)) (vs : @& Array (Expr md))
+    (s n : Nat) (d : Nat := 0) : Expr md :=
+  let n := min n vs.size
+  if hk : n - s = 0 then e
   else if hcut : e.bvarB ≤ d then e
-  else resTerm (instantiateRevXP vs vs.size none e d hk hcut)
+  else resTerm (instantiateRevXP vs n (n - s) none e d hk (Nat.min_le_right ..) hcut)
+
+/-- Bulk instantiation on a reversed accumulator array: the whole array's range. -/
+@[inline] def instantiateRev (e : @& (Expr md)) (vs : @& Array (Expr md)) (d : Nat := 0) : Expr md :=
+  instantiateRevRange e vs 0 vs.size d
 
 /-! ## Abstraction -/
 
@@ -703,12 +813,26 @@ theorem abstractRangeP_cut {d k : Nat} {e : Expr md} {c : Nat} (h : e.fvarB ≤ 
     abstractRangeP d k e c = e := by
   rw [abstractRangeP.eq_def]; simp [h]
 
+/-- Non-compound child of `abstractRangeXP` handled inline without pair allocation. -/
+@[inline] def leafAbsRP (d k : Nat) (e : @& (Expr md)) (c : Nat)
+    (hcut : ¬ e.fvarB ≤ d) (hc : (!isCompound e) = true) :
+    { r : Expr md // r = abstractRangeP d k e c } :=
+  match e with
+  | .fvar idx ty .. =>
+    ⟨if d ≤ idx ∧ idx < d + k then Expr.mkBvar (c + (d + k - 1 - idx)) else .fvar idx ty,
+      by rw [abstractRangeP]; simp [hcut]⟩
+  | .bvar i .. => ⟨.bvar i, by rw [abstractRangeP]; simp [hcut]⟩
+  | .sort u .. => ⟨.sort u, by rw [abstractRangeP]; simp [hcut]⟩
+  | .const n us .. => ⟨.const n us, by rw [abstractRangeP]; simp [hcut]⟩
+  | .lit l .. => ⟨.lit l, by rw [abstractRangeP]; simp [hcut]⟩
+  | .app .. | .lam .. | .forallE .. | .letE .. | .proj .. => absurd hc (by simp [isCompound])
+
 /-- (Task #316.) The child step of `abstractRangeXP`: the pointer-keyed twin of `enterAbsR`. -/
 @[inline] def enterAbsRP (d k : Nat) (e : @& (Expr md)) (c : Nat) (memo : (MemoXP (md := md)) (abstractRangeP d k))
     (rec : (hcut : ¬ e.fvarB ≤ d) → Squash (ResXP (abstractRangeP d k) e c)) :
     Squash (ResXP (abstractRangeP d k) e c) :=
   if hcut : e.fvarB ≤ d then Squash.mk (⟨e, (abstractRangeP_cut hcut).symm⟩, memo)
-  else if !isCompound e then rec hcut
+  else if hc : !isCompound e then Squash.mk (leafAbsRP d k e c hcut hc, memo)
   else withExcl e fun excl =>
     if excl then rec hcut else memo.shared e c fun _ => rec hcut
 
@@ -716,34 +840,31 @@ theorem abstractRangeP_cut {d k : Nat} {e : Expr md} {c : Nat} (h : e.fvarB ≤ 
 @[specialize md] def abstractRangeXP (d k : Nat) (memo : (MemoXP (md := md)) (abstractRangeP d k)) (e : @& (Expr md)) (c : Nat)
     (hcut : ¬ e.fvarB ≤ d) : Squash (ResXP (abstractRangeP d k) e c) :=
   match e with
-  | .fvar idx ty .. =>
-    Squash.mk (⟨if d ≤ idx ∧ idx < d + k then Expr.mkBvar (c + (d + k - 1 - idx))
-        else .fvar idx ty,
-      by rw [abstractRangeP]; simp [hcut]⟩, memo)
-  | .bvar i .. => Squash.mk (⟨.bvar i, by rw [abstractRangeP]; simp [hcut]⟩, memo)
-  | .sort u .. => Squash.mk (⟨.sort u, by rw [abstractRangeP]; simp [hcut]⟩, memo)
-  | .const n us .. => Squash.mk (⟨.const n us, by rw [abstractRangeP]; simp [hcut]⟩, memo)
-  | .lit l .. => Squash.mk (⟨.lit l, by rw [abstractRangeP]; simp [hcut]⟩, memo)
   | .app f a .. =>
-    enterAbsRP d k f c memo (fun h => abstractRangeXP d k memo f c h) |>.lift fun (⟨f', hf⟩, memo) =>
-    enterAbsRP d k a c memo (fun h => abstractRangeXP d k memo a c h) |>.lift fun (⟨a', ha⟩, memo) =>
+    enterAbsRP d k f c memo (abstractRangeXP d k memo f c) |>.lift fun (⟨f', hf⟩, memo) =>
+    enterAbsRP d k a c memo (abstractRangeXP d k memo a c) |>.lift fun (⟨a', ha⟩, memo) =>
     Squash.mk (⟨mkApp f' a', by rw [abstractRangeP]; simp [hcut, hf, ha, mkApp]⟩, memo)
   | .lam ty body m .. =>
-    enterAbsRP d k ty c memo (fun h => abstractRangeXP d k memo ty c h) |>.lift fun (⟨ty', ht⟩, memo) =>
-    enterAbsRP d k body (c + 1) memo (fun h => abstractRangeXP d k memo body (c + 1) h) |>.lift fun (⟨b', hb⟩, memo) =>
+    enterAbsRP d k ty c memo (abstractRangeXP d k memo ty c) |>.lift fun (⟨ty', ht⟩, memo) =>
+    enterAbsRP d k body (c + 1) memo (abstractRangeXP d k memo body (c + 1)) |>.lift fun (⟨b', hb⟩, memo) =>
     Squash.mk (⟨mkLam ty' b' m, by rw [abstractRangeP]; simp [hcut, ht, hb, mkLam]⟩, memo)
   | .forallE ty body m .. =>
-    enterAbsRP d k ty c memo (fun h => abstractRangeXP d k memo ty c h) |>.lift fun (⟨ty', ht⟩, memo) =>
-    enterAbsRP d k body (c + 1) memo (fun h => abstractRangeXP d k memo body (c + 1) h) |>.lift fun (⟨b', hb⟩, memo) =>
+    enterAbsRP d k ty c memo (abstractRangeXP d k memo ty c) |>.lift fun (⟨ty', ht⟩, memo) =>
+    enterAbsRP d k body (c + 1) memo (abstractRangeXP d k memo body (c + 1)) |>.lift fun (⟨b', hb⟩, memo) =>
     Squash.mk (⟨mkForallE ty' b' m, by rw [abstractRangeP]; simp [hcut, ht, hb, mkForallE]⟩, memo)
   | .letE ty val body lmeta =>
-    enterAbsRP d k ty c memo (fun h => abstractRangeXP d k memo ty c h) |>.lift fun (⟨ty', ht⟩, memo) =>
-    enterAbsRP d k val c memo (fun h => abstractRangeXP d k memo val c h) |>.lift fun (⟨v', hv⟩, memo) =>
-    enterAbsRP d k body (c + 1) memo (fun h => abstractRangeXP d k memo body (c + 1) h) |>.lift fun (⟨b', hb⟩, memo) =>
+    enterAbsRP d k ty c memo (abstractRangeXP d k memo ty c) |>.lift fun (⟨ty', ht⟩, memo) =>
+    enterAbsRP d k val c memo (abstractRangeXP d k memo val c) |>.lift fun (⟨v', hv⟩, memo) =>
+    enterAbsRP d k body (c + 1) memo (abstractRangeXP d k memo body (c + 1)) |>.lift fun (⟨b', hb⟩, memo) =>
     Squash.mk (⟨mkLetE ty' v' b' lmeta, by rw [abstractRangeP]; simp [hcut, ht, hv, hb, mkLetE]⟩, memo)
   | .proj sn i sub .. =>
-    enterAbsRP d k sub c memo (fun h => abstractRangeXP d k memo sub c h) |>.lift fun (⟨s', hs⟩, memo) =>
+    enterAbsRP d k sub c memo (abstractRangeXP d k memo sub c) |>.lift fun (⟨s', hs⟩, memo) =>
     Squash.mk (⟨mkProj sn i s', by rw [abstractRangeP]; simp [hcut, hs, mkProj]⟩, memo)
+  | .fvar idx ty => Squash.mk (leafAbsRP d k (.fvar idx ty) c hcut rfl, memo)
+  | .bvar i => Squash.mk (leafAbsRP d k (.bvar i) c hcut rfl, memo)
+  | .sort u => Squash.mk (leafAbsRP d k (.sort u) c hcut rfl, memo)
+  | .const n us => Squash.mk (leafAbsRP d k (.const n us) c hcut rfl, memo)
+  | .lit l => Squash.mk (leafAbsRP d k (.lit l) c hcut rfl, memo)
 
 /-- The cached `Expr.abstractRange` (`k = 0` is the identity and skips
 the traversal, as in the arena): the cutoff, then the walk. -/
@@ -870,8 +991,8 @@ the copies nest, and at `AlgebraicGeometry.isAffine_of_isAffineOpen_basicOpen`
 the out-of-memory — DESIGN.md "The affine frontier". -/
 @[specialize md] def _root_.Ix.Kernel.ProjEntry.typeAtI (entry : ProjEntry md) (us : List Level)
     (targs : List (Expr md)) (pe : Expr md) : Expr md :=
-  instantiateListC (instLevelParams entry.levelParams us entry.body)
-    (pe :: targs.reverse)
+  instantiateRev (instLevelParams entry.levelParams us entry.body)
+    (targs.toArray.push pe) 0
 
 /-! ## The `Bool`-valued walks
 
@@ -1293,7 +1414,7 @@ cached range). -/
 /-- The cached `Expr.instSpine` (bulk when the spine spans the
 telescope context, the chain otherwise). -/
 @[specialize md] def instSpineC (args : List (Expr md)) (t : Nat) (e : Expr md) : Expr md :=
-  if args.length = t + 1 then instantiateListC e args.reverse 0
+  if args.length = t + 1 then instantiateRev e args.toArray 0
   else instSpineChainC args t e
 
 /-- Core of `piResidual` (bulk form, task #50).
@@ -1350,6 +1471,19 @@ theorem allLevelParamsDefinedP_cut {params : List LevelParam} {e : Expr md}
     (h : ¬ e.hasLP = true) : allLevelParamsDefinedP params e = true := by
   rw [allLevelParamsDefinedP.eq_def]; simp [h]
 
+/-- Non-compound child of `allLevelParamsDefinedXP` handled inline without pair allocation. -/
+@[inline] def leafLPD (params : @& List LevelParam) (e : @& (Expr md))
+    (hcut : e.hasLP = true) (hc : (!isCompoundF e) = true) :
+    { r : Bool // r = allLevelParamsDefinedP params e } :=
+  match e with
+  | .bvar .. => ⟨true, by rw [allLevelParamsDefinedP]; simp [hcut]⟩
+  | .lit .. => ⟨true, by rw [allLevelParamsDefinedP]; simp [hcut]⟩
+  | .sort u .. => ⟨Level.allParamsDefined params u, by rw [allLevelParamsDefinedP]; simp [hcut]⟩
+  | .const _ us .. =>
+    ⟨us.all (Level.allParamsDefined params), by rw [allLevelParamsDefinedP]; simp [hcut]⟩
+  | .fvar .. | .app .. | .lam .. | .forallE .. | .letE .. | .proj .. =>
+    absurd hc (by simp [isCompoundF])
+
 /-- The child step of `allLevelParamsDefinedXP`: the cutoff, the
 compound test, the exclusivity read. -/
 @[inline] def enterLPD (params : @& List LevelParam) (e : @& (Expr md))
@@ -1358,7 +1492,7 @@ compound test, the exclusivity read. -/
       Squash (ResB0 (allLevelParamsDefinedP params) e)) :
     Squash (ResB0 (allLevelParamsDefinedP params) e) :=
   if hcut : e.hasLP = true then
-    (if !isCompoundF e then rec hcut
+    (if hc : !isCompoundF e then Squash.mk (leafLPD params e hcut hc, memo)
      else withExcl e fun excl =>
        if excl then rec hcut else memo.shared e fun _ => rec hcut)
   else Squash.mk (⟨true, (allLevelParamsDefinedP_cut hcut).symm⟩, memo)
@@ -1370,60 +1504,52 @@ cutoff: the wrapper and `enterLPD` test it). -/
     (hcut : e.hasLP = true) :
     Squash (ResB0 (allLevelParamsDefinedP params) e) :=
   match e with
-  | .bvar .. => Squash.mk (⟨true, by rw [allLevelParamsDefinedP]; simp [hcut]⟩, memo)
-  | .lit .. => Squash.mk (⟨true, by rw [allLevelParamsDefinedP]; simp [hcut]⟩, memo)
-  | .sort u .. =>
-    Squash.mk (⟨Level.allParamsDefined params u,
-      by rw [allLevelParamsDefinedP]; simp [hcut]⟩, memo)
-  | .const _ us .. =>
-    Squash.mk (⟨us.all (Level.allParamsDefined params),
-      by rw [allLevelParamsDefinedP]; simp [hcut]⟩, memo)
   | .fvar _ ty .. =>
-    enterLPD params ty memo (fun h => allLevelParamsDefinedXP params memo ty h)
+    enterLPD params ty memo (allLevelParamsDefinedXP params memo ty)
       |>.lift fun (⟨rt, ht⟩, memo) =>
     Squash.mk (⟨rt, by rw [allLevelParamsDefinedP]; simp [hcut, ← ht]⟩, memo)
   | .app f a .. =>
-    enterLPD params f memo (fun h => allLevelParamsDefinedXP params memo f h)
+    enterLPD params f memo (allLevelParamsDefinedXP params memo f)
       |>.lift fun (⟨rf, hf⟩, memo) =>
     match rf, hf with
     | true, hf =>
-      enterLPD params a memo (fun h => allLevelParamsDefinedXP params memo a h)
+      enterLPD params a memo (allLevelParamsDefinedXP params memo a)
         |>.lift fun (⟨ra, ha⟩, memo) =>
       Squash.mk (⟨ra, by rw [allLevelParamsDefinedP]; simp [hcut, ← hf, ← ha]⟩, memo)
     | false, hf =>
       Squash.mk (⟨false, by rw [allLevelParamsDefinedP]; simp [hcut, ← hf]⟩, memo)
   | .lam ty body m .. =>
-    enterLPD params ty memo (fun h => allLevelParamsDefinedXP params memo ty h)
+    enterLPD params ty memo (allLevelParamsDefinedXP params memo ty)
       |>.lift fun (⟨rt, ht⟩, memo) =>
     match rt, ht with
     | true, ht =>
-      enterLPD params body memo (fun h => allLevelParamsDefinedXP params memo body h)
+      enterLPD params body memo (allLevelParamsDefinedXP params memo body)
         |>.lift fun (⟨rb, hb⟩, memo) =>
       Squash.mk (⟨rb && m.pw.paramsDefined params,
         by rw [allLevelParamsDefinedP]; simp [hcut, ← ht, ← hb]⟩, memo)
     | false, ht =>
       Squash.mk (⟨false, by rw [allLevelParamsDefinedP]; simp [hcut, ← ht]⟩, memo)
   | .forallE ty body m .. =>
-    enterLPD params ty memo (fun h => allLevelParamsDefinedXP params memo ty h)
+    enterLPD params ty memo (allLevelParamsDefinedXP params memo ty)
       |>.lift fun (⟨rt, ht⟩, memo) =>
     match rt, ht with
     | true, ht =>
-      enterLPD params body memo (fun h => allLevelParamsDefinedXP params memo body h)
+      enterLPD params body memo (allLevelParamsDefinedXP params memo body)
         |>.lift fun (⟨rb, hb⟩, memo) =>
       Squash.mk (⟨rb && m.pw.paramsDefined params,
         by rw [allLevelParamsDefinedP]; simp [hcut, ← ht, ← hb]⟩, memo)
     | false, ht =>
       Squash.mk (⟨false, by rw [allLevelParamsDefinedP]; simp [hcut, ← ht]⟩, memo)
   | .letE ty val body lmeta =>
-    enterLPD params ty memo (fun h => allLevelParamsDefinedXP params memo ty h)
+    enterLPD params ty memo (allLevelParamsDefinedXP params memo ty)
       |>.lift fun (⟨rt, ht⟩, memo) =>
     match rt, ht with
     | true, ht =>
-      enterLPD params val memo (fun h => allLevelParamsDefinedXP params memo val h)
+      enterLPD params val memo (allLevelParamsDefinedXP params memo val)
         |>.lift fun (⟨rv, hv⟩, memo) =>
       match rv, hv with
       | true, hv =>
-        enterLPD params body memo (fun h => allLevelParamsDefinedXP params memo body h)
+        enterLPD params body memo (allLevelParamsDefinedXP params memo body)
           |>.lift fun (⟨rb, hb⟩, memo) =>
         Squash.mk (⟨rb, by rw [allLevelParamsDefinedP]; simp [hcut, ← ht, ← hv, ← hb]⟩, memo)
       | false, hv =>
@@ -1431,9 +1557,13 @@ cutoff: the wrapper and `enterLPD` test it). -/
     | false, ht =>
       Squash.mk (⟨false, by rw [allLevelParamsDefinedP]; simp [hcut, ← ht]⟩, memo)
   | .proj _ _ sub .. =>
-    enterLPD params sub memo (fun h => allLevelParamsDefinedXP params memo sub h)
+    enterLPD params sub memo (allLevelParamsDefinedXP params memo sub)
       |>.lift fun (⟨rs, hs⟩, memo) =>
     Squash.mk (⟨rs, by rw [allLevelParamsDefinedP]; simp [hcut, ← hs]⟩, memo)
+  | .bvar i => Squash.mk (leafLPD params (.bvar i) hcut rfl, memo)
+  | .lit l => Squash.mk (leafLPD params (.lit l) hcut rfl, memo)
+  | .sort u => Squash.mk (leafLPD params (.sort u) hcut rfl, memo)
+  | .const n us => Squash.mk (leafLPD params (.const n us) hcut rfl, memo)
 
 /-- The cached `Expr.allLevelParamsDefined params` (one memoized DAG
 walk): the cutoff, then the walk. -/

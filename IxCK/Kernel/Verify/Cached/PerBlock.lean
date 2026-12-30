@@ -118,7 +118,10 @@ theorem NodupNames.of_extends {env env' : Env md} {more : List (ConstantInfo md)
 theorem checkPending_view_congr {fe₁ fe₂ : FEnv md} {pc : PendingCheck md}
     (h : (fe₁.restrictTo pc.vis).find? = (fe₂.restrictTo pc.vis).find?) (s : CState md) :
     checkPending mode fe₁ pc s = checkPending mode fe₂ pc s := by
-  simp only [checkPending, coreKnotI_congr h, opSIxC_congr h, annotValC_congr h]
+  unfold checkPending
+  generalize checkFuel = F
+  simp only [opSIxC_congr h, annotValC_congr h]
+  rw [coreKnotI_congr h F]
 
 /-- Two canonical, name-unique indices extending one environment `E` have
 the same view at `E`'s size. -/

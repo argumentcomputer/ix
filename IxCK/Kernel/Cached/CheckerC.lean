@@ -3,6 +3,10 @@ module
 public import IxCK.Kernel.Inductives.NativeInstallF
 public import IxCK.Kernel.DeclCheck
 public import IxCK.Kernel.Cached.CoreC
+import all Std.Data.HashMap.Basic
+import all Std.Data.DHashMap.Basic
+import all Std.Data.DHashMap.Internal.Raw
+import all Std.Data.DHashMap.Internal.AssocList.Basic
 
 @[expose] public section
 
@@ -431,10 +435,12 @@ the bare one, then the installs. -/
 
 /-! ### RC-linear `checkBlockS` (`@[csimp] checkBlockS_eq_fast`)
 
-Eliminates three of the four full `fe.idx` HashMap copies per inductive block
-(`fe → fe₁`, `fe₁ → fe₂`, `fe₂ → fe₃`) by replacing old-`FEnv` references with
-saved `visibleBelow : Nat` counters and `fe₁.restrictTo vis₀` / `fe₂.restrictTo vis₀`
-prefix views. Returns the bit-identical `FEnv` and `Except` outcome as `checkBlockS`. -/
+Eliminates all four full `fe.idx` HashMap copies per inductive block
+(`fe → fe₁`, `fe₁ → fe₂`, `fe₂ → feR`, `feR → fe₃`) by borrowing `FEnv` across
+read-only stages (`@&`), replacing old-`FEnv` references with saved `visibleBelow`
+counters, and overwriting the bare recursor entries in `feR.idx` in place when
+the map does not resize (true for >99.8% of blocks). Returns the bit-identical
+`FEnv` and `Except` outcome as `checkBlockS`. -/
 
 /-- `newConstsC` taking only the saved `visibleBelow` counter (so the prior
 `FEnv` is not kept alive across `FEnv.push`). -/
@@ -444,6 +450,117 @@ prefix views. Returns the bit-identical `FEnv` and `Except` outcome as `checkBlo
 /-- `newConstsWFC` taking only the saved `visibleBelow` counter. -/
 @[inline, specialize md] def newConstsWFCAt (vis : Nat) (fe' : FEnv md) : Bool :=
   (newConstsCAt vis fe').all (constWFC fe')
+
+/-- Stage 0 of `checkBlockSFast`: check formers with `fe` borrowed (`@&`),
+dropping `blockOpsC mode fe` before `consBlockIndsF` mutates `fe.idx` in place. -/
+@[noinline, specialize mode md] def checkBlockIndsCore (fe : @& FEnv md)
+    (p : BlockParts md) : (CheckCM md) (List (ConstantVal md) × BlockShape md) :=
+  match p.members with
+  | [] => throw (.internal "block: no type former")
+  | ms0 :: rest => do
+    let ops := blockOpsC mode fe
+    let (cvTa0, s0) ← checkBlockTeleF ops fe p.nP ms0
+    let cvs ← checkBlockTelesF ops fe p.nP rest
+    checkBlockAgreeF ops fe p.nP cvTa0 s0 cvs
+    let p₁ := p.toBlockShape.withSort s0
+    pure (cvTa0 :: cvs.map (·.1), p₁)
+
+/-- Stage 1 of `checkBlockSFast`: check constructors, classes, positivity, nesting,
+and index sorts with `fe₁` borrowed (`@&`), dropping `ops₁` and `fe₁.restrictTo`
+before `consBlockCtorsF` mutates `fe₁.idx` in place. -/
+@[noinline, specialize mode md] def checkBlockStage1 (vis₀ : Nat) (fe₁ : @& FEnv md)
+    (pC : BlockParts md) (cvTas : List (ConstantVal md)) :
+    (CheckCM md) (List (List (ConstantVal md × Nat)) × List (List (List Level)) × Bool ×
+      List (List (List NestFieldKind)) × List (Expr md) × Array (NestCtorNf md) ×
+      ClassRead md × List (TargetMajor md) × List (AuxClassEntry md)) := do
+  let ops₁ := blockOpsC mode fe₁
+  let (ctorsAs, sortsss, singleCtorSub) ← checkBlockCtorsF ops₁ structWalkersC
+    (fe₁.restrictTo vis₀) fe₁ pC.toBlockShape (pC.members.zip cvTas)
+  let (ctx, holes) ← blockNestCtx pC.toBlockShape cvTas fe₁.find?
+  let (rd, Ms, auxList) ← checkBlockClasses ops₁ fe₁ fe₁.env pC.toBlockShape ctx.params ctorsAs
+  let (kinds, _nfs, pos) ← checkBlockPositivity ops₁ fe₁.env fe₁.find? pC cvTas ctorsAs
+  let st ← nestSeeds ops₁ fe₁.env ctx (classSeeds ctx holes Ms) pos
+  let _isorts ← checkBlockIdxSortsF ops₁ fe₁ pC.toBlockShape (pC.members.zip cvTas)
+  pure (ctorsAs, sortsss, singleCtorSub, kinds, ctx.params, st.ctorNfs, rd, Ms, auxList)
+
+/-- Pre-`feR` half of `genRecCheck` with `fe` borrowed (`@&`) so `fe₂.idx`
+remains RC-unique when bare recursors are pushed. -/
+@[noinline, specialize mode md] def genRecCheckPre (fe : @& FEnv md) (p : BlockShape md)
+    (nestedBit singleCtorSub : Bool) (params : List (Expr md)) (tbl : List (NestCtorNf md))
+    (rd : ClassRead md) (Ms : List (TargetMajor md)) (auxList : List (AuxClassEntry md))
+    (cvTas : List (ConstantVal md)) (block : List (ConstantInfo md)) :
+    (CheckCM md) (ClassGen md × List (ConstantVal md) × Level) := do
+  targetRecPins p block
+  let ops := blockOpsC mode fe
+  let cvRis ← classStreamRecs ops fe p.recs
+  unless 0 < p.k do
+    throw (.invalid "generated recursor: the block declares no family")
+  let elimZero := blockElimOnlyAtZero p auxList.length (nestedBit || !auxList.isEmpty)
+    singleCtorSub
+  unless p.large == !elimZero do
+    if p.large then
+      throw (.invalid "generated recursor: large eliminator on a block whose sort may be Prop \
+        (official: elim_only_at_universe_zero)")
+    else
+      throw (.invalid "generated recursor: Prop-only eliminator on a block requiring large \
+        elimination (Gate G5)")
+  let formerTys := cvTas.map (·.type)
+  let Ms' ← classesNfs ops fe.env p formerTys tbl Ms
+  let ctors ← classesCtors ops fe.env p params auxList formerTys rd Ms' 0 Ms'
+  unless (rd.slots.filter ClassSlot.isMinor).length == (ctors.map List.length).sum do
+    throw (.invalid "generated recursor: the recursors' prefix has a minor premise for no \
+      constructor of a class")
+  let formerTysC ← Ms'.mapM (classFormerTy fe cvTas)
+  let elim := structElimLevel p.elim p.large
+  let g0 : ClassGen md := ⟨p.nP, params, Ms', formerTysC, rd.slots, ctors, elim, []⟩
+  let pre ← unwrapOr g0.prefixBinders (.internal "generated recursor: recursor prefix")
+  let g := { g0 with pre := pre }
+  let cvGs ← classRecTysOk ops fe g p.k p.recs cvRis rd.recCls
+  pure (g, cvGs, elim)
+
+/-- Bare recursor records built by `consBlockRecsBareF`. -/
+def bareRecInfos (p : BlockShape md) : Nat → List (ConstantVal md × Nat) → List (ConstantInfo md)
+  | _, [] => []
+  | m, (cvRa, _) :: rest =>
+    .recInfo cvRa (p.majorIdxAt m) (p.rulePrefixAt m) [] :: bareRecInfos p (m + 1) rest
+
+/-- Insert `cis` with consecutive counters starting at `vis` into `idx`. -/
+@[specialize md] def pushAllIdx (cis : List (ConstantInfo md)) (vis : Nat)
+    (idx : Std.HashMap (Key md) (Nat × ConstantInfo md)) :
+    Std.HashMap (Key md) (Nat × ConstantInfo md) :=
+  match cis with
+  | [] => idx
+  | ci :: rest => pushAllIdx rest (vis + 1) (idx.insert ci.name (vis, ci))
+
+/-- Guard checking that bare recursors can be pushed in place onto `fe₂.idx`
+and overwritten in place with the ruled recursors without resizing or duplicating
+any bucket array. -/
+@[noinline, specialize md] def canReuseRecIdx
+    (idx : @& Std.HashMap (Key md) (Nat × ConstantInfo md))
+    (bare : List (ConstantInfo md)) : Bool :=
+  bare.all (fun c => !idx.contains c.name) &&
+  indShapeKeysNodup {} (bare.map (·.name)) &&
+  decide (((idx.inner.inner.size + bare.length) * 4) / 3 ≤ idx.inner.inner.buckets.size)
+
+/-- Post-`feR` recursor rule checking and stream recursor validation with `feR`
+borrowed (`@&`), dropping `blockOpsC mode feR` and `fe₂View` before `feR.idx`
+is overwritten in place with `recInfos`. -/
+@[noinline, specialize mode md] def genRecRulesAndStream (feR : @& FEnv md)
+    (env₂ : Env md) (vis₀ vis₂ : Nat) (pC : BlockParts md)
+    (g : ClassGen md) (cvGs : List (ConstantVal md)) (recCls : List Nat)
+    (elim : Level) (auxLen : Nat) :
+    (CheckCM md) (List (ConstantInfo md)) := do
+  let fe₂View : FEnv md := ⟨env₂, feR.idx, vis₂⟩
+  flushC
+  let out ← classRecsRulesOk (blockOpsC mode feR) structWalkersC fe₂View feR g
+    (classRecOf recCls cvGs) (Level.zeronessOf elim) cvGs recCls
+  flushC
+  streamRecsCheck (blockOpsC mode feR) feR pC.toBlockShape auxLen pC.recs out
+  flushC
+  let recInfos := blockRecInfosT fe₂View.find? (structWalkersC.resolve fe₂View) pC.toBlockShape 0 out
+  unless recInfos.all (fun r => ((feR.restrictTo vis₀).find? r.name).isNone) do
+    throw blockWFErr
+  pure recInfos
 
 /-- RC-linear execution twin of `checkBlockS`, swapped in via `@[csimp]`. -/
 @[specialize mode md] def checkBlockSFast (fe : FEnv md) (block : List (ConstantInfo md))
@@ -455,32 +572,43 @@ prefix views. Returns the bit-identical `FEnv` and `Except` outcome as `checkBlo
   flushC
   let isRec := blockRawRec p₀
   let vis₀ := fe.visibleBelow
-  let (fe₁, cvTas, p₁) ← checkBlockIndsF (blockOpsC mode fe) fe p₀ isRec
+  let (cvTas, p₁) ← checkBlockIndsCore mode fe p₀
+  let fe₁ := consBlockIndsF p₁ isRec cvTas 0 fe
   unless newConstsWFCAt vis₀ fe₁ do throw blockWFErr
   let pC := p₀.complete p₁
   flushC
-  let ops₁ := blockOpsC mode fe₁
-  let (ctorsAs, sortsss, singleCtorSub) ← checkBlockCtorsF ops₁ structWalkersC
-    (fe₁.restrictTo vis₀) fe₁ pC.toBlockShape (pC.members.zip cvTas)
-  let (ctx, holes) ← blockNestCtx pC.toBlockShape cvTas fe₁.find?
-  let (rd, Ms, auxList) ← checkBlockClasses ops₁ fe₁ fe₁.env pC.toBlockShape ctx.params ctorsAs
-  let (kinds, _nfs, pos) ← checkBlockPositivity ops₁ fe₁.env fe₁.find? pC cvTas ctorsAs
-  let st ← nestSeeds ops₁ fe₁.env ctx (classSeeds ctx holes Ms) pos
-  let _isorts ← checkBlockIdxSortsF ops₁ fe₁ pC.toBlockShape (pC.members.zip cvTas)
+  let (ctorsAs, sortsss, singleCtorSub, kinds, params, ctorNfs, rd, Ms, auxList) ←
+    checkBlockStage1 mode vis₀ fe₁ pC cvTas
   let vis₁ := fe₁.visibleBelow
   let fe₂ := consBlockCtorsF pC.nP ctorsAs fe₁
   unless newConstsWFCAt vis₁ fe₂ do throw blockWFErr
   flushC
-  let (out, feR, _cvRis) ← genRecCheck (blockShadowC mode) fe₂ pC.toBlockShape
-    (blockNestedBit pC.toBlockShape kinds) singleCtorSub ctx.params st.ctorNfs.toList
+  let (g, cvGs, elim) ← genRecCheckPre mode fe₂ pC.toBlockShape
+    (blockNestedBit pC.toBlockShape kinds) singleCtorSub params ctorNfs.toList
     rd Ms auxList cvTas block
-  streamRecsCheck (blockOpsC mode feR) feR pC.toBlockShape auxList.length pC.recs out
-  flushC
-  let recInfos := blockRecInfosT fe₂.find? (structWalkersC.resolve fe₂) pC.toBlockShape 0 out
-  unless recInfos.all (fun r => ((fe₂.restrictTo vis₀).find? r.name).isNone) do
-    throw blockWFErr
+  let bareSpecs := (cvGs.zip rd.recCls).map fun (cv, c) => (cv, (g.cls.getD c default).nIdx)
+  let bare := bareRecInfos pC.toBlockShape 0 bareSpecs
   let vis₂ := fe₂.visibleBelow
-  let fe₃ := FEnv.pushAll recInfos fe₂
+  let fe₃ ←
+    if canReuseRecIdx fe₂.idx bare then do
+      let env₂ := fe₂.env
+      let feR := FEnv.pushAll bare fe₂
+      let recInfos ← genRecRulesAndStream mode feR env₂ vis₀ vis₂ pC g cvGs rd.recCls elim auxList.length
+      let ⟨_, idxR, _⟩ := feR
+      let idx₃ := pushAllIdx recInfos vis₂ idxR
+      pure ⟨⟨recInfos.reverse ++ env₂.consts⟩, idx₃, vis₂ + recInfos.length⟩
+    else do
+      let feR := FEnv.pushAll bare fe₂
+      flushC
+      let out ← classRecsRulesOk (blockOpsC mode feR) structWalkersC fe₂ feR g
+        (classRecOf rd.recCls cvGs) (Level.zeronessOf elim) cvGs rd.recCls
+      flushC
+      streamRecsCheck (blockOpsC mode feR) feR pC.toBlockShape auxList.length pC.recs out
+      flushC
+      let recInfos := blockRecInfosT fe₂.find? (structWalkersC.resolve fe₂) pC.toBlockShape 0 out
+      unless recInfos.all (fun r => ((fe₂.restrictTo vis₀).find? r.name).isNone) do
+        throw blockWFErr
+      pure (FEnv.pushAll recInfos fe₂)
   unless indShapeKeysNodup {} ((newConstsCAt vis₀ fe₃).map (·.name)) do
     throw blockWFErr
   let fe' ← checkBlockTablesF structWalkersC pC.toBlockShape
@@ -933,6 +1061,505 @@ private theorem pushAll_props :
     · rw [hvb]; simp only [FEnv.push, List.length_cons]; omega
     · rw [hconsts]; simp only [FEnv.push, List.reverse_cons, List.append_assoc, List.singleton_append]
 
+private theorem pushAll_eq_mk :
+    ∀ (cis : List (ConstantInfo md)) (fe : FEnv md),
+      FEnv.pushAll cis fe =
+        ⟨⟨cis.reverse ++ fe.env.consts⟩, pushAllIdx cis fe.visibleBelow fe.idx,
+         fe.visibleBelow + cis.length⟩
+  | [], fe => by cases fe with | mk env idx vis => cases env; simp [FEnv.pushAll, pushAllIdx]
+  | ci :: rest, fe => by
+    unfold FEnv.pushAll pushAllIdx
+    rw [pushAll_eq_mk rest (fe.push ci)]
+    simp only [FEnv.push, List.reverse_cons, List.append_assoc, List.singleton_append,
+      List.length_cons]
+    congr 1; omega
+
+private theorem consBlockRecsBareF_eq_pushAll (p : BlockShape md) :
+    ∀ (m : Nat) (xs : List (ConstantVal md × Nat)) (fe : FEnv md),
+      consBlockRecsBareF p m xs fe = FEnv.pushAll (bareRecInfos p m xs) fe
+  | _, [], _ => rfl
+  | m, (cvRa, _) :: rest, fe => by
+    unfold consBlockRecsBareF bareRecInfos FEnv.pushAll
+    exact consBlockRecsBareF_eq_pushAll p (m + 1) rest _
+
+private theorem find?_restrictTo_pushAll {vis : Nat} :
+    ∀ (cis : List (ConstantInfo md)) (fe : FEnv md),
+      vis ≤ fe.visibleBelow →
+      (∀ ci ∈ cis, (fe.restrictTo vis).find? ci.name = none) →
+      ((FEnv.pushAll cis fe).restrictTo vis).find? = (fe.restrictTo vis).find?
+  | [], _, _, _ => rfl
+  | ci :: rest, fe, hvis, hfr => by
+    unfold FEnv.pushAll
+    have h1 := find?_restrictTo_push hvis (hfr ci List.mem_cons_self)
+    have hfrRest : ∀ c ∈ rest, ((fe.push ci).restrictTo vis).find? c.name = none := by
+      intro c hc; rw [h1]; exact hfr c (List.mem_cons_of_mem _ hc)
+    exact (find?_restrictTo_pushAll rest (fe.push ci) (Nat.le_succ_of_le hvis) hfrRest).trans h1
+
+private theorem find?_none_of_contains_false {fe : FEnv md} {k : Key md}
+    (h : fe.idx.contains k = false) : fe.find? k = none := by
+  unfold FEnv.find?
+  cases hget : fe.idx[k]? with
+  | none => rfl
+  | some v =>
+    have hmem : k ∈ fe.idx := Std.HashMap.getElem?_eq_some_iff.mp hget |>.1
+    have ht : fe.idx.contains k = true := Std.HashMap.contains_iff_mem.mpr hmem
+    rw [h] at ht; cases ht
+
+private theorem restrictTo_find?_self (fe : FEnv md) :
+    (fe.restrictTo fe.visibleBelow).find? = fe.find? := rfl
+
+private theorem classRuleOk_congr_feT {feT₁ feT₂ feR : FEnv md}
+    (h : feT₁.find? = feT₂.find?) (ops : CheckerOps md (CheckCM md))
+    (cvR : ConstantVal md) (pw : PropWhen) (n : Nat) (gen : Expr md) (s : CState md) :
+    classRuleOk ops structWalkersC feT₁ feR cvR pw n gen s =
+      classRuleOk ops structWalkersC feT₂ feR cvR pw n gen s := by
+  unfold classRuleOk
+  refine checkCM_if_eq Iff.rfl (fun _ => ?_) (fun _ => checkCM_throw_bind_eq _ _ _ _)
+  refine checkCM_bind_eq rfl fun genA s₁ _ => ?_
+  refine checkCM_if_eq Iff.rfl (fun _ => ?_) (fun _ => checkCM_throw_bind_eq _ _ _ _)
+  refine checkCM_if_eq Iff.rfl (fun _ => ?_) (fun _ => checkCM_throw_bind_eq _ _ _ _)
+  refine checkCM_bind_eq rfl fun _ s₂ _ => ?_
+  refine checkCM_bind_eq rfl fun ⟨rbs, _⟩ s₃ _ => ?_
+  have hRes : rbs.all (fun b => structWalkersC.resolve feT₁ b.1) =
+      rbs.all (fun b => structWalkersC.resolve feT₂ b.1) := by
+    congr 1; funext b; exact constsResolveFC_congr_find? h b.1
+  refine checkCM_if_eq (by rw [hRes]) (fun _ => rfl) (fun _ => checkCM_throw_bind_eq _ _ _ _)
+
+private theorem classRulesOk_congr_feT {feT₁ feT₂ feR : FEnv md}
+    (h : feT₁.find? = feT₂.find?) (ops : CheckerOps md (CheckCM md))
+    (g : ClassGen md) (recOf : Nat → Option (Key md)) (cvR : ConstantVal md)
+    (pw : PropWhen) (c : Nat) :
+    ∀ (xs : List (ClassCtor md)) (s : CState md),
+      classRulesOk ops structWalkersC feT₁ feR g recOf cvR pw c xs s =
+        classRulesOk ops structWalkersC feT₂ feR g recOf cvR pw c xs s
+  | [], _ => rfl
+  | x :: xs, s => by
+    unfold classRulesOk
+    refine checkCM_bind_eq rfl fun gen s₁ _ => ?_
+    refine checkCM_bind_eq (classRuleOk_congr_feT h ops cvR pw _ gen s₁) fun r s₂ _ => ?_
+    exact checkCM_bind_eq (classRulesOk_congr_feT h ops g recOf cvR pw c xs s₂) fun _ _ _ => rfl
+
+private theorem classRecsRulesOk_congr_feT {feT₁ feT₂ feR : FEnv md}
+    (h : feT₁.find? = feT₂.find?) (ops : CheckerOps md (CheckCM md))
+    (g : ClassGen md) (recOf : Nat → Option (Key md)) (pw : PropWhen) :
+    ∀ (cvs : List (ConstantVal md)) (cs : List Nat) (s : CState md),
+      classRecsRulesOk ops structWalkersC feT₁ feR g recOf pw cvs cs s =
+        classRecsRulesOk ops structWalkersC feT₂ feR g recOf pw cvs cs s
+  | cvG :: cvs, c :: cs, s => by
+    unfold classRecsRulesOk
+    refine checkCM_bind_eq (classRulesOk_congr_feT h ops g recOf cvG pw c _ s) fun _ s₁ _ => ?_
+    exact checkCM_bind_eq (classRecsRulesOk_congr_feT h ops g recOf pw cvs cs s₁) fun _ _ _ => rfl
+  | [], _, _ => rfl
+  | _ :: _, [], _ => rfl
+
+private theorem classRecsRulesOk_names (ops : CheckerOps md (CheckCM md))
+    (w : StructWalkers md) (feT feR : FEnv md)
+    (g : ClassGen md) (recOf : Nat → Option (Key md)) (pw : PropWhen) :
+    ∀ (cvs : List (ConstantVal md)) (cs : List Nat) {s s' : CState md}
+      {out : List (ConstantVal md × TargetMajor md × List (Expr md))},
+      classRecsRulesOk ops w feT feR g recOf pw cvs cs s = .ok (out, s') →
+      out.map (·.1.name) = (cvs.zip cs).map (·.1.name)
+  | [], _, _, _, _, h => by
+    simp [classRecsRulesOk, pure, StateT.pure, Except.pure] at h
+    obtain ⟨rfl, _⟩ := h; rfl
+  | _ :: _, [], _, _, _, h => by
+    simp [classRecsRulesOk, pure, StateT.pure, Except.pure] at h
+    obtain ⟨rfl, _⟩ := h; rfl
+  | cvG :: cvs, c :: cs, s, s', out, h => by
+    unfold classRecsRulesOk at h
+    obtain ⟨rhss, s₁, _, h⟩ := checkCM_bind_ok h
+    obtain ⟨xs, s₂, hxs, h⟩ := checkCM_bind_ok h
+    simp only [pure, StateT.pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at h
+    obtain ⟨rfl, _⟩ := h
+    simp [classRecsRulesOk_names ops w feT feR g recOf pw cvs cs hxs]
+
+private theorem bareRecInfos_names (p : BlockShape md) :
+    ∀ (m : Nat) (xs : List (ConstantVal md × Nat)),
+      (bareRecInfos p m xs).map (·.name) = xs.map (·.1.name)
+  | _, [] => rfl
+  | m, (cv, _) :: rest => by
+    unfold bareRecInfos
+    simp only [List.map_cons, ConstantInfo.name, ConstantInfo.toConstantVal]
+    exact congrArg (cv.name :: ·) (bareRecInfos_names p (m + 1) rest)
+
+private theorem blockRecInfosT_names (find? : Key md → Option (ConstantInfo md))
+    (resolves : Expr md → Bool) (p : BlockShape md) :
+    ∀ (m : Nat) (out : List (ConstantVal md × TargetMajor md × List (Expr md))),
+      (blockRecInfosT find? resolves p m out).map (·.name) = out.map (·.1.name)
+  | _, [] => rfl
+  | m, (cv, M, rhss) :: rest => by
+    unfold blockRecInfosT
+    simp only [List.map_cons, ConstantInfo.name, ConstantInfo.toConstantVal]
+    exact congrArg (cv.name :: ·) (blockRecInfosT_names find? resolves p (m + 1) rest)
+
+private theorem checkCM_pure_bind {α β : Type} (a : α) (f : α → CheckCM md β) (s : CState md) :
+    (pure a >>= f) s = f a s := rfl
+
+private theorem checkBlockIndsCore_eq (mode : CheckMode) (fe : FEnv md)
+    (p : BlockParts md) (isRec : Bool) :
+    ((checkBlockIndsCore mode fe p >>= fun (cvTas, p₁) =>
+      pure (consBlockIndsF p₁ isRec cvTas 0 fe, cvTas, p₁)) : CheckCM md _) =
+      checkBlockIndsF (blockOpsC mode fe) fe p isRec := by
+  funext s
+  unfold checkBlockIndsCore checkBlockIndsF
+  cases p.members with
+  | nil => rfl
+  | cons ms0 rest =>
+    rw [checkCM_bind_assoc]
+    refine checkCM_bind_eq rfl fun ⟨cvTa0, s0⟩ s₁ _ => ?_
+    rw [checkCM_bind_assoc]
+    refine checkCM_bind_eq rfl fun cvs s₂ _ => ?_
+    rw [checkCM_bind_assoc]
+    refine checkCM_bind_eq rfl fun _ s₃ _ => ?_
+    rfl
+
+section HashMapOverwrite
+open Std.DHashMap.Internal
+
+variable {α : Type} {β : Type} [BEq α] [LawfulBEq α] [Hashable α]
+
+omit [Hashable α] in
+private theorem assocList_replace_cons_self (k : α) (v₁ v₂ : β) (l : AssocList α (fun _ => β)) :
+    AssocList.replace k v₂ (AssocList.cons k v₁ l) = AssocList.cons k v₂ l := by
+  simp [AssocList.replace]
+
+omit [Hashable α] in
+private theorem assocList_replace_cons_ne {k₁ k₂ : α} (hne : k₁ ≠ k₂) (v₁ v₂ : β)
+    (l : AssocList α (fun _ => β)) :
+    AssocList.replace k₁ v₂ (AssocList.cons k₂ v₁ l) =
+      AssocList.cons k₂ v₁ (AssocList.replace k₁ v₂ l) := by
+  have hbeq : (k₂ == k₁) = false := beq_false_of_ne hne.symm
+  simp [AssocList.replace, hbeq]
+
+omit [Hashable α] in
+private theorem assocList_contains_cons_ne {k₁ k₂ : α} (hne : k₁ ≠ k₂) (v : β)
+    (l : AssocList α (fun _ => β)) :
+    AssocList.contains k₁ (AssocList.cons k₂ v l) = AssocList.contains k₁ l := by
+  have hbeq : (k₂ == k₁) = false := beq_false_of_ne hne.symm
+  simp [AssocList.contains, hbeq]
+
+omit [Hashable α] in
+private theorem assocList_contains_replace (k₁ k₂ : α) (v : β) (l : AssocList α (fun _ => β)) :
+    AssocList.contains k₁ (AssocList.replace k₂ v l) = AssocList.contains k₁ l := by
+  induction l with
+  | nil => rfl
+  | cons a b rest ih =>
+    by_cases h : (a == k₂) = true
+    · have ha : a = k₂ := eq_of_beq h
+      subst ha
+      simp [AssocList.replace, AssocList.contains]
+    · have hf : (a == k₂) = false := Bool.eq_false_iff.mpr h
+      simp [AssocList.replace, hf, AssocList.contains]
+
+private theorem nb_mono {a b : Nat} (h : a ≤ b) :
+    numBucketsForCapacity a ≤ numBucketsForCapacity b := by
+  unfold numBucketsForCapacity
+  omega
+
+private theorem mkIdx_eq {n₁ n₂ : Nat} {h₁ : 0 < n₁} {h₂ : 0 < n₂} (hn : n₁ = n₂) (u : UInt64) :
+    (mkIdx n₁ h₁ u).1.toNat = (mkIdx n₂ h₂ u).1.toNat := by
+  subst hn; rfl
+
+private theorem uget_eq_get {γ : Type} (a : Array γ) (i : USize) (h : i.toNat < a.size) :
+    a[i]'h = a[i.toNat]'h := rfl
+
+private def raw0_contains (m : Raw₀ α (fun _ => β)) (k : α) : Bool :=
+  AssocList.contains k
+    (m.1.buckets[(mkIdx m.1.buckets.size m.2 (hash k)).1.toNat]'(mkIdx m.1.buckets.size m.2 (hash k)).2)
+
+omit [LawfulBEq α] in
+private theorem raw0_insert_absent (m : Raw₀ α (fun _ => β)) (k : α) (v : β)
+    (habs : raw0_contains m k = false)
+    (hcap : numBucketsForCapacity (m.1.size + 1) ≤ m.1.buckets.size) :
+    (m.insert k v).1 =
+      { size := m.1.size + 1
+        buckets := m.1.buckets.set (mkIdx m.1.buckets.size m.2 (hash k)).1.toNat
+          (AssocList.cons k v
+            (m.1.buckets[(mkIdx m.1.buckets.size m.2 (hash k)).1.toNat]'(mkIdx m.1.buckets.size m.2 (hash k)).2))
+          (mkIdx m.1.buckets.size m.2 (hash k)).2 } := by
+  rcases m with ⟨⟨sz, bkts⟩, hm⟩
+  unfold raw0_contains at habs
+  dsimp only [Raw₀.insert, Raw₀.expandIfNecessary, Array.uset] at habs ⊢
+  simp only [uget_eq_get, habs, Bool.false_eq_true, ↓reduceIte, Array.size_set, hcap]
+
+omit [LawfulBEq α] in
+private theorem raw0_insert_present (m : Raw₀ α (fun _ => β)) (k : α) (v : β)
+    (hpres : raw0_contains m k = true) :
+    (m.insert k v).1 =
+      { size := m.1.size
+        buckets := m.1.buckets.set (mkIdx m.1.buckets.size m.2 (hash k)).1.toNat
+          (AssocList.replace k v
+            (m.1.buckets[(mkIdx m.1.buckets.size m.2 (hash k)).1.toNat]'(mkIdx m.1.buckets.size m.2 (hash k)).2))
+          (mkIdx m.1.buckets.size m.2 (hash k)).2 } := by
+  rcases m with ⟨⟨sz, bkts⟩, hm⟩
+  unfold raw0_contains at hpres
+  dsimp only [Raw₀.insert, Array.uset] at hpres ⊢
+  simp only [uget_eq_get, hpres, ↓reduceIte, Array.set_set]
+
+private theorem raw0_contains_insert_absent {m : Raw₀ α (fun _ => β)} {k₁ k₂ : α} {v : β}
+    (habs : raw0_contains m k₂ = false)
+    (hcap : numBucketsForCapacity (m.1.size + 1) ≤ m.1.buckets.size) :
+    raw0_contains (m.insert k₂ v) k₁ = (if k₁ == k₂ then true else raw0_contains m k₁) := by
+  have h1 := raw0_insert_absent m k₂ v habs hcap
+  unfold raw0_contains
+  rcases hm : m.insert k₂ v with ⟨r, hr⟩
+  rw [hm] at h1
+  dsimp only at h1 ⊢
+  subst h1
+  dsimp only
+  have hsz : (m.1.buckets.set (mkIdx m.1.buckets.size m.2 (hash k₂)).1.toNat
+      (AssocList.cons k₂ v (m.1.buckets[(mkIdx m.1.buckets.size m.2 (hash k₂)).1.toNat]'(mkIdx m.1.buckets.size m.2 (hash k₂)).2))
+      (mkIdx m.1.buckets.size m.2 (hash k₂)).2).size = m.1.buckets.size := by simp
+  have hidx := mkIdx_eq (h₁ := hr) (h₂ := m.2) hsz (hash k₁)
+  simp only [hidx]
+  by_cases hkeq : k₁ = k₂
+  · subst hkeq
+    simp [Array.getElem_set_self]
+  · have hbeq : (k₁ == k₂) = false := beq_false_of_ne hkeq
+    simp only [hbeq, Bool.false_eq_true, ↓reduceIte]
+    by_cases hib : (mkIdx m.1.buckets.size m.2 (hash k₁)).1.toNat =
+        (mkIdx m.1.buckets.size m.2 (hash k₂)).1.toNat
+    · simp only [hib, Array.getElem_set_self, assocList_contains_cons_ne hkeq]
+    · simp only [Array.getElem_set, Ne.symm hib, ↓reduceIte]
+
+private theorem raw0_contains_insert_present {m : Raw₀ α (fun _ => β)} {k₁ k₂ : α} {v : β}
+    (hpres : raw0_contains m k₂ = true) :
+    raw0_contains (m.insert k₂ v) k₁ = raw0_contains m k₁ := by
+  have h1 := raw0_insert_present m k₂ v hpres
+  unfold raw0_contains
+  rcases hm : m.insert k₂ v with ⟨r, hr⟩
+  rw [hm] at h1
+  dsimp only at h1 ⊢
+  subst h1
+  dsimp only
+  have hsz : (m.1.buckets.set (mkIdx m.1.buckets.size m.2 (hash k₂)).1.toNat
+      (AssocList.replace k₂ v (m.1.buckets[(mkIdx m.1.buckets.size m.2 (hash k₂)).1.toNat]'(mkIdx m.1.buckets.size m.2 (hash k₂)).2))
+      (mkIdx m.1.buckets.size m.2 (hash k₂)).2).size = m.1.buckets.size := by simp
+  have hidx := mkIdx_eq (h₁ := hr) (h₂ := m.2) hsz (hash k₁)
+  simp only [hidx]
+  by_cases hib : (mkIdx m.1.buckets.size m.2 (hash k₁)).1.toNat =
+      (mkIdx m.1.buckets.size m.2 (hash k₂)).1.toNat
+  · simp only [hib, Array.getElem_set_self, assocList_contains_replace]
+  · simp only [Array.getElem_set, Ne.symm hib, ↓reduceIte]
+
+private theorem raw0_insert_self_replace (m : Raw₀ α (fun _ => β)) (k : α) (v₁ v₂ : β)
+    (habs : raw0_contains m k = false)
+    (hcap : numBucketsForCapacity (m.1.size + 1) ≤ m.1.buckets.size) :
+    (m.insert k v₁).insert k v₂ = m.insert k v₂ := by
+  have h1 := raw0_insert_absent m k v₁ habs hcap
+  have h2 := raw0_insert_absent m k v₂ habs hcap
+  have hpres : raw0_contains (m.insert k v₁) k = true := by
+    rw [raw0_contains_insert_absent habs hcap]; simp
+  have h3 := raw0_insert_present (m.insert k v₁) k v₂ hpres
+  apply Subtype.ext
+  rw [h3, h2]
+  rcases hm1 : m.insert k v₁ with ⟨r1, hr1⟩
+  rw [hm1] at h1
+  dsimp only at h1 ⊢
+  subst h1
+  dsimp only
+  have hsz : (m.1.buckets.set (mkIdx m.1.buckets.size m.2 (hash k)).1.toNat
+      (AssocList.cons k v₁ (m.1.buckets[(mkIdx m.1.buckets.size m.2 (hash k)).1.toNat]'(mkIdx m.1.buckets.size m.2 (hash k)).2))
+      (mkIdx m.1.buckets.size m.2 (hash k)).2).size = m.1.buckets.size := by simp
+  have hidx := mkIdx_eq (h₁ := hr1) (h₂ := m.2) hsz (hash k)
+  simp only [hidx, Array.getElem_set_self, assocList_replace_cons_self, Array.set_set]
+
+private theorem raw0_replace_comm (m : Raw₀ α (fun _ => β)) (k₁ k₂ : α) (v₂ w₁ : β)
+    (hne : k₁ ≠ k₂)
+    (h1 : raw0_contains m k₁ = true)
+    (h2 : raw0_contains m k₂ = false)
+    (hcap : numBucketsForCapacity (m.1.size + 1) ≤ m.1.buckets.size) :
+    (m.insert k₂ v₂).insert k₁ w₁ = (m.insert k₁ w₁).insert k₂ v₂ := by
+  have ha1 := raw0_insert_absent m k₂ v₂ h2 hcap
+  have hp1 := raw0_insert_present m k₁ w₁ h1
+  have h1' : raw0_contains (m.insert k₂ v₂) k₁ = true := by
+    rw [raw0_contains_insert_absent h2 hcap, beq_false_of_ne hne]; exact h1
+  have h2' : raw0_contains (m.insert k₁ w₁) k₂ = false := by
+    rw [raw0_contains_insert_present h1]; exact h2
+  have hcap' : numBucketsForCapacity ((m.insert k₁ w₁).1.size + 1) ≤ (m.insert k₁ w₁).1.buckets.size := by
+    rw [hp1]; simpa using hcap
+  have hl := raw0_insert_present (m.insert k₂ v₂) k₁ w₁ h1'
+  have hr := raw0_insert_absent (m.insert k₁ w₁) k₂ v₂ h2' hcap'
+  apply Subtype.ext
+  rw [hl, hr]
+  rcases hmA : m.insert k₂ v₂ with ⟨rA, hrA⟩
+  rcases hmP : m.insert k₁ w₁ with ⟨rP, hrP⟩
+  rw [hmA] at ha1; rw [hmP] at hp1
+  dsimp only at ha1 hp1 ⊢
+  subst ha1; subst hp1
+  dsimp only
+  have hszA : (m.1.buckets.set (mkIdx m.1.buckets.size m.2 (hash k₂)).1.toNat
+      (AssocList.cons k₂ v₂ (m.1.buckets[(mkIdx m.1.buckets.size m.2 (hash k₂)).1.toNat]'(mkIdx m.1.buckets.size m.2 (hash k₂)).2))
+      (mkIdx m.1.buckets.size m.2 (hash k₂)).2).size = m.1.buckets.size := by simp
+  have hszP : (m.1.buckets.set (mkIdx m.1.buckets.size m.2 (hash k₁)).1.toNat
+      (AssocList.replace k₁ w₁ (m.1.buckets[(mkIdx m.1.buckets.size m.2 (hash k₁)).1.toNat]'(mkIdx m.1.buckets.size m.2 (hash k₁)).2))
+      (mkIdx m.1.buckets.size m.2 (hash k₁)).2).size = m.1.buckets.size := by simp
+  have hidxA := mkIdx_eq (h₁ := hrA) (h₂ := m.2) hszA (hash k₁)
+  have hidxP := mkIdx_eq (h₁ := hrP) (h₂ := m.2) hszP (hash k₂)
+  simp only [hidxA, hidxP]
+  by_cases hib : (mkIdx m.1.buckets.size m.2 (hash k₁)).1.toNat =
+      (mkIdx m.1.buckets.size m.2 (hash k₂)).1.toNat
+  · simp only [hib, Array.getElem_set_self, assocList_replace_cons_ne hne, Array.set_set]
+  · simp only [Array.getElem_set, Ne.symm hib, hib, ↓reduceIte]
+    congr 1
+    exact Array.set_comm _ _ (Ne.symm hib)
+
+private def raw0_insertList (m : Raw₀ α (fun _ => β)) : List (α × β) → Raw₀ α (fun _ => β)
+  | [] => m
+  | (k, v) :: rest => raw0_insertList (m.insert k v) rest
+
+private theorem raw0_insertList_replace_comm (k₁ : α) (w₁ : β) :
+    ∀ (xs : List (α × β)) (m : Raw₀ α (fun _ => β)),
+      k₁ ∉ xs.map Prod.fst →
+      (xs.map Prod.fst).Nodup →
+      (∀ p ∈ xs, raw0_contains m p.1 = false) →
+      raw0_contains m k₁ = true →
+      numBucketsForCapacity (m.1.size + xs.length) ≤ m.1.buckets.size →
+      (raw0_insertList m xs).insert k₁ w₁ = raw0_insertList (m.insert k₁ w₁) xs
+  | [], _, _, _, _, _, _ => rfl
+  | (k, v) :: rest, m, hnin, hnd, habs, h1, hcap => by
+    rw [List.map_cons, List.mem_cons, not_or] at hnin
+    rw [List.map_cons, List.nodup_cons] at hnd
+    have hk : raw0_contains m k = false := habs (k, v) List.mem_cons_self
+    have hcap1 : numBucketsForCapacity (m.1.size + 1) ≤ m.1.buckets.size :=
+      Nat.le_trans (nb_mono (by simp)) hcap
+    have h1' : raw0_contains (m.insert k v) k₁ = true := by
+      rw [raw0_contains_insert_absent hk hcap1, beq_false_of_ne hnin.1]; exact h1
+    have hsz : (m.insert k v).1.size = m.1.size + 1 := by
+      rw [raw0_insert_absent m k v hk hcap1]
+    have hbkts : (m.insert k v).1.buckets.size = m.1.buckets.size := by
+      rw [raw0_insert_absent m k v hk hcap1]; simp
+    have hcapRest : numBucketsForCapacity ((m.insert k v).1.size + rest.length) ≤ (m.insert k v).1.buckets.size := by
+      rw [hsz, hbkts]; simpa [List.length_cons, Nat.add_assoc, Nat.add_comm 1] using hcap
+    have habsRest : ∀ p ∈ rest, raw0_contains (m.insert k v) p.1 = false := by
+      intro p hp
+      rw [raw0_contains_insert_absent hk hcap1]
+      have hne : p.1 ≠ k := fun he => hnd.1 (he ▸ List.mem_map.mpr ⟨p, hp, rfl⟩)
+      rw [beq_false_of_ne hne]; exact habs p (List.mem_cons_of_mem _ hp)
+    dsimp only [raw0_insertList]
+    rw [raw0_insertList_replace_comm k₁ w₁ rest (m.insert k v) hnin.2 hnd.2 habsRest h1' hcapRest]
+    rw [raw0_replace_comm m k₁ k v w₁ hnin.1 h1 hk hcap1]
+
+private theorem raw0_overwrite_list :
+    ∀ (bare real : List (α × β)) (m : Raw₀ α (fun _ => β)),
+      bare.map Prod.fst = real.map Prod.fst →
+      (bare.map Prod.fst).Nodup →
+      (∀ p ∈ bare, raw0_contains m p.1 = false) →
+      numBucketsForCapacity (m.1.size + bare.length) ≤ m.1.buckets.size →
+      raw0_insertList (raw0_insertList m bare) real = raw0_insertList m real
+  | [], [], _, _, _, _, _ => rfl
+  | (k, v) :: bare, (k', w) :: real, m, hkeys, hnd, habs, hcap => by
+    simp only [List.map_cons, List.cons.injEq] at hkeys
+    obtain ⟨rfl, hkeysRest⟩ := hkeys
+    rw [List.map_cons, List.nodup_cons] at hnd
+    have hk : raw0_contains m k = false := habs (k, v) List.mem_cons_self
+    have hcap1 : numBucketsForCapacity (m.1.size + 1) ≤ m.1.buckets.size :=
+      Nat.le_trans (nb_mono (by simp)) hcap
+    have h1' : raw0_contains (m.insert k v) k = true := by
+      rw [raw0_contains_insert_absent hk hcap1]; simp
+    have hszV : (m.insert k v).1.size = m.1.size + 1 := by rw [raw0_insert_absent m k v hk hcap1]
+    have hbktsV : (m.insert k v).1.buckets.size = m.1.buckets.size := by
+      rw [raw0_insert_absent m k v hk hcap1]; simp
+    have hcapRestV : numBucketsForCapacity ((m.insert k v).1.size + bare.length) ≤ (m.insert k v).1.buckets.size := by
+      rw [hszV, hbktsV]; simpa [List.length_cons, Nat.add_assoc, Nat.add_comm 1] using hcap
+    have habsRestV : ∀ p ∈ bare, raw0_contains (m.insert k v) p.1 = false := by
+      intro p hp
+      rw [raw0_contains_insert_absent hk hcap1]
+      have hne : p.1 ≠ k := fun he => hnd.1 (he ▸ List.mem_map.mpr ⟨p, hp, rfl⟩)
+      rw [beq_false_of_ne hne]; exact habs p (List.mem_cons_of_mem _ hp)
+    dsimp only [raw0_insertList]
+    rw [raw0_insertList_replace_comm k w bare (m.insert k v) hnd.1 hnd.2 habsRestV h1' hcapRestV]
+    rw [raw0_insert_self_replace m k v w hk hcap1]
+    have hszW : (m.insert k w).1.size = m.1.size + 1 := by rw [raw0_insert_absent m k w hk hcap1]
+    have hbktsW : (m.insert k w).1.buckets.size = m.1.buckets.size := by
+      rw [raw0_insert_absent m k w hk hcap1]; simp
+    have hcapRestW : numBucketsForCapacity ((m.insert k w).1.size + bare.length) ≤ (m.insert k w).1.buckets.size := by
+      rw [hszW, hbktsW]; simpa [List.length_cons, Nat.add_assoc, Nat.add_comm 1] using hcap
+    have habsRestW : ∀ p ∈ bare, raw0_contains (m.insert k w) p.1 = false := by
+      intro p hp
+      rw [raw0_contains_insert_absent hk hcap1]
+      have hne : p.1 ≠ k := fun he => hnd.1 (he ▸ List.mem_map.mpr ⟨p, hp, rfl⟩)
+      rw [beq_false_of_ne hne]; exact habs p (List.mem_cons_of_mem _ hp)
+    exact raw0_overwrite_list bare real (m.insert k w) hkeysRest hnd.2 habsRestW hcapRestW
+
+private def zipVis (cis : List (ConstantInfo md)) (vis : Nat) :
+    List (Key md × (Nat × ConstantInfo md)) :=
+  match cis with
+  | [] => []
+  | ci :: rest => (ci.name, (vis, ci)) :: zipVis rest (vis + 1)
+
+private theorem zipVis_map_fst :
+    ∀ (cis : List (ConstantInfo md)) (vis : Nat),
+      (zipVis cis vis).map Prod.fst = cis.map (·.name)
+  | [], _ => rfl
+  | _ :: rest, vis => by simp [zipVis, zipVis_map_fst rest (vis + 1)]
+
+private theorem zipVis_length :
+    ∀ (cis : List (ConstantInfo md)) (vis : Nat), (zipVis cis vis).length = cis.length
+  | [], _ => rfl
+  | _ :: rest, vis => by simp [zipVis, zipVis_length rest (vis + 1)]
+
+private theorem pushAllIdx_inner_eq :
+    ∀ (cis : List (ConstantInfo md)) (vis : Nat)
+      (idx : Std.HashMap (Key md) (Nat × ConstantInfo md)),
+      (pushAllIdx cis vis idx).inner.inner =
+        (raw0_insertList ⟨idx.inner.inner, idx.inner.wf.size_buckets_pos⟩ (zipVis cis vis)).1
+  | [], _, _ => rfl
+  | ci :: rest, vis, idx => by
+    unfold pushAllIdx zipVis raw0_insertList
+    exact pushAllIdx_inner_eq rest (vis + 1) (idx.insert ci.name (vis, ci))
+
+private theorem hashMap_contains_eq_raw0
+    (idx : Std.HashMap (Key md) (Nat × ConstantInfo md)) (k : Key md) :
+    idx.contains k = raw0_contains ⟨idx.inner.inner, idx.inner.wf.size_buckets_pos⟩ k := by
+  rfl
+
+private theorem hashMap_overwrite_pushAll
+    (bare real : List (ConstantInfo md)) (vis : Nat)
+    (idx : Std.HashMap (Key md) (Nat × ConstantInfo md))
+    (hkeys : bare.map (·.name) = real.map (·.name))
+    (hnd : (bare.map (·.name)).Nodup)
+    (habs : ∀ ci ∈ bare, idx.contains ci.name = false)
+    (hcap : numBucketsForCapacity (idx.inner.inner.size + bare.length) ≤
+      idx.inner.inner.buckets.size) :
+    pushAllIdx real vis (pushAllIdx bare vis idx) = pushAllIdx real vis idx := by
+  have hraw : (pushAllIdx real vis (pushAllIdx bare vis idx)).inner.inner =
+      (pushAllIdx real vis idx).inner.inner := by
+    have hbareInner :
+        (⟨(pushAllIdx bare vis idx).inner.inner, (pushAllIdx bare vis idx).inner.wf.size_buckets_pos⟩ :
+          Raw₀ (Key md) (fun _ => Nat × ConstantInfo md)) =
+        raw0_insertList ⟨idx.inner.inner, idx.inner.wf.size_buckets_pos⟩ (zipVis bare vis) :=
+      Subtype.ext (pushAllIdx_inner_eq bare vis idx)
+    rw [pushAllIdx_inner_eq real vis (pushAllIdx bare vis idx), pushAllIdx_inner_eq real vis idx,
+      hbareInner]
+    have h1 := raw0_overwrite_list (zipVis bare vis) (zipVis real vis)
+      ⟨idx.inner.inner, idx.inner.wf.size_buckets_pos⟩
+      (by rw [zipVis_map_fst, zipVis_map_fst, hkeys])
+      (by rw [zipVis_map_fst]; exact hnd)
+      (by
+        intro p hp
+        have hmem : p.1 ∈ (zipVis bare vis).map Prod.fst := List.mem_map.mpr ⟨p, hp, rfl⟩
+        rw [zipVis_map_fst] at hmem
+        rcases List.mem_map.mp hmem with ⟨ci, hci, hciName⟩
+        rw [← hciName, ← hashMap_contains_eq_raw0]
+        exact habs ci hci)
+      (by rw [zipVis_length]; exact hcap)
+    exact congrArg Subtype.val h1
+  cases hL : pushAllIdx real vis (pushAllIdx bare vis idx) with
+  | mk dL =>
+    cases hR : pushAllIdx real vis idx with
+    | mk dR =>
+      cases dL with
+      | mk rL wL =>
+        cases dR with
+        | mk rR wR =>
+          rw [hL, hR] at hraw
+          dsimp only at hraw
+          subst hraw
+          rfl
+
+end HashMapOverwrite
+
 /-- `@[csimp]` proof: `checkBlockSFast` produces the exact same `Except` /
 `FEnv` / `CState` result as `checkBlockS` on every input. -/
 @[csimp] theorem checkBlockS_eq_fast : @checkBlockS = @checkBlockSFast := by
@@ -943,99 +1570,271 @@ private theorem pushAll_props :
   refine checkCM_bind_eq rfl fun _ sF _ => ?_
   unfold checkBlockPassS
   rw [checkCM_bind_assoc]
-  refine checkCM_bind_eq rfl fun ⟨fe₁, cvTas, p₁⟩ s₁ hi => ?_
+  rw [← checkBlockIndsCore_eq mode fe p₀ (blockRawRec p₀)]
+  rw [checkCM_bind_assoc]
+  refine checkCM_bind_eq rfl fun ⟨cvTas, p₁⟩ s₁ hc0 => ?_
+  have hi : checkBlockIndsF (blockOpsC mode fe) fe p₀ (blockRawRec p₀) sF =
+      .ok ((consBlockIndsF p₁ (blockRawRec p₀) cvTas 0 fe, cvTas, p₁), s₁) := by
+    rw [← checkBlockIndsCore_eq]
+    simp only [bind, StateT.bind, Except.bind, hc0, pure, StateT.pure, Except.pure]
+  let fe₁ := consBlockIndsF p₁ (blockRawRec p₀) cvTas 0 fe
   obtain ⟨hvis01, hfind01, added1, hlen1, hconsts1, hadded1⟩ := checkBlockIndsF_props hi
-  rw [checkCM_if_bind_assoc]
+  rw [checkCM_pure_bind, checkCM_if_bind_assoc]
   have hwf1 : newConstsWFC fe fe₁ = newConstsWFCAt fe.visibleBelow fe₁ := rfl
   refine checkCM_if_eq (by rw [hwf1]) (fun _ => ?_) (fun _ => by
     rw [checkCM_bind_assoc]; exact checkCM_throw_bind_eq _ _ _ _)
   rw [checkCM_bind_assoc]
   refine checkCM_bind_eq rfl fun _ sF1 _ => ?_
-  rw [checkCM_bind_assoc]
+  unfold checkBlockStage1
+  rw [checkCM_bind_assoc, checkCM_bind_assoc]
   refine checkCM_bind_eq (by rw [checkBlockCtorsF_congr_fe0 hfind01]) fun ⟨ctorsAs, sortsss, singleCtorSub⟩ s₂ hc => ?_
   have hCtorsFr0 : ∀ cs ∈ ctorsAs, ∀ c ∈ cs,
       (fe₁.restrictTo fe.visibleBelow).find? c.1.name = none := by
     intro cs hcs c hcm
     exact find?_restrictTo_none_of_find?_none hvis01
       (checkBlockCtorsF_fresh hc cs hcs c hcm)
-  rw [checkCM_bind_assoc]
+  rw [checkCM_bind_assoc, checkCM_bind_assoc]
   refine checkCM_bind_eq rfl fun ⟨ctx, holes⟩ s₃ _ => ?_
-  rw [checkCM_bind_assoc]
+  rw [checkCM_bind_assoc, checkCM_bind_assoc]
   refine checkCM_bind_eq rfl fun ⟨rd, Ms, auxList⟩ s₄ _ => ?_
-  rw [checkCM_bind_assoc]
+  rw [checkCM_bind_assoc, checkCM_bind_assoc]
   refine checkCM_bind_eq rfl fun ⟨kinds, nfs, pos⟩ s₅ _ => ?_
-  rw [checkCM_bind_assoc]
+  rw [checkCM_bind_assoc, checkCM_bind_assoc]
   refine checkCM_bind_eq rfl fun st s₆ _ => ?_
-  change checkBlockTailC mode block fe
-      ⟨fe₁, cvTas, p₀.complete p₁, ctorsAs, sortsss, singleCtorSub, kinds, nfs, ctx.params, rd, Ms,
-        auxList, st.ctorNfs⟩ s₆ = _
+  rw [checkCM_pure_bind]
   unfold checkBlockTailC
   dsimp only
+  rw [checkCM_bind_assoc]
   refine checkCM_bind_eq rfl fun _ s₇ _ => ?_
+  rw [checkCM_pure_bind]
   let fe₂ := consBlockCtorsF (p₀.complete p₁).nP ctorsAs fe₁
   have hwf2 : newConstsWFC fe₁ fe₂ = newConstsWFCAt fe₁.visibleBelow fe₂ := rfl
   refine checkCM_if_eq (by rw [hwf2]) (fun _ => ?_) (fun _ => checkCM_throw_bind_eq _ _ _ _)
   refine checkCM_bind_eq rfl fun _ sF2 _ => ?_
-  refine checkCM_bind_eq rfl fun ⟨out, feR, _cvRis⟩ s₈ _ => ?_
-  refine checkCM_bind_eq rfl fun _ s₉ _ => ?_
-  refine checkCM_bind_eq rfl fun _ sF3 _ => ?_
-  let recInfos := blockRecInfosT fe₂.find? (structWalkersC.resolve fe₂)
-    (p₀.complete p₁).toBlockShape 0 out
-  let fe₃ := FEnv.pushAll recInfos fe₂
+  unfold genRecCheck genRecCheckPre
+  dsimp only [blockShadowC]
+  rw [checkCM_bind_assoc, checkCM_bind_assoc]
+  refine checkCM_bind_eq rfl fun _ sG1 _ => ?_
+  rw [checkCM_bind_assoc, checkCM_bind_assoc]
+  refine checkCM_bind_eq rfl fun cvRis sG2 _ => ?_
+  rw [checkCM_if_bind_assoc, checkCM_if_bind_assoc]
+  refine checkCM_if_eq Iff.rfl (fun _ => ?_) (fun _ => by
+    rw [checkCM_bind_assoc, checkCM_bind_assoc]; exact checkCM_throw_bind_eq _ _ _ _)
+  rw [checkCM_if_bind_assoc, checkCM_if_bind_assoc]
+  refine checkCM_if_eq Iff.rfl (fun _ => ?_) (fun _ => by
+    rw [checkCM_if_bind_assoc, checkCM_if_bind_assoc]
+    split <;> (rw [checkCM_bind_assoc, checkCM_bind_assoc]; exact checkCM_throw_bind_eq _ _ _ _))
+  rw [checkCM_bind_assoc, checkCM_bind_assoc]
+  refine checkCM_bind_eq rfl fun Ms' sG3 _ => ?_
+  rw [checkCM_bind_assoc, checkCM_bind_assoc]
+  refine checkCM_bind_eq rfl fun ctors sG4 _ => ?_
+  rw [checkCM_if_bind_assoc, checkCM_if_bind_assoc]
+  refine checkCM_if_eq Iff.rfl (fun _ => ?_) (fun _ => by
+    rw [checkCM_bind_assoc, checkCM_bind_assoc]; exact checkCM_throw_bind_eq _ _ _ _)
+  rw [checkCM_bind_assoc, checkCM_bind_assoc]
+  refine checkCM_bind_eq rfl fun formerTysC sG5 _ => ?_
+  rw [checkCM_bind_assoc, checkCM_bind_assoc]
+  refine checkCM_bind_eq rfl fun pre sG6 _ => ?_
+  rw [checkCM_bind_assoc, checkCM_bind_assoc]
+  refine checkCM_bind_eq rfl fun cvGs sG7 _ => ?_
+  rw [checkCM_pure_bind]
+  let pB := (p₀.complete p₁).toBlockShape
+  let elim := structElimLevel pB.elim pB.large
+  let g : ClassGen md := ⟨pB.nP, ctx.params, Ms', formerTysC, rd.slots, ctors, elim, pre⟩
+  let bareSpecs := (cvGs.zip rd.recCls).map fun (cv, c) => (cv, (Ms'.getD c default).nIdx)
+  let bare := bareRecInfos pB 0 bareSpecs
+  have hFeR : classFeR pB Ms' cvGs rd.recCls fe₂ = FEnv.pushAll bare fe₂ := by
+    unfold classFeR
+    exact consBlockRecsBareF_eq_pushAll pB 0 bareSpecs fe₂
+  dsimp only
+  rw [hFeR]
+  let feR := FEnv.pushAll bare fe₂
   obtain ⟨hvis02, hfind02, added2, hvb2, hconsts2, hadded2⟩ :=
     consBlockCtorsF_props (p₀.complete p₁).nP fe.visibleBelow ctorsAs fe₁ hvis01 hCtorsFr0
-  obtain ⟨hvb3, hconsts3⟩ := pushAll_props recInfos fe₂
   have hFind2 : (fe₂.restrictTo fe.visibleBelow).find? = fe.find? := hfind02.trans hfind01
-  have hNew3 : newConstsC fe fe₃ = recInfos.reverse ++ added2 ++ added1 := by
-    unfold newConstsC
-    have hvb2' : fe₂.visibleBelow = fe₁.visibleBelow + added2.length := hvb2
-    have hTakeLen : fe₃.visibleBelow - fe.visibleBelow =
-        (recInfos.reverse ++ added2 ++ added1).length := by
-      simp only [List.length_append, List.length_reverse]
-      rw [hvb3, hvb2']; omega
-    have hConstsAll : fe₃.env.consts =
-        (recInfos.reverse ++ added2 ++ added1) ++ fe.env.consts := by
-      rw [hconsts3, hconsts2, hconsts1]; simp only [List.append_assoc]
-    rw [hTakeLen, hConstsAll, List.take_left]
-  have hRecsEq : recInfos.all (fun r => ((fe₂.restrictTo fe.visibleBelow).find? r.name).isNone) =
-      ((newConstsC fe fe₃).map (·.name)).all (fun n => (fe.find? n).isNone) := by
-    rw [hNew3, hFind2]
-    have hA2 : (added2.map ConstantInfo.name).all (fun n => (fe.find? n).isNone) = true := by
-      rw [List.all_eq_true]
-      intro n hn
-      rcases List.mem_map.mp hn with ⟨ci, hci, rfl⟩
-      have := hadded2 ci hci
-      rw [hfind01] at this
-      simp [this]
-    have hA1 : (added1.map ConstantInfo.name).all (fun n => (fe.find? n).isNone) = true := by
-      rw [List.all_eq_true]
-      intro n hn
-      rcases List.mem_map.mp hn with ⟨ci, hci, rfl⟩
-      simp [hadded1 ci hci]
-    simp only [List.map_append, List.all_append, hA2, hA1, Bool.and_true, List.map_reverse,
-      List.all_reverse, List.all_map, Function.comp_def]
-  by_cases hrf : recInfos.all (fun r => ((fe₂.restrictTo fe.visibleBelow).find? r.name).isNone) = true
-  · have hNnf : newNamesFreshC fe fe₃ =
-        indShapeKeysNodup {} ((newConstsCAt fe.visibleBelow fe₃).map (·.name)) := by
-      unfold newNamesFreshC newConstsCAt
-      dsimp only
-      rw [← hRecsEq, hrf, Bool.and_true]
+  -- Common tail comparison once `out` and `recInfos` are matched on both sides.
+  have finishEq : ∀ (out : List (ConstantVal md × TargetMajor md × List (Expr md)))
+      (sF3 : CState md),
+      let recInfos := blockRecInfosT fe₂.find? (structWalkersC.resolve fe₂) pB 0 out
+      let fe₃ := FEnv.pushAll recInfos fe₂
+      ((if newNamesFreshC fe fe₃ = true then do
+          let fe' ← checkBlockTablesF structWalkersC pB ((p₀.complete p₁).members.zip (ctorsAs.zip sortsss)) fe₃
+          if newConstsWFC fe₂ fe' = true then pure fe' else do throw blockWFErr; pure fe'
+        else do
+          throw blockWFErr
+          let fe' ← checkBlockTablesF structWalkersC pB ((p₀.complete p₁).members.zip (ctorsAs.zip sortsss)) fe₃
+          if newConstsWFC fe₂ fe' = true then pure fe' else do throw blockWFErr; pure fe') : CheckCM md (FEnv md)) sF3 =
+      ((if recInfos.all (fun r => ((fe₂.restrictTo fe.visibleBelow).find? r.name).isNone) = true then
+          if indShapeKeysNodup {} ((newConstsCAt fe.visibleBelow fe₃).map (·.name)) = true then do
+            let fe' ← checkBlockTablesF structWalkersC pB ((p₀.complete p₁).members.zip (ctorsAs.zip sortsss)) fe₃
+            if newConstsWFCAt fe₂.visibleBelow fe' = true then pure fe' else do throw blockWFErr; pure fe'
+          else do
+            throw blockWFErr
+            let fe' ← checkBlockTablesF structWalkersC pB ((p₀.complete p₁).members.zip (ctorsAs.zip sortsss)) fe₃
+            if newConstsWFCAt fe₂.visibleBelow fe' = true then pure fe' else do throw blockWFErr; pure fe'
+        else throw blockWFErr) : CheckCM md (FEnv md)) sF3 := by
+    intro out sF3
+    dsimp only
+    let recInfos := blockRecInfosT fe₂.find? (structWalkersC.resolve fe₂) pB 0 out
+    let fe₃ := FEnv.pushAll recInfos fe₂
+    obtain ⟨hvb3, hconsts3⟩ := pushAll_props recInfos fe₂
+    have hNew3 : newConstsC fe fe₃ = recInfos.reverse ++ added2 ++ added1 := by
+      unfold newConstsC
+      have hTakeLen : fe₃.visibleBelow - fe.visibleBelow =
+          (recInfos.reverse ++ added2 ++ added1).length := by
+        simp only [List.length_append, List.length_reverse]
+        rw [hvb3, hvb2]; dsimp only [fe₁] at *; omega
+      have hConstsAll : fe₃.env.consts =
+          (recInfos.reverse ++ added2 ++ added1) ++ fe.env.consts := by
+        rw [hconsts3, hconsts2, hconsts1]; simp only [List.append_assoc]
+      rw [hTakeLen, hConstsAll, List.take_left]
+    have hRecsEq : recInfos.all (fun r => ((fe₂.restrictTo fe.visibleBelow).find? r.name).isNone) =
+        ((newConstsC fe fe₃).map (·.name)).all (fun n => (fe.find? n).isNone) := by
+      rw [hNew3, hFind2]
+      have hA2 : (added2.map ConstantInfo.name).all (fun n => (fe.find? n).isNone) = true := by
+        rw [List.all_eq_true]
+        intro n hn
+        rcases List.mem_map.mp hn with ⟨ci, hci, rfl⟩
+        have := hadded2 ci hci
+        rw [hfind01] at this
+        simp [this]
+      have hA1 : (added1.map ConstantInfo.name).all (fun n => (fe.find? n).isNone) = true := by
+        rw [List.all_eq_true]
+        intro n hn
+        rcases List.mem_map.mp hn with ⟨ci, hci, rfl⟩
+        simp [hadded1 ci hci]
+      simp only [List.map_append, List.all_append, hA2, hA1, Bool.and_true, List.map_reverse,
+        List.all_reverse, List.all_map, Function.comp_def]
+    by_cases hrf : recInfos.all (fun r => ((fe₂.restrictTo fe.visibleBelow).find? r.name).isNone) = true
+    · have hNnf : newNamesFreshC fe fe₃ =
+          indShapeKeysNodup {} ((newConstsCAt fe.visibleBelow fe₃).map (·.name)) := by
+        unfold newNamesFreshC newConstsCAt
+        dsimp only
+        rw [← hRecsEq, hrf, Bool.and_true]
+        rfl
+      dsimp only [recInfos, fe₃] at hrf hNnf
+      simp only [hrf, ↓reduceIte]
+      refine checkCM_if_eq (by rw [hNnf]) (fun _ => ?_) (fun _ => checkCM_throw_bind_eq _ _ _ _)
+      refine checkCM_bind_eq rfl fun fe' sT _ => ?_
+      have hwf3 : newConstsWFC fe₂ fe' = newConstsWFCAt fe₂.visibleBelow fe' := rfl
+      refine checkCM_if_eq (by rw [hwf3]) (fun _ => rfl) (fun _ => checkCM_throw_bind_eq _ _ _ _)
+    · have hrfF : recInfos.all (fun r => ((fe₂.restrictTo fe.visibleBelow).find? r.name).isNone) = false :=
+        Bool.eq_false_iff.mpr hrf
+      have hNnfF : newNamesFreshC fe fe₃ = false := by
+        unfold newNamesFreshC
+        dsimp only
+        rw [← hRecsEq, hrfF, Bool.and_false]
+      dsimp only [recInfos, fe₃] at hrfF hNnfF
+      simp only [hrfF, hNnfF, Bool.false_eq_true, ↓reduceIte]
       rfl
-    dsimp only
-    rw [if_pos (show _ = true from hrf)]
-    refine checkCM_if_eq (by rw [hNnf]) (fun _ => ?_) (fun _ => checkCM_throw_bind_eq _ _ _ _)
-    refine checkCM_bind_eq rfl fun fe' sT _ => ?_
-    have hwf3 : newConstsWFC fe₂ fe' = newConstsWFCAt fe₂.visibleBelow fe' := rfl
-    refine checkCM_if_eq (by rw [hwf3]) (fun _ => rfl) (fun _ => checkCM_throw_bind_eq _ _ _ _)
-  · have hrfF : recInfos.all (fun r => ((fe₂.restrictTo fe.visibleBelow).find? r.name).isNone) = false :=
-      Bool.eq_false_iff.mpr hrf
-    have hNnfF : newNamesFreshC fe fe₃ = false := by
-      unfold newNamesFreshC
-      dsimp only
-      rw [← hRecsEq, hrfF, Bool.and_false]
-    dsimp only
-    rw [if_neg hrf, if_neg (by rw [hNnfF]; decide)]
-    exact checkCM_throw_bind_eq _ _ _ _
+  split
+  · rename_i hReuse
+    change canReuseRecIdx fe₂.idx bare = true at hReuse
+    unfold canReuseRecIdx at hReuse
+    simp only [Bool.and_eq_true, List.all_eq_true, Bool.not_eq_true', decide_eq_true_eq] at hReuse
+    obtain ⟨⟨hAbs, hNodupB⟩, hCap⟩ := hReuse
+    have hNodup : (bare.map (·.name)).Nodup :=
+      of_decide_eq_true (indShapeKeysNodup_empty (bare.map (·.name)) ▸ hNodupB)
+    have hFe₂ViewFind : (⟨fe₂.env, feR.idx, fe₂.visibleBelow⟩ : FEnv md).find? = fe₂.find? := by
+      have h1 : (⟨fe₂.env, feR.idx, fe₂.visibleBelow⟩ : FEnv md).find? =
+          (feR.restrictTo fe₂.visibleBelow).find? := rfl
+      rw [h1]
+      refine (find?_restrictTo_pushAll bare fe₂ (Nat.le_refl _) ?_).trans (restrictTo_find?_self fe₂)
+      intro ci hci
+      rw [restrictTo_find?_self]
+      exact find?_none_of_contains_false (hAbs ci hci)
+    have hFeRVis0 : (feR.restrictTo fe.visibleBelow).find? = (fe₂.restrictTo fe.visibleBelow).find? := by
+      refine find?_restrictTo_pushAll bare fe₂ hvis02 ?_
+      intro ci hci
+      exact find?_none_of_contains_false (hAbs ci hci) |> find?_restrictTo_none_of_find?_none hvis02
+    unfold genRecRulesAndStream
+    rw [checkCM_bind_assoc, checkCM_bind_assoc]
+    refine checkCM_bind_eq rfl fun _ sR0 _ => ?_
+    rw [checkCM_bind_assoc, checkCM_bind_assoc]
+    refine checkCM_bind_eq (classRecsRulesOk_congr_feT hFe₂ViewFind.symm (blockOpsC mode feR) g
+      (classRecOf rd.recCls cvGs) (Level.zeronessOf elim) cvGs rd.recCls sR0) fun out sR1 hOut => ?_
+    rw [checkCM_bind_assoc, checkCM_bind_assoc]
+    refine checkCM_bind_eq rfl fun _ sR2 _ => ?_
+    rw [checkCM_pure_bind, checkCM_bind_assoc]
+    refine checkCM_bind_eq rfl fun _ sR3 _ => ?_
+    rw [checkCM_bind_assoc]
+    refine checkCM_bind_eq rfl fun _ sR4 _ => ?_
+    have hRecInfosEq :
+        blockRecInfosT (⟨fe₂.env, feR.idx, fe₂.visibleBelow⟩ : FEnv md).find?
+          (structWalkersC.resolve ⟨fe₂.env, feR.idx, fe₂.visibleBelow⟩) pB 0 out =
+        blockRecInfosT fe₂.find? (structWalkersC.resolve fe₂) pB 0 out := by
+      have hRes : structWalkersC.resolve ⟨fe₂.env, feR.idx, fe₂.visibleBelow⟩ =
+          structWalkersC.resolve fe₂ := funext (constsResolveFC_congr_find? hFe₂ViewFind)
+      rw [hFe₂ViewFind, hRes]
+    let recInfos := blockRecInfosT fe₂.find? (structWalkersC.resolve fe₂) pB 0 out
+    have hNamesEq : bare.map (·.name) = recInfos.map (·.name) := by
+      have hOut2 : classRecsRulesOk (blockOpsC mode feR) structWalkersC fe₂ feR g
+          (classRecOf rd.recCls cvGs) (Level.zeronessOf elim) cvGs rd.recCls sR0 = .ok (out, sR1) := by
+        rw [classRecsRulesOk_congr_feT hFe₂ViewFind.symm]; exact hOut
+      have hOutNames := classRecsRulesOk_names (blockOpsC mode feR) structWalkersC fe₂ feR g
+        (classRecOf rd.recCls cvGs) (Level.zeronessOf elim) cvGs rd.recCls hOut2
+      have hBareNames : bare.map (·.name) = (cvGs.zip rd.recCls).map (·.1.name) := by
+        rw [bareRecInfos_names]; simp [bareSpecs, List.map_map, Function.comp_def]
+      have hRecNames : recInfos.map (·.name) = out.map (·.1.name) :=
+        blockRecInfosT_names fe₂.find? (structWalkersC.resolve fe₂) pB 0 out
+      rw [hBareNames, hRecNames, hOutNames]
+    have hFe3Eq : (⟨⟨recInfos.reverse ++ fe₂.env.consts⟩,
+        pushAllIdx recInfos fe₂.visibleBelow feR.idx,
+        fe₂.visibleBelow + recInfos.length⟩ : FEnv md) = FEnv.pushAll recInfos fe₂ := by
+      rw [pushAll_eq_mk recInfos fe₂]
+      have hFeRIdx : feR.idx = pushAllIdx bare fe₂.visibleBelow fe₂.idx := by
+        dsimp only [feR]; rw [pushAll_eq_mk]
+      rw [hFeRIdx, hashMap_overwrite_pushAll bare recInfos fe₂.visibleBelow fe₂.idx hNamesEq hNodup hAbs hCap]
+    rw [checkCM_if_bind_assoc]
+    dsimp only [pB, fe₂, fe₁, feR, bare, bareSpecs] at hRecInfosEq hFeRVis0 hFe3Eq ⊢
+    rw [hRecInfosEq, hFeRVis0]
+    by_cases hrf : recInfos.all (fun r => ((fe₂.restrictTo fe.visibleBelow).find? r.name).isNone) = true
+    · have hrf' := hrf
+      dsimp only [recInfos, fe₂, fe₁, pB] at hrf'
+      simp only [hrf', ↓reduceIte]
+      rw [checkCM_pure_bind, checkCM_pure_bind]
+      rw [hFe3Eq]
+      have hFin := finishEq out sR4
+      dsimp only [recInfos] at hrf
+      simp only [hrf, ↓reduceIte] at hFin
+      exact hFin
+    · have hrfF : recInfos.all (fun r => ((fe₂.restrictTo fe.visibleBelow).find? r.name).isNone) = false :=
+        Bool.eq_false_iff.mpr hrf
+      have hrfF' := hrfF
+      dsimp only [recInfos, fe₂, fe₁, pB] at hrfF'
+      simp only [hrfF', Bool.false_eq_true, ↓reduceIte]
+      have hFin := finishEq out sR4
+      dsimp only [recInfos] at hrfF
+      simp only [hrfF, Bool.false_eq_true, ↓reduceIte] at hFin
+      exact hFin
+  · rw [checkCM_bind_assoc]
+    refine checkCM_bind_eq rfl fun _ sR0 _ => ?_
+    rw [checkCM_bind_assoc]
+    refine checkCM_bind_eq rfl fun out sR1 _ => ?_
+    rw [checkCM_bind_assoc]
+    refine checkCM_bind_eq rfl fun _ sR2 _ => ?_
+    rw [checkCM_pure_bind]
+    refine checkCM_bind_eq rfl fun _ sR3 _ => ?_
+    refine checkCM_bind_eq rfl fun _ sR4 _ => ?_
+    let recInfos := blockRecInfosT fe₂.find? (structWalkersC.resolve fe₂) pB 0 out
+    by_cases hrf : recInfos.all (fun r => ((fe₂.restrictTo fe.visibleBelow).find? r.name).isNone) = true
+    · have hrf' := hrf
+      dsimp only [recInfos, fe₂, fe₁, pB] at hrf'
+      simp only [hrf', ↓reduceIte]
+      rw [checkCM_pure_bind]
+      have hFin := finishEq out sR4
+      dsimp only [recInfos] at hrf
+      simp only [hrf, ↓reduceIte] at hFin
+      exact hFin
+    · have hrfF : recInfos.all (fun r => ((fe₂.restrictTo fe.visibleBelow).find? r.name).isNone) = false :=
+        Bool.eq_false_iff.mpr hrf
+      have hrfF' := hrfF
+      dsimp only [recInfos, fe₂, fe₁, pB] at hrfF'
+      simp only [hrfF', Bool.false_eq_true, ↓reduceIte]
+      have hFin := finishEq out sR4
+      dsimp only [recInfos] at hrfF
+      simp only [hrfF, Bool.false_eq_true, ↓reduceIte] at hFin
+      exact hFin
 
 /-- `checkShapeless` through the index: the formers checked as constants,
 then the decline. -/
