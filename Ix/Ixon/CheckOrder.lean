@@ -267,6 +267,32 @@ def nextPow2AtLeast (n : Nat) : Nat := Id.run do
     p := p * 2
   return p
 
+private theorem usize_toNat_add_one {a b : USize} (h : a < b) :
+    (a + 1).toNat = a.toNat + 1 := by
+  have h1 : a.toNat < b.toNat := USize.lt_iff_toNat_lt.mp h
+  have h2 : b.toNat < 2 ^ System.Platform.numBits := b.toFin.isLt
+  have hPow : 2 ≤ 2 ^ System.Platform.numBits := Nat.le_trans (by omega) USize.le_size
+  have hOne : (1 : USize).toNat = 1 := by
+    change (1 : Nat) % 2 ^ System.Platform.numBits = 1
+    exact Nat.mod_eq_of_lt (by omega)
+  rw [USize.toNat_add, hOne]
+  exact Nat.mod_eq_of_lt (by omega)
+
+private theorem usize_toNat_ofNat_lt {n : Nat} (h : n < USize.size) :
+    n.toUSize.toNat = n := by
+  change n % USize.size = n
+  exact Nat.mod_eq_of_lt h
+
+private theorem usize_toNat_lit_lt (k : Nat) (hk : k < 16) :
+    (OfNat.ofNat k : USize).toNat = k := by
+  change k % USize.size = k
+  exact Nat.mod_eq_of_lt (Nat.lt_of_lt_of_le (by omega) USize.le_size)
+
+theorem array_usize_toNat_le {α : Type} (xs : Array α) :
+    xs.usize.toNat ≤ xs.size := by
+  change xs.size % USize.size ≤ xs.size
+  exact Nat.mod_le _ _
+
 def spawnIfPar {α : Type} (workers : Nat) (f : Unit → α) : Task α :=
   if workers ≤ 1 then Task.pure (f ()) else Task.spawn f
 
@@ -300,49 +326,45 @@ private theorem runPostorderPar_eq {α β γ : Type} (workers : Nat)
 /-- Unboxed 32-bit slot hash from bytes `0..3` of a BLAKE3 `Address`. -/
 @[inline] def hashAddrSlot (a : @& Address) : UInt32 :=
   let h := a.hash
-  if _ : 4 ≤ h.size then
-    (h.get 0 (by omega)).toUInt32
-    ||| ((h.get 1 (by omega)).toUInt32 <<< 8)
-    ||| ((h.get 2 (by omega)).toUInt32 <<< 16)
-    ||| ((h.get 3 (by omega)).toUInt32 <<< 24)
+  if hs : 4 ≤ h.size then
+    (h.uget 0 (by rw [usize_toNat_lit_lt 0 (by omega)]; omega)).toUInt32
+    ||| ((h.uget 1 (by rw [usize_toNat_lit_lt 1 (by omega)]; omega)).toUInt32 <<< 8)
+    ||| ((h.uget 2 (by rw [usize_toNat_lit_lt 2 (by omega)]; omega)).toUInt32 <<< 16)
+    ||| ((h.uget 3 (by rw [usize_toNat_lit_lt 3 (by omega)]; omega)).toUInt32 <<< 24)
   else (hash a).toUInt32
 
 /-- Unboxed 32-bit tag hash from bytes `4..7` of a BLAKE3 `Address`. -/
 @[inline] def hashAddrTag (a : @& Address) : UInt32 :=
   let h := a.hash
-  if _ : 8 ≤ h.size then
-    (h.get 4 (by omega)).toUInt32
-    ||| ((h.get 5 (by omega)).toUInt32 <<< 8)
-    ||| ((h.get 6 (by omega)).toUInt32 <<< 16)
-    ||| ((h.get 7 (by omega)).toUInt32 <<< 24)
+  if hs : 8 ≤ h.size then
+    (h.uget 4 (by rw [usize_toNat_lit_lt 4 (by omega)]; omega)).toUInt32
+    ||| ((h.uget 5 (by rw [usize_toNat_lit_lt 5 (by omega)]; omega)).toUInt32 <<< 8)
+    ||| ((h.uget 6 (by rw [usize_toNat_lit_lt 6 (by omega)]; omega)).toUInt32 <<< 16)
+    ||| ((h.uget 7 (by rw [usize_toNat_lit_lt 7 (by omega)]; omega)).toUInt32 <<< 24)
   else ((hash a) >>> 32).toUInt32
 
-def insertSlotLoop (slotIds slotTags : Array UInt32) (mask : USize) (id tag : UInt32)
-    (slot : USize) : Nat → Array UInt32 × Array UInt32
-  | 0 => (slotIds, slotTags)
+/-- Unboxed `USize` empty-slot finder for open-addressing hash table insertion
+(zero `Prod` boxing across 130k+ store entries). -/
+def findEmptySlot (slotIds : @& Array UInt32) (mask : USize) (slot : USize) : Nat → USize
+  | 0 => slot
   | fuel + 1 =>
-    let idx := slot.toNat
-    if h1 : idx < slotIds.size then
-      if slotIds[idx] == 0xFFFFFFFF then
-        let slotIds := slotIds.set idx id
-        let slotTags := if h2 : idx < slotTags.size then slotTags.set idx tag else slotTags
-        (slotIds, slotTags)
-      else
-        insertSlotLoop slotIds slotTags mask id tag ((slot + 1) &&& mask) fuel
-    else (slotIds, slotTags)
+    if h1 : slot.toNat < slotIds.size then
+      if slotIds.uget slot h1 == 0xFFFFFFFF then slot
+      else findEmptySlot slotIds mask ((slot + 1) &&& mask) fuel
+    else slot
 
 def lookupAddrIdLoop (addrs : @& Array Address) (slotIds slotTags : @& Array UInt32)
     (mask : USize) (tag : UInt32) (a : @& Address) (slot : USize) : Nat → UInt32
   | 0 => 0xFFFFFFFF
   | fuel + 1 =>
-    let idx := slot.toNat
-    if h1 : idx < slotIds.size then
-      let id := slotIds[idx]
+    if h1 : slot.toNat < slotIds.size then
+      let id := slotIds.uget slot h1
       if id == 0xFFFFFFFF then 0xFFFFFFFF
-      else if h2 : idx < slotTags.size then
-        if slotTags[idx] == tag then
-          if h3 : id.toNat < addrs.size then
-            if addrs[id.toNat] == a then id
+      else if h2 : slot.toNat < slotTags.size then
+        if slotTags.uget slot h2 == tag then
+          let idu := id.toUSize
+          if h3 : idu.toNat < addrs.size then
+            if addrs.uget idu h3 == a then id
             else lookupAddrIdLoop addrs slotIds slotTags mask tag a ((slot + 1) &&& mask) fuel
           else 0xFFFFFFFF
         else lookupAddrIdLoop addrs slotIds slotTags mask tag a ((slot + 1) &&& mask) fuel
@@ -360,99 +382,236 @@ def lookupAddrIdLoop (addrs : @& Array Address) (slotIds slotTags : @& Array UIn
   | .dPrj _ | .iPrj _ | .rPrj _ | .cPrj _ => true
   | _ => false
 
-def pushChunkRefs (addrs : @& Array Address) (slotIds slotTags : @& Array UInt32)
+def pushChunkRefsU (addrs : @& Array Address) (slotIds slotTags : @& Array UInt32)
     (mask : USize) (ownerOf : @& Array UInt32) (uid : UInt32)
-    (refs : @& Array Address) (j : Nat) (edges : Array UInt32) : Array UInt32 :=
-  if hj : j < refs.size then
-    let tid := lookupAddrId addrs slotIds slotTags mask refs[j]
+    (refs : @& Array Address) (rHi j : USize) (hHi : rHi.toNat ≤ refs.size)
+    (edges : Array UInt32) : Array UInt32 :=
+  if hlt : j < rHi then
+    have hltN : j.toNat < rHi.toNat := USize.lt_iff_toNat_lt.mp hlt
+    let tid := lookupAddrId addrs slotIds slotTags mask (refs.uget j (Nat.lt_of_lt_of_le hltN hHi))
     let edges :=
       if tid != 0xFFFFFFFF then
-        let tn := tid.toNat
-        if ht : tn < ownerOf.size then
-          let dep := ownerOf[tn]
+        let tu := tid.toUSize
+        if ht : tu.toNat < ownerOf.size then
+          let dep := ownerOf.uget tu ht
           if dep != uid then edges.push dep else edges
         else edges
       else edges
-    pushChunkRefs addrs slotIds slotTags mask ownerOf uid refs (j + 1) edges
+    pushChunkRefsU addrs slotIds slotTags mask ownerOf uid refs rHi (j + 1) hHi edges
   else edges
-termination_by refs.size - j
+termination_by rHi.toNat - j.toNat
+decreasing_by
+  rw [usize_toNat_add_one hlt]
+  have := USize.lt_iff_toNat_lt.mp hlt
+  omega
+
+@[inline] def pushChunkRefs (addrs : @& Array Address) (slotIds slotTags : @& Array UInt32)
+    (mask : USize) (ownerOf : @& Array UInt32) (uid : UInt32)
+    (refs : @& Array Address) (edges : Array UInt32) : Array UInt32 :=
+  let rHi := refs.usize
+  pushChunkRefsU addrs slotIds slotTags mask ownerOf uid refs rHi 0 (array_usize_toNat_le _) edges
 
 def buildChunkCSRLoop (addrs : @& Array Address) (consts : @& Array Ixon.Constant)
     (slotIds slotTags : @& Array UInt32) (mask : USize) (ownerOf : @& Array UInt32)
-    (i hi : Nat) (offs edges : Array UInt32) : Array UInt32 × Array UInt32 :=
+    (i hi : USize) (offs edges : Array UInt32) : Array UInt32 × Array UInt32 :=
   if hlt : i < hi then
     let offs := offs.push edges.size.toUInt32
     let uid := i.toUInt32
     let edges :=
-      if ho : i < ownerOf.size then
-        if ownerOf[i] == uid then
-          if hc : i < consts.size then
-            pushChunkRefs addrs slotIds slotTags mask ownerOf uid consts[i].refs 0 edges
+      if ho : i.toNat < ownerOf.size then
+        if ownerOf.uget i ho == uid then
+          if hc : i.toNat < consts.size then
+            pushChunkRefs addrs slotIds slotTags mask ownerOf uid (consts.uget i hc).refs edges
           else edges
         else edges
       else edges
     buildChunkCSRLoop addrs consts slotIds slotTags mask ownerOf (i + 1) hi offs edges
   else
     (offs.push edges.size.toUInt32, edges)
-termination_by hi - i
+termination_by hi.toNat - i.toNat
+decreasing_by
+  rw [usize_toNat_add_one hlt]
+  have := USize.lt_iff_toNat_lt.mp hlt
+  omega
 
 def buildChunkCSR (addrs : @& Array Address) (consts : @& Array Ixon.Constant)
     (slotIds slotTags : @& Array UInt32) (mask : USize) (ownerOf : @& Array UInt32)
     (lo hi : Nat) : Array UInt32 × Array UInt32 :=
   let len := hi - lo
-  buildChunkCSRLoop addrs consts slotIds slotTags mask ownerOf lo hi
+  buildChunkCSRLoop addrs consts slotIds slotTags mask ownerOf lo.toUSize hi.toUSize
     (Array.emptyWithCapacity (len + 1)) (Array.emptyWithCapacity (len * 32))
 
 def buildRootChunkLoop (addrs : @& Array Address) (slotIds slotTags : @& Array UInt32)
     (mask : USize) (ownerOf : @& Array UInt32) (roots : @& Array Address)
-    (i hi : Nat) (acc : Array UInt32) : Array UInt32 :=
+    (i hi : USize) (hHi : hi.toNat ≤ roots.size) (acc : Array UInt32) : Array UInt32 :=
   if hlt : i < hi then
-    if hr : i < roots.size then
-      let id := lookupAddrId addrs slotIds slotTags mask roots[i]
-      let rid :=
-        if id == 0xFFFFFFFF then 0xFFFFFFFF
-        else
-          let idn := id.toNat
-          if ho : idn < ownerOf.size then ownerOf[idn] else 0xFFFFFFFF
-      buildRootChunkLoop addrs slotIds slotTags mask ownerOf roots (i + 1) hi (acc.push rid)
-    else acc
+    have hltN : i.toNat < hi.toNat := USize.lt_iff_toNat_lt.mp hlt
+    let id := lookupAddrId addrs slotIds slotTags mask (roots.uget i (Nat.lt_of_lt_of_le hltN hHi))
+    let rid :=
+      if id == 0xFFFFFFFF then 0xFFFFFFFF
+      else
+        let idu := id.toUSize
+        if ho : idu.toNat < ownerOf.size then ownerOf.uget idu ho else 0xFFFFFFFF
+    buildRootChunkLoop addrs slotIds slotTags mask ownerOf roots (i + 1) hi hHi (acc.push rid)
   else acc
-termination_by hi - i
+termination_by hi.toNat - i.toNat
+decreasing_by
+  rw [usize_toNat_add_one hlt]
+  have := USize.lt_iff_toNat_lt.mp hlt
+  omega
 
-def arrayHasU32 (xs : @& Array UInt32) (v : UInt32) (i : Nat) : Bool :=
-  if h : i < xs.size then
-    if xs[i] == v then true else arrayHasU32 xs v (i + 1)
+@[inline] def buildRootChunk (addrs : @& Array Address) (slotIds slotTags : @& Array UInt32)
+    (mask : USize) (ownerOf : @& Array UInt32) (roots : @& Array Address)
+    (lo hi : Nat) : Array UInt32 :=
+  let hi' := Nat.min hi roots.size
+  if h : hi' < USize.size then
+    buildRootChunkLoop addrs slotIds slotTags mask ownerOf roots lo.toUSize hi'.toUSize
+      (by rw [usize_toNat_ofNat_lt h]; exact Nat.min_le_right _ _)
+      (Array.emptyWithCapacity (hi' - lo))
+  else #[]
+
+def arrayHasU32U (xs : @& Array UInt32) (v : UInt32) (hi i : USize)
+    (hHi : hi.toNat ≤ xs.size) : Bool :=
+  if hlt : i < hi then
+    have hltN : i.toNat < hi.toNat := USize.lt_iff_toNat_lt.mp hlt
+    if xs.uget i (Nat.lt_of_lt_of_le hltN hHi) == v then true
+    else arrayHasU32U xs v hi (i + 1) hHi
   else false
-termination_by xs.size - i
+termination_by hi.toNat - i.toNat
+decreasing_by
+  rw [usize_toNat_add_one hlt]
+  have := USize.lt_iff_toNat_lt.mp hlt
+  omega
 
-def filterNeqU32 (xs : @& Array UInt32) (v : UInt32) (i : Nat)
-    (acc : Array UInt32) : Array UInt32 :=
-  if h : i < xs.size then
-    let x := xs[i]
+@[inline] def arrayHasU32 (xs : @& Array UInt32) (v : UInt32) : Bool :=
+  arrayHasU32U xs v xs.usize 0 (array_usize_toNat_le _)
+
+def filterNeqU32U (xs : @& Array UInt32) (v : UInt32) (hi i : USize)
+    (hHi : hi.toNat ≤ xs.size) (acc : Array UInt32) : Array UInt32 :=
+  if hlt : i < hi then
+    have hltN : i.toNat < hi.toNat := USize.lt_iff_toNat_lt.mp hlt
+    let x := xs.uget i (Nat.lt_of_lt_of_le hltN hHi)
     let acc := if x != v then acc.push x else acc
-    filterNeqU32 xs v (i + 1) acc
+    filterNeqU32U xs v hi (i + 1) hHi acc
   else acc
-termination_by xs.size - i
+termination_by hi.toNat - i.toNat
+decreasing_by
+  rw [usize_toNat_add_one hlt]
+  have := USize.lt_iff_toNat_lt.mp hlt
+  omega
 
-/-- Tail-recursive zero-allocation inner edge push loop for `postorderDenseCore`. -/
-def dfsPushEdges (state : @& ByteArray) (edges : @& Array UInt32)
-    (eHi ei : Nat) (stack : Array UInt32) : Array UInt32 :=
+@[inline] def filterNeqU32 (xs : @& Array UInt32) (v : UInt32) : Array UInt32 :=
+  filterNeqU32U xs v xs.usize 0 (array_usize_toNat_le _) (Array.emptyWithCapacity xs.size)
+
+/-- Tight sequential `USize` `uget` owner resolver (~85% non-projection fast path;
+zero boxed closures, zero chunk allocations, zero second pass). -/
+def buildOwnerOfLoopU (addrs : @& Array Address) (consts : @& Array Ixon.Constant)
+    (slotIds slotTags : @& Array UInt32) (mask : USize)
+    (hi i : USize) (hC : hi.toNat ≤ consts.size) (hA : hi.toNat ≤ addrs.size)
+    (ownerOf : Array UInt32) : Option (Array UInt32) :=
+  if hlt : i < hi then
+    have hltN : i.toNat < hi.toNat := USize.lt_iff_toNat_lt.mp hlt
+    let c := consts.uget i (Nat.lt_of_lt_of_le hltN hC)
+    if !isProjConst c then
+      buildOwnerOfLoopU addrs consts slotIds slotTags mask hi (i + 1) hC hA
+        (ownerOf.push i.toUInt32)
+    else
+      let oid := lookupAddrId addrs slotIds slotTags mask
+        (owner (addrs.uget i (Nat.lt_of_lt_of_le hltN hA)) c)
+      if oid == 0xFFFFFFFF then none
+      else
+        let ou := oid.toUSize
+        if ho : ou.toNat < consts.size then
+          if isProjConst (consts.uget ou ho) then none
+          else
+            buildOwnerOfLoopU addrs consts slotIds slotTags mask hi (i + 1) hC hA
+              (ownerOf.push oid)
+        else none
+  else some ownerOf
+termination_by hi.toNat - i.toNat
+decreasing_by
+  all_goals
+    rw [usize_toNat_add_one hlt]
+    have := USize.lt_iff_toNat_lt.mp hlt
+    omega
+
+@[inline] def buildOwnerOf (addrs : @& Array Address) (consts : @& Array Ixon.Constant)
+    (slotIds slotTags : @& Array UInt32) (mask : USize) (n : Nat) : Option (Array UInt32) :=
+  if h1 : n ≤ consts.size then
+    if h2 : n ≤ addrs.size then
+      if h3 : n < USize.size then
+        buildOwnerOfLoopU addrs consts slotIds slotTags mask n.toUSize 0
+          (by rw [usize_toNat_ofNat_lt h3]; exact h1)
+          (by rw [usize_toNat_ofNat_lt h3]; exact h2)
+          (Array.emptyWithCapacity n)
+      else none
+    else none
+  else none
+
+/-- Resolve `extra` edges (`literalEdges` + `groundEdges`) in a single parallel
+task overlapping with `buildChunkCSR*`, using `USize` `uget`/`uset` and a 2-entry
+cache for the dominant shared target arrays (`natTargets`, `strTargets`). -/
+def buildExtraAdj (addrs : @& Array Address) (slotIds slotTags : @& Array UInt32)
+    (mask : USize) (ownerOf : @& Array UInt32) (n : Nat)
+    (extra : @& Std.HashMap Address (Array Address)) : Array (Array UInt32) × Nat := Id.run do
+  if extra.isEmpty then return (#[], 0)
+  let mut exAdj : Array (Array UInt32) := Array.replicate n #[]
+  let mut totalEx : Nat := 0
+  let mut c1Key : Array Address := #[]
+  let mut c1Ids : Array UInt32 := #[]
+  let mut c2Key : Array Address := #[]
+  let mut c2Ids : Array UInt32 := #[]
+  for (a, ex) in extra do
+    let uid := lookupAddrId addrs slotIds slotTags mask a
+    if uid != 0xFFFFFFFF then
+      let uu := uid.toUSize
+      if hu : uu.toNat < ownerOf.size then
+        if ownerOf.uget uu hu == uid && !ex.isEmpty then
+          let rawIds : Array UInt32 ← do
+            if ex.size == c1Key.size && ex == c1Key then
+              pure c1Ids
+            else if ex.size == c2Key.size && ex == c2Key then
+              pure c2Ids
+            else
+              let mut resolved := Array.emptyWithCapacity ex.size
+              for ref in ex do
+                let tid := lookupAddrId addrs slotIds slotTags mask ref
+                if tid != 0xFFFFFFFF then
+                  let tu := tid.toUSize
+                  if ht : tu.toNat < ownerOf.size then
+                    resolved := resolved.push (ownerOf.uget tu ht)
+              c2Key := c1Key; c2Ids := c1Ids
+              c1Key := ex; c1Ids := resolved
+              pure resolved
+          let deps :=
+            if arrayHasU32 rawIds uid then filterNeqU32 rawIds uid else rawIds
+          if !deps.isEmpty then
+            if hx : uu.toNat < exAdj.size then
+              exAdj := exAdj.uset uu deps hx
+              totalEx := totalEx + deps.size
+  return (exAdj, totalEx)
+
+/-- Tail-recursive `USize`-indexed zero-allocation inner edge push loop. -/
+def dfsPushEdgesU (state : @& ByteArray) (edges : @& Array UInt32)
+    (eHi ei : USize) (hHi : eHi.toNat ≤ edges.size) (stack : Array UInt32) : Array UInt32 :=
   if hlt : ei < eHi then
-    if h : ei < edges.size then
-      let dep := edges[ei]
-      let dn := dep.toNat
-      let stack :=
-        if hd : dn < state.size then
-          if state.get dn hd == 0 then stack.push dep else stack
-        else stack
-      dfsPushEdges state edges eHi (ei + 1) stack
-    else stack
+    have hltN : ei.toNat < eHi.toNat := USize.lt_iff_toNat_lt.mp hlt
+    let dep := edges.uget ei (Nat.lt_of_lt_of_le hltN hHi)
+    let du := dep.toUSize
+    let stack :=
+      if hd : du.toNat < state.size then
+        if state.uget du hd == 0 then stack.push dep else stack
+      else stack
+    dfsPushEdgesU state edges eHi (ei + 1) hHi stack
   else stack
-termination_by eHi - ei
+termination_by eHi.toNat - ei.toNat
+decreasing_by
+  rw [usize_toNat_add_one hlt]
+  have := USize.lt_iff_toNat_lt.mp hlt
+  omega
 
-/-- Tail-recursive zero-allocation iterative DFS stack drainer (eliminates
-`repeatM_erased` `ForInStep`/`Prod` boxing on all 5M+ edges and guarantees
-in-place exclusive mutation of `state` and `stack`). -/
+/-- Tail-recursive zero-allocation iterative DFS stack drainer using `USize`
+`uget`/`uset` (zero `Nat` conversions and zero `Inhabited` bounds checks on 5M+ edges). -/
 def dfsDrainStack (addrs : @& Array Address)
     (chunkOffs chunkEdges : @& Array (Array UInt32))
     (hasExtra : Bool) (extraAdj : @& Array (Array UInt32))
@@ -466,42 +625,47 @@ def dfsDrainStack (addrs : @& Array Address)
       let top := stack[sz - 1]'(by omega)
       let stack := stack.pop
       if top >= (0x80000000 : UInt32) then
-        let u := (top &&& (0x7FFFFFFF : UInt32)).toNat
-        if hu : u < state.size then
-          if state.get u hu != 2 then
-            let state := state.set u 2 hu
-            let out := if ha : u < addrs.size then out.push addrs[u] else out
+        let uu := (top &&& (0x7FFFFFFF : UInt32)).toUSize
+        if hu : uu.toNat < state.size then
+          if state.uget uu hu != 2 then
+            let state := state.uset uu 2 hu
+            let out := if ha : uu.toNat < addrs.size then out.push (addrs.uget uu ha) else out
             dfsDrainStack addrs chunkOffs chunkEdges hasExtra extraAdj fuel' state out stack
           else
             dfsDrainStack addrs chunkOffs chunkEdges hasExtra extraAdj fuel' state out stack
         else
           dfsDrainStack addrs chunkOffs chunkEdges hasExtra extraAdj fuel' state out stack
       else
-        let u := top.toNat
-        if hu : u < state.size then
-          if state.get u hu == 0 then
-            let state := state.set u 1 hu
+        let uu := top.toUSize
+        if hu : uu.toNat < state.size then
+          if state.uget uu hu == 0 then
+            let state := state.uset uu 1 hu
             let stack := stack.push (top ||| (0x80000000 : UInt32))
-            let ci := u >>> 12
+            let ci := uu >>> 12
             let stack :=
-              if hco : ci < chunkOffs.size then
-                if hce : ci < chunkEdges.size then
-                  let offs := chunkOffs[ci]
-                  let edges := chunkEdges[ci]
-                  let loc := u &&& 4095
-                  if hloc : loc + 1 < offs.size then
-                    let eLo := (offs[loc]'(by omega)).toNat
-                    let eHi := offs[loc + 1].toNat
-                    dfsPushEdges state edges eHi eLo stack
+              if hco : ci.toNat < chunkOffs.size then
+                if hce : ci.toNat < chunkEdges.size then
+                  let offs := chunkOffs.uget ci hco
+                  let edges := chunkEdges.uget ci hce
+                  let loc := uu &&& 4095
+                  let loc1 := loc + 1
+                  if hloc : loc1.toNat < offs.size then
+                    if hloc0 : loc.toNat < offs.size then
+                      let eLo := (offs.uget loc hloc0).toUSize
+                      let eHi := (offs.uget loc1 hloc).toUSize
+                      if hHi : eHi.toNat ≤ edges.size then
+                        dfsPushEdgesU state edges eHi eLo hHi stack
+                      else stack
+                    else stack
                   else stack
                 else stack
               else stack
             let stack :=
               if hasExtra then
-                if hex : u < extraAdj.size then
-                  let exDeps := extraAdj[u]
+                if hex : uu.toNat < extraAdj.size then
+                  let exDeps := extraAdj.uget uu hex
                   if exDeps.isEmpty then stack
-                  else dfsPushEdges state exDeps exDeps.size 0 stack
+                  else dfsPushEdgesU state exDeps exDeps.usize 0 (array_usize_toNat_le _) stack
                 else stack
               else stack
             dfsDrainStack addrs chunkOffs chunkEdges hasExtra extraAdj fuel' state out stack
@@ -512,30 +676,36 @@ def dfsDrainStack (addrs : @& Array Address)
     else
       (state, out, stack, fuel' + 1)
 
-def dfsRootChunk (addrs : @& Array Address)
+def dfsRootChunkU (addrs : @& Array Address)
     (chunkOffs chunkEdges : @& Array (Array UInt32))
     (hasExtra : Bool) (extraAdj : @& Array (Array UInt32))
-    (rids : @& Array UInt32) (i : Nat)
+    (rids : @& Array UInt32) (hi i : USize) (hHi : hi.toNat ≤ rids.size)
     (fuel : Nat) (state : ByteArray) (out : Array Address) (stack : Array UInt32) :
     ByteArray × Array Address × Array UInt32 × Nat :=
-  if hi : i < rids.size then
-    let root := rids[i]
+  if hlt : i < hi then
+    have hltN : i.toNat < hi.toNat := USize.lt_iff_toNat_lt.mp hlt
+    let root := rids.uget i (Nat.lt_of_lt_of_le hltN hHi)
     if root == 0xFFFFFFFF then
-      dfsRootChunk addrs chunkOffs chunkEdges hasExtra extraAdj rids (i + 1) fuel state out stack
+      dfsRootChunkU addrs chunkOffs chunkEdges hasExtra extraAdj rids hi (i + 1) hHi fuel state out stack
     else
-      let rn := root.toNat
-      if hr : rn < state.size then
-        if state.get rn hr == 2 then
-          dfsRootChunk addrs chunkOffs chunkEdges hasExtra extraAdj rids (i + 1) fuel state out stack
+      let ru := root.toUSize
+      if hr : ru.toNat < state.size then
+        if state.uget ru hr == 2 then
+          dfsRootChunkU addrs chunkOffs chunkEdges hasExtra extraAdj rids hi (i + 1) hHi fuel state out stack
         else
           let (state, out, stack, fuel) :=
             dfsDrainStack addrs chunkOffs chunkEdges hasExtra extraAdj fuel state out (stack.push root)
-          dfsRootChunk addrs chunkOffs chunkEdges hasExtra extraAdj rids (i + 1) fuel state out stack
+          dfsRootChunkU addrs chunkOffs chunkEdges hasExtra extraAdj rids hi (i + 1) hHi fuel state out stack
       else
-        dfsRootChunk addrs chunkOffs chunkEdges hasExtra extraAdj rids (i + 1) fuel state out stack
+        dfsRootChunkU addrs chunkOffs chunkEdges hasExtra extraAdj rids hi (i + 1) hHi fuel state out stack
   else
     (state, out, stack, fuel)
-termination_by rids.size - i
+termination_by hi.toNat - i.toNat
+decreasing_by
+  all_goals
+    rw [usize_toNat_add_one hlt]
+    have := USize.lt_iff_toNat_lt.mp hlt
+    omega
 
 def dfsRootChunks (addrs : @& Array Address)
     (chunkOffs chunkEdges : @& Array (Array UInt32))
@@ -544,8 +714,10 @@ def dfsRootChunks (addrs : @& Array Address)
     (fuel : Nat) (state : ByteArray) (out : Array Address) (stack : Array UInt32) :
     Array Address :=
   if hci : ci < rootChunks.size then
+    let rc := rootChunks[ci]
     let (state, out, stack, fuel) :=
-      dfsRootChunk addrs chunkOffs chunkEdges hasExtra extraAdj rootChunks[ci] 0 fuel state out stack
+      dfsRootChunkU addrs chunkOffs chunkEdges hasExtra extraAdj rc rc.usize 0 (array_usize_toNat_le _)
+        fuel state out stack
     dfsRootChunks addrs chunkOffs chunkEdges hasExtra extraAdj rootChunks (ci + 1) fuel state out stack
   else out
 termination_by rootChunks.size - ci
@@ -591,7 +763,8 @@ def postorderDenseCore
     (par : (Unit → Array (Array UInt32) × Nat) →
       Nat → (Nat → Array UInt32) →
       Nat → (Nat → Array UInt32 × Array UInt32) →
-      (Array (Array UInt32) × Nat) × Array (Array UInt32) × Array (Array UInt32 × Array UInt32))
+      (Array (Array UInt32) × Nat) × Array (Array UInt32) ×
+        Array (Array UInt32 × Array UInt32))
     (store : RecordStore) (extra : Std.HashMap Address (Array Address))
     (roots : Array Address) (cap : Nat) : Array Address := Id.run do
   let n := store.size
@@ -607,75 +780,25 @@ def postorderDenseCore
     consts := consts.push c
     let slot := (hashAddrSlot a).toUSize &&& mask
     let tag := hashAddrTag a
-    let (sIds, sTags) := insertSlotLoop slotIds slotTags mask idx tag slot tableSize
-    slotIds := sIds
-    slotTags := sTags
+    let es := findEmptySlot slotIds mask slot tableSize
+    if h1 : es.toNat < slotIds.size then
+      slotIds := slotIds.uset es idx h1
+    if h2 : es.toNat < slotTags.size then
+      slotTags := slotTags.uset es tag h2
     idx := idx + 1
-  let mut ownerOf := Array.emptyWithCapacity n
-  let mut hasBadOwner := false
-  for i in [0:n] do
-    let c := consts[i]!
-    if !isProjConst c then
-      ownerOf := ownerOf.push i.toUInt32
-    else
-      let oid := lookupAddrId addrs slotIds slotTags mask (owner addrs[i]! c)
-      if oid == 0xFFFFFFFF then
-        hasBadOwner := true
-        ownerOf := ownerOf.push 0xFFFFFFFF
-      else if isProjConst consts[oid.toNat]! then
-        hasBadOwner := true
-        ownerOf := ownerOf.push 0xFFFFFFFF
-      else
-        ownerOf := ownerOf.push oid
-  if hasBadOwner then
-    return postorderSmall store extra roots cap
+  let some ownerOf := buildOwnerOf addrs consts slotIds slotTags mask n
+    | return postorderSmall store extra roots cap
   let hasExtra := !extra.isEmpty
   let rootChunkSize : Nat := 8192
   let numRootChunks := (roots.size + rootChunkSize - 1) / rootChunkSize
   let numChunks := (n + 4095) / 4096
   let ((extraAdj, totalExtraEdges), rootChunks, chunks) := par
-    (fun _ => Id.run do
-      if !hasExtra then return ((#[] : Array (Array UInt32)), 0)
-      let mut exAdj : Array (Array UInt32) := Array.replicate n #[]
-      let mut totalEx : Nat := 0
-      -- 2-entry cache for the dominant shared literal target arrays (`natTargets`, `strTargets`).
-      let mut c1Key : Array Address := #[]
-      let mut c1Ids : Array UInt32 := #[]
-      let mut c2Key : Array Address := #[]
-      let mut c2Ids : Array UInt32 := #[]
-      for (a, ex) in extra do
-        let uid := lookupAddrId addrs slotIds slotTags mask a
-        if uid != 0xFFFFFFFF then
-          let u := uid.toNat
-          if ownerOf[u]! == uid && !ex.isEmpty then
-            let rawIds : Array UInt32 ← do
-              if !c1Key.isEmpty && ex == c1Key then
-                pure c1Ids
-              else if !c2Key.isEmpty && ex == c2Key then
-                pure c2Ids
-              else
-                let mut resolved := Array.emptyWithCapacity ex.size
-                for ref in ex do
-                  let tid := lookupAddrId addrs slotIds slotTags mask ref
-                  if tid != 0xFFFFFFFF then
-                    resolved := resolved.push ownerOf[tid.toNat]!
-                c2Key := c1Key; c2Ids := c1Ids
-                c1Key := ex; c1Ids := resolved
-                pure resolved
-            let deps :=
-              if arrayHasU32 rawIds uid 0 then
-                filterNeqU32 rawIds uid 0 (Array.emptyWithCapacity rawIds.size)
-              else rawIds
-            if !deps.isEmpty then
-              exAdj := exAdj.set! u deps
-              totalEx := totalEx + deps.size
-      return (exAdj, totalEx))
+    (fun _ => buildExtraAdj addrs slotIds slotTags mask ownerOf n extra)
     numRootChunks
     (fun rc =>
       let lo := rc * rootChunkSize
       let hi := Nat.min roots.size (lo + rootChunkSize)
-      buildRootChunkLoop addrs slotIds slotTags mask ownerOf roots lo hi
-        (Array.emptyWithCapacity (hi - lo)))
+      buildRootChunk addrs slotIds slotTags mask ownerOf roots lo hi)
     numChunks
     (fun c =>
       let lo := c * 4096
@@ -696,9 +819,9 @@ def postorderDenseCore
 edges, replacing projections with their owners. For whole-store traversals, builds
 dense `UInt32` IDs with unboxed `UInt32` hash-tagged open-addressing slots, builds
 fixed 4096-node CSR chunks in parallel (overlapped with chunked `rootIds` and
-memoized `extraAdj`), and runs a zero-allocation tail-recursive iterative DFS over
-an L2-resident `ByteArray` (`0 = unvisited, 1 = active, 2 = done`) and a scalar
-`Array UInt32` stack (bit 31 = expanded). -/
+memoized `extraAdj`), and runs a zero-allocation `USize` `uget`/`uset` iterative DFS
+over an L2-resident `ByteArray` (`0 = unvisited, 1 = active, 2 = done`) and a scalar
+`Array UInt32` stack. -/
 def postorderWith (workers : Nat) (store : RecordStore)
     (extra : Std.HashMap Address (Array Address))
     (roots : Array Address) (cap : Nat) : Array Address :=
@@ -728,80 +851,586 @@ theorem postorderWith_eq (workers : Nat) (store : RecordStore)
       rw [runPostorderPar_eq, runPostorderPar_eq]
     rw [hPar]
 
-def ixonExprHasLetOrPrj (e : @& Ixon.Expr) : Bool :=
+/-- Spine check: is `e` (following `.share` along the application head spine)
+a `.lam` or an application of a `.lam`? Zero allocations. -/
+def appHeadIsLamOrAppSh (sharing : @& Array Ixon.Expr) : Nat → @& Ixon.Expr → Bool
+  | 0, _ => false
+  | _, .lam _ _ => true
+  | fuel + 1, .app f _ => appHeadIsLamOrAppSh sharing fuel f
+  | fuel + 1, .share idx =>
+    let iu := idx.toUSize
+    if h : iu.toNat < sharing.size then
+      appHeadIsLamOrAppSh sharing fuel (sharing.uget iu h)
+    else false
+  | _, _ => false
+
+/-- Is `e` (following `.share`) an unreduced beta-redex `(.app (.lam ..) _)`? -/
+@[inline] def appHeadIsLamSh (sharing : @& Array Ixon.Expr) : Nat → @& Ixon.Expr → Bool
+  | 0, _ => false
+  | fuel + 1, .app f _ => appHeadIsLamOrAppSh sharing fuel f
+  | fuel + 1, .share idx =>
+    let iu := idx.toUSize
+    if h : iu.toNat < sharing.size then
+      appHeadIsLamSh sharing fuel (sharing.uget iu h)
+    else false
+  | _, _ => false
+
+/-- Does `e` (following `.share` along the `.all` spine) have at least `nArgs`
+leading `.all` binders whose residual is `.sort _`? Matches `headTypePWF`'s
+`residualPW (peelNeverPis nArgs cv.type)`. Zero allocations. -/
+def peelAllNIsSortSh (sharing : @& Array Ixon.Expr) : Nat → Nat → @& Ixon.Expr → Bool
+  | 0, _, _ => false
+  | fuel + 1, nArgs, .share idx =>
+    let iu := idx.toUSize
+    if h : iu.toNat < sharing.size then
+      peelAllNIsSortSh sharing fuel nArgs (sharing.uget iu h)
+    else false
+  | _, 0, .sort _ => true
+  | fuel + 1, nArgs + 1, .all _ body => peelAllNIsSortSh sharing fuel nArgs body
+  | _, _, _ => false
+
+/-- Walk `steps` `.all` binders down from `allRoot` (following `.share`), grab
+that binder's domain type `ty`, and test `peelAllNIsSortSh sharing 512 nArgs ty`.
+Zero allocations (replaces allocating a binder-type `List`). -/
+def allNthBinderIsSortSh (sharing : @& Array Ixon.Expr) :
+    Nat → Nat → Nat → @& Ixon.Expr → Bool
+  | 0, _, _, _ => true
+  | fuel + 1, steps, nArgs, .share idx =>
+    let iu := idx.toUSize
+    if h : iu.toNat < sharing.size then
+      allNthBinderIsSortSh sharing fuel steps nArgs (sharing.uget iu h)
+    else true
+  | _, 0, nArgs, .all ty _ => peelAllNIsSortSh sharing 512 nArgs ty
+  | fuel + 1, steps + 1, nArgs, .all _ body =>
+    allNthBinderIsSortSh sharing fuel steps nArgs body
+  | _, _, _, _ => true
+
+/-- Walk `steps` `.lam` binders down from `lamRoot` (following `.share`), grab
+that binder's domain type `ty`, and test `peelAllNIsSortSh sharing 512 nArgs ty`.
+Zero allocations. -/
+def lamNthBinderIsSortSh (sharing : @& Array Ixon.Expr) :
+    Nat → Nat → Nat → @& Ixon.Expr → Bool
+  | 0, _, _, _ => true
+  | fuel + 1, steps, nArgs, .share idx =>
+    let iu := idx.toUSize
+    if h : iu.toNat < sharing.size then
+      lamNthBinderIsSortSh sharing fuel steps nArgs (sharing.uget iu h)
+    else true
+  | _, 0, nArgs, .lam ty _ => peelAllNIsSortSh sharing 512 nArgs ty
+  | fuel + 1, steps + 1, nArgs, .lam _ body =>
+    lamNthBinderIsSortSh sharing fuel steps nArgs body
+  | _, _, _, _ => true
+
+/-- Does dense constant `tid` have a syntactic `nArgs`-Pi type ending in `.sort _`?
+Matches `headTypePWF` so non-sort-former `.all` leaves (`ite`, `dite`, `cond`,
+`match_1`, `casesOn`, `rec`, over-applied type aliases like `Pred Nat x`) are
+classified hard (`fl = 2`) with zero false positives on `Eq`/`Nat`/`And`/`List`/`MyProp`. -/
+def constTypHasNSortPis (consts : @& Array Ixon.Constant) (ownerOf : @& Array UInt32)
+    (tid : UInt32) (nArgs : Nat) : Bool :=
+  let tu := tid.toUSize
+  if ht : tu.toNat < consts.size then
+    let target := consts.uget tu ht
+    match target.info with
+    | .defn d => peelAllNIsSortSh target.sharing 512 nArgs d.typ
+    | .axio a => peelAllNIsSortSh target.sharing 512 nArgs a.typ
+    | .quot q => peelAllNIsSortSh target.sharing 512 nArgs q.typ
+    | .recr _ | .rPrj _ => false
+    | .iPrj p =>
+      if ho : tu.toNat < ownerOf.size then
+        let ou := (ownerOf.uget tu ho).toUSize
+        if hoc : ou.toNat < consts.size then
+          let oc := consts.uget ou hoc
+          match oc.info with
+          | .muts ms =>
+            let pi := p.idx.toUSize
+            if hp : pi.toNat < ms.size then
+              match ms.uget pi hp with
+              | .indc ind => peelAllNIsSortSh oc.sharing 512 nArgs ind.typ
+              | _ => true
+            else true
+          | _ => true
+        else true
+      else true
+    | .dPrj p =>
+      if ho : tu.toNat < ownerOf.size then
+        let ou := (ownerOf.uget tu ho).toUSize
+        if hoc : ou.toNat < consts.size then
+          let oc := consts.uget ou hoc
+          match oc.info with
+          | .muts ms =>
+            let pi := p.idx.toUSize
+            if hp : pi.toNat < ms.size then
+              match ms.uget pi hp with
+              | .defn d => peelAllNIsSortSh oc.sharing 512 nArgs d.typ
+              | _ => true
+            else true
+          | _ => true
+        else true
+      else true
+    | .muts ms =>
+      if h1 : ms.size == 1 then
+        match ms.uget 0 (by have := beq_iff_eq.mp h1; rw [usize_toNat_lit_lt 0 (by omega)]; omega) with
+        | .indc ind => peelAllNIsSortSh target.sharing 512 nArgs ind.typ
+        | .defn d => peelAllNIsSortSh target.sharing 512 nArgs d.typ
+        | .recr _ => false
+      else true
+    | .cPrj _ => true
+  else true
+
+/-- Inspect the leaf of an `.all` telescope (peeling `.app` spine and `.share`):
+returns `true` iff `typeSortPWF` / `guessHeadTypePWH` will return `none` on this leaf
+(`.letE`, `.prj`, beta-redex `.lam`, `.var` whose binder type doesn't end in `.sort`,
+or `.ref` whose constant type doesn't have `nArgs` Pis ending in `.sort`). -/
+def allLeafIsHardSh (addrs : @& Array Address) (consts : @& Array Ixon.Constant)
+    (slotIds slotTags : @& Array UInt32) (mask : USize) (ownerOf : @& Array UInt32)
+    (refs : @& Array Address) (sharing : @& Array Ixon.Expr)
+    (allRoot : @& Ixon.Expr) (depth : Nat) : Nat → Nat → @& Ixon.Expr → Bool
+  | 0, _, _ => true
+  | _, _, .sort _ => false
+  | _, _, .letE _ _ _ _ _ => true
+  | _, _, .prj _ _ _ => true
+  | _, _, .lam _ _ => true
+  | fuel + 1, nArgs, .app f _ =>
+    allLeafIsHardSh addrs consts slotIds slotTags mask ownerOf refs sharing
+      allRoot depth fuel (nArgs + 1) f
+  | fuel + 1, nArgs, .share idx =>
+    let iu := idx.toUSize
+    if h : iu.toNat < sharing.size then
+      allLeafIsHardSh addrs consts slotIds slotTags mask ownerOf refs sharing
+        allRoot depth fuel nArgs (sharing.uget iu h)
+    else false
+  | _, nArgs, .var idx =>
+    let v := idx.toNat
+    if v < depth then
+      !allNthBinderIsSortSh sharing 512 (depth - 1 - v) nArgs allRoot
+    else false
+  | _, nArgs, .ref rIdx _ =>
+    let ru := rIdx.toUSize
+    if hr : ru.toNat < refs.size then
+      let tid := lookupAddrId addrs slotIds slotTags mask (refs.uget ru hr)
+      if tid != 0xFFFFFFFF then
+        !constTypHasNSortPis consts ownerOf tid nArgs
+      else false
+    else false
+  | _, _, _ => false
+
+/-- Peel an `.all` telescope (following `.share` along the spine) and test whether
+its leaf requires `coreKnotI` (`allLeafIsHardSh`). Runs once per outermost `.all`. -/
+def checkAllTelescopeHardSh (addrs : @& Array Address) (consts : @& Array Ixon.Constant)
+    (slotIds slotTags : @& Array UInt32) (mask : USize) (ownerOf : @& Array UInt32)
+    (refs : @& Array Address) (sharing : @& Array Ixon.Expr)
+    (allRoot : @& Ixon.Expr) (depth : Nat) : Nat → @& Ixon.Expr → Bool
+  | 0, _ => true
+  | fuel + 1, .all _ body =>
+    checkAllTelescopeHardSh addrs consts slotIds slotTags mask ownerOf refs sharing
+      allRoot (depth + 1) fuel body
+  | fuel + 1, .share idx =>
+    let iu := idx.toUSize
+    if h : iu.toNat < sharing.size then
+      checkAllTelescopeHardSh addrs consts slotIds slotTags mask ownerOf refs sharing
+        allRoot depth fuel (sharing.uget iu h)
+    else false
+  | fuel + 1, leaf =>
+    allLeafIsHardSh addrs consts slotIds slotTags mask ownerOf refs sharing
+      allRoot depth (fuel + 1) 0 leaf
+
+/-- Fast check for a top-level constant type: `.all` and `.sort` return `false` in
+1 match; any 0-Pi non-`.all`, non-`.sort` type (e.g. `def x : ite c A B`) is tested
+with `allLeafIsHardSh`. -/
+def nonAllSortTypIsHardSh (addrs : @& Array Address) (consts : @& Array Ixon.Constant)
+    (slotIds slotTags : @& Array UInt32) (mask : USize) (ownerOf : @& Array UInt32)
+    (refs : @& Array Address) (sharing : @& Array Ixon.Expr) : Nat → @& Ixon.Expr → Bool
+  | 0, _ => false
+  | _, .all _ _ | _, .sort _ => false
+  | fuel + 1, .share idx =>
+    let iu := idx.toUSize
+    if h : iu.toNat < sharing.size then
+      nonAllSortTypIsHardSh addrs consts slotIds slotTags mask ownerOf refs sharing fuel
+        (sharing.uget iu h)
+    else false
+  | _, leaf =>
+    allLeafIsHardSh addrs consts slotIds slotTags mask ownerOf refs sharing leaf 0 512 0 leaf
+
+/-- Does dense constant `tid` fail `headProofPWF` (i.e. its own type is neither
+`.all` nor `.sort` nor a direct sort-former application, such as `def x : ite c A B`)?
+98%+ of constants have `.all`/`.sort`/ctor/rec types and return `false` in 1 match! -/
+def constProofHeadIsHard (addrs : @& Array Address) (consts : @& Array Ixon.Constant)
+    (slotIds slotTags : @& Array UInt32) (mask : USize) (ownerOf : @& Array UInt32)
+    (tid : UInt32) : Bool :=
+  let tu := tid.toUSize
+  if ht : tu.toNat < consts.size then
+    let target := consts.uget tu ht
+    match target.info with
+    | .cPrj _ | .rPrj _ | .recr _ => false
+    | .defn d =>
+      nonAllSortTypIsHardSh addrs consts slotIds slotTags mask ownerOf
+        target.refs target.sharing 32 d.typ
+    | .axio a =>
+      nonAllSortTypIsHardSh addrs consts slotIds slotTags mask ownerOf
+        target.refs target.sharing 32 a.typ
+    | .dPrj p =>
+      if ho : tu.toNat < ownerOf.size then
+        let ou := (ownerOf.uget tu ho).toUSize
+        if hoc : ou.toNat < consts.size then
+          let oc := consts.uget ou hoc
+          match oc.info with
+          | .muts ms =>
+            let pi := p.idx.toUSize
+            if hp : pi.toNat < ms.size then
+              match ms.uget pi hp with
+              | .defn d =>
+                nonAllSortTypIsHardSh addrs consts slotIds slotTags mask ownerOf
+                  oc.refs oc.sharing 32 d.typ
+              | _ => false
+            else false
+          | _ => false
+        else false
+      else false
+    | _ => false
+  else false
+
+/-- Inspect a `.lam` binder domain `ty` at `depth` inside `lamRoot`: `.all` and
+`.sort` exit in 1 instruction (`false`); catches `fun (x : ite c A B) => ...`,
+`fun (x : match_1 ...) => ...`, and `fun (r : Rel α) (x y : α) (h : r x y) => ...`
+with zero false positives on `Nat`/`List`/`Eq`/`P x` (`P : α → Prop`). -/
+def lamBinderTyHardSh (addrs : @& Array Address) (consts : @& Array Ixon.Constant)
+    (slotIds slotTags : @& Array UInt32) (mask : USize) (ownerOf : @& Array UInt32)
+    (refs : @& Array Address) (sharing : @& Array Ixon.Expr)
+    (lamRoot : @& Ixon.Expr) (depth : Nat) : Nat → Nat → @& Ixon.Expr → Bool
+  | 0, _, _ => false
+  | _, 0, .all _ _ | _, 0, .sort _ => false
+  | _, _, .letE _ _ _ _ _ | _, _, .prj _ _ _ | _, _, .lam _ _ => true
+  | fuel + 1, nArgs, .app f _ =>
+    lamBinderTyHardSh addrs consts slotIds slotTags mask ownerOf refs sharing
+      lamRoot depth fuel (nArgs + 1) f
+  | fuel + 1, nArgs, .share idx =>
+    let iu := idx.toUSize
+    if h : iu.toNat < sharing.size then
+      lamBinderTyHardSh addrs consts slotIds slotTags mask ownerOf refs sharing
+        lamRoot depth fuel nArgs (sharing.uget iu h)
+    else false
+  | _, nArgs, .var idx =>
+    let v := idx.toNat
+    if v < depth then
+      !lamNthBinderIsSortSh sharing 512 (depth - 1 - v) nArgs lamRoot
+    else false
+  | _, nArgs, .ref rIdx _ =>
+    let ru := rIdx.toUSize
+    if hr : ru.toNat < refs.size then
+      let tid := lookupAddrId addrs slotIds slotTags mask (refs.uget ru hr)
+      if tid != 0xFFFFFFFF then
+        !constTypHasNSortPis consts ownerOf tid nArgs
+      else false
+    else false
+  | _, _, _ => false
+
+/-- Inspect the head of a `.lam` telescope's leaf (peeling `.app` and `.share`):
+returns `true` iff `proofPWF` / `guessProofPWH` will return `none` on this leaf
+(`.letE`, `.prj`, beta-redex `.lam`, or `.ref` whose constant type fails `typeSortPWF`). -/
+def lamLeafHeadHardSh (addrs : @& Array Address) (consts : @& Array Ixon.Constant)
+    (slotIds slotTags : @& Array UInt32) (mask : USize) (ownerOf : @& Array UInt32)
+    (refs : @& Array Address) (sharing : @& Array Ixon.Expr) : Nat → @& Ixon.Expr → Bool
+  | 0, _ => true
+  | _, .sort _ | _, .all _ _ | _, .nat _ | _, .str _ => false
+  | _, .letE _ _ _ _ _ | _, .prj _ _ _ | _, .lam _ _ => true
+  | fuel + 1, .app f _ =>
+    lamLeafHeadHardSh addrs consts slotIds slotTags mask ownerOf refs sharing fuel f
+  | fuel + 1, .share idx =>
+    let iu := idx.toUSize
+    if h : iu.toNat < sharing.size then
+      lamLeafHeadHardSh addrs consts slotIds slotTags mask ownerOf refs sharing fuel
+        (sharing.uget iu h)
+    else false
+  | _, .ref rIdx _ =>
+    let ru := rIdx.toUSize
+    if hr : ru.toNat < refs.size then
+      let tid := lookupAddrId addrs slotIds slotTags mask (refs.uget ru hr)
+      if tid != 0xFFFFFFFF then
+        constProofHeadIsHard addrs consts slotIds slotTags mask ownerOf tid
+      else false
+    else false
+  | _, _ => false
+
+/-- Peel a `.lam` telescope (following `.share` along the `.lam` spine), checking
+each binder domain (`lamBinderTyHardSh`) and the leaf head (`lamLeafHeadHardSh`).
+Runs once per outermost `.lam` on non-`.thm` `d.value` / `c.sharing`. -/
+def checkLamTelescopeHardSh (addrs : @& Array Address) (consts : @& Array Ixon.Constant)
+    (slotIds slotTags : @& Array UInt32) (mask : USize) (ownerOf : @& Array UInt32)
+    (refs : @& Array Address) (sharing : @& Array Ixon.Expr)
+    (lamRoot : @& Ixon.Expr) (depth : Nat) : Nat → @& Ixon.Expr → Bool
+  | 0, _ => true
+  | fuel + 1, .lam ty body =>
+    lamBinderTyHardSh addrs consts slotIds slotTags mask ownerOf refs sharing
+      lamRoot depth 512 0 ty ||
+    checkLamTelescopeHardSh addrs consts slotIds slotTags mask ownerOf refs sharing
+      lamRoot (depth + 1) fuel body
+  | fuel + 1, .share idx =>
+    let iu := idx.toUSize
+    if h : iu.toNat < sharing.size then
+      checkLamTelescopeHardSh addrs consts slotIds slotTags mask ownerOf refs sharing
+        lamRoot depth fuel (sharing.uget iu h)
+    else false
+  | fuel + 1, leaf =>
+    lamLeafHeadHardSh addrs consts slotIds slotTags mask ownerOf refs sharing (fuel + 1) leaf
+
+/-- Ultra-fast 3-register-arg sharing-aware scanner for `.thm` `d.typ` ONLY
+(zero `lookupAddrId`, zero stack spills, never touches `.thm` proof terms).
+Returns `0` if `.prj`/`.letE`/beta-redex found or budget exhausted, else `> 0`. -/
+def ixonThmTypHardSh (sharing : @& Array Ixon.Expr) (e : @& Ixon.Expr)
+    (budget : UInt32) : UInt32 :=
+  if hz : (0 : UInt32) < budget then
+    have hPos : 0 < budget.toNat := by simpa using UInt32.lt_iff_toNat_lt.mp hz
+    let b := budget - 1
+    have hbLt : b.toNat < budget.toNat := by
+      change (budget - 1).toNat < budget.toNat
+      rw [UInt32.toNat_sub_of_le budget 1 (by change 1 ≤ budget.toNat; omega)]
+      change budget.toNat - 1 < budget.toNat
+      omega
+    match e with
+    | .prj _ _ _ | .letE _ _ _ _ _ => 0
+    | .share idx =>
+      let iu := idx.toUSize
+      if h : iu.toNat < sharing.size then
+        ixonThmTypHardSh sharing (sharing.uget iu h) b
+      else b
+    | .app f a | .all f a =>
+      match ixonThmTypHardSh sharing f b with
+      | b1 =>
+        if b1 == 0 then 0
+        else if hlt : b1 < budget then
+          have _ : b1.toNat < budget.toNat := UInt32.lt_iff_toNat_lt.mp hlt
+          ixonThmTypHardSh sharing a b1
+        else 0
+    | .lam ty body =>
+      if appHeadIsLamSh sharing 16 body then 0
+      else
+        match ixonThmTypHardSh sharing ty b with
+        | b1 =>
+          if b1 == 0 then 0
+          else if hlt : b1 < budget then
+            have _ : b1.toNat < budget.toNat := UInt32.lt_iff_toNat_lt.mp hlt
+            ixonThmTypHardSh sharing body b1
+          else 0
+    | _ => b
+  else 0
+termination_by budget.toNat
+decreasing_by
+  all_goals omega
+
+/-- Unboxed `UInt32`-budgeted sharing-aware scanner for non-`.thm` declaration
+types (`d.typ`, `a.typ`). Returns `0` if hard (or budget exhausted), else `> 0`. -/
+def ixonDefTypHardBudget (addrs : @& Array Address) (consts : @& Array Ixon.Constant)
+    (slotIds slotTags : @& Array UInt32) (mask : USize) (ownerOf : @& Array UInt32)
+    (refs : @& Array Address) (sharing : @& Array Ixon.Expr)
+    (inAll : Bool) (e : @& Ixon.Expr) (budget : UInt32) : UInt32 :=
+  if hz : (0 : UInt32) < budget then
+    have hPos : 0 < budget.toNat := by simpa using UInt32.lt_iff_toNat_lt.mp hz
+    let b := budget - 1
+    have hbLt : b.toNat < budget.toNat := by
+      change (budget - 1).toNat < budget.toNat
+      rw [UInt32.toNat_sub_of_le budget 1 (by change 1 ≤ budget.toNat; omega)]
+      change budget.toNat - 1 < budget.toNat
+      omega
+    match e with
+    | .prj _ _ _ | .letE _ _ _ _ _ => 0
+    | .share idx =>
+      let iu := idx.toUSize
+      if h : iu.toNat < sharing.size then
+        ixonDefTypHardBudget addrs consts slotIds slotTags mask ownerOf refs sharing
+          inAll (sharing.uget iu h) b
+      else b
+    | .app f a =>
+      match ixonDefTypHardBudget addrs consts slotIds slotTags mask ownerOf refs sharing
+          false f b with
+      | b1 =>
+        if b1 == 0 then 0
+        else if hlt : b1 < budget then
+          have _ : b1.toNat < budget.toNat := UInt32.lt_iff_toNat_lt.mp hlt
+          ixonDefTypHardBudget addrs consts slotIds slotTags mask ownerOf refs sharing
+            false a b1
+        else 0
+    | .lam ty body =>
+      if appHeadIsLamSh sharing 16 body then 0
+      else
+        match ixonDefTypHardBudget addrs consts slotIds slotTags mask ownerOf refs sharing
+            false ty b with
+        | b1 =>
+          if b1 == 0 then 0
+          else if hlt : b1 < budget then
+            have _ : b1.toNat < budget.toNat := UInt32.lt_iff_toNat_lt.mp hlt
+            ixonDefTypHardBudget addrs consts slotIds slotTags mask ownerOf refs sharing
+              false body b1
+          else 0
+    | .all ty body =>
+      if !inAll && checkAllTelescopeHardSh addrs consts slotIds slotTags mask ownerOf
+          refs sharing e 0 512 e then 0
+      else
+        match ixonDefTypHardBudget addrs consts slotIds slotTags mask ownerOf refs sharing
+            false ty b with
+        | b1 =>
+          if b1 == 0 then 0
+          else if hlt : b1 < budget then
+            have _ : b1.toNat < budget.toNat := UInt32.lt_iff_toNat_lt.mp hlt
+            ixonDefTypHardBudget addrs consts slotIds slotTags mask ownerOf refs sharing
+              true body b1
+          else 0
+    | _ => b
+  else 0
+termination_by budget.toNat
+decreasing_by
+  all_goals omega
+
+/-- Linear-time non-`.share`-recursing scanner for non-`.thm` `d.value` and each
+`c.sharing[j]` entry (each shared node visited once; `.all` and `.lam` telescope
+spine checks follow `.share` linearly). Zero allocations. -/
+def ixonExprHardDirect (addrs : @& Array Address) (consts : @& Array Ixon.Constant)
+    (slotIds slotTags : @& Array UInt32) (mask : USize) (ownerOf : @& Array UInt32)
+    (refs : @& Array Address) (sharing : @& Array Ixon.Expr)
+    (inAll inLam : Bool) (e : @& Ixon.Expr) : Bool :=
   match e with
-  | .prj _ _ _ => true
-  | .letE _ _ _ _ _ => true
-  | .app f a => ixonExprHasLetOrPrj f || ixonExprHasLetOrPrj a
-  | .lam ty b => ixonExprHasLetOrPrj ty || ixonExprHasLetOrPrj b
-  | .all ty b => ixonExprHasLetOrPrj ty || ixonExprHasLetOrPrj b
+  | .prj _ _ _ | .letE _ _ _ _ _ => true
+  | .app f a =>
+    ixonExprHardDirect addrs consts slotIds slotTags mask ownerOf refs sharing false false f ||
+    ixonExprHardDirect addrs consts slotIds slotTags mask ownerOf refs sharing false false a
+  | .lam ty body =>
+    (!inLam && checkLamTelescopeHardSh addrs consts slotIds slotTags mask ownerOf
+      refs sharing e 0 512 e) ||
+    ixonExprHardDirect addrs consts slotIds slotTags mask ownerOf refs sharing false false ty ||
+    ixonExprHardDirect addrs consts slotIds slotTags mask ownerOf refs sharing false true body
+  | .all ty body =>
+    (!inAll && checkAllTelescopeHardSh addrs consts slotIds slotTags mask ownerOf
+      refs sharing e 0 512 e) ||
+    ixonExprHardDirect addrs consts slotIds slotTags mask ownerOf refs sharing false false ty ||
+    ixonExprHardDirect addrs consts slotIds slotTags mask ownerOf refs sharing true false body
   | _ => false
 
-def arrayAnyLetOrPrj (xs : @& Array Ixon.Expr) (i : Nat) : Bool :=
-  if h : i < xs.size then
-    if ixonExprHasLetOrPrj xs[i] then true else arrayAnyLetOrPrj xs (i + 1)
+def arrayAnyHardDirectU (addrs : @& Array Address) (consts : @& Array Ixon.Constant)
+    (slotIds slotTags : @& Array UInt32) (mask : USize) (ownerOf : @& Array UInt32)
+    (refs : @& Array Address) (sharing : @& Array Ixon.Expr)
+    (hi i : USize) (hHi : hi.toNat ≤ sharing.size) : Bool :=
+  if hlt : i < hi then
+    have hltN : i.toNat < hi.toNat := USize.lt_iff_toNat_lt.mp hlt
+    if ixonExprHardDirect addrs consts slotIds slotTags mask ownerOf refs sharing false false
+        (sharing.uget i (Nat.lt_of_lt_of_le hltN hHi)) then true
+    else arrayAnyHardDirectU addrs consts slotIds slotTags mask ownerOf refs sharing hi (i + 1) hHi
   else false
-termination_by xs.size - i
+termination_by hi.toNat - i.toNat
+decreasing_by
+  rw [usize_toNat_add_one hlt]
+  have := USize.lt_iff_toNat_lt.mp hlt
+  omega
 
-def mutsHasInd (ms : @& Array Ixon.MutConst) (i : Nat) : Bool :=
-  if h : i < ms.size then
-    match ms[i] with
+def mutsHasIndU (ms : @& Array Ixon.MutConst) (hi i : USize)
+    (hHi : hi.toNat ≤ ms.size) : Bool :=
+  if hlt : i < hi then
+    have hltN : i.toNat < hi.toNat := USize.lt_iff_toNat_lt.mp hlt
+    match ms.uget i (Nat.lt_of_lt_of_le hltN hHi) with
     | .indc _ => true
-    | _ => mutsHasInd ms (i + 1)
+    | _ => mutsHasIndU ms hi (i + 1) hHi
   else false
-termination_by ms.size - i
+termination_by hi.toNat - i.toNat
+decreasing_by
+  rw [usize_toNat_add_one hlt]
+  have := USize.lt_iff_toNat_lt.mp hlt
+  omega
 
-def mutsHasHardDefn (ms : @& Array Ixon.MutConst) (i : Nat) : Bool :=
-  if h : i < ms.size then
-    match ms[i] with
+def mutsDefnFlagsU (addrs : @& Array Address) (consts : @& Array Ixon.Constant)
+    (slotIds slotTags : @& Array UInt32) (mask : USize) (ownerOf : @& Array UInt32)
+    (refs : @& Array Address) (sharing : @& Array Ixon.Expr)
+    (ms : @& Array Ixon.MutConst) (hi i : USize) (hHi : hi.toNat ≤ ms.size)
+    (acc : UInt8) (hasNonThm : Bool) : UInt8 × Bool :=
+  if hlt : i < hi then
+    have hltN : i.toNat < hi.toNat := USize.lt_iff_toNat_lt.mp hlt
+    match ms.uget i (Nat.lt_of_lt_of_le hltN hHi) with
     | .defn d =>
-      if d.kind == .thm then mutsHasHardDefn ms (i + 1)
-      else if ixonExprHasLetOrPrj d.value || ixonExprHasLetOrPrj d.typ then true
-      else mutsHasHardDefn ms (i + 1)
-    | _ => mutsHasHardDefn ms (i + 1)
-  else false
-termination_by ms.size - i
-
-def mutsHasNonThmDefn (ms : @& Array Ixon.MutConst) (i : Nat) : Bool :=
-  if h : i < ms.size then
-    match ms[i] with
-    | .defn d => if d.kind != .thm then true else mutsHasNonThmDefn ms (i + 1)
-    | _ => mutsHasNonThmDefn ms (i + 1)
-  else false
-termination_by ms.size - i
+      if d.kind == .thm then
+        let acc :=
+          if (acc &&& 2) == 0 && ixonThmTypHardSh sharing d.typ 256 == 0 then
+            acc ||| 2
+          else acc
+        mutsDefnFlagsU addrs consts slotIds slotTags mask ownerOf refs sharing ms hi (i + 1) hHi
+          acc hasNonThm
+      else
+        if nonAllSortTypIsHardSh addrs consts slotIds slotTags mask ownerOf refs sharing 32 d.typ ||
+            ixonDefTypHardBudget addrs consts slotIds slotTags mask ownerOf refs sharing
+              false d.typ 2048 == 0 then
+          (3, true)
+        else
+          let acc :=
+            if (acc &&& 2) == 0 &&
+                ixonExprHardDirect addrs consts slotIds slotTags mask ownerOf refs sharing
+                  false false d.value then
+              acc ||| 2
+            else acc
+          mutsDefnFlagsU addrs consts slotIds slotTags mask ownerOf refs sharing ms hi (i + 1) hHi
+            acc true
+    | _ =>
+      mutsDefnFlagsU addrs consts slotIds slotTags mask ownerOf refs sharing ms hi (i + 1) hHi
+        acc hasNonThm
+  else (acc, hasNonThm)
+termination_by hi.toNat - i.toNat
+decreasing_by
+  all_goals
+    rw [usize_toNat_add_one hlt]
+    have := USize.lt_iff_toNat_lt.mp hlt
+    omega
 
 /-- Per-record difficulty flags for hard-weighted topological level ordering:
-bit 0 (`1`) = inductive block (`isInd`),
-bit 1 (`2`) = hard declaration (`isHard`: inductive block or `.defn`/`.opaq` with
-`.letE`/`.prj`). Theorems return `0` in O(1) without scanning `typ`/`sharing`. -/
-@[inline] def constFlags (c : @& Ixon.Constant) : UInt8 :=
+- bit 0 (`1`): separates soft dependents into the next wave (inductive blocks, or
+  non-`.thm` `.defn`/`.opaq`/`.axio` whose own `typ` fails `typeSortPWF`).
+- bit 1 (`2`): hard declaration (separates this decl from ALL its dependencies so
+  `tryKnotThm`/`tryKnotDefn`/`tryBlockInd` fires in parallel). `.thm` uses the
+  fast 3-register-arg `ixonThmTypHardSh` on `d.typ` only; non-`.thm` `.defn`/`.opaq`
+  checks both `.all` and `.lam` telescopes (`d.typ`, `d.value`, `c.sharing`). -/
+@[inline] def constFlagsWith (addrs : @& Array Address) (consts : @& Array Ixon.Constant)
+    (slotIds slotTags : @& Array UInt32) (mask : USize) (ownerOf : @& Array UInt32)
+    (c : @& Ixon.Constant) : UInt8 :=
   match c.info with
   | .defn d =>
-    if d.kind == .thm then 0
-    else if ixonExprHasLetOrPrj d.value || ixonExprHasLetOrPrj d.typ ||
-        arrayAnyLetOrPrj c.sharing 0 then
+    if d.kind == .thm then
+      if ixonThmTypHardSh c.sharing d.typ 256 == 0 then 2 else 0
+    else if nonAllSortTypIsHardSh addrs consts slotIds slotTags mask ownerOf c.refs c.sharing
+        32 d.typ ||
+        ixonDefTypHardBudget addrs consts slotIds slotTags mask ownerOf c.refs c.sharing
+          false d.typ 2048 == 0 then 3
+    else if ixonExprHardDirect addrs consts slotIds slotTags mask ownerOf c.refs c.sharing
+        false false d.value ||
+        arrayAnyHardDirectU addrs consts slotIds slotTags mask ownerOf c.refs c.sharing
+          c.sharing.usize 0 (array_usize_toNat_le _) then
       2
     else 0
+  | .axio a =>
+    if nonAllSortTypIsHardSh addrs consts slotIds slotTags mask ownerOf c.refs c.sharing
+        32 a.typ ||
+        ixonDefTypHardBudget addrs consts slotIds slotTags mask ownerOf c.refs c.sharing
+          false a.typ 1024 == 0 then 3 else 0
   | .muts ms =>
-    if mutsHasInd ms 0 then 3
-    else if mutsHasNonThmDefn ms 0 &&
-        (mutsHasHardDefn ms 0 || arrayAnyLetOrPrj c.sharing 0) then 2
-    else 0
+    if mutsHasIndU ms ms.usize 0 (array_usize_toNat_le _) then 3
+    else
+      let (acc, hasNonThm) :=
+        mutsDefnFlagsU addrs consts slotIds slotTags mask ownerOf c.refs c.sharing
+          ms ms.usize 0 (array_usize_toNat_le _) 0 false
+      if (acc &&& 1) != 0 then acc
+      else if hasNonThm && (acc &&& 2) == 0 &&
+          arrayAnyHardDirectU addrs consts slotIds slotTags mask ownerOf c.refs c.sharing
+            c.sharing.usize 0 (array_usize_toNat_le _) then
+        acc ||| 2
+      else acc
   | _ => 0
 
 def buildChunkCSRWithFlagsLoop (addrs : @& Array Address) (consts : @& Array Ixon.Constant)
     (slotIds slotTags : @& Array UInt32) (mask : USize) (ownerOf : @& Array UInt32)
-    (i hi : Nat) (offs edges : Array UInt32) (flags : ByteArray) :
+    (i hi : USize) (offs edges : Array UInt32) (flags : ByteArray) :
     Array UInt32 × Array UInt32 × ByteArray :=
   if hlt : i < hi then
     let offs := offs.push edges.size.toUInt32
     let uid := i.toUInt32
-    if ho : i < ownerOf.size then
-      if ownerOf[i] == uid then
-        if hc : i < consts.size then
-          let c := consts[i]
-          let fl := constFlags c
-          let edges := pushChunkRefs addrs slotIds slotTags mask ownerOf uid c.refs 0 edges
+    if ho : i.toNat < ownerOf.size then
+      if ownerOf.uget i ho == uid then
+        if hc : i.toNat < consts.size then
+          let c := consts.uget i hc
+          let fl := constFlagsWith addrs consts slotIds slotTags mask ownerOf c
+          let edges := pushChunkRefs addrs slotIds slotTags mask ownerOf uid c.refs edges
           buildChunkCSRWithFlagsLoop addrs consts slotIds slotTags mask ownerOf (i + 1) hi
             offs edges (flags.push fl)
         else
@@ -815,17 +1444,23 @@ def buildChunkCSRWithFlagsLoop (addrs : @& Array Address) (consts : @& Array Ixo
         offs edges (flags.push 0)
   else
     (offs.push edges.size.toUInt32, edges, flags)
-termination_by hi - i
+termination_by hi.toNat - i.toNat
+decreasing_by
+  all_goals
+    rw [usize_toNat_add_one hlt]
+    have := USize.lt_iff_toNat_lt.mp hlt
+    omega
 
 def buildChunkCSRWithFlags (addrs : @& Array Address) (consts : @& Array Ixon.Constant)
     (slotIds slotTags : @& Array UInt32) (mask : USize) (ownerOf : @& Array UInt32)
     (lo hi : Nat) : Array UInt32 × Array UInt32 × ByteArray :=
   let len := hi - lo
-  buildChunkCSRWithFlagsLoop addrs consts slotIds slotTags mask ownerOf lo hi
+  buildChunkCSRWithFlagsLoop addrs consts slotIds slotTags mask ownerOf lo.toUSize hi.toUSize
     (Array.emptyWithCapacity (len + 1)) (Array.emptyWithCapacity (len * 32))
     (ByteArray.emptyWithCapacity len)
 
-/-- Tail-recursive iterative DFS stack drainer emitting dense `UInt32` node IDs. -/
+/-- Tail-recursive `USize`-indexed iterative DFS stack drainer emitting dense
+`UInt32` node IDs (zero `Nat` conversions on 5M+ edges). -/
 def dfsDrainStackIds
     (chunkOffs chunkEdges : @& Array (Array UInt32))
     (hasExtra : Bool) (extraAdj : @& Array (Array UInt32))
@@ -840,41 +1475,46 @@ def dfsDrainStackIds
       let stack := stack.pop
       if top >= (0x80000000 : UInt32) then
         let uid := top &&& (0x7FFFFFFF : UInt32)
-        let u := uid.toNat
-        if hu : u < state.size then
-          if state.get u hu != 2 then
-            let state := state.set u 2 hu
+        let uu := uid.toUSize
+        if hu : uu.toNat < state.size then
+          if state.uget uu hu != 2 then
+            let state := state.uset uu 2 hu
             dfsDrainStackIds chunkOffs chunkEdges hasExtra extraAdj fuel' state (out.push uid) stack
           else
             dfsDrainStackIds chunkOffs chunkEdges hasExtra extraAdj fuel' state out stack
         else
           dfsDrainStackIds chunkOffs chunkEdges hasExtra extraAdj fuel' state out stack
       else
-        let u := top.toNat
-        if hu : u < state.size then
-          if state.get u hu == 0 then
-            let state := state.set u 1 hu
+        let uu := top.toUSize
+        if hu : uu.toNat < state.size then
+          if state.uget uu hu == 0 then
+            let state := state.uset uu 1 hu
             let stack := stack.push (top ||| (0x80000000 : UInt32))
-            let ci := u >>> 12
+            let ci := uu >>> 12
             let stack :=
-              if hco : ci < chunkOffs.size then
-                if hce : ci < chunkEdges.size then
-                  let offs := chunkOffs[ci]
-                  let edges := chunkEdges[ci]
-                  let loc := u &&& 4095
-                  if hloc : loc + 1 < offs.size then
-                    let eLo := (offs[loc]'(by omega)).toNat
-                    let eHi := offs[loc + 1].toNat
-                    dfsPushEdges state edges eHi eLo stack
+              if hco : ci.toNat < chunkOffs.size then
+                if hce : ci.toNat < chunkEdges.size then
+                  let offs := chunkOffs.uget ci hco
+                  let edges := chunkEdges.uget ci hce
+                  let loc := uu &&& 4095
+                  let loc1 := loc + 1
+                  if hloc : loc1.toNat < offs.size then
+                    if hloc0 : loc.toNat < offs.size then
+                      let eLo := (offs.uget loc hloc0).toUSize
+                      let eHi := (offs.uget loc1 hloc).toUSize
+                      if hHi : eHi.toNat ≤ edges.size then
+                        dfsPushEdgesU state edges eHi eLo hHi stack
+                      else stack
+                    else stack
                   else stack
                 else stack
               else stack
             let stack :=
               if hasExtra then
-                if hex : u < extraAdj.size then
-                  let exDeps := extraAdj[u]
+                if hex : uu.toNat < extraAdj.size then
+                  let exDeps := extraAdj.uget uu hex
                   if exDeps.isEmpty then stack
-                  else dfsPushEdges state exDeps exDeps.size 0 stack
+                  else dfsPushEdgesU state exDeps exDeps.usize 0 (array_usize_toNat_le _) stack
                 else stack
               else stack
             dfsDrainStackIds chunkOffs chunkEdges hasExtra extraAdj fuel' state out stack
@@ -885,30 +1525,36 @@ def dfsDrainStackIds
     else
       (state, out, stack, fuel' + 1)
 
-def dfsRootChunkIds
+def dfsRootChunkIdsU
     (chunkOffs chunkEdges : @& Array (Array UInt32))
     (hasExtra : Bool) (extraAdj : @& Array (Array UInt32))
-    (rids : @& Array UInt32) (i : Nat)
+    (rids : @& Array UInt32) (hi i : USize) (hHi : hi.toNat ≤ rids.size)
     (fuel : Nat) (state : ByteArray) (out stack : Array UInt32) :
     ByteArray × Array UInt32 × Array UInt32 × Nat :=
-  if hi : i < rids.size then
-    let root := rids[i]
+  if hlt : i < hi then
+    have hltN : i.toNat < hi.toNat := USize.lt_iff_toNat_lt.mp hlt
+    let root := rids.uget i (Nat.lt_of_lt_of_le hltN hHi)
     if root == 0xFFFFFFFF then
-      dfsRootChunkIds chunkOffs chunkEdges hasExtra extraAdj rids (i + 1) fuel state out stack
+      dfsRootChunkIdsU chunkOffs chunkEdges hasExtra extraAdj rids hi (i + 1) hHi fuel state out stack
     else
-      let rn := root.toNat
-      if hr : rn < state.size then
-        if state.get rn hr == 2 then
-          dfsRootChunkIds chunkOffs chunkEdges hasExtra extraAdj rids (i + 1) fuel state out stack
+      let ru := root.toUSize
+      if hr : ru.toNat < state.size then
+        if state.uget ru hr == 2 then
+          dfsRootChunkIdsU chunkOffs chunkEdges hasExtra extraAdj rids hi (i + 1) hHi fuel state out stack
         else
           let (state, out, stack, fuel) :=
             dfsDrainStackIds chunkOffs chunkEdges hasExtra extraAdj fuel state out (stack.push root)
-          dfsRootChunkIds chunkOffs chunkEdges hasExtra extraAdj rids (i + 1) fuel state out stack
+          dfsRootChunkIdsU chunkOffs chunkEdges hasExtra extraAdj rids hi (i + 1) hHi fuel state out stack
       else
-        dfsRootChunkIds chunkOffs chunkEdges hasExtra extraAdj rids (i + 1) fuel state out stack
+        dfsRootChunkIdsU chunkOffs chunkEdges hasExtra extraAdj rids hi (i + 1) hHi fuel state out stack
   else
     (state, out, stack, fuel)
-termination_by rids.size - i
+termination_by hi.toNat - i.toNat
+decreasing_by
+  all_goals
+    rw [usize_toNat_add_one hlt]
+    have := USize.lt_iff_toNat_lt.mp hlt
+    omega
 
 def dfsRootChunksIds
     (chunkOffs chunkEdges : @& Array (Array UInt32))
@@ -917,114 +1563,157 @@ def dfsRootChunksIds
     (fuel : Nat) (state : ByteArray) (out stack : Array UInt32) :
     Array UInt32 :=
   if hci : ci < rootChunks.size then
+    let rc := rootChunks[ci]
     let (state, out, stack, fuel) :=
-      dfsRootChunkIds chunkOffs chunkEdges hasExtra extraAdj rootChunks[ci] 0 fuel state out stack
+      dfsRootChunkIdsU chunkOffs chunkEdges hasExtra extraAdj rc rc.usize 0 (array_usize_toNat_le _)
+        fuel state out stack
     dfsRootChunksIds chunkOffs chunkEdges hasExtra extraAdj rootChunks (ci + 1) fuel state out stack
   else out
 termination_by rootChunks.size - ci
 
-def maxHardEdges (hLevel : @& Array UInt32) (edges : @& Array UInt32)
-    (eHi ei : Nat) (acc : UInt32) : UInt32 :=
+def maxHardEdgesU (hLevel : @& Array UInt32) (edges : @& Array UInt32)
+    (eHi ei : USize) (hHi : eHi.toNat ≤ edges.size) (acc : UInt32) : UInt32 :=
   if hlt : ei < eHi then
-    if h : ei < edges.size then
-      let dn := edges[ei].toNat
-      let acc :=
-        if hd : dn < hLevel.size then
-          let lv := hLevel[dn]
-          if lv > acc then lv else acc
-        else acc
-      maxHardEdges hLevel edges eHi (ei + 1) acc
-    else acc
+    have hltN : ei.toNat < eHi.toNat := USize.lt_iff_toNat_lt.mp hlt
+    let du := (edges.uget ei (Nat.lt_of_lt_of_le hltN hHi)).toUSize
+    let acc :=
+      if hd : du.toNat < hLevel.size then
+        let lv := hLevel.uget du hd
+        if lv > acc then lv else acc
+      else acc
+    maxHardEdgesU hLevel edges eHi (ei + 1) hHi acc
   else acc
-termination_by eHi - ei
+termination_by eHi.toNat - ei.toNat
+decreasing_by
+  rw [usize_toNat_add_one hlt]
+  have := USize.lt_iff_toNat_lt.mp hlt
+  omega
 
-def maxSoftEdges (hLevel : @& Array UInt32) (flags : @& ByteArray)
-    (edges : @& Array UInt32) (eHi ei : Nat) (acc : UInt32) : UInt32 :=
+def maxSoftEdgesU (hLevel : @& Array UInt32) (flags : @& ByteArray)
+    (hFl : hLevel.size ≤ flags.size) (edges : @& Array UInt32)
+    (eHi ei : USize) (hHi : eHi.toNat ≤ edges.size) (acc : UInt32) : UInt32 :=
   if hlt : ei < eHi then
-    if h : ei < edges.size then
-      let dn := edges[ei].toNat
-      let acc :=
-        if hd : dn < hLevel.size then
-          let ind : UInt32 := if hf : dn < flags.size then (flags.get dn hf &&& 1).toUInt32 else 0
-          let lv := hLevel[dn] + ind
-          if lv > acc then lv else acc
-        else acc
-      maxSoftEdges hLevel flags edges eHi (ei + 1) acc
-    else acc
+    have hltN : ei.toNat < eHi.toNat := USize.lt_iff_toNat_lt.mp hlt
+    let du := (edges.uget ei (Nat.lt_of_lt_of_le hltN hHi)).toUSize
+    let acc :=
+      if hd : du.toNat < hLevel.size then
+        let ind : UInt32 := (flags.uget du (Nat.lt_of_lt_of_le hd hFl) &&& 1).toUInt32
+        let lv := hLevel.uget du hd + ind
+        if lv > acc then lv else acc
+      else acc
+    maxSoftEdgesU hLevel flags hFl edges eHi (ei + 1) hHi acc
   else acc
-termination_by eHi - ei
+termination_by eHi.toNat - ei.toNat
+decreasing_by
+  rw [usize_toNat_add_one hlt]
+  have := USize.lt_iff_toNat_lt.mp hlt
+  omega
 
-def computeHLevelsLoop (dfsIds : @& Array UInt32)
+def computeHLevelsLoopU (dfsIds : @& Array UInt32)
     (chunkOffs chunkEdges : @& Array (Array UInt32)) (flags : @& ByteArray)
     (hasExtra : Bool) (extraAdj : @& Array (Array UInt32))
-    (idx : Nat) (hLevel : Array UInt32) (maxLvl : UInt32) : Array UInt32 × UInt32 :=
-  if hi : idx < dfsIds.size then
-    let u := dfsIds[idx].toNat
-    let fl := if hf : u < flags.size then flags.get u hf else 0
-    let ci := u >>> 12
+    (hi idx : USize) (hHi : hi.toNat ≤ dfsIds.size)
+    (hLevel : Array UInt32) (hFl : hLevel.size ≤ flags.size) (maxLvl : UInt32) :
+    Array UInt32 × UInt32 :=
+  if hlt : idx < hi then
+    have hltN : idx.toNat < hi.toNat := USize.lt_iff_toNat_lt.mp hlt
+    let uu := (dfsIds.uget idx (Nat.lt_of_lt_of_le hltN hHi)).toUSize
+    let fl := if hf : uu.toNat < flags.size then flags.uget uu hf else 0
+    let ci := uu >>> 12
     let lvl : UInt32 :=
       if (fl &&& 2) != 0 then
         let acc :=
-          if hco : ci < chunkOffs.size then
-            if hce : ci < chunkEdges.size then
-              let offs := chunkOffs[ci]
-              let edges := chunkEdges[ci]
-              let loc := u &&& 4095
-              if hloc : loc + 1 < offs.size then
-                maxHardEdges hLevel edges offs[loc + 1].toNat (offs[loc]'(by omega)).toNat 0
+          if hco : ci.toNat < chunkOffs.size then
+            if hce : ci.toNat < chunkEdges.size then
+              let offs := chunkOffs.uget ci hco
+              let edges := chunkEdges.uget ci hce
+              let loc := uu &&& 4095
+              let loc1 := loc + 1
+              if hloc : loc1.toNat < offs.size then
+                if hloc0 : loc.toNat < offs.size then
+                  let eLo := (offs.uget loc hloc0).toUSize
+                  let eHi := (offs.uget loc1 hloc).toUSize
+                  if hE : eHi.toNat ≤ edges.size then
+                    maxHardEdgesU hLevel edges eHi eLo hE 0
+                  else 0
+                else 0
               else 0
             else 0
           else 0
         let acc :=
           if hasExtra then
-            if hex : u < extraAdj.size then
-              let exDeps := extraAdj[u]
-              if exDeps.isEmpty then acc else maxHardEdges hLevel exDeps exDeps.size 0 acc
+            if hex : uu.toNat < extraAdj.size then
+              let exDeps := extraAdj.uget uu hex
+              if exDeps.isEmpty then acc
+              else maxHardEdgesU hLevel exDeps exDeps.usize 0 (array_usize_toNat_le _) acc
             else acc
           else acc
         acc + 1
       else
         let acc :=
-          if hco : ci < chunkOffs.size then
-            if hce : ci < chunkEdges.size then
-              let offs := chunkOffs[ci]
-              let edges := chunkEdges[ci]
-              let loc := u &&& 4095
-              if hloc : loc + 1 < offs.size then
-                maxSoftEdges hLevel flags edges offs[loc + 1].toNat (offs[loc]'(by omega)).toNat 0
+          if hco : ci.toNat < chunkOffs.size then
+            if hce : ci.toNat < chunkEdges.size then
+              let offs := chunkOffs.uget ci hco
+              let edges := chunkEdges.uget ci hce
+              let loc := uu &&& 4095
+              let loc1 := loc + 1
+              if hloc : loc1.toNat < offs.size then
+                if hloc0 : loc.toNat < offs.size then
+                  let eLo := (offs.uget loc hloc0).toUSize
+                  let eHi := (offs.uget loc1 hloc).toUSize
+                  if hE : eHi.toNat ≤ edges.size then
+                    maxSoftEdgesU hLevel flags hFl edges eHi eLo hE 0
+                  else 0
+                else 0
               else 0
             else 0
           else 0
         let acc :=
           if hasExtra then
-            if hex : u < extraAdj.size then
-              let exDeps := extraAdj[u]
-              if exDeps.isEmpty then acc else maxSoftEdges hLevel flags exDeps exDeps.size 0 acc
+            if hex : uu.toNat < extraAdj.size then
+              let exDeps := extraAdj.uget uu hex
+              if exDeps.isEmpty then acc
+              else maxSoftEdgesU hLevel flags hFl exDeps exDeps.usize 0 (array_usize_toNat_le _) acc
             else acc
           else acc
         if acc == 0 then 1 else acc
-    let hLevel := if hu : u < hLevel.size then hLevel.set u lvl else hLevel
     let maxLvl := if lvl > maxLvl then lvl else maxLvl
-    computeHLevelsLoop dfsIds chunkOffs chunkEdges flags hasExtra extraAdj
-      (idx + 1) hLevel maxLvl
+    if hu : uu.toNat < hLevel.size then
+      let hLevel' := hLevel.uset uu lvl hu
+      have hFl' : hLevel'.size ≤ flags.size := by simpa [hLevel'] using hFl
+      computeHLevelsLoopU dfsIds chunkOffs chunkEdges flags hasExtra extraAdj
+        hi (idx + 1) hHi hLevel' hFl' maxLvl
+    else
+      computeHLevelsLoopU dfsIds chunkOffs chunkEdges flags hasExtra extraAdj
+        hi (idx + 1) hHi hLevel hFl maxLvl
   else (hLevel, maxLvl)
-termination_by dfsIds.size - idx
+termination_by hi.toNat - idx.toNat
+decreasing_by
+  all_goals
+    rw [usize_toNat_add_one hlt]
+    have := USize.lt_iff_toNat_lt.mp hlt
+    omega
 
-def countLevelsLoop (dfsIds hLevel : @& Array UInt32) (idx : Nat)
-    (counts : Array UInt32) : Array UInt32 :=
-  if hi : idx < dfsIds.size then
-    let u := dfsIds[idx].toNat
+def countLevelsLoopU (dfsIds hLevel : @& Array UInt32) (hi idx : USize)
+    (hHi : hi.toNat ≤ dfsIds.size) (counts : Array UInt32) : Array UInt32 :=
+  if hlt : idx < hi then
+    have hltN : idx.toNat < hi.toNat := USize.lt_iff_toNat_lt.mp hlt
+    let uu := (dfsIds.uget idx (Nat.lt_of_lt_of_le hltN hHi)).toUSize
     let counts :=
-      if hu : u < hLevel.size then
-        let lv := hLevel[u].toNat
-        if hl : lv < counts.size then
-          let cur := counts[lv]
-          counts.set lv (cur + 1)
+      if hu : uu.toNat < hLevel.size then
+        let lvu := (hLevel.uget uu hu).toUSize
+        if hl : lvu.toNat < counts.size then
+          let cur := counts.uget lvu hl
+          counts.uset lvu (cur + 1) hl
         else counts
       else counts
-    countLevelsLoop dfsIds hLevel (idx + 1) counts
+    countLevelsLoopU dfsIds hLevel hi (idx + 1) hHi counts
   else counts
-termination_by dfsIds.size - idx
+termination_by hi.toNat - idx.toNat
+decreasing_by
+  rw [usize_toNat_add_one hlt]
+  have := USize.lt_iff_toNat_lt.mp hlt
+  omega
 
 def prefixSumWithWavesLoop (i : Nat) (acc : UInt32) (counts : Array UInt32)
     (waveEnds : Array Nat) : Array UInt32 × Array Nat :=
@@ -1037,25 +1726,32 @@ def prefixSumWithWavesLoop (i : Nat) (acc : UInt32) (counts : Array UInt32)
   else (counts, waveEnds)
 termination_by counts.size - i
 
-def scatterLevelsLoop (addrs : @& Array Address) (dfsIds hLevel : @& Array UInt32)
-    (idx : Nat) (offsets : Array UInt32) (out : Array Address) : Array Address :=
-  if hi : idx < dfsIds.size then
-    let u := dfsIds[idx].toNat
-    if hu : u < hLevel.size then
-      let lv := hLevel[u].toNat
-      if hl : lv < offsets.size then
-        let cur := offsets[lv]
-        let pos := cur.toNat
-        let offsets := offsets.set lv (cur + 1)
+def scatterLevelsLoopU (addrs : @& Array Address) (dfsIds hLevel : @& Array UInt32)
+    (hi idx : USize) (hHi : hi.toNat ≤ dfsIds.size)
+    (offsets : Array UInt32) (out : Array Address) : Array Address :=
+  if hlt : idx < hi then
+    have hltN : idx.toNat < hi.toNat := USize.lt_iff_toNat_lt.mp hlt
+    let uu := (dfsIds.uget idx (Nat.lt_of_lt_of_le hltN hHi)).toUSize
+    if hu : uu.toNat < hLevel.size then
+      let lvu := (hLevel.uget uu hu).toUSize
+      if hl : lvu.toNat < offsets.size then
+        let cur := offsets.uget lvu hl
+        let posu := cur.toUSize
+        let offsets := offsets.uset lvu (cur + 1) hl
         let out :=
-          if hp : pos < out.size then
-            if ha : u < addrs.size then out.set pos addrs[u] else out
+          if hp : posu.toNat < out.size then
+            if ha : uu.toNat < addrs.size then out.uset posu (addrs.uget uu ha) hp else out
           else out
-        scatterLevelsLoop addrs dfsIds hLevel (idx + 1) offsets out
-      else scatterLevelsLoop addrs dfsIds hLevel (idx + 1) offsets out
-    else scatterLevelsLoop addrs dfsIds hLevel (idx + 1) offsets out
+        scatterLevelsLoopU addrs dfsIds hLevel hi (idx + 1) hHi offsets out
+      else scatterLevelsLoopU addrs dfsIds hLevel hi (idx + 1) hHi offsets out
+    else scatterLevelsLoopU addrs dfsIds hLevel hi (idx + 1) hHi offsets out
   else out
-termination_by dfsIds.size - idx
+termination_by hi.toNat - idx.toNat
+decreasing_by
+  all_goals
+    rw [usize_toNat_add_one hlt]
+    have := USize.lt_iff_toNat_lt.mp hlt
+    omega
 
 def topoDenseCoreWithWaves
     (par : (Unit → Array (Array UInt32) × Nat) →
@@ -1078,75 +1774,26 @@ def topoDenseCoreWithWaves
     consts := consts.push c
     let slot := (hashAddrSlot a).toUSize &&& mask
     let tag := hashAddrTag a
-    let (sIds, sTags) := insertSlotLoop slotIds slotTags mask idx tag slot tableSize
-    slotIds := sIds
-    slotTags := sTags
+    let es := findEmptySlot slotIds mask slot tableSize
+    if h1 : es.toNat < slotIds.size then
+      slotIds := slotIds.uset es idx h1
+    if h2 : es.toNat < slotTags.size then
+      slotTags := slotTags.uset es tag h2
     idx := idx + 1
-  let mut ownerOf := Array.emptyWithCapacity n
-  let mut hasBadOwner := false
-  for i in [0:n] do
-    let c := consts[i]!
-    if !isProjConst c then
-      ownerOf := ownerOf.push i.toUInt32
-    else
-      let oid := lookupAddrId addrs slotIds slotTags mask (owner addrs[i]! c)
-      if oid == 0xFFFFFFFF then
-        hasBadOwner := true
-        ownerOf := ownerOf.push 0xFFFFFFFF
-      else if isProjConst consts[oid.toNat]! then
-        hasBadOwner := true
-        ownerOf := ownerOf.push 0xFFFFFFFF
-      else
-        ownerOf := ownerOf.push oid
-  if hasBadOwner then
-    let ord := postorderSmall store extra (first ++ roots) cap
-    return (ord, #[ord.size])
+  let some ownerOf := buildOwnerOf addrs consts slotIds slotTags mask n
+    | let ord := postorderSmall store extra (first ++ roots) cap
+      return (ord, #[ord.size])
   let hasExtra := !extra.isEmpty
   let rootChunkSize : Nat := 8192
   let numRootChunks := (roots.size + rootChunkSize - 1) / rootChunkSize
   let numChunks := (n + 4095) / 4096
   let ((extraAdj, totalExtraEdges), rootChunks, chunks) := par
-    (fun _ => Id.run do
-      if !hasExtra then return ((#[] : Array (Array UInt32)), 0)
-      let mut exAdj : Array (Array UInt32) := Array.replicate n #[]
-      let mut totalEx : Nat := 0
-      let mut c1Key : Array Address := #[]
-      let mut c1Ids : Array UInt32 := #[]
-      let mut c2Key : Array Address := #[]
-      let mut c2Ids : Array UInt32 := #[]
-      for (a, ex) in extra do
-        let uid := lookupAddrId addrs slotIds slotTags mask a
-        if uid != 0xFFFFFFFF then
-          let u := uid.toNat
-          if ownerOf[u]! == uid && !ex.isEmpty then
-            let rawIds : Array UInt32 ← do
-              if !c1Key.isEmpty && ex == c1Key then
-                pure c1Ids
-              else if !c2Key.isEmpty && ex == c2Key then
-                pure c2Ids
-              else
-                let mut resolved := Array.emptyWithCapacity ex.size
-                for ref in ex do
-                  let tid := lookupAddrId addrs slotIds slotTags mask ref
-                  if tid != 0xFFFFFFFF then
-                    resolved := resolved.push ownerOf[tid.toNat]!
-                c2Key := c1Key; c2Ids := c1Ids
-                c1Key := ex; c1Ids := resolved
-                pure resolved
-            let deps :=
-              if arrayHasU32 rawIds uid 0 then
-                filterNeqU32 rawIds uid 0 (Array.emptyWithCapacity rawIds.size)
-              else rawIds
-            if !deps.isEmpty then
-              exAdj := exAdj.set! u deps
-              totalEx := totalEx + deps.size
-      return (exAdj, totalEx))
+    (fun _ => buildExtraAdj addrs slotIds slotTags mask ownerOf n extra)
     numRootChunks
     (fun rc =>
       let lo := rc * rootChunkSize
       let hi := Nat.min roots.size (lo + rootChunkSize)
-      buildRootChunkLoop addrs slotIds slotTags mask ownerOf roots lo hi
-        (Array.emptyWithCapacity (hi - lo)))
+      buildRootChunk addrs slotIds slotTags mask ownerOf roots lo hi)
     numChunks
     (fun c =>
       let lo := c * 4096
@@ -1161,27 +1808,30 @@ def topoDenseCoreWithWaves
     chunkEdges := chunkEdges.push edges
     flags := flags ++ fls
     totalCsrEdges := totalCsrEdges + edges.size
-  let firstIds :=
-    buildRootChunkLoop addrs slotIds slotTags mask ownerOf first 0 first.size
-      (Array.emptyWithCapacity first.size)
+  let firstIds := buildRootChunk addrs slotIds slotTags mask ownerOf first 0 first.size
   let fuel := first.size + roots.size + n + totalCsrEdges + totalExtraEdges + 1
   let (state, dfsPre, stack, fuel) :=
-    dfsRootChunkIds chunkOffs chunkEdges hasExtra extraAdj firstIds 0 fuel
-      (zeroByteArray n) (Array.emptyWithCapacity cap) (Array.emptyWithCapacity 4096)
+    dfsRootChunkIdsU chunkOffs chunkEdges hasExtra extraAdj firstIds firstIds.usize 0 (array_usize_toNat_le _)
+      fuel (zeroByteArray n) (Array.emptyWithCapacity cap) (Array.emptyWithCapacity 4096)
   let prefixEnd := dfsPre.size
   let dfsIds :=
     dfsRootChunksIds chunkOffs chunkEdges hasExtra extraAdj rootChunks 0 fuel
       state dfsPre stack
   if dfsIds.isEmpty then
     return (#[], #[])
+  let hLevel0 := Array.replicate n (0 : UInt32)
   let (hLevel, maxLvl) :=
-    computeHLevelsLoop dfsIds chunkOffs chunkEdges flags hasExtra extraAdj
-      prefixEnd (Array.replicate n 0) 0
+    if hFl : hLevel0.size ≤ flags.size then
+      computeHLevelsLoopU dfsIds chunkOffs chunkEdges flags hasExtra extraAdj
+        dfsIds.usize prefixEnd.toUSize (array_usize_toNat_le _) hLevel0 hFl 0
+    else (hLevel0, 0)
   let numLvls := maxLvl.toNat + 1
-  let counts := countLevelsLoop dfsIds hLevel 0 (Array.replicate numLvls 0)
+  let counts := countLevelsLoopU dfsIds hLevel dfsIds.usize 0 (array_usize_toNat_le _)
+    (Array.replicate numLvls 0)
   let (offsets, waveEnds) := prefixSumWithWavesLoop 0 0 counts (Array.emptyWithCapacity numLvls)
   let dflt := if h0 : 0 < addrs.size then addrs[0] else default
-  let out := scatterLevelsLoop addrs dfsIds hLevel 0 offsets (Array.replicate dfsIds.size dflt)
+  let out := scatterLevelsLoopU addrs dfsIds hLevel dfsIds.usize 0 (array_usize_toNat_le _)
+    offsets (Array.replicate dfsIds.size dflt)
   return (out, waveEnds)
 
 /-- Hard-weighted topological level order returning BOTH `(order, waveEnds)` in
@@ -1202,8 +1852,8 @@ def topoLevelOrderWithWaves (workers : Nat) (store : RecordStore)
 /-- Hard-weighted topological level order over table references and `extra`
 edges, replacing projections with their owners. `first` (and its dependency
 closure) is pinned to level `0`, and non-prefix nodes are stratified by
-`hLevel` (separating every inductive and `.letE`/`.prj` definition from all
-of its dependencies) with stable counting sort preserving DFS postorder within
+`hLevel` (separating every inductive and hard declaration from all of its
+dependencies) with stable counting sort preserving DFS postorder within
 each level. -/
 def topoLevelOrderWith (workers : Nat) (store : RecordStore)
     (extra : Std.HashMap Address (Array Address))

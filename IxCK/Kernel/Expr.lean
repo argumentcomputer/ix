@@ -861,7 +861,7 @@ private theorem toNat_satPred {x : UInt64} (_hx : x.toNat < 32768) :
     · have : x = 0 := by rw [← UInt64.toNat_inj]; simpa using hz
       simp [satPred, this, satRange]
     · have hz' : x ≠ 0 := by rw [Ne, ← UInt64.toNat_inj]; simpa using hz
-      simp only [satPred, beq_iff_eq, hne, hz', if_false, if_neg hs,
+      simp only [satPred, beq_iff_eq, hne, hz', ite_false, ite_eq_right hs,
         toNat_sub_one hz]
 
 @[simp] theorem bvarBRaw_bvar (i : Nat) :
@@ -1114,12 +1114,18 @@ implementation via kernel-checked `@[csimp]` theorems (`beq_eq_beqMemo`,
 `Init.Util`'s `withPtrEq` and `withPtrAddr`, whose pure definitions (`k ()`,
 `k 0`) are what the theorems reason about.
 
-The descent threads a single-word state (`BeqSt md`: `fail`, `empty`, a
-single inline pair `one`, or an open-addressed SoA table `FlatBeqTab md`)
-behind a `Squash` subtype carrying `s.ok = true ↔ a = b`.  Because `Squash`
-and `Subtype` are erased, every node returns the `BeqSt` directly without
-allocating a per-node result box, and recording entries in `FlatBeqTab`
-mutates four parallel arrays in place with zero per-entry heap allocation. -/
+The descent runs a single-pass unboxed-fuel direct fast path (`beqDirectFuel`)
+first — checking pointer identity (`withPtrEqDecEq`) and the single packed
+data word in registers with zero `BeqSt`, `withExcl`, `withAddr`, or `Squash`
+overhead — and hands off deeply branching DAGs to `beqGoX`.  `beqGoX` threads
+a single-word state (`BeqSt md`: `fail`, `empty`, a single inline pair `one`,
+or a Python-`dict` dense indexed open-addressed table `table`) behind a
+`Squash` subtype carrying `s.ok = true ↔ a = b`.  Because `Squash` and
+`Subtype` are erased, every node returns the `BeqSt` directly without
+allocating a per-node result box; `slots` stores pure unboxed fixnum indices
+(`0` = empty, `idx + 1` = dense index), `pas`/`pbs`/`fsts`/`snds` grow densely
+via `Array.push` with zero dummy `.bvar 0` padding, and rehashing rebuilds
+only `slots` without touching or copying `fsts`/`snds`. -/
 
 /-- `true` for the nodes whose comparison recurses.  Leaves (`bvar`, `sort`,
 `const`, `lit`) are decided directly and never enter the memo. -/
@@ -1192,82 +1198,203 @@ theorem usize_land_mask_lt {cap : Nat} (hpow : ∃ k, cap = 2 ^ k)
 theorem cap16_lt_usize : 16 < USize.size := by
   cases System.Platform.numBits_eq <;> simp [USize.size, *]
 
+theorem cap32_lt_usize : 32 < USize.size := by
+  cases System.Platform.numBits_eq <;> simp [USize.size, *]
+
 theorem usize_toNat_sub_one {x : USize} (h : x ≠ 0) : (x - 1).toNat = x.toNat - 1 := by
   have hpos : 0 < x.toNat := Nat.pos_of_ne_zero (fun hz => h (USize.toNat_inj.mp hz))
   have hle : (1 : USize) ≤ x := by
     rw [USize.le_iff_toNat_le, USize.toNat_one]; omega
   rw [USize.toNat_sub_of_le _ _ hle, USize.toNat_one]
 
-/-- Linear-probe the SoA address arrays for an empty slot (returns `idx` with
-`idx.toNat < pas.size`), or return `pas.size.toUSize` if `(paNat, pbNat)` is
-already stored or the probe budget is exhausted.  All arrays are borrowed and
-the return value is an unboxed `USize`, allowing `BeqSt.recordEq` to reuse
-its `BeqSt.table` object and mutate all four arrays in place with zero heap
-allocation. -/
-def findBeqSlot (pas pbs : @& Array Nat) (hsz1 : pbs.size = pas.size)
-    (hpow : ∃ k, pas.size = 2 ^ k) (hlt : pas.size < USize.size)
-    (mask : USize) (hmask : mask = (pas.size - 1).toUSize)
-    (paNat pbNat : @& Nat) (idx : USize) (hidx : idx.toNat < pas.size) (fuel : USize) :
-    USize :=
+theorem beq_dense_idx_lt {raw n cap : Nat}
+    (hbound : raw ≤ n) (hle : n ≤ cap) (hlt : cap < USize.size)
+    (hsu : raw.toUSize ≠ 0) :
+    (raw.toUSize - 1).toNat < n := by
+  have hlt' := hlt
+  simp only [USize.size] at hlt'
+  have hsu_nat : raw.toUSize.toNat = raw := by
+    rw [USize.toNat_ofNat', Nat.mod_eq_of_lt (by omega)]
+  rw [usize_toNat_sub_one hsu, hsu_nat]
+  have hpos : 0 < raw :=
+    Nat.pos_of_ne_zero (fun hz => hsu (USize.toNat_inj.mp (by rw [hsu_nat, hz]; rfl)))
+  omega
+
+theorem beq_uset_bound {slots : Array Nat} {n : Nat}
+    (hbound : ∀ (i : Nat) (h : i < slots.size), slots[i]'h ≤ n)
+    {slot : USize} (hslot : slot.toNat < slots.size)
+    {v m : Nat} (hv : v ≤ m) (hnm : n ≤ m) :
+    ∀ (i : Nat) (h : i < (slots.uset slot v hslot).size),
+      (slots.uset slot v hslot)[i]'h ≤ m := by
+  intro i h1
+  simp only [Array.uset]
+  by_cases hi : slot.toNat = i
+  · subst hi; simp [hv]
+  · have hi0 : i < slots.size := by simpa [Array.uset] using h1
+    simp only [Array.getElem_set, ite_eq_right hi]
+    have := hbound i hi0; omega
+
+theorem beq_push_heq {md : Mode} {fsts snds : Array (Expr md)}
+    (hsz : fsts.size = snds.size)
+    (heq : ∀ (i : Nat) (h1 : i < fsts.size) (h2 : i < snds.size), fsts[i] = snds[i])
+    {a b : Expr md} (hab : a = b) :
+    ∀ (i : Nat) (h1 : i < (fsts.push a).size) (h2 : i < (snds.push b).size),
+      (fsts.push a)[i]'h1 = (snds.push b)[i]'h2 := by
+  intro i h1 h2
+  simp only [Array.getElem_push]
+  by_cases hi : i < fsts.size
+  · have hi2 : i < snds.size := by omega
+    rw [dite_eq_left hi, dite_eq_left hi2]
+    exact heq i hi hi2
+  · have hi2 : ¬ i < snds.size := by omega
+    rw [dite_eq_right hi, dite_eq_right hi2]
+    exact hab
+
+/-- Linear-probe a pure-scalar `slots` array for an empty slot (`0`) during
+rehash, returning `slots.size.toUSize` if the probe budget is exhausted. -/
+def findEmptyBeqSlot (slots : @& Array Nat)
+    (hpow : ∃ k, slots.size = 2 ^ k) (hlt : slots.size < USize.size)
+    (mask : USize) (hmask : mask = (slots.size - 1).toUSize)
+    (idx : USize) (hidx : idx.toNat < slots.size) (fuel : USize) : USize :=
   if hf : fuel = 0 then
-    pas.size.toUSize
+    slots.size.toUSize
+  else if (slots.uget idx hidx).toUSize == 0 then
+    idx
   else
-    let k := pas.uget idx hidx
-    if k == 0 then idx
-    else if k == paNat && pbs.uget idx (hsz1 ▸ hidx) == pbNat then
-      pas.size.toUSize
-    else
-      let next := (idx + 1) &&& mask
-      have hnext : next.toNat < pas.size := by
-        dsimp only [next]; rw [hmask]; exact usize_land_mask_lt hpow hlt (idx + 1)
-      findBeqSlot pas pbs hsz1 hpow hlt mask hmask paNat pbNat next hnext (fuel - 1)
+    let next := (idx + 1) &&& mask
+    have hnext : next.toNat < slots.size := by
+      dsimp only [next]; rw [hmask]; exact usize_land_mask_lt hpow hlt (idx + 1)
+    findEmptyBeqSlot slots hpow hlt mask hmask next hnext (fuel - 1)
 termination_by fuel.toNat
 decreasing_by
   have hpos : 0 < fuel.toNat := Nat.pos_of_ne_zero (fun hz => hf (USize.toNat_inj.mp hz))
   rw [usize_toNat_sub_one hf]
   omega
 
-/-- Linear-probe the SoA arrays for `(paNat, pbNat)` and validate a match by
-pointer identity (`ptrDecStruct`). -/
+/-- Pure-scalar slot-only rehash loop over the dense address arrays `pas`/`pbs`.
+Never reads, copies, or touches `fsts`/`snds`. -/
+def rehashBeqSlotsGo (pas pbs : @& Array Nat)
+    (hsz1 : pbs.size = pas.size) (hltP : pas.size < USize.size)
+    (newCap : Nat) (hpow : ∃ k, newCap = 2 ^ k) (hlt : newCap < USize.size)
+    (newMask : USize) (hmask : newMask = (newCap - 1).toUSize)
+    (d : USize) (dst : Array Nat) (hdst : dst.size = newCap)
+    (hbound : ∀ (i : Nat) (h : i < dst.size), dst[i]'h ≤ pas.size) :
+    { a : Array Nat // a.size = newCap ∧ ∀ (i : Nat) (h : i < a.size), a[i]'h ≤ pas.size } :=
+  if hd : d.toNat < pas.size then
+    let pa := (pas.uget d hd).toUSize
+    let pb := (pbs.uget d (hsz1 ▸ hd)).toUSize
+    let slot := beqSlot pa pb newMask
+    have hpowD : ∃ k, dst.size = 2 ^ k := hdst.symm ▸ hpow
+    have hltD : dst.size < USize.size := hdst.symm ▸ hlt
+    have hmaskD : newMask = (dst.size - 1).toUSize := by rw [hdst]; exact hmask
+    have hslot : slot.toNat < dst.size := by
+      dsimp only [slot]; rw [hmaskD]; exact usize_land_mask_lt hpowD hltD _
+    let pos := findEmptyBeqSlot dst hpowD hltD newMask hmaskD slot hslot dst.size.toUSize
+    let d1 := d + 1
+    have hd1 : d1.toNat = d.toNat + 1 := by
+      have hlt' := hltP
+      simp only [USize.size] at hlt'
+      dsimp only [d1]
+      rw [USize.toNat_add, USize.toNat_one, Nat.mod_eq_of_lt (by omega)]
+    if hpos : pos.toNat < dst.size then
+      let dst' := dst.uset pos d1.toNat hpos
+      rehashBeqSlotsGo pas pbs hsz1 hltP newCap hpow hlt newMask hmask d1 dst'
+        (by simp [dst', hdst]) (beq_uset_bound hbound hpos (by omega) (Nat.le_refl _))
+    else
+      rehashBeqSlotsGo pas pbs hsz1 hltP newCap hpow hlt newMask hmask d1 dst hdst hbound
+  else
+    ⟨dst, hdst, hbound⟩
+termination_by pas.size - d.toNat
+decreasing_by
+  all_goals
+    have hlt' := hltP
+    simp only [USize.size] at hlt'
+    have hinc : (d + 1).toNat = d.toNat + 1 := by
+      rw [USize.toNat_add, USize.toNat_one, Nat.mod_eq_of_lt (by omega)]
+    omega
+
+/-- Linear-probe the dense-indexed `slots` array for an empty slot (returns
+`idx` with `idx.toNat < slots.size`), or return `slots.size.toUSize` if
+`(pa, pb)` is already stored or the probe budget is exhausted.  All arrays are
+borrowed and the return value is an unboxed `USize`, allowing `BeqSt.recordEq`
+to reuse its `BeqSt.table` object and update in place with zero heap allocation. -/
+def findBeqSlot (slots pas pbs : @& Array Nat)
+    (hsz1 : pbs.size = pas.size)
+    (hpow : ∃ k, slots.size = 2 ^ k) (hlt : slots.size < USize.size)
+    (hle : pas.size ≤ slots.size)
+    (hbound : ∀ (i : Nat) (h : i < slots.size), slots[i]'h ≤ pas.size)
+    (mask : USize) (hmask : mask = (slots.size - 1).toUSize)
+    (pa pb : USize) (idx : USize) (hidx : idx.toNat < slots.size) (fuel : USize) :
+    USize :=
+  if hf : fuel = 0 then
+    slots.size.toUSize
+  else
+    let raw := slots.uget idx hidx
+    let su := raw.toUSize
+    if hsu : su = 0 then idx
+    else
+      let d := su - 1
+      have hd : d.toNat < pas.size := beq_dense_idx_lt (hbound idx.toNat hidx) hle hlt hsu
+      if (pas.uget d hd).toUSize == pa && (pbs.uget d (hsz1 ▸ hd)).toUSize == pb then
+        slots.size.toUSize
+      else
+        let next := (idx + 1) &&& mask
+        have hnext : next.toNat < slots.size := by
+          dsimp only [next]; rw [hmask]; exact usize_land_mask_lt hpow hlt (idx + 1)
+        findBeqSlot slots pas pbs hsz1 hpow hlt hle hbound mask hmask pa pb next hnext (fuel - 1)
+termination_by fuel.toNat
+decreasing_by
+  have hpos : 0 < fuel.toNat := Nat.pos_of_ne_zero (fun hz => hf (USize.toNat_inj.mp hz))
+  rw [usize_toNat_sub_one hf]
+  omega
+
+/-- Linear-probe the dense-indexed `slots` array for `(pa, pb)` and validate a
+match by pointer identity (`ptrDecStruct`). -/
 @[specialize md]
 def probeBeqLoop {md : Mode}
-    (pas pbs : @& Array Nat) (fsts snds : @& Array (Expr md))
+    (slots pas pbs : @& Array Nat) (fsts snds : @& Array (Expr md))
     (hsz1 : pbs.size = pas.size) (hsz2 : fsts.size = pas.size) (hsz3 : snds.size = pas.size)
-    (hpow : ∃ k, pas.size = 2 ^ k) (hlt : pas.size < USize.size)
+    (hpow : ∃ k, slots.size = 2 ^ k) (hlt : slots.size < USize.size)
+    (hle : pas.size ≤ slots.size)
+    (hbound : ∀ (i : Nat) (h : i < slots.size), slots[i]'h ≤ pas.size)
     (heq : ∀ (i : Nat) (h1 : i < fsts.size) (h2 : i < snds.size), fsts[i] = snds[i])
-    (mask : USize) (hmask : mask = (pas.size - 1).toUSize)
-    (paNat pbNat : @& Nat) (a b : @& Expr md)
-    (idx : USize) (hidx : idx.toNat < pas.size) (fuel : USize) :
+    (mask : USize) (hmask : mask = (slots.size - 1).toUSize)
+    (pa pb : USize) (a b : @& Expr md)
+    (idx : USize) (hidx : idx.toNat < slots.size) (fuel : USize) :
     { h : Bool // h = true → a = b } :=
   if hf : fuel = 0 then
     ⟨false, fun h => Bool.noConfusion h⟩
   else
-    let k := pas.uget idx hidx
-    if k == 0 then
+    let raw := slots.uget idx hidx
+    let su := raw.toUSize
+    if hsu : su = 0 then
       ⟨false, fun h => Bool.noConfusion h⟩
-    else if k == paNat then
-      if pbs.uget idx (hsz1 ▸ hidx) == pbNat then
-        let hf1 : idx.toNat < fsts.size := hsz2 ▸ hidx
-        let hs1 : idx.toNat < snds.size := hsz3 ▸ hidx
-        match ptrDecStruct (fsts.uget idx hf1) a, ptrDecStruct (snds.uget idx hs1) b with
-        | isTrue h1, isTrue h2 =>
-          ⟨true, fun _ => by
-            change fsts[idx.toNat]'hf1 = a at h1
-            change snds[idx.toNat]'hs1 = b at h2
-            exact h1 ▸ h2 ▸ heq idx.toNat hf1 hs1⟩
-        | _, _ => ⟨false, fun h => Bool.noConfusion h⟩
+    else
+      let d := su - 1
+      have hd : d.toNat < pas.size := beq_dense_idx_lt (hbound idx.toNat hidx) hle hlt hsu
+      if (pas.uget d hd).toUSize == pa then
+        if (pbs.uget d (hsz1 ▸ hd)).toUSize == pb then
+          let hf1 : d.toNat < fsts.size := hsz2 ▸ hd
+          let hs1 : d.toNat < snds.size := hsz3 ▸ hd
+          match ptrDecStruct (fsts.uget d hf1) a, ptrDecStruct (snds.uget d hs1) b with
+          | isTrue h1, isTrue h2 =>
+            ⟨true, fun _ => by
+              change fsts[d.toNat]'hf1 = a at h1
+              change snds[d.toNat]'hs1 = b at h2
+              exact h1 ▸ h2 ▸ heq d.toNat hf1 hs1⟩
+          | _, _ => ⟨false, fun h => Bool.noConfusion h⟩
+        else
+          let next := (idx + 1) &&& mask
+          have hnext : next.toNat < slots.size := by
+            dsimp only [next]; rw [hmask]; exact usize_land_mask_lt hpow hlt (idx + 1)
+          probeBeqLoop slots pas pbs fsts snds hsz1 hsz2 hsz3 hpow hlt hle hbound heq mask hmask
+            pa pb a b next hnext (fuel - 1)
       else
         let next := (idx + 1) &&& mask
-        have hnext : next.toNat < pas.size := by
+        have hnext : next.toNat < slots.size := by
           dsimp only [next]; rw [hmask]; exact usize_land_mask_lt hpow hlt (idx + 1)
-        probeBeqLoop pas pbs fsts snds hsz1 hsz2 hsz3 hpow hlt heq mask hmask
-          paNat pbNat a b next hnext (fuel - 1)
-    else
-      let next := (idx + 1) &&& mask
-      have hnext : next.toNat < pas.size := by
-        dsimp only [next]; rw [hmask]; exact usize_land_mask_lt hpow hlt (idx + 1)
-      probeBeqLoop pas pbs fsts snds hsz1 hsz2 hsz3 hpow hlt heq mask hmask
-        paNat pbNat a b next hnext (fuel - 1)
+        probeBeqLoop slots pas pbs fsts snds hsz1 hsz2 hsz3 hpow hlt hle hbound heq mask hmask
+          pa pb a b next hnext (fuel - 1)
 termination_by fuel.toNat
 decreasing_by
   all_goals
@@ -1287,17 +1414,19 @@ per-node result wrappers. -/
 /-- The state the descent threads, verdict and memo in one word: `fail` once
 a pair proved unequal, `empty` before the first recorded pair, `one` for a
 single recorded shared pair (avoiding array allocation on small DAGs), and
-`table` storing four flat SoA arrays directly in the constructor (zero
-intermediate table wrapper, zero `EqPair`/`AssocList.cons` allocation, and
-in-place `reset`/`reuse` updates on insert). -/
+`table` storing a Python-`dict` dense indexed open-addressed table directly in
+the constructor: `slots` holds pure unboxed scalar indices (`0` = empty,
+`idx + 1` = dense index `< pas.size`), while `pas`/`pbs`/`fsts`/`snds` are
+dense `Array.push` arrays with zero dummy `.bvar 0` padding. -/
 inductive BeqSt (md : Mode) where
   | fail
   | empty
   | one (pa pb : USize) (fst snd : Expr md) (eq : fst = snd)
-  | table (pas pbs : Array Nat) (fsts snds : Array (Expr md)) (size : Nat)
+  | table (slots pas pbs : Array Nat) (fsts snds : Array (Expr md))
       (hsz1 : pbs.size = pas.size) (hsz2 : fsts.size = pas.size)
-      (hsz3 : snds.size = pas.size) (hpow : ∃ k, pas.size = 2 ^ k)
-      (hlt : pas.size < USize.size)
+      (hsz3 : snds.size = pas.size) (hpow : ∃ k, slots.size = 2 ^ k)
+      (hlt : slots.size < USize.size) (hle : pas.size ≤ slots.size)
+      (hbound : ∀ (i : Nat) (h : i < slots.size), slots[i]'h ≤ pas.size)
       (heq : ∀ (i : Nat) (h1 : i < fsts.size) (h2 : i < snds.size), fsts[i] = snds[i])
 
 /-- Is the comparison still going (no unequal pair found)? -/
@@ -1307,11 +1436,11 @@ inductive BeqSt (md : Mode) where
 
 def BeqSt.mkEmptyTable {md : Mode} (cap : Nat)
     (hpow : ∃ k, cap = 2 ^ k) (hlt : cap < USize.size) : BeqSt md :=
-  let dflt : Expr md := .bvar 0
-  .table (Array.replicate cap 0) (Array.replicate cap 0)
-    (Array.replicate cap dflt) (Array.replicate cap dflt)
-    0 (by simp) (by simp) (by simp) (by simpa using hpow) (by simpa using hlt)
-    (by intro i h1 h2; simp)
+  .table (Array.replicate cap 0)
+    (Array.emptyWithCapacity 16) (Array.emptyWithCapacity 16)
+    (Array.emptyWithCapacity 16) (Array.emptyWithCapacity 16)
+    (by simp) (by simp) (by simp) (by simpa using hpow) (by simpa using hlt)
+    (by simp) (by intro i h; simp) (by intro i h1 _; simp at h1)
 
 theorem BeqSt.mkEmptyTable_ok {md : Mode} (cap : Nat)
     (hpow : ∃ k, cap = 2 ^ k) (hlt : cap < USize.size) :
@@ -1319,128 +1448,90 @@ theorem BeqSt.mkEmptyTable_ok {md : Mode} (cap : Nat)
 
 @[inline, specialize md]
 def BeqSt.insertTableNoGrow {md : Mode} (st : BeqSt md)
-    (pa pb : USize) (paNat pbNat : @& Nat) (a b : @& Expr md) (hab : a = b) : BeqSt md :=
+    (pa pb : USize) (a b : @& Expr md) (hab : a = b) : BeqSt md :=
   match st with
-  | .table pas pbs fsts snds size hsz1 hsz2 hsz3 hpow hlt heq =>
-    let mask := (pas.size - 1).toUSize
-    let idx := beqSlot pa pb mask
-    have hidx : idx.toNat < pas.size := usize_land_mask_lt hpow hlt _
-    let slot := findBeqSlot pas pbs hsz1 hpow hlt mask rfl paNat pbNat idx hidx pas.size.toUSize
-    if hslot : slot.toNat < pas.size then
-      let pas' := pas.uset slot paNat hslot
-      let pbs' := pbs.uset slot pbNat (hsz1 ▸ hslot)
-      let fsts' := fsts.uset slot a (hsz2 ▸ hslot)
-      let snds' := snds.uset slot b (hsz3 ▸ hslot)
-      .table pas' pbs' fsts' snds' (size + 1)
-        (by simp [pas', pbs', hsz1])
-        (by simp [pas', fsts', hsz2])
-        (by simp [pas', snds', hsz3])
-        (by simpa [pas'] using hpow)
-        (by simpa [pas'] using hlt)
-        (by
-          intro i h1 h2
-          simp only [fsts', snds', Array.uset]
-          by_cases hi : slot.toNat = i
-          · subst hi; simp [hab]
-          · simp [Array.getElem_set, hi]
-            exact heq i (by simpa [fsts'] using h1) (by simpa [snds'] using h2))
+  | .table slots pas pbs fsts snds hsz1 hsz2 hsz3 hpow hlt hle hbound heq =>
+    if hroom : pas.size < slots.size then
+      let mask := (slots.size - 1).toUSize
+      let idx := beqSlot pa pb mask
+      have hidx : idx.toNat < slots.size := usize_land_mask_lt hpow hlt _
+      let slot := findBeqSlot slots pas pbs hsz1 hpow hlt hle hbound mask rfl pa pb idx hidx slots.size.toUSize
+      if hslot : slot.toNat < slots.size then
+        let newSlotVal := pas.size + 1
+        let slots' := slots.uset slot newSlotVal hslot
+        let pas' := pas.push pa.toNat
+        let pbs' := pbs.push pb.toNat
+        let fsts' := fsts.push a
+        let snds' := snds.push b
+        .table slots' pas' pbs' fsts' snds'
+          (by simp [pas', pbs', hsz1])
+          (by simp [pas', fsts', hsz2])
+          (by simp [pas', snds', hsz3])
+          (by simpa [slots'] using hpow)
+          (by simpa [slots'] using hlt)
+          (by simp [pas', slots']; omega)
+          (by
+            dsimp only [pas']
+            rw [Array.size_push]
+            exact beq_uset_bound hbound hslot (Nat.le_refl (pas.size + 1)) (Nat.le_succ pas.size))
+          (beq_push_heq (by rw [hsz2, hsz3]) heq hab)
+      else
+        .table slots pas pbs fsts snds hsz1 hsz2 hsz3 hpow hlt hle hbound heq
     else
-      .table pas pbs fsts snds size hsz1 hsz2 hsz3 hpow hlt heq
+      .table slots pas pbs fsts snds hsz1 hsz2 hsz3 hpow hlt hle hbound heq
   | other => other
 
 theorem BeqSt.insertTableNoGrow_ok {md : Mode} (st : BeqSt md)
-    (hok : st.ok = true) (pa pb : USize) (paNat pbNat : Nat)
+    (hok : st.ok = true) (pa pb : USize)
     (a b : Expr md) (hab : a = b) :
-    (st.insertTableNoGrow pa pb paNat pbNat a b hab).ok = true := by
+    (st.insertTableNoGrow pa pb a b hab).ok = true := by
   cases st with
   | fail => cases hok
   | empty | one _ _ _ _ _ => rfl
-  | table _ _ _ _ _ _ _ _ _ _ _ =>
+  | table _ _ _ _ _ _ _ _ _ _ _ _ _ =>
     simp only [BeqSt.insertTableNoGrow]
-    split <;> rfl
-
-@[specialize md]
-def BeqSt.rehashLoop {md : Mode}
-    (oldPas oldPbs : @& Array Nat) (oldFsts oldSnds : @& Array (Expr md))
-    (hsz1 : oldPbs.size = oldPas.size) (hsz2 : oldFsts.size = oldPas.size)
-    (hsz3 : oldSnds.size = oldPas.size) (hlt : oldPas.size < USize.size)
-    (heq : ∀ (i : Nat) (h1 : i < oldFsts.size) (h2 : i < oldSnds.size), oldFsts[i] = oldSnds[i])
-    (i : USize) (acc : BeqSt md) : BeqSt md :=
-  if hi : i.toNat < oldPas.size then
-    let paNat := oldPas.uget i hi
-    let acc' :=
-      if paNat == 0 then acc
-      else
-        let pbNat := oldPbs.uget i (hsz1 ▸ hi)
-        let hf1 : i.toNat < oldFsts.size := hsz2 ▸ hi
-        let hs1 : i.toNat < oldSnds.size := hsz3 ▸ hi
-        let a := oldFsts.uget i hf1
-        let b := oldSnds.uget i hs1
-        acc.insertTableNoGrow paNat.toUSize pbNat.toUSize paNat pbNat a b (heq i.toNat hf1 hs1)
-    BeqSt.rehashLoop oldPas oldPbs oldFsts oldSnds hsz1 hsz2 hsz3 hlt heq (i + 1) acc'
-  else acc
-termination_by oldPas.size - i.toNat
-decreasing_by
-  have hlt' := hlt
-  simp only [USize.size] at hlt'
-  have hinc : (i + 1).toNat = i.toNat + 1 := by
-    rw [USize.toNat_add, USize.toNat_one, Nat.mod_eq_of_lt (by omega)]
-  omega
-
-theorem BeqSt.rehashLoop_ok {md : Mode}
-    (oldPas oldPbs : Array Nat) (oldFsts oldSnds : Array (Expr md))
-    (hsz1 : oldPbs.size = oldPas.size) (hsz2 : oldFsts.size = oldPas.size)
-    (hsz3 : oldSnds.size = oldPas.size) (hlt : oldPas.size < USize.size)
-    (heq : ∀ (i : Nat) (h1 : i < oldFsts.size) (h2 : i < oldSnds.size), oldFsts[i] = oldSnds[i])
-    (i : USize) (acc : BeqSt md) (hok : acc.ok = true) :
-    (BeqSt.rehashLoop oldPas oldPbs oldFsts oldSnds hsz1 hsz2 hsz3 hlt heq i acc).ok = true := by
-  unfold BeqSt.rehashLoop
-  split
-  · next hi =>
-    apply BeqSt.rehashLoop_ok
     split
-    · exact hok
-    · exact BeqSt.insertTableNoGrow_ok _ hok ..
-  · exact hok
-termination_by oldPas.size - i.toNat
-decreasing_by
-  have hlt' := hlt
-  simp only [USize.size] at hlt'
-  have hinc : (i + 1).toNat = i.toNat + 1 := by
-    rw [USize.toNat_add, USize.toNat_one, Nat.mod_eq_of_lt (by omega)]
-  omega
+    · split <;> rfl
+    · rfl
 
 @[noinline, specialize md]
 def BeqSt.growAndInsert {md : Mode}
-    (pas pbs : Array Nat) (fsts snds : Array (Expr md)) (size : Nat)
+    (slots pas pbs : Array Nat) (fsts snds : Array (Expr md))
     (hsz1 : pbs.size = pas.size) (hsz2 : fsts.size = pas.size)
-    (hsz3 : snds.size = pas.size) (hpow : ∃ k, pas.size = 2 ^ k)
-    (hlt : pas.size < USize.size)
+    (hsz3 : snds.size = pas.size) (hpow : ∃ k, slots.size = 2 ^ k)
+    (hlt : slots.size < USize.size) (hle : pas.size ≤ slots.size)
+    (hbound : ∀ (i : Nat) (h : i < slots.size), slots[i]'h ≤ pas.size)
     (heq : ∀ (i : Nat) (h1 : i < fsts.size) (h2 : i < snds.size), fsts[i] = snds[i])
     (pa pb : USize) (a b : @& Expr md) (hab : a = b) : BeqSt md :=
-  let grown :=
-    if hlt2 : pas.size * 2 < USize.size then
-      let hpow2 : ∃ k, pas.size * 2 = 2 ^ k := by
-        obtain ⟨k, hk⟩ := hpow
-        exact ⟨k + 1, by rw [hk, Nat.pow_succ]⟩
-      let fresh := BeqSt.mkEmptyTable (pas.size * 2) hpow2 hlt2
-      BeqSt.rehashLoop pas pbs fsts snds hsz1 hsz2 hsz3 hlt heq 0 fresh
-    else
-      .table pas pbs fsts snds size hsz1 hsz2 hsz3 hpow hlt heq
-  grown.insertTableNoGrow pa pb pa.toNat pb.toNat a b hab
+  if hlt2 : slots.size * 2 < USize.size then
+    have hpos : 0 < slots.size := by
+      obtain ⟨k, hk⟩ := hpow; rw [hk]; exact Nat.two_pow_pos k
+    have hpow2 : ∃ k, slots.size * 2 = 2 ^ k := by
+      obtain ⟨k, hk⟩ := hpow; exact ⟨k + 1, by rw [hk, Nat.pow_succ]⟩
+    let newCap := slots.size * 2
+    let newMask := (newCap - 1).toUSize
+    let newSlots := rehashBeqSlotsGo pas pbs hsz1 (Nat.lt_of_le_of_lt hle hlt)
+      newCap hpow2 hlt2 newMask rfl 0 (Array.replicate newCap 0) Array.size_replicate
+      (fun _ _ => by simp)
+    let t : BeqSt md := .table newSlots.1 pas pbs fsts snds
+      hsz1 hsz2 hsz3 (newSlots.2.1.symm ▸ hpow2) (newSlots.2.1.symm ▸ hlt2)
+      (by rw [newSlots.2.1]; omega) newSlots.2.2 heq
+    t.insertTableNoGrow pa pb a b hab
+  else
+    .table slots pas pbs fsts snds hsz1 hsz2 hsz3 hpow hlt hle hbound heq
 
 theorem BeqSt.growAndInsert_ok {md : Mode}
-    (pas pbs : Array Nat) (fsts snds : Array (Expr md)) (size : Nat)
+    (slots pas pbs : Array Nat) (fsts snds : Array (Expr md))
     (hsz1 : pbs.size = pas.size) (hsz2 : fsts.size = pas.size)
-    (hsz3 : snds.size = pas.size) (hpow : ∃ k, pas.size = 2 ^ k)
-    (hlt : pas.size < USize.size)
+    (hsz3 : snds.size = pas.size) (hpow : ∃ k, slots.size = 2 ^ k)
+    (hlt : slots.size < USize.size) (hle : pas.size ≤ slots.size)
+    (hbound : ∀ (i : Nat) (h : i < slots.size), slots[i]'h ≤ pas.size)
     (heq : ∀ (i : Nat) (h1 : i < fsts.size) (h2 : i < snds.size), fsts[i] = snds[i])
     (pa pb : USize) (a b : Expr md) (hab : a = b) :
-    (BeqSt.growAndInsert pas pbs fsts snds size hsz1 hsz2 hsz3 hpow hlt heq pa pb a b hab).ok = true := by
+    (BeqSt.growAndInsert slots pas pbs fsts snds hsz1 hsz2 hsz3 hpow hlt hle hbound heq pa pb a b hab).ok = true := by
   unfold BeqSt.growAndInsert
-  apply BeqSt.insertTableNoGrow_ok
   split
-  · exact BeqSt.rehashLoop_ok _ _ _ _ _ _ _ _ _ _ _ (BeqSt.mkEmptyTable_ok ..)
+  · exact BeqSt.insertTableNoGrow_ok _ rfl ..
   · rfl
 
 /-- Probe the memo state for `(pa, pb)` / `(a, b)`.  Not inlined, with all
@@ -1455,86 +1546,78 @@ def probeHitSt {md : Mode} (st : @& BeqSt md) (pa pb : USize) (a b : @& Expr md)
       | isTrue ha, isTrue hb => ⟨true, fun _ => ha ▸ hb ▸ h1⟩
       | _, _ => ⟨false, fun h => Bool.noConfusion h⟩
     else ⟨false, fun h => Bool.noConfusion h⟩
-  | .table pas pbs fsts snds _ hsz1 hsz2 hsz3 hpow hlt heq =>
-    if pa == 0 then ⟨false, fun h => Bool.noConfusion h⟩
-    else
-      let mask := (pas.size - 1).toUSize
-      let idx := beqSlot pa pb mask
-      have hidx : idx.toNat < pas.size := usize_land_mask_lt hpow hlt _
-      probeBeqLoop pas pbs fsts snds hsz1 hsz2 hsz3 hpow hlt heq mask rfl
-        pa.toNat pb.toNat a b idx hidx pas.size.toUSize
+  | .table slots pas pbs fsts snds hsz1 hsz2 hsz3 hpow hlt hle hbound heq =>
+    let mask := (slots.size - 1).toUSize
+    let idx := beqSlot pa pb mask
+    have hidx : idx.toNat < slots.size := usize_land_mask_lt hpow hlt _
+    probeBeqLoop slots pas pbs fsts snds hsz1 hsz2 hsz3 hpow hlt hle hbound heq mask rfl
+      pa pb a b idx hidx slots.size.toUSize
   | _ => ⟨false, fun h => Bool.noConfusion h⟩
 
 /-- Record a proved-equal shared pair into the memo state from borrowed
 expression arguments.  Not inlined so `beqGoX` keeps its parameters borrowed.
 On the common `.table` non-growing path, `findBeqSlot` runs borrowed and the
-four `uset`s plus `.table` reconstruction reuse both the arrays and the
-`BeqSt.table` constructor in place with zero heap allocation. -/
+slot `uset` plus dense `Array.push`es and `.table` reconstruction reuse the
+arrays and constructor in place with zero heap allocation. -/
 @[noinline, specialize md]
 def BeqSt.recordEq {md : Mode} (st : BeqSt md) (a b : @& Expr md)
     (pa pb : USize) (h : a = b) : BeqSt md :=
-  if pa == 0 then
-    match st with
-    | .fail => .empty
-    | other => other
-  else
-    match st with
-    | .table pas pbs fsts snds size hsz1 hsz2 hsz3 hpow hlt heq =>
-      if (size + 1) * 2 > pas.size then
-        BeqSt.growAndInsert pas pbs fsts snds size hsz1 hsz2 hsz3 hpow hlt heq pa pb a b h
+  match st with
+  | .table slots pas pbs fsts snds hsz1 hsz2 hsz3 hpow hlt hle hbound heq =>
+    if hgrow : (pas.size + 1) * 2 > slots.size then
+      BeqSt.growAndInsert slots pas pbs fsts snds hsz1 hsz2 hsz3 hpow hlt hle hbound heq pa pb a b h
+    else
+      have hpos : 0 < slots.size := by
+        obtain ⟨k, hk⟩ := hpow; rw [hk]; exact Nat.two_pow_pos k
+      let mask := (slots.size - 1).toUSize
+      let idx := beqSlot pa pb mask
+      have hidx : idx.toNat < slots.size := usize_land_mask_lt hpow hlt _
+      let slot := findBeqSlot slots pas pbs hsz1 hpow hlt hle hbound mask rfl pa pb idx hidx slots.size.toUSize
+      if hslot : slot.toNat < slots.size then
+        let newSlotVal := pas.size + 1
+        let slots' := slots.uset slot newSlotVal hslot
+        let pas' := pas.push pa.toNat
+        let pbs' := pbs.push pb.toNat
+        let fsts' := fsts.push a
+        let snds' := snds.push b
+        .table slots' pas' pbs' fsts' snds'
+          (by simp [pas', pbs', hsz1])
+          (by simp [pas', fsts', hsz2])
+          (by simp [pas', snds', hsz3])
+          (by simpa [slots'] using hpow)
+          (by simpa [slots'] using hlt)
+          (by simp [pas', slots']; omega)
+          (by
+            dsimp only [pas']
+            rw [Array.size_push]
+            exact beq_uset_bound hbound hslot (Nat.le_refl (pas.size + 1)) (Nat.le_succ pas.size))
+          (beq_push_heq (by rw [hsz2, hsz3]) heq h)
       else
-        let mask := (pas.size - 1).toUSize
-        let idx := beqSlot pa pb mask
-        have hidx : idx.toNat < pas.size := usize_land_mask_lt hpow hlt _
-        let paNat := pa.toNat
-        let pbNat := pb.toNat
-        let slot := findBeqSlot pas pbs hsz1 hpow hlt mask rfl paNat pbNat idx hidx pas.size.toUSize
-        if hslot : slot.toNat < pas.size then
-          let pas' := pas.uset slot paNat hslot
-          let pbs' := pbs.uset slot pbNat (hsz1 ▸ hslot)
-          let fsts' := fsts.uset slot a (hsz2 ▸ hslot)
-          let snds' := snds.uset slot b (hsz3 ▸ hslot)
-          .table pas' pbs' fsts' snds' (size + 1)
-            (by simp [pas', pbs', hsz1])
-            (by simp [pas', fsts', hsz2])
-            (by simp [pas', snds', hsz3])
-            (by simpa [pas'] using hpow)
-            (by simpa [pas'] using hlt)
-            (by
-              intro i h1 h2
-              simp only [fsts', snds', Array.uset]
-              by_cases hi : slot.toNat = i
-              · subst hi; simp [h]
-              · simp [Array.getElem_set, hi]
-                exact heq i (by simpa [fsts'] using h1) (by simpa [snds'] using h2))
-        else
-          .table pas pbs fsts snds size hsz1 hsz2 hsz3 hpow hlt heq
-    | .one pa1 pb1 a1 b1 h1 =>
-      if pa1 == pa && pb1 == pb then .one pa1 pb1 a1 b1 h1
-      else
-        let t0 := BeqSt.mkEmptyTable 16 ⟨4, rfl⟩ cap16_lt_usize
-        let t1 := t0.insertTableNoGrow pa1 pb1 pa1.toNat pb1.toNat a1 b1 h1
-        t1.insertTableNoGrow pa pb pa.toNat pb.toNat a b h
-    | _ => .one pa pb a b h
+        .table slots pas pbs fsts snds hsz1 hsz2 hsz3 hpow hlt hle hbound heq
+  | .one pa1 pb1 a1 b1 h1 =>
+    if pa1 == pa && pb1 == pb then .one pa1 pb1 a1 b1 h1
+    else
+      let t0 := BeqSt.mkEmptyTable 32 ⟨5, rfl⟩ cap32_lt_usize
+      let t1 := t0.insertTableNoGrow pa1 pb1 a1 b1 h1
+      t1.insertTableNoGrow pa pb a b h
+  | _ => .one pa pb a b h
 
 theorem BeqSt.recordEq_ok {md : Mode} (st : BeqSt md) (a b : Expr md)
     (pa pb : USize) (h : a = b) : (st.recordEq a b pa pb h).ok = true := by
   unfold BeqSt.recordEq
-  split
-  · cases st <;> rfl
-  · cases st with
-    | fail | empty => rfl
-    | one _ _ _ _ _ =>
-      dsimp only
-      split
-      · rfl
-      · exact BeqSt.insertTableNoGrow_ok _
-          (BeqSt.insertTableNoGrow_ok _ (BeqSt.mkEmptyTable_ok ..) ..) ..
-    | table _ _ _ _ _ _ _ _ _ _ _ =>
-      dsimp only
-      split
-      · exact BeqSt.growAndInsert_ok ..
-      · split <;> rfl
+  cases st with
+  | fail | empty => rfl
+  | one _ _ _ _ _ =>
+    dsimp only
+    split
+    · rfl
+    · exact BeqSt.insertTableNoGrow_ok _
+        (BeqSt.insertTableNoGrow_ok _ (BeqSt.mkEmptyTable_ok ..) ..) ..
+  | table _ _ _ _ _ _ _ _ _ _ _ _ _ =>
+    dsimp only
+    split
+    · exact BeqSt.growAndInsert_ok ..
+    · split <;> rfl
 
 /-- A state the descent may enter a node with: one that is not `fail`.
 A subtype, so the proof is erased and the descent's parameter is the `BeqSt`
@@ -1724,9 +1807,237 @@ borrowed (`@&`). -/
     .no (fun e => by cases e)
 termination_by structural a
 
-/-- The descent's decision, from a fresh state (`BeqSt.empty`). -/
-@[specialize md] def beqDec {md : Mode} (a b : Expr md) : Decidable (a = b) :=
+/-- The memoised descent's decision, from a fresh state (`BeqSt.empty`).
+Marked `@[noinline]` with borrowed parameters so `beqDirectFuel` keeps its
+arguments borrowed across the rare memoised fallback call. -/
+@[noinline, specialize md] def beqDecMemo {md : Mode} (a b : @& Expr md) : Decidable (a = b) :=
   Squash.lift (beqGoX ⟨.empty, rfl⟩ a b) fun r => decidable_of_iff _ r.2
+
+/-- `true` for compound nodes that can branch in `beqDirectFuel`.  Leaves
+(`bvar`, `sort`, `const`, `lit`) and single-child local variables (`fvar`)
+are excluded so `.app` spines with leaf/`fvar` arguments walk in registers
+without decrementing `fuel`. -/
+@[inline] def beqCompound : (@& Expr md) → Bool
+  | .app .. | .lam .. | .forallE .. | .letE .. | .proj .. => true
+  | _ => false
+
+theorem withPtrEqSub_prop {α : Type u}
+    (wpe : (a b : α) → (k : Unit → Bool) → (a = b → k () = true) → Bool)
+    (hw : ∀ a b k h, wpe a b k h = k ())
+    (a b : α) (k : Unit → { r : Bool // r = true ↔ a = b }) :
+    wpe a b (fun _ => (k ()).1) (fun h => (k ()).2.mpr h) = true ↔ a = b := by
+  rw [hw]; exact (k ()).2
+
+/-- Pointer-identity-first `Bool`-subtype combinator mirroring `withPtrEqDecEq`,
+preserving tail-call position in `k ()` without duplicating `k`. -/
+@[inline] def withPtrEqSub {α : Type u}
+    (wpe : (a b : α) → (k : Unit → Bool) → (a = b → k () = true) → Bool)
+    (hw : ∀ a b k h, wpe a b k h = k ())
+    (a b : @& α) (k : Unit → { r : Bool // r = true ↔ a = b }) :
+    { r : Bool // r = true ↔ a = b } :=
+  ⟨wpe a b (fun _ => (k ()).1) (fun h => (k ()).2.mpr h),
+    withPtrEqSub_prop wpe hw a b k⟩
+
+/-- Pointer-identity-first `Bool` equality combinator for `Expr md`,
+monomorphized over `md` so `withPtrEq` lowers directly to `lean_ptr_eq` with
+borrowed args while preserving tail-call position in `k ()`. -/
+@[inline, specialize md] def withExprPtrEq {md : Mode} (a b : @& Expr md)
+    (k : Unit → { r : Bool // r = true ↔ a = b }) : { r : Bool // r = true ↔ a = b } :=
+  match md with
+  | .anon => withPtrEqSub (@withPtrEq (Expr .anon)) (fun _ _ _ _ => rfl) a b k
+  | .meta => withPtrEqSub (@withPtrEq (Expr .meta)) (fun _ _ _ _ => rfl) a b k
+  | .source => withPtrEqSub (@withPtrEq (Expr .source)) (fun _ _ _ _ => rfl) a b k
+
+/-- Single-pass unboxed-fuel direct equality fast path returning an erased
+subtype `{ r : Bool // r = true ↔ a = b }` so `.app` spines, `.lam`/`.forallE`/
+`.letE` bodies, `.fvar` types, and `.proj` subjects compile as true tail-call
+loops (`goto _start`) in registers with zero `BeqSt`, `withExcl`, `withAddr`,
+or `Squash` overhead.  Single-child nodes (`.fvar`, `.proj`) and `.app` spines
+with leaf/`fvar` arguments do not consume `fuel`; 2-child branching decrements
+`fuel`, and exhausting `fuel == 0` tail-calls `beqDecMemo a b` (running
+`beqGoX` with the dense Python-`dict` `BeqSt`). -/
+@[specialize md] def beqDirectFuelGo {md : Mode} (fuel : UInt32) (a b : @& Expr md) :
+    { r : Bool // r = true ↔ a = b } :=
+  withExprPtrEq a b fun _ =>
+    if hdata : a.data != b.data then
+      ⟨false, ⟨fun h => Bool.noConfusion h, fun e => by subst e; simp at hdata⟩⟩
+    else
+      match ha : a, hb : b with
+      | .bvar i, .bvar j =>
+        ⟨i == j, ⟨fun h => by rw [beq_iff_eq.mp h],
+          fun e => beq_iff_eq.mpr (Expr.bvar.inj e)⟩⟩
+      | .fvar i t, .fvar j u =>
+        if h : i = j then
+          match beqDirectFuelGo fuel t u with
+          | ⟨r, hr⟩ =>
+            ⟨r, ⟨fun h' => by rw [h, hr.mp h'],
+              fun e => hr.mpr (Expr.fvar.inj e).2⟩⟩
+        else ⟨false, ⟨fun hf => Bool.noConfusion hf,
+          fun e => False.elim (h (Expr.fvar.inj e).1)⟩⟩
+      | .sort u, .sort v =>
+        ⟨u == v, ⟨fun h => by rw [beq_iff_eq.mp h],
+          fun e => beq_iff_eq.mpr (Expr.sort.inj e)⟩⟩
+      | .const n us, .const m vs =>
+        ⟨n == m && levelsBeq us vs,
+          ⟨fun h => by
+            have h1 := beq_iff_eq.mp (Bool.and_eq_true_iff.mp h).1
+            have h2' := (Bool.and_eq_true_iff.mp h).2
+            rw [levelsBeq_eq] at h2'
+            have h2 := beq_iff_eq.mp h2'
+            rw [h1, h2],
+           fun e => by
+            obtain ⟨h1, h2⟩ := Expr.const.inj e
+            subst h1; subst h2; simp [levelsBeq_eq]⟩⟩
+      | .app f x, .app g y =>
+        let branch := beqCompound x && beqCompound y && beqCompound f && beqCompound g
+        if branch && fuel == 0 then
+          ⟨@decide (a = b) (beqDecMemo a b),
+            ⟨fun h => by
+              have h' : a = b := @of_decide_eq_true (a = b) (beqDecMemo a b) h
+              exact ha ▸ hb ▸ h',
+             fun e => @decide_eq_true (a = b) (beqDecMemo a b) (ha.trans (e.trans hb.symm))⟩⟩
+        else
+          let fuel' := if branch then fuel - 1 else fuel
+          match beqDirectFuelGo fuel' x y with
+          | ⟨rx, hrx⟩ =>
+            if hx : rx then
+              match beqDirectFuelGo fuel' f g with
+              | ⟨rf, hrf⟩ =>
+                ⟨rf, ⟨fun h => by rw [hrx.mp hx, hrf.mp h],
+                  fun e => hrf.mpr (Expr.app.inj e).1⟩⟩
+            else ⟨false, ⟨fun hf => Bool.noConfusion hf,
+              fun e => False.elim (hx (hrx.mpr (Expr.app.inj e).2))⟩⟩
+      | .lam t body m, .lam t' body' m' =>
+        if hm : m = m' then
+          let branch := beqCompound t && beqCompound t' && beqCompound body && beqCompound body'
+          if branch && fuel == 0 then
+            ⟨@decide (a = b) (beqDecMemo a b),
+              ⟨fun h => by
+                have h' : a = b := @of_decide_eq_true (a = b) (beqDecMemo a b) h
+                exact ha ▸ hb ▸ h',
+               fun e => @decide_eq_true (a = b) (beqDecMemo a b) (ha.trans (e.trans hb.symm))⟩⟩
+          else
+            let fuel' := if branch then fuel - 1 else fuel
+            match beqDirectFuelGo fuel' t t' with
+            | ⟨rt, hrt⟩ =>
+              if ht : rt then
+                match beqDirectFuelGo fuel' body body' with
+                | ⟨rb, hrb⟩ =>
+                  ⟨rb, ⟨fun h => by rw [hm, hrt.mp ht, hrb.mp h],
+                    fun e => hrb.mpr (Expr.lam.inj e).2.1⟩⟩
+              else ⟨false, ⟨fun hf => Bool.noConfusion hf,
+                fun e => False.elim (ht (hrt.mpr (Expr.lam.inj e).1))⟩⟩
+        else ⟨false, ⟨fun hf => Bool.noConfusion hf,
+          fun e => False.elim (hm (Expr.lam.inj e).2.2)⟩⟩
+      | .forallE t body m, .forallE t' body' m' =>
+        if hm : m = m' then
+          let branch := beqCompound t && beqCompound t' && beqCompound body && beqCompound body'
+          if branch && fuel == 0 then
+            ⟨@decide (a = b) (beqDecMemo a b),
+              ⟨fun h => by
+                have h' : a = b := @of_decide_eq_true (a = b) (beqDecMemo a b) h
+                exact ha ▸ hb ▸ h',
+               fun e => @decide_eq_true (a = b) (beqDecMemo a b) (ha.trans (e.trans hb.symm))⟩⟩
+          else
+            let fuel' := if branch then fuel - 1 else fuel
+            match beqDirectFuelGo fuel' t t' with
+            | ⟨rt, hrt⟩ =>
+              if ht : rt then
+                match beqDirectFuelGo fuel' body body' with
+                | ⟨rb, hrb⟩ =>
+                  ⟨rb, ⟨fun h => by rw [hm, hrt.mp ht, hrb.mp h],
+                    fun e => hrb.mpr (Expr.forallE.inj e).2.1⟩⟩
+              else ⟨false, ⟨fun hf => Bool.noConfusion hf,
+                fun e => False.elim (ht (hrt.mpr (Expr.forallE.inj e).1))⟩⟩
+        else ⟨false, ⟨fun hf => Bool.noConfusion hf,
+          fun e => False.elim (hm (Expr.forallE.inj e).2.2)⟩⟩
+      | .letE t v body l, .letE t' v' body' l' =>
+        if hl : l = l' then
+          let branch := (beqCompound t && beqCompound t') || (beqCompound v && beqCompound v')
+          if branch && fuel == 0 then
+            ⟨@decide (a = b) (beqDecMemo a b),
+              ⟨fun h => by
+                have h' : a = b := @of_decide_eq_true (a = b) (beqDecMemo a b) h
+                exact ha ▸ hb ▸ h',
+               fun e => @decide_eq_true (a = b) (beqDecMemo a b) (ha.trans (e.trans hb.symm))⟩⟩
+          else
+            let fuel' := if branch then fuel - 1 else fuel
+            match beqDirectFuelGo fuel' t t' with
+            | ⟨rt, hrt⟩ =>
+              if ht : rt then
+                match beqDirectFuelGo fuel' v v' with
+                | ⟨rv, hrv⟩ =>
+                  if hv : rv then
+                    match beqDirectFuelGo fuel' body body' with
+                    | ⟨rb, hrb⟩ =>
+                      ⟨rb, ⟨fun h => by rw [hl, hrt.mp ht, hrv.mp hv, hrb.mp h],
+                        fun e => hrb.mpr (Expr.letE.inj e).2.2.1⟩⟩
+                  else ⟨false, ⟨fun hf => Bool.noConfusion hf,
+                    fun e => False.elim (hv (hrv.mpr (Expr.letE.inj e).2.1))⟩⟩
+              else ⟨false, ⟨fun hf => Bool.noConfusion hf,
+                fun e => False.elim (ht (hrt.mpr (Expr.letE.inj e).1))⟩⟩
+        else ⟨false, ⟨fun hf => Bool.noConfusion hf,
+          fun e => False.elim (hl (Expr.letE.inj e).2.2.2)⟩⟩
+      | .lit l, .lit l' =>
+        ⟨@decide (l = l') (Literal.ptrDec l l'),
+          ⟨fun h => by rw [@of_decide_eq_true (l = l') (Literal.ptrDec l l') h],
+           fun e => @decide_eq_true (l = l') (Literal.ptrDec l l') (Expr.lit.inj e)⟩⟩
+      | .proj s i e, .proj s' i' e' =>
+        if h : s == s' && i == i' then
+          match beqDirectFuelGo fuel e e' with
+          | ⟨re, hre⟩ =>
+            ⟨re, ⟨fun hr => by
+              have h1 := beq_iff_eq.mp (Bool.and_eq_true_iff.mp h).1
+              have h2 := beq_iff_eq.mp (Bool.and_eq_true_iff.mp h).2
+              rw [h1, h2, hre.mp hr],
+             fun h' => hre.mpr (Expr.proj.inj h').2.2⟩⟩
+        else ⟨false, ⟨fun hf => Bool.noConfusion hf, fun h' => False.elim (h (by
+          obtain ⟨h1, h2, _⟩ := Expr.proj.inj h'
+          subst h1; subst h2; simp))⟩⟩
+      | .bvar .., .fvar .. | .bvar .., .sort .. | .bvar .., .const ..
+      | .bvar .., .app .. | .bvar .., .lam .. | .bvar .., .forallE ..
+      | .bvar .., .letE .. | .bvar .., .lit .. | .bvar .., .proj ..
+      | .fvar .., .bvar .. | .fvar .., .sort .. | .fvar .., .const ..
+      | .fvar .., .app .. | .fvar .., .lam .. | .fvar .., .forallE ..
+      | .fvar .., .letE .. | .fvar .., .lit .. | .fvar .., .proj ..
+      | .sort .., .bvar .. | .sort .., .fvar .. | .sort .., .const ..
+      | .sort .., .app .. | .sort .., .lam .. | .sort .., .forallE ..
+      | .sort .., .letE .. | .sort .., .lit .. | .sort .., .proj ..
+      | .const .., .bvar .. | .const .., .fvar .. | .const .., .sort ..
+      | .const .., .app .. | .const .., .lam .. | .const .., .forallE ..
+      | .const .., .letE .. | .const .., .lit .. | .const .., .proj ..
+      | .app .., .bvar .. | .app .., .fvar .. | .app .., .sort ..
+      | .app .., .const .. | .app .., .lam .. | .app .., .forallE ..
+      | .app .., .letE .. | .app .., .lit .. | .app .., .proj ..
+      | .lam .., .bvar .. | .lam .., .fvar .. | .lam .., .sort ..
+      | .lam .., .const .. | .lam .., .app .. | .lam .., .forallE ..
+      | .lam .., .letE .. | .lam .., .lit .. | .lam .., .proj ..
+      | .forallE .., .bvar .. | .forallE .., .fvar .. | .forallE .., .sort ..
+      | .forallE .., .const .. | .forallE .., .app .. | .forallE .., .lam ..
+      | .forallE .., .letE .. | .forallE .., .lit .. | .forallE .., .proj ..
+      | .letE .., .bvar .. | .letE .., .fvar .. | .letE .., .sort ..
+      | .letE .., .const .. | .letE .., .app .. | .letE .., .lam ..
+      | .letE .., .forallE .. | .letE .., .lit .. | .letE .., .proj ..
+      | .lit .., .bvar .. | .lit .., .fvar .. | .lit .., .sort ..
+      | .lit .., .const .. | .lit .., .app .. | .lit .., .lam ..
+      | .lit .., .forallE .. | .lit .., .letE .. | .lit .., .proj ..
+      | .proj .., .bvar .. | .proj .., .fvar .. | .proj .., .sort ..
+      | .proj .., .const .. | .proj .., .app .. | .proj .., .lam ..
+      | .proj .., .forallE .. | .proj .., .letE .. | .proj .., .lit .. =>
+        ⟨false, ⟨fun hf => Bool.noConfusion hf, fun e => by cases e⟩⟩
+termination_by structural a
+
+/-- `Decidable` entry point for the single-pass unboxed-fuel direct equality
+fast path (`beqDirectFuelGo`). -/
+@[inline, specialize md] def beqDirectFuel {md : Mode} (fuel : UInt32) (a b : @& Expr md) :
+    Decidable (a = b) :=
+  let r := beqDirectFuelGo fuel a b
+  decidable_of_iff (r.1 = true) r.2
+
+/-- The descent's decision: runs `beqDirectFuel 0` in registers first, falling
+back to `beqDecMemo` (`beqGoX`) on the first compound-compound split. -/
+@[inline, specialize md] def beqDec {md : Mode} (a b : @& Expr md) : Decidable (a = b) :=
+  beqDirectFuel 0 a b
 
 /-- The executed equality: pointer test, single packed-word test, then the
 memoised descent.  The implementation of both `beq` (`beq_eq_beqMemo`) and

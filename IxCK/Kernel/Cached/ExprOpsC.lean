@@ -513,6 +513,13 @@ justification `tests/trust-surface.sh` points at. -/
   | .app .. | .lam .. | .forallE .. | .letE .. | .proj .. => true
   | _ => false
 
+/-- The nodes a `Bool` memo entry can save a descent of: the compound
+nodes, and `fvar` — every walk of this section descends into the
+ANNOTATION, so the cached fvar range does not decide an `fvar` node. -/
+@[inline] def isCompoundF : Expr md → Bool
+  | .app .. | .lam .. | .forallE .. | .letE .. | .proj .. | .fvar .. => true
+  | _ => false
+
 /-- The term of a walk's result (the quotient lifts: the term is fixed
 by its subtype). -/
 @[inline] def resTerm {c : Expr md} {M : Type} (s : Squash ({ r : (Expr md) // r = c } × M)) : Expr md :=
@@ -1213,16 +1220,15 @@ theorem uint64_add_one_toNat {d : UInt64} (hd : d.toNat < 32767) :
     (d + 1).toNat = d.toNat + 1 := by
   rw [UInt64.toNat_add, UInt64.toNat_one, Nat.mod_eq_of_lt (by omega)]
 
-/-- Allocate a fresh RC=1 16-element zeroed scalar slot array without closed-term
-lifting (avoiding `lean_copy_expand_array` on the immediate first `uset`). -/
-@[inline] def mkZeroSlots16 (rt : UInt64) :
-    { a : Array Nat // a.size = 16 ∧ ∀ (i : Nat) (hi : i < a.size), a[i] = 0 } :=
-  let cap := 16 + (rt ^^^ rt).toNat
-  have hcap : cap = 16 := by simp [cap]
+/-- Allocate a fresh 32-element zeroed scalar slot array for `Flat*Tab.singleton`. -/
+@[inline] def mkZeroSlots32 (rt : UInt64) :
+    { a : Array Nat // a.size = 32 ∧ ∀ (i : Nat) (hi : i < a.size), a[i] = 0 } :=
+  let cap := 32 + (rt ^^^ rt).toNat
+  have hcap : cap = 32 := by simp [cap]
   ⟨Array.replicate cap 0, by simp [hcap], fun i hi => by simp⟩
 
 /-- Allocate a fresh RC=1 dense 1-element `Array (Expr md)` with explicit capacity
-`cap` (pass distinct capacities 8 and 9 for `nodes` and `vals` so LCNF CSE cannot
+`cap` (pass distinct capacities 16 and 17 for `nodes` and `vals` so LCNF CSE cannot
 merge them into a shared RC=2 array!). -/
 @[inline] def mkDense1 (cap : Nat) (x : Expr md) :
     { a : Array (Expr md) // a.size = 1 ∧ ∀ (h : 0 < a.size), a[0]'h = x } :=
@@ -1292,27 +1298,27 @@ termination_by oldCap.toNat - i.toNat
 decreasing_by
   all_goals (have := USize.lt_iff_toNat_lt.mp h; omega)
 
-/-- Initial dense-indexed `FlatTab` of 16 scalar slots and capacity-8 dense
+/-- Initial dense-indexed `FlatTab` of 32 scalar slots and capacity-16/17 dense
 `nodes`/`vals` containing one entry (ZERO `dummyExpr`, ZERO closed-term CSE). -/
 @[inline] def FlatTab.singleton {s : Expr md → Nat → Expr md}
     (meta20U : UInt64) (hm : meta20U.toNat < 2 ^ 42) (node val : Expr md)
     (eq : val = s node (meta20U.toNat % 65536)) : FlatTab s :=
   let slotU := packFlatSlotU meta20U 0
-  let ⟨slots0, hszS, hzeroS⟩ := mkZeroSlots16 meta20U
-  let ⟨nodes, hszN, hgetN⟩ := mkDense1 8 node
-  let ⟨vals, hszV, hgetV⟩ := mkDense1 9 val
-  let idx : USize := (meta20U >>> 16).toUSize &&& 15
-  have h15 : (15 : USize).toNat = 15 := usize_toNat_ofNat_lt (by decide)
+  let ⟨slots0, hszS, hzeroS⟩ := mkZeroSlots32 meta20U
+  let ⟨nodes, hszN, hgetN⟩ := mkDense1 16 node
+  let ⟨vals, hszV, hgetV⟩ := mkDense1 17 val
+  let idx : USize := (meta20U >>> 16).toUSize &&& 31
+  have h31 : (31 : USize).toNat = 31 := usize_toNat_ofNat_lt (by decide)
   have hltS : idx.toNat < slots0.size := by
-    have hle : idx.toNat ≤ (15 : USize).toNat := usize_land_le (meta20U >>> 16).toUSize 15
+    have hle : idx.toNat ≤ (31 : USize).toNat := usize_land_le (meta20U >>> 16).toUSize 31
     omega
   have hslot : slotU.toNat = meta20U.toNat * 1048576 + 1 := by
     simpa using packFlatSlotU_toNat hm (dIdxU := 0) (by decide)
   { slots := slots0.uset idx slotU.toNat hltS
     nodes := nodes
     vals := vals
-    mask := 15
-    hmask := by simp [hszS, h15]
+    mask := 31
+    hmask := by simp [hszS, h31]
     hmaskLt := by have := usize_size_ge; omega
     hvals := by omega
     hinv := fun i hi hne => by
@@ -1604,201 +1610,33 @@ abbrev ResXP0 (s : Expr md → Expr md) (e : Expr md) := { r : (Expr md) // r = 
     (rec : Unit → Squash (ResXP0 s e)) : Squash (ResXP0 s e) :=
   MemoXP.sharedU (s := fun e _ => s e) memo e 0 rec
 
-/-! ### Zero-alloc 1-switch bounded live-node scanners (`hasSmallLive*U`)
+/-! ### Single-pass `branchFuel`-to-`*XPU` helpers
 
-For small terms (`< 16` live compound nodes — the vast majority of kernel calls,
-especially on persistent `FEnv` expressions where `withExcl` always answers `false`),
-these 1-switch unboxed register scans allocate **0** heap objects on bailout and route
-directly to a bare-`Expr` 1-switch unboxed `*DirectU` traversal (zero `Memo`, zero
-`Prod`, zero `FlatTab`, zero `withExcl`). Truly large terms or DAGs bail out in O(16)
-register operations with zero wasted allocations and fall through to `*XP`.
+All 7 `Expr`-rebuilding walks (`instantiate1Lift`, `instantiate1`, `instantiateList`,
+`instantiateRev`, `abstract1`, `abstractRange`, `instLevelParams`) run single-pass
+direct descents with an unboxed branching fuel (`branchFuelInit := 4`, at most
+`2^4 = 16` branching leaves):
+- Linear spines (only 1 live child) NEVER decrement `fuel` and skip closed siblings
+  without a recursive call.
+- Branching subtrees (`≥ 2` live children) decrement `fuel`, and at `fuel == 0` hand
+  off ONLY the current subtree directly to `*XPU` (keeping all already-walked spine
+  work with zero speculative allocations and zero double-walk pre-scan!). -/
 
-Matching `e` before reading `e.data` eliminates the double constructor switch per node
-and skips loading `e.data` completely on atoms. -/
-
-/-- Default compound-node budget for zero-alloc `hasSmallLive*U` pre-checks. -/
-def smallWalkBudget : UInt32 := 16
+/-- Initial branching fuel for single-pass `*FastU` direct walks (1 compound-compound split
+before single-table `*XPU` handoff, avoiding both tiny-term `FlatTab` churn and DAG duplication). -/
+@[inline] def branchFuelInit : UInt32 := 1
 
 /-- Default compound-node budget for zero-alloc single-pass `TryBool` walks. -/
 def smallBoolWalkBudget : UInt32 := 24
 
-private theorem uint32_sub_one_le_of_not_le_one {r : UInt32} (h : ¬ r ≤ 1) :
-    (r - 1).toNat = r.toNat - 1 ∧ 2 ≤ r.toNat := by
-  have hr : 2 ≤ r.toNat := by
-    have : ¬ r.toNat ≤ 1 := fun hle => h (UInt32.le_iff_toNat_le.mpr hle)
+theorem uint64_add_one_lt_32767 {d : UInt64} (hd : d < 32766) :
+    (d + 1).toNat = d.toNat + 1 ∧ (d + 1).toNat < 32767 := by
+  have hlt : d.toNat < 32766 := by
+    have := UInt64.lt_iff_toNat_lt.mp hd
+    have h3 : (32766 : UInt64).toNat = 32766 := by decide
     omega
-  have h1 : (1 : UInt32) ≤ r := UInt32.le_iff_toNat_le.mpr (by rw [UInt32.toNat_one]; omega)
-  exact ⟨by rw [UInt32.toNat_sub_of_le r 1 h1, UInt32.toNat_one], hr⟩
-
-/-- 1-switch zero-alloc bounded live-node scan for bvar substitutions (`d < 32700`).
-Returns `> 0` iff `< rem` live compound nodes exist, `0` on exhaustion. -/
-@[specialize md] def hasSmallLiveBVarU (e : @& Expr md) (d : UInt64) (rem : UInt32) : UInt32 :=
-  match e with
-  | .app f a .. =>
-    if bvarOfData e.data ≤ d then rem
-    else if rem ≤ 1 then 0
-    else
-      let rem := hasSmallLiveBVarU a d (rem - 1)
-      if rem == 0 then 0 else hasSmallLiveBVarU f d rem
-  | .lam ty body _ .. | .forallE ty body _ .. =>
-    if bvarOfData e.data ≤ d then rem
-    else if rem ≤ 1 then 0
-    else
-      let rem := hasSmallLiveBVarU ty d (rem - 1)
-      if rem == 0 then 0 else hasSmallLiveBVarU body (d + 1) rem
-  | .letE ty val body _ =>
-    if bvarOfData e.data ≤ d then rem
-    else if rem ≤ 1 then 0
-    else
-      let rem := hasSmallLiveBVarU ty d (rem - 1)
-      if rem == 0 then 0 else
-      let rem := hasSmallLiveBVarU val d rem
-      if rem == 0 then 0 else hasSmallLiveBVarU body (d + 1) rem
-  | .proj _ _ sub .. =>
-    if bvarOfData e.data ≤ d then rem
-    else if rem ≤ 1 then 0
-    else hasSmallLiveBVarU sub d (rem - 1)
-  | _ => rem
-
-private theorem hasSmallLiveBVarU_le : ∀ (e : Expr md) (d : UInt64) (rem : UInt32),
-    (hasSmallLiveBVarU e d rem).toNat ≤ rem.toNat := by
-  intro e
-  induction e with
-  | app f a ihf iha =>
-    intro d rem; rw [hasSmallLiveBVarU]; split
-    · exact Nat.le_refl _
-    · split
-      · simp
-      · rename_i hr1
-        have ⟨hsub, hge2⟩ := uint32_sub_one_le_of_not_le_one hr1
-        have h1 := iha d (rem - 1)
-        by_cases h0 : hasSmallLiveBVarU a d (rem - 1) = 0
-        · simp [h0]
-        · have hb : (hasSmallLiveBVarU a d (rem - 1) == 0) = false := beq_false_of_ne h0
-          simp only [hb, Bool.false_eq_true, ↓reduceIte]
-          have h2 := ihf d (hasSmallLiveBVarU a d (rem - 1)); omega
-  | lam ty b _ iht ihb =>
-    intro d rem; rw [hasSmallLiveBVarU]; split
-    · exact Nat.le_refl _
-    · split
-      · simp
-      · rename_i hr1
-        have ⟨hsub, hge2⟩ := uint32_sub_one_le_of_not_le_one hr1
-        have h1 := iht d (rem - 1)
-        by_cases h0 : hasSmallLiveBVarU ty d (rem - 1) = 0
-        · simp [h0]
-        · have hb : (hasSmallLiveBVarU ty d (rem - 1) == 0) = false := beq_false_of_ne h0
-          simp only [hb, Bool.false_eq_true, ↓reduceIte]
-          have h2 := ihb (d + 1) (hasSmallLiveBVarU ty d (rem - 1)); omega
-  | forallE ty b _ iht ihb =>
-    intro d rem; rw [hasSmallLiveBVarU]; split
-    · exact Nat.le_refl _
-    · split
-      · simp
-      · rename_i hr1
-        have ⟨hsub, hge2⟩ := uint32_sub_one_le_of_not_le_one hr1
-        have h1 := iht d (rem - 1)
-        by_cases h0 : hasSmallLiveBVarU ty d (rem - 1) = 0
-        · simp [h0]
-        · have hb : (hasSmallLiveBVarU ty d (rem - 1) == 0) = false := beq_false_of_ne h0
-          simp only [hb, Bool.false_eq_true, ↓reduceIte]
-          have h2 := ihb (d + 1) (hasSmallLiveBVarU ty d (rem - 1)); omega
-  | letE ty v b _ iht ihv ihb =>
-    intro d rem; rw [hasSmallLiveBVarU]; split
-    · exact Nat.le_refl _
-    · split
-      · simp
-      · rename_i hr1
-        have ⟨hsub, hge2⟩ := uint32_sub_one_le_of_not_le_one hr1
-        have h1 := iht d (rem - 1)
-        by_cases h0 : hasSmallLiveBVarU ty d (rem - 1) = 0
-        · simp [h0]
-        · have hb : (hasSmallLiveBVarU ty d (rem - 1) == 0) = false := beq_false_of_ne h0
-          simp only [hb, Bool.false_eq_true, ↓reduceIte]
-          have h2 := ihv d (hasSmallLiveBVarU ty d (rem - 1))
-          by_cases h0v : hasSmallLiveBVarU v d (hasSmallLiveBVarU ty d (rem - 1)) = 0
-          · simp [h0v]
-          · have hbv : (hasSmallLiveBVarU v d (hasSmallLiveBVarU ty d (rem - 1)) == 0) = false :=
-              beq_false_of_ne h0v
-            simp only [hbv, Bool.false_eq_true, ↓reduceIte]
-            have h3 := ihb (d + 1) (hasSmallLiveBVarU v d (hasSmallLiveBVarU ty d (rem - 1)))
-            omega
-  | proj _ _ sub ih =>
-    intro d rem; rw [hasSmallLiveBVarU]; split
-    · exact Nat.le_refl _
-    · split
-      · simp
-      · rename_i hr1
-        have ⟨hsub, hge2⟩ := uint32_sub_one_le_of_not_le_one hr1
-        have h1 := ih d (rem - 1); omega
-  | bvar _ | fvar _ _ | sort _ | const _ _ | lit _ =>
-    intro d rem; simp [hasSmallLiveBVarU]
-
-/-- 1-switch zero-alloc bounded live-node scan for fvar abstractions (`d < 32767`). -/
-@[specialize md] def hasSmallLiveFVarU (e : @& Expr md) (d : UInt64) (rem : UInt32) : UInt32 :=
-  match e with
-  | .app f a .. =>
-    if fvarOfData e.data ≤ d then rem
-    else if rem ≤ 1 then 0
-    else
-      let rem := hasSmallLiveFVarU a d (rem - 1)
-      if rem == 0 then 0 else hasSmallLiveFVarU f d rem
-  | .lam ty body _ .. | .forallE ty body _ .. =>
-    if fvarOfData e.data ≤ d then rem
-    else if rem ≤ 1 then 0
-    else
-      let rem := hasSmallLiveFVarU ty d (rem - 1)
-      if rem == 0 then 0 else hasSmallLiveFVarU body d rem
-  | .letE ty val body _ =>
-    if fvarOfData e.data ≤ d then rem
-    else if rem ≤ 1 then 0
-    else
-      let rem := hasSmallLiveFVarU ty d (rem - 1)
-      if rem == 0 then 0 else
-      let rem := hasSmallLiveFVarU val d rem
-      if rem == 0 then 0 else hasSmallLiveFVarU body d rem
-  | .proj _ _ sub .. =>
-    if fvarOfData e.data ≤ d then rem
-    else if rem ≤ 1 then 0
-    else hasSmallLiveFVarU sub d (rem - 1)
-  | _ => rem
-
-/-- 1-switch zero-alloc bounded live-node scan for level-parameter walks (`!e.hasLP`). -/
-@[specialize md] def hasSmallLiveLPU (e : @& Expr md) (rem : UInt32) : UInt32 :=
-  match e with
-  | .const .. =>
-    if !e.hasLP then rem
-    else if rem ≤ 1 then 0
-    else rem - 1
-  | .fvar _ ty .. =>
-    if !e.hasLP then rem
-    else if rem ≤ 1 then 0
-    else hasSmallLiveLPU ty (rem - 1)
-  | .app f a .. =>
-    if !e.hasLP then rem
-    else if rem ≤ 1 then 0
-    else
-      let rem := hasSmallLiveLPU a (rem - 1)
-      if rem == 0 then 0 else hasSmallLiveLPU f rem
-  | .lam ty body _ .. | .forallE ty body _ .. =>
-    if !e.hasLP then rem
-    else if rem ≤ 1 then 0
-    else
-      let rem := hasSmallLiveLPU ty (rem - 1)
-      if rem == 0 then 0 else hasSmallLiveLPU body rem
-  | .letE ty val body _ =>
-    if !e.hasLP then rem
-    else if rem ≤ 1 then 0
-    else
-      let rem := hasSmallLiveLPU ty (rem - 1)
-      if rem == 0 then 0 else
-      let rem := hasSmallLiveLPU val rem
-      if rem == 0 then 0 else hasSmallLiveLPU body rem
-  | .proj _ _ sub .. =>
-    if !e.hasLP then rem
-    else if rem ≤ 1 then 0
-    else hasSmallLiveLPU sub (rem - 1)
-  | _ => rem
+  have hadd : (d + 1).toNat = d.toNat + 1 := uint64_add_one_toNat (by omega)
+  exact ⟨hadd, by omega⟩
 
 private theorem liftLooseBVars_zero : ∀ (c : Nat) (e : Expr md), Expr.liftLooseBVars 0 c e = e
   | c, .bvar i => by simp [Expr.liftLooseBVars]
@@ -1995,9 +1833,25 @@ use unboxed `bvarLeDecU`, `withExcl`, and SoA `MemoXP.sharedU`. -/
     hdu ▸ instantiate1LiftXPU v memo e dU (hdu.symm ▸ hcut)
   else fallbackLiftXP v memo e d
 
-/-- 1-switch unboxed zero-memo/zero-`Prod` direct descent for `instantiate1LiftC`. -/
-@[specialize md] def instantiate1LiftDirectU (v : @& Expr md) (e : @& Expr md)
+/-- Cold handoff from `instantiate1LiftFastU` when `fuel == 0` or `d ≥ 32766`:
+outlined so the hot direct walk fits compactly in L1i cache. -/
+@[noinline, specialize md] def handoff1LiftXPU (v : @& Expr md) (e : @& Expr md)
     (d : UInt64) : Expr md :=
+  @dite _ (e.bvarB ≤ d.toNat) (bvarLeDecU e d)
+    (fun _ => e)
+    (fun hcut => resTerm (instantiate1LiftXPU v none e d hcut))
+
+private theorem handoff1LiftXPU_eq (v e : Expr md) (d : UInt64) :
+    handoff1LiftXPU v e d = instantiate1LiftP v e d.toNat := by
+  unfold handoff1LiftXPU; split
+  · rename_i hcut; exact (instantiate1LiftP_cut hcut).symm
+  · exact resTerm_eq _
+
+/-- Single-pass `branchFuel`-to-`instantiate1LiftXPU` direct descent: zero pre-scan,
+skips closed siblings without recursion, linear spines never decrement `fuel`, and
+`fuel == 0` on 2-live nodes hands the current subtree straight to `instantiate1LiftXPU`. -/
+@[specialize md] def instantiate1LiftFastU (v : @& Expr md) (e : @& Expr md)
+    (d : UInt64) (fuel : UInt32) : Expr md :=
   match e with
   | .bvar i =>
     if d == 0 then
@@ -2006,36 +1860,84 @@ use unboxed `bvarLeDecU`, `withExcl`, and SoA `MemoXP.sharedU`. -/
       let dNat := d.toNat
       if i < dNat then e else if i = dNat then Expr.liftLooseBVars dNat 0 v else Expr.mkBvar (i - 1)
   | .app f a =>
-    if bvarOfData e.data ≤ d then e
-    else mkApp (instantiate1LiftDirectU v f d) (instantiate1LiftDirectU v a d)
+    if bvarOfData f.data ≤ d then
+      if bvarOfData a.data ≤ d then e
+      else mkApp f (instantiate1LiftFastU v a d fuel)
+    else if bvarOfData a.data ≤ d then
+      mkApp (instantiate1LiftFastU v f d fuel) a
+    else
+      let bothC := isCompound a && isCompound f
+      if bothC && fuel == 0 then handoff1LiftXPU v e d
+      else
+        let fuel' := if bothC then fuel - 1 else fuel
+        mkApp (instantiate1LiftFastU v f d fuel') (instantiate1LiftFastU v a d fuel')
   | .lam ty body m =>
-    if bvarOfData e.data ≤ d then e
-    else mkLam (instantiate1LiftDirectU v ty d) (instantiate1LiftDirectU v body (d + 1)) m
+    if d < 32766 then
+      let d1 := d + 1
+      if bvarOfData ty.data ≤ d then
+        if bvarOfData body.data ≤ d1 then e
+        else mkLam ty (instantiate1LiftFastU v body d1 fuel) m
+      else if bvarOfData body.data ≤ d1 then
+        mkLam (instantiate1LiftFastU v ty d fuel) body m
+      else
+        let bothC := isCompound ty && isCompound body
+        if bothC && fuel == 0 then handoff1LiftXPU v e d
+        else
+          let fuel' := if bothC then fuel - 1 else fuel
+          mkLam (instantiate1LiftFastU v ty d fuel') (instantiate1LiftFastU v body d1 fuel') m
+    else handoff1LiftXPU v e d
   | .forallE ty body m =>
-    if bvarOfData e.data ≤ d then e
-    else mkForallE (instantiate1LiftDirectU v ty d) (instantiate1LiftDirectU v body (d + 1)) m
+    if d < 32766 then
+      let d1 := d + 1
+      if bvarOfData ty.data ≤ d then
+        if bvarOfData body.data ≤ d1 then e
+        else mkForallE ty (instantiate1LiftFastU v body d1 fuel) m
+      else if bvarOfData body.data ≤ d1 then
+        mkForallE (instantiate1LiftFastU v ty d fuel) body m
+      else
+        let bothC := isCompound ty && isCompound body
+        if bothC && fuel == 0 then handoff1LiftXPU v e d
+        else
+          let fuel' := if bothC then fuel - 1 else fuel
+          mkForallE (instantiate1LiftFastU v ty d fuel') (instantiate1LiftFastU v body d1 fuel') m
+    else handoff1LiftXPU v e d
   | .letE ty val body lmeta =>
-    if bvarOfData e.data ≤ d then e
-    else mkLetE (instantiate1LiftDirectU v ty d) (instantiate1LiftDirectU v val d)
-                (instantiate1LiftDirectU v body (d + 1)) lmeta
+    if d < 32766 then
+      let d1 := d + 1
+      let tyC := bvarOfData ty.data ≤ d
+      let vC := bvarOfData val.data ≤ d
+      let bC := bvarOfData body.data ≤ d1
+      if tyC && vC && bC then e
+      else
+        let tyLC := !tyC && isCompound ty
+        let vLC := !vC && isCompound val
+        let bLC := !bC && isCompound body
+        let multi := (tyLC && vLC) || (tyLC && bLC) || (vLC && bLC)
+        if multi && fuel == 0 then handoff1LiftXPU v e d
+        else
+          let fuel' := if multi then fuel - 1 else fuel
+          let ty' := if tyC then ty else instantiate1LiftFastU v ty d fuel'
+          let v' := if vC then val else instantiate1LiftFastU v val d fuel'
+          let b' := if bC then body else instantiate1LiftFastU v body d1 fuel'
+          mkLetE ty' v' b' lmeta
+    else handoff1LiftXPU v e d
   | .proj sn i sub =>
-    if bvarOfData e.data ≤ d then e
-    else mkProj sn i (instantiate1LiftDirectU v sub d)
+    if bvarOfData sub.data ≤ d then e
+    else mkProj sn i (instantiate1LiftFastU v sub d fuel)
   | .fvar _ _ | .sort _ | .const _ _ | .lit _ => e
 
-private theorem instantiate1LiftDirectU_eq (v : Expr md) :
-    ∀ (e : Expr md) (d : UInt64) (rem : UInt32),
-      hasSmallLiveBVarU e d rem ≠ 0 → d.toNat + rem.toNat < 32767 →
-      instantiate1LiftDirectU v e d = instantiate1LiftP v e d.toNat := by
+private theorem instantiate1LiftFastU_eq (v : Expr md) :
+    ∀ (e : Expr md) (d : UInt64) (fuel : UInt32),
+      d.toNat < 32767 →
+      instantiate1LiftFastU v e d fuel = instantiate1LiftP v e d.toNat := by
   intro e
   induction e with
   | bvar i =>
-    intro d rem _ _
-    rw [instantiate1LiftDirectU, instantiate1LiftP.eq_def]
+    intro d fuel _
+    rw [instantiate1LiftFastU, instantiate1LiftP.eq_def]
     by_cases hd0 : d == 0
     · have hdn : d.toNat = 0 := by
-        have hdeq : d = 0 := beq_iff_eq.mp hd0
-        subst hdeq; rfl
+        have hdeq : d = 0 := beq_iff_eq.mp hd0; subst hdeq; rfl
       simp only [hd0, ↓reduceIte, hdn]
       have hcut : ¬ (Expr.bvar (md := md) i).bvarB ≤ 0 := by simp [bvarB_eq, bvarBound]
       simp only [hcut, ↓reduceIte]
@@ -2054,107 +1956,111 @@ private theorem instantiate1LiftDirectU_eq (v : Expr md) :
         · have hgt : i > d.toNat := by omega
           simp [hid, hgt]
   | app f a ihf iha =>
-    intro d rem hsmall hd
-    rw [instantiate1LiftDirectU]
+    intro d fuel hd
+    rw [instantiate1LiftFastU]
     split
-    · rename_i hle
-      exact (instantiate1LiftP_cut (bvarB_le_of_bvarOfData_le (by omega) hle)).symm
-    · rename_i hgt
-      rw [hasSmallLiveBVarU] at hsmall
-      simp only [hgt, ↓reduceIte] at hsmall
-      by_cases hr1 : rem ≤ 1
-      · simp [hr1] at hsmall
-      · simp only [hr1, ↓reduceIte] at hsmall
-        have ⟨hsub, hge2⟩ := uint32_sub_one_le_of_not_le_one hr1
-        have ha_ne : hasSmallLiveBVarU a d (rem - 1) ≠ 0 := fun h0 => by simp [h0] at hsmall
-        have ha_beq : (hasSmallLiveBVarU a d (rem - 1) == 0) = false := beq_false_of_ne ha_ne
-        simp only [ha_beq, Bool.false_eq_true, ↓reduceIte] at hsmall
-        have ha_le := hasSmallLiveBVarU_le a d (rem - 1)
-        rw [instantiate1LiftP_app, ihf d (hasSmallLiveBVarU a d (rem - 1)) hsmall (by omega),
-          iha d (rem - 1) ha_ne (by omega)]
+    · rename_i hlf
+      have hcf := instantiate1LiftP_cut (v := v) (bvarB_le_of_bvarOfData_le hd hlf)
+      split
+      · rename_i hla
+        have hca := instantiate1LiftP_cut (v := v) (bvarB_le_of_bvarOfData_le hd hla)
+        rw [instantiate1LiftP_app, hcf, hca]; rfl
+      · rw [instantiate1LiftP_app, hcf, iha d fuel hd]
+    · split
+      · rename_i hla
+        have hca := instantiate1LiftP_cut (v := v) (bvarB_le_of_bvarOfData_le hd hla)
+        rw [instantiate1LiftP_app, hca, ihf d fuel hd]
+      · dsimp only; split
+        · exact handoff1LiftXPU_eq ..
+        · rw [instantiate1LiftP_app, ihf d _ hd, iha d _ hd]
   | lam ty body m iht ihb =>
-    intro d rem hsmall hd
-    rw [instantiate1LiftDirectU]
+    intro d fuel hd
+    rw [instantiate1LiftFastU]
     split
-    · rename_i hle
-      exact (instantiate1LiftP_cut (bvarB_le_of_bvarOfData_le (by omega) hle)).symm
-    · rename_i hgt
-      rw [hasSmallLiveBVarU] at hsmall
-      simp only [hgt, ↓reduceIte] at hsmall
-      by_cases hr1 : rem ≤ 1
-      · simp [hr1] at hsmall
-      · simp only [hr1, ↓reduceIte] at hsmall
-        have ⟨hsub, hge2⟩ := uint32_sub_one_le_of_not_le_one hr1
-        have ht_ne : hasSmallLiveBVarU ty d (rem - 1) ≠ 0 := fun h0 => by simp [h0] at hsmall
-        have ht_beq : (hasSmallLiveBVarU ty d (rem - 1) == 0) = false := beq_false_of_ne ht_ne
-        simp only [ht_beq, Bool.false_eq_true, ↓reduceIte] at hsmall
-        have ht_le := hasSmallLiveBVarU_le ty d (rem - 1)
-        have hd1 : (d + 1).toNat = d.toNat + 1 := uint64_add_one_toNat (by omega)
-        rw [instantiate1LiftP_lam, iht d (rem - 1) ht_ne (by omega),
-          ihb (d + 1) (hasSmallLiveBVarU ty d (rem - 1)) hsmall (by omega), hd1]
+    · rename_i hd1
+      have ⟨hadd, hlt1⟩ := uint64_add_one_lt_32767 hd1
+      dsimp only; split
+      · rename_i hlt
+        have hct := instantiate1LiftP_cut (v := v) (bvarB_le_of_bvarOfData_le hd hlt)
+        split
+        · rename_i hlb
+          have hcb := instantiate1LiftP_cut (v := v) (bvarB_le_of_bvarOfData_le hlt1 hlb)
+          rw [instantiate1LiftP_lam, hct, ← hadd, hcb]; rfl
+        · rw [instantiate1LiftP_lam, hct, ← hadd, ihb (d + 1) fuel hlt1]
+      · split
+        · rename_i hlb
+          have hcb := instantiate1LiftP_cut (v := v) (bvarB_le_of_bvarOfData_le hlt1 hlb)
+          rw [instantiate1LiftP_lam, ← hadd, hcb, iht d fuel hd]
+        · split
+          · exact handoff1LiftXPU_eq ..
+          · rw [instantiate1LiftP_lam, iht d _ hd, ← hadd, ihb (d + 1) _ hlt1]
+    · exact handoff1LiftXPU_eq ..
   | forallE ty body m iht ihb =>
-    intro d rem hsmall hd
-    rw [instantiate1LiftDirectU]
+    intro d fuel hd
+    rw [instantiate1LiftFastU]
     split
-    · rename_i hle
-      exact (instantiate1LiftP_cut (bvarB_le_of_bvarOfData_le (by omega) hle)).symm
-    · rename_i hgt
-      rw [hasSmallLiveBVarU] at hsmall
-      simp only [hgt, ↓reduceIte] at hsmall
-      by_cases hr1 : rem ≤ 1
-      · simp [hr1] at hsmall
-      · simp only [hr1, ↓reduceIte] at hsmall
-        have ⟨hsub, hge2⟩ := uint32_sub_one_le_of_not_le_one hr1
-        have ht_ne : hasSmallLiveBVarU ty d (rem - 1) ≠ 0 := fun h0 => by simp [h0] at hsmall
-        have ht_beq : (hasSmallLiveBVarU ty d (rem - 1) == 0) = false := beq_false_of_ne ht_ne
-        simp only [ht_beq, Bool.false_eq_true, ↓reduceIte] at hsmall
-        have ht_le := hasSmallLiveBVarU_le ty d (rem - 1)
-        have hd1 : (d + 1).toNat = d.toNat + 1 := uint64_add_one_toNat (by omega)
-        rw [instantiate1LiftP_forallE, iht d (rem - 1) ht_ne (by omega),
-          ihb (d + 1) (hasSmallLiveBVarU ty d (rem - 1)) hsmall (by omega), hd1]
+    · rename_i hd1
+      have ⟨hadd, hlt1⟩ := uint64_add_one_lt_32767 hd1
+      dsimp only; split
+      · rename_i hlt
+        have hct := instantiate1LiftP_cut (v := v) (bvarB_le_of_bvarOfData_le hd hlt)
+        split
+        · rename_i hlb
+          have hcb := instantiate1LiftP_cut (v := v) (bvarB_le_of_bvarOfData_le hlt1 hlb)
+          rw [instantiate1LiftP_forallE, hct, ← hadd, hcb]; rfl
+        · rw [instantiate1LiftP_forallE, hct, ← hadd, ihb (d + 1) fuel hlt1]
+      · split
+        · rename_i hlb
+          have hcb := instantiate1LiftP_cut (v := v) (bvarB_le_of_bvarOfData_le hlt1 hlb)
+          rw [instantiate1LiftP_forallE, ← hadd, hcb, iht d fuel hd]
+        · split
+          · exact handoff1LiftXPU_eq ..
+          · rw [instantiate1LiftP_forallE, iht d _ hd, ← hadd, ihb (d + 1) _ hlt1]
+    · exact handoff1LiftXPU_eq ..
   | letE ty val body lmeta iht ihv ihb =>
-    intro d rem hsmall hd
-    rw [instantiate1LiftDirectU]
+    intro d fuel hd
+    rw [instantiate1LiftFastU]
     split
-    · rename_i hle
-      exact (instantiate1LiftP_cut (bvarB_le_of_bvarOfData_le (by omega) hle)).symm
-    · rename_i hgt
-      rw [hasSmallLiveBVarU] at hsmall
-      simp only [hgt, ↓reduceIte] at hsmall
-      by_cases hr1 : rem ≤ 1
-      · simp [hr1] at hsmall
-      · simp only [hr1, ↓reduceIte] at hsmall
-        have ⟨hsub, hge2⟩ := uint32_sub_one_le_of_not_le_one hr1
-        have ht_ne : hasSmallLiveBVarU ty d (rem - 1) ≠ 0 := fun h0 => by simp [h0] at hsmall
-        have ht_beq : (hasSmallLiveBVarU ty d (rem - 1) == 0) = false := beq_false_of_ne ht_ne
-        simp only [ht_beq, Bool.false_eq_true, ↓reduceIte] at hsmall
-        have ht_le := hasSmallLiveBVarU_le ty d (rem - 1)
-        have hv_ne : hasSmallLiveBVarU val d (hasSmallLiveBVarU ty d (rem - 1)) ≠ 0 :=
-          fun h0 => by simp [h0] at hsmall
-        have hv_beq : (hasSmallLiveBVarU val d (hasSmallLiveBVarU ty d (rem - 1)) == 0) = false :=
-          beq_false_of_ne hv_ne
-        simp only [hv_beq, Bool.false_eq_true, ↓reduceIte] at hsmall
-        have hv_le := hasSmallLiveBVarU_le val d (hasSmallLiveBVarU ty d (rem - 1))
-        have hd1 : (d + 1).toNat = d.toNat + 1 := uint64_add_one_toNat (by omega)
-        rw [instantiate1LiftP_letE, iht d (rem - 1) ht_ne (by omega),
-          ihv d _ hv_ne (by omega), ihb (d + 1) _ hsmall (by omega), hd1]
+    · rename_i hd1
+      have ⟨hadd, hlt1⟩ := uint64_add_one_lt_32767 hd1
+      dsimp only; split
+      · rename_i hall
+        simp only [Bool.and_eq_true, decide_eq_true_eq] at hall
+        have hct := instantiate1LiftP_cut (v := v) (bvarB_le_of_bvarOfData_le hd hall.1.1)
+        have hcv := instantiate1LiftP_cut (v := v) (bvarB_le_of_bvarOfData_le hd hall.1.2)
+        have hcb := instantiate1LiftP_cut (v := v) (bvarB_le_of_bvarOfData_le hlt1 hall.2)
+        rw [instantiate1LiftP_letE, hct, hcv, ← hadd, hcb]; rfl
+      · split
+        · exact handoff1LiftXPU_eq ..
+        · rw [instantiate1LiftP_letE, ← hadd]
+          have ht : ∀ f', (if bvarOfData ty.data ≤ d then ty
+              else instantiate1LiftFastU v ty d f') = instantiate1LiftP v ty d.toNat := by
+            intro f'; split
+            · rename_i h; exact (instantiate1LiftP_cut (bvarB_le_of_bvarOfData_le hd h)).symm
+            · exact iht d f' hd
+          have hv : ∀ f', (if bvarOfData val.data ≤ d then val
+              else instantiate1LiftFastU v val d f') = instantiate1LiftP v val d.toNat := by
+            intro f'; split
+            · rename_i h; exact (instantiate1LiftP_cut (bvarB_le_of_bvarOfData_le hd h)).symm
+            · exact ihv d f' hd
+          have hb : ∀ f', (if bvarOfData body.data ≤ d + 1 then body
+              else instantiate1LiftFastU v body (d + 1) f') = instantiate1LiftP v body (d + 1).toNat := by
+            intro f'; split
+            · rename_i h; exact (instantiate1LiftP_cut (bvarB_le_of_bvarOfData_le hlt1 h)).symm
+            · exact ihb (d + 1) f' hlt1
+          rw [ht, hv, hb]
+    · exact handoff1LiftXPU_eq ..
   | proj sn i sub ih =>
-    intro d rem hsmall hd
-    rw [instantiate1LiftDirectU]
+    intro d fuel hd
+    rw [instantiate1LiftFastU]
     split
-    · rename_i hle
-      exact (instantiate1LiftP_cut (bvarB_le_of_bvarOfData_le (by omega) hle)).symm
-    · rename_i hgt
-      rw [hasSmallLiveBVarU] at hsmall
-      simp only [hgt, ↓reduceIte] at hsmall
-      by_cases hr1 : rem ≤ 1
-      · simp [hr1] at hsmall
-      · simp only [hr1, ↓reduceIte] at hsmall
-        have ⟨hsub, hge2⟩ := uint32_sub_one_le_of_not_le_one hr1
-        rw [instantiate1LiftP_proj, ih d (rem - 1) hsmall (by omega)]
+    · rename_i hls
+      have hcs := instantiate1LiftP_cut (v := v) (bvarB_le_of_bvarOfData_le hd hls)
+      rw [instantiate1LiftP_proj, hcs]; rfl
+    · rw [instantiate1LiftP_proj, ih d fuel hd]
   | fvar _ _ | sort _ | const _ _ | lit _ =>
-    intro d rem _ _
-    rw [instantiate1LiftDirectU]
+    intro d fuel _
+    rw [instantiate1LiftFastU]
     exact (instantiate1LiftP_cut (by simp [bvarB_eq, bvarBound])).symm
 
 @[noinline] def instantiate1LiftDispatch (v : @& Expr md) (e : @& Expr md) (d : Nat)
@@ -2163,12 +2069,8 @@ private theorem instantiate1LiftDirectU_eq (v : Expr md) :
   | .bvar i .., _ =>
     if i = d then Expr.liftLooseBVars d 0 v else Expr.mkBvar (i - 1)
   | e, hcut =>
-    if d < 32700 then
-      let dU := UInt64.ofNat d
-      if hasSmallLiveBVarU e dU smallWalkBudget != 0 then
-        instantiate1LiftDirectU v e dU
-      else
-        resTerm (instantiate1LiftXP v none e d hcut)
+    if d < 32767 then
+      instantiate1LiftFastU v e (UInt64.ofNat d) branchFuelInit
     else
       resTerm (instantiate1LiftXP v none e d hcut)
 
@@ -2188,13 +2090,7 @@ theorem instantiate1LiftDispatch_eq (v e : Expr md) (d : Nat) (hcut : ¬ e.bvarB
     · rename_i hd
       have hdu : (UInt64.ofNat d).toNat = d := by
         simp only [UInt64.toNat_ofNat', Nat.mod_eq_of_lt (by omega : d < 2 ^ 64)]
-      have hbud : smallWalkBudget.toNat = 16 := by decide
-      split
-      · rename_i hsmall
-        simp only [bne_iff_ne] at hsmall
-        have h := instantiate1LiftDirectU_eq v _ (UInt64.ofNat d) smallWalkBudget hsmall (by omega)
-        rwa [hdu] at h
-      · exact resTerm_eq _
+      simpa [hdu] using instantiate1LiftFastU_eq v _ (UInt64.ofNat d) branchFuelInit (by omega)
     · exact resTerm_eq _
 
 /-- The cached `Expr.instantiate1Lift`: unboxed cutoff, single-pass budgeted
@@ -2369,9 +2265,25 @@ reading `e.data` on atoms; fast `dU == 0` path for `.bvar`. -/
     hdu ▸ instantiate1XPU v memo e dU (hdu.symm ▸ hcut)
   else fallback1XP v memo e d
 
-/-- 1-switch unboxed zero-memo/zero-`Prod` direct descent for `instantiate1C`. -/
-@[specialize md] def instantiate1DirectU (v : @& Expr md) (e : @& Expr md)
+/-- Cold handoff from `instantiate1FastU` when `fuel == 0` or `d ≥ 32766`:
+outlined so the hot direct walk fits compactly in L1i cache. -/
+@[noinline, specialize md] def handoff1XPU (v : @& Expr md) (e : @& Expr md)
     (d : UInt64) : Expr md :=
+  @dite _ (e.bvarB ≤ d.toNat) (bvarLeDecU e d)
+    (fun _ => e)
+    (fun hcut => resTerm (instantiate1XPU v none e d hcut))
+
+private theorem handoff1XPU_eq (v e : Expr md) (d : UInt64) :
+    handoff1XPU v e d = instantiate1P v e d.toNat := by
+  unfold handoff1XPU; split
+  · rename_i hcut; exact (instantiate1P_cut hcut).symm
+  · exact resTerm_eq _
+
+/-- Single-pass `branchFuel`-to-`instantiate1XPU` direct descent: zero pre-scan,
+skips closed siblings without recursion, linear spines never decrement `fuel`, and
+`fuel == 0` on 2-live nodes hands the current subtree straight to `instantiate1XPU`. -/
+@[specialize md] def instantiate1FastU (v : @& Expr md) (e : @& Expr md)
+    (d : UInt64) (fuel : UInt32) : Expr md :=
   match e with
   | .bvar i =>
     if d == 0 then
@@ -2380,36 +2292,84 @@ reading `e.data` on atoms; fast `dU == 0` path for `.bvar`. -/
       let dNat := d.toNat
       if i < dNat then e else if i = dNat then v else Expr.mkBvar (i - 1)
   | .app f a =>
-    if bvarOfData e.data ≤ d then e
-    else mkApp (instantiate1DirectU v f d) (instantiate1DirectU v a d)
+    if bvarOfData f.data ≤ d then
+      if bvarOfData a.data ≤ d then e
+      else mkApp f (instantiate1FastU v a d fuel)
+    else if bvarOfData a.data ≤ d then
+      mkApp (instantiate1FastU v f d fuel) a
+    else
+      let bothC := isCompound a && isCompound f
+      if bothC && fuel == 0 then handoff1XPU v e d
+      else
+        let fuel' := if bothC then fuel - 1 else fuel
+        mkApp (instantiate1FastU v f d fuel') (instantiate1FastU v a d fuel')
   | .lam ty body m =>
-    if bvarOfData e.data ≤ d then e
-    else mkLam (instantiate1DirectU v ty d) (instantiate1DirectU v body (d + 1)) m
+    if d < 32766 then
+      let d1 := d + 1
+      if bvarOfData ty.data ≤ d then
+        if bvarOfData body.data ≤ d1 then e
+        else mkLam ty (instantiate1FastU v body d1 fuel) m
+      else if bvarOfData body.data ≤ d1 then
+        mkLam (instantiate1FastU v ty d fuel) body m
+      else
+        let bothC := isCompound ty && isCompound body
+        if bothC && fuel == 0 then handoff1XPU v e d
+        else
+          let fuel' := if bothC then fuel - 1 else fuel
+          mkLam (instantiate1FastU v ty d fuel') (instantiate1FastU v body d1 fuel') m
+    else handoff1XPU v e d
   | .forallE ty body m =>
-    if bvarOfData e.data ≤ d then e
-    else mkForallE (instantiate1DirectU v ty d) (instantiate1DirectU v body (d + 1)) m
+    if d < 32766 then
+      let d1 := d + 1
+      if bvarOfData ty.data ≤ d then
+        if bvarOfData body.data ≤ d1 then e
+        else mkForallE ty (instantiate1FastU v body d1 fuel) m
+      else if bvarOfData body.data ≤ d1 then
+        mkForallE (instantiate1FastU v ty d fuel) body m
+      else
+        let bothC := isCompound ty && isCompound body
+        if bothC && fuel == 0 then handoff1XPU v e d
+        else
+          let fuel' := if bothC then fuel - 1 else fuel
+          mkForallE (instantiate1FastU v ty d fuel') (instantiate1FastU v body d1 fuel') m
+    else handoff1XPU v e d
   | .letE ty val body lmeta =>
-    if bvarOfData e.data ≤ d then e
-    else mkLetE (instantiate1DirectU v ty d) (instantiate1DirectU v val d)
-                (instantiate1DirectU v body (d + 1)) lmeta
+    if d < 32766 then
+      let d1 := d + 1
+      let tyC := bvarOfData ty.data ≤ d
+      let vC := bvarOfData val.data ≤ d
+      let bC := bvarOfData body.data ≤ d1
+      if tyC && vC && bC then e
+      else
+        let tyLC := !tyC && isCompound ty
+        let vLC := !vC && isCompound val
+        let bLC := !bC && isCompound body
+        let multi := (tyLC && vLC) || (tyLC && bLC) || (vLC && bLC)
+        if multi && fuel == 0 then handoff1XPU v e d
+        else
+          let fuel' := if multi then fuel - 1 else fuel
+          let ty' := if tyC then ty else instantiate1FastU v ty d fuel'
+          let v' := if vC then val else instantiate1FastU v val d fuel'
+          let b' := if bC then body else instantiate1FastU v body d1 fuel'
+          mkLetE ty' v' b' lmeta
+    else handoff1XPU v e d
   | .proj sn i sub =>
-    if bvarOfData e.data ≤ d then e
-    else mkProj sn i (instantiate1DirectU v sub d)
+    if bvarOfData sub.data ≤ d then e
+    else mkProj sn i (instantiate1FastU v sub d fuel)
   | .fvar _ _ | .sort _ | .const _ _ | .lit _ => e
 
-private theorem instantiate1DirectU_eq (v : Expr md) :
-    ∀ (e : Expr md) (d : UInt64) (rem : UInt32),
-      hasSmallLiveBVarU e d rem ≠ 0 → d.toNat + rem.toNat < 32767 →
-      instantiate1DirectU v e d = instantiate1P v e d.toNat := by
+private theorem instantiate1FastU_eq (v : Expr md) :
+    ∀ (e : Expr md) (d : UInt64) (fuel : UInt32),
+      d.toNat < 32767 →
+      instantiate1FastU v e d fuel = instantiate1P v e d.toNat := by
   intro e
   induction e with
   | bvar i =>
-    intro d rem _ _
-    rw [instantiate1DirectU, instantiate1P.eq_def]
+    intro d fuel _
+    rw [instantiate1FastU, instantiate1P.eq_def]
     by_cases hd0 : d == 0
     · have hdn : d.toNat = 0 := by
-        have hdeq : d = 0 := beq_iff_eq.mp hd0
-        subst hdeq; rfl
+        have hdeq : d = 0 := beq_iff_eq.mp hd0; subst hdeq; rfl
       simp only [hd0, ↓reduceIte, hdn]
       have hcut : ¬ (Expr.bvar (md := md) i).bvarB ≤ 0 := by simp [bvarB_eq, bvarBound]
       simp only [hcut, ↓reduceIte]
@@ -2428,107 +2388,111 @@ private theorem instantiate1DirectU_eq (v : Expr md) :
         · have hgt : i > d.toNat := by omega
           simp [hid, hgt]
   | app f a ihf iha =>
-    intro d rem hsmall hd
-    rw [instantiate1DirectU]
+    intro d fuel hd
+    rw [instantiate1FastU]
     split
-    · rename_i hle
-      exact (instantiate1P_cut (bvarB_le_of_bvarOfData_le (by omega) hle)).symm
-    · rename_i hgt
-      rw [hasSmallLiveBVarU] at hsmall
-      simp only [hgt, ↓reduceIte] at hsmall
-      by_cases hr1 : rem ≤ 1
-      · simp [hr1] at hsmall
-      · simp only [hr1, ↓reduceIte] at hsmall
-        have ⟨hsub, hge2⟩ := uint32_sub_one_le_of_not_le_one hr1
-        have ha_ne : hasSmallLiveBVarU a d (rem - 1) ≠ 0 := fun h0 => by simp [h0] at hsmall
-        have ha_beq : (hasSmallLiveBVarU a d (rem - 1) == 0) = false := beq_false_of_ne ha_ne
-        simp only [ha_beq, Bool.false_eq_true, ↓reduceIte] at hsmall
-        have ha_le := hasSmallLiveBVarU_le a d (rem - 1)
-        rw [instantiate1P_app, ihf d (hasSmallLiveBVarU a d (rem - 1)) hsmall (by omega),
-          iha d (rem - 1) ha_ne (by omega)]
+    · rename_i hlf
+      have hcf := instantiate1P_cut (v := v) (bvarB_le_of_bvarOfData_le hd hlf)
+      split
+      · rename_i hla
+        have hca := instantiate1P_cut (v := v) (bvarB_le_of_bvarOfData_le hd hla)
+        rw [instantiate1P_app, hcf, hca]; rfl
+      · rw [instantiate1P_app, hcf, iha d fuel hd]
+    · split
+      · rename_i hla
+        have hca := instantiate1P_cut (v := v) (bvarB_le_of_bvarOfData_le hd hla)
+        rw [instantiate1P_app, hca, ihf d fuel hd]
+      · dsimp only; split
+        · exact handoff1XPU_eq ..
+        · rw [instantiate1P_app, ihf d _ hd, iha d _ hd]
   | lam ty body m iht ihb =>
-    intro d rem hsmall hd
-    rw [instantiate1DirectU]
+    intro d fuel hd
+    rw [instantiate1FastU]
     split
-    · rename_i hle
-      exact (instantiate1P_cut (bvarB_le_of_bvarOfData_le (by omega) hle)).symm
-    · rename_i hgt
-      rw [hasSmallLiveBVarU] at hsmall
-      simp only [hgt, ↓reduceIte] at hsmall
-      by_cases hr1 : rem ≤ 1
-      · simp [hr1] at hsmall
-      · simp only [hr1, ↓reduceIte] at hsmall
-        have ⟨hsub, hge2⟩ := uint32_sub_one_le_of_not_le_one hr1
-        have ht_ne : hasSmallLiveBVarU ty d (rem - 1) ≠ 0 := fun h0 => by simp [h0] at hsmall
-        have ht_beq : (hasSmallLiveBVarU ty d (rem - 1) == 0) = false := beq_false_of_ne ht_ne
-        simp only [ht_beq, Bool.false_eq_true, ↓reduceIte] at hsmall
-        have ht_le := hasSmallLiveBVarU_le ty d (rem - 1)
-        have hd1 : (d + 1).toNat = d.toNat + 1 := uint64_add_one_toNat (by omega)
-        rw [instantiate1P_lam, iht d (rem - 1) ht_ne (by omega),
-          ihb (d + 1) (hasSmallLiveBVarU ty d (rem - 1)) hsmall (by omega), hd1]
+    · rename_i hd1
+      have ⟨hadd, hlt1⟩ := uint64_add_one_lt_32767 hd1
+      dsimp only; split
+      · rename_i hlt
+        have hct := instantiate1P_cut (v := v) (bvarB_le_of_bvarOfData_le hd hlt)
+        split
+        · rename_i hlb
+          have hcb := instantiate1P_cut (v := v) (bvarB_le_of_bvarOfData_le hlt1 hlb)
+          rw [instantiate1P_lam, hct, ← hadd, hcb]; rfl
+        · rw [instantiate1P_lam, hct, ← hadd, ihb (d + 1) fuel hlt1]
+      · split
+        · rename_i hlb
+          have hcb := instantiate1P_cut (v := v) (bvarB_le_of_bvarOfData_le hlt1 hlb)
+          rw [instantiate1P_lam, ← hadd, hcb, iht d fuel hd]
+        · split
+          · exact handoff1XPU_eq ..
+          · rw [instantiate1P_lam, iht d _ hd, ← hadd, ihb (d + 1) _ hlt1]
+    · exact handoff1XPU_eq ..
   | forallE ty body m iht ihb =>
-    intro d rem hsmall hd
-    rw [instantiate1DirectU]
+    intro d fuel hd
+    rw [instantiate1FastU]
     split
-    · rename_i hle
-      exact (instantiate1P_cut (bvarB_le_of_bvarOfData_le (by omega) hle)).symm
-    · rename_i hgt
-      rw [hasSmallLiveBVarU] at hsmall
-      simp only [hgt, ↓reduceIte] at hsmall
-      by_cases hr1 : rem ≤ 1
-      · simp [hr1] at hsmall
-      · simp only [hr1, ↓reduceIte] at hsmall
-        have ⟨hsub, hge2⟩ := uint32_sub_one_le_of_not_le_one hr1
-        have ht_ne : hasSmallLiveBVarU ty d (rem - 1) ≠ 0 := fun h0 => by simp [h0] at hsmall
-        have ht_beq : (hasSmallLiveBVarU ty d (rem - 1) == 0) = false := beq_false_of_ne ht_ne
-        simp only [ht_beq, Bool.false_eq_true, ↓reduceIte] at hsmall
-        have ht_le := hasSmallLiveBVarU_le ty d (rem - 1)
-        have hd1 : (d + 1).toNat = d.toNat + 1 := uint64_add_one_toNat (by omega)
-        rw [instantiate1P_forallE, iht d (rem - 1) ht_ne (by omega),
-          ihb (d + 1) (hasSmallLiveBVarU ty d (rem - 1)) hsmall (by omega), hd1]
+    · rename_i hd1
+      have ⟨hadd, hlt1⟩ := uint64_add_one_lt_32767 hd1
+      dsimp only; split
+      · rename_i hlt
+        have hct := instantiate1P_cut (v := v) (bvarB_le_of_bvarOfData_le hd hlt)
+        split
+        · rename_i hlb
+          have hcb := instantiate1P_cut (v := v) (bvarB_le_of_bvarOfData_le hlt1 hlb)
+          rw [instantiate1P_forallE, hct, ← hadd, hcb]; rfl
+        · rw [instantiate1P_forallE, hct, ← hadd, ihb (d + 1) fuel hlt1]
+      · split
+        · rename_i hlb
+          have hcb := instantiate1P_cut (v := v) (bvarB_le_of_bvarOfData_le hlt1 hlb)
+          rw [instantiate1P_forallE, ← hadd, hcb, iht d fuel hd]
+        · split
+          · exact handoff1XPU_eq ..
+          · rw [instantiate1P_forallE, iht d _ hd, ← hadd, ihb (d + 1) _ hlt1]
+    · exact handoff1XPU_eq ..
   | letE ty val body lmeta iht ihv ihb =>
-    intro d rem hsmall hd
-    rw [instantiate1DirectU]
+    intro d fuel hd
+    rw [instantiate1FastU]
     split
-    · rename_i hle
-      exact (instantiate1P_cut (bvarB_le_of_bvarOfData_le (by omega) hle)).symm
-    · rename_i hgt
-      rw [hasSmallLiveBVarU] at hsmall
-      simp only [hgt, ↓reduceIte] at hsmall
-      by_cases hr1 : rem ≤ 1
-      · simp [hr1] at hsmall
-      · simp only [hr1, ↓reduceIte] at hsmall
-        have ⟨hsub, hge2⟩ := uint32_sub_one_le_of_not_le_one hr1
-        have ht_ne : hasSmallLiveBVarU ty d (rem - 1) ≠ 0 := fun h0 => by simp [h0] at hsmall
-        have ht_beq : (hasSmallLiveBVarU ty d (rem - 1) == 0) = false := beq_false_of_ne ht_ne
-        simp only [ht_beq, Bool.false_eq_true, ↓reduceIte] at hsmall
-        have ht_le := hasSmallLiveBVarU_le ty d (rem - 1)
-        have hv_ne : hasSmallLiveBVarU val d (hasSmallLiveBVarU ty d (rem - 1)) ≠ 0 :=
-          fun h0 => by simp [h0] at hsmall
-        have hv_beq : (hasSmallLiveBVarU val d (hasSmallLiveBVarU ty d (rem - 1)) == 0) = false :=
-          beq_false_of_ne hv_ne
-        simp only [hv_beq, Bool.false_eq_true, ↓reduceIte] at hsmall
-        have hv_le := hasSmallLiveBVarU_le val d (hasSmallLiveBVarU ty d (rem - 1))
-        have hd1 : (d + 1).toNat = d.toNat + 1 := uint64_add_one_toNat (by omega)
-        rw [instantiate1P_letE, iht d (rem - 1) ht_ne (by omega),
-          ihv d _ hv_ne (by omega), ihb (d + 1) _ hsmall (by omega), hd1]
+    · rename_i hd1
+      have ⟨hadd, hlt1⟩ := uint64_add_one_lt_32767 hd1
+      dsimp only; split
+      · rename_i hall
+        simp only [Bool.and_eq_true, decide_eq_true_eq] at hall
+        have hct := instantiate1P_cut (v := v) (bvarB_le_of_bvarOfData_le hd hall.1.1)
+        have hcv := instantiate1P_cut (v := v) (bvarB_le_of_bvarOfData_le hd hall.1.2)
+        have hcb := instantiate1P_cut (v := v) (bvarB_le_of_bvarOfData_le hlt1 hall.2)
+        rw [instantiate1P_letE, hct, hcv, ← hadd, hcb]; rfl
+      · split
+        · exact handoff1XPU_eq ..
+        · rw [instantiate1P_letE, ← hadd]
+          have ht : ∀ f', (if bvarOfData ty.data ≤ d then ty
+              else instantiate1FastU v ty d f') = instantiate1P v ty d.toNat := by
+            intro f'; split
+            · rename_i h; exact (instantiate1P_cut (bvarB_le_of_bvarOfData_le hd h)).symm
+            · exact iht d f' hd
+          have hv : ∀ f', (if bvarOfData val.data ≤ d then val
+              else instantiate1FastU v val d f') = instantiate1P v val d.toNat := by
+            intro f'; split
+            · rename_i h; exact (instantiate1P_cut (bvarB_le_of_bvarOfData_le hd h)).symm
+            · exact ihv d f' hd
+          have hb : ∀ f', (if bvarOfData body.data ≤ d + 1 then body
+              else instantiate1FastU v body (d + 1) f') = instantiate1P v body (d + 1).toNat := by
+            intro f'; split
+            · rename_i h; exact (instantiate1P_cut (bvarB_le_of_bvarOfData_le hlt1 h)).symm
+            · exact ihb (d + 1) f' hlt1
+          rw [ht, hv, hb]
+    · exact handoff1XPU_eq ..
   | proj sn i sub ih =>
-    intro d rem hsmall hd
-    rw [instantiate1DirectU]
+    intro d fuel hd
+    rw [instantiate1FastU]
     split
-    · rename_i hle
-      exact (instantiate1P_cut (bvarB_le_of_bvarOfData_le (by omega) hle)).symm
-    · rename_i hgt
-      rw [hasSmallLiveBVarU] at hsmall
-      simp only [hgt, ↓reduceIte] at hsmall
-      by_cases hr1 : rem ≤ 1
-      · simp [hr1] at hsmall
-      · simp only [hr1, ↓reduceIte] at hsmall
-        have ⟨hsub, hge2⟩ := uint32_sub_one_le_of_not_le_one hr1
-        rw [instantiate1P_proj, ih d (rem - 1) hsmall (by omega)]
+    · rename_i hls
+      have hcs := instantiate1P_cut (v := v) (bvarB_le_of_bvarOfData_le hd hls)
+      rw [instantiate1P_proj, hcs]; rfl
+    · rw [instantiate1P_proj, ih d fuel hd]
   | fvar _ _ | sort _ | const _ _ | lit _ =>
-    intro d rem _ _
-    rw [instantiate1DirectU]
+    intro d fuel _
+    rw [instantiate1FastU]
     exact (instantiate1P_cut (by simp [bvarB_eq, bvarBound])).symm
 
 @[noinline] def instantiate1Dispatch (v : @& Expr md) (e : @& Expr md) (d : Nat)
@@ -2536,12 +2500,8 @@ private theorem instantiate1DirectU_eq (v : Expr md) :
   match e, hcut with
   | .bvar i .., _ => if i = d then v else Expr.mkBvar (i - 1)
   | e, hcut =>
-    if d < 32700 then
-      let dU := UInt64.ofNat d
-      if hasSmallLiveBVarU e dU smallWalkBudget != 0 then
-        instantiate1DirectU v e dU
-      else
-        resTerm (instantiate1XP v none e d hcut)
+    if d < 32767 then
+      instantiate1FastU v e (UInt64.ofNat d) branchFuelInit
     else
       resTerm (instantiate1XP v none e d hcut)
 
@@ -2561,13 +2521,7 @@ theorem instantiate1Dispatch_eq (v e : Expr md) (d : Nat) (hcut : ¬ e.bvarB ≤
     · rename_i hd
       have hdu : (UInt64.ofNat d).toNat = d := by
         simp only [UInt64.toNat_ofNat', Nat.mod_eq_of_lt (by omega : d < 2 ^ 64)]
-      have hbud : smallWalkBudget.toNat = 16 := by decide
-      split
-      · rename_i hsmall
-        simp only [bne_iff_ne] at hsmall
-        have h := instantiate1DirectU_eq v _ (UInt64.ofNat d) smallWalkBudget hsmall (by omega)
-        rwa [hdu] at h
-      · exact resTerm_eq _
+      simpa [hdu] using instantiate1FastU_eq v _ (UInt64.ofNat d) branchFuelInit (by omega)
     · exact resTerm_eq _
 
 /-- The cached `Expr.instantiate1`: unboxed cutoff, single-pass budgeted
@@ -2850,26 +2804,39 @@ end
     hdu ▸ instantiateListXPU vs k memo e dU hk (hdu.symm ▸ hcut)
   else fallbackListXP vs k memo e d
 
+/-- Cold handoff from `instantiateListFastU` when `fuel == 0` or `d ≥ 32766`:
+outlined so the hot direct walk fits compactly in L1i cache. -/
+@[noinline, specialize md] def handoffListXPU (vs : @& Array (Expr md)) (k : Nat)
+    (e : @& Expr md) (d : UInt64) (hk : ¬ k = 0) : Expr md :=
+  @dite _ (e.bvarB ≤ d.toNat) (bvarLeDecU e d)
+    (fun _ => e)
+    (fun hcut => resTerm (instantiateListXPU vs k none e d hk hcut))
+
+private theorem handoffListXPU_eq (vs : Array (Expr md)) (k : Nat) (e : Expr md)
+    (d : UInt64) (hk : ¬ k = 0) :
+    handoffListXPU vs k e d hk = instantiateListP vs e k d.toNat := by
+  unfold handoffListXPU; split
+  · rename_i hcut; exact (instantiateListP_cut hcut).symm
+  · exact resTerm_eq _
+
 mutual
 
-/-- Zero-alloc bounded re-entry for `instantiateListC` at shorter live prefix `j < k`. -/
+/-- Single-pass re-entry for `instantiateListC` at shorter live prefix `j < k`. -/
 @[noinline, specialize md] def reentListFast (vs : @& Array (Expr md)) (k : Nat) (d : Nat)
     (j : Nat) (_hj : j < k) (w : @& Expr md) (h0 : ¬ j = 0) (hw : ¬ w.bvarB ≤ d) : Expr md :=
-  if d < 32700 then
-    let dU := UInt64.ofNat d
-    if hasSmallLiveBVarU w dU smallWalkBudget != 0 then
-      instantiateListDirectU vs j w dU h0
-    else
-      resTerm (instantiateListXP vs j none w d h0 hw)
+  if d < 32767 then
+    instantiateListFastU vs j w (UInt64.ofNat d) branchFuelInit h0
   else
     resTerm (instantiateListXP vs j none w d h0 hw)
 termination_by (j, sizeOf w + 1)
 decreasing_by
   all_goals (apply Prod.Lex.right; omega)
 
-/-- 1-switch unboxed zero-memo/zero-`Prod` direct descent for `instantiateListC`. -/
-@[specialize md] def instantiateListDirectU (vs : @& Array (Expr md)) (k : Nat)
-    (e : @& Expr md) (d : UInt64) (hk : ¬ k = 0) : Expr md :=
+/-- Single-pass `branchFuel`-to-`instantiateListXPU` direct descent: zero pre-scan,
+skips closed siblings without recursion, linear spines never decrement `fuel`, and
+`fuel == 0` on 2-live nodes hands the current subtree straight to `instantiateListXPU`. -/
+@[specialize md] def instantiateListFastU (vs : @& Array (Expr md)) (k : Nat)
+    (e : @& Expr md) (d : UInt64) (fuel : UInt32) (hk : ¬ k = 0) : Expr md :=
   match e with
   | .bvar i =>
     if d == 0 then
@@ -2878,7 +2845,7 @@ decreasing_by
           let w := vs[i]
           if hz : i = 0 then w
           else
-            @dite _ (w.bvarB ≤ 0) (bvarLeDec w 0)
+            @dite _ (w.bvarB ≤ 0) (bvarLeDecU w 0)
               (fun _ => w)
               (fun hw => reentListFast vs k 0 i hlt w hz hw)
         else e
@@ -2891,28 +2858,76 @@ decreasing_by
           let w := vs[i - dNat]
           if hz : i - dNat = 0 then w
           else
-            @dite _ (w.bvarB ≤ dNat) (bvarLeDec w dNat)
+            @dite _ (w.bvarB ≤ dNat) (bvarLeDecU w d)
               (fun _ => w)
               (fun hw => reentListFast vs k dNat (i - dNat) hlt w hz hw)
         else e
       else Expr.mkBvar (i - k)
   | .app f a =>
-    if bvarOfData e.data ≤ d then e
-    else mkApp (instantiateListDirectU vs k f d hk) (instantiateListDirectU vs k a d hk)
+    if bvarOfData f.data ≤ d then
+      if bvarOfData a.data ≤ d then e
+      else mkApp f (instantiateListFastU vs k a d fuel hk)
+    else if bvarOfData a.data ≤ d then
+      mkApp (instantiateListFastU vs k f d fuel hk) a
+    else
+      let bothC := isCompound a && isCompound f
+      if bothC && fuel == 0 then handoffListXPU vs k e d hk
+      else
+        let fuel' := if bothC then fuel - 1 else fuel
+        mkApp (instantiateListFastU vs k f d fuel' hk) (instantiateListFastU vs k a d fuel' hk)
   | .lam ty body m =>
-    if bvarOfData e.data ≤ d then e
-    else mkLam (instantiateListDirectU vs k ty d hk) (instantiateListDirectU vs k body (d + 1) hk) m
+    if d < 32766 then
+      let d1 := d + 1
+      if bvarOfData ty.data ≤ d then
+        if bvarOfData body.data ≤ d1 then e
+        else mkLam ty (instantiateListFastU vs k body d1 fuel hk) m
+      else if bvarOfData body.data ≤ d1 then
+        mkLam (instantiateListFastU vs k ty d fuel hk) body m
+      else
+        let bothC := isCompound ty && isCompound body
+        if bothC && fuel == 0 then handoffListXPU vs k e d hk
+        else
+          let fuel' := if bothC then fuel - 1 else fuel
+          mkLam (instantiateListFastU vs k ty d fuel' hk) (instantiateListFastU vs k body d1 fuel' hk) m
+    else handoffListXPU vs k e d hk
   | .forallE ty body m =>
-    if bvarOfData e.data ≤ d then e
-    else mkForallE (instantiateListDirectU vs k ty d hk)
-                   (instantiateListDirectU vs k body (d + 1) hk) m
+    if d < 32766 then
+      let d1 := d + 1
+      if bvarOfData ty.data ≤ d then
+        if bvarOfData body.data ≤ d1 then e
+        else mkForallE ty (instantiateListFastU vs k body d1 fuel hk) m
+      else if bvarOfData body.data ≤ d1 then
+        mkForallE (instantiateListFastU vs k ty d fuel hk) body m
+      else
+        let bothC := isCompound ty && isCompound body
+        if bothC && fuel == 0 then handoffListXPU vs k e d hk
+        else
+          let fuel' := if bothC then fuel - 1 else fuel
+          mkForallE (instantiateListFastU vs k ty d fuel' hk) (instantiateListFastU vs k body d1 fuel' hk) m
+    else handoffListXPU vs k e d hk
   | .letE ty val body lmeta =>
-    if bvarOfData e.data ≤ d then e
-    else mkLetE (instantiateListDirectU vs k ty d hk) (instantiateListDirectU vs k val d hk)
-                (instantiateListDirectU vs k body (d + 1) hk) lmeta
+    if d < 32766 then
+      let d1 := d + 1
+      let tyC := bvarOfData ty.data ≤ d
+      let vC := bvarOfData val.data ≤ d
+      let bC := bvarOfData body.data ≤ d1
+      if tyC && vC && bC then e
+      else
+        let tyLC := !tyC && isCompound ty
+        let vLC := !vC && isCompound val
+        let bLC := !bC && isCompound body
+        let multi := (tyLC && vLC) || (tyLC && bLC) || (vLC && bLC)
+        if multi && fuel == 0 then handoffListXPU vs k e d hk
+        else
+          let fuel' := if multi then fuel - 1 else fuel
+          let ty' := if tyC then ty else instantiateListFastU vs k ty d fuel' hk
+          let v' := if vC then val else instantiateListFastU vs k val d fuel' hk
+          let b' := if bC then body else instantiateListFastU vs k body d1 fuel' hk
+          mkLetE ty' v' b' lmeta
+    else handoffListXPU vs k e d hk
   | .proj sn i sub =>
-    if bvarOfData e.data ≤ d then e
-    else mkProj sn i (instantiateListDirectU vs k sub d hk)
+    if bvarOfData sub.data ≤ d then e
+    else mkProj sn i (instantiateListFastU vs k sub d fuel hk)
   | .fvar _ _ | .sort _ | .const _ _ | .lit _ => e
 termination_by (k, sizeOf e)
 decreasing_by
@@ -2922,10 +2937,10 @@ decreasing_by
 
 end
 
-private theorem instantiateListDirectU_eq (vs : Array (Expr md)) :
-    ∀ (k : Nat) (e : Expr md) (d : UInt64) (rem : UInt32) (hk : ¬ k = 0),
-      hasSmallLiveBVarU e d rem ≠ 0 → d.toNat + rem.toNat < 32767 →
-      instantiateListDirectU vs k e d hk = instantiateListP vs e k d.toNat := by
+private theorem instantiateListFastU_eq (vs : Array (Expr md)) :
+    ∀ (k : Nat) (e : Expr md) (d : UInt64) (fuel : UInt32) (hk : ¬ k = 0),
+      d.toNat < 32767 →
+      instantiateListFastU vs k e d fuel hk = instantiateListP vs e k d.toNat := by
   intro k
   induction k using Nat.strongRecOn with
   | ind k ihk =>
@@ -2938,23 +2953,17 @@ private theorem instantiateListDirectU_eq (vs : Array (Expr md)) :
       · rename_i hd
         have hdu : (UInt64.ofNat d).toNat = d := by
           simp only [UInt64.toNat_ofNat', Nat.mod_eq_of_lt (by omega : d < 2 ^ 64)]
-        have hbud : smallWalkBudget.toNat = 16 := by decide
-        dsimp only; split
-        · rename_i hsmall
-          simp only [bne_iff_ne] at hsmall
-          have h := ihk j hj w (UInt64.ofNat d) smallWalkBudget h0 hsmall (by omega)
-          rwa [hdu] at h
-        · exact resTerm_eq _
+        have h := ihk j hj w (UInt64.ofNat d) branchFuelInit h0 (by omega)
+        rwa [hdu] at h
       · exact resTerm_eq _
     intro e
     induction e with
     | bvar i =>
-      intro d rem hk _ _
-      rw [instantiateListDirectU.eq_def, instantiateListP.eq_def]; dsimp only
+      intro d fuel hk _
+      rw [instantiateListFastU.eq_def, instantiateListP.eq_def]; dsimp only
       by_cases hd0 : d == 0
       · have hdn : d.toNat = 0 := by
-          have hdeq : d = 0 := beq_iff_eq.mp hd0
-          subst hdeq; rfl
+          have hdeq : d = 0 := beq_iff_eq.mp hd0; subst hdeq; rfl
         have hcut : ¬ (Expr.bvar (md := md) i).bvarB ≤ 0 := by simp [bvarB_eq, bvarBound]
         simp only [hd0, ↓reduceIte, hdn, hk, hcut, Nat.not_lt_zero, Nat.sub_zero]
         split
@@ -2992,119 +3001,117 @@ private theorem instantiateListDirectU_eq (vs : Array (Expr md)) :
             · rfl
           · rfl
     | app f a ihf iha =>
-      intro d rem hk hsmall hd
-      rw [instantiateListDirectU.eq_def]; dsimp only
+      intro d fuel hk hd
+      rw [instantiateListFastU.eq_def]; dsimp only
       split
-      · rename_i hle
-        exact (instantiateListP_cut (bvarB_le_of_bvarOfData_le (by omega) hle)).symm
-      · rename_i hgt
-        rw [hasSmallLiveBVarU] at hsmall
-        simp only [hgt, ↓reduceIte] at hsmall
-        by_cases hr1 : rem ≤ 1
-        · simp [hr1] at hsmall
-        · simp only [hr1, ↓reduceIte] at hsmall
-          have ⟨hsub, hge2⟩ := uint32_sub_one_le_of_not_le_one hr1
-          have ha_ne : hasSmallLiveBVarU a d (rem - 1) ≠ 0 := fun h0 => by simp [h0] at hsmall
-          have ha_beq : (hasSmallLiveBVarU a d (rem - 1) == 0) = false := beq_false_of_ne ha_ne
-          simp only [ha_beq, Bool.false_eq_true, ↓reduceIte] at hsmall
-          have ha_le := hasSmallLiveBVarU_le a d (rem - 1)
-          rw [instantiateListP_app vs f a k d.toNat hk,
-            ihf d (hasSmallLiveBVarU a d (rem - 1)) hk hsmall (by omega),
-            iha d (rem - 1) hk ha_ne (by omega)]
+      · rename_i hlf
+        have hcf := instantiateListP_cut (vs := vs) (k := k) (bvarB_le_of_bvarOfData_le hd hlf)
+        split
+        · rename_i hla
+          have hca := instantiateListP_cut (vs := vs) (k := k) (bvarB_le_of_bvarOfData_le hd hla)
+          rw [instantiateListP_app vs f a k d.toNat hk, hcf, hca]; rfl
+        · rw [instantiateListP_app vs f a k d.toNat hk, hcf, iha d fuel hk hd]
+      · split
+        · rename_i hla
+          have hca := instantiateListP_cut (vs := vs) (k := k) (bvarB_le_of_bvarOfData_le hd hla)
+          rw [instantiateListP_app vs f a k d.toNat hk, hca, ihf d fuel hk hd]
+        · split
+          · exact handoffListXPU_eq ..
+          · rw [instantiateListP_app vs f a k d.toNat hk, ihf d _ hk hd, iha d _ hk hd]
     | lam ty body m iht ihb =>
-      intro d rem hk hsmall hd
-      rw [instantiateListDirectU.eq_def]; dsimp only
+      intro d fuel hk hd
+      rw [instantiateListFastU.eq_def]; dsimp only
       split
-      · rename_i hle
-        exact (instantiateListP_cut (bvarB_le_of_bvarOfData_le (by omega) hle)).symm
-      · rename_i hgt
-        rw [hasSmallLiveBVarU] at hsmall
-        simp only [hgt, ↓reduceIte] at hsmall
-        by_cases hr1 : rem ≤ 1
-        · simp [hr1] at hsmall
-        · simp only [hr1, ↓reduceIte] at hsmall
-          have ⟨hsub, hge2⟩ := uint32_sub_one_le_of_not_le_one hr1
-          have ht_ne : hasSmallLiveBVarU ty d (rem - 1) ≠ 0 := fun h0 => by simp [h0] at hsmall
-          have ht_beq : (hasSmallLiveBVarU ty d (rem - 1) == 0) = false := beq_false_of_ne ht_ne
-          simp only [ht_beq, Bool.false_eq_true, ↓reduceIte] at hsmall
-          have ht_le := hasSmallLiveBVarU_le ty d (rem - 1)
-          have hd1 : (d + 1).toNat = d.toNat + 1 := uint64_add_one_toNat (by omega)
-          rw [instantiateListP_lam vs ty body m k d.toNat hk, iht d (rem - 1) hk ht_ne (by omega),
-            ihb (d + 1) (hasSmallLiveBVarU ty d (rem - 1)) hk hsmall (by omega), hd1]
+      · rename_i hd1
+        have ⟨hadd, hlt1⟩ := uint64_add_one_lt_32767 hd1
+        split
+        · rename_i hlt
+          have hct := instantiateListP_cut (vs := vs) (k := k) (bvarB_le_of_bvarOfData_le hd hlt)
+          split
+          · rename_i hlb
+            have hcb := instantiateListP_cut (vs := vs) (k := k) (bvarB_le_of_bvarOfData_le hlt1 hlb)
+            rw [instantiateListP_lam vs ty body m k d.toNat hk, hct, ← hadd, hcb]; rfl
+          · rw [instantiateListP_lam vs ty body m k d.toNat hk, hct, ← hadd, ihb (d + 1) fuel hk hlt1]
+        · split
+          · rename_i hlb
+            have hcb := instantiateListP_cut (vs := vs) (k := k) (bvarB_le_of_bvarOfData_le hlt1 hlb)
+            rw [instantiateListP_lam vs ty body m k d.toNat hk, ← hadd, hcb, iht d fuel hk hd]
+          · split
+            · exact handoffListXPU_eq ..
+            · rw [instantiateListP_lam vs ty body m k d.toNat hk, iht d _ hk hd, ← hadd, ihb (d + 1) _ hk hlt1]
+      · exact handoffListXPU_eq ..
     | forallE ty body m iht ihb =>
-      intro d rem hk hsmall hd
-      rw [instantiateListDirectU.eq_def]; dsimp only
+      intro d fuel hk hd
+      rw [instantiateListFastU.eq_def]; dsimp only
       split
-      · rename_i hle
-        exact (instantiateListP_cut (bvarB_le_of_bvarOfData_le (by omega) hle)).symm
-      · rename_i hgt
-        rw [hasSmallLiveBVarU] at hsmall
-        simp only [hgt, ↓reduceIte] at hsmall
-        by_cases hr1 : rem ≤ 1
-        · simp [hr1] at hsmall
-        · simp only [hr1, ↓reduceIte] at hsmall
-          have ⟨hsub, hge2⟩ := uint32_sub_one_le_of_not_le_one hr1
-          have ht_ne : hasSmallLiveBVarU ty d (rem - 1) ≠ 0 := fun h0 => by simp [h0] at hsmall
-          have ht_beq : (hasSmallLiveBVarU ty d (rem - 1) == 0) = false := beq_false_of_ne ht_ne
-          simp only [ht_beq, Bool.false_eq_true, ↓reduceIte] at hsmall
-          have ht_le := hasSmallLiveBVarU_le ty d (rem - 1)
-          have hd1 : (d + 1).toNat = d.toNat + 1 := uint64_add_one_toNat (by omega)
-          rw [instantiateListP_forallE vs ty body m k d.toNat hk, iht d (rem - 1) hk ht_ne (by omega),
-            ihb (d + 1) (hasSmallLiveBVarU ty d (rem - 1)) hk hsmall (by omega), hd1]
+      · rename_i hd1
+        have ⟨hadd, hlt1⟩ := uint64_add_one_lt_32767 hd1
+        split
+        · rename_i hlt
+          have hct := instantiateListP_cut (vs := vs) (k := k) (bvarB_le_of_bvarOfData_le hd hlt)
+          split
+          · rename_i hlb
+            have hcb := instantiateListP_cut (vs := vs) (k := k) (bvarB_le_of_bvarOfData_le hlt1 hlb)
+            rw [instantiateListP_forallE vs ty body m k d.toNat hk, hct, ← hadd, hcb]; rfl
+          · rw [instantiateListP_forallE vs ty body m k d.toNat hk, hct, ← hadd, ihb (d + 1) fuel hk hlt1]
+        · split
+          · rename_i hlb
+            have hcb := instantiateListP_cut (vs := vs) (k := k) (bvarB_le_of_bvarOfData_le hlt1 hlb)
+            rw [instantiateListP_forallE vs ty body m k d.toNat hk, ← hadd, hcb, iht d fuel hk hd]
+          · split
+            · exact handoffListXPU_eq ..
+            · rw [instantiateListP_forallE vs ty body m k d.toNat hk, iht d _ hk hd, ← hadd, ihb (d + 1) _ hk hlt1]
+      · exact handoffListXPU_eq ..
     | letE ty val body lmeta iht ihv ihb =>
-      intro d rem hk hsmall hd
-      rw [instantiateListDirectU.eq_def]; dsimp only
+      intro d fuel hk hd
+      rw [instantiateListFastU.eq_def]; dsimp only
       split
-      · rename_i hle
-        exact (instantiateListP_cut (bvarB_le_of_bvarOfData_le (by omega) hle)).symm
-      · rename_i hgt
-        rw [hasSmallLiveBVarU] at hsmall
-        simp only [hgt, ↓reduceIte] at hsmall
-        by_cases hr1 : rem ≤ 1
-        · simp [hr1] at hsmall
-        · simp only [hr1, ↓reduceIte] at hsmall
-          have ⟨hsub, hge2⟩ := uint32_sub_one_le_of_not_le_one hr1
-          have ht_ne : hasSmallLiveBVarU ty d (rem - 1) ≠ 0 := fun h0 => by simp [h0] at hsmall
-          have ht_beq : (hasSmallLiveBVarU ty d (rem - 1) == 0) = false := beq_false_of_ne ht_ne
-          simp only [ht_beq, Bool.false_eq_true, ↓reduceIte] at hsmall
-          have ht_le := hasSmallLiveBVarU_le ty d (rem - 1)
-          have hv_ne : hasSmallLiveBVarU val d (hasSmallLiveBVarU ty d (rem - 1)) ≠ 0 :=
-            fun h0 => by simp [h0] at hsmall
-          have hv_beq : (hasSmallLiveBVarU val d (hasSmallLiveBVarU ty d (rem - 1)) == 0) = false :=
-            beq_false_of_ne hv_ne
-          simp only [hv_beq, Bool.false_eq_true, ↓reduceIte] at hsmall
-          have hv_le := hasSmallLiveBVarU_le val d (hasSmallLiveBVarU ty d (rem - 1))
-          have hd1 : (d + 1).toNat = d.toNat + 1 := uint64_add_one_toNat (by omega)
-          rw [instantiateListP_letE vs ty val body lmeta k d.toNat hk,
-            iht d (rem - 1) hk ht_ne (by omega),
-            ihv d _ hk hv_ne (by omega), ihb (d + 1) _ hk hsmall (by omega), hd1]
+      · rename_i hd1
+        have ⟨hadd, hlt1⟩ := uint64_add_one_lt_32767 hd1
+        split
+        · rename_i hall
+          simp only [Bool.and_eq_true, decide_eq_true_eq] at hall
+          have hct := instantiateListP_cut (vs := vs) (k := k) (bvarB_le_of_bvarOfData_le hd hall.1.1)
+          have hcv := instantiateListP_cut (vs := vs) (k := k) (bvarB_le_of_bvarOfData_le hd hall.1.2)
+          have hcb := instantiateListP_cut (vs := vs) (k := k) (bvarB_le_of_bvarOfData_le hlt1 hall.2)
+          rw [instantiateListP_letE vs ty val body lmeta k d.toNat hk, hct, hcv, ← hadd, hcb]; rfl
+        · split
+          · exact handoffListXPU_eq ..
+          · rw [instantiateListP_letE vs ty val body lmeta k d.toNat hk, ← hadd]
+            have ht : ∀ f', (if bvarOfData ty.data ≤ d then ty
+                else instantiateListFastU vs k ty d f' hk) = instantiateListP vs ty k d.toNat := by
+              intro f'; split
+              · rename_i h; exact (instantiateListP_cut (bvarB_le_of_bvarOfData_le hd h)).symm
+              · exact iht d f' hk hd
+            have hv : ∀ f', (if bvarOfData val.data ≤ d then val
+                else instantiateListFastU vs k val d f' hk) = instantiateListP vs val k d.toNat := by
+              intro f'; split
+              · rename_i h; exact (instantiateListP_cut (bvarB_le_of_bvarOfData_le hd h)).symm
+              · exact ihv d f' hk hd
+            have hb : ∀ f', (if bvarOfData body.data ≤ d + 1 then body
+                else instantiateListFastU vs k body (d + 1) f' hk) = instantiateListP vs body k (d + 1).toNat := by
+              intro f'; split
+              · rename_i h; exact (instantiateListP_cut (bvarB_le_of_bvarOfData_le hlt1 h)).symm
+              · exact ihb (d + 1) f' hk hlt1
+            rw [ht, hv, hb]
+      · exact handoffListXPU_eq ..
     | proj sn i sub ih =>
-      intro d rem hk hsmall hd
-      rw [instantiateListDirectU.eq_def]; dsimp only
+      intro d fuel hk hd
+      rw [instantiateListFastU.eq_def]; dsimp only
       split
-      · rename_i hle
-        exact (instantiateListP_cut (bvarB_le_of_bvarOfData_le (by omega) hle)).symm
-      · rename_i hgt
-        rw [hasSmallLiveBVarU] at hsmall
-        simp only [hgt, ↓reduceIte] at hsmall
-        by_cases hr1 : rem ≤ 1
-        · simp [hr1] at hsmall
-        · simp only [hr1, ↓reduceIte] at hsmall
-          have ⟨hsub, hge2⟩ := uint32_sub_one_le_of_not_le_one hr1
-          rw [instantiateListP_proj vs sub sn i k d.toNat hk, ih d (rem - 1) hk hsmall (by omega)]
+      · rename_i hls
+        have hcs := instantiateListP_cut (vs := vs) (k := k) (bvarB_le_of_bvarOfData_le hd hls)
+        rw [instantiateListP_proj vs sub sn i k d.toNat hk, hcs]; rfl
+      · rw [instantiateListP_proj vs sub sn i k d.toNat hk, ih d fuel hk hd]
     | fvar _ _ | sort _ | const _ _ | lit _ =>
-      intro d rem hk _ _
-      rw [instantiateListDirectU.eq_def]; dsimp only
+      intro d fuel hk _
+      rw [instantiateListFastU.eq_def]; dsimp only
       exact (instantiateListP_cut (by simp [bvarB_eq, bvarBound])).symm
 
 @[noinline] def instantiateListDispatch (vs : @& Array (Expr md)) (k : Nat)
     (e : @& Expr md) (d : Nat) (hk : ¬ k = 0) (hcut : ¬ e.bvarB ≤ d) : Expr md :=
-  if d < 32700 then
-    let dU := UInt64.ofNat d
-    if hasSmallLiveBVarU e dU smallWalkBudget != 0 then
-      instantiateListDirectU vs k e dU hk
-    else
-      resTerm (instantiateListXP vs k none e d hk hcut)
+  if d < 32767 then
+    instantiateListFastU vs k e (UInt64.ofNat d) branchFuelInit hk
   else
     resTerm (instantiateListXP vs k none e d hk hcut)
 
@@ -3116,13 +3123,8 @@ theorem instantiateListDispatch_eq (vs : Array (Expr md)) (k : Nat) (e : Expr md
   · rename_i hd
     have hdu : (UInt64.ofNat d).toNat = d := by
       simp only [UInt64.toNat_ofNat', Nat.mod_eq_of_lt (by omega : d < 2 ^ 64)]
-    have hbud : smallWalkBudget.toNat = 16 := by decide
-    dsimp only; split
-    · rename_i hsmall
-      simp only [bne_iff_ne] at hsmall
-      have h := instantiateListDirectU_eq vs k e (UInt64.ofNat d) smallWalkBudget hk hsmall (by omega)
-      rwa [hdu] at h
-    · exact resTerm_eq _
+    have h := instantiateListFastU_eq vs k e (UInt64.ofNat d) branchFuelInit hk (by omega)
+    rwa [hdu] at h
   · exact resTerm_eq _
 
 /-- The cached `Expr.instantiateList` (bulk): unboxed cutoff, single-pass budgeted
@@ -3410,26 +3412,39 @@ end
     hdu ▸ instantiateRevXPU vs n k memo e dU hk hn (hdu.symm ▸ hcut)
   else fallbackRevXP vs n k memo e d
 
+/-- Cold handoff from `instantiateRevFastU` when `fuel == 0` or `d ≥ 32766`:
+outlined so the hot direct walk fits compactly in L1i cache. -/
+@[noinline, specialize md] def handoffRevXPU (vs : @& Array (Expr md)) (n k : Nat)
+    (e : @& Expr md) (d : UInt64) (hk : ¬ k = 0) (hn : n ≤ vs.size) : Expr md :=
+  @dite _ (e.bvarB ≤ d.toNat) (bvarLeDecU e d)
+    (fun _ => e)
+    (fun hcut => resTerm (instantiateRevXPU vs n k none e d hk hn hcut))
+
+private theorem handoffRevXPU_eq (vs : Array (Expr md)) (n k : Nat) (e : Expr md)
+    (d : UInt64) (hk : ¬ k = 0) (hn : n ≤ vs.size) :
+    handoffRevXPU vs n k e d hk hn = instantiateRevP vs n e k d.toNat := by
+  unfold handoffRevXPU; split
+  · rename_i hcut; exact (instantiateRevP_cut hcut).symm
+  · exact resTerm_eq _
+
 mutual
 
-/-- Zero-alloc bounded re-entry for `instantiateRevRange` at shorter live prefix `j < k`. -/
+/-- Single-pass re-entry for `instantiateRevRange` at shorter live prefix `j < k`. -/
 @[noinline, specialize md] def reentRevFast (vs : @& Array (Expr md)) (n k d : Nat) (hn : n ≤ vs.size)
     (j : Nat) (_hj : j < k) (w : @& Expr md) (h0 : ¬ j = 0) (hw : ¬ w.bvarB ≤ d) : Expr md :=
-  if d < 32700 then
-    let dU := UInt64.ofNat d
-    if hasSmallLiveBVarU w dU smallWalkBudget != 0 then
-      instantiateRevDirectU vs n j w dU h0 hn
-    else
-      resTerm (instantiateRevXP vs n j none w d h0 hn hw)
+  if d < 32767 then
+    instantiateRevFastU vs n j w (UInt64.ofNat d) branchFuelInit h0 hn
   else
     resTerm (instantiateRevXP vs n j none w d h0 hn hw)
 termination_by (j, sizeOf w + 1)
 decreasing_by
   all_goals (apply Prod.Lex.right; omega)
 
-/-- 1-switch unboxed zero-memo/zero-`Prod` direct descent for `instantiateRevRange`. -/
-@[specialize md] def instantiateRevDirectU (vs : @& Array (Expr md)) (n k : Nat)
-    (e : @& Expr md) (d : UInt64) (hk : ¬ k = 0) (hn : n ≤ vs.size) : Expr md :=
+/-- Single-pass `branchFuel`-to-`instantiateRevXPU` direct descent: zero pre-scan,
+skips closed siblings without recursion, linear spines never decrement `fuel`, and
+`fuel == 0` on 2-live nodes hands the current subtree straight to `instantiateRevXPU`. -/
+@[specialize md] def instantiateRevFastU (vs : @& Array (Expr md)) (n k : Nat)
+    (e : @& Expr md) (d : UInt64) (fuel : UInt32) (hk : ¬ k = 0) (hn : n ≤ vs.size) : Expr md :=
   match e with
   | .bvar i =>
     if d == 0 then
@@ -3438,7 +3453,7 @@ decreasing_by
           let w := vs[n - 1 - i]'(by omega)
           if hz : i = 0 then w
           else
-            @dite _ (w.bvarB ≤ 0) (bvarLeDec w 0)
+            @dite _ (w.bvarB ≤ 0) (bvarLeDecU w 0)
               (fun _ => w)
               (fun hw => reentRevFast vs n k 0 hn i hlt w hz hw)
         else e
@@ -3451,29 +3466,79 @@ decreasing_by
           let w := vs[n - 1 - (i - dNat)]'(by omega)
           if hz : i - dNat = 0 then w
           else
-            @dite _ (w.bvarB ≤ dNat) (bvarLeDec w dNat)
+            @dite _ (w.bvarB ≤ dNat) (bvarLeDecU w d)
               (fun _ => w)
               (fun hw => reentRevFast vs n k dNat hn (i - dNat) hlt w hz hw)
         else e
       else Expr.mkBvar (i - k)
   | .app f a =>
-    if bvarOfData e.data ≤ d then e
-    else mkApp (instantiateRevDirectU vs n k f d hk hn) (instantiateRevDirectU vs n k a d hk hn)
+    if bvarOfData f.data ≤ d then
+      if bvarOfData a.data ≤ d then e
+      else mkApp f (instantiateRevFastU vs n k a d fuel hk hn)
+    else if bvarOfData a.data ≤ d then
+      mkApp (instantiateRevFastU vs n k f d fuel hk hn) a
+    else
+      let bothC := isCompound a && isCompound f
+      if bothC && fuel == 0 then handoffRevXPU vs n k e d hk hn
+      else
+        let fuel' := if bothC then fuel - 1 else fuel
+        mkApp (instantiateRevFastU vs n k f d fuel' hk hn)
+              (instantiateRevFastU vs n k a d fuel' hk hn)
   | .lam ty body m =>
-    if bvarOfData e.data ≤ d then e
-    else mkLam (instantiateRevDirectU vs n k ty d hk hn)
-               (instantiateRevDirectU vs n k body (d + 1) hk hn) m
+    if d < 32766 then
+      let d1 := d + 1
+      if bvarOfData ty.data ≤ d then
+        if bvarOfData body.data ≤ d1 then e
+        else mkLam ty (instantiateRevFastU vs n k body d1 fuel hk hn) m
+      else if bvarOfData body.data ≤ d1 then
+        mkLam (instantiateRevFastU vs n k ty d fuel hk hn) body m
+      else
+        let bothC := isCompound ty && isCompound body
+        if bothC && fuel == 0 then handoffRevXPU vs n k e d hk hn
+        else
+          let fuel' := if bothC then fuel - 1 else fuel
+          mkLam (instantiateRevFastU vs n k ty d fuel' hk hn)
+                (instantiateRevFastU vs n k body d1 fuel' hk hn) m
+    else handoffRevXPU vs n k e d hk hn
   | .forallE ty body m =>
-    if bvarOfData e.data ≤ d then e
-    else mkForallE (instantiateRevDirectU vs n k ty d hk hn)
-                   (instantiateRevDirectU vs n k body (d + 1) hk hn) m
+    if d < 32766 then
+      let d1 := d + 1
+      if bvarOfData ty.data ≤ d then
+        if bvarOfData body.data ≤ d1 then e
+        else mkForallE ty (instantiateRevFastU vs n k body d1 fuel hk hn) m
+      else if bvarOfData body.data ≤ d1 then
+        mkForallE (instantiateRevFastU vs n k ty d fuel hk hn) body m
+      else
+        let bothC := isCompound ty && isCompound body
+        if bothC && fuel == 0 then handoffRevXPU vs n k e d hk hn
+        else
+          let fuel' := if bothC then fuel - 1 else fuel
+          mkForallE (instantiateRevFastU vs n k ty d fuel' hk hn)
+                    (instantiateRevFastU vs n k body d1 fuel' hk hn) m
+    else handoffRevXPU vs n k e d hk hn
   | .letE ty val body lmeta =>
-    if bvarOfData e.data ≤ d then e
-    else mkLetE (instantiateRevDirectU vs n k ty d hk hn) (instantiateRevDirectU vs n k val d hk hn)
-                (instantiateRevDirectU vs n k body (d + 1) hk hn) lmeta
+    if d < 32766 then
+      let d1 := d + 1
+      let tyC := bvarOfData ty.data ≤ d
+      let vC := bvarOfData val.data ≤ d
+      let bC := bvarOfData body.data ≤ d1
+      if tyC && vC && bC then e
+      else
+        let tyLC := !tyC && isCompound ty
+        let vLC := !vC && isCompound val
+        let bLC := !bC && isCompound body
+        let multi := (tyLC && vLC) || (tyLC && bLC) || (vLC && bLC)
+        if multi && fuel == 0 then handoffRevXPU vs n k e d hk hn
+        else
+          let fuel' := if multi then fuel - 1 else fuel
+          let ty' := if tyC then ty else instantiateRevFastU vs n k ty d fuel' hk hn
+          let v' := if vC then val else instantiateRevFastU vs n k val d fuel' hk hn
+          let b' := if bC then body else instantiateRevFastU vs n k body d1 fuel' hk hn
+          mkLetE ty' v' b' lmeta
+    else handoffRevXPU vs n k e d hk hn
   | .proj sn i sub =>
-    if bvarOfData e.data ≤ d then e
-    else mkProj sn i (instantiateRevDirectU vs n k sub d hk hn)
+    if bvarOfData sub.data ≤ d then e
+    else mkProj sn i (instantiateRevFastU vs n k sub d fuel hk hn)
   | .fvar _ _ | .sort _ | .const _ _ | .lit _ => e
 termination_by (k, sizeOf e)
 decreasing_by
@@ -3483,10 +3548,10 @@ decreasing_by
 
 end
 
-private theorem instantiateRevDirectU_eq (vs : Array (Expr md)) (n : Nat) (hn : n ≤ vs.size) :
-    ∀ (k : Nat) (e : Expr md) (d : UInt64) (rem : UInt32) (hk : ¬ k = 0),
-      hasSmallLiveBVarU e d rem ≠ 0 → d.toNat + rem.toNat < 32767 →
-      instantiateRevDirectU vs n k e d hk hn = instantiateRevP vs n e k d.toNat := by
+private theorem instantiateRevFastU_eq (vs : Array (Expr md)) (n : Nat) (hn : n ≤ vs.size) :
+    ∀ (k : Nat) (e : Expr md) (d : UInt64) (fuel : UInt32) (hk : ¬ k = 0),
+      d.toNat < 32767 →
+      instantiateRevFastU vs n k e d fuel hk hn = instantiateRevP vs n e k d.toNat := by
   intro k
   induction k using Nat.strongRecOn with
   | ind k ihk =>
@@ -3499,23 +3564,17 @@ private theorem instantiateRevDirectU_eq (vs : Array (Expr md)) (n : Nat) (hn : 
       · rename_i hd
         have hdu : (UInt64.ofNat d).toNat = d := by
           simp only [UInt64.toNat_ofNat', Nat.mod_eq_of_lt (by omega : d < 2 ^ 64)]
-        have hbud : smallWalkBudget.toNat = 16 := by decide
-        dsimp only; split
-        · rename_i hsmall
-          simp only [bne_iff_ne] at hsmall
-          have h := ihk j hj w (UInt64.ofNat d) smallWalkBudget h0 hsmall (by omega)
-          rwa [hdu] at h
-        · exact resTerm_eq _
+        have h := ihk j hj w (UInt64.ofNat d) branchFuelInit h0 (by omega)
+        rwa [hdu] at h
       · exact resTerm_eq _
     intro e
     induction e with
     | bvar i =>
-      intro d rem hk _ _
-      rw [instantiateRevDirectU.eq_def, instantiateRevP.eq_def]; dsimp only
+      intro d fuel hk _
+      rw [instantiateRevFastU.eq_def, instantiateRevP.eq_def]; dsimp only
       by_cases hd0 : d == 0
       · have hdn : d.toNat = 0 := by
-          have hdeq : d = 0 := beq_iff_eq.mp hd0
-          subst hdeq; rfl
+          have hdeq : d = 0 := beq_iff_eq.mp hd0; subst hdeq; rfl
         have hcut : ¬ (Expr.bvar (md := md) i).bvarB ≤ 0 := by simp [bvarB_eq, bvarBound]
         simp only [hd0, ↓reduceIte, hdn, hk, hcut, Nat.not_lt_zero, Nat.sub_zero]
         split
@@ -3531,9 +3590,7 @@ private theorem instantiateRevDirectU_eq (vs : Array (Expr md)) (n : Nat) (hn : 
               · rename_i hw
                 simp only [hz, hw, decide_false, Bool.or_self, Bool.false_eq_true, ↓reduceIte]
                 exact hreent 0 i hlt _ hz hw
-          · rename_i hn'
-            have : ¬ (i < n ∧ n ≤ vs.size) := fun h => hn' h.1
-            simp [this]
+          · rename_i hn'; simp [hn']
         · rfl
       · simp only [hd0, Bool.false_eq_true, ↓reduceIte, hk]
         by_cases hlt : i < d.toNat
@@ -3554,114 +3611,114 @@ private theorem instantiateRevDirectU_eq (vs : Array (Expr md)) (n : Nat) (hn : 
                 · rename_i hw
                   simp only [hz, hw, decide_false, Bool.or_self, Bool.false_eq_true, ↓reduceIte]
                   exact hreent d.toNat (i - d.toNat) hlt' _ hz hw
-            · rename_i hn'
-              have : ¬ (i - d.toNat < n ∧ n ≤ vs.size) := fun h => hn' h.1
-              simp [this]
+            · rename_i hn'; simp [hn']
           · rfl
     | app f a ihf iha =>
-      intro d rem hk hsmall hd
-      rw [instantiateRevDirectU.eq_def]; dsimp only
+      intro d fuel hk hd
+      rw [instantiateRevFastU.eq_def]; dsimp only
       split
-      · rename_i hle
-        exact (instantiateRevP_cut (bvarB_le_of_bvarOfData_le (by omega) hle)).symm
-      · rename_i hgt
-        rw [hasSmallLiveBVarU] at hsmall
-        simp only [hgt, ↓reduceIte] at hsmall
-        by_cases hr1 : rem ≤ 1
-        · simp [hr1] at hsmall
-        · simp only [hr1, ↓reduceIte] at hsmall
-          have ⟨hsub, hge2⟩ := uint32_sub_one_le_of_not_le_one hr1
-          have ha_ne : hasSmallLiveBVarU a d (rem - 1) ≠ 0 := fun h0 => by simp [h0] at hsmall
-          have ha_beq : (hasSmallLiveBVarU a d (rem - 1) == 0) = false := beq_false_of_ne ha_ne
-          simp only [ha_beq, Bool.false_eq_true, ↓reduceIte] at hsmall
-          have ha_le := hasSmallLiveBVarU_le a d (rem - 1)
-          rw [instantiateRevP_app vs n f a k d.toNat hk,
-            ihf d (hasSmallLiveBVarU a d (rem - 1)) hk hsmall (by omega),
-            iha d (rem - 1) hk ha_ne (by omega)]
+      · rename_i hlf
+        have hcf := instantiateRevP_cut (vs := vs) (n := n) (k := k) (bvarB_le_of_bvarOfData_le hd hlf)
+        split
+        · rename_i hla
+          have hca := instantiateRevP_cut (vs := vs) (n := n) (k := k) (bvarB_le_of_bvarOfData_le hd hla)
+          rw [instantiateRevP_app vs n f a k d.toNat hk, hcf, hca]; rfl
+        · rw [instantiateRevP_app vs n f a k d.toNat hk, hcf, iha d fuel hk hd]
+      · split
+        · rename_i hla
+          have hca := instantiateRevP_cut (vs := vs) (n := n) (k := k) (bvarB_le_of_bvarOfData_le hd hla)
+          rw [instantiateRevP_app vs n f a k d.toNat hk, hca, ihf d fuel hk hd]
+        · split
+          · exact handoffRevXPU_eq ..
+          · rw [instantiateRevP_app vs n f a k d.toNat hk, ihf d _ hk hd, iha d _ hk hd]
     | lam ty body m iht ihb =>
-      intro d rem hk hsmall hd
-      rw [instantiateRevDirectU.eq_def]; dsimp only
+      intro d fuel hk hd
+      rw [instantiateRevFastU.eq_def]; dsimp only
       split
-      · rename_i hle
-        exact (instantiateRevP_cut (bvarB_le_of_bvarOfData_le (by omega) hle)).symm
-      · rename_i hgt
-        rw [hasSmallLiveBVarU] at hsmall
-        simp only [hgt, ↓reduceIte] at hsmall
-        by_cases hr1 : rem ≤ 1
-        · simp [hr1] at hsmall
-        · simp only [hr1, ↓reduceIte] at hsmall
-          have ⟨hsub, hge2⟩ := uint32_sub_one_le_of_not_le_one hr1
-          have ht_ne : hasSmallLiveBVarU ty d (rem - 1) ≠ 0 := fun h0 => by simp [h0] at hsmall
-          have ht_beq : (hasSmallLiveBVarU ty d (rem - 1) == 0) = false := beq_false_of_ne ht_ne
-          simp only [ht_beq, Bool.false_eq_true, ↓reduceIte] at hsmall
-          have ht_le := hasSmallLiveBVarU_le ty d (rem - 1)
-          have hd1 : (d + 1).toNat = d.toNat + 1 := uint64_add_one_toNat (by omega)
-          rw [instantiateRevP_lam vs n ty body m k d.toNat hk, iht d (rem - 1) hk ht_ne (by omega),
-            ihb (d + 1) (hasSmallLiveBVarU ty d (rem - 1)) hk hsmall (by omega), hd1]
+      · rename_i hd1
+        have ⟨hadd, hlt1⟩ := uint64_add_one_lt_32767 hd1
+        split
+        · rename_i hlt
+          have hct := instantiateRevP_cut (vs := vs) (n := n) (k := k) (bvarB_le_of_bvarOfData_le hd hlt)
+          split
+          · rename_i hlb
+            have hcb := instantiateRevP_cut (vs := vs) (n := n) (k := k) (bvarB_le_of_bvarOfData_le hlt1 hlb)
+            rw [instantiateRevP_lam vs n ty body m k d.toNat hk, hct, ← hadd, hcb]; rfl
+          · rw [instantiateRevP_lam vs n ty body m k d.toNat hk, hct, ← hadd, ihb (d + 1) fuel hk hlt1]
+        · split
+          · rename_i hlb
+            have hcb := instantiateRevP_cut (vs := vs) (n := n) (k := k) (bvarB_le_of_bvarOfData_le hlt1 hlb)
+            rw [instantiateRevP_lam vs n ty body m k d.toNat hk, ← hadd, hcb, iht d fuel hk hd]
+          · split
+            · exact handoffRevXPU_eq ..
+            · rw [instantiateRevP_lam vs n ty body m k d.toNat hk, iht d _ hk hd, ← hadd, ihb (d + 1) _ hk hlt1]
+      · exact handoffRevXPU_eq ..
     | forallE ty body m iht ihb =>
-      intro d rem hk hsmall hd
-      rw [instantiateRevDirectU.eq_def]; dsimp only
+      intro d fuel hk hd
+      rw [instantiateRevFastU.eq_def]; dsimp only
       split
-      · rename_i hle
-        exact (instantiateRevP_cut (bvarB_le_of_bvarOfData_le (by omega) hle)).symm
-      · rename_i hgt
-        rw [hasSmallLiveBVarU] at hsmall
-        simp only [hgt, ↓reduceIte] at hsmall
-        by_cases hr1 : rem ≤ 1
-        · simp [hr1] at hsmall
-        · simp only [hr1, ↓reduceIte] at hsmall
-          have ⟨hsub, hge2⟩ := uint32_sub_one_le_of_not_le_one hr1
-          have ht_ne : hasSmallLiveBVarU ty d (rem - 1) ≠ 0 := fun h0 => by simp [h0] at hsmall
-          have ht_beq : (hasSmallLiveBVarU ty d (rem - 1) == 0) = false := beq_false_of_ne ht_ne
-          simp only [ht_beq, Bool.false_eq_true, ↓reduceIte] at hsmall
-          have ht_le := hasSmallLiveBVarU_le ty d (rem - 1)
-          have hd1 : (d + 1).toNat = d.toNat + 1 := uint64_add_one_toNat (by omega)
-          rw [instantiateRevP_forallE vs n ty body m k d.toNat hk, iht d (rem - 1) hk ht_ne (by omega),
-            ihb (d + 1) (hasSmallLiveBVarU ty d (rem - 1)) hk hsmall (by omega), hd1]
+      · rename_i hd1
+        have ⟨hadd, hlt1⟩ := uint64_add_one_lt_32767 hd1
+        split
+        · rename_i hlt
+          have hct := instantiateRevP_cut (vs := vs) (n := n) (k := k) (bvarB_le_of_bvarOfData_le hd hlt)
+          split
+          · rename_i hlb
+            have hcb := instantiateRevP_cut (vs := vs) (n := n) (k := k) (bvarB_le_of_bvarOfData_le hlt1 hlb)
+            rw [instantiateRevP_forallE vs n ty body m k d.toNat hk, hct, ← hadd, hcb]; rfl
+          · rw [instantiateRevP_forallE vs n ty body m k d.toNat hk, hct, ← hadd, ihb (d + 1) fuel hk hlt1]
+        · split
+          · rename_i hlb
+            have hcb := instantiateRevP_cut (vs := vs) (n := n) (k := k) (bvarB_le_of_bvarOfData_le hlt1 hlb)
+            rw [instantiateRevP_forallE vs n ty body m k d.toNat hk, ← hadd, hcb, iht d fuel hk hd]
+          · split
+            · exact handoffRevXPU_eq ..
+            · rw [instantiateRevP_forallE vs n ty body m k d.toNat hk, iht d _ hk hd, ← hadd, ihb (d + 1) _ hk hlt1]
+      · exact handoffRevXPU_eq ..
     | letE ty val body lmeta iht ihv ihb =>
-      intro d rem hk hsmall hd
-      rw [instantiateRevDirectU.eq_def]; dsimp only
+      intro d fuel hk hd
+      rw [instantiateRevFastU.eq_def]; dsimp only
       split
-      · rename_i hle
-        exact (instantiateRevP_cut (bvarB_le_of_bvarOfData_le (by omega) hle)).symm
-      · rename_i hgt
-        rw [hasSmallLiveBVarU] at hsmall
-        simp only [hgt, ↓reduceIte] at hsmall
-        by_cases hr1 : rem ≤ 1
-        · simp [hr1] at hsmall
-        · simp only [hr1, ↓reduceIte] at hsmall
-          have ⟨hsub, hge2⟩ := uint32_sub_one_le_of_not_le_one hr1
-          have ht_ne : hasSmallLiveBVarU ty d (rem - 1) ≠ 0 := fun h0 => by simp [h0] at hsmall
-          have ht_beq : (hasSmallLiveBVarU ty d (rem - 1) == 0) = false := beq_false_of_ne ht_ne
-          simp only [ht_beq, Bool.false_eq_true, ↓reduceIte] at hsmall
-          have ht_le := hasSmallLiveBVarU_le ty d (rem - 1)
-          have hv_ne : hasSmallLiveBVarU val d (hasSmallLiveBVarU ty d (rem - 1)) ≠ 0 :=
-            fun h0 => by simp [h0] at hsmall
-          have hv_beq : (hasSmallLiveBVarU val d (hasSmallLiveBVarU ty d (rem - 1)) == 0) = false :=
-            beq_false_of_ne hv_ne
-          simp only [hv_beq, Bool.false_eq_true, ↓reduceIte] at hsmall
-          have hv_le := hasSmallLiveBVarU_le val d (hasSmallLiveBVarU ty d (rem - 1))
-          have hd1 : (d + 1).toNat = d.toNat + 1 := uint64_add_one_toNat (by omega)
-          rw [instantiateRevP_letE vs n ty val body lmeta k d.toNat hk,
-            iht d (rem - 1) hk ht_ne (by omega),
-            ihv d _ hk hv_ne (by omega), ihb (d + 1) _ hk hsmall (by omega), hd1]
+      · rename_i hd1
+        have ⟨hadd, hlt1⟩ := uint64_add_one_lt_32767 hd1
+        split
+        · rename_i hall
+          simp only [Bool.and_eq_true, decide_eq_true_eq] at hall
+          have hct := instantiateRevP_cut (vs := vs) (n := n) (k := k) (bvarB_le_of_bvarOfData_le hd hall.1.1)
+          have hcv := instantiateRevP_cut (vs := vs) (n := n) (k := k) (bvarB_le_of_bvarOfData_le hd hall.1.2)
+          have hcb := instantiateRevP_cut (vs := vs) (n := n) (k := k) (bvarB_le_of_bvarOfData_le hlt1 hall.2)
+          rw [instantiateRevP_letE vs n ty val body lmeta k d.toNat hk, hct, hcv, ← hadd, hcb]; rfl
+        · split
+          · exact handoffRevXPU_eq ..
+          · rw [instantiateRevP_letE vs n ty val body lmeta k d.toNat hk, ← hadd]
+            have ht : ∀ f', (if bvarOfData ty.data ≤ d then ty
+                else instantiateRevFastU vs n k ty d f' hk hn) = instantiateRevP vs n ty k d.toNat := by
+              intro f'; split
+              · rename_i h; exact (instantiateRevP_cut (bvarB_le_of_bvarOfData_le hd h)).symm
+              · exact iht d f' hk hd
+            have hv : ∀ f', (if bvarOfData val.data ≤ d then val
+                else instantiateRevFastU vs n k val d f' hk hn) = instantiateRevP vs n val k d.toNat := by
+              intro f'; split
+              · rename_i h; exact (instantiateRevP_cut (bvarB_le_of_bvarOfData_le hd h)).symm
+              · exact ihv d f' hk hd
+            have hb : ∀ f', (if bvarOfData body.data ≤ d + 1 then body
+                else instantiateRevFastU vs n k body (d + 1) f' hk hn) = instantiateRevP vs n body k (d + 1).toNat := by
+              intro f'; split
+              · rename_i h; exact (instantiateRevP_cut (bvarB_le_of_bvarOfData_le hlt1 h)).symm
+              · exact ihb (d + 1) f' hk hlt1
+            rw [ht, hv, hb]
+      · exact handoffRevXPU_eq ..
     | proj sn i sub ih =>
-      intro d rem hk hsmall hd
-      rw [instantiateRevDirectU.eq_def]; dsimp only
+      intro d fuel hk hd
+      rw [instantiateRevFastU.eq_def]; dsimp only
       split
-      · rename_i hle
-        exact (instantiateRevP_cut (bvarB_le_of_bvarOfData_le (by omega) hle)).symm
-      · rename_i hgt
-        rw [hasSmallLiveBVarU] at hsmall
-        simp only [hgt, ↓reduceIte] at hsmall
-        by_cases hr1 : rem ≤ 1
-        · simp [hr1] at hsmall
-        · simp only [hr1, ↓reduceIte] at hsmall
-          have ⟨hsub, hge2⟩ := uint32_sub_one_le_of_not_le_one hr1
-          rw [instantiateRevP_proj vs n sub sn i k d.toNat hk, ih d (rem - 1) hk hsmall (by omega)]
+      · rename_i hls
+        have hcs := instantiateRevP_cut (vs := vs) (n := n) (k := k) (bvarB_le_of_bvarOfData_le hd hls)
+        rw [instantiateRevP_proj vs n sub sn i k d.toNat hk, hcs]; rfl
+      · rw [instantiateRevP_proj vs n sub sn i k d.toNat hk, ih d fuel hk hd]
     | fvar _ _ | sort _ | const _ _ | lit _ =>
-      intro d rem hk _ _
-      rw [instantiateRevDirectU.eq_def]; dsimp only
+      intro d fuel hk _
+      rw [instantiateRevFastU.eq_def]; dsimp only
       exact (instantiateRevP_cut (by simp [bvarB_eq, bvarBound])).symm
 
 private theorem reentRevFast_eq (vs : Array (Expr md)) (n k d : Nat) (hn : n ≤ vs.size)
@@ -3672,19 +3729,13 @@ private theorem reentRevFast_eq (vs : Array (Expr md)) (n k d : Nat) (hn : n ≤
   · rename_i hd
     have hdu : (UInt64.ofNat d).toNat = d := by
       simp only [UInt64.toNat_ofNat', Nat.mod_eq_of_lt (by omega : d < 2 ^ 64)]
-    have hbud : smallWalkBudget.toNat = 16 := by decide
-    dsimp only; split
-    · rename_i hsmall
-      simp only [bne_iff_ne] at hsmall
-      have h := instantiateRevDirectU_eq vs n hn j w (UInt64.ofNat d) smallWalkBudget h0 hsmall (by omega)
-      rwa [hdu] at h
-    · exact resTerm_eq _
+    have h := instantiateRevFastU_eq vs n hn j w (UInt64.ofNat d) branchFuelInit h0 (by omega)
+    rwa [hdu] at h
   · exact resTerm_eq _
 
-/-- Inline `.bvar` + zero-alloc `hasSmallLiveBVarU` dispatch for `instantiateRevRange`:
-handles bare `.bvar j` in a handful of instructions, checks `< 16` live compound nodes
-with zero allocation before calling 1-switch unboxed `instantiateRevDirectU`, and falls
-back to flat-memoized `instantiateRevXP` on large terms/DAGs. -/
+/-- Inline `.bvar` + single-pass `branchFuel`-to-`instantiateRevXPU` dispatch for
+`instantiateRevRange`: handles bare `.bvar j` directly, runs single-pass `instantiateRevFastU`
+with zero pre-scan, and hands off only deep branching subtrees (`fuel == 0`) to `instantiateRevXPU`. -/
 @[noinline] def instantiateRevDispatch (vs : @& Array (Expr md)) (n k : Nat)
     (e : @& Expr md) (d : Nat) (hk : ¬ k = 0) (hn : n ≤ vs.size) (hkn : k ≤ n)
     (hcut : ¬ e.bvarB ≤ d) : Expr md :=
@@ -3699,12 +3750,8 @@ back to flat-memoized `instantiateRevXP` on large terms/DAGs. -/
           (fun hw => reentRevFast vs n k d hn (i - d) hlt w hz hw)
     else Expr.mkBvar (i - k)
   | e, hcut =>
-    if d < 32700 then
-      let dU := UInt64.ofNat d
-      if hasSmallLiveBVarU e dU smallWalkBudget != 0 then
-        instantiateRevDirectU vs n k e dU hk hn
-      else
-        resTerm (instantiateRevXP vs n k none e d hk hn hcut)
+    if d < 32767 then
+      instantiateRevFastU vs n k e (UInt64.ofNat d) branchFuelInit hk hn
     else
       resTerm (instantiateRevXP vs n k none e d hk hn hcut)
 
@@ -3736,13 +3783,7 @@ theorem instantiateRevDispatch_eq (vs : Array (Expr md)) (n k : Nat)
     · rename_i hd
       have hdu : (UInt64.ofNat d).toNat = d := by
         simp only [UInt64.toNat_ofNat', Nat.mod_eq_of_lt (by omega : d < 2 ^ 64)]
-      have hbud : smallWalkBudget.toNat = 16 := by decide
-      split
-      · rename_i hsmall
-        simp only [bne_iff_ne] at hsmall
-        have h := instantiateRevDirectU_eq vs n hn k _ (UInt64.ofNat d) smallWalkBudget hk hsmall (by omega)
-        rwa [hdu] at h
-      · exact resTerm_eq _
+      simpa [hdu] using instantiateRevFastU_eq vs n hn k _ (UInt64.ofNat d) branchFuelInit hk (by omega)
     · exact resTerm_eq _
 
 /-- Bulk instantiation from the range `vs[s:n]` of an array, read from its end:
@@ -3952,78 +3993,206 @@ unboxed `kU : UInt64`. -/
     hku ▸ abstract1XPU d dU hdu (by omega) memo e kU hcut
   else abstract1XPSlow d memo e k hcut
 
-/-- 1-switch unboxed zero-memo/zero-`Prod` direct descent for `abstract1C`. -/
-@[specialize md] def abstract1DirectU (d : Nat) (dU : UInt64) (e : @& Expr md) (k : Nat) : Expr md :=
-  match e with
+/-- Single-pass `branchFuel`-to-`abstract1XP` direct descent: zero pre-scan, skips
+closed siblings without recursion, linear spines never decrement `fuel`, and `fuel == 0`
+on 2-live nodes hands the current subtree straight to `abstract1XP` (zero extra cutoff check). -/
+@[specialize md] def abstract1FastU (d : Nat) (dU : UInt64) (hdu : dU.toNat = d)
+    (hd : d < 32767) (e : @& Expr md) (k : Nat) (fuel : UInt32) : Expr md :=
+  match h : e with
   | .fvar idx .. => if idx = d then Expr.mkBvar k else e
   | .app f a =>
-    if fvarOfData e.data ≤ dU then e
-    else mkApp (abstract1DirectU d dU f k) (abstract1DirectU d dU a k)
+    if hlf : fvarOfData f.data ≤ dU then
+      if fvarOfData a.data ≤ dU then e
+      else mkApp f (abstract1FastU d dU hdu hd a k fuel)
+    else if fvarOfData a.data ≤ dU then
+      mkApp (abstract1FastU d dU hdu hd f k fuel) a
+    else
+      let bothC := isCompound a && isCompound f
+      if bothC && fuel == 0 then
+        have hcut : ¬ e.fvarB ≤ d := by
+          have hf : ¬ f.fvarB ≤ d := by
+            intro hf'; exact hlf ((fvarB_le_iff_of_lt (hdu ▸ hd)).mpr (hdu ▸ hf'))
+          rw [h, fvarB_eq, fvarRange]; rw [fvarB_eq] at hf; omega
+        resTerm (abstract1XP d none e k hcut)
+      else
+        let fuel' := if bothC then fuel - 1 else fuel
+        mkApp (abstract1FastU d dU hdu hd f k fuel') (abstract1FastU d dU hdu hd a k fuel')
   | .lam ty body m =>
-    if fvarOfData e.data ≤ dU then e
-    else mkLam (abstract1DirectU d dU ty k) (abstract1DirectU d dU body (k + 1)) m
+    if hlt : fvarOfData ty.data ≤ dU then
+      if fvarOfData body.data ≤ dU then e
+      else mkLam ty (abstract1FastU d dU hdu hd body (k + 1) fuel) m
+    else if fvarOfData body.data ≤ dU then
+      mkLam (abstract1FastU d dU hdu hd ty k fuel) body m
+    else
+      let bothC := isCompound ty && isCompound body
+      if bothC && fuel == 0 then
+        have hcut : ¬ e.fvarB ≤ d := by
+          have ht : ¬ ty.fvarB ≤ d := by
+            intro ht'; exact hlt ((fvarB_le_iff_of_lt (hdu ▸ hd)).mpr (hdu ▸ ht'))
+          rw [h, fvarB_eq, fvarRange]; rw [fvarB_eq] at ht; omega
+        resTerm (abstract1XP d none e k hcut)
+      else
+        let fuel' := if bothC then fuel - 1 else fuel
+        mkLam (abstract1FastU d dU hdu hd ty k fuel') (abstract1FastU d dU hdu hd body (k + 1) fuel') m
   | .forallE ty body m =>
-    if fvarOfData e.data ≤ dU then e
-    else mkForallE (abstract1DirectU d dU ty k) (abstract1DirectU d dU body (k + 1)) m
+    if hlt : fvarOfData ty.data ≤ dU then
+      if fvarOfData body.data ≤ dU then e
+      else mkForallE ty (abstract1FastU d dU hdu hd body (k + 1) fuel) m
+    else if fvarOfData body.data ≤ dU then
+      mkForallE (abstract1FastU d dU hdu hd ty k fuel) body m
+    else
+      let bothC := isCompound ty && isCompound body
+      if bothC && fuel == 0 then
+        have hcut : ¬ e.fvarB ≤ d := by
+          have ht : ¬ ty.fvarB ≤ d := by
+            intro ht'; exact hlt ((fvarB_le_iff_of_lt (hdu ▸ hd)).mpr (hdu ▸ ht'))
+          rw [h, fvarB_eq, fvarRange]; rw [fvarB_eq] at ht; omega
+        resTerm (abstract1XP d none e k hcut)
+      else
+        let fuel' := if bothC then fuel - 1 else fuel
+        mkForallE (abstract1FastU d dU hdu hd ty k fuel') (abstract1FastU d dU hdu hd body (k + 1) fuel') m
   | .letE ty val body lmeta =>
-    if fvarOfData e.data ≤ dU then e
-    else mkLetE (abstract1DirectU d dU ty k) (abstract1DirectU d dU val k)
-                (abstract1DirectU d dU body (k + 1)) lmeta
+    let tyC := fvarOfData ty.data ≤ dU
+    let vC := fvarOfData val.data ≤ dU
+    let bC := fvarOfData body.data ≤ dU
+    if tyC && vC && bC then e
+    else
+      let tyLC := !tyC && isCompound ty
+      let vLC := !vC && isCompound val
+      let bLC := !bC && isCompound body
+      let multi := (tyLC && vLC) || (tyLC && bLC) || (vLC && bLC)
+      if hmf : multi && fuel == 0 then
+        have hcut : ¬ e.fvarB ≤ d := by
+          simp only [multi, tyLC, vLC, bLC, tyC, vC, bC, Bool.and_eq_true, Bool.or_eq_true,
+            Bool.not_eq_true', decide_eq_false_iff_not] at hmf
+          have h1 : ¬ ty.fvarB ≤ d ∨ ¬ val.fvarB ≤ d ∨ ¬ body.fvarB ≤ d := by
+            rcases hmf.1 with (⟨⟨h1, _⟩, _⟩ | ⟨⟨h1, _⟩, _⟩) | ⟨⟨h1, _⟩, _⟩
+            · exact Or.inl (fun h' => h1 ((fvarB_le_iff_of_lt (hdu ▸ hd)).mpr (hdu ▸ h')))
+            · exact Or.inl (fun h' => h1 ((fvarB_le_iff_of_lt (hdu ▸ hd)).mpr (hdu ▸ h')))
+            · exact Or.inr (Or.inl (fun h' => h1 ((fvarB_le_iff_of_lt (hdu ▸ hd)).mpr (hdu ▸ h'))))
+          rw [h, fvarB_eq, fvarRange]
+          rcases h1 with ht | hv | hb
+          · rw [fvarB_eq] at ht; omega
+          · rw [fvarB_eq] at hv; omega
+          · rw [fvarB_eq] at hb; omega
+        resTerm (abstract1XP d none e k hcut)
+      else
+        let fuel' := if multi then fuel - 1 else fuel
+        let ty' := if tyC then ty else abstract1FastU d dU hdu hd ty k fuel'
+        let v' := if vC then val else abstract1FastU d dU hdu hd val k fuel'
+        let b' := if bC then body else abstract1FastU d dU hdu hd body (k + 1) fuel'
+        mkLetE ty' v' b' lmeta
   | .proj sn i sub =>
-    if fvarOfData e.data ≤ dU then e
-    else mkProj sn i (abstract1DirectU d dU sub k)
+    if fvarOfData sub.data ≤ dU then e
+    else mkProj sn i (abstract1FastU d dU hdu hd sub k fuel)
   | .bvar _ | .sort _ | .const _ _ | .lit _ => e
 
-private theorem abstract1DirectU_eq (d : Nat) (dU : UInt64) (hdu : dU.toNat = d) (hd : d < 32767) :
-    ∀ (e : Expr md) (k : Nat), abstract1DirectU d dU e k = abstract1P d e k := by
+private theorem abstract1FastU_eq (d : Nat) (dU : UInt64) (hdu : dU.toNat = d) (hd : d < 32767) :
+    ∀ (e : Expr md) (k : Nat) (fuel : UInt32), abstract1FastU d dU hdu hd e k fuel = abstract1P d e k := by
   subst hdu
   intro e
   induction e with
   | fvar idx ty =>
-    intro k
-    rw [abstract1DirectU, abstract1P.eq_def]
+    intro k fuel
+    rw [abstract1FastU, abstract1P.eq_def]
     by_cases hid : idx = dU.toNat
     · have hcut : ¬ (Expr.fvar (md := md) idx ty).fvarB ≤ dU.toNat := by simp [fvarB_eq, fvarRange]; omega
       rw [ite_eq_left hid, ite_eq_right hcut]; dsimp only; rw [ite_eq_left hid]
     · simp only [hid, ↓reduceIte]; split <;> rfl
   | app f a ihf iha =>
-    intro k
-    rw [abstract1DirectU]
+    intro k fuel
+    rw [abstract1FastU]
     split
-    · rename_i hle
-      exact (abstract1P_cut ((fvarB_le_iff_of_lt hd).mp hle)).symm
-    · rw [abstract1P_app, ihf k, iha k]
+    · rename_i hlf
+      have hcf := abstract1P_cut (d := dU.toNat) (k := k) ((fvarB_le_iff_of_lt hd).mp hlf)
+      split
+      · rename_i hla
+        have hca := abstract1P_cut (d := dU.toNat) (k := k) ((fvarB_le_iff_of_lt hd).mp hla)
+        rw [abstract1P_app, hcf, hca]; rfl
+      · rw [abstract1P_app, hcf, iha k fuel]
+    · split
+      · rename_i hla
+        have hca := abstract1P_cut (d := dU.toNat) (k := k) ((fvarB_le_iff_of_lt hd).mp hla)
+        rw [abstract1P_app, hca, ihf k fuel]
+      · dsimp only; split
+        · exact resTerm_eq _
+        · rw [abstract1P_app, ihf k _, iha k _]
   | lam ty body m iht ihb =>
-    intro k
-    rw [abstract1DirectU]
+    intro k fuel
+    rw [abstract1FastU]
     split
-    · rename_i hle
-      exact (abstract1P_cut ((fvarB_le_iff_of_lt hd).mp hle)).symm
-    · rw [abstract1P_lam, iht k, ihb (k + 1)]
+    · rename_i hlt
+      have hct := abstract1P_cut (d := dU.toNat) (k := k) ((fvarB_le_iff_of_lt hd).mp hlt)
+      split
+      · rename_i hlb
+        have hcb := abstract1P_cut (d := dU.toNat) (k := k + 1) ((fvarB_le_iff_of_lt hd).mp hlb)
+        rw [abstract1P_lam, hct, hcb]; rfl
+      · rw [abstract1P_lam, hct, ihb (k + 1) fuel]
+    · split
+      · rename_i hlb
+        have hcb := abstract1P_cut (d := dU.toNat) (k := k + 1) ((fvarB_le_iff_of_lt hd).mp hlb)
+        rw [abstract1P_lam, hcb, iht k fuel]
+      · dsimp only; split
+        · exact resTerm_eq _
+        · rw [abstract1P_lam, iht k _, ihb (k + 1) _]
   | forallE ty body m iht ihb =>
-    intro k
-    rw [abstract1DirectU]
+    intro k fuel
+    rw [abstract1FastU]
     split
-    · rename_i hle
-      exact (abstract1P_cut ((fvarB_le_iff_of_lt hd).mp hle)).symm
-    · rw [abstract1P_forallE, iht k, ihb (k + 1)]
+    · rename_i hlt
+      have hct := abstract1P_cut (d := dU.toNat) (k := k) ((fvarB_le_iff_of_lt hd).mp hlt)
+      split
+      · rename_i hlb
+        have hcb := abstract1P_cut (d := dU.toNat) (k := k + 1) ((fvarB_le_iff_of_lt hd).mp hlb)
+        rw [abstract1P_forallE, hct, hcb]; rfl
+      · rw [abstract1P_forallE, hct, ihb (k + 1) fuel]
+    · split
+      · rename_i hlb
+        have hcb := abstract1P_cut (d := dU.toNat) (k := k + 1) ((fvarB_le_iff_of_lt hd).mp hlb)
+        rw [abstract1P_forallE, hcb, iht k fuel]
+      · dsimp only; split
+        · exact resTerm_eq _
+        · rw [abstract1P_forallE, iht k _, ihb (k + 1) _]
   | letE ty val body lmeta iht ihv ihb =>
-    intro k
-    rw [abstract1DirectU]
+    intro k fuel
+    rw [abstract1FastU]; dsimp only
     split
-    · rename_i hle
-      exact (abstract1P_cut ((fvarB_le_iff_of_lt hd).mp hle)).symm
-    · rw [abstract1P_letE, iht k, ihv k, ihb (k + 1)]
+    · rename_i hall
+      simp only [Bool.and_eq_true, decide_eq_true_eq] at hall
+      have hct := abstract1P_cut (d := dU.toNat) (k := k) ((fvarB_le_iff_of_lt hd).mp hall.1.1)
+      have hcv := abstract1P_cut (d := dU.toNat) (k := k) ((fvarB_le_iff_of_lt hd).mp hall.1.2)
+      have hcb := abstract1P_cut (d := dU.toNat) (k := k + 1) ((fvarB_le_iff_of_lt hd).mp hall.2)
+      rw [abstract1P_letE, hct, hcv, hcb]; rfl
+    · split
+      · exact resTerm_eq _
+      · rw [abstract1P_letE]
+        have ht : ∀ f', (if fvarOfData ty.data ≤ dU then ty
+            else abstract1FastU dU.toNat dU rfl hd ty k f') = abstract1P dU.toNat ty k := by
+          intro f'; split
+          · rename_i h; exact (abstract1P_cut ((fvarB_le_iff_of_lt hd).mp h)).symm
+          · exact iht k f'
+        have hv : ∀ f', (if fvarOfData val.data ≤ dU then val
+            else abstract1FastU dU.toNat dU rfl hd val k f') = abstract1P dU.toNat val k := by
+          intro f'; split
+          · rename_i h; exact (abstract1P_cut ((fvarB_le_iff_of_lt hd).mp h)).symm
+          · exact ihv k f'
+        have hb : ∀ f', (if fvarOfData body.data ≤ dU then body
+            else abstract1FastU dU.toNat dU rfl hd body (k + 1) f') = abstract1P dU.toNat body (k + 1) := by
+          intro f'; split
+          · rename_i h; exact (abstract1P_cut ((fvarB_le_iff_of_lt hd).mp h)).symm
+          · exact ihb (k + 1) f'
+        rw [ht, hv, hb]
   | proj sn i sub ih =>
-    intro k
-    rw [abstract1DirectU]
+    intro k fuel
+    rw [abstract1FastU]
     split
-    · rename_i hle
-      exact (abstract1P_cut ((fvarB_le_iff_of_lt hd).mp hle)).symm
-    · rw [abstract1P_proj, ih k]
+    · rename_i hls
+      have hcs := abstract1P_cut (d := dU.toNat) (k := k) ((fvarB_le_iff_of_lt hd).mp hls)
+      rw [abstract1P_proj, hcs]; rfl
+    · rw [abstract1P_proj, ih k fuel]
   | bvar _ | sort _ | const _ _ | lit _ =>
-    intro k
-    rw [abstract1DirectU]
+    intro k fuel
+    rw [abstract1FastU]
     exact (abstract1P_cut (by simp [fvarB_eq, fvarRange])).symm
 
 @[noinline] def abstract1Dispatch (d : Nat) (e : @& Expr md) (k : Nat)
@@ -4031,12 +4200,11 @@ private theorem abstract1DirectU_eq (d : Nat) (dU : UInt64) (hdu : dU.toNat = d)
   match e, hcut with
   | e@(.fvar idx ..), _ => if idx = d then Expr.mkBvar k else e
   | e, hcut =>
-    if d < 32767 then
+    if hd : d < 32767 then
       let dU := UInt64.ofNat d
-      if hasSmallLiveFVarU e dU smallWalkBudget != 0 then
-        abstract1DirectU d dU e k
-      else
-        resTerm (abstract1XP d none e k hcut)
+      have hdu : dU.toNat = d := by
+        simp only [dU, UInt64.toNat_ofNat', Nat.mod_eq_of_lt (by omega : d < 2 ^ 64)]
+      abstract1FastU d dU hdu hd e k branchFuelInit
     else
       resTerm (abstract1XP d none e k hcut)
 
@@ -4049,11 +4217,7 @@ theorem abstract1Dispatch_eq (d : Nat) (e : Expr md) (k : Nat) (hcut : ¬ e.fvar
     dsimp only [abstract1Dispatch]
     split
     · rename_i hd
-      have hdu : (UInt64.ofNat d).toNat = d := by
-        simp only [UInt64.toNat_ofNat', Nat.mod_eq_of_lt (by omega : d < 2 ^ 64)]
-      split
-      · exact abstract1DirectU_eq d (UInt64.ofNat d) hdu hd _ k
-      · exact resTerm_eq _
+      exact abstract1FastU_eq d (UInt64.ofNat d) _ hd _ k branchFuelInit
     · exact resTerm_eq _
 
 /-- The cached `Expr.abstract1`: unboxed cutoff, single-pass budgeted fast path
@@ -4259,80 +4423,209 @@ unboxed `cU : UInt64`. -/
     hcu ▸ abstractRangeXPU d k dU hdu (by omega) memo e cU hcut
   else abstractRangeXPSlow d k memo e c hcut
 
-/-- 1-switch unboxed zero-memo/zero-`Prod` direct descent for `abstractRangeC`. -/
-@[specialize md] def abstractRangeDirectU (d k : Nat) (dU : UInt64) (e : @& Expr md) (c : Nat) : Expr md :=
-  match e with
+/-- Single-pass `branchFuel`-to-`abstractRangeXP` direct descent: zero pre-scan, skips
+closed siblings without recursion, linear spines never decrement `fuel`, and `fuel == 0`
+on 2-live nodes hands the current subtree straight to `abstractRangeXP`. -/
+@[specialize md] def abstractRangeFastU (d k : Nat) (dU : UInt64) (hdu : dU.toNat = d)
+    (hd : d < 32767) (e : @& Expr md) (c : Nat) (fuel : UInt32) : Expr md :=
+  match h : e with
   | .fvar idx .. =>
     if d ≤ idx ∧ idx < d + k then Expr.mkBvar (c + (d + k - 1 - idx)) else e
   | .app f a =>
-    if fvarOfData e.data ≤ dU then e
-    else mkApp (abstractRangeDirectU d k dU f c) (abstractRangeDirectU d k dU a c)
+    if hlf : fvarOfData f.data ≤ dU then
+      if fvarOfData a.data ≤ dU then e
+      else mkApp f (abstractRangeFastU d k dU hdu hd a c fuel)
+    else if fvarOfData a.data ≤ dU then
+      mkApp (abstractRangeFastU d k dU hdu hd f c fuel) a
+    else
+      let bothC := isCompound a && isCompound f
+      if bothC && fuel == 0 then
+        have hcut : ¬ e.fvarB ≤ d := by
+          have hf : ¬ f.fvarB ≤ d := by
+            intro hf'; exact hlf ((fvarB_le_iff_of_lt (hdu ▸ hd)).mpr (hdu ▸ hf'))
+          rw [h, fvarB_eq, fvarRange]; rw [fvarB_eq] at hf; omega
+        resTerm (abstractRangeXP d k none e c hcut)
+      else
+        let fuel' := if bothC then fuel - 1 else fuel
+        mkApp (abstractRangeFastU d k dU hdu hd f c fuel') (abstractRangeFastU d k dU hdu hd a c fuel')
   | .lam ty body m =>
-    if fvarOfData e.data ≤ dU then e
-    else mkLam (abstractRangeDirectU d k dU ty c) (abstractRangeDirectU d k dU body (c + 1)) m
+    if hlt : fvarOfData ty.data ≤ dU then
+      if fvarOfData body.data ≤ dU then e
+      else mkLam ty (abstractRangeFastU d k dU hdu hd body (c + 1) fuel) m
+    else if fvarOfData body.data ≤ dU then
+      mkLam (abstractRangeFastU d k dU hdu hd ty c fuel) body m
+    else
+      let bothC := isCompound ty && isCompound body
+      if bothC && fuel == 0 then
+        have hcut : ¬ e.fvarB ≤ d := by
+          have ht : ¬ ty.fvarB ≤ d := by
+            intro ht'; exact hlt ((fvarB_le_iff_of_lt (hdu ▸ hd)).mpr (hdu ▸ ht'))
+          rw [h, fvarB_eq, fvarRange]; rw [fvarB_eq] at ht; omega
+        resTerm (abstractRangeXP d k none e c hcut)
+      else
+        let fuel' := if bothC then fuel - 1 else fuel
+        mkLam (abstractRangeFastU d k dU hdu hd ty c fuel') (abstractRangeFastU d k dU hdu hd body (c + 1) fuel') m
   | .forallE ty body m =>
-    if fvarOfData e.data ≤ dU then e
-    else mkForallE (abstractRangeDirectU d k dU ty c) (abstractRangeDirectU d k dU body (c + 1)) m
+    if hlt : fvarOfData ty.data ≤ dU then
+      if fvarOfData body.data ≤ dU then e
+      else mkForallE ty (abstractRangeFastU d k dU hdu hd body (c + 1) fuel) m
+    else if fvarOfData body.data ≤ dU then
+      mkForallE (abstractRangeFastU d k dU hdu hd ty c fuel) body m
+    else
+      let bothC := isCompound ty && isCompound body
+      if bothC && fuel == 0 then
+        have hcut : ¬ e.fvarB ≤ d := by
+          have ht : ¬ ty.fvarB ≤ d := by
+            intro ht'; exact hlt ((fvarB_le_iff_of_lt (hdu ▸ hd)).mpr (hdu ▸ ht'))
+          rw [h, fvarB_eq, fvarRange]; rw [fvarB_eq] at ht; omega
+        resTerm (abstractRangeXP d k none e c hcut)
+      else
+        let fuel' := if bothC then fuel - 1 else fuel
+        mkForallE (abstractRangeFastU d k dU hdu hd ty c fuel') (abstractRangeFastU d k dU hdu hd body (c + 1) fuel') m
   | .letE ty val body lmeta =>
-    if fvarOfData e.data ≤ dU then e
-    else mkLetE (abstractRangeDirectU d k dU ty c) (abstractRangeDirectU d k dU val c)
-                (abstractRangeDirectU d k dU body (c + 1)) lmeta
+    let tyC := fvarOfData ty.data ≤ dU
+    let vC := fvarOfData val.data ≤ dU
+    let bC := fvarOfData body.data ≤ dU
+    if tyC && vC && bC then e
+    else
+      let tyLC := !tyC && isCompound ty
+      let vLC := !vC && isCompound val
+      let bLC := !bC && isCompound body
+      let multi := (tyLC && vLC) || (tyLC && bLC) || (vLC && bLC)
+      if hmf : multi && fuel == 0 then
+        have hcut : ¬ e.fvarB ≤ d := by
+          simp only [multi, tyLC, vLC, bLC, tyC, vC, bC, Bool.and_eq_true, Bool.or_eq_true,
+            Bool.not_eq_true', decide_eq_false_iff_not] at hmf
+          have h1 : ¬ ty.fvarB ≤ d ∨ ¬ val.fvarB ≤ d ∨ ¬ body.fvarB ≤ d := by
+            rcases hmf.1 with (⟨⟨h1, _⟩, _⟩ | ⟨⟨h1, _⟩, _⟩) | ⟨⟨h1, _⟩, _⟩
+            · exact Or.inl (fun h' => h1 ((fvarB_le_iff_of_lt (hdu ▸ hd)).mpr (hdu ▸ h')))
+            · exact Or.inl (fun h' => h1 ((fvarB_le_iff_of_lt (hdu ▸ hd)).mpr (hdu ▸ h')))
+            · exact Or.inr (Or.inl (fun h' => h1 ((fvarB_le_iff_of_lt (hdu ▸ hd)).mpr (hdu ▸ h'))))
+          rw [h, fvarB_eq, fvarRange]
+          rcases h1 with ht | hv | hb
+          · rw [fvarB_eq] at ht; omega
+          · rw [fvarB_eq] at hv; omega
+          · rw [fvarB_eq] at hb; omega
+        resTerm (abstractRangeXP d k none e c hcut)
+      else
+        let fuel' := if multi then fuel - 1 else fuel
+        let ty' := if tyC then ty else abstractRangeFastU d k dU hdu hd ty c fuel'
+        let v' := if vC then val else abstractRangeFastU d k dU hdu hd val c fuel'
+        let b' := if bC then body else abstractRangeFastU d k dU hdu hd body (c + 1) fuel'
+        mkLetE ty' v' b' lmeta
   | .proj sn i sub =>
-    if fvarOfData e.data ≤ dU then e
-    else mkProj sn i (abstractRangeDirectU d k dU sub c)
+    if fvarOfData sub.data ≤ dU then e
+    else mkProj sn i (abstractRangeFastU d k dU hdu hd sub c fuel)
   | .bvar _ | .sort _ | .const _ _ | .lit _ => e
 
-private theorem abstractRangeDirectU_eq (d k : Nat) (dU : UInt64) (hdu : dU.toNat = d)
+private theorem abstractRangeFastU_eq (d k : Nat) (dU : UInt64) (hdu : dU.toNat = d)
     (hd : d < 32767) :
-    ∀ (e : Expr md) (c : Nat), abstractRangeDirectU d k dU e c = abstractRangeP d k e c := by
+    ∀ (e : Expr md) (c : Nat) (fuel : UInt32),
+      abstractRangeFastU d k dU hdu hd e c fuel = abstractRangeP d k e c := by
   subst hdu
   intro e
   induction e with
   | fvar idx ty =>
-    intro c
-    rw [abstractRangeDirectU, abstractRangeP.eq_def]
+    intro c fuel
+    rw [abstractRangeFastU, abstractRangeP.eq_def]
     by_cases hr : dU.toNat ≤ idx ∧ idx < dU.toNat + k
     · have hcut : ¬ (Expr.fvar (md := md) idx ty).fvarB ≤ dU.toNat := by simp [fvarB_eq, fvarRange]; omega
       rw [ite_eq_left hr, ite_eq_right hcut]; dsimp only; rw [ite_eq_left hr]
     · simp only [hr, ↓reduceIte]; split <;> rfl
   | app f a ihf iha =>
-    intro c
-    rw [abstractRangeDirectU]
+    intro c fuel
+    rw [abstractRangeFastU]
     split
-    · rename_i hle
-      exact (abstractRangeP_cut ((fvarB_le_iff_of_lt hd).mp hle)).symm
-    · rw [abstractRangeP_app, ihf c, iha c]
+    · rename_i hlf
+      have hcf := abstractRangeP_cut (d := dU.toNat) (k := k) (c := c) ((fvarB_le_iff_of_lt hd).mp hlf)
+      split
+      · rename_i hla
+        have hca := abstractRangeP_cut (d := dU.toNat) (k := k) (c := c) ((fvarB_le_iff_of_lt hd).mp hla)
+        rw [abstractRangeP_app, hcf, hca]; rfl
+      · rw [abstractRangeP_app, hcf, iha c fuel]
+    · split
+      · rename_i hla
+        have hca := abstractRangeP_cut (d := dU.toNat) (k := k) (c := c) ((fvarB_le_iff_of_lt hd).mp hla)
+        rw [abstractRangeP_app, hca, ihf c fuel]
+      · dsimp only; split
+        · exact resTerm_eq _
+        · rw [abstractRangeP_app, ihf c _, iha c _]
   | lam ty body m iht ihb =>
-    intro c
-    rw [abstractRangeDirectU]
+    intro c fuel
+    rw [abstractRangeFastU]
     split
-    · rename_i hle
-      exact (abstractRangeP_cut ((fvarB_le_iff_of_lt hd).mp hle)).symm
-    · rw [abstractRangeP_lam, iht c, ihb (c + 1)]
+    · rename_i hlt
+      have hct := abstractRangeP_cut (d := dU.toNat) (k := k) (c := c) ((fvarB_le_iff_of_lt hd).mp hlt)
+      split
+      · rename_i hlb
+        have hcb := abstractRangeP_cut (d := dU.toNat) (k := k) (c := c + 1) ((fvarB_le_iff_of_lt hd).mp hlb)
+        rw [abstractRangeP_lam, hct, hcb]; rfl
+      · rw [abstractRangeP_lam, hct, ihb (c + 1) fuel]
+    · split
+      · rename_i hlb
+        have hcb := abstractRangeP_cut (d := dU.toNat) (k := k) (c := c + 1) ((fvarB_le_iff_of_lt hd).mp hlb)
+        rw [abstractRangeP_lam, hcb, iht c fuel]
+      · dsimp only; split
+        · exact resTerm_eq _
+        · rw [abstractRangeP_lam, iht c _, ihb (c + 1) _]
   | forallE ty body m iht ihb =>
-    intro c
-    rw [abstractRangeDirectU]
+    intro c fuel
+    rw [abstractRangeFastU]
     split
-    · rename_i hle
-      exact (abstractRangeP_cut ((fvarB_le_iff_of_lt hd).mp hle)).symm
-    · rw [abstractRangeP_forallE, iht c, ihb (c + 1)]
+    · rename_i hlt
+      have hct := abstractRangeP_cut (d := dU.toNat) (k := k) (c := c) ((fvarB_le_iff_of_lt hd).mp hlt)
+      split
+      · rename_i hlb
+        have hcb := abstractRangeP_cut (d := dU.toNat) (k := k) (c := c + 1) ((fvarB_le_iff_of_lt hd).mp hlb)
+        rw [abstractRangeP_forallE, hct, hcb]; rfl
+      · rw [abstractRangeP_forallE, hct, ihb (c + 1) fuel]
+    · split
+      · rename_i hlb
+        have hcb := abstractRangeP_cut (d := dU.toNat) (k := k) (c := c + 1) ((fvarB_le_iff_of_lt hd).mp hlb)
+        rw [abstractRangeP_forallE, hcb, iht c fuel]
+      · dsimp only; split
+        · exact resTerm_eq _
+        · rw [abstractRangeP_forallE, iht c _, ihb (c + 1) _]
   | letE ty val body lmeta iht ihv ihb =>
-    intro c
-    rw [abstractRangeDirectU]
+    intro c fuel
+    rw [abstractRangeFastU]; dsimp only
     split
-    · rename_i hle
-      exact (abstractRangeP_cut ((fvarB_le_iff_of_lt hd).mp hle)).symm
-    · rw [abstractRangeP_letE, iht c, ihv c, ihb (c + 1)]
+    · rename_i hall
+      simp only [Bool.and_eq_true, decide_eq_true_eq] at hall
+      have hct := abstractRangeP_cut (d := dU.toNat) (k := k) (c := c) ((fvarB_le_iff_of_lt hd).mp hall.1.1)
+      have hcv := abstractRangeP_cut (d := dU.toNat) (k := k) (c := c) ((fvarB_le_iff_of_lt hd).mp hall.1.2)
+      have hcb := abstractRangeP_cut (d := dU.toNat) (k := k) (c := c + 1) ((fvarB_le_iff_of_lt hd).mp hall.2)
+      rw [abstractRangeP_letE, hct, hcv, hcb]; rfl
+    · split
+      · exact resTerm_eq _
+      · rw [abstractRangeP_letE]
+        have ht : ∀ f', (if fvarOfData ty.data ≤ dU then ty
+            else abstractRangeFastU dU.toNat k dU rfl hd ty c f') = abstractRangeP dU.toNat k ty c := by
+          intro f'; split
+          · rename_i h; exact (abstractRangeP_cut ((fvarB_le_iff_of_lt hd).mp h)).symm
+          · exact iht c f'
+        have hv : ∀ f', (if fvarOfData val.data ≤ dU then val
+            else abstractRangeFastU dU.toNat k dU rfl hd val c f') = abstractRangeP dU.toNat k val c := by
+          intro f'; split
+          · rename_i h; exact (abstractRangeP_cut ((fvarB_le_iff_of_lt hd).mp h)).symm
+          · exact ihv c f'
+        have hb : ∀ f', (if fvarOfData body.data ≤ dU then body
+            else abstractRangeFastU dU.toNat k dU rfl hd body (c + 1) f') = abstractRangeP dU.toNat k body (c + 1) := by
+          intro f'; split
+          · rename_i h; exact (abstractRangeP_cut ((fvarB_le_iff_of_lt hd).mp h)).symm
+          · exact ihb (c + 1) f'
+        rw [ht, hv, hb]
   | proj sn i sub ih =>
-    intro c
-    rw [abstractRangeDirectU]
+    intro c fuel
+    rw [abstractRangeFastU]
     split
-    · rename_i hle
-      exact (abstractRangeP_cut ((fvarB_le_iff_of_lt hd).mp hle)).symm
-    · rw [abstractRangeP_proj, ih c]
+    · rename_i hls
+      have hcs := abstractRangeP_cut (d := dU.toNat) (k := k) (c := c) ((fvarB_le_iff_of_lt hd).mp hls)
+      rw [abstractRangeP_proj, hcs]; rfl
+    · rw [abstractRangeP_proj, ih c fuel]
   | bvar _ | sort _ | const _ _ | lit _ =>
-    intro c
-    rw [abstractRangeDirectU]
+    intro c fuel
+    rw [abstractRangeFastU]
     exact (abstractRangeP_cut (by simp [fvarB_eq, fvarRange])).symm
 
 @[noinline] def abstractRangeDispatch (d k : Nat) (e : @& Expr md) (c : Nat)
@@ -4341,12 +4634,11 @@ private theorem abstractRangeDirectU_eq (d k : Nat) (dU : UInt64) (hdu : dU.toNa
   | e@(.fvar idx ..), _ =>
     if d ≤ idx ∧ idx < d + k then Expr.mkBvar (c + (d + k - 1 - idx)) else e
   | e, hcut =>
-    if d < 32767 then
+    if hd : d < 32767 then
       let dU := UInt64.ofNat d
-      if hasSmallLiveFVarU e dU smallWalkBudget != 0 then
-        abstractRangeDirectU d k dU e c
-      else
-        resTerm (abstractRangeXP d k none e c hcut)
+      have hdu : dU.toNat = d := by
+        simp only [dU, UInt64.toNat_ofNat', Nat.mod_eq_of_lt (by omega : d < 2 ^ 64)]
+      abstractRangeFastU d k dU hdu hd e c branchFuelInit
     else
       resTerm (abstractRangeXP d k none e c hcut)
 
@@ -4359,11 +4651,7 @@ theorem abstractRangeDispatch_eq (d k : Nat) (e : Expr md) (c : Nat) (hcut : ¬ 
     dsimp only [abstractRangeDispatch]
     split
     · rename_i hd
-      have hdu : (UInt64.ofNat d).toNat = d := by
-        simp only [UInt64.toNat_ofNat', Nat.mod_eq_of_lt (by omega : d < 2 ^ 64)]
-      split
-      · exact abstractRangeDirectU_eq d k (UInt64.ofNat d) hdu hd _ c
-      · exact resTerm_eq _
+      exact abstractRangeFastU_eq d k (UInt64.ofNat d) _ hd _ c branchFuelInit
     · exact resTerm_eq _
 
 /-- The cached `Expr.abstractRange` (`k = 0` is the identity and skips
@@ -4670,75 +4958,199 @@ theorem instLevelParamsP_of_isIdLevelSubst {ks : List LevelParam} {us : List Lev
   | _ =>
     rw [instLevelParamsP]; split <;> rfl
 
-/-- 1-switch zero-memo/zero-`Prod` direct descent for `instLevelParams`,
-with zero-alloc pointer-equality node reuse (`reusePtr1`/`2`/`3`). -/
-@[specialize md] def instLevelParamsDirectU (ks : @& List LevelParam) (us : @& List Level)
-    (e : @& Expr md) : { r : Expr md // r = instLevelParamsP ks us e } :=
-  if hcut : (!e.hasLP) = true then ⟨e, (instLevelParamsP_cut hcut).symm⟩
-  else
-    match h : e with
-    | .sort u =>
+/-- Single-pass `branchFuel`-to-`instLevelParamsXP` direct descent with zero-alloc
+pointer-equality node reuse: zero pre-scan, skips ground siblings without recursion,
+linear spines never decrement `fuel`, and `fuel == 0` on ≥2-live nodes hands off
+directly to `instLevelParamsXP`. -/
+@[specialize md] def instLevelParamsFastU (ks : @& List LevelParam) (us : @& List Level)
+    (e : @& Expr md) (fuel : UInt32) : { r : Expr md // r = instLevelParamsP ks us e } :=
+  match h : e with
+  | .sort u =>
+    if hcut : (!e.hasLP) = true then ⟨e, by subst h; exact (instLevelParamsP_cut hcut).symm⟩
+    else
       let ⟨u', hu'⟩ := levelSubstReuse ks us u
       reusePtr1 u u' ptrDecLevelFast
         (fun hue => ⟨e, by subst h; rw [instLevelParamsP, ite_eq_right hcut, ← hu', hue]; rfl⟩)
         (fun _ => ⟨mkSort u', by rw [instLevelParamsP, ite_eq_right (h ▸ hcut), hu']⟩)
-    | .const n vs =>
+  | .const n vs =>
+    if hcut : (!e.hasLP) = true then ⟨e, by subst h; exact (instLevelParamsP_cut hcut).symm⟩
+    else
       let ⟨vs', hvs'⟩ := levelsSubstReuse ks us vs
       reusePtr1 vs vs' ptrDecLevelsFast
         (fun hvse => ⟨e, by subst h; rw [instLevelParamsP, ite_eq_right hcut, ← hvs', hvse]; rfl⟩)
         (fun _ => ⟨mkConst n vs', by rw [instLevelParamsP, ite_eq_right (h ▸ hcut), hvs']⟩)
-    | .fvar idx ty =>
-      let ⟨ty', ht⟩ := instLevelParamsDirectU ks us ty
+  | .fvar idx ty =>
+    if htc : (!ty.hasLP) = true then
+      ⟨e, by subst h; rw [instLevelParamsP_fvar, instLevelParamsP_cut htc]; rfl⟩
+    else
+      let ⟨ty', ht⟩ := instLevelParamsFastU ks us ty fuel
       reusePtr1 ty ty' ptrDecFast
         (fun hte => ⟨e, by subst h; rw [instLevelParamsP_fvar, ← ht, hte]; rfl⟩)
         (fun _ => ⟨mkFVar idx ty', by rw [instLevelParamsP_fvar, ht]⟩)
-    | .app f a =>
-      let ⟨f', hf⟩ := instLevelParamsDirectU ks us f
-      let ⟨a', ha⟩ := instLevelParamsDirectU ks us a
-      reusePtr2 f f' a a' ptrDecFast ptrDecFast
-        (fun hfe hae => ⟨e, by subst h; rw [instLevelParamsP_app, ← hf, ← ha, hfe, hae]; rfl⟩)
-        (fun _ => ⟨mkApp f' a', by rw [instLevelParamsP_app, hf, ha]⟩)
-    | .lam ty body m =>
-      let ⟨ty', ht⟩ := instLevelParamsDirectU ks us ty
-      let ⟨b', hb⟩ := instLevelParamsDirectU ks us body
-      let m' := m.substPWC ks us
-      reusePtr3 ty ty' body b' m m' ptrDecFast ptrDecFast ptrDecBinderMetaFast
-        (fun hte hbe hme => ⟨e, by
-          subst h; rw [instLevelParamsP_lam, ← ht, ← hb, hte, hbe]
+  | .app f a =>
+    if hfc : (!f.hasLP) = true then
+      if hac : (!a.hasLP) = true then
+        ⟨e, by subst h; rw [instLevelParamsP_app, instLevelParamsP_cut hfc, instLevelParamsP_cut hac]; rfl⟩
+      else
+        let ⟨a', ha⟩ := instLevelParamsFastU ks us a fuel
+        reusePtr1 a a' ptrDecFast
+          (fun hae => ⟨e, by subst h; rw [instLevelParamsP_app, instLevelParamsP_cut hfc, ← ha, hae]; rfl⟩)
+          (fun _ => ⟨mkApp f a', by rw [instLevelParamsP_app, instLevelParamsP_cut hfc, ha]⟩)
+    else if hac : (!a.hasLP) = true then
+      let ⟨f', hf⟩ := instLevelParamsFastU ks us f fuel
+      reusePtr1 f f' ptrDecFast
+        (fun hfe => ⟨e, by subst h; rw [instLevelParamsP_app, instLevelParamsP_cut hac, ← hf, hfe]; rfl⟩)
+        (fun _ => ⟨mkApp f' a, by rw [instLevelParamsP_app, instLevelParamsP_cut hac, hf]⟩)
+    else
+      let bothC := isCompoundF a && isCompoundF f
+      if bothC && fuel == 0 then
+        have hcut : ¬ (!e.hasLP) = true := by
+          subst h; simp only [hasLP_app, Bool.not_eq_true'] at hfc ⊢; simp [hfc]
+        ⟨resTerm (instLevelParamsXP ks us none e hcut), by rw [← h]; exact resTerm_eq _⟩
+      else
+        let fuel' := if bothC then fuel - 1 else fuel
+        let ⟨f', hf⟩ := instLevelParamsFastU ks us f fuel'
+        let ⟨a', ha⟩ := instLevelParamsFastU ks us a fuel'
+        reusePtr2 f f' a a' ptrDecFast ptrDecFast
+          (fun hfe hae => ⟨e, by subst h; rw [instLevelParamsP_app, ← hf, ← ha, hfe, hae]; rfl⟩)
+          (fun _ => ⟨mkApp f' a', by rw [instLevelParamsP_app, hf, ha]⟩)
+  | .lam ty body m =>
+    let m' := m.substPWC ks us
+    if htc : (!ty.hasLP) = true then
+      if hbc : (!body.hasLP) = true then
+        reusePtr1 m m' ptrDecBinderMetaFast
+          (fun hme => ⟨e, by
+            subst h; rw [instLevelParamsP_lam, instLevelParamsP_cut htc, instLevelParamsP_cut hbc]
+            dsimp only [m'] at hme; rw [hme]; rfl⟩)
+          (fun _ => ⟨mkLam ty body m', by
+            rw [instLevelParamsP_lam, instLevelParamsP_cut htc, instLevelParamsP_cut hbc]⟩)
+      else
+        let ⟨b', hb⟩ := instLevelParamsFastU ks us body fuel
+        reusePtr2 body b' m m' ptrDecFast ptrDecBinderMetaFast
+          (fun hbe hme => ⟨e, by
+            subst h; rw [instLevelParamsP_lam, instLevelParamsP_cut htc, ← hb, hbe]
+            dsimp only [m'] at hme; rw [hme]; rfl⟩)
+          (fun _ => ⟨mkLam ty b' m', by rw [instLevelParamsP_lam, instLevelParamsP_cut htc, hb]⟩)
+    else if hbc : (!body.hasLP) = true then
+      let ⟨ty', ht⟩ := instLevelParamsFastU ks us ty fuel
+      reusePtr2 ty ty' m m' ptrDecFast ptrDecBinderMetaFast
+        (fun hte hme => ⟨e, by
+          subst h; rw [instLevelParamsP_lam, instLevelParamsP_cut hbc, ← ht, hte]
           dsimp only [m'] at hme; rw [hme]; rfl⟩)
-        (fun _ => ⟨mkLam ty' b' m', by rw [instLevelParamsP_lam, ht, hb]⟩)
-    | .forallE ty body m =>
-      let ⟨ty', ht⟩ := instLevelParamsDirectU ks us ty
-      let ⟨b', hb⟩ := instLevelParamsDirectU ks us body
-      let m' := m.substPWC ks us
-      reusePtr3 ty ty' body b' m m' ptrDecFast ptrDecFast ptrDecBinderMetaFast
-        (fun hte hbe hme => ⟨e, by
-          subst h; rw [instLevelParamsP_forallE, ← ht, ← hb, hte, hbe]
+        (fun _ => ⟨mkLam ty' body m', by rw [instLevelParamsP_lam, instLevelParamsP_cut hbc, ht]⟩)
+    else
+      let bothC := isCompoundF ty && isCompoundF body
+      if bothC && fuel == 0 then
+        have hcut : ¬ (!e.hasLP) = true := by
+          subst h; simp only [hasLP_lam, Bool.not_eq_true'] at htc ⊢; simp [htc]
+        ⟨resTerm (instLevelParamsXP ks us none e hcut), by rw [← h]; exact resTerm_eq _⟩
+      else
+        let fuel' := if bothC then fuel - 1 else fuel
+        let ⟨ty', ht⟩ := instLevelParamsFastU ks us ty fuel'
+        let ⟨b', hb⟩ := instLevelParamsFastU ks us body fuel'
+        reusePtr3 ty ty' body b' m m' ptrDecFast ptrDecFast ptrDecBinderMetaFast
+          (fun hte hbe hme => ⟨e, by
+            subst h; rw [instLevelParamsP_lam, ← ht, ← hb, hte, hbe]
+            dsimp only [m'] at hme; rw [hme]; rfl⟩)
+          (fun _ => ⟨mkLam ty' b' m', by rw [instLevelParamsP_lam, ht, hb]⟩)
+  | .forallE ty body m =>
+    let m' := m.substPWC ks us
+    if htc : (!ty.hasLP) = true then
+      if hbc : (!body.hasLP) = true then
+        reusePtr1 m m' ptrDecBinderMetaFast
+          (fun hme => ⟨e, by
+            subst h; rw [instLevelParamsP_forallE, instLevelParamsP_cut htc, instLevelParamsP_cut hbc]
+            dsimp only [m'] at hme; rw [hme]; rfl⟩)
+          (fun _ => ⟨mkForallE ty body m', by
+            rw [instLevelParamsP_forallE, instLevelParamsP_cut htc, instLevelParamsP_cut hbc]⟩)
+      else
+        let ⟨b', hb⟩ := instLevelParamsFastU ks us body fuel
+        reusePtr2 body b' m m' ptrDecFast ptrDecBinderMetaFast
+          (fun hbe hme => ⟨e, by
+            subst h; rw [instLevelParamsP_forallE, instLevelParamsP_cut htc, ← hb, hbe]
+            dsimp only [m'] at hme; rw [hme]; rfl⟩)
+          (fun _ => ⟨mkForallE ty b' m', by rw [instLevelParamsP_forallE, instLevelParamsP_cut htc, hb]⟩)
+    else if hbc : (!body.hasLP) = true then
+      let ⟨ty', ht⟩ := instLevelParamsFastU ks us ty fuel
+      reusePtr2 ty ty' m m' ptrDecFast ptrDecBinderMetaFast
+        (fun hte hme => ⟨e, by
+          subst h; rw [instLevelParamsP_forallE, instLevelParamsP_cut hbc, ← ht, hte]
           dsimp only [m'] at hme; rw [hme]; rfl⟩)
-        (fun _ => ⟨mkForallE ty' b' m', by rw [instLevelParamsP_forallE, ht, hb]⟩)
-    | .letE ty val body lmeta =>
-      let ⟨ty', ht⟩ := instLevelParamsDirectU ks us ty
-      let ⟨v', hv⟩ := instLevelParamsDirectU ks us val
-      let ⟨b', hb⟩ := instLevelParamsDirectU ks us body
-      reusePtr3 ty ty' val v' body b' ptrDecFast ptrDecFast ptrDecFast
-        (fun hte hve hbe => ⟨e, by subst h; rw [instLevelParamsP_letE, ← ht, ← hv, ← hb, hte, hve, hbe]; rfl⟩)
-        (fun _ => ⟨mkLetE ty' v' b' lmeta, by rw [instLevelParamsP_letE, ht, hv, hb]⟩)
-    | .proj sn i sub =>
-      let ⟨s', hs⟩ := instLevelParamsDirectU ks us sub
+        (fun _ => ⟨mkForallE ty' body m', by rw [instLevelParamsP_forallE, instLevelParamsP_cut hbc, ht]⟩)
+    else
+      let bothC := isCompoundF ty && isCompoundF body
+      if bothC && fuel == 0 then
+        have hcut : ¬ (!e.hasLP) = true := by
+          subst h; simp only [hasLP_forallE, Bool.not_eq_true'] at htc ⊢; simp [htc]
+        ⟨resTerm (instLevelParamsXP ks us none e hcut), by rw [← h]; exact resTerm_eq _⟩
+      else
+        let fuel' := if bothC then fuel - 1 else fuel
+        let ⟨ty', ht⟩ := instLevelParamsFastU ks us ty fuel'
+        let ⟨b', hb⟩ := instLevelParamsFastU ks us body fuel'
+        reusePtr3 ty ty' body b' m m' ptrDecFast ptrDecFast ptrDecBinderMetaFast
+          (fun hte hbe hme => ⟨e, by
+            subst h; rw [instLevelParamsP_forallE, ← ht, ← hb, hte, hbe]
+            dsimp only [m'] at hme; rw [hme]; rfl⟩)
+          (fun _ => ⟨mkForallE ty' b' m', by rw [instLevelParamsP_forallE, ht, hb]⟩)
+  | .letE ty val body lmeta =>
+    let tyC := !ty.hasLP
+    let vC := !val.hasLP
+    let bC := !body.hasLP
+    if hall : tyC && vC && bC then
+      ⟨e, by
+        simp only [tyC, vC, bC, Bool.and_eq_true] at hall
+        subst h
+        rw [instLevelParamsP_letE, instLevelParamsP_cut hall.1.1,
+          instLevelParamsP_cut hall.1.2, instLevelParamsP_cut hall.2]; rfl⟩
+    else
+      let tyLC := !tyC && isCompoundF ty
+      let vLC := !vC && isCompoundF val
+      let bLC := !bC && isCompoundF body
+      let multi := (tyLC && vLC) || (tyLC && bLC) || (vLC && bLC)
+      if hmf : multi && fuel == 0 then
+        have hcut : ¬ (!e.hasLP) = true := by
+          simp only [multi, tyLC, vLC, bLC, tyC, vC, bC, Bool.and_eq_true, Bool.or_eq_true,
+            Bool.not_not] at hmf
+          subst h
+          simp only [hasLP_letE, Bool.not_eq_true']
+          rcases hmf.1 with (⟨⟨ht, _⟩, _⟩ | ⟨⟨ht, _⟩, _⟩) | ⟨⟨hv, _⟩, _⟩
+          · simp [ht]
+          · simp [ht]
+          · simp [hv]
+        ⟨resTerm (instLevelParamsXP ks us none e hcut), by rw [← h]; exact resTerm_eq _⟩
+      else
+        let fuel' := if multi then fuel - 1 else fuel
+        let ⟨ty', ht⟩ : { r : Expr md // r = instLevelParamsP ks us ty } :=
+          if htc : tyC then ⟨ty, (instLevelParamsP_cut htc).symm⟩
+          else instLevelParamsFastU ks us ty fuel'
+        let ⟨v', hv⟩ : { r : Expr md // r = instLevelParamsP ks us val } :=
+          if hvc : vC then ⟨val, (instLevelParamsP_cut hvc).symm⟩
+          else instLevelParamsFastU ks us val fuel'
+        let ⟨b', hb⟩ : { r : Expr md // r = instLevelParamsP ks us body } :=
+          if hbc : bC then ⟨body, (instLevelParamsP_cut hbc).symm⟩
+          else instLevelParamsFastU ks us body fuel'
+        reusePtr3 ty ty' val v' body b' ptrDecFast ptrDecFast ptrDecFast
+          (fun hte hve hbe => ⟨e, by subst h; rw [instLevelParamsP_letE, ← ht, ← hv, ← hb, hte, hve, hbe]; rfl⟩)
+          (fun _ => ⟨mkLetE ty' v' b' lmeta, by rw [instLevelParamsP_letE, ht, hv, hb]⟩)
+  | .proj sn i sub =>
+    if hsc : (!sub.hasLP) = true then
+      ⟨e, by subst h; rw [instLevelParamsP_proj, instLevelParamsP_cut hsc]; rfl⟩
+    else
+      let ⟨s', hs⟩ := instLevelParamsFastU ks us sub fuel
       reusePtr1 sub s' ptrDecFast
         (fun hse => ⟨e, by subst h; rw [instLevelParamsP_proj, ← hs, hse]; rfl⟩)
         (fun _ => ⟨mkProj sn i s', by rw [instLevelParamsP_proj, hs]⟩)
-    | .bvar _ | .lit _ =>
-      ⟨e, by subst h; rw [instLevelParamsP.eq_def, ite_eq_right hcut]⟩
+  | .bvar _ | .lit _ =>
+    ⟨e, by subst h; rw [instLevelParamsP.eq_def]; split <;> rfl⟩
 
-/-- 1-switch zero-memo/zero-`Prod` direct descent for `instLevelParams`. -/
+/-- Single-pass `branchFuel`-to-`instLevelParamsXP` direct descent wrapper. -/
 @[inline] def instLevelParamsDirect (ks : @& List LevelParam) (us : @& List Level)
     (e : @& Expr md) : Expr md :=
-  (instLevelParamsDirectU ks us e).1
+  (instLevelParamsFastU ks us e branchFuelInit).1
 
 private theorem instLevelParamsDirect_eq (ks : List LevelParam) (us : List Level) :
     ∀ (e : Expr md), instLevelParamsDirect ks us e = instLevelParamsP ks us e :=
-  fun e => (instLevelParamsDirectU ks us e).2
+  fun e => (instLevelParamsFastU ks us e branchFuelInit).2
 
 @[noinline] def instLevelParamsDispatch (ks : @& List LevelParam) (us : @& List Level)
     (e : @& Expr md) (hcut : ¬ (!e.hasLP) = true) : Expr md :=
@@ -4758,10 +5170,7 @@ private theorem instLevelParamsDirect_eq (ks : List LevelParam) (us : List Level
         (fun _ => ⟨mkConst n vs', by subst h; rw [instLevelParamsP, ite_eq_right hcut, hvs']⟩) :
         { r : Expr md // r = instLevelParamsP ks us e }).1
     | e' =>
-      if hasSmallLiveLPU e' smallWalkBudget != 0 then
-        instLevelParamsDirect ks us e'
-      else
-        resTerm (instLevelParamsXP ks us none e' (h ▸ hcut))
+      (instLevelParamsFastU ks us e' branchFuelInit).1
 
 theorem instLevelParamsDispatch_eq (ks : List LevelParam) (us : List Level) (e : Expr md)
     (hcut : ¬ (!e.hasLP) = true) :
@@ -4779,9 +5188,7 @@ theorem instLevelParamsDispatch_eq (ks : List LevelParam) (us : List Level) (e :
       exact Subtype.property (p := fun r => r = instLevelParamsP ks us (.const n vs)) _
     | _ =>
       dsimp only
-      split
-      · exact instLevelParamsDirect_eq ks us _
-      · exact resTerm_eq _
+      exact (instLevelParamsFastU ks us _ branchFuelInit).2
 
 /-- The cached `Expr.instantiateLevelParams`: cutoff, O(k) identity-substitution
 short-circuit, small-tree direct fast path, else flat-memoized DAG walk. -/
@@ -4857,12 +5264,6 @@ The one walk of this file that is NOT of this shape is
 `fvarLeavesGoC`, whose memo is a visited SET; its docstring says
 why. -/
 
-/-- The nodes a `Bool` memo entry can save a descent of: the compound
-nodes, and `fvar` — every walk of this section descends into the
-ANNOTATION, so the cached fvar range does not decide an `fvar` node. -/
-@[inline] def isCompoundF : Expr md → Bool
-  | .app .. | .lam .. | .forallE .. | .letE .. | .proj .. | .fvar .. => true
-  | _ => false
 
 /-- A `Bool` memo entry: the node it was decided for, the cursor, the
 decision, and the proof — the entry is its own invariant (`PEnt` with
@@ -4981,19 +5382,19 @@ structure FlatBTab (s : Expr md → Nat → Bool) where
     (meta21U : UInt64) (hm : meta21U.toNat < 2 ^ 41) (val : Bool) (node : Expr md)
     (eq : val = s node (meta21U.toNat % 65536)) : FlatBTab s :=
   let slotU := packFlatBSlotU meta21U val 0
-  let ⟨slots0, hszS, hzeroS⟩ := mkZeroSlots16 meta21U
-  let ⟨nodes, hszN, hgetN⟩ := mkDense1 8 node
-  let idx : USize := (meta21U >>> 16).toUSize &&& 15
-  have h15 : (15 : USize).toNat = 15 := usize_toNat_ofNat_lt (by decide)
+  let ⟨slots0, hszS, hzeroS⟩ := mkZeroSlots32 meta21U
+  let ⟨nodes, hszN, hgetN⟩ := mkDense1 16 node
+  let idx : USize := (meta21U >>> 16).toUSize &&& 31
+  have h31 : (31 : USize).toNat = 31 := usize_toNat_ofNat_lt (by decide)
   have hltS : idx.toNat < slots0.size := by
-    have hle : idx.toNat ≤ (15 : USize).toNat := usize_land_le (meta21U >>> 16).toUSize 15
+    have hle : idx.toNat ≤ (31 : USize).toNat := usize_land_le (meta21U >>> 16).toUSize 31
     omega
   have hslot : slotU.toNat = meta21U.toNat * 2097152 + (if val then 1048576 else 0) + 1 := by
     simpa using packFlatBSlotU_toNat hm val (dIdxU := 0) (by decide)
   { slots := slots0.uset idx slotU.toNat hltS
     nodes := nodes
-    mask := 15
-    hmask := by simp [hszS, h15]
+    mask := 31
+    hmask := by simp [hszS, h31]
     hmaskLt := by have := usize_size_ge; omega
     hinv := fun i hi hne => by
       by_cases hj : idx.toNat = i
@@ -5302,19 +5703,19 @@ structure FlatTrueTab (s : Expr md → Nat → Bool) where
     (meta20U : UInt64) (hm : meta20U.toNat < 2 ^ 42) (node : Expr md)
     (eq : s node (meta20U.toNat % 65536) = true) : FlatTrueTab s :=
   let slotU := packFlatSlotU meta20U 0
-  let ⟨slots0, hszS, hzeroS⟩ := mkZeroSlots16 meta20U
-  let ⟨nodes, hszN, hgetN⟩ := mkDense1 8 node
-  let idx : USize := (meta20U >>> 16).toUSize &&& 15
-  have h15 : (15 : USize).toNat = 15 := usize_toNat_ofNat_lt (by decide)
+  let ⟨slots0, hszS, hzeroS⟩ := mkZeroSlots32 meta20U
+  let ⟨nodes, hszN, hgetN⟩ := mkDense1 16 node
+  let idx : USize := (meta20U >>> 16).toUSize &&& 31
+  have h31 : (31 : USize).toNat = 31 := usize_toNat_ofNat_lt (by decide)
   have hltS : idx.toNat < slots0.size := by
-    have hle : idx.toNat ≤ (15 : USize).toNat := usize_land_le (meta20U >>> 16).toUSize 15
+    have hle : idx.toNat ≤ (31 : USize).toNat := usize_land_le (meta20U >>> 16).toUSize 31
     omega
   have hslot : slotU.toNat = meta20U.toNat * 1048576 + 1 := by
     simpa using packFlatSlotU_toNat hm (dIdxU := 0) (by decide)
   { slots := slots0.uset idx slotU.toNat hltS
     nodes := nodes
-    mask := 15
-    hmask := by simp [hszS, h15]
+    mask := 31
+    hmask := by simp [hszS, h31]
     hmaskLt := by have := usize_size_ge; omega
     hinv := fun i hi hne => by
       by_cases hj : idx.toNat = i
