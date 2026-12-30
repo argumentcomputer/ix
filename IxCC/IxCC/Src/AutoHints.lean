@@ -961,6 +961,30 @@ private def filterEqnCandidates (cands : Array (Proposal × Bool × Array Ixon.A
         out := out.push prop
   return out
 
+/-- Parallel chunked scan over `env.consts` using `Task.spawn` (16 chunks when `size ≥ 256`),
+preserving exact address order. -/
+private def parScanConsts {α : Type} (env : V3.Env)
+    (step : Array α → Ixon.Address → ByteArray → Array α) : Array α :=
+  let arr := env.consts.toArray
+  let n := arr.size
+  if n < 256 then
+    arr.foldl (init := #[]) fun acc (addr, bytes) => step acc addr bytes
+  else
+    let nChunks := 16
+    let chunkSize := max 1 ((n + nChunks - 1) / nChunks)
+    let tasks := (List.range nChunks).filterMap fun ci =>
+      let lo := ci * chunkSize
+      if lo ≥ n then none
+      else
+        let hi := min n (lo + chunkSize)
+        some (Task.spawn fun _ => Id.run do
+          let mut acc : Array α := #[]
+          for i in [lo:hi] do
+            let (addr, bytes) := arr[i]!
+            acc := step acc addr bytes
+          return acc)
+    tasks.foldl (init := #[]) fun acc t => acc ++ t.get
+
 /-- **Fast `O(#theorems)` auto-discovery with optional project-local `LimbPins`**: scans theorem
 records inspecting ONLY their statement types (`d.typ`, never loading proof terms),
 emitting `.array`, `.word`, `.limb`, and `.eqn` proposals in canonical deterministic order. The
@@ -972,21 +996,21 @@ def discoverWithLimbs (env : V3.Env) (pins : Pins) (limbPins : Pinned.LimbPins) 
     Array Proposal := Id.run do
   let pidx := PinIndex.of pins limbPins
   if pidx.eqAddr?.isNone then return #[]
-  let mut direct : Array Proposal := #[]
-  let mut eqnCands : Array (Proposal × Bool × Array Ixon.Address) := #[]
-  for (addr, bytes) in env.consts do
+  let items : Array Discovered := parScanConsts env fun acc addr bytes =>
     if bytes.size ≥ 2 && bytes.get! 0 == 0xD0 then
       -- Standalone definition: only inspect safe theorems (`low nibble == 0x09`).
       if (bytes.get! 1 &&& 0x0F) == 0x09 then
-        for item in inspectStandaloneThm env pidx addr bytes do
-          match item with
-          | .direct p => direct := direct.push p
-          | .eqn p selfRef rhsRefs => eqnCands := eqnCands.push (p, selfRef, rhsRefs)
+        acc ++ inspectStandaloneThm env pidx addr bytes
+      else acc
     else if bytes.size ≥ 1 && (bytes.get! 0 >>> 4) == V3.Constant.FLAG_MUTS then
-      for item in inspectMutsBlock env pidx addr bytes do
-        match item with
-        | .direct p => direct := direct.push p
-        | .eqn p selfRef rhsRefs => eqnCands := eqnCands.push (p, selfRef, rhsRefs)
+      acc ++ inspectMutsBlock env pidx addr bytes
+    else acc
+  let mut direct : Array Proposal := #[]
+  let mut eqnCands : Array (Proposal × Bool × Array Ixon.Address) := #[]
+  for item in items do
+    match item with
+    | .direct p => direct := direct.push p
+    | .eqn p selfRef rhsRefs => eqnCands := eqnCands.push (p, selfRef, rhsRefs)
   let found := direct ++ filterEqnCandidates eqnCands
   return (msort (fun a b => cmpProposal a b == .lt) found.toList).toArray
 
@@ -1021,12 +1045,15 @@ private def natLibEntryOf (pidx : PinIndex) (prims : List Ixon.Address)
   refAt cIdx
 
 /-- Inspect one standalone safe theorem record for a `Nat` library candidate, without decoding
-its proof term. -/
+its proof term. Rejects universe-polymorphic and non-`Eq` statements BEFORE skipping proof terms
+or scanning sharing/refs tables (zero false negatives). -/
 private def inspectNatLibThm (pidx : PinIndex) (prims : List Ixon.Address)
     (thmAddr : Ixon.Address) (bytes : ByteArray) : Option (Ixon.Address × Ixon.Address) :=
   let m : _root_.Ixon.GetM (Option (Ixon.Address × Ixon.Address)) := do
     let lvls := (← _root_.Ixon.getTagN 0).value
+    if lvls != 0 then return none
     let typ ← _root_.Ixon.getExpr
+    if quickRejectStandaloneTyp typ then return none
     skipExpr
     let needShare := exprHasShare typ
     let (offsets, refsOffset, numRefs) ← scanSharingAndRefs needShare
@@ -1042,37 +1069,42 @@ private def inspectNatLibThm (pidx : PinIndex) (prims : List Ixon.Address)
 shape of a canonical entry equation (`natLibEntryOf`), scanning statements only. Untrusted: each
 candidate is decided by `Recheck.NatLib.check` on the program read, which neither depends on the
 order nor trusts any candidate. -/
-def discoverNatLib (env : V3.Env) (pins : Pins) : Array (Ixon.Address × Ixon.Address) := Id.run do
+def discoverNatLib (env : V3.Env) (pins : Pins) : Array (Ixon.Address × Ixon.Address) :=
   let pidx := PinIndex.of pins
-  if pidx.eqAddr?.isNone then return #[]
-  let prims := pins.prims.map fun (_, n) => Pinned.addrOfNat n
-  let mut found : Array (Ixon.Address × Ixon.Address) := #[]
-  for (addr, bytes) in env.consts do
-    if bytes.size ≥ 2 && bytes.get! 0 == 0xD0 && (bytes.get! 1 &&& 0x0F) == 0x09 then
-      if let some c := inspectNatLibThm pidx prims addr bytes then
-        found := found.push c
-  return found
+  if pidx.eqAddr?.isNone then #[]
+  else
+    let prims := pins.prims.map fun (_, n) => Pinned.addrOfNat n
+    parScanConsts env fun acc addr bytes =>
+      if bytes.size ≥ 2 && bytes.get! 0 == 0xD0 && (bytes.get! 1 &&& 0x0F) == 0x09 then
+        match inspectNatLibThm pidx prims addr bytes with
+        | some c => acc.push c
+        | none => acc
+      else acc
 
 /-- The representation-primitive equations among the closure's standalone safe theorems
 (`natRepEqnOf?`): each as its primitive and its number of leading `∀`s. -/
-def discoverNatRepEqns (env : V3.Env) (pins : Pins) : List (ArrayOp × Nat) := Id.run do
+def discoverNatRepEqns (env : V3.Env) (pins : Pins) : List (ArrayOp × Nat) :=
   let pidx := PinIndex.of pins
-  if pidx.eqAddr?.isNone then return []
-  let mut found : List (ArrayOp × Nat) := []
-  for (_, bytes) in env.consts do
-    if bytes.size ≥ 2 && bytes.get! 0 == 0xD0 && (bytes.get! 1 &&& 0x0F) == 0x09 then
-      let m : _root_.Ixon.GetM (Option (ArrayOp × Nat)) := do
-        let lvls := (← _root_.Ixon.getTagN 0).value
-        let typ ← _root_.Ixon.getExpr
-        skipExpr
-        let needShare := exprHasShare typ
-        let (offsets, refsOffset, numRefs) ← scanSharingAndRefs needShare
-        let resolve := if needShare then shareAt bytes offsets else fun _ => none
-        return (natRepEqnOf? pidx resolve (refSliceAt bytes refsOffset numRefs) lvls typ).map
-          fun (op, k, _) => (op, k)
-      if let .ok (some e) _ := m.run { bytes, idx := 2 } then
-        found := e :: found
-  return found
+  if pidx.eqAddr?.isNone then []
+  else
+    let found := parScanConsts env fun acc _ bytes =>
+      if bytes.size ≥ 2 && bytes.get! 0 == 0xD0 && (bytes.get! 1 &&& 0x0F) == 0x09 then
+        let m : _root_.Ixon.GetM (Option (ArrayOp × Nat)) := do
+          let lvls := (← _root_.Ixon.getTagN 0).value
+          if lvls != 0 then return none
+          let typ ← _root_.Ixon.getExpr
+          if quickRejectStandaloneTyp typ then return none
+          skipExpr
+          let needShare := exprHasShare typ
+          let (offsets, refsOffset, numRefs) ← scanSharingAndRefs needShare
+          let resolve := if needShare then shareAt bytes offsets else fun _ => none
+          return (natRepEqnOf? pidx resolve (refSliceAt bytes refsOffset numRefs) lvls typ).map
+            fun (op, k, _) => (op, k)
+        match m.run { bytes, idx := 2 } with
+        | .ok (some e) _ => acc.push e
+        | _ => acc
+      else acc
+    found.toList.reverse
 
 /-! ## Named `.ixe` metadata table (§4 names + §5 named → §2 constant rank) -/
 

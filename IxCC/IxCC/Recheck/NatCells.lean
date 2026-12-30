@@ -104,7 +104,7 @@ private theorem parMapTableW_eq {α β : Type} (workers : Nat) (xs : Array α) (
 
 /-- Deterministic `workers`-way parallel unfolding-table builder matching
 `RcReplay.buildTableProducer` (identical fold order, provably independent of `workers`). -/
-private def buildTablePar (workers : Nat) (cfg : Src.Table.Config) (p : Src.Program)
+def buildTablePar (workers : Nat) (cfg : Src.Table.Config) (p : Src.Program)
     (hints : Array Src.Proposal) : Src.Table × Array Src.Diag × Src.Table.Stats := Id.run do
   let n := p.size
   let index := Src.Table.addrIndex p
@@ -289,7 +289,7 @@ private theorem buildTablePar_workers_eq (workers : Nat) (cfg : Src.Table.Config
 
 /-- Deterministic `workers`-way parallel unfolding-table validator matching
 `RcReplay.validateTableProducer` (provably independent of `workers`). -/
-private def validateTablePar (workers : Nat) (cfg : Src.Table.Config) (p : Src.Program) :
+def validateTablePar (workers : Nat) (cfg : Src.Table.Config) (p : Src.Program) :
     Except String Unit := do
   unless Src.Pinned.knownOk p do throw "known: a pinned constant is misidentified"
   let resolveRes := parMapTableW workers p.table.resolve.toList.toArray fun (c, r) =>

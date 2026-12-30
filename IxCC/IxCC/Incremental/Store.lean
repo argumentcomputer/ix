@@ -119,6 +119,7 @@ structure CacheStats where
   frontMs : Nat := 0
   layFinishMs : Nat := 0
   totalMs : Nat := 0
+  stageBreakdown : Array (String × Nat) := #[]
   deriving DecidableEq, BEq, Repr, Inhabited
 
 namespace CacheStats
@@ -160,6 +161,9 @@ def renderLines (s : CacheStats) : Array String := Id.run do
     s!"stages: front={s.frontMs} ms, lir-opt={s.lirOpt.wallMs} ms, \
       backend-fn={s.backendCombined.wallMs + s.xvSelect.wallMs + s.xvAllocStack.wallMs} ms, \
       lay+finish={s.layFinishMs} ms, total={s.totalMs} ms"
+  if !s.stageBreakdown.isEmpty then
+    let parts := s.stageBreakdown.toList.map fun (lbl, ms) => s!"{lbl}={ms}ms"
+    lines := lines.push s!"profile: {", ".intercalate parts}"
   return lines
 
 end CacheStats
@@ -343,23 +347,64 @@ private def ensureShardChainSafe (dir : FilePath) (kind : ArtifactKind) (shard :
               | .error e => return .error e
               | .ok () => return .ok sDir
 
-private def readKeyFile (kp : FilePath) : IO (Except (Option String) ByteArray) := do
-  match ← readRegularFileBounded kp 64 with
-  | .error e => return .error e
-  | .ok none => return .error (some s!"{kp}: oversized cache key file")
-  | .ok (some bs) =>
-      if bs.size < 32 || bs.size > 64 then
-        return .error (some s!"{kp}: invalid cache key length ({bs.size} bytes, expected 32..64)")
-      return .ok bs
+/-- Distinguished failure categories when resolving `<dir>/.ixcc-cache.key` (`P2-1`):
+`ioError` for symlink, hard-link, non-`0600` mode, permission, or OS I/O errors;
+`corrupt` for missing/oversized/malformed key contents. -/
+private inductive KeyResolveError where
+  | ioError (msg : String)
+  | corrupt (msg : String)
+
+/-- Verify a pre-existing key file is a regular, non-symlink, single-link file with exact
+POSIX mode `0600` (`P2-1`). Returns `.error none` if absent (`ENOENT`), or
+`.error (some msg)` on symlink/hardlink/non-`0600`/permission/stat errors. -/
+private def checkKeyFileMode0600 (kp : FilePath) : IO (Except (Option String) Unit) := do
+  match ← kp.symlinkMetadata.toBaseIO with
+  | .error (.noFileOrDirectory ..) => return .error none
+  | .error e => return .error (some (toString e))
+  | .ok m =>
+      if m.type != .file then
+        return .error (some s!"{kp}: refusing non-regular cache key file (symlink or special file)")
+      if m.numLinks != 1 then
+        return .error (some s!"{kp}: refusing hard-linked cache key file (nlink={m.numLinks})")
+      let statArgs : Array String :=
+        if System.Platform.isOSX then #["-f", "%Lp", "--", kp.toString]
+        else #["-c", "%a", "--", kp.toString]
+      match ← (IO.Process.output { cmd := "stat", args := statArgs }).toBaseIO with
+      | .error e => return .error (some s!"{kp}: failed to verify key file mode: {e}")
+      | .ok out =>
+          if out.exitCode != 0 then
+            return .error (some s!"{kp}: stat failed (rc={out.exitCode}): {out.stderr.trimAscii}")
+          let modeStr := out.stdout.trimAscii.toString
+          if modeStr != "600" then
+            return .error (some s!"{kp}: refusing cache key file with mode {modeStr} (expected 0600)")
+          return .ok ()
+
+private def readKeyFile (kp : FilePath) : IO (Except (Option KeyResolveError) ByteArray) := do
+  match ← checkKeyFileMode0600 kp with
+  | .error none => return .error none
+  | .error (some msg) => return .error (some (.ioError msg))
+  | .ok () =>
+      match ← readRegularFileBounded kp 64 with
+      | .error none => return .error none
+      | .error (some msg) => return .error (some (.ioError msg))
+      | .ok none => return .error (some (.corrupt s!"{kp}: oversized cache key file"))
+      | .ok (some bs) =>
+          if bs.size < 32 || bs.size > 64 then
+            return .error (some (.corrupt s!"{kp}: invalid cache key length ({bs.size} bytes, expected 32..64)"))
+          match ← checkKeyFileMode0600 kp with
+          | .ok () => return .ok bs
+          | .error none => return .error none
+          | .error (some msg) => return .error (some (.ioError msg))
 
 /-- Resolve the `HMAC-B2M16` authentication key for `cfg`.
 - If `cfg.hmacKey?` is already populated, returns it with zero syscalls.
 - If `!cfg.useAutoKey`, returns `.ok none` (explicit unkeyed `B2M16` mode).
-- Otherwise checks `IXCC_CACHE_KEY`, else loads `<dir>/.ixcc-cache.key`, or (when
-  `allowCreate && !cfg.readOnly`) atomically creates a 256-bit CSPRNG key with `Mode.writeNew`,
-  mode `0600`, and `IO.FS.renameIfNew` (race-safe across concurrent `--workers`). -/
+- Otherwise checks `IXCC_CACHE_KEY`, else loads `<dir>/.ixcc-cache.key` (verifying regular
+  non-symlink, single hard-link, and exact `0600` mode bits), or (when `allowCreate && !cfg.readOnly`)
+  atomically creates a 256-bit CSPRNG key with `Mode.writeNew`, mode `0600`, and
+  `IO.FS.renameIfNew` (race-safe across concurrent `--workers`). -/
 private def resolveMacKey (cfg : CacheConfig) (allowCreate : Bool) :
-    IO (Except String (Option ByteArray)) := do
+    IO (Except KeyResolveError (Option ByteArray)) := do
   if let some k := cfg.hmacKey? then
     return .ok (some k)
   if !cfg.useAutoKey then
@@ -369,25 +414,25 @@ private def resolveMacKey (cfg : CacheConfig) (allowCreate : Bool) :
       return .ok (some (root envVal.toUTF8).toBytes)
   let canCreate := allowCreate && !cfg.readOnly
   match ← ensureRootDirSafe cfg.dir canCreate with
-  | .error none => return .error "cache directory does not exist"
-  | .error (some msg) => return .error msg
+  | .error none => return .error (.corrupt "cache directory does not exist")
+  | .error (some msg) => return .error (.ioError msg)
   | .ok () =>
       let kp := cacheKeyPath cfg.dir
       match ← readKeyFile kp with
       | .ok k => return .ok (some k)
-      | .error (some msg) => return .error msg
+      | .error (some err) => return .error err
       | .error none =>
           if !canCreate then
-            return .error s!"{kp}: missing cache HMAC key"
+            return .error (.corrupt s!"{kp}: missing cache HMAC key")
           let keyBytes ← IO.getRandomBytes 32
           if keyBytes.size != 32 then
-            return .error "getRandomBytes returned insufficient key entropy"
+            return .error (.ioError "getRandomBytes returned insufficient key entropy")
           let nonce ← IO.getRandomBytes 16
           let pid ← IO.Process.getPID
           let stamp ← IO.monoNanosNow
           let tmpKey := cfg.dir / s!"{cacheKeyFileName}.tmp.{pid}.{stamp}.{bytesToHex nonce}"
           match ← (IO.FS.Handle.mk tmpKey .writeNew).toBaseIO with
-          | .error e => return .error (toString e)
+          | .error e => return .error (.ioError (toString e))
           | .ok h =>
               match ← (do
                 IO.setAccessRights tmpKey mode0600
@@ -395,7 +440,7 @@ private def resolveMacKey (cfg : CacheConfig) (allowCreate : Bool) :
                 h.flush).toBaseIO with
               | .error e =>
                   removeQuiet tmpKey
-                  return .error (toString e)
+                  return .error (.ioError (toString e))
               | .ok () =>
                   match ← (IO.FS.renameIfNew tmpKey kp).toBaseIO with
                   | .ok () => return .ok (some keyBytes)
@@ -403,11 +448,11 @@ private def resolveMacKey (cfg : CacheConfig) (allowCreate : Bool) :
                       removeQuiet tmpKey
                       match ← readKeyFile kp with
                       | .ok k => return .ok (some k)
-                      | .error (some msg) => return .error msg
-                      | .error none => return .error s!"{kp}: vanished after race"
+                      | .error (some err) => return .error err
+                      | .error none => return .error (.ioError s!"{kp}: vanished after race")
                   | .error e =>
                       removeQuiet tmpKey
-                      return .error (toString e)
+                      return .error (.ioError (toString e))
 
 private def isTempFileName (name : String) : Bool :=
   (name.splitOn ".tmp.").length > 1
@@ -494,7 +539,8 @@ def readEntry {α : Type} (cfg : CacheConfig) (kind : ArtifactKind) (key : Cache
           if raw.size < envelopeHeaderSize then
             return .corrupt
           match ← resolveMacKey cfg false with
-          | .error _ => return .corrupt
+          | .error (.ioError msg) => return .ioError msg
+          | .error (.corrupt _) => return .corrupt
           | .ok macKey? =>
               match unwrapEntryKeyed macKey? kind key raw >>= decode with
               | some val => return .hit val

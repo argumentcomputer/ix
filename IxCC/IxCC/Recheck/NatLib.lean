@@ -71,12 +71,38 @@ def step (p : Src.Program) (acc : List Entry × List (Option Lam.Prim × String)
         | .error m => (E, diags ++ [(some op, m)])
   | _, _ => (E, diags ++ [(none, s!"natlib.statement: candidate {cand.1} / {cand.2} is not read")])
 
+/-- Indexed & `RefsCache`-threaded `step` for `check` (`O(1)` address lookups + shared
+`declRefs` cache across all candidates). -/
+private def stepC (p : Src.Program) (index : Src.AddrMap Src.CId)
+    (acc : List Entry × List (Option Lam.Prim × String) × Src.Table.RefsCache)
+    (cand : Ixon.Address × Ixon.Address) :
+    List Entry × List (Option Lam.Prim × String) × Src.Table.RefsCache :=
+  let (E, diags, cache) := acc
+  match index.get? cand.1, index.get? cand.2 with
+  | some c, some t =>
+    match Src.Table.natEntryOpIdx? p index c t with
+    | none =>
+      (E, diags ++ [(none, s!"natlib.statement: theorem {cand.2} states no entry equation")], cache)
+    | some op =>
+      if E.any (·.op == op) then acc
+      else if p.roots.any (·.2 == c) then
+        (E, diags ++ [(some op,
+          s!"natlib.rootIsEntry: {op.name}: entry {cand.1} is a root of the program")], cache)
+      else
+        let (res, cache') := Src.Table.checkNatEntryC p index cache op c t
+        match res with
+        | .ok () => (E ++ [{ op, entry := c, thm := t }], diags, cache')
+        | .error m => (E, diags ++ [(some op, m)], cache')
+  | _, _ => (E, diags ++ [(none, s!"natlib.statement: candidate {cand.1} / {cand.2} is not read")], cache)
+
 /-- **The selected entries** of `p` among the candidates `cands` (`(entry, theorem)` addresses),
 at most one per operation, in the order of the sorted candidates, with the diagnostics of the
 candidates refused. Independent of the order of `cands`. -/
 def check (p : Src.Program) (cands : List (Ixon.Address × Ixon.Address)) :
     List Entry × List (Option Lam.Prim × String) :=
-  (Src.msort candLt cands).foldl (step p) ([], [])
+  let index := Src.Table.addrIndex p
+  let (E, diags, _) := (Src.msort candLt cands).foldl (stepC p index) ([], [], Src.Table.RefsCache.empty p)
+  (E, diags)
 
 /-- `p` with the entries appended to its roots, after the user's roots. -/
 def attach (p : Src.Program) (E : List Entry) : Src.Program :=
@@ -140,18 +166,19 @@ def slowChecked (F : Fir.Program) (E : List Entry) (nUser : Nat)
 
 /-- `inp` read again with the candidates `cands` among its seeds (`Seeds.withNatLib`), over the
 environment and kernel acceptance ingress already established: the same roots, pins and
-faithful reading (`Reading.build`) as `Recheck.ingressHints`. -/
+faithful reading (`Reading.build`) as `Recheck.ingressHints`. Uses parallel frontier decoding
+and per-source conversion (`reachPar` / `readConstsPar`) with bit-exact output. -/
 def reread (inp : Input) (cands : Array (Ixon.Address × Ixon.Address)) : Except Err Input := do
   let pins := Src.KernelFront.pinsOfTable inp.kernel.acc.table
   let seeds := (Src.Ingress.Seeds.of inp.hints pins).withNatLib cands
-  let records ← (Src.Ingress.reach inp.env seeds).mapError fun m =>
+  let records ← (Src.Ingress.reachPar inp.env seeds).mapError fun m =>
     { stage := .ingress, code := "decode", message := m }
   let roots := (inp.hints.roots.toList.map (·.1)).toArray
-  let p ← (Src.Ingress.readConsts inp.env records roots).mapError fun m =>
+  let p ← (Src.Ingress.readConstsPar inp.env records roots).mapError fun m =>
     { stage := .ingress, code := "ingress", message := m }
   let p := { p with known := { pins } }
   let p := { p with known := Src.Pinned.known p }
-  let rd ← (Src.KernelFront.Reading.build inp.kernel.acc p).mapError fun m =>
+  let rd ← (Src.KernelFront.Reading.buildWithIndex inp.kernel.acc (some inp.kernel.rd.index) p).mapError fun m =>
     { stage := .ingress, code := "faithful", message := m }
   pure { inp with program := p, kernel := { inp.kernel with rd } }
 
@@ -343,46 +370,123 @@ def ownUnfolding? (p : Src.Program) (L : Src.NatSet) (c : Src.CId) (prop : Src.P
   guard (Src.Table.checkEqn p c t).isOk
   pure (c, ty)
 
-/-- `ownUnfolding?` with a prebuilt address index and a threaded `RefsCache`. -/
-private def ownUnfoldingC? (p : Src.Program) (index : Src.AddrMap Src.CId)
-    (cache : Src.Table.RefsCache) (L : Src.NatSet) (c : Src.CId) (prop : Src.Proposal) :
-    Option (Src.CId × Src.Term) × Src.Table.RefsCache :=
+/-- Whether an `.eqn` proposal states a fixed-width word decision equation
+(`UInt{8,16,32,64}.dec{Eq,Lt,Le} = @Decidable.intro _ (Nat.beq/ble (toNat _) (toNat _)) _`):
+kept even when the `Nat` library reaches the decision constant so word comparisons inside
+`IxMP` do not unfold through `BitVec.toNat` → `Fin.val (2^w)` → `Nat.pow`. Uses precomputed
+`expectedBools` from `Src.Table.decWordExpectedBoolsIdx` (`O(1)` instead of `O(N)` per prop). -/
+private def isWordDecPropPre (p : Src.Program) (index : Src.AddrMap Src.CId)
+    (expectedBools : List Src.Term) (prop : Src.Proposal) : Bool :=
+  if expectedBools.isEmpty then false
+  else
+    match prop.theorem?.bind index.get? with
+    | none => false
+    | some t =>
+      match p.decl? t with
+      | some (.thm _ 0 ty _) =>
+        match Src.Table.eqApp? p ty.pis.2 with
+        | some (_, _, rhs) => Src.Table.matchesAnyDecWordRhs p expectedBools rhs
+        | none => false
+      | _ => false
+
+/-- Shared per-constant memo table eliminating repeated `valueConsts`, `casesShaped`,
+`runsRecursor`, and `recursiveByValue` full-library AST walks across proposals in
+`libraryProposals` (100% semantically identical to unmemoized `ownUnfoldingC?`). -/
+private structure LibPropMemo where
+  valConsts : Std.HashMap Src.CId (List Src.CId) := {}
+  casesSh : Std.HashMap Src.CId Bool := {}
+  runsRec : Std.HashMap Src.CId Bool := {}
+  recByVal : Std.HashMap Src.CId Bool := {}
+  deriving Inhabited
+
+private def getValConstsM (p : Src.Program) (c : Src.CId) (m : LibPropMemo) :
+    List Src.CId × LibPropMemo :=
+  match m.valConsts[c]? with
+  | some ds => (ds, m)
+  | none =>
+    let ds := (Src.NatMap.toList (valueConsts p c)).map (·.1)
+    (ds, { m with valConsts := m.valConsts.insert c ds })
+
+private def getCasesShapedM (p : Src.Program) (c : Src.CId) (m : LibPropMemo) :
+    Bool × LibPropMemo :=
+  match m.casesSh[c]? with
+  | some b => (b, m)
+  | none =>
+    let b := casesShaped p c
+    (b, { m with casesSh := m.casesSh.insert c b })
+
+private def recursorLoopM (p : Src.Program) :
+    Nat → Src.NatSet → List Src.CId → LibPropMemo → Bool × LibPropMemo
+  | 0, _, _, m | _, _, [], m => (false, m)
+  | fuel + 1, seen, frontier, m =>
+    let (found, m1) := frontier.foldl (init := ((.leaf : Src.NatSet), m)) fun (acc, memo) c =>
+      let (isC, memo1) := getCasesShapedM p c memo
+      if isC then (acc, memo1)
+      else
+        let (ds, memo2) := getValConstsM p c memo1
+        (ds.foldl Src.NatSet.insert acc, memo2)
+    let foundList := Src.NatMap.toList found
+    if foundList.any (fun (d, _) => isRecursor p d) then (true, m1)
+    else
+      let new := foundList.filterMap fun (d, _) => if seen.contains d then none else some d
+      recursorLoopM p fuel (new.foldl Src.NatSet.insert seen) new m1
+
+private def runsRecursorM (p : Src.Program) (h : Src.CId) (m : LibPropMemo) :
+    Bool × LibPropMemo :=
+  match m.runsRec[h]? with
+  | some b => (b, m)
+  | none =>
+    if isRecursor p h then
+      (true, { m with runsRec := m.runsRec.insert h true })
+    else
+      let (b, m1) := recursorLoopM p (p.size + 1) (Src.NatSet.ofList [h]) [h] m
+      (b, { m1 with runsRec := m1.runsRec.insert h b })
+
+private def recursiveByValueM (p : Src.Program) :
+    Nat → Src.CId → LibPropMemo → Bool × LibPropMemo
+  | 0, _, m => (false, m)
+  | fuel + 1, c, m =>
+    match m.recByVal[c]? with
+    | some b => (b, m)
+    | none =>
+      let (res, m') := match valueCall? p c with
+        | none => (false, m)
+        | some (h, args) =>
+          if passesCode p h args then
+            let (rr, m1) := runsRecursorM p h m
+            if rr then (true, m1)
+            else if args.all (fun (a, _, _) => onlyCodeless p a) then
+              recursiveByValueM p fuel h m1
+            else (false, m1)
+          else if args.all (fun (a, _, _) => onlyCodeless p a) then
+            recursiveByValueM p fuel h m
+          else (false, m)
+      (res, { m' with recByVal := m'.recByVal.insert c res })
+
+/-- `ownUnfolding?` with prebuilt address index, threaded `RefsCache`, and shared `LibPropMemo`. -/
+private def ownUnfoldingM? (p : Src.Program) (index : Src.AddrMap Src.CId)
+    (cache : Src.Table.RefsCache) (memo : LibPropMemo) (L : Src.NatSet) (c : Src.CId)
+    (prop : Src.Proposal) :
+    Option (Src.CId × Src.Term) × Src.Table.RefsCache × LibPropMemo :=
   match prop.theorem?.bind index.get? with
-  | none => (none, cache)
+  | none => (none, cache, memo)
   | some t =>
     match p.decl? t with
     | some (.thm _ _ ty _) =>
       match Src.Table.eqApp? p ty.pis.2 with
-      | none => (none, cache)
+      | none => (none, cache, memo)
       | some (_, _, rhs) =>
         if !(rhs.mentions c && (Src.NatMap.toList (termConsts rhs .leaf)).all fun (d, _) =>
             d == c || L.contains d || codeless p d) then
-          (none, cache)
-        else if !recursiveByValue p (p.size + 1) c then
-          (none, cache)
+          (none, cache, memo)
         else
-          let (res, cache') := Src.Table.checkEqnC p cache c t
-          (if res.isOk then some (c, ty) else none, cache')
-    | _ => (none, cache)
-
-/-- Whether an `.eqn` proposal states a fixed-width word decision equation
-(`UInt{8,16,32,64}.dec{Eq,Lt,Le} = @Decidable.intro _ (Nat.beq/ble (toNat _) (toNat _)) _`):
-kept even when the `Nat` library reaches the decision constant so word comparisons inside
-`IxMP` do not unfold through `BitVec.toNat` → `Fin.val (2^w)` → `Nat.pow`. -/
-private def isWordDecProp (p : Src.Program) (index : Src.AddrMap Src.CId)
-    (prop : Src.Proposal) : Bool :=
-  match prop.theorem?.bind index.get? with
-  | none => false
-  | some t =>
-    match p.decl? t with
-    | some (.thm _ 0 ty _) =>
-      match Src.Table.eqApp? p ty.pis.2 with
-      | some (_, _, rhs) =>
-        Src.Width.all.any fun w =>
-          [Src.WordOp.decEq, .decLt, .decLe].any fun op =>
-            (Src.Table.matchDecWordRhs p w op rhs).isSome
-      | none => false
-    | _ => false
+          let (rbv, memo') := recursiveByValueM p (p.size + 1) c memo
+          if !rbv then
+            (none, cache, memo')
+          else
+            let (res, cache') := Src.Table.checkEqnC p cache c t
+            (if res.isOk then some (c, ty) else none, cache', memo')
+    | _ => (none, cache, memo)
 
 /-- **The proposals a counted-cells compile keeps** of `props`, for the library `L` of `p`
 (`libraryOf`). A proposal that is no unfolding (`.eqn`), or whose subject is not in `L`, is kept.
@@ -409,17 +513,21 @@ What the rule does not see, since it decides by statements and not by names:
 def libraryProposals (p : Src.Program) (L : Src.NatSet) (props : Array Src.Proposal) :
     Array Src.Proposal :=
   let index := Src.Table.addrIndex p
+  let expectedBools := Src.Table.decWordExpectedBoolsIdx p index
   let about (prop : Src.Proposal) : Option Src.CId :=
-    if prop.kind == .eqn && !isWordDecProp p index prop then
-      (index.get? prop.subject).filter L.contains
-    else none
-  let (infoRev, _) := props.toList.foldl (init := ([], Src.Table.RefsCache.empty p))
-    fun (acc, cache) prop =>
-      match about prop with
-      | none => ((prop, none) :: acc, cache)
+    if prop.kind == .eqn then
+      match index.get? prop.subject with
       | some c =>
-        let (o, cache') := ownUnfoldingC? p index cache L c prop
-        ((prop, some o) :: acc, cache')
+        if L.contains c && !isWordDecPropPre p index expectedBools prop then some c else none
+      | none => none
+    else none
+  let (infoRev, _, _) := props.toList.foldl (init := ([], Src.Table.RefsCache.empty p, ({} : LibPropMemo)))
+    fun (acc, cache, memo) prop =>
+      match about prop with
+      | none => ((prop, none) :: acc, cache, memo)
+      | some c =>
+        let (o, cache', memo') := ownUnfoldingM? p index cache memo L c prop
+        ((prop, some o) :: acc, cache', memo')
   let info := infoRev.reverse
   let own := info.filterMap fun (_, o) => o.bind id
   (info.filterMap fun

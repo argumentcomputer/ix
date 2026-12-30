@@ -196,42 +196,66 @@ theorem checkWordDefs_empty (P : Cfg.Program) (l : Native.Layout) (L : Raw.ArrLa
 
 
 /-- The members dropped in one round: those with a definition, an incoming edge or call, or a
-return that fails its clause, and the roots' parameters and results. -/
+return that fails its clause, and the roots' parameters and results (O(1) array accumulator;
+parallel chunked scan on large programs). -/
 def violations (P : Cfg.Program) (l : Native.Layout) (L : Raw.ArrLayout) (W : WordDefs) :
     List (Nat × Nat) × List Nat :=
-  let callBad (f g : Nat) (as : List Fir.Arg) : List (Nat × Nat) :=
+  let pushCallBad (f g : Nat) (as : List Fir.Arg) (vs : Array (Nat × Nat)) : Array (Nat × Nat) :=
     match P.fun? g with
-    | some gd => ((gd.params.zip as).filter fun (p, a) => W.mem g p && !wordArg W f a).map
-        fun (p, _) => (g, p)
-    | none => []
-  let roots := P.exports.flatMap fun r =>
+    | some gd => (gd.params.zip as).foldl (init := vs) fun acc (p, a) =>
+        if W.mem g p && !wordArg W f a then acc.push (g, p) else acc
+    | none => vs
+  let roots : Array (Nat × Nat) := P.exports.foldl (init := #[]) fun acc r =>
     match P.fun? r with
-    | some rd => rd.params.map (r, ·)
-    | none => []
-  let perFun := (List.range P.size).map fun f =>
+    | some rd => rd.params.foldl (init := acc) fun a p =>
+        if W.mem r p then a.push (r, p) else a
+    | none => acc
+  let rootRets : Array Nat := P.exports.foldl (init := #[]) fun acc r =>
+    if W.ret r then acc.push r else acc
+  let stepFun (acc : Array (Nat × Nat) × Array Nat) (f : Nat) :
+      Array (Nat × Nat) × Array Nat :=
     match P.fun? f with
-    | none => (([] : List (Nat × Nat)), ([] : List Nat))
+    | none => acc
     | some fd =>
-      fd.blocks.foldl (fun (acc : List (Nat × Nat) × List Nat) (b : Cfg.Block) =>
-        let vs := b.body.flatMap fun (i : Cfg.Instr) => match i with
+      fd.blocks.foldl (init := acc) fun (vs, rs) b =>
+        let vs1 := b.body.foldl (init := vs) fun v i =>
+          match i with
           | .bind x r =>
-            (if W.mem f x && !wordRhs l L W f r then [(f, x)] else []) ++
+            let v1 := if W.mem f x && !wordRhs l L W f r then v.push (f, x) else v
             match r with
-            | .fir (.call g as) => callBad f g as
-            | _ => []
-        let es := b.term.edges.flatMap fun (e : Cfg.Edge) =>
+            | .fir (.call g as) => pushCallBad f g as v1
+            | _ => v1
+        let vs2 := b.term.edges.foldl (init := vs1) fun v e =>
           match fd.block? e.target with
           | some t =>
-            ((t.params.zip e.args).filter fun (q : (Fir.Var × Own.PSig) × Fir.Arg) =>
-              W.mem f q.1.1 && !wordArg W f q.2).map
-              fun (q : (Fir.Var × Own.PSig) × Fir.Arg) => (f, q.1.1)
-          | none => []
-        let (ts, rs) : List (Nat × Nat) × List Nat := match b.term with
-          | .ret a => ([], if W.ret f && !wordArg W f a then [f] else [])
-          | .tcall g as => (callBad f g as, if W.ret f && !W.ret g then [f] else [])
-          | _ => ([], [])
-        (acc.1 ++ vs ++ es ++ ts, acc.2 ++ rs)) ([], [])
-  (roots ++ perFun.flatMap (·.1), P.exports ++ perFun.flatMap (·.2))
+            (t.params.zip e.args).foldl (init := v) fun v' (q, a) =>
+              if W.mem f q.1 && !wordArg W f a then v'.push (f, q.1) else v'
+          | none => v
+        match b.term with
+        | .ret a => (vs2, if W.ret f && !wordArg W f a then rs.push f else rs)
+        | .tcall g as => (pushCallBad f g as vs2, if W.ret f && !W.ret g then rs.push f else rs)
+        | _ => (vs2, rs)
+  let (vs, rs) :=
+    if P.size < 64 then
+      (List.range P.size).foldl stepFun (roots, rootRets)
+    else
+      let n := P.size
+      let nChunks := 16
+      let chunkSize := max 1 ((n + nChunks - 1) / nChunks)
+      let tasks := (List.range nChunks).filterMap fun ci =>
+        let lo := ci * chunkSize
+        if lo ≥ n then none
+        else
+          let hi := min n (lo + chunkSize)
+          some (Task.spawn fun _ => Id.run do
+            let mut acc : Array (Nat × Nat) × Array Nat := (#[], #[])
+            for f in [lo:hi] do
+              acc := stepFun acc f
+            return acc)
+      tasks.foldl (init := (roots, rootRets)) fun (va, ra) t =>
+        let (v, r) := t.get
+        (va ++ v, ra ++ r)
+  (vs.toList, rs.toList)
 
 /-- `W` without the listed members. -/
 def WordDefs.drop (W : WordDefs) (vs : List (Nat × Nat)) (rs : List Nat) : WordDefs :=
@@ -264,11 +288,13 @@ where
 
 /-- `wordDefs` if it passes `checkWordDefs`, otherwise the empty set. -/
 def checkedWordDefs (P : Cfg.Program) (l : Native.Layout) (L : Raw.ArrLayout) : WordDefs :=
-  if checkWordDefs P l L (wordDefs P l L) then wordDefs P l L else {}
+  let W := wordDefs P l L
+  if checkWordDefs P l L W then W else {}
 
 theorem checkedWordDefs_check (P : Cfg.Program) (l : Native.Layout) (L : Raw.ArrLayout) :
     checkWordDefs P l L (checkedWordDefs P l L) = true := by
   unfold checkedWordDefs
+  dsimp only
   split
   · assumption
   · exact checkWordDefs_empty P l L

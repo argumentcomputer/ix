@@ -35,15 +35,9 @@ open IxCC.Lir (VReg Label FunId Width Ext Base Addr Arg Cond BinOp Ovf LimbOp
 
 /-! ## Helpers -/
 
-/-- Build dominator-tree child lists from `F.idoms`. -/
+/-- Build dominator-tree child lists in $O(B + E)$ via `OptDom`. -/
 def domTreeChildren (F : Func) : Array (List Label) :=
-  let n := F.blocks.size
-  let idoms := F.idoms
-  let acc := (List.range n).foldl (init := Array.replicate n ([] : List Label)) fun ch b =>
-    match idoms[b]? with
-    | some (some p) => if p < ch.size then ch.modify p (b :: ·) else ch
-    | _ => ch
-  acc.map List.reverse
+  (OptDom.compute F).children
 
 /-- Signed 64-bit value of an immediate word, if it fits in signed 32-bit. -/
 private def immAsSmallInt? (k : Word) : Option Int :=
@@ -304,8 +298,61 @@ end GvnRange
 
 /-! ## Dominator-tree GVN scope and per-segment memory state -/
 
-/-- Dominating scope carried down the dominator tree. -/
+/-! ## Pure `SymExpr` bucket hashing for O(1) GVN & load-CSE tables -/
 
+private def hMixG (a b : UInt64) : UInt64 :=
+  ((a ^^^ b) + 0x9e3779b97f4a7c15) * 0xbf58476d1ce4e5b9
+
+private def hashWidthG : Width → UInt64
+  | .w8 => 1 | .w16 => 2 | .w32 => 3 | .w64 => 4
+
+private def hashExtG : Ext → UInt64
+  | .zero => 1 | .sign => 2
+
+private def hashBinOpG : BinOp → UInt64
+  | .add => 1 | .sub => 2 | .and => 3 | .or => 4 | .xor => 5 | .mul => 6
+  | .shl => 7 | .shr => 8 | .sar => 9 | .rol => 10 | .ror => 11 | .udiv => 12 | .urem => 13
+
+private def hashCondG : Cond → UInt64
+  | .eq => 1 | .ne => 2 | .ult => 3 | .ule => 4 | .ugt => 5 | .uge => 6
+  | .slt => 7 | .sle => 8 | .sgt => 9 | .sge => 10 | .tz => 11 | .tnz => 12
+
+private def hashSymG : SymExpr → UInt64
+  | .reg x => hMixG 1 (UInt64.ofNat x)
+  | .imm w => hMixG 2 w
+  | .ctx => 0x243f6a8885a308d3
+  | .bin o w a b =>
+      hMixG (hMixG (hMixG 3 (hashBinOpG o ||| (hashWidthG w <<< 8))) (hashSymG a)) (hashSymG b)
+  | .select c w a b t f =>
+      hMixG (hMixG (hMixG (hMixG (hMixG 4 (hashCondG c ||| (hashWidthG w <<< 8)))
+        (hashSymG a)) (hashSymG b)) (hashSymG t)) (hashSymG f)
+  | .test c w a b =>
+      hMixG (hMixG (hMixG 5 (hashCondG c ||| (hashWidthG w <<< 8))) (hashSymG a)) (hashSymG b)
+  | .bsr64 a => hMixG 6 (hashSymG a)
+  | .mulHi a b => hMixG (hMixG 7 (hashSymG a)) (hashSymG b)
+  | .divQ hi lo d => hMixG (hMixG (hMixG 8 (hashSymG hi)) (hashSymG lo)) (hashSymG d)
+  | .divR hi lo d => hMixG (hMixG (hMixG 9 (hashSymG hi)) (hashSymG lo)) (hashSymG d)
+  | .addCLo a b c => hMixG (hMixG (hMixG 10 (hashSymG a)) (hashSymG b)) (hashSymG c)
+  | .addCHi a b c => hMixG (hMixG (hMixG 11 (hashSymG a)) (hashSymG b)) (hashSymG c)
+  | .subBLo a b c => hMixG (hMixG (hMixG 12 (hashSymG a)) (hashSymG b)) (hashSymG c)
+  | .subBHi a b c => hMixG (hMixG (hMixG 13 (hashSymG a)) (hashSymG b)) (hashSymG c)
+  | .load snap w e addr =>
+      hMixG (hMixG (hMixG 14 (UInt64.ofNat snap)) (hashWidthG w ||| (hashExtG e <<< 8))) (hashSymG addr)
+
+private def symBucketG (e : SymExpr) : Nat :=
+  let h := hashSymG e
+  ((h ^^^ (h >>> 32)) &&& 0xffff).toNat
+
+private abbrev SymVRegMap := Src.NatMap (List (SymExpr × VReg))
+
+private def symVRegInsert (m : SymVRegMap) (e : SymExpr) (x : VReg) : SymVRegMap :=
+  let k := symBucketG e
+  m.insert k ((e, x) :: m.getD k [])
+
+private def symVRegLookup (m : SymVRegMap) (e : SymExpr) : Option VReg :=
+  match m.get? (symBucketG e) with
+  | some xs => (xs.find? fun (se, _) => se == e).map (·.2)
+  | none => none
 
 private structure GvnScope where
   /-- Copy & constant propagation table. -/
@@ -314,8 +361,9 @@ private structure GvnScope where
   symMap : Src.NatMap SymExpr := .leaf
   /-- Original `Addr` for registers defined by `.addr m` (for disp-folding). -/
   addrMap : Src.NatMap Addr := .leaf
-  /-- Pure GVN table: normalized mem-free `SymExpr` → dominating `VReg`. -/
-  gvnMap : List (SymExpr × VReg) := []
+  /-- Pure GVN table: normalized mem-free `SymExpr` → dominating `VReg` (bucketed O(1) lookup,
+  preserving exact newest-first match order). -/
+  gvnMap : SymVRegMap := .leaf
   /-- Dominating branch facts. -/
   facts : List PFact := []
   /-- Known memory-contents facts `(w, addr, val)` valid on store-free single-pred paths. -/
@@ -332,8 +380,8 @@ private structure SegOpt where
   snaps : SnapTable := SnapTable.init
   /-- Active stored `(width, caddr, arg)` entries whose slot has not been overwritten. -/
   storeVals : List (Width × Option ConstAddr × Arg) := []
-  /-- Load CSE table for this segment: normalized `SymExpr.load` → `VReg`. -/
-  loadMap : List (SymExpr × VReg) := []
+  /-- Load CSE table for this segment: normalized `SymExpr.load` → `VReg` (bucketed O(1) lookup). -/
+  loadMap : SymVRegMap := .leaf
   /-- Source registers defined in the current straight-line segment. -/
   localDefs : Src.NatSet := .leaf
   /-- Same-segment constant division cache: `(width, lhsExpr, dTrunc) → qReg`. -/
@@ -354,10 +402,10 @@ private def symOf (sc : GvnScope) (x : VReg) : SymExpr :=
   | none => .reg x
 
 private def lookupGvn (sc : GvnScope) (e : SymExpr) : Option VReg :=
-  (sc.gvnMap.find? fun (se, _) => se == e).map (·.2)
+  symVRegLookup sc.gvnMap e
 
 private def lookupLoad (sg : SegOpt) (e : SymExpr) : Option VReg :=
-  (sg.loadMap.find? fun (se, _) => se == e).map (·.2)
+  symVRegLookup sg.loadMap e
 
 /-- Materialize a normalized `SymExpr` as a live dominating `Arg` if available. -/
 private def symAsArg (sc : GvnScope) (sg : SegOpt) (e : SymExpr) : Option Arg :=
@@ -597,7 +645,7 @@ private def optStmt (sc : GvnScope) (sg : SegOpt) (fresh : VReg) (s : Stmt) :
                     { sc with
                       symMap := sc.symMap.insert x e
                       addrMap := sc.addrMap.insert x m
-                      gvnMap := (e, x) :: sc.gvnMap }
+                      gvnMap := symVRegInsert sc.gvnMap e x }
                   ([.assign x (.addr m)], sc', sg, fresh)
       | .select c w a b t f =>
           let ea := (argToSym (symOf sc) a).norm
@@ -624,7 +672,7 @@ private def optStmt (sc : GvnScope) (sg : SegOpt) (fresh : VReg) (s : Stmt) :
                   ([.assign x (.arg (.v prev))], sc', sg, fresh)
               | none =>
                   let rng := GvnRange.join (GvnRange.argRange sc.rangeMap t) (GvnRange.argRange sc.rangeMap f)
-                  let sc' := { sc with symMap := sc.symMap.insert x (capSym x e), rangeMap := sc.rangeMap.insert x rng, gvnMap := (e, x) :: sc.gvnMap }
+                  let sc' := { sc with symMap := sc.symMap.insert x (capSym x e), rangeMap := sc.rangeMap.insert x rng, gvnMap := symVRegInsert sc.gvnMap e x }
                   ([.assign x (.select c w a b t f)], sc', sg, fresh)
       | .test c w a b =>
           let ea := (argToSym (symOf sc) a).norm
@@ -646,7 +694,7 @@ private def optStmt (sc : GvnScope) (sg : SegOpt) (fresh : VReg) (s : Stmt) :
                   let sc' := { sc with copyMap := sc.copyMap.insert x (.v prev), symMap := sc.symMap.insert x e }
                   ([.assign x (.arg (.v prev))], sc', sg, fresh)
               | none =>
-                  let sc' := { sc with symMap := sc.symMap.insert x e, rangeMap := sc.rangeMap.insert x ⟨0, 1⟩, gvnMap := (e, x) :: sc.gvnMap }
+                  let sc' := { sc with symMap := sc.symMap.insert x e, rangeMap := sc.rangeMap.insert x ⟨0, 1⟩, gvnMap := symVRegInsert sc.gvnMap e x }
                   ([.assign x (.test c w a b)], sc', sg, fresh)
       | .bsr64 a =>
           let ea := (argToSym (symOf sc) a).norm
@@ -661,7 +709,7 @@ private def optStmt (sc : GvnScope) (sg : SegOpt) (fresh : VReg) (s : Stmt) :
                   let sc' := { sc with copyMap := sc.copyMap.insert x (.v prev), symMap := sc.symMap.insert x e }
                   ([.assign x (.arg (.v prev))], sc', sg, fresh)
               | none =>
-                  let sc' := { sc with symMap := sc.symMap.insert x e, rangeMap := sc.rangeMap.insert x ⟨0, 63⟩, gvnMap := (e, x) :: sc.gvnMap }
+                  let sc' := { sc with symMap := sc.symMap.insert x e, rangeMap := sc.rangeMap.insert x ⟨0, 63⟩, gvnMap := symVRegInsert sc.gvnMap e x }
                   ([.assign x (.bsr64 a)], sc', sg, fresh)
       | .load w ext m0 =>
           let m := foldAddrIndex sc sg m0
@@ -724,7 +772,7 @@ private def optStmt (sc : GvnScope) (sg : SegOpt) (fresh : VReg) (s : Stmt) :
                   let sc' := { sc with copyMap := sc.copyMap.insert x (.v prev), symMap := sc.symMap.insert x (symOf sc prev) }
                   ([.assign x (.arg (.v prev))], sc', sg1, fresh)
               | none =>
-                  let sg2 := { sg1 with loadMap := (e', x) :: sg1.loadMap }
+                  let sg2 := { sg1 with loadMap := symVRegInsert sg1.loadMap e' x }
                   let sc2a :=
                     if ext == .zero && addr.isMemFree && memFactSurvivesEx sc.facts sg1.smem w addr && sc.memEq.length < 32 then
                       { sc with memEq := { width := w, addr, val := .reg x } :: sc.memEq }
@@ -824,18 +872,18 @@ private def optStmt (sc : GvnScope) (sg : SegOpt) (fresh : VReg) (s : Stmt) :
                         { sc with
                           symMap := sc.symMap.insert x e
                           addrMap := sc.addrMap.insert x mRes
-                          gvnMap := (e, x) :: sc.gvnMap }
+                          gvnMap := symVRegInsert sc.gvnMap e x }
                       ([.assign x (.addr mRes)], sc', sg, fresh)
                   | .bin .udiv .w64 a' (.imm d) =>
                       -- Granlund–Montgomery 64-bit unsigned division strength reduction
                       match magicU64 d with
                       | some mc =>
                           let (stmts, fresh') := emitMagicU64 x a' mc fresh
-                          let sc' := { sc with symMap := sc.symMap.insert x e, gvnMap := (e, x) :: sc.gvnMap }
+                          let sc' := { sc with symMap := sc.symMap.insert x e, gvnMap := symVRegInsert sc.gvnMap e x }
                           let sg' := { sg with divCache := (.w64, ea, d, x) :: sg.divCache }
                           (stmts, sc', sg', fresh')
                       | none =>
-                          let sc' := { sc with symMap := sc.symMap.insert x e, gvnMap := (e, x) :: sc.gvnMap }
+                          let sc' := { sc with symMap := sc.symMap.insert x e, gvnMap := symVRegInsert sc.gvnMap e x }
                           ([.assign x rSimp], sc', sg, fresh)
                   | .bin .urem .w64 a' (.imm d) =>
                       -- Granlund–Montgomery 64-bit unsigned remainder: `a - q * d` (reusing `q` if cached!)
@@ -852,10 +900,10 @@ private def optStmt (sc : GvnScope) (sg : SegOpt) (fresh : VReg) (s : Stmt) :
                           let remStmts : List Stmt := qStmts ++
                             [Stmt.assign tProd (.bin .mul .w64 (.v qReg) (.imm d)),
                              Stmt.assign x (.bin .sub .w64 a' (.v tProd))]
-                          let sc' := { sc with symMap := sc.symMap.insert x e, gvnMap := (e, x) :: sc.gvnMap }
+                          let sc' := { sc with symMap := sc.symMap.insert x e, gvnMap := symVRegInsert sc.gvnMap e x }
                           (remStmts, sc', sg1, fresh1 + 1)
                       | none =>
-                          let sc' := { sc with symMap := sc.symMap.insert x e, gvnMap := (e, x) :: sc.gvnMap }
+                          let sc' := { sc with symMap := sc.symMap.insert x e, gvnMap := symVRegInsert sc.gvnMap e x }
                           ([.assign x rSimp], sc', sg, fresh)
                   | .bin .udiv .w32 a' (.imm d) =>
                       let dw := X86.Width.w32.truncate d
@@ -863,14 +911,14 @@ private def optStmt (sc : GvnScope) (sg : SegOpt) (fresh : VReg) (s : Stmt) :
                       | some mc =>
                           if isSafeMagic32 mc then
                             let (stmts, fresh') := emitMagicU32 x a' mc fresh
-                            let sc' := { sc with symMap := sc.symMap.insert x e, gvnMap := (e, x) :: sc.gvnMap }
+                            let sc' := { sc with symMap := sc.symMap.insert x e, gvnMap := symVRegInsert sc.gvnMap e x }
                             let sg' := { sg with divCache := (.w32, ea, dw, x) :: sg.divCache }
                             (stmts, sc', sg', fresh')
                           else
-                            let sc' := { sc with symMap := sc.symMap.insert x e, gvnMap := (e, x) :: sc.gvnMap }
+                            let sc' := { sc with symMap := sc.symMap.insert x e, gvnMap := symVRegInsert sc.gvnMap e x }
                             ([.assign x rSimp], sc', sg, fresh)
                       | none =>
-                          let sc' := { sc with symMap := sc.symMap.insert x e, gvnMap := (e, x) :: sc.gvnMap }
+                          let sc' := { sc with symMap := sc.symMap.insert x e, gvnMap := symVRegInsert sc.gvnMap e x }
                           ([.assign x rSimp], sc', sg, fresh)
                   | .bin .urem .w32 a' (.imm d) =>
                       let dw := X86.Width.w32.truncate d
@@ -888,16 +936,16 @@ private def optStmt (sc : GvnScope) (sg : SegOpt) (fresh : VReg) (s : Stmt) :
                             let remStmts : List Stmt := qStmts ++
                               [Stmt.assign tProd (.bin .mul .w32 (.v qReg) (.imm d)),
                                Stmt.assign x (.bin .sub .w32 a' (.v tProd))]
-                            let sc' := { sc with symMap := sc.symMap.insert x e, gvnMap := (e, x) :: sc.gvnMap }
+                            let sc' := { sc with symMap := sc.symMap.insert x e, gvnMap := symVRegInsert sc.gvnMap e x }
                             (remStmts, sc', sg1, fresh1 + 1)
                           else
-                            let sc' := { sc with symMap := sc.symMap.insert x e, gvnMap := (e, x) :: sc.gvnMap }
+                            let sc' := { sc with symMap := sc.symMap.insert x e, gvnMap := symVRegInsert sc.gvnMap e x }
                             ([.assign x rSimp], sc', sg, fresh)
                       | none =>
-                          let sc' := { sc with symMap := sc.symMap.insert x e, gvnMap := (e, x) :: sc.gvnMap }
+                          let sc' := { sc with symMap := sc.symMap.insert x e, gvnMap := symVRegInsert sc.gvnMap e x }
                           ([.assign x rSimp], sc', sg, fresh)
                   | _ =>
-                      let sc1 := { sc with symMap := sc.symMap.insert x e, gvnMap := (e, x) :: sc.gvnMap }
+                      let sc1 := { sc with symMap := sc.symMap.insert x e, gvnMap := symVRegInsert sc.gvnMap e x }
                       let sc' :=
                         if w != .w64 && sc1.facts.length < 24 then
                           { sc1 with facts := { cond := .ule, width := .w64, lhs := .reg x, rhs := .imm w.mask, result := true } :: sc1.facts }
@@ -957,7 +1005,7 @@ private def optStmt (sc : GvnScope) (sg : SegOpt) (fresh : VReg) (s : Stmt) :
           let sc' :=
             { sc with
               symMap := (sc.symMap.insert r1 e1).insert r2 e2
-              gvnMap := (e2, r2) :: (e1, r1) :: sc.gvnMap }
+              gvnMap := symVRegInsert (symVRegInsert sc.gvnMap e1 r1) e2 r2 }
           ([.limb r1 r2 op1], sc', sg, fresh)
   | .store w m a =>
       let m' := foldAddrIndex sc sg (substAddr sc.copyMap m)
@@ -1055,7 +1103,7 @@ private def optBlock (keep : List Term) (or1Set : Src.NatSet) (sc : GvnScope) (f
          [(t.target, mkF true, t.args), (f.target, mkF false, f.args)], fresh1)
     | .brOvf o x a b ok ovf =>
         let resSym := ovfToSym o (argToSym (symOf sc1) a).norm (argToSym (symOf sc1) b).norm
-        let sc2 := { sc1 with symMap := sc1.symMap.insert x resSym, gvnMap := (resSym, x) :: sc1.gvnMap }
+        let sc2 := { sc1 with symMap := sc1.symMap.insert x resSym, gvnMap := symVRegInsert sc1.gvnMap resSym x }
         ({ blk with body := body1.toArray }, sc2,
          [(ok.target, [], ok.args), (ovf.target, [], ovf.args)], fresh1)
     | t => ({ blk with body := body1.toArray, term := t }, sc1, [], fresh1)
@@ -1126,10 +1174,10 @@ private def optBlock (keep : List Term) (or1Set : Src.NatSet) (sc : GvnScope) (f
                   | .addr mRes =>
                       (Stmt.assign x (.addr mRes),
                        { sc1 with symMap := sc1.symMap.insert x resSym, addrMap := sc1.addrMap.insert x mRes,
-                                  gvnMap := (resSym, x) :: sc1.gvnMap })
+                                  gvnMap := symVRegInsert sc1.gvnMap resSym x })
                   | _ =>
                       (Stmt.assign x rhs,
-                       { sc1 with symMap := sc1.symMap.insert x resSym, gvnMap := (resSym, x) :: sc1.gvnMap })
+                       { sc1 with symMap := sc1.symMap.insert x resSym, gvnMap := symVRegInsert sc1.gvnMap resSym x })
         let edge' := substEdge sc2.copyMap edge
         ({ blk with body := (body1 ++ [xStmt]).toArray, term := .jump edge' }, sc2,
          [(edge'.target, [], edge'.args)], fresh1)
@@ -1163,11 +1211,11 @@ private def optBlock (keep : List Term) (or1Set : Src.NatSet) (sc : GvnScope) (f
                 let sc2 :=
                   { sc1 with
                     symMap := (sc1.symMap.insert x resSym).insert x' taggedSym
-                    gvnMap := (taggedSym, x') :: sc1.gvnMap }
+                    gvnMap := symVRegInsert sc1.gvnMap taggedSym x' }
                 ({ blk with body := body1.toArray, term := .brOvf .addC x' a' b' ok ovf }, sc2,
                  [(ok.target, [], ok.args), (ovf.target, [], ovf.args)], fresh1 + 1)
             | none =>
-                let sc2 := { sc1 with symMap := sc1.symMap.insert x resSym, gvnMap := (resSym, x) :: sc1.gvnMap }
+                let sc2 := { sc1 with symMap := sc1.symMap.insert x resSym, gvnMap := symVRegInsert sc1.gvnMap resSym x }
                 ({ blk with body := body1.toArray, term := .brOvf o x a b ok ovf }, sc2,
                  [(ok.target, [], ok.args), (ovf.target, [], ovf.args)], fresh1)
   | t => ({ blk with body := body1.toArray, term := t }, sc1, [], fresh1)
@@ -1276,12 +1324,11 @@ private structure LoopStoreInfo where
 
 /-- For each natural loop header `h` whose loop body has `≤ 24` blocks and no `.call`
 statements, collect all `(width, addr)` stores and index-register bound info; `none` otherwise. -/
-private def inferLoopStores (F : Func) : Array (Option LoopStoreInfo) :=
+private def inferLoopStoresWith (F : Func) (doms : OptDom) : Array (Option LoopStoreInfo) :=
   let n := F.blocks.size
   if n ≤ 1 then Array.replicate n none
   else
-    let doms := F.dominators
-    let preds := F.preds
+    let preds := doms.preds
     let rec bfs : Nat → List Label → Src.NatSet → Src.NatSet
       | 0, _, seen => seen
       | _, [], seen => seen
@@ -1290,7 +1337,7 @@ private def inferLoopStores (F : Func) : Array (Option LoopStoreInfo) :=
           let seen' := ps.foldl (fun s p => s.insert p) seen
           bfs fuel (ps ++ work) seen'
     (List.range n).toArray.map fun h =>
-      let backs := (preds[h]?.getD []).filter fun b => Lir.Func.dominates doms h b
+      let backs := (preds[h]?.getD []).filter fun b => doms.dominates h b
       if h == 0 || backs.isEmpty then none
       else
         let start := backs.filter fun b => b != h
@@ -1402,10 +1449,10 @@ private def loopSurvivingMemEq (sc : GvnScope) (headerParities : List PFact)
 /-- Collect all `.store (w, m)` and local `.bin .shr .w64 a 1` definitions along CFG paths
 backwards from `ch`'s predecessors up to `dom = idom(ch)`, returning `none` if any path hits
 `.call`, entry `0`, an empty predecessor list, or exhausts fuel, or if `ch` has a back-edge. -/
-private def collectMergeStores (F : Func) (doms : Array Nat) (predsList : Array (List Label))
+private def collectMergeStores (F : Func) (doms : OptDom) (predsList : Array (List Label))
     (dom ch : Label) : Option (List (Width × Addr) × List (VReg × Arg)) :=
   let ps := predsList[ch]?.getD []
-  if ps.isEmpty || ps.any (fun p => Lir.Func.dominates doms ch p) then none
+  if ps.isEmpty || ps.any (fun p => doms.dominates ch p) then none
   else
     let rec bfs : Nat → List Label → Src.NatSet → List (Width × Addr) → List (VReg × Arg) →
         Option (List (Width × Addr) × List (VReg × Arg))
@@ -1435,7 +1482,7 @@ private def collectMergeStores (F : Func) (doms : Array Nat) (predsList : Array 
 /-- Filter dominating `memEq` facts that survive across a non-loop merge `ch` dominated by `dom`:
 keeps every `mf` provably disjoint from all stores along paths from `dom` to `ch`. Resolves
 local `shr .w64 a 1` index definitions from blocks between `dom` and `ch`. -/
-private def mergeSurvivingMemEq (F : Func) (doms : Array Nat) (predsList : Array (List Label))
+private def mergeSurvivingMemEq (F : Func) (doms : OptDom) (predsList : Array (List Label))
     (sc : GvnScope) (dom ch : Label) : List MemFact :=
   if sc.memEq.isEmpty then []
   else match collectMergeStores F doms predsList dom ch with
@@ -1457,7 +1504,7 @@ private def mergeSurvivingMemEq (F : Func) (doms : Array Nat) (predsList : Array
 
 /-- For a multi-predecessor block `ch`, find parameters whose incoming argument is identical across
 every predecessor edge (after substituting dominating copies `copyMap`) and strictly dominates `ch`. -/
-private def identicalMergeParams (F : Func) (doms : Array Nat) (defMap : Src.NatMap Label)
+private def identicalMergeParams (F : Func) (doms : OptDom) (defMap : Src.NatMap Label)
     (predsList : Array (List Label)) (copyMap : Src.NatMap Arg) (ch : Label) :
     List (VReg × Arg) :=
   match F.blocks[ch]? with
@@ -1477,7 +1524,7 @@ private def identicalMergeParams (F : Func) (doms : Array Nat) (defMap : Src.Nat
               | .imm _ => true
               | .v r =>
                   match defMap.get? r with
-                  | some db => db != ch && Lir.Func.dominates doms db ch
+                  | some db => db != ch && doms.dominates db ch
                   | none => false
             chBlk.params.zipIdx.filterMap fun (param, i) =>
               match first[i]? with
@@ -1499,17 +1546,17 @@ def gvnPassFunc (F : Func) (keep : List Term := []) (sums : Array (Option CallSu
   let n := F.blocks.size
   if n == 0 then F
   else
-    let doms := F.dominators
-    let predsList := F.preds
+    let doms := OptDom.compute F
+    let predsList := doms.preds
     let defMap := defBlockMap F
-    let children := domTreeChildren F
+    let children := doms.children
     let preds := F.predCounts
     let fresh0 := nextFreshVReg F
     let or1Set := or1OnlyUses F
     let oddSums := sums.map (·.map (·.odd))
     let blockParities := inferBlockParities F oddSums
     let blockSumInvs := inferBlockSumInvs F
-    let loopStores := inferLoopStores F
+    let loopStores := inferLoopStoresWith F doms
     let rec dfs (fuel : Nat) (b : Label) (sc : GvnScope) (bs : Array Block) (fresh : VReg) :
         Array Block × VReg :=
       match fuel with
@@ -1545,7 +1592,7 @@ def gvnPassFunc (F : Func) (keep : List Term := []) (sums : Array (Option CallSu
                       | none => mergeSurvivingMemEq F doms predsList sc1 b ch
                     let entryFacts : List PFact :=
                       let ps := predsList[ch]?.getD []
-                      let nonBack := ps.filter fun p => !Lir.Func.dominates doms ch p
+                      let nonBack := ps.filter fun p => !doms.dominates ch p
                       if nonBack == [b] then
                         match edgeInfos.filter (fun (t, _, _) => t == ch) with
                         | [(_, pfs, _)] => pfs
@@ -1905,12 +1952,12 @@ def elimRedundantMasksFunc (F : Func) : Func :=
 /-- Blocks belonging to any natural loop of `F`. -/
 private def loopMemberBlocks (F : Func) : Src.NatSet :=
   let n := F.blocks.size
-  let doms := F.dominators
-  let preds := F.preds
+  let doms := OptDom.compute F
+  let preds := doms.preds
   (List.range n).foldl (init := .leaf) fun acc h =>
     if h == 0 then acc
     else
-      let backs := (preds[h]?.getD []).filter fun b => Lir.Func.dominates doms h b
+      let backs := (preds[h]?.getD []).filter fun b => doms.dominates h b
       if backs.isEmpty then acc
       else
         let lnodes := naturalLoopNodes n preds h backs

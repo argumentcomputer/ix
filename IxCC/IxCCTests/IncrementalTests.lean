@@ -52,6 +52,12 @@ open IxCC.Incremental.Driver
 /-- info: 'IxCC.Incremental.Codec.decodeLirFunc_encodeLirFunc' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Incremental.Codec.decodeLirFunc_encodeLirFunc
 
+/-- info: 'IxCC.Incremental.Codec.decodeOptLirFunc_encodeOptLirFunc' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Incremental.Codec.decodeOptLirFunc_encodeOptLirFunc
+
+/-- info: 'IxCC.Incremental.Codec.decodeBoolLirFunc_encodeBoolLirFunc' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Incremental.Codec.decodeBoolLirFunc_encodeBoolLirFunc
+
 /-- info: 'IxCC.Incremental.Codec.decodeLirPlanned_encodeLirPlanned' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Incremental.Codec.decodeLirPlanned_encodeLirPlanned
 
@@ -69,6 +75,15 @@ open IxCC.Incremental.Driver
 
 /-- info: 'IxCC.Incremental.Codec.decodeBackendFunc_encodeBackendFunc' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Incremental.Codec.decodeBackendFunc_encodeBackendFunc
+
+/-- info: 'IxCC.Incremental.Codec.ctBytesEq_iff_eq' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Incremental.Codec.ctBytesEq_iff_eq
+
+/-- info: 'IxCC.Incremental.BuildDigest.compilerBuildDigest_ne_empty' does not depend on any axioms -/
+#guard_msgs in #print axioms IxCC.Incremental.BuildDigest.compilerBuildDigest_ne_empty
+
+/-- info: 'IxCC.Incremental.BuildDigest.compilerBuildModuleCount_ge_150' does not depend on any axioms -/
+#guard_msgs in #print axioms IxCC.Incremental.BuildDigest.compilerBuildModuleCount_ge_150
 
 /-- info: 'IxCC.Incremental.Codec.unwrapEntryKeyed_wrapEntryKeyed' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Incremental.Codec.unwrapEntryKeyed_wrapEntryKeyed
@@ -385,12 +400,80 @@ private def testEnvelopeAndKeys : IO Unit := do
   let flagsFuel : CompileFlags :=
     { flagsBase with passParams := { mergeJumpFuel := Lir.Opt.mergeJumpFuel - 1 } }
 
-  -- Round-trip encode/decode of Lir.Func & LirPlannedArtifact
+  -- Build-time automatic compiler digest sanity checks (P1-2r)
+  let bDigest := IxCC.Incremental.BuildDigest.compilerBuildDigest
+  let bMods := IxCC.Incremental.BuildDigest.compilerBuildModuleCount
+  need (bDigest.length == 128) s!"compilerBuildDigest length expected 128, got {bDigest.length}"
+  need (bDigest.toList.all fun c => ('0' ≤ c && c ≤ '9') || ('a' ≤ c && c ≤ 'f'))
+    s!"compilerBuildDigest is not lowercase hex: {bDigest}"
+  need (bMods ≥ 150) s!"compilerBuildModuleCount suspiciously low: {bMods}"
+  need ((defaultCompilerTag.splitOn s!"build={bDigest}").length > 1)
+    s!"defaultCompilerTag missing automatic build digest: {defaultCompilerTag}"
+
+  -- Constant-time byte-equality checks (P2-3)
+  let ctA := ByteArray.mk (Array.replicate 64 (0x5A : UInt8))
+  let ctB := ByteArray.mk (Array.replicate 64 (0x5A : UInt8))
+  need (ctBytesEq ctA ctB) "ctBytesEq rejected equal 64-byte arrays"
+  need (!ctBytesEq ctA (ctB.push 0x00)) "ctBytesEq accepted unequal lengths"
+  for pos in [0, 1, 31, 32, 62, 63] do
+    let ctDiff := ctB.set! pos (ctB[pos]! ^^^ 0x01)
+    need (!ctBytesEq ctA ctDiff) s!"ctBytesEq accepted mismatch at byte {pos}"
+
+  -- Round-trip encode/decode of Lir.Func, Option Lir.Func, Bool × Lir.Func & LirPlannedArtifact
   need (decodeLirFunc (encodeLirFunc f0) == some f0) "Lir.Func codec round-trip failed"
   need (decodeLirFunc (encodeLirFunc f1) == some f1) "Lir.Func codec round-trip (f1) failed"
+  need (decodeOptLirFunc (encodeOptLirFunc none) == some none) "Option Lir.Func (none) round-trip failed"
+  need (decodeOptLirFunc (encodeOptLirFunc (some f0)) == some (some f0))
+    "Option Lir.Func (some f0) round-trip failed"
+  need (decodeBoolLirFunc (encodeBoolLirFunc (false, f0)) == some (false, f0))
+    "Bool × Lir.Func (false) round-trip failed"
+  need (decodeBoolLirFunc (encodeBoolLirFunc (true, f1)) == some (true, f1))
+    "Bool × Lir.Func (true) round-trip failed"
   let planned : LirPlannedArtifact := { func := f0, plan? := some { blocks := #[], extra := [] } }
   need (decodeLirPlanned (encodeLirPlanned planned) == some planned)
     "LirPlannedArtifact codec round-trip failed"
+
+  -- Domain separation across all 7 structural Lir.Opt ArtifactKinds (13..19)
+  let structuralKeys : List (String × CacheKey) := [
+    ("lirVerOddFn", lirVerOddFnKey flagsBase p f0 [0] #[] false),
+    ("lirInlHelp", lirInlHelpKey flagsBase p f0 0 0 f1 #[] false),
+    ("lirVerOdd", lirVerOddKey flagsBase p f0 #[] false),
+    ("lirIfConv", lirIfConvKey flagsBase p f0 0 #[] false),
+    ("lirInlSelf", lirInlSelfKey flagsBase p 0 f0 0 0 #[] false),
+    ("lirUnroll", lirUnrollKey flagsBase p f0 #[] false),
+    ("lirSinkLoad", lirSinkLoadKey flagsBase p f0 #[] false)
+  ]
+  for (lblA, kA) in structuralKeys do
+    for (lblB, kB) in structuralKeys do
+      if lblA != lblB then
+        need (kA != kB) s!"domain separation failed between {lblA} and {lblB}"
+  need (lirVerOddKey flagsBase p f0 #[] false != lirVerOddKey flagsBase p f0 #[] true)
+    "overCap separation failed for lirVerOddKey"
+
+  -- Alpha-normalization (`FunId`-shift & diagnostic-name invariance for real `.ixe` edits)
+  let shift := 17
+  let pShift : Lir.Program :=
+    { funcs := Array.replicate shift (mkLoopKernelFunc 999 2) ++
+        p.funcs.map (fun f =>
+          match AlphaFunMap.mapLirFunc? s!"shifted_{f.name}" (fun g => some (g + shift)) f with
+          | some fs => fs
+          | none => f)
+      main := p.main + shift }
+  let fCaller0 := p.funcs[0]!
+  let fCallerShift := pShift.funcs[shift]!
+  let amap0 := AlphaFunMap.ofLirFunc (some 0) fCaller0
+  need ((amap0.normLirFunc? fCaller0).bind (amap0.denormLirFunc? fCaller0.name) == some fCaller0)
+    "AlphaFunMap Lir.Func round-trip failed"
+  need (lirLocalKey flagsBase p fCaller0 == lirLocalKey flagsBase pShift fCallerShift)
+    "lirLocalKey not invariant under FunId shift + name change"
+  need (lirSlowExitKey flagsBase p fCaller0 #[] true == lirSlowExitKey flagsBase pShift fCallerShift #[] true)
+    "lirSlowExitKey not invariant under FunId shift + name change"
+  need (lirTailLoopKey flagsBase p 0 fCaller0 #[] true == lirTailLoopKey flagsBase pShift shift fCallerShift #[] true)
+    "lirTailLoopKey not invariant under FunId shift + name change"
+  need (lirInlSelfKey flagsBase p 0 fCaller0 0 0 #[] true == lirInlSelfKey flagsBase pShift shift fCallerShift 0 0 #[] true)
+    "lirInlSelfKey not invariant under FunId shift + name change"
+  need (backendFuncKey flagsBase {} fCaller0 == backendFuncKey flagsBase {} fCallerShift)
+    "backendFuncKey not invariant under FunId shift + name change"
 
   -- Key separation checks across ISA, allowRbp, packedExports, copyGate, deny, passParams, domain, input
   let kBase := backendFuncKey flagsBase {} f0
@@ -406,6 +489,20 @@ private def testEnvelopeAndKeys : IO Unit := do
   let kF1 := backendFuncKey flagsBase {} f1
   let kSel := xvSelectKey flagsBase f0
   let kLir := lirLocalKey flagsBase p f0
+  -- All 8 newly bound Lir.Opt block/size/growth constants in PassParams (P1-2r)
+  let extraPassParamVariants : List (String × PassParams) := [
+    ("selfInlineMaxBlocks", { selfInlineMaxBlocks := Lir.Opt.selfInlineMaxBlocks + 1 }),
+    ("maxLoopLeafCallerBlocks", { maxLoopLeafCallerBlocks := Lir.Opt.maxLoopLeafCallerBlocks + 1 }),
+    ("tagUnswitchMaxLoopBlocks", { tagUnswitchMaxLoopBlocks := Lir.Opt.TagUnswitch.maxLoopBlocks + 1 }),
+    ("tagUnswitchMaxRegionBlocks", { tagUnswitchMaxRegionBlocks := Lir.Opt.TagUnswitch.maxRegionBlocks + 1 }),
+    ("tagUnswitchMaxEntryBlocks", { tagUnswitchMaxEntryBlocks := Lir.Opt.TagUnswitch.maxEntryBlocks + 1 }),
+    ("tagUnswitchMaxRegionTotal", { tagUnswitchMaxRegionTotal := Lir.Opt.TagUnswitch.maxRegionTotal + 1 }),
+    ("tagUnswitchMaxGuards", { tagUnswitchMaxGuards := Lir.Opt.TagUnswitch.maxGuards + 1 }),
+    ("tagUnswitchMaxGrowth", { tagUnswitchMaxGrowth := Lir.Opt.TagUnswitch.maxGrowth + 1 })
+  ]
+  for (lbl, pp) in extraPassParamVariants do
+    let kVar := backendFuncKey { flagsBase with passParams := pp } {} f0
+    need (kBase != kVar) s!"PassParams.{lbl} key collision (P1-2r)"
   need (kBase != kModern) "ISA base vs modern key collision"
   need (kBase != kAvx) "ISA base vs avx512 key collision"
   need (kModern != kAvx) "ISA modern vs avx512 key collision"
@@ -635,6 +732,23 @@ private def testAdversarialP1_2_KeyCompleteness : IO Unit := do
     need (aBlk.object == refArt.object) "maxLocalOptBlocks output mismatch"
     need (stBlk.totalHits == 0) s!"stale cache hits served across maxLocalOptBlocks change: {stBlk.totalHits}"
 
+    -- All 8 newly added Lir.Opt block/size/growth constants: MUST get 0 stale hits (P1-2r)!
+    let p1_2rVariants : List (String × PassParams) := [
+      ("selfInlineMaxBlocks", { selfInlineMaxBlocks := Lir.Opt.selfInlineMaxBlocks + 1 }),
+      ("maxLoopLeafCallerBlocks", { maxLoopLeafCallerBlocks := Lir.Opt.maxLoopLeafCallerBlocks + 1 }),
+      ("tagUnswitchMaxLoopBlocks", { tagUnswitchMaxLoopBlocks := Lir.Opt.TagUnswitch.maxLoopBlocks + 1 }),
+      ("tagUnswitchMaxRegionBlocks", { tagUnswitchMaxRegionBlocks := Lir.Opt.TagUnswitch.maxRegionBlocks + 1 }),
+      ("tagUnswitchMaxEntryBlocks", { tagUnswitchMaxEntryBlocks := Lir.Opt.TagUnswitch.maxEntryBlocks + 1 }),
+      ("tagUnswitchMaxRegionTotal", { tagUnswitchMaxRegionTotal := Lir.Opt.TagUnswitch.maxRegionTotal + 1 }),
+      ("tagUnswitchMaxGuards", { tagUnswitchMaxGuards := Lir.Opt.TagUnswitch.maxGuards + 1 }),
+      ("tagUnswitchMaxGrowth", { tagUnswitchMaxGrowth := Lir.Opt.TagUnswitch.maxGrowth + 1 })
+    ]
+    for (lbl, pp) in p1_2rVariants do
+      let (aVar, stVar) ←
+        (← compileLirCached (some cacheCfg) p bcfg true 2 .leaf true false .leaf pp).mapError toString |> IO.ofExcept
+      need (aVar.object == refArt.object) s!"PassParams.{lbl} output mismatch"
+      need (stVar.totalHits == 0) s!"stale cache hits served across PassParams.{lbl} change: {stVar.totalHits}"
+
     -- `copyGate` change: MUST get 0 stale hits!
     let gate1 : Own.Plain.CopyGate.Gate :=
       Src.NatMap.leaf.insert 0 { alloc := .noAlloc, inPlace := true }
@@ -744,6 +858,58 @@ private def testAdversarialP1_3_StoreAndDecoderHardening : IO Unit := do
     finally
       let _ ← IO.Process.output { cmd := "chmod", args := #["600", p1.toString] }
 
+    -- (e2) P2-1: Pre-existing `.ixcc-cache.key` mode, hard-link, and symlink verification → `.ioError`!
+    let freshCfg : CacheConfig := { dir := cacheDir }
+    -- chmod 644 on .ixcc-cache.key must be refused with `.ioError` on read and `false` on write
+    let chKey644 ← IO.Process.output { cmd := "chmod", args := #["644", kp.toString] }
+    need (chKey644.exitCode == 0) "chmod 644 .ixcc-cache.key failed"
+    try
+      match ← readEntry freshCfg .backendFunc key1 (fun b => some b) with
+      | .ioError _ => pure ()
+      | other => throw (IO.userError s!"P2-1: expected .ioError on 0644 .ixcc-cache.key, got {repr other}")
+      let okW644 ← writeEntry freshCfg .backendFunc key2 payload 0
+      need (!okW644) "P2-1: writeEntry unexpectedly succeeded with 0644 .ixcc-cache.key"
+    finally
+      let _ ← IO.Process.output { cmd := "chmod", args := #["600", kp.toString] }
+
+    -- chmod 000 on .ixcc-cache.key must be refused with `.ioError` (not `.corrupt`)
+    let chKey000 ← IO.Process.output { cmd := "chmod", args := #["000", kp.toString] }
+    need (chKey000.exitCode == 0) "chmod 000 .ixcc-cache.key failed"
+    try
+      match ← readEntry freshCfg .backendFunc key1 (fun b => some b) with
+      | .ioError _ => pure ()
+      | other => throw (IO.userError s!"P2-1: expected .ioError on 0000 .ixcc-cache.key, got {repr other}")
+    finally
+      let _ ← IO.Process.output { cmd := "chmod", args := #["600", kp.toString] }
+
+    -- Hard-linked .ixcc-cache.key (nlink=2) must be refused with `.ioError`
+    let hardLinkPath := tmpDir / "key-hardlink"
+    let lnH ← IO.Process.output { cmd := "ln", args := #[kp.toString, hardLinkPath.toString] }
+    need (lnH.exitCode == 0) s!"ln hardlink failed: {lnH.stderr}"
+    try
+      match ← readEntry freshCfg .backendFunc key1 (fun b => some b) with
+      | .ioError _ => pure ()
+      | other => throw (IO.userError s!"P2-1: expected .ioError on hard-linked .ixcc-cache.key, got {repr other}")
+    finally
+      let _ ← (IO.FS.removeFile hardLinkPath).toBaseIO
+
+    -- Symlink .ixcc-cache.key must be refused with `.ioError` (not `.corrupt`)
+    let symKeyCacheDir := tmpDir / "p2_1-symkey-cache"
+    let symCfg0 ← prepareCache { dir := symKeyCacheDir }
+    let okSymSeed ← writeEntry symCfg0 .backendFunc key1 payload 0
+    need okSymSeed "seed write for symlink key test failed"
+    let realKeyFile := tmpDir / "real-key-target"
+    IO.FS.rename (cacheKeyPath symKeyCacheDir) realKeyFile
+    let lnSymK ← IO.Process.output
+      { cmd := "ln", args := #["-s", realKeyFile.toString, (cacheKeyPath symKeyCacheDir).toString] }
+    need (lnSymK.exitCode == 0) s!"ln -s .ixcc-cache.key failed: {lnSymK.stderr}"
+    let freshSymCfg : CacheConfig := { dir := symKeyCacheDir }
+    match ← readEntry freshSymCfg .backendFunc key1 (fun b => some b) with
+    | .ioError _ => pure ()
+    | other => throw (IO.userError s!"P2-1: expected .ioError on symlink .ixcc-cache.key, got {repr other}")
+    let okWSymK ← writeEntry freshSymCfg .backendFunc key2 payload 0
+    need (!okWSymK) "P2-1: writeEntry unexpectedly succeeded with symlink .ixcc-cache.key"
+
     -- (f) Stale `.tmp.*` pruning (`P2-5`)
     let tmpRoot := cacheDir / ".ixcc-cache.key.tmp.99.99.deadbeef"
     let tmpShard := s1 / ".deadbeef.tmp.99.99.0.cafebabe"
@@ -792,8 +958,11 @@ private def testMultiFuncDeterminismAndSpeedup : IO Unit := do
     let (pColdCache, shaColdCache) ← sha256OfBytes tmpDir "cold_cache.o" artColdCache.object
     assertFilesEqual pRef pColdCache "cold --cache-dir vs reference"
     need (shaColdCache == shaRef) "cold --cache-dir SHA-256 mismatch"
-    need (stColdCache.totalHits == 0 && stColdCache.totalWrites > 0)
-      s!"cold --cache-dir expected 0 hits and >0 writes, got hits={stColdCache.totalHits} writes={stColdCache.totalWrites}"
+    -- Alpha-normalization (`AlphaFunMap`) deduplicates structurally identical dispatchers
+    -- within a cold build too (`groups = 32` identical dispatchers), so all unique leaf
+    -- kernels must miss & write (`totalWrites ≥ nFuncs`, `backendCombined.misses ≥ nFuncs - 32`).
+    need (stColdCache.totalWrites ≥ nFuncs && stColdCache.backendCombined.misses ≥ nFuncs - 32)
+      s!"cold --cache-dir expected ≥{nFuncs} writes and ≥{nFuncs - 32} backend misses, got hits={stColdCache.totalHits} writes={stColdCache.totalWrites} beMisses={stColdCache.backendCombined.misses}"
 
     -- Gate 1c: Warm 100%-hit `--cache-dir`
     let (artWarm, stWarm) ← (← compileLirCached (some cacheCfg) p bcfg true workers).mapError toString |> IO.ofExcept
@@ -863,8 +1032,10 @@ private def testMultiFuncDeterminismAndSpeedup : IO Unit := do
     let (artModCached1, stMod1) ← (← compileLirCached (some cacheCfg) pEdited bcfgMod true workers).mapError toString |> IO.ofExcept
     let (pModC1, _) ← sha256OfBytes tmpDir "mod_cache1.o" artModCached1.object
     assertFilesEqual pModCold pModC1 "modern cold cached vs modern uncached"
-    need (stMod1.totalHits == 0)
-      s!"expected 0 hits when switching ISA base → modern, got {stMod1.totalHits}"
+    -- Zero cross-ISA hits on all distinct functions (allowing intra-build alpha-dedup across
+    -- the 32 structurally identical level-1 dispatchers inside the modern build itself).
+    need (stMod1.backendCombined.misses ≥ nFuncs - 32 && stMod1.totalWrites ≥ nFuncs)
+      s!"expected 0 cross-ISA hits when switching ISA base → modern (≥{nFuncs - 32} backend misses), got hits={stMod1.totalHits} beMisses={stMod1.backendCombined.misses} writes={stMod1.totalWrites}"
     let (artModCached2, stMod2) ← (← compileLirCached (some cacheCfg) pEdited bcfgMod true workers).mapError toString |> IO.ofExcept
     need (artModCached2.object == artModCold.object && stMod2.totalMisses == 0)
       "modern warm hit mismatch"

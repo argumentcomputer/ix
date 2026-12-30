@@ -1678,4 +1678,71 @@ theorem lowerPublic_eq_fast_apply (config : Rt.Config) (F : Fir.Program)
   funext config F bodies P borrows uniqs ll natCells slow
   exact lowerPublic_eq_fast_apply config F bodies P borrows uniqs ll natCells slow
 
+/-- Producer-only variant of `lowerPublicFast` (`natCells = true`) reusing a precomputed
+`(arrL, arrOk) = verifiedArrLayoutCellsChecked F` already evaluated on the identical `F`
+during the final unchanged round of `NatCells.Box.runWithLayout`. -/
+def lowerPublicPreArrL (config : Rt.Config) (F : Fir.Program) (bodies : Src.NatMap Own.Plain.Code)
+    (P : Program) (preArrL : Raw.ArrLayout × Bool) (borrows : Own.Plain.BorrowSigs := .leaf)
+    (uniqs : Own.Plain.UniqSigs := .leaf)
+    (ll : Rt.Rc.Array.ListLayout := {})
+    (slow : Rt.NatCells.NatSlow := {}) :
+    Except String Public.Lowered := do
+  let tScoped := Task.spawn fun _ => checkScopedProgramN true F bodies P borrows uniqs
+  let tSwitches := Task.spawn fun _ => (Rt.checkSwitches P.base).mapError (·.render)
+  let tUniqSets := Task.spawn fun _ =>
+    DropUniq.collectAll F bodies borrows uniqs (Own.Plain.ownSigs F bodies borrows uniqs true)
+  unless tScoped.get do
+    throw "unchecked RC Cfg candidate"
+  unless !P.base.ctors.any (·.key == .arr) do
+    throw "constructor table must not contain the reserved array key"
+  unless P.base.known.natZero != some .arr && P.base.known.natSucc != some .arr do
+    throw "known Nat constructors must not use the reserved array key"
+  unless ll.ok do
+    throw "list layout tags exceed physical header"
+  unless (!F.hasToList && (Fir.listCtors P.base.ctors P.base.known).isNone) ||
+      listLayoutMatches P.base.ctors P.base.known ll do
+    throw "list constructor pins must match list layout when toList or pinned List is used"
+  tSwitches.get
+  let some main := P.base.exports.head? | throw "no exports"
+  let l : Layout := ⟨P.base.size, P.base.ctors.filter (fun c => c.arity > 0)⟩
+  unless l.ctors.all (fun c => (Rt.Rc.CellLayout.ofFields c.arity c.tag).ok) do
+    throw "constructor table has a layout the counted heap does not allocate"
+  let (arrL, arrOk) := preArrL
+  unless arrOk do
+    throw (Raw.arrLayoutRefusal F arrL)
+  let named := P.base.exports.zipIdx.map fun (f, i) =>
+    (f, Rt.Lower.symbolOf ((config.names[i]?).getD s!"root{i}"))
+  let roots := named.map fun (f, symbol) => (f, (named.lookup f).getD symbol)
+  let entries := Rt.NatCells.natPrims.filterMap slow.entry
+  let tLib := Task.spawn fun _ => NatCells.reachFrom F entries
+  let W := WordDefs.checkedWordDefs P.base l arrL
+  let lib := tLib.get
+  let effL := NatCells.cellsLayout W arrL
+  let tLibRefusal := Task.spawn fun _ => NatCells.libraryRefusalWith F arrL effL entries lib
+  let tConsume := Task.spawn fun _ => consumeAll P effL tUniqSets.get true true
+  let tPtrPlan := Task.spawn fun _ => PtrEq.buildPlan F effL borrows lib.contains W.ret
+  if let some why := tLibRefusal.get then throw why
+  let pairs ← tConsume.get
+  let consumed : Cfg.Program := { P.base with funs := Src.NatMap.ofList pairs }
+  let rawFuncs ← NatCells.lowerFunctionsWith F l arrL W consumed slow P.base.size lib effL
+  let funcs := PtrEq.instrumentFuncs l tPtrPlan.get rawFuncs
+  let base : Lir.Program :=
+    (finishProgram l (rawProgram l funcs main ll)).splitCriticalEdges
+  let origProg := NatCells.wrapRoots l consumed (cellsUserRoots slow roots) base
+  let origRoots := NatCells.wrappedRoots base.funcs.size (cellsUserRoots slow roots)
+  origProg.check
+  let original : Rt.Lowered := {
+    program := origProg
+    init := l.init
+    natPow := l.init + 1
+    natGcd := l.init + 2
+    roots := origRoots }
+  let drop := original.program.funcs.size
+  let dropFn := Public.dropWrapper l.decProc
+  let program : Lir.Program :=
+    { original.program with funcs := original.program.funcs.push dropFn }
+  dropFn.checkShape program drop
+  dropFn.checkSsa drop
+  return { runtime := { original with program }, drop }
+
 end IxCC.Cfg.Rc.ArrayInline

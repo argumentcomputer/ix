@@ -60,6 +60,24 @@ abbrev Drops := List (Nat × Nat) × List Nat
 
 def Drops.join (a b : Drops) : Drops := (a.1 ++ b.1, a.2 ++ b.2)
 
+/-- O(1)-amortized `Array`-backed drop accumulator (eliminates quadratic `++` in `violations`). -/
+private abbrev DropsAcc := Array (Nat × Nat) × Array Nat
+
+private def pushCallBad (F : Fir.Program) (W : WordDefs) (f g : FunId) (as : List Arg)
+    (acc : DropsAcc) : DropsAcc :=
+  match F.fun? g with
+  | some gd =>
+    let vs' := (gd.params.zip as).foldl (init := acc.1) fun vs ((p, _), a) =>
+      if W.mem g p && !wordArg W f a then vs.push (g, p) else vs
+    (vs', acc.2)
+  | none => acc
+
+private def pushJmpBad (W : WordDefs) (f : FunId) (ps : List Var) (as : List Arg)
+    (acc : DropsAcc) : DropsAcc :=
+  let vs' := (ps.zip as).foldl (init := acc.1) fun vs (p, a) =>
+    if W.mem f p && !wordArg W f a then vs.push (f, p) else vs
+  (vs', acc.2)
+
 mutual
 /-- `WordDefs.violations` of one body of `f` (`jps`: the join points in scope with their
 parameters). -/
@@ -92,16 +110,76 @@ def dropsOpt (F : Fir.Program) (L : Raw.ArrLayout) (W : WordDefs) (f : FunId)
   | some c => dropsCode F L W f jps c
 end
 
+mutual
+private def dropsCodeAcc (F : Fir.Program) (L : Raw.ArrLayout) (W : WordDefs) (f : FunId)
+    (jps : List (JoinId × List Var)) (acc : DropsAcc) : Code → DropsAcc
+  | .bind x rhs k =>
+    let acc1 :=
+      if W.mem f x && !wordRhs L W f rhs then (acc.1.push (f, x), acc.2) else acc
+    let acc2 := match rhs with
+      | .call g as => pushCallBad F W f g as acc1
+      | _ => acc1
+    dropsCodeAcc F L W f jps acc2 k
+  | .jp j ps _ b k =>
+    let jps' := (j, ps) :: jps
+    let acc1 := dropsCodeAcc F L W f jps' acc b
+    dropsCodeAcc F L W f jps' acc1 k
+  | .jmp j as =>
+    match jps.lookup j with
+    | some ps => pushJmpBad W f ps as acc
+    | none => acc
+  | .case _ alts d =>
+    let acc1 := dropsAltsAcc F L W f jps acc alts
+    dropsOptAcc F L W f jps acc1 d
+  | .ret a => if W.ret f && !wordArg W f a then (acc.1, acc.2.push f) else acc
+  | .tcall g as =>
+    let acc1 := pushCallBad F W f g as acc
+    if W.ret f && !W.ret g then (acc1.1, acc1.2.push f) else acc1
+  | .trap => acc
+private def dropsAltsAcc (F : Fir.Program) (L : Raw.ArrLayout) (W : WordDefs) (f : FunId)
+    (jps : List (JoinId × List Var)) (acc : DropsAcc) : List Alt → DropsAcc
+  | [] => acc
+  | .mk _ b :: rest => dropsAltsAcc F L W f jps (dropsCodeAcc F L W f jps acc b) rest
+private def dropsOptAcc (F : Fir.Program) (L : Raw.ArrLayout) (W : WordDefs) (f : FunId)
+    (jps : List (JoinId × List Var)) (acc : DropsAcc) : Option Code → DropsAcc
+  | none => acc
+  | some c => dropsCodeAcc F L W f jps acc c
+end
+
 /-- The members dropped in one round: the roots' parameters and results, and every violation of
-a body. -/
+a body (O(1) array accumulator; parallel chunked scan on large programs). -/
 def violations (F : Fir.Program) (L : Raw.ArrLayout) (W : WordDefs) : Drops :=
-  let roots := F.exports.flatMap fun r =>
+  let roots : Array (Nat × Nat) := F.exports.foldl (init := #[]) fun acc r =>
     match F.fun? r with
-    | some rd => rd.params.map fun p => (r, p.1)
-    | none => []
-  Drops.join (roots, F.exports)
-    (F.funs.toList.foldl (fun acc (f, fd) => Drops.join acc (dropsCode F L W f [] fd.body))
-      ([], []))
+    | some rd => rd.params.foldl (init := acc) fun a p =>
+        if W.mem r p.1 then a.push (r, p.1) else a
+    | none => acc
+  let rootRets : Array Nat := F.exports.foldl (init := #[]) fun acc r =>
+    if W.ret r then acc.push r else acc
+  let funsArr := F.funs.toList.toArray
+  let (vs, rs) :=
+    if funsArr.size < 64 then
+      funsArr.foldl (init := (roots, rootRets)) fun acc (f, fd) =>
+        dropsCodeAcc F L W f [] acc fd.body
+    else
+      let n := funsArr.size
+      let nChunks := 16
+      let chunkSize := max 1 ((n + nChunks - 1) / nChunks)
+      let tasks := (List.range nChunks).filterMap fun ci =>
+        let lo := ci * chunkSize
+        if lo ≥ n then none
+        else
+          let hi := min n (lo + chunkSize)
+          some (Task.spawn fun _ => Id.run do
+            let mut acc : DropsAcc := (#[], #[])
+            for i in [lo:hi] do
+              let (f, fd) := funsArr[i]!
+              acc := dropsCodeAcc F L W f [] acc fd.body
+            return acc)
+      tasks.foldl (init := (roots, rootRets)) fun (va, ra) t =>
+        let (v, r) := t.get
+        (va ++ v, ra ++ r)
+  (vs.toList, rs.toList)
 
 /-- `WordDefs.wordDefs` on `Fir`: the greatest set the rounds reach from the candidates of `L`. -/
 def wordDefs (F : Fir.Program) (L : Raw.ArrLayout) : WordDefs :=
@@ -171,14 +249,89 @@ def optDropsOpt (F : Fir.Program) (L : Raw.ArrLayout) (W : WordDefs) (f : FunId)
   | some c => optDropsCode F L W f jps c
 end
 
+private def pushOptCallBad (F : Fir.Program) (L : Raw.ArrLayout) (W : WordDefs) (f g : FunId)
+    (as : List Arg) (acc : DropsAcc) : DropsAcc :=
+  match F.fun? g with
+  | some gd =>
+    let vs' := (gd.params.zip as).foldl (init := acc.1) fun vs ((p, _), a) =>
+      if W.mem g p && !optWordArg L W f a then vs.push (g, p) else vs
+    (vs', acc.2)
+  | none => acc
+
+private def pushOptJmpBad (L : Raw.ArrLayout) (W : WordDefs) (f : FunId) (ps : List Var)
+    (as : List Arg) (acc : DropsAcc) : DropsAcc :=
+  let vs' := (ps.zip as).foldl (init := acc.1) fun vs (p, a) =>
+    if W.mem f p && !optWordArg L W f a then vs.push (f, p) else vs
+  (vs', acc.2)
+
+mutual
+private def optDropsCodeAcc (F : Fir.Program) (L : Raw.ArrLayout) (W : WordDefs) (f : FunId)
+    (jps : List (JoinId × List Var)) (acc : DropsAcc) : Code → DropsAcc
+  | .bind x rhs k =>
+    let acc1 :=
+      if W.mem f x && !wordRhs L W f rhs then (acc.1.push (f, x), acc.2) else acc
+    let acc2 := match rhs with
+      | .call g as => pushOptCallBad F L W f g as acc1
+      | _ => acc1
+    optDropsCodeAcc F L W f jps acc2 k
+  | .jp j ps _ b k =>
+    let jps' := (j, ps) :: jps
+    let acc1 := optDropsCodeAcc F L W f jps' acc b
+    optDropsCodeAcc F L W f jps' acc1 k
+  | .jmp j as =>
+    match jps.lookup j with
+    | some ps => pushOptJmpBad L W f ps as acc
+    | none => acc
+  | .case _ alts d =>
+    let acc1 := optDropsAltsAcc F L W f jps acc alts
+    optDropsOptAcc F L W f jps acc1 d
+  | .ret a => if W.ret f && !wordArg W f a then (acc.1, acc.2.push f) else acc
+  | .tcall g as =>
+    let acc1 := pushOptCallBad F L W f g as acc
+    if W.ret f && !W.ret g then (acc1.1, acc1.2.push f) else acc1
+  | .trap => acc
+private def optDropsAltsAcc (F : Fir.Program) (L : Raw.ArrLayout) (W : WordDefs) (f : FunId)
+    (jps : List (JoinId × List Var)) (acc : DropsAcc) : List Alt → DropsAcc
+  | [] => acc
+  | .mk _ b :: rest => optDropsAltsAcc F L W f jps (optDropsCodeAcc F L W f jps acc b) rest
+private def optDropsOptAcc (F : Fir.Program) (L : Raw.ArrLayout) (W : WordDefs) (f : FunId)
+    (jps : List (JoinId × List Var)) (acc : DropsAcc) : Option Code → DropsAcc
+  | none => acc
+  | some c => optDropsCodeAcc F L W f jps acc c
+end
+
 def optViolations (F : Fir.Program) (L : Raw.ArrLayout) (W : WordDefs) : Drops :=
-  let roots := F.exports.flatMap fun r =>
+  let roots : Array (Nat × Nat) := F.exports.foldl (init := #[]) fun acc r =>
     match F.fun? r with
-    | some rd => rd.params.map fun p => (r, p.1)
-    | none => []
-  Drops.join (roots, F.exports)
-    (F.funs.toList.foldl (fun acc (f, fd) => Drops.join acc (optDropsCode F L W f [] fd.body))
-      ([], []))
+    | some rd => rd.params.foldl (init := acc) fun a p =>
+        if W.mem r p.1 then a.push (r, p.1) else a
+    | none => acc
+  let rootRets : Array Nat := F.exports.foldl (init := #[]) fun acc r =>
+    if W.ret r then acc.push r else acc
+  let funsArr := F.funs.toList.toArray
+  let (vs, rs) :=
+    if funsArr.size < 64 then
+      funsArr.foldl (init := (roots, rootRets)) fun acc (f, fd) =>
+        optDropsCodeAcc F L W f [] acc fd.body
+    else
+      let n := funsArr.size
+      let nChunks := 16
+      let chunkSize := max 1 ((n + nChunks - 1) / nChunks)
+      let tasks := (List.range nChunks).filterMap fun ci =>
+        let lo := ci * chunkSize
+        if lo ≥ n then none
+        else
+          let hi := min n (lo + chunkSize)
+          some (Task.spawn fun _ => Id.run do
+            let mut acc : DropsAcc := (#[], #[])
+            for i in [lo:hi] do
+              let (f, fd) := funsArr[i]!
+              acc := optDropsCodeAcc F L W f [] acc fd.body
+            return acc)
+      tasks.foldl (init := (roots, rootRets)) fun (va, ra) t =>
+        let (v, r) := t.get
+        (va ++ v, ra ++ r)
+  (vs.toList, rs.toList)
 
 def optWordDefs (F : Fir.Program) (L : Raw.ArrLayout) : WordDefs :=
   let W₀ := WordDefs.candidates L
@@ -692,13 +845,66 @@ def litFun (F : Fir.Program) (L : Raw.ArrLayout) (W : WordDefs) (f : FunId) (fd 
 /-! ## Rounds -/
 
 /-- Whether running `unboxCode` for `(U, H)` actually inserts at least one `UInt64.ofNat` coercion
-in some function of `P`. -/
+in some function of `P` (16-chunk parallel scan on large programs). -/
 def hasUnboxChange (F : Fir.Program) (L : Raw.ArrLayout) (Wctx U H : WordDefs)
     (P : Fir.Program) : Bool :=
-  P.funs.toList.any fun (f, fd) =>
-    let c : Ctx := { F, L, W := Wctx, f, shapes := regShapes L f fd, U, H, promote := true }
-    let base := max fd.vars (Own.Plain.NatDemand.freshBase fd)
-    (unboxCode c [] .leaf fd.body base).2 != base
+  let funs := P.funs.toList.toArray
+  let n := funs.size
+  let checkSlice (lo hi : Nat) : Bool := Id.run do
+    for i in [lo:hi] do
+      let (f, fd) := funs[i]!
+      let c : Ctx := { F, L, W := Wctx, f, shapes := regShapes L f fd, U, H, promote := true }
+      let base := max fd.vars (Own.Plain.NatDemand.freshBase fd)
+      if (unboxCode c [] .leaf fd.body base).2 != base then
+        return true
+    return false
+  if n < 64 then
+    checkSlice 0 n
+  else
+    let chunks := 16
+    let step := (n + chunks - 1) / chunks
+    let tasks := (List.range chunks).filterMap fun c =>
+      let lo := c * step
+      let hi := min n (lo + step)
+      if lo < hi then some (Task.spawn fun _ => checkSlice lo hi) else none
+    tasks.any fun t => t.get
+
+/-- Apply `boxFun` followed by `litFun` to every function in `P` in 16 parallel chunks,
+preserving the exact trie shape of `P.funs`. -/
+private def boxAndLitPar (F : Fir.Program) (L' : Raw.ArrLayout) (Wctx U H : WordDefs)
+    (promote : Bool) (P : Fir.Program) : Fir.Program × Bool :=
+  let funs := P.funs.toList.toArray
+  let n := funs.size
+  let runSlice (lo hi : Nat) : Array (FunId × Fir.Fun) × Bool := Id.run do
+    let mut out : Array (FunId × Fir.Fun) := Array.mkEmpty (hi - lo)
+    let mut ch := false
+    for i in [lo:hi] do
+      let (f, fd) := funs[i]!
+      let (fd1, ch1) := boxFun F L' Wctx f fd U H promote
+      let (fd2, ch2) := litFun F L' Wctx f fd1
+      out := out.push (f, fd2)
+      if ch1 || ch2 then ch := true
+    return (out, ch)
+  let (pairs, changed) :=
+    if n < 64 then
+      let (arr, ch) := runSlice 0 n
+      (#[arr], ch)
+    else
+      let chunks := 16
+      let step := (n + chunks - 1) / chunks
+      let tasks := (List.range chunks).filterMap fun c =>
+        let lo := c * step
+        let hi := min n (lo + step)
+        if lo < hi then some (Task.spawn fun _ => runSlice lo hi) else none
+      tasks.foldl (init := (#[], false)) fun (acc, ch) t =>
+        let (arr, ch') := t.get
+        (acc.push arr, ch || ch')
+  let mapped : Std.HashMap FunId Fir.Fun :=
+    pairs.foldl (init := Std.HashMap.emptyWithCapacity n) fun m arr =>
+      arr.foldl (init := m) fun m (f, fd) => m.insert f fd
+  let funs' := Own.Plain.AlphaRename.mapWithKeyAux
+    (fun f fd => mapped.getD f fd) 0 1 P.funs
+  ({ P with funs := funs' }, changed)
 
 /-- Layout, active word set, promoted parameters, hoisted projections, and whether this round runs
 the pre-unboxing step (`promote = true`) or the standard boxing step (`promote = false`). -/
@@ -719,15 +925,33 @@ any promoted `w64` parameters exist), then with its big literals bound (`litFun`
 layout); and whether anything changed. The function tables are mapped in place, so each function
 id keeps exactly its own entry whatever the shape of the table's trie. -/
 def round (P : Fir.Program) : Fir.Program × Bool :=
-  let F := Own.Plain.plainLowerFir P
+  let F := Own.Plain.plainLowerFirPar 12 P
   let L := ArrayNative.verifiedArrLayoutCells F
   let (L', Wctx, U, H, promote) := roundState F L P
-  let fs := Own.Plain.AlphaRename.mapWithKeyAux
-    (fun f fd => boxFun F L' Wctx f fd U H promote) 0 1 P.funs
-  let gs := Own.Plain.AlphaRename.mapWithKeyAux (litFun F L' Wctx) 0 1 (fs.map (·.1))
-  ({ P with funs := gs.map (·.1) },
-    fs.toList.any (fun (_, (_, changed)) => changed) ||
-      gs.toList.any fun (_, (_, changed)) => changed)
+  boxAndLitPar F L' Wctx U H promote P
+
+/-- Like `round`, also returning the lowered `F` and checked `(L, arrOk)` computed on `P`
+so callers can reuse `(F, L, arrOk)` when the final round makes no changes. -/
+def roundWithLayout (P : Fir.Program) :
+    Fir.Program × Bool × Fir.Program × Raw.ArrLayout × Bool :=
+  let F := Own.Plain.plainLowerFirPar 12 P
+  let (L, arrOk) := ArrayNative.verifiedArrLayoutCellsChecked F
+  let (L', Wctx, U, H, promote) := roundState F L P
+  let (P', ch) := boxAndLitPar F L' Wctx U H promote P
+  (P', ch, F, L, arrOk)
+
+/-- **The pass** (`run`), also returning `some (F, L, arrOk)` from the final fixed-point round
+when `roundWithLayout` terminates with `changed = false` (`F = plainLowerFirPar 12 P`,
+`(L, arrOk) = verifiedArrLayoutCellsChecked F`), avoiding a redundant full `ShapeInfer.runCells`
+recomputation in `ArrayInline.lowerPublic`. -/
+def runWithLayout (P : Fir.Program) :
+    Fir.Program × Option (Fir.Program × Raw.ArrLayout × Bool) := go 4 P
+where
+  go : Nat → Fir.Program → Fir.Program × Option (Fir.Program × Raw.ArrLayout × Bool)
+    | 0, P => (P, none)
+    | fuel + 1, P =>
+      let (P', changed, F, L, arrOk) := roundWithLayout P
+      if changed then go fuel (Own.Plain.AlphaRename.run P') else (P, some (F, L, arrOk))
 
 /-- **The pass**: rounds until one changes nothing (each round only adds coercions; a round can
 change the layout, and so the word-defined registers, of the next), binders renumbered after
@@ -746,16 +970,11 @@ def roundWith (expParams : Raw.ExportParamShapes)
     (rootParams : Src.NatMap (List Shape.Shape))
     (seedDynDatas : List Fir.ShapeInfer.DynData := [])
     (P : Fir.Program) : Fir.Program × Bool :=
-  let F := Own.Plain.plainLowerFir P
+  let F := Own.Plain.plainLowerFirPar 12 P
   let L := ArrayNative.verifiedArrLayoutCellsWith expParams rootParams seedDynDatas F
   if Raw.arrLayoutOkWith expParams F L then
     let (L', Wctx, U, H, promote) := roundState F L P
-    let fs := Own.Plain.AlphaRename.mapWithKeyAux
-      (fun f fd => boxFun F L' Wctx f fd U H promote) 0 1 P.funs
-    let gs := Own.Plain.AlphaRename.mapWithKeyAux (litFun F L' Wctx) 0 1 (fs.map (·.1))
-    ({ P with funs := gs.map (·.1) },
-      fs.toList.any (fun (_, (_, changed)) => changed) ||
-        gs.toList.any fun (_, (_, changed)) => changed)
+    boxAndLitPar F L' Wctx U H promote P
   else (P, false)
 
 /-- Parameterized `Box.run` for typed export boundaries. -/

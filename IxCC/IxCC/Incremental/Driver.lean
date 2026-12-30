@@ -102,34 +102,65 @@ def finishLoweredCached (store? : Option CacheConfig) (flags : CompileFlags) (wo
     (src : Src.Program) (fir : Fir.Program)
     (addrNames : Std.HashMap Ixon.Address (List String))
     (frontMs : Nat := 0)
-    (deny : Lir.Opt.CopyDeny := .leaf) :
+    (deny : Lir.Opt.CopyDeny := .leaf)
+    (frontBreakdown : Array (String × Nat) := #[])
+    (traceStages : Bool := false) :
     IO (Except Recheck.Err (Backend.Artifact × CacheStats)) := do
   let tBack0 ← IO.monoMsNow
+  let mut prof := frontBreakdown
+  let logStage (lbl : String) (ms : Nat) (extra : String := "") : IO Unit := do
+    if traceStages then
+      let sfx := if extra.isEmpty then "" else s!" ({extra})"
+      IO.eprintln s!"[stage] {lbl}: {ms} ms{sfx}"
+      (← IO.getStderr).flush
   let preparedStore? ← match store? with
     | none => pure none
     | some cfg => some <$> prepareCache cfg
   let effFlags : CompileFlags := { flags with denyHash := copyDenyHash deny }
-  let (preLir, preMap) := Lir.Gc.compactExports lowered.runtime.program
-  let (optLir, lirSt) ← runLirOptCached preparedStore? effFlags workers preLir deny
-  let (compactLir, postMap) := Lir.Gc.compactExports optLir
+  let tGc1 ← IO.monoMsNow
+  let (preLir, preMap) ← IO.lazyPure fun _ => Lir.Gc.compactExports lowered.runtime.program
+  let dtGc1 := (← IO.monoMsNow) - tGc1
+  logStage "lirGc1" dtGc1 s!"funcs={preLir.funcs.size}"
+  prof := prof.push ("lirGc1", dtGc1)
+  let (optLir, lirSt, lirProf) ←
+    runLirOptCachedTimed preparedStore? effFlags workers preLir deny traceStages
+  prof := prof ++ lirProf
+  let tGc2 ← IO.monoMsNow
+  let (compactLir, postMap) ← IO.lazyPure fun _ => Lir.Gc.compactExports optLir
   let gcMap := preMap.map fun m => m.bind fun mid => (postMap[mid]?).join
   let env := Recheck.OptReplay.remapXlEnv gcMap rawEnv
+  let dtGc2 := (← IO.monoMsNow) - tGc2
+  logStage "lirGc2" dtGc2 s!"funcs={compactLir.funcs.size}"
+  prof := prof.push ("lirGc2", dtGc2)
   let extCtx? : Option ExternLowerCtx :=
     if externTable.isEmpty then none
     else some { externTable, src, fir, gcMap, addrNames }
   match ← runBackendPerFuncCached preparedStore? effFlags workers isa? env compactLir extCtx? with
   | .error e => return .error (recheckErrOfFunc e)
   | .ok be =>
+      let beMs := be.combinedStats.wallMs + be.selectStats.wallMs + be.allocStackStats.wallMs
+      logStage "backendFn" beMs s!"hits={be.combinedStats.hits + be.selectStats.hits} misses={be.combinedStats.misses + be.selectStats.misses}"
+      prof := prof ++ (if be.stageBreakdown.isEmpty then #[("backendFn", beMs)] else be.stageBreakdown)
       let tLay0 ← IO.monoMsNow
       let bcfg : Backend.Config :=
         { lowered.runtime.config provenance with
           layouts := some be.frames
           reps := Lir.Gc.remapReps gcMap reps
           env }
-      match Backend.layPar workers be.lprogram bcfg with
+      let layRes ← IO.lazyPure fun _ => Backend.layPar workers be.lprogram bcfg
+      let dtLay := (← IO.monoMsNow) - tLay0
+      logStage "lay" dtLay
+      prof := prof.push ("lay", dtLay)
+      match layRes with
       | .error e => return .error (Recheck.Err.ofBackend e)
       | .ok (stacked, program, exports) =>
-          match Backend.finishPar workers be.lprogram.main stacked program exports provenance with
+          let tFin0 ← IO.monoMsNow
+          let finRes ← IO.lazyPure fun _ =>
+            Backend.finishPar workers be.lprogram.main stacked program exports provenance
+          let dtFin := (← IO.monoMsNow) - tFin0
+          logStage "finish" dtFin s!"blocks={program.blocks.size}"
+          prof := prof.push ("finish", dtFin)
+          match finRes with
           | .error e => return .error (Recheck.Err.ofBackend e)
           | .ok backend =>
               let tNow ← IO.monoMsNow
@@ -140,7 +171,8 @@ def finishLoweredCached (store? : Option CacheConfig) (flags : CompileFlags) (wo
                   backendCombined := be.combinedStats
                   frontMs
                   layFinishMs := tNow - tLay0
-                  totalMs := frontMs + (tNow - tBack0) }
+                  totalMs := frontMs + (tNow - tBack0)
+                  stageBreakdown := prof }
               return .ok (backend, stats)
 
 end IxCC.Incremental.Driver

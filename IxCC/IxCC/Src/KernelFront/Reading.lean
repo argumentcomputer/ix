@@ -598,13 +598,16 @@ def headerCheck (rd : Reading) (d : Decl) (info : RInfo) : Except String Unit :=
   | .axio .., .quot .sound _ => pure ()
   | _, _ => throw s!"a {d.kindName}; the kernel reads another kind of constant"
 
-/-- **Read IxCC's program against the kernel's accepted reading**: every Src
-constant has the key the kernel's reader gives its identity, keyed by the
-address IxCC keys it by, a backing v5 record in the kernel's store (`RecSource`),
-and a kernel declaration under that key whose header corresponds (`headerCheck`). -/
-def Reading.build (a : Accepted) (p : Program) : Except String Reading := do
-  -- Overlap declaration indexing with reader-context construction and key resolution.
-  let indexTask := Task.spawn fun _ => indexTier (indexDecls a.decls) a.tierDecls
+/-- **Read IxCC's program against the kernel's accepted reading**, optionally reusing a
+precomputed `index = indexTier (indexDecls a.decls) a.tierDecls` from an earlier reading of the
+same accepted closure `a`. -/
+def Reading.buildWithIndex (a : Accepted) (index? : Option (Std.HashMap KKey RInfo)) (p : Program) :
+    Except String Reading := do
+  -- Overlap declaration indexing with reader-context construction and key resolution when not reused.
+  let indexTask? : Option (Task (Std.HashMap KKey RInfo)) :=
+    match index? with
+    | some _ => none
+    | none => some (Task.spawn fun _ => indexTier (indexDecls a.decls) a.tierDecls)
   -- Build the reader's store, role bindings, and key tables without running
   -- `buildIndex` (recursor symbolic shape analysis) or building `blobMap`:
   -- `Reading.build` reads only `cx.memberKey`, `cx.addressOf`, and `cx.store`.
@@ -651,7 +654,10 @@ def Reading.build (a : Accepted) (p : Program) : Except String Reading := do
       (Std.HashMap.emptyWithCapacity uniqueBlocks.size)
   let sources : Array RecSource := rawSources.map fun (blockAddr, kc, rootIdx) =>
     { constant := kc, binderful := binderfulCache.getD blockAddr #[], rootIdx }
-  let index := indexTask.get
+  let index := match index?, indexTask? with
+    | some idx, _ => idx
+    | none, some t => t.get
+    | none, none => indexTier (indexDecls a.decls) a.tierDecls
   let rd : Reading := { keys, index, sources }
   let checkHeader (c : Nat) : Except String Unit := do
     let some d := p.decl? c | throw s!"constant {c} is missing"
@@ -661,6 +667,13 @@ def Reading.build (a : Accepted) (p : Program) : Except String Reading := do
   let headerRes := parMap 32 checkHeader (Array.range p.size)
   for r in headerRes do r
   return rd
+
+/-- **Read IxCC's program against the kernel's accepted reading**: every Src
+constant has the key the kernel's reader gives its identity, keyed by the
+address IxCC keys it by, a backing v5 record in the kernel's store (`RecSource`),
+and a kernel declaration under that key whose header corresponds (`headerCheck`). -/
+def Reading.build (a : Accepted) (p : Program) : Except String Reading :=
+  Reading.buildWithIndex a none p
 
 /-- The kernel's type and v5 record of a Src constant correspond to IxCC's. -/
 def Reading.typeCheck (rd : Reading) (p : Program) (c : CId) : Except String Unit := do

@@ -191,11 +191,11 @@ def ingressAuto (bytes : ByteArray) (roots : List String := [])
   let names := chosen.toList.zipIdx.map fun ((_, n), i) => n.getD s!"root{i}"
   let namedRoots := chosen.zipIdx.map fun ((a, n), i) => (a, some (n.getD s!"root{i}"))
   let hints : Src.Hints := { roots := namedRoots, proposals := Src.AutoHints.discover env pins ++ extraProposals }
-  let records ← (Src.Ingress.reach env (Src.Ingress.Seeds.of hints pins)).mapError fun m =>
+  let records ← (Src.Ingress.reachPar env (Src.Ingress.Seeds.of hints pins)).mapError fun m =>
     { stage := .ingress, code := "decode", message := m }
   (modeCheck { acc with eqns := modeCheckEqns hints }).mapError fun r =>
     { stage := .ingress, code := "mode-check", message := r.report }
-  let p ← (Src.Ingress.readConsts env records (namedRoots.map (·.1))).mapError fun m =>
+  let p ← (Src.Ingress.readConstsPar env records (namedRoots.map (·.1))).mapError fun m =>
     { stage := .ingress, code := "ingress", message := m }
   let p := { p with known := { pins } }
   let p := { p with known := Src.Pinned.known p }

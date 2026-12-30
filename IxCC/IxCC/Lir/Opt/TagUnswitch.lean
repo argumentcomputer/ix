@@ -137,10 +137,10 @@ def storesToBase (x : VReg) (s : Stmt) : Bool :=
 /-- The loop headers of `F`, innermost (highest label) first. -/
 def loopHeaders (F : Func) : List Label :=
   let n := F.blocks.size
-  let doms := F.dominators
-  let preds := F.preds
+  let doms := OptDom.compute F
+  let preds := doms.preds
   ((List.range n).filter fun h =>
-    h > 0 && (preds[h]?.getD []).any fun b => Lir.Func.dominates doms h b).reverse
+    h > 0 && (preds[h]?.getD []).any fun b => doms.dominates h b).reverse
 
 /-- Loop blocks reachable from header `h` along the pointer-even and in-bounds arms of array
 tag/length guards inside `loopNodes`. Any `.call` strictly outside this set lies on an
@@ -204,9 +204,9 @@ when the loop qualifies but has no dedicated preheader, `none` when it does not 
 def unswitchCore (F : Func) (h : Label) : Except (Option Src.NatSet) (Func × Nat × Nat) := do
   let n := F.blocks.size
   if h == 0 || h ≥ n then throw none
-  let doms := F.dominators
-  let preds := F.preds
-  let backSrcs := (preds[h]?.getD []).filter fun b => Lir.Func.dominates doms h b
+  let doms := OptDom.compute F
+  let preds := doms.preds
+  let backSrcs := (preds[h]?.getD []).filter fun b => doms.dominates h b
   if backSrcs.isEmpty then throw none
   let loopNodes := naturalLoopNodes n preds h backSrcs
   let loopList := (loopNodes.toList.map Prod.fst).mergeSort (· ≤ ·)
@@ -227,7 +227,7 @@ def unswitchCore (F : Func) (h : Label) : Except (Option Src.NatSet) (Func × Na
   let defMap := defBlockMap F
   let above (x : VReg) : Bool :=
     match defMap.get? x with
-    | some db => db != h && Lir.Func.dominates doms db h
+    | some db => db != h && doms.dominates db h
     | none => false
   let accessed (x : VReg) : Bool := inBBlocks.any fun blk => blk.body.any (accessesBase x)
   let arrs := ((inBBlocks.filterMap fun blk => tagTest? blk.term).eraseDups.filter fun a =>
@@ -254,7 +254,7 @@ def unswitchCore (F : Func) (h : Label) : Except (Option Src.NatSet) (Func × Na
   | none => if outside.isEmpty then throw none else throw (some loopNodes)
   | some (ph, eToH) =>
     let some phBlk := F.blocks[ph]? | throw none
-    let region := (List.range n).filter fun b => Lir.Func.dominates doms h b
+    let region := (List.range n).filter fun b => doms.dominates h b
     if hotCount region > maxRegionBlocks || region.length > maxRegionTotal then throw none
     -- Collect constant-offset disjointness pairs `(src, dst, maxEnd)` when a unique guarded array
     -- `dst` has ≥ 2 constant-offset stores (`disp ≥ 24`) in `region` and another guarded `src` has
@@ -515,9 +515,9 @@ inside `h_fast` under `gvnFunc`. -/
 def peelAndBceOneLoop (F : Func) (h : Label) : Option Func := do
   let n := F.blocks.size
   if h == 0 || h ≥ n then failure
-  let doms := F.dominators
-  let preds := F.preds
-  let backSrcs := (preds[h]?.getD []).filter fun b => Lir.Func.dominates doms h b
+  let doms := OptDom.compute F
+  let preds := doms.preds
+  let backSrcs := (preds[h]?.getD []).filter fun b => doms.dominates h b
   if backSrcs.isEmpty then failure
   let loopNodes := naturalLoopNodes n preds h backSrcs
   let loopList := (loopNodes.toList.map Prod.fst).mergeSort (· ≤ ·)
@@ -545,13 +545,13 @@ def peelAndBceOneLoop (F : Func) (h : Label) : Option Func := do
             else none
         | none => none
     | _ => none
-  let region := (List.range n).filter fun b => Lir.Func.dominates doms h b
+  let region := (List.range n).filter fun b => doms.dominates h b
   if region.isEmpty || region.length > maxRegionBlocks then failure
   if n + 2 * region.length + 16 > maxFuncBlocks then failure
   let defMap := defBlockMap F
   let domStrictH (x : VReg) : Bool :=
     match defMap.get? x with
-    | some db => db != h && Lir.Func.dominates doms db h
+    | some db => db != h && doms.dominates db h
     | none => false
   let domStrictHArg : Arg → Bool
     | .imm _ => true
@@ -609,7 +609,7 @@ def peelAndBceOneLoop (F : Func) (h : Label) : Option Func := do
   -- or 1-hop phi of odd `+ 2` values produced by an earlier peeled iteration)
   let isDirectlyOdd (v : VReg) : Bool :=
     let andSources : List VReg := (List.range n).flatMap fun b =>
-      if Lir.Func.dominates doms b h then
+      if doms.dominates b h then
         match F.blocks[b]? with
         | some blk => blk.body.toList.filterMap fun
             | .assign r (.bin .and .w64 (.v a) (.v b')) =>
@@ -618,12 +618,12 @@ def peelAndBceOneLoop (F : Func) (h : Label) : Option Func := do
         | none => []
       else []
     (List.range n).any fun b =>
-      if b != h && Lir.Func.dominates doms b h then
+      if b != h && doms.dominates b h then
         match F.blocks[b]? with
         | some blk =>
             match blk.term with
             | .br .tnz .w64 (.v t) (.imm 1) tE _ =>
-                (t == v || andSources.contains t) && Lir.Func.dominates doms tE.target h
+                (t == v || andSources.contains t) && doms.dominates tE.target h
             | _ => false
         | none => false
       else false
@@ -683,11 +683,11 @@ def peelAndBceOneLoop (F : Func) (h : Label) : Option Func := do
               | _ => false
     defEven ||
     (List.range n).any fun b =>
-      if b != h && Lir.Func.dominates doms b h then
+      if b != h && doms.dominates b h then
         match F.blocks[b]? with
         | some blk => match blk.term with
-            | .br .tz .w64 (.v t) (.imm 1) tE _ => t == s && Lir.Func.dominates doms tE.target h
-            | .br .tnz .w64 (.v t) (.imm 1) _ fE => t == s && Lir.Func.dominates doms fE.target h
+            | .br .tz .w64 (.v t) (.imm 1) tE _ => t == s && doms.dominates tE.target h
+            | .br .tnz .w64 (.v t) (.imm 1) _ fE => t == s && doms.dominates fE.target h
             | _ => false
         | none => false
       else false
@@ -856,11 +856,13 @@ def peelAndBceOneLoop (F : Func) (h : Label) : Option Func := do
     | _, _ => t
   let domsEff := match outerLim? with
     | none => doms
-    | some _ => ({ F with blocks := F.blocks.map (fun blk => { blk with term := foldOuterTerm blk.term }) } : Func).dominators
+    | some _ =>
+        let folded : Func := { F with blocks := F.blocks.map fun (blk : Block) => { blk with term := foldOuterTerm blk.term } }
+        OptDom.compute folded
   -- Collect invariant header loads `lenReg = load.64 [arr + 8]` dominating all `hotBacks`
   -- (keeping the deepest/latest load per array so earlier OOB panic calls cannot clobber `memEq`),
   -- and any tagged lengths `tagReg = addr [lenReg + lenReg*1 + 1]`.
-  let domAllHot (b : Label) : Bool := hotBacks.all fun hb => Lir.Func.dominates domsEff b hb
+  let domAllHot (b : Label) : Bool := hotBacks.all fun hb => domsEff.dominates b hb
   let hdrLoads : List (VReg × VReg) :=
     (F.rpo.toList.filter fun b => loopNodes.contains b && domAllHot b).foldl (init := []) fun acc b =>
       match F.blocks[b]? with
@@ -1211,9 +1213,9 @@ def peelAndBceOneLoop (F : Func) (h : Label) : Option Func := do
 
 /-- Count `[arr + 8]` header loads and `.trap` blocks inside the natural loop rooted at `h`. -/
 def loopHeaderTrapCost (F : Func) (h : Label) : Nat :=
-  let doms := F.dominators
-  let preds := F.preds
-  let backs := (preds[h]?.getD []).filter fun b => Lir.Func.dominates doms h b
+  let doms := OptDom.compute F
+  let preds := doms.preds
+  let backs := (preds[h]?.getD []).filter fun b => doms.dominates h b
   if backs.isEmpty then 0
   else
     let lnodes := naturalLoopNodes F.blocks.size preds h backs
@@ -1241,9 +1243,9 @@ All guards are placed on the post-peel backedge so zero `[arr + 8]` header loads
 def peelAndBceSpecialLoop (F : Func) (h : Label) : Option Func := do
   let n := F.blocks.size
   if h == 0 || h ≥ n then failure
-  let doms := F.dominators
-  let preds := F.preds
-  let backSrcs := (preds[h]?.getD []).filter fun b => Lir.Func.dominates doms h b
+  let doms := OptDom.compute F
+  let preds := doms.preds
+  let backSrcs := (preds[h]?.getD []).filter fun b => doms.dominates h b
   if backSrcs.isEmpty then failure
   let loopNodes := naturalLoopNodes n preds h backSrcs
   let loopList := (loopNodes.toList.map Prod.fst).mergeSort (· ≤ ·)
@@ -1270,20 +1272,20 @@ def peelAndBceSpecialLoop (F : Func) (h : Label) : Option Func := do
             else none
         | none => none
     | _ => none
-  let region := (List.range n).filter fun b => Lir.Func.dominates doms h b
+  let region := (List.range n).filter fun b => doms.dominates h b
   if region.isEmpty || region.length > maxRegionBlocks then failure
   if n + 2 * region.length + 16 > maxFuncBlocks then failure
   let defMap := defBlockMap F
   let domStrictH (x : VReg) : Bool :=
     match defMap.get? x with
-    | some db => db != h && Lir.Func.dominates doms db h
+    | some db => db != h && doms.dominates db h
     | none => false
   let domStrictHArg : Arg → Bool
     | .imm _ => true
     | .v x => domStrictH x
   let hotBacks := backSrcs.filter fun b => inBSet.contains b
   if hotBacks.isEmpty || hotBacks.length > 4 then failure
-  let domAllHot (b : Label) : Bool := hotBacks.all fun hb => Lir.Func.dominates doms b hb
+  let domAllHot (b : Label) : Bool := hotBacks.all fun hb => doms.dominates b hb
   -- Collect invariant header loads `lenR = load.64 [arr + 8]` dominating all `hotBacks`
   let hdrLoads : List (VReg × VReg) :=
     (F.rpo.toList.filter fun b => loopNodes.contains b && domAllHot b).foldl (init := []) fun acc b =>
@@ -1640,9 +1642,9 @@ collapses all 4 bodies into one straight-line basic block. -/
 def stripMine4OneLoop (F : Func) (c0 : Label) : Option Func := do
   let n := F.blocks.size
   if c0 == 0 || c0 ≥ n || n + 20 > maxFuncBlocks then failure
-  let doms := F.dominators
-  let preds := F.preds
-  let backSrcs := (preds[c0]?.getD []).filter fun b => Lir.Func.dominates doms c0 b
+  let doms := OptDom.compute F
+  let preds := doms.preds
+  let backSrcs := (preds[c0]?.getD []).filter fun b => doms.dominates c0 b
   if backSrcs.length != 1 then failure
   let loopNodes := naturalLoopNodes n preds c0 backSrcs
   let loopList := (loopNodes.toList.map Prod.fst).mergeSort (· ≤ ·)
@@ -1666,7 +1668,7 @@ def stripMine4OneLoop (F : Func) (c0 : Label) : Option Func := do
   let defMap := defBlockMap F
   let domAtPh (x : VReg) : Bool :=
     match defMap.get? x with
-    | some db => Lir.Func.dominates doms db ph
+    | some db => doms.dominates db ph
     | none => false
   let (iv0, limArg, body0) ← match c0Blk.term with
     | .br .ult .w64 (.v iv) lim tE fE =>

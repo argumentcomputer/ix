@@ -31,7 +31,24 @@ open IxCC.Lir (VReg Label FunId Width Ext Base Addr Arg Cond BinOp Ovf LimbOp
 def blkDefRegs (blk : Block) : List VReg :=
   blk.params ++ blk.body.toList.flatMap (·.defs) ++ blk.term.defs
 
-/-- Untrusted forward intersection dataflow computing registers guaranteed defined at each block entry. -/
+private def natSetUnion : Src.NatSet → Src.NatSet → Src.NatSet
+  | .leaf, b => b
+  | a, .leaf => a
+  | .node va za oa, .node vb zb ob =>
+      .node (va.orElse fun _ => vb) (natSetUnion za zb) (natSetUnion oa ob)
+
+private def natSetInter : Src.NatSet → Src.NatSet → Src.NatSet
+  | .leaf, _ | _, .leaf => .leaf
+  | .node va za oa, .node vb zb ob =>
+      let v := match va, vb with | some (), some () => some () | _, _ => none
+      let z := natSetInter za zb
+      let o := natSetInter oa ob
+      match v, z, o with
+      | none, .leaf, .leaf => .leaf
+      | _, _, _ => .node v z o
+
+/-- Untrusted forward intersection dataflow computing registers guaranteed defined at each block
+entry, using canonical `Src.NatSet` lockstep union/intersection instead of quadratic list dedup. -/
 def computeAvail (F : Func) : Array (List VReg) :=
   let n := F.blocks.size
   if n == 0 then #[]
@@ -43,35 +60,28 @@ def computeAvail (F : Func) : Array (List VReg) :=
         | some blk =>
             blk.term.edges.foldl (fun a e =>
               if e.target < n then a.set! e.target (u :: a[e.target]!) else a) acc
-    let step (cur : Array (Option (List VReg))) : Array (Option (List VReg)) :=
+    let defSets : Array Src.NatSet := F.blocks.map fun blk => Src.NatSet.ofList (blkDefRegs blk)
+    let step (cur : Array (Option Src.NatSet)) : Array (Option Src.NatSet) :=
       (List.range n).foldl (init := cur) fun acc u =>
         if u == 0 then acc
         else
           let pOuts := (preds[u]!).filterMap fun p =>
-            match acc[p]?, F.blocks[p]? with
-            | some (some avP), some pBlk =>
-                some (avP ++ blkDefRegs pBlk)
-            | _, _ => none
+            match acc[p]? with
+            | some (some avP) => some (natSetUnion avP (defSets[p]?.getD .leaf))
+            | _ => none
           match pOuts with
           | [] => acc
-          | [onlyList] =>
-              let (_, dedup) := onlyList.foldl (init := ((.leaf : Src.NatSet), ([] : List VReg))) fun (seen, out) x =>
-                if seen.contains x then (seen, out) else (Src.NatSet.insert seen x, x :: out)
-              acc.set! u (some dedup.reverse)
-          | firstList :: rest =>
-              let restSets := rest.map Src.NatSet.ofList
-              let inter := firstList.filter fun x => restSets.all fun s => s.contains x
-              let (_, dedup) := inter.foldl (init := ((.leaf : Src.NatSet), ([] : List VReg))) fun (seen, out) x =>
-                if seen.contains x then (seen, out) else (Src.NatSet.insert seen x, x :: out)
-              acc.set! u (some dedup.reverse)
-    let init : Array (Option (List VReg)) := (Array.replicate n none).set! 0 (some F.params)
-    let rec fixLoop : Nat → Array (Option (List VReg)) → Array (Option (List VReg))
+          | firstSet :: rest =>
+              acc.set! u (some (rest.foldl natSetInter firstSet))
+    let init : Array (Option Src.NatSet) :=
+      (Array.replicate n none).set! 0 (some (Src.NatSet.ofList F.params))
+    let rec fixLoop : Nat → Array (Option Src.NatSet) → Array (Option Src.NatSet)
       | 0, cur => cur
       | fuel + 1, cur =>
           let nxt := step cur
           if nxt == cur then cur else fixLoop fuel nxt
     let final := fixLoop 10 init
-    final.map fun o => o.getD []
+    final.map fun o => match o with | some s => s.toList.map Prod.fst | none => []
 
 /-- Decidable certificate check: every register in `avail[u]` is guaranteed defined on every
 path from function entry `0` to block `u`. -/
@@ -527,12 +537,12 @@ def findIfConvDiamondSite (F : Func) : Option Label :=
             | _ => none
     if cands.isEmpty then none
     else
-      let doms := F.dominators
-      let preds := F.preds
+      let doms := OptDom.compute F
+      let preds := doms.preds
       let inLoop : Src.NatSet := (List.range n).foldl (init := .leaf) fun acc h =>
         if h == 0 then acc
         else
-          let backSrcs := (preds[h]!).filter fun b => Lir.Func.dominates doms h b
+          let backSrcs := (preds[h]!).filter fun b => doms.dominates h b
           if backSrcs.isEmpty then acc
           else
             let ns := naturalLoopNodes n preds h backSrcs

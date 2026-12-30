@@ -320,10 +320,10 @@ private def loopBlockSet (F : Func) : Src.NatSet :=
   let n := F.blocks.size
   if n == 0 then .leaf
   else
-    let doms := F.dominators
-    let preds := F.preds
+    let doms := OptDom.compute F
+    let preds := doms.preds
     (List.range n).foldl (init := .leaf) fun acc h =>
-      let backSrcs := (preds[h]!).filter fun b => Lir.Func.dominates doms h b
+      let backSrcs := (preds[h]!).filter fun b => doms.dominates h b
       if backSrcs.isEmpty then acc
       else
         let nodes := naturalLoopNodes n preds h backSrcs

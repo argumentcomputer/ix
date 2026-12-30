@@ -168,6 +168,50 @@ def decWordBody (p : Program) (w : Width) (op : WordOp) (decIntro : CId)
       proofTerm .strict .prf
   pure (.lam {} tyT (.lam {} tyT rhs))
 
+/-- `pinnedId` using a prebuilt address index (`O(log N)` instead of `O(N)`). -/
+def pinnedIdIdx (index : AddrMap CId) (pin : Option Nat) : Option CId :=
+  pin.bind fun n => index.get? (Pinned.addrOfNat n)
+
+/-- `decWordBoolRhs` using a prebuilt address index (`O(log N)` instead of `O(N)`). -/
+def decWordBoolRhsIdx (p : Program) (index : AddrMap CId) (w : Width) (op : WordOp) :
+    Option Term := do
+  let toNatC ← pinnedIdIdx index (p.known.pins.wordOp? w .toNat)
+  let a : Term := .app (.const toNatC []) (.var 1) .strict .rel
+  let b : Term := .app (.const toNatC []) (.var 0) .strict .rel
+  match op with
+  | .decEq =>
+    let beqC ← pinnedIdIdx index (p.known.pins.prim? .beq)
+    pure (.app (.app (.const beqC []) a .strict .rel) b .strict .rel)
+  | .decLt =>
+    let bleC ← pinnedIdIdx index (p.known.pins.prim? .ble)
+    let succC ← p.known.natSucc
+    pure (.app (.app (.const bleC []) (.app (.const succC []) a .strict .rel) .strict .rel) b .strict .rel)
+  | .decLe =>
+    let bleC ← pinnedIdIdx index (p.known.pins.prim? .ble)
+    pure (.app (.app (.const bleC []) a .strict .rel) b .strict .rel)
+  | _ => none
+
+/-- Precompute all present expected `Bool` RHS terms for fixed-width word decisions
+(`UInt{8,16,32,64}.dec{Eq,Lt,Le}`) using a prebuilt address index. -/
+def decWordExpectedBoolsIdx (p : Program) (index : AddrMap CId) : List Term :=
+  Width.all.flatMap fun w =>
+    [WordOp.decEq, .decLt, .decLe].filterMap fun op =>
+      decWordBoolRhsIdx p index w op
+
+/-- Match a lowered decision RHS `@Decidable.intro propTerm boolTerm proofTerm` against any
+precomputed expected `Bool` RHS in `expectedBools`, checking the `Decidable.intro` constructor
+shape once before comparing `boolTerm` via `Term.eqv`. -/
+def matchesAnyDecWordRhs (p : Program) (expectedBools : List Term) (rhs : Term) : Bool :=
+  if expectedBools.isEmpty then false
+  else
+    match rhs.spine with
+    | (.const decIntro [], [(_, _, _), (boolTerm, _, _), (_, _, _)]) =>
+      match p.table.resolveOf decIntro, p.decl? decIntro with
+      | none, some (.ctor true 0 _ 0 1 2 _) =>
+        expectedBools.any (boolTerm.eqv ·)
+      | _, _ => false
+    | _ => false
+
 /-- Match a lowered decision RHS `@Decidable.intro propTerm boolTerm proofTerm` against
 `decWordBoolRhs p w op`, verifying that `decIntro` is a level-0 constructor with 1 parameter
 and 2 fields (`Decidable.intro`) and that `boolTerm` is syntactically equivalent (`Term.eqv`)

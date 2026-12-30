@@ -1,5 +1,6 @@
 import IxCC.Xv.Select.Branch
 import IxCC.Xv.Select.Vec16
+import IxCC.Par.Buckets
 
 /-!
 # Deterministic LPT-Weighted Parallel Instruction Selection Helpers (`IxCC.Xv.Select.Par`)
@@ -24,21 +25,8 @@ open IxCC.Lir (VReg Label FunId Word)
 /-! ## Deterministic LPT-Weighted Worker Pool -/
 
 /-- Longest-processing-time-first (LPT) assignment of indices `0 .. n - 1` into
-`w` worker buckets ordered by descending `weight`. Heavy functions are scheduled
-first across distinct workers to minimize makespan. -/
-def balanceBuckets (w n : Nat) (weight : Nat → Nat) : Array (Array Nat) :=
-  let ordered : Array (Nat × Nat) :=
-    ((List.range n).toArray.map fun i => (i, weight i)).qsort fun a b =>
-      if a.2 != b.2 then a.2 > b.2 else a.1 < b.1
-  let initBuckets : Array (Array Nat) := Array.replicate w #[]
-  let initLoads : Array Nat := Array.replicate w 0
-  let (buckets, _) := ordered.foldl (init := (initBuckets, initLoads)) fun (bs, loads) (idx, wt) =>
-    let best := (List.range w).foldl (init := 0) fun b j =>
-      if loads[j]?.getD 0 < loads[b]?.getD 0 then j else b
-    let bs' := bs.modify best (·.push idx)
-    let loads' := loads.set! best (loads[best]?.getD 0 + wt)
-    (bs', loads')
-  buckets
+`w` worker buckets ordered by descending `weight` (shared `IxCC.Par.balanceBuckets`). -/
+abbrev balanceBuckets := IxCC.Par.balanceBuckets
 
 /-- Deterministic `workers`-way parallel map over `0 .. n - 1` using LPT-balanced
 worker pools (`Task.spawn`). When `workers ≤ 1` or `n ≤ 1`, runs strictly in-thread

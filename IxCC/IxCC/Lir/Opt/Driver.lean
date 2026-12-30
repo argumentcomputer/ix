@@ -3499,71 +3499,99 @@ private theorem evenMapEq_of_onlyChangedAt {p q : Program} {fi : FunId} {F G : F
   rw [hqset]
   exact h1
 
+private theorem evenMapEq_of_onlyChangedAt_sameSet {p q : Program} {fi : FunId} {F G : Func}
+    (hoc : OnlyChangedAt p q fi) (hp : p.funcs[fi]? = some F) (hq : q.funcs[fi]? = some G)
+    (hcalls : funcEvenImmCallsSameSet F G = true) :
+    EvenMapEq p q := by
+  have hqset : q = { p with funcs := p.funcs.set! fi G, main := q.main } := by
+    cases p with
+    | mk pf pm =>
+      cases q with
+      | mk qf qm =>
+        dsimp only at hoc hp hq ⊢
+        congr 1
+        apply Array.ext
+        · simp [Array.set!_eq_setIfInBounds, hoc.1]
+        · intro j hj1 hj2
+          have hget : qf[j]? = (pf.set! fi G)[j]? := by
+            by_cases hji : j = fi
+            · subst hji
+              have hlt : j < pf.size := hoc.1 ▸ hj1
+              rw [hq, Array.set!_eq_setIfInBounds, Array.getElem?_setIfInBounds]; simp [hlt]
+            · rw [← hoc.2 j hji, Array.set!_eq_setIfInBounds, Array.getElem?_setIfInBounds]; simp [Ne.symm hji]
+          rw [Array.getElem?_eq_getElem hj1, Array.getElem?_eq_getElem hj2] at hget
+          exact Option.some.inj hget
+  intro f idx
+  have h1 := evenMapEq_set!_sameSet (evenMapEq_refl p) fi hp hcalls f idx
+  rw [hqset]
+  exact h1
+
 /-- O(F) zero-recompute replay for `versionOddFuncLoopParWithSums`, maintaining `evenMap`
-(eliminating `O(F^2)` `callPassesEvenImm` even at `workers = 1`). -/
+(eliminating `O(F^2)` `callPassesEvenImm` even at `workers = 1`) and `SumTrack` (keeping
+large closures `SumsOverCap` 100% cache-hot across every versioned odd-dispatch function). -/
 private def versionOddFuncReplay (p : Program) (initDone : Src.NatSet)
     (siteArr : Array (Option (List Lir.VReg))) (spec : Array (Option Func)) :
     Nat → Src.NatSet → List FunId → Program → Array (Option CallSummary) →
-    Src.NatMap Src.NatSet → Bool → Bool → Bool →
+    Src.NatMap Src.NatSet → SumTrack → Bool → Bool →
     Program × Array (Option CallSummary)
   | _, _, [], q, sums, _, _, _, _ => (q, sums)
   | 0, _, _ :: _, q, sums, _, _, _, _ => (q, sums)
-  | fuel + 1, doneFns, fi :: rest, q, sums, evenMap, sumsClean, ifaceClean, evenClean =>
+  | fuel + 1, doneFns, fi :: rest, q, sums, evenMap, st, ifaceClean, evenClean =>
       if doneFns.contains fi then
-        versionOddFuncReplay p initDone siteArr spec (fuel + 1) doneFns rest q sums evenMap sumsClean ifaceClean evenClean
+        versionOddFuncReplay p initDone siteArr spec (fuel + 1) doneFns rest q sums evenMap st ifaceClean evenClean
       else match q.funcs[fi]? with
       | none =>
-          versionOddFuncReplay p initDone siteArr spec (fuel + 1) doneFns rest q sums evenMap sumsClean ifaceClean evenClean
+          versionOddFuncReplay p initDone siteArr spec (fuel + 1) doneFns rest q sums evenMap st ifaceClean evenClean
       | some F =>
           let sameAsP := decide (fi < p.funcs.size) && (some F == p.funcs[fi]?)
           let useSiteCache := evenClean && ifaceClean && sameAsP && !initDone.contains fi
           let cached? : Option (Option (List Lir.VReg)) := if useSiteCache then siteArr[fi]? else none
           match cached? with
           | some none =>
-              versionOddFuncReplay p initDone siteArr spec (fuel + 1) doneFns rest q sums evenMap sumsClean ifaceClean evenClean
+              versionOddFuncReplay p initDone siteArr spec (fuel + 1) doneFns rest q sums evenMap st ifaceClean evenClean
           | some (some oddParams) =>
-              if sumsClean then
+              if st.isClean then
                 match spec[fi]? with
                 | some (some G) =>
                     let q' : Program := { q with funcs := q.funcs.set! fi G }
-                    let ifOk := funcIfaceEqB F G
-                    let sumOk := (G == F) || ((oddDispatchIdxs F).isNone && (oddDispatchIdxs G).isNone)
-                    let evOk := (G == F) || (funcEvenImmCalls G == funcEvenImmCalls F)
-                    let sums' := if sumOk then sums else localSums q'
+                    let ifOk := G == F || funcIfaceEqB F G
+                    let st' := st.step F G
+                    let evOk := (G == F) || funcEvenImmCallsSameSet F G
+                    let sums' := if st'.isClean then sums else localSums q'
                     let evenMap' := if evOk then evenMap else evenImmArgsMap q'.funcs
                     versionOddFuncReplay p initDone siteArr spec fuel (doneFns.insert fi) rest q' sums'
-                      evenMap' sumOk ifOk evOk
+                      evenMap' st' ifOk evOk
                 | _ =>
                     let (q', sums') := versionOddFuncStepWithSums q sums fi oddParams
                     let evOk := match q'.funcs[fi]? with
-                      | some G => (G == F) || (funcEvenImmCalls G == funcEvenImmCalls F)
+                      | some G => (G == F) || funcEvenImmCallsSameSet F G
                       | none => false
                     let evenMap' := if evOk then evenMap else evenImmArgsMap q'.funcs
                     versionOddFuncReplay p initDone siteArr spec fuel (doneFns.insert fi) rest q' sums'
-                      evenMap' false false false
+                      evenMap' SumTrack.dirty false false
               else
                 let (q', sums') := versionOddFuncStepWithSums q sums fi oddParams
                 let evOk := match q'.funcs[fi]? with
-                  | some G => (G == F) || (funcEvenImmCalls G == funcEvenImmCalls F)
+                  | some G => (G == F) || funcEvenImmCallsSameSet F G
                   | none => false
                 let evenMap' := if evOk then evenMap else evenImmArgsMap q'.funcs
                 versionOddFuncReplay p initDone siteArr spec fuel (doneFns.insert fi) rest q' sums'
-                  evenMap' false false false
+                  evenMap' SumTrack.dirty false false
           | none =>
               match findVersionOddFuncSiteWithMap evenMap fi F with
               | none =>
-                  versionOddFuncReplay p initDone siteArr spec (fuel + 1) doneFns rest q sums evenMap sumsClean ifaceClean evenClean
+                  versionOddFuncReplay p initDone siteArr spec (fuel + 1) doneFns rest q sums evenMap st ifaceClean evenClean
               | some oddParams =>
                   if versionOddFuncSimplifies q.funcs fi oddParams then
                     let (q', sums') := versionOddFuncStepWithSums q sums fi oddParams
                     let evOk := match q'.funcs[fi]? with
-                      | some G => (G == F) || (funcEvenImmCalls G == funcEvenImmCalls F)
+                      | some G => (G == F) || funcEvenImmCallsSameSet F G
                       | none => false
                     let evenMap' := if evOk then evenMap else evenImmArgsMap q'.funcs
                     versionOddFuncReplay p initDone siteArr spec fuel (doneFns.insert fi) rest q' sums'
-                      evenMap' false false false
+                      evenMap' SumTrack.dirty false false
                   else
-                    versionOddFuncReplay p initDone siteArr spec (fuel + 1) doneFns rest q sums evenMap sumsClean ifaceClean evenClean
+                    versionOddFuncReplay p initDone siteArr spec (fuel + 1) doneFns rest q sums evenMap st ifaceClean evenClean
 
 private def ValidVofSiteArr (p : Program) (initDone : Src.NatSet)
     (siteArr : Array (Option (List Lir.VReg))) : Prop :=
@@ -3586,34 +3614,34 @@ private theorem versionOddFuncReplay_eq (p : Program) (initDone : Src.NatSet)
     (hsite : ValidVofSiteArr p initDone siteArr) (hspec : ValidVofSpec p spec) :
     ∀ (fuel : Nat) (doneFns : Src.NatSet) (order : List FunId) (q : Program)
       (sums : Array (Option CallSummary)) (evenMap : Src.NatMap Src.NatSet)
-      (sumsClean ifaceClean evenClean : Bool),
+      (st : SumTrack) (ifaceClean evenClean : Bool),
       sums = localSums q →
       (∀ f idx, evenImmMapHas evenMap f idx = callPassesEvenImm q f idx) →
-      (sumsClean = true → SumEnvEq p q) →
+      SumTrack.Valid p q st →
       (ifaceClean = true → ProgIfaceEq p q) →
       (evenClean = true → EvenMapEq p q) →
       versionOddFuncReplay p initDone siteArr spec fuel doneFns order q sums evenMap
-          sumsClean ifaceClean evenClean =
+          st ifaceClean evenClean =
         (versionOddFuncOrderLoop fuel doneFns order q,
          localSums (versionOddFuncOrderLoop fuel doneFns order q))
   | _, _, [], _, _, _, _, _, _, hsq, _, _, _, _ => Prod.ext rfl hsq
   | 0, _, _ :: _, _, _, _, _, _, _, hsq, _, _, _, _ => Prod.ext rfl hsq
-  | fuel + 1, doneFns, fi :: rest, q, sums, evenMap, sumsClean, ifaceClean, evenClean,
-      hsq, hevm, hsum, hif, hev => by
+  | fuel + 1, doneFns, fi :: rest, q, sums, evenMap, st, ifaceClean, evenClean,
+      hsq, hevm, hst, hif, hev => by
       subst hsq
       unfold versionOddFuncReplay versionOddFuncOrderLoop
       split
       · exact versionOddFuncReplay_eq p initDone siteArr spec hsite hspec (fuel + 1) doneFns rest q
-          (localSums q) evenMap sumsClean ifaceClean evenClean rfl hevm hsum hif hev
+          (localSums q) evenMap st ifaceClean evenClean rfl hevm hst hif hev
       · cases hqfi : q.funcs[fi]? with
         | none =>
             exact versionOddFuncReplay_eq p initDone siteArr spec hsite hspec (fuel + 1) doneFns rest q
-              (localSums q) evenMap sumsClean ifaceClean evenClean rfl hevm hsum hif hev
+              (localSums q) evenMap st ifaceClean evenClean rfl hevm hst hif hev
         | some F =>
             dsimp only
             have hstepFallback : ∀ oddParams f idx,
                 evenImmMapHas (if (match (versionOddFuncStep q fi oddParams).funcs[fi]? with
-                    | some G => (G == F) || (funcEvenImmCalls G == funcEvenImmCalls F)
+                    | some G => (G == F) || funcEvenImmCallsSameSet F G
                     | none => false) then evenMap
                   else evenImmArgsMap (versionOddFuncStep q fi oddParams).funcs) f idx =
                 callPassesEvenImm (versionOddFuncStep q fi oddParams) f idx := by
@@ -3627,12 +3655,11 @@ private theorem versionOddFuncReplay_eq (p : Program) (initDone : Src.NatSet)
                   split
                   · rename_i hok
                     simp only [Bool.or_eq_true, beq_iff_eq] at hok
-                    have hcalls : funcEvenImmCalls G = funcEvenImmCalls F := by
-                      rcases hok with rfl | hc
-                      · rfl
-                      · exact hc
-                    have heq := evenMapEq_of_onlyChangedAt (onlyChangedAt_versionOddFuncStep q fi oddParams) hqfi hq' hcalls
-                    exact (hevm f idx).trans (heq f idx)
+                    rcases hok with rfl | hc
+                    · have heq := evenMapEq_of_onlyChangedAt (onlyChangedAt_versionOddFuncStep q fi oddParams) hqfi hq' rfl
+                      exact (hevm f idx).trans (heq f idx)
+                    · have heq := evenMapEq_of_onlyChangedAt_sameSet (onlyChangedAt_versionOddFuncStep q fi oddParams) hqfi hq' hc
+                      exact (hevm f idx).trans (heq f idx)
                   · exact evenImmMapHas_eq_callPassesEvenImm _ f idx
             have hstepEq : ∀ oddParams,
                 (if (acceptFuncStep q fi (versionOddFuncSite q fi oddParams)).2 = true then
@@ -3658,17 +3685,17 @@ private theorem versionOddFuncReplay_eq (p : Program) (initDone : Src.NatSet)
                   cases findVersionOddFuncSiteIn q fi F with
                   | none =>
                       exact versionOddFuncReplay_eq p initDone siteArr spec hsite hspec (fuel + 1)
-                        doneFns rest q (localSums q) evenMap sumsClean ifaceClean evenClean rfl hevm hsum hif hev
+                        doneFns rest q (localSums q) evenMap st ifaceClean evenClean rfl hevm hst hif hev
                   | some oddParams =>
                       dsimp only
                       split
                       · rw [versionOddFuncStepWithSums_eq, hstepEq]
                         dsimp only
                         exact versionOddFuncReplay_eq p initDone siteArr spec hsite hspec fuel
-                          (doneFns.insert fi) rest _ _ _ false false false rfl
-                          (hstepFallback oddParams) (fun h => by cases h) (fun h => by cases h) (fun h => by cases h)
+                          (doneFns.insert fi) rest _ _ _ SumTrack.dirty false false rfl
+                          (hstepFallback oddParams) (SumTrack.valid_dirty p _) (fun h => by cases h) (fun h => by cases h)
                       · exact versionOddFuncReplay_eq p initDone siteArr spec hsite hspec (fuel + 1)
-                          doneFns rest q (localSums q) evenMap sumsClean ifaceClean evenClean rfl hevm hsum hif hev
+                          doneFns rest q (localSums q) evenMap st ifaceClean evenClean rfl hevm hst hif hev
               | some s? =>
                   have hsEq := hsite fi s? hnd hsa
                   rw [hpf] at hsEq
@@ -3680,7 +3707,7 @@ private theorem versionOddFuncReplay_eq (p : Program) (initDone : Src.NatSet)
                       cases hfs : findVersionOddFuncSiteIn p fi F with
                       | none =>
                           exact versionOddFuncReplay_eq p initDone siteArr spec hsite hspec (fuel + 1)
-                            doneFns rest q (localSums q) evenMap sumsClean ifaceClean evenClean rfl hevm hsum hif hev
+                            doneFns rest q (localSums q) evenMap st ifaceClean evenClean rfl hevm hst hif hev
                       | some oddParams =>
                           rw [hfs] at hsEq
                           dsimp only at hsEq ⊢
@@ -3690,7 +3717,7 @@ private theorem versionOddFuncReplay_eq (p : Program) (initDone : Src.NatSet)
                           | false =>
                               simp only [Bool.false_eq_true, ↓reduceIte]
                               exact versionOddFuncReplay_eq p initDone siteArr spec hsite hspec (fuel + 1)
-                                doneFns rest q (localSums q) evenMap sumsClean ifaceClean evenClean rfl hevm hsum hif hev
+                                doneFns rest q (localSums q) evenMap st ifaceClean evenClean rfl hevm hst hif hev
                   | some oddParams =>
                       dsimp only
                       have hmatch : findVersionOddFuncSiteIn p fi F = some oddParams ∧
@@ -3709,14 +3736,14 @@ private theorem versionOddFuncReplay_eq (p : Program) (initDone : Src.NatSet)
                       rw [versionOddFuncSimplifies_eq_of_iface hifP hfi' hltp oddParams, hmatch.2]
                       simp only [↓reduceIte]
                       rw [hstepEq]
-                      cases hsC : sumsClean with
+                      cases hsC : st.isClean with
                       | false =>
                           simp only [Bool.false_eq_true, ↓reduceIte]
                           rw [versionOddFuncStepWithSums_eq]
                           dsimp only
                           exact versionOddFuncReplay_eq p initDone siteArr spec hsite hspec fuel
-                            (doneFns.insert fi) rest _ _ _ false false false rfl
-                            (hstepFallback oddParams) (fun h => by cases h) (fun h => by cases h) (fun h => by cases h)
+                            (doneFns.insert fi) rest _ _ _ SumTrack.dirty false false rfl
+                            (hstepFallback oddParams) (SumTrack.valid_dirty p _) (fun h => by cases h) (fun h => by cases h)
                       | true =>
                           simp only [↓reduceIte]
                           cases hsp : spec[fi]? with
@@ -3724,18 +3751,18 @@ private theorem versionOddFuncReplay_eq (p : Program) (initDone : Src.NatSet)
                               rw [versionOddFuncStepWithSums_eq]
                               dsimp only
                               exact versionOddFuncReplay_eq p initDone siteArr spec hsite hspec fuel
-                                (doneFns.insert fi) rest _ _ _ false false false rfl
-                                (hstepFallback oddParams) (fun h => by cases h) (fun h => by cases h) (fun h => by cases h)
+                                (doneFns.insert fi) rest _ _ _ SumTrack.dirty false false rfl
+                                (hstepFallback oddParams) (SumTrack.valid_dirty p _) (fun h => by cases h) (fun h => by cases h)
                           | some o =>
                               cases o with
                               | none =>
                                   rw [versionOddFuncStepWithSums_eq]
                                   dsimp only
                                   exact versionOddFuncReplay_eq p initDone siteArr spec hsite hspec fuel
-                                    (doneFns.insert fi) rest _ _ _ false false false rfl
-                                    (hstepFallback oddParams) (fun h => by cases h) (fun h => by cases h) (fun h => by cases h)
+                                    (doneFns.insert fi) rest _ _ _ SumTrack.dirty false false rfl
+                                    (hstepFallback oddParams) (SumTrack.valid_dirty p _) (fun h => by cases h) (fun h => by cases h)
                               | some G =>
-                                  have hsumP := hsum hsC
+                                  have hsumP := SumTrack.sumEnvEq_of_clean hst hsC
                                   obtain ⟨G', hGp, hGq⟩ := versionOddFuncStep_local p q fi oddParams hifP (sumEnvEqAt_of_sumEnvEq hsumP fi) hfi' hltp
                                   have hGeq : G' = G := by
                                     have h1 := hspec fi G hsp F oddParams hpf hmatch.1 hmatch.2
@@ -3746,29 +3773,33 @@ private theorem versionOddFuncReplay_eq (p : Program) (initDone : Src.NatSet)
                                     exact Option.some.inj h1
                                   rw [hGeq] at hGq
                                   rw [hGq]
-                                  have hevStep : ∀ (hevOk : ((G == F) || (funcEvenImmCalls G == funcEvenImmCalls F)) = true),
+                                  have hst' : SumTrack.Valid p { q with funcs := q.funcs.set! fi G } (st.step F G) :=
+                                    SumTrack.valid_step hst hqfi
+                                  have hevStep : ∀ (hevOk : ((G == F) || funcEvenImmCallsSameSet F G) = true),
                                       EvenMapEq p { q with funcs := q.funcs.set! fi G } := by
                                     intro hevOk
                                     simp only [Bool.or_eq_true, beq_iff_eq] at hevOk
-                                    have hcalls : funcEvenImmCalls G = funcEvenImmCalls F := by
-                                      rcases hevOk with rfl | hc
-                                      · rfl
-                                      · exact hc
-                                    exact evenMapEq_set! hevP fi hqfi hcalls
+                                    rcases hevOk with rfl | hc
+                                    · rw [prog_set!_self q hqfi]; exact hevP
+                                    · exact evenMapEq_set!_sameSet hevP fi hqfi hc
                                   apply versionOddFuncReplay_eq p initDone siteArr spec hsite hspec fuel
-                                    (doneFns.insert fi) rest _ _ _ _ _ _
+                                    (doneFns.insert fi) rest _ _ _ (st.step F G) _ _
                                   · split
                                     · rename_i hok
                                       rw [← localSums_eq_of_sumEnvEq hsumP,
-                                          localSums_eq_of_sumEnvEq (sumEnvEq_step_ok hsumP hqfi hok)]
+                                          localSums_eq_of_sumEnvEq (SumTrack.sumEnvEq_of_clean hst' hok)]
                                     · rfl
                                   · intro f idx
                                     split
                                     · rename_i hok
                                       exact (hevm f idx).trans ((hevP f idx).symm.trans (hevStep hok f idx))
                                     · exact evenImmMapHas_eq_callPassesEvenImm { q with funcs := q.funcs.set! fi G } f idx
-                                  · exact sumEnvEq_step_ok hsumP hqfi
-                                  · intro hifb; exact progIfaceEq_set! hifP fi hqfi (funcIfaceEq_of_bool hifb)
+                                  · exact hst'
+                                  · intro hifb
+                                    simp only [Bool.or_eq_true, beq_iff_eq] at hifb
+                                    rcases hifb with rfl | hfb
+                                    · exact progIfaceEq_set! hifP fi hqfi ⟨rfl, rfl, rfl⟩
+                                    · exact progIfaceEq_set! hifP fi hqfi (funcIfaceEq_of_bool hfb)
                                   · exact hevStep
             · have huseF : (evenClean && ifaceClean &&
                   (decide (fi < p.funcs.size) && (some F == p.funcs[fi]?)) &&
@@ -3778,17 +3809,17 @@ private theorem versionOddFuncReplay_eq (p : Program) (initDone : Src.NatSet)
               cases findVersionOddFuncSiteIn q fi F with
               | none =>
                   exact versionOddFuncReplay_eq p initDone siteArr spec hsite hspec (fuel + 1)
-                    doneFns rest q (localSums q) evenMap sumsClean ifaceClean evenClean rfl hevm hsum hif hev
+                    doneFns rest q (localSums q) evenMap st ifaceClean evenClean rfl hevm hst hif hev
               | some oddParams =>
                   dsimp only
                   split
                   · rw [versionOddFuncStepWithSums_eq, hstepEq]
                     dsimp only
                     exact versionOddFuncReplay_eq p initDone siteArr spec hsite hspec fuel
-                      (doneFns.insert fi) rest _ _ _ false false false rfl
-                      (hstepFallback oddParams) (fun h => by cases h) (fun h => by cases h) (fun h => by cases h)
+                      (doneFns.insert fi) rest _ _ _ SumTrack.dirty false false rfl
+                      (hstepFallback oddParams) (SumTrack.valid_dirty p _) (fun h => by cases h) (fun h => by cases h)
                   · exact versionOddFuncReplay_eq p initDone siteArr spec hsite hspec (fuel + 1)
-                      doneFns rest q (localSums q) evenMap sumsClean ifaceClean evenClean rfl hevm hsum hif hev
+                      doneFns rest q (localSums q) evenMap st ifaceClean evenClean rfl hevm hst hif hev
 
 private theorem validVofSpec_foldl (p : Program)
     (ps : List (FunId × Option Func))
@@ -3830,7 +3861,7 @@ def versionOddFuncLoopParWithSums (workers fuel : Nat) (doneFns : Src.NatSet) (p
   let order := hotFuncOrder p.funcs
   let evenMap := evenImmArgsMapPar workers (funcWeight p) p.funcs
   if workers ≤ 1 || fuel == 0 || p.funcs.size ≤ 1 then
-    versionOddFuncReplay p doneFns #[] #[] fuel doneFns order p sums evenMap false false false
+    versionOddFuncReplay p doneFns #[] #[] fuel doneFns order p sums evenMap SumTrack.dirty false false
   else
     let siteArr : Array (Option (List Lir.VReg)) :=
       parMapRangeWeighted workers (funcWeight p) p.funcs.size fun fi =>
@@ -3848,7 +3879,7 @@ def versionOddFuncLoopParWithSums (workers fuel : Nat) (doneFns : Src.NatSet) (p
         | some (some ps) => some (fi, ps)
         | _ => none).take fuel).toArray
     if fis.isEmpty then
-      versionOddFuncReplay p doneFns siteArr #[] fuel doneFns order p sums evenMap true true true
+      versionOddFuncReplay p doneFns siteArr #[] fuel doneFns order p sums evenMap (SumTrack.init p) true true
     else
       let computed : Array (FunId × Option Func) :=
         parMapRangeWeighted workers
@@ -3860,7 +3891,7 @@ def versionOddFuncLoopParWithSums (workers fuel : Nat) (doneFns : Src.NatSet) (p
       let spec : Array (Option Func) :=
         computed.foldl (init := Array.replicate p.funcs.size none) fun acc (fi, g?) =>
           match g? with | some G => acc.set! fi (some G) | none => acc
-      versionOddFuncReplay p doneFns siteArr spec fuel doneFns order p sums evenMap true true true
+      versionOddFuncReplay p doneFns siteArr spec fuel doneFns order p sums evenMap (SumTrack.init p) true true
 
 theorem versionOddFuncLoopParWithSums_eq (workers fuel : Nat) (doneFns : Src.NatSet) (p : Program) :
     versionOddFuncLoopParWithSums workers fuel doneFns p (localSums p) =
@@ -3874,8 +3905,8 @@ theorem versionOddFuncLoopParWithSums_eq (workers fuel : Nat) (doneFns : Src.Nat
   split
   · exact versionOddFuncReplay_eq p doneFns #[] #[]
       (fun _ _ _ h => by cases h) (fun _ _ h => by cases h)
-      fuel doneFns (hotFuncOrder p.funcs) p (localSums p) _ false false false rfl hevm
-      (fun h => by cases h) (fun h => by cases h) (fun h => by cases h)
+      fuel doneFns (hotFuncOrder p.funcs) p (localSums p) _ SumTrack.dirty false false rfl hevm
+      (SumTrack.valid_dirty p p) (fun h => by cases h) (fun h => by cases h)
   · let evenMap := evenImmArgsMapPar workers (funcWeight p) p.funcs
     let siteArr := parMapRangeWeighted workers (funcWeight p) p.funcs.size fun fi =>
       if doneFns.contains fi then none
@@ -3927,8 +3958,8 @@ theorem versionOddFuncLoopParWithSums_eq (workers fuel : Nat) (doneFns : Src.Nat
           rw [findVersionOddFuncSiteWithMap_eq_of_mapEq evenMap p hevm fi F]
     split
     · exact versionOddFuncReplay_eq p doneFns siteArr #[] hsiteArr (fun _ _ h => by cases h)
-        fuel doneFns (hotFuncOrder p.funcs) p (localSums p) evenMap true true true rfl hevm
-        (fun _ => sumEnvEq_refl p) (fun _ => progIfaceEq_refl p) (fun _ => evenMapEq_refl p)
+        fuel doneFns (hotFuncOrder p.funcs) p (localSums p) evenMap (SumTrack.init p) true true rfl hevm
+        (SumTrack.valid_init p) (fun _ => progIfaceEq_refl p) (fun _ => evenMapEq_refl p)
     · let fis : Array (FunId × List Lir.VReg) :=
         (((hotFuncOrder p.funcs).filterMap fun fi =>
           if doneFns.contains fi then none
@@ -3999,8 +4030,8 @@ theorem versionOddFuncLoopParWithSums_eq (workers fuel : Nat) (doneFns : Src.Nat
             rw [versionOddFuncStepWithSums_eq] at hxG
             exact hxG
       exact versionOddFuncReplay_eq p doneFns siteArr spec hsiteArr hspec
-        fuel doneFns (hotFuncOrder p.funcs) p (localSums p) evenMap true true true rfl hevm
-        (fun _ => sumEnvEq_refl p) (fun _ => progIfaceEq_refl p) (fun _ => evenMapEq_refl p)
+        fuel doneFns (hotFuncOrder p.funcs) p (localSums p) evenMap (SumTrack.init p) true true rfl hevm
+        (SumTrack.valid_init p) (fun _ => progIfaceEq_refl p) (fun _ => evenMapEq_refl p)
 
 /-! ## Parallel `loopStages`, `postLoopStages`, and Full `runPar` (`runPar_eq_run`) -/
 

@@ -95,6 +95,15 @@ open IxCC.Incremental.Driver
 /-- info: 'IxCC.Incremental.Codec.decodeLirPlanned_encodeLirPlanned' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Incremental.Codec.decodeLirPlanned_encodeLirPlanned
 
+/-- info: 'IxCC.Incremental.Codec.ctBytesEq_iff_eq' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Incremental.Codec.ctBytesEq_iff_eq
+
+/-- info: 'IxCC.Incremental.BuildDigest.compilerBuildDigest_ne_empty' does not depend on any axioms -/
+#guard_msgs in #print axioms IxCC.Incremental.BuildDigest.compilerBuildDigest_ne_empty
+
+/-- info: 'IxCC.Incremental.BuildDigest.compilerBuildModuleCount_ge_150' does not depend on any axioms -/
+#guard_msgs in #print axioms IxCC.Incremental.BuildDigest.compilerBuildModuleCount_ge_150
+
 /-- info: 'IxCC.Incremental.Codec.unwrapEntryKeyed_wrapEntryKeyed' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Incremental.Codec.unwrapEntryKeyed_wrapEntryKeyed
 

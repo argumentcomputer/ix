@@ -141,9 +141,9 @@ per-iteration `isUnique(arr)` check and optional `idx < arr.size` check, guarded
 def versionAt (G : Func) (h : Label) : Option Func := do
   let n := G.blocks.size
   if h == 0 || h ≥ n then none
-  let doms := G.dominators
-  let preds := G.preds
-  let backSrcs := (preds[h]?.getD []).filter fun b => Lir.Func.dominates doms h b
+  let doms := OptDom.compute G
+  let preds := doms.preds
+  let backSrcs := (preds[h]?.getD []).filter fun b => doms.dominates h b
   if backSrcs.isEmpty then none
   let loopNodes := naturalLoopNodes n preds h backSrcs
   let loopList := (loopNodes.toList.map Prod.fst).mergeSort (· ≤ ·)
@@ -156,7 +156,7 @@ def versionAt (G : Func) (h : Label) : Option Func := do
   let defMap := defBlockMap G
   let above (x : VReg) : Bool :=
     match defMap.get? x with
-    | some db => db != h && Lir.Func.dominates doms db h
+    | some db => db != h && doms.dominates db h
     | none => false
   -- Match header test `br ult/ule .w64 iv, lim -> body, exit`
   let (iv, lim, isStrict) ← match hdr.term with
@@ -183,13 +183,13 @@ def versionAt (G : Func) (h : Label) : Option Func := do
   let sg? : Option SizeGuard := loopList.findSome? fun b =>
     G.blocks[b]?.bind (matchSizeGuard iv rawIdxs arr loopNodes.contains loopBody b)
   -- Every iteration that comes back has executed the guard(s) we eliminate
-  if !backSrcs.all (fun b => Lir.Func.dominates doms ug.blk b) then none
+  if !backSrcs.all (fun b => doms.dominates ug.blk b) then none
   if let some sg := sg? then
-    if !backSrcs.all (fun b => Lir.Func.dominates doms sg.blk b) then none
+    if !backSrcs.all (fun b => doms.dominates sg.blk b) then none
   -- Region dominated by `h` must contain no inner loop
-  let region := (List.range n).filter fun b => Lir.Func.dominates doms h b
+  let region := (List.range n).filter fun b => doms.dominates h b
   if region.length > maxRegionBlocks then none
-  if region.any (fun b => b != h && (preds[b]?.getD []).any fun p => Lir.Func.dominates doms b p) then
+  if region.any (fun b => b != h && (preds[b]?.getD []).any fun p => doms.dominates b p) then
     none
   -- Dedicated preheader `ph` ending in `jump h`
   let outside := ((preds[h]?.getD []).filter fun p => !loopNodes.contains p).eraseDups

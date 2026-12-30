@@ -806,6 +806,11 @@ structure Cx where
   F : Fir.Program
   f : Nat
   jps : List (Fir.JoinId × List Fir.Var)
+  jpsMap : Src.NatMap (List Fir.Var) := .leaf
+
+/-- Build an `O(log J)` lookup table matching `(joinParams c).lookup j` (first match wins). -/
+private def joinParamsMap (jps : List (Fir.JoinId × List Fir.Var)) : Src.NatMap (List Fir.Var) :=
+  jps.foldr (init := .leaf) fun (j, ps) m => m.insert j ps
 
 /-- The uses in one right-hand side bound to `x`. -/
 def rhsUses (cx : Cx) (us : Uses) (x : Fir.Var) : Fir.Rhs → Uses
@@ -825,7 +830,7 @@ def usesCode (cx : Cx) : Fir.Code → Uses → Uses
   | .bind x r k, us => usesCode cx k (rhsUses cx us x r)
   | .jp _ _ _ b k, us => usesCode cx k (usesCode cx b us)
   | .case x alts dflt, us => usesOpt cx dflt (usesAlts cx alts ((x, false) :: us))
-  | .jmp j as, us => addFlows cx.L us cx.f ((cx.jps.lookup j).getD []) as
+  | .jmp j as, us => addFlows cx.L us cx.f (cx.jpsMap.getD j []) as
   | .ret a, us => addUses us (cx.L.retWidth cx.f).isNone [a]
   | .tcall g as, us => addFlows cx.L us g (calleeParams cx.F g) as
   | .trap, us => us
@@ -876,27 +881,80 @@ structure Drop where
   vars : List (Nat × Fir.Var) := []
   rets : List Nat := []
 
+/-- Single-pass `O(|us|)` summary matching `fun x => us.any (·.1 == x) && us.all fun (y, t) => y != x || t`. -/
+private def buildTaggedMap (us : Uses) : Std.HashMap Fir.Var Bool :=
+  us.foldl (init := Std.HashMap.emptyWithCapacity 64) fun m (y, t) =>
+    match m[y]? with
+    | none => m.insert y t
+    | some prev => if prev && !t then m.insert y false else m
+
+private def rawCallersSlice (L : ArrLayout) (funs : Array (Nat × Fir.Fun)) (lo hi : Nat) :
+    Src.NatSet := Id.run do
+  let mut s : Src.NatSet := .leaf
+  for i in [lo:hi] do
+    let (f, fd) := funs[i]!
+    for (x, g) in callBinds fd.body do
+      if (L.varWidth f x).isSome then s := s.insert g
+    if (L.retWidth f).isSome then
+      for g in tcallees fd.body do
+        if g != f then s := s.insert g
+  return s
+
+private def demoteSlice (F : Fir.Program) (L : ArrLayout) (funs : Array (Nat × Fir.Fun))
+    (lo hi : Nat) : List (Nat × Fir.Var) := Id.run do
+  let mut acc : List (Nat × Fir.Var) := []
+  for i in [lo:hi] do
+    let (f, fd) := funs[i]!
+    -- Fast skip: if `f` has no raw variables at all, `dropCode` cannot drop any variable.
+    if (L.vars.get? f).isNone then
+      continue
+    let jps := joinParams fd.body
+    let cx : Cx := { L, F, f, jps, jpsMap := joinParamsMap jps }
+    let us := usesCode cx fd.body []
+    let tmap := buildTaggedMap us
+    let tagged := fun x => tmap.getD x false
+    let xs := dropCode cx tagged fd.body []
+    if !xs.isEmpty then
+      acc := xs.map (f, ·) ++ acc
+  return acc
+
 /-- The functions some call site of which takes the result raw: a call into a raw register, or
 a tail call from another function with a raw result (a self tail call returns the result as
 it is). -/
 def rawCallers (F : Fir.Program) (L : ArrLayout) : Src.NatSet :=
-  F.funs.toList.foldl (init := .leaf) fun s (f, fd) =>
-    let s := (callBinds fd.body).foldl (init := s) fun s (x, g) =>
-      if (L.varWidth f x).isSome then s.insert g else s
-    (tcallees fd.body).foldl (init := s) fun s g =>
-      if g != f && (L.retWidth f).isSome then s.insert g else s
+  let funs := F.funs.toList.toArray
+  let n := funs.size
+  if n < 64 then
+    rawCallersSlice L funs 0 n
+  else
+    let chunks := 16
+    let step := (n + chunks - 1) / chunks
+    let tasks := (List.range chunks).filterMap fun c =>
+      let lo := c * step
+      let hi := min n (lo + step)
+      if lo < hi then some (Task.spawn fun _ => rawCallersSlice L funs lo hi) else none
+    tasks.foldl (init := .leaf) fun acc t =>
+      t.get.toList.foldl (init := acc) fun s (g, _) => s.insert g
 
-/-- One round over every function. -/
+/-- One round over every function (O(|us|) per function + 16-chunk parallel). -/
 def round (F : Fir.Program) (L : ArrLayout) : Drop :=
   let raw := rawCallers F L
   let rets := L.rets.toList.filterMap fun (g, _) =>
     if rawRet L g && !raw.contains g then some g else none
-  F.funs.toList.foldl (init := { rets }) fun d (f, fd) =>
-    let cx : Cx := { L, F, f, jps := joinParams fd.body }
-    let us := usesCode cx fd.body []
-    let tagged := fun x => us.any (·.1 == x) && us.all fun (y, t) => y != x || t
-    let xs := dropCode cx tagged fd.body []
-    { d with vars := xs.map (f, ·) ++ d.vars }
+  let funs := F.funs.toList.toArray
+  let n := funs.size
+  let vars :=
+    if n < 64 then
+      demoteSlice F L funs 0 n
+    else
+      let chunks := 16
+      let step := (n + chunks - 1) / chunks
+      let tasks := (List.range chunks).filterMap fun c =>
+        let lo := c * step
+        let hi := min n (lo + step)
+        if lo < hi then some (Task.spawn fun _ => demoteSlice F L funs lo hi) else none
+      tasks.foldl (init := []) fun acc t => t.get ++ acc
+  { vars, rets }
 
 /-- `L` without the entries of `d`. -/
 def apply (L : ArrLayout) (d : Drop) : ArrLayout :=

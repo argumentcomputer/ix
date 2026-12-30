@@ -1002,4 +1002,240 @@ tools and tests; no compile path reads this way. -/
 def readAll (env : V3.Env) (roots : Array Ixon.Address) : Except String Program := do
   readConsts env (← reach env (Seeds.everything env)) roots
 
+/-! ## Parallel producer fast paths (`reachPar`, `readConstsPar`)
+
+Producer-only parallel variants of `reach` and `readConsts` (preserving bit-exact
+output while parallelizing `decodeRead` per BFS wave and `convRoot`/`expand` per
+independent `Source` via `Task.spawn`). `reach` and `readConsts` remain untouched
+for kernel reducibility and `Compiler.Proof` / `Ring0.Proof`. -/
+
+/-- Level-by-level parallel `reach`: decodes each BFS frontier concurrently across
+CPU cores via `Task.spawn` while keeping the exact same reachability fixpoint,
+validation checks, and canonical address-sorted output as `reach`. -/
+def reachPar (env : V3.Env) (s : Seeds)
+    (maxObjectBytes : Nat := 1024 * 1024) (maxSharing : Nat := V3.sharingLimit) :
+    Except String (Array Read) := do
+  let (eqnIndex, eqnGroups) := eqnsBySubject s.eqns
+  let rec waveLoop (read : AddrMap Read) (parent : AddrMap Ixon.Address)
+      (frontier : Array (Ixon.Address × Bool × Ixon.Address)) :
+      Nat → Except String (AddrMap Read)
+    | 0 =>
+      if frontier.isEmpty then .ok read else .error "src ingress: the walk exceeded its bound"
+    | fuel + 1 => do
+      if frontier.isEmpty then return read
+      -- Deduplicate frontier: keep strongest `proofs` per address, skip already-satisfied records.
+      let mut wantIdx : AddrMap Nat := {}
+      let mut todo : Array (Ixon.Address × Bool × ByteArray × Bool) := #[]
+      let mut parent' := parent
+      for (a, proofs, from_) in frontier do
+        let prev := read[a]?
+        if prev.any (fun r => r.proofs || !proofs) then continue
+        match env.consts[a]? with
+        | none => continue
+        | some bytes =>
+          if !parent'.contains a then parent' := parent'.insert a from_
+          match wantIdx[a]? with
+          | some idx =>
+            let (_, oldProofs, _, isFirst) := todo[idx]!
+            if proofs && !oldProofs then
+              todo := todo.set! idx (a, true, bytes, isFirst)
+          | none =>
+            wantIdx := wantIdx.insert a todo.size
+            todo := todo.push (a, proofs, bytes, prev.isNone)
+      if todo.isEmpty then return read
+      let decodeOne (item : Ixon.Address × Bool × ByteArray × Bool) :
+          Except String (Ixon.Address × V3.Constant × Bool × Bool) := do
+        let (a, proofs, bytes, isFirst) := item
+        let c ← (decodeRead bytes proofs maxObjectBytes maxSharing).mapError fun m =>
+          s!"{m} (record {a}{trail parent' a})"
+        pure (a, c, proofs, isFirst)
+      let decoded : Array (Except String (Ixon.Address × V3.Constant × Bool × Bool)) :=
+        if todo.size < 32 then
+          todo.map decodeOne
+        else
+          let n := todo.size
+          let nChunks := 16
+          let chunkSize := max 1 ((n + nChunks - 1) / nChunks)
+          let tasks := (List.range nChunks).filterMap fun ci =>
+            let lo := ci * chunkSize
+            if lo ≥ n then none
+            else
+              let hi := min n (lo + chunkSize)
+              some (Task.spawn fun _ => Id.run do
+                let mut res := Array.mkEmpty (hi - lo)
+                for i in [lo:hi] do
+                  res := res.push (decodeOne todo[i]!)
+                return res)
+          tasks.foldl (init := Array.mkEmpty n) fun acc t => acc ++ t.get
+      let mut read' := read
+      let mut nextFrontier : Array (Ixon.Address × Bool × Ixon.Address) := #[]
+      for r in decoded do
+        let (a, c, proofs, isFirst) ← r
+        read' := read'.insert a { address := a, constant := c, proofs }
+        for b in edges c proofs do
+          nextFrontier := nextFrontier.push (b, proofs, a)
+        if isFirst then
+          for k in definitionKeys a c do
+            for t in ((eqnIndex[k]?).bind (eqnGroups[·]?)).getD #[] do
+              nextFrontier := nextFrontier.push (t, true, a)
+      waveLoop read' parent' nextFrontier fuel
+  let initFrontier :=
+    s.statement.map (fun a => (a, false, a)) ++ s.proofs.map (fun a => (a, true, a))
+  let readMap ← waveLoop {} {} initFrontier walkFuel
+  return (msort (fun x y => x.address.cmpBytes y.address == .lt) (readMap.toList.map (·.2))).toArray
+
+/-- Convert one contiguous source span `[lo, hi)` of `layout.items` (all sharing `item.src`)
+with its own private `ShareTable`. -/
+private def convertSourceSpan (env : V3.Env) (layout : Layout) (byAddr : AddrMap CId)
+    (isInductive : CId → Bool) (ctorsOf : CId → Array CId) (lo hi : Nat) :
+    Except String (Array ConstEntry × Array CId) := do
+  let mut consts : Array ConstEntry := Array.mkEmpty (hi - lo)
+  let mut byStmt : Array CId := #[]
+  let mut table : ShareTable := {}
+  for id in [lo:hi] do
+    let item := layout.items[id]!
+    let source := layout.sources[item.src]?.getD default
+    let ctx : Ctx := { env, source, byAddr }
+    let runS := fun (rootIdx : UInt64) (e : V3.Expr) (m : ShareTable) =>
+      (convRoot ctx rootIdx depthBudget e).run m
+    let run := fun (rootIdx : UInt64) (e : V3.Expr) (m : ShareTable) => do
+      let (t, m') ← runS rootIdx e m
+      pure (t.expand m'.env, m')
+    let ref := layout.refs[id]?.getD default
+    let addr := layout.addrs[id]?.getD default
+    let (decl, table') ← match item with
+      | .defn d _ rIdx => do
+        let (ty, c0) ← run rIdx d.typ table
+        if d.kind == .thm then
+          if source.proofs then
+            let (val, c1) ← runS (rIdx + 1) d.value c0
+            pure (Decl.thm d.safety d.lvls.toNat ty { entries := c1.entries.toList, root := val },
+              c1)
+          else
+            pure (Decl.thm d.safety d.lvls.toNat ty (Shared.ofTerm Term.unreadProof), c0)
+        else
+          let (val, c1) ← run (rIdx + 1) d.value c0
+          pure (Decl.defn d.kind d.safety d.lvls.toNat ty val, c1)
+      | .recr r _ rIdx => do
+        let (ty, c0) ← run rIdx r.typ table
+        let some ind := majorInductive isInductive r ty
+          | throw s!"src ingress: recursor {addr} has no inductive major"
+        let ctors := ctorsOf ind
+        let mut c1 := c0
+        let mut rules : Array Rule := #[]
+        for h : j in [0:r.rules.size] do
+          let rule := r.rules[j]
+          let some ctor := ctors[j]?
+            | throw s!"src ingress: recursor {addr} has more rules than constructors"
+          let (rhs, c2) ← run (rIdx + 1 + j.toUInt64) rule.rhs c1
+          c1 := c2
+          rules := rules.push { ctor, fields := rule.fields.toNat, rhs }
+        pure (Decl.recr (!r.isUnsafe) r.k r.lvls.toNat r.params.toNat r.motives.toNat
+          r.minors.toNat r.indices.toNat ind rules.toList ty, c1)
+      | .indc ind _ rIdx ctors => do
+        let (ty, c0) ← run rIdx ind.typ table
+        pure (Decl.induct (!ind.isUnsafe) ind.lvls.toNat ind.params.toNat ind.indices.toNat
+          ty ctors.toList, c0)
+      | .ctor c _ rIdx ind => do
+        let (ty, c0) ← run rIdx c.typ table
+        pure (Decl.ctor (!c.isUnsafe) c.lvls.toNat ind c.cidx.toNat c.params.toNat
+          c.fields.toNat ty, c0)
+      | .quot q _ rIdx => do
+        let (ty, c0) ← run rIdx q.typ table
+        pure (Decl.quot q.kind q.lvls.toNat ty, c0)
+      | .axio a _ rIdx => do
+        let (ty, c0) ← run rIdx a.typ table
+        pure (Decl.axio (!a.isUnsafe) a.lvls.toNat ty, c0)
+    table := table'
+    if let .defn d _ _ := item then
+      if d.kind == .thm && !source.proofs then byStmt := byStmt.push id
+    consts := consts.push { ref, addr, decl }
+  return (consts, byStmt)
+
+/-- Parallel per-source `readConsts`: converts independent `Layout.sources` across CPU
+cores via `Task.spawn` (each source resets its `ShareTable` identically to `readConsts`),
+returning a 100% bit-identical `Src.Program`. -/
+def readConstsPar (env : V3.Env) (records : Array Read) (roots : Array Ixon.Address) :
+    Except String Program := do
+  let sorted := msort (fun x y => x.address.cmpBytes y.address == .lt) records.toList
+  let mut layout : Layout := {}
+  let mut projections : Array Ixon.Address := #[]
+  for r in sorted do
+    unless r.constant.bindersComplete do
+      throw s!"src ingress: record {r.address} has incomplete binder-data section"
+    unless r.constant.modesCanonical do
+      throw s!"src ingress: record {r.address} has non-canonical modes"
+    match r.constant.info with
+    | .cPrj _ | .rPrj _ | .iPrj _ | .dPrj _ => projections := projections.push r.address
+    | _ => pure ()
+    layout := layout.add r.address r.constant r.proofs
+  let byAddr := layout.byAddr
+  for address in projections do
+    unless byAddr.contains address do
+      throw s!"src ingress: projection record {address} names no member of a block in the closure"
+  let isInductive := fun (c : CId) => match layout.items[c]? with
+    | some (.indc ..) => true
+    | _ => false
+  let ctorsOf := fun (c : CId) => match layout.items[c]? with
+    | some (.indc _ _ _ ctors) => ctors
+    | _ => #[]
+  -- Group contiguous item spans sharing the same `item.src`
+  let nItems := layout.items.size
+  let mut spans : Array (Nat × Nat) := #[]
+  let mut curStart : Nat := 0
+  let mut curSrc : Option Nat := none
+  for id in [0:nItems] do
+    let s := layout.items[id]!.src
+    match curSrc with
+    | none =>
+      curStart := id
+      curSrc := some s
+    | some s0 =>
+      if s != s0 then
+        spans := spans.push (curStart, id)
+        curStart := id
+        curSrc := some s
+  if curSrc.isSome && curStart < nItems then
+    spans := spans.push (curStart, nItems)
+  let runChunk (loS hiS : Nat) : Except String (Array ConstEntry × Array CId) := do
+    let mut cs : Array ConstEntry := #[]
+    let mut bs : Array CId := #[]
+    for si in [loS:hiS] do
+      let (lo, hi) := spans[si]!
+      let (c1, b1) ← convertSourceSpan env layout byAddr isInductive ctorsOf lo hi
+      cs := cs ++ c1
+      bs := bs ++ b1
+    return (cs, bs)
+  let chunkResults : Array (Except String (Array ConstEntry × Array CId)) :=
+    if spans.size < 64 then
+      #[runChunk 0 spans.size]
+    else
+      let ns := spans.size
+      let nChunks := 16
+      let chunkSize := max 1 ((ns + nChunks - 1) / nChunks)
+      let tasks := (List.range nChunks).filterMap fun ci =>
+        let lo := ci * chunkSize
+        if lo ≥ ns then none
+        else
+          let hi := min ns (lo + chunkSize)
+          some (Task.spawn fun _ => runChunk lo hi)
+      tasks.map Task.get |>.toArray
+  let mut consts : Array ConstEntry := Array.mkEmpty nItems
+  let mut byStatement : NatSet := .leaf
+  for res in chunkResults do
+    let (cs, bs) ← res
+    consts := consts ++ cs
+    for id in bs do
+      byStatement := byStatement.insert id
+  let mut rootIds : Array (Ixon.Address × CId) := #[]
+  for root in roots do
+    match byAddr[root]? with
+    | some c => rootIds := rootIds.push (root, c)
+    | none =>
+      if env.consts.contains root then throw s!"src ingress: root {root} is not in the closure"
+      throw s!"src ingress: root {root} is not a record the artifact stores (a block member \
+        named by its projection address is read through that projection record, which the \
+        artifact must store; `ix compile` stores one for every member and constructor)"
+  return { Program.ofConsts consts.toList with roots := rootIds.toList, byStatement }
+
 end IxCC.Src.Ingress

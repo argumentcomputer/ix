@@ -1,6 +1,7 @@
 import IxCC.Lir.Opt.Check
 import IxCC.Lir.Opt.Unroll
 import IxCC.Lir.WellFormed
+import IxCC.Par.Buckets
 
 /-!
 # Deterministic Speculative-Parallel Execution Framework for `Lir.Opt`
@@ -79,21 +80,8 @@ theorem localSums_withMain (p : Program) (g : FunId) :
 /-! ## LPT-balanced parallel map (`parMapRangeWeighted`) -/
 
 /-- Longest-processing-time-first (LPT) assignment of indices `0 .. n - 1` into
-`w` worker buckets ordered by descending `weight`. Every index `i < n` is placed
-into one bucket so heavy functions spread across distinct workers. -/
-def balanceBuckets (w n : Nat) (weight : Nat → Nat) : Array (Array Nat) :=
-  let ordered : Array (Nat × Nat) :=
-    ((List.range n).toArray.map fun i => (i, weight i)).qsort fun a b =>
-      if a.2 != b.2 then a.2 > b.2 else a.1 < b.1
-  let initBuckets : Array (Array Nat) := Array.replicate w #[]
-  let initLoads : Array Nat := Array.replicate w 0
-  let (buckets, _) := ordered.foldl (init := (initBuckets, initLoads)) fun (bs, loads) (idx, wt) =>
-    let best := (List.range w).foldl (init := 0) fun b j =>
-      if loads[j]?.getD 0 < loads[b]?.getD 0 then j else b
-    let bs' := bs.modify best (·.push idx)
-    let loads' := loads.set! best (loads[best]?.getD 0 + wt)
-    (bs', loads')
-  buckets
+`w` worker buckets ordered by descending `weight` (shared `IxCC.Par.balanceBuckets`). -/
+abbrev balanceBuckets := IxCC.Par.balanceBuckets
 
 /-- Deterministic `workers`-way parallel map over `0 .. n - 1` using LPT-balanced
 worker pools (`Task.spawn`). When `workers ≤ 1` or `n ≤ 1`, runs strictly in-thread
@@ -3181,6 +3169,71 @@ def EvenMapEq (p q : Program) : Prop :=
   ∀ fi idx, callPassesEvenImm p fi idx = callPassesEvenImm q fi idx
 
 theorem evenMapEq_refl (p : Program) : EvenMapEq p p := fun _ _ => rfl
+
+/-- Whether `F` and `G` pass the exact same *set* of `(callee, argIdx)` even-immediate pairs
+(ignoring duplicates introduced when versioning clones a function's blocks). -/
+def funcEvenImmCallsSameSet (F G : Func) : Bool :=
+  let csF := funcEvenImmCalls F
+  let csG := funcEvenImmCalls G
+  csG.all (fun p => csF.any (· == p)) && csF.all (fun p => csG.any (· == p))
+
+theorem evenMapEq_set!_sameSet {p q : Program} (h : EvenMapEq p q) (fi : FunId) {F G : Func}
+    (hqfi : q.funcs[fi]? = some F) (hcalls : funcEvenImmCallsSameSet F G = true) :
+    EvenMapEq p { q with funcs := q.funcs.set! fi G } := by
+  intro f idx
+  rw [h f idx]
+  have hlt : fi < q.funcs.size := (Array.getElem?_eq_some_iff.mp hqfi).1
+  unfold funcEvenImmCallsSameSet at hcalls
+  simp only [Bool.and_eq_true, List.all_eq_true, List.any_eq_true, beq_iff_eq] at hcalls
+  have hFG : funcPassesEvenImm G f idx = funcPassesEvenImm F f idx := by
+    rw [← funcEvenImmCalls_any_eq, ← funcEvenImmCalls_any_eq, Bool.eq_iff_iff]
+    simp only [List.any_eq_true]
+    constructor
+    · rintro ⟨x, hx, hfx⟩
+      obtain ⟨y, hy, rfl⟩ := hcalls.1 x hx
+      exact ⟨y, hy, hfx⟩
+    · rintro ⟨x, hx, hfx⟩
+      obtain ⟨y, hy, rfl⟩ := hcalls.2 x hx
+      exact ⟨y, hy, hfx⟩
+  unfold callPassesEvenImm
+  change q.funcs.any (fun H => funcPassesEvenImm H f idx) =
+    (q.funcs.set! fi G).any (fun H => funcPassesEvenImm H f idx)
+  rw [Bool.eq_iff_iff]
+  simp only [← Array.any_toList, List.any_eq_true, Array.mem_toList_iff]
+  constructor
+  · rintro ⟨H, hH, hp⟩
+    obtain ⟨j, hj, rfl⟩ := Array.mem_iff_getElem.mp hH
+    by_cases hji : j = fi
+    · subst hji
+      have hF' : q.funcs[j] = F := Option.some.inj (by rw [← Array.getElem?_eq_getElem hj]; exact hqfi)
+      refine ⟨G, ?_, by rw [hFG, ← hF']; exact hp⟩
+      have hget : (q.funcs.set! j G)[j]? = some G := by
+        rw [Array.set!_eq_setIfInBounds, Array.getElem?_setIfInBounds]; simp [hlt]
+      exact Array.mem_of_getElem? hget
+    · refine ⟨q.funcs[j], ?_, hp⟩
+      have hget : (q.funcs.set! fi G)[j]? = some q.funcs[j] := by
+        rw [Array.set!_eq_setIfInBounds, Array.getElem?_setIfInBounds]
+        simp only [Ne.symm hji, ↓reduceIte]
+        exact Array.getElem?_eq_getElem hj
+      exact Array.mem_of_getElem? hget
+  · rintro ⟨H, hH, hp⟩
+    obtain ⟨j, hj, rfl⟩ := Array.mem_iff_getElem.mp hH
+    have hj' : j < q.funcs.size := by simpa [Array.set!_eq_setIfInBounds] using hj
+    by_cases hji : j = fi
+    · subst hji
+      have hG' : (q.funcs.set! j G)[j] = G := by
+        have hget : (q.funcs.set! j G)[j]? = some G := by
+          rw [Array.set!_eq_setIfInBounds, Array.getElem?_setIfInBounds]; simp [hlt]
+        exact Option.some.inj (by rw [← Array.getElem?_eq_getElem hj]; exact hget)
+      refine ⟨F, Array.mem_of_getElem? hqfi, ?_⟩
+      rw [hG'] at hp; rw [← hFG]; exact hp
+    · have hget : (q.funcs.set! fi G)[j] = q.funcs[j] := by
+        have h1 : (q.funcs.set! fi G)[j]? = q.funcs[j]? := by
+          rw [Array.set!_eq_setIfInBounds, Array.getElem?_setIfInBounds]; simp [Ne.symm hji]
+        rw [Array.getElem?_eq_getElem hj, Array.getElem?_eq_getElem hj'] at h1
+        exact Option.some.inj h1
+      rw [hget] at hp
+      exact ⟨q.funcs[j], Array.mem_of_getElem? (Array.getElem?_eq_getElem hj'), hp⟩
 
 theorem evenMapEq_set! {p q : Program} (h : EvenMapEq p q) (fi : FunId) {F G : Func}
     (hqfi : q.funcs[fi]? = some F) (hcalls : funcEvenImmCalls G = funcEvenImmCalls F) :

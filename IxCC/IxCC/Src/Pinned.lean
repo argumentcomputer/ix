@@ -537,15 +537,21 @@ def wordAt? (pins : Pins) (a : Ixon.Address) : Option (Width × WordOp) :=
 /-! ## Resolving and checking the pinned identities -/
 
 /-- Resolve the pinned constants present in a program, against its pins
-(which it keeps). -/
+(which it keeps). Uses a single `O(p.size)` pass to index addresses instead of
+24 linear scans. -/
 def known (p : Program) : Known :=
   let pins := p.known.pins
-  let at_ := fun (pin : Option Nat) => pin.bind fun n => p.lookup (addrOfNat n)
+  let idx : Std.HashMap Ixon.Address CId :=
+    (List.range p.size).foldl (init := Std.HashMap.emptyWithCapacity p.size) fun m c =>
+      match p.entry? c with
+      | some e => if m.contains e.addr then m else m.insert e.addr c
+      | none => m
+  let at_ := fun (pin : Option Nat) => pin.bind fun n => idx[addrOfNat n]?
   { nat := at_ pins.nat, natZero := at_ pins.natZero, natSucc := at_ pins.natSucc
     natRec := at_ pins.natRec, bool := at_ pins.bool, boolTrue := at_ pins.boolTrue
     boolFalse := at_ pins.boolFalse, eq := at_ pins.eq, decIsFalse := at_ pins.decIsFalse
     decIsTrue := at_ pins.decIsTrue
-    wordCtors := pins.wordCtors.filterMap fun (w, n) => (p.lookup (addrOfNat n)).map (w, ·)
+    wordCtors := pins.wordCtors.filterMap fun (w, n) => idx[addrOfNat n]?.map (w, ·)
     bitVecOfFin := at_ pins.bitVecOfFin, finMk := at_ pins.finMk
     arrayMk := at_ pins.arrayMk, listNil := at_ pins.listNil, listCons := at_ pins.listCons
     prodMk := at_ pins.prodMk, uint64 := at_ (pins.wordTypes.lookup .w64)
@@ -612,6 +618,13 @@ def limbAt? (pins : LimbPins) (a : Ixon.Address) : Option LimbOp :=
 
 /-- Resolve all pinned limb primitives present in program `p`. -/
 def resolveLimbPins (p : Program) (pins : LimbPins) : List (CId × LimbOp) :=
-  pins.ops.filterMap fun (op, n) => (p.lookup (addrOfNat n)).map (·, op)
+  if pins.ops.isEmpty then []
+  else
+    let idx : Std.HashMap Ixon.Address CId :=
+      (List.range p.size).foldl (init := Std.HashMap.emptyWithCapacity p.size) fun m c =>
+        match p.entry? c with
+        | some e => if m.contains e.addr then m else m.insert e.addr c
+        | none => m
+    pins.ops.filterMap fun (op, n) => idx[addrOfNat n]?.map (·, op)
 
 end IxCC.Src.Pinned

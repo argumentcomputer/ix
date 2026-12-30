@@ -2141,6 +2141,33 @@ theorem decodeLirPlanned_encodeLirPlanned (a : LirPlannedArtifact)
     decodeLirPlanned (encodeLirPlanned a) = some a :=
   decodeExact_of_reads (getLirPlanned_reads a hfit)
 
+/-- Codec for `Option Lir.Func` (used by `.lirVerOddFn`: `none` = did not simplify,
+`some G` = simplified and transformed). -/
+def optLirFuncFits (o : Option Lir.Func) : Bool := optFits lirFuncFits o
+
+def encodeOptLirFunc (o : Option Lir.Func) : ByteArray := enc (putOption putLirFunc) o
+def decodeOptLirFunc (bs : ByteArray) : Option (Option Lir.Func) :=
+  decodeExact (getOption getLirFunc) bs
+
+theorem decodeOptLirFunc_encodeOptLirFunc (o : Option Lir.Func) (hfit : optLirFuncFits o = true) :
+    decodeOptLirFunc (encodeOptLirFunc o) = some o :=
+  decodeExact_of_reads <| getOption_reads appends_putLirFunc o fun f hf => by
+    subst hf; exact getLirFunc_reads f (by simpa [optLirFuncFits, optFits] using hfit)
+
+/-- Codec for `Bool × Lir.Func` (used by single-step cached passes `.lirInlHelp`, `.lirIfConv`,
+`.lirInlSelf`: `(changed, func)`). -/
+def boolLirFuncFits (x : Bool × Lir.Func) : Bool := lirFuncFits x.2
+
+def encodeBoolLirFunc (x : Bool × Lir.Func) : ByteArray := enc (putPair putBool putLirFunc) x
+def decodeBoolLirFunc (bs : ByteArray) : Option (Bool × Lir.Func) :=
+  decodeExact (getPair getBool getLirFunc) bs
+
+theorem decodeBoolLirFunc_encodeBoolLirFunc (x : Bool × Lir.Func)
+    (hfit : boolLirFuncFits x = true) :
+    decodeBoolLirFunc (encodeBoolLirFunc x) = some x :=
+  decodeExact_of_reads <|
+    getPair_reads appends_putBool appends_putLirFunc x (getBool_reads x.1) (getLirFunc_reads x.2 hfit)
+
 /-! ## Self-Validating `B2M16` / `HMAC-B2M16` On-Disk Entry Envelope (v2) -/
 
 /-- Schema version tag bound into every cache key and on-disk envelope header.
@@ -2189,6 +2216,13 @@ inductive ArtifactKind where
   | xvAllocStack
   | backendFunc
   | anfConst
+  | lirVerOddFn
+  | lirInlHelp
+  | lirVerOdd
+  | lirIfConv
+  | lirInlSelf
+  | lirUnroll
+  | lirSinkLoad
   deriving DecidableEq, BEq, Repr, Inhabited
 
 namespace ArtifactKind
@@ -2206,6 +2240,13 @@ def toUInt8 : ArtifactKind → UInt8
   | .xvAllocStack => 10
   | .backendFunc => 11
   | .anfConst => 12
+  | .lirVerOddFn => 13
+  | .lirInlHelp => 14
+  | .lirVerOdd => 15
+  | .lirIfConv => 16
+  | .lirInlSelf => 17
+  | .lirUnroll => 18
+  | .lirSinkLoad => 19
 
 def ofUInt8? : UInt8 → Option ArtifactKind
   | 1 => some .lirLocal
@@ -2220,6 +2261,13 @@ def ofUInt8? : UInt8 → Option ArtifactKind
   | 10 => some .xvAllocStack
   | 11 => some .backendFunc
   | 12 => some .anfConst
+  | 13 => some .lirVerOddFn
+  | 14 => some .lirInlHelp
+  | 15 => some .lirVerOdd
+  | 16 => some .lirIfConv
+  | 17 => some .lirInlSelf
+  | 18 => some .lirUnroll
+  | 19 => some .lirSinkLoad
   | _ => none
 
 theorem ofUInt8?_toUInt8 (k : ArtifactKind) : ofUInt8? k.toUInt8 = some k := by
@@ -2244,6 +2292,13 @@ def dirName : ArtifactKind → String
   | .xvAllocStack => "xv-alloc-stack"
   | .backendFunc => "backend-func"
   | .anfConst => "anf-const"
+  | .lirVerOddFn => "lir-ver-odd-fn"
+  | .lirInlHelp => "lir-inl-help"
+  | .lirVerOdd => "lir-ver-odd"
+  | .lirIfConv => "lir-if-conv"
+  | .lirInlSelf => "lir-inl-self"
+  | .lirUnroll => "lir-unroll"
+  | .lirSinkLoad => "lir-sink-load"
 
 def domainTag : ArtifactKind → String
   | .lirLocal => "ixcc/inc/v2/lir-local"
@@ -2258,6 +2313,13 @@ def domainTag : ArtifactKind → String
   | .xvAllocStack => "ixcc/inc/v2/xv-alloc-stack"
   | .backendFunc => "ixcc/inc/v2/backend-func"
   | .anfConst => "ixcc/inc/v2/anf-const"
+  | .lirVerOddFn => "ixcc/inc/v2/lir-ver-odd-fn"
+  | .lirInlHelp => "ixcc/inc/v2/lir-inl-help"
+  | .lirVerOdd => "ixcc/inc/v2/lir-ver-odd"
+  | .lirIfConv => "ixcc/inc/v2/lir-if-conv"
+  | .lirInlSelf => "ixcc/inc/v2/lir-inl-self"
+  | .lirUnroll => "ixcc/inc/v2/lir-unroll"
+  | .lirSinkLoad => "ixcc/inc/v2/lir-sink-load"
 
 end ArtifactKind
 
@@ -2308,9 +2370,80 @@ theorem wrapEntry_size (kind : ArtifactKind) (key : Digest64) (payload : ByteArr
     (wrapEntry kind key payload).size = envelopeHeaderSize + payload.size :=
   wrapEntryKeyed_size none kind key payload
 
+/-- Constant-time byte-slice equality over two `ByteArray`s: XOR-OR accumulates across
+every byte index without data-dependent early exits on mismatch (`P2-3`). -/
+def ctBytesEqAux (a b : ByteArray) :
+    (i : Nat) → i ≤ a.size → i ≤ b.size → UInt8 → Bool
+  | 0, _, _, acc => acc == 0
+  | k + 1, h₁, h₂, acc =>
+      let diff := a[k]'(by omega) ^^^ b[k]'(by omega)
+      ctBytesEqAux a b k (by omega) (by omega) (acc ||| diff)
+
+/-- Constant-time equality on `ByteArray`s (returns `false` immediately only on length
+mismatch; compares all bytes unconditionally when lengths match). -/
+def ctBytesEq (a b : ByteArray) : Bool :=
+  if h : a.size = b.size then
+    ctBytesEqAux a b a.size (Nat.le_refl _) (by omega) 0
+  else false
+
+private theorem uint8_or_eq_zero_iff (x y : UInt8) : (x ||| y) = 0 ↔ x = 0 ∧ y = 0 := by
+  rw [← UInt8.toBitVec_inj, ← UInt8.toBitVec_inj, ← UInt8.toBitVec_inj,
+      UInt8.toBitVec_or, UInt8.toBitVec_zero]
+  exact BitVec.or_eq_zero_iff
+
+private theorem uint8_xor_eq_zero_iff (x y : UInt8) : (x ^^^ y) = 0 ↔ x = y := by
+  rw [← UInt8.toBitVec_inj, ← UInt8.toBitVec_inj,
+      UInt8.toBitVec_xor, UInt8.toBitVec_zero]
+  exact BitVec.xor_eq_zero_iff
+
+private theorem ctBytesEqAux_eq_true (a b : ByteArray) :
+    ∀ (i : Nat) (h₁ : i ≤ a.size) (h₂ : i ≤ b.size) (acc : UInt8),
+      ctBytesEqAux a b i h₁ h₂ acc = true ↔
+        acc = 0 ∧ ∀ (j : Nat) (hj : j < i), a[j]'(by omega) = b[j]'(by omega)
+  | 0, _, _, acc => by
+      simp [ctBytesEqAux]
+  | k + 1, h₁, h₂, acc => by
+      unfold ctBytesEqAux
+      rw [ctBytesEqAux_eq_true a b k (by omega) (by omega)]
+      rw [uint8_or_eq_zero_iff, uint8_xor_eq_zero_iff]
+      constructor
+      · rintro ⟨⟨hacc, hk⟩, hlt⟩
+        refine ⟨hacc, fun j hj => ?_⟩
+        by_cases hjk : j < k
+        · exact hlt j hjk
+        · have hjeq : j = k := by omega
+          subst hjeq
+          exact hk
+      · rintro ⟨hacc, hall⟩
+        exact ⟨⟨hacc, hall k (Nat.lt_succ_self k)⟩, fun j hj => hall j (Nat.lt_succ_of_lt hj)⟩
+
+/-- Exact logical equivalence between constant-time `ctBytesEq` and propositional `ByteArray`
+equality. -/
+theorem ctBytesEq_iff_eq (a b : ByteArray) : ctBytesEq a b = true ↔ a = b := by
+  unfold ctBytesEq
+  by_cases hsz : a.size = b.size
+  · simp only [hsz, ↓reduceDIte]
+    rw [ctBytesEqAux_eq_true]
+    constructor
+    · rintro ⟨_, hall⟩
+      cases a with | mk ad =>
+      cases b with | mk bd =>
+      congr 1
+      exact Array.ext hsz (fun i hi1 hi2 => hall i hi2)
+    · intro heq
+      subst heq
+      exact ⟨rfl, fun _ _ => rfl⟩
+  · simp only [hsz, ↓reduceDIte, Bool.false_eq_true, false_iff]
+    intro heq
+    exact hsz (congrArg ByteArray.size heq)
+
+theorem ctBytesEq_self (a : ByteArray) : ctBytesEq a a = true :=
+  (ctBytesEq_iff_eq a a).mpr rfl
+
 /-- Verify and unwrap an on-disk cache entry against expected `(macKey?, kind, key)`.
 Rejects fail-closed (`none`) on truncation, `payloadLen ≥ 2^64`, trailing bytes, wrong
-magic/schema/kind/authMode, wrong embedded 64-byte key, or any bit flip in header or payload. -/
+magic/schema/kind/authMode, wrong embedded 64-byte key, or any bit flip in header or payload.
+Compares the 64-byte authentication tag in constant time (`ctBytesEq`, `P2-3`). -/
 def unwrapEntryKeyed (macKey? : Option ByteArray) (expectedKind : ArtifactKind)
     (expectedKey : Digest64) (raw : ByteArray) : Option ByteArray :=
   if raw.size < envelopeHeaderSize then none
@@ -2324,7 +2457,7 @@ def unwrapEntryKeyed (macKey? : Option ByteArray) (expectedKind : ArtifactKind)
         let storedTag := raw.extract 86 150
         let payload := raw.extract 150 raw.size
         let computedTag := entryTag macKey? expectedPfx payload
-        if storedTag == computedTag then some payload else none
+        if ctBytesEq storedTag computedTag then some payload else none
 
 /-- Unkeyed `B2M16` unwrapper (`macKey? = none`). -/
 def unwrapEntry (expectedKind : ArtifactKind) (expectedKey : Digest64) (raw : ByteArray) :
@@ -2375,12 +2508,12 @@ theorem unwrapEntryKeyed_wrapEntryKeyed (macKey? : Option ByteArray) (kind : Art
     rw [htot, ← h150]
     exact extract_suffix (pfx ++ tag) payload
   change (if (pfx ++ tag ++ payload).extract 0 86 != pfx then none
-          else if (pfx ++ tag ++ payload).extract 86 150 ==
-              entryTag macKey? pfx ((pfx ++ tag ++ payload).extract 150 (pfx ++ tag ++ payload).size)
+          else if ctBytesEq ((pfx ++ tag ++ payload).extract 86 150)
+              (entryTag macKey? pfx ((pfx ++ tag ++ payload).extract 150 (pfx ++ tag ++ payload).size))
           then some ((pfx ++ tag ++ payload).extract 150 (pfx ++ tag ++ payload).size)
           else none) = some payload
   rw [h1, h2, h3]
-  have htagEq : (tag == entryTag macKey? pfx payload) = true := beq_self_eq_true _
+  have htagEq : ctBytesEq tag (entryTag macKey? pfx payload) = true := ctBytesEq_self tag
   simp only [bne_self_eq_false, Bool.false_eq_true, ↓reduceIte, htagEq]
 
 /-- **Unkeyed envelope round-trip theorem**. -/

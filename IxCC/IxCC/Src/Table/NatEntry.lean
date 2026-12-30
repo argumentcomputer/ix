@@ -112,4 +112,63 @@ def natEntryOp? (p : Program) (c thm : CId) : Option Lam.Prim :=
       (natEntryEqnType p op c).any fun e => ty.nodesLe maxTermNodes && ty.eqv e
   | _ => none
 
+/-- Indexed `natEntryEqnType` using prebuilt `AddrMap` (`O(1)` primitive lookup instead of
+`O(p.size)` linear `Program.lookup`). -/
+def natEntryEqnTypeIdx (p : Program) (index : AddrMap CId) (op : Lam.Prim) (c : CId) : Option Term := do
+  let natT : Term := .const (← p.known.nat) []
+  let eqC ← p.known.eq
+  let resT ← natEntryResultType p op
+  let primC ← (p.known.pins.prim? (← natEntryPrimOp? op)).bind fun n =>
+    index.get? (Pinned.addrOfNat n)
+  let eqn := fun (lhs rhs : Term) => app2E (appE (.const eqC [.succ .zero]) resT) lhs rhs
+  let cT : Term := .const c []
+  let pT : Term := .const primC []
+  match op with
+  | .natPred => pure (.pi {} natT (eqn (appE cT (.var 0)) (appE pT (.var 0))))
+  | .natBlt =>
+    let succT : Term := .const (← p.known.natSucc) []
+    pure (.pi {} natT (.pi {} natT
+      (eqn (app2E cT (.var 1) (.var 0)) (app2E pT (appE succT (.var 1)) (.var 0)))))
+  | _ =>
+    pure (.pi {} natT (.pi {} natT
+      (eqn (app2E cT (.var 1) (.var 0)) (app2E pT (.var 1) (.var 0)))))
+
+/-- Indexed `natEntryOp?` using prebuilt `AddrMap` and checking `ty.nodesLe maxTermNodes` once. -/
+def natEntryOpIdx? (p : Program) (index : AddrMap CId) (c thm : CId) : Option Lam.Prim :=
+  match p.decl? thm with
+  | some (.thm _ _ ty _) =>
+    if !ty.nodesLe maxTermNodes then none
+    else
+      natEntryOps.find? fun op =>
+        (natEntryEqnTypeIdx p index op c).any fun e => ty.eqv e
+  | _ => none
+
+/-- Indexed and `RefsCache`-threaded `checkNatEntry`: identical verdict to `checkNatEntry`
+while sharing `declRefs` work across all library entry candidates via `checkAxiomClosureC`. -/
+def checkNatEntryC (p : Program) (index : AddrMap CId) (cache : RefsCache)
+    (op : Lam.Prim) (c thm : CId) : Except String Unit × RefsCache :=
+  match natEntryEqnTypeIdx p index op c with
+  | none => (.error s!"natlib: {op.name}: the program lacks a pinned constant of the canonical equation", cache)
+  | some expected =>
+    match natEntryFnType p op with
+    | none => (.error s!"natlib: {op.name}: the program lacks a pinned constant of the entry's type", cache)
+    | some fnTy =>
+      match p.decl? c with
+      | some (.defn .defn .safe 0 cty _) =>
+        if !(cty.nodesLe maxTermNodes && cty.eqv fnTy) then
+          (.error s!"natlib: {op.name}: the entry does not have the primitive's type", cache)
+        else
+          match p.decl? thm with
+          | some (.thm .safe 0 ty _) =>
+            if p.byStatement.contains thm then
+              (.error s!"natlib: {op.name}: the equation was read by its statement without its proof", cache)
+            else if !ty.nodesLe maxTermNodes then
+              (.error s!"natlib: {op.name}: the equation exceeds the node budget", cache)
+            else if !ty.eqv expected then
+              (.error s!"natlib: {op.name}: the theorem does not state the entry's canonical equation", cache)
+            else
+              checkAxiomClosureC p cache thm
+          | _ => (.error s!"natlib: {op.name}: the equation is not a safe level-monomorphic theorem", cache)
+      | _ => (.error s!"natlib: {op.name}: the entry is not a safe level-monomorphic definition", cache)
+
 end IxCC.Src.Table

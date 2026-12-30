@@ -76,6 +76,24 @@ inductive FieldTag where
   | natPack
   deriving BEq, Inhabited
 
+private def elemKindHash : ElemKind → UInt64
+  | .boxed => 1
+  | .packed .w8 => 2
+  | .packed .w16 => 3
+  | .packed .w32 => 4
+  | .packed .w64 => 5
+
+private def hashFieldTag : FieldTag → UInt64
+  | .other => 11
+  | .arr k => mixHash 13 (elemKindHash k)
+  | .arrNested k => mixHash 17 (elemKindHash k)
+  | .data d => mixHash 19 (hash d)
+  | .enum => 23
+  | .nat => 29
+  | .natPack => 31
+
+instance : Hashable FieldTag := ⟨hashFieldTag⟩
+
 /-- Dynamic data entry specialized by `(ctorKey, fieldTags)` (for single-ctor structs and
 `autoOptions` single-payload sum types). -/
 structure DynData where
@@ -191,6 +209,18 @@ def addCtor (ind : Src.CId) (k : Key.CtorKey) (arity : Nat) : List Group → Lis
       (if g.ctors.any (·.1 == k) then g else { g with ctors := g.ctors ++ [(k, arity)] }) :: rest
     else g :: addCtor ind k arity rest
 
+/-- How a constructor is typed. -/
+inductive Kind where
+  | clo
+  | enum (ind : Src.CId)
+  | data (d ci : Nat)
+  | listNil
+  | listCons
+  | autoStruct (arity : Nat)
+  | autoOptNone (gi : Nat)
+  | autoOptSome (gi : Nat) (nulls : List Key.CtorKey) (arity : Nat)
+  | other
+
 /-- The enumerations and data entries of a program. -/
 structure Tables where
   enums : List (Src.CId × List Key.CtorKey) := []
@@ -211,6 +241,11 @@ structure Tables where
   maxDynDatas : Nat := 512
   natPackTags : Bool := false
   seedDynLen : Nat := 0
+  /-- Precomputed `O(1)` lookup caches built once by `tables`. -/
+  datasArr : Array Group := #[]
+  autoOptionsArr : Array (List Key.CtorKey × Key.CtorKey × Nat) := #[]
+  classifySrc : Std.HashMap Nat Kind := {}
+  boolEnumCache : Option Src.CId := none
   deriving Inhabited
 
 def listShapeIdx (e : Shape) : Nat :=
@@ -332,17 +367,62 @@ def tables (P : Program) (cfg : Config) : Tables :=
   let staticGroups := groups0 ++ restAutoGroups
   let enums := (staticGroups.filter fun g => g.ctors.all (·.2 == 0)).map fun g => (g.ind, g.ctors.map (·.1))
   let datas := staticGroups.filter fun g => !g.ctors.all (·.2 == 0)
-  { enums
-    datas
-    listBase := if listC.isSome then some datas.length else none
-    listNil := listNilK
-    listCons := listConsK
-    autoStructs
-    autoOptions
-    narrow := cfg.narrow
-    maxDynDatas := cfg.maxDynDatas
-    natPackTags := cfg.natPackTags
-    seedDynLen := cfg.seedDynDatas.length }
+  let boolEnumCache : Option Src.CId :=
+    match P.known.boolTrue, P.known.boolFalse with
+    | some tt, some ff =>
+      (enums.find? fun e => e.2.contains tt && e.2.contains ff).map (·.1)
+    | _, _ => none
+  let t0 : Tables :=
+    { enums
+      datas
+      listBase := if listC.isSome then some datas.length else none
+      listNil := listNilK
+      listCons := listConsK
+      autoStructs
+      autoOptions
+      narrow := cfg.narrow
+      maxDynDatas := cfg.maxDynDatas
+      natPackTags := cfg.natPackTags
+      seedDynLen := cfg.seedDynDatas.length
+      datasArr := datas.toArray
+      autoOptionsArr := autoOptions.toArray
+      boolEnumCache }
+  -- Populate O(1) `classifySrc` map for every `.src c` constructor in `P.ctors`
+  let rec keyIdxLocal (k : Key.CtorKey) : List (Key.CtorKey × Nat) → Nat → Option Nat
+    | [], _ => none
+    | e :: rest, i => if e.1 == k then some i else keyIdxLocal k rest (i + 1)
+  let rec findDataLocal (k : Key.CtorKey) : List Group → Nat → Option (Nat × Nat)
+    | [], _ => none
+    | g :: rest, d =>
+      match keyIdxLocal k g.ctors 0 with
+      | some ci => some (d, ci)
+      | none => findDataLocal k rest (d + 1)
+  let rec findAutoOptLocal (k : Key.CtorKey) :
+      List (List Key.CtorKey × Key.CtorKey × Nat) → Nat → Option Kind
+    | [], _ => none
+    | (nulls, someK, ar) :: rest, gi =>
+      if nulls.contains k then some (.autoOptNone gi)
+      else if someK == k then some (.autoOptSome gi nulls ar)
+      else findAutoOptLocal k rest (gi + 1)
+  let classifySrc := P.ctors.foldl (init := Std.HashMap.emptyWithCapacity (P.ctors.length * 2))
+    fun m r =>
+      match r.key with
+      | .src c =>
+        let kind : Kind :=
+          if listNilK == some r.key then .listNil
+          else if listConsK == some r.key then .listCons
+          else match enums.find? fun e => e.2.contains r.key with
+            | some e => .enum e.1
+            | none => match findDataLocal r.key datas 0 with
+              | some (d, ci) => .data d ci
+              | none => match findAutoOptLocal r.key autoOptions 0 with
+                | some kind => kind
+                | none => match autoStructs.find? (·.1 == r.key) with
+                  | some (_, ar) => .autoStruct ar
+                  | none => .other
+        m.insert c kind
+      | _ => m
+  { t0 with classifySrc }
 
 def keyIndex (k : Key.CtorKey) : List (Key.CtorKey × Nat) → Nat → Option Nat
   | [], _ => none
@@ -355,18 +435,6 @@ def findData (k : Key.CtorKey) : List Group → Nat → Option (Nat × Nat)
     | some ci => some (d, ci)
     | none => findData k rest (d + 1)
 
-/-- How a constructor is typed. -/
-inductive Kind where
-  | clo
-  | enum (ind : Src.CId)
-  | data (d ci : Nat)
-  | listNil
-  | listCons
-  | autoStruct (arity : Nat)
-  | autoOptNone (gi : Nat)
-  | autoOptSome (gi : Nat) (nulls : List Key.CtorKey) (arity : Nat)
-  | other
-
 def findAutoOpt (k : Key.CtorKey) :
     List (List Key.CtorKey × Key.CtorKey × Nat) → Nat → Option Kind
   | [], _ => none
@@ -378,22 +446,25 @@ def findAutoOpt (k : Key.CtorKey) :
 def classify (t : Tables) (k : Key.CtorKey) : Kind :=
   match k with
   | .clo _ _ => .clo
-  | .src _ =>
-    if t.listNil == some k then .listNil
-    else if t.listCons == some k then .listCons
-    else
-      match t.enums.find? fun e => e.2.contains k with
-      | some e => .enum e.1
-      | none =>
-        match findData k t.datas 0 with
-        | some (d, ci) => .data d ci
+  | .src c =>
+    match t.classifySrc[c]? with
+    | some kind => kind
+    | none =>
+      if t.listNil == some k then .listNil
+      else if t.listCons == some k then .listCons
+      else
+        match t.enums.find? fun e => e.2.contains k with
+        | some e => .enum e.1
         | none =>
-          match findAutoOpt k t.autoOptions 0 with
-          | some kind => kind
+          match findData k t.datas 0 with
+          | some (d, ci) => .data d ci
           | none =>
-            match t.autoStructs.find? (·.1 == k) with
-            | some (_, ar) => .autoStruct ar
-            | none => .other
+            match findAutoOpt k t.autoOptions 0 with
+            | some kind => kind
+            | none =>
+              match t.autoStructs.find? (·.1 == k) with
+              | some (_, ar) => .autoStruct ar
+              | none => .other
   | .arr => .other
 
 /-! ## The analysis state -/
@@ -404,11 +475,46 @@ structure St where
   params : Src.NatMap (List (Option Shape)) := .leaf
   rets : Src.NatMap Shape := .leaf
   /-- `fields[d][ci][i]`: field `i` of constructor `ci` of data entry `d`. -/
-  fields : List (List (List (Option Shape))) := []
+  fields : Array (Array (List (Option Shape))) := #[]
   /-- Dynamic array-kind-specialized single-ctor entries (`d = dynBase t + idx`). -/
-  dynDatas : List DynData := []
+  dynDatas : Array DynData := #[]
+  /-- `O(1)` lookup `(srcCId, sig) ↦ first idx` for `.src c` dynamic entries. -/
+  dynSrcIndex : Std.HashMap (Nat × List FieldTag) Nat := {}
+  /-- Per-constructor ascending index list `srcCId ↦ #[idx, ...]` for fast `findLub`/`findMatchingDyn`. -/
+  dynSrcByKey : Std.HashMap Nat (Array Nat) := {}
   changed : Bool := false
+  /-- Per-`funPass` dirty-worklist event logs (cleared before each `funPass` in `loop`). -/
+  chParams : Array FunId := #[]
+  chRets : Array FunId := #[]
+  chFields : Array Nat := #[]
+  chDynKeys : Array Key.CtorKey := #[]
   deriving Inhabited
+
+private def St.pushDyn (st : St) (dd : DynData) : St :=
+  let idx := st.dynDatas.size
+  let dynDatas := st.dynDatas.push dd
+  let chDynKeys := st.chDynKeys.push dd.key
+  match dd.key with
+  | .src c =>
+    let dynSrcIndex :=
+      if st.dynSrcIndex.contains (c, dd.sig) then st.dynSrcIndex
+      else st.dynSrcIndex.insert (c, dd.sig) idx
+    let cur := st.dynSrcByKey.getD c #[]
+    let dynSrcByKey := st.dynSrcByKey.insert c (cur.push idx)
+    { st with dynDatas, dynSrcIndex, dynSrcByKey, chDynKeys }
+  | _ => { st with dynDatas, chDynKeys }
+
+private def initDynState (seedDynDatas : List DynData) :
+    Array DynData × Std.HashMap (Nat × List FieldTag) Nat × Std.HashMap Nat (Array Nat) :=
+  seedDynDatas.foldl (init := (#[], {}, {})) fun (arr, idxMap, byKey) dd =>
+    let idx := arr.size
+    let arr' := arr.push dd
+    match dd.key with
+    | .src c =>
+      let idxMap' := if idxMap.contains (c, dd.sig) then idxMap else idxMap.insert (c, dd.sig) idx
+      let byKey' := byKey.insert c ((byKey.getD c #[]).push idx)
+      (arr', idxMap', byKey')
+    | _ => (arr', idxMap, byKey)
 
 def St.touch (st : St) (ch : Bool) : St := if ch then { st with changed := true } else st
 
@@ -416,6 +522,7 @@ def St.touch (st : St) (ch : Bool) : St := if ch then { st with changed := true 
 structure W where
   vm : Src.NatMap Shape
   st : St
+  vmChanged : Bool := false
 
 /-- What is fixed during the walk of one function. -/
 structure Cx where
@@ -436,7 +543,7 @@ def updAt {α : Type} : List α → Nat → (α → α) → List α
   | a :: as, 0, f => f a :: as
   | a :: as, i + 1, f => a :: updAt as i f
 
-def optGroupOf (t : Tables) (dynDatas : List DynData) (d : Nat) : Option Nat :=
+def optGroupOf (t : Tables) (dynDatas : Array DynData) (d : Nat) : Option Nat :=
   let db := dynBase t
   if db ≤ d then (dynDatas[d - db]?).bind (·.optGroup?) else none
 
@@ -446,7 +553,7 @@ at most the other's. Two entries of one constructor that meet at a binder hold v
 arrays whose packed widths differ there differ only in the element range seen so far (an array
 filled with `0` is bytes, the limb array it meets is words); taking the wider entry keeps the
 struct instead of losing it to `any`, which no later round recovers. -/
-private def fieldTagsMoreSpecificFuel (t : Tables) (dynDatas : List DynData) :
+private def fieldTagsMoreSpecificFuel (t : Tables) (dynDatas : Array DynData) :
     Nat → List FieldTag → List FieldTag → Bool
   | _, [], [] => true
   | fuel, t1 :: r1, t2 :: r2 =>
@@ -475,14 +582,16 @@ private def fieldTagsMoreSpecificFuel (t : Tables) (dynDatas : List DynData) :
     ok && fieldTagsMoreSpecificFuel t dynDatas fuel r1 r2
   | _, _, _ => false
 
-private def fieldTagsMoreSpecific (t : Tables) (dynDatas : List DynData)
+private def fieldTagsMoreSpecific (t : Tables) (dynDatas : Array DynData)
     (s1 s2 : List FieldTag) : Bool :=
   fieldTagsMoreSpecificFuel t dynDatas (if t.natPackTags then 6 else 0) s1 s2
 
 /-- If `d1` and `d2` are `DynData` entries of the same constructor where one subsumes the other
 (`fieldTagsMoreSpecific`), or (when `t.natPackTags` is enabled) another existing entry of the
-same constructor subsumes both, return the subsuming index. -/
-def dynMoreSpecific (t : Tables) (dynDatas : List DynData) (d1 d2 : Nat) : Option Nat :=
+same constructor subsumes both, return the subsuming index. Uses `dynSrcByKey` for `O(#key)`
+instead of `O(dynDatas.size)` LUB search while preserving exact ascending-index order. -/
+def dynMoreSpecific (t : Tables) (dynDatas : Array DynData)
+    (dynSrcByKey : Std.HashMap Nat (Array Nat)) (d1 d2 : Nat) : Option Nat :=
   let db := dynBase t
   if db ≤ d1 && db ≤ d2 then
     match dynDatas[d1 - db]?, dynDatas[d2 - db]? with
@@ -492,21 +601,44 @@ def dynMoreSpecific (t : Tables) (dynDatas : List DynData) (d1 d2 : Nat) : Optio
         else if fieldTagsMoreSpecific t dynDatas dd2.sig dd1.sig then some d1
         else if !t.natPackTags then none
         else
-          let rec findLub : List DynData → Nat → Option Nat
-            | [], _ => none
-            | dd :: rest, i =>
-              if dd.key == dd1.key && dd.sig.length == dd1.sig.length &&
-                  fieldTagsMoreSpecific t dynDatas dd1.sig dd.sig &&
-                  fieldTagsMoreSpecific t dynDatas dd2.sig dd.sig then
-                some (db + i)
-              else findLub rest (i + 1)
-          findLub dynDatas 0
+          match dd1.key with
+          | .src c =>
+            let idxs := dynSrcByKey.getD c #[]
+            let rec scanKey : Nat → Nat → Option Nat
+              | 0, _ => none
+              | fuel + 1, k =>
+                match idxs[k]? with
+                | none => none
+                | some i =>
+                  match dynDatas[i]? with
+                  | some dd =>
+                    if dd.sig.length == dd1.sig.length &&
+                        fieldTagsMoreSpecific t dynDatas dd1.sig dd.sig &&
+                        fieldTagsMoreSpecific t dynDatas dd2.sig dd.sig then
+                      some (db + i)
+                    else scanKey fuel (k + 1)
+                  | none => scanKey fuel (k + 1)
+            scanKey idxs.size 0
+          | _ =>
+            let rec findLub : Nat → Nat → Option Nat
+              | 0, _ => none
+              | fuel + 1, i =>
+                match dynDatas[i]? with
+                | none => none
+                | some dd =>
+                  if dd.key == dd1.key && dd.sig.length == dd1.sig.length &&
+                      fieldTagsMoreSpecific t dynDatas dd1.sig dd.sig &&
+                      fieldTagsMoreSpecific t dynDatas dd2.sig dd.sig then
+                    some (db + i)
+                  else findLub fuel (i + 1)
+            findLub dynDatas.size 0
       else none
     | _, _ => none
   else none
 
 /-- Join two shapes with awareness of the 6 specialized `List` entries and `autoOptions` in `t`. -/
-def joinT (t : Tables) (dynDatas : List DynData) (widen : Bool) (σ τ : Shape) : Shape :=
+def joinT (t : Tables) (dynDatas : Array DynData) (dynSrcByKey : Std.HashMap Nat (Array Nat))
+    (widen : Bool) (σ τ : Shape) : Shape :=
   match σ, τ with
   | .data d1, .data d2 =>
     if d1 == d2 then .data d1
@@ -520,32 +652,34 @@ def joinT (t : Tables) (dynDatas : List DynData) (widen : Bool) (σ τ : Shape) 
           match isOptBot t d2, optGroupOf t dynDatas d1 with
           | some gi, some gi1 => if gi == gi1 then .data d1 else .any
           | _, _ =>
-            match dynMoreSpecific t dynDatas d1 d2 with
+            match dynMoreSpecific t dynDatas dynSrcByKey d1 d2 with
             | some d => .data d
             | none => .any
   | _, _ => join widen σ τ
 
-def joinOptT (t : Tables) (dynDatas : List DynData) (widen : Bool) :
-    Option Shape → Option Shape → Option Shape
+def joinOptT (t : Tables) (dynDatas : Array DynData) (dynSrcByKey : Std.HashMap Nat (Array Nat))
+    (widen : Bool) : Option Shape → Option Shape → Option Shape
   | none, r => r
   | l, none => l
-  | some a, some b => some (joinT t dynDatas widen a b)
+  | some a, some b => some (joinT t dynDatas dynSrcByKey widen a b)
 
-def joinListT (t : Tables) (dynDatas : List DynData) (widen : Bool) :
-    List (Option Shape) → List (Option Shape) → List (Option Shape)
-  | a :: as, b :: bs => joinOptT t dynDatas widen a b :: joinListT t dynDatas widen as bs
+def joinListT (t : Tables) (dynDatas : Array DynData) (dynSrcByKey : Std.HashMap Nat (Array Nat))
+    (widen : Bool) : List (Option Shape) → List (Option Shape) → List (Option Shape)
+  | a :: as, b :: bs =>
+    joinOptT t dynDatas dynSrcByKey widen a b :: joinListT t dynDatas dynSrcByKey widen as bs
   | as, [] => as
   | [], _ => []
 
-def setVarT (t : Tables) (dynDatas : List DynData) (widen : Bool) (vm : Src.NatMap Shape)
-    (x : Var) (r : Option Shape) : Src.NatMap Shape × Bool :=
+def setVarT (t : Tables) (dynDatas : Array DynData) (dynSrcByKey : Std.HashMap Nat (Array Nat))
+    (widen : Bool) (vm : Src.NatMap Shape) (x : Var) (r : Option Shape) :
+    Src.NatMap Shape × Bool :=
   match r with
   | none => (vm, false)
   | some σ =>
     match vm.get? x with
     | none => (vm.insert x σ, true)
     | some old =>
-      let new := joinT t dynDatas widen old σ
+      let new := joinT t dynDatas dynSrcByKey widen old σ
       if new == old then (vm, false) else (vm.insert x new, true)
 
 def argShape? (vm : Src.NatMap Shape) : Arg → Option Shape
@@ -561,28 +695,34 @@ def argShapes? (vm : Src.NatMap Shape) : List Arg → Option (List Shape)
     | some σ, some σs => some (σ :: σs)
     | _, _ => none
 
-def fieldsOf (st : St) (d ci : Nat) : List (Option Shape) := (st.fields.getD d []).getD ci []
+def fieldsOf (st : St) (d ci : Nat) : List (Option Shape) :=
+  ((st.fields[d]?).bind (·[ci]?)).getD []
 
 /-- A call's arguments, joined into the callee's parameters. -/
 def callArgs (cx : Cx) (w : W) (g : FunId) (as : List Arg) : W :=
   if cx.frozen.getD g false then w
   else
     let cur := w.st.params.getD g []
-    let new := joinListT cx.t w.st.dynDatas cx.widen cur (as.map (argShape? w.vm))
+    let new := joinListT cx.t w.st.dynDatas w.st.dynSrcByKey cx.widen cur (as.map (argShape? w.vm))
     if new == cur then w
-    else { w with st := { w.st with params := w.st.params.insert g new, changed := true } }
+    else { w with st := { w.st with
+      params := w.st.params.insert g new
+      changed := true
+      chParams := w.st.chParams.push g } }
 
 /-- A constructor's arguments, joined into its entry's fields. -/
 def joinFields (cx : Cx) (w : W) (d ci : Nat) (as : List Arg) : W :=
   if cx.deadMode then w
   else
     let cur := fieldsOf w.st d ci
-    let new := joinListT cx.t w.st.dynDatas cx.widen cur (as.map (argShape? w.vm))
+    let new := joinListT cx.t w.st.dynDatas w.st.dynSrcByKey cx.widen cur (as.map (argShape? w.vm))
     if new == cur then w
     else
+      let fields' := w.st.fields.modify d fun e => e.set! ci new
       { w with st := { w.st with
-          fields := updAt w.st.fields d fun e => updAt e ci fun _ => new
-          changed := true } }
+        fields := fields'
+        changed := true
+        chFields := w.st.chFields.push d } }
 
 def fieldSigOf (natPackTags : Bool := false) (s : Option Shape) : FieldTag :=
   match s with
@@ -603,10 +743,17 @@ private def hasUnresolvedDynArg (t : Tables) : List (Option Shape) → Bool
   | some (.data d) :: rest => isListData t d == some 6 || hasUnresolvedDynArg t rest
   | _ :: rest => hasUnresolvedDynArg t rest
 
-def findDynData (k : Key.CtorKey) (sig : List FieldTag) :
-    List DynData → Nat → Option Nat
-  | [], _ => none
-  | dd :: rest, i => if dd.key == k && dd.sig == sig then some i else findDynData k sig rest (i + 1)
+def findDynData (k : Key.CtorKey) (sig : List FieldTag) (st : St) : Option Nat :=
+  match k with
+  | .src c => st.dynSrcIndex[(c, sig)]?
+  | _ =>
+    let rec scan : Nat → Nat → Option Nat
+      | 0, _ => none
+      | fuel + 1, i =>
+        match st.dynDatas[i]? with
+        | none => none
+        | some dd => if dd.key == k && dd.sig == sig then some i else scan fuel (i + 1)
+    scan st.dynDatas.size 0
 
 private def fieldFitsSeed (aShape : Option Shape) (seedShape : Option Shape) : Bool :=
   match aShape, seedShape with
@@ -619,15 +766,23 @@ private def fieldFitsSeed (aShape : Option Shape) (seedShape : Option Shape) : B
   | _, _ => false
 
 private def findSeedDynData (k : Key.CtorKey) (nullaries : List Key.CtorKey)
-    (aShapes : List (Option Shape)) (seedLen : Nat) : List DynData → Nat → Option Nat
-  | [], _ => none
-  | dd :: rest, i =>
-    if i ≥ seedLen then none
-    else if dd.key == k && dd.nullaries == nullaries &&
-        dd.fields.length == aShapes.length &&
-        (aShapes.zip dd.fields).all (fun (a, s) => fieldFitsSeed a s) then
-      some i
-    else findSeedDynData k nullaries aShapes seedLen rest (i + 1)
+    (aShapes : List (Option Shape)) (seedLen : Nat) (dynDatas : Array DynData) : Option Nat :=
+  if seedLen == 0 then none
+  else
+    let lim := min seedLen dynDatas.size
+    let rec scan : Nat → Nat → Option Nat
+      | 0, _ => none
+      | fuel + 1, i =>
+        if i ≥ lim then none
+        else match dynDatas[i]? with
+        | none => none
+        | some dd =>
+          if dd.key == k && dd.nullaries == nullaries &&
+              dd.fields.length == aShapes.length &&
+              (aShapes.zip dd.fields).all (fun (a, s) => fieldFitsSeed a s) then
+            some i
+          else scan fuel (i + 1)
+    scan lim 0
 
 def joinDynStruct (cx : Cx) (w : W) (k : Key.CtorKey) (as : List Arg)
     (nullaries : List Key.CtorKey := []) (optGroup? : Option Nat := none) : Option Shape × W :=
@@ -635,26 +790,29 @@ def joinDynStruct (cx : Cx) (w : W) (k : Key.CtorKey) (as : List Arg)
   if hasUnresolvedDynArg cx.t aShapes then (none, w)
   else
     let base := dynBase cx.t
-    match findSeedDynData k nullaries aShapes cx.t.seedDynLen w.st.dynDatas 0 with
+    match findSeedDynData k nullaries aShapes cx.t.seedDynLen w.st.dynDatas with
     | some idx => (some (.data (base + idx)), w)
     | none =>
       let sig := aShapes.map (fieldSigOf cx.t.natPackTags)
-      match findDynData k sig w.st.dynDatas 0 with
+      match findDynData k sig w.st with
       | some idx =>
         let cur := (w.st.dynDatas[idx]?).map (·.fields) |>.getD []
-        let new := joinListT cx.t w.st.dynDatas cx.widen cur aShapes
+        let new := joinListT cx.t w.st.dynDatas w.st.dynSrcByKey cx.widen cur aShapes
         if new == cur then (some (.data (base + idx)), w)
         else if cx.deadMode && idx < cx.liveDynLimit then (some .any, w)
         else
           let dd' := { key := k, sig, fields := new, nullaries, optGroup? : DynData }
           (some (.data (base + idx)),
-            { w with st := { w.st with dynDatas := updAt w.st.dynDatas idx (fun _ => dd'), changed := true } })
+            { w with st := { w.st with
+              dynDatas := w.st.dynDatas.set! idx dd'
+              changed := true
+              chDynKeys := w.st.chDynKeys.push k } })
       | none =>
-        if w.st.dynDatas.length < cx.t.maxDynDatas then
-          let idx := w.st.dynDatas.length
+        if w.st.dynDatas.size < cx.t.maxDynDatas then
+          let idx := w.st.dynDatas.size
           let dd : DynData := { key := k, sig, fields := aShapes, nullaries, optGroup? }
-          (some (.data (base + idx)),
-            { w with st := { w.st with dynDatas := w.st.dynDatas ++ [dd], changed := true } })
+          let st' := w.st.pushDyn dd
+          (some (.data (base + idx)), { w with st := { st' with changed := true } })
         else (some .any, w)
 
 /-- A shape joined into the result of the function being walked. -/
@@ -663,22 +821,32 @@ def joinRet (cx : Cx) (w : W) (r : Option Shape) : W :=
   | none => w
   | some σ =>
     match w.st.rets.get? cx.f with
-    | none => { w with st := { w.st with rets := w.st.rets.insert cx.f σ, changed := true } }
+    | none => { w with st := { w.st with
+        rets := w.st.rets.insert cx.f σ
+        changed := true
+        chRets := w.st.chRets.push cx.f } }
     | some old =>
-      let new := joinT cx.t w.st.dynDatas cx.widen old σ
+      let new := joinT cx.t w.st.dynDatas w.st.dynSrcByKey cx.widen old σ
       if new == old then w
-      else { w with st := { w.st with rets := w.st.rets.insert cx.f new, changed := true } }
+      else { w with st := { w.st with
+        rets := w.st.rets.insert cx.f new
+        changed := true
+        chRets := w.st.chRets.push cx.f } }
 
 /-- The enumeration in `t` containing both pinned `Bool` constructors of `P`, if present. -/
 def boolEnum? (P : Program) (t : Tables) : Option Src.CId :=
-  match P.known.boolTrue, P.known.boolFalse with
-  | some tt, some ff =>
-    (t.enums.find? fun e => e.2.contains tt && e.2.contains ff).map (·.1)
-  | _, _ => none
+  match t.boolEnumCache with
+  | some ind => some ind
+  | none =>
+    match P.known.boolTrue, P.known.boolFalse with
+    | some tt, some ff =>
+      (t.enums.find? fun e => e.2.contains tt && e.2.contains ff).map (·.1)
+    | _, _ => none
 
 /-- Array primitive transfer function for untrusted inference (handles `empty`, `ofList`, `toList`
 and joins polymorphic `emptyElem` with pushed/set element shapes). -/
-def arrInferShape (cx : Cx) (dynDatas : List DynData) (op : Src.ArrOp) (σs : List Shape) :
+def arrInferShape (cx : Cx) (dynDatas : Array DynData)
+    (dynSrcByKey : Std.HashMap Nat (Array Nat)) (op : Src.ArrOp) (σs : List Shape) :
     Option Shape :=
   match op, σs with
   | .empty, [_] => some (.arr emptyElem (some 0))
@@ -686,12 +854,12 @@ def arrInferShape (cx : Cx) (dynDatas : List DynData) (op : Src.ArrOp) (σs : Li
   | .size, [.arr _ (some n)] => some (.natLt (n + 1))
   | .size, [_] => some .nat
   | .get, [.arr e _, _] => if e == emptyElem then none else some e
-  | .set, [.arr e n, _, ν] => some (.arr (joinT cx.t dynDatas cx.widen e ν) n)
-  | .push, [.arr e n, ν] => some (.arr (joinT cx.t dynDatas cx.widen e ν) (n.map (· + 1)))
+  | .set, [.arr e n, _, ν] => some (.arr (joinT cx.t dynDatas dynSrcByKey cx.widen e ν) n)
+  | .push, [.arr e n, ν] => some (.arr (joinT cx.t dynDatas dynSrcByKey cx.widen e ν) (n.map (· + 1)))
   | .pop, [.arr e n] => some (.arr e (n.map (· - 1)))
-  | .append, [.arr e _, .arr e' _] => some (.arr (joinT cx.t dynDatas cx.widen e e') none)
+  | .append, [.arr e _, .arr e' _] => some (.arr (joinT cx.t dynDatas dynSrcByKey cx.widen e e') none)
   | .extract, [.arr e _, _, _] => some (.arr e none)
-  | .copySlice, [.arr e _, _, .arr e' _, _, _] => some (.arr (joinT cx.t dynDatas cx.widen e e') none)
+  | .copySlice, [.arr e _, _, .arr e' _, _, _] => some (.arr (joinT cx.t dynDatas dynSrcByKey cx.widen e e') none)
   | .ofList, [.data d] =>
     match isListData cx.t d with
     | some 6 => some (.arr emptyElem none)
@@ -766,7 +934,7 @@ def rhsShape (cx : Cx) (w : W) : Rhs → Option Shape × W
               else (some .any, w)
             | none => (some .any, w)
           else
-            match (cx.t.datas[d]?).bind fun g => keyIndex c g.ctors 0 with
+            match (cx.t.datasArr[d]?).bind fun g => keyIndex c g.ctors 0 with
             | some ci =>
               match (fieldsOf w.st d ci)[i]? with
               | some s => (s, w)
@@ -785,7 +953,7 @@ def rhsShape (cx : Cx) (w : W) : Rhs → Option Shape × W
     match op with
     | .arr aop =>
       match argShapes? w.vm as with
-      | some σs => (arrInferShape cx w.st.dynDatas aop σs, w)
+      | some σs => (arrInferShape cx w.st.dynDatas w.st.dynSrcByKey aop σs, w)
       | none =>
         match aop with
         | .empty => (some (.arr emptyElem (some 0)), w)
@@ -803,8 +971,8 @@ def rhsShape (cx : Cx) (w : W) : Rhs → Option Shape × W
 /-- A jump's arguments, joined into the join point's parameters. -/
 def jmpArgs (t : Tables) (widen : Bool) : List Var → List Arg → W → W
   | p :: ps, a :: as, w =>
-    let (vm, ch) := setVarT t w.st.dynDatas widen w.vm p (argShape? w.vm a)
-    jmpArgs t widen ps as { vm, st := w.st.touch ch }
+    let (vm, ch) := setVarT t w.st.dynDatas w.st.dynSrcByKey widen w.vm p (argShape? w.vm a)
+    jmpArgs t widen ps as { vm, st := w.st.touch ch, vmChanged := w.vmChanged || ch }
   | _, _, w => w
 
 mutual
@@ -812,8 +980,8 @@ mutual
 def goCode (cx : Cx) : Code → W → W
   | .bind x (.prim op as) (.case b alts d), w =>
     let (s, w1) := rhsShape cx w (.prim op as)
-    let (vm, ch) := setVarT cx.t w1.st.dynDatas cx.widen w1.vm x s
-    let w2 : W := { vm, st := w1.st.touch ch }
+    let (vm, ch) := setVarT cx.t w1.st.dynDatas w1.st.dynSrcByKey cx.widen w1.vm x s
+    let w2 : W := { vm, st := w1.st.touch ch, vmChanged := w1.vmChanged || ch }
     if cx.t.narrow && b == x && cx.P.known.boolTrue != cx.P.known.boolFalse then
       match natBoundOfPrim op as with
       | some fact =>
@@ -823,8 +991,8 @@ def goCode (cx : Cx) : Code → W → W
     else goOpt cx d (goAlts cx alts w2)
   | .bind x r k, w =>
     let (s, w1) := rhsShape cx w r
-    let (vm, ch) := setVarT cx.t w1.st.dynDatas cx.widen w1.vm x s
-    let w2 : W := { vm, st := w1.st.touch ch }
+    let (vm, ch) := setVarT cx.t w1.st.dynDatas w1.st.dynSrcByKey cx.widen w1.vm x s
+    let w2 : W := { vm, st := w1.st.touch ch, vmChanged := w1.vmChanged || ch }
     goCode cx k w2
   | .jp _ _ _ body k, w => goCode cx k (goCode cx body w)
   | .jmp j as, w =>
@@ -916,27 +1084,36 @@ end
 structure FunInfo where
   f : FunId
   fd : Fir.Fun
+  paramVars : List Var := []
   jps : Src.NatMap (List Var)
   jpsAll : Src.NatMap (List (List Var)) := .leaf
+  deriving Inhabited
 
 def funInfos (P : Program) : List FunInfo :=
   P.funs.toList.map fun e =>
-    { f := e.1, fd := e.2, jps := joinsOf e.2.body .leaf, jpsAll := joinsAllOf e.2.body .leaf }
+    { f := e.1, fd := e.2, paramVars := e.2.params.map (·.1),
+      jps := joinsOf e.2.body .leaf, jpsAll := joinsAllOf e.2.body .leaf }
 
-def paramVars (t : Tables) (dynDatas : List DynData) (widen : Bool) :
+def paramVars (t : Tables) (dynDatas : Array DynData)
+    (dynSrcByKey : Std.HashMap Nat (Array Nat)) (widen : Bool) :
     List Var → List (Option Shape) → Src.NatMap Shape × Bool → Src.NatMap Shape × Bool
   | x :: xs, s :: ss, (vm, ch) =>
-    let (vm', ch') := setVarT t dynDatas widen vm x s
-    paramVars t dynDatas widen xs ss (vm', ch || ch')
+    let (vm', ch') := setVarT t dynDatas dynSrcByKey widen vm x s
+    paramVars t dynDatas dynSrcByKey widen xs ss (vm', ch || ch')
   | _, _, acc => acc
+
+/-- One function, once, also reporting whether its local `vm` changed. -/
+private def funPassTrack (P : Program) (t : Tables) (widen : Bool) (st : St) (fi : FunInfo) :
+    St × Bool :=
+  let cx : Cx := { P, t, widen, f := fi.f, jps := fi.jps, jpsAll := fi.jpsAll }
+  let (vm, ch) := paramVars t st.dynDatas st.dynSrcByKey widen fi.paramVars (st.params.getD fi.f [])
+    (st.vars.getD fi.f .leaf, false)
+  let w := goCode cx fi.fd.body { vm, st := st.touch ch, vmChanged := ch }
+  ({ w.st with vars := if w.vmChanged then w.st.vars.insert fi.f w.vm else w.st.vars }, w.vmChanged)
 
 /-- One function, once. -/
 def funPass (P : Program) (t : Tables) (widen : Bool) (st : St) (fi : FunInfo) : St :=
-  let cx : Cx := { P, t, widen, f := fi.f, jps := fi.jps, jpsAll := fi.jpsAll }
-  let (vm, ch) := paramVars t st.dynDatas widen (fi.fd.params.map (·.1)) (st.params.getD fi.f [])
-    (st.vars.getD fi.f .leaf, false)
-  let w := goCode cx fi.fd.body { vm, st := st.touch ch }
-  { w.st with vars := w.st.vars.insert fi.f w.vm }
+  (funPassTrack P t widen st fi).1
 
 /-! ## What stays unseen at a fixed point -/
 
@@ -991,15 +1168,149 @@ def fill (funs : List FunInfo) (st : St) : St :=
       let st3 := fillFields st2
       if st3.changed then st3 else fillRets funs st3
 
-/-- Rounds until nothing changes and nothing is unseen, or the fuel runs out. -/
-def loop (P : Program) (t : Tables) (cfg : Config) (funs : List FunInfo) : Nat → Nat → St → St
-  | 0, _, st => st
-  | fuel + 1, i, st =>
-    let st1 := funs.foldl (funPass P t (decide (cfg.widenAfter ≤ i))) { st with changed := false }
-    if st1.changed then loop P t cfg funs fuel (i + 1) st1
+private structure FunDepAcc where
+  callees : Array FunId := #[]
+  staticDatas : Array Nat := #[]
+  dynSrcKeys : Array Nat := #[]
+  hasNonSrcDyn : Bool := false
+
+private def addKeyDep (t : Tables) (k : Key.CtorKey) (acc : FunDepAcc) : FunDepAcc :=
+  match classify t k with
+  | .data d _ => { acc with staticDatas := acc.staticDatas.push d }
+  | .enum _ | .clo | .listNil => acc
+  | .autoStruct _ | .autoOptSome _ _ _ | .autoOptNone _ | .listCons | .other =>
+    match k with
+    | .src cid => { acc with dynSrcKeys := acc.dynSrcKeys.push cid }
+    | .clo _ _ | .arr => acc
+
+mutual
+private def collectFunDepsCode (t : Tables) : Code → FunDepAcc → FunDepAcc
+  | .bind _ r k, acc =>
+    let acc1 := match r with
+      | .call g _ => { acc with callees := acc.callees.push g }
+      | .ctor c _ => addKeyDep t c.key acc
+      | .proj _ c _ => addKeyDep t c acc
+      | _ => acc
+    collectFunDepsCode t k acc1
+  | .jp _ _ _ b k, acc => collectFunDepsCode t k (collectFunDepsCode t b acc)
+  | .case _ alts d, acc => collectFunDepsOpt t d (collectFunDepsAlts t alts acc)
+  | .tcall g _, acc => { acc with callees := acc.callees.push g }
+  | .jmp .., acc | .ret _, acc | .trap, acc => acc
+private def collectFunDepsAlts (t : Tables) : List Alt → FunDepAcc → FunDepAcc
+  | [], acc => acc
+  | .mk _ b :: rest, acc => collectFunDepsAlts t rest (collectFunDepsCode t b acc)
+private def collectFunDepsOpt (t : Tables) : Option Code → FunDepAcc → FunDepAcc
+  | none, acc => acc
+  | some c, acc => collectFunDepsCode t c acc
+end
+
+private structure LoopDeps where
+  funIdxOf : Std.HashMap FunId Nat
+  callersOf : Std.HashMap FunId (Array Nat)
+  staticDataWatchers : Array (Array Nat)
+  dynSrcWatchers : Std.HashMap Nat (Array Nat)
+  nonSrcDynWatchers : Array Nat
+
+private def buildLoopDeps (t : Tables) (funsArr : Array FunInfo) : LoopDeps := Id.run do
+  let n := funsArr.size
+  let mut funIdxOf : Std.HashMap FunId Nat := Std.HashMap.emptyWithCapacity n
+  let mut callersOf : Std.HashMap FunId (Array Nat) := Std.HashMap.emptyWithCapacity n
+  let mut staticDataWatchers : Array (Array Nat) := Array.replicate t.datasArr.size #[]
+  let mut dynSrcWatchers : Std.HashMap Nat (Array Nat) := {}
+  let mut nonSrcDynWatchers : Array Nat := #[]
+  for idx in [0:n] do
+    let fi := funsArr[idx]!
+    funIdxOf := funIdxOf.insert fi.f idx
+    let dep := collectFunDepsCode t fi.fd.body {}
+    let mut seenC : Std.HashSet FunId := {}
+    for g in dep.callees do
+      if !seenC.contains g then
+        seenC := seenC.insert g
+        callersOf := callersOf.insert g ((callersOf.getD g #[]).push idx)
+    let mut seenD : Std.HashSet Nat := {}
+    for d in dep.staticDatas do
+      if d < staticDataWatchers.size && !seenD.contains d then
+        seenD := seenD.insert d
+        staticDataWatchers := staticDataWatchers.modify d (·.push idx)
+    let mut seenK : Std.HashSet Nat := {}
+    for cid in dep.dynSrcKeys do
+      if !seenK.contains cid then
+        seenK := seenK.insert cid
+        dynSrcWatchers := dynSrcWatchers.insert cid ((dynSrcWatchers.getD cid #[]).push idx)
+    if dep.hasNonSrcDyn then
+      nonSrcDynWatchers := nonSrcDynWatchers.push idx
+  return { funIdxOf, callersOf, staticDataWatchers, dynSrcWatchers, nonSrcDynWatchers }
+
+/-- Rounds until nothing changes and nothing is unseen, or the fuel runs out.
+Uses exact in-order dependency-driven dirty tracking so unchanged functions are skipped while
+preserving exact round-by-round propagation order (`gIdx > idx` runs in the same round,
+`gIdx ≤ idx` in the next round). -/
+def loop (P : Program) (t : Tables) (cfg : Config) (funs : List FunInfo)
+    (fuel0 i0 : Nat) (st0 : St) : St := Id.run do
+  let funsArr := funs.toArray
+  let n := funsArr.size
+  if n == 0 || fuel0 == 0 then return st0
+  let deps := buildLoopDeps t funsArr
+  let mut st := { st0 with chParams := #[], chRets := #[], chFields := #[], chDynKeys := #[] }
+  let mut dirty : Array Bool := Array.replicate n true
+  let mut i := i0
+  for _ in [0:fuel0] do
+    let widen := decide (cfg.widenAfter ≤ i)
+    if i == cfg.widenAfter && i > i0 then
+      dirty := Array.replicate n true
+    let mut nextDirty : Array Bool := Array.replicate n false
+    let mut roundChanged := false
+    for idx in [0:n] do
+      if dirty[idx]! then
+        let fi := funsArr[idx]!
+        let stIn := { st with changed := false, chParams := #[], chRets := #[], chFields := #[], chDynKeys := #[] }
+        let (stOut, vmCh) := funPassTrack P t widen stIn fi
+        st := stOut
+        if stOut.changed then
+          roundChanged := true
+          if vmCh && !nextDirty[idx]! then
+            nextDirty := nextDirty.set! idx true
+          for g in stOut.chParams do
+            if let some gIdx := deps.funIdxOf[g]? then
+              if gIdx > idx then
+                if !dirty[gIdx]! then dirty := dirty.set! gIdx true
+              else
+                if !nextDirty[gIdx]! then nextDirty := nextDirty.set! gIdx true
+          for g in stOut.chRets do
+            if let some cs := deps.callersOf[g]? then
+              for cIdx in cs do
+                if cIdx > idx then
+                  if !dirty[cIdx]! then dirty := dirty.set! cIdx true
+                else
+                  if !nextDirty[cIdx]! then nextDirty := nextDirty.set! cIdx true
+          for d in stOut.chFields do
+            if h : d < deps.staticDataWatchers.size then
+              for wIdx in deps.staticDataWatchers[d] do
+                if wIdx > idx then
+                  if !dirty[wIdx]! then dirty := dirty.set! wIdx true
+                else
+                  if !nextDirty[wIdx]! then nextDirty := nextDirty.set! wIdx true
+          for k in stOut.chDynKeys do
+            let ws : Array Nat := match k with
+              | .src cid => deps.dynSrcWatchers.getD cid #[]
+              | _ => deps.nonSrcDynWatchers
+            for wIdx in ws do
+              if wIdx > idx then
+                if !dirty[wIdx]! then dirty := dirty.set! wIdx true
+              else
+                if !nextDirty[wIdx]! then nextDirty := nextDirty.set! wIdx true
+    if roundChanged then
+      dirty := nextDirty
+      i := i + 1
     else
-      let st2 := fill funs st1
-      if st2.changed then loop P t cfg funs fuel (i + 1) st2 else st1
+      let st2 := fill funs { st with changed := false }
+      if st2.changed then
+        st := st2
+        dirty := Array.replicate n true
+        i := i + 1
+      else
+        return { st with changed := false, chParams := #[], chRets := #[], chFields := #[], chDynKeys := #[] }
+  return { st with chParams := #[], chRets := #[], chFields := #[], chDynKeys := #[] }
 
 private def exportParamSeeds (P : Program) (cfg : Config) (fi : FunInfo) : List (Option Shape) :=
   if P.exports.contains fi.f then
@@ -1011,9 +1322,12 @@ private def exportParamSeeds (P : Program) (cfg : Config) (fi : FunInfo) : List 
 def initial (P : Program) (cfg : Config) (t : Tables) (funs : List FunInfo) : St :=
   let params := funs.foldl (init := (.leaf : Src.NatMap (List (Option Shape)))) fun m fi =>
     m.insert fi.f (exportParamSeeds P cfg fi)
+  let (dynDatas, dynSrcIndex, dynSrcByKey) := initDynState cfg.seedDynDatas
   { params
-    fields := t.datas.map fun g => g.ctors.map fun e => List.replicate e.2 none
-    dynDatas := cfg.seedDynDatas }
+    fields := t.datasArr.map fun g => (g.ctors.map fun e => List.replicate e.2 none).toArray
+    dynDatas
+    dynSrcIndex
+    dynSrcByKey }
 
 /-! ## Backward propagation for polymorphic `arrEmpty`, `List`, `autoOptions`, and deferred structs -/
 
@@ -1025,7 +1339,7 @@ private def dataFieldsOf (t : Tables) (st : St) (d : Nat) (c : Key.CtorKey) :
   | none =>
     match isOptBot t d with
     | some gi =>
-      match t.autoOptions[gi]? with
+      match t.autoOptionsArr[gi]? with
       | some (nulls, someK, ar) =>
         if someK == c then some (List.replicate ar .any)
         else if nulls.contains c then some []
@@ -1041,7 +1355,7 @@ private def dataFieldsOf (t : Tables) (st : St) (d : Nat) (c : Key.CtorKey) :
           else none
         | none => none
       else
-        match (t.datas[d]?).bind fun g => keyIndex c g.ctors 0 with
+        match (t.datasArr[d]?).bind fun g => keyIndex c g.ctors 0 with
         | some ci => some ((fieldsOf st d ci).map (·.getD .any))
         | none => none
 
@@ -1066,7 +1380,7 @@ private def pushBackArg (t : Tables) (st : St) (vm : Src.NatMap Shape) (a : Arg)
         | some gi1, some gi2 =>
           if gi1 == gi2 then (vm.insert y (.data d2), true) else (vm, false)
         | _, _ =>
-          if d1 != d2 && dynMoreSpecific t st.dynDatas d1 d2 == some d2 then
+          if d1 != d2 && dynMoreSpecific t st.dynDatas st.dynSrcByKey d1 d2 == some d2 then
             (vm.insert y (.data d2), true)
           else (vm, false)
     | _, _ => (vm, false)
@@ -1365,19 +1679,20 @@ private def applyArrFloors (t : Tables) (funs : List FunInfo) (st : St)
     match p with
     | .var f x =>
       let vm := st.vars.getD f .leaf
-      let (vm', _) := setVarT t st.dynDatas true vm x (some σ)
+      let (vm', _) := setVarT t st.dynDatas st.dynSrcByKey true vm x (some σ)
       let params := match fiMap.get? f with
         | some fi =>
           match fi.fd.params.findIdx? (·.1 == x) with
           | some i =>
             let cur := st.params.getD f (List.replicate fi.fd.params.length none)
-            st.params.insert f (updAt cur i fun o => joinOptT t st.dynDatas true o (some σ))
+            st.params.insert f (updAt cur i fun o =>
+              joinOptT t st.dynDatas st.dynSrcByKey true o (some σ))
           | none => st.params
         | none => st.params
       { st with vars := st.vars.insert f vm', params }
     | .ret f =>
       let r := match st.rets.get? f with
-        | some old => joinT t st.dynDatas true old σ
+        | some old => joinT t st.dynDatas st.dynSrcByKey true old σ
         | none => σ
       { st with rets := st.rets.insert f r }
 
@@ -1577,12 +1892,31 @@ end
 private def fieldsMatchPairs (fl : List (Option Shape)) (pairs : List (Nat × Shape)) : Bool :=
   pairs.all fun (i, s) => fl[i]? == some (some s)
 
-private def findMatchingDyn (c : Key.CtorKey) (pairs : List (Nat × Shape)) :
-    List DynData → Nat → Option Nat
-  | [], _ => none
-  | dd :: rest, i =>
-    if dd.key == c && fieldsMatchPairs dd.fields pairs then some i
-    else findMatchingDyn c pairs rest (i + 1)
+private def findMatchingDyn (c : Key.CtorKey) (pairs : List (Nat × Shape)) (st : St) : Option Nat :=
+  match c with
+  | .src cid =>
+    let idxs := st.dynSrcByKey.getD cid #[]
+    let rec scanKey : Nat → Nat → Option Nat
+      | 0, _ => none
+      | fuel + 1, k =>
+        match idxs[k]? with
+        | none => none
+        | some i =>
+          match st.dynDatas[i]? with
+          | some dd =>
+            if fieldsMatchPairs dd.fields pairs then some i else scanKey fuel (k + 1)
+          | none => scanKey fuel (k + 1)
+    scanKey idxs.size 0
+  | _ =>
+    let rec scan : Nat → Nat → Option Nat
+      | 0, _ => none
+      | fuel + 1, i =>
+        match st.dynDatas[i]? with
+        | none => none
+        | some dd =>
+          if dd.key == c && fieldsMatchPairs dd.fields pairs then some i
+          else scan fuel (i + 1)
+    scan st.dynDatas.size 0
 
 private def buildReqFields (arity : Nat) (pairs : List (Nat × Shape)) : List (Option Shape) :=
   (List.range arity).map fun i =>
@@ -1618,13 +1952,13 @@ private def materializeProjDemands (P : Program) (t : Tables) (liveDynLimit : Na
       | none =>
         -- Try existing DynData entry
         let base := dynBase t
-        match findMatchingDyn c pairs st.dynDatas 0 with
+        match findMatchingDyn c pairs st with
         | some idx => (vm.insert y (.data (base + idx)), st, true)
         | none =>
           match (P.ctors.find? (·.key == c)).map (·.arity) with
           | some arity =>
-            if st.dynDatas.length < t.maxDynDatas then
-              let idx := st.dynDatas.length
+            if st.dynDatas.size < t.maxDynDatas then
+              let idx := st.dynDatas.size
               let reqFields := buildReqFields arity pairs
               let (nulls, og) := match classify t c with
                 | .autoOptSome gi ns _ => (ns, some gi)
@@ -1632,7 +1966,7 @@ private def materializeProjDemands (P : Program) (t : Tables) (liveDynLimit : Na
               let dd : DynData :=
                 { key := c, sig := reqFields.map (fieldSigOf t.natPackTags), fields := reqFields,
                   nullaries := nulls, optGroup? := og }
-              let st' := { st with dynDatas := st.dynDatas ++ [dd] }
+              let st' := st.pushDyn dd
               (vm.insert y (.data (base + idx)), st', true)
             else (vm, st, ch)
           | none => (vm, st, ch)
@@ -1666,7 +2000,7 @@ private def deadFunPass (P : Program) (t : Tables) (frozen : Src.NatMap Bool)
   let cx : Cx :=
     { P, t, widen, f := fi.f, jps := fi.jps, jpsAll := fi.jpsAll, frozen, deadMode := true,
       liveDynLimit }
-  let (vm, ch) := paramVars t st.dynDatas widen (fi.fd.params.map (·.1)) (st.params.getD fi.f [])
+  let (vm, ch) := paramVars t st.dynDatas st.dynSrcByKey widen fi.paramVars (st.params.getD fi.f [])
     (st.vars.getD fi.f .leaf, false)
   let w := goCode cx fi.fd.body { vm, st := st.touch ch }
   { w.st with vars := w.st.vars.insert fi.f w.vm }
@@ -1731,7 +2065,7 @@ private def inferDeadFuns (P : Program) (t : Tables) (cfg : Config) (liveMap : S
     (deadFuns : List FunInfo) (stLive : St) : St :=
   if deadFuns.isEmpty then stLive
   else
-    let liveDynLimit := stLive.dynDatas.length
+    let liveDynLimit := stLive.dynDatas.size
     -- Step 0: seed dead-function return shapes from tail calls to live functions first
     let stSeed := seedDeadRets deadFuns (deadFuns.length + 2) stLive
     -- Step 1: infer parameter demands for unreachable functions from live callees
@@ -1788,18 +2122,18 @@ def certOf (t : Tables) (funs : List FunInfo) (st : St) : ShapeCert :=
     let vm := st.vars.getD fi.f .leaf
     let ps := st.params.getD fi.f []
     -- a parameter's variable is listed at the parameter's shape, whatever was seen of it
-    let vm := ((fi.fd.params.map (·.1)).zip ps).foldl (init := vm) fun m e =>
+    let vm := (fi.paramVars.zip ps).foldl (init := vm) fun m e =>
       m.insert e.1 (cleanShape t (e.2.getD .any))
     let vars0 := vm.toList.foldl (init := (.leaf : Src.NatMap Shape)) fun m e =>
       let s := cleanShape t e.2
       if s == .any then m else m.insert e.1 s
-    let (vars, joins) := syncJoinShapes (joinT t st.dynDatas false) fi vars0
+    let (vars, joins) := syncJoinShapes (joinT t st.dynDatas st.dynSrcByKey false) fi vars0
     m.insert fi.f
-      { params := (fi.fd.params.map (·.1)).map fun x => vars.getD x .any
+      { params := fi.paramVars.map fun x => vars.getD x .any
         ret := cleanShape t ((st.rets.get? fi.f).getD .any)
         vars, joins }
   let staticDatas : List (DataDecl Key.CtorKey) :=
-    (t.datas.zip st.fields).map fun e =>
+    (t.datas.zip (st.fields.toList.map Array.toList)).map fun e =>
       { ind := e.1.ind, params := []
         ctors := (e.1.ctors.zip e.2).map fun c => (c.1.1, c.2.map fun o => cleanShape t (o.getD .any))
         struct := e.1.ctors.length == 1 }
@@ -1817,7 +2151,7 @@ def certOf (t : Tables) (funs : List FunInfo) (st : St) : ShapeCert :=
         ctors := (someK, List.replicate ar .any) :: nulls.map (·, [])
         struct := false }
   let dynDataDecls : List (DataDecl Key.CtorKey) :=
-    st.dynDatas.zipIdx.map fun (dd, idx) =>
+    st.dynDatas.toList.zipIdx.map fun (dd, idx) =>
       { ind := 950000 + idx, params := []
         ctors := (dd.key, dd.fields.map fun o => cleanShape t (o.getD .any)) ::
           dd.nullaries.map (·, [])
@@ -1996,10 +2330,189 @@ def flowsOkArr (P : Program) (cert : ShapeCert) : Bool :=
   allBoxedTableOk cert tbl &&
     P.funs.toList.all fun e => codeFlowsData P cert tbl (cert.fn e.1) e.2.body
 
-private def demoteDataDecl (P : Program) (cert : ShapeCert) (idx : Nat)
+/-- `rhsFlowsData` with `O(1)` `datasArr = cert.datas.toArray` and precomputed `listC`. -/
+def rhsFlowsDataArr (P : Program) (cert : ShapeCert) (datasArr : Array (DataDecl Key.CtorKey))
+    (listC : Option (CtorInfo × CtorInfo)) (tbl : Array Bool) (fs : FunShapes) (x : Var) :
+    Rhs → Bool
+  | .arg a => flowOkRep tbl (argShape fs a) (fs.var x)
+  | .ctor c as =>
+    match fs.var x with
+    | .data d =>
+      match (datasArr[d]?).bind fun D => ctorFields D c.key with
+      | some fl => argsFlowData tbl fs as fl
+      | none => argsFlowData tbl fs as (List.replicate as.length .any)
+    | _ => argsFlowData tbl fs as (List.replicate as.length .any)
+  | .proj y c i =>
+    match projShapeArr P datasArr fs y c i with
+    | some σ => flowOkRep tbl σ (fs.var x)
+    | none => shapeAllBoxed tbl (fs.var y) && flowOkRep tbl .any (fs.var x)
+  | .prim (.arr op) as =>
+    let dst := fs.var x
+    match op, as with
+    | .empty, [_] => true
+    | .replicate, [_, v] =>
+      match dst with
+      | .arr e _ => flowOkRep tbl (argShape fs v) e
+      | _ => shapeAllBoxed tbl dst && flowOkRep tbl (argShape fs v) .any
+    | .size, [_] => shapeAllBoxed tbl dst
+    | .get, [a, _] =>
+      match argShape fs a with
+      | .arr e _ => flowOkRep tbl e dst
+      | _ => shapeAllBoxed tbl (argShape fs a) && flowOkRep tbl .any dst
+    | .set, [a, _, v] =>
+      let sa := argShape fs a
+      let elemOk := match sa with
+        | .arr e _ => flowOkRep tbl (argShape fs v) e
+        | _ => flowOkRep tbl (argShape fs v) .any
+      elemOk && flowOkRep tbl sa dst && flowOkRep tbl dst sa
+    | .push, [a, v] =>
+      let sa := argShape fs a
+      let elemOk := match sa with
+        | .arr e _ => flowOkRep tbl (argShape fs v) e
+        | _ => flowOkRep tbl (argShape fs v) .any
+      elemOk && flowOkRep tbl sa dst && flowOkRep tbl dst sa
+    | .pop, [a] | .extract, [a, _, _] =>
+      flowOkRep tbl (argShape fs a) dst && flowOkRep tbl dst (argShape fs a)
+    | .append, [a, b] | .copySlice, [a, _, b, _, _] =>
+      flowOkRep tbl (argShape fs a) dst && flowOkRep tbl (argShape fs b) dst &&
+      flowOkRep tbl dst (argShape fs a) && flowOkRep tbl dst (argShape fs b)
+    | .ofList, [a] =>
+      match argShape fs a, dst with
+      | .data d, .arr e _ =>
+        match listDataElemArr? listC datasArr d with
+        | some e' => e'.elemKind == e.elemKind && flowOkRep tbl e' e
+        | none => e.elemKind == .boxed && shapeAllBoxed tbl e && tbl.getD d false
+      | σ, .arr e _ => e.elemKind == .boxed && shapeAllBoxed tbl e && shapeAllBoxed tbl σ
+      | σ, _ => shapeAllBoxed tbl σ && shapeAllBoxed tbl dst
+    | .toList, [a] =>
+      match argShape fs a, dst with
+      | .arr e _, .data d =>
+        match listDataElemArr? listC datasArr d with
+        | some e' => flowOkRep tbl e e'
+        | none => shapeAllBoxed tbl e && tbl.getD d false
+      | .arr e _, _ => shapeAllBoxed tbl e && shapeAllBoxed tbl dst
+      | σ, _ => shapeAllBoxed tbl σ && shapeAllBoxed tbl dst
+    | .toLimbs, [_] =>
+      match dst with
+      | .arr e _ => flowOkRep tbl (.natLt (2 ^ 64)) e
+      | _ => shapeAllBoxed tbl dst
+    | .ofLimbs, [_] => flowOkRep tbl .nat dst
+    | _, _ => false
+  | .prim _ _ => true
+  | .call g as =>
+    argsFlowData tbl fs as (cert.fn g).params && flowOkRep tbl (cert.fn g).ret (fs.var x)
+
+private theorem rhsFlowsDataArr_eq (P : Program) (cert : ShapeCert) (tbl : Array Bool)
+    (fs : FunShapes) (x : Var) (r : Rhs) :
+    rhsFlowsDataArr P cert cert.datas.toArray (Fir.listCtors P.ctors P.known) tbl fs x r =
+      rhsFlowsData P cert tbl fs x r := by
+  cases r with
+  | arg _ => rfl
+  | ctor c as =>
+    unfold rhsFlowsDataArr rhsFlowsData
+    cases fs.var x <;> simp [ShapeCert.data?]
+  | proj y c i =>
+    simp [rhsFlowsDataArr, rhsFlowsData, projShapeArr_eq]
+  | call _ _ => rfl
+  | prim op as =>
+    cases op with
+    | arr aop =>
+      unfold rhsFlowsDataArr rhsFlowsData
+      dsimp only
+      split <;> simp only [listDataElemArr?_eq]
+    | _ => rfl
+
+mutual
+def codeFlowsDataArr (P : Program) (cert : ShapeCert) (datasArr : Array (DataDecl Key.CtorKey))
+    (listC : Option (CtorInfo × CtorInfo)) (tbl : Array Bool) (fs : FunShapes) : Code → Bool
+  | .bind x r k =>
+    rhsFlowsDataArr P cert datasArr listC tbl fs x r &&
+      codeFlowsDataArr P cert datasArr listC tbl fs k
+  | .jp _ _ _ b k =>
+    codeFlowsDataArr P cert datasArr listC tbl fs b &&
+      codeFlowsDataArr P cert datasArr listC tbl fs k
+  | .jmp j as => argsFlowData tbl fs as (fs.join j)
+  | .case _ alts d =>
+    altsFlowsDataArr P cert datasArr listC tbl fs alts &&
+      optFlowsDataArr P cert datasArr listC tbl fs d
+  | .ret a => flowOkRep tbl (argShape fs a) fs.ret
+  | .tcall g as =>
+    argsFlowData tbl fs as (cert.fn g).params && flowOkRep tbl (cert.fn g).ret fs.ret
+  | .trap => true
+
+def altsFlowsDataArr (P : Program) (cert : ShapeCert) (datasArr : Array (DataDecl Key.CtorKey))
+    (listC : Option (CtorInfo × CtorInfo)) (tbl : Array Bool) (fs : FunShapes) : List Alt → Bool
+  | [] => true
+  | .mk _ b :: rest =>
+    codeFlowsDataArr P cert datasArr listC tbl fs b &&
+      altsFlowsDataArr P cert datasArr listC tbl fs rest
+
+def optFlowsDataArr (P : Program) (cert : ShapeCert) (datasArr : Array (DataDecl Key.CtorKey))
+    (listC : Option (CtorInfo × CtorInfo)) (tbl : Array Bool) (fs : FunShapes) :
+    Option Code → Bool
+  | none => true
+  | some c => codeFlowsDataArr P cert datasArr listC tbl fs c
+end
+
+mutual
+private theorem codeFlowsDataArr_eq (P : Program) (cert : ShapeCert) (tbl : Array Bool)
+    (fs : FunShapes) : ∀ (c : Code),
+      codeFlowsDataArr P cert cert.datas.toArray (Fir.listCtors P.ctors P.known) tbl fs c =
+        codeFlowsData P cert tbl fs c
+  | .bind x r k => by simp [codeFlowsDataArr, codeFlowsData, rhsFlowsDataArr_eq, codeFlowsDataArr_eq]
+  | .jp _ _ _ b k => by simp [codeFlowsDataArr, codeFlowsData, codeFlowsDataArr_eq]
+  | .jmp _ _ => rfl
+  | .case _ alts d => by
+    simp [codeFlowsDataArr, codeFlowsData, altsFlowsDataArr_eq, optFlowsDataArr_eq]
+  | .ret _ => rfl
+  | .tcall _ _ => rfl
+  | .trap => rfl
+
+private theorem altsFlowsDataArr_eq (P : Program) (cert : ShapeCert) (tbl : Array Bool)
+    (fs : FunShapes) : ∀ (alts : List Alt),
+      altsFlowsDataArr P cert cert.datas.toArray (Fir.listCtors P.ctors P.known) tbl fs alts =
+        altsFlowsData P cert tbl fs alts
+  | [] => rfl
+  | .mk _ b :: rest => by
+    simp [altsFlowsDataArr, altsFlowsData, codeFlowsDataArr_eq, altsFlowsDataArr_eq]
+
+private theorem optFlowsDataArr_eq (P : Program) (cert : ShapeCert) (tbl : Array Bool)
+    (fs : FunShapes) : ∀ (d : Option Code),
+      optFlowsDataArr P cert cert.datas.toArray (Fir.listCtors P.ctors P.known) tbl fs d =
+        optFlowsData P cert tbl fs d
+  | none => rfl
+  | some c => by simp [optFlowsDataArr, optFlowsData, codeFlowsDataArr_eq]
+end
+
+/-- Compiled `O(1)`-array + parallel fast path for `flowsOkArr`. -/
+def flowsOkArrFast (P : Program) (cert : ShapeCert) : Bool :=
+  let tbl := allBoxedTable cert
+  if !allBoxedTableOk cert tbl then false
+  else
+    let datasArr := cert.datas.toArray
+    let listC := Fir.listCtors P.ctors P.known
+    parAllList P.funs.toList fun e => codeFlowsDataArr P cert datasArr listC tbl (cert.fn e.1) e.2.body
+
+theorem flowsOkArr_eq_fast_apply (P : Program) (cert : ShapeCert) :
+    flowsOkArr P cert = flowsOkArrFast P cert := by
+  unfold flowsOkArr flowsOkArrFast
+  dsimp only
+  cases h : allBoxedTableOk cert (allBoxedTable cert)
+  · rfl
+  · simp only [Bool.not_true, Bool.false_eq_true, ↓reduceIte, Bool.true_and, parAllList_eq]
+    congr 1
+    funext e
+    exact (codeFlowsDataArr_eq P cert (allBoxedTable cert) (cert.fn e.1) e.2.body).symm
+
+@[csimp] theorem flowsOkArr_eq_fast : @flowsOkArr = @flowsOkArrFast := by
+  funext P cert
+  exact flowsOkArr_eq_fast_apply P cert
+
+private def demoteDataDeclArr (listC : Option (CtorInfo × CtorInfo))
+    (datasArr : Array (DataDecl Key.CtorKey)) (idx : Nat)
     (D : DataDecl Key.CtorKey) : DataDecl Key.CtorKey :=
   let ctors1 := D.ctors.map fun (k, fl) => (k, fl.map demoteArrShape)
-  match listDataElem? P cert idx, Fir.listCtors P.ctors P.known with
+  match listDataElemArr? listC datasArr idx, listC with
   | some _, some (_, consC) =>
     { D with ctors := ctors1.map fun (k, fl) =>
         if k == consC.key then
@@ -2009,9 +2522,15 @@ private def demoteDataDecl (P : Program) (cert : ShapeCert) (idx : Nat)
         else (k, fl) }
   | _, _ => { D with ctors := ctors1 }
 
+private def demoteDataDecl (P : Program) (cert : ShapeCert) (idx : Nat)
+    (D : DataDecl Key.CtorKey) : DataDecl Key.CtorKey :=
+  demoteDataDeclArr (Fir.listCtors P.ctors P.known) cert.datas.toArray idx D
+
 /-- Demote every packed array in `cert` to `.arr .any none` (`.boxed`) — and widen any specialized
 `List` data declarations so `.ofList`/`.toList` keep `flowsOkArr` — as a safe fallback. -/
 def demoteAllPacked (P : Program) (cert : ShapeCert) : ShapeCert :=
+  let datasArr := cert.datas.toArray
+  let listC := Fir.listCtors P.ctors P.known
   let demoteFS (fs : FunShapes) : FunShapes :=
     { params := fs.params.map demoteArrShape
       ret := demoteArrShape fs.ret
@@ -2019,7 +2538,7 @@ def demoteAllPacked (P : Program) (cert : ShapeCert) : ShapeCert :=
       joins := Src.NatMap.ofList (fs.joins.toList.map fun (j, ss) => (j, ss.map demoteArrShape)) }
   { cert with
     funs := Src.NatMap.ofList (cert.funs.toList.map fun (f, fs) => (f, demoteFS fs))
-    datas := cert.datas.zipIdx.map fun (D, idx) => demoteDataDecl P cert idx D }
+    datas := cert.datas.zipIdx.map fun (D, idx) => demoteDataDeclArr listC datasArr idx D }
 
 /-- Collect variables/rets/datas that participate in a `flowsOkArr` violation and demote only those
 packed arrays (falling back to `demoteAllPacked` if fuel expires). -/
@@ -2032,235 +2551,341 @@ structure FlowDemote where
   datas : List Nat := []
   dataFields : List (Nat × Key.CtorKey × Nat) := []
 
-private def FlowDemote.add (a b : FlowDemote) : FlowDemote :=
-  ⟨a.vars ++ b.vars, a.anyVars ++ b.anyVars, a.rets ++ b.rets, a.paramIdxs ++ b.paramIdxs,
-   a.joinIdxs ++ b.joinIdxs, a.datas ++ b.datas, a.dataFields ++ b.dataFields⟩
-
 private def FlowDemote.isEmpty (d : FlowDemote) : Bool :=
   d.vars.isEmpty && d.anyVars.isEmpty && d.rets.isEmpty && d.paramIdxs.isEmpty &&
     d.joinIdxs.isEmpty && d.datas.isEmpty && d.dataFields.isEmpty
 
-private def demoteTarget (tbl : Array Bool) (fallback : FlowDemote) : Shape → FlowDemote
-  | .arr e _ => if !shapeAllBoxed tbl (.arr e none) then fallback else {}
-  | .data d => if tbl.getD d false then {} else { datas := [d] }
-  | _ => {}
+/-- O(1)-amortized `Array`-backed accumulator for `FlowDemote` (eliminates quadratic `++`). -/
+private structure FlowDemoteAcc where
+  vars : Array (FunId × Var) := #[]
+  anyVars : Array (FunId × Var) := #[]
+  rets : Array FunId := #[]
+  paramIdxs : Array (FunId × Nat) := #[]
+  joinIdxs : Array (FunId × JoinId × Nat) := #[]
+  datas : Array Nat := #[]
+  dataFields : Array (Nat × Key.CtorKey × Nat) := #[]
+  deriving Inhabited
 
-private def demoteArgFlow (tbl : Array Bool) (f : FunId) (fs : FunShapes) (a : Arg) (τ : Shape)
-    (targetFallback : FlowDemote := {}) : FlowDemote :=
+private def FlowDemoteAcc.isEmpty (d : FlowDemoteAcc) : Bool :=
+  d.vars.isEmpty && d.anyVars.isEmpty && d.rets.isEmpty && d.paramIdxs.isEmpty &&
+    d.joinIdxs.isEmpty && d.datas.isEmpty && d.dataFields.isEmpty
+
+private def FlowDemoteAcc.append (a b : FlowDemoteAcc) : FlowDemoteAcc :=
+  { vars := a.vars ++ b.vars
+    anyVars := a.anyVars ++ b.anyVars
+    rets := a.rets ++ b.rets
+    paramIdxs := a.paramIdxs ++ b.paramIdxs
+    joinIdxs := a.joinIdxs ++ b.joinIdxs
+    datas := a.datas ++ b.datas
+    dataFields := a.dataFields ++ b.dataFields }
+
+private def FlowDemoteAcc.ofFlowDemote (d : FlowDemote) : FlowDemoteAcc :=
+  { vars := d.vars.toArray
+    anyVars := d.anyVars.toArray
+    rets := d.rets.toArray
+    paramIdxs := d.paramIdxs.toArray
+    joinIdxs := d.joinIdxs.toArray
+    datas := d.datas.toArray
+    dataFields := d.dataFields.toArray }
+
+private inductive TargetDemote where
+  | none
+  | var (f : FunId) (x : Var)
+  | ret (f : FunId)
+  | paramIdx (g : FunId) (i : Nat)
+  | joinIdx (f : FunId) (j : JoinId) (i : Nat)
+  | dataField (d : Nat) (k : Key.CtorKey) (i : Nat)
+
+private def pushTargetDemote (acc : FlowDemoteAcc) : TargetDemote → FlowDemoteAcc
+  | .none => acc
+  | .var f x => { acc with vars := acc.vars.push (f, x) }
+  | .ret f => { acc with rets := acc.rets.push f }
+  | .paramIdx g i => { acc with paramIdxs := acc.paramIdxs.push (g, i) }
+  | .joinIdx f j i => { acc with joinIdxs := acc.joinIdxs.push (f, j, i) }
+  | .dataField d k i => { acc with dataFields := acc.dataFields.push (d, k, i) }
+
+private def demoteTargetAcc (tbl : Array Bool) (fallback : TargetDemote) (acc : FlowDemoteAcc) :
+    Shape → FlowDemoteAcc
+  | .arr e _ => if !shapeAllBoxed tbl (.arr e none) then pushTargetDemote acc fallback else acc
+  | .data d => if tbl.getD d false then acc else { acc with datas := acc.datas.push d }
+  | _ => acc
+
+private def demoteArgFlowAcc (tbl : Array Bool) (f : FunId) (fs : FunShapes) (a : Arg) (τ : Shape)
+    (fallback : TargetDemote) (acc : FlowDemoteAcc) : FlowDemoteAcc :=
   let σ := argShape fs a
-  if flowOkRep tbl σ τ then {}
+  if flowOkRep tbl σ τ then acc
   else
-    let dSrc : FlowDemote := match σ with
-      | .arr e _ =>
-        if !shapeAllBoxed tbl (.arr e none) then
-          match a with
-          | .var y => { vars := [(f, y)] }
-          | _ => {}
-        else {}
-      | .data d => if tbl.getD d false then {} else { datas := [d] }
-      | _ => {}
-    if dSrc.isEmpty then demoteTarget tbl targetFallback τ else dSrc
+    match σ with
+    | .arr e _ =>
+      if !shapeAllBoxed tbl (.arr e none) then
+        match a with
+        | .var y => { acc with vars := acc.vars.push (f, y) }
+        | _ => demoteTargetAcc tbl fallback acc τ
+      else demoteTargetAcc tbl fallback acc τ
+    | .data d =>
+      if tbl.getD d false then demoteTargetAcc tbl fallback acc τ
+      else { acc with datas := acc.datas.push d }
+    | _ => demoteTargetAcc tbl fallback acc τ
 
-private def demoteArgsFlow (tbl : Array Bool) (f : FunId) (fs : FunShapes)
-    (onTarget : Nat → Shape → FlowDemote) : Nat → List Arg → List Shape → FlowDemote
-  | i, a :: as, τ :: τs =>
-    (demoteArgFlow tbl f fs a τ (onTarget i τ)).add (demoteArgsFlow tbl f fs onTarget (i + 1) as τs)
-  | _, _, _ => {}
+private def demoteArgsFlowAcc (tbl : Array Bool) (f : FunId) (fs : FunShapes)
+    (onTarget : Nat → TargetDemote) : Nat → List Arg → List Shape → FlowDemoteAcc → FlowDemoteAcc
+  | i, a :: as, τ :: τs, acc =>
+    let acc1 := demoteArgFlowAcc tbl f fs a τ (onTarget i) acc
+    demoteArgsFlowAcc tbl f fs onTarget (i + 1) as τs acc1
+  | _, _, _, acc => acc
 
-private def demoteRetFlow (tbl : Array Bool) (g : FunId) (gRet : Shape) (dst : Shape)
-    (dstFallback : FlowDemote) : FlowDemote :=
-  if flowOkRep tbl gRet dst then {}
+private def demoteRetFlowAcc (tbl : Array Bool) (g : FunId) (gRet : Shape) (dst : Shape)
+    (fallback : TargetDemote) (acc : FlowDemoteAcc) : FlowDemoteAcc :=
+  if flowOkRep tbl gRet dst then acc
   else
-    let dSrc : FlowDemote := match gRet with
-      | .arr e _ => if !shapeAllBoxed tbl (.arr e none) then { rets := [g] } else {}
-      | .data d => if tbl.getD d false then {} else { datas := [d] }
-      | _ => {}
-    if dSrc.isEmpty then demoteTarget tbl dstFallback dst else dSrc
+    match gRet with
+    | .arr e _ =>
+      if !shapeAllBoxed tbl (.arr e none) then { acc with rets := acc.rets.push g }
+      else demoteTargetAcc tbl fallback acc dst
+    | .data d =>
+      if tbl.getD d false then demoteTargetAcc tbl fallback acc dst
+      else { acc with datas := acc.datas.push d }
+    | _ => demoteTargetAcc tbl fallback acc dst
 
-private def demoteRhsFlow (P : Program) (cert : ShapeCert) (tbl : Array Bool) (f : FunId)
-    (fs : FunShapes) (x : Var) : Rhs → FlowDemote
-  | .arg a => demoteArgFlow tbl f fs a (fs.var x) { vars := [(f, x)] }
+private def demoteRhsFlowAcc (P : Program) (cert : ShapeCert)
+    (datasArr : Array (DataDecl Key.CtorKey)) (listC : Option (CtorInfo × CtorInfo))
+    (tbl : Array Bool) (f : FunId) (fs : FunShapes) (x : Var) (acc : FlowDemoteAcc) :
+    Rhs → FlowDemoteAcc
+  | .arg a => demoteArgFlowAcc tbl f fs a (fs.var x) (.var f x) acc
   | .ctor c as =>
     match fs.var x with
     | .data d =>
-      match (cert.data? d).bind fun D => ctorFields D c.key with
-      | some fl => demoteArgsFlow tbl f fs (fun i _ => { dataFields := [(d, c.key, i)] }) 0 as fl
-      | none => demoteArgsFlow tbl f fs (fun _ _ => {}) 0 as (List.replicate as.length .any)
-    | _ => demoteArgsFlow tbl f fs (fun _ _ => {}) 0 as (List.replicate as.length .any)
+      match (datasArr[d]?).bind fun D => ctorFields D c.key with
+      | some fl => demoteArgsFlowAcc tbl f fs (fun i => .dataField d c.key i) 0 as fl acc
+      | none => demoteArgsFlowAcc tbl f fs (fun _ => .none) 0 as (List.replicate as.length .any) acc
+    | _ => demoteArgsFlowAcc tbl f fs (fun _ => .none) 0 as (List.replicate as.length .any) acc
   | .proj y c i =>
-    match projShape P cert fs y c i with
+    match projShapeArr P datasArr fs y c i with
     | some σ =>
-      if flowOkRep tbl σ (fs.var x) then {}
+      if flowOkRep tbl σ (fs.var x) then acc
       else
-        let dSrc : FlowDemote := match fs.var y, σ with
-          | .data d, .arr e _ => if !shapeAllBoxed tbl (.arr e none) then { dataFields := [(d, c, i)] } else {}
-          | .data _, .data d' => if tbl.getD d' false then {} else { datas := [d'] }
-          | .data d, _ => if tbl.getD d false then {} else { datas := [d] }
-          | _, _ => {}
-        let dDst := demoteTarget tbl { vars := [(f, x)] } (fs.var x)
-        if dSrc.isEmpty then dDst else dSrc
+        match fs.var y, σ with
+        | .data d, .arr e _ =>
+          if !shapeAllBoxed tbl (.arr e none) then
+            { acc with dataFields := acc.dataFields.push (d, c, i) }
+          else demoteTargetAcc tbl (.var f x) acc (fs.var x)
+        | .data _, .data d' =>
+          if tbl.getD d' false then demoteTargetAcc tbl (.var f x) acc (fs.var x)
+          else { acc with datas := acc.datas.push d' }
+        | .data d, _ =>
+          if tbl.getD d false then demoteTargetAcc tbl (.var f x) acc (fs.var x)
+          else { acc with datas := acc.datas.push d }
+        | _, _ => demoteTargetAcc tbl (.var f x) acc (fs.var x)
     | none =>
-      let dY := if shapeAllBoxed tbl (fs.var y) then {} else demoteTarget tbl { vars := [(f, y)] } (fs.var y)
-      let dX := if flowOkRep tbl .any (fs.var x) then {} else demoteTarget tbl { vars := [(f, x)] } (fs.var x)
-      dY.add dX
+      let acc1 :=
+        if shapeAllBoxed tbl (fs.var y) then acc else demoteTargetAcc tbl (.var f y) acc (fs.var y)
+      if flowOkRep tbl .any (fs.var x) then acc1 else demoteTargetAcc tbl (.var f x) acc1 (fs.var x)
   | .prim (.arr op) as =>
     let dst := fs.var x
     match op, as with
     | .set, [a, _, v] | .push, [a, v] =>
       let sa := argShape fs a
-      let dElem := match sa with
-        | .arr e _ => demoteArgFlow tbl f fs v e (match a with | .var y => { vars := [(f, y)] } | _ => {})
-        | _ => demoteArgFlow tbl f fs v .any
-      let d1 := dElem.add (demoteArgFlow tbl f fs a dst { vars := [(f, x)] })
-      if flowOkRep tbl dst sa then d1 else d1.add (demoteTarget tbl { vars := [(f, x)] } dst)
+      let acc1 := match sa with
+        | .arr e _ =>
+          demoteArgFlowAcc tbl f fs v e (match a with | .var y => .var f y | _ => .none) acc
+        | _ => demoteArgFlowAcc tbl f fs v .any .none acc
+      let acc2 := demoteArgFlowAcc tbl f fs a dst (.var f x) acc1
+      if flowOkRep tbl dst sa then acc2 else demoteTargetAcc tbl (.var f x) acc2 dst
     | .pop, [a] | .extract, [a, _, _] =>
-      let d1 := demoteArgFlow tbl f fs a dst { vars := [(f, x)] }
-      if flowOkRep tbl dst (argShape fs a) then d1 else d1.add (demoteTarget tbl { vars := [(f, x)] } dst)
+      let acc1 := demoteArgFlowAcc tbl f fs a dst (.var f x) acc
+      if flowOkRep tbl dst (argShape fs a) then acc1 else demoteTargetAcc tbl (.var f x) acc1 dst
     | .append, [a, b] | .copySlice, [a, _, b, _, _] =>
-      let d1 := (demoteArgFlow tbl f fs a dst { vars := [(f, x)] }).add
-        (demoteArgFlow tbl f fs b dst { vars := [(f, x)] })
-      if flowOkRep tbl dst (argShape fs a) && flowOkRep tbl dst (argShape fs b) then d1
-      else d1.add (demoteTarget tbl { vars := [(f, x)] } dst)
+      let acc1 := demoteArgFlowAcc tbl f fs a dst (.var f x) acc
+      let acc2 := demoteArgFlowAcc tbl f fs b dst (.var f x) acc1
+      if flowOkRep tbl dst (argShape fs a) && flowOkRep tbl dst (argShape fs b) then acc2
+      else demoteTargetAcc tbl (.var f x) acc2 dst
     | .ofList, [a] =>
-      if rhsFlowsData P cert tbl fs x (.prim (.arr .ofList) [a]) then {}
+      if rhsFlowsDataArr P cert datasArr listC tbl fs x (.prim (.arr .ofList) [a]) then acc
       else
-        let dSrc : FlowDemote := match a, argShape fs a with
+        let acc1 := match a, argShape fs a with
           | .var y, .data d =>
-            if tbl.getD d false then { anyVars := [(f, y)] } else { datas := [d] }
-          | _, .data d => { datas := [d] }
-          | .var y, σ => demoteTarget tbl { vars := [(f, y)] } σ
-          | _, _ => {}
-        dSrc.add (demoteTarget tbl { vars := [(f, x)] } dst)
+            if tbl.getD d false then { acc with anyVars := acc.anyVars.push (f, y) }
+            else { acc with datas := acc.datas.push d }
+          | _, .data d => { acc with datas := acc.datas.push d }
+          | .var y, σ => demoteTargetAcc tbl (.var f y) acc σ
+          | _, _ => acc
+        demoteTargetAcc tbl (.var f x) acc1 dst
     | .toList, [a] =>
-      if rhsFlowsData P cert tbl fs x (.prim (.arr .toList) [a]) then {}
+      if rhsFlowsDataArr P cert datasArr listC tbl fs x (.prim (.arr .toList) [a]) then acc
       else
-        let dArr : FlowDemote := match a with
-          | .var y => demoteTarget tbl { vars := [(f, y)] } (fs.var y)
-          | _ => {}
-        let dDst : FlowDemote := match dst with
-          | .data d =>
-            if tbl.getD d false then { anyVars := [(f, x)] } else { datas := [d] }
-          | _ => demoteTarget tbl { vars := [(f, x)] } dst
-        dArr.add dDst
+        let acc1 := match a with
+          | .var y => demoteTargetAcc tbl (.var f y) acc (fs.var y)
+          | _ => acc
+        match dst with
+        | .data d =>
+          if tbl.getD d false then { acc1 with anyVars := acc1.anyVars.push (f, x) }
+          else { acc1 with datas := acc1.datas.push d }
+        | _ => demoteTargetAcc tbl (.var f x) acc1 dst
     | .replicate, [_, v] =>
-      if rhsFlowsData P cert tbl fs x (.prim (.arr .replicate) [Arg.erased, v]) then {}
+      if rhsFlowsDataArr P cert datasArr listC tbl fs x (.prim (.arr .replicate) [Arg.erased, v]) then acc
       else
-        let dV := match dst with
-          | .arr e _ => demoteArgFlow tbl f fs v e { vars := [(f, x)] }
-          | _ => demoteArgFlow tbl f fs v .any { vars := [(f, x)] }
-        dV.add (demoteTarget tbl { vars := [(f, x)] } dst)
+        let acc1 := match dst with
+          | .arr e _ => demoteArgFlowAcc tbl f fs v e (.var f x) acc
+          | _ => demoteArgFlowAcc tbl f fs v .any (.var f x) acc
+        demoteTargetAcc tbl (.var f x) acc1 dst
     | .get, [a, _] =>
-      if rhsFlowsData P cert tbl fs x (.prim (.arr .get) as) then {}
+      if rhsFlowsDataArr P cert datasArr listC tbl fs x (.prim (.arr .get) as) then acc
       else
-        let dArr : FlowDemote := match a with
-          | .var y => demoteTarget tbl { vars := [(f, y)] } (fs.var y)
-          | _ => {}
-        dArr.add (demoteTarget tbl { vars := [(f, x)] } dst)
+        let acc1 := match a with
+          | .var y => demoteTargetAcc tbl (.var f y) acc (fs.var y)
+          | _ => acc
+        demoteTargetAcc tbl (.var f x) acc1 dst
     | _, _ =>
-      if rhsFlowsData P cert tbl fs x (.prim (.arr op) as) then {}
-      else demoteTarget tbl { vars := [(f, x)] } dst
-  | .prim _ _ => {}
+      if rhsFlowsDataArr P cert datasArr listC tbl fs x (.prim (.arr op) as) then acc
+      else demoteTargetAcc tbl (.var f x) acc dst
+  | .prim _ _ => acc
   | .call g as =>
-    let d1 := demoteArgsFlow tbl f fs (fun i _ => { paramIdxs := [(g, i)] }) 0 as (cert.fn g).params
-    d1.add (demoteRetFlow tbl g (cert.fn g).ret (fs.var x) { vars := [(f, x)] })
+    let acc1 := demoteArgsFlowAcc tbl f fs (fun i => .paramIdx g i) 0 as (cert.fn g).params acc
+    demoteRetFlowAcc tbl g (cert.fn g).ret (fs.var x) (.var f x) acc1
 
 mutual
-private def demoteCodeFlow (P : Program) (cert : ShapeCert) (tbl : Array Bool) (f : FunId)
-    (fs : FunShapes) : Code → FlowDemote
-  | .bind x r k => (demoteRhsFlow P cert tbl f fs x r).add (demoteCodeFlow P cert tbl f fs k)
-  | .jp _ _ _ b k => (demoteCodeFlow P cert tbl f fs b).add (demoteCodeFlow P cert tbl f fs k)
-  | .jmp j as => demoteArgsFlow tbl f fs (fun i _ => { joinIdxs := [(f, j, i)] }) 0 as (fs.join j)
-  | .case _ alts d => (demoteAltsFlow P cert tbl f fs alts).add (demoteOptFlow P cert tbl f fs d)
-  | .ret a => demoteArgFlow tbl f fs a fs.ret { rets := [f] }
+private def demoteCodeFlowAcc (P : Program) (cert : ShapeCert)
+    (datasArr : Array (DataDecl Key.CtorKey)) (listC : Option (CtorInfo × CtorInfo))
+    (tbl : Array Bool) (f : FunId) (fs : FunShapes) (acc : FlowDemoteAcc) :
+    Code → FlowDemoteAcc
+  | .bind x r k =>
+    let acc1 := demoteRhsFlowAcc P cert datasArr listC tbl f fs x acc r
+    demoteCodeFlowAcc P cert datasArr listC tbl f fs acc1 k
+  | .jp _ _ _ b k =>
+    let acc1 := demoteCodeFlowAcc P cert datasArr listC tbl f fs acc b
+    demoteCodeFlowAcc P cert datasArr listC tbl f fs acc1 k
+  | .jmp j as => demoteArgsFlowAcc tbl f fs (fun i => .joinIdx f j i) 0 as (fs.join j) acc
+  | .case _ alts d =>
+    let acc1 := demoteAltsFlowAcc P cert datasArr listC tbl f fs acc alts
+    demoteOptFlowAcc P cert datasArr listC tbl f fs acc1 d
+  | .ret a => demoteArgFlowAcc tbl f fs a fs.ret (.ret f) acc
   | .tcall g as =>
-    let d1 := demoteArgsFlow tbl f fs (fun i _ => { paramIdxs := [(g, i)] }) 0 as (cert.fn g).params
-    d1.add (demoteRetFlow tbl g (cert.fn g).ret fs.ret { rets := [f] })
-  | .trap => {}
+    let acc1 := demoteArgsFlowAcc tbl f fs (fun i => .paramIdx g i) 0 as (cert.fn g).params acc
+    demoteRetFlowAcc tbl g (cert.fn g).ret fs.ret (.ret f) acc1
+  | .trap => acc
 
-private def demoteAltsFlow (P : Program) (cert : ShapeCert) (tbl : Array Bool) (f : FunId)
-    (fs : FunShapes) : List Alt → FlowDemote
-  | [] => {}
-  | .mk _ b :: rest => (demoteCodeFlow P cert tbl f fs b).add (demoteAltsFlow P cert tbl f fs rest)
+private def demoteAltsFlowAcc (P : Program) (cert : ShapeCert)
+    (datasArr : Array (DataDecl Key.CtorKey)) (listC : Option (CtorInfo × CtorInfo))
+    (tbl : Array Bool) (f : FunId) (fs : FunShapes) (acc : FlowDemoteAcc) :
+    List Alt → FlowDemoteAcc
+  | [] => acc
+  | .mk _ b :: rest =>
+    let acc1 := demoteCodeFlowAcc P cert datasArr listC tbl f fs acc b
+    demoteAltsFlowAcc P cert datasArr listC tbl f fs acc1 rest
 
-private def demoteOptFlow (P : Program) (cert : ShapeCert) (tbl : Array Bool) (f : FunId)
-    (fs : FunShapes) : Option Code → FlowDemote
-  | none => {}
-  | some c => demoteCodeFlow P cert tbl f fs c
+private def demoteOptFlowAcc (P : Program) (cert : ShapeCert)
+    (datasArr : Array (DataDecl Key.CtorKey)) (listC : Option (CtorInfo × CtorInfo))
+    (tbl : Array Bool) (f : FunId) (fs : FunShapes) (acc : FlowDemoteAcc) :
+    Option Code → FlowDemoteAcc
+  | none => acc
+  | some c => demoteCodeFlowAcc P cert datasArr listC tbl f fs acc c
 end
 
-private def dataRefsInShape (tbl : Array Bool) : Shape → List Nat → List Nat
-  | .data d, acc => if tbl.getD d false || acc.contains d then acc else d :: acc
-  | .arr e _, acc => dataRefsInShape tbl e acc
-  | .inter a b, acc => dataRefsInShape tbl b (dataRefsInShape tbl a acc)
-  | _, acc => acc
+private def dataRefsInShapeSet (tbl : Array Bool) : Shape → Std.HashSet Nat × List Nat → Std.HashSet Nat × List Nat
+  | .data d, (seen, todo) =>
+    if tbl.getD d false || seen.contains d then (seen, todo) else (seen.insert d, d :: todo)
+  | .arr e _, st => dataRefsInShapeSet tbl e st
+  | .inter a b, st => dataRefsInShapeSet tbl b (dataRefsInShapeSet tbl a st)
+  | _, st => st
 
-private def expandDemoteDatas (cert : ShapeCert) (tbl : Array Bool) : Nat → List Nat → List Nat
-  | 0, ds => ds
-  | fuel + 1, ds =>
-    let ds' := ds.foldl (init := ds) fun acc d =>
-      match cert.data? d with
-      | some D =>
-        D.ctors.foldl (init := acc) fun acc2 (_, fl) =>
-          fl.foldl (init := acc2) fun acc3 s => dataRefsInShape tbl s acc3
-      | none => acc
-    if ds'.length == ds.length then ds else expandDemoteDatas cert tbl fuel ds'
+private def expandDemoteDatasSet (datasArr : Array (DataDecl Key.CtorKey)) (tbl : Array Bool)
+    (seeds : Array Nat) : Std.HashSet Nat :=
+  let (seen0, todo0) := seeds.foldl (init := ((∅ : Std.HashSet Nat), ([] : List Nat))) fun (s, t) d =>
+    if s.contains d then (s, t) else (s.insert d, d :: t)
+  let rec bfs : Nat → Std.HashSet Nat → List Nat → Std.HashSet Nat
+    | 0, seen, _ => seen
+    | _, seen, [] => seen
+    | fuel + 1, seen, d :: rest =>
+      let (seen', todo') := match datasArr[d]? with
+        | some D =>
+          D.ctors.foldl (init := (seen, rest)) fun acc (_, fl) =>
+            fl.foldl (init := acc) fun acc2 s => dataRefsInShapeSet tbl s acc2
+        | none => (seen, rest)
+      bfs fuel seen' todo'
+  bfs (datasArr.size + 1) seen0 todo0
+
+private def applyFlowDemoteFast (listC : Option (CtorInfo × CtorInfo))
+    (funs : List FunInfo) (fiMap : Src.NatMap FunInfo) (cert : ShapeCert)
+    (datasArr : Array (DataDecl Key.CtorKey)) (tbl : Array Bool)
+    (d : FlowDemoteAcc) (syncedAll : Bool) : ShapeCert × Bool :=
+  let demoteVar (st : Src.NatMap FunShapes × Std.HashSet FunId) (f : FunId) (x : Var) :
+      Src.NatMap FunShapes × Std.HashSet FunId :=
+    let (m, touched) := st
+    let fs := m.getD f {}
+    let cur := fs.var x
+    let next := demoteArrShape cur
+    if next == cur then st
+    else (m.insert f { fs with vars := fs.vars.insert x next }, touched.insert f)
+  let st1 := d.vars.foldl (init := (cert.funs, (∅ : Std.HashSet FunId))) fun st (f, x) =>
+    demoteVar st f x
+  let st1b := d.anyVars.foldl (init := st1) fun (m, touched) (f, x) =>
+    let fs := m.getD f {}
+    if fs.var x == .any then (m, touched)
+    else (m.insert f { fs with vars := fs.vars.insert x .any }, touched.insert f)
+  let st2 := d.paramIdxs.foldl (init := st1b) fun st (g, i) =>
+    match (fiMap.get? g).bind fun fi => fi.fd.params[i]? with
+    | some p => demoteVar st g p.1
+    | none => st
+  let st3 := d.joinIdxs.foldl (init := st2) fun st (f, j, i) =>
+    match fiMap.get? f with
+    | some fi =>
+      (fi.jpsAll.getD j [fi.jps.getD j []]).foldl (init := st) fun st' ps =>
+        match ps[i]? with
+        | some p => demoteVar st' f p
+        | none => st'
+    | none => st
+  let (funs4, touched) := d.rets.foldl (init := st3) fun (m, touched) f =>
+    let fs := m.getD f {}
+    let next := demoteArrShape fs.ret
+    if next == fs.ret then (m, touched) else (m.insert f { fs with ret := next }, touched)
+  -- Keep `params` and `joins` synchronized with `vars` (full sync on round 0, incremental thereafter)
+  let funs5 :=
+    if !syncedAll then
+      funs.foldl (init := funs4) fun m fi =>
+        let fs := m.getD fi.f {}
+        let (vars, joins) := syncJoinShapes (join false) fi fs.vars
+        let params := fi.paramVars.map fun x => vars.getD x .any
+        m.insert fi.f { fs with vars, params, joins }
+    else
+      touched.fold (init := funs4) fun m f =>
+        match fiMap.get? f with
+        | none => m
+        | some fi =>
+          let fs := m.getD f {}
+          let (vars, joins) := syncJoinShapes (join false) fi fs.vars
+          let params := fi.paramVars.map fun x => vars.getD x .any
+          m.insert f { fs with vars, params, joins }
+  let fieldDemoteDatas : Array Nat :=
+    d.dataFields.foldl (init := d.datas) fun acc (idx, ck, fi) =>
+      match (datasArr[idx]?).bind fun D => (ctorFields D ck).bind fun fl => fl[fi]? with
+      | some (.data d') => if tbl.getD d' false then acc else acc.push d'
+      | _ => acc
+  let allDatas := expandDemoteDatasSet datasArr tbl fieldDemoteDatas
+  let dataFieldMap : Std.HashMap Nat (Array (Key.CtorKey × Nat)) :=
+    d.dataFields.foldl (init := {}) fun m (idx, ck, fi) =>
+      m.insert idx ((m.getD idx #[]).push (ck, fi))
+  let datasChanged := !(allDatas.isEmpty && dataFieldMap.isEmpty)
+  let datas' :=
+    if !datasChanged then cert.datas
+    else
+      cert.datas.zipIdx.map fun (D, idx) =>
+        let D1 := if allDatas.contains idx then demoteDataDeclArr listC datasArr idx D else D
+        match dataFieldMap[idx]? with
+        | none => D1
+        | some hits =>
+          { D1 with ctors := D1.ctors.map fun (k, fl) =>
+              let khits := hits.filter (·.1 == k)
+              if khits.isEmpty then (k, fl)
+              else (k, fl.zipIdx.map fun (s, fi) =>
+                if khits.any (·.2 == fi) then demoteArrShape s else s) }
+  ({ cert with funs := funs5, datas := datas' }, datasChanged)
 
 private def applyFlowDemote (P : Program) (funs : List FunInfo) (cert : ShapeCert)
     (d : FlowDemote) : ShapeCert :=
   let fiMap : Src.NatMap FunInfo :=
     funs.foldl (init := .leaf) fun m fi => m.insert fi.f fi
-  let demoteVar (m : Src.NatMap FunShapes) (f : FunId) (x : Var) : Src.NatMap FunShapes :=
-    let fs := m.getD f {}
-    let cur := fs.var x
-    let next := demoteArrShape cur
-    if next == cur then m
-    else m.insert f { fs with vars := fs.vars.insert x next }
-  let funs1 := d.vars.foldl (init := cert.funs) fun m (f, x) => demoteVar m f x
-  let funs1b := d.anyVars.foldl (init := funs1) fun m (f, x) =>
-    let fs := m.getD f {}
-    if fs.var x == .any then m
-    else m.insert f { fs with vars := fs.vars.insert x .any }
-  let funs2 := d.paramIdxs.foldl (init := funs1b) fun m (g, i) =>
-    match (fiMap.get? g).bind fun fi => fi.fd.params[i]? with
-    | some p => demoteVar m g p.1
-    | none => m
-  let funs3 := d.joinIdxs.foldl (init := funs2) fun m (f, j, i) =>
-    match fiMap.get? f with
-    | some fi =>
-      (fi.jpsAll.getD j [fi.jps.getD j []]).foldl (init := m) fun m' ps =>
-        match ps[i]? with
-        | some p => demoteVar m' f p
-        | none => m'
-    | none => m
-  let funs4 := d.rets.foldl (init := funs3) fun m f =>
-    let fs := m.getD f {}
-    let next := demoteArrShape fs.ret
-    if next == fs.ret then m else m.insert f { fs with ret := next }
-  -- Keep `params` and `joins` synchronized with `vars`
-  let funs5 := funs.foldl (init := funs4) fun m fi =>
-    let fs := m.getD fi.f {}
-    let (vars, joins) := syncJoinShapes (join false) fi fs.vars
-    let params := (fi.fd.params.map (·.1)).map fun x => vars.getD x .any
-    m.insert fi.f { fs with vars, params, joins }
-  let tbl := allBoxedTable cert
-  let allDatas := expandDemoteDatas cert tbl (cert.datas.length + 1) d.datas
-  let fieldDemoteDatas : List Nat :=
-    d.dataFields.foldl (init := []) fun acc (idx, ck, fi) =>
-      match (cert.data? idx).bind fun D => (ctorFields D ck).bind fun fl => fl[fi]? with
-      | some (.data d') => if tbl.getD d' false || acc.contains d' then acc else d' :: acc
-      | _ => acc
-  let allDatas := expandDemoteDatas cert tbl (cert.datas.length + 1) (allDatas ++ fieldDemoteDatas)
-  let datas' := cert.datas.zipIdx.map fun (D, idx) =>
-    let D1 := if allDatas.contains idx then demoteDataDecl P cert idx D else D
-    let hits := d.dataFields.filter (·.1 == idx)
-    if hits.isEmpty then D1
-    else
-      { D1 with ctors := D1.ctors.map fun (k, fl) =>
-          let khits := hits.filter (·.2.1 == k)
-          if khits.isEmpty then (k, fl)
-          else (k, fl.zipIdx.map fun (s, fi) =>
-            if khits.any (·.2.2 == fi) then demoteArrShape s else s) }
-  { cert with funs := funs5, datas := datas' }
+  (applyFlowDemoteFast (Fir.listCtors P.ctors P.known) funs fiMap cert
+    cert.datas.toArray (allBoxedTable cert) (FlowDemoteAcc.ofFlowDemote d) false).1
 
 /-- Collect variables, function parameters, join parameters, and returns that fail
 `Fir.Shape.check` after a `flowsOkArr` demotion so only the affected definitions widen to `.any`
@@ -2271,112 +2896,229 @@ structure CheckWiden where
   paramIdxs : List (FunId × Nat) := []
   joinIdxs : List (FunId × JoinId × Nat) := []
 
-private def CheckWiden.add (a b : CheckWiden) : CheckWiden :=
-  ⟨a.vars ++ b.vars, a.rets ++ b.rets, a.paramIdxs ++ b.paramIdxs, a.joinIdxs ++ b.joinIdxs⟩
+private structure CheckWidenAcc where
+  vars : Array (FunId × Var) := #[]
+  rets : Array FunId := #[]
+  paramIdxs : Array (FunId × Nat) := #[]
+  joinIdxs : Array (FunId × JoinId × Nat) := #[]
+  deriving Inhabited
 
-private def CheckWiden.isEmpty (w : CheckWiden) : Bool :=
+private def CheckWidenAcc.isEmpty (w : CheckWidenAcc) : Bool :=
   w.vars.isEmpty && w.rets.isEmpty && w.paramIdxs.isEmpty && w.joinIdxs.isEmpty
 
-private def widenBadArgIdxs (fs : FunShapes) : Nat → List Arg → List Shape → List Nat
-  | _, [], _ | _, _, [] => []
-  | i, a :: as, τ :: τs =>
-    let rest := widenBadArgIdxs fs (i + 1) as τs
-    if argOk fs a τ then rest else i :: rest
+private def CheckWidenAcc.append (a b : CheckWidenAcc) : CheckWidenAcc :=
+  { vars := a.vars ++ b.vars
+    rets := a.rets ++ b.rets
+    paramIdxs := a.paramIdxs ++ b.paramIdxs
+    joinIdxs := a.joinIdxs ++ b.joinIdxs }
+
+private def pushWidenBadParamIdxs (fs : FunShapes) (g : FunId) :
+    Nat → List Arg → List Shape → Array (FunId × Nat) → Array (FunId × Nat)
+  | _, [], _, acc | _, _, [], acc => acc
+  | i, a :: as, τ :: τs, acc =>
+    let acc1 := if argOk fs a τ then acc else acc.push (g, i)
+    pushWidenBadParamIdxs fs g (i + 1) as τs acc1
+
+private def pushWidenBadJoinIdxs (fs : FunShapes) (f : FunId) (j : JoinId) :
+    Nat → List Arg → List Shape → Array (FunId × JoinId × Nat) → Array (FunId × JoinId × Nat)
+  | _, [], _, acc | _, _, [], acc => acc
+  | i, a :: as, τ :: τs, acc =>
+    let acc1 := if argOk fs a τ then acc else acc.push (f, j, i)
+    pushWidenBadJoinIdxs fs f j (i + 1) as τs acc1
 
 mutual
-private def widenCodeCheck (P : Program) (cert : ShapeCert) (f : FunId) (fs : FunShapes) :
-    Code → CheckWiden
+private def widenCodeCheckAcc (P : Program) (cert : ShapeCert)
+    (datasArr : Array (DataDecl Key.CtorKey)) (listC : Option (CtorInfo × CtorInfo))
+    (checkJpParams : Bool) (f : FunId) (fs : FunShapes) (acc : CheckWidenAcc) :
+    Code → CheckWidenAcc
   | .bind x r k =>
-    let dHere : CheckWiden := match r with
+    let acc1 := match r with
       | .call g as =>
-        let badPs := widenBadArgIdxs fs 0 as (cert.fn g).params
-        if !badPs.isEmpty then { paramIdxs := badPs.map (g, ·) }
-        else if rhsOk P cert fs r (fs.var x) || fs.var x == .any then {}
-        else { vars := [(f, x)] }
+        let psBefore := acc.paramIdxs.size
+        let psAfter := pushWidenBadParamIdxs fs g 0 as (cert.fn g).params acc.paramIdxs
+        if psAfter.size != psBefore then { acc with paramIdxs := psAfter }
+        else if rhsOkArr P cert datasArr listC fs r (fs.var x) || fs.var x == .any then acc
+        else { acc with vars := acc.vars.push (f, x) }
       | _ =>
-        if rhsOk P cert fs r (fs.var x) || fs.var x == .any then {}
-        else { vars := [(f, x)] }
-    dHere.add (widenCodeCheck P cert f fs k)
-  | .jp _ _ _ b k =>
-    (widenCodeCheck P cert f fs b).add (widenCodeCheck P cert f fs k)
+        if rhsOkArr P cert datasArr listC fs r (fs.var x) || fs.var x == .any then acc
+        else { acc with vars := acc.vars.push (f, x) }
+    widenCodeCheckAcc P cert datasArr listC checkJpParams f fs acc1 k
+  | .jp j ps _ b k =>
+    let acc0 :=
+      if checkJpParams && !paramsOk fs ps (fs.join j) then
+        let vars' := ps.foldl (init := acc.vars) fun a p => a.push (f, p)
+        let jIdxs' := (List.range ps.length).foldl (init := acc.joinIdxs) fun a i => a.push (f, j, i)
+        { acc with vars := vars', joinIdxs := jIdxs' }
+      else acc
+    let acc1 := widenCodeCheckAcc P cert datasArr listC checkJpParams f fs acc0 b
+    widenCodeCheckAcc P cert datasArr listC checkJpParams f fs acc1 k
   | .jmp j as =>
-    { joinIdxs := (widenBadArgIdxs fs 0 as (fs.join j)).map fun i => (f, j, i) }
+    { acc with joinIdxs := pushWidenBadJoinIdxs fs f j 0 as (fs.join j) acc.joinIdxs }
   | .case _ alts d =>
-    (widenAltsCheck P cert f fs alts).add (widenOptCheck P cert f fs d)
+    let acc1 := widenAltsCheckAcc P cert datasArr listC checkJpParams f fs acc alts
+    widenOptCheckAcc P cert datasArr listC checkJpParams f fs acc1 d
   | .ret a =>
-    if argOk fs a fs.ret || fs.ret == .any then {} else { rets := [f] }
+    if argOk fs a fs.ret || fs.ret == .any then acc else { acc with rets := acc.rets.push f }
   | .tcall g as =>
-    let dArgs : CheckWiden :=
-      { paramIdxs := (widenBadArgIdxs fs 0 as (cert.fn g).params).map (g, ·) }
-    if (cert.fn g).ret.le fs.ret || fs.ret == .any then dArgs
-    else dArgs.add { rets := [f] }
-  | .trap => {}
+    let psAfter := pushWidenBadParamIdxs fs g 0 as (cert.fn g).params acc.paramIdxs
+    let acc1 := { acc with paramIdxs := psAfter }
+    if (cert.fn g).ret.le fs.ret || fs.ret == .any then acc1
+    else { acc1 with rets := acc1.rets.push f }
+  | .trap => acc
 
-private def widenAltsCheck (P : Program) (cert : ShapeCert) (f : FunId) (fs : FunShapes) :
-    List Alt → CheckWiden
-  | [] => {}
-  | .mk _ b :: rest => (widenCodeCheck P cert f fs b).add (widenAltsCheck P cert f fs rest)
+private def widenAltsCheckAcc (P : Program) (cert : ShapeCert)
+    (datasArr : Array (DataDecl Key.CtorKey)) (listC : Option (CtorInfo × CtorInfo))
+    (checkJpParams : Bool) (f : FunId) (fs : FunShapes) (acc : CheckWidenAcc) :
+    List Alt → CheckWidenAcc
+  | [] => acc
+  | .mk _ b :: rest =>
+    let acc1 := widenCodeCheckAcc P cert datasArr listC checkJpParams f fs acc b
+    widenAltsCheckAcc P cert datasArr listC checkJpParams f fs acc1 rest
 
-private def widenOptCheck (P : Program) (cert : ShapeCert) (f : FunId) (fs : FunShapes) :
-    Option Code → CheckWiden
-  | none => {}
-  | some c => widenCodeCheck P cert f fs c
+private def widenOptCheckAcc (P : Program) (cert : ShapeCert)
+    (datasArr : Array (DataDecl Key.CtorKey)) (listC : Option (CtorInfo × CtorInfo))
+    (checkJpParams : Bool) (f : FunId) (fs : FunShapes) (acc : CheckWidenAcc) :
+    Option Code → CheckWidenAcc
+  | none => acc
+  | some c => widenCodeCheckAcc P cert datasArr listC checkJpParams f fs acc c
 end
 
-private def applyCheckWiden (funs : List FunInfo) (cert : ShapeCert) (w : CheckWiden) :
-    ShapeCert :=
-  let fiMap : Src.NatMap FunInfo :=
-    funs.foldl (init := .leaf) fun m fi => m.insert fi.f fi
-  let widenVar (m : Src.NatMap FunShapes) (f : FunId) (x : Var) : Src.NatMap FunShapes :=
+private def applyCheckWidenFast (funs : List FunInfo) (fiMap : Src.NatMap FunInfo)
+    (cert : ShapeCert) (w : CheckWidenAcc) (syncedAll : Bool) : ShapeCert :=
+  let widenVar (st : Src.NatMap FunShapes × Std.HashSet FunId) (f : FunId) (x : Var) :
+      Src.NatMap FunShapes × Std.HashSet FunId :=
+    let (m, touched) := st
     let orig := (cert.fn f).var x
     let next : Shape := match orig with
       | .natLt _ => .nat
       | _ => .any
     let fs := m.getD f {}
-    if orig == .any || fs.var x == next then m
-    else m.insert f { fs with vars := fs.vars.insert x next }
-  let funs1 := w.vars.foldl (init := cert.funs) fun m (f, x) => widenVar m f x
-  let funs2 := w.paramIdxs.foldl (init := funs1) fun m (g, i) =>
+    if orig == .any || fs.var x == next then st
+    else (m.insert f { fs with vars := fs.vars.insert x next }, touched.insert f)
+  let st1 := w.vars.foldl (init := (cert.funs, (∅ : Std.HashSet FunId))) fun st (f, x) =>
+    widenVar st f x
+  let st2 := w.paramIdxs.foldl (init := st1) fun st (g, i) =>
     match (fiMap.get? g).bind fun fi => fi.fd.params[i]? with
-    | some p => widenVar m g p.1
-    | none => m
-  let funs3 := w.joinIdxs.foldl (init := funs2) fun m (f, j, i) =>
+    | some p => widenVar st g p.1
+    | none => st
+  let st3 := w.joinIdxs.foldl (init := st2) fun st (f, j, i) =>
     match fiMap.get? f with
     | some fi =>
-      (fi.jpsAll.getD j [fi.jps.getD j []]).foldl (init := m) fun m' ps =>
+      (fi.jpsAll.getD j [fi.jps.getD j []]).foldl (init := st) fun st' ps =>
         match ps[i]? with
-        | some p => widenVar m' f p
-        | none => m'
-    | none => m
-  let funs4 := w.rets.foldl (init := funs3) fun m f =>
+        | some p => widenVar st' f p
+        | none => st'
+    | none => st
+  let (funs4, touched) := w.rets.foldl (init := st3) fun (m, touched) f =>
     let orig := (cert.fn f).ret
     let next : Shape := match orig with
       | .natLt _ => .nat
       | _ => .any
     let fs := m.getD f {}
-    if orig == .any || fs.ret == next then m else m.insert f { fs with ret := next }
-  let funs5 := funs.foldl (init := funs4) fun m fi =>
-    let fs := m.getD fi.f {}
-    let (vars, joins) := syncJoinShapes (join false) fi fs.vars
-    let params := (fi.fd.params.map (·.1)).map fun x => vars.getD x .any
-    m.insert fi.f { fs with vars, params, joins }
+    if orig == .any || fs.ret == next then (m, touched)
+    else (m.insert f { fs with ret := next }, touched)
+  let funs5 :=
+    if !syncedAll then
+      funs.foldl (init := funs4) fun m fi =>
+        let fs := m.getD fi.f {}
+        let (vars, joins) := syncJoinShapes (join false) fi fs.vars
+        let params := fi.paramVars.map fun x => vars.getD x .any
+        m.insert fi.f { fs with vars, params, joins }
+    else
+      touched.fold (init := funs4) fun m f =>
+        match fiMap.get? f with
+        | none => m
+        | some fi =>
+          let fs := m.getD f {}
+          let (vars, joins) := syncJoinShapes (join false) fi fs.vars
+          let params := fi.paramVars.map fun x => vars.getD x .any
+          m.insert f { fs with vars, params, joins }
   { cert with funs := funs5 }
 
-private def settleFlows (P : Program) (funs : List FunInfo) : Nat → ShapeCert → ShapeCert
-  | 0, cert => if flowsOkArr P cert && check P cert then cert else demoteAllPacked P cert
-  | fuel + 1, cert =>
-    if !flowsOkArr P cert then
-      let tbl := allBoxedTable cert
-      let d := P.funs.toList.foldl (init := ({} : FlowDemote)) fun acc (f, fd) =>
-        acc.add (demoteCodeFlow P cert tbl f (cert.fn f) fd.body)
+/-- Parallel chunked fold over `funsArr` using `Task.spawn` (16 chunks when `size ≥ 64`). -/
+private def parCollectChunks {α β : Type} (xs : Array α) (init : β)
+    (step : β → α → β) (combine : β → β → β) : β :=
+  let n := xs.size
+  if n < 64 then
+    xs.foldl step init
+  else
+    let nChunks := 16
+    let chunkSize := max 1 ((n + nChunks - 1) / nChunks)
+    let tasks := (List.range nChunks).filterMap fun ci =>
+      let lo := ci * chunkSize
+      if lo ≥ n then none
+      else
+        let hi := min n (lo + chunkSize)
+        some (Task.spawn fun _ => Id.run do
+          let mut acc := init
+          for i in [lo:hi] do
+            if h : i < xs.size then
+              acc := step acc xs[i]
+          return acc)
+    tasks.foldl (init := init) fun acc t => combine acc t.get
+
+private def settleFlowsLoop (P : Program) (listC : Option (CtorInfo × CtorInfo))
+    (funs : List FunInfo) (fiMap : Src.NatMap FunInfo) (funsArr : Array (FunId × Fir.Fun))
+    (checkJpParams : Bool) :
+    Nat → Bool → ShapeCert → Array Bool → Bool → Array (DataDecl Key.CtorKey) → Bool → ShapeCert
+  | 0, _, cert, _, _, _, _ =>
+    if flowsOkArr P cert && check P cert then cert else demoteAllPacked P cert
+  | fuel + 1, syncedAll, cert, tbl, tblOk, datasArr, wfOkCert =>
+    let (allFlowOk, d) :=
+      if !tblOk then
+        let d0 := parCollectChunks funsArr ({} : FlowDemoteAcc)
+          (fun acc (f, fd) => demoteCodeFlowAcc P cert datasArr listC tbl f (cert.fn f) acc fd.body)
+          FlowDemoteAcc.append
+        (false, d0)
+      else
+        parCollectChunks funsArr (true, ({} : FlowDemoteAcc))
+          (fun (ok, acc) (f, fd) =>
+            let fs := cert.fn f
+            if codeFlowsDataArr P cert datasArr listC tbl fs fd.body then (ok, acc)
+            else (false, demoteCodeFlowAcc P cert datasArr listC tbl f fs acc fd.body))
+          (fun (ok1, a1) (ok2, a2) => (ok1 && ok2, FlowDemoteAcc.append a1 a2))
+    if !allFlowOk then
       if d.isEmpty then demoteAllPacked P cert
-      else settleFlows P funs fuel (applyFlowDemote P funs cert d)
-    else if !check P cert then
-      let w := P.funs.toList.foldl (init := ({} : CheckWiden)) fun acc (f, fd) =>
-        acc.add (widenCodeCheck P cert f (cert.fn f) fd.body)
-      if w.isEmpty then demoteAllPacked P cert
-      else settleFlows P funs fuel (applyCheckWiden funs cert w)
-    else cert
+      else
+        let (cert', datasChanged) :=
+          applyFlowDemoteFast listC funs fiMap cert datasArr tbl d syncedAll
+        if datasChanged then
+          let tbl' := allBoxedTable cert'
+          let tblOk' := allBoxedTableOk cert' tbl'
+          let datasArr' := cert'.datas.toArray
+          let wfOk' := wfOk cert'
+          settleFlowsLoop P listC funs fiMap funsArr checkJpParams fuel true cert' tbl' tblOk' datasArr' wfOk'
+        else
+          settleFlowsLoop P listC funs fiMap funsArr checkJpParams fuel true cert' tbl tblOk datasArr wfOkCert
+    else if !wfOkCert then
+      demoteAllPacked P cert
+    else
+      let allCheckOk := parAllList P.funs.toList fun e =>
+        funOkArr P cert datasArr listC e.1 e.2
+      if !allCheckOk then
+        let w := parCollectChunks funsArr ({} : CheckWidenAcc)
+          (fun acc (f, fd) =>
+            widenCodeCheckAcc P cert datasArr listC checkJpParams f (cert.fn f) acc fd.body)
+          CheckWidenAcc.append
+        if w.isEmpty then demoteAllPacked P cert
+        else
+          let cert' := applyCheckWidenFast funs fiMap cert w syncedAll
+          settleFlowsLoop P listC funs fiMap funsArr checkJpParams fuel true cert' tbl tblOk datasArr wfOkCert
+      else cert
+
+private def settleFlowsStart (P : Program) (funs : List FunInfo) (checkJpParams : Bool)
+    (fuel : Nat) (cert : ShapeCert) : ShapeCert :=
+  let fiMap : Src.NatMap FunInfo := funs.foldl (init := .leaf) fun m fi => m.insert fi.f fi
+  let tbl := allBoxedTable cert
+  let tblOk := allBoxedTableOk cert tbl
+  let datasArr := cert.datas.toArray
+  let wfOkCert := wfOk cert
+  settleFlowsLoop P (Fir.listCtors P.ctors P.known) funs fiMap P.funs.toList.toArray
+    checkJpParams fuel false cert tbl tblOk datasArr wfOkCert
+
+private def settleFlows (P : Program) (funs : List FunInfo) (fuel : Nat) (cert : ShapeCert) :
+    ShapeCert :=
+  settleFlowsStart P funs false fuel cert
 
 private def isTransientDyn (t : Tables) (seedLen : Nat := 0) : Shape → Bool
   | .any => true
@@ -2409,8 +3151,9 @@ private def resetTransientDyn (P : Program) (cfg : Config) (t : Tables) (funs : 
     match o with
     | some s => if isTransientDyn t seedLen s then none else some s
     | none => none
+  let (dynDatas, dynSrcIndex, dynSrcByKey) := initDynState cfg.seedDynDatas
   { vars := vars', params := params', rets := .leaf, fields := fields',
-    dynDatas := cfg.seedDynDatas, changed := true }
+    dynDatas, dynSrcIndex, dynSrcByKey, changed := true }
 
 /-- Pre-`settleFlows` certificate (for diagnostics). -/
 def inferPreSettle (P : Program) (cfg : Config := {}) : ShapeCert :=
@@ -2466,95 +3209,46 @@ does not fit. Both arrays are made boxed, where each element is the natural itse
 mutual
 /-- The array variables of `f` that must be boxed under cells: one bound by `ofList` of a list
 whose certified element shape is unknown or not below `2^63`, and the operand of a `toList` whose
-certified elements are packed 64-bit words not below `2^63`. -/
-private def cellArraysCode (P : Program) (cert : ShapeCert) (f : FunId) : Code → List (FunId × Var)
+certified elements are packed 64-bit words not below `2^63` (O(1) array accumulator). -/
+private def cellArraysCodeAcc (listC : Option (CtorInfo × CtorInfo))
+    (datasArr : Array (DataDecl Key.CtorKey)) (fs : FunShapes) (f : FunId)
+    (acc : Array (FunId × Var)) : Code → Array (FunId × Var)
   | .bind x (.prim (.arr .ofList) [xs]) k =>
-    let small := match argShape (cert.fn f) xs with
-      | .data d => match listDataElem? P cert d with
+    let small := match argShape fs xs with
+      | .data d => match listDataElemArr? listC datasArr d with
         | some e => e.le (.natLt (2 ^ 63))
         | none => false
       | _ => false
-    (if small then [] else [(f, x)]) ++ cellArraysCode P cert f k
+    let acc1 := if small then acc else acc.push (f, x)
+    cellArraysCodeAcc listC datasArr fs f acc1 k
   | .bind _ (.prim (.arr .toList) (.var y :: _)) k =>
-    let big : Bool := match (cert.fn f).var y with
+    let big : Bool := match fs.var y with
       | .arr e _ => e.elemKind == .packed .w64 && !e.le (.natLt (2 ^ 63))
       | _ => false
-    (if big then [(f, y)] else []) ++ cellArraysCode P cert f k
-  | .bind _ _ k => cellArraysCode P cert f k
-  | .jp _ _ _ b k => cellArraysCode P cert f b ++ cellArraysCode P cert f k
-  | .case _ alts d => cellArraysAlts P cert f alts ++ cellArraysOpt P cert f d
-  | .jmp .. | .ret _ | .tcall .. | .trap => []
-private def cellArraysAlts (P : Program) (cert : ShapeCert) (f : FunId) :
-    List Alt → List (FunId × Var)
-  | [] => []
-  | .mk _ b :: rest => cellArraysCode P cert f b ++ cellArraysAlts P cert f rest
-private def cellArraysOpt (P : Program) (cert : ShapeCert) (f : FunId) :
-    Option Code → List (FunId × Var)
-  | none => []
-  | some c => cellArraysCode P cert f c
-end
-
-mutual
-private def widenCodeCheckCells (P : Program) (cert : ShapeCert) (f : FunId) (fs : FunShapes) :
-    Code → CheckWiden
-  | .bind x r k =>
-    let dHere : CheckWiden := match r with
-      | .call g as =>
-        let badPs := widenBadArgIdxs fs 0 as (cert.fn g).params
-        if !badPs.isEmpty then { paramIdxs := badPs.map (g, ·) }
-        else if rhsOk P cert fs r (fs.var x) || fs.var x == .any then {}
-        else { vars := [(f, x)] }
-      | _ =>
-        if rhsOk P cert fs r (fs.var x) || fs.var x == .any then {}
-        else { vars := [(f, x)] }
-    dHere.add (widenCodeCheckCells P cert f fs k)
-  | .jp j ps _ b k =>
-    let dHere : CheckWiden :=
-      if paramsOk fs ps (fs.join j) then {}
-      else
-        { vars := ps.map (f, ·)
-          joinIdxs := (List.range ps.length).map fun i => (f, j, i) }
-    dHere.add ((widenCodeCheckCells P cert f fs b).add (widenCodeCheckCells P cert f fs k))
-  | .jmp j as =>
-    { joinIdxs := (widenBadArgIdxs fs 0 as (fs.join j)).map fun i => (f, j, i) }
+    let acc1 := if big then acc.push (f, y) else acc
+    cellArraysCodeAcc listC datasArr fs f acc1 k
+  | .bind _ _ k => cellArraysCodeAcc listC datasArr fs f acc k
+  | .jp _ _ _ b k =>
+    cellArraysCodeAcc listC datasArr fs f (cellArraysCodeAcc listC datasArr fs f acc b) k
   | .case _ alts d =>
-    (widenAltsCheckCells P cert f fs alts).add (widenOptCheckCells P cert f fs d)
-  | .ret a =>
-    if argOk fs a fs.ret || fs.ret == .any then {} else { rets := [f] }
-  | .tcall g as =>
-    let dArgs : CheckWiden :=
-      { paramIdxs := (widenBadArgIdxs fs 0 as (cert.fn g).params).map (g, ·) }
-    if (cert.fn g).ret.le fs.ret || fs.ret == .any then dArgs
-    else dArgs.add { rets := [f] }
-  | .trap => {}
-
-private def widenAltsCheckCells (P : Program) (cert : ShapeCert) (f : FunId) (fs : FunShapes) :
-    List Alt → CheckWiden
-  | [] => {}
+    cellArraysOptAcc listC datasArr fs f (cellArraysAltsAcc listC datasArr fs f acc alts) d
+  | .jmp .. | .ret _ | .tcall .. | .trap => acc
+private def cellArraysAltsAcc (listC : Option (CtorInfo × CtorInfo))
+    (datasArr : Array (DataDecl Key.CtorKey)) (fs : FunShapes) (f : FunId)
+    (acc : Array (FunId × Var)) : List Alt → Array (FunId × Var)
+  | [] => acc
   | .mk _ b :: rest =>
-    (widenCodeCheckCells P cert f fs b).add (widenAltsCheckCells P cert f fs rest)
-
-private def widenOptCheckCells (P : Program) (cert : ShapeCert) (f : FunId) (fs : FunShapes) :
-    Option Code → CheckWiden
-  | none => {}
-  | some c => widenCodeCheckCells P cert f fs c
+    cellArraysAltsAcc listC datasArr fs f (cellArraysCodeAcc listC datasArr fs f acc b) rest
+private def cellArraysOptAcc (listC : Option (CtorInfo × CtorInfo))
+    (datasArr : Array (DataDecl Key.CtorKey)) (fs : FunShapes) (f : FunId)
+    (acc : Array (FunId × Var)) : Option Code → Array (FunId × Var)
+  | none => acc
+  | some c => cellArraysCodeAcc listC datasArr fs f acc c
 end
 
-private def settleFlowsCells (P : Program) (funs : List FunInfo) : Nat → ShapeCert → ShapeCert
-  | 0, cert => if flowsOkArr P cert && check P cert then cert else demoteAllPacked P cert
-  | fuel + 1, cert =>
-    if !flowsOkArr P cert then
-      let tbl := allBoxedTable cert
-      let d := P.funs.toList.foldl (init := ({} : FlowDemote)) fun acc (f, fd) =>
-        acc.add (demoteCodeFlow P cert tbl f (cert.fn f) fd.body)
-      if d.isEmpty then demoteAllPacked P cert
-      else settleFlowsCells P funs fuel (applyFlowDemote P funs cert d)
-    else if !check P cert then
-      let w := P.funs.toList.foldl (init := ({} : CheckWiden)) fun acc (f, fd) =>
-        acc.add (widenCodeCheckCells P cert f (cert.fn f) fd.body)
-      if w.isEmpty then demoteAllPacked P cert
-      else settleFlowsCells P funs fuel (applyCheckWiden funs cert w)
-    else cert
+private def settleFlowsCells (P : Program) (funs : List FunInfo) (fuel : Nat) (cert : ShapeCert) :
+    ShapeCert :=
+  settleFlowsStart P funs true fuel cert
 
 mutual
 /-- Check whether every construction of `List` entry `d` (either `consC hd _` or `arrToList a`)
@@ -2590,11 +3284,13 @@ every `consC`/`toList` writer into it is certified `≤ natLt (2^63)`, keeping i
 while certifying every element is an immediate (never a cell). Re-checked via `check` and
 `flowsOkArr`. -/
 private def narrowPacked64Lists (P : Program) (cert : ShapeCert) : ShapeCert :=
-  match Fir.listCtors P.ctors P.known with
+  let listC := Fir.listCtors P.ctors P.known
+  match listC with
   | none => cert
   | some (_, consC) =>
+    let datasArr := cert.datas.toArray
     let datas' := cert.datas.zipIdx.map fun (D, d) =>
-      match listDataElem? P cert d with
+      match listDataElemArr? listC datasArr d with
       | some e =>
         if e == .natLt (2 ^ 64) &&
             P.funs.toList.all fun (f, fd) => list63WritersCode consC.key d (cert.fn f) fd.body then
@@ -2797,11 +3493,13 @@ private def runCellsCore (P : Program) (rootParams : Src.NatMap (List Shape))
       let cert2 := settleFlowsCells P funs settleFuel (demoteAllPacked P cert0)
       if check P cert2 && flowsOkArr P cert2 then (cert2, true) else (trivial P, false)
   let cert := if ok then narrowPacked64Lists P cert else cert
-  let xs := P.funs.toList.foldl (init := []) fun acc (f, fd) =>
-    acc ++ cellArraysCode P cert f fd.body
+  let listC := Fir.listCtors P.ctors P.known
+  let datasArr := cert.datas.toArray
+  let xs := P.funs.toList.foldl (init := #[]) fun acc (f, fd) =>
+    cellArraysCodeAcc listC datasArr (cert.fn f) f acc fd.body
   if !ok || xs.isEmpty then (cert, ok)
   else
-    let cert2 := settleFlowsCells P funs settleFuel (applyFlowDemote P funs cert { vars := xs })
+    let cert2 := settleFlowsCells P funs settleFuel (applyFlowDemote P funs cert { vars := xs.toList })
     if check P cert2 && flowsOkArr P cert2 then (cert2, true) else (cert, ok)
 
 /-- Detect cross-export packed representation conflicts in `cert` and return a `FlowDemote` that

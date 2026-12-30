@@ -2701,84 +2701,94 @@ private def FastDom.loopDepths (di : FastDom) (hdrs : Src.NatSet) : Array Nat :=
 bindings and facts over the common `srcDef` that hold in both incoming invariants modulo their
 respective `srcEq` equalities. -/
 private def meetInv (a b : BlockInv) : BlockInv :=
+  if a == b && a.srcEq.isEmpty && a.facts.length ≤ 64 then a
+  else
   let bDef := Src.NatSet.ofList b.srcDef
   let srcDef := a.srcDef.filter bDef.contains
   let defSet := Src.NatSet.ofList srcDef
-  let regSub (eqs : List (VReg × SymExpr)) : VReg → SymExpr :=
-    srcLookup (Src.NatMap.ofList (eqs.filterMap fun (x, e) =>
+  let regSubMap (eqs : List (VReg × SymExpr)) : Src.NatMap SymExpr :=
+    Src.NatMap.ofList (eqs.filterMap fun (x, e) =>
       match e.norm with
       | .reg z => some (x, .reg z)
-      | _ => none))
-  let subA := regSub a.srcEq
-  let subB := regSub b.srcEq
+      | _ => none)
+  let subAMap := regSubMap a.srcEq
+  let subBMap := regSubMap b.srcEq
+  let hasSubA := !(subAMap == .leaf)
+  let hasSubB := !(subBMap == .leaf)
+  let subA : VReg → SymExpr := srcLookup subAMap
+  let subB : VReg → SymExpr := srcLookup subBMap
   let normFact (sub : VReg → SymExpr) (f : PFact) : PFact :=
     { f with lhs := (f.lhs.subst sub).norm, rhs := (f.rhs.subst sub).norm }
-  let factsA := a.facts.map (normFact subA)
-  let factsB := b.facts.map (normFact subB)
-  let aSrcEqMulti := mkMultiMap a.srcEq
-  let bSrcEqMulti := mkMultiMap b.srcEq
-  let srcEqFromA := a.srcEq.filter fun (x, e) =>
-    let bVals := bSrcEqMulti.getD x []
-    bVals.contains e ||
-    (defSet.contains x && e.isTotal && e.isMemFree && !e.vars.contains x && e.vars.all defSet.contains &&
-      ((subB x).norm == (e.subst subB).norm ||
-       match bVals with
-       | eb :: _ => (e.subst subB).norm == (eb.subst subB).norm
-       | [] => false))
-  let srcEqFromASet := Src.NatSet.ofList (srcEqFromA.map (·.1))
-  let srcEqFromB := b.srcEq.filter fun (x, eb) =>
-    !srcEqFromASet.contains x &&
-    defSet.contains x && eb.isTotal && eb.isMemFree && !eb.vars.contains x && eb.vars.all defSet.contains &&
-    ((subA x).norm == (eb.subst subA).norm ||
-     match aSrcEqMulti.getD x [] with
-     | ea :: _ => (eb.subst subA).norm == (ea.subst subA).norm
-     | [] => false)
-  let srcEqRaw := srcEqFromA ++ srcEqFromB
-  let srcEqRawMulti := mkMultiMap srcEqRaw
-  let srcEq1 := srcEqRaw.filter fun (x, e) =>
-    match e with
-    | .reg z => !(z < x && (srcEqRawMulti.getD z []).contains (.reg x))
-    | _ => true
-  let srcEq :=
-    if srcEq1.length ≤ 1 then srcEq1
+  let normFactPure (f : PFact) : PFact :=
+    { f with lhs := f.lhs.norm, rhs := f.rhs.norm }
+  let factsA := a.facts.map (if hasSubA then normFact subA else normFactPure)
+  let factsB := b.facts.map (if hasSubB then normFact subB else normFactPure)
+  let srcEq : List (VReg × SymExpr) :=
+    if a.srcEq.isEmpty && b.srcEq.isEmpty then []
     else
-      let m := Src.NatMap.ofList (srcEq1.map fun (x, e) => (x, e.norm))
-      srcEq1.map fun (x, e) =>
-        let e' := (e.subst (srcLookup m)).norm
-        if e'.fitsSize 16 && e'.isTotal && e'.isMemFree && !e'.vars.contains x && e'.vars.all defSet.contains then (x, e') else (x, e)
-  -- Two registers both sides state equal, each through its own equation, lose both equations when
-  -- the sides state them differently (an outer value in one, a loop-header parameter in the
-  -- other). Their equality still holds on both sides: keep it as an alias to the smallest such
-  -- register that keeps no equation, so the name survives into later invariants.
-  let valOf (eqMulti : Src.NatMap (List SymExpr)) (sub : VReg → SymExpr) (v : VReg) : SymExpr :=
-    match eqMulti.getD v [] with
-    | e :: _ => (e.subst sub).norm
-    | [] => (sub v).norm
-  let srcEqKeySet := Src.NatSet.ofList (srcEq.map (·.1))
-  let bare := srcDef.filter fun v => !srcEqKeySet.contains v
-  let vals := bare.map fun v => (v, valOf aSrcEqMulti subA v, valOf bSrcEqMulti subB v)
-  let minRepMap : Src.NatMap (List (SymExpr × SymExpr × VReg)) :=
-    vals.foldl (init := .leaf) fun m (z, az, bz) =>
-      let k := symPairBucketC az bz
-      let rec ins : List (SymExpr × SymExpr × VReg) → List (SymExpr × SymExpr × VReg)
-        | [] => [(az, bz, z)]
-        | (a', b', z') :: rest =>
-            if a' == az && b' == bz then (a', b', min z z') :: rest
-            else (a', b', z') :: ins rest
-      m.insert k (ins (m.getD k []))
-  let aliases := vals.filterMap fun (x, ax, bx) =>
-    if ax == .reg x && bx == .reg x then none
-    else
-      match (minRepMap.getD (symPairBucketC ax bx) []).find? fun (az, bz, _) => az == ax && bz == bx with
-      | some (_, _, z) => if z < x then some (x, SymExpr.reg z) else none
-      | none => none
-  let srcEq :=
-    if aliases.isEmpty then srcEq
-    else
-      let aliasedSet := Src.NatSet.ofList (aliases.map (·.1))
-      srcEq ++ aliases.filter fun (_, e) => match e with
-        | .reg z => !aliasedSet.contains z
+      let aSrcEqMulti := mkMultiMap a.srcEq
+      let bSrcEqMulti := mkMultiMap b.srcEq
+      let srcEqFromA := a.srcEq.filter fun (x, e) =>
+        let bVals := bSrcEqMulti.getD x []
+        bVals.contains e ||
+        (defSet.contains x && e.isTotal && e.isMemFree && !e.vars.contains x && e.vars.all defSet.contains &&
+          ((subB x).norm == (if hasSubB then (e.subst subB).norm else e.norm) ||
+           match bVals with
+           | eb :: _ => (if hasSubB then (e.subst subB).norm else e.norm) == (if hasSubB then (eb.subst subB).norm else eb.norm)
+           | [] => false))
+      let srcEqFromASet := Src.NatSet.ofList (srcEqFromA.map (·.1))
+      let srcEqFromB := b.srcEq.filter fun (x, eb) =>
+        !srcEqFromASet.contains x &&
+        defSet.contains x && eb.isTotal && eb.isMemFree && !eb.vars.contains x && eb.vars.all defSet.contains &&
+        ((subA x).norm == (if hasSubA then (eb.subst subA).norm else eb.norm) ||
+         match aSrcEqMulti.getD x [] with
+         | ea :: _ => (if hasSubA then (eb.subst subA).norm else eb.norm) == (if hasSubA then (ea.subst subA).norm else ea.norm)
+         | [] => false)
+      let srcEqRaw := srcEqFromA ++ srcEqFromB
+      let srcEqRawMulti := mkMultiMap srcEqRaw
+      let srcEq1 := srcEqRaw.filter fun (x, e) =>
+        match e with
+        | .reg z => !(z < x && (srcEqRawMulti.getD z []).contains (.reg x))
         | _ => true
+      let srcEq2 :=
+        if srcEq1.length ≤ 1 then srcEq1
+        else
+          let m := Src.NatMap.ofList (srcEq1.map fun (x, e) => (x, e.norm))
+          srcEq1.map fun (x, e) =>
+            let e' := (e.subst (srcLookup m)).norm
+            if e'.fitsSize 16 && e'.isTotal && e'.isMemFree && !e'.vars.contains x && e'.vars.all defSet.contains then (x, e') else (x, e)
+      -- Two registers both sides state equal, each through its own equation, lose both equations when
+      -- the sides state them differently (an outer value in one, a loop-header parameter in the
+      -- other). Their equality still holds on both sides: keep it as an alias to the smallest such
+      -- register that keeps no equation, so the name survives into later invariants.
+      let valOf (eqMulti : Src.NatMap (List SymExpr)) (hasSub : Bool) (sub : VReg → SymExpr) (v : VReg) : SymExpr :=
+        match eqMulti.getD v [] with
+        | e :: _ => if hasSub then (e.subst sub).norm else e.norm
+        | [] => if hasSub then (sub v).norm else .reg v
+      let srcEqKeySet := Src.NatSet.ofList (srcEq2.map (·.1))
+      let bare := srcDef.filter fun v => !srcEqKeySet.contains v
+      let vals := bare.map fun v => (v, valOf aSrcEqMulti hasSubA subA v, valOf bSrcEqMulti hasSubB subB v)
+      let minRepMap : Src.NatMap (List (SymExpr × SymExpr × VReg)) :=
+        vals.foldl (init := .leaf) fun m (z, az, bz) =>
+          let k := symPairBucketC az bz
+          let rec ins : List (SymExpr × SymExpr × VReg) → List (SymExpr × SymExpr × VReg)
+            | [] => [(az, bz, z)]
+            | (a', b', z') :: rest =>
+                if a' == az && b' == bz then (a', b', min z z') :: rest
+                else (a', b', z') :: ins rest
+          m.insert k (ins (m.getD k []))
+      let aliases := vals.filterMap fun (x, ax, bx) =>
+        if ax == .reg x && bx == .reg x then none
+        else
+          match (minRepMap.getD (symPairBucketC ax bx) []).find? fun (az, bz, _) => az == ax && bz == bx with
+          | some (_, _, z) => if z < x then some (x, SymExpr.reg z) else none
+          | none => none
+      if aliases.isEmpty then srcEq2
+      else
+        let aliasedSet := Src.NatSet.ofList (aliases.map (·.1))
+        srcEq2 ++ aliases.filter fun (_, e) => match e with
+          | .reg z => !aliasedSet.contains z
+          | _ => true
   let aTgtMulti := mkMultiMap a.tgtOf
   let bTgtMulti := mkMultiMap b.tgtOf
   let tgtFromA := a.tgtOf.filter fun (y, e) =>
@@ -2786,52 +2796,143 @@ private def meetInv (a b : BlockInv) : BlockInv :=
     bVals.contains e ||
     (e.isTotal && e.isMemFree && e.vars.all defSet.contains &&
       match bVals with
-      | eb :: _ => (e.subst subB).norm == (eb.subst subB).norm
+      | eb :: _ => (if hasSubB then (e.subst subB).norm else e.norm) == (if hasSubB then (eb.subst subB).norm else eb.norm)
       | [] => false)
   let tgtFromASet := Src.NatSet.ofList (tgtFromA.map (·.1))
   let tgtFromB := b.tgtOf.filter fun (y, eb) =>
     !tgtFromASet.contains y &&
     eb.isTotal && eb.isMemFree && eb.vars.all defSet.contains &&
     match aTgtMulti.getD y [] with
-    | ea :: _ => (eb.subst subA).norm == (ea.subst subA).norm
+    | ea :: _ => (if hasSubA then (eb.subst subA).norm else eb.norm) == (if hasSubA then (ea.subst subA).norm else ea.norm)
     | [] => false
   let tgtOf := tgtFromA ++ tgtFromB
-  let valSub (eqs : List (VReg × SymExpr)) : VReg → SymExpr :=
-    srcLookup (Src.NatMap.ofList (eqs.filterMap fun (x, e) =>
-      match e.norm with
-      | .reg z => some (x, .reg z)
-      | .imm k => some (x, .imm k)
-      | _ => none))
-  let vsubA := valSub a.srcEq
-  let vsubB := valSub b.srcEq
-  let factImpliedBy (otherFacts : List PFact) (vsub : VReg → SymExpr) (f : PFact) : Bool :=
-    match f.cond, f.width, f.lhs, f.rhs, f.result with
-    | .ule, .w64, .reg x, .imm hi, true =>
-        let rx := rangeOf otherFacts (vsub x)
-        rx.lo ≤ rx.hi && rx.hi ≤ hi.toNat
-    | _, _, _, _, _ => false
-  let validFact (f : PFact) : Bool :=
-    f.lhs.isTotal && f.rhs.isTotal && f.lhs.isMemFree && f.rhs.isMemFree &&
-    f.lhs.vars.all defSet.contains && f.rhs.vars.all defSet.contains
-  let bFactSet := mkFactSet b.facts
-  let factsASet := mkFactSet factsA
-  let factsBSet := mkFactSet factsB
-  let factsFromA := a.facts.filter fun f =>
-    hasFact bFactSet f ||
-    (validFact f && (hasFact factsBSet (normFact subB f) || factImpliedBy b.facts vsubB f))
-  let factsFromASet := mkFactSet factsFromA
-  let factsFromB := b.facts.filter fun f =>
-    !hasFact factsFromASet f && validFact f &&
-    (hasFact factsASet (normFact subA f) || factImpliedBy a.facts vsubA f)
-  let facts := (factsFromA ++ factsFromB).take 64
-  let memEq := a.memEq.filter (fun m => b.memEq.contains m)
+  let facts : List PFact :=
+    if a.facts.isEmpty && b.facts.isEmpty then []
+    else
+      let valSub (eqs : List (VReg × SymExpr)) : VReg → SymExpr :=
+        if eqs.isEmpty then SymExpr.reg
+        else srcLookup (Src.NatMap.ofList (eqs.filterMap fun (x, e) =>
+          match e.norm with
+          | .reg z => some (x, .reg z)
+          | .imm k => some (x, .imm k)
+          | _ => none))
+      let vsubA := valSub a.srcEq
+      let vsubB := valSub b.srcEq
+      let collectFactVars (fs : List PFact) : Src.NatSet :=
+        fs.foldl (init := .leaf) fun s f =>
+          insertDefs (insertDefs s f.lhs.vars) f.rhs.vars
+      let aFactVars := collectFactVars a.facts
+      let bFactVars := collectFactVars b.facts
+      let factImpliedBy (otherFacts : List PFact) (otherVars : Src.NatSet) (vsub : VReg → SymExpr) (f : PFact) : Bool :=
+        match f.cond, f.width, f.lhs, f.rhs, f.result with
+        | .ule, .w64, .reg x, .imm hi, true =>
+            let vx := vsub x
+            match vx with
+            | .imm k => decide (k.toNat ≤ hi.toNat)
+            | .reg r =>
+                if !otherVars.contains r then decide (2 ^ 64 - 1 ≤ hi.toNat)
+                else
+                  let rx := rangeOf otherFacts vx
+                  rx.lo ≤ rx.hi && rx.hi ≤ hi.toNat
+            | _ =>
+                let rx := rangeOf otherFacts vx
+                rx.lo ≤ rx.hi && rx.hi ≤ hi.toNat
+        | _, _, _, _, _ => false
+      let validFact (f : PFact) : Bool :=
+        f.lhs.isTotal && f.rhs.isTotal && f.lhs.isMemFree && f.rhs.isMemFree &&
+        f.lhs.vars.all defSet.contains && f.rhs.vars.all defSet.contains
+      let bFactSet := mkFactSet b.facts
+      let factsASet := mkFactSet factsA
+      let factsBSet := mkFactSet factsB
+      let factsFromA := a.facts.filter fun f =>
+        hasFact bFactSet f ||
+        (validFact f && (hasFact factsBSet (if hasSubB then normFact subB f else normFactPure f) || factImpliedBy b.facts bFactVars vsubB f))
+      let factsFromASet := mkFactSet factsFromA
+      let factsFromB := b.facts.filter fun f =>
+        !hasFact factsFromASet f && validFact f &&
+        (hasFact factsASet (if hasSubA then normFact subA f else normFactPure f) || factImpliedBy a.facts aFactVars vsubA f)
+      (factsFromA ++ factsFromB).take 64
+  let memEq := if a.memEq.isEmpty || b.memEq.isEmpty then [] else a.memEq.filter (fun m => b.memEq.contains m)
   { srcDef, tgtOf, srcEq, facts, memEq }
 
-/-- Extract all registers defined in `F` strictly before or at each block (used as a
-fast filter when building `BlockInv`s). -/
-private def dedupList {α : Type} [BEq α] : List α → List α
-  | [] => []
-  | x :: xs => if xs.contains x then dedupList xs else x :: dedupList xs
+/-- O(L) deduplication keeping the last occurrence in original order (exact twin of `dedupList`). -/
+private def dedupVRegs (xs : List VReg) : List VReg :=
+  (xs.foldr (init := ((.leaf : Src.NatSet), ([] : List VReg))) fun x (seen, acc) =>
+    if seen.contains x then (seen, acc) else (Src.NatSet.insert seen x, x :: acc)).2
+
+/-- O(L) bucketed deduplication for `List PFact` keeping the last occurrence in original order. -/
+private def dedupFacts (xs : List PFact) : List PFact :=
+  (xs.foldr (init := ((.leaf : Src.NatMap (List PFact)), ([] : List PFact))) fun f (seen, acc) =>
+    let k := factBucketC f
+    let cur := seen.getD k []
+    if cur.contains f then (seen, acc) else (seen.insert k (f :: cur), f :: acc)).2
+
+/-- O(L) bucketed deduplication for `List MemFact` keeping the last occurrence in original order. -/
+private def dedupMemFacts (xs : List MemFact) : List MemFact :=
+  (xs.foldr (init := ((.leaf : Src.NatMap (List MemFact)), ([] : List MemFact))) fun m (seen, acc) =>
+    let k := symPairBucketC m.addr m.val
+    let cur := seen.getD k []
+    if cur.contains m then (seen, acc) else (seen.insert k (m :: cur), m :: acc)).2
+
+/-- Precomputed $O(|facts|)$ lookup index for `buildEdgeInv` and `buildAfterCallInv`:
+eliminates repeated $O(|defList| \times |facts|)$ linear scans for `PFact.defOf?` and
+`parityOf facts (.reg r)`. -/
+private structure FactIdx where
+  defByReg : Src.NatMap SymExpr := .leaf
+  defByRhs : Src.NatMap (List (SymExpr × VReg)) := .leaf
+  regParity : Src.NatMap Parity := .leaf
+  deriving Inhabited
+
+private def addAndRegOdd : SymExpr → Src.NatMap Parity → Src.NatMap Parity
+  | .reg r, m => m.insert r .odd
+  | .bin .and .w64 a b, m => addAndRegOdd b (addAndRegOdd a m)
+  | _, m => m
+
+private def addFactRegParities (f : PFact) (m : Src.NatMap Parity) : Src.NatMap Parity :=
+  match (if f.result then f.cond else condNegate f.cond) with
+  | .eq | .tz | .tnz =>
+      let fromSide (side : SymExpr) (c : Cond) (k : Word) (m0 : Src.NatMap Parity) : Src.NatMap Parity :=
+        let pDirect := parityFromCondImm f.width c k f.result
+        match side with
+        | .reg r => if pDirect != .unknown then m0.insert r pDirect else m0
+        | .bin .and .w64 (.reg r) (.imm mask) =>
+            if f.width == .w64 && (mask &&& 1 == 1) && (if f.result then c else condNegate c) == .eq then
+              m0.insert r (if k &&& 1 == 0 then .even else .odd)
+            else m0
+        | .bin .and .w64 _ (.imm _) => m0
+        | .bin .and .w64 _ _ =>
+            if f.width == .w64 && k == 1 && (if f.result then c else condNegate c) == .tnz then
+              addAndRegOdd side m0
+            else m0
+        | _ => m0
+      match f.lhs, f.rhs with
+      | l, .imm k => fromSide l f.cond k m
+      | .imm k, r => fromSide r (condSwap f.cond) k m
+      | _, _ => m
+  | _ => m
+
+private def buildFactIdx (facts : List PFact) : FactIdx :=
+  if facts.isEmpty then {}
+  else
+    let (defByReg, defByRhs, regParity) :=
+      facts.foldr
+        (init := ((.leaf : Src.NatMap SymExpr), (.leaf : Src.NatMap (List (SymExpr × VReg))), (.leaf : Src.NatMap Parity)))
+        fun f (byReg, byRhs, rPar) =>
+          let rPar' := addFactRegParities f rPar
+          match f.lhs with
+          | .reg r =>
+              match f.defOf? r with
+              | some rhs =>
+                  let rn := rhs.norm
+                  let k := symBucketC rn
+                  (byReg.insert r rhs, byRhs.insert k ((rn, r) :: byRhs.getD k []), rPar')
+              | none => (byReg, byRhs, rPar')
+          | _ => (byReg, byRhs, rPar')
+    { defByReg, defByRhs, regParity }
+
+private def fastParityOf (fidx : FactIdx) (facts : List PFact) : SymExpr → Parity
+  | .reg r => fidx.regParity.getD r .unknown
+  | e => parityOf facts e
 
 /-- Compute the set of source registers guaranteed defined on entry to each loop-header block `L`
 using precomputed `FastDom` (walking the immediate-dominator ancestor chain in $O(\text{depth})$
@@ -2987,29 +3088,26 @@ private def buildEdgeInv (F : Func) (backPredsF : Src.NatSet) (domDefs : Array (
     if liveG.contains y then addVarsBounded 4 s ty else s
   let storeValNorms : List SymExpr :=
     if smem.isEmpty then [] else smem.map fun wr => wr.val
-  let extraVars := (srcDefRaw.toList.map Prod.fst).foldl (init := fmVars2) fun s x =>
+  let srcDefRawList : List VReg := srcDefRaw.toList.map Prod.fst
+  let keepNonDom0 : Src.NatSet := memEq0.foldl (init := fmVars2) fun s mf =>
+    addVarsBounded 4 (addVarsBounded 4 s mf.addr) mf.val
+  let (extraVars, keepNonDom) := srcDefRawList.foldl (init := (fmVars2, keepNonDom0)) fun (ev, knd) x =>
     let sx := srcLookup srcEnv1 x
-    let s1 := match sx with
+    let (ev1, knd1) := match sx with
       | .load 0 w .zero aExpr =>
           if memFactSurvivesEx facts smem w aExpr.norm then
-            addVarsBounded 6 (Src.NatSet.insert s x) aExpr
-          else s
-      | _ => s
-    if !storeValNorms.isEmpty && storeValNorms.contains sx then Src.NatSet.insert s1 x else s1
+            (addVarsBounded 6 (Src.NatSet.insert ev x) aExpr, Src.NatSet.insert knd x)
+          else (ev, knd)
+      | _ => (ev, knd)
+    let ev2 := if !storeValNorms.isEmpty && storeValNorms.contains sx then Src.NatSet.insert ev1 x else ev1
+    (ev2, knd1)
   let keepSrc (x : VReg) : Bool := liveF.contains x || liveG.contains x || extraVars.contains x
-  let keepNonDom : Src.NatSet :=
-    let s0 := memEq0.foldl (init := fmVars2) fun s mf =>
-      addVarsBounded 4 (addVarsBounded 4 s mf.addr) mf.val
-    (srcDefRaw.toList.map Prod.fst).foldl (init := s0) fun s x =>
-      match srcLookup srcEnv1 x with
-      | .load 0 w .zero aExpr =>
-          if memFactSurvivesEx facts smem w aExpr.norm then Src.NatSet.insert s x else s
-      | _ => s
   let domDef? := domDefs[L]?.join
   let defListRaw : List VReg :=
     match domDef? with
-    | some domDef => (srcDefRaw.toList.map Prod.fst).filter fun x => (domDef.contains x && keepSrc x) || keepNonDom.contains x
-    | none => (srcDefRaw.toList.map Prod.fst).filter keepSrc
+    | some domDef => srcDefRawList.filter fun x => (domDef.contains x && keepSrc x) || keepNonDom.contains x
+    | none => srcDefRawList.filter keepSrc
+  let fidx := buildFactIdx facts
   let fParamSet := Src.NatSet.ofList fParams
   -- Order dominating non-params first, then dominating params, then non-dominating kept regs
   -- so `findSrcReg` always picks a canonical dominating register before any peeled-iter load!
@@ -3035,10 +3133,16 @@ private def buildEdgeInv (F : Func) (backPredsF : Src.NatSet) (domDefs : Array (
   -- `normFacts` (a mask the facts make redundant on one side); match it through the fact-normal form.
   let needNf := tgtEnv1.toList.any fun (y, _) => liveG.contains y && !srcDef1.contains y
   let exprToSrcNfMap : Src.NatMap (List (SymExpr × VReg)) :=
-    if needNf then mkSymLookup (srcNormPairs.map fun (x, e) => (e.normFacts facts, x)) else .leaf
+    if needNf then
+      mkSymLookup (srcNormPairs.map fun (x, e) =>
+        (match e with | .reg _ | .imm _ | .ctx => e | _ => e.normFacts facts, x))
+    else .leaf
   let nfSrcReg (ty : SymExpr) : Option VReg :=
     if !needNf then none
-    else lookupSym exprToSrcNfMap (ty.norm.normFacts facts)
+    else
+      let tn := ty.norm
+      let tnf := match tn with | .reg _ | .imm _ | .ctx => tn | _ => tn.normFacts facts
+      lookupSym exprToSrcNfMap tnf
   -- A register that still holds its own entry value (`srcEnv1[z] = .reg z`) is the canonical name
   -- of `.reg z`: prefer it to any alias `x` with `srcEnv1[x] = .reg z` (an invariant loop-header
   -- parameter, say).
@@ -3097,7 +3201,7 @@ private def buildEdgeInv (F : Func) (backPredsF : Src.NatSet) (domDefs : Array (
     if !needNf then []
     else defList.filterMap fun x =>
       let rawX := srcLookup srcEnv1 x
-      if !isFixed x && parityOf facts rawX == .even then some (x, mkAdd64 rawX (.imm 1)) else none
+      if !isFixed x && fastParityOf fidx facts rawX == .even then some (x, mkAdd64 rawX (.imm 1)) else none
   let paramPairs : List (VReg × VReg) :=
     if gParams.length == fParams.length then gParams.zip fParams else []
   let tgtOf := tgtEnv1.toList.filterMap fun (y, ty) =>
@@ -3111,7 +3215,7 @@ private def buildEdgeInv (F : Func) (backPredsF : Src.NatSet) (domDefs : Array (
             | none => none
         else none
       if let some p := hoisted? then some p
-      else if srcDef1.contains y && exprEquivFactsEx facts (srcLookup srcEnv1 y) ty then
+      else if srcDef1.contains y && (srcLookup srcEnv1 y == ty || exprEquivFactsEx facts (srcLookup srcEnv1 y) ty) then
       some (y, SymExpr.reg y)
     else
       let paired? : Option SymExpr :=
@@ -3248,17 +3352,13 @@ private def buildEdgeInv (F : Func) (backPredsF : Src.NatSet) (domDefs : Array (
             else none
         | none => none
   let findDefFactRep (e : SymExpr) (x : VReg) : Option VReg :=
-    facts.findSome? fun f =>
-      match f.lhs with
-      | .reg r =>
-          if ltOrder r x && srcDef1.contains r then
-            match f.defOf? r with
-            | some rhs =>
-                if rhs.norm == e && exprEquivFactsEx facts e (srcLookup srcEnv1 r) then some r
-                else none
-            | none => none
+    match fidx.defByRhs.get? (symBucketC e) with
+    | none => none
+    | some xs =>
+        xs.findSome? fun (rn, r) =>
+          if rn == e && ltOrder r x && srcDef1.contains r &&
+             exprEquivFactsEx facts e (srcLookup srcEnv1 r) then some r
           else none
-      | _ => none
   let findRepFacts (e : SymExpr) (x : VReg) : Option VReg :=
     match findRep e x with
     | some x0 => some x0
@@ -3349,8 +3449,12 @@ private def buildEdgeInv (F : Func) (backPredsF : Src.NatSet) (domDefs : Array (
   let srcEqOrdSet := Src.NatSet.ofList (srcEq0.map (·.1))
   let (srcEq0Rev, _) := orderedDefs.foldl (init := (srcEq0.reverse, srcEqOrdSet)) fun (accRev, accSet) x =>
     let sx := srcNorm x
-    if accSet.contains x || (tgtEnv1.get? x).isSome || hasSym tgtHeldSet sx ||
-        parityOf facts sx != .unknown then (accRev, accSet)
+    let isCandShape : Bool := match sx with
+      | .select .. => true
+      | .bin o .. => binOpIsTotal o
+      | _ => false
+    if !isCandShape || accSet.contains x || (tgtEnv1.get? x).isSome || hasSym tgtHeldSet sx ||
+        fastParityOf fidx facts sx != .unknown then (accRev, accSet)
     else
       let leafOk (v : VReg) : Bool := v != x && srcDef1.contains v && !accSet.contains v
       let cand? : Option SymExpr :=
@@ -3399,10 +3503,11 @@ private def buildEdgeInv (F : Func) (backPredsF : Src.NatSet) (domDefs : Array (
       let sx := srcNorm x
       if srcEqKeySet.contains x || ((tgtEnv1.get? x).isNone && !hasSym tgtHeldSet sx) then none
       else
+        let effExpr : SymExpr := match sx with
+          | .reg r => (fidx.defByReg.get? r).getD sx
+          | _ => sx
         let cand? : Option SymExpr :=
-          match (match sx with
-            | .reg r => (facts.findSome? (PFact.defOf? r)).getD sx
-            | _ => sx) with
+          match effExpr with
           | .select c w a b t f =>
               match rewriteExpr 8 a, rewriteExpr 8 b, rewriteExpr 8 t, rewriteExpr 8 f with
               | some a', some b', some t', some f' => some (SymExpr.norm (.select c w a' b' t' f'))
@@ -3429,20 +3534,34 @@ private def buildEdgeInv (F : Func) (backPredsF : Src.NatSet) (domDefs : Array (
   let isTrivialFact (f : PFact) : Bool :=
     condFromFacts [] f.cond f.width f.lhs f.rhs == some f.result
   let carriedFacts := facts.filterMap fun f =>
-    match rewriteExpr 8 f.lhs, rewriteExpr 8 f.rhs with
-    | some l', some r' =>
-        let ln := l'.norm; let rn := r'.norm
-        let cand : PFact := { f with lhs := ln, rhs := rn }
-        if !isTrivialFact cand &&
-           ln.isMemFree && rn.isMemFree && ln.isTotal && rn.isTotal &&
-           ln.vars.all srcDef1.contains && rn.vars.all srcDef1.contains &&
-           condFromFactsEx facts f.cond f.width (ln.subst (srcLookup srcEnv1)) (rn.subst (srcLookup srcEnv1)) == some f.result then
+    let lFixed := f.lhs.isMemFree && f.lhs.vars.all isFixed
+    let rFixed := f.rhs.isMemFree && f.rhs.vars.all isFixed
+    if lFixed && rFixed then
+      let ln := f.lhs.norm; let rn := f.rhs.norm
+      let cand : PFact := { f with lhs := ln, rhs := rn }
+      if !isTrivialFact cand && ln.isTotal && rn.isTotal then
+        if ln == f.lhs && rn == f.rhs && condStatic f.cond f.width ln rn == none &&
+            facts.findSome? (fun pf => factMatches pf f.cond f.width ln rn) == some f.result then
+          some cand
+        else if condFromFactsEx facts f.cond f.width ln rn == some f.result then
           some cand
         else none
-    | _, _ => none
+      else none
+    else
+      match rewriteExpr 8 f.lhs, rewriteExpr 8 f.rhs with
+      | some l', some r' =>
+          let ln := l'.norm; let rn := r'.norm
+          let cand : PFact := { f with lhs := ln, rhs := rn }
+          if !isTrivialFact cand &&
+             ln.isMemFree && rn.isMemFree && ln.isTotal && rn.isTotal &&
+             ln.vars.all srcDef1.contains && rn.vars.all srcDef1.contains &&
+             condFromFactsEx facts f.cond f.width (ln.subst (srcLookup srcEnv1)) (rn.subst (srcLookup srcEnv1)) == some f.result then
+            some cand
+          else none
+      | _, _ => none
   let parityFacts := defList.filterMap fun x =>
     let sx := srcNorm x
-    let cand? : Option PFact := match parityOf facts sx with
+    let cand? : Option PFact := match fastParityOf fidx facts sx with
       | .odd => some { cond := .tnz, width := .w64, lhs := .reg x, rhs := .imm 1, result := true }
       | .even => some { cond := .tz, width := .w64, lhs := .reg x, rhs := .imm 1, result := true }
       | .unknown => none
@@ -3527,7 +3646,7 @@ private def buildEdgeInv (F : Func) (backPredsF : Src.NatSet) (domDefs : Array (
   -- The newest carried facts (the branch conditions just taken, `addFact` prepends) go first: the
   -- list is cut at 64 and a block's own guard is the fact its body is most likely to need.
   let newFacts :=
-    (dedupList (carriedFacts.take 4 ++ parityFacts ++ sumFacts ++ keptDefFacts ++ carriedFacts.drop 4 ++
+    (dedupFacts (carriedFacts.take 4 ++ parityFacts ++ sumFacts ++ keptDefFacts ++ carriedFacts.drop 4 ++
       rangeFacts)).take 64
   let newMemEq : List MemFact :=
     let carriedMem := memEq0.filterMap fun m0 =>
@@ -3578,7 +3697,7 @@ private def buildEdgeInv (F : Func) (backPredsF : Src.NatSet) (domDefs : Array (
                 else none
               else none
           | _, _ => none
-    (dedupList (storedMem ++ carriedMem ++ loadedMem)).take 32
+    (dedupMemFacts (storedMem ++ carriedMem ++ loadedMem)).take 32
   { srcDef := defList, tgtOf, srcEq, facts := newFacts, memEq := newMemEq }
 
 /-- Build a post-call `BlockInv` right after `.call rs1 g as1` / `.call rs2 g as2` from `st`,
@@ -3593,7 +3712,8 @@ private def buildAfterCallInv (sums : Array (Option CallSummary)) (st : SegState
     if !rs2.contains y && liveG.contains y then addVarsBounded 4 s ty else s
   let keepSrc (x : VReg) : Bool := liveF.contains x || liveG.contains x || fmVars.contains x
   let stDefList : List VReg := (st.srcDef.toList.map Prod.fst).filter keepSrc
-  let srcDef := dedupList (rs1 ++ stDefList)
+  let srcDef := dedupVRegs (rs1 ++ stDefList)
+  let fidx := buildFactIdx st.facts
   let retTgt := (rs1.zip rs2).map fun (r1, r2) => (r2, SymExpr.reg r1)
   let defList := (stDefList.filter fun x => !rs1.contains x).mergeSort (· ≤ ·)
   let srcDefKeep := Src.NatSet.ofList defList
@@ -3653,7 +3773,7 @@ private def buildAfterCallInv (sums : Array (Option CallSummary)) (st : SegState
           | none => none
         else none
       if let some p := hoisted? then some p
-      else if srcDefKeep.contains y && exprEquivFactsEx st.facts (srcLookup st.srcEnv y) ty then
+      else if srcDefKeep.contains y && (srcLookup st.srcEnv y == ty || exprEquivFactsEx st.facts (srcLookup st.srcEnv y) ty) then
       some (y, SymExpr.reg y)
     else
       match rewriteExpr 6 ty with
@@ -3751,17 +3871,13 @@ private def buildAfterCallInv (sums : Array (Option CallSummary)) (st : SegState
             else none
         | none => none
   let findDefFactRep (e : SymExpr) (x : VReg) : Option VReg :=
-    st.facts.findSome? fun f =>
-      match f.lhs with
-      | .reg r =>
-          if ltOrder r x && srcDefKeep.contains r then
-            match f.defOf? r with
-            | some rhs =>
-                if rhs.norm == e && exprEquivFactsEx st.facts e (srcLookup st.srcEnv r) then some r
-                else none
-            | none => none
+    match fidx.defByRhs.get? (symBucketC e) with
+    | none => none
+    | some xs =>
+        xs.findSome? fun (rn, r) =>
+          if rn == e && ltOrder r x && srcDefKeep.contains r &&
+             exprEquivFactsEx st.facts e (srcLookup st.srcEnv r) then some r
           else none
-      | _ => none
   let findRepFacts (e : SymExpr) (x : VReg) : Option VReg :=
     match findRep e x with
     | some x0 => some x0
@@ -3849,10 +3965,11 @@ private def buildAfterCallInv (sums : Array (Option CallSummary)) (st : SegState
       let sx := srcNorm x
       if srcEqKeySet.contains x || ((st.tgtEnv.get? x).isNone && !hasSym tgtHeldSet sx) then none
       else
+        let effExpr : SymExpr := match sx with
+          | .reg r => (fidx.defByReg.get? r).getD sx
+          | _ => sx
         let cand? : Option SymExpr :=
-          match (match sx with
-            | .reg r => (st.facts.findSome? (PFact.defOf? r)).getD sx
-            | _ => sx) with
+          match effExpr with
           | .select c w a b t f =>
               match rewriteExpr 8 a, rewriteExpr 8 b, rewriteExpr 8 t, rewriteExpr 8 f with
               | some a', some b', some t', some f' => some (SymExpr.norm (.select c w a' b' t' f'))
@@ -3876,21 +3993,35 @@ private def buildAfterCallInv (sums : Array (Option CallSummary)) (st : SegState
   let isTrivialFact (f : PFact) : Bool :=
     condFromFacts [] f.cond f.width f.lhs f.rhs == some f.result
   let carriedFacts := st.facts.filterMap fun f =>
-    match rewriteExpr 8 f.lhs, rewriteExpr 8 f.rhs with
-    | some l', some r' =>
-        let ln := l'.norm; let rn := r'.norm
-        let cand : PFact := { f with lhs := ln, rhs := rn }
-        if !isTrivialFact cand &&
-           ln.isMemFree && rn.isMemFree && ln.isTotal && rn.isTotal &&
-           ln.vars.all (fun v => !rs1.contains v && srcDefKeep.contains v) &&
-           rn.vars.all (fun v => !rs1.contains v && srcDefKeep.contains v) &&
-           condFromFactsEx st.facts f.cond f.width (ln.subst (srcLookup st.srcEnv)) (rn.subst (srcLookup st.srcEnv)) == some f.result then
+    let lFixed := f.lhs.isMemFree && f.lhs.vars.all isFixed
+    let rFixed := f.rhs.isMemFree && f.rhs.vars.all isFixed
+    if lFixed && rFixed then
+      let ln := f.lhs.norm; let rn := f.rhs.norm
+      let cand : PFact := { f with lhs := ln, rhs := rn }
+      if !isTrivialFact cand && ln.isTotal && rn.isTotal then
+        if ln == f.lhs && rn == f.rhs && condStatic f.cond f.width ln rn == none &&
+            st.facts.findSome? (fun pf => factMatches pf f.cond f.width ln rn) == some f.result then
+          some cand
+        else if condFromFactsEx st.facts f.cond f.width ln rn == some f.result then
           some cand
         else none
-    | _, _ => none
+      else none
+    else
+      match rewriteExpr 8 f.lhs, rewriteExpr 8 f.rhs with
+      | some l', some r' =>
+          let ln := l'.norm; let rn := r'.norm
+          let cand : PFact := { f with lhs := ln, rhs := rn }
+          if !isTrivialFact cand &&
+             ln.isMemFree && rn.isMemFree && ln.isTotal && rn.isTotal &&
+             ln.vars.all (fun v => !rs1.contains v && srcDefKeep.contains v) &&
+             rn.vars.all (fun v => !rs1.contains v && srcDefKeep.contains v) &&
+             condFromFactsEx st.facts f.cond f.width (ln.subst (srcLookup st.srcEnv)) (rn.subst (srcLookup st.srcEnv)) == some f.result then
+            some cand
+          else none
+      | _, _ => none
   let parityFacts := defList.filterMap fun x =>
     let sx := srcNorm x
-    let cand? : Option PFact := match parityOf st.facts sx with
+    let cand? : Option PFact := match fastParityOf fidx st.facts sx with
       | .odd => some { cond := .tnz, width := .w64, lhs := .reg x, rhs := .imm 1, result := true }
       | .even => some { cond := .tz, width := .w64, lhs := .reg x, rhs := .imm 1, result := true }
       | .unknown => none
@@ -3933,7 +4064,7 @@ private def buildAfterCallInv (sums : Array (Option CallSummary)) (st : SegState
     else collectRangeFacts 48 defList []
   let resFacts : List PFact :=
     if summaryArgsOdd sums st g as1 then rs1.map fun x => oddFact (.reg x) else []
-  let facts := (dedupList (resFacts ++ parityFacts ++ keptDefFacts ++ carriedFacts ++ rangeFacts)).take 64
+  let facts := (dedupFacts (resFacts ++ parityFacts ++ keptDefFacts ++ carriedFacts ++ rangeFacts)).take 64
   { srcDef, tgtOf := retTgt ++ keptTgt, srcEq, facts }
 
 /-- Advance along a single outgoing edge `(e1, e2)` during untrusted plan inference,
@@ -4549,7 +4680,7 @@ def oddDispatchIdxs (F : Func) : Option (List Nat) :=
           let leaves := andChainLeaves defs (b.body.size + 1) t
           let idxs := leaves.filterMap fun r => (F.params.zipIdx.find? (·.1 == r)).map (·.2)
           if idxs.isEmpty || idxs.length != leaves.length then none
-          else some (dedupList idxs)
+          else some (dedupVRegs idxs)
       | _ => none
 
 /-- The functions of `p` with an odd-entry dispatch, with their dispatched parameter indices. -/
@@ -4633,7 +4764,7 @@ private def sumBlockFlow (valOff : VReg) (sums : Array (Option CallSummary)) (F 
         let kept := oddRegsUnder st.srcEnv st.facts
           ((st.srcDef.toList.map Prod.fst).filter fun x => live.contains x && !c.rs.contains x)
         let res := if summaryArgsOdd sums st c.fn c.args then c.rs else []
-        let S' := (dedupList (res ++ kept)).mergeSort (· ≤ ·)
+        let S' := (dedupVRegs (res ++ kept)).mergeSort (· ≤ ·)
         go (srcSeg valOff (oddInv S') c.after) (S' :: acc) rest
   let (seg0, calls) := splitByCalls b.body.toList
   let (afters, st) := go (srcSeg valOff (oddInv S) seg0) [] calls
@@ -4656,7 +4787,7 @@ def inferSumBlocks (sums : Array (Option CallSummary)) (F : Func) (odd : List Na
     let valOff := funcRegBound F
     let liveIn := computeLiveIn F
     let order := F.rpo.toList
-    let S0 : List VReg := (dedupList (odd.filterMap fun i => F.params[i]?)).mergeSort (· ≤ ·)
+    let S0 : List VReg := (dedupVRegs (odd.filterMap fun i => F.params[i]?)).mergeSort (· ≤ ·)
     let meetAll (base : Option (List VReg)) (cs : List ((Label × Nat) × List VReg)) :
         Option (List VReg) :=
       cs.foldl (init := base) fun acc (_, S) =>

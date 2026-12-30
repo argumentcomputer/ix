@@ -4,6 +4,7 @@ import IxCC.X86.Layout.RelaxShortK
 import IxCC.X86.CheckK
 import IxCC.X86.CompactK
 import IxCC.X86.BlockSharing
+import IxCC.Par.Buckets
 
 /-!
 # Deterministic Parallel x86 Layout, Validation, Encoding & Decoding (`IxCC.Backend.Par`)
@@ -262,27 +263,13 @@ theorem parAllRangeBalanced_eq (workers : Nat) (cost : Nat → Nat) (n : Nat) (p
 
 /-! ## LPT-Weighted Array Map (for Heterogeneous Layout Groups) -/
 
-private def balanceBuckets (w n : Nat) (weight : Nat → Nat) : Array (Array Nat) :=
-  let ordered : Array (Nat × Nat) :=
-    ((List.range n).toArray.map fun i => (i, weight i)).qsort fun a b =>
-      if a.2 != b.2 then a.2 > b.2 else a.1 < b.1
-  let initBuckets : Array (Array Nat) := Array.replicate w #[]
-  let initLoads : Array Nat := Array.replicate w 0
-  let (buckets, _) := ordered.foldl (init := (initBuckets, initLoads)) fun (bs, loads) (idx, wt) =>
-    let best := (List.range w).foldl (init := 0) fun b j =>
-      if loads[j]?.getD 0 < loads[b]?.getD 0 then j else b
-    let bs' := bs.modify best (·.push idx)
-    let loads' := loads.set! best (loads[best]?.getD 0 + wt)
-    (bs', loads')
-  buckets
-
 def parMapArrWeighted {α β : Type} (workers : Nat) (weight : α → Nat) (xs : Array α) (f : α → β) :
     Array β :=
   if workers ≤ 1 || xs.size ≤ 1 then
     xs.map f
   else
     let w := min workers xs.size
-    let buckets := balanceBuckets w xs.size fun i =>
+    let buckets := IxCC.Par.balanceBuckets w xs.size fun i =>
       if h : i < xs.size then weight xs[i] else 0
     let tasks : Array (Task (Array (Nat × β))) :=
       buckets.map fun idxs => Task.spawn fun _ =>
@@ -359,7 +346,7 @@ theorem parMapArrWeighted_eq {α β : Type} (workers : Nat) (weight : α → Nat
   split
   · rfl
   · dsimp only
-    let buckets := balanceBuckets (min workers xs.size) xs.size fun i =>
+    let buckets := IxCC.Par.balanceBuckets (min workers xs.size) xs.size fun i =>
       if h : i < xs.size then weight xs[i] else 0
     let tasks := buckets.map fun idxs => Task.spawn fun _ =>
       idxs.filterMap fun i =>

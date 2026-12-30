@@ -367,16 +367,15 @@ def buildUnrolledFunc (F : Func) (h : Label) (nodes leafExits nonLeafExits : Lis
           (blk.term.edges.map fun e => { e with target := remapOrig e.target }) }
   { F with blocks := (prefixBlks ++ copy0Tramps ++ copiesBlks ++ suffixBlks).toArray }
 
-/-- Collect `(nodes, leafExits, nonLeafExits)` for natural loop header `h` in `F` using
-precomputed `doms = F.dominators` and `preds = F.preds` (avoiding `O(B^3)` repeated
-dominator recomputation across candidate headers). -/
-def classifyLoopExitsWith (doms : Array Nat) (preds : Array (List Label))
+/-- Core loop-exit classification parameterized by `domH b` (whether `h` dominates `b`)
+and precomputed `preds = F.preds`. -/
+private def classifyLoopExitsCore (domH : Label → Bool) (preds : Array (List Label))
     (F : Func) (h : Label) :
     Option (List Label × List Label × List Label) :=
   let n := F.blocks.size
   if h == 0 || h ≥ n then none
   else
-    let backSrcs := (preds[h]!).filter fun b => Lir.Func.dominates doms h b
+    let backSrcs := (preds[h]!).filter domH
     if backSrcs.isEmpty then none
     else
       let nodeSet0 := naturalLoopNodes n preds h backSrcs
@@ -444,6 +443,14 @@ def classifyLoopExitsWith (doms : Array Nat) (preds : Array (List Label))
                 | none => true)
         | none => false
       some (nodes, leafExits, nonLeafExits)
+
+/-- Collect `(nodes, leafExits, nonLeafExits)` for natural loop header `h` in `F` using
+precomputed `doms = F.dominators` and `preds = F.preds` (avoiding `O(B^3)` repeated
+dominator recomputation across candidate headers). -/
+def classifyLoopExitsWith (doms : Array Nat) (preds : Array (List Label))
+    (F : Func) (h : Label) :
+    Option (List Label × List Label × List Label) :=
+  classifyLoopExitsCore (Lir.Func.dominates doms h) preds F h
 
 /-- Collect `(nodes, leafExits, nonLeafExits)` for natural loop header `h` in `F`. -/
 def classifyLoopExits (F : Func) (h : Label) :
@@ -1358,11 +1365,11 @@ def findVersionOddLoopSite (F : Func) : Option (Label × List Nat × List VReg) 
   let n := F.blocks.size
   if n ≤ 1 || funcHotBlockCount F > 180 || n > 2000 then none
   else
-    let doms := F.dominators
-    let preds := F.preds
+    let doms := OptDom.compute F
+    let preds := doms.preds
     -- Prefer innermost hot loops first (including tight array/limb loops with stores)
     (List.range n).reverse.findSome? fun h =>
-      match classifyLoopExitsWith doms preds F h with
+      match classifyLoopExitsCore (doms.dominates h) preds F h with
       | none => none
       | some (nodes, leafExits, nonLeafExits) =>
           let hotNodes :=
@@ -1401,11 +1408,11 @@ def findUnrollLoopSite (F : Func) : Option (Label × Nat) :=
   let w := funcWeightedBlockCount F
   if n ≤ 1 || n > 1200 || w > 400 then none
   else
-    let doms := F.dominators
-    let preds := F.preds
+    let doms := OptDom.compute F
+    let preds := doms.preds
     -- Prefer innermost hot loops (descending header index)
     (List.range n).reverse.findSome? fun h =>
-      match classifyLoopExitsWith doms preds F h with
+      match classifyLoopExitsCore (doms.dominates h) preds F h with
       | none => none
       | some (nodes, leafExits, nonLeafExits) =>
           match F.blocks[h]? with

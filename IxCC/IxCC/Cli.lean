@@ -453,36 +453,52 @@ def lift {α : Type} (x : Unit → Except Err α) : ExceptT Err IO α := ExceptT
 acceptance and N5 mode check, discovers `.eqn`/`.word` proposals from theorem statements, and
 builds `Recheck.Input` plus encoded hints bytes when requested. -/
 def ingressAuto (bytes : ByteArray) (roots : List String)
-    (limits : Ix.Kernel.Admission.Limits) (needEqBytes : Bool) :
+    (limits : Ix.Kernel.Admission.Limits) (needEqBytes : Bool)
+    (traceStages : Bool := false) :
     ExceptT Err IO (Input × Nat × Nat × ByteArray) := do
-  let env ← lift fun _ =>
+  let logSub (lbl : String) (ms : Nat) (extra : String := "") : ExceptT Err IO Unit := do
+    if traceStages then
+      let sfx := if extra.isEmpty then "" else s!" ({extra})"
+      IO.eprintln s!"[stage] ing.{lbl}: {ms} ms{sfx}"
+      (← IO.getStderr).flush
+  let (env, tDec) ← timed <| lift fun _ =>
     (decodeEnvAt bytes limits).mapError fun m =>
       { stage := .ingress, code := "decode", message := m }
-  let chosen ← lift fun _ =>
+  logSub "decode" tDec s!"consts={env.consts.size}"
+  let (chosen, tRoots) ← timed <| lift fun _ =>
     (Src.AutoHints.resolveRoots env roots).mapError fun m =>
       { stage := .cli, code := "cli.root", message := m }
-  let acc ← lift fun _ =>
+  logSub "roots" tRoots
+  let (acc, tAcc) ← timed <| lift fun _ =>
     (Src.KernelFront.accept env limits).mapError fun r =>
       { stage := .ingress, code := (r.limit.map kernelLimitCode).getD "kernel", message := r.report }
+  logSub "accept" tAcc
   let pins := Src.KernelFront.pinsOfTable acc.table
   let (proposals, tAutoMs) ← timed (lift fun _ => .ok (Src.AutoHints.discover env pins))
+  logSub "autoHints" tAutoMs s!"props={proposals.size}"
   let names := chosen.toList.zipIdx.map fun ((_, n), i) => n.getD s!"root{i}"
   let namedRoots := chosen.zipIdx.map fun ((a, n), i) => (a, some (n.getD s!"root{i}"))
   let hints : Src.Hints := { roots := namedRoots, proposals }
-  let records ← lift fun _ =>
-    (Src.Ingress.reach env (Src.Ingress.Seeds.of hints pins)).mapError fun m =>
+  let (records, tReach) ← timed <| lift fun _ =>
+    (Src.Ingress.reachPar env (Src.Ingress.Seeds.of hints pins)).mapError fun m =>
       { stage := .ingress, code := "decode", message := m }
-  lift fun _ =>
+  logSub "reach" tReach s!"recs={records.size}"
+  let (_, tMode) ← timed <| lift fun _ =>
     (Src.KernelFront.defaultModeCheck { acc with eqns := modeCheckEqns hints }).mapError fun r =>
       { stage := .ingress, code := "mode-check", message := r.report }
-  let p ← lift fun _ =>
-    (Src.Ingress.readConsts env records (namedRoots.map (·.1))).mapError fun m =>
+  logSub "modeCheck" tMode
+  let (p, tRead) ← timed <| lift fun _ =>
+    (Src.Ingress.readConstsPar env records (namedRoots.map (·.1))).mapError fun m =>
       { stage := .ingress, code := "ingress", message := m }
-  let p := { p with known := { pins } }
-  let p := { p with known := Src.Pinned.known p }
-  let rd ← lift fun _ =>
+  logSub "readConsts" tRead s!"consts={p.size}"
+  let (p, tKnown) ← timed <| lift fun _ =>
+    let p1 := { p with known := { pins } }
+    .ok { p1 with known := Src.Pinned.known p1 }
+  logSub "known" tKnown
+  let (rd, tRd) ← timed <| lift fun _ =>
     (Src.KernelFront.Reading.build acc p).mapError fun m =>
       { stage := .ingress, code := "faithful", message := m }
+  logSub "reading" tRd
   let inp : Input := { env, hints, program := p, names, kernel := { acc, rd, fe := Ix.Kernel.mkFEnv acc.env } }
   let eqBytes := if needEqBytes then hints.encode else ByteArray.empty
   pure (inp, proposals.size, tAutoMs, eqBytes)
@@ -1439,11 +1455,14 @@ def compilePlan (o : Options) (limits : Ix.Kernel.Admission.Limits) : ExceptT Fa
   if o.noEmbedCert then
     IO.eprintln "ixcc: note: --no-embed-cert: the executable carries no certificate and no \
       end-to-end claim"
-  let (bytes, eqBytes, inp, certRoots) ← phase .declined do
+  let (bytes, eqBytes, inp, certRoots, ingressMs) ← phase .declined do
     let some closure := o.closure | throw (cliErr "cli.args" "no closure")
-    let (bytes, _) ← timed (readBin closure)
-    let ((inp, _, _, eqBytes), _) ← timed (ingressAuto bytes o.roots limits o.embedCert)
-    pure (bytes, eqBytes, inp, inp.names)
+    let (bytes, readMs) ← timed (readBin closure)
+    let ((inp, _, _, eqBytes), autoMs) ← timed (ingressAuto bytes o.roots limits o.embedCert o.stats)
+    if o.stats then
+      IO.eprintln s!"[stage] ingress: {readMs + autoMs} ms (read={readMs} ms, auto={autoMs} ms, consts={inp.program.size})"
+      (← IO.getStderr).flush
+    pure (bytes, eqBytes, inp, inp.names, readMs + autoMs)
   let cfg := { Config.forInput {} inp with isa := some (o.isa.getD .base), requireIsa := o.isa }
   let allowUnsafeExterns :=
     o.unsafeUnverifiedExternFfi && o.command == "compile" &&
@@ -1543,12 +1562,12 @@ def compilePlan (o : Options) (limits : Ix.Kernel.Admission.Limits) : ExceptT Fa
       | some cacheCfg =>
           let (prod, st) ← phase .declined (withRetry cfg fun cfg =>
             Incremental.NatCellsCached.produceObjectCached cfg inp (some cacheCfg) o.packedExports
-              workers externTable addrNames)
+              workers externTable addrNames o.stats)
           pure (prod, some st)
       | none =>
           let (prod, st) ← phase .declined (withRetry cfg fun cfg =>
             Incremental.NatCellsCached.produceObjectCached cfg inp none o.packedExports
-              workers externTable addrNames)
+              workers externTable addrNames o.stats)
           pure (prod, if o.stats then some st else none)
     let mut outputs : Array Output := #[]
     let mut stdout : Array String := unsafeBanner ++ #["certification: none (uncertified staging route; \
@@ -1575,6 +1594,7 @@ def compilePlan (o : Options) (limits : Ix.Kernel.Admission.Limits) : ExceptT Fa
       outputs := outputs.push { path := f, bytes, executable := true }
     stdout := stdout.push (requiresLine p.backend.program)
     if o.stats then
+      stdout := stdout.push s!"ingress: {ingressMs} ms (consts={inp.program.size})"
       if let some st := cacheStats? then
         stdout := stdout ++ st.renderLines
     return { outputs, stdout }

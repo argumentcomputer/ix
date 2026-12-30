@@ -107,9 +107,9 @@ appended; the old region becomes unreachable (removed by `pruneUnreachable`). -/
 def peelAt (G : Func) (h : Label) (withSrc : Bool := true) : Option Func := do
   let n := G.blocks.size
   if h == 0 || h ≥ n then none
-  let doms := G.dominators
-  let preds := G.preds
-  let backSrcs := (preds[h]?.getD []).filter fun b => Lir.Func.dominates doms h b
+  let doms := OptDom.compute G
+  let preds := doms.preds
+  let backSrcs := (preds[h]?.getD []).filter fun b => doms.dominates h b
   if backSrcs.isEmpty then none
   let loopNodes := naturalLoopNodes n preds h backSrcs
   let loopList := (loopNodes.toList.map Prod.fst).mergeSort (· ≤ ·)
@@ -125,7 +125,7 @@ def peelAt (G : Func) (h : Label) (withSrc : Bool := true) : Option Func := do
   let defMap := defBlockMap G
   let above (x : VReg) : Bool :=
     match defMap.get? x with
-    | some db => db != h && Lir.Func.dominates doms db h
+    | some db => db != h && doms.dominates db h
     | none => false
   -- the header's test `iv < lim` (body in the loop, exit outside)
   let (iv, lim) ← match hdr.term with
@@ -142,11 +142,11 @@ def peelAt (G : Func) (h : Label) (withSrc : Bool := true) : Option Func := do
     | _ => none
   if storeBases.isEmpty || storeBases.any (· != some (Base.v sg.arr)) then none
   -- every iteration that comes back has passed the guard's block
-  if !backSrcs.all (fun b => Lir.Func.dominates doms sg.g b) then none
+  if !backSrcs.all (fun b => doms.dominates sg.g b) then none
   -- the region the header dominates: no other loop in it
-  let region := (List.range n).filter fun b => Lir.Func.dominates doms h b
+  let region := (List.range n).filter fun b => doms.dominates h b
   if region.length > maxRegionBlocks then none
-  if region.any (fun b => b != h && (preds[b]?.getD []).any fun p => Lir.Func.dominates doms b p) then none
+  if region.any (fun b => b != h && (preds[b]?.getD []).any fun p => doms.dominates b p) then none
   -- a dedicated preheader `ph` ending in `jump h`
   let outside := ((preds[h]?.getD []).filter fun p => !loopNodes.contains p).eraseDups
   let ph ← match outside with | [ph] => some ph | _ => none

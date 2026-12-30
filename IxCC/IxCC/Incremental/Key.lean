@@ -1,5 +1,6 @@
 import IxCC.Incremental.Codec
 import IxCC.Incremental.AnfCodec
+import IxCC.Incremental.BuildDigest
 import IxCC.Anf.Convert
 import IxCC.Lir.Opt.Check
 import IxCC.Lir.Opt.Driver
@@ -62,13 +63,15 @@ open IxCC.Incremental.Codec
 /-- 64-byte content-addressed `B2M16` cache key. -/
 abbrev CacheKey := Digest64
 
-/-- Default compile-time compiler build & schema fingerprint string, binding the schema
-version, trace-codec format tag, LEB128 caps, and stacking constants so reusing `--cache-dir`
-across compiler upgrades never serves stale artifacts. -/
+/-- Automatic compile-time compiler build & schema fingerprint string, binding the schema
+version, automatic build-time `B2M16` compiler-closure digest (`BuildDigest.compilerBuildDigest`),
+trace-codec format tag, LEB128 caps, and stacking constants so reusing `--cache-dir` across any
+compiler/lowering/codegen edit automatically invalidates stale artifacts without manual bumps. -/
 def defaultCompilerTag : String :=
-  s!"ixcc-0.7-par-inc/schema={schemaVersion.toNat}/trace={Lir.Opt.TraceCodec.formatTag}/\
-    natMax={Lir.Opt.TraceCodec.maxNatBytes}/bigNatMax={Lir.Opt.TraceCodec.maxBigNatBytes}/\
-    maxFrame={Xv.Stacking.maxFrame}/slack={Xv.Stacking.slack}"
+  s!"ixcc-0.7-par-inc/schema={schemaVersion.toNat}/build={BuildDigest.compilerBuildDigest}/\
+    trace={Lir.Opt.TraceCodec.formatTag}/natMax={Lir.Opt.TraceCodec.maxNatBytes}/\
+    bigNatMax={Lir.Opt.TraceCodec.maxBigNatBytes}/maxFrame={Xv.Stacking.maxFrame}/\
+    slack={Xv.Stacking.slack}"
 
 /-- Canonical 128-hex-char `B2M16` digest of a `Lir.Opt.CopyDeny` table. -/
 def copyDenyHash (deny : Lir.Opt.CopyDeny) : String :=
@@ -92,8 +95,8 @@ def copyGateHash (gate : Own.Plain.CopyGate.Gate) : String :=
 def defaultCopyGateHash : String := copyGateHash .leaf
 
 /-- All compiler build-version and pass fuel/cap parameters bound into every cache key.
-Changing any pass fuel, block cap, depth cap, or `compilerTag` automatically invalidates
-all cache keys. -/
+Changing any pass fuel, block/size/growth cap, depth cap, or `compilerTag` automatically
+invalidates all cache keys. -/
 structure PassParams where
   compilerTag : String := defaultCompilerTag
   maxLocalOptBlocks : Nat := Lir.Opt.maxLocalOptBlocks
@@ -106,6 +109,14 @@ structure PassParams where
   versionOddFuel : Nat := Lir.Opt.versionOddFuel
   ifConvFuel : Nat := Lir.Opt.ifConvFuel
   selfInlineFuel : Nat := Lir.Opt.selfInlineFuel
+  selfInlineMaxBlocks : Nat := Lir.Opt.selfInlineMaxBlocks
+  maxLoopLeafCallerBlocks : Nat := Lir.Opt.maxLoopLeafCallerBlocks
+  tagUnswitchMaxLoopBlocks : Nat := Lir.Opt.TagUnswitch.maxLoopBlocks
+  tagUnswitchMaxRegionBlocks : Nat := Lir.Opt.TagUnswitch.maxRegionBlocks
+  tagUnswitchMaxEntryBlocks : Nat := Lir.Opt.TagUnswitch.maxEntryBlocks
+  tagUnswitchMaxRegionTotal : Nat := Lir.Opt.TagUnswitch.maxRegionTotal
+  tagUnswitchMaxGuards : Nat := Lir.Opt.TagUnswitch.maxGuards
+  tagUnswitchMaxGrowth : Nat := Lir.Opt.TagUnswitch.maxGrowth
   unrollFuel : Nat := Lir.Opt.unrollFuel
   postUnrollFuel : Nat := Lir.Opt.postUnrollFuel
   sinkLoadFuel : Nat := Lir.Opt.sinkLoadFuel
@@ -115,6 +126,16 @@ structure PassParams where
   maxAnfDepth : Nat := AnfCodec.maxAnfDepth
   deriving DecidableEq, BEq, Repr, Inhabited
 
+/-- Canonical list of all 25 `Nat` pass fuel & block/size/growth cap fields of `PassParams`. -/
+def PassParams.natFields (p : PassParams) : List Nat :=
+  [ p.maxLocalOptBlocks, p.repairRounds, p.mergeJumpFuel, p.mergeJumpPassFuel,
+    p.versionOddFuncFuel, p.tailInlineFuel, p.helperInlineFuel, p.versionOddFuel,
+    p.ifConvFuel, p.selfInlineFuel, p.selfInlineMaxBlocks, p.maxLoopLeafCallerBlocks,
+    p.tagUnswitchMaxLoopBlocks, p.tagUnswitchMaxRegionBlocks, p.tagUnswitchMaxEntryBlocks,
+    p.tagUnswitchMaxRegionTotal, p.tagUnswitchMaxGuards, p.tagUnswitchMaxGrowth,
+    p.unrollFuel, p.postUnrollFuel, p.sinkLoadFuel, p.sinkLoadPassFuel,
+    p.stripMine4Fuel, p.maxKeyDepth, p.maxAnfDepth ]
+
 def putPassParams (p : PassParams) : Put := fun out =>
   putNat p.maxAnfDepth
     (putNat p.maxKeyDepth
@@ -123,17 +144,25 @@ def putPassParams (p : PassParams) : Put := fun out =>
           (putNat p.sinkLoadFuel
             (putNat p.postUnrollFuel
               (putNat p.unrollFuel
-                (putNat p.selfInlineFuel
-                  (putNat p.ifConvFuel
-                    (putNat p.versionOddFuel
-                      (putNat p.helperInlineFuel
-                        (putNat p.tailInlineFuel
-                          (putNat p.versionOddFuncFuel
-                            (putNat p.mergeJumpPassFuel
-                              (putNat p.mergeJumpFuel
-                                (putNat p.repairRounds
-                                  (putNat p.maxLocalOptBlocks
-                                    (putString p.compilerTag out)))))))))))))))))
+                (putNat p.tagUnswitchMaxGrowth
+                  (putNat p.tagUnswitchMaxGuards
+                    (putNat p.tagUnswitchMaxRegionTotal
+                      (putNat p.tagUnswitchMaxEntryBlocks
+                        (putNat p.tagUnswitchMaxRegionBlocks
+                          (putNat p.tagUnswitchMaxLoopBlocks
+                            (putNat p.maxLoopLeafCallerBlocks
+                              (putNat p.selfInlineMaxBlocks
+                                (putNat p.selfInlineFuel
+                                  (putNat p.ifConvFuel
+                                    (putNat p.versionOddFuel
+                                      (putNat p.helperInlineFuel
+                                        (putNat p.tailInlineFuel
+                                          (putNat p.versionOddFuncFuel
+                                            (putNat p.mergeJumpPassFuel
+                                              (putNat p.mergeJumpFuel
+                                                (putNat p.repairRounds
+                                                  (putNat p.maxLocalOptBlocks
+                                                    (putString p.compilerTag out)))))))))))))))))))))))))
 
 /-- Specification-only decoder for `PassParams` (used solely as left-inverse witness in
 `preimage_injective`). -/
@@ -149,6 +178,14 @@ def getPassParamsSpec : Dec PassParams := do
   let versionOddFuel ← getNatSpec
   let ifConvFuel ← getNatSpec
   let selfInlineFuel ← getNatSpec
+  let selfInlineMaxBlocks ← getNatSpec
+  let maxLoopLeafCallerBlocks ← getNatSpec
+  let tagUnswitchMaxLoopBlocks ← getNatSpec
+  let tagUnswitchMaxRegionBlocks ← getNatSpec
+  let tagUnswitchMaxEntryBlocks ← getNatSpec
+  let tagUnswitchMaxRegionTotal ← getNatSpec
+  let tagUnswitchMaxGuards ← getNatSpec
+  let tagUnswitchMaxGrowth ← getNatSpec
   let unrollFuel ← getNatSpec
   let postUnrollFuel ← getNatSpec
   let sinkLoadFuel ← getNatSpec
@@ -158,70 +195,51 @@ def getPassParamsSpec : Dec PassParams := do
   let maxAnfDepth ← getNatSpec
   pure { compilerTag, maxLocalOptBlocks, repairRounds, mergeJumpFuel, mergeJumpPassFuel,
          versionOddFuncFuel, tailInlineFuel, helperInlineFuel, versionOddFuel, ifConvFuel,
-         selfInlineFuel, unrollFuel, postUnrollFuel, sinkLoadFuel, sinkLoadPassFuel,
+         selfInlineFuel, selfInlineMaxBlocks, maxLoopLeafCallerBlocks,
+         tagUnswitchMaxLoopBlocks, tagUnswitchMaxRegionBlocks, tagUnswitchMaxEntryBlocks,
+         tagUnswitchMaxRegionTotal, tagUnswitchMaxGuards, tagUnswitchMaxGrowth,
+         unrollFuel, postUnrollFuel, sinkLoadFuel, sinkLoadPassFuel,
          stripMine4Fuel, maxKeyDepth, maxAnfDepth }
 
 theorem appends_putPassParams : Appends putPassParams := by
   intro p out
-  show putNat p.maxAnfDepth (putNat p.maxKeyDepth (putNat p.stripMine4Fuel
-    (putNat p.sinkLoadPassFuel (putNat p.sinkLoadFuel (putNat p.postUnrollFuel
-    (putNat p.unrollFuel (putNat p.selfInlineFuel (putNat p.ifConvFuel
-    (putNat p.versionOddFuel (putNat p.helperInlineFuel (putNat p.tailInlineFuel
-    (putNat p.versionOddFuncFuel (putNat p.mergeJumpPassFuel (putNat p.mergeJumpFuel
-    (putNat p.repairRounds (putNat p.maxLocalOptBlocks (putString p.compilerTag out))))))))))))))))) =
-    out ++ putNat p.maxAnfDepth (putNat p.maxKeyDepth (putNat p.stripMine4Fuel
-    (putNat p.sinkLoadPassFuel (putNat p.sinkLoadFuel (putNat p.postUnrollFuel
-    (putNat p.unrollFuel (putNat p.selfInlineFuel (putNat p.ifConvFuel
-    (putNat p.versionOddFuel (putNat p.helperInlineFuel (putNat p.tailInlineFuel
-    (putNat p.versionOddFuncFuel (putNat p.mergeJumpPassFuel (putNat p.mergeJumpFuel
-    (putNat p.repairRounds (putNat p.maxLocalOptBlocks (putString p.compilerTag .empty)))))))))))))))))
-  rw [putNat_eq, putNat_eq p.maxAnfDepth _,
-      putNat_eq, putNat_eq p.maxKeyDepth _,
-      putNat_eq, putNat_eq p.stripMine4Fuel _,
-      putNat_eq, putNat_eq p.sinkLoadPassFuel _,
-      putNat_eq, putNat_eq p.sinkLoadFuel _,
-      putNat_eq, putNat_eq p.postUnrollFuel _,
-      putNat_eq, putNat_eq p.unrollFuel _,
-      putNat_eq, putNat_eq p.selfInlineFuel _,
-      putNat_eq, putNat_eq p.ifConvFuel _,
-      putNat_eq, putNat_eq p.versionOddFuel _,
-      putNat_eq, putNat_eq p.helperInlineFuel _,
-      putNat_eq, putNat_eq p.tailInlineFuel _,
-      putNat_eq, putNat_eq p.versionOddFuncFuel _,
-      putNat_eq, putNat_eq p.mergeJumpPassFuel _,
-      putNat_eq, putNat_eq p.mergeJumpFuel _,
-      putNat_eq, putNat_eq p.repairRounds _,
-      putNat_eq, putNat_eq p.maxLocalOptBlocks _,
-      appends_putString, appends_putString p.compilerTag .empty, ByteArray.empty_append]
-  simp only [ByteArray.append_assoc]
+  unfold enc putPassParams
+  repeat rw [putNat_eq]
+  rw [appends_putString, appends_putString p.compilerTag .empty]
+  simp only [ByteArray.empty_append, ByteArray.append_assoc]
 
 theorem getPassParamsSpec_reads (p : PassParams) :
     Reads getPassParamsSpec p (enc putPassParams p) := by
   obtain ⟨compilerTag, maxLocalOptBlocks, repairRounds, mergeJumpFuel, mergeJumpPassFuel,
           versionOddFuncFuel, tailInlineFuel, helperInlineFuel, versionOddFuel, ifConvFuel,
-          selfInlineFuel, unrollFuel, postUnrollFuel, sinkLoadFuel, sinkLoadPassFuel,
+          selfInlineFuel, selfInlineMaxBlocks, maxLoopLeafCallerBlocks,
+          tagUnswitchMaxLoopBlocks, tagUnswitchMaxRegionBlocks, tagUnswitchMaxEntryBlocks,
+          tagUnswitchMaxRegionTotal, tagUnswitchMaxGuards, tagUnswitchMaxGrowth,
+          unrollFuel, postUnrollFuel, sinkLoadFuel, sinkLoadPassFuel,
           stripMine4Fuel, maxKeyDepth, maxAnfDepth⟩ := p
   have he : enc putPassParams
       { compilerTag, maxLocalOptBlocks, repairRounds, mergeJumpFuel, mergeJumpPassFuel,
         versionOddFuncFuel, tailInlineFuel, helperInlineFuel, versionOddFuel, ifConvFuel,
-        selfInlineFuel, unrollFuel, postUnrollFuel, sinkLoadFuel, sinkLoadPassFuel,
+        selfInlineFuel, selfInlineMaxBlocks, maxLoopLeafCallerBlocks,
+        tagUnswitchMaxLoopBlocks, tagUnswitchMaxRegionBlocks, tagUnswitchMaxEntryBlocks,
+        tagUnswitchMaxRegionTotal, tagUnswitchMaxGuards, tagUnswitchMaxGrowth,
+        unrollFuel, postUnrollFuel, sinkLoadFuel, sinkLoadPassFuel,
         stripMine4Fuel, maxKeyDepth, maxAnfDepth } =
       enc putString compilerTag ++ (enc putNat maxLocalOptBlocks ++ (enc putNat repairRounds ++
       (enc putNat mergeJumpFuel ++ (enc putNat mergeJumpPassFuel ++ (enc putNat versionOddFuncFuel ++
       (enc putNat tailInlineFuel ++ (enc putNat helperInlineFuel ++ (enc putNat versionOddFuel ++
-      (enc putNat ifConvFuel ++ (enc putNat selfInlineFuel ++ (enc putNat unrollFuel ++
-      (enc putNat postUnrollFuel ++ (enc putNat sinkLoadFuel ++ (enc putNat sinkLoadPassFuel ++
-      (enc putNat stripMine4Fuel ++ (enc putNat maxKeyDepth ++ enc putNat maxAnfDepth)))))))))))))))) := by
-    show putNat maxAnfDepth (putNat maxKeyDepth (putNat stripMine4Fuel
-      (putNat sinkLoadPassFuel (putNat sinkLoadFuel (putNat postUnrollFuel
-      (putNat unrollFuel (putNat selfInlineFuel (putNat ifConvFuel
-      (putNat versionOddFuel (putNat helperInlineFuel (putNat tailInlineFuel
-      (putNat versionOddFuncFuel (putNat mergeJumpPassFuel (putNat mergeJumpFuel
-      (putNat repairRounds (putNat maxLocalOptBlocks (putString compilerTag .empty))))))))))))))))) = _
-    rw [putNat_eq, putNat_eq, putNat_eq, putNat_eq, putNat_eq, putNat_eq, putNat_eq, putNat_eq,
-        putNat_eq, putNat_eq, putNat_eq, putNat_eq, putNat_eq, putNat_eq, putNat_eq, putNat_eq,
-        putNat_eq, appends_putString, ByteArray.empty_append]
-    simp only [ByteArray.append_assoc]
+      (enc putNat ifConvFuel ++ (enc putNat selfInlineFuel ++ (enc putNat selfInlineMaxBlocks ++
+      (enc putNat maxLoopLeafCallerBlocks ++ (enc putNat tagUnswitchMaxLoopBlocks ++
+      (enc putNat tagUnswitchMaxRegionBlocks ++ (enc putNat tagUnswitchMaxEntryBlocks ++
+      (enc putNat tagUnswitchMaxRegionTotal ++ (enc putNat tagUnswitchMaxGuards ++
+      (enc putNat tagUnswitchMaxGrowth ++ (enc putNat unrollFuel ++ (enc putNat postUnrollFuel ++
+      (enc putNat sinkLoadFuel ++ (enc putNat sinkLoadPassFuel ++ (enc putNat stripMine4Fuel ++
+      (enc putNat maxKeyDepth ++ enc putNat maxAnfDepth)))))))))))))))))))))))) := by
+    unfold enc putPassParams
+    dsimp only
+    repeat rw [putNat_eq]
+    rw [appends_putString]
+    simp only [ByteArray.empty_append, ByteArray.append_assoc]
   rw [he]
   refine Reads.bind (getStringSpec_reads compilerTag) ?_
   refine Reads.bind (getNatSpec_reads maxLocalOptBlocks) ?_
@@ -234,6 +252,14 @@ theorem getPassParamsSpec_reads (p : PassParams) :
   refine Reads.bind (getNatSpec_reads versionOddFuel) ?_
   refine Reads.bind (getNatSpec_reads ifConvFuel) ?_
   refine Reads.bind (getNatSpec_reads selfInlineFuel) ?_
+  refine Reads.bind (getNatSpec_reads selfInlineMaxBlocks) ?_
+  refine Reads.bind (getNatSpec_reads maxLoopLeafCallerBlocks) ?_
+  refine Reads.bind (getNatSpec_reads tagUnswitchMaxLoopBlocks) ?_
+  refine Reads.bind (getNatSpec_reads tagUnswitchMaxRegionBlocks) ?_
+  refine Reads.bind (getNatSpec_reads tagUnswitchMaxEntryBlocks) ?_
+  refine Reads.bind (getNatSpec_reads tagUnswitchMaxRegionTotal) ?_
+  refine Reads.bind (getNatSpec_reads tagUnswitchMaxGuards) ?_
+  refine Reads.bind (getNatSpec_reads tagUnswitchMaxGrowth) ?_
   refine Reads.bind (getNatSpec_reads unrollFuel) ?_
   refine Reads.bind (getNatSpec_reads postUnrollFuel) ?_
   refine Reads.bind (getNatSpec_reads sinkLoadFuel) ?_
@@ -244,7 +270,10 @@ theorem getPassParamsSpec_reads (p : PassParams) :
     (k := fun md => (Pure.pure
       { compilerTag, maxLocalOptBlocks, repairRounds, mergeJumpFuel, mergeJumpPassFuel,
         versionOddFuncFuel, tailInlineFuel, helperInlineFuel, versionOddFuel, ifConvFuel,
-        selfInlineFuel, unrollFuel, postUnrollFuel, sinkLoadFuel, sinkLoadPassFuel,
+        selfInlineFuel, selfInlineMaxBlocks, maxLoopLeafCallerBlocks,
+        tagUnswitchMaxLoopBlocks, tagUnswitchMaxRegionBlocks, tagUnswitchMaxEntryBlocks,
+        tagUnswitchMaxRegionTotal, tagUnswitchMaxGuards, tagUnswitchMaxGrowth,
+        unrollFuel, postUnrollFuel, sinkLoadFuel, sinkLoadPassFuel,
         stripMine4Fuel, maxKeyDepth, maxAnfDepth := md } : Dec PassParams))
     (getNatSpec_reads maxAnfDepth) (Reads.pure _)
   rw [ByteArray.append_empty] at h
@@ -551,17 +580,27 @@ end
 def lamTermGlobals (t : Lam.Term) : List Lam.GlobalId :=
   sortDedupNat (lamTermGlobalsAcc [] t)
 
+/-- Callee ABI summary `(params.length, results, conv)` for a given list of `FunId`s in `p`. -/
+def calleeIfacesFor (p : Lir.Program) (callees : List FunId) :
+    List (FunId × Option (Nat × Nat × Lir.Conv)) :=
+  callees.map fun g =>
+    (g, p.funcs[g]?.map fun c => (c.params.length, c.results, c.conv))
+
 /-- Callee ABI summary `(params.length, results, conv)` for every callee of `f` in `p`. -/
 def calleeIfacesOf (p : Lir.Program) (f : Lir.Func) :
     List (FunId × Option (Nat × Nat × Lir.Conv)) :=
-  (lirFuncCallees f).map fun g =>
-    (g, p.funcs[g]?.map fun c => (c.params.length, c.results, c.conv))
+  calleeIfacesFor p (lirFuncCallees f)
+
+/-- Callee `CallSummary.odd` indices for a given list of `FunId`s. -/
+def calleeSumsFor (sums : Array (Option Lir.Opt.CallSummary)) (callees : List FunId) :
+    List (FunId × Option (List Nat)) :=
+  callees.map fun g =>
+    (g, (sums[g]?).join.map (·.odd))
 
 /-- Callee `CallSummary.odd` indices for every callee of `f`. -/
 def calleeSumsOf (sums : Array (Option Lir.Opt.CallSummary)) (f : Lir.Func) :
     List (FunId × Option (List Nat)) :=
-  (lirFuncCallees f).map fun g =>
-    (g, (sums[g]?).join.map (·.odd))
+  calleeSumsFor sums (lirFuncCallees f)
 
 /-- Callee clobber register lists for every callee `g` in `callees`. -/
 def calleeClobbersOf (env : Xv.Xl.Env) (callees : List FunId) :
@@ -605,19 +644,23 @@ def lirFuncIfacePayload (f : Lir.Func)
 
 /-- Payload for per-function `Lir.Opt` passes with call summaries (`runLocalAtWithSums`,
 `slowExitStep`, `mergeJumpAt`, `mergeJumpOnlyAt`). Binds exact function IR + callee ABI interfaces
-+ callee call summaries. -/
++ callee call summaries + whether `SumsOverCap` guarantees empty `localSums` across single-function
+edits (`overCap`). -/
 def lirFuncSumsPayload (f : Lir.Func)
     (ifaces : List (FunId × Option (Nat × Nat × Lir.Conv)))
-    (sums : List (FunId × Option (List Nat))) : ByteArray :=
-  enc (putPair putLirFunc (putPair (putList putCalleeIface) (putList putCalleeSum)))
-    (f, ifaces, sums)
+    (sums : List (FunId × Option (List Nat)))
+    (overCap : Bool := false) : ByteArray :=
+  enc (putPair putLirFunc (putPair (putList putCalleeIface) (putPair (putList putCalleeSum) putBool)))
+    (f, ifaces, sums, overCap)
 
-/-- Payload for `tailLoopAt` (also binds `fi` because self-tail-calls target `fi`). -/
+/-- Payload for `tailLoopAt` (also binds `fi` because self-tail-calls target `fi`, plus `overCap`). -/
 def lirTailLoopPayload (fi : FunId) (f : Lir.Func)
     (ifaces : List (FunId × Option (Nat × Nat × Lir.Conv)))
-    (sums : List (FunId × Option (List Nat))) : ByteArray :=
-  enc (putPair putNat (putPair putLirFunc (putPair (putList putCalleeIface) (putList putCalleeSum))))
-    (fi, f, ifaces, sums)
+    (sums : List (FunId × Option (List Nat)))
+    (overCap : Bool := false) : ByteArray :=
+  enc (putPair putNat (putPair putLirFunc
+      (putPair (putList putCalleeIface) (putPair (putList putCalleeSum) putBool))))
+    (fi, f, ifaces, sums, overCap)
 
 /-- Payload for standalone `Xv.Select` cache (`Lir.Func → Xv.Func VReg`). -/
 def xvSelectPayload (f : Lir.Func) : ByteArray :=
@@ -647,48 +690,242 @@ def anfConstPayload (constAddr? eqnAddr? : Option ByteArray)
   let out2 := putList putDep depArities out1
   AnfCodec.putLamGlobal gl out2
 
-/-! ## High-Level Key Builders -/
+/-! ## `FunId`-Shift-Invariant Alpha-Normalization (`AlphaFunMap`) -/
+
+/-- Canonical `FunId` alpha-renaming map for a `Lir.Func` or `Xv.Func`:
+maps every distinct callee `FunId` encountered in deterministic block/statement order to a
+contiguous slot `0, 1, 2, ...` (reserving slot `0` for `self?` when self-recursion matters),
+and erases diagnostic `Func.name`. Makes content-addressed cache keys and stored artifacts
+100% invariant under global `FunId` renumbering when 1 constant is edited in a content-addressed
+`.ixe` closure. -/
+structure AlphaFunMap where
+  slots : Array FunId := #[]
+  toSlot : Src.NatMap Nat := .leaf
+  deriving Inhabited
+
+namespace AlphaFunMap
+
+def addFun (m : AlphaFunMap) (g : FunId) : AlphaFunMap :=
+  if m.toSlot.contains g then m
+  else { slots := m.slots.push g, toSlot := m.toSlot.insert g m.slots.size }
+
+def addLirFunc (m : AlphaFunMap) (f : Lir.Func) : AlphaFunMap :=
+  f.blocks.foldl (init := m) fun m0 b =>
+    let m1 := b.body.foldl (init := m0) fun m' s =>
+      match s with
+      | .call _ g _ => m'.addFun g
+      | _ => m'
+    match b.term with
+    | .tail g _ => m1.addFun g
+    | _ => m1
+
+def addXvFunc (m : AlphaFunMap) (f : Xv.Func VReg) : AlphaFunMap :=
+  f.blocks.foldl (init := m) fun m0 b =>
+    let m1 := b.body.foldl (init := m0) fun m' i =>
+      match i with
+      | .call g _ _ => m'.addFun g
+      | _ => m'
+    match b.term with
+    | .tail g _ => m1.addFun g
+    | _ => m1
+
+def ofLirFunc (self? : Option FunId) (f : Lir.Func) : AlphaFunMap :=
+  let m0 := match self? with | some fi => ({} : AlphaFunMap).addFun fi | none => {}
+  m0.addLirFunc f
+
+def ofLirPair (caller callee : Lir.Func) : AlphaFunMap :=
+  (({} : AlphaFunMap).addLirFunc caller).addLirFunc callee
+
+def ofXvFunc (f : Xv.Func VReg) : AlphaFunMap :=
+  ({} : AlphaFunMap).addXvFunc f
+
+def mapLirStmt? (mapFn : FunId → Option FunId) : Lir.Stmt → Option Lir.Stmt
+  | .call rs g as => do let g' ← mapFn g; pure (.call rs g' as)
+  | s => some s
+
+def mapLirTerm? (mapFn : FunId → Option FunId) : Lir.Term → Option Lir.Term
+  | .tail g as => do let g' ← mapFn g; pure (.tail g' as)
+  | t => some t
+
+def mapLirBlock? (mapFn : FunId → Option FunId) (b : Lir.Block) : Option Lir.Block := do
+  let body ← b.body.mapM (mapLirStmt? mapFn)
+  let term ← mapLirTerm? mapFn b.term
+  pure { b with body, term }
+
+def mapLirFunc? (newName : String) (mapFn : FunId → Option FunId) (f : Lir.Func) : Option Lir.Func := do
+  let blocks ← f.blocks.mapM (mapLirBlock? mapFn)
+  pure { f with name := newName, blocks }
+
+def normLirFunc? (m : AlphaFunMap) (f : Lir.Func) : Option Lir.Func :=
+  mapLirFunc? "" (fun g => m.toSlot.get? g) f
+
+def normLirFunc (m : AlphaFunMap) (f : Lir.Func) : Lir.Func :=
+  (m.normLirFunc? f).getD { f with name := "" }
+
+def denormLirFunc? (origName : String) (m : AlphaFunMap) (fNorm : Lir.Func) : Option Lir.Func :=
+  mapLirFunc? origName (fun k => m.slots[k]?) fNorm
+
+def mapXvInst? (mapFn : FunId → Option FunId) : Xv.Inst VReg → Option (Xv.Inst VReg)
+  | .call g as rs => do let g' ← mapFn g; pure (.call g' as rs)
+  | i => some i
+
+def mapXvTerm? (mapFn : FunId → Option FunId) : Xv.Term VReg → Option (Xv.Term VReg)
+  | .tail g as => do let g' ← mapFn g; pure (.tail g' as)
+  | t => some t
+
+def mapXvBlock? (mapFn : FunId → Option FunId) (b : Xv.Block VReg) : Option (Xv.Block VReg) := do
+  let body ← b.body.mapM (mapXvInst? mapFn)
+  let term ← mapXvTerm? mapFn b.term
+  pure { b with body, term }
+
+def mapXvFunc? (newName : String) (mapFn : FunId → Option FunId) (f : Xv.Func VReg) :
+    Option (Xv.Func VReg) := do
+  let blocks ← f.blocks.mapM (mapXvBlock? mapFn)
+  pure { f with name := newName, blocks }
+
+def normXvFunc? (m : AlphaFunMap) (f : Xv.Func VReg) : Option (Xv.Func VReg) :=
+  mapXvFunc? "" (fun g => m.toSlot.get? g) f
+
+def normXvFunc (m : AlphaFunMap) (f : Xv.Func VReg) : Xv.Func VReg :=
+  (m.normXvFunc? f).getD { f with name := "" }
+
+def denormXvFunc? (origName : String) (m : AlphaFunMap) (fNorm : Xv.Func VReg) :
+    Option (Xv.Func VReg) :=
+  mapXvFunc? origName (fun k => m.slots[k]?) fNorm
+
+/-- Canonical slot-indexed callee ABI summaries `(slot, (params, results, conv))`. -/
+def calleeIfaces (m : AlphaFunMap) (p : Lir.Program) :
+    List (FunId × Option (Nat × Nat × Lir.Conv)) :=
+  (List.range m.slots.size).map fun k =>
+    let g := m.slots[k]!
+    (k, p.funcs[g]?.map fun c => (c.params.length, c.results, c.conv))
+
+/-- Canonical slot-indexed callee `CallSummary.odd` indices. -/
+def calleeSums (m : AlphaFunMap) (sums : Array (Option Lir.Opt.CallSummary)) :
+    List (FunId × Option (List Nat)) :=
+  (List.range m.slots.size).map fun k =>
+    let g := m.slots[k]!
+    (k, (sums[g]?).join.map (·.odd))
+
+/-- Canonical slot-indexed callee clobber lists. -/
+def calleeClobbers (m : AlphaFunMap) (env : Xv.Xl.Env) :
+    List (FunId × List X86.GPR) :=
+  (List.range m.slots.size).map fun k =>
+    (k, env.clobbers m.slots[k]!)
+
+end AlphaFunMap
+
+/-! ## High-Level Key Builders (`FunId`-Shift-Invariant) -/
 
 def lirLocalKey (flags : CompileFlags) (p : Lir.Program) (f : Lir.Func) : CacheKey :=
-  deriveKey .lirLocal flags (lirFuncIfacePayload f (calleeIfacesOf p f))
+  let m := AlphaFunMap.ofLirFunc none f
+  deriveKey .lirLocal flags (lirFuncIfacePayload (m.normLirFunc f) (m.calleeIfaces p))
 
 def lirLocalSumsKey (flags : CompileFlags) (p : Lir.Program) (f : Lir.Func)
     (sums : Array (Option Lir.Opt.CallSummary)) : CacheKey :=
-  deriveKey .lirLocalSums flags (lirFuncSumsPayload f (calleeIfacesOf p f) (calleeSumsOf sums f))
+  let m := AlphaFunMap.ofLirFunc none f
+  deriveKey .lirLocalSums flags
+    (lirFuncSumsPayload (m.normLirFunc f) (m.calleeIfaces p) (m.calleeSums sums))
 
 def lirSlowExitKey (flags : CompileFlags) (p : Lir.Program) (f : Lir.Func)
-    (sums : Array (Option Lir.Opt.CallSummary)) : CacheKey :=
-  deriveKey .lirSlowExit flags (lirFuncSumsPayload f (calleeIfacesOf p f) (calleeSumsOf sums f))
+    (sums : Array (Option Lir.Opt.CallSummary)) (overCap : Bool := false) : CacheKey :=
+  let m := AlphaFunMap.ofLirFunc none f
+  deriveKey .lirSlowExit flags
+    (lirFuncSumsPayload (m.normLirFunc f) (m.calleeIfaces p) (m.calleeSums sums) overCap)
 
 def lirMergeJumpKey (flags : CompileFlags) (p : Lir.Program) (f : Lir.Func)
-    (sums : Array (Option Lir.Opt.CallSummary)) : CacheKey :=
-  deriveKey .lirMergeJump flags (lirFuncSumsPayload f (calleeIfacesOf p f) (calleeSumsOf sums f))
+    (sums : Array (Option Lir.Opt.CallSummary)) (overCap : Bool := false) : CacheKey :=
+  let m := AlphaFunMap.ofLirFunc none f
+  deriveKey .lirMergeJump flags
+    (lirFuncSumsPayload (m.normLirFunc f) (m.calleeIfaces p) (m.calleeSums sums) overCap)
 
 def lirMergeJumpOnlyKey (flags : CompileFlags) (p : Lir.Program) (f : Lir.Func) : CacheKey :=
-  deriveKey .lirMergeJumpOnly flags (lirFuncIfacePayload f (calleeIfacesOf p f))
+  let m := AlphaFunMap.ofLirFunc none f
+  deriveKey .lirMergeJumpOnly flags (lirFuncIfacePayload (m.normLirFunc f) (m.calleeIfaces p))
 
 def lirTailLoopKey (flags : CompileFlags) (p : Lir.Program) (fi : FunId) (f : Lir.Func)
-    (sums : Array (Option Lir.Opt.CallSummary)) : CacheKey :=
-  deriveKey .lirTailLoop flags (lirTailLoopPayload fi f (calleeIfacesOf p f) (calleeSumsOf sums f))
+    (sums : Array (Option Lir.Opt.CallSummary)) (overCap : Bool := false) : CacheKey :=
+  let m := AlphaFunMap.ofLirFunc (some fi) f
+  deriveKey .lirTailLoop flags
+    (lirTailLoopPayload 0 (m.normLirFunc f) (m.calleeIfaces p) (m.calleeSums sums) overCap)
 
 def lirLoopVersionKey (flags : CompileFlags) (p : Lir.Program) (f : Lir.Func) : CacheKey :=
-  deriveKey .lirLoopVersion flags (lirFuncIfacePayload f (calleeIfacesOf p f))
+  let m := AlphaFunMap.ofLirFunc none f
+  deriveKey .lirLoopVersion flags (lirFuncIfacePayload (m.normLirFunc f) (m.calleeIfaces p))
 
 def lirStripMineKey (flags : CompileFlags) (p : Lir.Program) (f : Lir.Func) : CacheKey :=
-  deriveKey .lirStripMine flags (lirFuncIfacePayload f (calleeIfacesOf p f))
+  let m := AlphaFunMap.ofLirFunc none f
+  deriveKey .lirStripMine flags (lirFuncIfacePayload (m.normLirFunc f) (m.calleeIfaces p))
+
+def lirVerOddFnKey (flags : CompileFlags) (p : Lir.Program) (f : Lir.Func)
+    (oddParams : List VReg) (sums : Array (Option Lir.Opt.CallSummary))
+    (overCap : Bool := false) : CacheKey :=
+  let m := AlphaFunMap.ofLirFunc none f
+  let payload := enc
+    (putPair putLirFunc (putPair (putList putNat)
+      (putPair (putList putCalleeIface) (putPair (putList putCalleeSum) putBool))))
+    (m.normLirFunc f, oddParams, m.calleeIfaces p, m.calleeSums sums, overCap)
+  deriveKey .lirVerOddFn flags payload
+
+def lirInlHelpKey (flags : CompileFlags) (p : Lir.Program) (caller : Lir.Func)
+    (blk pos : Nat) (callee : Lir.Func)
+    (sums : Array (Option Lir.Opt.CallSummary)) (overCap : Bool := false) : CacheKey :=
+  let m := AlphaFunMap.ofLirPair caller callee
+  let payload := enc
+    (putPair putLirFunc (putPair putNat (putPair putNat (putPair putLirFunc
+      (putPair (putList putCalleeIface) (putPair (putList putCalleeSum) putBool))))))
+    (m.normLirFunc caller, blk, pos, m.normLirFunc callee, m.calleeIfaces p, m.calleeSums sums, overCap)
+  deriveKey .lirInlHelp flags payload
+
+def lirVerOddKey (flags : CompileFlags) (p : Lir.Program) (f : Lir.Func)
+    (sums : Array (Option Lir.Opt.CallSummary)) (overCap : Bool := false) : CacheKey :=
+  let m := AlphaFunMap.ofLirFunc none f
+  deriveKey .lirVerOdd flags
+    (lirFuncSumsPayload (m.normLirFunc f) (m.calleeIfaces p) (m.calleeSums sums) overCap)
+
+def lirIfConvKey (flags : CompileFlags) (p : Lir.Program) (f : Lir.Func) (b : Label)
+    (sums : Array (Option Lir.Opt.CallSummary)) (overCap : Bool := false) : CacheKey :=
+  let m := AlphaFunMap.ofLirFunc none f
+  let payload := enc
+    (putPair putNat (putPair putLirFunc
+      (putPair (putList putCalleeIface) (putPair (putList putCalleeSum) putBool))))
+    (b, m.normLirFunc f, m.calleeIfaces p, m.calleeSums sums, overCap)
+  deriveKey .lirIfConv flags payload
+
+def lirInlSelfKey (flags : CompileFlags) (p : Lir.Program) (fi : FunId) (f : Lir.Func)
+    (blk pos : Nat) (sums : Array (Option Lir.Opt.CallSummary)) (overCap : Bool := false) : CacheKey :=
+  let m := AlphaFunMap.ofLirFunc (some fi) f
+  let payload := enc
+    (putPair putNat (putPair putNat (putPair putNat (putPair putLirFunc
+      (putPair (putList putCalleeIface) (putPair (putList putCalleeSum) putBool))))))
+    (0, blk, pos, m.normLirFunc f, m.calleeIfaces p, m.calleeSums sums, overCap)
+  deriveKey .lirInlSelf flags payload
+
+def lirUnrollKey (flags : CompileFlags) (p : Lir.Program) (f : Lir.Func)
+    (sums : Array (Option Lir.Opt.CallSummary)) (overCap : Bool := false) : CacheKey :=
+  let m := AlphaFunMap.ofLirFunc none f
+  deriveKey .lirUnroll flags
+    (lirFuncSumsPayload (m.normLirFunc f) (m.calleeIfaces p) (m.calleeSums sums) overCap)
+
+def lirSinkLoadKey (flags : CompileFlags) (p : Lir.Program) (f : Lir.Func)
+    (sums : Array (Option Lir.Opt.CallSummary)) (overCap : Bool := false) : CacheKey :=
+  let m := AlphaFunMap.ofLirFunc none f
+  deriveKey .lirSinkLoad flags
+    (lirFuncSumsPayload (m.normLirFunc f) (m.calleeIfaces p) (m.calleeSums sums) overCap)
 
 def xvSelectKey (flags : CompileFlags) (f : Lir.Func) : CacheKey :=
-  deriveKey .xvSelect flags (xvSelectPayload f)
+  let m := AlphaFunMap.ofLirFunc none f
+  deriveKey .xvSelect flags (xvSelectPayload (m.normLirFunc f))
 
 def xvAllocStackKey (flags : CompileFlags) (env : Xv.Xl.Env) (externs : Array X86.ExternBlob)
     (f : Xv.Func VReg) : CacheKey :=
-  let cs := calleeClobbersOf env (xvFuncCallees f)
+  let m := AlphaFunMap.ofXvFunc f
   let es := externDepsOf externs (xvFuncExternIds f)
-  deriveKey .xvAllocStack flags (xvAllocStackPayload f cs es)
+  deriveKey .xvAllocStack flags (xvAllocStackPayload (m.normXvFunc f) (m.calleeClobbers env) es)
 
 def backendFuncKey (flags : CompileFlags) (env : Xv.Xl.Env) (f : Lir.Func) : CacheKey :=
-  let cs := calleeClobbersOf env (lirFuncCallees f)
-  deriveKey .backendFunc flags (backendFuncPayload f cs)
+  let m := AlphaFunMap.ofLirFunc none f
+  deriveKey .backendFunc flags (backendFuncPayload (m.normLirFunc f) (m.calleeClobbers env))
 
 /-- Resolve the originating `Src.CId` of a `Key.GKey`, if any. -/
 def rootCIdOfGKey : Key.GKey → Option Src.CId

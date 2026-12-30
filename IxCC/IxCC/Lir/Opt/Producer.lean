@@ -95,7 +95,7 @@ def encodeBlock (done : Array BlockInv) (cands : List Nat) (bp : BlockPlan) :
 /-- Code `pl` (a plan for source function `F`), stating each block's invariants against those of
 its immediate dominator in `F`, and an extra block's against its source block's. -/
 def encodePlan (F : Func) (pl : FuncPlan) : PlanCode :=
-  let idom := F.idoms
+  let idom := (OptDom.compute F).idoms
   let spanOf (span : Array (Option (Nat × Nat))) (l : Label) : List Nat :=
     match span[l]? with
     | some (some (a, b)) => if a = b then [a] else [a, b]
@@ -144,7 +144,7 @@ def regPositions (l : List VReg) : Src.NatMap Nat :=
 /-- The availability map `av` of `F` as rows, each stated against whichever of the row of its
 immediate dominator, the row before it, or the empty list needs the fewest runs. -/
 def encodeAvail (F : Func) (av : Array (List VReg)) : List AvailRow :=
-  let idom := F.idoms
+  let idom := (OptDom.compute F).idoms
   let (_, out) := av.toList.foldl
     (init := ((#[] : Array (Array VReg × Src.NatMap Nat)), (#[] : Array AvailRow)))
     fun (done, out) l =>
