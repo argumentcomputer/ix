@@ -112,7 +112,7 @@ replace only their entry/preparation wrappers. No runtime ruling changes. -/
 -- Pure 64-byte `B2M16`, Lean 4.37.1 (`ctorIdx` rulings), `b9867ac1e2` (`Ix.Ixon` codec/`ByteArray`
 -- `@[csimp]`s), `e6e8efd271`, and `3737fb3230` (`CachedEntryAnon` wrapper) eliminate `Blake3.Rust`
 -- (`ruled assumed 6 -> 0`) and update counts with zero unruled findings.
-/-- info: runtime closure of [Ix.RoleBinding.Artifact.check]: 12866 compiled functions; inherited externs 124, implemented_by 0, unsafe 82, csimp 16; ruled computed_field 31, ctorIdx 38, implemented_by 1, csimp 56 -/
+/-- info: runtime closure of [Ix.RoleBinding.Artifact.check]: 13045 compiled functions; inherited externs 135, implemented_by 0, unsafe 85, csimp 23; ruled computed_field 30, ctorIdx 42, implemented_by 1, csimp 81 -/
 #guard_msgs (whitespace := lax) in
 run_cmd Ix.Kernel.Audit.checkRuntimeWith #[``Ix.RoleBinding.Artifact.check] #[`Init, `Std] rulings
 
@@ -143,7 +143,7 @@ run_cmd Ix.Kernel.Audit.checkRuntimeWith #[``Ix.RoleBinding.Artifact.check] #[`I
 -- externs, `implemented_by`, `unsafe`, `assumed`, and `computed_field` counts are unchanged.
 -- Pure 64-byte `B2M16`, Lean 4.37.1, `b9867ac1e2`, `e6e8efd271`, and `3737fb3230` update counts
 -- with `ruled assumed 6 -> 0` and zero unruled findings.
-/-- info: runtime closure of [Ix.RoleBinding.Artifact.checkTiered]: 13339 compiled functions; inherited externs 124, implemented_by 0, unsafe 83, csimp 16; ruled computed_field 31, ctorIdx 39, implemented_by 1, csimp 58 -/
+/-- info: runtime closure of [Ix.RoleBinding.Artifact.checkTiered]: 13577 compiled functions; inherited externs 135, implemented_by 0, unsafe 86, csimp 23; ruled computed_field 30, ctorIdx 43, implemented_by 1, csimp 83 -/
 #guard_msgs (whitespace := lax) in
 run_cmd Ix.Kernel.Audit.checkRuntimeWith #[``Ix.RoleBinding.Artifact.checkTiered] #[`Init, `Std] rulings
 
@@ -174,7 +174,7 @@ run_cmd Ix.Kernel.Audit.checkRuntimeWith #[``Ix.RoleBinding.Artifact.checkTiered
 -- externs, `implemented_by`, `unsafe`, `assumed`, and `computed_field` counts are unchanged.
 -- Pure 64-byte `B2M16`, Lean 4.37.1, `b9867ac1e2`, `e6e8efd271`, and `3737fb3230` update counts
 -- with `ruled assumed 6 -> 0` and zero unruled findings.
-/-- info: runtime closure of [Ix.RoleBinding.Artifact.checkAt]: 12865 compiled functions; inherited externs 124, implemented_by 0, unsafe 82, csimp 16; ruled computed_field 31, ctorIdx 38, implemented_by 1, csimp 56 -/
+/-- info: runtime closure of [Ix.RoleBinding.Artifact.checkAt]: 13044 compiled functions; inherited externs 135, implemented_by 0, unsafe 85, csimp 23; ruled computed_field 30, ctorIdx 42, implemented_by 1, csimp 81 -/
 #guard_msgs (whitespace := lax) in
 run_cmd Ix.Kernel.Audit.checkRuntimeWith #[``Ix.RoleBinding.Artifact.checkAt] #[`Init, `Std] rulings
 
@@ -205,7 +205,7 @@ run_cmd Ix.Kernel.Audit.checkRuntimeWith #[``Ix.RoleBinding.Artifact.checkAt] #[
 -- externs, `implemented_by`, `unsafe`, `assumed`, and `computed_field` counts are unchanged.
 -- Pure 64-byte `B2M16`, Lean 4.37.1, `b9867ac1e2`, `e6e8efd271`, and `3737fb3230` update counts
 -- with `ruled assumed 6 -> 0` and zero unruled findings.
-/-- info: runtime closure of [Ix.RoleBinding.Artifact.checkTieredAt]: 13336 compiled functions; inherited externs 124, implemented_by 0, unsafe 83, csimp 16; ruled computed_field 31, ctorIdx 39, implemented_by 1, csimp 58 -/
+/-- info: runtime closure of [Ix.RoleBinding.Artifact.checkTieredAt]: 13574 compiled functions; inherited externs 135, implemented_by 0, unsafe 86, csimp 23; ruled computed_field 30, ctorIdx 43, implemented_by 1, csimp 83 -/
 #guard_msgs (whitespace := lax) in
 run_cmd Ix.Kernel.Audit.checkRuntimeWith #[``Ix.RoleBinding.Artifact.checkTieredAt] #[`Init, `Std] rulings
 
@@ -247,7 +247,7 @@ ruling are those of `check` and `checkTiered`. Their kernel entries (`Admission.
 -- Pure 64-byte `B2M16`, Lean 4.37.1, `b9867ac1e2`, `e6e8efd271`, and `3737fb3230` update counts
 -- with `ruled assumed 6 -> 0` and zero unruled findings.
 /-- info: runtime closure of [Ix.RoleBinding.Artifact.checkConditional,
- Ix.RoleBinding.Artifact.checkTieredConditional]: 11892 compiled functions; inherited externs 124, implemented_by 0, unsafe 83, csimp 14; ruled computed_field 31, ctorIdx 39, implemented_by 1, csimp 58 -/
+ Ix.RoleBinding.Artifact.checkTieredConditional]: 12117 compiled functions; inherited externs 135, implemented_by 0, unsafe 86, csimp 21; ruled computed_field 30, ctorIdx 43, implemented_by 1, csimp 83 -/
 #guard_msgs (whitespace := lax) in
 run_cmd do
   Ix.Kernel.Audit.checkRuntimeWith

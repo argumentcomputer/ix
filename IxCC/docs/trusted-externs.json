@@ -338,7 +338,7 @@
         "Nix (ixckSrc in the repository flake) packages ix-kernel's Address, Ixon, Kernel, Host and Resource directories, these files included, under the same package name and toolchain for every IxCC build, and the shared program and proof build (ixcc-proofs) compiles them with IxCCCorrect; this audit refuses an import of a proof-only module from production, and check-build-graph keeps the kernel's model and the target statements out of the production library and the shared programs"
       ],
       "proof_effect": "No IxCC theorem is weakened. The target statements' theorems that use these files keep their exact axiom fences (IxCCCorrect/Fence.lean) on the standard three axioms, so an axiom, sorry or native-evaluation axiom anywhere in the files they reach would change a fence and fail the grounding build. Production's import closure is unchanged (ix-kernel's recorded closure): check-build-graph refuses an import of the target statements from production or from a program of the shared build, and this audit refuses an import of an imported_modules module from any library but the importers.",
-      "closure_blake3": "60f17247f6d710932224b627c59db9d1787dd58dcb44666557c6e46b762dd63e2c9fb2ed8e261d29b38ee4f7fb5e7b838878d0db226bbfc61bb3b46b4d5c019e",
+      "closure_blake3": "5d98f060f87d9556415666ed854713d14dd3dc453218cf3f9a765f54403a146c57333de27b864cd78fa23d1057f1923631d97a86a0a9317441eb70f285c37404",
       "imported_modules": [
         "IxCK.Kernel.Admission.TierTheorems",
         "IxCK.Kernel.Ixon.Values",
@@ -4489,12 +4489,12 @@
         "IxCK/Kernel/Basis/Names.lean": "d17c052980bd28926fc41ad6a65a16d118b0772f6ec48fd700b250b38eabdab7",
         "IxCK/Kernel/Inductives/NativeParts.lean": "413299320f35962d657ba2a39b085abbd63abed0fd1191f359d0ce542d9b7510",
         "IxCK/Kernel/Inductives/StructParts.lean": "cf51e433dac30a0c0a4e852ff8ef3a11cf77caa5286e9dcfad2005e6aa238873",
-        "IxCK/Kernel/Cached/ExprOpsC.lean": "0f5523034e1df005480b1d839f47a9533f42007aa6e826fab046c4f9bd50620f",
+        "IxCK/Kernel/Cached/ExprOpsC.lean": "2ffcfdbe51435405f34dd2a6bb00940c679ad19887463412f55d60addc831450",
         "IxCK/Kernel/Inductives/StructInstall.lean": "643edac04d62d0490540ccd22147331ab0703dd113cdc6f6ce7f2cc2c4905de9",
-        "IxCK/Kernel/Key.lean": "8b3dd30f7acab4ae303a69d53d8671027973716f770599b54112729aa6cf9346",
+        "IxCK/Kernel/Key.lean": "462e2cb0702085275f57f9ed9ff912037a2040adcf70ae6e47f278ef768eea44",
         "IxCK/Kernel/Ixon/Prelude.lean": "d30630647952dafc0b8ed798fc3e29f833d46999e03ed9afea8774d94f654531",
         "IxCK/Kernel/Frontend/NatOpGround.lean": "745782f3185b5ae7daa1b03de1917d1c3d4fecb074d594b9059dfbd365ee3fba",
-        "IxCK/Kernel/FEnv.lean": "6dbad5f3eca404b2aee2589628ba80234f6f65f8ba73922f1f222159ac195c82",
+        "IxCK/Kernel/FEnv.lean": "b1bd22aade991716024b2e4be817aa8b0ce6404801654c5fb5db3ba5315373f4",
         "IxCK/Ixon/Wire.lean": "af9d38d48291ebd9e0a63be88b6c7586ed48558c7891fc2c365b3d4b07edecd7",
         "IxCK/Kernel/SetTheory/Derive/Universe.lean": "22f80aa9d432c014f0fa53f2c57a8dae808d5a74717fef8424f8d7fdb3a1e6a0",
         "IxCK/Kernel/BasisA.lean": "91f74057d27990812d61a043ac6dcfab479516832d4ad57e4ccc451bdb802844",
@@ -4507,7 +4507,7 @@
         "IxCK/Kernel/Ingress/Records.lean": "83efd16846e43e768946334e12fffa66e4d3910162c6ac95957042252bcd637c",
         "IxCK/Kernel/Roles.lean": "3e15a2694b106daef18e5e449e2424085e8890514c311c0522c21b98ce53b8ee",
         "IxCK/Kernel/DeclCheck.lean": "568106a8aed0db4071edd115dd7499cae3cfd2e7577d91ed86118083c788dd43",
-        "IxCK/Kernel/Level.lean": "6b76c7f298844b958b0bbc2d42e149900907126c7a9c9c358c49090ade1d1dd8",
+        "IxCK/Kernel/Level.lean": "246244abdcb3954205fd7ba78cf8b303b36754c06af502d94a70d5321fb0ded2",
         "IxCK/Kernel/StdAxioms.lean": "d7b88bd769a8131eca42c814e4054e44ee97810731a97d1465e00649d351ef60",
         "IxCK/Kernel/Ixon/Shape.lean": "a1706b5a33845c31a235eed59686216f3a0c769f97b90092014374c9cf494dfa",
         "IxCK/Kernel/Checker.lean": "1c75d1a5a53bd9b16297ec80c256f0f27f432f279cadbd0788de3fc2b43af86d",
@@ -4522,10 +4522,10 @@
         "IxCK/Kernel/Basis/Nat.lean": "8af7c5e3325c7edcf953b45d91e8743624dc47569d8342a997319c9946aee8d4",
         "IxCK/Kernel/Basis/Empty.lean": "256a9d6ad259fe0f3427958128efb4bce102d667a8b047f86b7cfc4f949a974c",
         "IxCK/Ixon/Types/Contract.lean": "78584f552e2fd5c9e7b72b6a4a858e9ef2b529a43c9aa0d7e9c851b9ed67e88d",
-        "IxCK/Kernel/Admission/Depth.lean": "bba64abda98b7c99646ff8e40de1d869f4d891cdba6d40b2aff3542cc32430a4",
+        "IxCK/Kernel/Admission/Depth.lean": "039690490afd4c74408d92bc3c66f11f58f52bf95fa1916ac0d09416be804cf0",
         "IxCK/Kernel/Exclusive.lean": "a1510e8af60cc1cd65eb838930fbb875da8c312465791f40b30f1f8e6eb6a806",
         "IxCK/Kernel/Inductives/Modeled.lean": "4d208266a8773360fcff1493c80a376a6f253bbe2280f646f0cbe1c9a5898e00",
-        "IxCK/Kernel/Cached/CoreC.lean": "086f5166020af19c9f90c03ca2ab5678a5c8ff4e8baf0005449a9816195a6e9f",
+        "IxCK/Kernel/Cached/CoreC.lean": "cff0d74f9841764f34fc0013b31e9b3610f01e6e24fccbdbf058a362d61ea191",
         "IxCK/Kernel/PropWhen.lean": "5f1ede1d2566e9ff17b1d631aab52e15410e09b2e19a8550dda7c078b5c36af5",
         "IxCK/Resource/Eval.lean": "b3c4cc7ccf8d8e55b873af8740847a6b90c0fcb97033c31b981977205acabbfc",
         "IxCK/Host/Limits.lean": "f0db32f4ddfbd4023d4898c65749ce6f69c5b4b9a1cd783fc8c60607e61d321c",
@@ -4551,13 +4551,13 @@
         "IxCK/Kernel/Ixon/RoleData.lean": "7dbc17d7a94ccb1f7945d6a0d9a5c6483027ffacc2be438c7b8771b1e7a5a9bb",
         "IxCK/Kernel/CheckerSplit.lean": "1dfae7cc8b9c3c6f143db3a09d3b5bec4eb9714ab344077c2bf35f677471527f",
         "IxCK/Kernel/Cached/ExprNodes.lean": "89eef2e81aed0602a7e341f2369b6167fb4bf23a4c3601af211c554903be8c1c",
-        "IxCK/Kernel/Cached/CheckerC.lean": "2965872ae65f4a6431e3dce3241b6c48655401fa60c4725dbbc998428d3d5e6e",
+        "IxCK/Kernel/Cached/CheckerC.lean": "0a7b204a13afd436ae241e6e336534a41676578dde9a15b29bda44f852b3ad65",
         "IxCK/Resource/Check.lean": "042122e03d5994ca1549131571cf3af4f4e995a1096b27eb48786e0f9c18c359",
-        "IxCK/Kernel/Expr.lean": "3bc1cc8b03a8b6ebb6f7c3d2823bdebcceb60b650a596d124c76ab94d7940175",
-        "IxCK/Kernel/Ixon/Reader.lean": "2161729437a5e747a995b8ef00caf02e63965f2aa06b491adf5cbd8b6f2ae9b1",
+        "IxCK/Kernel/Expr.lean": "73479c67b48613b22cce9c3876f63473e83305ece48e5ad4aeb15f2209f57854",
+        "IxCK/Kernel/Ixon/Reader.lean": "1cf591899f345295b8e0208b25daf2c590733bde0b7fe34b7e3e96384cebeeab",
         "IxCK/Resource/Oracle.lean": "c10ec84d5d6bda4a4586623f5f3d69ea77640bc9fd02ee5e4156737516526895",
         "IxCK/Kernel/Admission/Tier.lean": "d82c0533192abb3787b8db23e03227d3a69a8a4469b67e793a64857007f183cd",
-        "IxCK/Kernel/Cached/StateC.lean": "8c59f3a765c26804501c55d5edb4fb8195a80b565bdc51fce9fa6a7858d96ded",
+        "IxCK/Kernel/Cached/StateC.lean": "e64ab6c14a16492a76b6120b2eafa6051fa1f10659ff0879734441326337ec93",
         "IxCK/Kernel/Units.lean": "5a3b36f554b21f53621d4470cf2a097afef64a7ef381088fc6379404200d4e6d",
         "IxCK/Kernel/Ref.lean": "5353fdcebc89a1f54ae2540889e6ce9baea871714655358efe8d198a1b8afd3f",
         "IxCK/Kernel/SetTheory/Core.lean": "1a3df54a3c68445fc2bb44be8e597fd807bef2357ce8feb19dc15f9b2629946a",
@@ -4571,7 +4571,7 @@
         "IxCK/Kernel/Inductives/Scope.lean": "a306949ef80edfddf85cb8b34f7c22f68dca942a2391c89c09442e6d313a0243",
         "IxCK/Resource/Statement.lean": "e3509dd1a7c5f10033a21e5d072817771ebf9b5dc311ce4a729cabb01c7c22bf",
         "IxCK/Ixon/Types/Modes.lean": "788e967d0f0889921f9a4ee8fa41b4a136161cf061936c3206d30e0027aaca2c",
-        "IxCK/Kernel/Cached/Installed.lean": "4ab2d846b4fa030f624eb778441a4f3762885936725f2f297051c8e83d8092ad",
+        "IxCK/Kernel/Cached/Installed.lean": "d485a726bc6c74498e56f9daae19e8042c2180170e133e6f3cce6eea85f82b04",
         "IxCK/Kernel/Inductives/SumParts.lean": "cecb9c76389d8a6695ae6178c585c010e8983e70e155b1947358a2af0b1e5a6d",
         "IxCK/Kernel/Basis/Quot.lean": "8572dcd9abe0707fc94a2b9ae6d16a99085c637b869b933bd904854db7135dde",
         "IxCK/Kernel/SetTheory/Derive/Omega.lean": "533dced3d55bc76900693a162b935247ecf4ad3e928927b98669ce502806199a",
@@ -4598,7 +4598,7 @@
         "IxCK/Kernel/Inductives/CheckF0.lean": "1fcf938b5b9e9878346ecc080876ffb4523f85afacb242392ff7f549586fc964",
         "IxCK/Kernel/Inductives/ClassRead.lean": "9dfabc857f9c0238d2bd26ca5109618328ff34a8f21d027ca85b557612117e98",
         "IxCK/Kernel/Inductives/GenRec.lean": "a9a52824d7ce06cf0aa8f208fbed558ac63392dfc86d6a5da6a6d514b005b597",
-        "IxCK/Kernel/Inductives/NestedAux.lean": "41e81324a258e42b097a2b481a5f8bfe09e0aae11e3b4cc36f4b98552ae9cd98",
+        "IxCK/Kernel/Inductives/NestedAux.lean": "ca8fb315fa492425df5bcfdee7f960e98120676a9ce9732cbdf71e90f01d0ec4",
         "IxCK/Kernel/Inductives/Positivity.lean": "2894d75991aa28212ca12e97032e3975805dc80e2097024176c8083b57b61c30",
         "IxCK/Kernel/Inductives/RecCheck.lean": "f2219a1dfb1addbfe5a58fc08e5adfe7b0b6b7b305b80fe2d5b1cfde93927363",
         "IxCK/Kernel/Inductives/StreamRecs.lean": "99a8186a9e4855a0b707b0db63bc72fa676907090dc4c852dcb367b21debb8a8"
@@ -4969,6 +4969,126 @@
           "theorem": "annotPwLamI_eq_fast",
           "replaces": "annotPwLamI",
           "replacement": "annotPwLamIFast"
+        },
+        {
+          "file": "IxCK/Kernel/Admission/Depth.lean",
+          "theorem": "skipTagN0_eq_fast",
+          "replaces": "skipTagN0",
+          "replacement": "skipTagN0Fast"
+        },
+        {
+          "file": "IxCK/Kernel/Admission/Depth.lean",
+          "theorem": "loop_eq_fast",
+          "replaces": "loop",
+          "replacement": "loopFast"
+        },
+        {
+          "file": "IxCK/Kernel/Admission/Depth.lean",
+          "theorem": "run_eq_fast",
+          "replaces": "run",
+          "replacement": "runFast"
+        },
+        {
+          "file": "IxCK/Kernel/Cached/ExprOpsC.lean",
+          "theorem": "getAppArgsArr_eq_fast",
+          "replaces": "getAppArgsArr",
+          "replacement": "getAppArgsArrFast"
+        },
+        {
+          "file": "IxCK/Kernel/Cached/StateC.lean",
+          "theorem": "constsResolveFC_eq_fast",
+          "replaces": "constsResolveFC",
+          "replacement": "constsResolveFCFast"
+        },
+        {
+          "file": "IxCK/Kernel/Expr.lean",
+          "theorem": "instDecidableEqExpr_decEq_eq_decEqPtr",
+          "replaces": "instDecidableEqExpr.decEq",
+          "replacement": "Expr.decEqPtr"
+        },
+        {
+          "file": "IxCK/Kernel/FEnv.lean",
+          "theorem": "find?_eq_fast",
+          "replaces": "FEnv.find?",
+          "replacement": "FEnv.find?Fast"
+        },
+        {
+          "file": "IxCK/Kernel/FEnv.lean",
+          "theorem": "push_eq_fast",
+          "replaces": "FEnv.push",
+          "replacement": "FEnv.pushFast"
+        },
+        {
+          "file": "IxCK/Kernel/Inductives/NestedAux.lean",
+          "theorem": "levelListEquiv_eq_fast",
+          "replaces": "levelListEquiv",
+          "replacement": "levelListEquivFast"
+        },
+        {
+          "file": "IxCK/Kernel/Inductives/NestedAux.lean",
+          "theorem": "exprEqGeran_eq_fast",
+          "replaces": "exprEqGeran",
+          "replacement": "exprEqGeranFast"
+        },
+        {
+          "file": "IxCK/Kernel/Inductives/NestedAux.lean",
+          "theorem": "exprEqPW_eq_fast",
+          "replaces": "exprEqPW",
+          "replacement": "exprEqPWFast"
+        },
+        {
+          "file": "IxCK/Kernel/Inductives/NestedAux.lean",
+          "theorem": "exprListEqGeran_eq_fast",
+          "replaces": "exprListEqGeran",
+          "replacement": "exprListEqGeranFast"
+        },
+        {
+          "file": "IxCK/Kernel/Ixon/Reader.lean",
+          "theorem": "literalKinds_eq_fast",
+          "replaces": "literalKinds",
+          "replacement": "literalKindsFast"
+        },
+        {
+          "file": "IxCK/Kernel/Key.lean",
+          "theorem": "Role.toIdx_eq_toIdxFast",
+          "replaces": "Role.toIdx",
+          "replacement": "Role.toIdxFast"
+        },
+        {
+          "file": "IxCK/Kernel/Key.lean",
+          "theorem": "instBEqKey_eq_fast",
+          "replaces": "instBEqKey",
+          "replacement": "instBEqKeyFast"
+        },
+        {
+          "file": "IxCK/Kernel/Key.lean",
+          "theorem": "instDecidableEqKey_eq_fast",
+          "replaces": "instDecidableEqKey",
+          "replacement": "Key.decEqFast"
+        },
+        {
+          "file": "IxCK/Kernel/Level.lean",
+          "theorem": "instDecidableEqLevel_decEq_eq_fast",
+          "replaces": "instDecidableEqLevel.decEq",
+          "replacement": "Level.decEqFast"
+        },
+        {
+          "file": "IxCK/Kernel/Level.lean",
+          "theorem": "instDecidableEqLevel_eq_fast",
+          "replaces": "instDecidableEqLevel",
+          "replacement": "Level.decEqFast"
+        },
+        {
+          "file": "IxCK/Kernel/Level.lean",
+          "theorem": "leqCoreBFrom_eq_fast",
+          "replaces": "leqCoreBFrom",
+          "replacement": "leqCoreBFromFast"
+        },
+        {
+          "file": "IxCK/Kernel/Level.lean",
+          "theorem": "Level.allParamsDefined_eq_fast",
+          "replaces": "Level.allParamsDefined",
+          "replacement": "Level.allParamsDefinedFast"
         }
       ],
       "source_kind": "workspace_path",

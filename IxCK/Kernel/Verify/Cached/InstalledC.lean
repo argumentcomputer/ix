@@ -107,6 +107,12 @@ theorem annotConstantValC_run (hμ : μ.verifiedChecks = true) {env : Env md} (h
   exact installConstantVal_of_facts (Option.not_isSome_iff_eq_none.mp h1)
     (by simpa using h2) (by simpa using h3) h4 h5 (by simpa using h6) hF h7 h8
 
+/-- Clearing `annotC` preserves `CSOK` (the empty map satisfies its clause vacuously). -/
+theorem CSOK.clearAnnotC {env : Env md} {s : CState md} (hs : CSOK μ env s) :
+    CSOK μ env { s with annotC := {} } :=
+  ⟨hs.constTy, hs.constVal, hs.ruleRhs, hs.whnfCoreC, hs.whnfCoreCheapC, hs.whnfC,
+    hs.inferC, hs.inferIOC, by intro _ _ h; simp at h, hs.defeqC, hs.lsimp, hs.eqv, hs.instC⟩
+
 /-- Phase A's value install simulates the pure install half. -/
 theorem annotValC_run (hμ : μ.verifiedChecks = true) {env : Env md} (henv : EnvWF env)
     {cvA : ConstantVal md} {value jv : Expr md} {s₀ s' : CState md}
@@ -122,22 +128,32 @@ theorem annotValC_run (hμ : μ.verifiedChecks = true) {env : Env md} (henv : En
   by_cases h2 : Expr.hasFvar value = true
   · rw [if_pos h2] at h; exact absurd h throwC_bind_ok
   rw [if_neg h2] at h
+  rw [Expr.allLevelParamsDefinedC_spec] at h
+  by_cases h3a : Expr.allLevelParamsDefined cvA.levelParams value = true
+  case neg => rw [if_neg h3a] at h; exact absurd h throwC_bind_ok
+  rw [if_pos h3a] at h
   obtain ⟨jA, s₁, hann, h⟩ := bindC_ok h
   obtain ⟨hs₁, w, ⟨hjA, hwv⟩, F, hF⟩ :=
     (ssimC hμ env henv checkFuel).annotate hs rfl
       (Expr.WScoped.of_not_hasFvar (Bool.not_eq_true _ ▸ h2)) jA s₁ hann
   obtain rfl := hjA
-  rw [Expr.allLevelParamsDefinedC_spec, Expr.allLevelParamsDefinedC_spec] at h
-  by_cases h3 : (Expr.allLevelParamsDefined cvA.levelParams value &&
-      Expr.allLevelParamsDefined cvA.levelParams jA) = true
-  case neg => rw [if_neg h3] at h; exact absurd h throwC_bind_ok
-  rw [if_pos h3] at h
+  obtain ⟨_, s₂, hclr, h⟩ := bindC_ok h
+  have hs₂ : s₂ = { s₁ with annotC := {} } := by
+    simp only [modify, modifyGet, MonadStateOf.modifyGet, StateT.modifyGet,
+      pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at hclr
+    exact hclr.2.symm
+  subst hs₂
+  rw [Expr.allLevelParamsDefinedC_spec] at h
+  by_cases h3b : Expr.allLevelParamsDefined cvA.levelParams jA = true
+  case neg => rw [if_neg h3b] at h; exact absurd h throwC_bind_ok
+  rw [if_pos h3b] at h
   rw [constsResolveFC_spec, constsResolveF_eq] at h
   by_cases h4 : Expr.constsResolve env jA = true
   case neg => rw [if_neg h4] at h; exact absurd h throwC_bind_ok
   rw [if_pos h4] at h
   obtain ⟨rfl, rfl⟩ := pureC_ok h
-  exact ⟨hs₁, hwv, F, installValue_of_facts h1 (by simpa using h2) hF h3 h4⟩
+  exact ⟨hs₁.clearAnnotC, hwv, F,
+    installValue_of_facts h1 (by simpa using h2) hF (by simp [h3a, h3b]) h4⟩
 
 /-! ## The two-phase driver: phase B's check at the prefix view -/
 

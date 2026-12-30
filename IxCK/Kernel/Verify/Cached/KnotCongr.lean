@@ -636,10 +636,6 @@ theorem coreKnotI_congr (hfe : fe₁.find? = fe₂.find?) :
   | zero => rfl
   | succ F ih =>
     unfold coreKnotI
-    have hwc : ∀ get' set' fn,
-        memoWhnfCoreI fe₁ get' set' fn = memoWhnfCoreI fe₂ get' set' fn := by
-      intro get' set' fn; funext d e; unfold memoWhnfCoreI
-      simp only [isWhnfCoreStuck_congr hfe]
     have hw : ∀ fn, memoWhnfI fe₁ fn = memoWhnfI fe₂ fn := by
       intro fn; funext d e; unfold memoWhnfI
       simp only [isWhnfStuck_congr hfe]
@@ -649,7 +645,7 @@ theorem coreKnotI_congr (hfe : fe₁.find? = fe₂.find?) :
       simp only [natLitSupportedF_congr hfe, strLitSupportedF_congr hfe]
     simp only [ih, whnfCoreBodyI_congr hfe, whnfBodyI_congr hfe,
       inferBodyI_congr hfe, defeqBodyI_congr hfe, annotateBodyI_congr hfe,
-      inferBodyIOI_congr hfe, hwc, hw, hannot]
+      inferBodyIOI_congr hfe, hw, hannot]
 
 /-- `sharedOpsC` reads `fe` only through `find?`. -/
 theorem sharedOpsC_congr (hfe : fe₁.find? = fe₂.find?) :

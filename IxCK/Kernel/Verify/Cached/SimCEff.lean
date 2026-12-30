@@ -784,23 +784,13 @@ theorem constTyAtWithM_eff (hs : CSOK mode env s₀) {n : Key md}
           ci.toConstantVal.levelParams us))
       (constTyAtWithM n ci.toConstantVal us) := by
   intro v' s' hr
-  cases us with
-  | nil =>
-    unfold constTyAtWithM at hr
-    exact instLevelParamsM_eff hs (rfl : RelC ci.toConstantVal.type ci.toConstantVal.type) v' s' hr
-  | cons u us' =>
-    let us := u :: us'
-    rw [show constTyAtWithM n ci.toConstantVal us = (do
-        let hit? ← modifyGet fun s => (s.constTyAt[(n, us)]?, s)
-        match hit? with
-        | some i => pure i
-        | none =>
-          let i ← instLevelParamsM ci.toConstantVal.levelParams us ci.toConstantVal.type
-          modify fun s =>
-            let mp := s.constTyAt
-            let s := { s with constTyAt := ∅ }
-            { s with constTyAt := mp.insert (n, us) i }
-          pure i : (CheckCM md) (Expr md)) from rfl] at hr
+  unfold constTyAtWithM at hr
+  by_cases hskip : (isIdLevelSubstS ci.toConstantVal.levelParams us || !ci.toConstantVal.type.hasLP) = true
+  · rw [if_pos hskip] at hr
+    simp only [pure, StateT.pure, Except.pure, Except.ok.injEq] at hr
+    obtain ⟨rfl, rfl⟩ := Prod.mk.injEq .. ▸ hr
+    exact ⟨hs, (instantiateLevelParams_of_skip hskip).symm⟩
+  · rw [if_neg hskip] at hr
     simp only [Bind.bind, StateT.bind, modifyGet, MonadStateOf.modifyGet,
       StateT.modifyGet, Except.bind, pure, Except.pure] at hr
     cases hl : s₀.constTyAt[(n, us)]? with
@@ -904,23 +894,13 @@ theorem constValAtWithM_eff (hs : CSOK mode env s₀) {n : Key md}
       (fun i => RelC i (v.instantiateLevelParams cv.levelParams us))
       (constValAtWithM n cv v us) := by
   intro v' s' hr
-  cases us with
-  | nil =>
-    unfold constValAtWithM at hr
-    exact instLevelParamsM_eff hs (rfl : RelC v v) v' s' hr
-  | cons u us' =>
-    let us := u :: us'
-    rw [show constValAtWithM n cv v us = (do
-        let hit? ← modifyGet fun s => (s.constValAt[(n, us)]?, s)
-        match hit? with
-        | some i => pure i
-        | none =>
-          let i ← instLevelParamsM cv.levelParams us v
-          modify fun s =>
-            let mp := s.constValAt
-            let s := { s with constValAt := ∅ }
-            { s with constValAt := mp.insert (n, us) i }
-          pure i : (CheckCM md) (Expr md)) from rfl] at hr
+  unfold constValAtWithM at hr
+  by_cases hskip : (isIdLevelSubstS cv.levelParams us || !v.hasLP) = true
+  · rw [if_pos hskip] at hr
+    simp only [pure, StateT.pure, Except.pure, Except.ok.injEq] at hr
+    obtain ⟨rfl, rfl⟩ := Prod.mk.injEq .. ▸ hr
+    exact ⟨hs, (instantiateLevelParams_of_skip hskip).symm⟩
+  · rw [if_neg hskip] at hr
     simp only [Bind.bind, StateT.bind, modifyGet, MonadStateOf.modifyGet,
       StateT.modifyGet, Except.bind, pure, Except.pure] at hr
     cases hl : s₀.constValAt[(n, us)]? with
@@ -1023,23 +1003,13 @@ theorem ruleRhsAtWithM_eff (hs : CSOK mode env s₀) {c j : Key md}
       (fun i => RelC i (rl.rhs.instantiateLevelParams cv.levelParams us))
       (ruleRhsAtWithM c j cv rl us) := by
   intro v' s' hr
-  cases us with
-  | nil =>
-    unfold ruleRhsAtWithM at hr
-    exact instLevelParamsM_eff hs (rfl : RelC rl.rhs rl.rhs) v' s' hr
-  | cons u us' =>
-    let us := u :: us'
-    rw [show ruleRhsAtWithM c j cv rl us = (do
-        let hit? ← modifyGet fun s => (s.ruleRhsAt[(c, j, us)]?, s)
-        match hit? with
-        | some i => pure i
-        | none =>
-          let i ← instLevelParamsM cv.levelParams us rl.rhs
-          modify fun s =>
-            let mp := s.ruleRhsAt
-            let s := { s with ruleRhsAt := ∅ }
-            { s with ruleRhsAt := mp.insert (c, j, us) i }
-          pure i : (CheckCM md) (Expr md)) from rfl] at hr
+  unfold ruleRhsAtWithM at hr
+  by_cases hskip : (isIdLevelSubstS cv.levelParams us || !rl.rhs.hasLP) = true
+  · rw [if_pos hskip] at hr
+    simp only [pure, StateT.pure, Except.pure, Except.ok.injEq] at hr
+    obtain ⟨rfl, rfl⟩ := Prod.mk.injEq .. ▸ hr
+    exact ⟨hs, (instantiateLevelParams_of_skip hskip).symm⟩
+  · rw [if_neg hskip] at hr
     simp only [Bind.bind, StateT.bind, modifyGet, MonadStateOf.modifyGet,
       StateT.modifyGet, Except.bind, pure, Except.pure] at hr
     cases hl : s₀.ruleRhsAt[(c, j, us)]? with

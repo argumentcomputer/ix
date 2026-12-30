@@ -293,16 +293,21 @@ def peelFuel : Nat := 16777216
 /-- How far a binder-telescope loop peels: the binders of `t`'s spine
 (`∀` binders when `pi`, else `λ` binders) before the first residual that
 is closed (`bvarB = 0`: it mentions no binder peeled so far) and is a key
-of `memo`, at most `n`. -/
-@[specialize md] def peelFuelTo (pi : Bool) (memo : Std.HashMap (Expr md) (Expr md)) :
-    Nat → Expr md → Nat → Nat
-  | 0, _, acc => acc
-  | n + 1, t, acc =>
-    if t.bvarB == 0 && memo.contains t then acc
-    else match pi, t with
-      | true, .forallE _ b _ => peelFuelTo pi memo n b (acc + 1)
-      | false, .lam _ b _ => peelFuelTo pi memo n b (acc + 1)
-      | _, _ => acc
+of `memo`, at most `n`. Matches the binder constructor first so non-binder
+leaves never perform a wasted `HashMap.contains` probe. -/
+@[specialize md] def peelFuelTo (pi : Bool) (memo : @& Std.HashMap (Expr md) (Expr md))
+    (n : Nat) (t : @& Expr md) (acc : Nat) : Nat :=
+  match n with
+  | 0 => acc
+  | n + 1 =>
+    match pi, t with
+    | true, .forallE _ b _ =>
+      if t.bvarB == 0 && !memo.isEmpty && memo.contains t then acc
+      else peelFuelTo pi memo n b (acc + 1)
+    | false, .lam _ b _ =>
+      if t.bvarB == 0 && !memo.isEmpty && memo.contains t then acc
+      else peelFuelTo pi memo n b (acc + 1)
+    | _, _ => acc
 
 /-- The peel fuel of a telescope loop over the body `t` of its first
 binder: `peelFuelTo` against the memo its leaf consults (`sel`). It reads
@@ -483,13 +488,147 @@ confirmed it), so no statement sees it (`internLM_eff`). -/
 
 /-! ## Lazy stored-constant instantiations -/
 
+/-- Decide whether substituting `ks ↦ us` is the identity on every level
+parameter (including `us = []`, `ks = []`, and polymorphic identity calls
+`[0, 1, ...] ↦ [.param 0, .param 1, ...]`). -/
+@[inline] def isIdLevelSubstS : List LevelParam → List Level → Bool
+  | _, [] => true
+  | [], _ => true
+  | k :: ks, .param k' :: us => k == k' && isIdLevelSubstS ks us
+  | _ :: _, _ :: _ => false
+
+theorem level_subst_go_of_isIdLevelSubstS :
+    ∀ (ks : List LevelParam) (us : List Level) (n : LevelParam),
+      isIdLevelSubstS ks us = true → Level.subst.go ks us n = .param n
+  | [], [], _, _ => rfl
+  | _ :: _, [], _, _ => rfl
+  | [], _ :: _, _, _ => rfl
+  | k :: ks, .param k' :: us, n, h => by
+    simp only [isIdLevelSubstS, Bool.and_eq_true, beq_iff_eq] at h
+    simp only [Level.subst.go]
+    split
+    · next heq => rw [← h.1, heq]
+    · exact level_subst_go_of_isIdLevelSubstS ks us n h.2
+  | _ :: _, .zero :: _, _, h | _ :: _, .succ _ :: _, _, h
+  | _ :: _, .max _ _ :: _, _, h | _ :: _, .imax _ _ :: _, _, h => by
+    simp [isIdLevelSubstS] at h
+
+theorem level_subst_of_isIdLevelSubstS {ks : List LevelParam} {us : List Level}
+    (h : isIdLevelSubstS ks us = true) : ∀ l : Level, Level.subst ks us l = l
+  | .zero => rfl
+  | .param n => level_subst_go_of_isIdLevelSubstS ks us n h
+  | .succ l => by simp only [Level.subst, level_subst_of_isIdLevelSubstS h l]
+  | .max a b => by
+    simp only [Level.subst, level_subst_of_isIdLevelSubstS h a, level_subst_of_isIdLevelSubstS h b]
+  | .imax a b => by
+    simp only [Level.subst, level_subst_of_isIdLevelSubstS h a, level_subst_of_isIdLevelSubstS h b]
+
+theorem level_substPW_of_isIdLevelSubstS {ks : List LevelParam} {us : List Level}
+    (h : isIdLevelSubstS ks us = true) (pw : PropWhen) :
+    Level.substPW ks us pw = pw := by
+  unfold Level.substPW
+  have hfn : (fun n => Level.zeronessOf (Level.subst.go ks us n)) = (fun n => .ifAllZero [n]) :=
+    funext fun n => by rw [level_subst_go_of_isIdLevelSubstS ks us n h]; rfl
+  rw [hfn]
+  exact PropWhen.bindZ_unit pw
+
+theorem instantiateLevelParams_of_isIdLevelSubstS {ks : List LevelParam} {us : List Level}
+    (h : isIdLevelSubstS ks us = true) : ∀ (e : Expr md), e.instantiateLevelParams ks us = e
+  | .bvar _ => rfl
+  | .fvar _ ty => by
+    simp only [Expr.instantiateLevelParams, instantiateLevelParams_of_isIdLevelSubstS h ty]
+  | .sort u => by simp only [Expr.instantiateLevelParams, level_subst_of_isIdLevelSubstS h u]
+  | .const _ vs => by
+    simp only [Expr.instantiateLevelParams]
+    congr 1
+    induction vs with
+    | nil => rfl
+    | cons v vs ih => simp only [List.map_cons, level_subst_of_isIdLevelSubstS h v, ih]
+  | .app f a => by
+    simp only [Expr.instantiateLevelParams, instantiateLevelParams_of_isIdLevelSubstS h f,
+      instantiateLevelParams_of_isIdLevelSubstS h a]
+  | .lam ty body m => by
+    simp only [Expr.instantiateLevelParams, instantiateLevelParams_of_isIdLevelSubstS h ty,
+      instantiateLevelParams_of_isIdLevelSubstS h body, level_substPW_of_isIdLevelSubstS h m.pw]
+  | .forallE ty body m => by
+    simp only [Expr.instantiateLevelParams, instantiateLevelParams_of_isIdLevelSubstS h ty,
+      instantiateLevelParams_of_isIdLevelSubstS h body, level_substPW_of_isIdLevelSubstS h m.pw]
+  | .letE ty val body _ => by
+    simp only [Expr.instantiateLevelParams, instantiateLevelParams_of_isIdLevelSubstS h ty,
+      instantiateLevelParams_of_isIdLevelSubstS h val,
+      instantiateLevelParams_of_isIdLevelSubstS h body]
+  | .lit _ => rfl
+  | .proj _ _ sub => by
+    simp only [Expr.instantiateLevelParams, instantiateLevelParams_of_isIdLevelSubstS h sub]
+
+theorem level_subst_of_not_hasParam {ks : List LevelParam} {us : List Level} :
+    ∀ {u : Level}, levelHasParam u = false → Level.subst ks us u = u
+  | .zero, _ => rfl
+  | .param _, h => by simp [levelHasParam] at h
+  | .succ l, h => by
+    simp only [levelHasParam] at h
+    simp only [Level.subst, level_subst_of_not_hasParam h]
+  | .max a b, h => by
+    simp only [levelHasParam, Bool.or_eq_false_iff] at h
+    simp only [Level.subst, level_subst_of_not_hasParam h.1, level_subst_of_not_hasParam h.2]
+  | .imax a b, h => by
+    simp only [levelHasParam, Bool.or_eq_false_iff] at h
+    simp only [Level.subst, level_subst_of_not_hasParam h.1, level_subst_of_not_hasParam h.2]
+
+theorem instantiateLevelParams_of_not_hasLP {ks : List LevelParam} {us : List Level} :
+    ∀ {e : Expr md}, e.hasLP = false → e.instantiateLevelParams ks us = e
+  | .bvar _, _ => rfl
+  | .lit _, _ => rfl
+  | .fvar _ ty, h => by
+    simp only [Expr.hasLP_fvar] at h
+    simp only [Expr.instantiateLevelParams, instantiateLevelParams_of_not_hasLP h]
+  | .sort u, h => by
+    simp only [Expr.hasLP_sort] at h
+    simp only [Expr.instantiateLevelParams, level_subst_of_not_hasParam h]
+  | .const _ vs, h => by
+    simp only [Expr.hasLP_const] at h
+    simp only [Expr.instantiateLevelParams]
+    congr 1
+    induction vs with
+    | nil => rfl
+    | cons v vs ih =>
+      simp only [levelsHaveParam, Bool.or_eq_false_iff] at h
+      simp only [List.map_cons, level_subst_of_not_hasParam h.1, ih h.2]
+  | .app f a, h => by
+    simp only [Expr.hasLP_app, Bool.or_eq_false_iff] at h
+    simp only [Expr.instantiateLevelParams, instantiateLevelParams_of_not_hasLP h.1,
+      instantiateLevelParams_of_not_hasLP h.2]
+  | .lam ty body m, h => by
+    simp only [Expr.hasLP_lam, Bool.or_eq_false_iff] at h
+    simp only [Expr.instantiateLevelParams, instantiateLevelParams_of_not_hasLP h.1.1,
+      instantiateLevelParams_of_not_hasLP h.1.2, Level.substPW_eq_self h.2]
+  | .forallE ty body m, h => by
+    simp only [Expr.hasLP_forallE, Bool.or_eq_false_iff] at h
+    simp only [Expr.instantiateLevelParams, instantiateLevelParams_of_not_hasLP h.1.1,
+      instantiateLevelParams_of_not_hasLP h.1.2, Level.substPW_eq_self h.2]
+  | .letE ty val body _, h => by
+    simp only [Expr.hasLP_letE, Bool.or_eq_false_iff] at h
+    simp only [Expr.instantiateLevelParams, instantiateLevelParams_of_not_hasLP h.1.1,
+      instantiateLevelParams_of_not_hasLP h.1.2, instantiateLevelParams_of_not_hasLP h.2]
+  | .proj _ _ sub, h => by
+    simp only [Expr.hasLP_proj] at h
+    simp only [Expr.instantiateLevelParams, instantiateLevelParams_of_not_hasLP h]
+
+theorem instantiateLevelParams_of_skip {ks : List LevelParam} {us : List Level} {e : Expr md}
+    (h : (isIdLevelSubstS ks us || !e.hasLP) = true) :
+    e.instantiateLevelParams ks us = e := by
+  rcases Bool.or_eq_true_iff.mp h with hid | hlp
+  · exact instantiateLevelParams_of_isIdLevelSubstS hid e
+  · exact instantiateLevelParams_of_not_hasLP (Bool.not_eq_true' _ ▸ hlp)
+
 /-- The level-instantiated *type* of an already-looked-up stored constant `n`,
-avoiding a second `fe.find?` lookup when `us = []` or on a memo miss. -/
+short-circuiting identity level substitutions and LP-free types directly by
+pointer (zero `(n, us)` tuple allocation, zero `constTyAt` probe/insert, zero
+`instLevelParamsXP`). -/
 @[specialize md] def constTyAtWithM (n : Key md) (cv : ConstantVal md) (us : List Level) :
     (CheckCM md) (Expr md) :=
-  match us with
-  | [] => instLevelParamsM cv.levelParams [] cv.type
-  | _ :: _ => do
+  if isIdLevelSubstS cv.levelParams us || !cv.type.hasLP then pure cv.type
+  else do
     let hit? ← modifyGet fun s => (s.constTyAt[(n, us)]?, s)
     match hit? with
     | some i => pure i
@@ -530,12 +669,13 @@ Short-circuits `us = []` directly through `fe.find?` + O(1) `!hasLP` cutoff
       | none => throw (.internal "constTyAtM: unknown constant")
 
 /-- The level-instantiated *value* of an already-looked-up stored definition `n`,
-avoiding a second `fe.find?` lookup when `us = []` or on a memo miss. -/
+short-circuiting identity level substitutions and LP-free values directly by
+pointer (zero `(n, us)` tuple allocation, zero `constValAt` probe/insert, zero
+`instLevelParamsXP`). -/
 @[specialize md] def constValAtWithM (n : Key md) (cv : ConstantVal md) (v : Expr md)
     (us : List Level) : (CheckCM md) (Expr md) :=
-  match us with
-  | [] => instLevelParamsM cv.levelParams [] v
-  | _ :: _ => do
+  if isIdLevelSubstS cv.levelParams us || !v.hasLP then pure v
+  else do
     let hit? ← modifyGet fun s => (s.constValAt[(n, us)]?, s)
     match hit? with
     | some i => pure i
@@ -572,12 +712,12 @@ Short-circuits `us = []` directly through `fe.find?` + O(1) `!hasLP` cutoff. -/
       | _ => throw (.internal "constValAtM: not a stored definition")
 
 /-- The level-instantiated right-hand side of an already-looked-up recursor rule
-`rl` for constructor `j` of stored recursor `c`. Short-circuits `us = []`. -/
+`rl` for constructor `j` of stored recursor `c`, short-circuiting identity level
+substitutions and LP-free right-hand sides directly by pointer. -/
 @[specialize md] def ruleRhsAtWithM (c j : Key md) (cv : ConstantVal md) (rl : RecRule md)
     (us : List Level) : (CheckCM md) (Expr md) :=
-  match us with
-  | [] => instLevelParamsM cv.levelParams [] rl.rhs
-  | _ :: _ => do
+  if isIdLevelSubstS cv.levelParams us || !rl.rhs.hasLP then pure rl.rhs
+  else do
     let hit? ← modifyGet fun s => (s.ruleRhsAt[(c, j, us)]?, s)
     match hit? with
     | some i => pure i
@@ -770,5 +910,88 @@ exclusivity read (there is no cutoff). -/
 /-- The cached `Expr.constsResolveF fe` (one memoized DAG walk). -/
 @[specialize md] def constsResolveFC (fe : FEnv md) (e : Expr md) : Bool :=
   Expr.resBool (constsResolveFXP fe none e)
+
+/-- Count remaining compound-node budget for `constsResolveFCFast`: returns `> 0`
+when `e` has strictly fewer than `rem` compound nodes. -/
+@[specialize md] def crfSizeLeft (e : @& Expr md) (rem : Nat) : Nat :=
+  match rem with
+  | 0 => 0
+  | n + 1 =>
+    match e with
+    | .bvar .. | .sort .. | .lit .. | .const .. => n + 1
+    | .fvar _ ty => crfSizeLeft ty n
+    | .app f a =>
+      let n' := crfSizeLeft f n
+      if n' == 0 then 0 else crfSizeLeft a n'
+    | .lam ty body _ | .forallE ty body _ =>
+      let n' := crfSizeLeft ty n
+      if n' == 0 then 0 else crfSizeLeft body n'
+    | .letE ty val body _ =>
+      let n' := crfSizeLeft ty n
+      if n' == 0 then 0 else
+        let n'' := crfSizeLeft val n'
+        if n'' == 0 then 0 else crfSizeLeft body n''
+    | .proj _ _ sub => crfSizeLeft sub n
+
+/-- Direct bare-`Bool` constant-resolution walk for small expressions: zero
+`HashMap`, zero `Prod`, zero `Squash`, zero `withExclusive` overhead. -/
+@[specialize md] def constsResolveFDirect (fe : @& FEnv md) (e : @& Expr md) : Bool :=
+  match e with
+  | .bvar .. | .sort .. => true
+  | .lit (.natVal _) .. =>
+    (fe.find? natName).isSome && (fe.find? natZeroName).isSome &&
+      (fe.find? natSuccName).isSome
+  | .lit (.strVal _) .. =>
+    (fe.find? natName).isSome && (fe.find? natZeroName).isSome &&
+      (fe.find? natSuccName).isSome && (fe.find? stringName).isSome &&
+      (fe.find? stringOfListName).isSome &&
+      (fe.find? listName).isSome && (fe.find? listNilName).isSome &&
+      (fe.find? listConsName).isSome && (fe.find? charName).isSome &&
+      (fe.find? charOfNatName).isSome
+  | .const nm _ .. => (fe.find? nm).isSome
+  | .fvar _ ty .. => constsResolveFDirect fe ty
+  | .app f a .. => constsResolveFDirect fe f && constsResolveFDirect fe a
+  | .lam ty body _ .. | .forallE ty body _ .. =>
+    constsResolveFDirect fe ty && constsResolveFDirect fe body
+  | .letE ty val body .. =>
+    constsResolveFDirect fe ty && constsResolveFDirect fe val && constsResolveFDirect fe body
+  | .proj sn _ sub .. => (fe.find? sn).isSome && constsResolveFDirect fe sub
+
+private theorem constsResolveFDirect_eq (fe : FEnv md) :
+    ∀ e : Expr md, constsResolveFDirect fe e = constsResolveFP fe e
+  | .bvar _ => rfl
+  | .sort _ => rfl
+  | .lit (.natVal _) => rfl
+  | .lit (.strVal _) => rfl
+  | .const _ _ => rfl
+  | .fvar _ ty => constsResolveFDirect_eq fe ty
+  | .app f a => by
+    rw [constsResolveFDirect, constsResolveFP, constsResolveFDirect_eq fe f,
+      constsResolveFDirect_eq fe a]
+  | .lam ty body _ => by
+    rw [constsResolveFDirect, constsResolveFP, constsResolveFDirect_eq fe ty,
+      constsResolveFDirect_eq fe body]
+  | .forallE ty body _ => by
+    rw [constsResolveFDirect, constsResolveFP, constsResolveFDirect_eq fe ty,
+      constsResolveFDirect_eq fe body]
+  | .letE ty val body _ => by
+    rw [constsResolveFDirect, constsResolveFP, constsResolveFDirect_eq fe ty,
+      constsResolveFDirect_eq fe val, constsResolveFDirect_eq fe body]
+  | .proj _ _ sub => by
+    rw [constsResolveFDirect, constsResolveFP, constsResolveFDirect_eq fe sub]
+
+/-- Executed `constsResolveFC`: skips memoization on expressions with fewer than
+24 compound nodes (`constsResolveFDirect`), falling back to the pointer-keyed
+memoized DAG walk otherwise. -/
+@[specialize md] def constsResolveFCFast (fe : FEnv md) (e : Expr md) : Bool :=
+  if crfSizeLeft e 24 != 0 then constsResolveFDirect fe e
+  else Expr.resBool (constsResolveFXP fe none e)
+
+@[csimp] theorem constsResolveFC_eq_fast : @constsResolveFC = @constsResolveFCFast := by
+  funext md fe e
+  unfold constsResolveFC constsResolveFCFast
+  split
+  · rw [Expr.resBool_eq, constsResolveFDirect_eq]
+  · rfl
 
 end Ix.Kernel.Cached
