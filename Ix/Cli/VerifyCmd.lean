@@ -41,9 +41,9 @@ All legacy BLS12-381 pairing verification (`--l3-verifier`, `--aiur-gl`, `--aiur
 
 **`F9 02 [0x00, 0x06]` (`CertiFRI v7-128-zk`) dispatch note:** `ix verify` recognizes the
 4-byte `F9 02 [0x00, 0x06]` header via `FormalAggregate.isV7ZkEnvelopeHeader` /
-`Ix.Cert.V7.V7Header.decode` and fails closed until `IxMP.Prover.V7Zk` replaces legacy Rust
-`crates/aiur/src/trace/stark/zk.rs` end-to-end (root `Ix` does not `require` `IxCC`/`IxMP`,
-and ledger row `R30` remains `.zkInProgress`).
+`Ix.Cert.V7.V7Header.decode` and verifies it purely in Lean when `vcfg.hooks.pureV7Stark?`
+is wired (`PureStarkVerifier.verifyV7Envelope`, the default in production `ix verify`),
+failing closed only when invoked without a pure-Lean `v7` verifier hook.
 
 **Gen-0↔Gen-1 `verify-exe` verification hook note:** Standalone certified ELF64 (`Mode 0x03` /
 `Mode 0x04` `.ix.cert` and unified `E9 09 [0x00, 0x06]` trailers) verification lives in the
@@ -551,6 +551,14 @@ private def runVerifyCore (p : Cli.Parsed) (legacyMode : Bool) (devMode : Bool :
           !Ix.Cert.Whir.isWhirV2EnvelopePrefix rawBytes && !diagPcsOnly then
         return ← emitVerifyError ixonMode toolName targetLabel .verifierRejected exitError
           (FormalAggregate.certiWhirUnboundErrorMessage s!"proof {input}")
+      if FormalAggregate.isRetiredL3Bn254Proof rawBytes then
+        return ← emitVerifyError ixonMode toolName targetLabel .legacyRouteRefused exitError
+          s!"proof {input} uses retired BN254 L3 wire format (IXL3BN1), which was removed in \
+          Ix 0.6.0; re-prove with Pure Protocol v7 (F9 00 / F9 02)"
+      if FormalAggregate.isL3Proof rawBytes then
+        return ← emitVerifyError ixonMode toolName targetLabel .legacyRouteRefused exitError
+          s!"L3 compressed proof {input} is a legacy BLS12-381 pairing proof; verify via \
+          `ix legacy verify --backend ixvm-a --l3-verifier <bundle> --l3-verifier-digest <pin>`"
   let vctxRef ← IO.mkRef (none : Option FormalAggregate.VerifyContext)
   let getVerifyCtx : IO FormalAggregate.VerifyContext := do
     match ← vctxRef.get with
@@ -582,7 +590,8 @@ private def runVerifyCore (p : Cli.Parsed) (legacyMode : Bool) (devMode : Bool :
       IO.println (WhirD2.formatVerifiedBanner (toString addr) hdr wrapper.proof.size
         (Address.blake3 (Ix.Claim.ser wrapper.claim)))
       IO.println stmt
-      return exitOk
+      let pathId := if hdr.zk then AcceptPathId.R30 else AcceptPathId.R27
+      return routeExit pathId exitOk
     else if StarkShrinker.isCertiWhir wrapper.proof then
       FormalAggregate.verifyCertiWhirProofWith addr wrapper stmt vctx
         (diagnosticPcsOnly := diagPcsOnly)

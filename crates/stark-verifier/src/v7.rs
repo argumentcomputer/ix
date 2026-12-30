@@ -1127,8 +1127,16 @@ mod tests {
 
     // 2. Hiding Protocol v7-zk (F9 02, 64 B keyed salts + >= 32 B seed)
     let v7zk = V7ZkBackend::new_below_floor(&plan, params).expect("v7zk");
+    let w7zk_bad = v7zk.generate(&record, "square_plus_one", &[7]).expect("w7zk_bad");
+    assert!(
+      v7zk
+        .prove_with_seed("square_plus_one", &[7], &[50], w7zk_bad, &[0x5Au8; 32])
+        .is_err(),
+      "constant repeated-byte v7-zk seed must be rejected"
+    );
     let w7zk = v7zk.generate(&record, "square_plus_one", &[7]).expect("w7zk");
-    let seed = [0x5Au8; 32];
+    let seed: [u8; 32] =
+      std::array::from_fn(|i| (i as u8).wrapping_mul(17).wrapping_add(0x5A));
     let p7zk = v7zk
       .prove_with_seed("square_plus_one", &[7], &[50], w7zk, &seed)
       .expect("p7zk");

@@ -1797,19 +1797,74 @@ enum JoinPipelineDecision {
   AdmitNow { overlap_rss_bytes: usize },
 }
 
-/// Extra allocator/prover cushion kept below `host_limit` during Phase-2
-/// join-behind-join overlap so two ~95-105 GiB join records never coexist at
-/// peak on a 249 GiB host.
+/// Extra allocator/prover cushion kept below `host_limit` and live OS
+/// `MemAvailable` during Phase-2 join-behind-join overlap so two ~95-105 GiB
+/// join records never coexist at peak on a 249 GiB host.
 const PURE_JOIN_OVERLAP_SAFETY_CUSHION_BYTES: usize = 16 << 30;
 const PURE_JOIN_OVERLAP_MIN_USABLE_BYTES: usize = 32 << 30;
-/// Cap Phase-2 join overlap to at most 55% of join execution (and <= 85s) so
-/// real RSS stays ~45-55 GiB below `MemTotal` even if the proving join runs
-/// +20s slower than its EMA estimate.
-const PURE_JOIN_MAX_OVERLAP_FRAC: f64 = 0.55;
-const PURE_JOIN_MAX_OVERLAP_SECS: f64 = 85.0;
-/// Conservative +8% margin on estimated join proving time so a heavier sibling
+/// Cap Phase-2 join overlap to at most 50% of conservative join execution
+/// (and <= 75s) so real RSS stays well below both `host_limit` and OS
+/// `MemAvailable` even under prove-time variance or fast sibling execution.
+const PURE_JOIN_MAX_OVERLAP_FRAC: f64 = 0.50;
+const PURE_JOIN_MAX_OVERLAP_SECS: f64 = 75.0;
+/// Conservative +15% margin on p90/max join proving time so a heavier sibling
 /// join (e.g. 21 shards after a 19-shard join) does not dispatch prematurely.
-const PURE_JOIN_PROVE_EST_MARGIN: f64 = 1.08;
+const PURE_JOIN_PROVE_EST_MARGIN: f64 = 1.15;
+
+/// Conservative join timing tracker for Phase-2 overlap admission.
+///
+/// Unlike a naive EMA (which underestimates heavy-tail prove variance and
+/// overestimates fast-executing joins), this tracks:
+/// - observed join prove durations -> conservative `max(ema, p90)` (which equals
+///   the exact `max` when `<= 10` joins have been observed, and the 90th
+///   percentile thereafter), preventing early dispatch during a slow join;
+/// - observed join execution durations -> conservative `min(ema, min_exec)`,
+///   preventing an unusually fast executing join from hitting peak RSS while
+///   the proving join is still resident.
+#[derive(Clone, Debug, Default)]
+struct JoinTimingStats {
+  prove_samples_secs: Vec<f64>,
+  exec_min_secs: Option<f64>,
+}
+
+impl JoinTimingStats {
+  fn record_prove(&mut self, secs: f64) {
+    if secs.is_finite() && secs > 0.0 {
+      self.prove_samples_secs.push(secs);
+    }
+  }
+
+  fn record_exec(&mut self, secs: f64) {
+    if secs.is_finite() && secs > 0.0 {
+      self.exec_min_secs = Some(match self.exec_min_secs {
+        Some(prev) => prev.min(secs),
+        None => secs,
+      });
+    }
+  }
+
+  /// Conservative prove duration: `max(ema_secs, p90)` over observed join prove
+  /// samples (equals exact `max` for `n <= 10`).
+  fn conservative_prove_secs(&self, ema_secs: f64) -> f64 {
+    if self.prove_samples_secs.is_empty() {
+      return ema_secs;
+    }
+    let mut sorted = self.prove_samples_secs.clone();
+    sorted.sort_by(f64::total_cmp);
+    let n = sorted.len();
+    // Nearest-rank p90: ceil(0.90 * n) - 1; exact max for n <= 10.
+    let idx = (n.saturating_mul(90).div_ceil(100))
+      .saturating_sub(1)
+      .min(n - 1);
+    sorted[idx].max(ema_secs)
+  }
+
+  /// Conservative exec duration: `min(ema_secs, min_observed_exec)` so a faster
+  /// sibling join cannot allocate its peak before the proving join drops.
+  fn conservative_exec_secs(&self, ema_secs: f64) -> f64 {
+    self.exec_min_secs.map_or(ema_secs, |min_s| min_s.min(ema_secs))
+  }
+}
 
 #[allow(
   clippy::cast_precision_loss,
@@ -1818,21 +1873,33 @@ const PURE_JOIN_PROVE_EST_MARGIN: f64 = 1.08;
 )]
 fn pure_join_pipeline_decision(
   live_rss: Option<usize>,
+  mem_available: Option<usize>,
   host_limit: usize,
   pred_record_bytes: usize,
-  join_prove_secs: f64,
-  join_exec_secs: f64,
+  conservative_join_prove_secs: f64,
+  conservative_join_exec_secs: f64,
   proving_elapsed_secs: f64,
 ) -> JoinPipelineDecision {
   if host_limit < LIVE_RSS_GUARD_MIN_BUDGET || pred_record_bytes == 0 {
     return JoinPipelineDecision::WaitForFinish;
   }
-  let Some(rss) = live_rss else {
+  let (Some(rss), Some(avail)) = (live_rss, mem_available) else {
     return JoinPipelineDecision::WaitForFinish;
   };
-  let headroom = host_limit.saturating_sub(rss);
-  let usable = headroom.saturating_sub(PURE_JOIN_OVERLAP_SAFETY_CUSHION_BYTES);
-  if usable < PURE_JOIN_OVERLAP_MIN_USABLE_BYTES {
+  let rss_headroom = host_limit.saturating_sub(rss);
+  // Gate on the tighter of process RSS headroom and live OS `MemAvailable` so
+  // external host allocations, page cache, or pinned CUDA buffers cannot push
+  // two overlapping ~100 GiB join records into OOM.
+  let effective_headroom = rss_headroom.min(avail);
+  // Keep at least max(16 GiB, 25% of pred_record_bytes) as an untouchable
+  // safety cushion, and require usable headroom >= max(32 GiB, 50% of
+  // pred_record_bytes) before permitting any Phase-2 join overlap.
+  let safety_cushion =
+    PURE_JOIN_OVERLAP_SAFETY_CUSHION_BYTES.max(pred_record_bytes / 4);
+  let min_usable =
+    PURE_JOIN_OVERLAP_MIN_USABLE_BYTES.max(pred_record_bytes / 2);
+  let usable = effective_headroom.saturating_sub(safety_cushion);
+  if usable < min_usable {
     return JoinPipelineDecision::WaitForFinish;
   }
   // Executing join transient peak (QueryRecord + HashMap/Vec slack before
@@ -1841,17 +1908,18 @@ fn pure_join_pipeline_decision(
   let max_frac =
     (usable as f64 / exec_peak_bytes).clamp(0.0, PURE_JOIN_MAX_OVERLAP_FRAC);
   let safe_overlap_secs =
-    (join_exec_secs * max_frac).min(PURE_JOIN_MAX_OVERLAP_SECS);
+    (conservative_join_exec_secs * max_frac).min(PURE_JOIN_MAX_OVERLAP_SECS);
   if safe_overlap_secs < 10.0 {
     return JoinPipelineDecision::WaitForFinish;
   }
-  let est_prove_secs = (join_prove_secs * PURE_JOIN_PROVE_EST_MARGIN).max(30.0);
+  let est_prove_secs =
+    (conservative_join_prove_secs * PURE_JOIN_PROVE_EST_MARGIN).max(30.0);
   let remaining_prove_secs = (est_prove_secs - proving_elapsed_secs).max(0.0);
   if remaining_prove_secs > safe_overlap_secs {
     let wait_secs = (remaining_prove_secs - safe_overlap_secs).max(0.25);
     return JoinPipelineDecision::Delay(Duration::from_secs_f64(wait_secs));
   }
-  let overlap_rss_bytes = ((exec_peak_bytes * (max_frac * 1.10).min(0.65))
+  let overlap_rss_bytes = ((exec_peak_bytes * (max_frac * 1.10).min(0.60))
     as usize)
     .min(usable)
     .min(pred_record_bytes);
@@ -2263,6 +2331,7 @@ struct Scheduler<'a, B: Backend> {
   join_prove_seeded: bool,
   join_exec_secs: f64,
   join_exec_seeded: bool,
+  join_timing: JoinTimingStats,
   root_dispatched: bool,
   free_executors: usize,
   in_flight: usize,
@@ -2327,6 +2396,7 @@ impl<'a, B: Backend> Scheduler<'a, B> {
       join_prove_seeded: false,
       join_exec_secs: DEFAULT_JOIN_EXEC_SECS,
       join_exec_seeded: false,
+      join_timing: JoinTimingStats::default(),
       root_dispatched: false,
       free_executors: pass.executions,
       in_flight: 0,
@@ -2697,6 +2767,7 @@ impl<'a, B: Backend> Scheduler<'a, B> {
             self.queued_joins += 1;
             self.join_exec_secs =
               update_ema(self.join_exec_secs, secs, &mut self.join_exec_seeded);
+            self.join_timing.record_exec(secs);
           },
           Work::Root => {},
         }
@@ -2799,6 +2870,7 @@ impl<'a, B: Backend> Scheduler<'a, B> {
               secs,
               &mut self.join_prove_seeded,
             );
+            self.join_timing.record_prove(secs);
             self.slots[slot] = Some(proof);
             self.completed_keys.insert(self.pass.specs[slot].cache_key.clone());
             say(&format!(
@@ -3069,6 +3141,7 @@ fn run_manifest<B: Backend>(
           break;
         };
         let mut live_rss = memory_trace::current_rss_bytes();
+        let mut live_mem_available = memory_trace::mem_available_bytes();
         let mut trimmed_for_rss = false;
         // `pass.pool.admit` already accounts for 100% of every executing and
         // queued record; `live_rss` already includes the portion already
@@ -3102,12 +3175,14 @@ fn run_manifest<B: Backend>(
             trimmed_for_rss = true;
             ix_common::release_host_memory();
             live_rss = memory_trace::current_rss_bytes();
+            live_mem_available = memory_trace::mem_available_bytes();
           }
           // Never overlap two ~90-105 GiB aggregate join records at peak in
           // host RAM. Once all leaves are done and exactly one join is proving,
           // pace the next L1 join into the tail of the proving join via
-          // `pure_join_pipeline_decision` so peak RSS stays well below
-          // `host_limit` while still reclaiming ~80-85s of join exec overlap.
+          // `pure_join_pipeline_decision` (using conservative p90/max prove
+          // timing + live OS `MemAvailable` + `pred_record_bytes` cushion) so
+          // prove-time variance cannot collide two join records in host RAM.
           let pure_join_candidate = matches!(cand, Work::Join(_))
             && pass.host_limit >= LIVE_RSS_GUARD_MIN_BUDGET
             && all_leaves_done
@@ -3124,12 +3199,19 @@ fn run_manifest<B: Backend>(
             if !pure_join_candidate {
               return Ok(None);
             }
+            let conservative_prove = scheduler
+              .join_timing
+              .conservative_prove_secs(scheduler.join_prove_secs);
+            let conservative_exec = scheduler
+              .join_timing
+              .conservative_exec_secs(scheduler.join_exec_secs);
             match pure_join_pipeline_decision(
               live_rss,
+              live_mem_available,
               pass.host_limit,
               pred.bytes,
-              scheduler.join_prove_secs,
-              scheduler.join_exec_secs,
+              conservative_prove,
+              conservative_exec,
               proving_join_elapsed,
             ) {
               JoinPipelineDecision::WaitForFinish => return Ok(None),
@@ -3842,17 +3924,19 @@ mod tests {
   #[test]
   fn pure_join_pipeline_paces_until_tail_and_blocks_under_tight_ram() {
     use super::{
-      JoinPipelineDecision, PURE_JOIN_OVERLAP_SAFETY_CUSHION_BYTES,
-      pure_join_pipeline_decision,
+      JoinPipelineDecision, JoinTimingStats,
+      PURE_JOIN_OVERLAP_SAFETY_CUSHION_BYTES, pure_join_pipeline_decision,
     };
     let gib = 1usize << 30;
     let limit = 220 * gib;
     let pred = 103 * gib;
-    // Early in a 216s proving join (4s elapsed, 126 GiB RSS): MUST delay
-    // dispatch rather than launching a second ~103 GiB join immediately and
-    // colliding at ~252 GiB peak RSS.
+    let healthy_avail = Some(115 * gib);
+    // Early in a 216s proving join (4s elapsed, 126 GiB RSS, 115 GiB MemAvail):
+    // MUST delay dispatch rather than launching a second ~103 GiB join
+    // immediately and colliding at ~252 GiB peak RSS.
     match pure_join_pipeline_decision(
       Some(126 * gib),
+      healthy_avail,
       limit,
       pred,
       216.0,
@@ -3861,38 +3945,47 @@ mod tests {
     ) {
       JoinPipelineDecision::Delay(wait) => {
         assert!(
-          wait.as_secs_f64() > 130.0 && wait.as_secs_f64() < 160.0,
-          "expected ~147s tail delay, got {:.1}s",
+          wait.as_secs_f64() > 160.0 && wait.as_secs_f64() < 180.0,
+          "expected ~170s tail delay, got {:.1}s",
           wait.as_secs_f64()
         );
       },
       other => panic!("expected Delay early in proving join, got {other:?}"),
     }
-    // Deep into Round 2 (155s elapsed, 132 GiB live RSS): admits safely with
-    // bounded overlap RSS keeping >= 16 GiB safety cushion below host_limit.
+    // Deep into Round 2 (180s elapsed, 132 GiB live RSS, 115 GiB MemAvailable):
+    // admits safely with bounded overlap RSS keeping >= max(16 GiB, 25% pred)
+    // safety cushion below both host_limit and MemAvailable.
+    let expected_cushion =
+      PURE_JOIN_OVERLAP_SAFETY_CUSHION_BYTES.max(pred / 4);
     match pure_join_pipeline_decision(
       Some(132 * gib),
+      healthy_avail,
       limit,
       pred,
       216.0,
       149.0,
-      155.0,
+      180.0,
     ) {
       JoinPipelineDecision::AdmitNow { overlap_rss_bytes } => {
         assert!(
-          132 * gib + overlap_rss_bytes
-            <= limit - PURE_JOIN_OVERLAP_SAFETY_CUSHION_BYTES,
+          132 * gib + overlap_rss_bytes <= limit - expected_cushion,
           "overlap_rss_bytes {} breached cushion",
+          overlap_rss_bytes
+        );
+        assert!(
+          overlap_rss_bytes <= 115 * gib - expected_cushion,
+          "overlap_rss_bytes {} breached MemAvailable cushion",
           overlap_rss_bytes
         );
       },
       other => panic!("expected AdmitNow in tail window, got {other:?}"),
     }
-    // Tight host RAM (180 GiB RSS -> only 24 GiB usable < 32 GiB minimum):
-    // fails closed and waits for proving join to finish.
+    // Low OS `MemAvailable` (70 GiB, e.g. pinned CUDA/page-cache pressure) MUST
+    // fail closed (`WaitForFinish`) EVEN WHEN process `VmRSS` looks low (132 GiB).
     assert_eq!(
       pure_join_pipeline_decision(
-        Some(180 * gib),
+        Some(132 * gib),
+        Some(70 * gib),
         limit,
         pred,
         216.0,
@@ -3901,14 +3994,50 @@ mod tests {
       ),
       JoinPipelineDecision::WaitForFinish
     );
-    // Missing RSS or sub-1 GiB synthetic test budget also fails closed.
+    // Tight process RSS headroom (150 GiB RSS -> 70 GiB headroom -> 44.25 GiB
+    // usable < 51.5 GiB = 50% of 103 GiB pred_record_bytes): fails closed!
     assert_eq!(
-      pure_join_pipeline_decision(None, limit, pred, 216.0, 149.0, 200.0),
+      pure_join_pipeline_decision(
+        Some(150 * gib),
+        healthy_avail,
+        limit,
+        pred,
+        216.0,
+        149.0,
+        200.0,
+      ),
+      JoinPipelineDecision::WaitForFinish
+    );
+    // Missing RSS, missing MemAvailable, or sub-1 GiB synthetic test budget
+    // all fail closed.
+    assert_eq!(
+      pure_join_pipeline_decision(
+        None,
+        healthy_avail,
+        limit,
+        pred,
+        216.0,
+        149.0,
+        200.0,
+      ),
+      JoinPipelineDecision::WaitForFinish
+    );
+    assert_eq!(
+      pure_join_pipeline_decision(
+        Some(132 * gib),
+        None,
+        limit,
+        pred,
+        216.0,
+        149.0,
+        200.0,
+      ),
       JoinPipelineDecision::WaitForFinish
     );
     assert_eq!(
       pure_join_pipeline_decision(
         Some(10 << 20),
+        Some(50 << 20),
         64 << 20,
         20 << 20,
         216.0,
@@ -3917,5 +4046,54 @@ mod tests {
       ),
       JoinPipelineDecision::WaitForFinish
     );
+
+    // Prove-time variance & fast-exec guard via `JoinTimingStats`:
+    // After joins proving in [190s, 200s, 270s], EMA is ~220s, but p90/max is
+    // 270s (and fast min_exec is 110s vs 150s EMA). At elapsed=185s, naive EMA
+    // would admit prematurely, while conservative p90/max + min_exec MUST delay!
+    let mut stats = JoinTimingStats::default();
+    for s in [190.0, 200.0, 270.0] {
+      stats.record_prove(s);
+    }
+    for s in [150.0, 145.0, 110.0] {
+      stats.record_exec(s);
+    }
+    let conservative_prove = stats.conservative_prove_secs(220.0);
+    let conservative_exec = stats.conservative_exec_secs(145.0);
+    assert!((conservative_prove - 270.0).abs() < 1e-9);
+    assert!((conservative_exec - 110.0).abs() < 1e-9);
+    match pure_join_pipeline_decision(
+      Some(132 * gib),
+      healthy_avail,
+      limit,
+      pred,
+      conservative_prove,
+      conservative_exec,
+      185.0,
+    ) {
+      JoinPipelineDecision::Delay(wait) => {
+        // est_prove = 270 * 1.15 = 310.5s; remaining = 125.5s;
+        // safe_overlap = 110 * 0.50 = 55s -> wait ~ 70.5s.
+        assert!(
+          wait.as_secs_f64() > 65.0 && wait.as_secs_f64() < 76.0,
+          "expected ~70.5s variance-protected delay, got {:.1}s",
+          wait.as_secs_f64()
+        );
+      },
+      other => {
+        panic!("expected Delay under prove-time variance, got {other:?}")
+      },
+    }
+
+    // With >10 samples, `conservative_prove_secs` uses nearest-rank p90.
+    let mut many = JoinTimingStats::default();
+    for s in [
+      180.0, 185.0, 190.0, 195.0, 200.0, 205.0, 210.0, 215.0, 220.0, 260.0,
+      300.0,
+    ] {
+      many.record_prove(s);
+    }
+    // 11 samples -> ceil(0.90 * 11) - 1 = 10 - 1 = 9 -> 260.0.
+    assert!((many.conservative_prove_secs(210.0) - 260.0).abs() < 1e-9);
   }
 }

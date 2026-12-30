@@ -16,9 +16,11 @@ verification paths keep disk caches and custom-exporter overrides fail-closed:
    - `Ix/Cli/BatchVerifier.lean` defaults `Config.mode` to `.lean`, carries zero
      module-level `initialize` hooks, and contains no disk key-check cache
      (`IX_KEY_CHECK_CACHE` / `cachedKeyCheck` removed, `L5`).
-   - `crates/ffi/src/shrinker.rs` enforces `require_dev_keys_for_custom_inputs`
-     and gates `resolve_wide_exporter` behind `if dev_keys`, preventing
-     `IX_WIDE_EXPORT_CACHE` or custom artifacts from altering pinned `verify`.
+   - `crates/ffi/src/shrinker.rs` retires all legacy Protocol `v6` shrinker and
+     `wide_export` FFI entry points fail-closed (`RETIRED_V6_SHRINKER_ERR` /
+     `RETIRED_V6_VK_ERR`), keeps removed `IX_WIDE_EXPORT_CACHE` /
+     `resolve_wide_exporter` absent, and enforces pinned VKs in
+     `verify_v7_certiwhir` (`WhirD2Compressor::verify_production_envelope(..., true)`).
    - `crates/stark-shrinker/src/params.rs` rejects GPU device requests on
      CPU-only builds (`if device.is_some() && !cfg!(feature = "cuda")`).
 3. **Built ELF binary linkage (`ldd` + `nm`, Linux):**
@@ -202,10 +204,13 @@ def checkSourceGuards (repo : FilePath) : IO (List String) := do
 
   let shrinkerFfiPath := repo / "crates" / "ffi" / "src" / "shrinker.rs"
   let shrinkerFfiSrc ← IO.FS.readFile shrinkerFfiPath
-  unless hasSubstr shrinkerFfiSrc "require_dev_keys_for_custom_inputs(" &&
-      hasSubstr shrinkerFfiSrc "let exporter_tool = if dev_keys {" &&
-      hasSubstr shrinkerFfiSrc "resolve_wide_exporter(&wide_bin, &wide_cache)?" do
-    errs := errs ++ [s!"{shrinkerFfiPath}: wide_export cache or custom artifacts not gated behind dev_keys"]
+  if hasSubstr shrinkerFfiSrc "IX_WIDE_EXPORT_CACHE" || hasSubstr shrinkerFfiSrc "resolve_wide_exporter" then
+    errs := errs ++ [s!"{shrinkerFfiPath}: retired v6 wide_export cache (IX_WIDE_EXPORT_CACHE / resolve_wide_exporter) reappeared"]
+  unless hasSubstr shrinkerFfiSrc "LeanIOResult::error_string(RETIRED_V6_SHRINKER_ERR)" &&
+      hasSubstr shrinkerFfiSrc "LeanIOResult::error_string(RETIRED_V6_VK_ERR)" &&
+      hasSubstr shrinkerFfiSrc "WhirD2Compressor::verify_production_envelope(" &&
+      hasSubstr shrinkerFfiSrc "require_pinned_vk," do
+    errs := errs ++ [s!"{shrinkerFfiPath}: retired v6 fail-closed stubs or pinned Option D2 CertiWHIR verification guard missing"]
 
   let paramsPath := repo / "crates" / "stark-shrinker" / "src" / "params.rs"
   let paramsSrc ← IO.FS.readFile paramsPath

@@ -6,13 +6,25 @@ import MultiStark.Modules.V7.MmcsV7
 Matches `Ix.Cert.V7.Params` (`CDHZ25` `≤ 4,096`-shard harmonized floors) and
 `IxCC.Verifiers.CertiFriV7Verify`:
 - `CDHZ25` parameter floor: `capHeight = 0`, `commitPowBits = 0`, `queryPowBits = 28`,
-  - inner `lb = 3`: `mla = 1, lfp = 0, numQueries >= 187`,
-  - inner `lb = 4`: `mla = 1, lfp = 0, numQueries >= 142`,
-  - EP-1 `lb = 4`: `mla = 3, lfp = 8, numQueries >= 136`.
+  - inner `lb = 3`: `mla ∈ {3, 4}, lfp = 8, numQueries >= 187` (active contractive floor),
+  - EP-1 `lb = 4`: `mla = 3, lfp = 8, numQueries == 136`.
 - `max_shards`: `1 <= num_shards <= 4096`.
 - `stage1_pinning = 1` mandatory.
-- Binary FRI folding over `GoldilocksExt5` (`X^5 - 3`) and Horner final-poly evaluation.
+- Binary/high-arity FRI folding over `GoldilocksExt5` (`X^5 - 3`) and Horner final-poly evaluation.
 - `PcsV7::leaf_hash_at` oracle gate for salted/unsalted pair openings.
+
+**Ix 0.6.0 Frozen-Circuit Note (`qc06-hop25-lean-rom` P1-1):** The Aiur circuit AST of
+`PcsFriExt5::assert_cdhz25_params` below is intentionally frozen on `Ix 0.6.0` because it is
+compiled directly into the 5 pinned Option 1A `DOM_V7_VK_AUTH` verifying keys in
+`tools/formal-aiur.keys` (`aggregation-v7`, `aggregation-v7-a`, `aggregation-v7-c`,
+`hop25-tiling2-v7-a`, `hop25-tiling2-v7-c`). Non-contractive `mla = 1` inner VKs are
+nonetheless rejected fail-closed at every compilation and verification boundary:
+1. `MultiStark.FixedIxvmKey.parseIxvmKeyV7` (`cdhz25V7ParamsOk`) rejects `mla = 1` and
+   matches `PureVerifierV7.meetsCdhz25FloorFri` 100% (`mla ∈ {3, 4}, lfp = 8`),
+2. `FixedHopV7Full` bakes pinned `aggregation-v7-a` / `aggregation-v7-c` (`lb=3, mla=4, lfp=8`),
+3. `PureVerifierV7.meetsCdhz25FloorFri` (pure Lean), `Ix.Cert.V7.meetsCdhz25Floor`, and Rust
+   `stark_shrinker::v7::check_cdhz25_params` enforce the strict contractive `mla ∈ {3, 4}`
+   floor on every verified proof and verifying key.
 -/
 
 namespace MultiStark.V7

@@ -3,15 +3,21 @@ import Cryptix.CertiWHIR.VerifyZk
 import Cryptix.CertiWHIR.Prover
 import CryptixProofs.CertiWHIR.P3.WhirExt5Sound
 
-/-! # Hop-4 `Cryptix.CertiWHIR` ZOOK MSB `<500 KiB` Terminal Endpoint-1 (`Ix.Cert.MultiStark.Ep1WhirTerminal`)
+/-! # Standalone `m=20` `Cryptix.CertiWHIR` ZOOK MSB PCS Terminal (`Ix.Cert.MultiStark.Ep1WhirTerminal`)
 
-Bridges Endpoint-1 Hop-4 terminal verification directly to `Cryptix.CertiWHIR.VerifyZk.verifyZkMulti`
+Bridges standalone `m=20` PCS verification directly to `Cryptix.CertiWHIR.VerifyZk.verifyZkMulti`
 (`[0xF9, 0x05, 0x00, 0x06]`, `v7JParams .zk` `479 KiB` / `cdhz25Params .zk` `489 KiB`, strictly
-`< 500 KiB`) and `CryptixProofs.CertiWHIR.P3.WhirExt5Sound` soundness & full-view HVZK theorems:
+`< 512,000 B` / `< 500 KiB` for standalone `m=20` PCS) and
+`CryptixProofs.CertiWHIR.P3.WhirExt5Sound` soundness & full-view HVZK theorems.
 
-1. **Terminal Verifier Entry Points (`verifyEp1WhirZkTerminal`, `verifyEp1WhirTransparentTerminal`):**
+> **Production Option D2 `WHIR-in-WHIR` (`m=23`) Envelope Caps:** Full bound Hop-4 Option D2
+> envelopes (`Ix.Cert.Whir.EnvelopeV2` / `Ix.Cert.Whir.BoundVerifier` / `Cryptix.CertiWHIR.Hop4Air`)
+> enforce `< 512,000 B` (`< 500 KiB`) for Transparent (`F9 04`) and `< 560,000 B` (`< 550 KiB`,
+> Option D2 `m=23`, `~526–530 KiB`) for ZOOK MSB ZK (`F9 05`).
+
+1. **Standalone `m=20` PCS Verifier Entry Points (`verifyEp1WhirZkTerminal`, `verifyEp1WhirTransparentTerminal`):**
    Enforces exact `Ix 0.6.0` framing (`[0xF9, 0x05, 0x00, 0x06]` / `[0xF9, 0x04, 0x00, 0x06]`),
-   strict `< 500 KiB` (`512,000` B) terminal proof size ceiling, `P0-1.1` strict ZOOK Fiat-Shamir
+   strict `< 512,000 B` (`< 500 KiB`) standalone `m=20` PCS ceiling, `P0-1.1` strict ZOOK Fiat-Shamir
    order (`maskTarget` observed under `.whirSumcheck` before `zookRho` & `batchGamma`), `P0-1.2`
    unconditional MSB blinding (`p.zkExtParams`, `evalPoint.push 0`), and `64 B` leaf salts.
 2. **End-to-End 128-bit PQ Unified QROM-Q1 Soundness, Constructive Non-Vacuity & Full-Protocol HVZK Bridges:**
@@ -49,13 +55,14 @@ open Cryptix.CertiWHIR Cryptix.CertiWHIR.Exec.Refines Cryptix.CertiWHIR.Multilin
 open Cryptix.CertiWHIR.Sumcheck Cryptix.CertiWHIR.WhirMCA Cryptix.CertiWHIR.WhirRbr
 open Cryptix.CertiWHIR.WhirZk Cryptix.CertiWHIR.Qrom Cryptix.CertiWHIR.P3.WhirExt5Sound
 
-/-! ## 1. Locked `< 500 KiB` Hop-4 `CertiWHIR` Terminal Presets -/
+/-! ## 1. Locked Standalone `m=20` PCS `CertiWHIR` Terminal Presets -/
 
-/-- Locked 128-bit PQ Hop-4 `Cryptix.CertiWHIR` parameter families (`< 500 KiB` terminal). -/
+/-- Locked 128-bit PQ standalone `m=20` `Cryptix.CertiWHIR` PCS parameter families (`< 512,000 B`;
+production bound Option D2 `m=23` envelopes enforce `< 512,000 B` Trans `F9 04` / `< 560,000 B` ZK `F9 05`). -/
 inductive WhirTerminalPreset where
-  /-- `v7-J` (`[84, 61, 49, 41]` ZK = `479 KiB`, `[100, 70, 54, 44]` transparent = `425 KiB`). -/
+  /-- `v7-J` (`[84, 61, 49, 41]` standalone `m=20` PCS ZK = `479 KiB`, `[100, 70, 54, 44]` transparent = `425 KiB`). -/
   | v7J
-  /-- `CDHZ25` (`[86, 63, 50, 41]` ZK = `489 KiB`, `[106, 73, 56, 46]` transparent). -/
+  /-- `CDHZ25` (`[86, 63, 50, 41]` standalone `m=20` PCS ZK = `489 KiB`, `[106, 73, 56, 46]` transparent). -/
   | cdhz25
   deriving BEq, DecidableEq, Repr, Inhabited
 
@@ -111,16 +118,17 @@ def verifyEp1WhirZkWithParams (p : WhirParams) (maxBytes : Nat)
   decide (proof.size ≤ maxBytes) &&
     Cryptix.CertiWHIR.verifyZkMulti p evalPoint targets proof
 
-/-- **Production Hop-4 Endpoint-1 hiding ZOOK MSB terminal verifier** (`[0xF9, 0x05, 0x00, 0x06]`):
+/-- **Standalone `m=20` PCS hiding ZOOK MSB verifier** (`[0xF9, 0x05, 0x00, 0x06]`):
 runs `Cryptix.CertiWHIR.verifyZkMulti` at `preset.zkParams` (`v7JParams .zk` `479 KiB` or
-`cdhz25Params .zk` `489 KiB`) with the strict `≤ 500 KiB` (`512,000` B) terminal proof cap. -/
+`cdhz25Params .zk` `489 KiB` standalone `m=20` PCS) with the `≤ 512,000 B` (`500 KiB`) PCS cap
+(production bound Option D2 `m=23` `F9 05` envelopes enforce `< 560,000 B` in `Ix.Cert.Whir.EnvelopeV2`). -/
 def verifyEp1WhirZkTerminal (preset : WhirTerminalPreset)
     (evalPoint targets : Array GoldilocksExt5) (proof : ByteArray) : Bool :=
   verifyEp1WhirZkWithParams preset.zkParams ep1WhirMaxProofBytes evalPoint targets proof
 
-/-- **Production Hop-4 Endpoint-1 transparent WHIR terminal verifier** (`[0xF9, 0x04, 0x00, 0x06]`):
+/-- **Standalone `m=20` PCS transparent WHIR verifier** (`[0xF9, 0x04, 0x00, 0x06]`):
 runs `Cryptix.CertiWHIR.verifyTransparentMulti` at `preset.transparentParams` (`425 KiB`) with
-the strict `≤ 500 KiB` (`512,000` B) terminal proof cap. -/
+the `≤ 512,000 B` (`500 KiB`) cap (bound Option D2 `F9 04` also enforces `< 512,000 B`). -/
 def verifyEp1WhirTransparentTerminal (preset : WhirTerminalPreset)
     (evalPoint targets : Array GoldilocksExt5) (proof : ByteArray) : Bool :=
   decide (proof.size ≤ ep1WhirMaxProofBytes) &&
@@ -128,8 +136,9 @@ def verifyEp1WhirTransparentTerminal (preset : WhirTerminalPreset)
 
 /-! ## 3. Guard, Negative-Control, QROM-Q1 Soundness, and Full-View HVZK Theorems -/
 
-/-- Every locked Hop-4 WHIR ZK preset clears its dyadic Johnson `2^-261` certificate, stays strictly
-`< 500 KiB`, uses `[0xF9, 0x05, 0x00, 0x06]`, `64 B` leaf salts, and MSB-blinded `b0 = 6`. -/
+/-- Every locked standalone `m=20` WHIR ZK PCS preset clears its dyadic Johnson `2^-261` certificate,
+stays strictly `< 512,000 B` (`< 500 KiB`), uses `[0xF9, 0x05, 0x00, 0x06]`, `64 B` leaf salts,
+and MSB-blinded `b0 = 6`. (Full bound Option D2 `m=23` `F9 05` envelopes are `< 560,000 B` / `< 550 KiB`.) -/
 theorem ep1WhirTerminal_presets_under_500KiB :
     (WhirTerminalPreset.v7J.zkCert.checkOK = true ∧
      WhirTerminalPreset.v7J.zkParams.queries = [84, 61, 49, 41] ∧

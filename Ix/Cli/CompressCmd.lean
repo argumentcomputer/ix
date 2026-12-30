@@ -74,15 +74,11 @@ def Options.ofEp1 (ep1 : Ep1CompressOptions) : Options := {
 }
 
 /-- Resolve the default lowering when neither `--hops` nor `--tiling2-bundle` was passed:
-if `IX_TILING2_BUNDLE_DIR` is set and non-empty, use that multi-hop `lean-tiling2-v1` bundle;
-otherwise default to 1-hop `compiled-trace-v1` (`hops := some 1`) so `ix compress` works out of
-the box without requiring an external multi-hop bundle. -/
+default to 1-hop `compiled-trace-v1` (`hops := some 1`) so `ix compress` works out of the box
+without requiring an external multi-hop bundle. -/
 def Options.resolveDefaultHops (opts : Options) : IO Options := do
   if opts.hops.isSome || opts.tiling2Bundle.isSome then
     return opts
-  if let some dir ← IO.getEnv "IX_TILING2_BUNDLE_DIR" then
-    if !dir.isEmpty then
-      return { opts with tiling2Bundle := some dir }
   return { opts with hops := some 1 }
 
 def resolveCurve (p : Cli.Parsed) : Except String String :=

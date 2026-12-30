@@ -55,16 +55,24 @@ fn wrap_check(
   let proof_file = std::fs::read(proof_path).map_err(|e| e.to_string())?;
   if proof_file.starts_with(b"IXAIUR2\0")
     || proof_file.starts_with(b"IXAGGR2\0")
+    || proof_file.starts_with(b"IXSTARK6\0")
+    || proof_file.starts_with(&[0xF8, 0x00, 0x00, 0x06])
   {
     return Err(
-      "Protocol v6 proofs (IXAIUR2/IXAGGR2) were retired in Ix 0.6.0; re-prove with Pure Protocol v7"
+      "Protocol v6 proofs (IXAIUR2/IXAGGR2/IXSTARK6/F8) were retired in Ix 0.6.0; re-prove with Pure Protocol v7"
         .into(),
     );
   }
-  let raw_proof = proof_file
-    .strip_prefix(ix_prover::aggregate::IXVM_V7_MAGIC)
-    .or_else(|| proof_file.strip_prefix(b"IXV7VM0\0"))
-    .unwrap_or(&proof_file);
+  if proof_file.starts_with(ix_prover::aggregate::IXVM_V7_MAGIC)
+    || proof_file.starts_with(ix_prover::aggregate::AGGR_V7_MAGIC)
+    || proof_file.starts_with(b"IXV7VM0\0")
+  {
+    return Err(
+      "wrap-check is a legacy v6 CompressWrap tool and does not accept Pure Protocol v7 magic prefixes (IXV7LF0/IXV7AG0/IXV7VM0); use `ix-prover v7-check`"
+        .into(),
+    );
+  }
+  let raw_proof = proof_file.as_slice();
   let key_digest = *blake3::hash(&key).as_bytes();
   let input = stark_verifier::compress_wrap::Input::from_bytes_with_row_cap(
     &key, key_digest, &claims, raw_proof, row_cap,

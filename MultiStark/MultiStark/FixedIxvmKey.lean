@@ -1345,6 +1345,16 @@ def digest64Limbs (d : ByteArray) : Array (Array Nat) :=
      , byteAt (8 * i + 4), byteAt (8 * i + 5), byteAt (8 * i + 6), byteAt (8 * i + 7) ]
   #[limbAt 0, limbAt 1, limbAt 2, limbAt 3, limbAt 4, limbAt 5, limbAt 6, limbAt 7]
 
+/-- Strict contractive `CDHZ25` 128-bit PQ FRI parameter check aligned 100% with
+`MultiStark.V7.PureVerifierV7.meetsCdhz25FloorFri` and Rust `check_cdhz25_params`
+(rejects retired non-contractive binary `maxLogArity = 1` fail-closed and accepts
+both `mla ∈ {3, 4}, lfp = 8` at `lb ∈ {3, 4}`). -/
+def cdhz25V7ParamsOk (lb cap lfp mla q cpow qpow : Nat) : Bool :=
+  cap == 0 && cpow == 0 && qpow == 28 && (
+    (lb == 3 && (mla == 3 || mla == 4) && lfp == 8 && q ≥ 187) ||
+    (lb == 4 && (mla == 3 || mla == 4) && lfp == 8 && q ≥ 142) ||
+    (lb == 4 && mla == 3 && lfp == 8 && q == 136))
+
 /-- Parse a Protocol `v7` (layout 8, `Fp^5` + `BLAKE2b-512`) Multi-STARK verifying key
 matching `SystemDeserializeV7::read_system` and requiring exact EOF. -/
 def parseIxvmKeyV7 (bytes : ByteArray) : Except String ParsedIxvmKey := do
@@ -1368,11 +1378,7 @@ def parseIxvmKeyV7 (bytes : ByteArray) : Except String ParsedIxvmKey := do
   let (pp7, q7b) ← readU16LE bytes q7
   unless pp7 == 1 do
     .error s!"fixed ixvm vk v7: stage-1 pinning is required, got {pp7}"
-  let cdhzOk :=
-    pp1 == 0 && pp5 == 0 && pp6 == 28 && (
-      (p0 == 3 && ((pp3 == 1 && pp2 == 0) || ((pp3 == 3 || pp3 == 4) && pp2 == 8)) && pp4 ≥ 187) ||
-      (p0 == 4 && pp3 == 1 && pp2 == 0 && pp4 ≥ 142) ||
-      (p0 == 4 && pp3 == 3 && pp2 == 8 && pp4 == 136))
+  let cdhzOk := cdhz25V7ParamsOk p0 pp1 pp2 pp3 pp4 pp5 pp6
   unless cdhzOk do
     .error s!"fixed ixvm vk v7: FRI parameters (lb={p0}, cap={pp1}, lfp={pp2}, mla={pp3}, q={pp4}, cpow={pp5}, qpow={pp6}) outside proved CDHZ25 v7 presets"
   let (n, q8) ← readU16LE bytes q7b

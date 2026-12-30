@@ -1,4 +1,5 @@
 import Aiur.Library.Blake2b512Narrow
+import MultiStark.FixedIxvmKey
 import MultiStark.Modules.V7.FixedHopV7Full
 
 /-! # Compile-Time Regression Checks for `FixedHopV7Full` and `Blake2b512Narrow`
@@ -67,6 +68,16 @@ theorem claim_row_fits_w20 : 1 + 16 ≤ 20 := by decide
 /-- 4-way packed `FixedIxvmKeyV7::key_node` holds all `171,231` nodes of `aggregation-v7-a`
 in `42,808 ≤ 65,536` rows. -/
 theorem packed_key_node_fits_aggr_v7_a : (171231 + 3) / 4 = 42808 ∧ 42808 ≤ 65536 := by
+  decide
+
+/-- `parseIxvmKeyV7`'s `cdhz25V7ParamsOk` rejects retired non-contractive `mla = 1` presets
+and accepts the active contractive `CDHZ25` presets (`lb=3/4, mla ∈ {3,4}, lfp=8`). -/
+theorem cdhz25V7ParamsOk_aligns_with_pure_verifier :
+    MultiStark.FixedIxvmKey.cdhz25V7ParamsOk 3 0 0 1 187 0 28 = false ∧
+    MultiStark.FixedIxvmKey.cdhz25V7ParamsOk 4 0 0 1 142 0 28 = false ∧
+    MultiStark.FixedIxvmKey.cdhz25V7ParamsOk 3 0 8 4 187 0 28 = true ∧
+    MultiStark.FixedIxvmKey.cdhz25V7ParamsOk 4 0 8 4 142 0 28 = true ∧
+    MultiStark.FixedIxvmKey.cdhz25V7ParamsOk 4 0 8 3 136 0 28 = true := by
   decide
 
 end MultiStark.V7.FixedHopV7FullTests

@@ -24,6 +24,18 @@ const RETIRED_V6_MAGIC_PREFIXES: &[&[u8]] = &[
   &[0xF8, 0x00, 0x00, 0x06],
 ];
 
+/// Pure Protocol `v7` prefixes rejected fail-closed by legacy `v6` [`verify`]
+/// so `v6` `System` verifiers never strip or accept `v7` prefixes.
+const PURE_V7_MAGIC_PREFIXES: &[&[u8]] = &[
+  crate::aggregate::IXVM_V7_MAGIC,
+  crate::aggregate::AGGR_V7_MAGIC,
+  b"IXV7VM0\0",
+  &[0xF9, 0x00, 0x00, 0x06],
+  &[0xF9, 0x02, 0x00, 0x06],
+  &[0xF9, 0x04, 0x00, 0x06],
+  &[0xF9, 0x05, 0x00, 0x06],
+];
+
 /// The default host budget in bytes ([`planning::default_budget`]), when
 /// known, logical cores, and GPUs ([`planning::gpu_count`]).
 pub fn resources() -> (Option<u64>, usize, usize) {
@@ -68,10 +80,11 @@ pub struct Outcome {
   pub report: Value,
 }
 
-/// Verify `proof` of `entry(args)` against the system's circuits on the
-/// CPU. Rejects retired Protocol `v6` proof magic prefixes fail-closed;
-/// strips Pure Protocol `v7` IxVM prefixes when present. Returns the number
-/// of trace shards.
+/// Verify a raw unprefixed legacy `v6` `proof` of `entry(args)` against the
+/// legacy `System`'s circuits on the CPU. Rejects retired Protocol `v6` proof
+/// magic prefixes AND Pure Protocol `v7` magic prefixes fail-closed (never
+/// stripping `IXV7LF0\0`/`IXV7AG0\0`/`IXV7VM0\0` in a legacy `v6` verifier).
+/// Returns the number of trace shards.
 pub fn verify(
   system: &System,
   entry: &str,
@@ -79,8 +92,11 @@ pub fn verify(
   proof: &[u8],
 ) -> Result<usize, String> {
   if RETIRED_V6_MAGIC_PREFIXES.iter().any(|pfx| proof.starts_with(pfx)) {
+    return Err(crate::output::retired_v6_proof_error());
+  }
+  if PURE_V7_MAGIC_PREFIXES.iter().any(|pfx| proof.starts_with(pfx)) {
     return Err(
-      "Protocol v6 proofs (IXAIUR2/IXAGGR2/IXSTARK6/F8) were retired in Ix 0.6.0; re-prove with Pure Protocol v7 (F9 00 / F9 02)"
+      "Pure Protocol v7 proofs (IXV7LF0/IXV7AG0/IXV7VM0/F9) cannot be verified by legacy v6 tools::verify; use V7System::verify"
         .into(),
     );
   }
@@ -90,11 +106,7 @@ pub fn verify(
     }
     let resolved =
       ixvm::resolve_invocation_entry(system.program().checked(), entry)?;
-    let body = proof
-      .strip_prefix(crate::aggregate::IXVM_V7_MAGIC)
-      .or_else(|| proof.strip_prefix(b"IXV7VM0\0"))
-      .ok_or("not a formal Aiur proof")?;
-    (resolved, body)
+    (resolved, proof)
   } else if RECURSIVE_ENTRIES.contains(&entry) {
     if args.len() != 16 {
       return Err(

@@ -100,6 +100,9 @@ impl ProverChildKind {
     Self::Dynamic { pkg_digest, entry: entry.into() }
   }
 
+  /// Magic prefix for Pure Protocol `v7` (`IXV7LF0\0` / `IXV7AG0\0`) or
+  /// dynamic (`IXAIURD\0`) proofs. Never used by retired Protocol `v6`
+  /// [`Formal`] (which fails closed).
   pub fn magic(&self) -> &'static [u8] {
     match self {
       Self::Ixvm => IXVM_V7_MAGIC,
@@ -759,6 +762,7 @@ impl FormalProof {
     }
   }
 
+  #[cfg(test)]
   fn from_raw(kind: ChildKind, raw: Arc<[u8]>, shards: usize) -> Self {
     let cell = OnceLock::new();
     let _ = cell.set(raw);
@@ -795,13 +799,6 @@ impl FormalProof {
     let _ = self.raw.set(encoded);
     *guard = None;
     Ok(self.raw.get().expect("formal proof raw initialized").as_ref())
-  }
-}
-
-fn magic(kind: ChildKind) -> &'static [u8] {
-  match kind {
-    ChildKind::Ixvm => IXVM_V7_MAGIC,
-    ChildKind::Aggr => AGGR_V7_MAGIC,
   }
 }
 
@@ -1408,6 +1405,7 @@ impl<T: Send + 'static> BackgroundDropper<T> {
     }
   }
 
+  #[allow(dead_code)]
   fn stall_ms(&self) -> f64 {
     self.stall_us.load(Ordering::Relaxed) as f64 / 1_000.0
   }
@@ -1429,6 +1427,7 @@ struct PipelineMetrics {
   plan_on_lane_us: AtomicU64,
   arena_trims: AtomicUsize,
   off_lane_verify_us: AtomicU64,
+  #[allow(dead_code)]
   off_lane_encode_us: AtomicU64,
 }
 
@@ -1471,6 +1470,7 @@ impl PipelineMetrics {
     }
   }
 
+  #[allow(dead_code)]
   fn summary(&self, drop_stall_ms: f64) -> String {
     let claims = self.claim_count.load(Ordering::Relaxed);
     let aggrs = self.aggr_count.load(Ordering::Relaxed);
@@ -4756,39 +4756,32 @@ impl Backend for Formal {
     proof.shards
   }
 
-  fn encode_proof(&self, proof: &FormalProof) -> Result<Vec<u8>, String> {
-    let t_enc = Instant::now();
-    let raw = proof.raw_bytes()?;
-    let mut bytes = Vec::with_capacity(magic(proof.kind).len() + raw.len());
-    bytes.extend_from_slice(magic(proof.kind));
-    bytes.extend_from_slice(raw);
-    self.metrics.off_lane_encode_us.fetch_add(
-      u64::try_from(t_enc.elapsed().as_micros()).unwrap_or(u64::MAX),
-      Ordering::Relaxed,
-    );
-    Ok(bytes)
+  fn encode_proof(&self, _proof: &FormalProof) -> Result<Vec<u8>, String> {
+    Err(crate::output::retired_v6_proof_error())
   }
 
   fn decode_proof(&self, bytes: &[u8]) -> Result<FormalProof, String> {
-    if bytes.starts_with(b"IXAIUR2\0") || bytes.starts_with(b"IXAGGR2\0") {
+    if bytes.starts_with(b"IXAIUR2\0")
+      || bytes.starts_with(b"IXAGGR2\0")
+      || bytes.starts_with(b"IXSTARK6\0")
+      || bytes.starts_with(&[0xF8, 0x00, 0x00, 0x06])
+    {
+      return Err(crate::output::retired_v6_proof_error());
+    }
+    if bytes.starts_with(IXVM_V7_MAGIC)
+      || bytes.starts_with(AGGR_V7_MAGIC)
+      || bytes.starts_with(b"IXV7VM0\0")
+      || bytes.starts_with(&[0xF9, 0x00, 0x00, 0x06])
+      || bytes.starts_with(&[0xF9, 0x02, 0x00, 0x06])
+      || bytes.starts_with(&[0xF9, 0x04, 0x00, 0x06])
+      || bytes.starts_with(&[0xF9, 0x05, 0x00, 0x06])
+    {
       return Err(
-        "Protocol v6 proofs (IXAIUR2/IXAGGR2) were retired in Ix 0.6.0; re-prove with Pure Protocol v7"
+        "legacy Protocol v6 Formal::decode_proof was retired in Ix 0.6.0 and does not accept Pure Protocol v7 prefixes; use FormalV7"
           .into(),
       );
     }
-    let (kind, raw) = if let Some(raw) = bytes.strip_prefix(IXVM_V7_MAGIC) {
-      (ChildKind::Ixvm, raw)
-    } else if let Some(raw) = bytes.strip_prefix(AGGR_V7_MAGIC) {
-      (ChildKind::Aggr, raw)
-    } else {
-      return Err("not a formal Aiur proof".into());
-    };
-    let batch =
-      aiur::trace::stark::decode_batch_proof(raw).map_err(|e| e.to_string())?;
-    if batch.to_bytes().map_err(|e| e.to_string())? != raw {
-      return Err("noncanonical or trailing proof bytes".into());
-    }
-    Ok(FormalProof::from_raw(kind, raw.into(), batch.proofs.len()))
+    Err(crate::output::retired_v6_proof_error())
   }
 }
 
@@ -4828,124 +4821,27 @@ fn store_address(hex: &str) -> Result<Address, String> {
     .ok_or_else(|| format!("expected a 64-character hex address, got {hex}"))
 }
 
-/// `ix aggregate` for the formal provers over `env`, the environment Lean
-/// checks: the proof it produced, or nothing with `plan_only`.
+/// Retired Protocol `v6` `ix aggregate` entrypoint; fails closed in Ix 0.6.0.
+/// Use [`aggregate_v7`] for Pure Protocol `v7` (`F9 00` / `F9 02`).
 pub fn aggregate(
-  config: &AggregateConfig,
-  env: &ixon::Env,
-  ixvm: &System,
-  aggr: &System,
-  binding_proof_bytes: Option<Vec<u8>>,
+  _config: &AggregateConfig,
+  _env: &ixon::Env,
+  _ixvm: &System,
+  _aggr: &System,
+  _binding_proof_bytes: Option<Vec<u8>>,
 ) -> Result<Option<aggregate_controller::aggregate::Output>, String> {
-  let backend = Formal::new(
-    ixvm,
-    aggr,
-    config.lanes,
-    config.device,
-    config.options.clone(),
-  )?
-  .with_eager_prover(ChildKind::Aggr);
-  // Only restrict IxVM claim proofs to one trace shard when the IxVM system
-  // itself carries an unsegmented ROM circuit (64B segmented IxVM-A and
-  // IxVM-C both support multi-trace-shard leaves under dynamic and fixed VK).
-  let single = ixvm.verifier().admission().has_unsegmented_rom;
-  let backend = backend.with_single_trace_shard_ixvm(single);
-  let controller = aggregate_controller::aggregate::Config {
-    lanes: config.lanes,
-    exec_ahead: config.exec_ahead,
-    structural_above: config.structural_above,
-    quad_joins: effective_quad_joins(config.quad_joins)?,
-    reprove_slot: config.reprove_slot,
-    subtree: config.subtree,
-    plan_only: config.plan_only,
-    use_cache: config.use_cache,
-    write_outputs: config.write_outputs,
-    wrap_root: config.wrap_root,
-    assume_binding: config.assume_binding,
-    binding_proof: match (&config.binding_proof, binding_proof_bytes) {
-      (Some(_), Some(_)) => {
-        return Err(
-          "a binding proof is either stored or supplied as bytes".into(),
-        );
-      },
-      (Some(address), None) => Some(BindingSource::Stored(address.clone())),
-      (None, Some(bytes)) => Some(BindingSource::Bytes(bytes)),
-      (None, None) => None,
-    },
-    store_dir: config.store_dir.clone(),
-    cache_dir: None,
-  };
-  aggregate_controller::aggregate::run(
-    &controller,
-    &backend,
-    env,
-    &config.manifest,
-    &config.proofs.iter().map(Address::hex).collect::<Vec<_>>().join("\n"),
-  )
+  Err(crate::output::retired_v6_proof_error())
 }
 
-/// `ix prove --lanes` for the formal provers over `env`, the environment
-/// Lean checks: the whole run, returning the verified root's store address,
-/// or with `claims_only` one `id address` line per proven claim.
+/// Retired Protocol `v6` `ix prove --lanes` entrypoint; fails closed in Ix 0.6.0.
+/// Use [`prove_lanes_v7`] / [`prove_lanes_v7_lane_result`] for Pure Protocol `v7`.
 pub fn prove_lanes(
-  config: &LaneConfig,
-  env: &ixon::Env,
-  ixvm: &System,
-  aggr: &System,
+  _config: &LaneConfig,
+  _env: &ixon::Env,
+  _ixvm: &System,
+  _aggr: &System,
 ) -> Result<LaneResult, String> {
-  let backend = Formal::new(
-    ixvm,
-    aggr,
-    config.lanes,
-    config.device,
-    config.options.clone(),
-  )?
-  .with_max_ram_bytes(config.max_ram_bytes)?;
-  // Only restrict IxVM claim proofs to one trace shard when joining proofs
-  // from a system that carries an unsegmented ROM circuit; segmented 64B
-  // IxVM-A and IxVM-C both join multi-trace-shard leaves natively.
-  let single =
-    !config.claims_only && ixvm.verifier().admission().has_unsegmented_rom;
-  let backend = backend.with_single_trace_shard_ixvm(single);
-  let mut controller = lanes::Config::new(
-    config.lanes,
-    config.max_ram_bytes,
-    config.exec_jobs,
-    config.structural_above,
-  );
-  controller.fold.quad_joins = effective_quad_joins(config.quad_joins)?;
-  controller.use_cache = config.use_cache;
-  controller.use_index = config.use_index;
-  controller.fresh = config.fresh;
-  controller.out_manifest = config.out_manifest.clone();
-  controller.claims_only = config.claims_only;
-  controller.select = config.select.clone();
-  controller.assume_binding = config.assume_binding;
-  controller.binding_proof = config.binding_proof.clone();
-  controller.store_dir = config.store_dir.clone();
-  let text = lanes::run(&controller, &backend, env, &config.manifest)?;
-  eprintln!(
-    "[lanes] pipeline telemetry: {}",
-    backend.metrics.summary(backend.dropper.stall_ms()),
-  );
-  if !config.claims_only {
-    return Ok(LaneResult::Root(
-      store_address(text.trim())?,
-      backend.claim_trace_shards.load(Ordering::Relaxed),
-    ));
-  }
-  text
-    .lines()
-    .filter(|line| !line.is_empty())
-    .map(|line| {
-      let (id, address) = line
-        .split_once(' ')
-        .ok_or_else(|| format!("malformed claim line {line}"))?;
-      let id = id.parse::<u32>().map_err(|e| format!("claim id {id}: {e}"))?;
-      Ok((id, store_address(address)?))
-    })
-    .collect::<Result<_, String>>()
-    .map(LaneResult::Claims)
+  Err(crate::output::retired_v6_proof_error())
 }
 
 /// `ix aggregate --ixc` as configured: the catalog's members, in manifest
@@ -4963,31 +4859,14 @@ pub struct CatalogConfig {
   pub store_dir: Option<PathBuf>,
 }
 
-/// `ix aggregate --ixc` for the formal provers: every join of the catalog's
-/// plan, from its members' roots, returning the root proof's store address.
+/// Retired Protocol `v6` `ix aggregate --ixc` entrypoint; fails closed in Ix 0.6.0.
+/// Use [`aggregate_catalog_v7`] for Pure Protocol `v7` (`F9 00` / `F9 02`).
 pub fn aggregate_catalog(
-  config: &CatalogConfig,
-  ixvm: &System,
-  aggr: &System,
+  _config: &CatalogConfig,
+  _ixvm: &System,
+  _aggr: &System,
 ) -> Result<Address, String> {
-  let backend =
-    Formal::new(ixvm, aggr, 1, config.device, config.options.clone())?
-      .with_eager_prover(ChildKind::Aggr);
-  let controller = catalog::Config {
-    use_cache: config.use_cache,
-    write_outputs: config.write_outputs,
-    store_dir: config.store_dir.clone(),
-    cache_dir: None,
-  };
-  let proofs: Vec<String> = config.proofs.iter().map(Address::hex).collect();
-  let root = catalog::run(
-    &controller,
-    &backend,
-    &config.members,
-    &proofs,
-    Some(&config.expected_root),
-  )?;
-  store_address(root.trim())
+  Err(crate::output::retired_v6_proof_error())
 }
 
 // ════════════════════════════════════════════════════════════════════════════
@@ -7842,8 +7721,8 @@ mod tests {
 
   #[test]
   fn magic_prefixes_select_the_kind() {
-    assert_eq!(magic(ChildKind::Ixvm), IXVM_V7_MAGIC);
-    assert_eq!(magic(ChildKind::Aggr), AGGR_V7_MAGIC);
+    assert_eq!(v7_magic(ChildKind::Ixvm), IXVM_V7_MAGIC);
+    assert_eq!(v7_magic(ChildKind::Aggr), AGGR_V7_MAGIC);
     assert_eq!(ProverChildKind::from(ChildKind::Ixvm).magic(), IXVM_V7_MAGIC);
     assert_eq!(ProverChildKind::from(ChildKind::Aggr).magic(), AGGR_V7_MAGIC);
     let dyn_kind = ProverChildKind::dynamic(Digest([0xAB; 32]), "Prog::main0");
@@ -8689,10 +8568,20 @@ mod tests {
       .unwrap();
       cap_ok.verify(ChildKind::Ixvm, &outer, &proven.proof).unwrap();
 
-      let encoded = formal.encode_proof(&proven.proof).unwrap();
+      // Retired Protocol v6 `Formal::encode_proof` MUST fail closed and never
+      // tag legacy `v6` proofs with Pure `v7` magic prefixes.
+      let enc_err = formal
+        .encode_proof(&proven.proof)
+        .expect_err("retired v6 Formal::encode_proof must fail closed");
+      assert!(enc_err.contains("retired"), "{enc_err}");
       let args = &outer[2..];
-      crate::tools::verify(&ixvm_sys, ixvm::IXVM_ENTRY, args, &encoded)
-        .unwrap();
+      crate::tools::verify(
+        &ixvm_sys,
+        ixvm::IXVM_ENTRY,
+        args,
+        proven.proof.raw_bytes().unwrap(),
+      )
+      .unwrap();
     }
   }
 
@@ -8980,13 +8869,12 @@ mod tests {
       1
     );
 
-    let mut ixvm_prefixed = IXVM_V7_MAGIC.to_vec();
-    ixvm_prefixed.extend_from_slice(proven_raw);
+    // Unprefixed raw v6 bytes still enforce S8-04 row_cap in `tools::verify`.
     let tools_err = crate::tools::verify(
       &ixvm_sys,
       ixvm::IXVM_ENTRY,
       raw_args,
-      &ixvm_prefixed,
+      proven_raw,
     )
     .unwrap_err();
     assert!(tools_err.contains("S8-04 row_cap refused"), "{tools_err}");
@@ -8995,22 +8883,133 @@ mod tests {
         &ixvm_sys_cap5,
         ixvm::IXVM_ENTRY,
         raw_args,
-        &ixvm_prefixed,
+        proven_raw,
       )
       .unwrap(),
       1
     );
+    // Pure Protocol v7 magic prefixes MUST NOT be stripped by legacy v6 `tools::verify`
+    // (strict v6/v7 prefix disjointness).
+    for v7_pfx in [IXVM_V7_MAGIC, AGGR_V7_MAGIC, b"IXV7VM0\0"] {
+      let mut v7_tagged = v7_pfx.to_vec();
+      v7_tagged.extend_from_slice(proven_raw);
+      let v7_err = crate::tools::verify(
+        &ixvm_sys_cap5,
+        ixvm::IXVM_ENTRY,
+        raw_args,
+        &v7_tagged,
+      )
+      .unwrap_err();
+      assert!(
+        v7_err.contains("Pure Protocol v7") && v7_err.contains("V7System"),
+        "expected v7 rejection, got: {v7_err}"
+      );
+    }
     // Retired Protocol v6 prefixes MUST be rejected fail-closed by `tools::verify`.
-    let mut retired_v6 = b"IXAIUR2\0".to_vec();
-    retired_v6.extend_from_slice(proven_raw);
-    let retired_err = crate::tools::verify(
-      &ixvm_sys_cap5,
-      ixvm::IXVM_ENTRY,
-      raw_args,
-      &retired_v6,
-    )
-    .unwrap_err();
-    assert!(retired_err.contains("retired"), "{retired_err}");
+    for v6_pfx in [
+      b"IXAIUR2\0".as_slice(),
+      b"IXAGGR2\0".as_slice(),
+      b"IXSTARK6\0".as_slice(),
+      &[0xF8, 0x00, 0x00, 0x06],
+    ] {
+      let mut retired_v6 = v6_pfx.to_vec();
+      retired_v6.extend_from_slice(proven_raw);
+      let retired_err = crate::tools::verify(
+        &ixvm_sys_cap5,
+        ixvm::IXVM_ENTRY,
+        raw_args,
+        &retired_v6,
+      )
+      .unwrap_err();
+      assert!(retired_err.contains("retired"), "{retired_err}");
+    }
+
+    // Legacy v6 `Formal::encode_proof`, `Formal::decode_proof`, `aggregate`,
+    // `prove_lanes`, and `aggregate_catalog` MUST all fail closed and never
+    // emit or accept Pure v7 magic prefixes over legacy v6 proofs.
+    let enc_err = formal
+      .encode_proof(&proven)
+      .expect_err("Formal::encode_proof must fail closed");
+    assert!(enc_err.contains("retired"), "{enc_err}");
+    for prefix in [
+      IXVM_V7_MAGIC,
+      AGGR_V7_MAGIC,
+      b"IXV7VM0\0",
+      b"IXAIUR2\0",
+      b"IXAGGR2\0",
+      b"IXSTARK6\0",
+      &[0xF8, 0x00, 0x00, 0x06][..],
+      &[0xF9, 0x00, 0x00, 0x06][..],
+    ] {
+      let mut buf = prefix.to_vec();
+      buf.extend_from_slice(proven_raw);
+      let Err(dec_err) = formal.decode_proof(&buf) else {
+        panic!("Formal::decode_proof must fail closed for prefix {prefix:?}");
+      };
+      assert!(dec_err.contains("retired"), "{dec_err}");
+    }
+    let dummy_env = ixon::Env::default();
+    let aggr_cfg = AggregateConfig {
+      manifest: PathBuf::new(),
+      proofs: vec![],
+      lanes: 1,
+      device: None,
+      exec_ahead: 0,
+      structural_above: 0,
+      quad_joins: None,
+      reprove_slot: None,
+      subtree: None,
+      plan_only: true,
+      use_cache: false,
+      write_outputs: false,
+      wrap_root: false,
+      assume_binding: false,
+      binding_proof: None,
+      options: Options::default(),
+      store_dir: None,
+    };
+    let aggr_err =
+      aggregate(&aggr_cfg, &dummy_env, &ixvm_sys, &aggr_sys, None)
+        .err()
+        .expect("legacy v6 aggregate must fail closed");
+    assert!(aggr_err.contains("retired"), "{aggr_err}");
+    let lane_cfg = LaneConfig {
+      manifest: PathBuf::new(),
+      lanes: 1,
+      device: None,
+      max_ram_bytes: 2 << 30,
+      exec_jobs: 1,
+      structural_above: 0,
+      quad_joins: None,
+      use_cache: false,
+      use_index: false,
+      fresh: false,
+      out_manifest: None,
+      claims_only: false,
+      select: None,
+      assume_binding: false,
+      binding_proof: None,
+      options: Options::default(),
+      store_dir: None,
+    };
+    let lanes_err = prove_lanes(&lane_cfg, &dummy_env, &ixvm_sys, &aggr_sys)
+      .err()
+      .expect("legacy v6 prove_lanes must fail closed");
+    assert!(lanes_err.contains("retired"), "{lanes_err}");
+    let cat_cfg = CatalogConfig {
+      members: vec![],
+      proofs: vec![],
+      expected_root: vec![],
+      device: None,
+      use_cache: false,
+      write_outputs: false,
+      options: Options::default(),
+      store_dir: None,
+    };
+    let cat_err = aggregate_catalog(&cat_cfg, &ixvm_sys, &aggr_sys)
+      .err()
+      .expect("legacy v6 aggregate_catalog must fail closed");
+    assert!(cat_err.contains("retired"), "{cat_err}");
 
     // `Registry::system` MUST NOT conflate two `Program` handles with the same
     // identity but different `row_cap`s, and `with_tighter_row_cap` keeps the min.
@@ -9897,8 +9896,9 @@ mod tests {
       std::fs::write(dir.join("allowed.bin"), &allowed).unwrap();
       std::fs::write(dir.join("out_claim.bin"), &flat_out.claim_bytes).unwrap();
       std::fs::write(dir.join("raw_proof.bin"), &raw_proof).unwrap();
+      // Legacy v6 test fixture: never tag with Pure v7 `IXV7AG0\0`.
       let mut prefixed = Vec::with_capacity(8 + raw_proof.len());
-      prefixed.extend_from_slice(magic(ChildKind::Aggr));
+      prefixed.extend_from_slice(b"IXAGGR2\0");
       prefixed.extend_from_slice(&raw_proof);
       std::fs::write(dir.join("aggr_proof.bin"), &prefixed).unwrap();
 
@@ -9922,7 +9922,7 @@ mod tests {
       std::fs::write(dir.join("ixon_proof.addr"), &good_hex).unwrap();
 
       let mut bad_prefixed = Vec::with_capacity(8 + bad_proof.len());
-      bad_prefixed.extend_from_slice(magic(ChildKind::Aggr));
+      bad_prefixed.extend_from_slice(b"IXAGGR2\0");
       bad_prefixed.extend_from_slice(&bad_proof);
       let mut bad_buf = Vec::new();
       ixon::proof::Proof::new(claim, bad_prefixed).put(&mut bad_buf);

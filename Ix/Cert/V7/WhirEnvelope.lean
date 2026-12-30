@@ -1,6 +1,14 @@
 /-
-  Canonical Bound `CertiWHIR` Wire Envelope (`F9 04 00 06` Transparent &
-  `F9 05 00 06` ZOOK MSB ZK, `< 500 KiB`) (`Ix.Cert.V7.WhirEnvelope`).
+  Legacy Standalone `v1` `CertiWHIR` PCS Wire Envelope (`F9 04 00 06` Transparent &
+  `F9 05 00 06` ZOOK MSB ZK, standalone `m=20` PCS `< 512,000 B` / `< 500 KiB`)
+  (`Ix.Cert.V7.WhirEnvelope`).
+
+  NOTE: Production bound Option D2 (`WHIR-in-WHIR`, `envelopeVersion = 2`, Hop-4 `m=23`)
+  envelopes live in `Ix.Cert.Whir.EnvelopeV2` and enforce:
+  - `F9 04 00 06` Transparent: `< 512,000 B` (`< 500 KiB`),
+  - `F9 05 00 06` ZOOK MSB ZK: `< 560,000 B` (`< 550 KiB`, Option D2 `m=23`, `~526–530 KiB`).
+  Standalone `v1` (`envelopeVersion = 1`) PCS-only envelopes defined here are rejected
+  fail-closed by release `ix verify` and retained solely for diagnostic PCS tests.
 
   Exact 141-byte fixed outer header followed by `numCols * 40` canonical LE `Ext5`
   target bytes and the inner `Cryptix.CertiWHIR` (`whir-prover`) multi-column proof:
@@ -46,7 +54,9 @@ open Ix.Crypto.Blake2b512
 /-- Fixed byte length of the bound `F9 04` / `F9 05` `CertiWHIR` envelope header (`141` B). -/
 def whirHeaderLen : Nat := 141
 
-/-- Strict `< 500 KiB` (`512,000` B) total envelope cap for `CertiWHIR` proofs. -/
+/-- Strict `< 512,000 B` (`< 500 KiB`) cap for legacy standalone `v1` (`m=20`) PCS envelopes
+(production bound Option D2 `v2` envelopes in `Ix.Cert.Whir.EnvelopeV2` enforce
+`< 512,000 B` / `< 500 KiB` Transparent `F9 04` and `< 560,000 B` / `< 550 KiB` `m=23` ZK `F9 05`). -/
 def whirMaxEnvelopeBytes : Nat := 500 * 1024
 
 /-- Current bound `CertiWHIR` envelope schema version. -/

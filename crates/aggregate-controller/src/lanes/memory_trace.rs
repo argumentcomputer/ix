@@ -91,6 +91,14 @@ pub(super) fn current_rss_bytes() -> Option<usize> {
   (rss > 0).then_some(rss)
 }
 
+/// Live OS-wide available host memory (`MemAvailable`) in bytes from
+/// `/proc/meminfo`, or `None` when unavailable (e.g. non-Linux hosts).
+pub(super) fn mem_available_bytes() -> Option<usize> {
+  let meminfo = std::fs::read_to_string("/proc/meminfo").ok()?;
+  let avail = field(&meminfo, "MemAvailable");
+  (avail > 0).then_some(avail)
+}
+
 fn kernel() -> Kernel {
   let status = std::fs::read_to_string("/proc/self/status").unwrap_or_default();
   let rollup =
@@ -162,5 +170,7 @@ mod tests {
     assert_eq!(field(text, "VmRSS"), 2 << 20);
     assert_eq!(field(text, "RssAnon"), 1 << 20);
     assert_eq!(field(text, "RssFile"), 0);
+    let meminfo = "MemTotal:       261000000 kB\nMemFree:         12000000 kB\nMemAvailable:   120000000 kB\n";
+    assert_eq!(field(meminfo, "MemAvailable"), 120_000_000 << 10);
   }
 }
