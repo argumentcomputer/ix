@@ -2615,8 +2615,9 @@ pub fn run_v7_shrink_whir<I: Iterator<Item = String>>(
     let (sys, params) = stark_verifier::v7::v7_vk_from_bytes(&aggr_vk)?;
     let claim_vals = decode_claims_vals(&claims_bytes)?;
     let slices: Vec<&[Val]> = claim_vals.iter().map(Vec::as_slice).collect();
-    let proof_decoded = aiur::trace::stark::decode_v7_batch_proof(&raw_proof_bytes)
-      .map_err(|e| format!("decode input 1-shard v7 root batch proof: {e}"))?;
+    let proof_decoded =
+      aiur::trace::stark::decode_v7_intermediate_batch_proof(&raw_proof_bytes)
+        .map_err(|e| format!("decode input 1-shard v7 root batch proof: {e}"))?;
     sys
       .verify_batch_statement(&slices, &proof_decoded.preamble.messages, &proof_decoded)
       .map_err(|e| format!("input 1-shard v7 root verify failed: {e:?}"))?;

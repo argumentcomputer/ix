@@ -4546,9 +4546,9 @@ impl<'p, 'a, B: WitnessField> V7Backend<'p, 'a, B> {
           shard_has_mega_circuit.get(s).copied().unwrap_or(true);
         let vram_usize = usize::try_from(vram).unwrap_or(usize::MAX);
         let prove_need = if has_mega {
-          s2_q.saturating_add(24 << 30).max(52 << 30)
+          s2_q.saturating_add(24 << 30).max(36 << 30)
         } else {
-          s2_q.saturating_add(16 << 30).max(50 << 30)
+          s2_q.saturating_add(16 << 30).max(28 << 30)
         }
         .min((vram_usize / 100).saturating_mul(82)) as u128;
         // When `BeforeProveShard` is guaranteed to evict `DeviceRecord` after
@@ -4642,13 +4642,23 @@ impl<'p, 'a, B: WitnessField> V7Backend<'p, 'a, B> {
                 }
               } else {
                 dev_rec.release(dev);
-                gpu::trim_default_mempool(dev, 12 << 30);
+                if gpu::device_driver_free_bytes(dev)
+                  .is_some_and(|free| free < (24 << 30))
+                {
+                  gpu::trim_default_mempool(dev, 12 << 30);
+                }
               }
             }
           },
           V7ProverEvent::BeforePinShard { shard } => {
             if shard == 0 {
-              gpu::trim_default_mempool(dev, 0);
+              let rec_b =
+                shard_dev_rec_bytes.get(shard).copied().unwrap_or(0);
+              if gpu::device_driver_free_bytes(dev)
+                .is_some_and(|free| free < rec_b.saturating_add(8 << 30))
+              {
+                gpu::trim_default_mempool(dev, 12 << 30);
+              }
             }
             let use_gpu =
               shard_use_gpu_pop_pin.get(shard).copied().unwrap_or(true);
@@ -4672,23 +4682,23 @@ impl<'p, 'a, B: WitnessField> V7Backend<'p, 'a, B> {
             let s2_q = shard_s2_q_effective.get(shard).copied().unwrap_or(0);
             let has_mega =
               shard_has_mega_circuit.get(shard).copied().unwrap_or(true);
-            // Shards containing mega constraint graphs (`nodes > 10_000`, e.g.
-            // `B2M16::compress_ref` at `41,993` nodes) need `>= 52 GiB` free
-            // VRAM for global quotient slot memory and `s2`+`q` scratch, while
-            // heavy 4.6B-cell non-mega leaf shards need `>= 50 GiB` free VRAM
-            // so `accelerated_lookup_commit` never falls back to CPU
-            // `host_lookup_traces` or OOMs on Stage-2 resident LDEs. Light
-            // 30–42 GiB claims still have `>= 52 GiB` free and keep
-            // `DeviceRecord` resident in 0 ms across shards.
+            // Keep `DeviceRecord` GPU-resident across shards whenever free VRAM
+            // comfortably accommodates Stage-2 + Quotient + FRI scratch
+            // (`s2_q + 24 GiB` floor `36 GiB` for mega constraint graphs,
+            // `s2_q + 16 GiB` floor `28 GiB` otherwise). Only release on
+            // `is_last` if headroom is below `needed`, avoiding a synchronous
+            // `cudaStreamSynchronize` + free right before Stage-2 when VRAM is
+            // comfortable (the record drops cleanly once proving finishes).
+            let _ = is_last;
             let needed = if has_mega {
-              s2_q.saturating_add(24 << 30).max(52 << 30)
+              s2_q.saturating_add(24 << 30).max(36 << 30)
             } else {
-              s2_q.saturating_add(16 << 30).max(50 << 30)
+              s2_q.saturating_add(16 << 30).max(28 << 30)
             }
             .min((total_vram / 100).saturating_mul(82));
             let total_free = cuda_sys.device_memory_free_bytes();
             if let Some(dev_rec) = device_record.as_deref()
-              && (is_last || total_free.is_some_and(|free| free < needed))
+              && total_free.is_some_and(|free| free < needed)
             {
               dev_rec.release(dev);
             }

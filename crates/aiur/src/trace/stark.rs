@@ -74,7 +74,10 @@ pub use rom::{RomLayout, rom_lanes};
 pub use stark_key::{
   CircuitWireStats,
   batch::{
-    decode_batch_proof, decode_v7_batch_proof, decode_v7_zk_batch_proof,
+    MAX_BATCH_PROOF_BYTES, MAX_INTERMEDIATE_BATCH_PROOF_BYTES,
+    decode_batch_proof, decode_v7_batch_proof,
+    decode_v7_intermediate_batch_proof, decode_v7_zk_batch_proof,
+    decode_v7_zk_intermediate_batch_proof,
   },
 };
 pub use statistics::{CircuitMeasurements, ExecutionStatistics};

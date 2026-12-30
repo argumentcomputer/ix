@@ -4744,11 +4744,13 @@ impl Backend for Formal {
         lane.last_prover.lock().unwrap_or_else(PoisonError::into_inner);
       *last = None;
     }
-    if lane.device.is_some() {
+    if let Some(dev) = lane.device {
       let _gpu_guard =
         lane.gpu_use.lock().unwrap_or_else(PoisonError::into_inner);
       #[cfg(feature = "cuda")]
-      multi_stark::cuda::release_device_memory();
+      multi_stark::cuda::trim_device_memory(dev, 16 << 30);
+      #[cfg(not(feature = "cuda"))]
+      let _ = dev;
     }
   }
 
@@ -6133,7 +6135,7 @@ impl FormalV7 {
       );
     }
     let raw = proof.raw_bytes()?;
-    let batch = aiur::trace::stark::decode_v7_batch_proof(raw)
+    let batch = aiur::trace::stark::decode_v7_intermediate_batch_proof(raw)
       .map_err(|e| format!("v7 root envelope decode: {e}"))?;
     let args = self
       .aggr
@@ -7143,11 +7145,13 @@ impl Backend for FormalV7 {
         lane.last_prover.lock().unwrap_or_else(PoisonError::into_inner);
       *last = None;
     }
-    if lane.device.is_some() {
+    if let Some(dev) = lane.device {
       let _gpu_guard =
         lane.gpu_use.lock().unwrap_or_else(PoisonError::into_inner);
       #[cfg(feature = "cuda")]
-      multi_stark::cuda::release_device_memory();
+      multi_stark::cuda::trim_device_memory(dev, 16 << 30);
+      #[cfg(not(feature = "cuda"))]
+      let _ = dev;
     }
   }
 
@@ -7171,7 +7175,7 @@ impl Backend for FormalV7 {
     } else {
       return Err("not a formal Protocol v7 Aiur proof".into());
     };
-    let batch = aiur::trace::stark::decode_v7_batch_proof(raw)
+    let batch = aiur::trace::stark::decode_v7_intermediate_batch_proof(raw)
       .map_err(|e| format!("v7 proof decode: {e}"))?;
     if batch.to_bytes().map_err(|e| e.to_string())? != raw {
       return Err("noncanonical or trailing v7 proof bytes".into());
@@ -7229,8 +7233,9 @@ pub fn prove_lanes_v7(
   let (outer, batch, claim_vals, root_vk_digest) = match decoded.kind {
     ChildKind::Aggr => {
       let outer = backend.outer_claim(ChildKind::Aggr, &root_claim_bytes);
-      let batch = aiur::trace::stark::decode_v7_batch_proof(&decoded_raw)
-        .map_err(|e| format!("v7 root decode: {e}"))?;
+      let batch =
+        aiur::trace::stark::decode_v7_intermediate_batch_proof(&decoded_raw)
+          .map_err(|e| format!("v7 root decode: {e}"))?;
       let args = backend
         .aggr
         .program()
@@ -7243,8 +7248,9 @@ pub fn prove_lanes_v7(
     },
     ChildKind::Ixvm => {
       let outer = backend.outer_claim(ChildKind::Ixvm, &root_claim_bytes);
-      let batch = aiur::trace::stark::decode_v7_batch_proof(&decoded_raw)
-        .map_err(|e| format!("v7 leaf root decode: {e}"))?;
+      let batch =
+        aiur::trace::stark::decode_v7_intermediate_batch_proof(&decoded_raw)
+          .map_err(|e| format!("v7 leaf root decode: {e}"))?;
       let args = backend
         .ixvm
         .program()
@@ -7613,8 +7619,9 @@ pub fn aggregate_v7_bundle(
   let mut root_claim_bytes = Vec::new();
   wrapper.claim.put(&mut root_claim_bytes);
   let outer = backend.outer_claim(ChildKind::Aggr, &root_claim_bytes);
-  let batch = aiur::trace::stark::decode_v7_batch_proof(&decoded_raw)
-    .map_err(|e| format!("v7 subtree root decode: {e}"))?;
+  let batch =
+    aiur::trace::stark::decode_v7_intermediate_batch_proof(&decoded_raw)
+      .map_err(|e| format!("v7 subtree root decode: {e}"))?;
   let args = backend
     .aggr
     .program()
