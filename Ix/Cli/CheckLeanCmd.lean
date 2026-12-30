@@ -1868,6 +1868,18 @@ admission: this run is CONDITIONAL on {axioms.size} user axioms and issues no ho
   if let some json := o.json? then
     writeJsonReportRow json (o.jsonName?.getD "env") report o.wholeRequested o.cfg.allowDeclined wallMs
 
+/-- Fast process exit via POSIX `_exit` (skipping multi-hundred-millisecond
+allocator/runtime teardown once all outputs have been flushed and workers have
+joined). Falls back to `std::process::exit` when `SIGPROF_OUT` is set. -/
+@[extern "rs_fast_exit"]
+private opaque fastExitRaw (code : UInt32) : IO Unit
+
+/-- Direct exact-size (and parallel `pread` for large files) binary file reader
+into a single Lean `ByteArray`, avoiding single-threaded page-faulting and buffer
+reallocation on large `.ixe` bundles. -/
+@[extern "rs_read_file_fast"]
+private opaque readFileFastRaw (path : @& String) (workers : UInt32) : IO ByteArray
+
 /-- Flush outputs and immediately exit the process when running as a CLI command,
 skipping multi-second heap teardown after all worker tasks have joined and all
 output files have been written. -/
@@ -1877,21 +1889,312 @@ private def finishCheckExit (out : Option IO.FS.Handle) (fastExit : Bool) (code 
     if let some h := out then h.flush
     (← IO.getStdout).flush
     (← IO.getStderr).flush
+    fastExitRaw code
     IO.Process.exit code.toUInt8
   return code
 
-/-- Overlapped meta-mode whole-artifact CLI fast path (`workers > 1`):
+/-- Lightweight whole-artifact index built directly from `splitVcMap` (~6ms)
+without copying 104k entries into a new `RecordStore`, sorting 104k addresses,
+computing a duplicate 312ms `postorder`, or building `fastKeysOf` / `Hints`.
+Computes the exact same `roles`, `recIndex`, and canonical projection addresses
+as `CheckIxeStep.setup` for `selectAndBindRowsFast` and `wholeOnlyReportFast`. -/
+private structure LightweightWholeSetup where
+  lookStore : Address → Option Ixon.Constant
+  look : Address → Option Ixon.Constant
+  blobs : Address → Option ByteArray
+  storeSize : Nat
+  roles : Bindings .anon
+  recIndex : RecIndex
+  projMap : Std.HashMap (ConstRef Address) Address
+
+private def lightweightWholeSetup {limits : Admission.Limits}
+    (splitVcMap : Std.HashMap Address (Ix.KernelCheck.WholeFast.VerifiedConst limits))
+    (envBlobs : Std.HashMap Address ByteArray)
+    (table : Ix.Kernel.RoleTable) (pre : Prelude .anon) : LightweightWholeSetup := Id.run do
+  let mut added : Array (Address × Ixon.Constant) := #[]
+  let mut addedMap : Std.HashMap Address Ixon.Constant := {}
+  for (a, c) in pre.records do
+    unless splitVcMap.contains a || addedMap.contains a do
+      added := added.push (a, c)
+      addedMap := addedMap.insert a c
+  let mut evMap : Std.HashMap Address Ixon.Constant := {}
+  for (a, c) in pre.evidence do
+    unless splitVcMap.contains a || addedMap.contains a do
+      evMap := evMap.insert a c
+  let lookStore (a : Address) : Option Ixon.Constant :=
+    match splitVcMap[a]? with
+    | some vc => some vc.const
+    | none => if addedMap.isEmpty then none else addedMap[a]?
+  let look (a : Address) : Option Ixon.Constant :=
+    match lookStore a with
+    | some c => some c
+    | none => if evMap.isEmpty then none else evMap[a]?
+  let blobs (a : Address) : Option ByteArray :=
+    envBlobs[a]? <|> (pre.blobs.find? (·.1 == a)).map (·.2)
+  let mut recRecords : Array (Address × Ixon.Constant) := Array.emptyWithCapacity 1024
+  let mut projMap : Std.HashMap (ConstRef Address) Address := Std.HashMap.emptyWithCapacity 16384
+  for (a, vc) in splitVcMap do
+    let c := vc.const
+    if !(recursorMembers c).isEmpty then
+      recRecords := recRecords.push (a, c)
+    match c.info with
+    | .iPrj _ | .cPrj _ | .rPrj _ | .dPrj _ =>
+      if let some r := resolveSource look a c then
+        match projMap[r]? with
+        | none => projMap := projMap.insert r a
+        | some old =>
+          if Ixon.addrLt a old then
+            projMap := projMap.insert r a
+    | _ => pure ()
+  recRecords := recRecords.qsort fun x y => Ixon.addrLt x.1 y.1
+  for (a, c) in added do
+    if !(recursorMembers c).isEmpty then
+      recRecords := recRecords.push (a, c)
+    match c.info with
+    | .iPrj _ | .cPrj _ | .rPrj _ | .dPrj _ =>
+      if let some r := resolveSource look a c then
+        unless projMap.contains r do
+          projMap := projMap.insert r a
+    | _ => pure ()
+  let roles := bindingsOf look table
+  let recIndex := buildIndex look recRecords
+  return {
+    lookStore, look, blobs,
+    storeSize := splitVcMap.size + addedMap.size,
+    roles, recIndex, projMap
+  }
+
+/-- Compact bound subject row avoiding 122k `toString r.name` allocations and
+122k-string `qsort` on the accepted whole-artifact fast path. -/
+private structure FastBoundRow where
+  rowIdx : Nat
+  key : Key .anon
+  producer : Address
+  isTier : Bool
+
+private def pickMinTargetErr (cur : Option (String × CheckLeanTargets.Error))
+    (lbl : String) (err : CheckLeanTargets.Error) : Option (String × CheckLeanTargets.Error) :=
+  match cur with
+  | none => some (lbl, err)
+  | some (prevLbl, _) => if lbl < prevLbl then some (lbl, err) else cur
+
+/-- Directly bind non-container §5 `namedRows` in parallel without calling
+`toString` on 122k names or sorting 122k strings, while computing the exact
+distinct producer count and preserving lexicographically-first error order. -/
+private def selectAndBindRowsFast (lite : LightweightWholeSetup)
+    (namedRows : Array Ixon.NamedRow) (workers : Nat) :
+    Except CheckLeanTargets.Error (Array FastBoundRow × Nat) := Id.run do
+  let n := namedRows.size
+  let numShards : Nat := 8
+  let bindRange (lo hi : Nat) :
+      Array FastBoundRow × Array (Array Address) × Option (String × CheckLeanTargets.Error) := Id.run do
+    let mut rows : Array FastBoundRow := Array.emptyWithCapacity (hi - lo)
+    let mut shards : Array (Array Address) :=
+      Array.replicate numShards (Array.emptyWithCapacity ((hi - lo) / numShards + 8))
+    let mut err : Option (String × CheckLeanTargets.Error) := none
+    for i in [lo:hi] do
+      if h : i < namedRows.size then
+        let r := namedRows[i]
+        match lite.lookStore r.addr with
+        | none =>
+          let lbl := toString r.name
+          err := pickMinTargetErr err lbl (.input lbl (.malformed "selected record is missing"))
+        | some source =>
+          match source.info with
+          | .muts _ => pure () -- physical block container: not a declaration subject
+          | _ =>
+            match resolveSource lite.look r.addr source with
+            | none =>
+              let lbl := toString r.name
+              err := pickMinTargetErr err lbl
+                (.input lbl (.malformed "selected projection has invalid tables, owner, kind, or position"))
+            | some reference =>
+              let key : Key .anon := match lite.roles.names[reference]? with
+                | some k => k
+                | none =>
+                  let canonAddr := match source.info with
+                    | .iPrj _ | .cPrj _ | .rPrj _ | .dPrj _ => (lite.projMap[reference]?).getD r.addr
+                    | _ => r.addr
+                  .id canonAddr
+              let mut producer := reference.block
+              let mut prodErr : Option CheckLeanTargets.Error := none
+              if let .member block idx := reference then
+                match lite.look block with
+                | none =>
+                  let lbl := toString r.name
+                  prodErr := some (.input lbl (.malformed "selected declaration's owner is missing"))
+                | some ownerC =>
+                  if (recursorMembers ownerC).any (·.1 == idx) then
+                    match lite.recIndex.recs[reference]? with
+                    | none =>
+                      let lbl := toString r.name
+                      prodErr := some (.input lbl (.declined "selected recursor has no indexed inductive producer"))
+                    | some entry => producer := entry.block
+              match prodErr with
+              | some e =>
+                let lbl := toString r.name
+                err := pickMinTargetErr err lbl e
+              | none =>
+                match lite.lookStore producer with
+                | none =>
+                  let lbl := toString r.name
+                  err := pickMinTargetErr err lbl
+                    (.input lbl (.malformed "selected producer is absent from the check order"))
+                | some prodC =>
+                  let isTier := Ix.Kernel.Admission.isTierInfo prodC.info
+                  rows := rows.push { rowIdx := i, key, producer, isTier }
+                  let s := (hash producer).toNat &&& 7
+                  shards := shards.modify s (·.push producer)
+    return (rows, shards, err)
+  let maxTasks := Nat.max 1 workers
+  if maxTasks == 1 || n ≤ 512 then
+    let (rows, shards, err?) := bindRange 0 n
+    if let some (_, e) := err? then return .error e
+    if rows.isEmpty then return .error (.selector "no declaration subjects selected")
+    let mut prodCount : Nat := 0
+    for s in [0:numShards] do
+      let sh := shards[s]!
+      let mut seen : Std.HashSet Address := Std.HashSet.emptyWithCapacity sh.size
+      for a in sh do seen := seen.insert a
+      prodCount := prodCount + seen.size
+    return .ok (rows, prodCount)
+  else
+    let cs := Nat.max 512 ((n + maxTasks - 1) / maxTasks)
+    let nc := (n + cs - 1) / cs
+    let tasks := (Array.range nc).map fun c =>
+      let lo := c * cs
+      let hi := Nat.min n (lo + cs)
+      Task.spawn fun _ => bindRange lo hi
+    let mut totalRows : Nat := 0
+    let mut chunkRows : Array (Array FastBoundRow) := Array.emptyWithCapacity nc
+    let mut chunkShards : Array (Array (Array Address)) := Array.emptyWithCapacity nc
+    let mut minErr : Option (String × CheckLeanTargets.Error) := none
+    for t in tasks do
+      let (rs, sh, err?) := t.get
+      if let some (lbl, e) := err? then
+        minErr := pickMinTargetErr minErr lbl e
+      totalRows := totalRows + rs.size
+      chunkRows := chunkRows.push rs
+      chunkShards := chunkShards.push sh
+    if let some (_, e) := minErr then return .error e
+    if totalRows == 0 then return .error (.selector "no declaration subjects selected")
+    let shardTasks := (Array.range numShards).map fun s =>
+      Task.spawn fun _ => Id.run do
+        let mut cap : Nat := 0
+        for ch in chunkShards do cap := cap + ch[s]!.size
+        let mut seen : Std.HashSet Address := Std.HashSet.emptyWithCapacity cap
+        for ch in chunkShards do
+          for a in ch[s]! do seen := seen.insert a
+        return seen.size
+    let mut allRows : Array FastBoundRow := Array.emptyWithCapacity totalRows
+    for rs in chunkRows do
+      allRows := allRows ++ rs
+    let mut prodCount : Nat := 0
+    for t in shardTasks do
+      prodCount := prodCount + t.get
+    return .ok (allRows, prodCount)
+
+private def inertEmittedByLite (lite : LightweightWholeSetup) (producer : Address)
+    (key : Key .anon) : Bool :=
+  if isInertKey key then
+    let cx : Ctx .anon :=
+      { store := lite.look, blob := lite.blobs, roles := lite.roles, index := lite.recIndex,
+        reconstruct := Ix.Kernel.Admission.projectionAddress Address.blake3 lite.look }
+    match lite.lookStore producer with
+    | some c =>
+      match readRecord cx {} producer c with
+      | .ok rd => (rd.decls.toList.flatMap Benchmarks.Kernel.CheckIxeMeta.declaredKeys).contains key
+      | .error _ => false
+    | none => false
+  else false
+
+/-- Zero-`Target`-allocation whole-artifact coverage verifier & report builder
+for the fast overlapped/lightweight path. Only formats `toString` for inert or
+failing subjects (sorting inert labels identically to `namedCandidates.qsort`). -/
+private def wholeOnlyReportFast (lite : LightweightWholeSetup)
+    (namedRows : Array Ixon.NamedRow) (boundRows : Array FastBoundRow)
+    (tableBoundSize inputMs : Nat) (admission : ArtifactAdmission)
+    (statement? : Option Ix.HostAdmission.Statement) (coverage : WholeCoverage)
+    (prepareMs artifactMs elapsedMs : Nat) (tier : TierNotice := {}) :
+    Except DriverError CheckReport := do
+  if boundRows.isEmpty then
+    throw (targetError (.coverage "" "no selected declaration subjects"))
+  let tierKeys := coverage.tierKeys
+  let fe? := coverage.fe?
+  let logicalHas := coverage.logicalHas
+  let mut acceptCount : Nat := 0
+  let mut typedCount : Nat := 0
+  let mut inertLabels : Array String := #[]
+  let mut covErr : Option (String × String) := none
+  let noteErr (cur : Option (String × String)) (lbl msg : String) : Option (String × String) :=
+    match cur with
+    | none => some (lbl, msg)
+    | some (prev, _) => if lbl < prev then some (lbl, msg) else cur
+  for row in boundRows do
+    if row.isTier then
+      if tierKeys.contains row.key then
+        typedCount := typedCount + 1
+      else
+        let lbl := toString namedRows[row.rowIdx]!.name
+        covErr := noteErr covErr lbl "selected key was not emitted by its actual producer"
+    else
+      let hasL := match fe? with
+        | some fe => (fe.find? row.key).isSome
+        | none => logicalHas row.key
+      if hasL then
+        acceptCount := acceptCount + 1
+      else if inertEmittedByLite lite row.producer row.key then
+        inertLabels := inertLabels.push (toString namedRows[row.rowIdx]!.name)
+      else
+        let lbl := toString namedRows[row.rowIdx]!.name
+        covErr := noteErr covErr lbl "selected key was not emitted by its actual producer"
+  if let some (lbl, msg) := covErr then
+    throw (targetError (.coverage lbl msg))
+  let inertSorted := inertLabels.qsort (· < ·)
+  let dummyAddr : Address := ⟨ByteArray.empty⟩
+  let mkDummyTarget (lbl : String) : Target :=
+    { label := lbl, fileLabel := lbl, address := dummyAddr,
+      reference := .member dummyAddr 0, key := .id dummyAddr, producer := dummyAddr }
+  let acceptRes : TargetResult :=
+    { target := mkDummyTarget "", outcome := "accept", reason := "", micros := 0 }
+  let typedRes : TargetResult :=
+    { target := mkDummyTarget "", outcome := "typed", reason := "", micros := 0 }
+  let mut targets : Array TargetResult :=
+    Array.emptyWithCapacity (acceptCount + typedCount + inertSorted.size)
+  for _ in [0:acceptCount] do targets := targets.push acceptRes
+  for _ in [0:typedCount] do targets := targets.push typedRes
+  for lbl in inertSorted do
+    targets := targets.push
+      { target := mkDummyTarget lbl, outcome := "inert", reason := "tolerated (not installed)", micros := 0 }
+  let records := match admission with
+    | .logical n | .tiered n _ | .conditional n _ _ => n
+  let userAxioms := match admission with
+    | .conditional _ _ axioms => axioms
+    | _ => #[]
+  return {
+    targets, rows := #[], execution := .serial, omitted := #[], records,
+    inputMs, prepareMs, elapsedMs,
+    subjectMicros := 0, supportMicros := 0, readMicros := 0,
+    bound := true, roles := some (tableBoundSize, 0),
+    userAxioms, artifactAdmission := some admission, hostStatement := statement?,
+    artifactMs, tier
+  }
+
+/-- Overlapped/lightweight meta-mode whole-artifact CLI fast path (`workers ≥ 1`):
 verifies Header + §1 + §2 + §3 + §4/§5 framing + §6 + §7 + Merkle + EOF in one
-pass, immediately runs `WholeFast.certifyFastIO` concurrently with full §4/§5
-parsing & `verifyAllNamedSpans`, and joins §4/§5 + `roleBindingErrorOfRows`
+pass, avoids duplicate `CheckIxeStep.setup` / `namedCandidates` string sorting /
+unused §4/§5 HashMaps, runs `WholeFast.certifyFastIO` concurrently with full
+§4/§5 + role-binding + lightweight selection when `workers > 1` (and inline with
+`persist := false` on `workers == 1`), and joins §4/§5 + `roleBindingErrorOfRows`
 fail-closed before printing `bindingGate` or emitting any verdict/statement. -/
 private def runOptionsOverlapped (o : Options) (bytes : ByteArray) (started : Nat)
     (out : Option IO.FS.Handle) (fastExit : Bool := false) : IO (Option UInt32) := do
   let phaseLog := (← IO.getEnv "IX_KERNEL_CHECK_PHASE_LOG").isSome
+  let isPar := o.cfg.workers > 1
   let tPrep0 ← IO.monoMsNow
   if o.cfg.stackBytes != 0 then Ix.Runtime.setLeanThreadStackSize (USize.ofNat o.cfg.stackBytes)
   let split ← match ← Ix.KernelCheck.FastLoad.loadVerifiedSplit bytes o.settings.limits
-      o.cfg.workers (persistTables := true) phaseLog with
+      o.cfg.workers (persistTables := isPar) phaseLog with
     | .ok s => pure s
     | .error e =>
       return some (← refuse out (limitOr o.settings (Ix.Cli.KernelLimits.loaderLimitOf e) (.infrastructure e)))
@@ -1972,9 +2275,8 @@ private def runOptionsOverlapped (o : Options) (bytes : ByteArray) (started : Na
     let fm ← match ← awaitMeta with
       | .ok f => pure f
       | .error e => return some (← refuse out e)
-    let envFull := { split.env with names := fm.names, addrToName := fm.addrToName }
     if !fm.namedRows.isEmpty then
-      if let some e := Ix.RoleBinding.Compile.roleBindingErrorOfRows envFull fm.namedRows fm.rowIdx o.cfg.workers then
+      if let some e := Ix.RoleBinding.Compile.roleBindingErrorOfRows split.env fm.namedRows fm.rowIdx o.cfg.workers (namesHashSorted := true) then
         return some (← refuse out (.artifact s!"artifact: role binding: {e}"))
     for line in gateLines do IO.println line
     if let .error e := gateRes then return some (← refuse out e)
@@ -1986,90 +2288,84 @@ private def runOptionsOverlapped (o : Options) (bytes : ByteArray) (started : Na
   let splitVcMap := split.vcMap
   let splitVbMap := split.vbMap
   let splitHasTier := split.hasTier
-  let splitBacking := split.backing
-  let splitCircuitMeta := split.circuitMeta
   let splitPreSorted := split.preSorted
-  -- Mark `table` and `pre` persistent single-threaded BEFORE spawning `prepTask`
-  -- and `certifyFastIO`. `splitEnv`/`splitVcMap`/`splitVbMap` are already
-  -- persistent from `loadVerifiedSplit`.
-  let _ ← unsafe Runtime.markPersistent table
-  let _ ← unsafe Runtime.markPersistent pre
+  if isPar then
+    -- Mark `table` and `pre` persistent single-threaded BEFORE spawning `prepTask`
+    -- and `certifyFastIO`. `splitEnv`/`splitVcMap`/`splitVbMap` are already
+    -- persistent from `loadVerifiedSplit`.
+    let _ ← unsafe Runtime.markPersistent table
+    let _ ← unsafe Runtime.markPersistent pre
   let tMarkP1 ← IO.monoMsNow
   if phaseLog then
     IO.eprintln s!"[overlap] readBin={tPrep0 - started}ms loadSplit={tPrefix0 - tPrep0}ms prefixCheck={tWhole0 - tPrefix0}ms markP(pre)={tMarkP1 - tWhole0}ms"
-  -- Chain §4/§5 completion + roleBinding + store/setup + inventory + selectWholeFast
-  -- in a background task so ALL reporting/selection preparation overlaps `certifyFastIO`!
-  -- `store` reuses already-decoded persistent `vc.const` directly (zero skeleton
-  -- copies, zero `restoreProofRecords`, zero `literalKinds` on the critical path!).
-  let prepTask ← IO.asTask (prio := .dedicated) do
+  let runPrep : IO (Except DriverError (Array Ixon.NamedRow × LightweightWholeSetup × Except CheckLeanTargets.Error (Array FastBoundRow × Nat) × Nat)) := do
     let tp0 ← IO.monoMsNow
     let fm ← match ← awaitMeta with
       | .ok f => pure f
       | .error e => return Except.error e
     let tpMeta ← IO.monoMsNow
-    let envFull := { splitEnv with names := fm.names, addrToName := fm.addrToName }
     if !fm.namedRows.isEmpty then
-      if let some e := Ix.RoleBinding.Compile.roleBindingErrorOfRows envFull fm.namedRows fm.rowIdx o.cfg.workers then
+      if let some e := Ix.RoleBinding.Compile.roleBindingErrorOfRows splitEnv fm.namedRows fm.rowIdx o.cfg.workers (namesHashSorted := true) then
         return Except.error (.artifact s!"artifact: role binding: {e}")
     let tpRb ← IO.monoMsNow
-    let store : RecordStore := splitVcMap.fold
-      (init := Std.HashMap.emptyWithCapacity splitVcMap.size)
-      fun m a vc => m.insert a vc.const
-    let hints := Hints.ofStore store envFull.anonHints
-    -- Pass `literalFlags := some #[]` so `setup` skips spawning a 32-task
-    -- `literalEdges` wave during Phase B (`wholeOnlyReport`/`selectWholeFast`
-    -- only inspect `store`/`cx`); the rare `.error` fallback below rebuilds
-    -- full `setup` with `literalFlags := none`.
-    let setup := Benchmarks.Kernel.CheckIxeStep.setup store (envFull.blobs[·]?) table pre hints.lookup
-      (literalFlags := some #[])
+    let lite := lightweightWholeSetup splitVcMap splitEnv.blobs table pre
     let tpSetup ← IO.monoMsNow
-    let inventory := namedCandidates store (fm.namedRows.map fun (r : Ixon.NamedRow) => (toString r.name, r.addr))
-    let selWorkers := Nat.min 4 (Nat.max 1 (o.cfg.workers / 4))
-    let plan? := selectWholeFast setup inventory selWorkers
+    let selWorkers := if isPar then Nat.min 4 (Nat.max 1 (o.cfg.workers / 4)) else 1
+    let selRes := selectAndBindRowsFast lite fm.namedRows selWorkers
     let tpSel ← IO.monoMsNow
     if phaseLog then
-      IO.eprintln s!"[overlap]   prepTask detail: meta={tpMeta - tp0}ms roleBind={tpRb - tpMeta}ms store+setup={tpSetup - tpRb}ms inv+sel={tpSel - tpSetup}ms"
-    let parts : Ixon.LazyEnvParts := {
-      env := envFull, namedRows := fm.namedRows, rowIdx := fm.rowIdx,
-      nameRev := fm.nameRev, backing := splitBacking, circuitMeta := splitCircuitMeta
-    }
-    let prepared : PreparedInput := {
-      parts, setup, pre, hints, inventory, anon := false, bound := true, hasTier := splitHasTier,
-      allowUserAxioms := false, pins, prepareMs := inputMs, settings := o.settings,
-      verifiedCache := none
-    }
+      IO.eprintln s!"[overlap]   prepTask detail: meta={tpMeta - tp0}ms roleBind={tpRb - tpMeta}ms liteSetup={tpSetup - tpRb}ms bindSel={tpSel - tpSetup}ms"
     let doneMs ← IO.monoMsNow
-    return Except.ok (envFull, prepared, plan?, doneMs)
-  -- Launch certified whole-artifact admission CONCURRENTLY with `prepTask` (§4/§5 + setup)!
-  let tCertStart ← IO.monoMsNow
-  let certifyRes ← Ix.KernelCheck.WholeFast.certifyFastIO splitEnv o.settings.limits pins
-    splitVcMap splitVbMap o.cfg.workers (persist := true) phaseLog (some splitPreSorted)
-  let tWhole1 ← IO.monoMsNow
-  if phaseLog then
-    IO.eprintln s!"[overlap] certifyFastIO={tWhole1 - tCertStart}ms"
+    return Except.ok (fm.namedRows, lite, selRes, doneMs)
+  let (namedRows, lite, selRes, prepDoneMs, certifyRes, tWhole1) ←
+    if isPar then do
+      -- Chain §4/§5 completion + roleBinding + lightweight setup/selection concurrently
+      -- with `certifyFastIO`!
+      let prepTask ← IO.asTask (prio := .dedicated) runPrep
+      let tCertStart ← IO.monoMsNow
+      let certifyRes ← Ix.KernelCheck.WholeFast.certifyFastIO splitEnv o.settings.limits pins
+        splitVcMap splitVbMap o.cfg.workers (persist := true) phaseLog (some splitPreSorted)
+      let tWhole1 ← IO.monoMsNow
+      if phaseLog then
+        IO.eprintln s!"[overlap] certifyFastIO={tWhole1 - tCertStart}ms"
+      -- Fail-closed join of §4/§5 + roleBinding + setup BEFORE printing anything!
+      let (nr, lt, sr, dm) ← match ← IO.ofExcept (← IO.wait prepTask) with
+        | .ok x => pure x
+        | .error e => return some (← finishCheckExit out fastExit (← refuse out e))
+      let tJoin ← IO.monoMsNow
+      if phaseLog then
+        IO.eprintln s!"[overlap] prepTaskDur={dm - tWhole0}ms prepJoinWait={tJoin - tWhole1}ms"
+      pure (nr, lt, sr, dm, certifyRes, tWhole1)
+    else do
+      -- Single-threaded (`--workers 1`): run lightweight prep inline (fail-fast on
+      -- §4/§5 or role-binding error without spawning any threads) then `certifyFastIO`.
+      let (nr, lt, sr, dm) ← match ← runPrep with
+        | .ok x => pure x
+        | .error e => return some (← finishCheckExit out fastExit (← refuse out e))
+      let tCertStart ← IO.monoMsNow
+      let certifyRes ← Ix.KernelCheck.WholeFast.certifyFastIO splitEnv o.settings.limits pins
+        splitVcMap splitVbMap 1 (persist := false) phaseLog (some splitPreSorted)
+      let tWhole1 ← IO.monoMsNow
+      if phaseLog then
+        IO.eprintln s!"[overlap] certifyFastIO={tWhole1 - tCertStart}ms prepDur={dm - tWhole0}ms"
+      pure (nr, lt, sr, dm, certifyRes, tWhole1)
+  let _ := prepDoneMs
   let artifactMs := tWhole1 - tWhole0
-  -- Fail-closed join of §4/§5 + roleBinding + setup BEFORE printing anything!
-  let (envFull, prepared, plan?, prepDoneMs) ← match ← IO.ofExcept (← IO.wait prepTask) with
-    | .ok x => pure x
-    | .error e => return some (← finishCheckExit out fastExit (← refuse out e))
-  let tJoin ← IO.monoMsNow
-  if phaseLog then
-    IO.eprintln s!"[overlap] prepTaskDur={prepDoneMs - tWhole0}ms prepJoinWait={tJoin - tWhole1}ms"
   -- §4/§5 and role-binding passed: print buffered bindingGate lines now.
   for line in gateLines do IO.println line
   match certifyRes with
   | .ok res =>
     let tRep0 ← IO.monoMsNow
-    let plan ← match plan? with
+    let (boundRows, producerCount) ← match selRes with
       | .ok v => pure v
       | .error e => return some (← finishCheckExit out fastExit (← refuse out (targetError e)))
     if !o.cfg.silent then
-      IO.eprintln s!"{o.cfg.tag} {plan.targets.size} selected subjects, {plan.producers.size} producers, {prepared.setup.store.size} records; workers {o.cfg.workers}; 0 omitted by cap"
+      IO.eprintln s!"{o.cfg.tag} {boundRows.size} selected subjects, {producerCount} producers, {lite.storeSize} records; workers {o.cfg.workers}; 0 omitted by cap"
     let tn : TierNotice := { axioms := res.tierAxioms, main := res.tierMain }
     let now ← IO.monoMsNow
-    let report ← match wholeOnlyReport prepared plan (ArtifactAdmission.ofRun res.checked.run)
-        (some res.statement) (WholeCoverage.ofFast res)
-        (now - tRep0) artifactMs (now - tWhole0) tn o.cfg.workers with
+    let report ← match wholeOnlyReportFast lite namedRows boundRows table.bound.size inputMs
+        (ArtifactAdmission.ofRun res.checked.run) (some res.statement) (WholeCoverage.ofFast res)
+        (now - tRep0) artifactMs (now - tWhole0) tn with
       | .ok r => pure r
       | .error e => return some (← finishCheckExit out fastExit (← refuse out e))
     if phaseLog then
@@ -2078,24 +2374,33 @@ private def runOptionsOverlapped (o : Options) (bytes : ByteArray) (started : Na
     if o.hostV2 then
       if let some statement := report.hostStatement then
         let checker ← Ix.HostAdmission.V2.buildId
-        match Ix.HostAdmission.V2.frame checker envFull o.settings.limits
+        match Ix.HostAdmission.V2.frame checker splitEnv o.settings.limits
             pins statement report.tier.main with
         | .error e => return some (← finishCheckExit out fastExit (← refuse out (.artifact (toString e))))
         | .ok v2bytes =>
           unless o.stdoutJson do
             IO.println s!"[check] IXHC v2, checker build {checker}"
           v2? := some v2bytes
-    emitReport o prepared report out ((← IO.monoMsNow) - started) v2?
+    let shellCtx : Ctx .anon :=
+      { store := fun _ => none, blob := fun _ => none, roles := lite.roles, index := lite.recIndex }
+    let shellPrep : PreparedInput := {
+      parts := { env := {}, namedRows := #[], rowIdx := {}, nameRev := #[], backing := .empty }
+      setup := { store := {}, cx := shellCtx, extra := {}, ordered := #[], table }
+      pre, hints := {}, inventory := #[], anon := false, bound := true, hasTier := splitHasTier,
+      allowUserAxioms := false, pins, prepareMs := inputMs, settings := o.settings, verifiedCache := none
+    }
+    emitReport o shellPrep report out ((← IO.monoMsNow) - started) v2?
     return some (← finishCheckExit out fastExit (runExit report o.wholeRequested o.hostRequested o.cfg.allowDeclined))
   | .error hostErr =>
     let wholeErr := limitOr o.settings (Ix.Cli.KernelLimits.hostLimitOf hostErr) (.artifact (toString hostErr))
     if let .declined _ := wholeErr then return some (← finishCheckExit out fastExit (← refuse out wholeErr))
-    -- Fall back to `runPrepared` with per-record diagnostics (rebuilding full
-    -- `setup` with exact `literalEdges` for dependency-closure selection).
-    let fullSetup := Benchmarks.Kernel.CheckIxeStep.setup prepared.setup.store (envFull.blobs[·]?)
-      table pre prepared.hints.lookup
-    let preparedFull := { prepared with setup := fullSetup }
-    let runCfg := { o.cfg with persist := o.cfg.workers > 1, consumeInput := !o.hostV2, perRecord := true }
+    -- Fall back to full `prepareInput` + `runPrepared` with full names, hints, and
+    -- `literalEdges` for per-record meta-mode diagnostics (only on rejected artifacts).
+    let preparedFull ← match ← prepareInput bytes false false o.settings pins o.cfg.stackBytes
+        (workers := o.cfg.workers) (needNames := true) (persistTables := isPar) with
+      | .ok prep => pure prep
+      | .error e => return some (← finishCheckExit out fastExit (← refuse out e))
+    let runCfg := { o.cfg with persist := isPar, consumeInput := !o.hostV2, perRecord := true }
     match ← runPrepared preparedFull runCfg o.selection o.cap out with
     | .error e => return some (← finishCheckExit out fastExit (← refuse out e))
     | .ok report =>
@@ -2111,7 +2416,9 @@ def runOptions (o : Options) (started : Nat) (fastExit : Bool := false) : IO UIn
       let h ← IO.FS.Handle.mk f .write
       h.putStrLn s!"# ixck check failures\n# env: {o.path}"
       pure h
-    let bytes ← IO.FS.readBinFile o.path
+    let bytes ←
+      try readFileFastRaw o.path o.cfg.workers.toUInt32
+      catch _ => IO.FS.readBinFile o.path
     unless o.stdoutJson do
       IO.println s!"Running IxCK record check ({if o.anon then "anon" else "meta"} mode\
 {if o.allowUserAxioms then "; user axioms allowed" else ""}\
@@ -2119,7 +2426,7 @@ def runOptions (o : Options) (started : Nat) (fastExit : Bool := false) : IO UIn
     let needNames := !o.anon || o.perName?.isSome || o.perConst?.isSome
     let singleRun := o.perName?.isNone
     let canOverlap := !o.anon && o.wholeRequested && !o.cfg.allowDeclined && !o.cfg.verbose &&
-      !o.cfg.perRecord && o.failOut?.isNone && !o.allowUserAxioms && singleRun && o.cfg.workers > 1
+      !o.cfg.perRecord && o.failOut?.isNone && !o.allowUserAxioms && singleRun && o.cfg.workers > 0
     if canOverlap then
       if let some code ← runOptionsOverlapped o bytes started out fastExit then
         return code
