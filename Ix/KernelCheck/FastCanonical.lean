@@ -2765,494 +2765,2706 @@ theorem canonical_deConstant_of_matches (maxBytes maxUnivNodes : Nat)
 
 /-! ## Part 3: Untrusted Fast Unboxed Constant Decoder -/
 
+/-! ## Part 3: Certified Single-Pass Unboxed Constant Decoder -/
+
+private inductive DecRes (α : Type) where
+  | err
+  | ok (val : α) (pos : Nat)
+
+private inductive DecUnivRes where
+  | err
+  | ok (val : Univ) (pos : Nat) (rem : Nat)
+
 @[inline] private def readTag0 (bytes : ByteArray) (pos : Nat) : UInt64 × Nat :=
   let sz := bytes.size
-  if pos < sz then
-    let b := (bytes.get! pos).toNat
+  if h0 : pos < sz then
+    let b := (bytes[pos]'h0).toNat
     if b < 128 then (b.toUInt64, pos + 1)
     else if b < 192 then
-      if pos + 1 < sz then
-        ((128 + ((b - 128) <<< 8) + (bytes.get! (pos + 1)).toNat).toUInt64, pos + 2)
+      if h1 : pos + 1 < sz then
+        ((128 + ((b - 128) <<< 8) + (bytes[pos + 1]'h1).toNat).toUInt64, pos + 2)
       else (0, 0)
     else if b == 192 then
-      if pos + 3 ≤ sz then
-        ((16512 + (bytes.get! (pos + 1)).toNat + ((bytes.get! (pos + 2)).toNat <<< 8)).toUInt64, pos + 3)
+      if h2 : pos + 3 ≤ sz then
+        ((16512 + (bytes[pos + 1]'(by omega)).toNat
+          + ((bytes[pos + 2]'(by omega)).toNat <<< 8)).toUInt64, pos + 3)
       else (0, 0)
     else if b == 193 then
-      if pos + 4 ≤ sz then
-        ((82048 + (bytes.get! (pos + 1)).toNat
-          + ((bytes.get! (pos + 2)).toNat <<< 8)
-          + ((bytes.get! (pos + 3)).toNat <<< 16)).toUInt64, pos + 4)
+      if h3 : pos + 4 ≤ sz then
+        ((82048 + (bytes[pos + 1]'(by omega)).toNat
+          + ((bytes[pos + 2]'(by omega)).toNat <<< 8)
+          + ((bytes[pos + 3]'(by omega)).toNat <<< 16)).toUInt64, pos + 4)
       else (0, 0)
     else if b == 194 then
-      if pos + 5 ≤ sz then
-        ((16859264 + (bytes.get! (pos + 1)).toNat
-          + ((bytes.get! (pos + 2)).toNat <<< 8)
-          + ((bytes.get! (pos + 3)).toNat <<< 16)
-          + ((bytes.get! (pos + 4)).toNat <<< 24)).toUInt64, pos + 5)
+      if h4 : pos + 5 ≤ sz then
+        ((16859264 + (bytes[pos + 1]'(by omega)).toNat
+          + ((bytes[pos + 2]'(by omega)).toNat <<< 8)
+          + ((bytes[pos + 3]'(by omega)).toNat <<< 16)
+          + ((bytes[pos + 4]'(by omega)).toNat <<< 24)).toUInt64, pos + 5)
       else (0, 0)
     else (0, 0)
   else (0, 0)
 
 @[inline] private def readTag2 (bytes : ByteArray) (pos : Nat) : UInt8 × UInt64 × Nat :=
   let sz := bytes.size
-  if pos < sz then
-    let b := (bytes.get! pos).toNat
+  if h0 : pos < sz then
+    let b := (bytes[pos]'h0).toNat
     let flag := (b >>> 6).toUInt8
     let p := b &&& 63
     if p < 32 then (flag, p.toUInt64, pos + 1)
     else if p < 48 then
-      if pos + 1 < sz then
-        (flag, (32 + ((p - 32) <<< 8) + (bytes.get! (pos + 1)).toNat).toUInt64, pos + 2)
+      if h1 : pos + 1 < sz then
+        (flag, (32 + ((p - 32) <<< 8) + (bytes[pos + 1]'h1).toNat).toUInt64, pos + 2)
       else (0, 0, 0)
     else if p == 48 then
-      if pos + 3 ≤ sz then
-        (flag, (4128 + (bytes.get! (pos + 1)).toNat + ((bytes.get! (pos + 2)).toNat <<< 8)).toUInt64, pos + 3)
+      if h2 : pos + 3 ≤ sz then
+        (flag, (4128 + (bytes[pos + 1]'(by omega)).toNat
+          + ((bytes[pos + 2]'(by omega)).toNat <<< 8)).toUInt64, pos + 3)
       else (0, 0, 0)
     else if p == 49 then
-      if pos + 4 ≤ sz then
-        (flag, (69664 + (bytes.get! (pos + 1)).toNat
-          + ((bytes.get! (pos + 2)).toNat <<< 8)
-          + ((bytes.get! (pos + 3)).toNat <<< 16)).toUInt64, pos + 4)
+      if h3 : pos + 4 ≤ sz then
+        (flag, (69664 + (bytes[pos + 1]'(by omega)).toNat
+          + ((bytes[pos + 2]'(by omega)).toNat <<< 8)
+          + ((bytes[pos + 3]'(by omega)).toNat <<< 16)).toUInt64, pos + 4)
       else (0, 0, 0)
     else if p == 50 then
-      if pos + 5 ≤ sz then
-        (flag, (16846880 + (bytes.get! (pos + 1)).toNat
-          + ((bytes.get! (pos + 2)).toNat <<< 8)
-          + ((bytes.get! (pos + 3)).toNat <<< 16)
-          + ((bytes.get! (pos + 4)).toNat <<< 24)).toUInt64, pos + 5)
+      if h4 : pos + 5 ≤ sz then
+        (flag, (16846880 + (bytes[pos + 1]'(by omega)).toNat
+          + ((bytes[pos + 2]'(by omega)).toNat <<< 8)
+          + ((bytes[pos + 3]'(by omega)).toNat <<< 16)
+          + ((bytes[pos + 4]'(by omega)).toNat <<< 24)).toUInt64, pos + 5)
       else (0, 0, 0)
     else (0, 0, 0)
   else (0, 0, 0)
 
 @[inline] private def readTag4 (bytes : ByteArray) (pos : Nat) : UInt8 × UInt64 × Nat :=
   let sz := bytes.size
-  if pos < sz then
-    let b := (bytes.get! pos).toNat
+  if h0 : pos < sz then
+    let b := (bytes[pos]'h0).toNat
     let flag := (b >>> 4).toUInt8
     let p := b &&& 15
     if p < 8 then (flag, p.toUInt64, pos + 1)
     else if p < 12 then
-      if pos + 1 < sz then
-        (flag, (8 + ((p - 8) <<< 8) + (bytes.get! (pos + 1)).toNat).toUInt64, pos + 2)
+      if h1 : pos + 1 < sz then
+        (flag, (8 + ((p - 8) <<< 8) + (bytes[pos + 1]'h1).toNat).toUInt64, pos + 2)
       else (0, 0, 0)
     else if p == 12 then
-      if pos + 3 ≤ sz then
-        (flag, (1032 + (bytes.get! (pos + 1)).toNat + ((bytes.get! (pos + 2)).toNat <<< 8)).toUInt64, pos + 3)
+      if h2 : pos + 3 ≤ sz then
+        (flag, (1032 + (bytes[pos + 1]'(by omega)).toNat
+          + ((bytes[pos + 2]'(by omega)).toNat <<< 8)).toUInt64, pos + 3)
       else (0, 0, 0)
     else if p == 13 then
-      if pos + 4 ≤ sz then
-        (flag, (66568 + (bytes.get! (pos + 1)).toNat
-          + ((bytes.get! (pos + 2)).toNat <<< 8)
-          + ((bytes.get! (pos + 3)).toNat <<< 16)).toUInt64, pos + 4)
+      if h3 : pos + 4 ≤ sz then
+        (flag, (66568 + (bytes[pos + 1]'(by omega)).toNat
+          + ((bytes[pos + 2]'(by omega)).toNat <<< 8)
+          + ((bytes[pos + 3]'(by omega)).toNat <<< 16)).toUInt64, pos + 4)
       else (0, 0, 0)
     else if p == 14 then
-      if pos + 5 ≤ sz then
-        (flag, (16843784 + (bytes.get! (pos + 1)).toNat
-          + ((bytes.get! (pos + 2)).toNat <<< 8)
-          + ((bytes.get! (pos + 3)).toNat <<< 16)
-          + ((bytes.get! (pos + 4)).toNat <<< 24)).toUInt64, pos + 5)
+      if h4 : pos + 5 ≤ sz then
+        (flag, (16843784 + (bytes[pos + 1]'(by omega)).toNat
+          + ((bytes[pos + 2]'(by omega)).toNat <<< 8)
+          + ((bytes[pos + 3]'(by omega)).toNat <<< 16)
+          + ((bytes[pos + 4]'(by omega)).toNat <<< 24)).toUInt64, pos + 5)
       else (0, 0, 0)
     else (0, 0, 0)
   else (0, 0, 0)
 
-private def decodeTag0Array (bytes : ByteArray) (pos count : Nat) : Option (Array UInt64 × Nat) := Id.run do
-  if bytes.size - pos < count then return none
-  let mut out := Array.emptyWithCapacity count
-  let mut cur := pos
-  for _ in [0:count] do
-    let (v, cur') := readTag0 bytes cur
-    if cur' == 0 then return none
-    out := out.push v
-    cur := cur'
-  return some (out, cur)
+@[specialize] private def decodeArrayLoop {α : Type} (dec : ByteArray → Nat → DecRes α)
+    (bytes : ByteArray) (pos : Nat) : Nat → Array α → DecRes (Array α)
+  | 0, acc => .ok acc pos
+  | k + 1, acc =>
+    match dec bytes pos with
+    | .err => .err
+    | .ok a pos1 => decodeArrayLoop dec bytes pos1 k (acc.push a)
 
-private def decodeUnivFast (bytes : ByteArray) (pos budget : Nat) : Nat → Option (Univ × Nat × Nat)
-  | 0 => none
+@[inline] private def decodeTag0Elem (bytes : ByteArray) (pos : Nat) : DecRes UInt64 :=
+  let (v, c) := readTag0 bytes pos
+  if c == 0 then .err else .ok v c
+
+@[inline] private def decodeTag0Array (bytes : ByteArray) (pos count : Nat) : DecRes (Array UInt64) :=
+  if count == 0 then .ok #[] pos
+  else if bytes.size - pos < count then .err
+  else decodeArrayLoop decodeTag0Elem bytes pos count (Array.emptyWithCapacity count)
+
+@[inline] private def decodeAddrElem (bytes : ByteArray) (pos : Nat) : DecRes Address :=
+  if pos + 64 ≤ bytes.size then
+    .ok ⟨bytes.extract pos (pos + 64)⟩ (pos + 64)
+  else .err
+
+private def decodeUnivFast (bytes : ByteArray) (pos budget : Nat) : Nat → DecUnivRes
+  | 0 => .err
   | fuel + 1 =>
     let (flag, val, cur) := readTag2 bytes pos
-    if cur == 0 then none
+    if cur == 0 then .err
     else match flag with
     | 0 =>
       if val == 0 then
-        if budget == 0 then none else some (.zero, cur, budget - 1)
+        if budget == 0 then .err else .ok .zero cur (budget - 1)
       else
         let n := val.toNat
-        if n ≥ budget then none
+        if n ≥ budget then .err
         else match decodeUnivFast bytes cur (budget - n) fuel with
-        | none => none
-        | some (base, cur', rem) => some (base.addSucc n, cur', rem)
+        | .err => .err
+        | .ok base cur' rem =>
+          match base with
+          | .succ _ => .err
+          | _ => .ok (base.addSucc n) cur' rem
     | 1 =>
-      if budget == 0 then none
+      if val != 0 || budget == 0 then .err
       else match decodeUnivFast bytes cur (budget - 1) fuel with
-      | none => none
-      | some (a, c1, b1) =>
+      | .err => .err
+      | .ok a c1 b1 =>
         match decodeUnivFast bytes c1 b1 fuel with
-        | none => none
-        | some (b, c2, b2) => some (.max a b, c2, b2)
+        | .err => .err
+        | .ok b c2 b2 => .ok (.max a b) c2 b2
     | 2 =>
-      if budget == 0 then none
+      if val != 0 || budget == 0 then .err
       else match decodeUnivFast bytes cur (budget - 1) fuel with
-      | none => none
-      | some (a, c1, b1) =>
+      | .err => .err
+      | .ok a c1 b1 =>
         match decodeUnivFast bytes c1 b1 fuel with
-        | none => none
-        | some (b, c2, b2) => some (.imax a b, c2, b2)
+        | .err => .err
+        | .ok b c2 b2 => .ok (.imax a b) c2 b2
     | 3 =>
-      if budget == 0 then none else some (.var val, cur, budget - 1)
-    | _ => none
+      if budget == 0 then .err else .ok (.var val) cur (budget - 1)
+    | _ => .err
 
-private def decodeExprFast (bytes : ByteArray) (pos : Nat) : Nat → Option (Expr × Nat)
-  | 0 => none
+mutual
+
+private def decodeExprFast (bytes : ByteArray) (pos : Nat) : Nat → DecRes Expr
+  | 0 => .err
   | fuel + 1 =>
     let (flag, val, cur) := readTag4 bytes pos
-    if cur == 0 then none
+    if cur == 0 then .err
     else match flag with
-    | 0x0 => some (.sort val, cur)
-    | 0x1 => some (.var val, cur)
+    | 0x0 => .ok (.sort val) cur
+    | 0x1 => .ok (.var val) cur
     | 0x2 =>
       let (refIdx, c1) := readTag0 bytes cur
-      if c1 == 0 then none
+      if c1 == 0 then .err
+      else if val == 0 then .ok (.ref refIdx #[]) c1
       else match decodeTag0Array bytes c1 val.toNat with
-      | none => none
-      | some (univs, c2) => some (.ref refIdx univs, c2)
+      | .err => .err
+      | .ok univs c2 => .ok (.ref refIdx univs) c2
     | 0x3 =>
       let (recIdx, c1) := readTag0 bytes cur
-      if c1 == 0 then none
+      if c1 == 0 then .err
+      else if val == 0 then .ok (.recur recIdx #[]) c1
       else match decodeTag0Array bytes c1 val.toNat with
-      | none => none
-      | some (univs, c2) => some (.recur recIdx univs, c2)
+      | .err => .err
+      | .ok univs c2 => .ok (.recur recIdx univs) c2
     | 0x4 =>
       let (typeRefIdx, c1) := readTag0 bytes cur
-      if c1 == 0 then none
+      if c1 == 0 then .err
       else match decodeExprFast bytes c1 fuel with
-      | none => none
-      | some (e, c2) => some (.prj typeRefIdx val e, c2)
-    | 0x5 => some (.str val, cur)
-    | 0x6 => some (.nat val, cur)
+      | .err => .err
+      | .ok e c2 => .ok (.prj typeRefIdx val e) c2
+    | 0x5 => .ok (.str val) cur
+    | 0x6 => .ok (.nat val) cur
     | 0x7 =>
       let n := val.toNat
-      if n == 0 || bytes.size - cur < n + 1 then none
+      if n == 0 || bytes.size - cur < n + 1 then .err
       else match decodeExprFast bytes cur fuel with
-      | none => none
-      | some (base, c0) =>
+      | .err => .err
+      | .ok base c0 =>
         match base with
-        | .app .. => none
-        | _ => Id.run do
-          let mut acc := base
-          let mut c := c0
-          for _ in [0:n] do
-            match decodeExprFast bytes c fuel with
-            | none => return none
-            | some (arg, c') => acc := .app acc arg; c := c'
-          return some (acc, c)
+        | .app .. => .err
+        | _ => decodeAppArgsLoop bytes c0 fuel n base
     | 0x8 =>
       let n := val.toNat
-      if n == 0 || bytes.size - cur < n + 1 then none
-      else Id.run do
-        let mut binders := Array.emptyWithCapacity n
-        let mut c := cur
-        for _ in [0:n] do
-          match decodeExprFast bytes c fuel with
-          | none => return none
-          | some (ty, c') => binders := binders.push ty; c := c'
-        match decodeExprFast bytes c fuel with
-        | none => return none
-        | some (body, cEnd) =>
-          match body with
-          | .lam .. => return none
-          | _ =>
-            let mut acc := body
-            for k in [0:n] do
-              acc := .lam binders[n - 1 - k]! acc
-            return some (acc, cEnd)
+      if n == 0 || n > 4096 || bytes.size - cur < n + 1 then .err
+      else match decodeExprFast bytes cur fuel with
+      | .err => .err
+      | .ok ty c1 =>
+        match decodeLamSpine bytes c1 fuel (n - 1) with
+        | .err => .err
+        | .ok body c2 => .ok (.lam ty body) c2
     | 0x9 =>
       let n := val.toNat
-      if n == 0 || bytes.size - cur < n + 1 then none
-      else Id.run do
-        let mut binders := Array.emptyWithCapacity n
-        let mut c := cur
-        for _ in [0:n] do
-          match decodeExprFast bytes c fuel with
-          | none => return none
-          | some (ty, c') => binders := binders.push ty; c := c'
-        match decodeExprFast bytes c fuel with
-        | none => return none
-        | some (body, cEnd) =>
-          match body with
-          | .all .. => return none
-          | _ =>
-            let mut acc := body
-            for k in [0:n] do
-              acc := .all binders[n - 1 - k]! acc
-            return some (acc, cEnd)
+      if n == 0 || n > 4096 || bytes.size - cur < n + 1 then .err
+      else match decodeExprFast bytes cur fuel with
+      | .err => .err
+      | .ok ty c1 =>
+        match decodeAllSpine bytes c1 fuel (n - 1) with
+        | .err => .err
+        | .ok body c2 => .ok (.all ty body) c2
     | 0xA =>
       match LetMode.ofHeader? val with
-      | none => none
+      | none => .err
       | some (nonDep, mode) =>
         match decodeExprFast bytes cur fuel with
-        | none => none
-        | some (ty, c1) =>
+        | .err => .err
+        | .ok ty c1 =>
           match decodeExprFast bytes c1 fuel with
-          | none => none
-          | some (v, c2) =>
+          | .err => .err
+          | .ok v c2 =>
             match decodeExprFast bytes c2 fuel with
-            | none => none
-            | some (b, c3) => some (.letE nonDep mode ty v b, c3)
-    | 0xB => some (.share val, cur)
-    | _ => none
+            | .err => .err
+            | .ok b c3 => .ok (.letE nonDep mode ty v b) c3
+    | 0xB => .ok (.share val) cur
+    | _ => .err
+termination_by fuel => (fuel, 0)
 
-private def decodeDefinitionFast (bytes : ByteArray) (pos : Nat) : Option (Definition × Nat) := do
-  if pos ≥ bytes.size then none
-  let flags := bytes.get! pos
-  if (flags >>> 2) &&& 3 > 2 || (flags &&& 3) > 2 then none
-  let hi := flags >>> 4
-  let (ext, c1) ←
-    if hi &&& 8 == 8 then
-      if pos + 1 ≥ bytes.size then none else some (bytes.get! (pos + 1), pos + 2)
-    else some (0, pos + 1)
-  let asserts ← DefAsserts.ofCodes? hi ext
-  let (kind, safety) := unpackDefKindSafety (flags &&& 15)
-  let (lvls, c2) := readTag0 bytes c1
-  if c2 == 0 then none
-  let (typ, c3) ← decodeExprFast bytes c2 (bytes.size - c2 + 1)
-  let (value, c4) ← decodeExprFast bytes c3 (bytes.size - c3 + 1)
-  some (⟨kind, safety, asserts, lvls, typ, value⟩, c4)
+private def decodeAppArgsLoop (bytes : ByteArray) (pos fuel : Nat) : Nat → Expr → DecRes Expr
+  | 0, acc => .ok acc pos
+  | k + 1, acc =>
+    match decodeExprFast bytes pos fuel with
+    | .err => .err
+    | .ok arg c1 => decodeAppArgsLoop bytes c1 fuel k (.app acc arg)
+termination_by k => (fuel, k + 1)
 
-private def decodeRecursorFast (bytes : ByteArray) (pos : Nat) : Option (Recursor × Nat) := do
-  if pos ≥ bytes.size then none
-  let flags := bytes.get! pos
-  if flags > 3 then none
-  let k := (flags &&& 1) != 0
-  let isUnsafe := (flags &&& 2) != 0
-  let (lvls, c1) := readTag0 bytes (pos + 1)
-  if c1 == 0 then none
-  let (params, c2) := readTag0 bytes c1
-  if c2 == 0 then none
-  let (indices, c3) := readTag0 bytes c2
-  if c3 == 0 then none
-  let (motives, c4) := readTag0 bytes c3
-  if c4 == 0 then none
-  let (minors, c5) := readTag0 bytes c4
-  if c5 == 0 then none
-  let (typ, c6) ← decodeExprFast bytes c5 (bytes.size - c5 + 1)
-  let (numRules64, c7) := readTag0 bytes c6
-  if c7 == 0 then none
-  let numRules := numRules64.toNat
-  if bytes.size - c7 < numRules * 2 then none
-  let mut rules := Array.emptyWithCapacity numRules
-  let mut cur := c7
-  for _ in [0:numRules] do
-    let (fields, cr1) := readTag0 bytes cur
-    if cr1 == 0 then none
-    let (rhs, cr2) ← decodeExprFast bytes cr1 (bytes.size - cr1 + 1)
-    rules := rules.push ⟨fields, rhs⟩
-    cur := cr2
-  some (⟨k, isUnsafe, lvls, params, indices, motives, minors, typ, rules⟩, cur)
+private def decodeLamSpine (bytes : ByteArray) (pos fuel : Nat) : Nat → DecRes Expr
+  | 0 =>
+    match decodeExprFast bytes pos fuel with
+    | .err => .err
+    | .ok body cEnd =>
+      match body with
+      | .lam .. => .err
+      | _ => .ok body cEnd
+  | k + 1 =>
+    match decodeExprFast bytes pos fuel with
+    | .err => .err
+    | .ok ty c1 =>
+      match decodeLamSpine bytes c1 fuel k with
+      | .err => .err
+      | .ok body c2 => .ok (.lam ty body) c2
+termination_by k => (fuel, k + 1)
 
-private def decodeAxiomFast (bytes : ByteArray) (pos : Nat) : Option (Axiom × Nat) := do
-  if pos ≥ bytes.size then none
-  let b := bytes.get! pos
-  if b > 1 then none
-  let (lvls, c1) := readTag0 bytes (pos + 1)
-  if c1 == 0 then none
-  let (typ, c2) ← decodeExprFast bytes c1 (bytes.size - c1 + 1)
-  some (⟨b == 1, lvls, typ⟩, c2)
+private def decodeAllSpine (bytes : ByteArray) (pos fuel : Nat) : Nat → DecRes Expr
+  | 0 =>
+    match decodeExprFast bytes pos fuel with
+    | .err => .err
+    | .ok body cEnd =>
+      match body with
+      | .all .. => .err
+      | _ => .ok body cEnd
+  | k + 1 =>
+    match decodeExprFast bytes pos fuel with
+    | .err => .err
+    | .ok ty c1 =>
+      match decodeAllSpine bytes c1 fuel k with
+      | .err => .err
+      | .ok body c2 => .ok (.all ty body) c2
+termination_by k => (fuel, k + 1)
 
-private def decodeQuotientFast (bytes : ByteArray) (pos : Nat) : Option (Quotient × Nat) := do
-  if pos ≥ bytes.size then none
-  let k : Ix.QuotKind ← match bytes.get! pos with
-    | 0 => some .type | 1 => some .ctor | 2 => some .lift | 3 => some .ind | _ => none
-  let (lvls, c1) := readTag0 bytes (pos + 1)
-  if c1 == 0 then none
-  let (typ, c2) ← decodeExprFast bytes c1 (bytes.size - c1 + 1)
-  some (⟨k, lvls, typ⟩, c2)
+end
 
-private def decodeConstructorFast (bytes : ByteArray) (pos : Nat) : Option (Constructor × Nat) := do
-  if pos ≥ bytes.size then none
-  let flags := bytes.get! pos
-  if flags > 3 then none
-  let isUnsafe := (flags &&& 1) == 1
-  let (lvls, c1) := readTag0 bytes (pos + 1)
-  if c1 == 0 then none
-  let (cidx, c2) := readTag0 bytes c1
-  if c2 == 0 then none
-  let (params, c3) := readTag0 bytes c2
-  if c3 == 0 then none
-  let (fields, c4) := readTag0 bytes c3
-  if c4 == 0 then none
-  let (fieldModes, c5) ←
-    if (flags &&& 2) == 2 then do
-      let n := fields.toNat
-      if bytes.size - c4 < n then none
-      let mut ms := Array.emptyWithCapacity n
-      for j in [0:n] do
-        let m ← FieldMode.ofCode? (bytes.get! (c4 + j))
-        ms := ms.push m
-      let fm ← FieldModes.listed? (n := fields.toNat) ms
-      some (fm, c4 + n)
+@[inline] private def decodeExprElem (bytes : ByteArray) (pos : Nat) : DecRes Expr :=
+  decodeExprFast bytes pos (bytes.size - pos + 1)
+
+private def decodeDefinitionFast (bytes : ByteArray) (pos : Nat) : DecRes Definition :=
+  if h0 : pos < bytes.size then
+    let flags := bytes[pos]'h0
+    if (flags >>> 2) &&& 3 > 2 || (flags &&& 3) > 2 then .err
     else
-      some (.inherited, c4)
-  let (typ, c6) ← decodeExprFast bytes c5 (bytes.size - c5 + 1)
-  some (⟨isUnsafe, lvls, cidx, params, fields, fieldModes, typ⟩, c6)
+      let hi := flags >>> 4
+      if hi &&& 8 == 8 then
+        if h1 : pos + 1 < bytes.size then
+          let ext := bytes[pos + 1]'h1
+          match DefAsserts.ofCodes? hi ext with
+          | none => .err
+          | some asserts =>
+            let (kind, safety) := unpackDefKindSafety (flags &&& 15)
+            let (lvls, c2) := readTag0 bytes (pos + 2)
+            if c2 == 0 then .err
+            else match decodeExprElem bytes c2 with
+            | .err => .err
+            | .ok typ c3 =>
+              match decodeExprElem bytes c3 with
+              | .err => .err
+              | .ok value c4 => .ok ⟨kind, safety, asserts, lvls, typ, value⟩ c4
+        else .err
+      else
+        match DefAsserts.ofCodes? hi 0 with
+        | none => .err
+        | some asserts =>
+          let (kind, safety) := unpackDefKindSafety (flags &&& 15)
+          let (lvls, c2) := readTag0 bytes (pos + 1)
+          if c2 == 0 then .err
+          else match decodeExprElem bytes c2 with
+          | .err => .err
+          | .ok typ c3 =>
+            match decodeExprElem bytes c3 with
+            | .err => .err
+            | .ok value c4 => .ok ⟨kind, safety, asserts, lvls, typ, value⟩ c4
+  else .err
 
-private def decodeInductiveFast (bytes : ByteArray) (pos : Nat) : Option (Inductive × Nat) := do
-  if pos ≥ bytes.size then none
-  let b := bytes.get! pos
-  if b > 1 then none
-  let (lvls, c1) := readTag0 bytes (pos + 1)
-  if c1 == 0 then none
-  let (params, c2) := readTag0 bytes c1
-  if c2 == 0 then none
-  let (indices, c3) := readTag0 bytes c2
-  if c3 == 0 then none
-  let (typ, c4) ← decodeExprFast bytes c3 (bytes.size - c3 + 1)
-  let (numCtors64, c5) := readTag0 bytes c4
-  if c5 == 0 then none
-  let numCtors := numCtors64.toNat
-  if bytes.size - c5 < numCtors * 6 then none
-  let mut ctors := Array.emptyWithCapacity numCtors
-  let mut cur := c5
-  for _ in [0:numCtors] do
-    let (ctor, cur') ← decodeConstructorFast bytes cur
-    ctors := ctors.push ctor
-    cur := cur'
-  some (⟨b == 1, lvls, params, indices, typ, ctors⟩, cur)
+private def decodeRecRuleElem (bytes : ByteArray) (pos : Nat) : DecRes RecursorRule :=
+  let (fields, cr1) := readTag0 bytes pos
+  if cr1 == 0 then .err
+  else match decodeExprElem bytes cr1 with
+  | .err => .err
+  | .ok rhs cr2 => .ok ⟨fields, rhs⟩ cr2
 
-private def decodeConstantInfoFast (bytes : ByteArray) (pos : Nat) : Option (ConstantInfo × Nat) := do
+private def decodeRecursorFast (bytes : ByteArray) (pos : Nat) : DecRes Recursor :=
+  if h0 : pos < bytes.size then
+    let flags := bytes[pos]'h0
+    if flags > 3 then .err
+    else
+      let k := (flags &&& 1) != 0
+      let isUnsafe := (flags &&& 2) != 0
+      let (lvls, c1) := readTag0 bytes (pos + 1)
+      if c1 == 0 then .err
+      else
+        let (params, c2) := readTag0 bytes c1
+        if c2 == 0 then .err
+        else
+          let (indices, c3) := readTag0 bytes c2
+          if c3 == 0 then .err
+          else
+            let (motives, c4) := readTag0 bytes c3
+            if c4 == 0 then .err
+            else
+              let (minors, c5) := readTag0 bytes c4
+              if c5 == 0 then .err
+              else match decodeExprElem bytes c5 with
+              | .err => .err
+              | .ok typ c6 =>
+                let (numRules64, c7) := readTag0 bytes c6
+                if c7 == 0 then .err
+                else
+                  let numRules := numRules64.toNat
+                  if bytes.size - c7 < numRules * 2 then .err
+                  else
+                    let init := if numRules == 0 then #[] else Array.emptyWithCapacity numRules
+                    match decodeArrayLoop decodeRecRuleElem bytes c7 numRules init with
+                    | .err => .err
+                    | .ok rules cur => .ok ⟨k, isUnsafe, lvls, params, indices, motives, minors, typ, rules⟩ cur
+  else .err
+
+private def decodeAxiomFast (bytes : ByteArray) (pos : Nat) : DecRes Axiom :=
+  if h0 : pos < bytes.size then
+    let b := bytes[pos]'h0
+    if b > 1 then .err
+    else
+      let (lvls, c1) := readTag0 bytes (pos + 1)
+      if c1 == 0 then .err
+      else match decodeExprElem bytes c1 with
+      | .err => .err
+      | .ok typ c2 => .ok ⟨b == 1, lvls, typ⟩ c2
+  else .err
+
+private def decodeQuotientFast (bytes : ByteArray) (pos : Nat) : DecRes Quotient :=
+  if h0 : pos < bytes.size then
+    let b := bytes[pos]'h0
+    let kOpt : Option Ix.QuotKind := match b with
+      | 0 => some .type | 1 => some .ctor | 2 => some .lift | 3 => some .ind | _ => none
+    match kOpt with
+    | none => .err
+    | some k =>
+      let (lvls, c1) := readTag0 bytes (pos + 1)
+      if c1 == 0 then .err
+      else match decodeExprElem bytes c1 with
+      | .err => .err
+      | .ok typ c2 => .ok ⟨k, lvls, typ⟩ c2
+  else .err
+
+private def decodeFieldModeElem (bytes : ByteArray) (pos : Nat) : DecRes FieldMode :=
+  if h0 : pos < bytes.size then
+    match FieldMode.ofCode? (bytes[pos]'h0) with
+    | some m => .ok m (pos + 1)
+    | none => .err
+  else .err
+
+private def decodeConstructorFast (bytes : ByteArray) (pos : Nat) : DecRes Constructor :=
+  if h0 : pos < bytes.size then
+    let flags := bytes[pos]'h0
+    if flags > 3 then .err
+    else
+      let isUnsafe := (flags &&& 1) == 1
+      let (lvls, c1) := readTag0 bytes (pos + 1)
+      if c1 == 0 then .err
+      else
+        let (cidx, c2) := readTag0 bytes c1
+        if c2 == 0 then .err
+        else
+          let (params, c3) := readTag0 bytes c2
+          if c3 == 0 then .err
+          else
+            let (fields, c4) := readTag0 bytes c3
+            if c4 == 0 then .err
+            else if (flags &&& 2) == 2 then
+              let n := fields.toNat
+              if bytes.size - c4 < n then .err
+              else match decodeArrayLoop decodeFieldModeElem bytes c4 n (Array.emptyWithCapacity n) with
+              | .err => .err
+              | .ok ms c5 =>
+                match FieldModes.listed? (n := fields.toNat) ms with
+                | none => .err
+                | some fm =>
+                  match decodeExprElem bytes c5 with
+                  | .err => .err
+                  | .ok typ c6 => .ok ⟨isUnsafe, lvls, cidx, params, fields, fm, typ⟩ c6
+            else
+              match decodeExprElem bytes c4 with
+              | .err => .err
+              | .ok typ c6 => .ok ⟨isUnsafe, lvls, cidx, params, fields, .inherited, typ⟩ c6
+  else .err
+
+private def decodeInductiveFast (bytes : ByteArray) (pos : Nat) : DecRes Inductive :=
+  if h0 : pos < bytes.size then
+    let b := bytes[pos]'h0
+    if b > 1 then .err
+    else
+      let (lvls, c1) := readTag0 bytes (pos + 1)
+      if c1 == 0 then .err
+      else
+        let (params, c2) := readTag0 bytes c1
+        if c2 == 0 then .err
+        else
+          let (indices, c3) := readTag0 bytes c2
+          if c3 == 0 then .err
+          else match decodeExprElem bytes c3 with
+          | .err => .err
+          | .ok typ c4 =>
+            let (numCtors64, c5) := readTag0 bytes c4
+            if c5 == 0 then .err
+            else
+              let numCtors := numCtors64.toNat
+              if bytes.size - c5 < numCtors * 6 then .err
+              else
+                let init := if numCtors == 0 then #[] else Array.emptyWithCapacity numCtors
+                match decodeArrayLoop decodeConstructorFast bytes c5 numCtors init with
+                | .err => .err
+                | .ok ctors cur => .ok ⟨b == 1, lvls, params, indices, typ, ctors⟩ cur
+  else .err
+
+private def decodeMutConstElem (bytes : ByteArray) (pos : Nat) : DecRes MutConst :=
+  if h0 : pos < bytes.size then
+    match bytes[pos]'h0 with
+    | 0 => match decodeDefinitionFast bytes (pos + 1) with | .err => .err | .ok d c => .ok (.defn d) c
+    | 1 => match decodeInductiveFast bytes (pos + 1) with | .err => .err | .ok i c => .ok (.indc i) c
+    | 2 => match decodeRecursorFast bytes (pos + 1) with | .err => .err | .ok r c => .ok (.recr r) c
+    | _ => .err
+  else .err
+
+private def decodeConstantInfoFast (bytes : ByteArray) (pos : Nat) : DecRes ConstantInfo :=
   let (flag, val, cur) := readTag4 bytes pos
-  if cur == 0 then none
-  if flag == Constant.FLAG_MUTS then do
+  if cur == 0 then .err
+  else if flag == Constant.FLAG_MUTS then
     let n := val.toNat
-    if bytes.size - cur < n then none
-    let mut ms := Array.emptyWithCapacity n
-    let mut c := cur
-    for _ in [0:n] do
-      if c ≥ bytes.size then none
-      let tag := bytes.get! c
-      c := c + 1
-      match tag with
-      | 0 => let (d, c') ← decodeDefinitionFast bytes c; ms := ms.push (.defn d); c := c'
-      | 1 => let (i, c') ← decodeInductiveFast bytes c; ms := ms.push (.indc i); c := c'
-      | 2 => let (r, c') ← decodeRecursorFast bytes c; ms := ms.push (.recr r); c := c'
-      | _ => none
-    some (.muts ms, c)
+    if bytes.size - cur < n then .err
+    else
+      let init := if n == 0 then #[] else Array.emptyWithCapacity n
+      match decodeArrayLoop decodeMutConstElem bytes cur n init with
+      | .err => .err
+      | .ok ms c => .ok (.muts ms) c
   else if flag == Constant.FLAG then
     match val with
-    | 0 => let (d, c) ← decodeDefinitionFast bytes cur; some (.defn d, c)
-    | 1 => let (r, c) ← decodeRecursorFast bytes cur; some (.recr r, c)
-    | 2 => let (a, c) ← decodeAxiomFast bytes cur; some (.axio a, c)
-    | 3 => let (q, c) ← decodeQuotientFast bytes cur; some (.quot q, c)
+    | 0 => match decodeDefinitionFast bytes cur with | .err => .err | .ok d c => .ok (.defn d) c
+    | 1 => match decodeRecursorFast bytes cur with | .err => .err | .ok r c => .ok (.recr r) c
+    | 2 => match decodeAxiomFast bytes cur with | .err => .err | .ok a c => .ok (.axio a) c
+    | 3 => match decodeQuotientFast bytes cur with | .err => .err | .ok q c => .ok (.quot q) c
     | 4 =>
       let (idx, c1) := readTag0 bytes cur
-      if c1 == 0 then none
-      let (cidx, c2) := readTag0 bytes c1
-      if c2 == 0 || bytes.size - c2 < 64 then none
-      some (.cPrj ⟨idx, cidx, ⟨bytes.extract c2 (c2 + 64)⟩⟩, c2 + 64)
+      if c1 == 0 then .err
+      else
+        let (cidx, c2) := readTag0 bytes c1
+        if c2 == 0 then .err
+        else match decodeAddrElem bytes c2 with
+        | .err => .err
+        | .ok addr c3 => .ok (.cPrj ⟨idx, cidx, addr⟩) c3
     | 5 =>
       let (idx, c1) := readTag0 bytes cur
-      if c1 == 0 || bytes.size - c1 < 64 then none
-      some (.rPrj ⟨idx, ⟨bytes.extract c1 (c1 + 64)⟩⟩, c1 + 64)
+      if c1 == 0 then .err
+      else match decodeAddrElem bytes c1 with
+      | .err => .err
+      | .ok addr c2 => .ok (.rPrj ⟨idx, addr⟩) c2
     | 6 =>
       let (idx, c1) := readTag0 bytes cur
-      if c1 == 0 || bytes.size - c1 < 64 then none
-      some (.iPrj ⟨idx, ⟨bytes.extract c1 (c1 + 64)⟩⟩, c1 + 64)
+      if c1 == 0 then .err
+      else match decodeAddrElem bytes c1 with
+      | .err => .err
+      | .ok addr c2 => .ok (.iPrj ⟨idx, addr⟩) c2
     | 7 =>
       let (idx, c1) := readTag0 bytes cur
-      if c1 == 0 || bytes.size - c1 < 64 then none
-      some (.dPrj ⟨idx, ⟨bytes.extract c1 (c1 + 64)⟩⟩, c1 + 64)
-    | _ => none
-  else none
+      if c1 == 0 then .err
+      else match decodeAddrElem bytes c1 with
+      | .err => .err
+      | .ok addr c2 => .ok (.dPrj ⟨idx, addr⟩) c2
+    | _ => .err
+  else .err
 
-private def decodeBindersFast (bytes : ByteArray) (pos : Nat) : Option (Array BinderBlock × Nat) := do
-  let (nBlocks64, c0) := readTag0 bytes pos
-  if c0 == 0 then none
-  let nBlocks := nBlocks64.toNat
-  if bytes.size - c0 < nBlocks * 4 then none
-  let mut blocks := Array.emptyWithCapacity nBlocks
-  let mut cur := c0
-  for _ in [0:nBlocks] do
-    if cur ≥ bytes.size then none
-    let shB := bytes.get! cur
-    if shB > 1 then none
-    let (idx, c1) := readTag0 bytes (cur + 1)
-    if c1 == 0 then none
-    let (variant, c2) := readTag0 bytes c1
-    if c2 == 0 then none
-    let (nNodes64, c3) := readTag0 bytes c2
-    if c3 == 0 then none
-    let nNodes := nNodes64.toNat
-    if bytes.size - c3 < nNodes then none
-    let mut nodes := Array.emptyWithCapacity nNodes
-    let mut nc := c3
-    for _ in [0:nNodes] do
-      if nc ≥ bytes.size then none
-      let nb := bytes.get! nc
-      nc := nc + 1
-      if nb == 3 then
-        let (v, nc') := readTag0 bytes nc
-        if nc' == 0 then none
-        nodes := nodes.push (.share v)
-        nc := nc'
+private def decodeBinderNodeElem (bytes : ByteArray) (pos : Nat) : DecRes BinderNode :=
+  if h0 : pos < bytes.size then
+    let nb := bytes[pos]'h0
+    let nc := pos + 1
+    if nb == 3 then
+      let (v, nc') := readTag0 bytes nc
+      if nc' == 0 then .err else .ok (.share v) nc'
+    else match AllMode.ofCode? (nb >>> 3) with
+    | none => .err
+    | some mode =>
+      match nb &&& 7 with
+      | 0 => .ok (.never mode) nc
+      | 1 => .ok (.zero mode) nc
+      | 2 =>
+        let (pCnt, nc1) := readTag0 bytes nc
+        if nc1 == 0 then .err
+        else match decodeTag0Array bytes nc1 pCnt.toNat with
+        | .err => .err
+        | .ok ps nc2 => .ok (.ifAllZero ps mode) nc2
+      | 4 => .ok (.undecided mode) nc
+      | _ => .err
+  else .err
+
+private def decodeBinderBlockElem (bytes : ByteArray) (pos : Nat) : DecRes BinderBlock :=
+  if h0 : pos < bytes.size then
+    let shB := bytes[pos]'h0
+    if shB > 1 then .err
+    else
+      let (idx, c1) := readTag0 bytes (pos + 1)
+      if c1 == 0 then .err
       else
-        let mode ← AllMode.ofCode? (nb >>> 3)
-        match nb &&& 7 with
-        | 0 => nodes := nodes.push (.never mode)
-        | 1 => nodes := nodes.push (.zero mode)
-        | 2 =>
-          let (pCnt, nc1) := readTag0 bytes nc
-          if nc1 == 0 then none
-          let (ps, nc2) ← decodeTag0Array bytes nc1 pCnt.toNat
-          nodes := nodes.push (.ifAllZero ps mode)
-          nc := nc2
-        | 4 => nodes := nodes.push (.undecided mode)
-        | _ => none
-    blocks := blocks.push ⟨shB == 1, idx, variant, nodes⟩
-    cur := nc
-  some (blocks, cur)
+        let (variant, c2) := readTag0 bytes c1
+        if c2 == 0 then .err
+        else
+          let (nNodes64, c3) := readTag0 bytes c2
+          if c3 == 0 then .err
+          else
+            let nNodes := nNodes64.toNat
+            if bytes.size - c3 < nNodes then .err
+            else
+              let init := if nNodes == 0 then #[] else Array.emptyWithCapacity nNodes
+              match decodeArrayLoop decodeBinderNodeElem bytes c3 nNodes init with
+              | .err => .err
+              | .ok nodes nc => .ok ⟨shB == 1, idx, variant, nodes⟩ nc
+  else .err
 
-private def decodeConstantFast (maxUnivNodes : Nat) (bytes : ByteArray) : Option Constant := do
-  let (info, c1) ← decodeConstantInfoFast bytes 0
-  let (nSharing64, c2) := readTag0 bytes c1
-  if c2 == 0 then none
-  let nSharing := nSharing64.toNat
-  if bytes.size - c2 < nSharing then none
-  let mut sharing := Array.emptyWithCapacity nSharing
-  let mut cur := c2
-  for _ in [0:nSharing] do
-    let (e, cur') ← decodeExprFast bytes cur (bytes.size - cur + 1)
-    sharing := sharing.push e
-    cur := cur'
-  let (nRefs64, c3) := readTag0 bytes cur
-  if c3 == 0 then none
-  let nRefs := nRefs64.toNat
-  if nRefs > (bytes.size - c3) / 64 then none
-  let mut refs := Array.emptyWithCapacity nRefs
-  cur := c3
-  for _ in [0:nRefs] do
-    refs := refs.push ⟨bytes.extract cur (cur + 64)⟩
-    cur := cur + 64
-  let (nUnivs64, c4) := readTag0 bytes cur
-  if c4 == 0 then none
-  let nUnivs := nUnivs64.toNat
-  if bytes.size - c4 < nUnivs then none
-  let mut univs := Array.emptyWithCapacity nUnivs
-  let mut remBudget := maxUnivNodes
-  cur := c4
-  for _ in [0:nUnivs] do
-    let (u, cur', rem') ← decodeUnivFast bytes cur remBudget (bytes.size - cur + 1)
-    univs := univs.push u
-    cur := cur'
-    remBudget := rem'
-  let (binders, cEnd) ← decodeBindersFast bytes cur
-  if cEnd != bytes.size then none
-  some ⟨info, sharing, refs, univs, binders⟩
+private def decodeBindersFast (bytes : ByteArray) (pos : Nat) : DecRes (Array BinderBlock) :=
+  let (nBlocks64, c0) := readTag0 bytes pos
+  if c0 == 0 then .err
+  else if nBlocks64 == 0 then .ok #[] c0
+  else
+    let nBlocks := nBlocks64.toNat
+    if bytes.size - c0 < nBlocks * 4 then .err
+    else decodeArrayLoop decodeBinderBlockElem bytes c0 nBlocks (Array.emptyWithCapacity nBlocks)
 
-/-! ## Part 4: Certified Fast Canonical Entry Point -/
+private def decodeUnivsLoop (bytes : ByteArray) (pos budget : Nat) :
+    Nat → Array Univ → DecRes (Array Univ)
+  | 0, acc => .ok acc pos
+  | k + 1, acc =>
+    match decodeUnivFast bytes pos budget (bytes.size - pos + 1) with
+    | .err => .err
+    | .ok u cur' rem' => decodeUnivsLoop bytes cur' rem' k (acc.push u)
 
-/-- Fast certified canonical Ixon v5 constant decoder, proved directly against
-`Ixon.Canonical.deConstant` (falling back to `Ixon.Canonical.deConstant` on any
-failure so error diagnostics are bit-for-bit preserved). -/
+private def decodeConstantFast (maxUnivNodes : Nat) (bytes : ByteArray) : Option Constant :=
+  match decodeConstantInfoFast bytes 0 with
+  | .err => none
+  | .ok info c1 =>
+    let (nSharing64, c2) := readTag0 bytes c1
+    if c2 == 0 then none
+    else
+      let nSharing := nSharing64.toNat
+      if bytes.size - c2 < nSharing then none
+      else
+        let shInit := if nSharing == 0 then #[] else Array.emptyWithCapacity nSharing
+        match decodeArrayLoop decodeExprElem bytes c2 nSharing shInit with
+        | .err => none
+        | .ok sharing c2' =>
+          let (nRefs64, c3) := readTag0 bytes c2'
+          if c3 == 0 then none
+          else
+            let nRefs := nRefs64.toNat
+            if nRefs > (bytes.size - c3) / 64 then none
+            else
+              let rfInit := if nRefs == 0 then #[] else Array.emptyWithCapacity nRefs
+              match decodeArrayLoop decodeAddrElem bytes c3 nRefs rfInit with
+              | .err => none
+              | .ok refs c3' =>
+                let (nUnivs64, c4) := readTag0 bytes c3'
+                if c4 == 0 then none
+                else
+                  let nUnivs := nUnivs64.toNat
+                  if bytes.size - c4 < nUnivs then none
+                  else
+                    let unInit := if nUnivs == 0 then #[] else Array.emptyWithCapacity nUnivs
+                    match decodeUnivsLoop bytes c4 maxUnivNodes nUnivs unInit with
+                    | .err => none
+                    | .ok univs c4' =>
+                      match decodeBindersFast bytes c4' with
+                      | .err => none
+                      | .ok binders cEnd =>
+                        if cEnd != bytes.size then none
+                        else some ⟨info, sharing, refs, univs, binders⟩
+
+/-! ## Part 3B: Single-Pass Soundness (`decodeConstantFast → serConstantMatches ∧ univNodesFast`) -/
+
+private theorem matchU8_of_eq (bytes : ByteArray) (pos : Nat) (h : pos < bytes.size) (b : UInt8)
+    (heq : bytes[pos]'h = b) : matchU8 bytes pos b = pos + 2 := by
+  unfold matchU8
+  simp only [h, ↓reduceDIte, heq, beq_self_eq_true, ↓reduceIte]
+
+private theorem u64_toUInt8_ofNat (n : Nat) : n.toUInt64.toUInt8 = (n % 256).toUInt8 := by
+  apply UInt8.toNat_inj.mp
+  change (n % 2 ^ 64) % 256 = (n % 256) % 256
+  omega
+
+private theorem u64_shiftRight_8_ofNat (n : Nat) (hn : n < 2 ^ 64) :
+    n.toUInt64 >>> 8 = (n / 256).toUInt64 := by
+  apply UInt64.toNat_inj.mp
+  rw [UInt64.toNat_shiftRight]
+  have h8 : (8 : UInt64).toNat % 64 = 8 := by decide
+  rw [h8, Nat.shiftRight_eq_div_pow]
+  change (n % 2 ^ 64) / 2 ^ 8 = (n / 256) % 2 ^ 64
+  rw [Nat.mod_eq_of_lt hn, Nat.mod_eq_of_lt (by omega)]
+
+private theorem seqM_succ_aux {r1 : Nat} {k : Nat → Nat} : seqM (r1 + 1) k = k r1 := by
+  unfold seqM; simp
+
+private theorem tagNEnd2_2 : tagNEnd2 2 = 4128 := by decide
+private theorem tagNEnd3_0 : tagNEnd3 0 = 82048 := by decide
+private theorem tagNEnd4_0 : tagNEnd4 0 = 16859264 := by decide
+private theorem tagNEnd5_0 : tagNEnd5 0 = 4311826560 := by decide
+private theorem tagNEnd3_2 : tagNEnd3 2 = 69664 := by decide
+private theorem tagNEnd4_2 : tagNEnd4 2 = 16846880 := by decide
+private theorem tagNEnd5_2 : tagNEnd5 2 = 4311814176 := by decide
+private theorem tagNEnd3_4 : tagNEnd3 4 = 66568 := by decide
+private theorem tagNEnd4_4 : tagNEnd4 4 = 16843784 := by decide
+private theorem tagNEnd5_4 : tagNEnd5 4 = 4311811080 := by decide
+
+private theorem matchU64TrimmedLEAux_2 (bytes : ByteArray) (pos : Nat) (h : pos + 2 ≤ bytes.size) :
+    matchU64TrimmedLEAux bytes pos
+      ((bytes[pos]'(by omega)).toNat + ((bytes[pos + 1]'(by omega)).toNat <<< 8)).toUInt64 2 =
+      pos + 3 := by
+  have hb0 := (bytes[pos]'(by omega)).toNat_lt
+  have hb1 := (bytes[pos + 1]'(by omega)).toNat_lt
+  have hsh : ∀ x : Nat, x <<< 8 = x * 256 := fun x => by rw [Nat.shiftLeft_eq]
+  rw [hsh]
+  have hlt : (bytes[pos]'(by omega)).toNat + (bytes[pos + 1]'(by omega)).toNat * 256 < 2 ^ 64 := by omega
+  unfold matchU64TrimmedLEAux
+  have hu0 : matchU8 bytes pos ((bytes[pos]'(by omega)).toNat + (bytes[pos + 1]'(by omega)).toNat * 256).toUInt64.toUInt8 = pos + 2 := by
+    rw [u64_toUInt8_ofNat, show ((bytes[pos]'(by omega)).toNat + (bytes[pos + 1]'(by omega)).toNat * 256) % 256 = (bytes[pos]'(by omega)).toNat by omega]
+    exact matchU8_of_eq bytes pos (by omega) _ (UInt8.ofNat_toNat).symm
+  rw [hu0, seqM_succ_aux]
+  rw [u64_shiftRight_8_ofNat _ hlt,
+    show ((bytes[pos]'(by omega)).toNat + (bytes[pos + 1]'(by omega)).toNat * 256) / 256 = (bytes[pos + 1]'(by omega)).toNat by omega]
+  unfold matchU64TrimmedLEAux
+  have hu1 : matchU8 bytes (pos + 1) (bytes[pos + 1]'(by omega)).toNat.toUInt64.toUInt8 = pos + 3 := by
+    rw [u64_toUInt8_ofNat, show (bytes[pos + 1]'(by omega)).toNat % 256 = (bytes[pos + 1]'(by omega)).toNat by omega]
+    exact matchU8_of_eq bytes (pos + 1) (by omega) _ (UInt8.ofNat_toNat).symm
+  rw [hu1, seqM_succ_aux]
+  unfold matchU64TrimmedLEAux
+  simp only [h, ↓reduceIte]
+
+private theorem matchU64TrimmedLEAux_3 (bytes : ByteArray) (pos : Nat) (h : pos + 3 ≤ bytes.size) :
+    matchU64TrimmedLEAux bytes pos
+      ((bytes[pos]'(by omega)).toNat + ((bytes[pos + 1]'(by omega)).toNat <<< 8) +
+        ((bytes[pos + 2]'(by omega)).toNat <<< 16)).toUInt64 3 = pos + 4 := by
+  have hb0 := (bytes[pos]'(by omega)).toNat_lt
+  have hb1 := (bytes[pos + 1]'(by omega)).toNat_lt
+  have hb2 := (bytes[pos + 2]'(by omega)).toNat_lt
+  have hsh8 : ∀ x : Nat, x <<< 8 = x * 256 := fun x => by rw [Nat.shiftLeft_eq]
+  have hsh16 : ∀ x : Nat, x <<< 16 = x * 65536 := fun x => by rw [Nat.shiftLeft_eq]
+  rw [hsh8, hsh16]
+  have hlt : (bytes[pos]'(by omega)).toNat + (bytes[pos + 1]'(by omega)).toNat * 256 +
+      (bytes[pos + 2]'(by omega)).toNat * 65536 < 2 ^ 64 := by omega
+  unfold matchU64TrimmedLEAux
+  have hu0 : matchU8 bytes pos ((bytes[pos]'(by omega)).toNat + (bytes[pos + 1]'(by omega)).toNat * 256 +
+      (bytes[pos + 2]'(by omega)).toNat * 65536).toUInt64.toUInt8 = pos + 2 := by
+    rw [u64_toUInt8_ofNat, show ((bytes[pos]'(by omega)).toNat + (bytes[pos + 1]'(by omega)).toNat * 256 +
+        (bytes[pos + 2]'(by omega)).toNat * 65536) % 256 = (bytes[pos]'(by omega)).toNat by omega]
+    exact matchU8_of_eq bytes pos (by omega) _ (UInt8.ofNat_toNat).symm
+  rw [hu0, seqM_succ_aux]
+  rw [u64_shiftRight_8_ofNat _ hlt]
+  have hdiv : ((bytes[pos]'(by omega)).toNat + (bytes[pos + 1]'(by omega)).toNat * 256 +
+      (bytes[pos + 2]'(by omega)).toNat * 65536) / 256 =
+      (bytes[pos + 1]'(by omega)).toNat + ((bytes[pos + 1 + 1]'(by omega)).toNat <<< 8) := by
+    simp only [hsh8, show pos + 1 + 1 = pos + 2 by omega]; omega
+  rw [hdiv]
+  have hrec := matchU64TrimmedLEAux_2 bytes (pos + 1) (by omega)
+  rw [hrec]
+
+private theorem matchU64TrimmedLEAux_4 (bytes : ByteArray) (pos : Nat) (h : pos + 4 ≤ bytes.size) :
+    matchU64TrimmedLEAux bytes pos
+      ((bytes[pos]'(by omega)).toNat + ((bytes[pos + 1]'(by omega)).toNat <<< 8) +
+        ((bytes[pos + 2]'(by omega)).toNat <<< 16) +
+        ((bytes[pos + 3]'(by omega)).toNat <<< 24)).toUInt64 4 = pos + 5 := by
+  have hb0 := (bytes[pos]'(by omega)).toNat_lt
+  have hb1 := (bytes[pos + 1]'(by omega)).toNat_lt
+  have hb2 := (bytes[pos + 2]'(by omega)).toNat_lt
+  have hb3 := (bytes[pos + 3]'(by omega)).toNat_lt
+  have hsh8 : ∀ x : Nat, x <<< 8 = x * 256 := fun x => by rw [Nat.shiftLeft_eq]
+  have hsh16 : ∀ x : Nat, x <<< 16 = x * 65536 := fun x => by rw [Nat.shiftLeft_eq]
+  have hsh24 : ∀ x : Nat, x <<< 24 = x * 16777216 := fun x => by rw [Nat.shiftLeft_eq]
+  rw [hsh8, hsh16, hsh24]
+  have hlt : (bytes[pos]'(by omega)).toNat + (bytes[pos + 1]'(by omega)).toNat * 256 +
+      (bytes[pos + 2]'(by omega)).toNat * 65536 + (bytes[pos + 3]'(by omega)).toNat * 16777216 < 2 ^ 64 := by omega
+  unfold matchU64TrimmedLEAux
+  have hu0 : matchU8 bytes pos ((bytes[pos]'(by omega)).toNat + (bytes[pos + 1]'(by omega)).toNat * 256 +
+      (bytes[pos + 2]'(by omega)).toNat * 65536 + (bytes[pos + 3]'(by omega)).toNat * 16777216).toUInt64.toUInt8 = pos + 2 := by
+    rw [u64_toUInt8_ofNat, show ((bytes[pos]'(by omega)).toNat + (bytes[pos + 1]'(by omega)).toNat * 256 +
+        (bytes[pos + 2]'(by omega)).toNat * 65536 + (bytes[pos + 3]'(by omega)).toNat * 16777216) % 256 = (bytes[pos]'(by omega)).toNat by omega]
+    exact matchU8_of_eq bytes pos (by omega) _ (UInt8.ofNat_toNat).symm
+  rw [hu0, seqM_succ_aux]
+  rw [u64_shiftRight_8_ofNat _ hlt]
+  have hdiv : ((bytes[pos]'(by omega)).toNat + (bytes[pos + 1]'(by omega)).toNat * 256 +
+      (bytes[pos + 2]'(by omega)).toNat * 65536 + (bytes[pos + 3]'(by omega)).toNat * 16777216) / 256 =
+      (bytes[pos + 1]'(by omega)).toNat + ((bytes[pos + 1 + 1]'(by omega)).toNat <<< 8) +
+        ((bytes[pos + 1 + 2]'(by omega)).toNat <<< 16) := by
+    simp only [hsh8, hsh16, show pos + 1 + 1 = pos + 2 by omega, show pos + 1 + 2 = pos + 3 by omega]; omega
+  rw [hdiv]
+  have hrec := matchU64TrimmedLEAux_3 bytes (pos + 1) (by omega)
+  rw [hrec]
+
+private theorem nat_toUInt64_toNat_of_lt (n : Nat) (h : n < 2 ^ 64) : n.toUInt64.toNat = n := by
+  change n % 2 ^ 64 = n; exact Nat.mod_eq_of_lt h
+
+private theorem readTag0_matches (bytes : ByteArray) (pos : Nat) (v : UInt64) (pos' : Nat)
+    (h : readTag0 bytes pos = (v, pos')) (hne : pos' ≠ 0) :
+    pos < pos' ∧ pos' ≤ bytes.size ∧ matchTag0 bytes pos v = pos' + 1 := by
+  have hsh8 : ∀ x : Nat, x <<< 8 = x * 256 := fun x => by rw [Nat.shiftLeft_eq]
+  have hsh16 : ∀ x : Nat, x <<< 16 = x * 65536 := fun x => by rw [Nat.shiftLeft_eq]
+  have hsh24 : ∀ x : Nat, x <<< 24 = x * 16777216 := fun x => by rw [Nat.shiftLeft_eq]
+  unfold readTag0 at h; dsimp only at h
+  split at h; rotate_left; · cases h; exact absurd rfl hne
+  next h0 =>
+    have hb := (bytes[pos]'h0).toNat_lt
+    split at h
+    · next h1 =>
+      cases h
+      have hv : (bytes[pos]'h0).toNat.toUInt64.toNat = (bytes[pos]'h0).toNat :=
+        nat_toUInt64_toNat_of_lt _ (by omega)
+      refine ⟨by omega, by omega, ?_⟩
+      unfold matchTag0; rw [hv]
+      simp only [h1, h0, ↓reduceIte, ↓reduceDIte, Nat.toUInt8, UInt8.ofNat_toNat, beq_self_eq_true]
+    · next h1 =>
+      split at h
+      · next h2 =>
+        split at h; rotate_left; · cases h; exact absurd rfl hne
+        next hlt1 =>
+          cases h
+          have hlo := (bytes[pos + 1]'hlt1).toNat_lt
+          have hv : (128 + (((bytes[pos]'h0).toNat - 128) <<< 8) + (bytes[pos + 1]'hlt1).toNat).toUInt64.toNat =
+              128 + ((bytes[pos]'h0).toNat - 128) * 256 + (bytes[pos + 1]'hlt1).toNat := by
+            rw [hsh8]; exact nat_toUInt64_toNat_of_lt _ (by omega)
+          refine ⟨by omega, by omega, ?_⟩
+          unfold matchTag0; rw [hv]
+          have hge1 : ¬ 128 + ((bytes[pos]'h0).toNat - 128) * 256 + (bytes[pos + 1]'hlt1).toNat < 128 := by omega
+          have hlt2 : 128 + ((bytes[pos]'h0).toNat - 128) * 256 + (bytes[pos + 1]'hlt1).toNat < 16512 := by omega
+          simp only [hge1, hlt2, hlt1, ↓reduceIte, ↓reduceDIte, nat_shiftRight_8, nat_and_255]
+          have hd0 : 128 + (128 + ((bytes[pos]'h0).toNat - 128) * 256 + (bytes[pos + 1]'hlt1).toNat - 128) / 256 =
+              (bytes[pos]'h0).toNat := by omega
+          have hd1 : (128 + ((bytes[pos]'h0).toNat - 128) * 256 + (bytes[pos + 1]'hlt1).toNat - 128) % 256 =
+              (bytes[pos + 1]'hlt1).toNat := by omega
+          rw [hd0, hd1]; simp only [Nat.toUInt8, UInt8.ofNat_toNat, beq_self_eq_true, Bool.and_self, ↓reduceIte]
+      · next h2 =>
+        split at h
+        · next h192 =>
+          split at h; rotate_left; · cases h; exact absurd rfl hne
+          next hlt2 =>
+            cases h
+            have heq0 : (bytes[pos]'h0).toNat = 192 := beq_iff_eq.mp h192
+            have hb1 := (bytes[pos + 1]'(by omega)).toNat_lt
+            have hb2 := (bytes[pos + 2]'(by omega)).toNat_lt
+            have hv : (16512 + (bytes[pos + 1]'(by omega)).toNat + ((bytes[pos + 2]'(by omega)).toNat <<< 8)).toUInt64.toNat =
+                16512 + (bytes[pos + 1]'(by omega)).toNat + (bytes[pos + 2]'(by omega)).toNat * 256 := by
+              rw [hsh8]; exact nat_toUInt64_toNat_of_lt _ (by omega)
+            refine ⟨by omega, by omega, ?_⟩
+            unfold matchTag0; rw [hv]
+            have hn1 : ¬ 16512 + (bytes[pos + 1]'(by omega)).toNat + (bytes[pos + 2]'(by omega)).toNat * 256 < 128 := by omega
+            have hn2 : ¬ 16512 + (bytes[pos + 1]'(by omega)).toNat + (bytes[pos + 2]'(by omega)).toNat * 256 < 16512 := by omega
+            have hlt3 : 16512 + (bytes[pos + 1]'(by omega)).toNat + (bytes[pos + 2]'(by omega)).toNat * 256 < 82048 := by omega
+            simp only [hn1, hn2, ↓reduceIte]
+            unfold matchTagNSlow; dsimp only; rw [hv, tagNEnd1_0, tagNEnd2_0, tagNEnd3_0]
+            simp only [hn1, hn2, hlt3, ↓reduceIte]
+            have hu0 : matchU8 bytes pos (tagNHeader 0 0 (2 ^ (8 - 0 - 1) + 2 ^ (8 - 0 - 2))) = pos + 2 :=
+              matchU8_of_eq bytes pos h0 _ (UInt8.toNat_inj.mp (by rw [heq0]; decide))
+            rw [hu0, seqM_succ_aux]
+            have hsub : 16512 + (bytes[pos + 1]'(by omega)).toNat + (bytes[pos + 2]'(by omega)).toNat * 256 - 16512 =
+                (bytes[pos + 1]'(by omega)).toNat + ((bytes[pos + 1 + 1]'(by omega)).toNat <<< 8) := by
+              simp only [hsh8, show pos + 1 + 1 = pos + 2 by omega]; omega
+            rw [hsub]; have hrec := matchU64TrimmedLEAux_2 bytes (pos + 1) (by omega); rw [hrec]
+        · next h192 =>
+          split at h
+          · next h193 =>
+            split at h; rotate_left; · cases h; exact absurd rfl hne
+            next hlt3 =>
+              have hvEq := (Prod.mk.inj h).1.symm; have hpEq := (Prod.mk.inj h).2.symm; subst hvEq; subst hpEq
+              have heq0 : (bytes[pos]'h0).toNat = 193 := beq_iff_eq.mp h193
+              have hb1 := (bytes[pos + 1]'(by omega)).toNat_lt
+              have hb2 := (bytes[pos + 2]'(by omega)).toNat_lt
+              have hb3 := (bytes[pos + 3]'(by omega)).toNat_lt
+              have hv : (82048 + (bytes[pos + 1]'(by omega)).toNat + ((bytes[pos + 2]'(by omega)).toNat <<< 8) +
+                  ((bytes[pos + 3]'(by omega)).toNat <<< 16)).toUInt64.toNat =
+                  82048 + (bytes[pos + 1]'(by omega)).toNat + (bytes[pos + 2]'(by omega)).toNat * 256 +
+                  (bytes[pos + 3]'(by omega)).toNat * 65536 := by
+                rw [hsh8, hsh16]; exact nat_toUInt64_toNat_of_lt _ (by omega)
+              refine ⟨by omega, by omega, ?_⟩
+              unfold matchTag0; rw [hv]
+              have hn1 : ¬ 82048 + (bytes[pos + 1]'(by omega)).toNat + (bytes[pos + 2]'(by omega)).toNat * 256 + (bytes[pos + 3]'(by omega)).toNat * 65536 < 128 := by omega
+              have hn2 : ¬ 82048 + (bytes[pos + 1]'(by omega)).toNat + (bytes[pos + 2]'(by omega)).toNat * 256 + (bytes[pos + 3]'(by omega)).toNat * 65536 < 16512 := by omega
+              have hn3 : ¬ 82048 + (bytes[pos + 1]'(by omega)).toNat + (bytes[pos + 2]'(by omega)).toNat * 256 + (bytes[pos + 3]'(by omega)).toNat * 65536 < 82048 := by omega
+              have hlt4 : 82048 + (bytes[pos + 1]'(by omega)).toNat + (bytes[pos + 2]'(by omega)).toNat * 256 + (bytes[pos + 3]'(by omega)).toNat * 65536 < 16859264 := by omega
+              simp only [hn1, hn2, ↓reduceIte]
+              unfold matchTagNSlow; dsimp only; rw [hv, tagNEnd1_0, tagNEnd2_0, tagNEnd3_0, tagNEnd4_0]
+              simp only [hn1, hn2, hn3, hlt4, ↓reduceIte]
+              have hu0 : matchU8 bytes pos (tagNHeader 0 0 (2 ^ (8 - 0 - 1) + 2 ^ (8 - 0 - 2) + 1)) = pos + 2 :=
+                matchU8_of_eq bytes pos h0 _ (UInt8.toNat_inj.mp (by rw [heq0]; decide))
+              rw [hu0, seqM_succ_aux]
+              have hsub : 82048 + (bytes[pos + 1]'(by omega)).toNat + (bytes[pos + 2]'(by omega)).toNat * 256 + (bytes[pos + 3]'(by omega)).toNat * 65536 - 82048 =
+                  (bytes[pos + 1]'(by omega)).toNat + ((bytes[pos + 1 + 1]'(by omega)).toNat <<< 8) + ((bytes[pos + 1 + 2]'(by omega)).toNat <<< 16) := by
+                simp only [hsh8, hsh16, show pos + 1 + 1 = pos + 2 by omega, show pos + 1 + 2 = pos + 3 by omega]; omega
+              rw [hsub]; have hrec := matchU64TrimmedLEAux_3 bytes (pos + 1) (by omega); rw [hrec]
+          · next h193 =>
+            split at h; rotate_left; · cases h; exact absurd rfl hne
+            next h194 =>
+              split at h; rotate_left; · cases h; exact absurd rfl hne
+              next hlt4 =>
+                have hvEq := (Prod.mk.inj h).1.symm; have hpEq := (Prod.mk.inj h).2.symm; subst hvEq; subst hpEq
+                have heq0 : (bytes[pos]'h0).toNat = 194 := beq_iff_eq.mp h194
+                have hb1 := (bytes[pos + 1]'(by omega)).toNat_lt
+                have hb2 := (bytes[pos + 2]'(by omega)).toNat_lt
+                have hb3 := (bytes[pos + 3]'(by omega)).toNat_lt
+                have hb4 := (bytes[pos + 4]'(by omega)).toNat_lt
+                have hv : (16859264 + (bytes[pos + 1]'(by omega)).toNat + ((bytes[pos + 2]'(by omega)).toNat <<< 8) +
+                    ((bytes[pos + 3]'(by omega)).toNat <<< 16) + ((bytes[pos + 4]'(by omega)).toNat <<< 24)).toUInt64.toNat =
+                    16859264 + (bytes[pos + 1]'(by omega)).toNat + (bytes[pos + 2]'(by omega)).toNat * 256 +
+                    (bytes[pos + 3]'(by omega)).toNat * 65536 + (bytes[pos + 4]'(by omega)).toNat * 16777216 := by
+                  rw [hsh8, hsh16, hsh24]; exact nat_toUInt64_toNat_of_lt _ (by omega)
+                refine ⟨by omega, by omega, ?_⟩
+                unfold matchTag0; rw [hv]
+                have hn1 : ¬ 16859264 + (bytes[pos + 1]'(by omega)).toNat + (bytes[pos + 2]'(by omega)).toNat * 256 + (bytes[pos + 3]'(by omega)).toNat * 65536 + (bytes[pos + 4]'(by omega)).toNat * 16777216 < 128 := by omega
+                have hn2 : ¬ 16859264 + (bytes[pos + 1]'(by omega)).toNat + (bytes[pos + 2]'(by omega)).toNat * 256 + (bytes[pos + 3]'(by omega)).toNat * 65536 + (bytes[pos + 4]'(by omega)).toNat * 16777216 < 16512 := by omega
+                have hn3 : ¬ 16859264 + (bytes[pos + 1]'(by omega)).toNat + (bytes[pos + 2]'(by omega)).toNat * 256 + (bytes[pos + 3]'(by omega)).toNat * 65536 + (bytes[pos + 4]'(by omega)).toNat * 16777216 < 82048 := by omega
+                have hn4 : ¬ 16859264 + (bytes[pos + 1]'(by omega)).toNat + (bytes[pos + 2]'(by omega)).toNat * 256 + (bytes[pos + 3]'(by omega)).toNat * 65536 + (bytes[pos + 4]'(by omega)).toNat * 16777216 < 16859264 := by omega
+                have hlt5 : 16859264 + (bytes[pos + 1]'(by omega)).toNat + (bytes[pos + 2]'(by omega)).toNat * 256 + (bytes[pos + 3]'(by omega)).toNat * 65536 + (bytes[pos + 4]'(by omega)).toNat * 16777216 < 4311826560 := by omega
+                simp only [hn1, hn2, ↓reduceIte]
+                unfold matchTagNSlow; dsimp only; rw [hv, tagNEnd1_0, tagNEnd2_0, tagNEnd3_0, tagNEnd4_0, tagNEnd5_0]
+                simp only [hn1, hn2, hn3, hn4, hlt5, ↓reduceIte]
+                have hu0 : matchU8 bytes pos (tagNHeader 0 0 (2 ^ (8 - 0 - 1) + 2 ^ (8 - 0 - 2) + 2)) = pos + 2 :=
+                  matchU8_of_eq bytes pos h0 _ (UInt8.toNat_inj.mp (by rw [heq0]; decide))
+                rw [hu0, seqM_succ_aux]
+                have hsub : 16859264 + (bytes[pos + 1]'(by omega)).toNat + (bytes[pos + 2]'(by omega)).toNat * 256 + (bytes[pos + 3]'(by omega)).toNat * 65536 + (bytes[pos + 4]'(by omega)).toNat * 16777216 - 16859264 =
+                    (bytes[pos + 1]'(by omega)).toNat + ((bytes[pos + 1 + 1]'(by omega)).toNat <<< 8) + ((bytes[pos + 1 + 2]'(by omega)).toNat <<< 16) + ((bytes[pos + 1 + 3]'(by omega)).toNat <<< 24) := by
+                  simp only [hsh8, hsh16, hsh24, show pos + 1 + 1 = pos + 2 by omega, show pos + 1 + 2 = pos + 3 by omega, show pos + 1 + 3 = pos + 4 by omega]; omega
+                rw [hsub]; have hrec := matchU64TrimmedLEAux_4 bytes (pos + 1) (by omega); rw [hrec]
+
+private theorem u8_split_6 (b : UInt8) :
+    (b.toNat >>> 6).toUInt8.toNat * 64 + (b.toNat &&& 63) = b.toNat ∧
+    (b.toNat &&& 63) = b.toNat % 64 ∧ (b.toNat >>> 6) = b.toNat / 64 := by
+  have hb := b.toNat_lt
+  have hsh : b.toNat >>> 6 = b.toNat / 64 := by rw [Nat.shiftRight_eq_div_pow]
+  have hand : b.toNat &&& 63 = b.toNat % 64 := by simpa using Nat.and_two_pow_sub_one_eq_mod b.toNat 6
+  have htn : (b.toNat >>> 6).toUInt8.toNat = b.toNat / 64 := by
+    rw [hsh]; change (b.toNat / 64) % 256 = _; exact Nat.mod_eq_of_lt (by omega)
+  exact ⟨by rw [htn, hand]; omega, hand, hsh⟩
+
+private theorem u8_split_4 (b : UInt8) :
+    (b.toNat >>> 4).toUInt8.toNat * 16 + (b.toNat &&& 15) = b.toNat ∧
+    (b.toNat &&& 15) = b.toNat % 16 ∧ (b.toNat >>> 4) = b.toNat / 16 := by
+  have hb := b.toNat_lt
+  have hsh : b.toNat >>> 4 = b.toNat / 16 := by rw [Nat.shiftRight_eq_div_pow]
+  have hand : b.toNat &&& 15 = b.toNat % 16 := by simpa using Nat.and_two_pow_sub_one_eq_mod b.toNat 4
+  have htn : (b.toNat >>> 4).toUInt8.toNat = b.toNat / 16 := by
+    rw [hsh]; change (b.toNat / 16) % 256 = _; exact Nat.mod_eq_of_lt (by omega)
+  exact ⟨by rw [htn, hand]; omega, hand, hsh⟩
+
+private theorem readTag2_matches (bytes : ByteArray) (pos : Nat) (fl : UInt8) (v : UInt64) (pos' : Nat)
+    (h : readTag2 bytes pos = (fl, v, pos')) (hne : pos' ≠ 0) :
+    pos < pos' ∧ pos' ≤ bytes.size ∧ matchTag2 bytes pos fl v = pos' + 1 := by
+  have hsh8 : ∀ x : Nat, x <<< 8 = x * 256 := fun x => by rw [Nat.shiftLeft_eq]
+  have hsh16 : ∀ x : Nat, x <<< 16 = x * 65536 := fun x => by rw [Nat.shiftLeft_eq]
+  have hsh24 : ∀ x : Nat, x <<< 24 = x * 16777216 := fun x => by rw [Nat.shiftLeft_eq]
+  unfold readTag2 at h; dsimp only at h
+  split at h; rotate_left; · cases h; exact absurd rfl hne
+  next h0 =>
+    have hb := (bytes[pos]'h0).toNat_lt
+    have ⟨hrec, hpEq, _⟩ := u8_split_6 (bytes[pos]'h0)
+    let p := (bytes[pos]'h0).toNat &&& 63
+    let flag := ((bytes[pos]'h0).toNat >>> 6).toUInt8
+    have hrec' : flag.toNat * 64 + p = (bytes[pos]'h0).toNat := hrec
+    have hpLt : p < 64 := by change ((bytes[pos]'h0).toNat &&& 63) < 64; omega
+    have hhdr : ∀ k, k = p → tagNHeader 2 flag k = bytes[pos]'h0 := fun k hk => by
+      subst hk; apply UInt8.toNat_inj.mp
+      unfold tagNHeader
+      change (flag.toNat * 64 + p) % 256 = (bytes[pos]'h0).toNat
+      rw [hrec', Nat.mod_eq_of_lt hb]
+    split at h
+    · next h1 =>
+      cases h
+      have hv : p.toUInt64.toNat = p := nat_toUInt64_toNat_of_lt _ (by omega)
+      refine ⟨by omega, by omega, ?_⟩
+      unfold matchTag2; dsimp only; rw [hv]
+      have h1' : p < 32 := h1
+      simp only [h1', h0, ↓reduceIte, ↓reduceDIte]
+      rw [hrec']; simp only [Nat.toUInt8, UInt8.ofNat_toNat, beq_self_eq_true, ↓reduceIte]
+    · next h1 =>
+      have h1' : ¬ p < 32 := h1
+      split at h
+      · next h2 =>
+        have h2' : p < 48 := h2
+        split at h; rotate_left; · cases h; exact absurd rfl hne
+        next hlt1 =>
+          cases h
+          have hlo := (bytes[pos + 1]'hlt1).toNat_lt
+          have hv : (32 + ((p - 32) <<< 8) + (bytes[pos + 1]'hlt1).toNat).toUInt64.toNat =
+              32 + (p - 32) * 256 + (bytes[pos + 1]'hlt1).toNat := by
+            rw [hsh8]; exact nat_toUInt64_toNat_of_lt _ (by omega)
+          refine ⟨by omega, by omega, ?_⟩
+          unfold matchTag2; dsimp only; rw [hv]
+          have hn1 : ¬ 32 + (p - 32) * 256 + (bytes[pos + 1]'hlt1).toNat < 32 := by omega
+          have hlt2 : 32 + (p - 32) * 256 + (bytes[pos + 1]'hlt1).toNat < 4128 := by omega
+          simp only [hn1, ↓reduceIte]
+          unfold matchTagNSlow; dsimp only; rw [hv, tagNEnd1_2, tagNEnd2_2]
+          simp only [hn1, hlt2, ↓reduceIte]
+          have hu0 : matchU8 bytes pos (tagNHeader 2 flag (2 ^ (8 - 2 - 1) + (32 + (p - 32) * 256 + (bytes[pos + 1]'hlt1).toNat - 32) / 256)) = pos + 2 :=
+            matchU8_of_eq bytes pos h0 _ (hhdr _ (by omega)).symm
+          rw [hu0, seqM_succ_aux]
+          have hm : (32 + (p - 32) * 256 + (bytes[pos + 1]'hlt1).toNat - 32) % 256 = (bytes[pos + 1]'hlt1).toNat := by omega
+          rw [hm]; exact matchU8_of_eq bytes (pos + 1) hlt1 _ (UInt8.ofNat_toNat).symm
+      · next h2 =>
+        split at h
+        · next h48 =>
+          split at h; rotate_left; · cases h; exact absurd rfl hne
+          next hlt2 =>
+            cases h
+            have hp48 : p = 48 := beq_iff_eq.mp h48
+            have hb1 := (bytes[pos + 1]'(by omega)).toNat_lt
+            have hb2 := (bytes[pos + 2]'(by omega)).toNat_lt
+            have hv : (4128 + (bytes[pos + 1]'(by omega)).toNat + ((bytes[pos + 2]'(by omega)).toNat <<< 8)).toUInt64.toNat =
+                4128 + (bytes[pos + 1]'(by omega)).toNat + (bytes[pos + 2]'(by omega)).toNat * 256 := by
+              rw [hsh8]; exact nat_toUInt64_toNat_of_lt _ (by omega)
+            refine ⟨by omega, by omega, ?_⟩
+            unfold matchTag2; dsimp only; rw [hv]
+            have hn1 : ¬ 4128 + (bytes[pos + 1]'(by omega)).toNat + (bytes[pos + 2]'(by omega)).toNat * 256 < 32 := by omega
+            have hn2 : ¬ 4128 + (bytes[pos + 1]'(by omega)).toNat + (bytes[pos + 2]'(by omega)).toNat * 256 < 4128 := by omega
+            have hlt3 : 4128 + (bytes[pos + 1]'(by omega)).toNat + (bytes[pos + 2]'(by omega)).toNat * 256 < 69664 := by omega
+            simp only [hn1, ↓reduceIte]
+            unfold matchTagNSlow; dsimp only; rw [hv, tagNEnd1_2, tagNEnd2_2, tagNEnd3_2]
+            simp only [hn1, hn2, hlt3, ↓reduceIte]
+            have hu0 : matchU8 bytes pos (tagNHeader 2 flag (2 ^ (8 - 2 - 1) + 2 ^ (8 - 2 - 2))) = pos + 2 :=
+              matchU8_of_eq bytes pos h0 _ (hhdr _ (by omega)).symm
+            rw [hu0, seqM_succ_aux]
+            have hsub : 4128 + (bytes[pos + 1]'(by omega)).toNat + (bytes[pos + 2]'(by omega)).toNat * 256 - 4128 =
+                (bytes[pos + 1]'(by omega)).toNat + ((bytes[pos + 1 + 1]'(by omega)).toNat <<< 8) := by
+              simp only [hsh8, show pos + 1 + 1 = pos + 2 by omega]; omega
+            rw [hsub]; have hrec := matchU64TrimmedLEAux_2 bytes (pos + 1) (by omega); rw [hrec]
+        · next h48 =>
+          split at h
+          · next h49 =>
+            split at h; rotate_left; · cases h; exact absurd rfl hne
+            next hlt3 =>
+              have hflEq := (Prod.mk.inj h).1.symm; have hrest := (Prod.mk.inj h).2; have hvEq := (Prod.mk.inj hrest).1.symm; have hpEq' := (Prod.mk.inj hrest).2.symm; subst hflEq; subst hvEq; subst hpEq'
+              have hp49 : p = 49 := beq_iff_eq.mp h49
+              have hb1 := (bytes[pos + 1]'(by omega)).toNat_lt
+              have hb2 := (bytes[pos + 2]'(by omega)).toNat_lt
+              have hb3 := (bytes[pos + 3]'(by omega)).toNat_lt
+              have hv : (69664 + (bytes[pos + 1]'(by omega)).toNat + ((bytes[pos + 2]'(by omega)).toNat <<< 8) +
+                  ((bytes[pos + 3]'(by omega)).toNat <<< 16)).toUInt64.toNat =
+                  69664 + (bytes[pos + 1]'(by omega)).toNat + (bytes[pos + 2]'(by omega)).toNat * 256 +
+                  (bytes[pos + 3]'(by omega)).toNat * 65536 := by
+                rw [hsh8, hsh16]; exact nat_toUInt64_toNat_of_lt _ (by omega)
+              refine ⟨by omega, by omega, ?_⟩
+              unfold matchTag2; dsimp only; rw [hv]
+              have hn1 : ¬ 69664 + (bytes[pos + 1]'(by omega)).toNat + (bytes[pos + 2]'(by omega)).toNat * 256 + (bytes[pos + 3]'(by omega)).toNat * 65536 < 32 := by omega
+              have hn2 : ¬ 69664 + (bytes[pos + 1]'(by omega)).toNat + (bytes[pos + 2]'(by omega)).toNat * 256 + (bytes[pos + 3]'(by omega)).toNat * 65536 < 4128 := by omega
+              have hn3 : ¬ 69664 + (bytes[pos + 1]'(by omega)).toNat + (bytes[pos + 2]'(by omega)).toNat * 256 + (bytes[pos + 3]'(by omega)).toNat * 65536 < 69664 := by omega
+              have hlt4 : 69664 + (bytes[pos + 1]'(by omega)).toNat + (bytes[pos + 2]'(by omega)).toNat * 256 + (bytes[pos + 3]'(by omega)).toNat * 65536 < 16846880 := by omega
+              simp only [hn1, ↓reduceIte]
+              unfold matchTagNSlow; dsimp only; rw [hv, tagNEnd1_2, tagNEnd2_2, tagNEnd3_2, tagNEnd4_2]
+              simp only [hn1, hn2, hn3, hlt4, ↓reduceIte]
+              have hu0 : matchU8 bytes pos (tagNHeader 2 flag (2 ^ (8 - 2 - 1) + 2 ^ (8 - 2 - 2) + 1)) = pos + 2 :=
+                matchU8_of_eq bytes pos h0 _ (hhdr _ (by omega)).symm
+              rw [hu0, seqM_succ_aux]
+              have hsub : 69664 + (bytes[pos + 1]'(by omega)).toNat + (bytes[pos + 2]'(by omega)).toNat * 256 + (bytes[pos + 3]'(by omega)).toNat * 65536 - 69664 =
+                  (bytes[pos + 1]'(by omega)).toNat + ((bytes[pos + 1 + 1]'(by omega)).toNat <<< 8) + ((bytes[pos + 1 + 2]'(by omega)).toNat <<< 16) := by
+                simp only [hsh8, hsh16, show pos + 1 + 1 = pos + 2 by omega, show pos + 1 + 2 = pos + 3 by omega]; omega
+              rw [hsub]; have hrec := matchU64TrimmedLEAux_3 bytes (pos + 1) (by omega); rw [hrec]
+          · next h49 =>
+            split at h; rotate_left; · cases h; exact absurd rfl hne
+            next h50 =>
+              split at h; rotate_left; · cases h; exact absurd rfl hne
+              next hlt4 =>
+                have hflEq := (Prod.mk.inj h).1.symm; have hrest := (Prod.mk.inj h).2; have hvEq := (Prod.mk.inj hrest).1.symm; have hpEq' := (Prod.mk.inj hrest).2.symm; subst hflEq; subst hvEq; subst hpEq'
+                have hp50 : p = 50 := beq_iff_eq.mp h50
+                have hb1 := (bytes[pos + 1]'(by omega)).toNat_lt
+                have hb2 := (bytes[pos + 2]'(by omega)).toNat_lt
+                have hb3 := (bytes[pos + 3]'(by omega)).toNat_lt
+                have hb4 := (bytes[pos + 4]'(by omega)).toNat_lt
+                have hv : (16846880 + (bytes[pos + 1]'(by omega)).toNat + ((bytes[pos + 2]'(by omega)).toNat <<< 8) +
+                    ((bytes[pos + 3]'(by omega)).toNat <<< 16) + ((bytes[pos + 4]'(by omega)).toNat <<< 24)).toUInt64.toNat =
+                    16846880 + (bytes[pos + 1]'(by omega)).toNat + (bytes[pos + 2]'(by omega)).toNat * 256 +
+                    (bytes[pos + 3]'(by omega)).toNat * 65536 + (bytes[pos + 4]'(by omega)).toNat * 16777216 := by
+                  rw [hsh8, hsh16, hsh24]; exact nat_toUInt64_toNat_of_lt _ (by omega)
+                refine ⟨by omega, by omega, ?_⟩
+                unfold matchTag2; dsimp only; rw [hv]
+                have hn1 : ¬ 16846880 + (bytes[pos + 1]'(by omega)).toNat + (bytes[pos + 2]'(by omega)).toNat * 256 + (bytes[pos + 3]'(by omega)).toNat * 65536 + (bytes[pos + 4]'(by omega)).toNat * 16777216 < 32 := by omega
+                have hn2 : ¬ 16846880 + (bytes[pos + 1]'(by omega)).toNat + (bytes[pos + 2]'(by omega)).toNat * 256 + (bytes[pos + 3]'(by omega)).toNat * 65536 + (bytes[pos + 4]'(by omega)).toNat * 16777216 < 4128 := by omega
+                have hn3 : ¬ 16846880 + (bytes[pos + 1]'(by omega)).toNat + (bytes[pos + 2]'(by omega)).toNat * 256 + (bytes[pos + 3]'(by omega)).toNat * 65536 + (bytes[pos + 4]'(by omega)).toNat * 16777216 < 69664 := by omega
+                have hn4 : ¬ 16846880 + (bytes[pos + 1]'(by omega)).toNat + (bytes[pos + 2]'(by omega)).toNat * 256 + (bytes[pos + 3]'(by omega)).toNat * 65536 + (bytes[pos + 4]'(by omega)).toNat * 16777216 < 16846880 := by omega
+                have hlt5 : 16846880 + (bytes[pos + 1]'(by omega)).toNat + (bytes[pos + 2]'(by omega)).toNat * 256 + (bytes[pos + 3]'(by omega)).toNat * 65536 + (bytes[pos + 4]'(by omega)).toNat * 16777216 < 4311814176 := by omega
+                simp only [hn1, ↓reduceIte]
+                unfold matchTagNSlow; dsimp only; rw [hv, tagNEnd1_2, tagNEnd2_2, tagNEnd3_2, tagNEnd4_2, tagNEnd5_2]
+                simp only [hn1, hn2, hn3, hn4, hlt5, ↓reduceIte]
+                have hu0 : matchU8 bytes pos (tagNHeader 2 flag (2 ^ (8 - 2 - 1) + 2 ^ (8 - 2 - 2) + 2)) = pos + 2 :=
+                  matchU8_of_eq bytes pos h0 _ (hhdr _ (by omega)).symm
+                rw [hu0, seqM_succ_aux]
+                have hsub : 16846880 + (bytes[pos + 1]'(by omega)).toNat + (bytes[pos + 2]'(by omega)).toNat * 256 + (bytes[pos + 3]'(by omega)).toNat * 65536 + (bytes[pos + 4]'(by omega)).toNat * 16777216 - 16846880 =
+                    (bytes[pos + 1]'(by omega)).toNat + ((bytes[pos + 1 + 1]'(by omega)).toNat <<< 8) + ((bytes[pos + 1 + 2]'(by omega)).toNat <<< 16) + ((bytes[pos + 1 + 3]'(by omega)).toNat <<< 24) := by
+                  simp only [hsh8, hsh16, hsh24, show pos + 1 + 1 = pos + 2 by omega, show pos + 1 + 2 = pos + 3 by omega, show pos + 1 + 3 = pos + 4 by omega]; omega
+                rw [hsub]; have hrec := matchU64TrimmedLEAux_4 bytes (pos + 1) (by omega); rw [hrec]
+
+private theorem readTag4_matches (bytes : ByteArray) (pos : Nat) (fl : UInt8) (v : UInt64) (pos' : Nat)
+    (h : readTag4 bytes pos = (fl, v, pos')) (hne : pos' ≠ 0) :
+    pos < pos' ∧ pos' ≤ bytes.size ∧ matchTag4 bytes pos fl v = pos' + 1 := by
+  have hsh8 : ∀ x : Nat, x <<< 8 = x * 256 := fun x => by rw [Nat.shiftLeft_eq]
+  have hsh16 : ∀ x : Nat, x <<< 16 = x * 65536 := fun x => by rw [Nat.shiftLeft_eq]
+  have hsh24 : ∀ x : Nat, x <<< 24 = x * 16777216 := fun x => by rw [Nat.shiftLeft_eq]
+  unfold readTag4 at h; dsimp only at h
+  split at h; rotate_left; · cases h; exact absurd rfl hne
+  next h0 =>
+    have hb := (bytes[pos]'h0).toNat_lt
+    have ⟨hrec, hpEq, _⟩ := u8_split_4 (bytes[pos]'h0)
+    let p := (bytes[pos]'h0).toNat &&& 15
+    let flag := ((bytes[pos]'h0).toNat >>> 4).toUInt8
+    have hrec' : flag.toNat * 16 + p = (bytes[pos]'h0).toNat := hrec
+    have hpLt : p < 16 := by change ((bytes[pos]'h0).toNat &&& 15) < 16; omega
+    have hhdr : ∀ k, k = p → tagNHeader 4 flag k = bytes[pos]'h0 := fun k hk => by
+      subst hk; apply UInt8.toNat_inj.mp
+      unfold tagNHeader
+      change (flag.toNat * 16 + p) % 256 = (bytes[pos]'h0).toNat
+      rw [hrec', Nat.mod_eq_of_lt hb]
+    split at h
+    · next h1 =>
+      cases h
+      have hv : p.toUInt64.toNat = p := nat_toUInt64_toNat_of_lt _ (by omega)
+      refine ⟨by omega, by omega, ?_⟩
+      unfold matchTag4; dsimp only; rw [hv]
+      have h1' : p < 8 := h1
+      simp only [h1', h0, ↓reduceIte, ↓reduceDIte]
+      rw [hrec']; simp only [Nat.toUInt8, UInt8.ofNat_toNat, beq_self_eq_true, ↓reduceIte]
+    · next h1 =>
+      have h1' : ¬ p < 8 := h1
+      split at h
+      · next h2 =>
+        have h2' : p < 12 := h2
+        split at h; rotate_left; · cases h; exact absurd rfl hne
+        next hlt1 =>
+          cases h
+          have hlo := (bytes[pos + 1]'hlt1).toNat_lt
+          have hv : (8 + ((p - 8) <<< 8) + (bytes[pos + 1]'hlt1).toNat).toUInt64.toNat =
+              8 + (p - 8) * 256 + (bytes[pos + 1]'hlt1).toNat := by
+            rw [hsh8]; exact nat_toUInt64_toNat_of_lt _ (by omega)
+          refine ⟨by omega, by omega, ?_⟩
+          unfold matchTag4; dsimp only; rw [hv]
+          have hn1 : ¬ 8 + (p - 8) * 256 + (bytes[pos + 1]'hlt1).toNat < 8 := by omega
+          have hlt2 : 8 + (p - 8) * 256 + (bytes[pos + 1]'hlt1).toNat < 1032 := by omega
+          simp only [hn1, hlt2, hlt1, ↓reduceIte, ↓reduceDIte, nat_shiftRight_8, nat_and_255]
+          have hd0 : flag.toNat * 16 + 8 + (8 + (p - 8) * 256 + (bytes[pos + 1]'hlt1).toNat - 8) / 256 =
+              (bytes[pos]'h0).toNat := by omega
+          have hd1 : (8 + (p - 8) * 256 + (bytes[pos + 1]'hlt1).toNat - 8) % 256 =
+              (bytes[pos + 1]'hlt1).toNat := by omega
+          rw [hd0, hd1]; simp only [Nat.toUInt8, UInt8.ofNat_toNat, beq_self_eq_true, Bool.and_self, ↓reduceIte]
+      · next h2 =>
+        split at h
+        · next h12 =>
+          split at h; rotate_left; · cases h; exact absurd rfl hne
+          next hlt2 =>
+            cases h
+            have hp12 : p = 12 := beq_iff_eq.mp h12
+            have hb1 := (bytes[pos + 1]'(by omega)).toNat_lt
+            have hb2 := (bytes[pos + 2]'(by omega)).toNat_lt
+            have hv : (1032 + (bytes[pos + 1]'(by omega)).toNat + ((bytes[pos + 2]'(by omega)).toNat <<< 8)).toUInt64.toNat =
+                1032 + (bytes[pos + 1]'(by omega)).toNat + (bytes[pos + 2]'(by omega)).toNat * 256 := by
+              rw [hsh8]; exact nat_toUInt64_toNat_of_lt _ (by omega)
+            refine ⟨by omega, by omega, ?_⟩
+            unfold matchTag4; dsimp only; rw [hv]
+            have hn1 : ¬ 1032 + (bytes[pos + 1]'(by omega)).toNat + (bytes[pos + 2]'(by omega)).toNat * 256 < 8 := by omega
+            have hn2 : ¬ 1032 + (bytes[pos + 1]'(by omega)).toNat + (bytes[pos + 2]'(by omega)).toNat * 256 < 1032 := by omega
+            have hlt3 : 1032 + (bytes[pos + 1]'(by omega)).toNat + (bytes[pos + 2]'(by omega)).toNat * 256 < 66568 := by omega
+            simp only [hn1, hn2, ↓reduceIte]
+            unfold matchTagNSlow; dsimp only; rw [hv, tagNEnd1_4, tagNEnd2_4, tagNEnd3_4]
+            simp only [hn1, hn2, hlt3, ↓reduceIte]
+            have hu0 : matchU8 bytes pos (tagNHeader 4 flag (2 ^ (8 - 4 - 1) + 2 ^ (8 - 4 - 2))) = pos + 2 :=
+              matchU8_of_eq bytes pos h0 _ (hhdr _ (by omega)).symm
+            rw [hu0, seqM_succ_aux]
+            have hsub : 1032 + (bytes[pos + 1]'(by omega)).toNat + (bytes[pos + 2]'(by omega)).toNat * 256 - 1032 =
+                (bytes[pos + 1]'(by omega)).toNat + ((bytes[pos + 1 + 1]'(by omega)).toNat <<< 8) := by
+              simp only [hsh8, show pos + 1 + 1 = pos + 2 by omega]; omega
+            rw [hsub]; have hrec := matchU64TrimmedLEAux_2 bytes (pos + 1) (by omega); rw [hrec]
+        · next h12 =>
+          split at h
+          · next h13 =>
+            split at h; rotate_left; · cases h; exact absurd rfl hne
+            next hlt3 =>
+              have hflEq := (Prod.mk.inj h).1.symm; have hrest := (Prod.mk.inj h).2; have hvEq := (Prod.mk.inj hrest).1.symm; have hpEq' := (Prod.mk.inj hrest).2.symm; subst hflEq; subst hvEq; subst hpEq'
+              have hp13 : p = 13 := beq_iff_eq.mp h13
+              have hb1 := (bytes[pos + 1]'(by omega)).toNat_lt
+              have hb2 := (bytes[pos + 2]'(by omega)).toNat_lt
+              have hb3 := (bytes[pos + 3]'(by omega)).toNat_lt
+              have hv : (66568 + (bytes[pos + 1]'(by omega)).toNat + ((bytes[pos + 2]'(by omega)).toNat <<< 8) +
+                  ((bytes[pos + 3]'(by omega)).toNat <<< 16)).toUInt64.toNat =
+                  66568 + (bytes[pos + 1]'(by omega)).toNat + (bytes[pos + 2]'(by omega)).toNat * 256 +
+                  (bytes[pos + 3]'(by omega)).toNat * 65536 := by
+                rw [hsh8, hsh16]; exact nat_toUInt64_toNat_of_lt _ (by omega)
+              refine ⟨by omega, by omega, ?_⟩
+              unfold matchTag4; dsimp only; rw [hv]
+              have hn1 : ¬ 66568 + (bytes[pos + 1]'(by omega)).toNat + (bytes[pos + 2]'(by omega)).toNat * 256 + (bytes[pos + 3]'(by omega)).toNat * 65536 < 8 := by omega
+              have hn2 : ¬ 66568 + (bytes[pos + 1]'(by omega)).toNat + (bytes[pos + 2]'(by omega)).toNat * 256 + (bytes[pos + 3]'(by omega)).toNat * 65536 < 1032 := by omega
+              have hn3 : ¬ 66568 + (bytes[pos + 1]'(by omega)).toNat + (bytes[pos + 2]'(by omega)).toNat * 256 + (bytes[pos + 3]'(by omega)).toNat * 65536 < 66568 := by omega
+              have hlt4 : 66568 + (bytes[pos + 1]'(by omega)).toNat + (bytes[pos + 2]'(by omega)).toNat * 256 + (bytes[pos + 3]'(by omega)).toNat * 65536 < 16843784 := by omega
+              simp only [hn1, hn2, ↓reduceIte]
+              unfold matchTagNSlow; dsimp only; rw [hv, tagNEnd1_4, tagNEnd2_4, tagNEnd3_4, tagNEnd4_4]
+              simp only [hn1, hn2, hn3, hlt4, ↓reduceIte]
+              have hu0 : matchU8 bytes pos (tagNHeader 4 flag (2 ^ (8 - 4 - 1) + 2 ^ (8 - 4 - 2) + 1)) = pos + 2 :=
+                matchU8_of_eq bytes pos h0 _ (hhdr _ (by omega)).symm
+              rw [hu0, seqM_succ_aux]
+              have hsub : 66568 + (bytes[pos + 1]'(by omega)).toNat + (bytes[pos + 2]'(by omega)).toNat * 256 + (bytes[pos + 3]'(by omega)).toNat * 65536 - 66568 =
+                  (bytes[pos + 1]'(by omega)).toNat + ((bytes[pos + 1 + 1]'(by omega)).toNat <<< 8) + ((bytes[pos + 1 + 2]'(by omega)).toNat <<< 16) := by
+                simp only [hsh8, hsh16, show pos + 1 + 1 = pos + 2 by omega, show pos + 1 + 2 = pos + 3 by omega]; omega
+              rw [hsub]; have hrec := matchU64TrimmedLEAux_3 bytes (pos + 1) (by omega); rw [hrec]
+          · next h13 =>
+            split at h; rotate_left; · cases h; exact absurd rfl hne
+            next h14 =>
+              split at h; rotate_left; · cases h; exact absurd rfl hne
+              next hlt4 =>
+                have hflEq := (Prod.mk.inj h).1.symm; have hrest := (Prod.mk.inj h).2; have hvEq := (Prod.mk.inj hrest).1.symm; have hpEq' := (Prod.mk.inj hrest).2.symm; subst hflEq; subst hvEq; subst hpEq'
+                have hp14 : p = 14 := beq_iff_eq.mp h14
+                have hb1 := (bytes[pos + 1]'(by omega)).toNat_lt
+                have hb2 := (bytes[pos + 2]'(by omega)).toNat_lt
+                have hb3 := (bytes[pos + 3]'(by omega)).toNat_lt
+                have hb4 := (bytes[pos + 4]'(by omega)).toNat_lt
+                have hv : (16843784 + (bytes[pos + 1]'(by omega)).toNat + ((bytes[pos + 2]'(by omega)).toNat <<< 8) +
+                    ((bytes[pos + 3]'(by omega)).toNat <<< 16) + ((bytes[pos + 4]'(by omega)).toNat <<< 24)).toUInt64.toNat =
+                    16843784 + (bytes[pos + 1]'(by omega)).toNat + (bytes[pos + 2]'(by omega)).toNat * 256 +
+                    (bytes[pos + 3]'(by omega)).toNat * 65536 + (bytes[pos + 4]'(by omega)).toNat * 16777216 := by
+                  rw [hsh8, hsh16, hsh24]; exact nat_toUInt64_toNat_of_lt _ (by omega)
+                refine ⟨by omega, by omega, ?_⟩
+                unfold matchTag4; dsimp only; rw [hv]
+                have hn1 : ¬ 16843784 + (bytes[pos + 1]'(by omega)).toNat + (bytes[pos + 2]'(by omega)).toNat * 256 + (bytes[pos + 3]'(by omega)).toNat * 65536 + (bytes[pos + 4]'(by omega)).toNat * 16777216 < 8 := by omega
+                have hn2 : ¬ 16843784 + (bytes[pos + 1]'(by omega)).toNat + (bytes[pos + 2]'(by omega)).toNat * 256 + (bytes[pos + 3]'(by omega)).toNat * 65536 + (bytes[pos + 4]'(by omega)).toNat * 16777216 < 1032 := by omega
+                have hn3 : ¬ 16843784 + (bytes[pos + 1]'(by omega)).toNat + (bytes[pos + 2]'(by omega)).toNat * 256 + (bytes[pos + 3]'(by omega)).toNat * 65536 + (bytes[pos + 4]'(by omega)).toNat * 16777216 < 66568 := by omega
+                have hn4 : ¬ 16843784 + (bytes[pos + 1]'(by omega)).toNat + (bytes[pos + 2]'(by omega)).toNat * 256 + (bytes[pos + 3]'(by omega)).toNat * 65536 + (bytes[pos + 4]'(by omega)).toNat * 16777216 < 16843784 := by omega
+                have hlt5 : 16843784 + (bytes[pos + 1]'(by omega)).toNat + (bytes[pos + 2]'(by omega)).toNat * 256 + (bytes[pos + 3]'(by omega)).toNat * 65536 + (bytes[pos + 4]'(by omega)).toNat * 16777216 < 4311811080 := by omega
+                simp only [hn1, hn2, ↓reduceIte]
+                unfold matchTagNSlow; dsimp only; rw [hv, tagNEnd1_4, tagNEnd2_4, tagNEnd3_4, tagNEnd4_4, tagNEnd5_4]
+                simp only [hn1, hn2, hn3, hn4, hlt5, ↓reduceIte]
+                have hu0 : matchU8 bytes pos (tagNHeader 4 flag (2 ^ (8 - 4 - 1) + 2 ^ (8 - 4 - 2) + 2)) = pos + 2 :=
+                  matchU8_of_eq bytes pos h0 _ (hhdr _ (by omega)).symm
+                rw [hu0, seqM_succ_aux]
+                have hsub : 16843784 + (bytes[pos + 1]'(by omega)).toNat + (bytes[pos + 2]'(by omega)).toNat * 256 + (bytes[pos + 3]'(by omega)).toNat * 65536 + (bytes[pos + 4]'(by omega)).toNat * 16777216 - 16843784 =
+                    (bytes[pos + 1]'(by omega)).toNat + ((bytes[pos + 1 + 1]'(by omega)).toNat <<< 8) + ((bytes[pos + 1 + 2]'(by omega)).toNat <<< 16) + ((bytes[pos + 1 + 3]'(by omega)).toNat <<< 24) := by
+                  simp only [hsh8, hsh16, hsh24, show pos + 1 + 1 = pos + 2 by omega, show pos + 1 + 2 = pos + 3 by omega, show pos + 1 + 3 = pos + 4 by omega]; omega
+                rw [hsub]; have hrec := matchU64TrimmedLEAux_4 bytes (pos + 1) (by omega); rw [hrec]
+
+private theorem seqM_succ {r1 : Nat} {k : Nat → Nat} : seqM (r1 + 1) k = k r1 := by
+  unfold seqM; simp
+
+private theorem decodeArrayLoop_matches {α : Type} (dec : ByteArray → Nat → DecRes α)
+    (m : ByteArray → Nat → α → Nat) (bytes : ByteArray)
+    (hdec : ∀ p a p', dec bytes p = .ok a p' → m bytes p a = p' + 1 ∧ p' ≤ bytes.size) :
+    ∀ (k pos pos' : Nat) (acc arr : Array α),
+      pos ≤ bytes.size →
+      decodeArrayLoop dec bytes pos k acc = .ok arr pos' →
+      arr.size = acc.size + k ∧ pos' ≤ bytes.size ∧
+      (∀ (j : Nat) (hj : j < acc.size) (harr : j < arr.size), arr[j]'harr = acc[j]'hj) ∧
+      matchArrayLoop m bytes arr acc.size pos = pos' + 1 := by
+  intro k
+  induction k with
+  | zero =>
+    intro pos pos' acc arr hle h
+    unfold decodeArrayLoop at h; cases h
+    refine ⟨by omega, hle, fun j hj _ => rfl, ?_⟩
+    unfold matchArrayLoop
+    simp only [Nat.lt_irrefl, ↓reduceDIte, hle, ↓reduceIte]
+  | succ k ih =>
+    intro pos pos' acc arr hle h
+    unfold decodeArrayLoop at h
+    cases h1 : dec bytes pos with
+    | err => rw [h1] at h; cases h
+    | ok a pos1 =>
+      rw [h1] at h
+      have ⟨hm1, hle1⟩ := hdec pos a pos1 h1
+      have ⟨hsz, hle', hpre, hloop⟩ := ih pos1 pos' (acc.push a) arr hle1 h
+      have hsz' : arr.size = acc.size + (k + 1) := by simp only [Array.size_push] at hsz; omega
+      have hAt : arr[acc.size]'(by omega) = a := by
+        have hp := hpre acc.size (by simp) (by omega)
+        simpa [Array.getElem_push_eq] using hp
+      refine ⟨hsz', hle', fun j hj harr => ?_, ?_⟩
+      · have hp := hpre j (by simp; omega) harr
+        simpa [Array.getElem_push_lt hj] using hp
+      · unfold matchArrayLoop
+        have hlt : acc.size < arr.size := by omega
+        simp only [hlt, ↓reduceDIte, hAt, hm1, seqM_succ]
+        simpa [Array.size_push] using hloop
+
+private theorem decodeArrayLoop_matches_empty {α : Type} (dec : ByteArray → Nat → DecRes α)
+    (m : ByteArray → Nat → α → Nat) (bytes : ByteArray)
+    (hdec : ∀ p a p', dec bytes p = .ok a p' → m bytes p a = p' + 1 ∧ p' ≤ bytes.size)
+    (k pos pos' : Nat) (acc arr : Array α) (hacc : acc.size = 0)
+    (hle : pos ≤ bytes.size) (h : decodeArrayLoop dec bytes pos k acc = .ok arr pos') :
+    arr.size = k ∧ pos' ≤ bytes.size ∧ matchArrayLoop m bytes arr 0 pos = pos' + 1 := by
+  have hd := decodeArrayLoop_matches dec m bytes hdec k pos pos' acc arr hle h
+  have h1 := hd.1; rw [hacc, Nat.zero_add] at h1
+  have h3 := hd.2.2.2; rw [hacc] at h3
+  exact ⟨h1, hd.2.1, h3⟩
+
+private theorem decodeTag0Elem_matches (bytes : ByteArray) (pos : Nat) (v : UInt64) (pos' : Nat)
+    (h : decodeTag0Elem bytes pos = .ok v pos') :
+    matchTag0 bytes pos v = pos' + 1 ∧ pos' ≤ bytes.size := by
+  unfold decodeTag0Elem at h
+  cases hr : readTag0 bytes pos with
+  | mk v0 c0 =>
+    rw [hr] at h; dsimp only at h
+    split at h; · cases h
+    next hne =>
+      cases h
+      have ht := readTag0_matches bytes pos v pos' hr (by intro hz; simp [hz] at hne)
+      exact ⟨ht.2.2, ht.2.1⟩
+
+private theorem decodeTag0Array_matches (bytes : ByteArray) (pos count : Nat) (arr : Array UInt64) (pos' : Nat)
+    (hle : pos ≤ bytes.size) (h : decodeTag0Array bytes pos count = .ok arr pos') :
+    arr.size = count ∧ pos' ≤ bytes.size ∧ matchArrayLoop matchTag0 bytes arr 0 pos = pos' + 1 := by
+  unfold decodeTag0Array at h
+  split at h
+  · next h0 =>
+    cases h
+    have hc0 : count = 0 := beq_iff_eq.mp h0
+    subst hc0
+    refine ⟨rfl, hle, ?_⟩
+    unfold matchArrayLoop
+    simp only [Array.size_empty, Nat.not_lt_zero, ↓reduceDIte, hle, ↓reduceIte]
+  · split at h; · cases h
+    have hd := decodeArrayLoop_matches decodeTag0Elem matchTag0 bytes
+      (fun p a p' hm => decodeTag0Elem_matches bytes p a p' hm) count pos pos' (Array.emptyWithCapacity count) arr hle h
+    exact ⟨by simpa using hd.1, hd.2.1, by simpa using hd.2.2.2⟩
+
+private theorem matchAddr64Loop_self (bytes : ByteArray) (pos : Nat) (hb : pos + 64 ≤ bytes.size)
+    (ht : (bytes.extract pos (pos + 64)).size = 64) :
+    ∀ k, k ≤ 8 → matchAddr64Loop bytes (bytes.extract pos (pos + 64)) pos (64 - 8 * k) ht hb = pos + 65 := by
+  intro k
+  induction k with
+  | zero =>
+    intro _; unfold matchAddr64Loop
+    simp only [Nat.mul_zero, Nat.sub_zero, show ¬ (64 + 8 ≤ 64) by omega, ↓reduceDIte]
+  | succ k ih =>
+    intro hk; unfold matchAddr64Loop
+    have h8 : 64 - 8 * (k + 1) + 8 ≤ 64 := by omega
+    simp only [h8, ↓reduceDIte]
+    have hbyte : ∀ (d : Nat) (hd : d < 8),
+        (bytes[pos + (64 - 8 * (k + 1)) + d]'(by omega) ==
+          (bytes.extract pos (pos + 64))[64 - 8 * (k + 1) + d]'(by omega)) = true := fun d hd => by
+      rw [ByteArray.getElem_extract]; simp [Nat.add_assoc]
+    have h0 := hbyte 0 (by omega); have h1 := hbyte 1 (by omega)
+    have h2 := hbyte 2 (by omega); have h3 := hbyte 3 (by omega)
+    have h4 := hbyte 4 (by omega); have h5 := hbyte 5 (by omega)
+    have h6 := hbyte 6 (by omega); have h7 := hbyte 7 (by omega)
+    simp only [Nat.add_zero] at h0
+    simp only [h0, h1, h2, h3, h4, h5, h6, h7, Bool.and_self, ↓reduceIte]
+    have hstep : 64 - 8 * (k + 1) + 8 = 64 - 8 * k := by omega
+    rw [hstep]; exact ih (by omega)
+
+private theorem decodeAddrElem_matches (bytes : ByteArray) (pos : Nat) (a : Address) (pos' : Nat)
+    (h : decodeAddrElem bytes pos = .ok a pos') :
+    matchAddr bytes pos a = pos' + 1 ∧ pos' ≤ bytes.size := by
+  unfold decodeAddrElem at h
+  split at h; rotate_left; · cases h
+  next hb =>
+    cases h
+    have hsz : (bytes.extract pos (pos + 64)).size = 64 := by rw [ByteArray.size_extract]; omega
+    refine ⟨?_, hb⟩
+    unfold matchAddr
+    simp only [hsz, hb, ↓reduceDIte]
+    exact matchAddr64Loop_self bytes pos hb hsz 8 (Nat.le_refl _)
+
+private theorem univ_addSucc_succInfo (base : Univ) (hNotSucc : ∀ x, base ≠ .succ x) (n : Nat) :
+    (base.addSucc n).succCountNat = n ∧ (base.addSucc n).succBase = base ∧
+    (base.addSucc n).nodeCount = n + base.nodeCount := by
+  induction n with
+  | zero =>
+    cases base with
+    | succ x => exact absurd rfl (hNotSucc x)
+    | zero | max _ _ | imax _ _ | var _ => simp [Univ.addSucc, Univ.succCountNat, Univ.succBase]
+  | succ k ih =>
+    simp only [Univ.addSucc, Univ.succCountNat, Univ.succBase, Univ.nodeCount]
+    exact ⟨by omega, ih.2.1, by omega⟩
+
+private theorem decodeUnivFast_matches (bytes : ByteArray) :
+    ∀ (fuel pos budget : Nat) (u : Univ) (pos' rem : Nat),
+      decodeUnivFast bytes pos budget fuel = .ok u pos' rem →
+      pos' ≤ bytes.size ∧ matchUniv bytes pos u = pos' + 1 ∧ u.nodeCount + rem = budget := by
+  intro fuel
+  induction fuel with
+  | zero => intro _ _ _ _ _ h; cases h
+  | succ fuel ih =>
+    intro pos budget u pos' rem h
+    unfold decodeUnivFast at h
+    cases htag : readTag2 bytes pos with
+    | mk fl rest =>
+      cases rest with
+      | mk val cur =>
+        rw [htag] at h; dsimp only at h
+        split at h; · cases h
+        next hne =>
+          have hne' : cur ≠ 0 := by intro hz; simp [hz] at hne
+          have ht := readTag2_matches bytes pos fl val cur htag hne'
+          cases fl with
+          | ofBitVec bv =>
+            split at h
+            · -- flag 0
+              have hfl0 : UInt8.ofBitVec bv = Univ.FLAG_ZERO_SUCC := by assumption
+              rw [hfl0] at ht
+              split at h
+              · next hv0 =>
+                have hv0' : val = 0 := beq_iff_eq.mp hv0
+                subst hv0'
+                split at h; · cases h
+                next hb0 =>
+                  cases h
+                  have hneB : budget ≠ 0 := by intro hz; simp [hz] at hb0
+                  have hpos : 1 ≤ budget := by omega
+                  refine ⟨ht.2.1, ?_, by simp [Univ.nodeCount]; omega⟩
+                  unfold matchUniv; exact ht.2.2
+              · next hv0 =>
+                have hne0 : val.toNat ≠ 0 := by
+                  intro hz; apply hv0; exact beq_iff_eq.mpr (UInt64.toNat_inj.mp hz)
+                split at h; · cases h
+                next hltB =>
+                  cases hrec : decodeUnivFast bytes cur (budget - val.toNat) fuel with
+                  | err => rw [hrec] at h; cases h
+                  | ok base cur' rem' =>
+                    rw [hrec] at h
+                    have ⟨hle1, hm1, hnc1⟩ := ih cur (budget - val.toNat) base cur' rem' hrec
+                    cases hbase : base with
+                    | succ _ => rw [hbase] at h; cases h
+                    | zero | max _ _ | imax _ _ | var _ =>
+                      rw [hbase] at h hnc1 hm1
+                      cases h
+                      have hNotS : ∀ x, base ≠ .succ x := by rw [hbase]; intro x hx; cases hx
+                      have hsi := univ_addSucc_succInfo base hNotS val.toNat
+                      rw [hbase] at hsi
+                      have hSuccForm : ∃ inner, base.addSucc val.toNat = .succ inner := by
+                        cases hn : val.toNat with
+                        | zero => exact absurd hn hne0
+                        | succ k => exact ⟨base.addSucc k, rfl⟩
+                      obtain ⟨inner, hinner⟩ := hSuccForm
+                      rw [hbase] at hinner
+                      have hlt64 : val.toNat < UInt64.size := val.toBitVec.isLt
+                      refine ⟨hle1, ?_, by omega⟩
+                      rw [hinner]; unfold matchUniv
+                      rw [succInfoAux_eq (.succ inner) 0]; dsimp only
+                      rw [← hinner, Nat.zero_add, hsi.1, hsi.2.1]
+                      simp only [hlt64, ↓reduceIte, Nat.toUInt64, UInt64.ofNat_toNat, ht.2.2, seqM_succ]
+                      exact hm1
+            · -- flag 1 (max)
+              have hfl1 : UInt8.ofBitVec bv = Univ.FLAG_MAX := by assumption
+              rw [hfl1] at ht
+              split at h; · cases h
+              next hok =>
+                simp only [Bool.or_eq_true, bne_iff_ne, beq_iff_eq, not_or, Decidable.not_not] at hok
+                obtain ⟨rfl, hb0⟩ := hok
+                cases h1 : decodeUnivFast bytes cur (budget - 1) fuel with
+                | err => rw [h1] at h; cases h
+                | ok a c1 b1 =>
+                  rw [h1] at h; dsimp only at h
+                  cases h2 : decodeUnivFast bytes c1 b1 fuel with
+                  | err => rw [h2] at h; cases h
+                  | ok b c2 b2 =>
+                    rw [h2] at h; cases h
+                    have ⟨_, hm1, hnc1⟩ := ih cur (budget - 1) a c1 b1 h1
+                    have ⟨hle2, hm2, hnc2⟩ := ih c1 b1 b _ _ h2
+                    refine ⟨hle2, ?_, by simp [Univ.nodeCount]; omega⟩
+                    unfold matchUniv
+                    rw [ht.2.2, seqM_succ, hm1, seqM_succ, hm2]
+            · -- flag 2 (imax)
+              have hfl2 : UInt8.ofBitVec bv = Univ.FLAG_IMAX := by assumption
+              rw [hfl2] at ht
+              split at h; · cases h
+              next hok =>
+                simp only [Bool.or_eq_true, bne_iff_ne, beq_iff_eq, not_or, Decidable.not_not] at hok
+                obtain ⟨rfl, hb0⟩ := hok
+                cases h1 : decodeUnivFast bytes cur (budget - 1) fuel with
+                | err => rw [h1] at h; cases h
+                | ok a c1 b1 =>
+                  rw [h1] at h; dsimp only at h
+                  cases h2 : decodeUnivFast bytes c1 b1 fuel with
+                  | err => rw [h2] at h; cases h
+                  | ok b c2 b2 =>
+                    rw [h2] at h; cases h
+                    have ⟨_, hm1, hnc1⟩ := ih cur (budget - 1) a c1 b1 h1
+                    have ⟨hle2, hm2, hnc2⟩ := ih c1 b1 b _ _ h2
+                    refine ⟨hle2, ?_, by simp [Univ.nodeCount]; omega⟩
+                    unfold matchUniv
+                    rw [ht.2.2, seqM_succ, hm1, seqM_succ, hm2]
+            · -- flag 3 (var)
+              have hfl3 : UInt8.ofBitVec bv = Univ.FLAG_VAR := by assumption
+              rw [hfl3] at ht
+              split at h; · cases h
+              next hb0 =>
+                cases h
+                have hneB : budget ≠ 0 := by intro hz; simp [hz] at hb0
+                refine ⟨ht.2.1, ?_, by simp [Univ.nodeCount]; omega⟩
+                unfold matchUniv; exact ht.2.2
+            · cases h
+
+private theorem countLam_add (acc : Nat) (e : Expr) : countLam acc e = acc + countLam 0 e := by
+  rw [countLam_eq, countLam_eq]; omega
+
+private theorem countAll_add (acc : Nat) (e : Expr) : countAll acc e = acc + countAll 0 e := by
+  rw [countAll_eq, countAll_eq]; omega
+
+private theorem collectAppArgs_foldl_eq (args : List Expr) (e : Expr) :
+    (args.foldl .app e).collectAppArgs = (e.collectAppArgs.1 ++ args, e.collectAppArgs.2) := by
+  induction args generalizing e with
+  | nil => simp
+  | cons a as ih =>
+    simp only [List.foldl_cons, ih, Expr.collectAppArgs, List.append_assoc, List.singleton_append]
+
+private theorem collectAppArgs_foldl_nonApp (base : Expr) (hNotApp : ∀ f a, base ≠ .app f a)
+    (args : List Expr) :
+    (args.foldl .app base).collectAppArgs = (args, base) := by
+  rw [collectAppArgs_foldl_eq]
+  cases base with
+  | app f a => exact absurd rfl (hNotApp f a)
+  | sort | var | ref | recur | prj | str | nat | lam | all | letE | share =>
+    simp [Expr.collectAppArgs]
+
+private theorem foldl_app_is_app (base : Expr) (a : Expr) (as : List Expr) :
+    ∃ fn arg, (a :: as).foldl .app base = .app fn arg := by
+  induction as generalizing base a with
+  | nil => exact ⟨base, a, rfl⟩
+  | cons b bs ih => exact ih (.app base a) b
+
+private theorem letMode_ofHeader?_roundtrip (h : UInt64) (nonDep : Bool) (m : LetMode)
+    (heq : LetMode.ofHeader? h = some (nonDep, m)) : LetMode.header nonDep m = h := by
+  unfold LetMode.ofHeader? at heq
+  split at heq; · cases heq
+  next hlt =>
+    have hlt16 : h.toNat < 16 := by
+      change ¬ (16 ≤ h.toNat) at hlt; omega
+    have h16 : ∀ n : Fin 16,
+        (match LetMode.ofHeader? n.val.toUInt64 with
+         | some (nd, md) => LetMode.header nd md == n.val.toUInt64
+         | none => true) = true := by decide
+    have hspec := h16 ⟨h.toNat, hlt16⟩
+    dsimp only at hspec
+    have heq' : LetMode.ofHeader? h = some (nonDep, m) := by
+      unfold LetMode.ofHeader?; simp [hlt]; exact heq
+    rw [show h.toNat.toUInt64 = h from UInt64.ofNat_toNat, heq'] at hspec
+    exact beq_iff_eq.mp hspec
+
+private theorem decodeExprFast_matches_bundle (bytes : ByteArray) :
+    ∀ fuel : Nat,
+      (∀ (pos pos' : Nat) (e : Expr),
+        decodeExprFast bytes pos fuel = .ok e pos' →
+        pos' ≤ bytes.size ∧ matchExpr bytes pos e = pos' + 1) ∧
+      (∀ (k pos pos' : Nat) (acc e : Expr),
+        pos ≤ bytes.size →
+        decodeAppArgsLoop bytes pos fuel k acc = .ok e pos' →
+        ∃ args : List Expr, args.length = k ∧ e = args.foldl .app acc ∧
+          pos' ≤ bytes.size ∧ matchExprList bytes pos args = pos' + 1) ∧
+      (∀ (k pos pos' : Nat) (e : Expr),
+        decodeLamSpine bytes pos fuel k = .ok e pos' →
+        pos' ≤ bytes.size ∧ matchLamTail bytes pos e = pos' + 1 ∧ countLam 0 e = k) ∧
+      (∀ (k pos pos' : Nat) (e : Expr),
+        decodeAllSpine bytes pos fuel k = .ok e pos' →
+        pos' ≤ bytes.size ∧ matchAllTail bytes pos e = pos' + 1 ∧ countAll 0 e = k) := by
+  intro fuel
+  induction fuel with
+  | zero =>
+    have h0 : ∀ (pos pos' : Nat) (e : Expr), decodeExprFast bytes pos 0 = .ok e pos' →
+        pos' ≤ bytes.size ∧ matchExpr bytes pos e = pos' + 1 := fun _ _ _ h => by unfold decodeExprFast at h; cases h
+    refine ⟨h0, ?_, ?_, ?_⟩
+    · intro k pos pos' acc e hle h
+      cases k with
+      | zero =>
+        unfold decodeAppArgsLoop at h; cases h
+        exact ⟨[], rfl, rfl, hle, by unfold matchExprList; simp [hle]⟩
+      | succ k => unfold decodeAppArgsLoop at h; simp [decodeExprFast] at h
+    · intro k pos pos' e h
+      cases k <;> (unfold decodeLamSpine at h; simp [decodeExprFast] at h)
+    · intro k pos pos' e h
+      cases k <;> (unfold decodeAllSpine at h; simp [decodeExprFast] at h)
+  | succ fuel ih =>
+    have hExpr : ∀ (pos pos' : Nat) (e : Expr),
+        decodeExprFast bytes pos (fuel + 1) = .ok e pos' →
+        pos' ≤ bytes.size ∧ matchExpr bytes pos e = pos' + 1 := by
+      intro pos pos' e h
+      unfold decodeExprFast at h
+      cases htag : readTag4 bytes pos with
+      | mk fl rest =>
+        cases rest with
+        | mk val cur =>
+          rw [htag] at h; dsimp only at h
+          split at h; · cases h
+          next hne =>
+            have hne' : cur ≠ 0 := by intro hz; simp [hz] at hne
+            have ht := readTag4_matches bytes pos fl val cur htag hne'
+            split at h
+            · -- 0x0 sort
+              cases h
+              exact ⟨ht.2.1, by unfold matchExpr; simpa [Expr.FLAG_SORT] using ht.2.2⟩
+            · -- 0x1 var
+              cases h
+              exact ⟨ht.2.1, by unfold matchExpr; simpa [Expr.FLAG_VAR] using ht.2.2⟩
+            · -- 0x2 ref
+              cases hr0 : readTag0 bytes cur with
+              | mk refIdx c1 =>
+                rw [hr0] at h; dsimp only at h
+                split at h; · cases h
+                next hc1 =>
+                  have hc1' : c1 ≠ 0 := by intro hz; simp [hz] at hc1
+                  have ht0 := readTag0_matches bytes cur refIdx c1 hr0 hc1'
+                  split at h
+                  · next hv0 =>
+                    cases h; have hv0' : val = 0 := beq_iff_eq.mp hv0; subst hv0'
+                    refine ⟨ht0.2.1, ?_⟩
+                    unfold matchExpr
+                    rw [Array.size_empty, show (0 : Nat).toUInt64 = 0 from rfl, show Expr.FLAG_REF = 0x2 from rfl, ht.2.2, seqM_succ, ht0.2.2, seqM_succ]
+                    unfold matchArrayLoop; simp [ht0.2.1]
+                  · cases ha : decodeTag0Array bytes c1 val.toNat with
+                    | err => rw [ha] at h; cases h
+                    | ok univs c2 =>
+                      rw [ha] at h; cases h
+                      have ⟨hsz, hle2, hma⟩ := decodeTag0Array_matches bytes c1 val.toNat univs pos' ht0.2.1 ha
+                      refine ⟨hle2, ?_⟩
+                      unfold matchExpr
+                      rw [show Expr.FLAG_REF = 0x2 from rfl]
+                      rw [hsz, show val.toNat.toUInt64 = val from UInt64.ofNat_toNat,
+                        ht.2.2, seqM_succ, ht0.2.2, seqM_succ, hma]
+            · -- 0x3 recur
+              cases hr0 : readTag0 bytes cur with
+              | mk recIdx c1 =>
+                rw [hr0] at h; dsimp only at h
+                split at h; · cases h
+                next hc1 =>
+                  have hc1' : c1 ≠ 0 := by intro hz; simp [hz] at hc1
+                  have ht0 := readTag0_matches bytes cur recIdx c1 hr0 hc1'
+                  split at h
+                  · next hv0 =>
+                    cases h; have hv0' : val = 0 := beq_iff_eq.mp hv0; subst hv0'
+                    refine ⟨ht0.2.1, ?_⟩
+                    unfold matchExpr
+                    rw [Array.size_empty, show (0 : Nat).toUInt64 = 0 from rfl, show Expr.FLAG_REC = 0x3 from rfl, ht.2.2, seqM_succ, ht0.2.2, seqM_succ]
+                    unfold matchArrayLoop; simp [ht0.2.1]
+                  · cases ha : decodeTag0Array bytes c1 val.toNat with
+                    | err => rw [ha] at h; cases h
+                    | ok univs c2 =>
+                      rw [ha] at h; cases h
+                      have ⟨hsz, hle2, hma⟩ := decodeTag0Array_matches bytes c1 val.toNat univs pos' ht0.2.1 ha
+                      refine ⟨hle2, ?_⟩
+                      unfold matchExpr
+                      rw [show Expr.FLAG_REC = 0x3 from rfl]
+                      rw [hsz, show val.toNat.toUInt64 = val from UInt64.ofNat_toNat,
+                        ht.2.2, seqM_succ, ht0.2.2, seqM_succ, hma]
+            · -- 0x4 prj
+              cases hr0 : readTag0 bytes cur with
+              | mk typeRefIdx c1 =>
+                rw [hr0] at h; dsimp only at h
+                split at h; · cases h
+                next hc1 =>
+                  have hc1' : c1 ≠ 0 := by intro hz; simp [hz] at hc1
+                  have ht0 := readTag0_matches bytes cur typeRefIdx c1 hr0 hc1'
+                  cases he : decodeExprFast bytes c1 fuel with
+                  | err => rw [he] at h; cases h
+                  | ok sub c2 =>
+                    rw [he] at h; cases h
+                    have ⟨hle2, hme⟩ := ih.1 c1 pos' sub he
+                    refine ⟨hle2, ?_⟩
+                    unfold matchExpr
+                    rw [show Expr.FLAG_PRJ = 0x4 from rfl, ht.2.2, seqM_succ, ht0.2.2, seqM_succ, hme]
+            · -- 0x5 str
+              cases h
+              exact ⟨ht.2.1, by unfold matchExpr; simpa [Expr.FLAG_STR] using ht.2.2⟩
+            · -- 0x6 nat
+              cases h
+              exact ⟨ht.2.1, by unfold matchExpr; simpa [Expr.FLAG_NAT] using ht.2.2⟩
+            · -- 0x7 app
+              split at h; · cases h
+              next hok =>
+                simp only [Bool.or_eq_true, beq_iff_eq, decide_eq_true_eq, not_or] at hok
+                cases hb : decodeExprFast bytes cur fuel with
+                | err => rw [hb] at h; cases h
+                | ok base c0 =>
+                  rw [hb] at h
+                  have ⟨hle0, hmb⟩ := ih.1 cur c0 base hb
+                  cases hbase : base with
+                  | app _ _ => rw [hbase] at h; cases h
+                  | sort _ | var _ | ref _ _ | recur _ _ | prj _ _ _ | str _ | nat _ | lam _ _ | all _ _ | letE _ _ _ _ _ | share _ =>
+                    rw [hbase] at h hmb
+                    have ⟨args, hlen, heq, hle', hml⟩ := ih.2.1 val.toNat c0 pos' base e hle0 (by rw [hbase]; exact h)
+                    have hNotApp : ∀ f a, base ≠ .app f a := by rw [hbase]; intro f a hf; cases hf
+                    cases hargs : args with
+                    | nil => rw [hargs] at hlen; simp at hlen; exact absurd hlen.symm hok.1
+                    | cons a0 as =>
+                      subst heq
+                      obtain ⟨fn, arg, hAppEq⟩ := foldl_app_is_app base a0 as
+                      have hcol := collectAppArgs_foldl_nonApp base hNotApp (a0 :: as)
+                      rw [hAppEq] at hcol
+                      refine ⟨hle', ?_⟩
+                      rw [hargs, hAppEq]; unfold matchExpr
+                      have hcnt := collectAppArgsCount_eq (.app fn arg) 0 []
+                      rw [hcol] at hcnt
+                      simp only [Nat.zero_add, List.append_nil] at hcnt
+                      rw [hcnt]; dsimp only
+                      rw [← hargs, hlen, show val.toNat.toUInt64 = val from UInt64.ofNat_toNat]
+                      rw [show Expr.FLAG_APP = 0x7 from rfl, ht.2.2, seqM_succ, hbase, hmb, seqM_succ, hml]
+            · -- 0x8 lam
+              split at h; · cases h
+              next hok =>
+                simp only [Bool.or_eq_true, beq_iff_eq, decide_eq_true_eq, not_or] at hok
+                cases hty : decodeExprFast bytes cur fuel with
+                | err => rw [hty] at h; cases h
+                | ok ty c1 =>
+                  rw [hty] at h; dsimp only at h
+                  cases hbd : decodeLamSpine bytes c1 fuel (val.toNat - 1) with
+                  | err => rw [hbd] at h; cases h
+                  | ok body c2 =>
+                    rw [hbd] at h; cases h
+                    have ⟨_, hmty⟩ := ih.1 cur c1 ty hty
+                    have ⟨hle2, hmbd, hcnt⟩ := ih.2.2.1 (val.toNat - 1) c1 pos' body hbd
+                    refine ⟨hle2, ?_⟩
+                    unfold matchExpr; dsimp only
+                    rw [countLam_add 1 body, hcnt, show 1 + (val.toNat - 1) = val.toNat by omega,
+                      show val.toNat.toUInt64 = val from UInt64.ofNat_toNat]
+                    rw [show Expr.FLAG_LAM = 0x8 from rfl, ht.2.2, seqM_succ, hmty, seqM_succ, hmbd]
+            · -- 0x9 all
+              split at h; · cases h
+              next hok =>
+                simp only [Bool.or_eq_true, beq_iff_eq, decide_eq_true_eq, not_or] at hok
+                cases hty : decodeExprFast bytes cur fuel with
+                | err => rw [hty] at h; cases h
+                | ok ty c1 =>
+                  rw [hty] at h; dsimp only at h
+                  cases hbd : decodeAllSpine bytes c1 fuel (val.toNat - 1) with
+                  | err => rw [hbd] at h; cases h
+                  | ok body c2 =>
+                    rw [hbd] at h; cases h
+                    have ⟨_, hmty⟩ := ih.1 cur c1 ty hty
+                    have ⟨hle2, hmbd, hcnt⟩ := ih.2.2.2 (val.toNat - 1) c1 pos' body hbd
+                    refine ⟨hle2, ?_⟩
+                    unfold matchExpr; dsimp only
+                    rw [countAll_add 1 body, hcnt, show 1 + (val.toNat - 1) = val.toNat by omega,
+                      show val.toNat.toUInt64 = val from UInt64.ofNat_toNat]
+                    rw [show Expr.FLAG_ALL = 0x9 from rfl, ht.2.2, seqM_succ, hmty, seqM_succ, hmbd]
+            · -- 0xA letE
+              cases hlm : LetMode.ofHeader? val with
+              | none => rw [hlm] at h; cases h
+              | some pair =>
+                cases pair with
+                | mk nonDep mode =>
+                  rw [hlm] at h; dsimp only at h
+                  cases h1 : decodeExprFast bytes cur fuel with
+                  | err => rw [h1] at h; cases h
+                  | ok ty c1 =>
+                    rw [h1] at h; dsimp only at h
+                    cases h2 : decodeExprFast bytes c1 fuel with
+                    | err => rw [h2] at h; cases h
+                    | ok v c2 =>
+                      rw [h2] at h; dsimp only at h
+                      cases h3 : decodeExprFast bytes c2 fuel with
+                      | err => rw [h3] at h; cases h
+                      | ok b c3 =>
+                        rw [h3] at h; cases h
+                        have ⟨_, hm1⟩ := ih.1 cur c1 ty h1
+                        have ⟨_, hm2⟩ := ih.1 c1 c2 v h2
+                        have ⟨hle3, hm3⟩ := ih.1 c2 pos' b h3
+                        refine ⟨hle3, ?_⟩
+                        unfold matchExpr
+                        rw [letMode_ofHeader?_roundtrip val nonDep mode hlm]
+                        rw [show Expr.FLAG_LET = 0xA from rfl, ht.2.2, seqM_succ, hm1, seqM_succ, hm2, seqM_succ, hm3]
+            · -- 0xB share
+              cases h
+              exact ⟨ht.2.1, by unfold matchExpr; simpa [Expr.FLAG_SHARE] using ht.2.2⟩
+            · cases h
+    refine ⟨hExpr, ?_, ?_, ?_⟩
+    · intro k
+      induction k with
+      | zero =>
+        intro pos pos' acc e hle h
+        unfold decodeAppArgsLoop at h; cases h
+        exact ⟨[], rfl, rfl, hle, by unfold matchExprList; simp [hle]⟩
+      | succ k ihk =>
+        intro pos pos' acc e hle h
+        unfold decodeAppArgsLoop at h
+        cases h1 : decodeExprFast bytes pos (fuel + 1) with
+        | err => rw [h1] at h; cases h
+        | ok arg c1 =>
+          rw [h1] at h
+          have ⟨hle1, hm1⟩ := hExpr pos c1 arg h1
+          have ⟨rest, hlen, heq, hle', hmr⟩ := ihk c1 pos' (.app acc arg) e hle1 h
+          refine ⟨arg :: rest, by simp [hlen], by simpa using heq, hle', ?_⟩
+          unfold matchExprList; rw [hm1, seqM_succ, hmr]
+    · intro k
+      induction k with
+      | zero =>
+        intro pos pos' e h
+        unfold decodeLamSpine at h
+        cases h1 : decodeExprFast bytes pos (fuel + 1) with
+        | err => rw [h1] at h; cases h
+        | ok body cEnd =>
+          rw [h1] at h
+          have ⟨hle1, hm1⟩ := hExpr pos cEnd body h1
+          cases body with
+          | lam _ _ => cases h
+          | sort _ | var _ | ref _ _ | recur _ _ | prj _ _ _ | str _ | nat _ | app _ _ | all _ _ | letE _ _ _ _ _ | share _ =>
+            cases h
+            exact ⟨hle1, by unfold matchLamTail; exact hm1, by simp [countLam]⟩
+      | succ k ihk =>
+        intro pos pos' e h
+        unfold decodeLamSpine at h
+        cases h1 : decodeExprFast bytes pos (fuel + 1) with
+        | err => rw [h1] at h; cases h
+        | ok ty c1 =>
+          rw [h1] at h; dsimp only at h
+          cases h2 : decodeLamSpine bytes c1 (fuel + 1) k with
+          | err => rw [h2] at h; cases h
+          | ok body c2 =>
+            rw [h2] at h; cases h
+            have ⟨_, hm1⟩ := hExpr pos c1 ty h1
+            have ⟨hle2, hm2, hcnt⟩ := ihk c1 pos' body h2
+            refine ⟨hle2, ?_, by rw [countLam, countLam_add 1 body, hcnt]; omega⟩
+            unfold matchLamTail; rw [hm1, seqM_succ, hm2]
+    · intro k
+      induction k with
+      | zero =>
+        intro pos pos' e h
+        unfold decodeAllSpine at h
+        cases h1 : decodeExprFast bytes pos (fuel + 1) with
+        | err => rw [h1] at h; cases h
+        | ok body cEnd =>
+          rw [h1] at h
+          have ⟨hle1, hm1⟩ := hExpr pos cEnd body h1
+          cases body with
+          | all _ _ => cases h
+          | sort _ | var _ | ref _ _ | recur _ _ | prj _ _ _ | str _ | nat _ | app _ _ | lam _ _ | letE _ _ _ _ _ | share _ =>
+            cases h
+            exact ⟨hle1, by unfold matchAllTail; exact hm1, by simp [countAll]⟩
+      | succ k ihk =>
+        intro pos pos' e h
+        unfold decodeAllSpine at h
+        cases h1 : decodeExprFast bytes pos (fuel + 1) with
+        | err => rw [h1] at h; cases h
+        | ok ty c1 =>
+          rw [h1] at h; dsimp only at h
+          cases h2 : decodeAllSpine bytes c1 (fuel + 1) k with
+          | err => rw [h2] at h; cases h
+          | ok body c2 =>
+            rw [h2] at h; cases h
+            have ⟨_, hm1⟩ := hExpr pos c1 ty h1
+            have ⟨hle2, hm2, hcnt⟩ := ihk c1 pos' body h2
+            refine ⟨hle2, ?_, by rw [countAll, countAll_add 1 body, hcnt]; omega⟩
+            unfold matchAllTail; rw [hm1, seqM_succ, hm2]
+
+private theorem decodeExprElem_matches (bytes : ByteArray) (pos pos' : Nat) (e : Expr)
+    (h : decodeExprElem bytes pos = .ok e pos') :
+    matchExpr bytes pos e = pos' + 1 ∧ pos' ≤ bytes.size := by
+  have hr := (decodeExprFast_matches_bundle bytes (bytes.size - pos + 1)).1 pos pos' e h
+  exact ⟨hr.2, hr.1⟩
+
+private theorem u8_or_split_4 (f : UInt8) : (f &&& (15 : UInt8)) ||| ((f >>> 4) <<< 4) = f := by
+  apply UInt8.toNat_inj.mp
+  apply Nat.eq_of_testBit_eq
+  intro i
+  simp only [UInt8.toNat_or, UInt8.toNat_and, UInt8.toNat_shiftLeft, UInt8.toNat_shiftRight,
+    Nat.testBit_or, Nat.testBit_and, Nat.testBit_mod_two_pow, Nat.testBit_shiftLeft, Nat.testBit_shiftRight]
+  change (f.toNat.testBit i && (15 : Nat).testBit i ||
+    (decide (i < 8) && (decide (4 ≤ i) && f.toNat.testBit (4 + (i - 4))))) = f.toNat.testBit i
+  by_cases hlt : i < 8
+  · by_cases h4 : i < 4
+    · have h15 : (15 : Nat).testBit i = true := by
+        have : ∀ k : Fin 4, (15 : Nat).testBit k.val = true := by decide
+        exact this ⟨i, h4⟩
+      simp [hlt, h15, show ¬ (4 ≤ i) by omega]
+    · have h15 : (15 : Nat).testBit i = false :=
+        Nat.testBit_lt_two_pow (Nat.lt_of_lt_of_le (show 15 < 2 ^ 4 by decide) (Nat.pow_le_pow_right (by omega) (by omega)))
+      have hge : 4 ≤ i := by omega
+      simp [hlt, h15, hge, show 4 + (i - 4) = i by omega]
+  · have hbig : f.toNat.testBit i = false := by
+      exact Nat.testBit_lt_two_pow (Nat.lt_of_lt_of_le f.toBitVec.isLt (Nat.pow_le_pow_right (by omega) (by omega)))
+    simp [hlt, hbig]
+
+private theorem u8_or_split_3 (f : UInt8) : (f &&& (7 : UInt8)) ||| ((f >>> 3) <<< 3) = f := by
+  apply UInt8.toNat_inj.mp
+  apply Nat.eq_of_testBit_eq
+  intro i
+  simp only [UInt8.toNat_or, UInt8.toNat_and, UInt8.toNat_shiftLeft, UInt8.toNat_shiftRight,
+    Nat.testBit_or, Nat.testBit_and, Nat.testBit_mod_two_pow, Nat.testBit_shiftLeft, Nat.testBit_shiftRight]
+  change (f.toNat.testBit i && (7 : Nat).testBit i ||
+    (decide (i < 8) && (decide (3 ≤ i) && f.toNat.testBit (3 + (i - 3))))) = f.toNat.testBit i
+  by_cases hlt : i < 8
+  · by_cases h3 : i < 3
+    · have h7 : (7 : Nat).testBit i = true := by
+        have : ∀ k : Fin 3, (7 : Nat).testBit k.val = true := by decide
+        exact this ⟨i, h3⟩
+      simp [hlt, h7, show ¬ (3 ≤ i) by omega]
+    · have h7 : (7 : Nat).testBit i = false :=
+        Nat.testBit_lt_two_pow (Nat.lt_of_lt_of_le (show 7 < 2 ^ 3 by decide) (Nat.pow_le_pow_right (by omega) (by omega)))
+      have hge : 3 ≤ i := by omega
+      simp [hlt, h7, hge, show 3 + (i - 3) = i by omega]
+  · have hbig : f.toNat.testBit i = false := by
+      exact Nat.testBit_lt_two_pow (Nat.lt_of_lt_of_le f.toBitVec.isLt (Nat.pow_le_pow_right (by omega) (by omega)))
+    simp [hlt, hbig]
+
+private theorem packDefKindSafety_unpack (f : UInt8)
+    (h : ¬ ((f >>> 2) &&& 3 > 2 || (f &&& 3) > 2) = true) :
+    let (k, s) := unpackDefKindSafety (f &&& 15)
+    packDefKindSafety k s ||| ((f >>> 4) <<< 4) = f := by
+  have hloLt : (f &&& (15 : UInt8)).toNat < 16 := by
+    rw [UInt8.toNat_and]; exact Nat.lt_of_le_of_lt Nat.and_le_right (by decide)
+  have hloOk : ¬ (((f &&& 15) >>> 2) &&& 3 > 2 || ((f &&& 15) &&& 3) > 2) = true := by
+    have heq1 : ((f &&& (15 : UInt8)) >>> 2) &&& (3 : UInt8) = (f >>> 2) &&& (3 : UInt8) := by
+      apply UInt8.toNat_inj.mp; apply Nat.eq_of_testBit_eq; intro i
+      simp only [UInt8.toNat_and, UInt8.toNat_shiftRight, Nat.testBit_and, Nat.testBit_shiftRight]
+      change ((f.toNat.testBit (2 + i) && (15 : Nat).testBit (2 + i)) && (3 : Nat).testBit i) =
+             (f.toNat.testBit (2 + i) && (3 : Nat).testBit i)
+      by_cases hi : i < 2
+      · have h15 : (15 : Nat).testBit (2 + i) = true := by
+          have : ∀ k : Fin 2, (15 : Nat).testBit (2 + k.val) = true := by decide
+          exact this ⟨i, hi⟩
+        simp [h15]
+      · have h3 : (3 : Nat).testBit i = false :=
+          Nat.testBit_lt_two_pow (Nat.lt_of_lt_of_le (show 3 < 2 ^ 2 by decide) (Nat.pow_le_pow_right (by omega) (by omega)))
+        simp [h3]
+    have heq2 : (f &&& (15 : UInt8)) &&& (3 : UInt8) = f &&& (3 : UInt8) := by
+      apply UInt8.toNat_inj.mp; apply Nat.eq_of_testBit_eq; intro i
+      simp only [UInt8.toNat_and, Nat.testBit_and]
+      change ((f.toNat.testBit i && (15 : Nat).testBit i) && (3 : Nat).testBit i) =
+             (f.toNat.testBit i && (3 : Nat).testBit i)
+      by_cases hi : i < 2
+      · have h15 : (15 : Nat).testBit i = true := by
+          have : ∀ k : Fin 2, (15 : Nat).testBit k.val = true := by decide
+          exact this ⟨i, hi⟩
+        simp [h15]
+      · have h3 : (3 : Nat).testBit i = false :=
+          Nat.testBit_lt_two_pow (Nat.lt_of_lt_of_le (show 3 < 2 ^ 2 by decide) (Nat.pow_le_pow_right (by omega) (by omega)))
+        simp [h3]
+    rw [heq1, heq2]; exact h
+  have h16 : ∀ x : Fin 16,
+      let y := UInt8.ofNat x.val
+      ¬ ((y >>> 2) &&& 3 > 2 || (y &&& 3) > 2) = true →
+      let (k, s) := unpackDefKindSafety y
+      packDefKindSafety k s = y := by decide
+  have hspec := h16 ⟨(f &&& 15).toNat, hloLt⟩
+  dsimp only at hspec
+  rw [UInt8.ofNat_toNat] at hspec
+  have heq := hspec hloOk
+  dsimp only at heq ⊢
+  rw [heq, u8_or_split_4]
+
+private theorem packBools2_unpack (f : UInt8) (h : ¬ f > 3) :
+    packBools [(f &&& 1) != 0, (f &&& 2) != 0] = f := by
+  have hlt : f.toNat < 4 := by change ¬ (3 < f.toNat) at h; omega
+  have h4 : ∀ x : Fin 4,
+      let y := UInt8.ofNat x.val
+      packBools [(y &&& 1) != 0, (y &&& 2) != 0] = y := by decide
+  have hx := h4 ⟨f.toNat, hlt⟩
+  simpa [UInt8.ofNat_toNat] using hx
+
+private theorem packBools1_unpack (b : UInt8) (h : ¬ b > 1) :
+    packBools [b == 1] = b := by
+  have hlt : b.toNat < 2 := by change ¬ (1 < b.toNat) at h; omega
+  have h2 : ∀ x : Fin 2,
+      let y := UInt8.ofNat x.val
+      packBools [y == 1] = y := by decide
+  have hx := h2 ⟨b.toNat, hlt⟩
+  simpa [UInt8.ofNat_toNat] using hx
+
+private theorem u8_bool_eq (b : UInt8) (h : ¬ b > 1) :
+    (if (b == 1) = true then (1 : UInt8) else 0) = b := by
+  have hlt : b.toNat < 2 := by change ¬ (1 < b.toNat) at h; omega
+  have h2 : ∀ x : Fin 2,
+      let y := UInt8.ofNat x.val
+      (if (y == 1) = true then (1 : UInt8) else 0) = y := by decide
+  have hx := h2 ⟨b.toNat, hlt⟩
+  simpa [UInt8.ofNat_toNat] using hx
+
+private theorem fieldMode_ofCode?_roundtrip (b : UInt8) (m : FieldMode)
+    (h : FieldMode.ofCode? b = some m) : m.toCode = b := by
+  unfold FieldMode.ofCode? at h
+  split at h <;> cases h <;> rfl
+
+private theorem allMode_ofCode?_roundtrip (c : UInt8) (m : AllMode)
+    (h : AllMode.ofCode? c = some m) : m.toCode = c := by
+  unfold AllMode.ofCode? at h
+  split at h; · cases h
+  next hlt =>
+    have hlt32 : c.toNat < 32 := by change ¬ (32 ≤ c.toNat) at hlt; omega
+    have hall : ∀ x : Fin 32,
+        (match AllMode.ofCode? (UInt8.ofNat x.val) with
+         | some m => m.toCode == UInt8.ofNat x.val
+         | none => true) = true := by decide
+    have hx := hall ⟨c.toNat, hlt32⟩
+    dsimp only at hx
+    rw [UInt8.ofNat_toNat] at hx
+    have h' : AllMode.ofCode? c = some m := by
+      unfold AllMode.ofCode?; simp [hlt]; exact h
+    rw [h'] at hx; exact beq_iff_eq.mp hx
+
+private theorem binderNodeByte_reconstruct (nb : UInt8) (m : AllMode)
+    (h : m.toCode = nb >>> 3) :
+    binderNodeByte (nb &&& 7) m = nb := by
+  unfold binderNodeByte; rw [h, u8_or_split_3]
+
+private theorem decodeDefinitionFast_matches (bytes : ByteArray) (pos pos' : Nat) (d : Definition)
+    (h : decodeDefinitionFast bytes pos = .ok d pos') :
+    matchDefinition bytes pos d = pos' + 1 ∧ pos' ≤ bytes.size := by
+  unfold decodeDefinitionFast at h
+  split at h; rotate_left; · cases h
+  next h0 =>
+    dsimp only at h
+    split at h; · cases h
+    next hvalid =>
+      let flags := bytes[pos]'h0
+      have hpk := packDefKindSafety_unpack flags hvalid
+      dsimp only at hpk
+      split at h
+      · next hbit3 =>
+        split at h; rotate_left; · cases h
+        next h1 =>
+          cases ha : DefAsserts.ofCodes? (flags >>> 4) (bytes[pos + 1]'h1) with
+          | none => rw [ha] at h; cases h
+          | some asserts =>
+            rw [ha] at h; dsimp only at h
+            have ⟨hcode, hext⟩ := DefAsserts.ofCodes?_canonical ha
+            have hextEq : asserts.extCode = bytes[pos + 1]'h1 := hext hbit3
+            have hExtNe0 : (asserts.extCode != 0) = true := by
+              rw [← DefAsserts.toCode_ext, hcode]; exact hbit3
+            cases hr0 : readTag0 bytes (pos + 2) with
+            | mk lvls c2 =>
+              rw [hr0] at h; dsimp only at h
+              split at h; · cases h
+              next hc2 =>
+                have hc2' : c2 ≠ 0 := by intro hz; simp [hz] at hc2
+                have ht0 := readTag0_matches bytes (pos + 2) lvls c2 hr0 hc2'
+                cases hty : decodeExprElem bytes c2 with
+                | err => rw [hty] at h; cases h
+                | ok typ c3 =>
+                  rw [hty] at h; dsimp only at h
+                  cases hval : decodeExprElem bytes c3 with
+                  | err => rw [hval] at h; cases h
+                  | ok value c4 =>
+                    rw [hval] at h; cases h
+                    have ⟨hmty, _⟩ := decodeExprElem_matches bytes c2 c3 typ hty
+                    have ⟨hmval, hle4⟩ := decodeExprElem_matches bytes c3 pos' value hval
+                    refine ⟨?_, hle4⟩
+                    unfold matchDefinition
+                    have hflEq : packDefinitionFlags
+                        { kind := (unpackDefKindSafety (flags &&& 15)).1,
+                          safety := (unpackDefKindSafety (flags &&& 15)).2,
+                          asserts, lvls, typ, value } = flags := by
+                      unfold packDefinitionFlags; rw [hcode]; exact hpk
+                    rw [hflEq, matchU8_of_eq bytes pos h0 flags rfl, seqM_succ]
+                    unfold matchDefAssertsExt
+                    simp only [hExtNe0, ↓reduceIte]
+                    rw [hextEq, matchU8_of_eq bytes (pos + 1) h1 _ rfl, seqM_succ,
+                      ht0.2.2, seqM_succ, hmty, seqM_succ, hmval]
+      · next hbit3 =>
+        cases ha : DefAsserts.ofCodes? (flags >>> 4) 0 with
+        | none => rw [ha] at h; cases h
+        | some asserts =>
+          rw [ha] at h; dsimp only at h
+          have ⟨hcode, _⟩ := DefAsserts.ofCodes?_canonical ha
+          have hExt0 : (asserts.extCode != 0) = false := by
+            rw [← DefAsserts.toCode_ext, hcode]
+            exact Bool.eq_false_iff.mpr hbit3
+          cases hr0 : readTag0 bytes (pos + 1) with
+          | mk lvls c2 =>
+            rw [hr0] at h; dsimp only at h
+            split at h; · cases h
+            next hc2 =>
+              have hc2' : c2 ≠ 0 := by intro hz; simp [hz] at hc2
+              have ht0 := readTag0_matches bytes (pos + 1) lvls c2 hr0 hc2'
+              cases hty : decodeExprElem bytes c2 with
+              | err => rw [hty] at h; cases h
+              | ok typ c3 =>
+                rw [hty] at h; dsimp only at h
+                cases hval : decodeExprElem bytes c3 with
+                | err => rw [hval] at h; cases h
+                | ok value c4 =>
+                  rw [hval] at h; cases h
+                  have ⟨hmty, _⟩ := decodeExprElem_matches bytes c2 c3 typ hty
+                  have ⟨hmval, hle4⟩ := decodeExprElem_matches bytes c3 pos' value hval
+                  refine ⟨?_, hle4⟩
+                  unfold matchDefinition
+                  have hflEq : packDefinitionFlags
+                      { kind := (unpackDefKindSafety (flags &&& 15)).1,
+                        safety := (unpackDefKindSafety (flags &&& 15)).2,
+                        asserts, lvls, typ, value } = flags := by
+                    unfold packDefinitionFlags; rw [hcode]; exact hpk
+                  rw [hflEq, matchU8_of_eq bytes pos h0 flags rfl, seqM_succ]
+                  unfold matchDefAssertsExt
+                  rw [hExt0]; simp only [Bool.false_eq_true, ↓reduceIte, show pos + 1 ≤ bytes.size by omega,
+                    seqM_succ, ht0.2.2, hmty, hmval]
+
+private theorem decodeRecRuleElem_matches (bytes : ByteArray) (pos pos' : Nat) (r : RecursorRule)
+    (h : decodeRecRuleElem bytes pos = .ok r pos') :
+    matchRecursorRule bytes pos r = pos' + 1 ∧ pos' ≤ bytes.size := by
+  unfold decodeRecRuleElem at h
+  cases hr0 : readTag0 bytes pos with
+  | mk fields cr1 =>
+    rw [hr0] at h; dsimp only at h
+    split at h; · cases h
+    next hne =>
+      have hne' : cr1 ≠ 0 := by intro hz; simp [hz] at hne
+      have ht0 := readTag0_matches bytes pos fields cr1 hr0 hne'
+      cases he : decodeExprElem bytes cr1 with
+      | err => rw [he] at h; cases h
+      | ok rhs cr2 =>
+        rw [he] at h; cases h
+        have ⟨hme, hle2⟩ := decodeExprElem_matches bytes cr1 pos' rhs he
+        exact ⟨by unfold matchRecursorRule; rw [ht0.2.2, seqM_succ, hme], hle2⟩
+
+private theorem decodeRecursorFast_matches (bytes : ByteArray) (pos pos' : Nat) (r : Recursor)
+    (h : decodeRecursorFast bytes pos = .ok r pos') :
+    matchRecursor bytes pos r = pos' + 1 ∧ pos' ≤ bytes.size := by
+  unfold decodeRecursorFast at h
+  split at h; rotate_left; · cases h
+  next h0 =>
+    dsimp only at h
+    split at h; · cases h
+    next hfl =>
+      cases h1 : readTag0 bytes (pos + 1) with | mk lvls c1 =>
+      rw [h1] at h; dsimp only at h; split at h; · cases h
+      next hc1 =>
+      cases h2 : readTag0 bytes c1 with | mk params c2 =>
+      rw [h2] at h; dsimp only at h; split at h; · cases h
+      next hc2 =>
+      cases h3 : readTag0 bytes c2 with | mk indices c3 =>
+      rw [h3] at h; dsimp only at h; split at h; · cases h
+      next hc3 =>
+      cases h4 : readTag0 bytes c3 with | mk motives c4 =>
+      rw [h4] at h; dsimp only at h; split at h; · cases h
+      next hc4 =>
+      cases h5 : readTag0 bytes c4 with | mk minors c5 =>
+      rw [h5] at h; dsimp only at h; split at h; · cases h
+      next hc5 =>
+      cases h6 : decodeExprElem bytes c5 with
+      | err => rw [h6] at h; cases h
+      | ok typ c6 =>
+        rw [h6] at h; dsimp only at h
+        cases h7 : readTag0 bytes c6 with | mk numRules64 c7 =>
+        rw [h7] at h; dsimp only at h; split at h; · cases h
+        next hc7 =>
+        split at h; · cases h
+        cases h8 : decodeArrayLoop decodeRecRuleElem bytes c7 numRules64.toNat
+            (if numRules64.toNat == 0 then #[] else Array.emptyWithCapacity numRules64.toNat) with
+        | err => rw [h8] at h; cases h
+        | ok rules cur =>
+          rw [h8] at h; cases h
+          have ht1 := readTag0_matches bytes (pos + 1) lvls c1 h1 (by intro hz; simp [hz] at hc1)
+          have ht2 := readTag0_matches bytes c1 params c2 h2 (by intro hz; simp [hz] at hc2)
+          have ht3 := readTag0_matches bytes c2 indices c3 h3 (by intro hz; simp [hz] at hc3)
+          have ht4 := readTag0_matches bytes c3 motives c4 h4 (by intro hz; simp [hz] at hc4)
+          have ht5 := readTag0_matches bytes c4 minors c5 h5 (by intro hz; simp [hz] at hc5)
+          have ⟨hm6, _⟩ := decodeExprElem_matches bytes c5 c6 typ h6
+          have ht7 := readTag0_matches bytes c6 numRules64 c7 h7 (by intro hz; simp [hz] at hc7)
+          have hInitSz : (if numRules64.toNat == 0 then (#[] : Array RecursorRule) else Array.emptyWithCapacity numRules64.toNat).size = 0 := by
+            split <;> simp
+          have hd := decodeArrayLoop_matches_empty decodeRecRuleElem matchRecursorRule bytes
+            (fun p a p' hm => decodeRecRuleElem_matches bytes p p' a hm)
+            numRules64.toNat c7 pos' _ rules hInitSz ht7.2.1 h8
+          refine ⟨?_, hd.2.1⟩
+          unfold matchRecursor
+          rw [packBools2_unpack _ hfl, matchU8_of_eq bytes pos h0 _ rfl, seqM_succ,
+            ht1.2.2, seqM_succ, ht2.2.2, seqM_succ, ht3.2.2, seqM_succ, ht4.2.2, seqM_succ,
+            ht5.2.2, seqM_succ, hm6, seqM_succ, hd.1, show numRules64.toNat.toUInt64 = numRules64 from UInt64.ofNat_toNat,
+            ht7.2.2, seqM_succ, hd.2.2]
+
+private theorem decodeAxiomFast_matches (bytes : ByteArray) (pos pos' : Nat) (a : Axiom)
+    (h : decodeAxiomFast bytes pos = .ok a pos') :
+    matchAxiom bytes pos a = pos' + 1 ∧ pos' ≤ bytes.size := by
+  unfold decodeAxiomFast at h
+  split at h; rotate_left; · cases h
+  next h0 =>
+    dsimp only at h
+    split at h; · cases h
+    next hb =>
+      cases h1 : readTag0 bytes (pos + 1) with | mk lvls c1 =>
+      rw [h1] at h; dsimp only at h; split at h; · cases h
+      next hc1 =>
+      cases h2 : decodeExprElem bytes c1 with
+      | err => rw [h2] at h; cases h
+      | ok typ c2 =>
+        rw [h2] at h; cases h
+        have ht1 := readTag0_matches bytes (pos + 1) lvls c1 h1 (by intro hz; simp [hz] at hc1)
+        have ⟨hm2, hle2⟩ := decodeExprElem_matches bytes c1 pos' typ h2
+        have hEqB : (if (bytes[pos]'h0 == 1) = true then (1 : UInt8) else 0) = bytes[pos]'h0 :=
+          u8_bool_eq _ hb
+        refine ⟨?_, hle2⟩
+        unfold matchAxiom
+        rw [hEqB, matchU8_of_eq bytes pos h0 _ rfl, seqM_succ, ht1.2.2, seqM_succ, hm2]
+
+private theorem decodeQuotientFast_matches (bytes : ByteArray) (pos pos' : Nat) (q : Quotient)
+    (h : decodeQuotientFast bytes pos = .ok q pos') :
+    matchQuotient bytes pos q = pos' + 1 ∧ pos' ≤ bytes.size := by
+  unfold decodeQuotientFast at h
+  split at h; rotate_left; · cases h
+  next h0 =>
+    dsimp only at h
+    have hqTag : ∀ b : UInt8, ∀ k : Ix.QuotKind,
+        (match b with | 0 => some Ix.QuotKind.type | 1 => some .ctor | 2 => some .lift | 3 => some .ind | _ => none) = some k →
+        (match k with | .type => (0 : UInt8) | .ctor => 1 | .lift => 2 | .ind => 3) = b := by
+      intro b k hk; split at hk <;> cases hk <;> rfl
+    cases hk : (match bytes[pos]'h0 with | 0 => some Ix.QuotKind.type | 1 => some .ctor | 2 => some .lift | 3 => some .ind | _ => none) with
+    | none => rw [hk] at h; cases h
+    | some k =>
+      rw [hk] at h
+      cases h1 : readTag0 bytes (pos + 1) with | mk lvls c1 =>
+      rw [h1] at h; dsimp only at h; split at h; · cases h
+      next hc1 =>
+      cases h2 : decodeExprElem bytes c1 with
+      | err => rw [h2] at h; cases h
+      | ok typ c2 =>
+        rw [h2] at h; cases h
+        have ht1 := readTag0_matches bytes (pos + 1) lvls c1 h1 (by intro hz; simp [hz] at hc1)
+        have ⟨hm2, hle2⟩ := decodeExprElem_matches bytes c1 pos' typ h2
+        refine ⟨?_, hle2⟩
+        unfold matchQuotient; dsimp only
+        rw [hqTag _ k hk, matchU8_of_eq bytes pos h0 _ rfl, seqM_succ, ht1.2.2, seqM_succ, hm2]
+
+private theorem decodeFieldModeElem_matches (bytes : ByteArray) (pos pos' : Nat) (m : FieldMode)
+    (h : decodeFieldModeElem bytes pos = .ok m pos') :
+    matchFieldMode bytes pos m = pos' + 1 ∧ pos' ≤ bytes.size := by
+  unfold decodeFieldModeElem at h
+  split at h; rotate_left; · cases h
+  next h0 =>
+    cases hm : FieldMode.ofCode? (bytes[pos]'h0) with
+    | none => rw [hm] at h; cases h
+    | some m0 =>
+      rw [hm] at h; cases h
+      refine ⟨?_, by omega⟩
+      unfold matchFieldMode
+      rw [fieldMode_ofCode?_roundtrip _ m hm]
+      exact matchU8_of_eq bytes pos h0 _ rfl
+
+private theorem decodeConstructorFast_matches (bytes : ByteArray) (pos pos' : Nat) (c : Constructor)
+    (h : decodeConstructorFast bytes pos = .ok c pos') :
+    matchConstructor bytes pos c = pos' + 1 ∧ pos' ≤ bytes.size := by
+  unfold decodeConstructorFast at h
+  split at h; rotate_left; · cases h
+  next h0 =>
+    dsimp only at h
+    split at h; · cases h
+    next hfl =>
+      cases h1 : readTag0 bytes (pos + 1) with | mk lvls c1 =>
+      rw [h1] at h; dsimp only at h; split at h; · cases h
+      next hc1 =>
+      cases h2 : readTag0 bytes c1 with | mk cidx c2 =>
+      rw [h2] at h; dsimp only at h; split at h; · cases h
+      next hc2 =>
+      cases h3 : readTag0 bytes c2 with | mk params c3 =>
+      rw [h3] at h; dsimp only at h; split at h; · cases h
+      next hc3 =>
+      cases h4 : readTag0 bytes c3 with | mk fields c4 =>
+      rw [h4] at h; dsimp only at h; split at h; · cases h
+      next hc4 =>
+      have ht1 := readTag0_matches bytes (pos + 1) lvls c1 h1 (by intro hz; simp [hz] at hc1)
+      have ht2 := readTag0_matches bytes c1 cidx c2 h2 (by intro hz; simp [hz] at hc2)
+      have ht3 := readTag0_matches bytes c2 params c3 h3 (by intro hz; simp [hz] at hc3)
+      have ht4 := readTag0_matches bytes c3 fields c4 h4 (by intro hz; simp [hz] at hc4)
+      split at h
+      · next hlisted =>
+        split at h; · cases h
+        cases h5 : decodeArrayLoop decodeFieldModeElem bytes c4 fields.toNat (Array.emptyWithCapacity fields.toNat) with
+        | err => rw [h5] at h; cases h
+        | ok ms c5 =>
+          rw [h5] at h; dsimp only at h
+          cases hfm : FieldModes.listed? (n := fields.toNat) ms with
+          | none => rw [hfm] at h; cases h
+          | some fm =>
+            rw [hfm] at h; dsimp only at h
+            cases h6 : decodeExprElem bytes c5 with
+            | err => rw [h6] at h; cases h
+            | ok typ c6 =>
+              rw [h6] at h; cases h
+              have hd := decodeArrayLoop_matches_empty decodeFieldModeElem matchFieldMode bytes
+                (fun p a p' hm => decodeFieldModeElem_matches bytes p p' a hm)
+                fields.toNat c4 c5 _ ms (by simp) ht4.2.1 h5
+              have ⟨hm6, hle6⟩ := decodeExprElem_matches bytes c5 pos' typ h6
+              have hFmProps : fm.isInherited = false ∧ fm.toArray = ms := by
+                unfold FieldModes.listed? at hfm
+                split at hfm
+                · split at hfm
+                  · cases hfm; exact ⟨rfl, rfl⟩
+                  · cases hfm
+                · cases hfm
+              have hPack : packConstructorFlags { isUnsafe := (bytes[pos]'h0 &&& 1) == 1, lvls, cidx, params, fields, fieldModes := fm, typ } =
+                  bytes[pos]'h0 := by
+                unfold packConstructorFlags
+                rw [hFmProps.1]
+                have hlt : (bytes[pos]'h0).toNat < 4 := by change ¬ (3 < (bytes[pos]'h0).toNat) at hfl; omega
+                have h4 : ∀ x : Fin 4,
+                    let y := UInt8.ofNat x.val
+                    (y &&& 2 == 2) = true →
+                    (if (y &&& 1 == 1) = true then (1 : UInt8) else 0) ||| (if !false = true then 2 else 0) = y := by decide
+                have hx := h4 ⟨(bytes[pos]'h0).toNat, hlt⟩
+                dsimp only at hx; rw [UInt8.ofNat_toNat] at hx; exact hx hlisted
+              refine ⟨?_, hle6⟩
+              unfold matchConstructor
+              rw [hPack, matchU8_of_eq bytes pos h0 _ rfl, seqM_succ,
+                ht1.2.2, seqM_succ, ht2.2.2, seqM_succ, ht3.2.2, seqM_succ, ht4.2.2, seqM_succ,
+                hFmProps.2, hd.2.2, seqM_succ, hm6]
+      · next hlisted =>
+        cases h6 : decodeExprElem bytes c4 with
+        | err => rw [h6] at h; cases h
+        | ok typ c6 =>
+          rw [h6] at h; cases h
+          have ⟨hm6, hle6⟩ := decodeExprElem_matches bytes c4 pos' typ h6
+          have hPack : packConstructorFlags { isUnsafe := (bytes[pos]'h0 &&& 1) == 1, lvls, cidx, params, fields, fieldModes := .inherited, typ } =
+              bytes[pos]'h0 := by
+            unfold packConstructorFlags
+            have hlt : (bytes[pos]'h0).toNat < 4 := by change ¬ (3 < (bytes[pos]'h0).toNat) at hfl; omega
+            have h4 : ∀ x : Fin 4,
+                let y := UInt8.ofNat x.val
+                ¬ (y &&& 2 == 2) = true →
+                (if (y &&& 1 == 1) = true then (1 : UInt8) else 0) ||| (if !true = true then 2 else 0) = y := by decide
+            have hx := h4 ⟨(bytes[pos]'h0).toNat, hlt⟩
+            dsimp only at hx; rw [UInt8.ofNat_toNat] at hx; exact hx hlisted
+          refine ⟨?_, hle6⟩
+          unfold matchConstructor
+          rw [hPack, matchU8_of_eq bytes pos h0 _ rfl, seqM_succ,
+            ht1.2.2, seqM_succ, ht2.2.2, seqM_succ, ht3.2.2, seqM_succ, ht4.2.2, seqM_succ]
+          simp only [FieldModes.toArray]
+          have hEmp : matchArrayLoop matchFieldMode bytes #[] 0 c4 = c4 + 1 := by
+            unfold matchArrayLoop; simp [ht4.2.1]
+          rw [hEmp, seqM_succ, hm6]
+
+private theorem decodeInductiveFast_matches (bytes : ByteArray) (pos pos' : Nat) (i : Inductive)
+    (h : decodeInductiveFast bytes pos = .ok i pos') :
+    matchInductive bytes pos i = pos' + 1 ∧ pos' ≤ bytes.size := by
+  unfold decodeInductiveFast at h
+  split at h; rotate_left; · cases h
+  next h0 =>
+    dsimp only at h
+    split at h; · cases h
+    next hb =>
+      cases h1 : readTag0 bytes (pos + 1) with | mk lvls c1 =>
+      rw [h1] at h; dsimp only at h; split at h; · cases h
+      next hc1 =>
+      cases h2 : readTag0 bytes c1 with | mk params c2 =>
+      rw [h2] at h; dsimp only at h; split at h; · cases h
+      next hc2 =>
+      cases h3 : readTag0 bytes c2 with | mk indices c3 =>
+      rw [h3] at h; dsimp only at h; split at h; · cases h
+      next hc3 =>
+      cases h4 : decodeExprElem bytes c3 with
+      | err => rw [h4] at h; cases h
+      | ok typ c4 =>
+        rw [h4] at h; dsimp only at h
+        cases h5 : readTag0 bytes c4 with | mk numCtors64 c5 =>
+        rw [h5] at h; dsimp only at h; split at h; · cases h
+        next hc5 =>
+        split at h; · cases h
+        cases h6 : decodeArrayLoop decodeConstructorFast bytes c5 numCtors64.toNat
+            (if numCtors64.toNat == 0 then #[] else Array.emptyWithCapacity numCtors64.toNat) with
+        | err => rw [h6] at h; cases h
+        | ok ctors cur =>
+          rw [h6] at h; cases h
+          have ht1 := readTag0_matches bytes (pos + 1) lvls c1 h1 (by intro hz; simp [hz] at hc1)
+          have ht2 := readTag0_matches bytes c1 params c2 h2 (by intro hz; simp [hz] at hc2)
+          have ht3 := readTag0_matches bytes c2 indices c3 h3 (by intro hz; simp [hz] at hc3)
+          have ⟨hm4, _⟩ := decodeExprElem_matches bytes c3 c4 typ h4
+          have ht5 := readTag0_matches bytes c4 numCtors64 c5 h5 (by intro hz; simp [hz] at hc5)
+          have hInitSz : (if numCtors64.toNat == 0 then (#[] : Array Constructor) else Array.emptyWithCapacity numCtors64.toNat).size = 0 := by
+            split <;> simp
+          have hd := decodeArrayLoop_matches_empty decodeConstructorFast matchConstructor bytes
+            (fun p a p' hm => decodeConstructorFast_matches bytes p p' a hm)
+            numCtors64.toNat c5 pos' _ ctors hInitSz ht5.2.1 h6
+          refine ⟨?_, hd.2.1⟩
+          unfold matchInductive
+          rw [packBools1_unpack _ hb, matchU8_of_eq bytes pos h0 _ rfl, seqM_succ,
+            ht1.2.2, seqM_succ, ht2.2.2, seqM_succ, ht3.2.2, seqM_succ, hm4, seqM_succ,
+            hd.1, show numCtors64.toNat.toUInt64 = numCtors64 from UInt64.ofNat_toNat,
+            ht5.2.2, seqM_succ, hd.2.2]
+
+private theorem decodeMutConstElem_matches (bytes : ByteArray) (pos pos' : Nat) (m : MutConst)
+    (h : decodeMutConstElem bytes pos = .ok m pos') :
+    matchMutConst bytes pos m = pos' + 1 ∧ pos' ≤ bytes.size := by
+  unfold decodeMutConstElem at h
+  split at h; rotate_left; · cases h
+  next h0 =>
+    cases htag : bytes[pos]'h0 with
+    | ofBitVec bv =>
+      rw [htag] at h
+      split at h
+      · have h0eq : bytes[pos]'h0 = 0 := by rw [htag]; assumption
+        cases hd : decodeDefinitionFast bytes (pos + 1) with
+        | err => rw [hd] at h; cases h
+        | ok d c =>
+          rw [hd] at h; cases h
+          have ⟨hm, hle⟩ := decodeDefinitionFast_matches bytes (pos + 1) pos' d hd
+          exact ⟨by unfold matchMutConst; dsimp only; rw [matchU8_of_eq bytes pos h0 0 h0eq, seqM_succ, hm], hle⟩
+      · have h1eq : bytes[pos]'h0 = 1 := by rw [htag]; assumption
+        cases hi : decodeInductiveFast bytes (pos + 1) with
+        | err => rw [hi] at h; cases h
+        | ok i c =>
+          rw [hi] at h; cases h
+          have ⟨hm, hle⟩ := decodeInductiveFast_matches bytes (pos + 1) pos' i hi
+          exact ⟨by unfold matchMutConst; dsimp only; rw [matchU8_of_eq bytes pos h0 1 h1eq, seqM_succ, hm], hle⟩
+      · have h2eq : bytes[pos]'h0 = 2 := by rw [htag]; assumption
+        cases hr : decodeRecursorFast bytes (pos + 1) with
+        | err => rw [hr] at h; cases h
+        | ok r c =>
+          rw [hr] at h; cases h
+          have ⟨hm, hle⟩ := decodeRecursorFast_matches bytes (pos + 1) pos' r hr
+          exact ⟨by unfold matchMutConst; dsimp only; rw [matchU8_of_eq bytes pos h0 2 h2eq, seqM_succ, hm], hle⟩
+      · cases h
+
+private theorem decodeConstantInfoFast_matches (bytes : ByteArray) (pos pos' : Nat) (ci : ConstantInfo)
+    (h : decodeConstantInfoFast bytes pos = .ok ci pos') :
+    matchConstantInfo bytes pos ci = pos' + 1 ∧ pos' ≤ bytes.size := by
+  unfold decodeConstantInfoFast at h
+  cases htag : readTag4 bytes pos with
+  | mk fl rest =>
+    cases rest with
+    | mk val cur =>
+      rw [htag] at h; dsimp only at h
+      split at h; · cases h
+      next hne =>
+        have ht := readTag4_matches bytes pos fl val cur htag (by intro hz; simp [hz] at hne)
+        split at h
+        · next hmut =>
+          have hfl : fl = Constant.FLAG_MUTS := beq_iff_eq.mp hmut
+          rw [hfl] at ht
+          split at h; · cases h
+          cases hm : decodeArrayLoop decodeMutConstElem bytes cur val.toNat
+              (if val.toNat == 0 then #[] else Array.emptyWithCapacity val.toNat) with
+          | err => rw [hm] at h; cases h
+          | ok ms c =>
+            rw [hm] at h; cases h
+            have hInitSz : (if val.toNat == 0 then (#[] : Array MutConst) else Array.emptyWithCapacity val.toNat).size = 0 := by
+              split <;> simp
+            have hd := decodeArrayLoop_matches_empty decodeMutConstElem matchMutConst bytes
+              (fun p a p' hm => decodeMutConstElem_matches bytes p p' a hm)
+              val.toNat cur pos' _ ms hInitSz ht.2.1 hm
+            refine ⟨?_, hd.2.1⟩
+            unfold matchConstantInfo; dsimp only
+            rw [hd.1, show val.toNat.toUInt64 = val from UInt64.ofNat_toNat, ht.2.2, seqM_succ, hd.2.2]
+        · split at h; rotate_left; · cases h
+          next hconst =>
+            have hfl : fl = Constant.FLAG := beq_iff_eq.mp hconst
+            rw [hfl] at ht
+            split at h
+            · cases hd : decodeDefinitionFast bytes cur with
+              | err => rw [hd] at h; cases h
+              | ok d c =>
+                rw [hd] at h; cases h
+                have ⟨hm, hle⟩ := decodeDefinitionFast_matches bytes cur pos' d hd
+                exact ⟨by unfold matchConstantInfo; dsimp only; rw [show ConstantInfo.CONST_DEFN = 0 from rfl, ht.2.2, seqM_succ, hm], hle⟩
+            · cases hr : decodeRecursorFast bytes cur with
+              | err => rw [hr] at h; cases h
+              | ok r c =>
+                rw [hr] at h; cases h
+                have ⟨hm, hle⟩ := decodeRecursorFast_matches bytes cur pos' r hr
+                exact ⟨by unfold matchConstantInfo; dsimp only; rw [show ConstantInfo.CONST_RECR = 1 from rfl, ht.2.2, seqM_succ, hm], hle⟩
+            · cases ha : decodeAxiomFast bytes cur with
+              | err => rw [ha] at h; cases h
+              | ok a c =>
+                rw [ha] at h; cases h
+                have ⟨hm, hle⟩ := decodeAxiomFast_matches bytes cur pos' a ha
+                exact ⟨by unfold matchConstantInfo; dsimp only; rw [show ConstantInfo.CONST_AXIO = 2 from rfl, ht.2.2, seqM_succ, hm], hle⟩
+            · cases hq : decodeQuotientFast bytes cur with
+              | err => rw [hq] at h; cases h
+              | ok q c =>
+                rw [hq] at h; cases h
+                have ⟨hm, hle⟩ := decodeQuotientFast_matches bytes cur pos' q hq
+                exact ⟨by unfold matchConstantInfo; dsimp only; rw [show ConstantInfo.CONST_QUOT = 3 from rfl, ht.2.2, seqM_succ, hm], hle⟩
+            · cases h1 : readTag0 bytes cur with | mk idx c1 =>
+              rw [h1] at h; dsimp only at h; split at h; · cases h
+              next hc1 =>
+              cases h2 : readTag0 bytes c1 with | mk cidx c2 =>
+              rw [h2] at h; dsimp only at h; split at h; · cases h
+              next hc2 =>
+              cases h3 : decodeAddrElem bytes c2 with
+              | err => rw [h3] at h; cases h
+              | ok addr c3 =>
+                rw [h3] at h; cases h
+                have ht1 := readTag0_matches bytes cur idx c1 h1 (by intro hz; simp [hz] at hc1)
+                have ht2 := readTag0_matches bytes c1 cidx c2 h2 (by intro hz; simp [hz] at hc2)
+                have ⟨hm3, hle3⟩ := decodeAddrElem_matches bytes c2 addr pos' h3
+                exact ⟨by unfold matchConstantInfo; dsimp only; rw [show ConstantInfo.CONST_CPRJ = 4 from rfl, ht.2.2, seqM_succ, ht1.2.2, seqM_succ, ht2.2.2, seqM_succ, hm3], hle3⟩
+            · cases h1 : readTag0 bytes cur with | mk idx c1 =>
+              rw [h1] at h; dsimp only at h; split at h; · cases h
+              next hc1 =>
+              cases h2 : decodeAddrElem bytes c1 with
+              | err => rw [h2] at h; cases h
+              | ok addr c2 =>
+                rw [h2] at h; cases h
+                have ht1 := readTag0_matches bytes cur idx c1 h1 (by intro hz; simp [hz] at hc1)
+                have ⟨hm2, hle2⟩ := decodeAddrElem_matches bytes c1 addr pos' h2
+                exact ⟨by unfold matchConstantInfo; dsimp only; rw [show ConstantInfo.CONST_RPRJ = 5 from rfl, ht.2.2, seqM_succ, ht1.2.2, seqM_succ, hm2], hle2⟩
+            · cases h1 : readTag0 bytes cur with | mk idx c1 =>
+              rw [h1] at h; dsimp only at h; split at h; · cases h
+              next hc1 =>
+              cases h2 : decodeAddrElem bytes c1 with
+              | err => rw [h2] at h; cases h
+              | ok addr c2 =>
+                rw [h2] at h; cases h
+                have ht1 := readTag0_matches bytes cur idx c1 h1 (by intro hz; simp [hz] at hc1)
+                have ⟨hm2, hle2⟩ := decodeAddrElem_matches bytes c1 addr pos' h2
+                exact ⟨by unfold matchConstantInfo; dsimp only; rw [show ConstantInfo.CONST_IPRJ = 6 from rfl, ht.2.2, seqM_succ, ht1.2.2, seqM_succ, hm2], hle2⟩
+            · cases h1 : readTag0 bytes cur with | mk idx c1 =>
+              rw [h1] at h; dsimp only at h; split at h; · cases h
+              next hc1 =>
+              cases h2 : decodeAddrElem bytes c1 with
+              | err => rw [h2] at h; cases h
+              | ok addr c2 =>
+                rw [h2] at h; cases h
+                have ht1 := readTag0_matches bytes cur idx c1 h1 (by intro hz; simp [hz] at hc1)
+                have ⟨hm2, hle2⟩ := decodeAddrElem_matches bytes c1 addr pos' h2
+                exact ⟨by unfold matchConstantInfo; dsimp only; rw [show ConstantInfo.CONST_DPRJ = 7 from rfl, ht.2.2, seqM_succ, ht1.2.2, seqM_succ, hm2], hle2⟩
+            · cases h
+
+private theorem decodeBinderNodeElem_matches (bytes : ByteArray) (pos pos' : Nat) (bn : BinderNode)
+    (h : decodeBinderNodeElem bytes pos = .ok bn pos') :
+    matchBinderNode bytes pos bn = pos' + 1 ∧ pos' ≤ bytes.size := by
+  unfold decodeBinderNodeElem at h
+  split at h; rotate_left; · cases h
+  next h0 =>
+    dsimp only at h
+    split at h
+    · next h3 =>
+      have hnb : bytes[pos]'h0 = 3 := beq_iff_eq.mp h3
+      cases hr : readTag0 bytes (pos + 1) with | mk v nc' =>
+      rw [hr] at h; dsimp only at h; split at h; · cases h
+      next hne =>
+      cases h
+      have ht := readTag0_matches bytes (pos + 1) v pos' hr (by intro hz; simp [hz] at hne)
+      exact ⟨by unfold matchBinderNode; dsimp only; rw [matchU8_of_eq bytes pos h0 3 hnb, seqM_succ, ht.2.2], ht.2.1⟩
+    · cases hm : AllMode.ofCode? ((bytes[pos]'h0) >>> 3) with
+      | none => rw [hm] at h; cases h
+      | some mode =>
+        rw [hm] at h; dsimp only at h
+        have hrec := binderNodeByte_reconstruct (bytes[pos]'h0) mode (allMode_ofCode?_roundtrip _ mode hm)
+        cases hlow : (bytes[pos]'h0) &&& 7 with
+        | ofBitVec bv =>
+          rw [hlow] at h hrec
+          split at h
+          · have h0l : UInt8.ofBitVec bv = 0 := by assumption
+            cases h; rw [h0l] at hrec
+            exact ⟨by unfold matchBinderNode; dsimp only; rw [hrec]; exact matchU8_of_eq bytes pos h0 _ rfl, by omega⟩
+          · have h1l : UInt8.ofBitVec bv = 1 := by assumption
+            cases h; rw [h1l] at hrec
+            exact ⟨by unfold matchBinderNode; dsimp only; rw [hrec]; exact matchU8_of_eq bytes pos h0 _ rfl, by omega⟩
+          · have h2l : UInt8.ofBitVec bv = 2 := by assumption
+            rw [h2l] at hrec
+            cases hr1 : readTag0 bytes (pos + 1) with | mk pCnt nc1 =>
+            rw [hr1] at h; dsimp only at h; split at h; · cases h
+            next hne =>
+            cases ha : decodeTag0Array bytes nc1 pCnt.toNat with
+            | err => rw [ha] at h; cases h
+            | ok ps nc2 =>
+              rw [ha] at h; cases h
+              have ht := readTag0_matches bytes (pos + 1) pCnt nc1 hr1 (by intro hz; simp [hz] at hne)
+              have ⟨hsz, hle2, hma⟩ := decodeTag0Array_matches bytes nc1 pCnt.toNat ps pos' ht.2.1 ha
+              refine ⟨?_, hle2⟩
+              unfold matchBinderNode; dsimp only
+              rw [hrec, matchU8_of_eq bytes pos h0 _ rfl, seqM_succ, hsz,
+                show pCnt.toNat.toUInt64 = pCnt from UInt64.ofNat_toNat, ht.2.2, seqM_succ, hma]
+          · have h4l : UInt8.ofBitVec bv = 4 := by assumption
+            cases h; rw [h4l] at hrec
+            exact ⟨by unfold matchBinderNode; dsimp only; rw [hrec]; exact matchU8_of_eq bytes pos h0 _ rfl, by omega⟩
+          · cases h
+
+private theorem decodeBinderBlockElem_matches (bytes : ByteArray) (pos pos' : Nat) (b : BinderBlock)
+    (h : decodeBinderBlockElem bytes pos = .ok b pos') :
+    matchBinderBlock bytes pos b = pos' + 1 ∧ pos' ≤ bytes.size := by
+  unfold decodeBinderBlockElem at h
+  split at h; rotate_left; · cases h
+  next h0 =>
+    dsimp only at h
+    split at h; · cases h
+    next hb =>
+      cases h1 : readTag0 bytes (pos + 1) with | mk idx c1 =>
+      rw [h1] at h; dsimp only at h; split at h; · cases h
+      next hc1 =>
+      cases h2 : readTag0 bytes c1 with | mk variant c2 =>
+      rw [h2] at h; dsimp only at h; split at h; · cases h
+      next hc2 =>
+      cases h3 : readTag0 bytes c2 with | mk nNodes64 c3 =>
+      rw [h3] at h; dsimp only at h; split at h; · cases h
+      next hc3 =>
+      split at h; · cases h
+      cases h4 : decodeArrayLoop decodeBinderNodeElem bytes c3 nNodes64.toNat
+          (if nNodes64.toNat == 0 then #[] else Array.emptyWithCapacity nNodes64.toNat) with
+      | err => rw [h4] at h; cases h
+      | ok nodes nc =>
+        rw [h4] at h; cases h
+        have ht1 := readTag0_matches bytes (pos + 1) idx c1 h1 (by intro hz; simp [hz] at hc1)
+        have ht2 := readTag0_matches bytes c1 variant c2 h2 (by intro hz; simp [hz] at hc2)
+        have ht3 := readTag0_matches bytes c2 nNodes64 c3 h3 (by intro hz; simp [hz] at hc3)
+        have hInitSz : (if nNodes64.toNat == 0 then (#[] : Array BinderNode) else Array.emptyWithCapacity nNodes64.toNat).size = 0 := by
+          split <;> simp
+        have hd := decodeArrayLoop_matches_empty decodeBinderNodeElem matchBinderNode bytes
+          (fun p a p' hm => decodeBinderNodeElem_matches bytes p p' a hm)
+          nNodes64.toNat c3 pos' _ nodes hInitSz ht3.2.1 h4
+        have hEqB : (if (bytes[pos]'h0 == 1) = true then (1 : UInt8) else 0) = bytes[pos]'h0 :=
+          u8_bool_eq _ hb
+        refine ⟨?_, hd.2.1⟩
+        unfold matchBinderBlock
+        rw [hEqB, matchU8_of_eq bytes pos h0 _ rfl, seqM_succ, ht1.2.2, seqM_succ,
+          ht2.2.2, seqM_succ, hd.1, show nNodes64.toNat.toUInt64 = nNodes64 from UInt64.ofNat_toNat,
+          ht3.2.2, seqM_succ, hd.2.2]
+
+private theorem decodeBindersFast_matches (bytes : ByteArray) (pos pos' : Nat) (blocks : Array BinderBlock)
+    (h : decodeBindersFast bytes pos = .ok blocks pos') :
+    matchBinders bytes pos blocks = pos' + 1 ∧ pos' ≤ bytes.size := by
+  unfold decodeBindersFast at h
+  cases h0 : readTag0 bytes pos with | mk nBlocks64 c0 =>
+  rw [h0] at h; dsimp only at h; split at h; · cases h
+  next hc0 =>
+  have ht0 := readTag0_matches bytes pos nBlocks64 c0 h0 (by intro hz; simp [hz] at hc0)
+  split at h
+  · next hzero =>
+    cases h; have hz : nBlocks64 = 0 := beq_iff_eq.mp hzero; subst hz
+    refine ⟨?_, ht0.2.1⟩
+    unfold matchBinders
+    rw [Array.size_empty, show (0 : Nat).toUInt64 = 0 from rfl, ht0.2.2, seqM_succ]
+    unfold matchArrayLoop; simp [ht0.2.1]
+  · split at h; · cases h
+    have hd := decodeArrayLoop_matches_empty decodeBinderBlockElem matchBinderBlock bytes
+      (fun p a p' hm => decodeBinderBlockElem_matches bytes p p' a hm)
+      nBlocks64.toNat c0 pos' (Array.emptyWithCapacity nBlocks64.toNat) blocks (by simp) ht0.2.1 h
+    refine ⟨?_, hd.2.1⟩
+    unfold matchBinders
+    rw [hd.1, show nBlocks64.toNat.toUInt64 = nBlocks64 from UInt64.ofNat_toNat,
+      ht0.2.2, seqM_succ, hd.2.2]
+
+private theorem decodeUnivsLoop_matches (bytes : ByteArray) :
+    ∀ (k pos budget pos' : Nat) (acc arr : Array Univ),
+      pos ≤ bytes.size →
+      decodeUnivsLoop bytes pos budget k acc = .ok arr pos' →
+      arr.size = acc.size + k ∧ pos' ≤ bytes.size ∧
+      (∀ (j : Nat) (hj : j < acc.size) (harr : j < arr.size), arr[j]'harr = acc[j]'hj) ∧
+      matchArrayLoop matchUniv bytes arr acc.size pos = pos' + 1 ∧
+      ((arr.toList.drop acc.size).map Univ.nodeCount).sum ≤ budget := by
+  intro k
+  induction k with
+  | zero =>
+    intro pos budget pos' acc arr hle h
+    unfold decodeUnivsLoop at h; cases h
+    have hdrop : acc.toList.drop acc.size = [] := List.drop_eq_nil_of_le (by simp)
+    refine ⟨by omega, hle, fun _ _ _ => rfl, ?_, by rw [hdrop]; simp⟩
+    unfold matchArrayLoop; simp [hle]
+  | succ k ih =>
+    intro pos budget pos' acc arr hle h
+    unfold decodeUnivsLoop at h
+    cases h1 : decodeUnivFast bytes pos budget (bytes.size - pos + 1) with
+    | err => rw [h1] at h; cases h
+    | ok u cur' rem' =>
+      rw [h1] at h
+      have ⟨hle1, hm1, hnc1⟩ := decodeUnivFast_matches bytes (bytes.size - pos + 1) pos budget u cur' rem' h1
+      have ⟨hsz, hle', hpre, hloop, hsum⟩ := ih cur' rem' pos' (acc.push u) arr hle1 h
+      have hsz' : arr.size = acc.size + (k + 1) := by simp only [Array.size_push] at hsz; omega
+      have hAt : arr[acc.size]'(by omega) = u := by
+        have hp := hpre acc.size (by simp) (by omega)
+        simpa [Array.getElem_push_eq] using hp
+      have hdrop : arr.toList.drop acc.size = u :: arr.toList.drop (acc.size + 1) := by
+        have hltL : acc.size < arr.toList.length := by simp; omega
+        rw [← List.getElem_cons_drop hltL]; congr 1
+      refine ⟨hsz', hle', fun j hj harr => ?_, ?_, ?_⟩
+      · have hp := hpre j (by simp; omega) harr; simpa [Array.getElem_push_lt hj] using hp
+      · unfold matchArrayLoop
+        have hlt : acc.size < arr.size := by omega
+        simp only [hlt, ↓reduceDIte, hAt, hm1, seqM_succ]
+        simpa [Array.size_push] using hloop
+      · rw [hdrop, List.map_cons, List.sum_cons]
+        simp only [Array.size_push] at hsum; omega
+
+private theorem decodeUnivsLoop_matches_empty (bytes : ByteArray)
+    (k pos budget pos' : Nat) (acc arr : Array Univ) (hacc : acc.size = 0)
+    (hle : pos ≤ bytes.size) (h : decodeUnivsLoop bytes pos budget k acc = .ok arr pos') :
+    arr.size = k ∧ pos' ≤ bytes.size ∧ matchArrayLoop matchUniv bytes arr 0 pos = pos' + 1 ∧
+    (arr.toList.map Univ.nodeCount).sum ≤ budget := by
+  have hd := decodeUnivsLoop_matches bytes k pos budget pos' acc arr hle h
+  have h1 := hd.1; rw [hacc, Nat.zero_add] at h1
+  have h3 := hd.2.2.2.1; rw [hacc] at h3
+  have h4 := hd.2.2.2.2; rw [hacc, List.drop_zero] at h4
+  exact ⟨h1, hd.2.1, h3, h4⟩
+
+private theorem decodeConstantFast_matches (maxUnivNodes : Nat) (bytes : ByteArray) (c : Constant)
+    (h : decodeConstantFast maxUnivNodes bytes = some c) :
+    serConstantMatches c bytes = true ∧ univNodesFast c.univs ≤ maxUnivNodes := by
+  unfold decodeConstantFast at h
+  cases h1 : decodeConstantInfoFast bytes 0 with
+  | err => rw [h1] at h; cases h
+  | ok info c1 =>
+    rw [h1] at h; dsimp only at h
+    have ⟨hm1, _⟩ := decodeConstantInfoFast_matches bytes 0 c1 info h1
+    cases h2 : readTag0 bytes c1 with | mk nSh64 c2 =>
+    rw [h2] at h; dsimp only at h; split at h; · cases h
+    next hc2 =>
+    split at h; · cases h
+    have ht2 := readTag0_matches bytes c1 nSh64 c2 h2 (by intro hz; simp [hz] at hc2)
+    cases h3 : decodeArrayLoop decodeExprElem bytes c2 nSh64.toNat
+        (if nSh64.toNat == 0 then #[] else Array.emptyWithCapacity nSh64.toNat) with
+    | err => rw [h3] at h; cases h
+    | ok sharing c2' =>
+      rw [h3] at h; dsimp only at h
+      have hShInit : (if nSh64.toNat == 0 then (#[] : Array Expr) else Array.emptyWithCapacity nSh64.toNat).size = 0 := by
+        split <;> simp
+      have hd3 := decodeArrayLoop_matches_empty decodeExprElem matchExpr bytes
+        (fun p a p' hm => decodeExprElem_matches bytes p p' a hm) nSh64.toNat c2 c2' _ sharing hShInit ht2.2.1 h3
+      cases h4 : readTag0 bytes c2' with | mk nRf64 c3 =>
+      rw [h4] at h; dsimp only at h; split at h; · cases h
+      next hc3 =>
+      split at h; · cases h
+      have ht4 := readTag0_matches bytes c2' nRf64 c3 h4 (by intro hz; simp [hz] at hc3)
+      cases h5 : decodeArrayLoop decodeAddrElem bytes c3 nRf64.toNat
+          (if nRf64.toNat == 0 then #[] else Array.emptyWithCapacity nRf64.toNat) with
+      | err => rw [h5] at h; cases h
+      | ok refs c3' =>
+        rw [h5] at h; dsimp only at h
+        have hRfInit : (if nRf64.toNat == 0 then (#[] : Array Address) else Array.emptyWithCapacity nRf64.toNat).size = 0 := by
+          split <;> simp
+        have hd5 := decodeArrayLoop_matches_empty decodeAddrElem matchAddr bytes
+          (fun p a p' hm => decodeAddrElem_matches bytes p a p' hm) nRf64.toNat c3 c3' _ refs hRfInit ht4.2.1 h5
+        cases h6 : readTag0 bytes c3' with | mk nUn64 c4 =>
+        rw [h6] at h; dsimp only at h; split at h; · cases h
+        next hc4 =>
+        split at h; · cases h
+        have ht6 := readTag0_matches bytes c3' nUn64 c4 h6 (by intro hz; simp [hz] at hc4)
+        cases h7 : decodeUnivsLoop bytes c4 maxUnivNodes nUn64.toNat
+            (if nUn64.toNat == 0 then #[] else Array.emptyWithCapacity nUn64.toNat) with
+        | err => rw [h7] at h; cases h
+        | ok univs c4' =>
+          rw [h7] at h; dsimp only at h
+          have hUnInit : (if nUn64.toNat == 0 then (#[] : Array Univ) else Array.emptyWithCapacity nUn64.toNat).size = 0 := by
+            split <;> simp
+          have hd7 := decodeUnivsLoop_matches_empty bytes nUn64.toNat c4 maxUnivNodes c4' _ univs hUnInit ht6.2.1 h7
+          cases h8 : decodeBindersFast bytes c4' with
+          | err => rw [h8] at h; cases h
+          | ok binders cEnd =>
+            rw [h8] at h; dsimp only at h
+            split at h; · cases h
+            next hend =>
+              have hcEnd : cEnd = bytes.size := by
+                have hnot : ¬ cEnd ≠ bytes.size := by simpa [bne_iff_ne] using hend
+                exact Classical.not_not.mp hnot
+              cases h
+              have ⟨hm8, _⟩ := decodeBindersFast_matches bytes c4' cEnd binders h8
+              refine ⟨?_, ?_⟩
+              · unfold serConstantMatches matchConstant
+                rw [hm1, seqM_succ, hd3.1, show nSh64.toNat.toUInt64 = nSh64 from UInt64.ofNat_toNat,
+                  ht2.2.2, seqM_succ, hd3.2.2, seqM_succ,
+                  hd5.1, show nRf64.toNat.toUInt64 = nRf64 from UInt64.ofNat_toNat,
+                  ht4.2.2, seqM_succ, hd5.2.2, seqM_succ,
+                  hd7.1, show nUn64.toNat.toUInt64 = nUn64 from UInt64.ofNat_toNat,
+                  ht6.2.2, seqM_succ, hd7.2.2.1, seqM_succ, hm8, hcEnd, beq_self_eq_true]
+              · rw [univNodesFast_eq]; unfold Bounded.univNodes
+                simpa using hd7.2.2.2
+
+/-- Single-pass certified theorem: if `decodeConstantFast` accepts `bytes` with
+canonical binders/modes and within byte/UInt64 limits, then
+`Ixon.Canonical.deConstant maxBytes maxUnivNodes bytes = .ok c` — with zero
+second-pass re-serialization or streaming match at runtime. -/
+private theorem canonical_deConstant_of_decodeFast (maxBytes maxUnivNodes : Nat)
+    (bytes : ByteArray) (c : Constant)
+    (hb : bytes.size ≤ maxBytes) (hsz : bytes.size < UInt64.size)
+    (hd : decodeConstantFast maxUnivNodes bytes = some c)
+    (hbc : c.bindersCanonical = true) (hmc : c.modesCanonical = true) :
+    Ixon.Canonical.deConstant maxBytes maxUnivNodes bytes = .ok c := by
+  have ⟨hm, hu⟩ := decodeConstantFast_matches maxUnivNodes bytes c hd
+  exact canonical_deConstant_of_matches maxBytes maxUnivNodes bytes c hb hsz hu hbc hmc hm
+
+/-! ## Part 4: Certified Single-Pass Fast Canonical Entry Point -/
+
+/-- Single-pass certified canonical Ixon v5 constant decoder, proved directly
+against `Ixon.Canonical.deConstant` (zero second-pass re-serialization or byte
+re-walk; falls back to `Ixon.Canonical.deConstant` on any failure so error
+diagnostics are bit-for-bit preserved). -/
 def deConstantFast (maxBytes maxUnivNodes : Nat) (bytes : ByteArray) :
     Except String { c : Constant // Ixon.Canonical.deConstant maxBytes maxUnivNodes bytes = .ok c } :=
   let fallback (_ : Unit) :
@@ -3263,15 +5475,11 @@ def deConstantFast (maxBytes maxUnivNodes : Nat) (bytes : ByteArray) :
     | .error e, _ => .error e
   if hb : bytes.size ≤ maxBytes then
     if hsz : bytes.size < UInt64.size then
-      match decodeConstantFast maxUnivNodes bytes with
+      match hd : decodeConstantFast maxUnivNodes bytes with
       | some c =>
-        if hu : univNodesFast c.univs ≤ maxUnivNodes then
-          if hbc : c.bindersCanonical = true then
-            if hmc : c.modesCanonical = true then
-              if hm : serConstantMatches c bytes = true then
-                .ok ⟨c, canonical_deConstant_of_matches maxBytes maxUnivNodes bytes c hb hsz hu hbc hmc hm⟩
-              else fallback ()
-            else fallback ()
+        if hbc : c.bindersCanonical = true then
+          if hmc : c.modesCanonical = true then
+            .ok ⟨c, canonical_deConstant_of_decodeFast maxBytes maxUnivNodes bytes c hb hsz hd hbc hmc⟩
           else fallback ()
         else fallback ()
       | none => fallback ()

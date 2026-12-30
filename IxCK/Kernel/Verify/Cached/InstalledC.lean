@@ -110,7 +110,7 @@ theorem annotConstantValC_run (hμ : μ.verifiedChecks = true) {env : Env md} (h
 /-- Clearing `annotC` preserves `CSOK` (the empty map satisfies its clause vacuously). -/
 theorem CSOK.clearAnnotC {env : Env md} {s : CState md} (hs : CSOK μ env s) :
     CSOK μ env { s with annotC := {} } :=
-  ⟨hs.constTy, hs.constVal, hs.ruleRhs, hs.whnfCoreC, hs.whnfCoreCheapC, hs.whnfC,
+  ⟨hs.constTy, hs.constVal, hs.ruleRhs, hs.ruleBody, hs.whnfCoreC, hs.whnfCoreCheapC, hs.whnfC,
     hs.inferC, hs.inferIOC, by intro _ _ h; simp at h, hs.defeqC, hs.lsimp, hs.eqv, hs.instC⟩
 
 /-- Phase A's value install simulates the pure install half. -/

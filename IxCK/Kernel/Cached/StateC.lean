@@ -2,6 +2,10 @@ module
 
 public import IxCK.Kernel.FEnv
 public import IxCK.Kernel.Cached.ExprOpsC
+import all Std.Data.HashMap.Basic
+import all Std.Data.DHashMap.Basic
+import all Std.Data.DHashMap.Internal.Defs
+import all Std.Data.DHashMap.Internal.AssocList.Basic
 
 @[expose] public section
 
@@ -212,6 +216,9 @@ structure CState (md : Mode) where
   constTyAt : Std.HashMap (Key md × List Level) (Expr md) := {}
   constValAt : Std.HashMap (Key md × List Level) (Expr md) := {}
   ruleRhsAt : Std.HashMap (Key md × Key md × List Level) (Expr md) := {}
+  /-- Folded rule body memo (B12 / con-leche #670): stores `foldPrefixC c us rP
+  ((lamBodyN (rP + rl.nfields) rl.rhs).instantiateLevelParams cv.levelParams us) rl.nfields`. -/
+  ruleBodyAt : Std.HashMap (Key md × Key md × List Level) (Expr md) := {}
   whnfCoreC : Std.HashMap (Expr md) (Expr md) := {}
   /-- The cheap-projection head normalization's memo (`whnfCore` at
   `cheap_proj`, `whnfCoreBody`): a separate map, since the two modes'
@@ -402,6 +409,186 @@ def levelBudgetPrefix : String := "level comparison exceeded budget ("
 def levelBudgetMsg (budget : Nat) : Msg md :=
   [.text levelBudgetPrefix, .nat budget, .text ")"]
 
+/-! ## Zero-allocation borrowed `Std.HashMap` probes
+
+Probe pair-keyed and triple-keyed memo maps without allocating intermediate
+`Prod` keys or `Option Bool` wrappers on cache hits. Every probe is proved
+propositionally equal to `mp[k]?`. -/
+
+/-- Direct borrowed bucket probe for `defeqC` (`0` = miss, `1` = `some false`, `2` = `some true`). -/
+@[specialize md] def findBucketDefeq (a b : @& Expr md) :
+    @& Std.DHashMap.Internal.AssocList (Expr md × Expr md) (fun _ => Bool) → UInt8
+  | .nil => 0
+  | .cons k v t =>
+    if k.1 == a && k.2 == b then (if v then 2 else 1)
+    else findBucketDefeq a b t
+
+/-- Zero-allocation borrowed probe of `CState.defeqC`: avoids allocating `(a, b)`
+and `Option Bool` on cache hits (`0` = miss, `1` = `some false`, `2` = `some true`). -/
+@[inline, specialize md] def getDefeqC (mp : @& Std.HashMap (Expr md × Expr md) Bool)
+    (a b : @& Expr md) : UInt8 :=
+  if mp.isEmpty then 0
+  else
+    let buckets := mp.inner.inner.buckets
+    let h := mixHash (hash a) (hash b)
+    let idx := Std.DHashMap.Internal.mkIdx buckets.size mp.inner.wf.size_buckets_pos h
+    findBucketDefeq a b buckets[idx.1]
+
+private theorem findBucketDefeq_eq (a b : Expr md)
+    (bkt : Std.DHashMap.Internal.AssocList (Expr md × Expr md) (fun _ => Bool)) :
+    (match findBucketDefeq a b bkt with | 2 => some true | 1 => some false | _ => none) =
+      bkt.get? (a, b) := by
+  induction bkt with
+  | nil => rfl
+  | cons k v t ih =>
+    unfold findBucketDefeq Std.DHashMap.Internal.AssocList.get?
+    have hbeq : (k == (a, b)) = (k.1 == a && k.2 == b) := rfl
+    rw [hbeq]
+    cases k.1 == a && k.2 == b
+    · simp only [Bool.false_eq_true, ↓reduceIte]; exact ih
+    · cases v <;> rfl
+
+theorem getDefeqC_eq (mp : Std.HashMap (Expr md × Expr md) Bool) (a b : Expr md) :
+    (match getDefeqC mp a b with | 2 => some true | 1 => some false | _ => none) =
+      mp[(a, b)]? := by
+  unfold getDefeqC
+  by_cases hemp : mp.isEmpty = true
+  · simp only [hemp, ↓reduceIte]
+    rw [Std.HashMap.getElem?_eq_none (Std.HashMap.isEmpty_iff_forall_not_mem.mp hemp (a, b))]
+    rfl
+  · simp only [hemp]
+    rcases mp with ⟨⟨raw, wf⟩⟩
+    exact findBucketDefeq_eq a b _
+
+/-- Direct borrowed bucket probe for `eqvC` (`0` = miss, `1` = `some false`, `2` = `some true`). -/
+def findBucketEqv (l r : @& Level) :
+    @& Std.DHashMap.Internal.AssocList (Level × Level) (fun _ => Bool) → UInt8
+  | .nil => 0
+  | .cons k v t =>
+    if k.1 == l && k.2 == r then (if v then 2 else 1)
+    else findBucketEqv l r t
+
+/-- Zero-allocation borrowed probe of `CState.eqvC`. -/
+@[inline] def getEqvC (mp : @& Std.HashMap (Level × Level) Bool) (l r : @& Level) : UInt8 :=
+  if mp.isEmpty then 0
+  else
+    let buckets := mp.inner.inner.buckets
+    let h := mixHash (hash l) (hash r)
+    let idx := Std.DHashMap.Internal.mkIdx buckets.size mp.inner.wf.size_buckets_pos h
+    findBucketEqv l r buckets[idx.1]
+
+private theorem findBucketEqv_eq (l r : Level)
+    (bkt : Std.DHashMap.Internal.AssocList (Level × Level) (fun _ => Bool)) :
+    (match findBucketEqv l r bkt with | 2 => some true | 1 => some false | _ => none) =
+      bkt.get? (l, r) := by
+  induction bkt with
+  | nil => rfl
+  | cons k v t ih =>
+    unfold findBucketEqv Std.DHashMap.Internal.AssocList.get?
+    have hbeq : (k == (l, r)) = (k.1 == l && k.2 == r) := rfl
+    rw [hbeq]
+    cases k.1 == l && k.2 == r
+    · simp only [Bool.false_eq_true, ↓reduceIte]; exact ih
+    · cases v <;> rfl
+
+theorem getEqvC_eq (mp : Std.HashMap (Level × Level) Bool) (l r : Level) :
+    (match getEqvC mp l r with | 2 => some true | 1 => some false | _ => none) =
+      mp[(l, r)]? := by
+  unfold getEqvC
+  by_cases hemp : mp.isEmpty = true
+  · simp only [hemp, ↓reduceIte]
+    rw [Std.HashMap.getElem?_eq_none (Std.HashMap.isEmpty_iff_forall_not_mem.mp hemp (l, r))]
+    rfl
+  · simp only [hemp]
+    rcases mp with ⟨⟨raw, wf⟩⟩
+    exact findBucketEqv_eq l r _
+
+/-- Direct borrowed bucket probe for `constTyAt` / `constValAt`. -/
+@[specialize md] def findBucketPairExpr (n : @& Key md) (us : @& List Level) :
+    @& Std.DHashMap.Internal.AssocList (Key md × List Level) (fun _ => Expr md) → Option (Expr md)
+  | .nil => none
+  | .cons k v t =>
+    if k.1 == n && k.2 == us then some v
+    else findBucketPairExpr n us t
+
+/-- Zero-allocation borrowed probe of `(Key md × List Level)` memo maps. -/
+@[inline, specialize md] def getPairExprC (mp : @& Std.HashMap (Key md × List Level) (Expr md))
+    (n : @& Key md) (us : @& List Level) : Option (Expr md) :=
+  if mp.isEmpty then none
+  else
+    let buckets := mp.inner.inner.buckets
+    let h := mixHash (hash n) (hash us)
+    let idx := Std.DHashMap.Internal.mkIdx buckets.size mp.inner.wf.size_buckets_pos h
+    findBucketPairExpr n us buckets[idx.1]
+
+private theorem findBucketPairExpr_eq (n : Key md) (us : List Level)
+    (bkt : Std.DHashMap.Internal.AssocList (Key md × List Level) (fun _ => Expr md)) :
+    findBucketPairExpr n us bkt = bkt.get? (n, us) := by
+  induction bkt with
+  | nil => rfl
+  | cons k v t ih =>
+    unfold findBucketPairExpr Std.DHashMap.Internal.AssocList.get?
+    have hbeq : (k == (n, us)) = (k.1 == n && k.2 == us) := rfl
+    rw [hbeq]
+    cases k.1 == n && k.2 == us
+    · simp only [Bool.false_eq_true, ↓reduceIte]; exact ih
+    · rfl
+
+theorem getPairExprC_eq (mp : Std.HashMap (Key md × List Level) (Expr md))
+    (n : Key md) (us : List Level) :
+    getPairExprC mp n us = mp[(n, us)]? := by
+  unfold getPairExprC
+  by_cases hemp : mp.isEmpty = true
+  · simp only [hemp, ↓reduceIte]
+    rw [Std.HashMap.getElem?_eq_none (Std.HashMap.isEmpty_iff_forall_not_mem.mp hemp (n, us))]
+  · simp only [hemp]
+    rcases mp with ⟨⟨raw, wf⟩⟩
+    exact findBucketPairExpr_eq n us _
+
+/-- Direct borrowed bucket probe for `ruleRhsAt` / `ruleBodyAt`. -/
+@[specialize md] def findBucketTripleExpr (c j : @& Key md) (us : @& List Level) :
+    @& Std.DHashMap.Internal.AssocList (Key md × Key md × List Level) (fun _ => Expr md) →
+    Option (Expr md)
+  | .nil => none
+  | .cons k v t =>
+    if k.1 == c && (k.2.1 == j && k.2.2 == us) then some v
+    else findBucketTripleExpr c j us t
+
+/-- Zero-allocation borrowed probe of `(Key md × Key md × List Level)` memo maps. -/
+@[inline, specialize md] def getTripleExprC
+    (mp : @& Std.HashMap (Key md × Key md × List Level) (Expr md))
+    (c j : @& Key md) (us : @& List Level) : Option (Expr md) :=
+  if mp.isEmpty then none
+  else
+    let buckets := mp.inner.inner.buckets
+    let h := mixHash (hash c) (mixHash (hash j) (hash us))
+    let idx := Std.DHashMap.Internal.mkIdx buckets.size mp.inner.wf.size_buckets_pos h
+    findBucketTripleExpr c j us buckets[idx.1]
+
+private theorem findBucketTripleExpr_eq (c j : Key md) (us : List Level)
+    (bkt : Std.DHashMap.Internal.AssocList (Key md × Key md × List Level) (fun _ => Expr md)) :
+    findBucketTripleExpr c j us bkt = bkt.get? (c, j, us) := by
+  induction bkt with
+  | nil => rfl
+  | cons k v t ih =>
+    unfold findBucketTripleExpr Std.DHashMap.Internal.AssocList.get?
+    have hbeq : (k == (c, j, us)) = (k.1 == c && (k.2.1 == j && k.2.2 == us)) := rfl
+    rw [hbeq]
+    cases k.1 == c && (k.2.1 == j && k.2.2 == us)
+    · simp only [Bool.false_eq_true, ↓reduceIte]; exact ih
+    · rfl
+
+theorem getTripleExprC_eq (mp : Std.HashMap (Key md × Key md × List Level) (Expr md))
+    (c j : Key md) (us : List Level) :
+    getTripleExprC mp c j us = mp[(c, j, us)]? := by
+  unfold getTripleExprC
+  by_cases hemp : mp.isEmpty = true
+  · simp only [hemp, ↓reduceIte]
+    rw [Std.HashMap.getElem?_eq_none (Std.HashMap.isEmpty_iff_forall_not_mem.mp hemp (c, j, us))]
+  · simp only [hemp]
+    rcases mp with ⟨⟨raw, wf⟩⟩
+    exact findBucketTripleExpr_eq c j us _
+
 /-- Level equivalence with a persistent result cache and per-direction
 work budget (`s.core.levelBudget`): simplify both sides, compare, then
 run `Level.leqCoreB` independently in each direction (short-circuiting on
@@ -415,7 +602,7 @@ and all `DiscC` proofs remain verbatim). -/
 @[specialize md] def isEquivLM (l r : Level) : (CheckCM md) (Option Bool) := do
   if l == r then pure (some true) else
   let s ← get
-  match s.eqvC[(l, r)]? with
+  match (match getEqvC s.eqvC l r with | 2 => some true | 1 => some false | _ => none) with
   | some b => pure (some b)
   | none =>
     let mp := s.lsimpC
@@ -629,7 +816,7 @@ pointer (zero `(n, us)` tuple allocation, zero `constTyAt` probe/insert, zero
     (CheckCM md) (Expr md) :=
   if isIdLevelSubstS cv.levelParams us || !cv.type.hasLP then pure cv.type
   else do
-    let hit? ← modifyGet fun s => (s.constTyAt[(n, us)]?, s)
+    let hit? ← modifyGet fun s => (getPairExprC s.constTyAt n us, s)
     match hit? with
     | some i => pure i
     | none =>
@@ -676,7 +863,7 @@ pointer (zero `(n, us)` tuple allocation, zero `constValAt` probe/insert, zero
     (us : List Level) : (CheckCM md) (Expr md) :=
   if isIdLevelSubstS cv.levelParams us || !v.hasLP then pure v
   else do
-    let hit? ← modifyGet fun s => (s.constValAt[(n, us)]?, s)
+    let hit? ← modifyGet fun s => (getPairExprC s.constValAt n us, s)
     match hit? with
     | some i => pure i
     | none =>
@@ -718,7 +905,7 @@ substitutions and LP-free right-hand sides directly by pointer. -/
     (us : List Level) : (CheckCM md) (Expr md) :=
   if isIdLevelSubstS cv.levelParams us || !rl.rhs.hasLP then pure rl.rhs
   else do
-    let hit? ← modifyGet fun s => (s.ruleRhsAt[(c, j, us)]?, s)
+    let hit? ← modifyGet fun s => (getTripleExprC s.ruleRhsAt c j us, s)
     match hit? with
     | some i => pure i
     | none =>
@@ -759,12 +946,231 @@ substitutions and LP-free right-hand sides directly by pointer. -/
         | none => throw (.internal "ruleRhsAtM: no rule for constructor")
       | _ => throw (.internal "ruleRhsAtM: not a stored recursor")
 
+/-! ## B12: Recursor rule-body prefix folding and direct ι-β helpers -/
+
+/-- Drop the last `k` arguments of an application spine by pointer (zero allocation). -/
+def dropArgsC : Nat → Expr md → Expr md
+  | k + 1, .app f _ .. => dropArgsC k f
+  | _, e => e
+
+/-- Peel `k` leading `λ`-binders by pointer (zero allocation). -/
+def lamBodyN : Nat → Expr md → Expr md
+  | k + 1, .lam _ body _ .. => lamBodyN k body
+  | _, e => e
+
+/-- Check whether `e` has `k` leading `λ`-binders whose substituted `PropWhen`
+all satisfy `mode.betaSkip`. Short-circuits `.trusted` without touching levels
+and `.never` without allocating `Level.substPW`. -/
+@[specialize mode md] def allLamBetaSkip (mode : CheckMode)
+    (lps : @& List LevelParam) (us : @& List Level) : Nat → @& Expr md → Bool
+  | 0, _ => true
+  | k + 1, .lam _ body mb .. =>
+    (match mode with
+     | .trusted => true
+     | .verified => mb.pw.isNever || (Level.substPW lps us mb.pw).isNever) &&
+    allLamBetaSkip mode lps us k body
+  | _ + 1, _ => false
+
+theorem substPW_never (lps : List LevelParam) (us : List Level) :
+    Level.substPW lps us .never = .never := by
+  unfold Level.substPW
+  exact PropWhen.bindZ_never _
+
+theorem verified_betaSkip_short (lps : List LevelParam) (us : List Level) (pw : PropWhen) :
+    (pw.isNever || (Level.substPW lps us pw).isNever) = (Level.substPW lps us pw).isNever := by
+  cases h : pw.isNever with
+  | false => rfl
+  | true =>
+    have hp : pw = .never := PropWhen.isNever_iff.mp h
+    rw [hp, substPW_never, PropWhen.isNever_never]
+    rfl
+
+/-- Fast level-parameter substitution for plain recursor rules' constructor
+level parameters (`(params.map Level.param).map (Level.subst ks us)`),
+eliminating intermediate `List Level` allocations for 0/1-parameter constructors. -/
+@[inline] def substLevelParamsC (ks : @& List LevelParam) (us : @& List Level) :
+    List LevelParam → List Level
+  | [] => []
+  | [p] =>
+    match ks, us with
+    | k₀ :: _, [_] => if p == k₀ then us else [Level.subst.go ks us p]
+    | k₀ :: k₁ :: _, _ :: uTail =>
+      match uTail with
+      | [_] =>
+        if p == k₀ then [Level.subst.go ks us p]
+        else if p == k₁ then uTail
+        else [Level.subst.go ks us p]
+      | _ => [Level.subst.go ks us p]
+    | _, _ => [Level.subst.go ks us p]
+  | params => params.map (Level.subst.go ks us)
+
+theorem substLevelParamsC_eq (ks : List LevelParam) (us : List Level)
+    (params : List LevelParam) :
+    substLevelParamsC ks us params = (params.map Level.param).map (Level.subst ks us) := by
+  rw [List.map_map]
+  have hcomp : Level.subst ks us ∘ Level.param = Level.subst.go ks us := rfl
+  rw [hcomp]
+  cases params with
+  | nil => rfl
+  | cons p ps =>
+    cases ps with
+    | nil =>
+      unfold substLevelParamsC
+      cases ks with
+      | nil => rfl
+      | cons k₀ ks' =>
+        cases us with
+        | nil => rfl
+        | cons u₀ us' =>
+          cases us' with
+          | nil =>
+            dsimp only
+            by_cases h : p = k₀
+            · subst h; simp [Level.subst.go]
+            · simp [h]
+          | cons u₁ us'' =>
+            cases ks' with
+            | nil => rfl
+            | cons k₁ ks'' =>
+              cases us'' with
+              | nil =>
+                dsimp only
+                by_cases h0 : p = k₀
+                · subst h0; simp
+                · by_cases h1 : p = k₁
+                  · subst h1
+                    simp [h0, Ne.symm h0, Level.subst.go]
+                  · simp [h0, h1]
+              | cons _ _ => rfl
+    | cons _ _ => rfl
+
+/-- The prefix node `r.{us} #(k + m - 1) … #k` (`m` arguments, the last `bvar k`). -/
+def prefixNode (r : Key md) (us : List Level) : Nat → Nat → Expr md
+  | 0, _ => .const r us
+  | m + 1, k => .app (prefixNode r us m (k + 1)) (.bvar k)
+
+/-- Decide whether `e` is the prefix node `prefixNode r us m k`. -/
+@[specialize md] def prefixNodeB (r : @& Key md) (us : @& List Level) :
+    Nat → Nat → @& Expr md → Bool
+  | 0, _, .const n vs .. => n == r && vs == us
+  | m + 1, k, .app f (.bvar i ..) .. => i == k && prefixNodeB r us m (k + 1) f
+  | _, _, _ => false
+
+/-- The plain descent of `foldPrefixC` (B12 / con-leche #670): replaces every
+hypothesis prefix `r.{us} #(k + rP - 1) … #k` by `bvar (k + rP)`. -/
+def foldPrefixP (r : Key md) (us : List Level) (rP : Nat) (e : Expr md) (k : Nat) : Expr md :=
+  if e.bvarB ≤ k then e else
+  match e with
+  | .bvar .. | .fvar .. | .sort .. | .const .. | .lit .. => e
+  | .app f a .. =>
+    if prefixNodeB r us rP k (.app f a) then Expr.mkBvar (k + rP)
+    else Expr.mkApp (foldPrefixP r us rP f k) (foldPrefixP r us rP a k)
+  | .lam ty body m .. =>
+    Expr.mkLam (foldPrefixP r us rP ty k) (foldPrefixP r us rP body (k + 1)) m
+  | .forallE ty body m .. =>
+    Expr.mkForallE (foldPrefixP r us rP ty k) (foldPrefixP r us rP body (k + 1)) m
+  | .letE ty val body l .. =>
+    Expr.mkLetE (foldPrefixP r us rP ty k) (foldPrefixP r us rP val k)
+      (foldPrefixP r us rP body (k + 1)) l
+  | .proj sn i sub .. => Expr.mkProj sn i (foldPrefixP r us rP sub k)
+
+theorem foldPrefixP_cut {r : Key md} {us : List Level} {rP : Nat} {e : Expr md} {k : Nat}
+    (h : e.bvarB ≤ k) : foldPrefixP r us rP e k = e := by
+  rw [foldPrefixP.eq_def]; simp [h]
+
+/-- Child step of `foldPrefixXP`: cutoff, compound test, exclusivity read. -/
+@[inline] def enterFP (r : @& Key md) (us : @& List Level) (rP : Nat) (e : @& Expr md) (k : Nat)
+    (memo : Expr.MemoXP (foldPrefixP r us rP))
+    (rec : (hcut : ¬ e.bvarB ≤ k) → Squash (Expr.ResXP (foldPrefixP r us rP) e k)) :
+    Squash (Expr.ResXP (foldPrefixP r us rP) e k) :=
+  if hcut : e.bvarB ≤ k then Squash.mk (⟨e, (foldPrefixP_cut hcut).symm⟩, memo)
+  else if !Expr.isCompound e then rec hcut
+  else withExcl e fun excl =>
+    if excl then rec hcut else memo.shared e k fun _ => rec hcut
+
+/-- Memoized DAG walk for `foldPrefixC`. -/
+@[specialize md] def foldPrefixXP (r : @& Key md) (us : @& List Level) (rP : Nat)
+    (memo : Expr.MemoXP (foldPrefixP r us rP))
+    (e : @& Expr md) (k : Nat) (hcut : ¬ e.bvarB ≤ k) :
+    Squash (Expr.ResXP (foldPrefixP r us rP) e k) :=
+  match hm : e with
+  | .bvar i .. => Squash.mk (⟨.bvar i, by rw [foldPrefixP]; simp [hcut]⟩, memo)
+  | .fvar idx ty .. => Squash.mk (⟨.fvar idx ty, by rw [foldPrefixP]; simp [hcut]⟩, memo)
+  | .sort u .. => Squash.mk (⟨.sort u, by rw [foldPrefixP]; simp [hcut]⟩, memo)
+  | .const n us' .. => Squash.mk (⟨.const n us', by rw [foldPrefixP]; simp [hcut]⟩, memo)
+  | .lit l .. => Squash.mk (⟨.lit l, by rw [foldPrefixP]; simp [hcut]⟩, memo)
+  | .app f a .. =>
+    if hp : prefixNodeB r us rP k e then
+      Squash.mk (⟨Expr.mkBvar (k + rP), by rw [hm] at hp; rw [foldPrefixP]; simp [hcut, hp]⟩, memo)
+    else
+    enterFP r us rP f k memo (fun h => foldPrefixXP r us rP memo f k h) |>.lift fun (⟨f', hf⟩, memo) =>
+    enterFP r us rP a k memo (fun h => foldPrefixXP r us rP memo a k h) |>.lift fun (⟨a', ha⟩, memo) =>
+    Squash.mk (⟨Expr.mkApp f' a', by rw [hm] at hp; rw [foldPrefixP]; simp [hcut, hp, hf, ha, Expr.mkApp]⟩, memo)
+  | .lam ty body m .. =>
+    enterFP r us rP ty k memo (fun h => foldPrefixXP r us rP memo ty k h) |>.lift fun (⟨ty', ht⟩, memo) =>
+    enterFP r us rP body (k + 1) memo (fun h => foldPrefixXP r us rP memo body (k + 1) h) |>.lift fun (⟨b', hb⟩, memo) =>
+    Squash.mk (⟨Expr.mkLam ty' b' m, by rw [foldPrefixP]; simp [hcut, ht, hb, Expr.mkLam]⟩, memo)
+  | .forallE ty body m .. =>
+    enterFP r us rP ty k memo (fun h => foldPrefixXP r us rP memo ty k h) |>.lift fun (⟨ty', ht⟩, memo) =>
+    enterFP r us rP body (k + 1) memo (fun h => foldPrefixXP r us rP memo body (k + 1) h) |>.lift fun (⟨b', hb⟩, memo) =>
+    Squash.mk (⟨Expr.mkForallE ty' b' m, by rw [foldPrefixP]; simp [hcut, ht, hb, Expr.mkForallE]⟩, memo)
+  | .letE ty val body l .. =>
+    enterFP r us rP ty k memo (fun h => foldPrefixXP r us rP memo ty k h) |>.lift fun (⟨ty', ht⟩, memo) =>
+    enterFP r us rP val k memo (fun h => foldPrefixXP r us rP memo val k h) |>.lift fun (⟨v', hv⟩, memo) =>
+    enterFP r us rP body (k + 1) memo (fun h => foldPrefixXP r us rP memo body (k + 1) h) |>.lift fun (⟨b', hb⟩, memo) =>
+    Squash.mk (⟨Expr.mkLetE ty' v' b' l, by rw [foldPrefixP]; simp [hcut, ht, hv, hb, Expr.mkLetE]⟩, memo)
+  | .proj sn i sub .. =>
+    enterFP r us rP sub k memo (fun h => foldPrefixXP r us rP memo sub k h) |>.lift fun (⟨s', hs⟩, memo) =>
+    Squash.mk (⟨Expr.mkProj sn i s', by rw [foldPrefixP]; simp [hcut, hs, Expr.mkProj]⟩, memo)
+
+/-- Fold every induction-hypothesis prefix `r.{us} #(k + rP - 1) … #k` inside `e`
+into `bvar (k + rP)` in one memoized DAG walk. -/
+@[specialize md] def foldPrefixC (r : Key md) (us : List Level) (rP : Nat)
+    (e : @& Expr md) (k : Nat) : Expr md :=
+  if hcut : e.bvarB ≤ k then e else
+  Expr.resTerm (foldPrefixXP r us rP none e k hcut)
+
+theorem foldPrefixC_eqP (r : Key md) (us : List Level) (rP : Nat) (e : Expr md) (k : Nat) :
+    foldPrefixC r us rP e k = foldPrefixP r us rP e k := by
+  rw [foldPrefixC]
+  split
+  · rename_i hcut; exact (foldPrefixP_cut hcut).symm
+  · exact Expr.resTerm_eq _
+
+/-- Canonical folded rule body (specification value cached by `ruleBodyAtWithM`). -/
+def foldedRuleBody (c : Key md) (lps : List LevelParam) (us : List Level)
+    (rP : Nat) (rl : RecRule md) : Expr md :=
+  foldPrefixP c us rP
+    ((lamBodyN (rP + rl.nfields) rl.rhs).instantiateLevelParams lps us) rl.nfields
+
+/-- The level-instantiated, prefix-folded body of recursor rule `rl` under its
+`rP + rl.nfields` outer `λ`-binders (B12 / con-leche #670). Short-circuits
+non-recursive rules with identity/LP-free bodies directly by pointer without
+touching `ruleBodyAt`. -/
+@[specialize md] def ruleBodyAtWithM (c j : Key md) (cv : ConstantVal md) (rl : RecRule md)
+    (rP : Nat) (us : List Level) : (CheckCM md) (Expr md) :=
+  let rawBody := lamBodyN (rP + rl.nfields) rl.rhs
+  let skipInst := isIdLevelSubstS cv.levelParams us || !rawBody.hasLP
+  if rawBody.bvarB ≤ rl.nfields && skipInst then pure rawBody
+  else do
+    let hit? ← modifyGet fun s => (getTripleExprC s.ruleBodyAt c j us, s)
+    match hit? with
+    | some i => pure i
+    | none =>
+      let b := if skipInst then rawBody else Expr.instLevelParams cv.levelParams us rawBody
+      let i := foldPrefixC c us rP b rl.nfields
+      modify fun s =>
+        let mp := s.ruleBodyAt
+        let s := { s with ruleBodyAt := ∅ }
+        { s with ruleBodyAt := mp.insert (c, j, us) i }
+      pure i
+
 /-- Drop the environment-dependent caches (an environment transition
 inside a declaration).  The environment-independent components — the
 level-operation memos, whose entries are exact — survive. -/
 @[inline] def CState.flushed (s : CState md) : CState md :=
   { s with
-      constTyAt := {}, constValAt := {}, ruleRhsAt := {},
+      constTyAt := {}, constValAt := {}, ruleRhsAt := {}, ruleBodyAt := {},
       whnfCoreC := {}, whnfCoreCheapC := {}, whnfC := {}, inferC := {}, inferIOC := {},
       defeqC := {}, annotC := {}, instC := {} }
 

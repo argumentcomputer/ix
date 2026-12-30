@@ -553,12 +553,19 @@ def recordReaderReviewedCSimps : Array (Lean.Name × Lean.Name × Lean.Name) :=
       ``Ix.Kernel.Reader.readRecord_eq_fast)]
 
 /-- The reader's syntactic walks and the recursor analysis the spine proofs
-unfold, and the kernel term views their statements use. -/
+unfold, and the kernel term views their statements use (`Expr.getAppFn` runs as
+its proved-equal fast path and is audited by `spineReviewedCSimps` below). -/
 def spineRuntime : Array Lean.Name :=
   #[``Ix.Kernel.Reader.unshare, ``Ix.Kernel.Reader.unshare.go, ``Ix.Kernel.Reader.stripAll,
     ``Ix.Kernel.Reader.stripAllFull, ``Ix.Kernel.Reader.appHead, ``Ix.Kernel.Reader.headRef,
     ``Ix.Kernel.Reader.analyseRecursor, ``Ix.Kernel.Reader.resolve, ``Ix.Kernel.Reader.keyOfAddress,
-    ``Ix.Kernel.Expr.stripPis, ``Ix.Kernel.Expr.getAppFn]
+    ``Ix.Kernel.Expr.stripPis]
+
+/-- Reviewed `@[csimp]`-accelerated spine helper (`Expr.getAppFn` ->
+`Expr.getAppFnFast` via `Expr.getAppFn_eq_fast`). -/
+def spineReviewedCSimps : Array (Lean.Name × Lean.Name × Lean.Name) :=
+  #[(``Ix.Kernel.Expr.getAppFn, ``Ix.Kernel.Expr.getAppFnFast,
+      ``Ix.Kernel.Expr.getAppFn_eq_fast)]
 
 /-- The projection builders and the reader's reference resolution, which the
 layout and projection proofs unfold. -/
@@ -702,6 +709,7 @@ run_cmd do
   checkRuntime (tag := "reading-audit") "record reader" Ix.CompileCert.ReadingAudit.recordReaderRuntime
   Ix.CompileCert.ReadingAudit.checkReviewedCSimps "record reader" Ix.CompileCert.ReadingAudit.recordReaderReviewedCSimps
   checkRuntime (tag := "reading-audit") "reader walks" Ix.CompileCert.ReadingAudit.spineRuntime
+  Ix.CompileCert.ReadingAudit.checkReviewedCSimps "reader walks" Ix.CompileCert.ReadingAudit.spineReviewedCSimps
   checkRuntime (tag := "reading-audit") "mutual layout" Ix.CompileCert.ReadingAudit.layoutRuntime
   checkRuntime (tag := "reading-audit") "reader index" Ix.CompileCert.ReadingAudit.indexRuntime
   checkRuntime (tag := "reading-audit") "inductive reading" Ix.CompileCert.ReadingAudit.inductiveReadRuntime

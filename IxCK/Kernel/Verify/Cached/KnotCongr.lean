@@ -301,12 +301,23 @@ theorem iotaArityOk_congr (hfe : fe₁.find? = fe₂.find?) :
     iotaArityOk fe₁ = iotaArityOk fe₂ := by
   funext e; unfold iotaArityOk; simp only [hfe]
 
+/-- `iotaCheckArrI` reads `fe` only through `find?`. -/
+theorem iotaCheckArrI_congr (hfe : fe₁.find? = fe₂.find?) (r : CoreFnsI md) :
+    iotaCheckArrI mode r fe₁ = iotaCheckArrI mode r fe₂ := by
+  funext depth c us cv mI rP rules args hmI; unfold iotaCheckArrI
+  simp only [prepareMajorI_congr hfe, hfe, defEqListI_congr hfe]
+
 /-- `iotaRecArrI` reads `fe` only through `find?`. -/
 theorem iotaRecArrI_congr (hfe : fe₁.find? = fe₂.find?) (r : CoreFnsI md) :
     iotaRecArrI mode r fe₁ = iotaRecArrI mode r fe₂ := by
   funext depth c us cv mI rP rules args hmI; unfold iotaRecArrI
-  simp only [prepareMajorI_congr hfe, hfe, defEqListI_congr hfe,
-    iotaCertsI_congr hfe, iotaIndexOkI_congr hfe]
+  simp only [iotaCheckArrI_congr hfe]
+
+/-- `iotaRecStepArrI` reads `fe` only through `find?`. -/
+theorem iotaRecStepArrI_congr (hfe : fe₁.find? = fe₂.find?) (r : CoreFnsI md) :
+    iotaRecStepArrI mode r fe₁ = iotaRecStepArrI mode r fe₂ := by
+  funext depth c us cv mI rP rules e args hmI; unfold iotaRecStepArrI
+  simp only [iotaCheckArrI_congr hfe]
 
 /-- `iotaRecI` reads `fe` only through `find?`. -/
 theorem iotaRecI_congr (hfe : fe₁.find? = fe₂.find?) (r : CoreFnsI md) :
@@ -395,7 +406,7 @@ theorem betaPeelI_congr (hfe : fe₁.find? = fe₂.find?) (r : CoreFnsI md)
 theorem whnfStuckI_congr (hfe : fe₁.find? = fe₂.find?) (r : CoreFnsI md) :
     whnfStuckI mode r fe₁ = whnfStuckI mode r fe₂ := by
   funext depth k h e; unfold whnfStuckI
-  simp only [hfe, iotaRecArrI_congr hfe, whnfAppI_congr hfe]
+  simp only [hfe, iotaRecStepArrI_congr hfe, whnfAppI_congr hfe]
 
 /-- `reduceProjCoreI` reads `fe` only through `find?`. -/
 theorem reduceProjCoreI_congr (hfe : fe₁.find? = fe₂.find?) (r : CoreFnsI md) :

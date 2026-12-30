@@ -272,6 +272,11 @@ structure CSOK (mode : CheckMode) (env : Env md) (s : CState md) : Prop where
     env.find? c = some (.recInfo cv mI rP rules) ∧
     rules.find? (fun r' => r'.ctor == j) = some rl ∧
     RelC i (rl.rhs.instantiateLevelParams cv.levelParams us)
+  ruleBody : ∀ c j us i, s.ruleBodyAt[(c, j, us)]? = some i →
+    ∃ cv mI rP rules rl,
+    env.find? c = some (.recInfo cv mI rP rules) ∧
+    rules.find? (fun r' => r'.ctor == j) = some rl ∧
+    RelC i (foldedRuleBody c cv.levelParams us rP rl)
   whnfCoreC : ∀ k v, s.whnfCoreC[k]? = some v →
     ∃ F, ∀ d, (Expr.wscopedB d k) = true →
       whnfCore mode env F d k = .ok v
@@ -320,7 +325,7 @@ theorem CSOK.residue {env : Env md} {s : CState md} (h : CSOK mode env s) :
 
 /-- A fresh state at any `CoreConfig` satisfies the invariant for any environment. -/
 theorem CSOK.ofCore (env : Env md) (core : CoreConfig) : CSOK mode env ({ core } : CState md) := by
-  refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩ <;>
+  refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩ <;>
     (intros; simp_all)
 
 /-- The empty state satisfies the invariant for any environment. -/
@@ -357,7 +362,7 @@ surviving components are the residue and the dropped caches' clauses
 are vacuous. -/
 theorem flushC_csok {env' : Env md} {s : CState md} (hs : CSOKF s) :
     CSOK mode env' s.flushed := by
-  refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, hs.lsimp, hs.eqv, ?_⟩ <;>
+  refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, hs.lsimp, hs.eqv, ?_⟩ <;>
     (intros; simp_all [CState.flushed])
 
 /-- Flushing preserves the residue (it touches none of its

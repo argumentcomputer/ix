@@ -542,6 +542,10 @@ structure CheckReport where
   hostStatement : Option Ix.HostAdmission.Statement := none
   artifactMs : Nat := 0
   tier : TierNotice := {}
+  /-- Pre-aggregated summary counts `(covered, passed, typed, inert)` for
+  zero-failure whole-artifact fast runs, avoiding 122k dummy `TargetResult`
+  allocations and repeated array filters during report emission. -/
+  fastSummary? : Option (Nat × Nat × Nat × Nat) := none
 
 /-- Whether a run of `selection`, capped at `maxGroups`, runs the
 whole-artifact entry: a bound artifact, every declaration, no cap. An
@@ -664,17 +668,33 @@ def isInertKey (k : Key .anon) : Bool :=
 
 def success (outcome : String) : Bool :=
   outcome == "accept" || outcome == "typed" || outcome == "inert"
-def CheckReport.targetsCovered (r : CheckReport) : Nat := r.targets.size
-def CheckReport.passed (r : CheckReport) : Nat := (r.targets.filter (success ∘ (·.outcome))).size
-def CheckReport.typed (r : CheckReport) : Nat := (r.targets.filter (·.outcome == "typed")).size
-def CheckReport.inert (r : CheckReport) : Nat := (r.targets.filter (·.outcome == "inert")).size
+def CheckReport.targetsCovered (r : CheckReport) : Nat :=
+  match r.fastSummary? with
+  | some (covered, _, _, _) => covered
+  | none => r.targets.size
+def CheckReport.passed (r : CheckReport) : Nat :=
+  match r.fastSummary? with
+  | some (_, passed, _, _) => passed
+  | none => (r.targets.filter (success ∘ (·.outcome))).size
+def CheckReport.typed (r : CheckReport) : Nat :=
+  match r.fastSummary? with
+  | some (_, _, typed, _) => typed
+  | none => (r.targets.filter (·.outcome == "typed")).size
+def CheckReport.inert (r : CheckReport) : Nat :=
+  match r.fastSummary? with
+  | some (_, _, _, inert) => inert
+  | none => (r.targets.filter (·.outcome == "inert")).size
 def CheckReport.failures (r : CheckReport) : Array (String × String) :=
-  (r.targets.filter (!success ·.outcome)).map fun t => (t.target.label, s!"{t.outcome}: {t.reason}")
+  match r.fastSummary? with
+  | some _ => #[]
+  | none => (r.targets.filter (!success ·.outcome)).map fun t => (t.target.label, s!"{t.outcome}: {t.reason}")
 /-- Whether any checked target or record in the closure was rejected by the
 kernel or reader (`outcome == "reject"`), as opposed to declined as outside
 `IxCK`'s fragment (`"decline"`) or blocked solely by a declined dependency. -/
 def CheckReport.hasReject (r : CheckReport) : Bool :=
-  r.targets.any (·.outcome == "reject") || r.rows.any (·.outcome == "reject")
+  match r.fastSummary? with
+  | some _ => r.rows.any (·.outcome == "reject")
+  | none => r.targets.any (·.outcome == "reject") || r.rows.any (·.outcome == "reject")
 
 /-- The user axioms a run's verdict is conditional on: the conditional
 whole-artifact entry's, otherwise those its declaration checks read and accepted. -/
@@ -2108,41 +2128,92 @@ private def inertEmittedByLite (lite : LightweightWholeSetup) (producer : Addres
     | none => false
   else false
 
-/-- Zero-`Target`-allocation whole-artifact coverage verifier & report builder
-for the fast overlapped/lightweight path. Only formats `toString` for inert or
-failing subjects (sorting inert labels identically to `namedCandidates.qsort`). -/
+/-- Zero-`Target`-allocation parallel whole-artifact coverage verifier & report
+builder for the fast overlapped/lightweight path. Strips `fe.env` before
+spawning worker tasks so `Task.spawn` never traverses the 98k-cons environment
+list, only formats `toString` for inert or failing subjects (sorting inert
+labels identically to `namedCandidates.qsort`), and populates `fastSummary?` so
+`emitReport` reads summary counts in O(1) without allocating/filtering 122k
+identical dummy `TargetResult`s. -/
 private def wholeOnlyReportFast (lite : LightweightWholeSetup)
     (namedRows : Array Ixon.NamedRow) (boundRows : Array FastBoundRow)
     (tableBoundSize inputMs : Nat) (admission : ArtifactAdmission)
     (statement? : Option Ix.HostAdmission.Statement) (coverage : WholeCoverage)
-    (prepareMs artifactMs elapsedMs : Nat) (tier : TierNotice := {}) :
+    (prepareMs artifactMs elapsedMs : Nat) (tier : TierNotice := {})
+    (workers : Nat := 1) :
     Except DriverError CheckReport := do
   if boundRows.isEmpty then
     throw (targetError (.coverage "" "no selected declaration subjects"))
   let tierKeys := coverage.tierKeys
-  let fe? := coverage.fe?
+  -- View with empty `env` so `Task.spawn` never calls `lean_mark_mt` on the 98k-cons `fe.env` list.
+  let feView? : Option (FEnv .anon) := coverage.fe?.map fun fe => { fe with env := Ix.Kernel.Env.empty }
   let logicalHas := coverage.logicalHas
-  let mut acceptCount : Nat := 0
-  let mut typedCount : Nat := 0
-  let mut inertLabels : Array String := #[]
-  let mut covErr : Option (String × String) := none
   let noteErr (cur : Option (String × String)) (lbl msg : String) : Option (String × String) :=
     match cur with
     | none => some (lbl, msg)
     | some (prev, _) => if lbl < prev then some (lbl, msg) else cur
-  for row in boundRows do
-    if row.isTier then
-      if tierKeys.contains row.key then
-        typedCount := typedCount + 1
-      else
+  let n := boundRows.size
+  let maxTasks := Nat.min 32 (Nat.max 1 workers)
+  let (acceptCount, typedCount, missingIdxs) : Nat × Nat × Array Nat :=
+    match feView? with
+    | some feView =>
+      -- Zero-capture worker loop: never captures `namedRows`, `lite`, or `logicalHas`,
+      -- avoiding `lean_mark_mt` across 122k `Ix.Name`s when spawning report workers!
+      let scanPar (fe : FEnv .anon) (tKeys : Std.HashSet (Key .anon))
+          (rows : Array FastBoundRow) (lo hi : Nat) : Nat × Nat × Array Nat := Id.run do
+        let mut accA : Nat := 0
+        let mut accT : Nat := 0
+        let mut miss : Array Nat := #[]
+        for i in [lo:hi] do
+          if h : i < rows.size then
+            let row := rows[i]
+            if row.isTier then
+              if tKeys.contains row.key then accT := accT + 1
+              else miss := miss.push i
+            else
+              if (fe.find? row.key).isSome then accA := accA + 1
+              else miss := miss.push i
+        return (accA, accT, miss)
+      if maxTasks ≤ 1 || n ≤ 2048 then
+        scanPar feView tierKeys boundRows 0 n
+      else Id.run do
+        let cs := Nat.max 1024 ((n + maxTasks - 1) / maxTasks)
+        let nc := (n + cs - 1) / cs
+        let tasks := (Array.range nc).map fun c =>
+          let lo := c * cs
+          let hi := Nat.min n (lo + cs)
+          Task.spawn fun _ => scanPar feView tierKeys boundRows lo hi
+        let mut accA : Nat := 0
+        let mut accT : Nat := 0
+        let mut accM : Array Nat := #[]
+        for t in tasks do
+          let (a, ty, ms) := t.get
+          accA := accA + a
+          accT := accT + ty
+          if !ms.isEmpty then accM := accM ++ ms
+        return (accA, accT, accM)
+    | none => Id.run do
+      let mut accA : Nat := 0
+      let mut accT : Nat := 0
+      let mut miss : Array Nat := #[]
+      for i in [0:n] do
+        if h : i < boundRows.size then
+          let row := boundRows[i]
+          if row.isTier then
+            if tierKeys.contains row.key then accT := accT + 1
+            else miss := miss.push i
+          else
+            if logicalHas row.key then accA := accA + 1
+            else miss := miss.push i
+      return (accA, accT, miss)
+  let mut inertLabels : Array String := #[]
+  let mut covErr : Option (String × String) := none
+  for i in missingIdxs do
+    if h : i < boundRows.size then
+      let row := boundRows[i]
+      if row.isTier then
         let lbl := toString namedRows[row.rowIdx]!.name
         covErr := noteErr covErr lbl "selected key was not emitted by its actual producer"
-    else
-      let hasL := match fe? with
-        | some fe => (fe.find? row.key).isSome
-        | none => logicalHas row.key
-      if hasL then
-        acceptCount := acceptCount + 1
       else if inertEmittedByLite lite row.producer row.key then
         inertLabels := inertLabels.push (toString namedRows[row.rowIdx]!.name)
       else
@@ -2155,17 +2226,11 @@ private def wholeOnlyReportFast (lite : LightweightWholeSetup)
   let mkDummyTarget (lbl : String) : Target :=
     { label := lbl, fileLabel := lbl, address := dummyAddr,
       reference := .member dummyAddr 0, key := .id dummyAddr, producer := dummyAddr }
-  let acceptRes : TargetResult :=
-    { target := mkDummyTarget "", outcome := "accept", reason := "", micros := 0 }
-  let typedRes : TargetResult :=
-    { target := mkDummyTarget "", outcome := "typed", reason := "", micros := 0 }
-  let mut targets : Array TargetResult :=
-    Array.emptyWithCapacity (acceptCount + typedCount + inertSorted.size)
-  for _ in [0:acceptCount] do targets := targets.push acceptRes
-  for _ in [0:typedCount] do targets := targets.push typedRes
+  let mut targets : Array TargetResult := Array.emptyWithCapacity inertSorted.size
   for lbl in inertSorted do
     targets := targets.push
       { target := mkDummyTarget lbl, outcome := "inert", reason := "tolerated (not installed)", micros := 0 }
+  let totalCovered := acceptCount + typedCount + inertSorted.size
   let records := match admission with
     | .logical n | .tiered n _ | .conditional n _ _ => n
   let userAxioms := match admission with
@@ -2177,7 +2242,8 @@ private def wholeOnlyReportFast (lite : LightweightWholeSetup)
     subjectMicros := 0, supportMicros := 0, readMicros := 0,
     bound := true, roles := some (tableBoundSize, 0),
     userAxioms, artifactAdmission := some admission, hostStatement := statement?,
-    artifactMs, tier
+    artifactMs, tier,
+    fastSummary? := some (totalCovered, totalCovered, typedCount, inertSorted.size)
   }
 
 /-- Overlapped/lightweight meta-mode whole-artifact CLI fast path (`workers ≥ 1`):
@@ -2312,6 +2378,9 @@ private def runOptionsOverlapped (o : Options) (bytes : ByteArray) (started : Na
     let tpSetup ← IO.monoMsNow
     let selWorkers := if isPar then Nat.min 4 (Nat.max 1 (o.cfg.workers / 4)) else 1
     let selRes := selectAndBindRowsFast lite fm.namedRows selWorkers
+    if isPar then
+      if let .ok (br, _) := selRes then
+        let _ ← unsafe Runtime.markPersistent br
     let tpSel ← IO.monoMsNow
     if phaseLog then
       IO.eprintln s!"[overlap]   prepTask detail: meta={tpMeta - tp0}ms roleBind={tpRb - tpMeta}ms liteSetup={tpSetup - tpRb}ms bindSel={tpSel - tpSetup}ms"
@@ -2365,7 +2434,7 @@ private def runOptionsOverlapped (o : Options) (bytes : ByteArray) (started : Na
     let now ← IO.monoMsNow
     let report ← match wholeOnlyReportFast lite namedRows boundRows table.bound.size inputMs
         (ArtifactAdmission.ofRun res.checked.run) (some res.statement) (WholeCoverage.ofFast res)
-        (now - tRep0) artifactMs (now - tWhole0) tn with
+        (now - tRep0) artifactMs (now - tWhole0) tn o.cfg.workers with
       | .ok r => pure r
       | .error e => return some (← finishCheckExit out fastExit (← refuse out e))
     if phaseLog then

@@ -946,11 +946,9 @@ theorem ClosedExt.isWhnfStuck_eq (h : ClosedExt fe₁ fe₂) {e : Expr md}
   cases e with
   | const c us =>
     unfold isWhnfStuck
-    dsimp only
     rw [h.find?_eq_of_isSome he]
   | app f a =>
     unfold isWhnfStuck
-    dsimp only
     simp only [constsResolveFP_app, Bool.and_eq_true] at he
     have hfn := constsResolveFP_getAppFn he.1
     cases hfne : Expr.getAppFn f with
@@ -1065,6 +1063,8 @@ structure StateClosed (fe : FEnv md) (s : CState md) : Prop where
     s.constValAt[k]? = some r → constsResolveFP fe r = true
   ruleRhsAt : ∀ (k : Key md × Key md × List Level) (r : Expr md),
     s.ruleRhsAt[k]? = some r → constsResolveFP fe r = true
+  ruleBodyAt : ∀ (k : Key md × Key md × List Level) (r : Expr md),
+    s.ruleBodyAt[k]? = some r → constsResolveFP fe r = true
   whnfCoreC : ∀ (k : Expr md) (r : Expr md),
     s.whnfCoreC[k]? = some r → constsResolveFP fe r = true
   whnfCoreCheapC : ∀ (k : Expr md) (r : Expr md),
@@ -1106,6 +1106,7 @@ theorem StateClosed.empty (fe : FEnv md) : StateClosed fe {} where
   constTyAt := hashMap_empty_closed
   constValAt := hashMap_empty_closed
   ruleRhsAt := hashMap_empty_closed
+  ruleBodyAt := hashMap_empty_closed
   whnfCoreC := hashMap_empty_closed
   whnfCoreCheapC := hashMap_empty_closed
   whnfC := hashMap_empty_closed
@@ -1119,6 +1120,7 @@ theorem StateClosed.empty_core (fe : FEnv md) (core : CoreConfig) :
   constTyAt := hashMap_empty_closed
   constValAt := hashMap_empty_closed
   ruleRhsAt := hashMap_empty_closed
+  ruleBodyAt := hashMap_empty_closed
   whnfCoreC := hashMap_empty_closed
   whnfCoreCheapC := hashMap_empty_closed
   whnfC := hashMap_empty_closed
@@ -1132,6 +1134,7 @@ theorem StateClosed.flushed {s : CState md} (_hs : StateClosed fe s) :
   constTyAt := hashMap_empty_closed
   constValAt := hashMap_empty_closed
   ruleRhsAt := hashMap_empty_closed
+  ruleBodyAt := hashMap_empty_closed
   whnfCoreC := hashMap_empty_closed
   whnfCoreCheapC := hashMap_empty_closed
   whnfC := hashMap_empty_closed
@@ -1147,86 +1150,92 @@ theorem StateClosed.reset {s : CState md} (_hs : StateClosed fe s) :
 theorem StateClosed.with_defeqC {s : CState md} (hs : StateClosed fe s)
     (mp : Std.HashMap (Expr md × Expr md) Bool) :
     StateClosed fe { s with defeqC := mp } :=
-  ⟨hs.constTyAt, hs.constValAt, hs.ruleRhsAt, hs.whnfCoreC, hs.whnfCoreCheapC,
+  ⟨hs.constTyAt, hs.constValAt, hs.ruleRhsAt, hs.ruleBodyAt, hs.whnfCoreC, hs.whnfCoreCheapC,
     hs.whnfC, hs.inferC, hs.inferIOC, hs.annotC, hs.instC⟩
 
 theorem StateClosed.with_lsimpC {s : CState md} (hs : StateClosed fe s)
     (mp : Std.HashMap Level Level) :
     StateClosed fe { s with lsimpC := mp } :=
-  ⟨hs.constTyAt, hs.constValAt, hs.ruleRhsAt, hs.whnfCoreC, hs.whnfCoreCheapC,
+  ⟨hs.constTyAt, hs.constValAt, hs.ruleRhsAt, hs.ruleBodyAt, hs.whnfCoreC, hs.whnfCoreCheapC,
     hs.whnfC, hs.inferC, hs.inferIOC, hs.annotC, hs.instC⟩
 
 theorem StateClosed.with_lsimpC_eqvC {s : CState md} (hs : StateClosed fe s)
     (mp : Std.HashMap Level Level) (ec : Std.HashMap (Level × Level) Bool) :
     StateClosed fe { s with lsimpC := mp, eqvC := ec } :=
-  ⟨hs.constTyAt, hs.constValAt, hs.ruleRhsAt, hs.whnfCoreC, hs.whnfCoreCheapC,
+  ⟨hs.constTyAt, hs.constValAt, hs.ruleRhsAt, hs.ruleBodyAt, hs.whnfCoreC, hs.whnfCoreCheapC,
     hs.whnfC, hs.inferC, hs.inferIOC, hs.annotC, hs.instC⟩
 
 theorem StateClosed.with_lvlIntern {s : CState md} (hs : StateClosed fe s)
     (mp : Std.HashMap Level Level) :
     StateClosed fe { s with lvlIntern := mp } :=
-  ⟨hs.constTyAt, hs.constValAt, hs.ruleRhsAt, hs.whnfCoreC, hs.whnfCoreCheapC,
+  ⟨hs.constTyAt, hs.constValAt, hs.ruleRhsAt, hs.ruleBodyAt, hs.whnfCoreC, hs.whnfCoreCheapC,
     hs.whnfC, hs.inferC, hs.inferIOC, hs.annotC, hs.instC⟩
 
 theorem StateClosed.insert_constTyAt {s : CState md} (hs : StateClosed fe s)
     (k : Key md × List Level) {r : Expr md} (hr : constsResolveFP fe r = true) :
     StateClosed fe { s with constTyAt := s.constTyAt.insert k r } :=
-  ⟨hashMap_insert_closed hs.constTyAt k hr, hs.constValAt, hs.ruleRhsAt,
+  ⟨hashMap_insert_closed hs.constTyAt k hr, hs.constValAt, hs.ruleRhsAt, hs.ruleBodyAt,
     hs.whnfCoreC, hs.whnfCoreCheapC, hs.whnfC, hs.inferC, hs.inferIOC, hs.annotC, hs.instC⟩
 
 theorem StateClosed.insert_constValAt {s : CState md} (hs : StateClosed fe s)
     (k : Key md × List Level) {r : Expr md} (hr : constsResolveFP fe r = true) :
     StateClosed fe { s with constValAt := s.constValAt.insert k r } :=
-  ⟨hs.constTyAt, hashMap_insert_closed hs.constValAt k hr, hs.ruleRhsAt,
+  ⟨hs.constTyAt, hashMap_insert_closed hs.constValAt k hr, hs.ruleRhsAt, hs.ruleBodyAt,
     hs.whnfCoreC, hs.whnfCoreCheapC, hs.whnfC, hs.inferC, hs.inferIOC, hs.annotC, hs.instC⟩
 
 theorem StateClosed.insert_ruleRhsAt {s : CState md} (hs : StateClosed fe s)
     (k : Key md × Key md × List Level) {r : Expr md} (hr : constsResolveFP fe r = true) :
     StateClosed fe { s with ruleRhsAt := s.ruleRhsAt.insert k r } :=
-  ⟨hs.constTyAt, hs.constValAt, hashMap_insert_closed hs.ruleRhsAt k hr,
+  ⟨hs.constTyAt, hs.constValAt, hashMap_insert_closed hs.ruleRhsAt k hr, hs.ruleBodyAt,
+    hs.whnfCoreC, hs.whnfCoreCheapC, hs.whnfC, hs.inferC, hs.inferIOC, hs.annotC, hs.instC⟩
+
+theorem StateClosed.insert_ruleBodyAt {s : CState md} (hs : StateClosed fe s)
+    (k : Key md × Key md × List Level) {r : Expr md} (hr : constsResolveFP fe r = true) :
+    StateClosed fe { s with ruleBodyAt := s.ruleBodyAt.insert k r } :=
+  ⟨hs.constTyAt, hs.constValAt, hs.ruleRhsAt, hashMap_insert_closed hs.ruleBodyAt k hr,
     hs.whnfCoreC, hs.whnfCoreCheapC, hs.whnfC, hs.inferC, hs.inferIOC, hs.annotC, hs.instC⟩
 
 theorem StateClosed.insert_whnfCoreC {s : CState md} (hs : StateClosed fe s)
     (k : Expr md) {r : Expr md} (hr : constsResolveFP fe r = true) :
     StateClosed fe { s with whnfCoreC := s.whnfCoreC.insert k r } :=
-  ⟨hs.constTyAt, hs.constValAt, hs.ruleRhsAt, hashMap_insert_closed hs.whnfCoreC k hr,
+  ⟨hs.constTyAt, hs.constValAt, hs.ruleRhsAt, hs.ruleBodyAt, hashMap_insert_closed hs.whnfCoreC k hr,
     hs.whnfCoreCheapC, hs.whnfC, hs.inferC, hs.inferIOC, hs.annotC, hs.instC⟩
 
 theorem StateClosed.insert_whnfCoreCheapC {s : CState md} (hs : StateClosed fe s)
     (k : Expr md) {r : Expr md} (hr : constsResolveFP fe r = true) :
     StateClosed fe { s with whnfCoreCheapC := s.whnfCoreCheapC.insert k r } :=
-  ⟨hs.constTyAt, hs.constValAt, hs.ruleRhsAt, hs.whnfCoreC,
+  ⟨hs.constTyAt, hs.constValAt, hs.ruleRhsAt, hs.ruleBodyAt, hs.whnfCoreC,
     hashMap_insert_closed hs.whnfCoreCheapC k hr, hs.whnfC, hs.inferC, hs.inferIOC,
     hs.annotC, hs.instC⟩
 
 theorem StateClosed.insert_whnfC {s : CState md} (hs : StateClosed fe s)
     (k : Expr md) {r : Expr md} (hr : constsResolveFP fe r = true) :
     StateClosed fe { s with whnfC := s.whnfC.insert k r } :=
-  ⟨hs.constTyAt, hs.constValAt, hs.ruleRhsAt, hs.whnfCoreC, hs.whnfCoreCheapC,
+  ⟨hs.constTyAt, hs.constValAt, hs.ruleRhsAt, hs.ruleBodyAt, hs.whnfCoreC, hs.whnfCoreCheapC,
     hashMap_insert_closed hs.whnfC k hr, hs.inferC, hs.inferIOC, hs.annotC, hs.instC⟩
 
 theorem StateClosed.insert_inferC {s : CState md} (hs : StateClosed fe s)
     (k : Expr md) {r : Expr md} (hr : constsResolveFP fe r = true) :
     StateClosed fe { s with inferC := s.inferC.insert k r } :=
-  ⟨hs.constTyAt, hs.constValAt, hs.ruleRhsAt, hs.whnfCoreC, hs.whnfCoreCheapC,
+  ⟨hs.constTyAt, hs.constValAt, hs.ruleRhsAt, hs.ruleBodyAt, hs.whnfCoreC, hs.whnfCoreCheapC,
     hs.whnfC, hashMap_insert_closed hs.inferC k hr, hs.inferIOC, hs.annotC, hs.instC⟩
 
 theorem StateClosed.insert_inferIOC {s : CState md} (hs : StateClosed fe s)
     (k : Expr md) {r : Expr md} (hr : constsResolveFP fe r = true) :
     StateClosed fe { s with inferIOC := s.inferIOC.insert k r } :=
-  ⟨hs.constTyAt, hs.constValAt, hs.ruleRhsAt, hs.whnfCoreC, hs.whnfCoreCheapC,
+  ⟨hs.constTyAt, hs.constValAt, hs.ruleRhsAt, hs.ruleBodyAt, hs.whnfCoreC, hs.whnfCoreCheapC,
     hs.whnfC, hs.inferC, hashMap_insert_closed hs.inferIOC k hr, hs.annotC, hs.instC⟩
 
 theorem StateClosed.insert_annotC {s : CState md} (hs : StateClosed fe s)
     (k : Expr md) {r : Expr md} (hr : constsResolveFP fe r = true) :
     StateClosed fe { s with annotC := s.annotC.insert k r } :=
-  ⟨hs.constTyAt, hs.constValAt, hs.ruleRhsAt, hs.whnfCoreC, hs.whnfCoreCheapC,
+  ⟨hs.constTyAt, hs.constValAt, hs.ruleRhsAt, hs.ruleBodyAt, hs.whnfCoreC, hs.whnfCoreCheapC,
     hs.whnfC, hs.inferC, hs.inferIOC, hashMap_insert_closed hs.annotC k hr, hs.instC⟩
 
 theorem StateClosed.insert_instC {s : CState md} (hs : StateClosed fe s)
     (k : Expr md × List (Expr md) × Nat) {r : Expr md} (hr : constsResolveFP fe r = true) :
     StateClosed fe { s with instC := s.instC.insert k r } :=
-  ⟨hs.constTyAt, hs.constValAt, hs.ruleRhsAt, hs.whnfCoreC, hs.whnfCoreCheapC,
+  ⟨hs.constTyAt, hs.constValAt, hs.ruleRhsAt, hs.ruleBodyAt, hs.whnfCoreC, hs.whnfCoreCheapC,
     hs.whnfC, hs.inferC, hs.inferIOC, hs.annotC, hashMap_insert_closed hs.instC k hr⟩
 
 theorem StateClosed.with_instC {s : CState md} (hs : StateClosed fe s)
@@ -1234,7 +1243,7 @@ theorem StateClosed.with_instC {s : CState md} (hs : StateClosed fe s)
     (hmp : ∀ (k : Expr md × List (Expr md) × Nat) (r : Expr md),
       mp[k]? = some r → constsResolveFP fe r = true) :
     StateClosed fe { s with instC := mp } :=
-  ⟨hs.constTyAt, hs.constValAt, hs.ruleRhsAt, hs.whnfCoreC, hs.whnfCoreCheapC,
+  ⟨hs.constTyAt, hs.constValAt, hs.ruleRhsAt, hs.ruleBodyAt, hs.whnfCoreC, hs.whnfCoreCheapC,
     hs.whnfC, hs.inferC, hs.inferIOC, hs.annotC, hmp⟩
 
 /-! ### Monadic helpers in `StateC.lean` -/
@@ -1279,6 +1288,7 @@ theorem isEquivLM_stateClosed {l r : Level} {s s' : CState md} {o : Option Bool}
       MonadStateOf.set, StateT.set, pure, StateT.pure, Except.bind, Except.pure,
       throw, throwThe, MonadExcept.throw, MonadExceptOf.throw, StateT.lift, liftM,
       monadLift, MonadLift.monadLift] at hrun
+    rw [getEqvC_eq] at hrun
     cases hhit : s.eqvC[(l, r)]? with
     | some b =>
       rw [hhit] at hrun
@@ -1420,6 +1430,7 @@ theorem constTyAtWithM_closed {n : Key md} {cv : ConstantVal md} {us : List Leve
     dsimp only [bind, StateT.bind, modifyGet, MonadState.modifyGet, MonadStateOf.modifyGet,
       StateT.modifyGet, modify, pure, StateT.pure, Except.bind, Except.pure,
       instLevelParamsM] at hrun
+    rw [getPairExprC_eq] at hrun
     cases hhit : s.constTyAt[(n, us)]? with
     | some i =>
       rw [hhit] at hrun
@@ -1446,6 +1457,7 @@ theorem constValAtWithM_closed {n : Key md} {cv : ConstantVal md} {v : Expr md} 
     dsimp only [bind, StateT.bind, modifyGet, MonadState.modifyGet, MonadStateOf.modifyGet,
       StateT.modifyGet, modify, pure, StateT.pure, Except.bind, Except.pure,
       instLevelParamsM] at hrun
+    rw [getPairExprC_eq] at hrun
     cases hhit : s.constValAt[(n, us)]? with
     | some i =>
       rw [hhit] at hrun
@@ -1472,6 +1484,7 @@ theorem ruleRhsAtWithM_closed {c j : Key md} {cv : ConstantVal md} {rl : RecRule
     dsimp only [bind, StateT.bind, modifyGet, MonadState.modifyGet, MonadStateOf.modifyGet,
       StateT.modifyGet, modify, pure, StateT.pure, Except.bind, Except.pure,
       instLevelParamsM] at hrun
+    rw [getTripleExprC_eq] at hrun
     cases hhit : s.ruleRhsAt[(c, j, us)]? with
     | some i =>
       rw [hhit] at hrun
@@ -1483,6 +1496,113 @@ theorem ruleRhsAtWithM_closed {c j : Key md} {cv : ConstantVal md} {rl : RecRule
       have hr : constsResolveFP fe (Expr.instLevelParams cv.levelParams us rl.rhs) = true := by
         rw [constsResolveFP_instLevelParams]; exact hrhs
       exact ⟨hr, hs.insert_ruleRhsAt (c, j, us) hr⟩
+
+theorem constsResolveFP_lamBodyN {fe : FEnv md} :
+    ∀ (k : Nat) {e : Expr md}, constsResolveFP fe e = true →
+      constsResolveFP fe (lamBodyN k e) = true
+  | 0, _, he => he
+  | k + 1, .lam _ body _, he => by
+    simp only [constsResolveFP_lam, Bool.and_eq_true] at he
+    exact constsResolveFP_lamBodyN k he.2
+  | _ + 1, .bvar _, he | _ + 1, .fvar _ _, he | _ + 1, .sort _, he
+  | _ + 1, .const _ _, he | _ + 1, .app _ _, he | _ + 1, .forallE _ _ _, he
+  | _ + 1, .letE _ _ _ _, he | _ + 1, .lit _, he | _ + 1, .proj _ _ _, he => he
+
+theorem constsResolveFP_dropArgsC {fe : FEnv md} :
+    ∀ (k : Nat) {e : Expr md}, constsResolveFP fe e = true →
+      constsResolveFP fe (dropArgsC k e) = true
+  | 0, _, he => he
+  | k + 1, .app f _, he => by
+    simp only [constsResolveFP_app, Bool.and_eq_true] at he
+    exact constsResolveFP_dropArgsC k he.1
+  | _ + 1, .bvar _, he | _ + 1, .fvar _ _, he | _ + 1, .sort _, he
+  | _ + 1, .const _ _, he | _ + 1, .lam _ _ _, he | _ + 1, .forallE _ _ _, he
+  | _ + 1, .letE _ _ _ _, he | _ + 1, .lit _, he | _ + 1, .proj _ _ _, he => he
+
+theorem constsResolveFP_foldPrefixP {fe : FEnv md} {r : Key md} {us : List Level} {rP : Nat} :
+    ∀ (e : Expr md) (k : Nat), constsResolveFP fe e = true →
+      constsResolveFP fe (foldPrefixP r us rP e k) = true
+  | e, k, he => by
+    induction e generalizing k with
+    | bvar _ | fvar _ _ | sort _ | const _ _ | lit _ =>
+      rw [foldPrefixP.eq_def]; split <;> exact he
+    | app f a ihf iha =>
+      rw [foldPrefixP.eq_def]
+      split
+      · exact he
+      · dsimp only
+        split
+        · rw [Expr.mkBvar_eq]; rfl
+        · simp only [constsResolveFP_app, Bool.and_eq_true] at he
+          simp only [Expr.mkApp, constsResolveFP_app, Bool.and_eq_true]
+          exact ⟨ihf k he.1, iha k he.2⟩
+    | lam ty body m iht ihb =>
+      rw [foldPrefixP.eq_def]
+      split
+      · exact he
+      · simp only [constsResolveFP_lam, Bool.and_eq_true] at he
+        simp only [Expr.mkLam, constsResolveFP_lam, Bool.and_eq_true]
+        exact ⟨iht k he.1, ihb (k + 1) he.2⟩
+    | forallE ty body m iht ihb =>
+      rw [foldPrefixP.eq_def]
+      split
+      · exact he
+      · simp only [constsResolveFP_forallE, Bool.and_eq_true] at he
+        simp only [Expr.mkForallE, constsResolveFP_forallE, Bool.and_eq_true]
+        exact ⟨iht k he.1, ihb (k + 1) he.2⟩
+    | letE ty val body l iht ihv ihb =>
+      rw [foldPrefixP.eq_def]
+      split
+      · exact he
+      · simp only [constsResolveFP_letE, Bool.and_eq_true] at he
+        simp only [Expr.mkLetE, constsResolveFP_letE, Bool.and_eq_true]
+        exact ⟨⟨iht k he.1.1, ihv k he.1.2⟩, ihb (k + 1) he.2⟩
+    | proj sn i sub ih =>
+      rw [foldPrefixP.eq_def]
+      split
+      · exact he
+      · simp only [constsResolveFP_proj, Bool.and_eq_true] at he
+        simp only [Expr.mkProj, constsResolveFP_proj, Bool.and_eq_true]
+        exact ⟨he.1, ih k he.2⟩
+
+theorem ruleBodyAtWithM_closed {c j : Key md} {cv : ConstantVal md} {rl : RecRule md}
+    {rP : Nat} {us : List Level} {s s' : CState md} {r : Expr md}
+    (hs : StateClosed fe s) (hrhs : constsResolveFP fe rl.rhs = true)
+    (hrun : ruleBodyAtWithM c j cv rl rP us s = .ok (r, s')) :
+    constsResolveFP fe r = true ∧ StateClosed fe s' := by
+  unfold ruleBodyAtWithM at hrun
+  dsimp only at hrun
+  have hraw : constsResolveFP fe (lamBodyN (rP + rl.nfields) rl.rhs) = true :=
+    constsResolveFP_lamBodyN _ hrhs
+  by_cases hfast : (decide ((lamBodyN (rP + rl.nfields) rl.rhs).bvarB ≤ rl.nfields) &&
+      (isIdLevelSubstS cv.levelParams us || !(lamBodyN (rP + rl.nfields) rl.rhs).hasLP)) = true
+  · simp only [hfast, ↓reduceIte, pure, StateT.pure] at hrun
+    obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Except.ok.inj hrun)
+    exact ⟨hraw, hs⟩
+  · simp only [hfast, Bool.false_eq_true, ↓reduceIte] at hrun
+    dsimp only [bind, StateT.bind, modifyGet, MonadState.modifyGet, MonadStateOf.modifyGet,
+      StateT.modifyGet, modify, pure, StateT.pure, Except.bind, Except.pure] at hrun
+    rw [getTripleExprC_eq] at hrun
+    cases hhit : s.ruleBodyAt[(c, j, us)]? with
+    | some i =>
+      rw [hhit] at hrun
+      obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Except.ok.inj hrun)
+      exact ⟨hs.ruleBodyAt _ _ hhit, hs⟩
+    | none =>
+      rw [hhit] at hrun
+      obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Except.ok.inj hrun)
+      let b := if (isIdLevelSubstS cv.levelParams us || !(lamBodyN (rP + rl.nfields) rl.rhs).hasLP) = true
+               then lamBodyN (rP + rl.nfields) rl.rhs
+               else Expr.instLevelParams cv.levelParams us (lamBodyN (rP + rl.nfields) rl.rhs)
+      have hb : constsResolveFP fe b = true := by
+        dsimp only [b]
+        split
+        · exact hraw
+        · rw [constsResolveFP_instLevelParams]; exact hraw
+      have hr : constsResolveFP fe (foldPrefixC c us rP b rl.nfields) = true := by
+        rw [foldPrefixC_eqP]
+        exact constsResolveFP_foldPrefixP b rl.nfields hb
+      exact ⟨hr, hs.insert_ruleBodyAt (c, j, us) hr⟩
 
 theorem constTyAtM_ext (h : ClosedExt fe₁ fe₂) (nI : Key md) {n : Key md}
     (hn : (fe₁.find? n).isSome = true) (us : List Level) {s : CState md}

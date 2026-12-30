@@ -465,6 +465,7 @@ private theorem stateClosed_mono {fe₁ fe₂ : FEnv md} {s : CState md}
   constTyAt k r hr := constsResolveFP_mono hext (hs.constTyAt k r hr)
   constValAt k r hr := constsResolveFP_mono hext (hs.constValAt k r hr)
   ruleRhsAt k r hr := constsResolveFP_mono hext (hs.ruleRhsAt k r hr)
+  ruleBodyAt k r hr := constsResolveFP_mono hext (hs.ruleBodyAt k r hr)
   whnfCoreC k r hr := constsResolveFP_mono hext (hs.whnfCoreC k r hr)
   whnfCoreCheapC k r hr := constsResolveFP_mono hext (hs.whnfCoreCheapC k r hr)
   whnfC k r hr := constsResolveFP_mono hext (hs.whnfC k r hr)
@@ -478,6 +479,7 @@ private theorem stateClosed_flushed (fe : FEnv md) (s : CState md) :
   constTyAt _ _ h := by simp [CState.flushed] at h
   constValAt _ _ h := by simp [CState.flushed] at h
   ruleRhsAt _ _ h := by simp [CState.flushed] at h
+  ruleBodyAt _ _ h := by simp [CState.flushed] at h
   whnfCoreC _ _ h := by simp [CState.flushed] at h
   whnfCoreCheapC _ _ h := by simp [CState.flushed] at h
   whnfC _ _ h := by simp [CState.flushed] at h

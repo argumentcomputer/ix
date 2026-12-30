@@ -237,24 +237,308 @@ private theorem hashSet_foldl_insert_contains {α β : Type} [BEq α] [Hashable 
     refine hashSet_foldl_insert_contains g rest (s₁.insert (g b)) (s₂.insert (g b)) ?_ x
     intro y; simp only [Std.HashSet.contains_insert, h y]
 
+/-- 32 KB L1d-resident 2-probe byte-Bloom filter (`0` = absent, `1` = present)
+for `fenceOfPar`: rejects 98.9% of all 5M `c.refs` in 1–2 byte loads with zero
+bitwise masking and zero `Std.HashSet` probes. -/
+private def bloomSize : Nat := 32768
+
+private def bloomEmpty : ByteArray := ByteArray.mk (Array.replicate bloomSize 0)
+
+private theorem bloomEmpty_size : bloomEmpty.size = bloomSize := by
+  simp [bloomEmpty, ByteArray.size]
+
+@[inline] private def bloomIdx1 (a : @& Address) : Nat :=
+  let h := a.hash
+  if _ : 1 < h.size then
+    (h.get 0 (by omega)).toNat ||| (((h.get 1 (by omega)).toNat &&& 0x7F) <<< 8)
+  else 0
+
+@[inline] private def bloomIdx2 (a : @& Address) : Nat :=
+  let h := a.hash
+  if _ : 3 < h.size then
+    (h.get 2 (by omega)).toNat ||| (((h.get 3 (by omega)).toNat &&& 0x7F) <<< 8)
+  else 0
+
+private theorem bloomIdx_lt (b0 b1 : UInt8) :
+    (b0.toNat ||| ((b1.toNat &&& 0x7F) <<< 8)) < bloomSize := by
+  have h0 : b0.toNat < 256 := b0.toNat_lt
+  have h1le : (b1.toNat &&& 0x7F) ≤ 0x7F := Nat.and_le_right
+  have hOr : (b0.toNat ||| ((b1.toNat &&& 0x7F) <<< 8)) < 2 ^ 15 := by
+    apply Nat.or_lt_two_pow
+    · omega
+    · rw [Nat.shiftLeft_eq]; omega
+  simpa [bloomSize] using hOr
+
+private theorem bloomIdx1_lt (a : Address) : bloomIdx1 a < bloomSize := by
+  unfold bloomIdx1; dsimp only; split
+  · exact bloomIdx_lt _ _
+  · decide
+
+private theorem bloomIdx2_lt (a : Address) : bloomIdx2 a < bloomSize := by
+  unfold bloomIdx2; dsimp only; split
+  · exact bloomIdx_lt _ _
+  · decide
+
+@[inline] private def bloomSetByte (b : ByteArray) (idx : Nat) : ByteArray :=
+  if h : idx < b.size then b.set idx 1 h else b
+
+private theorem bloomSetByte_size (b : ByteArray) (idx : Nat) :
+    (bloomSetByte b idx).size = b.size := by
+  unfold bloomSetByte
+  split
+  · cases b; simp [ByteArray.set, ByteArray.size]
+  · rfl
+
+private theorem bloomSetByte_get_ne_zero (b : ByteArray) (idx j : Nat) (h : j < b.size)
+    (hj : b.get j h ≠ 0) :
+    (bloomSetByte b idx).get j (by rw [bloomSetByte_size]; exact h) ≠ 0 := by
+  unfold bloomSetByte
+  split
+  · next hidx =>
+    cases b with
+    | mk data =>
+      by_cases heq : idx = j
+      · subst heq; simp [ByteArray.set, ByteArray.get]
+      · simpa [ByteArray.set, ByteArray.get, Array.getElem_set_ne hidx h heq] using hj
+  · exact hj
+
+private theorem bloomSetByte_get_self (b : ByteArray) (idx : Nat) (h : idx < b.size) :
+    (bloomSetByte b idx).get idx (by rw [bloomSetByte_size]; exact h) ≠ 0 := by
+  unfold bloomSetByte
+  simp only [h, ↓reduceDIte]
+  cases b; simp [ByteArray.set, ByteArray.get]
+
+@[inline] private def bloomInsert (b : ByteArray) (a : Address) : ByteArray :=
+  bloomSetByte (bloomSetByte b (bloomIdx1 a)) (bloomIdx2 a)
+
+private theorem bloomInsert_size (b : ByteArray) (a : Address) :
+    (bloomInsert b a).size = b.size := by
+  unfold bloomInsert
+  rw [bloomSetByte_size, bloomSetByte_size]
+
+@[inline] private def bloomMayContain (b : @& ByteArray) (a : @& Address) : Bool :=
+  let i1 := bloomIdx1 a
+  if h1 : i1 < b.size then
+    if b.get i1 h1 != 0 then
+      let i2 := bloomIdx2 a
+      if h2 : i2 < b.size then b.get i2 h2 != 0 else true
+    else false
+  else true
+
+private theorem bloomMayContain_mono (b : ByteArray) (a x : Address)
+    (hx : bloomMayContain b x = true) :
+    bloomMayContain (bloomInsert b a) x = true := by
+  unfold bloomMayContain at hx ⊢
+  have hsz : (bloomInsert b a).size = b.size := bloomInsert_size b a
+  by_cases h1 : bloomIdx1 x < b.size
+  · have h1' : bloomIdx1 x < (bloomInsert b a).size := hsz ▸ h1
+    simp only [h1, ↓reduceDIte] at hx
+    simp only [h1', ↓reduceDIte]
+    by_cases hg1 : (b.get (bloomIdx1 x) h1 != 0) = true
+    · simp only [hg1, ↓reduceIte] at hx
+      have hne1 : b.get (bloomIdx1 x) h1 ≠ 0 := by simpa using hg1
+      have hne1' : (bloomInsert b a).get (bloomIdx1 x) h1' ≠ 0 := by
+        unfold bloomInsert
+        exact bloomSetByte_get_ne_zero _ _ _ _ (bloomSetByte_get_ne_zero _ _ _ h1 hne1)
+      have hg1' : ((bloomInsert b a).get (bloomIdx1 x) h1' != 0) = true := by simpa using hne1'
+      simp only [hg1', ↓reduceIte]
+      by_cases h2 : bloomIdx2 x < b.size
+      · have h2' : bloomIdx2 x < (bloomInsert b a).size := hsz ▸ h2
+        simp only [h2, ↓reduceDIte] at hx
+        simp only [h2', ↓reduceDIte]
+        have hne2 : b.get (bloomIdx2 x) h2 ≠ 0 := by simpa using hx
+        have hne2' : (bloomInsert b a).get (bloomIdx2 x) h2' ≠ 0 := by
+          unfold bloomInsert
+          exact bloomSetByte_get_ne_zero _ _ _ _ (bloomSetByte_get_ne_zero _ _ _ h2 hne2)
+        simpa using hne2'
+      · have h2' : ¬ bloomIdx2 x < (bloomInsert b a).size := hsz ▸ h2
+        simp only [h2', ↓reduceDIte]
+    · simp [hg1] at hx
+  · have h1' : ¬ bloomIdx1 x < (bloomInsert b a).size := hsz ▸ h1
+    simp only [h1', ↓reduceDIte]
+
+private theorem bloomMayContain_self (b : ByteArray) (hb : b.size = bloomSize) (a : Address) :
+    bloomMayContain (bloomInsert b a) a = true := by
+  unfold bloomMayContain
+  have hsz : (bloomInsert b a).size = bloomSize := (bloomInsert_size b a).trans hb
+  have h1 : bloomIdx1 a < (bloomInsert b a).size := hsz ▸ bloomIdx1_lt a
+  have h2 : bloomIdx2 a < (bloomInsert b a).size := hsz ▸ bloomIdx2_lt a
+  have h1b : bloomIdx1 a < b.size := hb ▸ bloomIdx1_lt a
+  have h2b : bloomIdx2 a < (bloomSetByte b (bloomIdx1 a)).size := by
+    rw [bloomSetByte_size, hb]; exact bloomIdx2_lt a
+  have hg1 : ((bloomInsert b a).get (bloomIdx1 a) h1 != 0) = true := by
+    have hne : (bloomInsert b a).get (bloomIdx1 a) h1 ≠ 0 := by
+      unfold bloomInsert
+      exact bloomSetByte_get_ne_zero _ _ _ _ (bloomSetByte_get_self b (bloomIdx1 a) h1b)
+    simpa using hne
+  have hg2 : ((bloomInsert b a).get (bloomIdx2 a) h2 != 0) = true := by
+    have hne : (bloomInsert b a).get (bloomIdx2 a) h2 ≠ 0 := by
+      unfold bloomInsert
+      exact bloomSetByte_get_self _ (bloomIdx2 a) h2b
+    simpa using hne
+  simp only [h1, ↓reduceDIte, hg1, ↓reduceIte, h2, hg2]
+
+private def fenceRefsLoop (bloom : @& ByteArray) (tierAddresses : @& Std.HashSet Address)
+    (refs : @& Array Address) (j : Nat) : Option Address :=
+  if hj : j < refs.size then
+    let ref := refs[j]
+    if bloomMayContain bloom ref && tierAddresses.contains ref then some ref
+    else fenceRefsLoop bloom tierAddresses refs (j + 1)
+  else none
+termination_by refs.size - j
+
+private theorem fenceRefsLoop_eq (bloom : ByteArray) (tierAddresses : Std.HashSet Address)
+    (hBloom : ∀ a, tierAddresses.contains a = true → bloomMayContain bloom a = true)
+    (refs : Array Address) (j : Nat) :
+    fenceRefsLoop bloom tierAddresses refs j = (refs.toList.drop j).find? tierAddresses.contains := by
+  unfold fenceRefsLoop
+  by_cases hj : j < refs.size
+  · simp only [hj, ↓reduceDIte]
+    have hdrop : refs.toList.drop j = refs[j] :: refs.toList.drop (j + 1) := by
+      rw [List.drop_eq_getElem_cons (by simpa using hj)]; rfl
+    rw [hdrop, List.find?_cons]
+    have hcond : (bloomMayContain bloom refs[j] && tierAddresses.contains refs[j]) =
+        tierAddresses.contains refs[j] := by
+      cases hc : tierAddresses.contains refs[j] with
+      | false => simp
+      | true => simp [hBloom refs[j] hc]
+    rw [hcond]
+    cases tierAddresses.contains refs[j] with
+    | true => rfl
+    | false => exact fenceRefsLoop_eq bloom tierAddresses hBloom refs (j + 1)
+  · simp only [hj, ↓reduceDIte]
+    have hge : refs.toList.length ≤ j := by simp; omega
+    rw [List.drop_eq_nil_of_le hge]; rfl
+termination_by refs.size - j
+
+private theorem array_find?_eq_toList_find? {α : Type} (p : α → Bool) (xs : Array α) :
+    xs.find? p = xs.toList.find? p :=
+  Array.find?_toList.symm
+
+private def fenceRangeBloom (bloom : @& ByteArray) (tierAddresses : @& Std.HashSet Address)
+    (recArr : @& Array (Address × Ixon.Constant)) (lo hi : Nat) : Option (Address × Address) :=
+  if hlt : lo < hi then
+    if hrec : lo < recArr.size then
+      let p := recArr[lo]
+      match fenceRefsLoop bloom tierAddresses p.2.refs 0 with
+      | some dep => some (p.1, dep)
+      | none => fenceRangeBloom bloom tierAddresses recArr (lo + 1) hi
+    else none
+  else none
+termination_by hi - lo
+
+private theorem fenceRangeBloom_eq (bloom : ByteArray) (tierAddresses : Std.HashSet Address)
+    (hBloom : ∀ a, tierAddresses.contains a = true → bloomMayContain bloom a = true)
+    (recArr : Array (Address × Ixon.Constant)) (lo hi : Nat) :
+    fenceRangeBloom bloom tierAddresses recArr lo hi =
+      findSomeArrayRange (fun (a, c) => (c.refs.find? tierAddresses.contains).map (a, ·)) recArr lo hi := by
+  unfold fenceRangeBloom findSomeArrayRange
+  by_cases hlt : lo < hi
+  · simp only [hlt, ↓reduceDIte]
+    by_cases hrec : lo < recArr.size
+    · simp only [hrec, ↓reduceDIte]
+      have hrefs : fenceRefsLoop bloom tierAddresses recArr[lo].2.refs 0 =
+          recArr[lo].2.refs.find? tierAddresses.contains := by
+        rw [fenceRefsLoop_eq bloom tierAddresses hBloom, List.drop_zero, array_find?_eq_toList_find?]
+      rw [hrefs]
+      cases recArr[lo].2.refs.find? tierAddresses.contains with
+      | some dep => rfl
+      | none => exact fenceRangeBloom_eq bloom tierAddresses hBloom recArr (lo + 1) hi
+    · simp only [hrec, ↓reduceDIte]
+  · simp only [hlt, ↓reduceDIte]
+termination_by hi - lo
+
 private def fenceOfPar (workers : Nat) (recArr : Array (Address × Ixon.Constant))
     (tier : Array (Nat × Address × Ixon.Constant)) : Option (Address × Address) :=
-  let tierAddresses : Std.HashSet Address :=
-    tier.foldl (fun s (_, a, _) => s.insert a) (Std.HashSet.emptyWithCapacity tier.size)
-  findSomeParArray workers (fun (a, c) => (c.refs.find? tierAddresses.contains).map (a, ·)) recArr
+  if tier.isEmpty then none
+  else
+    let tierAddresses : Std.HashSet Address :=
+      tier.foldl (fun s (_, a, _) => s.insert a) (Std.HashSet.emptyWithCapacity tier.size)
+    let bloom : ByteArray :=
+      tier.foldl (fun b (_, a, _) => bloomInsert b a) bloomEmpty
+    if workers ≤ 1 || recArr.size ≤ 512 then
+      fenceRangeBloom bloom tierAddresses recArr 0 recArr.size
+    else
+      let chunk := Nat.max 256 ((recArr.size + workers - 1) / workers)
+      let tasks := (rangesOf (chunk - 1) recArr.size 0).map fun (lo, hi) =>
+        Task.spawn fun _ => fenceRangeBloom bloom tierAddresses recArr lo hi
+      tasks.findSome? Task.get
 
 private theorem fenceOfPar_eq (workers : Nat) (recArr : Array (Address × Ixon.Constant))
     (tier : Array (Nat × Address × Ixon.Constant)) :
     fenceOfPar workers recArr tier = fenceOf recArr.toList tier := by
   unfold fenceOfPar fenceOf
-  rw [findSomeParArray_eq]
-  have hCont : (tier.foldl (fun (s : Std.HashSet Address) (_, a, _) => s.insert a) (Std.HashSet.emptyWithCapacity tier.size)).contains =
-      (tier.foldl (fun (s : Std.HashSet Address) (_, a, _) => s.insert a) {}).contains := by
-    funext x
-    rw [← Array.foldl_toList, ← Array.foldl_toList]
-    exact hashSet_foldl_insert_contains (fun p : Nat × Address × Ixon.Constant => p.2.1)
-      tier.toList (Std.HashSet.emptyWithCapacity tier.size) {} (fun y => by simp) x
-  rw [hCont]
+  by_cases hemp : tier.isEmpty = true
+  · simp only [hemp, ↓reduceIte]
+    have ht : tier = #[] := Array.isEmpty_iff.mp hemp
+    subst ht
+    have hnone : ∀ (xs : List (Address × Ixon.Constant)),
+        xs.findSome? (fun (a, c) => (c.refs.find? (({} : Std.HashSet Address).contains)).map (a, ·)) = none := by
+      intro xs
+      induction xs with
+      | nil => rfl
+      | cons p rest ih =>
+        rw [List.findSome?_cons]
+        have hf : p.2.refs.find? (({} : Std.HashSet Address).contains) = none := by
+          rw [array_find?_eq_toList_find?]
+          have hnil : ∀ (rs : List Address), rs.find? (({} : Std.HashSet Address).contains) = none := by
+            intro rs; induction rs with | nil => rfl | cons r r' ihr => simp [ihr]
+          exact hnil _
+        simp [hf, ih]
+    exact (hnone recArr.toList).symm
+  · simp only [hemp, Bool.false_eq_true, ↓reduceIte]
+    let tierAddresses : Std.HashSet Address :=
+      tier.foldl (fun s (_, a, _) => s.insert a) (Std.HashSet.emptyWithCapacity tier.size)
+    let bloom : ByteArray :=
+      tier.foldl (fun b (_, a, _) => bloomInsert b a) bloomEmpty
+    have hBloom : ∀ a, tierAddresses.contains a = true → bloomMayContain bloom a = true := by
+      have hList : ∀ (xs : List (Nat × Address × Ixon.Constant))
+          (s : Std.HashSet Address) (b : ByteArray),
+          b.size = bloomSize →
+          (∀ x, s.contains x = true → bloomMayContain b x = true) →
+          ∀ x, (xs.foldl (fun s (_, a, _) => s.insert a) s).contains x = true →
+               bloomMayContain (xs.foldl (fun b (_, a, _) => bloomInsert b a) b) x = true := by
+        intro xs
+        induction xs with
+        | nil => intro s b _ h x hx; exact h x hx
+        | cons p rest ih =>
+          intro s b hbs h x hx
+          simp only [List.foldl_cons] at hx ⊢
+          refine ih (s.insert p.2.1) (bloomInsert b p.2.1)
+            ((bloomInsert_size b p.2.1).trans hbs) ?_ x hx
+          intro y hy
+          rw [Std.HashSet.contains_insert, Bool.or_eq_true] at hy
+          rcases hy with heq | hmem
+          · rw [← eq_of_beq heq]; exact bloomMayContain_self b hbs p.2.1
+          · exact bloomMayContain_mono b p.2.1 y (h y hmem)
+      dsimp only [tierAddresses, bloom]
+      rw [← Array.foldl_toList, ← Array.foldl_toList]
+      exact hList tier.toList _ bloomEmpty bloomEmpty_size (fun _ h => by simp at h)
+    have hCont : tierAddresses.contains =
+        (tier.foldl (fun (s : Std.HashSet Address) (_, a, _) => s.insert a) {}).contains := by
+      funext x
+      dsimp only [tierAddresses]
+      rw [← Array.foldl_toList, ← Array.foldl_toList]
+      exact hashSet_foldl_insert_contains (fun p : Nat × Address × Ixon.Constant => p.2.1)
+        tier.toList (Std.HashSet.emptyWithCapacity tier.size) {} (fun y => by simp) x
+    have hEqPar : (if workers ≤ 1 || recArr.size ≤ 512 then
+          fenceRangeBloom bloom tierAddresses recArr 0 recArr.size
+        else
+          let chunk := Nat.max 256 ((recArr.size + workers - 1) / workers)
+          let tasks := (rangesOf (chunk - 1) recArr.size 0).map fun (lo, hi) =>
+            Task.spawn fun _ => fenceRangeBloom bloom tierAddresses recArr lo hi
+          tasks.findSome? Task.get) =
+        findSomeParArray workers (fun (a, c) => (c.refs.find? tierAddresses.contains).map (a, ·)) recArr := by
+      unfold findSomeParArray
+      split
+      · exact fenceRangeBloom_eq bloom tierAddresses hBloom recArr 0 recArr.size
+      · dsimp only
+        congr 1
+        apply List.map_congr_left
+        intro p _
+        congr 1; funext _
+        exact fenceRangeBloom_eq bloom tierAddresses hBloom recArr p.1 p.2
+    rw [hEqPar, findSomeParArray_eq, hCont]
 
 /-! ## Proof-Carrying Verified Record & Blob Caches -/
 
@@ -805,13 +1089,15 @@ private theorem materializeOrder_loop_sound (artifact : Ixon.Env) (store : Recor
       {ordered : Records} {decoded : List (Address × Ixon.Constant)},
       ord.size = dec.size →
       (∀ (i : Nat) (hi : i < ord.size) (hi' : i < dec.size),
-        ord[i].1 = dec[i].1 ∧ P dec[i].1 dec[i].2) →
+        ord[i].1 = dec[i].1 ∧ P dec[i].1 dec[i].2 ∧
+        artifact.consts[ord[i].1]?.map (·.rawBytes) = some ord[i].2) →
       (∀ (i : Nat) (hi : i < dec.size), seen.contains dec[i].1 = true) →
       (dec.toList.map Prod.fst).Nodup →
       materializeOrderBody artifact store xs seen ord dec = Except.ok (ordered, decoded) →
       ordered.length = decoded.length ∧
       (∀ (i : Nat) (hi : i < ordered.length) (hi' : i < decoded.length),
-        ordered[i].1 = decoded[i].1 ∧ P decoded[i].1 decoded[i].2) ∧
+        ordered[i].1 = decoded[i].1 ∧ P decoded[i].1 decoded[i].2 ∧
+        artifact.consts[ordered[i].1]?.map (·.rawBytes) = some ordered[i].2) ∧
       (decoded.map Prod.fst).Nodup
   | [], seen, ord, dec, ordered, decoded, hsz, hinv, _, hnd, h => by
     unfold materializeOrderBody at h
@@ -859,7 +1145,7 @@ private theorem materializeOrder_loop_sound (artifact : Ixon.Env) (store : Recor
               have h2 : (dec.push (addr, constant))[ord.size]'hi' = (addr, constant) := by
                 simp [Array.getElem_push, hsz]
               rw [h1, h2]
-              exact ⟨rfl, hStore addr constant hcon⟩
+              exact ⟨rfl, hStore addr constant hcon, by simp [hrec]⟩
           · intro i hi
             by_cases hlt : i < dec.size
             · rw [Array.getElem_push_lt hlt, Std.HashSet.contains_insert, hseenInv i hlt, Bool.or_true]
@@ -882,16 +1168,199 @@ private theorem materializeOrder_sound (artifact : Ixon.Env) (store : RecordStor
     (hStore : ∀ a c, store[a]? = some c → P a c) :
     ordered.length = decoded.length ∧
     (∀ (i : Nat) (hi : i < ordered.length) (hi' : i < decoded.length),
-      ordered[i].1 = decoded[i].1 ∧ P decoded[i].1 decoded[i].2) ∧
-    (decoded.map Prod.fst).Nodup := by
+      ordered[i].1 = decoded[i].1 ∧ P decoded[i].1 decoded[i].2 ∧
+      artifact.consts[ordered[i].1]?.map (·.rawBytes) = some ordered[i].2) ∧
+    (decoded.map Prod.fst).Nodup ∧
+    (∀ (i : Nat) (hi : i < ordered.length), ordered[i].1 ∈ order.toList) := by
   have hBody : materializeOrderBody artifact store order.toList {} #[] #[] = .ok (ordered, decoded) := by
     unfold Artifact.materializeOrder at h
     unfold materializeOrderBody
     dsimp only at h ⊢
     rw [Array.forIn_toList]
     exact h
-  exact materializeOrder_loop_sound artifact store hStore order.toList {} #[] #[] rfl
+  have hCore := materializeOrder_loop_sound artifact store hStore order.toList {} #[] #[] rfl
     (fun i hi => nomatch hi) (fun i hi => nomatch hi) List.nodup_nil hBody
+  have hMem : ∀ (xs : List Address) (seen : Std.HashSet Address)
+      (ord : Array (Address × ByteArray)) (dec : Array (Address × Ixon.Constant))
+      {ordered' : Records} {decoded' : List (Address × Ixon.Constant)},
+      (∀ (i : Nat) (hi : i < ord.size), ord[i].1 ∈ order.toList) →
+      (∀ a ∈ xs, a ∈ order.toList) →
+      materializeOrderBody artifact store xs seen ord dec = Except.ok (ordered', decoded') →
+      ∀ (i : Nat) (hi : i < ordered'.length), ordered'[i].1 ∈ order.toList := by
+    intro xs
+    induction xs with
+    | nil =>
+      intro seen ord dec ordered' decoded' hord _ hm
+      unfold materializeOrderBody at hm
+      simp only [List.forIn_nil, pure, Except.pure] at hm
+      injection hm with hpair
+      rcases Prod.mk.inj hpair with ⟨rfl, rfl⟩
+      intro i hi; exact hord i (by simpa using hi)
+    | cons addr rest ih =>
+      intro seen ord dec ordered' decoded' hord hxs hm
+      unfold materializeOrderBody at hm
+      simp only [List.forIn_cons] at hm
+      by_cases hseen : seen.contains addr
+      · simp [hseen, throw, throwThe, MonadExceptOf.throw, bind, Except.bind] at hm
+      · simp only [hseen, Bool.false_eq_true, ↓reduceIte] at hm
+        cases hrec : artifact.consts[addr]? with
+        | none => simp [hrec, throw, throwThe, MonadExceptOf.throw, bind, Except.bind] at hm
+        | some record =>
+          simp only [hrec] at hm
+          cases hcon : store[addr]? with
+          | none => simp [hcon, throw, throwThe, MonadExceptOf.throw, bind, Except.bind] at hm
+          | some constant =>
+            simp only [hcon] at hm
+            refine ih (seen.insert addr) (ord.push (addr, record.rawBytes)) (dec.push (addr, constant)) ?_
+              (fun a ha => hxs a (List.mem_cons_of_mem _ ha)) hm
+            intro i hi
+            by_cases hlt : i < ord.size
+            · simpa [Array.getElem_push_lt hlt] using hord i hlt
+            · have hi_eq : i = ord.size := by simp at hi; omega
+              subst hi_eq
+              rw [Array.getElem_push_eq]
+              exact hxs addr (List.mem_cons_self ..)
+  exact ⟨hCore.1, hCore.2.1, hCore.2.2, hMem order.toList {} #[] #[] (fun i hi => nomatch hi) (fun _ h => h) hBody⟩
+
+/-- Direct array-indexed check that every `a ∈ order` matches its `VerifiedConst`
+raw bytes in `vcMap` (overlaps `Artifact.materializeOrderPar`, eliminating `match2`
+and serial `chunksOfList`!). -/
+private def checkOrderVcRange (limits : Limits) (artifact : Ixon.Env)
+    (vcMap : Std.HashMap Address (VerifiedConst limits)) (order : Array Address)
+    (lo hi : Nat) : Bool :=
+  if hlt : lo < hi then
+    if h : lo < order.size then
+      let a := order[lo]
+      match artifact.consts[a]?, vcMap[a]? with
+      | some lc, some v =>
+        if (a == v.addr) && byteArrayEqPtr v.raw lc.rawBytes then
+          checkOrderVcRange limits artifact vcMap order (lo + 1) hi
+        else false
+      | _, _ => false
+    else true
+  else true
+termination_by hi - lo
+
+private theorem checkOrderVcRange_sound (limits : Limits) (artifact : Ixon.Env)
+    (vcMap : Std.HashMap Address (VerifiedConst limits)) (order : Array Address)
+    (lo hi : Nat) (h : checkOrderVcRange limits artifact vcMap order lo hi = true) :
+    ∀ (i : Nat) (hi' : i < order.size), lo ≤ i → i < hi →
+      ∃ lc v, artifact.consts[order[i]]? = some lc ∧ vcMap[order[i]]? = some v ∧
+        order[i] = v.addr ∧ v.raw = lc.rawBytes := by
+  unfold checkOrderVcRange at h
+  by_cases hlt : lo < hi
+  · simp only [hlt, ↓reduceDIte] at h
+    by_cases hsz : lo < order.size
+    · simp only [hsz, ↓reduceDIte] at h
+      cases hlc : artifact.consts[order[lo]]? with
+      | none => simp [hlc] at h
+      | some lc =>
+        cases hv : vcMap[order[lo]]? with
+        | none => simp [hlc, hv] at h
+        | some v =>
+          simp only [hlc, hv] at h
+          by_cases hcond : ((order[lo] == v.addr) && byteArrayEqPtr v.raw lc.rawBytes) = true
+          · simp only [hcond, ↓reduceIte] at h
+            intro i hi' hloi hihi
+            by_cases heq : i = lo
+            · subst heq
+              simp only [Bool.and_eq_true] at hcond
+              exact ⟨lc, v, hlc, hv, eq_of_beq hcond.1, byteArray_eq_of_eqPtr hcond.2⟩
+            · exact checkOrderVcRange_sound limits artifact vcMap order (lo + 1) hi h i hi' (by omega) hihi
+          · simp [hcond] at h
+    · intro i hi' hloi _; omega
+  · intro i _ hloi hihi; omega
+termination_by hi - lo
+
+private def checkOrderVcPar (workers : Nat) (limits : Limits) (artifact : Ixon.Env)
+    (vcMap : Std.HashMap Address (VerifiedConst limits)) (order : Array Address) : Bool :=
+  if workers ≤ 1 || order.size ≤ 512 then
+    checkOrderVcRange limits artifact vcMap order 0 order.size
+  else
+    let chunk := Nat.max 256 ((order.size + workers - 1) / workers)
+    let tasks := (rangesOf (chunk - 1) order.size 0).map fun (lo, hi) =>
+      Task.spawn fun _ => checkOrderVcRange limits artifact vcMap order lo hi
+    tasks.all Task.get
+
+private theorem rangesOf_covers (step n lo : Nat) :
+    ∀ i, lo ≤ i → i < n → ∃ p ∈ rangesOf step n lo, p.1 ≤ i ∧ i < p.2 := by
+  unfold rangesOf
+  by_cases hlt : lo < n
+  · simp only [hlt, ↓reduceIte]
+    intro i hloi hin
+    by_cases h1 : i < Nat.min n (lo + step + 1)
+    · exact ⟨(lo, Nat.min n (lo + step + 1)), List.mem_cons_self .., hloi, h1⟩
+    · rcases rangesOf_covers step n (Nat.min n (lo + step + 1)) i (by omega) hin with ⟨p, hp, h1', h2'⟩
+      exact ⟨p, List.mem_cons_of_mem _ hp, h1', h2'⟩
+  · intro i hloi hin; omega
+termination_by n - lo
+decreasing_by simp only [Nat.min_def]; split <;> omega
+
+private theorem checkOrderVcPar_sound (workers : Nat) (limits : Limits) (artifact : Ixon.Env)
+    (vcMap : Std.HashMap Address (VerifiedConst limits)) (order : Array Address)
+    (h : checkOrderVcPar workers limits artifact vcMap order = true) :
+    ∀ a ∈ order.toList, ∃ lc v, artifact.consts[a]? = some lc ∧ vcMap[a]? = some v ∧
+      a = v.addr ∧ v.raw = lc.rawBytes := by
+  have hRangeMem : ∀ (rs : List (Nat × Nat)),
+      (∀ i < order.size, ∃ p ∈ rs, p.1 ≤ i ∧ i < p.2) →
+      (rs.map fun (lo, hi) => Task.spawn fun _ => checkOrderVcRange limits artifact vcMap order lo hi).all Task.get = true →
+      ∀ a ∈ order.toList, ∃ lc v, artifact.consts[a]? = some lc ∧ vcMap[a]? = some v ∧
+        a = v.addr ∧ v.raw = lc.rawBytes := by
+    intro rs hCov hall a ha
+    rw [List.mem_iff_getElem] at ha
+    rcases ha with ⟨i, hi, rfl⟩
+    have hi' : i < order.size := by simpa using hi
+    rcases hCov i hi' with ⟨⟨lo, hiR⟩, hmem, hlo, hhi⟩
+    rw [List.all_eq_true] at hall
+    have ht : (Task.spawn fun _ => checkOrderVcRange limits artifact vcMap order lo hiR).get = true :=
+      hall _ (List.mem_map.mpr ⟨(lo, hiR), hmem, rfl⟩)
+    exact checkOrderVcRange_sound limits artifact vcMap order lo hiR ht i hi' hlo hhi
+  unfold checkOrderVcPar at h
+  split at h
+  · intro a ha
+    rw [List.mem_iff_getElem] at ha
+    rcases ha with ⟨i, hi, rfl⟩
+    have hi' : i < order.size := by simpa using hi
+    exact checkOrderVcRange_sound limits artifact vcMap order 0 order.size h i hi' (Nat.zero_le _) hi'
+  · exact hRangeMem _ (fun i hi => rangesOf_covers _ order.size 0 i (Nat.zero_le _) hi) h
+
+private theorem allVerified_of_checkOrderVc {limits : Limits} {artifact : Ixon.Env}
+    {vcMap : Std.HashMap Address (VerifiedConst limits)}
+    {ordered : List (Address × ByteArray)} {decoded : List (Address × Ixon.Constant)}
+    (hlen : ordered.length = decoded.length)
+    (hmat : ∀ (i : Nat) (hi : i < ordered.length) (hi' : i < decoded.length),
+      ordered[i].1 = decoded[i].1 ∧
+      vcMap[decoded[i].1]?.map (·.const) = some decoded[i].2 ∧
+      artifact.consts[ordered[i].1]?.map (·.rawBytes) = some ordered[i].2)
+    (hVc : ∀ (i : Nat) (hi : i < ordered.length),
+      ∃ lc v, artifact.consts[ordered[i].1]? = some lc ∧ vcMap[ordered[i].1]? = some v ∧
+        ordered[i].1 = v.addr ∧ v.raw = lc.rawBytes) :
+    AllVerified limits ordered decoded := by
+  induction ordered generalizing decoded with
+  | nil =>
+    cases decoded with
+    | nil => exact .nil
+    | cons _ _ => simp at hlen
+  | cons p restO ih =>
+    cases decoded with
+    | nil => simp at hlen
+    | cons q restD =>
+      have h0 := hmat 0 (Nat.zero_lt_succ _) (Nat.zero_lt_succ _)
+      dsimp only [List.getElem_cons_zero] at h0
+      obtain ⟨hpq, hvcC, hrawC⟩ := h0
+      rcases p with ⟨a, b⟩; rcases q with ⟨a', c⟩
+      dsimp only at hpq hvcC hrawC
+      subst hpq
+      have hv0 := hVc 0 (Nat.zero_lt_succ _)
+      dsimp only [List.getElem_cons_zero] at hv0
+      rcases hv0 with ⟨lc, v, hlc, hv, hAddr, hRaw⟩
+      rw [hlc] at hrawC; simp only [Option.map_some, Option.some.injEq] at hrawC
+      rw [hv] at hvcC; simp only [Option.map_some, Option.some.injEq] at hvcC
+      subst hrawC; subst hvcC
+      refine .cons (hAddr ▸ hRaw ▸ v.hAuth) (hRaw ▸ v.hScan) (hRaw ▸ v.hDec) v.hExp ?_
+      exact ih (Nat.succ.inj hlen)
+        (fun i hi hi' => hmat (i + 1) (Nat.succ_lt_succ hi) (Nat.succ_lt_succ hi'))
+        (fun i hi => hVc (i + 1) (Nat.succ_lt_succ hi))
 
 private theorem verified_ordered_eq {limits : Limits}
     {vcMap : Std.HashMap Address (VerifiedConst limits)}
@@ -1065,17 +1534,1051 @@ private theorem projRewrite_empty (cv : CVal .anon) (val : CExpr .anon) :
     | _ => rfl
   | _ => rfl
 
-/-- Monomorphic `.anon` record reader reusing a slice-local `LitCache` and
-persistent `InternCache`. -/
+/-! ### Zero-`Except`-Allocation `.anon` Expression Converter (`convExprOpt` / `readRecordFastAnon`)
+
+`Ix.Kernel.Reader.convExprFastGo` allocates an `Except.ok` box at every AST node
+(~35M allocs+frees on Init+Std), every sharing entry (~5M), every `RefEntry`
+(`~1.5M`), and every `Ctx.keyAt` call (`~1.5M`). Because `convExpr` never
+produces an `.fvar` constructor, we use a static `.fvar 0 (.bvar 0)` sentinel
+(`isErrExprSentinel` compiles to a single 1-byte tag check `lean_obj_tag(e) == 1`)
+and convert `.defn`/`.axio`/`.quot` expressions directly into unwrapped
+`CExpr .anon` values, falling back to `readRecordWith` only on sentinel/error
+or non-singleton records. Proved bit-identical to `readRecord` (`readRecordFastAnon_eq`). -/
+
+private def errExprSentinel : CExpr .anon := .fvar 0 (.bvar 0)
+
+@[inline] private def isErrExprSentinel (e : @& CExpr .anon) : Bool :=
+  match e with
+  | .fvar _ _ => true
+  | _ => false
+
+private def letMetaDep : Ix.Kernel.LetMeta := { nonDep := false }
+private def letMetaNonDep : Ix.Kernel.LetMeta := { nonDep := true }
+
+private theorem internSort_anon_eq (l : CLevel) :
+    internSort (md := .anon) l = .sort l := by
+  cases l with
+  | zero => rfl
+  | param i =>
+    simp only [internSort]
+    split
+    · simp [sortParamsAnon]
+    · rfl
+  | max _ _ | imax _ _ => rfl
+  | succ u =>
+    cases u with
+    | zero => rfl
+    | param i =>
+      simp only [internSort]
+      split
+      · simp [sortSuccParamsAnon]
+      · rfl
+    | max _ _ | imax _ _ => rfl
+    | succ v =>
+      cases v with
+      | zero => rfl
+      | succ w => cases w <;> rfl
+      | _ => rfl
+
+private theorem internLevel1_eq_local (l : CLevel) : internLevel1 l = [l] := by
+  cases l with
+  | zero => rfl
+  | param i =>
+    simp only [internLevel1]
+    split
+    · simp [lvlListParams]
+    · rfl
+  | max _ _ | imax _ _ => rfl
+  | succ u =>
+    cases u with
+    | zero => rfl
+    | param i =>
+      simp only [internLevel1]
+      split
+      · simp [lvlListSuccParams]
+      · rfl
+    | succ _ | max _ _ | imax _ _ => rfl
+
+private theorem internLevel2_eq_local (l1 l2 : CLevel) : internLevel2 l1 l2 = [l1, l2] := by
+  cases l1 with
+  | param i =>
+    cases l2 with
+    | param j =>
+      by_cases hi : i < 4
+      · by_cases hj : j < 4
+        · simp only [internLevel2, hi, hj, ↓reduceDIte, lvlListParamPairs, Array.getElem_map, Array.getElem_range]
+          have hdiv : ∀ (a b : Nat), b < 4 → (a * 4 + b) / 4 = a := fun _ _ _ => by omega
+          have hmod : ∀ (a b : Nat), b < 4 → (a * 4 + b) % 4 = b := fun _ _ _ => by omega
+          rw [hdiv i j hj, hmod i j hj]
+        · simp [internLevel2, hi, hj]
+      · simp [internLevel2, hi]
+    | zero | succ _ | max _ _ | imax _ _ => rfl
+  | zero | succ _ | max _ _ | imax _ _ => rfl
+
+private theorem internNullaryConst_anon_eq (k : CName .anon) :
+    internNullaryConst k = .const k [] := by
+  cases k with
+  | id _ | aux _ _ => rfl
+  | role r => cases r <;> rfl
+
+private theorem internUnary0Role?_anon_sound (k : CName .anon) (e : CExpr .anon)
+    (h : internUnary0Role? k = some e) : e = .const k [.param 0] := by
+  cases k with
+  | id _ | aux _ _ => cases h
+  | role r => cases r <;> cases h <;> rfl
+
+private theorem internUnaryZRole?_anon_sound (k : CName .anon) (e : CExpr .anon)
+    (h : internUnaryZRole? k = some e) : e = .const k [.zero] := by
+  cases k with
+  | id _ | aux _ _ => cases h
+  | role r => cases r <;> cases h <;> rfl
+
+private theorem internLevelParams_eq_local (n : Nat) : internLevelParams n = List.range n := by
+  simp only [internLevelParams]
+  split
+  · simp [lvlParamsRange]
+  · rfl
+
+private inductive RefEntryOpt where
+  | idConst (k : CName .anon) (nullary : CExpr .anon)
+  | roleConst (k : CName .anon) (nullary : CExpr .anon)
+      (unary0 : Option (CExpr .anon)) (unaryZ : Option (CExpr .anon))
+  | blob (natExpr : Option (CExpr .anon)) (strExpr : Option (CExpr .anon))
+
+private def RefEntryOpt.Sound (cx : Ctx .anon) (a : Address) : RefEntryOpt → Prop
+  | .idConst k nullary =>
+      cx.keyAt a = .ok k ∧ nullary = .const k []
+  | .roleConst k nullary u0 uZ =>
+      cx.keyAt a = .ok k ∧ nullary = .const k [] ∧
+      (∀ e, u0 = some e → e = .const k [.param 0]) ∧
+      (∀ e, uZ = some e → e = .const k [.zero])
+  | .blob natExpr strExpr =>
+      (∀ e, natExpr = some e → ∃ n, natOfBlob cx.blob a = .ok n ∧ e = .lit (.natVal n)) ∧
+      (∀ e, strExpr = some e → ∃ s, strOfBlob cx.blob a = .ok s ∧ e = .lit (.strVal s))
+
+@[inline] private def mkRefEntryOpt (cx : @& Ctx .anon) (lits : @& LitCache cx.blob)
+    (a : Address) : RefEntryOpt :=
+  match cx.keys.byAddress[a]? with
+  | some k =>
+    match k with
+    | .id _ | .aux _ _ => .idConst k (.const k [])
+    | .role _ => .roleConst k (internNullaryConst k) (internUnary0Role? k) (internUnaryZRole? k)
+  | none =>
+    match cx.keyAt a with
+    | .ok k =>
+      match k with
+      | .id _ | .aux _ _ => .idConst k (.const k [])
+      | .role _ => .roleConst k (internNullaryConst k) (internUnary0Role? k) (internUnaryZRole? k)
+    | .error _ =>
+      let natExpr : Option (CExpr .anon) :=
+        if lits.nats.isEmpty then none
+        else match lits.nats[a]? with
+          | some (.ok n) => some (.lit (.natVal n))
+          | _ => none
+      let strExpr : Option (CExpr .anon) :=
+        if lits.strs.isEmpty then none
+        else match lits.strs[a]? with
+          | some (.ok s) => some (.lit (.strVal s))
+          | _ => none
+      .blob natExpr strExpr
+
+private theorem mkRefEntryOpt_sound (cx : Ctx .anon) (lits : LitCache cx.blob) (a : Address) :
+    (mkRefEntryOpt cx lits a).Sound cx a := by
+  unfold mkRefEntryOpt
+  cases hby : cx.keys.byAddress[a]? with
+  | some k =>
+    have hKey : cx.keyAt a = .ok k := by unfold Ctx.keyAt; rw [hby]; rfl
+    cases k with
+    | id _ | aux _ _ => exact ⟨hKey, rfl⟩
+    | role r =>
+      exact ⟨hKey, internNullaryConst_anon_eq _, internUnary0Role?_anon_sound _,
+        internUnaryZRole?_anon_sound _⟩
+  | none =>
+    cases hk : cx.keyAt a with
+    | ok k =>
+      cases k with
+      | id _ | aux _ _ => exact ⟨hk, rfl⟩
+      | role r =>
+        exact ⟨hk, internNullaryConst_anon_eq _, internUnary0Role?_anon_sound _,
+          internUnaryZRole?_anon_sound _⟩
+    | error _ =>
+      refine ⟨?_, ?_⟩
+      · intro e he
+        split at he
+        · cases he
+        · cases hn : lits.nats[a]? with
+          | none => rw [hn] at he; cases he
+          | some rn =>
+            rw [hn] at he
+            cases rn with
+            | error _ => cases he
+            | ok n => cases he; exact ⟨n, (lits.nats_sound a (.ok n) hn).symm, rfl⟩
+      · intro e he
+        split at he
+        · cases he
+        · cases hs : lits.strs[a]? with
+          | none => rw [hs] at he; cases he
+          | some rs =>
+            rw [hs] at he
+            cases rs with
+            | error _ => cases he
+            | ok s => cases he; exact ⟨s, (lits.strs_sound a (.ok s) hs).symm, rfl⟩
+
+private def levelsArrOpt (univs : @& Array CLevel) (us : @& Array UInt64)
+    (i : Nat) (acc : List CLevel) : Option (List CLevel) :=
+  match i with
+  | 0 => some acc
+  | i' + 1 =>
+    if h : i' < us.size then
+      let idx := us[i'].toNat
+      if hu : idx < univs.size then
+        levelsArrOpt univs us i' (univs[idx] :: acc)
+      else none
+    else levelsArrOpt univs us i' acc
+
+private theorem list_mapM_append_ok_local {α β ε : Type} {f : α → Except ε β}
+    {xs ys : List α} {a b : List β}
+    (h1 : xs.mapM f = .ok a) (h2 : ys.mapM f = .ok b) :
+    (xs ++ ys).mapM f = .ok (a ++ b) := by
+  induction xs generalizing a with
+  | nil =>
+    simp only [List.mapM_nil, pure, Except.pure, Except.ok.injEq] at h1
+    subst h1; exact h2
+  | cons x rest ih =>
+    simp only [List.mapM_cons, bind, Except.bind] at h1 ⊢
+    cases hfx : f x with
+    | error _ => rw [hfx] at h1; cases h1
+    | ok vx =>
+      rw [hfx] at h1
+      cases hr : rest.mapM f with
+      | error _ => rw [hr] at h1; cases h1
+      | ok vr =>
+        rw [hr] at h1
+        simp only [pure, Except.pure, Except.ok.injEq] at h1
+        subst h1
+        simp only [List.cons_append, List.mapM_cons, bind, Except.bind, hfx, ih hr]; rfl
+
+private theorem levelsArrOpt_sound (ecx : ECx .anon) (us : Array UInt64) :
+    ∀ (i : Nat), i ≤ us.size → ∀ acc ls,
+      levelsArrOpt ecx.univs us i acc = some ls →
+      ∃ pfx, (us.toList.take i).mapM ecx.level = .ok pfx ∧ ls = pfx ++ acc := by
+  intro i
+  induction i with
+  | zero =>
+    intro _ acc ls h
+    simp only [levelsArrOpt, Option.some.injEq] at h
+    exact ⟨[], rfl, h.symm⟩
+  | succ i' ih =>
+    intro hi acc ls h
+    have hlt : i' < us.size := Nat.lt_of_succ_le hi
+    simp only [levelsArrOpt, hlt, ↓reduceDIte] at h
+    split at h
+    · next hu =>
+      obtain ⟨pfx, hmap, hls⟩ := ih (Nat.le_of_lt hlt) _ ls h
+      have htake : us.toList.take (i' + 1) = us.toList.take i' ++ [us[i']] := by
+        rw [List.take_succ_eq_append_getElem (by simpa using hlt)]; rfl
+      have hLvl : ecx.level us[i'] = .ok ecx.univs[us[i'].toNat] := by
+        unfold ECx.level; rw [Array.getElem?_eq_getElem hu]; rfl
+      have hOne : ([us[i']]).mapM ecx.level = .ok [ecx.univs[us[i'].toNat]] := by
+        simp [List.mapM_cons, hLvl, pure, Except.pure, bind, Except.bind]
+      refine ⟨pfx ++ [ecx.univs[us[i'].toNat]], ?_, by simpa [List.append_assoc] using hls⟩
+      rw [htake]
+      exact list_mapM_append_ok_local hmap hOne
+    · cases h
+
+private theorem levelsArrOpt_full_sound (ecx : ECx .anon) (us : Array UInt64) (ls : List CLevel)
+    (h : levelsArrOpt ecx.univs us us.size [] = some ls) :
+    ecx.levels us = .ok ls := by
+  obtain ⟨pfx, hmap, hls⟩ := levelsArrOpt_sound ecx us us.size (Nat.le_refl _) [] ls h
+  have htake : us.toList.take us.size = us.toList := List.take_of_length_le (by simp)
+  rw [htake] at hmap
+  rw [List.append_nil] at hls
+  subst hls; exact hmap
+
+private theorem ecx_levels_of_n0 (ecx : ECx .anon) (us : Array UInt64) (h0 : us.size = 0) :
+    ecx.levels us = .ok [] := by
+  have hnil : us.toList = [] := List.eq_nil_of_length_eq_zero (by simpa using h0)
+  unfold ECx.levels; rw [hnil]; rfl
+
+private theorem ecx_levels_of_n1 (ecx : ECx .anon) (us : Array UInt64) (h1 : us.size = 1)
+    {hu : (us[0]'(by omega)).toNat < ecx.univs.size} :
+    ecx.levels us = .ok [ecx.univs[(us[0]'(by omega)).toNat]] := by
+  have hl : us.toList = [us[0]'(by omega)] := by
+    cases us with
+    | mk l =>
+      cases l with
+      | nil => simp at h1
+      | cons a l' =>
+        cases l' with
+        | nil => rfl
+        | cons _ _ => simp at h1
+  unfold ECx.levels ECx.level
+  rw [hl, List.mapM_cons, List.mapM_nil, Array.getElem?_eq_getElem hu]; rfl
+
+private theorem ecx_levels_of_n2 (ecx : ECx .anon) (us : Array UInt64) (h2 : us.size = 2)
+    {hu1 : (us[0]'(by omega)).toNat < ecx.univs.size}
+    {hu2 : (us[1]'(by omega)).toNat < ecx.univs.size} :
+    ecx.levels us = .ok [ecx.univs[(us[0]'(by omega)).toNat], ecx.univs[(us[1]'(by omega)).toNat]] := by
+  have hl : us.toList = [us[0]'(by omega), us[1]'(by omega)] := by
+    cases us with
+    | mk l =>
+      cases l with
+      | nil => simp at h2
+      | cons a l' =>
+        cases l' with
+        | nil => simp at h2
+        | cons b l'' =>
+          cases l'' with
+          | nil => rfl
+          | cons _ _ => simp at h2
+  unfold ECx.levels ECx.level
+  rw [hl, List.mapM_cons, List.mapM_cons, List.mapM_nil,
+      Array.getElem?_eq_getElem hu1, Array.getElem?_eq_getElem hu2]; rfl
+
+/-- Zero-`Except`-allocation `.anon` expression converter using `errExprSentinel`
+(`.fvar 0 (.bvar 0)`) to report errors with a single 1-byte tag check. -/
+private def convExprOpt (univs : @& Array CLevel) (sorts : @& Array (CExpr .anon))
+    (refs : @& Array RefEntryOpt) (self0 : @& Option (CName .anon))
+    (tbl : @& Array (CExpr .anon)) : (@& Ixon.Expr) → CExpr .anon
+  | .var i => Ix.Kernel.Expr.mkBvar i.toNat
+  | .sort i =>
+    let idx := i.toNat
+    if h : idx < sorts.size then sorts[idx] else errExprSentinel
+  | .ref i us =>
+    let idx := i.toNat
+    if h : idx < refs.size then
+      match refs[idx] with
+      | .idConst k nullary =>
+        let n := us.size
+        if _h0 : n = 0 then nullary
+        else if _h1 : n = 1 then
+          let ui := (us[0]'(by omega)).toNat
+          if hu : ui < univs.size then .const k (internLevel1 univs[ui])
+          else errExprSentinel
+        else if _h2 : n = 2 then
+          let ui1 := (us[0]'(by omega)).toNat
+          if hu1 : ui1 < univs.size then
+            let ui2 := (us[1]'(by omega)).toNat
+            if hu2 : ui2 < univs.size then .const k (internLevel2 univs[ui1] univs[ui2])
+            else errExprSentinel
+          else errExprSentinel
+        else
+          match levelsArrOpt univs us n [] with
+          | some ls => .const k ls
+          | none => errExprSentinel
+      | .roleConst k nullary u0 uZ =>
+        let n := us.size
+        if _h0 : n = 0 then nullary
+        else if _h1 : n = 1 then
+          let ui := (us[0]'(by omega)).toNat
+          if hu : ui < univs.size then
+            match univs[ui] with
+            | .param 0 => match u0 with | some e => e | none => .const k lvlListParam0
+            | .zero => match uZ with | some e => e | none => .const k lvlListZero
+            | l => .const k (internLevel1 l)
+          else errExprSentinel
+        else if _h2 : n = 2 then
+          let ui1 := (us[0]'(by omega)).toNat
+          if hu1 : ui1 < univs.size then
+            let ui2 := (us[1]'(by omega)).toNat
+            if hu2 : ui2 < univs.size then .const k (internLevel2 univs[ui1] univs[ui2])
+            else errExprSentinel
+          else errExprSentinel
+        else
+          match levelsArrOpt univs us n [] with
+          | some ls => .const k ls
+          | none => errExprSentinel
+      | .blob _ _ => errExprSentinel
+    else errExprSentinel
+  | .recur i us =>
+    if i == 0 then
+      match self0 with
+      | none => errExprSentinel
+      | some k =>
+        let n := us.size
+        if _h0 : n = 0 then internNullaryConst k
+        else if _h1 : n = 1 then
+          let ui := (us[0]'(by omega)).toNat
+          if hu : ui < univs.size then
+            match univs[ui] with
+            | .param 0 => match internUnary0Role? k with | some e => e | none => .const k lvlListParam0
+            | .zero => match internUnaryZRole? k with | some e => e | none => .const k lvlListZero
+            | l => .const k (internLevel1 l)
+          else errExprSentinel
+        else if _h2 : n = 2 then
+          let ui1 := (us[0]'(by omega)).toNat
+          if hu1 : ui1 < univs.size then
+            let ui2 := (us[1]'(by omega)).toNat
+            if hu2 : ui2 < univs.size then .const k (internLevel2 univs[ui1] univs[ui2])
+            else errExprSentinel
+          else errExprSentinel
+        else
+          match levelsArrOpt univs us n [] with
+          | some ls => .const k ls
+          | none => errExprSentinel
+    else errExprSentinel
+  | .prj i field v =>
+    let idx := i.toNat
+    if h : idx < refs.size then
+      match refs[idx] with
+      | .idConst k _ | .roleConst k _ _ _ =>
+        let v' := convExprOpt univs sorts refs self0 tbl v
+        if isErrExprSentinel v' then errExprSentinel else .proj k field.toNat v'
+      | .blob _ _ => errExprSentinel
+    else errExprSentinel
+  | .str i =>
+    let idx := i.toNat
+    if h : idx < refs.size then
+      match refs[idx] with
+      | .blob _ (some e) => e
+      | _ => errExprSentinel
+    else errExprSentinel
+  | .nat i =>
+    let idx := i.toNat
+    if h : idx < refs.size then
+      match refs[idx] with
+      | .blob (some e) _ => e
+      | _ => errExprSentinel
+    else errExprSentinel
+  | .app f a =>
+    let f' := convExprOpt univs sorts refs self0 tbl f
+    if isErrExprSentinel f' then errExprSentinel
+    else
+      let a' := convExprOpt univs sorts refs self0 tbl a
+      if isErrExprSentinel a' then errExprSentinel
+      else .app f' a'
+  | .lam t b =>
+    let t' := convExprOpt univs sorts refs self0 tbl t
+    if isErrExprSentinel t' then errExprSentinel
+    else
+      let b' := convExprOpt univs sorts refs self0 tbl b
+      if isErrExprSentinel b' then errExprSentinel
+      else .lam t' b' BinderMeta.leanNever
+  | .all t b =>
+    let t' := convExprOpt univs sorts refs self0 tbl t
+    if isErrExprSentinel t' then errExprSentinel
+    else
+      let b' := convExprOpt univs sorts refs self0 tbl b
+      if isErrExprSentinel b' then errExprSentinel
+      else .forallE t' b' BinderMeta.leanNever
+  | .letE nonDep _ t v b =>
+    let t' := convExprOpt univs sorts refs self0 tbl t
+    if isErrExprSentinel t' then errExprSentinel
+    else
+      let v' := convExprOpt univs sorts refs self0 tbl v
+      if isErrExprSentinel v' then errExprSentinel
+      else
+        let b' := convExprOpt univs sorts refs self0 tbl b
+        if isErrExprSentinel b' then errExprSentinel
+        else .letE t' v' b' (if nonDep then letMetaNonDep else letMetaDep)
+  | .share i =>
+    let idx := i.toNat
+    if h : idx < tbl.size then tbl[idx] else errExprSentinel
+
+private def TblOptMatch (tblOpt : Array (CExpr .anon)) (tblSpec : Array (ReadM (CExpr .anon))) : Prop :=
+  tblOpt.size = tblSpec.size ∧
+  ∀ (i : Nat) (h1 : i < tblOpt.size) (h2 : i < tblSpec.size),
+    isErrExprSentinel tblOpt[i] = false → tblSpec[i] = .ok tblOpt[i]
+
+private theorem convExprOpt_sound (ecx : ECx .anon)
+    (sorts : Array (CExpr .anon)) (refs : Array RefEntryOpt)
+    (self0 : Option (CName .anon))
+    (tblOpt : Array (CExpr .anon)) (tblSpec : Array (ReadM (CExpr .anon)))
+    (hSorts : sorts.size = ecx.univs.size ∧
+      ∀ (i : Nat) (h1 : i < sorts.size) (h2 : i < ecx.univs.size), sorts[i] = .sort ecx.univs[i])
+    (hRefs : refs.size = ecx.src.refs.size ∧
+      ∀ (i : Nat) (h1 : i < refs.size) (h2 : i < ecx.src.refs.size), refs[i].Sound ecx.cx ecx.src.refs[i])
+    (hSelf0 : ∀ k, self0 = some k → ecx.self 0 = some (.ok k))
+    (hTbl : TblOptMatch tblOpt tblSpec)
+    (x : Ixon.Expr) :
+    isErrExprSentinel (convExprOpt ecx.univs sorts refs self0 tblOpt x) = false →
+    convExpr ecx tblSpec x = .ok (convExprOpt ecx.univs sorts refs self0 tblOpt x) := by
+  induction x with
+  | var i => intro _; rfl
+  | sort i =>
+    intro hne
+    unfold convExprOpt at hne ⊢
+    dsimp only at hne ⊢
+    by_cases hi : i.toNat < sorts.size
+    · simp only [hi, ↓reduceDIte] at hne ⊢
+      have hu : i.toNat < ecx.univs.size := hSorts.1 ▸ hi
+      rw [hSorts.2 i.toNat hi hu]
+      unfold convExpr ECx.level
+      rw [Array.getElem?_eq_getElem hu]; rfl
+    · simp only [hi, ↓reduceDIte] at hne; cases hne
+  | ref i us =>
+    intro hne
+    unfold convExprOpt at hne ⊢
+    dsimp only at hne ⊢
+    by_cases hi : i.toNat < refs.size
+    · simp only [hi, ↓reduceDIte] at hne ⊢
+      have hr : i.toNat < ecx.src.refs.size := hRefs.1 ▸ hi
+      have hSound := hRefs.2 i.toNat hi hr
+      have hKeyAt : ∀ k, ecx.cx.keyAt ecx.src.refs[i.toNat] = .ok k → ecx.keyAt i = .ok k := fun k hk => by
+        unfold ECx.keyAt; rw [Array.getElem?_eq_getElem hr]; exact hk
+      cases hre : refs[i.toNat] with
+      | blob _ _ => simp only [hre] at hne; cases hne
+      | idConst k nullary =>
+        rw [hre] at hSound
+        simp only [hre] at hne ⊢
+        rcases hSound with ⟨hK, rfl⟩
+        unfold convExpr
+        rw [hKeyAt k hK]; dsimp only [bind, Except.bind, pure, Except.pure]
+        by_cases h0 : us.size = 0
+        · simp only [h0, ↓reduceDIte]; rw [ecx_levels_of_n0 ecx us h0]
+        · simp only [h0, ↓reduceDIte] at hne ⊢
+          by_cases h1 : us.size = 1
+          · simp only [h1, ↓reduceDIte] at hne ⊢
+            by_cases hu : (us[0]'(by omega)).toNat < ecx.univs.size
+            · simp only [hu, ↓reduceDIte]
+              rw [ecx_levels_of_n1 ecx us h1 (hu := hu), internLevel1_eq_local]
+            · simp only [hu, ↓reduceDIte] at hne; cases hne
+          · simp only [h1, ↓reduceDIte] at hne ⊢
+            by_cases h2 : us.size = 2
+            · simp only [h2, ↓reduceDIte] at hne ⊢
+              by_cases hu1 : (us[0]'(by omega)).toNat < ecx.univs.size
+              · simp only [hu1, ↓reduceDIte] at hne ⊢
+                by_cases hu2 : (us[1]'(by omega)).toNat < ecx.univs.size
+                · simp only [hu2, ↓reduceDIte]
+                  rw [ecx_levels_of_n2 ecx us h2 (hu1 := hu1) (hu2 := hu2), internLevel2_eq_local]
+                · simp only [hu2, ↓reduceDIte] at hne; cases hne
+              · simp only [hu1, ↓reduceDIte] at hne; cases hne
+            · simp only [h2, ↓reduceDIte] at hne ⊢
+              cases hls : levelsArrOpt ecx.univs us us.size [] with
+              | none => rw [hls] at hne; cases hne
+              | some ls => rw [levelsArrOpt_full_sound ecx us ls hls]
+      | roleConst k nullary u0 uZ =>
+        rw [hre] at hSound
+        simp only [hre] at hne ⊢
+        rcases hSound with ⟨hK, rfl, hu0, huZ⟩
+        unfold convExpr
+        rw [hKeyAt k hK]; dsimp only [bind, Except.bind, pure, Except.pure]
+        by_cases h0 : us.size = 0
+        · simp only [h0, ↓reduceDIte]; rw [ecx_levels_of_n0 ecx us h0]
+        · simp only [h0, ↓reduceDIte] at hne ⊢
+          by_cases h1 : us.size = 1
+          · simp only [h1, ↓reduceDIte] at hne ⊢
+            by_cases hu : (us[0]'(by omega)).toNat < ecx.univs.size
+            · simp only [hu, ↓reduceDIte]
+              rw [ecx_levels_of_n1 ecx us h1 (hu := hu)]
+              cases hl : ecx.univs[(us[0]'(by omega)).toNat] with
+              | zero => cases hZ : uZ with
+                | none => rfl
+                | some e => rw [huZ e hZ]
+              | param p =>
+                cases p with
+                | zero => cases hZ : u0 with
+                  | none => rfl
+                  | some e => rw [hu0 e hZ]; rfl
+                | succ n => simp only [internLevel1_eq_local]
+              | succ _ | max _ _ | imax _ _ => simp only [internLevel1_eq_local]
+            · simp only [hu, ↓reduceDIte] at hne; cases hne
+          · simp only [h1, ↓reduceDIte] at hne ⊢
+            by_cases h2 : us.size = 2
+            · simp only [h2, ↓reduceDIte] at hne ⊢
+              by_cases hu1 : (us[0]'(by omega)).toNat < ecx.univs.size
+              · simp only [hu1, ↓reduceDIte] at hne ⊢
+                by_cases hu2 : (us[1]'(by omega)).toNat < ecx.univs.size
+                · simp only [hu2, ↓reduceDIte]
+                  rw [ecx_levels_of_n2 ecx us h2 (hu1 := hu1) (hu2 := hu2), internLevel2_eq_local]
+                · simp only [hu2, ↓reduceDIte] at hne; cases hne
+              · simp only [hu1, ↓reduceDIte] at hne; cases hne
+            · simp only [h2, ↓reduceDIte] at hne ⊢
+              cases hls : levelsArrOpt ecx.univs us us.size [] with
+              | none => rw [hls] at hne; cases hne
+              | some ls => rw [levelsArrOpt_full_sound ecx us ls hls]
+    · simp only [hi, ↓reduceDIte] at hne; cases hne
+  | recur i us =>
+    intro hne
+    unfold convExprOpt at hne ⊢
+    by_cases hi0 : (i == 0) = true
+    · simp only [hi0, ↓reduceIte] at hne ⊢
+      have hiNat : i.toNat = 0 := by have := eq_of_beq hi0; subst this; rfl
+      cases hs0 : self0 with
+      | none => rw [hs0] at hne; cases hne
+      | some k =>
+        simp only [hs0] at hne ⊢
+        unfold convExpr
+        rw [hiNat, hSelf0 k hs0]; dsimp only [bind, Except.bind, pure, Except.pure]
+        by_cases h0 : us.size = 0
+        · simp only [h0, ↓reduceDIte]; rw [ecx_levels_of_n0 ecx us h0, internNullaryConst_anon_eq]
+        · simp only [h0, ↓reduceDIte] at hne ⊢
+          by_cases h1 : us.size = 1
+          · simp only [h1, ↓reduceDIte] at hne ⊢
+            by_cases hu : (us[0]'(by omega)).toNat < ecx.univs.size
+            · simp only [hu, ↓reduceDIte]
+              rw [ecx_levels_of_n1 ecx us h1 (hu := hu)]
+              cases hl : ecx.univs[(us[0]'(by omega)).toNat] with
+              | zero => cases hZ : internUnaryZRole? k with
+                | none => rfl
+                | some e => rw [internUnaryZRole?_anon_sound k e hZ]
+              | param p =>
+                cases p with
+                | zero => cases hZ : internUnary0Role? k with
+                  | none => rfl
+                  | some e => rw [internUnary0Role?_anon_sound k e hZ]; rfl
+                | succ n => simp only [internLevel1_eq_local]
+              | succ _ | max _ _ | imax _ _ => simp only [internLevel1_eq_local]
+            · simp only [hu, ↓reduceDIte] at hne; cases hne
+          · simp only [h1, ↓reduceDIte] at hne ⊢
+            by_cases h2 : us.size = 2
+            · simp only [h2, ↓reduceDIte] at hne ⊢
+              by_cases hu1 : (us[0]'(by omega)).toNat < ecx.univs.size
+              · simp only [hu1, ↓reduceDIte] at hne ⊢
+                by_cases hu2 : (us[1]'(by omega)).toNat < ecx.univs.size
+                · simp only [hu2, ↓reduceDIte]
+                  rw [ecx_levels_of_n2 ecx us h2 (hu1 := hu1) (hu2 := hu2), internLevel2_eq_local]
+                · simp only [hu2, ↓reduceDIte] at hne; cases hne
+              · simp only [hu1, ↓reduceDIte] at hne; cases hne
+            · simp only [h2, ↓reduceDIte] at hne ⊢
+              cases hls : levelsArrOpt ecx.univs us us.size [] with
+              | none => rw [hls] at hne; cases hne
+              | some ls => rw [levelsArrOpt_full_sound ecx us ls hls]
+    · have hi0F : (i == 0) = false := Bool.eq_false_iff.mpr hi0
+      simp only [hi0F, Bool.false_eq_true, ↓reduceIte] at hne; cases hne
+  | prj i field v ih =>
+    intro hne
+    unfold convExprOpt at hne ⊢
+    dsimp only at hne ⊢
+    by_cases hi : i.toNat < refs.size
+    · simp only [hi, ↓reduceDIte] at hne ⊢
+      have hr : i.toNat < ecx.src.refs.size := hRefs.1 ▸ hi
+      have hSound := hRefs.2 i.toNat hi hr
+      cases hre : refs[i.toNat] with
+      | blob _ _ => simp only [hre] at hne; cases hne
+      | idConst k _ =>
+        rw [hre] at hSound; simp only [hre] at hne ⊢
+        cases hv : isErrExprSentinel (convExprOpt ecx.univs sorts refs self0 tblOpt v) with
+        | true => simp only [hv, ↓reduceIte] at hne; cases hne
+        | false =>
+          simp only [Bool.false_eq_true, ↓reduceIte]
+          unfold convExpr ECx.keyAt
+          rw [Array.getElem?_eq_getElem hr]; dsimp only
+          rw [hSound.1, ih hv]; rfl
+      | roleConst k _ _ _ =>
+        rw [hre] at hSound; simp only [hre] at hne ⊢
+        cases hv : isErrExprSentinel (convExprOpt ecx.univs sorts refs self0 tblOpt v) with
+        | true => simp only [hv, ↓reduceIte] at hne; cases hne
+        | false =>
+          simp only [Bool.false_eq_true, ↓reduceIte]
+          unfold convExpr ECx.keyAt
+          rw [Array.getElem?_eq_getElem hr]; dsimp only
+          rw [hSound.1, ih hv]; rfl
+    · simp only [hi, ↓reduceDIte] at hne; cases hne
+  | str i =>
+    intro hne
+    unfold convExprOpt at hne ⊢
+    dsimp only at hne ⊢
+    by_cases hi : i.toNat < refs.size
+    · simp only [hi, ↓reduceDIte] at hne ⊢
+      have hr : i.toNat < ecx.src.refs.size := hRefs.1 ▸ hi
+      have hSound := hRefs.2 i.toNat hi hr
+      cases hre : refs[i.toNat] with
+      | idConst _ _ | roleConst _ _ _ _ => simp only [hre] at hne; cases hne
+      | blob natE strE =>
+        rw [hre] at hSound; simp only [hre] at hne ⊢
+        cases strE with
+        | none => cases hne
+        | some e =>
+          obtain ⟨s, hStr, rfl⟩ := hSound.2 e rfl
+          unfold convExpr ECx.blobAt
+          rw [Array.getElem?_eq_getElem hr]; dsimp only
+          unfold strOfBlob at hStr
+          cases hb : ecx.cx.blob ecx.src.refs[i.toNat] with
+          | none => rw [hb] at hStr; cases hStr
+          | some bytes =>
+            rw [hb] at hStr; dsimp only at hStr ⊢
+            cases hu8 : String.fromUTF8? bytes with
+            | none => rw [hu8] at hStr; cases hStr
+            | some s' =>
+              rw [hu8] at hStr
+              simp only [pure, Except.pure, Except.ok.injEq] at hStr
+              subst hStr
+              simp [bind, Except.bind, pure, Except.pure, hu8]
+    · simp only [hi, ↓reduceDIte] at hne; cases hne
+  | nat i =>
+    intro hne
+    unfold convExprOpt at hne ⊢
+    dsimp only at hne ⊢
+    by_cases hi : i.toNat < refs.size
+    · simp only [hi, ↓reduceDIte] at hne ⊢
+      have hr : i.toNat < ecx.src.refs.size := hRefs.1 ▸ hi
+      have hSound := hRefs.2 i.toNat hi hr
+      cases hre : refs[i.toNat] with
+      | idConst _ _ | roleConst _ _ _ _ => simp only [hre] at hne; cases hne
+      | blob natE strE =>
+        rw [hre] at hSound; simp only [hre] at hne ⊢
+        cases natE with
+        | none => cases hne
+        | some e =>
+          obtain ⟨n, hNat, rfl⟩ := hSound.1 e rfl
+          unfold convExpr ECx.natAt ECx.blobAt
+          rw [Array.getElem?_eq_getElem hr]; dsimp only
+          unfold natOfBlob at hNat
+          cases hb : ecx.cx.blob ecx.src.refs[i.toNat] with
+          | none => rw [hb] at hNat; cases hNat
+          | some bytes =>
+            rw [hb] at hNat; dsimp only at hNat ⊢
+            cases hc : canonicalNatural bytes with
+            | false => rw [hc] at hNat; cases hNat
+            | true =>
+              rw [hc] at hNat
+              simp only [↓reduceIte, pure, Except.pure, Except.ok.injEq] at hNat
+              subst hNat
+              simp [bind, Except.bind, pure, Except.pure, hc]
+    · simp only [hi, ↓reduceDIte] at hne; cases hne
+  | app f a ihf iha =>
+    intro hne
+    unfold convExprOpt at hne ⊢
+    dsimp only at hne ⊢
+    cases hf : isErrExprSentinel (convExprOpt ecx.univs sorts refs self0 tblOpt f) with
+    | true => simp only [hf, ↓reduceIte] at hne; cases hne
+    | false =>
+      simp only [hf, Bool.false_eq_true, ↓reduceIte] at hne ⊢
+      cases ha : isErrExprSentinel (convExprOpt ecx.univs sorts refs self0 tblOpt a) with
+      | true => simp only [ha, ↓reduceIte] at hne; cases hne
+      | false =>
+        simp only [Bool.false_eq_true, ↓reduceIte]
+        unfold convExpr; rw [ihf hf, iha ha]; rfl
+  | lam t b iht ihb =>
+    intro hne
+    unfold convExprOpt at hne ⊢
+    dsimp only at hne ⊢
+    cases ht : isErrExprSentinel (convExprOpt ecx.univs sorts refs self0 tblOpt t) with
+    | true => simp only [ht, ↓reduceIte] at hne; cases hne
+    | false =>
+      simp only [ht, Bool.false_eq_true, ↓reduceIte] at hne ⊢
+      cases hb : isErrExprSentinel (convExprOpt ecx.univs sorts refs self0 tblOpt b) with
+      | true => simp only [hb, ↓reduceIte] at hne; cases hne
+      | false =>
+        simp only [Bool.false_eq_true, ↓reduceIte]
+        unfold convExpr; rw [iht ht, ihb hb]; rfl
+  | all t b iht ihb =>
+    intro hne
+    unfold convExprOpt at hne ⊢
+    dsimp only at hne ⊢
+    cases ht : isErrExprSentinel (convExprOpt ecx.univs sorts refs self0 tblOpt t) with
+    | true => simp only [ht, ↓reduceIte] at hne; cases hne
+    | false =>
+      simp only [ht, Bool.false_eq_true, ↓reduceIte] at hne ⊢
+      cases hb : isErrExprSentinel (convExprOpt ecx.univs sorts refs self0 tblOpt b) with
+      | true => simp only [hb, ↓reduceIte] at hne; cases hne
+      | false =>
+        simp only [Bool.false_eq_true, ↓reduceIte]
+        unfold convExpr; rw [iht ht, ihb hb]; rfl
+  | letE nonDep _ t v b iht ihv ihb =>
+    intro hne
+    unfold convExprOpt at hne ⊢
+    dsimp only at hne ⊢
+    cases ht : isErrExprSentinel (convExprOpt ecx.univs sorts refs self0 tblOpt t) with
+    | true => simp only [ht, ↓reduceIte] at hne; cases hne
+    | false =>
+      simp only [ht, Bool.false_eq_true, ↓reduceIte] at hne ⊢
+      cases hv : isErrExprSentinel (convExprOpt ecx.univs sorts refs self0 tblOpt v) with
+      | true => simp only [hv, ↓reduceIte] at hne; cases hne
+      | false =>
+        simp only [hv, Bool.false_eq_true, ↓reduceIte] at hne ⊢
+        cases hb : isErrExprSentinel (convExprOpt ecx.univs sorts refs self0 tblOpt b) with
+        | true => simp only [hb, ↓reduceIte] at hne; cases hne
+        | false =>
+          simp only [Bool.false_eq_true, ↓reduceIte]
+          unfold convExpr; rw [iht ht, ihv hv, ihb hb]
+          cases nonDep <;> rfl
+  | share i =>
+    intro hne
+    unfold convExprOpt at hne ⊢
+    dsimp only at hne ⊢
+    by_cases hi : i.toNat < tblOpt.size
+    · simp only [hi, ↓reduceDIte] at hne ⊢
+      have hi2 : i.toNat < tblSpec.size := hTbl.1 ▸ hi
+      unfold convExpr
+      rw [Array.getElem?_eq_getElem hi2]
+      exact hTbl.2 i.toNat hi hi2 hne
+    · simp only [hi, ↓reduceDIte] at hne; cases hne
+
+private def mkSharingTblOptGo (univs : @& Array CLevel) (sorts : @& Array (CExpr .anon))
+    (refs : @& Array RefEntryOpt) (self0 : @& Option (CName .anon))
+    (sharing : @& Array Ixon.Expr) (i : Nat) (tbl : Array (CExpr .anon)) : Array (CExpr .anon) :=
+  if h : i < sharing.size then
+    let e := convExprOpt univs sorts refs self0 tbl sharing[i]
+    mkSharingTblOptGo univs sorts refs self0 sharing (i + 1) (tbl.push e)
+  else tbl
+termination_by sharing.size - i
+
+private theorem mkSharingTblOptGo_sound (ecx : ECx .anon)
+    (sorts : Array (CExpr .anon)) (refs : Array RefEntryOpt)
+    (self0 : Option (CName .anon))
+    (hSorts : sorts.size = ecx.univs.size ∧
+      ∀ (i : Nat) (h1 : i < sorts.size) (h2 : i < ecx.univs.size), sorts[i] = .sort ecx.univs[i])
+    (hRefs : refs.size = ecx.src.refs.size ∧
+      ∀ (i : Nat) (h1 : i < refs.size) (h2 : i < ecx.src.refs.size), refs[i].Sound ecx.cx ecx.src.refs[i])
+    (hSelf0 : ∀ k, self0 = some k → ecx.self 0 = some (.ok k))
+    (i : Nat) (tblOpt : Array (CExpr .anon)) (tblSpec : Array (ReadM (CExpr .anon)))
+    (hTbl : TblOptMatch tblOpt tblSpec) :
+    TblOptMatch (mkSharingTblOptGo ecx.univs sorts refs self0 ecx.src.sharing i tblOpt)
+      ((ecx.src.sharing.toList.drop i).foldl (fun t entry => t.push (convExpr ecx t entry)) tblSpec) := by
+  unfold mkSharingTblOptGo
+  by_cases hi : i < ecx.src.sharing.size
+  · simp only [hi, ↓reduceDIte]
+    have hdrop : ecx.src.sharing.toList.drop i =
+        ecx.src.sharing[i] :: ecx.src.sharing.toList.drop (i + 1) := by
+      rw [List.drop_eq_getElem_cons (by simpa using hi)]; rfl
+    rw [hdrop, List.foldl_cons]
+    refine mkSharingTblOptGo_sound ecx sorts refs self0 hSorts hRefs hSelf0 (i + 1) _ _ ?_
+    refine ⟨by simp [hTbl.1], fun j hj1 hj2 hne => ?_⟩
+    by_cases hlt : j < tblOpt.size
+    · have hlt2 : j < tblSpec.size := hTbl.1 ▸ hlt
+      rw [Array.getElem_push_lt hlt] at hne ⊢
+      rw [Array.getElem_push_lt hlt2]
+      exact hTbl.2 j hlt hlt2 hne
+    · have hjEq1 : j = tblOpt.size := by simp at hj1; omega
+      have hjEq2 : j = tblSpec.size := by rw [← hTbl.1]; exact hjEq1
+      subst hjEq1
+      rw [Array.getElem_push_eq] at hne ⊢
+      have : (tblSpec.push (convExpr ecx tblSpec ecx.src.sharing[i]))[tblOpt.size]'hj2 =
+          convExpr ecx tblSpec ecx.src.sharing[i] := by
+        simp [hjEq2]
+      rw [this]
+      exact convExprOpt_sound ecx sorts refs self0 tblOpt tblSpec hSorts hRefs hSelf0 hTbl _ hne
+  · simp only [hi, ↓reduceDIte]
+    have hge : ecx.src.sharing.toList.length ≤ i := by simp; omega
+    rw [List.drop_eq_nil_of_le hge, List.foldl_nil]
+    exact hTbl
+termination_by ecx.src.sharing.size - i
+
+private theorem memberReader_mk'_tbl_foldl (cx : Ctx .anon) (src : Ixon.Constant)
+    (param : Nat → LevelParam) (self : Nat → Option (ReadM (CName .anon))) :
+    let ecx : ECx .anon := ⟨cx, src, src.univs.map (convUniv param), self⟩
+    (MemberReader.mk' cx src param self).tbl =
+      src.sharing.toList.foldl (fun t entry => t.push (convExpr ecx t entry)) #[] := by
+  have hForIn : ∀ (xs : List Ixon.Expr) (f : Array (ReadM (CExpr .anon)) → Ixon.Expr → Array (ReadM (CExpr .anon)))
+      (acc : Array (ReadM (CExpr .anon))),
+      (forIn (m := Id) xs acc fun a b => ForInStep.yield (f b a)) = xs.foldl f acc := by
+    intro xs f
+    induction xs with
+    | nil => intro _; rfl
+    | cons x rest ih => intro acc; rw [List.forIn_cons, List.foldl_cons]; exact ih (f acc x)
+  dsimp only [MemberReader.mk', Id.run, bind, pure]
+  rw [← Array.forIn_toList, hForIn]
+  rfl
+
+/-- Fast zero-`Except`-allocation `.anon` record reader for `.defn`/`.axio`/`.quot`,
+falling back to `readRecordWith` on error/sentinel or other record kinds. -/
+private def readRecordFastAnon (cx : Ctx .anon) (lits : LitCache cx.blob)
+    (ic : InternCache .anon) (st : State .anon) (owner : Address) (c : Ixon.Constant) :
+    ReadM (Read .anon) :=
+  match c.info with
+  | .defn d =>
+    match cx.memberKey (.member owner 0) with
+    | .error e => .error e
+    | .ok name =>
+      let univs := c.univs.map (convUniv id)
+      let sorts := univs.map (internSort (md := .anon))
+      let refs := c.refs.map (mkRefEntryOpt cx lits)
+      let self0 := some name
+      let tbl := mkSharingTblOptGo univs sorts refs self0 c.sharing 0 (Array.emptyWithCapacity c.sharing.size)
+      let typ := convExprOpt univs sorts refs self0 tbl d.typ
+      if isErrExprSentinel typ then
+        readRecordWith cx lits ic st owner c
+      else
+        let val := convExprOpt univs sorts refs self0 tbl d.value
+        if isErrExprSentinel val then
+          readRecordWith cx lits ic st owner c
+        else
+          match lowerDefinition (cx.hint (.member owner 0)) st (st.heights.getD · 0)
+              ⟨name, internLevelParams d.lvls.toNat, typ⟩ val d.kind d.safety with
+          | .ok (decl, rw) => .ok { decls := #[decl], projRewrites := if rw then 1 else 0 }
+          | .error e => .error e
+  | .axio a =>
+    if a.isUnsafe then declined "unsafe axiom"
+    else
+      match cx.memberKey (.member owner 0) with
+      | .error e => .error e
+      | .ok name =>
+        let univs := c.univs.map (convUniv id)
+        let sorts := univs.map (internSort (md := .anon))
+        let refs := c.refs.map (mkRefEntryOpt cx lits)
+        let tbl := mkSharingTblOptGo univs sorts refs none c.sharing 0 (Array.emptyWithCapacity c.sharing.size)
+        let typ := convExprOpt univs sorts refs none tbl a.typ
+        if isErrExprSentinel typ then
+          readRecordWith cx lits ic st owner c
+        else
+          .ok { decls := #[Ix.Kernel.Declaration.axiomDecl ⟨name, internLevelParams a.lvls.toNat, typ⟩] }
+  | .quot q =>
+    match cx.memberKey (.member owner 0) with
+    | .error e => .error e
+    | .ok name =>
+      let univs := c.univs.map (convUniv id)
+      let sorts := univs.map (internSort (md := .anon))
+      let refs := c.refs.map (mkRefEntryOpt cx lits)
+      let tbl := mkSharingTblOptGo univs sorts refs none c.sharing 0 (Array.emptyWithCapacity c.sharing.size)
+      let typ := convExprOpt univs sorts refs none tbl q.typ
+      if isErrExprSentinel typ then
+        readRecordWith cx lits ic st owner c
+      else
+        let kind : Ix.Kernel.QuotKind := match q.kind with
+          | .type => .type | .ctor => .ctor | .lift => .lift | .ind => .ind
+        .ok { decls := #[Ix.Kernel.Declaration.quotDecl kind ⟨name, internLevelParams q.lvls.toNat, typ⟩] }
+  | _ => readRecordWith cx lits ic st owner c
+
+private theorem readRecordFastAnon_eq (cx : Ctx .anon) (lits : LitCache cx.blob)
+    (ic : InternCache .anon) (st : State .anon) (owner : Address) (c : Ixon.Constant) :
+    readRecordFastAnon cx lits ic st owner c = readRecord cx st owner c := by
+  unfold readRecordFastAnon
+  cases hc : c.info with
+  | dPrj _ | iPrj _ | rPrj _ | cPrj _ | recr _ | muts _ =>
+    exact readRecordWith_eq cx lits ic st owner c
+  | defn d =>
+    dsimp only
+    cases hkey : cx.memberKey (.member owner 0) with
+    | error e =>
+      unfold readRecord; rw [hc]; dsimp only
+      unfold readDefinition; rw [hkey]; rfl
+    | ok name =>
+      dsimp only
+      let selfSpec : Nat → Option (ReadM (CName .anon)) :=
+        fun i => if i == 0 then some (cx.memberKey (.member owner 0)) else none
+      let ecx : ECx .anon := ⟨cx, c, c.univs.map (convUniv id), selfSpec⟩
+      have hSorts : (ecx.univs.map (internSort (md := .anon))).size = ecx.univs.size ∧
+          ∀ (i : Nat) (h1 : i < (ecx.univs.map (internSort (md := .anon))).size) (h2 : i < ecx.univs.size),
+            (ecx.univs.map (internSort (md := .anon)))[i] = .sort ecx.univs[i] :=
+        ⟨by simp, fun i _ _ => by simp [internSort_anon_eq]⟩
+      have hRefs : (c.refs.map (mkRefEntryOpt cx lits)).size = ecx.src.refs.size ∧
+          ∀ (i : Nat) (h1 : i < (c.refs.map (mkRefEntryOpt cx lits)).size) (h2 : i < ecx.src.refs.size),
+            (c.refs.map (mkRefEntryOpt cx lits))[i].Sound ecx.cx ecx.src.refs[i] :=
+        ⟨by simp [ecx], fun i _ h2 => by simp [ecx, mkRefEntryOpt_sound]⟩
+      have hSelf0 : ∀ k, some name = some k → ecx.self 0 = some (.ok k) := by
+        intro k hk; cases hk; dsimp only [ecx, selfSpec]; rw [hkey]; rfl
+      have hEmptyTbl : TblOptMatch (Array.emptyWithCapacity c.sharing.size) #[] :=
+        ⟨rfl, fun _ h1 _ => nomatch h1⟩
+      have hTbl := mkSharingTblOptGo_sound ecx _ _ (some name) hSorts hRefs hSelf0 0
+        (Array.emptyWithCapacity c.sharing.size) #[] hEmptyTbl
+      rw [List.drop_zero, ← memberReader_mk'_tbl_foldl cx c id selfSpec] at hTbl
+      cases hTypErr : isErrExprSentinel (convExprOpt (c.univs.map (convUniv id))
+          ((c.univs.map (convUniv id)).map (internSort (md := .anon)))
+          (c.refs.map (mkRefEntryOpt cx lits)) (some name)
+          (mkSharingTblOptGo (c.univs.map (convUniv id))
+            ((c.univs.map (convUniv id)).map (internSort (md := .anon)))
+            (c.refs.map (mkRefEntryOpt cx lits)) (some name) c.sharing 0
+            (Array.emptyWithCapacity c.sharing.size)) d.typ) with
+      | true => simp only [↓reduceIte]; exact readRecordWith_eq cx lits ic st owner c
+      | false =>
+        simp only [Bool.false_eq_true, ↓reduceIte]
+        have hTypOk := convExprOpt_sound ecx _ _ (some name) _ _ hSorts hRefs hSelf0 hTbl d.typ hTypErr
+        cases hValErr : isErrExprSentinel (convExprOpt (c.univs.map (convUniv id))
+            ((c.univs.map (convUniv id)).map (internSort (md := .anon)))
+            (c.refs.map (mkRefEntryOpt cx lits)) (some name)
+            (mkSharingTblOptGo (c.univs.map (convUniv id))
+              ((c.univs.map (convUniv id)).map (internSort (md := .anon)))
+              (c.refs.map (mkRefEntryOpt cx lits)) (some name) c.sharing 0
+              (Array.emptyWithCapacity c.sharing.size)) d.value) with
+        | true => simp only [↓reduceIte]; exact readRecordWith_eq cx lits ic st owner c
+        | false =>
+          simp only [Bool.false_eq_true, ↓reduceIte]
+          have hValOk := convExprOpt_sound ecx _ _ (some name) _ _ hSorts hRefs hSelf0 hTbl d.value hValErr
+          unfold readRecord; rw [hc]; dsimp only
+          unfold readDefinition MemberReader.read
+          have hEcxEq : (MemberReader.mk' cx c id selfSpec).ecx = ecx := rfl
+          change _ = (do
+            let __x ← (do
+              let name_1 ← cx.memberKey (.member owner 0)
+              let __do_lift ← convExpr (MemberReader.mk' cx c id selfSpec).ecx (MemberReader.mk' cx c id selfSpec).tbl d.typ
+              let cv : CVal .anon := ⟨name_1, List.range d.lvls.toNat, __do_lift⟩
+              let value ← convExpr (MemberReader.mk' cx c id selfSpec).ecx (MemberReader.mk' cx c id selfSpec).tbl d.value
+              lowerDefinition (cx.hint (.member owner 0)) st (st.heights.getD · 0) cv value d.kind d.safety)
+            pure ({ decls := #[__x.1], projRewrites := if __x.2 then 1 else 0 } : Read .anon))
+          rw [hEcxEq, hTypOk, hValOk, hkey, internLevelParams_eq_local]
+          dsimp only [bind, Except.bind, pure, Except.pure]
+          cases lowerDefinition (cx.hint (.member owner 0)) st (st.heights.getD · 0)
+              ⟨name, List.range d.lvls.toNat, _⟩ _ d.kind d.safety <;> rfl
+  | axio a =>
+    dsimp only
+    cases hu : a.isUnsafe with
+    | true =>
+      simp only [↓reduceIte]
+      unfold readRecord; rw [hc]; simp [hu, bind, Except.bind, declined, throw, throwThe, MonadExceptOf.throw]
+    | false =>
+      simp only [Bool.false_eq_true, ↓reduceIte]
+      cases hkey : cx.memberKey (.member owner 0) with
+      | error e =>
+        unfold readRecord; rw [hc]; simp [hu, hkey, bind, Except.bind]
+      | ok name =>
+        dsimp only
+        let ecx : ECx .anon := ⟨cx, c, c.univs.map (convUniv id), fun _ => none⟩
+        have hSorts : (ecx.univs.map (internSort (md := .anon))).size = ecx.univs.size ∧
+            ∀ (i : Nat) (h1 : i < (ecx.univs.map (internSort (md := .anon))).size) (h2 : i < ecx.univs.size),
+              (ecx.univs.map (internSort (md := .anon)))[i] = .sort ecx.univs[i] :=
+          ⟨by simp, fun i _ _ => by simp [internSort_anon_eq]⟩
+        have hRefs : (c.refs.map (mkRefEntryOpt cx lits)).size = ecx.src.refs.size ∧
+            ∀ (i : Nat) (h1 : i < (c.refs.map (mkRefEntryOpt cx lits)).size) (h2 : i < ecx.src.refs.size),
+              (c.refs.map (mkRefEntryOpt cx lits))[i].Sound ecx.cx ecx.src.refs[i] :=
+          ⟨by simp [ecx], fun i _ h2 => by simp [ecx, mkRefEntryOpt_sound]⟩
+        have hTbl := mkSharingTblOptGo_sound ecx _ _ none hSorts hRefs (fun _ h => nomatch h) 0
+          (Array.emptyWithCapacity c.sharing.size) #[] ⟨rfl, fun _ h1 _ => nomatch h1⟩
+        rw [List.drop_zero, ← memberReader_mk'_tbl_foldl cx c id (fun _ => none)] at hTbl
+        cases hTypErr : isErrExprSentinel (convExprOpt (c.univs.map (convUniv id))
+            ((c.univs.map (convUniv id)).map (internSort (md := .anon)))
+            (c.refs.map (mkRefEntryOpt cx lits)) none
+            (mkSharingTblOptGo (c.univs.map (convUniv id))
+              ((c.univs.map (convUniv id)).map (internSort (md := .anon)))
+              (c.refs.map (mkRefEntryOpt cx lits)) none c.sharing 0
+              (Array.emptyWithCapacity c.sharing.size)) a.typ) with
+        | true => simp only [↓reduceIte]; exact readRecordWith_eq cx lits ic st owner c
+        | false =>
+          simp only [Bool.false_eq_true, ↓reduceIte]
+          have hTypOk := convExprOpt_sound ecx _ _ none _ _ hSorts hRefs (fun _ h => nomatch h) hTbl a.typ hTypErr
+          unfold readRecord; rw [hc]; dsimp only
+          simp only [hu, Bool.false_eq_true, ↓reduceIte, hkey]
+          unfold MemberReader.read
+          have hEcxEq : (MemberReader.mk' cx c id (fun _ => none)).ecx = ecx := rfl
+          rw [hEcxEq, hTypOk, internLevelParams_eq_local]; rfl
+  | quot q =>
+    dsimp only
+    cases hkey : cx.memberKey (.member owner 0) with
+    | error e =>
+      unfold readRecord; rw [hc]; simp [hkey, bind, Except.bind]
+    | ok name =>
+      dsimp only
+      let ecx : ECx .anon := ⟨cx, c, c.univs.map (convUniv id), fun _ => none⟩
+      have hSorts : (ecx.univs.map (internSort (md := .anon))).size = ecx.univs.size ∧
+          ∀ (i : Nat) (h1 : i < (ecx.univs.map (internSort (md := .anon))).size) (h2 : i < ecx.univs.size),
+            (ecx.univs.map (internSort (md := .anon)))[i] = .sort ecx.univs[i] :=
+        ⟨by simp, fun i _ _ => by simp [internSort_anon_eq]⟩
+      have hRefs : (c.refs.map (mkRefEntryOpt cx lits)).size = ecx.src.refs.size ∧
+          ∀ (i : Nat) (h1 : i < (c.refs.map (mkRefEntryOpt cx lits)).size) (h2 : i < ecx.src.refs.size),
+            (c.refs.map (mkRefEntryOpt cx lits))[i].Sound ecx.cx ecx.src.refs[i] :=
+        ⟨by simp [ecx], fun i _ h2 => by simp [ecx, mkRefEntryOpt_sound]⟩
+      have hTbl := mkSharingTblOptGo_sound ecx _ _ none hSorts hRefs (fun _ h => nomatch h) 0
+        (Array.emptyWithCapacity c.sharing.size) #[] ⟨rfl, fun _ h1 _ => nomatch h1⟩
+      rw [List.drop_zero, ← memberReader_mk'_tbl_foldl cx c id (fun _ => none)] at hTbl
+      cases hTypErr : isErrExprSentinel (convExprOpt (c.univs.map (convUniv id))
+          ((c.univs.map (convUniv id)).map (internSort (md := .anon)))
+          (c.refs.map (mkRefEntryOpt cx lits)) none
+          (mkSharingTblOptGo (c.univs.map (convUniv id))
+            ((c.univs.map (convUniv id)).map (internSort (md := .anon)))
+            (c.refs.map (mkRefEntryOpt cx lits)) none c.sharing 0
+            (Array.emptyWithCapacity c.sharing.size)) q.typ) with
+      | true => simp only [↓reduceIte]; exact readRecordWith_eq cx lits ic st owner c
+      | false =>
+        simp only [Bool.false_eq_true, ↓reduceIte]
+        have hTypOk := convExprOpt_sound ecx _ _ none _ _ hSorts hRefs (fun _ h => nomatch h) hTbl q.typ hTypErr
+        unfold readRecord; rw [hc]; dsimp only
+        rw [hkey]
+        unfold MemberReader.read
+        have hEcxEq : (MemberReader.mk' cx c id (fun _ => none)).ecx = ecx := rfl
+        rw [hEcxEq, hTypOk, internLevelParams_eq_local]; rfl
+
+/-- Monomorphic `.anon` record reader reusing a pre-built `LitCache` and
+zero-`Except`-allocation expression converter (`readRecordFastAnon`). -/
 @[noinline] private def readRecordWithAnon (cx : Ctx .anon) (lits : LitCache cx.blob)
     (ic : InternCache .anon) (st : State .anon) (a : Address) (c : Ixon.Constant) :
     ReadM (Read .anon) :=
-  readRecordWith cx lits ic st a c
+  readRecordFastAnon cx lits ic st a c
 
 private theorem readRecordWithAnon_eq (cx : Ctx .anon) (lits : LitCache cx.blob)
     (ic : InternCache .anon) (st : State .anon) (a : Address) (c : Ixon.Constant) :
     readRecordWithAnon cx lits ic st a c = readRecord cx st a c :=
-  readRecordWith_eq cx lits ic st a c
+  readRecordFastAnon_eq cx lits ic st a c
 
 private theorem bind_congr_ok {α β ε : Type} {x : Except ε α} {f₁ f₂ : α → Except ε β} {v : β}
     (h : (x >>= f₁) = .ok v) (hf : ∀ a, f₁ a = .ok v → f₂ a = .ok v) :
@@ -2223,34 +3726,31 @@ private def indexedRecordsWith (store : Store) (known : Std.HashSet Address)
 /-! ## Context Equivalence, Pre-Sized `streamContextParCoreIO`, and Slim `readRecordsSlimParIO` -/
 
 /-- Context equivalence ignoring `index` and `hint` (sufficient for `readTier`
-and all expression/key reading). -/
+and all expression/key reading). Relaxes `keys.address` to `addressOf` so
+singletons need not be inserted into `keys.address` (`singletonAt` resolves
+them in O(1)). -/
 private structure TierCtxEquiv (cx₁ cx₂ : Ctx .anon) : Prop where
   store : cx₁.store = cx₂.store
   blob : cx₁.blob = cx₂.blob
   roles : cx₁.roles = cx₂.roles
   reconstruct : cx₁.reconstruct = cx₂.reconstruct
   byAddress : ∀ (a : Address), cx₁.keys.byAddress[a]? = cx₂.keys.byAddress[a]?
-  address : ∀ (r : ConstRef Address), cx₁.keys.address[r]? = cx₂.keys.address[r]?
+  addressOf : ∀ (r : ConstRef Address), cx₁.addressOf r = cx₂.addressOf r
 
 /-- Full reader-context equivalence allowing different `HashMap` bucket capacities
-in `keys.byAddress` and `keys.address`. -/
+in `keys.byAddress` and projections-only `keys.address`. -/
 private structure CtxEquiv (cx₁ cx₂ : Ctx .anon) : Prop extends TierCtxEquiv cx₁ cx₂ where
   index : cx₁.index = cx₂.index
   hint : cx₁.hint = cx₂.hint
 
 private theorem CtxEquiv.refl (cx : Ctx .anon) : CtxEquiv cx cx :=
   { store := rfl, blob := rfl, roles := rfl, reconstruct := rfl,
-    byAddress := fun _ => rfl, address := fun _ => rfl, index := rfl, hint := rfl }
+    byAddress := fun _ => rfl, addressOf := fun _ => rfl, index := rfl, hint := rfl }
 
 private theorem TierCtxEquiv.keyAt {cx₁ cx₂ : Ctx .anon} (h : TierCtxEquiv cx₁ cx₂) (a : Address) :
     cx₁.keyAt a = cx₂.keyAt a := by
   unfold Ctx.keyAt
   rw [h.byAddress, h.store, h.roles]
-
-private theorem TierCtxEquiv.addressOf {cx₁ cx₂ : Ctx .anon} (h : TierCtxEquiv cx₁ cx₂)
-    (r : ConstRef Address) : cx₁.addressOf r = cx₂.addressOf r := by
-  unfold Ctx.addressOf
-  rw [h.address, h.store, h.reconstruct]
 
 private theorem TierCtxEquiv.memberKey {cx₁ cx₂ : Ctx .anon} (h : TierCtxEquiv cx₁ cx₂)
     (r : ConstRef Address) : cx₁.memberKey r = cx₂.memberKey r := by
@@ -2892,10 +4392,1593 @@ private structure StreamCxResult (t : Ix.Kernel.RoleTable) (pre : Prelude .anon)
   hBlobMap : ∀ (a : Address), blobMap[a]? = (blobMapSpec (blobs ++ pre.blobs))[a]?
   hCx : CtxEquiv cx (streamContext Address.admissionHash t pre constants blobs hint)
 
-/-- Pre-sized parallel `streamContext` builder: pre-sizes `recordMap`, `known`,
-`fm`, `blobMap`, `byAddress`, and `address`; drops redundant `contains`/`store`
-probes when `hNodup?` is present; and pre-builds a persistent `LitCache` in
-parallel with Stage 1. -/
+private theorem forIn_filter_noop {α β : Type} (p : α → Bool) (f : α → β → ForInStep β)
+    (hNoop : ∀ a b, p a = false → f a b = ForInStep.yield b) :
+    ∀ (xs : List α) (init : β),
+      forIn (m := Id) (xs.filter p) init f = forIn (m := Id) xs init f
+  | [], _ => rfl
+  | x :: rest, init => by
+    rw [List.filter_cons]
+    cases hp : p x with
+    | false =>
+      simp only [Bool.false_eq_true, ↓reduceIte, List.forIn_cons, hNoop x init hp]
+      exact forIn_filter_noop p f hNoop rest init
+    | true =>
+      simp only [↓reduceIte, List.forIn_cons]
+      cases f x init with
+      | done b => rfl
+      | yield b => exact forIn_filter_noop p f hNoop rest b
+
+private theorem buildIndex_filter_recs (store : Store) (xs : Array (Address × Ixon.Constant)) :
+    buildIndex store (xs.filter fun p => !(recursorMembers p.2).isEmpty) = buildIndex store xs := by
+  unfold buildIndex
+  dsimp only [Id.run, bind, pure]
+  rw [← Array.forIn_toList, Array.toList_filter, ← Array.forIn_toList]
+  rw [forIn_filter_noop (fun p : Address × Ixon.Constant => !(recursorMembers p.2).isEmpty) _ (fun ⟨_, c⟩ _ h => by
+    have he : (recursorMembers c).isEmpty = true := by simpa using h
+    simp [he])]
+
+/-- Filter ONLY recursor-bearing records for `buildIndex` without building a
+separate 98k `known : Std.HashSet Address` or copying 98k non-recursor records! -/
+private def inputIndexedFast (store : Store) (knownHas : Address → Bool)
+    (fallback : Array (Address × Ixon.Constant)) (a : Address) (c : Ixon.Constant) : Bool :=
+  let members := recursorMembers c
+  if members.isEmpty then false else
+  let table := Ix.Kernel.Reader.Shape.sharing c.sharing
+  members.all (fun (_, r) =>
+    match analyseRecursorPrepared store a c table r with
+    | some (_, carriers, _) =>
+      match carriers[0]? with
+      | some (ConstRef.member b _) => knownHas b
+      | _ => true
+    | none => true) ||
+  fallback.contains (a, c)
+
+private def fallbackIndexedFast (store : Store) (knownHas : Address → Bool)
+    (a : Address) (c : Ixon.Constant) : Bool :=
+  let members := recursorMembers c
+  if members.isEmpty then false else
+  let table := Ix.Kernel.Reader.Shape.sharing c.sharing
+  members.all fun (_, r) =>
+    match analyseRecursorPrepared store a c table r with
+    | some (_, carriers, _) =>
+      match carriers[0]? with
+      | some (ConstRef.member b _) => !knownHas b
+      | _ => true
+    | none => true
+
+private def indexedRecsOnly (store : Store) (knownHas : Address → Bool)
+    (recRecs fallback : Array (Address × Ixon.Constant)) : Array (Address × Ixon.Constant) :=
+  recRecs.filter (fun (a, c) => inputIndexedFast store knownHas fallback a c) ++
+    fallback.filter fun (a, c) => !knownHas a && fallbackIndexedFast store knownHas a c
+
+private theorem indexedRecsOnly_eq_filter (store : Store) (known : Std.HashSet Address)
+    {knownHas : Address → Bool} (hk : ∀ a, knownHas a = known.contains a)
+    (records fallback : Array (Address × Ixon.Constant)) :
+    indexedRecsOnly store knownHas (records.filter fun p => !(recursorMembers p.2).isEmpty) fallback =
+      (indexedRecordsWith store known records fallback).filter fun p => !(recursorMembers p.2).isEmpty := by
+  have hkFn : knownHas = known.contains := funext hk
+  subst hkFn
+  unfold indexedRecsOnly indexedRecordsWith
+  apply Array.ext'
+  simp only [Array.toList_append, Array.toList_filter, List.filter_append, List.filter_filter]
+  congr 1
+  · apply List.filter_congr
+    intro ⟨a, c⟩ _
+    unfold inputIndexedFast inputIndexed
+    cases hemp : (recursorMembers c).isEmpty <;> simp [hemp] <;> rfl
+  · apply List.filter_congr
+    intro ⟨a, c⟩ _
+    unfold fallbackIndexedFast fallbackIndexed
+    cases hemp : (recursorMembers c).isEmpty <;> simp [hemp, Bool.and_comm] <;> rfl
+
+private theorem recordMap_contains_eq_known (records : Array (Address × Ixon.Constant)) (a : Address) :
+    (recordMap records).contains a = (knownSpecOf records).contains a := by
+  rw [Std.HashMap.contains_eq_isSome_getElem?]
+  have h : ∀ (xs : List (Address × Ixon.Constant)) (accM : Std.HashMap Address Ixon.Constant)
+      (accS : Std.HashSet Address),
+      (∀ (x : Address), accM[x]?.isSome = accS.contains x) →
+      ∀ (x : Address), (xs.foldl (fun mp (k, v) => if mp.contains k then mp else mp.insert k v) accM)[x]?.isSome =
+           (xs.foldl (fun s (k, _) => s.insert k) accS).contains x := by
+    intro xs
+    induction xs with
+    | nil => intro _ _ h x; exact h x
+    | cons p rest ih =>
+      intro accM accS h x
+      apply ih
+      intro y
+      by_cases hc : accM.contains p.1 = true
+      · simp only [hc, ↓reduceIte, Std.HashSet.contains_insert]
+        by_cases he : (p.1 == y) = true
+        · rw [he, Bool.true_or]
+          rw [← eq_of_beq he, ← Std.HashMap.contains_eq_isSome_getElem?]; exact hc
+        · simp [he, h y]
+      · have hcF : accM.contains p.1 = false := Bool.eq_false_iff.mpr hc
+        simp only [hcF, Bool.false_eq_true, ↓reduceIte, Std.HashMap.getElem?_insert,
+          Std.HashSet.contains_insert]
+        by_cases he : (p.1 == y) = true <;> simp [he, h y]
+  unfold recordMap knownSpecOf
+  rw [← Array.foldl_toList, ← Array.foldl_toList]
+  exact h records.toList {} {} (fun _ => by simp) a
+
+@[inline] private def isProjInfo (info : Ixon.ConstantInfo) : Bool :=
+  match info with
+  | .dPrj _ | .iPrj _ | .rPrj _ | .cPrj _ => true
+  | _ => false
+
+@[inline] private def isMutsInfo (info : Ixon.ConstantInfo) : Bool :=
+  match info with
+  | .muts _ => true
+  | _ => false
+
+/-- Equivalence of `resolveSource` when `mutsStore` agrees with `store` on all
+`.muts` records: `resolveSource` only queries `store p.block` for projections
+and immediately matches `.muts ms`. -/
+private theorem resolveSource_muts_congr {s₁ s₂ : Store}
+    (hMuts : ∀ (a : Address),
+      (match s₁ a with | some c => if isMutsInfo c.info then some c else none | none => none) =
+      (match s₂ a with | some c => if isMutsInfo c.info then some c else none | none => none))
+    (a : Address) (c : Ixon.Constant) :
+    resolveSource s₁ a c = resolveSource s₂ a c := by
+  have hMutsAt : ∀ (b : Address),
+      (match s₁ b with | some c' => (match c'.info with | .muts ms => some ms | _ => none) | none => none) =
+      (match s₂ b with | some c' => (match c'.info with | .muts ms => some ms | _ => none) | none => none) := by
+    intro b
+    have hb := hMuts b
+    cases hs1 : s₁ b with
+    | none =>
+      cases hs2 : s₂ b with
+      | none => rfl
+      | some c2 =>
+        rw [hs1, hs2] at hb
+        cases hi2 : c2.info <;> simp [isMutsInfo, hi2] at hb ⊢
+    | some c1 =>
+      cases hs2 : s₂ b with
+      | none =>
+        rw [hs1, hs2] at hb
+        cases hi1 : c1.info <;> simp [isMutsInfo, hi1] at hb ⊢
+      | some c2 =>
+        rw [hs1, hs2] at hb
+        cases hi1 : c1.info with
+        | muts ms1 =>
+          simp only [isMutsInfo, hi1, ↓reduceIte] at hb
+          cases hi2 : c2.info with
+          | muts ms2 =>
+            simp only [hi2, ↓reduceIte, Option.some.injEq] at hb
+            subst hb; rfl
+          | defn _ | recr _ | axio _ | quot _ | dPrj _ | iPrj _ | rPrj _ | cPrj _ =>
+            simp [hi2] at hb
+        | defn _ | recr _ | axio _ | quot _ | dPrj _ | iPrj _ | rPrj _ | cPrj _ =>
+          simp only [isMutsInfo, hi1, Bool.false_eq_true, ↓reduceIte] at hb
+          cases hi2 : c2.info with
+          | muts ms2 => simp [hi2] at hb
+          | defn _ | recr _ | axio _ | quot _ | dPrj _ | iPrj _ | rPrj _ | cPrj _ => simp [hi1, hi2]
+  unfold resolveSource
+  cases c.info with
+  | defn _ | recr _ | axio _ | quot _ | muts _ => rfl
+  | dPrj p =>
+    dsimp only [bind, Option.bind, guard, pure]
+    cases emptyTables c with
+    | false => rfl
+    | true =>
+      simp only [↓reduceIte]
+      have hm := hMutsAt p.block
+      cases hs1 : s₁ p.block with
+      | none =>
+        cases hs2 : s₂ p.block with
+        | none => rfl
+        | some c2 => rw [hs1, hs2] at hm; cases hi2 : c2.info <;> simp [hi2] at hm ⊢
+      | some c1 =>
+        cases hs2 : s₂ p.block with
+        | none => rw [hs1, hs2] at hm; cases hi1 : c1.info <;> simp [hi1] at hm ⊢
+        | some c2 =>
+          rw [hs1, hs2] at hm
+          cases hi1 : c1.info with
+          | muts ms1 =>
+            cases hi2 : c2.info with
+            | muts ms2 => simp only [hi1, hi2, Option.some.injEq] at hm; subst hm; simp [hi1, hi2]
+            | defn _ | recr _ | axio _ | quot _ | dPrj _ | iPrj _ | rPrj _ | cPrj _ => simp [hi1, hi2] at hm
+          | defn _ | recr _ | axio _ | quot _ | dPrj _ | iPrj _ | rPrj _ | cPrj _ =>
+            cases hi2 : c2.info with
+            | muts ms2 => simp [hi1, hi2] at hm
+            | defn _ | recr _ | axio _ | quot _ | dPrj _ | iPrj _ | rPrj _ | cPrj _ => simp [hi1, hi2]
+  | iPrj p =>
+    dsimp only [bind, Option.bind, guard, pure]
+    cases emptyTables c with
+    | false => rfl
+    | true =>
+      simp only [↓reduceIte]
+      have hm := hMutsAt p.block
+      cases hs1 : s₁ p.block with
+      | none =>
+        cases hs2 : s₂ p.block with
+        | none => rfl
+        | some c2 => rw [hs1, hs2] at hm; cases hi2 : c2.info <;> simp [hi2] at hm ⊢
+      | some c1 =>
+        cases hs2 : s₂ p.block with
+        | none => rw [hs1, hs2] at hm; cases hi1 : c1.info <;> simp [hi1] at hm ⊢
+        | some c2 =>
+          rw [hs1, hs2] at hm
+          cases hi1 : c1.info with
+          | muts ms1 =>
+            cases hi2 : c2.info with
+            | muts ms2 => simp only [hi1, hi2, Option.some.injEq] at hm; subst hm; simp [hi1, hi2]
+            | defn _ | recr _ | axio _ | quot _ | dPrj _ | iPrj _ | rPrj _ | cPrj _ => simp [hi1, hi2] at hm
+          | defn _ | recr _ | axio _ | quot _ | dPrj _ | iPrj _ | rPrj _ | cPrj _ =>
+            cases hi2 : c2.info with
+            | muts ms2 => simp [hi1, hi2] at hm
+            | defn _ | recr _ | axio _ | quot _ | dPrj _ | iPrj _ | rPrj _ | cPrj _ => simp [hi1, hi2]
+  | rPrj p =>
+    dsimp only [bind, Option.bind, guard, pure]
+    cases emptyTables c with
+    | false => rfl
+    | true =>
+      simp only [↓reduceIte]
+      have hm := hMutsAt p.block
+      cases hs1 : s₁ p.block with
+      | none =>
+        cases hs2 : s₂ p.block with
+        | none => rfl
+        | some c2 => rw [hs1, hs2] at hm; cases hi2 : c2.info <;> simp [hi2] at hm ⊢
+      | some c1 =>
+        cases hs2 : s₂ p.block with
+        | none => rw [hs1, hs2] at hm; cases hi1 : c1.info <;> simp [hi1] at hm ⊢
+        | some c2 =>
+          rw [hs1, hs2] at hm
+          cases hi1 : c1.info with
+          | muts ms1 =>
+            cases hi2 : c2.info with
+            | muts ms2 => simp only [hi1, hi2, Option.some.injEq] at hm; subst hm; simp [hi1, hi2]
+            | defn _ | recr _ | axio _ | quot _ | dPrj _ | iPrj _ | rPrj _ | cPrj _ => simp [hi1, hi2] at hm
+          | defn _ | recr _ | axio _ | quot _ | dPrj _ | iPrj _ | rPrj _ | cPrj _ =>
+            cases hi2 : c2.info with
+            | muts ms2 => simp [hi1, hi2] at hm
+            | defn _ | recr _ | axio _ | quot _ | dPrj _ | iPrj _ | rPrj _ | cPrj _ => simp [hi1, hi2]
+  | cPrj p =>
+    dsimp only [bind, Option.bind, guard, pure]
+    cases emptyTables c with
+    | false => rfl
+    | true =>
+      simp only [↓reduceIte]
+      have hm := hMutsAt p.block
+      cases hs1 : s₁ p.block with
+      | none =>
+        cases hs2 : s₂ p.block with
+        | none => rfl
+        | some c2 => rw [hs1, hs2] at hm; cases hi2 : c2.info <;> simp [hi2] at hm ⊢
+      | some c1 =>
+        cases hs2 : s₂ p.block with
+        | none => rw [hs1, hs2] at hm; cases hi1 : c1.info <;> simp [hi1] at hm ⊢
+        | some c2 =>
+          rw [hs1, hs2] at hm
+          cases hi1 : c1.info with
+          | muts ms1 =>
+            cases hi2 : c2.info with
+            | muts ms2 => simp only [hi1, hi2, Option.some.injEq] at hm; subst hm; simp [hi1, hi2]
+            | defn _ | recr _ | axio _ | quot _ | dPrj _ | iPrj _ | rPrj _ | cPrj _ => simp [hi1, hi2] at hm
+          | defn _ | recr _ | axio _ | quot _ | dPrj _ | iPrj _ | rPrj _ | cPrj _ =>
+            cases hi2 : c2.info with
+            | muts ms2 => simp [hi1, hi2] at hm
+            | defn _ | recr _ | axio _ | quot _ | dPrj _ | iPrj _ | rPrj _ | cPrj _ => simp [hi1, hi2]
+
+/-- Projections-only `keys.address` builder: inserts ONLY `.dPrj`/`.iPrj`/`.rPrj`/`.cPrj`
+records from `recArr` (~15k entries instead of 98k, skipping all ~83k singletons!),
+and resolves `fbExtra` (~0–20 fallback entries) via `fm` + `mutsStore`. -/
+private def keysAddressProjFast (mutsStore : Store) (fm : Std.HashMap Address Ixon.Constant)
+    (recArr fbExtra : Array (Address × Ixon.Constant)) : Std.HashMap (ConstRef Address) Address :=
+  let m1 := recArr.foldl (init := Std.HashMap.emptyWithCapacity (recArr.size / 4 + 64)) fun mp (a, c) =>
+    if isProjInfo c.info then
+      match resolveSource mutsStore a c with
+      | some r => if mp.contains r then mp else mp.insert r a
+      | none => mp
+    else mp
+  if fbExtra.isEmpty then m1
+  else fbExtra.foldl (init := m1) fun mp (a, _) =>
+    match fm[a]? with
+    | some c =>
+      match resolveSource mutsStore a c with
+      | some r => if mp.contains r then mp else mp.insert r a
+      | none => mp
+    | none => mp
+
+private theorem resolveSource_proj_not_singleton {store : Store} {a : Address} {c : Ixon.Constant}
+    {r : ConstRef Address} (hProj : isProjInfo c.info = true)
+    (hRes : resolveSource store a c = some r) :
+    singletonAt store r = none := by
+  unfold resolveSource at hRes
+  cases hi : c.info with
+  | defn _ | recr _ | axio _ | quot _ | muts _ => simp [isProjInfo, hi] at hProj
+  | dPrj p =>
+    simp only [hi, bind, Option.bind, guard, pure] at hRes
+    cases he : emptyTables c with
+    | false => simp [he] at hRes
+    | true =>
+      simp only [he, ↓reduceIte] at hRes
+      cases hsb : store p.block with
+      | none => simp [hsb] at hRes
+      | some bc =>
+        simp only [hsb] at hRes
+        cases hbi : bc.info with
+        | muts ms =>
+          simp only [hbi] at hRes
+          cases hm : ms[p.idx.toNat]? with
+          | none => simp [hm] at hRes
+          | some mc =>
+            simp only [hm] at hRes
+            cases mc with
+            | defn _ => simp only [Option.some.injEq] at hRes; subst hRes; cases p.idx.toNat <;> simp [singletonAt, hsb, hbi]
+            | _ => simp at hRes
+        | _ => simp [hbi] at hRes
+  | iPrj p =>
+    simp only [hi, bind, Option.bind, guard, pure] at hRes
+    cases he : emptyTables c with
+    | false => simp [he] at hRes
+    | true =>
+      simp only [he, ↓reduceIte] at hRes
+      cases hsb : store p.block with
+      | none => simp [hsb] at hRes
+      | some bc =>
+        simp only [hsb] at hRes
+        cases hbi : bc.info with
+        | muts ms =>
+          simp only [hbi] at hRes
+          cases hm : ms[p.idx.toNat]? with
+          | none => simp [hm] at hRes
+          | some mc =>
+            simp only [hm] at hRes
+            cases mc with
+            | indc _ => simp only [Option.some.injEq] at hRes; subst hRes; cases p.idx.toNat <;> simp [singletonAt, hsb, hbi]
+            | _ => simp at hRes
+        | _ => simp [hbi] at hRes
+  | rPrj p =>
+    simp only [hi, bind, Option.bind, guard, pure] at hRes
+    cases he : emptyTables c with
+    | false => simp [he] at hRes
+    | true =>
+      simp only [he, ↓reduceIte] at hRes
+      cases hsb : store p.block with
+      | none => simp [hsb] at hRes
+      | some bc =>
+        simp only [hsb] at hRes
+        cases hbi : bc.info with
+        | muts ms =>
+          simp only [hbi] at hRes
+          cases hm : ms[p.idx.toNat]? with
+          | none => simp [hm] at hRes
+          | some mc =>
+            simp only [hm] at hRes
+            cases mc with
+            | recr _ => simp only [Option.some.injEq] at hRes; subst hRes; cases p.idx.toNat <;> simp [singletonAt, hsb, hbi]
+            | _ => simp at hRes
+        | _ => simp [hbi] at hRes
+  | cPrj p =>
+    simp only [hi, bind, Option.bind, guard, pure] at hRes
+    cases he : emptyTables c with
+    | false => simp [he] at hRes
+    | true =>
+      simp only [he, ↓reduceIte] at hRes
+      cases hsb : store p.block with
+      | none => simp [hsb] at hRes
+      | some bc =>
+        simp only [hsb] at hRes
+        cases hbi : bc.info with
+        | muts ms =>
+          simp only [hbi] at hRes
+          cases hm : ms[p.idx.toNat]? with
+          | none => simp [hm] at hRes
+          | some mc =>
+            simp only [hm] at hRes
+            cases mc with
+            | indc ind =>
+              simp only at hRes
+              cases hct : ind.ctors[p.cidx.toNat]? with
+              | none => simp [hct] at hRes
+              | some ct =>
+                simp only [hct] at hRes
+                cases hci : (ct.cidx == p.cidx) with
+                | false => simp [hci] at hRes
+                | true => simp only [hci, ↓reduceIte, Option.some.injEq] at hRes; subst hRes; rfl
+            | _ => simp at hRes
+        | _ => simp [hbi] at hRes
+
+private theorem keysAddressProj_step_sound {store : Store}
+    (xs : List (Address × Ixon.Constant)) (hStore : ∀ p ∈ xs, store p.1 = some p.2)
+    (m : Std.HashMap (ConstRef Address) Address)
+    (hm : ∀ r a, m[r]? = some a → resolve store a = some r) :
+    ∀ r a, (xs.foldl (fun mp (x, c) =>
+      if isProjInfo c.info then
+        match resolveSource store x c with
+        | some ref => if mp.contains ref then mp else mp.insert ref x
+        | none => mp
+      else mp) m)[r]? = some a → resolve store a = some r := by
+  induction xs generalizing m with
+  | nil => exact hm
+  | cons p rest ih =>
+    have hp := hStore p (List.mem_cons_self ..)
+    have hrest : ∀ q ∈ rest, store q.1 = some q.2 := fun q hq => hStore q (List.mem_cons_of_mem p hq)
+    dsimp only [List.foldl]
+    apply ih hrest
+    intro r a ha
+    by_cases hP : isProjInfo p.2.info = true
+    · simp only [hP, ↓reduceIte] at ha
+      cases hr : resolveSource store p.1 p.2 with
+      | none => rw [hr] at ha; exact hm r a ha
+      | some ref =>
+        rw [hr] at ha
+        by_cases hc : m.contains ref = true
+        · simp only [hc, ↓reduceIte] at ha; exact hm r a ha
+        · have hcF : m.contains ref = false := Bool.eq_false_iff.mpr hc
+          simp only [hcF, Bool.false_eq_true, ↓reduceIte, Std.HashMap.getElem?_insert] at ha
+          by_cases heq : (ref == r) = true
+          · simp only [heq, ↓reduceIte, Option.some.injEq] at ha
+            subst ha; rw [← eq_of_beq heq]; unfold resolve; rw [hp]; exact hr
+          · have hne : (ref == r) = false := Bool.eq_false_iff.mpr heq
+            simp only [hne, Bool.false_eq_true, ↓reduceIte] at ha
+            exact hm r a ha
+    · have hPF : isProjInfo p.2.info = false := Bool.eq_false_iff.mpr hP
+      simp only [hPF, Bool.false_eq_true, ↓reduceIte] at ha
+      exact hm r a ha
+
+private theorem keysAddressProj_nonSingleton_eq {store : Store}
+    (xs : List (Address × Ixon.Constant)) (hStore : ∀ p ∈ xs, store p.1 = some p.2)
+    (r : ConstRef Address) (hNotSing : singletonAt store r = none)
+    (m₁ m₂ : Std.HashMap (ConstRef Address) Address) (h : m₁[r]? = m₂[r]?) :
+    (xs.foldl (fun mp (x, c) =>
+      if isProjInfo c.info then
+        match resolveSource store x c with
+        | some ref => if mp.contains ref then mp else mp.insert ref x
+        | none => mp
+      else mp) m₁)[r]? =
+    (xs.foldl (fun mp (x, _) =>
+      match resolve store x with
+      | some ref => if mp.contains ref then mp else mp.insert ref x
+      | none => mp) m₂)[r]? := by
+  induction xs generalizing m₁ m₂ with
+  | nil => exact h
+  | cons p rest ih =>
+    have hp := hStore p (List.mem_cons_self ..)
+    have hrest : ∀ q ∈ rest, store q.1 = some q.2 := fun q hq => hStore q (List.mem_cons_of_mem p hq)
+    dsimp only [List.foldl]
+    apply ih hrest
+    by_cases hP : isProjInfo p.2.info = true
+    · simp only [hP, ↓reduceIte]
+      rw [← resolveSource_eq_resolve hp]
+      cases hres : resolveSource store p.1 p.2 with
+      | none => exact h
+      | some ref =>
+        by_cases heq : (ref == r) = true
+        · have href : ref = r := eq_of_beq heq
+          subst href
+          have hc : m₁.contains ref = m₂.contains ref := by
+            simp only [Std.HashMap.contains_eq_isSome_getElem?, h]
+          dsimp only
+          rw [hc]
+          by_cases hc2 : m₂.contains ref = true
+          · simp only [hc2, ↓reduceIte, h]
+          · have hc2F : m₂.contains ref = false := Bool.eq_false_iff.mpr hc2
+            simp only [hc2F, Bool.false_eq_true, ↓reduceIte, Std.HashMap.getElem?_insert, heq]
+        · have hne : (ref == r) = false := Bool.eq_false_iff.mpr heq
+          by_cases hc1 : m₁.contains ref = true <;> by_cases hc2 : m₂.contains ref = true <;>
+            simp [hc1, hc2, Std.HashMap.getElem?_insert, hne, h]
+    · have hPF : isProjInfo p.2.info = false := Bool.eq_false_iff.mpr hP
+      simp only [hPF, Bool.false_eq_true, ↓reduceIte]
+      cases hi : p.2.info with
+      | dPrj _ | iPrj _ | rPrj _ | cPrj _ => simp [isProjInfo, hi] at hPF
+      | muts _ =>
+        have hnone : resolve store p.1 = none := by
+          unfold resolve; rw [hp]; dsimp only [bind, Option.bind]; unfold resolveSource; rw [hi]
+        rw [hnone]; exact h
+      | defn _ | recr _ | axio _ | quot _ =>
+        have hres : resolve store p.1 = some (.member p.1 0) := by
+          unfold resolve; rw [hp]; dsimp only [bind, Option.bind]; unfold resolveSource; rw [hi]
+        rw [hres]
+        have hne : ((ConstRef.member p.1 0) == r) = false := by
+          apply beq_false_of_ne
+          intro heq; subst heq
+          unfold singletonAt at hNotSing
+          simp [hp, hi] at hNotSing
+        by_cases hc2 : m₂.contains (.member p.1 0) = true <;>
+          simp [hc2, Std.HashMap.getElem?_insert, hne, h]
+
+private theorem keysAddressProj_singleton_none {store : Store}
+    (xs : List (Address × Ixon.Constant))
+    (r : ConstRef Address) {b : Address} (hSing : singletonAt store r = some b)
+    (m : Std.HashMap (ConstRef Address) Address) (hm : m[r]? = none) :
+    (xs.foldl (fun mp (x, c) =>
+      if isProjInfo c.info then
+        match resolveSource store x c with
+        | some ref => if mp.contains ref then mp else mp.insert ref x
+        | none => mp
+      else mp) m)[r]? = none := by
+  induction xs generalizing m with
+  | nil => exact hm
+  | cons p rest ih =>
+    dsimp only [List.foldl]
+    apply ih
+    by_cases hP : isProjInfo p.2.info = true
+    · simp only [hP, ↓reduceIte]
+      cases hres : resolveSource store p.1 p.2 with
+      | none => exact hm
+      | some ref =>
+        have hne : (ref == r) = false := by
+          apply beq_false_of_ne
+          intro heq; subst heq
+          have hns := resolveSource_proj_not_singleton hP hres
+          rw [hSing] at hns; cases hns
+        by_cases hc : m.contains ref = true <;> simp [hc, Std.HashMap.getElem?_insert, hne, hm]
+    · simp [hP, hm]
+
+private theorem resolve_eq_singleton_addr {store : Store} {r : ConstRef Address} {a b : Address}
+    (hSing : singletonAt store r = some b) (hRes : resolve store a = some r) :
+    a = b := by
+  unfold singletonAt at hSing
+  cases r with
+  | ctor _ _ _ => cases hSing
+  | member bk idx =>
+    cases idx with
+    | succ _ => cases hSing
+    | zero =>
+      dsimp only [bind, Option.bind] at hSing
+      cases hsb : store bk with
+      | none => simp [hsb] at hSing
+      | some bc =>
+        simp only [hsb] at hSing
+        cases hbi : bc.info <;> simp only [hbi] at hSing
+        all_goals try cases hSing
+        all_goals
+          unfold resolve at hRes
+          dsimp only [bind, Option.bind] at hRes
+          cases hsa : store a with
+          | none => simp [hsa] at hRes
+          | some ac =>
+            simp only [hsa] at hRes
+            by_cases hP : isProjInfo ac.info = true
+            · have hns := resolveSource_proj_not_singleton hP hRes
+              unfold singletonAt at hns
+              simp [hsb, hbi] at hns
+            · cases hai : ac.info with
+              | dPrj _ | iPrj _ | rPrj _ | cPrj _ => simp [isProjInfo, hai] at hP
+              | muts _ => unfold resolveSource at hRes; rw [hai] at hRes; cases hRes
+              | defn _ | recr _ | axio _ | quot _ =>
+                unfold resolveSource at hRes; rw [hai] at hRes
+                cases hRes; rfl
+
+private theorem keysAddressProjFast_sound_and_addressOf {store mutsStore : Store}
+    {fm : Std.HashMap Address Ixon.Constant}
+    (hMuts : ∀ (a : Address),
+      (match mutsStore a with | some c => if isMutsInfo c.info then some c else none | none => none) =
+      (match store a with | some c => if isMutsInfo c.info then some c else none | none => none))
+    (recArr fbExtra : Array (Address × Ixon.Constant))
+    (hRecStore : ∀ p ∈ recArr.toList, store p.1 = some p.2)
+    (hFbStore : ∀ p ∈ fbExtra.toList, store p.1 = fm[p.1]?)
+    (roles : Bindings .anon) (reconstruct : ConstRef Address → Option Address) :
+    (∀ r a, (keysAddressProjFast mutsStore fm recArr fbExtra)[r]? = some a → resolve store a = some r) ∧
+    (∀ (r : ConstRef Address),
+      ((match (keysAddressProjFast mutsStore fm recArr fbExtra)[r]? with
+        | some a => pure a
+        | none => match singletonAt store r with
+          | some a => pure a
+          | none => match reconstruct r with
+            | some a => pure a
+            | none => declined s!"a member of block {r.block} has no projection record") : ReadM Address) =
+      (match (keysAddressFold store (recArr ++ fbExtra))[r]? with
+       | some a => pure a
+       | none => match singletonAt store r with
+         | some a => pure a
+         | none => match reconstruct r with
+           | some a => pure a
+           | none => declined s!"a member of block {r.block} has no projection record")) := by
+  have hResMuts : ∀ a c, resolveSource mutsStore a c = resolveSource store a c :=
+    resolveSource_muts_congr hMuts
+  have hEqFull : keysAddressProjFast mutsStore fm recArr fbExtra =
+      let m1 := recArr.toList.foldl (init := Std.HashMap.emptyWithCapacity (recArr.size / 4 + 64)) fun mp (a, c) =>
+        if isProjInfo c.info then
+          match resolveSource store a c with
+          | some r => if mp.contains r then mp else mp.insert r a
+          | none => mp
+        else mp
+      fbExtra.toList.foldl (init := m1) fun mp (a, _) =>
+        match resolve store a with
+        | some r => if mp.contains r then mp else mp.insert r a
+        | none => mp := by
+    unfold keysAddressProjFast
+    have hm1 : recArr.foldl (init := Std.HashMap.emptyWithCapacity (recArr.size / 4 + 64)) (fun mp (a, c) =>
+        if isProjInfo c.info then
+          match resolveSource mutsStore a c with
+          | some r => if mp.contains r then mp else mp.insert r a
+          | none => mp
+        else mp) =
+      recArr.toList.foldl (init := Std.HashMap.emptyWithCapacity (recArr.size / 4 + 64)) (fun mp (a, c) =>
+        if isProjInfo c.info then
+          match resolveSource store a c with
+          | some r => if mp.contains r then mp else mp.insert r a
+          | none => mp
+        else mp) := by
+      rw [← Array.foldl_toList]; simp only [hResMuts]
+    rw [hm1]
+    split
+    · next hemp =>
+      have hnil : fbExtra.toList = [] := by rw [Array.isEmpty_iff.mp hemp]
+      rw [hnil, List.foldl_nil]
+    · rw [← Array.foldl_toList (xs := fbExtra)]
+      have hfb : ∀ (xs : List (Address × Ixon.Constant)) (hxs : ∀ p ∈ xs, store p.1 = fm[p.1]?)
+          (acc : Std.HashMap (ConstRef Address) Address),
+          xs.foldl (fun mp (a, _) => match fm[a]? with
+            | some c => match resolveSource mutsStore a c with
+              | some r => if mp.contains r then mp else mp.insert r a
+              | none => mp
+            | none => mp) acc =
+          xs.foldl (fun mp (a, _) => match resolve store a with
+            | some r => if mp.contains r then mp else mp.insert r a
+            | none => mp) acc := by
+        intro xs
+        induction xs with
+        | nil => intro _ _; rfl
+        | cons p rest ih =>
+          intro hxs acc
+          have hp := hxs p (List.mem_cons_self ..)
+          have hstep : (match fm[p.1]? with
+            | some c => match resolveSource mutsStore p.1 c with
+              | some r => if acc.contains r then acc else acc.insert r p.1
+              | none => acc
+            | none => acc) =
+            (match resolve store p.1 with
+            | some r => if acc.contains r then acc else acc.insert r p.1
+            | none => acc) := by
+            unfold resolve; rw [hp]; dsimp only [bind, Option.bind]
+            cases fm[p.1]? with
+            | none => rfl
+            | some c => dsimp only; rw [hResMuts]
+          simp only [List.foldl_cons, hstep]
+          exact ih (fun q hq => hxs q (List.mem_cons_of_mem p hq)) _
+      exact hfb fbExtra.toList hFbStore _
+  have hSound : ∀ r a, (keysAddressProjFast mutsStore fm recArr fbExtra)[r]? = some a → resolve store a = some r := by
+    rw [hEqFull]
+    have hm1Sound := keysAddressProj_step_sound recArr.toList hRecStore
+      (Std.HashMap.emptyWithCapacity (recArr.size / 4 + 64)) (fun _ _ h => by simp at h)
+    have hFbSound : ∀ (xs : List (Address × Ixon.Constant)) (acc : Std.HashMap (ConstRef Address) Address),
+        (∀ r a, acc[r]? = some a → resolve store a = some r) →
+        ∀ r a, (xs.foldl (fun mp (x, _) => match resolve store x with
+          | some ref => if mp.contains ref then mp else mp.insert ref x
+          | none => mp) acc)[r]? = some a → resolve store a = some r := by
+      intro xs
+      induction xs with
+      | nil => intro acc h; exact h
+      | cons p rest ih =>
+        intro acc h
+        dsimp only [List.foldl]
+        apply ih
+        intro r a ha
+        cases hres : resolve store p.1 with
+        | none => rw [hres] at ha; exact h r a ha
+        | some ref =>
+          rw [hres] at ha
+          by_cases hc : acc.contains ref = true
+          · simp only [hc, ↓reduceIte] at ha; exact h r a ha
+          · have hcF : acc.contains ref = false := Bool.eq_false_iff.mpr hc
+            simp only [hcF, Bool.false_eq_true, ↓reduceIte, Std.HashMap.getElem?_insert] at ha
+            by_cases heq : (ref == r) = true
+            · simp only [heq, ↓reduceIte, Option.some.injEq] at ha
+              subst ha; rw [← eq_of_beq heq]; exact hres
+            · have hne : (ref == r) = false := Bool.eq_false_iff.mpr heq
+              simp only [hne, Bool.false_eq_true, ↓reduceIte] at ha
+              exact h r a ha
+    exact hFbSound fbExtra.toList _ hm1Sound
+  refine ⟨hSound, fun r => ?_⟩
+  cases hSing : singletonAt store r with
+  | some b =>
+    have hFullSound : ∀ a, (keysAddressFold store (recArr ++ fbExtra))[r]? = some a → resolve store a = some r := by
+      intro a ha
+      have hKf := keysOf_fields store roles (recArr ++ fbExtra)
+      exact (keysOf store roles (recArr ++ fbExtra)).address_sound r a (by rw [hKf.2]; exact ha)
+    cases h1 : (keysAddressProjFast mutsStore fm recArr fbExtra)[r]? <;>
+    cases h2 : (keysAddressFold store (recArr ++ fbExtra))[r]?
+    · rfl
+    · next a2 =>
+      have heq := resolve_eq_singleton_addr hSing (hFullSound a2 h2)
+      subst heq; rfl
+    · next a1 =>
+      have heq := resolve_eq_singleton_addr hSing (hSound r a1 h1)
+      subst heq; rfl
+    · next a1 a2 =>
+      have heq1 := resolve_eq_singleton_addr hSing (hSound r a1 h1)
+      have heq2 := resolve_eq_singleton_addr hSing (hFullSound a2 h2)
+      subst heq1; subst heq2; rfl
+  | none =>
+    have hMapEq : (keysAddressProjFast mutsStore fm recArr fbExtra)[r]? =
+        (keysAddressFold store (recArr ++ fbExtra))[r]? := by
+      rw [hEqFull]
+      unfold keysAddressFold
+      rw [← Array.foldl_toList, Array.toList_append, List.foldl_append]
+      have hm1Eq := keysAddressProj_nonSingleton_eq recArr.toList hRecStore r hSing
+        (Std.HashMap.emptyWithCapacity (recArr.size / 4 + 64)) {} (by simp)
+      have hFbStep : ∀ (xs : List (Address × Ixon.Constant))
+          (m₁ m₂ : Std.HashMap (ConstRef Address) Address),
+          m₁[r]? = m₂[r]? →
+          (xs.foldl (fun mp (x, _) => match resolve store x with
+            | some ref => if mp.contains ref then mp else mp.insert ref x
+            | none => mp) m₁)[r]? =
+          (xs.foldl (fun mp (x, _) => match resolve store x with
+            | some ref => if mp.contains ref then mp else mp.insert ref x
+            | none => mp) m₂)[r]? := by
+        intro xs
+        induction xs with
+        | nil => intro _ _ h; exact h
+        | cons p rest ih =>
+          intro m₁ m₂ h
+          dsimp only [List.foldl]
+          apply ih
+          cases hres : resolve store p.1 with
+          | none => exact h
+          | some ref =>
+            by_cases heq : (ref == r) = true
+            · have href : ref = r := eq_of_beq heq
+              subst href
+              have hc : m₁.contains ref = m₂.contains ref := by
+                simp only [Std.HashMap.contains_eq_isSome_getElem?, h]
+              dsimp only
+              rw [hc]
+              by_cases hc2 : m₂.contains ref = true
+              · simp only [hc2, ↓reduceIte, h]
+              · have hc2F : m₂.contains ref = false := Bool.eq_false_iff.mpr hc2
+                simp only [hc2F, Bool.false_eq_true, ↓reduceIte, Std.HashMap.getElem?_insert, heq]
+            · have hne : (ref == r) = false := Bool.eq_false_iff.mpr heq
+              by_cases hc1 : m₁.contains ref = true <;> by_cases hc2 : m₂.contains ref = true <;>
+                simp [hc1, hc2, Std.HashMap.getElem?_insert, hne, h]
+      exact hFbStep fbExtra.toList _ _ hm1Eq
+    rw [hMapEq]
+
+/-- Pre-sized `keysByAddress` taking `mutsStore` + `fm` so it never reads `m`
+and runs 100% concurrently with `recordMapFastNodup` in Stage 1! -/
+private def keysByAddressFastMuts (mutsStore : Store) (roles : Bindings .anon)
+    (fm : Std.HashMap Address Ixon.Constant)
+    (recArr fbExtra : Array (Address × Ixon.Constant)) : Std.HashMap Address (CName .anon) :=
+  let cap := recArr.size + fbExtra.size
+  let m1 := recArr.foldl (init := Std.HashMap.emptyWithCapacity cap) fun mp (a, c) =>
+    match keyOfSource mutsStore roles a c with
+    | some key => mp.insert a key
+    | none => mp
+  if fbExtra.isEmpty then m1
+  else fbExtra.foldl (init := m1) fun mp (a, _) =>
+    match fm[a]? with
+    | some c =>
+      match keyOfSource mutsStore roles a c with
+      | some key => if mp.contains a then mp else mp.insert a key
+      | none => mp
+    | none => mp
+
+private theorem keysByAddressFastMuts_getElem? {store mutsStore : Store}
+    (hMuts : ∀ (a : Address),
+      (match mutsStore a with | some c => if isMutsInfo c.info then some c else none | none => none) =
+      (match store a with | some c => if isMutsInfo c.info then some c else none | none => none))
+    (roles : Bindings .anon) (fm : Std.HashMap Address Ixon.Constant)
+    (recArr fbExtra : Array (Address × Ixon.Constant))
+    (hNodup : (recArr.toList.map Prod.fst).Nodup)
+    (hRecStore : ∀ p ∈ recArr.toList, store p.1 = some p.2)
+    (hFbStore : ∀ p ∈ fbExtra.toList, store p.1 = fm[p.1]?) (a : Address) :
+    (keysByAddressFastMuts mutsStore roles fm recArr fbExtra)[a]? =
+      (keysByAddressFold store roles (recArr ++ fbExtra))[a]? := by
+  have hResMuts : ∀ x c, resolveSource mutsStore x c = resolveSource store x c :=
+    resolveSource_muts_congr hMuts
+  have hKeyMuts : ∀ x c, keyOfSource mutsStore roles x c = keyOfSource store roles x c := by
+    intro x c; unfold keyOfSource; rw [hResMuts]
+  have hEq : keysByAddressFastMuts mutsStore roles fm recArr fbExtra =
+      keysByAddressFast store roles recArr fbExtra := by
+    unfold keysByAddressFastMuts keysByAddressFast
+    simp only [hKeyMuts]
+    split
+    · rfl
+    · rw [← Array.foldl_toList (xs := fbExtra), ← Array.foldl_toList (xs := fbExtra)]
+      have hfb : ∀ (xs : List (Address × Ixon.Constant)) (hxs : ∀ p ∈ xs, store p.1 = fm[p.1]?)
+          (acc : Std.HashMap Address (CName .anon)),
+          xs.foldl (fun mp (x, _) => match fm[x]? with
+            | some c => match keyOfSource store roles x c with
+              | some key => if mp.contains x then mp else mp.insert x key
+              | none => mp
+            | none => mp) acc =
+          xs.foldl (fun mp (x, _) => match keyOfAddress store roles x with
+            | some key => if mp.contains x then mp else mp.insert x key
+            | none => mp) acc := by
+        intro xs
+        induction xs with
+        | nil => intro _ _; rfl
+        | cons p rest ih =>
+          intro hxs acc
+          have hp := hxs p (List.mem_cons_self ..)
+          have hstep : (match fm[p.1]? with
+            | some c => match keyOfSource store roles p.1 c with
+              | some key => if acc.contains p.1 then acc else acc.insert p.1 key
+              | none => acc
+            | none => acc) =
+            (match keyOfAddress store roles p.1 with
+            | some key => if acc.contains p.1 then acc else acc.insert p.1 key
+            | none => acc) := by
+            cases hfm : fm[p.1]? with
+            | none =>
+              have hnone : keyOfAddress store roles p.1 = none := by
+                unfold keyOfAddress resolve; rw [hp, hfm]; rfl
+              rw [hnone]
+            | some c =>
+              have hst : store p.1 = some c := hp.trans hfm
+              dsimp only
+              rw [keyOfSource_eq_keyOfAddress hst]
+          simp only [List.foldl_cons, hstep]
+          exact ih (fun q hq => hxs q (List.mem_cons_of_mem p hq)) _
+      exact hfb fbExtra.toList hFbStore _
+  rw [hEq]
+  exact keysByAddressFast_getElem? store roles recArr fbExtra hNodup hRecStore a
+
+/-- Single-pass range scanner extracting `.muts` (~900), recursor-bearing (~900),
+and special (`t.bound ∪ fallback`, ≤ 130) records from `recArr` in `< 0.5 ms`! -/
+private def scanAuxRange (bloom : @& ByteArray) (special : @& Std.HashSet Address)
+    (recArr : @& Array (Address × Ixon.Constant)) (lo hi : Nat)
+    (muts recs spec : Array (Address × Ixon.Constant)) :
+    Array (Address × Ixon.Constant) × Array (Address × Ixon.Constant) × Array (Address × Ixon.Constant) :=
+  if hlt : lo < hi then
+    if h : lo < recArr.size then
+      let p := recArr[lo]
+      let muts := if isMutsInfo p.2.info then muts.push p else muts
+      let recs := if !(recursorMembers p.2).isEmpty then recs.push p else recs
+      let spec := if bloomMayContain bloom p.1 && special.contains p.1 then spec.push p else spec
+      scanAuxRange bloom special recArr (lo + 1) hi muts recs spec
+    else (muts, recs, spec)
+  else (muts, recs, spec)
+termination_by hi - lo
+
+private theorem scanAuxRange_toList (bloom : ByteArray) (special : Std.HashSet Address)
+    (hBloom : ∀ a, special.contains a = true → bloomMayContain bloom a = true)
+    (recArr : Array (Address × Ixon.Constant)) (lo hi : Nat)
+    (muts recs spec : Array (Address × Ixon.Constant)) :
+    let res := scanAuxRange bloom special recArr lo hi muts recs spec
+    res.1.toList = muts.toList ++ ((recArr.toList.drop lo).take (hi - lo)).filter (fun p => isMutsInfo p.2.info) ∧
+    res.2.1.toList = recs.toList ++ ((recArr.toList.drop lo).take (hi - lo)).filter (fun p => !(recursorMembers p.2).isEmpty) ∧
+    res.2.2.toList = spec.toList ++ ((recArr.toList.drop lo).take (hi - lo)).filter (fun p => special.contains p.1) := by
+  unfold scanAuxRange
+  by_cases hlt : lo < hi
+  · simp only [hlt, ↓reduceDIte]
+    by_cases h : lo < recArr.size
+    · simp only [h, ↓reduceDIte]
+      have hdrop : recArr.toList.drop lo = recArr[lo] :: recArr.toList.drop (lo + 1) := by
+        rw [List.drop_eq_getElem_cons (by simpa using h)]; rfl
+      have hsub : hi - lo = (hi - (lo + 1)) + 1 := by omega
+      have hcond : (bloomMayContain bloom recArr[lo].1 && special.contains recArr[lo].1) =
+          special.contains recArr[lo].1 := by
+        cases hc : special.contains recArr[lo].1 with
+        | false => simp
+        | true => simp [hBloom _ hc]
+      have ih := scanAuxRange_toList bloom special hBloom recArr (lo + 1) hi
+        (if isMutsInfo recArr[lo].2.info then muts.push recArr[lo] else muts)
+        (if !(recursorMembers recArr[lo].2).isEmpty then recs.push recArr[lo] else recs)
+        (if bloomMayContain bloom recArr[lo].1 && special.contains recArr[lo].1 then spec.push recArr[lo] else spec)
+      dsimp only at ih ⊢
+      refine ⟨?_, ?_, ?_⟩
+      · rw [ih.1, hdrop, hsub, List.take_succ_cons, List.filter_cons]
+        cases isMutsInfo recArr[lo].2.info <;> simp [List.append_assoc]
+      · rw [ih.2.1, hdrop, hsub, List.take_succ_cons, List.filter_cons]
+        cases (recursorMembers recArr[lo].2).isEmpty <;> simp [List.append_assoc]
+      · rw [ih.2.2, hcond, hdrop, hsub, List.take_succ_cons, List.filter_cons]
+        cases special.contains recArr[lo].1 <;> simp [List.append_assoc]
+    · simp only [h, ↓reduceDIte]
+      have hge : recArr.toList.length ≤ lo := by simp; omega
+      rw [List.drop_eq_nil_of_le hge, List.take_nil]; simp
+  · simp only [hlt, ↓reduceDIte]
+    have h0 : hi - lo = 0 := by omega
+    rw [h0, List.take_zero]; simp
+termination_by hi - lo
+
+private def scanAuxPar (workers : Nat) (bloom : ByteArray) (special : Std.HashSet Address)
+    (recArr : Array (Address × Ixon.Constant)) :
+    Array (Address × Ixon.Constant) × Array (Address × Ixon.Constant) × Array (Address × Ixon.Constant) :=
+  if workers ≤ 1 || recArr.size ≤ 512 then
+    scanAuxRange bloom special recArr 0 recArr.size (Array.emptyWithCapacity 1024)
+      (Array.emptyWithCapacity 1024) (Array.emptyWithCapacity 160)
+  else
+    let chunk := Nat.max 1024 ((recArr.size + workers - 1) / workers)
+    let tasks := (rangesOf (chunk - 1) recArr.size 0).map fun (lo, hi) =>
+      Task.spawn fun _ => scanAuxRange bloom special recArr lo hi #[] #[] #[]
+    tasks.foldl (init := (Array.emptyWithCapacity 1024, Array.emptyWithCapacity 1024, Array.emptyWithCapacity 160))
+      fun (am, ar, asp) t =>
+        let (m, r, sp) := t.get
+        (am ++ m, ar ++ r, asp ++ sp)
+
+private theorem scanAuxPar_toList (workers : Nat) (bloom : ByteArray) (special : Std.HashSet Address)
+    (hBloom : ∀ a, special.contains a = true → bloomMayContain bloom a = true)
+    (recArr : Array (Address × Ixon.Constant)) :
+    let res := scanAuxPar workers bloom special recArr
+    res.1.toList = recArr.toList.filter (fun p => isMutsInfo p.2.info) ∧
+    res.2.1.toList = recArr.toList.filter (fun p => !(recursorMembers p.2).isEmpty) ∧
+    res.2.2.toList = recArr.toList.filter (fun p => special.contains p.1) := by
+  unfold scanAuxPar
+  split
+  · have h := scanAuxRange_toList bloom special hBloom recArr 0 recArr.size
+      (Array.emptyWithCapacity 1024) (Array.emptyWithCapacity 1024) (Array.emptyWithCapacity 160)
+    have hE1 : (Array.emptyWithCapacity 1024 : Array (Address × Ixon.Constant)).toList = [] := rfl
+    have hE2 : (Array.emptyWithCapacity 160 : Array (Address × Ixon.Constant)).toList = [] := rfl
+    have hTake : (recArr.toList.drop 0).take (recArr.size - 0) = recArr.toList := by
+      rw [List.drop_zero, Nat.sub_zero, List.take_of_length_le (by simp)]
+    dsimp only at h
+    rw [hE1, hE2, List.nil_append, List.nil_append, List.nil_append, hTake] at h
+    exact h
+  · dsimp only
+    have hFold : ∀ (rs : List (Nat × Nat))
+        (am ar asp : Array (Address × Ixon.Constant)),
+        let res := (rs.map fun (lo, hi) => scanAuxRange bloom special recArr lo hi #[] #[] #[]).foldl
+          (init := (am, ar, asp)) fun (a1, a2, a3) (m, r, sp) =>
+            (a1 ++ m, a2 ++ r, a3 ++ sp)
+        res.1.toList = am.toList ++ (rs.map fun (lo, hi) => ((recArr.toList.drop lo).take (hi - lo)).filter (fun p => isMutsInfo p.2.info)).flatten ∧
+        res.2.1.toList = ar.toList ++ (rs.map fun (lo, hi) => ((recArr.toList.drop lo).take (hi - lo)).filter (fun p => !(recursorMembers p.2).isEmpty)).flatten ∧
+        res.2.2.toList = asp.toList ++ (rs.map fun (lo, hi) => ((recArr.toList.drop lo).take (hi - lo)).filter (fun p => special.contains p.1)).flatten := by
+      intro rs
+      induction rs with
+      | nil => intro am ar asp; simp
+      | cons p rest ih =>
+        intro am ar asp
+        rcases p with ⟨lo, hi⟩
+        dsimp only
+        simp only [List.map_cons, List.foldl_cons, List.flatten_cons]
+        have hS := scanAuxRange_toList bloom special hBloom recArr lo hi #[] #[] #[]
+        have hI := ih (am ++ (scanAuxRange bloom special recArr lo hi #[] #[] #[]).1)
+          (ar ++ (scanAuxRange bloom special recArr lo hi #[] #[] #[]).2.1)
+          (asp ++ (scanAuxRange bloom special recArr lo hi #[] #[] #[]).2.2)
+        dsimp only at hS hI ⊢
+        refine ⟨?_, ?_, ?_⟩
+        · rw [hI.1, Array.toList_append, hS.1]; simp [List.append_assoc]
+        · rw [hI.2.1, Array.toList_append, hS.2.1]; simp [List.append_assoc]
+        · rw [hI.2.2, Array.toList_append, hS.2.2]; simp [List.append_assoc]
+    have hMapTasks : ∀ (rs : List (Nat × Nat)) (acc : Array (Address × Ixon.Constant) × Array (Address × Ixon.Constant) × Array (Address × Ixon.Constant)),
+        (rs.map fun (lo, hi) => Task.spawn fun _ => scanAuxRange bloom special recArr lo hi #[] #[] #[]).foldl
+          (init := acc) (fun (a1, a2, a3) t => let (m, r, sp) := t.get; (a1 ++ m, a2 ++ r, a3 ++ sp)) =
+        (rs.map fun (lo, hi) => scanAuxRange bloom special recArr lo hi #[] #[] #[]).foldl
+          (init := acc) (fun (a1, a2, a3) (m, r, sp) => (a1 ++ m, a2 ++ r, a3 ++ sp)) := by
+      intro rs
+      induction rs with
+      | nil => intro _; rfl
+      | cons p rest ih => intro acc; exact ih _
+    have hF := hFold (rangesOf (Nat.max 1024 ((recArr.size + workers - 1) / workers) - 1) recArr.size 0)
+      (Array.emptyWithCapacity 1024) (Array.emptyWithCapacity 1024) (Array.emptyWithCapacity 160)
+    rw [← hMapTasks] at hF
+    dsimp only at hF
+    have hFlatFilter : ∀ (p : Address × Ixon.Constant → Bool) (ls : List (List (Address × Ixon.Constant))),
+        (ls.map (List.filter p)).flatten = ls.flatten.filter p := by
+      intro p ls
+      induction ls with
+      | nil => rfl
+      | cons x xs ih => simp only [List.map_cons, List.flatten_cons, List.filter_append, ih]
+    have hE1 : (Array.emptyWithCapacity 1024 : Array (Address × Ixon.Constant)).toList = [] := rfl
+    have hE2 : (Array.emptyWithCapacity 160 : Array (Address × Ixon.Constant)).toList = [] := rfl
+    have hR := rangesOf_flatten recArr.toList (Nat.max 1024 ((recArr.size + workers - 1) / workers) - 1) recArr.size 0
+    have hTake : (recArr.toList.drop 0).take (recArr.size - 0) = recArr.toList := by
+      rw [List.drop_zero, Nat.sub_zero, List.take_of_length_le (by simp)]
+    rw [hTake] at hR
+    refine ⟨?_, ?_, ?_⟩
+    · rw [hF.1, hE1, List.nil_append]
+      have : ((rangesOf (Nat.max 1024 ((recArr.size + workers - 1) / workers) - 1) recArr.size 0).map
+          fun (lo, hi) => ((recArr.toList.drop lo).take (hi - lo)).filter fun p => isMutsInfo p.2.info).flatten =
+          (((rangesOf (Nat.max 1024 ((recArr.size + workers - 1) / workers) - 1) recArr.size 0).map
+          fun (lo, hi) => (recArr.toList.drop lo).take (hi - lo)).map (List.filter fun p => isMutsInfo p.2.info)).flatten := by
+        simp only [List.map_map]; rfl
+      rw [this, hFlatFilter, hR]
+    · rw [hF.2.1, hE1, List.nil_append]
+      have : ((rangesOf (Nat.max 1024 ((recArr.size + workers - 1) / workers) - 1) recArr.size 0).map
+          fun (lo, hi) => ((recArr.toList.drop lo).take (hi - lo)).filter fun p => !(recursorMembers p.2).isEmpty).flatten =
+          (((rangesOf (Nat.max 1024 ((recArr.size + workers - 1) / workers) - 1) recArr.size 0).map
+          fun (lo, hi) => (recArr.toList.drop lo).take (hi - lo)).map (List.filter fun p => !(recursorMembers p.2).isEmpty)).flatten := by
+        simp only [List.map_map]; rfl
+      rw [this, hFlatFilter, hR]
+    · rw [hF.2.2, hE2, List.nil_append]
+      have : ((rangesOf (Nat.max 1024 ((recArr.size + workers - 1) / workers) - 1) recArr.size 0).map
+          fun (lo, hi) => ((recArr.toList.drop lo).take (hi - lo)).filter fun p => special.contains p.1).flatten =
+          (((rangesOf (Nat.max 1024 ((recArr.size + workers - 1) / workers) - 1) recArr.size 0).map
+          fun (lo, hi) => (recArr.toList.drop lo).take (hi - lo)).map (List.filter fun p => special.contains p.1)).flatten := by
+        simp only [List.map_map]; rfl
+      rw [this, hFlatFilter, hR]
+
+private theorem nodup_filter_fst {α β : Type} {xs : List (α × β)} (p : α × β → Bool)
+    (h : (xs.map Prod.fst).Nodup) : ((xs.filter p).map Prod.fst).Nodup := by
+  induction xs with
+  | nil => exact List.nodup_nil
+  | cons x rest ih =>
+    simp only [List.map_cons, List.nodup_cons] at h
+    rw [List.filter_cons]
+    cases p x with
+    | false => simp only [Bool.false_eq_true, ↓reduceIte]; exact ih h.2
+    | true =>
+      simp only [↓reduceIte, List.map_cons, List.nodup_cons]
+      refine ⟨fun hmem => h.1 ?_, ih h.2⟩
+      rw [List.mem_map] at hmem ⊢
+      rcases hmem with ⟨q, hq, hEq⟩
+      exact ⟨q, (List.mem_filter.mp hq).1, hEq⟩
+
+private theorem foldl_insert_filter_getElem? {α β : Type} [BEq α] [Hashable α] [LawfulBEq α]
+    (xs : List (α × β)) (p : α × β → Bool) (hNodup : (xs.map Prod.fst).Nodup)
+    (m : Std.HashMap α β) (hEmpty : ∀ (k : α), m[k]? = none) (a : α) :
+    ((xs.filter p).foldl (fun mp (k, v) => mp.insert k v) m)[a]? =
+      match (xs.foldl (fun mp (k, v) => mp.insert k v) m)[a]? with
+      | some v => if p (a, v) then some v else none
+      | none => none := by
+  have hndF := nodup_filter_fst p hNodup
+  by_cases hIn : a ∈ xs.map Prod.fst
+  · rw [List.mem_map] at hIn
+    rcases hIn with ⟨⟨a', v⟩, hmem, rfl⟩
+    have hFull : (xs.foldl (fun mp (k, w) => mp.insert k w) m)[a']? = some v :=
+      foldl_insert_getElem?_of_mem_nodup xs hNodup m hmem
+    rw [hFull]
+    dsimp only
+    cases hp : p (a', v) with
+    | true =>
+      simp only [↓reduceIte]
+      have hmemF : (a', v) ∈ xs.filter p := List.mem_filter.mpr ⟨hmem, hp⟩
+      exact foldl_insert_getElem?_of_mem_nodup (xs.filter p) hndF m hmemF
+    | false =>
+      simp only [Bool.false_eq_true, ↓reduceIte]
+      have hNotF : a' ∉ (xs.filter p).map Prod.fst := by
+        intro hfm
+        rw [List.mem_map] at hfm
+        rcases hfm with ⟨⟨a'', w⟩, hq, heq⟩
+        dsimp only at heq; subst heq
+        have ⟨hqMem, hqP⟩ := List.mem_filter.mp hq
+        have hW : (xs.foldl (fun mp (k, u) => mp.insert k u) m)[a'']? = some w :=
+          foldl_insert_getElem?_of_mem_nodup xs hNodup m hqMem
+        rw [hFull] at hW; cases hW; rw [hp] at hqP; cases hqP
+      rw [foldl_insert_getElem?_of_not_mem (xs.filter p) m a' hNotF, hEmpty a']
+  · have hNotF : a ∉ (xs.filter p).map Prod.fst := by
+      intro hfm; apply hIn
+      rw [List.mem_map] at hfm ⊢
+      rcases hfm with ⟨q, hq, rfl⟩
+      exact ⟨q, (List.mem_filter.mp hq).1, rfl⟩
+    rw [foldl_insert_getElem?_of_not_mem xs m a hIn,
+        foldl_insert_getElem?_of_not_mem (xs.filter p) m a hNotF, hEmpty a]
+
+private structure MIdxStage1 (recArr fallback : Array (Address × Ixon.Constant)) where
+  m : Std.HashMap Address Ixon.Constant
+  hm : ∀ (a : Address), m[a]? = (recordMap recArr)[a]?
+  index : RecIndex
+  hIdx : index = buildIndex (fun a => m[a]? <|> ((recordMap fallback)[a]? <|> none))
+    (indexedRecords (fun a => m[a]? <|> ((recordMap fallback)[a]? <|> none)) recArr fallback)
+
+private structure BlobLitsStage1 (bs : List (Address × ByteArray)) where
+  blobMap : Std.HashMap Address ByteArray
+  hBlobMap : ∀ (a : Address), blobMap[a]? = (blobMapSpec bs)[a]?
+  lits : LitCache (blobMap[·]?)
+
+private structure PreScanStage1 (t : Ix.Kernel.RoleTable)
+    (recArr fallback : Array (Address × Ixon.Constant)) where
+  fm : Std.HashMap Address Ixon.Constant
+  hfm : ∀ (a : Address), fm[a]? = (recordMap fallback)[a]?
+  mutsMap : Std.HashMap Address Ixon.Constant
+  mutsStore : Store
+  roles : Bindings .anon
+  recRecs : Array (Address × Ixon.Constant)
+  fbExtra : Array (Address × Ixon.Constant)
+  hRecRecsList : recRecs.toList = recArr.toList.filter (fun p => !(recursorMembers p.2).isEmpty)
+  hMutsAgree : ∀ (a : Address),
+    (match mutsStore a with | some c => if isMutsInfo c.info then some c else none | none => none) =
+    (match (recordMap recArr)[a]? <|> ((recordMap fallback)[a]? <|> none) with
+     | some c => if isMutsInfo c.info then some c else none | none => none)
+  hFbEq : fbExtra = fallback.filter (fun (a, _) => !(knownSpecOf recArr).contains a)
+  hRolesEq : roles = bindingsOf (fun a => (recordMap recArr)[a]? <|> ((recordMap fallback)[a]? <|> none)) t
+  hFbNotInRec : ∀ p ∈ fbExtra.toList, (recordMap recArr)[p.1]? = none
+
+private def buildPreScanStage1 (workers : Nat) (t : Ix.Kernel.RoleTable)
+    (recArr fallback : Array (Address × Ixon.Constant))
+    (hnd : (recArr.toList.map Prod.fst).Nodup) : PreScanStage1 t recArr fallback :=
+  let fm := recordMapFast fallback
+  have hfm : ∀ (a : Address), fm[a]? = (recordMap fallback)[a]? := recordMapFast_getElem? fallback
+  let specialAddrs : Std.HashSet Address :=
+    let s1 := t.bound.foldl (init := Std.HashSet.emptyWithCapacity (t.bound.size + fallback.size + 8))
+      fun s (_, a) => s.insert a
+    fallback.foldl (init := s1) fun s (a, _) => s.insert a
+  let specialBloom : ByteArray :=
+    let b1 := t.bound.foldl (init := bloomEmpty) fun b (_, a) => bloomInsert b a
+    fallback.foldl (init := b1) fun b (a, _) => bloomInsert b a
+  have hSpecBloom : ∀ a, specialAddrs.contains a = true → bloomMayContain specialBloom a = true := by
+    have hFoldB : ∀ {β : Type} (g : β → Address) (xs : List β)
+        (s : Std.HashSet Address) (b : ByteArray),
+        b.size = bloomSize →
+        (∀ x, s.contains x = true → bloomMayContain b x = true) →
+        (xs.foldl (fun b p => bloomInsert b (g p)) b).size = bloomSize ∧
+        ∀ x, (xs.foldl (fun s p => s.insert (g p)) s).contains x = true →
+             bloomMayContain (xs.foldl (fun b p => bloomInsert b (g p)) b) x = true := by
+      intro β g xs
+      induction xs with
+      | nil => intro s b hbs h; exact ⟨hbs, h⟩
+      | cons p rest ih =>
+        intro s b hbs h
+        simp only [List.foldl_cons]
+        refine ih (s.insert (g p)) (bloomInsert b (g p)) ((bloomInsert_size b (g p)).trans hbs) ?_
+        intro y hy
+        rw [Std.HashSet.contains_insert, Bool.or_eq_true] at hy
+        rcases hy with heq | hmem
+        · rw [← eq_of_beq heq]; exact bloomMayContain_self b hbs (g p)
+        · exact bloomMayContain_mono b (g p) y (h y hmem)
+    have h1 := hFoldB (fun p : Ix.Kernel.Role × Address => p.2) t.bound.toList
+      (Std.HashSet.emptyWithCapacity (t.bound.size + fallback.size + 8)) bloomEmpty bloomEmpty_size
+      (fun _ h => by simp at h)
+    have h2 := hFoldB (fun p : Address × Ixon.Constant => p.1) fallback.toList _ _ h1.1 h1.2
+    dsimp only [specialAddrs, specialBloom]
+    rw [← Array.foldl_toList, ← Array.foldl_toList, ← Array.foldl_toList, ← Array.foldl_toList]
+    exact h2.2
+  have hSpecBound : ∀ p ∈ t.bound.toList, specialAddrs.contains p.2 = true := by
+    intro p hp
+    have hMem1 : ∀ (xs : List (Ix.Kernel.Role × Address)) (s : Std.HashSet Address),
+        ∀ q ∈ xs, (xs.foldl (fun s (_, a) => s.insert a) s).contains q.2 = true := by
+      intro xs; induction xs with
+      | nil => intro _ _ h; cases h
+      | cons x rest ih =>
+        intro s q hq
+        simp only [List.foldl_cons]
+        rcases List.mem_cons.mp hq with rfl | hr
+        · have hPres : ∀ (ys : List (Ix.Kernel.Role × Address)) (st : Std.HashSet Address),
+              st.contains q.2 = true → (ys.foldl (fun s (_, a) => s.insert a) st).contains q.2 = true := by
+            intro ys; induction ys with
+            | nil => intro _ h; exact h
+            | cons _ r' ihr => intro st hst; exact ihr _ (by rw [Std.HashSet.contains_insert, hst, Bool.or_true])
+          exact hPres rest _ (by simp)
+        · exact ih _ q hr
+    have hPres2 : ∀ (ys : List (Address × Ixon.Constant)) (st : Std.HashSet Address),
+        st.contains p.2 = true → (ys.foldl (fun s (a, _) => s.insert a) st).contains p.2 = true := by
+      intro ys; induction ys with
+      | nil => intro _ h; exact h
+      | cons _ r' ihr => intro st hst; exact ihr _ (by rw [Std.HashSet.contains_insert, hst, Bool.or_true])
+    dsimp only [specialAddrs]
+    rw [← Array.foldl_toList, ← Array.foldl_toList]
+    exact hPres2 fallback.toList _ (hMem1 t.bound.toList _ p hp)
+  have hSpecFb : ∀ p ∈ fallback.toList, specialAddrs.contains p.1 = true := by
+    intro p hp
+    have hMem2 : ∀ (ys : List (Address × Ixon.Constant)) (st : Std.HashSet Address),
+        ∀ q ∈ ys, (ys.foldl (fun s (a, _) => s.insert a) st).contains q.1 = true := by
+      intro ys; induction ys with
+      | nil => intro _ _ h; cases h
+      | cons x rest ih =>
+        intro st q hq
+        simp only [List.foldl_cons]
+        rcases List.mem_cons.mp hq with rfl | hr
+        · have hPres : ∀ (zs : List (Address × Ixon.Constant)) (s' : Std.HashSet Address),
+              s'.contains q.1 = true → (zs.foldl (fun s (a, _) => s.insert a) s').contains q.1 = true := by
+            intro zs; induction zs with
+            | nil => intro _ h; exact h
+            | cons _ r' ihr => intro s' hs'; exact ihr _ (by rw [Std.HashSet.contains_insert, hs', Bool.or_true])
+          exact hPres rest _ (by simp)
+        · exact ih _ q hr
+    dsimp only [specialAddrs]
+    rw [← Array.foldl_toList]
+    exact hMem2 fallback.toList _ p hp
+  let scanRes := scanAuxPar workers specialBloom specialAddrs recArr
+  let recMuts := scanRes.1
+  let recRecs := scanRes.2.1
+  let recSpec := scanRes.2.2
+  have hScan := scanAuxPar_toList workers specialBloom specialAddrs hSpecBloom recArr
+  have hRecMutsList : recMuts.toList = recArr.toList.filter (fun p => isMutsInfo p.2.info) := hScan.1
+  have hRecRecsList : recRecs.toList = recArr.toList.filter (fun p => !(recursorMembers p.2).isEmpty) := hScan.2.1
+  have hRecSpecList : recSpec.toList = recArr.toList.filter (fun p => specialAddrs.contains p.1) := hScan.2.2
+  let recSpecMap : Std.HashMap Address Ixon.Constant :=
+    recSpec.foldl (init := Std.HashMap.emptyWithCapacity (recSpec.size + 8)) fun mp (a, c) => mp.insert a c
+  have hRecSpecGet : ∀ (a : Address),
+      recSpecMap[a]? = if specialAddrs.contains a then (recordMap recArr)[a]? else none := by
+    intro a
+    have hEqM : (recordMap recArr)[a]? =
+        (recArr.toList.foldl (fun mp (k, v) => mp.insert k v) (Std.HashMap.emptyWithCapacity (recSpec.size + 8)))[a]? := by
+      rw [← recordMapFastNodup_getElem? recArr hnd a]
+      unfold recordMapFastNodup; rw [← Array.foldl_toList]
+      exact (foldl_insert_nodup_eq_firstWins recArr.toList hnd _ {} (fun _ => by simp) (fun _ _ => by simp) a).trans
+        (foldl_insert_nodup_eq_firstWins recArr.toList hnd _ {} (fun _ => by simp) (fun _ _ => by simp) a).symm
+    dsimp only [recSpecMap]
+    rw [← Array.foldl_toList, hRecSpecList,
+        foldl_insert_filter_getElem? recArr.toList (fun p => specialAddrs.contains p.1) hnd _ (fun _ => by simp) a,
+        ← hEqM]
+    cases (recordMap recArr)[a]? <;> cases hsp : specialAddrs.contains a <;> simp [hsp]
+  let mutsMap : Std.HashMap Address Ixon.Constant :=
+    let m0 := fallback.foldl (init := Std.HashMap.emptyWithCapacity (recMuts.size + 32)) fun mp (a, _) =>
+      if recSpecMap.contains a then mp
+      else match fm[a]? with
+        | some c => if isMutsInfo c.info then mp.insert a c else mp
+        | none => mp
+    recMuts.foldl (init := m0) fun mp (a, c) => mp.insert a c
+  let mutsStore : Store := fun a => mutsMap[a]?
+  let specStore : Store := fun a => recSpecMap[a]? <|> (fm[a]? <|> mutsMap[a]?)
+  have hMutsAgree : ∀ (a : Address),
+      (match mutsStore a with | some c => if isMutsInfo c.info then some c else none | none => none) =
+      (match (recordMap recArr)[a]? <|> ((recordMap fallback)[a]? <|> none) with
+       | some c => if isMutsInfo c.info then some c else none | none => none) := by
+    intro a
+    have hM0Get : ∀ (x : Address),
+        (fallback.foldl (init := Std.HashMap.emptyWithCapacity (recMuts.size + 32)) fun mp (k, _) =>
+          if recSpecMap.contains k then mp
+          else match fm[k]? with
+            | some c => if isMutsInfo c.info then mp.insert k c else mp
+            | none => mp)[x]? =
+        if recSpecMap.contains x then none
+        else match fm[x]? with
+          | some c => if isMutsInfo c.info then some c else none
+          | none => none := by
+      intro x
+      have hFmMem : ∀ (xs : List (Address × Ixon.Constant)) (acc : Std.HashMap Address Ixon.Constant),
+          (∀ y, acc[y]? = none ∨ (recSpecMap.contains y = false ∧ acc[y]? = fm[y]? ∧ (fm[y]?.map (fun c => isMutsInfo c.info)) = some true)) →
+          (∀ y, (xs.foldl (fun mp (k, _) =>
+            if recSpecMap.contains k then mp
+            else match fm[k]? with
+              | some c => if isMutsInfo c.info then mp.insert k c else mp
+              | none => mp) acc)[y]? =
+            if y ∈ xs.map Prod.fst then
+              if recSpecMap.contains y then acc[y]?
+              else match fm[y]? with
+                | some c => if isMutsInfo c.info then some c else acc[y]?
+                | none => acc[y]?
+            else acc[y]?) := by
+        intro xs
+        induction xs with
+        | nil => intro acc _ y; simp
+        | cons p rest ih =>
+          intro acc hacc y
+          dsimp only [List.foldl]
+          have hacc' : ∀ z, (if recSpecMap.contains p.1 = true then acc
+              else match fm[p.1]? with
+                | some c => if isMutsInfo c.info = true then acc.insert p.1 c else acc
+                | none => acc)[z]? = none ∨
+              (recSpecMap.contains z = false ∧
+               (if recSpecMap.contains p.1 = true then acc
+                else match fm[p.1]? with
+                  | some c => if isMutsInfo c.info = true then acc.insert p.1 c else acc
+                  | none => acc)[z]? = fm[z]? ∧
+               (fm[z]?.map (fun c => isMutsInfo c.info)) = some true) := by
+            intro z
+            by_cases hrc : recSpecMap.contains p.1 = true
+            · simp only [hrc, ↓reduceIte]; exact hacc z
+            · have hrcF : recSpecMap.contains p.1 = false := Bool.eq_false_iff.mpr hrc
+              simp only [hrcF, Bool.false_eq_true, ↓reduceIte]
+              cases hfp : fm[p.1]? with
+              | none => exact hacc z
+              | some c =>
+                by_cases hm : isMutsInfo c.info = true
+                · simp only [hm, ↓reduceIte, Std.HashMap.getElem?_insert]
+                  by_cases heq : (p.1 == z) = true
+                  · rw [heq]; simp only [↓reduceIte]; right
+                    have hz : p.1 = z := eq_of_beq heq
+                    subst hz
+                    exact ⟨hrcF, hfp.symm, by simp [hfp, hm]⟩
+                  · have hne : (p.1 == z) = false := Bool.eq_false_iff.mpr heq
+                    simp only [hne, Bool.false_eq_true, ↓reduceIte]; exact hacc z
+                · simp only [hm, Bool.false_eq_true, ↓reduceIte]; exact hacc z
+          rw [ih _ hacc' y]
+          simp only [List.map_cons, List.mem_cons]
+          by_cases hyR : y ∈ rest.map Prod.fst
+          · simp only [hyR, or_true, ↓reduceIte]
+            by_cases hrc : recSpecMap.contains y = true
+            · simp only [hrc, ↓reduceIte]
+              by_cases heq : p.1 = y
+              · subst heq; simp [hrc]
+              · have hne : (p.1 == y) = false := beq_false_of_ne heq
+                by_cases hrcp : recSpecMap.contains p.1 = true
+                · simp [hrcp]
+                · simp only [hrcp]
+                  cases fm[p.1]? with
+                  | none => rfl
+                  | some c => by_cases hm : isMutsInfo c.info = true <;> simp [hm, Std.HashMap.getElem?_insert, hne]
+            · have hrcF : recSpecMap.contains y = false := Bool.eq_false_iff.mpr hrc
+              simp only [hrcF, Bool.false_eq_true, ↓reduceIte]
+              cases hfy : fm[y]? with
+              | none =>
+                by_cases heq : p.1 = y
+                · subst heq; simp [hrcF, hfy]
+                · have hne : (p.1 == y) = false := beq_false_of_ne heq
+                  by_cases hrcp : recSpecMap.contains p.1 = true
+                  · simp [hrcp]
+                  · simp only [hrcp]
+                    cases fm[p.1]? with
+                    | none => rfl
+                    | some c => by_cases hm : isMutsInfo c.info = true <;> simp [hm, Std.HashMap.getElem?_insert, hne]
+              | some cy =>
+                by_cases hmy : isMutsInfo cy.info = true
+                · simp [hmy]
+                · simp only [hmy]
+                  by_cases heq : p.1 = y
+                  · subst heq; simp [hrcF, hfy, hmy]
+                  · have hne : (p.1 == y) = false := beq_false_of_ne heq
+                    by_cases hrcp : recSpecMap.contains p.1 = true
+                    · simp [hrcp]
+                    · simp only [hrcp]
+                      cases fm[p.1]? with
+                      | none => rfl
+                      | some c => by_cases hm : isMutsInfo c.info = true <;> simp [hm, Std.HashMap.getElem?_insert, hne]
+          · simp only [hyR, or_false, ↓reduceIte]
+            by_cases heq : y = p.1
+            · subst heq; simp only [↓reduceIte]
+              by_cases hrc : recSpecMap.contains p.1 = true
+              · simp [hrc]
+              · have hrcF : recSpecMap.contains p.1 = false := Bool.eq_false_iff.mpr hrc
+                simp only [hrcF, Bool.false_eq_true, ↓reduceIte]
+                cases hfy : fm[p.1]? with
+                | none => rfl
+                | some cy => by_cases hmy : isMutsInfo cy.info = true <;> simp [hmy]
+            · simp only [heq, ↓reduceIte]
+              have hne : (p.1 == y) = false := beq_false_of_ne (Ne.symm heq)
+              by_cases hrcp : recSpecMap.contains p.1 = true
+              · simp [hrcp]
+              · simp only [hrcp]
+                cases fm[p.1]? with
+                | none => rfl
+                | some c => by_cases hm : isMutsInfo c.info = true <;> simp [hm, Std.HashMap.getElem?_insert, hne]
+      rw [← Array.foldl_toList, hFmMem fallback.toList _ (fun _ => Or.inl (by simp)) x]
+      by_cases hx : x ∈ fallback.toList.map Prod.fst
+      · simp only [hx, ↓reduceIte]
+        by_cases hrc : recSpecMap.contains x = true
+        · simp [hrc]
+        · simp only [hrc]
+          cases fm[x]? with
+          | none => simp
+          | some c => by_cases hm : isMutsInfo c.info = true <;> simp [hm]
+      · simp only [hx, ↓reduceIte]
+        have hfmNone : fm[x]? = none := by
+          rw [hfm x]
+          have hkc := recordMap_contains_eq_known fallback x
+          have hNotK : (knownSpecOf fallback).contains x = false := by
+            unfold knownSpecOf; rw [← Array.foldl_toList]
+            have hNotIn : ∀ (ys : List (Address × Ixon.Constant)) (s : Std.HashSet Address),
+                s.contains x = false → x ∉ ys.map Prod.fst →
+                (ys.foldl (fun s (k, _) => s.insert k) s).contains x = false := by
+              intro ys; induction ys with
+              | nil => intro _ hs _; exact hs
+              | cons q rest ih =>
+                intro s hs hnm
+                simp only [List.map_cons, List.mem_cons, not_or] at hnm
+                exact ih _ (by rw [Std.HashSet.contains_insert, hs, beq_false_of_ne (Ne.symm hnm.1)]; rfl) hnm.2
+            exact hNotIn fallback.toList {} (by simp) hx
+          rw [hNotK] at hkc
+          exact Std.HashMap.getElem?_eq_none (by rw [← Std.HashMap.contains_iff_mem]; simp [hkc])
+        by_cases hrc : recSpecMap.contains x = true <;> simp [hrc, hfmNone]
+    have hMutsNd := nodup_filter_fst (fun p : Address × Ixon.Constant => isMutsInfo p.2.info) hnd
+    dsimp only [mutsStore, mutsMap]
+    rw [← Array.foldl_toList, hRecMutsList]
+    by_cases hInRec : a ∈ recArr.toList.map Prod.fst
+    · rw [List.mem_map] at hInRec
+      rcases hInRec with ⟨⟨a', c⟩, hmem, rfl⟩
+      have hRm : (recordMap recArr)[a']? = some c := by
+        rw [← recordMapFastNodup_getElem? recArr hnd a']
+        exact recordMapFastNodup_getElem?_of_mem recArr hnd hmem
+      rw [hRm]
+      by_cases hM : isMutsInfo c.info = true
+      · have hmemM : (a', c) ∈ recArr.toList.filter (fun p => isMutsInfo p.2.info) :=
+          List.mem_filter.mpr ⟨hmem, hM⟩
+        rw [foldl_insert_getElem?_of_mem_nodup _ hMutsNd _ hmemM]
+        simp [hM]
+      · have hMF : isMutsInfo c.info = false := Bool.eq_false_iff.mpr hM
+        have hNotM : a' ∉ (recArr.toList.filter (fun p => isMutsInfo p.2.info)).map Prod.fst := by
+          intro hmF
+          rw [List.mem_map] at hmF
+          rcases hmF with ⟨⟨a'', c'⟩, hq, heq⟩; dsimp only at heq; subst heq
+          have ⟨hqMem, hqM⟩ := List.mem_filter.mp hq
+          have hRm2 : (recordMap recArr)[a'']? = some c' := by
+            rw [← recordMapFastNodup_getElem? recArr hnd a'']
+            exact recordMapFastNodup_getElem?_of_mem recArr hnd hqMem
+          rw [hRm] at hRm2; cases hRm2; rw [hMF] at hqM; cases hqM
+        rw [foldl_insert_getElem?_of_not_mem _ _ a' hNotM, hM0Get a']
+        have hRhs : (match (some c <|> ((recordMap fallback)[a']? <|> none)) with
+            | some c => if isMutsInfo c.info then some c else none | none => none) = none := by
+          simp [hMF]
+        rw [hRhs]
+        by_cases hrc : recSpecMap.contains a' = true
+        · simp [hrc]
+        · have hrcF : recSpecMap.contains a' = false := Bool.eq_false_iff.mpr hrc
+          simp only [hrcF, Bool.false_eq_true, ↓reduceIte]
+          have hNotFb : a' ∉ fallback.toList.map Prod.fst := by
+            intro hfbM
+            rw [List.mem_map] at hfbM
+            rcases hfbM with ⟨q, hq, hqEq⟩
+            have hSp : specialAddrs.contains a' = true := hqEq ▸ hSpecFb q hq
+            have hRc : recSpecMap.contains a' = true := by
+              simp only [Std.HashMap.contains_eq_isSome_getElem?, hRecSpecGet a', hSp, ↓reduceIte, hRm]; rfl
+            exact hrc hRc
+          have hfmNone : fm[a']? = none := by
+            rw [hfm a']
+            have hkc := recordMap_contains_eq_known fallback a'
+            have hNotK : (knownSpecOf fallback).contains a' = false := by
+              unfold knownSpecOf; rw [← Array.foldl_toList]
+              have hNotIn : ∀ (ys : List (Address × Ixon.Constant)) (s : Std.HashSet Address),
+                  s.contains a' = false → a' ∉ ys.map Prod.fst →
+                  (ys.foldl (fun s (k, _) => s.insert k) s).contains a' = false := by
+                intro ys; induction ys with
+                | nil => intro _ hs _; exact hs
+                | cons q rest ih =>
+                  intro s hs hnm
+                  simp only [List.map_cons, List.mem_cons, not_or] at hnm
+                  exact ih _ (by rw [Std.HashSet.contains_insert, hs, beq_false_of_ne (Ne.symm hnm.1)]; rfl) hnm.2
+              exact hNotIn fallback.toList {} (by simp) hNotFb
+            rw [hNotK] at hkc
+            exact Std.HashMap.getElem?_eq_none (by rw [← Std.HashMap.contains_iff_mem]; simp [hkc])
+          simp [hfmNone]
+    · have hRmNone : (recordMap recArr)[a]? = none := by
+        rw [← recordMapFastNodup_getElem? recArr hnd a]
+        unfold recordMapFastNodup; rw [← Array.foldl_toList, foldl_insert_getElem?_of_not_mem _ _ a hInRec]
+        simp
+      have hNotM : a ∉ (recArr.toList.filter (fun p => isMutsInfo p.2.info)).map Prod.fst := by
+        intro hmF; apply hInRec
+        rw [List.mem_map] at hmF ⊢
+        rcases hmF with ⟨q, hq, rfl⟩; exact ⟨q, (List.mem_filter.mp hq).1, rfl⟩
+      have hRcNone : recSpecMap.contains a = false := by
+        rw [Std.HashMap.contains_eq_isSome_getElem?, hRecSpecGet a, hRmNone]
+        cases specialAddrs.contains a <;> rfl
+      rw [foldl_insert_getElem?_of_not_mem _ _ a hNotM, hM0Get a, hRcNone, hRmNone, ← hfm a]
+      simp only [Bool.false_eq_true, ↓reduceIte]
+      cases hfa : fm[a]? with
+      | none => rfl
+      | some c => by_cases hm : isMutsInfo c.info = true <;> simp [hm]
+  let fbExtra := fallback.filter (fun (a, _) => !recSpecMap.contains a)
+  have hFbEq : fbExtra = fallback.filter (fun (a, _) => !(knownSpecOf recArr).contains a) := by
+    dsimp only [fbExtra]
+    apply Array.ext'
+    simp only [Array.toList_filter]
+    apply List.filter_congr
+    intro p hp
+    have hSp : specialAddrs.contains p.1 = true := hSpecFb p hp
+    have hC : recSpecMap.contains p.1 = (knownSpecOf recArr).contains p.1 := by
+      rw [Std.HashMap.contains_eq_isSome_getElem?, hRecSpecGet p.1]
+      simp only [hSp, ↓reduceIte]
+      rw [← Std.HashMap.contains_eq_isSome_getElem?, recordMap_contains_eq_known]
+    rw [hC]
+  have hFbNotInRec : ∀ p ∈ fbExtra.toList, (recordMap recArr)[p.1]? = none := by
+    intro p hp
+    dsimp only [fbExtra] at hp
+    rw [Array.toList_filter, List.mem_filter] at hp
+    have hSp : specialAddrs.contains p.1 = true := hSpecFb p hp.1
+    have hRcF : recSpecMap.contains p.1 = false := by simpa using hp.2
+    have hRcNone : recSpecMap[p.1]? = none :=
+      Std.HashMap.getElem?_eq_none (by rw [← Std.HashMap.contains_iff_mem]; simp [hRcF])
+    rw [hRecSpecGet p.1] at hRcNone
+    simp only [hSp, ↓reduceIte] at hRcNone
+    exact hRcNone
+  let roles : Bindings .anon := bindingsOf specStore t
+  let fullStoreSpec : Store := fun a => (recordMap recArr)[a]? <|> ((recordMap fallback)[a]? <|> none)
+  have hSpecMuts : ∀ (a : Address),
+      (match specStore a with | some c => if isMutsInfo c.info then some c else none | none => none) =
+      (match fullStoreSpec a with | some c => if isMutsInfo c.info then some c else none | none => none) := by
+    intro a
+    dsimp only [specStore, fullStoreSpec]
+    have hma := hMutsAgree a
+    dsimp only [mutsStore] at hma
+    rw [hRecSpecGet a, ← hfm a]
+    by_cases hSp : specialAddrs.contains a = true
+    · simp only [hSp, ↓reduceIte]
+      cases hr : (recordMap recArr)[a]? with
+      | some c => rfl
+      | none =>
+        cases hf : fm[a]? with
+        | some c => rfl
+        | none => rw [hr, ← hfm a, hf] at hma; exact hma
+    · have hSpF : specialAddrs.contains a = false := Bool.eq_false_iff.mpr hSp
+      simp only [hSpF, Bool.false_eq_true, ↓reduceIte]
+      cases hf : fm[a]? with
+      | none => rw [← hfm a, hf] at hma; exact hma
+      | some c =>
+        exfalso
+        have hInFb : a ∈ fallback.toList.map Prod.fst :=
+          Classical.byContradiction fun hNot => by
+            have hkc := recordMap_contains_eq_known fallback a
+            have hNotK : (knownSpecOf fallback).contains a = false := by
+              unfold knownSpecOf; rw [← Array.foldl_toList]
+              have hNotIn : ∀ (ys : List (Address × Ixon.Constant)) (s : Std.HashSet Address),
+                  s.contains a = false → a ∉ ys.map Prod.fst →
+                  (ys.foldl (fun s (k, _) => s.insert k) s).contains a = false := by
+                intro ys; induction ys with
+                | nil => intro _ hs _; exact hs
+                | cons q rest ih =>
+                  intro s hs hnm
+                  simp only [List.map_cons, List.mem_cons, not_or] at hnm
+                  exact ih _ (by rw [Std.HashSet.contains_insert, hs, beq_false_of_ne (Ne.symm hnm.1)]; rfl) hnm.2
+              exact hNotIn fallback.toList {} (by simp) hNot
+            rw [hNotK] at hkc
+            have hNone : (recordMap fallback)[a]? = none :=
+              Std.HashMap.getElem?_eq_none (by rw [← Std.HashMap.contains_iff_mem]; simp [hkc])
+            rw [hfm a, hNone] at hf; cases hf
+        rw [List.mem_map] at hInFb
+        rcases hInFb with ⟨q, hq, hqEq⟩
+        exact hSp (hqEq ▸ hSpecFb q hq)
+  have hMutsOnly : ∀ (x : Address) (mc : Ixon.Constant), mutsMap[x]? = some mc → isMutsInfo mc.info = true := by
+    have hM0Only : ∀ (xs : List (Address × Ixon.Constant)) (acc : Std.HashMap Address Ixon.Constant),
+        (∀ (x : Address) (mc : Ixon.Constant), acc[x]? = some mc → isMutsInfo mc.info = true) →
+        ∀ (x : Address) (mc : Ixon.Constant), (xs.foldl (fun mp (k, _) =>
+          if recSpecMap.contains k then mp
+          else match fm[k]? with
+            | some c => if isMutsInfo c.info then mp.insert k c else mp
+            | none => mp) acc)[x]? = some mc → isMutsInfo mc.info = true := by
+      intro xs; induction xs with
+      | nil => intro _ h; exact h
+      | cons p rest ih =>
+        intro acc hacc
+        apply ih
+        intro x mc hmc
+        dsimp only at hmc
+        by_cases hrc : recSpecMap.contains p.1 = true
+        · simp only [hrc, ↓reduceIte] at hmc; exact hacc x mc hmc
+        · have hrcF : recSpecMap.contains p.1 = false := Bool.eq_false_iff.mpr hrc
+          simp only [hrcF, Bool.false_eq_true, ↓reduceIte] at hmc
+          cases hfp : fm[p.1]? with
+          | none => rw [hfp] at hmc; exact hacc x mc hmc
+          | some c =>
+            rw [hfp] at hmc
+            dsimp only at hmc
+            by_cases hm : isMutsInfo c.info = true
+            · simp only [hm, ↓reduceIte, Std.HashMap.getElem?_insert] at hmc
+              by_cases heq : (p.1 == x) = true
+              · simp only [heq, ↓reduceIte, Option.some.injEq] at hmc; subst hmc; exact hm
+              · have hne : (p.1 == x) = false := Bool.eq_false_iff.mpr heq
+                simp only [hne, Bool.false_eq_true, ↓reduceIte] at hmc; exact hacc x mc hmc
+            · have hmF : isMutsInfo c.info = false := Bool.eq_false_iff.mpr hm
+              simp only [hmF, Bool.false_eq_true, ↓reduceIte] at hmc; exact hacc x mc hmc
+    have hRecOnly : ∀ (xs : List (Address × Ixon.Constant)) (acc : Std.HashMap Address Ixon.Constant),
+        (∀ p ∈ xs, isMutsInfo p.2.info = true) →
+        (∀ (x : Address) (mc : Ixon.Constant), acc[x]? = some mc → isMutsInfo mc.info = true) →
+        ∀ (x : Address) (mc : Ixon.Constant), (xs.foldl (fun mp (k, v) => mp.insert k v) acc)[x]? = some mc → isMutsInfo mc.info = true := by
+      intro xs; induction xs with
+      | nil => intro _ _ h; exact h
+      | cons p rest ih =>
+        intro acc hxs hacc
+        apply ih _ (fun q hq => hxs q (List.mem_cons_of_mem p hq))
+        intro x mc hmc
+        rw [Std.HashMap.getElem?_insert] at hmc
+        by_cases heq : (p.1 == x) = true
+        · simp only [heq, ↓reduceIte, Option.some.injEq] at hmc; subst hmc
+          exact hxs p (List.mem_cons_self ..)
+        · simp only [heq] at hmc; exact hacc x mc hmc
+    dsimp only [mutsMap]
+    rw [← Array.foldl_toList, ← Array.foldl_toList, hRecMutsList]
+    exact hRecOnly _ _ (fun q hq => (List.mem_filter.mp hq).2)
+      (hM0Only fallback.toList _ (fun _ _ h => by simp at h))
+  have hRolesEq : roles = bindingsOf fullStoreSpec t := by
+    unfold roles bindingsOf
+    congr 1
+    rw [← Array.foldl_toList, ← Array.foldl_toList]
+    have hF : ∀ (xs : List (Ix.Kernel.Role × Address))
+        (hxs : ∀ p ∈ xs, specialAddrs.contains p.2 = true)
+        (acc : Std.HashMap (ConstRef Address) (CName .anon)),
+        xs.foldl (fun m (r, a) => match resolve specStore a with
+          | some ref => if m.contains ref then m else m.insert ref (Ix.Kernel.roleKey r)
+          | none => m) acc =
+        xs.foldl (fun m (r, a) => match resolve fullStoreSpec a with
+          | some ref => if m.contains ref then m else m.insert ref (Ix.Kernel.roleKey r)
+          | none => m) acc := by
+      intro xs
+      induction xs with
+      | nil => intro _ _; rfl
+      | cons p rest ih =>
+        intro hxs acc
+        have hpSp := hxs p (List.mem_cons_self ..)
+        have hResP : resolve specStore p.2 = resolve fullStoreSpec p.2 := by
+          unfold resolve
+          have hAt : specStore p.2 = fullStoreSpec p.2 := by
+            dsimp only [specStore, fullStoreSpec]
+            rw [hRecSpecGet p.2]; simp only [hpSp, ↓reduceIte]; rw [← hfm p.2]
+            cases hRm : (recordMap recArr)[p.2]? with
+            | some _ => rfl
+            | none =>
+              cases hfa : fm[p.2]? with
+              | some _ => rfl
+              | none =>
+                have hma := hMutsAgree p.2
+                dsimp only [mutsStore] at hma
+                rw [hRm, ← hfm p.2, hfa] at hma
+                cases hmp : mutsMap[p.2]? with
+                | none => rfl
+                | some mc =>
+                  have hIsM := hMutsOnly p.2 mc hmp
+                  rw [hmp] at hma; dsimp only at hma; rw [hIsM] at hma
+                  simp at hma
+          rw [hAt]
+          dsimp only [bind, Option.bind]
+          cases fullStoreSpec p.2 with
+          | none => rfl
+          | some c => exact resolveSource_muts_congr hSpecMuts p.2 c
+        simp only [List.foldl_cons, hResP]
+        exact ih (fun q hq => hxs q (List.mem_cons_of_mem p hq)) _
+    exact hF t.bound.toList hSpecBound {}
+  ⟨fm, hfm, mutsMap, mutsStore, roles, recRecs, fbExtra, hRecRecsList, hMutsAgree, hFbEq, hRolesEq, hFbNotInRec⟩
+
+/-- Pre-sized single-stage parallel `streamContext` builder:
+- Drops `knownFast` completely (reusing `m.contains`).
+- Uses projections-only `keys.address` (skipping ~83k singletons).
+- Uses a `< 0.5 ms` parallel pre-scan (`scanAuxPar`) to extract `.muts` (~900),
+  recursor-bearing (~900), and special (`t.bound ∪ fallback`, ≤ 130) records so
+  `m+buildIndex`, `keysByAddressFastMuts`, `keysAddressProjFast`, `blobMap+lits`,
+  and `onStage1` (`fenceOfPar`) ALL execute concurrently in ONE single stage! -/
 private def streamContextParCoreIO {α : Type} (t : Ix.Kernel.RoleTable) (pre : Prelude .anon)
     (constants : List (Address × Ixon.Constant)) (recArr : Array (Address × Ixon.Constant))
     (hArr : recArr = constants.toArray)
@@ -2924,10 +6007,10 @@ private def streamContextParCoreIO {α : Type} (t : Ix.Kernel.RoleTable) (pre : 
     have hBlobEq : (fun a => blobMap[a]?) = (fun a => (blobMapSpec (blobs ++ pre.blobs))[a]?) :=
       funext hBlobMap
     let lits := buildLitCache (blobMap[·]?) (blobs ++ pre.blobs)
-    let known := knownFast recArr
-    have hKnown : ∀ a, known.contains a = (knownSpecOf recArr).contains a :=
-      knownFast_contains recArr
-    let fbExtra := fallback.filter (fun (a, _) => !known.contains a)
+    have hKnown : ∀ a, m.contains a = (knownSpecOf recArr).contains a := fun a => by
+      rw [Std.HashMap.contains_eq_isSome_getElem?, hm a, ← Std.HashMap.contains_eq_isSome_getElem?,
+          recordMap_contains_eq_known]
+    let fbExtra := fallback.filter (fun (a, _) => !m.contains a)
     let fbExtraSpec := fallback.filter (fun (a, _) => !(knownSpecOf recArr).contains a)
     have hFbEq : fbExtra = fbExtraSpec := by
       dsimp only [fbExtra, fbExtraSpec]; simp only [funext hKnown]
@@ -2937,18 +6020,19 @@ private def streamContextParCoreIO {α : Type} (t : Ix.Kernel.RoleTable) (pre : 
       · next h => rw [Array.isEmpty_iff.mp h, Array.append_empty]
       · rfl
     let roles := bindingsOf store t
-    let index := buildIndex store (indexedRecordsWith store known recArr fallback)
+    let recRecs := recArr.filter (fun p => !(recursorMembers p.2).isEmpty)
+    let index := buildIndex store (indexedRecsOnly store m.contains recRecs fallback)
     have hIdxEq : index = buildIndex store (indexedRecords store recArr fallback) := by
-      dsimp only [index]
-      rw [indexedRecordsWith_congr_known store hKnown recArr fallback]
+      dsimp only [index, recRecs]
+      rw [indexedRecsOnly_eq_filter store (knownSpecOf recArr) hKnown recArr fallback,
+          buildIndex_filter_recs]
       rfl
     let ⟨byA, hbyA⟩ : { x : Std.HashMap Address (CName .anon) //
         ∀ (a : Address), x[a]? = (keysByAddressFold store roles (recArr ++ fbExtra))[a]? } :=
       match hNodup? with
       | some ⟨hnd⟩ =>
         have hStMem : ∀ p ∈ recArr.toList, store p.1 = some p.2 := by
-          intro p hp
-          dsimp only [store]
+          intro p hp; dsimp only [store]
           have hmp : m[p.1]? = some p.2 := by
             rw [hm p.1, ← recordMapFastNodup_getElem? recArr hnd p.1]
             exact recordMapFastNodup_getElem?_of_mem recArr hnd hp
@@ -2958,22 +6042,49 @@ private def streamContextParCoreIO {α : Type} (t : Ix.Kernel.RoleTable) (pre : 
       | none =>
         ⟨keysByAddressFoldPre store roles all,
          fun a => by rw [keysByAddressFoldPre_getElem?, hAllEq]⟩
-    let ⟨addr, haddr⟩ : { x : Std.HashMap (ConstRef Address) Address //
-        ∀ (r : ConstRef Address), x[r]? = (keysAddressFold store (recArr ++ fbExtra))[r]? } :=
+    let reconstruct := projectionAddress Address.admissionHash store
+    let ⟨addr, haddrSound, haddrOf⟩ :
+        (x : Std.HashMap (ConstRef Address) Address) ×
+        PLift (∀ r a, x[r]? = some a → resolve store a = some r) ×
+        PLift (∀ (r : ConstRef Address), ((match x[r]? with
+          | some a => pure a
+          | none => match singletonAt store r with
+            | some a => pure a
+            | none => match reconstruct r with
+              | some a => pure a
+              | none => declined s!"a member of block {r.block} has no projection record") : ReadM Address) =
+          (match (keysAddressFold store (recArr ++ fbExtra))[r]? with
+          | some a => pure a
+          | none => match singletonAt store r with
+            | some a => pure a
+            | none => match reconstruct r with
+              | some a => pure a
+              | none => declined s!"a member of block {r.block} has no projection record")) :=
       match hNodup? with
       | some ⟨hnd⟩ =>
         have hStMem : ∀ p ∈ recArr.toList, store p.1 = some p.2 := by
-          intro p hp
-          dsimp only [store]
+          intro p hp; dsimp only [store]
           have hmp : m[p.1]? = some p.2 := by
             rw [hm p.1, ← recordMapFastNodup_getElem? recArr hnd p.1]
             exact recordMapFastNodup_getElem?_of_mem recArr hnd hp
           rw [hmp]; rfl
-        ⟨keysAddressFast store recArr fbExtra,
-         keysAddressFast_getElem? store recArr fbExtra hStMem⟩
+        have hFbSt : ∀ p ∈ fbExtra.toList, store p.1 = fm[p.1]? := by
+          intro p hp
+          dsimp only [fbExtra] at hp
+          rw [Array.toList_filter, List.mem_filter] at hp
+          have hmNone : m[p.1]? = none := by
+            have hc : m.contains p.1 = false := by simpa using hp.2
+            exact Std.HashMap.getElem?_eq_none (by rw [← Std.HashMap.contains_iff_mem]; simp [hc])
+          dsimp only [store]; rw [hmNone]; cases fm[p.1]? <;> rfl
+        have ⟨hs, ha⟩ := keysAddressProjFast_sound_and_addressOf (fun _ => rfl) recArr fbExtra
+          hStMem hFbSt roles reconstruct
+        ⟨keysAddressProjFast store fm recArr fbExtra, ⟨hs⟩, ⟨ha⟩⟩
       | none =>
+        have hKf0 := keysOf_fields store roles (recArr ++ fbExtra)
         ⟨keysAddressFoldPre store all,
-         fun r => by rw [keysAddressFoldPre_getElem?, hAllEq]⟩
+         ⟨fun r a ha => (keysOf store roles (recArr ++ fbExtra)).address_sound r a
+            (by rw [hKf0.2, ← hAllEq, ← keysAddressFoldPre_getElem? store all r]; exact ha)⟩,
+         ⟨fun r => by rw [keysAddressFoldPre_getElem?, hAllEq]⟩⟩
     have hKf := keysOf_fields store roles (recArr ++ fbExtra)
     let keys : Keys .anon store roles := {
       byAddress := byA
@@ -2981,13 +6092,10 @@ private def streamContextParCoreIO {α : Type} (t : Ix.Kernel.RoleTable) (pre : 
       byAddress_sound := fun a k hk =>
         (keysOf store roles (recArr ++ fbExtra)).byAddress_sound a k
           (by rw [hKf.1, ← hbyA a]; exact hk)
-      address_sound := fun r a ha =>
-        (keysOf store roles (recArr ++ fbExtra)).address_sound r a
-          (by rw [hKf.2, ← haddr r]; exact ha)
+      address_sound := haddrSound.down
     }
     let cx : Ctx .anon := {
-      store, blob := (blobMap[·]?), roles, index, hint,
-      reconstruct := projectionAddress Address.admissionHash store, keys
+      store, blob := (blobMap[·]?), roles, index, hint, reconstruct, keys
     }
     have hCx : CtxEquiv cx (streamContext Address.admissionHash t pre constants blobs hint) := by
       subst hArr
@@ -2996,7 +6104,7 @@ private def streamContextParCoreIO {α : Type} (t : Ix.Kernel.RoleTable) (pre : 
         store := hStoreEq
         blob := hBlobEq
         roles := by dsimp only [cx, roles]; rw [hStoreEq]
-        reconstruct := by dsimp only [cx]; rw [hStoreEq]
+        reconstruct := by dsimp only [cx, reconstruct]; rw [hStoreEq]
         index := by dsimp only [cx]; rw [hIdxEq, hStoreEq]
         hint := rfl
         byAddress := fun a => by
@@ -3004,164 +6112,291 @@ private def streamContextParCoreIO {α : Type} (t : Ix.Kernel.RoleTable) (pre : 
           rw [hbyA a, ← hKf.1, hFbEq]
           dsimp only [roles, fbExtraSpec, fallback]
           rw [hStoreEq]
-        address := fun r => by
+        addressOf := fun r => by
+          unfold Ctx.addressOf
           dsimp only [cx, keys]
-          rw [haddr r, ← hKf.2, hFbEq]
-          dsimp only [roles, fbExtraSpec, fallback]
+          refine (haddrOf.down r).trans ?_
+          rw [← hKf.2, hFbEq]
+          dsimp only [roles, fbExtraSpec, fallback, reconstruct]
           rw [hStoreEq]
+          rfl
       }
     return (⟨cx, lits, blobMap, hBlobMap, hCx⟩, ⟨extra, rfl⟩)
   else
-    let ts0 ← IO.monoMsNow
-    -- Stage 1: build pre-sized `m`, `known`, `fm`+`blobMap`+`lits` concurrently with `onStage1`
-    let mTask ← IO.asTask (prio := .dedicated) do
-      let ⟨m, hm⟩ : { x : Std.HashMap Address Ixon.Constant // ∀ (a : Address), x[a]? = (recordMap recArr)[a]? } :=
-        match hNodup? with
-        | some ⟨hnd⟩ => ⟨recordMapFastNodup recArr, recordMapFastNodup_getElem? recArr hnd⟩
-        | none => ⟨recordMapFast recArr, recordMapFast_getElem? recArr⟩
-      if persist then markPersistentAny m
-      pure (⟨m, hm⟩ : { x : Std.HashMap Address Ixon.Constant // ∀ (a : Address), x[a]? = (recordMap recArr)[a]? })
-    let knownTask ← IO.asTask (prio := .dedicated) do
-      let known := knownFast recArr
-      if persist then markPersistentAny known
-      pure (⟨known, knownFast_contains recArr⟩ :
-        { x : Std.HashSet Address // ∀ a, x.contains a = (knownSpecOf recArr).contains a })
-    let fbTask ← IO.asTask (prio := .dedicated) do
-      let fm := recordMapFast fallback
-      let blobMap := blobMapFast (blobs ++ pre.blobs)
+    match hNodup? with
+    | some ⟨hnd⟩ =>
+      -- Fast single-stage parallel path (`hNodup` available):
+      -- Pre-scan (~0.5 ms) extracts `.muts` (~900), recursors (~900), and
+      -- `t.bound ∪ fallback` (≤ 130) so `m+buildIndex`, `byAddress`,
+      -- projections-only `address`, `blobMap+lits`, and `onStage1` (`fenceOfPar`)
+      -- ALL execute concurrently in ONE parallel wave!
+      let ts0 ← IO.monoMsNow
+      let ps := buildPreScanStage1 workers t recArr fallback hnd
+      let fm := ps.fm
+      have hfm := ps.hfm
+      let mutsMap := ps.mutsMap
+      let mutsStore := ps.mutsStore
+      let roles := ps.roles
+      let recRecs := ps.recRecs
+      let fbExtra := ps.fbExtra
+      let fullStoreSpec : Store := fun a => (recordMap recArr)[a]? <|> ((recordMap fallback)[a]? <|> none)
       if persist then
         markPersistentAny fm
-        markPersistentAny blobMap
-      pure (FbStage1.mk fm (recordMapFast_getElem? fallback) blobMap
-        (blobMapFast_getElem? (blobs ++ pre.blobs)))
-    let extra := onStage1 ()
-    let ⟨m, hm⟩ ← IO.ofExcept (← IO.wait mTask)
-    let ⟨known, hKnown⟩ ← IO.ofExcept (← IO.wait knownTask)
-    let fbRes ← IO.ofExcept (← IO.wait fbTask)
-    let fm := fbRes.fm
-    have hfm := fbRes.hfm
-    let blobMap := fbRes.blobMap
-    have hBlobMap := fbRes.hBlobMap
-    let ts1 ← IO.monoMsNow
-    let store : Store := fun a => m[a]? <|> (fm[a]? <|> none)
-    have hStoreEq : store = fun a => (recordMap recArr)[a]? <|> ((recordMap fallback)[a]? <|> none) :=
-      funext fun a => by dsimp only [store]; rw [hm a, hfm a]
-    have hBlobEq : (fun a => blobMap[a]?) = (fun a => (blobMapSpec (blobs ++ pre.blobs))[a]?) :=
-      funext hBlobMap
-    let fbExtra := fallback.filter (fun (a, _) => !known.contains a)
-    let fbExtraSpec := fallback.filter (fun (a, _) => !(knownSpecOf recArr).contains a)
-    have hFbEq : fbExtra = fbExtraSpec := by
-      dsimp only [fbExtra, fbExtraSpec]; simp only [funext hKnown]
-    let all := if fbExtra.isEmpty then recArr else recArr ++ fbExtra
-    have hAllEq : all = recArr ++ fbExtra := by
-      dsimp only [all]; split
-      · next h => rw [Array.isEmpty_iff.mp h, Array.append_empty]
-      · rfl
-    let roles := bindingsOf store t
-    if persist then
-      markPersistentAny store
-      if !fbExtra.isEmpty then markPersistentAny all
-      markPersistentAny roles
-    let ts2 ← IO.monoMsNow
-    -- Stage 2: run `buildIndex`, `keysByAddressFast`, `keysAddressFast`, and `buildLitCache` concurrently!
-    let idxTask ← IO.asTask (prio := .dedicated) do
-      let index := buildIndex store (indexedRecordsWith store known recArr fallback)
-      if persist then markPersistentAny index
-      pure (⟨index, rfl⟩ : { x // x = buildIndex store (indexedRecordsWith store known recArr fallback) })
-    let litsTask ← IO.asTask (prio := .dedicated) do
-      let lits := buildLitCache (blobMap[·]?) (blobs ++ pre.blobs)
-      if persist then markPersistentAny lits
-      pure lits
-    let byATask ← IO.asTask (prio := .dedicated) do
-      let res : { x : Std.HashMap Address (CName .anon) //
-          ∀ (a : Address), x[a]? = (keysByAddressFold store roles (recArr ++ fbExtra))[a]? } :=
-        match hNodup? with
-        | some ⟨hnd⟩ =>
-          have hStMem : ∀ p ∈ recArr.toList, store p.1 = some p.2 := by
-            intro p hp
-            dsimp only [store]
-            have hmp : m[p.1]? = some p.2 := by
-              rw [hm p.1, ← recordMapFastNodup_getElem? recArr hnd p.1]
-              exact recordMapFastNodup_getElem?_of_mem recArr hnd hp
-            rw [hmp]; rfl
-          ⟨keysByAddressFast store roles recArr fbExtra,
-           keysByAddressFast_getElem? store roles recArr fbExtra hnd hStMem⟩
-        | none =>
+        markPersistentAny mutsMap
+        markPersistentAny mutsStore
+        markPersistentAny roles
+        if !fbExtra.isEmpty then markPersistentAny fbExtra
+      let ts1 ← IO.monoMsNow
+      -- ONE SINGLE PARALLEL STAGE: `m+buildIndex` || `byAddress` || proj-only `address` || `blobMap+lits` || `onStage1` (`fenceOfPar`)!
+      let mIdxTask ← IO.asTask (prio := .dedicated) do
+        let m := recordMapFastNodup recArr
+        have hm : ∀ (a : Address), m[a]? = (recordMap recArr)[a]? := recordMapFastNodup_getElem? recArr hnd
+        if persist then markPersistentAny m
+        let store : Store := fun a => m[a]? <|> (fm[a]? <|> none)
+        have hStSpec : store = fun a => m[a]? <|> ((recordMap fallback)[a]? <|> none) :=
+          funext fun a => by dsimp only [store]; rw [hfm a]
+        have hKnown : ∀ a, m.contains a = (knownSpecOf recArr).contains a := fun a => by
+          rw [Std.HashMap.contains_eq_isSome_getElem?, hm a, ← Std.HashMap.contains_eq_isSome_getElem?,
+              recordMap_contains_eq_known]
+        let index := buildIndex store (indexedRecsOnly store m.contains recRecs fallback)
+        if persist then markPersistentAny index
+        have hIdx : index = buildIndex (fun a => m[a]? <|> ((recordMap fallback)[a]? <|> none))
+            (indexedRecords (fun a => m[a]? <|> ((recordMap fallback)[a]? <|> none)) recArr fallback) := by
+          have hRR : recRecs = recArr.filter (fun p => !(recursorMembers p.2).isEmpty) := by
+            apply Array.ext'; rw [ps.hRecRecsList, Array.toList_filter]
+          dsimp only [index]
+          rw [hRR, indexedRecsOnly_eq_filter store (knownSpecOf recArr) hKnown recArr fallback,
+              buildIndex_filter_recs, ← hStSpec]
+          rfl
+        pure (MIdxStage1.mk m hm index hIdx)
+      let blobLitsTask ← IO.asTask (prio := .dedicated) do
+        let blobMap := blobMapFast (blobs ++ pre.blobs)
+        let lits := buildLitCache (blobMap[·]?) (blobs ++ pre.blobs)
+        if persist then
+          markPersistentAny blobMap
+          markPersistentAny lits
+        pure (BlobLitsStage1.mk blobMap (blobMapFast_getElem? (blobs ++ pre.blobs)) lits)
+      let byATask ← IO.asTask (prio := .dedicated) do
+        let byA := keysByAddressFastMuts mutsStore roles fm recArr fbExtra
+        if persist then markPersistentAny byA
+        pure (⟨byA, rfl⟩ : { x : Std.HashMap Address (CName .anon) //
+          x = keysByAddressFastMuts mutsStore roles fm recArr fbExtra })
+      let addrTask ← IO.asTask (prio := .dedicated) do
+        let addr := keysAddressProjFast mutsStore fm recArr fbExtra
+        if persist then markPersistentAny addr
+        pure (⟨addr, rfl⟩ : { x : Std.HashMap (ConstRef Address) Address //
+          x = keysAddressProjFast mutsStore fm recArr fbExtra })
+      let extra := onStage1 ()
+      let mIdx ← IO.ofExcept (← IO.wait mIdxTask)
+      let blRes ← IO.ofExcept (← IO.wait blobLitsTask)
+      let ⟨byA, hbyAEq⟩ ← IO.ofExcept (← IO.wait byATask)
+      let ⟨addr, haddrEq⟩ ← IO.ofExcept (← IO.wait addrTask)
+      let ts2 ← IO.monoMsNow
+      if phaseLog then
+        IO.eprintln s!"[whole-fast]   streamCxPar: scan={ts1 - ts0}ms par1={ts2 - ts1}ms"
+      let m := mIdx.m
+      have hm := mIdx.hm
+      let index := mIdx.index
+      let blobMap := blRes.blobMap
+      have hBlobMap := blRes.hBlobMap
+      let lits := blRes.lits
+      let store : Store := fun a => m[a]? <|> (fm[a]? <|> none)
+      have hStoreEq : store = fullStoreSpec :=
+        funext fun a => by dsimp only [store, fullStoreSpec]; rw [hm a, hfm a]
+      have hBlobEq : (fun a => blobMap[a]?) = (fun a => (blobMapSpec (blobs ++ pre.blobs))[a]?) :=
+        funext hBlobMap
+      have hMutsSt : ∀ (a : Address),
+          (match mutsStore a with | some c => if isMutsInfo c.info then some c else none | none => none) =
+          (match store a with | some c => if isMutsInfo c.info then some c else none | none => none) := by
+        rw [hStoreEq]; exact ps.hMutsAgree
+      have hRecStore : ∀ p ∈ recArr.toList, store p.1 = some p.2 := by
+        intro p hp; dsimp only [store]
+        have hmp : m[p.1]? = some p.2 := by
+          rw [hm p.1, ← recordMapFastNodup_getElem? recArr hnd p.1]
+          exact recordMapFastNodup_getElem?_of_mem recArr hnd hp
+        rw [hmp]; rfl
+      have hFbStore : ∀ p ∈ fbExtra.toList, store p.1 = fm[p.1]? := by
+        intro p hp
+        have hmNone : m[p.1]? = none := by
+          rw [hm p.1]; exact ps.hFbNotInRec p hp
+        dsimp only [store]; rw [hmNone]; cases fm[p.1]? <;> rfl
+      let reconstruct := projectionAddress Address.admissionHash store
+      have hbyA : ∀ (a : Address), byA[a]? = (keysByAddressFold store roles (recArr ++ fbExtra))[a]? := by
+        rw [hbyAEq]; exact keysByAddressFastMuts_getElem? hMutsSt roles fm recArr fbExtra hnd hRecStore hFbStore
+      have ⟨haddrSound0, haddrOf0⟩ := keysAddressProjFast_sound_and_addressOf hMutsSt recArr fbExtra
+        hRecStore hFbStore roles reconstruct
+      have haddrSound : ∀ r a, addr[r]? = some a → resolve store a = some r := by
+        rw [haddrEq]; exact haddrSound0
+      have hKf := keysOf_fields store roles (recArr ++ fbExtra)
+      let keys : Keys .anon store roles := {
+        byAddress := byA
+        address := addr
+        byAddress_sound := fun a k hk =>
+          (keysOf store roles (recArr ++ fbExtra)).byAddress_sound a k
+            (by rw [hKf.1, ← hbyA a]; exact hk)
+        address_sound := haddrSound
+      }
+      let cx : Ctx .anon := {
+        store, blob := (blobMap[·]?), roles, index, hint, reconstruct, keys
+      }
+      have hIdxEq : index = buildIndex store (indexedRecords store recArr fallback) := by
+        have hS1 : (fun a => m[a]? <|> ((recordMap fallback)[a]? <|> none)) = store :=
+          funext fun a => by dsimp only [store]; rw [hfm a]
+        dsimp only [index]
+        rw [mIdx.hIdx, hS1]
+      have hCx : CtxEquiv cx (streamContext Address.admissionHash t pre constants blobs hint) := by
+        subst hArr
+        unfold streamContext contextOf contextWith
+        exact {
+          store := hStoreEq
+          blob := hBlobEq
+          roles := by dsimp only [cx]; exact ps.hRolesEq
+          reconstruct := by dsimp only [cx, reconstruct]; rw [hStoreEq]
+          index := by dsimp only [cx]; rw [hIdxEq, hStoreEq]
+          hint := rfl
+          byAddress := fun a => by
+            dsimp only [cx, keys]
+            rw [hbyA a, ← hKf.1]
+            dsimp only [fbExtra, roles, fallback]
+            rw [ps.hFbEq, ps.hRolesEq, hStoreEq]
+          addressOf := fun r => by
+            unfold Ctx.addressOf
+            dsimp only [cx, keys]
+            rw [haddrEq]
+            refine (haddrOf0 r).trans ?_
+            rw [← hKf.2]
+            dsimp only [fbExtra, roles, fallback, reconstruct]
+            rw [ps.hFbEq, ps.hRolesEq, hStoreEq]
+            rfl
+        }
+      if persist then
+        markPersistentAny store
+        markPersistentAny cx
+      return (⟨cx, lits, blobMap, hBlobMap, hCx⟩, ⟨extra, rfl⟩)
+    | none =>
+      let ts0 ← IO.monoMsNow
+      let mTask ← IO.asTask (prio := .dedicated) do
+        let m := recordMapFast recArr
+        if persist then markPersistentAny m
+        pure (⟨m, recordMapFast_getElem? recArr⟩ :
+          { x : Std.HashMap Address Ixon.Constant // ∀ (a : Address), x[a]? = (recordMap recArr)[a]? })
+      let fbTask ← IO.asTask (prio := .dedicated) do
+        let fm := recordMapFast fallback
+        let blobMap := blobMapFast (blobs ++ pre.blobs)
+        if persist then
+          markPersistentAny fm
+          markPersistentAny blobMap
+        pure (FbStage1.mk fm (recordMapFast_getElem? fallback) blobMap
+          (blobMapFast_getElem? (blobs ++ pre.blobs)))
+      let extra := onStage1 ()
+      let ⟨m, hm⟩ ← IO.ofExcept (← IO.wait mTask)
+      let fbRes ← IO.ofExcept (← IO.wait fbTask)
+      let fm := fbRes.fm
+      have hfm := fbRes.hfm
+      let blobMap := fbRes.blobMap
+      have hBlobMap := fbRes.hBlobMap
+      let ts1 ← IO.monoMsNow
+      let store : Store := fun a => m[a]? <|> (fm[a]? <|> none)
+      have hStoreEq : store = fun a => (recordMap recArr)[a]? <|> ((recordMap fallback)[a]? <|> none) :=
+        funext fun a => by dsimp only [store]; rw [hm a, hfm a]
+      have hBlobEq : (fun a => blobMap[a]?) = (fun a => (blobMapSpec (blobs ++ pre.blobs))[a]?) :=
+        funext hBlobMap
+      have hKnown : ∀ a, m.contains a = (knownSpecOf recArr).contains a := fun a => by
+        rw [Std.HashMap.contains_eq_isSome_getElem?, hm a, ← Std.HashMap.contains_eq_isSome_getElem?,
+            recordMap_contains_eq_known]
+      let fbExtra := fallback.filter (fun (a, _) => !m.contains a)
+      let fbExtraSpec := fallback.filter (fun (a, _) => !(knownSpecOf recArr).contains a)
+      have hFbEq : fbExtra = fbExtraSpec := by
+        dsimp only [fbExtra, fbExtraSpec]; simp only [funext hKnown]
+      let all := if fbExtra.isEmpty then recArr else recArr ++ fbExtra
+      have hAllEq : all = recArr ++ fbExtra := by
+        dsimp only [all]; split
+        · next h => rw [Array.isEmpty_iff.mp h, Array.append_empty]
+        · rfl
+      let roles := bindingsOf store t
+      if persist then
+        markPersistentAny store
+        if !fbExtra.isEmpty then markPersistentAny all
+        markPersistentAny roles
+      let ts2 ← IO.monoMsNow
+      let idxTask ← IO.asTask (prio := .dedicated) do
+        let recRecs := recArr.filter (fun p => !(recursorMembers p.2).isEmpty)
+        let index := buildIndex store (indexedRecsOnly store m.contains recRecs fallback)
+        if persist then markPersistentAny index
+        pure (⟨index, rfl⟩ : { x // x = buildIndex store (indexedRecsOnly store m.contains recRecs fallback) })
+      let litsTask ← IO.asTask (prio := .dedicated) do
+        let lits := buildLitCache (blobMap[·]?) (blobs ++ pre.blobs)
+        if persist then markPersistentAny lits
+        pure lits
+      let byATask ← IO.asTask (prio := .dedicated) do
+        let res : { x : Std.HashMap Address (CName .anon) //
+            ∀ (a : Address), x[a]? = (keysByAddressFold store roles (recArr ++ fbExtra))[a]? } :=
           ⟨keysByAddressFoldPre store roles all,
            fun a => by rw [keysByAddressFoldPre_getElem?, hAllEq]⟩
-      if persist then markPersistentAny res.1
-      pure res
-    let addrTask ← IO.asTask (prio := .dedicated) do
-      let res : { x : Std.HashMap (ConstRef Address) Address //
-          ∀ (r : ConstRef Address), x[r]? = (keysAddressFold store (recArr ++ fbExtra))[r]? } :=
-        match hNodup? with
-        | some ⟨hnd⟩ =>
-          have hStMem : ∀ p ∈ recArr.toList, store p.1 = some p.2 := by
-            intro p hp
-            dsimp only [store]
-            have hmp : m[p.1]? = some p.2 := by
-              rw [hm p.1, ← recordMapFastNodup_getElem? recArr hnd p.1]
-              exact recordMapFastNodup_getElem?_of_mem recArr hnd hp
-            rw [hmp]; rfl
-          ⟨keysAddressFast store recArr fbExtra,
-           keysAddressFast_getElem? store recArr fbExtra hStMem⟩
-        | none =>
+        if persist then markPersistentAny res.1
+        pure res
+      let addrTask ← IO.asTask (prio := .dedicated) do
+        let res : { x : Std.HashMap (ConstRef Address) Address //
+            ∀ (r : ConstRef Address), x[r]? = (keysAddressFold store (recArr ++ fbExtra))[r]? } :=
           ⟨keysAddressFoldPre store all,
            fun r => by rw [keysAddressFoldPre_getElem?, hAllEq]⟩
-      if persist then markPersistentAny res.1
-      pure res
-    let ⟨index, hidx⟩ ← IO.ofExcept (← IO.wait idxTask)
-    let lits ← IO.ofExcept (← IO.wait litsTask)
-    let ⟨byA, hbyA⟩ ← IO.ofExcept (← IO.wait byATask)
-    let ⟨addr, haddr⟩ ← IO.ofExcept (← IO.wait addrTask)
-    let ts3 ← IO.monoMsNow
-    if phaseLog then
-      IO.eprintln s!"[whole-fast]   streamCxPar: s1+fence={ts1 - ts0}ms mid={ts2 - ts1}ms s2={ts3 - ts2}ms"
-    have hIdxEq : index = buildIndex store (indexedRecords store recArr fallback) := by
-      rw [hidx, indexedRecordsWith_congr_known store hKnown recArr fallback]; rfl
-    have hKf := keysOf_fields store roles (recArr ++ fbExtra)
-    let keys : Keys .anon store roles := {
-      byAddress := byA
-      address := addr
-      byAddress_sound := fun a k hk =>
-        (keysOf store roles (recArr ++ fbExtra)).byAddress_sound a k
-          (by rw [hKf.1, ← hbyA a]; exact hk)
-      address_sound := fun r a ha =>
-        (keysOf store roles (recArr ++ fbExtra)).address_sound r a
-          (by rw [hKf.2, ← haddr r]; exact ha)
-    }
-    let cx : Ctx .anon := {
-      store, blob := (blobMap[·]?), roles, index, hint,
-      reconstruct := projectionAddress Address.admissionHash store, keys
-    }
-    have hCx : CtxEquiv cx (streamContext Address.admissionHash t pre constants blobs hint) := by
-      subst hArr
-      unfold streamContext contextOf contextWith
-      exact {
-        store := hStoreEq
-        blob := hBlobEq
-        roles := by dsimp only [cx, roles]; rw [hStoreEq]
-        reconstruct := by dsimp only [cx]; rw [hStoreEq]
-        index := by dsimp only [cx]; rw [hIdxEq, hStoreEq]
-        hint := rfl
-        byAddress := fun a => by
-          dsimp only [cx, keys]
-          rw [hbyA a, ← hKf.1, hFbEq]
-          dsimp only [roles, fbExtraSpec, fallback]
-          rw [hStoreEq]
-        address := fun r => by
-          dsimp only [cx, keys]
-          rw [haddr r, ← hKf.2, hFbEq]
-          dsimp only [roles, fbExtraSpec, fallback]
-          rw [hStoreEq]
+        if persist then markPersistentAny res.1
+        pure res
+      let ⟨index, hidx⟩ ← IO.ofExcept (← IO.wait idxTask)
+      let lits ← IO.ofExcept (← IO.wait litsTask)
+      let ⟨byA, hbyA⟩ ← IO.ofExcept (← IO.wait byATask)
+      let ⟨addr, haddr⟩ ← IO.ofExcept (← IO.wait addrTask)
+      let ts3 ← IO.monoMsNow
+      if phaseLog then
+        IO.eprintln s!"[whole-fast]   streamCxPar: s1+fence={ts1 - ts0}ms mid={ts2 - ts1}ms s2={ts3 - ts2}ms"
+      have hIdxEq : index = buildIndex store (indexedRecords store recArr fallback) := by
+        rw [hidx, indexedRecsOnly_eq_filter store (knownSpecOf recArr) hKnown recArr fallback,
+            buildIndex_filter_recs]
+        rfl
+      have hKf := keysOf_fields store roles (recArr ++ fbExtra)
+      let keys : Keys .anon store roles := {
+        byAddress := byA
+        address := addr
+        byAddress_sound := fun a k hk =>
+          (keysOf store roles (recArr ++ fbExtra)).byAddress_sound a k
+            (by rw [hKf.1, ← hbyA a]; exact hk)
+        address_sound := fun r a ha =>
+          (keysOf store roles (recArr ++ fbExtra)).address_sound r a
+            (by rw [hKf.2, ← haddr r]; exact ha)
       }
-    if persist then
-      markPersistentAny cx
-    return (⟨cx, lits, blobMap, hBlobMap, hCx⟩, ⟨extra, rfl⟩)
+      let cx : Ctx .anon := {
+        store, blob := (blobMap[·]?), roles, index, hint,
+        reconstruct := projectionAddress Address.admissionHash store, keys
+      }
+      have hCx : CtxEquiv cx (streamContext Address.admissionHash t pre constants blobs hint) := by
+        subst hArr
+        unfold streamContext contextOf contextWith
+        exact {
+          store := hStoreEq
+          blob := hBlobEq
+          roles := by dsimp only [cx, roles]; rw [hStoreEq]
+          reconstruct := by dsimp only [cx]; rw [hStoreEq]
+          index := by dsimp only [cx]; rw [hIdxEq, hStoreEq]
+          hint := rfl
+          byAddress := fun a => by
+            dsimp only [cx, keys]
+            rw [hbyA a, ← hKf.1, hFbEq]
+            dsimp only [roles, fbExtraSpec, fallback]
+            rw [hStoreEq]
+          addressOf := fun r => by
+            unfold Ctx.addressOf
+            dsimp only [cx, keys]
+            rw [haddr r, ← hKf.2, hFbEq]
+            dsimp only [roles, fbExtraSpec, fallback]
+            rw [hStoreEq]
+        }
+      if persist then
+        markPersistentAny cx
+      return (⟨cx, lits, blobMap, hBlobMap, hCx⟩, ⟨extra, rfl⟩)
 
 /-- Fast context builder for `readTier`: skips `buildIndex` (unused by `readTier`),
-reuses the already-built `blobMap`, pre-sizes all maps, and exploits `Nodup` to
-avoid redundant `contains`/`store` probes. -/
+reuses the already-built `blobMap`, pre-sizes all maps, and uses projections-only
+`keys.address` (skipping ~83k singletons). -/
 private def buildTierCtxFast (t : Ix.Kernel.RoleTable) (pre : Prelude .anon)
     (constants : List (Address × Ixon.Constant))
     (hNodup : (constants.map Prod.fst).Nodup)
@@ -3185,40 +6420,30 @@ private def buildTierCtxFast (t : Ix.Kernel.RoleTable) (pre : Prelude .anon)
     funext hBlobMap
   let fbExtra := fallback.filter (fun (a, _) => !m.contains a)
   let knownSpec : Std.HashSet Address := knownSpecOf recArr
-  have hContainsEq : ∀ (a : Address), m.contains a = knownSpec.contains a := by
-    intro a
-    rw [Std.HashMap.contains_eq_isSome_getElem?]
-    have hMemSpec : ∀ (xs : List (Address × Ixon.Constant)) (accM : Std.HashMap Address Ixon.Constant)
-        (accS : Std.HashSet Address),
-        (∀ (x : Address), accM[x]?.isSome = accS.contains x) →
-        ∀ (x : Address), (xs.foldl (fun mp (k, v) => mp.insert k v) accM)[x]?.isSome =
-             (xs.foldl (fun s (k, _) => s.insert k) accS).contains x := by
-      intro xs
-      induction xs with
-      | nil => intro _ _ h x; exact h x
-      | cons p rest ih =>
-        intro accM accS h x
-        apply ih
-        intro y
-        rw [Std.HashMap.getElem?_insert, Std.HashSet.contains_insert]
-        by_cases he : p.1 == y
-        · simp [he]
-        · simp [he, h y]
-    dsimp only [m, recordMapFastNodup, knownSpec, knownSpecOf]
-    rw [← Array.foldl_toList, ← Array.foldl_toList]
-    exact hMemSpec recArr.toList _ {} (fun _ => by simp) a
+  have hContainsEq : ∀ (a : Address), m.contains a = knownSpec.contains a := fun a => by
+    rw [Std.HashMap.contains_eq_isSome_getElem?, hm a, ← Std.HashMap.contains_eq_isSome_getElem?,
+        recordMap_contains_eq_known]
   have hFbEq : fbExtra = fallback.filter (fun (a, _) => !knownSpec.contains a) := by
     dsimp only [fbExtra]; simp only [funext hContainsEq]
   let roles := bindingsOf store t
   have hStMem : ∀ p ∈ recArr.toList, store p.1 = some p.2 := by
-    intro p hp
-    dsimp only [store]
+    intro p hp; dsimp only [store]
     have hmp : m[p.1]? = some p.2 := recordMapFastNodup_getElem?_of_mem recArr hnd hp
     rw [hmp]; rfl
+  have hFbSt : ∀ p ∈ fbExtra.toList, store p.1 = fm[p.1]? := by
+    intro p hp
+    dsimp only [fbExtra] at hp
+    rw [Array.toList_filter, List.mem_filter] at hp
+    have hmNone : m[p.1]? = none := by
+      have hc : m.contains p.1 = false := by simpa using hp.2
+      exact Std.HashMap.getElem?_eq_none (by rw [← Std.HashMap.contains_iff_mem]; simp [hc])
+    dsimp only [store]; rw [hmNone]; cases fm[p.1]? <;> rfl
+  let reconstruct := projectionAddress Address.admissionHash store
   let byA := keysByAddressFast store roles recArr fbExtra
-  let addr := keysAddressFast store recArr fbExtra
+  let addr := keysAddressProjFast store fm recArr fbExtra
   have hbyA := keysByAddressFast_getElem? store roles recArr fbExtra hnd hStMem
-  have haddr := keysAddressFast_getElem? store recArr fbExtra hStMem
+  have ⟨haddrSound, haddrOf⟩ := keysAddressProjFast_sound_and_addressOf (fun _ => rfl) recArr fbExtra
+    hStMem hFbSt roles reconstruct
   have hKf := keysOf_fields store roles (recArr ++ fbExtra)
   let keys : Keys .anon store roles := {
     byAddress := byA
@@ -3226,13 +6451,10 @@ private def buildTierCtxFast (t : Ix.Kernel.RoleTable) (pre : Prelude .anon)
     byAddress_sound := fun a k hk =>
       (keysOf store roles (recArr ++ fbExtra)).byAddress_sound a k
         (by rw [hKf.1, ← hbyA a]; exact hk)
-    address_sound := fun r a ha =>
-      (keysOf store roles (recArr ++ fbExtra)).address_sound r a
-        (by rw [hKf.2, ← haddr r]; exact ha)
+    address_sound := haddrSound
   }
   let cx : Ctx .anon := {
-    store, blob := (blobMap[·]?), roles, index := {}, hint,
-    reconstruct := projectionAddress Address.admissionHash store, keys
+    store, blob := (blobMap[·]?), roles, index := {}, hint, reconstruct, keys
   }
   ⟨cx, by
     unfold streamContext contextOf contextWith
@@ -3240,17 +6462,20 @@ private def buildTierCtxFast (t : Ix.Kernel.RoleTable) (pre : Prelude .anon)
       store := hStoreEq
       blob := hBlobEq
       roles := by dsimp only [cx, roles]; rw [hStoreEq]
-      reconstruct := by dsimp only [cx]; rw [hStoreEq]
+      reconstruct := by dsimp only [cx, reconstruct]; rw [hStoreEq]
       byAddress := fun a => by
         dsimp only [cx, keys]
         rw [hbyA a, ← hKf.1, hFbEq]
         dsimp only [roles, knownSpec, knownSpecOf, fallback]
         rw [hStoreEq]
-      address := fun r => by
+      addressOf := fun r => by
+        unfold Ctx.addressOf
         dsimp only [cx, keys]
-        rw [haddr r, ← hKf.2, hFbEq]
-        dsimp only [roles, knownSpec, knownSpecOf, fallback]
+        refine (haddrOf r).trans ?_
+        rw [← hKf.2, hFbEq]
+        dsimp only [roles, knownSpec, knownSpecOf, fallback, reconstruct]
         rw [hStoreEq]
+        rfl
     }⟩
 
 /-! ### Slim Reader `State` (`SlimStateRel`) and Zero-Copy Slice-Walking Commit -/
@@ -5053,7 +8278,7 @@ private def readRecordsSlimParIO (cx : Ctx .anon) (lits : LitCache cx.blob) (pre
       let slimInit := slimInitState pre records.size
       let res := readRecordsSlimSeqNoSeen cx lits ic preKeys preHasId records 0 0
         slimInit (Array.emptyWithCapacity records.size)
-      if shouldKeepAlive persist records.size then
+      if persist && records.size > 4096 then
         if let .ok (slimSt, _) := res then keepAlive slimSt
       return ⟨res, readRecordsSlimSeqNoSeen_zero_sound cx lits ic pre records hnd⟩
     | none =>
@@ -5119,7 +8344,7 @@ private def readRecordsSlimParIO (cx : Ctx .anon) (lits : LitCache cx.blob) (pre
         | error e => exact (hrr ▸ hr).symm
         | ok p => exact ⟨p.1, (hrr ▸ hr).symm, SlimStateRel.refl _ p.1⟩⟩
   let t3 ← IO.monoMsNow
-  if shouldKeepAlive persist records.size then
+  if persist && records.size > 4096 then
     keepAlive slices
     if let .ok (slimSt, _) := res then keepAlive slimSt
   if phaseLog then
@@ -5473,8 +8698,144 @@ def spawnPreSortedEnv (artifact : Ixon.Env) (workers : Nat) : PreSortedEnv artif
       (artifact.blobs.toArray.qsort fun x y => x.1.cmpBytes y.1 == .lt).toList
     hBlobs := runPar_get workers _ }
 
+private theorem array_filter_bne_of_not_arrayHasEq_local (xs : Array Address) (a : Address)
+    (i : Nat) (h : Ix.Kernel.Reader.arrayHasEq xs a i = false) :
+    (xs.toList.drop i).filter (· != a) = xs.toList.drop i := by
+  unfold Ix.Kernel.Reader.arrayHasEq at h
+  by_cases hi : i < xs.size
+  · simp only [hi, ↓reduceDIte] at h
+    have hdrop : xs.toList.drop i = xs[i] :: xs.toList.drop (i + 1) := by
+      rw [List.drop_eq_getElem_cons (by simpa using hi)]; rfl
+    rw [hdrop, List.filter_cons]
+    cases heq : (xs[i] == a) with
+    | true => rw [heq] at h; simp at h
+    | false =>
+      rw [heq] at h; simp only [Bool.false_eq_true, ↓reduceIte] at h
+      have hbne : (xs[i] != a) = true := by simp [bne, heq]
+      simp only [hbne, ↓reduceIte]
+      exact congrArg (xs[i] :: ·) (array_filter_bne_of_not_arrayHasEq_local xs a (i + 1) h)
+  · have hge : xs.toList.length ≤ i := by simp; omega
+    rw [List.drop_eq_nil_of_le hge, List.filter_nil]
+termination_by xs.size - i
+
+/-- Sequential zero-spawn `literalEdges` for `workers ≤ 1`: avoids
+`literalEdgesFast`'s unconditional 32× `Task.spawn` (which triggers
+`lean_mark_mt` across all 100k `Ixon.Constant`s, ~900 ms wasted on 1T!),
+while still using `@[csimp]`'d `literalKinds` (`literalKindsFast`) and
+skipping `raw.filter` allocations via `arrayHasEq`. -/
+private def literalEdgesSeq (roles : Std.HashMap (ConstRef Address) (CName .anon))
+    (records : Array (Address × Ixon.Constant)) : Std.HashMap Address (Array Address) :=
+  let byName : Std.HashMap (CName .anon) Address := roles.fold (fun m r n => m.insert n r.block) {}
+  let targets (names : List (CName .anon)) : Array Address :=
+    names.foldl (fun acc n => match byName[n]? with
+      | some a => if acc.contains a then acc else acc.push a
+      | none => acc) #[]
+  let natTargets := targets Ix.Kernel.Reader.natLitSupportNames
+  let strTargets := targets Ix.Kernel.Reader.strLitSupportNames
+  if natTargets.isEmpty && strTargets.isEmpty then {}
+  else
+    records.foldl (init := {}) fun out (a, c) =>
+      let (nat, str) := Ix.Kernel.Reader.literalKinds c
+      if !nat && !str then out
+      else
+        let raw := if str then strTargets else natTargets
+        let ts := if Ix.Kernel.Reader.arrayHasEq raw a 0 then raw.filter (· != a) else raw
+        if ts.isEmpty then out else out.insert a ts
+
+private theorem literalEdgesSeq_fold_eq (natT strT : Array Address)
+    (xs : List (Address × Ixon.Constant)) :
+    (if natT.isEmpty && strT.isEmpty then ({} : Std.HashMap Address (Array Address))
+     else xs.foldl (init := {}) fun out (a, c) =>
+       let (nat, str) := Ix.Kernel.Reader.literalKinds c
+       if !nat && !str then out
+       else
+         let raw := if str then strT else natT
+         let ts := if Ix.Kernel.Reader.arrayHasEq raw a 0 then raw.filter (· != a) else raw
+         if ts.isEmpty then out else out.insert a ts) =
+    xs.foldl (init := {}) fun out (a, c) =>
+      let (nat, str) := Ix.Kernel.Reader.literalKinds c
+      let ts := (if str then strT else if nat then natT else #[]).filter (· != a)
+      if ts.isEmpty then out else out.insert a ts := by
+  have hRaw : ∀ (raw : Array Address) (a : Address),
+      (if Ix.Kernel.Reader.arrayHasEq raw a 0 = true then raw.filter (· != a) else raw) =
+        raw.filter (· != a) := by
+    intro raw a
+    cases h : Ix.Kernel.Reader.arrayHasEq raw a 0 with
+    | true => rfl
+    | false =>
+      apply Array.ext'
+      rw [Array.toList_filter]
+      have h0 := array_filter_bne_of_not_arrayHasEq_local raw a 0 h
+      simpa using h0.symm
+  by_cases hEmp : (natT.isEmpty && strT.isEmpty) = true
+  · simp only [hEmp, ↓reduceIte]
+    simp only [Bool.and_eq_true, Array.isEmpty_iff] at hEmp
+    rcases hEmp with ⟨rfl, rfl⟩
+    have hNil : ∀ (ys : List (Address × Ixon.Constant)) (acc : Std.HashMap Address (Array Address)),
+        ys.foldl (fun out (a, c) =>
+          let (nat, str) := Ix.Kernel.Reader.literalKinds c
+          let ts := (if str then #[] else if nat then #[] else #[]).filter (· != a)
+          if ts.isEmpty then out else out.insert a ts) acc = acc := by
+      intro ys; induction ys with
+      | nil => intro _; rfl
+      | cons p rest ih =>
+        intro acc; simp only [List.foldl_cons]
+        cases (Ix.Kernel.Reader.literalKinds p.2).2 <;> cases (Ix.Kernel.Reader.literalKinds p.2).1 <;>
+          exact ih acc
+    exact (hNil xs {}).symm
+  · simp only [hEmp, Bool.false_eq_true, ↓reduceIte]
+    congr 1; funext out ⟨a, c⟩
+    cases (Ix.Kernel.Reader.literalKinds c).1 <;> cases (Ix.Kernel.Reader.literalKinds c).2 <;>
+      simp [hRaw]
+
+private theorem literalEdgesSeq_eq (roles : Std.HashMap (ConstRef Address) (CName .anon))
+    (records : Array (Address × Ixon.Constant)) :
+    literalEdgesSeq roles records = literalEdges roles records := by
+  unfold literalEdgesSeq literalEdges
+  dsimp only [Id.run, bind, pure]
+  rw [← Array.forIn_toList, ← Array.foldl_toList]
+  have hForIn : ∀ (natT strT : Array Address) (xs : List (Address × Ixon.Constant))
+      (acc : Std.HashMap Address (Array Address)),
+      (forIn (m := Id) xs acc fun (a, c) out =>
+        let (nat, str) := Ix.Kernel.Reader.literalKinds c
+        let ts := (if str then strT else if nat then natT else #[]).filter (· != a)
+        if ts.isEmpty = true then ForInStep.yield out else ForInStep.yield (out.insert a ts)) =
+      xs.foldl (fun out (a, c) =>
+        let (nat, str) := Ix.Kernel.Reader.literalKinds c
+        let ts := (if str then strT else if nat then natT else #[]).filter (· != a)
+        if ts.isEmpty = true then out else out.insert a ts) acc := by
+    intro natT strT xs
+    induction xs with
+    | nil => intro _; rfl
+    | cons p rest ih =>
+      intro acc
+      rw [List.forIn_cons, List.foldl_cons]
+      dsimp only [bind, pure]
+      by_cases hE : ((if (literalKinds p.2).2 then strT else if (literalKinds p.2).1 then natT else #[]).filter (· != p.1)).isEmpty = true
+      · simp only [hE, ↓reduceIte]; exact ih acc
+      · have hEF : ((if (literalKinds p.2).2 then strT else if (literalKinds p.2).1 then natT else #[]).filter (· != p.1)).isEmpty = false :=
+          Bool.eq_false_iff.mpr hE
+        simp only [hEF, Bool.false_eq_true, ↓reduceIte]; exact ih _
+  rw [hForIn]
+  exact literalEdgesSeq_fold_eq _ _ records.toList
+
+private def literalEdgesWith (workers : Nat)
+    (roles : Std.HashMap (ConstRef Address) (CName .anon))
+    (records : Array (Address × Ixon.Constant)) : Std.HashMap Address (Array Address) :=
+  if workers ≤ 1 then literalEdgesSeq roles records
+  else literalEdges roles records
+
+private theorem literalEdgesWith_eq (workers : Nat)
+    (roles : Std.HashMap (ConstRef Address) (CName .anon))
+    (records : Array (Address × Ixon.Constant)) :
+    literalEdgesWith workers roles records = literalEdges roles records := by
+  unfold literalEdgesWith
+  split
+  · exact literalEdgesSeq_eq roles records
+  · rfl
+
 /-- Parallel `Ixon.CheckOrder.wholeEnv` reusing the already-built `input` store
-and overlapping `buildIndex`, `literalEdges`+`groundEdges`, and `keys.qsort`,
+and overlapping `buildIndex`, `literalEdgesWith`+`groundEdges`, and `keys.qsort`,
 proved bit-for-bit equal to `Ixon.CheckOrder.wholeEnv t pre constants.toArray`. -/
 private def wholeEnvParIO (t : Ix.Kernel.RoleTable) (pre : Prelude .anon)
     (constants : List (Address × Ixon.Constant)) (input : RecordStore)
@@ -5505,7 +8866,7 @@ private def wholeEnvParIO (t : Ix.Kernel.RoleTable) (pre : Prelude .anon)
   let indexTask := runPar workers fun _ => buildIndex look records
   let extraTask := runPar workers fun _ =>
     Ixon.CheckOrder.mergeEdges (Ixon.CheckOrder.groundEdges roles.names)
-      (literalEdges roles.names records)
+      (literalEdgesWith workers roles.names records)
   let keysTask := runPar workers fun _ => Id.run do
     let mut keys : Array Address := Array.mkEmpty store.size
     for (a, _) in store do keys := keys.push a
@@ -5537,7 +8898,7 @@ private def wholeEnvParIO (t : Ix.Kernel.RoleTable) (pre : Prelude .anon)
   let t5 ← IO.monoMsNow
   if phaseLog then
     IO.eprintln s!"[whole-fast]   wholeEnvPar: setup={t1 - t0}ms extra+keys={t2 - t1}ms postorder={t3 - t2}ms idxWait={t4 - t3}ms finish={t5 - t4}ms"
-  if shouldKeepAlive persist store.size then
+  if persist && store.size > 4096 then
     keepAlive store
     keepAlive evidence
     keepAlive records
@@ -5547,7 +8908,11 @@ private def wholeEnvParIO (t : Ix.Kernel.RoleTable) (pre : Prelude .anon)
   have hEq : res = Ixon.CheckOrder.wholeEnv t pre constants.toArray := by
     have hIdx : index = buildIndex look records := runPar_get workers _
     have hExt : extra = Ixon.CheckOrder.mergeEdges (Ixon.CheckOrder.groundEdges roles.names)
-        (literalEdges roles.names records) := runPar_get workers _
+        (literalEdges roles.names records) := by
+      have h0 : extra = Ixon.CheckOrder.mergeEdges (Ixon.CheckOrder.groundEdges roles.names)
+          (literalEdgesWith workers roles.names records) := runPar_get workers _
+      rw [literalEdgesWith_eq] at h0
+      exact h0
     have hSortEq : Ixon.CheckOrder.sortAddressesWith workers = Ixon.CheckOrder.sortAddresses :=
       funext (Ixon.CheckOrder.sortAddressesWith_eq workers)
     have hKeys : keysSorted = Id.run (do
@@ -5735,8 +9100,18 @@ private def prepareRecordsFastCore (artifact : Ixon.Env) (limits : Limits)
                             if hsz : (order.size == rawRecords.size) = true then
                               if persist && workers > 1 then
                                 markPersistentAny store
+                                markPersistentAny order
+                              -- Overlap `checkOrderVcPar` (direct over `order : Array Address`,
+                              -- zero `chunksOfList` copy!) with `Artifact.materializeOrderPar` on multi-T.
+                              let chkOrderTask? : Option { t : Task Bool // t.get = checkOrderVcPar workers limits artifact vcMap order } :=
+                                if workers > 1 then
+                                  some ⟨runPar workers fun _ => checkOrderVcPar workers limits artifact vcMap order,
+                                    runPar_get workers _⟩
+                                else none
                               match hmatPar : Artifact.materializeOrderPar workers artifact store order with
-                              | .error e => return .error e
+                              | .error e =>
+                                if let some ⟨ct, _⟩ := chkOrderTask? then let _ := ct.get
+                                return .error e
                               | .ok (ordered, decoded) =>
                                 have hmat : Artifact.materializeOrder artifact store order = .ok (ordered, decoded) :=
                                   (Artifact.materializeOrderPar_eq workers artifact store order).symm.trans hmatPar
@@ -5757,25 +9132,35 @@ match={t2 - t1}ms store+prelude={t3 - t2}ms wholeEnv={t4 - t3}ms mat={t5 - t4}ms
                                     hrp, hcps, hcfr, hcpp, ← hOrderEq, hsz, hmat,
                                     bind, Except.bind, Except.mapError, pure, Except.pure,
                                     ite_true]
-                                if hchk : checkOrderedRawPar limits vcMap workers ordered = true then
+                                have hStoreP : ∀ a c, store[a]? = some c →
+                                    vcMap[a]?.map (VerifiedConst.const) = some c :=
+                                  foldl_insert_mem_prop constants {}
+                                    (fun _ _ h => by simp at h) hRawIn
+                                have hMatSound := materializeOrder_sound artifact store order hmat hStoreP
+                                let hOrdOpt : Option (PLift (AllVerified limits ordered decoded)) :=
+                                  match chkOrderTask? with
+                                  | some ⟨ct, hct⟩ =>
+                                    if hchk : ct.get = true then
+                                      have hVcAll := checkOrderVcPar_sound workers limits artifact vcMap order (hct ▸ hchk)
+                                      some ⟨allVerified_of_checkOrderVc hMatSound.1 hMatSound.2.1
+                                        (fun i hi => hVcAll ordered[i].1 (hMatSound.2.2.2 i hi))⟩
+                                    else none
+                                  | none =>
+                                    if hchk : checkOrderedRawGo limits vcMap ordered = true then
+                                      some ⟨allVerified_of_checkOrderedRaw hchk hMatSound.1
+                                        (fun i hi hi' => let h := hMatSound.2.1 i hi hi'; ⟨h.1, h.2.1⟩)⟩
+                                    else none
+                                match hOrdOpt with
+                                | some ⟨hOrd⟩ =>
                                   let t6 ← IO.monoMsNow
                                   if phaseLog then
                                     IO.eprintln s!"[whole-fast]   match2={t6 - t5}ms"
-                                  have hStoreP : ∀ a c, store[a]? = some c →
-                                      vcMap[a]?.map (VerifiedConst.const) = some c :=
-                                    foldl_insert_mem_prop constants {}
-                                      (fun _ _ h => by simp at h) hRawIn
-                                  have hMatSound := materializeOrder_sound artifact store order hmat hStoreP
-                                  have hChkGo : checkOrderedRawGo limits vcMap ordered = true :=
-                                    (checkOrderedRawPar_eq limits vcMap workers ordered).symm.trans hchk
-                                  have hOrd : AllVerified limits ordered decoded :=
-                                    allVerified_of_checkOrderedRaw hChkGo hMatSound.1 hMatSound.2.1
-                                  if shouldKeepAlive persist rawRecords.size then
+                                  if persist && rawRecords.size > 4096 then
                                     keepAlive store
                                     keepAlive rawRecords
                                     keepAlive order
-                                  return .ok (some ⟨input, hPrep, hOrd, hBlobs, hadm, hMatSound.2.2⟩)
-                                else return .ok none
+                                  return .ok (some ⟨input, hPrep, hOrd, hBlobs, hadm, hMatSound.2.2.1⟩)
+                                | none => return .ok none
                             else
                               return .error (.coverage "record order does not cover the artifact")
 

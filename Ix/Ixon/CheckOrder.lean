@@ -184,6 +184,32 @@ private theorem mapRangeChunks_eq {α : Type} (workers : Nat) (minChunk : Nat) (
     simp only [List.drop_zero, Nat.sub_zero, Nat.zero_add]
     rw [List.take_of_length_le (by simp)]
 
+def mapRangeTasks {α : Type} (workers : Nat) (minChunk : Nat) (n : Nat) (f : Nat → α) :
+    List (Task (Array α)) :=
+  if workers ≤ 1 || n ≤ minChunk then
+    [Task.pure (mapRangeAcc f 0 n (Array.emptyWithCapacity n))]
+  else
+    let chunk := Nat.max minChunk ((n + workers - 1) / workers)
+    (rangesOf (chunk - 1) n 0).map fun (lo, hi) =>
+      Task.spawn fun _ => mapRangeAcc f lo hi (Array.emptyWithCapacity (hi - lo))
+
+def joinRangeTasks {α : Type} (n : Nat) (ts : List (Task (Array α))) : Array α :=
+  ts.foldl (fun acc t => acc ++ t.get) (Array.emptyWithCapacity n)
+
+private theorem joinRangeTasks_mapRangeTasks {α : Type} (workers : Nat) (minChunk : Nat)
+    (n : Nat) (f : Nat → α) :
+    joinRangeTasks n (mapRangeTasks workers minChunk n f) =
+      mapRangeAcc f 0 n (Array.emptyWithCapacity n) := by
+  have hEq : joinRangeTasks n (mapRangeTasks workers minChunk n f) =
+      mapRangeChunks workers minChunk n f := by
+    unfold joinRangeTasks mapRangeTasks mapRangeChunks
+    split
+    · simp only [List.foldl_cons, List.foldl_nil]
+      have hEmpty : (Array.emptyWithCapacity n : Array α) = #[] := rfl
+      rw [hEmpty, Array.empty_append]
+    · rfl
+  rw [hEq, mapRangeChunks_eq]
+
 /-- 256-bucket MSD radix sort on byte 0 with parallel per-bucket `qsort` using
 `addrLtFrom 1`, producing the ascending `Address.cmpBytes` order. -/
 def sortAddressesWith (workers : Nat) (xs : Array Address) : Array Address :=
@@ -249,92 +275,280 @@ private theorem spawnIfPar_get {α : Type} (workers : Nat) (f : Unit → α) :
   unfold spawnIfPar
   split <;> rfl
 
-def runPostorderPar {α β γ : Type} (workers : Nat) (f1 : Unit → α) (f2 : Unit → β)
-    (numChunks : Nat) (fChunk : Nat → γ) : α × β × Array γ :=
-  let t1 := spawnIfPar workers f1
-  let t2 := spawnIfPar workers f2
-  let chunks := mapRangeChunks workers 1 numChunks fChunk
-  (t1.get, t2.get, chunks)
-
-private theorem runPostorderPar_eq {α β γ : Type} (workers : Nat) (f1 : Unit → α) (f2 : Unit → β)
+def runPostorderPar {α β γ : Type} (workers : Nat)
+    (fExtra : Unit → β)
+    (numRootChunks : Nat) (fRoot : Nat → α)
     (numChunks : Nat) (fChunk : Nat → γ) :
-    runPostorderPar workers f1 f2 numChunks fChunk =
-      (f1 (), f2 (), mapRangeAcc fChunk 0 numChunks (Array.emptyWithCapacity numChunks)) := by
+    β × Array α × Array γ :=
+  let tExtra := spawnIfPar workers fExtra
+  let tRoots := mapRangeTasks workers 1 numRootChunks fRoot
+  let tChunks := mapRangeTasks workers 1 numChunks fChunk
+  (tExtra.get, joinRangeTasks numRootChunks tRoots, joinRangeTasks numChunks tChunks)
+
+private theorem runPostorderPar_eq {α β γ : Type} (workers : Nat)
+    (fExtra : Unit → β)
+    (numRootChunks : Nat) (fRoot : Nat → α)
+    (numChunks : Nat) (fChunk : Nat → γ) :
+    runPostorderPar workers fExtra numRootChunks fRoot numChunks fChunk =
+      (fExtra (),
+       mapRangeAcc fRoot 0 numRootChunks (Array.emptyWithCapacity numRootChunks),
+       mapRangeAcc fChunk 0 numChunks (Array.emptyWithCapacity numChunks)) := by
   unfold runPostorderPar
   dsimp only
-  rw [spawnIfPar_get, spawnIfPar_get, mapRangeChunks_eq]
+  rw [spawnIfPar_get, joinRangeTasks_mapRangeTasks, joinRangeTasks_mapRangeTasks]
 
-@[inline] def hashAddrFast (a : @& Address) : UInt64 :=
+/-- Unboxed 32-bit slot hash from bytes `0..3` of a BLAKE3 `Address`. -/
+@[inline] def hashAddrSlot (a : @& Address) : UInt32 :=
+  let h := a.hash
+  if _ : 4 ≤ h.size then
+    (h.get 0 (by omega)).toUInt32
+    ||| ((h.get 1 (by omega)).toUInt32 <<< 8)
+    ||| ((h.get 2 (by omega)).toUInt32 <<< 16)
+    ||| ((h.get 3 (by omega)).toUInt32 <<< 24)
+  else (hash a).toUInt32
+
+/-- Unboxed 32-bit tag hash from bytes `4..7` of a BLAKE3 `Address`. -/
+@[inline] def hashAddrTag (a : @& Address) : UInt32 :=
   let h := a.hash
   if _ : 8 ≤ h.size then
-    (h.get 0 (by omega)).toUInt64
-    ||| ((h.get 1 (by omega)).toUInt64 <<< 8)
-    ||| ((h.get 2 (by omega)).toUInt64 <<< 16)
-    ||| ((h.get 3 (by omega)).toUInt64 <<< 24)
-    ||| ((h.get 4 (by omega)).toUInt64 <<< 32)
-    ||| ((h.get 5 (by omega)).toUInt64 <<< 40)
-    ||| ((h.get 6 (by omega)).toUInt64 <<< 48)
-    ||| ((h.get 7 (by omega)).toUInt64 <<< 56)
-  else hash a
+    (h.get 4 (by omega)).toUInt32
+    ||| ((h.get 5 (by omega)).toUInt32 <<< 8)
+    ||| ((h.get 6 (by omega)).toUInt32 <<< 16)
+    ||| ((h.get 7 (by omega)).toUInt32 <<< 24)
+  else ((hash a) >>> 32).toUInt32
 
-def insertSlotLoop (slots : Array UInt64) (mask : USize) (entry : UInt64)
-    (slot : USize) : Nat → Array UInt64
-  | 0 => slots
+def insertSlotLoop (slotIds slotTags : Array UInt32) (mask : USize) (id tag : UInt32)
+    (slot : USize) : Nat → Array UInt32 × Array UInt32
+  | 0 => (slotIds, slotTags)
   | fuel + 1 =>
     let idx := slot.toNat
-    if h : idx < slots.size then
-      if slots[idx] == 0xFFFFFFFFFFFFFFFF then slots.set idx entry
-      else insertSlotLoop slots mask entry ((slot + 1) &&& mask) fuel
-    else slots
+    if h1 : idx < slotIds.size then
+      if slotIds[idx] == 0xFFFFFFFF then
+        let slotIds := slotIds.set idx id
+        let slotTags := if h2 : idx < slotTags.size then slotTags.set idx tag else slotTags
+        (slotIds, slotTags)
+      else
+        insertSlotLoop slotIds slotTags mask id tag ((slot + 1) &&& mask) fuel
+    else (slotIds, slotTags)
 
-def lookupAddrIdLoop (addrs : @& Array Address) (slots : @& Array UInt64)
-    (mask : USize) (tag : UInt64) (a : @& Address) (slot : USize) : Nat → UInt32
+def lookupAddrIdLoop (addrs : @& Array Address) (slotIds slotTags : @& Array UInt32)
+    (mask : USize) (tag : UInt32) (a : @& Address) (slot : USize) : Nat → UInt32
   | 0 => 0xFFFFFFFF
   | fuel + 1 =>
     let idx := slot.toNat
-    if h : idx < slots.size then
-      let v := slots[idx]
-      if v == 0xFFFFFFFFFFFFFFFF then 0xFFFFFFFF
-      else if (v &&& 0xFFFFFFFF00000000) == tag then
-        let id := (v &&& 0xFFFFFFFF).toUInt32
-        if h2 : id.toNat < addrs.size then
-          if addrs[id.toNat] == a then id
-          else lookupAddrIdLoop addrs slots mask tag a ((slot + 1) &&& mask) fuel
-        else 0xFFFFFFFF
-      else lookupAddrIdLoop addrs slots mask tag a ((slot + 1) &&& mask) fuel
+    if h1 : idx < slotIds.size then
+      let id := slotIds[idx]
+      if id == 0xFFFFFFFF then 0xFFFFFFFF
+      else if h2 : idx < slotTags.size then
+        if slotTags[idx] == tag then
+          if h3 : id.toNat < addrs.size then
+            if addrs[id.toNat] == a then id
+            else lookupAddrIdLoop addrs slotIds slotTags mask tag a ((slot + 1) &&& mask) fuel
+          else 0xFFFFFFFF
+        else lookupAddrIdLoop addrs slotIds slotTags mask tag a ((slot + 1) &&& mask) fuel
+      else 0xFFFFFFFF
     else 0xFFFFFFFF
 
-@[inline] def lookupAddrId (addrs : @& Array Address) (slots : @& Array UInt64)
+@[inline] def lookupAddrId (addrs : @& Array Address) (slotIds slotTags : @& Array UInt32)
     (mask : USize) (a : @& Address) : UInt32 :=
-  let hv := hashAddrFast a
-  let tag := hv &&& 0xFFFFFFFF00000000
-  lookupAddrIdLoop addrs slots mask tag a (hv.toUSize &&& mask) slots.size
+  let slot := (hashAddrSlot a).toUSize &&& mask
+  let tag := hashAddrTag a
+  lookupAddrIdLoop addrs slotIds slotTags mask tag a slot slotIds.size
 
 @[inline] def isProjConst (c : @& Ixon.Constant) : Bool :=
   match c.info with
   | .dPrj _ | .iPrj _ | .rPrj _ | .cPrj _ => true
   | _ => false
 
-def buildChunkCSR (addrs : @& Array Address) (consts : @& Array Ixon.Constant)
-    (slots : @& Array UInt64) (mask : USize) (ownerOf : @& Array UInt32)
-    (lo hi : Nat) : Array UInt32 × Array UInt32 := Id.run do
-  let len := hi - lo
-  let mut offs := Array.emptyWithCapacity (len + 1)
-  let mut edges := Array.emptyWithCapacity (len * 32)
-  for d in [0:len] do
-    let i := lo + d
-    offs := offs.push edges.size.toUInt32
+def pushChunkRefs (addrs : @& Array Address) (slotIds slotTags : @& Array UInt32)
+    (mask : USize) (ownerOf : @& Array UInt32) (uid : UInt32)
+    (refs : @& Array Address) (j : Nat) (edges : Array UInt32) : Array UInt32 :=
+  if hj : j < refs.size then
+    let tid := lookupAddrId addrs slotIds slotTags mask refs[j]
+    let edges :=
+      if tid != 0xFFFFFFFF then
+        let tn := tid.toNat
+        if ht : tn < ownerOf.size then
+          let dep := ownerOf[tn]
+          if dep != uid then edges.push dep else edges
+        else edges
+      else edges
+    pushChunkRefs addrs slotIds slotTags mask ownerOf uid refs (j + 1) edges
+  else edges
+termination_by refs.size - j
+
+def buildChunkCSRLoop (addrs : @& Array Address) (consts : @& Array Ixon.Constant)
+    (slotIds slotTags : @& Array UInt32) (mask : USize) (ownerOf : @& Array UInt32)
+    (i hi : Nat) (offs edges : Array UInt32) : Array UInt32 × Array UInt32 :=
+  if hlt : i < hi then
+    let offs := offs.push edges.size.toUInt32
     let uid := i.toUInt32
-    if ownerOf[i]! == uid then
-      let refs := consts[i]!.refs
-      for ref in refs do
-        let tid := lookupAddrId addrs slots mask ref
-        if tid != 0xFFFFFFFF then
-          let dep := ownerOf[tid.toNat]!
-          if dep != uid then
-            edges := edges.push dep
-  offs := offs.push edges.size.toUInt32
-  return (offs, edges)
+    let edges :=
+      if ho : i < ownerOf.size then
+        if ownerOf[i] == uid then
+          if hc : i < consts.size then
+            pushChunkRefs addrs slotIds slotTags mask ownerOf uid consts[i].refs 0 edges
+          else edges
+        else edges
+      else edges
+    buildChunkCSRLoop addrs consts slotIds slotTags mask ownerOf (i + 1) hi offs edges
+  else
+    (offs.push edges.size.toUInt32, edges)
+termination_by hi - i
+
+def buildChunkCSR (addrs : @& Array Address) (consts : @& Array Ixon.Constant)
+    (slotIds slotTags : @& Array UInt32) (mask : USize) (ownerOf : @& Array UInt32)
+    (lo hi : Nat) : Array UInt32 × Array UInt32 :=
+  let len := hi - lo
+  buildChunkCSRLoop addrs consts slotIds slotTags mask ownerOf lo hi
+    (Array.emptyWithCapacity (len + 1)) (Array.emptyWithCapacity (len * 32))
+
+def buildRootChunkLoop (addrs : @& Array Address) (slotIds slotTags : @& Array UInt32)
+    (mask : USize) (ownerOf : @& Array UInt32) (roots : @& Array Address)
+    (i hi : Nat) (acc : Array UInt32) : Array UInt32 :=
+  if hlt : i < hi then
+    if hr : i < roots.size then
+      let id := lookupAddrId addrs slotIds slotTags mask roots[i]
+      let rid :=
+        if id == 0xFFFFFFFF then 0xFFFFFFFF
+        else
+          let idn := id.toNat
+          if ho : idn < ownerOf.size then ownerOf[idn] else 0xFFFFFFFF
+      buildRootChunkLoop addrs slotIds slotTags mask ownerOf roots (i + 1) hi (acc.push rid)
+    else acc
+  else acc
+termination_by hi - i
+
+def arrayHasU32 (xs : @& Array UInt32) (v : UInt32) (i : Nat) : Bool :=
+  if h : i < xs.size then
+    if xs[i] == v then true else arrayHasU32 xs v (i + 1)
+  else false
+termination_by xs.size - i
+
+def filterNeqU32 (xs : @& Array UInt32) (v : UInt32) (i : Nat)
+    (acc : Array UInt32) : Array UInt32 :=
+  if h : i < xs.size then
+    let x := xs[i]
+    let acc := if x != v then acc.push x else acc
+    filterNeqU32 xs v (i + 1) acc
+  else acc
+termination_by xs.size - i
+
+/-- Tail-recursive zero-allocation inner edge push loop for `postorderDenseCore`. -/
+def dfsPushEdges (state : @& ByteArray) (edges : @& Array UInt32)
+    (eHi ei : Nat) (stack : Array UInt32) : Array UInt32 :=
+  if hlt : ei < eHi then
+    if h : ei < edges.size then
+      let dep := edges[ei]
+      let dn := dep.toNat
+      let stack :=
+        if hd : dn < state.size then
+          if state.get dn hd == 0 then stack.push dep else stack
+        else stack
+      dfsPushEdges state edges eHi (ei + 1) stack
+    else stack
+  else stack
+termination_by eHi - ei
+
+/-- Tail-recursive zero-allocation iterative DFS stack drainer (eliminates
+`repeatM_erased` `ForInStep`/`Prod` boxing on all 5M+ edges and guarantees
+in-place exclusive mutation of `state` and `stack`). -/
+def dfsDrainStack (addrs : @& Array Address)
+    (chunkOffs chunkEdges : @& Array (Array UInt32))
+    (hasExtra : Bool) (extraAdj : @& Array (Array UInt32))
+    (fuel : Nat) (state : ByteArray) (out : Array Address) (stack : Array UInt32) :
+    ByteArray × Array Address × Array UInt32 × Nat :=
+  match fuel with
+  | 0 => (state, out, stack, 0)
+  | fuel' + 1 =>
+    let sz := stack.size
+    if hsz : 0 < sz then
+      let top := stack[sz - 1]'(by omega)
+      let stack := stack.pop
+      if top >= (0x80000000 : UInt32) then
+        let u := (top &&& (0x7FFFFFFF : UInt32)).toNat
+        if hu : u < state.size then
+          if state.get u hu != 2 then
+            let state := state.set u 2 hu
+            let out := if ha : u < addrs.size then out.push addrs[u] else out
+            dfsDrainStack addrs chunkOffs chunkEdges hasExtra extraAdj fuel' state out stack
+          else
+            dfsDrainStack addrs chunkOffs chunkEdges hasExtra extraAdj fuel' state out stack
+        else
+          dfsDrainStack addrs chunkOffs chunkEdges hasExtra extraAdj fuel' state out stack
+      else
+        let u := top.toNat
+        if hu : u < state.size then
+          if state.get u hu == 0 then
+            let state := state.set u 1 hu
+            let stack := stack.push (top ||| (0x80000000 : UInt32))
+            let ci := u >>> 12
+            let stack :=
+              if hco : ci < chunkOffs.size then
+                if hce : ci < chunkEdges.size then
+                  let offs := chunkOffs[ci]
+                  let edges := chunkEdges[ci]
+                  let loc := u &&& 4095
+                  if hloc : loc + 1 < offs.size then
+                    let eLo := (offs[loc]'(by omega)).toNat
+                    let eHi := offs[loc + 1].toNat
+                    dfsPushEdges state edges eHi eLo stack
+                  else stack
+                else stack
+              else stack
+            let stack :=
+              if hasExtra then
+                if hex : u < extraAdj.size then
+                  let exDeps := extraAdj[u]
+                  if exDeps.isEmpty then stack
+                  else dfsPushEdges state exDeps exDeps.size 0 stack
+                else stack
+              else stack
+            dfsDrainStack addrs chunkOffs chunkEdges hasExtra extraAdj fuel' state out stack
+          else
+            dfsDrainStack addrs chunkOffs chunkEdges hasExtra extraAdj fuel' state out stack
+        else
+          dfsDrainStack addrs chunkOffs chunkEdges hasExtra extraAdj fuel' state out stack
+    else
+      (state, out, stack, fuel' + 1)
+
+def dfsRootChunk (addrs : @& Array Address)
+    (chunkOffs chunkEdges : @& Array (Array UInt32))
+    (hasExtra : Bool) (extraAdj : @& Array (Array UInt32))
+    (rids : @& Array UInt32) (i : Nat)
+    (fuel : Nat) (state : ByteArray) (out : Array Address) (stack : Array UInt32) :
+    ByteArray × Array Address × Array UInt32 × Nat :=
+  if hi : i < rids.size then
+    let root := rids[i]
+    if root == 0xFFFFFFFF then
+      dfsRootChunk addrs chunkOffs chunkEdges hasExtra extraAdj rids (i + 1) fuel state out stack
+    else
+      let rn := root.toNat
+      if hr : rn < state.size then
+        if state.get rn hr == 2 then
+          dfsRootChunk addrs chunkOffs chunkEdges hasExtra extraAdj rids (i + 1) fuel state out stack
+        else
+          let (state, out, stack, fuel) :=
+            dfsDrainStack addrs chunkOffs chunkEdges hasExtra extraAdj fuel state out (stack.push root)
+          dfsRootChunk addrs chunkOffs chunkEdges hasExtra extraAdj rids (i + 1) fuel state out stack
+      else
+        dfsRootChunk addrs chunkOffs chunkEdges hasExtra extraAdj rids (i + 1) fuel state out stack
+  else
+    (state, out, stack, fuel)
+termination_by rids.size - i
+
+def dfsRootChunks (addrs : @& Array Address)
+    (chunkOffs chunkEdges : @& Array (Array UInt32))
+    (hasExtra : Bool) (extraAdj : @& Array (Array UInt32))
+    (rootChunks : @& Array (Array UInt32)) (ci : Nat)
+    (fuel : Nat) (state : ByteArray) (out : Array Address) (stack : Array UInt32) :
+    Array Address :=
+  if hci : ci < rootChunks.size then
+    let (state, out, stack, fuel) :=
+      dfsRootChunk addrs chunkOffs chunkEdges hasExtra extraAdj rootChunks[ci] 0 fuel state out stack
+    dfsRootChunks addrs chunkOffs chunkEdges hasExtra extraAdj rootChunks (ci + 1) fuel state out stack
+  else out
+termination_by rootChunks.size - ci
 
 /-- HashSet fallback for small `postorder` / `closure` queries or stores with
 orphan/chained projection owners. -/
@@ -374,9 +588,10 @@ def postorderSmall (store : RecordStore) (extra : Std.HashMap Address (Array Add
   return out
 
 def postorderDenseCore
-    (par : (Unit → Array UInt32) → (Unit → Array (Array UInt32)) →
+    (par : (Unit → Array (Array UInt32) × Nat) →
+      Nat → (Nat → Array UInt32) →
       Nat → (Nat → Array UInt32 × Array UInt32) →
-      Array UInt32 × Array (Array UInt32) × Array (Array UInt32 × Array UInt32))
+      (Array (Array UInt32) × Nat) × Array (Array UInt32) × Array (Array UInt32 × Array UInt32))
     (store : RecordStore) (extra : Std.HashMap Address (Array Address))
     (roots : Array Address) (cap : Nat) : Array Address := Id.run do
   let n := store.size
@@ -384,14 +599,17 @@ def postorderDenseCore
   let mask : USize := (tableSize - 1).toUSize
   let mut addrs := Array.emptyWithCapacity n
   let mut consts := Array.emptyWithCapacity (n + 1)
-  let mut slots := Array.replicate tableSize (0xFFFFFFFFFFFFFFFF : UInt64)
+  let mut slotIds := Array.replicate tableSize (0xFFFFFFFF : UInt32)
+  let mut slotTags := Array.replicate tableSize (0 : UInt32)
   let mut idx : UInt32 := 0
   for (a, c) in store do
     addrs := addrs.push a
     consts := consts.push c
-    let hv := hashAddrFast a
-    let entry := (hv &&& 0xFFFFFFFF00000000) ||| idx.toUInt64
-    slots := insertSlotLoop slots mask entry (hv.toUSize &&& mask) tableSize
+    let slot := (hashAddrSlot a).toUSize &&& mask
+    let tag := hashAddrTag a
+    let (sIds, sTags) := insertSlotLoop slotIds slotTags mask idx tag slot tableSize
+    slotIds := sIds
+    slotTags := sTags
     idx := idx + 1
   let mut ownerOf := Array.emptyWithCapacity n
   let mut hasBadOwner := false
@@ -400,7 +618,7 @@ def postorderDenseCore
     if !isProjConst c then
       ownerOf := ownerOf.push i.toUInt32
     else
-      let oid := lookupAddrId addrs slots mask (owner addrs[i]! c)
+      let oid := lookupAddrId addrs slotIds slotTags mask (owner addrs[i]! c)
       if oid == 0xFFFFFFFF then
         hasBadOwner := true
         ownerOf := ownerOf.push 0xFFFFFFFF
@@ -412,82 +630,75 @@ def postorderDenseCore
   if hasBadOwner then
     return postorderSmall store extra roots cap
   let hasExtra := !extra.isEmpty
+  let rootChunkSize : Nat := 8192
+  let numRootChunks := (roots.size + rootChunkSize - 1) / rootChunkSize
   let numChunks := (n + 4095) / 4096
-  let (rootIds, extraAdj, chunks) := par
+  let ((extraAdj, totalExtraEdges), rootChunks, chunks) := par
     (fun _ => Id.run do
-      let mut rids := Array.emptyWithCapacity roots.size
-      for r in roots do
-        let id := lookupAddrId addrs slots mask r
-        rids := rids.push (if id == 0xFFFFFFFF then 0xFFFFFFFF else ownerOf[id.toNat]!)
-      return rids)
-    (fun _ => Id.run do
-      if !hasExtra then return (#[] : Array (Array UInt32))
+      if !hasExtra then return ((#[] : Array (Array UInt32)), 0)
       let mut exAdj : Array (Array UInt32) := Array.replicate n #[]
+      let mut totalEx : Nat := 0
+      -- 2-entry cache for the dominant shared literal target arrays (`natTargets`, `strTargets`).
+      let mut c1Key : Array Address := #[]
+      let mut c1Ids : Array UInt32 := #[]
+      let mut c2Key : Array Address := #[]
+      let mut c2Ids : Array UInt32 := #[]
       for (a, ex) in extra do
-        let uid := lookupAddrId addrs slots mask a
+        let uid := lookupAddrId addrs slotIds slotTags mask a
         if uid != 0xFFFFFFFF then
           let u := uid.toNat
           if ownerOf[u]! == uid && !ex.isEmpty then
-            let mut deps := Array.emptyWithCapacity ex.size
-            for ref in ex do
-              let tid := lookupAddrId addrs slots mask ref
-              if tid != 0xFFFFFFFF then
-                let dep := ownerOf[tid.toNat]!
-                if dep != uid then
-                  deps := deps.push dep
+            let rawIds : Array UInt32 ← do
+              if !c1Key.isEmpty && ex == c1Key then
+                pure c1Ids
+              else if !c2Key.isEmpty && ex == c2Key then
+                pure c2Ids
+              else
+                let mut resolved := Array.emptyWithCapacity ex.size
+                for ref in ex do
+                  let tid := lookupAddrId addrs slotIds slotTags mask ref
+                  if tid != 0xFFFFFFFF then
+                    resolved := resolved.push ownerOf[tid.toNat]!
+                c2Key := c1Key; c2Ids := c1Ids
+                c1Key := ex; c1Ids := resolved
+                pure resolved
+            let deps :=
+              if arrayHasU32 rawIds uid 0 then
+                filterNeqU32 rawIds uid 0 (Array.emptyWithCapacity rawIds.size)
+              else rawIds
             if !deps.isEmpty then
               exAdj := exAdj.set! u deps
-      return exAdj)
+              totalEx := totalEx + deps.size
+      return (exAdj, totalEx))
+    numRootChunks
+    (fun rc =>
+      let lo := rc * rootChunkSize
+      let hi := Nat.min roots.size (lo + rootChunkSize)
+      buildRootChunkLoop addrs slotIds slotTags mask ownerOf roots lo hi
+        (Array.emptyWithCapacity (hi - lo)))
     numChunks
     (fun c =>
       let lo := c * 4096
       let hi := Nat.min n (lo + 4096)
-      buildChunkCSR addrs consts slots mask ownerOf lo hi)
-  let mut state : ByteArray := zeroByteArray n
-  let mut out : Array Address := Array.emptyWithCapacity cap
-  let mut stack : Array UInt32 := Array.emptyWithCapacity 4096
-  let expBit : UInt32 := 0x80000000
-  let idMask : UInt32 := 0x7FFFFFFF
-  for root in rootIds do
-    if root == 0xFFFFFFFF then continue
-    if state.get! root.toNat == 2 then continue
-    stack := stack.push root
-    while !stack.isEmpty do
-      let top := stack.back!
-      stack := stack.pop
-      if top >= expBit then
-        let u := (top &&& idMask).toNat
-        if state.get! u != 2 then
-          state := state.set! u 2
-          out := out.push addrs[u]!
-      else
-        let u := top.toNat
-        if state.get! u == 0 then
-          state := state.set! u 1
-          stack := stack.push (top ||| expBit)
-          let (offs, edges) := chunks[u >>> 12]!
-          let loc := u &&& 4095
-          let eLo := offs[loc]!.toNat
-          let eHi := offs[loc + 1]!.toNat
-          let mut ei := eLo
-          while ei < eHi do
-            let dep := edges[ei]!
-            if state.get! dep.toNat == 0 then
-              stack := stack.push dep
-            ei := ei + 1
-          if hasExtra then
-            let exDeps := extraAdj[u]!
-            for dep in exDeps do
-              if state.get! dep.toNat == 0 then
-                stack := stack.push dep
-  return out
+      buildChunkCSR addrs consts slotIds slotTags mask ownerOf lo hi)
+  let mut chunkOffs : Array (Array UInt32) := Array.emptyWithCapacity chunks.size
+  let mut chunkEdges : Array (Array UInt32) := Array.emptyWithCapacity chunks.size
+  let mut totalCsrEdges : Nat := 0
+  for (offs, edges) in chunks do
+    chunkOffs := chunkOffs.push offs
+    chunkEdges := chunkEdges.push edges
+    totalCsrEdges := totalCsrEdges + edges.size
+  let fuel := roots.size + n + totalCsrEdges + totalExtraEdges + 1
+  return dfsRootChunks addrs chunkOffs chunkEdges hasExtra extraAdj rootChunks 0 fuel
+    (zeroByteArray n) (Array.emptyWithCapacity cap) (Array.emptyWithCapacity 4096)
 
 /-- Iterative depth-first postorder from `roots` over table references and `extra`
 edges, replacing projections with their owners. For whole-store traversals, builds
-dense `UInt32` IDs with 64-bit hash-tagged open-addressing slots, builds fixed
-4096-node CSR chunks in parallel (overlapped with `rootIds` and `extraAdj`), and
-runs iterative DFS over an L2-resident `ByteArray` (`0 = unvisited, 1 = active,
-2 = done`) and a scalar `Array UInt32` stack (bit 31 = expanded). -/
+dense `UInt32` IDs with unboxed `UInt32` hash-tagged open-addressing slots, builds
+fixed 4096-node CSR chunks in parallel (overlapped with chunked `rootIds` and
+memoized `extraAdj`), and runs a zero-allocation tail-recursive iterative DFS over
+an L2-resident `ByteArray` (`0 = unvisited, 1 = active, 2 = done`) and a scalar
+`Array UInt32` stack (bit 31 = expanded). -/
 def postorderWith (workers : Nat) (store : RecordStore)
     (extra : Std.HashMap Address (Array Address))
     (roots : Array Address) (cap : Nat) : Array Address :=
@@ -510,10 +721,10 @@ theorem postorderWith_eq (workers : Nat) (store : RecordStore)
   split
   · rfl
   · have hPar :
-        (runPostorderPar (α := Array UInt32) (β := Array (Array UInt32))
+        (runPostorderPar (α := Array UInt32) (β := Array (Array UInt32) × Nat)
           (γ := Array UInt32 × Array UInt32) workers) =
         (runPostorderPar 32) := by
-      funext f1 f2 numChunks fChunk
+      funext fExtra numRootChunks fRoot numChunks fChunk
       rw [runPostorderPar_eq, runPostorderPar_eq]
     rw [hPar]
 
@@ -576,9 +787,23 @@ def groundEdges (roles : Std.HashMap (ConstRef Address) (CName .anon)) : Std.Has
             out := out.insert r.block ((out.getD r.block #[]).push gr.block)
   return out
 
-/-- The union of two edge maps. -/
+/-- The union of two edge maps. When `b` is larger than `a` (the common case of
+merging ~10 `groundEdges` into ~35k `literalEdges`), folds the small map `a`
+into `b` in O(|a|) while preserving the exact `a ++ b.filter (!a.contains ·)`
+edge ordering and sharing of `b`'s unmodified value arrays. -/
 def mergeEdges (a b : Std.HashMap Address (Array Address)) : Std.HashMap Address (Array Address) :=
-  b.fold (fun m k vs => m.insert k ((m.getD k #[]) ++ vs.filter (!(m.getD k #[]).contains ·))) a
+  if a.isEmpty then b
+  else if b.isEmpty then a
+  else if b.size > a.size then
+    a.fold (fun m k avs =>
+      match m[k]? with
+      | none => m.insert k avs
+      | some bvs => m.insert k (avs ++ bvs.filter (!avs.contains ·))) b
+  else
+    b.fold (fun m k vs =>
+      match m[k]? with
+      | none => m.insert k vs
+      | some avs => m.insert k (avs ++ vs.filter (!avs.contains ·))) a
 
 /-- **A whole environment's records in check order**, as the environment-check
 harness submits the records it selects (`Benchmarks.Kernel.CheckIxeStep.setup`

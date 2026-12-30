@@ -561,19 +561,260 @@ private theorem whnfApp_stuck_split {d : Nat}
       simp only [List.take_succ_cons, List.append_assoc, List.singleton_append] at h1 ⊢
       exact h1
 
-/-- The stuck-spine fast path (`whnfStuckI`, task #556 P-A) simulates
-`whnfApp` at a stuck head. -/
+/-- `m₁` refines `m₂`: any `.ok v` output at some fuel is produced by `m₂` at some fuel. -/
+@[expose] def FRefines {α : Type} (m₁ m₂ : FueledM md α) : Prop :=
+  ∀ v F, m₁.val F = .ok v → ∃ F', m₂.val F' = .ok v
+
+private theorem FRefines.refl {α : Type} (m : FueledM md α) : FRefines m m :=
+  fun _ F h => ⟨F, h⟩
+
+private theorem FRefines.trans {α : Type} {m₁ m₂ m₃ : FueledM md α}
+    (h₁ : FRefines m₁ m₂) (h₂ : FRefines m₂ m₃) : FRefines m₁ m₃ :=
+  fun v F h => let ⟨F', h'⟩ := h₁ v F h; h₂ v F' h'
+
+private theorem FRefines.bind {α β : Type} {m₁ m₂ : FueledM md α}
+    {k₁ k₂ : α → FueledM md β}
+    (hm : FRefines m₁ m₂) (hk : ∀ a, FRefines (k₁ a) (k₂ a)) :
+    FRefines (m₁ >>= k₁) (m₂ >>= k₂) := by
+  intro v F h
+  simp only [FueledM.atF_bind, Bind.bind, Except.bind] at h
+  cases h₁ : m₁.val F with
+  | error e => rw [h₁] at h; exact nomatch h
+  | ok a =>
+    rw [h₁] at h
+    obtain ⟨F₁, hF₁⟩ := hm a F h₁
+    obtain ⟨F₂, hF₂⟩ := hk a v F h
+    refine ⟨max F₁ F₂, ?_⟩
+    simp only [FueledM.atF_bind, Bind.bind, Except.bind]
+    rw [m₂.property (Nat.le_max_left F₁ F₂) hF₁]
+    exact (k₂ a).property (Nat.le_max_right F₁ F₂) hF₂
+
+mutual
+
+private theorem whnfApp_mono {d : Nat}
+    {k₁ k₂ : Expr md → FueledM md (Expr md)}
+    (hk : ∀ e, FRefines (k₁ e) (k₂ e)) :
+    ∀ (v : Expr md) (xs : List (Expr md)),
+      FRefines (whnfApp mode (fueledFns mode env) env d k₁ v xs)
+        (whnfApp mode (fueledFns mode env) env d k₂ v xs)
+  | v, [] => by rw [whnfApp_nil, whnfApp_nil]; exact FRefines.refl _
+  | v, a :: rest => by
+    cases v
+    case lam ty body mb =>
+      rw [whnfApp_lam, whnfApp_lam]
+      unfold whnfAppLam
+      by_cases hg : betaGateFires mode mb.pw = true
+      · rw [if_pos hg, if_pos hg]
+        exact betaPeel_mono hk body [a] rest
+      · rw [if_neg hg, if_neg hg]
+        refine FRefines.bind (FRefines.refl _) fun ta =>
+          FRefines.bind (FRefines.refl _) fun ok => ?_
+        cases ok with
+        | true => simp only [↓reduceIte]; exact betaPeel_mono hk body [a] rest
+        | false => simp only [Bool.false_eq_true, ↓reduceIte]; exact FRefines.refl _
+    all_goals
+      rw [whnfApp_ne_lam _ _ _ _ (by intro _ _ _ h; cases h),
+          whnfApp_ne_lam _ _ _ _ (by intro _ _ _ h; cases h)]
+      unfold whnfAppIota
+      refine FRefines.bind (FRefines.refl _) fun o => ?_
+      cases o with
+      | none => exact whnfApp_mono hk _ rest
+      | some e'' =>
+        refine FRefines.bind (hk e'') fun v' => whnfApp_mono hk v' rest
+termination_by _ xs => (xs.length, 0)
+decreasing_by
+  all_goals first
+    | (apply Prod.Lex.left; simp; done)
+    | (apply Prod.Lex.right' <;> simp)
+
+private theorem betaPeel_mono {d : Nat}
+    {k₁ k₂ : Expr md → FueledM md (Expr md)}
+    (hk : ∀ e, FRefines (k₁ e) (k₂ e)) :
+    ∀ (t : Expr md) (acc xs : List (Expr md)),
+      FRefines (betaPeel mode (fueledFns mode env) env d k₁ t acc xs)
+        (betaPeel mode (fueledFns mode env) env d k₂ t acc xs)
+  | t, acc, [] => by rw [betaPeel_nil, betaPeel_nil]; exact hk _
+  | t, acc, a :: rest => by
+    cases t
+    case lam ty body mb =>
+      rw [betaPeel_lam, betaPeel_lam]
+      unfold betaPeelLam
+      by_cases hg : betaGateFires mode mb.pw = true
+      · rw [if_pos hg, if_pos hg]
+        exact betaPeel_mono hk body (a :: acc) rest
+      · rw [if_neg hg, if_neg hg]
+        refine FRefines.bind (FRefines.refl _) fun ta =>
+          FRefines.bind (FRefines.refl _) fun ok => ?_
+        cases ok with
+        | true => simp only [↓reduceIte]; exact betaPeel_mono hk body (a :: acc) rest
+        | false => simp only [Bool.false_eq_true, ↓reduceIte]; exact FRefines.refl _
+    all_goals
+      rw [betaPeel_ne_lam _ _ _ _ (by intro _ _ _ h; cases h),
+          betaPeel_ne_lam _ _ _ _ (by intro _ _ _ h; cases h)]
+      exact FRefines.bind (hk _) fun v => whnfApp_mono hk v (a :: rest)
+termination_by _ _ xs => (xs.length, 1)
+decreasing_by
+  all_goals first
+    | (apply Prod.Lex.left; simp; done)
+    | (apply Prod.Lex.right' <;> simp)
+
+end
+
+private theorem whnfCoreStepM_mono {c : Bool} {d : Nat}
+    {k₁ k₂ : Expr md → FueledM md (Expr md)}
+    (hk : ∀ e, FRefines (k₁ e) (k₂ e)) (e : Expr md) :
+    FRefines (whnfCoreStepM mode (fueledFns mode env) env c d k₁ e)
+      (whnfCoreStepM mode (fueledFns mode env) env c d k₂ e) := by
+  rw [whnfCoreStepM_unfold, whnfCoreStepM_unfold]
+  cases e with
+  | app g' a =>
+    exact FRefines.bind (FRefines.refl _) fun v => whnfApp_mono hk v _
+  | proj sn i pe =>
+    refine FRefines.bind (FRefines.refl _) fun c' =>
+      FRefines.bind (FRefines.refl _) fun o => ?_
+    cases o with
+    | none => exact FRefines.refl _
+    | some m' => exact hk m'
+  | _ => exact FRefines.refl _
+
+private theorem whnfCoreLoopM_mono {c : Bool} {d : Nat} :
+    ∀ {n m : Nat}, n ≤ m → ∀ (e : Expr md),
+      FRefines (whnfCoreLoopM mode (fueledFns mode env) env c d n e)
+        (whnfCoreLoopM mode (fueledFns mode env) env c d m e)
+  | 0, _, _, _ => fun _ _ h => by
+    simp only [whnfCoreLoopM] at h
+    exact nomatch h
+  | n + 1, 0, hle, _ => by omega
+  | n + 1, m + 1, hle, e => by
+    simp only [whnfCoreLoopM]
+    exact whnfCoreStepM_mono (whnfCoreLoopM_mono (Nat.le_of_succ_le_succ hle)) e
+
+private theorem mkAppN_cons_is_app (f a : Expr md) (rest : List (Expr md)) :
+    ∃ g x, Expr.mkAppN f (a :: rest) = .app g x := by
+  induction rest generalizing f a with
+  | nil => exact ⟨f, a, rfl⟩
+  | cons b bs ih => exact ih (.app f a) b
+
+private theorem whnfCore_lam_one {c : Bool} {d : Nat} {ty body : Expr md} {mb : BinderMeta} :
+    whnfCore mode env 1 d (.lam ty body mb) c = .ok (.lam ty body mb) := by
+  rw [whnfCore_succ, whnfCoreBody.eq_def]; rfl
+
+private theorem whnfApp_lam_refines_step {c : Bool} {d : Nat}
+    {kM : Expr md → FueledM md (Expr md)}
+    {ty body : Expr md} {mb : BinderMeta} {a : Expr md} {rest : List (Expr md)} :
+    FRefines
+      (whnfApp mode (fueledFns mode env) env d kM (.lam ty body mb) (a :: rest))
+      (whnfCoreStepM mode (fueledFns mode env) env c d kM
+        (Expr.mkAppN (.lam ty body mb) (a :: rest))) := by
+  intro v F hF
+  obtain ⟨g, x, happ⟩ := mkAppN_cons_is_app (.lam ty body mb) a rest
+  refine ⟨max F 1, ?_⟩
+  rw [happ, whnfCoreStepM_unfold]
+  dsimp only
+  simp only [FueledM.atF_bind, Bind.bind, Except.bind]
+  have hfn : (Expr.app g x).getAppFn = .lam ty body mb := by
+    rw [← happ, getAppFn_mkAppN]; rfl
+  have hargs : (Expr.app g x).getAppArgs = a :: rest := by
+    rw [← happ, getAppArgs_mkAppN]; rfl
+  rw [hfn, hargs]
+  have hwc : ((fueledFns mode env).whnfCore c d (.lam ty body mb)).val (max F 1) =
+      .ok (.lam ty body mb) :=
+    whnfCore_mono (Nat.le_max_right F 1) whnfCore_lam_one
+  rw [hwc]
+  exact (whnfApp mode (fueledFns mode env) env d kM (.lam ty body mb) (a :: rest)).property
+    (Nat.le_max_left F 1) hF
+
+private theorem betaPeel_allLamBetaSkip {d : Nat}
+    {kM : Expr md → FueledM md (Expr md)}
+    {lps : List LevelParam} {us : List Level} :
+    ∀ {k : Nat} {t : Expr md} {acc xs : List (Expr md)},
+      xs.length = k →
+      allLamBetaSkip .verified lps us k t = true →
+      betaPeel .verified (fueledFns .verified env) env d kM
+        (t.instantiateLevelParams lps us) acc xs =
+      kM (((lamBodyN k t).instantiateLevelParams lps us).instantiateList (xs.reverse ++ acc))
+  | 0, t, acc, [], _, _ => by
+    rw [betaPeel_nil]
+    simp [lamBodyN]
+  | 0, _, _, _ :: _, hlen, _ => by simp at hlen
+  | _ + 1, _, _, [], hlen, _ => by simp at hlen
+  | k + 1, t, acc, a :: rest, hlen, hskip => by
+    cases t with
+    | lam ty body mb =>
+      simp only [allLamBetaSkip, verified_betaSkip_short, Bool.and_eq_true] at hskip
+      have hgate : betaGateFires .verified (Level.substPW lps us mb.pw) = true := by
+        simp [betaGateFires, CheckMode.betaGate, hskip.1]
+      simp only [Expr.instantiateLevelParams, lamBodyN]
+      rw [betaPeel_lam]
+      unfold betaPeelLam
+      rw [if_pos hgate]
+      have hrec := betaPeel_allLamBetaSkip (d := d) (kM := kM) (lps := lps) (us := us)
+        (k := k) (t := body) (acc := a :: acc) (xs := rest) (by simp at hlen; omega) hskip.2
+      simpa only [List.reverse_cons, List.append_assoc, List.singleton_append] using hrec
+    | _ => simp [allLamBetaSkip] at hskip
+
+private theorem whnfApp_allLamBetaSkip {d : Nat}
+    {kM : Expr md → FueledM md (Expr md)}
+    {lps : List LevelParam} {us : List Level}
+    {k : Nat} {t : Expr md} {a : Expr md} {rest : List (Expr md)}
+    (hlen : (a :: rest).length = k + 1)
+    (hskip : allLamBetaSkip .verified lps us (k + 1) t = true) :
+    whnfApp .verified (fueledFns .verified env) env d kM
+      (t.instantiateLevelParams lps us) (a :: rest) =
+    kM (((lamBodyN (k + 1) t).instantiateLevelParams lps us).instantiateList (a :: rest).reverse) := by
+  cases t with
+  | lam ty body mb =>
+    simp only [allLamBetaSkip, verified_betaSkip_short, Bool.and_eq_true] at hskip
+    have hgate : betaGateFires .verified (Level.substPW lps us mb.pw) = true := by
+      simp [betaGateFires, CheckMode.betaGate, hskip.1]
+    simp only [Expr.instantiateLevelParams, lamBodyN]
+    rw [whnfApp_lam]
+    unfold whnfAppLam
+    rw [if_pos hgate]
+    have hrec := betaPeel_allLamBetaSkip (env := env) (d := d) (kM := kM) (lps := lps) (us := us)
+      (k := k) (t := body) (acc := [a]) (xs := rest) (by simp at hlen; omega) hskip.2
+    simpa only [List.reverse_cons] using hrec
+  | _ => simp [allLamBetaSkip] at hskip
+
+private theorem lamBodyN_hasFvar : ∀ (k : Nat) {e : Expr md},
+    e.hasFvar = false → (lamBodyN k e).hasFvar = false
+  | 0, _, h => h
+  | k + 1, .lam _ body _, h => by
+    simp only [Expr.hasFvar, Bool.or_eq_false_iff] at h
+    exact lamBodyN_hasFvar k h.2
+  | _ + 1, .bvar _, h | _ + 1, .fvar _ _, h | _ + 1, .sort _, h
+  | _ + 1, .const _ _, h | _ + 1, .app _ _, h | _ + 1, .forallE _ _ _, h
+  | _ + 1, .letE _ _ _ _, h | _ + 1, .lit _, h | _ + 1, .proj _ _ _, h => h
+
+private theorem wscoped_instantiateList {d : Nat} :
+    ∀ (xs : List (Expr md)) (k : Nat) {t : Expr md},
+      Expr.WScoped d t → (∀ x ∈ xs, Expr.WScoped d x) →
+      Expr.WScoped d (t.instantiateList xs k)
+  | [], _, _, ht, _ => by rw [Expr.instantiateList_nil]; exact ht
+  | x :: xs, k, t, ht, hxs => by
+    rw [Expr.instantiateList_cons]
+    exact Expr.WScoped.instantiate1_gen (hxs x (List.mem_cons_self ..)) k
+      (wscoped_instantiateList xs (k + 1) ht (fun y hy => hxs y (List.mem_cons_of_mem _ hy)))
+
+/-- The stuck-spine fast path (`whnfStuckI`, with B12 direct ι-β reduction)
+simulates `whnfApp` at a stuck head. -/
 theorem whnfStuckC_sim (hμ : mode.verifiedChecks = true) (ih : SSimC mode env f) (henv : EnvWF env)
-    {d : Nat} {kI : Expr md → (CheckCM md) (Expr md)} {kM : Expr md → FueledM md (Expr md)}
+    {d : Nat} {kI : Expr md → (CheckCM md) (Expr md)}
+    {kM₁ kM₂ : Expr md → FueledM md (Expr md)}
     (hk : ∀ {s : CState md} {i : Expr md} {ex : Expr md}, CSOK mode env s →
       RelC i ex → Expr.WScoped d ex →
-      SimC mode env s (RelEC d) (kI i) (kM ex))
+      SimC mode env s (RelEC d) (kI i) (kM₁ ex))
+    (hkMono : ∀ ex, FRefines (kM₁ ex) (kM₂ ex))
+    (hkLam : ∀ ty body mb a rest,
+      FRefines (whnfApp mode (fueledFns mode env) env d kM₁ (.lam ty body mb) (a :: rest))
+        (kM₂ (Expr.mkAppN (.lam ty body mb) (a :: rest))))
     {e : Expr md} {s₀ : CState md} (hs : CSOK mode env s₀)
     (hstuck : isStuckHeadC e.getAppFn = true)
     (hw : Expr.WScoped d e) :
     SimC mode env s₀ (RelEC d)
       (whnfStuckI mode (coreKnotI mode (mkFEnv env) f) (mkFEnv env) d kI e.getAppFn e)
-      (whnfApp mode (fueledFns mode env) env d kM e.getAppFn e.getAppArgs) := by
+      (whnfApp mode (fueledFns mode env) env d kM₂ e.getAppFn e.getAppArgs) := by
+  obtain rfl := CheckMode.eq_verified hμ
   have hnl : ∀ t b m, e.getAppFn ≠ .lam t b m := by
     intro t b m h; rw [h] at hstuck; exact nomatch hstuck
   have hna : ∀ g a, e.getAppFn ≠ .app g a := by
@@ -592,12 +833,12 @@ theorem whnfStuckC_sim (hμ : mode.verifiedChecks = true) (ih : SSimC mode env f
     rw [h0, List.nil_append]
   have hstuckAll :
       (∀ j < e.getAppArgs.length,
-        iotaRec mode (fueledFns mode env) env d
+        iotaRec .verified (fueledFns .verified env) env d
           (Expr.mkAppN e.getAppFn (e.getAppArgs.take (j + 1))) = pure none) →
-      SimC mode env s₀ (RelEC d) (pure e)
-        (whnfApp mode (fueledFns mode env) env d kM e.getAppFn e.getAppArgs) := by
+      SimC .verified env s₀ (RelEC d) (pure e)
+        (whnfApp .verified (fueledFns .verified env) env d kM₂ e.getAppFn e.getAppArgs) := by
     intro hnone
-    have hwa := whnfApp_stuck_prefix (mode := mode) (env := env) (d := d) (kM := kM) hnl
+    have hwa := whnfApp_stuck_prefix (mode := .verified) (env := env) (d := d) (kM := kM₂) hnl
       [] e.getAppArgs (by simpa using hnone)
     simp only [Expr.mkAppN, List.nil_append] at hwa
     rw [hwa, mkAppN_getAppFn_getAppArgs]
@@ -632,7 +873,7 @@ theorem whnfStuckC_sim (hμ : mode.verifiedChecks = true) (ih : SSimC mode env f
           have hpre_take : e.getAppArgs.take mI ++ [e.getAppArgs[mI]'(by omega)] =
               e.getAppArgs.take (mI + 1) :=
             (List.take_succ_eq_append_getElem (by omega)).symm
-          have hwa := whnfApp_stuck_split (mode := mode) (env := env) (d := d) (kM := kM) hnl
+          have hwa := whnfApp_stuck_split (mode := .verified) (env := env) (d := d) (kM := kM₂) hnl
             [] (e.getAppArgs.take mI) (e.getAppArgs[mI]'(by omega)) (e.getAppArgs.drop (mI + 1))
             (fun j hj => iotaRec_fueled_none (by
               rw [hfn_mk]; dsimp only; rw [hfc]; dsimp only
@@ -649,42 +890,18 @@ theorem whnfStuckC_sim (hμ : mode.verifiedChecks = true) (ih : SSimC mode env f
           have hexW : Expr.WScoped d ex :=
             Expr.WScoped.mkAppN (by rw [← hg]; exact hw.getAppFn)
               (fun x hx => hw.getAppArgs x (List.mem_of_mem_take hx))
+          unfold iotaRecStepArrI
+          simp only [bind_assoc]
           refine SimC.bind
-            (iotaRecArrC_sim hμ ih henv hμ hmI hs hexFn hexArgs hfc hcond.1 hexW)
+            (iotaCheckArrC_sim rfl ih henv rfl hmI hs hexFn hexArgs hfc hcond.1 hexW)
             (fun s₂ o ox hs₂ hPo => ?_)
           cases o with
-          | some e'' =>
-            cases ox with
-            | none => exact absurd hPo (by simp [RelOC])
-            | some e''x =>
-              obtain ⟨hred, hwred⟩ := hPo
-              dsimp only
-              by_cases hlast : (mI + 1 == (Expr.getAppArgsArr e).size) = true
-              · rw [if_pos hlast]
-                have hdrop0 : e.getAppArgs.drop (mI + 1) = [] := by
-                  have hsize : mI + 1 = e.getAppArgs.length := by
-                    have hsz := Expr.getAppArgsArr_size e
-                    simp only [beq_iff_eq] at hlast; omega
-                  rw [hsize, List.drop_length]
-                rw [hdrop0]
-                have hwh : (fun v' => whnfApp mode (fueledFns mode env) env d kM v' []) = pure :=
-                  funext fun v' => whnfApp_nil ..
-                rw [hwh, fueledM_bind_pure]
-                exact hk hs₂ hred hwred
-              · rw [if_neg hlast]
-                refine SimC.bind (hk hs₂ hred hwred) (fun s₃ v' v'x hs₃ hP => ?_)
-                obtain ⟨hv'd, hwv'⟩ := hP
-                have hdropEq : ((Expr.getAppArgsArr e).extract (mI + 1) (Expr.getAppArgsArr e).size).toList =
-                    e.getAppArgs.drop (mI + 1) := by
-                  rw [extract_to_size_eq_drop, Expr.getAppArgsArr_toList]
-                rw [← hdropEq]
-                exact whnfAppC_sim hμ ih henv hk (mI + 1) hs₃ hv'd hwv'
-                  (fun x hx => hw.getAppArgs x (by rw [hdropEq] at hx; exact List.mem_of_mem_drop hx))
           | none =>
             cases ox with
-            | some _ => exact absurd hPo (by simp [RelOC])
+            | some _ => exact absurd hPo (by simp [RelIotaCheck])
             | none =>
-              have htail := whnfApp_stuck_prefix (mode := mode) (env := env) (d := d) (kM := kM) hnl
+              simp only [pure_bind]
+              have htail := whnfApp_stuck_prefix (mode := .verified) (env := env) (d := d) (kM := kM₂) hnl
                 (e.getAppArgs.take (mI + 1)) (e.getAppArgs.drop (mI + 1))
                 (fun j hj => iotaRec_fueled_none (by
                   rw [hfn_mk]; dsimp only; rw [hfc]; dsimp only
@@ -693,6 +910,226 @@ theorem whnfStuckC_sim (hμ : mode.verifiedChecks = true) (ih : SSimC mode env f
                   omega))
               rw [htail, List.take_append_drop, ← hg, mkAppN_getAppFn_getAppArgs]
               exact SimC.pure hs₂ ⟨rfl, hw⟩
+          | some pr =>
+            obtain ⟨rl, margs⟩ := pr
+            cases ox with
+            | none => exact absurd hPo (by simp [RelIotaCheck])
+            | some e''x =>
+              obtain ⟨hrule, hrlMem, hmlen, hwmargs, he''x⟩ := hPo
+              dsimp only
+              have hpost : ∀ {s : CState md} {comp : (CheckCM md) (Expr md)},
+                  SimC .verified env s (RelEC d) comp (kM₂ e''x) →
+                  SimC .verified env s (RelEC d)
+                    (if (mI + 1 == (Expr.getAppArgsArr e).size) = true then comp
+                     else comp >>= fun v' =>
+                       whnfAppI .verified (coreKnotI .verified (mkFEnv env) f) (mkFEnv env) d kI v'
+                         (Expr.getAppArgsArr e) (mI + 1))
+                    (kM₂ e''x >>= fun v' =>
+                      whnfApp .verified (fueledFns .verified env) env d kM₂ v'
+                        (e.getAppArgs.drop (mI + 1))) := by
+                intro s comp hcomp
+                by_cases hlast : (mI + 1 == (Expr.getAppArgsArr e).size) = true
+                · rw [if_pos hlast]
+                  have hdrop0 : e.getAppArgs.drop (mI + 1) = [] := by
+                    have hsize : mI + 1 = e.getAppArgs.length := by
+                      have hsz := Expr.getAppArgsArr_size e
+                      simp only [beq_iff_eq] at hlast; omega
+                    rw [hsize, List.drop_length]
+                  rw [hdrop0]
+                  have hwh : (fun v' => whnfApp .verified (fueledFns .verified env) env d kM₂ v' []) = pure :=
+                    funext fun v' => whnfApp_nil ..
+                  rw [hwh, fueledM_bind_pure]
+                  exact hcomp
+                · rw [if_neg hlast]
+                  refine SimC.bind hcomp fun s₃ v' v'x hs₃ hP => ?_
+                  obtain ⟨hv'd, hwv'⟩ := hP
+                  have hdropEq : ((Expr.getAppArgsArr e).extract (mI + 1) (Expr.getAppArgsArr e).size).toList =
+                      e.getAppArgs.drop (mI + 1) := by
+                    rw [extract_to_size_eq_drop, Expr.getAppArgsArr_toList]
+                  rw [← hdropEq]
+                  exact whnfAppC_sim rfl ih henv
+                    (fun h1 h2 h3 => SimC.wr (hk h1 h2 h3) (hkMono _))
+                    (mI + 1) hs₃ hv'd hwv'
+                    (fun x hx => hw.getAppArgs x (by rw [hdropEq] at hx; exact List.mem_of_mem_drop hx))
+              have hrlWF : rl.rhs.hasFvar = false ∧ rl.rhs.looseBVarsBounded 0 = true := by
+                obtain ⟨-, -, -, -, -, hrules, -⟩ := henv _ (find?_mem hfc)
+                obtain ⟨hrf, -, -, hrb, -⟩ := hrules cv mI rP rules rfl rl hrlMem
+                exact ⟨hrf, hrb⟩
+              have htake_rP' : ((Expr.getAppArgsArr e).toList.take (min rP (mI + 1))) =
+                  ex.getAppArgs.take rP := by
+                rw [hexArgs, List.take_take]
+              have hwvals : ∀ x ∈ ex.getAppArgs.take rP ++ margs.toList.drop rl.ctorParams,
+                  Expr.WScoped d x := by
+                intro x hx
+                rcases List.mem_append.mp hx with hx | hx
+                · exact hexW.getAppArgs x (List.mem_of_mem_take hx)
+                · exact hwmargs x (List.mem_of_mem_drop hx)
+              have hwe''x : Expr.WScoped d e''x := by
+                rw [he''x]
+                exact Expr.WScoped.mkAppN
+                  (wscoped_instLevels_of_not_hasFvar hrlWF.1 _ _) hwvals
+              by_cases hfast : (decide (rP ≤ mI + 1) &&
+                  allLamBetaSkip .verified cv.levelParams us (rP + rl.nfields) rl.rhs) = true
+              · rw [if_pos hfast]
+                simp only [Bool.and_eq_true, decide_eq_true_eq] at hfast
+                obtain ⟨hrPle, hskip⟩ := hfast
+                have htake_rP : (Expr.getAppArgsArr e).toList.take rP = ex.getAppArgs.take rP := by
+                  rw [← htake_rP', Nat.min_eq_left hrPle]
+                have hlenVals : (ex.getAppArgs.take rP ++ margs.toList.drop rl.ctorParams).length =
+                    rP + rl.nfields := by
+                  rw [List.length_append, ← htake_rP, List.length_take, List.length_drop]
+                  have hAsz : (Expr.getAppArgsArr e).toList.length = (Expr.getAppArgsArr e).size := rfl
+                  have hMsz : margs.toList.length = margs.size := rfl
+                  omega
+                have hwred : Expr.WScoped d
+                    (((lamBodyN (rP + rl.nfields) rl.rhs).instantiateLevelParams cv.levelParams us).instantiateList
+                      (ex.getAppArgs.take rP ++ margs.toList.drop rl.ctorParams).reverse) :=
+                  wscoped_instantiateList _ 0
+                    (wscoped_instLevels_of_not_hasFvar (lamBodyN_hasFvar _ hrlWF.1) _ _)
+                    (fun x hx => hwvals x (List.mem_reverse.mp hx))
+                have href : FRefines
+                    (kM₁ (((lamBodyN (rP + rl.nfields) rl.rhs).instantiateLevelParams cv.levelParams us).instantiateList
+                      (ex.getAppArgs.take rP ++ margs.toList.drop rl.ctorParams).reverse))
+                    (kM₂ e''x) := by
+                  cases hv : ex.getAppArgs.take rP ++ margs.toList.drop rl.ctorParams with
+                  | nil =>
+                    have h0 : rP + rl.nfields = 0 := by rw [hv] at hlenVals; simpa using hlenVals.symm
+                    have he''0 : e''x = rl.rhs.instantiateLevelParams cv.levelParams us := by
+                      rw [he''x]
+                      exact congrArg (Expr.mkAppN (rl.rhs.instantiateLevelParams cv.levelParams us)) hv
+                    simp only [h0, lamBodyN, List.reverse_nil, Expr.instantiateList_nil, he''0]
+                    exact hkMono _
+                  | cons a rest =>
+                    have hpos : ∃ k, rP + rl.nfields = k + 1 := by
+                      rw [hv] at hlenVals; exact ⟨rest.length, by simpa using hlenVals.symm⟩
+                    obtain ⟨k, hkEq⟩ := hpos
+                    rw [hkEq] at hskip ⊢
+                    cases hrhs : rl.rhs with
+                    | lam ty body mb =>
+                      have hwaSkip := whnfApp_allLamBetaSkip (env := env) (d := d) (kM := kM₁)
+                        (lps := cv.levelParams) (us := us) (k := k) (t := rl.rhs)
+                        (a := a) (rest := rest)
+                        (by rw [← hv, hlenVals, hkEq]) hskip
+                      have he''1 : e''x = Expr.mkAppN
+                          ((Expr.lam ty body mb).instantiateLevelParams cv.levelParams us) (a :: rest) := by
+                        rw [he''x, hrhs]
+                        exact congrArg (Expr.mkAppN _) hv
+                      rw [hrhs] at hwaSkip
+                      rw [← hwaSkip, he''1]
+                      simp only [Expr.instantiateLevelParams]
+                      exact hkLam _ _ _ a rest
+                    | _ => rw [hrhs] at hskip; simp [allLamBetaSkip] at hskip
+                have hpnEq : dropArgsC ((Expr.getAppArgsArr e).size - rP) e =
+                    Expr.mkAppN (.const c us) ((Expr.getAppArgsArr e).toList.take rP) := by
+                  have heMk : Expr.mkAppN (.const c us) (Expr.getAppArgsArr e).toList = e := by
+                    rw [Expr.getAppArgsArr_toList, ← hg, mkAppN_getAppFn_getAppArgs]
+                  simpa only [heMk] using dropArgsC_mkAppN (.const c us) (Expr.getAppArgsArr e) rP
+                by_cases hcl : (dropArgsC ((Expr.getAppArgsArr e).size - rP) e).looseBVarsBounded 0 = true
+                · rw [if_pos hcl]
+                  simp only [bind_assoc]
+                  refine SimC.bind_left (ruleBodyAtWithM_eff hs₂ hfc hrule)
+                    fun s₃ body hs₃ hQbody => ?_
+                  obtain rfl : body = foldedRuleBody c cv.levelParams us rP rl := hQbody
+                  simp only [pure_bind]
+                  have hredEq : Expr.instantiateRev (foldedRuleBody c cv.levelParams us rP rl)
+                      (iotaValsAt (dropArgsC ((Expr.getAppArgsArr e).size - rP) e)
+                        (Expr.getAppArgsArr e) rP margs rl.ctorParams) =
+                      ((lamBodyN (rP + rl.nfields) rl.rhs).instantiateLevelParams cv.levelParams us).instantiateList
+                        (ex.getAppArgs.take rP ++ margs.toList.drop rl.ctorParams).reverse := by
+                    rw [hpnEq, ← htake_rP]
+                    exact iotaReduct_folded_eq hrlWF.2 (by omega) hmlen (by rwa [← hpnEq])
+                  rw [hredEq]
+                  exact hpost (SimC.wr (hk hs₃ rfl hwred) href)
+                · rw [if_neg hcl]
+                  simp only [pure_bind]
+                  have hbodyEq :
+                      (if (isIdLevelSubstS cv.levelParams us ||
+                          !(lamBodyN (rP + rl.nfields) rl.rhs).hasLP) = true
+                       then lamBodyN (rP + rl.nfields) rl.rhs
+                       else Expr.instLevelParams cv.levelParams us (lamBodyN (rP + rl.nfields) rl.rhs)) =
+                      (lamBodyN (rP + rl.nfields) rl.rhs).instantiateLevelParams cv.levelParams us := by
+                    by_cases hsk : (isIdLevelSubstS cv.levelParams us ||
+                        !(lamBodyN (rP + rl.nfields) rl.rhs).hasLP) = true
+                    · rw [if_pos hsk]
+                      exact (instantiateLevelParams_of_skip hsk).symm
+                    · rw [if_neg hsk, instLevelParams_spec]
+                  have hredEq : Expr.instantiateRev
+                      (if (isIdLevelSubstS cv.levelParams us ||
+                          !(lamBodyN (rP + rl.nfields) rl.rhs).hasLP) = true
+                       then lamBodyN (rP + rl.nfields) rl.rhs
+                       else Expr.instLevelParams cv.levelParams us (lamBodyN (rP + rl.nfields) rl.rhs))
+                      (iotaVals (Expr.getAppArgsArr e) rP margs rl.ctorParams) =
+                      ((lamBodyN (rP + rl.nfields) rl.rhs).instantiateLevelParams cv.levelParams us).instantiateList
+                        (ex.getAppArgs.take rP ++ margs.toList.drop rl.ctorParams).reverse := by
+                    rw [hbodyEq, Expr.instantiateRev_spec, iotaVals_toList, htake_rP]
+                  rw [hredEq]
+                  exact hpost (SimC.wr (hk hs₂ rfl hwred) href)
+              · rw [if_neg hfast]
+                simp only [bind_assoc]
+                refine SimC.bind_left (ruleRhsAtWithM_eff hs₂ hfc hrule)
+                  fun s₃ rhs hs₃ hQrhs => ?_
+                obtain rfl : rhs = rl.rhs.instantiateLevelParams cv.levelParams us := hQrhs
+                cases hrhs : rl.rhs.instantiateLevelParams cv.levelParams us with
+                | lam ty body mb =>
+                  dsimp only
+                  have hvalsToList : (iotaVals (Expr.getAppArgsArr e) (min rP (mI + 1)) margs rl.ctorParams).toList =
+                      ex.getAppArgs.take rP ++ margs.toList.drop rl.ctorParams := by
+                    rw [iotaVals_toList, htake_rP']
+                  by_cases hvpos : (iotaVals (Expr.getAppArgsArr e) (min rP (mI + 1)) margs rl.ctorParams).size > 0
+                  · rw [if_pos hvpos]
+                    simp only [pure_bind]
+                    have hcons : ∃ a rest,
+                        (iotaVals (Expr.getAppArgsArr e) (min rP (mI + 1)) margs rl.ctorParams).toList = a :: rest := by
+                      cases htl : (iotaVals (Expr.getAppArgsArr e) (min rP (mI + 1)) margs rl.ctorParams).toList with
+                      | nil =>
+                        have hsz0 : (iotaVals (Expr.getAppArgsArr e) (min rP (mI + 1)) margs rl.ctorParams).size = 0 := by
+                          rw [← Array.length_toList, htl]; rfl
+                        omega
+                      | cons a rest => exact ⟨a, rest, rfl⟩
+                    obtain ⟨a, rest, hcons⟩ := hcons
+                    have hwapp : SimC .verified env s₃ (RelEC d)
+                        (whnfAppI .verified (coreKnotI .verified (mkFEnv env) f) (mkFEnv env) d kI
+                          (.lam ty body mb)
+                          (iotaVals (Expr.getAppArgsArr e) (min rP (mI + 1)) margs rl.ctorParams) 0)
+                        (whnfApp .verified (fueledFns .verified env) env d kM₁
+                          (.lam ty body mb) (a :: rest)) := by
+                      have hslice : ((iotaVals (Expr.getAppArgsArr e) (min rP (mI + 1)) margs rl.ctorParams).extract 0
+                          (iotaVals (Expr.getAppArgsArr e) (min rP (mI + 1)) margs rl.ctorParams).size).toList =
+                          a :: rest := by
+                        rw [extract_to_size_eq_drop, List.drop_zero, hcons]
+                      rw [← hslice]
+                      exact whnfAppC_sim rfl ih henv hk 0 hs₃ rfl
+                        (by rw [← hrhs]; exact wscoped_instLevels_of_not_hasFvar hrlWF.1 _ _)
+                        (fun x hx => hwvals x (by rw [← hvalsToList, hcons, ← hslice]; exact hx))
+                    have he''x' : e''x = Expr.mkAppN (.lam ty body mb) (a :: rest) := by
+                      rw [he''x, hrhs, ← hvalsToList, hcons]
+                    exact hpost (SimC.wr hwapp (by rw [he''x']; exact hkLam ty body mb a rest))
+                  · rw [if_neg hvpos]
+                    simp only [pure_bind]
+                    have hnil : ex.getAppArgs.take rP ++ margs.toList.drop rl.ctorParams = [] := by
+                      rw [← hvalsToList]
+                      have hsz0 : (iotaVals (Expr.getAppArgsArr e) (min rP (mI + 1)) margs rl.ctorParams).size = 0 := by omega
+                      cases htl : (iotaVals (Expr.getAppArgsArr e) (min rP (mI + 1)) margs rl.ctorParams).toList with
+                      | nil => rfl
+                      | cons _ _ =>
+                        have : (iotaVals (Expr.getAppArgsArr e) (min rP (mI + 1)) margs rl.ctorParams).size > 0 := by
+                          rw [← Array.length_toList, htl]; simp
+                        omega
+                    have he''x' : Expr.lam ty body mb = e''x := by
+                      rw [he''x, hrhs, hnil, Expr.mkAppN]
+                    exact hpost (SimC.wr (hk hs₃ he''x' hwe''x) (hkMono e''x))
+                | _ =>
+                  dsimp only
+                  simp only [pure_bind]
+                  have hredEq : Expr.mkAppRange
+                      (Expr.mkAppRange (rl.rhs.instantiateLevelParams cv.levelParams us)
+                        (Expr.getAppArgsArr e) 0 (min rP (mI + 1)))
+                      margs rl.ctorParams margs.size = e''x := by
+                    rw [he''x, Expr.mkAppRange_eq, Expr.mkAppRange_eq, mkAppN_append_eq,
+                      extract_to_size_eq_drop, Array.toList_extract, List.extract_eq_drop_take,
+                      List.drop_zero, Nat.sub_zero, htake_rP']
+                  rw [← hrhs]
+                  exact hpost (SimC.wr (hk hs₃ hredEq hwe''x) (hkMono e''x))
         · rw [if_neg hcond]
           exact hstuckAll fun j hj => iotaRec_fueled_none (by
             rw [hfn_mk]; dsimp only; rw [hfc]; dsimp only
@@ -714,15 +1151,24 @@ private theorem whnfCore_atom_one {c : Bool} {d : Nat} {h : Expr md}
   cases h <;> first | rfl | (simp [isStuckHeadC] at hstuck)
 
 theorem whnfCoreStepC_sim (hμ : mode.verifiedChecks = true) (ih : SSimC mode env f) (henv : EnvWF env)
-    {c : Bool} {d : Nat} {kI : Expr md → (CheckCM md) (Expr md)} {kM : Expr md → FueledM md (Expr md)}
+    {c : Bool} {d : Nat} {kI : Expr md → (CheckCM md) (Expr md)}
+    {kM₁ kM₂ : Expr md → FueledM md (Expr md)}
     (hk : ∀ {s : CState md} {i : Expr md} {ex : Expr md}, CSOK mode env s →
       RelC i ex → Expr.WScoped d ex →
-      SimC mode env s (RelEC d) (kI i) (kM ex))
+      SimC mode env s (RelEC d) (kI i) (kM₁ ex))
+    (hkMono : ∀ ex, FRefines (kM₁ ex) (kM₂ ex))
+    (hkLam : ∀ ty body mb a rest,
+      FRefines (whnfApp mode (fueledFns mode env) env d kM₁ (.lam ty body mb) (a :: rest))
+        (kM₂ (Expr.mkAppN (.lam ty body mb) (a :: rest))))
     {i : Expr md} {ex : Expr md} {s₀ : CState md} (hs : CSOK mode env s₀)
     (hden : RelC i ex) (hw : Expr.WScoped d ex) :
     SimC mode env s₀ (RelEC d)
       (whnfCoreStepI mode (coreKnotI mode (mkFEnv env) f) (mkFEnv env) c d kI i)
-      (whnfCoreStepM mode (fueledFns mode env) env c d kM ex) := by
+      (whnfCoreStepM mode (fueledFns mode env) env c d kM₂ ex) := by
+  have hk₂ : ∀ {s : CState md} {i : Expr md} {ex : Expr md}, CSOK mode env s →
+      RelC i ex → Expr.WScoped d ex →
+      SimC mode env s (RelEC d) (kI i) (kM₂ ex) :=
+    fun hs hden hw => SimC.wr (hk hs hden hw) (hkMono _)
   unfold whnfCoreStepI
   rw [whnfCoreStepM_unfold]
   obtain rfl := hden
@@ -741,7 +1187,7 @@ theorem whnfCoreStepC_sim (hμ : mode.verifiedChecks = true) (ih : SSimC mode en
     dsimp only
     by_cases hst : isStuckHeadC (Expr.getAppFn (Expr.app g' a)) = true
     · rw [if_pos hst]
-      have hsim := whnfStuckC_sim hμ ih henv hk hs hst hw
+      have hsim := whnfStuckC_sim hμ ih henv hk hkMono hkLam hs hst hw
       intro v' s' hr
       obtain ⟨hs', v, hP, F, hF⟩ := hsim v' s' hr
       refine ⟨hs', v, hP, max F 1, ?_⟩
@@ -750,7 +1196,7 @@ theorem whnfCoreStepC_sim (hμ : mode.verifiedChecks = true) (ih : SSimC mode en
           .ok (Expr.app g' a).getAppFn :=
         whnfCore_mono (Nat.le_max_right F 1) (whnfCore_atom_one hst)
       rw [hwc]
-      exact (whnfApp mode (fueledFns mode env) env d kM (Expr.app g' a).getAppFn
+      exact (whnfApp mode (fueledFns mode env) env d kM₂ (Expr.app g' a).getAppFn
         (Expr.app g' a).getAppArgs).property (Nat.le_max_left F 1) hF
     · rw [if_neg hst]
       refine SimC.bind (ih.whnfCore hs rfl hw.getAppFn)
@@ -759,7 +1205,7 @@ theorem whnfCoreStepC_sim (hμ : mode.verifiedChecks = true) (ih : SSimC mode en
           (Expr.getAppArgsArr (Expr.app g' a)).size).toList = (Expr.app g' a).getAppArgs := by
         rw [extract_to_size_eq_drop, List.drop_zero, Expr.getAppArgsArr_toList]
       rw [← hslice]
-      exact whnfAppC_sim hμ ih henv hk 0 hs₁ hP.1 hP.2 (by rw [hslice]; exact hw.getAppArgs)
+      exact whnfAppC_sim hμ ih henv hk₂ 0 hs₁ hP.1 hP.2 (by rw [hslice]; exact hw.getAppArgs)
   | proj sn ip pe =>
     dsimp only
     have hwpe : Expr.WScoped d pe := by
@@ -780,7 +1226,7 @@ theorem whnfCoreStepC_sim (hμ : mode.verifiedChecks = true) (ih : SSimC mode en
         | none => exact absurd hPo (by simp [RelOC])
         | some mx =>
           obtain ⟨hmd, hwm⟩ := hPo
-          exact hk hs₁ hmd hwm
+          exact hk₂ hs₁ hmd hwm
       | none =>
         cases ox with
         | some mx => exact absurd hPo (by simp [RelOC])
@@ -798,26 +1244,33 @@ theorem whnfCoreStepC_sim (hμ : mode.verifiedChecks = true) (ih : SSimC mode en
         | none => exact absurd hPo (by simp [RelOC])
         | some mx =>
           obtain ⟨hmd, hwm⟩ := hPo
-          exact hk hs₁ hmd hwm
+          exact hk₂ hs₁ hmd hwm
       | none =>
         cases ox with
         | some mx => exact absurd hPo (by simp [RelOC])
         | none => exact SimC.pure hs₁ ⟨rfl, hwproj⟩
 
-/-- The head-normalization *loop* simulates its mirror, by induction on
-the shared step budget. -/
+/-- The head-normalization *loop* simulates its mirror at double step budget
+(accommodating fused B12 ι-β reductions in one cached iteration). -/
 theorem whnfCoreLoopC_sim (hμ : mode.verifiedChecks = true) (ih : SSimC mode env f) (henv : EnvWF env)
     {c : Bool} {d : Nat} :
     ∀ (n : Nat) {i : Expr md} {ex : Expr md} {s₀ : CState md}, CSOK mode env s₀ →
       RelC i ex → Expr.WScoped d ex →
       SimC mode env s₀ (RelEC d)
         (whnfCoreLoopI mode (coreKnotI mode (mkFEnv env) f) (mkFEnv env) c d n i)
-        (whnfCoreLoopM mode (fueledFns mode env) env c d n ex)
+        (whnfCoreLoopM mode (fueledFns mode env) env c d (2 * n) ex)
   | 0, _, _, _, _, _, _ => SimC.throw
   | n + 1, _, _, _, hs, hden, hw => by
+    have h2 : 2 * (n + 1) = (2 * n + 1) + 1 := by omega
+    rw [h2]
     simp only [whnfCoreLoopI, whnfCoreLoopM]
     exact whnfCoreStepC_sim hμ ih henv
-      (fun h1 h2 h3 => whnfCoreLoopC_sim hμ ih henv n h1 h2 h3) hs hden hw
+      (kM₁ := whnfCoreLoopM mode (fueledFns mode env) env c d (2 * n))
+      (kM₂ := whnfCoreLoopM mode (fueledFns mode env) env c d (2 * n + 1))
+      (fun h1 h2 h3 => whnfCoreLoopC_sim hμ ih henv n h1 h2 h3)
+      (fun ex => whnfCoreLoopM_mono (by omega) ex)
+      (fun _ _ _ _ _ => whnfApp_lam_refines_step)
+      hs hden hw
 
 /-- The cached head-normalization body simulates the chained
 specification body: the loop run is reproduced by `whnfCoreBody` at
@@ -830,7 +1283,7 @@ theorem whnfCoreBodyC_sim (hμ : mode.verifiedChecks = true) (ih : SSimC mode en
       (whnfCoreBody mode (fueledFns mode env) env c d ex) := by
   unfold whnfCoreBodyI
   exact SimC.wr (whnfCoreLoopC_sim hμ ih henv whnfCoreLoopFuel hs hden hw)
-    (fun v F hF => whnfCoreLoop_sound_body (c := c) d ex v whnfCoreLoopFuel F hF)
+    (fun v F hF => whnfCoreLoop_sound_body (c := c) d ex v (2 * whnfCoreLoopFuel) F hF)
 
 /-! ## The named concrete core's simulation
 
