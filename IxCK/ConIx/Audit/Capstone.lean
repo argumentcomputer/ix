@@ -1,5 +1,6 @@
 import IxCK.ConIx.Verify.IngressSound
 import IxCK.ConIx.Verify.CfkFastSound
+import IxCK.ConIx.Verify.ExportNbESound
 import IxCK.ConIx.Verify.IxeV6Sound
 import IxCK.ConIx.Audit.CoreCapstone
 import IxCK.Kernel.Audit.NativeAudit
@@ -254,6 +255,45 @@ theorem conIxABI_cfk1_selftest_witness (V : Type w) [SetTheory V] :
   rcases List.mem_singleton.mp hp with rfl
   exact ⟨by decide, by decide, by decide⟩
 
+/-- Distinct-key 208-byte `CFK1` polymorphic identity chunk (`word 32 = idWord`). -/
+def cfSelfTestChunkN (idWord : UInt32) : Array UInt32 :=
+  (cfSelfTestChunk 1).setIfInBounds 32 idWord
+
+/-- 9-chunk (`tasks.size = 9 > 8`) `CFK1` fixture exercising the live `checkNbECfkBatchLoop` →
+`checkNbECfkOneTask` → `nbeCheckValTask` zero-translation NbE + Proof-Blanking path! -/
+def cfSelfTest9Chunks : List (Array UInt32 × Nat) :=
+  [(cfSelfTestChunkN 1, 208), (cfSelfTestChunkN 2, 208), (cfSelfTestChunkN 3, 208),
+   (cfSelfTestChunkN 4, 208), (cfSelfTestChunkN 5, 208), (cfSelfTestChunkN 6, 208),
+   (cfSelfTestChunkN 7, 208), (cfSelfTestChunkN 8, 208), (cfSelfTestChunkN 9, 208)]
+
+set_option maxRecDepth 400000 in
+set_option maxHeartbeats 8000000 in
+/-- **`qc-conix07-nbe` `P2-3` Live `tasks.size > 8` Kernel-Checked NbE Self-Test Witness:**
+Loads 9 distinct valid `CFK1` chunks (`tasks.size = 9 > 8`), genuinely dispatching through
+`conix_check_batch` → `conix_check_batch_cached` → `checkNbECfkBatchLoop` → `nbeCheckValTask`
+by pure Lean kernel reduction (ZERO `native_decide`) and yielding a live ZFC+ω `StrongModel`! -/
+theorem conIxABI_cfk1_nbe_selftest_witness (V : Type w) [SetTheory V] :
+    let env := conixLoadChunks (conix_env_empty 32) cfSelfTest9Chunks
+    env.nativeEnv.tasks.size = 9 ∧
+    env.nativeEnv.failed = false ∧
+    ∃ envCtx envMod : Env .anon,
+      (∀ k, (env.nativeEnv.ctx.find? k).map HConstInfo.toConstInfo = envCtx.find? k) ∧
+      HEnvAgree env.nativeEnv.ctx env.nativeEnv.limit envCtx ∧
+      FinalHCapsMatch env.nativeEnv.ctx envCtx ∧
+      EnvThmEquiv envCtx envMod ∧
+      EnvModelT V .verified envMod ∧
+      Nonempty (Ix.Kernel.Cached.StrongModel V envMod) := by
+  have hAll : AllCfk1Chunks cfSelfTest9Chunks := by
+    intro p hp
+    simp only [cfSelfTest9Chunks, List.mem_cons, List.not_mem_nil, or_false] at hp
+    rcases hp with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl <;>
+      exact ⟨by decide, by decide, by decide⟩
+  obtain ⟨hf, envCtx, envMod, hfind, hag, hcaps, heq, ⟨⟨mp, hT⟩, hE⟩⟩ :=
+    conIxABI_cfk1_has_model_all V (capHint := 32) (fuel := 100000)
+      (chunks := cfSelfTest9Chunks)
+      (by decide) (by intro h; cases h) hAll rfl (by decide) (by decide) (by decide)
+  exact ⟨by decide, hf, envCtx, envMod, hfind, hag, hcaps, heq, ⟨⟨mp, hT⟩, hE⟩, ⟨⟨mp⟩⟩⟩
+
 /-! ## 3. Pass-4 `P0-1` & `P1-3` Kernel-Checked Adversarial Regression Witnesses (Zero `native_decide`) -/
 
 /-- Pass-4 `P0-1` kernel witness (`.olean` orphan `evilCtor : ∀ P : Prop, P` + `proveFalse := evilCtor`):
@@ -369,6 +409,13 @@ theorem qc_p1_4_ixev6_backref_delta_overflow_rejected :
 #guard_kernel_axioms Ix.ConIx.Verify.conIxABI_cfk1_has_model_all [propext, Classical.choice, Quot.sound]
 #guard_kernel_axioms Ix.ConIx.Verify.conIxABI_cfk1_no_proof_of_False_all [propext, Classical.choice, Quot.sound]
 #guard_kernel_axioms Ix.ConIx.Verify.conIxABI_cfk1_no_proof_of_Empty_all [propext, Classical.choice, Quot.sound]
+#guard_kernel_axioms Ix.ConIx.Verify.conix_check_batch_cached_slice_sound [propext, Classical.choice, Quot.sound]
+#guard_kernel_axioms Ix.ConIx.Verify.conIxABI_cfk1_multislices_has_model [propext, Classical.choice, Quot.sound]
+#guard_kernel_axioms Ix.ConIx.Verify.checkOneExportOleanTaskBody_sound [propext, Classical.choice, Quot.sound]
+#guard_kernel_axioms Ix.ConIx.Verify.checkConIxBatchLoop_export_sound [propext, Classical.choice, Quot.sound]
+#guard_kernel_axioms Ix.ConIx.Verify.conIxABI_export_has_model_all [propext, Classical.choice, Quot.sound]
+#guard_kernel_axioms Ix.ConIx.Verify.conIxABI_export_no_proof_of_False_all [propext, Classical.choice, Quot.sound]
+#guard_kernel_axioms Ix.ConIx.Verify.conIxABI_export_no_proof_of_Empty_all [propext, Classical.choice, Quot.sound]
 #guard_kernel_axioms Ix.ConIx.Verify.ixePhaseA_fastEnvSim [propext, Classical.choice, Quot.sound]
 #guard_kernel_axioms Ix.ConIx.Verify.conIxABI_ixeV6_has_model [propext, Classical.choice, Quot.sound]
 #guard_kernel_axioms Ix.ConIx.Verify.conIxABI_ixeV6_cached_has_model [propext, Classical.choice, Quot.sound]
@@ -381,6 +428,7 @@ theorem qc_p1_4_ixev6_backref_delta_overflow_rejected :
 #guard_kernel_axioms Ix.ConIx.Audit.conIxABI_cfk1_cached_has_model [propext, Classical.choice, Quot.sound]
 #guard_kernel_axioms Ix.ConIx.Audit.conIxABI_cfk1_no_proof_of_False [propext, Classical.choice, Quot.sound]
 #guard_kernel_axioms Ix.ConIx.Audit.conIxABI_cfk1_selftest_witness [propext, Classical.choice, Quot.sound]
+#guard_kernel_axioms Ix.ConIx.Audit.conIxABI_cfk1_nbe_selftest_witness [propext, Classical.choice, Quot.sound]
 #guard_kernel_axioms Ix.ConIx.Audit.pass4_p0_1_olean_evilCtor_rejected [propext, Classical.choice, Quot.sound]
 #guard_kernel_axioms Ix.ConIx.Audit.pass4_p0_1_ixev6_evilAxiom_not_std []
 #guard_kernel_axioms Ix.ConIx.Audit.pass4_p0_1_ixev6_evilRecr_hdr_vkind [propext, Classical.choice, Quot.sound]

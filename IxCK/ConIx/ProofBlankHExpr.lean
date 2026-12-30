@@ -27,10 +27,8 @@ translation!):
 3. **O(1) Never-Proof / Fast-Proof Classifiers (`hIsNeverProofFast`, `hProofFastBoth`):**
    - Fast O(1) rejection of `Sort`/`∀`/`lit`/never-`Prop` `λ`/never-`Prop` constants so
      `nbeDefEq` skips expensive `nbeProofIrrel` double-`inferIO` on non-proofs!
-4. **Zero-Allocation Closure Structural Equality (`hEqClo`):**
-   - Compares an already-materialized `HExpr .anon` `ta` against a virtual closure
-     `(dom, lps, us, subsRev)` (`dom[lps := us, bvars := subsRev]`) with **ZERO**
-     `constTyAtH` / `instLevelParams` / `instListClosed` heap allocation!
+4. **Fast O(1)-Guarded `bvar` Occurrence Check (`hHasBVarAtGo`):**
+   - Fuel-bounded `HExpr.bvarBound`-guarded check whether `bvar lift` occurs free in `e`.
 
 Strict `IxCC --nat-cells` hygiene: zero `modelModule` imports, zero `Std.HashMap`,
 zero `String`, zero `USize`, zero `unsafe`/`partial`/`sorry`.
@@ -245,118 +243,7 @@ end HNonProofMaskCache
     | some pw => pw.isNever
     | none => false
 
-/-! ## 4. Zero-Allocation Closure Structural Equality (`hEqClo` & `hEqLevelSubst`) -/
-
-/-- Zero-allocation check whether `u1 == Level.subst lps us u2` without allocating any `Level`! -/
-def hEqLevelSubst (lps : List LevelParam) (us : List Level) : Level → Level → Bool
-  | u1, .zero => match u1 with | .zero => true | _ => false
-  | u1, .succ v2 => match u1 with | .succ v1 => hEqLevelSubst lps us v1 v2 | _ => false
-  | u1, .max a2 b2 =>
-    match u1 with
-    | .max a1 b1 => hEqLevelSubst lps us a1 a2 && hEqLevelSubst lps us b1 b2
-    | _ => false
-  | u1, .imax a2 b2 =>
-    match u1 with
-    | .imax a1 b1 => hEqLevelSubst lps us a1 a2 && hEqLevelSubst lps us b1 b2
-    | _ => false
-  | u1, .param p =>
-    levelEqFO u1 (levelSubstGoFO lps us p)
-
-def hEqLevelListSubst (lps : List LevelParam) (us : List Level) :
-    List Level → List Level → Bool
-  | [], [] => true
-  | a :: as, b :: bs => hEqLevelSubst lps us a b && hEqLevelListSubst lps us as bs
-  | _, _ => false
-
-/-- Zero-allocation check whether `pw1 == substPWFO lps us pw2`. -/
-@[inline] def hEqPwSubst (lps : List LevelParam) (us : List Level) (pw1 pw2 : PropWhen) : Bool :=
-  if !pw2.hasParams then pwEqFO pw1 pw2
-  else pwEqFO pw1 (substPWFO lps us pw2)
-
-/-- Zero-allocation fuel-bounded check whether materialized `HExpr` `a` equals the virtual
-closure `(b, lps, us, subsRev)` at binder offset `d`:
-`a.toExpr = (b.toExpr.instantiateLevelParams lps us).instantiateListAt d (subsRev.map HExpr.toExpr)`.
-Eliminates BOTH `constTyAtH` AND `instListClosedC` allocations on every exact spine/domain match,
-and stays O(1)-bounded even on exponentially shared DAGs! -/
-def hEqCloGo (lps : List LevelParam) (us : List Level) (hasLvlSubst : Bool)
-    (subsRev : List (HExpr .anon)) (hasSubs : Bool) :
-    Nat → Nat → HExpr .anon → HExpr .anon → Bool
-  | 0, _, _, _ => false
-  | fuel + 1, d, a, b =>
-    let noLvl := !hasLvlSubst || Nat.beq (HExpr.maxLP b) 0
-    let noBv := !hasSubs || Nat.ble (HExpr.bvarBound b) d
-    if noLvl && noBv then hexprEqFO a b
-    else
-      match b with
-      | .bvar _ _ i =>
-        if Nat.blt i d then
-          match a with | .bvar _ _ i1 => Nat.beq i1 i | _ => false
-        else
-          match hListNthOpt subsRev (i - d) with
-          | .hit sub => hexprEqFO a sub
-          | .miss k => match a with | .bvar _ _ i1 => Nat.beq i1 (d + k) | _ => false
-      | .fvar _ _ i2 t2 =>
-        match a with
-        | .fvar _ _ i1 t1 =>
-          Nat.beq i1 i2 && hEqCloGo lps us hasLvlSubst subsRev hasSubs fuel d t1 t2
-        | _ => false
-      | .sort _ _ u2 =>
-        match a with
-        | .sort _ _ u1 =>
-          if noLvl then levelEqFO u1 u2 else hEqLevelSubst lps us u1 u2
-        | _ => false
-      | .const _ _ n2 us2 =>
-        match a with
-        | .const _ _ n1 us1 =>
-          keyEqArr n1 n2 &&
-            (if noLvl then levelListEqFO us1 us2 else hEqLevelListSubst lps us us1 us2)
-        | _ => false
-      | .lit _ _ l2 =>
-        match a with
-        | .lit _ _ l1 => litEqArr l1 l2
-        | _ => false
-      | .app _ _ f2 a2 =>
-        match a with
-        | .app _ _ f1 a1 =>
-          hEqCloGo lps us hasLvlSubst subsRev hasSubs fuel d a1 a2 &&
-          hEqCloGo lps us hasLvlSubst subsRev hasSubs fuel d f1 f2
-        | _ => false
-      | .lam _ _ t2 b2 m2 =>
-        match a with
-        | .lam _ _ t1 b1 m1 =>
-          (if noLvl then pwEqFO m1.pw m2.pw else hEqPwSubst lps us m1.pw m2.pw) &&
-          hEqCloGo lps us hasLvlSubst subsRev hasSubs fuel d t1 t2 &&
-          hEqCloGo lps us hasLvlSubst subsRev hasSubs fuel (d + 1) b1 b2
-        | _ => false
-      | .forallE _ _ t2 b2 m2 =>
-        match a with
-        | .forallE _ _ t1 b1 m1 =>
-          (if noLvl then pwEqFO m1.pw m2.pw else hEqPwSubst lps us m1.pw m2.pw) &&
-          hEqCloGo lps us hasLvlSubst subsRev hasSubs fuel d t1 t2 &&
-          hEqCloGo lps us hasLvlSubst subsRev hasSubs fuel (d + 1) b1 b2
-        | _ => false
-      | .letE _ _ t2 v2 b2 l2 =>
-        match a with
-        | .letE _ _ t1 v1 b1 l1 =>
-          letMetaEqFO l1 l2 &&
-          hEqCloGo lps us hasLvlSubst subsRev hasSubs fuel d t1 t2 &&
-          hEqCloGo lps us hasLvlSubst subsRev hasSubs fuel d v1 v2 &&
-          hEqCloGo lps us hasLvlSubst subsRev hasSubs fuel (d + 1) b1 b2
-        | _ => false
-      | .proj _ _ s2 i2 e2 =>
-        match a with
-        | .proj _ _ s1 i1 e1 =>
-          Nat.beq i1 i2 && keyEqArr s1 s2 &&
-          hEqCloGo lps us hasLvlSubst subsRev hasSubs fuel d e1 e2
-        | _ => false
-
-/-- Top-level zero-allocation closure structural equality:
-checks `a == (b[lps := us])[subsRev]` with ZERO `HExpr` / `Level` allocation! -/
-@[inline] def hEqClo (a b : HExpr .anon) (lps : List LevelParam) (us : List Level)
-    (subsRev : List (HExpr .anon)) : Bool :=
-  let hasLvl := match us with | [] => false | _ :: _ => true
-  let hasSubs := match subsRev with | [] => false | _ :: _ => true
-  hEqCloGo lps us hasLvl subsRev hasSubs 64 0 a b
+/-! ## 4. Fast O(1)-Guarded `bvar` Occurrence Check (`hHasBVarAtGo`) -/
 
 /-- Fuel-bounded O(1)-guarded check whether `bvar lift` occurs free in `e`.
 Returns `true` conservatively if fuel expires so callers never misclassify a dependent arg! -/

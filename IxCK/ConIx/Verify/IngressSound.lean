@@ -1,4 +1,5 @@
 import IxCK.ConIx.ABI
+import IxCK.ConIx.Verify.CfkFastSound
 import IxCK.ConIx.Audit.CoreCapstone
 import IxCK.Kernel.Audit.NativeAudit
 import IxCK.Kernel.Verify.Cached.NativeABIRef
@@ -935,151 +936,15 @@ theorem checkOneConIxTask_phaseADecline_not_accept (env : ConIxPhaseAEnv) (wc : 
     (hDec : ((env.conixEnv.tasks.taskFlags.getD i 0) &&& taskFlagPhaseADecline) ≠ (0 : UInt32)) :
     (checkOneConIxTask env wc i fuel).1 = fallbackDecline := by
   unfold checkOneConIxTask
-  rcases bindWorkerCache env.conixEnv wc with ⟨wcSmall, wPrev, ncPrev⟩
-  cases ncPrev with
-  | mk ncCache0 ncLimit0 =>
-    have hNe : (((env.conixEnv.tasks.taskFlags.getD i 0) &&& taskFlagPhaseADecline) != (0 : UInt32)) = true := by
-      change (!beqU32 ((env.conixEnv.tasks.taskFlags.getD i 0) &&& taskFlagPhaseADecline) (0 : UInt32)) = true
-      cases hb : beqU32 ((env.conixEnv.tasks.taskFlags.getD i 0) &&& taskFlagPhaseADecline) (0 : UInt32) with
-      | false => rfl
-      | true => exact absurd ((beqU32_eq_true _ _).mp hb) hDec
-    simp only [hNe, ↓reduceIte]
-
-/-- Fold `conix_env_add_batch` over a list of `(words, byteLen)` chunks starting from `env`. -/
-def conixLoadChunks (env : ConIxPhaseAEnv) : List (Array UInt32 × Nat) → ConIxPhaseAEnv
-  | [] => env
-  | (ws, bl) :: rest => conixLoadChunks (conix_env_add_batch env ws bl) rest
-
-/-- Every chunk in `chunks` is a raw `CFK1` chunk (`4 ≤ byteLen ≤ words.size * 4`,
-leading word `cfk1Magic = 0x314B4643`). -/
-def AllCfk1Chunks (chunks : List (Array UInt32 × Nat)) : Prop :=
-  ∀ p ∈ chunks, 4 ≤ p.2 ∧ p.2 ≤ p.1.size * 4 ∧
-    ((p.1.getD 0 (0 : UInt32)) ||| (0 : UInt32)) = cfk1Magic
-
-private theorem conix_env_add_batch_cfk1_step {env : ConIxPhaseAEnv} {ws : Array UInt32} {bl : Nat}
-    (hMode : env.failed = true ∨ env.mode = modeEmpty ∨ env.mode = modeCfk1)
-    (hFailSync : env.failed = env.nativeEnv.failed)
-    (hGe4 : 4 ≤ bl) (hLeWs : bl ≤ ws.size * 4)
-    (hMag : ((ws.getD 0 (0 : UInt32)) ||| (0 : UInt32)) = cfk1Magic) :
-    let env' := conix_env_add_batch env ws bl
-    (env'.failed = true ∨ env'.mode = modeEmpty ∨ env'.mode = modeCfk1) ∧
-    env'.failed = (nativeEnvAddBatch env.nativeEnv ws bl).failed ∧
-    (env'.failed = false → env'.nativeEnv = nativeEnvAddBatch env.nativeEnv ws bl ∧ env'.mode = modeCfk1) := by
-  have hBlNe0 : Nat.beq bl 0 = false := by
-    cases h0 : Nat.beq bl 0 with | false => rfl | true => have := natBeq_true_eq h0; omega
-  have hNotLtWs : Nat.blt (ws.size * 4) bl = false := by
-    cases h0 : Nat.blt (ws.size * 4) bl with
+  have hNe : (((env.conixEnv.tasks.taskFlags.getD i 0) &&& taskFlagPhaseADecline) != (0 : UInt32)) = true := by
+    change (!beqU32 ((env.conixEnv.tasks.taskFlags.getD i 0) &&& taskFlagPhaseADecline) (0 : UInt32)) = true
+    cases hb : beqU32 ((env.conixEnv.tasks.taskFlags.getD i 0) &&& taskFlagPhaseADecline) (0 : UInt32) with
     | false => rfl
-    | true =>
-      have : ws.size * 4 < bl := by
-        unfold Nat.blt at h0; exact Nat.le_of_ble_eq_true h0
-      omega
-  have hNotLt4 : Nat.blt bl 4 = false := by
-    cases h0 : Nat.blt bl 4 with
-    | false => rfl
-    | true =>
-      have : bl < 4 := by
-        unfold Nat.blt at h0; exact Nat.le_of_ble_eq_true h0
-      omega
-  rcases env with ⟨curMode, curFailed, curDeclined, curConix, curNative, curRaw,
-                   curSMagic, curSNext, curSTotal, curIxe, curExp, curOl⟩
-  dsimp only at hMode hFailSync ⊢
-  cases curFailed with
-  | true =>
-    have hNF : curNative.failed = true := by rw [← hFailSync]
-    have hAddF : (nativeEnvAddBatch curNative ws bl).failed = true := by
-      unfold nativeEnvAddBatch; simp [hNF]; rfl
-    unfold conix_env_add_batch
-    simp only [↓reduceIte, mkFailedConIxEnv, hAddF]
-    exact ⟨Or.inl trivial, trivial, fun h => Bool.noConfusion h⟩
-  | false =>
-    rcases hMode with hFT | hME | hMC
-    · exact Bool.noConfusion hFT
-    · subst hME
-      unfold conix_env_add_batch
-      have hNotStr : (modeEmpty == modeStreaming) = false := by decide
-      have hCfkEq : (cfk1Magic == cfk1Magic) = true := (beqU32_eq_true _ _).mpr rfl
-      have hModeOk : (modeEmpty != modeEmpty && modeEmpty != modeCfk1) = false := by decide
-      simp only [hBlNe0, hNotLtWs, hNotStr, hNotLt4, hMag, hCfkEq, hModeOk,
-        Bool.false_eq_true, ↓reduceIte]
-      cases hNF' : (nativeEnvAddBatch curNative ws bl).failed with
-      | true =>
-        simp only [↓reduceIte, mkFailedConIxEnv]
-        exact ⟨Or.inl trivial, trivial, fun h => Bool.noConfusion h⟩
-      | false =>
-        simp only [Bool.false_eq_true, ↓reduceIte]
-        exact ⟨Or.inr (Or.inr trivial), trivial, fun _ => ⟨trivial, trivial⟩⟩
-    · subst hMC
-      unfold conix_env_add_batch
-      have hNotStr : (modeCfk1 == modeStreaming) = false := by decide
-      have hCfkEq : (cfk1Magic == cfk1Magic) = true := (beqU32_eq_true _ _).mpr rfl
-      have hModeOk : (modeCfk1 != modeEmpty && modeCfk1 != modeCfk1) = false := by decide
-      simp only [hBlNe0, hNotLtWs, hNotStr, hNotLt4, hMag, hCfkEq, hModeOk,
-        Bool.false_eq_true, ↓reduceIte]
-      cases hNF' : (nativeEnvAddBatch curNative ws bl).failed with
-      | true =>
-        simp only [↓reduceIte, mkFailedConIxEnv]
-        exact ⟨Or.inl trivial, trivial, fun h => Bool.noConfusion h⟩
-      | false =>
-        simp only [Bool.false_eq_true, ↓reduceIte]
-        exact ⟨Or.inr (Or.inr trivial), trivial, fun _ => ⟨trivial, trivial⟩⟩
+    | true => exact absurd ((beqU32_eq_true _ _).mp hb) hDec
+  simp only [hNe, ↓reduceIte]
 
-private theorem nativeLoadChunks_failed_stay :
-    ∀ (nEnv : PhaseAEnv) (cs : List (Array UInt32 × Nat)),
-      nEnv.failed = true → (nativeLoadChunks nEnv cs).failed = true
-  | nEnv, [], h => h
-  | nEnv, (ws, bl) :: rest, h => by
-    apply nativeLoadChunks_failed_stay _ rest
-    unfold nativeEnvAddBatch; simp [h]; rfl
-
-private theorem conixLoadChunks_failed_stay :
-    ∀ (env : ConIxPhaseAEnv) (cs : List (Array UInt32 × Nat)),
-      env.failed = true → (conixLoadChunks env cs).failed = true
-  | env, [], h => h
-  | env, (ws, bl) :: rest, h => by
-    apply conixLoadChunks_failed_stay _ rest
-    unfold conix_env_add_batch; simp [h, mkFailedConIxEnv]
-
-/-- Exact lockstep refinement of `conixLoadChunks` onto `Ix.Kernel.nativeLoadChunks` for
-any stream of `CFK1` chunks! -/
-theorem conixLoadChunks_cfk1_eq :
-    ∀ (env : ConIxPhaseAEnv) (chunks : List (Array UInt32 × Nat)),
-      (env.failed = true ∨ env.mode = modeEmpty ∨ env.mode = modeCfk1) →
-      env.failed = env.nativeEnv.failed →
-      AllCfk1Chunks chunks →
-      let env' := conixLoadChunks env chunks
-      (env'.failed = true ∨ env'.mode = modeEmpty ∨ env'.mode = modeCfk1) ∧
-      env'.failed = (nativeLoadChunks env.nativeEnv chunks).failed ∧
-      (env'.failed = false →
-        env'.nativeEnv = nativeLoadChunks env.nativeEnv chunks ∧
-        (chunks ≠ [] → env'.mode = modeCfk1))
-  | env, [], hMode, hFS, _ =>
-    ⟨hMode, hFS, fun _ => ⟨rfl, fun h => absurd rfl h⟩⟩
-  | env, (ws, bl) :: rest, hMode, hFS, hAll => by
-    have ⟨hGe4, hLeWs, hMag⟩ := hAll (ws, bl) (List.mem_cons_self ..)
-    have hAllRest : AllCfk1Chunks rest := fun p hp => hAll p (List.mem_cons_of_mem _ hp)
-    have ⟨hM1, hFS1, hEq1⟩ := conix_env_add_batch_cfk1_step hMode hFS hGe4 hLeWs hMag
-    cases hF1 : (conix_env_add_batch env ws bl).failed with
-    | true =>
-      have hNF1 : (nativeEnvAddBatch env.nativeEnv ws bl).failed = true := by rw [← hFS1, hF1]
-      have hFC := conixLoadChunks_failed_stay (conix_env_add_batch env ws bl) rest hF1
-      have hFN := nativeLoadChunks_failed_stay (nativeEnvAddBatch env.nativeEnv ws bl) rest hNF1
-      unfold conixLoadChunks nativeLoadChunks
-      exact ⟨Or.inl hFC, by rw [hFC, hFN], fun hf => absurd hf (by rw [hFC]; decide)⟩
-    | false =>
-      have ⟨hNEq1, hMC1⟩ := hEq1 hF1
-      have hFS1' : (conix_env_add_batch env ws bl).failed =
-          (conix_env_add_batch env ws bl).nativeEnv.failed := by
-        rw [hNEq1]; exact hFS1
-      have ⟨hM2, hFS2, hEq2⟩ := conixLoadChunks_cfk1_eq (conix_env_add_batch env ws bl) rest hM1 hFS1' hAllRest
-      unfold conixLoadChunks nativeLoadChunks
-      rw [hNEq1] at hFS2 hEq2
-      refine ⟨hM2, hFS2, fun hF2 => ?_⟩
-      obtain ⟨hNEq2, hRestMode⟩ := hEq2 hF2
-      refine ⟨hNEq2, fun _ => ?_⟩
-      cases rest with
-      | nil => exact hMC1
-      | cons _ _ => exact hRestMode (by intro h; cases h)
+-- `conixLoadChunks`, `AllCfk1Chunks`, and `conixLoadChunks_cfk1_eq` are canonically defined
+-- in `IxCK.ConIx.Verify.CfkFastSound` (imported above; zero duplication!).
 
 /-- Exact equality between `conix_check_batch` and `Ix.Kernel.nativeCheckBatch` on `modeCfk1` batches. -/
 theorem conix_check_batch_cfk1_eq {env : ConIxPhaseAEnv}

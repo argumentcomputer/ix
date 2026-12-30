@@ -1846,7 +1846,17 @@ run_cmd do
   liftTermElabM do
     let singles : List Name := [
       `Ix.ConIx.ExportNameTable.classifyScanLoop,
+      `Ix.ConIx.ExportNameTable.classifyScanSliceLoop,
+      `Ix.ConIx.ExportNameTable.bindNumGo,
+      `Ix.ConIx.ExportNameTable.bindStrGo,
+      `Ix.ConIx.ExportNameTable.bindStrSliceGo,
       `Ix.ConIx.parseIndTypesLoop, `Ix.ConIx.parseIndCtorsLoop, `Ix.ConIx.parseIndRecsLoop,
+      `Ix.ConIx.convertNdIndTypesLoop, `Ix.ConIx.convertNdIndCtorsLoop,
+      `Ix.ConIx.convertNdIndRecsLoop, `Ix.ConIx.convertNdIndRecRulesLoop,
+      `Ix.ConIx.processExportLineBaGo, `Ix.ConIx.applyNdDeclGo,
+      `Ix.ConIx.tryFastNdExportLineGo, `Ix.ConIx.tryFastNdIeAfterIdGo,
+      `Ix.ConIx.loadExportBytesGo, `Ix.ConIx.loadExportLinesBaLoop,
+      `Ix.ConIx.matExportExprToEHGo, `Ix.ConIx.matExportExprToScratchMemo,
       `Ix.ConIx.oleanDecodeLevelToScratch, `Ix.ConIx.oleanDecodeLevelToKernel,
       `Ix.ConIx.oleanDecodeRecRulesLoop, `Ix.ConIx.oleanExprRefsReadyGo,
       `Ix.ConIx.oleanParseIndTysLoop, `Ix.ConIx.oleanParseIndCtorsLoop,
@@ -1855,7 +1865,7 @@ run_cmd do
       `Ix.ConIx.cfkEnvExprMaxDeclLim, `Ix.ConIx.cfkRecRulesMaxDeclLim,
       `Ix.ConIx.checkNbECfkBatchLoop, `Ix.ConIx.checkNbECfkOneTaskGo,
       `Ix.ConIx.hDomUsesOnlyNonProofGo, `Ix.ConIx.hComputeConstMaskLoop,
-      `Ix.ConIx.hRefineCallSiteMaskLoop, `Ix.ConIx.hEqCloGo,
+      `Ix.ConIx.hRefineCallSiteMaskLoop,
       `Ix.ConIx.hHasBVarAtGo, `Ix.ConIx.nbeExpandLetsDeep,
       `Ix.ConIx.nbeLamPwFuel, `Ix.ConIx.nbeIsEquivLvlList,
       `Ix.ConIx.nbeCheckPreAnnAppSpine

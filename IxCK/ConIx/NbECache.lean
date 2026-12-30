@@ -930,15 +930,6 @@ def beginTask (st : NbEWorkerState) (taskLim taskCaps : UInt32) : NbEWorkerState
     ⟨wc, wcc, wch, ic, iio, dc, dfc, iuc, aic, lc, ctc, cvc, npm,
      lts.reset, sm, inc', ep, te', taskLim, taskCaps⟩
 
-def resetPositiveEpoch (st : NbEWorkerState) : NbEWorkerState :=
-  let ⟨wc, wcc, wch, ic, iio, dc, dfc, iuc, aic, lc, ctc, cvc, npm, lts, sm, inc, ep, te, tl, tc⟩ := st
-  let (ep', wrapped) := nextCrossEpoch ep
-  if wrapped then
-    ⟨wc.clearStamps, wcc.clearStamps, wch.clearStamps, ic.clearStamps, iio.clearStamps,
-     dc.clearStamps, dfc, iuc, aic, lc, ctc, cvc, npm, lts, sm, inc, ep', te, tl, tc⟩
-  else
-    ⟨wc, wcc, wch, ic, iio, dc, dfc, iuc, aic, lc, ctc, cvc, npm, lts, sm, inc, ep', te, tl, tc⟩
-
 @[inline] def setWhnf (st : NbEWorkerState) (k v : HExpr .anon) (depth : Nat) : NbEWorkerState :=
   let ⟨wc, wcc, wch, ic, iio, dc, dfc, iuc, aic, lc, ctc, cvc, npm, lts, sm, inc, ep, te, tl, tc⟩ := st
   ⟨wc.insert k v depth tl tc ep te, wcc, wch, ic, iio, dc, dfc, iuc, aic, lc, ctc, cvc, npm, lts, sm, inc,

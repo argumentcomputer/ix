@@ -1976,7 +1976,7 @@ def ExportLoadState.mkInitBody (allowAxioms : Bool) (small : Bool := false) :
     names          := ExportNameTable.empty c1
     levels         := ExportLevelTable.empty c2
     proofTbl       := ProofExportTable.empty c1
-    env            := ConIxEnv.empty c2 c3
+    env            := { (default : ConIxEnv) with tasks := TaskPermSoA.empty cT }
     nativeCtx      := FinalHEnv.empty c1 true
     nativeLimit    := 0
     nativeTrie     := KeyTrie.empty
@@ -2194,28 +2194,16 @@ def mirrorNativeConstToConIxEnv (st : ExportLoadState) (ci : ConstantInfo .anon)
     ⟨s, hm, aa, pd, im, nuc, ds, capsSnap, noc, nob, nms, lv, pt, envFinal, nc, nl, nt, nca, nlc, nucC, ktc,
      tns, tlo, tll, tlp, tim, tth, tvh, prm, sr⟩
 
-/-- Mirror a chronological list of verified constants into `ConIxEnv` starting at `startLim`,
-incrementing `declSeq` in exact 1-to-1 lockstep with `nativeLimit`! -/
+/-- Advance `declSeq` in exact 1-to-1 lockstep with `nativeLimit` and refresh `curCaps`
+(zero-translation NbE reads `nativeCtx` directly, eliminating all Phase-A `ConIxEnv` mirroring!). -/
 def mirrorNativeConstList (st : ExportLoadState) (cis : List (ConstantInfo .anon))
-    (startLim : UInt32) (ng : UInt32) : ExportLoadState :=
-  let rec preReg : List (ConstantInfo .anon) → ExportLoadState → ExportLoadState
-    | [], s => s
-    | .projInfo _ :: rest, s => preReg rest s
-    | c :: rest, s =>
-      let (s1, _) := ensureCidForKey s c.name
-      preReg rest s1
-  let st0 := preReg cis st
-  let rec go : List (ConstantInfo .anon) → UInt32 → ExportLoadState → ExportLoadState
-    | [], lim, s =>
-      let ⟨st_, hm, aa, pd, im, nuc, _, cc, noc, nob, nms, lv, pt, ev, nc, nl, nt, nca, nlc, nucC, ktc,
-           tns, tlo, tll, tlp, tim, tth, tvh, prm, sr⟩ := s
-      refreshExportCaps
-        ⟨st_, hm, aa, pd, im, nuc, lim, cc, noc, nob, nms, lv, pt, ev, nc, nl, nt, nca, nlc, nucC, ktc,
-         tns, tlo, tll, tlp, tim, tth, tvh, prm, sr⟩
-    | c :: rest, lim, s =>
-      let s1 := mirrorNativeConstToConIxEnv s c lim ng
-      go rest (lim + (1 : UInt32)) s1
-  go cis startLim st0
+    (startLim : UInt32) (_ng : UInt32) : ExportLoadState :=
+  let lim := startLim + UInt32.ofNat cis.length
+  let ⟨st_, hm, aa, pd, im, nuc, _, cc, noc, nob, nms, lv, pt, ev, nc, nl, nt, nca, nlc, nucC, ktc,
+       tns, tlo, tll, tlp, tim, tth, tvh, prm, sr⟩ := st
+  refreshExportCaps
+    ⟨st_, hm, aa, pd, im, nuc, lim, cc, noc, nob, nms, lv, pt, ev, nc, nl, nt, nca, nlc, nucC, ktc,
+     tns, tlo, tll, tlp, tim, tth, tvh, prm, sr⟩
 
 /-! ## Zero-AST `NdjsonFast` Record Handlers (`meta`, `in`, `il`, `ie`) -/
 
@@ -3253,7 +3241,7 @@ def processExportDefNatOp (st : ExportLoadState) (key : Key .anon) (cvRaw : Cons
 
 def processExportDefOrdinary (st : ExportLoadState) (key : Key .anon) (lps : Array UInt32)
     (lpList : List Nat) (tyE valE : Expr .anon) (tyH valH : HExpr .anon)
-    (hintK : ReducibilityHint) (hKind hHeight ng pOff pLen : UInt32)
+    (hintK : ReducibilityHint) (_hKind _hHeight ng pOff pLen : UInt32)
     (srcFlag : UInt32 := taskFlagSrcExport) : ExportLoadState :=
   if !HExpr.looseBVarsBounded 0 tyH || HExpr.hasFvar tyH ||
      !hAllLevelParamsDefined lpList tyH ||
@@ -3261,9 +3249,8 @@ def processExportDefOrdinary (st : ExportLoadState) (key : Key .anon) (lps : Arr
      !hAllLevelParamsDefined lpList valH then
     failExportReject
   else
-    let (st1, cid) := ensureCidForKey st key
     let ⟨s, hm, aa, pd, im, nuc, lim, capsBefore, noc, nob, nms, lv, pt, ev0, nc0, nl0, nt0, nca0, nlc0, nucC0, ktc0,
-         tns, tlo, tll, tlp, tim, tth, tvh, prm, sr⟩ := st1
+         tns, tlo, tll, tlp, tim, tth, tvh, prm, sr⟩ := st
     let c0 := nca0.bumpIntern
     let ⟨tyResOk, c0a⟩ := hConstsResolveAtC nc0 nl0 tyH c0
     if !tyResOk then failExportReject
@@ -3294,22 +3281,12 @@ def processExportDefOrdinary (st : ExportLoadState) (key : Key .anon) (lps : Arr
                 let ci : ConstantInfo .anon := .defnInfo ⟨key, lpList, tyRawA⟩ valRawA hintK
                 let ctx' := (nc0.insertSlot (UInt32.ofNat limit') hci).refreshCaps limit'
                 let trie' := nt0.overlay ci
-                let (okTe, env1, tyId, dm1) := internKernelHExprToEnv ktc0 lpList 16384 tyA ev0 0
-                let (okVe, env2, valId, dm2) :=
-                  if okTe then internKernelHExprToEnv ktc0 lpList 16384 valA env1 dm1
-                  else (false, env1, nullHandle, dm1)
-                let myKey := computeSchedKey lim ng dm2
-                let safeTyId := if okTe then tyId else nullHandle
-                let safeValId := if okTe && okVe then valId else nullHandle
-                let env3 := installConstWithMasks env2 cid key ckindDefn hKind (okTe && okVe)
-                  (UInt32.ofNat lps.size) safeTyId safeValId hHeight 0 lim myKey capsBefore
                 let lOff := tlp.size
                 let lPool' := appendU32SliceLoop lps lps.size 0 tlp
-                let fbBit : UInt32 := if okTe && okVe then 0 else taskFlagNeedsFallback
-                let tFlags := taskFlagIsDefn ||| srcFlag ||| fbBit
-                let ⟨el3, ex3, cs3, rr3, pt3, tk3, ck3, fl3⟩ := env3
-                let tasks' := tk3.pushTask cid lim capsBefore tFlags pOff pLen
-                let env4 : ConIxEnv := ⟨el3, ex3, cs3, rr3, pt3, tasks', ck3, fl3⟩
+                let tFlags := taskFlagIsDefn ||| srcFlag
+                let ⟨el0, ex0, cs0, rr0, pt0, tk0, ck0, fl0⟩ := ev0
+                let tasks' := tk0.pushTask 0 lim capsBefore tFlags pOff pLen
+                let env4 : ConIxEnv := ⟨el0, ex0, cs0, rr0, pt0, tasks', ck0, fl0⟩
                 refreshExportCaps
                   ⟨s, hm, aa, pd, im, nuc, lim + (1 : UInt32), capsBefore, noc, nob,
                    nms, lv, pt, env4, ctx', limit', trie', c2, nlc0, uc2, ktc0,
@@ -3370,9 +3347,8 @@ def certifyExportThmCore (st : ExportLoadState) (key : Key .anon) (lps : Array U
           !hAllLevelParamsDefined lpList tyH then
     failExportReject
   else
-    let (st1, cid) := ensureCidForKey st key
     let ⟨s, hm, aa, pd, im, nuc, lim, capsBefore, noc, nob, nms, lv, pt, ev0, nc0, nl0, nt0, nca0, nlc0, nucC0, ktc0,
-         tns, tlo, tll, tlp, tim, tth, tvh, prm, sr⟩ := st1
+         tns, tlo, tll, tlp, tim, tth, tvh, prm, sr⟩ := st
     let c0 := nca0.bumpIntern
     let ⟨tyResOk, c0a⟩ := hConstsResolveAtC nc0 nl0 tyH c0
     if !tyResOk then failExportReject
@@ -3395,18 +3371,12 @@ def certifyExportThmCore (st : ExportLoadState) (key : Key .anon) (lps : Array U
           let ci : ConstantInfo .anon := .thmInfo ⟨key, lpList, tyRawA⟩ (.bvar 0)
           let ctx' := (nc0.insertSlot (UInt32.ofNat limit') hci).refreshCaps limit'
           let trie' := nt0.overlay ci
-          let (okTe, env1, tyId, dm1) := internKernelHExprToEnv ktc0 lpList 16384 tyA ev0 0
-          let myKey := computeSchedKey lim ng dm1
-          let safeTyId := if okTe then tyId else nullHandle
-          let env2 := installConstWithMasks env1 cid key ckindThm hintOpaque false
-            (UInt32.ofNat lps.size) safeTyId nullHandle 0 0 lim myKey capsBefore
           let lOff := tlp.size
           let lPool' := appendU32SliceLoop lps lps.size 0 tlp
-          let fbBit : UInt32 := if okTe then 0 else taskFlagNeedsFallback
-          let tFlags := taskFlagIsThm ||| srcFlag ||| fbBit
-          let ⟨el2, ex2, cs2, rr2, pt2, tk2, ck2, fl2⟩ := env2
-          let tasks' := tk2.pushTask cid lim capsBefore tFlags pOff pLen
-          let env3 : ConIxEnv := ⟨el2, ex2, cs2, rr2, pt2, tasks', ck2, fl2⟩
+          let tFlags := taskFlagIsThm ||| srcFlag
+          let ⟨el0, ex0, cs0, rr0, pt0, tk0, ck0, fl0⟩ := ev0
+          let tasks' := tk0.pushTask 0 lim capsBefore tFlags pOff pLen
+          let env3 : ConIxEnv := ⟨el0, ex0, cs0, rr0, pt0, tasks', ck0, fl0⟩
           refreshExportCaps
             ⟨s, hm, aa, pd, im, nuc, lim + (1 : UInt32), capsBefore, noc, nob,
              nms, lv, pt, env3, ctx', limit', trie', c1, nlc0, uc1, ktc0,
@@ -3511,9 +3481,8 @@ def certifyExportOpaqueOrdinaryCore (st : ExportLoadState) (key : Key .anon) (lp
           !hAllLevelParamsDefined lpList tyH then
     failExportReject
   else
-    let (st1, cid) := ensureCidForKey st key
     let ⟨s, hm, aa, pd, im, nuc, lim, capsBefore, noc, nob, nms, lv, pt, ev0, nc0, nl0, nt0, nca0, nlc0, nucC0, ktc0,
-         tns, tlo, tll, tlp, tim, tth, tvh, prm, sr⟩ := st1
+         tns, tlo, tll, tlp, tim, tth, tvh, prm, sr⟩ := st
     let c0 := nca0.bumpIntern
     let ⟨tyResOk, c0a⟩ := hConstsResolveAtC nc0 nl0 tyH c0
     if !tyResOk then failExportReject
@@ -3532,18 +3501,12 @@ def certifyExportOpaqueOrdinaryCore (st : ExportLoadState) (key : Key .anon) (lp
           let ci : ConstantInfo .anon := .axiomInfo ⟨key, lpList, tyRawA⟩
           let ctx' := (nc0.insertSlot (UInt32.ofNat limit') hci).refreshCaps limit'
           let trie' := nt0.overlay ci
-          let (okTe, env1, tyId, dm1) := internKernelHExprToEnv ktc0 lpList 16384 tyA ev0 0
-          let myKey := computeSchedKey lim ng dm1
-          let safeTyId := if okTe then tyId else nullHandle
-          let env2 := installConstWithMasks env1 cid key ckindOpaque hintOpaque false
-            (UInt32.ofNat lps.size) safeTyId nullHandle 0 0 lim myKey capsBefore
           let lOff := tlp.size
           let lPool' := appendU32SliceLoop lps lps.size 0 tlp
-          let fbBit : UInt32 := if okTe then 0 else taskFlagNeedsFallback
-          let tFlags := taskFlagIsOpaque ||| srcFlag ||| fbBit
-          let ⟨el2, ex2, cs2, rr2, pt2, tk2, ck2, fl2⟩ := env2
-          let tasks' := tk2.pushTask cid lim capsBefore tFlags pOff pLen
-          let env3 : ConIxEnv := ⟨el2, ex2, cs2, rr2, pt2, tasks', ck2, fl2⟩
+          let tFlags := taskFlagIsOpaque ||| srcFlag
+          let ⟨el0, ex0, cs0, rr0, pt0, tk0, ck0, fl0⟩ := ev0
+          let tasks' := tk0.pushTask 0 lim capsBefore tFlags pOff pLen
+          let env3 : ConIxEnv := ⟨el0, ex0, cs0, rr0, pt0, tasks', ck0, fl0⟩
           refreshExportCaps
             ⟨s, hm, aa, pd, im, nuc, lim + (1 : UInt32), capsBefore, noc, nob,
              nms, lv, pt, env3, ctx', limit', trie', c1, nlc0, uc1, ktc0,

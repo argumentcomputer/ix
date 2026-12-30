@@ -18,7 +18,10 @@ import IxCK.ConIx.Verify.NbEUnannBase
 import IxCK.ConIx.Verify.NbEUnannSound1
 import IxCK.ConIx.Verify.NbESound
 import IxCK.ConIx.Verify.CfkFastSound
+import IxCK.ConIx.Verify.ExportNbESound
 import IxCK.ConIx.Verify.IngressSound
+import IxCK.ConIx.Verify.IxeV6Sound
+import IxCK.ConIx.Verify.NdjsonFastSound
 import IxCK.ConIx.Verify.AnonIxeSound
 import IxCK.ConIx.Audit.CoreCapstone
 import IxCK.ConIx.Audit.Capstone
@@ -55,7 +58,10 @@ depends strictly on Lean's standard logical axioms `[propext, Classical.choice, 
   IxCK.ConIx.Verify.NbEUnannSound1
   IxCK.ConIx.Verify.NbESound
   IxCK.ConIx.Verify.CfkFastSound
+  IxCK.ConIx.Verify.ExportNbESound
   IxCK.ConIx.Verify.IngressSound
+  IxCK.ConIx.Verify.IxeV6Sound
+  IxCK.ConIx.Verify.NdjsonFastSound
   IxCK.ConIx.Verify.AnonIxeSound
   IxCK.ConIx.Audit.CoreCapstone
   IxCK.ConIx.Audit.Capstone

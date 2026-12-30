@@ -1485,14 +1485,15 @@ private theorem checkOneConIxTask_ixe_sound
   obtain ⟨hwPrev, hwEnv, hncPrev⟩ := hBind
   unfold checkOneConIxTask
   dsimp only
-  rw [hB]; dsimp only
   rw [hTaskCid, hTaskLim, hTaskCap, hTaskFlg, hTaskOff, hTaskLen,
       hs.2.2.2.2.2.2.2.2.2.2.2.1, hs.2.2.2.2.2.2.2.2.2.2.2.2.1,
       hs.2.2.2.2.2.2.2.2.2.2.2.2.2.1, hs.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1,
       hs.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1, hs.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1,
       hbits.1, hbits.2.1, hbits.2.2.1, hbits.2.2.2.2.1, hbits.2.2.2.2.2.1,
       hbits.2.2.2.2.2.2.1, hbits.2.2.2.2.2.2.2]
-  simp only [Bool.false_eq_true, Bool.or_self, ↓reduceIte, hcs, hs.2.2.2.1, hs.2.2.2.2.2.2.2.1, hNlNat]
+  simp only [Bool.false_eq_true, Bool.or_self, ↓reduceIte]
+  rw [hB]; dsimp only
+  simp only [hcs, hs.2.2.2.1, hs.2.2.2.2.2.2.2.1, hNlNat]
   have hHasVal : (d.isThm || d.isDefn || (d.kind == .opaq)) = true := by
     unfold IxeDeclRec.isThm IxeDeclRec.isDefn; cases d.kind <;> decide
   rw [hHasVal]

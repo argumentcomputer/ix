@@ -82,7 +82,7 @@ CachedFinal kernel checker together with all 16 `Nat` library entries start near
 and need headroom for specialization, defunctionalization, and post-P8 separation. The cap only
 changes which programs the route accepts, because the end-to-end theorems hold at every cap
 (`Recheck.anfOf_refines_coveredAt`). -/
-def cellsMaxBackWork : Nat := 1 <<< 31
+def cellsMaxBackWork : Nat := 1 <<< 32
 
 /-- The cells route's configuration for `inp`: `Config.forInput` at `cellsMaxBackWork`. -/
 def cellsConfig (cfg : Config) (inp : Recheck.Input) : Config :=

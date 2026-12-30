@@ -628,20 +628,91 @@ end
 
 /-! ## Scalar Dialect Key Enum (`NdKey`) & O(1) Classifier -/
 
-inductive NdKey where
-  | kUnknown
-  | kAll | kApp | kArg | kAxiom | kBinderInfo | kBody | kBvar | kByteArrayVal
-  | kCidx | kConst | kCtor | kCtors | kData | kDef | kExpr | kExporter
-  | kFn | kForallE | kFormat | kHasEta | kHasLargeElim | kHasProjections
-  | kHints | kI | kIdx | kIe | kIl | kImax | kIn | kInduct | kInductive
-  | kIsImpredicative | kIsK | kIsRec | kIsReflexive | kIsUnsafe
-  | kK | kKind | kLam | kLetE | kLevelParams | kMax | kMdata | kMeta
-  | kName | kNatVal | kNfields | kNondep | kNum | kNumFields | kNumIndices
-  | kNumMinors | kNumMotives | kNumNested | kNumParams | kOpaque | kParam
-  | kPre | kProj | kQuot | kRecs | kRegular | kRhs | kRules | kSafety
-  | kSort | kStr | kStrVal | kStruct | kSucc | kThm | kType | kTypeName
-  | kTypes | kUs | kValue | kVersion
-  deriving Inhabited, BEq, DecidableEq
+/-- Unboxed `UInt8` scalar dialect key tag (`0..77`). Using `UInt8` instead of a 78-constructor
+`inductive` eliminates `NdKey.casesOn` (78-way higher-order recursor / `deriving BEq` closure
+explosion in `IxCC` `Anf.Defun`) and compiles every `k == .kFoo` to a single `cmp al, imm8`! -/
+abbrev NdKey := UInt8
+
+namespace NdKey
+def kUnknown        : NdKey := 0
+def kAll            : NdKey := 1
+def kApp            : NdKey := 2
+def kArg            : NdKey := 3
+def kAxiom          : NdKey := 4
+def kBinderInfo     : NdKey := 5
+def kBody           : NdKey := 6
+def kBvar           : NdKey := 7
+def kByteArrayVal   : NdKey := 8
+def kCidx           : NdKey := 9
+def kConst          : NdKey := 10
+def kCtor           : NdKey := 11
+def kCtors          : NdKey := 12
+def kData           : NdKey := 13
+def kDef            : NdKey := 14
+def kExpr           : NdKey := 15
+def kExporter       : NdKey := 16
+def kFn             : NdKey := 17
+def kForallE        : NdKey := 18
+def kFormat         : NdKey := 19
+def kHasEta         : NdKey := 20
+def kHasLargeElim   : NdKey := 21
+def kHasProjections : NdKey := 22
+def kHints          : NdKey := 23
+def kI              : NdKey := 24
+def kIdx            : NdKey := 25
+def kIe             : NdKey := 26
+def kIl             : NdKey := 27
+def kImax           : NdKey := 28
+def kIn             : NdKey := 29
+def kInduct         : NdKey := 30
+def kInductive      : NdKey := 31
+def kIsImpredicative : NdKey := 32
+def kIsK            : NdKey := 33
+def kIsRec          : NdKey := 34
+def kIsReflexive    : NdKey := 35
+def kIsUnsafe       : NdKey := 36
+def kK              : NdKey := 37
+def kKind           : NdKey := 38
+def kLam            : NdKey := 39
+def kLetE           : NdKey := 40
+def kLevelParams    : NdKey := 41
+def kMax            : NdKey := 42
+def kMdata          : NdKey := 43
+def kMeta           : NdKey := 44
+def kName           : NdKey := 45
+def kNatVal         : NdKey := 46
+def kNfields        : NdKey := 47
+def kNondep         : NdKey := 48
+def kNum            : NdKey := 49
+def kNumFields      : NdKey := 50
+def kNumIndices     : NdKey := 51
+def kNumMinors      : NdKey := 52
+def kNumMotives     : NdKey := 53
+def kNumNested      : NdKey := 54
+def kNumParams      : NdKey := 55
+def kOpaque         : NdKey := 56
+def kParam          : NdKey := 57
+def kPre            : NdKey := 58
+def kProj           : NdKey := 59
+def kQuot           : NdKey := 60
+def kRecs           : NdKey := 61
+def kRegular        : NdKey := 62
+def kRhs            : NdKey := 63
+def kRules          : NdKey := 64
+def kSafety         : NdKey := 65
+def kSort           : NdKey := 66
+def kStr            : NdKey := 67
+def kStrVal         : NdKey := 68
+def kStruct         : NdKey := 69
+def kSucc           : NdKey := 70
+def kThm            : NdKey := 71
+def kType           : NdKey := 72
+def kTypeName       : NdKey := 73
+def kTypes          : NdKey := 74
+def kUs             : NdKey := 75
+def kValue          : NdKey := 76
+def kVersion        : NdKey := 77
+end NdKey
 
 /-- O(1) zero-allocation classifier for raw key byte slices `bs[off .. off + len)`. -/
 def ndClassifyKeyI (bs : ByteArray) (off len : Nat) : NdKey :=
