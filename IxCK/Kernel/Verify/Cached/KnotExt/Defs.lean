@@ -1066,17 +1066,17 @@ structure StateClosed (fe : FEnv md) (s : CState md) : Prop where
   ruleBodyAt : ∀ (k : Key md × Key md × List Level) (r : Expr md),
     s.ruleBodyAt[k]? = some r → constsResolveFP fe r = true
   whnfCoreC : ∀ (k : Expr md) (r : Expr md),
-    s.whnfCoreC[k]? = some r → constsResolveFP fe r = true
+    s.whnfCoreC.Mem k r → constsResolveFP fe r = true
   whnfCoreCheapC : ∀ (k : Expr md) (r : Expr md),
-    s.whnfCoreCheapC[k]? = some r → constsResolveFP fe r = true
+    s.whnfCoreCheapC.Mem k r → constsResolveFP fe r = true
   whnfC : ∀ (k : Expr md) (r : Expr md),
-    s.whnfC[k]? = some r → constsResolveFP fe r = true
+    s.whnfC.Mem k r → constsResolveFP fe r = true
   inferC : ∀ (k : Expr md) (r : Expr md),
-    s.inferC[k]? = some r → constsResolveFP fe r = true
+    s.inferC.Mem k r → constsResolveFP fe r = true
   inferIOC : ∀ (k : Expr md) (r : Expr md),
-    s.inferIOC[k]? = some r → constsResolveFP fe r = true
+    s.inferIOC.Mem k r → constsResolveFP fe r = true
   annotC : ∀ (k : Expr md) (r : Expr md),
-    s.annotC[k]? = some r → constsResolveFP fe r = true
+    s.annotC.Mem k r → constsResolveFP fe r = true
   instC : ∀ (k : Expr md × List (Expr md) × Nat) (r : Expr md),
     s.instC[k]? = some r → constsResolveFP fe r = true
 
@@ -1102,17 +1102,33 @@ private theorem hashMap_empty_closed {α : Type} [BEq α] [Hashable α] :
   intro k r hk
   simp at hk
 
+private theorem flatExprMap_insert_closed
+    {mp : FlatExprMap md}
+    (hmp : ∀ (k : Expr md) (r : Expr md), mp.Mem k r → constsResolveFP fe r = true)
+    (k₀ : Expr md) {r₀ : Expr md} (hr₀ : constsResolveFP fe r₀ = true) :
+    ∀ (k : Expr md) (r : Expr md), (mp.insert k₀ r₀).Mem k r → constsResolveFP fe r = true := by
+  intro k r hk
+  rcases FlatExprMap.mem_insert hk with ⟨_, rfl⟩ | h'
+  · exact hr₀
+  · exact hmp k r h'
+
+private theorem flatExprMap_empty_closed :
+    ∀ (k : Expr md) (r : Expr md), ({} : FlatExprMap md).Mem k r →
+      constsResolveFP fe r = true := by
+  intro k r hk
+  exact absurd hk FlatExprMap.not_mem_empty
+
 theorem StateClosed.empty (fe : FEnv md) : StateClosed fe {} where
   constTyAt := hashMap_empty_closed
   constValAt := hashMap_empty_closed
   ruleRhsAt := hashMap_empty_closed
   ruleBodyAt := hashMap_empty_closed
-  whnfCoreC := hashMap_empty_closed
-  whnfCoreCheapC := hashMap_empty_closed
-  whnfC := hashMap_empty_closed
-  inferC := hashMap_empty_closed
-  inferIOC := hashMap_empty_closed
-  annotC := hashMap_empty_closed
+  whnfCoreC := flatExprMap_empty_closed
+  whnfCoreCheapC := flatExprMap_empty_closed
+  whnfC := flatExprMap_empty_closed
+  inferC := flatExprMap_empty_closed
+  inferIOC := flatExprMap_empty_closed
+  annotC := flatExprMap_empty_closed
   instC := hashMap_empty_closed
 
 theorem StateClosed.empty_core (fe : FEnv md) (core : CoreConfig) :
@@ -1121,12 +1137,12 @@ theorem StateClosed.empty_core (fe : FEnv md) (core : CoreConfig) :
   constValAt := hashMap_empty_closed
   ruleRhsAt := hashMap_empty_closed
   ruleBodyAt := hashMap_empty_closed
-  whnfCoreC := hashMap_empty_closed
-  whnfCoreCheapC := hashMap_empty_closed
-  whnfC := hashMap_empty_closed
-  inferC := hashMap_empty_closed
-  inferIOC := hashMap_empty_closed
-  annotC := hashMap_empty_closed
+  whnfCoreC := flatExprMap_empty_closed
+  whnfCoreCheapC := flatExprMap_empty_closed
+  whnfC := flatExprMap_empty_closed
+  inferC := flatExprMap_empty_closed
+  inferIOC := flatExprMap_empty_closed
+  annotC := flatExprMap_empty_closed
   instC := hashMap_empty_closed
 
 theorem StateClosed.flushed {s : CState md} (_hs : StateClosed fe s) :
@@ -1135,12 +1151,12 @@ theorem StateClosed.flushed {s : CState md} (_hs : StateClosed fe s) :
   constValAt := hashMap_empty_closed
   ruleRhsAt := hashMap_empty_closed
   ruleBodyAt := hashMap_empty_closed
-  whnfCoreC := hashMap_empty_closed
-  whnfCoreCheapC := hashMap_empty_closed
-  whnfC := hashMap_empty_closed
-  inferC := hashMap_empty_closed
-  inferIOC := hashMap_empty_closed
-  annotC := hashMap_empty_closed
+  whnfCoreC := flatExprMap_empty_closed
+  whnfCoreCheapC := flatExprMap_empty_closed
+  whnfC := flatExprMap_empty_closed
+  inferC := flatExprMap_empty_closed
+  inferIOC := flatExprMap_empty_closed
+  annotC := flatExprMap_empty_closed
   instC := hashMap_empty_closed
 
 theorem StateClosed.reset {s : CState md} (_hs : StateClosed fe s) :
@@ -1148,7 +1164,7 @@ theorem StateClosed.reset {s : CState md} (_hs : StateClosed fe s) :
   StateClosed.empty_core fe s.core
 
 theorem StateClosed.with_defeqC {s : CState md} (hs : StateClosed fe s)
-    (mp : Std.HashMap (Expr md × Expr md) Bool) :
+    (mp : FlatDefeqMap md) :
     StateClosed fe { s with defeqC := mp } :=
   ⟨hs.constTyAt, hs.constValAt, hs.ruleRhsAt, hs.ruleBodyAt, hs.whnfCoreC, hs.whnfCoreCheapC,
     hs.whnfC, hs.inferC, hs.inferIOC, hs.annotC, hs.instC⟩
@@ -1198,39 +1214,39 @@ theorem StateClosed.insert_ruleBodyAt {s : CState md} (hs : StateClosed fe s)
 theorem StateClosed.insert_whnfCoreC {s : CState md} (hs : StateClosed fe s)
     (k : Expr md) {r : Expr md} (hr : constsResolveFP fe r = true) :
     StateClosed fe { s with whnfCoreC := s.whnfCoreC.insert k r } :=
-  ⟨hs.constTyAt, hs.constValAt, hs.ruleRhsAt, hs.ruleBodyAt, hashMap_insert_closed hs.whnfCoreC k hr,
+  ⟨hs.constTyAt, hs.constValAt, hs.ruleRhsAt, hs.ruleBodyAt, flatExprMap_insert_closed hs.whnfCoreC k hr,
     hs.whnfCoreCheapC, hs.whnfC, hs.inferC, hs.inferIOC, hs.annotC, hs.instC⟩
 
 theorem StateClosed.insert_whnfCoreCheapC {s : CState md} (hs : StateClosed fe s)
     (k : Expr md) {r : Expr md} (hr : constsResolveFP fe r = true) :
     StateClosed fe { s with whnfCoreCheapC := s.whnfCoreCheapC.insert k r } :=
   ⟨hs.constTyAt, hs.constValAt, hs.ruleRhsAt, hs.ruleBodyAt, hs.whnfCoreC,
-    hashMap_insert_closed hs.whnfCoreCheapC k hr, hs.whnfC, hs.inferC, hs.inferIOC,
+    flatExprMap_insert_closed hs.whnfCoreCheapC k hr, hs.whnfC, hs.inferC, hs.inferIOC,
     hs.annotC, hs.instC⟩
 
 theorem StateClosed.insert_whnfC {s : CState md} (hs : StateClosed fe s)
     (k : Expr md) {r : Expr md} (hr : constsResolveFP fe r = true) :
     StateClosed fe { s with whnfC := s.whnfC.insert k r } :=
   ⟨hs.constTyAt, hs.constValAt, hs.ruleRhsAt, hs.ruleBodyAt, hs.whnfCoreC, hs.whnfCoreCheapC,
-    hashMap_insert_closed hs.whnfC k hr, hs.inferC, hs.inferIOC, hs.annotC, hs.instC⟩
+    flatExprMap_insert_closed hs.whnfC k hr, hs.inferC, hs.inferIOC, hs.annotC, hs.instC⟩
 
 theorem StateClosed.insert_inferC {s : CState md} (hs : StateClosed fe s)
     (k : Expr md) {r : Expr md} (hr : constsResolveFP fe r = true) :
     StateClosed fe { s with inferC := s.inferC.insert k r } :=
   ⟨hs.constTyAt, hs.constValAt, hs.ruleRhsAt, hs.ruleBodyAt, hs.whnfCoreC, hs.whnfCoreCheapC,
-    hs.whnfC, hashMap_insert_closed hs.inferC k hr, hs.inferIOC, hs.annotC, hs.instC⟩
+    hs.whnfC, flatExprMap_insert_closed hs.inferC k hr, hs.inferIOC, hs.annotC, hs.instC⟩
 
 theorem StateClosed.insert_inferIOC {s : CState md} (hs : StateClosed fe s)
     (k : Expr md) {r : Expr md} (hr : constsResolveFP fe r = true) :
     StateClosed fe { s with inferIOC := s.inferIOC.insert k r } :=
   ⟨hs.constTyAt, hs.constValAt, hs.ruleRhsAt, hs.ruleBodyAt, hs.whnfCoreC, hs.whnfCoreCheapC,
-    hs.whnfC, hs.inferC, hashMap_insert_closed hs.inferIOC k hr, hs.annotC, hs.instC⟩
+    hs.whnfC, hs.inferC, flatExprMap_insert_closed hs.inferIOC k hr, hs.annotC, hs.instC⟩
 
 theorem StateClosed.insert_annotC {s : CState md} (hs : StateClosed fe s)
     (k : Expr md) {r : Expr md} (hr : constsResolveFP fe r = true) :
     StateClosed fe { s with annotC := s.annotC.insert k r } :=
   ⟨hs.constTyAt, hs.constValAt, hs.ruleRhsAt, hs.ruleBodyAt, hs.whnfCoreC, hs.whnfCoreCheapC,
-    hs.whnfC, hs.inferC, hs.inferIOC, hashMap_insert_closed hs.annotC k hr, hs.instC⟩
+    hs.whnfC, hs.inferC, hs.inferIOC, flatExprMap_insert_closed hs.annotC k hr, hs.instC⟩
 
 theorem StateClosed.insert_instC {s : CState md} (hs : StateClosed fe s)
     (k : Expr md × List (Expr md) × Nat) {r : Expr md} (hr : constsResolveFP fe r = true) :
@@ -1911,11 +1927,11 @@ theorem pinArgsI_closed {lps : List LevelParam} {us : List Level} {args : List (
 /-! ### Memo wrapper combinators -/
 
 theorem memoEI_ext
-    {get' : CState md → Std.HashMap (Expr md) (Expr md)}
-    {set' : CState md → Std.HashMap (Expr md) (Expr md) → CState md}
+    {get' : CState md → FlatExprMap md}
+    {set' : CState md → FlatExprMap md → CState md}
     {f₁ f₂ : Nat → Expr md → (CheckCM md) (Expr md)}
     (hget : ∀ (s : CState md) (k : Expr md) (r : Expr md),
-      StateClosed fe₁ s → (get' s)[k]? = some r → constsResolveFP fe₁ r = true)
+      StateClosed fe₁ s → (get' s).Mem k r → constsResolveFP fe₁ r = true)
     (hset : ∀ (s : CState md) (k : Expr md) (r : Expr md),
       StateClosed fe₁ s → constsResolveFP fe₁ r = true →
       StateClosed fe₁ (set' (set' s ∅) ((get' s).insert k r)))
@@ -1935,7 +1951,7 @@ theorem memoEI_ext
     dsimp only [StateT.pure, Except.pure]
     refine ⟨rfl, fun r' s' hrun => ?_⟩
     obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Except.ok.inj hrun)
-    exact ⟨hget s e r hs hhit, hs⟩
+    exact ⟨hget s e r hs (FlatExprMap.mem_of_get? hhit), hs⟩
   | none =>
     dsimp only [bind, StateT.bind, StateT.modifyGet, StateT.pure, Except.bind, Except.pure]
     rw [hf.1]
@@ -1950,11 +1966,11 @@ theorem memoEI_ext
       exact ⟨hr, hset s₁ e r hs₁ hr⟩
 
 theorem memoRedEI_ext
-    {get' : CState md → Std.HashMap (Expr md) (Expr md)}
-    {set' : CState md → Std.HashMap (Expr md) (Expr md) → CState md}
+    {get' : CState md → FlatExprMap md}
+    {set' : CState md → FlatExprMap md → CState md}
     {f₁ f₂ : Nat → Expr md → (CheckCM md) (Expr md)}
     (hget : ∀ (s : CState md) (k : Expr md) (r : Expr md),
-      StateClosed fe₁ s → (get' s)[k]? = some r → constsResolveFP fe₁ r = true)
+      StateClosed fe₁ s → (get' s).Mem k r → constsResolveFP fe₁ r = true)
     (hset : ∀ (s : CState md) (k : Expr md) (r : Expr md),
       StateClosed fe₁ s → constsResolveFP fe₁ r = true →
       StateClosed fe₁ (set' (set' s ∅) ((get' s).insert k r)))
@@ -1974,7 +1990,7 @@ theorem memoRedEI_ext
     dsimp only [StateT.pure, Except.pure]
     refine ⟨rfl, fun r' s' hrun => ?_⟩
     obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Except.ok.inj hrun)
-    exact ⟨hget s e r hs hhit, hs⟩
+    exact ⟨hget s e r hs (FlatExprMap.mem_of_get? hhit), hs⟩
   | none =>
     dsimp only [bind, StateT.bind, StateT.modifyGet, StateT.pure, Except.bind, Except.pure]
     rw [hf.1]

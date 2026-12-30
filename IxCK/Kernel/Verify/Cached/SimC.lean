@@ -277,18 +277,18 @@ structure CSOK (mode : CheckMode) (env : Env md) (s : CState md) : Prop where
     env.find? c = some (.recInfo cv mI rP rules) ∧
     rules.find? (fun r' => r'.ctor == j) = some rl ∧
     RelC i (foldedRuleBody c cv.levelParams us rP rl)
-  whnfCoreC : ∀ k v, s.whnfCoreC[k]? = some v →
+  whnfCoreC : ∀ k v, s.whnfCoreC.Mem k v →
     ∃ F, ∀ d, (Expr.wscopedB d k) = true →
       whnfCore mode env F d k = .ok v
   /-- The cheap-projection head normalization's memo (`whnfCore` at
   `cheap_proj`). -/
-  whnfCoreCheapC : ∀ k v, s.whnfCoreCheapC[k]? = some v →
+  whnfCoreCheapC : ∀ k v, s.whnfCoreCheapC.Mem k v →
     ∃ F, ∀ d, (Expr.wscopedB d k) = true →
       whnfCore mode env F d k true = .ok v
-  whnfC : ∀ k v, s.whnfC[k]? = some v →
+  whnfC : ∀ k v, s.whnfC.Mem k v →
     ∃ F, ∀ d, (Expr.wscopedB d k) = true →
       whnf mode env F d k = .ok v
-  inferC : ∀ k v, s.inferC[k]? = some v →
+  inferC : ∀ k v, s.inferC.Mem k v →
     ∃ F, ∀ d, (Expr.wscopedB d k) = true →
       inferTypeCore mode env F d k = .ok v
   /-- The io memo's clause (task #172 B4, the task-#170 memo ruling):
@@ -297,13 +297,13 @@ structure CSOK (mode : CheckMode) (env : Env md) (s : CState md) : Prop where
   clause consumes.  A hit here never serves a full-infer query (the
   maps are separate), which is exactly what lets this clause be
   weaker. -/
-  inferIOC : ∀ k v, s.inferIOC[k]? = some v →
+  inferIOC : ∀ k v, s.inferIOC.Mem k v →
     ∃ F, ∀ d, (Expr.wscopedB d k) = true →
       inferTypeIO mode env F d k = .ok v
-  annotC : ∀ k v, s.annotC[k]? = some v →
+  annotC : ∀ k v, s.annotC.Mem k v →
     ∃ F, ∀ d, (Expr.wscopedB d k) = true →
       annotateCore mode env F d k = .ok v
-  defeqC : ∀ a b r, s.defeqC[(a, b)]? = some r →
+  defeqC : ∀ a b r, s.defeqC.Mem a b r →
     ∃ F, ∀ d, (Expr.wscopedB d a) = true → (Expr.wscopedB d b) = true →
       isDefEqCore mode env F d a b = .ok r
   lsimp : ∀ u v, s.lsimpC[u]? = some v → v = Level.simplify u

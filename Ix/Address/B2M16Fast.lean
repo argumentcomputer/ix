@@ -15,6 +15,7 @@
 module
 
 public import IxCK.Address.Core
+import all IxCK.Address.Core
 public import Cryptix.B2M16
 
 set_option autoImplicit false
@@ -313,6 +314,108 @@ def rootSliceFast (bytes : ByteArray) (base len : Nat)
 /-- Zero-allocation `B2M16` content address for whole `ByteArray` `bytes`. -/
 def b2m16PureFast (bytes : ByteArray) : Address :=
   b2m16SliceFast bytes 0 bytes.size (by omega)
+
+/-- Zero-allocation comparison of a `Digest64` against a 64-byte `ByteArray`
+via 8 unboxed `UInt64` word loads (zero `ByteArray.push` / allocation). -/
+@[inline] private def digestEqBytes64 (d : @& Digest64) (h : @& ByteArray)
+    (hsz : h.size = 64) : Bool :=
+  d.w0 == word64SliceFull h 0 (by omega) &&
+  d.w1 == word64SliceFull h 8 (by omega) &&
+  d.w2 == word64SliceFull h 16 (by omega) &&
+  d.w3 == word64SliceFull h 24 (by omega) &&
+  d.w4 == word64SliceFull h 32 (by omega) &&
+  d.w5 == word64SliceFull h 40 (by omega) &&
+  d.w6 == word64SliceFull h 48 (by omega) &&
+  d.w7 == word64SliceFull h 56 (by omega)
+
+/-- Zero-allocation comparison of a `Digest64` against an `Address` via 8 unboxed
+`UInt64` comparisons (zero `digestToBytesFast` / 64× `ByteArray.push`). -/
+@[inline] def digestEqAddr (d : @& Digest64) (expected : @& Address) : Bool :=
+  if h64 : expected.hash.size == 64 then
+    digestEqBytes64 d expected.hash (eq_of_beq h64)
+  else false
+
+/-- Zero-allocation `B2M16` slice hash check against `expected`: hashes
+`backing[base .. base + len)` via `rootSliceFast` and compares its 8 unboxed
+`UInt64` words directly against `expected.hash` without allocating a 64-byte
+`ByteArray`. -/
+@[inline] def b2m16SliceEqAddr (backing : @& ByteArray) (base len : Nat)
+    (expected : @& Address) : Bool :=
+  if h64 : expected.hash.size == 64 then
+    let d :=
+      if hBound : base + len ≤ backing.size then
+        rootSliceFast backing base len hBound
+      else if hBase : base ≤ backing.size then
+        rootSliceFast backing base (backing.size - base) (by omega)
+      else
+        rootSliceFast backing 0 0 (by omega)
+    digestEqBytes64 d expected.hash (eq_of_beq h64)
+  else false
+
+/-- Zero-allocation `B2M16` whole-`ByteArray` hash check against `expected`. -/
+@[inline] def b2m16EqAddr (bytes : @& ByteArray) (expected : @& Address) : Bool :=
+  if h64 : expected.hash.size == 64 then
+    digestEqBytes64 (rootSliceFast bytes 0 bytes.size (by omega)) expected.hash (eq_of_beq h64)
+  else false
+
+/-- Zero-allocation `B2M16` Merkle leaf hash (`0x00 || a.hash`, 65 bytes):
+packs the 9 message words directly from `a.hash`'s 8 `UInt64` words in registers
+and executes a single unboxed `BLAKE2b-512` compression. -/
+def hashLeafAddrFast (a : @& Address) : Digest64 :=
+  if h64 : a.hash.size == 64 then
+    let h := a.hash
+    have hsz : h.size = 64 := eq_of_beq h64
+    let w0 := word64SliceFull h 0 (by omega)
+    let w1 := word64SliceFull h 8 (by omega)
+    let w2 := word64SliceFull h 16 (by omega)
+    let w3 := word64SliceFull h 24 (by omega)
+    let w4 := word64SliceFull h 32 (by omega)
+    let w5 := word64SliceFull h 40 (by omega)
+    let w6 := word64SliceFull h 48 (by omega)
+    let w7 := word64SliceFull h 56 (by omega)
+    let p5 : UInt64 := (65 : UInt64) ||| ((1 : UInt64) <<< 32)
+    compressFast h0Init512 iv1 iv2 iv3 iv4 (iv5 ^^^ p5) h6Leaf h7Leaf
+      (w0 <<< 8)
+      ((w0 >>> 56) ||| (w1 <<< 8))
+      ((w1 >>> 56) ||| (w2 <<< 8))
+      ((w2 >>> 56) ||| (w3 <<< 8))
+      ((w3 >>> 56) ||| (w4 <<< 8))
+      ((w4 >>> 56) ||| (w5 <<< 8))
+      ((w5 >>> 56) ||| (w6 <<< 8))
+      ((w6 >>> 56) ||| (w7 <<< 8))
+      (w7 >>> 56)
+      0 0 0 0 0 0 0
+      65 0 true
+  else
+    let buf := ByteArray.mk #[0] ++ a.hash
+    rootSliceFast buf 0 buf.size (by omega)
+
+/-- Zero-allocation `B2M16` Merkle internal node hash (`0x01 || l || r`, 129 bytes):
+chains two unboxed `BLAKE2b-512` compressions directly from `l.w0..w7` and `r.w0..w7`
+kept entirely in `UInt64` registers (zero `ByteArray` concatenation or allocation). -/
+def hashNodeDigestFast (l r : @& Digest64) : Digest64 :=
+  let p5 : UInt64 := (129 : UInt64) ||| ((1 : UInt64) <<< 32)
+  compressFastK h0Init512 iv1 iv2 iv3 iv4 (iv5 ^^^ p5) h6Leaf h7Leaf
+    ((1 : UInt64) ||| (l.w0 <<< 8))
+    ((l.w0 >>> 56) ||| (l.w1 <<< 8))
+    ((l.w1 >>> 56) ||| (l.w2 <<< 8))
+    ((l.w2 >>> 56) ||| (l.w3 <<< 8))
+    ((l.w3 >>> 56) ||| (l.w4 <<< 8))
+    ((l.w4 >>> 56) ||| (l.w5 <<< 8))
+    ((l.w5 >>> 56) ||| (l.w6 <<< 8))
+    ((l.w6 >>> 56) ||| (l.w7 <<< 8))
+    ((l.w7 >>> 56) ||| (r.w0 <<< 8))
+    ((r.w0 >>> 56) ||| (r.w1 <<< 8))
+    ((r.w1 >>> 56) ||| (r.w2 <<< 8))
+    ((r.w2 >>> 56) ||| (r.w3 <<< 8))
+    ((r.w3 >>> 56) ||| (r.w4 <<< 8))
+    ((r.w4 >>> 56) ||| (r.w5 <<< 8))
+    ((r.w5 >>> 56) ||| (r.w6 <<< 8))
+    ((r.w6 >>> 56) ||| (r.w7 <<< 8))
+    128 0 false fun h0 h1 h2 h3 h4 h5 h6 h7 =>
+  compressFast h0 h1 h2 h3 h4 h5 h6 h7
+    (r.w7 >>> 56) 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0
+    129 0 true
 
 /-! ## Soundness Proofs (Standard Axioms Only) -/
 
@@ -883,5 +986,807 @@ theorem b2m16PureFast_eq (bytes : ByteArray) :
       rw [ByteArray.getElem_extract]
       simp
   rw [hext]
+
+/-! ## Zero-Allocation Digest Equality & Merkle Proofs -/
+
+private theorem size_emptyWithCapacity_64 : (ByteArray.emptyWithCapacity 64).size = 0 := rfl
+
+private theorem size_pushWord64 (b : ByteArray) (w : UInt64) :
+    (pushWord64 b w).size = b.size + 8 := by
+  unfold pushWord64
+  simp only [ByteArray.size_push]
+
+private theorem byteOrZero_pushWord64 (b : ByteArray) (w : UInt64) (i : Nat) :
+    byteOrZero (pushWord64 b w) i =
+      if i < b.size then byteOrZero b i
+      else if i = b.size then w.toUInt8
+      else if i = b.size + 1 then (w >>> 8).toUInt8
+      else if i = b.size + 2 then (w >>> 16).toUInt8
+      else if i = b.size + 3 then (w >>> 24).toUInt8
+      else if i = b.size + 4 then (w >>> 32).toUInt8
+      else if i = b.size + 5 then (w >>> 40).toUInt8
+      else if i = b.size + 6 then (w >>> 48).toUInt8
+      else if i = b.size + 7 then (w >>> 56).toUInt8
+      else 0 := by
+  unfold pushWord64
+  simp only [byteOrZero_push, ByteArray.size_push, Nat.add_assoc]
+  by_cases hlt : i < b.size
+  · simp only [hlt, show i < b.size + 1 by omega, show i < b.size + 2 by omega,
+      show i < b.size + 3 by omega, show i < b.size + 4 by omega,
+      show i < b.size + 5 by omega, show i < b.size + 6 by omega,
+      show i < b.size + 7 by omega, ↓reduceIte]
+  · by_cases h0 : i = b.size
+    · subst h0
+      simp only [hlt, show b.size < b.size + 1 by omega, show b.size < b.size + 2 by omega,
+        show b.size < b.size + 3 by omega, show b.size < b.size + 4 by omega,
+        show b.size < b.size + 5 by omega, show b.size < b.size + 6 by omega,
+        show b.size < b.size + 7 by omega, ↓reduceIte]
+    · by_cases h1 : i = b.size + 1
+      · subst h1
+        simp only [hlt, h0, show ¬ b.size + 1 < b.size + 1 by omega,
+          show b.size + 1 < b.size + 2 by omega, show b.size + 1 < b.size + 3 by omega,
+          show b.size + 1 < b.size + 4 by omega, show b.size + 1 < b.size + 5 by omega,
+          show b.size + 1 < b.size + 6 by omega, show b.size + 1 < b.size + 7 by omega,
+          ↓reduceIte]
+      · by_cases h2 : i = b.size + 2
+        · subst h2
+          simp only [hlt, h0, h1, show ¬ b.size + 2 < b.size + 2 by omega,
+            show b.size + 2 < b.size + 3 by omega, show b.size + 2 < b.size + 4 by omega,
+            show b.size + 2 < b.size + 5 by omega, show b.size + 2 < b.size + 6 by omega,
+            show b.size + 2 < b.size + 7 by omega, ↓reduceIte]
+        · by_cases h3 : i = b.size + 3
+          · subst h3
+            simp only [hlt, h0, h1, h2, show ¬ b.size + 3 < b.size + 3 by omega,
+              show b.size + 3 < b.size + 4 by omega, show b.size + 3 < b.size + 5 by omega,
+              show b.size + 3 < b.size + 6 by omega, show b.size + 3 < b.size + 7 by omega,
+              ↓reduceIte]
+          · by_cases h4 : i = b.size + 4
+            · subst h4
+              simp only [hlt, h0, h1, h2, h3, show ¬ b.size + 4 < b.size + 4 by omega,
+                show b.size + 4 < b.size + 5 by omega, show b.size + 4 < b.size + 6 by omega,
+                show b.size + 4 < b.size + 7 by omega, ↓reduceIte]
+            · by_cases h5 : i = b.size + 5
+              · subst h5
+                simp only [hlt, h0, h1, h2, h3, h4, show ¬ b.size + 5 < b.size + 5 by omega,
+                  show b.size + 5 < b.size + 6 by omega, show b.size + 5 < b.size + 7 by omega,
+                  ↓reduceIte]
+              · by_cases h6 : i = b.size + 6
+                · subst h6
+                  simp only [hlt, h0, h1, h2, h3, h4, h5, show ¬ b.size + 6 < b.size + 6 by omega,
+                    show b.size + 6 < b.size + 7 by omega, ↓reduceIte]
+                · by_cases h7 : i = b.size + 7
+                  · subst h7
+                    simp only [hlt, h0, h1, h2, h3, h4, h5, h6,
+                      show ¬ b.size + 7 < b.size + 7 by omega, ↓reduceIte]
+                  · simp only [hlt, h0, h1, h2, h3, h4, h5, h6, h7,
+                      show ¬ i < b.size + 7 by omega, ↓reduceIte]
+
+private theorem digest_toBytes_size (d : Digest64) : d.toBytes.size = 64 := by
+  rw [← digestToBytesFast_eq]
+  unfold digestToBytesFast
+  simp only [size_pushWord64, size_emptyWithCapacity_64]
+
+private theorem byteOrZero_eq_getElem (b : ByteArray) (i : Nat) (hi : i < b.size) :
+    byteOrZero b i = b[i]'hi := by
+  unfold byteOrZero; simp only [hi, ↓reduceDIte]
+
+private theorem word64SliceFull_eq_word64 (b : ByteArray) (p : Nat) (hp : p + 8 ≤ b.size) :
+    word64SliceFull b p hp = word64 b p := by
+  unfold word64SliceFull word64
+  rw [← byteOrZero_eq_getElem b p (by omega),
+    ← byteOrZero_eq_getElem b (p + 1) (by omega),
+    ← byteOrZero_eq_getElem b (p + 2) (by omega),
+    ← byteOrZero_eq_getElem b (p + 3) (by omega),
+    ← byteOrZero_eq_getElem b (p + 4) (by omega),
+    ← byteOrZero_eq_getElem b (p + 5) (by omega),
+    ← byteOrZero_eq_getElem b (p + 6) (by omega),
+    ← byteOrZero_eq_getElem b (p + 7) (by omega)]
+
+private theorem u8_getLsbD_ge8 (b : UInt8) (k : Nat) (hk : 8 ≤ k) :
+    b.toBitVec.getLsbD k = false := by
+  rw [BitVec.getLsbD]
+  exact Nat.testBit_lt_two_pow (Nat.lt_of_lt_of_le b.toBitVec.isLt
+    (Nat.pow_le_pow_right (by omega) hk))
+
+private theorem u64_getLsbD_ge64 (w : UInt64) (k : Nat) (hk : 64 ≤ k) :
+    w.toBitVec.getLsbD k = false := by
+  rw [BitVec.getLsbD]
+  exact Nat.testBit_lt_two_pow (Nat.lt_of_lt_of_le w.toBitVec.isLt
+    (Nat.pow_le_pow_right (by omega) hk))
+
+private theorem word64_byte_extract (b0 b1 b2 b3 b4 b5 b6 b7 : UInt8) :
+    let w := b0.toUInt64
+      ||| (b1.toUInt64 <<< 8) ||| (b2.toUInt64 <<< 16) ||| (b3.toUInt64 <<< 24)
+      ||| (b4.toUInt64 <<< 32) ||| (b5.toUInt64 <<< 40) ||| (b6.toUInt64 <<< 48)
+      ||| (b7.toUInt64 <<< 56)
+    w.toUInt8 = b0 ∧ (w >>> 8).toUInt8 = b1 ∧ (w >>> 16).toUInt8 = b2 ∧
+    (w >>> 24).toUInt8 = b3 ∧ (w >>> 32).toUInt8 = b4 ∧ (w >>> 40).toUInt8 = b5 ∧
+    (w >>> 48).toUInt8 = b6 ∧ (w >>> 56).toUInt8 = b7 := by
+  dsimp only
+  refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
+  · apply UInt8.eq_of_toBitVec_eq; ext i hi; simp
+  · apply UInt8.eq_of_toBitVec_eq; ext i hi
+    simp [show 8 + i < 16 by omega, show 8 + i < 24 by omega, show 8 + i < 32 by omega,
+      show 8 + i < 40 by omega, show 8 + i < 48 by omega, show 8 + i < 56 by omega,
+      show 8 + i < 64 by omega, show ¬ (8 + i < 8) by omega, hi, BitVec.getLsbD_eq_getElem]
+  · apply UInt8.eq_of_toBitVec_eq; ext i hi
+    simp [show 16 + i < 24 by omega, show 16 + i < 32 by omega,
+      show 16 + i < 40 by omega, show 16 + i < 48 by omega, show 16 + i < 56 by omega,
+      show 16 + i < 64 by omega, show ¬ (16 + i < 8) by omega, show ¬ (16 + i < 16) by omega,
+      show 16 + i - 8 = 8 + i by omega, u8_getLsbD_ge8 b0 (16 + i) (by omega),
+      hi, BitVec.getLsbD_eq_getElem]
+  · apply UInt8.eq_of_toBitVec_eq; ext i hi
+    simp [show 24 + i < 32 by omega, show 24 + i < 40 by omega, show 24 + i < 48 by omega,
+      show 24 + i < 56 by omega, show 24 + i < 64 by omega,
+      show ¬ (24 + i < 8) by omega, show ¬ (24 + i < 16) by omega, show ¬ (24 + i < 24) by omega,
+      show 24 + i - 8 = 16 + i by omega, show 24 + i - 16 = 8 + i by omega,
+      u8_getLsbD_ge8 b0 (24 + i) (by omega), u8_getLsbD_ge8 b1 (16 + i) (by omega),
+      hi, BitVec.getLsbD_eq_getElem]
+  · apply UInt8.eq_of_toBitVec_eq; ext i hi
+    simp [show 32 + i < 40 by omega, show 32 + i < 48 by omega,
+      show 32 + i < 56 by omega, show 32 + i < 64 by omega,
+      show ¬ (32 + i < 8) by omega, show ¬ (32 + i < 16) by omega, show ¬ (32 + i < 24) by omega,
+      show ¬ (32 + i < 32) by omega,
+      show 32 + i - 8 = 24 + i by omega, show 32 + i - 16 = 16 + i by omega,
+      show 32 + i - 24 = 8 + i by omega,
+      u8_getLsbD_ge8 b0 (32 + i) (by omega), u8_getLsbD_ge8 b1 (24 + i) (by omega),
+      u8_getLsbD_ge8 b2 (16 + i) (by omega), hi, BitVec.getLsbD_eq_getElem]
+  · apply UInt8.eq_of_toBitVec_eq; ext i hi
+    simp [show 40 + i < 48 by omega, show 40 + i < 56 by omega, show 40 + i < 64 by omega,
+      show ¬ (40 + i < 8) by omega, show ¬ (40 + i < 16) by omega, show ¬ (40 + i < 24) by omega,
+      show ¬ (40 + i < 32) by omega, show ¬ (40 + i < 40) by omega,
+      show 40 + i - 8 = 32 + i by omega, show 40 + i - 16 = 24 + i by omega,
+      show 40 + i - 24 = 16 + i by omega, show 40 + i - 32 = 8 + i by omega,
+      u8_getLsbD_ge8 b0 (40 + i) (by omega), u8_getLsbD_ge8 b1 (32 + i) (by omega),
+      u8_getLsbD_ge8 b2 (24 + i) (by omega), u8_getLsbD_ge8 b3 (16 + i) (by omega),
+      hi, BitVec.getLsbD_eq_getElem]
+  · apply UInt8.eq_of_toBitVec_eq; ext i hi
+    simp [show 48 + i < 56 by omega, show 48 + i < 64 by omega,
+      show ¬ (48 + i < 8) by omega, show ¬ (48 + i < 16) by omega, show ¬ (48 + i < 24) by omega,
+      show ¬ (48 + i < 32) by omega, show ¬ (48 + i < 40) by omega, show ¬ (48 + i < 48) by omega,
+      show 48 + i - 8 = 40 + i by omega, show 48 + i - 16 = 32 + i by omega,
+      show 48 + i - 24 = 24 + i by omega, show 48 + i - 32 = 16 + i by omega,
+      show 48 + i - 40 = 8 + i by omega,
+      u8_getLsbD_ge8 b0 (48 + i) (by omega), u8_getLsbD_ge8 b1 (40 + i) (by omega),
+      u8_getLsbD_ge8 b2 (32 + i) (by omega), u8_getLsbD_ge8 b3 (24 + i) (by omega),
+      u8_getLsbD_ge8 b4 (16 + i) (by omega), hi, BitVec.getLsbD_eq_getElem]
+  · apply UInt8.eq_of_toBitVec_eq; ext i hi
+    simp [show 56 + i < 64 by omega,
+      show ¬ (56 + i < 8) by omega, show ¬ (56 + i < 16) by omega, show ¬ (56 + i < 24) by omega,
+      show ¬ (56 + i < 32) by omega, show ¬ (56 + i < 40) by omega, show ¬ (56 + i < 48) by omega,
+      show ¬ (56 + i < 56) by omega,
+      show 56 + i - 8 = 48 + i by omega, show 56 + i - 16 = 40 + i by omega,
+      show 56 + i - 24 = 32 + i by omega, show 56 + i - 32 = 24 + i by omega,
+      show 56 + i - 40 = 16 + i by omega, show 56 + i - 48 = 8 + i by omega,
+      u8_getLsbD_ge8 b0 (56 + i) (by omega), u8_getLsbD_ge8 b1 (48 + i) (by omega),
+      u8_getLsbD_ge8 b2 (40 + i) (by omega), u8_getLsbD_ge8 b3 (32 + i) (by omega),
+      u8_getLsbD_ge8 b4 (24 + i) (by omega), u8_getLsbD_ge8 b5 (16 + i) (by omega),
+      hi, BitVec.getLsbD_eq_getElem]
+
+private theorem byteOrZero_digest_toBytes (d : Digest64) (i : Nat) :
+    byteOrZero d.toBytes i =
+      if i < 64 then
+        let w := if i < 8 then d.w0 else if i < 16 then d.w1 else if i < 24 then d.w2
+          else if i < 32 then d.w3 else if i < 40 then d.w4 else if i < 48 then d.w5
+          else if i < 56 then d.w6 else d.w7
+        let r := i % 8
+        if r = 0 then w.toUInt8 else if r = 1 then (w >>> 8).toUInt8
+        else if r = 2 then (w >>> 16).toUInt8 else if r = 3 then (w >>> 24).toUInt8
+        else if r = 4 then (w >>> 32).toUInt8 else if r = 5 then (w >>> 40).toUInt8
+        else if r = 6 then (w >>> 48).toUInt8 else (w >>> 56).toUInt8
+      else 0 := by
+  rw [← digestToBytesFast_eq]
+  unfold digestToBytesFast
+  simp only [byteOrZero_pushWord64, size_pushWord64, size_emptyWithCapacity_64]
+  by_cases hi64 : i < 64
+  · simp only [hi64, ↓reduceIte]
+    have hq : i / 8 = 0 ∨ i / 8 = 1 ∨ i / 8 = 2 ∨ i / 8 = 3 ∨
+        i / 8 = 4 ∨ i / 8 = 5 ∨ i / 8 = 6 ∨ i / 8 = 7 := by omega
+    have hr : i % 8 = 0 ∨ i % 8 = 1 ∨ i % 8 = 2 ∨ i % 8 = 3 ∨
+        i % 8 = 4 ∨ i % 8 = 5 ∨ i % 8 = 6 ∨ i % 8 = 7 := by omega
+    rcases hq with hq | hq | hq | hq | hq | hq | hq | hq <;>
+      rcases hr with hr | hr | hr | hr | hr | hr | hr | hr <;>
+      (have : i = 8 * (i / 8) + i % 8 := by omega
+       rw [hq, hr] at this; subst this; simp)
+  · simp only [hi64, show ¬ i < 56 by omega, show ¬ i = 56 by omega, show ¬ i = 57 by omega,
+      show ¬ i = 58 by omega, show ¬ i = 59 by omega, show ¬ i = 60 by omega,
+      show ¬ i = 61 by omega, show ¬ i = 62 by omega, show ¬ i = 63 by omega,
+      Nat.reduceAdd, ↓reduceIte]
+
+private theorem word64_digest_toBytes (d : Digest64) :
+    word64 d.toBytes 0 = d.w0 ∧ word64 d.toBytes 8 = d.w1 ∧
+    word64 d.toBytes 16 = d.w2 ∧ word64 d.toBytes 24 = d.w3 ∧
+    word64 d.toBytes 32 = d.w4 ∧ word64 d.toBytes 40 = d.w5 ∧
+    word64 d.toBytes 48 = d.w6 ∧ word64 d.toBytes 56 = d.w7 := by
+  refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩ <;>
+    (unfold word64
+     simp only [byteOrZero_digest_toBytes, Nat.reduceAdd, Nat.reduceMod, Nat.reduceLT,
+       Nat.reduceEqDiff, ↓reduceIte]
+     exact u64_reassemble _)
+
+private theorem word64SliceFull_extract_byte (h : ByteArray) (p : Nat) (hp : p + 8 ≤ h.size)
+    (w : UInt64) (hw : w = word64SliceFull h p hp) (r : Nat) (hr : r < 8) :
+    h[p + r]'(by omega) =
+      if r = 0 then w.toUInt8 else if r = 1 then (w >>> 8).toUInt8
+      else if r = 2 then (w >>> 16).toUInt8 else if r = 3 then (w >>> 24).toUInt8
+      else if r = 4 then (w >>> 32).toUInt8 else if r = 5 then (w >>> 40).toUInt8
+      else if r = 6 then (w >>> 48).toUInt8 else (w >>> 56).toUInt8 := by
+  have he := word64_byte_extract
+    (h[p]'(by omega)) (h[p + 1]'(by omega)) (h[p + 2]'(by omega)) (h[p + 3]'(by omega))
+    (h[p + 4]'(by omega)) (h[p + 5]'(by omega)) (h[p + 6]'(by omega)) (h[p + 7]'(by omega))
+  have hw' : w = (h[p]'(by omega)).toUInt64
+      ||| ((h[p + 1]'(by omega)).toUInt64 <<< 8)
+      ||| ((h[p + 2]'(by omega)).toUInt64 <<< 16)
+      ||| ((h[p + 3]'(by omega)).toUInt64 <<< 24)
+      ||| ((h[p + 4]'(by omega)).toUInt64 <<< 32)
+      ||| ((h[p + 5]'(by omega)).toUInt64 <<< 40)
+      ||| ((h[p + 6]'(by omega)).toUInt64 <<< 48)
+      ||| ((h[p + 7]'(by omega)).toUInt64 <<< 56) := hw
+  rw [← hw'] at he
+  have hrC : r = 0 ∨ r = 1 ∨ r = 2 ∨ r = 3 ∨ r = 4 ∨ r = 5 ∨ r = 6 ∨ r = 7 := by omega
+  rcases hrC with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl
+  · exact he.1.symm
+  · exact he.2.1.symm
+  · exact he.2.2.1.symm
+  · exact he.2.2.2.1.symm
+  · exact he.2.2.2.2.1.symm
+  · exact he.2.2.2.2.2.1.symm
+  · exact he.2.2.2.2.2.2.1.symm
+  · exact he.2.2.2.2.2.2.2.symm
+
+private theorem byteArray_ext_of_size_and_byteOrZero (a b : ByteArray)
+    (hsz : a.size = b.size) (hget : ∀ i < a.size, byteOrZero a i = byteOrZero b i) : a = b := by
+  apply ByteArray.ext; apply Array.ext
+  · exact hsz
+  · intro i hi1 hi2
+    have := hget i hi1
+    unfold byteOrZero at this
+    have hi1' : i < a.size := hi1
+    have hi2' : i < b.size := hi2
+    simp only [hi1', hi2', ↓reduceDIte] at this
+    exact this
+
+private theorem digestEqBytes64_iff (d : Digest64) (h : ByteArray) (hsz : h.size = 64) :
+    digestEqBytes64 d h hsz = true ↔ h = d.toBytes := by
+  constructor
+  · intro heq
+    unfold digestEqBytes64 at heq
+    simp only [Bool.and_eq_true, beq_iff_eq] at heq
+    rcases heq with ⟨⟨⟨⟨⟨⟨⟨hw0, hw1⟩, hw2⟩, hw3⟩, hw4⟩, hw5⟩, hw6⟩, hw7⟩
+    apply byteArray_ext_of_size_and_byteOrZero h d.toBytes (by rw [hsz, digest_toBytes_size])
+    intro i hi1
+    rw [byteOrZero_eq_getElem h i hi1, byteOrZero_digest_toBytes]
+    have hi64 : i < 64 := by omega
+    simp only [hi64, ↓reduceIte]
+    by_cases c0 : i < 8
+    · have he := word64SliceFull_extract_byte h 0 (by omega) d.w0 hw0 i c0
+      simp only [c0, ↓reduceIte, show i % 8 = i by omega]
+      simpa using he
+    · by_cases c1 : i < 16
+      · have he := word64SliceFull_extract_byte h 8 (by omega) d.w1 hw1 (i - 8) (by omega)
+        simp only [c0, c1, ↓reduceIte, show i % 8 = i - 8 by omega]
+        simpa [show 8 + (i - 8) = i by omega] using he
+      · by_cases c2 : i < 24
+        · have he := word64SliceFull_extract_byte h 16 (by omega) d.w2 hw2 (i - 16) (by omega)
+          simp only [c0, c1, c2, ↓reduceIte, show i % 8 = i - 16 by omega]
+          simpa [show 16 + (i - 16) = i by omega] using he
+        · by_cases c3 : i < 32
+          · have he := word64SliceFull_extract_byte h 24 (by omega) d.w3 hw3 (i - 24) (by omega)
+            simp only [c0, c1, c2, c3, ↓reduceIte, show i % 8 = i - 24 by omega]
+            simpa [show 24 + (i - 24) = i by omega] using he
+          · by_cases c4 : i < 40
+            · have he := word64SliceFull_extract_byte h 32 (by omega) d.w4 hw4 (i - 32) (by omega)
+              simp only [c0, c1, c2, c3, c4, ↓reduceIte, show i % 8 = i - 32 by omega]
+              simpa [show 32 + (i - 32) = i by omega] using he
+            · by_cases c5 : i < 48
+              · have he := word64SliceFull_extract_byte h 40 (by omega) d.w5 hw5 (i - 40) (by omega)
+                simp only [c0, c1, c2, c3, c4, c5, ↓reduceIte, show i % 8 = i - 40 by omega]
+                simpa [show 40 + (i - 40) = i by omega] using he
+              · by_cases c6 : i < 56
+                · have he := word64SliceFull_extract_byte h 48 (by omega) d.w6 hw6 (i - 48) (by omega)
+                  simp only [c0, c1, c2, c3, c4, c5, c6, ↓reduceIte, show i % 8 = i - 48 by omega]
+                  simpa [show 48 + (i - 48) = i by omega] using he
+                · have he := word64SliceFull_extract_byte h 56 (by omega) d.w7 hw7 (i - 56) (by omega)
+                  simp only [c0, c1, c2, c3, c4, c5, c6, ↓reduceIte, show i % 8 = i - 56 by omega]
+                  simpa [show 56 + (i - 56) = i by omega] using he
+  · intro heq; subst heq
+    unfold digestEqBytes64
+    have hw := word64_digest_toBytes d
+    rw [word64SliceFull_eq_word64, word64SliceFull_eq_word64, word64SliceFull_eq_word64,
+      word64SliceFull_eq_word64, word64SliceFull_eq_word64, word64SliceFull_eq_word64,
+      word64SliceFull_eq_word64, word64SliceFull_eq_word64,
+      hw.1, hw.2.1, hw.2.2.1, hw.2.2.2.1, hw.2.2.2.2.1, hw.2.2.2.2.2.1,
+      hw.2.2.2.2.2.2.1, hw.2.2.2.2.2.2.2]
+    simp
+
+private theorem address_beq_eq_true_iff (a b : Address) : (a == b) = true ↔ a = b := by
+  cases a with | mk ha =>
+  cases b with | mk hb =>
+  simp only [BEq.beq, instBEqAddress.beq, Address.mk.injEq]
+  exact beq_iff_eq (a := ha) (b := hb)
+
+theorem digestEqAddr_eq_true (d : Digest64) (expected : Address) :
+    digestEqAddr d expected = true ↔ expected = ⟨d.toBytes⟩ := by
+  unfold digestEqAddr
+  by_cases h64 : (expected.hash.size == 64) = true
+  · simp only [h64, ↓reduceDIte]
+    rw [digestEqBytes64_iff d expected.hash (eq_of_beq h64)]
+    cases expected; simp
+  · simp only [h64, ↓reduceDIte, Bool.false_eq_true, false_iff]
+    intro heq; subst heq
+    exact h64 (by simp [digest_toBytes_size])
+
+theorem digestEqAddr_eq (d : Digest64) (expected : Address) :
+    digestEqAddr d expected = (⟨d.toBytes⟩ == expected) := by
+  apply Bool.eq_iff_iff.mpr
+  rw [digestEqAddr_eq_true, address_beq_eq_true_iff]
+  exact eq_comm
+
+private theorem extract_clamp (backing : ByteArray) (base len : Nat) :
+    backing.extract base (base + len) =
+      if base + len ≤ backing.size then backing.extract base (base + len)
+      else if base ≤ backing.size then backing.extract base (base + (backing.size - base))
+      else backing.extract 0 0 := by
+  split
+  · rfl
+  · split
+    · apply ByteArray.ext; apply Array.ext
+      · change (backing.extract base (base + len)).size =
+          (backing.extract base (base + (backing.size - base))).size
+        rw [ByteArray.size_extract, ByteArray.size_extract]; omega
+      · intro i hi1 hi2
+        have h1 : i < (backing.extract base (base + len)).size := hi1
+        have h2 : i < (backing.extract base (base + (backing.size - base))).size := hi2
+        change (backing.extract base (base + len))[i]'h1 =
+          (backing.extract base (base + (backing.size - base)))[i]'h2
+        rw [ByteArray.getElem_extract, ByteArray.getElem_extract]
+    · apply ByteArray.ext; apply Array.ext
+      · change (backing.extract base (base + len)).size = (backing.extract 0 0).size
+        rw [ByteArray.size_extract, ByteArray.size_extract]; omega
+      · intro i hi1 _
+        have h1 : i < (backing.extract base (base + len)).size := hi1
+        rw [ByteArray.size_extract] at h1; omega
+
+theorem b2m16SliceEqAddr_eq_true (backing : ByteArray) (base len : Nat) (expected : Address) :
+    b2m16SliceEqAddr backing base len expected = true ↔
+      expected = ⟨(root (backing.extract base (base + len))).toBytes⟩ := by
+  unfold b2m16SliceEqAddr
+  by_cases h64 : (expected.hash.size == 64) = true
+  · simp only [h64, ↓reduceDIte]
+    have hd : (if hBound : base + len ≤ backing.size then
+        rootSliceFast backing base len hBound
+      else if hBase : base ≤ backing.size then
+        rootSliceFast backing base (backing.size - base) (by omega)
+      else
+        rootSliceFast backing 0 0 (by omega)) = root (backing.extract base (base + len)) := by
+      split
+      · rw [rootSliceFast_eq]
+      · next hnb =>
+        split
+        · next hb =>
+          rw [rootSliceFast_eq]; congr 1
+          have hc := extract_clamp backing base len
+          simp only [hnb, hb, ↓reduceIte] at hc
+          exact hc.symm
+        · next hb =>
+          rw [rootSliceFast_eq]; congr 1
+          have hc := extract_clamp backing base len
+          simp only [hnb, hb, ↓reduceIte] at hc
+          exact hc.symm
+    rw [hd, digestEqBytes64_iff _ expected.hash (eq_of_beq h64)]
+    cases expected; simp
+  · simp only [h64, ↓reduceDIte, Bool.false_eq_true, false_iff]
+    intro heq; subst heq
+    exact h64 (by simp [digest_toBytes_size])
+
+theorem b2m16SliceEqAddr_eq (backing : ByteArray) (base len : Nat) (expected : Address) :
+    b2m16SliceEqAddr backing base len expected =
+      (⟨(root (backing.extract base (base + len))).toBytes⟩ == expected) := by
+  apply Bool.eq_iff_iff.mpr
+  rw [b2m16SliceEqAddr_eq_true, address_beq_eq_true_iff]
+  exact eq_comm
+
+theorem b2m16EqAddr_eq_true (bytes : ByteArray) (expected : Address) :
+    b2m16EqAddr bytes expected = true ↔ expected = ⟨(root bytes).toBytes⟩ := by
+  unfold b2m16EqAddr
+  have hr : rootSliceFast bytes 0 bytes.size (by omega) = root bytes := by
+    rw [rootSliceFast_eq]
+    congr 1
+    apply ByteArray.ext; apply Array.ext
+    · change (bytes.extract 0 (0 + bytes.size)).size = bytes.size
+      rw [ByteArray.size_extract]; omega
+    · intro i hi1 hi2
+      have h1 : i < (bytes.extract 0 (0 + bytes.size)).size := hi1
+      change (bytes.extract 0 (0 + bytes.size))[i]'h1 = bytes[i]'hi2
+      rw [ByteArray.getElem_extract]; simp
+  rw [hr]
+  by_cases h64 : (expected.hash.size == 64) = true
+  · simp only [h64, ↓reduceDIte, digestEqBytes64_iff _ expected.hash (eq_of_beq h64)]
+    cases expected; simp
+  · simp only [h64, ↓reduceDIte, Bool.false_eq_true, false_iff]
+    intro heq; subst heq
+    exact h64 (by simp [digest_toBytes_size])
+
+theorem b2m16EqAddr_eq (bytes : ByteArray) (expected : Address) :
+    b2m16EqAddr bytes expected = (⟨(root bytes).toBytes⟩ == expected) := by
+  apply Bool.eq_iff_iff.mpr
+  rw [b2m16EqAddr_eq_true, address_beq_eq_true_iff]
+  exact eq_comm
+
+theorem digestZero_toBytes :
+    digestToBytesFast Digest64.zero = ByteArray.mk (Array.replicate 64 0) := by
+  rw [digestToBytesFast_eq]
+  apply ByteArray.ext; apply Array.ext
+  · change Digest64.zero.toBytes.size = (ByteArray.mk (Array.replicate 64 0)).size
+    rw [digest_toBytes_size]; rfl
+  · intro i hi1 hi2
+    have h1 : i < Digest64.zero.toBytes.size := hi1
+    change Digest64.zero.toBytes[i]'h1 = (Array.replicate 64 (0 : UInt8))[i]'hi2
+    rw [← byteOrZero_eq_getElem Digest64.zero.toBytes i h1, byteOrZero_digest_toBytes,
+      Array.getElem_replicate]
+    have hi64 : i < 64 := by rw [digest_toBytes_size] at h1; exact h1
+    simp [hi64, Digest64.zero]
+
+private theorem u64_shift1_bytes (b0 : UInt8) (w : UInt64) :
+    b0.toUInt64
+      ||| (w.toUInt8.toUInt64 <<< 8)
+      ||| ((w >>> 8).toUInt8.toUInt64 <<< 16)
+      ||| ((w >>> 16).toUInt8.toUInt64 <<< 24)
+      ||| ((w >>> 24).toUInt8.toUInt64 <<< 32)
+      ||| ((w >>> 32).toUInt8.toUInt64 <<< 40)
+      ||| ((w >>> 40).toUInt8.toUInt64 <<< 48)
+      ||| ((w >>> 48).toUInt8.toUInt64 <<< 56) = b0.toUInt64 ||| (w <<< 8) := by
+  apply UInt64.eq_of_toBitVec_eq; ext i hi
+  simp only [UInt64.toBitVec_or, UInt64.toBitVec_shiftLeft, UInt8.toBitVec_toUInt64,
+    UInt64.toBitVec_toUInt8, UInt64.toBitVec_shiftRight,
+    BitVec.getElem_or, BitVec.getElem_setWidth]
+  have hi64 : i < 64 := hi
+  by_cases h1 : i < 8
+  · simp [h1, show i < 16 by omega, show i < 24 by omega, show i < 32 by omega,
+      show i < 40 by omega, show i < 48 by omega, show i < 56 by omega]
+  · by_cases h2 : i < 16
+    · simp [h1, h2, show i - 8 < 8 by omega, show i < 24 by omega, show i < 32 by omega,
+        show i < 40 by omega, show i < 48 by omega, show i < 56 by omega,
+        show i - 8 < 64 by omega, BitVec.getLsbD_eq_getElem]
+    · by_cases h3 : i < 24
+      · simp [h1, h2, h3, show ¬ (i - 8 < 8) by omega, show i - 16 < 8 by omega,
+          show i < 32 by omega, show i < 40 by omega, show i < 48 by omega,
+          show i < 56 by omega, show 8 + (i - 16) = i - 8 by omega, show i - 8 < 64 by omega,
+          BitVec.getLsbD_eq_getElem]
+      · by_cases h4 : i < 32
+        · simp [h1, h2, h3, h4, show ¬ (i - 8 < 8) by omega, show ¬ (i - 16 < 8) by omega,
+            show i - 24 < 8 by omega, show i < 40 by omega, show i < 48 by omega,
+            show i < 56 by omega, show 16 + (i - 24) = i - 8 by omega, show i - 8 < 64 by omega,
+            BitVec.getLsbD_eq_getElem]
+        · by_cases h5 : i < 40
+          · simp [h1, h2, h3, h4, h5, show ¬ (i - 8 < 8) by omega, show ¬ (i - 16 < 8) by omega,
+              show ¬ (i - 24 < 8) by omega, show i - 32 < 8 by omega, show i < 48 by omega,
+              show i < 56 by omega, show 24 + (i - 32) = i - 8 by omega, show i - 8 < 64 by omega,
+              BitVec.getLsbD_eq_getElem]
+          · by_cases h6 : i < 48
+            · simp [h1, h2, h3, h4, h5, h6, show ¬ (i - 8 < 8) by omega,
+                show ¬ (i - 16 < 8) by omega, show ¬ (i - 24 < 8) by omega,
+                show ¬ (i - 32 < 8) by omega, show i - 40 < 8 by omega, show i < 56 by omega,
+                show 32 + (i - 40) = i - 8 by omega, show i - 8 < 64 by omega,
+                BitVec.getLsbD_eq_getElem]
+            · by_cases h7 : i < 56
+              · simp [h1, h2, h3, h4, h5, h6, h7, show ¬ (i - 8 < 8) by omega,
+                  show ¬ (i - 16 < 8) by omega, show ¬ (i - 24 < 8) by omega,
+                  show ¬ (i - 32 < 8) by omega, show ¬ (i - 40 < 8) by omega,
+                  show i - 48 < 8 by omega, show 40 + (i - 48) = i - 8 by omega,
+                  show i - 8 < 64 by omega, BitVec.getLsbD_eq_getElem]
+              · simp [h1, h2, h3, h4, h5, h6, h7, show ¬ (i - 8 < 8) by omega,
+                  show ¬ (i - 16 < 8) by omega, show ¬ (i - 24 < 8) by omega,
+                  show ¬ (i - 32 < 8) by omega, show ¬ (i - 40 < 8) by omega,
+                  show ¬ (i - 48 < 8) by omega, show i - 56 < 8 by omega,
+                  show 48 + (i - 56) = i - 8 by omega, show i - 8 < 64 by omega,
+                  BitVec.getLsbD_eq_getElem]
+
+private theorem u64_shr56_u8 (w : UInt64) : (w >>> 56).toUInt8.toUInt64 = w >>> 56 := by
+  apply UInt64.eq_of_toBitVec_eq; ext i hi
+  simp only [UInt8.toBitVec_toUInt64, UInt64.toBitVec_toUInt8, UInt64.toBitVec_shiftRight,
+    BitVec.getElem_setWidth]
+  by_cases h8 : i < 8
+  · simp [h8, show 56 + i < 64 by omega, BitVec.getLsbD_eq_getElem]
+  · simp [h8, u64_getLsbD_ge64 w (56 + i) (by omega)]
+
+private theorem u64_shift1_from_bytes (b0 b1 b2 b3 b4 b5 b6 b7 b8 : UInt8) :
+    b0.toUInt64
+      ||| (b1.toUInt64 <<< 8) ||| (b2.toUInt64 <<< 16) ||| (b3.toUInt64 <<< 24)
+      ||| (b4.toUInt64 <<< 32) ||| (b5.toUInt64 <<< 40) ||| (b6.toUInt64 <<< 48)
+      ||| (b7.toUInt64 <<< 56) =
+      b0.toUInt64 ||| ((b1.toUInt64 ||| (b2.toUInt64 <<< 8) ||| (b3.toUInt64 <<< 16)
+        ||| (b4.toUInt64 <<< 24) ||| (b5.toUInt64 <<< 32) ||| (b6.toUInt64 <<< 40)
+        ||| (b7.toUInt64 <<< 48) ||| (b8.toUInt64 <<< 56)) <<< 8) := by
+  have he := word64_byte_extract b1 b2 b3 b4 b5 b6 b7 b8
+  dsimp only at he
+  let w := b1.toUInt64 ||| (b2.toUInt64 <<< 8) ||| (b3.toUInt64 <<< 16)
+    ||| (b4.toUInt64 <<< 24) ||| (b5.toUInt64 <<< 32) ||| (b6.toUInt64 <<< 40)
+    ||| (b7.toUInt64 <<< 48) ||| (b8.toUInt64 <<< 56)
+  rw [← u64_shift1_bytes b0 w]
+  change _ = b0.toUInt64 ||| (w.toUInt8.toUInt64 <<< 8) ||| ((w >>> 8).toUInt8.toUInt64 <<< 16)
+    ||| ((w >>> 16).toUInt8.toUInt64 <<< 24) ||| ((w >>> 24).toUInt8.toUInt64 <<< 32)
+    ||| ((w >>> 32).toUInt8.toUInt64 <<< 40) ||| ((w >>> 40).toUInt8.toUInt64 <<< 48)
+    ||| ((w >>> 48).toUInt8.toUInt64 <<< 56)
+  rw [he.1, he.2.1, he.2.2.1, he.2.2.2.1, he.2.2.2.2.1, he.2.2.2.2.2.1, he.2.2.2.2.2.2.1]
+
+private theorem u64_last_byte (b0 b1 b2 b3 b4 b5 b6 b7 : UInt8) :
+    b7.toUInt64 =
+      (b0.toUInt64 ||| (b1.toUInt64 <<< 8) ||| (b2.toUInt64 <<< 16)
+        ||| (b3.toUInt64 <<< 24) ||| (b4.toUInt64 <<< 32) ||| (b5.toUInt64 <<< 40)
+        ||| (b6.toUInt64 <<< 48) ||| (b7.toUInt64 <<< 56)) >>> 56 := by
+  have h7 := (word64_byte_extract b0 b1 b2 b3 b4 b5 b6 b7).2.2.2.2.2.2.2
+  exact (congrArg UInt8.toUInt64 h7).symm.trans (u64_shr56_u8 _)
+
+private theorem byteOrZero_append (a b : ByteArray) (i : Nat) :
+    byteOrZero (a ++ b) i =
+      if i < a.size then byteOrZero a i else byteOrZero b (i - a.size) := by
+  unfold byteOrZero
+  have hsz : (a ++ b).size = a.size + b.size := ByteArray.size_append
+  by_cases ha : i < a.size
+  · have hab : i < (a ++ b).size := by omega
+    simp only [ha, hab, ↓reduceDIte, ↓reduceIte]
+    exact ByteArray.getElem_append_left ha
+  · by_cases hb : i - a.size < b.size
+    · have hab : i < (a ++ b).size := by omega
+      simp only [ha, hb, hab, ↓reduceDIte, ↓reduceIte]
+      have hge : a.size ≤ i := by omega
+      exact ByteArray.getElem_append_right hge
+    · have hab : ¬ i < (a ++ b).size := by omega
+      simp only [ha, hb, hab, ↓reduceDIte, ↓reduceIte]
+
+private theorem byteOrZero_mk1 (x : UInt8) (i : Nat) :
+    byteOrZero (ByteArray.mk #[x]) i = if i = 0 then x else 0 := by
+  unfold byteOrZero
+  by_cases h0 : i = 0
+  · subst h0; rfl
+  · have hge : ¬ i < (ByteArray.mk #[x]).size := by
+      change ¬ i < 1; omega
+    simp [h0, hge]
+
+private theorem root_of_le_chunkSize (buf : ByteArray) (hle : buf.size ≤ chunkSize) :
+    root buf = hashLeaf buf 0 true := by
+  have h1 := rootSliceFast_eq buf 0 buf.size (by omega)
+  have hext : buf.extract 0 (0 + buf.size) = buf := by
+    apply ByteArray.ext; apply Array.ext
+    · change (buf.extract 0 (0 + buf.size)).size = buf.size; rw [ByteArray.size_extract]; omega
+    · intro i hi1 hi2
+      have h1' : i < (buf.extract 0 (0 + buf.size)).size := hi1
+      change (buf.extract 0 (0 + buf.size))[i]'h1' = buf[i]'hi2
+      rw [ByteArray.getElem_extract]; simp
+  rw [hext] at h1
+  rw [← h1]
+  unfold rootSliceFast
+  simp only [hle, ↓reduceIte, hashLeafSliceFast_eq, hext]
+
+theorem hashLeafAddrFast_eq (a : Address) :
+    hashLeafAddrFast a = root (ByteArray.mk #[0] ++ a.hash) := by
+  unfold hashLeafAddrFast
+  split
+  · next h64 =>
+    have hsz : a.hash.size = 64 := eq_of_beq h64
+    let buf := ByteArray.mk #[0] ++ a.hash
+    have hbufSz : buf.size = 65 := by
+      change (ByteArray.mk #[0] ++ a.hash).size = 65
+      rw [ByteArray.size_append]; change 1 + a.hash.size = 65; omega
+    rw [root_of_le_chunkSize buf (by rw [hbufSz]; decide)]
+    unfold hashLeaf hashWithSaltPersonal hashWithInit hashBlocksFrom
+    rw [hbufSz]
+    have hdiv : (65 - 1) / 128 = 0 := by decide
+    simp only [Nat.reduceEqDiff, ↓reduceIte, hdiv, chainBlocks, addCounter,
+      Nat.mul_zero, Nat.sub_zero, UInt64.zero_add]
+    have hNotLt : ¬ ((65 : Nat).toUInt64 < (0 : UInt64)) := by decide
+    simp only [hNotLt, ↓reduceIte]
+    have h65 : (65 : Nat).toUInt64 = (65 : UInt64) := rfl
+    rw [h65]
+    have hInit : (⟨h0Init512, iv1, iv2, iv3, iv4,
+        iv5 ^^^ ((65 : UInt64) ||| ((1 : UInt64) <<< 32)), h6Leaf, h7Leaf⟩ : Digest64) =
+        initState512 (leafSalt 0 (65 : Nat).toUInt32 true) DomainTag.ixB2mLeaf.personal := by
+      have h1 := leafInit_eq 0 (65 : Nat).toUInt32 true
+      simpa using h1
+    rw [← hInit]
+    have hStep := compressFast_eq
+      ⟨h0Init512, iv1, iv2, iv3, iv4,
+        iv5 ^^^ ((65 : UInt64) ||| ((1 : UInt64) <<< 32)), h6Leaf, h7Leaf⟩
+      (bytesBlock buf 0) 65 0 true
+    have hbBuf : ∀ i, byteOrZero buf i =
+        if i = 0 then 0 else if hlt : i - 1 < 64 then a.hash[i - 1]'(by omega) else 0 := by
+      intro i
+      change byteOrZero (ByteArray.mk #[0] ++ a.hash) i = _
+      rw [byteOrZero_append, byteOrZero_mk1]
+      change (if i < 1 then (if i = 0 then 0 else 0) else byteOrZero a.hash (i - 1)) = _
+      by_cases h0 : i = 0
+      · subst h0; simp
+      · have hge : ¬ i < 1 := by omega
+        simp only [h0, hge, ↓reduceIte]
+        unfold byteOrZero
+        by_cases hlt : i - 1 < 64
+        · have hlt' : i - 1 < a.hash.size := by omega
+          simp [hlt, hlt']
+        · have hlt' : ¬ i - 1 < a.hash.size := by omega
+          simp [hlt, hlt']
+    have hw0 : word64 buf 0 = word64SliceFull a.hash 0 (by omega) <<< 8 := by
+      unfold word64 word64SliceFull; simp only [hbBuf]
+      simpa using u64_shift1_from_bytes 0
+        (a.hash[0]'(by omega)) (a.hash[1]'(by omega)) (a.hash[2]'(by omega)) (a.hash[3]'(by omega))
+        (a.hash[4]'(by omega)) (a.hash[5]'(by omega)) (a.hash[6]'(by omega)) (a.hash[7]'(by omega))
+    have hwMid : ∀ (k : Nat) (hk : 1 ≤ k) (hk7 : k ≤ 7),
+        word64 buf (8 * k) =
+          (word64SliceFull a.hash (8 * (k - 1)) (by omega) >>> 56) |||
+            (word64SliceFull a.hash (8 * k) (by omega) <<< 8) := by
+      intro k hk hk7
+      unfold word64 word64SliceFull; simp only [hbBuf]
+      have hb0 := u64_last_byte
+        (a.hash[8 * (k - 1)]'(by omega)) (a.hash[8 * (k - 1) + 1]'(by omega))
+        (a.hash[8 * (k - 1) + 2]'(by omega)) (a.hash[8 * (k - 1) + 3]'(by omega))
+        (a.hash[8 * (k - 1) + 4]'(by omega)) (a.hash[8 * (k - 1) + 5]'(by omega))
+        (a.hash[8 * (k - 1) + 6]'(by omega)) (a.hash[8 * (k - 1) + 7]'(by omega))
+      have hsh := u64_shift1_from_bytes (a.hash[8 * (k - 1) + 7]'(by omega))
+        (a.hash[8 * k]'(by omega)) (a.hash[8 * k + 1]'(by omega))
+        (a.hash[8 * k + 2]'(by omega)) (a.hash[8 * k + 3]'(by omega))
+        (a.hash[8 * k + 4]'(by omega)) (a.hash[8 * k + 5]'(by omega))
+        (a.hash[8 * k + 6]'(by omega)) (a.hash[8 * k + 7]'(by omega))
+      have hne : 8 * k ≠ 0 ∧ 8 * k + 1 ≠ 0 ∧ 8 * k + 2 ≠ 0 ∧ 8 * k + 3 ≠ 0 ∧
+          8 * k + 4 ≠ 0 ∧ 8 * k + 5 ≠ 0 ∧ 8 * k + 6 ≠ 0 ∧ 8 * k + 7 ≠ 0 := by omega
+      have hlt : 8 * k - 1 < 64 ∧ 8 * k + 1 - 1 < 64 ∧ 8 * k + 2 - 1 < 64 ∧ 8 * k + 3 - 1 < 64 ∧
+          8 * k + 4 - 1 < 64 ∧ 8 * k + 5 - 1 < 64 ∧ 8 * k + 6 - 1 < 64 ∧ 8 * k + 7 - 1 < 64 := by omega
+      simp only [hne.1, hne.2.1, hne.2.2.1, hne.2.2.2.1, hne.2.2.2.2.1, hne.2.2.2.2.2.1,
+        hne.2.2.2.2.2.2.1, hne.2.2.2.2.2.2.2, hlt.1, hlt.2.1, hlt.2.2.1, hlt.2.2.2.1,
+        hlt.2.2.2.2.1, hlt.2.2.2.2.2.1, hlt.2.2.2.2.2.2.1, hlt.2.2.2.2.2.2.2,
+        ↓reduceIte, ↓reduceDIte]
+      have hidx : 8 * k - 1 = 8 * (k - 1) + 7 := by omega
+      simp only [hidx, Nat.add_sub_cancel, show 8 * k + 2 - 1 = 8 * k + 1 by omega,
+        show 8 * k + 3 - 1 = 8 * k + 2 by omega, show 8 * k + 4 - 1 = 8 * k + 3 by omega,
+        show 8 * k + 5 - 1 = 8 * k + 4 by omega, show 8 * k + 6 - 1 = 8 * k + 5 by omega,
+        show 8 * k + 7 - 1 = 8 * k + 6 by omega]
+      rw [hsh, ← hb0]
+    have hw8 : word64 buf 64 = word64SliceFull a.hash 56 (by omega) >>> 56 := by
+      unfold word64 word64SliceFull; simp only [hbBuf]
+      simpa using u64_last_byte
+        (a.hash[56]'(by omega)) (a.hash[57]'(by omega)) (a.hash[58]'(by omega)) (a.hash[59]'(by omega))
+        (a.hash[60]'(by omega)) (a.hash[61]'(by omega)) (a.hash[62]'(by omega)) (a.hash[63]'(by omega))
+    have hwZero : ∀ off, 72 ≤ off → word64 buf off = 0 := by
+      intro off hoff; unfold word64; simp only [hbBuf]
+      simp [show off ≠ 0 by omega, show ¬ (off - 1 < 64) by omega,
+        show ¬ (off < 64) by omega, show ¬ (off + 1 < 64) by omega,
+        show ¬ (off + 2 < 64) by omega, show ¬ (off + 3 < 64) by omega,
+        show ¬ (off + 4 < 64) by omega, show ¬ (off + 5 < 64) by omega,
+        show ¬ (off + 6 < 64) by omega]
+    have hBlock : bytesBlock buf 0 =
+        { m0 := word64SliceFull a.hash 0 (by omega) <<< 8,
+          m1 := (word64SliceFull a.hash 0 (by omega) >>> 56) ||| (word64SliceFull a.hash 8 (by omega) <<< 8),
+          m2 := (word64SliceFull a.hash 8 (by omega) >>> 56) ||| (word64SliceFull a.hash 16 (by omega) <<< 8),
+          m3 := (word64SliceFull a.hash 16 (by omega) >>> 56) ||| (word64SliceFull a.hash 24 (by omega) <<< 8),
+          m4 := (word64SliceFull a.hash 24 (by omega) >>> 56) ||| (word64SliceFull a.hash 32 (by omega) <<< 8),
+          m5 := (word64SliceFull a.hash 32 (by omega) >>> 56) ||| (word64SliceFull a.hash 40 (by omega) <<< 8),
+          m6 := (word64SliceFull a.hash 40 (by omega) >>> 56) ||| (word64SliceFull a.hash 48 (by omega) <<< 8),
+          m7 := (word64SliceFull a.hash 48 (by omega) >>> 56) ||| (word64SliceFull a.hash 56 (by omega) <<< 8),
+          m8 := word64SliceFull a.hash 56 (by omega) >>> 56,
+          m9 := 0, m10 := 0, m11 := 0, m12 := 0, m13 := 0, m14 := 0, m15 := 0 } := by
+      unfold bytesBlock
+      simp only [Nat.zero_add, hw0, hw8,
+        show word64 buf 8 = _ from hwMid 1 (by omega) (by omega),
+        show word64 buf 16 = _ from hwMid 2 (by omega) (by omega),
+        show word64 buf 24 = _ from hwMid 3 (by omega) (by omega),
+        show word64 buf 32 = _ from hwMid 4 (by omega) (by omega),
+        show word64 buf 40 = _ from hwMid 5 (by omega) (by omega),
+        show word64 buf 48 = _ from hwMid 6 (by omega) (by omega),
+        show word64 buf 56 = _ from hwMid 7 (by omega) (by omega),
+        hwZero 72 (by omega), hwZero 80 (by omega), hwZero 88 (by omega),
+        hwZero 96 (by omega), hwZero 104 (by omega), hwZero 112 (by omega), hwZero 120 (by omega)]
+    rw [hBlock] at hStep
+    dsimp only at hStep ⊢
+    exact hStep.trans (congrArg (fun blk => compress
+      ⟨h0Init512, iv1, iv2, iv3, iv4, iv5 ^^^ ((65 : UInt64) ||| ((1 : UInt64) <<< 32)), h6Leaf, h7Leaf⟩
+      blk 65 0 true) hBlock.symm)
+  · rw [rootSliceFast_eq]
+    congr 1
+    apply ByteArray.ext; apply Array.ext
+    · change ((ByteArray.mk #[0] ++ a.hash).extract 0 (0 + (ByteArray.mk #[0] ++ a.hash).size)).size =
+        (ByteArray.mk #[0] ++ a.hash).size
+      rw [ByteArray.size_extract]; omega
+    · intro i hi1 hi2
+      have h1 : i < ((ByteArray.mk #[0] ++ a.hash).extract 0 (0 + (ByteArray.mk #[0] ++ a.hash).size)).size := hi1
+      change ((ByteArray.mk #[0] ++ a.hash).extract 0 (0 + (ByteArray.mk #[0] ++ a.hash).size))[i]'h1 =
+        (ByteArray.mk #[0] ++ a.hash)[i]'hi2
+      rw [ByteArray.getElem_extract]; simp
+
+theorem hashNodeDigestFast_eq (l r : Digest64) :
+    hashNodeDigestFast l r = root (ByteArray.mk #[1] ++ digestToBytesFast l ++ digestToBytesFast r) := by
+  rw [digestToBytesFast_eq, digestToBytesFast_eq]
+  let buf := ByteArray.mk #[1] ++ l.toBytes ++ r.toBytes
+  have hbufSz : buf.size = 129 := by
+    change (ByteArray.mk #[1] ++ l.toBytes ++ r.toBytes).size = 129
+    rw [ByteArray.size_append, ByteArray.size_append, digest_toBytes_size, digest_toBytes_size]
+    rfl
+  rw [root_of_le_chunkSize buf (by rw [hbufSz]; decide)]
+  unfold hashLeaf hashWithSaltPersonal hashWithInit hashBlocksFrom
+  rw [hbufSz]
+  have hdiv : (129 - 1) / 128 = 1 := by decide
+  simp only [Nat.reduceEqDiff, ↓reduceIte, hdiv, chainBlocks, addCounter,
+    Nat.mul_zero, Nat.mul_one, UInt64.zero_add, show 129 - 128 = 1 by decide]
+  have hNotLt1 : ¬ ((128 : UInt64) < (0 : UInt64)) := by decide
+  have hNotLt2 : ¬ ((128 : UInt64) + (1 : Nat).toUInt64 < (128 : UInt64)) := by decide
+  simp only [hNotLt1, hNotLt2, ↓reduceIte]
+  have h129 : (128 : UInt64) + (1 : Nat).toUInt64 = (129 : UInt64) := by decide
+  rw [h129]
+  have hInit : (⟨h0Init512, iv1, iv2, iv3, iv4,
+      iv5 ^^^ ((129 : UInt64) ||| ((1 : UInt64) <<< 32)), h6Leaf, h7Leaf⟩ : Digest64) =
+      initState512 (leafSalt 0 (129 : Nat).toUInt32 true) DomainTag.ixB2mLeaf.personal := by
+    have h1 := leafInit_eq 0 (129 : Nat).toUInt32 true
+    simpa using h1
+  rw [← hInit]
+  have hbBuf : ∀ i, byteOrZero buf i =
+      if i = 0 then 1
+      else if i < 65 then byteOrZero l.toBytes (i - 1)
+      else byteOrZero r.toBytes (i - 65) := by
+    intro i
+    change byteOrZero (ByteArray.mk #[1] ++ l.toBytes ++ r.toBytes) i = _
+    rw [byteOrZero_append, ByteArray.size_append, digest_toBytes_size]
+    change (if i < 1 + 64 then byteOrZero (ByteArray.mk #[1] ++ l.toBytes) i
+      else byteOrZero r.toBytes (i - (1 + 64))) = _
+    by_cases h0 : i = 0
+    · subst h0
+      simp only [Nat.reduceAdd, Nat.reduceLT, ↓reduceIte]
+      rw [byteOrZero_append, byteOrZero_mk1]
+      rfl
+    · by_cases hl : i < 65
+      · simp only [h0, hl, Nat.reduceAdd, ↓reduceIte]
+        rw [byteOrZero_append]
+        change (if i < 1 then _ else byteOrZero l.toBytes (i - 1)) = _
+        have hge : ¬ i < 1 := by omega
+        simp only [hge, ↓reduceIte]
+      · simp only [h0, hl, Nat.reduceAdd, ↓reduceIte]
+  have hBlock0 : bytesBlock buf 0 =
+      { m0 := (1 : UInt64) ||| (l.w0 <<< 8),
+        m1 := (l.w0 >>> 56) ||| (l.w1 <<< 8),
+        m2 := (l.w1 >>> 56) ||| (l.w2 <<< 8),
+        m3 := (l.w2 >>> 56) ||| (l.w3 <<< 8),
+        m4 := (l.w3 >>> 56) ||| (l.w4 <<< 8),
+        m5 := (l.w4 >>> 56) ||| (l.w5 <<< 8),
+        m6 := (l.w5 >>> 56) ||| (l.w6 <<< 8),
+        m7 := (l.w6 >>> 56) ||| (l.w7 <<< 8),
+        m8 := (l.w7 >>> 56) ||| (r.w0 <<< 8),
+        m9 := (r.w0 >>> 56) ||| (r.w1 <<< 8),
+        m10 := (r.w1 >>> 56) ||| (r.w2 <<< 8),
+        m11 := (r.w2 >>> 56) ||| (r.w3 <<< 8),
+        m12 := (r.w3 >>> 56) ||| (r.w4 <<< 8),
+        m13 := (r.w4 >>> 56) ||| (r.w5 <<< 8),
+        m14 := (r.w5 >>> 56) ||| (r.w6 <<< 8),
+        m15 := (r.w6 >>> 56) ||| (r.w7 <<< 8) } := by
+    unfold bytesBlock word64
+    simp only [hbBuf, byteOrZero_digest_toBytes, Nat.zero_add, Nat.reduceAdd, Nat.reduceSub,
+      Nat.reduceMod, Nat.reduceLT, Nat.reduceEqDiff, ↓reduceIte]
+    simp only [u64_shift1_bytes]
+    simp only [u64_shr56_u8]
+    rfl
+  have hBlock1 : bytesBlock buf 128 =
+      { m0 := r.w7 >>> 56, m1 := 0, m2 := 0, m3 := 0, m4 := 0, m5 := 0, m6 := 0, m7 := 0,
+        m8 := 0, m9 := 0, m10 := 0, m11 := 0, m12 := 0, m13 := 0, m14 := 0, m15 := 0 } := by
+    unfold bytesBlock word64
+    simp only [hbBuf, byteOrZero_digest_toBytes, Nat.reduceAdd, Nat.reduceSub,
+      Nat.reduceMod, Nat.reduceLT, Nat.reduceEqDiff, ↓reduceIte, u64_shr56_u8]
+    have h0 : ((0 : UInt8).toUInt64) = 0 := rfl
+    have hsh : ∀ k : UInt64, ((0 : UInt64) <<< k) = 0 := fun k => by
+      apply UInt64.eq_of_toBitVec_eq; ext i hi; simp
+    simp only [h0, hsh, UInt64.or_zero]
+  unfold hashNodeDigestFast
+  have hK := compressFastK_eq
+    ⟨h0Init512, iv1, iv2, iv3, iv4, iv5 ^^^ ((129 : UInt64) ||| ((1 : UInt64) <<< 32)), h6Leaf, h7Leaf⟩
+    (bytesBlock buf 0) 128 0 false
+    (fun h0 h1 h2 h3 h4 h5 h6 h7 =>
+      compressFast h0 h1 h2 h3 h4 h5 h6 h7
+        (r.w7 >>> 56) 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 129 0 true)
+  rw [hBlock0] at hK
+  dsimp only at hK
+  rw [hK, ← hBlock0]
+  have hFinal := compressFast_eq
+    (compress ⟨h0Init512, iv1, iv2, iv3, iv4,
+      iv5 ^^^ ((129 : UInt64) ||| ((1 : UInt64) <<< 32)), h6Leaf, h7Leaf⟩
+      (bytesBlock buf 0) 128 0 false)
+    (bytesBlock buf 128) 129 0 true
+  rw [hBlock1] at hFinal
+  dsimp only at hFinal
+  rw [hFinal, ← hBlock1]
 
 end Ix.Address.B2M16Fast

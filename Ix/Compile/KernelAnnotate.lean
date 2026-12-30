@@ -170,7 +170,7 @@ def reindex (env : Ix.Kernel.Env .source) : FEnv .source := Id.run do
   for ci in env.consts do
     i := i - 1
     unless idx.contains ci.name do idx := idx.insert ci.name (i, ci)
-  return ⟨env, idx, n, none⟩
+  return ⟨env, idx, n, none, none, trivial⟩
 
 /-- One declaration through phase A of IxCK's fold; on a failure, the environment
 as it was. -/

@@ -162,7 +162,7 @@ private theorem iotaRecI_of_arityOk_false {mi : CheckMode} {r : CoreFnsI md}
         dsimp only at h ⊢
         rw [if_neg]
         rintro ⟨hlen, hlvl⟩
-        simp [iotaNumArgs, hlen, hlvl] at h
+        simp [iotaNumArgs, sameLen_eq, hlen, hlvl] at h
       | _ => rfl
   | _ => rfl
 

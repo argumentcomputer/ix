@@ -2,7 +2,6 @@ module
 
 public import Ix.Ixon
 public import Ix.KernelCheck.WholeFast
-public import Ix.RoleBinding.Compile
 public import Ix.Cli.CheckLeanTargets
 import Ix.KernelCheck.FastCanonical
 import all Init.Util
@@ -108,27 +107,6 @@ private def checkSpan (label : String) (bytes : ByteArray) (start endIdx : Nat)
     else none
   else
     none
-
-/-- Zero-allocation check for `runPut (Serialize.put addr; putTagN 0 0 len)` against
-`bytes[start..endIdx)`, falling back to `checkSpan` on any mismatch for exact errors. -/
-@[inline] private def checkAddrTag0Span (label : String) (bytes : ByteArray)
-    (start endIdx : Nat) (addr : Address) (len : UInt64) : Except String Unit :=
-  if addr.hash.size == 64 && Ixon.fragMatchesAt bytes start addr.hash then
-    match tag0MatchesAt bytes (start + 64) len with
-    | some nextIdx =>
-      if nextIdx == endIdx then pure ()
-      else
-        checkSpan label bytes start endIdx <| runPut do
-          Serialize.put addr
-          putTagN 0 0 len
-    | none =>
-      checkSpan label bytes start endIdx <| runPut do
-        Serialize.put addr
-        putTagN 0 0 len
-  else
-    checkSpan label bytes start endIdx <| runPut do
-      Serialize.put addr
-      putTagN 0 0 len
 
 /-- Direct zero-allocation TagN(f=0) reader matching `Ixon.getTagN 0` exactly. -/
 @[inline] private def readTag0Fast (bytes : ByteArray) (idx : Nat) : Except String (UInt64 × Nat) :=
@@ -355,6 +333,27 @@ private theorem usize_add_1_toNat {x n : USize} (hlt : x < n) : (x + 1).toNat = 
   if h : offU.toNat = off ∧ off + 64 ≤ backing.size ∧ backing.size ≤ USize.size then
     eqBackingAddr64U backing offU (by omega) h.2.2 addr
   else false
+
+/-- Zero-allocation check for `runPut (Serialize.put addr; putTagN 0 0 len)` against
+`bytes[start..endIdx)`, falling back to `checkSpan` on any mismatch for exact errors. -/
+@[inline] private def checkAddrTag0Span (label : String) (bytes : ByteArray)
+    (start endIdx : Nat) (addr : Address) (len : UInt64) : Except String Unit :=
+  if eqBackingAddr64 bytes start addr then
+    match tag0MatchesAt bytes (start + 64) len with
+    | some nextIdx =>
+      if nextIdx == endIdx then pure ()
+      else
+        checkSpan label bytes start endIdx <| runPut do
+          Serialize.put addr
+          putTagN 0 0 len
+    | none =>
+      checkSpan label bytes start endIdx <| runPut do
+        Serialize.put addr
+        putTagN 0 0 len
+  else
+    checkSpan label bytes start endIdx <| runPut do
+      Serialize.put addr
+      putTagN 0 0 len
 
 /-- Zero-allocation 8×`UInt64` equality check of `Digest64` against `addr.hash`. -/
 @[inline] private def eqDigestAddr64 (d : Cryptix.CertiBlake2b.Digest64) (addr : Address) : Bool :=
@@ -704,6 +703,306 @@ inductive ConstIssue where
   | artifact (message : String)
   deriving Inhabited
 
+/-- Proof-carrying literal-kind mask table in strictly ascending address order
+(1 byte per constant in `vcMap`), computed for free during fused
+`FastCanonical.deConstantFastFull` decoding. -/
+structure VerifiedLitMasks (limits : Limits)
+    (vcMap : Std.HashMap Address (VerifiedConst limits)) where
+  addrs : Array Address
+  masks : Array UInt8
+  hSz : masks.size = addrs.size
+  hSound : ∀ (i : Nat) (hi : i < masks.size) (vc : VerifiedConst limits),
+    vcMap[addrs[i]'(hSz ▸ hi)]? = some vc →
+    Ix.Kernel.Reader.literalKinds vc.const =
+      ((masks[i]'hi &&& 1) != 0, (masks[i]'hi &&& 2) != 0)
+
+def VerifiedLitMasks.empty (limits : Limits)
+    (vcMap : Std.HashMap Address (VerifiedConst limits)) : VerifiedLitMasks limits vcMap where
+  addrs := #[]
+  masks := #[]
+  hSz := rfl
+  hSound := fun _ hi => nomatch hi
+
+private def bytesLtLoopL (x y : @& ByteArray) (i n : Nat) : Bool :=
+  if i < n then
+    let xi := x[i]!
+    let yi := y[i]!
+    if xi < yi then true
+    else if yi < xi then false
+    else bytesLtLoopL x y (i + 1) n
+  else
+    x.size < y.size
+termination_by n - i
+
+@[inline] private def addrLtLocal (a b : @& Address) : Bool :=
+  bytesLtLoopL a.hash b.hash 0 (min a.hash.size b.hash.size)
+
+private theorem bytesLtLoopL_irrefl (x : ByteArray) :
+    ∀ (k i : Nat), x.size - i = k → bytesLtLoopL x x i x.size = false := by
+  intro k
+  induction k with
+  | zero =>
+    intro i hk
+    unfold bytesLtLoopL
+    have hge : ¬ i < x.size := by omega
+    simp [hge]
+  | succ k ih =>
+    intro i hk
+    unfold bytesLtLoopL
+    have hlt : i < x.size := by omega
+    simp only [hlt, ↓reduceIte, UInt8.lt_irrefl]
+    exact ih (i + 1) (by omega)
+
+private theorem addrLtLocal_irrefl (a : Address) : addrLtLocal a a = false := by
+  unfold addrLtLocal
+  rw [Nat.min_self]
+  exact bytesLtLoopL_irrefl a.hash a.hash.size 0 (by omega)
+
+private theorem bytesLtLoopL_trans (x y z : ByteArray) :
+    ∀ (k i : Nat), min x.size (min y.size z.size) - i = k →
+      i ≤ x.size → i ≤ y.size → i ≤ z.size →
+      bytesLtLoopL x y i (min x.size y.size) = true →
+      bytesLtLoopL y z i (min y.size z.size) = true →
+      bytesLtLoopL x z i (min x.size z.size) = true := by
+  intro k
+  induction k with
+  | zero =>
+    intro i hk hx hy hz hxy hyz
+    have hmin : min x.size (min y.size z.size) ≤ i := by omega
+    by_cases hix : i < x.size
+    · by_cases hiy : i < y.size
+      · have hiz : ¬ i < z.size := by omega
+        unfold bytesLtLoopL at hyz
+        have hnyz : ¬ i < min y.size z.size := by omega
+        simp only [hnyz, ↓reduceIte, decide_eq_true_eq] at hyz
+        omega
+      · unfold bytesLtLoopL at hxy
+        have hnxy : ¬ i < min x.size y.size := by omega
+        simp only [hnxy, ↓reduceIte, decide_eq_true_eq] at hxy
+        omega
+    · unfold bytesLtLoopL at hxy
+      have hnxy : ¬ i < min x.size y.size := by omega
+      simp only [hnxy, ↓reduceIte, decide_eq_true_eq] at hxy
+      have hiy : i < y.size := by omega
+      by_cases hiz : i < z.size
+      · unfold bytesLtLoopL
+        have hnxz : ¬ i < min x.size z.size := by omega
+        simp only [hnxz, ↓reduceIte, decide_eq_true_eq]; omega
+      · unfold bytesLtLoopL at hyz
+        have hnyz : ¬ i < min y.size z.size := by omega
+        simp only [hnyz, ↓reduceIte, decide_eq_true_eq] at hyz
+        omega
+  | succ k ih =>
+    intro i hk hx hy hz hxy hyz
+    have hltXY : i < min x.size y.size := by omega
+    have hltYZ : i < min y.size z.size := by omega
+    have hltXZ : i < min x.size z.size := by omega
+    unfold bytesLtLoopL at hxy hyz ⊢
+    simp only [hltXY, ↓reduceIte] at hxy
+    simp only [hltYZ, ↓reduceIte] at hyz
+    simp only [hltXZ, ↓reduceIte]
+    by_cases h1 : x[i]! < y[i]!
+    · by_cases h2 : y[i]! < z[i]!
+      · have h13 : x[i]! < z[i]! := UInt8.lt_trans h1 h2
+        simp only [h13, ↓reduceIte]
+      · simp only [h2, ↓reduceIte] at hyz
+        by_cases h2r : z[i]! < y[i]!
+        · simp only [h2r, ↓reduceIte] at hyz; cases hyz
+        · have heq : y[i]! = z[i]! := UInt8.le_antisymm (UInt8.not_lt.mp h2r) (UInt8.not_lt.mp h2)
+          rw [← heq]; simp only [h1, ↓reduceIte]
+    · simp only [h1, ↓reduceIte] at hxy
+      by_cases h1r : y[i]! < x[i]!
+      · simp only [h1r, ↓reduceIte] at hxy; cases hxy
+      · simp only [h1r, ↓reduceIte] at hxy
+        have heq1 : x[i]! = y[i]! := UInt8.le_antisymm (UInt8.not_lt.mp h1r) (UInt8.not_lt.mp h1)
+        by_cases h2 : y[i]! < z[i]!
+        · rw [heq1]; simp only [h2, ↓reduceIte]
+        · simp only [h2, ↓reduceIte] at hyz
+          by_cases h2r : z[i]! < y[i]!
+          · simp only [h2r, ↓reduceIte] at hyz; cases hyz
+          · simp only [h2r, ↓reduceIte] at hyz
+            have heq2 : y[i]! = z[i]! := UInt8.le_antisymm (UInt8.not_lt.mp h2r) (UInt8.not_lt.mp h2)
+            rw [heq1, ← heq2]
+            simp only [UInt8.lt_irrefl, ↓reduceIte]
+            exact ih (i + 1) (by omega) (by omega) (by omega) (by omega) hxy hyz
+
+private theorem addrLtLocal_trans {a b c : Address}
+    (hab : addrLtLocal a b = true) (hbc : addrLtLocal b c = true) :
+    addrLtLocal a c = true :=
+  bytesLtLoopL_trans a.hash b.hash c.hash
+    (min a.hash.size (min b.hash.size c.hash.size)) 0 (by omega)
+    (Nat.zero_le _) (Nat.zero_le _) (Nat.zero_le _) hab hbc
+
+private theorem addrLtLocal_ne {a b : Address} (h : addrLtLocal a b = true) : a ≠ b := by
+  intro heq; subst heq; rw [addrLtLocal_irrefl] at h; cases h
+
+private theorem admissionHash_eq_of_b2m16EqAddr (bytes : ByteArray) (expected : Address)
+    (h : Ix.Address.B2M16Fast.b2m16EqAddr bytes expected = true) :
+    expected = Address.admissionHash bytes := by
+  have h1 := (Ix.Address.B2M16Fast.b2m16EqAddr_eq_true bytes expected).mp h
+  have h2 : Address.admissionHash bytes = ⟨(Ix.Address.B2M16.root bytes).toBytes⟩ := by
+    rw [Address.admissionHash_eq, Address.b2m16Pure_eq_fast]
+    exact Ix.Address.B2M16Fast.b2m16PureFast_eq bytes
+  exact h1.trans h2.symm
+
+private theorem pair_litMask_roundtrip (p : Bool × Bool) :
+    p = ((((if p.1 then (1 : UInt8) else 0) ||| (if p.2 then 2 else 0)) &&& 1) != 0,
+         (((if p.1 then (1 : UInt8) else 0) ||| (if p.2 then 2 else 0)) &&& 2) != 0) := by
+  rcases p with ⟨a, b⟩; cases a <;> cases b <;> rfl
+
+private structure VcsAcc (limits : Limits) where
+  vcs : Array (VerifiedConst limits)
+  litMasks : Array UInt8
+  hSz : litMasks.size = vcs.size
+  hLit : ∀ (i : Nat) (hi : i < vcs.size),
+    Ix.Kernel.Reader.literalKinds (vcs[i]'hi).const =
+      ((litMasks[i]'(hSz ▸ hi) &&& 1) != 0, (litMasks[i]'(hSz ▸ hi) &&& 2) != 0)
+
+private def VcsAcc.empty (limits : Limits) (cap : Nat) : VcsAcc limits where
+  vcs := Array.emptyWithCapacity cap
+  litMasks := Array.emptyWithCapacity cap
+  hSz := by simp
+  hLit := fun _ hi => by simp at hi
+
+@[inline] private def VcsAcc.push {limits : Limits} (acc : VcsAcc limits)
+    (vc : VerifiedConst limits) (mask : UInt8)
+    (hMask : Ix.Kernel.Reader.literalKinds vc.const = ((mask &&& 1) != 0, (mask &&& 2) != 0)) :
+    VcsAcc limits where
+  vcs := acc.vcs.push vc
+  litMasks := acc.litMasks.push mask
+  hSz := by simp [acc.hSz]
+  hLit := fun i hi => by
+    by_cases hlt : i < acc.vcs.size
+    · simp only [Array.getElem_push_lt hlt, Array.getElem_push_lt (acc.hSz ▸ hlt)]
+      exact acc.hLit i hlt
+    · have heq : i = acc.vcs.size := by simp at hi; omega
+      subst heq
+      have h1 : (acc.litMasks.push mask)[acc.vcs.size]'(by simp [acc.hSz]) = mask := by
+        simp only [← acc.hSz, Array.getElem_push_eq]
+      simp only [Array.getElem_push_eq, h1]
+      exact hMask
+
+private structure VcBuildAcc (limits : Limits) where
+  vcMap : Std.HashMap Address (VerifiedConst limits)
+  addrs : Array Address
+  masks : Array UInt8
+  lastAddr : Option Address
+  hSz : masks.size = addrs.size
+  hAsc : ∀ (j : Nat) (hj : j < addrs.size),
+    match lastAddr with
+    | none => False
+    | some la => addrs[j]'hj = la ∨ addrLtLocal (addrs[j]'hj) la = true
+  hSound : ∀ (i : Nat) (hi : i < masks.size) (vc : VerifiedConst limits),
+    vcMap[addrs[i]'(hSz ▸ hi)]? = some vc →
+    Ix.Kernel.Reader.literalKinds vc.const =
+      ((masks[i]'hi &&& 1) != 0, (masks[i]'hi &&& 2) != 0)
+
+private def VcBuildAcc.empty (limits : Limits) (cap : Nat) : VcBuildAcc limits where
+  vcMap := Std.HashMap.emptyWithCapacity cap
+  addrs := Array.emptyWithCapacity cap
+  masks := Array.emptyWithCapacity cap
+  lastAddr := none
+  hSz := by simp
+  hAsc := fun _ hj => by simp at hj
+  hSound := fun _ hi => by simp at hi
+
+@[inline] private def VcBuildAcc.push {limits : Limits} (acc : VcBuildAcc limits)
+    (vc : VerifiedConst limits) (mask : UInt8)
+    (hMask : Ix.Kernel.Reader.literalKinds vc.const = ((mask &&& 1) != 0, (mask &&& 2) != 0)) :
+    VcBuildAcc limits :=
+  let m' := acc.vcMap.insert vc.addr vc
+  match hLast : acc.lastAddr with
+  | none =>
+    if hEmp : acc.addrs.size = 0 then
+      { vcMap := m'
+        addrs := acc.addrs.push vc.addr
+        masks := acc.masks.push mask
+        lastAddr := some vc.addr
+        hSz := by simp [acc.hSz]
+        hAsc := fun j hj => by
+          have hj0 : j = 0 := by simp [hEmp] at hj; omega
+          subst hj0
+          have h0 : (acc.addrs.push vc.addr)[0]'hj = vc.addr := by
+            simp only [← hEmp, Array.getElem_push_eq]
+          exact Or.inl h0
+        hSound := fun i hi vc' hget => by
+          have hi0 : i = 0 := by simp [acc.hSz, hEmp] at hi; omega
+          subst hi0
+          have ha0 : (acc.addrs.push vc.addr)[0]'(by simp [hEmp]) = vc.addr := by
+            simp only [← hEmp, Array.getElem_push_eq]
+          have hm0 : (acc.masks.push mask)[0]'hi = mask := by
+            have hme : acc.masks.size = 0 := by rw [acc.hSz, hEmp]
+            simp only [← hme, Array.getElem_push_eq]
+          rw [ha0] at hget
+          have hself : m'[vc.addr]? = some vc := Std.HashMap.getElem?_insert_self
+          rw [hself] at hget; cases hget; rw [hm0]; exact hMask }
+    else
+      { vcMap := m', addrs := #[], masks := #[], lastAddr := none, hSz := rfl
+        hAsc := fun _ hj => by simp at hj
+        hSound := fun _ hi => by simp at hi }
+  | some prev =>
+    if hlt : addrLtLocal prev vc.addr = true then
+      { vcMap := m'
+        addrs := acc.addrs.push vc.addr
+        masks := acc.masks.push mask
+        lastAddr := some vc.addr
+        hSz := by simp [acc.hSz]
+        hAsc := fun j hj => by
+          by_cases hltJ : j < acc.addrs.size
+          · rw [Array.getElem_push_lt hltJ]
+            have ha := acc.hAsc j hltJ; rw [hLast] at ha
+            rcases ha with heq | hltP
+            · exact Or.inr (heq ▸ hlt)
+            · exact Or.inr (addrLtLocal_trans hltP hlt)
+          · have hjeq : j = acc.addrs.size := by simp at hj; omega
+            subst hjeq; rw [Array.getElem_push_eq]; exact Or.inl rfl
+        hSound := fun i hi vc' hget => by
+          by_cases hltI : i < acc.masks.size
+          · have hltA : i < acc.addrs.size := acc.hSz ▸ hltI
+            simp only [Array.getElem_push_lt hltA] at hget
+            simp only [Array.getElem_push_lt hltI]
+            have ha := acc.hAsc i hltA; rw [hLast] at ha
+            have hltCur : addrLtLocal (acc.addrs[i]'hltA) vc.addr = true := by
+              rcases ha with heq | hltP
+              · exact heq ▸ hlt
+              · exact addrLtLocal_trans hltP hlt
+            have hne : vc.addr ≠ acc.addrs[i]'hltA := Ne.symm (addrLtLocal_ne hltCur)
+            have hneB : (vc.addr == acc.addrs[i]'hltA) = false := beq_false_of_ne hne
+            have hEqGet : m'[acc.addrs[i]'hltA]? = acc.vcMap[acc.addrs[i]'hltA]? := by
+              simp only [m', Std.HashMap.getElem?_insert, hneB, Bool.false_eq_true, ↓reduceIte]
+            rw [hEqGet] at hget
+            exact acc.hSound i hltI vc' hget
+          · have hieq : i = acc.masks.size := by simp at hi; omega
+            subst hieq
+            have haE : (acc.addrs.push vc.addr)[acc.masks.size]'(by simp [acc.hSz]) = vc.addr := by
+              simp only [acc.hSz, Array.getElem_push_eq]
+            rw [haE] at hget
+            have hself : m'[vc.addr]? = some vc := Std.HashMap.getElem?_insert_self
+            rw [hself] at hget; cases hget
+            rw [Array.getElem_push_eq]; exact hMask }
+    else
+      { vcMap := m', addrs := #[], masks := #[], lastAddr := none, hSz := rfl
+        hAsc := fun _ hj => by simp at hj
+        hSound := fun _ hi => by simp at hi }
+
+private def insertVcsAccLoop {limits : Limits} (va : VcsAcc limits) (i : Nat)
+    (acc : VcBuildAcc limits) : VcBuildAcc limits :=
+  if h : i < va.vcs.size then
+    insertVcsAccLoop va (i + 1) (acc.push (va.vcs[i]'h) (va.litMasks[i]'(va.hSz ▸ h)) (va.hLit i h))
+  else acc
+termination_by va.vcs.size - i
+
+private structure ConstChunkOut (limits : Limits) where
+  consts : Array (Address × LazyConstant)
+  skels : Array (Address × Ixon.Constant × (Bool × Bool) × Bool)
+  vcAcc : VcsAcc limits
+  hasTier : Bool
+  issue : Option ConstIssue
+
+private def buildVcAndLitMasks {limits : Limits} (chunks : Array (ConstChunkOut limits))
+    (cap : Nat) : VcBuildAcc limits :=
+  chunks.foldl (fun acc ch => insertVcsAccLoop ch.vcAcc 0 acc) (VcBuildAcc.empty limits cap)
+
 /-- Output of the fused Header + §1 + §2 + §3 single-pass load. -/
 structure FastPrefix (limits : Limits) where
   env : Ixon.Env
@@ -713,6 +1012,7 @@ structure FastPrefix (limits : Limits) where
   hasTier : Bool
   vcMap : Std.HashMap Address (VerifiedConst limits)
   vbMap : Std.HashMap Address VerifiedBlob
+  litMasks : VerifiedLitMasks limits vcMap
   constIssue : Option ConstIssue
   storedRoot : Address
   merkleTask : Task Address
@@ -737,13 +1037,6 @@ structure FastLoaded (limits : Limits) where
   vbMap : Std.HashMap Address VerifiedBlob
   constIssue : Option ConstIssue
 
-private structure ConstChunkOut (limits : Limits) where
-  consts : Array (Address × LazyConstant)
-  skels : Array (Address × Ixon.Constant × (Bool × Bool) × Bool)
-  vcs : Array (VerifiedConst limits)
-  hasTier : Bool
-  issue : Option ConstIssue
-
 private def verifyBlobRange (backing : ByteArray) (blobEntries : Array BlobEntrySpan)
     (bound : Bool) (lo hi : Nat) :
     Except String (Array (Address × ByteArray × Option VerifiedBlob)) := do
@@ -754,8 +1047,8 @@ private def verifyBlobRange (backing : ByteArray) (blobEntries : Array BlobEntry
     let bytes := backing.extract e.bodyStart e.eEnd
     let vb? : Option VerifiedBlob ←
       if bound then
-        if ha : Address.admissionHash bytes == e.addr then
-          pure (some { addr := e.addr, bytes, hAuth := (eq_of_beq ha).symm })
+        if ha : Ix.Address.B2M16Fast.b2m16EqAddr bytes e.addr then
+          pure (some { addr := e.addr, bytes, hAuth := admissionHash_eq_of_b2m16EqAddr bytes e.addr ha })
         else
           throw s!"Env.get: blob bytes hash mismatch for {reprStr (toString e.addr)}"
       else
@@ -781,7 +1074,7 @@ private def verifyConstRange (backing : ByteArray) (constEntries : Array ConstEn
   let mut consts : Array (Address × LazyConstant) := Array.emptyWithCapacity n
   let mut skels : Array (Address × Ixon.Constant × (Bool × Bool) × Bool) :=
     if buildStore then Array.emptyWithCapacity n else #[]
-  let mut vcs : Array (VerifiedConst limits) := if bound then Array.emptyWithCapacity n else #[]
+  let mut vcAcc : VcsAcc limits := if bound then VcsAcc.empty limits n else VcsAcc.empty limits 0
   let mut hasTier : Bool := false
   let mut issue : Option ConstIssue := none
   for i in [lo:hi] do
@@ -792,33 +1085,52 @@ private def verifyConstRange (backing : ByteArray) (constEntries : Array ConstEn
       if !Ixon.addrLt prev e.addr then
         throw "Env.get: §2 constants not in strictly ascending address order"
     if bound then
-      -- Single pure-Lean B2M16 hash check (reused by certified WholeFast!).
-      if ha : Address.admissionHash body == e.addr then
-        let hAuth : e.addr = Address.admissionHash body := (eq_of_beq ha).symm
+      -- Zero-allocation pure-Lean B2M16 hash check (reused by certified WholeFast!).
+      if ha : Ix.Address.B2M16Fast.b2m16EqAddr body e.addr then
+        let hAuth : e.addr = Address.admissionHash body :=
+          admissionHash_eq_of_b2m16EqAddr body e.addr ha
+        match Ix.KernelCheck.FastCanonical.deConstantFastFull limits body with
+        | .ok d =>
+          checkAddrTag0Span "§2 const" backing e.eStart e.bodyStart e.addr e.len
+          if issue.isNone && !levelsWithin (e.addr, d.const) then
+            issue := some (.artifact s!"artifact: limit: the record ({e.addr}) has a member with \
+{levelCount d.const.info} universe parameters; the strict admission reads at most \
+{maxRecordLevelParams}")
+          vcAcc := vcAcc.push {
+            addr := e.addr, raw := body, const := d.const
+            hAuth, hScan := d.hScan, hDec := d.hDec, hExp := d.hExp
+          } d.litMask d.hLitKinds
+          consts := consts.push (e.addr, LazyConstant.ofSlice body 0 body.size)
+          let isTier := isTierInfo d.const.info
+          if isTier then hasTier := true
+          if buildStore then
+            let lits := ((d.litMask &&& 1) != 0, (d.litMask &&& 2) != 0)
+            skels := skels.push (e.addr, Benchmarks.Kernel.CheckIxeStream.skeleton d.const, lits, isTier)
+        | .error _ =>
         if hsf : scanFails limits body == false then
           let hScan : scanFails limits body = false := eq_of_beq hsf
           if body.size ≤ limits.maxRecordBytes then
             match Ix.KernelCheck.FastCanonical.deConstantFast limits.maxRecordBytes limits.maxRecordUnivNodes body with
             | .ok ⟨constant, hd⟩ =>
               checkAddrTag0Span "§2 const" backing e.eStart e.bodyStart e.addr e.len
-              -- `FastCanonical.deConstantFast` proved `Canonical.deConstant ... = .ok constant`
-              -- in one zero-allocation pass (`Bounded.deConstant`, `WireCheck.validConstant`,
-              -- `serConstant constant = body`, `bindersCanonical`, and `modesCanonical`).
               if he : expandedFails limits constant == false then
                 let hExp : expandedFails limits constant = false := eq_of_beq he
                 if issue.isNone && !levelsWithin (e.addr, constant) then
                   issue := some (.artifact s!"artifact: limit: the record ({e.addr}) has a member with \
 {levelCount constant.info} universe parameters; the strict admission reads at most \
 {maxRecordLevelParams}")
-                vcs := vcs.push {
+                let lits := literalKinds constant
+                let lm : UInt8 := (if lits.1 then 1 else 0) ||| (if lits.2 then 2 else 0)
+                have hLm : literalKinds constant = ((lm &&& 1) != 0, (lm &&& 2) != 0) :=
+                  pair_litMask_roundtrip lits
+                vcAcc := vcAcc.push {
                   addr := e.addr, raw := body, const := constant
                   hAuth, hScan, hDec := hd, hExp
-                }
+                } lm hLm
                 consts := consts.push (e.addr, LazyConstant.ofSlice body 0 body.size)
                 let isTier := isTierInfo constant.info
                 if isTier then hasTier := true
                 if buildStore then
-                  let lits := literalKinds constant
                   skels := skels.push (e.addr, Benchmarks.Kernel.CheckIxeStream.skeleton constant, lits, isTier)
               else
                 if issue.isNone then issue := some (.declined .depth)
@@ -925,7 +1237,7 @@ the {e.eEnd - e.eStart}-byte span at offset {e.eStart}"
         if buildStore then
           let lits := literalKinds constant
           skels := skels.push (e.addr, Benchmarks.Kernel.CheckIxeStream.skeleton constant, lits, isTier)
-  return { consts, skels, vcs, hasTier, issue }
+  return { consts, skels, vcAcc, hasTier, issue }
 
 private structure HeaderSpans where
   env : Ixon.Env
@@ -1233,7 +1545,7 @@ private def parseHeaderAndPrefixIO (bytes : ByteArray) (limits : Limits)
   -- When `buildStore = false` (split mode), skip building the 104k-entry
   -- `store` / `litFlags` tables on the critical path; background `prepTask`
   -- builds `store` directly from already-persistent `vcMap`.
-  let (blobs, vbMap, consts, store, litFlags, hasTier, vcMap, constIssue) ←
+  let (blobs, vbMap, consts, store, litFlags, hasTier, vcBuilt, constIssue) ←
     if maxTasks == 1 then do
       let mut blobs : Std.HashMap Address ByteArray := Std.HashMap.emptyWithCapacity blobEntries.size
       let mut vbMap : Std.HashMap Address VerifiedBlob :=
@@ -1244,8 +1556,6 @@ private def parseHeaderAndPrefixIO (bytes : ByteArray) (limits : Limits)
           if let some vb := vb? then vbMap := vbMap.insert addr vb
       let mut consts : Std.HashMap Address LazyConstant := Std.HashMap.emptyWithCapacity constEntries.size
       let mut store : RecordStore := if buildStore then Std.HashMap.emptyWithCapacity constEntries.size else {}
-      let mut vcMap : Std.HashMap Address (VerifiedConst limits) :=
-        if hs.bound then Std.HashMap.emptyWithCapacity constEntries.size else {}
       let mut litFlags : Array (Address × Bool × Bool) := #[]
       let mut hasTier := false
       let mut constIssue : Option ConstIssue := none
@@ -1257,8 +1567,10 @@ private def parseHeaderAndPrefixIO (bytes : ByteArray) (limits : Limits)
           for (addr, skel, (nat, str), _) in chunk.skels do
             if nat || str then litFlags := litFlags.push (addr, nat, str)
             store := store.insert addr skel
-        for vc in chunk.vcs do vcMap := vcMap.insert vc.addr vc
-      pure (blobs, vbMap, consts, store, litFlags, hasTier, vcMap, constIssue)
+      let vcBuilt : VcBuildAcc limits :=
+        if hs.bound then buildVcAndLitMasks constChunks constEntries.size
+        else VcBuildAcc.empty limits 0
+      pure (blobs, vbMap, consts, store, litFlags, hasTier, vcBuilt, constIssue)
     else do
       let (blobChunks, constChunks) ←
         if doPersist then do
@@ -1284,15 +1596,13 @@ private def parseHeaderAndPrefixIO (bytes : ByteArray) (limits : Limits)
         for chunk in constChunks do
           for (addr, lc) in chunk.consts do consts := consts.insert addr lc
         if doPersist then unsafe Runtime.markPersistent consts else pure consts
-      let (vcMap, store, litFlags, hasTier, constIssue) ←
+      let (vcBuilt, store, litFlags, hasTier, constIssue) ←
         if buildStore then do
           let tVc ← IO.asTask (prio := .default) do
-            let mut vcMap : Std.HashMap Address (VerifiedConst limits) :=
-              if hs.bound then Std.HashMap.emptyWithCapacity constEntries.size else {}
-            if hs.bound then
-              for chunk in constChunks do
-                for vc in chunk.vcs do vcMap := vcMap.insert vc.addr vc
-            if doPersist then unsafe Runtime.markPersistent vcMap else pure vcMap
+            let acc :=
+              if hs.bound then buildVcAndLitMasks constChunks constEntries.size
+              else VcBuildAcc.empty limits 0
+            if doPersist then unsafe Runtime.markPersistent acc else pure acc
           let mut store : RecordStore := Std.HashMap.emptyWithCapacity constEntries.size
           let mut litFlags : Array (Address × Bool × Bool) := #[]
           let mut hasTier := false
@@ -1306,27 +1616,27 @@ private def parseHeaderAndPrefixIO (bytes : ByteArray) (limits : Limits)
           let (storeP, litFlagsP) ← if doPersist then do
               pure (← unsafe Runtime.markPersistent store, ← unsafe Runtime.markPersistent litFlags)
             else pure (store, litFlags)
-          let vcMap ← IO.ofExcept (← IO.wait tVc)
-          pure (vcMap, storeP, litFlagsP, hasTier, constIssue)
+          let vcBuilt ← IO.ofExcept (← IO.wait tVc)
+          pure (vcBuilt, storeP, litFlagsP, hasTier, constIssue)
         else do
-          let mut vcMap : Std.HashMap Address (VerifiedConst limits) :=
-            if hs.bound then Std.HashMap.emptyWithCapacity constEntries.size else {}
           let mut hasTier := false
           let mut constIssue : Option ConstIssue := none
           for chunk in constChunks do
             if constIssue.isNone then constIssue := chunk.issue
             if chunk.hasTier then hasTier := true
-            if hs.bound then
-              for vc in chunk.vcs do vcMap := vcMap.insert vc.addr vc
-          let vcMapP ← if doPersist then unsafe Runtime.markPersistent vcMap else pure vcMap
-          pure (vcMapP, ({} : RecordStore), #[], hasTier, constIssue)
+          let vcBuilt :=
+            if hs.bound then buildVcAndLitMasks constChunks constEntries.size
+            else VcBuildAcc.empty limits 0
+          let vcBuiltP ← if doPersist then unsafe Runtime.markPersistent vcBuilt else pure vcBuilt
+          pure (vcBuiltP, ({} : RecordStore), #[], hasTier, constIssue)
       let blobs ← IO.ofExcept (← IO.wait tBlobs)
       let vbMap ← IO.ofExcept (← IO.wait tVb)
       let consts ← IO.ofExcept (← IO.wait tConsts)
-      pure (blobs, vbMap, consts, store, litFlags, hasTier, vcMap, constIssue)
+      pure (blobs, vbMap, consts, store, litFlags, hasTier, vcBuilt, constIssue)
   let tMaps ← IO.monoMsNow
 
-  let mut env := { hs.env with blobs, consts }
+  let hsEnv ← if doPersist then unsafe Runtime.markPersistent hs.env else pure hs.env
+  let mut env := { hsEnv with blobs, consts }
 
   if let some m := hs.main then
     if !env.consts.contains m then
@@ -1335,10 +1645,13 @@ private def parseHeaderAndPrefixIO (bytes : ByteArray) (limits : Limits)
   let (anonHints, s4Start) ← match s3Res with
     | .error e => return .error e
     | .ok p => pure p
+  let anonHints ← if doPersist then unsafe Runtime.markPersistent anonHints else pure anonHints
   env := { env with anonHints }
+  let litMasks : VerifiedLitMasks limits vcBuilt.vcMap :=
+    { addrs := vcBuilt.addrs, masks := vcBuilt.masks, hSz := vcBuilt.hSz, hSound := vcBuilt.hSound }
   if phaseLog then
     IO.eprintln s!"[fast-load]   prefix detail: scan={tScan - t0}ms markSpans={tMark0 - tScan}ms parDecode={tJoin - tMark0}ms maps={tMaps - tJoin}ms"
-  return .ok { env, constOrder, store, litFlags, hasTier, vcMap, vbMap, constIssue,
+  return .ok { env, constOrder, store, litFlags, hasTier, vcMap := vcBuilt.vcMap, vbMap, litMasks, constIssue,
                storedRoot := hs.storedRoot, merkleTask, backing, s4Start }
 
 private def checkIdxVecLoop (bytes : ByteArray) (cur eEndU : USize)
@@ -2781,6 +3094,7 @@ structure FastLoadedSplit (limits : Limits) where
   backing : ByteArray
   preSorted : PreSortedEnv env
   metaTask : Task (Except IO.Error (Except String (FastMeta × Nat)))
+  litMasks : VerifiedLitMasks limits vcMap := VerifiedLitMasks.empty limits vcMap
 
 def loadVerifiedSplit (bytes : ByteArray) (limits : Limits)
     (workers : Nat) (persistTables : Bool) (phaseLog : Bool := false) :
@@ -2811,13 +3125,12 @@ def loadVerifiedSplit (bytes : ByteArray) (limits : Limits)
         let _ := preSorted0.blobsTask.get
         return .error e
       | .ok (comms, circuitMeta) _ =>
-        let env' : Ixon.Env := { pre.env with comms }
         let tP0 ← IO.monoMsNow
-        let bytes ← if persistTables && workers > 1 then do
-            let b ← unsafe Runtime.markPersistent pre.backing
-            let _ ← unsafe Runtime.markPersistent env'
-            pure b
-          else pure pre.backing
+        let comms ← if persistTables && workers > 1 then
+            unsafe Runtime.markPersistent comms
+          else pure comms
+        let env' : Ixon.Env := { pre.env with comms }
+        let bytes := pre.backing
         let tP1 ← IO.monoMsNow
         -- `env' = { pre.env with comms }`, so `env'.consts = pre.env.consts` and
         -- `env'.blobs = pre.env.blobs` definitionally!
@@ -2840,6 +3153,7 @@ def loadVerifiedSplit (bytes : ByteArray) (limits : Limits)
           env := env', circuitMeta, hasTier := pre.hasTier
           vcMap := pre.vcMap, vbMap := pre.vbMap
           constIssue := pre.constIssue, backing := bytes, preSorted, metaTask
+          litMasks := pre.litMasks
         }
 
 end Ix.KernelCheck.FastLoad
