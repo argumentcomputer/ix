@@ -293,10 +293,57 @@ theorem flat_usize_toNat_sub_one {x : USize} (h : x ≠ 0) :
 theorem flat_cap16_lt_usize : 16 < USize.size := by
   cases System.Platform.numBits_eq <;> simp [USize.size, *]
 
+theorem flat_cap32_lt_usize : 32 < USize.size := by
+  cases System.Platform.numBits_eq <;> simp [USize.size, *]
+
+theorem flat_usize_add_one_toNat {i n : USize} (h : i < n) :
+    (i + 1).toNat = i.toNat + 1 := by
+  have hlt := USize.lt_iff_toNat_lt.mp h
+  have hsz := USize.toNat_lt_size n
+  rw [USize.toNat_add, USize.toNat_one]
+  exact Nat.mod_eq_of_lt (by rw [← USize.size]; omega)
+
+/-- Allocate a fresh RC=1 zeroed scalar slot array of length `cap` and write 3 entries
+in place. Being `@[noinline]` with runtime indices/values prevents Lean's `ExtractClosed`
+from lifting `Array.replicate` to a persistent `lean_obj_once` closed term (eliminating
+`lean_copy_array` on every `.two → .table` promotion). -/
+@[noinline] def mkZeroSlotsWith3 (cap : Nat)
+    (s0 : USize) (hs0 : s0.toNat < cap) (v0 : Nat)
+    (s1 : USize) (hs1 : s1.toNat < cap) (v1 : Nat)
+    (s2 : USize) (hs2 : s2.toNat < cap) (v2 : Nat) :
+    { a : Array Nat // a.size = cap ∧
+      ∀ (j : Nat) (hj : j < a.size), a[j]'hj ≠ 0 →
+        a[j]'hj = v2 ∨ a[j]'hj = v1 ∨ a[j]'hj = v0 } :=
+  let slots0 := Array.replicate cap (0 : Nat)
+  let slots1 := slots0.uset s0 v0 (by simp [slots0, hs0])
+  let slots2 := slots1.uset s1 v1 (by simp [slots1, slots0, hs1])
+  let slots3 := slots2.uset s2 v2 (by simp [slots2, slots1, slots0, hs2])
+  ⟨slots3, by simp [slots3, slots2, slots1, slots0], fun j hj hnz => by
+    by_cases h2 : s2.toNat = j
+    · subst h2; exact Or.inl (by simp [slots3])
+    · have hj2 : j < slots2.size := by simpa [slots3] using hj
+      have hv2 : slots3[j]'hj = slots2[j]'hj2 := by
+        simp [slots3, Array.getElem_set, h2]
+      rw [hv2] at hnz ⊢
+      by_cases h1 : s1.toNat = j
+      · subst h1; exact Or.inr (Or.inl (by simp [slots2]))
+      · have hj1 : j < slots1.size := by simpa [slots2] using hj2
+        have hv1 : slots2[j]'hj2 = slots1[j]'hj1 := by
+          simp [slots2, Array.getElem_set, h1]
+        rw [hv1] at hnz ⊢
+        by_cases h0 : s0.toNat = j
+        · subst h0; exact Or.inr (Or.inr (by simp [slots1]))
+        · have hj0 : j < slots0.size := by simpa [slots1] using hj1
+          have hv0 : slots1[j]'hj1 = slots0[j]'hj0 := by
+            simp [slots1, Array.getElem_set, h0]
+          rw [hv0] at hnz
+          simp only [slots0, Array.getElem_replicate] at hnz
+          exact absurd rfl hnz⟩
+
 theorem flat_maxIdx_lt_usize : 16777216 < USize.size := by
   cases System.Platform.numBits_eq <;> simp [USize.size, *]
 
-private theorem flat_mask_add_one_toNat {cap : Nat} (hpow : ∃ k, cap = 2 ^ k)
+theorem flat_mask_add_one_toNat {cap : Nat} (hpow : ∃ k, cap = 2 ^ k)
     (hlt : cap < USize.size) {mask : USize} (hmask : mask = (cap - 1).toUSize) :
     (mask + 1).toNat = cap := by
   obtain ⟨k, rfl⟩ := hpow
@@ -343,11 +390,11 @@ private theorem flat_usize_add_one_sub_one {idx : USize} (h : idx.toNat < 167772
   rw [flat_usize_toNat_sub_one hne, USize.toNat_add, USize.toNat_one, Nat.mod_eq_of_lt hlt]
   omega
 
-/-- Build a 3-element dense array backed by an exclusive capacity-8 buffer
-(`@[noinline]` prevents CSE from sharing a single `Array.emptyWithCapacity 8`
+/-- Build a 3-element dense array backed by an exclusive capacity-16 buffer
+(`@[noinline]` prevents CSE from sharing a single `Array.emptyWithCapacity 16`
 between `keys` and `vals` during `.two → .table` promotion). -/
 @[noinline] def mkFlatArr3 {α : Type} (a b c : α) : Array α :=
-  (((Array.emptyWithCapacity 8).push a).push b).push c
+  (((Array.emptyWithCapacity 16).push a).push b).push c
 
 private theorem mkFlatArr3_size {α : Type} (a b c : α) :
     (mkFlatArr3 a b c).size = 3 := by
@@ -392,31 +439,35 @@ private theorem exprEqPtrFast_iff (a b : Expr md) :
     exprEqPtrFast a b = true ↔ a = b := by
   cases md <;> exact exprEqDataSlow_iff a b
 
-/-- Pointer-first `Expr` equality reusing caller's preloaded `bData = b.data`,
-eliminating the redundant second 8-way `Expr` tag switch on `b` inside hot
-hash-table probing loops (`probeExprTable`, `probeExprIdx`, `findExprSlot`,
-`probeDefeqTable`, `probeDefeqGet`, `findDefeqSlot`). -/
+/-- Outlined data+structural fallback for `exprEqWithData`: keeps hot hash-table
+probing loops (`probeExprTable`, `probeExprIdx`, `FlatExprMap.insert`, `probeDefeqTable`,
+`FlatDefeqMap.insert`) compact in L1i cache while keeping pointer hits 1-instruction inline. -/
+@[noinline, specialize md] def exprEqWithDataSlow (a b : @& Expr md) (bData : UInt64)
+    (_hb : bData = b.data) : Bool :=
+  if a.data == bData then @decide (a = b) (Expr.beqDec a b) else false
+
+private theorem exprEqWithDataSlow_iff (a b : Expr md) (bData : UInt64) (hb : bData = b.data) :
+    exprEqWithDataSlow a b bData hb = true ↔ a = b := by
+  unfold exprEqWithDataSlow
+  by_cases h : a = b
+  · subst h; simp [hb]
+  · simp [h]
+
+/-- Pointer-first `Expr` equality reusing caller's preloaded `bData = b.data`:
+1-instruction pointer hit inline, outlined `exprEqWithDataSlow` on pointer mismatch. -/
 @[inline, specialize md] def exprEqWithData (a b : @& Expr md) (bData : UInt64)
     (hb : bData = b.data) : Bool :=
   match md with
-  | .anon => withPtrEq a b (fun _ => if a.data == bData then @decide (a = b) (Expr.beqDec a b) else false)
-      (fun h => by subst h; simp [hb])
-  | .meta => withPtrEq a b (fun _ => if a.data == bData then @decide (a = b) (Expr.beqDec a b) else false)
-      (fun h => by subst h; simp [hb])
-  | .source => withPtrEq a b (fun _ => if a.data == bData then @decide (a = b) (Expr.beqDec a b) else false)
-      (fun h => by subst h; simp [hb])
+  | .anon => withPtrEq a b (fun _ => exprEqWithDataSlow a b bData hb)
+      (fun h => by subst h; exact (exprEqWithDataSlow_iff a a bData hb).mpr rfl)
+  | .meta => withPtrEq a b (fun _ => exprEqWithDataSlow a b bData hb)
+      (fun h => by subst h; exact (exprEqWithDataSlow_iff a a bData hb).mpr rfl)
+  | .source => withPtrEq a b (fun _ => exprEqWithDataSlow a b bData hb)
+      (fun h => by subst h; exact (exprEqWithDataSlow_iff a a bData hb).mpr rfl)
 
 private theorem exprEqWithData_iff (a b : Expr md) (bData : UInt64) (hb : bData = b.data) :
     exprEqWithData a b bData hb = true ↔ a = b := by
-  cases md <;>
-    show (if a.data == bData then @decide (a = b) (Expr.beqDec a b) else false) = true ↔ a = b <;>
-    by_cases h : a = b
-  · subst h; simp [hb]
-  · simp [h]
-  · subst h; simp [hb]
-  · simp [h]
-  · subst h; simp [hb]
-  · simp [h]
+  cases md <;> exact exprEqWithDataSlow_iff a b bData hb
 
 /-- Match `k` against a 2-entry inline `FlatExprMap` without `Option` allocation:
 returns `1` if `k1 = k`, `2` if `k2 = k`, `0` otherwise. Loads `k.data` once. -/
@@ -563,17 +614,22 @@ decreasing_by
   have hpos : 0 < fuel.toNat := Nat.pos_of_ne_zero (fun hz => hf (USize.toNat_inj.mp hz))
   omega
 
-/-- Shared slot-only rehash loop for both `FlatExprMap` (`shift := 24`) and
-`FlatDefeqMap` (`shift := 25`). Never touches or copies `keys`/`vals`/`keysA`/`keysB`. -/
-def rehashSlotsLoop (shift : UInt64) (oldSlots : @& Array Nat)
+/-- Shared unboxed-`USize` slot-only rehash loop for both `FlatExprMap` (`shift := 24`)
+and `FlatDefeqMap` (`shift := 25`): never touches `keys`/`vals`/`keysA`/`keysB`, checks
+probe-0 inline before `findEmptySlotNat`, and bounds-checks `pos ≤ newMask` in registers. -/
+def rehashSlotsLoop (shift : UInt64) (oldSlots : @& Array Nat) (oldCap : USize)
+    (holdCap : oldCap.toNat = oldSlots.size)
     (newCap : Nat) (hpow : ∃ k, newCap = 2 ^ k) (hlt : newCap < USize.size)
     (newMask : USize) (hmask : newMask = (newCap - 1).toUSize)
-    (idx : Nat) (dst : Array Nat) (hdst : dst.size = newCap) :
+    (idx : USize) (dst : Array Nat) (hdst : dst.size = newCap) :
     { a : Array Nat // a.size = newCap } :=
-  if hi : idx < oldSlots.size then
-    let raw := oldSlots[idx]'hi
+  if hi : idx < oldCap then
+    have hltO : idx.toNat < oldSlots.size := by
+      have := USize.lt_iff_toNat_lt.mp hi; omega
+    have hinc : (idx + 1).toNat = idx.toNat + 1 := flat_usize_add_one_toNat hi
+    let raw := oldSlots.uget idx hltO
     if raw = 0 then
-      rehashSlotsLoop shift oldSlots newCap hpow hlt newMask hmask (idx + 1) dst hdst
+      rehashSlotsLoop shift oldSlots oldCap holdCap newCap hpow hlt newMask hmask (idx + 1) dst hdst
     else
       let tag := raw.toUInt64 >>> shift
       let slot := tag.toUSize &&& newMask
@@ -582,55 +638,85 @@ def rehashSlotsLoop (shift : UInt64) (oldSlots : @& Array Nat)
       have hmaskD : newMask = (dst.size - 1).toUSize := by rw [hdst]; exact hmask
       have hslot : slot.toNat < dst.size := by
         dsimp only [slot]; rw [hmaskD]; exact flat_usize_land_mask_lt hpowD hltD _
-      let pos := findEmptySlotNat dst hpowD hltD newMask hmaskD slot hslot (newMask + 1)
-      if hpos : pos.toNat < dst.size then
-        let dst' := dst.uset pos raw hpos
-        rehashSlotsLoop shift oldSlots newCap hpow hlt newMask hmask (idx + 1) dst'
+      if dst.uget slot hslot = 0 then
+        let dst' := dst.uset slot raw hslot
+        rehashSlotsLoop shift oldSlots oldCap holdCap newCap hpow hlt newMask hmask (idx + 1) dst'
           (by simp [dst', hdst])
       else
-        rehashSlotsLoop shift oldSlots newCap hpow hlt newMask hmask (idx + 1) dst hdst
+        let next := (slot + 1) &&& newMask
+        have hnext : next.toNat < dst.size := by
+          dsimp only [next]; rw [hmaskD]; exact flat_usize_land_mask_lt hpowD hltD _
+        let pos := findEmptySlotNat dst hpowD hltD newMask hmaskD next hnext newMask
+        if hpos : pos ≤ newMask then
+          have hposLt : pos.toNat < dst.size := by
+            have hle := USize.le_iff_toNat_le.mp hpos
+            obtain ⟨k, hk⟩ := hpow
+            have h2pos := Nat.two_pow_pos k
+            have hm : newMask.toNat = newCap - 1 := by
+              rw [hmask, USize.toNat_ofNat', Nat.mod_eq_of_lt (Nat.lt_of_le_of_lt (Nat.sub_le _ _) hlt)]
+            omega
+          let dst' := dst.uset pos raw hposLt
+          rehashSlotsLoop shift oldSlots oldCap holdCap newCap hpow hlt newMask hmask (idx + 1) dst'
+            (by simp [dst', hdst])
+        else
+          rehashSlotsLoop shift oldSlots oldCap holdCap newCap hpow hlt newMask hmask (idx + 1) dst hdst
   else
     ⟨dst, hdst⟩
-termination_by oldSlots.size - idx
+termination_by oldCap.toNat - idx.toNat
+decreasing_by
+  all_goals (have := USize.lt_iff_toNat_lt.mp hi; omega)
 
 def rehashSlotsMemP (oldSlots : Array Nat) {newCap : Nat}
     (res : { a : Array Nat // a.size = newCap }) : Prop :=
   ∀ (j : Nat) (hj : j < res.1.size), res.1[j]'hj ≠ 0 →
     ∃ (j₀ : Nat) (hj₀ : j₀ < oldSlots.size), oldSlots[j₀]'hj₀ = res.1[j]'hj
 
-theorem rehashSlotsLoop_mem (shift : UInt64) (oldSlots : Array Nat)
+theorem rehashSlotsLoop_mem (shift : UInt64) (oldSlots : Array Nat) (oldCap : USize)
+    (holdCap : oldCap.toNat = oldSlots.size)
     (newCap : Nat) (hpow : ∃ k, newCap = 2 ^ k) (hlt : newCap < USize.size)
     (newMask : USize) (hmask : newMask = (newCap - 1).toUSize)
-    (idx : Nat) (dst : Array Nat) (hdst : dst.size = newCap)
+    (idx : USize) (dst : Array Nat) (hdst : dst.size = newCap)
     (hprev : rehashSlotsMemP oldSlots ⟨dst, hdst⟩) :
     rehashSlotsMemP oldSlots
-      (rehashSlotsLoop shift oldSlots newCap hpow hlt newMask hmask idx dst hdst) := by
+      (rehashSlotsLoop shift oldSlots oldCap holdCap newCap hpow hlt newMask hmask idx dst hdst) := by
   unfold rehashSlotsLoop
-  by_cases hi : idx < oldSlots.size
-  · rw [dite_eq_left hi]; dsimp only
-    by_cases hz : oldSlots[idx]'hi = 0
+  by_cases hi : idx < oldCap
+  · have hltO : idx.toNat < oldSlots.size := by
+      have := USize.lt_iff_toNat_lt.mp hi; omega
+    have hinc : (idx + 1).toNat = idx.toNat + 1 := flat_usize_add_one_toNat hi
+    rw [dite_eq_left hi]; dsimp only
+    by_cases hz : oldSlots.uget idx hltO = 0
     · rw [ite_eq_left hz]
-      exact rehashSlotsLoop_mem shift oldSlots newCap hpow hlt newMask hmask (idx + 1) dst hdst hprev
+      exact rehashSlotsLoop_mem shift oldSlots oldCap holdCap newCap hpow hlt newMask hmask (idx + 1) dst hdst hprev
     · rw [ite_eq_right hz]
       split
-      · rename_i hpos
-        refine rehashSlotsLoop_mem shift oldSlots newCap hpow hlt newMask hmask (idx + 1) _ _ ?_
+      · refine rehashSlotsLoop_mem shift oldSlots oldCap holdCap newCap hpow hlt newMask hmask (idx + 1) _ _ ?_
         intro j hj hnz
-        rcases uset_nat_cases dst _ hpos (oldSlots[idx]'hi) j hj with ⟨_, hval⟩ | ⟨hj0, hval⟩
-        · exact ⟨idx, hi, hval.symm⟩
+        rcases uset_nat_cases dst _ _ (oldSlots.uget idx hltO) j hj with ⟨_, hval⟩ | ⟨hj0, hval⟩
+        · exact ⟨idx.toNat, hltO, by simpa [Array.uget] using hval.symm⟩
         · rw [hval] at hnz ⊢
           exact hprev j hj0 hnz
-      · exact rehashSlotsLoop_mem shift oldSlots newCap hpow hlt newMask hmask (idx + 1) dst hdst hprev
+      · split
+        · refine rehashSlotsLoop_mem shift oldSlots oldCap holdCap newCap hpow hlt newMask hmask (idx + 1) _ _ ?_
+          intro j hj hnz
+          rcases uset_nat_cases dst _ _ (oldSlots.uget idx hltO) j hj with ⟨_, hval⟩ | ⟨hj0, hval⟩
+          · exact ⟨idx.toNat, hltO, by simpa [Array.uget] using hval.symm⟩
+          · rw [hval] at hnz ⊢
+            exact hprev j hj0 hnz
+        · exact rehashSlotsLoop_mem shift oldSlots oldCap holdCap newCap hpow hlt newMask hmask (idx + 1) dst hdst hprev
   · rw [dite_eq_right hi]; exact hprev
-termination_by oldSlots.size - idx
+termination_by oldCap.toNat - idx.toNat
+decreasing_by
+  all_goals (have := USize.lt_iff_toNat_lt.mp hi; omega)
 
-theorem rehashSlotsLoop_preserves_idx (shift : UInt64) (oldSlots : Array Nat)
+theorem rehashSlotsLoop_preserves_idx (shift : UInt64) (oldSlots : Array Nat) (oldCap : USize)
+    (holdCap : oldCap.toNat = oldSlots.size)
     (newCap : Nat) (hpow : ∃ k, newCap = 2 ^ k) (hlt : newCap < USize.size)
     (newMask : USize) (hmask : newMask = (newCap - 1).toUSize)
     {n : Nat}
     (hIdx : ∀ (j : Nat) (hj : j < oldSlots.size), oldSlots[j]'hj ≠ 0 →
       (unpackSlotIdx (oldSlots[j]'hj)).toNat < n) :
-    let res := rehashSlotsLoop shift oldSlots newCap hpow hlt newMask hmask 0
+    let res := rehashSlotsLoop shift oldSlots oldCap holdCap newCap hpow hlt newMask hmask 0
       (Array.replicate newCap 0) Array.size_replicate
     ∀ (j : Nat) (hj : j < res.1.size), res.1[j]'hj ≠ 0 →
       (unpackSlotIdx (res.1[j]'hj)).toNat < n := by
@@ -638,7 +724,7 @@ theorem rehashSlotsLoop_preserves_idx (shift : UInt64) (oldSlots : Array Nat)
   have hinit : rehashSlotsMemP oldSlots ⟨Array.replicate newCap 0, Array.size_replicate⟩ := by
     intro i hi hiz; simp only [Array.getElem_replicate] at hiz; exact absurd rfl hiz
   obtain ⟨j₀, hj₀, heq⟩ :=
-    rehashSlotsLoop_mem shift oldSlots newCap hpow hlt newMask hmask 0
+    rehashSlotsLoop_mem shift oldSlots oldCap holdCap newCap hpow hlt newMask hmask 0
       (Array.replicate newCap 0) Array.size_replicate hinit j hj hnz
   rw [← heq]
   exact hIdx j₀ hj₀ (heq ▸ hnz)
@@ -866,55 +952,47 @@ instance : GetElem? (FlatExprMap md) (Expr md) (Expr md) (fun _ _ => True) where
   | .table slots keys _ mask hSz =>
     (probeExprTable slots keys hSz.2.2.2.2.1 hSz.2.2.2.2.2 hSz.2.1 hSz.2.2.1 mask hSz.2.2.2.1 k).1 != 0
 
-/-- Promote a 2-entry `FlatExprMap` + new distinct `(k, v)` to a 16-slot `.table`
-with `Array.emptyWithCapacity 8` for `keys`/`vals` and direct 3-slot placement. -/
-@[specialize md] def promoteTwo (k1 v1 k2 v2 k v : Expr md) (kData : UInt64) : FlatExprMap md :=
+/-- Promote a 2-entry `FlatExprMap` + new distinct `(k, v)` to a 32-slot `.table`
+with fresh RC=1 `slots` (`mkZeroSlotsWith3`, zero closed-term copy) and `mkFlatArr3`
+(capacity 16) for `keys`/`vals`, eliminating the 16→32 rehash on medium caches. -/
+@[noinline, specialize md] def promoteTwo (k1 v1 k2 v2 k v : Expr md) (kData : UInt64) : FlatExprMap md :=
   let t1 := flatExprTag k1
   let t2 := flatExprTag k2
   let t3 := flatExprTagOfData kData
-  have hpow16 : ∃ n, 16 = 2 ^ n := ⟨4, by decide⟩
-  let s0 : USize := t1.toUSize &&& (15 : USize)
-  have hs0 : s0.toNat < 16 := flat_usize_land_mask_lt hpow16 flat_cap16_lt_usize _
-  let s1Raw : USize := t2.toUSize &&& (15 : USize)
-  let s1 : USize := if s1Raw == s0 then (s1Raw + 1) &&& (15 : USize) else s1Raw
-  have hs1 : s1.toNat < 16 := by
+  have hpow32 : ∃ n, 32 = 2 ^ n := ⟨5, by decide⟩
+  let s0 : USize := t1.toUSize &&& (31 : USize)
+  have hs0 : s0.toNat < 32 := flat_usize_land_mask_lt hpow32 flat_cap32_lt_usize _
+  let s1Raw : USize := t2.toUSize &&& (31 : USize)
+  let s1 : USize := if s1Raw == s0 then (s1Raw + 1) &&& (31 : USize) else s1Raw
+  have hs1 : s1.toNat < 32 := by
     dsimp only [s1]
-    split <;> exact flat_usize_land_mask_lt hpow16 flat_cap16_lt_usize _
-  let s2Raw : USize := t3.toUSize &&& (15 : USize)
-  let s2a : USize := if s2Raw == s0 || s2Raw == s1 then (s2Raw + 1) &&& (15 : USize) else s2Raw
-  let s2 : USize := if s2a == s0 || s2a == s1 then (s2a + 1) &&& (15 : USize) else s2a
-  have hs2a : s2a.toNat < 16 := by
+    split <;> exact flat_usize_land_mask_lt hpow32 flat_cap32_lt_usize _
+  let s2Raw : USize := t3.toUSize &&& (31 : USize)
+  let s2a : USize := if s2Raw == s0 || s2Raw == s1 then (s2Raw + 1) &&& (31 : USize) else s2Raw
+  let s2 : USize := if s2a == s0 || s2a == s1 then (s2a + 1) &&& (31 : USize) else s2a
+  have hs2a : s2a.toNat < 32 := by
     dsimp only [s2a]
-    split <;> exact flat_usize_land_mask_lt hpow16 flat_cap16_lt_usize _
-  have hs2 : s2.toNat < 16 := by
+    split <;> exact flat_usize_land_mask_lt hpow32 flat_cap32_lt_usize _
+  have hs2 : s2.toNat < 32 := by
     dsimp only [s2]
     split
-    · exact flat_usize_land_mask_lt hpow16 flat_cap16_lt_usize _
+    · exact flat_usize_land_mask_lt hpow32 flat_cap32_lt_usize _
     · exact hs2a
-  let slots0 := Array.replicate 16 (0 : Nat)
-  let slots1 := slots0.uset s0 (packExprSlot t1 0) (by simp [slots0, hs0])
-  let slots2 := slots1.uset s1 (packExprSlot t2 1) (by simp [slots1, slots0, hs1])
-  let slots3 := slots2.uset s2 (packExprSlot t3 2) (by simp [slots2, slots1, slots0, hs2])
+  let ⟨slots3, hsz3, hmem3⟩ := mkZeroSlotsWith3 32
+    s0 hs0 (packExprSlot t1 0) s1 hs1 (packExprSlot t2 1) s2 hs2 (packExprSlot t3 2)
   let ks := mkFlatArr3 k1 k2 k
   let vs := mkFlatArr3 v1 v2 v
-  .table slots3 ks vs 15
+  .table slots3 ks vs 31
     ⟨by simp [ks, vs, mkFlatArr3_size],
-     ⟨4, by simp [slots3, slots2, slots1, slots0]⟩,
-     by simp [slots3, slots2, slots1, slots0, flat_cap16_lt_usize],
-     by simp [slots3, slots2, slots1, slots0]; rfl,
+     ⟨5, by simp [hsz3]⟩,
+     by simp [hsz3, flat_cap32_lt_usize],
+     by simp [hsz3]; rfl,
      by simp [ks, mkFlatArr3_size],
      fun j hj hnz => by
-       rcases uset_nat_cases slots2 s2 _ (packExprSlot t3 2) j hj with ⟨_, hv2⟩ | ⟨hj2, hv2⟩
+       rcases hmem3 j hj hnz with hv2 | hv1 | hv0
        · rw [hv2, unpackSlotIdx_packExpr t3 (by decide)]; simp [ks, mkFlatArr3_size]
-       · rw [hv2] at hnz ⊢
-         rcases uset_nat_cases slots1 s1 _ (packExprSlot t2 1) j hj2 with ⟨_, hv1⟩ | ⟨hj1, hv1⟩
-         · rw [hv1, unpackSlotIdx_packExpr t2 (by decide)]; simp [ks, mkFlatArr3_size]
-         · rw [hv1] at hnz ⊢
-           rcases uset_nat_cases slots0 s0 _ (packExprSlot t1 0) j hj1 with ⟨_, hv0⟩ | ⟨hj0, hv0⟩
-           · rw [hv0, unpackSlotIdx_packExpr t1 (by decide)]; simp [ks, mkFlatArr3_size]
-           · rw [hv0] at hnz
-             simp only [slots0, Array.getElem_replicate] at hnz
-             exact absurd rfl hnz⟩
+       · rw [hv1, unpackSlotIdx_packExpr t2 (by decide)]; simp [ks, mkFlatArr3_size]
+       · rw [hv0, unpackSlotIdx_packExpr t1 (by decide)]; simp [ks, mkFlatArr3_size]⟩
 
 /-- Shared non-empty slot-insert helper for `FlatExprMap.insert`. -/
 @[inline, specialize md] def insertIntoSlots
@@ -967,10 +1045,34 @@ with `Array.emptyWithCapacity 8` for `keys`/`vals` and direct 3-slot placement. 
   else
     .table slots ks vs mask ⟨hkv, hpow, hlt, hmask, hCap, hIdx⟩
 
+/-- Outlined cold growth path of `FlatExprMap.insert`: doubles scalar `slots` in place
+without touching `keys`/`vals`, keeping the hot `insert` path compact in L1i cache. -/
+@[noinline, specialize md] def growAndInsert
+    (slots : Array Nat) (ks vs : Array (Expr md)) (mask : USize)
+    (hSz : FlatExprTableInv slots ks vs mask)
+    (hgrow : slots.size * 2 < USize.size)
+    (k v : Expr md) (kData : UInt64) (hkData : kData = k.data) (tag : UInt64) : FlatExprMap md :=
+  let newCap := slots.size * 2
+  have hpow2 : ∃ n, newCap = 2 ^ n := by
+    obtain ⟨n, hn⟩ := hSz.2.1
+    exact ⟨n + 1, by dsimp only [newCap]; rw [hn, Nat.pow_succ]⟩
+  let oldCap := mask + 1
+  have holdCap : oldCap.toNat = slots.size :=
+    flat_mask_add_one_toNat hSz.2.1 hSz.2.2.1 hSz.2.2.2.1
+  let newMask := (newCap - 1).toUSize
+  let rehashed := rehashSlotsLoop 24 slots oldCap holdCap newCap hpow2 hgrow newMask rfl 0
+    (Array.replicate newCap 0) Array.size_replicate
+  have hIdxN : ∀ (j : Nat) (hj : j < rehashed.1.size), rehashed.1[j]'hj ≠ 0 →
+      (unpackSlotIdx (rehashed.1[j]'hj)).toNat < ks.size :=
+    rehashSlotsLoop_preserves_idx 24 slots oldCap holdCap newCap hpow2 hgrow newMask rfl hSz.2.2.2.2.2
+  insertIntoSlots rehashed.1 ks vs newMask hSz.1
+    (rehashed.2.symm ▸ hpow2) (rehashed.2.symm ▸ hgrow)
+    (by rw [rehashed.2]) hSz.2.2.2.2.1 hIdxN k v kData hkData tag
+
 /-- In-place insert into `FlatExprMap`: keeps 1- and 2-entry maps inline with zero
-array allocation, promotes `.two → .table` with `Array.emptyWithCapacity 8`, grows
-`slots` 2× at 50% load without touching `keys`/`vals`, and updates `vals` in place
-on key overwrite. -/
+array allocation, promotes `.two → .table` with 32 slots and `Array.emptyWithCapacity 16`,
+grows `slots` 2× via `@[noinline] growAndInsert` at 50% load without touching `keys`/`vals`,
+and updates `vals` in place on key overwrite. -/
 @[specialize md] def insert (m : FlatExprMap md) (k v : Expr md) : FlatExprMap md :=
   match m with
   | .empty => .one k v
@@ -986,19 +1088,7 @@ on key overwrite. -/
     let kData := k.data
     let tag := flatExprTagOfData kData
     if hgrow : 2 * (ks.size + 1) ≥ slots.size ∧ slots.size * 2 < USize.size then
-      let newCap := slots.size * 2
-      have hpow2 : ∃ n, newCap = 2 ^ n := by
-        obtain ⟨n, hn⟩ := hSz.2.1
-        exact ⟨n + 1, by dsimp only [newCap]; rw [hn, Nat.pow_succ]⟩
-      let newMask := (newCap - 1).toUSize
-      let rehashed := rehashSlotsLoop 24 slots newCap hpow2 hgrow.2 newMask rfl 0
-        (Array.replicate newCap 0) Array.size_replicate
-      have hIdxN : ∀ (j : Nat) (hj : j < rehashed.1.size), rehashed.1[j]'hj ≠ 0 →
-          (unpackSlotIdx (rehashed.1[j]'hj)).toNat < ks.size :=
-        rehashSlotsLoop_preserves_idx 24 slots newCap hpow2 hgrow.2 newMask rfl hSz.2.2.2.2.2
-      insertIntoSlots rehashed.1 ks vs newMask hSz.1
-        (rehashed.2.symm ▸ hpow2) (rehashed.2.symm ▸ hgrow.2)
-        (by rw [rehashed.2]) hSz.2.2.2.2.1 hIdxN k v kData rfl tag
+      growAndInsert slots ks vs mask hSz hgrow.2 k v kData rfl tag
     else
       insertIntoSlots slots ks vs mask hSz.1 hSz.2.1 hSz.2.2.1 hSz.2.2.2.1
         hSz.2.2.2.2.1 hSz.2.2.2.2.2 k v kData rfl tag
@@ -1143,6 +1233,7 @@ theorem mem_insert {m : FlatExprMap md} {k v x y : Expr md}
     unfold insert at h; dsimp only at h
     by_cases hgrow : 2 * (ks.size + 1) ≥ slots.size ∧ slots.size * 2 < USize.size
     · rw [dite_eq_left hgrow] at h
+      unfold growAndInsert at h
       exact insertIntoSlots_mem _ ks vs _ hSz.1 _ _ _ hSz.2.2.2.2.1 _ k.data rfl (flatExprTagOfData k.data) h
     · rw [dite_eq_right hgrow] at h
       exact insertIntoSlots_mem slots ks vs mask hSz.1 hSz.2.1 hSz.2.2.1 hSz.2.2.2.1
@@ -1481,56 +1572,48 @@ instance : GetElem? (FlatDefeqMap md) (Expr md × Expr md) Bool (fun _ _ => True
   getElem m p _ := (m.get? p).getD false
   getElem? m p := m.get? p
 
-/-- Promote a 2-entry `FlatDefeqMap` + new distinct `(a, b, v)` to a 16-slot `.table`
-with `Array.emptyWithCapacity 8` for `keysA`/`keysB` and direct 3-slot placement. -/
-@[specialize md] def promoteTwo (a1 b1 : Expr md) (v1 : Bool)
+/-- Promote a 2-entry `FlatDefeqMap` + new distinct `(a, b, v)` to a 32-slot `.table`
+with fresh RC=1 `slots` (`mkZeroSlotsWith3`, zero closed-term copy) and `mkFlatArr3`
+(capacity 16) for `keysA`/`keysB`, eliminating the 16→32 rehash on medium caches. -/
+@[noinline, specialize md] def promoteTwo (a1 b1 : Expr md) (v1 : Bool)
     (a2 b2 : Expr md) (v2 : Bool) (a b : Expr md) (v : Bool)
     (aData bData : UInt64) : FlatDefeqMap md :=
   let t1 := flatDefeqTag a1 b1
   let t2 := flatDefeqTag a2 b2
   let t3 := flatDefeqTagOfData aData bData
-  have hpow16 : ∃ n, 16 = 2 ^ n := ⟨4, by decide⟩
-  let s0 : USize := t1.toUSize &&& (15 : USize)
-  have hs0 : s0.toNat < 16 := flat_usize_land_mask_lt hpow16 flat_cap16_lt_usize _
-  let s1Raw : USize := t2.toUSize &&& (15 : USize)
-  let s1 : USize := if s1Raw == s0 then (s1Raw + 1) &&& (15 : USize) else s1Raw
-  have hs1 : s1.toNat < 16 := by
+  have hpow32 : ∃ n, 32 = 2 ^ n := ⟨5, by decide⟩
+  let s0 : USize := t1.toUSize &&& (31 : USize)
+  have hs0 : s0.toNat < 32 := flat_usize_land_mask_lt hpow32 flat_cap32_lt_usize _
+  let s1Raw : USize := t2.toUSize &&& (31 : USize)
+  let s1 : USize := if s1Raw == s0 then (s1Raw + 1) &&& (31 : USize) else s1Raw
+  have hs1 : s1.toNat < 32 := by
     dsimp only [s1]
-    split <;> exact flat_usize_land_mask_lt hpow16 flat_cap16_lt_usize _
-  let s2Raw : USize := t3.toUSize &&& (15 : USize)
-  let s2a : USize := if s2Raw == s0 || s2Raw == s1 then (s2Raw + 1) &&& (15 : USize) else s2Raw
-  let s2 : USize := if s2a == s0 || s2a == s1 then (s2a + 1) &&& (15 : USize) else s2a
-  have hs2a : s2a.toNat < 16 := by
+    split <;> exact flat_usize_land_mask_lt hpow32 flat_cap32_lt_usize _
+  let s2Raw : USize := t3.toUSize &&& (31 : USize)
+  let s2a : USize := if s2Raw == s0 || s2Raw == s1 then (s2Raw + 1) &&& (31 : USize) else s2Raw
+  let s2 : USize := if s2a == s0 || s2a == s1 then (s2a + 1) &&& (31 : USize) else s2a
+  have hs2a : s2a.toNat < 32 := by
     dsimp only [s2a]
-    split <;> exact flat_usize_land_mask_lt hpow16 flat_cap16_lt_usize _
-  have hs2 : s2.toNat < 16 := by
+    split <;> exact flat_usize_land_mask_lt hpow32 flat_cap32_lt_usize _
+  have hs2 : s2.toNat < 32 := by
     dsimp only [s2]
     split
-    · exact flat_usize_land_mask_lt hpow16 flat_cap16_lt_usize _
+    · exact flat_usize_land_mask_lt hpow32 flat_cap32_lt_usize _
     · exact hs2a
-  let slots0 := Array.replicate 16 (0 : Nat)
-  let slots1 := slots0.uset s0 (packDefeqSlot t1 v1 0) (by simp [slots0, hs0])
-  let slots2 := slots1.uset s1 (packDefeqSlot t2 v2 1) (by simp [slots1, slots0, hs1])
-  let slots3 := slots2.uset s2 (packDefeqSlot t3 v 2) (by simp [slots2, slots1, slots0, hs2])
+  let ⟨slots3, hsz3, hmem3⟩ := mkZeroSlotsWith3 32
+    s0 hs0 (packDefeqSlot t1 v1 0) s1 hs1 (packDefeqSlot t2 v2 1) s2 hs2 (packDefeqSlot t3 v 2)
   let ka := mkFlatArr3 a1 a2 a
   let kb := mkFlatArr3 b1 b2 b
-  .table slots3 ka kb 15
+  .table slots3 ka kb 31
     ⟨by simp [ka, kb, mkFlatArr3_size],
-     ⟨4, by simp [slots3, slots2, slots1, slots0]⟩,
-     by simp [slots3, slots2, slots1, slots0, flat_cap16_lt_usize],
-     by simp [slots3, slots2, slots1, slots0]; rfl,
+     ⟨5, by simp [hsz3]⟩,
+     by simp [hsz3, flat_cap32_lt_usize],
+     by simp [hsz3]; rfl,
      fun j hj hnz => by
-       rcases uset_nat_cases slots2 s2 _ (packDefeqSlot t3 v 2) j hj with ⟨_, hv2⟩ | ⟨hj2, hv2⟩
+       rcases hmem3 j hj hnz with hv2 | hv1 | hv0
        · rw [hv2, unpackSlotIdx_packDefeq t3 v (by decide)]; simp [ka, mkFlatArr3_size]
-       · rw [hv2] at hnz ⊢
-         rcases uset_nat_cases slots1 s1 _ (packDefeqSlot t2 v2 1) j hj2 with ⟨_, hv1⟩ | ⟨hj1, hv1⟩
-         · rw [hv1, unpackSlotIdx_packDefeq t2 v2 (by decide)]; simp [ka, mkFlatArr3_size]
-         · rw [hv1] at hnz ⊢
-           rcases uset_nat_cases slots0 s0 _ (packDefeqSlot t1 v1 0) j hj1 with ⟨_, hv0⟩ | ⟨hj0, hv0⟩
-           · rw [hv0, unpackSlotIdx_packDefeq t1 v1 (by decide)]; simp [ka, mkFlatArr3_size]
-           · rw [hv0] at hnz
-             simp only [slots0, Array.getElem_replicate] at hnz
-             exact absurd rfl hnz⟩
+       · rw [hv1, unpackSlotIdx_packDefeq t2 v2 (by decide)]; simp [ka, mkFlatArr3_size]
+       · rw [hv0, unpackSlotIdx_packDefeq t1 v1 (by decide)]; simp [ka, mkFlatArr3_size]⟩
 
 /-- Shared non-empty slot-insert helper for `FlatDefeqMap.insert`. -/
 @[inline, specialize md] def insertIntoSlots
@@ -1603,9 +1686,35 @@ with `Array.emptyWithCapacity 8` for `keysA`/`keysB` and direct 3-slot placement
   else
     .table slots ka kb mask ⟨hkb, hpow, hlt, hmask, hIdx⟩
 
+/-- Outlined cold growth path of `FlatDefeqMap.insert`: doubles scalar `slots` in place
+without touching `keysA`/`keysB`, keeping the hot `insert` path compact in L1i cache. -/
+@[noinline, specialize md] def growAndInsert
+    (slots : Array Nat) (ka kb : Array (Expr md)) (mask : USize)
+    (hSz : FlatDefeqTableInv slots ka kb mask)
+    (hgrow : slots.size * 2 < USize.size)
+    (a b : Expr md) (v : Bool)
+    (aData bData : UInt64) (haData : aData = a.data) (hbData : bData = b.data)
+    (tag : UInt64) : FlatDefeqMap md :=
+  let newCap := slots.size * 2
+  have hpow2 : ∃ n, newCap = 2 ^ n := by
+    obtain ⟨n, hn⟩ := hSz.2.1
+    exact ⟨n + 1, by dsimp only [newCap]; rw [hn, Nat.pow_succ]⟩
+  let oldCap := mask + 1
+  have holdCap : oldCap.toNat = slots.size :=
+    flat_mask_add_one_toNat hSz.2.1 hSz.2.2.1 hSz.2.2.2.1
+  let newMask := (newCap - 1).toUSize
+  let rehashed := rehashSlotsLoop 25 slots oldCap holdCap newCap hpow2 hgrow newMask rfl 0
+    (Array.replicate newCap 0) Array.size_replicate
+  have hIdxN : ∀ (j : Nat) (hj : j < rehashed.1.size), rehashed.1[j]'hj ≠ 0 →
+      (unpackSlotIdx (rehashed.1[j]'hj)).toNat < ka.size :=
+    rehashSlotsLoop_preserves_idx 25 slots oldCap holdCap newCap hpow2 hgrow newMask rfl hSz.2.2.2.2
+  insertIntoSlots rehashed.1 ka kb newMask hSz.1
+    (rehashed.2.symm ▸ hpow2) (rehashed.2.symm ▸ hgrow)
+    (by rw [rehashed.2]) hIdxN a b v aData bData haData hbData tag
+
 /-- In-place insert into `FlatDefeqMap` taking `a b` directly (zero `Prod` alloc,
-zero array alloc on 1/2-entry maps, `Array.emptyWithCapacity 8` on promotion,
-slot-only rehash, in-place bit-24 update on overwrite). -/
+zero array alloc on 1/2-entry maps, 32 slots + `Array.emptyWithCapacity 16` on promotion,
+slot-only rehash via `@[noinline] growAndInsert`, in-place bit-24 update on overwrite). -/
 @[specialize md] def insert (m : FlatDefeqMap md) (a b : Expr md) (v : Bool) : FlatDefeqMap md :=
   match m with
   | .empty => .one a b v
@@ -1625,19 +1734,7 @@ slot-only rehash, in-place bit-24 update on overwrite). -/
     let bData := b.data
     let tag := flatDefeqTagOfData aData bData
     if hgrow : 2 * (ka.size + 1) ≥ slots.size ∧ slots.size * 2 < USize.size then
-      let newCap := slots.size * 2
-      have hpow2 : ∃ n, newCap = 2 ^ n := by
-        obtain ⟨n, hn⟩ := hSz.2.1
-        exact ⟨n + 1, by dsimp only [newCap]; rw [hn, Nat.pow_succ]⟩
-      let newMask := (newCap - 1).toUSize
-      let rehashed := rehashSlotsLoop 25 slots newCap hpow2 hgrow.2 newMask rfl 0
-        (Array.replicate newCap 0) Array.size_replicate
-      have hIdxN : ∀ (j : Nat) (hj : j < rehashed.1.size), rehashed.1[j]'hj ≠ 0 →
-          (unpackSlotIdx (rehashed.1[j]'hj)).toNat < ka.size :=
-        rehashSlotsLoop_preserves_idx 25 slots newCap hpow2 hgrow.2 newMask rfl hSz.2.2.2.2
-      insertIntoSlots rehashed.1 ka kb newMask hSz.1
-        (rehashed.2.symm ▸ hpow2) (rehashed.2.symm ▸ hgrow.2)
-        (by rw [rehashed.2]) hIdxN a b v aData bData rfl rfl tag
+      growAndInsert slots ka kb mask hSz hgrow.2 a b v aData bData rfl rfl tag
     else
       insertIntoSlots slots ka kb mask hSz.1 hSz.2.1 hSz.2.2.1 hSz.2.2.2.1
         hSz.2.2.2.2 a b v aData bData rfl rfl tag
@@ -1888,12 +1985,15 @@ theorem mem_insert {m : FlatDefeqMap md} {a b x y : Expr md} {v r : Bool}
     unfold insert at h; dsimp only at h
     by_cases hgrow : 2 * (ka.size + 1) ≥ slots.size ∧ slots.size * 2 < USize.size
     · rw [dite_eq_left hgrow] at h
+      unfold growAndInsert at h
       have hpow2 : ∃ n, slots.size * 2 = 2 ^ n := by
         obtain ⟨n, hn⟩ := hSz.2.1; exact ⟨n + 1, by rw [hn, Nat.pow_succ]⟩
+      have holdCap : (mask + 1).toNat = slots.size :=
+        flat_mask_add_one_toNat hSz.2.1 hSz.2.2.1 hSz.2.2.2.1
       have hinit : rehashSlotsMemP slots
           ⟨Array.replicate (slots.size * 2) 0, Array.size_replicate⟩ := by
         intro i hi hiz; simp only [Array.getElem_replicate] at hiz; exact absurd rfl hiz
-      have hreh := rehashSlotsLoop_mem 25 slots (slots.size * 2) hpow2 hgrow.2
+      have hreh := rehashSlotsLoop_mem 25 slots (mask + 1) holdCap (slots.size * 2) hpow2 hgrow.2
         (slots.size * 2 - 1).toUSize rfl 0 (Array.replicate (slots.size * 2) 0)
         Array.size_replicate hinit
       rcases insertIntoSlots_mem _ ka kb _ hSz.1 _ _ _ _ a.data b.data rfl rfl (flatDefeqTagOfData a.data b.data) h with

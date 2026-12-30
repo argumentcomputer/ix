@@ -1096,7 +1096,7 @@ def prepareRecordsFor (artifact : Ixon.Env) (limits : Ix.Kernel.Admission.Limits
     | some order => order
   unless order.size == rawRecords.size do throw (.coverage "record order does not cover the artifact")
   let (ordered,decoded) ← materializeOrder artifact store order
-  let hints := Hints.ofStore store artifact.anonHints
+  let hints := Hints.ofRecords constants.toArray artifact.anonHints
   return { prepared := { binding, table, pre, records := ordered, blobs, hints }
            constants := decoded }
 
@@ -1139,7 +1139,7 @@ def prepareRecordsForPar (artifact : Ixon.Env) (limits : Ix.Kernel.Admission.Lim
     | some order => order
   unless order.size == rawRecords.size do throw (.coverage "record order does not cover the artifact")
   let (ordered,decoded) ← materializeOrderPar tasks artifact store order
-  let hints := Hints.ofStore store artifact.anonHints
+  let hints := Hints.ofRecordsPar tasks constants.toArray artifact.anonHints
   return { prepared := { binding, table, pre, records := ordered, blobs, hints }
            constants := decoded }
 
@@ -1148,7 +1148,7 @@ theorem prepareRecordsForPar_eq (artifact : Ixon.Env) (limits : Ix.Kernel.Admiss
     prepareRecordsForPar artifact limits requested = prepareRecordsFor artifact limits requested := by
   unfold prepareRecordsForPar prepareRecordsFor
   simp only [decodeWithinPar_eq, Ix.RoleBinding.RecordDecoding.authenticateParallel_eq,
-    materializeOrderPar_eq]
+    materializeOrderPar_eq, Hints.ofRecordsPar_eq]
 
 /-- `prepareRecords` with the records decoded in parallel
 (`prepareRecordsPar_eq`). -/

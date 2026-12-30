@@ -485,21 +485,27 @@ constant `true`, by `rfl`. -/
 a closure per call. -/
 @[specialize md] def headTypePWF (fe : @& FEnv md) : Expr md → Nat → Option PropWhen
   | .const I us, n =>
-    match fe.find? I with
-    | some ci =>
+    fe.withFind? I (fun _ => none) fun ci =>
       if ci.isTowerEntry then none else
       let cv := ci.toConstantVal
-      if us.length = cv.levelParams.length then
+      if sameLen us cv.levelParams then
         (residualPW (cv.type.peelNeverPis n)).map
           (Level.substPW cv.levelParams us)
       else none
-    | none => none
   | .fvar _ ty, n => residualPW (ty.peelNeverPis n)
   | _, _ => none
 
 theorem headTypePWF_eq (fe : FEnv md) (h : Expr md) (n : Nat) :
     headTypePWF fe h n = headTypePW fe.find? h n := by
-  cases h <;> rfl
+  cases h with
+  | const I us =>
+    unfold headTypePWF headTypePW
+    dsimp only
+    rw [FEnv.withFind?_eq]
+    cases fe.find? I with
+    | none => rfl
+    | some ci => simp [sameLen_eq]
+  | _ => rfl
 
 /-- Specialized `typeSortPW` reading `fe.find?` directly. -/
 @[inline] def typeSortPWF (fe : @& FEnv md) (T : Expr md) : Option PropWhen :=
@@ -515,14 +521,12 @@ theorem typeSortPWF_eq (fe : FEnv md) (T : Expr md) :
 /-- Specialized `headProofPW` reading `fe.find?` directly. -/
 @[specialize md] def headProofPWF (fe : @& FEnv md) : Expr md → Option PropWhen
   | .const c us =>
-    match fe.find? c with
-    | some ci =>
+    fe.withFind? c (fun _ => none) fun ci =>
       if ci.isTowerEntry then none else
       let cv := ci.toConstantVal
-      if us.length = cv.levelParams.length then
+      if sameLen us cv.levelParams then
         (typeSortPWF fe cv.type).map (Level.substPW cv.levelParams us)
       else none
-    | none => none
   | .fvar _ ty => typeSortPWF fe ty
   | .sort _ | .forallE .. | .lit _ => some .never
   | _ => none
@@ -532,7 +536,9 @@ theorem headProofPWF_eq (fe : FEnv md) (h : Expr md) :
   cases h with
   | const c us =>
     unfold headProofPWF headProofPW
-    cases hf : fe.find? c <;> simp [hf, typeSortPWF_eq]
+    dsimp only
+    rw [FEnv.withFind?_eq]
+    cases fe.find? c <;> simp [sameLen_eq, typeSortPWF_eq]
   | _ => simp [headProofPWF, headProofPW, typeSortPWF_eq]
 
 /-- Specialized `proofPW` reading `fe.find?` directly. -/
@@ -5211,27 +5217,93 @@ private theorem defEqAppArgsIR_toExcept (r : FastFns md) (depth : Nat) :
     (st : CState md) : Except (CheckError md) (Bool × CState md) :=
   projCertI r.toCoreFnsI fe depth bg k us args st
 
+/-- Zero-allocation right-to-left argument extraction from an `.app` spine:
+`appArgFromRight k e` peels `k` outer `.app` nodes and returns the argument at
+that position, avoiding `Expr.getAppArgsC` list allocation in trusted `.proj`
+reduction. -/
+def appArgFromRight : Nat → Expr md → Expr md
+  | 0, .app _ a => a
+  | k + 1, .app f _ => appArgFromRight k f
+  | _, _ => Expr.mkBvar 0
+
+private theorem getAppArgsAccC_append (e : Expr md) :
+    ∀ acc : List (Expr md), Expr.getAppArgsAccC e acc = Expr.getAppArgsC e ++ acc := by
+  induction e with
+  | app f a ihf _ =>
+    intro acc
+    simp only [Expr.getAppArgsC, Expr.getAppArgsAccC]
+    rw [ihf (a :: acc), ihf [a], List.append_assoc, List.singleton_append]
+  | _ => intro acc; simp [Expr.getAppArgsC, Expr.getAppArgsAccC]
+
+private theorem getAppArgsC_eq_getAppArgs (e : Expr md) :
+    Expr.getAppArgsC e = Expr.getAppArgs e := by
+  induction e with
+  | app f a ihf _ =>
+    rw [Expr.getAppArgsC, Expr.getAppArgsAccC, getAppArgsAccC_append, ihf]
+    rfl
+  | _ => rfl
+
+private theorem getAppArgsArr_eq_toArray_getAppArgsC (e : Expr md) :
+    Expr.getAppArgsArr e = (Expr.getAppArgsC e).toArray := by
+  apply Array.ext'
+  rw [getAppArgsArr_toList', getAppArgsC_eq_getAppArgs]
+
+private theorem getAppArgsAccC_getD_eq_appArgFromRight (e : Expr md) :
+    ∀ (k : Nat) (acc : List (Expr md)),
+      k < Expr.appSpineLen e 0 →
+      (Expr.getAppArgsAccC e acc).getD (Expr.appSpineLen e 0 - 1 - k) (Expr.mkBvar (md := md) 0) =
+        appArgFromRight k e := by
+  induction e with
+  | app f a ihf _ =>
+    intro k acc hk
+    have hlen : Expr.appSpineLen (.app f a) 0 = Expr.appSpineLen f 0 + 1 := by
+      simp only [Expr.appSpineLen]
+      rw [appSpineLen_add' f 1]
+    rw [hlen] at hk ⊢
+    cases k with
+    | zero =>
+      simp only [Expr.getAppArgsAccC, appArgFromRight, Nat.add_sub_cancel, Nat.sub_zero]
+      rw [getAppArgsAccC_append f (a :: acc)]
+      have hfl : (Expr.getAppArgsC f).length = Expr.appSpineLen f 0 := by
+        rw [Expr.getAppArgsC, ← appSpineLen_eq_getAppArgsAccC_len f [], List.length_nil]
+      rw [← hfl, List.getD_eq_getElem?_getD, List.getElem?_append_right (Nat.le_refl _),
+        Nat.sub_self]
+      rfl
+    | succ k' =>
+      have hk' : k' < Expr.appSpineLen f 0 := by omega
+      have hidx : Expr.appSpineLen f 0 + 1 - 1 - (k' + 1) = Expr.appSpineLen f 0 - 1 - k' := by omega
+      rw [hidx]
+      simpa only [Expr.getAppArgsAccC, appArgFromRight] using ihf k' (a :: acc) hk'
+  | _ =>
+    intro k acc hk
+    simp only [Expr.appSpineLen] at hk
+    omega
+
 @[specialize mode md r] def reduceProjCoreBodyIR (r : FastFns md) (fe : @& FEnv md)
     (depth : Nat) (sn : Key md) (i : Nat) (e' : Expr md) (st : CState md) : OptERes md :=
-  match fe.findProj? sn i with
-  | some entry =>
-    match Expr.getAppFn e' with
-    | .const k us =>
-      let args := Expr.getAppArgsC e'
-      if k == entry.ctor && decide (i < entry.numFields) &&
-          args.length == entry.numParams + entry.numFields &&
-          sameLen us entry.levelParams &&
-          entry.fireOk us then
-        let arg := args.getD (entry.numParams + i) (Expr.mkBvar (md := md) 0)
-        if mode.verifiedChecks then
-          match projCertColdR r fe depth mode.betaGate k us args st with
-          | .error err => .err err
-          | .ok (true, st₁) => .some arg st₁
-          | .ok (false, st₁) => .none st₁
-        else .some arg st
-      else .none st
-    | _ => .none st
-  | none => .none st
+  match Expr.getAppFn e' with
+  | .const k us =>
+    fe.withFind? (projTableName sn) (fun _ => .none st) fun ci =>
+      match ci with
+      | .projInfo tbl =>
+        if decide (i < tbl.numFields) && k == tbl.ctor &&
+            Expr.appSpineLen e' 0 == tbl.numParams + tbl.numFields &&
+            sameLen us tbl.levelParams &&
+            (!(Level.isEquiv tbl.structSort .zero == some true) ||
+              (Level.isEquiv (Level.subst tbl.levelParams us (tbl.guards.getD i .zero)) .zero
+                == some true)) then
+          if mode.verifiedChecks then
+            let args := Expr.getAppArgsC e'
+            let arg := args.getD (tbl.numParams + i) (Expr.mkBvar (md := md) 0)
+            match projCertColdR r fe depth mode.betaGate k us args st with
+            | .error err => .err err
+            | .ok (true, st₁) => .some arg st₁
+            | .ok (false, st₁) => .none st₁
+          else
+            .some (appArgFromRight (tbl.numFields - 1 - i) e') st
+        else .none st
+      | _ => .none st
+  | _ => .none st
 
 /-- Single-allocation twin of `reduceProjCoreI`. -/
 @[specialize mode md r] def reduceProjCoreIR (r : FastFns md) (fe : @& FEnv md)
@@ -5264,43 +5336,75 @@ private theorem reduceProjCoreBodyIR_toExcept (r : FastFns md) (fe : FEnv md)
         | _ => .ok (none, st)
       | none => .ok (none, st)) := by
   unfold reduceProjCoreBodyIR
-  cases fe.findProj? sn i with
-  | none => rfl
-  | some entry =>
+  cases hgf : Expr.getAppFn e' with
+  | const k us =>
     dsimp only
-    cases Expr.getAppFn e' with
-    | const k us =>
-      dsimp only
-      have hcond :
-          (k == entry.ctor && decide (i < entry.numFields) &&
-            (Expr.getAppArgsC e').length == entry.numParams + entry.numFields &&
-            sameLen us entry.levelParams &&
-            entry.fireOk us) = true ↔
-          ((k == entry.ctor) = true ∧ i < entry.numFields ∧
-            (Expr.getAppArgsC e').length = entry.numParams + entry.numFields ∧
-            us.length = entry.levelParams.length ∧
-            entry.fireOk us = true) := by
-        simp only [Bool.and_eq_true, decide_eq_true_eq, beq_iff_eq, sameLen_eq, and_assoc]
-      by_cases hc :
-          ((k == entry.ctor) = true ∧ i < entry.numFields ∧
-            (Expr.getAppArgsC e').length = entry.numParams + entry.numFields ∧
-            us.length = entry.levelParams.length ∧
-            entry.fireOk us = true)
-      · rw [ite_eq_left (hcond.mpr hc), ite_eq_left hc]
-        unfold projCertAtI
-        cases hv : mode.verifiedChecks with
-        | false => simp only [Bool.false_eq_true, ↓reduceIte]; rfl
-        | true =>
-          simp only [↓reduceIte]
-          dsimp only [projCertColdR, bind, StateT.bind, pure, StateT.pure, Except.bind, Except.pure]
-          cases projCertI r.toCoreFnsI fe depth mode.betaGate k us (Expr.getAppArgsC e') st with
-          | error _ => rfl
-          | ok p =>
-            rcases p with ⟨ok, st₁⟩
-            cases ok <;> rfl
-      · rw [ite_eq_right (fun h => hc (hcond.mp h)), ite_eq_right hc]
-        rfl
-    | _ => rfl
+    rw [FEnv.withFind?_eq]
+    unfold FEnv.findProj?
+    cases fe.find? (projTableName sn) with
+    | none => rfl
+    | some ci =>
+      cases ci with
+      | projInfo tbl =>
+        dsimp only
+        by_cases hi : i < tbl.numFields
+        · rw [ite_eq_left hi]
+          dsimp only
+          have hlenEq : (Expr.getAppArgsC e').length = Expr.appSpineLen e' 0 := by
+            rw [Expr.getAppArgsC, ← appSpineLen_eq_getAppArgsAccC_len e' [], List.length_nil]
+          have hcond :
+              (decide (i < tbl.numFields) && k == tbl.ctor &&
+                Expr.appSpineLen e' 0 == tbl.numParams + tbl.numFields &&
+                sameLen us tbl.levelParams &&
+                (!(Level.isEquiv tbl.structSort .zero == some true) ||
+                  (Level.isEquiv (Level.subst tbl.levelParams us (tbl.guards.getD i .zero)) .zero
+                    == some true))) = true ↔
+              ((k == (tbl.entry i).ctor) = true ∧ i < (tbl.entry i).numFields ∧
+                (Expr.getAppArgsC e').length = (tbl.entry i).numParams + (tbl.entry i).numFields ∧
+                us.length = (tbl.entry i).levelParams.length ∧
+                (tbl.entry i).fireOk us = true) := by
+            simp only [ProjTable.entry, ProjEntry.fireOk, Bool.and_eq_true, decide_eq_true_eq,
+              beq_iff_eq, sameLen_eq, hlenEq]
+            exact ⟨fun ⟨⟨⟨⟨h1, h2⟩, h3⟩, h4⟩, h5⟩ => ⟨h2, h1, h3, h4, h5⟩,
+              fun ⟨h2, h1, h3, h4, h5⟩ => ⟨⟨⟨⟨h1, h2⟩, h3⟩, h4⟩, h5⟩⟩
+          by_cases hc :
+              ((k == (tbl.entry i).ctor) = true ∧ i < (tbl.entry i).numFields ∧
+                (Expr.getAppArgsC e').length = (tbl.entry i).numParams + (tbl.entry i).numFields ∧
+                us.length = (tbl.entry i).levelParams.length ∧
+                (tbl.entry i).fireOk us = true)
+          · rw [ite_eq_left (hcond.mpr hc), ite_eq_left hc]
+            unfold projCertAtI
+            dsimp only [ProjTable.entry]
+            cases hv : mode.verifiedChecks with
+            | false =>
+              simp only [Bool.false_eq_true, ↓reduceIte, OptERes.toExcept, bind, StateT.bind,
+                pure, StateT.pure, Except.bind, Except.pure]
+              have hsp : Expr.appSpineLen e' 0 = tbl.numParams + tbl.numFields := by
+                rw [← hlenEq]; exact hc.2.2.1
+              have harg :
+                  (Expr.getAppArgsC e').getD (tbl.numParams + i) (Expr.mkBvar (md := md) 0) =
+                    appArgFromRight (tbl.numFields - 1 - i) e' := by
+                have hk : tbl.numFields - 1 - i < Expr.appSpineLen e' 0 := by omega
+                have hidx : Expr.appSpineLen e' 0 - 1 - (tbl.numFields - 1 - i) = tbl.numParams + i := by
+                  omega
+                rw [Expr.getAppArgsC, ← hidx]
+                exact getAppArgsAccC_getD_eq_appArgFromRight e' (tbl.numFields - 1 - i) [] hk
+              rw [harg]
+            | true =>
+              simp only [↓reduceIte]
+              dsimp only [projCertColdR, bind, StateT.bind, pure, StateT.pure, Except.bind, Except.pure]
+              cases projCertI r.toCoreFnsI fe depth mode.betaGate k us (Expr.getAppArgsC e') st with
+              | error _ => rfl
+              | ok p =>
+                rcases p with ⟨ok, st₁⟩
+                cases ok <;> rfl
+          · rw [ite_eq_right (fun h => hc (hcond.mp h)), ite_eq_right hc]
+            rfl
+        · rw [ite_eq_right hi]
+          have hdec : decide (i < tbl.numFields) = false := decide_eq_false hi
+          simp only [hdec, Bool.false_and, Bool.false_eq_true, ↓reduceIte]; rfl
+      | _ => rfl
+  | _ => cases fe.findProj? sn i <;> rfl
 
 private theorem reduceProjCoreIR_toExcept (r : FastFns md) (fe : FEnv md)
     (depth : Nat) (sn : Key md) (i : Nat) (c : Expr md) (st : CState md) :
@@ -5368,10 +5472,36 @@ private theorem reduceProjCoreIR_toExcept (r : FastFns md) (fe : FEnv md)
     dsimp only [bind, StateT.bind, pure, StateT.pure, Except.bind, Except.pure]
     exact hbody _ st
 
-@[noinline, specialize mode md] def iotaRecColdR (r : FastFns md) (fe : @& FEnv md)
-    (depth : Nat) (fa : Expr md) (st : CState md) :
+@[noinline, specialize mode md] def iotaRecArrColdR (r : FastFns md) (fe : @& FEnv md)
+    (depth : Nat) (c : Key md) (us : List Level) (cv : ConstantVal md) (mI rP : Nat)
+    (rules : List (RecRule md)) (fa : Expr md) (st : CState md) :
     Except (CheckError md) (Option (Expr md) × CState md) :=
-  iotaRecI mode r.toCoreFnsI fe depth fa st
+  let args := Expr.getAppArgsArr fa
+  if hmI : mI < args.size then
+    iotaRecArrI mode r.toCoreFnsI fe depth c us cv mI rP rules args hmI st
+  else .ok (none, st)
+
+/-- Zero-`Option` CPS twin of `headIsRec` (standalone `@[noinline]` to avoid L1i duplication). -/
+@[noinline, specialize md] def headIsRecR (fe : @& FEnv md) (e : @& Expr md) : Bool :=
+  match Expr.getAppFn e with
+  | .const c _ =>
+    fe.withFind? c (fun _ => false) fun ci =>
+      match ci with
+      | .recInfo .. => true
+      | _ => false
+  | _ => false
+
+private theorem headIsRecR_eq (fe : FEnv md) (e : Expr md) :
+    headIsRecR fe e = headIsRec fe e := by
+  unfold headIsRecR headIsRec
+  cases Expr.getAppFn e with
+  | const c _ =>
+    dsimp only
+    rw [FEnv.withFind?_eq]
+    cases fe.find? c with
+    | none => rfl
+    | some ci => cases ci <;> rfl
+  | _ => rfl
 
 @[noinline, specialize mode md] def iotaRecStepArrColdR (r : FastFns md) (fe : @& FEnv md)
     (depth : Nat) (c : Key md) (us : List Level) (cv : ConstantVal md) (mI rP : Nat)
@@ -5401,20 +5531,27 @@ mutual
           | .ok true st₂ => betaPeelRR r fe cheap depth n body i args (i + 1) st₂
           | .ok false st₂ => .done (Expr.mkAppRange (Expr.app v a) args (i + 1) args.size) st₂
     | _ =>
-      if headIsRec fe v then
-        let fa := Expr.app v a
-        if iotaArityOk fe fa then
-          match iotaRecColdR mode r fe depth fa st with
-          | .error err => .err err
-          | .ok (some e'', st₁) =>
-            if i + 1 == args.size then .next e'' st₁
-            else
-              match whnfCoreLoopRR r fe cheap depth n e'' st₁ with
-              | .err err => .err err
-              | .ok v' st₂ => whnfAppRR r fe cheap depth n v' args (i + 1) st₂
-          | .ok (none, st₁) => whnfAppRR r fe cheap depth n fa args (i + 1) st₁
-        else whnfAppRR r fe cheap depth n fa args (i + 1) st
-      else
+      match Expr.getAppFn v with
+      | .const c us =>
+        fe.withFind? c
+          (fun _ => .done (Expr.mkAppRange v args i args.size) st)
+          (fun ci =>
+            match ci with
+            | .recInfo cv mI rP rules =>
+              let fa := Expr.app v a
+              if iotaNumArgs fa 0 == mI + 1 && sameLen us cv.levelParams then
+                match iotaRecArrColdR mode r fe depth c us cv mI rP rules fa st with
+                | .error err => .err err
+                | .ok (some e'', st₁) =>
+                  if i + 1 == args.size then .next e'' st₁
+                  else
+                    match whnfCoreLoopRR r fe cheap depth n e'' st₁ with
+                    | .err err => .err err
+                    | .ok v' st₂ => whnfAppRR r fe cheap depth n v' args (i + 1) st₂
+                | .ok (none, st₁) => whnfAppRR r fe cheap depth n fa args (i + 1) st₁
+              else whnfAppRR r fe cheap depth n fa args (i + 1) st
+            | _ => .done (Expr.mkAppRange v args i args.size) st)
+      | _ =>
         .done (Expr.mkAppRange v args i args.size) st
   else .done v st
 termination_by (n, 1, args.size - i, 0)
@@ -5489,21 +5626,7 @@ termination_by (n, 2, 0, 0)
 decreasing_by
   all_goals (apply Prod.Lex.right; apply Prod.Lex.left; omega)
 
-/-- Single-allocation twin of `whnfStuckR`. -/
-@[specialize mode md r] def whnfStuckRR (r : FastFns md) (fe : @& FEnv md) (cheap : Bool)
-    (depth : Nat) (n : Nat) (h e : Expr md) (st : CState md) : StepRes md :=
-  match h with
-  | .const c us =>
-    match fe.find? c with
-    | some (.recInfo cv mI rP rules) =>
-      whnfStuckRecRR r fe cheap depth n c us cv mI rP rules e st
-    | _ => .done e st
-  | _ => .done e st
-termination_by (n, 2, 1, 0)
-decreasing_by
-  all_goals (apply Prod.Lex.right; apply Prod.Lex.right; apply Prod.Lex.left; omega)
-
-/-- Single-allocation twin of `whnfCoreLoopFast` with `whnfCoreStepR` fused in:
+/-- Single-allocation twin of `whnfCoreLoopFast` with `whnfCoreStepR` and `whnfStuckR` fused in:
 atoms, 1-arg β, stuck non-recursor spines, and `.proj` steps run with ZERO
 `StepRes` allocations and direct self tail calls. -/
 @[specialize mode md r] def whnfCoreLoopRR (r : FastFns md) (fe : @& FEnv md) (cheap : Bool)
@@ -5534,9 +5657,16 @@ atoms, 1-arg β, stuck non-recursor spines, and `.proj` steps run with ZERO
           | _ => (whnfAppRR r fe cheap depth n v #[a] 0 st₁).run (whnfCoreLoopRR r fe cheap depth n)
       | f' =>
         let h := Expr.getAppFn f'
-        if isStuckHeadC h then
-          (whnfStuckRR r fe cheap depth n h e st).run (whnfCoreLoopRR r fe cheap depth n)
-        else
+        match h with
+        | .sort _ | .fvar .. | .forallE .. | .lit _ => .ok e st
+        | .const c us =>
+          fe.withFind? c (fun _ => .ok e st) fun ci =>
+            match ci with
+            | .recInfo cv mI rP rules =>
+              (whnfStuckRecRR r fe cheap depth n c us cv mI rP rules e st).run
+                (whnfCoreLoopRR r fe cheap depth n)
+            | _ => .ok e st
+        | _ =>
           match r.whnfCore cheap depth h st with
           | .err err => .err err
           | .ok v st₁ =>
@@ -5545,7 +5675,7 @@ atoms, 1-arg β, stuck non-recursor spines, and `.proj` steps run with ZERO
               let args := Expr.getAppArgsArr e
               (whnfAppRR r fe cheap depth n v args 0 st₁).run (whnfCoreLoopRR r fe cheap depth n)
             | _ =>
-              if headIsRec fe v then
+              if headIsRecR fe v then
                 let args := Expr.getAppArgsArr e
                 (whnfAppRR r fe cheap depth n v args 0 st₁).run (whnfCoreLoopRR r fe cheap depth n)
               else
@@ -5581,20 +5711,27 @@ private theorem whnfAppRR_toExcept (r : FastFns md) (fe : FEnv md) (cheap : Bool
   · rw [dite_eq_left hi, dite_eq_left hi]
     dsimp only
     have hnonlam : ∀ (v' : Expr md),
-        StepRes.toExcept (if headIsRec fe v' then
-          let fa := Expr.app v' args[i]
-          if iotaArityOk fe fa then
-            match iotaRecColdR mode r fe depth fa st with
-            | .error err => .err err
-            | .ok (some e'', st₁) =>
-              if i + 1 == args.size then .next e'' st₁
-              else
-                match whnfCoreLoopRR mode r fe cheap depth n e'' st₁ with
-                | .err err => .err err
-                | .ok v'' st₂ => whnfAppRR mode r fe cheap depth n v'' args (i + 1) st₂
-            | .ok (none, st₁) => whnfAppRR mode r fe cheap depth n fa args (i + 1) st₁
-          else whnfAppRR mode r fe cheap depth n fa args (i + 1) st
-        else .done (Expr.mkAppRange v' args i args.size) st) =
+        StepRes.toExcept (match Expr.getAppFn v' with
+        | .const c us =>
+          fe.withFind? c
+            (fun _ => .done (Expr.mkAppRange v' args i args.size) st)
+            (fun ci =>
+              match ci with
+              | .recInfo cv mI rP rules =>
+                let fa := Expr.app v' args[i]
+                if iotaNumArgs fa 0 == mI + 1 && sameLen us cv.levelParams then
+                  match iotaRecArrColdR mode r fe depth c us cv mI rP rules fa st with
+                  | .error err => .err err
+                  | .ok (some e'', st₁) =>
+                    if i + 1 == args.size then .next e'' st₁
+                    else
+                      match whnfCoreLoopRR mode r fe cheap depth n e'' st₁ with
+                      | .err err => .err err
+                      | .ok v'' st₂ => whnfAppRR mode r fe cheap depth n v'' args (i + 1) st₂
+                  | .ok (none, st₁) => whnfAppRR mode r fe cheap depth n fa args (i + 1) st₁
+                else whnfAppRR mode r fe cheap depth n fa args (i + 1) st
+              | _ => .done (Expr.mkAppRange v' args i args.size) st)
+        | _ => .done (Expr.mkAppRange v' args i args.size) st) =
         (if headIsRec fe v' then do
           let fa := Expr.app v' args[i]
           match ← (if iotaArityOk fe fa then iotaRecI mode r.toCoreFnsI fe depth fa
@@ -5607,34 +5744,69 @@ private theorem whnfAppRR_toExcept (r : FastFns md) (fe : FEnv md) (cheap : Bool
           | none => whnfAppR mode r.toCoreFnsI fe cheap depth n fa args (i + 1)
         else pure (LoopStep.done (Expr.mkAppRange v' args i args.size))) st := by
       intro v'
-      by_cases hrec : headIsRec fe v' = true
-      · rw [ite_eq_left hrec, ite_eq_left hrec]
-        dsimp only [bind, StateT.bind, pure, StateT.pure, Except.bind, Except.pure]
-        by_cases hio : iotaArityOk fe (Expr.app v' args[i]) = true
-        · rw [ite_eq_left hio, ite_eq_left hio]
-          dsimp only [iotaRecColdR]
-          cases iotaRecI mode r.toCoreFnsI fe depth (Expr.app v' args[i]) st with
-          | error _ => rfl
-          | ok p =>
-            rcases p with ⟨o, st₁⟩
-            cases o with
-            | none => exact whnfAppRR_toExcept r fe cheap depth n _ args (i + 1) st₁
-            | some e'' =>
-              dsimp only [Except.bind]
-              by_cases hend : (i + 1 == args.size) = true
-              · rw [ite_eq_left hend, ite_eq_left hend]; rfl
-              · rw [ite_eq_right hend, ite_eq_right hend]
-                dsimp only [bind, StateT.bind, pure, StateT.pure, Except.bind, Except.pure]
-                rw [← whnfCoreLoopRR_toExcept r fe cheap depth n e'' st₁]
-                cases whnfCoreLoopRR mode r fe cheap depth n e'' st₁ with
-                | err _ => rfl
-                | ok v'' st₂ =>
-                  exact whnfAppRR_toExcept r fe cheap depth n v'' args (i + 1) st₂
-        · rw [ite_eq_right hio, ite_eq_right hio]
-          exact whnfAppRR_toExcept r fe cheap depth n _ args (i + 1) st
-      · rw [ite_eq_right hrec, ite_eq_right hrec]; rfl
-    cases v
-    case lam ty body mb =>
+      have hgfApp : Expr.getAppFn (Expr.app v' args[i]) = Expr.getAppFn v' := rfl
+      cases hgf : Expr.getAppFn v' with
+      | const c us =>
+        dsimp only
+        rw [FEnv.withFind?_eq]
+        cases hfc : fe.find? c with
+        | none =>
+          have hhr : headIsRec fe v' = false := by simp only [headIsRec, hgf, hfc]
+          rw [hhr, ite_eq_right Bool.false_ne_true]; rfl
+        | some ci =>
+          cases ci with
+          | recInfo cv mI rP rules =>
+            have hhr : headIsRec fe v' = true := by simp only [headIsRec, hgf, hfc]
+            have hioEq : iotaArityOk fe (Expr.app v' args[i]) =
+                (iotaNumArgs (Expr.app v' args[i]) 0 == mI + 1 && sameLen us cv.levelParams) := by
+              simp only [iotaArityOk, hgfApp, hgf, hfc]
+            rw [hhr, ite_eq_left rfl, hioEq]
+            dsimp only [bind, StateT.bind, pure, StateT.pure, Except.bind, Except.pure]
+            by_cases hio : (iotaNumArgs (Expr.app v' args[i]) 0 == mI + 1 && sameLen us cv.levelParams) = true
+            · rw [ite_eq_left hio, ite_eq_left hio]
+              have hiotaEq :
+                  iotaRecArrColdR mode r fe depth c us cv mI rP rules (Expr.app v' args[i]) st =
+                    iotaRecI mode r.toCoreFnsI fe depth (Expr.app v' args[i]) st := by
+                have hcond :
+                    Expr.appSpineLen (Expr.app v' args[i]) 0 = mI + 1 ∧
+                      us.length = cv.levelParams.length := by
+                  simp only [Bool.and_eq_true, beq_iff_eq, sameLen_eq, iotaNumArgs] at hio
+                  exact hio
+                unfold iotaRecArrColdR iotaRecI
+                rw [hgfApp, hgf]
+                dsimp only
+                rw [hfc]
+                dsimp only
+                rw [ite_eq_left hcond]
+                split <;> rfl
+              rw [hiotaEq]
+              cases iotaRecI mode r.toCoreFnsI fe depth (Expr.app v' args[i]) st with
+              | error _ => rfl
+              | ok p =>
+                rcases p with ⟨o, st₁⟩
+                cases o with
+                | none => exact whnfAppRR_toExcept r fe cheap depth n _ args (i + 1) st₁
+                | some e'' =>
+                  dsimp only [Except.bind]
+                  by_cases hend : (i + 1 == args.size) = true
+                  · rw [ite_eq_left hend, ite_eq_left hend]; rfl
+                  · rw [ite_eq_right hend, ite_eq_right hend]
+                    dsimp only [bind, StateT.bind, pure, StateT.pure, Except.bind, Except.pure]
+                    rw [← whnfCoreLoopRR_toExcept r fe cheap depth n e'' st₁]
+                    cases whnfCoreLoopRR mode r fe cheap depth n e'' st₁ with
+                    | err _ => rfl
+                    | ok v'' st₂ =>
+                      exact whnfAppRR_toExcept r fe cheap depth n v'' args (i + 1) st₂
+            · rw [ite_eq_right hio, ite_eq_right hio]
+              exact whnfAppRR_toExcept r fe cheap depth n _ args (i + 1) st
+          | _ =>
+            have hhr : headIsRec fe v' = false := by simp only [headIsRec, hgf, hfc]
+            rw [hhr, ite_eq_right Bool.false_ne_true]; rfl
+      | _ =>
+        have hhr : headIsRec fe v' = false := by simp only [headIsRec, hgf]
+        rw [hhr, ite_eq_right Bool.false_ne_true]; rfl
+    cases v with
+    | lam ty body mb =>
       dsimp only
       by_cases hskip : mode.betaSkip mb.pw = true
       · rw [ite_eq_left hskip, ite_eq_left hskip]
@@ -5654,7 +5826,15 @@ private theorem whnfAppRR_toExcept (r : FastFns md) (fe : FEnv md) (cheap : Bool
             cases ok with
             | true => exact betaPeelRR_toExcept r fe cheap depth n body i args (i + 1) st₂
             | false => rfl
-    all_goals exact hnonlam _
+    | bvar k => exact hnonlam (.bvar k)
+    | fvar k t => exact hnonlam (.fvar k t)
+    | sort u => exact hnonlam (.sort u)
+    | const n us => exact hnonlam (.const n us)
+    | app f₁ a₁ => exact hnonlam (.app f₁ a₁)
+    | forallE t b m => exact hnonlam (.forallE t b m)
+    | letE t v' b l => exact hnonlam (.letE t v' b l)
+    | lit l => exact hnonlam (.lit l)
+    | proj s k e' => exact hnonlam (.proj s k e')
   · rw [dite_eq_right hi, dite_eq_right hi]; rfl
 termination_by (n, 1, args.size - i, 0)
 decreasing_by
@@ -5780,26 +5960,6 @@ termination_by (n, 2, 0, 0)
 decreasing_by
   all_goals (apply Prod.Lex.right; apply Prod.Lex.left; omega)
 
-private theorem whnfStuckRR_toExcept (r : FastFns md) (fe : FEnv md) (cheap : Bool)
-    (depth n : Nat) (h e : Expr md) (st : CState md) :
-    (whnfStuckRR mode r fe cheap depth n h e st).toExcept =
-      whnfStuckR mode r.toCoreFnsI fe cheap depth n h e st := by
-  rw [whnfStuckRR.eq_def, whnfStuckR.eq_def]
-  cases h with
-  | const c us =>
-    dsimp only
-    cases fe.find? c with
-    | none => rfl
-    | some ci =>
-      cases ci with
-      | recInfo cv mI rP rules =>
-        exact whnfStuckRecRR_toExcept r fe cheap depth n c us cv mI rP rules e st
-      | _ => rfl
-  | _ => rfl
-termination_by (n, 2, 1, 0)
-decreasing_by
-  all_goals (apply Prod.Lex.right; apply Prod.Lex.right; apply Prod.Lex.left; omega)
-
 private theorem whnfCoreLoopRR_toExcept (r : FastFns md) (fe : FEnv md) (cheap : Bool)
     (depth : Nat) :
     ∀ (n : Nat) (e : Expr md) (st : CState md),
@@ -5855,10 +6015,16 @@ private theorem whnfCoreLoopRR_toExcept (r : FastFns md) (fe : FEnv md) (cheap :
         | ok p => rcases p with ⟨ls, st₂⟩; cases ls <;> rfl
       have hnonlamF : ∀ (f' : Expr md),
           ERes.toExcept (let h := Expr.getAppFn f'
-           if isStuckHeadC h then
-             (whnfStuckRR mode r fe cheap depth n h (.app f' a) st).run
-               (whnfCoreLoopRR mode r fe cheap depth n)
-           else
+           match h with
+           | .sort _ | .fvar .. | .forallE .. | .lit _ => .ok (.app f' a) st
+           | .const c us =>
+             fe.withFind? c (fun _ => .ok (.app f' a) st) fun ci =>
+               match ci with
+               | .recInfo cv mI rP rules =>
+                 (whnfStuckRecRR mode r fe cheap depth n c us cv mI rP rules (.app f' a) st).run
+                   (whnfCoreLoopRR mode r fe cheap depth n)
+               | _ => .ok (.app f' a) st
+           | _ =>
              match r.whnfCore cheap depth h st with
              | .err err => .err err
              | .ok v st₁ =>
@@ -5867,7 +6033,7 @@ private theorem whnfCoreLoopRR_toExcept (r : FastFns md) (fe : FEnv md) (cheap :
                  (whnfAppRR mode r fe cheap depth n v (Expr.getAppArgsArr (.app f' a)) 0 st₁).run
                    (whnfCoreLoopRR mode r fe cheap depth n)
                | _ =>
-                 if headIsRec fe v then
+                 if headIsRecR fe v then
                    (whnfAppRR mode r fe cheap depth n v (Expr.getAppArgsArr (.app f' a)) 0 st₁).run
                      (whnfCoreLoopRR mode r fe cheap depth n)
                  else
@@ -5895,61 +6061,159 @@ private theorem whnfCoreLoopRR_toExcept (r : FastFns md) (fe : FEnv md) (cheap :
             | .next e' => whnfCoreLoopFast mode r.toCoreFnsI fe cheap depth n e'
             | .done x => pure x) st := by
         intro f'
-        dsimp only [bind, StateT.bind, pure, StateT.pure]
-        by_cases hst : isStuckHeadC (Expr.getAppFn f') = true
-        · rw [ite_eq_left hst, ite_eq_left hst]
-          rw [StepRes.run_toExcept _ _ (fun e' st' => whnfCoreLoopRR_toExcept r fe cheap depth n e' st')]
-          rw [whnfStuckRR_toExcept]
-          cases whnfStuckR mode r.toCoreFnsI fe cheap depth n (Expr.getAppFn f') (.app f' a) st with
-          | error _ => rfl
-          | ok p => rcases p with ⟨ls, st₁⟩; cases ls <;> rfl
-        · rw [ite_eq_right hst, ite_eq_right hst]
-          dsimp only [bind, StateT.bind, pure, StateT.pure, Except.bind, Except.pure]
-          rw [toCoreFnsI_whnfCore]
-          cases r.whnfCore cheap depth (Expr.getAppFn f') st with
-          | err _ => rfl
-          | ok v st₁ =>
-            dsimp only [ERes.toExcept, Except.bind]
-            have hnonlamV : ∀ (v' : Expr md),
-                ERes.toExcept (if headIsRec fe v' then
-                  (whnfAppRR mode r fe cheap depth n v' (Expr.getAppArgsArr (.app f' a)) 0 st₁).run
-                    (whnfCoreLoopRR mode r fe cheap depth n)
-                else
-                  let res :=
-                    (Expr.reusePtr1 (y := Expr.reApplySpine v' (.app f' a)) (Expr.getAppFn f') v' Expr.ptrDecFast
-                      (fun hv => ⟨.app f' a, by rw [hv]; exact (reApplySpine_getAppFn (.app f' a)).symm⟩)
-                      (fun _ => ⟨Expr.reApplySpine v' (.app f' a), rfl⟩)).1
-                  .ok res st₁) =
-                (((if headIsRec fe v' then
-                    whnfAppR mode r.toCoreFnsI fe cheap depth n v' (Expr.getAppArgsArr (.app f' a)) 0
+        have hdispatch : ∀ (h : Expr md) (hh : Expr.getAppFn f' = h),
+            ERes.toExcept (match h with
+             | .sort _ | .fvar .. | .forallE .. | .lit _ => .ok (.app f' a) st
+             | .const c us =>
+               fe.withFind? c (fun _ => .ok (.app f' a) st) fun ci =>
+                 match ci with
+                 | .recInfo cv mI rP rules =>
+                   (whnfStuckRecRR mode r fe cheap depth n c us cv mI rP rules (.app f' a) st).run
+                     (whnfCoreLoopRR mode r fe cheap depth n)
+                 | _ => .ok (.app f' a) st
+             | _ =>
+               match r.whnfCore cheap depth h st with
+               | .err err => .err err
+               | .ok v st₁ =>
+                 match v with
+                 | .lam .. =>
+                   (whnfAppRR mode r fe cheap depth n v (Expr.getAppArgsArr (.app f' a)) 0 st₁).run
+                     (whnfCoreLoopRR mode r fe cheap depth n)
+                 | _ =>
+                   if headIsRecR fe v then
+                     (whnfAppRR mode r fe cheap depth n v (Expr.getAppArgsArr (.app f' a)) 0 st₁).run
+                       (whnfCoreLoopRR mode r fe cheap depth n)
+                   else
+                     let res :=
+                       (Expr.reusePtr1 (y := Expr.reApplySpine v (.app f' a)) h v Expr.ptrDecFast
+                         (fun hv => ⟨.app f' a, by rw [hv, ← hh]; exact (reApplySpine_getAppFn (.app f' a)).symm⟩)
+                         (fun _ => ⟨Expr.reApplySpine v (.app f' a), rfl⟩)).1
+                     .ok res st₁) =
+            ((if isStuckHeadC h then whnfStuckR mode r.toCoreFnsI fe cheap depth n h (.app f' a)
+              else do
+                let v ← r.toCoreFnsI.whnfCore cheap depth h
+                match v with
+                | .lam .. => whnfAppR mode r.toCoreFnsI fe cheap depth n v (Expr.getAppArgsArr (.app f' a)) 0
+                | _ =>
+                  if headIsRec fe v then
+                    whnfAppR mode r.toCoreFnsI fe cheap depth n v (Expr.getAppArgsArr (.app f' a)) 0
                   else
                     let res :=
-                      (Expr.reusePtr1 (y := Expr.reApplySpine v' (.app f' a)) (Expr.getAppFn f') v' Expr.ptrDecFast
-                        (fun hv => ⟨.app f' a, by rw [hv]; exact (reApplySpine_getAppFn (.app f' a)).symm⟩)
-                        (fun _ => ⟨Expr.reApplySpine v' (.app f' a), rfl⟩)).1
+                      (Expr.reusePtr1 (y := Expr.reApplySpine v (.app f' a)) h v Expr.ptrDecFast
+                        (fun hv => ⟨.app f' a, by rw [hv, ← hh]; exact (reApplySpine_getAppFn (.app f' a)).symm⟩)
+                        (fun _ => ⟨Expr.reApplySpine v (.app f' a), rfl⟩)).1
                     pure (.done res)) >>= fun s =>
-                  match s with
-                  | .next e' => whnfCoreLoopFast mode r.toCoreFnsI fe cheap depth n e'
-                  | .done x => pure x) st₁) := by
-              intro v'
-              by_cases hrec : headIsRec fe v' = true
-              · rw [ite_eq_left hrec, ite_eq_left hrec]
-                exact hrunApp v' (Expr.getAppArgsArr (.app f' a)) st₁
-              · rw [ite_eq_right hrec, ite_eq_right hrec]; rfl
-            dsimp only [ERes.toExcept, bind, StateT.bind, pure, Except.bind] at hnonlamV
-            cases v with
-            | lam ty' body' mb' => exact hrunApp (.lam ty' body' mb') (Expr.getAppArgsArr (.app f' a)) st₁
-            | bvar i => exact hnonlamV (.bvar i)
-            | fvar i t => exact hnonlamV (.fvar i t)
-            | sort u => exact hnonlamV (.sort u)
-            | const n us => exact hnonlamV (.const n us)
-            | app f₁ a₁ => exact hnonlamV (.app f₁ a₁)
-            | forallE t b m => exact hnonlamV (.forallE t b m)
-            | letE t v' b l => exact hnonlamV (.letE t v' b l)
-            | lit l => exact hnonlamV (.lit l)
-            | proj s i e' => exact hnonlamV (.proj s i e')
-      cases f
-      case lam ty body mb =>
+              match s with
+              | .next e' => whnfCoreLoopFast mode r.toCoreFnsI fe cheap depth n e'
+              | .done x => pure x) st := by
+          intro h hh
+          have hnonstuck : isStuckHeadC h = false →
+              ERes.toExcept (match r.whnfCore cheap depth h st with
+               | .err err => .err err
+               | .ok v st₁ =>
+                 match v with
+                 | .lam .. =>
+                   (whnfAppRR mode r fe cheap depth n v (Expr.getAppArgsArr (.app f' a)) 0 st₁).run
+                     (whnfCoreLoopRR mode r fe cheap depth n)
+                 | _ =>
+                   if headIsRecR fe v then
+                     (whnfAppRR mode r fe cheap depth n v (Expr.getAppArgsArr (.app f' a)) 0 st₁).run
+                       (whnfCoreLoopRR mode r fe cheap depth n)
+                   else
+                     let res :=
+                       (Expr.reusePtr1 (y := Expr.reApplySpine v (.app f' a)) h v Expr.ptrDecFast
+                         (fun hv => ⟨.app f' a, by rw [hv, ← hh]; exact (reApplySpine_getAppFn (.app f' a)).symm⟩)
+                         (fun _ => ⟨Expr.reApplySpine v (.app f' a), rfl⟩)).1
+                     .ok res st₁) =
+              ((if isStuckHeadC h then whnfStuckR mode r.toCoreFnsI fe cheap depth n h (.app f' a)
+                else do
+                  let v ← r.toCoreFnsI.whnfCore cheap depth h
+                  match v with
+                  | .lam .. => whnfAppR mode r.toCoreFnsI fe cheap depth n v (Expr.getAppArgsArr (.app f' a)) 0
+                  | _ =>
+                    if headIsRec fe v then
+                      whnfAppR mode r.toCoreFnsI fe cheap depth n v (Expr.getAppArgsArr (.app f' a)) 0
+                    else
+                      let res :=
+                        (Expr.reusePtr1 (y := Expr.reApplySpine v (.app f' a)) h v Expr.ptrDecFast
+                          (fun hv => ⟨.app f' a, by rw [hv, ← hh]; exact (reApplySpine_getAppFn (.app f' a)).symm⟩)
+                          (fun _ => ⟨Expr.reApplySpine v (.app f' a), rfl⟩)).1
+                      pure (.done res)) >>= fun s =>
+                match s with
+                | .next e' => whnfCoreLoopFast mode r.toCoreFnsI fe cheap depth n e'
+                | .done x => pure x) st := by
+            intro hns
+            rw [hns, ite_eq_right Bool.false_ne_true]
+            dsimp only [bind, StateT.bind, pure, StateT.pure, Except.bind, Except.pure]
+            rw [toCoreFnsI_whnfCore]
+            cases r.whnfCore cheap depth h st with
+            | err _ => rfl
+            | ok v st₁ =>
+              dsimp only [ERes.toExcept, Except.bind]
+              have hnonlamV : ∀ (v' : Expr md),
+                  ERes.toExcept (if headIsRecR fe v' then
+                    (whnfAppRR mode r fe cheap depth n v' (Expr.getAppArgsArr (.app f' a)) 0 st₁).run
+                      (whnfCoreLoopRR mode r fe cheap depth n)
+                  else
+                    let res :=
+                      (Expr.reusePtr1 (y := Expr.reApplySpine v' (.app f' a)) h v' Expr.ptrDecFast
+                        (fun hv => ⟨.app f' a, by rw [hv, ← hh]; exact (reApplySpine_getAppFn (.app f' a)).symm⟩)
+                        (fun _ => ⟨Expr.reApplySpine v' (.app f' a), rfl⟩)).1
+                    .ok res st₁) =
+                  (((if headIsRec fe v' then
+                      whnfAppR mode r.toCoreFnsI fe cheap depth n v' (Expr.getAppArgsArr (.app f' a)) 0
+                    else
+                      let res :=
+                        (Expr.reusePtr1 (y := Expr.reApplySpine v' (.app f' a)) h v' Expr.ptrDecFast
+                          (fun hv => ⟨.app f' a, by rw [hv, ← hh]; exact (reApplySpine_getAppFn (.app f' a)).symm⟩)
+                          (fun _ => ⟨Expr.reApplySpine v' (.app f' a), rfl⟩)).1
+                      pure (.done res)) >>= fun s =>
+                    match s with
+                    | .next e' => whnfCoreLoopFast mode r.toCoreFnsI fe cheap depth n e'
+                    | .done x => pure x) st₁) := by
+                intro v'
+                rw [headIsRecR_eq]
+                by_cases hrec : headIsRec fe v' = true
+                · rw [ite_eq_left hrec, ite_eq_left hrec]
+                  exact hrunApp v' (Expr.getAppArgsArr (.app f' a)) st₁
+                · rw [ite_eq_right hrec, ite_eq_right hrec]; rfl
+              dsimp only [ERes.toExcept, bind, StateT.bind, pure, Except.bind] at hnonlamV
+              cases v with
+              | lam ty' body' mb' => exact hrunApp (.lam ty' body' mb') (Expr.getAppArgsArr (.app f' a)) st₁
+              | bvar i => exact hnonlamV (.bvar i)
+              | fvar i t => exact hnonlamV (.fvar i t)
+              | sort u => exact hnonlamV (.sort u)
+              | const n us => exact hnonlamV (.const n us)
+              | app f₁ a₁ => exact hnonlamV (.app f₁ a₁)
+              | forallE t b m => exact hnonlamV (.forallE t b m)
+              | letE t v' b l => exact hnonlamV (.letE t v' b l)
+              | lit l => exact hnonlamV (.lit l)
+              | proj s i e' => exact hnonlamV (.proj s i e')
+          cases h with
+          | sort _ | fvar _ _ | forallE _ _ _ | lit _ =>
+            simp only [isStuckHeadC, whnfStuckR, ↓reduceIte]; rfl
+          | const c us =>
+            simp only [isStuckHeadC, whnfStuckR, ↓reduceIte, FEnv.withFind?_eq]
+            cases fe.find? c with
+            | none => rfl
+            | some ci =>
+              cases ci with
+              | recInfo cv mI rP rules =>
+                dsimp only [bind, StateT.bind, pure, StateT.pure]
+                rw [StepRes.run_toExcept _ _ (fun e' st' => whnfCoreLoopRR_toExcept r fe cheap depth n e' st')]
+                rw [whnfStuckRecRR_toExcept]
+                have hbind : ∀ (x : Except (CheckError md) (LoopStep (Expr md) × CState md))
+                    (f : Expr md → CState md → Except (CheckError md) (Expr md × CState md)),
+                    Except.bind x (fun p => LoopStep.run f p.1 p.2) =
+                    Except.bind x (fun p => (match p.1 with | .next e' => f e' | .done v => StateT.pure v) p.2) := by
+                  intro x f; cases x with | error _ => rfl | ok p => rcases p with ⟨ls, st₁⟩; cases ls <;> rfl
+                exact hbind _ _
+              | _ => rfl
+          | bvar _ | app _ _ | lam _ _ _ | letE _ _ _ _ | proj _ _ _ =>
+            exact hnonstuck rfl
+        exact hdispatch (Expr.getAppFn f') rfl
+      cases f with
+      | lam ty body mb =>
         dsimp only [bind, StateT.bind, pure, StateT.pure]
         rw [toCoreFnsI_whnfCore]
         cases r.whnfCore cheap depth (.lam ty body mb) st with
@@ -5979,7 +6243,15 @@ private theorem whnfCoreLoopRR_toExcept (r : FastFns md) (fe : FEnv md) (cheap :
                     exact whnfCoreLoopRR_toExcept r fe cheap depth n (Expr.instantiate1C body' a 0) st₃
                   | false => rfl
           all_goals exact hrunApp _ #[a] st₁
-      all_goals exact hnonlamF _
+      | bvar k => exact hnonlamF (.bvar k)
+      | fvar k t => exact hnonlamF (.fvar k t)
+      | sort u => exact hnonlamF (.sort u)
+      | const n us => exact hnonlamF (.const n us)
+      | app f₁ a₁ => exact hnonlamF (.app f₁ a₁)
+      | forallE t b m => exact hnonlamF (.forallE t b m)
+      | letE t v' b l => exact hnonlamF (.letE t v' b l)
+      | lit l => exact hnonlamF (.lit l)
+      | proj s k e' => exact hnonlamF (.proj s k e')
 termination_by n _ _ => (n, 0, 0, 0)
 decreasing_by
   all_goals (apply Prod.Lex.left; omega)
@@ -6148,6 +6420,18 @@ on every iteration and tail-calls directly. -/
     match r.whnfCore false depth e st with
     | .err err => .err err
     | .ok e₁ st₁ =>
+      let unfoldConst (cn : Key md) (us : List Level) (isApp : Bool) (st' : CState md) : ERes md :=
+        fe.withFind? cn (fun _ => .ok e₁ st') fun ci =>
+          match ci with
+          | .defnInfo cv v _ =>
+            if sameLen us cv.levelParams then
+              match constValAtWithMR cn cv v us st' with
+              | .err err => .err err
+              | .ok v' st₂ =>
+                let nextE := if isApp then Expr.reApplySpine v' e₁ else v'
+                whnfLoopFastNR r fe natOk depth n nextE st₂
+            else .ok e₁ st'
+          | _ => .ok e₁ st'
       match e₁ with
       | .app .. =>
         match reduceNatIFastR r fe natOk depth e₁ st₁ with
@@ -6156,47 +6440,56 @@ on every iteration and tail-calls directly. -/
           if (n != 0) && e₂.isLit then .ok e₂ st₂
           else whnfLoopFastNR r fe natOk depth n e₂ st₂
         | .none st₂ =>
-          match unfoldInfoC fe e₁ with
-          | some (cn, us, cv, v, _) =>
-            match constValAtWithMR cn cv v us st₂ with
-            | .err err => .err err
-            | .ok v' st₃ =>
-              whnfLoopFastNR r fe natOk depth n (Expr.reApplySpine v' e₁) st₃
-          | none => .ok e₁ st₂
-      | _ =>
-        match unfoldInfoC fe e₁ with
-        | some (cn, us, cv, v, _) =>
-          match constValAtWithMR cn cv v us st₁ with
-          | .err err => .err err
-          | .ok v' st₂ =>
-            whnfLoopFastNR r fe natOk depth n (Expr.reApplySpine v' e₁) st₂
-        | none => .ok e₁ st₁
+          match Expr.getAppFn e₁ with
+          | .const cn us => unfoldConst cn us true st₂
+          | _ => .ok e₁ st₂
+      | .const cn us => unfoldConst cn us false st₁
+      | _ => .ok e₁ st₁
 
 private theorem whnfLoopFastNR_unfold_eq (r : FastFns md) (fe : FEnv md) (natOk : Bool)
-    (depth n : Nat) (e₁ : Expr md) (st : CState md)
+    (depth n : Nat) (e₁ : Expr md) (cn : Key md) (us : List Level) (isApp : Bool)
+    (st : CState md)
+    (hgf : Expr.getAppFn e₁ = .const cn us)
+    (hre : ∀ v', (if isApp then Expr.reApplySpine v' e₁ else v') = Expr.reApplySpine v' e₁)
     (ih : ∀ e' st', (whnfLoopFastNR r fe natOk depth n e' st').toExcept =
         whnfLoopFastN r.toCoreFnsI fe natOk depth n e' st') :
-    ERes.toExcept (match unfoldInfoC fe e₁ with
-      | some (cn, us, cv, v, _) =>
-        match constValAtWithMR cn cv v us st with
-        | .err err => .err err
-        | .ok v' st₂ =>
-          whnfLoopFastNR r fe natOk depth n (Expr.reApplySpine v' e₁) st₂
-      | none => .ok e₁ st) =
+    ERes.toExcept (fe.withFind? cn (fun _ => .ok e₁ st) fun ci =>
+      match ci with
+      | .defnInfo cv v _ =>
+        if sameLen us cv.levelParams then
+          match constValAtWithMR cn cv v us st with
+          | .err err => .err err
+          | .ok v' st₂ =>
+            let nextE := if isApp then Expr.reApplySpine v' e₁ else v'
+            whnfLoopFastNR r fe natOk depth n nextE st₂
+        else .ok e₁ st
+      | _ => .ok e₁ st) =
     (Except.bind (unfoldDefinitionI fe e₁ st) fun p =>
       match p.1 with
       | some e₂ => whnfLoopFastN r.toCoreFnsI fe natOk depth n e₂ p.2
       | none => .ok (e₁, p.2)) := by
-  unfold unfoldDefinitionI
-  cases unfoldInfoC fe e₁ with
+  rw [FEnv.withFind?_eq]
+  unfold unfoldDefinitionI unfoldInfoC
+  rw [hgf]
+  dsimp only
+  cases fe.find? cn with
   | none => rfl
-  | some info =>
-    rcases info with ⟨cn, us, cv, v, hint⟩
-    dsimp only [unfoldWithInfoI, bind, StateT.bind, pure, StateT.pure]
-    rw [← constValAtWithMR_toExcept]
-    cases constValAtWithMR cn cv v us st with
-    | err _ => rfl
-    | ok v' st₂ => exact ih (Expr.reApplySpine v' e₁) st₂
+  | some ci =>
+    cases ci with
+    | defnInfo cv v hint =>
+      dsimp only
+      by_cases hlen : sameLen us cv.levelParams = true
+      · rw [ite_eq_left hlen, ite_eq_left hlen]
+        dsimp only [unfoldWithInfoI, bind, StateT.bind, pure, StateT.pure]
+        rw [← constValAtWithMR_toExcept]
+        cases constValAtWithMR cn cv v us st with
+        | err _ => rfl
+        | ok v' st₂ =>
+          dsimp only [ERes.toExcept, Except.bind]
+          rw [hre v']
+          exact ih (Expr.reApplySpine v' e₁) st₂
+      · rw [ite_eq_right hlen, ite_eq_right hlen]; rfl
+    | _ => rfl
 
 private theorem whnfLoopFastNR_toExcept (r : FastFns md) (fe : FEnv md) (natOk : Bool)
     (depth : Nat) :
@@ -6226,25 +6519,27 @@ private theorem whnfLoopFastNR_toExcept (r : FastFns md) (fe : FEnv md) (natOk :
           · rw [ite_eq_right hl, ite_eq_right hl]; exact ih e₂ st₂
         | none st₂ =>
           dsimp only [OptERes.toExcept, Except.bind, bind, StateT.bind, pure, StateT.pure]
-          refine (whnfLoopFastNR_unfold_eq r fe natOk depth n (.app f₁ b₁) st₂ ih).trans ?_
-          dsimp only [Except.bind]
-          cases unfoldDefinitionI fe (.app f₁ b₁) st₂ with
-          | error _ => rfl
-          | ok p => rcases p with ⟨o, st₃⟩; cases o <;> rfl
+          cases hgf : Expr.getAppFn (.app f₁ b₁) with
+          | const cn us =>
+            dsimp only
+            refine (whnfLoopFastNR_unfold_eq r fe natOk depth n (.app f₁ b₁) cn us true st₂ hgf (fun _ => rfl) ih).trans ?_
+            dsimp only [Except.bind]
+            cases unfoldDefinitionI fe (.app f₁ b₁) st₂ with
+            | error _ => rfl
+            | ok p => rcases p with ⟨o, st₃⟩; cases o <;> rfl
+          | _ =>
+            unfold unfoldDefinitionI unfoldInfoC
+            rw [hgf]; rfl
+      case const cn us =>
+        dsimp only [reduceNatIFast, pure, StateT.pure, Except.bind, Except.pure, bind, StateT.bind]
+        refine (whnfLoopFastNR_unfold_eq r fe natOk depth n (.const cn us) cn us false st₁ rfl (fun _ => rfl) ih).trans ?_
+        dsimp only [Except.bind]
+        cases unfoldDefinitionI fe (.const cn us) st₁ with
+        | error _ => rfl
+        | ok p => rcases p with ⟨o, st₃⟩; cases o <;> rfl
       all_goals
         dsimp only [reduceNatIFast, pure, StateT.pure, Except.bind, Except.pure, bind, StateT.bind,
-          unfoldDefinitionI, unfoldWithInfoI]
-        cases unfoldInfoC fe _ with
-        | none => rfl
-        | some info =>
-          rcases info with ⟨cn, us, cv, v, hint⟩
-          dsimp only [bind, StateT.bind, pure, StateT.pure, Except.bind, Except.pure]
-          rw [← constValAtWithMR_toExcept]
-          cases constValAtWithMR cn cv v us st₁ with
-          | err _ => rfl
-          | ok v' st₂ =>
-            dsimp only [ERes.toExcept, Except.bind, Except.pure]
-            exact ih (Expr.reApplySpine v' _) st₂
+          unfoldDefinitionI, unfoldInfoC, Expr.getAppFn]
 
 @[inline, specialize md r] def whnfBodyIFastR (r : FastFns md) (fe : @& FEnv md) (natOk : Bool)
     (depth : Nat) (e : Expr md) (st : CState md) : ERes md :=
@@ -6937,7 +7232,8 @@ private theorem inferPisIR_toExcept (r : FastFns md) (d : Nat) :
     all_goals exact inferPisLeafIR_toExcept mode r d _ k fvs stk st
 
 /-- Single-allocation `.proj` inference helper shared by `inferBodyIFastR` and
-`inferBodyIOIFastR`. -/
+`inferBodyIOIFastR` (zero-`Option` CPS `FEnv.withFind?`, zero `ProjEntry` alloc,
+direct `Expr.getAppArgsArr`). -/
 @[specialize md r] def inferProjIR (r : FastFns md) (fe : @& FEnv md)
     (depth : Nat) (sn : Key md) (i : Nat) (pe : Expr md) (st : CState md) : ERes md :=
   match r.infer depth pe st with
@@ -6948,17 +7244,24 @@ private theorem inferPisIR_toExcept (r : FastFns md) (d : Nat) :
     | .ok te st₂ =>
       match Expr.getAppFn te with
       | .const T us =>
-        match fe.findProj? T i with
-        | some entry =>
-          let targs := Expr.getAppArgsC te
-          if T == sn && targs.length == entry.numParams && sameLen us entry.levelParams then
-            if Level.isZero entry.structSort &&
-                !Level.isZero (Level.subst entry.levelParams us entry.fieldSort) then
-              .err (.invalid "projection from a propositional structure must be a proposition")
-            else
-              .ok (entry.typeAtI us targs pe) st₂
-          else .err (.notImplemented "projection without a native entry")
-        | none => .err (.notImplemented "projection without a native entry")
+        if T == sn then
+          fe.withFind? (projTableName T)
+            (fun _ => .err (.notImplemented "projection without a native entry"))
+            (fun ci =>
+              match ci with
+              | .projInfo tbl =>
+                if decide (i < tbl.numFields) && Expr.appSpineLen te 0 == tbl.numParams &&
+                    sameLen us tbl.levelParams then
+                  if Level.isZero tbl.structSort &&
+                      !Level.isZero (Level.subst tbl.levelParams us (tbl.guards.getD i .zero)) then
+                    .err (.invalid "projection from a propositional structure must be a proposition")
+                  else
+                    .ok (Expr.instantiateRev
+                      (Expr.instLevelParams tbl.levelParams us (tbl.bodies.getD i default))
+                      ((Expr.getAppArgsArr te).push pe) 0) st₂
+                else .err (.notImplemented "projection without a native entry")
+              | _ => .err (.notImplemented "projection without a native entry"))
+        else .err (.notImplemented "projection without a native entry")
       | _ => .err (.notImplemented "projection without a native entry")
 
 private theorem inferProjIR_toExcept (r : FastFns md) (fe : FEnv md)
@@ -6980,27 +7283,56 @@ private theorem inferProjIR_toExcept (r : FastFns md) (fe : FEnv md)
       cases Expr.getAppFn te with
       | const T us =>
         dsimp only [bind, StateT.bind, pure, StateT.pure, Except.bind, Except.pure]
-        cases fe.findProj? T i with
-        | none => rfl
-        | some entry =>
-          dsimp only [bind, StateT.bind, pure, StateT.pure, Except.bind, Except.pure]
-          have hcond :
-              (T == sn && (Expr.getAppArgsC te).length == entry.numParams &&
-                sameLen us entry.levelParams) = true ↔
-              (T = sn ∧ (Expr.getAppArgsC te).length = entry.numParams ∧
-                us.length = entry.levelParams.length) := by
-            simp only [Bool.and_eq_true, beq_iff_eq, sameLen_eq, and_assoc]
-          by_cases hc :
-              (T = sn ∧ (Expr.getAppArgsC te).length = entry.numParams ∧
-                us.length = entry.levelParams.length)
-          · rw [ite_eq_left (hcond.mpr hc), ite_eq_left hc]
-            cases hz1 : Level.isZero entry.structSort with
-            | false => simp only [Bool.false_and, Bool.false_eq_true, ↓reduceIte]; rfl
-            | true =>
-              cases hz2 : Level.isZero (Level.subst entry.levelParams us entry.fieldSort) with
-              | true => simp only [Bool.not_true, Bool.and_false, Bool.false_eq_true, ↓reduceIte]; rfl
-              | false => simp only [Bool.not_false, Bool.and_true, ↓reduceIte, Bool.false_eq_true]; rfl
-          · rw [ite_eq_right (fun h => hc (hcond.mp h)), ite_eq_right hc]; rfl
+        by_cases hT : (T == sn) = true
+        · rw [ite_eq_left hT, FEnv.withFind?_eq]
+          have hTeq : T = sn := beq_iff_eq.mp hT
+          unfold FEnv.findProj?
+          cases fe.find? (projTableName T) with
+          | none => rfl
+          | some ci =>
+            cases ci with
+            | projInfo tbl =>
+              dsimp only [bind, StateT.bind, pure, StateT.pure, Except.bind, Except.pure]
+              by_cases hi : i < tbl.numFields
+              · rw [ite_eq_left hi]
+                dsimp only [bind, StateT.bind, pure, StateT.pure, Except.bind, Except.pure,
+                  ProjTable.entry, ProjEntry.typeAtI]
+                have hlenEq : (Expr.getAppArgsC te).length = Expr.appSpineLen te 0 := by
+                  rw [Expr.getAppArgsC, ← appSpineLen_eq_getAppArgsAccC_len te [], List.length_nil]
+                have hcond :
+                    (decide (i < tbl.numFields) && Expr.appSpineLen te 0 == tbl.numParams &&
+                      sameLen us tbl.levelParams) = true ↔
+                    (T = sn ∧ (Expr.getAppArgsC te).length = tbl.numParams ∧
+                      us.length = tbl.levelParams.length) := by
+                  simp only [Bool.and_eq_true, decide_eq_true_eq, beq_iff_eq, sameLen_eq, hlenEq,
+                    hi, hTeq, true_and]
+                by_cases hc :
+                    (T = sn ∧ (Expr.getAppArgsC te).length = tbl.numParams ∧
+                      us.length = tbl.levelParams.length)
+                · rw [ite_eq_left (hcond.mpr hc), ite_eq_left hc]
+                  cases hz1 : Level.isZero tbl.structSort with
+                  | false =>
+                    simp only [Bool.false_and, Bool.false_eq_true, ↓reduceIte,
+                      getAppArgsArr_eq_toArray_getAppArgsC]; rfl
+                  | true =>
+                    cases hz2 : Level.isZero (Level.subst tbl.levelParams us (tbl.guards.getD i .zero)) with
+                    | true =>
+                      simp only [Bool.not_true, Bool.and_false, Bool.false_eq_true, ↓reduceIte,
+                        getAppArgsArr_eq_toArray_getAppArgsC]; rfl
+                    | false =>
+                      simp only [Bool.not_false, Bool.and_true, ↓reduceIte, Bool.false_eq_true]; rfl
+                · rw [ite_eq_right (fun h => hc (hcond.mp h)), ite_eq_right hc]; rfl
+              · rw [ite_eq_right hi]
+                have hdec : decide (i < tbl.numFields) = false := decide_eq_false hi
+                simp only [hdec, Bool.false_and, Bool.false_eq_true, ↓reduceIte]; rfl
+            | _ => rfl
+        · rw [ite_eq_right hT]
+          have hTne : T ≠ sn := fun h => hT (beq_iff_eq.mpr h)
+          cases fe.findProj? T i with
+          | none => rfl
+          | some entry =>
+            dsimp only [bind, StateT.bind, pure, StateT.pure, Except.bind, Except.pure]
+            rw [ite_eq_right (fun h => hTne h.1)]; rfl
       | _ => rfl
 
 /-- Single-allocation twin of `inferBodyIFast` (ZERO `r.toCoreFnsI` calls!). -/
@@ -7008,9 +7340,7 @@ private theorem inferProjIR_toExcept (r : FastFns md) (fe : FEnv md)
     (natOk strOk : Bool) (depth : Nat) (e : Expr md) (st : CState md) : ERes md :=
   match e with
   | .const n us =>
-    match fe.find? n with
-    | none => .err (unknownConstError n)
-    | some ci =>
+    fe.withFind? n (fun _ => .err (unknownConstError n)) fun ci =>
       if ci.isTowerEntry then
         .err (.invalid msg!"projection table entry used as a constant {n}")
       else
@@ -7108,6 +7438,7 @@ private theorem inferBodyIFastR_toExcept (r : FastFns md) (fe : FEnv md)
   | const n us =>
     unfold inferBodyIFastR inferBodyIFast
     dsimp only
+    rw [FEnv.withFind?_eq]
     cases fe.find? n with
     | none => rfl
     | some ci =>
@@ -7353,9 +7684,7 @@ private theorem inferBodyIFastR_toExcept (r : FastFns md) (fe : FEnv md)
               .err (.invalid (Msg.withTerms "function expected"
                 [("argument", a), ("function has type", w)]))
   | .const n us =>
-    match fe.find? n with
-    | none => .err (unknownConstError n)
-    | some ci =>
+    fe.withFind? n (fun _ => .err (unknownConstError n)) fun ci =>
       if ci.isTowerEntry then
         .err (.invalid msg!"projection table entry used as a constant {n}")
       else
@@ -7444,6 +7773,7 @@ private theorem inferBodyIOIFastR_toExcept (r : FastFns md) (fe : FEnv md)
   | const n us =>
     unfold inferBodyIOIFastR inferBodyIOIFast
     dsimp only
+    rw [FEnv.withFind?_eq]
     cases fe.find? n with
     | none => rfl
     | some ci =>
@@ -8093,12 +8423,14 @@ private theorem propIrrelIR_toExcept (r : FastFns md) (fe : FEnv md)
                         | _ => rfl
               | _ => rfl
 
-/-- Single-allocation twin of `lazyDeltaStepI` (`DeltaStepR`: 1 alloc vs 3). -/
+/-- Single-allocation zero-`Option` CPS twin of `lazyDeltaStepI`: eliminates both
+`unfoldInfoC` 5-tuples and `Option.some ci` allocations via `FEnv.withFind?`, and
+deduplicates `fe.find?` to a single lookup whenever `a` and `b` share the same head
+constant (`na == nb`, across `none`, non-`defnInfo`, and `defnInfo` outcomes). -/
 @[specialize mode md r] def lazyDeltaStepIR (r : FastFns md) (fe : @& FEnv md)
     (depth : Nat) (a b : Expr md) (st : CState md) : DeltaStepR md :=
-  match unfoldInfoC fe a, unfoldInfoC fe b with
-  | none, none => .unknown st
-  | some (na, usa, cva, va, _), none =>
+  let unfoldOnlyA (na : Key md) (usa : List Level) (cva : ConstantVal md) (va : Expr md) :
+      DeltaStepR md :=
     match tryUnfoldProjAppIR r depth b st with
     | .err err => .err err
     | .some b₂ st₁ => deltaQuickIR mode r depth a b₂ st₁
@@ -8109,7 +8441,8 @@ private theorem propIrrelIR_toExcept (r : FastFns md) (fe : FEnv md)
         match r.whnfCore true depth a₂ st₂ with
         | .err err => .err err
         | .ok a₃ st₃ => deltaQuickIR mode r depth a₃ b st₃
-  | none, some (nb, usb, cvb, vb, _) =>
+  let unfoldOnlyB (nb : Key md) (usb : List Level) (cvb : ConstantVal md) (vb : Expr md) :
+      DeltaStepR md :=
     match tryUnfoldProjAppIR r depth a st with
     | .err err => .err err
     | .some a₂ st₁ => deltaQuickIR mode r depth a₂ b st₁
@@ -8120,235 +8453,456 @@ private theorem propIrrelIR_toExcept (r : FastFns md) (fe : FEnv md)
         match r.whnfCore true depth b₂ st₂ with
         | .err err => .err err
         | .ok b₃ st₃ => deltaQuickIR mode r depth a b₃ st₃
-  | some (na, usa, cva, va, ha), some (nb, usb, cvb, vb, hb) =>
-    if ReducibilityHint.lt hb ha then
-      match unfoldWithInfoIR na usa cva va a st with
+  let unfoldBoth (na : Key md) (usa : List Level) (cva : ConstantVal md) (va : Expr md)
+      (nb : Key md) (usb : List Level) (cvb : ConstantVal md) (vb : Expr md)
+      (st' : CState md) : DeltaStepR md :=
+    match unfoldWithInfoIR na usa cva va a st' with
+    | .err err => .err err
+    | .ok a₂ st₁ =>
+      match unfoldWithInfoIR nb usb cvb vb b st₁ with
       | .err err => .err err
-      | .ok a₂ st₁ =>
-        match r.whnfCore true depth a₂ st₁ with
+      | .ok b₂ st₂ =>
+        match r.whnfCore true depth a₂ st₂ with
         | .err err => .err err
-        | .ok a₃ st₂ => deltaQuickIR mode r depth a₃ b st₂
-    else if ReducibilityHint.lt ha hb then
-      match unfoldWithInfoIR nb usb cvb vb b st with
-      | .err err => .err err
-      | .ok b₂ st₁ =>
-        match r.whnfCore true depth b₂ st₁ with
-        | .err err => .err err
-        | .ok b₃ st₂ => deltaQuickIR mode r depth a b₃ st₂
-    else
-      let unfoldBoth (st' : CState md) : DeltaStepR md :=
-        match unfoldWithInfoIR na usa cva va a st' with
-        | .err err => .err err
-        | .ok a₂ st₁ =>
-          match unfoldWithInfoIR nb usb cvb vb b st₁ with
+        | .ok a₃ st₃ =>
+          match r.whnfCore true depth b₂ st₃ with
           | .err err => .err err
-          | .ok b₂ st₂ =>
-            match r.whnfCore true depth a₂ st₂ with
-            | .err err => .err err
-            | .ok a₃ st₃ =>
-              match r.whnfCore true depth b₂ st₃ with
-              | .err err => .err err
-              | .ok b₃ st₄ => deltaQuickIR mode r depth a₃ b₃ st₄
-      if ReducibilityHint.sameRegular ha hb &&
-          (a matches .app ..) && (b matches .app ..) && na == nb then
-        if Expr.appSpineLen a 0 == Expr.appSpineLen b 0 then
-          match isEquivListLMR usa usb st with
-          | .err err => .err err
-          | .some true st₁ =>
-            match defEqAppArgsIR r depth a b st₁ with
-            | .err err => .err err
-            | .ok true st₂ => .eq st₂
-            | .ok false st₂ => unfoldBoth st₂
-          | .some false st₁ | .none st₁ => unfoldBoth st₁
-        else unfoldBoth st
-      else unfoldBoth st
+          | .ok b₃ st₄ => deltaQuickIR mode r depth a₃ b₃ st₄
+  let onlyB (nb : Key md) (usb : List Level) : DeltaStepR md :=
+    fe.withFind? nb (fun _ => .unknown st) fun cib =>
+      match cib with
+      | .defnInfo cvb vb _ =>
+        if sameLen usb cvb.levelParams then unfoldOnlyB nb usb cvb vb
+        else .unknown st
+      | _ => .unknown st
+  let fallbackB (na : Key md) : DeltaStepR md :=
+    match Expr.getAppFn b with
+    | .const nb usb => if na == nb then .unknown st else onlyB nb usb
+    | _ => .unknown st
+  match Expr.getAppFn a with
+  | .const na usa =>
+    fe.withFind? na
+      (fun _ => fallbackB na)
+      (fun cia =>
+        match cia with
+        | .defnInfo cva va ha =>
+          if sameLen usa cva.levelParams then
+            match Expr.getAppFn b with
+            | .const nb usb =>
+              if na == nb then
+                if sameLen usb cva.levelParams then
+                  if (match ha with | .regular _ => true | _ => false) &&
+                      (a matches .app ..) && (b matches .app ..) then
+                    if Expr.appSpineLen a 0 == Expr.appSpineLen b 0 then
+                      match isEquivListLMR usa usb st with
+                      | .err err => .err err
+                      | .some true st₁ =>
+                        match defEqAppArgsIR r depth a b st₁ with
+                        | .err err => .err err
+                        | .ok true st₂ => .eq st₂
+                        | .ok false st₂ => unfoldBoth na usa cva va nb usb cva va st₂
+                      | .some false st₁ | .none st₁ => unfoldBoth na usa cva va nb usb cva va st₁
+                    else unfoldBoth na usa cva va nb usb cva va st
+                  else unfoldBoth na usa cva va nb usb cva va st
+                else unfoldOnlyA na usa cva va
+              else
+                fe.withFind? nb (fun _ => unfoldOnlyA na usa cva va) fun cib =>
+                  match cib with
+                  | .defnInfo cvb vb hb =>
+                    if sameLen usb cvb.levelParams then
+                      if ReducibilityHint.lt hb ha then
+                        match unfoldWithInfoIR na usa cva va a st with
+                        | .err err => .err err
+                        | .ok a₂ st₁ =>
+                          match r.whnfCore true depth a₂ st₁ with
+                          | .err err => .err err
+                          | .ok a₃ st₂ => deltaQuickIR mode r depth a₃ b st₂
+                      else if ReducibilityHint.lt ha hb then
+                        match unfoldWithInfoIR nb usb cvb vb b st with
+                        | .err err => .err err
+                        | .ok b₂ st₁ =>
+                          match r.whnfCore true depth b₂ st₁ with
+                          | .err err => .err err
+                          | .ok b₃ st₂ => deltaQuickIR mode r depth a b₃ st₂
+                      else unfoldBoth na usa cva va nb usb cvb vb st
+                    else unfoldOnlyA na usa cva va
+                  | _ => unfoldOnlyA na usa cva va
+            | _ => unfoldOnlyA na usa cva va
+          else
+            match Expr.getAppFn b with
+            | .const nb usb =>
+              if na == nb then
+                if sameLen usb cva.levelParams then unfoldOnlyB nb usb cva va
+                else .unknown st
+              else onlyB nb usb
+            | _ => .unknown st
+        | _ => fallbackB na)
+  | _ =>
+    match Expr.getAppFn b with
+    | .const nb usb => onlyB nb usb
+    | _ => .unknown st
+
+private theorem reducibilityHint_lt_self (h : ReducibilityHint) : h.lt h = false := by
+  cases h <;> simp [ReducibilityHint.lt]
 
 private theorem lazyDeltaStepIR_toExcept (r : FastFns md) (fe : FEnv md)
     (depth : Nat) (a b : Expr md) (st : CState md) :
     (lazyDeltaStepIR mode r fe depth a b st).toExcept =
       lazyDeltaStepI mode r.toCoreFnsI fe depth a b st := by
-  unfold lazyDeltaStepIR lazyDeltaStepI
-  dsimp only [bind, StateT.bind, pure, StateT.pure]
-  cases unfoldInfoC fe a with
-  | none =>
-    cases unfoldInfoC fe b with
-    | none => rfl
-    | some ib =>
-      rcases ib with ⟨nb, usb, cvb, vb, hb⟩
-      dsimp only [bind, StateT.bind, pure, StateT.pure, Except.bind, Except.pure]
-      rw [← tryUnfoldProjAppIR_toExcept]
-      cases tryUnfoldProjAppIR r depth a st with
+  have hunfoldOnlyA : ∀ (na : Key md) (usa : List Level) (cva : ConstantVal md) (va : Expr md),
+      DeltaStepR.toExcept (match tryUnfoldProjAppIR r depth b st with
+      | .err err => .err err
+      | .some b₂ st₁ => deltaQuickIR mode r depth a b₂ st₁
+      | .none st₁ =>
+        match unfoldWithInfoIR na usa cva va a st₁ with
+        | .err err => .err err
+        | .ok a₂ st₂ =>
+          match r.whnfCore true depth a₂ st₂ with
+          | .err err => .err err
+          | .ok a₃ st₃ => deltaQuickIR mode r depth a₃ b st₃) =
+      ((do
+        match ← tryUnfoldProjAppI r.toCoreFnsI depth b with
+        | some b₂ => deltaQuickI mode r.toCoreFnsI depth a b₂
+        | none =>
+          let a₂ ← unfoldWithInfoI na usa cva va a
+          let a₃ ← r.toCoreFnsI.whnfCore true depth a₂
+          deltaQuickI mode r.toCoreFnsI depth a₃ b) st) := by
+    intro na usa cva va
+    dsimp only [bind, StateT.bind, pure, StateT.pure, Except.bind, Except.pure]
+    rw [← tryUnfoldProjAppIR_toExcept]
+    cases tryUnfoldProjAppIR r depth b st with
+    | err _ => rfl
+    | some b₂ st₁ => exact deltaQuickIR_toExcept mode r depth a b₂ st₁
+    | none st₁ =>
+      dsimp only [OptERes.toExcept, Except.bind, bind, StateT.bind, pure, StateT.pure]
+      rw [← unfoldWithInfoIR_toExcept]
+      cases unfoldWithInfoIR na usa cva va a st₁ with
       | err _ => rfl
-      | some a₂ st₁ => exact deltaQuickIR_toExcept mode r depth a₂ b st₁
-      | none st₁ =>
-        dsimp only [OptERes.toExcept, Except.bind, bind, StateT.bind, pure, StateT.pure]
-        rw [← unfoldWithInfoIR_toExcept]
-        cases unfoldWithInfoIR nb usb cvb vb b st₁ with
+      | ok a₂ st₂ =>
+        dsimp only [ERes.toExcept, Except.bind, bind, StateT.bind, pure, StateT.pure]
+        rw [toCoreFnsI_whnfCore]
+        cases r.whnfCore true depth a₂ st₂ with
         | err _ => rfl
-        | ok b₂ st₂ =>
-          dsimp only [ERes.toExcept, Except.bind, bind, StateT.bind, pure, StateT.pure]
-          rw [toCoreFnsI_whnfCore]
-          cases r.whnfCore true depth b₂ st₂ with
-          | err _ => rfl
-          | ok b₃ st₃ => exact deltaQuickIR_toExcept mode r depth a b₃ st₃
-  | some ia =>
-    rcases ia with ⟨na, usa, cva, va, ha⟩
-    cases unfoldInfoC fe b with
-    | none =>
-      dsimp only [bind, StateT.bind, pure, StateT.pure, Except.bind, Except.pure]
-      rw [← tryUnfoldProjAppIR_toExcept]
-      cases tryUnfoldProjAppIR r depth b st with
+        | ok a₃ st₃ => exact deltaQuickIR_toExcept mode r depth a₃ b st₃
+  have hunfoldOnlyB : ∀ (nb : Key md) (usb : List Level) (cvb : ConstantVal md) (vb : Expr md),
+      DeltaStepR.toExcept (match tryUnfoldProjAppIR r depth a st with
+      | .err err => .err err
+      | .some a₂ st₁ => deltaQuickIR mode r depth a₂ b st₁
+      | .none st₁ =>
+        match unfoldWithInfoIR nb usb cvb vb b st₁ with
+        | .err err => .err err
+        | .ok b₂ st₂ =>
+          match r.whnfCore true depth b₂ st₂ with
+          | .err err => .err err
+          | .ok b₃ st₃ => deltaQuickIR mode r depth a b₃ st₃) =
+      ((do
+        match ← tryUnfoldProjAppI r.toCoreFnsI depth a with
+        | some a₂ => deltaQuickI mode r.toCoreFnsI depth a₂ b
+        | none =>
+          let b₂ ← unfoldWithInfoI nb usb cvb vb b
+          let b₃ ← r.toCoreFnsI.whnfCore true depth b₂
+          deltaQuickI mode r.toCoreFnsI depth a b₃) st) := by
+    intro nb usb cvb vb
+    dsimp only [bind, StateT.bind, pure, StateT.pure, Except.bind, Except.pure]
+    rw [← tryUnfoldProjAppIR_toExcept]
+    cases tryUnfoldProjAppIR r depth a st with
+    | err _ => rfl
+    | some a₂ st₁ => exact deltaQuickIR_toExcept mode r depth a₂ b st₁
+    | none st₁ =>
+      dsimp only [OptERes.toExcept, Except.bind, bind, StateT.bind, pure, StateT.pure]
+      rw [← unfoldWithInfoIR_toExcept]
+      cases unfoldWithInfoIR nb usb cvb vb b st₁ with
       | err _ => rfl
-      | some b₂ st₁ => exact deltaQuickIR_toExcept mode r depth a b₂ st₁
-      | none st₁ =>
-        dsimp only [OptERes.toExcept, Except.bind, bind, StateT.bind, pure, StateT.pure]
-        rw [← unfoldWithInfoIR_toExcept]
-        cases unfoldWithInfoIR na usa cva va a st₁ with
+      | ok b₂ st₂ =>
+        dsimp only [ERes.toExcept, Except.bind, bind, StateT.bind, pure, StateT.pure]
+        rw [toCoreFnsI_whnfCore]
+        cases r.whnfCore true depth b₂ st₂ with
         | err _ => rfl
-        | ok a₂ st₂ =>
+        | ok b₃ st₃ => exact deltaQuickIR_toExcept mode r depth a b₃ st₃
+  have hunfoldBoth : ∀ (na : Key md) (usa : List Level) (cva : ConstantVal md) (va : Expr md)
+      (nb : Key md) (usb : List Level) (cvb : ConstantVal md) (vb : Expr md) (st' : CState md),
+      DeltaStepR.toExcept (match unfoldWithInfoIR na usa cva va a st' with
+      | .err err => .err err
+      | .ok a₂ st₁ =>
+        match unfoldWithInfoIR nb usb cvb vb b st₁ with
+        | .err err => .err err
+        | .ok b₂ st₂ =>
+          match r.whnfCore true depth a₂ st₂ with
+          | .err err => .err err
+          | .ok a₃ st₃ =>
+            match r.whnfCore true depth b₂ st₃ with
+            | .err err => .err err
+            | .ok b₃ st₄ => deltaQuickIR mode r depth a₃ b₃ st₄) =
+      ((do
+        let a₂ ← unfoldWithInfoI na usa cva va a
+        let b₂ ← unfoldWithInfoI nb usb cvb vb b
+        let a₃ ← r.toCoreFnsI.whnfCore true depth a₂
+        let b₃ ← r.toCoreFnsI.whnfCore true depth b₂
+        deltaQuickI mode r.toCoreFnsI depth a₃ b₃) st') := by
+    intro na usa cva va nb usb cvb vb st'
+    dsimp only [bind, StateT.bind, pure, StateT.pure, Except.bind, Except.pure]
+    rw [← unfoldWithInfoIR_toExcept]
+    cases unfoldWithInfoIR na usa cva va a st' with
+    | err _ => rfl
+    | ok a₂ st₁ =>
+      dsimp only [ERes.toExcept, Except.bind, bind, StateT.bind, pure, StateT.pure]
+      rw [← unfoldWithInfoIR_toExcept]
+      cases unfoldWithInfoIR nb usb cvb vb b st₁ with
+      | err _ => rfl
+      | ok b₂ st₂ =>
+        dsimp only [ERes.toExcept, Except.bind, bind, StateT.bind, pure, StateT.pure]
+        rw [toCoreFnsI_whnfCore]
+        cases r.whnfCore true depth a₂ st₂ with
+        | err _ => rfl
+        | ok a₃ st₃ =>
           dsimp only [ERes.toExcept, Except.bind, bind, StateT.bind, pure, StateT.pure]
           rw [toCoreFnsI_whnfCore]
-          cases r.whnfCore true depth a₂ st₂ with
+          cases r.whnfCore true depth b₂ st₃ with
           | err _ => rfl
-          | ok a₃ st₃ => exact deltaQuickIR_toExcept mode r depth a₃ b st₃
-    | some ib =>
-      rcases ib with ⟨nb, usb, cvb, vb, hb⟩
-      dsimp only [bind, StateT.bind, pure, StateT.pure, Except.bind, Except.pure]
-      by_cases h1 : ReducibilityHint.lt hb ha = true
-      · rw [ite_eq_left h1, ite_eq_left h1]
-        dsimp only [bind, StateT.bind, pure, StateT.pure, Except.bind, Except.pure]
-        rw [← unfoldWithInfoIR_toExcept]
-        cases unfoldWithInfoIR na usa cva va a st with
-        | err _ => rfl
-        | ok a₂ st₁ =>
-          dsimp only [ERes.toExcept, Except.bind, bind, StateT.bind, pure, StateT.pure]
-          rw [toCoreFnsI_whnfCore]
-          cases r.whnfCore true depth a₂ st₁ with
-          | err _ => rfl
-          | ok a₃ st₂ => exact deltaQuickIR_toExcept mode r depth a₃ b st₂
-      · rw [ite_eq_right h1, ite_eq_right h1]
-        by_cases h2 : ReducibilityHint.lt ha hb = true
-        · rw [ite_eq_left h2, ite_eq_left h2]
-          dsimp only [bind, StateT.bind, pure, StateT.pure, Except.bind, Except.pure]
-          rw [← unfoldWithInfoIR_toExcept]
-          cases unfoldWithInfoIR nb usb cvb vb b st with
-          | err _ => rfl
-          | ok b₂ st₁ =>
-            dsimp only [ERes.toExcept, Except.bind, bind, StateT.bind, pure, StateT.pure]
-            rw [toCoreFnsI_whnfCore]
-            cases r.whnfCore true depth b₂ st₁ with
-            | err _ => rfl
-            | ok b₃ st₂ => exact deltaQuickIR_toExcept mode r depth a b₃ st₂
-        · rw [ite_eq_right h2, ite_eq_right h2]
-          dsimp only [bind, StateT.bind, pure, StateT.pure, Except.bind, Except.pure]
-          have hunfoldBoth : ∀ (st' : CState md),
-              DeltaStepR.toExcept (match unfoldWithInfoIR na usa cva va a st' with
+          | ok b₃ st₄ => exact deltaQuickIR_toExcept mode r depth a₃ b₃ st₄
+  have honlyB : ∀ (nb : Key md) (usb : List Level),
+      Expr.getAppFn b = .const nb usb →
+      unfoldInfoC fe a = none →
+      DeltaStepR.toExcept (fe.withFind? nb (fun _ => .unknown st) fun cib =>
+        match cib with
+        | .defnInfo cvb vb _ =>
+          if sameLen usb cvb.levelParams then
+            match tryUnfoldProjAppIR r depth a st with
+            | .err err => .err err
+            | .some a₂ st₁ => deltaQuickIR mode r depth a₂ b st₁
+            | .none st₁ =>
+              match unfoldWithInfoIR nb usb cvb vb b st₁ with
               | .err err => .err err
-              | .ok a₂ st₁ =>
-                match unfoldWithInfoIR nb usb cvb vb b st₁ with
+              | .ok b₂ st₂ =>
+                match r.whnfCore true depth b₂ st₂ with
                 | .err err => .err err
-                | .ok b₂ st₂ =>
-                  match r.whnfCore true depth a₂ st₂ with
-                  | .err err => .err err
-                  | .ok a₃ st₃ =>
-                    match r.whnfCore true depth b₂ st₃ with
-                    | .err err => .err err
-                    | .ok b₃ st₄ => deltaQuickIR mode r depth a₃ b₃ st₄) =
-              (do
-                let a₂ ← unfoldWithInfoI na usa cva va a
-                let b₂ ← unfoldWithInfoI nb usb cvb vb b
-                let a₃ ← r.toCoreFnsI.whnfCore true depth a₂
-                let b₃ ← r.toCoreFnsI.whnfCore true depth b₂
-                deltaQuickI mode r.toCoreFnsI depth a₃ b₃) st' := by
-            intro st'
-            dsimp only [bind, StateT.bind, pure, StateT.pure, Except.bind, Except.pure]
-            rw [← unfoldWithInfoIR_toExcept]
-            cases unfoldWithInfoIR na usa cva va a st' with
-            | err _ => rfl
-            | ok a₂ st₁ =>
-              dsimp only [ERes.toExcept, Except.bind, bind, StateT.bind, pure, StateT.pure]
-              rw [← unfoldWithInfoIR_toExcept]
-              cases unfoldWithInfoIR nb usb cvb vb b st₁ with
-              | err _ => rfl
-              | ok b₂ st₂ =>
-                dsimp only [ERes.toExcept, Except.bind, bind, StateT.bind, pure, StateT.pure]
-                rw [toCoreFnsI_whnfCore]
-                cases r.whnfCore true depth a₂ st₂ with
-                | err _ => rfl
-                | ok a₃ st₃ =>
-                  dsimp only [ERes.toExcept, Except.bind, bind, StateT.bind, pure, StateT.pure]
-                  rw [toCoreFnsI_whnfCore]
-                  cases r.whnfCore true depth b₂ st₃ with
-                  | err _ => rfl
-                  | ok b₃ st₄ => exact deltaQuickIR_toExcept mode r depth a₃ b₃ st₄
-          cases hreg : ReducibilityHint.sameRegular ha hb with
-          | false =>
-            dsimp only [Bool.and]
-            rw [ite_eq_right Bool.false_ne_true, ite_eq_right Bool.false_ne_true]
-            dsimp only [bind, StateT.bind, pure, StateT.pure, Except.bind, Except.pure]
-            rw [ite_eq_right Bool.false_ne_true]
-            exact hunfoldBoth st
-          | true =>
-            cases a
-            case app fa xa =>
-              cases b
-              case app fb xb =>
-                cases hna : (na == nb) with
-                | false =>
-                  dsimp only [Bool.and]
-                  rw [ite_eq_right Bool.false_ne_true, ite_eq_right Bool.false_ne_true]
-                  dsimp only [bind, StateT.bind, pure, StateT.pure, Except.bind, Except.pure]
-                  rw [ite_eq_right Bool.false_ne_true]
-                  exact hunfoldBoth st
-                | true =>
-                  dsimp only [Bool.and]
-                  rw [ite_eq_left rfl, ite_eq_left rfl]
-                  cases hsl : (Expr.appSpineLen (.app fa xa) 0 == Expr.appSpineLen (.app fb xb) 0) with
-                  | false =>
-                    rw [ite_eq_right Bool.false_ne_true, ite_eq_right Bool.false_ne_true]
-                    dsimp only [bind, StateT.bind, pure, StateT.pure, Except.bind, Except.pure]
-                    rw [ite_eq_right Bool.false_ne_true]
-                    exact hunfoldBoth st
-                  | true =>
-                    rw [ite_eq_left rfl, ite_eq_left rfl]
-                    dsimp only [bind, StateT.bind, pure, StateT.pure, Except.bind, Except.pure]
-                    rw [← isEquivListLMR_toExcept]
-                    cases isEquivListLMR usa usb st with
-                    | err _ => rfl
-                    | none st₁ =>
-                      dsimp only [OptBRes.toExcept, Except.bind, Except.pure, pure, StateT.pure]
-                      rw [ite_eq_right Bool.false_ne_true]
-                      exact hunfoldBoth st₁
-                    | some ok st₁ =>
-                      cases ok with
+                | .ok b₃ st₃ => deltaQuickIR mode r depth a b₃ st₃
+          else .unknown st
+        | _ => .unknown st) =
+      lazyDeltaStepI mode r.toCoreFnsI fe depth a b st := by
+    intro nb usb hgb hua
+    rw [FEnv.withFind?_eq]
+    unfold lazyDeltaStepI
+    rw [hua]
+    unfold unfoldInfoC
+    rw [hgb]
+    dsimp only
+    cases fe.find? nb with
+    | none => rfl
+    | some cib =>
+      cases cib with
+      | defnInfo cvb vb hb =>
+        dsimp only
+        by_cases hlb : sameLen usb cvb.levelParams = true
+        · rw [ite_eq_left hlb, ite_eq_left hlb]
+          exact hunfoldOnlyB nb usb cvb vb
+        · rw [ite_eq_right hlb, ite_eq_right hlb]; rfl
+      | _ => rfl
+  have hnoneB : ∀ (hua : unfoldInfoC fe a = none) (hub : unfoldInfoC fe b = none),
+      (DeltaStepR.unknown st).toExcept = lazyDeltaStepI mode r.toCoreFnsI fe depth a b st := by
+    intro hua hub; unfold lazyDeltaStepI; rw [hua, hub]; rfl
+  unfold lazyDeltaStepIR
+  cases hga : Expr.getAppFn a with
+  | const na usa =>
+    dsimp only
+    rw [FEnv.withFind?_eq]
+    cases hfa : fe.find? na with
+    | none =>
+      have hua : unfoldInfoC fe a = none := by simp only [unfoldInfoC, hga, hfa]
+      cases hgb : Expr.getAppFn b with
+      | const nb usb =>
+        dsimp only
+        by_cases heq : (na == nb) = true
+        · rw [ite_eq_left heq]
+          have hnm : na = nb := beq_iff_eq.mp heq
+          have hub : unfoldInfoC fe b = none := by simp only [unfoldInfoC, hgb, ← hnm, hfa]
+          exact hnoneB hua hub
+        · rw [ite_eq_right heq]
+          exact honlyB nb usb hgb hua
+      | _ =>
+        exact hnoneB hua (by simp only [unfoldInfoC, hgb])
+    | some cia =>
+      cases cia with
+      | defnInfo cva va ha =>
+        dsimp only
+        by_cases hla : sameLen usa cva.levelParams = true
+        · rw [ite_eq_left hla]
+          have hua : unfoldInfoC fe a = some (na, usa, cva, va, ha) := by
+            simp only [unfoldInfoC, hga, hfa, hla, ↓reduceIte]
+          cases hgb : Expr.getAppFn b with
+          | const nb usb =>
+            dsimp only
+            by_cases heq : (na == nb) = true
+            · rw [ite_eq_left heq]
+              have hnm : na = nb := beq_iff_eq.mp heq
+              subst hnm
+              by_cases hlb : sameLen usb cva.levelParams = true
+              · rw [ite_eq_left hlb]
+                have hub : unfoldInfoC fe b = some (na, usb, cva, va, ha) := by
+                  simp only [unfoldInfoC, hgb, hfa, hlb, ↓reduceIte]
+                unfold lazyDeltaStepI
+                rw [hua, hub]
+                dsimp only
+                rw [reducibilityHint_lt_self ha, ite_eq_right Bool.false_ne_true,
+                  ite_eq_right Bool.false_ne_true]
+                cases ha with
+                | «opaque» | «abbrev» =>
+                  simp only [ReducibilityHint.sameRegular, Bool.false_and, Bool.false_eq_true, ↓reduceIte,
+                    bind, StateT.bind, pure, StateT.pure, Except.bind, Except.pure]
+                  exact hunfoldBoth na usa cva va na usb cva va st
+                | regular ht =>
+                  simp only [ReducibilityHint.sameRegular, beq_self_eq_true, Bool.true_and, Bool.and_true]
+                  cases a
+                  case app fa xa =>
+                    cases b
+                    case app fb xb =>
+                      simp only [Bool.true_and, ↓reduceIte]
+                      cases hsl : (Expr.appSpineLen (.app fa xa) 0 == Expr.appSpineLen (.app fb xb) 0) with
                       | false =>
-                        dsimp only [OptBRes.toExcept, Except.bind, Except.pure, pure, StateT.pure]
-                        rw [ite_eq_right Bool.false_ne_true]
-                        exact hunfoldBoth st₁
+                        simp only [Bool.false_eq_true, ↓reduceIte, bind, StateT.bind, pure, StateT.pure, Except.bind, Except.pure]
+                        exact hunfoldBoth na usa cva va na usb cva va st
                       | true =>
-                        dsimp only [OptBRes.toExcept, Except.bind]
-                        rw [← defEqAppArgsIR_toExcept]
-                        cases defEqAppArgsIR r depth (.app fa xa) (.app fb xb) st₁ with
+                        simp only [↓reduceIte, bind, StateT.bind, pure, Except.bind]
+                        rw [← isEquivListLMR_toExcept]
+                        cases isEquivListLMR usa usb st with
                         | err _ => rfl
-                        | ok eqv st₂ =>
-                          dsimp only [BRes.toExcept, Except.bind]
-                          cases eqv with
-                          | true => rfl
+                        | none st₁ =>
+                          simp only [OptBRes.toExcept, Except.pure, pure, StateT.pure, Bool.false_eq_true, ↓reduceIte]
+                          exact hunfoldBoth na usa cva va na usb cva va st₁
+                        | some ok st₁ =>
+                          cases ok with
                           | false =>
-                            rw [ite_eq_right Bool.false_ne_true]
-                            exact hunfoldBoth st₂
-              all_goals
-                dsimp only [Bool.and]
-                rw [ite_eq_right Bool.false_ne_true, ite_eq_right Bool.false_ne_true]
-                dsimp only [bind, StateT.bind, pure, StateT.pure, Except.bind, Except.pure]
-                rw [ite_eq_right Bool.false_ne_true]
-                exact hunfoldBoth st
-            all_goals
-              dsimp only [Bool.and]
-              rw [ite_eq_right Bool.false_ne_true, ite_eq_right Bool.false_ne_true]
-              dsimp only [bind, StateT.bind, pure, StateT.pure, Except.bind, Except.pure]
-              rw [ite_eq_right Bool.false_ne_true]
-              exact hunfoldBoth st
+                            simp only [OptBRes.toExcept, Except.pure, pure, StateT.pure, Bool.false_eq_true, ↓reduceIte]
+                            exact hunfoldBoth na usa cva va na usb cva va st₁
+                          | true =>
+                            dsimp only [OptBRes.toExcept, Except.bind]
+                            rw [← defEqAppArgsIR_toExcept]
+                            cases defEqAppArgsIR r depth (.app fa xa) (.app fb xb) st₁ with
+                            | err _ => rfl
+                            | ok eqv st₂ =>
+                              dsimp only [BRes.toExcept, Except.bind]
+                              cases eqv with
+                              | true => rfl
+                              | false =>
+                                simp only [Bool.false_eq_true, ↓reduceIte]
+                                exact hunfoldBoth na usa cva va na usb cva va st₂
+                    all_goals
+                      simp only [Bool.true_and, Bool.false_eq_true, ↓reduceIte,
+                        bind, StateT.bind, pure, StateT.pure, Except.bind, Except.pure]
+                      exact hunfoldBoth na usa cva va na usb cva va st
+                  all_goals
+                    simp only [Bool.false_and, Bool.false_eq_true, ↓reduceIte,
+                      bind, StateT.bind, pure, StateT.pure, Except.bind, Except.pure]
+                    exact hunfoldBoth na usa cva va na usb cva va st
+              · rw [ite_eq_right hlb]
+                have hub : unfoldInfoC fe b = none := by
+                  simp only [unfoldInfoC, hgb, hfa, hlb]; rfl
+                unfold lazyDeltaStepI; rw [hua, hub]
+                exact hunfoldOnlyA na usa cva va
+            · rw [ite_eq_right heq, FEnv.withFind?_eq]
+              cases hfb : fe.find? nb with
+              | none =>
+                have hub : unfoldInfoC fe b = none := by simp only [unfoldInfoC, hgb, hfb]
+                unfold lazyDeltaStepI; rw [hua, hub]
+                exact hunfoldOnlyA na usa cva va
+              | some cib =>
+                cases cib with
+                | defnInfo cvb vb hb =>
+                  dsimp only
+                  by_cases hlb : sameLen usb cvb.levelParams = true
+                  · rw [ite_eq_left hlb]
+                    have hub : unfoldInfoC fe b = some (nb, usb, cvb, vb, hb) := by
+                      simp only [unfoldInfoC, hgb, hfb, hlb, ↓reduceIte]
+                    unfold lazyDeltaStepI; rw [hua, hub]
+                    dsimp only [bind, StateT.bind, pure, StateT.pure, Except.bind, Except.pure]
+                    by_cases h1 : ReducibilityHint.lt hb ha = true
+                    · rw [ite_eq_left h1, ite_eq_left h1]
+                      dsimp only [bind, StateT.bind, pure, StateT.pure, Except.bind, Except.pure]
+                      rw [← unfoldWithInfoIR_toExcept]
+                      cases unfoldWithInfoIR na usa cva va a st with
+                      | err _ => rfl
+                      | ok a₂ st₁ =>
+                        dsimp only [ERes.toExcept, Except.bind, bind, StateT.bind, pure, StateT.pure]
+                        rw [toCoreFnsI_whnfCore]
+                        cases r.whnfCore true depth a₂ st₁ with
+                        | err _ => rfl
+                        | ok a₃ st₂ => exact deltaQuickIR_toExcept mode r depth a₃ b st₂
+                    · rw [ite_eq_right h1, ite_eq_right h1]
+                      by_cases h2 : ReducibilityHint.lt ha hb = true
+                      · rw [ite_eq_left h2, ite_eq_left h2]
+                        dsimp only [bind, StateT.bind, pure, StateT.pure, Except.bind, Except.pure]
+                        rw [← unfoldWithInfoIR_toExcept]
+                        cases unfoldWithInfoIR nb usb cvb vb b st with
+                        | err _ => rfl
+                        | ok b₂ st₁ =>
+                          dsimp only [ERes.toExcept, Except.bind, bind, StateT.bind, pure, StateT.pure]
+                          rw [toCoreFnsI_whnfCore]
+                          cases r.whnfCore true depth b₂ st₁ with
+                          | err _ => rfl
+                          | ok b₃ st₂ => exact deltaQuickIR_toExcept mode r depth a b₃ st₂
+                      · rw [ite_eq_right h2, ite_eq_right h2]
+                        have hneq : (na == nb) = false := Bool.eq_false_iff.mpr heq
+                        rw [hneq, Bool.and_false]
+                        rw [ite_eq_right Bool.false_ne_true]
+                        dsimp only [bind, StateT.bind, pure, StateT.pure, Except.bind, Except.pure]
+                        rw [ite_eq_right Bool.false_ne_true]
+                        exact hunfoldBoth na usa cva va nb usb cvb vb st
+                  · rw [ite_eq_right hlb]
+                    have hub : unfoldInfoC fe b = none := by
+                      simp only [unfoldInfoC, hgb, hfb, hlb]; rfl
+                    unfold lazyDeltaStepI; rw [hua, hub]
+                    exact hunfoldOnlyA na usa cva va
+                | _ =>
+                  have hub : unfoldInfoC fe b = none := by simp only [unfoldInfoC, hgb, hfb]
+                  unfold lazyDeltaStepI; rw [hua, hub]
+                  exact hunfoldOnlyA na usa cva va
+          | _ =>
+            have hub : unfoldInfoC fe b = none := by simp only [unfoldInfoC, hgb]
+            unfold lazyDeltaStepI; rw [hua, hub]
+            exact hunfoldOnlyA na usa cva va
+        · rw [ite_eq_right hla]
+          have hua : unfoldInfoC fe a = none := by
+            simp only [unfoldInfoC, hga, hfa, hla]; rfl
+          cases hgb : Expr.getAppFn b with
+          | const nb usb =>
+            dsimp only
+            by_cases heq : (na == nb) = true
+            · rw [ite_eq_left heq]
+              have hnm : na = nb := beq_iff_eq.mp heq
+              subst hnm
+              by_cases hlb : sameLen usb cva.levelParams = true
+              · rw [ite_eq_left hlb]
+                have hub : unfoldInfoC fe b = some (na, usb, cva, va, ha) := by
+                  simp only [unfoldInfoC, hgb, hfa, hlb, ↓reduceIte]
+                unfold lazyDeltaStepI; rw [hua, hub]
+                exact hunfoldOnlyB na usb cva va
+              · rw [ite_eq_right hlb]
+                have hub : unfoldInfoC fe b = none := by
+                  simp only [unfoldInfoC, hgb, hfa, hlb]; rfl
+                exact hnoneB hua hub
+            · rw [ite_eq_right heq]
+              exact honlyB nb usb hgb hua
+          | _ =>
+            exact hnoneB hua (by simp only [unfoldInfoC, hgb])
+      | _ =>
+        have hua : unfoldInfoC fe a = none := by simp only [unfoldInfoC, hga, hfa]
+        cases hgb : Expr.getAppFn b with
+        | const nb usb =>
+          dsimp only
+          by_cases heq : (na == nb) = true
+          · rw [ite_eq_left heq]
+            have hnm : na = nb := beq_iff_eq.mp heq
+            have hub : unfoldInfoC fe b = none := by simp only [unfoldInfoC, hgb, ← hnm, hfa]
+            exact hnoneB hua hub
+          · rw [ite_eq_right heq]
+            exact honlyB nb usb hgb hua
+        | _ =>
+          exact hnoneB hua (by simp only [unfoldInfoC, hgb])
+  | _ =>
+    have hua : unfoldInfoC fe a = none := by simp only [unfoldInfoC, hga]
+    cases hgb : Expr.getAppFn b with
+    | const nb usb => exact honlyB nb usb hgb hua
+    | _ => exact hnoneB hua (by simp only [unfoldInfoC, hgb])
 
 /-- Single-allocation twin of `lazyDeltaReductionIFast` (`LazyResR`: 1 alloc vs 3). -/
 @[specialize mode md r] def lazyDeltaReductionIFastR (r : FastFns md) (fe : @& FEnv md)
@@ -9269,18 +9823,19 @@ mutual
         match Expr.getAppFn g with
         | .sort _ | .fvar .. | .forallE .. | .lit _ => .ok e st
         | .const cn us =>
-          match fe.find? cn with
-          | some (.recInfo cv mI rP rules) =>
-            let r : FastFns md :=
-              { whnfCore := fastWhnfCoreR fe natOk strOk (fuel + 1)
-                whnf := fastWhnfR fe natOk strOk (fuel + 1)
-                infer := fastInferR fe natOk strOk (fuel + 1)
-                defeq := fastDefeqR fe natOk strOk (fuel + 1)
-                annotate := fastAnnotateR fe natOk strOk (fuel + 1)
-                inferIO := fastInferIOR fe natOk strOk (fuel + 1) }
-            (whnfStuckRecRR mode r fe c d (whnfCoreLoopFuel - 1) cn us cv mI rP rules e st).run
-              (whnfCoreLoopRR mode r fe c d (whnfCoreLoopFuel - 1))
-          | _ => .ok e st
+          fe.withFind? cn (fun _ => .ok e st) fun ci =>
+            match ci with
+            | .recInfo cv mI rP rules =>
+              let r : FastFns md :=
+                { whnfCore := fastWhnfCoreR fe natOk strOk (fuel + 1)
+                  whnf := fastWhnfR fe natOk strOk (fuel + 1)
+                  infer := fastInferR fe natOk strOk (fuel + 1)
+                  defeq := fastDefeqR fe natOk strOk (fuel + 1)
+                  annotate := fastAnnotateR fe natOk strOk (fuel + 1)
+                  inferIO := fastInferIOR fe natOk strOk (fuel + 1) }
+              (whnfStuckRecRR mode r fe c d (whnfCoreLoopFuel - 1) cn us cv mI rP rules e st).run
+                (whnfCoreLoopRR mode r fe c d (whnfCoreLoopFuel - 1))
+            | _ => .ok e st
         | _ => runCoreMemo ()
     | .proj .. => runCoreMemo ()
     | _ =>
@@ -9334,29 +9889,32 @@ termination_by fuel _ _ _ _ => fuel
     match e with
     | .sort _ | .fvar .. | .forallE .. | .lam .. | .lit _ => .ok e st
     | .const c us =>
-      match fe.find? c with
-      | some (.defnInfo cv v _) =>
-        if sameLen us cv.levelParams then runDefn c cv v us false
-        else .ok e st
-      | _ => .ok e st
+      fe.withFind? c (fun _ => .ok e st) fun ci =>
+        match ci with
+        | .defnInfo cv v _ =>
+          if sameLen us cv.levelParams then runDefn c cv v us false
+          else .ok e st
+        | _ => .ok e st
     | .app g _ =>
       match Expr.getAppFn g with
       | .sort _ | .fvar .. | .forallE .. | .lit _ => .ok e st
       | .const c us =>
-        match fe.find? c with
-        | some (.defnInfo cv v _) =>
-          if !us.isEmpty || !isNatReduceKey c then
-            if sameLen us cv.levelParams then runDefn c cv v us true
-            else memoWhnfSelfR d e st
-          else runBody ()
-        | some (.recInfo cv mI _ _) =>
-          if !(sameLen us cv.levelParams && mI + 1 ≤ Expr.appSpineLen e 0) &&
-              (!us.isEmpty || !isNatReduceKey c) then
-            memoWhnfSelfR d e st
-          else runBody ()
-        | _ =>
+        let fallback : Unit → ERes md := fun _ =>
           if !us.isEmpty || !isNatReduceKey c then .ok e st
           else runBody ()
+        fe.withFind? c fallback fun ci =>
+          match ci with
+          | .defnInfo cv v _ =>
+            if !us.isEmpty || !isNatReduceKey c then
+              if sameLen us cv.levelParams then runDefn c cv v us true
+              else memoWhnfSelfR d e st
+            else runBody ()
+          | .recInfo cv mI _ _ =>
+            if !(sameLen us cv.levelParams && mI + 1 ≤ Expr.appSpineLen e 0) &&
+                (!us.isEmpty || !isNatReduceKey c) then
+              memoWhnfSelfR d e st
+            else runBody ()
+          | _ => fallback ()
       | _ => runBody ()
     | _ => runBody ()
 termination_by fuel _ _ _ => fuel
@@ -9626,13 +10184,15 @@ private theorem coreKnotIFastGen_eq (fe : FEnv md) :
         have hconst : ∀ (g a : Expr md) (cn : Key md) (us : List Level),
             (∀ ty body mb, g ≠ .lam ty body mb) →
             Expr.getAppFn g = .const cn us →
-            ERes.toExcept (match fe.find? cn with
-            | some (.recInfo cv mI rP rules) =>
-              (whnfStuckRecRR mode rf fe c d (whnfCoreLoopFuel - 1) cn us cv mI rP rules (.app g a) st).run
-                (whnfCoreLoopRR mode rf fe c d (whnfCoreLoopFuel - 1))
-            | _ => .ok (.app g a) st) =
+            ERes.toExcept (fe.withFind? cn (fun _ => .ok (.app g a) st) fun ci =>
+              match ci with
+              | .recInfo cv mI rP rules =>
+                (whnfStuckRecRR mode rf fe c d (whnfCoreLoopFuel - 1) cn us cv mI rP rules (.app g a) st).run
+                  (whnfCoreLoopRR mode rf fe c d (whnfCoreLoopFuel - 1))
+              | _ => .ok (.app g a) st) =
             whnfCoreBodyI mode (coreKnotI mode fe (fuel' + 1)) fe c d (.app g a) st := by
           intro g a cn us hnl hgf
+          rw [FEnv.withFind?_eq]
           cases g with
           | lam ty body mb => exact absurd rfl (hnl ty body mb)
           | _ =>
@@ -9785,6 +10345,7 @@ private theorem coreKnotIFastGen_eq (fe : FEnv md) :
         | const c us =>
           unfold memoWhnfI isWhnfStuck
           dsimp only
+          rw [FEnv.withFind?_eq]
           cases hfc : fe.find? c with
           | none => rfl
           | some ci =>
@@ -9876,6 +10437,7 @@ private theorem coreKnotIFastGen_eq (fe : FEnv md) :
             dsimp only
             unfold memoWhnfI isWhnfStuck
             simp only [hgf]
+            rw [FEnv.withFind?_eq]
             cases hfc : fe.find? c with
             | none =>
               dsimp only

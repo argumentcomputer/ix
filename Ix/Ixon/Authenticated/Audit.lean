@@ -153,7 +153,7 @@ end Ixon.Authenticated.Audit
 -- `ruled assumed 6 -> 0`) and update counts to `12743` compiled functions with zero unruled findings.
 /-- info: runtime closure of [Ixon.Authenticated.checkBytes,
  Ixon.Authenticated.checkBytesProjection,
- Address.admissionHash]: 12893 compiled functions; inherited externs 134, implemented_by 0, unsafe 86, csimp 20; ruled computed_field 30, ctorIdx 43, implemented_by 1, csimp 78 -/
+ Address.admissionHash]: 12039 compiled functions; inherited externs 135, implemented_by 0, unsafe 88, csimp 20; ruled computed_field 30, ctorIdx 45, implemented_by 1, csimp 78 -/
 #guard_msgs (whitespace := lax) in
 run_cmd Ix.Kernel.Audit.checkRuntimeWith Ixon.Authenticated.Audit.operations #[`Init, `Std] Ixon.Authenticated.Audit.rulings
 
@@ -344,7 +344,7 @@ and the prelude-copy check (`State.keepsPrelude` in `readStream`) from 6060, lik
 -- externs, `implemented_by`, `unsafe`, `assumed`, and `computed_field` counts are unchanged.
 -- Pure 64-byte `B2M16`, Lean 4.37.1 (`ctorIdx` rulings), and `e6e8efd271` eliminate all
 -- `Blake3.Rust` FFI (`ruled assumed 6 -> 0`) and update counts to `13166` compiled functions.
-/-- info: runtime closure of [Ixon.Authenticated.checkBytesTiered]: 13365 compiled functions; inherited externs 134, implemented_by 0, unsafe 86, csimp 20; ruled computed_field 30, ctorIdx 43, implemented_by 1, csimp 78 -/
+/-- info: runtime closure of [Ixon.Authenticated.checkBytesTiered]: 12189 compiled functions; inherited externs 135, implemented_by 0, unsafe 88, csimp 20; ruled computed_field 30, ctorIdx 45, implemented_by 1, csimp 78 -/
 #guard_msgs (whitespace := lax) in
 run_cmd Ix.Kernel.Audit.checkRuntimeWith #[``Ixon.Authenticated.checkBytesTiered] #[`Init, `Std] Ixon.Authenticated.Audit.rulings
 

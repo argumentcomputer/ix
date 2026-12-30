@@ -790,11 +790,7 @@ private def WinHints.ofWindowWithBuckets (ds : Array (Declaration .anon)) (lo hi
         match cv.type with
         | .forallE .. => nThm := nThm + 1
         | _ => nSig := nSig + 1
-      | .defnDecl cv _ _ =>
-        if natDivModNames.contains cv.name then nInd := nInd + 1
-        else nDefn := nDefn + 1
-        nSig := nSig + 1
-      | .opaqueDecl .. =>
+      | .defnDecl .. | .opaqueDecl .. =>
         nDefn := nDefn + 1
         nSig := nSig + 1
       | .axiomDecl _ | .quotDecl .. =>
@@ -850,6 +846,104 @@ private def WinHints.ofWindowWithBuckets (ds : Array (Declaration .anon)) (lo hi
               indParams := indParams.insert nm (nP, nF)
       | _ => pure ()
   return ({ thms, sigs, indParams }, indIdxs, defnIdxs, thmIdxs)
+
+/-- Theorem-only half of `WinHints.ofWindowWithBuckets` for parallel split build
+on large waves (`winLen ≥ 2048`): builds `thms` and `thmIdxs` independently from
+`sigs`/`indParams`/`indIdxs`/`defnIdxs`. -/
+private def WinHints.buildThmsPart (ds : Array (Declaration .anon)) (lo hi : Nat) :
+    Std.HashSet (Key .anon) × Array Nat := Id.run do
+  let mut nThm : Nat := 0
+  let mut nThmIdx : Nat := 0
+  for k in [lo:hi] do
+    if hk : k < ds.size then
+      match ds[k] with
+      | .thmDecl cv _ =>
+        nThmIdx := nThmIdx + 1
+        match cv.type with
+        | .forallE .. => nThm := nThm + 1
+        | _ => pure ()
+      | _ => pure ()
+  let mut thms : Std.HashSet (Key .anon) :=
+    if nThm == 0 then {} else Std.HashSet.emptyWithCapacity nThm
+  let mut thmIdxs : Array Nat := Array.emptyWithCapacity nThmIdx
+  for k in [lo:hi] do
+    if hk : k < ds.size then
+      match ds[k] with
+      | .thmDecl cv _ =>
+        thmIdxs := thmIdxs.push k
+        match cv.type with
+        | .forallE .. => thms := thms.insert cv.name
+        | _ => pure ()
+      | _ => pure ()
+  return (thms, thmIdxs)
+
+/-- Non-theorem (plus non-`forallE` theorem sigs) half of `WinHints.ofWindowWithBuckets`
+for parallel split build on large waves (`winLen ≥ 2048`). -/
+private def WinHints.buildSigsPart (ds : Array (Declaration .anon)) (lo hi : Nat) :
+    Std.HashMap (Key .anon) (ConstantVal .anon) × Std.HashMap (Key .anon) (Nat × Nat) ×
+      Array Nat × Array Nat := Id.run do
+  let mut nSig : Nat := 0
+  let mut nDefn : Nat := 0
+  let mut nInd : Nat := 0
+  for k in [lo:hi] do
+    if hk : k < ds.size then
+      match ds[k] with
+      | .thmDecl cv _ =>
+        match cv.type with
+        | .forallE .. => pure ()
+        | _ => nSig := nSig + 1
+      | .defnDecl .. | .opaqueDecl .. =>
+        nDefn := nDefn + 1
+        nSig := nSig + 1
+      | .axiomDecl _ | .quotDecl .. =>
+        nSig := nSig + 1
+      | .indDecl block _ =>
+        nInd := nInd + 1
+        nSig := nSig + block.length
+      | _ => pure ()
+  let mut sigs : Std.HashMap (Key .anon) (ConstantVal .anon) :=
+    if nSig == 0 then {} else Std.HashMap.emptyWithCapacity nSig
+  let mut indParams : Std.HashMap (Key .anon) (Nat × Nat) :=
+    if nInd == 0 then {} else Std.HashMap.emptyWithCapacity nInd
+  let mut indIdxs : Array Nat := Array.emptyWithCapacity nInd
+  let mut defnIdxs : Array Nat := Array.emptyWithCapacity nDefn
+  for k in [lo:hi] do
+    if hk : k < ds.size then
+      match ds[k] with
+      | .thmDecl cv _ =>
+        match cv.type with
+        | .forallE .. => pure ()
+        | _ => sigs := sigs.insert cv.name cv
+      | .defnDecl cv _ _ =>
+        sigs := sigs.insert cv.name cv
+        if natDivModNames.contains cv.name then indIdxs := indIdxs.push k
+        else defnIdxs := defnIdxs.push k
+      | .opaqueDecl cv _ =>
+        sigs := sigs.insert cv.name cv
+        defnIdxs := defnIdxs.push k
+      | .axiomDecl cv | .quotDecl _ cv =>
+        sigs := sigs.insert cv.name cv
+      | .indDecl block _ =>
+        indIdxs := indIdxs.push k
+        let mut indName? : Option (Key .anon) := none
+        let mut indTy? : Option (Expr .anon) := none
+        let mut indCount : Nat := 0
+        let mut ctorInfo? : Option (Nat × Nat) := none
+        let mut ctorCount : Nat := 0
+        for ci in block do
+          let cv := ci.toConstantVal
+          sigs := sigs.insert cv.name cv
+          match ci with
+          | .indInfo cvT _ =>
+            indName? := some cvT.name; indTy? := some cvT.type; indCount := indCount + 1
+          | .ctorInfo _ nP nF => ctorInfo? := some (nP, nF); ctorCount := ctorCount + 1
+          | _ => pure ()
+        if indCount == 1 && ctorCount == 1 then
+          if let (some nm, some indTy, some (nP, nF)) := (indName?, indTy?, ctorInfo?) then
+            if indTy.piSortTeleLen? == some nP then
+              indParams := indParams.insert nm (nP, nF)
+      | _ => pure ()
+  return (sigs, indParams, indIdxs, defnIdxs)
 
 private def peelPisToLeaf : Expr .anon → List (Expr .anon) → Expr .anon × List (Expr .anon)
   | .forallE ty body _, bvars => peelPisToLeaf body (ty :: bvars)
@@ -4640,7 +4734,7 @@ private structure CommitOut (ev : Evidences .anon) (ds : Array (Declaration .ano
 private def commitWindow {ev : Evidences .anon} {ds : Array (Declaration .anon)}
     {core : CoreConfig} (feView : FEnv .anon) (natLitSnap strLitSnap : Bool)
     (lo hi : Nat) (hHi : hi ≤ ds.size)
-    (entries : Array (Option (Σ i : Fin ds.size, PreAnnotEntry ev feView core ds[i])))
+    (entries : { a : Array (Option (Σ i : Fin ds.size, PreAnnotEntry ev feView core ds[i])) // a.size = hi - lo })
     (phaseLog : Bool) (feOv : FEnv .anon) (visOv : Nat) :
     (k : Nat) → (hk : lo ≤ k) → (hkh : k ≤ hi) →
     (st : PhaseAState ev ds core k) →
@@ -4651,7 +4745,7 @@ private def commitWindow {ev : Evidences .anon} {ds : Array (Declaration .anon)}
   | k, hk, hkh, ⟨pos, fe, pend, hRun, hChain⟩, hReach, hOv, stats => do
     if hlt : k < hi then
       have hds : k < ds.size := Nat.lt_of_lt_of_le hlt hHi
-      let item? := (entries[k - lo]?).join
+      let item? := entries.1[k - lo]'(by rw [entries.2]; omega)
       match item? with
       | some ⟨idx, .thm cvA value chks hProof⟩ =>
         if hIdxEq : idx.val = k then
@@ -6797,7 +6891,7 @@ private def isTinySoftWave (ds : @& Array (Declaration .anon)) (lo hi : Nat) : B
         | .opaqueDecl .. =>
           defns := defns + 1
         | _ => pure ()
-    if len < 16 then true
+    if len < 16 then heavy == 0 || (heavy == 1 && defns ≤ 2)
     else heavy == 0 && defns ≤ 4
 
 private def installWavesIO (ev : Evidences .anon) (ds : Array (Declaration .anon))
@@ -6837,33 +6931,47 @@ private def installWavesIO (ev : Evidences .anon) (ds : Array (Declaration .anon
         let natLitSnap := natLitSupportedF st.fe
         let strLitSnap := strLitSupportedF st.fe
         let tMP0 ← if phaseLog then IO.monoNanosNow else pure 0
-        -- Overlap `WinHints.ofWindowWithBuckets` + `markPersistentAny wh` (which
-        -- only reads already-persistent `ds`) with `snap` (`markPersistentAny feView`
-        -- / overlay catch-up) on larger waves (`winLen ≥ 256`).
-        let whTask? ← if winLen ≥ 256 then do
+        -- Overlap `WinHints` construction + `markPersistentAny` (reads only already-persistent
+        -- `ds`) with `snap` (`markPersistentAny feView` / overlay catch-up):
+        -- - `winLen ≥ 2048`: 2-way parallel split (`buildThmsPart` + `buildSigsPart`) running
+        --   concurrently with `snap` (3 cores active simultaneously!).
+        -- - `64 ≤ winLen < 2048`: single background task overlapped with `snap`.
+        let whSplitTasks? ← if winLen ≥ 2048 then do
+            let tThms ← IO.asTask (prio := .default) do
+              let (thms, thmIdxs) := WinHints.buildThmsPart ds i winEnd
+              if persist then
+                markPersistentAny thms
+              pure (thms, thmIdxs)
+            let tSigs ← IO.asTask (prio := .default) do
+              let (sigs, indParams, indIdxs, defnIdxs) := WinHints.buildSigsPart ds i winEnd
+              if persist then
+                markPersistentAny sigs
+                markPersistentAny indParams
+              pure (sigs, indParams, indIdxs, defnIdxs)
+            pure (Sum.inl (tThms, tSigs))
+          else if winLen ≥ 64 then do
             let t ← IO.asTask (prio := .default) do
               let res := WinHints.ofWindowWithBuckets ds i winEnd
               if persist then
                 markPersistentAny res.1
               pure res
-            pure (some t)
-          else pure none
+            pure (Sum.inr (some t))
+          else pure (Sum.inr none)
         let doFlatten := feOv.overlay.isNone ||
-          st.fe.visibleBelow - baseVis ≥ 8192 ||
-          st.fe.visibleBelow - visOv ≥ 4096 ||
-          (st.fe.visibleBelow - baseVis ≥ 512 && winLen ≥ 4096)
+          st.fe.visibleBelow - baseVis ≥ 12288 ||
+          st.fe.visibleBelow - visOv ≥ 6144
         let snap : WaveSnap st ←
           if doFlatten then do
             let feView : FEnv .anon := { st.fe with env := Env.empty }
             if persist then
               markPersistentAny feView
             let feOvNext : FEnv .anon :=
-              { feView with overlay := some (Std.HashMap.emptyWithCapacity 512) }
+              { feView with overlay := some (Std.HashMap.emptyWithCapacity 2048) }
             have hEq : IdxEquiv st.fe feView := ⟨rfl, fun _ => rfl⟩
             have hovNone : st.fe.overlay = none := by rw [st.hChain.canon]; rfl
             have hOvNext : OvInv feOvNext st.fe.visibleBelow st.fe :=
               ⟨st.fe, st.hChain, PushChain.self st.hChain.canon, rfl,
-                IdxEquiv.withEmptyOverlay hovNone 512⟩
+                IdxEquiv.withEmptyOverlay hovNone 2048⟩
             pure ⟨feView, feOvNext, st.fe.visibleBelow, st.fe.visibleBelow, hEq, hOvNext, true⟩
           else do
             let added := (newConstsCAt visOv st.fe).reverse
@@ -6876,9 +6984,16 @@ private def installWavesIO (ev : Evidences .anon) (ds : Array (Declaration .anon
             pure ⟨feView, feView, st.fe.visibleBelow, baseVis, hEq, hOvNext, false⟩
         let feView := snap.feView
         let tWh0 ← if phaseLog then IO.monoNanosNow else pure 0
-        let (wh, indIdxs, defnIdxs, thmIdxs) ← match whTask? with
-          | some t => IO.ofExcept (← IO.wait t)
-          | none => do
+        let (wh, indIdxs, defnIdxs, thmIdxs) ← match whSplitTasks? with
+          | Sum.inl (tThms, tSigs) => do
+            let (thms, thmIdxs) ← IO.ofExcept (← IO.wait tThms)
+            let (sigs, indParams, indIdxs, defnIdxs) ← IO.ofExcept (← IO.wait tSigs)
+            let wh : WinHints := { thms, sigs, indParams }
+            if persist then
+              markPersistentAny wh
+            pure (wh, indIdxs, defnIdxs, thmIdxs)
+          | Sum.inr (some t) => IO.ofExcept (← IO.wait t)
+          | Sum.inr none => do
             let res := WinHints.ofWindowWithBuckets ds i winEnd
             if persist then
               markPersistentAny res.1
@@ -6911,14 +7026,16 @@ private def installWavesIO (ev : Evidences .anon) (ds : Array (Declaration .anon
             let acc ← drainIdxBucket ev feView wh core natLitSnap strLitSnap hNatView hStrView
               ds thmIdxs 16 thmRef persist thmFuel acc
             resRefs[w].set acc
-        let mut winArr : Array (Option (Σ idx : Fin ds.size, PreAnnotEntry ev feView core ds[idx])) :=
-          Array.replicate winLen none
+        let mut winArr : { a : Array (Option (Σ idx : Fin ds.size, PreAnnotEntry ev feView core ds[idx])) // a.size = winLen } :=
+          ⟨Array.replicate winLen none, Array.size_replicate⟩
         for r in resRefs do
           let arr ← r.modifyGet fun x => (x, #[])
           for item in arr do
             let k := item.1.val
-            if i ≤ k && k < winEnd then
-              winArr := winArr.set! (k - i) (some item)
+            if hge : i ≤ k then
+              if hlt' : k < winEnd then
+                winArr := ⟨winArr.1.set (k - i) (some item) (by rw [winArr.2]; omega),
+                           by rw [Array.size_set, winArr.2]⟩
         have hReach0 : LayerReach ev core feView natLitSnap strLitSnap st.pos st.fe st.pend :=
           LayerReach.atState st snap.hEq
         let tCom0 ← if phaseLog then IO.monoNanosNow else pure 0

@@ -1032,7 +1032,8 @@ it jumps straight to `onDiff ()` without calling structural equality; on pointer
     (fun _ _ => eqSub _ _))
   (fun _ _ => eqSub _ _)
 
-/-- Zero-alloc pointer-only equality check for 2 children. -/
+/-- Zero-alloc pointer-only equality check for 2 children (flat `&&` condition avoids
+nested `onDiff` duplication in LCNF/C). -/
 @[inline] def reusePtr2 {α₁ α₂ γ : Type} {y : γ}
     (a a' : @& α₁) (b b' : @& α₂)
     (dec₁ : (x z : @& α₁) → Decidable (x = z))
@@ -1043,21 +1044,20 @@ it jumps straight to `onDiff ()` without calling structural equality; on pointer
     fun ⟨_, h₁⟩ ⟨_, h₂⟩ => Subtype.ext (h₁.trans h₂.symm)
   withPtrAddr a (fun pa =>
     withPtrAddr a' (fun pa' =>
-      if pa == pa' then
-        withPtrAddr b (fun pb =>
-          withPtrAddr b' (fun pb' =>
-            if pb == pb' then
-              match dec₁ a' a, dec₂ b' b with
-              | isTrue h₁, isTrue h₂ => onSame h₁ h₂
-              | _, _ => onDiff ()
-            else onDiff ())
-          (fun _ _ => eqSub _ _))
-        (fun _ _ => eqSub _ _)
-      else onDiff ())
+      withPtrAddr b (fun pb =>
+        withPtrAddr b' (fun pb' =>
+          if pa == pa' && pb == pb' then
+            match dec₁ a' a, dec₂ b' b with
+            | isTrue h₁, isTrue h₂ => onSame h₁ h₂
+            | _, _ => onDiff ()
+          else onDiff ())
+        (fun _ _ => eqSub _ _))
+      (fun _ _ => eqSub _ _))
     (fun _ _ => eqSub _ _))
   (fun _ _ => eqSub _ _)
 
-/-- Zero-alloc pointer-only equality check for 3 children. -/
+/-- Zero-alloc pointer-only equality check for 3 children (flat `&&` condition avoids
+nested `onDiff` duplication in LCNF/C). -/
 @[inline] def reusePtr3 {α₁ α₂ α₃ γ : Type} {y : γ}
     (a a' : @& α₁) (b b' : @& α₂) (c c' : @& α₃)
     (dec₁ : (x z : @& α₁) → Decidable (x = z))
@@ -1069,41 +1069,38 @@ it jumps straight to `onDiff ()` without calling structural equality; on pointer
     fun ⟨_, h₁⟩ ⟨_, h₂⟩ => Subtype.ext (h₁.trans h₂.symm)
   withPtrAddr a (fun pa =>
     withPtrAddr a' (fun pa' =>
-      if pa == pa' then
-        withPtrAddr b (fun pb =>
-          withPtrAddr b' (fun pb' =>
-            if pb == pb' then
-              withPtrAddr c (fun pc =>
-                withPtrAddr c' (fun pc' =>
-                  if pc == pc' then
-                    match dec₁ a' a, dec₂ b' b, dec₃ c' c with
-                    | isTrue h₁, isTrue h₂, isTrue h₃ => onSame h₁ h₂ h₃
-                    | _, _, _ => onDiff ()
-                  else onDiff ())
-                (fun _ _ => eqSub _ _))
-              (fun _ _ => eqSub _ _)
-            else onDiff ())
+      withPtrAddr b (fun pb =>
+        withPtrAddr b' (fun pb' =>
+          withPtrAddr c (fun pc =>
+            withPtrAddr c' (fun pc' =>
+              if pa == pa' && pb == pb' && pc == pc' then
+                match dec₁ a' a, dec₂ b' b, dec₃ c' c with
+                | isTrue h₁, isTrue h₂, isTrue h₃ => onSame h₁ h₂ h₃
+                | _, _, _ => onDiff ()
+              else onDiff ())
+            (fun _ _ => eqSub _ _))
           (fun _ _ => eqSub _ _))
-        (fun _ _ => eqSub _ _)
-      else onDiff ())
+        (fun _ _ => eqSub _ _))
+      (fun _ _ => eqSub _ _))
     (fun _ _ => eqSub _ _))
   (fun _ _ => eqSub _ _)
 
 /-- Pointer-preserving `Level.subst.go`: returns `orig` (zero alloc, same pointer!)
-when `n ∉ ks` OR when `n` maps to `.param n` (partial identity substitution). -/
+when `n ∉ ks` OR when `n` maps to `.param n` (partial identity substitution), and
+returns `v` directly (zero `.param` reallocation) otherwise. -/
 def levelSubstGoReuse (ks : @& List LevelParam) (us : @& List Level)
     (orig : @& Level) (n : LevelParam) (horig : orig = .param n) :
     { r : Level // r = Level.subst.go ks us n } :=
   match ks, us with
   | k :: ks, v :: us =>
     if hk : k = n then
-      match v with
+      match hv : v with
       | .param m =>
         if hm : m = n then
           ⟨orig, by rw [Level.subst.go, ite_eq_left hk, horig, hm]⟩
         else
-          ⟨.param m, by rw [Level.subst.go, ite_eq_left hk]⟩
-      | v => ⟨v, by rw [Level.subst.go, ite_eq_left hk]⟩
+          ⟨v, by rw [Level.subst.go, ite_eq_left hk, hv]⟩
+      | _ => ⟨v, by rw [Level.subst.go, ite_eq_left hk, hv]⟩
     else
       let ⟨r, hr⟩ := levelSubstGoReuse ks us orig n horig
       ⟨r, by rw [Level.subst.go, ite_eq_right hk, hr]⟩
@@ -1139,11 +1136,17 @@ def levelSubstReuse (ks : @& List LevelParam) (us : @& List Level) (u : @& Level
     ⟨u, by rw [← levelSubstFast_eq]; unfold levelSubstFast; simp [h]⟩
 
 /-- Pointer-preserving `List.map (Level.subst ks us)`: returns the original list
-pointer with zero `List.cons` allocation when all elements are pointer-unchanged. -/
+pointer with zero `List.cons` allocation when all elements are pointer-unchanged,
+with a direct 1-element fast arm for single-universe constants. -/
 def levelsSubstReuse (ks : @& List LevelParam) (us : @& List Level) (vs : @& List Level) :
     { rs : List Level // rs = vs.map (Level.subst ks us) } :=
   match hv : vs with
   | [] => ⟨[], rfl⟩
+  | [v] =>
+    let ⟨v', hv'⟩ := levelSubstReuse ks us v
+    reusePtr1 v v' ptrDecLevelFast
+      (fun hve => ⟨vs, by rw [hv, List.map_cons, List.map_nil, ← hv', hve]⟩)
+      (fun _ => ⟨[v'], by rw [List.map_cons, List.map_nil, hv']⟩)
   | v :: rest =>
     let ⟨v', hv'⟩ := levelSubstReuse ks us v
     let ⟨rest', hr'⟩ := levelsSubstReuse ks us rest
@@ -1241,12 +1244,28 @@ theorem uint64_add_one_toNat {d : UInt64} (hd : d.toNat < 32767) :
     (d + 1).toNat = d.toNat + 1 := by
   rw [UInt64.toNat_add, UInt64.toNat_one, Nat.mod_eq_of_lt (by omega)]
 
-/-- Allocate a fresh 32-element zeroed scalar slot array for `Flat*Tab.singleton`. -/
+/-- Allocate a fresh 32-element zeroed scalar slot array for `FlatBTab`/`FlatTrueTab.singleton`. -/
 @[inline] def mkZeroSlots32 (rt : UInt64) :
     { a : Array Nat // a.size = 32 ∧ ∀ (i : Nat) (hi : i < a.size), a[i] = 0 } :=
   let cap := 32 + (rt ^^^ rt).toNat
   have hcap : cap = 32 := by simp [cap]
   ⟨Array.replicate cap 0, by simp [hcap], fun i hi => by simp⟩
+
+/-- Allocate a fresh RC=1 zeroed scalar slot array of length `cap` and write `val` at
+`idx` in place. Being `@[noinline]` with runtime `idx`/`val` prevents Lean's `ExtractClosed`
+from lifting `Array.replicate` to a persistent `lean_obj_once` closed term (eliminating
+`lean_copy_array` on every `FlatTab.singleton`). -/
+@[noinline] def mkZeroSlotsWith1 (cap : Nat) (idx : USize) (hlt : idx.toNat < cap) (val : Nat) :
+    { a : Array Nat // a.size = cap ∧
+      ∀ (i : Nat) (hi : i < a.size), a[i] = if i = idx.toNat then val else 0 } :=
+  let a := Array.replicate cap 0
+  have haSz : a.size = cap := by simp [a]
+  let a' := a.uset idx val (by omega)
+  ⟨a', by simp [a', haSz], fun i hi => by
+    by_cases h : idx.toNat = i
+    · subst h; simp [a', a]
+    · have hne : i ≠ idx.toNat := Ne.symm h
+      simp [a', a, Array.getElem_set, h, hne]⟩
 
 /-- Allocate a fresh RC=1 dense 1-element `Array (Expr md)` with explicit capacity
 `cap` (pass distinct capacities 16 and 17 for `nodes` and `vals` so LCNF CSE cannot
@@ -1319,43 +1338,42 @@ termination_by oldCap.toNat - i.toNat
 decreasing_by
   all_goals (have := USize.lt_iff_toNat_lt.mp h; omega)
 
-/-- Initial dense-indexed `FlatTab` of 32 scalar slots and capacity-16/17 dense
-`nodes`/`vals` containing one entry (ZERO `dummyExpr`, ZERO closed-term CSE). -/
+/-- Initial dense-indexed `FlatTab` of 64 scalar slots and capacity-32/33 dense
+`nodes`/`vals` containing one entry (ZERO `dummyExpr`, ZERO closed-term CSE).
+Allocated only on the 3rd distinct shared compound node via `FastMemo.insertU`. -/
 @[inline] def FlatTab.singleton {s : Expr md → Nat → Expr md}
     (meta20U : UInt64) (hm : meta20U.toNat < 2 ^ 42) (node val : Expr md)
     (eq : val = s node (meta20U.toNat % 65536)) : FlatTab s :=
   let slotU := packFlatSlotU meta20U 0
-  let ⟨slots0, hszS, hzeroS⟩ := mkZeroSlots32 meta20U
-  let ⟨nodes, hszN, hgetN⟩ := mkDense1 16 node
-  let ⟨vals, hszV, hgetV⟩ := mkDense1 17 val
-  let idx : USize := (meta20U >>> 16).toUSize &&& 31
-  have h31 : (31 : USize).toNat = 31 := usize_toNat_ofNat_lt (by decide)
-  have hltS : idx.toNat < slots0.size := by
-    have hle : idx.toNat ≤ (31 : USize).toNat := usize_land_le (meta20U >>> 16).toUSize 31
+  let idx : USize := (meta20U >>> 16).toUSize &&& 63
+  have h63 : (63 : USize).toNat = 63 := usize_toNat_ofNat_lt (by decide)
+  have hltS : idx.toNat < 64 := by
+    have hle : idx.toNat ≤ (63 : USize).toNat := usize_land_le (meta20U >>> 16).toUSize 63
     omega
+  let ⟨slots, hszS, hgetS⟩ := mkZeroSlotsWith1 64 idx hltS slotU.toNat
+  let ⟨nodes, hszN, hgetN⟩ := mkDense1 32 node
+  let ⟨vals, hszV, hgetV⟩ := mkDense1 33 val
   have hslot : slotU.toNat = meta20U.toNat * 1048576 + 1 := by
     simpa using packFlatSlotU_toNat hm (dIdxU := 0) (by decide)
-  { slots := slots0.uset idx slotU.toNat hltS
+  { slots := slots
     nodes := nodes
     vals := vals
-    mask := 31
-    hmask := by simp [hszS, h31]
+    mask := 63
+    hmask := by simp [hszS, h63]
     hmaskLt := by have := usize_size_ge; omega
     hvals := by omega
     hinv := fun i hi hne => by
-      by_cases hj : idx.toNat = i
-      · subst hj
-        have hsi : (slots0.uset idx slotU.toNat hltS)[idx.toNat]'hi = slotU.toNat := by
-          simp [Array.uset]
+      have hsi := hgetS i hi
+      by_cases hj : i = idx.toNat
+      · rw [ite_eq_left hj] at hsi
         rw [hsi]
         refine ⟨by omega, by omega, by unfold flatSlotIdx; omega, fun hd => ?_⟩
         have hidx0 : flatSlotIdx slotU.toNat = 0 := by unfold flatSlotIdx; omega
         have hdep : flatSlotDepth slotU.toNat = meta20U.toNat % 65536 := by
           unfold flatSlotDepth; omega
         simp only [hidx0, hdep, hgetN, hgetV, eq]
-      · have hi0 : i < slots0.size := by simpa [Array.uset] using hi
-        have hz := hzeroS i hi0
-        simp [Array.uset, Array.getElem_set, hj, hz] at hne }
+      · rw [ite_eq_right hj] at hsi
+        exact absurd hsi hne }
 
 /-- Append a new `(node, val)` entry to dense `nodes`/`vals` and write its packed
 scalar slot into `slots` in place (reusing `t`). -/
@@ -1658,7 +1676,7 @@ theorem uint64_toUInt32_toNat_of_lt {x : UInt64} (h : x.toNat < 65536) :
 - `.empty`: unboxed scalar `lean_box(0)` (0 alloc).
 - `.one`: 1 inline entry (40B, ZERO arrays, ZERO hashing on probe).
 - `.two`: 2 inline entries (64B = 1 cache line, ZERO arrays, ZERO hashing on probe).
-- `.table`: dense-indexed `FlatTab` (32 slots, 16/17 dense), allocated ONLY on the
+- `.table`: dense-indexed `FlatTab` (64 slots, 32/33 dense), allocated ONLY on the
   3rd distinct shared compound node. -/
 inductive FastMemo (s : Expr md → Nat → Expr md) where
   | empty
@@ -1675,7 +1693,7 @@ abbrev ResXPI (s : Expr md → Nat → Expr md) (e : Expr md) (c : Nat) :=
   { r : (Expr md) // r = s e c } × FastMemo s
 
 /-- Outlined insert/promotion for `FastMemo`: `.empty → .one → .two → .table`
-(promoting `.two` into a fresh 32-slot / 16-17 dense `FlatTab` on the 3rd entry). -/
+(promoting `.two` into a fresh 64-slot / 32-33 dense `FlatTab` on the 3rd entry). -/
 @[noinline] def FastMemo.insertU {s : Expr md → Nat → Expr md} (memo : FastMemo s)
     (addr : USize) (c32 : UInt32) (hc32 : c32.toNat < 65536)
     (node val : Expr md) (eq : val = s node c32.toNat) : FastMemo s :=
@@ -2414,10 +2432,30 @@ reading `e.data` on atoms; fast `dU == 0` path for `.bvar`. -/
     (hc : isCompound e = false) : { r : Expr md // r = instantiate1P v e dU.toNat } :=
   leaf1PU v e dU hc
 
-/-- Unboxed child step of `instantiate1XPUCore`: single `bvarLeDecU` cutoff catches all
-atoms, bound bvars, and closed compound nodes; live `.bvar`s call `@[noinline] leaf1BVar`
-with zero `Prod` allocation (keeping `instantiate1XPUCore` ultra-compact in L1i cache). -/
+/-- Unboxed child step of `instantiate1XPUCore` at depth `dU`: single `bvarLeDecU` cutoff,
+ultra-tiny inline `dU == 0 && i == 0` fast path returning `v` directly, and `@[noinline] leaf1BVar`
+for other live `.bvar`s with zero `Prod` allocation. -/
 @[inline] def enter1PU (v : @& (Expr md)) (e : @& (Expr md)) (dU : UInt64)
+    (memo : FastMemo (instantiate1P v))
+    (rec : (hcut : ¬ e.bvarB ≤ dU.toNat) → Squash (ResXPI (instantiate1P v) e dU.toNat)) :
+    Squash (ResXPI (instantiate1P v) e dU.toNat) :=
+  @dite _ (e.bvarB ≤ dU.toNat) (bvarLeDecU e dU)
+    (fun hcut => Squash.mk (⟨e, (instantiate1P_cut hcut).symm⟩, memo))
+    (fun hcut =>
+      match h : e with
+      | .bvar i =>
+        if hfast : dU == 0 && i == 0 then
+          have hdeq : dU = 0 := beq_iff_eq.mp (Bool.and_eq_true .. |>.mp hfast).1
+          have hieq : i = 0 := beq_iff_eq.mp (Bool.and_eq_true .. |>.mp hfast).2
+          Squash.mk (⟨v, by
+            subst hdeq; subst hieq
+            rw [UInt64.toNat_zero] at hcut; rw [UInt64.toNat_zero, instantiate1P]; simp [hcut]⟩, memo)
+        else Squash.mk (h ▸ leaf1BVar v e dU (by rw [h]; rfl), memo)
+      | _ => rec hcut)
+
+/-- Binder-body child step of `instantiate1XPUCore` at depth `dU + 1 ≠ 0`: omits the
+unreachable `dU == 0` check so `instantiate1XPUCore` stays compact in L1i cache. -/
+@[inline] def enter1PUBody (v : @& (Expr md)) (e : @& (Expr md)) (dU : UInt64)
     (memo : FastMemo (instantiate1P v))
     (rec : (hcut : ¬ e.bvarB ≤ dU.toNat) → Squash (ResXPI (instantiate1P v) e dU.toNat)) :
     Squash (ResXPI (instantiate1P v) e dU.toNat) :=
@@ -2454,22 +2492,22 @@ decreasing_by
     if hdb : dU < 4294967295 then
       have hd1 : (dU + 1).toNat = dU.toNat + 1 := uint64_add_one_toNat_lt32 hdb
       enter1PU v ty dU memo (instantiate1XPU v memo ty dU) |>.lift fun (⟨ty', ht⟩, memo) =>
-      enter1PU v body (dU + 1) memo (instantiate1XPU v memo body (dU + 1)) |>.lift fun (⟨b', hb⟩, memo) =>
+      enter1PUBody v body (dU + 1) memo (instantiate1XPU v memo body (dU + 1)) |>.lift fun (⟨b', hb⟩, memo) =>
       Squash.mk (⟨mkLam ty' b' m, by rw [instantiate1P_lam, ht, hb, hd1]⟩, memo)
     else h ▸ fallback1XP v memo e dU.toNat
   | .forallE ty body m =>
     if hdb : dU < 4294967295 then
       have hd1 : (dU + 1).toNat = dU.toNat + 1 := uint64_add_one_toNat_lt32 hdb
       enter1PU v ty dU memo (instantiate1XPU v memo ty dU) |>.lift fun (⟨ty', ht⟩, memo) =>
-      enter1PU v body (dU + 1) memo (instantiate1XPU v memo body (dU + 1)) |>.lift fun (⟨b', hb⟩, memo) =>
+      enter1PUBody v body (dU + 1) memo (instantiate1XPU v memo body (dU + 1)) |>.lift fun (⟨b', hb⟩, memo) =>
       Squash.mk (⟨mkForallE ty' b' m, by rw [instantiate1P_forallE, ht, hb, hd1]⟩, memo)
     else h ▸ fallback1XP v memo e dU.toNat
   | .letE ty val body lmeta =>
     if hdb : dU < 4294967295 then
       have hd1 : (dU + 1).toNat = dU.toNat + 1 := uint64_add_one_toNat_lt32 hdb
-      enter1PU v ty dU memo (instantiate1XPU v memo ty dU) |>.lift fun (⟨ty', ht⟩, memo) =>
-      enter1PU v val dU memo (instantiate1XPU v memo val dU) |>.lift fun (⟨v', hv⟩, memo) =>
-      enter1PU v body (dU + 1) memo (instantiate1XPU v memo body (dU + 1)) |>.lift fun (⟨b', hb⟩, memo) =>
+      enter1PUBody v ty dU memo (instantiate1XPU v memo ty dU) |>.lift fun (⟨ty', ht⟩, memo) =>
+      enter1PUBody v val dU memo (instantiate1XPU v memo val dU) |>.lift fun (⟨v', hv⟩, memo) =>
+      enter1PUBody v body (dU + 1) memo (instantiate1XPU v memo body (dU + 1)) |>.lift fun (⟨b', hb⟩, memo) =>
       Squash.mk (⟨mkLetE ty' v' b' lmeta, by rw [instantiate1P_letE, ht, hv, hb, hd1]⟩, memo)
     else h ▸ fallback1XP v memo e dU.toNat
   | .proj sn i sub =>
@@ -3453,28 +3491,66 @@ abbrev ReentRevP (vs : Array (Expr md)) (n k d : Nat) : Type :=
     Squash (ResXPI (fun e d => instantiateRevP vs n e k d) e d) :=
   Squash.mk (⟨instantiateRevP vs n e k d, rfl⟩, memo)
 
-/-- Child step of `instantiateRevXPUCore`: single `bvarLeDecU` cutoff catches all
-atoms, bound bvars, and closed compound nodes; live `.bvar`s call `@[noinline] leafRevBVar`
-with zero `Prod` allocation (keeping `instantiateRevXPUCore` ultra-compact in L1i cache). -/
-@[inline] def enterRevPU (vs : @& Array (Expr md)) (n _n1 : Nat) (e : @& (Expr md)) (k : Nat) (dU : UInt64)
-    (_hk : ¬ k = 0) (_hn : n ≤ vs.size) (_hn1 : _n1 = n - 1)
+/-- Child step of `instantiateRevXPUCore` at depth `dU`: single `bvarLeDecU` cutoff,
+ultra-tiny inline `dU == 0 && i == 0 && n != 0` fast path returning `vs[n1]` directly
+(avoiding `leafRevBVar` call on `.bvar 0` at depth 0), and `@[noinline] leafRevBVar`
+for other live `.bvar`s with zero `Prod` allocation. -/
+@[inline] def enterRevPU (vs : @& Array (Expr md)) (n n1 : Nat) (e : @& (Expr md)) (k : Nat) (dU : UInt64)
+    (hk : ¬ k = 0) (hn : n ≤ vs.size) (hn1 : n1 = n - 1)
     (memo : FastMemo (fun e d => instantiateRevP vs n e k d))
-    (onBVar : (i : Nat) → e = .bvar i → { r : Expr md // r = instantiateRevP vs n e k dU.toNat })
+    (onBVar : (i : Nat) → e = .bvar i → ¬ e.bvarB ≤ dU.toNat →
+      { r : Expr md // r = instantiateRevP vs n e k dU.toNat })
     (rec : (hcut : ¬ e.bvarB ≤ dU.toNat) → Squash (ResXPI (fun e d => instantiateRevP vs n e k d) e dU.toNat)) :
     Squash (ResXPI (fun e d => instantiateRevP vs n e k d) e dU.toNat) :=
   @dite _ (e.bvarB ≤ dU.toNat) (bvarLeDecU e dU)
     (fun hcut => Squash.mk (⟨e, (instantiateRevP_cut hcut).symm⟩, memo))
     (fun hcut =>
       match e with
-      | .bvar i => Squash.mk (onBVar i rfl, memo)
+      | .bvar i =>
+        if hfast : dU == 0 && i == 0 && n != 0 then
+          have h12 := (Bool.and_eq_true .. |>.mp hfast).1
+          have hdeq : dU = 0 := beq_iff_eq.mp (Bool.and_eq_true .. |>.mp h12).1
+          have hieq : i = 0 := beq_iff_eq.mp (Bool.and_eq_true .. |>.mp h12).2
+          have hne : n ≠ 0 := by
+            have := (Bool.and_eq_true .. |>.mp hfast).2
+            simpa [bne_iff_ne] using this
+          have hlt : n1 < vs.size := by omega
+          Squash.mk (⟨vs[n1]'hlt, by
+            subst hdeq; subst hieq
+            have hidx : n1 = n - 1 - 0 := by omega
+            have hkpos : 0 < k := Nat.pos_of_ne_zero hk
+            have hnpos : 0 < n := Nat.pos_of_ne_zero hne
+            rw [UInt64.toNat_zero] at hcut
+            dsimp only
+            rw [UInt64.toNat_zero, instantiateRevP.eq_def]
+            simp [hk, hcut, hkpos, hnpos, hn, hidx]⟩, memo)
+        else Squash.mk (onBVar i rfl hcut, memo)
+      | _ => rec hcut)
+
+/-- Binder-body child step of `instantiateRevXPUCore` at depth `dU + 1 ≠ 0`: omits the
+unreachable `dU == 0` check so `instantiateRevXPUCore` stays compact in L1i cache. -/
+@[inline] def enterRevPUBody (vs : @& Array (Expr md)) (n _n1 : Nat) (e : @& (Expr md)) (k : Nat) (dU : UInt64)
+    (_hk : ¬ k = 0) (_hn : n ≤ vs.size) (_hn1 : _n1 = n - 1)
+    (memo : FastMemo (fun e d => instantiateRevP vs n e k d))
+    (onBVar : (i : Nat) → e = .bvar i → ¬ e.bvarB ≤ dU.toNat →
+      { r : Expr md // r = instantiateRevP vs n e k dU.toNat })
+    (rec : (hcut : ¬ e.bvarB ≤ dU.toNat) → Squash (ResXPI (fun e d => instantiateRevP vs n e k d) e dU.toNat)) :
+    Squash (ResXPI (fun e d => instantiateRevP vs n e k d) e dU.toNat) :=
+  @dite _ (e.bvarB ≤ dU.toNat) (bvarLeDecU e dU)
+    (fun hcut => Squash.mk (⟨e, (instantiateRevP_cut hcut).symm⟩, memo))
+    (fun hcut =>
+      match e with
+      | .bvar i => Squash.mk (onBVar i rfl hcut, memo)
       | _ => rec hcut)
 
 mutual
 
 /-- Outlined `.bvar` leaf worker for `instantiateRevXPU`: 1 hot L1i copy with fast `dU == 0`
-path, precomputed `n1 = n - 1`, and zero leaf reconstructions. -/
+path, precomputed `n1 = n - 1`, no redundant `i < d` branch (guaranteed false by `hcut`),
+and zero leaf reconstructions. -/
 @[noinline, specialize md] def leafRevBVar (vs : @& Array (Expr md)) (n n1 k : Nat) (e : @& Expr md)
-    (dU : UInt64) (hk : ¬ k = 0) (hn : n ≤ vs.size) (hn1 : n1 = n - 1) (i : Nat) (h : e = .bvar i) :
+    (dU : UInt64) (hk : ¬ k = 0) (hn : n ≤ vs.size) (hn1 : n1 = n - 1) (i : Nat) (h : e = .bvar i)
+    (hcut : ¬ e.bvarB ≤ dU.toNat) :
     { r : Expr md // r = instantiateRevP vs n e k dU.toNat } :=
   if hd0 : dU == 0 then
     have hdn : dU.toNat = 0 := by have hdeq : dU = 0 := beq_iff_eq.mp hd0; subst hdeq; rfl
@@ -3485,9 +3561,9 @@ path, precomputed `n1 = n - 1`, and zero leaf reconstructions. -/
           ⟨w, by
             subst h; dsimp only [w]
             have hidx : n1 - i = n - 1 - i := by omega
-            have hcut : ¬ (Expr.bvar (md := md) i).bvarB ≤ 0 := by simp [bvarB_eq, bvarBound]
+            have hcut0 : ¬ (Expr.bvar (md := md) i).bvarB ≤ 0 := by simp [bvarB_eq, bvarBound]
             rw [hdn, instantiateRevP.eq_def]
-            simp only [hk, hcut, Nat.not_lt_zero, Nat.sub_zero, hlt, hn', hn, and_self, hidx, ↓reduceIte, ↓reduceDIte]
+            simp only [hk, hcut0, Nat.not_lt_zero, Nat.sub_zero, hlt, hn', hn, and_self, hidx, ↓reduceIte, ↓reduceDIte]
             simp [hz]⟩
         else
           @dite _ (w.bvarB ≤ 0) (bvarLeDecU w 0)
@@ -3495,69 +3571,64 @@ path, precomputed `n1 = n - 1`, and zero leaf reconstructions. -/
               subst h; dsimp only [w] at hw ⊢
               have hidx : n1 - i = n - 1 - i := by omega
               simp only [hidx] at hw ⊢
-              have hcut : ¬ (Expr.bvar (md := md) i).bvarB ≤ 0 := by simp [bvarB_eq, bvarBound]
-              rw [hdn, instantiateRevP.eq_def]; simp [hk, hcut, hlt, hn', hn, hw]⟩)
+              have hcut0 : ¬ (Expr.bvar (md := md) i).bvarB ≤ 0 := by simp [bvarB_eq, bvarBound]
+              rw [hdn, instantiateRevP.eq_def]; simp [hk, hcut0, hlt, hn', hn, hw]⟩)
             (fun hw =>
               match reentRevPU vs n n1 k dU hn hn1 i hlt w hz (hdn ▸ hw) with
               | ⟨r, hr⟩ => ⟨r, by
                 subst h; dsimp only [w] at hw hr ⊢
                 have hidx : n1 - i = n - 1 - i := by omega
                 simp only [hidx] at hw hr ⊢
-                have hcut : ¬ (Expr.bvar (md := md) i).bvarB ≤ 0 := by simp [bvarB_eq, bvarBound]
-                rw [hdn, instantiateRevP.eq_def]; simp [hk, hcut, hlt, hn', hn, hz, hw, hdn ▸ hr]⟩)
+                have hcut0 : ¬ (Expr.bvar (md := md) i).bvarB ≤ 0 := by simp [bvarB_eq, bvarBound]
+                rw [hdn, instantiateRevP.eq_def]; simp [hk, hcut0, hlt, hn', hn, hz, hw, hdn ▸ hr]⟩)
       else
         ⟨e, by
           subst h
-          have hcut : ¬ (Expr.bvar (md := md) i).bvarB ≤ 0 := by simp [bvarB_eq, bvarBound]
-          rw [hdn, instantiateRevP.eq_def]; simp [hk, hcut, hlt, hn']⟩
+          have hcut0 : ¬ (Expr.bvar (md := md) i).bvarB ≤ 0 := by simp [bvarB_eq, bvarBound]
+          rw [hdn, instantiateRevP.eq_def]; simp [hk, hcut0, hlt, hn']⟩
     else
       ⟨Expr.mkBvar (i - k), by
         subst h
-        have hcut : ¬ (Expr.bvar (md := md) i).bvarB ≤ 0 := by simp [bvarB_eq, bvarBound]
-        rw [hdn, instantiateRevP.eq_def]; simp [hk, hcut, hlt]⟩
+        have hcut0 : ¬ (Expr.bvar (md := md) i).bvarB ≤ 0 := by simp [bvarB_eq, bvarBound]
+        rw [hdn, instantiateRevP.eq_def]; simp [hk, hcut0, hlt]⟩
   else
     let d := dU.toNat
-    if hi : i < d then
-      ⟨e, by subst h; exact (instantiateRevP_cut (by simp [bvarB_eq, bvarBound]; omega)).symm⟩
-    else
-      let j := i - d
-      if hlt : j < k then
-        if hn' : j < n then
-          let w := vs[n1 - j]'(by omega)
-          if hz : j = 0 then
-            ⟨w, by
-              subst h; dsimp only [w, j, d] at hi hlt hn' hz ⊢
-              have hidx : n1 - (i - dU.toNat) = n - 1 - (i - dU.toNat) := by omega
-              have hcut : ¬ (Expr.bvar (md := md) i).bvarB ≤ dU.toNat := by simp [bvarB_eq, bvarBound]; omega
-              rw [instantiateRevP.eq_def]
-              simp only [hk, hcut, hi, hlt, hn', hn, and_self, hidx, ↓reduceIte, ↓reduceDIte]
-              simp [hz]⟩
-          else
-            @dite _ (w.bvarB ≤ d) (bvarLeDecU w dU)
-              (fun hw => ⟨w, by
-                subst h; dsimp only [w, j, d] at hi hlt hn' hz hw ⊢
-                have hidx : n1 - (i - dU.toNat) = n - 1 - (i - dU.toNat) := by omega
-                simp only [hidx] at hw ⊢
-                have hcut : ¬ (Expr.bvar (md := md) i).bvarB ≤ dU.toNat := by simp [bvarB_eq, bvarBound]; omega
-                rw [instantiateRevP.eq_def]; simp [hk, hcut, hi, hlt, hn', hn, hw]⟩)
-              (fun hw =>
-                match reentRevPU vs n n1 k dU hn hn1 j hlt w hz hw with
-                | ⟨r, hr⟩ => ⟨r, by
-                  subst h; dsimp only [w, j, d] at hi hlt hn' hz hw hr ⊢
-                  have hidx : n1 - (i - dU.toNat) = n - 1 - (i - dU.toNat) := by omega
-                  simp only [hidx] at hw hr ⊢
-                  have hcut : ¬ (Expr.bvar (md := md) i).bvarB ≤ dU.toNat := by simp [bvarB_eq, bvarBound]; omega
-                  rw [instantiateRevP.eq_def]; simp [hk, hcut, hi, hlt, hn', hn, hz, hw, hr]⟩)
+    have hi : ¬ i < d := by
+      have hb : (Expr.bvar (md := md) i).bvarB = i + 1 := by simp [bvarB_eq, bvarBound]
+      rw [h, hb] at hcut; omega
+    let j := i - d
+    if hlt : j < k then
+      if hn' : j < n then
+        let w := vs[n1 - j]'(by omega)
+        if hz : j = 0 then
+          ⟨w, by
+            subst h; dsimp only [w, j, d] at hi hlt hn' hz ⊢
+            have hidx : n1 - (i - dU.toNat) = n - 1 - (i - dU.toNat) := by omega
+            rw [instantiateRevP.eq_def]
+            simp only [hk, hcut, hi, hlt, hn', hn, and_self, hidx, ↓reduceIte, ↓reduceDIte]
+            simp [hz]⟩
         else
-          ⟨e, by
-            subst h; dsimp only [j, d] at hi hlt hn' ⊢
-            have hcut : ¬ (Expr.bvar (md := md) i).bvarB ≤ dU.toNat := by simp [bvarB_eq, bvarBound]; omega
-            rw [instantiateRevP.eq_def]; simp [hk, hcut, hi, hlt, hn']⟩
+          @dite _ (w.bvarB ≤ d) (bvarLeDecU w dU)
+            (fun hw => ⟨w, by
+              subst h; dsimp only [w, j, d] at hi hlt hn' hz hw ⊢
+              have hidx : n1 - (i - dU.toNat) = n - 1 - (i - dU.toNat) := by omega
+              simp only [hidx] at hw ⊢
+              rw [instantiateRevP.eq_def]; simp [hk, hcut, hi, hlt, hn', hn, hw]⟩)
+            (fun hw =>
+              match reentRevPU vs n n1 k dU hn hn1 j hlt w hz hw with
+              | ⟨r, hr⟩ => ⟨r, by
+                subst h; dsimp only [w, j, d] at hi hlt hn' hz hw hr ⊢
+                have hidx : n1 - (i - dU.toNat) = n - 1 - (i - dU.toNat) := by omega
+                simp only [hidx] at hw hr ⊢
+                rw [instantiateRevP.eq_def]; simp [hk, hcut, hi, hlt, hn', hn, hz, hw, hr]⟩)
       else
-        ⟨Expr.mkBvar (i - k), by
-          subst h; dsimp only [j, d] at hi hlt ⊢
-          have hcut : ¬ (Expr.bvar (md := md) i).bvarB ≤ dU.toNat := by simp [bvarB_eq, bvarBound]; omega
-          rw [instantiateRevP.eq_def]; simp [hk, hcut, hi, hlt]⟩
+        ⟨e, by
+          subst h; dsimp only [j, d] at hi hlt hn' ⊢
+          rw [instantiateRevP.eq_def]; simp [hk, hcut, hi, hlt, hn']⟩
+    else
+      ⟨Expr.mkBvar (i - k), by
+        subst h; dsimp only [j, d] at hi hlt ⊢
+        rw [instantiateRevP.eq_def]; simp [hk, hcut, hi, hlt]⟩
 termination_by (k, (0 : Nat), (0 : Nat))
 decreasing_by
   all_goals (apply Prod.Lex.left; omega)
@@ -3601,7 +3672,7 @@ decreasing_by
       have hd1 : (dU + 1).toNat = dU.toNat + 1 := uint64_add_one_toNat_lt32 hdb
       enterRevPU vs n n1 ty k dU hk hn hn1 memo (leafRevBVar vs n n1 k ty dU hk hn hn1)
         (instantiateRevXPU vs n n1 k memo ty dU hk hn hn1) |>.lift fun (⟨ty', ht⟩, memo) =>
-      enterRevPU vs n n1 body k (dU + 1) hk hn hn1 memo (leafRevBVar vs n n1 k body (dU + 1) hk hn hn1)
+      enterRevPUBody vs n n1 body k (dU + 1) hk hn hn1 memo (leafRevBVar vs n n1 k body (dU + 1) hk hn hn1)
         (instantiateRevXPU vs n n1 k memo body (dU + 1) hk hn hn1) |>.lift fun (⟨b', hb⟩, memo) =>
       Squash.mk (⟨mkLam ty' b' m, by dsimp only at ht hb ⊢; rw [instantiateRevP_lam vs n ty body m k dU.toNat hk, ht, hb, hd1]⟩, memo)
     else h ▸ fallbackRevXP vs n k memo e dU.toNat
@@ -3610,18 +3681,18 @@ decreasing_by
       have hd1 : (dU + 1).toNat = dU.toNat + 1 := uint64_add_one_toNat_lt32 hdb
       enterRevPU vs n n1 ty k dU hk hn hn1 memo (leafRevBVar vs n n1 k ty dU hk hn hn1)
         (instantiateRevXPU vs n n1 k memo ty dU hk hn hn1) |>.lift fun (⟨ty', ht⟩, memo) =>
-      enterRevPU vs n n1 body k (dU + 1) hk hn hn1 memo (leafRevBVar vs n n1 k body (dU + 1) hk hn hn1)
+      enterRevPUBody vs n n1 body k (dU + 1) hk hn hn1 memo (leafRevBVar vs n n1 k body (dU + 1) hk hn hn1)
         (instantiateRevXPU vs n n1 k memo body (dU + 1) hk hn hn1) |>.lift fun (⟨b', hb⟩, memo) =>
       Squash.mk (⟨mkForallE ty' b' m, by dsimp only at ht hb ⊢; rw [instantiateRevP_forallE vs n ty body m k dU.toNat hk, ht, hb, hd1]⟩, memo)
     else h ▸ fallbackRevXP vs n k memo e dU.toNat
   | .letE ty val body lmeta =>
     if hdb : dU < 4294967295 then
       have hd1 : (dU + 1).toNat = dU.toNat + 1 := uint64_add_one_toNat_lt32 hdb
-      enterRevPU vs n n1 ty k dU hk hn hn1 memo (leafRevBVar vs n n1 k ty dU hk hn hn1)
+      enterRevPUBody vs n n1 ty k dU hk hn hn1 memo (leafRevBVar vs n n1 k ty dU hk hn hn1)
         (instantiateRevXPU vs n n1 k memo ty dU hk hn hn1) |>.lift fun (⟨ty', ht⟩, memo) =>
-      enterRevPU vs n n1 val k dU hk hn hn1 memo (leafRevBVar vs n n1 k val dU hk hn hn1)
+      enterRevPUBody vs n n1 val k dU hk hn hn1 memo (leafRevBVar vs n n1 k val dU hk hn hn1)
         (instantiateRevXPU vs n n1 k memo val dU hk hn hn1) |>.lift fun (⟨v', hv⟩, memo) =>
-      enterRevPU vs n n1 body k (dU + 1) hk hn hn1 memo (leafRevBVar vs n n1 k body (dU + 1) hk hn hn1)
+      enterRevPUBody vs n n1 body k (dU + 1) hk hn hn1 memo (leafRevBVar vs n n1 k body (dU + 1) hk hn hn1)
         (instantiateRevXPU vs n n1 k memo body (dU + 1) hk hn hn1) |>.lift fun (⟨b', hb⟩, memo) =>
       Squash.mk (⟨mkLetE ty' v' b' lmeta, by dsimp only at ht hv hb ⊢; rw [instantiateRevP_letE vs n ty val body lmeta k dU.toNat hk, ht, hv, hb, hd1]⟩, memo)
     else h ▸ fallbackRevXP vs n k memo e dU.toNat
@@ -3629,7 +3700,7 @@ decreasing_by
     enterRevPU vs n n1 sub k dU hk hn hn1 memo (leafRevBVar vs n n1 k sub dU hk hn hn1)
       (instantiateRevXPU vs n n1 k memo sub dU hk hn hn1) |>.lift fun (⟨s', hs⟩, memo) =>
     Squash.mk (⟨mkProj sn i s', by dsimp only at hs ⊢; rw [instantiateRevP_proj vs n sub sn i k dU.toNat hk, hs]⟩, memo)
-  | .bvar i => Squash.mk (h ▸ leafRevBVar vs n n1 k e dU hk hn hn1 i h, memo)
+  | .bvar i => Squash.mk (h ▸ leafRevBVar vs n n1 k e dU hk hn hn1 i h (h ▸ hcut), memo)
   | .fvar .. | .sort .. | .const .. | .lit .. =>
     Squash.mk (⟨e, by rw [← h]; exact (instantiateRevP_cut (by rw [h]; simp [bvarB_eq, bvarBound])).symm⟩, memo)
 termination_by (k, sizeOf e, (1 : Nat))
@@ -4943,18 +5014,24 @@ with pointer-equality node reuse, else flat-memoized DAG walk. -/
 
 /-! ## Level instantiation -/
 
+/-- Outlined slow path of `BinderMeta.substPWC` (called only when `m.pw.hasParams` is true,
+keeping `Level.substPW` + `BinderMeta.shareAlwaysImpl` out of hot `instLevelParams` walks). -/
+@[noinline] def _root_.Ix.Kernel.BinderMeta.substPWCSlow (ks : @& List LevelParam)
+    (us : @& List Level) (m : @& BinderMeta) : BinderMeta :=
+  m.withPw (Level.substPW ks us m.pw)
+
 /-- A binder's metadata under a level substitution,
 `{ m with pw := Level.substPW ks us m.pw }` (`BinderMeta.substPWC_eq`),
 without allocating a new object where none is needed: `m` itself when its
-datum has no parameter (`Level.substPW_eq_self`), `BinderMeta.withPw`
+datum has no parameter (`Level.substPW_eq_self`), `BinderMeta.substPWCSlow`
 otherwise. -/
-@[inline] def _root_.Ix.Kernel.BinderMeta.substPWC (ks : List LevelParam) (us : List Level)
-    (m : BinderMeta) : BinderMeta :=
-  if m.pw.hasParams then m.withPw (Level.substPW ks us m.pw) else m
+@[inline] def _root_.Ix.Kernel.BinderMeta.substPWC (ks : @& List LevelParam) (us : @& List Level)
+    (m : @& BinderMeta) : BinderMeta :=
+  if m.pw.hasParams then m.substPWCSlow ks us else m
 
 theorem _root_.Ix.Kernel.BinderMeta.substPWC_eq (ks : List LevelParam) (us : List Level)
     (m : BinderMeta) : m.substPWC ks us = { m with pw := Level.substPW ks us m.pw } := by
-  unfold BinderMeta.substPWC
+  unfold BinderMeta.substPWC BinderMeta.substPWCSlow
   split
   · exact BinderMeta.withPw_eq _ _
   · next h => rw [Level.substPW_eq_self (Bool.not_eq_true _ ▸ h)]
@@ -5093,20 +5170,32 @@ pointer-equality node reuse (`reusePtr1`/`2`/`3`, `levelSubstReuse`/`levelsSubst
         (fun _ => ⟨mkConst n vs', by subst h; rw [instLevelParamsP, ite_eq_right hcut, hvs']⟩)
     Squash.mk (h ▸ r, memo)
   | .fvar idx ty =>
-    enterLPP ks us ty memo (instLevelParamsXP ks us memo ty) |>.lift fun (⟨t, ht⟩, memo) =>
+    have htc : ¬ (!ty.hasLP) = true := by
+      subst h; simpa [hasLP_fvar] using hcut
+    instLevelParamsXP ks us memo ty htc |>.lift fun (⟨t, ht⟩, memo) =>
     let r : { r : Expr md // r = instLevelParamsP ks us e } :=
       reusePtr1 ty t ptrDecFast
         (fun hte => ⟨e, by subst h; rw [instLevelParamsP_fvar, ← ht, hte]; rfl⟩)
         (fun _ => ⟨mkFVar idx t, by subst h; rw [instLevelParamsP_fvar, ht]⟩)
     Squash.mk (h ▸ r, memo)
   | .app f a =>
-    enterLPP ks us f memo (instLevelParamsXP ks us memo f) |>.lift fun (⟨f', hf⟩, memo) =>
-    enterLPP ks us a memo (instLevelParamsXP ks us memo a) |>.lift fun (⟨a', ha⟩, memo) =>
-    let r : { r : Expr md // r = instLevelParamsP ks us e } :=
-      reusePtr2 f f' a a' ptrDecFast ptrDecFast
-        (fun hfe hae => ⟨e, by subst h; rw [instLevelParamsP_app, ← hf, ← ha, hfe, hae]; rfl⟩)
-        (fun _ => ⟨mkApp f' a', by subst h; rw [instLevelParamsP_app, hf, ha]⟩)
-    Squash.mk (h ▸ r, memo)
+    if hfc : (!f.hasLP) = true then
+      have hac : ¬ (!a.hasLP) = true := by
+        subst h; simp only [hasLP_app, Bool.not_eq_true'] at hcut hfc ⊢; simp [hfc] at hcut; simp [hcut]
+      instLevelParamsXP ks us memo a hac |>.lift fun (⟨a', ha⟩, memo) =>
+      let r : { r : Expr md // r = instLevelParamsP ks us e } :=
+        reusePtr1 a a' ptrDecFast
+          (fun hae => ⟨e, by subst h; rw [instLevelParamsP_app, instLevelParamsP_cut hfc, ← ha, hae]; rfl⟩)
+          (fun _ => ⟨mkApp f a', by subst h; rw [instLevelParamsP_app, instLevelParamsP_cut hfc, ha]⟩)
+      Squash.mk (h ▸ r, memo)
+    else
+      instLevelParamsXP ks us memo f hfc |>.lift fun (⟨f', hf⟩, memo) =>
+      enterLPP ks us a memo (instLevelParamsXP ks us memo a) |>.lift fun (⟨a', ha⟩, memo) =>
+      let r : { r : Expr md // r = instLevelParamsP ks us e } :=
+        reusePtr2 f f' a a' ptrDecFast ptrDecFast
+          (fun hfe hae => ⟨e, by subst h; rw [instLevelParamsP_app, ← hf, ← ha, hfe, hae]; rfl⟩)
+          (fun _ => ⟨mkApp f' a', by subst h; rw [instLevelParamsP_app, hf, ha]⟩)
+      Squash.mk (h ▸ r, memo)
   | .lam ty body m =>
     enterLPP ks us ty memo (instLevelParamsXP ks us memo ty) |>.lift fun (⟨ty', ht⟩, memo) =>
     enterLPP ks us body memo (instLevelParamsXP ks us memo body) |>.lift fun (⟨b', hb⟩, memo) =>
@@ -5139,7 +5228,9 @@ pointer-equality node reuse (`reusePtr1`/`2`/`3`, `levelSubstReuse`/`levelsSubst
         (fun _ => ⟨mkLetE ty' v' b' lmeta, by subst h; rw [instLevelParamsP_letE, ht, hv, hb]⟩)
     Squash.mk (h ▸ r, memo)
   | .proj sn i sub =>
-    enterLPP ks us sub memo (instLevelParamsXP ks us memo sub) |>.lift fun (⟨s', hs⟩, memo) =>
+    have hsc : ¬ (!sub.hasLP) = true := by
+      subst h; simpa [hasLP_proj] using hcut
+    instLevelParamsXP ks us memo sub hsc |>.lift fun (⟨s', hs⟩, memo) =>
     let r : { r : Expr md // r = instLevelParamsP ks us e } :=
       reusePtr1 sub s' ptrDecFast
         (fun hse => ⟨e, by subst h; rw [instLevelParamsP_proj, ← hs, hse]; rfl⟩)
@@ -5251,69 +5342,66 @@ theorem instLevelParamsP_of_isIdLevelSubst {ks : List LevelParam} {us : List Lev
   | _ =>
     rw [instLevelParamsP]; split <;> rfl
 
+/-- Cold handoff from `instLevelParamsFastU` when `fuel == 0` on a ≥2-live compound node:
+outlined so `instLevelParamsFastU` fits compactly in L1i cache. -/
+@[noinline, specialize md] def handoffInstLPXP (ks : @& List LevelParam) (us : @& List Level)
+    (e : @& Expr md) (hcut : ¬ (!e.hasLP) = true) : { r : Expr md // r = instLevelParamsP ks us e } :=
+  ⟨resTerm (instLevelParamsXP ks us .empty e hcut), resTerm_eq _⟩
+
 /-- Single-pass `branchFuel`-to-`instLevelParamsXP` direct descent with zero-alloc
-pointer-equality node reuse: zero pre-scan, skips ground siblings without recursion,
-linear spines never decrement `fuel`, and `fuel == 0` on ≥2-live nodes hands off
-directly to `instLevelParamsXP`. -/
+pointer-equality node reuse: takes `hcut : ¬ (!e.hasLP) = true` so `.sort`/`.const`/
+`.fvar`/`.proj`/right-leaning `.app` skip redundant `hasLP` switches, defers
+`BinderMeta.substPWC` past `fuel == 0` handoffs, and calls `@[noinline] handoffInstLPXP`. -/
 @[specialize md] def instLevelParamsFastU (ks : @& List LevelParam) (us : @& List Level)
-    (e : @& Expr md) (fuel : UInt32) : { r : Expr md // r = instLevelParamsP ks us e } :=
+    (e : @& Expr md) (fuel : UInt32) (hcut : ¬ (!e.hasLP) = true) :
+    { r : Expr md // r = instLevelParamsP ks us e } :=
   match h : e with
   | .sort u =>
-    if hcut : (!e.hasLP) = true then ⟨e, by subst h; exact (instLevelParamsP_cut hcut).symm⟩
-    else
-      let ⟨u', hu'⟩ := levelSubstReuse ks us u
-      reusePtr1 u u' ptrDecLevelFast
-        (fun hue => ⟨e, by subst h; rw [instLevelParamsP, ite_eq_right hcut, ← hu', hue]; rfl⟩)
-        (fun _ => ⟨mkSort u', by rw [instLevelParamsP, ite_eq_right (h ▸ hcut), hu']⟩)
+    let ⟨u', hu'⟩ := levelSubstReuse ks us u
+    reusePtr1 u u' ptrDecLevelFast
+      (fun hue => ⟨e, by subst h; rw [instLevelParamsP, ite_eq_right hcut, ← hu', hue]; rfl⟩)
+      (fun _ => ⟨mkSort u', by rw [instLevelParamsP, ite_eq_right (h ▸ hcut), hu']⟩)
   | .const n vs =>
-    if hcut : (!e.hasLP) = true then ⟨e, by subst h; exact (instLevelParamsP_cut hcut).symm⟩
-    else
-      let ⟨vs', hvs'⟩ := levelsSubstReuse ks us vs
-      reusePtr1 vs vs' ptrDecLevelsFast
-        (fun hvse => ⟨e, by subst h; rw [instLevelParamsP, ite_eq_right hcut, ← hvs', hvse]; rfl⟩)
-        (fun _ => ⟨mkConst n vs', by rw [instLevelParamsP, ite_eq_right (h ▸ hcut), hvs']⟩)
+    let ⟨vs', hvs'⟩ := levelsSubstReuse ks us vs
+    reusePtr1 vs vs' ptrDecLevelsFast
+      (fun hvse => ⟨e, by subst h; rw [instLevelParamsP, ite_eq_right hcut, ← hvs', hvse]; rfl⟩)
+      (fun _ => ⟨mkConst n vs', by rw [instLevelParamsP, ite_eq_right (h ▸ hcut), hvs']⟩)
   | .fvar idx ty =>
-    if htc : (!ty.hasLP) = true then
-      ⟨e, by subst h; rw [instLevelParamsP_fvar, instLevelParamsP_cut htc]; rfl⟩
-    else
-      let ⟨ty', ht⟩ := instLevelParamsFastU ks us ty fuel
-      reusePtr1 ty ty' ptrDecFast
-        (fun hte => ⟨e, by subst h; rw [instLevelParamsP_fvar, ← ht, hte]; rfl⟩)
-        (fun _ => ⟨mkFVar idx ty', by rw [instLevelParamsP_fvar, ht]⟩)
+    have htc : ¬ (!ty.hasLP) = true := by
+      subst h; simpa [hasLP_fvar] using hcut
+    let ⟨ty', ht⟩ := instLevelParamsFastU ks us ty fuel htc
+    reusePtr1 ty ty' ptrDecFast
+      (fun hte => ⟨e, by subst h; rw [instLevelParamsP_fvar, ← ht, hte]; rfl⟩)
+      (fun _ => ⟨mkFVar idx ty', by rw [instLevelParamsP_fvar, ht]⟩)
   | .app f a =>
-    let fC := !f.hasLP
-    let aC := !a.hasLP
-    if hfc : fC = true then
-      if hac : aC = true then
-        ⟨e, by subst h; rw [instLevelParamsP_app, instLevelParamsP_cut hfc, instLevelParamsP_cut hac]; rfl⟩
-      else
-        let ⟨a', ha⟩ := instLevelParamsFastU ks us a fuel
-        reusePtr1 a a' ptrDecFast
-          (fun hae => ⟨e, by subst h; rw [instLevelParamsP_app, instLevelParamsP_cut hfc, ← ha, hae]; rfl⟩)
-          (fun _ => ⟨mkApp f a', by rw [instLevelParamsP_app, instLevelParamsP_cut hfc, ha]⟩)
-    else if hac : aC = true then
-      let ⟨f', hf⟩ := instLevelParamsFastU ks us f fuel
+    if hfc : (!f.hasLP) = true then
+      have hac : ¬ (!a.hasLP) = true := by
+        subst h; simp only [hasLP_app, Bool.not_eq_true'] at hcut hfc ⊢; simp [hfc] at hcut; simp [hcut]
+      let ⟨a', ha⟩ := instLevelParamsFastU ks us a fuel hac
+      reusePtr1 a a' ptrDecFast
+        (fun hae => ⟨e, by subst h; rw [instLevelParamsP_app, instLevelParamsP_cut hfc, ← ha, hae]; rfl⟩)
+        (fun _ => ⟨mkApp f a', by rw [instLevelParamsP_app, instLevelParamsP_cut hfc, ha]⟩)
+    else if hac : (!a.hasLP) = true then
+      let ⟨f', hf⟩ := instLevelParamsFastU ks us f fuel hfc
       reusePtr1 f f' ptrDecFast
         (fun hfe => ⟨e, by subst h; rw [instLevelParamsP_app, instLevelParamsP_cut hac, ← hf, hfe]; rfl⟩)
         (fun _ => ⟨mkApp f' a, by rw [instLevelParamsP_app, instLevelParamsP_cut hac, hf]⟩)
     else
       let bothC := isNotSortOrConst a && isNotSortOrConst f
       if bothC && fuel == 0 then
-        have hcut : ¬ (!e.hasLP) = true := by
-          subst h; simp only [fC, hasLP_app, Bool.not_eq_true'] at hfc ⊢; simp [hfc]
-        ⟨resTerm (instLevelParamsXP ks us .empty e hcut), by rw [← h]; exact resTerm_eq _⟩
+        h ▸ handoffInstLPXP ks us e (h ▸ hcut)
       else
         let fuel' := if bothC then fuel - 1 else fuel
-        let ⟨f', hf⟩ := instLevelParamsFastU ks us f fuel'
-        let ⟨a', ha⟩ := instLevelParamsFastU ks us a fuel'
+        let ⟨f', hf⟩ := instLevelParamsFastU ks us f fuel' hfc
+        let ⟨a', ha⟩ := instLevelParamsFastU ks us a fuel' hac
         reusePtr2 f f' a a' ptrDecFast ptrDecFast
           (fun hfe hae => ⟨e, by subst h; rw [instLevelParamsP_app, ← hf, ← ha, hfe, hae]; rfl⟩)
           (fun _ => ⟨mkApp f' a', by rw [instLevelParamsP_app, hf, ha]⟩)
   | .lam ty body m =>
-    let m' := m.substPWC ks us
     let tyC := !ty.hasLP
     let bC := !body.hasLP
     if htc : tyC = true then
+      let m' := m.substPWC ks us
       if hbc : bC = true then
         reusePtr1 m m' ptrDecBinderMetaFast
           (fun hme => ⟨e, by
@@ -5322,14 +5410,15 @@ directly to `instLevelParamsXP`. -/
           (fun _ => ⟨mkLam ty body m', by
             rw [instLevelParamsP_lam, instLevelParamsP_cut htc, instLevelParamsP_cut hbc]⟩)
       else
-        let ⟨b', hb⟩ := instLevelParamsFastU ks us body fuel
+        let ⟨b', hb⟩ := instLevelParamsFastU ks us body fuel hbc
         reusePtr2 body b' m m' ptrDecFast ptrDecBinderMetaFast
           (fun hbe hme => ⟨e, by
             subst h; rw [instLevelParamsP_lam, instLevelParamsP_cut htc, ← hb, hbe]
             dsimp only [m'] at hme; rw [hme]; rfl⟩)
           (fun _ => ⟨mkLam ty b' m', by rw [instLevelParamsP_lam, instLevelParamsP_cut htc, hb]⟩)
     else if hbc : bC = true then
-      let ⟨ty', ht⟩ := instLevelParamsFastU ks us ty fuel
+      let m' := m.substPWC ks us
+      let ⟨ty', ht⟩ := instLevelParamsFastU ks us ty fuel htc
       reusePtr2 ty ty' m m' ptrDecFast ptrDecBinderMetaFast
         (fun hte hme => ⟨e, by
           subst h; rw [instLevelParamsP_lam, instLevelParamsP_cut hbc, ← ht, hte]
@@ -5338,23 +5427,22 @@ directly to `instLevelParamsXP`. -/
     else
       let bothC := isNotSortOrConst ty && isNotSortOrConst body
       if bothC && fuel == 0 then
-        have hcut : ¬ (!e.hasLP) = true := by
-          subst h; simp only [tyC, hasLP_lam, Bool.not_eq_true'] at htc ⊢; simp [htc]
-        ⟨resTerm (instLevelParamsXP ks us .empty e hcut), by rw [← h]; exact resTerm_eq _⟩
+        h ▸ handoffInstLPXP ks us e (h ▸ hcut)
       else
+        let m' := m.substPWC ks us
         let fuel' := if bothC then fuel - 1 else fuel
-        let ⟨ty', ht⟩ := instLevelParamsFastU ks us ty fuel'
-        let ⟨b', hb⟩ := instLevelParamsFastU ks us body fuel'
+        let ⟨ty', ht⟩ := instLevelParamsFastU ks us ty fuel' htc
+        let ⟨b', hb⟩ := instLevelParamsFastU ks us body fuel' hbc
         reusePtr3 ty ty' body b' m m' ptrDecFast ptrDecFast ptrDecBinderMetaFast
           (fun hte hbe hme => ⟨e, by
             subst h; rw [instLevelParamsP_lam, ← ht, ← hb, hte, hbe]
             dsimp only [m'] at hme; rw [hme]; rfl⟩)
           (fun _ => ⟨mkLam ty' b' m', by rw [instLevelParamsP_lam, ht, hb]⟩)
   | .forallE ty body m =>
-    let m' := m.substPWC ks us
     let tyC := !ty.hasLP
     let bC := !body.hasLP
     if htc : tyC = true then
+      let m' := m.substPWC ks us
       if hbc : bC = true then
         reusePtr1 m m' ptrDecBinderMetaFast
           (fun hme => ⟨e, by
@@ -5363,14 +5451,15 @@ directly to `instLevelParamsXP`. -/
           (fun _ => ⟨mkForallE ty body m', by
             rw [instLevelParamsP_forallE, instLevelParamsP_cut htc, instLevelParamsP_cut hbc]⟩)
       else
-        let ⟨b', hb⟩ := instLevelParamsFastU ks us body fuel
+        let ⟨b', hb⟩ := instLevelParamsFastU ks us body fuel hbc
         reusePtr2 body b' m m' ptrDecFast ptrDecBinderMetaFast
           (fun hbe hme => ⟨e, by
             subst h; rw [instLevelParamsP_forallE, instLevelParamsP_cut htc, ← hb, hbe]
             dsimp only [m'] at hme; rw [hme]; rfl⟩)
           (fun _ => ⟨mkForallE ty b' m', by rw [instLevelParamsP_forallE, instLevelParamsP_cut htc, hb]⟩)
     else if hbc : bC = true then
-      let ⟨ty', ht⟩ := instLevelParamsFastU ks us ty fuel
+      let m' := m.substPWC ks us
+      let ⟨ty', ht⟩ := instLevelParamsFastU ks us ty fuel htc
       reusePtr2 ty ty' m m' ptrDecFast ptrDecBinderMetaFast
         (fun hte hme => ⟨e, by
           subst h; rw [instLevelParamsP_forallE, instLevelParamsP_cut hbc, ← ht, hte]
@@ -5379,13 +5468,12 @@ directly to `instLevelParamsXP`. -/
     else
       let bothC := isNotSortOrConst ty && isNotSortOrConst body
       if bothC && fuel == 0 then
-        have hcut : ¬ (!e.hasLP) = true := by
-          subst h; simp only [tyC, hasLP_forallE, Bool.not_eq_true'] at htc ⊢; simp [htc]
-        ⟨resTerm (instLevelParamsXP ks us .empty e hcut), by rw [← h]; exact resTerm_eq _⟩
+        h ▸ handoffInstLPXP ks us e (h ▸ hcut)
       else
+        let m' := m.substPWC ks us
         let fuel' := if bothC then fuel - 1 else fuel
-        let ⟨ty', ht⟩ := instLevelParamsFastU ks us ty fuel'
-        let ⟨b', hb⟩ := instLevelParamsFastU ks us body fuel'
+        let ⟨ty', ht⟩ := instLevelParamsFastU ks us ty fuel' htc
+        let ⟨b', hb⟩ := instLevelParamsFastU ks us body fuel' hbc
         reusePtr3 ty ty' body b' m m' ptrDecFast ptrDecFast ptrDecBinderMetaFast
           (fun hte hbe hme => ⟨e, by
             subst h; rw [instLevelParamsP_forallE, ← ht, ← hb, hte, hbe]
@@ -5394,62 +5482,61 @@ directly to `instLevelParamsXP`. -/
   | .letE ty val body lmeta =>
     let tyC := !ty.hasLP
     let vC := !val.hasLP
-    let bC := !body.hasLP
-    if hall : tyC && vC && bC then
-      ⟨e, by
-        simp only [tyC, vC, bC, Bool.and_eq_true] at hall
-        subst h
-        rw [instLevelParamsP_letE, instLevelParamsP_cut hall.1.1,
-          instLevelParamsP_cut hall.1.2, instLevelParamsP_cut hall.2]; rfl⟩
+    if htv : tyC && vC then
+      have htc : (!ty.hasLP) = true := (Bool.and_eq_true .. |>.mp htv).1
+      have hvc : (!val.hasLP) = true := (Bool.and_eq_true .. |>.mp htv).2
+      have hbc : ¬ (!body.hasLP) = true := by
+        subst h; simp only [hasLP_letE, Bool.not_eq_true'] at hcut htc hvc ⊢
+        simp [htc, hvc] at hcut; simp [hcut]
+      let ⟨b', hb⟩ := instLevelParamsFastU ks us body fuel hbc
+      reusePtr1 body b' ptrDecFast
+        (fun hbe => ⟨e, by
+          subst h; rw [instLevelParamsP_letE, instLevelParamsP_cut htc, instLevelParamsP_cut hvc, ← hb, hbe]; rfl⟩)
+        (fun _ => ⟨mkLetE ty val b' lmeta, by
+          rw [instLevelParamsP_letE, instLevelParamsP_cut htc, instLevelParamsP_cut hvc, hb]⟩)
     else
+      let bC := !body.hasLP
       let tyLC := !tyC && isNotSortOrConst ty
       let vLC := !vC && isNotSortOrConst val
       let bLC := !bC && isNotSortOrConst body
       let multi := (tyLC && vLC) || (tyLC && bLC) || (vLC && bLC)
-      if hmf : multi && fuel == 0 then
-        have hcut : ¬ (!e.hasLP) = true := by
-          simp only [multi, tyLC, vLC, bLC, tyC, vC, bC, Bool.and_eq_true, Bool.or_eq_true,
-            Bool.not_not] at hmf
-          subst h
-          simp only [hasLP_letE, Bool.not_eq_true']
-          rcases hmf.1 with (⟨⟨ht, _⟩, _⟩ | ⟨⟨ht, _⟩, _⟩) | ⟨⟨hv, _⟩, _⟩
-          · simp [ht]
-          · simp [ht]
-          · simp [hv]
-        ⟨resTerm (instLevelParamsXP ks us .empty e hcut), by rw [← h]; exact resTerm_eq _⟩
+      if multi && fuel == 0 then
+        h ▸ handoffInstLPXP ks us e (h ▸ hcut)
       else
         let fuel' := if multi then fuel - 1 else fuel
         let ⟨ty', ht⟩ : { r : Expr md // r = instLevelParamsP ks us ty } :=
           if htc : tyC then ⟨ty, (instLevelParamsP_cut htc).symm⟩
-          else instLevelParamsFastU ks us ty fuel'
+          else instLevelParamsFastU ks us ty fuel' htc
         let ⟨v', hv⟩ : { r : Expr md // r = instLevelParamsP ks us val } :=
           if hvc : vC then ⟨val, (instLevelParamsP_cut hvc).symm⟩
-          else instLevelParamsFastU ks us val fuel'
+          else instLevelParamsFastU ks us val fuel' hvc
         let ⟨b', hb⟩ : { r : Expr md // r = instLevelParamsP ks us body } :=
           if hbc : bC then ⟨body, (instLevelParamsP_cut hbc).symm⟩
-          else instLevelParamsFastU ks us body fuel'
+          else instLevelParamsFastU ks us body fuel' hbc
         reusePtr3 ty ty' val v' body b' ptrDecFast ptrDecFast ptrDecFast
           (fun hte hve hbe => ⟨e, by subst h; rw [instLevelParamsP_letE, ← ht, ← hv, ← hb, hte, hve, hbe]; rfl⟩)
           (fun _ => ⟨mkLetE ty' v' b' lmeta, by rw [instLevelParamsP_letE, ht, hv, hb]⟩)
   | .proj sn i sub =>
-    if hsc : (!sub.hasLP) = true then
-      ⟨e, by subst h; rw [instLevelParamsP_proj, instLevelParamsP_cut hsc]; rfl⟩
-    else
-      let ⟨s', hs⟩ := instLevelParamsFastU ks us sub fuel
-      reusePtr1 sub s' ptrDecFast
-        (fun hse => ⟨e, by subst h; rw [instLevelParamsP_proj, ← hs, hse]; rfl⟩)
-        (fun _ => ⟨mkProj sn i s', by rw [instLevelParamsP_proj, hs]⟩)
+    have hsc : ¬ (!sub.hasLP) = true := by
+      subst h; simpa [hasLP_proj] using hcut
+    let ⟨s', hs⟩ := instLevelParamsFastU ks us sub fuel hsc
+    reusePtr1 sub s' ptrDecFast
+      (fun hse => ⟨e, by subst h; rw [instLevelParamsP_proj, ← hs, hse]; rfl⟩)
+      (fun _ => ⟨mkProj sn i s', by rw [instLevelParamsP_proj, hs]⟩)
   | .bvar _ | .lit _ =>
     ⟨e, by subst h; rw [instLevelParamsP.eq_def]; split <;> rfl⟩
 
 /-- Single-pass `branchFuel`-to-`instLevelParamsXP` direct descent wrapper. -/
 @[inline] def instLevelParamsDirect (ks : @& List LevelParam) (us : @& List Level)
     (e : @& Expr md) : Expr md :=
-  (instLevelParamsFastU ks us e branchFuelInit).1
+  if hcut : (!e.hasLP) = true then e
+  else (instLevelParamsFastU ks us e branchFuelInit hcut).1
 
 private theorem instLevelParamsDirect_eq (ks : List LevelParam) (us : List Level) :
-    ∀ (e : Expr md), instLevelParamsDirect ks us e = instLevelParamsP ks us e :=
-  fun e => (instLevelParamsFastU ks us e branchFuelInit).2
+    ∀ (e : Expr md), instLevelParamsDirect ks us e = instLevelParamsP ks us e := by
+  intro e; unfold instLevelParamsDirect; split
+  · rename_i hcut; exact (instLevelParamsP_cut hcut).symm
+  · rename_i hcut; exact (instLevelParamsFastU ks us e branchFuelInit hcut).2
 
 @[noinline] def instLevelParamsDispatch (ks : @& List LevelParam) (us : @& List Level)
     (e : @& Expr md) (hcut : ¬ (!e.hasLP) = true) : Expr md :=
@@ -5469,7 +5556,7 @@ private theorem instLevelParamsDirect_eq (ks : List LevelParam) (us : List Level
         (fun _ => ⟨mkConst n vs', by subst h; rw [instLevelParamsP, ite_eq_right hcut, hvs']⟩) :
         { r : Expr md // r = instLevelParamsP ks us e }).1
     | e' =>
-      (instLevelParamsFastU ks us e' branchFuelInit).1
+      (instLevelParamsFastU ks us e' branchFuelInit (h ▸ hcut)).1
 
 theorem instLevelParamsDispatch_eq (ks : List LevelParam) (us : List Level) (e : Expr md)
     (hcut : ¬ (!e.hasLP) = true) :
@@ -5487,7 +5574,7 @@ theorem instLevelParamsDispatch_eq (ks : List LevelParam) (us : List Level) (e :
       exact Subtype.property (p := fun r => r = instLevelParamsP ks us (.const n vs)) _
     | _ =>
       dsimp only
-      exact (instLevelParamsFastU ks us _ branchFuelInit).2
+      exact (instLevelParamsFastU ks us _ branchFuelInit hcut).2
 
 /-- The cached `Expr.instantiateLevelParams`: cutoff, O(k) identity-substitution
 short-circuit, small-tree direct fast path, else flat-memoized DAG walk. -/
@@ -5681,25 +5768,24 @@ structure FlatBTab (s : Expr md → Nat → Bool) where
     (meta21U : UInt64) (hm : meta21U.toNat < 2 ^ 41) (val : Bool) (node : Expr md)
     (eq : val = s node (meta21U.toNat % 65536)) : FlatBTab s :=
   let slotU := packFlatBSlotU meta21U val 0
-  let ⟨slots0, hszS, hzeroS⟩ := mkZeroSlots32 meta21U
-  let ⟨nodes, hszN, hgetN⟩ := mkDense1 16 node
   let idx : USize := (meta21U >>> 16).toUSize &&& 31
   have h31 : (31 : USize).toNat = 31 := usize_toNat_ofNat_lt (by decide)
-  have hltS : idx.toNat < slots0.size := by
+  have hltS : idx.toNat < 32 := by
     have hle : idx.toNat ≤ (31 : USize).toNat := usize_land_le (meta21U >>> 16).toUSize 31
     omega
+  let ⟨slots, hszS, hgetS⟩ := mkZeroSlotsWith1 32 idx hltS slotU.toNat
+  let ⟨nodes, hszN, hgetN⟩ := mkDense1 16 node
   have hslot : slotU.toNat = meta21U.toNat * 2097152 + (if val then 1048576 else 0) + 1 := by
     simpa using packFlatBSlotU_toNat hm val (dIdxU := 0) (by decide)
-  { slots := slots0.uset idx slotU.toNat hltS
+  { slots := slots
     nodes := nodes
     mask := 31
     hmask := by simp [hszS, h31]
     hmaskLt := by have := usize_size_ge; omega
     hinv := fun i hi hne => by
-      by_cases hj : idx.toNat = i
-      · subst hj
-        have hsi : (slots0.uset idx slotU.toNat hltS)[idx.toNat]'hi = slotU.toNat := by
-          simp [Array.uset]
+      have hsi := hgetS i hi
+      by_cases hj : i = idx.toNat
+      · rw [ite_eq_left hj] at hsi
         rw [hsi]
         have hlt62 : slotU.toNat < 4611686018427387904 := by cases val <;> simp at hslot <;> omega
         have hmod : 0 < slotU.toNat % 1048576 := by cases val <;> simp at hslot <;> omega
@@ -5711,9 +5797,8 @@ structure FlatBTab (s : Expr md → Nat → Bool) where
           unfold flatBSlotVal; cases val <;> simp at hslot ⊢ <;> omega
         refine ⟨hlt62, hmod, by omega, fun hd => ?_⟩
         simp only [hidx0, hdep, hval, hgetN, eq]
-      · have hi0 : i < slots0.size := by simpa [Array.uset] using hi
-        have hz := hzeroS i hi0
-        simp [Array.uset, Array.getElem_set, hj, hz] at hne }
+      · rw [ite_eq_right hj] at hsi
+        exact absurd hsi hne }
 
 @[inline] def FlatBTab.putNew {s : Expr md → Nat → Bool} (t : FlatBTab s)
     (meta21U : UInt64) (hm : meta21U.toNat < 2 ^ 41) (val : Bool) (node : Expr md)
@@ -6002,34 +6087,32 @@ structure FlatTrueTab (s : Expr md → Nat → Bool) where
     (meta20U : UInt64) (hm : meta20U.toNat < 2 ^ 42) (node : Expr md)
     (eq : s node (meta20U.toNat % 65536) = true) : FlatTrueTab s :=
   let slotU := packFlatSlotU meta20U 0
-  let ⟨slots0, hszS, hzeroS⟩ := mkZeroSlots32 meta20U
-  let ⟨nodes, hszN, hgetN⟩ := mkDense1 16 node
   let idx : USize := (meta20U >>> 16).toUSize &&& 31
   have h31 : (31 : USize).toNat = 31 := usize_toNat_ofNat_lt (by decide)
-  have hltS : idx.toNat < slots0.size := by
+  have hltS : idx.toNat < 32 := by
     have hle : idx.toNat ≤ (31 : USize).toNat := usize_land_le (meta20U >>> 16).toUSize 31
     omega
+  let ⟨slots, hszS, hgetS⟩ := mkZeroSlotsWith1 32 idx hltS slotU.toNat
+  let ⟨nodes, hszN, hgetN⟩ := mkDense1 16 node
   have hslot : slotU.toNat = meta20U.toNat * 1048576 + 1 := by
     simpa using packFlatSlotU_toNat hm (dIdxU := 0) (by decide)
-  { slots := slots0.uset idx slotU.toNat hltS
+  { slots := slots
     nodes := nodes
     mask := 31
     hmask := by simp [hszS, h31]
     hmaskLt := by have := usize_size_ge; omega
     hinv := fun i hi hne => by
-      by_cases hj : idx.toNat = i
-      · subst hj
-        have hsi : (slots0.uset idx slotU.toNat hltS)[idx.toNat]'hi = slotU.toNat := by
-          simp [Array.uset]
+      have hsi := hgetS i hi
+      by_cases hj : i = idx.toNat
+      · rw [ite_eq_left hj] at hsi
         rw [hsi]
         refine ⟨by omega, by omega, by unfold flatSlotIdx; omega, fun hd => ?_⟩
         have hidx0 : flatSlotIdx slotU.toNat = 0 := by unfold flatSlotIdx; omega
         have hdep : flatSlotDepth slotU.toNat = meta20U.toNat % 65536 := by
           unfold flatSlotDepth; omega
         simp only [hidx0, hdep, hgetN, eq]
-      · have hi0 : i < slots0.size := by simpa [Array.uset] using hi
-        have hz := hzeroS i hi0
-        simp [Array.uset, Array.getElem_set, hj, hz] at hne }
+      · rw [ite_eq_right hj] at hsi
+        exact absurd hsi hne }
 
 @[inline] def FlatTrueTab.putNew {s : Expr md → Nat → Bool} (t : FlatTrueTab s)
     (meta20U : UInt64) (hm : meta20U.toNat < 2 ^ 42) (node : Expr md)

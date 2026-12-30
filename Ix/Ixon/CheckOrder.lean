@@ -1318,7 +1318,7 @@ decreasing_by
     if ixonDefTypHardBudget addrs consts slotIds slotTags mask ownerOf c.refs c.sharing
           false a.typ 1024 == 0 then 3 else 0
   | .muts ms =>
-    if mutsHasIndU ms ms.usize 0 (array_usize_toNat_le _) then 3
+    if mutsHasIndU ms ms.usize 0 (array_usize_toNat_le _) then 7
     else
       let (acc, hasNonThm) :=
         mutsDefnFlagsU addrs consts slotIds slotTags mask ownerOf c.refs c.sharing
@@ -1608,6 +1608,41 @@ decreasing_by
     have := USize.lt_iff_toNat_lt.mp hlt
     omega
 
+def stripNonIndFlagsLoopU (dfsIds : @& Array UInt32) (hi idx : USize)
+    (hHi : hi.toNat ≤ dfsIds.size) (flags : ByteArray) : ByteArray :=
+  if hlt : idx < hi then
+    have hltN : idx.toNat < hi.toNat := USize.lt_iff_toNat_lt.mp hlt
+    let uu := (dfsIds.uget idx (Nat.lt_of_lt_of_le hltN hHi)).toUSize
+    let flags :=
+      if hf : uu.toNat < flags.size then
+        if (flags.uget uu hf &&& 4) == 0 then flags.uset uu 0 hf else flags
+      else flags
+    stripNonIndFlagsLoopU dfsIds hi (idx + 1) hHi flags
+  else flags
+termination_by hi.toNat - idx.toNat
+decreasing_by
+  rw [usize_toNat_add_one hlt]
+  have := USize.lt_iff_toNat_lt.mp hlt
+  omega
+
+def shiftAfterStrLevelLoopU (dfsIds : @& Array UInt32) (strMaxLvl : UInt32)
+    (hi idx : USize) (hHi : hi.toNat ≤ dfsIds.size) (hLevel : Array UInt32) : Array UInt32 :=
+  if hlt : idx < hi then
+    have hltN : idx.toNat < hi.toNat := USize.lt_iff_toNat_lt.mp hlt
+    let uu := (dfsIds.uget idx (Nat.lt_of_lt_of_le hltN hHi)).toUSize
+    let hLevel :=
+      if hu : uu.toNat < hLevel.size then
+        let lv := hLevel.uget uu hu
+        if lv > strMaxLvl then hLevel.uset uu (lv + 1) hu else hLevel
+      else hLevel
+    shiftAfterStrLevelLoopU dfsIds strMaxLvl hi (idx + 1) hHi hLevel
+  else hLevel
+termination_by hi.toNat - idx.toNat
+decreasing_by
+  rw [usize_toNat_add_one hlt]
+  have := USize.lt_iff_toNat_lt.mp hlt
+  omega
+
 def countLevelsLoopU (dfsIds hLevel : @& Array UInt32) (hi idx : USize)
     (hHi : hi.toNat ≤ dfsIds.size) (counts : Array UInt32) : Array UInt32 :=
   if hlt : idx < hi then
@@ -1729,27 +1764,19 @@ def topoDenseCoreWithWaves
     chunkEdges := chunkEdges.push edges
     flags := flags ++ fls
     totalCsrEdges := totalCsrEdges + edges.size
-  -- Two-stage hard-weighted topological levels:
-  -- Stage 0 (`[0, prefixEnd)`): `pre.records` ONLY (~6 decls, `hLevel = 0`, inline).
-  -- Stage 1 (`[prefixEnd, strEnd)`): `strTargets` closure (~800 decls: `ByteArray`,
-  --   `UInt8/32`, `Nat.div/mod/land/lor/shiftRight`, `Char`, `Char.ofNat`, `String`,
-  --   `String.ofList`), stratified cleanly into `1 .. strMaxLvl` with `strTargets`
-  --   marked `fl |= 3` so `String.ofList` completes alone at `strMaxLvl` (zero `okLit`
-  --   invalidations in Stage 2!) and `divModSources` marked `fl |= 2` (bit 1 ONLY).
-  -- Stage 2 (`[strEnd, dfsIds.size)`): remaining ~99K decls computed with
-  --   `baseLvl = strMaxLvl`, so every Stage-0/1 dependency (including `String.ofList`)
-  --   sits at `≤ baseLvl` — completely eliminating the `+11`-wave string-literal shift
-  --   and restoring Wave 6's ~35 wide Stage-2 waves!
-  for dep in strTargets do
-    let du := dep.toUSize
-    if hf : du.toNat < flags.size then
-      flags := flags.uset du 3 hf
-  for src in divModSources do
-    let su := src.toUSize
-    if hf : su.toNat < flags.size then
-      let cur := flags.uget su hf
-      if (cur &&& 2) == 0 then
-        flags := flags.uset su (cur ||| 2) hf
+  -- Compressed overlapped hard-weighted topological levels + isolated `strLit` barrier:
+  -- 1. DFS visits `firstIds` (`pre.records`, `[0, prefixEnd)`), then `strTargets`
+  --    closure (`[prefixEnd, strEnd)`, ~800 decls), then remaining `roots`.
+  -- 2. Inside `strClosure` (`[prefixEnd, strEnd)`), strip hard flags from non-inductive
+  --    defns (`bit 2 = 0`), keeping ONLY `.indc`s (`fl = 7`), `strTargets` (`fl |= 3`),
+  --    and `divModSources` (`fl |= 2`, bit 1 ONLY). This compresses `hLevel[String.ofList]`
+  --    from ~11 down to ~6–7 while overlapping `Nat.div/mod` (Level 2) and
+  --    `Nat.land/lor/xor/shl/shr/gcd` (Level 3) with ~20K non-string Stage-2 decls
+  --    (keeping all 32 cores busy instead of idling 30 cores during Stage 1!).
+  -- 3. Isolate the 1–2 top `strTargets` (`hLevel == strMaxLvl`, i.e., `String.ofList`)
+  --    into their own tiny inline wave `strMaxLvl + 1` (shifting `hLevel > strMaxLvl`
+  --    up by `+1`): flips `strLitSupportedF` from `false → true` in `< 0.1ms` with
+  --    ZERO `okLit` invalidations in any parallel wave before or after!
   let fuel := first.size + strTargets.size + roots.size + n + totalCsrEdges + totalExtraEdges + 1
   let (state, dfsPre, stack, fuel) :=
     dfsRootChunkIdsU chunkOffs chunkEdges hasExtra extraAdj firstIds firstIds.usize 0 (array_usize_toNat_le _)
@@ -1766,21 +1793,44 @@ def topoDenseCoreWithWaves
       state dfsStr stack
   if dfsIds.isEmpty then
     return (#[], #[])
+  if hStr : strEnd.toUSize.toNat ≤ dfsIds.size then
+    flags := stripNonIndFlagsLoopU dfsIds strEnd.toUSize prefixEnd.toUSize hStr flags
+  for dep in strTargets do
+    let du := dep.toUSize
+    if hf : du.toNat < flags.size then
+      let cur := flags.uget du hf
+      flags := flags.uset du (cur ||| 3) hf
+  for src in divModSources do
+    let su := src.toUSize
+    if hf : su.toNat < flags.size then
+      let cur := flags.uget su hf
+      if (cur &&& 2) == 0 then
+        flags := flags.uset su (cur ||| 2) hf
   let hLevel0 := Array.replicate n (0 : UInt32)
   let (hLevel, maxLvl) :=
     if hFl0 : hLevel0.size ≤ flags.size then
-      if hStr : strEnd.toUSize.toNat ≤ dfsIds.size then
-        let (hLevel1, strMaxLvl) :=
-          computeHLevelsLoopU dfsIds chunkOffs chunkEdges flags hasExtra extraAdj
-            0 strEnd.toUSize prefixEnd.toUSize hStr hLevel0 hFl0 0
-        if hFl1 : hLevel1.size ≤ flags.size then
-          computeHLevelsLoopU dfsIds chunkOffs chunkEdges flags hasExtra extraAdj
-            strMaxLvl dfsIds.usize strEnd.toUSize (array_usize_toNat_le _) hLevel1 hFl1 strMaxLvl
-        else (hLevel1, strMaxLvl)
-      else
-        computeHLevelsLoopU dfsIds chunkOffs chunkEdges flags hasExtra extraAdj
-          0 dfsIds.usize prefixEnd.toUSize (array_usize_toNat_le _) hLevel0 hFl0 0
+      computeHLevelsLoopU dfsIds chunkOffs chunkEdges flags hasExtra extraAdj
+        0 dfsIds.usize prefixEnd.toUSize (array_usize_toNat_le _) hLevel0 hFl0 0
     else (hLevel0, 0)
+  let (hLevel, maxLvl) := Id.run do
+    if strTargets.isEmpty then return (hLevel, maxLvl)
+    let mut strMaxLvl : UInt32 := 0
+    for dep in strTargets do
+      let du := dep.toUSize
+      if hd : du.toNat < hLevel.size then
+        let lv := hLevel.uget du hd
+        if lv > strMaxLvl then strMaxLvl := lv
+    if strMaxLvl == 0 then return (hLevel, maxLvl)
+    let mut hLvl :=
+      shiftAfterStrLevelLoopU dfsIds strMaxLvl dfsIds.usize prefixEnd.toUSize
+        (array_usize_toNat_le _) hLevel
+    let isoLvl := strMaxLvl + 1
+    for dep in strTargets do
+      let du := dep.toUSize
+      if hd : du.toNat < hLvl.size then
+        if hLvl.uget du hd == strMaxLvl then
+          hLvl := hLvl.uset du isoLvl hd
+    return (hLvl, maxLvl + 1)
   let numLvls := maxLvl.toNat + 1
   let counts := countLevelsLoopU dfsIds hLevel dfsIds.usize 0 (array_usize_toNat_le _)
     (Array.replicate numLvls 0)

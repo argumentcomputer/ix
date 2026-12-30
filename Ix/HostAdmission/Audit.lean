@@ -98,7 +98,7 @@ helpers or their specializations; every execution allowance is unchanged. -/
 -- (`ruled assumed 6 -> 0`, V2 `ruled implemented_by 2 -> 1`, V2 `ruled csimp 77 -> 59`)
 -- with zero unruled findings.
 /-- info: runtime closure of [Ix.HostAdmission.certify,
- Ix.HostAdmission.verifyAddressed]: 15791 compiled functions; inherited externs 142, implemented_by 0, unsafe 87, csimp 24; ruled computed_field 30, ctorIdx 44, implemented_by 1, csimp 84 -/
+ Ix.HostAdmission.verifyAddressed]: 14201 compiled functions; inherited externs 143, implemented_by 0, unsafe 89, csimp 24; ruled computed_field 30, ctorIdx 46, implemented_by 1, csimp 84 -/
 #guard_msgs (whitespace := lax) in
 run_cmd do
   Ix.Kernel.Audit.checkRuntimeWith #[``Ix.HostAdmission.certify, ``Ix.HostAdmission.verifyAddressed]
@@ -109,7 +109,7 @@ run_cmd do
 -- `Ix.CompileM.dagShareRoots_eq_memo` is audited in `Ix.CompileCert.ReadingAudit`.
 open Lean in
 /-- info: runtime closure of [Ix.HostAdmission.V2.issue,
- Ix.HostAdmission.V2.verifyAddressed]: 16118 compiled functions; inherited externs 142, implemented_by 0, unsafe 87, csimp 24; ruled computed_field 30, ctorIdx 44, implemented_by 1, csimp 85 -/
+ Ix.HostAdmission.V2.verifyAddressed]: 14528 compiled functions; inherited externs 143, implemented_by 0, unsafe 89, csimp 24; ruled computed_field 30, ctorIdx 46, implemented_by 1, csimp 85 -/
 #guard_msgs (whitespace := lax) in
 run_cmd do
   let r := Ix.RoleBinding.Artifact.Audit.rulings
